@@ -1,133 +1,133 @@
-# Compliance exception handling — Xử lý ngoại lệ tuân thủ trong khôi phục tài khoản
+# Compliance exception handling
 
-## 1. Ngoại lệ xuất hiện ở đâu trong account recovery?
+## 1. Where do exceptions arise in account recovery?
 
-Một người dùng mất điện thoại chứa MFA, không còn máy tính có passkey và cũng không truy cập được hộp thư đăng ký. Nhân viên hỗ trợ nhận được yêu cầu “mở tài khoản ngay vì cần hoàn thành công việc”. Quy trình tiêu chuẩn không thể chạy đến cuối, nhưng việc cấp lại quyền chỉ dựa trên câu chuyện của người yêu cầu có thể dẫn đến chiếm đoạt tài khoản.
+A user loses their phone holding MFA, no longer has a laptop with a passkey, and also cannot access their registered mailbox. Support staff receive a request: "unlock the account immediately because I need to finish work". Standard workflows cannot run to completion, yet re-granting access based solely on the caller's story can lead to account takeover.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **compliance exception handling** là cách tiếp nhận, phân loại, đánh giá, quyết định và kiểm soát một yêu cầu đi khác với kiểm soát đã được phê duyệt. Nó phải gắn với đúng tài khoản, luồng recovery, nghĩa vụ áp dụng và người có thẩm quyền chấp nhận rủi ro.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, **compliance exception handling** is how requests deviating from approved controls are received, classified, evaluated, decided, and controlled. It must bind to the exact account, recovery flow, applicable obligations, and role authorized to accept risk.
 
-Một ngoại lệ hợp lệ không chỉ là ticket có chữ “approved”. Nó cần mô tả rõ kiểm soát nào thay đổi, vì sao, trong phạm vi nào, có biện pháp bù đắp gì, ai chịu trách nhiệm và hệ thống thực sự giới hạn việc thực thi ra sao.
+A valid exception is not merely a ticket stamped "approved". It must clearly describe which control changes, why, within what scope, with what compensating controls, who is accountable, and how the system actually constrains execution.
 
-Bài học hướng tới khả năng thiết kế quy trình ngoại lệ cho khôi phục mật khẩu, MFA, passkey và thiết bị xác thực, đồng thời giữ được kiểm soát token dùng một lần, chống lạm dụng, bằng chứng quyết định và xử lý session.
+This lesson aims at designing exception workflows for password, MFA, passkey, and device recovery while preserving single-use token controls, anti-abuse, decision evidence, and session handling.
 
-### 1.1. Ngoại lệ khác với một phương án recovery đã được duyệt
+### 1.1. Exceptions differ from pre-approved recovery options
 
-| Tình huống | Cách phân loại |
+| Scenario | Classification |
 |---|---|
-| Người dùng mất điện thoại nhưng còn recovery code đã đăng ký | Phương án recovery tiêu chuẩn nếu policy đã cho phép |
-| Người dùng không dùng được giao diện hiện tại, được hỗ trợ qua một phương án tiếp cận đã thiết kế | Luồng hỗ trợ hoặc phương án tương đương đã duyệt |
-| Nhà cung cấp kiểm tra gặp sự cố, đội vận hành đề nghị dùng một phương thức thay thế ngoài policy hiện hành | Yêu cầu đánh giá ngoại lệ hoặc thay đổi policy |
-| Người dùng yêu cầu tắt MFA vì đang vội | Yêu cầu, chưa phải bằng chứng danh tính hoặc ngoại lệ được duyệt |
-| Một nghĩa vụ có điều khoản ngoại lệ pháp lý cụ thể | Phải xác định đủ điều kiện và thẩm quyền áp dụng, không chỉ dựa vào ticket nội bộ |
-| Đội hỗ trợ sửa trực tiếp database để bỏ qua kiểm tra | Thay đổi không được kiểm soát; cần xử lý theo quy trình sự cố hoặc vi phạm |
+| User lost phone but still has registered recovery codes | Standard recovery option if already permitted by policy |
+| User cannot use current UI and is assisted via a designed accessibility option | Approved support flow or equivalent option |
+| Verification provider has an outage; operations proposes a temporary method outside current policy | Request for exception evaluation or policy change |
+| User asks to disable MFA because they are in a hurry | A request, not identity evidence or an approved exception |
+| An obligation contains a specific statutory exception clause | Must verify eligibility and legal authority, not rely solely on an internal ticket |
+| Support edits the database directly to bypass checks | Uncontrolled change; handle under incident or violation procedures |
 
-Nếu một phương án thay thế an toàn đã được duyệt trước, hệ thống nên gọi đúng tên của nó và thực thi theo policy tương ứng. Không đẩy mọi người dùng có hoàn cảnh khác biệt vào một quy trình “xin đặc cách”.
+If a safe alternative was pre-approved, the system should call it by its proper name and execute under the matching policy. Do not push every user with different circumstances into an ad-hoc "special exception" workflow.
 
-### 1.2. Ba quyết định không được gộp làm một
+### 1.2. Three decisions that must not be merged into one
 
-Cần tách:
+Separate:
 
-1. **Có được xem xét thay đổi kiểm soát này không?** Câu hỏi về nghĩa vụ và thẩm quyền.
-2. **Bằng chứng hiện có có đủ để chấp nhận rủi ro không?** Câu hỏi về danh tính và nguy cơ chiếm đoạt.
-3. **Được phép thực hiện hành động nào ngay lúc này?** Câu hỏi về quyền hệ thống, phạm vi và trạng thái hiện tại.
+1. **Is modifying this control even permissible to consider?** Question of obligations and authority.
+2. **Is current evidence sufficient to accept the risk?** Question of identity and takeover risk.
+3. **Which exact action is permitted right now?** Question of system permissions, scope, and current state.
 
-Người quản lý đồng ý giúp khách hàng không tự trả lời được cả ba câu hỏi. Một chữ ký chấp nhận rủi ro cũng không biến bằng chứng danh tính yếu thành mạnh.
+A manager agreeing to help a customer does not answer all three questions. A risk-acceptance signature also does not turn weak identity evidence into strong evidence.
 
-## 2. Xác định baseline trước khi xét ngoại lệ
+## 2. Establish the baseline before evaluating exceptions
 
-**Baseline** là tập kiểm soát và nghĩa vụ đang áp dụng cho dịch vụ và trường hợp cụ thể. Có thể gồm điều kiện pháp lý, cam kết hợp đồng, assurance profile, policy an ninh, quy tắc riêng tư và các giới hạn vận hành.
+**Baseline** is the set of controls and obligations currently applicable to the specific service and case. It may include legal conditions, contractual commitments, assurance profiles, security policies, privacy rules, and operational limits.
 
-Một bảng baseline nên có:
+A baseline table should include:
 
-| Thành phần | Cần biết trước khi xét |
+| Component | What must be known before evaluation |
 |---|---|
-| Phạm vi dịch vụ | Sản phẩm, tenant, loại tài khoản và vai trò |
-| Loại recovery | Mật khẩu, MFA, passkey, mất thiết bị hoặc kết hợp |
-| Kiểm soát bị tác động | Điều khoản policy và phiên bản chính xác |
-| Nguồn ràng buộc | Nội bộ, hợp đồng, quy định hoặc profile đã cam kết |
-| Quyền quyết định | Vai trò có thể duyệt và giới hạn được giao |
-| Thay thế đã được cho phép | Phương án tiêu chuẩn nào còn dùng được |
-| Điều kiện không được miễn | Những yêu cầu vẫn phải đáp ứng |
-| Tác động sau recovery | Quyền đặc biệt, session, giao dịch và dữ liệu có thể bị ảnh hưởng |
+| Service scope | Product, tenant, account class, and role |
+| Recovery type | Password, MFA, passkey, device loss, or combination |
+| Affected control | Exact policy clauses and versions |
+| Constraint source | Internal, contractual, regulatory, or committed profile |
+| Decision authority | Roles able to approve and assigned limits |
+| Permitted alternatives | Which standard options remain usable |
+| Non-waivable conditions | Requirements that still must be met |
+| Post-recovery impact | Special privileges, sessions, transactions, and data potentially affected |
 
-“Khách hàng VIP” hoặc “nhân viên đã xác nhận qua điện thoại” không phải là một nguồn ràng buộc có thể thay thế bảng này.
+"VIP customer" or "agent confirmed over the phone" is not a constraint source that can replace this table.
 
-### 2.1. Hiểu đúng tailoring trong tiêu chuẩn
+### 2.1. Understanding tailoring in standards properly
 
-NIST SP 800-63-4 mô tả tailoring như một quá trình có quản trị để đánh giá và ghi nhận điều chỉnh assurance level, kiểm soát bổ sung hoặc bù đắp. Các quyết định và lý do liên quan cần được thể hiện trong Digital Identity Acceptance Statement theo hướng dẫn áp dụng. Điều đó không có nghĩa một agent hỗ trợ có thể tự thay tiêu chuẩn cho từng cuộc gọi. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+NIST SP 800-63-4 describes tailoring as a governed process for evaluating and documenting adjustments to assurance levels, supplemental controls, or compensating controls. Related decisions and rationales must be captured in a Digital Identity Acceptance Statement per applicable guidance. That does not mean a support agent can alter standards per phone call. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-NIST SP 800-63B-4 cũng yêu cầu phương thức recovery thay thế dựa trên phân tích rủi ro và được tài liệu hóa; account recovery có thông báo cho subscriber. Khi dựa trên profile này, phải đánh giá đủ các điều kiện liên quan, không chỉ trích một câu về phương thức thay thế để hợp thức hóa bỏ qua kiểm tra. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B-4 also requires alternative recovery methods to be based on risk analysis and documented, with account recovery notifications sent to subscribers. When relying on this profile, all relevant conditions must be evaluated—do not pull out one sentence about alternative methods to justify skipping checks. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Trong bài này, các ma trận, thời gian, schema và quy tắc kỹ thuật là **thiết kế minh họa**. Chúng không tự tạo chứng nhận tuân thủ hay thay thế việc xác định nghĩa vụ cho dịch vụ thực tế.
+In this lesson, matrices, durations, schemas, and technical rules are **illustrative designs**. They do not create compliance certifications or replace obligation determination for real services.
 
-### 2.2. Phê duyệt nội bộ có giới hạn
+### 2.2. Internal approvals have bounds
 
-Người có thẩm quyền có thể chấp nhận một phần rủi ro vận hành trong giới hạn được giao. Họ không tự sửa được điều kiện của một nghĩa vụ bên ngoài chỉ bằng cách nhấn Approve.
+Authorized personnel may accept a portion of operational risk within delegated limits. They cannot alter conditions of an external obligation simply by clicking Approve.
 
-Nếu một yêu cầu có vẻ mâu thuẫn với nghĩa vụ đang áp dụng, cần chuyển đến vai trò phụ trách xác định phạm vi và căn cứ, rồi quyết định có phương án hợp lệ nào hay không. Kết quả có thể là từ chối, chọn phương án khác, xin thay đổi hợp đồng hoặc thực hiện một quy trình chính thức khác. Không tạo một trường `legalOverride=true` dùng được cho mọi tình huống.
+If a request appears to conflict with an applicable obligation, escalate to the role responsible for determining scope and basis to decide whether any valid option exists. The result may be denial, choosing another option, seeking contract amendments, or following another formal process. Do not create a `legalOverride=true` field usable across every situation.
 
-## 3. Phân loại yêu cầu để tránh “đặc cách” sai chỗ
+## 3. Classify requests to prevent misplaced ad-hoc bypasses
 
-Một bộ phân loại hữu ích:
+A useful classification set:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Handling direction |
 |---|---|---|
-| `APPROVED_ALTERNATIVE` | Recovery code hoặc kênh hỗ trợ đã nằm trong policy | Chạy đúng luồng, ghi bằng chứng như bình thường |
-| `TEMPORARY_POLICY_EXCEPTION` | Tạm dùng phương thức đã đánh giá riêng vì một thành phần bị lỗi | Đánh giá phạm vi, phê duyệt, giới hạn thời gian và thu hồi |
-| `ACCESSIBILITY_REVIEW` | Người dùng không thể thực hiện một bước vì rào cản tiếp cận | Tìm phương án an toàn phù hợp, tránh giảm kiểm tra tùy tiện |
-| `INCIDENT_COORDINATION` | Nhiều tài khoản không recovery được do sự cố provider | Điều phối sự cố và thay đổi có kiểm soát, không duyệt tràn lan |
-| `OBLIGATION_REVIEW` | Yêu cầu liên quan nghĩa vụ pháp lý hoặc hợp đồng chưa rõ | Xác định điều kiện và thẩm quyền trước hành động |
-| `PROHIBITED_REQUEST` | Đòi xem mật khẩu, dùng lại token đã tiêu thụ, truy cập tenant khác | Từ chối; ghi nhận và điều tra nếu cần |
-| `INSUFFICIENT_EVIDENCE` | Không có cách liên kết người yêu cầu với tài khoản đủ tin cậy | Yêu cầu phương án phù hợp hoặc từ chối khôi phục |
+| `APPROVED_ALTERNATIVE` | Recovery codes or support channel already in policy | Run proper flow, record evidence normally |
+| `TEMPORARY_POLICY_EXCEPTION` | Temporarily using a separately assessed method because a component failed | Evaluate scope, approvals, time limits, and revocation |
+| `ACCESSIBILITY_REVIEW` | User cannot complete a step due to accessibility barriers | Find appropriate safe option, avoid arbitrary check reductions |
+| `INCIDENT_COORDINATION` | Many accounts unable to recover due to provider outage | Coordinate incident and controlled changes, avoid blanket approvals |
+| `OBLIGATION_REVIEW` | Request involves unclear legal or contractual obligations | Establish conditions and authority before acting |
+| `PROHIBITED_REQUEST` | Asking to view passwords, reuse consumed tokens, access another tenant | Reject; log and investigate if needed |
+| `INSUFFICIENT_EVIDENCE` | No way to link requester to account reliably enough | Request eligible options or deny recovery |
 
-Một sự cố provider không tự chứng minh tất cả người đang gọi hỗ trợ đều là chủ tài khoản. Một yêu cầu tiếp cận hợp lý cũng không đồng nghĩa người dùng phải cung cấp thêm dữ liệu nhạy cảm không cần thiết.
+A provider outage does not prove everyone calling support is an account owner. A legitimate accessibility request also does not mean the user must provide unnecessary extra sensitive data.
 
-### 3.1. Đánh giá rủi ro theo đường tấn công cụ thể
+### 3.1. Evaluate risk along concrete attack paths
 
-Đặt câu hỏi bằng hành vi quan sát được:
+Ask questions framed as observable behavior:
 
-- Kẻ biết email và thông tin công khai có thể vượt qua bước thay thế không?
-- Kênh được đề nghị có do chính người yêu cầu vừa thêm vào không?
-- Các bằng chứng có độc lập hay cùng đến từ một hộp thư có thể bị chiếm đoạt?
-- Tài khoản có quyền quản trị, thanh toán hoặc thay đổi bảo mật của người khác không?
-- Có yêu cầu đồng thời, đăng nhập lạ hoặc thay đổi kênh liên hệ gần đây không?
-- Nhân viên hỗ trợ hoặc tài khoản approver có dấu hiệu bị xâm nhập không?
-- Nếu recovery sai, có thể thu hồi quyền hoặc hạn chế thiệt hại đến đâu?
+- Can someone knowing email and public info pass the alternative step?
+- Was the proposed channel just added by the requester?
+- Are proofs independent, or do they come from the same potentially compromised mailbox?
+- Does the account hold admin, billing, or security-changing rights over others?
+- Are there concurrent requests, unusual logins, or recent contact-channel changes?
+- Do support agents or approver accounts show signs of compromise?
+- If recovery is wrong, how far can privileges be revoked or damage bounded?
 
-Không cộng số lượng giấy tờ hoặc số người đồng ý rồi coi đó là điểm tin cậy tuyệt đối. Hai bằng chứng cùng lấy từ một nguồn bị kiểm soát không phải hai lớp độc lập.
+Do not sum document counts or approver headcounts and treat that as absolute confidence. Two proofs pulled from the same controlled source are not two independent layers.
 
-## 4. Các kiểm soát giữ nguyên trong mô hình minh họa
+## 4. Controls preserved in the illustrative model
 
-Tổ chức cần xác định trước những điều kiện mà luồng ngoại lệ không được bỏ qua. Đối với thiết kế học tập này:
+Organizations must define upfront which conditions exception flows may not bypass. For this educational design:
 
-- Mọi hành động phải gắn với đúng tenant, tài khoản và recovery case.
-- Nhân viên không được yêu cầu người dùng đọc OTP, mật khẩu hoặc recovery code bí mật cho mình.
-- Phải có cách xác minh và liên kết với tài khoản phù hợp với phương án đã được chấp nhận.
-- Requester không được tự duyệt yêu cầu của chính mình.
-- Quyền ngoại lệ có phạm vi, thời gian hiệu lực, khả năng thu hồi và dấu vết.
-- Token và quyền dùng một lần vẫn phải được tiêu thụ đúng, không replay.
-- Thông báo an ninh và xử lý session vẫn được thực hiện theo policy đã phê duyệt.
-- Không vô hiệu hóa kiểm soát toàn tenant chỉ để giải quyết một trường hợp.
+- Every action must bind to the exact tenant, account, and recovery case.
+- Staff must never ask users to read out secret OTPs, passwords, or recovery codes.
+- There must be verification and account linkage matching the accepted method.
+- Requesters must never self-approve their own requests.
+- Exception permissions have scope, validity windows, revocability, and audit trails.
+- Tokens and single-use privileges must still be consumed properly without replay.
+- Security notifications and session handling still execute per approved policy.
+- Do not disable controls tenant-wide just to resolve a single case.
 
-Đây là tập bất biến của thiết kế minh họa, không phải khẳng định rằng mọi hệ thống phải có cùng một ma trận phê duyệt.
+This is the invariant set of the illustrative design, not an assertion that every system must have the exact same approval matrix.
 
-OWASP nhấn mạnh rằng quy trình reset hoặc bypass MFA có thể bị khai thác; nếu dùng hỗ trợ, cần một quy trình xác minh danh tính chặt chẽ. Bài này chuyển nguyên tắc đó thành luồng quyền có giới hạn, thay vì cho agent một nút tắt MFA chung. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+OWASP emphasizes that MFA reset or bypass workflows can be exploited; if assisted recovery is used, a rigorous identity verification process is needed. This lesson translates that principle into scoped permission flows rather than giving agents a generic MFA-off switch. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-### 4.1. Biện pháp bù đắp phải xử lý được rủi ro bị tăng
+### 4.1. Compensating controls must address the increased risk
 
-| Kiểm soát cần thay | Rủi ro bị tăng | Biện pháp có thể đánh giá |
+| Control to alter | Increased risk | Measures worth evaluating |
 |---|---|---|
-| Một kênh recovery đã đăng ký tạm không dùng được | Nhầm người yêu cầu hoặc kênh mới bị kẻ tấn công kiểm soát | Phương án xác minh khác đã đánh giá, liên kết với dữ liệu có trước yêu cầu |
-| Bỏ một bước tự động do provider lỗi | Thiếu kiểm tra mà hệ thống vốn dựa vào | Quy trình thay thế có người được đào tạo và bằng chứng tương ứng |
-| Rút ngắn thời gian chờ | Giảm cơ hội chủ tài khoản phát hiện gian lận | Chỉ xem xét trong phạm vi được phép, tăng kiểm tra độc lập và hạn chế tác động |
-| Cấp quyền đăng ký authenticator mới | Kẻ tấn công có thể chiếm quyền lâu dài | Recovery session hạn chế, gắn đúng tài khoản và quản lý việc thu hồi |
-| Cho xử lý khẩn ngoài giờ | Ít người kiểm tra và dễ bị áp lực xã hội | Danh sách approver trực, phân tách vai trò, quyền tạm thời và giám sát |
+| Registered recovery channel temporarily unavailable | Wrong requester or new channel controlled by attacker | Assessed alternative verification linked to data predating the request |
+| Skipping an automated step due to provider failure | Missing check the system relied upon | Alternative workflow with trained staff and matching evidence |
+| Shortening wait window | Reduces account owner's window to detect fraud | Consider only within allowed scope; add independent checks and limit impact |
+| Granting permission to enroll new authenticator | Attacker may gain persistent control | Restricted recovery session, exact account binding, and managed revocation |
+| Allowing off-hours emergency handling | Fewer reviewers and higher social-engineering pressure | On-call approver roster, separation of duties, temporary rights, and monitoring |
 
-“Có quản lý duyệt”, “có log” hoặc “có CAPTCHA” không tự bù được cho việc thiếu bằng chứng liên kết người yêu cầu với tài khoản. Phải giải thích biện pháp nào chặn đường tấn công nào và còn rủi ro gì.
+"Manager approved", "has logs", or "has CAPTCHA" does not compensate for missing proof linking the requester to the account. Explain which measure blocks which attack path and what residual risk remains.
 
-## 5. Hồ sơ ngoại lệ là một quyết định có cấu trúc
+## 5. An exception record is a structured decision
 
-Một hồ sơ cần có đủ ngữ cảnh để người khác tái dựng quyết định:
+A record needs enough context for someone else to reconstruct the decision:
 
 ```json
 {
@@ -153,85 +153,85 @@ Một hồ sơ cần có đủ ngữ cảnh để người khác tái dựng quy
 }
 ```
 
-Khoảng 30 phút chỉ là giả định cho ví dụ. Phải chọn thời gian theo loại hành động và policy; không xem đó là mức tiêu chuẩn.
+The 30-minute window is merely an assumption for the example. Choose durations based on action type and policy; do not treat it as a standard threshold.
 
-Hồ sơ không chứa mật khẩu, OTP, reset token, ảnh giấy tờ hoặc bản sao không lọc của cuộc hội thoại. Dùng tham chiếu tới bằng chứng được bảo vệ và có lịch lưu riêng. Trường văn bản tự do cần giới hạn, hướng dẫn nhập và xử lý dữ liệu nhạy cảm.
+Records must exclude passwords, OTPs, reset tokens, ID photos, or unfiltered chat transcripts. Use references to protected evidence with separate retention schedules. Free-text fields require length limits, entry guidance, and sensitive-data handling.
 
-`requestedAlternative` là đề nghị, chưa phải quyền thực thi. `requiredApproverRoles` cũng chỉ mô tả yêu cầu; quyết định cuối phải dựa trên các approval thực sự, quyền hiện tại của approver và version hồ sơ họ đã xem.
+`requestedAlternative` is a proposal, not execution authority. `requiredApproverRoles` also merely states requirements; final decisions must rely on actual approvals, current approver permissions, and the exact record version they reviewed.
 
-## 6. Vòng đời xử lý ngoại lệ
+## 6. Exception handling lifecycle
 
-Một vòng đời tường minh giúp tránh tình trạng ticket đã đóng nhưng quyền bypass vẫn còn hoạt động.
+An explicit lifecycle prevents closed tickets from leaving bypass privileges active.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> CLASSIFIED: Xác định loại và baseline
-    CLASSIFIED --> REJECTED: Yêu cầu không được phép
-    CLASSIFIED --> NEEDS_EVIDENCE: Thiếu bằng chứng phù hợp
-    NEEDS_EVIDENCE --> CLASSIFIED: Bổ sung và đánh giá lại
-    CLASSIFIED --> PENDING_APPROVAL: Đủ điều kiện trình duyệt
-    PENDING_APPROVAL --> REJECTED: Không chấp nhận rủi ro
-    PENDING_APPROVAL --> APPROVED: Đủ approval hợp lệ
-    APPROVED --> EXPIRED: Hết thời gian trước khi thực thi
-    APPROVED --> REVOKED: Rủi ro hoặc điều kiện thay đổi
-    APPROVED --> EXECUTING: Cấp quyền và nhận thực thi
-    EXECUTING --> REMEDIATION_REQUIRED: Kết quả chưa đầy đủ
-    EXECUTING --> EXECUTED: Hoàn tất phạm vi được phép
-    EXECUTED --> CLOSED: Kiểm tra điều kiện sau thực thi
-    REMEDIATION_REQUIRED --> CLOSED: Xử lý và xác minh xong
+    REQUESTED --> CLASSIFIED: Determine type and baseline
+    CLASSIFIED --> REJECTED: Request not permitted
+    CLASSIFIED --> NEEDS_EVIDENCE: Missing suitable evidence
+    NEEDS_EVIDENCE --> CLASSIFIED: Supplement and re-evaluate
+    CLASSIFIED --> PENDING_APPROVAL: Eligible for review submission
+    PENDING_APPROVAL --> REJECTED: Risk not accepted
+    PENDING_APPROVAL --> APPROVED: Sufficient valid approvals
+    APPROVED --> EXPIRED: Window elapsed before execution
+    APPROVED --> REVOKED: Risk or conditions changed
+    APPROVED --> EXECUTING: Grant issued and execution claimed
+    EXECUTING --> REMEDIATION_REQUIRED: Incomplete outcome
+    EXECUTING --> EXECUTED: Permitted scope completed
+    EXECUTED --> CLOSED: Post-execution conditions verified
+    REMEDIATION_REQUIRED --> CLOSED: Resolved and verified
 ```
 
-Sơ đồ là mô hình khái niệm. Triển khai cần thêm các trạng thái retry, hủy và chuyển xử lý sự cố theo kiến trúc cụ thể.
+The diagram is a conceptual model. Real implementations also need retry, cancellation, and incident-escalation states matching the specific architecture.
 
-### 6.1. Tiếp nhận và phân loại
+### 6.1. Intake and classification
 
-Agent hỗ trợ thu thập loại vấn đề và phạm vi cần giúp, không tự hứa kết quả. Dịch vụ xác định tài khoản theo quy trình riêng tư phù hợp; phản hồi công khai không tiết lộ quá mức tài khoản có tồn tại, có MFA hay đang ở diện điều tra.
+Support agents gather problem type and requested scope without promising outcomes. Services identify accounts under proper privacy workflows; public responses must avoid over-disclosing whether an account exists, has MFA, or is under investigation.
 
-Yêu cầu phải đi qua cùng cổng quản lý dù đến từ email nội bộ, cuộc gọi của lãnh đạo hoặc một tenant lớn. Tin nhắn riêng không tự trở thành phê duyệt có thể thực thi.
+Requests must enter through the same managed portal even if they arrive via internal email, executive calls, or a large tenant. Private chat messages do not automatically become executable approvals.
 
-### 6.2. Đánh giá và phê duyệt
+### 6.2. Evaluation and approval
 
-Người đánh giá xem baseline, phương án thay thế và bằng chứng. Nếu đủ điều kiện, họ trình một đề xuất cụ thể: hành động nào, đối tượng nào, trong bao lâu, điều kiện trước và sau là gì.
+Reviewers inspect baseline, alternatives, and evidence. If eligible, they submit a concrete proposal: which action, which target, for how long, and what pre/post-conditions apply.
 
-Approver cần thấy phần thay đổi so với baseline và rủi ro còn lại. Một giao diện chỉ có “Approve customer recovery” dễ che giấu việc đề xuất đồng thời gỡ MFA, đổi email và cấp session đầy đủ.
+Approvers must see what differs from baseline and what residual risk remains. A UI showing only "Approve customer recovery" can easily hide proposals that simultaneously remove MFA, change email, and issue full sessions.
 
-Nếu sửa tài khoản, phương thức, phạm vi, thời gian hoặc biện pháp bù đắp sau khi được duyệt, phải tăng revision và xác định các approval nào cần lấy lại. Không dùng chữ ký cũ cho nội dung mới.
+If account, method, scope, duration, or compensating controls change after approval, increment the revision and determine which approvals must be re-acquired. Do not apply old sign-offs to new content.
 
-### 6.3. Thực thi và đóng hồ sơ
+### 6.3. Execution and case closure
 
-Sau khi đủ approval, hệ thống mới có thể tạo quyền thực thi hẹp. Khi quyền được dùng, service kiểm tra lại trạng thái hiện tại trước khi cam kết thao tác.
+Only after sufficient approvals can the system mint narrow execution privileges. When used, services re-verify current state before committing operations.
 
-Đóng hồ sơ cần đối chiếu:
+Closing a record requires verifying:
 
-- Hành động thực tế khớp với hành động được duyệt.
-- Token, recovery session hoặc grant tạm được tiêu thụ hoặc thu hồi đúng.
-- Việc thay authenticator và xử lý session hoàn tất theo policy.
-- Thông báo được yêu cầu gửi và trạng thái liên quan được ghi nhận.
-- Không còn cấu hình bypass, feature flag hoặc quyền quản trị tạm ngoài phạm vi.
-- Bằng chứng và kế hoạch khắc phục có chủ sở hữu, lịch rà soát phù hợp.
+- Actual action matches approved action.
+- Tokens, recovery sessions, or temporary grants are properly consumed or revoked.
+- Authenticator replacement and session handling completed per policy.
+- Required notifications were dispatched and related statuses recorded.
+- No leftover bypass configs, feature flags, or out-of-scope temporary admin rights remain.
+- Evidence and remediation plans have owners and proper review schedules.
 
-Đóng ticket hỗ trợ không phải là bằng chứng cho tất cả các điều kiện trên.
+Closing a support ticket is not evidence of all conditions above.
 
-## 7. Phân tách vai trò và thẩm quyền quyết định
+## 7. Separation of roles and decision authority
 
-Ma trận dưới đây là ví dụ tổ chức, không phải yêu cầu pháp luật chung:
+The matrix below is an organizational example, not a universal legal mandate:
 
-| Vai trò | Trách nhiệm | Giới hạn |
+| Role | Responsibilities | Limits |
 |---|---|---|
-| Support requester | Tiếp nhận, định vị hồ sơ, ghi lý do có cấu trúc | Không tự cấp lại quyền truy cập |
-| Identity reviewer | Đánh giá bằng chứng và phương án xác minh | Không mặc định là người chấp nhận mọi rủi ro kinh doanh |
-| Security reviewer | Xem đường tấn công, session, phạm vi và biện pháp bù đắp | Không tự xác định ngoại lệ pháp lý khi ngoài thẩm quyền |
-| Service risk owner | Chấp nhận phần rủi ro được giao và kế hoạch khắc phục | Không vượt giới hạn của nghĩa vụ áp dụng |
-| Privacy hoặc legal reviewer | Xác định vấn đề thuộc chuyên môn khi phát sinh | Không cần tham gia mọi ca theo cùng một khuôn máy móc |
-| Recovery executor | Service thực hiện hành động đã được cho phép | Không tự mở rộng tài khoản, phương thức hoặc thời gian |
-| Independent reviewer | Kiểm tra kết quả và xu hướng lạm dụng | Không sửa lịch sử để hợp thức hóa quyết định |
+| Support requester | Intake, locate case, record structured rationale | Cannot self-grant restored access |
+| Identity reviewer | Evaluate evidence and verification options | Not automatically empowered to accept all business risks |
+| Security reviewer | Examine attack paths, sessions, scope, and compensating controls | Cannot determine legal exceptions outside authority |
+| Service risk owner | Accept delegated risk and remediation plans | Cannot exceed bounds of applicable obligations |
+| Privacy or legal reviewer | Resolve specialist questions when raised | Need not join every case in one rigid mold |
+| Recovery executor | Service performing authorized actions | Cannot expand account, method, or duration on its own |
+| Independent reviewer | Inspect outcomes and abuse trends | Cannot rewrite history to legitimize decisions |
 
-### 7.1. Hai approval phải độc lập theo mô hình được chọn
+### 7.1. Two approvals must be independent under the chosen model
 
-Nếu policy yêu cầu hai người, hệ thống phải kiểm tra hai actor khác nhau, có vai trò phù hợp và không trùng requester. Hai tài khoản do cùng người kiểm soát hoặc một tài khoản dùng chung không tự tạo phân tách trách nhiệm.
+If policy requires two people, the system must verify two distinct actors with matching roles and neither matching the requester. Two accounts controlled by one person or a shared account do not create separation of duties.
 
-Approval nên có:
+Approvals should include:
 
 ```text
 approvalId
@@ -246,21 +246,21 @@ validUntil
 authenticationContextRef
 ```
 
-`reviewedProposalDigest` giúp liên kết với nội dung được xem; tính toàn vẹn của chính approval vẫn cần được bảo vệ. Không tin một digest do client tùy ý gửi mà không đối chiếu với proposal do server quản lý.
+`reviewedProposalDigest` links to the inspected content; integrity of the approval itself still needs protection. Do not trust an arbitrary client-sent digest without reconciling against the server-managed proposal.
 
-Khi approver mất quyền, tài khoản bị khóa hoặc hồ sơ thay đổi, hệ thống phải áp dụng quy tắc vô hiệu hóa tương ứng. Cache quyền cũ không nên cho phép tiếp tục duyệt một recovery nhạy cảm.
+When an approver loses permissions, their account is locked, or the record changes, apply corresponding invalidation rules. Stale permission caches must not allow approving sensitive recovery actions.
 
-### 7.2. Approver vắng mặt không làm thay đổi tiêu chuẩn danh tính
+### 7.2. Absent approvers do not alter identity standards
 
-Chuẩn bị trước danh sách trực và cơ chế ủy quyền có phạm vi. Nếu không có người có thẩm quyền và không có quy trình khẩn đã được phê duyệt, kết quả phù hợp có thể là giữ yêu cầu chờ hoặc chuyển sang phương án an toàn khác.
+Prepare on-call rosters and scoped delegation mechanisms in advance. If no authorized person is available and no approved emergency workflow exists, the right outcome may be holding the request pending or routing to another safe option.
 
-Áp lực thời gian phải được ghi như bối cảnh vận hành, không chuyển thành bằng chứng xác thực. Một quản lý biết người dùng đang cần tiền hay đang đi công tác không chứng minh người gọi đúng là người đó.
+Time pressure must be logged as operational context, not converted into authentication evidence. A manager knowing a user needs funds or is traveling does not prove the caller is that person.
 
-## 8. Từ approval đến quyền thực thi có giới hạn
+## 8. From approval to bounded execution privilege
 
-### 8.1. Không dùng cờ bypass chung
+### 8.1. Do not use generic bypass flags
 
-Các thiết kế như sau tạo rủi ro lớn:
+Designs like the following create severe risk:
 
 ```text
 account.mfaBypass = true
@@ -268,9 +268,9 @@ tenant.disableRecoveryChecks = true
 supportAgent.canResetAnyAccount = true
 ```
 
-Chúng thường thiếu giới hạn hành động, thời gian và liên kết với case. Nếu một flag tồn tại trong hệ thống, phải có thiết kế quản trị riêng, kiểm soát phạm vi và bằng chứng thu hồi; không xem đó là cơ chế mặc định cho ngoại lệ.
+They typically lack action bounds, time limits, and case linkage. If any flag exists in a system, it requires dedicated governance, scope control, and revocation evidence; never treat it as the default mechanism for exceptions.
 
-Một **exception grant** hẹp có thể biểu diễn:
+A narrow **exception grant** can be represented as:
 
 ```json
 {
@@ -290,128 +290,128 @@ Một **exception grant** hẹp có thể biểu diễn:
 }
 ```
 
-Grant này có thể là record phía server và một tham chiếu ngẫu nhiên. Không nhất thiết phải dùng JWT. Nếu dùng token tự chứa, chữ ký và expiry không tự giải quyết việc thu hồi tức thời, dùng một lần hoặc thay đổi trạng thái ngoại lệ.
+This grant can be a server-side record paired with a random reference. JWTs are not mandatory. If using self-contained tokens, signatures and expiry do not solve instant revocation, single-use enforcement, or exception state changes on their own.
 
-### 8.2. Grant không phải bằng chứng danh tính
+### 8.2. Grants are not identity evidence
 
-Approval nội bộ là quyền cho service thực hiện một hành động dưới các điều kiện nhất định. Nó không thay thế việc kiểm tra người dùng hoặc chứng minh quyền kiểm soát kênh được phương án recovery yêu cầu.
+Internal approval is authorization for a service to perform an action under specific conditions. It does not replace checking the user or proving channel control required by the recovery method.
 
-Một thiết kế nên tách:
+A design should separate:
 
-- Phiên làm việc của nhân viên nội bộ.
-- Hồ sơ phê duyệt ngoại lệ.
-- Recovery session của người dùng với quyền hạn chế.
-- Grant giữa các service để thực hiện đúng hành động.
+- Internal staff work sessions.
+- Exception approval records.
+- User recovery sessions with restricted permissions.
+- Service-to-service grants to execute the exact action.
 
-Không gửi grant nội bộ cho người dùng rồi coi bất kỳ ai cầm grant là chủ tài khoản. Tham chiếu mà người dùng nhận để tiếp tục luồng cũng phải được bảo vệ, có hạn, chống đoán và gắn đúng ngữ cảnh.
+Do not send an internal grant to users and treat whoever holds it as the account owner. References users receive to continue flows must also be protected, expiring, unguessable, and bound to exact context.
 
-### 8.3. Kiểm tra tại thời điểm thực thi
+### 8.3. Verify at execution time
 
-Executor cần kiểm tra lại:
+The executor must re-verify:
 
-1. Tenant, tài khoản, recovery case, audience và action khớp hoàn toàn.
-2. Ngoại lệ còn `APPROVED`, đúng revision và chưa bị thu hồi.
-3. Thời gian nằm trong cửa sổ hiệu lực.
-4. Đủ approval hợp lệ theo rule hiện hành cho proposal đó.
-5. Điều kiện xác minh và biện pháp bù đắp vẫn được đáp ứng.
-6. Không có thay đổi an ninh mới buộc đánh giá lại.
-7. Grant chưa dùng và không có một execution khác đang cam kết.
+1. Tenant, account, recovery case, audience, and action match completely.
+2. Exception remains `APPROVED`, at the exact revision, and unrevoked.
+3. Current time falls within the validity window.
+4. Sufficient valid approvals exist under current rules for that proposal.
+5. Verification conditions and compensating controls remain satisfied.
+6. No new security changes force re-evaluation.
+7. Grant is unused and no other execution is currently committing.
 
-Sau đó mới tiêu thụ grant theo cơ chế nguyên tử hoặc giao thức có kiểm soát cạnh tranh.
+Only then consume the grant via atomic mechanics or concurrency-controlled protocols.
 
-Kiểm tra ở UI không đủ. Một yêu cầu API trực tiếp, retry từ queue hoặc worker cũ phải đi qua cùng logic phân quyền.
+UI-only checks are insufficient. Direct API calls, queue retries, or stale workers must traverse the same authorization logic.
 
-### 8.4. Dùng một lần và retry phải đi cùng nhau
+### 8.4. Single-use and retries must work together
 
-Giả sử hệ thống đánh dấu grant đã dùng rồi mất mạng trước khi nhận kết quả. Người dùng retry không nên vô tình tạo một lần gỡ MFA thứ hai, nhưng cũng không nên mất khả năng biết thao tác trước đã thành công hay chưa.
+Suppose the system marks a grant used and then loses network connectivity before returning the result. A user retry should not accidentally trigger a second MFA removal, yet also must not lose visibility into whether the prior operation succeeded.
 
-Có thể dùng `executionId` hoặc idempotency key gắn với grant và nội dung hành động. Cùng execution hợp lệ trả lại trạng thái đã ghi; một nội dung khác dùng lại grant bị từ chối.
+An `executionId` or idempotency key bound to the grant and action payload can be used. The same valid execution returns the recorded state; a different payload attempting to reuse the grant is rejected.
 
-Nếu thao tác chỉ thay đổi một database, có thể đặt claim grant, cập nhật authenticator và ghi execution trong cùng transaction phù hợp. Với nhiều service, cần trạng thái bền vững, outbox và quy tắc xử lý lỗi từng phần. Không được tuyên bố “exactly once” chỉ vì có một cột `used=true`.
+If the operation modifies only one database, grant claiming, authenticator updates, and execution recording can share an appropriate transaction. Across multiple services, durable state, outboxes, and partial-failure rules are needed. Never claim "exactly once" merely because a `used=true` column exists.
 
-## 9. Hậu điều kiện: ngoại lệ kết thúc, rủi ro còn phải được quản lý
+## 9. Post-conditions: once the exception ends, residual risk still needs management
 
-### 9.1. Recovery session chỉ có quyền cần thiết
+### 9.1. Recovery sessions hold only necessary privileges
 
-Một phiên dùng để đăng ký authenticator mới không nên mặc định được đổi địa chỉ nhận tiền, xem mọi tài liệu hoặc xuất dữ liệu nhạy cảm. Phân quyền recovery khác với quyền truy cập đầy đủ sau khi hoàn tất xác thực theo policy.
+A session used to enroll a new authenticator should not by default change payout addresses, view all documents, or export sensitive data. Recovery authorization differs from full access after policy-compliant authentication.
 
-Với tài khoản rủi ro cao, tổ chức có thể đánh giá thêm giới hạn giao dịch hoặc thời gian chờ đã được phê duyệt. Cần nói rõ đây là kiểm soát bổ sung, không tự coi chúng bù được cho thiếu xác minh danh tính.
+For high-risk accounts, organizations can evaluate additional transaction limits or approved waiting periods. Explicitly note these are supplemental controls—never assume they compensate for missing identity verification.
 
-### 9.2. Session và token cũ
+### 9.2. Old sessions and tokens
 
-Luồng sau thực thi phải có quyết định rõ về authenticator bị mất, session hiện có, refresh token và các yêu cầu recovery còn treo. Không gộp tất cả bằng nhãn “reset completed”.
+Post-execution flows must make explicit decisions on lost authenticators, existing sessions, refresh tokens, and dangling recovery requests. Do not lump everything under a "reset completed" label.
 
-Trong tình huống nghi ngờ xâm nhập, OWASP khuyến nghị xem recovery cùng việc vô hiệu hóa các session và liên kết hoặc mã recovery còn hiệu lực, để chúng không khôi phục quyền của kẻ tấn công. Phạm vi xử lý cụ thể phải được thiết kế và ghi nhận theo policy của dịch vụ. [OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
+In suspected-compromise situations, OWASP recommends pairing recovery with invalidating active sessions and any still-valid recovery links or codes so they cannot restore attacker access. Exact handling scope must be designed and documented per service policy. [OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
 
-Nếu thu hồi session bất đồng bộ, hồ sơ cần phân biệt “đã yêu cầu” với “đã xác nhận”. Hệ thống có thể cần chặn các hành động rủi ro cho đến khi điều kiện sau recovery được đáp ứng.
+If session revocation runs asynchronously, records must distinguish "requested" from "confirmed". The system may need to block risky actions until post-recovery conditions are met.
 
-### 9.3. Hết hạn grant không tự đảo ngược tác động
+### 9.3. Grant expiration does not undo effects
 
-Khi grant hết hạn, nó không được dùng cho hành động mới. Nhưng nếu một authenticator mới đã được đăng ký, credential đó không tự biến mất chỉ vì grant đã hết hạn.
+Once a grant expires, it cannot be used for new actions. Yet if a new authenticator was already enrolled, that credential does not vanish merely because the grant expired.
 
-Muốn thu hồi tác động, phải thực hiện một hành động riêng theo policy: vô hiệu hóa authenticator liên quan, thu hồi session, bảo vệ tài khoản và phối hợp xử lý sự cố. Việc rollback cũng phải thận trọng để không khôi phục một thiết bị đã bị báo mất hoặc làm hại chủ tài khoản thật.
+To reverse effects, perform a separate policy-driven action: disable the relevant authenticator, revoke sessions, secure the account, and coordinate incident handling. Rollbacks must also be careful not to restore a device already reported lost or harm the rightful owner.
 
-Đây là lý do phải phân biệt `expiresAt` của quyền thực thi với thời gian tồn tại của thay đổi mà quyền đó cho phép.
+That is why execution-privilege `expiresAt` must be distinguished from the lifetime of changes that privilege authorized.
 
-## 10. Ngoại lệ khẩn, sự cố diện rộng và khả năng tiếp cận
+## 10. Emergency exceptions, wide outages, and accessibility
 
-### 10.1. Khẩn cấp phải có thiết kế từ trước
+### 10.1. Emergencies require pre-built design
 
-“Break glass” là một cơ chế truy cập khẩn được quản trị, thường phục vụ tính liên tục vận hành. Nó không tự trở thành phương thức recovery hợp lệ cho mọi tài khoản người dùng.
+"Break glass" is a governed emergency access mechanism, typically serving operational continuity. It does not automatically become a valid recovery method for arbitrary end-user accounts.
 
-Nếu dịch vụ có quy trình khẩn, cần xác định trước loại sự kiện được kích hoạt, người có quyền, giới hạn hành động, thời gian, cơ chế cảnh báo và rà soát. Rà soát sau sự kiện giúp phát hiện sai sót; nó không làm cho một hành động không có thẩm quyền trước đó trở nên hợp lệ.
+If a service maintains an emergency procedure, predefine triggering event classes, authorized actors, action bounds, durations, alerting, and reviews. Post-event reviews catch mistakes; they do not retroactively validate an unauthorized action.
 
-### 10.2. Provider lỗi diện rộng
+### 10.2. Widespread provider outages
 
-Thay vì tạo hàng nghìn ticket “bypass MFA”, có thể dùng một incident làm hồ sơ phối hợp và một phương án tạm đã được đánh giá. Mỗi lần recovery vẫn cần liên kết với tài khoản, kết quả kiểm tra và execution riêng.
+Instead of opening thousands of "bypass MFA" tickets, use one incident as a coordination record and one assessed temporary option. Each recovery must still bind to its own account, verification results, and execution record.
 
-Phải có giới hạn số lượng hoặc tốc độ phù hợp, kill switch cho phương án tạm, thông báo cho đội giám sát và ngày kết thúc. Feature flag phải có scope rõ; rollout toàn tenant chỉ được thực hiện nếu chính phạm vi đó đã được duyệt.
+Enforce suitable volume or rate limits, a kill switch for the temporary option, notifications to monitoring teams, and an end date. Feature flags require explicit scope; tenant-wide rollouts occur only if that exact scope was approved.
 
-### 10.3. Khả năng tiếp cận
+### 10.3. Accessibility
 
-Một người không dùng được camera, không có điện thoại phù hợp hoặc không thao tác được trên giao diện không tự mang rủi ro gian lận cao hơn chỉ vì rào cản đó. Thiết kế nên có phương án tiếp cận đã đánh giá và hỗ trợ bằng ngôn ngữ dễ hiểu.
+Someone unable to use a camera, lacking a compatible phone, or unable to complete a UI step does not carry higher fraud risk merely due to that barrier. Designs should provide assessed accessible options and plain-language support.
 
-Tuy nhiên, nhân viên không được tùy tiện thay bằng câu hỏi thông tin công khai hoặc yêu cầu gửi thêm giấy tờ qua kênh không bảo vệ. Cần đo các điểm gây bế tắc và cải thiện policy, thay vì biến “đặc cách” thành cách thường xuyên duy nhất để sử dụng dịch vụ.
+However, staff must not arbitrarily substitute public knowledge questions or ask for extra documents over unprotected channels. Measure friction points and improve policy rather than making "ad-hoc exceptions" the only routine way to use the service.
 
-## 11. Bằng chứng và dấu vết tuân thủ của ngoại lệ
+## 11. Evidence and compliance trails for exceptions
 
-Một audit trail hữu ích phải nối được ba lớp:
+A useful audit trail must link three layers:
 
 ```text
-Baseline và đề xuất
-    -> đánh giá rủi ro, approval và grant
-    -> hành động thực tế và hậu điều kiện
+Baseline and proposal
+    -> risk assessment, approvals, and grant
+    -> actual actions and post-conditions
 ```
 
-### 11.1. Sự kiện cần ghi nhận
+### 11.1. Events to record
 
-| Sự kiện | Nội dung nên có |
+| Event | Recommended contents |
 |---|---|
-| Tiếp nhận | Case, tenant, loại yêu cầu, nguồn tiếp nhận và thời gian |
-| Phân loại | Baseline version, control bị ảnh hưởng, kết quả phân loại |
-| Bổ sung bằng chứng | Tham chiếu manifest, nguồn và kết quả đánh giá |
-| Phê duyệt hoặc từ chối | Actor, vai trò, revision, quyết định, lý do có cấu trúc |
-| Thay đổi đề xuất | Field thay đổi, người thay, revision mới và approval bị vô hiệu |
-| Cấp grant | Scope, action, cửa sổ hiệu lực, profile và ID tương quan |
-| Thực thi | Execution ID, grant ID, kết quả và thay đổi thực tế |
-| Thu hồi hoặc hết hạn | Nguyên nhân, thời điểm, công việc đang chạy cần xử lý |
-| Hoàn tất | Kết quả session, thông báo, kế hoạch khắc phục và người kiểm tra |
+| Intake | Case, tenant, request type, intake source, and timestamp |
+| Classification | Baseline version, affected control, classification result |
+| Evidence addition | Manifest reference, source, and evaluation outcome |
+| Approval or denial | Actor, role, revision, decision, structured reason |
+| Proposal change | Changed fields, editor, new revision, and invalidated approvals |
+| Grant issuance | Scope, action, validity window, profile, and correlation ID |
+| Execution | Execution ID, grant ID, outcome, and actual change |
+| Revocation or expiration | Cause, timestamp, in-flight jobs needing handling |
+| Closure | Session results, notifications, remediation plan, and verifier |
 
-Phải có event cho từ chối và thử thực thi trái phép, không chỉ các ngoại lệ đã thành công. Tuy nhiên, không ghi mật khẩu, OTP, private key, bearer token hoặc ảnh giấy tờ vào log để tăng “độ đầy đủ”.
+Record events for rejections and unauthorized execution attempts, not only successful exceptions. However, do not log passwords, OTPs, private keys, bearer tokens, or ID images in the name of "completeness".
 
-### 11.2. Thu thập vừa đủ và bảo vệ truy cập
+### 11.2. Proportionate collection and access protection
 
-Một kết luận kiểm tra có cấu trúc và tham chiếu tài liệu có thể phù hợp hơn sao chép toàn bộ hồ sơ vào nhiều ticket. Ai xem được bằng chứng, xuất được dữ liệu hoặc sửa metadata vòng đời cũng cần được kiểm soát.
+Structured verification conclusions and document references often beat duplicating full files across multiple tickets. Who can view evidence, export data, or alter lifecycle metadata must also be controlled.
 
-Thời gian lưu cho quyết định ngoại lệ, tài liệu gốc, event execution và bản xuất có thể khác nhau. Mỗi loại cần mục đích, hạn và quy trình xử lý theo policy đã duyệt; không mặc định lưu vĩnh viễn vì hồ sơ mang nhãn “compliance”.
+Retention durations for exception decisions, raw documents, execution events, and exports may differ. Each class needs purpose, duration, and disposal workflows per approved policy; never retain forever merely because a record carries a "compliance" label.
 
-Việc chỉnh sửa sau sự kiện nên tạo một sự kiện bổ sung thể hiện nội dung đính chính. Không viết lại actor, thời gian hoặc lý do ban đầu để làm quyết định cũ có vẻ hợp lệ.
+Post-event corrections should append a supplemental event stating the amendment. Do not rewrite original actors, timestamps, or reasons to make an old decision look valid.
 
-## 12. Ví dụ Java: cổng kiểm tra trước khi nhận execution
+## 12. Java example: pre-claim execution guard
 
-Ví dụ Java 17 dưới đây minh họa điều kiện để **đề nghị claim grant**. Các object phải được service nạp từ nguồn tin cậy; approval đã được xác nhận có đủ vai trò, độc lập và đúng proposal trước khi tạo snapshot.
+The Java 17+ example below illustrates conditions to **propose claiming a grant**. Objects must be loaded by the service from trusted sources; approvals must already be verified for required roles, independence, and exact proposal before constructing snapshots.
 
-Hàm không tự xác minh danh tính, không cấp quyền qua dữ liệu do client khai báo, và không thực hiện thao tác nguyên tử. Mục đích là làm rõ các ràng buộc phạm vi, revision và thời gian.
+The function does not verify identity itself, does not authorize via client-asserted fields, and does not perform atomic writes. Its purpose is clarifying scope, revision, and time constraints.
 
 ```java
 import java.time.Instant;
@@ -515,171 +515,171 @@ public final class ExceptionExecutionGuard {
 }
 ```
 
-### 12.1. Đọc đúng ranh giới thời gian
+### 12.1. Reading time boundaries accurately
 
-Khoảng hiệu lực của grant là `[notBefore, expiresAt)`: được xem xét tại `notBefore`, bị từ chối đúng tại `expiresAt`. Approval cũng phải còn hiệu lực.
+The grant validity interval is `[notBefore, expiresAt)`: eligible at `notBefore`, rejected exactly at `expiresAt`. The approval must also remain valid.
 
-Nếu approval hết hạn trước grant, điều kiện approval vẫn chặn. Không lấy expiry dài hơn giữa hai đối tượng để kéo dài quyền.
+If the approval expires before the grant, the approval condition still blocks execution. Never take the longer expiry of the two objects to extend privileges.
 
-`authorizedRequestScope` là phạm vi đã qua phân quyền của request, không phải một object nhận nguyên từ JSON rồi coi là đáng tin. Nếu client có thể tự đặt tenant hoặc account mà service không đối chiếu quyền, phép so sánh trong hàm không bảo vệ được hệ thống.
+`authorizedRequestScope` is the request's already-authorized scope, not an object deserialized directly from JSON and trusted blindly. If a client can supply arbitrary tenants or accounts without service authorization checks, comparisons inside this function cannot protect the system.
 
-### 12.2. Kết quả đủ điều kiện chưa phải authorization cuối cùng
+### 12.2. Eligible result is not final authorization
 
-Giữa lúc guard trả về và lúc thực thi, approver có thể bị thu hồi quyền, ngoại lệ bị hủy hoặc tài khoản chuyển sang trạng thái nghi ngờ xâm nhập.
+Between guard evaluation and execution, an approver may lose permissions, the exception may be canceled, or the account may enter suspected-compromise state.
 
-Tại điểm claim, service cần phối hợp:
+At the claim point, the service must coordinate:
 
-1. Đọc hoặc khóa các trạng thái có liên quan theo giao thức được chọn.
-2. Đối chiếu revision, trạng thái approval, grant và điều kiện rủi ro.
-3. Claim duy nhất cho execution có ID xác định.
-4. Cam kết thay đổi hoặc ghi công việc bền vững để thực thi.
-5. Lưu kết quả để retry cùng execution trả lại đúng trạng thái.
+1. Read or lock relevant states under the chosen protocol.
+2. Reconcile revision, approval status, grant state, and risk conditions.
+3. Claim uniquely for an execution with a defined ID.
+4. Commit the change or record durable work to execute.
+5. Persist results so retries with the same execution return the exact prior state.
 
-Một phép cập nhật có điều kiện trên grant có thể hỗ trợ chống hai worker tiêu thụ đồng thời, nhưng phải phối hợp với trạng thái ngoại lệ và thu hồi. Chỉ cập nhật `ISSUED -> CLAIMED` mà không kiểm soát trạng thái liên quan vẫn có race.
+A conditional update on the grant helps prevent two workers from consuming concurrently, yet must coordinate with exception and revocation states. Updating `ISSUED -> CLAIMED` alone without checking related states still leaves races.
 
-Nếu request retry khi grant đã `CONSUMED`, hệ thống có thể trả kết quả execution trước đó sau khi kiểm tra scope và idempotency. Không chạy lại hàm rồi cấp grant mới tự động chỉ để làm retry “thành công”.
+If a request retries after the grant is `CONSUMED`, the system may return the prior execution result after verifying scope and idempotency. Never re-run the workflow and auto-issue a new grant just to make a retry "succeed".
 
-### 12.3. Phần còn lại của triển khai
+### 12.3. The rest of an implementation
 
-Ví dụ chưa bao gồm policy engine, xác thực approver, xác minh người dùng, chống CSRF, bảo vệ kênh service, xử lý session hoặc lưu audit. Những phần đó phải được triển khai tương ứng; không có một guard đơn lẻ nào thay thế toàn bộ luồng ngoại lệ.
+This example excludes policy engines, approver authentication, user verification, CSRF protection, service-channel security, session handling, and audit logging. Those parts must be implemented accordingly; no single guard replaces the entire exception workflow.
 
-Một thiết kế dùng token có chữ ký vẫn cần kiểm tra issuer, audience và thuật toán được cho phép, đồng thời đối chiếu trạng thái thu hồi và dùng một lần khi policy yêu cầu. Không coi các field trong token là đúng chỉ vì đã giải mã được JSON.
+A design using signed tokens still must check issuer, audience, and allowed algorithms, while reconciling revocation and single-use state when policy requires. Do not trust fields inside a token merely because JSON decoded cleanly.
 
-## 13. Tình huống xuyên suốt: mất MFA khi provider gặp sự cố
+## 13. End-to-end scenario: lost MFA during a provider outage
 
-Giả sử một nền tảng có phương án xác minh hỗ trợ dành cho tài khoản đã được xác minh trước đó. Một provider đang gián đoạn; đội vận hành đề nghị áp dụng profile thay thế đã được đánh giá cho một trường hợp cụ thể.
+Suppose a platform has an assisted verification option for previously verified accounts. A provider is experiencing an outage; operations proposes applying an assessed alternative profile for a concrete case.
 
-### 13.1. Yêu cầu ban đầu
+### 13.1. Initial request
 
-Người gọi biết email, tên, lịch sử mua hàng và nói rằng đã mất điện thoại. Họ đề nghị đổi email recovery sang địa chỉ mới rồi gỡ MFA.
+The caller knows the email, name, and purchase history, and states they lost their phone. They ask to change the recovery email to a new address and then remove MFA.
 
-Các thông tin này có thể là ngữ cảnh, nhưng chưa đủ để kết luận quyền sở hữu. Việc đổi kênh và dùng chính kênh mới để xác minh tạo vòng tin cậy do người yêu cầu tự xây.
+These details provide context, yet do not suffice to establish ownership. Changing the channel and using that very new channel to verify creates a self-constructed trust loop.
 
-Agent ghi nhận yêu cầu, tránh hứa gỡ MFA và tìm các phương án đã đăng ký hoặc đã được policy cho phép. Nếu có phương án tiêu chuẩn phù hợp, không cần tạo ngoại lệ chỉ vì khách hàng đã liên hệ hỗ trợ.
+The agent logs the request, avoids promising MFA removal, and checks registered options or policy-permitted alternatives. If a suitable standard option exists, do not create an exception merely because the customer contacted support.
 
-### 13.2. Đề xuất có giới hạn
+### 13.2. Scoped proposal
 
-Giả sử sau đánh giá có một phương án phù hợp và tổ chức có thẩm quyền chấp nhận thay đổi đó. Đề xuất chỉ cho phép đăng ký authenticator thay thế cho đúng tài khoản sau khi hoàn tất profile xác minh đã định.
+Suppose after evaluation a suitable option exists and authorized roles accept the change. The proposal permits only enrolling a replacement authenticator for that exact account after completing the defined verification profile.
 
-Đề xuất không bao gồm đổi email, mở chức năng thanh toán hoặc tắt MFA toàn tenant. Hai approver theo ma trận minh họa xem cùng revision, các bằng chứng và rủi ro còn lại.
+The proposal excludes changing email, unlocking payout features, or disabling MFA tenant-wide. Two approvers per the illustrative matrix inspect the same revision, evidence, and residual risk.
 
-Một grant dùng một lần được cấp trong cửa sổ ngắn đã được duyệt. Recovery session chỉ có quyền cần thiết để hoàn tất đăng ký và bước tiếp theo của luồng.
+A single-use grant is issued for an approved short window. The recovery session holds only permissions needed to complete enrollment and subsequent flow steps.
 
-### 13.3. Rủi ro thay đổi trước khi thực thi
+### 13.3. Risk shifts before execution
 
-Ngay trước khi dùng grant, hệ thống phát hiện một thay đổi bất thường trong hồ sơ hoặc có tín hiệu approver bị chiếm quyền. Quyết định có thể bị thu hồi và yêu cầu đánh giá lại.
+Right before grant use, the system detects an anomalous profile change or signs an approver account was compromised. The decision can be revoked and require re-evaluation.
 
-Việc ticket có chữ “approved” không buộc executor phải tiếp tục. Quyền thực thi phụ thuộc trạng thái hiện tại và các điều kiện của quyết định đã duyệt.
+A ticket stamped "approved" does not force the executor to proceed. Execution authority depends on current state and conditions of the approved decision.
 
-### 13.4. Sau khi hoàn tất
+### 13.4. After completion
 
-Hệ thống đối chiếu authenticator mới, trạng thái vô hiệu hóa yếu tố đã báo mất, các session phải xử lý và thông báo an ninh. Nếu một bước thu hồi lỗi, giữ trạng thái cần khắc phục và giới hạn tác động theo policy, không đóng hồ sơ như thể mọi việc đã xong.
+The system reconciles the new authenticator, deactivation state of the reported-lost factor, sessions needing handling, and security notifications. If a revocation step fails, retain remediation-required status and bound impact per policy—do not close the case as if everything succeeded.
 
-Nếu nhiều người gặp cùng vấn đề, đội sở hữu dịch vụ đánh giá cải tiến policy hoặc thêm một phương án tiêu chuẩn. Không gia hạn ngoại lệ cũ vô hạn hoặc tự sao chép approval sang các tài khoản khác.
+If many users hit the same issue, service owners evaluate policy improvements or adding a standard option. Never extend an old exception indefinitely or copy approvals across other accounts.
 
-### 13.5. Khi bằng chứng vẫn không đủ
+### 13.5. When evidence remains insufficient
 
-Nếu không có phương án xác minh đáp ứng điều kiện, kết quả có thể là chưa thể recovery. Cần giải thích bước tiếp theo bằng ngôn ngữ phù hợp, có đường khiếu nại hoặc hỗ trợ theo policy và tránh tiết lộ thông tin có thể giúp kẻ tấn công.
+If no verification option meets conditions, the outcome may be recovery currently unavailable. Explain next steps in plain language, provide policy-based appeal or support paths, and avoid disclosing details that aid attackers.
 
-Chấp nhận rằng có trường hợp chưa thể cấp lại quyền là một phần của thiết kế. Cấp quyền chỉ vì cảm thấy “cần giúp ngay” có thể gây hại trực tiếp cho chủ tài khoản thật.
+Accepting that some cases cannot yet re-grant access is part of secure design. Granting access simply out of feeling "they need immediate help" can directly harm the rightful account owner.
 
-## 14. Những lỗi cần nhận diện khi review thiết kế
+## 14. Mistakes to catch during design review
 
-| Lỗi | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Một trường `complianceOverride=true` | Quyền bypass không thể hiện phạm vi và nghĩa vụ | Dùng quyết định có control, action, scope và điều kiện rõ |
-| Requester tự duyệt | Mất phân tách trách nhiệm | Kiểm tra actor, vai trò và tính độc lập theo policy |
-| Approval không gắn revision | Nội dung thay đổi vẫn dùng chữ ký cũ | Gắn approval với proposal bất biến hoặc revision đã xem |
-| Grant không có account hoặc tenant | Có thể thực thi nhầm đối tượng | Ràng buộc scope xuyên API, queue và executor |
-| JWT có expiry nhưng không có trạng thái thu hồi | Quyền vẫn dùng được sau khi ngoại lệ bị hủy | Thiết kế kiểm tra trạng thái hoặc cơ chế thu hồi phù hợp |
-| Retry tạo lần thực thi mới | Lặp thay đổi bảo mật hoặc mất dấu kết quả | Dùng execution ID, idempotency và kết quả bền vững |
-| Chỉ kiểm tra tại giao diện | API hoặc worker bỏ qua điều kiện | Kiểm tra ở nơi cam kết hành động |
-| Xác minh qua email vừa được đổi trong cùng yêu cầu | Kẻ tấn công tự tạo kênh tin cậy | Yêu cầu cơ sở liên kết phù hợp theo phương án đã duyệt |
-| Thêm log được xem là đủ bù rủi ro | Phát hiện sau không ngăn cấp nhầm quyền | Đánh giá biện pháp theo đường tấn công cụ thể |
-| Hết hạn grant được coi là rollback | Authenticator hoặc session đã tạo vẫn còn | Thu hồi tác động bằng hành động riêng có kiểm soát |
-| Emergency approval hợp thức hóa sau sự kiện | Không xác định được thẩm quyền khi hành động | Thiết kế quy trình khẩn trước khi dùng |
-| Ngoại lệ lặp lại không có ngày kết thúc | Luồng tạm trở thành policy ngầm | Rà soát nguyên nhân, sửa policy hoặc dừng phương án |
+| A `complianceOverride=true` field | Bypass privilege hides scope and obligations | Use decisions with explicit control, action, scope, and conditions |
+| Requester self-approves | Breaks separation of duties | Verify actor, role, and independence per policy |
+| Approval not bound to revision | Altered proposals still reuse old sign-offs | Bind approvals to immutable proposals or reviewed revisions |
+| Grant missing account or tenant | Can execute against wrong target | Enforce scope across APIs, queues, and executors |
+| JWT with expiry but no revocation state | Privilege remains usable after exception cancellation | Design state checks or suitable revocation mechanisms |
+| Retries create new executions | Repeats security changes or loses outcome tracking | Use execution IDs, idempotency, and durable outcomes |
+| UI-only checks | APIs or workers bypass conditions | Enforce at the action commit point |
+| Verifying via email changed in the same request | Attacker creates their own trusted channel | Require linkage basis matching approved options |
+| Adding logs seen as enough compensation | Post-hoc detection fails to block bad grants | Evaluate controls against concrete attack paths |
+| Grant expiration treated as rollback | Created authenticators or sessions remain | Reverse effects via separate controlled actions |
+| Emergency approval legitimizes post-facto | Unclear authority at action time | Design emergency workflows prior to use |
+| Repeated exceptions with no end date | Temporary bypass becomes silent policy | Review root causes, fix policy, or retire option |
 
-Một audit trail đầy đủ không làm một quyết định yếu trở nên an toàn. Ngược lại, quy trình kỹ thuật chặt chẽ nhưng không có người chịu trách nhiệm về baseline cũng không đủ để đánh giá tuân thủ.
+A complete audit trail does not make a weak decision safe. Conversely, strict technical workflows without accountable baseline owners also fail to establish compliance.
 
-## 15. Các tình huống kiểm chứng
+## 15. Verification scenarios
 
-Bảng sau là yêu cầu kiểm chứng cho một triển khai tương lai, không phải báo cáo đã kiểm thử một hệ thống cụ thể.
+The table below lists verification requirements for a future implementation, not a test report for a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Requester gửi approval cho yêu cầu của mình | Bị từ chối theo ma trận phân tách vai trò |
-| Chỉ có một approver khi policy yêu cầu hai | Chưa cấp grant |
-| Hai approval thuộc cùng actor | Không được tính thành hai người độc lập |
-| Proposal đổi từ đăng ký MFA sang đổi email | Revision mới; approval cũ không cho phép hành động mới |
-| Tenant A gửi grant có account của tenant B | Không thực thi và có dấu vết phù hợp |
-| Đúng `notBefore` | Có thể tiếp tục nếu đủ mọi điều kiện |
-| Đúng `expiresAt` | Bị từ chối cho execution mới |
-| Approval hết hạn trước grant | Không dùng expiry của grant để kéo dài approval |
-| Ngoại lệ bị thu hồi trước điểm cam kết | Executor chặn theo giao thức đã thiết kế |
-| Hai worker nhận cùng grant | Chỉ một execution có thể claim hợp lệ |
-| Retry cùng execution sau timeout | Trả hoặc tiếp tục trạng thái cũ, không tạo tác động mới |
-| Cùng idempotency key nhưng nội dung khác | Từ chối xung đột |
-| Tài khoản approver bị khóa giữa các bước | Áp dụng rule đánh giá lại, không tin cache cũ vô điều kiện |
-| Thu hồi session bị lỗi sau đăng ký authenticator | Hiển thị trạng thái chưa đầy đủ và xử lý khắc phục |
-| Tắt feature flag của profile tạm | Các lần thực thi mới bị chặn theo policy |
-| Support cố nhập OTP vào ticket | Ngăn hoặc xử lý bảo vệ dữ liệu theo cơ chế đã thiết kế |
-| Hết hạn grant sau khi đã đăng ký authenticator | Không tuyên bố credential đã tự bị xóa |
-| Không có bằng chứng đủ mạnh | Không cấp lại quyền chỉ vì đủ người bấm duyệt |
+| Requester submits approval for their own request | Rejected per separation-of-duties matrix |
+| Only one approver when policy requires two | Grant not yet issued |
+| Two approvals belong to the same actor | Not counted as two independent individuals |
+| Proposal changes from MFA enrollment to email change | New revision; old approvals do not authorize new action |
+| Tenant A submits grant naming tenant B's account | Not executed and properly traced |
+| Exactly at `notBefore` | Eligible to proceed if all conditions hold |
+| Exactly at `expiresAt` | Rejected for new execution |
+| Approval expires before grant | Grant expiry not used to extend approval |
+| Exception revoked before commit point | Executor blocks per designed protocol |
+| Two workers claim the same grant | Only one execution can validly claim |
+| Retry same execution after timeout | Returns or resumes prior state without new side effects |
+| Same idempotency key with different payload | Conflict rejected |
+| Approver account locked mid-flow | Re-evaluation rule applied; stale cache not trusted unconditionally |
+| Session revocation fails after authenticator enrollment | Shows incomplete state and triggers remediation |
+| Temporary profile feature flag disabled | New executions blocked per policy |
+| Support attempts to type OTP into ticket | Blocked or scrubbed per designed data-protection controls |
+| Grant expires after authenticator already enrolled | Does not claim credential self-deleted |
+| Insufficiently strong evidence | Access not restored merely because enough people clicked approve |
 
-Cần đặc biệt kiểm chứng cạnh tranh giữa revoke và execute. Một kiểm thử chỉ gọi API tuần tự không chứng minh giao thức xử lý được hai thao tác diễn ra đồng thời.
+Pay special attention to verifying races between revoke and execute. Sequential API tests alone do not prove the protocol handles concurrent operations safely.
 
-## 16. Giám sát, rà soát và ngừng ngoại lệ
+## 16. Monitoring, reviewing, and retiring exceptions
 
-### 16.1. Chỉ số có ích
+### 16.1. Useful metrics
 
-Theo dõi theo loại luồng, policy và phạm vi vận hành phù hợp:
+Track by flow type, policy, and appropriate operational scope:
 
-- Tỷ lệ yêu cầu cần ngoại lệ và lý do phổ biến.
-- Tỷ lệ từ chối do thiếu bằng chứng, ngoài thẩm quyền hoặc sai scope.
-- Số approval hết hạn, grant chưa dùng và ngoại lệ quá hạn rà soát.
-- Số lần replay, xung đột idempotency hoặc thực thi bị chặn sau revoke.
-- Thời gian từ thực thi đến hoàn tất session và các hậu điều kiện.
-- Số vụ khiếu nại hoặc account takeover liên quan luồng ngoại lệ.
-- Số lần gia hạn cùng một loại ngoại lệ.
-- Các điểm người dùng bị bế tắc do khả năng tiếp cận hoặc thiết kế phương án recovery.
+- Rate of requests requiring exceptions and top reason codes.
+- Rejection rates due to insufficient evidence, lack of authority, or wrong scope.
+- Counts of expired approvals, unused grants, and overdue exception reviews.
+- Counts of replays, idempotency conflicts, or executions blocked after revocation.
+- Time from execution to session and post-condition completion.
+- Counts of disputes or account takeovers tied to exception flows.
+- Renewal counts for the same exception type.
+- Friction points where users stall due to accessibility or recovery design.
 
-Không dùng “tỷ lệ duyệt càng cao càng tốt” làm mục tiêu duy nhất của support. Chỉ số như vậy có thể tạo áp lực bỏ qua xác minh. Metrics cũng không nên mang email, số giấy tờ hoặc token làm label.
+Do not make "highest possible approval rate" support's sole target. Such metrics create pressure to skip verification. Metrics should also never carry emails, document numbers, or tokens as labels.
 
-### 16.2. Gia hạn là một quyết định mới
+### 16.2. Renewal is a new decision
 
-Gia hạn cần xem lại baseline, rủi ro hiện tại, phạm vi, biện pháp bù đắp và lý do giải pháp gốc chưa được khôi phục. Không chỉ sửa `expiresAt` trong database.
+Renewals must revisit baseline, current risk, scope, compensating controls, and why the original solution remains unrestored. Never merely edit `expiresAt` in the database.
 
-Nếu phải thay profile hoặc mở rộng sang nhiều tài khoản, đó có thể là một thay đổi policy hoặc rollout cần quản trị riêng. Approval cho một case không tự cấp quyền thay đổi hành vi toàn hệ thống.
+If profiles must change or expand to multiple accounts, that may be a policy change or rollout requiring separate governance. Approval for one case never grants authority to alter system-wide behavior.
 
-### 16.3. Khi phát hiện ngoại lệ bị lạm dụng
+### 16.3. When exception abuse is detected
 
-Có thể cần thu hồi grant chưa dùng, ngừng profile tạm, hạn chế quyền tài khoản liên quan và phối hợp incident response. Giữ bằng chứng theo quyết định có thẩm quyền và tránh xóa lịch sử để “dọn sạch” cấu hình.
+It may be necessary to revoke unused grants, disable temporary profiles, restrict affected account rights, and coordinate incident response. Preserve evidence per authoritative decisions and avoid erasing history to "clean up" configuration.
 
-Khôi phục baseline không nhất thiết xóa được hậu quả. Phải kiểm kê authenticator, session và thay đổi dữ liệu đã được tạo trong thời gian ngoại lệ hoạt động, rồi xử lý theo phạm vi tác động thực tế.
+Restoring the baseline does not necessarily erase consequences. Inventory authenticators, sessions, and data changes created while the exception ran, then handle according to actual impact scope.
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-Hãy xây dựng một quy trình cho nền tảng có ba nhóm người dùng: tài khoản thông thường, quản trị viên tenant và nhân viên hỗ trợ. Một số người mất mật khẩu, một số mất MFA, một số mất thiết bị chứa passkey.
+Build a workflow for a platform with three user groups: regular accounts, tenant admins, and support staff. Some users lose passwords, some lose MFA, and some lose passkey devices.
 
-Chọn một tình huống phải xem xét phương án ngoài policy hiện hành, rồi tạo:
+Pick a scenario requiring evaluation of an option outside current policy, then produce:
 
-1. Bảng baseline, kiểm soát bị tác động và giới hạn thẩm quyền.
-2. Đánh giá đường tấn công và biện pháp bù đắp tương ứng.
-3. Hồ sơ ngoại lệ không chứa bí mật xác thực.
-4. Ma trận phê duyệt, version và quy tắc vô hiệu hóa approval.
-5. Scope của grant, ranh giới thời gian và giao thức dùng một lần.
-6. Hậu điều kiện cho authenticator, session, thông báo và quyền tạm.
-7. Bằng chứng để tái dựng quyết định, lịch rà soát và điều kiện đóng.
-8. Tình huống trong đó yêu cầu phải bị từ chối dù có áp lực kinh doanh.
+1. Baseline table, affected controls, and authority limits.
+2. Attack-path assessment and corresponding compensating controls.
+3. Exception record free of authentication secrets.
+4. Approval matrix, versioning, and approval invalidation rules.
+5. Grant scope, time bounds, and single-use protocol.
+6. Post-conditions for authenticators, sessions, notifications, and temporary rights.
+7. Evidence for decision reconstruction, review schedule, and closure criteria.
+8. A scenario in which the request must be denied despite business pressure.
 
-Một phương án có thể bảo vệ được cần chỉ ra rõ: ai được quyết định điều gì, bằng chứng nào được tin, service kiểm tra ở đâu và quyền chấm dứt như thế nào.
+A defensible design must clearly state: who may decide what, which evidence is trusted, where services verify, and how privileges terminate.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): tham khảo tailoring, governance và Digital Identity Acceptance Statement.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): tham khảo Account Recovery và các điều kiện liên quan.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): tham khảo Resetting MFA và Changing MFA Factors.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): tham khảo thiết kế recovery, token và xử lý sau nghi ngờ xâm nhập.
+- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): refer to tailoring, governance, and Digital Identity Acceptance Statement.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): refer to Account Recovery and related conditions.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): refer to Resetting MFA and Changing MFA Factors.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): refer to recovery design, tokens, and post-suspected-compromise handling.
 
-Các ví dụ về trạng thái, schema, vai trò và Java là mô hình học tập để làm rõ cách thực thi một quyết định ngoại lệ đã được xác định đúng thẩm quyền và phạm vi.
+The examples of states, schemas, roles, and Java code are educational models to clarify how to enforce an exception decision established with proper authority and scope.

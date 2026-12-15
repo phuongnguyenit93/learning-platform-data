@@ -1,128 +1,128 @@
 # Token consumption event
 
-## 1. Sự kiện tiêu thụ token ghi nhận điều gì?
+## 1. What does a token consumption event record?
 
-Trong khôi phục tài khoản, **token consumption event** là sự kiện miền ghi nhận một token đã được sử dụng thành công cho đúng hành động mà nó được cấp phép, và quyền sử dụng token đó đã kết thúc. Sự kiện này giúp nối ba phần của hệ thống: quyết định bảo mật, thay đổi trạng thái tài khoản và bằng chứng phục vụ vận hành.
+In account recovery, a **token consumption event** is a domain event recording that a token has been successfully used for the exact action for which it was authorized, and that the token's usage permission has ended. This event connects three parts of the system: the security decision, the account state change, and operational evidence.
 
-Ví dụ, người dùng mất mật khẩu, nhận liên kết khôi phục rồi gửi mật khẩu mới. Khi giao dịch đổi mật khẩu được commit cùng việc đánh dấu token đã dùng, hệ thống có thể ghi sự kiện `RecoveryTokenConsumed`. Nhấp vào liên kết hoặc nhập token đúng chưa đủ để kết luận hành động ấy đã xảy ra.
+For example, a user loses their password, receives a recovery link, and submits a new password. When the password-change transaction commits together with marking the token as used, the system can record a `RecoveryTokenConsumed` event. Clicking the link or entering the correct token is not enough to conclude that action occurred.
 
-Token khôi phục cần có thời hạn và bị vô hiệu hóa sau khi sử dụng. Đây là yêu cầu được nêu trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Trong bài này, ta xây dựng một thiết kế minh họa để thực hiện yêu cầu đó đồng thời ghi lại sự kiện đáng tin cậy; tên sự kiện và schema dưới đây là lựa chọn của thiết kế, không phải một chuẩn giao thức.
+Recovery tokens need an expiration time and must be invalidated after use. This requirement is stated in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). In this lesson, we build an illustrative design to enforce that requirement while recording reliable events; the event names and schemas below are design choices, not a protocol standard.
 
-Cần phân biệt các khái niệm sau:
+Distinguish the following concepts:
 
-| Khái niệm | Ý nghĩa | Có chứng minh token đã được tiêu thụ thành công? |
+| Concept | Meaning | Does it prove the token was successfully consumed? |
 | --- | --- | --- |
-| Token presented | Máy chủ nhận token từ một request | Chưa |
-| Token validated | Token vượt qua các kiểm tra áp dụng tại thời điểm kiểm tra | Chưa; trạng thái có thể thay đổi trước lúc cập nhật |
-| Consumption attempted | Hệ thống bắt đầu thao tác sử dụng token | Chưa; giao dịch có thể thất bại |
-| Token consumed | Quyền dùng token đã chuyển sang trạng thái kết thúc và giao dịch tương ứng đã commit | Có, trong phạm vi hợp đồng của sự kiện |
-| Recovery completed | Toàn bộ luồng khôi phục đã đạt điều kiện hoàn tất | Chỉ khi bước tiêu thụ này chính là bước cuối của luồng |
+| Token presented | The server receives the token from a request | Not yet |
+| Token validated | The token passes applicable checks at check time | Not yet; state may change before update |
+| Consumption attempted | The system begins the operation to use the token | Not yet; the transaction may fail |
+| Token consumed | Token usage permission moved to a terminal state and the corresponding transaction committed | Yes, within the event's contract |
+| Recovery completed | The entire recovery flow has met completion conditions | Only when this consumption step is the final step of the flow |
 
-Một sự kiện tiêu thụ token cũng không tự chứng minh người gửi là chủ tài khoản hợp pháp. Nếu kẻ tấn công lấy được token, thao tác tiêu thụ vẫn có thể thành công về mặt kỹ thuật. Mức bảo đảm danh tính đến từ toàn bộ chính sách khôi phục: bằng chứng đã xác minh, kiểm tra rủi ro, quyền hạn của token và các điều kiện bổ sung.
+A token consumption event also does not by itself prove the sender is the legitimate account owner. If an attacker steals the token, the consumption operation can still succeed technically. Identity assurance comes from the overall recovery policy: verified evidence, risk checks, token permissions, and additional conditions.
 
-## 2. Xác định ranh giới tiêu thụ theo mục đích
+## 2. Defining the consumption boundary by purpose
 
-Trước khi viết mã, hãy trả lời: **token cho phép hoàn thành hành động nào?** Thời điểm tiêu thụ phải gắn với hành động ấy.
+Before writing code, answer: **which action does the token authorize completing?** The consumption moment must be tied to that action.
 
-| Mục đích token | Ranh giới tiêu thụ trong một thiết kế minh họa | Điều không được suy diễn |
+| Token purpose | Consumption boundary in an illustrative design | What must not be inferred |
 | --- | --- | --- |
-| Đặt lại mật khẩu | Mật khẩu mới được lưu và token bị vô hiệu hóa trong cùng giao dịch | Người dùng đã đăng nhập hoặc các session cũ đã bị thu hồi ở mọi nơi |
-| Đổi token lấy recovery grant | Token bị vô hiệu hóa đồng thời grant giới hạn được tạo bền vững | Mật khẩu đã đổi hoặc luồng khôi phục đã xong |
-| Xác nhận một bằng chứng trong quy trình mất MFA | Bằng chứng được ghi vào đúng recovery flow và token không thể dùng lại | Đã đủ quyền gỡ MFA hoặc bỏ qua thời gian chờ |
-| Xác nhận bước khôi phục passkey hoặc thiết bị | Bước được token cho phép đã hoàn tất theo chính sách | Khóa mới đã được đăng ký hợp lệ, trừ khi đó là chính hành động được commit |
+| Password reset | New password is saved and token is invalidated in the same transaction | The user is signed in or old sessions are revoked everywhere |
+| Exchange token for recovery grant | Token is invalidated simultaneously while a limited grant is durably created | Password has changed or the recovery flow is finished |
+| Confirm evidence in lost-MFA workflow | Evidence is recorded in the right recovery flow and token cannot be reused | Sufficient permission to remove MFA or skip a waiting period |
+| Confirm passkey or device recovery step | The token-authorized step has completed per policy | A new key is validly registered, unless that is the committed action itself |
 
-**Recovery grant** trong ví dụ là quyền tạm thời do máy chủ quản lý, chỉ được dùng cho một số thao tác khôi phục cụ thể. Nếu chọn mô hình đổi token sang grant, cần kiểm soát vòng đời của grant riêng: thời hạn, phạm vi, ràng buộc luồng và khả năng sử dụng lại. Chỉ chuyển quyền từ token sang grant mà bỏ các kiểm soát này sẽ tạo ra một bearer credential khác dễ bị lạm dụng.
+A **recovery grant** in the example is a temporary server-managed authorization usable only for specific recovery operations. If choosing an exchange-token-for-grant model, govern the grant's own lifecycle: lifetime, scope, flow binding, and reusability. Simply transferring permission from a token to a grant without these controls creates another bearer credential prone to abuse.
 
-Không tiêu thụ token chỉ vì một request `GET` mở trang đặt lại mật khẩu. Trình quét email, phần mềm xem trước liên kết hoặc trình duyệt có thể truy cập URL trước khi người dùng thực hiện hành động. Trang mở liên kết nên dẫn đến bước xác nhận; thao tác đổi trạng thái dùng request có chủ đích, với bảo vệ CSRF phù hợp cơ chế xác thực hoặc cookie đang sử dụng.
+Never consume a token simply because a `GET` request opens the password reset page. Email scanners, link previewers, or browsers may fetch the URL before the user acts. The landing page should lead to a confirmation step; the state-changing action uses an intentional request with CSRF protection matching the authentication or cookie mechanism in use.
 
-Việc chọn `POST` không tự chứng minh ý định của người dùng. Máy chủ vẫn phải kiểm tra dữ liệu, quyền của token, trạng thái recovery flow và các điều kiện bảo mật.
+Choosing `POST` does not by itself prove user intent. The server must still validate input data, token permissions, recovery flow state, and security conditions.
 
-## 3. Mô hình trạng thái và các bất biến
+## 3. State model and invariants
 
-Một mô hình đơn giản có thể lưu trạng thái tường minh:
+A simple model can persist explicit states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp token
-    ACTIVE --> CONSUMED: Hành động được phép commit
-    ACTIVE --> REVOKED: Thu hồi hoặc thay thế
-    ACTIVE --> EXPIRED: Hết thời hạn
+    [*] --> ACTIVE: Issue token
+    ACTIVE --> CONSUMED: Authorized action commits
+    ACTIVE --> REVOKED: Revoked or superseded
+    ACTIVE --> EXPIRED: Lifetime elapsed
 ```
 
-Trong một triển khai khác, `EXPIRED` là trạng thái được suy ra từ `expires_at`, không cần một tác vụ cập nhật từng hàng khi đồng hồ đi qua thời hạn. Dù lưu theo cách nào, điều kiện chấp nhận vẫn phải kiểm tra thời gian phía máy chủ.
+In an alternative implementation, `EXPIRED` is derived from `expires_at`, without needing a job to update each row as the clock passes the deadline. Either way, acceptance conditions must check server-side time.
 
-Các bất biến cốt lõi của thiết kế:
+Core invariants of the design:
 
-1. Một token chỉ tạo ra tối đa một lần chuyển trạng thái tiêu thụ thành công.
-2. Token được ràng buộc với đúng tài khoản, tenant nếu có, recovery flow và mục đích.
-3. Hành động được token cho phép và trạng thái tiêu thụ được commit cùng nhau khi nằm trong cùng cơ sở dữ liệu giao dịch.
-4. Giao dịch rollback không được để lại một sự kiện thành công có hiệu lực ở bên ngoài.
-5. Gửi lại sự kiện không được làm consumer lặp lại tác dụng phụ.
-6. Token đã tiêu thụ không được phục hồi về `ACTIVE` để xử lý lỗi gửi email, lỗi broker hoặc người dùng retry.
+1. A token produces at most one successful consumption state transition.
+2. The token is bound to the exact account, tenant if any, recovery flow, and purpose.
+3. The token-authorized action and the consumed state are committed together when in the same transactional database.
+4. A rolled-back transaction must not leave an externally valid success event.
+5. Event redelivery must not cause consumers to repeat side effects.
+6. A consumed token must not be restored to `ACTIVE` to handle email delivery failures, broker errors, or user retries.
 
-Có thể biểu diễn điều kiện nhận token như sau:
+Token acceptance conditions can be expressed as:
 
 ```text
-token tồn tại và khớp bí mật được trình bày
-AND đúng tenant, tài khoản, recovery flow và purpose
-AND chưa tiêu thụ
-AND chưa thu hồi
-AND chưa hết hạn tại thời điểm quyết định được chọn
-AND recovery flow vẫn cho phép hành động
-AND các điều kiện xác minh/rủi ro bắt buộc đã đạt
+token exists and matches presented secret
+AND matches tenant, account, recovery flow, and purpose
+AND not consumed
+AND not revoked
+AND not expired at chosen decision time
+AND recovery flow still allows the action
+AND mandatory verification/risk conditions are met
 ```
 
-Không lấy `account_id`, `purpose` hoặc trạng thái phê duyệt do client gửi làm sự thật. Máy chủ phải suy ra hoặc đối chiếu chúng với bản ghi token và ngữ cảnh đã xác minh. Một token `PASSWORD_RESET` không được dùng cho endpoint gỡ MFA chỉ vì cùng thuộc một tài khoản.
+Do not take `account_id`, `purpose`, or approval status sent by the client as truth. The server must derive or verify them against the token record and verified context. A `PASSWORD_RESET` token must not be accepted at an MFA-removal endpoint merely because it belongs to the same account.
 
-Đối với mã ngắn như OTP, cần thêm giới hạn số lần thử và chống dò đoán. Một trường `consumed_at` không thay thế các kiểm soát đó.
+For short codes like OTPs, attempt limits and brute-force protections are also required. A `consumed_at` field does not replace those controls.
 
-## 4. Chống hai request cùng tiêu thụ token
+## 4. Preventing two requests from consuming the same token
 
-Cách làm dễ có lỗi là kiểm tra rồi cập nhật bằng hai thao tác không được bảo vệ:
+An error-prone approach is checking and then updating in two unprotected operations:
 
 ```text
-Request A đọc token: chưa dùng
-Request B đọc token: chưa dùng
-Request A đổi mật khẩu
-Request B đổi mật khẩu
-Cả hai cùng ghi token đã dùng
+Request A reads token: unused
+Request B reads token: unused
+Request A changes password
+Request B changes password
+Both mark the token used
 ```
 
-Một request đã đọc trạng thái hợp lệ không có nghĩa nó đã giành được quyền sử dụng. Quyết định thắng phải nằm ở thao tác cập nhật nguyên tử hoặc ở giao dịch khóa bản ghi.
+That a request read a valid state does not mean it won the right to use it. The winning decision must lie in an atomic update operation or a row-locking transaction.
 
-Với PostgreSQL ở mức `READ COMMITTED`, một `UPDATE` gặp bản ghi đang được giao dịch khác cập nhật có thể phải đợi; sau khi giao dịch kia commit, điều kiện `WHERE` được đánh giá lại trên phiên bản mới của hàng. Cơ chế này hỗ trợ cập nhật có điều kiện như `consumed_at IS NULL`; nó không tự bảo vệ tất cả điều kiện nghiệp vụ nằm ở những bảng khác. Xem [tài liệu Transaction Isolation của PostgreSQL](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL under `READ COMMITTED`, an `UPDATE` encountering a row being updated by another transaction may wait; once the other transaction commits, the `WHERE` condition is re-evaluated against the new row version. This mechanism supports conditional updates such as `consumed_at IS NULL`; it does not automatically protect all business conditions located in other tables. See [PostgreSQL Transaction Isolation documentation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-### 4.1. Giao dịch minh họa cho đặt lại mật khẩu
+### 4.1. Illustrative transaction for password reset
 
-Giả sử token, tài khoản, recovery flow và outbox nằm trong cùng một cơ sở dữ liệu. Máy chủ đã kiểm tra định dạng mật khẩu và tính password hash trước khi mở giao dịch để tránh giữ khóa trong lúc thực hiện công việc tốn CPU. Các kiểm tra có thể thay đổi theo trạng thái tài khoản vẫn phải được xác nhận lại trong giao dịch.
+Suppose the token, account, recovery flow, and outbox live in the same database. The server has already validated password format and computed the password hash before opening the transaction to avoid holding locks during CPU-intensive work. Checks that may vary with account state must still be re-confirmed inside the transaction.
 
-Một thứ tự xử lý có thể là:
+A possible processing order:
 
 ```text
 BEGIN
-  Khóa tài khoản theo account_id đã được máy chủ đối chiếu.
-  Khóa recovery flow tương ứng.
-  Khóa bản ghi token tương ứng.
+  Lock account by server-verified account_id.
+  Lock corresponding recovery flow.
+  Lock corresponding token record.
 
-  Xác nhận tài khoản và recovery flow vẫn cho phép đặt lại mật khẩu.
-  Đánh giá lại các điều kiện rủi ro bắt buộc có liên quan.
+  Confirm account and recovery flow still allow password reset.
+  Re-evaluate relevant mandatory risk conditions.
 
-  Cập nhật có điều kiện để tiêu thụ đúng token.
-  Nếu không cập nhật đúng một hàng: ROLLBACK, từ chối.
+  Conditionally update to consume the exact token.
+  If not exactly one row updated: ROLLBACK, reject.
 
-  Lưu password hash mới và tăng credential_version của tài khoản.
-  Ghi recovery flow hoàn tất theo đúng trạng thái/version dự kiến.
-  Nếu một cập nhật bắt buộc không thành công: ROLLBACK.
+  Save new password hash and increment account credential_version.
+  Mark recovery flow completed per expected state/version.
+  If any mandatory update fails: ROLLBACK.
 
-  Ghi audit thành công và bản ghi outbox.
+  Write success audit and outbox record.
 COMMIT
 
-Chỉ sau COMMIT mới trả kết quả thành công.
+Return success only after COMMIT.
 ```
 
-Thứ tự khóa cần thống nhất giữa các đường tiêu thụ, thu hồi token và hoàn tất recovery có liên quan. Khóa riêng token không ngăn một luồng khác đổi chính sách, khóa tài khoản hoặc hủy recovery flow ở nơi khác. Nếu dùng optimistic locking thay cho khóa hàng, phải đưa version của những đối tượng liên quan vào điều kiện cập nhật và rollback toàn bộ khi version không khớp.
+Lock ordering must be consistent across related consumption, token revocation, and recovery completion paths. Locking only the token does not prevent another flow from changing policy, locking the account, or cancelling the recovery flow elsewhere. If using optimistic locking instead of row locks, include the versions of related objects in update conditions and roll back everything on version mismatch.
 
-Ví dụ câu lệnh tiêu thụ sau khi đã lấy các khóa cần thiết:
+Example consumption statement after acquiring required locks:
 
 ```sql
 UPDATE recovery_token
@@ -141,72 +141,72 @@ RETURNING id, account_id, recovery_flow_id,
           consumed_at, consumption_id;
 ```
 
-Đây là một phần của giao dịch, không phải toàn bộ endpoint:
+This is part of the transaction, not the entire endpoint:
 
-- Các tham số định danh đã được máy chủ đối chiếu với token và flow; `token_digest` được tính từ token nhận được, không lấy trực tiếp từ client.
-- `consumption_id` là định danh cho lần chuyển trạng thái thành công; không phải bí mật cho phép khôi phục.
-- Tất cả thao tác dùng cùng connection/giao dịch. Không cập nhật mật khẩu bằng một giao dịch độc lập.
-- Kết quả không có hàng nghĩa là request chưa giành được quyền tiêu thụ. Không tiếp tục đổi mật khẩu và không phát `RecoveryTokenConsumed`.
-- Thời hạn được kiểm tra tại quyết định tiêu thụ sau khi đã lấy khóa. Không dùng một thời gian đã cache từ lúc request vừa đến nếu việc chờ khóa có thể kéo dài.
-- `consumed_at` trả về được dùng làm thời gian xảy ra sự kiện; không thay bằng thời gian broker nhận message.
+- Identifier parameters have been server-verified against the token and flow; `token_digest` is computed from the received token, never taken directly from the client.
+- `consumption_id` is an identifier for the successful state transition; it is not a secret authorizing recovery.
+- All operations use the same connection/transaction. Never update the password in an independent transaction.
+- Zero rows returned means the request did not win consumption rights. Do not proceed to change the password and do not emit `RecoveryTokenConsumed`.
+- Expiration is checked at the consumption decision after locks are acquired. Do not use a cached timestamp from request arrival if lock waiting may take time.
+- The returned `consumed_at` is used as the event occurrence time; do not substitute the time the broker receives the message.
 
-Trong mô hình này, sau khi giao dịch commit thì token không còn dùng được, password hash đã đổi và sự kiện đã được ghi bền vững. Nếu thao tác lưu mật khẩu, hoàn tất flow hoặc ghi outbox thất bại, toàn bộ thay đổi phải rollback. Token có thể còn hiệu lực sau rollback nếu vẫn thỏa thời hạn và chính sách; request thất bại không được mô tả là tiêu thụ thành công.
+In this model, once the transaction commits, the token is unusable, the password hash has changed, and the event is durably recorded. If saving the password, completing the flow, or writing the outbox fails, all changes must roll back. The token may remain valid after a rollback if it still meets expiration and policy; a failed request must not be described as a successful consumption.
 
-Có thể đặt ràng buộc duy nhất trên `consumption_id` không rỗng và trên cặp `(event_type, token_id)` trong outbox nếu hợp đồng quy định mỗi token chỉ có một sự kiện tiêu thụ. Các ràng buộc này giúp phát hiện lỗi lập trình nhưng không thay thế điều kiện cập nhật và giao dịch.
+Unique constraints can be placed on non-null `consumption_id` and on `(event_type, token_id)` in the outbox if the contract specifies one consumption event per token. These constraints help catch programming bugs but do not replace update conditions and transactions.
 
-### 4.2. Hai request hợp lệ đến gần nhau
+### 4.2. Two valid requests arriving close together
 
-Giả sử A và B cùng gửi một token:
+Suppose A and B submit the same token:
 
-1. A lấy khóa trước, thực hiện thay đổi và commit.
-2. B lấy được khóa sau đó, thấy token đã tiêu thụ hoặc cập nhật có điều kiện trả về không có hàng.
-3. B không thay đổi mật khẩu và không tạo một sự kiện tiêu thụ mới.
+1. A acquires locks first, performs the change, and commits.
+2. B acquires locks afterward, sees the token already consumed or the conditional update returns zero rows.
+3. B does not change the password and does not create a new consumption event.
 
-Nếu A rollback, B có thể tiếp tục và thành công sau khi kiểm tra lại. Tính một lần áp dụng cho **lần tiêu thụ đã commit**, không phải mọi lần request bắt đầu xử lý.
+If A rolls back, B can proceed and succeed after re-checking conditions. Single-use applies to **committed consumptions**, not every request that begins processing.
 
-Nếu cơ sở dữ liệu báo deadlock hoặc serialization failure, cần rollback giao dịch và chỉ retry có giới hạn khi loại lỗi cho phép. Không bỏ qua điều kiện token để ép lần retry thành công.
+If the database reports a deadlock or serialization failure, roll back the transaction and retry only with bounds when the error type permits. Never bypass token checks to force a retry to succeed.
 
-## 5. Ghi sự kiện cùng giao dịch bằng outbox
+## 5. Recording the event in the same transaction via outbox
 
-Một lỗi khác xuất hiện khi ghi cơ sở dữ liệu và gửi message là hai thao tác độc lập:
+Another failure mode arises when database writes and message sending are two independent operations:
 
-| Thứ tự thực hiện | Tình huống lỗi | Hậu quả |
+| Execution order | Failure scenario | Consequence |
 | --- | --- | --- |
-| Commit token trước, gửi message sau | Tiến trình dừng sau commit nhưng trước khi gửi | Token đã dùng nhưng downstream thiếu sự kiện |
-| Gửi message trước, commit token sau | Commit thất bại | Consumer nhận thông tin thành công về một hành động chưa xảy ra |
+| Commit token first, send message later | Process crashes after commit but before sending | Token is used, but downstream misses the event |
+| Send message first, commit token later | Commit fails | Consumers receive a success notice for an action that never happened |
 
-**Transactional outbox** giải quyết khoảng trống này bằng cách lưu thay đổi nghiệp vụ và bản ghi sự kiện trong cùng giao dịch. Relay đọc các bản ghi đã commit để gửi đi. Message vẫn có thể được gửi lặp nên consumer cần xử lý idempotent. Đây là cơ chế được mô tả trong [AWS Prescriptive Guidance về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+**Transactional outbox** closes this gap by persisting business changes and the event record in the same transaction. A relay reads committed records to dispatch them. Messages can still be redelivered, so consumers must handle them idempotently. This mechanism is described in [AWS Prescriptive Guidance on transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant S as Recovery service
-    participant D as Cơ sở dữ liệu
-    participant R as Outbox relay
+    participant U as User
+    participant S as Recovery Service
+    participant D as Database
+    participant R as Outbox Relay
     participant C as Consumer
 
-    U->>S: Gửi token và mật khẩu mới
-    S->>D: BEGIN, khóa và kiểm tra điều kiện
-    S->>D: Tiêu thụ token, đổi mật khẩu, ghi outbox
-    D-->>S: COMMIT thành công
-    S-->>U: Thông báo hoàn tất
-    R->>D: Đọc sự kiện đã commit
-    R->>C: Gửi RecoveryTokenConsumed
-    C->>C: Kiểm tra event_id và xử lý
+    U->>S: Submit token and new password
+    S->>D: BEGIN, lock and verify conditions
+    S->>D: Consume token, change password, write outbox
+    D-->>S: COMMIT succeeds
+    S-->>U: Notify completion
+    R->>D: Read committed event
+    R->>C: Send RecoveryTokenConsumed
+    C->>C: Check event_id and process
 ```
 
-Relay có thể gửi message thành công rồi dừng trước khi ghi nhận đã gửi. Lần chạy tiếp theo sẽ gửi lại cùng sự kiện. Vì vậy:
+The relay may send a message successfully and crash before recording delivery progress. The next run will resend the same event. Therefore:
 
-- Giữ nguyên `event_id` khi gửi lại, không tạo một sự kiện nghiệp vụ mới cho mỗi lần chuyển phát.
-- Consumer lưu dấu đã xử lý, chẳng hạn khóa duy nhất `(consumer_name, event_id)`.
-- Nếu tác dụng phụ là cập nhật cùng cơ sở dữ liệu của consumer, cập nhật và ghi dấu đã xử lý cần ở cùng giao dịch.
-- Nếu tác dụng phụ là gọi nhà cung cấp email hoặc dịch vụ ngoài, cần thêm cơ chế idempotency của bên nhận hoặc một hàng đợi gửi có quản lý trạng thái. Chỉ ghi dấu trước hay sau cuộc gọi đều còn một khoảng lỗi nếu không có phối hợp phù hợp.
+- Keep `event_id` unchanged on resend; do not generate a new business event per delivery attempt.
+- Consumers record processed markers, such as a unique `(consumer_name, event_id)` key.
+- If the side effect updates the consumer's own database, the update and processed marker should be in the same transaction.
+- If the side effect calls an email provider or external service, add recipient-side idempotency or a state-managed delivery queue. Recording a marker only before or after the call still leaves a failure window without proper coordination.
 
-Không đồng nhất “một lần chuyển trạng thái token” với “một lần broker giao message”. Đích thiết kế là một kết quả nghiệp vụ duy nhất dù việc chuyển phát có thể lặp.
+Do not conflate "one token state transition" with "one broker message delivery." The design goal is a single business outcome even when delivery may repeat.
 
-## 6. Hợp đồng dữ liệu của sự kiện
+## 6. Event data contract
 
-Một payload minh họa:
+An illustrative payload:
 
 ```json
 {
@@ -226,105 +226,105 @@ Một payload minh họa:
 }
 ```
 
-Các giá trị là dữ liệu giả. `token_record_id` chỉ định danh bản ghi nội bộ, **không phải token hoặc một phần của token**. Biết định danh này không được cho phép thực hiện thao tác khôi phục.
+Values are dummy data. `token_record_id` only identifies an internal record, **not the token or part of the token**. Knowing this identifier must not allow performing a recovery operation.
 
-Một số trường cần có ý nghĩa rõ ràng:
+Several fields need clear semantics:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `event_id` | Định danh bất biến để nhận biết một sự kiện khi bị gửi lặp |
-| `schema_version` | Cho consumer biết phiên bản cấu trúc payload |
-| `occurred_at` | Thời điểm quyết định tiêu thụ được lưu trong giao dịch đã commit |
-| `recovery_flow_id` | Liên kết với luồng xác minh và phê duyệt tương ứng |
-| `purpose` | Quyền mà token đã được cấp |
-| `authorized_action` | Hành động thực sự được commit tại ranh giới tiêu thụ |
-| `credential_version` | Phiên bản thông tin xác thực sau thay đổi, nếu thiết kế dùng cơ chế này |
-| `correlation_id` | Nối dấu vết request với audit và outbox; không thay thế `event_id` |
+| `event_id` | Immutable identifier to recognize an event upon duplicate delivery |
+| `schema_version` | Tells consumers the payload structure version |
+| `occurred_at` | Time the consumption decision was persisted in the committed transaction |
+| `recovery_flow_id` | Links to the corresponding verification and approval flow |
+| `purpose` | Permission the token was granted |
+| `authorized_action` | Action actually committed at the consumption boundary |
+| `credential_version` | Credential version after the change, if the design uses this mechanism |
+| `correlation_id` | Links request traces with audit and outbox; does not replace `event_id` |
 
-Không đưa những dữ liệu sau vào payload, log ứng dụng, tracing span hoặc metric label:
+Do not include the following data in payloads, application logs, tracing spans, or metric labels:
 
-- Token gốc, mã OTP, backup code và liên kết khôi phục đầy đủ.
-- Mật khẩu mới, password hash, recovery grant hoặc cookie phiên.
-- Token digest nếu các consumer không có nhu cầu bảo mật đã được xác định.
-- Giấy tờ, ảnh xác minh hoặc dữ liệu cá nhân không cần cho tác dụng phụ của consumer.
+- Raw tokens, OTP codes, backup codes, and full recovery links.
+- New passwords, password hashes, recovery grants, or session cookies.
+- Token digests if consumers have no defined security need for them.
+- Identity documents, verification photos, or personal data unnecessary for consumer side effects.
 
-Ngay cả định danh tài khoản và flow cũng cần kiểm soát truy cập, thời gian lưu và phạm vi tenant. Đừng gửi toàn bộ sự kiện audit nhạy cảm tới mọi consumer chỉ vì chúng cùng dùng một message broker.
+Even account and flow identifiers require access control, retention limits, and tenant scoping. Do not broadcast all sensitive audit events to every consumer merely because they share a message broker.
 
-Consumer phải xác thực nguồn phát và chỉ nhận các loại sự kiện mà nó được phép xử lý. Payload do client tự gửi lên một endpoint không được coi là bằng chứng tiêu thụ token. Phân quyền topic hoặc hàng đợi, kênh truyền được xác thực và quyền của service phát là một phần của ranh giới tin cậy.
+Consumers must authenticate the producer and accept only event types they are authorized to process. A payload submitted by a client to an endpoint must not be treated as proof of token consumption. Topic or queue permissions, authenticated transport channels, and producer service authorization are part of the trust boundary.
 
-## 7. Retry, replay và kết quả commit chưa rõ
+## 7. Retries, replays, and uncertain commit outcomes
 
-Ba tình huống dễ bị gộp nhầm:
+Three scenarios easily conflated:
 
-### 7.1. Request thứ hai cố dùng lại token
+### 7.1. A second request attempts to reuse the token
 
-Nếu token đã tiêu thụ, request mới không được nhận lại quyền đổi mật khẩu hoặc thay đổi yếu tố xác thực. Endpoint trả kết quả an toàn và hướng dẫn người dùng bắt đầu lại nếu cần.
+If the token is already consumed, the new request must not again receive permission to change the password or modify authentication factors. The endpoint returns a safe response and guides the user to start over if needed.
 
-Không cần tiết lộ ra ngoài rằng một tài khoản cụ thể tồn tại hay token cụ thể đã dùng vào thời điểm nào. Bên trong hệ thống có thể ghi nhận nguyên nhân từ chối theo mức chi tiết phù hợp để phục vụ điều tra.
+Do not disclose externally whether a specific account exists or at what exact time a specific token was used. Internally, the system can record the rejection reason at an appropriate level of detail for investigation.
 
-### 7.2. Client mất response sau commit
+### 7.2. Client loses the response after commit
 
-Ví dụ giao dịch đã thành công nhưng kết nối HTTP bị ngắt. Người dùng gửi lại cùng request và gặp token đã dùng.
+For example, the transaction succeeded, but the HTTP connection dropped. The user resends the same request and encounters an already-used token.
 
-Có thể xử lý theo một trong hai chính sách:
+This can be handled under one of two policies:
 
-- Trả thông báo token không còn sử dụng được, hướng dẫn đăng nhập hoặc khởi động lại luồng theo tình huống.
-- Dùng hợp đồng idempotency: lưu định danh thao tác và dấu vết của dữ liệu yêu cầu đã được bảo vệ, ràng buộc chúng với token/flow/ngữ cảnh tương ứng trong cùng giao dịch. Lần gửi lại hợp lệ chỉ nhận xác nhận kết quả đã lưu.
+- Return a message that the token is no longer usable, guiding the user to sign in or restart the flow as appropriate.
+- Use an idempotency contract: persist the operation identifier and a protected fingerprint of the request data, binding them to the corresponding token/flow/context within the same transaction. Valid retries receive only confirmation of the saved outcome.
 
-Với chính sách thứ hai, cùng idempotency key nhưng nội dung khác phải bị từ chối. Không lưu mật khẩu rõ để so sánh; nếu cần ràng buộc payload, dùng cơ chế dấu vết được thiết kế để không tạo thêm kho kiểm tra mật khẩu ngoại tuyến dễ bị lạm dụng. Response được phát lại không được chứa bí mật mới, session đăng nhập hay một quyền khôi phục có thể dùng lại.
+Under the second policy, the same idempotency key with different content must be rejected. Never store plaintext passwords for comparison; if payload binding is needed, use a fingerprinting mechanism designed not to create an offline password-cracking target. Replayed responses must not contain new secrets, login sessions, or reusable recovery permissions.
 
-Một idempotency key do client cung cấp không phải bằng chứng nhận dạng. Hệ thống vẫn phải kiểm tra ràng buộc với thao tác và ngữ cảnh đã xác minh.
+A client-supplied idempotency key is not proof of identity. The system must still check bindings against the verified operation and context.
 
-### 7.3. Máy chủ không biết commit đã thành công hay chưa
+### 7.3. Server does not know whether commit succeeded
 
-Khi mất kết nối với cơ sở dữ liệu đúng lúc commit, không được tự suy rằng giao dịch đã rollback. Sau khi kết nối phục hồi, tra cứu kết quả bền vững qua định danh thao tác, `consumption_id`, trạng thái token và dữ liệu nghiệp vụ liên quan theo hợp đồng đã thiết kế.
+When database connectivity drops right at commit time, do not assume the transaction rolled back. Once connectivity recovers, look up the durable outcome via the operation identifier, `consumption_id`, token state, and related business data per the designed contract.
 
-Không thực hiện một lần đổi mật khẩu khác chỉ để “chắc chắn thành công”, không tạo `event_id` mới cho kết quả cũ và không đưa token về trạng thái chưa dùng. Nếu chưa xác định được kết quả, trả trạng thái phù hợp để client không vô tình gây một thao tác mới ngoài ý định.
+Do not perform another password change just to "be sure it worked," do not create a new `event_id` for an old outcome, and do not revert the token to unused. If the outcome cannot yet be determined, return an appropriate status so the client does not accidentally trigger an unintended new operation.
 
-## 8. Quan hệ với session và các yếu tố xác thực
+## 8. Relationship to sessions and authentication factors
 
-Một sự kiện tiêu thụ token có thể kích hoạt thông báo an toàn, đánh giá rủi ro hoặc đồng bộ trạng thái. Nhưng các kiểm soát bắt buộc để ngăn truy cập trái phép cần có hiệu lực theo ranh giới đã cam kết, không chỉ chờ một consumer chạy trong tương lai.
+A token consumption event can trigger security notifications, risk evaluation, or state synchronization. However, mandatory controls to prevent unauthorized access must take effect at the committed boundary, not merely wait for a consumer running in the future.
 
-Ví dụ khi thay mật khẩu, giao dịch có thể tăng `credential_version`. Session mang phiên bản cũ bị từ chối nếu bộ phận xác thực đối chiếu với phiên bản có hiệu lực hiện tại. Nếu bộ phận này dùng cache, cần tính cả độ trễ và chính sách làm mới: tăng version trong database chưa chứng minh mọi session trên mọi máy đã bị chặn ngay.
+For example, when changing a password, the transaction can increment `credential_version`. Sessions carrying an old version are rejected if the authentication layer checks against the currently active version. If that layer uses caching, account for propagation lag and refresh policy: incrementing a version in the database does not prove every session on every node is blocked immediately.
 
-Tương tự, nếu thu hồi refresh token ở một hệ thống khác bằng message bất đồng bộ, sẽ tồn tại khoảng thời gian chờ đồng bộ. Cần xác định rõ khoảng đó có chấp nhận được không và có lớp kiểm tra trung tâm hoặc biện pháp hạn chế truy cập nào bù lại. Một sự kiện đã ghi trong outbox không phải bằng chứng việc thu hồi từ xa đã hoàn tất.
+Similarly, if revoking refresh tokens in another system via async messaging, a synchronization window exists. Explicitly determine whether that window is acceptable and what centralized checks or access restrictions compensate for it. An event written to an outbox is not proof that remote revocation has completed.
 
-Với mất MFA hoặc passkey, token xác nhận email thường chỉ là một bằng chứng trong quy trình. Tiêu thụ token ấy không tự cấp quyền:
+For lost MFA or passkeys, an email verification token is typically only one piece of evidence in the workflow. Consuming that token does not by itself authorize:
 
-- Gỡ mọi yếu tố xác thực đang tồn tại.
-- Đăng ký một yếu tố mới không qua kiểm tra của quy trình.
-- Bỏ qua thời gian chờ hoặc phê duyệt bắt buộc.
-- Tạo session có mức bảo đảm tương đương đăng nhập mạnh trước đó.
+- Removing all existing authentication factors.
+- Registering a new factor without workflow checks.
+- Bypassing mandatory waiting periods or approvals.
+- Creating a session with an assurance level equivalent to a prior strong login.
 
-Nếu luồng gồm nhiều bước, nên phát các sự kiện phản ánh từng kết quả cụ thể, chẳng hạn `RecoveryEvidenceConfirmed`, `RecoveryTokenConsumed` và `AccountRecoveryCompleted`. Không đặt tên sự kiện hoàn tất tài khoản cho một bước chỉ mới ghi nhận bằng chứng.
+If a flow has multiple steps, emit events reflecting each specific outcome, such as `RecoveryEvidenceConfirmed`, `RecoveryTokenConsumed`, and `AccountRecoveryCompleted`. Do not name an event as account completion for a step that only recorded evidence.
 
-## 9. Sử dụng sự kiện cho vận hành và chống lạm dụng
+## 9. Using events for operations and anti-abuse
 
-Có thể theo dõi số lần tiêu thụ thành công, số lần bị từ chối, độ trễ outbox và số lần giao message lặp. Khi đọc các số liệu, cần giữ đúng đơn vị:
+Track successful consumptions, rejections, outbox lag, and duplicate message deliveries. Keep units accurate when reading metrics:
 
-- Đếm sự kiện nghiệp vụ theo `event_id` duy nhất để tránh relay retry làm tăng giả số lần khôi phục.
-- Phân biệt request bị từ chối do token đã dùng với consumer nhận lại một message cũ.
-- Không dùng token, account ID hay flow ID làm nhãn metric có số lượng giá trị không giới hạn.
-- Một lần retry sau mất mạng có thể là hành vi bình thường; nhiều lần dùng lại token trên các ngữ cảnh khác nhau mới là tín hiệu cần xem xét thêm.
-- Giám sát backlog của outbox vì token có thể đã tiêu thụ nhưng thông báo an toàn chưa tới người dùng.
+- Count business events by unique `event_id` so relay retries do not artificially inflate recovery counts.
+- Distinguish requests rejected for an already-used token from consumers receiving a redelivered old message.
+- Never use tokens, account IDs, or flow IDs as unbounded-cardinality metric labels.
+- A single retry after network loss can be normal behavior; repeated token reuse attempts across different contexts are a signal worth investigating.
+- Monitor outbox backlog because a token may be consumed while the security notification has not yet reached the user.
 
-Lần thử thất bại có thể được ghi thành audit `RecoveryTokenConsumptionRejected` với lý do nội bộ được kiểm soát. Đây là dữ liệu về hành vi thử, không được trộn với sự kiện tiêu thụ thành công. Chống lạm dụng cần kết hợp giới hạn tốc độ, giới hạn lần thử và chính sách rủi ro; không chỉ dựa vào việc xử lý message sau thành công.
+Failed attempts can be logged as a `RecoveryTokenConsumptionRejected` audit record with a controlled internal reason. This is attempt data and must not be mixed with successful consumption events. Anti-abuse must combine rate limiting, attempt limits, and risk policies—not rely solely on post-success message processing.
 
-Đối với thay đổi nhạy cảm, thông báo cho người dùng qua kênh phù hợp giúp phát hiện việc khôi phục ngoài ý muốn. Thông báo không chứa lại token khôi phục hoặc bí mật mới, và lỗi gửi thông báo không được làm token đã dùng trở lại hiệu lực.
+For sensitive changes, notifying the user through an appropriate channel helps detect unintended recovery. Notifications must not re-include recovery tokens or new secrets, and notification delivery failures must never reactivate a used token.
 
-## 10. Ví dụ xuyên suốt: đổi mật khẩu với hai request và một lần gửi lặp
+## 10. End-to-end example: password change with two requests and a redelivery
 
-Giả sử recovery flow đã đạt các điều kiện xác minh cần thiết. Token `T` cho phép đặt lại mật khẩu một lần và chưa hết hạn.
+Suppose the recovery flow has met required verification conditions. Token `T` authorizes resetting the password once and has not expired.
 
-| Thời điểm | Diễn biến | Trạng thái có ý nghĩa |
+| Time | Sequence of events | Meaningful state |
 | --- | --- | --- |
-| 08:15:29 | A và B gửi token T gần như đồng thời | Hai lần thử, chưa có hai quyền sử dụng |
-| 08:15:30 | A lấy khóa, kiểm tra điều kiện và cập nhật token | Thay đổi còn nằm trong giao dịch |
-| 08:15:30 | A lưu mật khẩu mới, tăng version, ghi outbox rồi commit | Một lần tiêu thụ thành công; có sự kiện E1 |
-| 08:15:31 | B tiếp tục và không thỏa điều kiện token chưa dùng | B bị từ chối; không có sự kiện tiêu thụ E2 |
-| 08:15:32 | Relay gửi E1, consumer xử lý và lưu dấu | Tác dụng phụ đã được ghi nhận theo hợp đồng consumer |
-| 08:15:33 | Relay gửi lại E1 sau lỗi ghi nhận chuyển phát | Consumer nhận ra E1 đã xử lý và không lặp tác dụng phụ |
+| 08:15:29 | A and B submit token T nearly simultaneously | Two attempts, not two usage permissions |
+| 08:15:30 | A acquires locks, checks conditions, and updates token | Changes remain inside the transaction |
+| 08:15:30 | A saves new password, increments version, writes outbox, and commits | One successful consumption; event E1 exists |
+| 08:15:31 | B proceeds and fails the unused-token condition | B is rejected; no consumption event E2 |
+| 08:15:32 | Relay sends E1; consumer processes and records marker | Side effect recorded per consumer contract |
+| 08:15:33 | Relay resends E1 after delivery-ack failure | Consumer recognizes E1 as processed and does not repeat side effect |
 
-Nếu thay hàng commit bằng một lần rollback, các thay đổi token, mật khẩu và outbox của A đều không tồn tại như kết quả thành công. B có thể thành công sau khi kiểm tra lại điều kiện. Nếu E1 chỉ xác nhận việc đổi token lấy grant, không dòng nào trong timeline được phép tự suy rằng mật khẩu đã thay đổi.
+If the commit row is replaced by a rollback, A's token, password, and outbox changes do not exist as a successful outcome. B can succeed after re-checking conditions. If E1 only confirmed exchanging a token for a grant, no row in the timeline may imply that the password has changed.
 
-Ranh giới sự kiện phải đủ chính xác để một người vận hành đọc `RecoveryTokenConsumed` và biết quyền nào đã được sử dụng, hành động nào đã commit, điều gì còn chờ xử lý và vì sao token ấy không thể tiếp tục cấp quyền.
+Event boundaries must be precise enough that an operator reading `RecoveryTokenConsumed` knows which permission was used, which action committed, what remains pending, and why that token can no longer grant authorization.

@@ -1,182 +1,182 @@
 # Rollback rotation
 
-Key rotation là quá trình thay một khóa đang sử dụng bằng khóa mới theo kế hoạch. Trong quá trình này, ứng dụng, dữ liệu, KMS/HSM và các workload có thể chuyển trạng thái ở những thời điểm khác nhau. **Rollback rotation** là quy trình đưa hệ thống về một trạng thái vận hành an toàn đã biết khi lần rotation gặp lỗi, gây gián đoạn hoặc tạo ra kết quả không đúng dự kiến.
+Key rotation is the planned process of replacing an active key with a new one. During this process, applications, data, KMS/HSM, and workloads may transition states at different times. **Rollback rotation** is the procedure for returning a system to a known safe operational state when a rotation fails, causes disruption, or produces unexpected outcomes.
 
-Rollback khóa phức tạp hơn rollback một bản phát hành ứng dụng. Một phần dữ liệu có thể đã được mã hóa bằng khóa mới; một số DEK có thể đã được bọc lại bằng KEK mới; metadata có thể đã trỏ sang key version mới; và khóa cũ có thể đã bị disable hoặc lên lịch hủy. Vì vậy, rollback phải xét đồng thời trạng thái khóa, dữ liệu đã chuyển đổi, quyền truy cập và khả năng đọc ciphertext ở cả hai phiên bản.
+Key rollback is more complex than rolling back an application release. Part of the data may already be encrypted with the new key; some DEKs may have been re-wrapped with the new KEK; metadata may point to the new key version; and the old key may have been disabled or scheduled for deletion. Therefore, rollback must simultaneously consider key state, converted data, access permissions, and ciphertext readability across both versions.
 
-Mục tiêu là phục hồi dịch vụ mà vẫn bảo toàn khả năng giải mã dữ liệu và ranh giới bảo mật. Với sự cố do lỗi triển khai thông thường, có thể quay lại phiên bản khóa trước nếu khóa đó vẫn đáng tin cậy. Nếu khóa cũ bị xâm phạm, không được quay lại dùng khóa đó chỉ để khôi phục nhanh; cần thực hiện forward recovery bằng khóa sạch và chuyển đổi dữ liệu phụ thuộc.
+The goal is to restore service while preserving data decryptability and security boundaries. For incidents caused by routine deployment errors, you can return to the previous key version if that key remains trustworthy. If the old key is compromised, never revert to it simply for fast recovery; instead execute forward recovery using a clean key and migrate dependent data.
 
-## 1. Rollback rotation là gì?
+## 1. What is rollback rotation?
 
-Rotation thường có các hoạt động: tạo khóa mới, cấp quyền, chuyển workload sang khóa mới, chuyển đổi dữ liệu, ngừng sử dụng khóa cũ và cuối cùng thu hồi/hủy khóa cũ. Rollback là kế hoạch xử lý khi một hoặc nhiều hoạt động này không đạt tiêu chí.
+Rotation typically involves creating a new key, granting permissions, switching workloads to the new key, converting data, retiring the old key, and eventually revoking/destroying the old key. Rollback is the response plan when one or more of these activities fail to meet criteria.
 
-Rollback có thể bao gồm:
+Rollback may include:
 
-- Chuyển lại cấu hình ghi dữ liệu sang key version trước.
-- Khôi phục alias hoặc con trỏ `currentWriteKey` về phiên bản trước.
-- Giữ khả năng decrypt bằng cả khóa cũ và khóa mới trong giai đoạn chuyển tiếp.
-- Rewrap DEK bằng KEK trước nếu quá trình chuyển KEK gây lỗi.
-- Khôi phục metadata hoặc checkpoint migration đã được xác minh.
-- Khôi phục ứng dụng tương thích với định dạng ciphertext đang tồn tại.
-- Dừng quy trình retire/destroy khóa cũ cho đến khi điều tra xong.
+- Reverting write configuration to the previous key version.
+- Restoring the alias or `currentWriteKey` pointer to the previous version.
+- Retaining decryption capability with both the old and new keys during transition.
+- Re-wrapping DEKs with the previous KEK if the KEK switch caused failures.
+- Restoring verified migration metadata or checkpoints.
+- Restoring an application compatible with existing ciphertext formats.
+- Halting retirement/destruction of the old key until investigation completes.
 
-Rollback không nhất thiết xóa khóa mới. Nếu dữ liệu đã được mã hóa bằng khóa mới, khóa mới vẫn có thể cần thiết để giải mã dữ liệu đó. Xóa khóa mới ngay sau khi chuyển con trỏ ghi về khóa cũ có thể làm mất dữ liệu.
+Rollback does not necessarily delete the new key. If data has already been encrypted with the new key, the new key may still be required to decrypt that data. Deleting the new key immediately after switching the write pointer back to the old key can cause data loss.
 
-## 2. Phân biệt rollback cấu hình, rollback dữ liệu và forward recovery
+## 2. Distinguishing configuration rollback, data rollback, and forward recovery
 
-Ba khái niệm này cần được tách rõ:
+These three concepts must be kept distinct:
 
-| Hành động | Mục tiêu | Ví dụ |
+| Action | Objective | Example |
 |---|---|---|
-| Rollback cấu hình | Đưa ứng dụng hoặc policy về cấu hình đã biết | Chuyển `currentWriteKey` từ `key-v8` về `key-v7` |
-| Rollback dữ liệu khóa | Đảo ngược chuyển đổi dữ liệu nếu có thể và được phép | Unwrap DEK bằng KEK mới rồi wrap lại bằng KEK cũ |
-| Forward recovery | Tiến tới trạng thái mới an toàn bằng khóa sạch | Tạo KEK v9, rewrap DEK và tiếp tục rotation sau khi v8 có lỗi |
+| Configuration rollback | Return applications or policies to a known configuration | Switch `currentWriteKey` from `key-v8` back to `key-v7` |
+| Key data rollback | Reverse data conversion where possible and permitted | Unwrap DEK with new KEK and re-wrap with old KEK |
+| Forward recovery | Advance to a safe new state with a clean key | Create KEK v9, re-wrap DEKs, and continue rotation after v8 failed |
 
-Rollback cấu hình thường dễ hơn rollback dữ liệu. Nếu ciphertext đã được ghi bằng DEK mới, chuyển cấu hình về DEK cũ không tự làm ciphertext trở lại có thể giải mã bằng khóa cũ. Cần duy trì resolver biết key version cho từng ciphertext hoặc thực hiện chuyển đổi dữ liệu có kiểm soát.
+Configuration rollback is usually simpler than data rollback. If ciphertexts were already written with a new DEK, changing configuration back to the old DEK does not automatically make those ciphertexts decryptable with the old key. You must keep a resolver that knows the key version for each ciphertext or perform controlled data conversion.
 
-Forward recovery là lựa chọn bắt buộc khi khóa cũ đã bị xâm phạm hoặc khi quay lại trạng thái cũ sẽ khôi phục lỗ hổng bảo mật. Khi đó, mục tiêu là tiếp tục tiến tới trạng thái sạch, không tái sử dụng bí mật đã mất độ tin cậy.
+Forward recovery is mandatory when the old key is compromised or when reverting to the old state would reintroduce a security vulnerability. In such cases, the goal is to advance toward a clean state without reusing untrusted secrets.
 
-## 3. Các giai đoạn rotation và điểm rollback
+## 3. Rotation phases and rollback points
 
-Một quy trình rotation an toàn nên chia thành các giai đoạn có checkpoint:
+A safe rotation workflow should be divided into phases with checkpoints:
 
-| Giai đoạn | Trạng thái | Hành động rollback có thể có |
+| Phase | State | Possible rollback actions |
 |---|---|---|
-| 1. Prepare | Khóa mới được tạo, chưa có workload sử dụng | Dừng rollout; disable hoặc xóa khóa mới nếu chắc chắn chưa có dữ liệu phụ thuộc |
-| 2. Distribute | Cấp quyền và phân phối metadata/key reference | Thu hồi quyền mới, giữ nguyên khóa cũ active |
-| 3. Canary | Một nhóm nhỏ workload dùng khóa mới | Chuyển canary về khóa cũ; giữ khóa mới để đọc dữ liệu đã tạo |
-| 4. Cutover | Workload bắt đầu ghi bằng khóa mới | Đưa write pointer về khóa cũ nếu khóa cũ an toàn; vẫn giữ read support cho khóa mới |
-| 5. Migrate | Dữ liệu cũ đang được re-encrypt hoặc DEK đang được rewrap | Dừng migration tại checkpoint; giữ cả hai phiên bản và tiếp tục/đảo chuyển đổi theo metadata |
-| 6. Retire | Khóa cũ không còn dùng để ghi, có thể chỉ decrypt | Hủy lịch retire nếu cần rollback và khóa cũ còn an toàn |
-| 7. Destroy | Key material cũ đã bị hủy | Thường không thể rollback bằng cấu hình; cần recovery từ backup hợp lệ hoặc forward recovery |
+| 1. Prepare | New key created, no workload using it yet | Stop rollout; disable or delete new key if certain no dependent data exists |
+| 2. Distribute | Permissions granted and metadata/key references distributed | Revoke new permissions, keep old key active |
+| 3. Canary | A small subset of workloads uses the new key | Revert canary to old key; retain new key to read already created data |
+| 4. Cutover | Workloads begin writing with the new key | Revert write pointer to old key if old key is safe; preserve read support for new key |
+| 5. Migrate | Legacy data is being re-encrypted or DEKs re-wrapped | Halt migration at checkpoint; keep both versions and continue/reverse conversion per metadata |
+| 6. Retire | Old key no longer used for writes, possibly decrypt-only | Cancel retirement schedule if rollback needed and old key remains safe |
+| 7. Destroy | Old key material destroyed | Usually cannot roll back via config; recover from valid backup or forward recovery |
 
-Điểm không thể quay lại thường xuất hiện khi key material đã bị destroy, backup đã hết hạn hoặc ciphertext đã chuyển sang định dạng không tương thích với phiên bản cũ. Không nên bước sang giai đoạn destroy cho đến khi các tiêu chí hoàn tất rotation được kiểm chứng độc lập.
+Points of no return occur when key material is destroyed, backups have expired, or ciphertexts were converted into a format incompatible with older versions. Never enter the destroy phase until rotation completion criteria are independently verified.
 
-## 4. Rollback khác nhau giữa DEK rotation và KEK rotation
+## 4. Rollback differences between DEK rotation and KEK rotation
 
-Phương án rollback phụ thuộc loại khóa được xoay vòng.
+The rollback approach depends on which type of key is being rotated.
 
 ### DEK rotation
 
-DEK mã hóa dữ liệu thực tế. Nếu dữ liệu mới đã được mã hóa bằng DEK v2, hệ thống cần lưu key ID/version gắn với ciphertext. Trong giai đoạn chuyển tiếp, reader phải có thể chọn đúng DEK để giải mã từng bản ghi.
+The DEK encrypts actual data. If new data was encrypted with DEK v2, the system must store the key ID/version alongside the ciphertext. During transition, readers must be able to pick the right DEK to decrypt each record.
 
-Nếu rollback write pointer về DEK v1, dữ liệu đã mã hóa bằng DEK v2 vẫn phải đọc được. Do đó:
+If rolling back the write pointer to DEK v1, data already encrypted with DEK v2 must remain readable. Therefore:
 
-- Giữ DEK v2 ở trạng thái decrypt-capable nếu dữ liệu v2 còn tồn tại.
-- Không ghi đè metadata `keyVersion` của ciphertext v2 thành v1.
-- Nếu cần chuyển ciphertext v2 về v1, phải giải mã bằng v2 và mã hóa lại bằng v1 theo quy trình có checkpoint.
-- Không rollback về DEK v1 nếu v1 bị compromise hoặc không còn đáp ứng chính sách.
+- Keep DEK v2 decrypt-capable while v2 data exists.
+- Never overwrite `keyVersion` metadata of v2 ciphertext to v1.
+- If v2 ciphertext must be converted back to v1, decrypt with v2 and re-encrypt with v1 through a checkpointed workflow.
+- Never roll back to DEK v1 if v1 is compromised or no longer policy-compliant.
 
 ### KEK rotation
 
-KEK dùng để wrap DEK. Khi chuyển từ KEK v1 sang KEK v2, payload ciphertext có thể giữ nguyên; hệ thống chỉ cần rewrap các DEK.
+The KEK wraps DEKs. When transitioning from KEK v1 to KEK v2, payload ciphertexts can remain untouched; the system only needs to re-wrap DEKs.
 
-Nếu rewrap một phần rồi gặp lỗi:
+If re-wrapping fails mid-way:
 
-- Mỗi wrapped DEK phải ghi rõ `wrappingKeyId` và version đang bảo vệ nó.
-- Giữ cả KEK v1 và v2 đủ lâu để unwrap đúng phiên bản.
-- Có thể dừng rewrap và tiếp tục sau từ checkpoint.
-- Nếu cần rollback, unwrap DEK bằng KEK v2 rồi wrap lại bằng KEK v1, miễn là KEK v1 còn đáng tin cậy và được phép sử dụng.
-- Không xóa KEK v2 nếu còn DEK chỉ được bọc bằng KEK v2.
+- Each wrapped DEK must explicitly record its protecting `wrappingKeyId` and version.
+- Retain both KEK v1 and v2 long enough to unwrap the right version.
+- Halt re-wrapping and resume later from the checkpoint.
+- If rollback is needed, unwrap DEKs with KEK v2 and re-wrap with KEK v1, provided KEK v1 remains trustworthy and permitted.
+- Never delete KEK v2 if any DEKs remain wrapped solely under KEK v2.
 
-Nếu KMS/HSM hỗ trợ thao tác rewrap hoặc chuyển đổi khóa nội bộ, nên dùng API đó để DEK không phải xuất dạng rõ về ứng dụng. Nếu buộc phải xử lý qua ứng dụng, phải thực hiện trong ranh giới tin cậy được phê duyệt, bảo vệ bộ nhớ và không ghi key material vào file tạm, log hay telemetry.
+If the KMS/HSM supports internal re-wrapping or key translation, use that API so DEKs are never exported in plaintext to applications. If application-side handling is unavoidable, run it inside an approved trust boundary, protect memory, and never write key material to temp files, logs, or telemetry.
 
 ```mermaid
 flowchart TD
-    A[DEK được bọc bằng KEK v1] --> B[Rotation sang KEK v2]
-    B --> C[Rewrap từng DEK]
-    C --> D{Có lỗi?}
-    D -->|Không| E[Xác minh toàn bộ và retire KEK v1]
-    D -->|Có| F[Dừng tại checkpoint]
-    F --> G{KEK v1 còn an toàn?}
-    G -->|Có| H[Rollback: unwrap v2, wrap lại bằng v1]
-    G -->|Không| I[Forward recovery bằng KEK sạch v3]
-    H --> J[Đối soát metadata và xác minh decrypt]
+    A[DEK wrapped by KEK v1] --> B[Rotate to KEK v2]
+    B --> C[Re-wrap each DEK]
+    C --> D{Errors?}
+    D -->|No| E[Verify all and retire KEK v1]
+    D -->|Yes| F[Stop at checkpoint]
+    F --> G{KEK v1 still safe?}
+    G -->|Yes| H[Rollback: unwrap v2, re-wrap with v1]
+    G -->|No| I[Forward recovery with clean KEK v3]
+    H --> J[Reconcile metadata and verify decrypt]
     I --> J
 ```
 
-## 5. Điều kiện tiên quyết trước khi cho phép rollback
+## 5. Prerequisites before permitting rollback
 
-Không phải mọi rotation đều được phép rollback. Trước khi thực hiện, cần kiểm tra:
+Not every rotation is eligible for rollback. Before proceeding, verify:
 
-- Khóa trước có còn được đánh giá là an toàn và không bị compromise không?
-- Key material cũ còn tồn tại trong KMS/HSM hoặc backup hợp lệ không?
-- KMS/HSM có cho phép bật lại khóa hoặc khôi phục trạng thái không?
-- Ứng dụng phiên bản cũ có đọc được ciphertext và metadata hiện tại không?
-- Dữ liệu nào đã được ghi bằng khóa mới hoặc đã rewrap bằng KEK mới?
-- Có key ID/version chính xác cho từng object, record hoặc wrapped DEK không?
-- Migration có checkpoint và cách xác định record đã xử lý/chưa xử lý không?
-- Có thể giữ đồng thời quyền decrypt cho cả hai phiên bản không?
-- Các consumer, replica, cache và batch job đã nhận cấu hình nào?
-- Có backup, audit log và người phê duyệt cần thiết không?
+- Is the previous key still assessed as safe and uncompromised?
+- Does the old key material still exist in the KMS/HSM or a valid backup?
+- Does the KMS/HSM allow re-enabling the key or restoring its state?
+- Can the older application version read current ciphertexts and metadata?
+- Which data was written with the new key or re-wrapped with the new KEK?
+- Is there an accurate key ID/version for each object, record, or wrapped DEK?
+- Does migration have checkpoints and a way to distinguish processed vs. unprocessed records?
+- Can decrypt permissions be maintained concurrently for both versions?
+- Which configurations have consumers, replicas, caches, and batch jobs received?
+- Are required backups, audit logs, and approvers available?
 
-Nếu không xác định được dữ liệu nào phụ thuộc vào khóa mới, không được xóa khóa mới. Nếu khóa cũ bị compromise, không được kích hoạt lại khóa cũ dù rollback có vẻ giúp dịch vụ hoạt động nhanh hơn.
+If you cannot identify which data depends on the new key, never delete the new key. If the old key is compromised, never re-enable it even if rollback appears to restore service faster.
 
-## 6. Thiết kế versioning để rollback an toàn
+## 6. Versioning design for safe rollback
 
-Mỗi khóa nên có ID và version ổn định. Ứng dụng không nên chỉ dựa vào alias như `current-key` để giải mã dữ liệu cũ vì alias có thể trỏ sang phiên bản khác theo thời gian.
+Each key should have a stable ID and version. Applications must not rely solely on an alias like `current-key` to decrypt legacy data because aliases can change target versions over time.
 
-Metadata của ciphertext hoặc wrapped DEK nên lưu tối thiểu:
+Ciphertext or wrapped DEK metadata should store at least:
 
-- `keyId`: định danh khóa logic.
-- `keyVersion`: phiên bản DEK hoặc khóa dùng mã hóa payload.
-- `wrappingKeyId` và `wrappingKeyVersion`: khóa bảo vệ DEK.
-- `algorithm` và các tham số cần thiết.
-- `nonce`/IV và tag nếu định dạng AEAD yêu cầu.
-- `formatVersion`: phiên bản định dạng ciphertext.
-- `migrationId` hoặc checkpoint nếu dữ liệu đang trong quá trình chuyển đổi.
+- `keyId`: logical key identifier.
+- `keyVersion`: DEK version or key encrypting the payload.
+- `wrappingKeyId` and `wrappingKeyVersion`: key protecting the DEK.
+- `algorithm` and required parameters.
+- `nonce`/IV and tag if required by the AEAD format.
+- `formatVersion`: ciphertext format version.
+- `migrationId` or checkpoint if data is mid-conversion.
 
-Write path có thể dùng một cấu hình `currentWriteKeyVersion`, trong khi read path tra cứu version từ metadata của từng object. Mô hình này cho phép rollback việc ghi mới mà vẫn đọc được dữ liệu đã tạo trong thời gian rotation.
+The write path can use a configured `currentWriteKeyVersion`, while the read path looks up the version from each object's metadata. This model allows rolling back new writes while remaining able to read data created during rotation.
 
-Không nên xóa version cũ khỏi inventory khi còn ciphertext hoặc backup tham chiếu tới nó. Key inventory cần phân biệt trạng thái `ACTIVE`, `WRITE_DISABLED`, `DECRYPT_ONLY`, `DISABLED`, `COMPROMISED` và `DESTROYED` theo state machine nội bộ, đồng thời ánh xạ chính xác với trạng thái thật của KMS/HSM.
+Never remove old versions from inventory while ciphertexts or backups still reference them. Key inventory should distinguish states such as `ACTIVE`, `WRITE_DISABLED`, `DECRYPT_ONLY`, `DISABLED`, `COMPROMISED`, and `DESTROYED` in an internal state machine, accurately mapped to actual KMS/HSM state.
 
-## 7. Dual-read và single-write trong giai đoạn chuyển tiếp
+## 7. Dual-read and single-write during transition
 
-Một chiến lược phổ biến là **dual-read, single-write**:
+A common strategy is **dual-read, single-write**:
 
-- Reader hỗ trợ giải mã bằng khóa cũ và khóa mới dựa trên key version trong metadata.
-- Writer chỉ dùng một phiên bản được chọn làm write key tại một thời điểm.
-- Khi cutover, chỉ đổi write key; không buộc reader bỏ hỗ trợ phiên bản cũ.
-- Khi rollback, đổi write key về phiên bản trước nếu an toàn; reader vẫn giữ khả năng đọc dữ liệu đã tạo bằng khóa mới.
+- Readers support decrypting with both old and new keys based on key version in metadata.
+- Writers use only one selected write key version at a time.
+- At cutover, switch only the write key; do not force readers to drop support for the old version.
+- On rollback, revert the write key to the prior version if safe; readers keep capability to read data created with the new key.
 
-Chiến lược này giảm rủi ro tương thích khi triển khai dần trên nhiều workload. Tuy nhiên, cần giới hạn thời gian dual-read và quyền decrypt cho khóa cũ theo chính sách; không để trạng thái chuyển tiếp kéo dài vô thời hạn.
+This strategy reduces compatibility risk across gradual multi-workload rollouts. However, enforce policy time limits on dual-read and decrypt permissions for old keys; never leave transition states open indefinitely.
 
-Trước khi rollback ứng dụng, phải xác minh phiên bản ứng dụng cũ hiểu được `formatVersion`, key ID và thuật toán mới. Nếu không, cần giữ một lớp compatibility hoặc forward-fix ứng dụng thay vì triển khai một bản cũ không đọc được dữ liệu đã tạo.
+Before rolling back applications, verify the older application version understands the new `formatVersion`, key ID, and algorithm. If not, retain a compatibility layer or forward-fix the application instead of deploying an old build that cannot read already created data.
 
-## 8. Checkpoint và idempotency cho migration
+## 8. Checkpoints and idempotency for migration
 
-Re-encryption hoặc rewrap có thể xử lý hàng triệu object. Một job rotation cần lưu checkpoint bền vững để biết tiến độ và có thể tiếp tục sau lỗi.
+Re-encryption or re-wrapping may process millions of objects. A rotation job must persist durable checkpoints to track progress and resume after failures.
 
-Checkpoint nên ghi:
+Checkpoints should record:
 
-- `migrationId` và phiên bản kế hoạch.
-- Nguồn/đích key ID và version.
-- Partition, shard hoặc phạm vi dữ liệu.
-- Cursor hoặc watermark cuối đã xử lý.
-- Số object thành công, thất bại, bỏ qua và đang retry.
-- Thời điểm bắt đầu, cập nhật và trạng thái job.
-- Hash/checksum hoặc kết quả xác minh phù hợp với định dạng dữ liệu.
+- `migrationId` and plan version.
+- Source/target key ID and version.
+- Partition, shard, or data scope.
+- Last processed cursor or watermark.
+- Counts of succeeded, failed, skipped, and retrying objects.
+- Start time, update time, and job status.
+- Hashes/checksums or verification outcomes suited to the data format.
 
-Mỗi bước migration phải idempotent: chạy lại một object đã hoàn thành không được mã hóa chồng, làm mất metadata hoặc tạo nhiều wrapped DEK không kiểm soát. Có thể dùng optimistic locking/version check để chỉ cập nhật object nếu metadata vẫn ở phiên bản mà worker đã đọc.
+Every migration step must be idempotent: re-running on an already completed object must not double-encrypt, corrupt metadata, or create uncontrolled wrapped DEKs. Use optimistic locking/version checks to update an object only if metadata remains at the version read by the worker.
 
-Không chỉ lưu một con số tổng như `processedCount`. Cần biết chính xác object nào đã chuyển đổi, object nào chưa, và trạng thái của object bị lỗi. Khi rollback, phải đối soát dữ liệu thực tế với checkpoint thay vì giả định mọi record trước cursor đều đã commit thành công.
+Do not store only an aggregate count like `processedCount`. You need to know exactly which objects converted, which did not, and the state of failed objects. During rollback, reconcile actual data against checkpoints instead of assuming every record before the cursor committed cleanly.
 
-## 9. Quy trình rollback rotation chuẩn
+## 9. Standard rollback rotation procedure
 
-Một quy trình có kiểm soát có thể gồm:
+A controlled workflow can include:
 
-1. **Declare rollback:** xác định trigger, incident/change ID và người có quyền quyết định.
-2. **Freeze migration:** dừng cấp thêm công việc cho worker, ngăn job mới bắt đầu và chờ các thao tác đang chạy đạt trạng thái xác định.
-3. **Capture state:** lưu checkpoint, key version, write pointer, KMS policy, metadata và số liệu trước rollback.
-4. **Assess key trust:** xác nhận khóa cũ có còn an toàn; nếu bị compromise, chuyển sang forward recovery.
-5. **Protect readability:** giữ các key version cần để giải mã dữ liệu đã ghi hoặc wrapped bằng khóa mới.
-6. **Restore write path:** chuyển write pointer về phiên bản an toàn đã chọn bằng cập nhật có kiểm soát và compare-and-set.
-7. **Handle migrated data:** tiếp tục đọc theo key version; rewrap/re-encrypt ngược chỉ khi cần và đã có checkpoint.
-8. **Refresh consumers:** cập nhật cache, config, connection pool, worker và replica.
-9. **Verify:** kiểm tra encrypt/decrypt, đọc mẫu dữ liệu cũ/mới, metadata và audit event.
-10. **Close or resume:** quyết định hủy migration, sửa lỗi rồi chạy lại, hoặc chuyển sang forward recovery.
-11. **Retain keys:** giữ khóa liên quan cho tới khi chứng minh không còn dữ liệu phụ thuộc.
-12. **Document:** ghi kết quả, phạm vi, thời gian, lỗi và rủi ro còn lại.
+1. **Declare rollback:** identify the trigger, incident/change ID, and authorized decision-maker.
+2. **Freeze migration:** stop dispatching new work to workers, prevent new jobs from starting, and wait for in-flight operations to reach a deterministic state.
+3. **Capture state:** save checkpoints, key versions, write pointer, KMS policies, metadata, and pre-rollback metrics.
+4. **Assess key trust:** confirm the old key remains safe; if compromised, switch to forward recovery.
+5. **Protect readability:** retain key versions needed to decrypt data written or wrapped with the new key.
+6. **Restore write path:** revert the write pointer to the chosen safe version via controlled compare-and-set update.
+7. **Handle migrated data:** keep reading by key version; reverse re-wrap/re-encrypt only when necessary and checkpointed.
+8. **Refresh consumers:** update caches, configs, connection pools, workers, and replicas.
+9. **Verify:** test encrypt/decrypt, sample reading old/new data, metadata, and audit events.
+10. **Close or resume:** decide whether to abort migration, fix the bug and rerun, or switch to forward recovery.
+11. **Retain keys:** retain relevant keys until zero dependent data is proven.
+12. **Document:** record outcomes, scope, timeline, defects, and residual risk.
 
 ```mermaid
 sequenceDiagram
@@ -197,9 +197,9 @@ sequenceDiagram
     A-->>O: Verification report
 ```
 
-## 10. Ví dụ Java: chuyển write key về phiên bản trước
+## 10. Java example: reverting the write key to the previous version
 
-Ví dụ sau mô tả cách một service điều phối cập nhật write key. Key material không được tải về ứng dụng; ứng dụng chỉ giữ key reference và gọi KMS/provider theo quyền được cấp.
+The example below illustrates how a coordinator service updates the write key. Key material is not downloaded to the application; the application only holds key references and calls the KMS/provider per granted permissions.
 
 ```java
 public record KeyRef(String keyId, String version) {}
@@ -253,13 +253,13 @@ public final class RotationRollbackService {
 }
 ```
 
-Đây là ví dụ điều phối, không phải implementation KMS cụ thể. `canEncrypt`, `canDecrypt` và `isCompromised` phải lấy trạng thái từ inventory/policy đáng tin cậy; không dựa vào cache cũ. `compareAndSetWriteKey()` cần cập nhật nguyên tử để một rollback không ghi đè thay đổi mới hơn do operator hoặc rotation job khác thực hiện. Sau khi đổi write key, ứng dụng vẫn phải chọn key version từ metadata khi đọc từng ciphertext.
+This is an orchestration example, not a specific KMS implementation. `canEncrypt`, `canDecrypt`, and `isCompromised` must pull status from a trusted inventory/policy source rather than relying on stale caches. `compareAndSetWriteKey()` must update atomically so a rollback does not overwrite a newer change made by an operator or another rotation job. After changing the write key, the application must still select the key version from metadata when reading each ciphertext.
 
-Trong production, service còn cần authorization, audit, change ticket, concurrency lock hoặc lease, timeout, retry có giới hạn và kiểm tra trạng thái sau commit. Không tự động rollback khi chỉ có một lỗi timeout: thao tác cập nhật có thể đã thành công ở phía server dù client không nhận được response. Hãy đọc lại trạng thái hiện tại trước khi retry.
+In production, the service also needs authorization, auditing, change tickets, concurrency locks or leases, timeouts, bounded retries, and post-commit state checks. Never automatically roll back solely on a timeout error: the update may have succeeded server-side even if the client missed the response. Re-read the current state before retrying.
 
-## 11. Ví dụ metadata và cập nhật an toàn
+## 11. Metadata example and safe updates
 
-Một record dữ liệu có thể lưu key version dùng mã hóa payload:
+A data record may store the key version used to encrypt its payload:
 
 ```json
 {
@@ -280,114 +280,114 @@ Một record dữ liệu có thể lưu key version dùng mã hóa payload:
 }
 ```
 
-Khi rewrap DEK, chỉ metadata về wrapping key version thay đổi sau khi thao tác unwrap/wrap thành công và kết quả được xác minh. Cập nhật ciphertext, wrapped DEK và metadata nên dùng transaction hoặc protocol có trạng thái rõ ràng để tránh metadata trỏ tới wrapped key chưa được tạo.
+When re-wrapping DEKs, only update wrapping key version metadata after the unwrap/wrap operation succeeds and the result is verified. Updating ciphertext, wrapped DEK, and metadata should use transactions or a protocol with explicit states so metadata never points to an uncreated wrapped key.
 
-Với object storage hoặc database không hỗ trợ transaction nhiều thành phần, có thể ghi wrapped DEK mới thành object/version riêng, xác minh rồi atomically đổi metadata pointer. Chỉ xóa wrapped DEK cũ sau khi đã qua thời gian an toàn, xác nhận reader không còn dùng và backup đáp ứng chính sách.
+With object storage or databases lacking multi-component transactions, write the new wrapped DEK as a separate object/version, verify it, and then atomically swap the metadata pointer. Delete the old wrapped DEK only after a safe window has elapsed, readers are confirmed not to use it, and backups meet policy.
 
-## 12. Khi nào không được rollback về khóa cũ?
+## 12. When is rolling back to the old key prohibited?
 
-Không rollback về phiên bản cũ trong các tình huống sau:
+Do not roll back to the previous version in these situations:
 
-- Có bằng chứng hoặc nghi ngờ hợp lý rằng key material cũ đã bị lộ.
-- Khóa cũ bị thu hồi do sai mục đích, sai owner hoặc vi phạm chính sách.
-- Thuật toán/độ dài khóa cũ không còn được chấp thuận hoặc đã bị loại bỏ.
-- Private key cũ có chứng thư bị thu hồi và hệ thống relying party phải từ chối nó.
-- Khóa cũ đã bị destroy và không có quy trình recovery được phê duyệt.
-- Bản sao khôi phục không xác minh được tính toàn vẹn hoặc nguồn gốc.
-- Rollback sẽ làm tái xuất hiện quyền truy cập đã bị thu hồi hoặc lỗ hổng đã được xử lý.
+- Evidence or reasonable suspicion indicates the old key material was exposed.
+- The old key was revoked due to misuse, wrong owner, or policy violation.
+- The old algorithm/key length is no longer approved or has been deprecated.
+- The old private key has a revoked certificate that relying parties must reject.
+- The old key was destroyed without an approved recovery procedure.
+- The restored copy's integrity or provenance cannot be verified.
+- Rolling back would restore revoked access or a remediated vulnerability.
 
-Trong các trường hợp này, hãy thực hiện forward recovery: tạo khóa sạch, cập nhật policy và workload, chuyển đổi dữ liệu, thu hồi các phiên bản không còn tin cậy và theo dõi khả năng giải mã. Nếu dữ liệu đã được mã hóa bằng khóa cũ bị compromise, cần đánh giá re-encryption và phạm vi dữ liệu có thể đã bị đọc.
+In these cases, perform forward recovery: generate a clean key, update policies and workloads, migrate data, revoke untrusted versions, and monitor decryptability. If data was encrypted with an exposed old key, assess re-encryption and the scope of data that may have been read.
 
-## 13. Rollback khi khóa cũ đã disable hoặc schedule deletion
+## 13. Rollback when the old key is disabled or scheduled for deletion
 
-Nếu khóa cũ chỉ bị disable, một số KMS có thể cho phép enable lại; một số policy hoặc trạng thái có thể ngăn điều đó. Cần xác minh semantics cụ thể và phê duyệt trước khi bật lại.
+If the old key was only disabled, some KMS platforms allow re-enabling it; some policies or states may prevent that. Verify exact semantics and approvals before re-enabling.
 
-Nếu khóa đã được schedule deletion, nhiều dịch vụ có giai đoạn chờ trước khi hủy thực tế. Trong giai đoạn này, có thể có API cancel deletion hoặc restore. Không giả định mọi KMS/HSM có thời gian chờ giống nhau; phải kiểm tra tài liệu dịch vụ và trạng thái thực tế.
+If the key was scheduled for deletion, many services enforce a waiting period before actual destruction. During this window, a cancel-deletion or restore API may exist. Never assume every KMS/HSM has the same waiting period; check service documentation and actual state.
 
-Nếu key material đã bị destroy, không thể phục hồi chỉ bằng cách tạo lại alias hoặc cùng tên key. Khóa mới có key ID/version mới và không giải mã được ciphertext cũ. Phục hồi chỉ khả thi nếu có backup/escrow hợp lệ chứa đúng key material và quy trình restore được kiểm soát. Nếu không có, dữ liệu đã mã hóa có thể mất khả năng giải mã.
+If key material has been destroyed, it cannot be recovered merely by recreating an alias or the same key name. A new key has a new key ID/version and cannot decrypt old ciphertexts. Recovery is only possible with a valid backup/escrow holding the exact key material and a controlled restore procedure. Otherwise, encrypted data may become permanently undecryptable.
 
-Vì vậy, destroy phải là bước tách biệt với retire. Cần có thời gian quan sát, xác minh dependency inventory, backup/recovery test và phê duyệt độc lập trước khi hủy không thể đảo ngược.
+Therefore, destruction must be separated from retirement. Maintain an observation window, verify dependency inventory, test backup/recovery, and obtain independent approval before irreversible destruction.
 
-## 14. Rollback và cache, replica, workload phân tán
+## 14. Rollback and caches, replicas, and distributed workloads
 
-Trong hệ thống nhiều instance, mỗi workload có thể giữ cấu hình key version trong cache hoặc environment riêng. Sau rollback, một số instance có thể tiếp tục ghi bằng khóa mới trong khi instance khác đã chuyển về khóa cũ.
+In multi-instance systems, each workload may hold key version configs in local caches or environments. After rollback, some instances might keep writing with the new key while others reverted to the old key.
 
-Để tránh trạng thái split-brain:
+To prevent split-brain states:
 
-- Dùng một nguồn cấu hình có version và cơ chế compare-and-set.
-- Phát sự kiện invalidation có `configVersion` tăng đơn điệu.
-- Yêu cầu workload xác nhận đã nạp cấu hình mới.
-- Có readiness check để instance cũ không tiếp tục nhận traffic nếu không tương thích.
-- Kiểm tra batch job, worker nền, consumer queue và tác vụ định kỳ, không chỉ API server.
-- Theo dõi event KMS theo key ID/version để phát hiện writer còn dùng khóa ngoài dự kiến.
-- Dùng lease hoặc fencing token để worker cũ không ghi metadata sau khi rollback đã hoàn tất.
+- Use a single versioned configuration source with compare-and-set.
+- Emit invalidation events carrying a monotonically increasing `configVersion`.
+- Require workloads to confirm loading the new configuration.
+- Use readiness checks so stale instances stop receiving traffic if incompatible.
+- Inspect batch jobs, background workers, queue consumers, and cron tasks—not just API servers.
+- Monitor KMS events by key ID/version to catch writers using unexpected keys.
+- Use leases or fencing tokens so stale workers cannot write metadata after rollback completes.
 
-Không dựa hoàn toàn vào restart toàn bộ cluster. Với hệ thống lớn, cần rollout có kiểm soát và khả năng quan sát trạng thái từng workload.
+Do not rely solely on restarting the whole cluster. Large systems need controlled rollouts and per-workload state observability.
 
-## 15. Tự động hóa rollback có kiểm soát
+## 15. Controlled rollback automation
 
-Rotation job nên được triển khai như một state machine có trạng thái bền vững, thay vì một script chạy tuần tự không có checkpoint.
+Rotation jobs should be built as durable-state machines rather than sequential scripts lacking checkpoints.
 
-Các trạng thái gợi ý:
+Suggested states:
 
 `PLANNED → KEY_CREATED → DISTRIBUTED → CANARY → CUTOVER → MIGRATING → VERIFIED → OLD_KEY_RETIRED → DESTROYED`
 
-Nhánh lỗi có thể chuyển sang `PAUSED`, `ROLLBACK_REQUESTED`, `ROLLING_BACK`, `ROLLED_BACK` hoặc `FORWARD_RECOVERY`. Chỉ state machine mới được phép chuyển trạng thái hợp lệ; mỗi transition cần kiểm tra precondition và ghi audit.
+Failure branches can transition to `PAUSED`, `ROLLBACK_REQUESTED`, `ROLLING_BACK`, `ROLLED_BACK`, or `FORWARD_RECOVERY`. Only the state machine may perform valid transitions; each transition checks preconditions and logs audits.
 
-Automation nên có:
+Automation should include:
 
-- Idempotency key cho mỗi rotation run và từng object migration.
-- Checkpoint bền vững và khả năng resume.
-- Lock/lease để ngăn hai rotation hoặc rollback chạy đồng thời.
-- Canary và health gate trước cutover.
-- Ngưỡng lỗi, latency, decrypt failure và KMS throttling để pause tự động.
-- Approval gate cho rollback tới khóa cũ và cho destroy.
-- Timeout, retry có giới hạn, exponential backoff và dead-letter queue.
-- Đối soát số lượng object theo trạng thái và key version.
-- Audit event cho mọi transition, approval và thao tác KMS/HSM.
-- Cơ chế forward recovery khi precondition rollback không còn đúng.
+- Idempotency keys for each rotation run and object migration.
+- Durable checkpoints and resume capability.
+- Locks/leases to prevent two concurrent rotations or rollbacks.
+- Canary and health gates before cutover.
+- Thresholds for errors, latency, decrypt failures, and KMS throttling to auto-pause.
+- Approval gates for rolling back to an old key and for destruction.
+- Timeouts, bounded retries, exponential backoff, and dead-letter queues.
+- Reconciliation of object counts by state and key version.
+- Audit events for all transitions, approvals, and KMS/HSM calls.
+- Forward recovery mechanisms when rollback preconditions no longer hold.
 
-Không tự động rollback chỉ dựa vào một metric đơn lẻ như HTTP 5xx tăng. Cần tương quan với lỗi decrypt, trạng thái KMS, version config và phạm vi workload để tránh một lỗi ứng dụng không liên quan làm thay đổi khóa mật mã.
+Do not auto-trigger rollback based on a single metric such as increased HTTP 5xx responses. Correlate with decrypt errors, KMS status, config versions, and workload scope so an unrelated application bug does not trigger cryptographic key changes.
 
-## 16. Kiểm thử và diễn tập rollback
+## 16. Testing and drilling rollback
 
-Rollback chỉ đáng tin khi đã được diễn tập trong môi trường gần với production. Các tình huống cần kiểm thử:
+Rollback is only reliable when rehearsed in a production-like environment. Scenarios to test:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Lỗi ngay sau khi tạo khóa mới | Dừng rollout; khóa cũ tiếp tục hoạt động |
-| Canary decrypt failure | Dừng canary; giữ khóa mới để điều tra; write path vẫn ở khóa cũ |
-| Lỗi sau cutover nhưng chưa migration | Chuyển write pointer về khóa cũ nếu an toàn; đọc dữ liệu mới bằng version mới |
-| Rewrap bị dừng giữa chừng | Resume hoặc rollback từ checkpoint; mọi DEK vẫn có ít nhất một wrapped copy đọc được |
-| Client timeout khi đổi write pointer | Đọc lại trạng thái trước khi retry; không tạo chuyển đổi cạnh tranh |
-| Một replica chưa nhận rollback | Fencing/health gate ngăn replica ghi bằng version sai |
-| Khóa cũ bị phát hiện compromise | Không rollback về khóa cũ; chuyển sang forward recovery |
-| Khóa cũ đã schedule deletion | Hủy lịch nếu được phép và an toàn; nếu không, dùng recovery/forward path |
-| Key material đã destroy | Xác minh backup hợp lệ; không giả định tạo lại cùng tên là phục hồi |
-| Ứng dụng cũ không đọc format mới | Giữ compatibility layer hoặc forward-fix; không deploy bản cũ gây mất khả năng đọc |
+| Failure right after creating new key | Halt rollout; old key remains active |
+| Canary decrypt failure | Halt canary; retain new key for investigation; write path stays on old key |
+| Failure post-cutover before migration | Revert write pointer to old key if safe; read new data using new version |
+| Re-wrap halted mid-way | Resume or roll back from checkpoint; every DEK retains at least one readable wrapped copy |
+| Client timeout when changing write pointer | Re-read state before retrying; avoid competing switches |
+| One replica misses rollback | Fencing/health gates block the replica from writing wrong version |
+| Old key discovered compromised | Never roll back to old key; transition to forward recovery |
+| Old key scheduled for deletion | Cancel schedule if permitted and safe; otherwise use recovery/forward path |
+| Key material destroyed | Verify valid backup; never assume recreating same name recovers |
+| Old app cannot read new format | Keep compatibility layer or forward-fix; never deploy old build breaking readability |
 
-Sau diễn tập, đo thời gian phục hồi, tỷ lệ dữ liệu đọc được, số object cần rewrap/re-encrypt, thời gian propagation và số event audit bị thiếu. Cập nhật runbook dựa trên bằng chứng thực tế.
+After drills, measure recovery time, data readability ratio, objects requiring re-wrap/re-encrypt, propagation time, and missing audit events. Update runbooks based on observed evidence.
 
-## 17. Checklist Rollback rotation
+## 17. Rollback rotation checklist
 
-- Phân loại rotation là DEK, KEK, asymmetric key, signing key hay certificate.
-- Lưu key ID/version trong ciphertext, wrapped DEK và metadata.
-- Duy trì dual-read/single-write trong giai đoạn chuyển tiếp khi phù hợp.
-- Xác định checkpoint, migration cursor, trạng thái object và khả năng resume.
-- Giữ khóa mới để đọc dữ liệu đã được mã hóa bằng khóa mới.
-- Chỉ rollback về khóa cũ khi đã xác nhận khóa cũ còn an toàn và được phép sử dụng.
-- Dùng compare-and-set, transaction hoặc fencing để tránh cập nhật cạnh tranh.
-- Freeze worker, capture state và kiểm tra trạng thái KMS/HSM trước rollback.
-- Cập nhật cache, replica, batch job và workload; xác minh mọi instance đã nhận config.
-- Kiểm thử decrypt dữ liệu cũ/mới và đối soát metadata sau rollback.
-- Không destroy khóa hoặc bản wrapped cuối cùng khi còn dependency.
-- Dùng forward recovery nếu khóa cũ compromise, bị thu hồi hoặc không còn phù hợp chính sách.
-- Có backup, recovery test, approval, audit và runbook cho bước không thể đảo ngược.
-- Diễn tập rollback và đo recovery time trước khi áp dụng production.
+- Classify rotation as DEK, KEK, asymmetric key, signing key, or certificate.
+- Store key ID/version inside ciphertexts, wrapped DEKs, and metadata.
+- Maintain dual-read/single-write during transition where appropriate.
+- Define checkpoints, migration cursors, object states, and resume capabilities.
+- Retain the new key to read data already encrypted with the new key.
+- Roll back to the old key only after confirming it remains safe and permitted.
+- Use compare-and-set, transactions, or fencing to prevent concurrent updates.
+- Freeze workers, capture state, and inspect KMS/HSM state before rolling back.
+- Refresh caches, replicas, batch jobs, and workloads; verify every instance received config.
+- Test decrypting old/new data and reconcile metadata post-rollback.
+- Never destroy keys or the last wrapped copy while dependencies remain.
+- Use forward recovery if the old key is compromised, revoked, or non-compliant.
+- Maintain backups, recovery tests, approvals, audits, and runbooks for irreversible steps.
+- Drill rollback and measure recovery time prior to production rollout.
 
-Rollback rotation là một phần phải được thiết kế ngay từ đầu của quy trình rotation. Versioning, metadata chính xác, dual-read/single-write, checkpoint và khả năng giữ khóa cũ ở chế độ cần thiết giúp hệ thống quay lui cấu hình mà vẫn đọc được dữ liệu đã chuyển đổi. Tuy nhiên, rollback chỉ hợp lệ khi khóa cũ còn đáng tin cậy. Khi khóa cũ bị compromise hoặc đã bị hủy, hệ thống phải tiến tới trạng thái an toàn mới bằng forward recovery, đồng thời bảo toàn bằng chứng và xử lý đầy đủ dữ liệu phụ thuộc.
+Rollback rotation must be designed into the rotation workflow from the start. Versioning, accurate metadata, dual-read/single-write, checkpoints, and keeping old keys in appropriate modes allow systems to revert configurations while preserving readability of converted data. However, rollback is only valid while the old key remains trustworthy. When the old key is compromised or destroyed, the system must advance to a safe new state via forward recovery while preserving evidence and fully handling dependent data.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-130: A Framework for Designing Cryptographic Key Management Systems](https://csrc.nist.gov/pubs/sp/800/130/final)

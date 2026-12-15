@@ -1,54 +1,54 @@
-# Thiết kế lược đồ claims và kiểm tra kiểu dữ liệu
+# Designing Claims Schemas and Type Validation
 
-## 1. Vì sao cần lược đồ claims?
+## 1. Why Is a Claims Schema Needed?
 
-Một **JSON Web Token (JWT)** mang một tập claims (*JWT Claims Set*) được biểu diễn dưới dạng đối tượng JSON. Mỗi claim là một cặp tên–giá trị. Ví dụ, `sub` có thể xác định chủ thể, `aud` xác định bên nhận dự kiến, còn `tenant_id` có thể biểu thị tenant theo hợp đồng của một hệ thống.
+A **JSON Web Token (JWT)** carries a set of claims (*JWT Claims Set*) represented as a JSON object. Each claim is a name–value pair. For example, `sub` can identify the subject, `aud` identifies the intended recipient, and `tenant_id` can indicate the tenant under a system's contract.
 
-Nếu issuer phát hành `exp` dưới dạng số nhưng consumer lại đọc như chuỗi, hoặc một bên gửi `roles` dưới dạng mảng trong khi bên kia mong đợi một chuỗi, hai thành phần sẽ không hiểu token theo cùng một cách. Sai kiểu có thể làm yêu cầu hợp lệ bị từ chối; nguy hiểm hơn, việc ép kiểu hoặc diễn giải mặc định không thống nhất có thể tạo ra lỗ hổng kiểm soát truy cập.
+If an issuer emits `exp` as a number but the consumer reads it as a string, or one party sends `roles` as an array while the other expects a string, the two components will not interpret the token the same way. Type mismatches can cause valid requests to be rejected; more dangerously, inconsistent type coercion or default fallbacks can introduce access control vulnerabilities.
 
-**Lược đồ claims (claims schema)** mô tả cấu trúc và các ràng buộc của Claims Set mà một hồ sơ token chấp nhận. Nó thường quy định:
+A **claims schema** describes the structure and constraints of the Claims Set accepted by a token profile. It typically specifies:
 
-- Những claim nào được phép xuất hiện và claim nào bắt buộc.
-- Kiểu JSON của từng claim: string, number, boolean, array hoặc object.
-- Cấu trúc phần tử bên trong array/object.
-- Giới hạn độ dài, số lượng phần tử, miền giá trị và các quy tắc định dạng.
-- Những quan hệ cần kiểm tra giữa nhiều claim.
-- Cách xử lý claim thiếu, sai kiểu, không hợp lệ hoặc chưa được biết.
+- Which claims are allowed and which claims are required.
+- The JSON type of each claim: string, number, boolean, array, or object.
+- The structure of elements inside arrays/objects.
+- Length limits, item counts, value ranges, and formatting rules.
+- Relationships that must be checked across multiple claims.
+- How missing, wrongly typed, invalid, or unknown claims are handled.
 
-Lược đồ là một phần của **hợp đồng giữa issuer và consumer**. Nó giúp hai bên tạo, kiểm tra và thay đổi token nhất quán. Lược đồ không thay thế xác minh chữ ký, kiểm tra issuer/audience hay quyết định phân quyền.
+A schema is part of the **contract between issuer and consumer**. It helps both sides generate, validate, and evolve tokens consistently. A schema does not replace signature verification, issuer/audience validation, or authorization decisions.
 
-## 2. Claims Set là một đối tượng JSON
+## 2. A Claims Set Is a JSON Object
 
-### 2.1. Phân biệt header, payload và claims
+### 2.1. Distinguishing Header, Payload, and Claims
 
-Một JWT theo dạng compact JWS thường có ba phần: JOSE header, payload và chữ ký. Payload chứa Claims Set. Header mô tả thông tin bảo vệ/biểu diễn của token, ví dụ thuật toán ký hoặc loại nội dung.
+A JWT in JWS compact serialization typically has three parts: JOSE header, payload, and signature. The payload contains the Claims Set. The header describes protection/representation metadata for the token, such as the signing algorithm or content type.
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
        |                  |                    |
-       |                  |                    +-- Bảo vệ tính toàn vẹn
-       |                  +-- JWT Claims Set (đối tượng JSON)
-       +-- JOSE Header (metadata của cơ chế bảo vệ)
+       |                  |                    +-- Integrity protection
+       |                  +-- JWT Claims Set (JSON object)
+       +-- JOSE Header (protection mechanism metadata)
 ```
 
-Ví dụ, `alg` là tham số trong JOSE header; `iss`, `sub`, `exp` là claims trong payload. Không đưa quy tắc kiểm tra header vào lược đồ Claims Set, và không coi một trường trong header là claim nghiệp vụ.
+For example, `alg` is a parameter in the JOSE header; `iss`, `sub`, and `exp` are claims in the payload. Do not place header validation rules into the Claims Set schema, and do not treat a header field as a business claim.
 
-JWT cũng có thể được mã hóa theo JWE hoặc được lồng theo các cấu trúc JOSE. Khi đó, quy trình giải mã/xác minh phụ thuộc loại token và hồ sơ được chấp nhận. Dù cách bảo vệ nào được dùng, consumer chỉ được tin Claims Set sau khi hoàn thành các bước xác minh mật mã và ràng buộc token cần thiết.
+JWTs may also be encrypted using JWE or nested within JOSE structures. In those cases, the decryption/verification flow depends on the accepted token type and profile. Regardless of the protection mechanism used, the consumer must only trust the Claims Set after completing cryptographic verification and required token constraint checks.
 
-### 2.2. Các kiểu dữ liệu JSON cơ bản
+### 2.2. Basic JSON Data Types
 
-JSON định nghĩa sáu loại giá trị:
+JSON defines six value types:
 
-| Kiểu JSON | Ví dụ | Cách dùng trong claims |
+| JSON Type | Example | Usage in Claims |
 | --- | --- | --- |
-| String | `"user_42"` | Định danh, tên, mã, scope theo hợp đồng |
-| Number | `1893456900` | NumericDate như `exp`, `iat`, `nbf`; các giá trị số khác nếu hợp đồng định nghĩa |
-| Boolean | `true` | Cờ đúng/sai, ví dụ claim tùy biến về trạng thái xác minh |
-| Object | `{"id":"store_17"}` | Nhóm thông tin có cấu trúc khi hợp đồng thực sự cần |
-| Array | `["read","write"]` | Danh sách audience, vai trò hoặc giá trị nhiều phần tử |
-| Null | `null` | Giá trị rỗng tường minh; chỉ hợp lệ nếu hợp đồng cho phép |
+| String | `"user_42"` | Identifiers, names, codes, scopes per contract |
+| Number | `1893456900` | NumericDate such as `exp`, `iat`, `nbf`; other numeric values if defined by contract |
+| Boolean | `true` | True/false flags, e.g., custom verification-status claims |
+| Object | `{"id":"store_17"}` | Structured groups of information when genuinely needed by contract |
+| Array | `["read","write"]` | Lists of audiences, roles, or multi-valued attributes |
+| Null | `null` | Explicit empty value; valid only if permitted by contract |
 
-Kiểu dữ liệu là một phần của hợp đồng. Các giá trị dưới đây **không tương đương**:
+Data types are part of the contract. The following values are **not equivalent**:
 
 ```json
 {
@@ -59,7 +59,7 @@ Kiểu dữ liệu là một phần của hợp đồng. Các giá trị dưới
 }
 ```
 
-và:
+and:
 
 ```json
 {
@@ -70,69 +70,69 @@ và:
 }
 ```
 
-Ở ví dụ thứ hai, `exp` là chuỗi, `enabled` là chuỗi, `roles` là chuỗi và `tenant_id` là số. Nếu hợp đồng yêu cầu số, boolean, mảng chuỗi và mã tenant dạng chuỗi, token phải bị từ chối. Không tự động ép kiểu chỉ để làm dữ liệu “có vẻ hợp lệ”.
+In the second example, `exp` is a string, `enabled` is a string, `roles` is a string, and `tenant_id` is a number. If the contract requires a number, boolean, array of strings, and string tenant ID, the token must be rejected. Do not coerce types automatically just to make data "look valid".
 
-## 3. Kiểu và ngữ nghĩa của các registered claims
+## 3. Types and Semantics of Registered Claims
 
-RFC 7519 định nghĩa kiểu dữ liệu và ý nghĩa cho các registered claims phổ biến. Khi thiết kế schema, cần phản ánh đúng các định nghĩa đó.
+RFC 7519 defines data types and semantics for common registered claims. When designing a schema, reflect those definitions accurately.
 
-| Claim | Kiểu theo RFC 7519 | Quy tắc chính |
+| Claim | Type per RFC 7519 | Key Rules |
 | --- | --- | --- |
-| `iss` | StringOrURI | Chuỗi định danh issuer; consumer so khớp với issuer được tin cậy |
-| `sub` | StringOrURI | Chuỗi định danh chủ thể trong phạm vi issuer/hợp đồng |
-| `aud` | StringOrURI hoặc mảng StringOrURI | Token có thể dành cho một hoặc nhiều bên nhận |
-| `exp` | NumericDate | Thời điểm hết hạn |
-| `nbf` | NumericDate | Thời điểm bắt đầu được chấp nhận |
-| `iat` | NumericDate | Thời điểm phát hành |
-| `jti` | String | Định danh JWT |
+| `iss` | StringOrURI | Issuer identifier string; consumer matches against trusted issuers |
+| `sub` | StringOrURI | Subject identifier string within issuer/contract scope |
+| `aud` | StringOrURI or array of StringOrURI | Token may be intended for one or more recipients |
+| `exp` | NumericDate | Expiration time |
+| `nbf` | NumericDate | Time before which token is not accepted |
+| `iat` | NumericDate | Time at which token was issued |
+| `jti` | String | JWT identifier |
 
-**StringOrURI** là giá trị JSON kiểu string theo định nghĩa của RFC 7519. Nếu chuỗi chứa dấu hai chấm (`:`), nó phải là URI hợp lệ theo định nghĩa RFC. Không được biến `iss`, `sub` hay `aud` thành number hoặc object.
+**StringOrURI** is a JSON string value as defined by RFC 7519. If the string contains a colon (`:`), it must be a valid URI per RFC definition. Do not turn `iss`, `sub`, or `aud` into numbers or objects.
 
-**NumericDate** biểu diễn số giây từ Unix epoch theo quy ước của RFC 7519. Giá trị có thể là số nguyên hoặc số có phần thập phân; không phải chuỗi ngày giờ và không phải số mili giây. Schema nên dùng kiểu number. Nếu hồ sơ ứng dụng chỉ cho phép mốc thời gian không âm hoặc giới hạn một miền thời gian cụ thể, ghi rõ đó là ràng buộc của hồ sơ ứng dụng.
+**NumericDate** represents seconds since the Unix epoch per RFC 7519 conventions. Values may be integers or numbers with fractional parts; they are not date-time strings and not milliseconds. Schemas should use the number type. If an application profile allows only non-negative timestamps or restricts to a specific time range, document that as an application profile constraint.
 
-Một điểm quan trọng: RFC 7519 không yêu cầu mọi JWT đều phải có đủ `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`. **Danh sách required do hồ sơ token của hệ thống quy định.** API thường cần quy định chặt hơn chuẩn nền để bảo đảm mục đích sử dụng cụ thể.
+An important point: RFC 7519 does not require every JWT to contain `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`. **The required list is determined by the system's token profile.** APIs typically need stricter rules than the base standard to ensure specific intended use.
 
-## 4. Thiết kế schema theo nhu cầu của consumer
+## 4. Designing a Schema Around Consumer Needs
 
-### 4.1. Bắt đầu từ quyết định mà API cần đưa ra
+### 4.1. Start from the Decisions the API Must Make
 
-Không nên sao chép toàn bộ cấu trúc cơ sở dữ liệu vào JWT. Hãy xác định:
+Do not copy an entire database schema into a JWT. Determine:
 
-1. Consumer nào nhận token và token được phát hành cho mục đích gì?
-2. Consumer cần thông tin nào để xác định chủ thể, ngữ cảnh và phạm vi thao tác?
-3. Claim nào cần thiết trong mọi yêu cầu, claim nào chỉ cần cho một số loại yêu cầu?
-4. Dữ liệu nào ổn định đủ lâu để mang trong token, dữ liệu nào phải lấy từ nguồn hiện hành?
-5. Nếu thiếu claim hoặc claim sai kiểu, consumer phải từ chối ở đâu?
+1. Which consumer receives the token and for what purpose was the token issued?
+2. What information does the consumer need to determine the subject, context, and operation scope?
+3. Which claims are needed on every request, and which are needed only for certain request types?
+4. Which data is stable enough to carry in a token, and which data must be fetched from a live source?
+5. Where must the consumer reject a missing or wrongly typed claim?
 
-Ví dụ, API đơn hàng đa tenant có thể yêu cầu `iss`, `sub`, `aud`, `exp` và `tenant_id`. API có thể chấp nhận `scope` để kiểm tra phạm vi endpoint. Vai trò chi tiết hoặc quyền trên một đơn hàng vẫn có thể cần kiểm tra bằng chính sách và dữ liệu hiện hành.
+For example, a multi-tenant orders API may require `iss`, `sub`, `aud`, `exp`, and `tenant_id`. The API may accept `scope` to check endpoint access scope. Fine-grained roles or permissions on an individual order may still need to be checked against policies and current data.
 
-### 4.2. Phân loại required, optional và conditional
+### 4.2. Classifying Required, Optional, and Conditional
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 | --- | --- | --- |
-| **Required** | Phải có trong mọi token thuộc hồ sơ | `iss`, `aud`, `exp` trong access token của API ví dụ |
-| **Optional** | Có thể có hoặc không; thiếu không làm token sai nếu không dùng chức năng liên quan | `jti` khi hồ sơ không yêu cầu định danh từng JWT |
-| **Conditional** | Bắt buộc khi thỏa một điều kiện nghiệp vụ | `tenant_id` bắt buộc với API đa tenant; `device_id` chỉ bắt buộc với token gắn thiết bị |
+| **Required** | Must be present in every token under the profile | `iss`, `aud`, `exp` in the example API's access token |
+| **Optional** | May be present or absent; absence does not invalidate the token if the related feature is unused | `jti` when the profile does not require per-JWT identification |
+| **Conditional** | Mandatory when a business condition holds | `tenant_id` required for multi-tenant APIs; `device_id` required only for device-bound tokens |
 
-Không nhầm **optional** với **nullable**. Claim optional có thể vắng mặt. Claim nullable có mặt với giá trị `null`. Hai trạng thái này khác nhau và chỉ nên được chấp nhận khi schema mô tả rõ.
+Do not confuse **optional** with **nullable**. An optional claim may be omitted. A nullable claim is present with a `null` value. These two states differ and should be accepted only when explicitly described in the schema.
 
-### 4.3. Ràng buộc cho giá trị
+### 4.3. Value Constraints
 
-Ngoài kiểu dữ liệu, schema có thể định nghĩa:
+Beyond data types, a schema can define:
 
-- `minLength`, `maxLength`: giới hạn độ dài chuỗi.
-- `pattern`: mẫu chuỗi, nếu có định dạng ổn định và được kiểm soát.
-- `minimum`, `maximum`: giới hạn giá trị số theo chính sách ứng dụng.
-- `minItems`, `maxItems`, `uniqueItems`: giới hạn mảng và yêu cầu phần tử duy nhất.
-- `required`: các thuộc tính phải có trong object.
-- `enum`: tập giá trị được phép khi miền giá trị nhỏ, ổn định.
-- `additionalProperties`: có cho phép thuộc tính ngoài danh sách đã mô tả hay không.
+- `minLength`, `maxLength`: string length bounds.
+- `pattern`: string pattern, when a stable, controlled format exists.
+- `minimum`, `maximum`: numeric bounds per application policy.
+- `minItems`, `maxItems`, `uniqueItems`: array bounds and element uniqueness requirements.
+- `required`: properties that must exist within an object.
+- `enum`: allowed values when the value domain is small and stable.
+- `additionalProperties`: whether properties outside the listed ones are permitted.
 
-Không áp đặt giới hạn tùy tiện làm token hợp lệ bị từ chối. Ngược lại, không để chuỗi, mảng hoặc object có kích thước không giới hạn vì có thể làm tăng tải bộ nhớ, thời gian phân tích và chi phí xử lý.
+Do not impose arbitrary limits that reject valid tokens. Conversely, do not leave strings, arrays, or objects unbounded, as that can increase memory usage, parsing time, and processing overhead.
 
-## 5. Ví dụ JSON Schema cho một access token
+## 5. JSON Schema Example for an Access Token
 
-JSON Schema là một cách phổ biến để mô tả cấu trúc và ràng buộc của JSON. Ví dụ dưới đây dùng **JSON Schema Draft 2020-12** cho một hồ sơ access token của API đơn hàng. Đây là schema minh họa do ứng dụng đặt ra, không phải schema bắt buộc cho mọi JWT.
+JSON Schema is a common way to describe JSON structure and constraints. The example below uses **JSON Schema Draft 2020-12** for an orders API access token profile. This is an illustrative application-defined schema, not a mandatory schema for every JWT.
 
 ```json
 {
@@ -201,40 +201,40 @@ JSON Schema là một cách phổ biến để mô tả cấu trúc và ràng bu
 }
 ```
 
-Các quyết định đáng chú ý trong schema:
+Notable decisions in this schema:
 
-- `required` bắt buộc `iss`, `sub`, `aud`, `exp`, `tenant_id` vì đây là hồ sơ access token đa tenant của ví dụ. Những trường này không bắt buộc trong mọi JWT.
-- `aud` chấp nhận một chuỗi hoặc mảng chuỗi theo kiểu của RFC 7519; mảng phải có ít nhất một phần tử và không lặp.
-- `exp`, `nbf`, `iat` là number vì chúng biểu diễn NumericDate.
-- `roles` là mảng chuỗi theo hợp đồng riêng. JWT không tự định nghĩa claim `roles` hay ý nghĩa của các vai trò.
-- `additionalProperties: false` tạo hồ sơ nghiêm ngặt: claim ngoài danh sách bị từ chối. Chỉ dùng lựa chọn này khi issuer và consumer đã thống nhất tập claim; nếu cần mở rộng tương thích, hãy thiết kế chính sách mở rộng có kiểm soát.
+- `required` mandates `iss`, `sub`, `aud`, `exp`, and `tenant_id` because this is the example multi-tenant access token profile. These fields are not mandatory in every JWT.
+- `aud` accepts a string or an array of strings per RFC 7519 types; the array must contain at least one element with no duplicates.
+- `exp`, `nbf`, and `iat` are numbers because they represent NumericDate values.
+- `roles` is an array of strings per private contract. JWT does not define a `roles` claim or the meaning of those roles.
+- `additionalProperties: false` enforces a strict profile: unlisted claims are rejected. Use this option only when issuer and consumer agree on the exact claim set; if compatible extensibility is needed, design a controlled extension policy.
 
-Schema trên kiểm tra kiểu và một số ràng buộc cấu trúc. Nó **chưa đủ** để chứng minh `iss` là issuer tin cậy, `aud` chứa API hiện tại, `exp` chưa qua, hay người dùng được phép truy cập đơn hàng. Những điều kiện đó cần bước xác minh ngữ nghĩa và chính sách riêng.
+The schema above validates types and structural constraints. It is **not sufficient** to prove `iss` is a trusted issuer, `aud` contains the current API, `exp` has not passed, or the user is permitted to access an order. Those conditions require dedicated semantic and policy validation steps.
 
-Ngoài ra, `type: "string"` chỉ xác nhận kiểu JSON. Nó chưa thực thi đầy đủ quy tắc **StringOrURI** của RFC 7519, theo đó chuỗi chứa dấu `:` phải là URI. Nếu hồ sơ cần quy tắc này, hãy bổ sung kiểm tra URI phù hợp trong bước kiểm tra ngữ nghĩa; không giả định mọi validator JSON Schema đều tự áp dụng quy tắc định dạng.
+Additionally, `type: "string"` only verifies the JSON type. It does not fully enforce the **StringOrURI** rule of RFC 7519, under which strings containing `:` must be valid URIs. If the profile requires this rule, add appropriate URI checks during semantic validation; do not assume every JSON Schema validator automatically enforces that format rule.
 
-## 6. Kiểm tra kiểu dữ liệu và ngữ nghĩa
+## 6. Type Validation and Semantic Validation
 
-### 6.1. Kiểm tra kiểu trước khi diễn giải
+### 6.1. Validate Types Before Interpretation
 
-Consumer nên xác minh kiểu JSON chính xác trước khi dùng claim:
+Consumers should verify exact JSON types before using claims:
 
-| Claim | Hợp lệ theo schema ví dụ | Ví dụ sai kiểu |
+| Claim | Valid per Example Schema | Type Mismatch Example |
 | --- | --- | --- |
 | `iss` | String | `{"iss": 17}` |
 | `sub` | String | `{"sub": null}` |
-| `aud` | String hoặc array of strings | `{"aud": 17}` |
+| `aud` | String or array of strings | `{"aud": 17}` |
 | `exp` | Number | `{"exp": "1893456900"}` |
 | `tenant_id` | String | `{"tenant_id": 17}` |
 | `roles` | Array of non-empty strings | `{"roles": "admin"}` |
 
-Không tự ép kiểu như chuyển số thành chuỗi, chuyển `"false"` thành boolean false, tách một chuỗi bằng dấu phẩy thành mảng, hoặc nhận `null` như thể claim không tồn tại. Nếu issuer thay đổi kiểu dữ liệu, đó là thay đổi hợp đồng cần quản lý phiên bản và tương thích.
+Do not perform type coercion such as turning numbers into strings, converting `"false"` into boolean false, splitting a comma-delimited string into an array, or treating `null` as an absent claim. If an issuer changes a data type, that is a contract change requiring version and compatibility management.
 
-### 6.2. Kiểm tra định dạng và miền giá trị
+### 6.2. Format and Value-Domain Validation
 
-Một chuỗi có kiểu đúng vẫn có thể sai định dạng. Ví dụ, `tenant_id` là string nhưng có thể rỗng, quá dài hoặc chứa ký tự không hợp lệ theo quy ước mã tenant. Một mảng `roles` có thể chứa chuỗi rỗng hoặc giá trị ngoài tập vai trò được công bố.
+A value of the right type can still have an invalid format. For instance, `tenant_id` is a string but could be empty, too long, or contain characters disallowed by tenant ID conventions. A `roles` array could contain empty strings or values outside the published set of roles.
 
-Đặt ràng buộc cụ thể khi miền dữ liệu ổn định:
+Set explicit constraints when the data domain is stable:
 
 ```json
 {
@@ -243,91 +243,91 @@ Một chuỗi có kiểu đúng vẫn có thể sai định dạng. Ví dụ, `t
 }
 ```
 
-Nếu hợp đồng quy định vai trò chỉ được chọn từ `order_reader`, `order_creator`, `order_manager`, consumer phải kiểm tra từng phần tử theo danh sách đó. Không chấp nhận giá trị bất kỳ chỉ vì nó là chuỗi.
+If the contract specifies that roles may only come from `order_reader`, `order_creator`, and `order_manager`, the consumer must check every element against that list. Do not accept arbitrary values just because they are strings.
 
-Với định danh, hãy quy định rõ phạm vi duy nhất, cách viết và khả năng tái sử dụng. Đừng tự chuyển chữ hoa thành chữ thường hoặc loại bỏ ký tự để “sửa” mã nhận được nếu hợp đồng chưa định nghĩa cách chuẩn hóa.
+For identifiers, clearly define uniqueness scope, casing, and reusability. Do not automatically lowercase characters or strip characters to "fix" received identifiers unless the contract defines such normalization.
 
-### 6.3. Kiểm tra quan hệ giữa các claim
+### 6.3. Cross-Claim Relationship Validation
 
-Schema cấu trúc thường chưa diễn tả hết các ràng buộc thời gian và nghiệp vụ. Consumer cần kiểm tra thêm:
+Structural schemas often cannot express all temporal and business constraints. Consumers also need to check:
 
-- `exp` phải lớn hơn thời điểm hiện tại, có thể áp dụng clock skew nhỏ và có giới hạn rõ ràng.
-- Nếu có `nbf`, token không được chấp nhận trước thời điểm đó, có tính đến clock skew theo chính sách.
-- Nếu có `iat`, kiểm tra token không được phát hành trong tương lai quá giới hạn và không vượt tuổi tối đa mà hồ sơ cho phép.
-- Nếu hồ sơ yêu cầu thứ tự thời gian, xác nhận `iat <= exp`, `nbf <= exp`; đây là quy tắc bổ sung của hồ sơ.
-- `aud` phải chứa đúng định danh API nhận token, không chỉ đơn thuần là một chuỗi khác rỗng.
-- `iss` phải khớp chính xác với một issuer được tin cậy cho loại token và audience đang xét.
-- `tenant_id` phải thuộc phạm vi mà issuer được phép khẳng định; khi truy cập tài nguyên, tenant của tài nguyên phải được kiểm tra riêng.
+- `exp` must be greater than the current time, optionally allowing a small, explicitly bounded clock skew.
+- If `nbf` is present, the token must not be accepted before that time, accounting for policy-defined clock skew.
+- If `iat` is present, verify the token was not issued too far in the future and does not exceed the profile's maximum allowed age.
+- If the profile requires temporal ordering, confirm `iat <= exp` and `nbf <= exp`; this is an additional profile rule.
+- `aud` must contain the exact identifier of the receiving API, not merely any non-empty string.
+- `iss` must match an exact trusted issuer for the token type and audience under evaluation.
+- `tenant_id` must fall within the scope the issuer is authorized to assert; when accessing a resource, the resource's tenant must be verified separately.
 
-Không dùng schema để thay thế kiểm tra thời gian bằng đồng hồ thực hoặc kiểm tra quan hệ giữa claims. Những phép so sánh này cần được thực hiện trong bước xác thực token theo hồ sơ.
+Do not use a schema to replace real-clock time checks or cross-claim relationship checks. These comparisons must be performed in the profile's token validation step.
 
-## 7. Quy trình xác thực token và kiểm tra schema
+## 7. Token Validation Flow and Schema Checking
 
-Kiểm tra schema phải nằm trong một quy trình xác minh token hoàn chỉnh. Một luồng xử lý tổng quát:
+Schema validation must sit inside a complete token verification pipeline. A general processing flow:
 
 ```text
-Nhận token
+Receive token
     |
     v
-Kiểm tra kích thước, số phần và cấu trúc biểu diễn
+Check size, segment count, and encoding structure
     |
     v
-Phân tích JOSE header an toàn, áp dụng allowlist thuật toán/khóa
+Parse JOSE header safely, enforce algorithm/key allowlist
     |
     v
-Xác minh chữ ký JWS hoặc giải mã JWE theo hồ sơ được phép
+Verify JWS signature or decrypt JWE per allowed profile
     |
     v
-Phân tích Claims Set thành JSON object
+Parse Claims Set into JSON object
     |
     v
-Kiểm tra tên claim trùng và cấu trúc JSON
+Check duplicate claim names and JSON structure
     |
     v
-Kiểm tra schema: required, type, format, bounds, arrays, objects
+Validate schema: required, type, format, bounds, arrays, objects
     |
     v
-Kiểm tra ngữ nghĩa: iss, aud, exp, nbf, iat, loại token
+Validate semantics: iss, aud, exp, nbf, iat, token type
     |
     v
-Kiểm tra chính sách: chủ thể, tenant, scope, vai trò, tài nguyên
+Evaluate policies: subject, tenant, scope, roles, resource
     |
     v
-Chấp nhận hoặc từ chối yêu cầu
+Accept or reject request
 ```
 
-Thứ tự chi tiết phụ thuộc loại JWT và thư viện, nhưng có một nguyên tắc: **không sử dụng claims chưa được xác minh để cấp quyền hoặc thay đổi trạng thái**. Header cần được đọc để lựa chọn quy trình xác minh, song các giá trị trong header cũng là dữ liệu chưa tin cậy cho đến khi cơ chế bảo vệ được kiểm tra.
+The exact order depends on JWT type and library, but one rule holds: **never use unverified claims to grant access or mutate state**. The header must be read to select the verification path, yet header values are also untrusted data until cryptographic protection is verified.
 
-### 7.1. Giới hạn đầu vào trước khi xác thực
+### 7.1. Input Limits Before Validation
 
-Token là dữ liệu đầu vào từ bên ngoài. Trước khi phân tích sâu, đặt giới hạn hợp lý cho:
+Tokens are external input. Before deep parsing, enforce sensible limits on:
 
-- Tổng kích thước token và kích thước payload.
-- Độ sâu lồng nhau của object/array.
-- Số lượng claims và số phần tử trong mảng.
-- Độ dài tên claim và giá trị chuỗi.
-- Miền số, độ lớn số mũ và độ chính xác số được hỗ trợ.
-- Thời gian xử lý và mức tài nguyên parser có thể sử dụng.
+- Total token size and payload size.
+- Nesting depth of objects/arrays.
+- Number of claims and number of array elements.
+- Length of claim names and string values.
+- Supported numeric ranges, exponent sizes, and numeric precision.
+- Processing time and resource consumption allowed for the parser.
 
-Giới hạn cần phù hợp với hồ sơ token thực tế; quá nhỏ có thể từ chối token hợp lệ, quá lớn có thể tạo cơ hội tiêu hao tài nguyên. Không cắt ngắn dữ liệu để biến một token sai thành token hợp lệ.
+Limits must match realistic token profiles; limits that are too small can reject valid tokens, while overly large limits create opportunities for resource exhaustion. Never truncate data to turn an invalid token into a valid one.
 
-### 7.2. Tên claim trùng và parser JSON
+### 7.2. Duplicate Claim Names and JSON Parsers
 
-RFC 7519 yêu cầu tên claim trong Claims Set là duy nhất. Parser phải từ chối đối tượng có tên trùng hoặc xử lý theo quy tắc thành viên xuất hiện cuối được RFC cho phép. Với dữ liệu bảo mật, nên từ chối tên trùng để tránh các thành phần khác nhau hiểu một token theo hai cách.
+RFC 7519 requires claim names in a Claims Set to be unique. Parsers must reject objects with duplicate names or handle them per the last-member-wins rule allowed by the RFC. For security-sensitive data, reject duplicate names to prevent different components from interpreting one token in two ways.
 
-Việc phát hiện trùng phải diễn ra trước khi parser chuyển object thành map/dictionary và âm thầm ghi đè giá trị. Nếu thư viện không cung cấp chế độ phát hiện trùng, cần chọn parser phù hợp hoặc bổ sung bước kiểm tra có thể bảo toàn thông tin tên lặp.
+Duplicate detection must occur before the parser converts the object into a map/dictionary and silently overwrites earlier values. If a library lacks duplicate-detection support, choose a suitable parser or add a validation step that preserves duplicate-key visibility.
 
-### 7.3. Fail closed khi claim bắt buộc không hợp lệ
+### 7.3. Fail Closed When a Required Claim Is Invalid
 
-Nếu endpoint cần `tenant_id` nhưng token thiếu claim, sai kiểu hoặc giá trị không hợp lệ, không lấy tenant mặc định từ client và không tự suy ra từ một claim khác. Từ chối thao tác và ghi log ở mức an toàn. Log không nên ghi toàn bộ token hoặc dữ liệu nhạy cảm trong payload.
+If an endpoint requires `tenant_id` and the token is missing the claim, has the wrong type, or has an invalid value, do not take a default tenant from the client and do not infer it from another claim. Reject the operation and log at a safe level. Logs should not record full tokens or sensitive payload data.
 
-Với claim không biết, áp dụng chính sách rõ ràng: có thể bỏ qua claim mở rộng không liên quan nếu hồ sơ cho phép, nhưng tuyệt đối không dùng claim lạ để cấp quyền. Hồ sơ nghiêm ngặt có thể từ chối mọi claim ngoài allowlist.
+For unknown claims, apply a clear policy: unrelated extension claims may be ignored if the profile permits, but never use an unknown claim to grant permissions. Strict profiles may reject all claims outside an allowlist.
 
-## 8. Phân biệt schema validation với authorization
+## 8. Distinguishing Schema Validation from Authorization
 
-Một Claims Set vượt qua schema chỉ chứng minh dữ liệu có cấu trúc phù hợp với hợp đồng. Nó không chứng minh mọi khẳng định đều đúng trong thực tế hoặc chủ thể được phép thực hiện hành động.
+A Claims Set passing schema validation proves only that the data conforms structurally to the contract. It does not prove that all assertions are true in reality or that the subject is allowed to perform an action.
 
-Ví dụ token có:
+For example, a token has:
 
 ```json
 {
@@ -341,75 +341,75 @@ Ví dụ token có:
 }
 ```
 
-Token có thể đúng schema, chữ ký hợp lệ và còn hạn. Tuy nhiên, khi người dùng đọc `order_777`, API vẫn phải kiểm tra:
+The token may match the schema, have a valid signature, and be unexpired. Yet when the user reads `order_777`, the API must still check:
 
-1. Đơn hàng có thực sự thuộc `tenant_17` không?
-2. Người dùng có quan hệ được phép với đơn hàng không?
-3. Vai trò hoặc scope có áp dụng cho hành động và trạng thái hiện tại không?
-4. Tài khoản hoặc quyền thành viên có bị thu hồi kể từ khi token được phát hành không?
+1. Does the order actually belong to `tenant_17`?
+2. Does the user have an authorized relationship with the order?
+3. Do the role or scope apply to the action and current state?
+4. Was the account or membership revoked since the token was issued?
 
-Nếu đơn hàng thuộc tenant khác hoặc người dùng không được phép xem đơn cụ thể, yêu cầu phải bị từ chối. Schema không thay thế kiểm tra quyền trên tài nguyên.
+If the order belongs to a different tenant or the user is not allowed to view that specific order, the request must be denied. A schema does not replace resource-level authorization checks.
 
-## 9. Quản lý phiên bản schema và tương thích
+## 9. Schema Versioning and Compatibility Management
 
-### 9.1. Thay đổi nào tương thích?
+### 9.1. Which Changes Are Compatible?
 
-| Thay đổi | Rủi ro tương thích | Hướng xử lý |
+| Change | Compatibility Risk | Handling Approach |
 | --- | --- | --- |
-| Thêm claim optional mới | Consumer cũ có thể bỏ qua; consumer strict có thể từ chối | Chỉ thêm khi chính sách unknown claim và allowlist cho phép |
-| Thêm claim vào danh sách required | Token cũ không có trường mới sẽ bị từ chối | Phát hành schema/hồ sơ mới và có lộ trình chuyển đổi |
-| Đổi string thành number | Consumer cũ có thể sai kiểu hoặc ép kiểu không an toàn | Coi là thay đổi không tương thích; dùng claim/version mới |
-| Thu hẹp enum hoặc giới hạn giá trị | Token từng hợp lệ có thể bị từ chối | Kiểm tra dữ liệu đang phát hành trước khi áp dụng |
-| Đổi ý nghĩa nhưng giữ tên | Consumer có thể đưa ra quyết định sai | Không đổi nghĩa tại chỗ; tạo tên hoặc phiên bản hợp đồng mới |
-| Bỏ claim cũ | Consumer cũ có thể thiếu dữ liệu bắt buộc | Ngừng sử dụng theo lộ trình và thời gian sống tối đa của token |
+| Add new optional claim | Legacy consumers may ignore; strict consumers may reject | Add only when unknown-claim policy and allowlist permit |
+| Add claim to required list | Older tokens without the new field will be rejected | Release a new schema/profile with a migration roadmap |
+| Change string to number | Legacy consumers may hit type errors or unsafe coercion | Treat as incompatible change; use a new claim/version |
+| Narrow enum or value limits | Previously valid tokens may be rejected | Audit currently issued data before enforcing |
+| Change semantics while keeping name | Consumers may make wrong decisions | Do not change semantics in place; create a new name or contract version |
+| Remove legacy claim | Legacy consumers may lack required data | Deprecate following a schedule and maximum token lifetime |
 
-### 9.2. Định danh phiên bản
+### 9.2. Version Identification
 
-Nếu hệ thống cần nhiều hồ sơ claims song song, có thể dùng một phiên bản hợp đồng được cấu hình theo issuer/audience, loại token hoặc một claim phiên bản riêng đã được định nghĩa. Không mặc định rằng một trường `version` tùy biến đã có ý nghĩa chuẩn trong JWT.
+If a system needs multiple claim profiles in parallel, it can use a contract version configured per issuer/audience, token type, or an explicitly defined version claim. Do not assume a custom `version` field carries standard meaning in JWT.
 
-Consumer phải xác định schema nào áp dụng từ **ngữ cảnh tin cậy đã cấu hình**. Không cho một claim phiên bản chưa được xác minh tự chọn schema có yêu cầu yếu hơn. Nếu dùng claim phiên bản trong payload, chỉ sử dụng nó sau khi token đã được xác minh và vẫn phải ràng buộc với issuer, audience, loại token được phép.
+The consumer must determine which schema applies from **trusted configured context**. Never allow an unverified version claim to select a schema with weaker requirements. If using a version claim in the payload, use it only after token verification and still bind it to allowed issuers, audiences, and token types.
 
-### 9.3. Kiểm thử hợp đồng giữa issuer và consumer
+### 9.3. Contract Testing Between Issuer and Consumer
 
-Mỗi thay đổi schema nên có bộ trường hợp kiểm thử chung:
+Every schema change should share a common test suite:
 
-- Token hợp lệ tối thiểu với các claim bắt buộc.
-- Token hợp lệ có các claim optional.
-- Thiếu từng claim required.
-- Sai kiểu cho từng loại JSON.
-- Chuỗi rỗng, quá dài, sai pattern hoặc giá trị ngoài enum.
-- Mảng rỗng, mảng quá lớn, phần tử trùng hoặc phần tử sai kiểu.
-- NumericDate sai kiểu, quá xa trong tương lai hoặc thứ tự thời gian không hợp lệ.
-- Claim không biết, claim trùng tên và JSON không hợp lệ.
-- Issuer/audience không đúng, chữ ký không hợp lệ hoặc token hết hạn.
-- Token cũ trong giai đoạn chuyển đổi schema.
+- Minimal valid token with required claims.
+- Valid token with optional claims.
+- Missing each required claim individually.
+- Wrong type for every JSON data type.
+- Empty strings, oversized strings, pattern mismatches, or out-of-enum values.
+- Empty arrays, oversized arrays, duplicate elements, or wrongly typed elements.
+- Wrongly typed NumericDate, too far in the future, or invalid temporal ordering.
+- Unknown claims, duplicate claim names, and malformed JSON.
+- Wrong issuer/audience, invalid signature, or expired token.
+- Legacy tokens during schema transition windows.
 
-Kiểm thử phải xác nhận cả kết quả chấp nhận/từ chối và việc không có tác dụng phụ khi token bị từ chối.
+Tests must verify both accept/reject outcomes and the absence of side effects when a token is rejected.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Pitfalls
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why It Is Dangerous | Mitigation |
 | --- | --- | --- |
-| Lưu NumericDate thành chuỗi | Parser hoặc validator có thể diễn giải không nhất quán | Dùng JSON number theo RFC 7519 |
-| Dùng `null` thay cho claim optional | Consumer có thể coi null là giá trị có mặt nhưng sai kiểu | Quy định rõ absent và nullable |
-| Ép kiểu tự động | Chuỗi `"false"` có thể bị hiểu sai; dữ liệu sai định dạng được chấp nhận | Kiểm tra kiểu nghiêm ngặt, không coercion |
-| Chỉ kiểm tra tên claim | Giá trị có thể sai kiểu, rỗng hoặc ngoài miền hợp lệ | Kiểm tra type, constraints và semantics |
-| Coi schema là xác minh chữ ký | Kẻ tấn công có thể tạo payload đúng schema nhưng không đáng tin | Xác minh cơ chế bảo vệ trước khi sử dụng claims |
-| Dùng `additionalProperties: false` mà không có chiến lược mở rộng | Token mới có thể bị consumer cũ từ chối | Quy định version và chính sách unknown claims |
-| Cho phép object/mảng không giới hạn | Tăng nguy cơ tiêu hao bộ nhớ và CPU | Đặt giới hạn kích thước, độ sâu và số phần tử |
-| Chỉ kiểm tra `scope` mà bỏ qua tài nguyên | Quyền ở mức endpoint bị nhầm thành quyền trên mọi đối tượng | Áp dụng authorization theo tài nguyên |
+| Storing NumericDate as string | Parsers or validators may interpret inconsistently | Use JSON number per RFC 7519 |
+| Using `null` instead of optional claim | Consumers may treat null as present with wrong type | Clearly distinguish absent vs. nullable |
+| Automatic type coercion | String `"false"` can be misread; malformed data gets accepted | Enforce strict type checking, no coercion |
+| Checking only claim existence | Values may be wrong type, empty, or out of valid domain | Validate type, constraints, and semantics |
+| Treating schema as signature verification | Attackers can craft schema-valid payloads without trust | Verify cryptographic protection before using claims |
+| Using `additionalProperties: false` without extension strategy | New tokens may be rejected by older consumers | Define versioning and unknown-claims policy |
+| Allowing unbounded objects/arrays | Increases memory and CPU exhaustion risk | Enforce size, depth, and item-count limits |
+| Checking only `scope` while ignoring resources | Endpoint-level permission gets confused with access to all objects | Enforce resource-level authorization |
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenario
 
-Một API yêu cầu access token có schema:
+An API requires access tokens matching this schema:
 
-- `iss`: string và phải là issuer được cấu hình.
-- `sub`: string không rỗng.
-- `aud`: string hoặc mảng string chứa API hiện tại.
-- `exp`: number theo NumericDate.
-- `tenant_id`: string không rỗng.
+- `iss`: string and must be a configured issuer.
+- `sub`: non-empty string.
+- `aud`: string or array of strings containing the current API.
+- `exp`: number as NumericDate.
+- `tenant_id`: non-empty string.
 
-Token nhận được có:
+The received token contains:
 
 ```json
 {
@@ -421,21 +421,21 @@ Token nhận được có:
 }
 ```
 
-**Câu hỏi:** Token có thể được chấp nhận chỉ vì `exp` biểu diễn một số nhìn giống Unix timestamp không?
+**Question:** Can the token be accepted simply because `exp` represents a number that looks like a Unix timestamp?
 
-**Trả lời:** Không. `exp` là string, trong khi schema yêu cầu number. Không tự ép kiểu chuỗi thành số. Token phải bị từ chối theo hồ sơ; issuer cần sửa cách phát hành. Sau khi kiểu đúng, consumer vẫn phải kiểm tra chữ ký, issuer, audience, thời gian thực và quyền nghiệp vụ.
+**Answer:** No. `exp` is a string, whereas the schema requires a number. Do not coerce the string to a number. The token must be rejected under the profile; the issuer must fix its token issuance. Once the type is correct, the consumer still must validate signature, issuer, audience, actual time, and business permissions.
 
-Một tình huống khác: token có đúng schema và `tenant_id = "tenant_17"`, nhưng đơn hàng được yêu cầu thuộc `tenant_99`. API phải từ chối truy cập vì schema hợp lệ không chứng minh quyền truy cập tài nguyên.
+Another scenario: a token matches the schema and has `tenant_id = "tenant_17"`, but the requested order belongs to `tenant_99`. The API must deny access because a valid schema does not prove permission to access the resource.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Thiết kế schema claims là xác định **cấu trúc dữ liệu mà một loại token cam kết cung cấp**: tên nào bắt buộc, kiểu gì được phép, miền giá trị nào hợp lệ và các điều kiện liên quan phải được kiểm tra ra sao. Hãy dùng đúng kiểu JSON theo RFC cho registered claims, định nghĩa chặt custom claims và quản lý thay đổi schema có lộ trình.
+Designing a claims schema means defining the **data structure a token type commits to providing**: which names are required, which types are allowed, which value domains are valid, and how related conditions must be checked. Use RFC-compliant JSON types for registered claims, strictly define custom claims, and manage schema changes with a clear roadmap.
 
-**Kiểm tra kiểu dữ liệu là điều kiện cần, không phải điều kiện đủ.** Một API chỉ nên sử dụng claims sau khi token được xác minh theo đúng issuer, audience, mục đích và các ràng buộc thời gian; quyết định cuối cùng vẫn phải tuân theo chính sách nghiệp vụ và quyền trên tài nguyên.
+**Type validation is a necessary condition, not a sufficient one.** An API should use claims only after verifying the token against the right issuer, audience, purpose, and time constraints; the final decision must still obey business policies and resource-level permissions.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, StringOrURI, NumericDate và registered claims.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): kiểu dữ liệu JSON, object và array.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): từ vựng và quy tắc mô tả schema cho JSON.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật khi xác minh và sử dụng JWT.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, StringOrURI, NumericDate, and registered claims.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON data types, objects, and arrays.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): vocabulary and rules for describing JSON schemas.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices when verifying and using JWTs.

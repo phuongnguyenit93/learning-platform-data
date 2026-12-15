@@ -1,154 +1,154 @@
-# Recovery regression suite — Bộ kiểm thử hồi quy cho khôi phục tài khoản
+# Recovery regression suite
 
-## 1. Mục tiêu của bộ hồi quy
+## 1. Purpose of the regression suite
 
-Một bản sửa giao diện thông báo có thể vô tình làm lộ tài khoản tồn tại. Một lần tối ưu truy vấn có thể bỏ mất điều kiện token chưa được sử dụng. Một thay đổi trong cổng hỗ trợ có thể cho phép nhân viên đặt lại MFA khi hồ sơ mới chỉ được mở. Các lỗi này thường không xuất hiện trong kịch bản “nhận email, bấm liên kết, đặt mật khẩu mới”.
+A UI notification fix can inadvertently leak account existence. A query optimization can accidentally drop the unused-token condition. A change in a support portal can allow staff to reset MFA when a case has only just been opened. These bugs rarely appear in the "receive email, click link, set new password" scenario.
 
-Recovery regression suite là bộ kiểm thử được chạy lặp lại để phát hiện việc một hành vi từng an toàn bị thay đổi ngoài ý muốn. Trong phạm vi SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, suite phải theo dõi cả khôi phục mật khẩu, mất MFA, mất passkey, mất thiết bị xác thực và những tác động tiếp theo lên session. Mục tiêu là giữ khả năng lấy lại quyền truy cập cho chủ tài khoản đồng thời ngăn người khác dùng đường khôi phục để chiếm tài khoản.
+A recovery regression suite is a repeatable test suite executed to detect unintended regressions in previously safe behavior. Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the suite must track password recovery, lost MFA, lost passkeys, lost authentication devices, and subsequent impacts on sessions. The goal is preserving account owners' ability to regain access while preventing others from using recovery paths to take over accounts.
 
-Bài học tập trung vào cách thiết kế, tổ chức và duy trì suite. Những ví dụ dưới đây là thiết kế tham khảo cho một hệ thống giả định; endpoint, thời hạn, mã trạng thái và tên bảng phải được điều chỉnh theo hợp đồng thực tế của sản phẩm.
+This lesson focuses on designing, organizing, and maintaining the suite. The examples below are reference designs for a hypothetical system; endpoints, deadlines, status codes, and table names must be adapted to the product's actual contract.
 
-Sau bài học, người học cần làm được:
+After this lesson, learners should be able to:
 
-- Chuyển chính sách recovery thành các bất biến có thể kiểm tra.
-- Xây dựng danh mục test theo rủi ro thay vì chỉ theo màn hình.
-- Kiểm tra đồng thời kết quả API, dữ liệu bền vững, quyền truy cập và side effect.
-- Tái hiện lỗi thời gian, replay, cạnh tranh và lỗi phụ thuộc một cách có kiểm soát.
-- Phân chia suite để phản hồi nhanh mà vẫn giữ các gate an toàn quan trọng.
-- Bổ sung regression test từ sự cố mà không làm suite phụ thuộc dữ liệu hoặc thời gian ngẫu nhiên.
+- Translate recovery policies into testable invariants.
+- Build a test catalog organized by risk rather than solely by screen.
+- Simultaneously verify API outcomes, persistent data, access permissions, and side effects.
+- Reproduce timing bugs, replays, concurrency races, and dependency failures in a controlled way.
+- Partition the suite for fast feedback while keeping critical safety gates.
+- Add regression tests from incidents without tying the suite to random data or wall-clock time.
 
-Một lần chạy xanh không chứng minh hệ thống không thể bị tấn công. Nó cung cấp bằng chứng rằng các tình huống và bất biến đã mô hình hóa vẫn giữ được tại cấu hình được kiểm tra.
+A green run does not prove the system is unhackable. It provides evidence that modeled scenarios and invariants still hold under the tested configuration.
 
-## 2. Đặt hợp đồng trước khi viết assertion
+## 2. Establish the contract before writing assertions
 
-Test cần một oracle: quy tắc độc lập để xác định kết quả đúng. Nếu oracle chỉ là “hàm hiện tại trả về gì thì lưu lại làm expected”, suite có thể đóng băng chính lỗi đang tồn tại.
+Tests need an oracle: an independent rule for determining the right outcome. If the oracle is merely "whatever the current function returns gets saved as expected", the suite can freeze existing bugs in place.
 
-Ví dụ, sản phẩm giả định công bố chính sách sau:
+For example, a hypothetical product publishes this policy:
 
-| Quyết định | Chính sách minh họa | Điều suite phải chứng minh |
+| Decision | Illustrative policy | What the suite must prove |
 |---|---|---|
-| Khởi tạo reset mật khẩu | Phản hồi công khai đồng nhất cho tài khoản có và không có | Không lộ sự tồn tại qua body, header hoặc cấu trúc phản hồi |
-| Thời hạn token | Có hiệu lực khi thời điểm xét nhỏ hơn expiresAt | Ngay tại expiresAt phải từ chối |
-| Phạm vi token | Gắn với account, tenant, purpose và recovery transaction | Không đổi ngữ cảnh để dùng cho tác vụ khác |
-| Hoàn tất reset | Thay credential và tiêu thụ quyền reset trong một giao dịch nhất quán | Không có credential mới trong khi token vẫn tái sử dụng được |
-| Sau reset mật khẩu | Người dùng đăng nhập lại qua luồng thông thường | Không cấp ngầm session đầy đủ quyền từ token reset |
-| Khôi phục MFA | Cần bằng chứng phù hợp chính sách bảo đảm của tài khoản | Email reset mật khẩu không tự cấp quyền tháo MFA |
-| Hủy recovery | Chặn các bước chưa hoàn tất của giao dịch bị hủy | Worker chậm hoặc callback cũ không khôi phục lại giao dịch |
-| Thu hồi session | Có thời hạn hiệu lực được quy định và cơ chế thực thi tương ứng | Session cũ mất quyền trên tài nguyên được bảo vệ trong giới hạn đó |
+| Password reset initiation | Uniform public response for existing and non-existing accounts | No existence leakage via body, headers, or response shape |
+| Token lifetime | Valid when evaluation time is strictly less than `expiresAt` | Rejected immediately at `expiresAt` |
+| Token scope | Bound to account, tenant, purpose, and recovery transaction | Context cannot be swapped to use for another operation |
+| Reset completion | Replace credential and consume reset grant in one consistent transaction | No new credential exists while token remains reusable |
+| Post password reset | User logs in again through normal flow | Reset token never implicitly grants a full-privilege session |
+| MFA recovery | Requires evidence matching account assurance policy | Password reset email alone does not grant MFA removal |
+| Recovery cancellation | Blocks incomplete steps of cancelled transaction | Slow workers or stale callbacks cannot revive the transaction |
+| Session revocation | Has specified validity window and corresponding enforcement | Old sessions lose access to protected resources within that limit |
 
-Đây là chính sách minh họa, không phải một tập giá trị bắt buộc cho mọi hệ thống. Chẳng hạn, sản phẩm có thể vô hiệu tất cả token cũ khi gửi lại, hoặc cho phép nhiều token cùng tồn tại trong một thời gian. Suite phải kiểm tra lựa chọn đã được phê duyệt, đặc biệt là tác động của lựa chọn đó khi có hai request đồng thời.
+This is an illustrative policy, not a mandatory set of values for every system. For instance, a product may invalidate all prior tokens on resend, or allow multiple tokens to coexist briefly. The suite must test the approved choice, especially its behavior under two concurrent requests.
 
-Các khuyến nghị nền tảng như thông báo công khai đồng nhất, token có hạn và dùng một lần được trình bày trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Các ma trận, mã case và cách tổ chức suite trong bài là đề xuất thiết kế từ những mục tiêu bảo mật của hệ thống giả định, không phải danh mục test do OWASP quy định.
+Foundational recommendations such as uniform public responses and time-limited, single-use tokens are presented in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). The matrices, case IDs, and suite structure in this lesson are design proposals derived from a hypothetical system's security goals, not a test catalog mandated by OWASP.
 
-### 2.1. Những bất biến cốt lõi
+### 2.1. Core invariants
 
-Có thể bắt đầu bằng sáu bất biến:
+You can start with six invariants:
 
-1. Chưa đủ bằng chứng thì chưa được thay credential hoặc tăng quyền.
-2. Một bằng chứng không được sử dụng ngoài account, tenant, mục đích và giao dịch đã ràng buộc.
-3. Một quyền dùng một lần không tạo ra hai thay đổi credential thành công.
-4. Khi hoàn tất hoặc hủy, những tác vụ đến muộn không được mở lại quyền đã kết thúc.
-5. Recovery không tự làm giảm yêu cầu xác thực của tài khoản.
-6. Một thay đổi đã được công bố thành công phải có dữ liệu và tác động bảo mật phù hợp hợp đồng.
+1. Without sufficient evidence, credentials must not be changed nor permissions elevated.
+2. Evidence must not be used outside its bound account, tenant, purpose, and transaction.
+3. A single-use grant must not produce two successful credential changes.
+4. Once completed or cancelled, late-arriving tasks must not reopen terminated authority.
+5. Recovery must not silently downgrade an account's authentication requirements.
+6. A change reported as succeeded must have durable data and security effects matching the contract.
 
-Bất biến thứ ba nói về số lần chuyển trạng thái có hiệu lực, không đơn thuần là số response HTTP 200. Cơ chế idempotency có thể trả lại kết quả thành công cũ khi client gửi lại cùng request; điều đó hợp lệ nếu chỉ có một thay đổi nghiệp vụ.
+The third invariant concerns the count of effective state transitions, not merely the count of HTTP 200 responses. Idempotency mechanisms may return the previous success result when a client resends the identical request; that is valid if only one business change occurred.
 
-### 2.2. Ghi rõ các mốc thời gian
+### 2.2. Specify every timing boundary
 
-Đừng gộp mọi thứ thành “timeout”. Hệ thống có thể có:
+Do not lump everything into "timeout". The system may have:
 
-- Thời hạn của token hoặc challenge.
-- Thời hạn của hồ sơ xác minh danh tính.
-- Thời gian chờ trước khi được thay factor.
-- Cửa sổ giới hạn tốc độ.
-- Độ trễ cho phép của session revocation.
-- Thời hạn chờ thông báo trong kiểm thử bất đồng bộ.
+- Token or challenge lifetimes.
+- Identity verification record lifetimes.
+- Waiting periods before factor replacement is permitted.
+- Rate-limit windows.
+- Allowed session revocation propagation latency.
+- Notification wait deadlines in asynchronous tests.
 
-Mỗi mốc cần một nguồn thời gian, ranh giới chấp nhận và điều kiện quan sát riêng. Nếu ứng dụng dùng thời gian database để tiêu thụ token, việc chỉ thay Clock trong service chưa đủ để kiểm tra ranh giới thật.
+Each milestone needs its own time source, acceptance boundary, and observation condition. If the application uses database time to consume tokens, swapping only `Clock` in the service is insufficient to test the real boundary.
 
-## 3. Kiểm thử chuỗi trạng thái, không chỉ từng endpoint
+## 3. Test state sequences, not just individual endpoints
 
-Một luồng recovery tổng quát có thể được mô hình hóa như sau:
+A generalized recovery flow can be modeled as follows:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> PROOF_PENDING
-    PROOF_PENDING --> PROOF_ACCEPTED: bang chung dat yeu cau
-    PROOF_ACCEPTED --> REBIND_ALLOWED: du dieu kien chinh sach
-    REBIND_ALLOWED --> COMPLETED: cap nhat credential
-    REQUESTED --> CANCELLED: huy
-    PROOF_PENDING --> CANCELLED: huy
-    PROOF_ACCEPTED --> CANCELLED: huy
-    REBIND_ALLOWED --> CANCELLED: huy
-    PROOF_PENDING --> EXPIRED: het han
-    PROOF_ACCEPTED --> EXPIRED: het han
-    REBIND_ALLOWED --> EXPIRED: het han
+    PROOF_PENDING --> PROOF_ACCEPTED: evidence meets requirements
+    PROOF_ACCEPTED --> REBIND_ALLOWED: policy conditions met
+    REBIND_ALLOWED --> COMPLETED: update credentials
+    REQUESTED --> CANCELLED: cancel
+    PROOF_PENDING --> CANCELLED: cancel
+    PROOF_ACCEPTED --> CANCELLED: cancel
+    REBIND_ALLOWED --> CANCELLED: cancel
+    PROOF_PENDING --> EXPIRED: expired
+    PROOF_ACCEPTED --> EXPIRED: expired
+    REBIND_ALLOWED --> EXPIRED: expired
     COMPLETED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Luồng reset mật khẩu đơn giản có thể gộp một số trạng thái. Luồng hỗ trợ hoặc khôi phục factor có thể bổ sung trạng thái xem xét thủ công và thời gian chờ. Điều cần giữ là quyền thực hiện mỗi bước phải xuất phát từ trạng thái server và bằng chứng còn hiệu lực, không chỉ từ nút đang hiển thị trên giao diện.
+A simple password reset flow may collapse some states. Support-assisted or factor-recovery flows may add manual review and waiting-period states. What must be preserved is that permission for each step derives from server state and still-valid evidence, not merely from whichever button appears in the UI.
 
-Mỗi chuyển trạng thái cần test hợp lệ, test thiếu điều kiện và test lặp lại. Với bước thay MFA, bộ test phải thử gọi thẳng endpoint khi hồ sơ mới ở PROOF_PENDING; với hồ sơ đã hủy, cần thử cả API trực tiếp lẫn callback của bên xác minh đến sau.
+Each state transition needs valid-path tests, missing-condition tests, and repeat tests. For MFA replacement, the suite must try calling the endpoint directly while the record is still in `PROOF_PENDING`; for cancelled records, test both direct API calls and late verification callbacks.
 
-Một case thường bị bỏ sót:
+An often-missed case:
 
 ~~~text
-1. Tạo hồ sơ R cho tài khoản A.
-2. Chấp nhận bằng chứng cho R.
-3. Người dùng hủy R.
-4. Tác vụ nền được tạo trước bước 3 tiếp tục chạy.
-5. Tác vụ đó yêu cầu mở quyền đăng ký factor mới.
+1. Create record R for account A.
+2. Accept evidence for R.
+3. User cancels R.
+4. Background job created before step 3 continues running.
+5. That job requests unlocking new factor enrollment authority.
 ~~~
 
-Expected là không cấp quyền mới. Suite cần đọc trạng thái bền vững và thử dùng quyền đăng ký factor, bởi một event “cancelled” đã được ghi không bảo đảm bước 5 thực sự bị chặn.
+Expected outcome is that no new grant is issued. The suite must read persistent state and attempt to use the factor enrollment grant, because a recorded "cancelled" event alone does not guarantee step 5 is actually blocked.
 
-## 4. Danh mục regression theo rủi ro
+## 4. Risk-based regression catalog
 
-Một danh mục tốt gắn mỗi case với rủi ro, hợp đồng và tầng thực thi. Các mã dưới đây chỉ có ý nghĩa minh họa để duy trì truy vết.
+A good catalog links every case to its risk, contract, and execution layer. The IDs below are illustrative for maintaining traceability.
 
-| ID | Tình huống | Kết quả hoặc bất biến cần kiểm tra | Tầng ưu tiên |
+| ID | Scenario | Outcome or invariant to verify | Priority layer |
 |---|---|---|---|
-| REC-001 | Reset mật khẩu hợp lệ | Đổi đúng tài khoản, token được tiêu thụ, đăng nhập lại thành công | Tích hợp + E2E |
-| REC-002 | Email không tồn tại | Phản hồi công khai cùng hợp đồng, không tạo hồ sơ cho account khác | API |
-| REC-003 | Token hết hạn | Không đổi credential và không cấp session | Domain + database |
-| REC-004 | Đúng thời điểm hết hạn | Áp dụng chính xác ranh giới thời gian đã quy định | Domain + database |
-| REC-005 | Dùng lại token đã tiêu thụ | Không tạo lần thay credential thứ hai | Database |
-| REC-006 | Token tài khoản A với yêu cầu cho B | Từ chối, cả A và B giữ trạng thái phù hợp | API + database |
-| REC-007 | Token tenant A dùng ở tenant B | Không đọc hoặc thay dữ liệu xuyên tenant | Tích hợp |
-| REC-008 | Token reset mật khẩu dùng để reset MFA | Từ chối vì sai purpose | Domain + API |
-| REC-009 | Gửi lại liên kết | Token cũ và mới tuân thủ chính sách supersession | Tích hợp |
-| REC-010 | Hai request hoàn tất cùng token | Chỉ một chuyển trạng thái thay credential | Database |
-| REC-011 | Client retry sau khi mất response | Không lặp tác động và có kết quả retry rõ ràng | Tích hợp |
-| REC-012 | Gửi yêu cầu liên tục | Giới hạn abuse có hiệu lực, không khóa đăng nhập do yêu cầu reset đơn thuần | API |
-| REC-013 | Sai code nhiều lần | Ngân sách thử bị trừ đúng và không được reset bằng cách đổi node | Tích hợp |
-| REC-014 | Mất MFA nhưng còn mật khẩu | Không coi mật khẩu đơn lẻ là đủ nếu chính sách yêu cầu thêm bằng chứng | API + E2E |
-| REC-015 | Recovery code đã dùng | Không cho dùng lại, kể cả đồng thời | Database |
-| REC-016 | Mất passkey | Chỉ đăng ký credential mới sau bước recovery được phép | Tích hợp + E2E |
-| REC-017 | Session cũ sau recovery | Request tới tài nguyên bị bảo vệ bị từ chối theo hợp đồng revocation | Tích hợp |
-| REC-018 | Refresh token cũ | Không tái cấp phiên vượt qua quyết định thu hồi | Tích hợp |
-| REC-019 | Hủy trong thời gian chờ | Không thay credential khi tác vụ cũ thức dậy | Tích hợp |
-| REC-020 | Bên xác minh timeout | Không tự nâng mức tin cậy hoặc bỏ qua bằng chứng | Contract + tích hợp |
-| REC-021 | Mail provider lỗi hoặc gửi chậm | Trạng thái và retry nhất quán; không công bố delivery không có thật | Tích hợp |
-| REC-022 | Hỗ trợ viên sai quyền | Không phê duyệt hoặc sửa factor ngoài phạm vi | API |
-| REC-023 | Thông báo/audit sau hoàn tất | Có sự kiện đúng định danh, không chứa secret | Tích hợp |
-| REC-024 | URL, redirect hoặc host không tin cậy | Không đưa token tới đích do người gọi tùy ý chọn | API + browser |
-| REC-025 | GET bởi email scanner | Không thay credential hoặc hoàn tất recovery chỉ do mở link | Browser + API |
-| REC-026 | Triển khai phiên bản mới với hồ sơ cũ | Không làm sai ràng buộc hoặc mở lại quyền đã kết thúc | Tích hợp migration |
+| REC-001 | Valid password reset | Right account updated, token consumed, re-login succeeds | Integration + E2E |
+| REC-002 | Non-existing email | Public response matches contract; no record created for another account | API |
+| REC-003 | Expired token | Credentials unchanged and no session issued | Domain + database |
+| REC-004 | Exact expiration timestamp | Enforces exact specified time boundary | Domain + database |
+| REC-005 | Reuse consumed token | No second credential change created | Database |
+| REC-006 | Account A token with request for B | Rejected; both A and B maintain proper state | API + database |
+| REC-007 | Tenant A token used in tenant B | No cross-tenant reads or mutations | Integration |
+| REC-008 | Password reset token used to reset MFA | Rejected for wrong purpose | Domain + API |
+| REC-009 | Resend link | Old and new tokens obey supersession policy | Integration |
+| REC-010 | Two completion requests with same token | At most one credential-changing state transition | Database |
+| REC-011 | Client retry after lost response | Effects not duplicated and retry outcome is clear | Integration |
+| REC-012 | Repeated request bursts | Anti-abuse limits active; plain reset requests do not lock login | API |
+| REC-013 | Multiple wrong codes | Attempt budget decremented properly and not reset by switching nodes | Integration |
+| REC-014 | Lost MFA while password known | Password alone insufficient if policy requires more evidence | API + E2E |
+| REC-015 | Already-used recovery code | Cannot be reused, including concurrently | Database |
+| REC-016 | Lost passkey | New credential registered only after authorized recovery step | Integration + E2E |
+| REC-017 | Old session after recovery | Requests to protected resources rejected per revocation contract | Integration |
+| REC-018 | Old refresh token | Cannot re-mint sessions bypassing revocation decision | Integration |
+| REC-019 | Cancel during waiting period | Credentials unchanged when stale job wakes up | Integration |
+| REC-020 | Verifier timeout | Does not auto-elevate trust or skip evidence | Contract + integration |
+| REC-021 | Mail provider error or slow send | Consistent state and retries; no fabricated delivery status | Integration |
+| REC-022 | Support agent lacks authority | Cannot approve or modify factors out of scope | API |
+| REC-023 | Post-completion notification/audit | Event has right IDs and contains no secrets | Integration |
+| REC-024 | Untrusted URL, redirect, or host | Never sends token to caller-chosen arbitrary destination | API + browser |
+| REC-025 | GET by email scanner | Does not change credentials or complete recovery merely by opening link | Browser + API |
+| REC-026 | Deploy new version with existing records | Does not break bindings or reopen closed authority | Migration integration |
 
-Không cần tạo mọi tổ hợp của mọi chiều. Hãy giữ test trực tiếp cho các bất biến nghiêm trọng, sau đó chọn thêm tổ hợp dựa trên đường đi chung của code, thay đổi gần đây và lịch sử sự cố.
+You do not need every combination of every dimension. Keep direct tests for critical invariants, then pick additional combinations based on shared code paths, recent changes, and incident history.
 
-Ví dụ, tổ hợp “tenant khác + token đã dùng + ngôn ngữ khác” thường kém giá trị hơn “hai tenant có cùng email + token của tenant thứ nhất + endpoint suy tenant từ host”. Tổ hợp sau đánh vào cách xác định account thực tế.
+For instance, combining "different tenant + used token + different language" is usually less valuable than "two tenants sharing an email + first tenant's token + endpoint deriving tenant from host". The latter targets how accounts are actually resolved.
 
-## 5. Fixture và dữ liệu kiểm thử có thể tái hiện
+## 5. Repeatable fixtures and test data
 
-### 5.1. Xây dựng vài persona rõ mục đích
+### 5.1. Build a few clear personas
 
-Bộ dữ liệu nên có tài khoản chỉ mật khẩu, tài khoản bật MFA, tài khoản chỉ passkey, tài khoản nhiều factor và tài khoản có phiên đang hoạt động trên nhiều thiết bị. Bổ sung hai tenant có email trùng nhau để phát hiện truy vấn thiếu tenant.
+The dataset should include password-only accounts, MFA-enabled accounts, passkey-only accounts, multi-factor accounts, and accounts with active sessions across multiple devices. Add two tenants sharing identical email addresses to catch queries missing tenant filters.
 
-Một fixture minh họa:
+An illustrative fixture:
 
 ~~~yaml
 caseId: REC-017
@@ -173,52 +173,52 @@ expected:
   oldSessionsUsableAfterDeadline: false
 ~~~
 
-Ngày và thời hạn trong fixture chỉ là giá trị cố định để tái hiện test. Không nên hiểu 15 phút là thời hạn phù hợp cho mọi hình thức recovery.
+Dates and lifetimes in the fixture are merely fixed values for test reproducibility. Never interpret 15 minutes as an appropriate lifetime for every recovery form.
 
-Dữ liệu fixture không chứa tài khoản thật, email cá nhân thật, seed TOTP production hoặc khóa passkey thật. Email test có thể dùng miền dành cho ví dụ như example.test và được chặn tại mail sink của môi trường kiểm thử.
+Fixture data contains no real accounts, real personal emails, production TOTP seeds, or real passkey keys. Test emails can use example domains such as `example.test` and be captured in the test environment's mail sink.
 
-### 5.2. Tạo dữ liệu qua đúng lớp
+### 5.2. Create data through the right layer
 
-Test tích hợp về token nên cấp token bằng API hoặc service thật để kiểm tra đúng đường tạo và lưu token. Test parser có thể dùng chuỗi giả. Test token hết hạn có thể điều khiển đồng hồ thay vì chờ thời gian thực.
+Integration tests for tokens should issue tokens via real APIs or services to exercise the actual token-creation and storage path. Parser tests can use dummy strings. Expired-token tests can control clocks instead of waiting in real time.
 
-Khi cần đặt một hồ sơ vào trạng thái hiếm để kiểm thử migration, có thể seed trực tiếp database bằng fixture được kiểm soát. Cần ghi rõ test đang bỏ qua bước nào; không dùng fixture đó làm bằng chứng cho toàn bộ luồng phát hành token.
+When a record must be placed into a rare state for migration testing, you can seed the database directly via controlled fixtures. Document clearly which steps the test skips; never treat that fixture as proof for the entire token issuance flow.
 
-Mỗi test nên có account, transaction, namespace cache và định danh idempotency riêng. Chỉ rollback database chưa chắc dọn được message queue, cache hoặc request đã được gửi cho provider stub.
+Each test should have its own account, transaction, cache namespace, and idempotency identifiers. Database rollback alone does not necessarily clean up message queues, caches, or requests already sent to a provider stub.
 
-### 5.3. Phân biệt kiểm soát ngẫu nhiên và kiểm tra mật mã
+### 5.3. Distinguish randomness control from cryptographic verification
 
-Dùng token generator có thể điều khiển trong unit test để tạo case dễ đọc. Nhưng việc đó không kiểm chứng token production được tạo bằng nguồn ngẫu nhiên thích hợp.
+Use controllable token generators in unit tests to create readable cases. However, that does not verify production tokens are generated from an appropriate random source.
 
-Suite cần một kiểm tra riêng đối với wiring production: đường phát hành dùng thành phần sinh token dự kiến, secret không đi vào log, và dữ liệu lưu trữ tuân thủ thiết kế. Không viết assertion “mọi token trong 100 mẫu đều khác nhau nên đủ an toàn”; số mẫu nhỏ không chứng minh entropy hay chất lượng mật mã.
+The suite needs a separate check on production wiring: issuance paths use the intended token generator, secrets stay out of logs, and stored data follows design. Never write an assertion "all tokens across 100 samples are distinct so it is secure"; small sample counts do not prove entropy or cryptographic quality.
 
-## 6. Cấu trúc suite theo tầng
+## 6. Structuring the suite by layer
 
-| Tầng | Kiểm tra chính | Phụ thuộc thật cần giữ |
+| Layer | Primary checks | Real dependencies to keep |
 |---|---|---|
-| Domain/unit | Purpose, state machine, ranh giới thời gian, điều kiện policy | Logic nghiệp vụ |
-| Component/API | Mapping request, xác định tenant, quyền gọi, response công khai | Routing và middleware cần kiểm tra |
-| Database integration | Tiêu thụ nguyên tử, transaction, unique constraint, migration | Engine và hành vi giao dịch mục tiêu |
-| Provider contract | Timeout, mã lỗi, schema callback, xác thực callback | Adapter và hợp đồng provider |
-| End-to-end | Hành trình người dùng, link, cookie, đăng nhập lại | Các thành phần triển khai trong môi trường test |
-| Hệ thống phân tán | Revocation nhiều node, redelivery, retry, cache consistency | Thành phần chia sẻ trạng thái thực tế |
+| Domain/unit | Purpose, state machine, time boundaries, policy conditions | Business logic |
+| Component/API | Request mapping, tenant resolution, caller authorization, public responses | Routing and middleware under test |
+| Database integration | Atomic consumption, transactions, unique constraints, migrations | Target engine and transactional behavior |
+| Provider contract | Timeouts, error codes, callback schemas, callback authentication | Adapters and provider contracts |
+| End-to-end | User journeys, links, cookies, re-login | Deployed components in test environment |
+| Distributed system | Multi-node revocation, redelivery, retries, cache consistency | Real shared-state components |
 
-Unit test xanh không thay thế được test race với database. Provider stub xanh không chứng minh credential cấu hình cho provider sandbox còn hoạt động. E2E xanh cũng có thể bỏ sót việc token được lưu sai nếu không kiểm tra storage.
+Passing unit tests do not replace database race tests. Passing provider stubs do not prove credentials configured for the provider sandbox still work. Passing E2E tests can also miss tokens being stored improperly if storage is never inspected.
 
-Trong một E2E reset mật khẩu, hành trình hữu ích là:
+In a password-reset E2E test, a useful journey is:
 
-1. Tạo tài khoản và đăng nhập để có session cũ.
-2. Khởi tạo recovery qua giao diện hoặc API công khai.
-3. Lấy email từ mail sink test, không từ bảng database chứa token hash.
-4. Mở link và hoàn tất biểu mẫu.
-5. Đăng nhập bằng credential mới qua cơ chế thông thường.
-6. Thử credential cũ, token recovery cũ và session cũ theo chính sách.
-7. Quan sát thông báo và audit đã được tạo.
+1. Create an account and log in to obtain an old session.
+2. Initiate recovery via the public UI or API.
+3. Retrieve the email from the test mail sink, not from the database table holding token hashes.
+4. Open the link and submit the form.
+5. Log in with the new credential through the normal mechanism.
+6. Test the old credential, old recovery token, and old session per policy.
+7. Observe generated notifications and audit records.
 
-Mail sink phải có bộ lọc theo transaction hoặc định danh test. Nếu luôn lấy “email mới nhất”, hai test chạy song song có thể nhận nhầm token và tạo lỗi khó tái hiện.
+The mail sink must filter by transaction or test identifier. Always fetching "the latest email" causes two parallel tests to grab each other's tokens and produce flaky failures.
 
-## 7. Ví dụ Java: kiểm tra ranh giới hết hạn
+## 7. Java example: testing expiration boundaries
 
-Ví dụ sau dùng JUnit Jupiter và Java 17 trở lên. Nó tự chứa logic mô hình cho một quy tắc thời gian; đây là minh họa cách xây test ranh giới, chưa phải integration test của dịch vụ recovery.
+The example below uses JUnit Jupiter and Java 17+. It encapsulates model logic for a timing rule; this illustrates how to write boundary tests and is not yet an integration test of the recovery service.
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -259,23 +259,23 @@ class RecoveryExpiryBoundaryTest {
 }
 ~~~
 
-Trong sản phẩm, thay hàm mô hình bằng thành phần policy thật, sau đó có test riêng ở tầng tiêu thụ token. Bộ test này chỉ chứng minh cách biểu diễn “now < expiresAt”, không chứng minh token đã dùng, sai purpose hoặc sai account bị từ chối.
+In production code, replace the model function with the real policy component, accompanied by dedicated tests at the token-consumption layer. This suite proves only the representation of `now < expiresAt`; it does not prove used tokens, wrong purposes, or wrong accounts are rejected.
 
-Nếu storage chỉ giữ độ chính xác tới millisecond, không tạo fixture nanosecond rồi mặc định database bảo toàn nó. Kiểm tra thời điểm trước, đúng và sau ranh giới theo độ chính xác thực sự. Với thời gian được database quyết định, dùng cơ chế kiểm soát thời gian phù hợp tầng đó hoặc seed thời điểm tương đối có biên đủ rõ; tránh đánh cược vào vài millisecond của máy CI.
+If storage keeps only millisecond precision, do not create nanosecond fixtures and assume the database preserves them. Test before, at, and after the boundary at actual precision. When database time governs decisions, use time-control mechanisms appropriate to that layer or seed relative timestamps with clear margins; avoid gambling on a few milliseconds on CI runners.
 
-Trong JUnit Jupiter, test tham số hóa cần module junit-jupiter-params tương ứng với phiên bản bộ test đang dùng; xem [JUnit User Guide — Parameterized Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html). Không cần đổi phiên bản JUnit của dự án chỉ để áp dụng ý tưởng này.
+In JUnit Jupiter, parameterized tests require the `junit-jupiter-params` module matching your test suite version; see [JUnit User Guide — Parameterized Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html). You do not need to change the project's JUnit version solely to apply this idea.
 
-## 8. Token dùng một lần: kiểm tra cả trạng thái và hành vi
+## 8. Single-use tokens: test both state and behavior
 
-Một test token dùng một lần tối thiểu phải chứng minh:
+A single-use token test must at minimum prove:
 
-- Lần đầu tạo đúng thay đổi được phép.
-- Token hoặc grant chuyển sang trạng thái không thể dùng lại.
-- Lần thứ hai không thay đổi credential, factor hoặc session thêm lần nữa.
-- Các request đồng thời không vượt qua điều kiện chưa sử dụng.
-- Lỗi giữa các bước không để lại trạng thái dở dang nguy hiểm.
+- The first attempt creates the exact allowed change.
+- The token or grant transitions to a non-reusable state.
+- A second attempt does not modify credentials, factors, or sessions again.
+- Concurrent requests do not bypass the unused condition.
+- Mid-step errors leave no dangerous partial state.
 
-Một phép tiêu thụ tại database có thể được biểu diễn bằng SQL sau:
+A database-level consumption operation might be expressed by the following SQL:
 
 ~~~sql
 UPDATE recovery_grant
@@ -290,43 +290,43 @@ WHERE id = :grant_id
   AND expires_at > :now;
 ~~~
 
-Số hàng cập nhật bằng 1 là tín hiệu giành được quyền thực hiện bước tiếp theo trong thiết kế này. Đó chưa phải toàn bộ quy trình an toàn: việc thay credential và đóng giao dịch recovery phải nằm trong cùng ranh giới nhất quán được thiết kế. Nếu account và grant nằm cùng database, có thể dùng một transaction; nếu ở hai dịch vụ, cần mô hình trạng thái và cơ chế điều phối riêng.
+A row update count of 1 is the signal for winning authority to perform the next step in this design. That is not the entire safety workflow: changing credentials and closing the recovery transaction must reside within the same designed consistency boundary. If accounts and grants reside in the same database, one transaction can be used; if in two services, a state model and dedicated orchestration mechanism are needed.
 
-Trong bài, SQL là ví dụ về phép cập nhật có điều kiện, không phải công thức đầy đủ cho mọi schema. Các kiểm tra policy hoặc evidence version có thể đòi hỏi điều kiện bổ sung.
+In this lesson, the SQL is an example of a conditional update, not a complete formula for every schema. Policy or evidence-version checks may demand extra conditions.
 
-### 8.1. Assertion phải quan sát tác động thực
+### 8.1. Assertions must observe actual effects
 
-Chỉ kiểm tra consumed_at khác null có thể bỏ sót trường hợp credential chưa thay mà token đã mất. Chỉ kiểm tra credential mới dùng được có thể bỏ sót token vẫn hoạt động.
+Checking only `consumed_at IS NOT NULL` can miss cases where credentials never changed yet the token was lost. Checking only that the new credential works can miss tokens remaining active.
 
-Sau test thành công, cần quan sát cả credential đích, khả năng dùng lại grant, số lần tăng phiên bản credential nếu hệ thống có trường đó, và event nghiệp vụ đã commit. Với password hash có salt ngẫu nhiên, không so sánh hash mới với một chuỗi hash cố định; hãy xác minh credential qua password verifier hoặc luồng đăng nhập.
+After a passing test, inspect the target credential, grant reusability, credential version increment count if tracked, and committed business events. For password hashes with random salts, never compare the new hash against a fixed hash string; verify credentials through the password verifier or login flow.
 
-Đối với kết quả từ chối, kiểm tra credential, factor và quyền session không thay đổi. Audit về lần từ chối hoặc bộ đếm chống abuse vẫn có thể tăng; “không có side effect” ở đây phải được diễn đạt cụ thể, không cấm cả việc ghi nhận an ninh cần thiết.
+For rejected outcomes, verify credentials, factors, and session permissions did not change. Rejection audits or anti-abuse counters may still increment; "no side effects" here must be stated specifically without forbidding necessary security logging.
 
-### 8.2. Idempotency không thay thế single-use
+### 8.2. Idempotency does not replace single-use
 
-Có hai tình huống khác nhau:
+There are two distinct cases:
 
 ~~~text
-A. Cùng idempotency key + cùng request:
-   Có thể trả lại kết quả đã lưu, không tạo thay đổi mới.
+A. Same idempotency key + same request:
+   May return the stored result without creating a new change.
 
-B. Khác idempotency key + cùng token:
-   Không được tạo lần thay credential thứ hai.
+B. Different idempotency key + same token:
+   Must not create a second credential change.
 ~~~
 
-Thử thêm trường hợp cùng key nhưng payload khác. Ví dụ lần đầu đặt mật khẩu P1, lần sau cùng key đặt P2. Hợp đồng nên từ chối xung đột hoặc xử lý theo quy tắc rõ ràng; không âm thầm trả thành công khiến client tưởng P2 đã có hiệu lực.
+Also test the same key with a different payload. For example, first request sets password P1, next request with the same key sets P2. The contract should reject the conflict or handle it per explicit rules; never silently return success causing the client to believe P2 took effect.
 
-Không ghi password hoặc raw token vào báo cáo assertion khi payload khác nhau. Có thể dùng nhãn dữ liệu test và so sánh digest dành cho quan sát nội bộ được kiểm soát.
+Never log passwords or raw tokens into assertion reports on payload mismatch. Use test data labels and compare digests intended for controlled internal observation.
 
-## 9. Tái hiện lỗi cạnh tranh một cách có kiểm soát
+## 9. Reproducing concurrency bugs in a controlled way
 
-Hai request được gửi “gần nhau” không chắc cùng đi qua vùng nguy hiểm. Scheduler, connection pool hoặc database có thể vô tình tuần tự hóa chúng, khiến triển khai lỗi vẫn vượt qua test.
+Two requests sent "close together" do not necessarily traverse the danger zone together. Schedulers, connection pools, or databases can accidentally serialize them, letting a buggy implementation pass.
 
-Một test cạnh tranh hữu ích cần tạo được tình huống hai request cùng cố tiêu thụ một grant còn hiệu lực, qua hai transaction và connection độc lập. Điểm đồng bộ phải nằm trước phép tranh quyền nguyên tử hoặc tại ranh giới read-then-write mà ta muốn kiểm tra.
+A useful concurrency test must create a situation where two requests simultaneously attempt to consume one valid grant across two independent transactions and connections. The synchronization point must sit right before the atomic contention step or at the read-then-write boundary under test.
 
-### 9.1. Khung kiểm thử tích hợp
+### 9.1. Integration test harness
 
-Đoạn Java dưới đây là khung minh họa cho test harness của dự án. RecoveryFixture, ResetResult và các phương thức fixture là API giả định cần được hiện thực; đoạn mã không phải một file test có thể biên dịch độc lập.
+The Java snippet below is an illustrative skeleton for a project's test harness. `RecoveryFixture`, `ResetResult`, and fixture methods are hypothetical APIs to implement; this snippet is not a standalone compilable test file.
 
 ~~~java
 @Test
@@ -336,8 +336,8 @@ void concurrentAttemptsChangeCredentialOnlyOnce() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(2);
 
     try {
-        // Hook chỉ tồn tại trong test adapter.
-        // Hai giao dịch dừng ngay trước phép tiêu thụ grant.
+        // Hook existing only in the test adapter.
+        // Both transactions pause right before grant consumption.
         fixture.armBeforeConsumeBarrier(2);
 
         Future<ResetResult> first = pool.submit(() ->
@@ -363,7 +363,7 @@ void concurrentAttemptsChangeCredentialOnlyOnce() throws Exception {
         assertEquals(1, fixture.countCommittedCompletionEvents());
         assertFalse(fixture.canUseGrantForAnotherReset());
     } finally {
-        // Giải phóng cả khi một assertion hoặc worker bị lỗi.
+        // Release even if an assertion or worker fails.
         fixture.releaseConsumeBarrier();
         pool.shutdownNow();
         pool.awaitTermination(5, TimeUnit.SECONDS);
@@ -371,227 +371,227 @@ void concurrentAttemptsChangeCredentialOnlyOnce() throws Exception {
 }
 ~~~
 
-Trong test này, hai idempotency key khác nhau cố tạo hai thay đổi credential. Assertion “một kết quả changedCredential” chỉ phù hợp với kiểu kết quả của harness đã định nghĩa, không áp đặt rằng mọi API phải trả một response 200 và một response 409.
+In this test, two different idempotency keys attempt to create two credential changes. Asserting "one `changedCredential` result" fits the defined harness return type and does not prescribe that every API must return one 200 and one 409 response.
 
-Một triển khai có retry nội bộ vì serialization failure vẫn có thể đúng. Harness phải giới hạn retry, quan sát kết quả cuối cùng, và bảo đảm retry không phát sinh thêm completion event. Count event trong ví dụ là event nghiệp vụ đã commit với định danh logic riêng; không phải số lần message broker giao cùng event.
+An implementation that internally retries serialization failures can still be correct. The harness must bound retries, observe final outcomes, and ensure retries do not emit extra completion events. Event counts in the example count committed business events with distinct logical IDs, not how many times a message broker delivered the same event.
 
-### 9.2. Vị trí barrier rất quan trọng
+### 9.2. Barrier placement matters
 
-Không đặt barrier sau khi transaction đầu đã giữ khóa hàng mà transaction thứ hai cần lấy trước khi tới barrier. Khi đó test tự tạo deadlock ở harness: request đầu chờ request sau, request sau chờ khóa của request đầu.
+Never place a barrier after the first transaction has already acquired a row lock that the second transaction needs before reaching the barrier. Doing so creates a self-inflicted deadlock in the harness: the first request waits for the second, while the second waits on the first's lock.
 
-Với cách cập nhật có điều kiện nguyên tử, barrier có thể nằm ngay trước câu UPDATE. Với triển khai nghi ngờ có lỗi “đọc chưa dùng rồi mới cập nhật”, hãy có test adapter điều phối để hai lần đọc đều quan sát trạng thái chưa dùng trước khi thả hai lần cập nhật.
+For atomic conditional updates, the barrier can sit right before the `UPDATE` statement. For implementations suspected of a "read unused then update" bug, use a coordinating test adapter so both reads observe the unused state before releasing both updates.
 
-Hook test không được mở qua endpoint vận hành hoặc trở thành quyền bỏ qua policy trong production. Mọi điểm chờ đều cần timeout để lỗi hệ thống tạo ra báo cáo rõ ràng thay vì treo toàn bộ suite.
+Test hooks must never be exposed via operational endpoints or become policy-bypass privileges in production. Every wait point needs a timeout so system bugs fail with clear reports rather than hanging the entire suite.
 
-Test cạnh tranh còn cần các cặp sự kiện:
+Concurrency tests also need these event pairs:
 
-| Cặp sự kiện | Điều cần bảo toàn |
+| Event pair | What must be preserved |
 |---|---|
-| Hoàn tất và hủy cùng hồ sơ | Kết quả cuối phù hợp một thứ tự hợp lệ; không vừa hủy có hiệu lực vừa hoàn tất sau đó |
-| Dùng token cũ và gửi lại token | Áp dụng đúng quy tắc supersession tại thời điểm quyết định |
-| Dùng recovery code ở hai node | Chỉ một lần tiêu thụ code thành công |
-| Đổi địa chỉ recovery và callback cũ | Callback không cấp quyền dựa trên phiên bản bằng chứng đã bị thay |
-| Thu hồi session và refresh đồng thời | Refresh không tạo đường vượt quyết định revocation |
-| Hai hồ sơ recovery cùng account | Không để hồ sơ cũ khôi phục lại quyền đã bị hồ sơ mới thu hồi |
+| Complete and cancel on same record | Final outcome matches one valid ordering; never both effectively cancelled and subsequently completed |
+| Use old token and resend token | Supersession rule applied accurately at decision time |
+| Use recovery code across two nodes | At most one code consumption succeeds |
+| Change recovery address and stale callback | Callback grants no authority based on replaced evidence version |
+| Concurrent session revocation and refresh | Refresh creates no path bypassing revocation decision |
+| Two recovery records on same account | Older record cannot restore authority already revoked by newer record |
 
-Một lần chạy với barrier chứng minh tình huống điều phối cụ thể. Có thể bổ sung nhiều seed hoặc lịch thực thi khác ở đợt kiểm tra dài hơn, nhưng luôn lưu seed và trace đủ để tái hiện failure.
+A single run with a barrier proves a specific coordinated schedule. You can supplement with multiple seeds or execution schedules in longer runs, always saving seeds and traces sufficient to reproduce failures.
 
-## 10. MFA, passkey và luồng hỗ trợ
+## 10. MFA, passkeys, and support flows
 
-### 10.1. Tách thay mật khẩu khỏi khôi phục factor
+### 10.1. Separate password changes from factor recovery
 
-Với tài khoản bật MFA, reset mật khẩu thành công không đồng nghĩa người dùng đã chứng minh quyền thay MFA. Suite cần chạy tiếp luồng đăng nhập và xác nhận yêu cầu factor vẫn tồn tại theo chính sách.
+For MFA-enabled accounts, a successful password reset does not mean the user proved authority to replace MFA. The suite must continue through login and confirm the factor requirement persists per policy.
 
-Đối với khôi phục MFA, thử cả trường hợp người dùng còn một factor độc lập, còn recovery code và mất toàn bộ factor. Chính sách cho mỗi trường hợp có thể khác nhau. Điều cần kiểm tra là bằng chứng của một nhánh không bị tái sử dụng để bỏ qua điều kiện của nhánh khác.
+For MFA recovery, test cases where the user retains an independent factor, retains a recovery code, and has lost all factors. Policies for each case may differ. What must be tested is that evidence from one branch cannot be reused to bypass conditions of another branch.
 
-[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) nhấn mạnh cơ chế lấy lại quyền truy cập không được tạo đường vượt MFA, và lựa chọn recovery phải tùy bối cảnh ứng dụng. Từ nguyên tắc đó, suite của sản phẩm cần có case trực tiếp cho đường thay factor và đường phê duyệt hỗ trợ.
+[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) emphasizes that regaining access must not create an MFA bypass, and recovery options must fit application context. Following that principle, the product's suite needs direct cases for factor replacement and support approval paths.
 
-Ví dụ một case hỗ trợ:
+Example support case:
 
 ~~~text
 Given:
-  Hồ sơ R ở tenant A đang chờ xem xét.
-  Nhân viên S chỉ có quyền đọc hồ sơ ở tenant A.
+  Record R in tenant A is awaiting review.
+  Support agent S only has read permission on records in tenant A.
 
 When:
-  S gọi API phê duyệt recovery và đặt factor mới.
+  S calls the API to approve recovery and set a new factor.
 
 Then:
-  Không chuyển trạng thái sang được phép thay factor.
-  Không có factor mới.
-  Có ghi nhận hành động bị từ chối theo chính sách audit.
+  State does not transition to factor-replacement allowed.
+  No new factor exists.
+  The rejected action is recorded per audit policy.
 ~~~
 
-Nếu sản phẩm yêu cầu hai người phê duyệt, kiểm tra cùng một actor không thể đóng hai vai bằng cách dùng hai phiên hoặc hai API khác nhau. Nếu sản phẩm không có quy tắc đó, không tự thêm kỳ vọng vào suite.
+If the product requires dual approval, verify that one actor cannot play both roles using two sessions or two different APIs. If the product has no such rule, do not invent expectations in the suite.
 
-### 10.2. Passkey là credential mới, không phải khôi phục private key
+### 10.2. Passkeys are new credentials, not private-key recovery
 
-Khi mất passkey, một thiết kế recovery thường cấp quyền có giới hạn để đăng ký credential thay thế. Suite cần theo dõi quyền đó từ lúc phát hành đến khi được tiêu thụ hoặc hết hạn.
+When a passkey is lost, a recovery design typically issues a scoped grant to register a replacement credential. The suite must track that grant from issuance until consumption or expiration.
 
-Các case nên bao gồm:
+Cases should include:
 
-- Chưa hoàn tất recovery mà đã gọi trực tiếp endpoint đăng ký credential mới.
-- Grant của account A dùng trong phiên recovery của account B.
-- Grant đúng account nhưng sai tenant hoặc sai purpose.
-- Dùng lại challenge đăng ký hoặc gửi callback đã được xử lý.
-- Đăng ký thất bại nhưng hệ thống đã vô hiệu factor duy nhất còn hợp lệ.
-- Hoàn tất recovery rồi tiếp tục dùng quyền đăng ký tạm để thêm factor ngoài phạm vi.
+- Calling the new-credential registration endpoint directly before completing recovery.
+- Account A's grant used inside account B's recovery session.
+- Grant matches account but wrong tenant or wrong purpose.
+- Reusing a registration challenge or replaying an already-processed callback.
+- Registration fails yet the system already disabled the sole remaining valid factor.
+- Completing recovery then continuing to use the temporary registration grant to add out-of-scope factors.
 
-Việc kiểm tra challenge, origin và RP ID cần đi qua thành phần xác minh WebAuthn thật ở tầng thích hợp; mock luôn trả “valid” chỉ kiểm tra được phần điều phối quanh nó. Với E2E, dùng authenticator ảo do công cụ kiểm thử cung cấp và ghi rõ cấu hình. Nó không thay thế việc kiểm tra tương thích với phần cứng và nền tảng mục tiêu.
+Validating challenge, origin, and RP ID must go through real WebAuthn verification components at the appropriate layer; mocks always returning "valid" only test the orchestration around them. For E2E, use virtual authenticators provided by the testing tool and document their configuration. They do not replace compatibility testing against target hardware and platforms.
 
-Không mặc định mọi passkey cũ đều phải bị xóa sau recovery. Có passkey bị mất thiết bị nhưng chưa được xác định là lộ; có credential đã được kết luận bị chiếm. Suite cần áp dụng chính sách thu hồi theo từng tình huống và không làm mất các phương thức truy cập an toàn ngoài dự kiến.
+Never assume all old passkeys must be deleted after recovery. Some passkeys belong to lost devices not yet determined compromised; other credentials have been confirmed compromised. The suite must apply revocation policy per situation without unexpectedly wiping safe access methods.
 
-## 11. Session sau recovery: kiểm tra quyền truy cập thực tế
+## 11. Post-recovery sessions: test real access permissions
 
-Một event “revoke sessions” được ghi thành công chưa chứng minh session đã mất quyền. Phép thử cuối cần dùng session cũ gọi một tài nguyên được bảo vệ.
+A successfully recorded "revoke sessions" event does not prove old sessions lost access. The final check must call a protected resource using the old session.
 
-Kịch bản minh họa:
+Illustrative scenario:
 
 ~~~text
-1. Đăng nhập trước recovery, lấy session S1 và refresh token F1.
-2. Hoàn tất recovery cho cùng account.
-3. Gọi tài nguyên bảo vệ bằng S1.
-4. Thử refresh bằng F1.
-5. Gọi lại qua node khác hoặc sau khi cache được làm ấm.
-6. Đăng nhập bằng credential mới và factor còn được yêu cầu.
+1. Log in before recovery, obtaining session S1 and refresh token F1.
+2. Complete recovery for the same account.
+3. Call a protected resource using S1.
+4. Try refreshing with F1.
+5. Call again through a different node or after caches warm up.
+6. Log in using new credential and remaining required factors.
 ~~~
 
-Expected tại bước 3–5 phải tuân theo hợp đồng revocation đã chọn. Nếu thu hồi tức thời là yêu cầu, không dùng polling dài để che đi khoảng thời gian phiên cũ còn sử dụng được. Nếu hệ thống cho phép lan truyền trong một giới hạn đã công bố, đo deadline và thất bại khi vượt giới hạn đó.
+Expected outcomes in steps 3–5 must adhere to the chosen revocation contract. If immediate revocation is required, do not use long polling to hide a window where old sessions remain usable. If the system permits propagation within an advertised bound, measure the deadline and fail when exceeded.
 
-Với access token tự chứa, vô hiệu refresh token không tự động làm access token hết giá trị. Suite cần thể hiện kiến trúc thực tế: kiểm tra phiên bản session, danh sách thu hồi, introspection, TTL hoặc cơ chế khác mà tài nguyên đang dùng.
+With self-contained access tokens, invalidating a refresh token does not automatically invalidate access tokens. The suite must reflect actual architecture: testing session versions, revocation lists, introspection, TTLs, or whatever mechanism resources enforce.
 
-Một regression quan trọng là refresh chạy đồng thời với recovery:
+A critical regression is refresh running concurrently with recovery:
 
-1. Refresh đọc trạng thái phiên cũ.
-2. Recovery cập nhật phiên bản bảo mật hoặc trạng thái thu hồi.
-3. Refresh tiếp tục cấp token mới từ dữ liệu đã đọc ở bước 1.
-4. Tài nguyên nhận token mới.
+1. Refresh reads old session state.
+2. Recovery updates security version or revocation state.
+3. Refresh proceeds to issue a new token from data read in step 1.
+4. Resource accepts the new token.
 
-Expected là token vừa cấp không được tạo đường vượt quyết định thu hồi. Tùy thiết kế, refresh phải bị từ chối, phải kiểm tra lại version lúc commit, hoặc token mới sẽ bị resource từ chối. Suite kiểm tra hiệu lực cuối, đồng thời kiểm tra cơ chế được hệ thống cam kết.
+Expected outcome is that the newly issued token creates no path bypassing the revocation decision. Depending on design, refresh must be rejected, must re-check version at commit, or resources must reject the new token. The suite checks end effectiveness while also verifying the mechanism committed to by the system.
 
-Phải giữ cả positive control: sau khi session cũ bị thu hồi, một lần đăng nhập mới với đầy đủ điều kiện vẫn hoạt động. Nếu chỉ assert mọi request đều bị từ chối, lỗi làm toàn hệ thống không đăng nhập được cũng có thể cho kết quả xanh.
+Keep a positive control too: after old sessions are revoked, a fresh login meeting all conditions still works. If tests only assert every request is rejected, a bug breaking login system-wide could still appear green.
 
-## 12. Fault injection và thông báo bất đồng bộ
+## 12. Fault injection and asynchronous notifications
 
-Recovery liên quan nhiều phụ thuộc, nên suite phải cố ý gây lỗi tại những ranh giới có thể làm dữ liệu không nhất quán.
+Recovery spans multiple dependencies, so the suite must intentionally inject faults at boundaries where data can become inconsistent.
 
-| Điểm gây lỗi | Trạng thái mong đợi | Kiểm tra tiếp theo |
+| Fault point | Expected state | Follow-up check |
 |---|---|---|
-| Trước commit thay credential | Không công bố hoàn tất; thay đổi được rollback theo thiết kế | Token và credential vẫn nhất quán, retry có quy tắc rõ |
-| Sau commit nhưng trước khi gửi response | Trạng thái hoàn tất đã bền vững | Retry không tạo thay đổi lần hai |
-| Provider gửi mail timeout | Trạng thái gửi là chưa xác định hoặc chờ retry theo adapter | Không phát thêm vô hạn token hoặc bỏ qua rate limit |
-| Ghi nhận outbox thất bại trong transaction chung | Không commit nửa thay đổi nếu outbox là phần bắt buộc | Kiểm tra rollback và khả năng thử lại |
-| Broker giao lại event | Không lặp tác động nghiệp vụ ngoài hợp đồng | Deduplication gắn với event ID hoặc khóa tương ứng |
-| Callback xác minh đến sau khi hủy | Hồ sơ tiếp tục bị hủy | Không mở quyền thay factor |
-| Dịch vụ rủi ro không đáp ứng | Không tự coi rủi ro thấp | Nhánh fallback đúng chính sách đã phê duyệt |
-| Kho rate limit gặp lỗi | Hành vi fail-open/fail-closed đúng lựa chọn đã xác định | Không biến lỗi hạ tầng thành đường bỏ qua kiểm soát ngoài dự kiến |
-| Tiến trình chết giữa hai bước phân tán | Có trạng thái phục hồi được theo thiết kế | Worker tiếp tục hoặc hòa giải mà không cấp thêm quyền |
+| Before committing credential change | Do not declare completion; changes rolled back per design | Token and credential stay consistent; retries follow clear rules |
+| After commit, before sending response | Completion state is durable | Retries do not create a second change |
+| Mail provider times out | Delivery state is undetermined or awaiting retry per adapter | Does not issue unbounded tokens or bypass rate limits |
+| Outbox write fails in shared transaction | Do not commit half-changes if outbox is mandatory | Verify rollback and retry capability |
+| Broker redelivers event | Do not repeat business effects outside contract | Deduplication tied to event ID or matching key |
+| Verification callback arrives after cancel | Record stays cancelled | Factor replacement authority not opened |
+| Risk service unresponsive | Do not assume low risk | Fallback branch matches approved policy |
+| Rate-limit store errors | Fail-open/fail-closed behavior matches defined choice | Infrastructure errors do not turn into unintended control bypasses |
+| Process dies between two distributed steps | Recoverable state exists per design | Workers resume or reconcile without granting extra authority |
 
-Fail-closed là lựa chọn thường phù hợp cho quyết định cấp quyền nhạy cảm, nhưng suite không tự đoán fallback. Hợp đồng cần nêu kết quả khi dependency không xác định được bằng chứng. Không nên báo “an toàn” chỉ vì mọi lỗi hạ tầng đều khiến tất cả người dùng bị khóa vĩnh viễn.
+Fail-closed is commonly suitable for sensitive authorization decisions, yet the suite must not guess fallback behavior. Contracts must state outcomes when dependencies cannot determine evidence. Never report "secure" merely because every infrastructure error permanently locks out all users.
 
-### 12.1. Kiểm tra outbox đúng mức bảo đảm
+### 12.1. Testing outbox at the right assurance level
 
-Nếu cập nhật credential và tạo outbox record cùng transaction, test phải kiểm tra cả hai được commit hoặc cả hai được rollback. Sau đó test publisher riêng để xác nhận có retry và xử lý redelivery.
+If updating credentials and creating an outbox record share one transaction, tests must verify both commit together or both roll back together. Separately test the publisher to confirm retries and redelivery handling.
 
-Outbox không bảo đảm email vật lý chỉ được gửi đúng một lần. Provider có thể nhận email nhưng client không nhận ACK; retry có thể gây gửi lặp nếu provider không hỗ trợ idempotency phù hợp. Vì vậy, phân biệt:
+An outbox does not guarantee a physical email is sent strictly once. The provider might receive the email while the client misses the ACK; retries can cause duplicate sends unless the provider supports suitable idempotency. Therefore, distinguish:
 
-- Một sự kiện nghiệp vụ recovery hoàn tất.
-- Một hoặc nhiều lần thử chuyển giao thông báo.
-- Kết quả provider chấp nhận gửi.
-- Việc người dùng thực sự nhận thông báo.
+- One completed recovery business event.
+- One or more notification delivery attempts.
+- Provider acceptance outcome.
+- Whether the user actually received the notification.
 
-Không dùng số email nhận được làm bằng chứng duy nhất rằng credential chỉ đổi một lần.
+Never use received email count as sole proof that credentials changed only once.
 
-### 12.2. Chờ điều kiện thay vì ngủ cố định
+### 12.2. Wait on conditions instead of fixed sleeps
 
-Với tác vụ bất đồng bộ, test nên đợi một điều kiện có deadline, chẳng hạn “outbox record của transaction R đã được xử lý”. Mỗi lần thăm dò phải dùng định danh riêng của test.
+For asynchronous jobs, tests should wait on a condition with a deadline, such as "outbox record for transaction R has been processed". Every poll must filter by the test's own identifier.
 
-Ngủ hai giây rồi assert dễ lỗi khi CI chậm và lãng phí khi hệ thống nhanh. Tuy nhiên, thay sleep bằng polling không có nghĩa được nới deadline tùy tiện. Deadline phải có mục đích: kiểm tra thời hạn hiệu lực bảo mật hoặc chỉ giới hạn chờ của harness, và hai loại đó không nên bị lẫn.
+Sleeping two seconds and asserting flakes when CI is slow and wastes time when the system is fast. However, replacing sleeps with polling does not mean loosening deadlines arbitrarily. Deadlines must have clear intent: checking security validity bounds or merely bounding harness wait time—and those two must never be conflated.
 
-## 13. Enumeration, thông báo và rò rỉ dữ liệu
+## 13. Enumeration, notifications, and data leakage
 
-### 13.1. Không dùng một request để kết luận về timing
+### 13.1. Do not use a single request to draw conclusions about timing
 
-Với account tồn tại và không tồn tại, kiểm tra hợp đồng phản hồi là bước đầu: mã trạng thái theo thiết kế, body công khai, header, redirect và kích thước các trường có thể quan sát.
+For existing and non-existing accounts, verifying response contracts is step one: designed status codes, public bodies, headers, redirects, and observable field sizes.
 
-Đối với timing, không viết assertion “hai lần gọi chênh dưới 10 ms” trên runner dùng chung rồi xem đó là bằng chứng chống enumeration. Độ trễ mạng, khởi động JVM, GC và cache có thể lớn hơn tín hiệu cần đo.
+For timing, do not write an assertion like "two calls differ by less than 10 ms" on shared runners and treat it as proof against enumeration. Network jitter, JVM warmup, GC, and caches can exceed the signal being measured.
 
-Một chiến lược hợp lý hơn:
+A sounder strategy:
 
-1. Giữ kiểm tra logic nhanh để phát hiện nhánh return sớm khác đường xử lý dự kiến.
-2. Có phép đo chuyên biệt trong môi trường ổn định, xen kẽ nhóm account tồn tại và không tồn tại.
-3. Warm-up, lưu nhiều mẫu và phân tích phân bố theo tiêu chí đã định trước.
-4. Điều tra khác biệt lặp lại được thay vì tăng ngưỡng cho đến khi test xanh.
-5. Kiểm tra cả biến thể cache nóng, account bị hạn chế và provider lỗi.
+1. Keep fast logic checks to catch early-return branches diverging from intended execution paths.
+2. Perform dedicated measurements in a stable environment, interleaving existing and non-existing account groups.
+3. Warm up, collect many samples, and analyze distributions against predetermined criteria.
+4. Investigate reproducible differences instead of raising thresholds until tests turn green.
+5. Test variants with warm caches, rate-limited accounts, and provider errors.
 
-Kiểm thử timing chỉ đánh giá các điều kiện đã đo. Không diễn giải một phép đo không phát hiện khác biệt là chứng minh mọi kênh phụ đều biến mất.
+Timing tests evaluate only the conditions measured. Never interpret a measurement finding no difference as proof that all side channels are gone.
 
-### 13.2. Mở link không được tự hoàn tất recovery
+### 13.2. Opening links must not automatically complete recovery
 
-Email scanner, trình xem trước và người dùng mở nhiều tab đều có thể thực hiện GET. Case REC-025 cần mở link nhiều lần và xác nhận chưa thay credential, chưa cấp phiên đầy đủ quyền và chưa hoàn tất giao dịch.
+Email scanners, link previews, and users opening multiple tabs can all issue GET requests. Case `REC-025` must open links multiple times and confirm credentials did not change, no full-privilege session was issued, and the transaction did not complete.
 
-Nếu thiết kế đổi token trong URL sang một restricted session ngay khi mở link, test phải kiểm tra session đó chỉ có quyền cần thiết, có vòng đời đúng và không biến việc scanner đọc link thành hành động không thể phục hồi cho người dùng. Việc tiêu thụ link ở bước nào phải xuất phát từ hợp đồng cụ thể.
+If the design exchanges a URL token for a restricted session immediately upon opening the link, tests must verify that session holds only necessary permissions, has the right lifetime, and does not turn a scanner reading the link into an unrecoverable action for the user. Which step consumes the link must derive from the specific contract.
 
-Đối với URL và browser, giữ case cho host không tin cậy, redirect không được cho phép, referrer, cache của trang recovery và cookie của phiên giới hạn. Kiểm tra sau reverse proxy nữa nếu proxy là nơi quyết định host hoặc rewrite URL; test trực tiếp controller có thể bỏ qua chính thành phần tạo lỗi.
+For URLs and browsers, keep cases for untrusted hosts, disallowed redirects, referrers, recovery page caching, and restricted session cookies. Also test behind reverse proxies if the proxy determines host headers or rewrites URLs; testing controllers directly can skip the very component causing bugs.
 
-### 13.3. Thu thập bằng chứng mà không thu thập secret
+### 13.3. Collecting evidence without collecting secrets
 
-Nên dùng log test có cấu trúc với case ID, correlation ID, account reference giả, transition và mã lỗi nội bộ. Không ghi raw token, password, recovery code, seed TOTP hoặc toàn bộ URL chứa secret vào artifact CI.
+Use structured test logs with case ID, correlation ID, synthetic account reference, state transitions, and internal error codes. Never write raw tokens, passwords, recovery codes, TOTP seeds, or full URLs containing secrets into CI artifacts.
 
-Kiểm tra cả access log, trace span, exception, ảnh chụp màn hình và HTTP dump. Một assertion thất bại có thể in toàn bộ request trong khi log của ứng dụng đã được che đúng.
+Inspect access logs, trace spans, exceptions, screenshots, and HTTP dumps as well. A failing assertion might print the entire request even when application logs were properly redacted.
 
-Test về rò rỉ có thể tìm các secret do chính fixture tạo trong những sink được phép thu thập. Việc không tìm thấy trong một sink không chứng minh các sink còn lại an toàn; danh mục kiểm tra phải khớp pipeline quan sát của môi trường được triển khai.
+Leakage tests can search for fixture-generated secrets across sinks permitted for collection. Finding nothing in one sink does not prove remaining sinks are safe; the check list must match the observability pipeline of the deployed environment.
 
-## 14. Đưa suite vào CI và giữ gate có ý nghĩa
+## 14. Integrating the suite into CI and keeping gates meaningful
 
-Phân tầng lịch chạy dựa trên rủi ro và thời gian, không đẩy toàn bộ test khó xuống lịch ban đêm rồi bỏ qua khi phát hành.
+Schedule tiers based on risk and runtime rather than pushing all hard tests to nightly builds and ignoring them on release.
 
-| Nhóm | Thời điểm gợi ý | Nội dung chính |
+| Tier | Suggested trigger | Primary scope |
 |---|---|---|
-| Hồi quy nhanh | Mỗi thay đổi liên quan | Policy, state transition, token scope, expiry, authorization |
-| Tích hợp bắt buộc | Trước merge thay đổi recovery/auth/session | Consume nguyên tử, transaction, race trọng yếu, revocation |
-| Luồng xuyên hệ thống | Trước phát hành cấu hình liên quan | Mật khẩu, MFA/passkey đại diện, mail sink, đăng nhập lại |
-| Kiểm tra mở rộng | Theo lịch hoặc trước thay đổi lớn | Nhiều node, fault injection rộng, phân tích timing, migration |
+| Fast regression | Every relevant change | Policies, state transitions, token scope, expiry, authorization |
+| Mandatory integration | Before merging recovery/auth/session changes | Atomic consumption, transactions, critical races, revocation |
+| Cross-system flows | Before releasing related config | Password, representative MFA/passkey, mail sink, re-login |
+| Extended checks | Scheduled or before major changes | Multi-node, broad fault injection, timing analysis, migrations |
 
-Nếu lỗi nghiêm trọng chỉ phát hiện ở nhóm mở rộng, cần xem có thể tạo một biến thể nhỏ, xác định và nhanh hơn cho gate bắt buộc hay không. Case race một token thường có thể chạy ở tầng tích hợp mà không cần browser hoặc provider thật.
+If a severe bug is caught only in the extended tier, evaluate whether a smaller, deterministic, faster variant can be added to a mandatory gate. Single-token race cases can usually run at the integration tier without needing browsers or real providers.
 
-### 14.1. Chọn test theo tác động nhưng giữ lõi cố định
+### 14.1. Select tests by impact while keeping a fixed core
 
-Một thay đổi template email vẫn nên chạy test link, public response và rò rỉ secret. Một thay đổi session middleware phải chạy REC-017/018 ngay cả khi không sửa thư mục recovery.
+An email template change should still run link tests, public response tests, and secret-leakage tests. A session middleware change must run `REC-017`/`018` even when the recovery directory was untouched.
 
-Duy trì một lõi cố định gồm scope, single-use, expiry, authorization và session theo hợp đồng. Công cụ chọn test theo đường dẫn có thể thêm test, nhưng không nên làm mất lõi chỉ vì dependency gián tiếp chưa được khai báo.
+Maintain a fixed core covering scope, single-use, expiry, authorization, and contract-defined session behavior. Path-based test selectors may add tests, but must not drop the core merely because an indirect dependency was undeclared.
 
-Các cấu hình cần đi qua ít nhất một tổ hợp đại diện: tenant policy khác nhau, tính năng mới bật/tắt, phiên bản schema trước và sau migration. Snapshot cấu hình hoặc policy version phải xuất hiện trong báo cáo để có thể tái hiện.
+Configurations should cover at least one representative set: differing tenant policies, feature flags on/off, and schema versions before and after migration. Config or policy version snapshots must appear in reports for reproducibility.
 
-### 14.2. Xử lý flaky test
+### 14.2. Handling flaky tests
 
-Không tự động chạy lại đến khi xanh rồi bỏ qua lần lỗi đầu. Một lần lỗi có thể là bằng chứng hiếm của race hoặc trạng thái dùng chung.
+Never automatically rerun until green and ignore the first failure. A single failure can be rare evidence of a race condition or shared state.
 
-Khi test không ổn định, cần phân loại: lỗi sản phẩm, fixture dùng chung, timeout của harness hay điều kiện môi trường. Lưu log và seed cần thiết trước cleanup. Nếu phải tạm cách ly test, có owner, thời hạn và biện pháp kiểm tra thay thế cho bất biến tương ứng.
+When a test is flaky, classify it: product bug, shared fixture, harness timeout, or environment condition. Preserve logs and seeds before cleanup. If a test must be temporarily quarantined, assign an owner, deadline, and alternative verification for the corresponding invariant.
 
-Một test single-use quan trọng đang bị cách ly không thể được coi như gate đó đã PASS.
+A critical single-use test currently quarantined cannot count as that gate having PASSED.
 
-### 14.3. Kiểm tra độ nhạy của suite
+### 14.3. Checking suite sensitivity
 
-Có thể dùng mutation có kiểm soát trong môi trường test để hỏi suite có phát hiện việc bỏ điều kiện purpose, thay dấu “>” thành “>=” ở expiry, bỏ consumed_at hoặc không tăng phiên bản session hay không.
+Controlled mutations in a test environment can test whether the suite catches dropping a purpose check, changing `>` to `>=` on expiry, omitting `consumed_at`, or failing to increment session version.
 
-Mutation sống sót có thể cho thấy thiếu test, oracle yếu hoặc đường code chưa được thực thi. Cần điều tra thay vì chỉ theo đuổi tỷ lệ mutation score. Không chạy thay đổi cố ý làm yếu bảo mật lên hệ thống dùng dữ liệu thật.
+Surviving mutants may indicate missing tests, weak oracles, or unexecuted paths. Investigate rather than merely chasing mutation score percentages. Never run security-weakening mutations against systems using real data.
 
-## 15. Từ sự cố thành một regression test bền vững
+## 15. Turning an incident into a durable regression test
 
-Giả sử người dùng báo rằng sau recovery, ứng dụng di động vẫn truy cập được trong khi trình duyệt đã bị đăng xuất. Một cách xử lý suite là:
+Suppose users report that after recovery, the mobile app retains access even though the browser was logged out. One way to update the suite is:
 
-1. Mô tả bất biến bị phá: session cũ trên mọi loại client phải mất quyền trong thời hạn chính sách.
-2. Tái hiện với tài khoản test có cả session browser và refresh token mobile.
-3. Quan sát sự khác nhau giữa logout giao diện, trạng thái session store và API resource.
-4. Tạo test thất bại trên bản có lỗi, gọi tài nguyên thực bằng token mobile cũ.
-5. Sửa nguyên nhân, sau đó xác nhận test chuyển xanh.
-6. Bổ sung biến thể refresh đồng thời nếu nguyên nhân liên quan phiên bản credential hoặc cache.
-7. Giữ test ở tầng thấp nhất vẫn bắt được lỗi, cùng một E2E đại diện khi cần.
+1. State the broken invariant: old sessions across all client types must lose access within the policy window.
+2. Reproduce with a test account having both a browser session and a mobile refresh token.
+3. Observe differences between UI logout, session store state, and resource APIs.
+4. Write a failing test on the buggy build calling a real resource with the old mobile token.
+5. Fix the root cause, then confirm the test turns green.
+6. Add a concurrent refresh variant if the cause involved credential versions or caching.
+7. Keep the test at the lowest layer that catches the bug, plus one representative E2E test if needed.
 
-Không gắn regression test vĩnh viễn với account ID, token hoặc timestamp của sự cố thật. Chuyển điều kiện gây lỗi thành fixture tổng quát và chỉ giữ tham chiếu sự cố trong metadata quản lý của nhóm.
+Never permanently bind regression tests to real incident account IDs, tokens, or timestamps. Convert failure conditions into generalized fixtures and keep incident references only in the team's tracking metadata.
 
-Một hồ sơ case có thể ghi như sau:
+A case record might be written as follows:
 
 ~~~yaml
 id: REC-017-mobile-refresh
@@ -612,56 +612,56 @@ expected:
   - fresh-login-with-required-factors-still-works
 ~~~
 
-Đây là tài liệu cho suite, không phải đề xuất thêm trường vào YAML metadata của bài học hoặc sửa schema của module.
+This documents the suite and is not a proposal to add fields to lesson YAML metadata or alter module schemas.
 
-## 16. Bài tập vận dụng
+## 16. Practical exercises
 
-### Bài tập 1: Tìm khoảng trống của một suite đang xanh
+### Exercise 1: Find gaps in a passing suite
 
-Một suite chỉ có ba test:
+A suite has only three tests:
 
-- Reset mật khẩu với token hợp lệ trả thành công.
-- Token hết hạn trả lỗi.
-- Sau reset, mật khẩu mới đăng nhập được.
+- Password reset with a valid token returns success.
+- Expired token returns an error.
+- After reset, the new password can log in.
 
-Hãy đề xuất năm test ưu tiên bổ sung và giải thích mỗi test bắt được loại lỗi nào.
+Propose five priority tests to add and explain what kind of bug each test catches.
 
-Gợi ý đáp án: dùng lại token để bắt thiếu consume; hai request đồng thời để bắt read-then-write; sai account/tenant để bắt thiếu scope; reset password không tháo MFA để bắt giảm yêu cầu xác thực; session cũ không còn quyền để bắt thiếu revocation. Nếu chính sách session khác nhau theo loại recovery, phải nêu rõ loại đang kiểm tra.
+Hint: reusing a token to catch missing consumption; two concurrent requests to catch read-then-write races; wrong account/tenant to catch missing scope checks; password reset without removing MFA to catch authentication downgrade; old sessions losing access to catch missing revocation. If session policy varies by recovery type, state explicitly which type is under test.
 
-### Bài tập 2: Thiết kế assertion cho lỗi mất response
+### Exercise 2: Design assertions for a lost-response failure
 
-Credential đã đổi và transaction đã commit, nhưng kết nối bị ngắt trước khi client nhận response. Client gửi lại cùng idempotency key.
+Credentials changed and the transaction committed, but the connection dropped before the client received the response. The client resends the same idempotency key.
 
-Hãy chỉ ra những gì cần quan sát ngoài mã HTTP.
+Specify what must be observed beyond the HTTP status code.
 
-Gợi ý đáp án: số lần thay credential, trạng thái grant, payload gắn với idempotency key, số completion event logic, khả năng đăng nhập bằng credential đã đặt và hành vi nếu retry mang payload khác. Việc trả kết quả cũ có thể đúng; thay credential thêm lần nữa mới là vi phạm bất biến.
+Hint: credential change count, grant state, payload bound to the idempotency key, logical completion event count, ability to log in with the newly set credential, and behavior if a retry carries a different payload. Returning the old result can be valid; changing credentials a second time is an invariant violation.
 
-### Bài tập 3: Phân biệt lỗi harness với lỗi sản phẩm
+### Exercise 3: Distinguish harness bugs from product bugs
 
-Test race luôn timeout. Trace cho thấy request đầu đã giữ row lock trước barrier; request thứ hai chưa tới barrier vì đang đợi cùng row lock.
+A race test always times out. Traces show the first request already holds a row lock before the barrier; the second request never reaches the barrier because it is waiting on that same row lock.
 
-Hãy điều chỉnh cách tái hiện mà vẫn kiểm tra được single-use.
+Adjust the reproduction setup while still testing single-use enforcement.
 
-Gợi ý đáp án: dời điểm đồng bộ trước thao tác lấy khóa hoặc dùng test adapter đúng ranh giới cần kiểm tra; bảo đảm hai connection độc lập, timeout hữu hạn và cleanup giải phóng điểm chờ. Sau đó assert số chuyển trạng thái thành công trong database và khả năng dùng lại grant.
+Hint: move the synchronization point before the lock-acquiring operation or use a test adapter at the exact boundary to test; ensure two independent connections, finite timeouts, and cleanup releasing wait points. Then assert committed state transition counts in the database and grant reusability.
 
-### Bài tập 4: Kiểm thử một fallback mới
+### Exercise 4: Testing a new fallback
 
-Nhóm đề xuất cho phép tiếp tục recovery bằng email khi dịch vụ chấm điểm rủi ro timeout để giảm số người bị chặn.
+The team proposes allowing recovery to continue via email when the risk-scoring service times out, to reduce blocked users.
 
-Hãy xác định điều kiện cần có trước khi viết expected result.
+Identify what conditions must be settled before writing expected results.
 
-Gợi ý đáp án: phải làm rõ mức bảo đảm của account, bằng chứng độc lập còn lại, phạm vi quyền được cấp và quyết định policy đã được phê duyệt. Một timeout không tự là bằng chứng rủi ro thấp. Suite cần test cả nhánh fallback được phép lẫn account mà fallback không đáp ứng yêu cầu.
+Hint: clarify account assurance level, remaining independent evidence, scope of issued grants, and approved policy decisions. A timeout is not itself evidence of low risk. The suite must test both permitted fallback branches and accounts where fallback does not meet requirements.
 
-## 17. Tiêu chí một lần chạy có thể dùng làm bằng chứng
+## 17. Criteria for using a run as evidence
 
-Khi sử dụng kết quả regression suite để quyết định phát hành, cần biết phiên bản code, schema, policy, feature flag, môi trường và danh sách case thực sự được chạy. Báo cáo phải phân biệt PASS, FAIL, SKIPPED và case đang cách ly.
+When using regression suite results for release decisions, record code version, schema, policy, feature flags, environment, and the list of cases actually executed. Reports must distinguish `PASS`, `FAIL`, `SKIPPED`, and quarantined cases.
 
-Những kiểm tra quan trọng cần có cả negative control lẫn positive control: bằng chứng sai bị từ chối nhưng bằng chứng đúng còn hoạt động; session cũ mất quyền nhưng đăng nhập mới đúng điều kiện vẫn thành công. Điều đó ngăn suite đạt kết quả xanh chỉ vì dịch vụ đang từ chối mọi người.
+Critical checks need both negative controls and positive controls: wrong evidence is rejected while valid evidence still works; old sessions lose access while valid new logins still succeed. That prevents a suite from turning green simply because the service rejects everyone.
 
-Giá trị của recovery regression suite nằm ở khả năng giữ các bất biến qua thay đổi: người dùng có thể lấy lại tài khoản bằng bằng chứng phù hợp; token, factor và session được xử lý đúng phạm vi; lỗi phụ thuộc hoặc xử lý đồng thời không tạo thêm quyền. Bộ test cần tiếp tục phát triển theo chính sách, kiến trúc và những sự cố mà hệ thống thực sự gặp.
+The value of a recovery regression suite lies in preserving invariants across changes: users can recover accounts with appropriate evidence; tokens, factors, and sessions are handled within proper scope; dependency failures or concurrency do not create extra authority. The suite must continue evolving alongside policies, architecture, and real incidents encountered by the system.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): nền tảng về phản hồi, token và quy trình reset mật khẩu.
-- [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa): các cân nhắc khi lấy lại quyền truy cập sau khi mất factor.
-- [JUnit User Guide — Parameterized Classes and Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html): cách khai báo và cấp dữ liệu cho test tham số hóa.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): fundamentals on responses, tokens, and password reset workflows.
+- [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa): considerations when regaining access after losing a factor.
+- [JUnit User Guide — Parameterized Classes and Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html): how to declare and supply data for parameterized tests.

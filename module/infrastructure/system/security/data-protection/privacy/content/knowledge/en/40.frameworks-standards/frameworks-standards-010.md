@@ -1,458 +1,458 @@
-# Dùng framework để lập roadmap cải tiến
+# Using Frameworks to Build an Improvement Roadmap
 
-> **Chương:** Framework và tiêu chuẩn  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Frameworks and Standards  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and data subject rights to Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Chọn framework, tiêu chuẩn, yêu cầu pháp luật và chính sách phù hợp với bối cảnh thay vì áp dụng một danh sách kiểm tra giống nhau cho mọi tổ chức.
-2. Xây dựng baseline hiện trạng từ bằng chứng, lập Current Profile/Target Profile và phân tích khoảng trống có liên quan đến tác động của dữ liệu cá nhân.
-3. Ưu tiên sáng kiến cải tiến dựa trên rủi ro đối với cá nhân, nghĩa vụ, mức phụ thuộc, chi phí, năng lực và tính khả thi.
-4. Chuyển khoảng trống thành roadmap có kết quả mong muốn, owner, mốc thời gian, nguồn lực, phụ thuộc, chỉ số và bằng chứng nghiệm thu.
-5. Tổ chức triển khai theo đợt, kiểm soát thay đổi, theo dõi lợi ích và cập nhật roadmap khi mục đích, dữ liệu, công nghệ hoặc yêu cầu thay đổi.
-6. Tránh các sai lầm phổ biến như chạy theo chứng chỉ, chỉ đếm số checklist hoàn thành hoặc chấp nhận rủi ro cao chỉ vì thiếu ngân sách.
+1. Select frameworks, standards, legal requirements, and policies suited to context rather than applying an identical checklist to every organization.
+2. Build an evidence-based current-state baseline, establish Current/Target Profiles, and analyze gaps tied to personal data impacts.
+3. Prioritize improvement initiatives based on risk to individuals, obligations, dependencies, cost, capacity, and feasibility.
+4. Translate gaps into a roadmap with desired outcomes, owners, timelines, resources, dependencies, metrics, and acceptance evidence.
+5. Organize phased rollouts, control changes, track benefits, and update the roadmap when purposes, data, technologies, or requirements change.
+6. Avoid common pitfalls such as chasing certificates, merely counting completed checklists, or accepting high risks solely due to budget constraints.
 
-## 1. Vì sao cần dùng framework để lập roadmap?
+## 1. Why Use Frameworks to Build a Roadmap?
 
-Tổ chức thường có nhiều yêu cầu cùng lúc: chính sách nội bộ, hợp đồng với khách hàng, yêu cầu pháp luật, hướng dẫn bảo mật, quy trình xử lý dữ liệu, tiêu chuẩn ngành và kỳ vọng của người dùng. Nếu biến tất cả thành một danh sách việc cần làm không có cấu trúc, đội dự án dễ chạy theo tài liệu, trùng lặp kiểm soát hoặc dồn nguồn lực vào những việc dễ hoàn thành nhưng ít giảm rủi ro.
+Organizations frequently juggle multiple requirements at once: internal policies, customer contracts, statutory obligations, security guidance, data processing workflows, industry standards, and user expectations. Turning everything into an unstructured to-do list easily causes teams to chase paperwork, duplicate controls, or spend effort on easy tasks that barely reduce risk.
 
-**Framework giúp tổ chức có một cấu trúc chung để nhìn hiện trạng, xác định mục tiêu và sắp xếp cải tiến.** Nó không thay thế việc hiểu dữ liệu, con người bị tác động hay nghĩa vụ pháp luật. Roadmap tốt phải nối được:
+**Frameworks give organizations a shared structure to assess current state, define targets, and sequence improvements.** They do not replace understanding data, affected people, or legal obligations. A sound roadmap must connect:
 
-> **Mục đích xử lý và bối cảnh** → **rủi ro đối với cá nhân** → **kết quả kiểm soát cần đạt** → **khoảng trống** → **sáng kiến cải tiến** → **bằng chứng hiệu quả**.
+> **Processing purpose and context** → **risks to individuals** → **desired control outcomes** → **gaps** → **improvement initiatives** → **effectiveness evidence**.
 
-Ví dụ: một nền tảng học tập nhận ra hồ sơ học sinh được gửi tới analytics nhưng chưa có danh mục event/field được phê duyệt. Thay vì đặt mục tiêu mơ hồ “nâng cấp privacy”, roadmap có thể gồm việc kiểm kê event, xác định mục đích và bên nhận, loại bỏ trường không cần, triển khai schema allowlist, kiểm thử dữ liệu canary và xác minh retention ở nhà cung cấp. Kết quả có thể đo được: event gửi ra chỉ chứa trường được phê duyệt, các trường nhạy cảm không xuất hiện ở vendor và yêu cầu xóa có bằng chứng xử lý.
+Example: a learning platform discovers student profiles are sent to analytics without an approved event/field catalog. Rather than setting a vague goal to “upgrade privacy”, the roadmap can include inventorying events, defining purposes and recipients, stripping unneeded fields, implementing schema allowlists, running canary data tests, and verifying vendor retention. Measurable outcome: emitted events contain only approved fields, sensitive fields never appear at vendors, and deletion requests produce execution evidence.
 
-## 2. Bắt đầu bằng mục tiêu kinh doanh và tác động đến cá nhân
+## 2. Start with Business Goals and Impacts on Individuals
 
-Roadmap không nên bắt đầu bằng câu hỏi “chúng ta muốn đạt framework nào?”. Hãy bắt đầu bằng việc tổ chức đang xử lý dữ liệu để làm gì, ai bị ảnh hưởng, những thay đổi nào sắp diễn ra và điều gì có thể gây tổn hại.
+A roadmap should not begin with “which framework do we want to achieve?”. Start with why the organization processes data, who is affected, what upcoming changes are planned, and what could cause harm.
 
-### 2.1. Xác định bối cảnh
+### 2.1. Defining Context
 
-Ghi nhận tối thiểu:
+Record at a minimum:
 
-- Sản phẩm, dịch vụ, quy trình, nhóm dữ liệu và nhóm chủ thể dữ liệu trong phạm vi.
-- Mục đích, cơ sở xử lý, lựa chọn/thông báo có liên quan và nghĩa vụ pháp luật/hợp đồng cần tuân thủ.
-- Nguồn dữ liệu, hệ thống, API, mobile/web SDK, kho lưu, log, backup, nhà cung cấp và luồng xuyên biên giới nếu có.
-- Quy mô, tần suất, độ chi tiết, thời hạn giữ và khả năng liên kết/suy luận dữ liệu.
-- Nhóm có thể dễ bị tổn hại: trẻ em, người cần hỗ trợ, người phụ thuộc vào dịch vụ thiết yếu hoặc người có nguy cơ bị theo dõi.
-- Các thay đổi dự kiến: sản phẩm mới, mô hình AI, analytics, vendor, thị trường, region, kiến trúc hoặc cách kiếm tiền.
+- Products, services, processes, data categories, and data subject groups in scope.
+- Purposes, processing bases, relevant choices/notices, and legal/contractual obligations to satisfy.
+- Data sources, systems, APIs, mobile/web SDKs, stores, logs, backups, vendors, and cross-border flows if any.
+- Scale, frequency, granularity, retention periods, and data linkability/inference potential.
+- Vulnerable groups: children, individuals needing support, people reliant on essential services, or those at risk of surveillance.
+- Planned changes: new products, AI models, analytics, vendors, markets, regions, architectures, or monetization models.
 
-### 2.2. Chuyển rủi ro thành kết quả mong muốn
+### 2.2. Translating Risks into Desired Outcomes
 
-| Rủi ro/tình trạng hiện tại | Kết quả mong muốn có thể kiểm tra |
+| Risk / Current Condition | Verifiable Desired Outcome |
 | --- | --- |
-| Không biết SDK đang gửi trường nào | Có inventory endpoint/event/field/recipient và bằng chứng request thực tế |
-| Thu thập vị trí chính xác dù chỉ cần vị trí gần đúng | Mỗi chức năng chỉ truy cập mức chính xác và thời điểm cần thiết; có phương án thay thế phù hợp |
-| Yêu cầu xóa chỉ xử lý database chính | Workflow theo dõi được xử lý tại các kho và bên nhận trong phạm vi |
-| Nhân viên hỗ trợ xem được quá nhiều hồ sơ | Phân quyền theo nhiệm vụ, tenant và tài nguyên; có log kiểm tra truy cập |
-| Dữ liệu test lấy từ production không kiểm soát | Non-production dùng dữ liệu tổng hợp; ngoại lệ có đánh giá và biện pháp được phê duyệt |
-| DPIA được làm sau khi đã triển khai | Thay đổi có khả năng rủi ro cao được sàng lọc/đánh giá trước khi xử lý dữ liệu thật |
+| Unknown which fields SDKs transmit | Endpoint/event/field/recipient inventory and actual request evidence exist |
+| Collecting precise location when approximate suffices | Each feature accesses only needed precision and timing; suitable alternatives exist |
+| Deletion requests only update the primary database | Workflows track execution across in-scope stores and recipients |
+| Support staff view overly broad records | Permissions scoped by duty, tenant, and resource; access audit logs exist |
+| Test data copied uncontrolled from production | Non-production uses synthetic data; exceptions carry approved assessment and safeguards |
+| DPIA conducted after deployment | Potentially high-risk changes are screened/assessed prior to processing real data |
 
-Không dùng “hoàn thành 100% framework” làm kết quả cuối cùng. Kết quả cần nói được **điều gì thay đổi trong cách dữ liệu được xử lý và tác động đến cá nhân giảm ra sao**.
+Do not use “100% framework completion” as the ultimate outcome. Outcomes must state **what changes in how data is processed and how impacts on individuals decrease**.
 
-## 3. Chọn framework và tiêu chí tham chiếu
+## 3. Selecting Frameworks and Reference Criteria
 
-Không có một framework duy nhất giải quyết mọi nhu cầu. Hãy chọn công cụ theo câu hỏi cần trả lời và yêu cầu thực tế.
+No single framework solves every need. Pick tools according to the questions to answer and real requirements.
 
-| Nhóm công cụ | Vai trò trong roadmap | Lưu ý khi sử dụng |
+| Tool Group | Role in Roadmap | Notes on Usage |
 | --- | --- | --- |
-| **NIST Privacy Framework** | Cấu trúc hoạt động quản lý rủi ro quyền riêng tư, với Core, Profiles và Implementation Tiers | Công cụ tự nguyện; cần xác định phiên bản và phạm vi |
-| **NIST Cybersecurity Framework** | Bổ sung góc nhìn quản trị và bảo vệ hệ thống/thông tin | Không thay cho đánh giá tác động từ mục đích và hoạt động xử lý dữ liệu |
-| **ISO/IEC 27701** | Hệ thống quản lý thông tin quyền riêng tư (PIMS) và trách nhiệm liên quan | Kiểm tra phiên bản, phạm vi chứng nhận/đánh giá và điều kiện áp dụng cụ thể |
-| **ISO/IEC 27001 và kiểm soát an ninh liên quan** | Quản lý an toàn thông tin, hỗ trợ bảo vệ dữ liệu và hệ thống | Không tự chứng minh mọi yêu cầu privacy như minh bạch, mục đích hay quyền chủ thể |
-| **ISO/IEC 29100** | Khung thuật ngữ và nguyên tắc bảo vệ quyền riêng tư | Có thể dùng làm nền tảng khái niệm và đối chiếu chính sách |
-| **Luật và quy định áp dụng** | Xác định nghĩa vụ bắt buộc theo bối cảnh, quốc gia, chủ thể và hoạt động xử lý | Phải được Legal/Privacy xác định và cập nhật; không thay bằng framework tự nguyện |
-| **Hợp đồng và cam kết khách hàng** | Đặt nghĩa vụ cụ thể về xử lý, bảo mật, retention, xóa và audit | Phải xác định chủ thể chịu trách nhiệm và cách chứng minh |
-| **Chính sách nội bộ** | Biến yêu cầu thành quy trình, tiêu chuẩn và trách nhiệm trong tổ chức | Cần gắn owner, bằng chứng và cơ chế ngoại lệ |
+| **NIST Privacy Framework** | Structures privacy risk management via Core, Profiles, and Implementation Tiers | Voluntary tool; verify version and scope |
+| **NIST Cybersecurity Framework** | Adds system/information protection and governance perspective | Does not replace impact assessments of data processing purposes and activities |
+| **ISO/IEC 27701** | Privacy information management system (PIMS) and related duties | Verify edition, certification/assessment scope, and specific applicability |
+| **ISO/IEC 27001 and related security controls** | Information security management supporting data and system protection | Does not independently prove privacy duties like transparency, purpose, or subject rights |
+| **ISO/IEC 29100** | Privacy terminology and principles framework | Useful as conceptual foundation and policy benchmark |
+| **Applicable laws and regulations** | Define mandatory obligations by context, country, subjects, and processing | Must be identified and updated by Legal/Privacy; never replaced by voluntary frameworks |
+| **Contracts and customer commitments** | Set specific duties on processing, security, retention, deletion, and audits | Must identify accountable owners and verification methods |
+| **Internal policies** | Turn requirements into internal processes, standards, and duties | Must bind owners, evidence, and exception handling |
 
-### 3.1. Dùng một khung chính và các mapping bổ sung
+### 3.1. Using One Primary Framework with Supplemental Mappings
 
-Một cách làm thực tế là chọn **một framework chính** để quản lý roadmap, sau đó ánh xạ các yêu cầu pháp luật, tiêu chuẩn, hợp đồng và chính sách vào các kết quả tương ứng. Ví dụ, tổ chức dùng NIST Privacy Framework để xây Current/Target Profile, còn quy định pháp luật và hợp đồng tạo ra tiêu chí bắt buộc cần được đáp ứng.
+A practical method is choosing **one primary framework** to govern the roadmap, then mapping laws, standards, contracts, and policies into corresponding outcomes. For instance, an organization uses the NIST Privacy Framework to build Current/Target Profiles while laws and contracts supply mandatory criteria to meet.
 
-Không cần tạo sáng kiến riêng cho từng tiêu chuẩn nếu cùng một kiểm soát có thể đáp ứng nhiều yêu cầu. Ví dụ, inventory dữ liệu có thể hỗ trợ Identify-P của NIST, yêu cầu kiểm kê theo chính sách nội bộ và nghĩa vụ giải trình theo luật áp dụng. Nhưng mapping phải chứng minh **cùng kiểm soát thực sự đáp ứng nội dung từng yêu cầu**, không chỉ vì tên gọi giống nhau.
+There is no need to spin up separate initiatives per standard if a single control meets multiple requirements. For example, a data inventory can support NIST Identify-P, internal policy inventory rules, and statutory accountability obligations. Yet mappings must prove **the same control truly fulfills each requirement's substance**, not merely share similar names.
 
-### 3.2. Không nhầm roadmap framework với chương trình chứng nhận
+### 3.2. Do Not Confuse a Framework Roadmap with a Certification Program
 
-Roadmap cải tiến có mục tiêu giảm rủi ro và nâng năng lực thực tế. Chương trình chứng nhận/đánh giá phù hợp có tiêu chí và phạm vi riêng. Nếu tổ chức hướng tới chứng nhận, có thể đưa yêu cầu chuẩn bị audit vào roadmap, nhưng:
+An improvement roadmap aims to reduce risk and build real capability. Certification/conformity programs carry distinct criteria and scope. If pursuing certification, include audit readiness items in the roadmap, yet remember:
 
-- Chứng nhận không tự chứng minh mọi tính năng, vendor và dữ liệu trong tổ chức đều nằm trong phạm vi.
-- Có chứng chỉ không thay nghĩa vụ pháp luật hoặc trách nhiệm với người có dữ liệu.
-- Một số kiểm soát cần thực hiện ngay để giảm hại, không nên chờ chu kỳ chứng nhận.
-- Không được tuyên bố đạt tiêu chuẩn khi chưa đáp ứng cách đánh giá và phạm vi tương ứng.
+- Certification does not automatically prove every feature, vendor, and dataset is in scope.
+- Holding a certificate does not replace legal duties or obligations toward individuals.
+- Some controls must run immediately to prevent harm rather than waiting for audit cycles.
+- Do not claim conformity until meeting corresponding evaluation rules and scope.
 
-## 4. Thiết lập baseline: hiểu trạng thái thực tế
+## 4. Establishing a Baseline: Understanding Actual State
 
-Baseline là mô tả có bằng chứng về cách tổ chức đang vận hành tại một thời điểm. Đây là nền để xác định khoảng trống; nếu baseline chỉ dựa vào tự khai hoặc tài liệu cũ, roadmap sẽ ưu tiên sai.
+A baseline is an evidence-backed description of how the organization operates at a point in time. It grounds gap identification; if the baseline rests on self-attestation or stale docs, the roadmap will misprioritize.
 
-### 4.1. Kết hợp nhiều nguồn
+### 4.1. Combining Multiple Sources
 
-| Nguồn | Có thể cho biết | Cách xác minh |
+| Source | What It Reveals | How to Verify |
 | --- | --- | --- |
-| Data inventory / RoPA / data flow | Dữ liệu, mục đích, hệ thống, bên nhận | Đối chiếu API, database, event và request thực tế |
-| Chính sách và quy trình | Cách tổ chức dự kiến quản lý | Lấy mẫu giao dịch và phỏng vấn người thực hiện |
-| Cấu hình và IaC | Baseline kỹ thuật được khai báo | Kiểm tra runtime, cloud console, remote flags và drift |
-| Log/audit trail | Sự kiện truy cập, thay đổi và xử lý | Xác nhận độ bao phủ, retention và tính toàn vẹn |
-| Ticket quyền dữ liệu | Xử lý truy cập, sửa, xóa, phản đối | Kiểm tra end-to-end ở các hệ thống và bên nhận |
-| DPIA/PIA và risk register | Kịch bản tác động, quyết định và biện pháp | Xác nhận hành động đã triển khai, test hiệu quả |
-| Hợp đồng/vendor evidence | Nghĩa vụ và cam kết của bên nhận | Đối chiếu cấu hình và dữ liệu vendor thực nhận |
-| Khiếu nại/sự cố | Dấu hiệu tác động đã xảy ra hoặc khoảng trống | Phân tích nguyên nhân, phạm vi và hành động đã đóng |
-| User research/feedback | Kỳ vọng, khó khăn và trải nghiệm của cá nhân | Bảo vệ dữ liệu người tham gia và tìm cả nhóm ít phản ánh |
+| Data inventory / RoPA / data flows | Data, purposes, systems, recipients | Reconcile APIs, databases, events, and real requests |
+| Policies and procedures | Intended management practices | Sample transactions and interview operators |
+| Configurations and IaC | Declared technical baselines | Inspect runtime, cloud consoles, remote flags, and drift |
+| Logs/audit trails | Access, change, and processing events | Verify coverage, retention, and integrity |
+| Data rights tickets | Access, correction, deletion, objection handling | Check end-to-end across systems and recipients |
+| DPIA/PIA and risk registers | Impact scenarios, decisions, and safeguards | Confirm actions deployed and test effectiveness |
+| Contracts/vendor evidence | Recipient obligations and commitments | Cross-check configs and data vendors actually receive |
+| Complaints/incidents | Signs of realized impacts or gaps | Analyze root causes, scope, and closed actions |
+| User research/feedback | Expectations, friction, and individual experiences | Protect participant data and seek underrepresented voices |
 
-### 4.2. Chấm trạng thái dựa trên bằng chứng
+### 4.2. Scoring Status Based on Evidence
 
-Có thể dùng thang nội bộ đơn giản:
+A simple internal scale can be used:
 
-| Trạng thái | Diễn giải | Bằng chứng điển hình |
+| Status | Interpretation | Typical Evidence |
 | --- | --- | --- |
-| **Chưa có** | Chưa xác định hoặc chưa thiết kế kiểm soát | Không có owner, quy trình hay cấu hình |
-| **Được thiết kế** | Đã có yêu cầu và kế hoạch, chưa triển khai đầy đủ | Policy, design, ticket và owner |
-| **Đã triển khai** | Kiểm soát đã tồn tại trong một phần/phạm vi xác định | Config, workflow, role hoặc API |
-| **Được kiểm chứng** | Có bằng chứng kiểm tra hiệu lực trong hoạt động thực tế | Test runtime, giao dịch mẫu, canary và log |
-| **Được giám sát/cải tiến** | Có đo lường, phát hiện drift và cải tiến định kỳ | Metrics, review, CAPA và test lại |
+| **Not started** | Control undefined or undesigned | No owner, process, or configuration |
+| **Designed** | Requirements and plans exist, not fully deployed | Policy, design, tickets, and owner |
+| **Implemented** | Control exists within a defined part/scope | Config, workflow, role, or API |
+| **Verified** | Effectiveness test evidence exists in real operations | Runtime tests, sample transactions, canaries, and logs |
+| **Monitored/improved** | Measured, drift-detected, and periodically improved | Metrics, reviews, CAPA, and re-tests |
 
-Đây là thang theo dõi nội bộ, **không phải định nghĩa chính thức của NIST Tier**. Không tự ánh xạ một trạng thái đơn lẻ thành Tier 1/2/3/4. Implementation Tiers mô tả cách tổ chức quản trị rủi ro tổng thể; cần xem nhiều khía cạnh và bối cảnh.
+This is an internal tracking scale, **not the official NIST Tier definitions**. Do not automatically map a single status to Tier 1/2/3/4. Implementation Tiers describe overall organizational risk governance; multiple facets and context must be examined.
 
-### 4.3. Ghi rõ phần chưa biết
+### 4.3. Explicitly Record Unknowns
 
-Nếu tổ chức không biết SDK có gửi identifier nào hoặc vendor giữ log trong bao lâu, trạng thái nên là “chưa có bằng chứng/chưa xác minh”, không phải “đạt”. Khoảng trống về khả năng quan sát có thể là một sáng kiến ưu tiên, bởi không biết dữ liệu đang ở đâu sẽ làm giảm khả năng thực hiện quyền, điều tra sự cố và đánh giá tác động.
+If the organization does not know which identifiers an SDK sends or how long a vendor retains logs, status should be “no evidence/unverified”, not “compliant”. Visibility gaps can be top-priority initiatives because not knowing where data resides undermines rights fulfillment, incident investigation, and impact assessment.
 
-## 5. Xây Current Profile và Target Profile
+## 5. Building Current Profile and Target Profile
 
-Trong NIST Privacy Framework, Profiles giúp chọn kết quả từ Core phù hợp với mục tiêu và bối cảnh. Roadmap thường bắt đầu từ **Current Profile** rồi xác định **Target Profile**.
+In the NIST Privacy Framework, Profiles select Core outcomes matching goals and context. Roadmaps typically move from a **Current Profile** to defining a **Target Profile**.
 
 ### 5.1. Current Profile
 
-Current Profile trả lời: “Hiện tại tổ chức đang đạt đến đâu?”. Với từng kết quả liên quan, ghi:
+The Current Profile answers: “Where does the organization stand today?”. For each relevant outcome, record:
 
-- Trạng thái, phạm vi và nhóm sản phẩm/hệ thống đã kiểm tra.
-- Owner và kiểm soát đang tồn tại.
-- Bằng chứng, thời điểm, tần suất và độ tin cậy.
-- Ngoại lệ, phụ thuộc vendor và hệ thống chưa bao phủ.
-- Tác động/rủi ro đối với cá nhân nếu kiểm soát chưa hiệu quả.
+- Status, scope, and inspected products/systems.
+- Owners and existing controls.
+- Evidence, timestamps, frequency, and reliability.
+- Exceptions, vendor dependencies, and uncovered systems.
+- Impacts/risks to individuals if controls are ineffective.
 
-Ví dụ, “đã có quy trình xóa” không đủ. Cần biết quy trình bao phủ database chính, data warehouse, log, cache, backup và bên thứ ba tới mức nào; có số liệu yêu cầu hoàn tất, lỗi và kiểm tra mẫu hay không.
+For example, “having a deletion procedure” is not enough. Know how far it covers the primary DB, data warehouse, logs, caches, backups, and third parties; whether completion metrics, failure rates, and sample checks exist.
 
 ### 5.2. Target Profile
 
-Target Profile mô tả kết quả cần đạt trong một khoảng thời gian phù hợp. Không nhất thiết mọi kết quả đều có cùng mức ưu tiên hoặc phải triển khai đồng thời.
+The Target Profile describes desired outcomes within an appropriate timeframe. Not every outcome needs equal priority or simultaneous rollout.
 
-Ví dụ mục tiêu cho một nền tảng giáo dục:
+Example targets for an education platform:
 
-- Inventory dữ liệu học sinh và bên nhận được kiểm chứng với runtime.
-- Dữ liệu analytics chỉ gồm event/field có mục đích và được phê duyệt.
-- Quyền truy cập được tách theo trường, tenant, vai trò và hồ sơ.
-- Yêu cầu xóa/sửa được theo dõi qua các hệ thống và nhà cung cấp trong phạm vi.
-- Thay đổi SDK, mô hình phân tích và mục đích xử lý kích hoạt review privacy trước release.
+- Student data inventory and recipients verified against runtime.
+- Analytics data contains only purposeful, approved events/fields.
+- Access permissions segregated by field, tenant, role, and record.
+- Deletion/correction requests tracked across in-scope systems and vendors.
+- Changes to SDKs, analytics models, and processing purposes trigger pre-release privacy reviews.
 
-### 5.3. Bản đồ khoảng trống
+### 5.3. Gap Map
 
-| Kết quả cần đạt | Hiện trạng | Mục tiêu | Khoảng trống |
+| Desired Outcome | Current State | Target State | Gap |
 | --- | --- | --- | --- |
-| Inventory dữ liệu | Danh sách hệ thống, thiếu SDK và export | Có luồng, trường, mục đích, bên nhận và region | Thiếu kiểm tra runtime và owner cho một số event |
-| Minimization | API trả cả object hồ sơ | Schema allowlist và payload tối thiểu | Chưa có contract test và rà soát field |
-| Quyền xóa | Xóa DB chính, chưa theo vendor | Theo dõi toàn bộ kho/bên nhận trong phạm vi | Thiếu deletion workflow và bằng chứng vendor |
-| Governance | Product tự duyệt thay đổi SDK | Review liên chức năng với tiêu chí rủi ro | Thiếu change trigger, người phê duyệt và release gate |
-| Giám sát | Rà soát thủ công hàng năm | Drift detection và test định kỳ | Thiếu chỉ số và cảnh báo dữ liệu ngoài baseline |
+| Data inventory | System list, missing SDKs and exports | Has flows, fields, purposes, recipients, and regions | Missing runtime checks and owners for some events |
+| Minimization | APIs return entire profile objects | Schema allowlists and minimal payloads | Missing contract tests and field reviews |
+| Deletion rights | Deletes primary DB, untracked at vendors | Tracks all in-scope stores/recipients | Missing deletion workflow and vendor evidence |
+| Governance | Product self-approves SDK changes | Cross-functional review with risk criteria | Missing change triggers, approvers, and release gates |
+| Monitoring | Annual manual review | Drift detection and periodic tests | Missing metrics and out-of-baseline alerts |
 
-Khoảng trống cần gắn với **nguyên nhân**, không chỉ mô tả triệu chứng. “Thiếu test xóa vendor” có thể do không có inventory, hợp đồng không yêu cầu hỗ trợ, API không có định danh truy vết hoặc thiếu owner; mỗi nguyên nhân cần một nhóm hành động khác nhau.
+Gaps must tie to **root causes**, not just symptoms. “Missing vendor deletion test” might stem from missing inventory, contracts lacking support clauses, APIs lacking traceable IDs, or missing owners; each root cause demands different actions.
 
-## 6. Ưu tiên sáng kiến theo rủi ro và giá trị
+## 6. Prioritizing Initiatives by Risk and Value
 
-Không nên ưu tiên chỉ theo độ dễ triển khai, chi phí thấp hay số Subcategory có thể đánh dấu. Tiêu chí trung tâm là **giảm rủi ro đối với cá nhân và đáp ứng nghĩa vụ**, sau đó cân nhắc phụ thuộc và khả năng thực hiện.
+Do not prioritize solely by ease of implementation, low cost, or number of Subcategories checked off. The central criterion is **reducing risk to individuals and fulfilling obligations**, followed by dependencies and execution feasibility.
 
-### 6.1. Các yếu tố ưu tiên
+### 6.1. Prioritization Factors
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| Tác động đến cá nhân | Mức nghiêm trọng, khả năng, nhóm dễ bị tổn hại và hậu quả kéo dài ra sao? |
-| Nghĩa vụ | Có yêu cầu pháp luật, hợp đồng hoặc cam kết phải thực hiện trong thời hạn cụ thể không? |
-| Khả năng xảy ra/phơi lộ | Dữ liệu đang được thu/chia sẻ thường xuyên hay đã có dấu hiệu sai lệch? |
-| Phạm vi và lan truyền | Bao nhiêu hệ thống, tenant, vendor, người và bản sao bị ảnh hưởng? |
-| Tính cấp bách | Có cần ngăn tiếp diễn ngay hoặc trước một mốc phát hành không? |
-| Phụ thuộc | Công việc này có mở khóa nhiều kiểm soát khác không? |
-| Tính khả thi | Có owner, kỹ năng, quyền truy cập, nguồn lực và cửa sổ triển khai không? |
-| Chi phí/cơ hội | Tác động tới vận hành, chất lượng dịch vụ, trải nghiệm và ngân sách thế nào? |
-| Bằng chứng hiệu quả | Có thể đo hoặc test rằng rủi ro đã giảm không? |
+| Impact on individuals | What are severity, likelihood, vulnerable groups, and long-term consequences? |
+| Obligations | Are there statutory, contractual, or committed requirements with hard deadlines? |
+| Likelihood/exposure | Is data actively over-collected/shared or already showing drift? |
+| Scope and blast radius | How many systems, tenants, vendors, individuals, and copies are affected? |
+| Urgency | Must ongoing exposure be stopped immediately or before a launch milestone? |
+| Dependencies | Does this work unlock multiple other controls? |
+| Feasibility | Are owners, skills, access, resources, and deployment windows available? |
+| Cost/opportunity | What is the impact on operations, service quality, UX, and budget? |
+| Effectiveness proof | Can risk reduction be measured or tested? |
 
-### 6.2. Phân nhóm ưu tiên vận hành
+### 6.2. Operational Priority Tiers
 
-- **P0 — Ngăn hại tức thời:** dữ liệu nhạy cảm/trẻ em đang công khai, chia sẻ sai đang tiếp diễn, API trả hồ sơ chéo tenant, hoặc nguy cơ an toàn cấp bách. Hành động cô lập và xử lý sự cố ngay.
-- **P1 — Khoảng trống nghiêm trọng/nghĩa vụ cấp bách:** kiểm soát không đáp ứng yêu cầu có hạn, không thể thực hiện quyền, thiếu cơ sở/kiểm soát cho một hoạt động rủi ro cao. Cần owner cấp cao và kế hoạch được ưu tiên.
-- **P2 — Nền tảng giảm rủi ro:** inventory, schema allowlist, quản trị vendor, retention, IAM, DPIA triggers, release gate và giám sát giúp giảm nhiều rủi ro.
-- **P3 — Tối ưu và trưởng thành:** tự động hóa, dashboard, trải nghiệm minh bạch tốt hơn và cải tiến liên tục sau khi các kiểm soát nền tảng đã đủ.
+- **P0 — Immediate harm prevention:** sensitive/children's data publicly exposed, active wrongful sharing, cross-tenant API leaks, or urgent safety threats. Isolate and run incident response immediately.
+- **P1 — Severe gaps / urgent obligations:** controls missing deadline-bound rules, broken rights execution, missing basis/safeguards for high-risk processing. Needs senior owner and prioritized plan.
+- **P2 — Risk-reducing foundations:** inventory, schema allowlists, vendor governance, retention, IAM, DPIA triggers, release gates, and monitoring lowering broad risks.
+- **P3 — Optimization and maturity:** automation, dashboards, better transparency UX, and continuous improvement once baseline controls suffice.
 
-Đây là thang nội bộ minh họa. Không được dùng P2/P3 để trì hoãn một nghĩa vụ bắt buộc hoặc một nguy cơ nghiêm trọng; mức ưu tiên cần được xác định theo luật, bối cảnh và thẩm quyền có liên quan.
+This is an illustrative internal scale. Never use P2/P3 to delay mandatory duties or severe hazards; priority must reflect laws, context, and relevant authorities.
 
-### 6.3. Ma trận quyết định có giải thích
+### 6.3. Explainable Decision Matrix
 
-Một cách thực hành là chấm riêng các yếu tố thay vì chỉ nhân một điểm tổng:
+A practical approach scores factors individually rather than only multiplying into one aggregate number:
 
-| Sáng kiến | Tác động/khẩn cấp | Nghĩa vụ | Phụ thuộc | Nỗ lực | Định hướng |
+| Initiative | Impact/Urgency | Obligations | Dependencies | Effort | Direction |
 | --- | --- | --- | --- | --- | --- |
-| Đóng endpoint public có dữ liệu cá nhân | Rất cao | Có thể rất cấp bách | Thấp | Thấp/trung bình | Xử lý ngay |
-| Xây inventory SDK và event | Cao nếu đang chia sẻ ngoài phạm vi | Tùy bối cảnh | Cao | Trung bình | Ưu tiên sớm, mở khóa các việc khác |
-| Tự động hóa dashboard maturity | Thấp nếu chưa có baseline tin cậy | Thường thấp | Trung bình | Trung bình/cao | Để sau baseline và kiểm soát thiết yếu |
-| Thiết kế workflow xóa end-to-end | Cao với quyền của cá nhân và retention | Có thể bắt buộc | Cao | Cao | Chia thành các mốc có thể nghiệm thu |
+| Close public endpoint exposing personal data | Very high | Potentially urgent | Low | Low/medium | Remediate immediately |
+| Build SDK and event inventory | High if sharing out of scope | Context-dependent | High | Medium | Prioritize early, unlocks downstream work |
+| Automate maturity dashboard | Low without trusted baseline | Usually low | Medium | Medium/high | Defer until baseline and essential controls exist |
+| Design end-to-end deletion workflow | High for subject rights and retention | Potentially mandatory | High | High | Break into verifiable milestones |
 
-Nếu dùng mô hình điểm số, phải ghi cách tính, trọng số, giả định và không để một rủi ro an toàn rất nghiêm trọng bị “bù trừ” bởi điểm chi phí hay mức độ dễ. Phần định tính và quyết định của người có thẩm quyền vẫn cần thiết.
+If using scoring models, document formulas, weights, assumptions, and never let a severe safety risk be “offset” by low cost or ease. Qualitative analysis and authorized human decisions remain essential.
 
-## 7. Chuyển khoảng trống thành sáng kiến và work package
+## 7. Turning Gaps into Initiatives and Work Packages
 
-Một khoảng trống lớn thường không thể là một ticket duy nhất. Chia thành sáng kiến có kết quả đo được và các work package đủ nhỏ để sở hữu, triển khai và nghiệm thu.
+A large gap rarely fits inside one ticket. Break it into initiatives with measurable outcomes and work packages small enough to own, build, and accept.
 
-### 7.1. Mẫu mô tả sáng kiến
+### 7.1. Initiative Description Template
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Mã/tên | Dễ truy vết, gắn với kết quả mong muốn |
-| Vấn đề/rủi ro | Khoảng trống và tác động đến cá nhân |
-| Kết quả cần đạt | Điều gì sẽ khác sau khi hoàn thành |
-| Phạm vi | Sản phẩm, dữ liệu, tenant, hệ thống và bên nhận |
-| Owner/accountable | Người chịu trách nhiệm cuối cùng và nhóm thực hiện |
-| Deliverables | Thiết kế, quy trình, cấu hình, API, test, báo cáo |
-| Phụ thuộc | Inventory, hợp đồng, migration, vendor, kiến trúc hoặc phê duyệt |
-| Mốc | Milestone và điều kiện hoàn thành |
-| Nguồn lực | Kỹ năng, ngân sách, công cụ, thời gian và năng lực vận hành |
-| KPI/KRI | Chỉ số kết quả và chỉ báo rủi ro |
-| Evidence/acceptance | Phép thử, dữ liệu đầu ra và người xác minh |
-| Residual risk | Rủi ro còn lại, ngoại lệ và quyết định cần có |
+| ID/name | Traceable, tied to desired outcome |
+| Problem/risk | Gap and impact on individuals |
+| Desired outcome | What changes upon completion |
+| Scope | Products, data, tenants, systems, and recipients |
+| Owner/accountable | Ultimately accountable person and executing team |
+| Deliverables | Designs, workflows, configs, APIs, tests, reports |
+| Dependencies | Inventories, contracts, migrations, vendors, architecture, or approvals |
+| Milestones | Milestones and definition of done |
+| Resources | Skills, budget, tools, time, and operational capacity |
+| KPI/KRI | Outcome metrics and risk indicators |
+| Evidence/acceptance | Tests, output artifacts, and verifier |
+| Residual risk | Remaining risk, exceptions, and required decisions |
 
-### 7.2. Viết tiêu chí nghiệm thu theo kết quả
+### 7.2. Writing Outcome-Based Acceptance Criteria
 
-**Mục tiêu kém rõ:** “Cải thiện quy trình quản lý consent.”
+**Unclear goal:** “Improve consent management workflow.”
 
-**Mục tiêu có thể kiểm tra:** “Với các mục đích tracking yêu cầu lựa chọn trước theo chính sách áp dụng, request của web/mobile/server-side không được gửi trước lựa chọn hợp lệ; từ chối/rút lại phải ngăn gửi tiếp ở các điểm gửi đã lập inventory, và bộ test canary xác minh không có event thuộc phạm vi trong log/analytics sau trạng thái từ chối.”
+**Testable goal:** “For tracking purposes requiring prior choice under applicable policy, web/mobile/server-side requests must not fire before a valid choice; opting out/withdrawing must halt further emission across inventoried points, and canary test suites verify zero in-scope events appear in logs/analytics after opt-out state.”
 
-Tiêu chí tốt xác định **đối tượng, trạng thái, phạm vi, kết quả và bằng chứng**. Nó không nên chỉ yêu cầu hoàn thành tài liệu hoặc triển khai một nút giao diện.
+Good criteria specify **subjects, states, scope, outcomes, and evidence**. They should not stop at finishing documentation or shipping a UI button.
 
-## 8. Lập thứ tự và phụ thuộc giữa các sáng kiến
+## 8. Sequencing and Dependencies Among Initiatives
 
-Một roadmap không phải danh sách việc xếp theo ngày bắt đầu. Nhiều sáng kiến phụ thuộc dữ liệu, quyền, hợp đồng hoặc nền tảng khác.
+A roadmap is not a task list sorted by start date. Many initiatives depend on data, permissions, contracts, or other foundational platforms.
 
 ~~~mermaid
 flowchart TD
-    A["Inventory dữ liệu và bên nhận"] --> B["Phân loại, mục đích và owner"]
-    B --> C["Schema allowlist và minimization"]
-    B --> D["Retention register và deletion workflow"]
-    B --> E["Vendor governance và hợp đồng"]
-    C --> F["Contract test / network canary"]
+    A["Data and recipient inventory"] --> B["Classification, purposes, and owners"]
+    B --> C["Schema allowlists and minimization"]
+    B --> D["Retention register and deletion workflow"]
+    B --> E["Vendor governance and contracts"]
+    C --> F["Contract tests / network canaries"]
     E --> D
-    D --> G["Kiểm thử quyền truy cập, xóa và vendor"]
-    F --> H["Release gate và drift monitoring"]
+    D --> G["Access, deletion, and vendor testing"]
+    F --> H["Release gates and drift monitoring"]
     G --> H
-    H --> I["Profile cập nhật và đo hiệu quả"]
+    H --> I["Updated Profiles and effectiveness measurement"]
 ~~~
 
-Ví dụ, khó xây workflow xóa nếu tổ chức chưa biết dữ liệu được sao chép tới đâu. Khó giới hạn event nếu chưa có inventory SDK và mục đích. Khó tự động hóa kiểm soát nếu tiêu chí chưa rõ. Roadmap nên đầu tư các **nền tảng dùng chung** trước hoặc song song với những biện pháp ngăn hại tức thời.
+For instance, building a deletion workflow is hard without knowing where data is copied. Restricting events is hard without SDK and purpose inventories. Automating controls is hard when criteria remain vague. Roadmaps should invest in **shared foundations** ahead of or alongside immediate harm prevention.
 
-### 8.1. Tránh tạo phụ thuộc giả
+### 8.1. Avoiding False Dependencies
 
-Không phải việc nào cũng cần chờ hoàn thành inventory toàn tổ chức. Nếu phát hiện một API đang làm lộ dữ liệu vị trí trẻ em, cần chặn ngay trong khi inventory tiếp tục. Có thể chia phạm vi theo sản phẩm/luồng và mở rộng dần, đồng thời giữ hành động khẩn cấp độc lập với chương trình dài hạn.
+Not everything must wait for an organization-wide inventory. If an API is leaking children's location data, stop it right away while inventorying continues. Scope incrementally by product/flow while keeping urgent containment independent from long-term programs.
 
-## 9. Phân kỳ roadmap
+## 9. Phasing the Roadmap
 
-Roadmap thường dễ quản lý hơn khi được chia theo **kết quả và độ phụ thuộc**, không phải chia đều theo quý.
+Roadmaps are easier to manage when phased by **outcomes and dependencies** rather than sliced evenly by calendar quarters.
 
-| Giai đoạn | Mục tiêu | Ví dụ deliverables |
+| Phase | Objective | Example Deliverables |
 | --- | --- | --- |
-| **0. Ngăn hại và thiết lập quản trị** | Giải quyết rủi ro cấp bách, xác định owner và quyền quyết định | Cô lập luồng sai, lập sponsor/owner, risk register, tiêu chí ưu tiên |
-| **1. Hiểu hiện trạng** | Biết dữ liệu, mục đích, bên nhận và kiểm soát | Inventory, data flow, vendor list, Current Profile, baseline evidence |
-| **2. Kiểm soát nền tảng** | Giảm thu thập/chia sẻ, thực thi quyền và retention | Schema allowlist, consent/state control phù hợp, IAM, deletion workflow, retention register |
-| **3. Tích hợp vòng đời sản phẩm** | Đưa privacy vào design/release/change | DPIA triggers, privacy review, CI gate, SDK/vendor review, test matrix |
-| **4. Đo lường và cải tiến** | Giám sát drift, chứng minh hiệu quả và cập nhật mục tiêu | KPI/KRI, sampling, audit, CAPA, Target Profile mới |
+| **0. Stop harm & set governance** | Resolve urgent risks, establish owners and decision rights | Isolate broken flows, assign sponsors/owners, risk register, prioritization rules |
+| **1. Understand current state** | Know data, purposes, recipients, and controls | Inventories, data flows, vendor lists, Current Profile, baseline evidence |
+| **2. Foundational controls** | Curb collection/sharing, enforce rights and retention | Schema allowlists, appropriate consent/state controls, IAM, deletion workflows, retention register |
+| **3. Integrate into product lifecycle** | Embed privacy into design/release/change | DPIA triggers, privacy reviews, CI gates, SDK/vendor reviews, test matrices |
+| **4. Measure & improve** | Monitor drift, prove effectiveness, and refresh targets | KPIs/KRIs, sampling, audits, CAPAs, updated Target Profile |
 
-Không áp dụng các giai đoạn này một cách cứng nhắc. Tình huống có nghĩa vụ thời hạn, sự cố đang tiếp diễn hoặc nhóm người dễ tổn hại có thể cần xử lý trước cả hoạt động inventory diện rộng. Mỗi giai đoạn nên có checkpoint để điều chỉnh theo bằng chứng.
+Do not apply these phases rigidly. Deadline-bound obligations, active incidents, or vulnerable groups may require action before broad inventorying finishes. Each phase should include checkpoints to adjust based on evidence.
 
-### 9.1. Ví dụ timeline rút gọn
+### 9.1. Condensed Timeline Example
 
 ~~~text
-Tháng 1
-  - Ngăn luồng chia sẻ sai và phân công accountable owner
-  - Chọn phạm vi pilot, tiêu chí và risk baseline
+Month 1
+  - Halt improper sharing flows and assign accountable owners
+  - Select pilot scope, criteria, and risk baseline
 
-Tháng 2-3
-  - Kiểm kê dữ liệu/SDK/vendor của pilot
-  - Xây Current Profile và xác định Target Profile
-  - Bắt đầu minimization, quyền và retention gap ưu tiên cao
+Months 2-3
+  - Inventory pilot data/SDKs/vendors
+  - Build Current Profile and define Target Profile
+  - Start high-priority minimization, access, and retention gaps
 
-Tháng 4-6
-  - Triển khai schema/consent/access/deletion theo từng workstream
-  - Kiểm thử canary, vendor, queue, backup và quyền chủ thể
-  - Bổ sung privacy review vào release process
+Months 4-6
+  - Implement schema/consent/access/deletion across workstreams
+  - Test canaries, vendors, queues, backups, and subject rights
+  - Add privacy reviews into release workflows
 
-Tháng 7-9
-  - Mở rộng sang sản phẩm/luồng kế tiếp
-  - Đưa drift monitoring, audit và CAPA vào vận hành
-  - Đánh giá lại rủi ro còn lại và Target Profile
+Months 7-9
+  - Expand to next products/flows
+  - Operationalize drift monitoring, audits, and CAPAs
+  - Re-assess residual risks and Target Profile
 ~~~
 
-Đây là ví dụ minh họa nhịp triển khai, không phải thời hạn chung. Thời gian thực tế phụ thuộc phạm vi, số hệ thống, năng lực, hợp đồng, yêu cầu pháp lý và mức độ rủi ro.
+This illustrates pacing, not a universal schedule. Real durations depend on scope, system count, capacity, contracts, statutory mandates, and risk levels.
 
-## 10. Quản trị roadmap và trách nhiệm
+## 10. Roadmap Governance and Accountability
 
-Roadmap privacy là công việc liên chức năng. Nếu chỉ giao cho Privacy Office, nhiều kiểm soát kỹ thuật và nghiệp vụ sẽ không có owner thực thi.
+A privacy roadmap is cross-functional work. Leaving it solely with a Privacy Office leaves many technical and business controls without execution owners.
 
-| Vai trò | Trách nhiệm trong roadmap |
+| Role | Responsibility in Roadmap |
 | --- | --- |
-| **Executive sponsor** | Định hướng, cấp nguồn lực và quyết định ưu tiên/rủi ro trong thẩm quyền |
-| **Privacy lead/DPO hoặc đầu mối phù hợp** | Điều phối chuyên môn, nghĩa vụ, tác động, DPIA/PIA và theo dõi kết quả |
-| **Product owner** | Chuyển yêu cầu thành hành vi sản phẩm và trải nghiệm minh bạch |
-| **Engineering/SRE/Data** | Triển khai API, schema, IAM, log, retention, deletion, lineage và test |
-| **Security** | Hỗ trợ bảo vệ dữ liệu, danh tính, mã hóa, giám sát và ứng phó sự cố |
-| **Legal/Compliance** | Xác định luật, hợp đồng, chuyển dữ liệu, thời hạn và nghĩa vụ có liên quan |
-| **Procurement/Vendor owner** | Thẩm định nhà cung cấp, điều khoản, bên phụ, evidence và quyền kiểm tra |
-| **Internal audit/Risk** | Đánh giá độc lập phù hợp, kiểm tra bằng chứng, theo dõi phát hiện |
-| **Data subject support/Customer care** | Ghi nhận nhu cầu, khó khăn và phản hồi của cá nhân; vận hành kênh quyền |
+| **Executive sponsor** | Sets direction, funds resources, and decides priorities/risks within authority |
+| **Privacy lead / DPO or appropriate point** | Coordinates domain expertise, obligations, impacts, DPIAs/PIAs, and outcome tracking |
+| **Product owner** | Translates requirements into product behavior and transparent UX |
+| **Engineering / SRE / Data** | Implements APIs, schemas, IAM, logs, retention, deletion, lineage, and tests |
+| **Security** | Supports data protection, identity, encryption, monitoring, and incident response |
+| **Legal / Compliance** | Identifies applicable laws, contracts, transfers, timelines, and duties |
+| **Procurement / Vendor owner** | Vets vendors, terms, subprocessors, evidence, and audit rights |
+| **Internal audit / Risk** | Independently assesses conformity, inspects evidence, tracks findings |
+| **Data subject support / Customer care** | Logs individual needs, friction, and feedback; operates rights channels |
 
-Một RACI đơn giản có thể xác định:
+A simple RACI defines:
 
-- **R (Responsible):** nhóm trực tiếp thực hiện work package.
-- **A (Accountable):** một owner chịu trách nhiệm cuối cùng về kết quả.
-- **C (Consulted):** nhóm cần tham vấn trước quyết định.
-- **I (Informed):** nhóm cần được cập nhật.
+- **R (Responsible):** team directly executing the work package.
+- **A (Accountable):** single owner ultimately answerable for the outcome.
+- **C (Consulted):** teams consulted before decisions.
+- **I (Informed):** groups kept updated.
 
-Tránh gán nhiều A cho một sáng kiến mà không có cơ chế giải quyết xung đột. Auditor có thể xác minh độc lập nhưng không trở thành người chịu trách nhiệm triển khai và tự đóng phát hiện.
+Avoid assigning multiple Accountable owners to one initiative without conflict resolution rules. Auditors verify independently rather than owning implementation and self-closing findings.
 
-## 11. KPI, KRI và bằng chứng giá trị
+## 11. KPIs, KRIs, and Value Evidence
 
-Chỉ số cần phản ánh **kết quả bảo vệ dữ liệu và quyền của cá nhân**, không chỉ số lượng hoạt động đã thực hiện.
+Metrics should reflect **data protection and individual rights outcomes**, not just counts of completed activities.
 
-| Chỉ số | Loại | Ý nghĩa | Cần tránh |
+| Metric | Type | Meaning | Pitfall to Avoid |
 | --- | --- | --- | --- |
-| Tỷ lệ data flow có owner, mục đích và bên nhận đã xác minh | KPI | Mức bao phủ inventory có chất lượng | Tính các record chỉ được nhập từ tài liệu cũ |
-| Tỷ lệ API/event tuân thủ schema allowlist | KPI | Hiệu quả minimization | Chỉ test một endpoint hoặc bỏ qua SDK metadata |
-| Tỷ lệ yêu cầu quyền dữ liệu hoàn thành end-to-end theo quy trình | KPI | Khả năng thực thi quyền | Tính hoàn tất khi chỉ xóa DB chính |
-| Số luồng gửi tới endpoint/vendor ngoài allowlist | KRI | Rủi ro chia sẻ ngoài kiểm soát | Không có quan sát network nhưng báo cáo bằng 0 |
-| Số bản sao dữ liệu quá hạn | KRI | Rủi ro retention | Chỉ quét database, bỏ log/backup/vendor |
-| Tỷ lệ CAPA được re-test đạt | KPI | Hiệu quả khắc phục | Đóng ticket chỉ dựa trên cam kết |
-| Số sự cố/near-miss privacy theo mức tác động | KRI | Tín hiệu rủi ro trong vận hành | Khuyến khích che giấu báo cáo để giữ chỉ số thấp |
-| Tỷ lệ thay đổi rủi ro cao được review trước release | KPI | Mức tích hợp Privacy by Design | Đếm review sau khi tính năng đã xử lý dữ liệu thật |
-| Mức độ hiểu lựa chọn và thông báo qua user research | KPI | Tính minh bạch dễ hiểu | Chỉ đo lượt bấm hoặc số banner hiển thị |
+| % of data flows with verified owner, purpose, and recipients | KPI | Quality inventory coverage | Counting stale records imported from old docs |
+| % of APIs/events complying with schema allowlists | KPI | Minimization effectiveness | Testing only one endpoint or skipping SDK metadata |
+| % of rights requests completed end-to-end per workflow | KPI | Rights execution capability | Marking complete after only primary DB deletion |
+| Count of flows sending to out-of-allowlist endpoints/vendors | KRI | Uncontrolled sharing risk | Reporting zero without network observability |
+| Count of overdue data copies | KRI | Retention risk | Scanning databases while ignoring logs/backups/vendors |
+| % of CAPAs passing re-test | KPI | Remediation effectiveness | Closing tickets on verbal promises |
+| Count of privacy incidents/near-misses by impact | KRI | Operational risk signals | Incentivizing under-reporting to keep numbers low |
+| % of high-risk changes reviewed pre-release | KPI | Privacy by Design integration | Counting reviews after real data was already processed |
+| Notice and choice comprehension rates via user research | KPI | Understandable transparency | Measuring only clicks or banner impressions |
 
-### 11.1. Kết hợp chỉ số định lượng và bằng chứng định tính
+### 11.1. Combining Quantitative Metrics with Qualitative Evidence
 
-Số yêu cầu xóa giảm có thể do UX khiến người dùng khó tìm chức năng, không phải vì quyền được thực hiện tốt hơn. Tỷ lệ consent cao có thể do giao diện gây áp lực. Số sự cố thấp có thể do thiếu quan sát hoặc thiếu kênh báo cáo.
+A drop in deletion requests might stem from UX hiding the feature rather than better rights fulfillment. High consent rates might reflect coercive UI. Low incident counts might reflect poor detection or missing reporting channels.
 
-Vì vậy, kết hợp số liệu với kiểm thử, audit, phản hồi người dùng, review UX, kiểm tra vendor và phân tích nguyên nhân. Khi trình bày cho lãnh đạo, nên chỉ ra **hậu quả được giảm, nhóm được bảo vệ, rủi ro còn lại và giới hạn bằng chứng**.
+Combine numbers with testing, audits, user feedback, UX reviews, vendor checks, and root-cause analyses. When presenting to leadership, highlight **reduced consequences, protected groups, residual risks, and evidence limits**.
 
-## 12. Theo dõi thay đổi và cập nhật roadmap
+## 12. Tracking Changes and Updating the Roadmap
 
-Roadmap không phải tài liệu lập một lần rồi giữ nguyên. Mọi thay đổi làm thay đổi mục đích, loại dữ liệu, quy mô, bên nhận, nơi xử lý hoặc khả năng của mô hình đều có thể làm thay đổi rủi ro.
+A roadmap is never write-once. Any change altering purposes, data types, scale, recipients, processing locations, or model capabilities can alter risk.
 
-### 12.1. Trigger đánh giá lại
+### 12.1. Re-Evaluation Triggers
 
-- Tính năng mới thu dữ liệu nhạy cảm, dữ liệu trẻ em hoặc vị trí chính xác.
-- Thêm SDK, API, vendor, bên phụ, mô hình AI hoặc hoạt động profiling.
-- Dùng dữ liệu cho mục đích mới, thay đổi cơ sở xử lý hoặc thay đổi lựa chọn.
-- Chuyển cloud/region, thay hợp đồng hoặc hỗ trợ từ xa.
-- Tăng retention, thêm data lake, export, vector index hoặc pipeline phân tích.
-- Có sự cố, khiếu nại, kết quả audit, phát hiện drift hoặc CAPA quá hạn.
-- Yêu cầu pháp luật/hợp đồng thay đổi hoặc xuất hiện hướng dẫn mới có liên quan.
+- New features collecting sensitive data, children's data, or precise location.
+- Adding SDKs, APIs, vendors, subprocessors, AI models, or profiling.
+- Using data for new purposes, changing processing bases, or altering choices.
+- Changing cloud/regions, amending contracts, or enabling remote support.
+- Increasing retention, adding data lakes, exports, vector indices, or analytics pipelines.
+- Incidents, complaints, audit results, drift detections, or overdue CAPAs.
+- Changes in laws/contracts or new relevant guidance.
 
-### 12.2. Quản lý thay đổi
+### 12.2. Change Management
 
-Với mỗi thay đổi, ghi:
+For every change, document:
 
-1. Phạm vi dữ liệu, nhóm người, mục đích và bên nhận bị ảnh hưởng.
-2. Kết quả framework/Profile liên quan.
-3. Rủi ro mới và tác động dự kiến tới cá nhân.
-4. Có cần DPIA/PIA, đánh giá vendor, review pháp lý hoặc thông báo mới không.
-5. Sáng kiến roadmap cần thêm, thay đổi hoặc hoãn.
-6. Người quyết định, bằng chứng nghiệm thu và thời điểm review lại.
+1. Affected data scope, individual groups, purposes, and recipients.
+2. Related framework/Profile outcomes.
+3. New risks and expected impacts on individuals.
+4. Whether DPIA/PIA, vendor evaluation, legal review, or new notices are needed.
+5. Roadmap initiatives to add, modify, or defer.
+6. Decision-maker, acceptance evidence, and re-review date.
 
-Nếu xuất hiện nguy cơ nghiêm trọng, cần hành động cô lập hoặc giảm thiểu ngay; không chờ lần cập nhật roadmap định kỳ tiếp theo.
+When severe threats emerge, isolate or mitigate immediately without waiting for the next scheduled roadmap update.
 
-## 13. Tình huống thực hành: roadmap quyền riêng tư cho nền tảng giáo dục
+## 13. Practical Scenario: Privacy Roadmap for an Education Platform
 
-Một nền tảng giáo dục xử lý hồ sơ học sinh, kết quả học tập, thông tin phụ huynh, lịch sử tương tác và sự kiện ứng dụng. Tổ chức đã có chính sách privacy, sử dụng một số nhà cung cấp cloud/analytics và đang muốn mở thêm tính năng gợi ý học tập dựa trên AI.
+An education platform processes student records, academic progress, parent details, interaction logs, and app events. It has a privacy policy, uses cloud/analytics vendors, and plans to launch an AI learning recommendation feature.
 
-### 13.1. Hiện trạng giả định
+### 13.1. Assumed Current State
 
-- Inventory liệt kê database chính và một số API, nhưng thiếu mobile SDK, log pipeline, export và vector index dự kiến.
-- Một số event analytics có mã học sinh và nhóm lớp; chưa có schema allowlist đầy đủ.
-- Yêu cầu xóa xử lý tài khoản chính, chưa theo dõi bằng chứng tại vendor và backup.
-- DPIA cho AI chưa được thực hiện; đội sản phẩm đang xây prototype.
-- Quyền giáo viên, phụ huynh và hỗ trợ còn có vai trò rộng ở một số màn hình.
+- Inventory lists primary databases and some APIs, missing mobile SDKs, log pipelines, exports, and planned vector indices.
+- Some analytics events carry student IDs and class groups; full schema allowlists do not exist yet.
+- Deletion requests handle primary accounts without tracking evidence at vendors and backups.
+- AI DPIA has not been done; product is building a prototype.
+- Teacher, parent, and support permissions remain overly broad on several screens.
 
-### 13.2. Ưu tiên theo tác động
+### 13.2. Prioritizing by Impact
 
-| Ưu tiên | Khoảng trống | Sáng kiến | Bằng chứng đầu ra |
+| Priority | Gap | Initiative | Output Evidence |
 | --- | --- | --- | --- |
-| P0/P1 | Dữ liệu học sinh nhạy cảm có thể chia sẻ rộng | Rà quyền, khóa luồng không cần thiết, kiểm tra tenant/resource | Test truy cập chéo, log đã giới hạn và endpoint inventory |
-| P1 | Chưa biết đầy đủ SDK/event/bên nhận | Hoàn thiện data flow và vendor inventory | Network canary, event schema, owner và mục đích |
-| P1 | Rủi ro AI chưa được đánh giá trước khi dùng dữ liệu thật | Sàng lọc/DPIA, provenance, minimization và test rò rỉ | Hồ sơ đánh giá, dataset record, quyết định và release gate |
-| P1/P2 | Quyền xóa chưa end-to-end | Deletion workflow có trạng thái từng kho/vendor | Test yêu cầu synthetic và bằng chứng xử lý bên nhận |
-| P2 | Quyền truy cập hỗ trợ rộng | Role theo trường/tenant/hồ sơ và phê duyệt truy cập đặc biệt | RACI, IAM config, test negative và audit trail |
-| P2 | Không có giám sát drift privacy | Canh endpoint, field, retention và feature flag | Alert, dashboard và playbook xác minh |
+| P0/P1 | Sensitive student data potentially over-shared | Audit permissions, shut off unneeded flows, check tenant/resource | Cross-access tests, minimized logs, and endpoint inventory |
+| P1 | Incomplete knowledge of SDKs/events/recipients | Complete data flows and vendor inventory | Network canaries, event schemas, owners, and purposes |
+| P1 | AI risks unassessed before using real data | Screening/DPIA, provenance, minimization, and leak tests | Assessment records, dataset logs, decisions, and release gates |
+| P1/P2 | Deletion rights not end-to-end | Deletion workflow tracking status per store/vendor | Synthetic request tests and recipient confirmation proof |
+| P2 | Broad support staff access | Roles scoped by school/tenant/record and special access approvals | RACI, IAM configs, negative tests, and audit trails |
+| P2 | No privacy drift monitoring | Monitor endpoints, fields, retention, and feature flags | Alerts, dashboards, and verification playbooks |
 
-### 13.3. Roadmap theo đợt
+### 13.3. Phased Roadmap
 
-**Đợt 1 — Giảm nguy cơ ngay:** rà quyền truy cập, giới hạn event rủi ro cao, dừng trường nhạy cảm không cần thiết và xác định owner.
+**Wave 1 — Immediate risk reduction:** review access permissions, restrict high-risk events, strip unneeded sensitive fields, and assign owners.
 
-**Đợt 2 — Tạo nền tảng dữ liệu:** kiểm kê luồng, SDK, vendor, backup; xác định mục đích, cơ sở xử lý, retention và data lineage.
+**Wave 2 — Build data foundation:** inventory flows, SDKs, vendors, backups; define purposes, processing bases, retention, and data lineage.
 
-**Đợt 3 — Hoàn thiện kiểm soát:** schema allowlist, quyền theo tenant, quy trình xóa, quản trị vendor và đánh giá tác động AI.
+**Wave 3 — Complete controls:** schema allowlists, tenant-scoped permissions, deletion workflows, vendor governance, and AI impact assessments.
 
-**Đợt 4 — Tích hợp và giám sát:** release gate, kiểm thử canary, drift detection, audit và re-test CAPA.
+**Wave 4 — Integrate and monitor:** release gates, canary testing, drift detection, audits, and CAPA re-testing.
 
-### 13.4. Điều kiện nghiệm thu
+### 13.4. Acceptance Criteria
 
-- Tất cả luồng liên quan dữ liệu học sinh trong phạm vi pilot có owner, mục đích, bên nhận và trường đã xác minh.
-- Không có event ngoài allowlist chứa mã học sinh hoặc thuộc tính nhạy cảm gửi tới analytics.
-- Người dùng/nhân sự không có quyền không thể đọc hồ sơ giữa trường, lớp hoặc tenant.
-- Yêu cầu xóa thử nghiệm được theo dõi qua các kho và bên nhận trong phạm vi; ngoại lệ được ghi rõ.
-- AI chỉ dùng dataset đã được đánh giá nguồn gốc, quyền sử dụng, minimization và tác động; model test có canary/output leakage.
-- Các phát hiện còn lại có owner, thời hạn, biện pháp tạm thời và quyết định có thẩm quyền.
+- All pilot flows involving student data have verified owners, purposes, recipients, and fields.
+- Zero out-of-allowlist events carrying student IDs or sensitive attributes reach analytics.
+- Unauthorized users/staff cannot read records across schools, classes, or tenants.
+- Synthetic deletion requests track across in-scope stores and recipients; exceptions are documented clearly.
+- AI trains/runs strictly on datasets assessed for provenance, usage rights, minimization, and impacts; model tests check canary/output leakage.
+- Remaining findings carry owners, deadlines, interim measures, and authorized decisions.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Bắt đầu bằng mục tiêu “đạt Tier 4” | Theo đuổi nhãn trưởng thành thay vì giảm rủi ro thực tế | Bắt đầu từ bối cảnh, tác động và kết quả cần đạt |
-| Áp dụng mọi Subcategory như nhau | Roadmap quá lớn, thiếu ưu tiên và nguồn lực | Chọn theo phạm vi, rủi ro, nghĩa vụ và phụ thuộc |
-| Chỉ dùng self-assessment | Baseline có thể lạc quan hoặc thiếu bằng chứng | Kiểm tra runtime, giao dịch, audit và ý kiến người dùng |
-| Có nhiều framework nên có nhiều checklist trùng | Đội thực thi lặp công việc, khó truy vết | Dùng mapping, kiểm soát dùng chung và tiêu chí riêng cho nghĩa vụ khác biệt |
-| Ưu tiên việc dễ hoàn thành | Rủi ro nghiêm trọng tồn tại lâu | Ưu tiên theo tác động cá nhân và tính cấp bách |
-| Dùng điểm số tổng hợp che rủi ro cao | Một hậu quả nghiêm trọng bị bù bởi chi phí thấp hoặc xác suất thấp | Giữ severity, likelihood, nghĩa vụ và quyết định riêng |
-| Đếm policy ban hành là đã triển khai | Không có bằng chứng kiểm soát có hiệu lực | Kiểm thử thiết kế và vận hành |
-| Roadmap không có owner hoặc nguồn lực | Sáng kiến không được thực hiện | Gán A/R, năng lực, ngân sách và mốc |
-| Chấp nhận rủi ro nội bộ để bỏ nghĩa vụ | Có thể vi phạm quyền và luật áp dụng | Phân biệt risk acceptance với nghĩa vụ bắt buộc |
-| Đóng action khi vừa merge code | Chưa xác minh dữ liệu lịch sử, vendor hoặc luồng khác | Re-test end-to-end và xử lý bản sao |
-| Không cập nhật khi hệ thống đổi | Profile/roadmap nhanh chóng lỗi thời | Dùng trigger thay đổi và giám sát drift |
+| Starting with the goal “reach Tier 4” | Chases maturity labels instead of lowering real risk | Start from context, impacts, and desired outcomes |
+| Applying every Subcategory equally | Bloated roadmap lacking focus and resources | Select by scope, risk, obligations, and dependencies |
+| Relying only on self-assessment | Optimistic baseline lacking proof | Inspect runtime, transactions, audits, and user input |
+| Multiple frameworks creating duplicate checklists | Delivery teams repeat work; hard to trace | Use mappings, shared controls, and separate criteria for distinct duties |
+| Prioritizing easy tasks | Severe risks persist too long | Prioritize by individual impact and urgency |
+| Using composite scores to mask high risks | Severe harm offset by low cost or low probability | Keep severity, likelihood, obligations, and decisions distinct |
+| Counting issued policies as deployed | Zero proof controls work | Test design and operating effectiveness |
+| Roadmaps without owners or resources | Initiatives stall | Assign A/R, capacity, budget, and milestones |
+| Accepting internal risk to skip obligations | Can violate rights and applicable law | Separate risk acceptance from mandatory duties |
+| Closing actions right after code merge | Ignores historical data, vendors, or secondary paths | Re-test end-to-end and handle copies |
+| Failing to update when systems change | Profiles/roadmaps quickly go stale | Use change triggers and drift monitoring |
 
-## 15. Checklist xây dựng roadmap cải tiến
+## 15. Checklist for Building an Improvement Roadmap
 
-### Bối cảnh và baseline
+### Context and Baseline
 
-- [ ] Xác định phạm vi sản phẩm, hoạt động xử lý, nhóm cá nhân và thị trường.
-- [ ] Chọn framework chính, phiên bản, tiêu chí pháp luật/hợp đồng và mapping cần thiết.
-- [ ] Lập inventory dữ liệu, luồng, vendor, log, backup, retention và quyền.
-- [ ] Đối chiếu tài liệu với cấu hình runtime và hành vi thực tế.
-- [ ] Ghi Current Profile, bằng chứng, khoảng trống và điểm chưa biết.
+- [ ] Defined product scope, processing activities, individual groups, and markets.
+- [ ] Selected primary framework, edition, legal/contractual criteria, and needed mappings.
+- [ ] Inventoried data, flows, vendors, logs, backups, retention, and access rights.
+- [ ] Reconciled docs against runtime configurations and actual behavior.
+- [ ] Recorded Current Profile, evidence, gaps, and unknowns.
 
-### Ưu tiên và thiết kế roadmap
+### Prioritization and Roadmap Design
 
-- [ ] Mỗi khoảng trống có kịch bản tác động đến cá nhân và mức rủi ro.
-- [ ] Nghĩa vụ cấp bách và nguy cơ gây hại được xử lý trước công việc tối ưu.
-- [ ] Có Target Profile phù hợp bối cảnh, không chạy theo nhãn Tier.
-- [ ] Sáng kiến có kết quả, scope, owner, phụ thuộc, deliverable và nguồn lực.
-- [ ] Roadmap có milestone, checkpoint, KPI/KRI, acceptance criteria và evidence.
-- [ ] Các công việc nền tảng và việc giảm hại khẩn cấp được sắp xếp song song khi cần.
+- [ ] Every gap has individual impact scenarios and risk levels.
+- [ ] Urgent obligations and harm threats precede optimization work.
+- [ ] Target Profile matches context without chasing Tier labels.
+- [ ] Initiatives state outcomes, scope, owners, dependencies, deliverables, and resources.
+- [ ] Roadmap includes milestones, checkpoints, KPIs/KRIs, acceptance criteria, and evidence.
+- [ ] Foundational work and urgent harm reduction run in parallel when needed.
 
-### Triển khai và cải tiến
+### Execution and Improvement
 
-- [ ] Privacy được tích hợp vào design, vendor onboarding, build, release và change management.
-- [ ] Đã kiểm thử quyền, minimization, chia sẻ, retention, xóa và bên nhận.
-- [ ] CAPA được xác minh hiệu lực, không chỉ đóng ticket.
-- [ ] Có cơ chế giám sát drift và trigger đánh giá lại.
-- [ ] Risk acceptance/ngoại lệ có thẩm quyền, lý do, thời hạn và biện pháp bù đắp.
-- [ ] Người bị ảnh hưởng và phản hồi của họ được xem xét phù hợp.
-- [ ] Current/Target Profile, roadmap và risk register được cập nhật theo bằng chứng mới.
+- [ ] Privacy is embedded into design, vendor onboarding, build, release, and change management.
+- [ ] Tested permissions, minimization, sharing, retention, deletion, and recipients.
+- [ ] CAPAs verified effective rather than merely closing tickets.
+- [ ] Drift monitoring and re-assessment triggers exist.
+- [ ] Risk acceptances/exceptions carry authority, rationale, expiry, and compensating controls.
+- [ ] Affected individuals and their feedback are considered appropriately.
+- [ ] Current/Target Profiles, roadmap, and risk register update with new evidence.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Dùng framework để lập roadmap cải tiến là quá trình biến yêu cầu và rủi ro quyền riêng tư thành các kết quả có thể thực hiện, đo lường và kiểm chứng.** Framework cung cấp cấu trúc chung; Current Profile cho thấy trạng thái thực tế; Target Profile xác định điều cần đạt; phân tích khoảng trống và ưu tiên giúp phân bổ nguồn lực vào các kiểm soát có giá trị nhất.
+**Using frameworks to build an improvement roadmap turns privacy requirements and risks into actionable, measurable, and verifiable outcomes.** Frameworks supply a shared structure; the Current Profile shows actual state; the Target Profile defines what must be reached; gap analysis and prioritization direct resources toward highest-value controls.
 
-Một roadmap tốt phải xuất phát từ **tác động đối với cá nhân**, tôn trọng nghĩa vụ pháp luật/hợp đồng, có owner và phụ thuộc rõ, chia thành mốc thực hiện, đo hiệu quả bằng bằng chứng và được cập nhật khi bối cảnh thay đổi. Khi làm được điều đó, Privacy by Design trở thành một phần của quyết định sản phẩm và vận hành, hỗ trợ bảo vệ dữ liệu trong toàn bộ vòng đời thay vì chỉ tồn tại trong tài liệu.
+A strong roadmap starts from **impacts on individuals**, respects legal/contractual obligations, defines clear owners and dependencies, breaks into phased milestones, measures effectiveness via evidence, and updates as context shifts. When executed this way, Privacy by Design becomes integral to product and operational decisions—protecting data across the full lifecycle rather than living solely in documentation.

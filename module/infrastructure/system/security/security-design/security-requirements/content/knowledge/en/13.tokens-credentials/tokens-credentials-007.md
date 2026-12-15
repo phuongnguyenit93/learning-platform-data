@@ -1,454 +1,454 @@
 # Token revocation
 
-## 1. Thu hồi token là một yêu cầu về hiệu lực truy cập
+## 1. Token revocation is an access-validity requirement
 
-Token revocation là việc làm cho một token, một nhóm token hoặc một quan hệ cấp quyền không còn được chấp nhận trước khi chúng tự hết hạn theo chính sách ban đầu.
+Token revocation is the act of making a token, a group of tokens, or an authorization relationship no longer accepted before they naturally expire under their initial policy.
 
-Tình huống thường gặp gồm người dùng đăng xuất, mất thiết bị, lộ credential, khóa tài khoản, gỡ quyền, chấm dứt tích hợp hoặc phát hiện khóa ký bị xâm phạm.
+Common triggers include user logout, lost devices, credential leakage, account locking, permission removal, integration termination, or discovering a compromised signing key.
 
-Trong thiết kế yêu cầu bảo mật, “có chức năng revoke” chưa đủ. Cần biết:
+In security requirements design, "having a revoke function" is insufficient. You need to know:
 
-- Thứ gì bị thu hồi: một token, phiên, chuỗi refresh, grant, client hay toàn bộ tài khoản?
-- Ai có quyền phát lệnh và trong điều kiện nào?
-- Token đã phát hành còn dùng được ở đâu và trong bao lâu?
-- Cache, replica và kết nối đang mở xử lý thế nào?
-- Làm sao chứng minh việc thu hồi đã có hiệu lực tại nơi ra quyết định truy cập?
+- What is being revoked: a single token, session, refresh family, grant, client, or entire account?
+- Who has authority to issue the command and under what conditions?
+- Where can already issued tokens still be used, and for how long?
+- How do caches, replicas, and open connections behave?
+- How can revocation be proven effective at access decision points?
 
-Một thông báo “thu hồi thành công” từ hệ thống quản trị không tự chứng minh mọi API đã ngừng chấp nhận token. Yêu cầu cần liên kết hành động quản trị với hiệu lực tại điểm thực thi.
+A "revocation succeeded" message from an administrative console does not automatically prove every API has stopped accepting the token. Requirements must connect administrative actions to enforcement-point effectiveness.
 
-## 2. Phân biệt thu hồi, hết hạn và những hành động liên quan
+## 2. Distinguishing revocation, expiration, and related actions
 
-| Khái niệm | Điều nó thay đổi | Điều không được mặc định |
-| --- | --- | --- |
-| Token expiry | Token vượt thời hạn đã định | Không nhất thiết đáp ứng nhu cầu chặn sớm khi xảy ra sự cố |
-| Token revocation | Hiệu lực token hoặc nhóm token trước hạn | Không tự đảo ngược hành động đã hoàn thành |
-| Logout ở client | Trạng thái và credential client đang giữ | Bản sao credential ở nơi khác có thể vẫn dùng được |
-| Ngừng refresh | Khả năng xin access token mới | Access token đã cấp có thể còn hiệu lực |
-| Khóa tài khoản | Trạng thái chủ thể | API kiểm tra token offline có thể chưa biết thay đổi |
-| Gỡ permission | Quyền thực hiện hành động | Token có chữ ký hợp lệ vẫn có thể chứa dữ kiện quyền cũ |
-| Rotation credential | Credential mới thay credential cũ theo quy trình | Nếu credential cũ vẫn được chấp nhận thì chưa bị thu hồi |
-| Rotation khóa ký | Khóa mới được dùng phát hành token | Khóa cũ có thể vẫn nằm trong tập khóa được tin cậy để kiểm tra |
+| Concept | What it changes | What must not be assumed |
+|---|---|---|
+| Token expiry | Token passes its set time limit | Not necessarily sufficient for early blocking during incidents |
+| Token revocation | Validity of a token or token group prior to expiry | Does not automatically reverse completed actions |
+| Client logout | Client-held state and credentials | Copies of credentials elsewhere may still work |
+| Stopping refresh | Ability to request new access tokens | Already issued access tokens may remain valid |
+| Account lock | Subject state | Offline-validating APIs may not know the change yet |
+| Permission removal | Authority to perform actions | Validly signed tokens may still hold stale permission claims |
+| Credential rotation | New credential replaces old via workflow | If the old credential is still accepted, it is not yet revoked |
+| Signing-key rotation | New key is used to issue tokens | The old key may still sit in trusted verification key sets |
 
-Thu hồi là một điều kiện khiến yêu cầu truy cập bị từ chối. API vẫn cần kiểm tra chữ ký hoặc bằng chứng token, nhà phát hành, đối tượng nhận, thời hạn và quyền trên tài nguyên.
+Revocation is a condition causing an access request to be denied. APIs still need to verify signatures or token proof, issuer, audience, expiration, and resource permissions.
 
-Một token chưa bị thu hồi không tự trở thành token hợp lệ. Ngược lại, token còn hạn và có chữ ký đúng vẫn có thể phải bị từ chối vì đã thu hồi.
+An unrevoked token is not automatically a valid token. Conversely, an unexpired token with a valid signature may still need to be rejected because it was revoked.
 
-### Bearer token và token có ràng buộc bên gửi
+### Bearer tokens and sender-constrained tokens
 
-Với bearer token, việc giữ bản sao có thể đủ để sử dụng theo cơ chế được triển khai. Token có ràng buộc bằng chứng sở hữu hoặc bên gửi có thể giảm rủi ro khi chỉ token bị lấy cắp.
+With bearer tokens, possessing a copy can suffice for use under the deployed mechanism. Tokens bound to proof of possession or sender constraints can reduce risk when only the token string is stolen.
 
-Nhưng ràng buộc bên gửi không thay thế thu hồi. Tài khoản có thể bị khóa hoặc thiết bị chứa cả token và khóa có thể bị chiếm. Hệ thống vẫn cần chính sách chấm dứt quyền phù hợp.
+However, sender binding does not replace revocation. An account may be locked, or a device holding both token and key may be compromised. The system still needs appropriate privilege-termination policies.
 
-## 3. Xác định phạm vi thu hồi trước khi chọn cơ chế
+## 3. Define revocation scope before choosing a mechanism
 
-| Phạm vi | Ví dụ | Những liên kết cần có |
-| --- | --- | --- |
-| Một token | Access token bị lộ | Mã nhận diện hoặc tham chiếu đáng tin cậy của token |
-| Một chuỗi refresh | Refresh credential của một thiết bị bị lấy cắp | Quan hệ giữa các thế hệ refresh và phiên hoặc grant |
-| Một phiên | Người dùng chọn đăng xuất thiết bị đang dùng | Token nào thuộc phiên đó, gồm credential đã cấp |
-| Một grant hoặc quan hệ ủy quyền | Người dùng ngừng cho một ứng dụng truy cập | Token và client liên quan đến grant |
-| Một client hoặc workload | Tích hợp đối tác bị chấm dứt | Principal, credential và token của tích hợp |
-| Một chủ thể | Khóa mọi truy cập của tài khoản | Mọi phiên, client và miền trong phạm vi chính sách |
-| Một miền khóa hoặc nhà phát hành | Khóa ký bị xâm phạm | Tập khóa được tin cậy và token bị ảnh hưởng |
+| Scope | Example | Required bindings |
+|---|---|---|
+| Single token | Leaked access token | Reliable token identifier or reference |
+| Refresh family | Refresh credential stolen from one device | Relationship across refresh generations and session or grant |
+| Session | User chooses to log out of current device | Which tokens belong to that session, including issued credentials |
+| Grant or delegation | User revokes an application's access | Tokens and clients tied to the grant |
+| Client or workload | Partner integration terminated | Principal, credentials, and tokens of the integration |
+| Subject | Lock all access for an account | All sessions, clients, and domains within policy scope |
+| Key domain or issuer | Signing key compromised | Trusted key sets and affected tokens |
 
-Không nên dùng cụm “thu hồi người dùng” nếu ý định thực tế chỉ là thu hồi một refresh token trên một thiết bị.
+Avoid saying "revoke the user" when the actual intent is merely to revoke one refresh token on one device.
 
-Phạm vi quá hẹp không chặn được sự cố. Phạm vi quá rộng có thể làm gián đoạn người dùng hoặc hệ thống không liên quan. Yêu cầu phải chọn phạm vi theo loại sự kiện.
+Too narrow a scope fails to contain incidents. Too broad a scope can disrupt unrelated users or systems. Requirements must choose scope based on event type.
 
-### Ví dụ logout một phiên
+### Example: logging out one session
 
-Giả sử phiên S có:
+Suppose session S has:
 
 ~~~text
 Refresh token R1 -> R2 -> R3
-Access token A1, A2, A3 đã được cấp
+Access tokens A1, A2, A3 previously issued
 ~~~
 
-Thu hồi R3 có thể ngăn lần refresh tiếp theo. Nhưng A2 hoặc A3 còn hạn không tự mất hiệu lực nếu API chỉ kiểm tra chữ ký và thời gian.
+Revoking R3 may prevent the next refresh. However, unexpired A2 or A3 do not automatically lose validity if APIs check only signatures and timestamps.
 
-Nếu yêu cầu là “logout phiên S chặn mọi yêu cầu mới của S trong 60 giây”, thiết kế phải xử lý cả credential truy cập đã phát hành, không chỉ credential refresh hiện tại.
+If the requirement is "logging out session S blocks all new requests from S within 60 seconds," the design must address previously issued access credentials as well, not just the current refresh credential.
 
-### Quan hệ với phiên mới sau xác thực lại
+### Relationship to new sessions after re-authentication
 
-Một người dùng có thể xác thực hợp lệ sau khi phiên cũ bị thu hồi và tạo phiên mới, nếu tài khoản vẫn được phép. Việc đó không đồng nghĩa token cũ được sống lại.
+A user can validly re-authenticate after an old session is revoked and establish a new session, if the account remains permitted. Doing so does not resurrect old tokens.
 
-Cần phân biệt thu hồi một phiên với khóa toàn tài khoản; nếu khóa tài khoản đang có hiệu lực, đường cấp token mới cũng phải đáp ứng chính sách khóa.
+Distinguish revoking a single session from locking an entire account; if an account lock is active, new token-issuance paths must also enforce the lock policy.
 
-## 4. Từ mô hình đe dọa đến yêu cầu cụ thể
+## 4. From threat model to concrete requirements
 
-| Sự kiện | Rủi ro | Hành vi cần đặc tả |
-| --- | --- | --- |
-| Người dùng logout nhưng token bị sao chép | Kẻ giữ bản sao tiếp tục truy cập | Phạm vi token bị chặn và thời gian có hiệu lực |
-| Mất thiết bị chứa refresh credential | Duy trì khả năng xin token mới | Thu hồi chuỗi liên quan và xử lý access token đã cấp |
-| Gỡ quyền quản trị | Dùng quyền cũ trong token | Đánh giá quyền hiện tại hoặc vô hiệu hóa dữ kiện cũ trong giới hạn đã định |
-| Tài khoản bị khóa | Các phiên khác vẫn hoạt động | Ngừng cấp mới, refresh và chấp nhận token trong phạm vi khóa |
-| Sự kiện thu hồi bị mất trên đường truyền | Một số node tiếp tục cho phép | Lưu bền, retry, đối soát và giới hạn độ trễ |
-| Request cũ ghi đè trạng thái mới | Token bị thu hồi trở lại active | Cập nhật có thứ tự, phiên bản và ngữ nghĩa không hồi sinh |
-| Khóa ký bị lấy cắp | Kẻ tấn công tự tạo token không có trong danh sách | Chấm dứt tin cậy khóa bị ảnh hưởng và xử lý lại miền token |
-| Người không có quyền gọi revoke | Gây gián đoạn cho người khác | Xác thực, phân quyền và kiểm soát lạm dụng đường thu hồi |
+| Event | Risk | Behavior to specify |
+|---|---|---|
+| User logs out yet token was copied | Holder of the copy continues accessing resources | Scope of blocked tokens and effective deadline |
+| Lost device containing refresh credential | Persistent ability to mint new tokens | Revoke related family and handle issued access tokens |
+| Admin privileges removed | Use of stale permissions inside token | Evaluate live permissions or invalidate stale claims within set limits |
+| Account locked | Other sessions remain active | Stop new issuance, refreshes, and token acceptance across lock scope |
+| Revocation event lost in transit | Some nodes continue allowing access | Durable storage, retries, reconciliation, and latency bounds |
+| Stale request overwrites new state | Revoked token becomes active again | Ordered updates, versioning, and no-resurrection semantics |
+| Signing key stolen | Attacker mints unlisted tokens | Stop trusting the affected key and re-handle token domain |
+| Unauthorized caller invokes revoke | Causes denial of service for others | Authentication, authorization, and abuse controls on revocation paths |
 
-Từ bảng rủi ro, mỗi yêu cầu còn cần owner, điểm thực thi, mốc đo, ngưỡng thời gian và bằng chứng chấp nhận.
+From the risk table, each requirement also needs an owner, enforcement points, measurement milestones, time thresholds, and acceptance evidence.
 
-Không chọn denylist chỉ vì có thể thêm một bảng dữ liệu; cần chứng minh danh sách đó được kiểm tra ở mọi nơi và có ngữ nghĩa lưu giữ đúng.
+Do not pick a denylist merely because adding a database table is easy; you must prove the list is checked everywhere and has sound retention semantics.
 
-## 5. Các mô hình thực thi thu hồi
+## 5. Models for enforcing revocation
 
-### 5.1. Token opaque và tra trạng thái
+### 5.1. Opaque tokens and status lookup
 
-Với token opaque, API hoặc thành phần xác thực có thể dùng một dịch vụ kiểm tra trạng thái. Khi trạng thái bị vô hiệu hóa, đường kiểm tra phải trả về kết quả không chấp nhận theo chính sách.
+With opaque tokens, an API or validation component can query a status service. Once invalidated, the check path must return a non-acceptance outcome per policy.
 
-Cơ chế này giúp tập trung trạng thái nhưng vẫn có các câu hỏi:
+This centralizes state yet still leaves questions:
 
-- Kết quả hợp lệ có được cache không?
-- Cache giữ trong bao lâu?
-- Có đường API nào không kiểm tra trạng thái không?
-- Khi không gọi được dịch vụ trạng thái, request bị xử lý thế nào?
-- Chủ thể hoặc grant bị khóa có được phản ánh vào kết quả không?
+- Are valid results cached?
+- How long are cache entries kept?
+- Do any API paths skip status checks?
+- When the status service is unreachable, how are requests handled?
+- Are locked subjects or grants reflected in the result?
 
-Kết quả kiểm tra cần được bảo vệ trên đường truyền và gắn với đúng token, bên gọi cùng ngữ cảnh được yêu cầu. API không được coi kết quả “đang hoạt động” là thay thế toàn bộ kiểm tra audience hoặc quyền nghiệp vụ.
+Verification results must be protected in transit and bound to the exact token, caller, and required context. APIs must not treat an "active" result as replacing audience or business authorization checks.
 
-### 5.2. Token tự chứa được xác minh offline
+### 5.2. Self-contained tokens validated offline
 
-Một token đã ký có thể được API kiểm tra tại chỗ mà không liên hệ nhà phát hành. Nếu API chỉ biết chữ ký, thời hạn và các dữ kiện cố định trong token, nó không tự biết một sự kiện thu hồi vừa xảy ra.
+A signed token can be checked locally by an API without contacting the issuer. If the API knows only the signature, expiration, and static token claims, it cannot automatically know a revocation event just occurred.
 
-Các hướng thiết kế có thể gồm:
+Design options may include:
 
-- Tra danh sách token đã thu hồi.
-- Kiểm tra trạng thái hoặc phiên bản của phiên, grant hay principal.
-- Nhận sự kiện cập nhật trạng thái tới điểm thực thi.
-- Dùng thời hạn ngắn trong phạm vi rủi ro được chấp thuận.
-- Kết hợp các cách trên theo loại API.
+- Querying a revoked-token list.
+- Checking state or version of the session, grant, or principal.
+- Delivering state-update events to enforcement points.
+- Using short lifetimes within an approved risk appetite.
+- Combining approaches based on API type.
 
-Không bắt buộc mọi hệ thống dùng cùng một cách. Yêu cầu phải nêu kết quả cần đạt và thời gian chặn; kiến trúc phải chứng minh cách chọn đáp ứng được.
+Not every system must use the same approach. Requirements must specify the desired outcome and blocking window; architecture must prove the chosen approach meets them.
 
-### 5.3. Denylist theo token
+### 5.3. Per-token denylists
 
-Denylist có thể lưu mã nhận diện đáng tin cậy hoặc fingerprint theo thiết kế để từ chối token cụ thể. Cần tránh va chạm giữa nhà phát hành, môi trường hoặc miền token.
+A denylist can store reliable identifiers or designed fingerprints to reject specific tokens. Collisions across issuers, environments, or token domains must be avoided.
 
-Một giá trị định danh do client tự gửi không đủ để quyết định token tương ứng bị thu hồi hay chưa. Định danh cần được lấy hoặc kiểm chứng trong ngữ cảnh token đã được xác thực phù hợp.
+An identifier sent by the client itself is insufficient to decide whether a token is revoked. The identifier must be extracted or verified within the context of an appropriately validated token.
 
-Danh sách phải tồn tại đủ lâu để token không thể được chấp nhận trở lại. Nếu token có thể được chấp nhận đến thời hạn cộng dung sai, xóa entry trước mốc đó có thể làm token sống lại.
+Entries must persist long enough that the token can never be accepted again. If a token can remain accepted until expiration plus clock tolerance, purging the entry earlier can resurrect the token.
 
-Nếu token không có giới hạn cuối cùng đáng tin cậy, không được tự chọn một TTL ngắn cho denylist rồi khẳng định thu hồi vĩnh viễn.
+If tokens lack a reliable upper bound, never pick an arbitrary short TTL for a denylist and claim permanent revocation.
 
-Denylist token đã biết không đủ để xử lý khóa ký bị xâm phạm: kẻ tấn công có thể tạo token mới chưa có trong danh sách.
+Denylisting known tokens is insufficient for compromised signing keys: an attacker can forge new tokens not yet on the list.
 
-### 5.4. Phiên bản hoặc thế hệ của phiên và grant
+### 5.4. Session and grant versions or generations
 
-Token có thể được liên kết với một phiên hoặc grant có phiên bản. Khi thu hồi, hệ thống cập nhật phiên bản hoặc trạng thái; token thuộc trạng thái cũ bị từ chối.
+Tokens can be linked to a versioned session or grant. Upon revocation, the system updates the version or state; tokens tied to older states are rejected.
 
-Cách này có thể giảm nhu cầu liệt kê từng token, nhưng vẫn cần kiểm tra trạng thái hiện tại hoặc phân phối nó đến điểm thực thi.
+This can reduce the need to list individual tokens, yet still requires checking live state or distributing it to enforcement points.
 
-Phải tránh việc bản sao cũ hoặc request cập nhật muộn ghi đè phiên bản mới hơn. Một lần rotation bình thường cũng không được vô tình đặt lại dấu thu hồi.
+Prevent stale replicas or late update requests from overwriting newer versions. Routine rotation must also never accidentally reset revocation markers.
 
-### 5.5. Token sống ngắn
+### 5.5. Short-lived tokens
 
-Thời hạn ngắn giới hạn cửa sổ sử dụng khi không có cơ chế chặn sớm. Đây có thể là lựa chọn phù hợp cho một số tài nguyên, nhưng phải được mô tả đúng.
+Short lifetimes cap the usage window when early blocking is unavailable. This may suit certain resources, yet must be described accurately.
 
-Nếu access token sống tối đa 10 phút và API chỉ xác minh offline, một token vừa cấp có thể còn dùng gần 10 phút, cộng ảnh hưởng của dung sai và ngữ nghĩa thời gian. Cơ chế đó không tự đáp ứng yêu cầu thu hồi trong 60 giây.
+If an access token lives up to 10 minutes and APIs only verify offline, a freshly minted token can remain usable for nearly 10 minutes, plus clock tolerance and time-comparison semantics. That mechanism does not satisfy a 60-second revocation requirement.
 
-Có thể chọn chờ hết hạn theo mức rủi ro được phê duyệt, nhưng không nên gọi đó là “thu hồi tức thì”.
+Waiting for expiration can be chosen under approved risk levels, but must not be labeled "instant revocation."
 
-### 5.6. Ngừng tin cậy khóa ký
+### 5.6. Stopping trust in signing keys
 
-Trong sự cố khóa ký bị xâm phạm, cần xử lý tập khóa được tin cậy tại các điểm nhận. Chỉ ngừng ký token mới bằng khóa đó không ngăn token cũ hoặc token giả mới được xác minh bằng khóa còn được tin cậy.
+During a signing-key compromise, trusted key sets at receiving points must be addressed. Merely stopping new signing with that key does not stop old tokens or newly forged tokens from verifying against a still-trusted key.
 
-Cần phân biệt rotation định kỳ, nơi khóa cũ có thể được giữ để xác minh token đang sống, với xử lý sự cố, nơi có thể phải chấm dứt tin cậy khóa bị ảnh hưởng sớm hơn.
+Distinguish scheduled rotation—where old keys may remain to verify live tokens—from incident handling, where trust in affected keys may need early termination.
 
-Phạm vi ảnh hưởng có thể lớn; yêu cầu cần có quy trình kiểm soát, phân phối trạng thái tin cậy, xác thực lại và phục hồi. Không xem rotation khóa ký là nút thu hồi riêng cho một người dùng.
+Impact scope can be broad; requirements need controlled procedures, trust-state distribution, re-authentication, and recovery. Never treat signing-key rotation as a per-user revocation button.
 
-## 6. Đặc tả độ trễ thu hồi
+## 6. Specifying revocation latency
 
-### 6.1. Chọn mốc bắt đầu và kết thúc
+### 6.1. Choosing start and end milestones
 
-Một phép đo rõ ràng có thể dùng:
+A clear measurement might use:
 
-- T0: hệ thống quản trị xác nhận đã ghi bền lệnh thu hồi hợp lệ.
-- Ti: thời điểm điểm thực thi i bắt đầu từ chối mọi request mới thuộc phạm vi.
-- D: thời gian tối đa được phép.
+- T0: the management system confirms a valid revocation command has been durably persisted.
+- Ti: the time enforcement point i begins rejecting all new in-scope requests.
+- D: maximum allowable delay.
 
 ~~~text
-Với mọi điểm thực thi i trong phạm vi:
+For every enforcement point i in scope:
 Ti - T0 <= D
 ~~~
 
-“Đã nhận request”, “đã ghi database”, “đã phát sự kiện” và “mọi API đã từ chối” là những mốc khác nhau.
+"Request received," "database written," "event emitted," and "all APIs rejecting" are distinct milestones.
 
-Nếu giao diện chỉ xác nhận tiếp nhận lệnh, nên thể hiện trạng thái đó đúng nghĩa. Không gọi một thao tác đã hoàn tất trên toàn hệ thống nếu chưa có bằng chứng phù hợp.
+If a UI only confirms receiving the command, represent that state accurately. Never claim a system-wide completion without corresponding evidence.
 
-### 6.2. Cache và đường truyền trạng thái
+### 6.2. Caches and state propagation paths
 
-Độ trễ thực tế có thể chịu ảnh hưởng của xử lý lệnh, replication, sự kiện, cache, lịch retry và độ lệch thời gian. Cần đánh giá toàn bộ đường đi thay vì chỉ thời gian một truy vấn.
+Actual latency can be affected by command processing, replication, events, caches, retry schedules, and clock drift. Evaluate the entire path rather than a single query's runtime.
 
-Ví dụ, yêu cầu chặn trong 60 giây không phù hợp với cache “token hợp lệ” sống 5 phút nếu không có cơ chế vô hiệu hóa cache hoặc kiểm tra bổ sung.
+For example, a 60-second blocking requirement is incompatible with a 5-minute "token valid" cache lacking invalidation or extra checks.
 
-Thời hạn cache cũng không được vượt hạn cuối cùng của token theo chính sách. Một quyết định hợp lệ lấy trước khi token hết hạn không trở thành quyền hợp lệ sau hạn vì cache chưa dọn.
+Cache lifetimes must also never exceed the token's final policy deadline. A valid decision cached prior to expiration does not remain valid past expiry merely because the cache has not purged yet.
 
-### 6.3. Request mới và công việc đang chạy
+### 6.3. New requests and in-flight work
 
-Yêu cầu chặn “request mới” không tự quyết định mọi request đang chạy phải bị hủy. Cần nêu điểm quyết định:
+A requirement to block "new requests" does not automatically mandate aborting every in-flight request. Specify the decision points:
 
-- Khi nhận request.
-- Trước hành động nhạy cảm.
-- Trước khi commit.
-- Khi nhận từng thông điệp hoặc phát dữ liệu liên tục.
+- Upon receiving the request.
+- Before sensitive actions.
+- Before committing.
+- Upon each message or continuous data streaming.
 
-Kết nối WebSocket và stream đã mở cần yêu cầu riêng về tái đánh giá hoặc chấm dứt. Một token bị từ chối ở lần kết nối mới không chứng minh kết nối cũ đã ngừng quyền nhận dữ liệu.
+Already open WebSockets and streams need separate re-evaluation or termination requirements. Rejecting a token on new connections does not prove existing connections stopped receiving data.
 
-Thu hồi cũng không tự hoàn tác giao dịch đã hoàn tất. Xử lý hậu quả và khả năng hủy tác vụ là các yêu cầu nghiệp vụ cần phối hợp.
+Revocation also does not roll back completed transactions. Handling side effects and task cancellation are business requirements requiring coordination.
 
-## 7. Bảo vệ chính chức năng thu hồi
+## 7. Protecting the revocation capability itself
 
-### 7.1. Xác thực và phân quyền
+### 7.1. Authentication and authorization
 
-Đường thu hồi là một chức năng có thể gây gián đoạn quyền truy cập. Cần xác định actor nào được thu hồi đối tượng nào:
+The revocation path can disrupt access. Define which actors may revoke which objects:
 
-- Người dùng có thể thu hồi phiên của chính mình trong phạm vi ứng dụng.
-- Client có thể thu hồi credential thuộc quan hệ được cấp cho nó theo chính sách.
-- Nhân sự xử lý sự cố có thể thu hồi phạm vi rộng hơn bằng quyền được kiểm soát.
-- Workload tự động chỉ được thao tác trong phạm vi đã cấp.
+- Users may revoke their own sessions within application scope.
+- Clients may revoke credentials belonging to grants issued to them per policy.
+- Incident responders may revoke broader scopes under controlled privileges.
+- Automated workloads may act only within their granted scope.
 
-Không cho phép client tự nhập một user ID, session ID hoặc mã token bất kỳ để thu hồi đối tượng ngoài quyền.
+Never allow clients to supply an arbitrary user ID, session ID, or token code to revoke out-of-scope objects.
 
-Nếu đường thu hồi dùng cookie tự động gửi trong trình duyệt, cần đánh giá CSRF cho hành động đó. Các luồng quản trị nhạy cảm có thể cần xác thực lại hoặc phê duyệt theo mức rủi ro.
+If the revocation endpoint uses automatically sent browser cookies, evaluate CSRF for that action. Sensitive administrative flows may require step-up authentication or approval based on risk.
 
-### 7.2. Idempotency và phản hồi
+### 7.2. Idempotency and responses
 
-Gửi lại cùng một yêu cầu thu hồi không được làm token hoạt động trở lại. Retry hợp lệ phải dẫn tới trạng thái thu hồi tương đương thay vì sinh ra grant hoặc phiên mới.
+Resending the same revocation request must never reactivate a token. Valid retries must lead to an equivalent revoked state rather than creating new grants or sessions.
 
-Phản hồi không nên trở thành công cụ dò token tồn tại hoặc thuộc về ai. Một thiết kế có thể dùng phản hồi không tiết lộ sự khác biệt giữa đối tượng không tồn tại và đối tượng đã thu hồi, tùy giao thức và quyền của caller.
+Responses should not act as an oracle to probe token existence or ownership. A design may return responses that hide the difference between nonexistent and already-revoked objects, depending on protocol and caller privileges.
 
-Vì vậy, một phản hồi thành công tổng quát không luôn là bằng chứng riêng rằng một token cụ thể đã từng tồn tại và đã bị vô hiệu hóa. Bằng chứng kiểm chứng cần lấy thêm trạng thái quản trị phù hợp và kết quả truy cập tại tài nguyên.
+Therefore, a generic success response alone is not proof a specific token existed and was invalidated. Verification evidence must additionally check appropriate administrative state and resource access results.
 
-Khi client bị timeout, không được suy ra lệnh chắc chắn thất bại rồi khôi phục trạng thái active. Có thể cần tra kết quả theo mã tác vụ hoặc retry theo ngữ nghĩa idempotent đã định.
+When a client times out, never infer the command definitely failed and restore active state. Looking up task status by ID or retrying with defined idempotent semantics may be needed.
 
-### 7.3. Giới hạn lạm dụng và quan sát
+### 7.3. Abuse limits and observability
 
-Cần kiểm soát khối lượng gọi, phạm vi tác vụ và quyền liệt kê. Một lệnh thu hồi diện rộng có thể cần quy trình khác với logout một phiên.
+Control call rates, task scope, and enumeration permissions. Broad revocation commands may require different workflows than single-session logouts.
 
-Audit nên ghi actor, đối tượng tham chiếu, phạm vi, lý do, thời điểm tiếp nhận, thời điểm ghi bền và trạng thái hiệu lực theo khả năng quan sát.
+Audits should record actor, target reference, scope, reason, received time, durable-commit time, and effective status as observable.
 
-Không ghi nguyên token vào audit hoặc công cụ xử lý sự cố. Mã tác vụ và mã tham chiếu phục vụ điều tra không được trở thành credential sử dụng trực tiếp.
+Never log raw tokens in audits or incident tools. Investigation task IDs and reference codes must never become directly usable credentials.
 
-## 8. Thu hồi refresh token và xử lý phát hiện sử dụng lại
+## 8. Revoking refresh tokens and handling reuse detection
 
-Refresh token thường có khả năng xin credential mới, nên việc bị lộ có thể kéo dài tác động vượt vòng đời một access token.
+Refresh tokens typically can mint new credentials, so exposure can extend impact beyond a single access token's lifetime.
 
-Nếu dùng rotation, mỗi lần sử dụng hợp lệ có thể thay refresh token hiện tại bằng token mới. Các thế hệ cần được liên kết với phạm vi thu hồi đã chọn, chẳng hạn phiên, thiết bị hoặc grant.
+With rotation, each valid use can replace the current refresh token with a new one. Generations must link to the chosen revocation scope, such as session, device, or grant.
 
-Một chuỗi khái niệm:
+A conceptual chain:
 
 ~~~text
-Grant G / phiên S
+Grant G / Session S
   R1 -> R2 -> R3
-              -> access token được cấp ở từng thời điểm
+              -> access tokens issued at each point
 ~~~
 
-Khi phát hiện sử dụng lại token cũ, yêu cầu phải quyết định:
+When reuse of an old token is detected, requirements must decide:
 
-1. Đây là tín hiệu được xử lý theo cơ chế nào.
-2. Có thu hồi token hiện tại hoặc toàn chuỗi không.
-3. Access token đã cấp bị ảnh hưởng ra sao.
-4. Có cần yêu cầu xác thực lại hay thông báo chủ thể không.
-5. Hành vi với request đồng thời hoặc retry hợp lệ là gì.
+1. Which mechanism handles this signal.
+2. Whether the current token or the entire chain is revoked.
+3. How already issued access tokens are affected.
+4. Whether re-authentication or subject notification is required.
+5. Behavior for concurrent requests or valid retries.
 
-Không phải mọi lần dùng lại đều chứng minh chắc chắn có kẻ tấn công. Hai tab hoặc một client retry sau mất phản hồi cũng có thể tạo tình huống tương tự. Thiết kế cần nêu rõ cách xử lý, không dựa vào một khẳng định tuyệt đối thiếu bằng chứng.
+Not every reuse definitively proves an attacker. Two tabs or a client retrying after a lost response can produce similar scenarios. Design must specify handling explicitly rather than relying on unproven absolute assertions.
 
-Ngược lại, chấp nhận dùng lại token cũ vô thời hạn để tránh lỗi giao diện làm mất ý nghĩa của rotation.
+Conversely, allowing old tokens to be reused indefinitely to avoid UI errors defeats the purpose of rotation.
 
-Nếu chính sách chọn một lần sử dụng nghiêm ngặt, cần bảo đảm chỉ một lần tiêu thụ thành công khi có request đồng thời. Các request còn lại được xử lý theo hợp đồng lỗi hoặc phục hồi đã định, không tạo thêm các chuỗi credential độc lập ngoài chính sách.
+If policy picks strict single use, ensure at most one consumption succeeds under concurrent requests. Remaining requests follow the defined error or recovery contract without spawning unauthorized independent credential chains.
 
-Nếu có khoảng xử lý retry, nó phải được giới hạn và phân tích rủi ro. Không dùng cụm “grace period” để che việc credential cũ tiếp tục cấp quyền không kiểm soát.
+If a retry window exists, it must be bounded and risk-analyzed. Never use the term "grace period" to mask uncontrolled credential issuance from old tokens.
 
-## 9. Phân tán, lỗi và phục hồi
+## 9. Distribution, failures, and recovery
 
-### 9.1. Lệnh thu hồi phải bền vững và không bị đảo ngược ngoài chính sách
+### 9.1. Revocation commands must persist and not be reversed out of policy
 
-Một hệ thống phát sự kiện thu hồi nhưng không lưu được trạng thái chuẩn có thể mất hiệu lực sau restart. Cần xác định điểm ghi bền và cách đối soát.
+A system that emits revocation events without persisting authoritative state can lose effect after restarts. Define durable persistence points and reconciliation.
 
-Sự kiện có thể đến lặp, đến chậm hoặc không đúng thứ tự. Điểm nhận cần xử lý theo phiên bản hoặc ngữ nghĩa phù hợp để một sự kiện cũ không làm mất trạng thái mới hơn.
+Events can arrive duplicated, delayed, or out of order. Receivers must process using versions or appropriate semantics so an older event cannot overwrite newer state.
 
-Ví dụ, cập nhật “đang hoạt động” được tạo trước lệnh thu hồi không được ghi đè kết quả thu hồi chỉ vì đến sau.
+For instance, an "active" update created prior to a revocation command must not overwrite the revocation result merely by arriving later.
 
-Nếu có quy trình khôi phục quyền, nên coi đó là hành động có quyền và điều kiện riêng. Không tự làm sống lại token đã thu hồi; có thể cần cấp một token mới sau khi thỏa điều kiện.
+If a privilege-restoration workflow exists, treat it as a separate privileged, conditional action. Never automatically resurrect revoked tokens; issuing a new token after conditions pass may be required.
 
-### 9.2. Không có trạng thái không đồng nghĩa còn hiệu lực
+### 9.2. Absence of state does not mean valid
 
-Denylist trống trên một node có thể có nghĩa token chưa bị thu hồi, nhưng cũng có thể là node chưa tải dữ liệu, mất kết nối hoặc khởi động lại.
+An empty denylist on a node might mean no tokens were revoked, yet could also mean the node has not loaded data, lost connectivity, or restarted.
 
-Thiết kế phải phân biệt trạng thái “đã xác minh không bị thu hồi” với “không thể xác minh điều kiện bắt buộc”. Nếu không, mất dữ liệu sẽ trở thành đường cho phép truy cập.
+Design must distinguish "verified not revoked" from "unable to verify mandatory condition." Otherwise, data loss becomes an access-granting bypass.
 
-Với API rủi ro cao, yêu cầu có thể là từ chối khi không xác minh được trạng thái cần thiết. Với một loại truy cập rủi ro thấp, có thể cho phép dùng kết quả cache trong khoảng giới hạn được phê duyệt.
+For high-risk APIs, the requirement may be to deny when required state cannot be verified. For low-risk access types, cached results may be allowed within an approved bound.
 
-Trong mọi trường hợp, không gia hạn token hoặc tạo phiên mới chỉ vì đường kiểm tra gặp lỗi.
+In all cases, never extend tokens or create new sessions merely because the verification path failed.
 
-### 9.3. Cache khóa và danh sách tin cậy
+### 9.3. Key caches and trust lists
 
-Khi sự cố liên quan khóa ký, các điểm nhận có thể vẫn giữ khóa cũ trong cache. Kế hoạch xử lý phải bao gồm cách cập nhật tập khóa được chấp nhận và độ trễ tại từng điểm.
+During signing-key incidents, recipients may still hold old keys in cache. Response plans must include updating accepted key sets and per-point latency.
 
-Một thao tác xóa khóa ở máy chủ cấp không tự chứng minh mọi consumer đã dừng tin cậy. Cần kiểm tra cả consumer offline hoặc consumer có lịch cập nhật riêng trong phạm vi cam kết.
+Deleting a key on the issuing server does not prove all consumers stopped trusting it. Verify offline consumers or consumers on independent refresh schedules within commitment scope.
 
-Nếu consumer không thể nhận thay đổi trong thời hạn yêu cầu, phải xác định giới hạn thực tế và chính sách rủi ro; không báo đã chặn toàn miền khi chưa có bằng chứng.
+If consumers cannot ingest changes within the required deadline, define actual limits and risk policy; never report domain-wide blocking without evidence.
 
-### 9.4. Backup và phục hồi trạng thái
+### 9.4. Backups and state recovery
 
-Khôi phục một snapshot có thể mang lại trạng thái trước thu hồi. Hệ thống phải bảo đảm token đã hết hạn hoặc bị thu hồi không được chấp nhận trở lại chỉ vì dữ liệu quản trị được quay về bản cũ.
+Restoring a snapshot can reintroduce pre-revocation state. The system must ensure expired or revoked tokens do not become accepted again merely because management data reverted to an older copy.
 
-Có thể cần lưu lịch sử hoặc thế hệ thu hồi độc lập, đối soát với nguồn chuẩn, hoặc vô hiệu hóa những quan hệ không thể xác minh sau phục hồi.
+Independent sufficiently fresh revocation histories, post-backup event reconciliation, or invalidating unverifiable credential groups after restore may be required.
 
-Thời gian giữ trạng thái thu hồi phải tính đến mọi credential còn có khả năng được chấp nhận và các cache liên quan. Không xóa lịch sử cần cho bảo mật chỉ vì tác vụ quản trị đã báo hoàn tất.
+Revocation state retention must cover all potentially still-acceptable credentials and related caches. Never purge security-critical history merely because an admin job reported completion.
 
-### 9.5. Các đường chấp nhận ngoài API chính
+### 9.5. Acceptance paths outside main APIs
 
-Cần kiểm tra cả tải file bằng URL có credential, cổng đối tác, tác vụ nền, stream và các điểm thực thi khác trong phạm vi.
+Also check credentialed download URLs, partner portals, background tasks, streams, and other in-scope enforcement points.
 
-Một URL ký có thời hạn hoặc credential cấp cho tác vụ có thể có cơ chế thu hồi khác access token chính. Nếu nó nằm trong cam kết “đăng xuất chặn mọi truy cập”, cần thiết kế ràng buộc tương ứng hoặc ghi rõ phạm vi khác biệt.
+A time-limited signed URL or task-issued credential may use a revocation mechanism different from primary access tokens. If covered by a "logout blocks all access" commitment, design corresponding bindings or explicitly document scope differences.
 
-Không coi việc API chính từ chối là bằng chứng mọi quyền truy cập dẫn xuất đã chấm dứt.
+Never treat main-API rejection as proof that all derived access rights have ended.
 
-## 10. Bộ yêu cầu minh họa và tiêu chí chấp nhận
+## 10. Illustrative requirement set and acceptance criteria
 
-Giả sử một nền tảng quản trị chọn access token tối đa 10 phút, ngừng cấp mới trong tối đa 5 giây và chặn request mới của phạm vi bị thu hồi trong tối đa 60 giây. Các ngưỡng này chỉ là giả định cho bài học; hệ thống thực tế phải lựa chọn và phê duyệt theo rủi ro.
+Suppose a management platform chooses 10-minute max access tokens, stopping new issuance within at most 5 seconds, and blocking new requests for revoked scopes within at most 60 seconds. These thresholds are lesson assumptions; real systems must choose and approve bounds based on risk.
 
-| ID | Yêu cầu | Tiêu chí chấp nhận |
-| --- | --- | --- |
-| RV-01 | Mỗi loại sự kiện có phạm vi thu hồi rõ: token, phiên, grant, client hoặc tài khoản | Từ lệnh quản trị xác định được đối tượng bị ảnh hưởng và những đối tượng không thuộc phạm vi |
-| RV-02 | Actor chỉ được thu hồi đối tượng thuộc quyền đã cấp | Người dùng không thu hồi được phiên của người khác; client không tác động grant ngoài quyền |
-| RV-03 | Sau khi ghi bền lệnh thu hồi, ngừng cấp và refresh credential thuộc phạm vi trong tối đa 5 giây | Gọi liên tục các đường cấp mới và refresh sau lệnh; mọi điểm cấp từ chối sau giới hạn |
-| RV-04 | Mọi API trong phạm vi từ chối request mới bằng token đã thu hồi trong tối đa 60 giây, kể cả token còn hạn | Dùng token cấp ngay trước thu hồi trên mọi node và cache; không có điểm chấp nhận sau giới hạn |
-| RV-05 | Thu hồi phiên bao gồm các thế hệ refresh cùng access token thuộc phiên theo chính sách | Token hiện tại và credential cũ còn hạn đều không tạo quyền ngoài cam kết |
-| RV-06 | Cache không kéo dài quyết định hợp lệ qua hạn token hoặc thời hạn thu hồi | Làm nóng cache trước lệnh rồi kiểm tra lại tại ranh giới; TTL không tạo ngoại lệ ngầm |
-| RV-07 | Retry cùng lệnh không đảo ngược thu hồi và không tạo quan hệ cấp quyền mới | Gửi lặp lệnh, timeout rồi retry; trạng thái cuối vẫn đúng và có thể liên kết audit |
-| RV-08 | Sự kiện đến sai thứ tự hoặc cập nhật muộn không làm token bị thu hồi hoạt động trở lại | Áp dụng trạng thái cũ sau trạng thái mới; điểm thực thi vẫn từ chối |
-| RV-09 | API quản trị từ chối khi không xác minh được trạng thái thu hồi bắt buộc | Gián đoạn dịch vụ trạng thái hoặc đường cập nhật không dẫn đến bỏ qua kiểm tra |
-| RV-10 | Kết nối liên tục của phiên bị thu hồi ngừng cấp dữ liệu được bảo vệ trong ngưỡng riêng đã chốt | Kiểm tra stream đã mở trước lệnh, không chỉ bắt tay kết nối mới |
-| RV-11 | Phục hồi trạng thái không làm token đã thu hồi hoặc hết hạn được chấp nhận lại | Khôi phục snapshot trước lệnh và kiểm tra token cũ ở điểm nhận |
-| RV-12 | Audit liên kết được lệnh, phạm vi và bằng chứng hiệu lực mà không chứa credential nguyên giá trị | Điều tra được actor, mốc thời gian và điểm thực thi qua mã tham chiếu an toàn |
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| RV-01 | Each event type has a clear revocation scope: token, session, grant, client, or account | From an admin command, affected and out-of-scope objects can be identified |
+| RV-02 | Actors may revoke only objects within their granted authority | Users cannot revoke others' sessions; clients cannot alter unauthorized grants |
+| RV-03 | After durable revocation persistence, new issuance and credential refreshes in scope stop within at most 5 seconds | Continuously invoke issuance and refresh paths post-command; all points reject after limit |
+| RV-04 | All in-scope APIs reject new requests using revoked tokens within at most 60 seconds, even if unexpired | Use tokens issued right before revocation across all nodes and caches; none accepted past limit |
+| RV-05 | Session revocation covers refresh generations and session access tokens per policy | Current tokens and unexpired old credentials grant no access past commitments |
+| RV-06 | Caches never extend valid decisions past token expiry or revocation deadlines | Warm caches before command, then re-test at boundary; TTLs create no hidden exceptions |
+| RV-07 | Retrying the same command does not reverse revocation or create new grants | Resend commands, induce timeouts, then retry; final state stays accurate and audit-linked |
+| RV-08 | Out-of-order events or late updates never reactivate revoked tokens | Apply older state after newer state; enforcement points continue rejecting |
+| RV-09 | Management APIs deny when mandatory revocation state cannot be verified | Status-service or update-path outages do not cause validation bypass |
+| RV-10 | Persistent connections of revoked sessions stop delivering protected data within a separate agreed threshold | Test streams opened prior to command, not only new connection handshakes |
+| RV-11 | State restoration never makes revoked or expired tokens accepted again | Restore a pre-command snapshot and test old tokens at receiving points |
+| RV-12 | Audits link commands, scope, and effectiveness evidence without raw credential values | Actor, timestamps, and enforcement points are traceable via safe reference IDs |
 
-RV-10 cần một ngưỡng cụ thể trước khi dùng làm đặc tả cuối cùng, chẳng hạn 10 giây cho loại stream đang xét. Không để “ngưỡng riêng đã chốt” tồn tại mà chưa có con số, owner và phép đo.
+RV-10 requires a concrete threshold before serving as a final specification, such as 10 seconds for the stream type under review. Do not leave "agreed threshold" without a number, owner, and measurement method.
 
-RV-03 và RV-04 có hai phạm vi thời gian khác nhau. Trong cửa sổ chưa ngừng cấp hoàn toàn, nếu vẫn phát hành credential theo thiết kế được chấp thuận, các credential đó vẫn phải thuộc phạm vi bị chặn theo RV-04. Không để token được cấp trong cuộc đua thoát khỏi liên kết phiên hoặc grant.
+RV-03 and RV-04 cover two different timeframes. During the window before issuance stops completely, if credentials are still issued under an approved design, those credentials must still fall under RV-04 blocking scope. Never let tokens minted during a race escape session or grant bindings.
 
-### Ví dụ đặc tả một yêu cầu thu hồi
+### Example revocation requirement specification
 
 ~~~yaml
 requirement_id: RV-04
-trigger: Lệnh thu hồi phiên được ghi bền và xác nhận
-subject: Mọi token truy cập liên kết với phiên bị thu hồi
+trigger: Session revocation command durably persisted and confirmed
+subject: All access tokens linked to the revoked session
 scope:
-  - Mọi API trong miền ứng dụng được bảo vệ
-  - Mọi node và cache quyết định chấp nhận token
+  - All APIs in the protected application domain
+  - All nodes and caches deciding token acceptance
 maximum_effect_delay_seconds: 60
-required_behavior: Từ chối request mới dùng token thuộc phiên bị thu hồi
+required_behavior: Reject new requests using tokens belonging to the revoked session
 includes:
-  - Token đã phát hành và còn hạn
-  - Credential được cấp trong cửa sổ xử lý lệnh nhưng vẫn thuộc phiên
+  - Previously issued and unexpired tokens
+  - Credentials issued during the command-processing window that still belong to the session
 verification:
-  - Ghi nhận mốc xác nhận lệnh thu hồi
-  - Gửi request liên tục bằng các token thử nghiệm tới từng điểm thực thi
-  - Đối chiếu thời điểm từ chối và lý do trong audit
+  - Record confirmation timestamp of revocation command
+  - Continuously send requests with test tokens to each enforcement point
+  - Cross-check rejection timestamps and reasons in audit logs
 separate_requirements:
-  - Ngừng cấp và refresh credential
-  - Chấm dứt stream hoặc kết nối đang hoạt động
-owner: Nhóm identity và các nhóm API trong phạm vi
+  - Stop new credential issuance and refreshes
+  - Terminate active streams or connections
+owner: Identity team and in-scope API teams
 ~~~
 
-Đây là ví dụ nội dung yêu cầu, không phải cấu hình triển khai. Cần bổ sung nguồn thời gian, độ chính xác phép đo và inventory điểm thực thi của hệ thống cụ thể.
+This is example requirement content, not deployment configuration. Time sources, measurement precision, and the specific system's enforcement-point inventory must be added.
 
-## 11. Một dòng thời gian minh họa
+## 11. An illustrative timeline
 
 ~~~text
-09:59:50  Access token A được cấp, thời hạn danh nghĩa 10 phút
-10:00:00  Lệnh thu hồi phiên S được ghi bền và xác nhận
-10:00:05  Chậm nhất từ mốc này, mọi đường cấp mới và refresh của S phải từ chối
-10:01:00  Chậm nhất từ mốc này, mọi API trong phạm vi phải từ chối A
-10:09:50  Thời điểm A tự hết hạn theo thời hạn danh nghĩa
+09:59:50  Access token A issued, nominal lifetime 10 minutes
+10:00:00  Session S revocation command durably persisted and confirmed
+10:00:05  Latest by this point, all new issuance and refreshes for S must reject
+10:01:00  Latest by this point, all in-scope APIs must reject A
+10:09:50  Point where A would expire naturally per nominal lifetime
 ~~~
 
-Nếu A vẫn dùng được lúc 10:02 chỉ vì chưa đạt 10:09:50, thiết kế không đáp ứng giới hạn thu hồi 60 giây của ví dụ.
+If A still works at 10:02 merely because 10:09:50 has not arrived, the design fails the example's 60-second revocation limit.
 
-Đồng thời, kiểm tra chỉ A chưa đủ nếu phiên S còn token khác. Cần dùng tập credential đại diện cho các thế hệ và đường cấp có liên quan, đồng thời có bằng chứng cấu trúc rằng chúng đều bị ràng buộc với phạm vi S.
+Likewise, testing only A is insufficient if session S holds other tokens. Use a representative set of credentials across related generations and issuance paths, alongside structural evidence that all bind to scope S.
 
-Sau một lần xác thực mới được phép, hệ thống có thể tạo phiên S2 độc lập. Việc S2 hoạt động không phải lý do để A của S được chấp nhận trở lại.
+After a new permitted authentication, the system may create an independent session S2. S2 being active is no reason to accept token A from S again.
 
-## 12. Thiết kế kiểm chứng theo rủi ro
+## 12. Risk-based verification design
 
-### 12.1. Kiểm tra phân quyền của lệnh
+### 12.1. Testing command authorization
 
-Thử actor hợp lệ, actor chưa xác thực, actor thiếu quyền, client khác và phạm vi tenant khác. Đối chiếu cả kết quả thao tác lẫn audit.
+Test valid actors, unauthenticated actors, under-privileged actors, different clients, and different tenant scopes. Compare both operation outcomes and audit trails.
 
-Cần bảo đảm phản hồi không làm lộ dữ liệu ngoài quyền, nhưng cũng không vì phản hồi tổng quát mà bỏ qua việc kiểm tra hiệu lực thật sự.
+Ensure responses do not leak out-of-scope data, yet do not let generic responses skip testing actual effectiveness.
 
-### 12.2. Kiểm tra token còn hạn
+### 12.2. Testing unexpired tokens
 
-Nếu chỉ dùng token đã hết hạn để kiểm tra revoke, ca từ chối không chứng minh cơ chế thu hồi hoạt động. Phải dùng token vẫn còn hạn và hợp lệ về các điều kiện khác.
+Using already-expired tokens to test revocation proves nothing about the revocation mechanism. Use tokens that are still unexpired and valid on all other criteria.
 
-Ca chuẩn gồm:
+Standard sequence:
 
-1. Gọi tài nguyên thành công bằng token thử nghiệm trước thu hồi.
-2. Ghi nhận lệnh và mốc T0.
-3. Tiếp tục gọi qua từng điểm thực thi.
-4. Xác định thời điểm từ chối vì trạng thái thu hồi.
-5. Đối chiếu với giới hạn đã cam kết.
+1. Successfully call the resource with a test token prior to revocation.
+2. Record the command and timestamp T0.
+3. Continue calling across each enforcement point.
+4. Identify when rejection occurs due to revoked status.
+5. Compare against committed limits.
 
-Bằng chứng nguyên nhân hữu ích để tránh nhầm token hết hạn, lỗi mạng hoặc thiếu quyền với việc revoke đã thực thi.
+Reason-code evidence helps avoid confusing token expiration, network errors, or missing permissions with active revocation enforcement.
 
-### 12.3. Kiểm tra cache và sự kiện
+### 12.3. Testing caches and events
 
-Bao gồm cache nóng, cache lạnh, node mới khởi động, sự kiện lặp, đến chậm và sai thứ tự. Với gián đoạn cập nhật, xác định hệ thống thực hiện chính sách lỗi nào.
+Include warm caches, cold caches, newly started nodes, duplicate events, delayed events, and out-of-order events. For update disruptions, verify which failure policy the system executes.
 
-Một node nhận đúng sự kiện không chứng minh cả pool đã cập nhật. Cần inventory điểm thực thi và cách quan sát phạm vi kiểm chứng.
+One node receiving an event properly does not prove the entire pool updated. An enforcement-point inventory and scope-wide observation method are required.
 
-### 12.4. Kiểm tra chuỗi credential và cuộc đua
+### 12.4. Testing credential chains and races
 
-Kiểm tra nhiều access token từ cùng phiên, refresh token hiện tại, token trước rotation và request refresh đồng thời với lệnh thu hồi.
+Test multiple access tokens from the same session, current refresh tokens, pre-rotation tokens, and refresh requests concurrent with revocation commands.
 
-Nếu hệ thống cấp token mới trong lúc lệnh đang xử lý, token đó không được thoát khỏi phạm vi thu hồi đã định. Sự liên kết với phiên hoặc grant cần tồn tại ở các đường cấp liên quan.
+If the system mints a new token while the command is processing, that token must not escape the intended revocation scope. Session or grant linkage must exist across related issuance paths.
 
-Với phát hiện sử dụng lại refresh token, cần có cả tình huống tấn công theo mô hình và tình huống retry hợp lệ để kiểm chứng chính sách phản ứng, không chỉ ca “dùng lại thì lỗi”.
+For refresh token reuse detection, include both modeled attack scenarios and valid retry scenarios to verify response policy—not just a "reuse errors out" check.
 
-### 12.5. Kiểm tra sự cố khóa ký và phục hồi
+### 12.5. Testing signing-key incidents and recovery
 
-Đây là phạm vi khác thu hồi một token. Cần kiểm tra các consumer ngừng tin cậy khóa bị ảnh hưởng theo cam kết, bao gồm cache khóa và đường cập nhật.
+This is a different scope from revoking one token. Verify consumers stop trusting affected keys per commitments, including key caches and update paths.
 
-Trong môi trường kiểm chứng, không dùng khóa production hoặc tạo credential thực sự có quyền ngoài phạm vi. Bằng chứng nên dùng dữ liệu thử nghiệm và cơ chế được tách biệt.
+In verification environments, never use production keys or mint credentials with out-of-scope real privileges. Evidence should rely on test data and isolated mechanisms.
 
-Quy trình phục hồi cần kiểm tra token cũ, trạng thái thu hồi và các quyết định dùng cache. Khôi phục thành công dịch vụ chưa chứng minh không có quyền bị hồi sinh.
+Recovery workflows must check old tokens, revocation state, and cache decisions. Successfully restoring a service does not prove no revoked privileges were resurrected.
 
-## 13. Audit và vận hành
+## 13. Audits and operations
 
-Các trường hữu ích của sự kiện thu hồi gồm:
+Useful fields in a revocation event include:
 
-- Mã tác vụ và mã tham chiếu đối tượng.
-- Actor phát lệnh, loại sự kiện và lý do.
-- Phạm vi: token, phiên, grant, client hoặc chủ thể.
-- Thời điểm nhận, ghi bền và xác nhận.
-- Phiên bản trạng thái hoặc chính sách.
-- Trạng thái phân phối và điểm thực thi nếu có.
-- Lỗi, retry và kết quả đối soát.
+- Task ID and target reference ID.
+- Issuing actor, event type, and reason.
+- Scope: token, session, grant, client, or subject.
+- Received, durably persisted, and confirmed timestamps.
+- State or policy version.
+- Distribution status and enforcement points if available.
+- Errors, retries, and reconciliation results.
 
-Không ghi nguyên access token hoặc refresh token vào sự kiện. Công cụ hỗ trợ nên cung cấp thông tin liên kết đủ dùng mà không biến người đọc audit thành người có credential.
+Never log raw access tokens or refresh tokens in events. Support tools should provide sufficient correlation details without turning audit readers into credential holders.
 
-Cần phân biệt hai nhóm quan sát:
+Distinguish two observation groups:
 
-- Hệ thống điều khiển: lệnh đã được nhận, lưu và phân phối.
-- Hệ thống thực thi: request thực sự bị chặn đúng phạm vi và thời hạn.
+- Control plane: command received, stored, and distributed.
+- Enforcement plane: requests actually blocked within scope and deadline.
 
-Chỉ đếm số lệnh revoke thành công không cho biết tỷ lệ điểm thực thi còn dùng trạng thái cũ.
+Counting successful revocation commands alone does not show what percentage of enforcement points still use stale state.
 
-Khi phát hiện độ trễ vượt ngưỡng, cần biết ảnh hưởng đến API, node, client và thời gian nào để xử lý. Không tự động báo “mọi token đã hết hiệu lực” chỉ vì tác vụ nền không còn trong hàng đợi.
+When latency exceeds thresholds, know which APIs, nodes, clients, and timeframes are affected for remediation. Never automatically report "all tokens invalidated" simply because background queues are empty.
 
-## 14. Những cách viết yêu cầu dễ sai
+## 14. Common flawed requirement phrasings
 
-| Cách viết | Vấn đề | Cách làm rõ |
-| --- | --- | --- |
-| JWT không thể revoke | Bỏ qua cơ chế kiểm tra trạng thái hoặc miền tin cậy | Nêu điều kiện của xác minh offline và cơ chế được chọn |
-| Logout chỉ cần xóa token | Bỏ sót bản sao credential | Nêu thời hạn server từ chối token đã cấp |
-| Revoke refresh là logout toàn bộ | Access token và phiên khác có thể còn hoạt động | Nêu phạm vi liên kết và hành vi của từng loại credential |
-| Token sống ngắn nên revoke ngay | Nhầm hết hạn với chặn trước hạn | Nêu cửa sổ còn dùng được và ngưỡng chấp thuận |
-| Đã cập nhật database nên hoàn tất | Điểm thực thi có cache hoặc bản sao cũ | Đo hiệu lực tại nơi quyết định truy cập |
-| Đổi khóa ký là revoke một người dùng | Phạm vi có thể rộng hơn nhiều | Tách thu hồi token với xử lý tin cậy khóa |
-| API trả thành công nên token đã bị vô hiệu hóa | Phản hồi có thể cố ý không tiết lộ trạng thái | Kiểm chứng bằng kết quả truy cập và bằng chứng quản trị phù hợp |
-| Revoke phải hủy mọi giao dịch | Không xác định điểm quyết định và khả năng hoàn tác | Viết yêu cầu riêng cho request đang chạy, commit và stream |
+| Phrasing | Problem | How to clarify |
+|---|---|---|
+| JWTs cannot be revoked | Ignores state-checking mechanisms or trust domains | State offline-validation conditions and the chosen mechanism |
+| Logout only needs to delete the token | Misses credential copies | State server-side rejection deadline for issued tokens |
+| Revoking refresh logs out everything | Access tokens and other sessions may stay active | State binding scope and behavior per credential type |
+| Short-lived tokens revoke immediately | Confuses expiration with early blocking | State remaining usable window and accepted threshold |
+| Database updated means done | Enforcement points may hold caches or stale replicas | Measure effectiveness at access decision points |
+| Rotating signing keys revokes one user | Impact scope may be far broader | Separate token revocation from key-trust handling |
+| API returned success so token is invalidated | Responses may intentionally hide state | Verify via access outcomes and appropriate admin evidence |
+| Revoke must cancel every transaction | Fails to define decision points and rollback capability | Write separate requirements for in-flight requests, commits, and streams |
 
-Một thiết kế thu hồi hoàn chỉnh nối được sự kiện rủi ro với phạm vi credential, quyền phát lệnh, cách phân phối trạng thái và bằng chứng từ chối tại tài nguyên. Khi những yếu tố đó được đặc tả rõ, “token đã bị thu hồi” mới là một kết quả có thể kiểm chứng thay vì chỉ là nhãn trong hệ thống quản trị.
+A complete revocation design connects risk events with credential scope, command authority, state propagation, and rejection evidence at resources. Only when those elements are clearly specified does "token revoked" become a verifiable outcome rather than merely a label in an admin console.

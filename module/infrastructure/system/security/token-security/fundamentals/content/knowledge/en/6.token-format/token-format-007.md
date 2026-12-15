@@ -1,170 +1,170 @@
-# Token encoding và charset
+# Token encoding and charset
 
-## 1. Vì sao encoding là một phần của token security?
+## 1. Why is encoding part of token security?
 
-Một **security token** có thể là access token, refresh token, ID token hoặc session token. Nó có thể ở dạng JWT có cấu trúc, hoặc một chuỗi opaque mà client không hiểu nội dung. Bất kể định dạng nào, token cuối cùng phải đi qua nhiều lớp: dữ liệu trong bộ nhớ, chuỗi ký tự, HTTP header, JSON response, đôi khi là form hoặc cookie. Tại mỗi lớp, **encoding** quyết định cách biểu diễn byte bằng ký tự; **charset** quyết định cách chuyển giữa ký tự và byte.
+A **security token** may be an access token, refresh token, ID token, or session token. It may be a structured JWT, or an opaque string whose contents the client does not understand. Regardless of format, a token ultimately passes through multiple layers: in-memory data, character strings, HTTP headers, JSON responses, and sometimes forms or cookies. At every layer, **encoding** defines how bytes are represented as characters; **charset** defines how characters map to and from bytes.
 
-Một lỗi encoding có thể khiến API nhận **giá trị khác** với token authorization server đã phát hành. Tệ hơn, việc cố sửa token bằng các phép biến đổi tùy ý như thay `+` bằng khoảng trắng, cắt dấu `=`, chuẩn hóa Unicode hoặc decode URL nhiều lần có thể tạo ra lỗ hổng xác minh và ghi log.
+A single encoding flaw can cause an API to receive **a different value** from the token the authorization server issued. Worse, trying to "fix" tokens with ad-hoc transformations—such as turning `+` into a space, stripping `=`, normalizing Unicode, or URL-decoding multiple times—can introduce verification and logging vulnerabilities.
 
-Ví dụ:
+Examples:
 
-- Client có token chứa dấu `+` và ghép thẳng vào form body; bộ giải mã form hiểu `+` là **dấu cách**.
-- Client lấy JWT, giải mã Base64url để đọc JSON, rồi tạo lại JSON theo cách khác trước khi kiểm tra chữ ký; **các byte đã ký không còn nguyên vẹn**.
-- API nhận token qua `Authorization` header nhưng tự thực hiện percent-decoding như khi xử lý URL; chuỗi token có thể bị thay đổi ngoài quy ước giao thức.
-- Trình duyệt đưa token vào query string; log máy chủ, lịch sử trình duyệt hoặc một số thành phần trung gian có thể lưu lại **toàn bộ bí mật**.
+- A client receives a token containing `+` and interpolates it directly into a form body; the form decoder interprets `+` as a **space**.
+- A client takes a JWT, Base64url-decodes it to read JSON, and then re-serializes the JSON differently before verifying the signature; **the signed bytes are no longer intact**.
+- An API receives a token in the `Authorization` header yet applies percent-decoding as if handling a URL; the token string gets altered outside protocol rules.
+- A browser puts a token into a query string; server logs, browser history, or intermediaries may persist **the entire secret**.
 
-Bài **Token encoding và charset** thuộc chương **Token format** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Trong bối cảnh vòng đời token bảo mật và OAuth 2.0/OIDC, mục tiêu là **biểu diễn token đúng và giữ nguyên giá trị xác thực**, đồng thời hiểu vì sao encoding **không thay thế** chữ ký, mã hóa bí mật, kiểm tra issuer, audience, scope, thời hạn hay thu hồi.
+The **Token encoding and charset** lesson belongs to the **Token format** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. Within the security token lifecycle and OAuth 2.0/OIDC context, the objective is to **represent tokens accurately and preserve the exact credential value**, while understanding why encoding **never replaces** signatures, confidentiality encryption, or checking issuer, audience, scope, expiration, or revocation.
 
-## 2. Nền tảng: ký tự, byte, charset và encoding
+## 2. Foundations: characters, bytes, charset, and encoding
 
-Hãy tách bốn khái niệm:
+Separate four distinct concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Ký tự** | Đơn vị văn bản mà con người nhận biết hoặc phần tử Unicode | Chữ `é`, `đ`, `A` |
-| **Code point Unicode** | Giá trị số đại diện ký tự | `é` là `U+00E9` |
-| **Charset / character encoding** | Quy tắc chuyển chuỗi ký tự thành byte và ngược lại | UTF-8 biến `é` thành hai byte `C3 A9` |
-| **Binary-to-text encoding** | Cách biểu diễn byte bằng bộ ký tự hạn chế | Base64url biến hai byte `C3 A9` thành `w6k` (không padding) |
+| **Character** | Textual unit perceived by humans or Unicode element | Letters `é`, `đ`, `A` |
+| **Unicode code point** | Numeric value representing a character | `é` is `U+00E9` |
+| **Charset / character encoding** | Rules mapping character strings to bytes and back | UTF-8 encodes `é` as two bytes `C3 A9` |
+| **Binary-to-text encoding** | Representing arbitrary bytes with a restricted character set | Base64url encodes `C3 A9` as `w6k` (unpadded) |
 
-Ví dụ chuỗi văn bản `é`:
+Example text string `é`:
 
 ```text
-Ký tự Unicode:         é
+Unicode character:     é
 Code point:            U+00E9
 UTF-8 bytes:           C3 A9
-Base64url không pad:   w6k
+Unpadded Base64url:    w6k
 ```
 
-Giải mã theo chiều ngược lại:
+Decoding in reverse:
 
 ```text
 "w6k" --Base64url decode--> [0xC3, 0xA9] --UTF-8 decode--> "é"
 ```
 
-**Hai loại “decode” giải quyết hai việc khác nhau.** Base64url giải mã *chuỗi ký tự ASCII thành byte*; UTF-8 giải mã *byte thành văn bản Unicode*. Không phải token nào cũng chứa văn bản UTF-8 cần đọc. Một opaque token có thể chỉ là **byte ngẫu nhiên được biểu diễn thành chuỗi**, không có JSON hay Unicode nào bên trong.
+**Two kinds of "decode" solve two different problems.** Base64url decodes *an ASCII character string into bytes*; UTF-8 decodes *bytes into Unicode text*. Not every token holds readable UTF-8 text. An opaque token may simply be **random bytes represented as a string**, containing no JSON or Unicode at all.
 
-### 2.1. ASCII và UTF-8 liên hệ ra sao?
+### 2.1. How do ASCII and UTF-8 relate?
 
-ASCII cơ bản dùng các giá trị byte `0x00–0x7F`. UTF-8 giữ nguyên biểu diễn ASCII cho các ký tự trong tập này, và dùng từ một đến bốn byte cho các code point Unicode khác.
+Basic ASCII uses byte values `0x00–0x7F`. UTF-8 preserves identical single-byte encodings for characters in that range, and uses one to four bytes for all other Unicode code points.
 
-Ví dụ:
+Examples:
 
-| Văn bản | UTF-8 dạng hex | Ghi chú |
+| Text | UTF-8 in hex | Notes |
 | --- | --- | --- |
-| `A` | `41` | Một byte ASCII/UTF-8 |
-| `é` | `C3 A9` | Hai byte UTF-8 |
-| `Đ` | `C4 90` | Hai byte UTF-8 |
-| Dấu cách | `20` | Không giống ký tự `+` trong byte thô |
+| `A` | `41` | One ASCII/UTF-8 byte |
+| `é` | `C3 A9` | Two UTF-8 bytes |
+| `Đ` | `C4 90` | Two UTF-8 bytes |
+| Space | `20` | Not the same as `+` in raw bytes |
 
-Trong các giao thức web hiện đại, **UTF-8 là lựa chọn mặc định thích hợp khi cần chuyển văn bản sang byte**, trừ khi tiêu chuẩn đang dùng quy định cụ thể một cách biểu diễn khác. Khi token đã là chuỗi ASCII với cú pháp xác định, không có lý do tự chuyển lại bằng một charset tùy ý.
+In modern web protocols, **UTF-8 is the appropriate default when converting text to bytes**, unless the active specification dictates a different representation. Once a token is already an ASCII string with defined syntax, there is no reason to re-encode it through an arbitrary charset.
 
-### 2.2. Encoding không phải encryption
+### 2.2. Encoding is not encryption
 
-Các khái niệm thường bị nhầm:
+Frequently confused mechanisms:
 
-| Cơ chế | Mục đích | Có che giấu bí mật không? |
+| Mechanism | Purpose | Hides secrets? |
 | --- | --- | --- |
-| UTF-8 | Chuyển văn bản Unicode thành byte | Không |
-| Base64 / Base64url | Chuyển byte thành chuỗi ký tự có thể truyền tải | Không |
-| Percent-encoding | Biểu diễn byte trong thành phần URL/form | Không |
-| Chữ ký số / MAC | Chứng minh tính toàn vẹn và nguồn tạo theo khóa | Không che giấu payload |
-| Mã hóa bí mật (*encryption*) | Bảo vệ nội dung khỏi người không có khóa giải mã | Có, nếu dùng đúng thuật toán và quản lý khóa |
+| UTF-8 | Convert Unicode text into bytes | No |
+| Base64 / Base64url | Convert bytes into transport-safe character strings | No |
+| Percent-encoding | Represent bytes inside URL/form components | No |
+| Digital signature / MAC | Prove integrity and key-bound origin | Does not hide payload |
+| Encryption | Protect contents from parties lacking the decryption key | Yes, with proper algorithms and key management |
 
-**Không bao giờ coi Base64url là cách mã hóa bảo mật token.** Bất kỳ ai có chuỗi JWT thông thường đều có thể giải mã header/payload nếu đó là JWT ký số không mã hóa. Access token vẫn phải được giữ như credential nhạy cảm dù trông giống “chuỗi khó đọc”.
+**Never treat Base64url as security encryption for tokens.** Anyone holding a typical signed JWT can decode its header/payload if it is an unencrypted signed JWT. Access tokens must still be protected as sensitive credentials even when they look like "unreadable strings".
 
-## 3. Các lớp biểu diễn của token
+## 3. Token representation layers
 
-Một token có thể đi qua các lớp khác nhau. Cần biết mỗi lớp sử dụng quy tắc nào:
+A token passes through distinct layers. Know which rules apply at each layer:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu gốc: JSON / byte ngẫu nhiên"] --> B["Byte theo định dạng token"]
-    B --> C["Chuỗi token: Base64url, opaque handle..."]
-    C --> D["Vị trí truyền: Authorization, JSON, form, cookie"]
-    D --> E["Resource server nhận chuỗi token"]
-    E --> F["Xác minh token theo profile, issuer, aud, exp, scope"]
+    A["Raw data: JSON / random bytes"] --> B["Bytes per token format"]
+    B --> C["Token string: Base64url, opaque handle..."]
+    C --> D["Transport location: Authorization, JSON, form, cookie"]
+    D --> E["Resource server receives token string"]
+    E --> F["Verify token per profile, issuer, aud, exp, scope"]
 ```
 
-- **Token format:** JWT, opaque hoặc cấu trúc khác được issuer định nghĩa.
-- **Text encoding:** UTF-8 khi chuyển văn bản JSON và chuỗi Unicode thành byte.
-- **Binary-to-text encoding:** Base64url hay cách khác khi giao thức cần biểu diễn byte dưới dạng chữ.
-- **Transport encoding:** HTTP field, JSON string, `application/x-www-form-urlencoded` hoặc cookie có những ràng buộc riêng.
-- **Token validation:** chữ ký/trạng thái và claims được kiểm tra bằng chính cơ chế tin cậy; không thể được suy ra chỉ từ encoding.
+- **Token format:** JWT, opaque, or another issuer-defined structure.
+- **Text encoding:** UTF-8 when converting JSON text and Unicode strings to bytes.
+- **Binary-to-text encoding:** Base64url or another encoding when the protocol needs byte data in textual form.
+- **Transport encoding:** HTTP fields, JSON strings, `application/x-www-form-urlencoded`, or cookies each carry distinct rules.
+- **Token validation:** signatures/state and claims are verified through real trust mechanisms; never inferred merely from encoding.
 
-Một token không tự trở nên đáng tin chỉ vì có đúng ba dấu phân đoạn hoặc có thể parse thành JSON.
+A token does not become trustworthy just because it has three dot-separated segments or parses cleanly as JSON.
 
-## 4. Base64 và Base64url: khác nhau ở đâu?
+## 4. Base64 vs. Base64url: where do they differ?
 
-**Base64** chuyển từng nhóm ba byte thành bốn ký tự với bảng chữ cái gồm các chữ cái Latin, số, `+`, `/` và ký tự padding `=` khi cần. **Base64url** theo RFC 4648 thay `+` bằng `-` và `/` bằng `_` để phù hợp hơn với URL và các ngữ cảnh truyền tải văn bản.
+**Base64** turns every three bytes into four characters using an alphabet of Latin letters, digits, `+`, `/`, and `=` padding when needed. **Base64url** per RFC 4648 replaces `+` with `-` and `/` with `_` to fit URLs and text transport contexts more cleanly.
 
-| Thuộc tính | Base64 chuẩn | Base64url |
+| Property | Standard Base64 | Base64url |
 | --- | --- | --- |
-| Nhóm ký tự thứ 62 | `+` | `-` |
-| Nhóm ký tự thứ 63 | `/` | `_` |
-| Padding | Có thể dùng `=` | Có thể dùng `=` theo quy tắc chung; **JOSE/JWT compact thường bỏ padding** |
-| Ứng dụng | Nhiều định dạng nhị phân/chuỗi | JWT/JWS/JWE, PKCE, định danh URL-safe |
-| Mức độ bảo mật | Encoding, không phải encryption | Encoding, không phải encryption |
+| 62nd character | `+` | `-` |
+| 63rd character | `/` | `_` |
+| Padding | May use `=` | May use `=` per general rules; **compact JOSE/JWT typically omits padding** |
+| Usage | Many binary/string formats | JWT/JWS/JWE, PKCE, URL-safe identifiers |
+| Security level | Encoding, not encryption | Encoding, not encryption |
 
-Ví dụ ba byte `0xFB 0xFF 0xFF`:
+Example of three bytes `0xFB 0xFF 0xFF`:
 
 ```text
 Hex bytes:             FB FF FF
-Base64 chuẩn:          +///
+Standard Base64:       +///
 Base64url:             -___
 ```
 
-Trong JSON Web Signature (JWS) và JSON Web Encryption (JWE), quy tắc Base64url thường được áp dụng **không có dấu `=` ở cuối**. Không được mặc định mọi dữ liệu Base64url ở mọi giao thức đều dùng quy tắc padding giống nhau.
+In JSON Web Signature (JWS) and JSON Web Encryption (JWE), Base64url is normally applied **without trailing `=` signs**. Do not assume every Base64url value across all protocols shares the same padding rule.
 
-### 4.1. Vì sao bỏ padding trong JWT?
+### 4.1. Why is padding omitted in JWT?
 
-Base64url không padding vẫn cho phép decoder xác định số byte ban đầu từ độ dài chuỗi hợp lệ. Trong JOSE, padding được lược bỏ theo quy tắc serialization; vì vậy các chuỗi JWT compact thường **không chứa `=`** trong từng segment.
+Unpadded Base64url still lets decoders determine the exact original byte count from a valid string length. In JOSE, padding is stripped by serialization rules; thus compact JWT strings normally **contain no `=`** in any segment.
 
-Với Base64url chuẩn có độ dài hợp lệ:
+For valid standard Base64url lengths:
 
-- Độ dài chia `4` dư `0`: không cần thêm `=` khi giải mã.
-- Dư `2`: có thể thêm `==` nếu thư viện decoder yêu cầu padding.
-- Dư `3`: có thể thêm `=` nếu thư viện decoder yêu cầu padding.
-- Dư `1`: **không hợp lệ** đối với Base64url được mã hóa đúng.
+- Length mod `4` == `0`: no `=` needed when decoding.
+- Remainder `2`: `==` may be appended if a decoder library requires padding.
+- Remainder `3`: `=` may be appended if a decoder library requires padding.
+- Remainder `1`: **invalid** for properly encoded Base64url.
 
-Decoder của JWT nên tuân thủ profile JOSE, giới hạn kích thước và cú pháp đầu vào; không “sửa” tự động các segment sai bằng cách lọc ký tự lạ hoặc thêm ký tự đoán mò.
+A JWT decoder should enforce the JOSE profile, size caps, and input syntax; never silently "repair" malformed segments by filtering stray characters or guessing padding.
 
-### 4.2. Base64url không tăng entropy
+### 4.2. Base64url does not increase entropy
 
-Nếu token gốc là **32 byte ngẫu nhiên bảo mật**, nó chứa 256 bit entropy lý tưởng trước khi mã hóa và vẫn chứa lượng entropy đó sau khi chuyển thành chuỗi Base64url khoảng 43 ký tự. Nếu token gốc chỉ là `user-123` được Base64url hóa, kẻ tấn công vẫn đoán lại được dễ dàng.
+If the raw token is **32 cryptographically random bytes**, it contains 256 ideal bits of entropy before encoding and retains that exact entropy after becoming a ~43-character Base64url string. If the raw token is simply Base64url-encoded `user-123`, attackers can still guess it effortlessly.
 
-Độ dài chuỗi và “trông ngẫu nhiên” không chứng minh token có khả năng chống đoán. Cần dùng bộ sinh số ngẫu nhiên mật mã (*cryptographically secure random number generator*, CSPRNG) và chính sách token phù hợp.
+String length and "looking random" do not prove guess resistance. Always use a cryptographically secure random number generator (CSPRNG) and sound token policies.
 
-## 5. JWT compact: byte nào được ký, phần nào có thể đọc?
+## 5. Compact JWT: which bytes are signed, which parts are readable?
 
-Một JWT dạng **JWS Compact Serialization** thông dụng có ba phần:
+A typical **JWS Compact Serialization** JWT has three parts:
 
 ```text
 BASE64URL(UTF8(header JSON)).BASE64URL(UTF8(payload JSON)).BASE64URL(signature bytes)
 ```
 
-Ví dụ cấu trúc:
+Structural template:
 
 ```text
 <encoded-header>.<encoded-payload>.<encoded-signature>
 ```
 
-Trong đó:
+Where:
 
-- **Header JSON** mô tả thuật toán và metadata xử lý, ví dụ `alg`, `typ`, `kid`.
-- **Payload JSON** chứa các claims như `iss`, `sub`, `aud`, `exp`, `scope`.
-- **Signature** được tạo và xác minh theo thuật toán, khóa và **chính signing input** của JWS.
+- **Header JSON** specifies the algorithm and processing metadata, e.g., `alg`, `typ`, `kid`.
+- **Payload JSON** holds claims such as `iss`, `sub`, `aud`, `exp`, `scope`.
+- **Signature** is generated and verified according to the algorithm, key, and **exact JWS signing input**.
 
-**JWS signing input** của compact JWS thông dụng là:
+The **JWS signing input** for standard compact JWS is:
 
 ```text
 ASCII(BASE64URL(UTF8(protected header)) || "." || BASE64URL(payload bytes))
 ```
 
-JWT claims set thông thường được biểu diễn dưới dạng JSON UTF-8, nhưng JWS nói chung có thể ký payload byte tùy ý. Chữ ký **không** được tính bằng cách parse JSON rồi serialize lại tùy ý trong resource server.
+JWT claims sets are normally represented as UTF-8 JSON, though JWS in general can sign arbitrary byte payloads. Signatures are **not** computed by parsing JSON and arbitrarily re-serializing it at the resource server.
 
-### 5.1. Tại sao không tự serialize lại JSON trước khi xác minh?
+### 5.1. Why shouldn't you re-serialize JSON before verifying?
 
-Hai chuỗi JSON sau có thể chứa cùng thông tin đối với ứng dụng:
+These two JSON strings convey identical application data:
 
 ```json
 {"sub":"user-123","scope":"orders:read"}
@@ -177,64 +177,64 @@ Hai chuỗi JSON sau có thể chứa cùng thông tin đối với ứng dụng
 }
 ```
 
-Nhưng **thứ tự khóa, dấu cách và các byte UTF-8 khác nhau**. Vì JWS ký representation byte cụ thể, tạo lại JSON có thể thay đổi signing input và khiến chữ ký không khớp.
+Yet **key order, whitespace, and UTF-8 bytes differ**. Because JWS signs a concrete byte representation, regenerating JSON can alter the signing input and break signature verification.
 
-Luồng đúng của validator đã được kiểm chứng:
+Proper workflow for a vetted validator:
 
-1. Nhận nguyên chuỗi JWT compact và kiểm tra cú pháp, kích thước, profile.
-2. Xác định thuật toán và tập khóa **được cấu hình tin cậy**, không để token tự quyết định chính sách.
-3. Xác minh chữ ký trên signing input đúng quy tắc JOSE.
-4. Sau xác minh, parse claims theo profile rồi kiểm tra issuer, audience, thời hạn, loại token, scope và quyền.
+1. Accept the intact compact JWT string and check syntax, size, and profile.
+2. Determine algorithms and key sets **configured as trusted**; never let the token dictate policy.
+3. Verify the signature over the signing input per JOSE rules.
+4. After verification, parse claims per profile and verify issuer, audience, timestamps, token type, scope, and permissions.
 
-Có thể **giải mã JWT để xem khi debug**, nhưng không sử dụng claims giải mã như dữ liệu đã xác thực trước khi verify. Không tải khóa từ một URL bất kỳ trong header `jku` hoặc tin `kid` như một quyền chọn khóa không giới hạn.
+You may **decode a JWT for inspection during debugging**, but never use decoded claims as verified data before verification completes. Never fetch keys from an arbitrary `jku` header URL or treat `kid` as unrestricted key selection.
 
-### 5.2. JWS, JWE và số phần phân đoạn
+### 5.2. JWS, JWE, and segment counts
 
-| Dạng compact thường gặp | Số segment | Mục đích |
+| Common compact form | Segments | Purpose |
 | --- | --- | --- |
-| **JWS Compact** | 3, phân cách bằng `.` | Nội dung ký số/MAC, kiểm tra toàn vẹn |
-| **JWE Compact** | 5, phân cách bằng `.` | Nội dung được mã hóa theo JWE, bảo vệ bí mật khi xử lý đúng |
-| **Opaque token** | Không có số segment cố định | Giá trị tham chiếu hoặc chuỗi bí mật theo issuer |
+| **JWS Compact** | 3, separated by `.` | Signed/MAC'd content, integrity verification |
+| **JWE Compact** | 5, separated by `.` | JWE-encrypted content, protects confidentiality when handled properly |
+| **Opaque token** | No fixed segment count | Reference value or issuer-specific secret string |
 
-Đừng viết logic “chứa hai dấu chấm thì chắc chắn là JWT hợp lệ”. Một chuỗi có hình dạng JWT vẫn có thể sai chữ ký, sai cấu trúc, không đúng loại token, hết hạn, sai audience hoặc do nguồn phát hành không được tin cậy.
+Never write logic assuming "containing two dots definitely means a valid JWT". A JWT-shaped string can still fail signature checks, be malformed, have the wrong token type, be expired, target another audience, or come from an untrusted source.
 
-**JWE khác Base64url:** JWE thực hiện các bước mã hóa và xác thực mật mã; Base64url chỉ giúp biểu diễn các byte đầu ra. JWS không mặc nhiên giữ bí mật payload.
+**JWE differs from Base64url:** JWE performs cryptographic encryption and authentication; Base64url merely encodes the resulting bytes. JWS does not make payloads confidential.
 
-### 5.3. Unicode trong claims
+### 5.3. Unicode in claims
 
-JSON có thể chứa ký tự Unicode. Chuỗi `"Đà Nẵng"` có thể được serialize thành ký tự UTF-8 trực tiếp hoặc thành các escape JSON tương ứng. Các biểu diễn có thể khác nhau về byte dù ứng dụng hiển thị giống nhau.
+JSON can contain Unicode characters. The string `"Đà Nẵng"` can be serialized directly as UTF-8 bytes or using JSON `\uXXXX` escapes. Those representations differ in bytes even though applications display them identically.
 
-Vì vậy:
+Therefore:
 
-- Chữ ký phải được xác minh theo **byte của token gốc**.
-- Sau xác minh, ứng dụng phải parse claims bằng thư viện JSON phù hợp với profile; xử lý escape và ký tự Unicode đúng quy tắc.
-- Các định danh bảo mật như `iss`, `aud`, `scope`, `sub` cần so khớp theo **quy tắc giao thức/issuer**, không tự chuyển thường, xóa dấu tiếng Việt hoặc chuẩn hóa Unicode theo cảm tính.
-- Không dùng phép decode lỏng lẻo khiến byte UTF-8 không hợp lệ bị thay bằng ký tự thay thế rồi vẫn tiếp tục xác thực.
+- Signatures must be verified against **the original token bytes**.
+- After verification, applications must parse claims with a profile-compliant JSON library handling escapes and Unicode properly.
+- Security identifiers like `iss`, `aud`, `scope`, and `sub` must match according to **protocol/issuer rules**, never by arbitrary lowercasing, stripping accents, or ad-hoc Unicode normalization.
+- Reject loose decoders that replace invalid UTF-8 bytes with replacement characters and continue authenticating.
 
-## 6. Opaque token: chuỗi không có cấu trúc công khai
+## 6. Opaque tokens: strings without a public structure
 
-Một **opaque access token** có thể được sinh từ dữ liệu ngẫu nhiên, rồi biểu diễn bằng ký tự phù hợp với HTTP:
+An **opaque access token** can be generated from random data and represented in HTTP-friendly characters:
 
 ```text
-Dữ liệu gốc (ví dụ): 32 byte CSPRNG
-            ↓ Base64url không padding
-Opaque token: chuỗi ASCII khó đoán
+Raw data (example): 32 CSPRNG bytes
+            ↓ unpadded Base64url
+Opaque token: unpredictable ASCII string
             ↓
 Authorization: Bearer <opaque_token>
 ```
 
-Resource server không được giả định opaque token mang `header.payload.signature` hoặc tự decode để tìm `exp` và `scope`. Thông tin về trạng thái, audience, client, subject và quyền có thể được server có thẩm quyền quản lý và cung cấp qua introspection hoặc tra cứu an toàn.
+The resource server must not assume an opaque token carries `header.payload.signature` or attempt to decode `exp` and `scope` directly. State, audience, client, subject, and permission metadata are managed by an authoritative server and exposed via introspection or secure lookup.
 
-Điểm đáng chú ý:
+Key observations:
 
-- **Opaque** mô tả việc client/resource server không tự diễn giải nội dung theo contract; không đồng nghĩa token luôn được tạo từ 32 byte hay Base64url.
-- Không phải mọi token opaque đều là chuỗi ngẫu nhiên độc lập; nhà phát hành có thể chọn định dạng riêng miễn đúng hợp đồng và bảo mật.
-- Chuỗi được phát hành phải được **giữ nguyên** khi gửi, so khớp hoặc tra cứu.
-- Nếu lưu token dạng hash để tra cứu/thu hồi, cần chọn thiết kế phù hợp với entropy, phạm vi token, khả năng so khớp và quản lý bí mật; không lưu token thô trong log.
+- **Opaque** describes the contract that clients/resource servers do not self-interpret contents; it does not require tokens to always be 32 bytes or Base64url.
+- Not every opaque token is a standalone random string; issuers may use proprietary formats provided contracts and security hold.
+- The issued string must be **preserved verbatim** when transmitted, matched, or looked up.
+- When storing hashed tokens for lookup/revocation, design around entropy, token scope, matching behavior, and secret management; never log raw tokens.
 
-### 6.1. Sinh opaque token an toàn bằng Java
+### 6.1. Generating an opaque token safely in Java
 
-Ví dụ sau minh họa cách tạo **một giá trị ngẫu nhiên URL-safe**; đây chưa phải hệ thống phát hành access token hoàn chỉnh:
+The example below illustrates generating **a URL-safe random value**; it is not a full access token issuance system:
 
 ```java
 import java.security.SecureRandom;
@@ -244,7 +244,7 @@ public final class RandomTokenExample {
     private static final SecureRandom RNG = new SecureRandom();
 
     public static String createOpaqueHandle() {
-        byte[] bytes = new byte[32]; // 256 bit từ CSPRNG
+        byte[] bytes = new byte[32]; // 256 bits from CSPRNG
         RNG.nextBytes(bytes);
 
         return Base64.getUrlEncoder()
@@ -254,13 +254,13 @@ public final class RandomTokenExample {
 }
 ```
 
-Kết quả thường dài **43 ký tự ASCII**. Trong production, authorization server còn phải gắn handle với phạm vi, audience, subject/client, thời hạn, khả năng thu hồi và chính sách lưu trữ phù hợp. Không tạo token bằng `Math.random()`, timestamp, ID tăng dần hoặc Base64url của `userId`.
+The output is normally **43 ASCII characters**. In production, the authorization server must also bind the handle to scopes, audience, subject/client, lifetime, revocation capability, and proper storage policies. Never generate tokens using `Math.random()`, timestamps, incrementing IDs, or Base64url of `userId`.
 
-Khi cần so khớp bí mật, phải đánh giá tấn công timing và dùng thao tác so sánh an toàn phù hợp; không tự áp dụng phép so khớp “gần giống” hay tự chuẩn hóa chuỗi token.
+When secrets must be compared directly, evaluate timing side channels and use constant-time comparisons; never apply "fuzzy" matching or normalize token strings.
 
-## 7. Bearer trong HTTP Authorization header
+## 7. Bearer in the HTTP Authorization header
 
-Cách thông dụng để trình access token tại resource server là:
+The standard way to present an access token to a resource server is:
 
 ```http
 GET /orders HTTP/1.1
@@ -268,38 +268,38 @@ Host: orders-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Với HTTP Bearer theo RFC 6750, cú pháp token sử dụng **`b64token`**:
+For HTTP Bearer per RFC 6750, token syntax uses **`b64token`**:
 
 ```text
 b64token = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="
 ```
 
-Điều đó có hai hệ quả:
+This has two consequences:
 
-1. Cú pháp Bearer **cho phép nhiều ký tự hơn** bảng Base64url không padding. Không nên tự cho rằng mọi Bearer token đều bắt buộc là JWT/Base64url.
-2. Cú pháp được phép trong header **không bảo đảm token là hợp lệ**. Resource server còn phải đối chiếu issuer, audience, tình trạng, thời hạn, quyền và profile của loại token đó.
+1. Bearer syntax **permits more characters** than unpadded Base64url. Never assume every Bearer token must be JWT or unpadded Base64url.
+2. Permitted header syntax **does not prove a token is valid**. The resource server must still check issuer, audience, status, lifetime, permissions, and the token's profile.
 
-### 7.1. Không áp dụng URL decode cho Authorization
+### 7.1. Do not apply URL decoding to Authorization
 
-Nếu client gửi:
+If a client sends:
 
 ```http
 Authorization: Bearer abc%2Edef
 ```
 
-Phần `%2E` là ký tự literal của giá trị header, **không tự động đại diện cho dấu chấm `.`** như trong URL percent-encoding. Cần kiểm tra cú pháp theo Bearer header; không decode `%2E` thành `.` để cố khôi phục token.
+`%2E` is literal text in the header value—**it does not represent a dot `.`** as in URL percent-encoding. Validate syntax per the Bearer header rules; do not decode `%2E` into `.` to salvage a token.
 
-Tương tự:
+Similarly:
 
-- Không đổi `+` thành khoảng trắng khi parse header Bearer.
-- Không tự bỏ `=` nếu đây là một phần chuỗi token hợp lệ được issuer phát hành.
-- Không lowercase token, không `trim()` tùy tiện vào **bên trong** credential.
-- Không nối token từ nhiều header/trường trùng lặp theo logic không được giao thức cho phép.
-- Giới hạn độ dài input và từ chối dấu xuống dòng/control character để tránh lỗi parsing, log injection hoặc header injection.
+- Do not turn `+` into a space when parsing Bearer headers.
+- Do not strip trailing `=` if it is part of a valid token issued by the issuer.
+- Never lowercase tokens or arbitrarily `trim()` **inside** the credential.
+- Never concatenate tokens across duplicate headers/fields outside protocol-permitted logic.
+- Bound input length and reject newlines/control characters to prevent parsing errors, log injection, or header injection.
 
-HTTP authentication scheme `Bearer` được nhận diện theo quy tắc của HTTP; **chính chuỗi token** là dữ liệu phải giữ nguyên, thường phân biệt chữ hoa/thường và không có nghĩa văn bản tự nhiên.
+The HTTP authentication scheme `Bearer` is parsed per HTTP rules; **the token string itself** must stay intact, is typically case-sensitive, and carries no natural-language meaning.
 
-### 7.2. Charset trong Content-Type không “đổi” Authorization header
+### 7.2. Charset in Content-Type does not "re-encode" Authorization
 
 Header:
 
@@ -308,25 +308,25 @@ Content-Type: application/json; charset=utf-8
 Authorization: Bearer <access_token>
 ```
 
-`charset=utf-8` mô tả cách biểu diễn **nội dung body** nếu media type sử dụng tham số này; nó không yêu cầu resource server decode lại Bearer credential qua UTF-8, Latin-1 hoặc một charset tùy chọn.
+`charset=utf-8` describes how **the body content** is encoded when the media type uses that parameter; it never instructs the resource server to re-decode the Bearer credential through UTF-8, Latin-1, or any arbitrary charset.
 
-Không gửi ký tự Unicode thô trong giá trị Bearer token nếu profile không định nghĩa và cho phép. Thực tế, JWT compact và nhiều opaque token được biểu diễn bằng **ASCII an toàn cho giao thức**.
+Do not send raw Unicode characters inside a Bearer token value unless explicitly defined and allowed by a profile. In practice, compact JWTs and most opaque tokens use **protocol-safe ASCII**.
 
-## 8. Percent-encoding và form encoding trong OAuth 2.0
+## 8. Percent-encoding and form encoding in OAuth 2.0
 
-**Percent-encoding** của URL biểu diễn một byte bằng `%HH`, trong đó `HH` là hai chữ số hex. Khi cần gửi dữ liệu Unicode trong URL/form, ứng dụng thường chuyển văn bản thành **UTF-8 bytes**, sau đó percent-encode những byte không được dùng trực tiếp trong thành phần tương ứng.
+URL **percent-encoding** represents a byte as `%HH`, where `HH` are two hex digits. When placing Unicode text into URLs or forms, applications typically encode text as **UTF-8 bytes** first, then percent-encode bytes not allowed verbatim in that component.
 
-Ví dụ:
+Example:
 
 ```text
-Văn bản:          é
+Text:             é
 UTF-8 bytes:      C3 A9
 Percent-encoded:  %C3%A9
 ```
 
-### 8.1. Form `application/x-www-form-urlencoded` có quy tắc riêng
+### 8.1. `application/x-www-form-urlencoded` forms have special rules
 
-OAuth token endpoint thường nhận dữ liệu:
+OAuth token endpoints typically receive:
 
 ```http
 POST /token HTTP/1.1
@@ -336,46 +336,46 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<form_encoded_refresh_token>
 ```
 
-Với form encoding:
+Under form encoding:
 
-- Dấu cách được biểu diễn là `+`.
-- Dấu cộng **thật** trong dữ liệu cần được biểu diễn là `%2B`.
-- Dấu `&` ngăn cặp tham số, nên dữ liệu chứa `&` phải mã hóa thành `%26`.
-- Dấu `=` phân tách tên và giá trị, nên ký tự `=` trong dữ liệu phải được encode phù hợp.
-- Cần dùng bộ mã hóa **form parameter**, không ghép chuỗi thủ công.
+- Spaces are encoded as `+`.
+- A **literal plus** inside data must be encoded as `%2B`.
+- `&` separates parameter pairs, so data containing `&` must encode as `%26`.
+- `=` separates names and values, so `=` inside data must be properly encoded.
+- Always use a **form parameter** encoder rather than manual string concatenation.
 
-Ví dụ:
+Example:
 
 ```text
-Giá trị state gốc:      a+b&c
+Original state value:  a+b&c
 Form-encoded value:    a%2Bb%26c
 Body:                  state=a%2Bb%26c
-Giải mã đúng một lần:   a+b&c
+Decoded exactly once:  a+b&c
 ```
 
-Hoặc:
+Or:
 
 ```text
-Scope dạng chuỗi:       orders:read reports:export
+Space-delimited scope: orders:read reports:export
 Form-encoded:          orders%3Aread+reports%3Aexport
 ```
 
-Nếu token chứa dấu cộng và client gửi thẳng `refresh_token=a+b`, bộ giải mã form có thể hiểu nó là `a b`. Đây là **thay đổi giá trị credential**, không đơn thuần là vấn đề hiển thị.
+If a token contains `+` and a client sends raw `refresh_token=a+b`, the form decoder reads it as `a b`. This **corrupts the credential value**, not merely its display.
 
-### 8.2. Authorization code, state và redirect URI
+### 8.2. Authorization code, state, and redirect URI
 
-Trong OAuth 2.0/OIDC, những giá trị như `code`, `state`, `nonce`, `redirect_uri` và `scope` đi qua các vị trí khác nhau tùy luồng. Cần phân biệt:
+In OAuth 2.0/OIDC, values like `code`, `state`, `nonce`, `redirect_uri`, and `scope` traverse different locations depending on the flow. Distinguish carefully:
 
-- **Authorization request/redirect URL:** encode theo đúng thành phần URL/query và profile.
-- **Token request body:** form-encode theo `application/x-www-form-urlencoded` khi giao thức yêu cầu.
-- **JSON token response:** parse JSON; không tự form-decode giá trị token sau khi parser đã trả ra chuỗi.
-- **Authorization header tới API:** trình token theo cú pháp `Authorization`, không percent-encode như query parameter.
+- **Authorization request/redirect URL:** encode per the specific URL/query component and profile.
+- **Token request body:** form-encode per `application/x-www-form-urlencoded` when required by protocol.
+- **JSON token response:** parse JSON; never form-decode a token value after the JSON parser already returned the string.
+- **Authorization header to API:** present the token per `Authorization` syntax, without percent-encoding it like a query parameter.
 
-Không percent-decode giá trị hai lần; không `decodeURIComponent` toàn bộ query rồi mới tách `&`/`=` vì có thể biến ký tự dữ liệu thành dấu phân tách tham số.
+Never percent-decode values twice; never run `decodeURIComponent` over the whole query string before splitting `&`/`=`, which turns encoded data characters into parameter delimiters.
 
-### 8.3. Không nhầm Java URLEncoder với mã hóa mọi URL
+### 8.3. Do not confuse Java URLEncoder with general URL encoding
 
-Trong Java:
+In Java:
 
 ```java
 import java.net.URLEncoder;
@@ -386,15 +386,15 @@ String encoded = URLEncoder.encode(scope, StandardCharsets.UTF_8);
 // "orders%3Aread+reports%3Aexport"
 ```
 
-`URLEncoder` phục vụ **HTML form encoding** theo quy tắc `application/x-www-form-urlencoded`. Nó **không** phải công cụ mã hóa chung cho nguyên URL, path segment hoặc URI template. Với URI, cần builder hỗ trợ mã hóa **đúng từng thành phần** để tránh encode nhầm dấu `/`, `?`, `#` hoặc decode chồng lớp.
+`URLEncoder` implements **HTML form encoding** per `application/x-www-form-urlencoded`. It is **not** a general encoder for whole URLs, path segments, or URI templates. For URIs, use a builder that encodes **each component properly** to avoid wrongly encoding `/`, `?`, `#`, or double-decoding.
 
-Đoạn mã dùng API Java hiện đại hỗ trợ overload `Charset`; trên runtime cũ, có overload tên charset và xử lý ngoại lệ tương ứng. Đừng tự viết bộ mã hóa percent bằng phép thay chuỗi đơn giản.
+The snippet uses modern Java APIs supporting a `Charset` overload; older runtimes offer a charset-name overload with checked exception handling. Never hand-roll percent-encoders via naive string replacements.
 
-## 9. Token trong JSON response và cookie
+## 9. Tokens in JSON responses and cookies
 
-### 9.1. JSON response của authorization server
+### 9.1. Authorization server JSON response
 
-Một phản hồi cấp token có thể là:
+A token issuance response may look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -410,116 +410,116 @@ Pragma: no-cache
 }
 ```
 
-Chuỗi access token nằm trong một **JSON string**. JSON parser đã xử lý các escape JSON. Sau khi parse, hãy giữ nguyên **giá trị chuỗi**; không base64-decode nó để “chuẩn hóa”, không URL-decode nó khi không có yêu cầu giao thức.
+The access token string resides inside a **JSON string**. The JSON parser already unescapes JSON escapes. After parsing, keep **the exact string value**; do not base64-decode it to "normalize" it, and do not URL-decode it unless specified by protocol.
 
-**JSON trao đổi giữa các hệ thống hiện đại dùng UTF-8** theo RFC 8259. Generator không nên thêm BOM; không nên dùng cách encode tùy tiện khiến một số client đọc thành ký tự thay thế. Các media type và giao thức liên quan có quy tắc riêng; ưu tiên thư viện JSON/OAuth tuân chuẩn.
+**Modern JSON interchange uses UTF-8** per RFC 8259. Generators should omit BOMs and avoid ad-hoc encodings that cause clients to read replacement characters. Related media types and protocols carry specific rules; prefer standards-compliant JSON/OAuth libraries.
 
-`token_type` mô tả cách sử dụng access token (ví dụ `Bearer` hoặc `DPoP`). Nó **không** cho biết access token có phải JWT, opaque hay cần dùng loại decoder nào để suy ra claims.
+`token_type` describes how the access token is used (e.g., `Bearer` or `DPoP`). It **does not** indicate whether the access token is a JWT or opaque, or which decoder to apply to extract claims.
 
-### 9.2. Cookie và session token
+### 9.2. Cookies and session tokens
 
-Trình duyệt có thể mang session ID bằng cookie, nhất là khi backend giữ OAuth token phía server:
+Browsers can carry a session ID in a cookie, particularly when the backend retains OAuth tokens server-side:
 
 ```http
 Set-Cookie: session=<url_safe_session_id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie có quy tắc riêng về ký tự hợp lệ và dấu phân cách, ví dụ dấu `;` ngăn các thuộc tính cookie. Vì vậy giá trị session thường nên là chuỗi ASCII URL-safe/ cookie-safe được sinh có entropy cao.
+Cookies have strict rules on allowed characters and delimiters—for example, `;` separates cookie attributes. Consequently, session values should normally be high-entropy URL-safe/cookie-safe ASCII strings.
 
-Không mặc định:
+Never assume:
 
-- Cookie tự cung cấp khả năng chống CSRF.
-- `HttpOnly` mã hóa bí mật: thuộc tính này chỉ hạn chế JavaScript đọc cookie theo cơ chế trình duyệt.
-- Có thể dùng nguyên bất kỳ chuỗi Unicode/JSON nào làm cookie value mà không cần quy tắc biểu diễn.
-- Xóa cookie ở client đồng nghĩa đã thu hồi mọi bản token hoặc session bị sao chép.
+- Cookies inherently defend against CSRF.
+- `HttpOnly` encrypts secrets: it only prevents JavaScript from reading the cookie via standard browser APIs.
+- Arbitrary raw Unicode or JSON strings work safely as cookie values without proper encoding rules.
+- Deleting a cookie client-side revokes all copied tokens or server sessions.
 
-Với session cookie, vẫn cần `Secure`, `HttpOnly`, `SameSite` phù hợp, kiểm soát CSRF, TTL, rotation và thu hồi phiên theo mô hình ứng dụng.
+Session cookies still require appropriate `Secure`, `HttpOnly`, `SameSite` flags, CSRF defenses, TTLs, rotation, and session revocation tailored to the application model.
 
-### 9.3. Tránh access token trong URL
+### 9.3. Avoid access tokens in URLs
 
-RFC 6750 có mô tả các cách truyền Bearer ngoài Authorization header, nhưng việc đưa access token vào query parameter là **rủi ro cao và không được khuyến khích**.
+RFC 6750 mentions Bearer transmission methods beyond the Authorization header, yet placing access tokens in query parameters is **high-risk and discouraged**.
 
-URL có thể bị ghi ở nhiều nơi: reverse proxy, access log, lịch sử trình duyệt, dịch vụ theo dõi, ảnh chụp màn hình hoặc hệ thống phân tích. **Percent-encoding không làm URL chứa token trở nên bí mật.** Ưu tiên `Authorization` header theo contract của API và gửi qua HTTPS/TLS.
+URLs get recorded in many places: reverse proxies, access logs, browser history, monitoring services, screenshots, or analytics systems. **Percent-encoding never makes a token-bearing URL confidential.** Prefer the `Authorization` header per API contract over HTTPS/TLS.
 
-## 10. Unicode normalization, so sánh chính xác và dữ liệu không đáng tin
+## 10. Unicode normalization, exact comparison, and untrusted input
 
-### 10.1. Hai cách viết trông giống nhau có thể khác byte
+### 10.1. Visually identical strings can differ in bytes
 
-Unicode có thể biểu diễn cùng hình thức nhìn thấy bằng chuỗi code point khác nhau. Chẳng hạn ký tự `é` có thể là:
+Unicode can represent the same visual glyph using different code point sequences. For example, `é` can be:
 
 ```text
-Dạng dựng sẵn:          U+00E9               -> UTF-8 C3 A9
-Dạng kết hợp:           U+0065 U+0301        -> UTF-8 65 CC 81
-Hiển thị cho người đọc: é (có thể trông giống nhau)
+Precomposed form:       U+00E9               -> UTF-8 C3 A9
+Decomposed form:        U+0065 U+0301        -> UTF-8 65 CC 81
+Rendered to reader:     é (may look identical)
 ```
 
-Với **giá trị token opaque**, hai chuỗi khác byte phải được coi là **khác nhau** trừ khi giao thức issuer quy định điều khác. Không tự gọi Unicode normalization NFC/NFD rồi đem so khớp.
+For **opaque token values**, two byte-different strings must be treated as **different** unless the issuer protocol specifies otherwise. Never call NFC/NFD Unicode normalization before matching them.
 
-Với các claims bảo mật:
+For security claims:
 
-- `iss` và `aud` phải so khớp theo quy tắc JWT/profile tin cậy, thường là **so sánh chuỗi chính xác, phân biệt chữ hoa/thường**.
-- `scope` là tập các scope token có ngữ nghĩa do authorization server và resource server thống nhất; không dùng locale-specific lowercasing hoặc “bỏ dấu” để cấp quyền.
-- `sub` là định danh theo ngữ cảnh issuer; không suy diễn tên người dùng hoặc email từ hình dáng chuỗi.
-- Tên hiển thị có thể cần chuẩn hóa để phục vụ giao diện/tìm kiếm; đó là việc **khác** với xác minh token.
+- `iss` and `aud` must match per trusted JWT/profile rules, typically **exact, case-sensitive string comparison**.
+- `scope` is a set of scope tokens whose semantics are agreed by authorization server and resource server; never use locale-specific lowercasing or "accent stripping" to grant permissions.
+- `sub` is an identifier scoped to the issuer; never infer usernames or emails from string appearance.
+- Display names may require normalization for UI/search; that is **completely separate** from token verification.
 
-### 10.2. Không âm thầm sửa dữ liệu lỗi
+### 10.2. Never silently repair malformed input
 
-Các kiểu xử lý thường gây rủi ro:
+Risky handling patterns:
 
-| Thao tác sai | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Tự gọi `trim()` cho mọi credential | Có thể bỏ mất byte/ký tự thuộc giá trị thực hoặc làm sai chẩn đoán cú pháp |
-| Tự lowercase toàn bộ token | Thay đổi chữ ký và giá trị bí mật |
-| Tự thay `+` bằng dấu cách ngoài form decoding | Phá vỡ token có dấu cộng |
-| Percent-decode `Authorization` header | Biến đổi chuỗi theo quy tắc vốn chỉ dành cho URL/form |
-| Base64-decode lỏng lẻo rồi bỏ ký tự lạ | Có thể chấp nhận nhiều cách biểu diễn không hợp lệ của một giá trị |
-| Parse JWT rồi serialize lại trước verify | Thay đổi signing input, có thể làm xuất hiện khác biệt parser |
-| Dùng Unicode normalization để so audience/scope | Làm sai so sánh định danh/ràng buộc quyền |
-| Cho phép JSON có khóa trùng nhau theo nhiều cách parse | Các thành phần có thể hiểu `aud`, `alg` hoặc claims khác không nhất quán |
+| Calling `trim()` blindly on credentials | Can strip real value bytes/characters or mask syntax errors |
+| Lowercasing entire tokens | Alters signatures and secret values |
+| Turning `+` into space outside form decoding | Corrupts tokens containing plus signs |
+| Percent-decoding the `Authorization` header | Mutates strings under rules meant only for URLs/forms |
+| Loose Base64 decoding that skips invalid chars | Accepts multiple invalid representations of a single value |
+| Parsing JWT and re-serializing before verify | Alters signing input and introduces parser differentials |
+| Applying Unicode normalization to compare audience/scope | Breaks identifier matching and authorization constraints |
+| Allowing duplicate JSON keys with inconsistent resolution | Different layers interpret `aud`, `alg`, or claims differently |
 
-Dùng parser nghiêm ngặt và thư viện xác minh token có **chính sách rõ ràng về cú pháp, độ dài, trường trùng, encoding và algorithm allowlist**. Không cố “chữa” token bị sai bằng các phép sửa chuỗi tùy ý.
+Use strict parsers and token verification libraries with **clear policies on syntax, length, duplicate keys, encoding, and algorithm allowlists**. Never try to "heal" malformed tokens via arbitrary string fixes.
 
-### 10.3. Khi nào dùng so sánh thời gian cố định?
+### 10.3. When to use constant-time comparison?
 
-Với bí mật hoặc MAC mà server cần đối chiếu trực tiếp, cân nhắc **constant-time comparison** theo thiết kế để giảm rò rỉ qua thời gian. Tuy nhiên, thư viện xác minh JWT có cơ chế kiểm tra chữ ký riêng; không thể thay bằng `String.equals` trên chuỗi ký tự mà bỏ qua kiểm tra mật mã.
+For secrets or MACs compared directly by the server, consider **constant-time comparison** by design to reduce timing leaks. However, JWT verification libraries handle signature checks internally; you cannot replace cryptographic verification with `String.equals` on strings.
 
-Đối với opaque token có entropy cao, nhiều hệ thống **tra cứu token handle/hash** trong kho có kiểm soát thay vì so khớp trực tiếp từng giá trị. Thiết kế cụ thể cần xét loại token, entropy, khả năng thu hồi, chống tấn công đoán và độ nhạy của nhật ký.
+For high-entropy opaque tokens, many systems **look up token handles/hashes** in a controlled store rather than comparing values sequentially. Concrete designs must account for token type, entropy, revocation capability, brute-force resistance, and log sensitivity.
 
-## 11. Liên hệ với PKCE, DPoP và các token khác
+## 11. Connection to PKCE, DPoP, and other tokens
 
-### 11.1. PKCE code verifier và challenge
+### 11.1. PKCE code verifier and challenge
 
-OAuth 2.0 PKCE sử dụng `code_verifier` là chuỗi có định dạng xác định, và với phương thức `S256`:
+OAuth 2.0 PKCE uses a structured `code_verifier`, and under method `S256`:
 
 ```text
 code_challenge = BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))
 ```
 
-Kết quả Base64url **không padding** theo RFC 7636. Không hash **đoạn Base64url đã decode** của verifier, và không dùng Base64 chuẩn rồi giữ `=` ở cuối challenge.
+The Base64url output is **unpadded** per RFC 7636. Do not hash a **Base64url-decoded** verifier, and do not use standard Base64 leaving `=` at the end of the challenge.
 
-Điểm cần nhớ: **UTF-8 và ASCII trùng nhau trên các ký tự ASCII hợp lệ**, nhưng công thức PKCE chỉ rõ `ASCII(code_verifier)`; `code_verifier` có tập ký tự bị giới hạn theo chuẩn. Không đưa vào ký tự Unicode bất kỳ rồi hy vọng hai hệ thống sẽ tự chuẩn hóa giống nhau.
+Note: **UTF-8 and ASCII coincide on valid ASCII characters**, yet the PKCE formula explicitly specifies `ASCII(code_verifier)`; `code_verifier` uses a restricted character alphabet per spec. Do not feed arbitrary Unicode characters hoping both sides normalize identically.
 
 ### 11.2. DPoP proof
 
-DPoP (RFC 9449) dùng JWT proof được ký bằng khóa private của client. Các giá trị như `ath` (hash của access token) và `jkt` (JWK thumbprint) có quy tắc Base64url riêng theo profile. Ví dụ, `ath` cho resource server là Base64url không padding của SHA-256 tính trên **chuỗi access token đang trình** theo quy tắc DPoP.
+DPoP (RFC 9449) uses a JWT proof signed with the client's private key. Values like `ath` (access token hash) and `jkt` (JWK thumbprint) follow specific Base64url rules per profile. For instance, `ath` at the resource server is the unpadded Base64url of SHA-256 over **the exact presented access token string** per DPoP rules.
 
-Nếu client và server thực hiện percent-decoding hoặc chỉnh sửa token không theo giao thức trước khi tính `ath`, bằng chứng có thể không khớp. Việc dùng sender-constrained token còn yêu cầu so khớp khóa, `htm`, `htu`, thời gian, nonce và chống replay.
+If client and server apply out-of-protocol percent-decoding or alter the token before hashing `ath`, proof verification fails. Sender-constrained tokens also require verifying key binding, `htm`, `htu`, timestamps, nonces, and anti-replay.
 
-### 11.3. Refresh token và session token
+### 11.3. Refresh tokens and session tokens
 
-Refresh token có thể opaque và cần được giữ như credential có độ nhạy cao, bất kể chuỗi có dấu `.` hoặc `=` hay không. Khi gửi refresh token trong `application/x-www-form-urlencoded`, **encode giá trị form đúng một lần**. Không gửi refresh token như Bearer token tới API nghiệp vụ.
+Refresh tokens can be opaque and must be guarded as high-sensitivity credentials regardless of whether they contain `.` or `=`. When sending a refresh token in `application/x-www-form-urlencoded`, **form-encode the parameter exactly once**. Never send a refresh token as a Bearer token to business APIs.
 
-Session token trong cookie cũng cần bộ ký tự phù hợp vị trí truyền, nhưng việc chọn encoding **không quyết định** cơ chế chống CSRF, TTL hay thu hồi phiên.
+Session tokens in cookies likewise require characters safe for their transport location, though encoding choices **do not determine** CSRF defenses, TTLs, or session revocation.
 
-## 12. Tình huống xuyên suốt: vì sao token “đúng” lại bị từ chối?
+## 12. End-to-end scenario: why is a "correct" token rejected?
 
-Giả sử AS cấp một opaque refresh token có chứa dấu cộng, biểu diễn minh họa:
+Suppose an AS issues an opaque refresh token containing a plus sign (illustrative only):
 
 ```text
 refresh_token = "ab+C/De=="
 ```
 
-Đây chỉ là chuỗi minh họa, **không phải token ngẫu nhiên đủ mạnh**. Client gửi:
+This is strictly an illustrative string, **not a sufficiently strong random token**. The client sends:
 
 ```http
 POST /token HTTP/1.1
@@ -529,9 +529,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=ab+C/De==
 ```
 
-Bộ form decoder có thể hiểu `+` thành khoảng trắng. AS nhận giá trị `"ab C/De=="` và không tìm thấy credential phù hợp, rồi trả `invalid_grant`.
+The form decoder converts `+` into a space. The AS receives `"ab C/De=="`, finds no matching credential, and returns `invalid_grant`.
 
-Cách đúng là giao cho thư viện form encoding giá trị tham số:
+The right fix is letting a form-encoding library encode parameter values:
 
 ```http
 POST /token HTTP/1.1
@@ -541,58 +541,58 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=ab%2BC%2FDe%3D%3D
 ```
 
-Sau khi **form-decode đúng một lần**, AS nhận lại chuỗi gốc `"ab+C/De=="`. **AS vẫn phải kiểm tra** token đang hoạt động, đúng client, chưa hết hạn/thu hồi và tuân thủ chính sách refresh rotation. Encoding chính xác chỉ giúp giữ nguyên credential; không cấp thêm quyền.
+After **form-decoding exactly once**, the AS recovers `"ab+C/De=="`. **The AS must still verify** that the token is active, bound to the right client, unexpired/unrevoked, and compliant with refresh rotation policy. Proper encoding merely preserves the credential; it grants no extra permissions.
 
-Một tình huống khác: Orders API nhận JWT access token đúng `iss` và `aud`, nhưng một client đã **decode Base64url rồi ký lại/serialize lại payload** mà không phải bên phát hành. API phải từ chối nếu chữ ký không còn hợp lệ, cho dù JSON hiển thị các claims “giống nhau”.
+Another scenario: the Orders API receives a JWT access token with valid `iss` and `aud`, yet a client **Base64url-decoded and re-serialized/re-encoded the payload** without being the issuer. The API must reject it when the signature fails, even though the JSON claims "look identical".
 
-## 13. Ma trận kiểm thử encoding và charset
+## 13. Encoding and charset test matrix
 
-Dùng **token thử nghiệm**, có giả lập issuer, audience và thời hạn rõ ràng. Không ghi token production vào báo cáo test.
+Use **test tokens** with explicit test issuers, audiences, and lifetimes. Never embed production tokens in test reports.
 
-| Trường hợp | Kết quả mong đợi | Thuộc tính đang kiểm tra |
+| Test case | Expected result | Property being tested |
 | --- | --- | --- |
-| JWT compact hợp lệ trong `Authorization: Bearer` | Có thể qua bước cú pháp; tiếp tục verify token/claims | Giữ nguyên chuỗi token |
-| Chuyển JWT thành lowercase trước gửi | **Từ chối** nếu token bị biến đổi | Token phải đúng từng ký tự |
-| Thay `-` thành `+` trong JWT segment | **Từ chối** theo profile JOSE | Không trộn bảng chữ cái Base64url |
-| Thêm padding `=` vào JWT compact tùy ý | **Từ chối** khi sai cú pháp/signature profile | Không sửa JOSE representation |
-| Opaque token có `+` được form-encode thành `%2B` | AS nhận lại đúng token gốc | Phân biệt dấu cộng với dấu cách |
-| Opaque token có `+` gửi thô trong form | Credential bị đổi/không khớp; từ chối | Form decoder biến `+` thành space |
-| `Authorization: Bearer ab%2Ecd` | Không tự biến thành `ab.cd` | Header không phải URL |
-| Token chứa ký tự control/xuống dòng | **Từ chối** | Ngăn header/log injection |
-| Payload JWS được JSON serialize lại trước verify | Không chấp nhận chữ ký không khớp | Verify byte của signing input gốc |
-| JWT đúng chữ ký nhưng sai `aud` | **Từ chối** | Encoding đúng không đủ quyền truy cập |
-| JWT đúng chữ ký và audience nhưng thiếu scope | **Từ chối hành động** | Phân quyền độc lập với format |
-| Opaque token “trông như JWT” | Không suy diễn loại token chỉ từ dấu chấm | Kiểu token theo profile issuer |
-| DPoP proof có `ath` tính trên token bị sửa ký tự | **Từ chối** | Bằng chứng phải ràng buộc đúng token |
-| Claim có Unicode dạng dựng sẵn/kết hợp | Áp dụng quy tắc so sánh chính xác của profile | Không tự chuẩn hóa định danh nhạy cảm |
-| Gửi access token qua query để “dễ debug” | Không dùng thiết kế này ở protected API | Ngăn token lọt vào URL và log |
+| Valid compact JWT in `Authorization: Bearer` | Passes syntax stage; proceeds to verify token/claims | Preserves token string intact |
+| Lowercasing JWT before sending | **Reject** if token was mutated | Tokens are exact character sequences |
+| Replacing `-` with `+` in a JWT segment | **Reject** per JOSE profile | Do not mix Base64url alphabet |
+| Arbitrarily appending `=` padding to compact JWT | **Reject** when violating syntax/signature profile | Do not alter JOSE representation |
+| Opaque token with `+` form-encoded as `%2B` | AS recovers exact original token | Distinguishes plus sign from space |
+| Opaque token with `+` sent raw in a form | Credential mutated/mismatched; reject | Form decoder converts `+` to space |
+| `Authorization: Bearer ab%2Ecd` | Never becomes `ab.cd` | Header is not a URL |
+| Token containing control/newline characters | **Reject** | Prevent header/log injection |
+| JWS payload re-serialized as JSON before verify | Reject mismatched signature | Verify original signing input bytes |
+| Validly signed JWT with wrong `aud` | **Reject** | Correct encoding does not grant access |
+| Validly signed and audience-matched JWT lacking scope | **Reject action** | Authorization is independent of format |
+| Opaque token that "looks like a JWT" | Never infer token type from dots alone | Token type comes from issuer profile |
+| DPoP proof whose `ath` was hashed over an altered token | **Reject** | Proof must bind to the exact presented token |
+| Claim containing precomposed vs. decomposed Unicode | Apply profile's exact matching rules | Never auto-normalize sensitive identifiers |
+| Passing access token in query string "for easy debugging" | Prohibit this pattern on protected APIs | Prevent token leaks into URLs and logs |
 
-Một bộ test hữu ích cũng kiểm tra **response headers, log masking, giới hạn độ dài token, lỗi malformed JSON/JWT, percent-encoding lồng nhau, chữ hoa/thường và ký tự Unicode khó nhìn**. Mục tiêu là nhất quán giữa authorization server, client, API gateway và backend.
+A strong test suite also covers **response headers, log masking, token length caps, malformed JSON/JWT errors, nested percent-encoding, casing variations, and visually confusable Unicode characters**. The goal is consistency across authorization server, client, API gateway, and backend.
 
-## 14. Checklist thiết kế
+## 14. Design checklist
 
-1. **Xác định dạng token:** Đây là JWT JWS/JWE hay opaque? Thành phần nào thực sự hiểu và xác minh token?
-2. **Biểu diễn byte:** Nếu dữ liệu là văn bản, charset nào được giao thức quy định? Nếu là byte nhị phân, biểu diễn Base64url hay cách khác theo chuẩn nào?
-3. **Giữ nguyên:** Từ token response tới request API, có bước nào tự decode, trim, lowercase, normalize hoặc encode chồng lớp không?
-4. **Đúng vị trí truyền:** Bearer header, JSON body, URL query, form và cookie có được xử lý bằng bộ mã hóa phù hợp từng loại không?
-5. **JWT:** Chữ ký có được verify theo **segment gốc** và profile, sau đó mới tin claims không?
-6. **Audience/scope:** Encoding hợp lệ đã được tách khỏi kiểm tra issuer, audience, thời hạn, quyền và trạng thái thu hồi chưa?
-7. **Lưu trữ:** Token có bị đưa vào URL, console, access log, analytics, crash report hoặc clipboard không?
-8. **PoP:** Với DPoP/mTLS, hash và thumbprint có dùng đúng byte/chuỗi theo RFC và kiểm tra ràng buộc khóa không?
-9. **Unicode:** Claims/identifier có được so khớp theo contract thay vì tự chuẩn hóa vì hình thức hiển thị không?
-10. **Kiểm thử:** Có ca lỗi về dấu `+`, `=`, `%`, UTF-8, padding, malformed token và phân tích response/log chưa?
+1. **Identify token format:** Is it JWT JWS/JWE or opaque? Which component actually understands and verifies it?
+2. **Byte representation:** If text, which charset does the protocol mandate? If binary bytes, is Base64url or another standard encoding required?
+3. **Preserve verbatim:** Between token response and API request, does any step decode, trim, lowercase, normalize, or double-encode?
+4. **Match transport location:** Are Bearer headers, JSON bodies, URL queries, forms, and cookies handled by their respective proper encoders?
+5. **JWT:** Is the signature verified over the **original segments** per profile before trusting claims?
+6. **Audience/scope:** Is encoding validity separated from checking issuer, audience, expiration, permissions, and revocation state?
+7. **Storage:** Can the token land in URLs, consoles, access logs, analytics, crash reports, or clipboards?
+8. **PoP:** For DPoP/mTLS, do hashes and thumbprints use exact RFC-defined bytes/strings and check key binding?
+9. **Unicode:** Are claims/identifiers matched per contract rather than normalized based on visual appearance?
+10. **Testing:** Are failure cases covered for `+`, `=`, `%`, UTF-8, padding, malformed tokens, and response/log auditing?
 
-**Ghi nhớ:** Token encoding giải quyết **cách chuyển và truyền byte**, còn token security giải quyết **bên nào có quyền phát hành, trình và chấp nhận token**. Base64url, UTF-8 hay percent-encoding chỉ là các quy tắc biểu diễn; chúng không cấp tính bí mật hoặc tính xác thực. Muốn an toàn, phải vừa **giữ đúng chuỗi/byte theo giao thức**, vừa **xác minh token, claims, audience, scope, quyền, vòng đời và cơ chế chống lộ/phát lại**.
+**Takeaway:** Token encoding solves **how bytes are transformed and transported**, whereas token security solves **who may issue, present, and accept a token**. Base64url, UTF-8, and percent-encoding are only representation rules; they grant neither confidentiality nor authenticity. True security requires both **preserving exact protocol bytes/strings** and **verifying tokens, claims, audience, scope, permissions, lifecycle, and anti-leak/replay defenses**.
 
-## Tài liệu chuẩn để tìm hiểu thêm
+## Reference standards for further study
 
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64/Base64url, bảng chữ cái và padding.
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** JSON và UTF-8 khi trao đổi giữa hệ thống.
-- **RFC 7515 — JSON Web Signature (JWS):** signing input, Base64url và JWS Compact Serialization.
-- **RFC 7516 — JSON Web Encryption (JWE):** năm thành phần compact và cơ chế mã hóa JWE.
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, `iss`, `aud` và cấu trúc token.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer` và cú pháp `b64token`.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** yêu cầu/response token endpoint và form encoding.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64/Base64url, alphabets, and padding.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** JSON and UTF-8 interoperability.
+- **RFC 7515 — JSON Web Signature (JWS):** signing input, Base64url, and JWS Compact Serialization.
+- **RFC 7516 — JSON Web Encryption (JWE):** five compact components and JWE encryption.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, `iss`, `aud`, and token structure.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer` and `b64token` syntax.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint requests/responses and form encoding.
 - **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients:** `code_verifier`, `code_challenge`, S256.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof JWT và `ath`.
-- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** percent-encoding và các thành phần URI.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** DPoP proof JWT and `ath`.
+- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** percent-encoding and URI components.

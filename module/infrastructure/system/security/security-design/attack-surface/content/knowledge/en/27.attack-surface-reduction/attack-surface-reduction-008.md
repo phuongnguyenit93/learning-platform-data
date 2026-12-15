@@ -1,144 +1,144 @@
-# Tối thiểu hóa đặc quyền dịch vụ
+# Minimize service privilege
 
-> Chương: Attack surface reduction  
-> Đề bài: Minimize service privilege
+> Chapter: Attack surface reduction  
+> Topic: Minimize service privilege
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao quyền quá rộng của một service làm tăng bề mặt tấn công và mức độ ảnh hưởng khi service bị xâm phạm.
-- Lập bản kiểm kê danh tính dịch vụ, tài nguyên, hành động và quyền hiệu lực trên các lớp ứng dụng, cloud, hệ điều hành, container, cơ sở dữ liệu và mạng.
-- Thiết kế quyền theo nguyên tắc đặc quyền tối thiểu, giới hạn theo tài nguyên, hành động, điều kiện và thời gian.
-- Tách danh tính theo workload, môi trường và nhiệm vụ; loại bỏ credential dùng chung và quyền quản trị thường trực.
-- Kiểm chứng quyền thực tế, phát hiện quyền thừa và triển khai thay đổi có kiểm soát.
+- Explain why overly broad privileges on a service expand the attack surface and blast radius when a service is compromised.
+- Build an inventory of service identities, resources, actions, and effective permissions across application, cloud, OS, container, database, and network layers.
+- Design permissions following the principle of least privilege, scoped by resource, action, condition, and time.
+- Separate identities by workload, environment, and task; eliminate shared credentials and standing administrative privileges.
+- Verify effective permissions, detect excessive privileges, and roll out changes in a controlled manner.
 
-## 1. Vì sao phải tối thiểu hóa đặc quyền dịch vụ?
+## 1. Why minimize service privilege?
 
-Một dịch vụ thường cần truy cập dữ liệu, gọi API, ghi log, đọc cấu hình, sử dụng khóa mã hóa hoặc tương tác với một dịch vụ khác. Mỗi quyền đó tạo ra một khả năng hành động. Nếu danh tính của dịch vụ bị đánh cắp, tiến trình bị khai thác hoặc cấu hình bị thay đổi, kẻ tấn công có thể sử dụng chính những quyền hợp lệ này để mở rộng phạm vi xâm nhập.
+A service typically needs to access data, invoke APIs, write logs, read configurations, use cryptographic keys, or interact with other services. Each permission creates an action capability. If the service's identity is stolen, its process is exploited, or its configuration is altered, an attacker can leverage those very legitimate permissions to expand the compromise.
 
-Ví dụ, một dịch vụ chỉ tạo báo cáo cuối ngày nhưng chạy bằng tài khoản quản trị cơ sở dữ liệu. Khi lỗi chèn lệnh SQL xảy ra, kẻ tấn công có thể đọc dữ liệu ngoài phạm vi báo cáo, sửa bản ghi hoặc tạo tài khoản mới. Lỗ hổng ban đầu nằm ở ứng dụng; quyền quá rộng biến nó thành sự cố dữ liệu và toàn vẹn hệ thống.
+For example, a service that solely generates end-of-day reports runs under a database administrator account. When a SQL injection flaw occurs, an attacker can read data outside the reporting scope, modify records, or create new accounts. The initial vulnerability resides in the application; overly broad privilege turns it into a data and system-integrity incident.
 
-Nguyên tắc đặc quyền tối thiểu yêu cầu mỗi danh tính dịch vụ chỉ có những quyền cần thiết để hoàn thành nhiệm vụ đã xác định, trên đúng tài nguyên, trong đúng ngữ cảnh và khoảng thời gian cần thiết. Quyền phải được cấp có chủ đích, có chủ sở hữu, có căn cứ nghiệp vụ và có thể kiểm chứng.
+The principle of least privilege requires each service identity to hold only the permissions needed to complete its defined task, on the right resources, within the right context and timeframe. Permissions must be granted intentionally, with an owner, business justification, and verifiability.
 
-Tối thiểu hóa đặc quyền làm giảm khả năng khai thác sau khi xâm nhập. Nó cũng giới hạn di chuyển ngang, truy cập dữ liệu ngoài phạm vi, thay đổi cấu hình và tác động dây chuyền giữa các thành phần. Đây là một biện pháp giảm bề mặt tấn công vì nó thu hẹp tập hợp hành động mà một điểm xâm nhập có thể thực hiện.
+Minimizing privilege reduces post-compromise exploitability. It also limits lateral movement, out-of-scope data access, configuration changes, and cascading impact across components. It is an attack surface reduction measure because it narrows the set of actions reachable from a point of entry.
 
-## 2. Đặc quyền dịch vụ gồm những lớp nào?
+## 2. What layers compose service privilege?
 
-Không nên chỉ xem xét quyền IAM trên cloud. Một service có thể nhận quyền từ nhiều lớp cùng lúc; quyền hiệu lực là tổng hợp của danh tính, chính sách, nhóm, vai trò, quyền mặc định, cấu hình runtime và đường truy cập mạng.
+Do not inspect cloud IAM permissions alone. A service can inherit permissions across multiple layers simultaneously; effective privilege is the union of identity, policies, groups, roles, default permissions, runtime settings, and network paths.
 
-| Lớp | Ví dụ quyền cần xem xét | Rủi ro khi quyền quá rộng |
+| Layer | Example permissions to inspect | Risk when overly broad |
 |---|---|---|
-| Danh tính workload | Service account, managed identity, workload identity, client credential | Mạo danh service hoặc dùng credential ở workload khác |
-| Cloud IAM | Đọc/ghi object, quản lý khóa, tạo máy ảo, sửa policy | Truy cập dữ liệu hoặc chiếm quyền quản trị cloud |
-| Hệ điều hành | UID/GID, sudo, Linux capabilities, quyền file và socket | Đọc bí mật, sửa hệ thống hoặc leo thang đặc quyền |
-| Container/orchestrator | Privileged container, host namespace, Kubernetes RBAC | Thoát ranh giới container hoặc kiểm soát cluster |
-| Cơ sở dữ liệu | SELECT, INSERT, UPDATE, DELETE, DDL, quyền quản trị | Đọc, sửa, xóa dữ liệu ngoài nhiệm vụ |
-| Mạng | Kết nối inbound/outbound, quyền gọi dịch vụ nội bộ | Truy cập các dịch vụ không liên quan, di chuyển ngang |
-| Bí mật và khóa | Đọc secret, giải mã, ký, phát hành token | Lấy credential hoặc sử dụng khóa cho mục đích khác |
-| Pipeline và triển khai | Build, deploy, thay đổi hạ tầng, phát hành artifact | Biến pipeline thành đường chiếm quyền môi trường chạy |
+| Workload identity | Service accounts, managed identities, workload identities, client credentials | Service impersonation or credential reuse on other workloads |
+| Cloud IAM | Read/write objects, manage keys, create VMs, edit policies | Data access or cloud administrative takeover |
+| Operating system | UID/GID, sudo, Linux capabilities, file and socket permissions | Secret reading, system modification, or privilege escalation |
+| Container/orchestrator | Privileged containers, host namespaces, Kubernetes RBAC | Container escape or cluster control |
+| Database | SELECT, INSERT, UPDATE, DELETE, DDL, admin privileges | Reading, modifying, or deleting out-of-scope data |
+| Network | Inbound/outbound connections, permission to call internal services | Accessing unrelated services, lateral movement |
+| Secrets and keys | Read secrets, decrypt, sign, issue tokens | Stealing credentials or misusing keys |
+| Pipeline and deployment | Build, deploy, modify infrastructure, publish artifacts | Turning pipelines into paths to hijack runtime environments |
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Xác thực** xác định danh tính đang gọi.
-- **Ủy quyền** quyết định danh tính đó được phép làm gì với tài nguyên nào.
-- **Đặc quyền hiệu lực** là tập quyền thực sự có thể sử dụng sau khi hệ thống kết hợp các policy, group, role, binding, điều kiện và cấu hình runtime.
+- **Authentication** verifies the calling identity.
+- **Authorization** decides what that identity is permitted to do on which resources.
+- **Effective permissions** are the actual resulting set of usable permissions after combining policies, groups, roles, bindings, conditions, and runtime configuration.
 
-Một policy trông có vẻ hẹp vẫn có thể tạo ra quyền rộng nếu danh tính đồng thời thuộc nhóm khác, kế thừa role khác hoặc chạy trong môi trường có quyền mặc định cao. Vì vậy, kiểm tra văn bản policy là cần thiết nhưng chưa đủ.
+A seemingly narrow policy can still yield broad access if the identity also belongs to another group, inherits another role, or runs in an environment with high default privileges. Reading policy text alone is therefore necessary but insufficient.
 
-## 3. Kiểm kê danh tính và quyền hiện tại
+## 3. Inventorying identities and current permissions
 
-Bắt đầu bằng danh sách service đang hoạt động và danh tính mà mỗi service sử dụng. Không suy đoán từ tên tài khoản; hãy xác minh qua cấu hình triển khai, runtime, hệ thống IAM, log xác thực và chủ sở hữu dịch vụ.
+Start with a list of active services and the identities each uses. Do not guess from account names; verify through deployment configs, runtime state, IAM systems, auth logs, and service owners.
 
-Với từng service, thu thập tối thiểu:
+For each service, gather at minimum:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| Service và owner | Thành phần nào sử dụng danh tính? Ai chịu trách nhiệm nghiệp vụ và kỹ thuật? |
-| Môi trường | Danh tính thuộc dev, test, staging hay production? |
-| Principal | Service account, role, managed identity hay credential nào được sử dụng? |
-| Nhiệm vụ | Những thao tác nghiệp vụ nào thực sự cần thiết? |
-| Tài nguyên | Service cần truy cập bucket, bảng, queue, API, secret hay máy chủ nào? |
-| Hành động | Cần đọc, ghi, cập nhật, xóa, liệt kê, gọi hay quản trị? |
-| Điều kiện | Có thể giới hạn theo namespace, tenant, prefix, network, source identity hoặc thời gian không? |
-| Bằng chứng sử dụng | Log nào cho thấy quyền đã được dùng, vào thời điểm nào và bởi workload nào? |
-| Phụ thuộc | Thành phần nào gọi service và service gọi tiếp thành phần nào? |
-| Vòng đời | Ai phê duyệt, khi nào rà soát, và cách thu hồi quyền là gì? |
+| Service and owner | Which component uses the identity? Who is business and technical owner? |
+| Environment | Does the identity belong to dev, test, staging, or production? |
+| Principal | Which service account, role, managed identity, or credential is used? |
+| Task | Which business operations are actually required? |
+| Resources | Which buckets, tables, queues, APIs, secrets, or hosts must the service access? |
+| Actions | Does it need read, write, update, delete, list, invoke, or administer? |
+| Conditions | Can access be constrained by namespace, tenant, prefix, network, source identity, or time? |
+| Usage evidence | Which logs show the permission being used, when, and by which workload? |
+| Dependencies | Which components call this service, and which components does it call? |
+| Lifecycle | Who approves, when is it reviewed, and how are permissions revoked? |
 
-Nguồn bằng chứng thường gồm cấu hình khai báo, policy IAM, role binding, manifest triển khai, file unit của systemd, grant trong cơ sở dữ liệu, secret manager, audit log và telemetry ở runtime. Ghi lại cả quyền được khai báo lẫn quyền quan sát được sử dụng.
+Evidence sources typically include declarative configs, IAM policies, role bindings, deployment manifests, systemd unit files, database grants, secret managers, audit logs, and runtime telemetry. Record both declared permissions and observed used permissions.
 
-Log không chứng minh rằng một quyền chưa từng dùng là không cần thiết. Một tác vụ theo tháng hoặc xử lý khẩn cấp có thể ít xuất hiện. Hãy đối chiếu log với lịch nghiệp vụ, runbook, chủ sở hữu và các luồng xử lý lỗi trước khi thu hồi.
+Logs do not prove an unused permission is unneeded. A monthly job or emergency handler may appear rarely. Reconcile logs against business calendars, runbooks, owners, and error-handling flows before revoking.
 
-Không thu thập secret dạng rõ để lập kiểm kê. Chỉ ghi định danh secret, phạm vi, principal được phép đọc, mục đích và thông tin vòng đời.
+Do not collect plaintext secrets when building the inventory. Record only the secret identifier, scope, authorized reading principals, purpose, and lifecycle details.
 
-## 4. Quy trình xác định quyền tối thiểu
+## 4. Process for determining least privilege
 
-### Bước 1: Mô tả nhiệm vụ bằng hành động cụ thể
+### Step 1: Describe tasks in concrete actions
 
-Tránh mô tả chung như “service cần quyền truy cập storage”. Viết rõ service cần đọc object nào, ghi vào prefix nào, có cần liệt kê không, có cần xóa không và thao tác diễn ra trong luồng nào.
+Avoid vague descriptions like "service needs storage access." Specify which objects the service reads, which prefixes it writes to, whether listing is needed, whether deletion is needed, and in which flow operations occur.
 
-Ví dụ:
+Example:
 
-- Dịch vụ tạo báo cáo đọc dữ liệu tổng hợp từ bảng `daily_metrics`.
-- Dịch vụ ghi file kết quả vào prefix `exports/daily/`.
-- Dịch vụ gửi thông báo lên một queue cụ thể.
-- Dịch vụ không cần tạo bucket, sửa policy, xóa dữ liệu nguồn hoặc đọc secret của workload khác.
+- The reporting service reads aggregated data from table `daily_metrics`.
+- The service writes output files to prefix `exports/daily/`.
+- The service sends notifications to one specific queue.
+- The service does not need to create buckets, edit policies, delete source data, or read another workload's secrets.
 
-Danh sách hành động là cơ sở để chuyển yêu cầu nghiệp vụ thành policy có thể kiểm tra.
+An explicit action list turns business requirements into testable policies.
 
-### Bước 2: Chọn danh tính riêng cho workload
+### Step 2: Choose dedicated identities per workload
 
-Mỗi service hoặc nhóm workload có cùng ranh giới tin cậy nên có danh tính riêng. Tách danh tính giữa production và non-production, giữa các tenant có yêu cầu cô lập, và giữa các nhiệm vụ có mức rủi ro khác nhau.
+Each service or workload group sharing a trust boundary should have its own identity. Separate identities between production and non-production, between tenants needing isolation, and between tasks with differing risk profiles.
 
-Không dùng một tài khoản dịch vụ chung cho nhiều ứng dụng chỉ vì dễ cấu hình. Khi một workload bị xâm phạm, credential dùng chung khiến việc xác định nguồn truy cập và thu hồi quyền trở nên khó khăn; đồng thời mở rộng phạm vi tác động sang các workload còn lại.
+Do not share one service account across multiple applications merely for convenience. If one workload is compromised, shared credentials complicate attribution and revocation while expanding blast radius to remaining workloads.
 
-### Bước 3: Thu hẹp tài nguyên
+### Step 3: Narrow resources
 
-Ưu tiên gắn quyền với ARN, resource ID, tên bảng, queue, namespace, schema hoặc đường dẫn cụ thể. Nếu hệ thống hỗ trợ điều kiện theo tag, tenant, prefix hoặc project, dùng điều kiện đó để ràng buộc thêm.
+Prefer binding permissions to specific ARNs, resource IDs, table names, queues, namespaces, schemas, or paths. Where the platform supports conditions by tag, tenant, prefix, or project, apply them as additional constraints.
 
-Quyền trên toàn bộ tài khoản, toàn bộ project, mọi bucket hoặc mọi namespace chỉ nên tồn tại khi có lý do kỹ thuật được ghi nhận và có biện pháp bù trừ phù hợp.
+Account-wide, project-wide, all-bucket, or all-namespace permissions should exist only with documented technical justification and compensating controls.
 
-### Bước 4: Thu hẹp hành động
+### Step 4: Narrow actions
 
-Cấp đúng thao tác mà service cần. Ví dụ, service đọc báo cáo thường cần `GetObject`, không cần `PutObject`, `DeleteObject` hay quyền quản trị bucket. Service gửi thông điệp có thể cần gửi vào một queue, không cần đọc hoặc xóa mọi queue.
+Grant strictly the operations the service requires. For instance, a report reader usually needs `GetObject`, not `PutObject`, `DeleteObject`, or bucket administration. A message producer may need send access on one queue, not read or delete access across all queues.
 
-Tránh wildcard hành động như `*` hoặc nhóm quyền quản trị tổng quát. Nếu một thao tác quản trị thực sự cần thiết, tách nó thành workflow riêng, có phê duyệt và thời hạn.
+Avoid action wildcards like `*` or broad admin roles. If an administrative action is genuinely required, separate it into a distinct workflow with approval and time bounds.
 
-### Bước 5: Ràng buộc theo ngữ cảnh và thời gian
+### Step 5: Constrain by context and time
 
-Dùng các điều kiện có ý nghĩa với kiến trúc: chỉ từ workload identity đã xác thực, chỉ trong một namespace, chỉ từ endpoint riêng, chỉ cho một tenant, chỉ qua dịch vụ được chỉ định hoặc chỉ trong khoảng thời gian cấp quyền.
+Apply architecturally meaningful conditions: only from an authenticated workload identity, only within a namespace, only via a private endpoint, only for a specific tenant, only through a designated service, or only during a granted window.
 
-Quyền thường trực nên được thay bằng token ngắn hạn, role được assume có thời hạn hoặc cơ chế phê duyệt theo phiên khi nền tảng hỗ trợ.
+Standing privileges should be replaced with short-lived tokens, time-bound assumed roles, or session-based approvals where supported by the platform.
 
-### Bước 6: Kiểm tra quyền hiệu lực và trường hợp bị từ chối
+### Step 6: Verify effective permissions and denials
 
-Mô phỏng hoặc kiểm tra policy sau khi tổng hợp quyền. Xác nhận thao tác hợp lệ vẫn thành công và thao tác ngoài phạm vi bị từ chối. Kiểm tra cả đường gọi trực tiếp lẫn đường gọi qua service trung gian.
+Simulate or test policies after aggregating permissions. Confirm valid operations succeed and out-of-scope operations are denied. Check both direct calls and calls routed through intermediary services.
 
-### Bước 7: Triển khai, quan sát và rà soát
+### Step 7: Roll out, observe, and review
 
-Triển khai thay đổi theo từng service hoặc nhóm nhỏ. Theo dõi lỗi authorization, độ trễ, hàng đợi, tác vụ định kỳ và log audit. Khi hệ thống ổn định, loại bỏ policy cũ và ghi nhận chủ sở hữu, lý do, ngày rà soát tiếp theo.
+Roll out changes per service or small batch. Monitor authorization errors, latency, queues, scheduled jobs, and audit logs. Once stable, remove old policies and record owner, rationale, and next review date.
 
-## 5. Tách danh tính theo nhiệm vụ và môi trường
+## 5. Separating identities by task and environment
 
-Một service có thể có nhiều chức năng với yêu cầu quyền khác nhau. Không nên gom tất cả vào một principal nếu có thể tách thành các workload hoặc role riêng.
+A single service can perform multiple functions with distinct privilege needs. Avoid lumping everything under one principal if tasks can be split into separate workloads or roles.
 
-Ví dụ với hệ thống báo cáo:
+Example for a reporting system:
 
-| Thành phần | Quyền phù hợp | Quyền không nên có |
+| Component | Appropriate permissions | Permissions to omit |
 |---|---|---|
-| Worker đọc dữ liệu | Đọc các bảng tổng hợp được chỉ định | DDL, quản trị DB, đọc bảng bí mật |
-| Worker xuất file | Ghi vào prefix xuất báo cáo | Xóa object nguồn, sửa bucket policy |
-| Worker gửi thông báo | Gửi vào một queue cụ thể | Liệt kê hoặc xóa queue khác |
-| Job triển khai | Triển khai phiên bản ứng dụng theo pipeline | Đọc dữ liệu nghiệp vụ production |
-| Job quản trị schema | Thực hiện migration theo đợt phát hành | Được dùng làm identity runtime thường trực |
+| Data-reading worker | Read designated summary tables | DDL, DB admin, reading secret tables |
+| File-export worker | Write to export prefix | Deleting source objects, editing bucket policies |
+| Notification worker | Send to a specific queue | Listing or deleting other queues |
+| Deployment job | Deploy application versions via pipeline | Reading production business data |
+| Schema-admin job | Run migrations during release windows | Being used as a standing runtime identity |
 
-Tách nhiệm vụ giúp giảm quyền của từng thành phần và tạo ranh giới rõ ràng khi điều tra sự cố. Nếu cần một workflow kết hợp nhiều bước, mỗi bước nên dùng principal riêng hoặc token giới hạn theo tác vụ.
+Task separation minimizes each component's privileges and clarifies incident investigation boundaries. If a workflow spans multiple steps, use dedicated principals or task-scoped tokens per step.
 
-Môi trường dev không nên dùng lại credential production. Dữ liệu thử nghiệm cũng không nên tự động kế thừa quyền truy cập dữ liệu thật. Dùng danh tính và tài nguyên riêng giúp một lỗi ở môi trường thử nghiệm không trở thành đường vào production.
+Dev environments must not reuse production credentials. Test data must not automatically inherit access to real production data. Separate identities and resources prevent a test-environment flaw from becoming a path into production.
 
-## 6. Thu hẹp quyền Cloud IAM
+## 6. Narrowing Cloud IAM permissions
 
-Cloud IAM cần giới hạn đồng thời principal, action, resource và condition. Ví dụ dưới đây minh họa một role chỉ được đọc object trong prefix xuất báo cáo và liệt kê đúng prefix đó trên một bucket. Tên tài khoản, bucket và vùng là giá trị mẫu cần thay bằng định danh thực tế.
+Cloud IAM must constrain principal, action, resource, and condition simultaneously. The example below illustrates a role allowed solely to read objects in a report export prefix and list that exact prefix on a bucket. Account names, buckets, and regions are sample placeholders to replace with actual identifiers.
 
 ```json
 {
@@ -171,24 +171,24 @@ Cloud IAM cần giới hạn đồng thời principal, action, resource và cond
 }
 ```
 
-Khi áp dụng policy tương tự, cần xác minh cú pháp và ngữ nghĩa theo nhà cung cấp cloud, đặc biệt với điều kiện, resource-level permission và quyền được kế thừa. Một số thao tác không hỗ trợ giới hạn tài nguyên ở cùng mức chi tiết; khi đó cần tách role, dùng proxy có kiểm soát hoặc giảm phạm vi của dịch vụ chứa thao tác đó.
+When applying similar policies, verify syntax and semantics for your cloud provider, especially conditions, resource-level permissions, and inherited rights. Some actions do not support identical resource granularity; in those cases, split roles, introduce a controlled proxy, or narrow the scope of the service hosting that action.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Ưu tiên workload identity hoặc managed identity thay cho access key dài hạn.
-- Không cấp quyền quản trị IAM, tạo credential hoặc sửa trust policy cho service runtime nếu nhiệm vụ không yêu cầu.
-- Tách quyền đọc dữ liệu, ghi dữ liệu, mã hóa/giải mã và quản trị khóa.
-- Giới hạn quyền theo resource cụ thể và điều kiện phù hợp.
-- Rà soát quyền kế thừa từ group, permission set, organization policy và role assumption.
-- Dùng audit log và công cụ phân tích quyền để tìm policy không dùng hoặc quyền có khả năng gây tác động lớn; xác minh nghiệp vụ trước khi xóa.
+- Prefer workload identities or managed identities over long-lived access keys.
+- Do not grant IAM administration, credential creation, or trust-policy editing to runtime services unless required by their function.
+- Separate permissions for reading data, writing data, encrypting/decrypting, and managing keys.
+- Scope permissions to concrete resources and matching conditions.
+- Audit inherited permissions from groups, permission sets, organization policies, and role assumptions.
+- Use audit logs and permission analyzers to spot unused policies or high-impact rights; verify business needs before removal.
 
-Không coi một policy có ít dòng là policy an toàn. Một câu lệnh cho phép `*` có thể rộng hơn nhiều so với một policy dài có điều kiện rõ ràng.
+Do not equate a short policy with a safe policy. A single statement allowing `*` can be vastly broader than a longer policy with explicit conditions.
 
-## 7. Giới hạn quyền tiến trình trên hệ điều hành
+## 7. Restricting OS process privileges
 
-Service không nên chạy bằng `root` hoặc tài khoản quản trị nếu không cần. Tạo UID/GID riêng, chỉ cấp quyền đọc/ghi vào thư mục dữ liệu của service và giới hạn khả năng gọi lệnh đặc quyền.
+Services should not run as `root` or administrative accounts unless strictly required. Create dedicated UIDs/GIDs, grant read/write access solely to the service's data directories, and restrict execution of privileged commands.
 
-Ví dụ cấu hình systemd minh họa:
+Illustrative systemd configuration example:
 
 ```ini
 [Service]
@@ -206,21 +206,21 @@ CapabilityBoundingSet=
 ReadWritePaths=/var/lib/report
 ```
 
-Cấu hình này cần được kiểm thử với đường dẫn, thư viện và nhu cầu ghi thực tế của ứng dụng. `ProtectSystem=strict` làm hệ thống file ở chế độ chỉ đọc theo phạm vi systemd; `ReadWritePaths` mở quyền ghi cho thư mục được chỉ định. `CapabilityBoundingSet=` loại bỏ Linux capabilities khỏi tiến trình, vì vậy phải xác minh service không cần capability đặc biệt.
+Test this configuration against actual paths, libraries, and write needs of the application. `ProtectSystem=strict` mounts the filesystem read-only within systemd's scope; `ReadWritePaths` grants write access to designated directories. `CapabilityBoundingSet=` strips Linux capabilities from the process, so verify the service needs no special capabilities.
 
-Ngoài ra:
+Additionally:
 
-- Không đặt service vào nhóm có quyền đọc file cấu hình hoặc secret của workload khác.
-- Không cấp sudo không giới hạn; nếu cần lệnh quản trị, giới hạn chính xác binary, tham số và chủ sở hữu.
-- Bảo vệ file socket, PID, log và thư mục tạm theo đúng owner/group.
-- Tránh để file cấu hình có chứa credential ở chế độ đọc được bởi mọi người dùng.
-- Theo dõi tiến trình con: một service chạy bằng UID ít quyền vẫn có thể gọi chương trình khác với quyền tương đương.
+- Do not place services in groups able to read config files or secrets of other workloads.
+- Avoid unrestricted sudo; if an admin command is needed, pin exact binaries, arguments, and owners.
+- Protect socket, PID, log, and temporary files with proper ownership/group permissions.
+- Avoid world-readable config files containing credentials.
+- Monitor child processes: a low-privilege UID service can still spawn other programs with equivalent privileges.
 
-## 8. Giới hạn quyền container và Kubernetes
+## 8. Restricting container and Kubernetes privileges
 
-Container không tự động tạo ra ranh giới bảo mật hoàn chỉnh. Quyền của container phụ thuộc user trong container, Linux capabilities, namespace, volume mount, runtime và cấu hình của node.
+Containers do not automatically establish a complete security boundary. Container privileges depend on the in-container user, Linux capabilities, namespaces, volume mounts, runtime, and node configuration.
 
-Ví dụ cấu hình rút gọn:
+Condensed configuration example:
 
 ```yaml
 apiVersion: v1
@@ -252,19 +252,19 @@ spec:
           type: RuntimeDefault
 ```
 
-Đây là ví dụ minh họa; cần thay image, cấu hình volume và tham số theo workload. Nếu ứng dụng cần ghi file tạm, mount một volume riêng với quyền sở hữu phù hợp thay vì mở quyền ghi toàn bộ root filesystem.
+This is an illustrative example; customize images, volume mounts, and parameters per workload. If the application needs temporary file writes, mount a dedicated volume with proper ownership rather than leaving the entire root filesystem writable.
 
-Với Kubernetes RBAC:
+For Kubernetes RBAC:
 
-- Tạo ServiceAccount riêng trong namespace phù hợp.
-- Chỉ bật tự động mount token khi workload cần gọi Kubernetes API.
-- Nếu cần API, tạo Role với verb và resource tối thiểu; tránh ClusterRoleBinding rộng.
-- Dùng `resourceNames` khi phù hợp để giới hạn đối tượng cụ thể.
-- Không cấp `create`, `delete`, `patch` hoặc `update` cho secrets, pods, roles và service accounts nếu nhiệm vụ không yêu cầu.
-- Tránh `privileged: true`, `hostNetwork`, `hostPID`, `hostPath` và quyền thêm capability nếu chưa có phân tích rủi ro.
-- Kiểm tra cả quyền của node, admission policy và workload identity kết nối cloud.
+- Create dedicated ServiceAccounts inside appropriate namespaces.
+- Enable automatic token mounting only when the workload needs to call the Kubernetes API.
+- When API access is needed, create Roles with minimal verbs and resources; avoid broad ClusterRoleBindings.
+- Use `resourceNames` where appropriate to target specific objects.
+- Do not grant `create`, `delete`, `patch`, or `update` on secrets, pods, roles, and service accounts unless required.
+- Avoid `privileged: true`, `hostNetwork`, `hostPID`, `hostPath`, and added capabilities without risk analysis.
+- Inspect node permissions, admission policies, and cloud-linked workload identities.
 
-Ví dụ Role chỉ cho phép đọc một ConfigMap đã xác định:
+Example Role permitting read access solely to a specific ConfigMap:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -279,13 +279,13 @@ rules:
     verbs: ["get"]
 ```
 
-Không gán quyền đọc toàn bộ secrets chỉ để lấy một cấu hình. ConfigMap và Secret có mục đích khác nhau; credential phải được cấp qua secret manager hoặc cơ chế phù hợp, với quyền đọc giới hạn theo workload.
+Do not grant read access to all secrets just to fetch one configuration. ConfigMaps and Secrets serve distinct purposes; credentials must be delivered via a secret manager or proper mechanism with workload-scoped read permissions.
 
-## 9. Giới hạn quyền cơ sở dữ liệu
+## 9. Restricting database privileges
 
-Tạo database role riêng cho từng service và cấp quyền trên schema, bảng hoặc view cần thiết. Tránh dùng tài khoản owner, superuser hoặc tài khoản migration làm tài khoản runtime.
+Create dedicated database roles per service and grant access solely on required schemas, tables, or views. Avoid using owner, superuser, or migration accounts as runtime accounts.
 
-Ví dụ service báo cáo chỉ đọc một view:
+Example of a reporting service reading only a single view:
 
 ```sql
 CREATE ROLE report_reader LOGIN;
@@ -294,255 +294,254 @@ GRANT USAGE ON SCHEMA reporting TO report_reader;
 GRANT SELECT ON TABLE reporting.daily_summary TO report_reader;
 ```
 
-Ví dụ này cần được điều chỉnh theo hệ quản trị cơ sở dữ liệu, cơ chế đăng nhập và quyền mặc định của schema. Với PostgreSQL, cần kiểm tra cả quyền trên sequence, function, schema, default privileges và các role mà principal được kế thừa.
+Adapt this example to your DBMS, authentication setup, and default schema privileges. For PostgreSQL, verify permissions on sequences, functions, schemas, default privileges, and inherited roles.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng view đã giới hạn cột hoặc hàng khi service không cần toàn bộ bảng.
-- Tách role đọc, ghi và migration.
-- Chỉ cấp `INSERT`, `UPDATE` hoặc `DELETE` trên bảng cụ thể nếu luồng nghiệp vụ cần.
-- Không cấp quyền tạo extension, role, database hoặc sửa schema cho tài khoản runtime thông thường.
-- Dùng transaction và giới hạn thời gian truy vấn để giảm tác động của lỗi.
-- Rà soát quyền PUBLIC, role membership, stored procedure và quyền thực thi function.
-- Ghi log truy cập nhạy cảm theo yêu cầu bảo vệ dữ liệu và chính sách lưu trữ.
+- Use column- or row-restricted views when a service does not need full tables.
+- Separate read, write, and migration roles.
+- Grant `INSERT`, `UPDATE`, or `DELETE` only on specific tables if required by business flows.
+- Never grant extension, role, database creation, or schema alteration rights to standard runtime accounts.
+- Use transactions and query timeouts to contain fault impact.
+- Review `PUBLIC` permissions, role memberships, stored procedures, and function execution privileges.
+- Log sensitive access per data protection and retention policies.
 
-Khi service cần ghi một số cột, cân nhắc API hoặc stored procedure được thiết kế có chủ đích thay vì cấp quyền sửa toàn bộ bảng.
+When a service needs to update specific columns, consider a purpose-built API or stored procedure rather than granting table-wide write permissions.
 
-## 10. Giới hạn đường truy cập mạng
+## 10. Restricting network access paths
 
-Quyền IAM không thay thế kiểm soát mạng. Nếu service chỉ cần gọi database và một API nội bộ, giới hạn outbound tới đúng đích và cổng cần thiết. Tương tự, inbound chỉ nên mở cho caller đã xác định.
+IAM permissions do not replace network controls. If a service only needs to reach a database and one internal API, restrict outbound traffic to those destinations and ports. Similarly, open inbound only to identified callers.
 
-Kết hợp các lớp:
+Combine layers:
 
-- Network policy hoặc firewall giới hạn nguồn, đích, giao thức và cổng.
-- Service mesh hoặc API gateway xác thực workload và áp dụng authorization ở cấp dịch vụ.
-- DNS và service discovery chỉ công bố endpoint cần thiết.
-- Không cho phép mọi workload trong một subnet gọi mọi cổng nội bộ nếu không có yêu cầu.
-- Ghi nhận luồng mạng thực tế để phát hiện phụ thuộc chưa được khai báo.
+- Network policies or firewalls limiting source, destination, protocol, and port.
+- Service meshes or API gateways authenticating workloads and enforcing service-level authorization.
+- DNS and service discovery publishing only needed endpoints.
+- Avoid allowing every workload in a subnet to call every internal port without justification.
+- Log actual network flows to uncover undeclared dependencies.
 
-Allow-list mạng không chứng minh caller có quyền nghiệp vụ. Một workload nằm trong mạng tin cậy vẫn cần xác thực và ủy quyền ở tầng ứng dụng.
+A network allowlist does not prove business authorization. Workloads inside a trusted network still require authentication and resource authorization at the application layer.
 
-## 11. Quản lý secret, token và khóa
+## 11. Managing secrets, tokens, and keys
 
-Credential là phương tiện sử dụng đặc quyền. Nếu một secret có quyền rộng, bất kỳ nơi nào đọc được secret đều có thể kế thừa quyền đó.
+Credentials are the means of exercising privileges. If a secret carries broad rights, anything able to read it inherits those rights.
 
-Thiết kế tốt cần:
+Good design requires:
 
-- Cấp secret riêng cho từng service và môi trường.
-- Lưu trong secret manager hoặc hệ thống quản lý danh tính phù hợp; tránh hard-code trong source, image, log và file cấu hình công khai.
-- Cấp quyền đọc secret theo principal cụ thể.
-- Dùng token ngắn hạn và audience/scope giới hạn khi nền tảng hỗ trợ.
-- Xoay vòng credential theo mức độ nhạy cảm và khả năng vận hành.
-- Thu hồi ngay credential khi service ngừng hoạt động, nghi bị lộ hoặc thay đổi owner.
-- Tách quyền sử dụng khóa khỏi quyền quản trị vòng đời khóa.
-- Không cho service đọc toàn bộ secret store chỉ vì cần một secret.
+- Issuing separate secrets per service and environment.
+- Storing in a secret manager or appropriate identity system; avoid hardcoding in source, images, logs, and public configs.
+- Granting secret read access to specific principals.
+- Using short-lived tokens and scoped audiences/permissions where supported.
+- Rotating credentials based on sensitivity and operational feasibility.
+- Immediately revoking credentials when services retire, exposure is suspected, or owners change.
+- Separating key usage permissions from key lifecycle administration.
+- Never letting a service read an entire secret store just to obtain one secret.
 
-Khi xoay vòng, cần hỗ trợ giai đoạn chuyển tiếp có kiểm soát: phát hành credential mới, cập nhật workload, xác minh hoạt động, sau đó thu hồi credential cũ. Tránh để hai credential cùng tồn tại vô thời hạn.
+During rotation, support a controlled transition: issue the new credential, update workloads, verify health, then revoke the old credential. Avoid keeping two active credentials indefinitely.
 
-## 12. Giới hạn quyền của CI/CD và công cụ vận hành
+## 12. Restricting CI/CD and operational tooling privileges
 
-Pipeline có thể triển khai mã, đọc artifact, truy cập registry và thay đổi hạ tầng. Nếu pipeline dùng chung quyền quản trị production, một thay đổi pipeline hoặc token bị lộ có thể ảnh hưởng toàn bộ môi trường.
+Pipelines can deploy code, read artifacts, access registries, and alter infrastructure. If a pipeline shares production administrative rights, a pipeline modification or leaked token can impact the entire environment.
 
-Tách ít nhất các vai trò sau khi kiến trúc cho phép:
+Separate at least these roles where architecture permits:
 
-- Build: đọc source cần thiết, tạo artifact và đẩy artifact vào registry được chỉ định.
-- Release: xác minh artifact và tạo yêu cầu phát hành.
-- Deploy: triển khai artifact đã được phê duyệt vào đúng môi trường.
-- Infrastructure: thay đổi tài nguyên hạ tầng theo phạm vi module.
-- Runtime: chỉ có quyền cần thiết để xử lý request và dữ liệu nghiệp vụ.
+- Build: read required source, produce artifacts, and push to designated registries.
+- Release: verify artifacts and generate release requests.
+- Deploy: deploy approved artifacts into the target environment.
+- Infrastructure: modify infrastructure resources within module scope.
+- Runtime: hold only permissions needed to serve requests and business data.
 
-Dùng federated identity hoặc credential ngắn hạn cho runner. Giới hạn quyền theo repository, branch, environment và workflow. Bảo vệ secrets của production bằng approval gate và quyền truy cập riêng.
+Use federated identities or short-lived credentials for runners. Scope permissions by repository, branch, environment, and workflow. Protect production secrets behind approval gates and separate access controls.
 
-Không để service runtime có quyền sửa pipeline hoặc phát hành phiên bản mới của chính nó nếu không có yêu cầu kiến trúc rõ ràng.
+Never grant a runtime service permissions to edit its own pipeline or release new versions of itself without explicit architectural justification.
 
-## 13. Kiểm chứng quyền trước và sau thay đổi
+## 13. Verifying permissions before and after changes
 
-Một thay đổi đặc quyền chỉ được xem là hoàn tất khi có bằng chứng rằng tác vụ hợp lệ tiếp tục hoạt động và hành động ngoài phạm vi bị từ chối.
+A privilege change is complete only with evidence that valid operations continue working and out-of-scope actions are denied.
 
-Kiểm tra theo ma trận:
+Verify against a test matrix:
 
-| Nhóm kiểm tra | Ví dụ | Kết quả mong đợi |
+| Test group | Example | Expected outcome |
 |---|---|---|
-| Positive test | Đọc object trong prefix được cấp | Thành công |
-| Negative test | Đọc object ở prefix khác | Bị từ chối |
-| Negative test | Xóa object nguồn | Bị từ chối |
-| Identity isolation | Dùng identity của service A truy cập tài nguyên riêng của B | Bị từ chối |
-| Environment isolation | Identity staging truy cập tài nguyên production | Bị từ chối |
-| Expiration | Dùng token sau thời hạn | Bị từ chối |
-| Revocation | Dùng credential đã thu hồi | Bị từ chối |
-| Runtime | Kiểm tra UID, capabilities và filesystem | Khớp baseline đã phê duyệt |
-| Audit | Gọi thao tác được cho phép và bị từ chối | Có log đủ để truy vết |
+| Positive test | Read object in granted prefix | Succeeds |
+| Negative test | Read object in another prefix | Denied |
+| Negative test | Delete source object | Denied |
+| Identity isolation | Use service A's identity to access service B's private resource | Denied |
+| Environment isolation | Staging identity accessing production resource | Denied |
+| Expiration | Use expired token | Denied |
+| Revocation | Use revoked credential | Denied |
+| Runtime | Inspect UID, capabilities, and filesystem | Matches approved baseline |
+| Audit | Invoke permitted and denied actions | Logs provide full traceability |
 
-Có thể dùng policy simulator, công cụ phân tích quyền, lệnh kiểm tra RBAC, truy vấn catalog của database và audit log của nền tảng. Mỗi công cụ có giới hạn riêng; kết quả mô phỏng cần được xác nhận bằng kiểm thử trong môi trường phù hợp.
+Use policy simulators, permission analyzers, RBAC inspection commands, database catalog queries, and platform audit logs. Each tool has limitations; simulation results must be validated by testing in an appropriate environment.
 
-Không thử thao tác phá hủy trên production để chứng minh quyền bị từ chối. Dùng môi trường kiểm thử hoặc request không gây thay đổi, chẳng hạn kiểm tra authorization trước khi thực thi thao tác.
+Never test destructive actions in production to prove denial. Use test environments or non-mutating checks, such as verifying authorization prior to execution.
 
-## 14. Triển khai thay đổi an toàn
+## 14. Rolling out changes safely
 
-Thu hẹp quyền có thể làm gián đoạn một tác vụ ít xảy ra. Vì vậy, thực hiện theo từng bước có khả năng quan sát và khôi phục:
+Narrowing privileges can break infrequent jobs. Therefore, roll out incrementally with observability and recovery:
 
-1. Ghi lại policy hiện tại, principal, tài nguyên và chủ sở hữu.
-2. Xác định các thao tác hợp lệ bằng tài liệu, log, lịch job và xác nhận của owner.
-3. Tạo policy mới với phạm vi nhỏ hơn; giữ lại bản cấu hình trước thay đổi trong hệ thống quản lý phiên bản.
-4. Chạy kiểm tra tĩnh, policy simulation và positive/negative test.
-5. Triển khai trên môi trường thấp hơn hoặc một workload canary.
-6. Theo dõi lỗi authorization, job thất bại, retry, backlog và cảnh báo nghiệp vụ.
-7. Mở rộng theo từng nhóm nhỏ khi có bằng chứng ổn định.
-8. Thu hồi policy cũ, credential không còn dùng và role không còn owner.
-9. Cập nhật inventory, runbook, sơ đồ luồng và thời điểm rà soát tiếp theo.
+1. Document current policies, principals, resources, and owners.
+2. Identify valid operations via documentation, logs, job schedules, and owner confirmation.
+3. Author a narrower policy; retain the prior config in version control.
+4. Run static checks, policy simulations, and positive/negative tests.
+5. Deploy to a lower environment or canary workload.
+6. Monitor authorization errors, failed jobs, retries, backlogs, and business alerts.
+7. Expand in small batches once stability is proven.
+8. Revoke old policies, unused credentials, and unowned roles.
+9. Update inventories, runbooks, flow diagrams, and the next review date.
 
-Nếu phát sinh lỗi, xác định đúng hành động bị từ chối và resource liên quan. Chỉ bổ sung quyền hẹp cho thao tác có căn cứ. Không khắc phục bằng cách gán lại role quản trị rộng vì cách đó che khuất nguyên nhân và khôi phục toàn bộ rủi ro ban đầu.
+If errors arise, pinpoint the exact denied action and resource. Grant only the narrow missing permission for justified operations. Never fix errors by re-attaching broad admin roles, as that masks the root cause and restores all original risk.
 
-## 15. Rà soát liên tục và xử lý quyền ngoại lệ
+## 15. Continuous review and handling privilege exceptions
 
-Đặc quyền dịch vụ thay đổi theo phiên bản ứng dụng, dữ liệu, tích hợp và kiến trúc. Vì vậy, rà soát cần gắn với vòng đời service thay vì chỉ thực hiện một lần.
+Service privileges evolve with application versions, data, integrations, and architecture. Tie reviews to the service lifecycle rather than performing them once.
 
-Các thời điểm nên kích hoạt rà soát:
+Events that should trigger review:
 
-- Tạo service hoặc principal mới.
-- Thêm API, bucket, database, queue hoặc luồng dữ liệu mới.
-- Thay đổi môi trường triển khai, tenant hoặc ranh giới tin cậy.
-- Thêm quyền ghi, xóa, giải mã hoặc quản trị.
-- Thay đổi owner, nhà cung cấp hoặc mô hình xác thực.
-- Phát hiện credential bị lộ, truy cập bất thường hoặc service bị xâm phạm.
-- Service ngừng hoạt động hoặc thay thế bằng thành phần khác.
+- Creating a new service or principal.
+- Adding new APIs, buckets, databases, queues, or data flows.
+- Changing deployment environments, tenants, or trust boundaries.
+- Adding write, delete, decrypt, or admin permissions.
+- Changing owner, vendor, or authentication model.
+- Detecting leaked credentials, anomalous access, or service compromise.
+- Retiring or replacing a service.
 
-Ngoại lệ phải có người phê duyệt, lý do, phạm vi, thời hạn hết hiệu lực, biện pháp giám sát và kế hoạch loại bỏ. Không biến ngoại lệ tạm thời thành policy thường trực. Cần có cơ chế cảnh báo trước khi hết hạn và xác minh rằng quyền đã được thu hồi.
+Exceptions require an approver, rationale, scope, expiration, monitoring measures, and removal plan. Never turn temporary exceptions into permanent policies. Alert prior to expiration and verify revocation.
 
-Với quyền khẩn cấp, dùng break-glass account hoặc quy trình cấp quyền theo phiên có giám sát. Ghi lại người yêu cầu, người phê duyệt, mục đích, thao tác đã thực hiện và thời điểm thu hồi. Tài khoản khẩn cấp phải được bảo vệ và kiểm tra định kỳ.
+For emergency access, use break-glass accounts or audited session-based elevation. Record requester, approver, purpose, actions performed, and revocation timestamp. Protect and periodically test emergency accounts.
 
-## 16. Tình huống minh họa: thu hẹp quyền của dịch vụ xuất báo cáo
+## 16. Illustrative scenario: narrowing privileges of a report export service
 
-Một hệ thống có service `report-worker` chạy hàng ngày. Service đọc dữ liệu tổng hợp, tạo file CSV và gửi thông báo hoàn tất. Điều tra cấu hình cho thấy workload đang dùng một role có quyền đọc mọi bucket, ghi mọi object, xóa object, đọc secrets và sửa một số tài nguyên IAM.
+A system runs a daily `report-worker` service. It reads summary data, produces a CSV file, and sends a completion notification. Configuration inspection reveals the workload uses a role allowing reading all buckets, writing any object, deleting objects, reading secrets, and editing certain IAM resources.
 
-**Phân tích nhiệm vụ**
+**Task analysis**
 
-- Đọc một view dữ liệu tổng hợp.
-- Ghi file vào `reports-prod/exports/daily/`.
-- Gửi thông báo vào queue `report-completed`.
-- Đọc secret kết nối database được cấp riêng.
-- Không cần xóa dữ liệu, quản lý bucket, đọc secret khác hoặc thay đổi IAM.
+- Read one summary view.
+- Write files to `reports-prod/exports/daily/`.
+- Send notifications to queue `report-completed`.
+- Read a dedicated database connection secret.
+- No need to delete data, manage buckets, read other secrets, or alter IAM.
 
-**Thiết kế sau khi thu hẹp**
+**Post-reduction design**
 
-- Tạo workload identity riêng cho `report-worker`.
-- Cấp quyền đọc đúng view trong database.
-- Cấp quyền ghi vào prefix xuất báo cáo.
-- Cấp quyền gửi thông điệp vào một queue.
-- Giới hạn quyền đọc một secret cụ thể.
-- Chạy container bằng UID không đặc quyền, filesystem chỉ đọc và không cấp Linux capability.
-- Giới hạn outbound tới database, queue endpoint và secret manager cần thiết.
+- Create a dedicated workload identity for `report-worker`.
+- Grant read access solely on the database view.
+- Grant write access solely to the report export prefix.
+- Grant send permission to one queue.
+- Restrict read access to one specific secret.
+- Run the container as a non-privileged UID, read-only filesystem, and zero Linux capabilities.
+- Restrict outbound traffic to required database, queue endpoint, and secret manager.
 
-**Kiểm chứng**
+**Verification**
 
-| Kịch bản | Kết quả cần đạt |
+| Scenario | Required outcome |
 |---|---|
-| Tạo báo cáo theo lịch | Thành công |
-| Đọc view được chỉ định | Thành công |
-| Ghi file vào prefix daily | Thành công |
-| Ghi file vào prefix khác | Bị từ chối |
-| Xóa file nguồn | Bị từ chối |
-| Đọc secret của service khác | Bị từ chối |
-| Sửa policy IAM | Bị từ chối |
-| Gọi API quản trị không liên quan | Bị từ chối |
+| Generate scheduled report | Succeeds |
+| Read designated view | Succeeds |
+| Write file to daily prefix | Succeeds |
+| Write file to another prefix | Denied |
+| Delete source file | Denied |
+| Read another service's secret | Denied |
+| Modify IAM policy | Denied |
+| Call unrelated admin API | Denied |
 
-Sau khi kiểm thử, nhóm vận hành theo dõi ít nhất các chu kỳ chạy đại diện, bao gồm retry và tình huống xử lý lỗi. Khi xác nhận không còn phụ thuộc vào role cũ, nhóm thu hồi quyền rộng và cập nhật hồ sơ service.
+After testing, operations monitors across representative run cycles, including retries and error handling. Once confirming no reliance on the legacy role, broad permissions are revoked and service records updated.
 
-Điểm quan trọng của tình huống này là chuyển yêu cầu nghiệp vụ thành các hành động cụ thể, sau đó ánh xạ từng hành động sang tài nguyên và principal. Nhờ vậy, nhóm có thể giải thích vì sao mỗi quyền tồn tại và chứng minh những hành động ngoài nhiệm vụ bị chặn.
+The key takeaway is translating business requirements into concrete actions, then mapping each action to specific resources and principals. This enables explaining why each permission exists and proving out-of-scope actions are blocked.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common design errors
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Error | Consequence | Remedy |
 |---|---|---|
-| Dùng một service account cho nhiều ứng dụng | Khó truy vết và thu hồi; phạm vi ảnh hưởng lan rộng | Tách principal theo workload và môi trường |
-| Dùng quyền quản trị để tránh lỗi permission | Mọi lỗi ứng dụng có thể trở thành lỗi quản trị | Xác định action/resource thực tế rồi cấp quyền hẹp |
-| Chỉ xem policy khai báo | Bỏ sót quyền kế thừa hoặc mặc định | Kiểm tra quyền hiệu lực và role membership |
-| Chỉ dựa vào log ngắn hạn | Bỏ sót tác vụ định kỳ hiếm gặp | Đối chiếu lịch nghiệp vụ và owner |
-| Cấp wildcard vì tiện | Tăng khả năng truy cập ngoài phạm vi | Giới hạn resource, action và condition |
-| Không tách quyền runtime với migration | Service thường trực có thể sửa schema | Dùng principal migration theo đợt phát hành |
-| Credential dài hạn dùng chung | Khó thu hồi và dễ tái sử dụng | Workload identity, token ngắn hạn, secret riêng |
-| Chỉ kiểm tra positive test | Không biết hành động ngoài phạm vi có bị chặn | Bổ sung negative test |
-| Mở lại quyền quản trị khi có lỗi | Khôi phục rủi ro và che nguyên nhân | Cấp bổ sung đúng quyền gây lỗi, có thời hạn |
-| Không có owner cho ngoại lệ | Quyền tạm thời tồn tại vô hạn | Gắn owner, hạn dùng và quy trình thu hồi |
+| Sharing one service account across apps | Difficult attribution/revocation; wide blast radius | Separate principals per workload and environment |
+| Using admin privileges to avoid permission errors | Application bugs escalate to admin compromises | Identify actual actions/resources and grant narrow permissions |
+| Checking only declared policies | Misses inherited or default permissions | Inspect effective permissions and role memberships |
+| Relying solely on short-term logs | Misses rare periodic tasks | Reconcile against business schedules and owners |
+| Granting wildcards for convenience | Increases out-of-scope access | Restrict resources, actions, and conditions |
+| Mixing runtime and migration rights | Standing service can alter schemas | Use release-scoped migration principals |
+| Shared long-lived credentials | Hard to revoke and easy to reuse | Workload identities, short-lived tokens, dedicated secrets |
+| Running only positive tests | Unknown whether out-of-scope actions are blocked | Add negative tests |
+| Re-enabling admin rights on error | Restores risk and hides root cause | Add only the specific missing permission with expiry |
+| Unowned exceptions | Temporary privileges last forever | Assign owner, expiry, and revocation workflow |
 
-## 18. Chỉ số theo dõi
+## 18. Tracking metrics
 
-Dùng chỉ số để quan sát xu hướng, không biến một con số duy nhất thành bằng chứng an toàn tuyệt đối.
+Use metrics to observe trends rather than treating a single number as absolute proof of security.
 
-- Tỷ lệ service có principal riêng và owner được xác định.
-- Tỷ lệ service production không sử dụng quyền quản trị thường trực.
-- Số policy có wildcard action hoặc resource và số ngoại lệ được phê duyệt.
-- Số credential dài hạn, credential dùng chung và secret không có lịch xoay vòng.
-- Số principal có quyền nhưng không có bằng chứng sử dụng trong cửa sổ quan sát đã chọn.
-- Số quyền ngoại lệ quá hạn hoặc thiếu owner.
-- Tỷ lệ service có positive test và negative test cho các quyền quan trọng.
-- Thời gian từ khi service ngừng hoạt động đến khi credential và quyền được thu hồi.
-- Số lỗi authorization phát sinh sau mỗi đợt thu hẹp quyền.
+- Percentage of services with dedicated principals and identified owners.
+- Percentage of production services operating without standing administrative privileges.
+- Count of policies with wildcard actions or resources and approved exceptions.
+- Count of long-lived credentials, shared credentials, and secrets lacking rotation schedules.
+- Count of principals holding permissions without usage evidence over the chosen observation window.
+- Count of overdue or unowned privilege exceptions.
+- Percentage of services with both positive and negative tests for critical privileges.
+- Time from service retirement to credential and permission revocation.
+- Count of authorization errors following each privilege reduction wave.
 
-Cần phân loại theo mức độ rủi ro, loại dữ liệu và môi trường. Ví dụ, một quyền đọc dữ liệu công khai có mức tác động khác với quyền giải mã dữ liệu khách hàng hoặc sửa trust policy.
+Segment by risk tier, data type, and environment. For instance, public-data read rights carry different impact from customer-data decryption or trust-policy modification rights.
 
-## 19. Checklist áp dụng
+## 19. Implementation checklist
 
-### Kiểm kê
+### Inventory
 
-- [ ] Service có owner và mục đích nghiệp vụ rõ ràng.
-- [ ] Principal thực tế của service đã được xác minh.
-- [ ] Đã kiểm tra quyền trên cloud, OS, container, database, network và secret.
-- [ ] Đã xem quyền kế thừa và quyền hiệu lực.
-- [ ] Đã đối chiếu log với lịch job và luồng xử lý lỗi.
+- [ ] Service has clear owner and business purpose.
+- [ ] Actual service principal is verified.
+- [ ] Permissions checked across cloud, OS, container, database, network, and secrets.
+- [ ] Inherited and effective permissions inspected.
+- [ ] Logs reconciled with job schedules and error-handling flows.
 
-### Thiết kế
+### Design
 
-- [ ] Danh tính được tách theo workload và môi trường.
-- [ ] Resource được giới hạn cụ thể.
-- [ ] Action chỉ bao gồm thao tác cần thiết.
-- [ ] Condition và thời hạn được áp dụng khi phù hợp.
-- [ ] Runtime không có quyền quản trị hoặc quyền hệ điều hành dư thừa.
-- [ ] Credential được cấp riêng, bảo vệ và có vòng đời rõ ràng.
-- [ ] Quyền CI/CD được tách khỏi quyền runtime.
+- [ ] Identities separated by workload and environment.
+- [ ] Resources narrowed specifically.
+- [ ] Actions include only required operations.
+- [ ] Conditions and time bounds applied where appropriate.
+- [ ] Runtime holds no redundant admin or OS privileges.
+- [ ] Credentials issued separately, protected, and given clear lifecycles.
+- [ ] CI/CD permissions separated from runtime permissions.
 
-### Kiểm chứng và vận hành
+### Verification and operations
 
-- [ ] Positive test xác nhận nhiệm vụ hợp lệ vẫn hoạt động.
-- [ ] Negative test xác nhận thao tác ngoài phạm vi bị từ chối.
-- [ ] Đã kiểm tra môi trường, tenant và danh tính khác.
-- [ ] Có log để truy vết cả thao tác thành công và bị từ chối.
-- [ ] Có kế hoạch triển khai, theo dõi và khôi phục.
-- [ ] Ngoại lệ có owner, lý do và ngày hết hạn.
-- [ ] Quyền cũ và credential không còn dùng đã được thu hồi.
+- [ ] Positive tests confirm valid tasks continue working.
+- [ ] Negative tests confirm out-of-scope actions are denied.
+- [ ] Cross-environment, cross-tenant, and cross-identity isolation verified.
+- [ ] Logs trace both permitted and denied operations.
+- [ ] Rollout, monitoring, and rollback plans in place.
+- [ ] Exceptions have owner, rationale, and expiry date.
+- [ ] Legacy permissions and unused credentials are revoked.
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercises
 
-**Bài tập 1: Lập bản đồ quyền**
+**Exercise 1: Permission mapping**
 
-Chọn một service trong môi trường kiểm thử. Liệt kê principal, resource, action, condition, nguồn cấp quyền và bằng chứng sử dụng. Đánh dấu những quyền chưa có căn cứ nghiệp vụ.
+Select a service in a test environment. List principals, resources, actions, conditions, permission sources, and usage evidence. Flag permissions lacking business justification.
 
-**Bài tập 2: Thiết kế policy tối thiểu**
+**Exercise 2: Minimal policy design**
 
-Với service đọc dữ liệu tổng hợp và ghi file kết quả, hãy lập ma trận quyền theo database, object storage, queue, secret manager và runtime. Mỗi quyền phải gắn với một bước nghiệp vụ cụ thể.
+For a service reading summary data and writing output files, build a permission matrix across database, object storage, queue, secret manager, and runtime. Tie every permission to a specific business step.
 
-**Bài tập 3: Kiểm thử từ chối**
+**Exercise 3: Denial testing**
 
-Viết ít nhất ba trường hợp negative test: truy cập resource của service khác, thực hiện action không được cấp và sử dụng token hết hạn. Ghi nhận kết quả, log và cách xác định principal gây ra request.
+Write at least three negative test cases: accessing another service's resource, executing an ungranted action, and presenting an expired token. Record outcomes, logs, and how to trace the requesting principal.
 
-**Bài tập 4: Kế hoạch thu hồi**
+**Exercise 4: Revocation plan**
 
-Chọn một quyền rộng đang tồn tại trong môi trường thử nghiệm. Đề xuất policy thay thế, cách kiểm thử, giai đoạn canary, tiêu chí rollback và bằng chứng để xóa quyền cũ.
+Pick an existing broad permission in a test environment. Propose a replacement policy, testing approach, canary phase, rollback criteria, and evidence required to delete the legacy permission.
 
-**Tiêu chí hoàn thành**
+**Completion criteria**
 
-Người học hoàn thành khi có thể giải thích nhiệm vụ của service, chỉ ra principal và quyền hiệu lực, đề xuất phạm vi quyền tối thiểu, chứng minh thao tác hợp lệ vẫn hoạt động, chứng minh thao tác ngoài phạm vi bị từ chối và mô tả được quy trình thu hồi quyền.
+Learners finish when they can explain a service's mission, pinpoint its principal and effective permissions, propose least-privilege scope, prove valid tasks succeed, prove out-of-scope actions fail, and describe the revocation process.
 
-## Thuật ngữ
+## Glossary
 
-- **Principal:** Danh tính được hệ thống dùng để đánh giá quyền, chẳng hạn user, service account hoặc workload identity.
-- **Workload identity:** Danh tính gắn với ứng dụng hoặc workload đang chạy, thường được xác thực bằng cơ chế ngắn hạn hoặc liên kết với môi trường thực thi.
-- **Least privilege:** Nguyên tắc chỉ cấp quyền tối thiểu cần thiết để hoàn thành nhiệm vụ.
-- **Effective permissions:** Tập quyền cuối cùng có thể sử dụng sau khi kết hợp các policy, role, group, binding và điều kiện.
-- **RBAC:** Kiểm soát truy cập dựa trên vai trò.
-- **Capability:** Quyền năng đặc biệt của tiến trình trên hệ điều hành Linux.
-- **Break-glass access:** Cơ chế truy cập khẩn cấp được kiểm soát, ghi log và thu hồi sau khi sử dụng.
-- **Negative test:** Kiểm thử xác nhận một hành động không được phép thực sự bị từ chối.
+- **Principal:** Identity evaluated by the system for authorization, such as a user, service account, or workload identity.
+- **Workload identity:** Identity bound to a running application or workload, typically authenticated via short-lived credentials or execution-environment attestation.
+- **Least privilege:** Principle of granting solely the minimum permissions required to accomplish a task.
+- **Effective permissions:** Resulting set of usable permissions after combining policies, roles, groups, bindings, and conditions.
+- **RBAC:** Role-Based Access Control.
+- **Capability:** Special process privilege in the Linux operating system.
+- **Break-glass access:** Controlled emergency access mechanism that is logged and revoked after use.
+- **Negative test:** Test confirming an unauthorized action is actually denied.
 
-Tối thiểu hóa đặc quyền dịch vụ là một hoạt động liên tục. Mỗi service cần có danh tính rõ ràng, quyền gắn với nhiệm vụ, bằng chứng kiểm chứng và người chịu trách nhiệm rà soát. Khi các yếu tố này được duy trì cùng vòng đời phát triển và vận hành, một điểm xâm nhập sẽ có ít khả năng hơn để trở thành đường truy cập tới những tài nguyên không liên quan.
-
+Minimizing service privilege is an ongoing discipline. Every service requires a clear identity, task-bound permissions, verification evidence, and an accountable reviewer. When maintained alongside development and operational lifecycles, a single entry point is far less likely to become an avenue into unrelated resources.

@@ -1,152 +1,152 @@
-# Admin và auditor tách nhau — Separation of duties trong hệ thống phân quyền
+# Separating admin and auditor — Separation of duties in authorization systems
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **separation of duties (SoD)** và lý do phải **tách quyền quản trị hệ thống** khỏi **quyền kiểm toán độc lập**, không coi một role `admin` là quyền vượt mọi policy.
-2. Phân biệt **static SoD** (ngăn tổ hợp role xung đột ngay khi cấp) và **dynamic SoD** (ngăn một actor thực hiện các bước xung đột trong cùng giao dịch/quy trình).
-3. Xây dựng ma trận **admin – auditor – approver – role steward**, thiết kế quyền đọc audit, ghi nhận phát hiện và thay đổi cấu hình theo nguyên tắc **least privilege**, đúng tenant và đối tượng.
-4. Enforce SoD tại **PEP/PDP/PIP trên server**, chống tự cấp role, giả danh auditor, sửa/xóa audit trail, tự phê duyệt thay đổi và dùng đặc quyền hạ tầng vượt chính sách.
-5. Triển khai kiểm soát ở API, database, audit pipeline, approval workflow, break-glass; xây dựng code TypeScript/SQL, audit và kiểm thử fail closed, TOCTOU, multi-tenant.
+1. Explain **separation of duties (SoD)** and why **system administration permissions** must be separated from **independent auditing permissions**, never treating an `admin` role as permission to bypass all policies.
+2. Distinguish **static SoD** (preventing conflicting role combinations at assignment time) and **dynamic SoD** (preventing one actor from performing conflicting steps within the same transaction/workflow).
+3. Build an **admin – auditor – approver – role steward** matrix, and design audit-read, finding-creation, and configuration-change permissions following **least privilege**, scoped to the right tenant and object.
+4. Enforce SoD at **server-side PEP/PDP/PIP**, preventing self-assignment of roles, auditor impersonation, audit-trail tampering/deletion, self-approved changes, and infrastructure privileges bypassing policy.
+5. Implement controls across APIs, databases, audit pipelines, approval workflows, and break-glass; write TypeScript/SQL code, audits, and tests for fail closed, TOCTOU, and multi-tenancy.
 
-## 1. Vì sao admin và auditor nên tách nhau?
+## 1. Why should admin and auditor be separated?
 
-Trong một hệ thống đa tenant, **admin** thường cấu hình hệ thống, quản lý tài khoản, gán một số quyền và vận hành dịch vụ. **Auditor** kiểm tra những thay đổi đó có đúng chính sách hay không, theo dõi log, đánh giá bằng chứng và ghi phát hiện độc lập.
+In a multi-tenant system, an **admin** typically configures the system, manages accounts, assigns certain permissions, and operates the service. An **auditor** verifies whether those changes comply with policy, inspects logs, evaluates evidence, and records independent findings.
 
-Nếu một người hoặc cùng một tập credential vừa **thực hiện thay đổi**, vừa **kiểm soát toàn bộ bằng chứng về thay đổi**, khả năng phát hiện lỗi và lạm dụng sẽ giảm. Người có quyền sai có thể cố tình chỉnh sửa cấu hình rồi xóa hoặc che log liên quan.
+If one person or the same set of credentials both **executes changes** and **controls all evidence of those changes**, the ability to detect errors and abuse drops. Someone with improper permissions could intentionally alter configuration and then delete or conceal related logs.
 
-**Separation of duties** phân chia những chức năng có xung đột lợi ích để một chủ thể không thể **tự thực hiện, tự phê duyệt và tự kiểm toán** một hoạt động nhạy cảm khi chính sách yêu cầu kiểm soát độc lập.
+**Separation of duties** divides functions with conflicting interests so a single subject cannot **self-execute, self-approve, and self-audit** a sensitive activity when policy requires independent control.
 
-### Ví dụ ngắn
+### Brief example
 
-Giả sử tenant `T-A` có:
+Suppose tenant `T-A` has:
 
-- Minh: `tenant_admin`, phụ trách cấu hình và quyền thành viên.
-- Lan: `auditor`, được xem log đã phân quyền và ghi báo cáo kiểm toán.
-- Hà: `change_approver`, độc lập phê duyệt thay đổi nhạy cảm.
+- Minh: `tenant_admin`, responsible for configuration and member permissions.
+- Lan: `auditor`, permitted to view authorized logs and record audit reports.
+- Ha: `change_approver`, independently approves sensitive changes.
 
-Minh đề xuất vô hiệu hóa một rule bảo vệ dữ liệu. Policy yêu cầu Hà phê duyệt trước khi API thực hiện, và log có độ tin cậy được gửi tới vùng lưu trữ mà Minh **không thể sửa/xóa**. Lan có thể kiểm tra ai đề xuất, ai phê duyệt, những gì thật sự được cập nhật và có phát sinh lỗi hay không.
+Minh proposes disabling a data-protection rule. Policy requires Ha to approve before the API executes, and reliable logs are sent to storage that Minh **cannot modify or delete**. Lan can inspect who proposed, who approved, what was actually updated, and whether errors occurred.
 
-**Điểm mấu chốt:** Auditor không nhất thiết là người phê duyệt mọi thay đổi. Trong mô hình này, approver là vai trò riêng để vừa bảo toàn **tính độc lập của kiểm toán**, vừa tránh để auditor có quyền thay đổi hệ thống họ đang kiểm tra.
+**Key takeaway:** An auditor is not necessarily the approver for every change. In this model, the approver is a separate role both to preserve **audit independence** and to avoid giving the auditor power to modify the system they are auditing.
 
-### SoD là một lớp authorization, không chỉ là biểu đồ nhân sự
+### SoD is an authorization layer, not merely an org chart
 
 ~~~text
-Subject:  Minh, tenant_admin tại T-A
+Subject:  Minh, tenant_admin in T-A
 Action:   tenant.securitySetting.update
-Resource: cấu hình bảo mật C-1 của T-A
-Context:  change request CR-18, approval còn hiệu lực
+Resource: security setting C-1 of T-A
+Context:  change request CR-18, valid approval
 
-PERMIT khi:
-  Minh có quyền update ở T-A
-  AND C-1 thật sự thuộc T-A
-  AND CR-18 áp đúng phiên bản/nội dung thay đổi
-  AND approver là người khác và có quyền phê duyệt
-  AND audit obligation có thể được thực hiện đáng tin
-  AND các ràng buộc khác đều đạt
+PERMIT when:
+  Minh has update permission in T-A
+  AND C-1 genuinely belongs to T-A
+  AND CR-18 matches exact version/change content
+  AND approver is a different person with approval authority
+  AND audit obligation can be reliably fulfilled
+  AND all other constraints pass
 
-Minh không được dùng quyền admin để giả mình là auditor,
-tự xác nhận CR-18 hay xóa audit event.
+Minh must not use admin rights to impersonate an auditor,
+self-confirm CR-18, or delete audit events.
 ~~~
 
-SoD gắn với **subject – action – resource – context**, RBAC/ABAC, tenant, đối tượng và vòng đời giao dịch. Đăng nhập thành công chỉ giúp biết **ai đang gọi**; nó không tự cấp quyền thực hiện các hành động có xung đột.
+SoD ties into **subject – action – resource – context**, RBAC/ABAC, tenants, objects, and transaction lifecycles. A successful login only reveals **who is calling**; it never grants permission to perform conflicting actions.
 
-## 2. Phân biệt vai trò và nhiệm vụ
+## 2. Distinguishing roles and duties
 
-Một thiết kế tối thiểu có thể gồm:
+A minimal design may include:
 
-| Role | Nhiệm vụ chính | Quyền thường được xem xét cấp | Không nên mặc nhiên có |
+| Role | Primary duty | Permissions typically considered | Should not hold by default |
 | --- | --- | --- | --- |
-| `tenant_admin` | Vận hành tenant và cấu hình được ủy quyền | `tenant.settings.read`, `tenant.settings.update`, `membership.invite` | Sửa/xóa audit gốc, tự cấp mọi role, tự duyệt thay đổi nhạy cảm |
-| `auditor` | Đánh giá độc lập, tra cứu bằng chứng, lập phát hiện | `audit.events.read`, `audit.finding.create` | Sửa security settings, sửa/xóa audit events, tự thay đổi policy đang được kiểm toán |
-| `change_approver` | Phê duyệt các change request phù hợp hạn mức/phạm vi | `change.approve` | Trở thành người yêu cầu và tự phê duyệt cùng change |
-| `security_role_steward` | Quản trị quy trình cấp role nhạy cảm được ủy quyền | `privilegedRole.request` hoặc `privilegedRole.grant` theo kiểm soát riêng | Vượt SoD, tự cấp quyền không được phép, sửa log |
-| `viewer` | Đọc dữ liệu thông thường trong phạm vi được cấp | `tenant.settings.read` hoặc quyền đọc phù hợp | Admin write, audit investigation, role grant |
+| `tenant_admin` | Operate tenant and delegated configuration | `tenant.settings.read`, `tenant.settings.update`, `membership.invite` | Modify/delete raw audits, grant arbitrary roles, self-approve sensitive changes |
+| `auditor` | Independent assessment, evidence lookup, filing findings | `audit.events.read`, `audit.finding.create` | Modify security settings, modify/delete audit events, alter policy under audit |
+| `change_approver` | Approve change requests within limits/scope | `change.approve` | Become requester and self-approve the same change |
+| `security_role_steward` | Govern sensitive role-grant workflows as delegated | `privilegedRole.request` or `privilegedRole.grant` under separate controls | Bypass SoD, grant disallowed self-permissions, alter logs |
+| `viewer` | Read ordinary data within granted scope | `tenant.settings.read` or appropriate read rights | Admin writes, audit investigations, role grants |
 
-Đây là một **ma trận minh họa**, không có role “chuẩn” áp dụng cho mọi doanh nghiệp. Trong môi trường nhỏ, một người có thể mang nhiều nhiệm vụ vào các thời điểm khác nhau, nhưng phải có **quy tắc xung đột, điều kiện kích hoạt, phê duyệt và audit** tương ứng.
+This is an **illustrative matrix**, not a "standard" role set for every enterprise. In small environments, one person may wear multiple hats at different times, provided corresponding **conflict rules, activation conditions, approvals, and audits** exist.
 
-### Auditor đọc audit log, không phải sở hữu log
+### Auditors read audit logs; they do not own the logs
 
-Hệ thống nên phân biệt:
+The system should separate:
 
 ~~~text
-audit.events.read       -> đọc sự kiện trong scope được phép
-audit.finding.create    -> tạo nhận xét/phát hiện độc lập
-audit.report.publish    -> công bố báo cáo theo quy trình
+audit.events.read       -> read events within authorized scope
+audit.finding.create    -> create independent observations/findings
+audit.report.publish    -> publish reports via workflow
 
-audit.events.append     -> chỉ audit ingestion service đáng tin
-audit.events.update     -> không mở qua API thông thường
-audit.events.delete     -> không mở qua API thông thường
-audit.retention.change  -> quy trình chuyên biệt, hai bên kiểm soát
+audit.events.append     -> only trusted audit ingestion service
+audit.events.update     -> never exposed via normal APIs
+audit.events.delete     -> never exposed via normal APIs
+audit.retention.change  -> specialized workflow, dual control
 ~~~
 
-Một auditor có thể sửa **bản nháp báo cáo của chính mình** theo policy, nhưng không được **sửa bằng chứng gốc**. Admin có thể truy cập một số metadata vận hành để khắc phục sự cố, song **không đồng nghĩa được đọc tất cả nội dung điều tra hoặc xóa dấu vết**.
+An auditor may edit **their own report drafts** per policy, but must never **alter raw evidence**. An admin may access certain operational metadata to troubleshoot incidents, yet **that does not grant access to all investigation content or deleting trails**.
 
-## 3. SoD khác least privilege và deny by default thế nào?
+## 3. How does SoD differ from least privilege and deny by default?
 
-Ba nguyên tắc hỗ trợ nhau:
+The three principles reinforce one another:
 
-| Nguyên tắc | Mục tiêu | Ví dụ |
+| Principle | Objective | Example |
 | --- | --- | --- |
-| **Least privilege** | Mỗi role chỉ có permission cần thiết | Admin tenant không có `audit.events.delete` |
-| **Separation of duties** | Ngăn một actor kiểm soát các bước xung đột | Người đề xuất change không được tự approve change đó |
-| **Deny by default** | Thiếu Permit cuối cùng thì không thực thi | Function `audit.events.update` không có rule Allow nên bị chặn |
+| **Least privilege** | Each role gets only necessary permissions | Tenant admin lacks `audit.events.delete` |
+| **Separation of duties** | Prevent one actor from controlling conflicting steps | Change proposer cannot self-approve that change |
+| **Deny by default** | Without a final Permit, do not execute | Function `audit.events.update` has no Allow rule so it is blocked |
 
-SoD không giải quyết toàn bộ authorization. Một auditor hợp lệ ở `T-A` vẫn không được truy cập log `T-B` nếu chưa có phạm vi ủy quyền phù hợp. Một admin được phép sửa cấu hình không được sửa mọi field trong tài liệu nhạy cảm hoặc tự chuyển ownership của khách hàng khác.
+SoD does not solve all of authorization. A valid auditor in `T-A` still cannot access `T-B` logs without proper authorization scope. An admin permitted to edit settings cannot edit every field in sensitive records or transfer ownership of another customer's assets.
 
-## 4. Static SoD: tách tổ hợp role xung đột
+## 4. Static SoD: separating conflicting role combinations
 
-**Static SoD (SSoD)** được kiểm tra **khi gán/duy trì role**. Một chính sách có thể cấm user giữ đồng thời `tenant_admin` và `auditor` **trong cùng tenant và phạm vi kiểm toán**.
+**Static SoD (SSoD)** is checked **when assigning/maintaining roles**. A policy may forbid a user from simultaneously holding `tenant_admin` and `auditor` **in the same tenant and audit scope**.
 
 ~~~text
-SSoD ví dụ:
+Example SSoD:
   NOT (
     activeRole(user, T-A, tenant_admin)
     AND activeRole(user, T-A, auditor)
   )
 ~~~
 
-Nếu Minh đang là `tenant_admin` active tại `T-A`, một yêu cầu gán `auditor` cho Minh tại chính `T-A` phải bị từ chối hoặc đi qua quy trình chuyển nhiệm vụ **thu hồi role cũ, vô hiệu hóa session cũ, hoàn tất điều kiện thời gian chờ nếu cần, rồi mới cấp role mới**.
+If Minh is an active `tenant_admin` in `T-A`, a request to assign `auditor` to Minh in `T-A` must be rejected or routed through a role-transition workflow that **revokes the old role, invalidates old sessions, satisfies any cooling-off period if needed, and only then grants the new role**.
 
-### Phạm vi xung đột quan trọng
+### Conflict scope matters
 
-Giả sử Minh là admin `T-A` nhưng được đề xuất làm auditor `T-B`:
+Suppose Minh is admin in `T-A` and is nominated as auditor for `T-B`:
 
-- Với chính sách **SoD chỉ theo tenant**, việc có hai role ở hai tenant có thể hợp lệ.
-- Nếu Minh có quyền **hạ tầng toàn hệ thống** cho phép sửa dữ liệu/log của `T-B`, việc làm auditor `T-B` vẫn có thể không độc lập, dù role ứng dụng không trùng.
-- Nếu kiểm toán cần độc lập ở **cấp toàn công ty hoặc platform**, policy có thể cấm một tổ hợp role rộng hơn phạm vi tenant.
+- Under a **tenant-only SoD policy**, holding two roles across two tenants may be valid.
+- If Minh holds **platform-wide infrastructure permissions** allowing him to alter `T-B` data/logs, acting as `T-B`'s auditor is still not independent, even if application roles do not overlap.
+- If auditing requires independence at the **company or platform level**, policy may prohibit combinations broader than a single tenant.
 
-Do đó, phải xác định **xung đột tại mức tenant, tổ chức, tài nguyên, nhóm dịch vụ hay platform**, thay vì chỉ so hai chuỗi role.
+Therefore, specify whether conflicts operate at the **tenant, organization, resource, service-group, or platform** level rather than comparing two role strings.
 
-### Role hierarchy và group assignment
+### Role hierarchy and group assignments
 
-Nếu `platform_admin` kế thừa permission của `tenant_admin`, hoặc group `operations` cấp ngầm `audit.events.admin`, SoD phải đánh giá **quyền hiệu lực** sau role hierarchy/group membership. Chỉ kiểm tra hai role được gán trực tiếp có thể bỏ sót quyền tương đương xuất phát từ role khác.
+If `platform_admin` inherits `tenant_admin` permissions, or an `operations` group implicitly grants `audit.events.admin`, SoD must evaluate **effective permissions** after role hierarchy/group membership. Checking only directly assigned roles can miss equivalent privileges inherited from another role.
 
-### Role theo thời gian
+### Time-bound roles
 
-Role bị suspended hoặc hết hạn không còn là assignment active. Tuy nhiên, **chỉ xóa role trong database chưa chắc chặn được session/token cũ** nếu token đang mang claim quyền lâu hạn. Quy trình chuyển nhiệm vụ cần thu hồi session, cache hoặc token theo cơ chế phù hợp.
+Suspended or expired roles are no longer active assignments. However, **deleting a role row in the database does not necessarily stop old sessions/tokens** if tokens carry long-lived permission claims. Role transitions must revoke sessions, caches, or tokens via an appropriate mechanism.
 
-## 5. Dynamic SoD: tách người thực hiện các bước của cùng giao dịch
+## 5. Dynamic SoD: separating actors across steps of the same transaction
 
-**Dynamic SoD (DSoD)** xét **ai đã làm những bước nào trong một giao dịch**, thường khi chạy action thực tế.
+**Dynamic SoD (DSoD)** evaluates **who performed which steps in a transaction**, typically when executing real actions.
 
-Ví dụ workflow nhạy cảm:
+Sensitive workflow example:
 
 ~~~mermaid
 flowchart TD
-    A["Minh tạo change request CR-18"] --> B["Pending independent approval"]
-    B --> C{"Approver khác người yêu cầu và đủ quyền?"}
-    C -->|Không| X["Deny / không thực thi"]
-    C -->|Có| D["Hà phê duyệt đúng change/version"]
-    D --> E["Admin PEP kiểm lại role + approval + status"]
+    A["Minh creates change request CR-18"] --> B["Pending independent approval"]
+    B --> C{"Approver differs from requester and has permission?"}
+    C -->|No| X["Deny / do not execute"]
+    C -->|Yes| D["Ha approves exact change/version"]
+    D --> E["Admin PEP rechecks role + approval + status"]
     E --> F{"Final Permit?"}
-    F -->|Không| X
-    F -->|Có| G["Commit thay đổi + audit/outbox"]
-    G --> H["Lan (auditor) xem bằng chứng và ghi finding"]
+    F -->|No| X
+    F -->|Yes| G["Commit change + audit/outbox"]
+    G --> H["Lan (auditor) inspects evidence and logs finding"]
 ~~~
 
-Một actor có thể đồng thời có **permission đề xuất và permission phê duyệt** trong các quy trình khác nhau, nhưng policy **cấm người đó tự phê duyệt change của mình**. Đây là DSoD, ngay cả khi không áp dụng SSoD ở cấp role.
+An actor may simultaneously hold **both propose and approve permissions** across different workflows, yet policy **forbids them from self-approving their own change**. That is DSoD, even when SSoD is not applied at the role level.
 
 ~~~text
 PERMIT change.approve IF
@@ -155,78 +155,78 @@ PERMIT change.approve IF
   AND hasPermission(actor, change.tenantId, change.approve)
   AND change.status == pending
   AND change.requestedBy != actor.id
-  AND change content/hash/version đúng bản cần phê duyệt
-  AND actor không bị loại vì xung đột lợi ích bổ sung
+  AND change content/hash/version matches exact version to approve
+  AND actor not excluded by additional conflicts of interest
 
-ELSE: không phê duyệt.
+ELSE: do not approve.
 ~~~
 
-**Không so `displayName` hay email thay cho ID bất biến** để xác định hai người độc lập. Khi có impersonation, delegation hoặc service account, phải kiểm tra **actor thực**, **effective subject**, người ủy quyền và những ràng buộc liên quan; nếu không một admin có thể hành động hai lần dưới hai danh tính biểu kiến.
+**Never compare `displayName` or email instead of immutable IDs** to determine two independent people. When impersonation, delegation, or service accounts exist, check **real actor**, **effective subject**, delegator, and related constraints; otherwise an admin could act twice under two apparent identities.
 
-### Maker–checker khác auditor độc lập
+### Maker–checker differs from independent auditor
 
-Người **checker/approver** có thể là Hà, chịu trách nhiệm cho phép thực thi thay đổi. Người **auditor** là Lan, đánh giá sau đó bằng chứng và chất lượng kiểm soát. Có thể cần tách cả ba: **maker – checker – auditor**.
+The **checker/approver** may be Ha, responsible for authorizing the change to execute. The **auditor** is Lan, who afterward evaluates the evidence and control quality. All three may need separation: **maker – checker – auditor**.
 
-Một công ty có thể cho auditor tham gia phê duyệt trong trường hợp đặc biệt, nhưng nếu vậy cần đánh giá lại **tính độc lập của người kiểm toán chính hoạt động họ đã phê duyệt**. Không mặc định auditor phải ký duyệt mọi thao tác admin.
+A company might involve an auditor in approvals in special cases, but must then reassess **the independence of someone auditing an activity they approved**. Do not assume auditors should sign off on every admin operation.
 
-## 6. Các xung đột cụ thể giữa admin và auditor
+## 6. Specific conflicts between admin and auditor
 
-| Hành động nhạy cảm | Nguy cơ nếu cùng actor kiểm soát | Quy tắc đề xuất |
+| Sensitive action | Risk if controlled by same actor | Recommended rule |
 | --- | --- | --- |
-| Thay đổi security policy | Tự mở quyền rồi hợp thức hóa bằng báo cáo | Admin triển khai theo approval độc lập, auditor chỉ kiểm bằng chứng |
-| Cấp role `auditor` | Admin tự nhận danh tính auditor để che giấu hành vi | Role steward/approval riêng, kiểm SSoD |
-| Cấp role `tenant_admin` | Auditor tự mở quyền thay đổi hệ thống mình kiểm toán | Kiểm conflict cả role trực tiếp và thừa kế |
-| Xóa/sửa audit log | Che dấu thao tác trái quyền | Không cấp update/delete; lưu bất biến và phân quyền storage |
-| Đổi retention audit | Rút ngắn thời gian giữ bằng chứng | Policy thay đổi retention riêng, review độc lập, audit |
-| Đổi đồng hồ hệ thống | Làm sai timestamp hoặc trật tự sự kiện | Nguồn thời gian đáng tin, phát hiện lệch, hạn chế quyền |
-| Thay log pipeline | Có thể tạm ngừng ghi log trước hành động nhạy cảm | Phân quyền triển khai, health/alert, kiểm soát phá hủy |
-| Tự approve change | Vô hiệu hóa kiểm soát hai người | DSoD: requester khác approver |
-| Sửa finding/report sau khi công bố | Che bỏ kết luận | Version/append-only publication, quyền sửa theo workflow |
-| Impersonate auditor | Dùng quyền read investigation hoặc tạo finding giả | Impersonation có scope, actor thật, audit, thường cấm cho admin |
-| Quản trị KMS của audit | Đọc/sửa/giả mạo chuỗi sự kiện qua quyền kỹ thuật | Tách key/storage operator và audit reader, least privilege |
+| Changing security policy | Open permissions and legitimize via report | Admin deploys per independent approval, auditor only inspects evidence |
+| Granting `auditor` role | Admin assumes auditor identity to hide actions | Separate role steward/approval, check SSoD |
+| Granting `tenant_admin` role | Auditor grants self ability to alter audited system | Check conflicts on both direct and inherited roles |
+| Deleting/editing audit logs | Cover up unauthorized operations | Grant no update/delete; store immutably and separate storage permissions |
+| Changing audit retention | Shorten evidence retention window | Separate retention-change policy, independent review, audit |
+| Changing system clock | Falsify timestamps or event ordering | Trusted time source, drift detection, restrict privileges |
+| Altering log pipeline | Temporarily pause logging before sensitive actions | Separate deployment permissions, health/alerts, tamper controls |
+| Self-approving changes | Neutralize two-person control | DSoD: requester differs from approver |
+| Editing findings/reports after publication | Hide conclusions | Versioned/append-only publication, workflow-controlled edits |
+| Impersonating auditor | Use investigation read access or fabricate findings | Scoped impersonation, real actor, audit, usually forbidden for admins |
+| Administering audit KMS | Read/alter/forge event chain via technical privileges | Separate key/storage operators from audit readers, least privilege |
 
-**Tách role trong database ứng dụng là chưa đủ** nếu admin vẫn nắm credential trực tiếp để `DELETE FROM audit_events`, quản lý toàn bộ bucket log hoặc thay khóa ký mà không có kiểm soát độc lập.
+**Separating roles in the application database is insufficient** if the admin still holds direct credentials to run `DELETE FROM audit_events`, manage the entire log bucket, or rotate signing keys without independent control.
 
-## 7. Tách quyền ở ứng dụng **và** hạ tầng
+## 7. Separating permissions in both application **and** infrastructure
 
-Một thiết kế thực tế phải xét nhiều tầng:
+A realistic design spans multiple layers:
 
-| Tầng | Admin có thể cần | Auditor có thể cần | Tách quyền ra sao? |
+| Layer | Admin may need | Auditor may need | How to separate permissions? |
 | --- | --- | --- | --- |
-| Application API | Quản lý cấu hình/tenant member trong scope | Tra cứu audit events, tạo finding | Tách action, PEP theo tenant |
-| Identity/IAM | Đề xuất gán role thông thường | Không tự gán admin/auditor | Role steward và cấp quyền nhạy cảm độc lập |
-| Database | Sửa bảng cấu hình cần thiết | Read-only view log được phân quyền | Không cấp DB owner/superuser chung cho vai trò này |
-| Audit collector | Gửi sự kiện hoặc kiểm pipeline health | Tra cứu bằng chứng đã xác minh | Ingestion append-only, reader riêng |
-| Object storage | Khả năng vận hành bucket app | Đọc log theo quyền | Retention lock/WORM theo yêu cầu, không để admin xóa |
-| KMS/key management | Key ứng dụng trong scope | Không tự có quyền giải mã mọi secret | Tách quyền dùng/đổi/xóa khóa audit và approval |
-| Monitoring | Sửa một phần alert vận hành theo policy | Xem alert, xác nhận phát hiện | Audit mọi thay đổi rule cảnh báo |
-| Incident response | Break-glass hạn chế khi sự cố | Independent review hậu sự cố | TTL, giám sát và không làm mất bằng chứng |
+| Application API | Manage settings/tenant members in scope | Query audit events, create findings | Separate actions, tenant-scoped PEP |
+| Identity/IAM | Propose ordinary role grants | Never self-grant admin/auditor | Independent role steward and sensitive-grant controls |
+| Database | Edit necessary config tables | Read-only view of authorized logs | Never grant DB owner/superuser to these roles |
+| Audit collector | Emit events or check pipeline health | Query verified evidence | Append-only ingestion, separate reader |
+| Object storage | Operate app buckets | Read authorized logs | Retention lock/WORM as required, prevent admin deletion |
+| KMS/key management | App keys in scope | Never automatically decrypt all secrets | Separate use/rotate/delete rights on audit and approval keys |
+| Monitoring | Adjust certain operational alerts per policy | View alerts, verify findings | Audit every alert-rule change |
+| Incident response | Limited break-glass during incidents | Independent post-incident review | TTL, monitoring, preserve evidence |
 
-Không phải công nghệ nào cũng có khả năng bất biến mạnh. **WORM/retention lock, object versioning, append-only APIs và remote replication** đều có giới hạn/tham số khác nhau. Phải thiết kế theo đối thủ có thể có quyền gì: application admin, database owner, cloud storage admin hay quản trị viên gốc toàn hạ tầng.
+Not every technology offers strong immutability. **WORM/retention locks, object versioning, append-only APIs, and remote replication** each have distinct limitations and parameters. Design against the adversary's actual capabilities: application admin, database owner, cloud storage admin, or global root infrastructure admin.
 
-### Tại sao “admin không có nút Delete Log” vẫn chưa đủ?
+### Why "admin has no Delete Log button" is not enough
 
-Nếu admin có quyền database superuser hoặc quyền sửa cấu hình collector, họ có thể:
+If an admin has database superuser privileges or collector-configuration rights, they can:
 
-1. Vô hiệu hóa ghi audit.
-2. Thực hiện change trái quyền.
-3. Xóa hoặc chỉnh dòng log.
-4. Bật lại audit và quan sát UI như không có sự cố.
+1. Disable audit logging.
+2. Execute unauthorized changes.
+3. Delete or edit log rows.
+4. Re-enable auditing and watch the UI as if nothing happened.
 
-Vì vậy, ranh giới độc lập nên nằm ở **credential và quyền hạ tầng**, không chỉ UI. Các cơ chế phát hiện gián đoạn logging và kiểm tra tính toàn vẹn phải ngoài quyền đơn phương của người bị kiểm toán.
+Therefore, the independence boundary must sit at **credentials and infrastructure privileges**, not just the UI. Mechanisms detecting logging gaps and verifying integrity must remain outside the unilateral control of the audited admin.
 
-## 8. Audit trail đáng tin không đồng nghĩa “không ai có thể gian lận”
+## 8. A trustworthy audit trail does not mean "nobody can commit fraud"
 
-Một audit trail hữu ích nên trả lời:
+A useful audit trail should answer:
 
-- **Ai** thực hiện request: actor thực, effective subject nếu có?
-- **Làm gì**: action/permission chuẩn, resource, tenant, field?
-- **Theo policy nào**: version, rule, effect, reason code?
-- **Được ai phê duyệt**: change request, approver, thời hạn?
-- **Thực thi ra sao**: ghi DB thành công, conflict hay hoàn toàn không chạy?
-- **Bằng chứng có thể bị sửa không**: ai có quyền append, read, change retention, delete?
+- **Who** made the request: real actor, effective subject if any?
+- **What** was done: canonical action/permission, resource, tenant, fields?
+- **Under which policy**: version, rule, effect, reason code?
+- **Approved by whom**: change request, approver, expiration?
+- **How it executed**: DB write succeeded, conflicted, or never ran?
+- **Can evidence be altered**: who can append, read, change retention, delete?
 
-### Mô hình dữ liệu sự kiện
+### Event data model
 
 ~~~json
 {
@@ -248,13 +248,13 @@ Một audit trail hữu ích nên trả lời:
 }
 ~~~
 
-Sự kiện này là ví dụ. Không ghi token, password, private key hoặc toàn bộ giá trị secret vào log. Nếu cần chứng minh chính xác thay đổi, có thể ghi **hash/digest của diff đã chuẩn hóa**, version hoặc đường dẫn tới bản ghi change được lưu có kiểm soát; digest không nên được xem là cách bảo mật nội dung có độ entropy thấp.
+This event is an example. Never log tokens, passwords, private keys, or full secret values. When exact change proof is needed, log a **hash/digest of the canonicalized diff**, version, or pointer to a controlled change record; digests should not be treated as confidentiality protection for low-entropy content.
 
-### Decision và execution outcome khác nhau
+### Decision and execution outcome are different
 
 ~~~text
 Authorization decision: Permit
-Execution outcome:    Conflict (không commit)
+Execution outcome:    Conflict (not committed)
 
 Authorization decision: Deny
 Execution outcome:    NotExecuted
@@ -263,27 +263,27 @@ Authorization decision: Permit
 Execution outcome:    Succeeded
 ~~~
 
-Một log chỉ ghi “đã Permit” **không chứng minh thay đổi đã commit**. Auditor phải đối chiếu kết quả thực thi, version dữ liệu và event pipeline để đánh giá bằng chứng.
+A log saying only "Permitted" **does not prove the change committed**. Auditors must cross-check execution outcomes, data versions, and event pipelines to evaluate evidence.
 
-### Append-only, WORM và hash-chain
+### Append-only, WORM, and hash chains
 
-- **Append-only interface:** collector cho ghi thêm, không expose API sửa/xóa event đã nhận.
-- **WORM/retention lock:** hạn chế thay đổi/xóa bản ghi trong thời gian được đặt theo năng lực storage, quyền và cấu hình.
-- **Hash chain/signature:** giúp *phát hiện* chỉnh sửa hoặc thay thứ tự các event nếu khóa/điểm kiểm chứng được quản lý độc lập.
-- **Independent replication/anchoring:** đưa hash root hoặc bản sao tới vùng nằm ngoài quyền admin bị kiểm toán.
-- **Monitoring:** cảnh báo log ingestion bị tắt, thay đổi retention, mất chuỗi sequence hoặc lệch đồng hồ.
+- **Append-only interface:** collector accepts appends, exposes no API to update/delete received events.
+- **WORM/retention lock:** restricts modifying/deleting records during the retention window per storage capabilities, permissions, and configuration.
+- **Hash chain/signatures:** help *detect* tampering or reordering of events if keys/verification anchors are managed independently.
+- **Independent replication/anchoring:** push root hashes or replicas to a zone outside the audited admin's control.
+- **Monitoring:** alert on disabled log ingestion, retention changes, sequence gaps, or clock skew.
 
-**Hash chain riêng lẻ không bảo đảm không thể xóa log**: nếu một actor có quyền sửa cả log, hash root và khóa thì họ có thể dựng lại chuỗi giả. Đảm bảo phụ thuộc vào **phân tách quyền quản trị, khóa, nguồn kiểm chứng và cơ chế lưu trữ**.
+**A hash chain alone does not prevent log deletion**: if an actor can edit the logs, root hash, and keys, they can rebuild a forged chain. Assurance depends on **separating admin privileges, keys, verification anchors, and storage mechanisms**.
 
-## 9. Kiến trúc quản trị và kiểm toán độc lập
+## 9. Independent governance and auditing architecture
 
 ~~~mermaid
 flowchart LR
     A["Tenant Admin"] -->|Change request| C["Admin API / PEP"]
-    P["Independent Approver"] -->|Approve theo scope| W["Change Workflow"]
+    P["Independent Approver"] -->|Approve per scope| W["Change Workflow"]
     C --> D["PDP: RBAC + SoD + tenant + approval"]
     W --> D
-    D -->|Permit cuối cùng| S["Config Service + DB"]
+    D -->|Final Permit| S["Config Service + DB"]
     S -->|Trusted events/outbox| I["Audit Ingestion Service"]
     I --> L["Protected Audit Store"]
     U["Auditor"] -->|audit.events.read| E["Audit Reader API / PEP"]
@@ -292,9 +292,9 @@ flowchart LR
     C -->|Denied attempt metadata| I
 ~~~
 
-**Admin API** và **Audit Reader API** có thể chạy trên cùng nền tảng nhưng phải dùng **policy/action riêng và credential/storage privileges riêng**. Reviewer/auditor không có đường ghi vào original audit event. Bản ghi finding là **nhận định kiểm toán**, không làm thay đổi event gốc.
+**Admin API** and **Audit Reader API** may run on the same platform, but must use **separate policies/actions and separate credentials/storage privileges**. Reviewers/auditors have no write path into original audit events. Finding records are **audit assessments**, leaving source events untouched.
 
-### Request lifecycle mẫu
+### Sample request lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -311,23 +311,23 @@ sequenceDiagram
     I-->>E: Verified data
     E->>D: subject/action/resource/context
     D-->>E: Permit / Deny / Indeterminate
-    alt Permit cuối cùng
+    alt Final Permit
         E->>B: Transaction conditional update + outbox
-        B-->>E: Commit hoặc Conflict
+        B-->>E: Commit or Conflict
         B-->>L: Audit ingestion/reconciliation
-        E-->>M: Kết quả
-    else Không có Permit
-        E-->>M: Không thực thi
+        E-->>M: Result
+    else No Permit
+        E-->>M: Do not execute
     end
-    U->>L: Read-only qua Audit PEP
+    U->>L: Read-only via Audit PEP
     L-->>U: Scoped immutable events
 ~~~
 
-Mũi tên database → audit store trong sơ đồ biểu diễn **pipeline được thiết kế**, không khẳng định hai hệ thống tự commit nguyên tử. Cần xử lý **event delivery, độ bền, retry, ordering, idempotency và phát hiện gap**. Nếu policy đòi bằng chứng audit bền vững **trước khi thay đổi có hiệu lực**, chỉ dùng consumer bất đồng bộ không có biện pháp bảo đảm bổ sung có thể chưa đủ.
+The database → audit store arrow in the diagram represents a **designed pipeline**, not a claim that two systems commit atomically on their own. Address **event delivery, durability, retries, ordering, idempotency, and gap detection**. If policy requires durable audit evidence **before a change takes effect**, an asynchronous consumer without additional guarantees may be insufficient.
 
-## 10. Policy cho admin và auditor
+## 10. Policies for admin and auditor
 
-Một policy có thể định nghĩa theo các nhóm action sau:
+A policy may define these action groups:
 
 ~~~text
 tenant.settings.read
@@ -342,98 +342,98 @@ privilegedRole.grant
 audit.retention.change
 ~~~
 
-### Admin thay đổi cài đặt nhạy cảm
+### Admin modifying sensitive settings
 
 ~~~text
 PERMIT tenant.settings.update IF
   authenticated(actor)
   AND activeMembership(actor, setting.tenantId)
   AND roleGrants(actor, setting.tenantId, tenant.settings.update)
-  AND actor không có conflict SoD trong phạm vi áp dụng
+  AND actor has no SoD conflict in applicable scope
   AND verifiedTenantContext == setting.tenantId
   AND approvedChange.tenantId == setting.tenantId
   AND approvedChange.resourceId == setting.id
   AND approvedChange.action == tenant.settings.update
   AND approvedChange.requestedBy == actor.id
   AND approvedChange.approvedBy != actor.id
-  AND approver có thẩm quyền hợp lệ tại thời điểm xét
-  AND approvedChange còn hiệu lực và khớp proposed diff/version
-  AND mandatory audit obligation khả dụng
+  AND approver held valid authority at evaluation time
+  AND approvedChange is still valid and matches proposed diff/version
+  AND mandatory audit obligation is available
 
-ELSE: không cập nhật.
+ELSE: do not update.
 ~~~
 
-Không phải **mọi** cài đặt đều bắt buộc hai người duyệt: sản phẩm có thể chia `normal setting` và `security-critical setting`. Với action nhạy cảm, hãy mô tả rõ bước approval và trường cần match; không mở nhánh “admin có quyền nên bỏ qua approval”.
+Not **every** setting requires two approvers: products can separate `normal setting` from `security-critical setting`. For sensitive actions, explicitly state the approval step and matching fields; never open a branch saying "admin has permission so skip approval."
 
-### Auditor đọc audit events
+### Auditor reading audit events
 
 ~~~text
 PERMIT audit.events.read IF
   authenticated(actor)
   AND activeMembership(actor, auditRecord.tenantId)
   AND roleGrants(actor, auditRecord.tenantId, audit.events.read)
-  AND actor không có conflict SoD áp dụng
+  AND actor has no applicable SoD conflict
   AND verifiedTenantContext == auditRecord.tenantId
   AND validAuditCase(actor, auditRecord.tenantId, scope)
-  AND field-level projection phù hợp
+  AND appropriate field-level projection applied
 
-ELSE: không tiết lộ auditRecord.
+ELSE: do not disclose auditRecord.
 ~~~
 
-Một auditor có thể cần quyền xem audit của nhiều tenant; đó phải là **scope rõ trong assignment/case**, không phải “có role auditor ở một tenant thì xem mọi tenant”. Audit có thể chứa dữ liệu nhạy cảm về user, địa chỉ IP và request; cần masking, retention và mục đích hợp lệ.
+An auditor may need to inspect audits across multiple tenants; that must be an **explicit scope in the assignment/case**, not "holding auditor role in one tenant reads every tenant." Audits can contain sensitive user, IP, and request data; apply masking, retention, and legitimate-purpose checks.
 
-### Auditor tạo finding
+### Auditor creating findings
 
 ~~~text
 PERMIT audit.finding.create IF
   authenticated(actor)
   AND validAuditCase(actor, tenant, scope)
   AND roleGrants(actor, tenant, audit.finding.create)
-  AND immutableEventReference thuộc scope được phép
-  AND không thay đổi source audit event
+  AND immutableEventReference belongs to authorized scope
+  AND source audit event is not modified
 
-ELSE: không tạo finding.
+ELSE: do not create finding.
 ~~~
 
-Finding là **tài nguyên riêng** với owner, trạng thái và permission riêng (draft/published, comment, retract). Không được chỉnh sửa event gốc chỉ để “sửa kết luận”.
+A finding is a **separate resource** with its own owner, state, and permissions (draft/published, comment, retract). Never edit the original event merely to "revise a conclusion."
 
-### Grant role
+### Granting roles
 
 ~~~text
 PERMIT membership.grantRole IF
   authenticated(actor)
   AND roleGrants(actor, targetTenant, membership.grantRole)
   AND activeMembership(actor, targetTenant)
-  AND targetUser hợp lệ trong targetTenant
-  AND requestedRole thuộc grantableRoles(actor, targetTenant)
-  AND tổ hợp role hiệu lực mới không vi phạm SSoD
-  AND không self-escalation hoặc bypass approval
-  AND step-up/independent approval đạt nếu role nhạy cảm
+  AND targetUser valid in targetTenant
+  AND requestedRole in grantableRoles(actor, targetTenant)
+  AND new effective role combination does not violate SSoD
+  AND no self-escalation or approval bypass
+  AND step-up/independent approval satisfied if role is sensitive
 
-ELSE: không gán role.
+ELSE: do not assign role.
 ~~~
 
-**Quyền thực hiện function grantRole không đồng nghĩa được cấp mọi role.** `tenant_admin` thông thường có thể chỉ được cấp `viewer`, `editor`; việc cấp `auditor` hoặc `tenant_admin` mới cần role steward/phê duyệt độc lập.
+**Permission to invoke `grantRole` does not mean permission to grant every role.** A normal `tenant_admin` may only grant `viewer` or `editor`; granting `auditor` or a new `tenant_admin` requires a role steward or independent approval.
 
-## 11. Trusted attributes và ranh giới dữ liệu
+## 11. Trusted attributes and data boundaries
 
-| Thuộc tính | Nguồn đáng tin | Không được suy từ |
+| Attribute | Trusted source | Must not be inferred from |
 | --- | --- | --- |
-| `actor.id` | Authentication/session đã xác minh | JSON `userId`, header impersonation |
-| `roleAssignments` | Tenant IAM/PIP theo scope và hiệu lực | `roles=["auditor"]` từ client |
-| `setting.tenantId` | Config DB/source of truth | `tenantId` do browser tự khai |
-| `change.requestedBy` | Workflow service đã ghi khi tạo request | Trường submittedBy tự sửa |
-| `change.approvedBy` | Approval service sau xác thực approver | Checkbox “approved” hoặc email header |
-| `change.contentHash/version` | Diff canonically hashed/bound bởi workflow | Nội dung request mới không khớp approval cũ |
-| `auditCase.scope` | Case service/assignment đã được phê duyệt | `caseId` bất kỳ |
-| `SoD conflicts` | Role policy và assignment hiệu lực, kể cả inherited roles | So sánh trực tiếp một role string duy nhất |
-| `auditStoreHealth` | Dịch vụ giám sát/ingestion đáng tin | `logging=true` từ frontend |
+| `actor.id` | Verified authentication/session | JSON `userId`, impersonation headers |
+| `roleAssignments` | Tenant IAM/PIP by scope and validity | `roles=["auditor"]` from client |
+| `setting.tenantId` | Config DB/source of truth | Browser-supplied `tenantId` |
+| `change.requestedBy` | Workflow service recorded at creation | Editable `submittedBy` field |
+| `change.approvedBy` | Approval service after authenticating approver | "approved" checkbox or email header |
+| `change.contentHash/version` | Diff canonically hashed/bound by workflow | New request content mismatching old approval |
+| `auditCase.scope` | Case service/approved assignment | Arbitrary `caseId` |
+| `SoD conflicts` | Role policy and effective assignments, including inherited roles | Comparing a single raw role string |
+| `auditStoreHealth` | Trusted monitoring/ingestion service | `logging=true` from frontend |
 
-Nếu actor có session impersonation hợp lệ, phải xét cả **identity thực** lẫn **identity được đại diện**. Không được dùng user giả danh là một auditor độc lập để thực hiện bước kiểm toán hành động của chính actor.
+If an actor has a valid impersonation session, evaluate both **real identity** and **represented identity**. Never use a user impersonating an independent auditor to perform audit checks on that actor's own actions.
 
-## 12. Lược đồ SQL minh họa cho role, SoD và workflow
+## 12. Illustrative SQL schema for roles, SoD, and workflows
 
-Đây là mô hình PostgreSQL đơn giản. Các bảng chưa bao gồm mọi audit/approval/identity constraint của hệ thống sản xuất.
+This is a simple PostgreSQL model. The tables do not include every audit, approval, or identity constraint of a production system.
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -495,15 +495,15 @@ CREATE TABLE change_requests (
 );
 ~~~
 
-**Đừng nhầm schema với enforcement hoàn chỉnh.**
+**Do not confuse schema with complete enforcement.**
 
-- Bảng `sod_role_conflicts` mô tả cặp xung đột, nhưng **không tự ngăn** hai row role assignment cùng tồn tại. Cần kiểm trong transaction được serialize/khóa theo user–scope hoặc cơ chế constraint an toàn phù hợp.
-- Một role có thể **kế thừa** quyền của role khác; bảng xung đột cần được áp lên tập role/quyền **hiệu lực**, không chỉ role thô.
-- `approved_by <> requested_by` là rào chắn ở DB, nhưng không kiểm approver có quyền, còn active hay đang impersonate requester.
-- Trường `proposed_content_hash` chỉ hữu ích nếu giá trị được tính theo một quy ước canonical, bound với resource/tenant/action/version và nguồn đáng tin.
-- Các khóa ngoại, row-level security và audit hoạt động cùng với policy chứ không thay thế policy.
+- `sod_role_conflicts` describes conflicting pairs, **but does not automatically prevent** two assignment rows from coexisting. Check inside transactions serialized/locked by user–scope or use an appropriate safe constraint mechanism.
+- A role may **inherit** another role's permissions; conflict tables must apply to the **effective** role/permission set, not only raw roles.
+- `approved_by <> requested_by` is a DB guardrail, yet does not verify whether the approver has permissions, is still active, or is impersonating the requester.
+- `proposed_content_hash` is only useful if computed under a canonical rule and bound to resource/tenant/action/version and trusted sources.
+- Foreign keys, row-level security, and audits work alongside policies, never replacing them.
 
-### Truy vấn role/permission trong tenant
+### Querying role/permission within a tenant
 
 ~~~sql
 SELECT 1
@@ -522,9 +522,9 @@ WHERE m.user_id = :authenticated_actor_id
 LIMIT 1;
 ~~~
 
-Một row trả về chỉ xác nhận actor có **permission hành động** tại tenant. Với `tenant.settings.update` vẫn cần approval, resource version, static/dynamic SoD và audit obligation.
+A returned row only confirms the actor holds the **action permission** in the tenant. `tenant.settings.update` still needs approval, resource version, static/dynamic SoD, and audit obligations.
 
-### Kiểm tra conflict trước khi cấp auditor
+### Checking conflicts before granting auditor
 
 ~~~sql
 SELECT EXISTS (
@@ -538,15 +538,15 @@ SELECT EXISTS (
 ) AS target_is_active_admin;
 ~~~
 
-Nếu `target_is_active_admin=true` và chính sách SSoD cấm admin+auditor ở một tenant, **không gán auditor**. Tuy nhiên, check này phải nằm trong quy trình **atomically serialized**; nếu hai request grant chạy song song, cả hai có thể cùng thấy “chưa có role xung đột” rồi cùng insert.
+If `target_is_active_admin=true` and SSoD policy forbids admin+auditor in one tenant, **do not grant auditor**. However, this check must sit inside an **atomically serialized** process; if two grant requests run concurrently, both could see "no conflicting role yet" and both insert.
 
-### Pattern transaction ngăn grant role đồng thời
+### Transaction pattern preventing concurrent role grants
 
 ~~~sql
 BEGIN;
 
--- Lấy lock trên bản ghi membership cố định của target trong tenant.
--- Cả hai đường grant admin và grant auditor phải khóa cùng hàng này.
+-- Acquire lock on the fixed membership record of target in tenant.
+-- Both admin-grant and auditor-grant paths must lock this exact row.
 SELECT 1
 FROM tenant_memberships
 WHERE user_id = :target_user_id
@@ -554,20 +554,20 @@ WHERE user_id = :target_user_id
   AND status = 'active'
 FOR UPDATE;
 
--- Application kiểm đã khóa được đúng 1 row, rồi kiểm lại:
--- 1) actor có quyền cấp role và role nằm trong grantable set;
--- 2) target không có role hiệu lực xung đột;
--- 3) tất cả approval/step-up yêu cầu đều hợp lệ.
--- Chỉ sau đó mới INSERT/UPDATE assignment và audit/outbox.
+-- Application verifies exactly 1 row was locked, then rechecks:
+-- 1) actor has grant permission and role is in grantable set;
+-- 2) target has no conflicting effective roles;
+-- 3) all required approvals/step-up are valid.
+-- Only then INSERT/UPDATE assignment and audit/outbox.
 
 COMMIT;
 ~~~
 
-**Quan trọng:** Đây là **khung transaction**, chưa có `INSERT` hoặc truy vấn conflict đầy đủ và **không tự bảo đảm SoD nếu các code path khác bỏ qua lock**. Mọi luồng grant/revoke role xung đột phải thống nhất cơ chế, bảo vệ cả thay đổi role hierarchy/group và xử lý isolation phù hợp. Không cấp permission cho client gọi SQL này trực tiếp.
+**Important:** This is a **transaction skeleton**, lacking the `INSERT` or full conflict queries, and **does not guarantee SoD if other code paths skip the lock**. Every grant/revoke path for conflicting roles must share the mechanism, protect role hierarchy/group changes too, and handle appropriate isolation. Never grant clients permission to execute this SQL directly.
 
-## 13. Tách quyền đọc và ghi audit ở tầng dữ liệu
+## 13. Separating audit read and write permissions at the data layer
 
-Hệ thống có thể dùng audit event store riêng. Ví dụ PostgreSQL minh họa:
+Systems may use a dedicated audit event store. Illustrative PostgreSQL example:
 
 ~~~sql
 CREATE TABLE audit_events (
@@ -583,20 +583,20 @@ CREATE TABLE audit_events (
     PRIMARY KEY (tenant_id, event_id)
 );
 
--- Chỉ là một lớp phòng vệ quyền DB của ứng dụng.
+-- Merely one layer of application DB-permission defense.
 REVOKE ALL ON audit_events FROM PUBLIC;
 
--- Các role DB được tạo và kiểm soát bởi hạ tầng;
--- quyền reader, writer phải tách khỏi quyền ứng dụng.
+-- DB roles created and controlled by infrastructure;
+-- reader and writer permissions must be separated from app permissions.
 GRANT SELECT ON audit_events TO audit_reader_db_role;
 GRANT INSERT ON audit_events TO audit_ingestion_db_role;
 ~~~
 
-Trong cấu hình thực, phải kiểm tra quyền mặc định/schema, sequence, function, trigger, quyền owner của bảng và các role privilege cao. **DB owner/superuser/BYPASSRLS hoặc storage administrator có thể vượt những GRANT đơn giản**. Do đó, **độc lập thực tế** yêu cầu phân tách ownership của database/audit storage và cơ chế bất biến/giám sát ngoài phạm vi admin bị kiểm toán.
+In real setups, inspect default schema privileges, sequences, functions, triggers, table ownership, and high-privilege roles. **A DB owner/superuser/BYPASSRLS or storage administrator can bypass simple GRANTs.** Thus, **practical independence** requires separating ownership of the database/audit storage and adding immutability/monitoring mechanisms outside the audited admin's control.
 
-### Audit reader có scope theo tenant và case
+### Audit reader scoped by tenant and case
 
-Ví dụ query read-only:
+Read-only query example:
 
 ~~~sql
 SELECT event_id, occurred_at, actor_id,
@@ -610,23 +610,23 @@ ORDER BY occurred_at, event_id
 LIMIT :page_size;
 ~~~
 
-Query này **chưa đủ** nếu chưa kiểm auditor có case hợp lệ và event có field cần mask. Client không được tự chọn tenant/time range ngoài scope case rồi dùng `audit_reader_db_role` rộng quyền để lấy dữ liệu.
+This query is **insufficient** without verifying the auditor holds a valid case and masking fields in `payload` if needed. Clients must never choose tenant/time ranges outside case scope and use a broad `audit_reader_db_role` to extract data.
 
-### RLS khi cần
+### RLS when needed
 
-Có thể dùng RLS cho `audit_events`, nhưng phải:
+Row-Level Security can be applied to `audit_events`, provided you:
 
-- Thiết lập tenant context từ server đã xác minh, không từ header chưa kiểm.
-- Cô lập connection/transaction để không rò tenant context qua pool.
-- Kiểm database role nào có thể bypass RLS.
-- Không cho auditor dùng API với raw SQL tùy ý hoặc SELECT payload chưa được mask.
-- Xác nhận log dùng cho audit pháp lý/forensics không bị mất khi user rời tenant.
+- Set tenant context from the verified server, never from unvalidated headers.
+- Isolate connections/transactions so tenant context never leaks across pooled connections.
+- Audit which database roles can bypass RLS.
+- Never allow auditors to run arbitrary raw SQL or `SELECT` unmasked payloads via API.
+- Confirm logs retained for legal/forensic audits are not lost when a user leaves a tenant.
 
-RLS hạn chế hàng, **không tự bảo đảm integrity, non-repudiation hoặc SoD toàn hạ tầng**.
+RLS restricts rows, **but does not automatically guarantee integrity, non-repudiation, or infrastructure-wide SoD**.
 
-## 14. TypeScript: quyết định admin–auditor và SoD
+## 14. TypeScript: admin–auditor and SoD decisions
 
-Ví dụ policy dưới đây phân biệt `tenant_admin`, `auditor` và `change_approver`; không mở `audit.events.update`. Actor, role và approval giả định đã được PIP xác minh.
+The policy example below separates `tenant_admin`, `auditor`, and `change_approver`, without exposing `audit.events.update`. Actor, roles, and approvals are assumed verified by PIP.
 
 ~~~ts
 type Role = "tenant_admin" | "auditor" | "change_approver" | "viewer";
@@ -743,7 +743,7 @@ function decideAccess(input: {
     return deny("INVALID_TENANT_MEMBERSHIP");
   }
 
-  // Policy ví dụ: cấm cặp role này cùng hiệu lực trong một tenant.
+  // Example policy: forbid this role pair from coexisting in one tenant.
   if (violatesStaticSoD(membership.roles)) {
     return deny("CONFLICTING_ADMIN_AUDITOR_ROLES");
   }
@@ -770,7 +770,7 @@ function decideAccess(input: {
     if (!context.mandatoryAuditReady) return deny("AUDIT_UNAVAILABLE");
     if (!context.stepUpVerified) return deny("STEP_UP_REQUIRED");
 
-    // Policy ví dụ: chỉ settings nhạy cảm yêu cầu approval độc lập.
+    // Example policy: only sensitive settings require independent approval.
     if (resource.sensitive) {
       const a = context.approvedChange;
       if (!a || !a.approved || !a.approverWasAuthorized ||
@@ -817,21 +817,21 @@ function decideAccess(input: {
 }
 ~~~
 
-**Những giới hạn cần hiểu đúng:**
+**Limitations that must be understood accurately:**
 
-1. Role trong `membership.roles` được nạp từ tenant IAM/PIP, **không lấy từ client**. Nếu role hierarchy/group cấp quyền admin/auditor tương đương, adapter phải tính conflict trên quyền hiệu lực.
-2. `auditCaseAuthorized` phải có ràng buộc **đúng actor + tenant + event/finding scope + thời hạn**, không phải một boolean request tùy ý.
-3. `mandatoryAuditReady` là tín hiệu tin cậy về khả năng đáp ứng obligation, **không chứng minh audit đã được ghi bền vững**. Handler và pipeline vẫn phải hoàn thành yêu cầu ghi audit trước khi cam kết thành công.
-4. `approvedChange` phải được xác minh từ workflow đáng tin, và `changeDigestMatches` phải ràng buộc **đúng diff, action, tenant, resource và version**, không được tin dữ liệu client.
-5. Policy ở đây chỉ diễn tả một **cặp xung đột tenant admin–auditor**; platform-wide SoD, quyền hạ tầng, delegation, acting roles và just-in-time access cần kiểm riêng.
+1. Roles in `membership.roles` are loaded from tenant IAM/PIP, **never from the client**. If role hierarchy/groups grant equivalent admin/auditor permissions, the adapter must evaluate conflicts on effective permissions.
+2. `auditCaseAuthorized` must bind **exact actor + tenant + event/finding scope + expiration**, not be an arbitrary request boolean.
+3. `mandatoryAuditReady` is a trusted signal of obligation readiness, **not proof that the audit has been durably written**. Handlers and pipelines must still complete audit logging before claiming success.
+4. `approvedChange` must be verified from a trusted workflow, and `changeDigestMatches` must bind **exact diff, action, tenant, resource, and version**, never trusting client data.
+5. The policy here expresses only a **tenant admin–auditor conflict pair**; platform-wide SoD, infrastructure permissions, delegation, acting roles, and just-in-time access must be checked separately.
 
-### SoD không chỉ là kiểm tra role string
+### SoD is more than checking a role string
 
-Nếu Minh không có role `auditor` nhưng có credential `audit_db_owner` hoặc permission quản trị log tương đương, code `violatesStaticSoD` vẫn trả `false`. Điều đó **không có nghĩa Minh độc lập với auditor**. Cần kiểm quyền hiệu lực trong hệ identity và hạ tầng, không chỉ một mảng role ứng dụng.
+If Minh does not hold the `auditor` role yet holds `audit_db_owner` credentials or equivalent log-management permissions, `violatesStaticSoD` still returns `false`. That **does not mean Minh is independent from the auditor**. Check effective privileges across both identity and infrastructure systems, not merely an application role array.
 
-## 15. TypeScript: ngăn self-escalation khi cấp role
+## 15. TypeScript: preventing self-escalation when granting roles
 
-Đây là hàm **kiểm điều kiện bổ sung** cho action `membership.grantRole`. Nó không thay thế việc xác minh actor có permission grant trong tenant và workflow cấp role.
+This function is an **additional condition check** for the `membership.grantRole` action. It does not replace verifying that the actor holds grant permission in the tenant or the role-granting workflow.
 
 ~~~ts
 type GrantRoleInput = {
@@ -839,15 +839,15 @@ type GrantRoleInput = {
   targetUserId: string;
   tenantId: string;
   requestedRole: Role;
-  // Tập role còn hiệu lực sau khi expand hierarchy/group.
+  // Active roles after expanding hierarchy/groups.
   targetEffectiveRoles: readonly Role[];
   grantableRoles: readonly Role[];
   independentApprovalValid: boolean;
 };
 
 function canGrantRole(input: GrantRoleInput): boolean {
-  // Role nhạy cảm phải đi qua steward + approval,
-  // không cho admin thông thường tự cấp/đổi role này.
+  // Sensitive roles must pass through steward + approval,
+  // never letting ordinary admins self-grant/switch these roles.
   const sensitiveRole = input.requestedRole === "tenant_admin" ||
     input.requestedRole === "auditor" ||
     input.requestedRole === "change_approver";
@@ -866,29 +866,29 @@ function canGrantRole(input: GrantRoleInput): boolean {
 }
 ~~~
 
-**Không dùng hàm thuần này một mình ở endpoint.** Với request thật, `tenantId`, target ID, grantable roles, existing roles và approval phải được load từ nguồn có thẩm quyền, sau đó ghi role assignment bằng transaction chống race. Cần kiểm cả target membership, tenant scope và trạng thái role. Nếu admin có thể sửa trực tiếp bảng role assignment, mọi kiểm tra trên API này đều có thể bị bypass.
+**Never use this pure function alone at an endpoint.** For real requests, `tenantId`, target ID, grantable roles, existing roles, and approvals must be loaded from authoritative sources, and role assignments written inside a race-safe transaction. Check target membership, tenant scope, and role status too. If an admin can directly edit the role assignment table, every check on this API can be bypassed.
 
-### Trường hợp đặc biệt: chuyển từ admin sang auditor
+### Special case: transitioning from admin to auditor
 
-Một người muốn chuyển vai trò từ admin sang auditor không nên:
+Someone transitioning from admin to auditor must never do:
 
 ~~~text
 INSERT auditor;
-DELETE tenant_admin;   // Ở giữa có khoảng quyền xung đột.
+DELETE tenant_admin;   // Window in between has conflicting privileges.
 ~~~
 
-Quy trình cần xác định **thu hồi role cũ trước hoặc thay đổi nguyên tử trong transaction**, vô hiệu hóa session/credential đặc quyền và cache, kiểm tra conflict sau khi tính effective roles; đôi khi yêu cầu thời gian chờ hoặc người kiểm toán độc lập khác đối với hành động admin trước đây.
+The workflow must enforce **revoking the old role first or atomic replacement in a transaction**, invalidating privileged sessions/credentials and caches, checking conflicts after computing effective roles, and sometimes requiring a cooling-off period or another independent auditor for past admin actions.
 
-## 16. PEP tại server cho thay đổi cấu hình nhạy cảm
+## 16. Server-side PEP for sensitive configuration changes
 
-Đoạn dưới đây mô tả handler có role/approval/SoD và ý tưởng kiểm lại trước commit.
+The snippet below illustrates a handler with role/approval/SoD checks and commit-time re-verification.
 
 ~~~ts
 async function updateSensitiveTenantSetting(
   request: Request,
   settingId: string
 ) {
-  // auth, db, pip, audit, response: interface minh họa.
+  // auth, db, pip, audit, response: illustrative interfaces.
   const actor = await requireAuthenticatedActor(request);
   const tenantId = await resolveVerifiedTenantContext(actor, request);
 
@@ -903,7 +903,7 @@ async function updateSensitiveTenantSetting(
     setting = await db.findSettingInTenant(settingId, tenantId);
     if (!setting) return notFound();
     membership = await pip.loadVerifiedMembership(actor.id, tenantId);
-    // Nội dung thay đổi được validate/normalize trước.
+    // Change content is validated/normalized first.
     const change = await parseCanonicalSettingChange(request);
     approval = await pip.loadVerifiedApprovalForChange({
       actorId: actor.id,
@@ -944,8 +944,8 @@ async function updateSensitiveTenantSetting(
     }
 
     return await db.transaction(async tx => {
-      // Khi transaction bắt đầu, lock và nạp lại membership,
-      // approval, setting version cùng các conflict SoD.
+      // Once transaction starts, lock and reload membership,
+      // approval, setting version, and SoD conflicts.
       const fresh = await tx.loadAndLockAuthorizationFacts({
         actorId: actor.id,
         tenantId,
@@ -987,182 +987,182 @@ async function updateSensitiveTenantSetting(
       return ok({ id: settingId, version: updated.version });
     });
   } catch {
-    // Lỗi policy/PIP/DB không tự biến thành Permit.
+    // Policy/PIP/DB errors never turn into Permit.
     return serviceUnavailable();
   }
 }
 ~~~
 
-Đây là **pseudocode TypeScript có cấu trúc**, không phải thư viện có sẵn. Implementation production cần bảo đảm:
+This is **structured TypeScript pseudocode**, not an off-the-shelf library. Production implementations must ensure:
 
-- `loadAndLockAuthorizationFacts` dùng locking/isolation phù hợp với mọi thao tác sửa setting, assignment và approval liên quan.
-- `updateSettingConditionally` ràng buộc **tenant, resource, version, action và approval hợp lệ** theo hợp đồng, không chỉ `WHERE id=?`.
-- `markApprovalUsed` và update phải **nguyên tử** để không reuse một phê duyệt cho hai thay đổi.
-- `appendProtectedOutbox` chỉ là bước khởi đầu: pipeline cần delivery/retry/independent durable audit với nghĩa vụ và mức độ bảo đảm đã định.
-- Nếu xử lý thất bại sau commit nhưng trước response, không kết luận từ HTTP `503` rằng chưa đổi; cần idempotency/reconciliation.
-- Không để exception text chứa credential, nội dung cài đặt nhạy cảm hoặc diff bí mật vào response.
+- `loadAndLockAuthorizationFacts` uses locking/isolation compatible with all mutations on settings, assignments, and related approvals.
+- `updateSettingConditionally` binds **tenant, resource, version, action, and valid approval** per contract, not just `WHERE id=?`.
+- `markApprovalUsed` and the update must be **atomic** so one approval cannot be reused for two changes.
+- `appendProtectedOutbox` is only the starting step: the pipeline needs delivery/retry/independent durable audit matching defined obligations and guarantees.
+- If a failure occurs after commit but before sending the HTTP response, do not infer from HTTP `503` that nothing changed; idempotency/reconciliation is required.
+- Never let exception text leak credentials, sensitive setting content, or secret diffs into responses.
 
-**Vấn đề thời điểm:** nếu `change.approvedBy` bị thu hồi quyền sau khi approve nhưng trước lúc commit, policy phải quyết định approval lịch sử còn hợp lệ hay phải tái xác minh approver. Quyết định phải được ghi rõ, không để handler mặc định sử dụng bất cứ approval cũ nào.
+**Timing question:** if `change.approvedBy` has their permission revoked after approving but before commit, policy must decide whether historical approvals remain valid or require approver re-verification. Make that rule explicit rather than letting the handler use any old approval by default.
 
-## 17. TOCTOU, concurrency và approval reuse
+## 17. TOCTOU, concurrency, and approval reuse
 
-### Race 1 — Hai người cấp role cùng lúc
+### Race 1 — Two people grant roles simultaneously
 
 ~~~text
-T1: Request A muốn cấp tenant_admin cho Minh.
-T2: Request B muốn cấp auditor cho Minh.
-T3: A và B cùng kiểm: Minh chưa có role xung đột.
-T4: A insert admin, B insert auditor.
-=> Vi phạm SSoD nếu không serialize theo user/tenant.
+T1: Request A tries to grant tenant_admin to Minh.
+T2: Request B tries to grant auditor to Minh.
+T3: A and B both check: Minh has no conflicting role yet.
+T4: A inserts admin, B inserts auditor.
+=> SSoD violation unless serialized by user/tenant.
 ~~~
 
-Biện pháp: transaction lock chung hoặc constraint/procedure an toàn, kiểm lại **effective roles** trước commit. Nếu dùng JIT activation, phải kiểm role đang active trong session ngay cả khi assignment được lưu ở trạng thái “eligible”.
+Mitigation: shared transaction lock or safe constraint/procedure, rechecking **effective roles** before commit. If using JIT activation, check currently active session roles even when assignments are stored as "eligible."
 
-### Race 2 — Phê duyệt thay đổi A nhưng thực thi thay đổi B
+### Race 2 — Approving change A yet executing change B
 
 ~~~text
 ApprovedChange CR-18:
   setting C-1, tenant T-A, version 4,
   changeDigest = hash("MFA required = true")
 
-Request admin gửi:
+Admin request submits:
   setting C-1, version 4,
   changeDigest = hash("MFA required = false")
 ~~~
 
-Không được Permit chỉ vì `CR-18.status=approved`. Approval phải **gắn với nội dung, resource, action, tenant và version**. Một phê duyệt đã dùng hoặc hết hạn không được tái sử dụng tùy ý.
+Never Permit solely because `CR-18.status=approved`. Approvals must **bind to content, resource, action, tenant, and version**. A consumed or expired approval must never be reused arbitrarily.
 
-### Race 3 — Admin đổi vai trò sau khi auditor bắt đầu xem
+### Race 3 — Admin switches roles after auditor starts viewing
 
-Nếu Lan đang đọc audit theo một case hợp lệ nhưng membership auditor bị revoked, API pagination/streaming không được dùng Permit vô hạn. Xác định chính sách độ mới, token scope, cursor TTL và thời điểm cần tái đánh giá. Kết quả cached cho auditor không được phục vụ cho viewer.
+If Lan is reading audits under a valid case and her auditor membership is revoked, pagination/streaming APIs must not keep honoring an infinite Permit. Define freshness policies, token scopes, cursor TTLs, and re-evaluation points. Cached results for an auditor must never be served to a viewer.
 
-### Race 4 — Tạo log nhưng không có giao dịch tương ứng
+### Race 4 — Creating a log with no matching transaction
 
-Một audit service có thể ghi “change succeeded” trước khi database commit. Nếu DB rollback, log sẽ sai. Hãy phân biệt `Attempted`, `Authorized`, `Committed`, `RolledBack`, và thiết kế transaction/outbox/consumer reconciliation. Độ mạnh bằng chứng kiểm toán phụ thuộc vào việc giải thích chính xác trạng thái này.
+An audit service might record "change succeeded" before the database commits. If the DB rolls back, the log is false. Distinguish `Attempted`, `Authorized`, `Committed`, and `RolledBack`, and design transaction/outbox/consumer reconciliation. Audit evidence strength depends on accurately reflecting these states.
 
-## 18. Workflow duyệt hai người (*four-eyes principle*)
+## 18. Two-person approval workflow (*four-eyes principle*)
 
-Với hành động security-critical, một luồng thường là:
+For security-critical actions, a typical flow is:
 
-1. **Maker/admin** nêu yêu cầu và diff.
-2. Hệ thống xác minh maker có quyền đề xuất trong tenant.
-3. **Checker độc lập** xác minh nội dung, scope, hạn mức và phê duyệt.
-4. Approval được ràng buộc với **resource/action/tenant/diff/version/expiry**.
-5. **Executor/admin API** kiểm lại quyền và sử dụng approval một lần.
-6. Thay đổi được commit với audit/outbox đáng tin.
-7. **Auditor** kiểm log và tạo finding/báo cáo sau đó nếu có sai lệch.
+1. **Maker/admin** states the request and diff.
+2. System verifies the maker holds propose permission in the tenant.
+3. **Independent checker** inspects content, scope, limits, and approves.
+4. Approval is bound to **resource/action/tenant/diff/version/expiry**.
+5. **Executor/admin API** rechecks permissions and consumes the approval once.
+6. Change is committed with reliable audit/outbox.
+7. **Auditor** inspects logs and creates findings/reports afterward if discrepancies exist.
 
-### Ai được xem là “người khác”?
+### Who counts as "another person"?
 
-Không chỉ so hai user ID nhìn thấy trong UI:
+Do not compare only two user IDs shown in the UI:
 
-- Cấm actor tự approve bằng alias, service account hoặc impersonation nếu quy tắc SoD coi đó là cùng chủ thể kiểm soát.
-- Kiểm approver không có lợi ích xung đột theo nghiệp vụ nếu policy yêu cầu.
-- Ghi actor thực, effective subject, account origin và cơ chế delegation.
-- Với ủy quyền duyệt thay người khác, chính sách cần quy định cách xử lý conflict giữa delegator/delegate.
+- Forbid actors from self-approving via aliases, service accounts, or impersonation if SoD rules treat them as the same controlling subject.
+- Check that the approver has no business conflict of interest if policy requires.
+- Record real actor, effective subject, account origin, and delegation mechanism.
+- For delegated approvals, policy must specify how conflicts between delegator and delegatee are handled.
 
-### Reviewer cũng không được tự sửa evidence
+### Reviewers must not alter evidence either
 
-Một checker có thể quyết định Approve/Reject một change request, nhưng không nên được sửa nội dung đã được maker gửi **sau khi approval** mà không tạo version mới. Nếu checker muốn điều chỉnh diff, workflow nên quay lại maker hoặc tạo một proposal version khác.
+A checker may Approve/Reject a change request, but must not edit maker-submitted content **after approval** without creating a new version. If a checker wants to tweak the diff, the workflow should return to the maker or open a new proposal version.
 
-## 19. Break-glass và vận hành khi không đủ nhân sự
+## 19. Break-glass and operating under staffing shortages
 
-Trong sự cố nghiêm trọng, chính sách có thể cho phép một admin sử dụng **break-glass** để sửa cấu hình khi approver thông thường không sẵn sàng. Đây là **quy trình ngoại lệ rõ ràng**, không phải cách bỏ qua vĩnh viễn SoD.
+During a severe incident, policy may let an admin use **break-glass** to adjust settings when regular approvers are unavailable. This is an **explicit exception workflow**, not a permanent way to skip SoD.
 
-Một break-glass được kiểm soát nên có:
+Controlled break-glass should include:
 
-| Kiểm soát | Ví dụ |
+| Control | Example |
 | --- | --- |
-| Eligibility | Chỉ nhóm on-call đủ điều kiện |
-| Authentication | Step-up mạnh, credential/JIT session riêng |
-| Scope | Chỉ action/resource/tenant phục hồi sự cố |
-| Time-bound | Tự hết hiệu lực nhanh, không lưu role rộng vô hạn |
-| Justification | Incident ID và lý do cụ thể |
-| Monitoring | Alert độc lập khi kích hoạt và khi thực hiện |
-| Evidence | Audit pipeline độc lập, không tắt hoặc sửa log gốc |
-| Review | Hậu kiểm bởi auditor hoặc reviewer không tham gia thay đổi |
-| Revocation | Tắt quyền khẩn cấp, thu hồi token/cache, xác minh lại cấu hình |
+| Eligibility | Only qualified on-call personnel |
+| Authentication | Strong step-up, separate JIT credential/session |
+| Scope | Only actions/resources/tenants needed for incident recovery |
+| Time-bound | Fast automatic expiry, never retaining broad roles indefinitely |
+| Justification | Incident ID and specific reason |
+| Monitoring | Independent alert on activation and on execution |
+| Evidence | Independent audit pipeline; source logs never disabled or edited |
+| Review | Post-incident review by auditor or uninvolved reviewer |
+| Revocation | Disable emergency privileges, revoke tokens/caches, re-verify settings |
 
-**Không nên ép auditor phải tham gia sửa hệ thống chỉ để lấp vị trí admin.** Trong tổ chức nhỏ, có thể phân tách bằng external reviewer, thời gian chờ, JIT privilege và kiểm toán hậu sự cố, nhưng phải ghi nhận residual risk. Trường hợp một người nắm toàn bộ cloud root credentials và khóa audit không thể giải quyết hoàn toàn chỉ bằng role trong ứng dụng.
+**Never force an auditor to modify the system just to fill an admin gap.** In small organizations, separation can be achieved via external reviewers, waiting periods, JIT privileges, and post-incident audits, while explicitly documenting residual risk. A scenario where one person holds all cloud root credentials and audit locks cannot be solved purely through application-level roles.
 
-## 20. Tenant isolation và scope kiểm toán
+## 20. Tenant isolation and audit scope
 
-Một user có thể:
+One user may be:
 
-- Là admin của `T-A`.
-- Là auditor của `T-B`.
-- Là viewer trong một tenant thứ ba.
+- Admin of `T-A`.
+- Auditor of `T-B`.
+- Viewer in a third tenant.
 
-Policy phải kiểm từng assignment và **tenant thật của resource**. Auditor `T-B` không tự có quyền đọc log `T-A`; admin `T-A` không thể dùng tenant context `T-B` để sửa cấu hình.
+Policies must check each assignment and **the resource's real tenant**. An auditor of `T-B` gains no permission to read `T-A` logs; an admin of `T-A` cannot switch tenant context to `T-B` to modify settings.
 
-### Trường hợp platform auditor
+### Platform auditor case
 
-Auditor cấp nền tảng có thể được giao kiểm một tập tenant nhưng vẫn cần **scope của engagement/case**, thời gian, loại sự kiện và quyền dữ liệu nhạy cảm. Không nên dùng điều kiện “role auditor ⇒ SELECT mọi audit log toàn hệ thống” trong một hệ nhiều khách hàng.
+A platform-level auditor may be assigned to audit a group of tenants, yet still requires **engagement/case scope**, time range, event types, and sensitive-data permissions. Never use a rule "role auditor ⇒ SELECT all audit logs system-wide" in a multi-tenant platform.
 
-### Tài nguyên audit chứa subject từ tenant khác
+### Audit resources involving subjects from another tenant
 
-Một sự kiện có thể ghi nhận hành động chia sẻ xuyên tenant. Khi audit event liên quan `sourceTenantId=T-A` và `recipientTenantId=T-B`, hệ thống phải định nghĩa:
+An event may record a cross-tenant sharing action. When an audit event involves `sourceTenantId=T-A` and `recipientTenantId=T-B`, the system must define:
 
-- Ai được đọc phần nào của event?
-- Tenant nào là nguồn sở hữu event?
-- Field nào của actor/recipient cần mask?
-- Có cần tạo bản ghi audit tách biệt cho mỗi tenant không?
+- Who may read which parts of the event?
+- Which tenant owns the event?
+- Which actor/recipient fields need masking?
+- Should separate audit records be generated for each tenant?
 
-Không tự dùng một trong hai tenant ID từ body để cấp toàn bộ event. Cần policy scope và field-level projection.
+Never take either tenant ID from the request body to expose the entire event. Scope policies and field-level projections are required.
 
-## 21. Auditor độc lập cũng phải được kiểm soát
+## 21. Independent auditors must also be controlled
 
-Tách quyền không có nghĩa auditor được miễn bảo mật:
+Separation of permissions does not exempt auditors from security controls:
 
-- Auditor có thể thấy IP, user ID, tên resource, hành vi bất thường và dữ liệu cá nhân trong log.
-- Case audit cần purpose/scope/time range được phê duyệt.
-- Export audit events nên là action riêng với giới hạn số lượng và field.
-- Auditor không được sửa audit event gốc, nhưng quyền tạo finding/report phải có chống spam, giả mạo và quy trình publish.
-- Auditor không nên được xem private key, token, password hoặc payload secret chỉ vì làm kiểm toán.
-- Dữ liệu điều tra cần retention, audit access to audit, kiểm tra tải xuống và quản lý chia sẻ.
+- Auditors may see IPs, user IDs, resource names, anomalies, and personal data in logs.
+- Audit cases require approved purpose, scope, and time range.
+- Exporting audit events should be a dedicated action with row and field limits.
+- Auditors must not alter original audit events, while creating findings/reports needs anti-spam, anti-tampering, and publishing workflows.
+- Auditors should never view private keys, tokens, passwords, or secret payloads simply because they are auditing.
+- Investigation data needs retention, audit-of-audit access, download checks, and sharing controls.
 
-**Audit của auditor:** chính việc auditor truy vấn dữ liệu nhạy cảm cũng cần một event được ghi nhận ở kênh đáng tin, để người có thẩm quyền khác phát hiện sử dụng quá scope.
+**Auditing the auditor:** an auditor's queries against sensitive data must themselves emit events to a trusted channel, enabling other authorized personnel to detect out-of-scope access.
 
-## 22. Ma trận kiểm thử Admin–Auditor SoD
+## 22. Admin–Auditor SoD test matrix
 
-Giả sử:
+Assume:
 
-- Minh là `tenant_admin` active tại `T-A`.
-- Lan là `auditor` active tại `T-A`, có case `AC-10`.
-- Hà là `change_approver` active tại `T-A`.
-- Phúc là `tenant_admin` active tại `T-B`.
-- Cấu hình `C-1` thuộc `T-A`, sensitive=true, version 4.
-- CR-18 do Minh tạo, đã được Hà phê duyệt, khớp action/resource/tenant/diff/version và còn hạn.
-- Event `EV-11` thuộc `T-A`, event `EV-21` thuộc `T-B`.
+- Minh is an active `tenant_admin` in `T-A`.
+- Lan is an active `auditor` in `T-A`, with case `AC-10`.
+- Ha is an active `change_approver` in `T-A`.
+- Phuc is an active `tenant_admin` in `T-B`.
+- Setting `C-1` belongs to `T-A`, `sensitive=true`, version 4.
+- CR-18 was created by Minh, approved by Ha, matches action/resource/tenant/diff/version, and is unexpired.
+- Event `EV-11` belongs to `T-A`; event `EV-21` belongs to `T-B`.
 
-| Request / tình huống | Kỳ vọng | Lý do |
+| Request / scenario | Expected | Reason |
 | --- | --- | --- |
-| Minh update `C-1` với CR-18 hợp lệ, step-up và audit sẵn sàng | **Permit** | Admin, approval độc lập, scope đúng |
-| Minh update `C-1` không có approval | **Deny** | Sensitive change cần checker |
-| Minh tự phê duyệt CR-18 | **Deny** | Dynamic SoD cấm tự duyệt |
-| Minh thay diff nhưng giữ CR-18 | **Deny** | Approval không khớp nội dung |
-| Minh dùng approval cho resource `C-2` | **Deny** | Approval sai resource |
-| Minh dùng approval đã hết hạn/đã dùng | **Deny** | Không reuse chứng nhận cũ |
-| Minh dùng role admin để gọi `audit.events.read` | **Deny** nếu không có permission riêng | Admin không tự có quyền auditor |
-| Minh gọi `audit.events.delete` | **Deny / không có endpoint** | Không có explicit allow |
-| Lan đọc `EV-11` trong case `AC-10` | **Permit** | Auditor có case và scope |
-| Lan đọc `EV-11` khi case hết hạn | **Deny** | Thiếu context hợp lệ |
-| Lan update `C-1` | **Deny** | Auditor không có permission admin |
-| Lan sửa event `EV-11` hoặc đổi actor trong log | **Deny** | Bằng chứng gốc không được sửa |
-| Lan tạo finding dẫn chứng `EV-11` hợp lệ | **Permit** | Finding là resource riêng |
-| Lan đọc `EV-21` thuộc `T-B` | **Deny** | Tenant/case scope khác |
-| Phúc update `C-1` bằng admin role `T-B` | **Deny** | Role không vượt tenant |
-| Gán thêm role auditor cho Minh ở `T-A` | **Deny** | Static SoD xung đột |
-| Minh có auditor ở `T-B` nhưng vẫn nắm quyền hạ tầng log `T-B` | **Cần kiểm soát bổ sung** | Cross-scope independence không bảo đảm bởi role ứng dụng |
-| Audit pipeline bắt buộc bị down | **Không commit action nhạy cảm** theo policy | Obligation chưa đáp ứng |
-| Role admin bị revoke giữa PDP và commit | **Không commit trái quyền** | Transaction/freshness |
-| Hai request đồng thời cấp admin và auditor cho user mới | **Không cho cả hai cùng active** | Atomic/serialized grant |
-| Admin dùng impersonation auditor để xem case | **Deny** nếu không có ủy quyền tường minh phù hợp | Actor thực vẫn chịu SoD |
-| Break-glass hợp lệ cho sự cố | Theo policy ngoại lệ, **audit độc lập** | Không biến ngoại lệ thành wildcard admin |
+| Minh updates `C-1` with valid CR-18, step-up, and audit ready | **Permit** | Admin, independent approval, right scope |
+| Minh updates `C-1` without approval | **Deny** | Sensitive change needs checker |
+| Minh self-approves CR-18 | **Deny** | Dynamic SoD forbids self-approval |
+| Minh changes diff while keeping CR-18 | **Deny** | Approval does not match content |
+| Minh uses approval meant for resource `C-2` | **Deny** | Approval targets wrong resource |
+| Minh uses expired/already-used approval | **Deny** | Do not reuse old certificates |
+| Minh uses admin role to call `audit.events.read` | **Deny** unless separately permitted | Admin does not imply auditor permission |
+| Minh calls `audit.events.delete` | **Deny / no endpoint** | No explicit allow |
+| Lan reads `EV-11` under case `AC-10` | **Permit** | Auditor holds valid case and scope |
+| Lan reads `EV-11` after case expires | **Deny** | Lacks valid context |
+| Lan updates `C-1` | **Deny** | Auditor lacks admin permission |
+| Lan alters `EV-11` or changes actor in log | **Deny** | Raw evidence must not be altered |
+| Lan creates a finding citing valid `EV-11` | **Permit** | Finding is a separate resource |
+| Lan reads `EV-21` belonging to `T-B` | **Deny** | Different tenant/case scope |
+| Phuc updates `C-1` using `T-B` admin role | **Deny** | Roles do not cross tenants |
+| Assign additional auditor role to Minh in `T-A` | **Deny** | Static SoD conflict |
+| Minh holds auditor in `T-B` yet controls `T-B` log infra | **Needs extra control** | Cross-scope independence not guaranteed by app roles |
+| Mandatory audit pipeline is down | **Do not commit sensitive action** per policy | Obligation unmet |
+| Admin role revoked between PDP and commit | **Do not commit against policy** | Transaction/freshness |
+| Two concurrent requests grant admin and auditor to new user | **Do not leave both active** | Atomic/serialized grant |
+| Admin impersonates auditor to view case | **Deny** without explicit valid delegation | Real actor remains bound by SoD |
+| Valid break-glass for incident | Per exception policy, **independent audit** | Never turn exception into wildcard admin |
 
-### Unit test với `node:test`
+### Unit tests with `node:test`
 
-Giả định các kiểu, `decideAccess` và `canGrantRole` ở mục 14–15 được import hợp lệ:
+Assume types, `decideAccess`, and `canGrantRole` from sections 14–15 are properly imported:
 
 ~~~ts
 import test from "node:test";
@@ -1209,14 +1209,14 @@ function effect(input: {
   }).effect;
 }
 
-test("admin có independent approval mới update sensitive setting", () => {
+test("admin requires independent approval to update sensitive setting", () => {
   assert.equal(effect(), "Permit");
   assert.equal(effect({
     context: { ...context, approvedChange: null }
   }), "Deny");
 });
 
-test("không được tự approve, dùng sai version hoặc sai diff", () => {
+test("cannot self-approve, use wrong version, or wrong diff", () => {
   for (const bad of [
     { ...approval, approvedBy: "minh" },
     { ...approval, expectedResourceVersion: 3 },
@@ -1229,7 +1229,7 @@ test("không được tự approve, dùng sai version hoặc sai diff", () => {
   }
 });
 
-test("admin không thể gọi function audit reader", () => {
+test("admin cannot invoke audit reader functions", () => {
   const ev: Resource = {
     kind: "audit-event", id: "EV-11", tenantId: "T-A"
   };
@@ -1241,7 +1241,7 @@ test("admin không thể gọi function audit reader", () => {
   }), "Deny");
 });
 
-test("auditor có case thì xem log, không cập nhật setting", () => {
+test("auditor with case can view logs, cannot update settings", () => {
   const auditor: Actor = { id: "lan", authenticated: true };
   const auditorMembership: Membership = {
     userId: "lan", tenantId: "T-A",
@@ -1265,7 +1265,7 @@ test("auditor có case thì xem log, không cập nhật setting", () => {
   }), "Deny");
 });
 
-test("không cho đồng thời admin và auditor ở cùng tenant", () => {
+test("cannot hold admin and auditor simultaneously in same tenant", () => {
   assert.equal(effect({
     membership: { ...admin, roles: ["tenant_admin", "auditor"] }
   }), "Deny");
@@ -1278,7 +1278,7 @@ test("không cho đồng thời admin và auditor ở cùng tenant", () => {
   }), false);
 });
 
-test("auditor T-A không được đọc event T-B", () => {
+test("T-A auditor cannot read T-B events", () => {
   assert.equal(effect({
     actor: { id: "lan", authenticated: true },
     action: "audit.events.read",
@@ -1293,13 +1293,13 @@ test("auditor T-A không được đọc event T-B", () => {
   }), "Deny");
 });
 
-test("audit obligation không khả dụng => không update", () => {
+test("unavailable audit obligation => do not update", () => {
   assert.equal(effect({
     context: { ...context, mandatoryAuditReady: false }
   }), "Deny");
 });
 
-test("approver không được tự duyệt change mình đề xuất", () => {
+test("approver cannot self-approve change they proposed", () => {
   const approver: Actor = { id: "ha", authenticated: true };
   const change: Resource = {
     kind: "change-request", id: "CR-18", tenantId: "T-A",
@@ -1318,150 +1318,150 @@ test("approver không được tự duyệt change mình đề xuất", () => {
 });
 ~~~
 
-Unit test chỉ xác minh **hàm chính sách với dữ liệu giả định đã được xác minh**. Nó không chứng minh token không bị giả mạo, database grants không bị bypass, audit store thật sự bất biến hoặc transaction xử lý concurrency đúng. Cần test qua các entry point và hạ tầng thực.
+Unit tests only verify **the policy function against assumed-verified inputs**. They do not prove tokens cannot be forged, database grants cannot be bypassed, audit stores are genuinely immutable, or transactions handle concurrency properly. Test across real entry points and infrastructure.
 
-## 23. Integration test và fault injection
+## 23. Integration testing and fault injection
 
-| Kịch bản | Quan sát bắt buộc |
+| Scenario | Mandatory observation |
 | --- | --- |
-| Admin gọi API `audit.events.update/delete` trực tiếp | Không có API Permit và event gốc không thay đổi |
-| Auditor sửa security settings | Không update, không phát event “Succeeded” |
-| Admin dùng body `roles=["auditor"]` | Server bỏ qua/từ chối role tự khai |
-| Admin cấp auditor cho chính mình | Không tạo assignment có hiệu lực |
-| Hai luồng grant admin/auditor chạy đồng thời | Không tồn tại cặp role xung đột sau commit |
-| Role inheritance/group tạo quyền admin gián tiếp | SoD vẫn phát hiện quyền hiệu lực |
-| Auditor ở tenant khác gọi audit record `T-A` | Không trả nội dung, count hoặc metadata trái quyền |
-| Admin thay setting khác với diff đã approve | Không commit |
-| Approval được dùng hai lần song song | Tối đa một execution hợp lệ theo workflow |
-| Requester và approver cùng actor qua impersonation | Không tự phê duyệt bằng alias/effective subject |
-| PDP/PIP/approval service timeout | Không tự suy Permit, không side effect |
-| Audit sink bắt buộc không sẵn sàng | Action bị chặn theo policy và giám sát cảnh báo |
-| DB transaction rollback sau Permit | Audit phân biệt Permit/Conflict với Succeeded |
-| Cache có role/approval cũ sau revoke | Không reuse vượt freshness/scope |
-| Admin có quyền database hạ tầng cố xóa audit | Cơ chế độc lập phát hiện/chặn theo threat model đã chọn |
-| Break-glass sau khi hết TTL | Không tiếp tục dùng quyền khẩn cấp |
-| Admin đổi retention rule rồi xóa log | Retention change cần policy/approval/immutable evidence riêng |
-| Auditor export log chứa dữ liệu nhạy cảm | Field/time/tenant/case scope chính xác |
+| Admin calls `audit.events.update/delete` API directly | No API Permit and original event unchanged |
+| Auditor modifies security settings | No update, no "Succeeded" event emitted |
+| Admin sends `roles=["auditor"]` in body | Server ignores/rejects self-declared role |
+| Admin grants auditor to self | No active assignment created |
+| Two admin/auditor grant flows run concurrently | No conflicting role pair exists after commit |
+| Role inheritance/groups create indirect admin rights | SoD still detects effective permissions |
+| Other-tenant auditor queries `T-A` audit records | Returns no unauthorized content, counts, or metadata |
+| Admin alters setting differing from approved diff | Does not commit |
+| Approval used twice in parallel | At most one valid execution per workflow |
+| Requester and approver are same actor via impersonation | No self-approval via aliases/effective subject |
+| PDP/PIP/approval service timeout | Never defaults to Permit, zero side effects |
+| Mandatory audit sink unavailable | Action blocked per policy and monitoring alerted |
+| DB transaction rolls back after Permit | Audit distinguishes Permit/Conflict from Succeeded |
+| Cache holds old role/approval after revocation | Never reused past freshness/scope |
+| Admin with DB infra access tries deleting audit | Independent mechanism detects/blocks per chosen threat model |
+| Break-glass after TTL expires | Emergency privileges no longer usable |
+| Admin changes retention rule then deletes logs | Retention change needs separate policy/approval/immutable evidence |
+| Auditor exports logs containing sensitive data | Exact field/time/tenant/case scope enforced |
 
-### Test “không có side effect” chứ không chỉ HTTP
+### Test "no side effects", not just HTTP status
 
-Sau khi một yêu cầu bị từ chối, cần kiểm:
-
-~~~text
-HTTP:              Không trả field hoặc resource ngoài quyền.
-Config DB:         Không thay đổi setting, version, permission.
-IAM/Role DB:       Không sinh assignment xung đột.
-Approval DB:       Không sử dụng hoặc giả mạo approval.
-Audit source:      Event gốc không bị sửa/xóa.
-Outbox/Queue:      Không có event giả "Succeeded".
-Storage/KMS:       Không giảm retention hoặc thay khóa trái quyền.
-Finding store:     Không có báo cáo giả được tạo bởi actor trái quyền.
-~~~
-
-Test một HTTP `403` là chưa đủ: handler có thể cập nhật database hoặc phát webhook rồi mới trả lỗi.
-
-### Test có kiểm soát race condition
+After a request is rejected, verify:
 
 ~~~text
-1. Tạo CR-18 và setting C-1 version 4.
-2. R1 của Minh đánh giá -> Permit.
-3. Tạm dừng R1 tại barrier trước UPDATE.
-4. R2 revoke role admin hoặc thu hồi approval, commit.
-5. Tiếp tục R1.
-6. Xác minh R1 không commit trái policy hoặc phạm vi
-   consistency/revocation đã quy định.
-7. Đối chiếu audit decision, execution outcome và version.
+HTTP:              No unauthorized fields or resources returned.
+Config DB:         No change to setting, version, or permissions.
+IAM/Role DB:       No conflicting assignment generated.
+Approval DB:       No approval consumed or forged.
+Audit source:      Original events untouched/undeleted.
+Outbox/Queue:      No fake "Succeeded" event emitted.
+Storage/KMS:       No unauthorized retention reduction or key change.
+Finding store:     No fake report created by unauthorized actor.
 ~~~
 
-Nếu policy yêu cầu thu hồi có hiệu lực ngay tại commit, cần locking/isolation hoặc kiểm version của assignment/approval phù hợp. Chỉ nạp role trước transaction rồi dùng mãi là không đủ.
+Testing only HTTP `403` is insufficient: a handler might update the database or trigger a webhook before returning an error.
 
-## 24. Bài tập tình huống: cấu hình bảo mật và báo cáo kiểm toán
+### Controlled race-condition test
 
-Hệ thống SaaS có:
+~~~text
+1. Create CR-18 and setting C-1 version 4.
+2. Minh's R1 evaluates -> Permit.
+3. Pause R1 at barrier before UPDATE.
+4. R2 revokes admin role or revokes approval, commits.
+5. Resume R1.
+6. Verify R1 does not commit against policy or within defined
+   consistency/revocation contract.
+7. Cross-check audit decision, execution outcome, and version.
+~~~
+
+If policy requires revocations to take effect immediately at commit, appropriate locking/isolation or version checks on assignments/approvals are required. Simply loading roles before the transaction and trusting them indefinitely is insufficient.
+
+## 24. Case study: security settings and audit reports
+
+A SaaS system has:
 
 ~~~text
 Tenant T-A:
   Minh: tenant_admin
   Lan: auditor
-  Hà: change_approver
-  Phúc: viewer
+  Ha: change_approver
+  Phuc: viewer
 
 Tenant T-B:
-  Bình: tenant_admin
+  Binh: tenant_admin
   Hoa: auditor
 
-Tài nguyên:
+Resources:
   T-A: security setting S-1, audit EV-101, change CR-18
   T-B: security setting S-9, audit EV-901
 ~~~
 
-Minh muốn tắt yêu cầu xác thực bổ sung đối với chức năng export của `T-A`. CR-18 đề xuất thay đổi từ `requireStepUp=true` thành `false`, đúng `S-1` version 7. Hà được ủy quyền review CR-18. Lan có case kiểm toán đánh giá thay đổi chính sách xuất dữ liệu. Minh đồng thời có quyền triển khai application code, nhưng **không được trực tiếp sửa audit storage**.
+Minh wants to disable the step-up authentication requirement for `T-A`'s export function. CR-18 proposes changing `requireStepUp=true` to `false`, targeting `S-1` version 7. Ha is authorized to review CR-18. Lan has an audit case assessing export-policy changes. Minh also has permissions to deploy application code, **but cannot directly modify audit storage**.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao Minh không nên tự approve CR-18, dù là admin của tenant?
-2. Nếu Lan là auditor, Lan có nên trực tiếp cập nhật `S-1` để “sửa lại” cấu hình nguy hiểm không?
-3. Nếu Minh bị gán thêm auditor `T-A` qua API grantRole, hệ thống nên xử lý thế nào?
-4. Nếu Minh là auditor `T-B` nhưng có cloud credential đủ xóa audit log của `T-B`, role application có đủ chứng minh độc lập không?
-5. Nếu Hà approve version 7 nhưng S-1 đã lên version 8, request triển khai có được dùng CR-18 không?
-6. Nếu Minh đổi diff sau khi Hà phê duyệt, kiểm tra nào phát hiện?
-7. Nếu pipeline audit bị lỗi sau khi PDP Permit nhưng trước khi commit, policy cần làm gì?
-8. Nếu trong sự cố không có Hà để phê duyệt, break-glass nên được giới hạn ra sao?
-9. Khi Lan xem audit của `T-A`, tại sao vẫn cần phân quyền theo case/field và audit hành vi xem log?
-10. Làm thế nào kiểm tra hai request grant role đồng thời không tạo xung đột admin+auditor?
+1. Why shouldn't Minh self-approve CR-18, even as tenant admin?
+2. As auditor, should Lan directly update `S-1` to "fix" the dangerous configuration?
+3. If Minh is additionally granted auditor in `T-A` via the `grantRole` API, how should the system respond?
+4. If Minh is auditor in `T-B` while holding cloud credentials capable of deleting `T-B`'s audit logs, do application roles suffice to prove independence?
+5. If Ha approved version 7 yet `S-1` moved to version 8, may the deployment request still use CR-18?
+6. If Minh changes the diff after Ha approved, which check catches it?
+7. If the audit pipeline fails after PDP Permit but before commit, what must policy do?
+8. If during an incident Ha is unavailable to approve, how should break-glass be bounded?
+9. When Lan views `T-A` audits, why are case/field authorization and auditing of log views still needed?
+10. How do you test that two concurrent role-grant requests cannot create an admin+auditor conflict?
 
-### Gợi ý giải
+### Solution hints
 
-1. **Dynamic SoD:** maker không tự là checker, giảm rủi ro sửa chính sách và hợp thức hóa hành động.
-2. **Không thông qua quyền auditor.** Lan có thể phát finding, đề nghị xử lý hoặc gửi yêu cầu cho admin/incident process; không dùng quyền kiểm toán để bypass change policy.
-3. **Deny theo static SoD** khi hai role active ở cùng scope; quy trình chuyển vai trò phải revoke quyền cũ và session tương ứng.
-4. **Không.** Quyền cloud/storage thực tế phá vỡ độc lập, cần tách privilege hạ tầng, khóa và log store.
-5. **Không tự động.** Approval phải match expected version hoặc được tái thẩm định theo chính sách.
-6. Hash/digest canonical của diff gắn resource/action/tenant/version sẽ khác; PDP/PEP từ chối.
-7. Nếu durable audit là obligation bắt buộc, **không commit khi không đáp ứng**, ghi trạng thái lỗi và có cơ chế retry/reconciliation.
-8. Quyền JIT, mục đích incident, TTL ngắn, step-up, giám sát ngoài quyền của admin và hậu kiểm độc lập.
-9. Audit là dữ liệu nhạy cảm; auditor chỉ được xem đúng tenant/case/time range và trường được cấp, việc đọc audit cũng cần truy vết.
-10. Dùng transaction/lock chung, kiểm conflict sau khi tính effective roles, test concurrency và kiểm DB state sau commit.
+1. **Dynamic SoD:** maker must not act as checker, reducing risk of altering policies and legitimizing the action.
+2. **Not via auditor rights.** Lan can issue a finding, recommend remediation, or route a request to admin/incident workflows; never use audit permissions to bypass change policy.
+3. **Deny under static SoD** when both roles would be active in the same scope; role transitions must revoke the old role and corresponding sessions.
+4. **No.** Actual cloud/storage permissions break independence; separate infrastructure privileges, keys, and log stores.
+5. **Not automatically.** Approvals must match expected version or be re-evaluated per policy.
+6. The canonical hash/digest of the diff bound to resource/action/tenant/version will mismatch; PDP/PEP denies.
+7. If durable auditing is a mandatory obligation, **do not commit when unmet**, log an error state, and apply retry/reconciliation mechanisms.
+8. JIT permissions, incident purpose, short TTL, step-up, monitoring outside admin control, and independent post-review.
+9. Audits contain sensitive data; auditors may only view authorized tenant/case/time range and fields, and reading audits must also be traceable.
+10. Use shared transaction/locking, check conflicts after computing effective roles, run concurrency tests, and verify DB state post-commit.
 
-### Thực hành thiết kế
+### Design practice
 
-Hãy thiết kế một endpoint `POST /tenants/:tenantId/privileged-roles/grant` có các yêu cầu:
+Design an endpoint `POST /tenants/:tenantId/privileged-roles/grant` meeting these requirements:
 
-- Chỉ role steward có quyền tại tenant mới được đề xuất cấp role nhạy cảm.
-- Target membership phải active; role nằm trong danh mục được cấp.
-- `tenant_admin` và `auditor` không cùng active ở một tenant.
-- Không self-grant role nhạy cảm.
-- Independent approval phải gắn đúng người nhận, tenant, role, thời gian.
-- Ghi audit và thu hồi/invalidate role cache khi thay đổi.
+- Only a role steward authorized in the tenant may propose granting a sensitive role.
+- Target membership must be active; role must be in the grantable catalog.
+- `tenant_admin` and `auditor` cannot both be active in the same tenant.
+- No self-granting of sensitive roles.
+- Independent approval must bind to recipient, tenant, role, and time.
+- Record audit and revoke/invalidate role caches upon change.
 
-Hãy viết ít nhất mười test âm, gồm actor tự khai role, cross-tenant, hai request concurrent, approval dùng lại, target suspended, role thừa kế xung đột, PDP timeout, audit sink lỗi, stale token và impersonation.
+Write at least ten negative tests, including client-declared roles, cross-tenant, two concurrent requests, reused approval, suspended target, conflicting inherited role, PDP timeout, audit sink failure, stale token, and impersonation.
 
-## 25. Checklist triển khai admin–auditor separation
+## 25. Admin–auditor separation implementation checklist
 
-- [ ] Định nghĩa chức năng admin, auditor, independent approver và role steward theo nghiệp vụ.
-- [ ] Tách permission cấu hình hệ thống, quản lý role, xem audit, tạo finding, đổi retention và ghi audit gốc.
-- [ ] Phân biệt static SoD (xung đột role) và dynamic SoD (xung đột giữa các bước giao dịch).
-- [ ] Xác định scope xung đột theo tenant, tổ chức và platform; xét quyền hạ tầng thực tế.
-- [ ] Role hierarchy, group và JIT activation được tính vào **effective permissions**.
-- [ ] Admin không có đường sửa/xóa audit event gốc; auditor đọc qua view/API có kiểm soát.
-- [ ] Audit ingestion có identity/credential riêng; storage, key và retention nằm ngoài quyền đơn phương của admin bị kiểm toán.
-- [ ] Hash chain/WORM/retention/independent replication được cấu hình theo threat model và kiểm chứng tính toàn vẹn.
-- [ ] Thay đổi nhạy cảm có maker–checker rõ ràng, approval bound tới diff, action, resource, tenant và version.
-- [ ] Người đề xuất không thể tự approve qua alias, impersonation hoặc delegation trái policy.
-- [ ] Role grant là action riêng, kiểm grantableRoles, self-escalation và static SoD.
-- [ ] API cấp role dùng transaction chống concurrent grant tạo cặp xung đột.
-- [ ] PEP áp policy tại server, không dựa vào ẩn nút UI hay role tự khai trong body.
-- [ ] Tenant của resource và case audit đến từ nguồn tin cậy, không tin URL/header làm bằng chứng quyền.
-- [ ] Auditor không được đọc log tenant khác hoặc field nhạy cảm ngoài case/permission.
-- [ ] Permission của auditor truy cập log cũng được audit độc lập.
-- [ ] Không có Permit, audit obligation chưa đạt hoặc PDP/PIP lỗi thì **không thực thi**.
-- [ ] Có phương án transaction/outbox/ingestion bảo đảm log phản ánh đúng decision và execution.
-- [ ] Có cơ chế revoke/cache invalidation/TTL khi role, approver, case hoặc policy thay đổi.
-- [ ] Break-glass có lý do, TTL, hạn mức, giám sát và hậu kiểm độc lập.
-- [ ] Test static/dynamic SoD, cross-tenant, role hierarchy, approval reuse, concurrent grant và TOCTOU.
-- [ ] Test DB, queue, log, cache, storage và audit outcome, không chỉ HTTP status.
-- [ ] Không log token/secret, không tiết lộ thông tin kiểm toán trái quyền ra response.
+- [ ] Define admin, auditor, independent approver, and role steward duties per business needs.
+- [ ] Separate permissions for system config, role management, viewing audits, creating findings, changing retention, and writing raw audits.
+- [ ] Distinguish static SoD (conflicting roles) from dynamic SoD (conflicting steps within a transaction).
+- [ ] Define conflict scope across tenant, organization, and platform; account for real infrastructure privileges.
+- [ ] Include role hierarchy, groups, and JIT activation in **effective permissions**.
+- [ ] Give admins no path to modify/delete raw audit events; auditors read via controlled views/APIs.
+- [ ] Give audit ingestion dedicated identities/credentials; keep storage, keys, and retention outside audited admins' unilateral control.
+- [ ] Configure hash chains/WORM/retention/independent replication per threat model and verify integrity.
+- [ ] Enforce explicit maker–checker on sensitive changes, binding approvals to diff, action, resource, tenant, and version.
+- [ ] Prevent proposers from self-approving via aliases, impersonation, or delegation against policy.
+- [ ] Make role grants a dedicated action checking `grantableRoles`, self-escalation, and static SoD.
+- [ ] Use transactions in role-grant APIs preventing concurrent grants from forming conflicting pairs.
+- [ ] Enforce PEP policies on the server, never relying on hidden UI buttons or client-supplied roles in the body.
+- [ ] Source resource tenants and audit cases from trusted stores, never trusting URLs/headers as permission proof.
+- [ ] Block auditors from reading other tenants' logs or sensitive fields outside their case/permissions.
+- [ ] Independently audit auditors' access to logs.
+- [ ] Without Permit, satisfied audit obligations, or healthy PDP/PIP, **do not execute**.
+- [ ] Implement transaction/outbox/ingestion ensuring logs accurately reflect decisions and executions.
+- [ ] Maintain revocation/cache invalidation/TTL mechanisms when roles, approvers, cases, or policies change.
+- [ ] Bound break-glass with reason, TTL, limits, monitoring, and independent post-review.
+- [ ] Test static/dynamic SoD, cross-tenant, role hierarchy, approval reuse, concurrent grants, and TOCTOU.
+- [ ] Inspect DB, queues, logs, caches, storage, and audit outcomes, not just HTTP status.
+- [ ] Never log tokens/secrets or leak unauthorized audit information in responses.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-**Admin và auditor cần được tách quyền để người vận hành không đồng thời kiểm soát độc lập bằng chứng về chính hành động mình thực hiện.** Admin có thể thay đổi cấu hình theo permission và approval được cấp; auditor có thể xem bằng chứng, lập finding nhưng **không được tự sửa/xóa audit event gốc hoặc thay đổi hệ thống chỉ nhờ role auditor**. Static SoD ngăn tổ hợp role xung đột; dynamic SoD ngăn tự phê duyệt hoặc kiểm soát hai bước xung đột trong cùng giao dịch. Để có Permit, hệ thống phải xét **subject – action – resource – context**, tenant, permission hiệu lực, approval, SoD và các obligations tại **PEP server-side**. Sự độc lập chỉ thật sự có ý nghĩa khi **audit storage, IAM, credential, key và quyền hạ tầng** cũng được phân tách, có cơ chế kiểm chứng và giám sát. Không có Permit cuối cùng hoặc thiếu bằng chứng đáng tin, hệ thống phải **deny by default / fail closed**, đồng thời kiểm thử bảo đảm **không có role xung đột, dữ liệu kiểm toán bị chỉnh sửa hoặc side effect trái quyền**.
+**Admins and auditors must be separated so operators do not simultaneously hold unilateral control over the evidence of their own actions.** Admins may change configurations within granted permissions and approvals; auditors may inspect evidence and file findings **but must never alter/delete raw audit events or modify the system solely using the auditor role**. Static SoD forbids conflicting role combinations; dynamic SoD prevents self-approval or controlling conflicting steps within one transaction. To yield Permit, the system must evaluate **subject – action – resource – context**, tenant, effective permissions, approvals, SoD, and obligations at the **server-side PEP**. Independence is truly meaningful only when **audit storage, IAM, credentials, keys, and infrastructure privileges** are also separated, verifiable, and monitored. Without a valid final Permit or trusted evidence, the system must **deny by default / fail closed**, backed by tests ensuring **no conflicting roles, altered audit records, or unauthorized side effects**.

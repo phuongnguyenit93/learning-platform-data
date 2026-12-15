@@ -1,481 +1,481 @@
 # HTML response
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích HTML response như một phần của bề mặt tấn công trình duyệt, nhận diện dữ liệu và chức năng được đưa vào trang, phân biệt các ngữ cảnh output cần mã hóa khác nhau, đồng thời đánh giá rủi ro XSS, HTML injection, rò rỉ dữ liệu, cache sai và cấu hình header thiếu an toàn. Bạn cũng sẽ biết cách review template và response header, áp dụng CSP và các biện pháp bảo vệ trình duyệt, kiểm tra an toàn trong phạm vi được phê duyệt và theo dõi thay đổi sau phát hành.
+After this lesson, you will be able to explain HTML responses as part of the browser attack surface, identify data and functionality injected into a page, distinguish output contexts requiring different encoding, and evaluate risks of XSS, HTML injection, data leakage, misconfigured caching, and insecure header configuration. You will also know how to review templates and response headers, apply CSP and browser protections, test security within an approved scope, and monitor post-release changes.
 
-## 1. HTML response là gì?
+## 1. What Is an HTML Response?
 
-**HTML response** là nội dung HTML mà server hoặc một lớp render trả về cho trình duyệt để tạo trang. Response có thể chứa cấu trúc HTML, văn bản, thuộc tính, form, liên kết, metadata, script, style, dữ liệu khởi tạo ứng dụng và tham chiếu đến các tài nguyên khác.
+An **HTML response** is the HTML content returned by a server or rendering layer to a browser to construct a page. A response can contain HTML structure, text, attributes, forms, links, metadata, scripts, styles, application bootstrap data, and references to other resources.
 
-Một response HTML thường gồm:
+An HTML response typically consists of:
 
-- **Document structure:** `doctype`, `html`, `head`, `body` và các phần tử giao diện.
-- **Text content:** nội dung trang, thông báo, tên người dùng, dữ liệu sản phẩm hoặc kết quả tìm kiếm.
-- **Attributes:** `href`, `src`, `value`, `data-*`, `title`, `class`, `style` và các thuộc tính khác.
-- **Forms:** trường nhập liệu, hidden input, action URL và thông tin chống CSRF.
-- **Metadata:** title, description, canonical URL, Open Graph và các thẻ meta khác.
-- **Executable content:** script inline, module, event handler hoặc mã khởi tạo ứng dụng.
-- **Embedded state:** dữ liệu ban đầu được serialize vào trang để framework phía client hydrate ứng dụng.
-- **Resource references:** CSS, JavaScript, font, image, iframe và các tài nguyên bên ngoài.
+- **Document structure:** `doctype`, `html`, `head`, `body`, and UI elements.
+- **Text content:** page content, messages, usernames, product data, or search results.
+- **Attributes:** `href`, `src`, `value`, `data-*`, `title`, `class`, `style`, and other attributes.
+- **Forms:** input fields, hidden inputs, action URLs, and anti-CSRF information.
+- **Metadata:** title, description, canonical URL, Open Graph, and other meta tags.
+- **Executable content:** inline scripts, modules, event handlers, or application initialization code.
+- **Embedded state:** initial data serialized into the page for client-side frameworks to hydrate the application.
+- **Resource references:** CSS, JavaScript, fonts, images, iframes, and external resources.
 
-HTML response không chỉ hiển thị dữ liệu. Trình duyệt phân tích nội dung theo quy tắc cú pháp riêng và có thể thực thi script, điều hướng, gửi form, tải tài nguyên hoặc lưu dữ liệu vào cache. Một giá trị không đáng tin cậy được đặt sai ngữ cảnh có thể biến thành HTML hoặc mã thực thi.
+An HTML response does not merely display data. The browser parses the content according to its own syntax rules and can execute scripts, navigate, submit forms, load resources, or store data in cache. An untrusted value placed in the wrong context can turn into HTML or executable code.
 
-HTML response vì vậy là ranh giới giữa dữ liệu ứng dụng và bộ phân tích của trình duyệt. Mọi dữ liệu động được đưa vào response cần được xử lý theo đúng ngữ cảnh, và các chính sách bảo vệ phải được áp dụng nhất quán trên mọi route và loại trang.
+The HTML response is therefore the boundary between application data and the browser parser. All dynamic data inserted into the response must be handled according to its exact context, and protective policies must be applied consistently across all routes and page types.
 
-## 2. Luồng tạo và phân phối HTML
+## 2. HTML Generation and Delivery Flow
 
-Một trang có thể được tạo theo nhiều cách: server-side rendering (SSR), static generation, client-side rendering (CSR), hoặc kết hợp SSR với hydration. Dù cách render khác nhau, trình duyệt vẫn nhận HTML hoặc một tài liệu tương đương cần được xử lý an toàn.
+A page can be generated in several ways: server-side rendering (SSR), static generation, client-side rendering (CSR), or a combination of SSR with hydration. Regardless of the rendering approach, the browser still receives HTML or an equivalent document that must be handled safely.
 
 ```mermaid
 flowchart TD
-    A[Request từ browser] --> B[Router / controller]
-    B --> C[Authentication và authorization]
-    C --> D[Load dữ liệu và view model]
+    A[Request from browser] --> B[Router / controller]
+    B --> C[Authentication and authorization]
+    C --> D[Load data and view model]
     D --> E[Template / rendering engine]
     E --> F[HTML response]
-    F --> G[Response headers và cache policy]
+    F --> G[Response headers and cache policy]
     G --> H[Browser HTML parser]
-    H --> I[DOM và CSSOM]
-    I --> J[Script, form và resource loading]
+    H --> I[DOM and CSSOM]
+    I --> J[Script, form, and resource loading]
     J --> K[Client-side behavior]
 ```
 
-Các điểm cần xem xét:
+Points to review:
 
-- Dữ liệu được lấy từ database, API, người dùng, tenant, URL hay hệ thống bên ngoài?
-- Quyền truy cập được kiểm tra trước khi dữ liệu được đưa vào view model chưa?
-- Template engine có tự động escape theo ngữ cảnh không?
-- Có đoạn nào render raw HTML hoặc tắt auto-escaping không?
-- Script inline và dữ liệu khởi tạo được serialize như thế nào?
-- Response header có đúng content type, charset, CSP và cache policy không?
-- CDN, reverse proxy hoặc service worker có thể cache và phân phối lại response cho người khác không?
-- Những route lỗi, redirect, trang đăng nhập và trang quản trị có cùng baseline bảo mật không?
+- Is the data fetched from a database, API, user, tenant, URL, or external system?
+- Is access control checked before data is placed into the view model?
+- Does the template engine automatically escape according to context?
+- Are there any sections that render raw HTML or disable auto-escaping?
+- How are inline scripts and bootstrap data serialized?
+- Do response headers have the correct content type, charset, CSP, and cache policy?
+- Can a CDN, reverse proxy, or service worker cache and redistribute the response to other users?
+- Do error routes, redirects, login pages, and admin pages share the same security baseline?
 
-Một trang có thể an toàn ở bước render ban đầu nhưng trở nên không an toàn khi JavaScript đọc query parameter rồi cập nhật DOM. Vì vậy, review cần xem cả response ban đầu lẫn hành vi client sau khi trang tải.
+A page can be safe during initial rendering yet become unsafe when JavaScript reads a query parameter and updates the DOM. Therefore, a review must inspect both the initial response and client-side behavior after the page loads.
 
-## 3. Phân loại dữ liệu được đưa vào HTML
+## 3. Classifying Data Injected into HTML
 
-Trước khi đánh giá cách render, hãy xác định nguồn và mức độ tin cậy của dữ liệu.
+Before evaluating how content is rendered, identify the source and trust level of the data.
 
-| Nguồn dữ liệu | Ví dụ | Câu hỏi cần kiểm tra |
+| Data source | Example | Questions to verify |
 |---|---|---|
-| Dữ liệu hệ thống | Tên sản phẩm, trạng thái đơn hàng | Có được lọc theo quyền và tenant không? |
-| Dữ liệu người dùng | Tên hiển thị, bình luận, địa chỉ | Có thể chứa ký tự đặc biệt hoặc HTML không? |
-| Query/path parameter | Từ khóa tìm kiếm, return URL | Có được kiểm tra và mã hóa theo ngữ cảnh không? |
-| Dữ liệu bên thứ ba | Nội dung tích hợp, profile từ IdP | Nguồn có thể bị sửa hoặc chứa markup không? |
-| Cấu hình tenant | Logo, màu sắc, URL hỗ trợ | Có giới hạn scheme, URL và loại nội dung không? |
-| Dữ liệu khởi tạo client | User profile, feature flag, API state | Có chứa secret hoặc dữ liệu vượt quyền không? |
-| Thông báo lỗi | Validation message, exception detail | Có tiết lộ stack trace hoặc dữ liệu nội bộ không? |
+| System data | Product name, order status | Is it filtered by permissions and tenant? |
+| User data | Display name, comments, address | Can it contain special characters or HTML? |
+| Query/path parameters | Search keywords, return URL | Are they validated and contextually encoded? |
+| Third-party data | Integrated content, profile from IdP | Can the source be modified or contain markup? |
+| Tenant configuration | Logo, colors, support URL | Are schemes, URLs, and content types restricted? |
+| Client bootstrap data | User profile, feature flags, API state | Does it contain secrets or over-privileged data? |
+| Error messages | Validation messages, exception details | Do they disclose stack traces or internal data? |
 
-Không nên xem dữ liệu là đáng tin chỉ vì nó được lưu trong database. Dữ liệu có thể được nhập từ người dùng, đồng bộ từ đối tác hoặc được tạo từ một nguồn đã bị xâm nhập. Khi dữ liệu đi qua nhiều hệ thống, cần giữ thông tin về nguồn và áp dụng xử lý an toàn tại nơi xuất ra HTML.
+Data should not be considered trusted just because it is stored in a database. Data may have been entered by a user, synced from a partner, or generated from a compromised source. When data traverses multiple systems, maintain provenance information and apply safe handling at the point of HTML output.
 
-## 4. Output encoding theo ngữ cảnh
+## 4. Context-Aware Output Encoding
 
-**Output encoding** chuyển các ký tự đặc biệt thành dạng mà trình duyệt diễn giải như dữ liệu trong ngữ cảnh cụ thể. Mục tiêu là giữ nguyên ý nghĩa nội dung mà không cho dữ liệu trở thành cú pháp HTML, thuộc tính, URL, CSS hoặc JavaScript.
+**Output encoding** converts special characters into a form that the browser interprets as data in a specific context. The goal is to preserve content meaning without allowing data to become HTML syntax, attributes, URLs, CSS, or JavaScript.
 
-Không có một hàm escape duy nhất phù hợp cho mọi vị trí. Cách xử lý phụ thuộc vào nơi giá trị được chèn vào.
+There is no single escape function suitable for every location. Handling depends on where the value is inserted.
 
-| Ngữ cảnh | Ví dụ | Cách xử lý |
+| Context | Example | Handling approach |
 |---|---|---|
-| HTML text node | `<p>tên người dùng</p>` | HTML text encoding hoặc template auto-escape |
-| HTML attribute | `<input value="...">` | Attribute encoding và luôn đặt giá trị trong dấu nháy |
-| URL attribute | `<a href="...">` | Parse và allowlist scheme/host, sau đó encode attribute |
-| JavaScript string | Script inline chứa dữ liệu | Tránh chèn trực tiếp; dùng serializer an toàn hoặc dữ liệu JSON riêng |
-| CSS value | Giá trị động trong style | Tránh ghép CSS; dùng property/value allowlist |
-| Rich HTML | Nội dung cho phép định dạng | Sanitizer HTML được duy trì với allowlist rõ ràng |
+| HTML text node | `<p>username</p>` | HTML text encoding or template auto-escape |
+| HTML attribute | `<input value="...">` | Attribute encoding and always quote the value |
+| URL attribute | `<a href="...">` | Parse and allowlist scheme/host, then attribute-encode |
+| JavaScript string | Inline script containing data | Avoid direct insertion; use a safe serializer or separate JSON data |
+| CSS value | Dynamic value in style | Avoid concatenating CSS; use a property/value allowlist |
+| Rich HTML | Content allowing formatting | Maintained HTML sanitizer with an explicit allowlist |
 
-### 4.1. HTML text context
+### 4.1. HTML Text Context
 
-Khi hiển thị dữ liệu như tên, tiêu đề hoặc thông báo, dùng template auto-escaping hoặc API đặt text. Ký tự như dấu ngoặc nhọn và dấu ampersand phải được biểu diễn sao cho parser xem chúng là văn bản.
+When displaying data such as names, titles, or messages, use template auto-escaping or text-setting APIs. Characters such as angle brackets and ampersands must be represented so that the parser treats them as text.
 
-Ví dụ an toàn trong JavaScript:
+Safe example in JavaScript:
 
 ```javascript
 const heading = document.querySelector("#welcome");
 heading.textContent = userDisplayName;
 ```
 
-`textContent` đặt nội dung dưới dạng text. Nếu dùng `innerHTML`, trình duyệt sẽ phân tích chuỗi như markup; chỉ dùng khi nội dung đã được tạo từ nguồn tin cậy hoặc được sanitize đúng cách.
+`textContent` sets the content as text. If `innerHTML` is used, the browser parses the string as markup; use it only when the content comes from a trusted source or has been properly sanitized.
 
-### 4.2. HTML attribute context
+### 4.2. HTML Attribute Context
 
-Giá trị động trong thuộc tính cần được attribute-encode và đặt trong dấu nháy. Không nối chuỗi trực tiếp để tạo thuộc tính hoặc tên thuộc tính. Tránh cho người dùng kiểm soát thuộc tính sự kiện như `onclick`, `onerror` hoặc `onload`.
+Dynamic values inside attributes must be attribute-encoded and placed inside quotes. Do not concatenate strings directly to build attributes or attribute names. Avoid letting users control event attributes such as `onclick`, `onerror`, or `onload`.
 
-Giá trị của thuộc tính URL cần thêm bước kiểm tra URL. Attribute encoding không ngăn một scheme nguy hiểm được diễn giải như `javascript:` trong những thuộc tính có thể điều hướng hoặc tải nội dung.
+Values of URL attributes require an additional URL validation step. Attribute encoding does not prevent a dangerous scheme such as `javascript:` from being interpreted in attributes capable of navigating or loading content.
 
-### 4.3. URL context
+### 4.3. URL Context
 
-Khi render `href`, `src`, `action` hoặc URL trong metadata, hãy parse URL bằng thư viện phù hợp, xác minh scheme và host theo nhu cầu, rồi mới encode để đưa vào attribute. Chỉ cho phép các scheme cần thiết, thường là `https` và đôi khi `http` cho trường hợp đã được chấp thuận; từ chối `javascript:`, `data:` hoặc scheme khác nếu không có nhu cầu được đánh giá riêng.
+When rendering `href`, `src`, `action`, or URLs in metadata, parse the URL using an appropriate library, verify the scheme and host as needed, and then encode it for placement into the attribute. Only allow necessary schemes, typically `https` and sometimes `http` for approved cases; reject `javascript:`, `data:`, or other schemes unless there is a separately evaluated requirement.
 
-Nếu URL phải trỏ đến domain nội bộ hoặc đối tác, dùng allowlist thay vì chỉ kiểm tra chuỗi bắt đầu bằng một prefix. Xử lý URL tương đối, protocol-relative URL, Unicode hostname, redirect và encoding nhất quán.
+If the URL must point to an internal or partner domain, use an allowlist instead of only checking whether the string starts with a prefix. Handle relative URLs, protocol-relative URLs, Unicode hostnames, redirects, and encoding consistently.
 
-### 4.4. JavaScript context
+### 4.4. JavaScript Context
 
-Không nối dữ liệu không đáng tin trực tiếp vào mã JavaScript inline. Dấu nháy, dấu gạch chéo và ký tự xuống dòng có thể làm thay đổi cú pháp; chuỗi JSON thông thường cũng cần được nhúng đúng cách trong HTML script context.
+Do not concatenate untrusted data directly into inline JavaScript code. Quotes, slashes, and newline characters can alter syntax; plain JSON strings also need to be embedded properly within an HTML script context.
 
-Ưu tiên đặt dữ liệu trong response JSON riêng hoặc dùng cơ chế serialization do framework cung cấp đã được kiểm chứng. Nếu phải nhúng dữ liệu vào `<script>`, cần serializer an toàn cho ngữ cảnh HTML/JavaScript, xử lý các ký tự có thể kết thúc thẻ script và tránh ghép chuỗi thủ công.
+Prefer placing data in a separate JSON response or using a proven serialization mechanism provided by the framework. If data must be embedded inside `<script>`, use a serializer that is safe for the HTML/JavaScript context, handle characters that can close the script tag, and avoid manual string concatenation.
 
-### 4.5. CSS context
+### 4.5. CSS Context
 
-Không cho người dùng cung cấp một đoạn CSS tùy ý rồi ghép vào `style` hoặc `<style>` nếu chưa có sandbox và policy rõ ràng. Với màu sắc hoặc kích thước tùy chỉnh, dùng allowlist định dạng và map sang property được phép. Tránh đưa dữ liệu tùy ý vào CSS URL hoặc biểu thức có thể kích hoạt tải tài nguyên ngoài dự kiến.
+Do not allow users to supply arbitrary CSS snippets and concatenate them into `style` or `<style>` without clear sandboxing and policy. For custom colors or dimensions, use format allowlists and map them to permitted properties. Avoid inserting arbitrary data into CSS URLs or expressions that could trigger unexpected resource loading.
 
-## 5. Template engine và raw HTML
+## 5. Template Engines and Raw HTML
 
-Template engine hiện đại thường hỗ trợ auto-escaping, nhưng hành vi phụ thuộc engine, cú pháp và ngữ cảnh. Một số template có thể tắt escaping bằng filter hoặc cú pháp raw. Những vị trí này cần review kỹ.
+Modern template engines usually support auto-escaping, but behavior depends on the engine, syntax, and context. Some templates can disable escaping via filters or raw syntax. These locations require careful review.
 
-Nguyên tắc:
+Principles:
 
-- Bật auto-escaping mặc định cho template HTML.
-- Không dùng `safe`, `raw`, `noescape` hoặc cơ chế tương tự cho dữ liệu chưa được sanitize.
-- Không tạo HTML bằng nối chuỗi từ input.
-- Tách view model khỏi dữ liệu thô và chỉ đưa trường cần thiết vào template.
-- Không để tên thuộc tính, tag hoặc cấu trúc HTML do người dùng kiểm soát.
-- Kiểm tra các helper, partial và component dùng chung vì một lỗi có thể ảnh hưởng nhiều trang.
-- Giữ template và sanitizer được cập nhật; review thay đổi làm tắt escaping.
+- Enable auto-escaping by default for HTML templates.
+- Do not use `safe`, `raw`, `noescape`, or similar mechanisms on unsanitized data.
+- Do not construct HTML by concatenating strings from input.
+- Separate the view model from raw data and pass only required fields into templates.
+- Do not let users control attribute names, tags, or HTML structure.
+- Audit shared helpers, partials, and components because a single bug can affect many pages.
+- Keep templates and sanitizers updated; review changes that disable escaping.
 
-Auto-escaping không phải lúc nào cũng bảo vệ URL, JavaScript, CSS hoặc rich HTML. Cần hiểu template engine escape theo ngữ cảnh nào và bổ sung validation cho các vị trí đặc biệt.
+Auto-escaping does not always protect URL, JavaScript, CSS, or rich HTML contexts. Understand which contexts the template engine escapes and add validation for special locations.
 
-### 5.1. Nội dung rich text
+### 5.1. Rich Text Content
 
-Một số sản phẩm cho phép người dùng định dạng bài viết hoặc mô tả bằng HTML. Trong trường hợp này, chỉ escape toàn bộ nội dung có thể làm mất tính năng; thay vào đó cần HTML sanitizer có allowlist tag, attribute và URL scheme.
+Some products allow users to format articles or descriptions using HTML. In this case, escaping the entire content would break the feature; instead, an HTML sanitizer with an allowlist of tags, attributes, and URL schemes is required.
 
-Sanitizer cần loại bỏ script, event handler, thuộc tính hoặc phần tử nguy hiểm, URL không được phép và markup có thể tạo ngữ cảnh thực thi. Không dùng regex tự viết để làm sạch HTML. Cần kiểm tra cấu hình sanitizer, phiên bản thư viện và cách ứng dụng xử lý SVG, MathML, namespace và nội dung được nhúng.
+The sanitizer must strip scripts, event handlers, dangerous attributes or elements, disallowed URLs, and markup capable of creating an execution context. Do not use hand-written regex to clean HTML. Inspect the sanitizer configuration, library version, and how the application handles SVG, MathML, namespaces, and embedded content.
 
-Sau khi sanitize, tránh sửa chuỗi HTML bằng cách nối thêm dữ liệu chưa được xử lý. Nếu nội dung được lưu lâu dài, có thể cần sanitize khi lưu và/hoặc khi render theo policy, đồng thời có quy trình xử lý lại dữ liệu cũ khi sanitizer hoặc policy thay đổi.
+After sanitization, avoid modifying the HTML string by appending or concatenating unprocessed data. If content is stored long-term, it may need to be sanitized upon storage and/or upon rendering according to policy, along with a process to reprocess legacy data when the sanitizer or policy changes.
 
-## 6. Cross-site scripting và HTML injection
+## 6. Cross-Site Scripting and HTML Injection
 
-**Cross-site scripting (XSS)** xảy ra khi dữ liệu không đáng tin được đưa vào ngữ cảnh thực thi script trong trình duyệt. Kẻ tấn công có thể làm script chạy trong origin của ứng dụng, từ đó thao tác DOM, thực hiện request trong ngữ cảnh người dùng hoặc đọc dữ liệu mà script được phép truy cập.
+**Cross-site scripting (XSS)** occurs when untrusted data is placed into a script execution context in the browser. An attacker can cause scripts to run in the application's origin, thereby manipulating the DOM, making requests in the user's context, or reading data that scripts are permitted to access.
 
-Các dạng thường gặp:
+Common types:
 
-- **Reflected XSS:** dữ liệu từ request, thường là query hoặc path parameter, được phản hồi ngay trong HTML mà không xử lý đúng.
-- **Stored XSS:** dữ liệu độc hại được lưu trong hệ thống rồi hiển thị cho người dùng khác.
-- **DOM-based XSS:** JavaScript phía client đưa dữ liệu không đáng tin vào DOM sink hoặc API thực thi mã.
+- **Reflected XSS:** data from the request, typically a query or path parameter, is echoed immediately in the HTML without proper handling.
+- **Stored XSS:** malicious data is stored in the system and later displayed to other users.
+- **DOM-based XSS:** client-side JavaScript passes untrusted data into a DOM sink or code-execution API.
 
-HTML injection có thể làm thay đổi cấu trúc trang hoặc tạo liên kết, form và nội dung giả ngay cả khi chưa thực thi JavaScript. Nó vẫn có thể hỗ trợ phishing, clickjacking cục bộ hoặc lừa người dùng cung cấp thông tin.
+HTML injection can alter page structure or create spoofed links, forms, and content even without executing JavaScript. It can still assist phishing, local clickjacking, or tricking users into disclosing information.
 
 ### 6.1. Reflected XSS
 
-Ví dụ một trang tìm kiếm hiển thị lại từ khóa trong tiêu đề. Nếu server ghép từ khóa vào HTML mà không encode đúng ngữ cảnh, nội dung request có thể thay đổi cấu trúc trang. Cách khắc phục là dùng template auto-escaping, xác định đúng context và không đưa giá trị request vào raw HTML.
+For example, a search page displays the search keyword in the heading. If the server concatenates the keyword into HTML without context-appropriate encoding, request content can alter the page structure. The fix is to use template auto-escaping, identify the exact context, and avoid placing request values into raw HTML.
 
 ### 6.2. Stored XSS
 
-Stored XSS thường xuất hiện trong bình luận, tên hiển thị, mô tả sản phẩm, ticket, nội dung hỗ trợ hoặc trường cấu hình. Dữ liệu có thể được nhập ở một chức năng nhưng hiển thị ở nhiều trang khác nhau, do đó cần review tất cả nơi render chứ không chỉ nơi nhập.
+Stored XSS commonly appears in comments, display names, product descriptions, tickets, support content, or configuration fields. Data can be entered in one feature but displayed across many different pages, so all rendering locations must be reviewed, not just input points.
 
-Nên lưu dữ liệu theo mô hình nghiệp vụ, không lưu HTML đã ghép từ input. Khi render, encode theo context; nếu cho phép rich text, sanitize bằng policy được quản lý. Phân loại dữ liệu đã sanitize theo policy và phiên bản nếu cần tái xử lý sau này.
+Store data according to the business model rather than storing HTML concatenated from input. When rendering, encode according to context; if rich text is permitted, sanitize using a managed policy. Classify sanitized data by policy and version in case reprocessing is needed later.
 
-### 6.3. DOM-based XSS
+### 6.3. DOM-Based XSS
 
-DOM-based XSS có thể xảy ra ngay cả khi HTML ban đầu không chứa dữ liệu nguy hiểm. Client script có thể đọc `location.search`, `location.hash`, `postMessage`, storage hoặc response API rồi đưa vào `innerHTML`, `document.write`, `insertAdjacentHTML`, `eval` hoặc API tương tự.
+DOM-based XSS can occur even when the initial HTML contains no dangerous data. Client scripts can read `location.search`, `location.hash`, `postMessage`, storage, or API responses and pass them into `innerHTML`, `document.write`, `insertAdjacentHTML`, `eval`, or similar APIs.
 
-Rà soát mối quan hệ giữa **source** (nguồn dữ liệu) và **sink** (nơi diễn giải dữ liệu). Ưu tiên API text như `textContent`, thuộc tính an toàn và component render có escaping. Với HTML cần thiết, dùng sanitizer đã cấu hình và không sửa kết quả bằng chuỗi chưa xử lý.
+Audit the relationship between **sources** (data sources) and **sinks** (where data is interpreted). Prefer text APIs like `textContent`, safe properties, and rendering components with escaping. Where HTML is necessary, use a configured sanitizer and do not modify the result with unprocessed strings.
 
-### 6.4. Vì sao cookie HttpOnly không giải quyết XSS?
+### 6.4. Why HttpOnly Cookies Do Not Solve XSS
 
-`HttpOnly` ngăn JavaScript đọc cookie qua API thông thường, nhưng script XSS vẫn có thể gửi request từ trang đang đăng nhập, đọc nội dung DOM mà người dùng có quyền xem hoặc thực hiện thao tác thay họ. Phòng chống XSS cần xử lý nguồn dữ liệu, output context, sanitizer, CSP, Trusted Types và dependency script.
+`HttpOnly` prevents JavaScript from reading cookies via standard APIs, but an XSS script can still send requests from the authenticated page, read DOM content the user is authorized to view, or perform actions on their behalf. XSS prevention requires addressing data sources, output contexts, sanitizers, CSP, Trusted Types, and script dependencies.
 
-## 7. Dữ liệu khởi tạo và hydration state
+## 7. Bootstrap Data and Hydration State
 
-Ứng dụng SSR thường nhúng dữ liệu ban đầu vào HTML để client hydrate giao diện. Dữ liệu có thể nằm trong script JSON, thuộc tính `data-*`, hidden input hoặc các thẻ chứa trạng thái.
+SSR applications often embed initial data into HTML so the client can hydrate the UI. Data may reside in JSON scripts, `data-*` attributes, hidden inputs, or state-holding tags.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Nhúng dữ liệu của người dùng hoặc tenant khác do truy vấn backend thiếu authorization.
-- Đưa access token, refresh token, API secret hoặc credential nội bộ vào HTML.
-- Serialize chuỗi không đúng context, làm dữ liệu phá vỡ thẻ script.
-- Gửi quá nhiều trường dữ liệu vì dùng nguyên database object làm view model.
-- Lộ feature flag nội bộ, endpoint quản trị hoặc thông tin triển khai không cần thiết.
+- Embedding data belonging to another user or tenant due to missing backend authorization in queries.
+- Placing access tokens, refresh tokens, API secrets, or internal credentials in HTML.
+- Serializing strings in the wrong context, allowing data to break out of the script tag.
+- Sending excessive data fields by passing a full database object directly as the view model.
+- Exposing internal feature flags, admin endpoints, or unnecessary deployment information.
 
-Chỉ serialize dữ liệu client thực sự cần. Tạo view model với allowlist trường, kiểm tra quyền trước khi render và dùng serializer an toàn. Không xem hidden input hoặc `data-*` là nơi bí mật; người dùng có thể xem và sửa chúng.
+Serialize only the data the client actually needs. Build view models with a field allowlist, enforce authorization before rendering, and use a safe serializer. Do not treat hidden inputs or `data-*` as secrets; users can view and modify them.
 
-Nếu client cần access token, đánh giá kiến trúc lưu trữ và phạm vi token riêng; không đưa credential vào HTML chỉ vì việc này tiện cho hydration. Ưu tiên cookie HttpOnly hoặc cơ chế phù hợp với mô hình xác thực.
+If the client requires an access token, evaluate the token storage architecture and scope separately; do not embed credentials into HTML simply for hydration convenience. Prefer HttpOnly cookies or mechanisms suited to the authentication model.
 
-## 8. Response headers và chính sách bảo vệ trình duyệt
+## 8. Response Headers and Browser Protection Policies
 
-HTTP response header có thể hướng dẫn trình duyệt áp dụng các giới hạn bảo mật. Header cần được cấu hình nhất quán ở application, reverse proxy hoặc CDN và kiểm tra trên response thực tế.
+HTTP response headers instruct the browser to enforce security restrictions. Headers must be configured consistently across the application, reverse proxy, or CDN and verified on actual responses.
 
-| Header | Mục đích | Lưu ý |
+| Header | Purpose | Notes |
 |---|---|---|
-| `Content-Type` | Xác định loại nội dung và charset | HTML cần `text/html` và charset phù hợp; tránh content sniffing ngoài ý muốn |
-| `Content-Security-Policy` | Giới hạn nguồn script, style, frame và các loại tài nguyên | Nên triển khai policy dựa trên nonce/hash và theo dõi report |
-| `X-Content-Type-Options: nosniff` | Ngăn một số kiểu MIME sniffing | Cần trả đúng content type cho từng tài nguyên |
-| `Referrer-Policy` | Kiểm soát thông tin referrer gửi đi | Chọn policy giảm lộ URL và query nhạy cảm |
-| `Strict-Transport-Security` | Yêu cầu trình duyệt dùng HTTPS cho domain | Chỉ bật khi HTTPS đã sẵn sàng trên phạm vi áp dụng |
-| `frame-ancestors` trong CSP | Giới hạn site được phép nhúng trang | Dùng để giảm clickjacking; cân nhắc nhu cầu embedding hợp lệ |
-| `X-Frame-Options` | Cơ chế tương thích cũ cho hạn chế framing | CSP `frame-ancestors` là lựa chọn hiện đại hơn |
-| `Permissions-Policy` | Giới hạn một số API trình duyệt | Chỉ cho phép tính năng ứng dụng thực sự cần |
+| `Content-Type` | Specifies content type and charset | HTML needs `text/html` and an appropriate charset; avoid unintended content sniffing |
+| `Content-Security-Policy` | Restricts sources for scripts, styles, frames, and resource types | Should deploy nonce/hash-based policies and monitor reports |
+| `X-Content-Type-Options: nosniff` | Prevents certain types of MIME sniffing | Requires returning the correct content type for each resource |
+| `Referrer-Policy` | Controls referrer information sent | Choose a policy that reduces exposure of sensitive URLs and queries |
+| `Strict-Transport-Security` | Requires the browser to use HTTPS for the domain | Enable only when HTTPS is ready across the applicable scope |
+| `frame-ancestors` in CSP | Restricts sites allowed to embed the page | Used to mitigate clickjacking; consider legitimate embedding needs |
+| `X-Frame-Options` | Legacy compatibility mechanism for framing restrictions | CSP `frame-ancestors` is the modern option |
+| `Permissions-Policy` | Restricts certain browser APIs | Only allow features the application genuinely needs |
 
-Không có một bộ header duy nhất phù hợp với mọi ứng dụng. Cần xác định route, tài nguyên và luồng tích hợp. Ví dụ, trang được nhúng hợp lệ trong portal đối tác có thể cần `frame-ancestors` allowlist; trang quản trị thường không cần cho phép embedding.
+No single header set fits every application. Routes, resources, and integration flows must be identified. For example, a page legitimately embedded in a partner portal may require a `frame-ancestors` allowlist; admin pages typically do not need to allow embedding.
 
-### 8.1. Content-Type và charset
+### 8.1. Content-Type and Charset
 
-Trang HTML cần trả đúng `Content-Type: text/html; charset=utf-8` hoặc charset phù hợp. Nếu server trả content type không chính xác, trình duyệt có thể diễn giải nội dung ngoài dự kiến. Không dựa vào browser sniffing để xác định loại response.
+HTML pages must return the proper `Content-Type: text/html; charset=utf-8` or an appropriate charset. If the server returns an inaccurate content type, the browser may interpret content unexpectedly. Do not rely on browser sniffing to determine the response type.
 
-Với endpoint trả JSON, hãy dùng `application/json` thay vì `text/html`. Không trả JSON có dữ liệu nhạy cảm dưới dạng HTML chỉ để tận dụng cùng template. Kiểm tra cả response lỗi và redirect vì chúng có thể đi qua middleware khác.
+For endpoints returning JSON, use `application/json` instead of `text/html`. Do not return JSON containing sensitive data as HTML merely to reuse the same template. Check error responses and redirects as well, since they may pass through different middleware.
 
-### 8.2. Referrer và URL nhạy cảm
+### 8.2. Referrer and Sensitive URLs
 
-Referrer có thể chứa path hoặc query parameter của trang nguồn. Nếu URL chứa reset token, invitation token hoặc dữ liệu nhạy cảm, cần tránh đặt credential trong URL và cấu hình Referrer-Policy phù hợp. Chính sách referrer không thay thế thiết kế token an toàn.
+The referrer can contain the path or query parameters of the source page. If URLs contain reset tokens, invitation tokens, or sensitive data, avoid placing credentials in URLs and configure an appropriate Referrer-Policy. A referrer policy does not replace secure token design.
 
 ## 9. Content Security Policy (CSP)
 
-CSP là một lớp phòng thủ giúp giới hạn nguồn mà trình duyệt được phép tải và thực thi script, style, frame, image và các tài nguyên khác. CSP tốt có thể giảm tác động của một số lỗi injection, nhưng không thay thế output encoding hoặc authorization.
+CSP is a defense layer that restricts the sources from which the browser is allowed to load and execute scripts, styles, frames, images, and other resources. A strong CSP can reduce the impact of certain injection bugs, but it does not replace output encoding or authorization.
 
-Các directive thường gặp:
+Common directives:
 
-- `default-src`: nguồn mặc định cho một số loại tài nguyên.
-- `script-src`: nguồn script được phép.
-- `style-src`: nguồn stylesheet và style.
-- `img-src`, `font-src`, `connect-src`: nguồn ảnh, font và kết nối.
-- `frame-src` và `frame-ancestors`: kiểm soát frame được tải và site được phép nhúng trang.
-- `object-src`: thường đặt `none` nếu không cần plugin object.
-- `base-uri`: giới hạn phần tử `base` có thể thay đổi cách diễn giải URL tương đối.
-- `form-action`: giới hạn đích gửi form.
-- `upgrade-insecure-requests`: hỗ trợ nâng request tài nguyên không an toàn lên HTTPS trong các trường hợp phù hợp.
+- `default-src`: default source for certain resource types.
+- `script-src`: allowed script sources.
+- `style-src`: allowed stylesheet and style sources.
+- `img-src`, `font-src`, `connect-src`: sources for images, fonts, and connections.
+- `frame-src` and `frame-ancestors`: control loaded frames and sites allowed to embed the page.
+- `object-src`: typically set to `none` if plugin objects are not needed.
+- `base-uri`: restricts the `base` element, which can alter relative URL resolution.
+- `form-action`: restricts form submission targets.
+- `upgrade-insecure-requests`: helps upgrade insecure resource requests to HTTPS in appropriate cases.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'nonce-{per-response-random}'; connect-src 'self' https://api.example.com; img-src 'self' data:; style-src 'self'
 ```
 
-Đây là ví dụ định hướng, không phải policy có thể sao chép nguyên trạng. Ứng dụng cần kiểm kê nguồn tài nguyên thực tế, tích hợp, font, analytics, payment widget và yêu cầu embedding. Nonce phải được tạo ngẫu nhiên cho mỗi response phù hợp, gắn đúng với script được phép và không tái sử dụng cố định.
+This is a directional example, not a policy to copy verbatim. The application must inventory actual resource sources, integrations, fonts, analytics, payment widgets, and embedding requirements. Nonces must be randomly generated per appropriate response, bound properly to permitted scripts, and not statically reused.
 
-### 9.1. Nonce và hash
+### 9.1. Nonces and Hashes
 
-Nonce cho phép một script inline cụ thể được thực thi khi giá trị trong thẻ script khớp policy của response. Nonce cần không thể đoán, không tái sử dụng qua các response và không bị lộ theo cách làm mất ý nghĩa kiểm soát. Nếu response có thể bị cache và phân phối lại, cần bảo đảm nonce và CSP header vẫn khớp với nội dung HTML.
+A nonce allows a specific inline script to execute when the value on the script tag matches the response policy. Nonces must be unpredictable, not reused across responses, and not leaked in ways that defeat the control. If a response can be cached and redistributed, ensure the nonce and CSP header still match the HTML content.
 
-Hash cho phép script có nội dung cố định được thực thi khi nội dung khớp hash trong policy. Khi script thay đổi, hash cần được cập nhật trong quá trình build và phát hành. Không dùng hash của script động thay đổi theo người dùng.
+A hash allows fixed-content scripts to execute when the content matches the hash in the policy. When a script changes, the hash must be updated during the build and release process. Do not use hashes for dynamic scripts that change per user.
 
-### 9.2. Tránh policy quá rộng
+### 9.2. Avoiding Overly Broad Policies
 
-Các nguồn như `*`, `unsafe-inline` và `unsafe-eval` có thể làm suy yếu CSP. Một số ứng dụng cũ cần thời gian chuyển đổi; có thể triển khai report-only trước, thu thập vi phạm, loại bỏ inline handler và chuyển sang nonce/hash. Report cần được lọc và bảo vệ để tránh tạo kênh nhận dữ liệu không mong muốn hoặc bị spam.
+Sources like `*`, `unsafe-inline`, and `unsafe-eval` can weaken CSP. Some legacy applications need transition time; report-only mode can be deployed first to collect violations, eliminate inline handlers, and migrate to nonces/hashes. Reports must be filtered and protected to avoid creating an unwanted data exfiltration channel or spam vector.
 
-## 10. Trusted Types và DOM sink
+## 10. Trusted Types and DOM Sinks
 
-Trusted Types là cơ chế của trình duyệt giúp hạn chế việc đưa chuỗi tùy ý vào một số DOM sink nhạy cảm, đặc biệt là các API có thể diễn giải HTML hoặc script. Khi bật enforcement phù hợp, ứng dụng cần chuyển qua policy tạo ra giá trị được đánh dấu tin cậy.
+Trusted Types is a browser mechanism that restricts passing arbitrary strings into certain sensitive DOM sinks, especially APIs that can interpret HTML or scripts. When proper enforcement is enabled, the application must route values through a policy that produces values marked as trusted.
 
-Trusted Types không tự sanitize dữ liệu. Policy cần dùng sanitizer được duy trì và có cấu hình phù hợp; nếu policy chấp nhận mọi chuỗi, lớp bảo vệ mất tác dụng. Cần kiểm kê các sink, migrate từng phần, theo dõi vi phạm và kiểm thử tương thích với framework.
+Trusted Types does not sanitize data on its own. Policies must use a maintained and properly configured sanitizer; if a policy accepts every string, the protection loses effect. Sinks must be inventoried, migrated incrementally, monitored for violations, and tested for framework compatibility.
 
-Các API cần review gồm `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `Function` và các đường tải script động. Ưu tiên API text hoặc DOM construction an toàn khi có thể.
+APIs to review include `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `Function`, and dynamic script loading paths. Prefer text APIs or safe DOM construction whenever possible.
 
-## 11. Cache, CDN và dữ liệu nhạy cảm trong HTML
+## 11. Caching, CDNs, and Sensitive Data in HTML
 
-HTML có thể chứa tên người dùng, thông tin tài khoản, dữ liệu tenant, CSRF token, nội dung dashboard hoặc dữ liệu khởi tạo. Nếu response bị cache ở browser, proxy hoặc CDN sai cách, dữ liệu của người dùng này có thể được phân phối cho người khác.
+HTML can contain usernames, account details, tenant data, CSRF tokens, dashboard content, or bootstrap data. If a response is improperly cached by a browser, proxy, or CDN, one user's data can be served to another user.
 
-Hãy phân loại trang:
+Classify pages:
 
-- **Public cacheable:** nội dung công khai, giống nhau cho mọi người dùng và không chứa dữ liệu theo phiên.
-- **Private user-specific:** trang cá nhân hóa hoặc chứa dữ liệu của người dùng đã xác thực.
-- **Sensitive/no-store:** trang chứa dữ liệu đặc biệt nhạy cảm, token hoặc nội dung cần tránh lưu vào cache.
+- **Public cacheable:** public content, identical for all users, containing no session-specific data.
+- **Private user-specific:** personalized pages or pages containing data of an authenticated user.
+- **Sensitive/no-store:** pages containing particularly sensitive data, tokens, or content that must avoid cache storage.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng `Cache-Control: no-store` cho response có dữ liệu nhạy cảm cần tránh lưu cache.
-- Dùng `private` khi response chỉ dành cho cache riêng của client và không được chia sẻ qua shared cache.
-- Không dựa vào `Vary: Cookie` như biện pháp duy nhất để bảo vệ nội dung cá nhân hóa.
-- Cấu hình CDN bypass hoặc cache key phù hợp cho trang đăng nhập và nội dung theo phiên.
-- Kiểm tra service worker cache và offline mode.
-- Không đưa secret vào HTML, metadata hoặc hidden input.
-- Sau khi logout, đánh giá cache và dữ liệu nhạy cảm còn lưu trong browser.
+- Use `Cache-Control: no-store` for responses containing sensitive data that must avoid caching.
+- Use `private` when a response is intended only for the client's private cache and must not be stored by shared caches.
+- Do not rely on `Vary: Cookie` as the sole protection for personalized content.
+- Configure appropriate CDN bypasses or cache keys for login pages and session-based content.
+- Inspect service worker caches and offline mode.
+- Do not place secrets in HTML, metadata, or hidden inputs.
+- After logout, evaluate residual cache and sensitive data stored in the browser.
 
-`no-cache` không đồng nghĩa với `no-store`: nó cho phép lưu nhưng yêu cầu revalidation trước khi sử dụng lại. Cần chọn directive theo yêu cầu dữ liệu và hành vi cache mong muốn.
+`no-cache` does not mean `no-store`: it permits storage but requires revalidation before reuse. Choose directives according to data requirements and desired cache behavior.
 
-### 11.1. Cache key và nội dung theo người dùng
+### 11.1. Cache Keys and Per-User Content
 
-Nếu CDN cache HTML dựa trên URL mà không phân biệt phiên hoặc tenant, response của một người dùng có thể bị trả cho người khác. Nếu phải cache nội dung cá nhân hóa, cần thiết kế cache key và chính sách purge có kiểm soát, nhưng với dữ liệu nhạy cảm thường nên tránh shared caching.
+If a CDN caches HTML by URL without distinguishing session or tenant, one user's response may be returned to another. If personalized content must be cached, controlled cache keys and purge policies are required, though shared caching should generally be avoided for sensitive data.
 
-Kiểm tra cả redirect, response lỗi, fragment và endpoint bootstrap. Một trang chính có `no-store` nhưng API bootstrap hoặc fragment chứa dữ liệu cá nhân lại được cache công khai vẫn có thể gây rò rỉ.
+Inspect redirects, error responses, fragments, and bootstrap endpoints as well. A main page with `no-store` can still leak data if a bootstrap API or fragment containing personal data is publicly cached.
 
-## 12. Form HTML, CSRF và dữ liệu nhạy cảm
+## 12. HTML Forms, CSRF, and Sensitive Data
 
-HTML form thường gửi dữ liệu đến endpoint xử lý. Cần xem xét method, action, hidden field, token chống CSRF, autocomplete và cách server xác minh request.
+HTML forms typically submit data to processing endpoints. Review methods, actions, hidden fields, anti-CSRF tokens, autocomplete, and how the server verifies requests.
 
-Các điểm cần review:
+Points to review:
 
-- Form thay đổi trạng thái nên dùng method phù hợp, thường là POST/PUT/PATCH/DELETE qua API; không dùng GET để thay đổi dữ liệu.
-- Nếu xác thực bằng cookie, đánh giá CSRF và dùng token hoặc biện pháp phù hợp với kiến trúc.
-- Không tin hidden input cho role, tenant, owner, giá tiền hoặc trạng thái quyền.
-- Server phải xác thực và phân quyền mọi giá trị gửi lên.
-- Dùng HTTPS cho form chứa thông tin đăng nhập hoặc dữ liệu nhạy cảm.
-- Không đưa password, token hoặc thông tin nhạy cảm vào URL.
-- Dùng autocomplete theo ngữ cảnh; không vô hiệu hóa password manager một cách tùy tiện.
-- Validation phía client chỉ hỗ trợ UX; server vẫn phải validate độc lập.
+- State-changing forms should use an appropriate method, typically POST/PUT/PATCH/DELETE via API; do not use GET to modify data.
+- If authenticating with cookies, assess CSRF and use tokens or controls suited to the architecture.
+- Do not trust hidden inputs for roles, tenants, owners, prices, or permission states.
+- The server must validate and authorize every submitted value.
+- Use HTTPS for forms containing login credentials or sensitive data.
+- Do not place passwords, tokens, or sensitive information in URLs.
+- Use autocomplete contextually; do not arbitrarily disable password managers.
+- Client-side validation only aids UX; the server must still validate independently.
 
-Hidden input không phải bí mật và người dùng có thể sửa bằng Developer Tools. CSRF token cũng không nên được coi là quyền truy cập; nó hỗ trợ xác minh nguồn request trong mô hình cụ thể và phải được gắn với phiên hoặc cơ chế phù hợp.
+Hidden inputs are not secrets, and users can modify them via Developer Tools. A CSRF token should also not be treated as authorization; it assists in verifying request origin within a specific model and must be bound to the session or appropriate mechanism.
 
-## 13. HTML comments, metadata và dữ liệu ẩn
+## 13. HTML Comments, Metadata, and Hidden Data
 
-Những nội dung không hiển thị trên giao diện vẫn có thể đọc được trong response source hoặc DOM.
+Content not visible in the UI can still be read in the response source or DOM.
 
-Ví dụ:
+Examples:
 
-- HTML comment chứa ghi chú nội bộ, tên môi trường hoặc thông tin debug.
-- Hidden input chứa ID, tenant hoặc trạng thái nghiệp vụ.
-- Meta tag chứa token, endpoint hoặc dữ liệu không cần công khai.
-- `data-*` attribute chứa dữ liệu bootstrap hoặc feature flag.
-- Link hoặc form không hiển thị nhưng vẫn có thể gọi trực tiếp.
-- Script JSON chứa object đầy đủ hơn dữ liệu được hiển thị.
-- Stack trace, build path hoặc phiên bản thư viện trong trang lỗi.
+- HTML comments containing internal notes, environment names, or debug information.
+- Hidden inputs containing IDs, tenants, or business states.
+- Meta tags containing tokens, endpoints, or data that should not be public.
+- `data-*` attributes containing bootstrap data or feature flags.
+- Links or forms not displayed visually that can still be invoked directly.
+- JSON scripts containing fuller objects than the data rendered on screen.
+- Stack traces, build paths, or library versions in error pages.
 
-Không đưa thông tin bí mật vào HTML comment hoặc phần tử ẩn. Nếu client cần một ID để gửi request, server vẫn phải xác minh caller có quyền trên đối tượng đó. Nếu client cần feature flag, chỉ gửi flag được phép công khai và không dùng flag để thay thế kiểm soát quyền.
+Do not place secrets in HTML comments or hidden elements. If the client needs an ID to send a request, the server must still verify the caller has permission on that object. If the client needs feature flags, send only publicly permitted flags and never use flags to replace access control.
 
-## 14. Error page và redirect response
+## 14. Error Pages and Redirect Responses
 
-Trang lỗi là một phần của HTML response surface và thường bị bỏ sót trong review. Exception hoặc lỗi upstream có thể làm lộ stack trace, đường dẫn filesystem, query, hostname, phiên bản framework hoặc dữ liệu request.
+Error pages are part of the HTML response surface and are frequently overlooked during reviews. Exceptions or upstream failures can expose stack traces, filesystem paths, queries, hostnames, framework versions, or request data.
 
-Trong production:
+In production:
 
-- Trả thông báo chung, có correlation ID để hỗ trợ tra cứu.
-- Ghi chi tiết kỹ thuật vào log được bảo vệ và giới hạn quyền truy cập.
-- Không render exception message trực tiếp vào HTML nếu có thể chứa dữ liệu không tin cậy.
-- Không để debug toolbar hoặc profiler hoạt động công khai.
-- Dùng cùng header bảo mật và cache policy phù hợp cho trang lỗi.
-- Kiểm tra trang 404, 403, 500, trang bảo trì và trang lỗi từ reverse proxy.
+- Return generic messages with a correlation ID to assist troubleshooting.
+- Write technical details to protected logs with restricted access.
+- Do not render exception messages directly into HTML if they might contain untrusted data.
+- Do not leave debug toolbars or profilers publicly enabled.
+- Apply the same security headers and appropriate cache policies to error pages.
+- Check 404, 403, 500 pages, maintenance pages, and error pages from reverse proxies.
 
-Redirect cần kiểm tra destination để tránh open redirect. Nếu redirect URL được lấy từ query hoặc form, chỉ cho phép route tương đối hoặc destination nằm trong allowlist đã định nghĩa. Không phản chiếu URL tùy ý vào `Location` hoặc HTML link mà không xác thực.
+Redirects must validate destinations to avoid open redirects. If a redirect URL comes from a query or form, only allow relative routes or destinations in a defined allowlist. Do not reflect arbitrary URLs into `Location` or HTML links without validation.
 
-## 15. Clickjacking và framing
+## 15. Clickjacking and Framing
 
-Clickjacking xảy ra khi trang bị nhúng trong frame của một site khác và người dùng bị lừa tương tác với giao diện thật nhưng bị che phủ hoặc đặt trong ngữ cảnh gây hiểu nhầm.
+Clickjacking occurs when a page is embedded inside a frame on another site and users are tricked into interacting with the real UI while it is overlaid or placed in a misleading context.
 
-CSP `frame-ancestors` xác định origin nào được phép nhúng trang. Nếu ứng dụng không cần embedding, có thể dùng `frame-ancestors 'none'`; nếu cần, chỉ allowlist origin đáng tin cậy. `X-Frame-Options` vẫn hữu ích cho tương thích với một số client cũ, nhưng cần hiểu giới hạn của nó.
+CSP `frame-ancestors` specifies which origins are permitted to embed the page. If the application does not require embedding, `frame-ancestors 'none'` can be used; if required, allowlist only trusted origins. `X-Frame-Options` remains useful for compatibility with certain older clients, though its limitations must be understood.
 
-Không nên cho phép mọi origin chỉ vì một portal nội bộ cần nhúng trang. Xác định chính xác portal và luồng xác thực; kiểm tra cả trang đăng nhập, trang xác nhận giao dịch và trang quản trị.
+Do not allow all origins simply because one internal portal needs to embed the page. Identify the exact portal and authentication flow; check login pages, transaction confirmation pages, and admin pages.
 
-## 16. Quy trình review HTML response có kiểm soát
+## 16. Controlled HTML Response Review Process
 
-Review cần có phạm vi rõ ràng: domain, route, môi trường, loại tài khoản, dữ liệu thử nghiệm và giới hạn thao tác. Có thể kết hợp xem source response, DOM, header và mã template trong repository được cấp quyền.
+A review requires an explicit scope: domains, routes, environments, account types, test data, and operational limits. It can combine inspecting response source, DOM, headers, and template code in authorized repositories.
 
-Quy trình tham khảo:
+Reference process:
 
-1. **Xác nhận scope:** liệt kê domain, route, môi trường và tài khoản thử nghiệm.
-2. **Thu thập response:** ghi status, header, content type, cache directive và HTML source cho các route đại diện.
-3. **Phân loại dữ liệu:** xác định trường động, nguồn dữ liệu, dữ liệu cá nhân, secret và nội dung theo tenant.
-4. **Review context:** xác định mỗi giá trị được đưa vào text, attribute, URL, JavaScript, CSS hay rich HTML.
-5. **Review template/client code:** tìm raw HTML, tắt auto-escape, DOM sink, script inline và dữ liệu hydration.
-6. **Review header:** kiểm tra CSP, HSTS, MIME, referrer, framing, permissions và cache policy.
-7. **Kiểm tra cache:** xác minh response cá nhân hóa không bị shared cache phân phối sai.
-8. **Kiểm tra form/error/redirect:** xác minh CSRF, hidden fields, error disclosure và redirect destination.
-9. **Xác minh an toàn:** dùng chuỗi kiểm thử vô hại, tài khoản thử nghiệm và dữ liệu giả; không thực hiện hành động ảnh hưởng người dùng thật.
-10. **Ghi nhận và retest:** liên kết phát hiện với route, template, response header, owner và bản phát hành sau khắc phục.
+1. **Confirm scope:** list domains, routes, environments, and test accounts.
+2. **Collect responses:** record status, headers, content type, cache directives, and HTML source for representative routes.
+3. **Classify data:** identify dynamic fields, data sources, personal data, secrets, and tenant-specific content.
+4. **Review contexts:** determine whether each value is placed in text, attribute, URL, JavaScript, CSS, or rich HTML.
+5. **Review template/client code:** locate raw HTML, disabled auto-escaping, DOM sinks, inline scripts, and hydration data.
+6. **Review headers:** inspect CSP, HSTS, MIME, referrer, framing, permissions, and cache policies.
+7. **Check caching:** verify personalized responses are not served incorrectly by shared caches.
+8. **Check forms/errors/redirects:** verify CSRF, hidden fields, error disclosure, and redirect destinations.
+9. **Safe verification:** use harmless test strings, test accounts, and synthetic data; do not perform actions impacting real users.
+10. **Record and retest:** link findings to routes, templates, response headers, owners, and post-remediation releases.
 
 ```mermaid
 flowchart TD
-    A[Scope và test account] --> B[Thu thập HTML response]
-    B --> C[Phân loại dữ liệu và context]
-    C --> D[Review template và DOM sink]
-    D --> E[Review headers và cache]
-    E --> F[Review form, error và redirect]
-    F --> G[Xác minh an toàn]
-    G --> H[Finding, owner và remediation]
-    H --> I[Retest response sau phát hành]
+    A[Scope and test accounts] --> B[Collect HTML responses]
+    B --> C[Classify data and contexts]
+    C --> D[Review templates and DOM sinks]
+    D --> E[Review headers and cache]
+    E --> F[Review forms, errors, and redirects]
+    F --> G[Safe verification]
+    G --> H[Findings, owners, and remediation]
+    H --> I[Retest responses post-release]
 ```
 
-Không cần thử payload thực thi trên production để chứng minh một vị trí phản chiếu dữ liệu. Có thể kiểm tra bằng marker vô hại, review template và xác minh encoder/sanitizer. Nếu cần kiểm thử runtime XSS, dùng môi trường thử nghiệm và payload không gây tác động ngoài phạm vi.
+Executable payloads do not need to be tested in production to prove a data reflection point. Verification can be performed using harmless markers, template review, and confirming encoders/sanitizers. If runtime XSS testing is needed, use a test environment and payloads without out-of-scope impact.
 
-## 17. Ghi nhận phát hiện và ưu tiên xử lý
+## 17. Recording Findings and Prioritizing Remediation
 
-Một phát hiện HTML response nên nêu route, loại response, nguồn dữ liệu, ngữ cảnh output, header liên quan, tài khoản thử nghiệm và bằng chứng đã che dữ liệu nhạy cảm.
+An HTML response finding should state the route, response type, data source, output context, relevant headers, test account, and evidence with sensitive data redacted.
 
-| Phát hiện | Tác động có thể có | Hướng khắc phục |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| Dữ liệu người dùng được render raw trong text/attribute | XSS hoặc HTML injection | Contextual encoding và template auto-escape |
-| Rich HTML không được sanitize | Stored XSS | Sanitizer có allowlist, review policy và xử lý dữ liệu cũ |
-| URL động cho phép scheme không an toàn | Script/navigation ngoài dự kiến | Parse URL và allowlist scheme/host |
-| Dữ liệu serialize vào script sai cách | Script injection hoặc lộ dữ liệu | Serializer an toàn, giảm view model và tách JSON |
-| CSP quá rộng hoặc không có | Giảm khả năng hạn chế script | CSP nonce/hash, report-only và migration |
-| HTML cá nhân hóa bị CDN cache chung | Rò rỉ dữ liệu chéo người dùng/tenant | `private`/`no-store`, cache key và CDN bypass phù hợp |
-| Hidden field chứa quyền hoặc tenant | Client sửa giá trị và gửi request ngoài quyền | Tính toán quyền ở server, kiểm tra object/tenant |
-| Error page lộ stack trace | Lộ thông tin nội bộ | Error handling chung và log bảo vệ |
-| Trang có thể bị nhúng ngoài dự kiến | Clickjacking | CSP `frame-ancestors` và framing policy |
-| Form thiếu CSRF protection | Request thay đổi trạng thái ngoài ý muốn | CSRF control phù hợp và kiểm tra server-side |
+| User data rendered raw in text/attribute | XSS or HTML injection | Contextual encoding and template auto-escaping |
+| Rich HTML not sanitized | Stored XSS | Sanitizer with allowlist, policy review, and legacy data reprocessing |
+| Dynamic URL allows unsafe schemes | Unexpected script/navigation | Parse URL and allowlist scheme/host |
+| Data serialized improperly into script | Script injection or data leakage | Safe serializer, reduce view model, and separate JSON |
+| CSP overly broad or missing | Reduced script restriction | Nonce/hash CSP, report-only, and migration |
+| Personalized HTML cached by shared CDN | Cross-user/tenant data leak | `private`/`no-store`, appropriate cache keys, and CDN bypass |
+| Hidden field contains role or tenant | Client alters value and sends over-privileged requests | Compute permissions server-side, verify object/tenant |
+| Error page exposes stack trace | Internal information disclosure | Generic error handling and protected logs |
+| Page can be embedded unexpectedly | Clickjacking | CSP `frame-ancestors` and framing policy |
+| Form lacks CSRF protection | Unintended state-changing requests | Appropriate CSRF controls and server-side checks |
 
-Ưu tiên dựa trên khả năng thực thi, dữ liệu có thể truy cập, quyền của nạn nhân, phạm vi route và mức phân phối response. Stored XSS trong trang quản trị hoặc trang được nhiều người dùng có quyền cao truy cập thường có phạm vi tác động lớn hơn một lỗi hiển thị chỉ ảnh hưởng nội dung công khai.
+Prioritize based on executability, accessible data, victim privileges, route reach, and response distribution. Stored XSS in an admin page or a page accessed by many privileged users generally has a broader impact than a display bug affecting only public content.
 
-## 18. Ví dụ: review trang hồ sơ khách hàng
+## 18. Example: Reviewing a Customer Profile Page
 
-Giả sử ứng dụng SSR trả trang hồ sơ khách hàng với tên hiển thị, địa chỉ, lịch sử đơn hàng, CSRF token và dữ liệu khởi tạo cho ứng dụng JavaScript.
+Suppose an SSR application returns a customer profile page with display name, address, order history, a CSRF token, and bootstrap data for a JavaScript application.
 
-Nhóm review phát hiện:
+Review team findings:
 
-| Thành phần | Quan sát | Câu hỏi cần xác minh |
+| Component | Observation | Questions to verify |
 |---|---|---|
-| Tên hiển thị | Được đưa vào heading và title | Có auto-escape ở cả hai context không? |
-| Mô tả hồ sơ | Cho phép rich text | Có sanitizer allowlist và quy trình xử lý dữ liệu cũ không? |
-| Avatar URL | Do người dùng cập nhật | Có kiểm tra scheme và nguồn tải không? |
-| Bootstrap JSON | Chứa profile và order summary | Có trường vượt quyền hoặc token không? |
-| CSRF token | Được render trong form | Có gắn đúng phiên và không bị cache chung không? |
-| Response cache | Trang cá nhân hóa | Có `private` hoặc `no-store` và CDN bypass phù hợp không? |
-| CSP | Cho phép script từ nhiều nguồn | Nguồn có cần thiết và có thể chuyển sang nonce/hash không? |
+| Display name | Placed into heading and title | Is auto-escaping active in both contexts? |
+| Profile bio | Allows rich text | Is there an allowlist sanitizer and a legacy data reprocessing workflow? |
+| Avatar URL | Updated by user | Are scheme and loading source validated? |
+| Bootstrap JSON | Contains profile and order summary | Are there over-privileged fields or tokens? |
+| CSRF token | Rendered in form | Is it bound properly to the session and excluded from shared caching? |
+| Response cache | Personalized page | Are `private` or `no-store` and appropriate CDN bypasses configured? |
+| CSP | Allows scripts from multiple sources | Are the sources necessary and can they migrate to nonce/hash? |
 
-Nhóm dùng tài khoản thử nghiệm thuộc hai tenant và dữ liệu giả. Họ xác minh người dùng tenant A không nhận bootstrap data của tenant B, nội dung rich text được sanitize, avatar URL chỉ dùng scheme được phép và response không bị cache chung. Sau khắc phục, nhóm kiểm tra HTML response, DOM, header và CDN behavior bằng cùng bộ test account.
+The team uses test accounts across two tenants and synthetic data. They verify that tenant A users do not receive tenant B bootstrap data, rich text is sanitized, avatar URLs only use permitted schemes, and responses are not shared-cached. After remediation, the team re-verifies the HTML response, DOM, headers, and CDN behavior using the same test account suite.
 
-## 19. Theo dõi thay đổi HTML và browser surface
+## 19. Monitoring Changes to HTML and Browser Surface
 
-HTML response thay đổi theo template, framework, component, dữ liệu, feature flag, header và CDN configuration. Những thay đổi này có thể mở thêm ngữ cảnh output hoặc làm mất một lớp bảo vệ.
+HTML responses evolve with templates, frameworks, components, data, feature flags, headers, and CDN configurations. These changes can open new output contexts or drop a protective layer.
 
-Nên theo dõi:
+Monitor:
 
-- Template mới hoặc thay đổi vị trí render dữ liệu động.
-- Đoạn raw HTML, tắt auto-escaping hoặc sanitizer policy thay đổi.
-- Script inline, nguồn script hoặc third-party resource mới.
-- CSP, HSTS, Referrer-Policy, framing và MIME header thay đổi.
-- Response cá nhân hóa đổi cache directive hoặc CDN cache key.
-- Trường mới được đưa vào bootstrap state, hidden input hoặc metadata.
-- Form mới, action URL, redirect hoặc CSRF flow thay đổi.
-- Error page hoặc debug feature được bật trong production.
-- Thay đổi sanitizer, framework hoặc template engine.
+- New templates or changes to where dynamic data is rendered.
+- Raw HTML blocks, disabled auto-escaping, or sanitizer policy changes.
+- Inline scripts, script sources, or new third-party resources.
+- Changes to CSP, HSTS, Referrer-Policy, framing, and MIME headers.
+- Personalized responses changing cache directives or CDN cache keys.
+- New fields introduced into bootstrap state, hidden inputs, or metadata.
+- New forms, action URLs, redirects, or CSRF flow modifications.
+- Error pages or debug features enabled in production.
+- Changes to sanitizers, frameworks, or template engines.
 
-Có thể đưa template lint, dependency scan, header check và kiểm tra snapshot response vào CI/CD. Snapshot nên loại bỏ dữ liệu cá nhân và token; so sánh cấu trúc, header và trường dữ liệu thay vì lưu toàn bộ response nhạy cảm. Thay đổi có chủ đích cần owner và review.
+Template linting, dependency scanning, header checks, and response snapshot checks can be integrated into CI/CD. Snapshots should strip personal data and tokens, comparing structure, headers, and data fields rather than storing full sensitive responses. Intentional changes require an owner and review.
 
-Một số chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ route HTML có baseline header được xác minh.
-- Số vị trí raw HTML hoặc DOM sink chưa có owner/justification.
-- Số phát hiện XSS/HTML injection còn mở.
-- Tỷ lệ trang cá nhân hóa có cache policy phù hợp.
-- Số nguồn script bên thứ ba và tỷ lệ có owner.
-- Tỷ lệ template dùng auto-escaping hoặc sanitizer được quản lý.
-- Số thay đổi CSP được review và số vi phạm CSP cần xử lý.
-- Thời gian từ khi phát hiện thay đổi response bất thường đến khi xác minh.
+- Percentage of HTML routes with verified baseline headers.
+- Number of raw HTML locations or DOM sinks without an owner/justification.
+- Number of open XSS/HTML injection findings.
+- Percentage of personalized pages with an appropriate cache policy.
+- Number of third-party script sources and percentage with an owner.
+- Percentage of templates using auto-escaping or a managed sanitizer.
+- Number of CSP changes reviewed and CSP violations requiring action.
+- Time from detecting an anomalous response change to verification.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-- **“Dữ liệu đã lưu trong database là đáng tin.”** Nguồn dữ liệu có thể là người dùng, đối tác hoặc hệ thống đã bị xâm nhập; cần xử lý tại output.
-- **“Một hàm escape dùng cho mọi chỗ.”** Text, attribute, URL, JavaScript và CSS cần cách xử lý theo context.
-- **“HTML hidden field không ai sửa được.”** Người dùng có thể xem và thay đổi DOM hoặc request; server phải xác minh quyền.
-- **“HttpOnly loại bỏ XSS.”** Script vẫn có thể thực hiện request trong ngữ cảnh phiên đăng nhập.
-- **“CSP thay thế output encoding.”** CSP là lớp giảm thiểu; dữ liệu vẫn cần encode/sanitize đúng cách.
-- **“Tắt source map là đủ bảo vệ mã client.”** Mã đã phân phối vẫn có thể được tải và phân tích; không nhúng bí mật vào HTML hoặc bundle.
-- **“no-cache nghĩa là không lưu.”** `no-cache` cho phép lưu nhưng yêu cầu revalidation; `no-store` mới chỉ thị không lưu response.
-- **“Trang lỗi không phải bề mặt tấn công.”** Error page có thể lộ stack trace, path, version hoặc dữ liệu request.
-- **“Sanitize một lần rồi có thể nối thêm HTML tùy ý.”** Mọi thay đổi sau sanitize có thể tái đưa dữ liệu chưa tin cậy vào markup.
-- **“Header bảo mật ở trang chính là đủ.”** Route lỗi, redirect, login, admin và response từ proxy/CDN cũng cần được kiểm tra.
+- **"Data stored in the database is trusted."** The data origin may be a user, partner, or compromised system; handle it at output.
+- **"One escape function works everywhere."** Text, attribute, URL, JavaScript, and CSS require context-specific handling.
+- **"HTML hidden fields cannot be modified."** Users can inspect and alter the DOM or requests; the server must verify permissions.
+- **"HttpOnly eliminates XSS."** Scripts can still issue requests in the context of the logged-in session.
+- **"CSP replaces output encoding."** CSP is a mitigation layer; data still needs proper encoding/sanitization.
+- **"Disabling source maps is enough to protect client code."** Distributed code can still be downloaded and analyzed; do not embed secrets in HTML or bundles.
+- **"no-cache means do not store."** `no-cache` permits storage but requires revalidation; `no-store` is what instructs caches not to store the response.
+- **"Error pages are not an attack surface."** Error pages can expose stack traces, paths, versions, or request data.
+- **"Sanitize once and then concatenate HTML freely."** Any modification after sanitization can reintroduce untrusted data into markup.
+- **"Security headers on the main page are enough."** Error routes, redirects, login, admin pages, and responses from proxies/CDNs must also be checked.
 
-## 21. Checklist HTML response review
+## 21. HTML Response Review Checklist
 
-- [ ] Đã xác định SSR, CSR, static generation và các route HTML trong scope chưa?
-- [ ] Đã lập danh sách dữ liệu động và nguồn của từng trường chưa?
-- [ ] Mỗi giá trị được encode theo đúng text, attribute, URL, JavaScript hoặc CSS context chưa?
-- [ ] Template auto-escaping được bật và raw HTML có justification/sanitizer chưa?
-- [ ] Rich text được sanitize bằng thư viện được duy trì và allowlist rõ ràng chưa?
-- [ ] Reflected, stored và DOM-based XSS đã được xem xét chưa?
-- [ ] DOM sink và source dữ liệu client đã được rà soát chưa?
-- [ ] Bootstrap state, hidden input, metadata và HTML comments không chứa secret hoặc dữ liệu vượt quyền chưa?
-- [ ] Content-Type, charset, `nosniff`, CSP, HSTS và Referrer-Policy phù hợp chưa?
-- [ ] CSP có nonce/hash đúng cách và tránh nguồn quá rộng không?
-- [ ] `frame-ancestors` hoặc framing policy phù hợp với nhu cầu embedding chưa?
-- [ ] Trusted Types có được xem xét cho ứng dụng dùng nhiều DOM sink không?
-- [ ] Trang cá nhân hóa có cache policy phù hợp ở browser, proxy, CDN và service worker không?
-- [ ] Form có CSRF control và server-side validation phù hợp không?
-- [ ] Error page không lộ stack trace, debug data hoặc secret chưa?
-- [ ] Redirect URL được allowlist và không phản chiếu destination tùy ý chưa?
-- [ ] Kiểm thử dùng tài khoản/dữ liệu giả, marker vô hại và nằm trong scope được phê duyệt chưa?
-- [ ] Thay đổi template, header, script và cache policy có owner và được theo dõi không?
+- [ ] Have SSR, CSR, static generation, and HTML routes in scope been identified?
+- [ ] Have dynamic data fields and the source of each field been inventoried?
+- [ ] Is each value encoded properly for text, attribute, URL, JavaScript, or CSS context?
+- [ ] Is template auto-escaping enabled and does raw HTML have justification/sanitization?
+- [ ] Is rich text sanitized using a maintained library with an explicit allowlist?
+- [ ] Have reflected, stored, and DOM-based XSS been evaluated?
+- [ ] Have DOM sinks and client data sources been audited?
+- [ ] Do bootstrap state, hidden inputs, metadata, and HTML comments exclude secrets or over-privileged data?
+- [ ] Are Content-Type, charset, `nosniff`, CSP, HSTS, and Referrer-Policy appropriate?
+- [ ] Does CSP use nonce/hash properly and avoid overly broad sources?
+- [ ] Does `frame-ancestors` or the framing policy match embedding requirements?
+- [ ] Have Trusted Types been considered for applications using many DOM sinks?
+- [ ] Do personalized pages have appropriate cache policies across browser, proxy, CDN, and service worker?
+- [ ] Do forms have appropriate CSRF controls and server-side validation?
+- [ ] Do error pages avoid disclosing stack traces, debug data, or secrets?
+- [ ] Are redirect URLs allowlisted without reflecting arbitrary destinations?
+- [ ] Does testing use test accounts/data, harmless markers, and stay within approved scope?
+- [ ] Do changes to templates, headers, scripts, and cache policies have owners and monitoring?
 
-## Kết luận
+## Conclusion
 
-HTML response là ranh giới nơi dữ liệu ứng dụng được trình duyệt phân tích thành giao diện, DOM và hành vi có thể thực thi. Khi kiểm kê dữ liệu động, encode theo đúng ngữ cảnh, quản lý template và rich HTML, bảo vệ hydration state, áp dụng header/CSP phù hợp, kiểm soát cache và form, đồng thời review error/redirect response, đội ngũ có thể giảm XSS, HTML injection, rò rỉ dữ liệu và các rủi ro phát sinh từ cách trình duyệt xử lý nội dung.
+The HTML response is the boundary where application data is parsed by the browser into UI, DOM, and executable behavior. By inventorying dynamic data, encoding according to exact context, managing templates and rich HTML, protecting hydration state, applying appropriate headers/CSP, controlling caches and forms, and reviewing error/redirect responses, teams can reduce XSS, HTML injection, data leakage, and risks arising from how browsers process content.

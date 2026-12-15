@@ -1,154 +1,154 @@
-# RPKI: Xác thực quyền công bố prefix trong định tuyến BGP
+# RPKI: Validating Prefix Announcement Authority in BGP Routing
 
-## 1. RPKI là gì và tại sao cần?
+## 1. What Is RPKI and Why Is It Needed?
 
-**Resource Public Key Infrastructure (RPKI)** là hạ tầng khóa công khai dùng để tạo và kiểm tra những xác nhận có chữ ký số liên quan đến **quyền sử dụng tài nguyên số Internet**, chủ yếu là các dải địa chỉ IP và số hiệu hệ tự trị (**Autonomous System Number — ASN**). Ứng dụng quan trọng của RPKI trong định tuyến Internet là tạo và kiểm chứng **Route Origin Authorization (ROA)**: xác nhận một hệ tự trị nào được tài nguyên IP cho phép **khởi phát một prefix BGP**.
+**Resource Public Key Infrastructure (RPKI)** is a public-key infrastructure used to issue and verify digitally signed attestations tied to **Internet number resource usage rights**, primarily IP address blocks and Autonomous System Numbers (**ASNs**). A primary RPKI application in Internet routing is creating and verifying **Route Origin Authorizations (ROAs)**: attesting which AS is authorized by the IP resource holder to **originate a BGP prefix**.
 
-RPKI thuộc chương **Routing security** của học phần **SECURITY_NETWORK_SECURITY**. Nó bổ sung cho phòng vệ nhiều lớp gồm phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS, giám sát lưu lượng và kiến trúc mạng an toàn. Nếu các lớp này kiểm soát kết nối hoặc lưu lượng trong mạng, RPKI tập trung vào một câu hỏi ở **mạng liên miền Internet**: *Thông báo một prefix BGP với origin ASN như vậy có phù hợp một ủy quyền đã được xác thực hay không?*
+RPKI belongs to the **Routing security** chapter of **SECURITY_NETWORK_SECURITY**. It complements layered defenses including network segmentation, firewalls, VPNs, IDS/IPS, DNS security, traffic monitoring, and secure network architecture. While those layers control connectivity or traffic within networks, RPKI addresses one question in **inter-domain Internet routing**: *Does announcing a BGP prefix with this origin ASN match a verified authorization?*
 
-**Tình huống:** một tổ chức sở hữu prefix IP và để nhà mạng AS64496 công bố prefix này ra Internet. Nếu một AS khác bất ngờ phát thông báo có cùng prefix nhưng tự nhận mình là origin, các mạng thực hiện **Route Origin Validation (ROV)** có thể phát hiện thông báo đó là **RPKI Invalid**, với điều kiện có ROA phù hợp và dữ liệu xác thực được cập nhật. Từ đó, mạng nhận route có thể từ chối hoặc giảm ưu tiên route sai theo chính sách vận hành.
+**Scenario:** an organization holds an IP prefix and designates carrier AS64496 to announce it to the Internet. If another AS unexpectedly originates the same prefix claiming itself as the origin, networks performing **Route Origin Validation (ROV)** can flag that announcement as **RPKI Invalid**, provided a covering ROA exists and validation data is current. Receiving networks can then reject or deprioritize the invalid route per operational policy.
 
-RPKI **không bảo đảm** rằng mọi route trên Internet đều được bảo vệ, không chứng thực toàn bộ đường đi AS_PATH và không thay thế các biện pháp chống tấn công trên router. Cần phân biệt **cấp phát tài nguyên**, **ủy quyền origin**, **xác thực origin**, và **quyết định chọn route BGP**.
+RPKI **does not guarantee** every route on the Internet is protected, does not certify the entire AS_PATH, and does not replace router-hardening defenses against attacks. Distinguish **resource allocation**, **origin authorization**, **origin validation**, and **BGP route-selection decisions**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả mối quan hệ giữa prefix, origin ASN, BGP và rủi ro route hijack.
-2. Giải thích trust anchor, resource certificate, ROA, VRP, validator, RTR và ROV.
-3. Phân loại route thành **Valid**, **Invalid** hoặc **NotFound** bằng điều kiện prefix/ASN/maxLength.
-4. Thiết kế ROA an toàn cho mạng single-homed, multihomed và giai đoạn chuyển nhà cung cấp.
-5. Phân biệt trạng thái xác thực RPKI với chính sách cho phép/loại route của router.
-6. Đề xuất lộ trình triển khai, dự phòng validator, kiểm soát thay đổi, logging và xử lý sai ROA.
-7. Xác định giới hạn của RPKI và cách kết hợp với prefix filtering, IRR, BGP policy và các cơ chế bảo vệ khác.
+1. Describe the relationship among prefixes, origin ASNs, BGP, and route-hijack risk.
+2. Explain trust anchors, resource certificates, ROAs, VRPs, validators, RTR, and ROV.
+3. Classify routes as **Valid**, **Invalid**, or **NotFound** using prefix/ASN/maxLength rules.
+4. Design safe ROAs for single-homed, multihomed, and provider-migration networks.
+5. Separate RPKI validation states from router allow/reject policies.
+6. Propose rollout plans, validator redundancy, change controls, logging, and handling faulty ROAs.
+7. Identify RPKI limits and how to pair it with prefix filtering, IRR, BGP policies, and complementary defenses.
 
-## 2. BGP origin và các rủi ro định tuyến
+## 2. BGP Origins and Routing Risks
 
-**BGP (Border Gateway Protocol)** là giao thức định tuyến liên miền được các hệ tự trị sử dụng để trao đổi khả năng tiếp cận các prefix IP. Một thông báo BGP thường có một **NLRI/prefix** và các thuộc tính, trong đó có thông tin **AS_PATH**. Khi phân tích xác thực origin, hệ thống lấy ra **origin ASN** theo quy tắc của BGP và chuẩn áp dụng.
+**BGP (Border Gateway Protocol)** is the inter-domain routing protocol Autonomous Systems use to exchange IP prefix reachability. A BGP announcement typically includes an **NLRI/prefix** and attributes, among them **AS_PATH**. During origin validation, the system extracts the **origin ASN** following BGP rules and applicable standards.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Prefix:        203.0.113.0/24
 Origin ASN:    AS64496
-AS_PATH:       64497 64496  (minh họa góc nhìn từ một peer)
+AS_PATH:       64497 64496  (illustrated from a peer's view)
 
-Ý nghĩa: route này biểu đạt prefix 203.0.113.0/24
-được khởi phát bởi AS64496, sau đó đi qua AS64497.
+Meaning: this route represents prefix 203.0.113.0/24
+originated by AS64496, then traversing AS64497.
 ~~~
 
-AS64496 và AS64497 là các ASN **dành cho tài liệu** theo RFC 5398. Prefix 203.0.113.0/24 là dải **TEST-NET-3** theo RFC 5737. Ví dụ không nhằm mô tả route thực sự có thể sử dụng trên Internet công cộng.
+AS64496 and AS64497 are **documentation ASNs** under RFC 5398. Prefix 203.0.113.0/24 is **TEST-NET-3** under RFC 5737. Examples are never meant to describe routes usable on the live public Internet.
 
-### 2.1. Một số tình huống rủi ro
+### 2.1. Selected Risk Scenarios
 
-| Tình huống | Điều gì xảy ra? | RPKI Origin Validation giúp gì? |
+| Scenario | What Happens? | How Does RPKI Origin Validation Help? |
 | --- | --- | --- |
-| **Origin hijack** | AS không được ủy quyền công bố một prefix với origin của chính nó | Có thể đánh dấu Invalid nếu có ROA/VRP bao phủ prefix và không khớp |
-| **More-specific hijack** | AS khác công bố subnet chi tiết hơn để thu hút traffic theo longest-prefix match | Có thể Invalid nếu subnet nằm trong ROA bao phủ nhưng origin/maxLength không được phép |
-| **Lỗi vận hành của chính chủ sở hữu** | AS thật công bố prefix với origin khác ROA hoặc dài hơn maxLength | Cũng có thể Invalid: chữ ký không phân biệt nhầm lẫn và ác ý |
-| **Route leak** | Một mạng truyền route ra peer/nhà mạng không đúng quan hệ chính sách | RPKI origin validation **không trực tiếp xác minh đường truyền route** |
-| **AS_PATH giả mạo với origin hợp lệ** | Thông báo mạo nhận đường đi nhưng giữ origin phù hợp ROA | ROV có thể vẫn xem origin Valid; cần bảo vệ đường đi/bộ lọc bổ sung |
-| **Công bố prefix chưa có ROA** | Không có thông tin xác nhận origin phù hợp trong tập dữ liệu xác thực | Thường là **NotFound**, không tự đồng nghĩa tấn công |
+| **Origin hijack** | An unauthorized AS announces a prefix with its own origin | Can be marked Invalid if a covering ROA/VRP exists and mismatches |
+| **More-specific hijack** | Another AS announces a more-specific subnet to attract traffic via longest-prefix match | Can be Invalid if covered by a ROA whose origin/maxLength forbids it |
+| **Owner's own operational mistake** | Legitimate AS announces prefix with wrong origin vs ROA or longer than maxLength | Also turns Invalid: signatures cannot tell mistakes from malice |
+| **Route leak** | A network propagates a route to a peer/carrier violating policy relationships | RPKI origin validation **does not directly verify route propagation paths** |
+| **Forged AS_PATH with valid origin** | Announcement fakes intermediate path while preserving ROA-valid origin | ROV may still evaluate origin Valid; requires path protections/extra filters |
+| **Announcing prefix without ROA** | No matching origin authorization exists in validation dataset | Typically **NotFound**; does not inherently mean an attack |
 
-RPKI đặc biệt hữu ích trước một số **origin hijack**, nhưng không loại trừ toàn bộ các con đường gây thay đổi hướng lưu lượng. Một route **Valid** theo ROA vẫn có thể bị thao túng ở các khía cạnh không thuộc phạm vi xác thực origin.
+RPKI is particularly helpful against certain **origin hijacks**, yet cannot eliminate every mechanism that shifts traffic paths. A route **Valid** per ROA can still be manipulated in dimensions outside origin validation.
 
-### 2.2. Longest-prefix match và more-specific
+### 2.2. Longest-Prefix Match and More-Specifics
 
-Trong chuyển tiếp IP, router thường ưu tiên tuyến có **prefix cụ thể hơn** khi nhiều tuyến cùng khớp địa chỉ đích. Vì vậy việc công bố một more-specific có thể ảnh hưởng hướng đi traffic dù mạng vẫn công bố aggregate.
+In IP forwarding, routers usually prefer the **most specific prefix** when multiple routes match a destination IP. Thus, announcing a more-specific can alter traffic direction even while the aggregate remains announced.
 
-Tuy nhiên, một more-specific được RPKI đánh giá Invalid không có nghĩa nó chắc chắn đang được Internet chấp nhận. Những chính sách lọc prefix, giới hạn độ dài prefix ở các nhà mạng và điều kiện truyền bá BGP **hoạt động độc lập** với kết quả RPKI. Ví dụ một prefix IPv4 /25 thường bị nhiều mạng lọc theo chính sách độ dài, nhưng nó vẫn có thể dùng để **minh họa logic kiểm tra maxLength** trong lab.
+Still, an RPKI-Invalid more-specific does not automatically propagate across the Internet. Prefix filters, carrier prefix-length caps, and BGP propagation rules **operate independently** of RPKI outcomes. For example, an IPv4 /25 prefix is commonly filtered by carriers under length policies, yet remains useful in labs to **illustrate maxLength logic**.
 
-## 3. Kiến trúc RPKI: Từ quyền tài nguyên đến router
+## 3. RPKI Architecture: From Resource Rights to Routers
 
-RPKI dựa trên chuỗi chứng chỉ và dữ liệu được ký để xác nhận một tổ chức có quyền phát hành thông tin liên quan đến tài nguyên IP/ASN được ủy quyền. Thông thường các tổ chức đăng ký Internet như **RIR** vận hành hạ tầng và trust anchor theo phạm vi tài nguyên; chủ thể nắm giữ tài nguyên tạo ROA thông qua dịch vụ/cơ chế được cấp quyền.
+RPKI relies on certificate chains and signed objects proving an organization holds authority over allocated IP/ASN resources. Typically, Internet registries such as **RIRs** operate trust anchors and infrastructure for their resource regions; resource holders create ROAs through authorized services/mechanisms.
 
 ~~~mermaid
 flowchart TD
-    TA[Trust anchor / TAL] --> CERT[Chuỗi resource certificates]
-    CERT --> ROA[ROA đã ký: prefix / origin ASN / maxLength]
-    ROA --> PUB[Kho công bố RPKI<br/>RRDP hoặc rsync]
+    TA[Trust anchor / TAL] --> CERT[Resource certificate chain]
+    CERT --> ROA[Signed ROA: prefix / origin ASN / maxLength]
+    ROA --> PUB[RPKI publication repository<br/>RRDP or rsync]
     PUB --> VAL[RPKI relying-party validator]
     VAL --> VRP[Validated ROA Payloads - VRPs]
     VRP --> RTR[Cache-to-router / RTR]
-    RTR --> ROUTER[BGP router chạy ROV]
-    BGP[BGP update từ peer] --> ROUTER
-    ROUTER --> POLICY[Chính sách import / best path]
+    RTR --> ROUTER[BGP router running ROV]
+    BGP[BGP update from peer] --> ROUTER
+    ROUTER --> POLICY[Import policy / best path]
 ~~~
 
-Sơ đồ tách biệt **khâu kiểm tra chữ ký** và **khâu áp dụng chính sách định tuyến**. Một router triển khai ROV thường không phải tự tải từng chứng chỉ và ROA từ Internet; nó lấy **VRP đã được validator kiểm tra** qua giao thức hoặc cơ chế cung cấp dữ liệu phù hợp.
+This diagram separates **signature verification** from **routing-policy enforcement**. A router running ROV normally does not fetch certificates and ROAs directly from the Internet; it receives **validator-verified VRPs** over a supported delivery protocol or mechanism.
 
-### 3.1. Trust anchor và TAL
+### 3.1. Trust Anchor and TAL
 
-**Trust anchor** là gốc tin cậy dùng để bắt đầu xác minh chuỗi chứng chỉ RPKI. **Trust Anchor Locator (TAL)** cung cấp thông tin để relying party tìm và nhận diện khóa/gốc tin cậy phù hợp. Một validator cần có danh sách TAL được quản lý, cập nhật và kiểm soát nguồn cung cấp.
+A **Trust anchor** is the root of trust starting RPKI certificate-chain verification. A **Trust Anchor Locator (TAL)** tells relying parties where and how to identify the corresponding root key/anchor. Validators require managed, current, source-verified TAL lists.
 
-Không đánh đồng trust anchor với “danh sách IP được phép vào firewall”. Trust anchor liên quan đến **xác minh chữ ký và quyền trên tài nguyên số**, chứ không trực tiếp là ACL truy cập mạng.
+Never equate a trust anchor with a "firewall IP allowlist." Trust anchors pertain to **verifying signatures and number-resource authority**, not network access ACLs.
 
-### 3.2. Resource certificate
+### 3.2. Resource Certificate
 
-Chứng chỉ tài nguyên trong RPKI gắn khóa công khai với **tập IP prefix và/hoặc ASN được ủy quyền**. Chuỗi chứng chỉ cho phép validator kiểm tra rằng chủ thể ký ROA có quyền đối với tài nguyên được khai báo, tuân theo hiệu lực và các ràng buộc tương ứng.
+An RPKI resource certificate binds a public key to an **authorized set of IP prefixes and/or ASNs**. Certificate chains let validators verify the ROA signer held authority over declared resources, respecting validity dates and constraints.
 
-Một chứng chỉ hợp lệ chỉ cung cấp một phần bằng chứng; validator còn cần xử lý trạng thái hết hạn, thu hồi, cấu trúc đối tượng, danh sách công bố và tính nhất quán của dữ liệu.
+A valid certificate provides only part of the proof; validators must also check expiration, revocation, object syntax, publication manifests, and consistency.
 
 ### 3.3. ROA — Route Origin Authorization
 
-**ROA** là đối tượng ký số xác nhận một **origin ASN** được phép công bố một hoặc nhiều prefix với độ dài prefix tối đa tương ứng. Với mỗi prefix trong ROA, thuộc tính **maxLength** giới hạn mức độ chi tiết của những route có thể được xem là khớp về độ dài.
+A **ROA** is a digitally signed object attesting that an **origin ASN** is authorized to originate one or more prefixes up to corresponding maximum prefix lengths. For each prefix, **maxLength** bounds how specific a route may be to still satisfy length matching.
 
-Một cấu hình ROA minh họa có thể được mô tả:
+An illustrative ROA entry might look like:
 
 ~~~yaml
-# Minh họa ý nghĩa của một mục ROA, KHÔNG phải cú pháp đối tượng RPKI đã ký.
+# Illustrates meaning of a ROA entry, NOT signed RPKI object syntax.
 origin_asn: AS64496
 prefix: 203.0.113.0/24
 max_length: 24
 ~~~
 
-Đối tượng ROA thực tế có cấu trúc và chữ ký theo chuẩn RPKI; bản YAML ở đây **chỉ diễn giải ý nghĩa**, không thể đưa trực tiếp vào router để tạo ủy quyền.
+Real ROAs follow RPKI binary structures and signatures; this YAML **merely explains semantics** and cannot be fed directly to a router as authorization.
 
 ### 3.4. VRP — Validated ROA Payload
 
-Sau khi xác minh chuỗi tin cậy và ROA, validator tạo các **Validated ROA Payloads (VRP)** mà bộ định tuyến dùng làm đầu vào xác thực origin. Mỗi VRP biểu diễn thông tin tương ứng với:
+After verifying trust chains and ROAs, validators emit **Validated ROA Payloads (VRPs)** used by routers for origin validation. Each VRP represents a tuple equivalent to:
 
 ~~~text
 VRP = (IP prefix, maxLength, origin ASN)
-VD:  (203.0.113.0/24, 24, AS64496)
+Ex:  (203.0.113.0/24, 24, AS64496)
 ~~~
 
-**Phân biệt:** ROA là **đối tượng có chữ ký** trong kho RPKI; VRP là **kết quả dữ liệu đã được validator xác minh** để router so khớp với thông báo BGP. Người quản trị không nên coi một danh sách VRP tự nhập bằng tay là tương đương chuỗi xác minh RPKI thực sự.
+**Distinction:** a ROA is a **signed object** inside RPKI repositories; a VRP is the **validator-verified payload** routers match against BGP updates. Admins should never equate a manually typed VRP list with authentic RPKI cryptographic verification.
 
-### 3.5. Repository, RRDP và rsync
+### 3.5. Repositories, RRDP, and rsync
 
-Các đối tượng RPKI được công bố qua hạ tầng repository. Validator thường thu thập dữ liệu bằng các cơ chế được hỗ trợ như **RPKI Repository Delta Protocol (RRDP)** hoặc **rsync**. Nó xác minh chứng chỉ, ROA, trạng thái thu hồi và tính hợp lệ của dữ liệu rồi tạo tập VRP mới.
+RPKI objects publish through repository infrastructure. Validators pull data via supported protocols like **RPKI Repository Delta Protocol (RRDP)** or **rsync**, verify certificates, ROAs, revocations, and object validity, and produce fresh VRP sets.
 
-Một lỗi tải repository có thể khiến tập VRP **bị cũ hoặc thiếu** nếu hệ thống không xử lý nguồn dữ liệu đúng cách. Do đó cần theo dõi trạng thái cập nhật, thời gian dữ liệu và các cảnh báo xác minh thay vì chỉ nhìn kết nối từ router tới validator.
+Repository fetch failures can leave VRP sets **stale or incomplete** if sources are mishandled. Monitor sync status, data age, and validation warnings rather than watching only the router-to-validator link.
 
-### 3.6. RTR và ROV
+### 3.6. RTR and ROV
 
-**RPKI-to-Router (RTR)** là giao thức đưa VRP đã được xác minh từ validator/cache đến router. **Route Origin Validation (ROV)** là quá trình router dùng VRP để đánh giá origin của route nhận từ BGP.
+**RPKI-to-Router (RTR)** delivers verified VRPs from validator/cache to routers. **Route Origin Validation (ROV)** is the router's evaluation of BGP route origins against VRPs.
 
-RTR **không tự thay thế việc xác minh chữ ký ở validator**. Cần bảo vệ kênh trao đổi validator–router bằng mạng quản trị/ACL và phương pháp bảo mật phù hợp với triển khai, cũng như theo dõi việc router dùng dữ liệu cũ. Router vẫn có **BGP import policy** riêng để quyết định nhận, từ chối hay giảm ưu tiên một route.
+RTR **does not replace cryptographic verification at the validator**. Protect the validator–router channel via management networks/ACLs and implementation-appropriate security, and alert on stale router caches. Routers still use their own **BGP import policies** to accept, reject, or deprioritize routes.
 
-## 4. Quy tắc Valid, Invalid và NotFound
+## 4. Rules for Valid, Invalid, and NotFound
 
-Giả sử router đang xác minh một route có **prefix P** và **origin ASN A** dựa trên tập VRP hợp lệ.
+Suppose a router validates a route with **prefix P** and **origin ASN A** against a valid VRP set.
 
-Một VRP có thể **bao phủ (cover)** route nếu:
+A VRP **covers** the route if:
 
-1. Route và VRP thuộc **cùng họ địa chỉ** (IPv4 hoặc IPv6).
-2. Prefix route là **bằng hoặc cụ thể hơn** (nằm hoàn toàn trong) prefix của VRP.
+1. Route and VRP share the **same address family** (IPv4 or IPv6).
+2. Route prefix is **equal to or more specific than** (wholly contained within) the VRP's prefix.
 
-Từ đó phân loại:
+Classification then follows:
 
-| Trạng thái | Điều kiện |
+| State | Condition |
 | --- | --- |
-| **Valid** | Có **ít nhất một VRP bao phủ** và đồng thời **origin ASN trùng** với route, **độ dài route không vượt maxLength** của VRP đó |
-| **Invalid** | Có **ít nhất một VRP bao phủ**, nhưng **không VRP nào** cho phép đồng thời origin ASN và độ dài prefix route |
-| **NotFound** | **Không có VRP nào bao phủ** route trong tập dữ liệu đang dùng |
+| **Valid** | **At least one covering VRP** has a **matching origin ASN** and **route length ≤ VRP maxLength** |
+| **Invalid** | **At least one covering VRP exists**, yet **none** permits both the route's origin ASN and prefix length |
+| **NotFound** | **No VRP covers** the route in the active dataset |
 
-Tên trạng thái NotFound cũng có thể được hiển thị là **Unknown** hoặc **Not Validated** tùy công cụ. Quan trọng là phân biệt nó với **Invalid**. Trạng thái NotFound **không tự có nghĩa route xấu**; nó chỉ thiếu dữ liệu ủy quyền origin trong tập VRP đã được validator cung cấp.
+NotFound may appear as **Unknown** or **Not Validated** depending on tooling. Always distinguish it from **Invalid**. NotFound **does not automatically mean a bad route**; it merely lacks origin authorization data in the validator-supplied VRP set.
 
-### 4.1. Bảng ví dụ theo một VRP
+### 4.1. Example Table Against a Single VRP
 
-Giả định tập VRP dùng cho lab **chỉ có**:
+Assume the lab VRP set **contains only**:
 
 ~~~text
 Prefix = 203.0.113.0/24
@@ -156,61 +156,61 @@ MaxLength = 24
 Authorized origin = AS64496
 ~~~
 
-| BGP route được kiểm tra | Origin ASN | Trạng thái | Lý do |
+| Evaluated BGP Route | Origin ASN | State | Reason |
 | --- | --- | --- | --- |
-| 203.0.113.0/24 | AS64496 | **Valid** | ASN khớp và /24 không vượt maxLength 24 |
-| 203.0.113.0/24 | AS64497 | **Invalid** | Prefix có VRP bao phủ nhưng origin ASN khác |
-| 203.0.113.0/25 | AS64496 | **Invalid** | Origin đúng nhưng /25 dài hơn maxLength 24 |
-| 203.0.113.128/25 | AS64497 | **Invalid** | Vừa khác ASN vừa vượt maxLength |
-| 198.51.100.0/24 | AS64497 | **NotFound** | Không có VRP bao phủ prefix này |
-| 203.0.112.0/23 | AS64496 | **NotFound** | Prefix /23 rộng hơn VRP /24 nên không nằm trong VRP |
+| 203.0.113.0/24 | AS64496 | **Valid** | ASN matches and /24 does not exceed maxLength 24 |
+| 203.0.113.0/24 | AS64497 | **Invalid** | Prefix covered by VRP, yet origin ASN differs |
+| 203.0.113.0/25 | AS64496 | **Invalid** | Origin matches, yet /25 is longer than maxLength 24 |
+| 203.0.113.128/25 | AS64497 | **Invalid** | Wrong ASN and exceeds maxLength |
+| 198.51.100.0/24 | AS64497 | **NotFound** | No VRP covers this prefix |
+| 203.0.112.0/23 | AS64496 | **NotFound** | /23 is broader than /24 VRP, so not covered |
 
-Hai ví dụ /25 và /23 dùng để **hiểu logic xác thực**, không phải khuyến nghị công bố các độ dài đó lên Internet công cộng. Chúng có thể bị lọc bởi chính sách prefix khác dù trạng thái RPKI ra sao.
+The /25 and /23 rows serve to **teach validation logic**, not recommend announcing those lengths to the public Internet. Other prefix policies may filter them regardless of RPKI state.
 
-### 4.2. Một prefix có thể có nhiều VRP hợp lệ
+### 4.2. A Prefix Can Have Multiple Valid VRPs
 
-Đôi khi một prefix cần được công bố với **nhiều origin ASN hợp pháp** trong kiến trúc nhiều nhà mạng hoặc quá trình chuyển đổi. Có thể tồn tại nhiều ROA/VRP cho cùng hoặc các prefix liên quan.
+Sometimes a prefix must originate from **multiple legitimate origin ASNs** in multi-provider setups or migrations. Multiple ROAs/VRPs may cover the same or overlapping prefixes.
 
-Giả sử thêm VRP:
+Suppose we add VRP:
 
 ~~~text
 (203.0.113.0/24, maxLength 24, AS64497)
 ~~~
 
-Khi đó route **203.0.113.0/24 origin AS64497** trở thành **Valid** trong tập VRP minh họa, vì **ít nhất một VRP** bao phủ và cho phép nó. Một VRP khác không khớp **không làm route Invalid** nếu đã có VRP khớp đủ điều kiện.
+Then **203.0.113.0/24 origin AS64497** becomes **Valid** in this illustrative set, because **at least one VRP** covers and authorizes it. Another mismatching VRP **does not make a route Invalid** as long as a valid matching VRP exists.
 
-Đừng tự giả định mọi kiến trúc nhiều nhà mạng đều cần nhiều origin ASN. Một mạng có thể quảng bá qua nhiều upstream nhưng giữ **một origin ASN duy nhất**. ROA phải phản ánh **origin trong BGP thật**, không phải mọi ASN của các nhà mạng transit nằm trong AS_PATH.
+Never assume every multi-homed architecture needs multiple origin ASNs. A network can advertise across multiple upstreams using **a single origin ASN**. ROAs must reflect **actual BGP origin ASNs**, not every transit carrier ASN in AS_PATH.
 
-### 4.3. maxLength và rủi ro mở quá rộng
+### 4.3. maxLength and the Risk of Overly Wide Ranges
 
-Giả sử có ROA cho **203.0.113.0/24, AS64496**:
+Consider a ROA for **203.0.113.0/24, AS64496**:
 
-| maxLength | Các độ dài có thể khớp cùng origin (trong phạm vi /24) | Đánh đổi |
+| maxLength | Lengths Matching Same Origin (within /24) | Trade-Off |
 | --- | --- | --- |
-| **24** | Chỉ /24 | Chặt nhất nếu chỉ công bố aggregate /24 |
-| **25** | /24 hoặc /25 | Cho phép more-specific /25, kể cả khi chưa thực sự cần |
-| **32** | Từ /24 đến /32 | Mở rộng đáng kể quyền origination cho các more-specific |
+| **24** | /24 only | Tightest if announcing only the /24 aggregate |
+| **25** | /24 or /25 | Permits /25 more-specifics even if unneeded |
+| **32** | /24 through /32 | Vastly widens origin authorization for subprefixes |
 
-Chọn **maxLength nhỏ nhất đủ cho các công bố BGP hợp pháp**, và xem xét ROA cụ thể cho prefix thực sự được công bố. maxLength rộng làm tăng tập các route có thể được đánh giá Valid nếu kẻ xấu có thể phát thông báo với **origin ASN khớp** nhưng qua đường không hợp pháp; RPKI **không** xác minh toàn bộ AS_PATH.
+Choose the **smallest maxLength covering legitimate BGP announcements**, and consider dedicated ROAs for prefixes actually originated. Wide maxLength expands routes scoring Valid if an adversary can announce with a **matching origin ASN** along an unauthorized path, since RPKI **does not** verify the entire AS_PATH.
 
-Không đặt maxLength bằng /32 (IPv4) hoặc /128 (IPv6) như thói quen chung. Kích thước và policy route thực sự phải được phê duyệt bởi nhóm định tuyến.
+Never set maxLength to /32 (IPv4) or /128 (IPv6) as a blanket habit. Prefix sizes and policies require approval from the routing team.
 
-## 5. Thuật toán kiểm tra origin ở mức khái niệm
+## 5. Conceptual Origin Validation Algorithm
 
-Một cách trực quan để mô tả ROV:
+An intuitive way to express ROV:
 
 ~~~text
 input:
     route = (prefix_P, origin_ASN_A)
-    vrps = tập VRP đã được validator xác minh
+    vrps = validator-verified VRP set
 
 covering = [
     v in vrps
     where v.address_family == route.address_family
-      and route.prefix nằm trong v.prefix
+      and route.prefix is inside v.prefix
 ]
 
-if covering rỗng:
+if covering is empty:
     return NOT_FOUND
 
 for each v in covering:
@@ -221,84 +221,84 @@ for each v in covering:
 return INVALID
 ~~~
 
-Đây là **giả mã học thuật**, không xử lý mọi chi tiết BGP origin-AS extraction, AS_SET, cập nhật từng phần, cache consistency hoặc lỗi parsing. Router và validator thực tế phải tuân theo các RFC và phần mềm tương ứng. Không tự phát triển một ROV engine production chỉ từ đoạn giả mã này.
+This is **educational pseudocode**; it omits BGP origin-AS extraction edge cases, AS_SETs, partial updates, cache consistency, and parsing errors. Production routers and validators must follow RFCs and mature software. Never build a production ROV engine from this snippet.
 
-### 5.1. Những điều dễ nhầm trong điều kiện so khớp
+### 5.1. Common Matching Misunderstandings
 
-- **Prefix không có ROA** nhưng nằm hoàn toàn ngoài mọi VRP liên quan: **NotFound**, không phải Invalid.
-- **Origin ASN khớp** nhưng route quá cụ thể so với maxLength: **Invalid**.
-- **Prefix được VRP bao phủ** nhưng origin ASN sai: **Invalid**, kể cả khi ASN đó là transit AS thật.
-- **Nhiều VRP**, trong đó một VRP cho phép đầy đủ: **Valid**.
-- **Route prefix rộng hơn VRP** (không phải subnet của VRP): thường **không được VRP đó bao phủ**.
-- **RPKI Invalid** không tự nói nguyên nhân là tấn công; một ROA sai cũng gây Invalid.
-- **RPKI Valid** không tự bảo đảm traffic được chuyển theo đúng đường, không chứng minh ứng dụng đích an toàn.
+- **Prefix with no ROA** outside all relevant VRPs: **NotFound**, not Invalid.
+- **Matching origin ASN** yet route more specific than maxLength: **Invalid**.
+- **Prefix covered by VRP** yet wrong origin ASN: **Invalid**, even if that ASN is a real transit provider.
+- **Multiple VRPs**, where one permits completely: **Valid**.
+- **Route broader than VRP** (not a subnet of the VRP): generally **not covered** by that VRP.
+- **RPKI Invalid** does not prove malicious intent; a faulty ROA also yields Invalid.
+- **RPKI Valid** does not guarantee traffic takes a safe path or that the destination app is secure.
 
-## 6. ROV và quyết định nhận/chọn route BGP
+## 6. ROV and BGP Route Acceptance/Selection
 
-Xác thực origin và **chính sách định tuyến** là hai bước tách biệt. Router có thể dùng trạng thái RPKI như một điều kiện trong chính sách import, nhưng vẫn xét route-policy, prefix-list, AS-PATH, local preference, quan hệ peer và các thuộc tính BGP khác.
+Origin validation and **routing policy** are distinct steps. Routers use RPKI state as one condition inside import policy while still evaluating route-policies, prefix-lists, AS_PATH, local preference, peer relationships, and other BGP attributes.
 
 ~~~mermaid
 flowchart TD
-    B[BGP update nhận từ peer] --> F[Chính sách cơ sở: peer/prefix/AS path]
-    F --> R[Kiểm tra origin với VRP]
+    B[BGP update received from peer] --> F[Baseline policy: peer/prefix/AS path]
+    F --> R[Check origin against VRPs]
     R --> S{RPKI state}
-    S -->|Invalid| D[Thông thường từ chối theo policy đã thử nghiệm]
-    S -->|Valid| N[Tiếp tục kiểm tra route policy và best path]
-    S -->|NotFound| U[Xử lý theo policy, không mặc định coi là tấn công]
-    N --> T[Cân nhắc cài tuyến / quảng bá tiếp theo]
+    S -->|Invalid| D[Typically reject per tested policy]
+    S -->|Valid| N[Continue route-policy and best-path checks]
+    S -->|NotFound| U[Handle per policy; do not assume attack]
+    N --> T[Consider route installation / further export]
     U --> T
 ~~~
 
-Lưu đồ minh họa cách **thiết kế policy**, không phải thứ tự cứng của mọi router hay tất cả các bước ra quyết định BGP. Một router có thể đánh giá điều kiện ROV ở các pha khác nhau tùy phần mềm và cấu hình.
+This flowchart depicts **policy design**, not a rigid execution order across all routers or every BGP step. Software and configs determine exact evaluation order.
 
-### 6.1. Có nên chặn tất cả Invalid?
+### 6.1. Should All Invalids Be Dropped?
 
-**Reject Invalid** là chính sách phòng vệ được nhiều mạng áp dụng khi triển khai ROV. Nó có thể làm giảm khả năng những route có origin sai được chấp nhận. Tuy nhiên:
+**Reject Invalid** is the standard defensive policy once ROV is mature, cutting acceptance of wrong-origin routes. However:
 
-- Một tổ chức **tạo nhầm ROA** cũng có thể làm route hợp pháp trở thành Invalid và bị mạng khác từ chối.
-- Chỉ nên bật enforcement sau khi kiểm tra **nguồn VRP, phạm vi peer, trạng thái ROA của prefix sở hữu, dự phòng validator, telemetry và phương án rollback**.
-- Không áp dụng chính sách “chặn NotFound như Invalid” một cách tự động: NotFound thường chỉ biểu thị chưa có VRP phù hợp.
-- Hành vi xử lý khi validator mất kết nối hoặc dữ liệu hết hạn là một quyết định **riêng**, không đồng nghĩa một route đã được xác thực Invalid.
+- An organization **publishing a faulty ROA** can make valid routes turn Invalid and get dropped by peers.
+- Enable enforcement only after checking **VRP sources, peer scope, ROA accuracy for owned prefixes, validator redundancy, telemetry, and rollback**.
+- Never reflexively treat "drop NotFound like Invalid": NotFound simply indicates no covering VRP exists yet.
+- Behavior when validators disconnect or expire is a **separate policy decision**, never equivalent to classifying routes Invalid.
 
-### 6.2. Valid không có nghĩa bắt buộc chọn route
+### 6.2. Valid Does Not Mandate Route Selection
 
-Hai route cùng prefix có thể đều Valid nhưng đi qua đường AS khác nhau. BGP tiếp tục áp dụng chính sách và quá trình chọn best path. Những route khác không khớp prefix-list, vi phạm quan hệ peering hoặc chứa thông tin AS_PATH bất thường vẫn có thể bị từ chối dù origin Valid.
+Two routes for the same prefix can both be Valid while traversing different AS paths. BGP still runs policy and best-path selection. Routes failing prefix-lists, violating peering roles, or carrying bad AS_PATHs can still be dropped despite Valid origins.
 
-### 6.3. RPKI hỗ trợ nhưng không thay thế policy peering
+### 6.3. RPKI Supports—Never Replaces—Peering Policy
 
-RPKI không xác thực tất cả các hop trong AS_PATH, cũng không xác minh mục đích kinh doanh của một quan hệ transit/customer/peer. Bởi vậy nó cần kết hợp với:
+RPKI neither verifies every AS_PATH hop nor validates commercial transit/customer/peer roles. Pair it with:
 
-1. **Prefix filter** theo dải mà khách hàng/peer được phép công bố.
-2. **AS-PATH policy** và kiểm soát quan hệ peering.
-3. **Max-prefix limits** và giám sát các thay đổi đột biến.
-4. **IRR-based filtering** khi phù hợp và có dữ liệu đáng tin.
-5. **BGP session security** và bảo vệ management plane.
-6. **ROV** như một tín hiệu bổ sung về quyền origin của prefix.
+1. **Prefix filters** matching customer/peer authorized ranges.
+2. **AS-PATH policies** and peering-relationship enforcement.
+3. **Max-prefix limits** and spike alerts.
+4. **IRR-based filtering** where reliable and appropriate.
+5. **BGP session security** and management-plane hardening.
+6. **ROV** as an added signal of prefix origin authority.
 
-## 7. Thiết kế ROA an toàn cho tài nguyên của tổ chức
+## 7. Designing Safe ROAs for Organizational Resources
 
-RPKI chỉ giúp xác thực đúng nếu **ROA phản ánh những route BGP được phép công bố thực sự**. Quá trình tạo, sửa và xóa ROA phải được quản lý như thay đổi quan trọng về định tuyến, không phải một thao tác tài liệu vô hại.
+RPKI validates accurately only when **ROAs mirror genuinely authorized BGP routes**. Creating, editing, and deleting ROAs must be governed as critical routing changes, never harmless documentation edits.
 
-### 7.1. Kiểm kê trước khi phát hành ROA
+### 7.1. Pre-Publication ROA Inventory
 
-Với mỗi prefix có quyền quản trị, cần xác định:
+For each manageable prefix, confirm:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to Answer |
 | --- | --- |
-| Quyền tài nguyên | Tổ chức nào đang có quyền quản lý prefix trong chuỗi chứng chỉ RPKI? |
-| Độ dài prefix | Prefix thực tế được công bố là /24, /48 hay more-specific nào khác? |
-| Origin ASN | ASN nào **đứng ở vị trí origin** trong các thông báo BGP hiện tại và dự kiến? |
-| Nhà cung cấp/upstream | Những nhà mạng nào chuyển tiếp route? Có thay đổi origin ASN hay chỉ đổi đường đi? |
-| Multihoming/anycast | Có nhiều origin ASN hợp pháp cho cùng prefix hay không? |
-| maxLength | Có cần cho phép các more-specific không, và cho phép chính xác đến độ dài nào? |
-| Vòng đời | Khi nào bắt đầu dùng origin mới, và khi nào thu hồi quyền origin cũ? |
-| Owner/phê duyệt | Nhóm nào duyệt thay đổi, ai có quyền tạo/xóa ROA, ai giám sát? |
+| Resource authority | Which org holds RPKI certificate rights over the prefix? |
+| Prefix length | Are announcements /24, /48, or specific subprefixes? |
+| Origin ASN | Which ASNs **sit at the origin** of current and planned BGP announcements? |
+| Providers/upstreams | Which carriers carry traffic? Do they alter origin ASN or just path? |
+| Multihoming/anycast | Are multiple origin ASNs genuinely authorized for the prefix? |
+| maxLength | Are more-specifics needed, and down to what exact length? |
+| Lifecycle | When does a new origin start, and when is the old one retired? |
+| Owner/approvals | Who approves changes, edits/deletes ROAs, and monitors alerts? |
 
-**Không tạo ROA cho mọi upstream AS** chỉ vì các AS đó nằm trong AS_PATH. Nếu tổ chức sử dụng **AS64496 làm origin** và AS64497 chỉ vận chuyển route, ROA cho AS64496 có thể đã phù hợp. ROA dành cho ASN khác chỉ cần khi **ASN đó thật sự là origin được phép**.
+**Never publish ROAs for every upstream AS** merely because they appear in AS_PATH. If your org uses **AS64496 as origin** and AS64497 only transits traffic, a ROA for AS64496 suffices. Another ASN gets a ROA only if **it actually acts as an authorized origin**.
 
-### 7.2. Single-origin
+### 7.2. Single-Origin
 
-Giả sử tổ chức muốn công bố duy nhất:
+Suppose an org plans to announce solely:
 
 ~~~text
 BGP origin: AS64496
@@ -306,218 +306,218 @@ IPv4 prefix: 203.0.113.0/24
 No more-specific announcements
 ~~~
 
-Một mục ủy quyền đơn giản có thể là:
+A clean authorization is:
 
 ~~~text
 ROA: 203.0.113.0/24, origin AS64496, maxLength 24
 ~~~
 
-Route đúng /24 với origin AS64496 là Valid. Nếu một bên công bố cùng prefix với AS khác, route đó có thể Invalid; nếu tổ chức vô tình công bố /25 với cùng AS64496, route /25 cũng Invalid theo VRP này.
+Exact /24 from AS64496 evaluates Valid. Another AS announcing it scores Invalid; accidentally announcing /25 from AS64496 also scores Invalid under this VRP.
 
-### 7.3. Multihoming, anycast và nhiều origin
+### 7.3. Multihoming, Anycast, and Multiple Origins
 
-Một prefix có thể phục vụ ở nhiều trung tâm dữ liệu hoặc qua nhiều nhà cung cấp nhưng vẫn mang **cùng origin ASN**. Trong trường hợp này không tự phát sinh nhu cầu ROA bổ sung.
+A prefix served from multiple datacenters or carriers can still keep **one origin ASN**, requiring no extra ROAs.
 
-Nếu kiến trúc **thật sự cho phép nhiều origin ASN** (chẳng hạn chuyển origin giữa các bên vận hành hoặc một mô hình multi-origin được phê duyệt), có thể cần nhiều ủy quyền, ví dụ:
+If architecture **genuinely permits multiple origin ASNs** (such as operator handoffs or approved multi-origin setups), multiple authorizations may apply:
 
 ~~~text
 203.0.113.0/24, maxLength 24, origin AS64496
 203.0.113.0/24, maxLength 24, origin AS64497
 ~~~
 
-Khi có cả hai VRP hợp lệ, hai origin tương ứng có thể được phân loại Valid. Tuy nhiên việc mở thêm origin cũng làm **rộng phạm vi những origin được ROV chấp nhận**. Cần có owner, giải trình và lịch thu hồi khi một origin không còn dùng.
+With both VRPs active, both origins score Valid. Yet adding origins **broadens ROV acceptance**, requiring clear ownership, justification, and scheduled retirement once unused.
 
-### 7.4. Chuyển nhà cung cấp hoặc đổi origin ASN
+### 7.4. Changing Providers or Migrating Origin ASNs
 
-Một sai lầm nguy hiểm là đổi thông báo BGP sang origin mới **trước khi** các bộ xác thực có dữ liệu ROA hỗ trợ origin đó.
+A dangerous mistake is switching BGP origination to a new ASN **before** validators hold ROAs authorizing it.
 
-Quy trình khái niệm có kiểm soát:
+Controlled conceptual workflow:
 
-1. Kiểm kê các prefix hiện tại và origin ASN đang công bố trên từng đường/peer.
-2. Chuẩn bị ROA cho **origin mới** bên cạnh ROA cũ, nếu mô hình chuyển đổi cần hai origin đồng thời.
-3. Chờ dữ liệu được công bố, các validator cập nhật và VRP mới **thực sự quan sát được** từ các điểm kiểm tra đã xác định.
-4. Kiểm tra policy prefix/IRR/BGP khác và thông số maxLength; không chỉ nhìn RPKI.
-5. Thay đổi công bố BGP có kiểm soát, theo dõi reachability và trạng thái route từ nhiều điểm quan sát.
-6. Sau khi chắc chắn không còn sử dụng origin cũ, thu hồi ROA cũ theo quy trình và giám sát tiếp.
+1. Inventory current prefixes and active origin ASNs per link/peer.
+2. Publish the ROA for the **new origin** alongside the old ROA if transition needs overlap.
+3. Wait for publication, validator updates, and verify new VRPs **are genuinely visible** at target checkpoints.
+4. Check IRR/prefix/BGP policies and maxLength across peers—not RPKI alone.
+5. Shift BGP origination under change control, monitoring reachability and route state from multiple vantage points.
+6. Once the old origin is completely retired, revoke the old ROA per procedure and keep monitoring.
 
-Không có khoảng thời gian chờ cố định đảm bảo mọi validator trên Internet đã nhận dữ liệu mới. Repository, validator polling và cơ chế đồng bộ giữa các mạng khác nhau. Vì vậy bước 3 phải dựa vào **quan sát thực tế**, không chỉ chờ một số phút mang tính suy đoán.
+There is no guaranteed fixed wait time for every Internet validator to sync. Repositories, polling intervals, and caches vary. Step 3 must rely on **direct observation**, never guessing a few minutes.
 
-### 7.5. maxLength quá rộng và ROA thiếu
+### 7.5. Overly Wide maxLength vs Missing ROAs
 
-Hai lỗi có hậu quả khác nhau:
+Two distinct errors with different fallout:
 
-- **ROA thiếu origin/prefix hợp pháp:** route có thể **Invalid** nếu được VRP khác bao phủ nhưng không phù hợp. Kết quả là các mạng reject Invalid có thể làm giảm reachability.
-- **ROA maxLength quá rộng:** route more-specific với origin được phép có thể được xem Valid, ngay cả khi doanh nghiệp không muốn các more-specific đó xuất hiện; làm yếu mục tiêu giới hạn mức ủy quyền.
+- **ROA missing valid origin/prefix:** routes turn **Invalid** if another covering VRP exists and mismatches, causing ROV-enforcing networks to drop reachability.
+- **ROA maxLength too wide:** subprefixes with an allowed origin score Valid even when unintended, weakening origin scoping.
 
-Một ROA không tồn tại cho prefix **không đồng nghĩa** mọi route của prefix đó là Invalid; nếu không có VRP bao phủ, chúng được phân loại NotFound. Đây là lý do cần phân biệt **coverage** và **tính đúng của ủy quyền hiện có**.
+A prefix lacking any ROA **does not make routes Invalid**; absent a covering VRP, they score NotFound. Distinguish **coverage** from **accuracy of existing authorizations**.
 
-### 7.6. Quản lý quyền truy cập và khóa
+### 7.6. Access Control and Key Governance
 
-Vì ROA tác động đến khả năng được các mạng khác chấp nhận route, cần:
+Because ROAs dictate whether external networks accept routes:
 
-- Tài khoản quản trị RPKI được bảo vệ bằng xác thực mạnh và quyền tối thiểu.
-- Quy trình phê duyệt hai lớp cho thay đổi prefix, origin ASN và maxLength quan trọng.
-- Lưu lịch sử ai tạo/sửa/xóa ROA, thời gian, ticket và kết quả xác minh.
-- Kiểm soát khóa/chứng chỉ theo phương thức RPKI đang sử dụng; tránh chia sẻ thông tin bí mật.
-- Kiểm thử các thay đổi trước và sau khi cập nhật, đặc biệt khi chuyển đổi ASN hoặc hợp nhất tài nguyên.
+- Protect RPKI portal accounts with strong MFA and least privilege.
+- Enforce two-person approval for critical prefix, origin ASN, and maxLength edits.
+- Audit who created/edited/deleted ROAs, timestamps, tickets, and verification outputs.
+- Protect keys/certificates per RPKI hosting model; never leak secrets.
+- Test before and after edits, especially during ASN migrations or mergers.
 
-RPKI có thể được vận hành qua dịch vụ RIR quản lý hoặc qua CA do chủ thể tài nguyên vận hành. Quy trình ký/công bố cụ thể **phụ thuộc lựa chọn triển khai**; không đưa private key hoặc token quản trị vào script và tài liệu đào tạo.
+RPKI runs either via RIR-hosted services or delegated CAs operated by resource holders. Exact signing/publication steps **depend on deployment model**; never embed private keys or admin tokens in scripts or training docs.
 
-## 8. Vận hành relying-party validator và RTR cache
+## 8. Operating Relying-Party Validators and RTR Caches
 
-### 8.1. Những thành phần cần chạy liên tục
+### 8.1. Continuous Components
 
-Một mạng dùng ROV thường cần:
+A network enforcing ROV typically runs:
 
-1. **Validator** tải dữ liệu repository, xác minh chuỗi chứng chỉ/ROA và phát sinh VRP.
-2. **Cache/RTR service** cung cấp VRP đến router. Có thể cùng tiến trình với validator hoặc kiến trúc khác.
-3. **BGP router** nhận VRP, so sánh với route và thực thi policy.
-4. **Hệ thống giám sát** theo dõi tuổi dữ liệu, lỗi đồng bộ, trạng thái phiên RTR và phân bố trạng thái route.
+1. **Validator** fetching repositories, checking signatures/ROAs, and producing VRPs.
+2. **Cache/RTR service** serving VRPs to routers (combined or separated from validator).
+3. **BGP routers** ingesting VRPs and applying policy.
+4. **Monitoring** tracking data age, sync errors, RTR sessions, and route-state distributions.
 
-### 8.2. Khả năng sẵn sàng và dự phòng
+### 8.2. Availability and Redundancy
 
-Đối với mạng quan trọng, nên cân nhắc **nhiều validator/cache độc lập** để tránh một tiến trình hoặc máy đơn lẻ làm điểm hỏng. Tùy nền tảng, router có thể kết nối tới nhiều cache theo thứ tự ưu tiên hoặc cơ chế dự phòng.
+Critical networks should deploy **multiple independent validators/caches** to avoid single points of failure. Depending on platform, routers connect to multiple caches with priority or failover.
 
-Tuy nhiên, hai validator chạy cùng cấu hình sai, cùng nguồn truy cập mất kết nối hoặc dùng trust anchor lỗi **không tạo dự phòng độc lập thực sự**. Cần kiểm soát:
+However, two validators sharing the same bad config, dead upstream path, or broken TAL **do not deliver true independent redundancy**. Monitor:
 
-- Kết nối repository qua RRDP/rsync, DNS và thời gian hệ thống.
-- Trust anchor/TAL và chính sách cập nhật.
-- Dung lượng đĩa, CPU/RAM, queue và thời gian refresh.
-- Bảo vệ kênh router–cache, địa chỉ cache và điều khiển truy cập từ router.
-- Kiểm soát phiên bản phần mềm và các thay đổi dữ liệu xác thực.
+- RRDP/rsync connectivity, DNS, and system clocks.
+- Trust anchors/TALs and update policies.
+- Disk capacity, CPU/RAM, queues, and refresh intervals.
+- Router–cache network security, addressing, and ACLs.
+- Software versions and validation data changes.
 
-### 8.3. Dữ liệu lỗi, dữ liệu cũ và trạng thái route
+### 8.3. Faulty Data, Stale Data, and Route States
 
-Một cache mất kết nối với router, một validator không lấy được repository, một ROA hết hạn và một route **RPKI Invalid** là **bốn tình huống khác nhau**.
+A disconnected router cache, a validator failing repository sync, an expired ROA, and an **RPKI Invalid** route are **four distinct scenarios**.
 
-| Hiện tượng | Bản chất | Phương án điều tra |
+| Symptom | Nature | Investigation Path |
 | --- | --- | --- |
-| RTR session down | Router không trao đổi dữ liệu với cache bình thường | Kết nối quản trị, cổng, ACL, dịch vụ cache, log router |
-| Cache VRP quá cũ | Validator/cache không làm mới dữ liệu theo thiết kế | RRDP/rsync, trust chain, đồng hồ, trạng thái đồng bộ |
-| Chứng chỉ/ROA bị từ chối xác minh | Dữ liệu ký không đủ điều kiện theo validator | Nguyên nhân xác thực, hết hạn/thu hồi, repository |
-| Route Invalid với VRP hiện hành | Origin ASN hoặc maxLength không phù hợp VRP bao phủ | ROA, origin AS thật, prefix length, dữ liệu cache |
-| Route NotFound | Không có VRP bao phủ ở tập dữ liệu sử dụng | Kiểm tra coverage, chất lượng dữ liệu và chủ prefix |
+| RTR session down | Router cannot communicate with cache | Mgmt connectivity, ports, ACLs, cache daemon, router logs |
+| Stale VRP cache | Validator/cache not refreshing per schedule | RRDP/rsync, trust chain, clocks, sync state |
+| Cert/ROA fails validation | Signed object failed validator checks | Validation error, expiry/revocation, repository |
+| Route Invalid vs current VRPs | Origin ASN or maxLength violates covering VRP | ROA, live origin AS, prefix length, cache data |
+| Route NotFound | No covering VRP in active dataset | Check coverage, data quality, prefix holder |
 
-**Fail policy khi mất dữ liệu RPKI** cần được thiết kế theo mức rủi ro và khả năng phục vụ. Tự biến tất cả route thành Invalid khi mất cache có thể gây mất kết nối lớn; tự coi mọi xác thực là thành công vĩnh viễn cũng tạo khoảng trống bảo vệ. Hành vi thực tế khi RTR session down hoặc cache hết hạn phải được xác minh trong router/phiên bản đang triển khai và có kịch bản khôi phục.
+**Fail policy during RPKI data loss** must reflect risk appetite and resilience. Turning all routes Invalid on cache loss risks major outages; treating all routes Valid indefinitely leaves gaps. Always verify exact router/version behavior on RTR drop or cache expiry and drill recovery.
 
-### 8.4. RTR là dữ liệu cấp cho router, không phải Internet BGP
+### 8.4. RTR Feeds Routers—It Is Not Internet BGP
 
-Giao thức RTR truyền VRP từ cache đến router, **không phải** giao thức quảng bá route giữa các ASN. Một đường RTR đang hoạt động cũng không chứng minh router đã áp dụng policy reject Invalid; cần quan sát **trạng thái VRP trong router và kết quả import route**.
+RTR transports VRPs from cache to router; it is **not** an inter-AS routing protocol. An active RTR session also never proves the router is rejecting Invalids; inspect **router VRP tables and actual BGP import decisions**.
 
-## 9. Các bước triển khai ROV trên mạng thực tế
+## 9. Steps to Deploy ROV on Production Networks
 
-### Bước 1 — Kiểm kê BGP và tài nguyên
+### Step 1 — Inventory BGP and Resources
 
-Xác định ASN của tổ chức, các prefix IPv4/IPv6, upstream/peer, tập origin ASN đang dùng, những thông báo more-specific và các thay đổi dự kiến. Đối chiếu quyền tài nguyên, route đang nhìn thấy và ROA hiện hữu.
+List your ASN, IPv4/IPv6 prefixes, upstreams/peers, active origin ASNs, subprefix announcements, and upcoming shifts. Reconcile resource rights, live observed routes, and existing ROAs.
 
-### Bước 2 — Đánh giá mức bao phủ và chất lượng ROA
+### Step 2 — Assess ROA Coverage and Accuracy
 
-Với từng prefix cần bảo vệ, đánh giá:
+For each prefix to protect, check:
 
-- Có VRP bao phủ không?
-- Origin ASN có đúng với BGP advertisement không?
-- maxLength có bao phủ đúng độ dài route hợp pháp không?
-- Có ROA cũ cho ASN đã rời hệ thống không?
-- Có route Valid, Invalid, NotFound ngoài dự kiến không?
+- Does a covering VRP exist?
+- Does the origin ASN match BGP announcements?
+- Does maxLength cover valid lengths cleanly?
+- Do stale ROAs remain for retired ASNs?
+- Are unexpected Valid, Invalid, or NotFound states appearing?
 
-**Ưu tiên sửa lỗi ROA ảnh hưởng chính mạng mình** trước khi bật chính sách từ chối Invalid trên diện rộng.
+**Fix ROA mistakes affecting your own network first** before turning on wide Invalid rejection.
 
-### Bước 3 — Triển khai validator/cache
+### Step 3 — Deploy Validators/Caches
 
-Chọn giải pháp validator có thể kiểm tra chữ ký và cập nhật repository, cấu hình nguồn trust anchor đáng tin, đồng bộ thời gian, logging và dự phòng phù hợp. Không thiết lập một cache từ nguồn không kiểm soát rồi mặc nhiên coi VRP là đáng tin.
+Pick validators supporting signature verification and repository updates; configure trusted TALs, NTP, logging, and redundancy. Never pull unverified VRP lists from untrusted sources and treat them as authoritative.
 
-### Bước 4 — Kết nối router và giám sát ở chế độ quan sát
+### Step 4 — Connect Routers in Observation Mode
 
-Thiết lập RTR theo hướng dẫn nền tảng và **xem VRP count/trạng thái phiên/tuổi dữ liệu**. Trong giai đoạn đầu, gắn nhãn route Valid/Invalid/NotFound và ghi log/metric nhưng chưa từ chối hàng loạt nếu chưa kiểm thử.
+Establish RTR per vendor docs and **verify VRP counts, session states, and data age**. Initially tag/log Valid/Invalid/NotFound metrics without bulk drops until tested.
 
-### Bước 5 — Đối chiếu route Invalid thật
+### Step 5 — Reconcile Real Invalid Routes
 
-Phân nhóm:
+Categorize Invalids:
 
-- Lỗi ROA của tài nguyên thuộc quyền quản trị của chính tổ chức.
-- Lỗi origin/more-specific của khách hàng và đối tác đã xác minh.
-- Route bất thường có dấu hiệu hijack hoặc nhầm lẫn cấu hình từ nguồn khác.
-- Sai lệch do cache/validator/route parser.
+- ROA mistakes on your own resources.
+- Verified customer/partner origin or more-specific errors.
+- Anomalous routes suggesting hijacks or external typos.
+- Cache/validator/parser discrepancies.
 
-Một số route Invalid có thể xuất phát từ sai sót vận hành hợp pháp, nhưng điều đó **không** có nghĩa nên cho qua tất cả Invalid. Mục tiêu là kiểm tra dữ liệu, phối hợp owner và triển khai chính sách có nhận thức về tác động.
+Many Invalid routes stem from benign operational typos, yet that **never** justifies passing all Invalids blindly. Verify data, contact owners, and enforce policies aware of real impact.
 
-### Bước 6 — Thử enforcement trên phạm vi kiểm soát
+### Step 6 — Pilot Enforcement in Scoped Rollout
 
-Khi policy và dữ liệu đủ tin cậy, kiểm thử reject Invalid trên router/peer phù hợp với khả năng rollback, theo dõi số route bị loại, reachability ứng dụng và sự thay đổi trong routing table. Cần phân biệt **traffic mất do BGP policy** với lỗi DNS, firewall hoặc ứng dụng.
+Once policy and data prove reliable, test Invalid rejection on selected routers/peers with rollback ready; watch dropped counts, app reachability, and routing tables. Separate **BGP policy drops** from DNS, firewall, or app faults.
 
-### Bước 7 — Mở rộng và theo dõi sau triển khai
+### Step 7 — Expand and Monitor Post-Rollout
 
-Triển khai theo nhóm peer/edge có kiểm soát, kiểm tra các prefix quan trọng, đo trạng thái valid/invalid/notfound và khả năng dự phòng cache. Định kỳ thử quy trình khi validator mất kết nối và khi thay đổi origin có ROA mới.
+Roll out across peer/edge groups under change control; monitor critical prefixes, Valid/Invalid/NotFound counts, and cache failover. Periodically drill validator disconnects and origin changes with fresh ROAs.
 
-### Bước 8 — Đưa quản trị ROA vào quy trình thay đổi mạng
+### Step 8 — Embed ROA Governance in Change Management
 
-Bất kỳ thay đổi nào về:
+Any edit involving:
 
-- Prefix được quảng bá hoặc more-specific.
-- Origin ASN, merger, migration, anycast, multihoming.
-- Quyền tài nguyên IP/ASN hoặc nhà cung cấp quản lý ROA.
-- Chính sách import BGP hoặc cache/validator.
+- Announced prefixes or subprefixes.
+- Origin ASNs, mergers, migrations, anycast, multihoming.
+- IP/ASN rights or ROA hosting providers.
+- BGP import policies or validator/caches.
 
-đều cần bước **kiểm tra RPKI impact** trong runbook và ticket. Không để thay đổi định tuyến và ROA được thực hiện bởi hai nhóm độc lập mà không trao đổi lịch.
+must include an **RPKI impact check** in runbooks and tickets. Never let routing and ROA teams change independently without syncing schedules.
 
-## 10. Quan hệ với các cơ chế bảo vệ BGP khác
+## 10. Relationship to Other BGP Protections
 
-| Cơ chế | Mục tiêu | Có thay thế RPKI origin validation không? |
+| Mechanism | Objective | Replaces RPKI Origin Validation? |
 | --- | --- | --- |
-| **RPKI ROA + ROV** | Xác minh origin ASN được chủ tài nguyên ủy quyền cho prefix/độ dài | Chính là cơ chế cần học |
-| **Prefix-list theo peer** | Giới hạn những prefix một peer được phép công bố | Không, vì nguồn thông tin và điểm kiểm tra khác |
-| **IRR-based filters** | Dùng dữ liệu registry để xây chính sách prefix/ASN | Không; độ chính xác và quy trình xác minh khác RPKI |
-| **AS_PATH filtering** | Chặn các mẫu AS_PATH không phù hợp chính sách | Không; ROA không xác minh toàn bộ AS_PATH |
-| **Max-prefix** | Giới hạn số lượng route từ một peer | Không; không xác minh nguồn gốc prefix |
-| **BGP session authentication / TCP protection** | Bảo vệ phiên BGP giữa hai neighbor khỏi một số tấn công | Không xác minh quyền của một origin ASN trên toàn Internet |
-| **BGPsec** | Hướng tới xác minh mật mã các bước quảng bá đường AS của route trong mô hình được hỗ trợ | Mục tiêu khác và yêu cầu triển khai riêng, không tự có khi bật ROV |
-| **ASPA** | Cơ chế ủy quyền quan hệ provider-AS cho các kiểm tra đường đi trong hệ sinh thái liên miền | Bổ sung cho origin validation; phụ thuộc chuẩn và mức triển khai |
-| **BGP route monitoring** | Phát hiện thay đổi origin, prefix và đường đi bất thường | Cung cấp khả năng quan sát; không tự thực thi chính sách chặn |
-| **DNSSEC** | Xác thực dữ liệu DNS trong phạm vi chuỗi tin cậy DNSSEC | Bảo vệ một lớp khác, không xác minh origin BGP |
+| **RPKI ROA + ROV** | Verifies origin ASN authorized by resource holder for prefix/length | Subject of this lesson |
+| **Per-peer prefix-lists** | Limits prefixes a peer may announce | No; different data source and enforcement point |
+| **IRR-based filters** | Uses registry records to build prefix/ASN filters | No; data accuracy and verification differ from RPKI |
+| **AS_PATH filtering** | Blocks AS_PATH patterns violating policy | No; ROAs do not validate full AS_PATH |
+| **Max-prefix** | Caps route count from a peer | No; does not check prefix origin rights |
+| **BGP session auth / TCP hardening** | Protects session between two neighbors against certain attacks | No; does not certify global origin ASN rights |
+| **BGPsec** | Cryptographically verifies AS-path hops where supported | Different goal and deployment prerequisites; not implied by ROV |
+| **ASPA** | Provider-AS authorization aiding path/leak checks | Complements ROV; depends on standards and adoption |
+| **BGP route monitoring** | Alerts on origin, prefix, and path anomalies | Provides visibility; does not enforce inline drops |
+| **DNSSEC** | Authenticates DNS records within DNSSEC trust chains | Protects a different layer; never checks BGP origins |
 
-**Đối với bảo vệ phiên BGP**, các kỹ thuật có thể gồm xác thực neighbor theo khả năng thiết bị, TTL security, quản lý cổng TCP, giới hạn prefix và control-plane policing. Chúng bảo vệ một số nguy cơ ở mức phiên/hạ tầng, **không chứng minh** origin của từng prefix đã được chủ thể tài nguyên cho phép.
+**Regarding BGP session protection**, techniques like neighbor auth, TTL security, TCP port filtering, prefix limits, and CoPP mitigate session/control-plane threats—they **never prove** prefix origin authorization.
 
-### 10.1. RPKI không ngăn mọi route leak
+### 10.1. RPKI Does Not Stop All Route Leaks
 
-Giả sử một nhà mạng công bố lại một route sang peer không phù hợp chính sách nhưng vẫn giữ origin ASN hợp pháp. Kết quả origin validation có thể vẫn **Valid**, mặc dù quá trình lan truyền route có vấn đề. Chống route leak cần những quy tắc và công cụ xét **quan hệ AS, hướng xuất/nhập và đường đi**, cùng việc giám sát route từ nhiều góc nhìn.
+If a carrier re-advertises a route to an improper peer while leaving the legitimate origin ASN intact, origin validation can still score **Valid** despite policy-violating propagation. Stopping route leaks demands **AS relationship, export/import direction, and path rules**, backed by multi-vantage monitoring.
 
-### 10.2. RPKI không xác thực nội dung ứng dụng
+### 10.2. RPKI Does Not Authenticate Application Content
 
-Một prefix được công bố với origin ASN hợp lệ không chứng minh các máy trong prefix được vá lỗi, DNS an toàn hay ứng dụng HTTPS không độc hại. Firewall, VPN, IDS/IPS, WAF, bảo vệ DNS và xác thực người dùng vẫn cần thiết.
+A Valid origin ASN never proves servers inside that prefix are patched, DNS is unpoisoned, or HTTPS apps are safe. Firewalls, VPNs, IDS/IPS, WAFs, DNS security, and user authentication remain indispensable.
 
-### 10.3. Bảo vệ RPKI như một thành phần điều khiển quan trọng
+### 10.3. Hardening RPKI as Critical Control Infrastructure
 
-Validator/cache và tài khoản quản trị ROA có ảnh hưởng đến quyết định routing. Vì vậy:
+Validators/caches and ROA portals influence routing decisions. Therefore:
 
-- Đặt validator/cache trong vùng quản trị có ACL và logging phù hợp.
-- Hạn chế ai có thể thay đổi ROA, TAL và chính sách ROV.
-- Kiểm tra nguồn thời gian/NTP, tính toàn vẹn cấu hình, cập nhật bản vá.
-- Có khả năng khôi phục config và xem lại lịch sử quyết định.
-- Theo dõi luồng nội bộ giữa router, validator, dịch vụ quản lý và các nguồn cập nhật.
+- Place validators/caches in management zones with strict ACLs and logging.
+- Restrict who edits ROAs, TALs, and ROV policies.
+- Maintain NTP sync, config integrity, and patches.
+- Keep config backups and decision audit trails.
+- Monitor internal flows among routers, validators, management tools, and repositories.
 
-Đây là cách kết nối kiến thức **routing security** với phân đoạn, firewall và quản lý danh tính trong tổng thể **SECURITY_NETWORK_SECURITY**.
+This connects **routing security** directly to segmentation, firewalls, and IAM across **SECURITY_NETWORK_SECURITY**.
 
-## 11. Giám sát RPKI và đánh giá hiệu quả bảo vệ
+## 11. Monitoring RPKI and Measuring Protection Effectiveness
 
-RPKI không phải một cơ chế chỉ “bật một lần rồi quên”. Dữ liệu tài nguyên, ROA, route quảng bá và phiên validator–router thay đổi theo thời gian. Giám sát cần phản ánh **trạng thái kiểm tra**, **độ tin cậy của dữ liệu xác thực** và **ảnh hưởng lên định tuyến/dịch vụ**.
+RPKI is never "set and forget." Resource holdings, ROAs, announcements, and validator–router sessions evolve constantly. Monitoring must track **validation state**, **data trustworthiness**, and **routing/service impact**.
 
-### 11.1. Các chỉ số cần có
+### 11.1. Key Metrics
 
-| Nhóm | Chỉ số/tín hiệu | Ý nghĩa |
+| Category | Metrics / Signals | Meaning |
 | --- | --- | --- |
-| Validator health | Lần cập nhật thành công cuối, lỗi repository, thời gian xử lý | Biết dữ liệu có được làm mới không |
-| VRP | Tổng VRP IPv4/IPv6, thay đổi theo thời gian, tuổi snapshot | Phát hiện dữ liệu biến mất hoặc tăng bất thường |
-| Trust chain | Lỗi TAL, chứng chỉ, ROA, thu hồi, hết hạn | Phân biệt lỗi nguồn dữ liệu và route sai |
-| RTR | Số phiên đang hoạt động, mất kết nối, tuổi dữ liệu router nhận | Biết router có nguồn VRP dùng được không |
-| BGP route states | Valid, Invalid, NotFound theo peer, prefix, AFI/SAFI | Theo dõi kết quả origin validation |
-| Enforcement | Số route bị reject/giảm ưu tiên theo rule ROV | Kiểm chứng chính sách thực thi |
-| Reachability | Sự thay đổi đường đi, lỗi ứng dụng, ảnh hưởng prefix quan trọng | Phát hiện tác động vận hành |
-| ROA management | ROA tạo/sửa/xóa, maxLength mới, ASN mới, ticket | Phát hiện thay đổi nhầm hoặc trái phép |
-| Capacity | CPU, RAM, disk, network của validator/cache và router | Ngăn lỗi vận hành do tài nguyên |
+| Validator health | Last successful sync, repo errors, processing latency | Confirms data stays fresh |
+| VRP | Total IPv4/IPv6 VRPs, deltas over time, snapshot age | Detects vanished data or abnormal surges |
+| Trust chain | TAL, cert, ROA, revocation, expiry errors | Separates data-source faults from bad routes |
+| RTR | Active sessions, disconnects, age of router-held data | Confirms routers hold usable VRPs |
+| BGP route states | Valid, Invalid, NotFound by peer, prefix, AFI/SAFI | Tracks origin validation outcomes |
+| Enforcement | Routes rejected/deprioritized by ROV rules | Verifies policy enforcement |
+| Reachability | Path shifts, app errors, critical-prefix impact | Detects operational fallout |
+| ROA management | Created/edited/deleted ROAs, new maxLength/ASN, tickets | Catches accidental or unauthorized edits |
+| Capacity | Validator/cache and router CPU, RAM, disk, network | Prevents resource-exhaustion failures |
 
-Một số sản phẩm không xuất trực tiếp tất cả chỉ số ở trên. Khi đó cần kết hợp log, API quản trị, BGP telemetry và hệ thống giám sát tương ứng. **Không lấy số VRP tăng** làm thước đo chất lượng duy nhất: có thể tăng do một đợt ROA hợp pháp, nhưng cũng có thể báo hiệu thay đổi bất thường cần xác minh.
+Some products do not expose every metric directly; combine logs, management APIs, BGP telemetry, and monitoring stacks. **Never use rising VRP counts alone** as a quality metric: growth can mean new legitimate ROAs or anomalous shifts needing review.
 
-### 11.2. Nhật ký ví dụ để liên hệ ROV với BGP
+### 11.2. Sample Log Linking ROV to BGP
 
 ~~~text
 time=2026-11-28T10:00:00Z
@@ -529,104 +529,104 @@ vrp_snapshot=lab-20261128-a
 reason=origin_asn_not_authorized
 ~~~
 
-Đây là **log minh họa do bài học xây dựng**, không phải định dạng chuẩn bắt buộc của router. Đọc log:
+This is an **illustrative training log**, not a mandatory router format. Reading it:
 
-1. Router nhận route cho prefix trong ví dụ từ một peer.
-2. Origin AS64497 không khớp VRP minh họa cho AS64496.
-3. Policy của **router này** đã từ chối route.
-4. Bản ghi **không chứng minh** tất cả router trên Internet đều đã từ chối route đó.
-5. Bản ghi **không tự chứng minh** nguồn cố ý tấn công; có thể là lỗi origin hoặc lỗi ROA.
+1. Router received an update for the example prefix from a peer.
+2. Origin AS64497 mismatched the illustrative VRP for AS64496.
+3. **This router's** policy rejected the route.
+4. The record **does not prove** every router on the Internet rejected it.
+5. The record **does not prove** malicious intent; it may reflect an origin typo or faulty ROA.
 
-Việc ghép log router với **snapshot VRP tại thời điểm đánh giá** đặc biệt hữu ích: ROA/VRP có thể được sửa sau sự kiện, nên kiểm tra trạng thái hiện tại chưa chắc tái hiện đúng lý do một route bị đánh giá Invalid trong quá khứ.
+Pairing router logs with the **exact VRP snapshot at evaluation time** is invaluable: ROAs/VRPs change later, so current state may not explain why an older route scored Invalid.
 
-### 11.3. Các cảnh báo đáng ưu tiên
+### 11.3. High-Priority Alerts
 
-- Một prefix quan trọng do chính tổ chức sở hữu **đột ngột chuyển từ Valid sang Invalid**.
-- ROA bị xóa hoặc đổi origin ASN/maxLength ngoài lịch thay đổi.
-- Tập VRP giảm/tăng lớn bất thường kèm lỗi cập nhật hoặc repository.
-- Mất kết nối đến tất cả RTR cache, dữ liệu router quá cũ hoặc thời gian hệ thống sai.
-- Một lượng lớn route bị reject sau thay đổi phiên bản router/validator/policy.
-- Prefix không còn reachable ở các điểm quan sát độc lập sau cập nhật ROA.
-- Một số peer công bố origin khác dự kiến hoặc xuất hiện more-specific ngoài policy.
+- A critical owned prefix **suddenly flips from Valid to Invalid**.
+- A ROA is deleted or modified (origin ASN/maxLength) outside change schedules.
+- Sharp VRP drops/spikes paired with repo or sync failures.
+- Loss of all RTR caches, stale router VRP data, or clock skew.
+- Sudden surge in rejected routes following router/validator/policy upgrades.
+- Prefix unreachable from independent vantage points right after a ROA edit.
+- Peers announcing unexpected origins or out-of-policy subprefixes.
 
-Không dùng một cảnh báo đơn lẻ để kết luận sự cố đang diễn ra. Cần xác minh **tài nguyên, route BGP thực tế, tập VRP, thời gian, dữ liệu đa nguồn và ảnh hưởng người dùng**.
+Never declare an incident from a single alert alone. Corroborate **resources, live BGP routes, VRP sets, timestamps, multi-source telemetry, and user impact**.
 
-## 12. Chẩn đoán route RPKI Invalid hoặc dịch vụ mất kết nối
+## 12. Diagnosing RPKI Invalid Routes or Service Outages
 
-Khi một prefix bị đánh giá Invalid hoặc biến mất khỏi bảng route, cần **truy nguyên nguyên nhân trước khi tắt ROV**. Bởi vì Invalid có thể do lỗi cấu hình hợp pháp, route hijack hoặc dữ liệu không đồng bộ.
+When a prefix turns Invalid or vanishes from routing tables, **trace root cause before disabling ROV**, because Invalid can reflect legitimate misconfiguration, route hijacks, or desynchronized data.
 
 ~~~mermaid
 flowchart TD
-    A[Route bất ngờ Invalid / không reachable] --> B{Router thấy prefix và origin ASN nào?}
-    B --> C[Đối chiếu BGP update, AS_PATH, prefix length]
-    C --> D{Có VRP bao phủ trong cache đang dùng?}
-    D -->|Không| E[Kiểm tra NotFound, TAL, repository, cache freshness]
-    D -->|Có| F{Origin ASN và maxLength khớp ít nhất một VRP?}
-    F -->|Không| G[Kiểm tra ROA, origin change, more-specific, quyền tài nguyên]
-    F -->|Có| H[Kiểm tra policy, dữ liệu router, cách đọc trạng thái]
-    G --> I[Chỉnh thay đổi có owner, xác minh dữ liệu lan truyền]
+    A[Route unexpectedly Invalid / unreachable] --> B{Which prefix and origin ASN does router see?}
+    B --> C[Inspect BGP update, AS_PATH, prefix length]
+    C --> D{Covering VRP in active cache?}
+    D -->|No| E[Check NotFound, TAL, repository, cache freshness]
+    D -->|Yes| F{Origin ASN and maxLength match >=1 VRP?}
+    F -->|No| G[Check ROA, origin shift, more-specific, resource rights]
+    F -->|Yes| H[Check router policy, data, status interpretation]
+    G --> I[Remediate with owner, verify data propagation]
     E --> I
     H --> I
-    I --> J[Kiểm tra lại ROV và reachability từ nhiều điểm]
+    I --> J[Re-verify ROV and multi-vantage reachability]
 ~~~
 
-### 12.1. Lỗi thường gặp: AS đúng nhưng prefix quá dài
+### 12.1. Common Error: Right ASN, Prefix Too Long
 
-**Hiện tượng:** ROA 203.0.113.0/24, AS64496, maxLength 24; BGP lại công bố **203.0.113.0/25** với origin AS64496.
+**Symptom:** ROA is 203.0.113.0/24, AS64496, maxLength 24; BGP announces **203.0.113.0/25** with origin AS64496.
 
-**Kết quả:** prefix /25 bị đánh giá **Invalid** theo VRP trên vì độ dài 25 vượt maxLength 24.
+**Outcome:** /25 scores **Invalid** under this VRP because length 25 exceeds maxLength 24.
 
-**Hướng xử lý:** kiểm tra vì sao xuất hiện /25, có được phê duyệt hay không và các bộ lọc Internet có chấp nhận /25 không. Chỉ mở rộng maxLength khi route đó **thực sự cần và được cho phép**, thay vì tăng vô điều kiện để biến trạng thái sang Valid.
+**Remediation:** investigate why /25 appeared, whether it was approved, and whether Internet filters accept /25. Widen maxLength only if the route is **genuinely needed and authorized**, never blindly raising it just to turn status Valid.
 
-### 12.2. Lỗi thường gặp: Chuyển origin ASN nhưng quên ROA
+### 12.2. Common Error: Switching Origin ASN Without Updating ROA
 
-**Hiện tượng:** tổ chức đổi origin từ AS64496 sang AS64497 nhưng chỉ còn ROA cho AS64496.
+**Symptom:** organization moves origin from AS64496 to AS64497 while only the AS64496 ROA exists.
 
-**Kết quả:** route có origin AS64497, prefix trùng ROA bao phủ có thể **Invalid**. Các mạng reject Invalid có thể làm một phần người dùng không kết nối tới prefix.
+**Outcome:** route with origin AS64497 matching the covering prefix turns **Invalid**. Networks rejecting Invalid can block connectivity for subsets of users.
 
-**Hướng xử lý:** xác minh quyền tài nguyên và thay đổi BGP, cấp ROA phù hợp qua đơn vị có thẩm quyền, theo dõi VRP cập nhật và route reachability. Nếu cần rollback quảng bá BGP, phải làm theo runbook bảo đảm tuyến hợp lệ; không vội sửa policy toàn bộ mạng chỉ để bỏ qua dữ liệu sai của một prefix.
+**Remediation:** verify resource rights and BGP edit, publish the matching ROA via authorized channels, monitor VRP updates and reachability. If rolling back BGP announcements, follow runbooks keeping valid routes intact—never weaken org-wide ROV policy just to bypass one prefix's missing ROA.
 
-### 12.3. Lỗi thường gặp: Validator nhìn thấy ROA nhưng router không thấy VRP
+### 12.3. Common Error: Validator Sees ROA Yet Router Misses VRP
 
-Khả năng:
+Possible causes:
 
-- Phiên RTR mất kết nối hoặc bị ACL/firewall chặn.
-- Validator mới cập nhật nhưng router còn dùng cache/phiên cũ.
-- Cấu hình AFI/SAFI, địa chỉ cache hoặc chính sách trên router không đúng.
-- Cache hết hạn hay gặp lỗi đồng bộ.
-- Router thực thi ROV bằng nguồn dữ liệu khác với nguồn quản trị viên đang quan sát.
+- RTR session dropped or blocked by ACL/firewall.
+- Validator updated while router holds an older cache/session.
+- Wrong AFI/SAFI, cache address, or policy config on router.
+- Cache expired or hit sync failure.
+- Router evaluates ROV from a different cache instance than the admin inspected.
 
-**Hướng xử lý:** kiểm tra log cả validator và router, thời gian/snapshot dữ liệu, phiên RTR và các chính sách hiệu lực. Không coi “ROA đã xuất hiện trên giao diện nhà đăng ký” là bằng chứng mọi router đã nhận VRP mới.
+**Remediation:** inspect both validator and router logs, data timestamps/snapshots, RTR state, and effective policies. Never treat "ROA visible in registry UI" as proof every router received the new VRP.
 
-### 12.4. Lỗi thường gặp: Route Valid nhưng traffic vẫn không tới đích
+### 12.4. Common Error: Route Valid Yet Traffic Still Fails
 
-**Valid** chỉ nói về origin authorization. Kết nối còn phụ thuộc:
+**Valid** covers origin authorization only. Connectivity also relies on:
 
-1. Router có chọn và cài route vào forwarding table không.
-2. Đường đi và đường về, chính sách peering và khả năng truyền bá route.
-3. Firewall/ACL/VPN và các điểm chặn ở lớp mạng.
-4. DNS, endpoint, load balancer và trạng thái ứng dụng.
-5. Tình trạng congestion, mất gói hoặc lỗi MTU trên tuyến.
+1. Router selecting and installing the route in the forwarding table.
+2. Forward/return paths, peering policies, and propagation.
+3. Firewalls/ACLs/VPNs and network-layer enforcement.
+4. DNS, endpoints, load balancers, and app health.
+5. Congestion, packet loss, or MTU issues along the path.
 
-Khi một route Valid nhưng không reachable, không nên quy nguyên nhân cho ROA nếu chưa kiểm tra các lớp này.
+When a Valid route fails reachability, check all these layers before blaming ROAs.
 
-### 12.5. Lỗi thường gặp: NotFound bị hiểu là Invalid
+### 12.5. Common Error: Treating NotFound as Invalid
 
-Một prefix chưa có ROA hoặc chưa có VRP bao phủ **không mặc định là tấn công**. Nếu policy tổ chức từ chối tất cả NotFound mà chưa có lý do, có thể làm mất kết nối tới rất nhiều mạng chưa triển khai ROA.
+A prefix lacking a covering ROA/VRP **is not inherently malicious**. Policies dropping all NotFound routes without justification break access to vast portions of the Internet lacking ROAs yet.
 
-**Hướng xử lý:** phân biệt ba trạng thái trên router, xác minh cấu hình policy và trường hợp ngoại lệ. Khi cần chính sách chặt hơn cho tập prefix thuộc quyền quản trị riêng, hãy thiết kế cụ thể theo nhóm tài sản thay vì thay đổi mặc định cho toàn Internet một cách thiếu kiểm soát.
+**Remediation:** distinguish the three states on routers, verify policy config and exceptions. If stricter rules are desired for your own managed prefixes, target those assets explicitly rather than altering Internet-wide defaults recklessly.
 
-### 12.6. Lỗi thường gặp: Chữ ký/ROA không hợp lệ
+### 12.6. Common Error: Invalid Signature/ROA
 
-Một validator có thể loại đối tượng RPKI vì lỗi chuỗi chứng chỉ, hết hạn, thu hồi, quyền tài nguyên không phù hợp hoặc dữ liệu repository bị hỏng. Đối tượng **bị validator loại trước khi tạo VRP** không tương đương một route BGP đã được đánh giá Invalid.
+Validators reject RPKI objects with broken certificate chains, expiry, revocation, mismatched resource rights, or corrupted repo data. An object **dropped by the validator before emitting VRPs** is not equivalent to a BGP route scoring Invalid.
 
-Nếu không có VRP nào còn bao phủ một route, route có thể trở thành **NotFound** trong tập VRP hiện tại, dù trước đó từng Valid. Cần phân biệt lỗi **kiểm tra đối tượng RPKI** với kết quả **kiểm tra route dựa trên VRP**.
+If no remaining VRP covers a route, it shifts to **NotFound** in the current VRP set even if previously Valid. Separate **RPKI object validation failures** from **VRP-based route evaluation outcomes**.
 
-## 13. Bài thực hành phân loại route không cần thao tác với Internet
+## 13. Practice: Classifying Routes Offline Without Touching the Internet
 
-Bài tập dùng các prefix/ASN dành cho tài liệu. Không yêu cầu tạo BGP session hoặc sửa ROA thật; chỉ cần áp dụng đúng công thức so khớp.
+This exercise uses documentation prefixes/ASNs. Never build live BGP sessions or edit real ROAs; simply apply exact matching logic.
 
-### 13.1. Tập VRP giả định của phòng lab
+### 13.1. Fictional Lab VRP Set
 
 ~~~json
 [
@@ -643,11 +643,11 @@ Bài tập dùng các prefix/ASN dành cho tài liệu. Không yêu cầu tạo 
 ]
 ~~~
 
-JSON trên là **dữ liệu huấn luyện**, không phải object ROA có chữ ký và không phải cam kết định dạng JSON của một validator cụ thể.
+This JSON is **training data**, not signed ROA objects or a guaranteed output format of any specific validator.
 
-### 13.2. Phân loại các thông báo
+### 13.2. Classifying Announcements
 
-| STT | BGP prefix | Origin | Kết quả |
+| # | BGP Prefix | Origin | Result |
 | --- | --- | --- | --- |
 | 1 | 203.0.113.0/24 | AS64496 | **Valid** |
 | 2 | 203.0.113.0/24 | AS64497 | **Invalid** |
@@ -658,37 +658,37 @@ JSON trên là **dữ liệu huấn luyện**, không phải object ROA có ch�
 | 7 | 2001:db8:200::/48 | AS64496 | **NotFound** |
 | 8 | 203.0.112.0/23 | AS64496 | **NotFound** |
 
-**Giải thích:** các route 3 và 6 có ASN khớp nhưng prefix dài hơn maxLength. Route 2 có prefix đúng nhưng origin ASN khác. Route 4, 7 và 8 không được một VRP nào trong tập minh họa bao phủ theo điều kiện xác thực.
+**Explanation:** routes 3 and 6 match ASN yet exceed maxLength. Route 2 matches prefix yet has the wrong origin ASN. Routes 4, 7, and 8 are covered by no VRP in the sample set per validation rules.
 
-### 13.3. Thay đổi một VRP và phân loại lại
+### 13.3. Modifying a VRP and Re-Classifying
 
-Giả sử bổ sung VRP:
+Suppose we add VRP:
 
 ~~~text
 203.0.113.0/24, maxLength 26, origin AS64496
 ~~~
 
-Khi đó route **203.0.113.64/26 origin AS64496** trong bảng trở thành **Valid**, vì đã có một VRP cho phép đến /26. Route **203.0.113.0/24 origin AS64497** vẫn **Invalid** vì origin không khớp với bất kỳ VRP nào trong tập giả định.
+Now **203.0.113.64/26 origin AS64496** turns **Valid**, because a VRP authorizes down to /26. Route **203.0.113.0/24 origin AS64497** stays **Invalid** because its origin matches no VRP in the set.
 
-Đây là ví dụ về lý do phải hiểu **maxLength như một phạm vi ủy quyền**, không đơn giản là tham số làm cho trạng thái trên dashboard “xanh” hơn.
+This illustrates why **maxLength defines authorization scope**, not a knob to make dashboards look "greener."
 
-### 13.4. Checklist khi xem router trong phòng lab
+### 13.4. Checklist When Inspecting a Lab Router
 
-Trên một router được phép quản trị (sử dụng lệnh theo tài liệu đúng sản phẩm/phiên bản), hãy thu thập:
+On an authorized router (using exact product/version commands), gather:
 
-1. Danh sách phiên BGP và prefix nhận từ peer.
-2. Prefix length và **origin ASN thực** mà router xác định cho route.
-3. Tập VRP/cache mà router đang sử dụng, trạng thái RTR và thời điểm cập nhật.
-4. RPKI state của từng route.
-5. Rule BGP import và hành động khi route là Invalid, Valid hoặc NotFound.
-6. Best path/RIB và bảng forwarding khi cần kiểm tra reachability.
-7. Nhật ký route bị loại, route thay đổi trạng thái và phiên cache bị mất.
+1. BGP sessions and peer-received prefixes.
+2. Prefix length and **actual origin ASN** parsed by the router.
+3. Active VRP/cache set, RTR status, and sync timestamps.
+4. RPKI state per route.
+5. BGP import rules and actions for Invalid, Valid, and NotFound.
+6. Best path/RIB and forwarding table when checking reachability.
+7. Logs of rejected routes, state transitions, and cache disconnects.
 
-Ưu tiên **lệnh đọc** và phân tích dữ liệu có sẵn. Không thử công bố route giả lên Internet hoặc sửa ROA tài nguyên thật chỉ để xác minh công thức. Nếu cần kịch bản failover, dùng thiết bị giả lập/lab cô lập và có quyền quản trị.
+Favor **read-only commands** and existing data. Never announce bogus routes onto the Internet or alter real ROAs just to test rules. For failover drills, use isolated simulators/labs under authorization.
 
-## 14. Tình huống tổng hợp: Thay đổi nhà mạng gây RPKI Invalid
+## 14. Integrated Scenario: Provider Migration Causes RPKI Invalid
 
-**Bối cảnh:** tổ chức vận hành prefix minh họa **203.0.113.0/24**, đang có origin **AS64496** và ROA tương ứng:
+**Context:** an organization runs documentation prefix **203.0.113.0/24**, currently originated by **AS64496** with matching ROA:
 
 ~~~text
 ROA current:
@@ -697,116 +697,116 @@ ROA current:
   MaxLength: 24
 ~~~
 
-Nhóm vận hành dự định chuyển sang nhà cung cấp mới để origin trở thành **AS64497**. Do không cập nhật ROA trước, router ở một số mạng thực hiện ROV bắt đầu đánh dấu thông báo mới **Invalid**. Người dùng ở các mạng khác nhau báo tình trạng kết nối không nhất quán.
+Operations plans to migrate to a new provider making **AS64497** the new origin. Without updating ROAs beforehand, ROV-enforcing routers elsewhere start flagging the new announcement **Invalid**. Users across networks report inconsistent connectivity.
 
-### 14.1. Phân tích sự cố
+### 14.1. Incident Analysis
 
-1. Route mới với AS64497 **không khớp** ROA hiện có cho AS64496.
-2. ROV có thể đánh dấu Invalid ở nơi nhận dữ liệu đầy đủ.
-3. Không phải mọi mạng đều có cùng chính sách Reject Invalid; vì vậy ảnh hưởng có thể **không đồng đều**.
-4. Nếu đồng thời route cũ vẫn được truyền hợp lệ ở một số vị trí, khả năng tiếp cận có thể thay đổi theo điểm nhìn và BGP best path.
-5. Đổi maxLength từ 24 lên 32 **không xử lý lỗi origin ASN**; maxLength giải quyết độ dài prefix, không phải ASN.
+1. The new route from AS64497 **mismatches** the existing ROA for AS64496.
+2. ROV flags it Invalid wherever full validation data exists.
+3. Not every network enforces Reject Invalid identically, making impact **uneven**.
+4. If the old route still lingers in parts of the network, reachability shifts by vantage point and BGP best path.
+5. Raising maxLength from 24 to 32 **never fixes an origin ASN mismatch**; maxLength controls prefix length, not ASN.
 
-### 14.2. Cách chuẩn bị chuyển đổi đúng
+### 14.2. Proper Cutover Preparation
 
-Trong kịch bản có quyền quản trị tài nguyên:
+When holding resource admin rights:
 
-1. Xác định tất cả prefix/ASN sẽ thay đổi và những route dự kiến trong giai đoạn chuyển tiếp.
-2. Tạo ROA bổ sung cho AS64497 với **đúng prefix và maxLength cần dùng** trước khi đổi origin.
-3. Kiểm tra VRP mới đã được validator phù hợp xác minh, dữ liệu trên router giám sát có trạng thái cập nhật.
-4. Phối hợp bộ lọc IRR/prefix và lịch thay đổi BGP của các nhà cung cấp.
-5. Chuyển đổi theo kế hoạch, đo trạng thái Valid/Invalid và reachability ở nhiều điểm.
-6. Khi hoàn tất và không còn route từ AS64496, thu hồi ROA cũ theo thủ tục đã phê duyệt.
+1. Identify all changing prefixes/ASNs and transitional routes.
+2. Publish an additional ROA for AS64497 with **exact needed prefix and maxLength** prior to changing origin.
+3. Verify the new VRP passes validator checks and appears on monitoring routers.
+4. Align IRR/prefix filters and carrier BGP change windows.
+5. Execute the cutover per plan, checking Valid/Invalid states and multi-vantage reachability.
+6. Once finished and AS64496 stops originating, revoke the old ROA per approved procedure.
 
-### 14.3. Bài học từ sự cố
+### 14.3. Lesson Learned
 
-Không tách hoạt động **ROA authorization** khỏi kế hoạch thay đổi **BGP origination**. Nên có một checklist chung giữa người quản trị tài nguyên IP, kỹ sư định tuyến, nhóm giám sát và nhà mạng liên quan.
+Never separate **ROA authorization** from **BGP origination planning**. Maintain one shared checklist spanning IP resource admins, routing engineers, monitoring teams, and carriers.
 
-## 15. Câu hỏi tự kiểm tra và gợi ý
+## 15. Self-Check Questions and Answers
 
-**1. RPKI có chứng minh toàn bộ AS_PATH là hợp pháp không?**
+**1. Does RPKI prove the entire AS_PATH is legitimate?**
 
-Không. ROA/ROV kiểm tra sự phù hợp của **origin ASN** với quyền ủy quyền cho prefix và maxLength; các hop khác trên đường AS cần cơ chế/chính sách bổ sung.
+No. ROA/ROV checks **origin ASN** against prefix and maxLength authorization; earlier path hops require separate policies/mechanisms.
 
-**2. Một route không có ROA bao phủ có phải Invalid không?**
+**2. Is a route without a covering ROA Invalid?**
 
-Không. Theo mô hình origin validation, nếu không có VRP nào bao phủ route, trạng thái là **NotFound**.
+No. Under origin validation rules, if no VRP covers the route, the state is **NotFound**.
 
-**3. Vì sao maxLength 24 có thể làm route /25 cùng ASN trở thành Invalid?**
+**3. Why can maxLength 24 turn a /25 route from the same ASN Invalid?**
 
-Vì /25 cụ thể hơn giới hạn tối đa /24 được ủy quyền, mặc dù origin ASN khớp.
+Because /25 is more specific than the authorized maximum /24, even though the origin ASN matches.
 
-**4. Có hai VRP bao phủ, một VRP khớp ASN và maxLength còn VRP kia không khớp. Route là Valid hay Invalid?**
+**4. Two covering VRPs exist: one matches ASN and maxLength, the other does not. Is the route Valid or Invalid?**
 
-**Valid**, vì chỉ cần **ít nhất một** VRP bao phủ và khớp đầy đủ.
+**Valid**, because **at least one** covering VRP satisfies all requirements.
 
-**5. Nếu prefix được truyền qua hai nhà mạng, có bắt buộc tạo hai ROA theo ASN của mỗi nhà mạng không?**
+**5. If a prefix traverses two carriers, must you publish ROAs for both carriers' ASNs?**
 
-Không. Chỉ tạo ROA theo **origin ASN thực sự được phép**, không phải tất cả transit ASN.
+No. Publish ROAs only for **genuinely authorized origin ASNs**, not transit ASNs.
 
-**6. RPKI Valid có đồng nghĩa website ở địa chỉ đó là an toàn không?**
+**6. Does RPKI Valid mean the website at that IP is safe?**
 
-Không. RPKI không xác minh TLS của website, dữ liệu DNS, quyền truy cập hoặc mức an toàn của hệ điều hành/ứng dụng.
+No. RPKI does not validate website TLS, DNS records, access control, or OS/app security.
 
-**7. Khi validator mất kết nối, có nên chuyển mọi route sang Invalid không?**
+**7. When validators disconnect, should all routes be flipped to Invalid?**
 
-Không thể suy ra điều đó. Cần phân biệt **dữ liệu cache không sẵn sàng** với **route có VRP bao phủ nhưng không khớp**; fail policy phải được định nghĩa và kiểm thử theo router thực tế.
+No. Distinguish **unavailable cache data** from **routes violating a covering VRP**; fail-policy must be defined and tested on real routers.
 
-**8. Vì sao một mạng vẫn có thể bị route leak dù ROA đúng?**
+**8. Why can a network still suffer a route leak despite accurate ROAs?**
 
-Vì origin vẫn hợp lệ nhưng **cách route được truyền qua quan hệ AS** có thể trái chính sách; ROV không kiểm chứng toàn bộ quá trình lan truyền.
+Because the origin stays valid while **inter-AS propagation** violates relationship policy; ROV does not verify full propagation paths.
 
-**9. Tại sao không nên đặt maxLength /32 cho mọi ROA IPv4?**
+**9. Why avoid maxLength /32 on all IPv4 ROAs?**
 
-Vì mở rộng phạm vi ủy quyền more-specific không cần thiết, làm yếu ranh giới kiểm soát origin của các prefix con.
+It needlessly widens subprefix origin authorization, weakening origin control boundaries.
 
-**10. Một route từng Valid nhưng sau đó Invalid; những điều đầu tiên cần đối chiếu là gì?**
+**10. A previously Valid route turns Invalid; what should you check first?**
 
-Prefix, độ dài, origin ASN trong BGP, VRP hiện hành, lịch sử thay đổi ROA, dữ liệu validator/cache, thời điểm và route policy.
+Prefix, length, BGP origin ASN, current VRPs, ROA change history, validator/cache state, timestamps, and route policies.
 
-**11. Vì sao log Invalid không đủ kết luận nhà mạng phát route đang tấn công?**
+**11. Why doesn't an Invalid log prove the announcing carrier is attacking?**
 
-Route sai có thể do đổi origin chưa cập nhật ROA, cấu hình more-specific, trạng thái dữ liệu khác nhau hoặc nhầm lẫn vận hành. Cần điều tra bằng chứng và quyền tài nguyên.
+Bad routes can stem from origin migrations missing ROA updates, subprefix typos, unsynced caches, or operational mistakes. Verify evidence and resource rights.
 
-**12. Tại sao phải kiểm tra reachability sau khi thay ROA dù dữ liệu đã hiển thị đúng?**
+**12. Why re-verify reachability after ROA edits even when portal data looks right?**
 
-Vì cache của các mạng cập nhật khác thời điểm, BGP còn áp dụng các chính sách khác, và đường đi/ứng dụng có thể có lỗi độc lập với RPKI.
+Network caches sync at different speeds, BGP applies other policies, and path/app issues can exist independently of RPKI.
 
-## 16. Các sai lầm cần tránh
+## 16. Pitfalls to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “RPKI bảo đảm mọi route Internet đều không bị giả mạo.” | RPKI origin validation bảo vệ một thuộc tính cụ thể; có giới hạn coverage/triển khai. |
-| “Có ROA nghĩa là router tự động lọc Invalid.” | Router cần VRP, ROV và import policy được cấu hình/kiểm tra. |
-| “ROA là cùng thứ với VRP.” | ROA là đối tượng đã ký; VRP là dữ liệu xác minh từ validator. |
-| “Invalid chắc chắn là tấn công.” | Có thể do sai origin, maxLength hoặc lỗi thay đổi ROA. |
-| “NotFound chắc chắn là route độc hại.” | Có thể chỉ chưa có VRP bao phủ prefix. |
-| “Valid nghĩa là route sẽ được chọn làm best path.” | BGP còn xét những thuộc tính và chính sách khác. |
-| “Valid nghĩa là AS_PATH không bị giả mạo.” | ROA/ROV không xác minh toàn bộ AS_PATH. |
-| “ASN của mọi upstream đều cần thêm vào ROA.” | Phải phân biệt origin ASN với transit ASN. |
-| “Đặt maxLength lớn nhất để tránh sự cố.” | Mở rộng ủy quyền more-specific hơn nhu cầu thực tế. |
-| “ROA vừa tạo có hiệu lực ngay tại mọi router.” | Cần phân phối repository, xác minh, RTR và cập nhật dữ liệu giữa các mạng. |
-| “RTR session up chứng minh ROV đã bật.” | Cần kiểm tra trạng thái route và hành động chính sách. |
-| “Nếu dịch vụ lỗi thì tắt RPKI là bước đầu tiên.” | Phải xác minh prefix/origin/VRP/route policy và có rollback được kiểm soát. |
-| “RPKI thay thế firewall, VPN và IDS/IPS.” | Các lớp bảo vệ có mục tiêu và điểm thực thi khác nhau. |
+| "RPKI guarantees no Internet route can be spoofed." | RPKI origin validation protects one specific property with coverage/deployment limits. |
+| "Publishing a ROA makes routers automatically drop Invalids." | Routers require VRPs, ROV, and configured/tested import policies. |
+| "ROA and VRP are the same thing." | ROAs are signed objects; VRPs are validator-verified payloads. |
+| "Invalid definitely means an attack." | Can stem from wrong origin, maxLength, or ROA edit errors. |
+| "NotFound definitely means malicious." | May simply lack a covering VRP. |
+| "Valid guarantees selection as best path." | BGP still evaluates other attributes and policies. |
+| "Valid means AS_PATH isn't forged." | ROA/ROV does not verify the full AS_PATH. |
+| "Every upstream ASN belongs in the ROA." | Separate origin ASNs from transit ASNs. |
+| "Set widest maxLength to avoid issues." | Expands subprefix authorization beyond real need. |
+| "New ROAs take effect everywhere instantly." | Requires repository sync, verification, RTR, and multi-network updates. |
+| "RTR session up proves ROV is enforced." | Must inspect route states and policy actions. |
+| "If a service breaks, turn off RPKI first." | Inspect prefix/origin/VRP/route policy with controlled rollback. |
+| "RPKI replaces firewalls, VPNs, and IDS/IPS." | Defense layers hold distinct objectives and enforcement points. |
 
-## 17. Tổng kết
+## 17. Summary
 
-**RPKI** cung cấp hạ tầng chứng chỉ cho phép chủ thể có quyền tài nguyên IP tạo **ROA** xác nhận origin ASN được phép công bố prefix BGP. Validator kiểm tra các đối tượng này và tạo **VRP**; router nhận VRP qua **RTR** và thực hiện **Route Origin Validation**. Ba kết quả **Valid, Invalid, NotFound** phải được hiểu đúng theo điều kiện bao phủ prefix, origin ASN và maxLength.
+**RPKI** supplies the certification infrastructure allowing IP resource holders to publish **ROAs** authorizing origin ASNs for BGP prefixes. Validators verify these objects and emit **VRPs**; routers ingest VRPs via **RTR** and run **Route Origin Validation**. The three outcomes—**Valid, Invalid, NotFound**—follow prefix coverage, origin ASN, and maxLength rules.
 
-Trong thực tế, điều quan trọng không chỉ là “có ROA” mà còn là **ROA đúng với route dự kiến, dữ liệu validator được cập nhật, router thực thi policy phù hợp và quy trình thay đổi được kiểm soát**. RPKI giúp giảm rủi ro một số dạng origin hijack nhưng không xác minh toàn bộ AS_PATH, không loại bỏ route leak và không đảm bảo ứng dụng ở đích an toàn.
+In operations, having "a ROA" is not enough—it must **match intended routes, validator feeds must stay fresh, routers must enforce sound policies, and change controls must coordinate edits**. RPKI reduces origin hijack risks yet does not validate the whole AS_PATH, stop route leaks, or secure destination applications.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, RPKI là lớp **bảo vệ tính đúng đắn của thông tin định tuyến liên miền**, bổ sung cho prefix/AS-PATH filtering, firewall, phân đoạn, bảo vệ DNS, VPN, IDS/IPS và giám sát đa điểm. Hiệu quả phụ thuộc vào vận hành liên tục, khả năng quan sát và phối hợp giữa chủ tài nguyên, nhóm BGP và những mạng lựa chọn thực thi ROV.
+Within **SECURITY_NETWORK_SECURITY**, RPKI acts as an **inter-domain routing integrity layer**, complementing prefix/AS-PATH filtering, firewalls, segmentation, DNS security, VPNs, IDS/IPS, and multi-vantage monitoring. Effectiveness relies on continuous operations, visibility, and coordination among resource holders, BGP operators, and ROV-enforcing networks.
 
-### Tài liệu tham khảo
+### References
 
-- **RFC 6480 — An Infrastructure to Support Secure Internet Routing:** kiến trúc và chuỗi tin cậy RPKI.
-- **RFC 6482 — A Profile for Route Origin Authorizations (ROAs):** cấu trúc, origin ASN, prefix và maxLength trong ROA.
-- **RFC 6811 — BGP Prefix Origin Validation:** quy tắc phân loại Valid, Invalid và NotFound.
-- **RFC 8210 — The Resource Public Key Infrastructure (RPKI) to Router Protocol, Version 1:** trao đổi VRP giữa cache và router.
-- **RFC 8182 — The RPKI Repository Delta Protocol (RRDP):** cơ chế phân phối/cập nhật dữ liệu repository.
-- **RFC 7730 — Resource Public Key Infrastructure (RPKI) Trust Anchor Locator:** mô tả TAL.
-- **RFC 6487 — A Profile for X.509 PKIX Resource Certificates:** chứng chỉ tài nguyên IP/ASN.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** dải địa chỉ IPv4 minh họa.
-- **RFC 5398 — Autonomous System (AS) Number Reservation for Documentation Use:** các ASN dành cho ví dụ tài liệu.
-- **RIPE NCC, APNIC và các tổ chức đăng ký tài nguyên Internet — tài liệu RPKI/ROA:** hướng dẫn quyền tài nguyên, vận hành ROA và kiểm tra trạng thái theo vùng quản lý.
+- **RFC 6480 — An Infrastructure to Support Secure Internet Routing:** RPKI architecture and trust chain.
+- **RFC 6482 — A Profile for Route Origin Authorizations (ROAs):** structure, origin ASN, prefix, and maxLength in ROAs.
+- **RFC 6811 — BGP Prefix Origin Validation:** classification rules for Valid, Invalid, and NotFound.
+- **RFC 8210 — The Resource Public Key Infrastructure (RPKI) to Router Protocol, Version 1:** VRP exchange between caches and routers.
+- **RFC 8182 — The RPKI Repository Delta Protocol (RRDP):** repository update distribution mechanism.
+- **RFC 7730 — Resource Public Key Infrastructure (RPKI) Trust Anchor Locator:** TAL specification.
+- **RFC 6487 — A Profile for X.509 PKIX Resource Certificates:** IP/ASN resource certificates.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** illustrative IPv4 blocks.
+- **RFC 5398 — Autonomous System (AS) Number Reservation for Documentation Use:** documentation ASNs.
+- **RIPE NCC, APNIC, and Regional Internet Registries — RPKI/ROA documentation:** regional resource rights, ROA management, and status checks.

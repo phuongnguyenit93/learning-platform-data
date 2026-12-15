@@ -1,146 +1,146 @@
-# OpenID scope — Phạm vi `openid` trong OpenID Connect
+# OpenID scope — The `openid` scope in OpenID Connect
 
-## 1. Scope `openid` đánh dấu ranh giới giữa OAuth 2.0 và OpenID Connect
+## 1. The `openid` scope marks the boundary between OAuth 2.0 and OpenID Connect
 
-Trong chương **OpenID Connect** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, bài **OpenID scope** giải thích một chi tiết nhỏ trong request nhưng thay đổi rất lớn về ý nghĩa giao thức: khi client yêu cầu `scope=openid` và OpenID Provider (OP) xử lý yêu cầu đó theo OpenID Connect (OIDC), client đang yêu cầu **xác thực danh tính end-user**, không chỉ xin quyền gọi API như OAuth 2.0 thuần túy.
+In the **OpenID Connect** chapter of module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, the **OpenID scope** lesson explains a small detail in a request that drastically changes its protocol meaning: when a client requests `scope=openid` and the OpenID Provider (OP) processes that request under OpenID Connect (OIDC), the client is requesting **end-user identity authentication**, not merely requesting API access permissions as in plain OAuth 2.0.
 
-Ví dụ ứng dụng `sales-dashboard` cần hai kết quả khác nhau:
+For example, the `sales-dashboard` application needs two distinct outcomes:
 
-- **Biết ai đã đăng nhập:** xác minh rằng OP `https://auth.example.test` đã xác thực Alice cho đúng client, từ đó tạo session ứng dụng. OIDC cung cấp **ID token**, trong đó có `iss`, `sub`, `aud` và các claims xác thực cần thiết.
-- **Được đọc đơn hàng nào:** dùng **access token** có phạm vi `orders.read`, dành cho `orders-api`, rồi resource server kiểm tra token và quyền nghiệp vụ đối với từng đơn hàng.
+- **Know who logged in:** verify that OP `https://auth.example.test` authenticated Alice for the right client, and from there create an application session. OIDC provides an **ID token**, containing `iss`, `sub`, `aud`, and required authentication claims.
+- **Know which orders may be read:** use an **access token** scoped with `orders.read`, intended for `orders-api`, and then the resource server verifies the token and business permissions for each order.
 
-Hai mục tiêu có liên quan nhưng **không được trộn làm một**. `openid` không có nghĩa Alice được quyền đọc mọi API, còn `orders.read` không thay thế yêu cầu xác thực user theo OIDC.
+The two goals are related yet **must not be merged into one**. `openid` does not mean Alice has permission to read every API, and `orders.read` does not replace OIDC user authentication requirements.
 
-> **Nguyên tắc:** `openid` là scope **bắt buộc trong OIDC Authentication Request** để chỉ ra yêu cầu OIDC. Các scope `profile`, `email`, `address`, `phone` xin *các nhóm claims* bổ sung về end-user; chúng **không tự biến access token thành ID token** và không phải quyền truy cập tùy ý vào resource API. API vẫn phải xác minh access token, audience, scope và authorization riêng.
+> **Principle:** `openid` is the **mandatory scope in an OIDC Authentication Request** to indicate an OIDC request. The scopes `profile`, `email`, `address`, and `phone` request additional *claim groups* about the end-user; they **do not turn an access token into an ID token** and are not arbitrary access permissions for resource APIs. APIs must still verify access tokens, audience, scope, and authorization separately.
 
-Trong bài, tất cả miền `example.test`, mã định danh và token chỉ để minh họa, không phải endpoint hoặc credential thật.
+In this lesson, all `example.test` domains, identifiers, and tokens are for illustration only, not real endpoints or credentials.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu chính xác khi nào một authorization request trở thành **OIDC request** nhờ `openid`.
-2. Phân biệt **scope chuẩn OIDC**, OAuth API scopes, ID token claims, UserInfo response và consent.
-3. Giải thích vì sao xin `email` không có nghĩa chắc chắn nhận `email`, và `offline_access` không bảo đảm có refresh token.
-4. Viết Authorization Code + PKCE request có `openid`, nhận và xác minh ID token theo issuer/client/nonce/time, sử dụng UserInfo đúng.
-5. Thiết kế định danh user bằng **`iss` + `sub`**, tránh dùng email làm khóa định danh bất biến và tránh lỗi pairwise subject.
-6. Áp dụng Java/Spring Security OAuth2 Login, claim mapping, phân tách API access token và kiểm thử các trường hợp sai scope/token/issuer.
+1. Understand precisely when an authorization request becomes an **OIDC request** via `openid`.
+2. Distinguish **standard OIDC scopes**, OAuth API scopes, ID token claims, UserInfo responses, and consent.
+3. Explain why requesting `email` does not guarantee receiving `email`, and `offline_access` does not guarantee a refresh token.
+4. Construct an Authorization Code + PKCE request with `openid`, receive and verify the ID token for issuer/client/nonce/time, and use UserInfo properly.
+5. Design user identification using **`iss` + `sub`**, avoiding email as an immutable identity key and avoiding pairwise subject pitfalls.
+6. Apply Java/Spring Security OAuth2 Login, claim mapping, API access token separation, and testing for invalid scope/token/issuer cases.
 
-## 2. Bốn vai trò và ba loại giá trị dễ bị nhầm
+## 2. Four roles and three easily confused concepts
 
-OIDC mở rộng OAuth 2.0, nhưng không bỏ các vai trò:
+OIDC extends OAuth 2.0 without discarding its roles:
 
-| Vai trò | Trong đăng nhập `sales-dashboard` | Trách nhiệm |
+| Role | In `sales-dashboard` login | Responsibility |
 | --- | --- | --- |
-| **End-user / Resource Owner** | Alice | Xác thực tại OP và cấp quyền trong những trường hợp có consent |
-| **Relying Party (RP) / OAuth Client** | `sales-dashboard` | Khởi tạo OIDC request, xác minh ID token, tạo session, xin AT nếu cần |
-| **OpenID Provider (OP) / Authorization Server** | `https://auth.example.test` | Xác thực Alice, xử lý scope/claims/policy, phát ID token và AT theo flow |
-| **Resource Server (RS)** | `orders-api` | Nhận AT đúng audience, kiểm tra issuer, signature/introspection, scope và ACL |
+| **End-user / Resource Owner** | Alice | Authenticates at the OP and grants consent when applicable |
+| **Relying Party (RP) / OAuth Client** | `sales-dashboard` | Initiates the OIDC request, validates the ID token, creates a session, requests an AT if needed |
+| **OpenID Provider (OP) / Authorization Server** | `https://auth.example.test` | Authenticates Alice, evaluates scope/claims/policy, issues ID token and AT per the flow |
+| **Resource Server (RS)** | `orders-api` | Receives an AT with matching audience, checks issuer, signature/introspection, scope, and ACL |
 
-**OpenID Provider** là AS có khả năng OIDC. **Relying Party** chính là client tiêu thụ kết quả xác thực; không phải mọi OAuth client đều là RP nếu nó chỉ dùng OAuth API authorization.
+An **OpenID Provider** is an AS with OIDC capabilities. A **Relying Party** is the client consuming the authentication result; not every OAuth client is an RP if it only uses OAuth API authorization.
 
-### 2.1. Phân biệt scope, claim và token
+### 2.1. Distinguishing scope, claim, and token
 
-| Khái niệm | Ví dụ | Tác dụng | Không được suy diễn |
+| Concept | Example | Function | Must not be inferred |
 | --- | --- | --- | --- |
-| **Request scope** | `openid profile email orders.read` | Client yêu cầu OIDC, user claims và quyền API | AS đã cấp tất cả quyền được xin |
-| **Standard OIDC scope** | `openid` | Kích hoạt OIDC Authentication Request | Được gọi mọi API |
-| **OIDC claims-request scope** | `profile`, `email` | Xin công bố nhóm end-user claims | Tất cả claims sẽ luôn có mặt |
-| **API scope** | `orders.read` | Xin quyền thao tác được AS/RS định nghĩa | User có quyền đọc mọi object |
-| **Claim** | `sub`, `email`, `email_verified` | Dữ liệu/thuộc tính trong ID token hoặc UserInfo theo contract | Claim là OAuth scope |
-| **ID token** | JWT có `iss`, `sub`, `aud` | Xác thực end-user cho RP | OAuth AT dành cho RS |
-| **Access token (AT)** | JWT hoặc opaque | Credential truy cập UserInfo/RS theo grant/audience | Đương nhiên là ID token |
-| **Refresh token (RT)** | Opaque handle tùy AS | Xin AT mới ở token endpoint | Được phát chỉ vì scope `openid` |
+| **Request scope** | `openid profile email orders.read` | Client requests OIDC, user claims, and API permissions | That the AS granted every requested permission |
+| **Standard OIDC scope** | `openid` | Enables an OIDC Authentication Request | Permission to call every API |
+| **OIDC claims-request scope** | `profile`, `email` | Requests release of end-user claim groups | That all claims will always be present |
+| **API scope** | `orders.read` | Requests operation permissions defined by AS/RS | That the user can read every object |
+| **Claim** | `sub`, `email`, `email_verified` | Data/attributes in an ID token or UserInfo per contract | That a claim is an OAuth scope |
+| **ID token** | JWT with `iss`, `sub`, `aud` | Authenticates end-user for the RP | That it is an OAuth AT for an RS |
+| **Access token (AT)** | JWT or opaque | Credential to access UserInfo/RS per grant/audience | That it is inherently an ID token |
+| **Refresh token (RT)** | Opaque handle per AS | Requests a new AT at the token endpoint | That it is issued solely because `openid` was requested |
 
-### 2.2. Sơ đồ ranh giới
+### 2.2. Boundary diagram
 
 ~~~mermaid
 flowchart LR
-    U["Alice / End-user"] -->|"Đăng nhập và consent nếu cần"| OP["OpenID Provider / AS"]
+    U["Alice / End-user"] -->|"Login and consent if needed"| OP["OpenID Provider / AS"]
     RP["sales-dashboard / RP"] -->|"OIDC Authorization Request: openid + scopes"| OP
-    OP -->|"ID token: xác thực Alice cho RP"| RP
-    OP -->|"AT: theo grant và resource policy"| RP
-    RP -->|"ID token validation → local login session"| SESSION["Session của RP"]
+    OP -->|"ID token: authenticates Alice for RP"| RP
+    OP -->|"AT: per grant and resource policy"| RP
+    RP -->|"ID token validation → local login session"| SESSION["RP Session"]
     RP -->|"AT aud=orders-api; scope=orders.read"| RS["orders-api / RS"]
-    RS -->|"Object / tenant authorization"| DATA["Đơn hàng Alice được phép"]
-    RP -.->|"AT dành cho UserInfo nếu hợp lệ"| UI["OP UserInfo Endpoint"]
+    RS -->|"Object / tenant authorization"| DATA["Orders Alice is allowed to see"]
+    RP -.->|"AT intended for UserInfo if valid"| UI["OP UserInfo Endpoint"]
 ~~~
 
-ID token và AT có thể được cấp trong cùng một **Authorization Code Flow** sau khi request có `openid`, nhưng **audience/mục đích xác minh của chúng khác nhau**. RP không được gửi ID token đến API và API không được lấy AT như bằng chứng đăng nhập RP khi chưa có validation/context tương ứng.
+ID token and AT may be issued in the same **Authorization Code Flow** once the request includes `openid`, yet **their verification audiences and purposes differ**. The RP must not send the ID token to an API, and an API must not treat an AT as proof of RP login without appropriate validation/context.
 
-## 3. Điều kiện `openid` trong Authentication Request
+## 3. The `openid` condition in an Authentication Request
 
-OIDC Core định nghĩa **OpenID Connect Authentication Request** dưới dạng OAuth 2.0 Authorization Request có scope **chứa giá trị `openid`**. Giá trị này được phân biệt đúng từng scope token trong danh sách, không phải substring:
+OIDC Core defines an **OpenID Connect Authentication Request** as an OAuth 2.0 Authorization Request whose scope **contains the value `openid`**. This value is matched as an exact scope token in the list, not as a substring:
 
 ~~~text
-scope=openid                  → Yêu cầu OIDC
-scope=openid profile          → Yêu cầu OIDC + claims thuộc profile
-scope=openid email           → Yêu cầu OIDC + email claims
-scope=openid orders.read     → Yêu cầu OIDC + quyền API theo policy
-scope=profile email          → Không có openid; không được tự xem là OIDC login
-scope=orders.read            → Chỉ yêu cầu OAuth authorization, không OIDC
-scope=myopenid               → Không chứa scope "openid" nguyên vẹn
-scope=OpenID                 → Không phải scope "openid" (case-sensitive)
+scope=openid                  → OIDC request
+scope=openid profile          → OIDC request + profile claims
+scope=openid email            → OIDC request + email claims
+scope=openid orders.read      → OIDC request + API permission per policy
+scope=profile email           → Missing openid; must not automatically be treated as OIDC login
+scope=orders.read             → Only OAuth authorization request, not OIDC
+scope=myopenid                → Does not contain the intact "openid" scope
+scope=OpenID                  → Not the "openid" scope (case-sensitive)
 ~~~
 
-OAuth 2.0 `scope` là **danh sách các scope-token được phân tách bởi dấu cách**, tuân syntax RFC 6749. Trong query/form URL, dấu cách thường được mã hóa `%20` (hoặc `+` theo form encoding). Đừng kiểm tra `scopeString.contains("openid")`: `myopenid` sẽ khớp sai. Hãy parse thành tokens, so chính xác và xét đúng ký tự/case.
+OAuth 2.0 `scope` is a **space-delimited list of scope-tokens**, following RFC 6749 syntax. In URL queries/forms, spaces are usually encoded as `%20` (or `+` in form encoding). Never check `scopeString.contains("openid")`: `myopenid` would false-match. Parse into tokens, compare exactly, and enforce character/case sensitivity.
 
-### 3.1. `openid` là dấu yêu cầu xác thực, không phải mức quyền
+### 3.1. `openid` is an authentication request marker, not a privilege level
 
-Không nên viết logic:
+Do not write logic like:
 
 ~~~text
 if accessToken.scope contains "openid":
     allow /orders/admin
 ~~~
 
-`openid` không tương đương quyền `admin`, `user.read`, `orders.read` hoặc một role tự động. Một user đăng nhập hợp lệ có thể không được thao tác bất kỳ đơn hàng nào. Resource server phải dựa trên AT và **API scopes/domain authorization**, không chỉ thấy user đã đăng nhập OIDC.
+`openid` does not equal `admin`, `user.read`, `orders.read`, or any automatic role. A validly logged-in user might have permission to perform zero order operations. The resource server must rely on the AT and **API scopes/domain authorization**, not merely seeing that the user logged in via OIDC.
 
-### 3.2. Không có `openid` thì không kỳ vọng ID token
+### 3.2. Without `openid`, do not expect an ID token
 
-Request OAuth 2.0 thuần:
+A plain OAuth 2.0 request:
 
 ~~~http
 GET /authorize?response_type=code&client_id=sales-dashboard&scope=orders.read&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&state=<random-state> HTTP/1.1
 Host: auth.example.test
 ~~~
 
-Theo OIDC, request không có scope `openid` không phải OIDC Authentication Request. AS có thể xử lý như OAuth 2.0 request nếu đã hỗ trợ và client đủ điều kiện. **RP không được giả định có `id_token`** chỉ vì AS cũng là OpenID Provider.
+Under OIDC, a request without the `openid` scope is not an OIDC Authentication Request. The AS may process it as a plain OAuth 2.0 request if supported and the client is eligible. **The RP must not assume `id_token` will be returned** just because the AS is also an OpenID Provider.
 
-Nếu hệ thống muốn đăng nhập người dùng, nó phải gửi `openid` và dùng OIDC validation, không “suy login” chỉ từ việc OAuth token endpoint trả một AT.
+If a system wants to log a user in, it must send `openid` and perform OIDC validation, rather than "inferring login" just because the OAuth token endpoint returned an AT.
 
-### 3.3. OIDC xác thực không thay authentication policy
+### 3.3. OIDC authentication does not replace authentication policy
 
-`openid` không có nghĩa user phải vừa nhập mật khẩu trong mỗi request: OP có thể sử dụng **SSO session** còn hợp lệ. Nếu nghiệp vụ cần xác thực mới hoặc mức bảo đảm cụ thể, RP phải dùng và kiểm tra các tham số/claims như `max_age`, `auth_time`, `prompt=login`, `acr_values` hay `claims` theo OIDC/OP policy. Đây là lớp **authentication freshness/assurance**, độc lập với scope `openid`.
+`openid` does not mean the user had to enter a password on that request: the OP may reuse a valid **SSO session**. If the business flow needs recent authentication or a specific assurance level, the RP must send and verify parameters/claims such as `max_age`, `auth_time`, `prompt=login`, `acr_values`, or `claims` per OIDC/OP policy. This is the **authentication freshness/assurance** layer, independent of the `openid` scope.
 
-## 4. Những scope chuẩn OIDC ngoài `openid`
+## 4. Standard OIDC scopes beyond `openid`
 
-OIDC Core mô tả các scope yêu cầu nhóm **Standard Claims** cho end-user:
+OIDC Core defines scopes requesting **Standard Claims** groups for the end-user:
 
-| Scope | Các claims thường được yêu cầu | Cách hiểu đúng |
+| Scope | Claims typically requested | Accurate interpretation |
 | --- | --- | --- |
-| **`openid`** | Bật OIDC, ID token có các claims xác thực bắt buộc | Không đồng nghĩa xin tên/email/phone |
-| **`profile`** | `name`, `family_name`, `given_name`, `middle_name`, `nickname`, `preferred_username`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `locale`, `updated_at` | Xin thông tin hồ sơ, không bảo đảm tất cả trường có mặt |
-| **`email`** | `email`, `email_verified` | Xin email và trạng thái xác minh theo OP; không tự là quyền gửi email hoặc chứng minh sở hữu vĩnh viễn |
-| **`address`** | `address` | Xin địa chỉ theo cấu trúc OIDC Standard Claims |
-| **`phone`** | `phone_number`, `phone_number_verified` | Xin số điện thoại và trạng thái xác minh theo OP |
-| **`offline_access`** | Xin khả năng truy cập khi end-user không còn hiện diện (thường liên quan RT) | **Không tự bảo đảm cấp RT**, có điều kiện consent/response type/policy |
+| **`openid`** | Enables OIDC; ID token carries mandatory authentication claims | Does not mean requesting name/email/phone |
+| **`profile`** | `name`, `family_name`, `given_name`, `middle_name`, `nickname`, `preferred_username`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `locale`, `updated_at` | Requests profile details, no guarantee all fields are present |
+| **`email`** | `email`, `email_verified` | Requests email and verification status per OP; not permission to send email or permanent proof of ownership |
+| **`address`** | `address` | Requests structured address per OIDC Standard Claims |
+| **`phone`** | `phone_number`, `phone_number_verified` | Requests phone number and verification status per OP |
+| **`offline_access`** | Requests ability to access when the end-user is no longer present (typically related to RT) | **Does not guarantee RT issuance**, subject to consent/response type/policy |
 
-**Đây là các yêu cầu công bố claims, không phải mệnh lệnh bắt OP phải cung cấp mọi claim.** Theo dữ liệu thực tế, cấu hình, consent, data minimization, chính sách quyền riêng tư và kiểu flow, một số claims có thể không có hoặc không có trong **ID token**, mà chỉ có thể lấy ở **UserInfo**.
+**These are requests to release claims, not commands forcing the OP to supply every claim.** Depending on actual data, configuration, consent, data minimization, privacy policies, and flow type, some claims may be absent or omitted from the **ID token**, and available only at **UserInfo**.
 
-### 4.1. `openid profile` không bảo đảm có tên hiển thị
+### 4.1. `openid profile` does not guarantee a display name
 
-RP xin:
+An RP requests:
 
 ~~~text
 scope=openid profile
 ~~~
 
-Nhưng Alice chưa cung cấp tên hoặc OP có policy không tiết lộ tên. RP không được lỗi xác thực chỉ vì `name` trống nếu claim đó không bắt buộc theo profile/contract. Nếu ứng dụng cần một tên hiển thị bắt buộc, cần thiết kế UX nhập bổ sung hoặc hợp đồng claims/chính sách OP, **không ép từ scope thành bảo đảm dữ liệu**.
+Yet Alice has not provided a name, or OP policy withholds it. The RP must not fail authentication solely because `name` is empty if that claim is not required by the profile/contract. If the app needs a mandatory display name, design a UX prompt to enter it or establish a claims contract/OP policy, **rather than treating scope as a data guarantee**.
 
-### 4.2. `openid email` không thay xác minh quyền sở hữu tài khoản
+### 4.2. `openid email` does not replace account ownership verification
 
-`email` và `email_verified` là hai claims khác nhau. Ví dụ:
+`email` and `email_verified` are two distinct claims. Example:
 
 ~~~json
 {
@@ -150,11 +150,11 @@ Nhưng Alice chưa cung cấp tên hoặc OP có policy không tiết lộ tên.
 }
 ~~~
 
-Ứng dụng không được suy rằng email đã được xác minh chỉ vì trường `email` xuất hiện. Kể cả `email_verified=true`, email có thể được đổi/tái sử dụng theo thời gian; nó **không nên** là khóa định danh bất biến hoặc điều kiện duy nhất cho việc link hai tài khoản nhạy cảm thuộc các issuer khác nhau.
+An application must not assume an email is verified merely because the `email` field appears. Even with `email_verified=true`, emails can change or be reassigned over time; it **must not** be an immutable identity key or the sole criterion for linking two sensitive accounts from different issuers.
 
-### 4.3. `address` là structured claim
+### 4.3. `address` is a structured claim
 
-OIDC Standard Claim `address` có thể là một JSON object:
+The OIDC Standard Claim `address` can be a JSON object:
 
 ~~~json
 {
@@ -169,28 +169,28 @@ OIDC Standard Claim `address` có thể là một JSON object:
 }
 ~~~
 
-Đây chỉ là cấu trúc minh họa. Không dùng `address` scope như quyền được truy cập địa chỉ của **mọi người dùng** trong directory hay hệ thống CRM. Nó chỉ yêu cầu công bố thuộc tính end-user trong OIDC và phải được OP đánh giá consent/policy.
+This is an illustrative structure only. Never use the `address` scope as permission to access addresses of **all users** in a directory or CRM system. It only requests releasing the end-user's attribute in OIDC and is subject to OP consent/policy evaluation.
 
-### 4.4. `phone` không phải quyền gửi SMS
+### 4.4. `phone` is not permission to send SMS
 
-`phone_number`, `phone_number_verified` cung cấp thông tin và trạng thái verify do OP biết. Việc RP muốn gửi SMS, thực hiện giao dịch tài chính hoặc dùng số điện thoại làm bằng chứng MFA cần **chính sách và consent riêng**, không mặc định phát sinh từ `openid phone`.
+`phone_number` and `phone_number_verified` provide information and verification status known to the OP. If the RP wants to send SMS messages, execute financial transactions, or use the phone number as MFA proof, **separate policies and consent** are required, not implied by `openid phone`.
 
-### 4.5. `offline_access` khác refresh-token grant
+### 4.5. `offline_access` differs from the refresh-token grant
 
-`offline_access` là một scope **xin quyền truy cập khi user không hiện diện**; RT là **credential** có thể được OP/AS cấp để thực hiện quyền đó. Client xin `offline_access` không được tự tin rằng:
+`offline_access` is a scope **requesting access while the user is not present**; an RT is a **credential** the OP/AS may issue to realize that access. A client requesting `offline_access` must not assume:
 
-- OP sẽ cấp RT trong mọi grant/client type.
-- RT luôn sống vô hạn hoặc không cần rotation/sender constraint.
-- RP được tự tăng scopes bằng `grant_type=refresh_token`.
-- Logout ở RP tự thu hồi RT tại AS hoặc mọi AT đã phát hành.
+- The OP will issue an RT for every grant/client type.
+- The RT lives forever or needs no rotation/sender constraint.
+- The RP can widen scopes via `grant_type=refresh_token`.
+- Logging out at the RP automatically revokes the RT at the AS or all issued ATs.
 
-Chi tiết consent và response type của `offline_access` sẽ được xem riêng ở mục vòng đời token.
+Consent and response type requirements for `offline_access` are covered separately in the token lifecycle section.
 
-## 5. ID token: kết quả xác thực dành cho Relying Party
+## 5. ID token: the authentication result for the Relying Party
 
-Một request OIDC dùng Authorization Code Flow có `openid` thường dẫn đến việc token endpoint trả **ID token** cho RP khi authorization grant thành công. ID token là JWT mô tả **authentication event/subject** trong ngữ cảnh OP và client.
+An OIDC request using Authorization Code Flow with `openid` typically results in the token endpoint returning an **ID token** to the RP when the authorization grant succeeds. The ID token is a JWT describing the **authentication event/subject** in the context of the OP and client.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ~~~json
 {
@@ -204,27 +204,27 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-`exp` và `iat` trong ví dụ là UNIX timestamps minh họa, không phải token còn hiệu lực hiện tại. Thời gian thật cần được tạo bởi OP và xác minh với đồng hồ tin cậy.
+`exp` and `iat` in the example are illustrative UNIX timestamps, not a currently valid token. Real timestamps must be generated by the OP and verified against a trusted clock.
 
-### 5.1. Các claims cốt lõi
+### 5.1. Core claims
 
-| Claim | Ý nghĩa | Kiểm tra của RP |
+| Claim | Meaning | RP verification |
 | --- | --- | --- |
-| `iss` | OP/issuer đã phát hành ID token | Phải bằng **expected issuer** đã cấu hình |
-| `sub` | Subject identifier của user theo OP | Phải tồn tại, dùng với issuer làm định danh dài hạn |
-| `aud` | ID token dành cho OAuth/OIDC client nào | Phải chứa **client_id của RP** |
-| `exp` | Thời gian hết hạn | Từ chối ID token đã hết hạn ngoài skew được cho phép |
-| `iat` | Thời gian phát hành | Kiểm tra cú pháp/điều kiện time policy |
-| `auth_time` | Thời gian end-user xác thực | Kiểm tra khi `max_age` hoặc policy/claims yêu cầu |
-| `nonce` | Giá trị ràng buộc authentication request | So khớp chính xác khi đã gửi/được yêu cầu |
-| `azp` | Authorized Party, khi ngữ cảnh/profile yêu cầu | Kiểm tra theo OIDC rules, nhất là trường hợp nhiều audience |
-| `acr`/`amr` | Lớp/phương thức authentication do OP mô tả | Chỉ tin theo contract assurance và policy |
+| `iss` | OP/issuer that issued the ID token | Must equal the configured **expected issuer** |
+| `sub` | User subject identifier per the OP | Must be present; used with issuer as the long-term identifier |
+| `aud` | Which OAuth/OIDC client the ID token is intended for | Must contain the **RP's client_id** |
+| `exp` | Expiration time | Reject expired ID tokens beyond allowed skew |
+| `iat` | Issuance time | Validate syntax/time policy conditions |
+| `auth_time` | Time the end-user authenticated | Check when `max_age` or policy/claims require it |
+| `nonce` | Value binding the authentication request | Match exactly when sent/required |
+| `azp` | Authorized Party, when context/profile requires | Verify per OIDC rules, especially with multiple audiences |
+| `acr`/`amr` | Authentication class/methods reported by OP | Trust only per assurance contract and policy |
 
-RP phải xác minh **chữ ký, issuer, audience, expiry và các điều kiện OIDC có liên quan**; không chỉ decode JWT payload bằng Base64 rồi đọc `sub`. Với những trường hợp OIDC có nhiều giá trị `aud`, RP cũng phải áp quy tắc kiểm tra `azp` theo đặc tả. Không dùng token do issuer khác ký chỉ vì `aud` chứa client ID.
+The RP must verify **signature, issuer, audience, expiry, and relevant OIDC conditions**; never just Base64-decode the JWT payload and read `sub`. In OIDC cases with multiple `aud` values, the RP must also apply `azp` verification rules per the specification. Never accept a token signed by another issuer simply because `aud` contains your client ID.
 
-### 5.2. ID token không phải OAuth access token
+### 5.2. An ID token is not an OAuth access token
 
-Giả sử AS phát hành:
+Suppose the AS issues:
 
 ~~~text
 ID token:
@@ -238,17 +238,17 @@ Access token:
   scope=orders.read
 ~~~
 
-RP dùng ID token để xác thực Alice và tạo local session. RP dùng AT **dành cho orders-api** để truy cập đơn hàng. `orders-api` không được chấp nhận ID token `aud=sales-dashboard` dù cùng issuer, `sub` và chữ ký đúng. Đây là **token type/audience confusion** nếu RS bỏ qua mục đích của token.
+The RP uses the ID token to authenticate Alice and create a local session. The RP uses the AT **intended for orders-api** to access orders. `orders-api` must not accept the ID token `aud=sales-dashboard` even though it shares the same issuer, `sub`, and valid signature. That is **token type/audience confusion** if the RS ignores the token's purpose.
 
-### 5.3. `openid` không tự làm ID token mang đầy đủ hồ sơ
+### 5.3. `openid` does not automatically fill the ID token with full profile data
 
-Ngay cả với `scope=openid profile email`, ID token có thể chỉ chứa các claims xác thực thiết yếu. Những profile/email claims được hỗ trợ có thể nằm ở **UserInfo Endpoint**, phụ thuộc flow và OP. Client cần hiểu **claim source** theo hợp đồng thay vì đặt logic “không có `email` trong ID token = OIDC login thất bại”.
+Even with `scope=openid profile email`, the ID token may contain only essential authentication claims. Supported profile/email claims might live at the **UserInfo Endpoint**, depending on the flow and OP. Clients must understand **claim sources** per contract rather than coding "no `email` in ID token = OIDC login failed".
 
-## 6. Authorization Code + PKCE với `openid`: toàn bộ đường đi
+## 6. Authorization Code + PKCE with `openid`: the full path
 
-Đối với web backend/BFF, SPA và native app có browser tương tác, **Authorization Code + PKCE** là lựa chọn nền tảng hiện đại. RP yêu cầu `openid` trong authorization request, **nhận authorization code**, đổi code tại token endpoint và xác minh ID token trước khi xác nhận login.
+For web backends/BFFs, SPAs, and native apps with interactive browsers, **Authorization Code + PKCE** is the modern baseline choice. The RP requests `openid` in the authorization request, **receives an authorization code**, exchanges it at the token endpoint, and verifies the ID token before confirming login.
 
-### 6.1. Luồng OIDC cơ bản
+### 6.1. Basic OIDC flow
 
 ~~~mermaid
 sequenceDiagram
@@ -258,59 +258,59 @@ sequenceDiagram
     participant OP as OpenID Provider / AS
     participant UI as UserInfo Endpoint
     participant API as orders-api
-    RP->>RP: Tạo state + PKCE S256, nonce nếu dùng
-    RP-->>U: Redirect /authorize với scope=openid profile email
+    RP->>RP: Generate state + PKCE S256, nonce if used
+    RP-->>U: Redirect /authorize with scope=openid profile email
     U->>OP: OIDC authorization request
-    OP->>U: Login/MFA và consent nếu cần
-    U-->>OP: Xác thực + quyết định
-    OP-->>U: Redirect về RP với code + state
+    OP->>U: Login/MFA and consent if needed
+    U-->>OP: Authenticate + decision
+    OP-->>U: Redirect back to RP with code + state
     U->>RP: Callback code + state
     RP->>RP: Verify state, issuer/transaction, PKCE verifier
-    RP->>OP: POST /token: code + code_verifier + client authentication nếu cần
-    OP-->>RP: id_token + access_token (+ RT nếu policy)
+    RP->>OP: POST /token: code + code_verifier + client authentication if needed
+    OP-->>RP: id_token + access_token (+ RT per policy)
     RP->>RP: Verify ID token iss, aud, exp, nonce, time
-    opt Cần hồ sơ và có token hợp lệ cho UserInfo
+    opt Need profile and have valid UserInfo token
         RP->>UI: GET /userinfo Authorization: Bearer AT
-        UI-->>RP: sub + claims được phép công bố
-        RP->>RP: UserInfo.sub phải khớp ID token.sub
+        UI-->>RP: sub + releasable claims
+        RP->>RP: UserInfo.sub must match ID token.sub
     end
-    RP->>RP: Tạo local authenticated session
-    opt Có AT riêng dành cho orders-api
+    RP->>RP: Create local authenticated session
+    opt Have dedicated AT for orders-api
         RP->>API: Authorization: Bearer AT aud=orders-api
         API->>API: Verify AT + scope + ACL
     end
 ~~~
 
-**Không đồng nhất mọi access token trong sơ đồ.** AT phục vụ **UserInfo Endpoint** của OP và AT dành cho **`orders-api`** có thể là những token khác nhau tùy AS, audience và resource-indicator profile. Chỉ gửi mỗi token tới resource mà issuer/policy cho phép. Một request `scope=openid orders.read` không mặc định đảm bảo AS cấp **hai** AT; thiết kế nhiều resource phải được xác nhận với nhà cung cấp.
+**Do not equate all access tokens in the diagram.** The AT serving the OP's **UserInfo Endpoint** and the AT intended for **`orders-api`** can be distinct tokens depending on the AS, audience, and resource-indicator profile. Send each token only to resources permitted by the issuer/policy. A request `scope=openid orders.read` does not automatically guarantee the AS issues **two** ATs; multi-resource designs must be confirmed with the provider.
 
-### 6.2. Authorization request minh họa
+### 6.2. Illustrative authorization request
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=sales-dashboard&redirect_uri=https%3A%2F%2Fclient.example.test%2Flogin%2Foauth2%2Fcode%2Fcompany&scope=openid%20profile%20email&state=<random-state>&nonce=<random-nonce>&code_challenge=<pkce-s256-challenge>&code_challenge_method=S256 HTTP/1.1
 Host: auth.example.test
 ~~~
 
-Các placeholder phải được thay bằng giá trị bảo mật thực: `state` khó đoán, `nonce` theo transaction khi sử dụng, `code_verifier` tạo bằng CSPRNG (43–128 ký tự RFC 7636), `code_challenge` từ SHA-256/Base64url không padding. **Không đưa verifier trong authorization request**; client gửi verifier khi đổi code tại token endpoint.
+Placeholders must be replaced with real secure values: unpredictable `state`, per-transaction `nonce` when used, `code_verifier` generated via CSPRNG (43–128 characters per RFC 7636), `code_challenge` from SHA-256/Base64url without padding. **Never put the verifier in the authorization request**; the client sends the verifier when exchanging the code at the token endpoint.
 
-Các điều kiện:
+Conditions:
 
-1. `response_type=code` chọn Authorization Code Flow.
-2. `scope` phải **chứa `openid`** nếu muốn OIDC authentication.
-3. `client_id` và `redirect_uri` thuộc registration được OP phê duyệt.
-4. `state` ràng buộc callback với giao dịch của RP; PKCE ràng buộc code với verifier.
-5. `nonce` ràng buộc ID token với authentication request khi gửi/yêu cầu.
-6. OP xác thực end-user theo chính sách, đánh giá consent/data release và không tự cấp API scopes ngoài client/user policy.
+1. `response_type=code` selects Authorization Code Flow.
+2. `scope` must **contain `openid`** if OIDC authentication is desired.
+3. `client_id` and `redirect_uri` belong to an OP-approved registration.
+4. `state` binds the callback to the RP's transaction; PKCE binds the code to the verifier.
+5. `nonce` binds the ID token to the authentication request when sent/required.
+6. The OP authenticates the end-user per policy, evaluates consent/data release, and does not grant API scopes beyond client/user policy.
 
-### 6.3. Callback không phải bằng chứng login hoàn tất
+### 6.3. Callback is not proof of completed login
 
-Sau khi user đăng nhập, OP trả:
+After the user logs in, the OP returns:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://client.example.test/login/oauth2/code/company?code=<one-time-code>&state=<random-state>
 ~~~
 
-RP chỉ mới có **authorization code**; chưa nên tạo một authenticated session với `sub` tự khai hay coi `state` là token. RP cần xác minh state/issuer, đổi code dùng đúng PKCE verifier/client authentication và **xác minh ID token** do OP trả. Authorization code có thời hạn ngắn, dùng **một lần**; không gửi lại vô hạn khi response mất do timeout.
+The RP only has an **authorization code** so far; it must not create an authenticated session with a self-asserted `sub` or treat `state` as a token. The RP must verify state/issuer, exchange the code using the right PKCE verifier/client authentication, and **verify the ID token** returned by the OP. Authorization codes are short-lived and **single-use**; never retry endlessly when responses time out.
 
 ### 6.4. Token request
 
@@ -322,7 +322,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fclient.example.test%2Flogin%2Foauth2%2Fcode%2Fcompany&client_id=sales-dashboard&code_verifier=<original-pkce-verifier>
 ~~~
 
-Đây là ví dụ dạng **public client** khi không có confidential client authentication. Với backend confidential client, request còn cần phương thức xác thực đã đăng ký: `client_secret_basic`, `private_key_jwt`, mTLS hoặc cơ chế tương ứng; `client_id` trong body không thay một client secret/private key. PKCE không phải bằng chứng user đã consent và cũng không thay xác thực confidential client.
+This illustrates a **public client** without confidential client authentication. For a confidential backend client, the request also requires its registered authentication method: `client_secret_basic`, `private_key_jwt`, mTLS, or equivalent; `client_id` in the body does not substitute for a client secret/private key. PKCE is neither proof of user consent nor a replacement for confidential client authentication.
 
 ### 6.5. Token response
 
@@ -336,15 +336,15 @@ grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fcl
 }
 ~~~
 
-`scope` trong token response chỉ mang tính ví dụ; theo OAuth, nếu phạm vi được cấp khác phạm vi được yêu cầu, AS phải phản ánh phạm vi được cấp. Không xem chuỗi requested scope là quyền thực tế khi OP đã thu hẹp scope hoặc không công bố một số claims. `refresh_token` có thể xuất hiện nếu grant/AS policy cho phép — **`openid` riêng lẻ không bảo đảm có refresh token**.
+`scope` in the token response is illustrative; under OAuth, if the granted scope differs from the requested scope, the AS must reflect the granted scope. Do not treat the requested scope string as effective permission when the OP narrowed scopes or withheld certain claims. `refresh_token` may appear if grant/AS policy allows — **`openid` alone does not guarantee a refresh token**.
 
-RP phải xác minh ID token trước khi tạo session. Nếu email/profile claims không có trong ID token, RP có thể lấy từ UserInfo Endpoint nếu provider hỗ trợ và AT đã cấp quyền đó; không tự coi access token là ID token chỉ vì AT trông giống JWT.
+The RP must verify the ID token before creating a session. If email/profile claims are absent from the ID token, the RP can fetch them from the UserInfo Endpoint if supported by the provider and permitted by the AT; never treat an access token as an ID token just because the AT looks like a JWT.
 
-## 7. UserInfo Endpoint và sự khác nhau giữa “xin scope” với “nhận claim”
+## 7. UserInfo Endpoint and the difference between "requesting a scope" and "receiving a claim"
 
-OIDC định nghĩa **UserInfo Endpoint** cung cấp end-user claims khi client trình **access token phù hợp**. Đây là một resource server đặc biệt của OP; nó không phải trang login, không phải token endpoint và không được trả thông tin user chỉ dựa vào một `client_id`.
+OIDC defines the **UserInfo Endpoint** to provide end-user claims when the client presents an **appropriate access token**. This is a special resource server of the OP; it is not a login page, not a token endpoint, and must not return user info solely based on a `client_id`.
 
-### 7.1. Request UserInfo
+### 7.1. UserInfo request
 
 ~~~http
 GET /userinfo HTTP/1.1
@@ -353,7 +353,7 @@ Authorization: Bearer <access-token-valid-for-userinfo>
 Accept: application/json
 ~~~
 
-Một response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -366,14 +366,14 @@ Một response minh họa:
 }
 ~~~
 
-Đây không phải response bắt buộc có tất cả các trường. OP có thể chỉ trả `sub` hoặc các claims đã được phê duyệt. Scope `profile`/`email` là một cách yêu cầu nhóm claims; RP còn có thể dùng `claims` request parameter khi OP hỗ trợ để xin các claims cụ thể.
+This is not a mandatory response containing every field. The OP may return only `sub` or approved claims. Scopes `profile`/`email` are one way to request claim groups; the RP can also use the `claims` request parameter when supported by the OP to ask for specific claims.
 
-### 7.2. Quy tắc quan trọng nhất: UserInfo `sub` phải trùng ID token `sub`
+### 7.2. The most critical rule: UserInfo `sub` must match ID token `sub`
 
-OIDC Core yêu cầu RP xác nhận `sub` trong UserInfo Response **trùng chính xác** `sub` trong ID token đã được xác minh thuộc cùng transaction/user. Nếu không khớp, **không được sử dụng** response UserInfo đó.
+OIDC Core requires the RP to verify that `sub` in the UserInfo Response **matches exactly** `sub` in the verified ID token belonging to the same transaction/user. If they do not match, that UserInfo response **must not be used**.
 
 ~~~text
-ID token đã verify:
+Verified ID token:
   iss = https://auth.example.test
   sub = user-742
 
@@ -384,41 +384,41 @@ RP:
   REJECT / do not consume UserInfo
 ~~~
 
-Đây là cách chặn một lớp **token/response substitution**: nếu UserInfo response thuộc user khác do session/token/cache bị trộn, RP không được âm thầm gán dữ liệu đó cho Alice.
+This blocks a class of **token/response substitution**: if a UserInfo response belongs to another user due to mixed sessions/tokens/caches, the RP must never silently assign that data to Alice.
 
-Đừng kiểm tra user bằng cách so email vì email có thể thay đổi hoặc được chia sẻ trong một số mô hình; `sub` trong cùng issuer là định danh ổn định theo contract OIDC. Khi xử lý nhiều issuer, sử dụng cả `iss` và `sub`.
+Do not verify the user by comparing emails because emails can change or be shared in some models; `sub` within the same issuer is the stable identifier under the OIDC contract. When handling multiple issuers, use both `iss` and `sub`.
 
-### 7.3. UserInfo có thể trả JWT hoặc JSON theo contract
+### 7.3. UserInfo can return JWT or JSON per contract
 
-Thông thường UserInfo response là JSON qua HTTPS, nhưng OIDC cho phép phản hồi được ký/mã hóa theo cấu hình/client registration. Nếu yêu cầu signed/encrypted UserInfo, RP phải **xác minh signature/encryption và claims** đúng profile. Không mặc định mọi response UserInfo là ID token hoặc chấp nhận payload JWT chưa xác minh chỉ vì nhận từ UserInfo URL.
+Normally a UserInfo response is JSON over HTTPS, but OIDC allows responses to be signed/encrypted per OP/client registration and configuration. If signed/encrypted UserInfo is required, the RP must **verify signature/encryption and claims** per profile. Never assume every UserInfo response is an ID token or accept an unverified JWT payload simply because it came from the UserInfo URL.
 
-### 7.4. Một UserInfo AT không nhất thiết được gọi API nghiệp vụ
+### 7.4. A UserInfo AT cannot necessarily call business APIs
 
-Đây là ví dụ dễ gây lỗi:
+Here is an error-prone example:
 
 ~~~text
-RP nhận AT từ OIDC Code Flow để gọi OP /userinfo.
-RP chuyển cùng AT đến orders-api vì cũng thấy "scope=openid".
-orders-api bỏ qua aud và trả dữ liệu.
+RP receives AT from OIDC Code Flow to call OP /userinfo.
+RP forwards the same AT to orders-api because it also sees "scope=openid".
+orders-api ignores aud and returns data.
 ~~~
 
-Nếu AT chỉ dành cho OP/UserInfo, `orders-api` phải từ chối. Client cần một access token hợp lệ **dành cho orders-api**, có scope `orders.read` theo authorization policy. Có thể dùng Resource Indicators (RFC 8707) hoặc cơ chế AS khác để xác định resource; không tự thêm audience vào JWT hay forward tùy tiện token.
+If the AT is intended only for OP/UserInfo, `orders-api` must reject it. The client needs a valid access token **intended for orders-api**, with scope `orders.read` per authorization policy. Resource Indicators (RFC 8707) or another AS mechanism can identify the resource; never edit JWT audiences yourself or forward tokens arbitrarily.
 
-### 7.5. Không cache UserInfo theo email
+### 7.5. Do not cache UserInfo by email
 
-Một cache kiểu:
+A cache like:
 
 ~~~text
 cache[email] = UserInfoResponse
 ~~~
 
-có thể trộn dữ liệu giữa users/issuers nếu email trùng, đổi hoặc tái phân bổ. Cache cần được ràng buộc với **expected issuer, subject, session/client và các chính sách data privacy/TTL**; không lưu quá thời gian cần thiết. Nếu scope/consent bị rút, thông tin UserInfo đã cache cũng cần được xử lý theo chính sách lưu trữ và yêu cầu pháp lý liên quan.
+can mix data across users/issuers if emails collide, change, or are reassigned. Caches must be keyed by **expected issuer, subject, session/client, and data privacy/TTL policies**; never retain longer than needed. If scope/consent is withdrawn, cached UserInfo data must also be handled per retention policies and applicable legal requirements.
 
-## 8. `openid`, ID token và identity: nên dùng khóa `iss` + `sub`
+## 8. `openid`, ID token, and identity: use the `iss` + `sub` key
 
-OIDC `sub` định danh end-user trong namespace của issuer. Nếu ứng dụng liên kết đăng nhập với tài khoản nội bộ chỉ bằng `email`, nó có thể gặp **account linking** hoặc **account takeover** khi email đổi, được tái sử dụng hoặc hai OP phát hành cùng email.
+OIDC `sub` identifies an end-user within the issuer's namespace. If an application links logins to internal accounts solely by `email`, it risks **account linking flaws** or **account takeover** when emails change, are reused, or two OPs issue the same email.
 
-### 8.1. Mẫu khóa người dùng
+### 8.1. User key pattern
 
 ~~~text
 ExternalIdentityKey = (issuer, subject)
@@ -429,40 +429,40 @@ subject = user-742
 InternalUserId = lookupExternalIdentity(issuer, subject)
 ~~~
 
-Chỉ sau khi ID token đã được xác minh, RP mới trích xuất `iss` và `sub` để tạo/tra bản ghi identity. Nếu một RP tin nhiều OP, hai token có `sub=user-742` **nhưng `iss` khác nhau** thường đại diện cho những identity khác nhau.
+Only after the ID token is verified does the RP extract `iss` and `sub` to create/look up the identity record. If an RP trusts multiple OPs, two tokens with `sub=user-742` **but different `iss`** generally represent different identities.
 
-### 8.2. Public subject và pairwise subject
+### 8.2. Public subjects and pairwise subjects
 
-OIDC hỗ trợ **public** và **pairwise** Subject Identifier types:
+OIDC supports **public** and **pairwise** Subject Identifier types:
 
-| Loại | Đặc điểm | Ảnh hưởng |
+| Type | Characteristics | Impact |
 | --- | --- | --- |
-| **Public subject** | Cùng end-user có thể nhận cùng `sub` từ OP ở nhiều client theo policy | RP có thể nhận cùng định danh khi cùng OP |
-| **Pairwise subject** | OP tính subject khác nhau theo **sector identifier** của client | Giảm khả năng liên kết hoạt động user giữa các RPs |
+| **Public subject** | Same end-user can receive the same `sub` from an OP across multiple clients per policy | RPs can receive the same identifier under the same OP |
+| **Pairwise subject** | OP computes different subjects per client's **sector identifier** | Reduces ability to link user activity across RPs |
 
-Không dựa vào giả định rằng `sub` của Alice ở `sales-dashboard` sẽ bằng `sub` ở `hr-dashboard` khi OP dùng pairwise subject khác sector. Nếu hai ứng dụng cần chia sẻ identity, phải có cơ chế identity-linking được người dùng/chính sách cho phép, không tự suy cùng người từ email.
+Do not assume Alice's `sub` at `sales-dashboard` equals her `sub` at `hr-dashboard` when the OP uses pairwise subjects across different sectors. If two apps must share identity, there must be a user/policy-authorized identity-linking mechanism rather than guessing the same person from email.
 
-### 8.3. Email không được dùng làm primary authentication proof
+### 8.3. Email must not be used as primary authentication proof
 
-Một RP có thể dùng `email` đã xác minh cho chức năng thông báo hoặc UX, nhưng:
+An RP can use a verified `email` for notifications or UX, but:
 
-- Email không nhất thiết được cấp trong response, kể cả đã xin `email`.
-- `email_verified` phải được hiểu theo nguồn và thời điểm xác minh của OP.
-- Email có thể thay đổi; mapping không được âm thầm đổi người sở hữu tài khoản nội bộ khi email đổi.
-- Không tự **merge** hai external identities từ hai issuer khác nhau chỉ vì email giống.
-- Nếu liên kết tài khoản nhạy cảm, yêu cầu user hiện diện và chứng minh sở hữu theo luồng link account riêng.
+- Email is not guaranteed in the response, even when `email` is requested.
+- `email_verified` must be interpreted according to the OP's verification source and timing.
+- Emails can change; mapping must not silently change the owner of an internal account when email changes.
+- Never automatically **merge** two external identities from different issuers merely because their emails match.
+- For sensitive account linking, require the user to be present and prove ownership via a dedicated account-linking flow.
 
-### 8.4. Subject không đồng nghĩa quyền domain
+### 8.4. Subject does not equal domain permissions
 
-Ngay cả khi `iss` + `sub` đúng Alice, các quyết định như “Alice có quyền hoàn tiền giao dịch 123 không?” thuộc **domain authorization** ở RP/RS. OIDC `openid` không tự khai báo nhóm RBAC/ABAC hay tất cả quyền trên đơn hàng.
+Even when `iss` + `sub` correctly identifies Alice, decisions like "Is Alice allowed to refund transaction 123?" belong to **domain authorization** at the RP/RS. OIDC `openid` does not declare RBAC/ABAC groups or all order permissions.
 
-Những claims custom như `roles`, `groups`, `tenant_id` có thể được AS/OP cấp theo contract riêng, nhưng **không phải OIDC Core Standard Claims được bảo đảm chỉ nhờ `openid`**. Scope `roles` hoặc `groups` cũng thường là provider-specific, không phải scope chuẩn OIDC Core.
+Custom claims like `roles`, `groups`, or `tenant_id` may be issued by an AS/OP under a dedicated contract, yet **they are not OIDC Core Standard Claims guaranteed by `openid` alone**. Scopes like `roles` or `groups` are also typically provider-specific, not OIDC Core standard scopes.
 
-## 9. Xin claims cụ thể bằng `claims` request parameter
+## 9. Requesting specific claims with the `claims` request parameter
 
-Các scope chuẩn `profile`/`email` là cách xin **nhóm claims** tiện lợi, nhưng có thể quá rộng hoặc không diễn tả đúng yêu cầu. OIDC Core định nghĩa tham số `claims` dạng JSON để client có thể yêu cầu **những claims cụ thể trong ID token và/hoặc UserInfo response**, khi OP hỗ trợ.
+Standard scopes `profile`/`email` are convenient ways to request **claim groups**, but may be too broad or fail to express exact needs. OIDC Core defines a JSON-formatted `claims` parameter allowing clients to request **specific claims in the ID token and/or UserInfo response** when supported by the OP.
 
-### 9.1. Ví dụ JSON `claims` (trước khi URL-encode)
+### 9.1. Example `claims` JSON (before URL-encoding)
 
 ~~~json
 {
@@ -482,59 +482,59 @@ Các scope chuẩn `profile`/`email` là cách xin **nhóm claims** tiện lợi
 }
 ~~~
 
-Trong authorization request thực, JSON này phải được **URL-encode** thành giá trị `claims`. `null` yêu cầu claim nhưng không chỉ định tính bắt buộc/giá trị kỳ vọng; `essential: true` thể hiện claim quan trọng với client. Việc OP có thể đáp ứng, trả lỗi hay bỏ qua một số yêu cầu còn phụ thuộc chuẩn, OP support, consent và chính sách.
+In a real authorization request, this JSON must be **URL-encoded** as the `claims` parameter value. `null` requests the claim without specifying necessity/expected values; `essential: true` signals the claim is important to the client. Whether the OP fulfills, errors, or ignores parts of the request depends on the standard, OP support, consent, and policy.
 
-### 9.2. `essential` không tự ép OP cung cấp thông tin
+### 9.2. `essential` does not force the OP to provide data
 
-Đừng diễn giải rằng một claim được client đánh dấu `essential` sẽ **bắt buộc** xuất hiện dù OP không có dữ liệu hoặc user không đồng ý. OP có thể không đáp ứng được và xử lý theo quy tắc yêu cầu/exception. RP cần kiểm tra dữ liệu thực tế nhận được, có hành vi fallback/từ chối phù hợp **nghiệp vụ**, không tự điền dữ liệu giả để “làm đúng yêu cầu”.
+Do not interpret a client-marked `essential` claim as **guaranteed** to appear even if the OP lacks data or the user declines. The OP may be unable to fulfill it and behave per specification/exception rules. The RP must inspect the actual data received and apply **business-appropriate** fallback/denial logic, rather than filling in dummy data to "satisfy the requirement".
 
-### 9.3. Xin claims cụ thể có thể tốt hơn xin toàn bộ profile
+### 9.3. Requesting specific claims can be better than requesting the entire profile
 
-Nếu ứng dụng chỉ cần biết cách xưng hô:
+If an app only needs a greeting name:
 
 ~~~text
-Goal: hiển thị given_name
+Goal: display given_name
 Over-broad request: openid profile email address phone
 Targeted request:  openid + claims.userinfo.given_name
 ~~~
 
-Xin ít dữ liệu hơn giúp giảm privacy exposure, đơn giản hóa consent và hạn chế phạm vi ảnh hưởng nếu dữ liệu user bị lộ. Tuy nhiên, **không phải OP nào cũng hỗ trợ `claims` parameter đầy đủ**; cần kiểm tra provider metadata và contract trước khi phụ thuộc tính năng.
+Requesting less data reduces privacy exposure, simplifies consent, and limits blast radius if user data leaks. However, **not every OP supports the `claims` parameter fully**; verify provider metadata and contracts before relying on it.
 
-### 9.4. `claims_supported` không phải bảo đảm mọi user đều có claim
+### 9.4. `claims_supported` does not guarantee every user has the claim
 
-OIDC Discovery có thể quảng bá `claims_supported` và `scopes_supported`. Đây là thông tin năng lực theo provider, **không khẳng định** tất cả người dùng đều có dữ liệu cụ thể hoặc chắc chắn claim được phát hành trong mọi token/flow. Consent, scope policy, account completeness và claim-source configuration vẫn ảnh hưởng response.
+OIDC Discovery may advertise `claims_supported` and `scopes_supported`. These describe provider capabilities, **not assertions** that all users have particular data or that claims will definitely appear in every token/flow. Consent, scope policy, account completeness, and claim-source configuration still govern the response.
 
-## 10. Scope `offline_access` và refresh token trong OIDC
+## 10. The `offline_access` scope and refresh tokens in OIDC
 
-`offline_access` là scope chuẩn OIDC dùng khi client cần truy cập tài nguyên trong lúc **end-user không còn chủ động hiện diện**. Ví dụ `sales-dashboard` đồng bộ dữ liệu khi Alice đã đóng tab. Đây là một quyết định có tác động dài hạn, không nên được cấp mặc định cho mọi đăng nhập.
+`offline_access` is a standard OIDC scope used when a client needs resource access while the **end-user is no longer actively present**. For example, `sales-dashboard` syncing data after Alice closes her tab. This has long-lived impact and should not be granted by default on every login.
 
-### 10.1. Request minh họa
+### 10.1. Illustrative request
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=sales-dashboard&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&scope=openid%20profile%20offline_access&state=<random-state>&code_challenge=<pkce-s256-challenge>&code_challenge_method=S256&prompt=consent HTTP/1.1
 Host: auth.example.test
 ~~~
 
-OIDC Core quy định những điều kiện consent cho `offline_access`. Về nguyên tắc, OP **phải có sự chấp thuận phù hợp** cho offline access; khi chưa có cơ sở consent đã được thiết lập và được pháp lý/chính sách chấp nhận, `prompt=consent` thường được yêu cầu. OIDC Core còn ràng buộc việc xin offline access với **response type có thể trả authorization code** theo flow/profile, trừ những điều kiện ngoại lệ được đặc tả. Trong thực tế, Authorization Code + PKCE là lựa chọn phù hợp cho request có nhu cầu RT.
+OIDC Core specifies consent conditions for `offline_access`. In principle, the OP **must obtain appropriate consent** for offline access; absent previously established, legally/policy-acceptable consent, `prompt=consent` is typically required. OIDC Core also ties requesting offline access to **response types capable of returning an authorization code** per flow/profile, barring specified exceptions. In practice, Authorization Code + PKCE is the suitable choice for requests needing an RT.
 
-Không nhầm `prompt=consent` với bằng chứng consent đã được user đồng ý: nó là **yêu cầu hiển thị tương tác**, còn user/OP vẫn có thể từ chối.
+Do not confuse `prompt=consent` with proof that the user consented: it is a **request to display interaction**, and the user/OP can still deny it.
 
-### 10.2. Không đồng nhất xin offline access với đã nhận RT
+### 10.2. Do not equate requesting offline access with receiving an RT
 
-| Tình huống | Kết quả có thể xảy ra |
+| Scenario | Possible outcome |
 | --- | --- |
-| Client không có quyền RT/offline grant theo registration | OP không cấp RT hoặc trả lỗi theo policy |
-| User từ chối offline consent | Không có grant offline; có thể phải dừng luồng hoặc tiếp tục online scope theo contract |
-| Client public có rủi ro token theft cao | OP có thể yêu cầu RT rotation/sender constraint/lifetime chặt |
-| BFF confidential client có token store bảo vệ | Có thể được cấp RT theo chính sách sau consent |
-| User logout/rút consent | Cần revoke RT/grant; local session cleanup riêng |
-| RT đã rotate và client dùng lại RT cũ | AS có thể phát hiện reuse và revoke token family |
+| Client lacks RT/offline grant permission per registration | OP does not issue RT or returns an error per policy |
+| User denies offline consent | No offline grant; flow may stop or continue with online scopes per contract |
+| Public client with high token-theft risk | OP may require RT rotation/sender constraint/strict lifetime |
+| BFF confidential client with protected token store | May be granted an RT per policy after consent |
+| User logs out/revokes consent | Must revoke RT/grant; local session cleanup separately |
+| RT rotated and client reuses old RT | AS may detect reuse and revoke the token family |
 
-`offline_access` **không** được đưa đến RS làm bằng chứng quyền đọc đơn hàng. RS vẫn phải kiểm tra AT đúng `aud` và `orders.read`; việc user đồng ý offline access không tăng domain privileges.
+`offline_access` is **not** presented to an RS as proof of permission to read orders. The RS must still verify an AT with the right `aud` and `orders.read`; user consent for offline access does not elevate domain privileges.
 
-### 10.3. Refresh grant nằm ở token endpoint, không ở UserInfo
+### 10.3. Refresh grant happens at the token endpoint, not UserInfo
 
-Nếu OP cấp RT, client xin AT mới:
+If the OP issues an RT, the client requests a new AT:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -544,63 +544,63 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token>&client_id=sales-dashboard
 ~~~
 
-Ví dụ trên minh họa public-client-style request; confidential client còn phải xác thực theo registration. **Không gửi RT tới UserInfo hoặc `orders-api`**. Refresh token grant có scope/audience restrictions và vòng đời riêng; nó không tự thực hiện OIDC authentication mới với user hiện diện.
+The example illustrates a public-client-style request; confidential clients must also authenticate per registration. **Never send an RT to UserInfo or `orders-api`**. The refresh token grant has its own scope/audience restrictions and lifecycle; it does not perform a fresh OIDC authentication with the user present.
 
-### 10.4. Logout không nhất thiết thu hồi ngay mọi AT
+### 10.4. Logout does not automatically revoke every AT immediately
 
-RP logout có thể xóa local session và revoke RT/grant. Tuy nhiên JWT access token được RS xác minh offline vẫn có thể được chấp nhận đến `exp` nếu RS không có denylist/session revocation state. OIDC OP logout, RP logout và OAuth revocation là những cơ chế khác nhau cần phối hợp theo SLA.
+RP logout can clear the local session and revoke the RT/grant. However, JWT access tokens verified offline by an RS may remain accepted until `exp` unless the RS uses a denylist/session revocation state. OIDC OP logout, RP logout, and OAuth revocation are distinct mechanisms that must be coordinated per SLA.
 
-## 11. Scope `openid` không chứng minh phiên xác thực còn mới
+## 11. The `openid` scope does not prove the authentication session is fresh
 
-Khi user truy cập RP, OP có thể sử dụng một SSO session đã tồn tại. Điều này phù hợp với OIDC nếu policy cho phép, nhưng ứng dụng ngân hàng hoặc thao tác nhạy cảm có thể yêu cầu user **vừa xác thực gần đây** hoặc bằng phương thức đủ mạnh.
+When a user visits the RP, the OP may reuse an existing SSO session. This complies with OIDC when policy allows, yet banking apps or sensitive operations may require the user to have **authenticated recently** or with a sufficiently strong method.
 
-### 11.1. `auth_time`, `max_age` và `prompt`
+### 11.1. `auth_time`, `max_age`, and `prompt`
 
-| Cơ chế | Mục đích | Cách sử dụng an toàn |
+| Mechanism | Purpose | Safe usage |
 | --- | --- | --- |
-| `max_age` | Chỉ định thời gian tối đa tính từ lần user xác thực | Gửi trong Authentication Request; RP kiểm tra `auth_time` được trả theo yêu cầu và ngưỡng |
-| `auth_time` | Thời điểm end-user được OP xác thực | Không nhầm với `iat` — thời điểm ID token được phát hành |
-| `prompt=login` | Yêu cầu OP thực hiện login lại theo ngữ nghĩa OIDC | Đánh giá cùng chính sách OP, không tự coi login mới là mức MFA mong muốn |
-| `prompt=none` | Yêu cầu OP không hiện UI | Nếu cần tương tác/login/consent, nhận lỗi OIDC phù hợp; không bỏ kiểm tra |
-| `acr_values` | Xin Authentication Context Class Reference theo thứ tự ưu tiên | Chỉ dùng giá trị và assurance contract OP đã thỏa thuận |
-| `acr` / `amr` | Claims mô tả ngữ cảnh/phương thức xác thực | Không xem một chuỗi tùy ý do OP phát là đạt assurance nếu không có policy |
+| `max_age` | Specifies maximum elapsed time since last user authentication | Send in Authentication Request; RP verifies returned `auth_time` per requirement and threshold |
+| `auth_time` | Time the end-user was authenticated by the OP | Do not confuse with `iat` — the time the ID token was issued |
+| `prompt=login` | Requests the OP to perform re-login per OIDC semantics | Evaluate with OP policy; do not assume re-login equals desired MFA level |
+| `prompt=none` | Requests the OP not to show UI | If interaction/login/consent is needed, handle appropriate OIDC error; never skip checks |
+| `acr_values` | Requests Authentication Context Class References in preference order | Use only values and assurance contracts agreed upon with the OP |
+| `acr` / `amr` | Claims describing authentication context/methods | Do not treat arbitrary OP strings as meeting assurance without a policy |
 
-Ví dụ request yêu cầu authentication tương đối mới:
+Example request requiring relatively fresh authentication:
 
 ~~~http
 GET /authorize?response_type=code&client_id=sales-dashboard&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&scope=openid&state=<random-state>&code_challenge=<s256-challenge>&code_challenge_method=S256&max_age=300 HTTP/1.1
 Host: auth.example.test
 ~~~
 
-Nếu RP yêu cầu `max_age=300`, nó cần kiểm tra `auth_time` theo OIDC và xác định khoảng thời gian cho phép, không chỉ thấy token vừa được mint nên tin là user vừa nhập mật khẩu. Trong một hệ thống rủi ro cao, RP có thể cần step-up MFA và kiểm tra `acr` phù hợp contract.
+If the RP requests `max_age=300`, it must inspect `auth_time` per OIDC and check the allowed window rather than trusting that a newly minted token means the user just entered a password. In high-risk systems, the RP may need step-up MFA and verify `acr` per contract.
 
-### 11.2. `iat` không phải thời điểm user đăng nhập
+### 11.2. `iat` is not the time the user logged in
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00  Alice login tại OP (auth_time).
-12:00  RP mở OIDC request, OP dùng SSO session đang có.
-12:00  OP cấp ID token mới (iat).
+09:00  Alice logs in at OP (auth_time).
+12:00  RP starts OIDC request, OP reuses active SSO session.
+12:00  OP issues new ID token (iat).
 ~~~
 
-`iat=12:00` không tự chứng minh Alice vừa xác thực tại 12:00. Nếu nghiệp vụ cần xác thực trong 5 phút gần đây, phải dùng `max_age`/`auth_time` hoặc chính sách assurance tương ứng. Việc dùng `exp` hoặc `iat` thay `auth_time` là lỗi **authentication freshness**.
+`iat=12:00` does not prove Alice just authenticated at 12:00. If the business logic needs authentication within the last 5 minutes, it must use `max_age`/`auth_time` or an appropriate assurance policy. Using `exp` or `iat` instead of `auth_time` is an **authentication freshness** bug.
 
-### 11.3. `prompt=none` và các lỗi đặc thù
+### 11.3. `prompt=none` and specific errors
 
-RP có thể gửi `prompt=none` để kiểm tra khả năng SSO không cần tương tác. OP có thể trả `login_required`, `consent_required` hoặc `interaction_required` nếu không thể hoàn thành request âm thầm. RP nên đưa user tới interactive flow hợp lệ nếu cần, không dùng `grant_type=password` hoặc tự bỏ consent để “đăng nhập được”.
+An RP can send `prompt=none` to check SSO silently without interaction. The OP may return `login_required`, `consent_required`, or `interaction_required` if it cannot complete silently. The RP should route the user to a valid interactive flow if needed, never using `grant_type=password` or bypassing consent to "get login working".
 
-Không coi response `login_required` là token không hợp lệ, cũng không tự động mở infinite redirect loop. Phân biệt **authentication request cần tương tác** với **access token hết hạn** và **API quyền không đủ**.
+Do not treat a `login_required` response as an invalid token, nor trigger an infinite redirect loop. Distinguish **authentication requests needing interaction** from **expired access tokens** and **insufficient API permissions**.
 
-## 12. OIDC Discovery và danh sách scope được hỗ trợ
+## 12. OIDC Discovery and list of supported scopes
 
-RP thường cấu hình issuer tin cậy, sau đó lấy **OpenID Provider Configuration** qua discovery endpoint thích hợp:
+RPs typically configure a trusted issuer and then retrieve the **OpenID Provider Configuration** via the appropriate discovery endpoint:
 
 ~~~text
 https://auth.example.test/.well-known/openid-configuration
 ~~~
 
-Metadata response minh họa:
+Illustrative metadata response:
 
 ~~~json
 {
@@ -618,52 +618,52 @@ Metadata response minh họa:
 }
 ~~~
 
-Đây là ví dụ **khả năng một OP cụ thể**, không phải mọi OP đều có cùng endpoints/scopes/claims. OIDC Discovery yêu cầu OP công bố những thông tin năng lực cốt lõi và hỗ trợ scope `openid`; một số trường như `claims_parameter_supported` có thể không được công bố, và hành vi mặc định phải được hiểu theo đặc tả/contract.
+This exemplifies **a specific OP's capabilities**; not every OP exposes the same endpoints/scopes/claims. OIDC Discovery requires the OP to publish core capability info and support the `openid` scope; fields such as `claims_parameter_supported` may be omitted, and default behavior must be understood per spec/contract.
 
-### 12.1. Metadata chỉ được tin khi gắn đúng issuer
+### 12.1. Metadata is trusted only when bound to the right issuer
 
-Quy trình:
+Procedure:
 
-1. RP bắt đầu từ **issuer do administrator/client registration tin cậy**.
-2. RP fetch discovery metadata qua HTTPS, kiểm tra TLS chain và hostname.
-3. RP xác minh `issuer` trong metadata **đúng expected issuer**; không tự lấy URL mới từ input attacker.
-4. RP lấy authorization/token/JWKS/UserInfo endpoints theo metadata đã được tin.
-5. RP ràng buộc `state`, client registration, issuer và nonce/PKCE với authorization transaction.
-6. Sau token response, RP xác minh ID token `iss` lại bằng expected issuer.
+1. RP starts from an **issuer trusted by administrator/client registration**.
+2. RP fetches discovery metadata over HTTPS, verifying the TLS chain and hostname.
+3. RP verifies `issuer` in metadata **matches the expected issuer**; never accept a new URL from attacker input.
+4. RP reads authorization/token/JWKS/UserInfo endpoints from trusted metadata.
+5. RP binds `state`, client registration, issuer, and nonce/PKCE to the authorization transaction.
+6. After the token response, RP verifies the ID token's `iss` again against the expected issuer.
 
-Không chỉ thấy một HTTPS cert hợp lệ tại `attacker.example.test` rồi dùng metadata từ đó làm OP của Alice. TLS xác minh **đúng host được gọi**, chứ không xác minh host ấy có được phép phát ID token cho hệ thống bạn hay không.
+Do not see a valid HTTPS cert on `attacker.example.test` and adopt its metadata as Alice's OP. TLS verifies **which host was contacted**, not whether that host is authorized to issue ID tokens for your system.
 
-### 12.2. `scopes_supported` là thông tin năng lực, không phải grant
+### 12.2. `scopes_supported` is capability info, not a grant
 
-Nếu OP quảng bá:
+If the OP advertises:
 
 ~~~json
 {"scopes_supported": ["openid", "profile", "email"]}
 ~~~
 
-RP biết có thể yêu cầu các scopes đó; **không suy được** rằng `email` sẽ luôn được cung cấp, mọi client đều được xin nó hoặc user đã consent. Client registration, account data, consent, policy và grant mới quyết định outcome.
+the RP knows it can request those scopes; it **cannot infer** that `email` will always be supplied, that every client may request it, or that the user consented. Client registration, account data, consent, policy, and the actual grant determine the outcome.
 
-### 12.3. Custom scope không phải OIDC Core scope
+### 12.3. Custom scopes are not OIDC Core scopes
 
-Một tổ chức có thể thêm `groups`, `roles`, `organization`, `tenant.read`, `api://orders/orders.read` hoặc `orders.read`. Chúng có thể là scope theo **profile riêng/nhà cung cấp**, hoặc OAuth API scope. Không xây thư viện kiểm tra `openid roles` theo giả định `roles` là scope chuẩn luôn dùng được ở mọi OP.
+An organization may add `groups`, `roles`, `organization`, `tenant.read`, `api://orders/orders.read`, or `orders.read`.
 
-Nếu user login thành công nhờ `openid`, không tự đòi role admin từ OIDC `profile`. Muốn dùng RBAC tại API, cần hợp đồng với AS/OP, token claims/SCIM/directory hoặc domain authorization được kiểm soát.
+If the user logs in successfully via `openid`, never assume an admin role from OIDC `profile`. To use RBAC at an API, establish an AS/OP contract, token claims/SCIM/directory integration, or controlled domain authorization.
 
-## 13. Phân quyền API: `openid` không phải quyền đọc tài nguyên
+## 13. API authorization: `openid` is not permission to read resources
 
-Một AS/OP có thể ký nhiều token; tính hợp lệ của chữ ký **không làm mọi token có cùng mục đích**. Trong hệ thống nhiều resource servers, phải kiểm tra:
+One AS/OP can sign many tokens; a valid signature **does not give every token the same purpose**. In multi-resource-server systems, verify:
 
-| Validation ở RS | Câu hỏi |
+| Validation at RS | Question |
 | --- | --- |
-| **Token type/profile** | Đây là OAuth access token được phép dùng tại API, không phải ID token hay RT? |
-| **Issuer / signing keys** | Token do AS được API tin tưởng cấp, chữ ký/thuật toán hợp lệ? |
-| **Audience** | `aud` có chứa **đúng resource ID** của API này? |
-| **Time / status** | `exp`, `nbf` và trạng thái revoke/opaque `active` hợp lệ? |
-| **Granted scope** | Token có scope cần thiết như `orders.read` chứ không chỉ `openid`? |
-| **Principal/client/actor** | Token mô tả user, service hay delegated actor; contract nào áp dụng? |
-| **Domain ACL** | User/service được phép truy cập **đơn hàng cụ thể** và tenant này? |
+| **Token type/profile** | Is this an OAuth access token permitted at the API, not an ID token or RT? |
+| **Issuer / signing keys** | Was the token issued by an AS trusted by the API, with valid signature/algorithm? |
+| **Audience** | Does `aud` contain the **exact resource ID** of this API? |
+| **Time / status** | Are `exp`, `nbf`, and revocation/opaque `active` status valid? |
+| **Granted scope** | Does the token carry the needed scope like `orders.read`, not just `openid`? |
+| **Principal/client/actor** | Does the token represent a user, service, or delegated actor; which contract applies? |
+| **Domain ACL** | Is the user/service allowed to access this **specific order** and tenant? |
 
-### 13.1. Tình huống token substitution
+### 13.1. Token substitution scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -672,27 +672,27 @@ sequenceDiagram
     participant OP as OP
     participant RS as orders-api
     RP->>OP: OIDC Login: scope=openid profile
-    OP-->>RP: ID token aud=sales-dashboard + AT UserInfo
-    RP->>RS: Authorization: Bearer <id-token> (SAI)
-    RS->>RS: Chỉ kiểm tra chữ ký và sub, bỏ token purpose/aud
-    RS-->>RP: Có nguy cơ trả dữ liệu trái quyền
-    Note over RS: Thiết kế đúng: REJECT ID token và token sai audience
+    OP-->>RP: ID token aud=sales-dashboard + UserInfo AT
+    RP->>RS: Authorization: Bearer <id-token> (WRONG)
+    RS->>RS: Checks only signature and sub, skips token purpose/aud
+    RS-->>RP: Risks returning unauthorized data
+    Note over RS: Correct design: REJECT ID tokens and wrong-audience tokens
 ~~~
 
-Nếu một token chỉ có `scope=openid profile` mà API chấp nhận làm `orders.read`, đó là **scope confusion**. Nếu API nhận ID token `aud=sales-dashboard`, đó là **token purpose/audience confusion**. Cả hai không được giải quyết chỉ bằng việc OP hỗ trợ OIDC.
+If a token only carries `scope=openid profile` yet an API treats it as `orders.read`, that is **scope confusion**. If the API accepts an ID token with `aud=sales-dashboard`, that is **token purpose/audience confusion**. Neither is fixed merely because the OP supports OIDC.
 
-### 13.2. Các phương án tách API access token
+### 13.2. Approaches to separating API access tokens
 
-Trong thiết kế an toàn, client và AS có thể:
+In a secure design, the client and AS can:
 
-- Cấp một AT **dành cho đúng API** với `aud=orders-api` và `scope=orders.read`, đồng thời nhận ID token dành cho RP.
-- Xin token mới cho resource khác bằng một grant/delegation phù hợp; nếu dùng RFC 8693 Token Exchange, AS phải kiểm tra subject/actor/client quyền.
-- Dùng profile Resource Indicators (RFC 8707) khi AS hỗ trợ để nêu `resource`, áp allowlist audience.
-- Tách AT cho UserInfo và AT cho API khi resource policy yêu cầu.
+- Issue an AT **intended for the right API** with `aud=orders-api` and `scope=orders.read`, alongside issuing an ID token for the RP.
+- Obtain a new token for another resource via an appropriate grant/delegation; if using RFC 8693 Token Exchange, the AS must verify subject/actor/client permissions.
+- Use Resource Indicators (RFC 8707) when supported by the AS to specify `resource` and enforce an audience allowlist.
+- Separate the UserInfo AT from the API AT when resource policy requires.
 
-Không tự sửa JWT payload để thêm `aud=orders-api`: sửa payload làm chữ ký vô hiệu; kể cả ký lại bằng khóa của ứng dụng, token cũng không do AS được RS tin cậy cấp.
+Never edit a JWT payload to add `aud=orders-api`: modifying the payload invalidates the signature; even re-signing with an application key produces a token not issued by the AS trusted by the RS.
 
-### 13.3. Scope chính xác không đồng nghĩa object authorization
+### 13.3. Right scope does not mean object authorization
 
 ~~~text
 Alice AT:
@@ -707,13 +707,13 @@ Alice belongs to tenant shop-a.
 orders-api MUST DENY despite valid issuer/audience/scope.
 ~~~
 
-`scope` mô tả loại hành động được ủy quyền, còn quyền sở hữu/tenant/ACL thuộc domain. Chẳng hạn `orders.read` của Alice không được xem là wildcard trên tất cả đơn hàng chỉ vì login OP thành công.
+`scope` describes the authorized action type, whereas ownership/tenant/ACL belong to the domain. For example, Alice's `orders.read` must not act as a wildcard across all orders simply because OP login succeeded.
 
-## 14. Java/Spring Security: yêu cầu `openid` và xác minh kết quả đăng nhập
+## 14. Java/Spring Security: requiring `openid` and verifying login results
 
-Các ví dụ minh họa Spring Boot / Spring Security 6.x. Tên API và behavior của bộ lọc có thể thay đổi theo version; kiểm tra tài liệu chính xác của phiên bản trước khi áp production. **Không viết lại JWT/nonce/PKCE validation thủ công nếu framework đã có giải pháp đúng**.
+Examples illustrate Spring Boot / Spring Security 6.x. API names and filter behaviors vary by version; verify exact version documentation before production use. **Do not hand-write JWT/nonce/PKCE validation if the framework provides a sound solution.**
 
-### 14.1. Cấu hình OAuth2 Login cho backend/BFF
+### 14.1. OAuth2 Login configuration for backend/BFF
 
 ~~~yaml
 spring:
@@ -737,11 +737,11 @@ spring:
               - email
 ~~~
 
-`SECRET_INJECTED_FROM_SECRET_MANAGER` là placeholder cần được thay bằng secret thực sự được inject an toàn, **không commit secret vào YAML hoặc repository**. Đây là **confidential backend client**; SPA/native public client không được nhúng secret rồi khai là confidential.
+`SECRET_INJECTED_FROM_SECRET_MANAGER` is a placeholder to be replaced with a securely injected real secret; **never commit secrets to YAML or the repository**. This is a **confidential backend client**; SPA/native public clients must not embed a secret and claim to be confidential.
 
-`openid` làm Spring Security xử lý đăng nhập theo OIDC khi provider/registration hỗ trợ; `profile` và `email` chỉ yêu cầu hồ sơ. Nếu ứng dụng cần `orders.read`, hãy cấu hình **OAuth API authorization** và resource audience phù hợp với AS; không thêm scope vào request rồi tự cho API bỏ qua audience.
+`openid` triggers Spring Security OIDC login handling when supported by provider/registration; `profile` and `email` request profile info only. If the app needs `orders.read`, configure **OAuth API authorization** and appropriate resource audience with the AS; never add scopes to a request and let the API skip audience checks.
 
-### 14.2. SecurityFilterChain OIDC login
+### 14.2. OIDC login SecurityFilterChain
 
 ~~~java
 @Configuration
@@ -766,11 +766,11 @@ class WebOidcSecurity {
 }
 ~~~
 
-Ví dụ chỉ thiết lập login và local logout cơ bản. Đối với BFF, token cần được giữ **server-side**, browser dùng session cookie `HttpOnly`/`Secure` và `SameSite` phù hợp; bảo vệ CSRF/XSS và kiểm tra origin đối với hành động nhạy cảm. Đoạn `logout()` **không tự chứng minh** OP logout/revoke RT đã được thực hiện; cần thêm integration phù hợp chính sách.
+This example sets up only basic login and local logout. For a BFF, tokens must remain **server-side**, with the browser using an `HttpOnly`/`Secure` session cookie with proper `SameSite`; enforce CSRF/XSS defenses and check origin on sensitive actions. The `logout()` snippet **does not guarantee** OP logout or RT revocation occurred; add integration matching policy.
 
-### 14.3. Bật PKCE S256 cho code flow
+### 14.3. Enabling PKCE S256 for code flow
 
-Với Spring Security phiên bản hỗ trợ:
+In supporting Spring Security versions:
 
 ~~~java
 @Bean
@@ -787,11 +787,11 @@ OAuth2AuthorizationRequestResolver pkceResolver(
 }
 ~~~
 
-Tích hợp resolver với `oauth2Login(...authorizationEndpoint(...authorizationRequestResolver(pkceResolver)))` khi cần, và **kiểm tra request thực tế** có `code_challenge_method=S256`. Spring Security có hành vi mặc định khác nhau giữa public/confidential client và từng version; đừng giả định mọi triển khai tự bật S256 cho confidential client.
+Wire the resolver into `oauth2Login(...authorizationEndpoint(...authorizationRequestResolver(pkceResolver)))` when needed, and **verify that actual requests** contain `code_challenge_method=S256`. Spring Security defaults differ between public/confidential clients and across versions; never assume every setup enables S256 for confidential clients automatically.
 
-PKCE bảo vệ **authorization code exchange**, không phải token-purpose validation sau khi đăng nhập. Client vẫn phải xác minh ID token, session/state/nonce và chính sách UserInfo.
+PKCE protects **authorization code exchange**, not post-login token-purpose validation. The client must still validate ID tokens, session/state/nonce, and UserInfo policies.
 
-### 14.4. Đọc subject và issuer từ OidcUser đã xác minh
+### 14.4. Reading subject and issuer from verified OidcUser
 
 ~~~java
 @GetMapping("/me")
@@ -814,11 +814,11 @@ public Map<String, Object> me(
 }
 ~~~
 
-Đoạn code giả định Spring OAuth2 Login đã xác minh ID token, UserInfo và session trước khi tạo `OidcUser`; nếu principal tự dựng từ request, giả định đó **không còn đúng**. Response `/me` minh họa việc lấy identity, không nên công khai `iss`/`sub` cho ứng dụng bên thứ ba ngoài nhu cầu, và không dùng những claims này để tự bỏ qua authorization nghiệp vụ.
+This snippet assumes Spring OAuth2 Login already verified the ID token, UserInfo, and session before constructing `OidcUser`; if a principal is constructed manually from request inputs, that assumption **no longer holds**. The `/me` response illustrates identity retrieval; avoid exposing `iss`/`sub` to third parties unnecessarily, and never use those claims to bypass business authorization.
 
-### 14.5. Custom OidcUserService: không làm mất validation chuẩn
+### 14.5. Custom OidcUserService: preserve standard validation
 
-Nếu cần tạo mapping từ OIDC identity sang user nội bộ:
+When mapping an OIDC identity to an internal user:
 
 ~~~java
 @Bean
@@ -828,14 +828,14 @@ OAuth2UserService<OidcUserRequest, OidcUser> oidcUserService(
     OidcUserService delegate = new OidcUserService();
 
     return request -> {
-        // Delegate thực hiện OIDC UserInfo handling theo framework.
+        // Delegate executes OIDC UserInfo handling per the framework.
         OidcUser user = delegate.loadUser(request);
         OidcIdToken idToken = user.getIdToken();
 
         String issuer = idToken.getIssuer().toString();
         String subject = idToken.getSubject();
 
-        // Không dùng email làm khóa chính, không merge user tự động.
+        // Never use email as primary key, never auto-merge users.
         identities.assertMappedOrApplyOnboardingPolicy(
                 issuer, subject);
 
@@ -844,13 +844,13 @@ OAuth2UserService<OidcUserRequest, OidcUser> oidcUserService(
 }
 ~~~
 
-`ExternalIdentityRepository` là domain abstraction giả định. Nếu custom user service trả `OidcUser` mới, phải giữ `sub`/ID token/UserInfo identity và các guarantees của framework; không thay user dựa trên `email` do response khác gửi tới. Ánh xạ user chưa từng gặp phải qua **onboarding policy**, không tự cấp quyền doanh nghiệp chỉ vì OP xác thực hợp lệ.
+`ExternalIdentityRepository` is an illustrative domain abstraction. If a custom user service returns a new `OidcUser`, it must preserve `sub`/ID token/UserInfo identity and framework guarantees; never swap the user based on an `email` from another response. Unseen users must go through an **onboarding policy**, never auto-granting enterprise permissions just because OP authentication succeeded.
 
-Để sử dụng bean với `oauth2Login` trong cấu hình phức tạp, cần nối rõ vào `userInfoEndpoint().oidcUserService(...)` theo phiên bản. Không tự override decoder/validator làm mất `iss`/`aud`/time/nonce checks để “tương thích nhiều OP”.
+To wire this bean into `oauth2Login` in complex setups, explicitly configure `userInfoEndpoint().oidcUserService(...)` per your version. Never override decoders/validators in a way that drops `iss`/`aud`/time/nonce checks for "multi-OP compatibility".
 
-### 14.6. Phân tách resource server API
+### 14.6. Separating the API resource server
 
-Một API Spring Resource Server không nên xác thực request bằng ID token của `sales-dashboard`. Cấu hình JWT validator có expected issuer và audience:
+A Spring Resource Server API must not authenticate requests using `sales-dashboard`'s ID token. Configure a JWT validator with expected issuer and audience:
 
 ~~~java
 @Bean
@@ -881,7 +881,7 @@ JwtDecoder ordersJwtDecoder() {
 }
 ~~~
 
-Thêm route authorization:
+Add route authorization:
 
 ~~~java
 @Bean
@@ -898,13 +898,13 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Trong production, phải bổ sung **access-token profile/type validation**, thuật toán JWS được phép, issuer/JWKS trust, principal type và object-level ACL. `SCOPE_orders.read` là mapping Spring mặc định thường gặp; custom claim formats cần converter có chủ đích. `openid` không thay `orders.read`, và cả hai cũng không thay quyền trên từng order.
+In production, add **access-token profile/type validation**, allowed JWS algorithms, issuer/JWKS trust, principal type, and object-level ACLs. `SCOPE_orders.read` is the common Spring default mapping; custom claim formats require an intentional converter. `openid` does not replace `orders.read`, and neither replaces per-order permissions.
 
-## 15. Threat model: scope và OIDC claims bị sử dụng sai
+## 15. Threat model: misused scopes and OIDC claims
 
-### 15.1. Token substitution: lấy ID token làm quyền API
+### 15.1. Token substitution: using an ID token for API permissions
 
-Một RP có ID token `aud=sales-dashboard` từ OP, rồi gửi:
+An RP holds an ID token with `aud=sales-dashboard` from the OP and sends:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -912,11 +912,11 @@ Host: orders.example.test
 Authorization: Bearer <id-token-for-sales-dashboard>
 ~~~
 
-Nếu `orders-api` chỉ kiểm tra chữ ký, issuer và `sub` mà bỏ qua token type/audience, API có thể nhận **authentication assertion dành cho RP** làm authorization credential. Giải pháp: RS từ chối ID token, chỉ chấp nhận AT theo token profile đã thỏa thuận, đúng `aud`/scope/ACL. Token được OP ký không tự cấp mọi resource authorization.
+If `orders-api` checks only signature, issuer, and `sub` while ignoring token type/audience, the API could accept an **authentication assertion intended for the RP** as an authorization credential. Solution: RS rejects ID tokens, accepting only ATs matching the agreed token profile, `aud`, scope, and ACLs. A token signed by the OP does not automatically grant all resource authorization.
 
-### 15.2. Account linking bằng email gây chiếm tài khoản
+### 15.2. Account linking by email causing account takeover
 
-Hai OpenID Providers khác nhau:
+Two distinct OpenID Providers:
 
 ~~~text
 OP-A:
@@ -930,184 +930,184 @@ OP-B:
   email = alice@example.test
 ~~~
 
-Nếu RP chỉ tìm user nội bộ theo email rồi gắn cả hai external identities vào cùng tài khoản, attacker có thể lợi dụng cấu hình OP thứ hai hoặc dữ liệu email chưa xác minh. Phòng vệ: dùng **`(iss, sub)`** làm external identity key, xác minh đúng issuer/registration, không tự merge bằng email và thực hiện account-linking có user proof/policy riêng.
+If the RP looks up internal users solely by email and attaches both external identities to the same account, an attacker can exploit a second OP's configuration or unverified email data. Defense: use **`(iss, sub)`** as the external identity key, verify exact issuer/registration, never auto-merge by email, and require dedicated user proof/policy for account linking.
 
-### 15.3. Login CSRF và session mix-up
+### 15.3. Login CSRF and session mix-up
 
-Attacker có thể cố đưa RP một OIDC callback thuộc **authorization transaction khác**, khiến browser user bị gắn session sai. Chỉ có `scope=openid` không chặn được. RP cần `state` đủ ngẫu nhiên, transaction-bound, PKCE, nonce khi dùng, exact redirect registration và issuer/mix-up defense.
+An attacker tries to feed the RP an OIDC callback belonging to **another authorization transaction**, binding the user's browser to the wrong session. `scope=openid` alone does not prevent this. The RP needs sufficiently random, transaction-bound `state`, PKCE, nonce when used, exact redirect registration, and issuer/mix-up defenses.
 
-Với nhiều OP, không lấy `iss`/`token_endpoint` từ query callback chưa được xác minh rồi gửi code/verifier tới host lạ. `state` phải trỏ về **expected issuer** và registration đã khởi tạo.
+With multiple OPs, never read `iss`/`token_endpoint` from an unverified callback query and send the code/verifier to a rogue host. `state` must resolve to the **expected issuer** and initiated registration.
 
 ### 15.4. OP discovery/JWKS injection
 
-Một JWT chưa xác minh có JOSE header `jku=https://attacker.example.test/keys`. Nếu RP tải khóa ở đó chỉ vì URL HTTPS có cert hợp lệ, attacker có thể kiểm soát key mà RP tin. Cần **issuer/JWKS URL được cấu hình từ trusted OP metadata** và policy thuật toán cụ thể; không tạo key trust từ nội dung token chưa xác minh.
+An unverified JWT carries JOSE header `jku=https://attacker.example.test/keys`. If the RP fetches keys there simply because the HTTPS URL has a valid cert, the attacker controls the keys the RP trusts. Enforce **issuer/JWKS URLs configured from trusted OP metadata** and a concrete algorithm policy; never derive key trust from unverified token contents.
 
-Discovery JSON có HTTPS không có nghĩa **mọi issuer** được phép đăng nhập. Phải so metadata `issuer` với configured expected issuer và allowlist các OP được phê duyệt.
+Discovery JSON served over HTTPS does not mean **every issuer** is permitted to log in. Compare metadata `issuer` against the configured expected issuer and allowlist of approved OPs.
 
-### 15.5. Claim injection và profile over-trust
+### 15.5. Claim injection and profile over-trust
 
-Một ứng dụng đọc `email_verified=true` hoặc `groups=["admin"]` từ:
+An application reads `email_verified=true` or `groups=["admin"]` from:
 
-- Request header do browser tự gửi.
-- UserInfo JSON lấy từ host không tin.
-- JWT ID token chỉ được decode mà không verify signature.
-- Query parameter `email` hoặc `role` trong callback.
+- A browser-supplied request header.
+- UserInfo JSON fetched from an untrusted host.
+- A JWT ID token decoded without signature verification.
+- An `email` or `role` query parameter in the callback.
 
-...rồi tự cấp quyền quản trị. Đây là **claim trust confusion**. Chỉ các claims đến từ OP đã xác minh, theo issuer/token/profile và consent policy, mới được dùng trong quyết định được phép. Với `groups`/`roles` custom, cần mapping/validation chính xác và vẫn thực thi domain authorization.
+...and grants admin privileges. This is **claim trust confusion**. Only claims from a verified OP, matching issuer/token/profile and consent policy, may be used in authorized decisions. For custom `groups`/`roles`, enforce accurate mapping/validation and still execute domain authorization.
 
-### 15.6. Over-scoping và quyền riêng tư
+### 15.6. Over-scoping and privacy
 
-RP chỉ cần hiển thị tên nhưng xin:
+An RP only needs to display a name yet requests:
 
 ~~~text
 scope=openid profile email address phone offline_access
 ~~~
 
-Nó đang xin nhiều dữ liệu cá nhân và quyền truy cập dài hạn không cần thiết. Điều này tăng rủi ro khi bị XSS, log leak, database compromise hoặc nhân viên truy cập dữ liệu không hợp lệ.
+It is unnecessarily requesting extensive personal data and long-term access. This magnifies risk during XSS, log leaks, database compromises, or unauthorized employee data access.
 
-Giải pháp:
+Mitigation:
 
-1. Chỉ xin `openid` cho mục tiêu đăng nhập tối thiểu.
-2. Xin `profile`/`email` khi thực sự cần trường dữ liệu liên quan và user đã hiểu.
-3. Có thể dùng `claims` parameter để yêu cầu một claim cụ thể thay vì toàn bộ nhóm.
-4. Không xin `offline_access` chỉ để tránh user phải đăng nhập lại khi không có nghiệp vụ offline.
-5. Có data retention, consent withdrawal, encryption và access controls cho profile claims đã lưu.
+1. Request only `openid` for minimal login goals.
+2. Request `profile`/`email` only when those fields are truly needed and understood by the user.
+3. Consider the `claims` parameter to request a specific claim instead of an entire group.
+4. Do not request `offline_access` merely to avoid re-login when no offline business case exists.
+5. Enforce data retention, consent withdrawal, encryption, and access controls for stored profile claims.
 
-### 15.7. `email_verified` không phải authorization level
+### 15.7. `email_verified` is not an authorization level
 
-Một người dùng có email verified không tự là:
+A user with a verified email is not automatically:
 
-- Nhân viên nội bộ hoặc thành viên tenant doanh nghiệp.
-- Chủ tài khoản ngân hàng hoặc số điện thoại đang sở hữu.
-- Người đã vượt MFA/step-up tại thời điểm hiện tại.
-- Người được quản trị viên cho phép thao tác đặc quyền.
+- An internal employee or corporate tenant member.
+- The owner of a bank account or active phone number.
+- Someone who passed MFA/step-up at the current moment.
+- Authorized by an administrator for privileged operations.
 
-Nếu RP cần kiểm tra organization membership, phải dựa trên **contract tổ chức** như issuer/tenant directory/claims được phê duyệt và policy cụ thể. Không cấp role admin chỉ vì email kết thúc bằng một domain khi issuer không có bảo đảm quản lý domain tương ứng.
+If the RP needs organization membership checks, it must rely on an **organizational contract** such as trusted issuer/tenant directory/approved claims and explicit policies. Never grant admin roles simply because an email ends with a domain when the issuer does not govern that domain.
 
-### 15.8. Scope string parsing sai
+### 15.8. Broken scope string parsing
 
-Không dùng:
+Never use:
 
 ~~~java
-// KHÔNG DÙNG cho authorization:
+// DO NOT USE for authorization:
 boolean grantedOpenId = scopeString.contains("openid");
 boolean grantedAdmin = scopeString.contains("admin");
 ~~~
 
-`myopenid` có thể bị hiểu sai thành `openid`; `notadmin` có thể bị hiểu thành `admin`. Dùng parser scope-token theo RFC 6749 và so sánh **phần tử chính xác**, có phân biệt chữ hoa/chữ thường. Với AT đến RS, ưu tiên scopes đã được AS cấp và framework xác minh (hoặc introspection metadata), không lấy query-requested scope do client tự khai.
+`myopenid` would false-match `openid`; `notadmin` would false-match `admin`. Use an RFC 6749 scope-token parser and compare **exact elements**, case-sensitively. For ATs arriving at an RS, rely on AS-granted and framework-verified scopes (or introspection metadata), never client-asserted query-requested scopes.
 
-### 15.9. Authorization freshness và người dùng đã bị khóa
+### 15.9. Authorization freshness and disabled users
 
-Alice bị khóa tài khoản tại 10:01; ID token mint ở 10:00 còn hạn tới 10:10, local session RP có thể còn sống. Nếu RP dùng `openid` và `exp` để suy “Alice vẫn hoạt động”, có thể bỏ qua account disable/step-up. Cần session lifecycle và user-status/domain checks theo SLA; access token JWT offline có thể còn hợp lệ đến `exp` nếu không có cơ chế revoke/denylist.
+Alice's account is disabled at 10:01; an ID token minted at 10:00 expires at 10:10, and the local RP session may still be active. If the RP relies on `openid` and `exp` to assume "Alice is still active", it may miss account disablement or step-up requirements. Maintain session lifecycles and user-status/domain checks per SLA; offline JWT access tokens can remain valid until `exp` without revocation/denylist mechanisms.
 
-### 15.10. Token leakage dù dùng TLS
+### 15.10. Token leakage despite TLS
 
-HTTPS bảo vệ đường truyền nếu certificate/hostname validation đúng, nhưng không bảo vệ token sau khi:
+HTTPS protects transport when certificate/hostname validation is intact, but does not protect tokens after:
 
-- Gateway log `Authorization: Bearer ...`.
-- Browser JavaScript bị XSS đọc AT/RT trong `localStorage`.
-- Native app ghi RT vào plaintext file/backup.
-- Developer đưa ID token/claims vào analytics hoặc error report.
-- RP gửi token tới redirect URL do attacker điều khiển.
+- A gateway logs `Authorization: Bearer ...`.
+- Browser JavaScript hit by XSS reads AT/RT from `localStorage`.
+- A native app writes RTs into plaintext files/backups.
+- Developers send ID tokens/claims to analytics or error reports.
+- The RP forwards tokens to an attacker-controlled redirect URL.
 
-Áp token storage phù hợp client type, BFF khi cần giảm RT exposure ở browser, CSRF defense, XSS mitigation, log redaction, AT TTL và DPoP/mTLS sender constraint khi risk phù hợp. **PKCE và `openid` không phải biện pháp chống replay bearer token sau issuance.**
+Apply storage appropriate to client type, BFF when needed to reduce browser RT exposure, CSRF defense, XSS mitigation, log redaction, bounded AT TTLs, and DPoP/mTLS sender constraints when risk warrants. **PKCE and `openid` do not stop replay of a bearer token stolen after issuance.**
 
-## 16. Ma trận kiểm thử OIDC scope và bảo mật (50 ca)
+## 16. OIDC scope and security test matrix (50 cases)
 
-Bộ test nên có một OP test với nhiều client registrations, một hoặc hai RPs, OIDC Discovery/JWKS test, UserInfo Endpoint và ít nhất một API như `orders-api`. Tạo token/keys **chỉ cho môi trường test**; không in raw AT/RT/ID token thật ra CI logs.
+The test suite should include a test OP with multiple client registrations, one or two RPs, test OIDC Discovery/JWKS, a UserInfo Endpoint, and at least one API such as `orders-api`. Generate tokens/keys **for test environments only**; never print real raw AT/RT/ID tokens into CI logs.
 
-| ID | Tình huống kiểm thử | Kết quả mong đợi |
+| ID | Test scenario | Expected outcome |
 | --- | --- | --- |
-| O01 | Request `scope=openid`, Code + PKCE, client/grant hợp lệ | OP hoàn tất OIDC flow; RP nhận và verify ID token |
-| O02 | Request `scope=openid profile email`, user có claims, consent/policy cho phép | OP có thể trả profile/email qua ID token/UserInfo theo contract |
-| O03 | Request chỉ `scope=profile email` | **Không** tự coi là OIDC Authentication Request, không mặc định ID token |
-| O04 | Request chỉ `scope=orders.read` | OAuth authorization không phải OIDC login |
-| O05 | Request `scope=myopenid` hoặc `OpenID` | Không khớp `openid` nguyên vẹn |
-| O06 | `scope=openid` được gửi nhưng redirect URI chưa đăng ký | OP từ chối, không gửi code đến URI lạ |
-| O07 | `state` callback không khớp transaction | RP từ chối login/callback |
-| O08 | PKCE `code_verifier` sai hoặc thiếu | Token endpoint từ chối; không cấp token |
-| O09 | Authorization code đã sử dụng | OP không redeem thành công lần thứ hai |
-| O10 | Confidential client có client authentication sai | OP từ chối, dù PKCE đúng |
-| O11 | Public client không có client secret nhưng dùng PKCE đúng | Được xử lý theo public-client registration |
-| O12 | ID token có `iss` là OP khác ngoài allowlist | RP từ chối dù `sub`/email giống |
-| O13 | ID token đúng issuer nhưng signature sai | RP từ chối |
-| O14 | ID token `aud` không chứa `client_id` của RP | RP từ chối |
-| O15 | ID token quá hạn `exp` | RP từ chối |
-| O16 | ID token thiếu claim bắt buộc `sub` hoặc `iat` | RP từ chối theo OIDC validation |
-| O17 | Request có `nonce` nhưng ID token chứa nonce khác | RP từ chối |
-| O18 | ID token có nhiều audiences và thiếu/`azp` sai theo quy tắc áp dụng | RP từ chối |
-| O19 | `max_age=300` nhưng `auth_time` cũ vượt policy | RP từ chối hoặc yêu cầu tương tác lại |
-| O20 | RP dùng `iat` thay `auth_time` để kết luận login mới | Test phát hiện authentication freshness bypass |
-| O21 | `prompt=none` nhưng chưa có SSO session | OP trả `login_required` hoặc lỗi interaction phù hợp |
-| O22 | `profile` được xin nhưng `name` không có | RP có UX/contract xử lý thiếu claim; không tự giả danh |
-| O23 | `email` xuất hiện nhưng `email_verified=false` | RP không giả định email đã xác minh |
-| O24 | `email` không được trả dù đã xin `email` | RP tuân claim release/consent policy, không tự điền |
-| O25 | `address` là JSON object hợp lệ | RP đọc structured claim, không coi như quyền API |
-| O26 | `phone` được xin nhưng OP không có phone | RP xử lý thiếu claim, không coi login thất bại nếu không bắt buộc |
-| O27 | UserInfo response `sub` khớp ID token `sub` | RP có thể dùng claims được phép |
-| O28 | UserInfo `sub=user-B` còn ID token `sub=user-A` | RP **không dùng** UserInfo response |
-| O29 | UserInfo response không có `sub` | RP từ chối dùng response như UserInfo hợp lệ |
-| O30 | UserInfo AT sai/expired hoặc không được phép tại UserInfo | UserInfo từ chối theo OAuth token policy |
-| O31 | UserInfo URL từ một issuer khác hoặc do user chỉ định | RP không chuyển AT tới endpoint chưa tin |
-| O32 | UserInfo được ký nhưng signature sai theo contract | RP từ chối khi signed UserInfo được yêu cầu |
-| O33 | `claims` JSON yêu cầu `auth_time` thiết yếu và OP hỗ trợ | OP xử lý theo policy, RP kiểm tra response thật |
-| O34 | RP đánh dấu `email` essential nhưng OP không có email | RP xử lý thiếu claim/lỗi; không tự bịa giá trị |
-| O35 | OP quảng bá `scopes_supported` có `email` nhưng user không consent | Không được tiết lộ email trái consent/policy |
-| O36 | RP xin `offline_access` nhưng thiếu consent/policy | Không mặc định cấp refresh token |
-| O37 | RP được cấp RT và refresh đúng client binding | AS cấp token mới trong giới hạn grant |
-| O38 | RT bị revoke hoặc reused sau rotation | AS từ chối/reuse-detect theo policy |
-| O39 | User logout RP nhưng AT JWT cũ còn hạn | RS thực thi TTL/revocation SLA đã thiết kế |
-| O40 | ID token `aud=sales-dashboard` gửi làm bearer tới `orders-api` | RS từ chối token type/audience |
-| O41 | AT đúng signature nhưng `aud=UserInfo` gửi tới orders | RS từ chối sai resource |
-| O42 | AT `aud=orders-api`, `orders.read` nhưng order khác tenant | RS từ chối theo object ACL |
-| O43 | AT có `scope=openid` nhưng không có `orders.read` | RS từ chối API authorization |
-| O44 | Client gửi `X-User: alice` mà token principal khác | RS không thay user từ untrusted header |
-| O45 | Hai OP có cùng `sub` nhưng `iss` khác | RP lưu hai external identities tách biệt |
-| O46 | OP dùng pairwise `sub` khác giữa hai RP sectors | Không tự merge identity chỉ vì email giống |
-| O47 | User đổi email, `sub` giữ ổn định | RP không tạo/chiếm user account sai vì email mới |
-| O48 | Token issuer/JWKS URL lấy từ `jku` attacker | RP/RS không sử dụng untrusted JWK source |
-| O49 | Multi-AS callback thuộc issuer khác transaction | RP từ chối mix-up, không gửi code/PKCE verifier sang AS khác |
-| O50 | Gateway/analytics ghi ID token, RT, UserInfo PII hoặc Basic auth | Redaction/privacy tests phát hiện vi phạm |
+| O01 | Request `scope=openid`, Code + PKCE, valid client/grant | OP completes OIDC flow; RP receives and verifies ID token |
+| O02 | Request `scope=openid profile email`, user has claims, consent/policy permits | OP may return profile/email via ID token/UserInfo per contract |
+| O03 | Request only `scope=profile email` | **Not** treated as OIDC Authentication Request; do not assume ID token |
+| O04 | Request only `scope=orders.read` | OAuth authorization, not OIDC login |
+| O05 | Request `scope=myopenid` or `OpenID` | Does not match exact `openid` |
+| O06 | `scope=openid` sent with unregistered redirect URI | OP rejects, never sends code to rogue URI |
+| O07 | Callback `state` mismatches transaction | RP rejects login/callback |
+| O08 | PKCE `code_verifier` wrong or missing | Token endpoint rejects; no tokens issued |
+| O09 | Authorization code already used | OP rejects second redemption |
+| O10 | Confidential client with wrong client authentication | OP rejects despite valid PKCE |
+| O11 | Public client without client secret using valid PKCE | Processed per public-client registration |
+| O12 | ID token `iss` from another OP outside allowlist | RP rejects even with matching `sub`/email |
+| O13 | ID token right issuer but bad signature | RP rejects |
+| O14 | ID token `aud` lacks RP's `client_id` | RP rejects |
+| O15 | ID token past `exp` | RP rejects |
+| O16 | ID token missing mandatory `sub` or `iat` | RP rejects per OIDC validation |
+| O17 | Request sent `nonce` but ID token carries different nonce | RP rejects |
+| O18 | ID token with multiple audiences and missing/invalid `azp` per applicable rules | RP rejects |
+| O19 | `max_age=300` but `auth_time` older than policy | RP rejects or requires re-interaction |
+| O20 | RP uses `iat` instead of `auth_time` to deem login fresh | Test catches authentication freshness bypass |
+| O21 | `prompt=none` without SSO session | OP returns `login_required` or appropriate interaction error |
+| O22 | `profile` requested yet `name` missing | RP handles missing claim gracefully; never fabricates identity |
+| O23 | `email` present yet `email_verified=false` | RP does not assume email is verified |
+| O24 | `email` withheld despite requesting `email` | RP honors claim release/consent policy, never fills dummy data |
+| O25 | `address` is a valid JSON object | RP parses structured claim without treating it as API permission |
+| O26 | `phone` requested yet OP lacks phone | RP handles missing claim, does not fail login unless mandatory |
+| O27 | UserInfo response `sub` matches ID token `sub` | RP may consume permitted claims |
+| O28 | UserInfo `sub=user-B` while ID token `sub=user-A` | RP **does not use** UserInfo response |
+| O29 | UserInfo response missing `sub` | RP rejects response as valid UserInfo |
+| O30 | UserInfo AT invalid/expired or unauthorized at UserInfo | UserInfo rejects per OAuth token policy |
+| O31 | UserInfo URL from another issuer or user-supplied | RP does not send AT to untrusted endpoint |
+| O32 | Signed UserInfo with invalid signature per contract | RP rejects when signed UserInfo is required |
+| O33 | `claims` JSON marks `auth_time` essential and OP supports | OP enforces policy, RP checks actual response |
+| O34 | RP marks `email` essential yet OP lacks email | RP handles missing claim/error; never fabricates values |
+| O35 | OP advertises `email` in `scopes_supported` yet user declines consent | Must not release email against consent/policy |
+| O36 | RP requests `offline_access` lacking consent/policy | Refresh token not automatically issued |
+| O37 | RP issued RT and refreshes with valid client binding | AS issues new token within grant bounds |
+| O38 | RT revoked or reused after rotation | AS rejects/detects reuse per policy |
+| O39 | User logs out of RP while old JWT AT remains unexpired | RS enforces designed TTL/revocation SLA |
+| O40 | ID token `aud=sales-dashboard` sent as bearer to `orders-api` | RS rejects token type/audience |
+| O41 | Validly signed AT with `aud=UserInfo` sent to orders | RS rejects wrong resource |
+| O42 | AT `aud=orders-api`, `orders.read`, order belongs to other tenant | RS rejects per object ACL |
+| O43 | AT carries `scope=openid` without `orders.read` | RS rejects API authorization |
+| O44 | Client sends `X-User: alice` while token principal differs | RS does not switch user from untrusted header |
+| O45 | Two OPs share `sub` with different `iss` | RP stores two distinct external identities |
+| O46 | OP issues different pairwise `sub` across two RP sectors | Do not auto-merge identities by matching email |
+| O47 | User changes email, `sub` remains stable | RP does not create/hijack wrong user account for new email |
+| O48 | Token issuer/JWKS URL taken from attacker `jku` | RP/RS does not use untrusted JWK source |
+| O49 | Multi-AS callback from different issuer than transaction | RP rejects mix-up, never sends code/PKCE verifier to other AS |
+| O50 | Gateway/analytics logs ID token, RT, UserInfo PII, or Basic auth | Redaction/privacy tests flag violation |
 
-### 16.1. Test phân biệt OIDC với OAuth
+### 16.1. Tests distinguishing OIDC from OAuth
 
-Tạo **hai client requests** với cùng issuer, redirect, client auth và PKCE:
+Create **two client requests** with identical issuer, redirect, client auth, and PKCE:
 
 ~~~text
 Test A:
   scope = "orders.read"
-  expected = OAuth authorization response, không suy id_token/login theo OIDC
+  expected = OAuth authorization response, do not infer id_token/login per OIDC
 
 Test B:
   scope = "openid"
-  expected = OIDC Authentication Request, Code Flow có ID token khi grant hợp lệ
+  expected = OIDC Authentication Request, Code Flow yields ID token on valid grant
 ~~~
 
-Không thay đổi cả redirect URI, client type, session và AS ở hai test rồi kết luận do `openid`: hãy cô lập điều kiện. Nếu AS có behavior riêng ngoài chuẩn, ghi rõ extension/profile chứ không biến nó thành quy tắc chung của OIDC.
+Do not vary redirect URI, client type, session, and AS across both tests and attribute the difference to `openid`: isolate the variable. If an AS exhibits non-standard behavior, document the extension/profile instead of treating it as a universal OIDC rule.
 
-### 16.2. Test ID token validation phải có token dương
+### 16.2. ID token validation tests require a positive control token
 
-Một RP test luôn từ chối vì JWKS không truy cập được **không chứng minh** nó đang kiểm tra `aud`, `iss`, `nonce` hay `azp` đúng. Chuẩn bị token:
+An RP test that always rejects because JWKS is unreachable **does not prove** it validates `aud`, `iss`, `nonce`, or `azp` properly. Prepare tokens:
 
 ~~~text
-IDT1: valid signature, iss=trusted, aud=RP, exp hợp lệ
-      → login được khi state/nonce/flow hợp lệ.
+IDT1: valid signature, iss=trusted, aud=RP, valid exp
+      → login succeeds when state/nonce/flow are valid.
 
-IDT2: giống IDT1 nhưng aud=other-RP
-      → từ chối do audience.
+IDT2: identical to IDT1 except aud=other-RP
+      → rejected for audience.
 
-IDT3: giống IDT1 nhưng iss=untrusted
-      → từ chối do issuer.
+IDT3: identical to IDT1 except iss=untrusted
+      → rejected for issuer.
 
-IDT4: giống IDT1 nhưng nonce=wrong
-      → từ chối do nonce khi đã yêu cầu.
+IDT4: identical to IDT1 except nonce=wrong
+      → rejected for nonce when requested.
 ~~~
 
-Tương tự, test UserInfo `sub` mismatch cần chắc chắn HTTP request UserInfo **đã được xác thực** bằng AT hợp lệ và response đúng format; nếu UserInfo luôn 401 vì token sai thì chưa kiểm chứng `sub` check.
+Similarly, testing UserInfo `sub` mismatch requires ensuring the UserInfo HTTP request **actually authenticated** with a valid AT and properly formatted response; if UserInfo always returns 401 due to a bad token, the `sub` check was never exercised.
 
-### 16.3. Test pairwise subject và liên kết tài khoản
+### 16.3. Testing pairwise subjects and account linking
 
-Tạo hai registration có cùng sector và khác sector theo khả năng OP test:
+Create two registrations in the same sector and different sectors per test OP capabilities:
 
 ~~~text
 Same user, same OP, pairwise same sector:
@@ -1121,41 +1121,41 @@ Same email, different issuers:
   through a separately-authorized process.
 ~~~
 
-Không viết test cứng “tất cả OP phải trả pairwise sub khác” vì OP có thể dùng public subject. Điều phải đảm bảo là **RP không dựa trên email làm khóa xác thực bất biến** và tuân theo `subject_types_supported`/client registration contract.
+Do not hardcode a test asserting "every OP must return different pairwise subs", because an OP may use public subjects. What must hold is that **the RP does not rely on email as an immutable auth key** and respects `subject_types_supported`/client registration contracts.
 
-### 16.4. Test scope consent và quyền riêng tư
+### 16.4. Testing scope consent and privacy
 
-Với user chỉ có tên hiển thị, không có phone/address:
+With a user having only a display name and no phone/address:
 
-1. RP xin `openid` và không bị buộc tiết lộ contact PII ngoài nhu cầu.
-2. RP xin `openid profile` và hoạt động khi một số profile claims thiếu.
-3. RP xin `openid phone` nhưng OP không có phone; RP không tự điền số giả.
-4. RP xin `openid email` nhưng user từ chối công bố email; OP tuân policy.
-5. RP xin `offline_access` không có consent thích hợp; RT không được tự cấp.
-6. Sau consent withdrawal, cache UserInfo/RT được xử lý đúng chính sách.
+1. RP requests `openid` and is not forced to expose extra contact PII.
+2. RP requests `openid profile` and operates cleanly when some profile claims are missing.
+3. RP requests `openid phone` yet OP has no phone; RP never fills in a fake number.
+4. RP requests `openid email` yet user denies releasing email; OP enforces policy.
+5. RP requests `offline_access` without proper consent; RT is not auto-issued.
+6. After consent withdrawal, cached UserInfo/RTs are handled per policy.
 
-Kiểm tra **logs, traces, analytics, caches, database exports và crash reports**, không chỉ HTTP response. Nơi chứa claims cá nhân cũng cần có scope/retention policy, encryption và audit phù hợp.
+Inspect **logs, traces, analytics, caches, database exports, and crash reports**, not only HTTP responses. Places storing personal claims also need appropriate scope/retention policies, encryption, and auditing.
 
-## 17. Năm tình huống áp dụng trong hệ thống thực tế
+## 17. Five real-world application scenarios
 
-### Tình huống A: Client xin `profile email` nhưng không nhận ID token
+### Scenario A: Client requests `profile email` but receives no ID token
 
-Ứng dụng Java đăng ký với OP, gửi Authorization Code Flow:
+A Java app registers with an OP and sends an Authorization Code Flow request:
 
 ~~~text
 response_type = code
 scope = profile email
 ~~~
 
-Sau khi đổi code, AS trả OAuth access token nhưng không trả ID token. Developer cho rằng OP lỗi vì metadata công bố hỗ trợ `profile` và `email`.
+After exchanging the code, the AS returns an OAuth access token without an ID token. The developer assumes the OP is broken because metadata advertises `profile` and `email`.
 
-**Chẩn đoán:** Request **không có `openid`**, nên không phải OIDC Authentication Request. `profile`/`email` không tự yêu cầu xác thực user. Đừng suy ID token luôn xuất hiện chỉ vì provider là OP có hỗ trợ OIDC.
+**Diagnosis:** The request **lacks `openid`**, so it is not an OIDC Authentication Request. `profile`/`email` do not request user authentication by themselves. Never assume an ID token always appears just because the provider is an OIDC-capable OP.
 
-**Giải pháp:** Đối với đăng nhập, gửi `scope=openid profile email` và các tham số Code+PKCE, state/nonce theo client policy; RP xác minh ID token trước khi tạo session. Nếu cần quyền `orders.read`, thiết kế API authorization/audience riêng, không lấy `profile` thay scope nghiệp vụ.
+**Solution:** For login, send `scope=openid profile email` along with Code+PKCE and state/nonce per client policy; the RP validates the ID token before creating a session. If `orders.read` permission is needed, configure separate API authorization/audience instead of substituting `profile` for business scopes.
 
-### Tình huống B: UserInfo trả `sub` khác nhưng email giống
+### Scenario B: UserInfo returns a different `sub` but matching email
 
-`sales-dashboard` xác minh ID token của Alice:
+`sales-dashboard` verifies Alice's ID token:
 
 ~~~json
 {
@@ -1165,7 +1165,7 @@ Sau khi đổi code, AS trả OAuth access token nhưng không trả ID token. D
 }
 ~~~
 
-Đây là phần claims minh họa, không phải ID token JWT đầy đủ. Sau đó hệ thống lấy UserInfo bằng AT nhưng cache/proxy trả response:
+These are illustrative claims, not a full ID token JWT. Next, the system fetches UserInfo using an AT, and a cache/proxy returns:
 
 ~~~json
 {
@@ -1174,13 +1174,13 @@ Sau khi đổi code, AS trả OAuth access token nhưng không trả ID token. D
 }
 ~~~
 
-**Chẩn đoán:** UserInfo data thuộc một subject khác. Email giống **không hợp thức hóa** response. Lỗi có thể đến từ token/session mixing hoặc cache key thiếu subject/issuer.
+**Diagnosis:** The UserInfo data belongs to another subject. A matching email **does not validate** the response. The bug may stem from token/session mixing or a cache key lacking subject/issuer.
 
-**Giải pháp:** RP phải so sánh chính xác UserInfo `sub` với ID token `sub`, **không sử dụng response** khi khác. Kiểm tra UserInfo AT và cache key, session isolation, issuer binding, log correlation an toàn và không làm user mapping chỉ bằng email.
+**Solution:** The RP must compare UserInfo `sub` strictly against ID token `sub` and **discard the response** when they differ. Fix the UserInfo AT and cache keys, session isolation, issuer binding, safe log correlation, and avoid mapping users solely by email.
 
-### Tình huống C: Ứng dụng xin `openid email` rồi tự cấp quyền nhân viên
+### Scenario C: App requests `openid email` and auto-grants employee permissions
 
-Một ứng dụng quản trị nhận:
+An admin app receives:
 
 ~~~json
 {
@@ -1190,156 +1190,156 @@ Một ứng dụng quản trị nhận:
 }
 ~~~
 
-Developer gán `ROLE_ADMIN` cho mọi email có đuôi `@company.example.test`.
+The developer assigns `ROLE_ADMIN` to every email ending in `@company.example.test`.
 
-**Chẩn đoán:** OIDC `email` chỉ yêu cầu claim và `email_verified` phản ánh xác minh email theo OP; **không phải bằng chứng membership/authorization trong tenant**. Nếu OP đăng ký cho người ngoài hoặc domain có email bị tái phân bổ, logic này có thể cấp quyền sai.
+**Diagnosis:** OIDC `email` only requests the claim and `email_verified` reflects email verification per the OP; **it is not proof of tenant membership/authorization**. If the OP allows external signups or domain emails get reassigned, this logic grants unauthorized privileges.
 
-**Giải pháp:** Dùng `iss` + `sub` làm external identity key, áp policy quản trị nhân sự/directory/tenant/roles có nguồn tin cậy, kiểm tra account status và cấp quyền theo mapping được phê duyệt. Không tự nâng quyền từ một scope/claim hồ sơ.
+**Solution:** Use `iss` + `sub` as the external identity key, enforce authoritative HR/directory/tenant/role policies, check account status, and grant permissions via approved mappings. Never elevate privileges from a profile scope/claim.
 
-### Tình huống D: User muốn đồng bộ nền và RT bị lộ
+### Scenario D: User enables background sync and RT leaks
 
-Web SPA xin:
+A web SPA requests:
 
 ~~~text
 scope=openid profile email offline_access
 ~~~
 
-OP cấp RT theo policy. SPA lưu RT không bảo vệ; một script XSS lấy RT và dùng token endpoint để xin AT mới cả khi Alice đóng browser.
+The OP issues an RT per policy. The SPA stores the RT unprotected; an XSS script steals the RT and uses the token endpoint to obtain new ATs even after Alice closes the browser.
 
-**Chẩn đoán:** `offline_access` xin khả năng truy cập khi user không hiện diện, nhưng **không làm RT an toàn hơn**. PKCE khi cấp token ban đầu không chặn attacker dùng RT đã bị đánh cắp.
+**Diagnosis:** `offline_access` requests access while the user is absent, **but does not make the RT safer**. Initial PKCE at issuance does not stop an attacker from using a stolen RT.
 
-**Giải pháp:** Chỉ xin `offline_access` khi cần, ưu tiên BFF nếu phù hợp, quản lý RT bằng rotation/sender constraint và revocation, hạn chế lifespan và scopes/audience, thực hiện XSS defense/log redaction và có quy trình logout/incident response. Không giả định xóa local storage đã vô hiệu bản sao RT bên ngoài.
+**Solution:** Request `offline_access` only when needed, prefer BFF where suitable, protect RTs with rotation/sender constraints and revocation, bound lifetimes and scopes/audiences, enforce XSS defenses/log redaction, and maintain logout/incident procedures. Do not assume clearing local storage invalidates external RT copies.
 
-### Tình huống E: Người dùng đã login nhưng thao tác yêu cầu xác thực mới
+### Scenario E: User already logged in, yet operation requires fresh authentication
 
-Alice đăng nhập tại OP lúc 08:00. Đến 16:00, RP nhận một ID token mới thông qua SSO rồi cho Alice thay đổi thông tin thanh toán nhạy cảm; ứng dụng chỉ dựa vào `iat` của token phát hành lúc 16:00.
+Alice logged into the OP at 08:00. At 16:00, the RP receives a new ID token via SSO and lets Alice modify sensitive payment details; the app checked only `iat` on the 16:00 token.
 
-**Chẩn đoán:** `iat` không phản ánh thời điểm user vừa xác thực; OP có thể tái sử dụng SSO session. `openid` là yêu cầu OIDC, không tự yêu cầu login mới hoặc MFA.
+**Diagnosis:** `iat` does not reflect when the user last authenticated; the OP may reuse an SSO session. `openid` requests OIDC, not fresh login or MFA.
 
-**Giải pháp:** RP yêu cầu `max_age` phù hợp, kiểm tra `auth_time`, sử dụng step-up/chính sách `acr`/`amr` đã thỏa thuận và kiểm tra authorization domain trước khi thực hiện thao tác. Với hành động nhạy cảm, không dựa vào “ID token vừa phát hành” như bằng chứng authentication freshness.
+**Solution:** The RP requests an appropriate `max_age`, verifies `auth_time`, applies step-up/agreed `acr`/`amr` policies, and checks domain authorization before executing the operation. For sensitive actions, never treat "recently issued ID token" as proof of authentication freshness.
 
-## 18. Checklist triển khai `openid` và OIDC scope
+## 18. Implementation checklist for `openid` and OIDC scopes
 
 ### 18.1. OIDC Authentication Request
 
-1. **Đúng mục đích:** Client có cần xác thực end-user hay chỉ xin OAuth access token cho API?
-2. **Đúng scope:** Request đăng nhập có chứa `openid` nguyên vẹn, đúng case và phân tách space-delimited scopes?
-3. **Least privilege:** Chỉ xin `profile`/`email`/`address`/`phone` khi có mục đích rõ; không xin toàn bộ PII theo mặc định?
-4. **Offline access:** Chỉ xin `offline_access` khi cần truy cập khi user vắng mặt, có consent/policy thích hợp?
-5. **Đúng OP:** Trusted issuer/discovery/JWKS/token/UserInfo endpoints được cấu hình và verify TLS/issuer?
-6. **Code flow:** Authorization Code + PKCE S256 được bật, redirect URI đăng ký chặt và callback kiểm tra `state`?
-7. **Nonce/mix-up:** Nonce khi dùng/được yêu cầu, expected issuer và transaction binding được xác minh?
-8. **Auth freshness:** Có yêu cầu `max_age`/`auth_time` hoặc `acr` khi nghiệp vụ cần user xác thực gần đây/mức assurance?
+1. **Right purpose:** Does the client need end-user authentication or only an OAuth access token for an API?
+2. **Right scope:** Does the login request contain exact, case-sensitive `openid` within space-delimited scopes?
+3. **Least privilege:** Request `profile`/`email`/`address`/`phone` only with clear justification; avoid requesting all PII by default?
+4. **Offline access:** Request `offline_access` only when background access without user presence is needed, with proper consent/policy?
+5. **Right OP:** Trusted issuer/discovery/JWKS/token/UserInfo endpoints configured and TLS/issuer verified?
+6. **Code flow:** Authorization Code + PKCE S256 enabled, redirect URIs strictly registered, and callback checks `state`?
+7. **Nonce/mix-up:** Nonce (when used/required), expected issuer, and transaction binding verified?
+8. **Auth freshness:** `max_age`/`auth_time` or `acr` enforced when business flows require recent authentication/assurance?
 
-### 18.2. ID token và UserInfo
+### 18.2. ID token and UserInfo
 
-9. **ID token:** RP verify signature/alg/keys, `iss`, `sub`, `aud`, `exp`, `iat` và `azp`/`nonce`/`auth_time` khi áp dụng?
-10. **Token purpose:** RP dùng ID token để tạo session, không gửi ID token như AT tới API?
-11. **External identity:** Định danh RP bằng `(issuer, subject)` thay vì email đơn lẻ?
-12. **Pairwise subject:** RP không tự suy `sub` giống nhau ở các sector/issuers?
-13. **UserInfo:** UserInfo endpoint và AT phải thuộc trust context phù hợp; RP so sánh UserInfo `sub` **khớp ID token `sub`**?
-14. **Claim release:** Ứng dụng chịu được các profile/email/phone/address claims thiếu theo contract?
-15. **Claim verification:** Phân biệt `email` và `email_verified`, không dùng contact claim như RBAC/tenant proof?
-16. **Claims parameter:** Khi dùng `claims`/`essential`, kiểm tra OP hỗ trợ và không tự giả định dữ liệu buộc được phát?
+9. **ID token:** RP verifies signature/alg/keys, `iss`, `sub`, `aud`, `exp`, `iat`, and `azp`/`nonce`/`auth_time` where applicable?
+10. **Token purpose:** RP uses ID token to create a session, never sending the ID token as an AT to APIs?
+11. **External identity:** RP keys identity by `(issuer, subject)` instead of email alone?
+12. **Pairwise subject:** RP does not assume `sub` is identical across sectors/issuers?
+13. **UserInfo:** UserInfo endpoint and AT belong to the right trust context; RP verifies UserInfo `sub` **matches ID token `sub`**?
+14. **Claim release:** App tolerates missing profile/email/phone/address claims per contract?
+15. **Claim verification:** Distinguishes `email` from `email_verified`, never using contact claims as RBAC/tenant proof?
+16. **Claims parameter:** When using `claims`/`essential`, verify OP support and never assume claims are guaranteed?
 
-### 18.3. OAuth API authorization và token lifecycle
+### 18.3. OAuth API authorization and token lifecycle
 
-17. **Audience:** RS chỉ chấp nhận AT có expected `aud` của chính mình?
-18. **Scope:** `openid` không cấp quyền `orders.read` hoặc quyền quản trị; API dùng granted scope đúng action?
-19. **Domain ACL:** Token hợp lệ vẫn phải kiểm tra tenant/owner/role/record constraints?
-20. **Token format:** JWT signature/JWKS hoặc opaque introspection từ AS tin cậy, với thời hạn/revocation policy?
-21. **Refresh:** RT chỉ gửi AS token endpoint; rotation, replay detection, single-flight và revocation khi có RT?
-22. **Logout:** RP session, OP session, RT/grant và AT còn hạn được xử lý theo những cơ chế/SLA khác nhau?
-23. **Sender constraint:** Nếu dùng DPoP/mTLS-bound AT, RS kiểm tra proof/certificate binding ngoài scope/audience?
+17. **Audience:** RS accepts only ATs with its own expected `aud`?
+18. **Scope:** `openid` does not grant `orders.read` or admin rights; API enforces granted scopes per action?
+19. **Domain ACL:** Even valid tokens face tenant/owner/role/record checks?
+20. **Token format:** JWT signature/JWKS or opaque introspection from trusted AS, with expiry/revocation policy?
+21. **Refresh:** RT sent only to AS token endpoint; rotation, replay detection, single-flight, and revocation when RTs are issued?
+22. **Logout:** RP session, OP session, RT/grant, and unexpired AT handled via distinct mechanisms/SLAs?
+23. **Sender constraint:** If using DPoP/mTLS-bound ATs, does RS validate proof/certificate binding beyond scope/audience?
 
-### 18.4. Vận hành và kiểm thử
+### 18.4. Operations and testing
 
-24. **Secure transport:** HTTPS đúng certificate/hostname, không có trust-all, không forward token/secret sang host lạ?
-25. **PII minimization:** Consent, scope, retention, encryption, data access audit cho claims cá nhân đã lưu?
-26. **Logs:** Không xuất raw ID token, AT/RT, authorization code, PKCE verifier, client secret, UserInfo PII vào logs/traces?
-27. **Negative tests:** Có đủ test thiếu `openid`, sai issuer/aud/nonce, UserInfo sub mismatch, email linking, offline consent và API token confusion?
-28. **Positive tests:** Mỗi negative test có control flow hợp lệ để chứng minh validation đúng, không phải hệ thống “luôn 401” vì JWKS/TLS lỗi?
+24. **Secure transport:** HTTPS with valid certificate/hostname checks, no trust-all, no forwarding tokens/secrets to untrusted hosts?
+25. **PII minimization:** Consent, scope, retention, encryption, and data access audits for stored personal claims?
+26. **Logs:** Never emit raw ID tokens, AT/RT, authorization codes, PKCE verifiers, client secrets, or UserInfo PII into logs/traces?
+27. **Negative tests:** Cover missing `openid`, wrong issuer/aud/nonce, UserInfo sub mismatch, email linking, offline consent, and API token confusion?
+28. **Positive tests:** Pair negative tests with valid control flows to prove real validation rather than "always 401" from broken JWKS/TLS?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1. Vì sao `scope=openid` khác `scope=profile`?**
+**Question 1. Why is `scope=openid` different from `scope=profile`?**
 
-`openid` là dấu bắt buộc của **OIDC Authentication Request**. `profile` xin một nhóm end-user claims và **không tự** biến OAuth request thành OIDC. Đăng nhập OIDC cần `openid` cùng flow và token validation phù hợp.
+`openid` is the mandatory marker of an **OIDC Authentication Request**. `profile` requests a group of end-user claims and **does not automatically** turn an OAuth request into OIDC. OIDC login requires `openid` along with the proper flow and token validation.
 
-**Câu 2. `openid` có cấp `orders.read` cho resource server không?**
+**Question 2. Does `openid` grant `orders.read` on a resource server?**
 
-Không. `openid` phục vụ OIDC authentication. Quyền API cần OAuth access token dành cho đúng resource, granted scope như `orders.read` và domain authorization ở RS.
+No. `openid` serves OIDC authentication. API access requires an OAuth access token intended for that resource, granted scopes like `orders.read`, and domain authorization at the RS.
 
-**Câu 3. Xin `openid profile email` có bắt buộc ID token chứa `name`, `email` không?**
+**Question 3. Does requesting `openid profile email` require the ID token to contain `name` and `email`?**
 
-Không. Các scope yêu cầu nhóm claims; dữ liệu có thể được trả qua UserInfo hoặc ID token tùy OP/flow/consent, và có thể vắng mặt. RP phải xử lý thiếu claims theo contract.
+No. Those scopes request claim groups; data may be returned via UserInfo or the ID token depending on OP/flow/consent, and may be omitted. The RP must handle missing claims per contract.
 
-**Câu 4. Để biết user nào đã đăng nhập, nên dùng `email` hay `iss` + `sub`?**
+**Question 4. To identify which user logged in, should you use `email` or `iss` + `sub`?**
 
-Ưu tiên **`(iss, sub)`** sau khi ID token được xác minh. Email có thể đổi hoặc trùng giữa issuers; `email_verified` không làm email thành định danh bất biến.
+Prefer **`(iss, sub)`** after verifying the ID token. Emails can change or collide across issuers; `email_verified` does not make email an immutable identifier.
 
-**Câu 5. Một UserInfo Response có `sub` khác ID token nhưng cùng email. Có được dùng không?**
+**Question 5. A UserInfo Response has a different `sub` from the ID token, yet the same email. May it be used?**
 
-Không. RP phải từ chối sử dụng UserInfo Response nếu `sub` không khớp chính xác ID token `sub` của session.
+No. The RP must reject using the UserInfo Response if `sub` does not match the session's ID token `sub` exactly.
 
-**Câu 6. `scope=openid offline_access` có bảo đảm nhận refresh token không?**
+**Question 6. Does `scope=openid offline_access` guarantee receiving a refresh token?**
 
-Không. OP/AS còn áp consent, client registration, grant/response type và security policy. RT có lifetime, rotation/sender constraint và revocation độc lập.
+No. The OP/AS still applies consent, client registration, grant/response type, and security policy. RTs have independent lifetimes, rotation/sender constraints, and revocation.
 
-**Câu 7. Khi ID token chứa `email_verified=true`, có thể tự gán role nhân viên hay admin không?**
+**Question 7. When an ID token contains `email_verified=true`, may an employee or admin role be auto-assigned?**
 
-Không. Đây là thông tin xác minh email theo OP, không phải quyền công ty/domain. RBAC/tenant cần nguồn và chính sách authorization được phê duyệt.
+No. That indicates email verification per the OP, not company/domain permissions. RBAC/tenancy requires an authoritative source and approved authorization policy.
 
-**Câu 8. `max_age` có tác dụng gì?**
+**Question 8. What does `max_age` do?**
 
-Nó yêu cầu độ mới tối đa của end-user authentication. RP phải kiểm tra `auth_time`/ngữ nghĩa OIDC phù hợp, không dùng `iat` của ID token như thời gian user vừa login.
+It specifies the maximum age of end-user authentication. The RP must check `auth_time`/appropriate OIDC semantics rather than treating the ID token's `iat` as when the user just logged in.
 
-**Câu 9. Nếu chỉ thấy `iat` vừa mới cập nhật, có chắc user vừa vượt MFA không?**
+**Question 9. If `iat` was just updated, is it certain the user just completed MFA?**
 
-Không. ID token có thể được cấp từ SSO session cũ. Để đảm bảo MFA/freshness, cần contract assurance `acr`/`amr` và thời điểm `auth_time`/`max_age`, tùy hệ thống.
+No. The ID token may have been issued from an older SSO session. Ensuring MFA/freshness requires an assurance contract (`acr`/`amr`) and `auth_time`/`max_age`, depending on the system.
 
-**Câu 10. Có thể gửi ID token OIDC làm bearer token tới API vì ID token cũng là JWT ký đúng không?**
+**Question 10. Can an OIDC ID token be sent as a bearer token to an API just because it is also a validly signed JWT?**
 
-Không. ID token có `aud` là RP/client, không phải API. RS phải yêu cầu OAuth AT đúng purpose, issuer, audience, scope, time và ACL.
+No. The ID token's `aud` is the RP/client, not the API. The RS must require an OAuth AT with the right purpose, issuer, audience, scope, time, and ACL.
 
-**Câu 11. Khi `scopes_supported` có `email`, có chắc mọi user đều có email?**
+**Question 11. When `scopes_supported` includes `email`, does every user definitely have an email?**
 
-Không. Đây chỉ là metadata năng lực; OP có thể không có dữ liệu hoặc không công bố vì consent/policy. RP phải xử lý claim vắng mặt.
+No. That is merely capability metadata; the OP may lack the data or withhold it due to consent/policy. The RP must handle missing claims.
 
-**Câu 12. Pairwise `sub` có ý nghĩa gì?**
+**Question 12. What does a pairwise `sub` mean?**
 
-OP có thể tạo `sub` khác nhau giữa các clients/sector identifiers để giảm khả năng cross-RP correlation. RP không được ghép identity giữa các sectors chỉ bằng `sub` hoặc email theo suy đoán.
+The OP can generate different `sub` values across clients/sector identifiers to reduce cross-RP correlation. RPs must not merge identities across sectors merely by guessing from `sub` or email.
 
-**Câu 13. Vì sao cần kiểm tra `aud` ở RS dù ID token/AT đều do cùng OP cấp?**
+**Question 13. Why must an RS verify `aud` even if both the ID token and AT are issued by the same OP?**
 
-Một issuer có thể cấp token cho nhiều recipients. `aud` ngăn token dành cho UserInfo/client/API A được chấp nhận tại API B, giảm token-substitution và confused-deputy risk.
+One issuer can mint tokens for many recipients. `aud` prevents a token intended for UserInfo/client/API A from being accepted at API B, mitigating token-substitution and confused-deputy risks.
 
-**Câu 14. `claims` request parameter có ép OP cung cấp `email` ngay cả khi user từ chối không?**
+**Question 14. Does the `claims` request parameter force the OP to supply `email` even if the user declines?**
 
-Không. `claims`/`essential` biểu diễn yêu cầu của client; OP vẫn phải áp data availability, consent và policy. Client phải kiểm tra kết quả thực tế và xử lý lỗi/thiếu claim đúng cách.
+No. `claims`/`essential` express a client request; the OP must still enforce data availability, consent, and policy. The client must inspect actual results and handle errors/missing claims properly.
 
-**Câu 15. Mỗi lần dùng `openid` có bắt end-user nhập lại mật khẩu không?**
+**Question 15. Does every use of `openid` force the end-user to re-enter their password?**
 
-Không. OP có thể dùng session đã xác thực; nếu cần freshness/step-up, RP phải chỉ định và xác minh `max_age`/`auth_time` hoặc assurance policy riêng.
+No. The OP may reuse an authenticated session; if freshness/step-up is needed, the RP must specify and verify `max_age`/`auth_time` or a dedicated assurance policy.
 
-## 20. Tài liệu chuẩn tham khảo
+## 20. Standard references
 
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): Authentication Request, scope `openid`, Standard Claims, `claims`, ID token, UserInfo, offline access và validation rules.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): `.well-known/openid-configuration`, issuer, JWKS, `scopes_supported`, `claims_supported` và endpoint metadata.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): Authentication Request, `openid` scope, Standard Claims, `claims`, ID token, UserInfo, offline access, and validation rules.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): `.well-known/openid-configuration`, issuer, JWKS, `scopes_supported`, `claims_supported`, and endpoint metadata.
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): `scope` syntax/semantics, authorization grants, client/AS/RS roles, access/refresh tokens.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE `S256` cho Authorization Code Flow.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth security BCP, chống token replay, refresh rotation, tránh ROPC/implicit.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp`, `iat` và JWT claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): token type/algorithm/key confusion và hướng dẫn JWT validation.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): phân biệt JWT OAuth AT và OIDC ID token theo token profile.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): giới hạn resource/audience khi xin AT.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): xin token cho resource/actor khác theo AS authorization.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi RT/AT và grants theo policy.
-- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705) và [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens.
-- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) và [Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): phân biệt OP/RP logout với token revocation.
-- [Spring Security — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login, client registration, OidcUser và ID token validation.
-- [Spring Security — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): quản lý authorized client và outbound AT.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/JWKS, audience và scope validation.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE `S256` for Authorization Code Flow.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth security BCP, preventing token replay, refresh rotation, avoiding ROPC/implicit.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp`, `iat`, and JWT claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): token type/algorithm/key confusion and JWT validation guidance.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): distinguishing JWT OAuth ATs from OIDC ID tokens by token profile.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): constraining resource/audience when requesting ATs.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): requesting tokens for another resource/actor per AS authorization.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque access tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking RTs/ATs and grants per policy.
+- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705) and [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens.
+- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) and [Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): distinguishing OP/RP logout from token revocation.
+- [Spring Security — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login, client registration, OidcUser, and ID token validation.
+- [Spring Security — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): authorized client management and outbound ATs.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/JWKS, audience, and scope validation.
 
-**Điểm cần ghi nhớ:** **`openid` là scope bắt buộc báo cho OpenID Provider rằng client đang yêu cầu OIDC authentication.** Các scope `profile`, `email`, `address`, `phone` chỉ xin nhóm user claims; `offline_access` xin quyền truy cập khi user không hiện diện nhưng không tự bảo đảm RT. **ID token** được RP xác minh để nhận diện end-user theo **`iss` + `sub`**, còn **UserInfo** phải có `sub` trùng ID token và có thể thiếu các claims đã yêu cầu. **Access token** phục vụ OAuth resource authorization với audience/scope/ACL riêng; không dùng ID token hay `openid` để vượt quyền API. Triển khai an toàn cần Code+PKCE, expected issuer, state/nonce/ID-token validation, consent và data minimization, authentication freshness, token lifecycle và kiểm tra quyền ở resource server.
+**Key takeaway:** **`openid` is the mandatory scope informing the OpenID Provider that the client is requesting OIDC authentication.** Scopes `profile`, `email`, `address`, and `phone` merely request user claim groups; `offline_access` requests access when the user is absent without guaranteeing an RT. The **ID token** is verified by the RP to identify the end-user via **`iss` + `sub`**, while **UserInfo** must return a `sub` matching the ID token and may omit requested claims. The **access token** serves OAuth resource authorization with its own audience/scope/ACLs; never use an ID token or `openid` to bypass API permissions. Secure implementation requires Code+PKCE, expected issuer, state/nonce/ID-token validation, consent and data minimization, authentication freshness, token lifecycle management, and resource-server permission checks.

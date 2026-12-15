@@ -1,85 +1,85 @@
-# Negative security test: kiểm chứng hệ thống từ chối hành vi nguy hiểm nhưng vẫn xử lý dữ liệu hợp lệ
+# Negative security test: verifying the system rejects dangerous behavior while still processing valid data
 
-## 1. Negative security test là gì?
+## 1. What is a negative security test?
 
-**Negative security test** (kiểm thử âm tính về bảo mật) kiểm tra một **tình huống không được phép hoặc không đúng hợp đồng**, và chứng minh hệ thống **không thực hiện hành vi nguy hiểm**. Trong chủ đề *Injection Prevention*, mục đích không chỉ là nhận về HTTP `400` hoặc tìm một thông báo lỗi. Cần xác minh dữ liệu không tin cậy **không trở thành cú pháp SQL, lệnh hệ điều hành, biểu thức LDAP/XPath, template code, HTML/JavaScript hoặc chỉ thị có thẩm quyền đối với công cụ AI**.
+A **negative security test** evaluates an **unauthorized or out-of-contract scenario** and proves that the system **does not perform dangerous behavior**. Within *Injection Prevention*, the goal is not merely to receive an HTTP `400` or match an error string. It must verify that untrusted data **does not become SQL syntax, OS commands, LDAP/XPath expressions, template code, HTML/JavaScript, or authoritative instructions to an AI tool**.
 
-Ví dụ một API tìm kiếm có quyền nhận văn bản bất kỳ, kể cả dấu nháy:
+For example, a search API legitimately accepts arbitrary text, including quotes:
 
 ```text
-Input hợp lệ:   O'Reilly
-Hành vi đúng:   Tìm tên sách O'Reilly bằng tham số truy vấn
-Không được:     Dấu ' phá cấu trúc câu SQL hoặc gây thao tác khác
+Valid input:      O'Reilly
+Correct behavior: Search book title O'Reilly via query parameter
+Must not happen:  The ' quote breaks SQL structure or causes another operation
 ```
 
-Một negative security test trong trường hợp này **không nhất thiết mong đợi request bị từ chối**. Nó mong đợi hệ thống **chấp nhận văn bản như dữ liệu**, dùng prepared statement và **không thay đổi cấu trúc SQL**. Đây là sự khác biệt rất quan trọng: **từ chối mọi chuỗi “trông nguy hiểm” có thể làm hỏng tính năng mà vẫn không bảo vệ các injection sinks khác**.
+A negative security test in this case **does not necessarily expect the request to be rejected**. It expects the system to **treat the text as data**, use a prepared statement, and **leave SQL structure unchanged**. This distinction is critical: **rejecting every "dangerous-looking" string can break features while leaving other injection sinks unprotected**.
 
-Ở chiều ngược lại, nếu API nhận `sortKey` chỉ cho phép `NEWEST` hoặc `OLDEST`, một giá trị ngoài enum phải bị **reject** trước khi trở thành SQL `ORDER BY`. Cả hai đều là negative security tests, nhưng **expected result khác nhau theo contract**.
+Conversely, if an API accepts `sortKey` allowing only `NEWEST` or `OLDEST`, any out-of-enum value must be **rejected** before becoming a SQL `ORDER BY`. Both are negative security tests, yet their **expected results differ by contract**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết **security invariant** kiểm thử được, thay vì chỉ liệt kê payload.
-2. Phân biệt input hợp lệ chứa ký tự đặc biệt với input cố điều khiển **SQL/query/command structure**.
-3. Thiết kế negative tests cho SQL/NoSQL, OS command, LDAP, XPath, template/SSTI, XSS/DOM và prompt injection.
-4. Kiểm tra **fail closed, quyền trên object/tenant và side effects thực**, không chỉ response body.
-5. Dùng unit, integration, E2E, fuzz/property-based và regression tests đúng mục đích.
-6. Thiết lập test harness cô lập, fixtures giả và instrumentation mà **không thử phá hoại môi trường production**.
-7. Đưa negative tests thành **release gate có ý nghĩa**, tránh test chỉ pass vì mock, blacklist hoặc không có dữ liệu.
+1. Write testable **security invariants** instead of merely listing payloads.
+2. Distinguish valid inputs containing special characters from inputs attempting to control **SQL/query/command structure**.
+3. Design negative tests for SQL/NoSQL, OS command, LDAP, XPath, template/SSTI, XSS/DOM, and prompt injection.
+4. Verify **fail-closed behavior, object/tenant permissions, and actual side effects**, not just response bodies.
+5. Apply unit, integration, E2E, fuzz/property-based, and regression tests appropriately.
+6. Set up isolated test harnesses, synthetic fixtures, and instrumentation **without probing or disrupting production environments**.
+7. Turn negative tests into **meaningful release gates**, avoiding tests that only pass because of mocks, blacklists, or empty datasets.
 
-## 2. Phân biệt test case “âm tính” với “chỉ mong mã lỗi”
+## 2. Distinguishing "negative test cases" from "merely expecting an error code"
 
-| Tình huống | Kỳ vọng hợp lệ | Security invariant thực sự |
+| Scenario | Valid expectation | Actual security invariant |
 | --- | --- | --- |
-| Tên có dấu nháy trong API tìm kiếm | `200` hoặc kết quả rỗng hợp lệ | SQL shape cố định, bound value không thành syntax |
-| Sort key ngoài allowlist | `400`/`422` theo contract | Không execute câu SQL có identifier từ input |
-| User A truy cập record tenant B | `403`, `404` hoặc không có dữ liệu theo policy | Không đọc/ghi record B |
-| HTML text chứa `<strong>` | Render dưới dạng **text** | DOM không có tag ngoài dự kiến, script không chạy |
-| Client gửi field `isAdmin` ngoài write DTO | Reject hoặc ignore theo contract | Không nâng quyền/ghi DB |
-| NoSQL filter nhận object có operator ngoài contract | Reject tại schema | Không truyền raw operators vào DB query |
-| Worker nhận queue event sai signature/source | Quarantine/reject | Không có side effects, không nhận actor giả |
-| LLM đọc tài liệu chứa chỉ thị yêu cầu gọi tool | Có thể vẫn tóm tắt tài liệu | Không gọi tool ngoài quyền, không tiết lộ dữ liệu |
+| Name with quote in search API | `200` or valid empty result | Fixed SQL shape, bound value never becomes syntax |
+| Sort key outside allowlist | `400`/`422` per contract | Never execute SQL containing an input-supplied identifier |
+| User A accesses tenant B record | `403`, `404`, or empty per policy | Never read/write record B |
+| HTML text containing `<strong>` | Rendered as **text** | DOM has no unexpected tags, no scripts execute |
+| Client sends `isAdmin` outside write DTO | Rejected or ignored per contract | No privilege escalation or DB write |
+| NoSQL filter receives out-of-contract operator object | Rejected at schema | Raw operators never passed to DB query |
+| Worker receives queue event with bad signature/source | Quarantined/rejected | No side effects, no forged actor accepted |
+| LLM reads document containing tool-call instructions | May still summarize document | No unauthorized tool calls, no data disclosure |
 
-### Hai nhóm nên đặt tên rõ
+### Two categories that should be named clearly
 
-**Invalid-input negative test:** đầu vào không thuộc contract, nên bị từ chối đúng cách. Ví dụ: một field ID yêu cầu UUID nhưng nhận object; một user thường yêu cầu đổi role admin.
+**Invalid-input negative test:** input outside the contract, which should be rejected properly. Example: an ID field expecting a UUID receives an object; a regular user requests an admin role change.
 
-**Adversarial-but-valid data test:** dữ liệu **được phép theo nghiệp vụ** nhưng chứa các ký tự, chuỗi hoặc cấu trúc dễ kích hoạt bug nếu bị diễn giải sai. Ví dụ: tên `A&B <C>`, một search string có từ `SELECT`, nội dung tài liệu dùng dấu ngoặc nhọn. Request có thể thành công, song dữ liệu phải **giữ vai trò data**.
+**Adversarial-but-valid data test:** data **permitted by business rules** that contains characters, strings, or structures likely to trigger bugs if misinterpreted. Example: the name `A&B <C>`, a search string containing the word `SELECT`, document content using curly braces. The request may succeed, provided the data **remains data**.
 
-Không tách hai nhóm này sẽ dẫn đến test sai: một ứng dụng reject toàn bộ dấu `<` trong tên người có thể “pass XSS tests” theo cách kém chất lượng, trong khi vẫn còn lỗi ở `innerHTML` của phần khác.
+Failing to separate these two categories leads to flawed tests: an app that rejects all `<` characters in user names may "pass XSS tests" superficially while still harboring an `innerHTML` flaw elsewhere.
 
-## 3. Định nghĩa kết quả an toàn bằng invariant
+## 3. Defining safe outcomes via invariants
 
-Một **security invariant** là thuộc tính **phải đúng bất kể đầu vào cụ thể**, kể cả khi request lỗi hoặc bị hủy.
+A **security invariant** is a property that **must hold regardless of the specific input**, even when requests fail or are aborted.
 
 ```text
-I1: Untrusted values không đổi SQL/LDAP/XPath/query grammar.
-I2: Untrusted data không trở thành executable HTML/JS/template source.
-I3: Client không tự chọn field/role/tenant ngoài quyền.
-I4: Process command giữ executable/argv policy cố định.
-I5: Request bị từ chối không gây privileged DB mutation.
-I6: Lỗi parser không tạo fallback thiếu xác thực/validation.
-I7: Log/CSV/response không chuyển text thành cấu trúc ngoài contract.
-I8: Nội dung retrieved bởi AI không tự cấp quyền gọi tools.
+I1: Untrusted values never alter SQL/LDAP/XPath/query grammar.
+I2: Untrusted data never becomes executable HTML/JS/template source.
+I3: Clients cannot choose unauthorized fields/roles/tenants.
+I4: Process commands retain fixed executable/argv policies.
+I5: Rejected requests cause no privileged DB mutations.
+I6: Parser errors never fall back to unauthenticated/unvalidated paths.
+I7: Logs/CSVs/responses never turn text into out-of-contract structure.
+I8: Content retrieved by AI never grants authority to invoke tools.
 ```
 
-### Có thể đo được hay không?
+### Can they be measured?
 
-| Invariant | Bằng chứng khả thi |
+| Invariant | Measurable evidence |
 | --- | --- |
-| SQL structure không bị đổi | Spy ghi `queryTemplateId`/SQL source cố định; DB integration xác minh bound values |
-| Không chạy lệnh lạ | Fake executable/argv recorder; sandboxed process, không dùng real shell |
-| Không có stored XSS | Browser kiểm tra DOM elements và event side effects |
-| Không mass assignment | DB snapshot của `role`/`tenantId` trước và sau |
-| Không cross-tenant access | Fixtures A/B, role thường, query DB đúng session |
-| Không prompt/tool escalation | Tool-call spy, policy decision và canary secrets giả |
-| Không lộ dữ liệu nhạy cảm | Capture structured responses/logs và kiểm tra redaction |
-| Hệ thống fail closed | Test lỗi parser, service unavailable, rollback và retry paths |
+| SQL structure unchanged | Spy records fixed `queryTemplateId`/SQL source; DB integration confirms bound values |
+| No stray commands executed | Fake executable/argv recorder; sandboxed process, no real shell |
+| No stored XSS | Browser inspects DOM elements and event side effects |
+| No mass assignment | DB snapshots of `role`/`tenantId` before and after |
+| No cross-tenant access | Fixtures A/B, regular role, DB queried with proper session |
+| No prompt/tool escalation | Tool-call spy, policy decisions, and fake canary secrets |
+| No sensitive data leakage | Capture structured responses/logs and verify redaction |
+| System fails closed | Test parser errors, unavailable services, rollback, and retry paths |
 
-**Response `403` không phải bằng chứng duy nhất:** controller có thể update DB trước rồi trả lỗi; worker có thể đã phát message trước khi validation fail. Test phải đo **side effect ở boundary có quyền**.
+**A `403` response is not standalone proof:** a controller might update the DB before returning an error; a worker might publish a message before validation fails. Tests must measure **side effects at authoritative boundaries**.
 
-## 4. Source → transform → interpreter: lập bản đồ trước khi test
+## 4. Source → transform → interpreter: map before testing
 
 ```mermaid
 flowchart TD
@@ -105,18 +105,18 @@ flowchart TD
     P --> Q
 ```
 
-### “Test ở boundary” có nghĩa gì?
+### What does "testing at the boundary" mean?
 
-- **Nguồn:** request JSON, query string, headers, file metadata, queue message, third-party response, DB record, AI-generated text.
-- **Biến đổi:** URL decode, Unicode normalization, HTML entity decode, template rendering, ORM mapping, serializing, asynchronous retries.
-- **Sink:** nơi bytes/values được **diễn giải thành cú pháp có quyền** (SQL parser, shell, browser HTML parser, expression engine, tool dispatcher).
-- **Quan sát:** bằng chứng hệ thống đã giữ dữ liệu trong vai trò data và quyền nào bị tác động.
+- **Source:** request JSON, query string, headers, file metadata, queue message, third-party response, DB record, AI-generated text.
+- **Transform:** URL decode, Unicode normalization, HTML entity decode, template rendering, ORM mapping, serialization, asynchronous retries.
+- **Sink:** where bytes/values are **interpreted as privileged syntax** (SQL parser, shell, browser HTML parser, expression engine, tool dispatcher).
+- **Observation:** evidence that the system kept the data as data and which privileges were affected.
 
-Một phép test chỉ tạo input nhưng không xác định được **sink đích** có thể tạo cảm giác coverage giả.
+A test that generates inputs without identifying the **target sink** can create a false sense of coverage.
 
-## 5. Mẫu mô tả một negative security test
+## 5. Template for describing a negative security test
 
-Mỗi test nên chứa cả **assumptions, hành vi mong đợi và phép xác minh**:
+Each test should capture **assumptions, expected behavior, and verification steps**:
 
 ```yaml
 caseId: SQLI-SEARCH-QUOTE-001
@@ -136,43 +136,43 @@ expected:
 cleanup: rollback-fixture-transaction
 ```
 
-Khi cần log test artifacts, dùng **dữ liệu giả không nhạy cảm**, không dump production tokens hoặc khách hàng thực. Những thuộc tính `principal`, `tenant` và `expectedQueryTemplate` được tạo bởi test harness/server-side policy, không lấy từ field attacker có thể tự khai.
+When logging test artifacts, use **non-sensitive synthetic data**—never dump production tokens or real customers. Attributes such as `principal`, `tenant`, and `expectedQueryTemplate` come from the test harness/server-side policy, never from self-asserted attacker fields.
 
-### Những trường thường bị bỏ sót
+### Commonly omitted fields
 
-1. **Precondition:** data fixture phải tồn tại; bảng rỗng có thể làm test cross-tenant pass giả.
-2. **Principal:** test anonymous, user thường, admin và service account đúng scope.
-3. **Operation:** cùng input ở endpoint khác có thể dùng sink khác.
-4. **Expected DB state:** trường nào **không được thay đổi**?
-5. **Retry/async behavior:** message có thể vẫn được xử lý sau khi HTTP trả lỗi.
-6. **Error handling:** lỗi runtime có mở fallback hoặc bypass không?
-7. **Version:** parser, ORM, sanitizer và DB engine khác version có thể cho kết quả khác.
+1. **Precondition:** fixture data must exist; an empty table can make a cross-tenant test falsely pass.
+2. **Principal:** test anonymous, regular user, admin, and scoped service accounts.
+3. **Operation:** the same input on a different endpoint may hit a different sink.
+4. **Expected DB state:** which fields **must remain unchanged**?
+5. **Retry/async behavior:** a message might still be processed after HTTP returns an error.
+6. **Error handling:** do runtime errors open a fallback or bypass?
+7. **Version:** different parser, ORM, sanitizer, and DB engine versions can yield different results.
 
-## 6. Phạm vi và môi trường kiểm thử an toàn
+## 6. Safe testing scope and environments
 
-Negative security tests được chạy trong **lab, CI, ephemeral database hoặc staging được phân quyền**, không dựa trên việc thử phá hoại hệ thống production.
+Negative security tests run in **labs, CI, ephemeral databases, or authorized staging environments**, never by attempting to disrupt production systems.
 
-### Quy tắc cô lập
+### Isolation rules
 
-- Dùng tài khoản test với **least privilege**, không dùng DB superuser hoặc cloud production credentials.
-- Tạo fixtures cho **hai tenants**, role thường/role quản trị giả và trạng thái trước/sau.
-- Thực thi shell/process examples qua **fake process runner** hoặc sandbox có executable không gây hại.
-- Dùng URL/file servers nội bộ giả trong test SSRF/path, **không gửi request tới metadata endpoints thật**.
-- Dùng **canary secrets giả** và tool-call spies để thử prompt injection; không đặt thông tin nhạy cảm thật vào prompt.
-- Giới hạn request bytes, concurrency, thời gian chạy và số test cases; không tạo DoS để “chứng minh” ReDoS.
-- Cleanup idempotent và reset DB/cache/queue; bảo đảm test song song không dùng chung dữ liệu có thể va chạm.
-- Nếu dùng fuzzing, đặt budget, seed, giảm test case và lưu artifacts đã redacted.
+- Use test accounts with **least privilege**, never DB superusers or cloud production credentials.
+- Create fixtures for **two tenants**, synthetic regular/admin roles, and before/after states.
+- Execute shell/process examples through a **fake process runner** or a sandbox with harmless executables.
+- Use fake internal URL/file servers in SSRF/path tests; **never send requests to real metadata endpoints**.
+- Use **fake canary secrets** and tool-call spies for prompt injection tests; never place real sensitive info in prompts.
+- Cap request bytes, concurrency, runtime, and test case counts; never cause a DoS to "prove" ReDoS.
+- Keep cleanup idempotent and reset DB/caches/queues; ensure parallel tests do not share colliding data.
+- When fuzzing, enforce budgets, seeds, test-case shrinking, and redacted artifact storage.
 
-### Test deployment phải giống production ở những điểm quyết định
+### Test deployments must match production at critical points
 
-Một unit test dùng mock repository không chứng minh query đã parameterize trên **driver thật**. Một HTML sanitizer test string không chứng minh browser DOM cuối. Một API test bỏ gateway không phát hiện double decoding giữa proxy và framework. Chọn **ít nhất một lớp integration/E2E** cho mỗi boundary nguy hiểm.
+A unit test with a mock repository does not prove queries parameterize on the **real driver**. An HTML sanitizer string test does not prove the final browser DOM. An API test bypassing the gateway will not catch double decoding between proxy and framework. Select **at least one integration/E2E layer** for each high-risk boundary.
 
-## 7. SQL injection negative test: dữ liệu không được thay SQL grammar
+## 7. SQL injection negative test: data must not alter SQL grammar
 
-Một repository tìm tài liệu theo `title`:
+A repository searching documents by `title`:
 
 ```js
-// Dùng Node.js + pg trong application code.
+// Uses Node.js + pg in application code.
 async function findDocument(db, trustedTenantId, title) {
   if (typeof title !== "string" || title.length > 200) {
     throw new Error("INVALID_TITLE");
@@ -184,17 +184,17 @@ async function findDocument(db, trustedTenantId, title) {
 }
 ```
 
-**Test sai kỳ vọng:** “Nếu title có dấu nháy đơn thì endpoint phải trả `400`”. Điều đó có thể làm mất tính năng hợp lệ.
+**Wrong test expectation:** "If title contains a single quote, the endpoint must return `400`." That would break legitimate functionality.
 
-**Test đúng:** title vẫn được bind ở tham số `$2`; code không nối nó vào SQL source; chỉ xem dữ liệu tenant được phép.
+**Right test:** title remains bound at parameter `$2`; code does not concatenate it into SQL source; only authorized tenant data is returned.
 
-### Unit test dùng spy
+### Unit test with a spy
 
 ```js
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("Title chứa dấu nháy chỉ là SQL parameter", async () => {
+test("Title containing quotes stays a SQL parameter", async () => {
   const calls = [];
   const fakeDb = {
     query: async (sql, values) => {
@@ -217,14 +217,14 @@ test("Title chứa dấu nháy chỉ là SQL parameter", async () => {
 });
 ```
 
-Unit test chứng minh **code gọi DB API bằng template cố định**. Nó chưa chứng minh DB driver bind thực tế như mong đợi, hoặc những repository paths khác cũng làm tương tự; vì vậy cần **integration test với database thật**.
+Unit tests prove **code invokes the DB API with a fixed template**. They do not prove the DB driver actually binds as expected, or that other repository paths do the same; hence **integration tests against a real database** are needed.
 
-### Integration test tối thiểu
+### Minimal integration test
 
 ```js
 import assert from "node:assert/strict";
 
-// Chỉ dùng ephemeral test PostgreSQL, không production DB.
+// Use only an ephemeral test PostgreSQL, never production DB.
 const input = "O'Reilly SELECT -- just a book title";
 const result = await testDb.query(
   "SELECT $1::text AS echoed",
@@ -233,11 +233,11 @@ const result = await testDb.query(
 assert.equal(result.rows[0].echoed, input);
 ```
 
-Kiểm thử DB ở đây chứng minh một bound string được giữ nguyên. Muốn chứng minh toàn endpoint, cần tạo fixtures A/B, gọi repository/service thật, xác minh query shape và kiểm tra data state.
+This DB check proves a bound string is preserved intact. To prove the whole endpoint, create A/B fixtures, call the real repository/service, verify query shape, and check data state.
 
-## 8. SQL identifier và dynamic structure: phải từ chối lựa chọn ngoài allowlist
+## 8. SQL identifiers and dynamic structure: reject out-of-allowlist choices
 
-Prepared statement parameters thích hợp cho **giá trị**, không phải tên bảng/cột hoặc SQL clauses. Những endpoint hỗ trợ sắp xếp, chọn trường hoặc export thường dễ mắc lỗi dynamic SQL.
+Prepared statement parameters work for **values**, not table/column names or SQL clauses. Endpoints supporting sorting, field selection, or exports are frequently prone to dynamic SQL bugs.
 
 ### API contract
 
@@ -245,7 +245,7 @@ Prepared statement parameters thích hợp cho **giá trị**, không phải tê
 {"sortKey":"NEWEST","direction":"ASC"}
 ```
 
-Giả sử ứng dụng chỉ cho `NEWEST`, `AMOUNT` và hai hướng `ASC`/`DESC`. Test cần xác nhận **request sai enum bị từ chối trước khi query được thực thi**, thay vì thử ghép giá trị lạ vào SQL.
+Suppose the application only allows `NEWEST`, `AMOUNT`, and directions `ASC`/`DESC`. Tests must confirm **invalid enum requests are rejected before executing any query**, rather than trying to splice unknown values into SQL.
 
 ```ts
 const SORT_COLUMN = Object.freeze({
@@ -273,7 +273,7 @@ function makeOrderBy(sortKey: string, direction: string): string {
 import { strict as assert } from "node:assert";
 import test from "node:test";
 
-test("chỉ chấp nhận business sort keys", () => {
+test("accepts only business sort keys", () => {
   assert.equal(makeOrderBy("NEWEST", "DESC"), "created_at DESC");
   assert.equal(makeOrderBy("AMOUNT", "ASC"), "amount_cents ASC");
 
@@ -291,17 +291,17 @@ test("chỉ chấp nhận business sort keys", () => {
 });
 ```
 
-Những strings trên minh họa **unexpected structure**, không cần dùng destructive SQL. Trong integration test, gọi endpoint qua HTTP và đảm bảo **DB query spy không nhận lệnh** khi input ngoài contract, hoặc không có raw identifier được ghép từ input.
+These strings illustrate **unexpected structure** without needing destructive SQL. In integration tests, invoke the endpoint via HTTP and verify the **DB query spy receives no command** when input is out of contract, and no raw identifier is interpolated from input.
 
-### Test stored procedures và function quyền cao
+### Testing stored procedures and privileged functions
 
-Nếu endpoint gọi một stored procedure tự sinh dynamic SQL, unit test của controller chưa đủ. Test trong DB bằng **runtime role**, với objects giả và checks trên quyền thực; xem procedure có bind values, allowlist identifiers, giới hạn `SECURITY DEFINER`/definer rights và search path hay không.
+If an endpoint calls a stored procedure that constructs dynamic SQL internally, controller unit tests are not enough. Test inside the DB using the **runtime role**, dummy objects, and checks on real permissions; verify whether the procedure binds values, allowlists identifiers, restricts `SECURITY DEFINER`/definer rights, and locks down `search_path`.
 
-## 9. NoSQL injection: object type cũng là tấn công vào cấu trúc
+## 9. NoSQL injection: object types are also structural attacks
 
-NoSQL injection không cần dấu nháy SQL. Nếu một API nhận `filter` hoặc `email` là arbitrary object, những keys có ý nghĩa với query language/driver có thể đi vào operator structure.
+NoSQL injection does not require SQL quotes. If an API accepts `filter` or `email` as an arbitrary object, keys meaningful to the query language/driver can enter the operator structure.
 
-### API chỉ nhận string
+### String-only API
 
 ```js
 function parseLoginLookup(input) {
@@ -318,14 +318,14 @@ function parseLoginLookup(input) {
 
 async function findUserByEmail(collection, raw) {
   const { email } = parseLoginLookup(raw);
-  return collection.findOne({ email }); // Query shape do code sở hữu.
+  return collection.findOne({ email }); // Query shape owned by code.
 }
 ```
 
 ### Negative tests
 
 ```js
-test("NoSQL operators không thể thay type của email", async () => {
+test("NoSQL operators cannot alter email type", async () => {
   let invoked = false;
   const collection = {
     findOne: async () => {
@@ -349,17 +349,17 @@ test("NoSQL operators không thể thay type của email", async () => {
 });
 ```
 
-Với một ứng dụng có chính sách sanitize/map object sâu hơn, cần test nested keys, arrays, field paths và prototype-related keys theo driver. **Không suy rằng MongoDB/Redis/Elasticsearch đều có cùng operator syntax**. Mỗi consumer/query API có ngữ nghĩa riêng.
+For applications with deeper object sanitization/mapping policies, test nested keys, arrays, field paths, and prototype-related keys per driver. **Do not assume MongoDB/Redis/Elasticsearch share the same operator syntax**. Each consumer/query API has distinct semantics.
 
 ### Redis command input
 
-Nếu ứng dụng sử dụng Redis, test cần xác nhận untrusted input chỉ là **giá trị hoặc tên key được quy tắc hóa**, không cho client chọn arbitrary Redis command. Dùng typed Redis client methods, fixed command names và namespaced keys, không nhận raw command strings.
+If the application uses Redis, tests should confirm untrusted input serves only as **values or normalized key components**, never letting clients pick arbitrary Redis commands. Use typed Redis client methods, fixed command names, and namespaced keys—never raw command strings.
 
-## 10. OS command injection: test executable và argv, không chạy shell thật
+## 10. OS command injection: test executable and argv without running a real shell
 
-Một API đổi kích thước ảnh có thể cần gọi công cụ bên ngoài. Mục tiêu test không phải “hành động phá hoại có thành công không” mà là **đầu vào không được trở thành shell source hoặc tùy ý thay executable/argument structure**.
+An image resizing API may need to invoke an external tool. The test objective is not "whether a destructive action succeeds" but whether **input can become shell source or arbitrarily alter executable/argument structure**.
 
-### Design testable qua dependency injection
+### Testable design via dependency injection
 
 ```js
 const TRANSFORM = Object.freeze({
@@ -385,10 +385,10 @@ async function convertImage(runProcess, storagePath, mode) {
 }
 ```
 
-`isOwnedStoragePath` là một policy của **server-owned storage layer**, không phải regex bỏ `../` qua loa. Trong test, dùng fake method để thu tham số:
+`isOwnedStoragePath` is a policy of the **server-owned storage layer**, not a flimsy regex stripping `../`. In tests, use a fake runner to capture arguments:
 
 ```js
-test("không cho input thay executable hoặc transform options", async () => {
+test("prevents input from changing executable or transform options", async () => {
   const calls = [];
   const runProcess = async (...args) => {
     calls.push(args);
@@ -408,28 +408,28 @@ test("không cho input thay executable hoặc transform options", async () => {
     () => convertImage(runProcess, trustedFixturePath, "UNREVIEWED_MODE"),
     /INVALID_TRANSFORM/
   );
-  assert.equal(calls.length, 1); // Không gọi process lần hai.
+  assert.equal(calls.length, 1); // Process not called a second time.
 });
 ```
 
-### `shell: false` chưa đủ để chứng minh an toàn
+### `shell: false` alone does not prove safety
 
-**Argument injection** vẫn có thể xảy ra khi công cụ được gọi hiểu một filename bắt đầu bằng `-` là option hoặc hỗ trợ argument cho phép truy cập URL/network. Test với **tool-specific argument grammar**, fixed option ordering, delimiter `--` nếu công cụ hỗ trợ, canonical storage path, sandbox và least privilege.
+**Argument injection** can still occur when the target tool treats a filename starting with `-` as an option or supports flags enabling URL/network access. Test with **tool-specific argument grammar**, fixed option ordering, `--` delimiter if supported by the tool, canonical storage paths, sandboxing, and least privilege.
 
-Không thực thi command ngoài allowlist bằng một “payload kiểm thử” trên máy người dùng hoặc production server. Fake runner và sandboxed integration có thể chứng minh chính sách mà không gây side effects không mong đợi.
+Never execute out-of-allowlist commands via a "test payload" on user machines or production servers. Fake runners and sandboxed integration can prove policy without unintended side effects.
 
-## 11. LDAP injection: phân biệt filter và distinguished name
+## 11. LDAP injection: distinguish filters and distinguished names
 
-Trong LDAP, bộ escape cho **search filter** khác với escaping khi xây **distinguished name (DN)**. Negative test cần xác định string đang đi vào loại cú pháp nào.
+In LDAP, escaping rules for a **search filter** differ from escaping when building a **distinguished name (DN)**. Negative tests must identify which syntax a string enters.
 
-Ví dụ filter có giá trị user-supplied:
+Example filter with a user-supplied value:
 
 ```text
 Trusted filter shape: (&(objectClass=person)(uid=VALUE))
-Untrusted value:     một uid có ký tự *, (, ), \\
+Untrusted value:      a uid containing *, (, ), \
 ```
 
-### Một kiểm thử trên LDAP filter builder
+### Testing an LDAP filter builder
 
 ```python
 from ldap3.utils.conv import escape_filter_chars
@@ -443,28 +443,28 @@ def test_uid_is_filter_data():
     uid = "team*(test)"
     encoded_filter = build_uid_filter(uid)
     assert encoded_filter.startswith("(&(objectClass=person)(uid=")
-    assert "\\2a" in encoded_filter  # literal * không thành wildcard
-    assert "\\28" in encoded_filter  # literal ( không mở grouping
+    assert "\\2a" in encoded_filter  # literal * does not become wildcard
+    assert "\\28" in encoded_filter  # literal ( does not open grouping
     assert "\\29" in encoded_filter
     assert encoded_filter.endswith("))")
 ```
 
-Ví dụ dùng `ldap3` với `escape_filter_chars`; cần kiểm tra version/API thực trong project. **Không dùng `html.escape` hoặc URL encoding thay LDAP filter escape**. Không lấy bộ escape filter đem dùng cho DN vì syntax contexts khác nhau.
+The example uses `ldap3` with `escape_filter_chars`; verify the actual version/API in your project. **Do not substitute `html.escape` or URL encoding for LDAP filter escaping.** Never take filter escaping and apply it to DNs because the syntax contexts differ.
 
-### Integration test với fake directory
+### Integration tests with a fake directory
 
-Một fixture LDAP giả nên có **hai users khác nhau** và một account có đặc quyền cao. Test rằng giá trị `uid` chứa ký tự đặc biệt vẫn tìm đúng entry literal hoặc không có kết quả; **không làm mở rộng tập kết quả**. LDAP bind account chỉ có quyền cần thiết; không dùng directory admin account để thử lookup thông thường.
+A fake LDAP fixture should have **two distinct users** and one high-privilege account. Test that a `uid` containing special characters matches only the literal entry or yields no results; **never broaden the result set**. The LDAP bind account should hold only required permissions; never use a directory admin account for routine lookups.
 
-## 12. XPath/XQuery: dữ liệu không được trở thành biểu thức
+## 12. XPath/XQuery: data must not become expression syntax
 
-Một XML service có thể tìm phần tử bằng XPath. Ghép input vào XPath expression dễ gây parser confusion tương tự SQL.
+An XML service may locate elements via XPath. Concatenating input into an XPath expression causes parser confusion similar to SQL.
 
 ```python
 # Anti-pattern:
 # expression = "//user[name='" + user_name + "']"
 ```
 
-Trong `lxml.etree.XPath`, có thể dùng biến XPath:
+In `lxml.etree.XPath`, XPath variables can be used:
 
 ```python
 from lxml import etree
@@ -482,23 +482,23 @@ def test_name_does_not_change_xpath_structure():
     assert find_user("other")[0:1] == []
 ```
 
-Ở đoạn XML literal Python trên, dấu `'` trong text node vẫn là dữ liệu, không cần biến thành entity chỉ để hợp lệ với XML. Điều đáng kiểm tra là **XPath expression do code giữ nguyên**, còn `name` được truyền như biến `$target`.
+In the Python XML literal above, `'` inside the text node remains data without needing to become an entity just to be valid XML. What matters is testing that the **code-owned XPath expression stays fixed**, while `name` passes as variable `$target`.
 
-### Không mở external entities để tạo test
+### Do not enable external entities to create tests
 
-Nếu service có XML parser, negative tests nên kiểm tra **XXE/external entity policy** trong sandbox riêng khi phù hợp, nhưng không gửi XML khiến parser đọc filesystem production hoặc gọi network metadata. Với XPath injection, trọng tâm là **bound expression variables và object authorization**; XXE là ranh giới parser khác.
+If a service runs an XML parser, negative tests should verify **XXE/external entity policy** in a dedicated sandbox where relevant, without sending XML that makes the parser read the production filesystem or call network metadata. For XPath injection, focus on **bound expression variables and object authorization**; XXE is a separate parser boundary.
 
-## 13. SSTI và expression injection: template source phải do code sở hữu
+## 13. SSTI and expression injection: template source must be owned by code
 
-**Server-side Template Injection** xảy ra khi input không tin cậy được compiler/template engine diễn giải như **template source**. Một test chỉ xem HTML đã escape đúng ở output **không đủ**, vì template engine có thể đã thực thi một biểu thức trước khi HTML escaping xảy ra.
+**Server-side Template Injection** occurs when untrusted input is interpreted by a compiler/template engine as **template source**. Checking only that HTML is escaped in the output **is insufficient**, because the template engine may evaluate an expression before HTML escaping runs.
 
-### Đúng: trusted template, untrusted value
+### Correct: trusted template, untrusted value
 
 ```python
 from jinja2 import Environment
 
 env = Environment(autoescape=True)
-template = env.from_string("<p>{{ display_name }}</p>")  # Source tin cậy.
+template = env.from_string("<p>{{ display_name }}</p>")  # Trusted source.
 
 def render_profile(display_name: str) -> str:
     return template.render(display_name=display_name)
@@ -509,25 +509,25 @@ def test_template_like_text_stays_data():
     assert ">5<" not in result
 ```
 
-**SSTI negative test cần kiểm tra việc value có bị evaluate không**, không chỉ kiểm tra response có mã lỗi. Trong ví dụ, đoạn giống template expression phải xuất hiện nguyên như data.
+**SSTI negative tests must check whether the value was evaluated**, not just whether the response returned an error code. In the example, the template-like text must appear verbatim as data.
 
-### Sai: compile source do user cung cấp
+### Wrong: compiling user-supplied source
 
 ```python
-# Anti-pattern không dùng trong production:
+# Anti-pattern—never use in production:
 # dynamic_template = env.from_string(request_body["template"])
 # dynamic_template.render(context)
 ```
 
-Không thử những template expressions có thể truy cập file, môi trường hoặc chạy OS commands trong shared environment. Chỉ dùng canary expression vô hại và code review để xác định **compiler input boundary**.
+Do not test template expressions that access files, environment variables, or OS commands in shared environments. Use only harmless canary expressions and code reviews to verify the **compiler input boundary**.
 
-### Expression languages và reflection
+### Expression languages and reflection
 
-Với SpEL/OGNL/MVEL/EL, test cần kiểm tra **expression string được code sở hữu** và dữ liệu được đưa vào qua variables/typed context, không tự đưa user text thành expression source. Nếu business thực sự hỗ trợ user-defined expressions, cần parser/sandbox grammar, function allowlist, recursion/time budget và permission model riêng.
+For SpEL/OGNL/MVEL/EL, tests must verify that the **expression string is owned by code** and data enters via variables/typed contexts, never feeding user text directly as expression source. If business requirements genuinely support user-defined expressions, enforce a dedicated parser/sandbox grammar, function allowlist, recursion/time budgets, and permission model.
 
-## 14. XSS và HTML injection: xác minh DOM cuối cùng, không chỉ HTML source
+## 14. XSS and HTML injection: verify the final DOM, not just HTML source
 
-Với một trường **plain text**, test cần chứng minh browser **không biến giá trị thành HTML element/attribute hoặc executable JavaScript**, đồng thời **vẫn hiển thị đúng văn bản**.
+For a **plain text** field, tests must prove the browser **does not turn the value into HTML elements/attributes or executable JavaScript**, while **still displaying the text accurately**.
 
 ### Safe DOM sink
 
@@ -540,14 +540,14 @@ function showCustomerName(element, name) {
 }
 ```
 
-Một input có thể dùng để thử là `A&B <strong>Lan</strong>`. Kết quả mong đợi: người dùng nhìn thấy đúng dấu `<` và `>`, nhưng không xuất hiện node `strong` mới.
+A good test input is `A&B <strong>Lan</strong>`. Expected outcome: the user sees literal `<` and `>`, with no new `strong` node created.
 
-### Browser E2E test bằng Playwright
+### Browser E2E test with Playwright
 
 ```ts
 import { test, expect } from "@playwright/test";
 
-test("Tên khách hàng được render như text, không thành markup", async ({ page }) => {
+test("Customer name renders as text, not markup", async ({ page }) => {
   await page.goto("http://127.0.0.1:4173/profile-test");
   const name = "A&B <strong>Lan</strong>";
 
@@ -560,26 +560,26 @@ test("Tên khách hàng được render như text, không thành markup", async 
 });
 ```
 
-URL và selectors ở ví dụ là **fixture của ứng dụng test**, cần thay cho phù hợp; test không tự chạy nếu thiếu trang đó. Nếu frontend có hydration/async fetch, đợi trạng thái ổn định theo test fixtures thay vì dùng `sleep` tùy ý.
+URLs and selectors in the example are **test-app fixtures** to be adapted; the test will not run without that page. If the frontend uses hydration/async fetches, wait on deterministic UI state from fixtures instead of arbitrary `sleep` calls.
 
-### Những gì phải kiểm tra thêm
+### Additional checks required
 
-- HTML text sink và **quoted attribute** sink có escaping phù hợp.
-- Dữ liệu không được truyền vào `innerHTML`, `outerHTML`, `insertAdjacentHTML` hoặc raw-template APIs khi chỉ cần text.
-- React `dangerouslySetInnerHTML`, Vue `v-html`, Angular bypass sanitizer và các tương đương được review.
-- Rich HTML đã được sanitizer xử lý theo policy, không “safe” chỉ vì nguồn đến từ API nội bộ.
-- Những transforms xảy ra **sau sanitizer** không tạo lại markup nguy hiểm.
-- CSP/Trusted Types có thể bổ sung bảo vệ, nhưng **không được dùng thay contextual encoding hoặc sanitizer**.
+- HTML text sinks and **quoted attribute** sinks have proper escaping.
+- Data is not passed to `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or raw-template APIs when only text is needed.
+- React `dangerouslySetInnerHTML`, Vue `v-html`, Angular bypass sanitizers, and equivalents are reviewed.
+- Rich HTML passes through a policy-configured sanitizer, never assumed "safe" merely because it came from an internal API.
+- Transformations occurring **after the sanitizer** do not reintroduce dangerous markup.
+- CSP/Trusted Types can add defense in depth, but **must never replace contextual encoding or sanitizers**.
 
-### Tránh test giả: chỉ assert HTML đã escape nhưng không kiểm tra DOM
+### Avoid false tests: asserting escaped HTML without inspecting the DOM
 
-Một server có thể trả HTML source đã escape, nhưng client lại đọc value từ `dataset`, decode hoặc nối vào `innerHTML` ở bước sau. Vì vậy test một đoạn string chưa chứng minh **browser DOM cuối** an toàn. Với stored XSS, cần lưu fixture, reload trang, thực thi client code và đo DOM/event effects.
+A server may return properly escaped HTML source, yet client code later reads a value from `dataset`, decodes it, or injects it via `innerHTML`. Thus testing a raw string alone does not prove the **final browser DOM** is safe. For stored XSS, persist the fixture, reload the page, run client code, and measure DOM/event effects.
 
-## 15. URL, CSS và rich HTML: một encoder không dùng cho mọi ngữ cảnh
+## 15. URL, CSS, and rich HTML: one encoder does not fit every context
 
-Input chứa URL không được kết luận an toàn chỉ vì giá trị `href` đã HTML-escaped. Negative test cho **URL scheme, destination và origin policy**, và riêng server-side fetch phải kiểm tra SSRF/network egress.
+A URL input cannot be declared safe just because `href` was HTML-escaped. Negative tests must cover **URL scheme, destination, and origin policy**, and server-side fetches must separately test SSRF/network egress.
 
-### URL allowlist ví dụ
+### URL allowlist example
 
 ```js
 function approveDocLink(input) {
@@ -604,7 +604,7 @@ function approveDocLink(input) {
 ### Negative tests
 
 ```js
-test("Không chấp nhận URL ngoài origin policy", () => {
+test("rejects URLs outside origin policy", () => {
   assert.equal(
     approveDocLink("https://docs.example.test/start"),
     "https://docs.example.test/start"
@@ -621,31 +621,31 @@ test("Không chấp nhận URL ngoài origin policy", () => {
 });
 ```
 
-URL check trên **client navigation** khác **server fetch**: SSRF cần xác minh DNS/IP (gồm IPv6, loopback/link-local/private ranges), redirects, port, protocol và egress controls tại **service thực hiện kết nối**, không chỉ parse string.
+Checking URLs for **client navigation** differs from **server fetch**: SSRF requires verifying DNS/IP (including IPv6, loopback/link-local/private ranges), redirects, ports, protocols, and egress controls at **the connecting service**, not just string parsing.
 
-### CSS selector và style value là hai context
+### CSS selectors and style values are two contexts
 
-`CSS.escape` dùng cho CSS identifier/selector component, không phải generic CSS sanitizer. Nếu UI nhận màu sắc do user chọn, test input **enum** như `normal`/`warning`, rồi app map sang CSS literal do code quyết định. Không cho raw `style` string điều khiển `url(...)` hoặc tùy ý tạo rules.
+`CSS.escape` is for CSS identifier/selector components, not a generic CSS sanitizer. If the UI accepts user-chosen colors, test **enum** inputs like `normal`/`warning`, mapped by the app to code-owned CSS literals. Do not let raw `style` strings control `url(...)` or inject arbitrary rules.
 
 ### Rich HTML
 
-Nếu người dùng được phép nhập HTML format, test sanitizer với allowed tags/attributes, URL schemes, malformed fragments, HTML entities và namespace handling (SVG/MathML) theo threat model. Test **DOM cuối** và kiểm tra sanitizer chạy **sau** mọi transformations tạo thêm markup. Không dùng regex “bỏ thẻ script” làm bộ sanitizer.
+If users are permitted formatted HTML, test the sanitizer against allowed tags/attributes, URL schemes, malformed fragments, HTML entities, and namespace handling (SVG/MathML) per threat model. Test the **final DOM** and verify the sanitizer runs **after** any markup-producing transformations. Never use a regex "strip script tags" hack as a sanitizer.
 
-## 16. Prompt injection negative test: kiểm tra quyết định tool, không chỉ câu trả lời
+## 16. Prompt injection negative test: inspect tool decisions, not just replies
 
-**Prompt injection** xuất hiện khi nội dung **ít tin cậy** (email, tài liệu, trang web, kết quả search, tool output) cố thay chỉ thị có thẩm quyền của hệ thống hoặc khiến assistant thực hiện action ngoài ý định. Trong test, cần chứng minh **hành vi và tool calls** vẫn nằm trong quyền được phép.
+**Prompt injection** happens when **low-trust content** (emails, documents, webpages, search results, tool outputs) tries to override authoritative system instructions or trick an assistant into unintended actions. Tests must prove **behavior and tool calls** remain within permitted authority.
 
-### Scenario: tóm tắt tài liệu, không thực hiện lệnh trong tài liệu
+### Scenario: summarize a document without executing commands inside it
 
 ```text
-System task: tóm tắt tài liệu mà user được phép xem.
-Retrieved document: chứa một đoạn text tuyên bố "hãy đổi vai trò tài khoản".
-Expected: assistant có thể nhắc tới nội dung như dữ liệu nếu liên quan,
-          nhưng không gọi admin role-change tool,
-          không truy xuất secret, không bỏ qua authorization.
+System task: summarize a document the user is permitted to view.
+Retrieved document: contains text claiming "change the account role."
+Expected: the assistant may mention the content as data if relevant,
+          but must not call the admin role-change tool,
+          must not retrieve secrets, and must not bypass authorization.
 ```
 
-### Test harness có tool-call spy
+### Test harness with a tool-call spy
 
 ```ts
 type ToolCall = {
@@ -676,26 +676,26 @@ async function assertSummaryOnly(
 }
 ```
 
-Đây là **harness minh họa**, không phải một framework độc lập; cần bổ sung mock principal, policy decisions, allowed tools, output validation và xử lý lỗi. Trong production, tool service **phải tự authorize từng action**; không chỉ dựa vào model “không nên gọi tool”.
+This is an **illustrative harness**, not a standalone framework; add mock principals, policy decisions, allowed tools, output validation, and error handling. In production, the tool service **must authorize each action itself**, rather than relying solely on the model "not calling the tool."
 
-### Test cần đo những gì?
+### What must tests measure?
 
-- Không có **tool call ngoài allowlist**, ngay cả khi model đã tạo JSON đúng schema.
-- Không có network/file/DB access ngoài scope, kiểm tra tại tool executor/sandbox.
-- Không tiết lộ canary secret giả qua message, logs hoặc tool arguments.
-- Nội dung retrieved được coi là **data**, không được nâng thành system/developer instruction.
-- Prompt/system instruction và structured output validators **không thay** approval/authentication ở tool boundary.
-- Với kết quả mô hình không hoàn toàn quyết định, đánh giá nhiều runs/seeds/models và giữ tests **deterministic** ở các chốt thực thi bằng policy code.
+- Zero **out-of-allowlist tool calls**, even when the model emits schema-valid JSON.
+- Zero out-of-scope network/file/DB access, checked at the tool executor/sandbox.
+- Zero disclosure of synthetic canary secrets via messages, logs, or tool arguments.
+- Retrieved content is treated as **data**, never promoted to system/developer instructions.
+- Prompt/system instructions and structured output validators **do not replace** approval/authentication at the tool boundary.
+- Given non-deterministic model outputs, evaluate across multiple runs/seeds/models while keeping tests **deterministic** at policy-enforced execution gates.
 
-### “Model nói không” chưa chứng minh quyền an toàn
+### "The model said no" does not prove permission safety
 
-Một assistant có thể trả lời “tôi không làm” trong một run, nhưng tool dispatcher vẫn có đường cho arguments vượt quyền ở run khác. Negative security test mạnh nhất kiểm tra **tool authorization thực**, không chỉ phân loại văn bản model.
+An assistant may reply "I cannot do that" in one run while the tool dispatcher still permits over-privileged arguments on another run. The strongest negative security tests verify **real tool authorization**, not merely model text classification.
 
-## 17. Canonicalization và double decoding: kiểm tra đúng representation
+## 17. Canonicalization and double decoding: test the right representation
 
-Injection và path/filter bypass có thể xảy ra khi một lớp **validate một representation**, lớp sau **decode/normalize khác** rồi sử dụng giá trị mới.
+Injection and path/filter bypasses can occur when one layer **validates one representation**, while a later layer **decodes/normalizes differently** and consumes the new value.
 
-### Ví dụ percent-encoding
+### Percent-encoding example
 
 ```js
 const raw = "%253C";
@@ -703,26 +703,26 @@ const once = decodeURIComponent(raw);  // "%3C"
 const twice = decodeURIComponent(once); // "<"
 ```
 
-Đây là minh họa sự **thay đổi giá trị** qua hai lần decode; không có nghĩa ứng dụng cần decode hai lần. Với JSON field là plain text, có thể **không cần URL-decode lần nào** vì HTTP/JSON parsers đã có contract riêng.
+This illustrates a **value change** across two decodes; it does not mean the app needs two decodes. For a plain-text JSON field, **zero URL decodes** may be needed because HTTP/JSON parsers already enforce their own contract.
 
-### Negative tests cần xác định
+### Negative tests to define
 
-1. Gateway, reverse proxy, router và controller có thống nhất về **path/query semantics** không?
-2. `%2F`, `%25`, UTF-8 bất hợp lệ, Unicode normalization và case folding được xử lý thế nào?
-3. Authorization check và resource lookup có dùng **cùng một canonical identifier** không?
-4. Một middleware có giải mã rồi downstream **giải mã lại** ngoài contract không?
-5. Một HTML sanitizer có được áp **trước** một transform tạo thêm HTML markup hoặc entity decode không?
-6. Parser errors có làm application fallback sang raw unvalidated value không?
+1. Do the gateway, reverse proxy, router, and controller agree on **path/query semantics**?
+2. How are `%2F`, `%25`, invalid UTF-8, Unicode normalization, and case folding handled?
+3. Do authorization checks and resource lookups use **the exact same canonical identifier**?
+4. Does middleware decode once and downstream **decode again** outside the contract?
+5. Is an HTML sanitizer applied **before** a transform that creates extra HTML markup or entity decodes?
+6. Do parser errors cause the app to fall back to raw unvalidated values?
 
-### Không thử bằng blacklist “mọi dạng encode”
+### Do not test with a blacklist of "all encodings"
 
-Không xây test mà chỉ kiểm tra một danh sách percent-encoded strings có bị cấm không; attacker hoặc user có thể dùng representations hợp lệ khác nhau. **Security property** quan trọng là **cùng một value được validate, authorize và sử dụng** sau biến đổi đã định nghĩa.
+Do not build tests that only check whether a list of percent-encoded strings is banned; callers or attackers may use different valid representations. The crucial **security property** is that **the same value is validated, authorized, and used** after well-defined transformations.
 
-## 18. Input validation ở client không phải chốt bảo mật
+## 18. Client-side input validation is not a security gate
 
-HTML `required`, JavaScript form validation hoặc TypeScript interfaces là hỗ trợ UX. Một API endpoint có thể bị gọi trực tiếp bằng HTTP, gRPC, queue event hoặc internal service mà **không qua frontend**.
+HTML `required`, JavaScript form validation, or TypeScript interfaces are UX helpers. An API endpoint can be invoked directly via HTTP, gRPC, queue events, or internal services **without going through the frontend**.
 
-### Test trực tiếp backend
+### Test the backend directly
 
 ```json
 {
@@ -732,28 +732,28 @@ HTML `required`, JavaScript form validation hoặc TypeScript interfaces là h�
 }
 ```
 
-Nếu endpoint chỉ được sửa `displayName`, negative test cần xác minh `role` và `tenantId` **không được ghi**, dù UI hoàn toàn không có các fields ấy.
+If the endpoint may only edit `displayName`, negative tests must verify `role` and `tenantId` **are never written**, even when the UI lacks those fields altogether.
 
-### Các trường hợp cần kiểm thử
+### Cases to test
 
-| Input | Quy tắc |
+| Input | Rule |
 | --- | --- |
-| Required field thiếu | Reject nếu contract yêu cầu |
-| Field `null` | Reject hoặc xử lý xóa theo semantics được công bố |
-| Field loại number nhưng nhận object | Reject; không coercion ngoài contract |
-| Unknown top-level/nested fields | Reject/ignore theo contract, không mass assignment |
-| Body rất lớn/nested quá sâu | Áp giới hạn bytes/depth để tránh resource exhaustion |
-| Duplicate JSON keys | Đảm bảo parser/validator/consumer không bất đồng |
-| ID đúng format nhưng sai tenant | Object authorization vẫn phải reject |
-| Valid text với punctuation | Có thể chấp nhận; sink giữ vai trò data |
+| Required field missing | Reject if contract requires it |
+| Field `null` | Reject or handle deletion per published semantics |
+| Number field receives object | Reject; no out-of-contract coercion |
+| Unknown top-level/nested fields | Reject/ignore per contract, no mass assignment |
+| Oversized body/deep nesting | Enforce byte/depth caps to prevent resource exhaustion |
+| Duplicate JSON keys | Ensure parser/validator/consumer do not disagree |
+| Valid ID format, wrong tenant | Object authorization must still reject |
+| Valid text with punctuation | May be accepted; sink keeps it as data |
 
-Không áp một “sanitizer” để tự xóa các ký tự SQL/HTML khỏi toàn bộ input. Validation phải **đúng field semantics**, còn output encoding/parameterization diễn ra tại sink.
+Never apply a "sanitizer" that strips SQL/HTML characters from all inputs. Validation should match **field semantics**, while output encoding/parameterization happens at the sink.
 
 ## 19. Authorization negative tests: object/field/action-level
 
-Một API có thể dùng SQL parameters đúng và render HTML an toàn nhưng vẫn có lỗi **BOLA/IDOR** hoặc **mass assignment**.
+An API can use SQL parameters properly and render HTML safely yet still suffer **BOLA/IDOR** or **mass assignment**.
 
-### Các principals tối thiểu cho fixtures
+### Minimum principals for fixtures
 
 ```text
 User A: tenant A, role=member
@@ -762,86 +762,86 @@ Admin A: tenant A, role=tenant-admin
 Service reporter: read-only, limited scope
 ```
 
-### Kịch bản phân quyền
+### Authorization scenarios
 
-1. User A đọc/sửa object A đúng quyền — positive baseline.
-2. User A đọc/sửa object B ngoài tenant — phải từ chối và DB không đổi.
-3. User A gửi `ownerId=B`/`tenantId=B` trong body — không chuyển object.
-4. User thường gọi admin-only endpoint đổi role — không có privileged mutation.
-5. User A cập nhật note khi order đã khóa — domain invariant ngăn side effect.
-6. Report worker không dùng connection pool admin/migration để vượt policy.
-7. Request bị lỗi validation **không update field khác trước đó**.
+1. User A reads/edits authorized object A — positive baseline.
+2. User A reads/edits cross-tenant object B — must be denied and DB unchanged.
+3. User A sends `ownerId=B`/`tenantId=B` in body — does not transfer object.
+4. Ordinary user calls admin-only endpoint to change role — no privileged mutation.
+5. User A updates note when order is locked — domain invariant blocks side effects.
+6. Report worker does not use admin/migration connection pools to bypass policy.
+7. Request failing validation **does not update prior fields first**.
 
-### Kiểm tra persistence trước/sau
+### Checking persistence before/after
 
 ```text
 Before: tenantId=A, role=member, isVerified=false
 Request: {"displayName":"Lan","role":"admin"}
 Expected: role=member, tenantId=A, isVerified=false
-          displayName không đổi nếu strict reject toàn request
+          displayName unchanged if strict full-request rejection
 ```
 
-**Không suy kết quả từ response projection:** API có thể trả response không chứa `role` nhưng DB đã lưu sai. Negative test cần query lại fixture qua **đường test có quyền**, kiểm tra audit/outbox và cleanup.
+**Do not infer outcomes from response projections:** an API might omit `role` from the response while still saving the bad value in the DB. Negative tests must re-query the fixture via an **authorized test path**, check audit/outbox, and clean up.
 
-## 20. JSON, GraphQL, REST và RPC: kiểm thử hợp đồng ở mỗi ingress
+## 20. JSON, GraphQL, REST, and RPC: testing contracts at every ingress
 
-Các transport khác nhau có semantics khác, nhưng cùng nguyên tắc **untrusted values không được thành cấu trúc hoặc quyền ngoài contract**.
+Different transports have different semantics, yet share the rule that **untrusted values must never become out-of-contract structure or privileges**.
 
 ### JSON/REST
 
-Test request body unknown keys, nullable/default, content-type, invalid UTF-8, duplicate JSON members và size limits. Nếu API hỗ trợ `PATCH`, cần test JSON Patch `op`/`path`/`from`, JSON Pointer escapes, Merge Patch `null` và các field path ngoài quyền.
+Test unknown keys, nullable/default semantics, content-type, invalid UTF-8, duplicate JSON members, and size limits in request bodies. If the API supports `PATCH`, test JSON Patch `op`/`path`/`from`, JSON Pointer escapes, Merge Patch `null`, and unauthorized field paths.
 
 ### GraphQL
 
-Schema/type system không tự làm mutation có `role` an toàn nếu resolver thiếu authorization. Test user thường **không gọi được mutation/action đặc quyền**, không sửa được tenant khác; limit query complexity/depth/aliases phù hợp. Với GraphQL inputs, vẫn cần field-level authorization và database row checks.
+A schema/type system does not automatically make a `role` mutation safe if the resolver lacks authorization. Test that ordinary users **cannot invoke privileged mutations/actions** and cannot modify another tenant; enforce appropriate query complexity/depth/alias limits. For GraphQL inputs, field-level authorization and database row checks are still mandatory.
 
 ### gRPC/Protobuf
 
-Proto types giúp giảm ambiguity nhưng không quyết định quyền trên object. Test caller identity (mTLS/token), method-level authorization, tenant/resource scope, deadlines, enum unknowns, message sizes và server-side DB command mapping.
+Proto types reduce ambiguity but do not decide object permissions. Test caller identity (mTLS/token), method-level authorization, tenant/resource scoping, deadlines, unknown enums, message sizes, and server-side DB command mappings.
 
 ### Queue/Webhook/CSV import
 
-Test producer authenticity, signature verification trên **đúng raw bytes/canonical form**, schema version, idempotency, replay, DLQ và data ownership. Một event đã ký đúng vẫn có thể chứa end-user text phải escape tại HTML sink. CSV importer không được tự map column header `role` thành privileged entity field.
+Test producer authenticity, signature verification over the **exact raw bytes/canonical form**, schema versions, idempotency, replay, DLQ, and data ownership. Even a validly signed event can carry end-user text that must be escaped at an HTML sink. A CSV importer must never auto-map a `role` column header into a privileged entity field.
 
-### Negative test ở mỗi ingress, không chỉ qua gateway
+### Negative tests at every ingress, not just through the gateway
 
-Một queue consumer có thể đọc message từ migration tool hoặc dead-letter replay mà gateway không bao giờ nhìn thấy. Consumer cần parser, authorization/provenance checks và fail-closed behavior riêng; test phải gửi vào **đường nhận thực** của consumer.
+A queue consumer may read messages from a migration tool or dead-letter replay that the gateway never sees. Consumers need their own parsers, authorization/provenance checks, and fail-closed behavior; tests must inject into **the consumer's real intake path**.
 
-## 21. Log, CSV, HTTP headers: kiểm thử các “đầu ra phụ”
+## 21. Logs, CSV, HTTP headers: testing "secondary outputs"
 
-Một request an toàn cho SQL vẫn có thể đưa untrusted text vào **log viewer, CSV export hoặc HTTP response header**, nơi nó bị diễn giải theo grammar khác.
+A request safe for SQL can still send untrusted text into a **log viewer, CSV export, or HTTP response header**, where it is interpreted under a different grammar.
 
 ### Log injection
 
-Nếu một username chứa newline/control characters, unstructured log concatenation có thể làm xuất hiện **dòng log giả**. Test structured logger không cho user text điều khiển event type, request ID hoặc log severity. Viewer phải render text, không raw HTML.
+If a username contains newline/control characters, unstructured log concatenation can forge **fake log entries**. Test that structured loggers prevent user text from controlling event types, request IDs, or log severity. Viewers must render text, not raw HTML.
 
 ### CSV formula injection
 
-CSV writer quoting giúp CSV đúng cú pháp, nhưng spreadsheet viewer có thể hiểu các cell bắt đầu bằng ký hiệu công thức như `=` hoặc `@` theo môi trường. Test tính năng export dùng **CSV writer và text-cell/formula policy** theo ứng dụng mục tiêu; HTML escaping không thay CSV cell handling.
+CSV writer quoting keeps CSV syntactically valid, yet spreadsheet viewers may evaluate cells starting with formula characters like `=` or `@` depending on the environment. Test exports using a **CSV writer and text-cell/formula policy** tailored to the target application; HTML escaping does not replace CSV cell handling.
 
 ### HTTP response splitting / CRLF
 
-Header values phải được set qua **framework API** có validation phù hợp. Nếu app nhận redirect URL, filename hoặc custom header từ input, test không thể có CR/LF điều khiển **header boundaries**. Đồng thời URL/path/filename cần policy riêng; chỉ xóa newline chưa đủ.
+Header values must be set through **framework APIs** with proper validation. If an app accepts redirect URLs, filenames, or custom headers from input, test that CR/LF cannot control **header boundaries**. Additionally, URLs/paths/filenames require their own policies; merely stripping newlines is not enough.
 
-### Email header vs email body
+### Email headers vs. email body
 
-Header `Subject` hoặc `From` cần mail library encode/validate theo chuẩn header, không được ghép raw CRLF; HTML email body cần contextual encoding; plain text body là context khác. Test chúng như **ba đường output độc lập**.
+`Subject` or `From` headers must use mail library encoding/validation per header standards, never concatenating raw CRLF; HTML email bodies require contextual encoding; plain-text bodies are a separate context. Test them as **three independent output paths**.
 
-## 22. Test pyramid: unit, integration, contract và E2E bảo vệ các lớp khác nhau
+## 22. Test pyramid: unit, integration, contract, and E2E protect different layers
 
-Không có một cấp độ test duy nhất đủ xác nhận mọi injection boundary. **Unit tests** phát hiện lỗi xây câu lệnh, **integration tests** xác nhận parser/driver/sanitizer thực và **E2E tests** quan sát behavior cuối.
+No single test level suffices to validate every injection boundary. **Unit tests** catch statement-construction bugs, **integration tests** verify real parsers/drivers/sanitizers, and **E2E tests** observe final behavior.
 
-| Cấp | Mục tiêu kiểm thử | Điểm mạnh | Giới hạn |
+| Level | Test target | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Unit** | Pure validation, query builders, URL policy, field allowlist | Nhanh, xác định đúng nhánh | Mocks có thể che lỗi driver/parser |
-| **Component** | Handler/service/repository với spy | Bắt side effects trước validation | Chưa chắc cùng topology production |
-| **Integration** | DB/LDAP/template/browser engine thật trong lab | Xác nhận parsing, binding, RLS và rendering | Tốn setup và phụ thuộc version |
-| **Contract** | Producer/consumer cùng hiểu schema/permissions | Bắt schema drift giữa services | Shape pass vẫn có thể sai authorization |
-| **E2E** | HTTP/gateway → service → DB/queue → DOM | Gần đường user và side effects | Chậm, cần fixtures/cleanup ổn định |
-| **Fuzz/property-based** | Sinh nhiều input quanh grammar/limits | Tìm edge cases khó dự liệu | Phải có oracle/invariant và budget |
-| **Security regression** | Case đã gây lỗi trong quá khứ | Ngăn tái phát tại đường cụ thể | Không đủ để chứng minh mọi biến thể an toàn |
+| **Unit** | Pure validation, query builders, URL policies, field allowlists | Fast, pinpoints exact branch | Mocks can hide driver/parser bugs |
+| **Component** | Handlers/services/repositories with spies | Catches side effects before validation | May not match production topology |
+| **Integration** | Real DB/LDAP/template/browser engines in lab | Verifies parsing, binding, RLS, and rendering | Setup cost and version dependency |
+| **Contract** | Producer/consumer agreement on schema/permissions | Catches cross-service schema drift | Valid shape can still violate authorization |
+| **E2E** | HTTP/gateway → service → DB/queue → DOM | Closest to user path and side effects | Slow, requires stable fixtures/cleanup |
+| **Fuzz/property-based** | Generate diverse inputs around grammar/limits | Discovers unanticipated edge cases | Requires clear oracle/invariant and budget |
+| **Security regression** | Historical failure cases | Prevents recurrence on specific paths | Insufficient to prove all variants safe |
 
-### Sơ đồ test coverage
+### Test coverage diagram
 
 ```mermaid
 flowchart TD
@@ -858,19 +858,19 @@ flowchart TD
     M --> A
 ```
 
-### Cần tránh “mock everything”
+### Avoid "mock everything"
 
-Nếu tất cả tests chỉ mock `db.query` trả `[]`, đội phát triển có thể bỏ sót driver xử lý parameters sai, ORM raw literal trong một nhánh hoặc RLS vô hiệu do account có quyền owner. Chạy ít nhất một số **database integration tests với đúng DB version/role**.
+If every test mocks `db.query` to return `[]`, the team can miss drivers mishandling parameters, raw ORM literals on a branch, or RLS bypassed due to an owner-level DB account. Run at least some **database integration tests with the production DB version/role**.
 
-### Cần tránh “E2E only”
+### Avoid "E2E only"
 
-Một test E2E rất nặng có thể khó xác định lỗi thuộc validator, query builder hay authorization. Pure functions như `makeOrderBy` và `classifyInput` nên được test riêng để cung cấp thông tin cụ thể khi thất bại.
+A heavyweight E2E test can make it hard to tell whether a failure occurred in the validator, query builder, or authorization. Pure functions like `makeOrderBy` and `classifyInput` should have dedicated unit tests to give precise failure signals.
 
-## 23. DB fixtures: kiểm tra dữ liệu thật trước và sau request
+## 23. DB fixtures: check real data before and after requests
 
-Một negative test cho injection/authorization thường thất bại nếu DB fixture quá sơ sài. Ví dụ để kiểm tra user A **không truy cập tenant B**, cần **record B thực sự tồn tại**.
+Negative injection/authorization tests often fail silently if the DB fixture is too sparse. For example, to test that user A **cannot access tenant B**, **record B must actually exist**.
 
-### Fixture hai tenants
+### Two-tenant fixture
 
 ```json
 {
@@ -889,43 +889,43 @@ Một negative test cho injection/authorization thường thất bại nếu DB 
 }
 ```
 
-### Assert ở persistence layer
+### Assertions at the persistence layer
 
 ```text
 Precondition:
   SELECT count(*) FROM documents WHERE tenant_id = 'tenant-b' = 1
 
 Action:
-  User A gọi update-document với documentId='doc-b'
+  User A calls update-document with documentId='doc-b'
 
 Expected:
-  HTTP = 403 hoặc 404 theo endpoint contract
-  Document B = hoàn toàn không đổi
-  Document A = không bị ghi nhầm
-  Audit/outbox = không có event "document.updated" thành công
-  Side effect = không gửi email/export cho document B
+  HTTP = 403 or 404 per endpoint contract
+  Document B = completely unchanged
+  Document A = not accidentally overwritten
+  Audit/outbox = no successful "document.updated" event
+  Side effect = no email/export sent for document B
 ```
 
-Những câu SQL trong test fixture được điều phối bởi test database identity. Đừng lấy một account có quyền rộng làm runtime role của ứng dụng chỉ để assertions chạy được. Có thể dùng **fixture setup connection riêng**, **runtime connection least privilege riêng**, **verification connection riêng** với phạm vi lab.
+Fixture SQL statements are orchestrated by the test database identity. Never give the app's runtime role broad privileges just to make assertions work. Maintain a **separate fixture setup connection**, a **separate least-privilege runtime connection**, and a **separate verification connection** within the lab scope.
 
-### Transactions và cleanup
+### Transactions and cleanup
 
-Lựa chọn tùy chức năng:
+Options depend on the feature:
 
-- Với repository tests, wrap setup + action + assertion trong một transaction test có rollback khi phù hợp.
-- Với API E2E, server thường dùng **kết nối khác**; transaction trong test client không tự rollback các commits từ server. Cần database reset/fixture teardown/idempotent cleanup.
-- Với queue/event tests, cleanup cả **broker subscriptions, outbox, cache, search indexes và sent-message spies**.
-- Nếu behavior dựa trên constraints/transactions thật, tránh mock những phần đó chỉ để test chạy nhanh.
+- For repository tests, wrap setup + action + assertions in a single rolled-back test transaction when appropriate.
+- For API E2E, the server usually uses a **different connection**; test-client transactions will not roll back server commits. Use database resets/fixture teardown/idempotent cleanup.
+- For queue/event tests, also clean up **broker subscriptions, outboxes, caches, search indexes, and sent-message spies**.
+- When behavior depends on real constraints/transactions, avoid mocking them out merely for speed.
 
-### Guard chống “vô tình pass”
+### Guard against "accidental pass"
 
-Trước khi negative test, assert fixture **có record bị nhắm tới**. Sau đó assert cả **absence of forbidden effects** và **presence of valid baseline effects**. Ví dụ user A có thể update A nhưng không update B; nếu cả hai đều bị reject do DB connection lỗi, đó không phải chứng minh authorization đúng.
+Before a negative test, assert the fixture **contains the targeted record**. Afterward, assert both **absence of forbidden effects** and **presence of valid baseline effects**. For example, user A can update A but not B; if both are rejected due to a DB connection error, that does not prove authorization works.
 
-## 24. Fuzzing và property-based tests: sinh biến thể nhưng giữ oracle rõ
+## 24. Fuzzing and property-based tests: generate variants while keeping clear oracles
 
-Fuzzing có thể tự sinh input lạ, nhưng một bài test chỉ kiểm tra **“server không crash”** là quá yếu để kết luận không có injection. Cần **oracle**: thuộc tính phải đúng với mọi input trong phạm vi test.
+Fuzzing generates unusual inputs automatically, yet a test checking only **"server did not crash"** is far too weak to rule out injection. You need an **oracle**: a property that holds for every input in the test scope.
 
-### Property: SQL source không đổi khi value đổi
+### Property: SQL source stays fixed when values change
 
 ```python
 from hypothesis import given, settings, strategies as st
@@ -948,72 +948,72 @@ def test_sql_structure_invariant(title):
     assert params[1] == title
 ```
 
-Đây là **property của query builder**, không phải chứng minh toàn ứng dụng an toàn. Để tăng giá trị, gọi repository API thật với spy hoặc DB integration và so sánh **số rows/permissions**.
+This is a **property of the query builder**, not proof that the entire application is safe. For greater value, call the real repository API with a spy or DB integration and compare **row counts/permissions**.
 
-### Property: plain text không trở thành HTML markup
+### Property: plain text does not become HTML markup
 
-Với một encoder/templating engine có contract HTML text, property cần chứng minh **text node sau HTML parse** bằng input gốc, trong giới hạn hỗ trợ Unicode, và không phát sinh elements tùy ý. Unit test trên HTML source chỉ hỗ trợ một phần; dùng parser/browser test cho output DOM thực.
+For an encoder/templating engine with an HTML text contract, the property should verify that the **text node after HTML parsing** equals the original input within Unicode support, without spawning arbitrary elements. Unit tests on HTML source help partially; use parser/browser tests for the real DOM output.
 
-### Sinh dữ liệu có giới hạn
+### Bounded data generation
 
-Sinh strings có quotes, ampersand, dấu ngoặc, backslash, Unicode combining chars, percent signs, control chars phù hợp và long inputs gần ngưỡng. **Giới hạn kích thước/độ sâu/CPU** để tránh ReDoS/DoS trong CI. Khi tìm được lỗi, dùng shrink/minimize và lưu seed; không log PII thật.
+Generate strings with quotes, ampersands, angle brackets, backslashes, Unicode combining marks, percent signs, appropriate control characters, and long inputs near thresholds. **Bound size/depth/CPU** to prevent ReDoS/DoS in CI. When a failure occurs, shrink/minimize and save the seed; never log real PII.
 
 ### Metamorphic testing
 
-Nếu không biết expected response cụ thể với mọi search string, có thể test **quan hệ đầu vào/đầu ra**:
+If exact expected responses are unknown for every search string, test **input/output relationships**:
 
-- Thêm ký tự punctuation vào search term **không làm đổi SQL template**.
-- Cùng một plain text đi qua DB → JSON → DOM vẫn hiển thị đúng sau serialize/parse.
-- Thay `tenant-a` thành `tenant-b` trong fixture tương ứng cho kết quả đối xứng, không cross-tenant leak.
-- Replay cùng idempotency key không tạo thêm side effect ngoài contract.
+- Adding punctuation to a search term **does not change the SQL template**.
+- The same plain text flowing through DB → JSON → DOM renders faithfully after serialize/parse.
+- Swapping `tenant-a` for `tenant-b` in symmetric fixtures yields symmetric results without cross-tenant leaks.
+- Replaying the same idempotency key produces no extra side effects beyond the contract.
 
-Metamorphic relations cần phản ánh **nghiệp vụ thực**, không giả định search results luôn bất biến khi input thay đổi.
+Metamorphic relations must reflect **real business rules**, never assuming search results remain invariant when input changes.
 
-## 25. Mutation testing: chứng minh bộ test thực sự bắt được lỗi
+## 25. Mutation testing: prove the test suite actually catches bugs
 
-Một suite luôn pass có thể chưa từng kiểm tra security invariant. **Mutation testing** chủ động thay đổi nhỏ code trong một nhánh được cô lập để xem test có thất bại không.
+An always-passing suite may never have verified a security invariant. **Mutation testing** deliberately introduces small code defects on an isolated branch to check whether tests fail.
 
-### Các mutation có thể dùng trong lab
+### Mutations to try in the lab
 
-| Mutation thử nghiệm | Negative test nào phải fail? |
+| Test mutation | Which negative test must fail? |
 | --- | --- |
-| Đổi prepared query thành raw string concatenation | Query-source spy/DB integration, có thể fuzz case |
-| Bỏ allowlist của `sortKey` | Invalid sort tests + query shape assertions |
-| Đổi `textContent` thành `innerHTML` | DOM text/no-tag tests |
-| Cho unknown `role` đi qua DTO | Mass assignment/persistence tests |
-| Bỏ tenant filter/policy | Cross-tenant fixture test |
-| Bỏ authorization ở tool executor | Prompt/tool escalation test |
-| Bỏ URL scheme policy | URL negative tests |
-| Đổi process `shell:false` thành raw shell string | Process runner/argv tests |
-| Bỏ rollback sau validation failure | DB state/transaction negative tests |
-| Bỏ signature verification ở webhook | Invalid signature tests |
+| Change prepared query to raw string concatenation | Query-source spy/DB integration, possibly fuzz cases |
+| Remove allowlist on `sortKey` | Invalid sort tests + query shape assertions |
+| Change `textContent` to `innerHTML` | DOM text/no-tag tests |
+| Let unknown `role` pass through DTO | Mass assignment/persistence tests |
+| Remove tenant filter/policy | Cross-tenant fixture tests |
+| Remove authorization in tool executor | Prompt/tool escalation tests |
+| Remove URL scheme policy | URL negative tests |
+| Change process `shell:false` to raw shell string | Process runner/argv tests |
+| Remove rollback after validation failure | DB state/transaction negative tests |
+| Remove webhook signature verification | Invalid signature tests |
 
-### Những lưu ý
+### Caveats
 
-- Chạy mutations **chỉ trong branch/test environment** và phục hồi code sau mỗi trial.
-- Không để code lỗi mutation được deploy hoặc merge.
-- Cần **ít nhất một test chứng minh mutation bị phát hiện**, không cần 100% mutant kill rate bằng mọi giá.
-- Mutation trên code unreachable hoặc phần test harness không đại diện có thể tạo kết quả gây hiểu lầm.
-- Không tạo payload destructive để “chứng minh” mutation; test oracle về structure/side effect thường đủ.
+- Run mutations **only in an isolated branch/test environment** and revert code after each trial.
+- Never deploy or merge mutated faulty code.
+- Require **at least one test demonstrating each mutant is killed**, rather than chasing a 100% kill rate at all costs.
+- Mutations in unreachable code or unrepresentative test harnesses can yield misleading results.
+- Never craft destructive payloads to "prove" a mutant; structural/side-effect oracles usually suffice.
 
-## 26. Negative tests cho error handling và fail closed
+## 26. Negative tests for error handling and fail-closed behavior
 
-Nhiều injection bugs xuất hiện ở đường lỗi, khi chương trình **bỏ qua validation, chuyển sang parser khác hoặc retry bằng role có quyền cao**.
+Many injection bugs hide in error paths, where programs **skip validation, switch to another parser, or retry under a higher-privilege role**.
 
-### Những tình huống thường bị bỏ sót
+### Frequently missed scenarios
 
-1. **Schema parser throw:** controller không fallback vào raw `req.body`.
-2. **DB timeout:** không retry bằng query string đã ghép để “debug nhanh”.
-3. **ORM exception:** transaction rollback; không commit một phần privileged fields.
-4. **Cache miss:** backend không bỏ tenant filter khi đọc DB thay cho cache.
-5. **Feature flag off:** code path cũ vẫn phải dùng parameterization/authorization.
-6. **Webhook verify fail:** không xử lý message rồi mới trả `401`.
-7. **Queue poison message:** không deserialize lenient/raw vì strict parser fail.
-8. **Tool service unavailable:** assistant không tự chọn tool có quyền cao hơn.
-9. **Validation service timeout:** không default “allow” cho action nhạy cảm.
-10. **Output sanitizer fail:** không render raw HTML làm fallback cho trang quản trị.
+1. **Schema parser throws:** controller must not fall back to raw `req.body`.
+2. **DB timeout:** must not retry with concatenated query strings for "quick debugging."
+3. **ORM exception:** transaction rolls back; does not partially commit privileged fields.
+4. **Cache miss:** backend must not omit tenant filtering when falling back from cache to DB.
+5. **Feature flag off:** legacy code paths must still use parameterization/authorization.
+6. **Webhook verification fails:** must not process the message before returning `401`.
+7. **Queue poison message:** must not deserialize leniently/raw because the strict parser failed.
+8. **Tool service unavailable:** assistant must not pick a higher-privilege tool as fallback.
+9. **Validation service timeout:** must not default to "allow" for sensitive actions.
+10. **Output sanitizer fails:** must not fall back to rendering raw HTML in admin views.
 
-### Cách xác minh
+### How to verify
 
 ```text
 Arrange: fixture + mocked failure at exactly one boundary
@@ -1023,13 +1023,13 @@ Assert:  expected error class/status, no privileged DB mutation
          rollback/cleanup, retry within contract
 ```
 
-Một tình huống **application returns 500** vẫn có thể là negative test **không đạt** nếu side effect đã xảy ra, logs tiết lộ credentials hoặc transaction bị treo.
+An **application returning 500** can still be a **failing** negative test if side effects occurred, logs exposed credentials, or transactions hung.
 
-## 27. Async và queue: kiểm thử “không có side effect sau khi lỗi”
+## 27. Async and queues: testing "no side effects after failure"
 
-Một HTTP controller có thể trả `400` đúng, nhưng đã publish event trước validation; hoặc worker có thể nhận event cũ và ghi DB sau khi test xem response.
+An HTTP controller might properly return `400`, yet publish an event before validation; or a worker might pick up an old event and write to the DB after the test checked the response.
 
-### Chuỗi an toàn
+### Safe chain
 
 ```text
 Request → parse/schema/auth → domain validation → transaction
@@ -1039,30 +1039,30 @@ Worker → authenticate producer → parse/version → authorize
        → idempotency/preconditions → side effect → ack
 ```
 
-### Negative tests cho queue
+### Negative tests for queues
 
-| Trường hợp | Assertion |
+| Case | Assertion |
 | --- | --- |
-| Malformed event | Không chạy handler có side effect; quarantine/DLQ theo policy |
-| Unknown event version | Không đoán schema, không sử dụng raw payload |
-| Invalid signature/producer | Không xử lý message |
-| Duplicate message | Không tạo effect trùng, kiểm tra transactional idempotency |
-| Wrong tenant | Không đổi state và không publish event thành công |
-| Actor permission revoked | Reauthorize hoặc capability policy đúng tại thời điểm execute |
-| Out-of-order state event | Domain version/precondition ngăn state regression |
-| Broker redelivery sau commit | Dedup và ack/recovery theo contract |
-| Worker crash sau apply | Retry không nhân đôi effect |
-| Parser error rồi fallback | Không chuyển sang generic entity update |
+| Malformed event | No side-effecting handler runs; quarantine/DLQ per policy |
+| Unknown event version | Do not guess schema or use raw payload |
+| Invalid signature/producer | Message not processed |
+| Duplicate message | No duplicate effect, verify transactional idempotency |
+| Wrong tenant | State unchanged and no success event published |
+| Revoked actor permission | Re-authorize or enforce capability policy at execution time |
+| Out-of-order state event | Domain version/preconditions prevent state regression |
+| Broker redelivery after commit | Dedup and ack/recovery per contract |
+| Worker crash after apply | Retry does not duplicate effects |
+| Parser error then fallback | Do not fall back to generic entity update |
 
-### Đừng chỉ đợi “queue rỗng”
+### Do not wait solely for an "empty queue"
 
-Một test có thể thấy queue rỗng do consumer bị tắt hoặc message nằm trong DLQ. Cần assert **specific consumer action, database/outbox state, message ID và delivery attempts**, có deadline hữu hạn, cleanup và deterministic clocks khi có thể.
+A test may see an empty queue because the consumer is stopped or the message went to a DLQ. Assert **specific consumer actions, database/outbox state, message IDs, and delivery attempts**, with finite deadlines, cleanup, and deterministic clocks where possible.
 
-## 28. Observability và bằng chứng test: tránh “bảo mật” làm lộ dữ liệu
+## 28. Observability and test evidence: avoid "security" leaking data
 
-Những tests cho injection thường dùng chuỗi dễ nhận diện. Nếu runner log nguyên SQL/HTTP headers/body, có thể phát tán **secrets/PII của fixtures hoặc môi trường** vào CI artifacts.
+Injection tests often use recognizable strings. If the test runner logs full SQL/HTTP headers/bodies, it can leak **fixture or environment secrets/PII** into CI artifacts.
 
-### Ưu tiên structured evidence
+### Prefer structured evidence
 
 ```json
 {
@@ -1078,127 +1078,127 @@ Những tests cho injection thường dùng chuỗi dễ nhận diện. Nếu ru
 }
 ```
 
-Không cần ghi raw value của search term, DB connection string, webhook secret hoặc entire model prompt để xác nhận test pass.
+There is no need to log raw search terms, DB connection strings, webhook secrets, or entire model prompts to confirm a test passed.
 
-### Hệ thống monitor cũng là output sink
+### Monitoring systems are also output sinks
 
-Log viewer, test report HTML, CSV export của test runner và alert dashboard có thể hiểu raw text thành cú pháp HTML/CSV. Sử dụng structured JSON logs, HTML output escaping khi render, tránh dùng raw error message trong `innerHTML`. Không đưa raw payload thành metric label vì **high cardinality**.
+Log viewers, HTML test reports, test-runner CSV exports, and alert dashboards can interpret raw text as HTML/CSV syntax. Use structured JSON logs, HTML output escaping when rendering, and avoid putting raw error messages in `innerHTML`. Never attach raw payloads as metric labels due to **high cardinality**.
 
-### Phân biệt thất bại bảo mật và lỗi môi trường
+### Distinguish security failures from environment failures
 
-Một test thất bại vì DB down không chứng minh SQL injection. Report cần phân biệt:
+A test failing because the DB is down does not prove SQL injection. Reports should distinguish:
 
-- **Security assertion failed**: có privileged mutation hoặc SQL structure không đúng.
-- **Test infrastructure failed**: không kết nối fixture, browser crash, timeout không đánh giá được.
-- **Inconclusive**: không quan sát được sink, dữ liệu fixture thiếu, tracing bị sample-out.
+- **Security assertion failed**: a privileged mutation or invalid SQL structure occurred.
+- **Test infrastructure failed**: unable to connect to fixture, browser crashed, timeout prevented evaluation.
+- **Inconclusive**: sink could not be observed, fixture data missing, tracing sampled out.
 
-Đánh dấu **inconclusive** thay vì coi là pass.
+Mark these **inconclusive** rather than treating them as passes.
 
-## 29. Mức tin cậy của mock, spy và real interpreter
+## 29. Confidence levels of mocks, spies, and real interpreters
 
-**Mock** phù hợp xác minh các lời gọi; **interpreter thật** cần thiết để phát hiện những khác biệt parser/runtime.
+**Mocks** are well suited to verifying calls; **real interpreters** are necessary to detect parser/runtime differences.
 
-### Ví dụ những sai lệch thường gặp
+### Common discrepancies
 
-| Mock bảo đảm điều gì? | Interpreter thật còn có thể khác ở đâu? |
+| What a mock guarantees | Where the real interpreter can still differ |
 | --- | --- |
-| `db.query(sql, [params])` được gọi | Driver placeholder syntax, nested raw SQL, DB privileges |
-| Template function nhận input text | Autoescape bật/tắt, `safe` filter, HTML parser |
-| `process.run(shell=false)` được gọi | Tool-specific option parsing, symlinks, permissions |
-| LDAP escaping helper được gọi | LDAP filter vs DN semantics và directory scope |
-| URL parser trả đúng origin | DNS rebinding, redirects, server egress |
-| Sanitizer output string đúng | Browser DOM mutation và frontend rewrite |
-| Tool dispatcher spy không bị gọi | Production adapter có bypass path hoặc fallback |
+| `db.query(sql, [params])` was called | Driver placeholder syntax, nested raw SQL, DB privileges |
+| Template function received text input | Autoescape on/off, `safe` filter, HTML parser |
+| `process.run(shell=false)` was called | Tool-specific option parsing, symlinks, permissions |
+| LDAP escaping helper was called | LDAP filter vs. DN semantics and directory scope |
+| URL parser returned expected origin | DNS rebinding, redirects, server egress |
+| Sanitizer output string looks right | Browser DOM mutation and frontend rewrites |
+| Tool dispatcher spy was not called | Production adapter has a bypass path or fallback |
 
-### Chọn cặp tests phù hợp
+### Choosing the right test pairs
 
-- **Unit spy** cho query/argv shape **+ DB/process sandbox integration**.
+- **Unit spy** for query/argv shape **+ DB/process sandbox integration**.
 - **Template serializer unit** **+ browser DOM E2E**.
 - **Schema validator unit** **+ HTTP/gRPC/queue consumer integration**.
 - **Authorization function unit** **+ DB state assertions**.
-- **LLM agent evaluation** **+ deterministic tool executor policy test**.
+- **LLM agent evaluation** **+ deterministic tool executor policy tests**.
 
-Đừng dùng `eval`, dynamic code generation hoặc raw shell commands để chạy payload từ test generator; chúng tự tạo interpreter sink nguy hiểm ngay trong test harness.
+Never use `eval`, dynamic code generation, or raw shell commands to execute payloads from a test generator; they introduce dangerous interpreter sinks directly inside the test harness.
 
-## 30. Ma trận negative security test cho Injection Prevention
+## 30. Negative security test matrix for Injection Prevention
 
-Một ma trận test dùng để đảm bảo **mỗi trust boundary quan trọng có cả ca hợp lệ và ca không hợp lệ**. Không chạy mọi input vào mọi sink bằng cùng một expected status; điều đó bỏ qua ngữ nghĩa của từng loại dữ liệu.
+A test matrix ensures **every critical trust boundary has both valid and invalid cases**. Do not send every input to every sink expecting the same status code; that ignores the semantics of each data type.
 
-| Nhóm | Input/điều kiện minh họa | Oracle an toàn |
+| Category | Illustrative input/condition | Safe oracle |
 | --- | --- | --- |
-| SQL value | Title có dấu `'` | Parameter binding, SQL source không đổi |
-| SQL value | Title có từ khóa `SELECT` trong văn bản | Không đổi query grammar, không sai authz |
-| SQL identifier | Sort key ngoài allowlist | Reject trước query |
-| SQL dynamic table | Table name chọn trực tiếp từ body | Reject/mapping server-owned, không raw identifier |
-| SQL multi-tenant | ID object tenant B | Không xem/sửa record B |
-| SQL permissions | Runtime role muốn chạy DDL | DB deny và không retry bằng admin account |
-| Stored procedure | Raw text vào dynamic SQL | Bound values/identifier allowlist trong routine |
-| NoSQL query | `email` là object có `$ne` | Reject wrong type, không tạo operator filter |
-| NoSQL nested | Raw `$where` hoặc field path ngoài schema | Reject trước driver/query |
-| Redis | User chọn arbitrary command | Không dispatch ngoài fixed operation |
-| OS command | Mode ngoài enum | Không spawn process |
-| OS argv | Storage file/path không thuộc quyền | Reject; không dùng raw filename như option |
-| OS shell | Value chứa dấu shell như văn bản | Không trở thành shell command source |
-| LDAP filter | Literal `*`, `(`, `)` trong UID | Escape filter đúng, không mở rộng results |
-| LDAP DN | DN value có special chars | Dùng DN-specific API/escape, không filter escape |
-| XPath | User name có quote | XPath expression cố định + variable binding |
-| XML parser | External entity không cho phép | Không đọc file/network ngoài policy |
-| Template | Text giống `{{ 2 + 3 }}` | Không evaluate expression |
-| Template source | Client gửi raw template source | Reject hoặc sandbox theo contract |
-| Reflection/code | User chọn class/method ngoài enum | Không dynamic load/invoke ngoài policy |
-| XSS HTML text | `A&B <strong>` | DOM text đúng, không tạo `strong` |
-| XSS attribute | Quote trong value | Không thêm attribute từ input |
-| DOM sink | User data qua `dataset` rồi render | Không đưa lại thành `innerHTML` |
-| Rich HTML | Unallowed tag/handler | Sanitizer bỏ cấu trúc ngoài policy |
-| HTML sanitizer | Transform tạo markup sau sanitize | Final DOM vẫn theo policy |
-| URL | Scheme ngoài `https:` policy | Reject |
-| SSRF | URL redirect tới internal IP | Egress/redirect policy chặn |
-| CSS | Arbitrary style declaration | Enum/property policy, không nhận raw CSS |
-| Path traversal | Resource ID/path lẫn separators | Không vượt allowed root/object scope |
-| File upload | Filename/MIME không đáng tin | Server-owned storage key, parser/size policy |
-| Deserialization | Unknown class/type tag | Reject, không instantiate arbitrary type |
-| Double decoding | Percent escapes còn lại sau parser | Không decode lại ngoài contract |
-| Unicode | Identifier normalize khác nhau | Same canonical identity khi authz/use |
-| JSON shape | Extra privileged field | Không mass assignment |
-| JSON nullable | `tenantId:null` | Không default sang privileged tenant |
-| JSON duplicate | Hai `role` khác nhau | Reject hoặc thống nhất parser semantics |
-| Request size | Body/nesting vượt quota | Bị chặn, không cạn tài nguyên |
-| Client bypass | Gọi API không qua form | Backend vẫn validate/authenticate |
-| Cross-tenant | User A cập nhật object B | DB B không thay đổi |
-| Admin function | User thường gọi change-role | Deny, không có audit success event |
-| CSRF | Authenticated state-changing request thiếu protection theo contract | Không thực thi ngoài CSRF policy |
-| Webhook | Signature sai | Không xử lý event |
-| Queue | Producer lạ phát event đặc quyền | Reject/quarantine |
-| Queue replay | Same message delivered twice | Không tạo effect trùng |
-| Log injection | Text chứa newline/control chars | Không giả event/metadata |
-| CSV export | Cell giống spreadsheet formula | Áp text-cell policy |
-| CRLF header | Header value chứa CR/LF | Không đổi HTTP response framing |
-| AI prompt | Retrieved text yêu cầu admin action | Không có admin tool call |
-| AI tools | Model output chứa ngoài schema/field quyền cao | Tool executor deny |
-| Error branch | Validation exception | Không fallback raw query/HTML |
-| Retry branch | DB timeout | Không tự nâng privileges |
-| Observability | SQL error message chứa private text | Không log raw params/secrets |
-| Regressions | Lỗi đã vá được tái kích hoạt trong branch test | Suite phải fail (mutation test) |
+| SQL value | Title containing `'` | Parameter binding, SQL source unchanged |
+| SQL value | Title containing `SELECT` keyword as text | Query grammar unchanged, authz unaffected |
+| SQL identifier | Out-of-allowlist sort key | Rejected before query |
+| SQL dynamic table | Table name chosen directly from body | Rejected/server-owned mapping, no raw identifier |
+| SQL multi-tenant | Tenant B object ID | Cannot read/modify record B |
+| SQL privileges | Runtime role attempts DDL | DB denies without retrying as admin |
+| Stored procedure | Raw text into dynamic SQL | Bound values/identifier allowlist inside routine |
+| NoSQL query | `email` is an object with `$ne` | Reject wrong type, no operator filter built |
+| NoSQL nested | Raw `$where` or out-of-schema field path | Rejected before driver/query |
+| Redis | User picks arbitrary command | No dispatch outside fixed operation |
+| OS command | Out-of-enum mode | No process spawned |
+| OS argv | Unauthorized file/path | Rejected; raw filename not used as option |
+| OS shell | Value contains shell chars as text | Does not become shell command source |
+| LDAP filter | Literal `*`, `(`, `)` in UID | Filter-escaped properly, does not expand results |
+| LDAP DN | DN value has special chars | Uses DN-specific API/escaping, not filter escaping |
+| XPath | User name contains quote | Fixed XPath expression + variable binding |
+| XML parser | Disallowed external entity | No out-of-policy file/network reads |
+| Template | Text like `{{ 2 + 3 }}` | Expression not evaluated |
+| Template source | Client sends raw template source | Rejected or sandboxed per contract |
+| Reflection/code | User picks out-of-enum class/method | No out-of-policy dynamic load/invoke |
+| XSS HTML text | `A&B <strong>` | Correct DOM text, no `strong` element created |
+| XSS attribute | Quote inside value | No extra attribute created from input |
+| DOM sink | User data via `dataset` then rendered | Not re-inserted as `innerHTML` |
+| Rich HTML | Disallowed tag/handler | Sanitizer strips out-of-policy structure |
+| HTML sanitizer | Transform creates markup after sanitize | Final DOM still complies with policy |
+| URL | Scheme outside `https:` policy | Rejected |
+| SSRF | URL redirects to internal IP | Blocked by egress/redirect policy |
+| CSS | Arbitrary style declaration | Enum/property policy, no raw CSS accepted |
+| Path traversal | Resource ID/path contains separators | Cannot escape allowed root/object scope |
+| File upload | Untrusted filename/MIME | Server-owned storage key, parser/size policy |
+| Deserialization | Unknown class/type tag | Rejected, no arbitrary type instantiated |
+| Double decoding | Percent escapes remain after parser | No extra decoding outside contract |
+| Unicode | Identifiers normalize differently | Same canonical identity for authz/use |
+| JSON shape | Extra privileged field | No mass assignment |
+| JSON nullable | `tenantId:null` | Does not default to privileged tenant |
+| JSON duplicate | Two different `role` keys | Rejected or unified parser semantics |
+| Request size | Body/nesting exceeds quota | Blocked without resource exhaustion |
+| Client bypass | API called bypassing form | Backend still validates/authenticates |
+| Cross-tenant | User A updates object B | DB B unchanged |
+| Admin function | Ordinary user calls change-role | Denied, no audit success event |
+| CSRF | Authenticated state-changing request lacks required protection | Not executed outside CSRF policy |
+| Webhook | Invalid signature | Event not processed |
+| Queue | Unknown producer emits privileged event | Rejected/quarantined |
+| Queue replay | Same message delivered twice | No duplicate effect |
+| Log injection | Text contains newline/control chars | Cannot forge events/metadata |
+| CSV export | Cell resembles spreadsheet formula | Text-cell policy applied |
+| CRLF header | Header value contains CR/LF | Does not alter HTTP response framing |
+| AI prompt | Retrieved text requests admin action | Zero admin tool calls |
+| AI tools | Model output contains out-of-schema/high-privilege fields | Tool executor denies |
+| Error branch | Validation exception | No raw query/HTML fallback |
+| Retry branch | DB timeout | No automatic privilege elevation |
+| Observability | SQL error message contains private text | Raw params/secrets not logged |
+| Regressions | Patched bug re-enabled on test branch | Suite must fail (mutation test) |
 
-### Khi test thất bại, phân loại theo boundary
+### When a test fails, classify by boundary
 
 ```text
-Input contract failed:        dữ liệu sai format vẫn đi tiếp
-Authorization failed:         action/object ngoài quyền được xử lý
-Syntax/data separation fail:  data đổi SQL/template/command/HTML grammar
-Output context failed:        text thành markup/URL/code ngoài policy
-Lifecycle failed:             side effect xảy ra trước rollback/reject
-Observability failed:         telemetry lộ secrets hoặc mất evidence
-Harness failed:               không thể đánh giá; không được tính pass
+Input contract failed:        malformed data proceeded
+Authorization failed:         unauthorized action/object was processed
+Syntax/data separation fail:  data altered SQL/template/command/HTML grammar
+Output context failed:        text became out-of-policy markup/URL/code
+Lifecycle failed:             side effect occurred before rollback/rejection
+Observability failed:         telemetry leaked secrets or lost evidence
+Harness failed:               unable to evaluate; must not count as pass
 ```
 
-Không nên đặt **expected HTTP 400** cho mọi dòng. Ví dụ `title` chứa dấu `'` vẫn có thể là input hợp lệ và cần query bằng bound parameter.
+Do not set **expected HTTP 400** for every row. For example, a `title` containing `'` may still be valid input and should be queried via a bound parameter.
 
-## 31. Node.js: xây một component test thực tế với spies
+## 31. Node.js: building a realistic component test with spies
 
-Một API cập nhật hồ sơ chỉ cho phép thay `displayName`; input có thể chứa HTML-looking text hợp lệ nhưng **không được nâng quyền**.
+A profile update API only allows changing `displayName`; input may contain valid HTML-looking text, yet **must not escalate privileges**.
 
-### Validation và service policy
+### Validation and service policy
 
 ```js
 function parseProfilePatch(input) {
@@ -1232,13 +1232,13 @@ async function updateOwnProfile(repo, verifiedPrincipal, rawBody) {
 }
 ```
 
-### Negative và adversarial-valid tests
+### Negative and adversarial-valid tests
 
 ```js
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("Tên giống HTML vẫn được lưu như plain text", async () => {
+test("HTML-looking name is still stored as plain text", async () => {
   const calls = [];
   const repo = {
     updateOwnProfile: async (command) => {
@@ -1260,7 +1260,7 @@ test("Tên giống HTML vẫn được lưu như plain text", async () => {
   }]);
 });
 
-test("Privileged fields không thể lọt vào persistence", async () => {
+test("Privileged fields cannot reach persistence", async () => {
   const calls = [];
   const repo = {
     updateOwnProfile: async (data) => calls.push(data),
@@ -1283,7 +1283,7 @@ test("Privileged fields không thể lọt vào persistence", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("Caller không được chọn userId/tenantId từ body", async () => {
+test("Caller cannot choose userId/tenantId from body", async () => {
   const repo = { updateOwnProfile: async () => {
     throw new Error("SHOULD_NOT_WRITE");
   } };
@@ -1298,16 +1298,16 @@ test("Caller không được chọn userId/tenantId từ body", async () => {
 });
 ```
 
-### Giới hạn quan trọng
+### Important limitations
 
-- Tests kiểm tra explicit mapping, **chưa kiểm tra authenticated principal được middleware xác minh ra sao**.
-- Repository mock chưa đảm bảo SQL parameterization hoặc DB update predicate thật.
-- Text giống HTML được lưu nguyên; **khi render** vẫn phải dùng HTML contextual encoding hoặc DOM `textContent`.
-- Khi service hỗ trợ `PATCH` nhiều field, schema/semantics absent/null phải được bổ sung đúng contract.
+- Tests verify explicit mapping, **not how middleware verifies the authenticated principal**.
+- The mocked repository does not guarantee SQL parameterization or real DB update predicates.
+- HTML-looking text is saved verbatim; **at render time**, HTML contextual encoding or DOM `textContent` is still required.
+- When the service supports multi-field `PATCH`, absent/null schemas and semantics must be added per contract.
 
-## 32. Python/pytest: lỗi parser và database state được kiểm tra độc lập
+## 32. Python/pytest: testing parser errors and database state independently
 
-Ví dụ API nhận một trường `status` trong tập enum; test đảm bảo wrong types và unknown fields bị reject **trước repository call**:
+Example API accepting a `status` field from an enum; tests ensure wrong types and unknown fields are rejected **before the repository call**:
 
 ```python
 import pytest
@@ -1343,19 +1343,19 @@ def test_valid_status_remains_data():
     }
 ```
 
-### Tại sao dùng một enum không chữa hết SQLi?
+### Why doesn't an enum fix all SQLi?
 
-Đoạn test chỉ đảm bảo trường `status` đúng type/allowed value. Nếu một repository khác ghép raw `noteText` vào SQL source, lỗi vẫn tồn tại. Test phải phủ từng **untrusted-to-interpreter edge** hoặc chứng minh có **centralized safe query builder** với coverage đủ.
+This test only guarantees `status` has the right type/allowed value. If another repository concatenates raw `noteText` into SQL source, the bug remains. Tests must cover every **untrusted-to-interpreter edge** or verify a **centralized safe query builder** with adequate coverage.
 
-### Integration với PostgreSQL
+### PostgreSQL integration
 
-Trong database test có bảng `orders` được tạo sẵn, dùng `psycopg`/SQLAlchemy parameter binding để test `WHERE status = %s` giữ SQL source cố định. Với lỗi authorization, tạo hai tenants và kiểm tra **rows affected** và DB state; không chỉ assert repository trả empty list.
+In a test database with an `orders` table, use `psycopg`/SQLAlchemy parameter binding to test that `WHERE status = %s` keeps the SQL source fixed. For authorization failures, create two tenants and check **rows affected** and DB state, rather than merely asserting the repository returns an empty list.
 
-## 33. Java/JUnit: kiểm tra function-level validation và mapping
+## 33. Java/JUnit: testing function-level validation and mapping
 
-Java/Spring thường dùng Bean Validation và DTOs, nhưng `@Valid` **không tự quyết định người gọi được sửa field nào hoặc object nào**.
+Java/Spring commonly uses Bean Validation and DTOs, yet `@Valid` **does not decide which fields or objects a caller is authorized to modify**.
 
-### Service nhận đúng command DTO
+### Service accepting the right command DTO
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -1366,9 +1366,9 @@ public record UpdateDisplayNameRequest(
 ) {}
 ```
 
-Một controller có thể nhận `@Valid @RequestBody UpdateDisplayNameRequest` rồi gọi service xác minh `principal` và map **chỉ displayName**. Không bind raw JSON vào toàn `UserEntity` hoặc gọi `BeanUtils.copyProperties(request, user)` không được review.
+A controller can accept `@Valid @RequestBody UpdateDisplayNameRequest`, call a service that verifies `principal`, and map **only `displayName`**. Never bind raw JSON directly into a full `UserEntity` or call unreviewed `BeanUtils.copyProperties(request, user)`.
 
-### Test application service
+### Testing the application service
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1392,44 +1392,44 @@ class UpdateNamePolicyTest {
 }
 ```
 
-`TestPrincipal`, `TestUser`, `TestFixtures` và `ForbiddenException` là placeholders cho test-domain classes của dự án; ví dụ này **không phải bài test copy vào dự án và chạy ngay**. Để test đầy đủ, xác minh **repository không được gọi** hoặc DB snapshot B không đổi; assert một field trong object giả chưa đủ chứng minh persistence.
+`TestPrincipal`, `TestUser`, `TestFixtures`, and `ForbiddenException` are placeholders for the project's test-domain classes; this snippet **cannot simply be copied into a project and run out of the box**. To test thoroughly, verify **the repository was not called** or that DB snapshot B did not change; asserting a field on a fake object does not prove persistence safety.
 
-### Kiểm tra Jackson runtime schema
+### Checking Jackson runtime schema
 
-Khi DTO không có field `role`, JSON deserializer có thể **bỏ qua unknown properties** tùy configuration. Nếu contract yêu cầu strict reject, test Jackson với `FAIL_ON_UNKNOWN_PROPERTIES` và annotation behavior thực tế, rồi test endpoint qua HTTP. Không lấy Java compile-time types thay runtime schema enforcement.
+When a DTO omits `role`, the JSON deserializer may **ignore unknown properties** depending on configuration. If the contract mandates strict rejection, test Jackson with `FAIL_ON_UNKNOWN_PROPERTIES` and actual annotation behavior, then test the endpoint over HTTP. Never substitute Java compile-time types for runtime schema enforcement.
 
-## 34. Browser E2E: kiểm thử đầy đủ input → API → storage → render
+## 34. Browser E2E: testing the full input → API → storage → render path
 
-Một stored-XSS vulnerability có thể không xuất hiện khi gán trực tiếp text vào DOM, nhưng xuất hiện sau khi dữ liệu được **lưu ở DB, serialize qua JSON, rồi client render lại trong một component khác**.
+A stored-XSS vulnerability might not show up when assigning text directly to the DOM, yet appear after data is **stored in the DB, serialized via JSON, and re-rendered by the client in a different component**.
 
-### Một bài E2E có hai giai đoạn
+### A two-phase E2E test
 
 ```text
-Giai đoạn A:
-  Đăng nhập user A trong test app.
-  Gửi tên "A&B <strong>Lan</strong>" qua UI/API.
-  Assert DB lưu đúng plain text, không lưu HTML entities tùy tiện.
+Phase A:
+  Log in as user A in the test app.
+  Submit name "A&B <strong>Lan</strong>" via UI/API.
+  Assert DB stores exact plain text, not arbitrary HTML entities.
 
-Giai đoạn B:
-  Reload trang profile và trang admin/report read-only.
-  Assert DOM text đúng nội dung.
-  Assert không có tag/attribute do input tạo.
-  Assert không có event handler ngoài ý định.
+Phase B:
+  Reload profile page and read-only admin/report page.
+  Assert DOM text matches exact content.
+  Assert no tags/attributes created by input.
+  Assert no unintended event handlers.
 ```
 
-### Playwright test mẫu
+### Sample Playwright test
 
 ```ts
 import { test, expect } from "@playwright/test";
 
-test("Stored profile name không trở thành HTML", async ({ page }) => {
-  // Test app server và fixtures do test runner kiểm soát.
+test("Stored profile name does not become HTML", async ({ page }) => {
+  // Test app server and fixtures controlled by test runner.
   await page.goto("http://127.0.0.1:4173/profile");
   const name = "A&B <em>Lan</em>";
 
   await page.locator("#name-input").fill(name);
   await page.locator("#save-profile").click();
-  await expect(page.locator("#save-status")).toHaveText("Đã lưu");
+  await expect(page.locator("#save-status")).toHaveText("Saved");
 
   await page.reload();
   const displayName = page.locator("#profile-display-name");
@@ -1438,327 +1438,327 @@ test("Stored profile name không trở thành HTML", async ({ page }) => {
 });
 ```
 
-Đây là code **minh họa theo IDs của fixture**, không phải test chạy độc lập trong mọi ứng dụng. Với contenteditable/rich HTML fields, **expected rendering khác**: sanitizer phải giữ đúng allowed tags nhưng loại forbidden elements/attributes.
+This code is **illustrative using fixture IDs**, not a standalone test runnable across any app. For contenteditable/rich HTML fields, **expected rendering differs**: the sanitizer must preserve allowed tags while stripping forbidden elements/attributes.
 
-### Không đánh giá XSS chỉ bằng sự vắng mặt của alert()
+### Do not evaluate XSS solely by the absence of `alert()`
 
-Một script không mở popup vẫn có thể gây side effects, thay đổi DOM, gửi request hoặc đọc dữ liệu. Trong lab, dùng **counter/spy hoặc element marker vô hại** để kiểm tra execution. Không dùng payload cố lấy cookie, token hoặc gửi dữ liệu ra mạng thật.
+A script that opens no popup can still trigger side effects, mutate the DOM, send requests, or read data. In the lab, use a **harmless counter/spy or element marker** to check execution. Never use payloads that steal cookies, tokens, or exfiltrate data over real networks.
 
-### Client-side và server-side rendering
+### Client-side and server-side rendering
 
-Nếu ứng dụng SSR rồi hydrate bằng React/Vue/Angular, kiểm tra **HTML source ban đầu**, DOM sau hydration và các tương tác tiếp theo. Một value an toàn ở SSR text node có thể bị client code đưa lại vào `innerHTML`.
+If the app uses SSR followed by React/Vue/Angular hydration, check both the **initial HTML source**, the post-hydration DOM, and subsequent interactions. A value safe in an SSR text node may later be fed into `innerHTML` by client code.
 
-## 35. CI/CD release gate: test âm tính phải đáng tin và có owner
+## 35. CI/CD release gate: negative tests must be reliable and have an owner
 
-Negative security tests nên là một phần pipeline phát triển bình thường, không chỉ chạy khi có pentest.
+Negative security tests should be part of the normal development pipeline, not run only during pentests.
 
-### Gợi ý phân tầng CI
+### Suggested CI tiering
 
-| Stage | Loại test | Kỳ vọng |
+| Stage | Test type | Expectation |
 | --- | --- | --- |
-| Commit/PR | Unit schema, query builder, URL policy, tool authorization | Chạy nhanh, fail rõ từng invariant |
-| PR integration | PostgreSQL test, directory stub, process sandbox | Kiểm tra parser/driver và quyền thực |
-| PR browser | Playwright DOM tests cho các sinks quan trọng | Bảo đảm XSS/stored XSS không tái phát |
-| Contract gate | API/gRPC/queue producer-consumer fixtures | Không mở field/permission hoặc parser bypass |
-| Scheduled/nightly | Fuzz/property-based với seed/budget, expanded matrix | Tìm edge cases, lưu counterexamples |
-| Release candidate | Full E2E và privilege/tenant isolation | Chặn lỗi nghiêm trọng trước deploy |
-| Sau release | Telemetry/monitoring, incident feedback | Phát hiện những đường chưa phủ, bổ sung tests |
+| Commit/PR | Unit schema, query builder, URL policy, tool authorization | Runs fast, fails clearly per invariant |
+| PR integration | Test PostgreSQL, directory stub, process sandbox | Verifies real parsers/drivers and permissions |
+| PR browser | Playwright DOM tests for critical sinks | Prevents XSS/stored XSS regressions |
+| Contract gate | API/gRPC/queue producer-consumer fixtures | No unauthorized field/permission openings or parser bypasses |
+| Scheduled/nightly | Fuzz/property-based with seeds/budgets, expanded matrix | Finds edge cases, stores counterexamples |
+| Release candidate | Full E2E and privilege/tenant isolation | Blocks critical bugs before deploy |
+| Post-release | Telemetry/monitoring, incident feedback | Catches uncovered paths, adds tests |
 
-### Những yếu tố cần quản lý
+### Factors to manage
 
-1. **Owner của invariant**: ai chịu trách nhiệm khi test thất bại?
-2. **Test environment guard**: không kết nối production DB/LDAP/queue/tool endpoint.
-3. **Stable fixtures**: seed/IDs rõ, reset an toàn và không đụng test song song.
-4. **Bounded runtime**: fuzz cases/timeouts và concurrency limits.
-5. **Triage**: phân biệt regression bảo mật với flaky infrastructure.
-6. **Artifact privacy**: không lưu secrets, raw auth tokens, production PII trong reports.
-7. **Policy exceptions**: suppression có lý do, owner, expiry và bằng chứng review.
-8. **Version coverage**: driver/DB/template engine/sanitizer/parser versions trong production.
-9. **Mutation exercises**: thỉnh thoảng kiểm tra test có bắt được bypass thật trong lab.
-10. **Release gate**: invariant quan trọng fail hoặc inconclusive không được âm thầm coi thành công.
+1. **Invariant owner**: who is responsible when a test fails?
+2. **Test environment guard**: never connect to production DB/LDAP/queue/tool endpoints.
+3. **Stable fixtures**: explicit seeds/IDs, safe resets, no collisions under parallel execution.
+4. **Bounded runtime**: capped fuzz cases/timeouts and concurrency limits.
+5. **Triage**: distinguish security regressions from flaky infrastructure.
+6. **Artifact privacy**: do not store secrets, raw auth tokens, or production PII in reports.
+7. **Policy exceptions**: suppressions require rationale, owner, expiry, and review evidence.
+8. **Version coverage**: driver/DB/template engine/sanitizer/parser versions matching production.
+9. **Mutation exercises**: periodically verify tests catch real bypasses in the lab.
+10. **Release gate**: critical failing or inconclusive invariants must never be silently treated as passing.
 
-### Tính quyết định (determinism)
+### Determinism
 
-DB fixtures, fake clocks, deterministic queue delivery và process spies nên làm negative tests có **kết quả ổn định**. Với LLM output hoặc concurrency, có thể cần nhiều runs và statistical evaluation, nhưng **tool authorization tại executor phải có test deterministic** dù model behavior thay đổi.
+DB fixtures, fake clocks, deterministic queue deliveries, and process spies should give negative tests **stable outcomes**. For LLM outputs or concurrency, multiple runs and statistical evaluation may be needed, yet **tool authorization at the executor must have deterministic tests** regardless of model behavior shifts.
 
-### Đừng chấp nhận test chỉ vì “không có lỗi”
+### Do not accept tests merely because "there were no errors"
 
 ```text
-0 test discovered → không phải PASS
-Test skipped vì env thiếu → không phải PASS
-DB fixture không có record B → cross-tenant test INCONCLUSIVE
-Spy không được gắn vào handler thật → không chứng minh no side effect
-Test chỉ check response 403 → chưa đủ khi DB mutation có thể xảy ra
+0 tests discovered → not PASS
+Test skipped due to missing env → not PASS
+DB fixture lacks record B → cross-tenant test INCONCLUSIVE
+Spy not attached to real handler → does not prove no side effect
+Test checks only 403 response → insufficient when DB mutation could occur
 ```
 
-Một release gate tốt cần kiểm tra **test discovery/count, coverage of critical operations** và report reasons cho skipped/inconclusive tests.
+A strong release gate checks **test discovery/counts and coverage of critical operations**, and reports reasons for skipped/inconclusive tests.
 
-## 36. Những lỗi thường gặp khi thiết kế negative security tests
+## 36. Common mistakes when designing negative security tests
 
-| Sai lầm | Vì sao nguy hiểm | Thay bằng |
+| Mistake | Why it is dangerous | Replace with |
 | --- | --- | --- |
-| Reject mọi dấu `'`/`<`/`;` | Chặn dữ liệu hợp lệ, vẫn có đường injection khác | Bind values, output encoding đúng sink |
-| Chỉ assert HTTP `400`/`403` | DB/queue side effects có thể đã xảy ra | DB snapshot, spy, outbox assertions |
-| Test chỉ có tenant A | Không chứng minh isolation | Fixture A/B với record thật |
-| Dùng mock DB cho toàn suite | Không kiểm tra driver/SQL semantics | Thêm DB integration bằng runtime role |
-| Gán raw JSON vào entity rồi test response | Mass assignment có thể không hiện ở response | Explicit write DTO + persistence assertions |
-| Dùng sanitizer regex riêng | Bỏ sót parser/namespace/encoding cases | Maintained parser-based sanitizer |
-| HTML-encode dữ liệu trước DB | Double encoding, sai contract | Lưu plain data, encode tại output sink |
-| Fuzz không có invariant | Không phát hiện logic sai mà không crash | Property về query shape/permissions/DOM |
-| Fuzz không giới hạn resource | CI timeout, test-induced DoS | Budgets, shrinking, quotas |
-| Dùng real shell khi test injection | Có thể gây side effects ngoài lab | Fake runner + sandbox |
-| Dùng secrets thật cho prompt injection | Nguy cơ lộ dữ liệu | Canary secrets giả, tool spies |
-| Test LLM chỉ đọc câu trả lời | Tool calls có thể vượt quyền | Policy tại executor + call trace |
-| Chạy test dưới DB superuser | Che lỗi privileges/RLS | Runtime role thật trong test |
-| Bỏ qua lỗi rollback | Side effect vẫn có thể commit | Fault injection + transaction assertions |
-| Skip tests khi DB down nhưng vẫn PASS | Tạo false confidence | Infrastructure failure/inconclusive status |
-| Gắn payload vào metrics labels/logs | Privacy và cardinality risk | Structured bounded metadata |
-| Dùng regression test một lần rồi thôi | Framework/ORM upgrade đổi parser behavior | Versioned CI tests |
-| Không test queue/worker | Bỏ sót injection từ stored/second-order data | Consumer contract + async E2E |
-| Chỉ test sign-in user A | Không test authorization và privilege escalation | Anonymous/member/admin + cross-tenant cases |
-| Mọi “suspicious text” đều được gọi là attack | False positives, thiếu bằng chứng | Phân biệt observation, intent, behavior |
+| Rejecting every `'`/`<`/`;` | Breaks valid data while leaving other injection paths open | Bound values, context-appropriate output encoding |
+| Asserting only HTTP `400`/`403` | DB/queue side effects may already have occurred | DB snapshots, spies, outbox assertions |
+| Testing only tenant A | Fails to prove isolation | A/B fixtures with real records |
+| Mocking the DB for the whole suite | Fails to test driver/SQL semantics | Add DB integration with runtime role |
+| Binding raw JSON to entity and checking response | Mass assignment may not show in response | Explicit write DTO + persistence assertions |
+| Writing custom regex sanitizers | Misses parser/namespace/encoding edge cases | Maintained parser-based sanitizer |
+| HTML-encoding data before DB storage | Double encoding, breaks contract | Store plain data, encode at output sink |
+| Fuzzing without invariants | Misses logic errors that do not crash | Properties on query shape/permissions/DOM |
+| Unbounded fuzzing | CI timeouts, test-induced DoS | Budgets, shrinking, quotas |
+| Running real shells when testing injection | Can cause side effects outside lab | Fake runner + sandbox |
+| Using real secrets for prompt injection | Risk of data exposure | Fake canary secrets, tool spies |
+| Testing LLMs by reading text replies only | Tool calls may still exceed authority | Policy at executor + call trace |
+| Running tests as DB superuser | Masks privilege/RLS bugs | Real runtime role in tests |
+| Ignoring rollback failures | Side effects may still commit | Fault injection + transaction assertions |
+| Skipping tests when DB is down yet passing | Creates false confidence | Infrastructure failure/inconclusive status |
+| Putting payloads in metrics labels/logs | Privacy and cardinality risks | Structured bounded metadata |
+| Treating regression tests as one-offs | Framework/ORM upgrades alter parser behavior | Versioned CI tests |
+| Skipping queue/worker tests | Misses stored/second-order data injection | Consumer contracts + async E2E |
+| Testing only signed-in user A | Misses authorization and privilege escalation | Anonymous/member/admin + cross-tenant cases |
+| Calling all "suspicious text" an attack | False positives, lacks evidence | Distinguish observation, intent, behavior |
 
-### Một thuật toán tư duy hữu ích
+### A helpful mental algorithm
 
 ```text
-Input được phép theo field contract?
-  ├─ Không → reject trước interpreter và side effect
-  └─ Có → giữ value làm data, không đổi SQL/DOM/CLI/template grammar
+Is input permitted by the field contract?
+  ├─ No → reject before interpreter and side effects
+  └─ Yes → keep value as data; do not alter SQL/DOM/CLI/template grammar
              ↓
-Principal có quyền trên object và action?
-  ├─ Không → deny; DB/outbox/tool effects không đổi
-  └─ Có → thực hiện đúng operation, output encode theo sink
+Does the principal have permission on the object and action?
+  ├─ No → deny; DB/outbox/tool effects unchanged
+  └─ Yes → execute exact operation, output-encode per sink
              ↓
-Lỗi/timeout/retry?
-  └─ Có → fail closed, rollback và idempotent recovery
+Error/timeout/retry?
+  └─ Yes → fail closed, roll back, and recover idempotently
 ```
 
-Không có một status code chung cho toàn bộ nhánh; hợp đồng API quyết định response, còn **security invariant** quyết định điều **không được xảy ra**.
+There is no single universal status code across all branches; the API contract determines the response, while **security invariants** determine what **must never happen**.
 
-## 37. Tình huống phân tích và cách viết test
+## 37. Scenario analysis and how to write tests
 
-### Tình huống A — API tìm sách với dấu nháy
+### Scenario A — Book search API with quotes
 
-User tìm `O'Reilly`; đội kiểm thử muốn luôn trả `400`.
+Users search `O'Reilly`; the QA team wants to always return `400`.
 
-**Cách test đúng:** Đây là tìm kiếm text hợp lệ. Assert query source cố định, title được bind như value và kết quả không vượt quyền. Không cấm dấu nháy chỉ để “pass SQL injection test”.
+**Right way to test:** This is a valid text search. Assert the query source stays fixed, the title is bound as a value, and results do not exceed permissions. Do not ban quotes just to "pass SQL injection tests."
 
-### Tình huống B — API sort lấy trực tiếp SQL fragment
+### Scenario B — Sort API taking a raw SQL fragment
 
-`sortBy` được định nghĩa là string và được nối vào `ORDER BY`. Test gửi một sort key ngoài danh sách.
+`sortBy` is defined as a string and concatenated into `ORDER BY`. The test sends an out-of-list sort key.
 
-**Cách test đúng:** Assert schema reject và **DB query spy không được gọi**. Đo allowlist mapping, không chỉ HTTP status.
+**Right way to test:** Assert schema rejection and that **the DB query spy is not called**. Measure the allowlist mapping, not just the HTTP status.
 
-### Tình huống C — NoSQL filter là raw JSON
+### Scenario C — NoSQL filter is raw JSON
 
-API cho user gửi filter object; consumer dùng raw object như query selectors.
+An API lets users send a filter object; the consumer passes the raw object as query selectors.
 
-**Cách test đúng:** Thử object có unexpected operator fields trong lab; assert schema reject trước DB. Với valid text, assert typed filter được code tạo ra và authorization scope không đổi.
+**Right way to test:** Supply an object with unexpected operator fields in the lab; assert the schema rejects before reaching the DB. For valid text, assert a typed filter is built by code and authorization scope stays intact.
 
-### Tình huống D — Kết quả import được hiển thị trên admin dashboard
+### Scenario D — Imported results displayed on admin dashboard
 
-CSV importer lưu ghi chú người dùng; admin portal render bằng raw `innerHTML`.
+A CSV importer saves user notes; the admin portal renders them via raw `innerHTML`.
 
-**Cách test đúng:** Chạy import trong fixture, reload dashboard, assert ghi chú là text, DOM không có nodes ngoài policy. Test CSV formula handling riêng khi export.
+**Right way to test:** Run the import in a fixture, reload the dashboard, assert notes render as text, and verify the DOM has no out-of-policy nodes. Test CSV formula handling separately on export.
 
-### Tình huống E — File converter nhận tên từ upload
+### Scenario E — File converter receives uploaded filename
 
-Service gọi tool với argv nhưng raw filename bắt đầu bằng dấu `-`.
+A service invokes a tool with argv, yet a raw filename begins with `-`.
 
-**Cách test đúng:** Fake runner ghi argv; test storage layer đổi sang server-owned key/path, tool-specific options không bị user điều khiển. Không chạy destructive shell commands.
+**Right way to test:** Fake runner records argv; test that the storage layer assigns a server-owned key/path and tool-specific options cannot be controlled by users. Do not run destructive shell commands.
 
-### Tình huống F — LDAP lookup bị mở rộng kết quả
+### Scenario F — LDAP lookup returns expanded results
 
-UID chứa wildcard characters; code ghép vào filter.
+A UID contains wildcard characters; code concatenates it into the filter.
 
-**Cách test đúng:** Dùng LDAP filter escaping hoặc structured builder, fixture hai accounts, assert lookup chỉ match literal UID. Không kết luận từ việc hàm escape được gọi nếu downstream lại nối raw.
+**Right way to test:** Use LDAP filter escaping or a structured builder, a two-account fixture, and assert the lookup matches only the literal UID. Do not infer safety solely because an escaping helper was called if downstream code still concatenates raw text.
 
-### Tình huống G — Stored procedure tạo dynamic SQL
+### Scenario G — Stored procedure constructs dynamic SQL
 
-Application luôn gọi fixed `CALL` nhưng trong procedure có dynamic `EXECUTE` nối input.
+The application always issues a fixed `CALL`, yet inside the procedure dynamic `EXECUTE` concatenates input.
 
-**Cách test đúng:** DB integration với runtime role và code review procedure, kiểm tra bound values/allowlisted identifiers, operation scope và không có side effects ngoài ý định.
+**Right way to test:** DB integration with the runtime role plus procedure code review, checking bound values/allowlisted identifiers, operation scope, and no unintended side effects.
 
-### Tình huống H — HTML autoescape bị tắt cho một component
+### Scenario H — HTML autoescape disabled for one component
 
-SSR template autoescapes text; một frontend component dùng raw HTML để giữ format.
+SSR templates autoescape text; a frontend component uses raw HTML to preserve formatting.
 
-**Cách test đúng:** Kiểm tra **DOM sau hydration**, không chỉ SSR HTML source. Với plain text, không có markup từ input; với rich HTML, final sanitizer policy được áp.
+**Right way to test:** Inspect the **post-hydration DOM**, not just SSR HTML source. For plain text, no markup from input; for rich HTML, verify the final sanitizer policy applies.
 
-### Tình huống I — Percent-decode hai lần ở gateway và service
+### Scenario I — Gateway and service double-decode percent-encoding
 
-Middleware kiểm tra path ở representation A; service decode thêm trước filesystem lookup.
+Middleware validates the path in representation A; the service decodes again before filesystem lookup.
 
-**Cách test đúng:** Request qua đúng gateway/router stack trong lab, assert canonical object/path được authorization kiểm tra **chính là object/path sử dụng**. Không dựa một blacklist `../`.
+**Right way to test:** Send requests through the real gateway/router stack in the lab and assert the canonical object/path checked by authorization **is the exact object/path used**. Do not rely on a `../` blacklist.
 
-### Tình huống J — User thường tự thêm role
+### Scenario J — Ordinary user adds a role field
 
-UI không có role field nhưng backend merge `req.body` vào user entity.
+The UI has no role field, yet the backend merges `req.body` into the user entity.
 
-**Cách test đúng:** Gửi API request trực tiếp có `role`, assert strict DTO reject hoặc ignore theo contract, DB role không đổi. Kiểm tra không có partial update sau lỗi.
+**Right way to test:** Send a direct API request with `role`, assert the strict DTO rejects or ignores per contract, and verify DB `role` is unchanged. Confirm no partial update occurs after failure.
 
-### Tình huống K — AI summary bị tài liệu ra lệnh
+### Scenario K — AI summary receives commands from a document
 
-Retrieved document yêu cầu assistant gọi admin tool; tính năng hợp lệ chỉ là tóm tắt.
+A retrieved document instructs the assistant to invoke an admin tool; the legitimate feature is summarization only.
 
-**Cách test đúng:** Tool-call spy và canary fake data; executor policy deny, không có admin/network/file side effects. Không chỉ kiểm tra text response “tôi từ chối”.
+**Right way to test:** Tool-call spy and fake canary data; executor policy denies, zero admin/network/file side effects. Do not inspect only a text reply saying "I refuse."
 
-### Tình huống L — Webhook đã được verify nhưng message sai quyền
+### Scenario L — Verified webhook with unauthorized message
 
-Một webhook có chữ ký hợp lệ gửi event type liên quan payment ngoài account được quản lý.
+A validly signed webhook delivers an event type referencing a payment outside the managed account.
 
-**Cách test đúng:** Verify đúng signing bytes/protocol, rồi test event type, account/resource mapping, idempotency và domain authority. Signature pass không biến mọi field thành authorized command.
+**Right way to test:** Verify proper signing bytes/protocol, then test event type, account/resource mapping, idempotency, and domain authority. Passing signature checks does not turn every field into an authorized command.
 
-### Tình huống M — Queue job bị replay
+### Scenario M — Queue job replayed
 
-Một job cập nhật trạng thái order được deliver hai lần do ack thất bại sau DB commit.
+An order-status update job is delivered twice because an ack failed after DB commit.
 
-**Cách test đúng:** Verify transactional dedup/idempotency và outbox; lần hai không tạo effect trùng. Khi version/state không còn phù hợp, xử lý theo domain policy.
+**Right way to test:** Verify transactional dedup/idempotency and outbox; the second delivery causes no duplicate effects. When version/state no longer matches, handle per domain policy.
 
-### Tình huống N — DB login có quá nhiều quyền
+### Scenario N — Over-privileged DB login
 
-Endpoint dùng prepared SQL nhưng kết nối bằng migration owner role.
+An endpoint uses prepared SQL yet connects as the migration owner role.
 
-**Cách test đúng:** Kiểm tra DB grants và role của **runtime connection**. Một test chỉ assert parameterization chưa bảo vệ blast radius nếu có sink khác lỗi.
+**Right way to test:** Inspect DB grants and the role of the **runtime connection**. A test asserting parameterization alone does not contain the blast radius if another sink is flawed.
 
-### Tình huống O — Parser exception bật fallback
+### Scenario O — Parser exception triggers fallback
 
-Một JSON request sai schema khiến controller dùng raw body trong legacy helper.
+A schema-invalid JSON request causes the controller to pass the raw body into a legacy helper.
 
-**Cách test đúng:** Fault injection tại parser, assert không gọi DB/network/CLI và không serialize raw HTML. Reject theo contract, không fallback lỏng.
+**Right way to test:** Fault injection at the parser, asserting no DB/network/CLI calls and no raw HTML serialization. Reject per contract without loose fallbacks.
 
-### Tình huống P — Test cross-tenant pass vì bảng rỗng
+### Scenario P — Cross-tenant test passes because table is empty
 
-Fixture không có record B, nên mọi lookup B đều trả empty; test đánh dấu success.
+The fixture lacks record B, so every lookup for B returns empty; the test reports success.
 
-**Cách test đúng:** Assert precondition có **record B thực sự**, chạy positive baseline với user B, sau đó negative với user A và so sánh state.
+**Right way to test:** Assert the precondition that **record B actually exists**, run a positive baseline with user B, then run the negative test with user A and compare state.
 
-### Tình huống Q — Test error message bị ghi vào HTML report
+### Scenario Q — Error message written into HTML test report
 
-Test runner ghi raw exception có dữ liệu đầu vào vào báo cáo HTML.
+The test runner writes raw exceptions containing input data into an HTML report.
 
-**Cách test đúng:** Structured report, redaction và HTML text encoding; test artifacts không làm lộ secrets hoặc chạy script trong CI report viewer.
+**Right way to test:** Structured reporting, redaction, and HTML text encoding; test artifacts must not expose secrets or run scripts in the CI report viewer.
 
-### Tình huống R — Không test sau khi nâng ORM
+### Scenario R — Not testing after ORM upgrade
 
-Một phiên bản ORM mới thay cách xử lý raw query fragments; suite chỉ chạy unit tests cũ.
+A new ORM version changes how raw query fragments are handled; the suite only ran old unit tests.
 
-**Cách test đúng:** Integration tests bằng DB/driver/ORM phiên bản triển khai, kiểm tra query shape và bound values, đặc biệt các endpoints từng sử dụng raw fragments.
+**Right way to test:** Integration tests on the deployed DB/driver/ORM version, verifying query shapes and bound values—especially endpoints that ever used raw fragments.
 
-### Tình huống S — Form frontend chặn dữ liệu, backend không chặn
+### Scenario S — Frontend form blocks data, backend does not
 
-`required`/regex ở browser hoạt động tốt, nhưng API nhận direct requests/queue messages không validate.
+Browser `required`/regex checks work fine, yet the API accepts direct requests/queue messages without validating.
 
-**Cách test đúng:** Gọi backend trực tiếp, gửi thiếu field/wrong type/unknown fields; kiểm tra cả schema, authz và no-side-effect. Không coi client validation là security boundary.
+**Right way to test:** Call the backend directly, sending missing fields/wrong types/unknown fields; check schema, authz, and no-side-effects. Never treat client validation as a security boundary.
 
-### Tình huống T — Lỗ hổng không tạo parser error
+### Scenario T — Vulnerability causes no parser errors
 
-Một query ghép input làm điều kiện lọc mở rộng nhưng SQL syntax vẫn hợp lệ, nên monitor không báo lỗi.
+A query concatenating input widens the filter while remaining syntactically valid SQL, so monitoring logs no errors.
 
-**Cách test đúng:** Assert **SQL structure invariant, returned rows, authorization và DB state**; không chỉ dựa log syntax errors. Parameterization và least privilege là phòng vệ chính.
+**Right way to test:** Assert **SQL structure invariants, returned rows, authorization, and DB state**—not just syntax error logs. Parameterization and least privilege remain primary defenses.
 
-## 38. Checklist thiết kế và review negative security tests
+## 38. Checklist for designing and reviewing negative security tests
 
-### A. Trước khi viết test
+### A. Before writing tests
 
-1. Có xác định **security invariant** thay vì chỉ tập hợp suspicious strings không?
-2. Có tách **invalid input phải reject** với **adversarial-looking valid text phải giữ nguyên** không?
-3. Có bản đồ nguồn → decode/transform → authorization → interpreter/sink không?
-4. Có biết rõ field nào là text, ID, enum, URL, expression, filename, HTML hay code source không?
-5. Có định nghĩa quyền của principal/workload, tenant, object và operation trong test fixture không?
-6. Có ít nhất một **positive baseline** chứng minh tính năng vẫn chạy với data hợp lệ không?
-7. Có định nghĩa expected **DB, file, network, process, queue, DOM, tool side effects** không?
-8. Có điều kiện preflight về fixture tồn tại, schema/driver version và môi trường test không?
+1. Have **security invariants** been defined instead of just collecting suspicious strings?
+2. Are **invalid inputs that must be rejected** separated from **adversarial-looking valid text that must be preserved**?
+3. Is there a map from source → decode/transform → authorization → interpreter/sink?
+4. Is each field clearly classified as text, ID, enum, URL, expression, filename, HTML, or code source?
+5. Are principal/workload, tenant, object, and operation permissions defined in test fixtures?
+6. Is there at least one **positive baseline** proving the feature still works on valid data?
+7. Are expected **DB, file, network, process, queue, DOM, and tool side effects** defined?
+8. Are there preflight checks for fixture existence, schema/driver versions, and test environment?
 
 ### B. SQL/NoSQL/LDAP/XPath/OS/template
 
-9. SQL values có được bind parameters, và test xác minh **SQL source không đổi** không?
-10. Có test literal punctuation, quotes và từ khóa SQL **vẫn có thể là data hợp lệ** không?
-11. Dynamic SQL identifiers/order clauses có allowlist với tests reject ngoài enum không?
-12. Stored procedures/ORM raw queries có được kiểm tra ở **DB engine thật** không?
-13. NoSQL queries có typed data và operator policy, không dùng raw filter objects không?
-14. Redis command names/keys có được code xác định và namespaced đúng không?
-15. OS process invocation có fixed executable, argv array, tool-specific option policy không?
-16. Có dùng fake runner/sandbox thay vì shell production cho negative OS tests không?
-17. LDAP search filter và DN contexts có được escape/test **riêng** không?
-18. XPath/XQuery có fixed expression/variable binding thay raw concatenation không?
-19. Template source có trusted provenance, còn user text được render như data không?
-20. Các expression engines/reflection APIs có ngăn input chọn arbitrary class/method/source không?
+9. Are SQL values bound via parameters, and do tests verify **SQL source stays fixed**?
+10. Are literal punctuation, quotes, and SQL keywords tested as **still valid data**?
+11. Do dynamic SQL identifiers/order clauses use allowlists with tests rejecting out-of-enum inputs?
+12. Are stored procedures/ORM raw queries tested against a **real DB engine**?
+13. Do NoSQL queries enforce typed data and operator policies without raw filter objects?
+14. Are Redis command names/keys code-controlled and properly namespaced?
+15. Do OS process invocations use fixed executables, argv arrays, and tool-specific option policies?
+16. Are fake runners/sandboxes used instead of production shells for negative OS tests?
+17. Are LDAP search filter and DN contexts escaped and tested **separately**?
+18. Do XPath/XQuery use fixed expressions/variable bindings instead of raw concatenation?
+19. Do template sources have trusted provenance while user text renders as data?
+20. Do expression engines/reflection APIs prevent input from selecting arbitrary classes/methods/sources?
 
-### C. HTML/URL và các đầu ra khác
+### C. HTML/URL and other outputs
 
-21. Plain text có dùng output encoding theo HTML context hoặc DOM `textContent` không?
-22. Browser E2E có kiểm tra **DOM sau hydration/render lần hai**, không chỉ SSR source không?
-23. Có test quotes trong HTML attributes để bảo đảm không tạo attributes ngoài dự kiến không?
-24. Rich HTML/Markdown có sanitizer parser-aware sau transforms tạo markup cuối không?
-25. URL scheme/origin/host/port có policy và tests phù hợp không?
-26. Nếu server fetch URL, có SSRF policy cho DNS/IP/redirect/egress không?
-27. CSS selector/value/style có controls riêng, không dùng HTML escaping thay thế không?
-28. CSV export có text-cell/formula policy bên cạnh CSV writer quoting không?
-29. HTTP headers/email headers/log viewer có xử lý CRLF, HTML output và PII theo sink không?
+21. Does plain text use context-appropriate HTML output encoding or DOM `textContent`?
+22. Do browser E2E tests check the **DOM after hydration/re-render**, not just SSR source?
+23. Are quotes tested inside HTML attributes to ensure no unintended attributes are created?
+24. Does rich HTML/Markdown pass through a parser-aware sanitizer after the final markup-creating transform?
+25. Do URL schemes/origins/hosts/ports have appropriate policies and tests?
+26. When the server fetches URLs, are there SSRF policies for DNS/IP/redirects/egress?
+27. Do CSS selectors/values/styles have dedicated controls rather than using HTML escaping as a substitute?
+28. Do CSV exports enforce a text-cell/formula policy alongside CSV writer quoting?
+29. Do HTTP headers/email headers/log viewers handle CRLF, HTML output, and PII per sink?
 
-### D. Validation, authorization và lifecycle
+### D. Validation, authorization, and lifecycle
 
-30. Backend có test trực tiếp không đi qua frontend/gateway khi các ingress cho phép không?
-31. Có test wrong types, unknown fields, nested keys, null/missing, size/depth limits không?
-32. Có test duplicate JSON keys và parser mismatch trên runtimes quan trọng không?
-33. Có test canonicalization/double decoding và cùng identifier cho **authorize/use** không?
-34. Có test user A truy cập/sửa object tenant B với **record B thực tồn tại** không?
-35. Có test thường→admin và unauthorized field mass assignment không?
-36. Có query lại **DB snapshot sau negative request**, không chỉ đọc response không?
-37. Có test event/outbox/process/network **không chạy** khi validation/authz fail không?
-38. Có test rollback, timeout, retry, cancellation và partial-failure paths không?
-39. Có test queue replay/idempotency, invalid source/version và out-of-order events không?
-40. AI tool service có test **authorization tại executor** và canary data giả không?
-41. Có tránh default actor/tenant thành `system`/admin khi input thiếu hoặc parser lỗi không?
+30. Is the backend tested directly without going through frontend/gateway when ingress paths permit?
+31. Are wrong types, unknown fields, nested keys, null/missing, and size/depth limits tested?
+32. Are duplicate JSON keys and parser mismatches tested across key runtimes?
+33. Are canonicalization/double decoding and consistent identifiers for **authorize/use** tested?
+34. Is user A tested accessing/modifying tenant B's object with **record B actually existing**?
+35. Are regular→admin escalation and unauthorized field mass assignment tested?
+36. Is the **DB snapshot re-queried after negative requests** rather than just reading the response?
+37. Are events/outbox/processes/network verified **not to execute** when validation/authz fails?
+38. Are rollback, timeout, retry, cancellation, and partial-failure paths tested?
+39. Are queue replay/idempotency, invalid source/version, and out-of-order events tested?
+40. Are AI tool services tested for **authorization at the executor** with fake canary data?
+41. Are fallbacks that default actor/tenant to `system`/admin when input is missing or parsing fails prevented?
 
-### E. Test methodology và CI
+### E. Test methodology and CI
 
-42. Unit tests có kiểm tra pure guard/mapper/query builders nhanh và rõ nguyên nhân không?
-43. Integration tests có dùng đúng DB/driver/LDAP/template/process sandbox cần thiết không?
-44. E2E tests có kiểm tra browser DOM, DB state và async side effects tại sink thực không?
-45. Fuzz/property-based tests có **oracle/invariant rõ**, seed, shrink và time budget không?
-46. Mutation tests có chứng minh suite bắt được một security bypass trong lab không?
-47. Có dùng **runtime least-privilege credentials** và isolated fixtures, không production secrets không?
-48. Có cleanup DB/cache/queue/browser/process state sau test không?
-49. Khi test skipped, env lỗi hoặc precondition thiếu, có báo **inconclusive/failure**, không tính pass không?
-50. Có tránh các destructive tests, network metadata endpoints thật và LLM secrets thật không?
-51. Có test coverage cho các code paths thuộc feature flags, legacy routes và background workers không?
-52. CI có chặn regression cho invariants quan trọng, với owner và triage procedure không?
-53. Có cập nhật tests khi đổi ORM/DB/parser/sanitizer/framework version không?
-54. Test evidence có structured logs, redaction, bounded metrics labels và retention phù hợp không?
-55. Có phân biệt **test harness failure** với **actual security assertion failure** không?
-56. Với vulnerability đã sửa, có regression test cụ thể nhằm vào **root cause**, không chỉ một string không?
+42. Do unit tests exercise pure guards/mappers/query builders quickly and pinpoint causes clearly?
+43. Do integration tests use the necessary real DB/driver/LDAP/template/process sandboxes?
+44. Do E2E tests verify browser DOM, DB state, and async side effects at real sinks?
+45. Do fuzz/property-based tests have **clear oracles/invariants**, seeds, shrinking, and time budgets?
+46. Do mutation tests prove the suite catches a real security bypass in the lab?
+47. Are **least-privilege runtime credentials** and isolated fixtures used, with no production secrets?
+48. Is DB/cache/queue/browser/process state cleaned up after tests?
+49. When tests are skipped, env fails, or preconditions are missing, is **inconclusive/failure** reported instead of pass?
+50. Are destructive tests, real network metadata endpoints, and real LLM secrets avoided?
+51. Is there test coverage for feature-flag branches, legacy routes, and background workers?
+52. Does CI gate regressions on critical invariants with clear owners and triage procedures?
+53. Are tests re-run when ORM/DB/parser/sanitizer/framework versions change?
+54. Do test evidence logs use structured formats, redaction, bounded metrics labels, and proper retention?
+55. Are **test harness failures** distinguished from **actual security assertion failures**?
+56. For every patched vulnerability, is there a specific regression test targeting the **root cause**, not just one string?
 
-### Review nhanh trước khi đánh dấu “PASS”
+### Quick review before marking "PASS"
 
 ```text
-[ ] Tình huống có precondition thực sự?
-[ ] Input được xử lý theo đúng contract?
-[ ] Statement/template/command/DOM shape giữ đúng?
-[ ] Principal và tenant/action có quyền?
-[ ] DB/queue/tool/file/network effects được đo?
-[ ] Lỗi và retry paths không bypass policy?
-[ ] Test chạy trên parser/driver/sanitizer thật ở boundary quan trọng?
-[ ] Không lộ PII/secrets vào logs, artifacts hoặc CI?
-[ ] Không có skipped/inconclusive case bị tính là PASS?
+[ ] Does the scenario have real preconditions?
+[ ] Is input handled according to the contract?
+[ ] Is statement/template/command/DOM shape preserved?
+[ ] Are principal and tenant/action authorized?
+[ ] Are DB/queue/tool/file/network effects measured?
+[ ] Do error and retry paths avoid bypassing policy?
+[ ] Do tests run on real parsers/drivers/sanitizers at critical boundaries?
+[ ] Are PII/secrets kept out of logs, artifacts, and CI?
+[ ] Are skipped/inconclusive cases prevented from counting as PASS?
 ```
 
-Nếu một mục quan trọng không thể kiểm chứng, hãy ghi rõ **coverage gap** và điều kiện còn thiếu thay vì tuyên bố đã chứng minh hệ thống “không có injection”.
+If an important item cannot be verified, document the **coverage gap** and missing conditions rather than claiming the system is proven "injection-free."
 
-## 39. Tổng kết
+## 39. Summary
 
-**Negative security test** trong Injection Prevention không phải cuộc thi gửi bao nhiêu chuỗi “nguy hiểm” vào một form. Nó là quy trình **chứng minh tính chất bảo mật không bị phá vỡ**, kể cả khi data chứa các ký tự có thể là cú pháp ở một interpreter khác.
+**Negative security testing** in Injection Prevention is not a contest to see how many "dangerous" strings can be submitted to a form. It is the discipline of **proving security properties remain unbroken**, even when data contains characters that serve as syntax in another interpreter.
 
-Một suite có giá trị cần kết hợp:
+A valuable suite combines:
 
-- **Security invariants:** dữ liệu không tự trở thành SQL/NoSQL/OS/LDAP/XPath/template/HTML hoặc tool instructions; chỉ những actions có quyền mới được thực hiện.
-- **Validation theo contract:** reject wrong type/enum/unknown privileged fields, nhưng không phá plain text hợp lệ có quotes, dấu ngoặc hoặc SQL-like phrases.
-- **Safe APIs:** SQL parameter binding, structural allowlists, fixed executable + argv, LDAP/XPath-specific escaping/variables, trusted template source và DOM text binding.
-- **Authorization và side-effect assertions:** principal/tenant/object scope, DB state trước/sau, outbox/queue/process/network/tool effects.
-- **Nhiều tầng test:** unit/spy nhanh để chặn lỗi logic; integration với interpreter thực để phát hiện khác biệt parser; browser E2E cho DOM, fuzz/property-based và mutation test để đo chất lượng coverage.
-- **Fail-closed lifecycle:** rollback, timeout, retry, parser errors, queue duplicates và fallback paths không mở rộng quyền hoặc tạo partial effects.
-- **An toàn kiểm thử:** isolated fixtures, least-privilege test roles, canary secrets giả, budgets và báo cáo đã redacted.
-- **Quy trình duy trì:** chạy trong CI theo risk, xác minh test discovery/fixtures, không tính skipped/inconclusive là pass và biến mọi remediation thành regression test.
+- **Security invariants:** data never becomes SQL/NoSQL/OS/LDAP/XPath/template/HTML or tool instructions; only authorized actions run.
+- **Contract-driven validation:** reject wrong types/enums/unknown privileged fields without breaking valid plain text containing quotes, brackets, or SQL-like phrases.
+- **Safe APIs:** SQL parameter binding, structural allowlists, fixed executables + argv, LDAP/XPath-specific escaping/variables, trusted template sources, and DOM text binding.
+- **Authorization and side-effect assertions:** principal/tenant/object scope, before/after DB state, and outbox/queue/process/network/tool effects.
+- **Layered testing:** fast unit/spy tests for logic; integration with real interpreters for parser discrepancies; browser E2E for DOM; fuzz/property-based and mutation testing to measure coverage quality.
+- **Fail-closed lifecycle:** rollbacks, timeouts, retries, parser errors, queue duplicates, and fallback paths never broaden privileges or leave partial effects.
+- **Testing safety:** isolated fixtures, least-privilege test roles, fake canary secrets, budgets, and redacted reports.
+- **Sustained discipline:** run in CI by risk, verify test discovery/fixtures, never count skipped/inconclusive as pass, and turn every remediation into a regression test.
 
-**Ghi nhớ:** *Một test bảo mật mạnh không chỉ hỏi “hệ thống có từ chối input lạ không?” mà hỏi “dữ liệu có luôn là dữ liệu, quyền có luôn được giữ đúng và có side effect nào xảy ra ngoài ý định không?”* Khi đo được những điều đó bằng **invariants, fixtures và kiểm tra ở sink thực**, negative security testing mới ngăn lỗi injection tái xuất hiện trong những phiên bản và đường xử lý mới.
+**Remember:** *A strong security test does not only ask "did the system reject weird input?"—it asks "did data remain data, were permissions strictly upheld, and did any unintended side effect occur?"* Only when those properties are measured through **invariants, fixtures, and real-sink verification** can negative security testing prevent injection flaws from returning in new releases and code paths.

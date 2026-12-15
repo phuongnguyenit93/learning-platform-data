@@ -1,141 +1,141 @@
-# Compliance evidence
+# Compliance Evidence
 
-**Compliance evidence** là tập hợp hồ sơ có thể kiểm chứng được dùng để chứng minh một kiểm soát bảo vệ khóa đã được thiết kế, phê duyệt, triển khai và vận hành theo yêu cầu áp dụng. Trong quản lý khóa mật mã, bằng chứng có thể gồm key inventory, policy KMS/HSM, danh sách quyền hiệu lực, access review, audit event, hồ sơ rotation, kết quả backup/restore test, biên bản dual control và xác nhận destruction.
+**Compliance evidence** is the set of verifiable records used to prove that a key protection control has been designed, approved, implemented, and operated in accordance with applicable requirements. In cryptographic key management, evidence may include key inventories, KMS/HSM policies, effective permission listings, access reviews, audit events, rotation records, backup/restore test results, dual-control minutes, and destruction confirmations.
 
-Bằng chứng tuân thủ cần trả lời được ba câu hỏi: tổ chức phải đáp ứng yêu cầu nào; kiểm soát nào được dùng để đáp ứng yêu cầu đó; và hồ sơ nào chứng minh kiểm soát đã hoạt động trong phạm vi, thời gian được đánh giá. Một policy file cho thấy kiểm soát được thiết kế, nhưng chưa tự chứng minh người vận hành đã thực hiện đúng. Một ảnh chụp màn hình có thể cho thấy trạng thái tại một thời điểm, nhưng không tự chứng minh trạng thái đó duy trì trong cả kỳ.
+Compliance evidence must answer three questions: which requirement the organization must satisfy; which control satisfies that requirement; and which records prove the control operated within the assessed scope and timeframe. A policy file demonstrates that a control was designed, yet does not prove operators executed it correctly. A screenshot may depict state at a single instant, yet does not prove that state persisted across the entire review period.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, compliance evidence kết nối vòng đời khóa, cryptographic policy, KMS/HSM, access control, backup/recovery, rotation, destruction, audit retention và assurance. Mục tiêu là xây dựng bằng chứng có nguồn gốc, đầy đủ, đúng phạm vi, bảo vệ khỏi sửa đổi và không làm lộ key material hoặc bí mật nghiệp vụ.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, compliance evidence connects the key lifecycle, cryptographic policy, KMS/HSM, access control, backup/recovery, rotation, destruction, audit retention, and assurance. The objective is producing evidence with clear provenance, completeness, accurate scope, tamper protection, and no disclosure of key material or business secrets.
 
-## 1. Compliance evidence chứng minh điều gì?
+## 1. What Does Compliance Evidence Prove?
 
-Một chương trình assurance thường cần chứng minh cả thiết kế lẫn hoạt động thực tế của kiểm soát.
+An assurance program generally must prove both the design and actual operation of controls.
 
-- **Design evidence:** cho thấy kiểm soát được thiết kế để xử lý rủi ro, có owner, phạm vi, quy trình và tiêu chí thành công. Ví dụ: key management policy, cryptoperiod standard, access control matrix và backup procedure.
-- **Implementation evidence:** cho thấy kiểm soát đã được cấu hình trên hệ thống. Ví dụ: KMS key policy, HSM partition configuration, IAM role, audit trail setting và storage retention lock.
-- **Operating evidence:** cho thấy kiểm soát đã vận hành trong kỳ được đánh giá. Ví dụ: access review đã được phê duyệt, rotation run hoàn tất, restore test có kết quả và alert được xử lý.
-- **Outcome evidence:** cho thấy kết quả hoặc trạng thái sau khi kiểm soát chạy. Ví dụ: principal bị thu hồi không còn effective access, backup khôi phục được dữ liệu mẫu hoặc key cũ không còn ký mới.
+- **Design evidence:** shows the control is designed to address a risk, with an owner, scope, workflow, and success criteria. Examples: key management policy, cryptoperiod standard, access control matrix, and backup procedures.
+- **Implementation evidence:** shows the control is configured on systems. Examples: KMS key policies, HSM partition configurations, IAM roles, audit trail settings, and storage retention locks.
+- **Operating evidence:** shows the control operated during the review period. Examples: approved access reviews, completed rotation runs, restore test outputs, and handled alerts.
+- **Outcome evidence:** shows the resulting state after the control executed. Examples: revoked principals no longer have effective access, backups successfully restore sample data, or older keys no longer create new signatures.
 
-Không phải mọi kiểm soát đều cần bốn loại artifact riêng biệt. Nhưng người đánh giá cần phân biệt rõ tài liệu mô tả quy trình với bằng chứng thực thi và kết quả. Tránh dùng một policy PDF để kết luận rằng mọi key trong production đều tuân thủ policy đó.
+Not every control needs four distinct artifacts. However, assessors must distinguish procedural documentation from execution and outcome evidence. Avoid using a policy PDF to conclude that every production key complies with that policy.
 
-## 2. Từ yêu cầu đến bằng chứng
+## 2. From Requirements to Evidence
 
-Luồng truy xuất nên bắt đầu từ requirement hoặc control objective, sau đó ánh xạ sang rủi ro, kiểm soát, owner, hệ thống và evidence artifact.
+Traceability should begin with a requirement or control objective, then map to risk, control, owner, system, and evidence artifacts.
 
-| Thành phần | Câu hỏi | Ví dụ trong key management |
+| Component | Question | Example in Key Management |
 |---|---|---|
-| Requirement | Phải đáp ứng điều gì? | Khóa production chỉ được dùng bởi workload được ủy quyền |
-| Risk | Điều gì có thể xảy ra nếu không đáp ứng? | Workload trái phép giải mã dữ liệu khách hàng |
-| Control objective | Trạng thái mong muốn là gì? | Quyền sử dụng key bị giới hạn theo identity, purpose và tenant |
-| Control activity | Kiểm soát được thực hiện ra sao? | KMS policy, workload identity, ABAC và access review |
-| Control owner | Ai chịu trách nhiệm? | Key owner hoặc platform security owner |
-| Evidence | Hồ sơ nào chứng minh? | Policy snapshot, effective access report, review decision và audit event |
-| Assessment | Bằng chứng có đủ và đáng tin không? | Đối chiếu policy, log sử dụng và kết quả remediation |
+| Requirement | What must be met? | Production keys may only be used by authorized workloads |
+| Risk | What happens if unmet? | Unauthorized workload decrypts customer data |
+| Control objective | What is the desired state? | Key usage permissions are restricted by identity, purpose, and tenant |
+| Control activity | How is the control carried out? | KMS policies, workload identity, ABAC, and access reviews |
+| Control owner | Who is accountable? | Key owner or platform security owner |
+| Evidence | Which records prove it? | Policy snapshot, effective access report, review decisions, and audit events |
+| Assessment | Is evidence sufficient and reliable? | Reconciling policies, usage logs, and remediation outcomes |
 
-Ánh xạ này tạo traceability từ yêu cầu đến artifact. Nếu một requirement có nhiều kiểm soát, cần ghi rõ kiểm soát nào là primary, kiểm soát nào là compensating và bằng chứng nào hỗ trợ từng phần.
+This mapping creates traceability from requirement to artifact. If one requirement relies on multiple controls, specify which control is primary, which are compensating, and which evidence supports each part.
 
-## 3. Không đồng nhất evidence với compliance
+## 3. Do Not Equate Evidence with Compliance
 
-Có artifact không đồng nghĩa tổ chức đã tuân thủ. Một file cấu hình có thể cũ, một log có thể thiếu nguồn, một báo cáo vendor có thể không bao phủ hệ thống đang dùng hoặc một review có thể đã hoàn tất nhưng phát hiện chưa được remediation.
+Having artifacts does not automatically mean the organization is compliant. A config file may be stale, a log may lack provenance, a vendor report may omit the system in use, or a review may have completed while findings remain unremediated.
 
-Khi đánh giá, cần xác định:
+When evaluating, determine:
 
-- Requirement có thực sự áp dụng cho tổ chức, hệ thống, dữ liệu và kỳ đánh giá này không?
-- Control được thiết kế có giải quyết đúng rủi ro không?
-- Evidence có đến từ nguồn có thẩm quyền và đúng thời gian không?
-- Phạm vi evidence có bao phủ toàn bộ population cần kiểm tra không?
-- Có ngoại lệ, khoảng trống, thất bại hoặc remediation còn mở không?
-- Kết luận có được giới hạn đúng với những gì evidence chứng minh không?
+- Does the requirement actually apply to this organization, system, data, and assessment period?
+- Does the designed control address the right risk?
+- Does evidence originate from an authoritative source for the right timeframe?
+- Does evidence scope cover the entire population under examination?
+- Are there open exceptions, gaps, failures, or pending remediations?
+- Are conclusions strictly bounded to what the evidence actually proves?
 
-Một báo cáo assurance chỉ nên kết luận trong phạm vi đã kiểm tra. Ví dụ, một restore test thành công trên một key family không chứng minh tất cả backup của mọi region đều phục hồi được.
+An assurance report should draw conclusions only within the examined scope. For example, one successful restore test on a single key family does not prove backups across every region are recoverable.
 
-## 4. Các nhóm tiêu chuẩn và khung tham chiếu
+## 4. Common Standards and Reference Frameworks
 
-Tổ chức có thể phải làm việc với nhiều khung quản trị, tiêu chuẩn kỹ thuật, yêu cầu hợp đồng và quy định. Những tài liệu này có mục đích khác nhau; cần lập mapping theo phiên bản và phạm vi áp dụng.
+Organizations often work across multiple governance frameworks, technical standards, contractual mandates, and regulations. These documents serve distinct purposes; map them by exact version and applicability scope.
 
-| Khung tham chiếu | Cách thường dùng trong key management assurance | Lưu ý khi thu thập evidence |
+| Reference Framework | Typical Use in Key Management Assurance | Evidence Collection Considerations |
 |---|---|---|
-| ISO/IEC 27001 và 27002 | Hệ thống quản lý an toàn thông tin và hướng dẫn kiểm soát | Chứng minh control được đưa vào ISMS, có owner, risk treatment và vận hành |
-| NIST SP 800-57 | Hướng dẫn quản lý khóa mật mã | Dùng để xây dựng policy về key type, lifecycle, cryptoperiod và protection |
-| NIST SP 800-53 | Catalog kiểm soát an ninh và quyền riêng tư | Mapping các kiểm soát access, audit, configuration, contingency và cryptographic protection |
-| FIPS 140-3 | Yêu cầu và chương trình xác nhận module mật mã | Xác minh đúng module, phiên bản, mode và phạm vi certificate; không suy rộng sang toàn hệ thống |
-| PCI DSS | Yêu cầu bảo vệ dữ liệu tài khoản thanh toán trong phạm vi áp dụng | Gắn evidence với CDE, key custodians, key procedures và kiểm soát truy cập liên quan |
-| SOC 2 Trust Services Criteria | Tiêu chí đánh giá kiểm soát dịch vụ | Phân biệt mô tả hệ thống, thiết kế kiểm soát, kết quả test và complementary user entity controls |
-| Yêu cầu pháp lý/hợp đồng | Nghĩa vụ theo ngành, khu vực hoặc khách hàng | Ghi rõ điều khoản, phạm vi, thời hạn và cách diễn giải đã được phê duyệt |
+| ISO/IEC 27001 and 27002 | Information security management system and control guidance | Prove controls operate within the ISMS, with owners, risk treatment, and ongoing execution |
+| NIST SP 800-57 | Cryptographic key management guidance | Used to shape policies on key types, lifecycle, cryptoperiods, and protection |
+| NIST SP 800-53 | Catalog of security and privacy controls | Map access, audit, configuration, contingency, and cryptographic protection controls |
+| FIPS 140-3 | Requirements and validation program for cryptographic modules | Verify exact module, version, mode, and certificate scope; do not extrapolate to whole system |
+| PCI DSS | Requirements for protecting payment account data where applicable | Tie evidence to CDE, key custodians, key procedures, and relevant access controls |
+| SOC 2 Trust Services Criteria | Criteria for evaluating service controls | Distinguish system description, control design, test results, and complementary user entity controls |
+| Legal/contractual mandates | Industry, regional, or customer obligations | Document specific clauses, scope, timelines, and approved interpretations |
 
-Đây là nhóm tham chiếu thường gặp, không phải tuyên bố rằng mọi tiêu chuẩn đều áp dụng cho mọi tổ chức hoặc có cùng yêu cầu về một artifact cụ thể. Cần dùng phiên bản chính thức đang có hiệu lực, xác định scope và để legal/compliance owner phê duyệt mapping.
+These are common references, not a claim that every standard applies to every organization or demands identical artifacts. Use official active versions, define scope, and obtain sign-off from legal/compliance owners on mappings.
 
-## 5. Evidence matrix cho key management
+## 5. Evidence Matrix for Key Management
 
-Evidence matrix giúp biến yêu cầu trừu tượng thành hồ sơ có thể thu thập và kiểm tra.
+An evidence matrix translates abstract requirements into collectable, verifiable records.
 
-| Control area | Control objective | Evidence ví dụ |
+| Control Area | Control Objective | Example Evidence |
 |---|---|---|
-| Key inventory | Biết mọi khóa quan trọng, owner, purpose và trạng thái | Inventory snapshot, reconciliation report, orphan-key finding |
-| Key generation | Khóa được tạo bằng nguồn ngẫu nhiên/provider được phê duyệt | KMS/HSM creation event, key metadata, configuration baseline |
-| Key storage | Key material được bảo vệ và giới hạn khả năng export | HSM/KMS configuration, keystore ACL, non-exportable attribute |
-| Key usage | Chỉ principal được phép mới gọi operation | Effective access report, policy snapshot, operation audit |
-| Key distribution | Key reference/certificate được cấp đúng identity và mục đích | Certificate issuance, grant record, approval và recipient inventory |
-| Rotation | Key được xoay theo policy và dependency được xử lý | Rotation plan/run, version history, rewrap/re-encrypt report |
-| Backup/recovery | Khóa và dữ liệu có thể phục hồi theo yêu cầu | Backup manifest, quorum record, restore test và verification result |
-| Revocation/destruction | Khóa bị thu hồi/hủy đúng quy trình | Approval, provider state transition, destruction attestation và dependency check |
-| Access review | Quyền được xác nhận và remediation | Review snapshot, certifier decision, ticket và post-change access check |
-| Audit/monitoring | Sự kiện được ghi, bảo vệ và cảnh báo | Audit configuration, sample event, integrity report, alert case |
-| Incident response | Compromise được xử lý và phạm vi được đánh giá | Incident timeline, containment record, emergency rotation và closure report |
+| Key inventory | Know all critical keys, owners, purposes, and states | Inventory snapshot, reconciliation report, orphan-key findings |
+| Key generation | Keys are generated using approved random sources/providers | KMS/HSM creation events, key metadata, configuration baseline |
+| Key storage | Key material is protected and exportability is restricted | HSM/KMS config, keystore ACLs, non-exportable attributes |
+| Key usage | Only authorized principals invoke operations | Effective access report, policy snapshot, operation audits |
+| Key distribution | Key references/certificates are issued to right identities and purposes | Certificate issuance, grant records, approvals, and recipient inventory |
+| Rotation | Keys rotate per policy and dependencies are handled | Rotation plan/runs, version history, rewrap/re-encrypt reports |
+| Backup/recovery | Keys and data are recoverable per requirements | Backup manifest, quorum records, restore tests, and verification results |
+| Revocation/destruction | Keys are revoked/destroyed per procedure | Approvals, provider state transitions, destruction attestations, and dependency checks |
+| Access review | Permissions are certified and remediated | Review snapshot, certifier decisions, tickets, and post-change access checks |
+| Audit/monitoring | Events are logged, protected, and alerted | Audit configuration, sample events, integrity reports, alert cases |
+| Incident response | Compromises are handled and impact is scoped | Incident timeline, containment records, emergency rotation, and closure reports |
 
-Matrix nên có thêm control ID, requirement reference, owner, frequency, population, evidence source, retention class, reviewer và trạng thái. Không dùng một artifact duy nhất để đại diện cho mọi control area nếu nó không chứng minh đủ từng mục tiêu.
+The matrix should also list control ID, requirement reference, owner, frequency, population, evidence source, retention class, reviewer, and status. Never let one artifact represent every control area if it fails to prove each individual objective.
 
-## 6. Xác định phạm vi và population
+## 6. Defining Scope and Population
 
-Một trong những lỗi phổ biến là đưa ra bằng chứng từ một vài key được chọn nhưng kết luận cho toàn bộ hệ thống. Trước khi thu thập, phải xác định population và cách chứng minh tính đầy đủ.
+A common flaw is presenting evidence from a few handpicked keys while claiming compliance for the entire system. Before collecting evidence, define the population and how completeness is proven.
 
-Ví dụ scope có thể gồm:
+Example scope items may include:
 
-- Tất cả KMS key thuộc production account/project trong kỳ.
-- Tất cả HSM partition có giữ KEK hoặc signing key quan trọng.
-- Tất cả principal có quyền `Decrypt`, `Sign`, `Export`, `CreateGrant` hoặc quản trị policy.
-- Tất cả key version đã đến hạn rotation trong kỳ.
-- Tất cả backup/restore operation liên quan đến key trong phạm vi.
-- Tất cả sự kiện disable, revoke hoặc destroy trong kỳ đánh giá.
+- All KMS keys belonging to production accounts/projects during the period.
+- All HSM partitions holding critical KEKs or signing keys.
+- All principals authorized for `Decrypt`, `Sign`, `Export`, `CreateGrant`, or policy administration.
+- All key versions due for rotation during the period.
+- All backup/restore operations involving in-scope keys.
+- All disable, revoke, or destroy events during the assessment period.
 
-Nguồn population có thể là KMS inventory, CMDB, cloud account list, HSM inventory, IAM export hoặc service catalog. Cần đối chiếu ít nhất các nguồn có thẩm quyền để phát hiện key không được đăng ký hoặc account bị bỏ sót.
+Population sources may be KMS inventories, CMDBs, cloud account lists, HSM inventories, IAM exports, or service catalogs. Reconcile authoritative sources to uncover unregistered keys or omitted accounts.
 
-Nếu lấy mẫu, phải lưu phương pháp chọn mẫu, tổng population, kích thước mẫu, tiêu chí và giới hạn kết luận. Một mẫu ngẫu nhiên nhỏ không chứng minh mọi phần tử đều đạt; mẫu theo rủi ro có thể hữu ích nhưng không đại diện thống kê cho toàn bộ population.
+If sampling, record sampling methodology, total population, sample size, selection criteria, and conclusion limits. A small random sample does not prove every item passes; risk-based targeted samples are helpful but not statistically representative of the whole population.
 
-## 7. Chất lượng evidence
+## 7. Evidence Quality
 
-Evidence tốt cần có các thuộc tính sau:
+Sound evidence must satisfy the following properties:
 
-- **Relevant:** liên quan trực tiếp đến requirement/control objective.
-- **Sufficient:** đủ phạm vi, thời gian và chi tiết để hỗ trợ kết luận.
-- **Reliable:** đến từ nguồn có thẩm quyền, có integrity và provenance rõ.
-- **Timely:** được tạo trong kỳ đánh giá hoặc có timestamp chứng minh trạng thái phù hợp.
-- **Complete:** không bỏ sót population, event, page hoặc file liên quan.
-- **Understandable:** có schema, field definition, context và hướng dẫn diễn giải.
-- **Reproducible:** người đánh giá có thể lặp lại truy vấn hoặc xác minh digest/manifest.
-- **Protected:** không làm lộ key material, credential hoặc dữ liệu vượt mục đích.
+- **Relevant:** directly addresses the requirement/control objective.
+- **Sufficient:** adequate scope, timeframe, and detail to support conclusions.
+- **Reliable:** sourced authoritatively with clear integrity and provenance.
+- **Timely:** produced within the assessment period with timestamps proving currency.
+- **Complete:** omits no relevant population items, events, pages, or files.
+- **Understandable:** accompanied by schema, field definitions, context, and interpretation notes.
+- **Reproducible:** assessors can repeat queries or verify digests/manifests.
+- **Protected:** avoids exposing key material, credentials, or data beyond intended purpose.
 
-Ảnh chụp màn hình thường thiếu metadata về truy vấn, bộ lọc, thời điểm và tổng số kết quả. Khi có thể, ưu tiên export có cấu trúc từ API/reporting service, kèm query, filter, timestamp, account/region và checksum. Screenshot có thể bổ sung ngữ cảnh giao diện nhưng không nên là bằng chứng duy nhất cho control có thể xuất dữ liệu máy đọc được.
+Screenshots often lack metadata regarding queries, filters, timestamps, and total result counts. Prefer structured exports from APIs/reporting services accompanied by query, filter, timestamp, account/region, and checksums. Screenshots can add UI context, but should not be the sole evidence where machine-readable data can be exported.
 
-## 8. Nguồn thu thập và provenance
+## 8. Collection Sources and Provenance
 
-Mỗi artifact cần xác định nguồn tạo ra, người hoặc service thu thập và các bước xử lý sau đó.
+Every artifact must identify its originating system, the collecting person or service, and any downstream processing steps.
 
-| Nguồn | Artifact | Điểm cần xác minh |
+| Source | Artifact | Verification Points |
 |---|---|---|
-| KMS API/audit service | Key metadata, operation event, policy và grant | Account/region, query filter, API version, timestamp và pagination |
-| HSM management interface | Partition, role, key attributes, audit log | Device identity, firmware, operator, export completeness |
-| IAM/identity provider | Role, group, trust, workload identity và access report | Effective access, federation và thời điểm snapshot |
-| Key inventory/CMDB | Owner, purpose, classification và dependency | Sync time, missing records, stale owner và reconciliation |
-| CI/CD/configuration management | Deployment, policy change, approval và artifact version | Commit/build reference, actor và release environment |
-| Backup/recovery platform | Backup manifest, restore job và result | Backup ID, key reference, integrity và test scope |
-| Ticket/change system | Approval, exception, incident và remediation | Người phê duyệt, scope, trạng thái và thời hạn |
-| SIEM/log archive | Audit event, alert, investigation evidence | Ingest lag, retention, integrity và source reference |
+| KMS API/audit service | Key metadata, operation events, policies, and grants | Account/region, query filter, API version, timestamp, and pagination |
+| HSM management interface | Partitions, roles, key attributes, audit logs | Device identity, firmware, operator, export completeness |
+| IAM/identity provider | Roles, groups, trusts, workload identities, and access reports | Effective access, federation, and snapshot time |
+| Key inventory/CMDB | Owners, purposes, classifications, and dependencies | Sync time, missing records, stale owners, and reconciliation |
+| CI/CD/configuration management | Deployments, policy changes, approvals, and artifact versions | Commit/build reference, actor, and release environment |
+| Backup/recovery platform | Backup manifests, restore jobs, and results | Backup ID, key reference, integrity, and test scope |
+| Ticketing/change system | Approvals, exceptions, incidents, and remediations | Approvers, scope, status, and expiration |
+| SIEM/log archive | Audit events, alerts, investigation evidence | Ingest lag, retention, integrity, and source reference |
 
-Không coi tên file hoặc người gửi email là provenance đầy đủ. Artifact cần có source system, resource/account, extraction time, query/filter hoặc export ID và người chịu trách nhiệm.
+Never treat filenames or email senders as sufficient provenance. Artifacts require source system, resource/account, extraction time, query/filter or export ID, and an accountable owner.
 
-## 9. Evidence collection pipeline
+## 9. Evidence Collection Pipeline
 
-Thu thập bằng chứng nên được chuẩn hóa để giảm thao tác thủ công, giữ metadata và tạo hồ sơ có thể tái lập.
+Evidence collection should be standardized to cut manual work, retain metadata, and produce reproducible records.
 
 ```mermaid
 flowchart TD
@@ -151,227 +151,227 @@ flowchart TD
     J --> K[Retest and closure evidence]
 ```
 
-Pipeline có thể tự động lấy snapshot, chuẩn hóa schema, tính digest và tạo manifest. Nhưng các bước diễn giải, xác nhận owner, đánh giá ngoại lệ và kết luận tuân thủ vẫn cần người có thẩm quyền. Không để một automation job vừa tự tạo control evidence vừa tự phê duyệt kết quả mà không có kiểm soát độc lập.
+Pipelines can automatically pull snapshots, normalize schemas, compute digests, and build manifests. However, interpretation, owner attestation, exception evaluation, and compliance conclusions still require authorized personnel. Never let an automation job generate control evidence and self-approve compliance outcomes without independent oversight.
 
-## 10. Evidence manifest
+## 10. Evidence Manifest
 
-Manifest là bản mô tả có cấu trúc cho một tập artifact. Nó giúp người đánh giá biết file nào thuộc control nào, được thu thập từ đâu, khi nào và có digest gì.
+A manifest is a structured description of an artifact bundle. It helps assessors map files to controls, locate sources, verify collection times, and check digests.
 
-Một manifest có thể gồm:
+A manifest may include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `evidenceId` | Định danh duy nhất |
-| `controlId` / `requirementRef` | Control và requirement được hỗ trợ |
-| `scope` | Account, region, environment, key family hoặc kỳ đánh giá |
-| `sourceSystem` | Hệ thống phát hành dữ liệu |
-| `sourceReference` | API export ID, query ID, audit range hoặc ticket reference |
-| `collectedAt` | Thời điểm thu thập |
-| `collector` | Identity của collector hoặc người thực hiện |
-| `schemaVersion` | Phiên bản định dạng |
-| `artifactName` | Tên artifact trong repository |
-| `digestAlgorithm` / `digest` | Thuật toán và digest của nội dung artifact |
-| `classification` | Mức phân loại và điều kiện truy cập |
-| `retentionClass` / `holdId` | Retention schedule và hold nếu có |
-| `reviewStatus` | Collected, validated, accepted, rejected hoặc needs follow-up |
+| `evidenceId` | Unique identifier |
+| `controlId` / `requirementRef` | Supported control and requirement |
+| `scope` | Account, region, environment, key family, or assessment period |
+| `sourceSystem` | System issuing the data |
+| `sourceReference` | API export ID, query ID, audit range, or ticket reference |
+| `collectedAt` | Collection timestamp |
+| `collector` | Identity of the collector or operator |
+| `schemaVersion` | Format version |
+| `artifactName` | Artifact name inside the repository |
+| `digestAlgorithm` / `digest` | Hashing algorithm and digest of artifact contents |
+| `classification` | Classification level and access conditions |
+| `retentionClass` / `holdId` | Retention schedule and hold if applicable |
+| `reviewStatus` | Collected, validated, accepted, rejected, or needs follow-up |
 
-Manifest không tự chứng minh artifact là đúng. Nó giúp bảo toàn mối liên hệ và phát hiện thay đổi sau khi digest được tính. Người đánh giá vẫn cần xác minh source, scope, query, completeness và semantics của dữ liệu.
+A manifest alone does not prove an artifact is accurate. It preserves linkage and detects post-digest modification. Assessors still verify source, scope, queries, completeness, and data semantics.
 
-## 11. Integrity, authenticity và chain of custody
+## 11. Integrity, Authenticity, and Chain of Custody
 
-Ba khái niệm này có liên quan nhưng không giống nhau:
+These three concepts are related yet distinct:
 
-- **Integrity:** phát hiện artifact bị thay đổi sau thời điểm kiểm tra, thường bằng hash, checksum, signature hoặc immutable storage.
-- **Authenticity/provenance:** chứng minh artifact đến từ nguồn hoặc identity được tin cậy. Hash đơn thuần không chứng minh ai đã tạo file.
-- **Chain of custody:** ghi lại ai thu thập, truy cập, sao chép, chuyển giao, xử lý và phê duyệt artifact theo thời gian.
+- **Integrity:** detecting whether an artifact changed after inspection time, typically via hashes, checksums, signatures, or immutable storage.
+- **Authenticity/provenance:** proving an artifact originated from a trusted source or identity. A plain hash does not prove who created a file.
+- **Chain of custody:** recording who collected, accessed, copied, transferred, processed, and approved an artifact over time.
 
-Một quy trình chain of custody nên lưu evidence ID, digest tại lúc thu thập, actor, timestamp, action, source/destination, reason và kết quả xác minh sau chuyển giao. Nếu artifact được redacted hoặc chuyển định dạng, phải lưu quan hệ với bản gốc, người thực hiện, phương pháp và digest của từng phiên bản.
+A chain-of-custody log should record evidence ID, digest at collection, actor, timestamp, action, source/destination, reason, and post-transfer verification results. If an artifact is redacted or converted across formats, track its relationship to the original, operator, method, and digests of each version.
 
-Hash SHA-256 giúp phát hiện thay đổi khi digest gốc được bảo vệ độc lập. Nếu attacker có thể sửa cả artifact lẫn manifest/digest, hash không đủ. Với evidence quan trọng, dùng chữ ký số của manifest, trusted timestamp hoặc immutable repository có quyền quản trị tách biệt.
+SHA-256 detects tampering when the original digest is independently protected. If an attacker can alter both the artifact and the manifest/digest, hashing alone fails. For critical evidence, sign manifests digitally, apply trusted timestamps, or use immutable repositories with segregated administrative access.
 
-## 12. Bảo vệ evidence repository
+## 12. Protecting the Evidence Repository
 
-Evidence có thể chứa key ID, principal, account topology, IP, tenant, policy và chi tiết vận hành. Repository cần được bảo vệ như một tài sản nhạy cảm.
+Evidence may contain key IDs, principals, account topologies, IPs, tenants, policies, and operational details. Protect the repository as a sensitive asset.
 
-- Tách account/project và identity quản trị khỏi KMS/HSM production nếu phù hợp kiến trúc.
-- Dùng RBAC/ABAC để giới hạn control owner, collector, reviewer, auditor và repository administrator.
-- Mã hóa khi truyền và khi lưu; key bảo vệ evidence có purpose riêng.
-- Bật versioning, immutable/WORM hoặc retention lock cho artifact cần bảo toàn.
-- Ghi audit cho read, download, replace, delete, share, hold và retention change.
-- Tách quyền upload, approve, retention administration và purge.
-- Dùng MFA hoặc workload identity cho truy cập nhạy cảm; giới hạn session và download.
-- Theo dõi chia sẻ ngoài tổ chức, export hàng loạt và truy cập bất thường.
-- Kiểm thử backup/restore và integrity verification của chính repository.
+- Separate administrative accounts/projects and identities from production KMS/HSM where architecturally suitable.
+- Enforce RBAC/ABAC separating control owners, collectors, reviewers, auditors, and repository administrators.
+- Encrypt in transit and at rest; keys protecting evidence should have a dedicated purpose.
+- Enable versioning, immutability/WORM, or retention locks for preserved artifacts.
+- Audit reads, downloads, replacements, deletions, shares, holds, and retention changes.
+- Separate permissions to upload, approve, administer retention, and purge.
+- Require MFA or workload identity for sensitive access; restrict sessions and downloads.
+- Monitor external sharing, bulk exports, and anomalous access.
+- Test backups/restores and integrity verification of the evidence repository itself.
 
-Không đưa raw key material, private key, password, PIN, token hoặc secret vào evidence. Nếu artifact nguồn vô tình chứa bí mật, phải xử lý theo incident/data handling policy, tạo bản redacted được kiểm soát và lưu mapping an toàn nếu cần giữ bản gốc.
+Never place raw key material, private keys, passwords, PINs, tokens, or secrets into evidence. If a source artifact inadvertently contains secrets, follow incident/data-handling policies, produce a controlled redacted version, and store secure mappings if retaining the original is strictly necessary.
 
-## 13. Evidence về key inventory và ownership
+## 13. Evidence of Key Inventory and Ownership
 
-Để chứng minh tổ chức kiểm soát được tài sản khóa, cần có inventory đầy đủ và có khả năng đối chiếu với nguồn provider.
+To prove the organization governs its key assets, maintain a complete inventory reconcilable with provider sources.
 
-Evidence nên bao gồm:
+Evidence should include:
 
-- Snapshot key inventory tại thời điểm xác định.
-- Danh sách KMS account/project, region, HSM cluster và partition trong scope.
-- Key ID/version, purpose, algorithm, owner, environment, status và rotation date.
-- Mapping key tới application, tenant, data class và dependency.
-- Reconciliation report giữa inventory nội bộ với API/provider inventory.
-- Danh sách key không owner, metadata thiếu, key orphan hoặc key ngoài policy.
-- Ticket và kết quả xử lý finding.
+- Point-in-time key inventory snapshot.
+- List of in-scope KMS accounts/projects, regions, HSM clusters, and partitions.
+- Key ID/version, purpose, algorithm, owner, environment, status, and rotation dates.
+- Mapping of keys to applications, tenants, data classes, and dependencies.
+- Reconciliation reports comparing internal inventory against API/provider inventories.
+- Lists of ownerless keys, missing metadata, orphaned keys, or out-of-policy keys.
+- Tickets and remediation results for findings.
 
-Inventory có timestamp cũ không chứng minh trạng thái hiện tại. Khi dùng snapshot cho kỳ đánh giá, cần ghi rõ snapshot date và cách xử lý key được tạo/xóa sau thời điểm đó. Đối với population thay đổi liên tục, có thể cần snapshot đầu kỳ/cuối kỳ và event log để tái dựng biến động.
+An outdated inventory snapshot does not prove current state. When using snapshots for an assessment window, document the snapshot date and how keys created or deleted afterward are handled. For rapidly changing populations, period-start/period-end snapshots plus event logs may be needed to reconstruct changes.
 
-## 14. Evidence về key generation và storage
+## 14. Evidence of Key Generation and Storage
 
-Bằng chứng tạo và lưu khóa phải cho thấy nguồn tạo, cấu hình và boundary bảo vệ.
+Evidence for key generation and storage must demonstrate origin, configuration, and protective boundaries.
 
-| Control | Evidence phù hợp |
+| Control | Suitable Evidence |
 |---|---|
-| Approved generation method | KMS/HSM generation event, provider reference, algorithm và key size |
-| CSPRNG/provider | Module/provider configuration, validation status và runtime version |
-| Non-exportable key | Key attribute, HSM/KMS metadata, test hoặc provider attestation |
-| Keystore protection | File ACL, owner, mount configuration, encryption và access review |
-| Separation of duties | Role matrix, privileged access listing và approval record |
-| Key backup | Backup policy, key wrapping reference, quorum record và restore evidence |
+| Approved generation method | KMS/HSM generation events, provider references, algorithms, and key sizes |
+| CSPRNG/provider | Module/provider configurations, validation status, and runtime versions |
+| Non-exportable keys | Key attributes, HSM/KMS metadata, tests, or provider attestations |
+| Keystore protection | File ACLs, owners, mount configs, encryption, and access reviews |
+| Separation of duties | Role matrices, privileged access listings, and approval records |
+| Key backups | Backup policies, key wrapping references, quorum records, and restore evidence |
 
-Nếu dùng HSM có chứng nhận hoặc validation, phải xác minh chính xác module name, hardware/firmware version, operational environment và certificate status. Chứng nhận của một cryptographic module không tự chứng minh ứng dụng, IAM, network, backup hoặc toàn bộ quy trình key management đã tuân thủ.
+If using a certified or validated HSM, verify exact module name, hardware/firmware version, operational environment, and certificate status. Validation of a cryptographic module does not automatically prove the application, IAM, network, backups, or overall key management process comply.
 
-## 15. Evidence về access control
+## 15. Evidence of Access Control
 
-Access evidence cần thể hiện cả quyền được cấp và quyền hiệu lực sau khi hợp nhất các lớp policy.
+Access evidence must capture both granted permissions and effective access after combining all policy layers.
 
-Artifact có thể gồm:
+Artifacts may include:
 
-- Key policy, IAM policy, resource policy và grant snapshot.
-- Group membership, trust relationship và workload identity mapping.
-- Effective access report cho action `Encrypt`, `Decrypt`, `Sign`, `Export`, `Rotate`, `Disable` và `Destroy`.
-- ABAC policy version cùng nguồn thuộc tính như tenant, purpose, environment và key status.
-- Access review snapshot, reviewer decision và remediation ticket.
-- Bằng chứng thu hồi quyền và negative test sau thay đổi.
-- Danh sách break-glass, vendor/support identity và quyền ngoại lệ.
+- Snapshots of key policies, IAM policies, resource policies, and grants.
+- Group memberships, trust relationships, and workload identity mappings.
+- Effective access reports for `Encrypt`, `Decrypt`, `Sign`, `Export`, `Rotate`, `Disable`, and `Destroy`.
+- ABAC policy versions alongside attribute sources such as tenant, purpose, environment, and key status.
+- Access review snapshots, certifier decisions, and remediation tickets.
+- Revocation proof and post-change negative tests.
+- Lists of break-glass, vendor/support identities, and exception permissions.
 
-Một policy JSON đơn lẻ có thể không cho thấy quyền kế thừa từ group hoặc resource policy. Evidence nên bao gồm effective access calculation hoặc mô tả rõ giới hạn nếu provider không thể tính đầy đủ. Cần nêu cả quyền có khả năng sửa policy/tạo grant vì đó là đường mở rộng quyền.
+A single JSON policy may obscure inherited permissions from groups or resource policies. Evidence should include effective access calculations or clearly state limitations if a provider cannot compute them completely. Document permissions capable of modifying policies or creating grants, as these represent privilege escalation paths.
 
-## 16. Evidence về rotation và cryptoperiod
+## 16. Evidence of Rotation and Cryptoperiods
 
-Rotation evidence phải chứng minh workflow đã đi qua các bước cần thiết, không chỉ có event tạo version mới.
+Rotation evidence must prove the workflow executed required steps, not merely that a new version creation event fired.
 
-Một bộ hồ sơ có thể gồm:
+An evidence package may include:
 
-1. Policy/cryptoperiod và due-date calculation.
-2. Key inventory snapshot cùng dependency graph.
-3. Rotation plan, strategy và approval/change ticket.
-4. KMS/HSM event tạo key version mới.
-5. Rewrap/re-encrypt report và số lượng object đã xử lý.
-6. Canary/rollout result và consumer version đang hoạt động.
-7. Kiểm tra dữ liệu mới có thể giải mã/xác minh.
+1. Policy/cryptoperiod and due-date calculations.
+2. Key inventory snapshot and dependency graph.
+3. Rotation plan, strategy, and approval/change tickets.
+4. KMS/HSM event creating the new key version.
+5. Rewrap/re-encryption reports and processed object counts.
+6. Canary/rollout results and active consumer versions.
+7. Verification that new data decrypts/verifies properly.
 8. Backup/replica/archive verification.
-9. Trạng thái key cũ: verify-only, unwrap-only, disabled hoặc retired theo policy.
-10. Exception, dependency tồn đọng và kế hoạch đóng.
+9. Old key state: verify-only, unwrap-only, disabled, or retired per policy.
+10. Exceptions, remaining dependencies, and closure plans.
 
-Nếu chỉ có `CreateKeyVersion` event, chưa thể kết luận rotation hoàn tất. Cần kiểm tra workload đã chuyển sang version mới và dữ liệu lịch sử vẫn có thể đọc được theo yêu cầu.
+A `CreateKeyVersion` event alone does not confirm rotation is complete. Verify workloads switched to the new version and historical data remains readable as required.
 
-## 17. Evidence về backup và recovery
+## 17. Evidence of Backup and Recovery
 
-Backup evidence cần chứng minh backup được tạo, bảo vệ, lưu và có thể phục hồi. Một backup job thành công chỉ chứng minh dữ liệu đã được ghi theo trạng thái của job, không chứng minh toàn bộ hệ thống có thể khôi phục.
+Backup evidence must prove backups are created, protected, stored, and recoverable. A successful backup job proves only that data was written per job criteria—not that the whole system can recover.
 
-Hồ sơ nên gồm:
+Records should include:
 
-- Backup scope, key ID/version, dataset và thời điểm.
-- Backup manifest, checksum/integrity result và storage location.
-- Khóa bảo vệ backup, wrapped DEK reference và quyền truy cập.
-- Người tạo, người phê duyệt, quorum/dual-control record nếu có.
-- Restore test plan, môi trường, sample hoặc population được thử.
-- Kết quả khôi phục, decrypt/verify result và thời gian hoàn thành.
-- Finding, lỗi, remediation và lần retest.
-- RTO/RPO mục tiêu cùng kết quả đo được.
+- Backup scope, key ID/version, dataset, and timestamps.
+- Backup manifests, checksum/integrity results, and storage locations.
+- Protecting backup keys, wrapped DEK references, and access permissions.
+- Creator, approvers, and quorum/dual-control records if applicable.
+- Restore test plan, environment, and tested samples or population.
+- Recovery outcomes, decrypt/verify results, and completion duration.
+- Findings, errors, remediations, and retest results.
+- Target RTO/RPO alongside measured outcomes.
 
-Không đưa raw key hoặc PIN vào hồ sơ restore. Nếu HSM dùng M-of-N, lưu danh sách participant/role và kết quả ceremony theo policy, không lưu secret share hoặc thông tin đủ để tái tạo share.
+Never place raw keys or PINs in restore records. If an HSM uses M-of-N, log participant/role lists and ceremony outcomes per policy without recording secret shares or data sufficient to reconstruct shares.
 
-## 18. Evidence về revocation và destruction
+## 18. Evidence of Revocation and Destruction
 
-Thu hồi và hủy khóa có thể gây mất khả năng giải mã hoặc xác minh. Bằng chứng cần cho thấy quyết định đã được phê duyệt, dependency đã được đánh giá và provider đã thực hiện trạng thái mong muốn.
+Revocation and destruction can break decryption or verification capability. Evidence must show decisions were approved, dependencies assessed, and the provider executed the desired state.
 
-| Giai đoạn | Evidence |
+| Phase | Evidence |
 |---|---|
-| Request | Key ID/version, owner, reason, scope và ticket |
-| Dependency assessment | Dataset, backup, replica, archive, certificate và consumer còn phụ thuộc |
-| Approval | Approver, dual control, legal hold check và decision time |
-| Execution | Provider operation ID, actor, timestamp và result |
-| Verification | Key state, thử operation bị chặn, HSM/KMS confirmation hoặc destruction attestation |
-| Closure | Inventory update, audit reference, exception và retention record |
+| Request | Key ID/version, owner, reason, scope, and ticket |
+| Dependency assessment | Datasets, backups, replicas, archives, certificates, and remaining consumers |
+| Approval | Approver, dual control, legal hold check, and decision time |
+| Execution | Provider operation ID, actor, timestamp, and outcome |
+| Verification | Key state, blocked operation tests, HSM/KMS confirmations, or destruction attestations |
+| Closure | Inventory update, audit reference, exceptions, and retention records |
 
-Một trạng thái `PendingDeletion` chưa phải bằng chứng vật liệu khóa đã bị hủy. Cần dùng đúng semantics của provider, ví dụ thời gian chờ, khả năng hủy lịch xóa và trạng thái cuối. Nếu không thể chứng minh physical zeroization, hãy mô tả chính xác assurance mà provider cung cấp; không tuyên bố mạnh hơn bằng chứng.
+A `PendingDeletion` state is not proof that key material has been destroyed. Apply exact provider semantics—such as waiting windows, cancellation capabilities, and terminal states. If physical zeroization cannot be proven, describe the exact assurance the provider offers rather than claiming stronger guarantees than evidence supports.
 
-## 19. Evidence về audit và monitoring
+## 19. Evidence of Auditing and Monitoring
 
-Audit evidence cần chứng minh nguồn log được bật, sự kiện được gửi và bản ghi được bảo vệ.
+Audit evidence must prove log sources are enabled, events are delivered, and records are protected.
 
-Artifact có thể gồm:
+Artifacts may include:
 
-- Audit configuration/trail và danh sách event source trong scope.
-- Sample event có principal, key reference, action, timestamp, result và request ID.
-- Ingest/coverage report, producer heartbeat và pipeline gap alert.
-- Integrity manifest, signature/checkpoint và WORM/object lock configuration.
-- Retention schedule, legal hold registry và purge evidence.
-- Alert rule, incident/case record và bằng chứng xử lý.
-- Access review đối với audit repository và quyền thay logging configuration.
+- Audit configurations/trails and list of in-scope event sources.
+- Sample events containing principal, key reference, action, timestamp, outcome, and request ID.
+- Ingest/coverage reports, producer heartbeats, and pipeline gap alerts.
+- Integrity manifests, signatures/checkpoints, and WORM/object lock configurations.
+- Retention schedules, legal hold registries, and purge evidence.
+- Alert rules, incident/case records, and handling evidence.
+- Access reviews for the audit repository and permissions to alter logging configurations.
 
-Một log sample không chứng minh mọi event đều được ghi. Cần xác định population, khoảng thời gian, producer và cơ chế phát hiện log gap. Nếu có nguồn không hỗ trợ operation-level audit, phải ghi rõ giới hạn và evidence bù từ gateway/provider adapter.
+A log sample does not prove every event was recorded. Define population, timeframe, producers, and mechanisms detecting log gaps. Where a source lacks operation-level auditing, document the limitation and compensating evidence from gateways/provider adapters.
 
-## 20. Evidence từ nhà cung cấp và bên thứ ba
+## 20. Vendor and Third-Party Evidence
 
-Cloud KMS, HSM service, certificate authority hoặc managed key service có thể cung cấp SOC report, ISO certificate, FIPS validation reference, audit export hoặc service assurance document.
+Cloud KMS, HSM services, certificate authorities, or managed key services may provide SOC reports, ISO certificates, FIPS validation references, audit exports, or service assurance documents.
 
-Khi sử dụng evidence bên thứ ba, cần xác minh:
+When relying on third-party evidence, verify:
 
-- Đúng pháp nhân, dịch vụ, region và product tier đang sử dụng.
-- Report/certificate còn hiệu lực và đúng kỳ đánh giá.
-- Scope và system boundary có bao phủ dịch vụ thực tế không.
-- Subservice organization và carve-out method được mô tả ra sao.
-- Complementary user entity controls (CUEC) nào khách hàng phải tự thực hiện.
-- Exceptions, qualifications, bridge letter và gap giữa hai kỳ báo cáo.
-- Có cần thêm evidence cấu hình của chính tenant/account không.
+- Exact legal entity, service, region, and product tier in use.
+- Report/certificate validity covering the assessment period.
+- Scope and system boundary encompass the actual service used.
+- How subservice organizations and carve-out methods are described.
+- Which Complementary User Entity Controls (CUECs) the customer must implement.
+- Exceptions, qualifications, bridge letters, and gaps between reporting periods.
+- Whether customer-side tenant/account configuration evidence is also required.
 
-Chứng nhận của nhà cung cấp không thay thế evidence về cách tổ chức cấu hình và sử dụng dịch vụ. Ví dụ, HSM service có thể được xác nhận theo một tiêu chuẩn nhưng IAM policy của khách hàng vẫn có thể cấp `Decrypt` quá rộng.
+Vendor certifications do not replace evidence of how the organization configures and operates the service. For example, an HSM service may hold certifications while customer IAM policies still grant overly broad `Decrypt` access.
 
-## 21. Sampling và cách đánh giá
+## 21. Sampling and Evaluation Methods
 
-Khi population quá lớn để kiểm tra từng item, người đánh giá có thể lấy mẫu theo risk-based hoặc statistical method. Phương pháp phải được ghi trước khi chọn mẫu để tránh chỉ chọn những item dễ chứng minh.
+When populations are too large to inspect every item, assessors may sample using risk-based or statistical methods. Document the methodology before selecting samples to avoid cherry-picking easy items.
 
-Các yếu tố cần ghi:
+Elements to document:
 
-- Population definition và số lượng tổng thể.
-- Kỳ thời gian và nguồn trích xuất.
-- Phương pháp lấy mẫu: random, stratified, risk-based hoặc judgmental.
-- Sample size, seed/selection logic và tiêu chí phân tầng.
-- Cách xử lý item không có evidence hoặc evidence không đọc được.
-- Tỷ lệ exception và cách mở rộng mẫu khi phát hiện lỗi.
-- Giới hạn kết luận từ mẫu.
+- Population definition and total count.
+- Time period and extraction source.
+- Sampling method: random, stratified, risk-based, or judgmental.
+- Sample size, seed/selection logic, and stratification criteria.
+- Handling of missing or unreadable evidence.
+- Exception rates and sample expansion rules upon discovering errors.
+- Scope limits of sample-based conclusions.
 
-Với quyền rất nhạy cảm như export, destroy, HSM administrator hoặc break-glass, review toàn bộ population có thể phù hợp hơn sampling. Với event volume lớn, có thể dùng continuous monitoring và chọn mẫu để kiểm tra chất lượng pipeline.
+For highly sensitive permissions—such as export, destroy, HSM administrator, or break-glass—reviewing 100% of the population may be preferable to sampling. For high-volume events, combine continuous monitoring with targeted pipeline-quality sampling.
 
-## 22. Findings, exception và remediation evidence
+## 22. Findings, Exceptions, and Remediation Evidence
 
-Một finding cần liên kết requirement, control, evidence, rủi ro, owner và hành động khắc phục. Không chỉ ghi “policy sai” hoặc “thiếu log”.
+A finding must link requirement, control, evidence, risk, owner, and corrective action. Never write vague findings like "bad policy" or "missing logs."
 
-Một finding tốt gồm:
+A well-formed finding includes:
 
-- Finding ID, severity và thời điểm phát hiện.
-- Requirement/control objective bị ảnh hưởng.
-- Scope/population và evidence reference.
-- Condition: điều gì thực tế đã xảy ra.
-- Criteria: yêu cầu hoặc policy nào cần đáp ứng.
-- Cause: nguyên nhân gốc nếu đã xác định.
-- Risk/impact: khả năng và hậu quả.
-- Corrective action, owner, due date và approval.
-- Retest evidence và ngày xác minh đóng.
+- Finding ID, severity, and detection date.
+- Affected requirement/control objective.
+- Scope/population and evidence references.
+- Condition: what was actually observed.
+- Criteria: which requirement or policy must be met.
+- Cause: root cause if identified.
+- Risk/impact: likelihood and consequences.
+- Corrective action, owner, due date, and approvals.
+- Retest evidence and closure verification date.
 
-Exception cần có lý do, risk acceptance authority, compensating control, expiry và review date. Không đánh dấu finding đã đóng chỉ vì ticket chuyển sang `Done`; phải có bằng chứng rằng control đã được sửa và kết quả đã được kiểm tra lại.
+Exceptions require rationale, risk-accepting authority, compensating controls, expiration, and review dates. Never close a finding simply because a ticket moved to `Done`; obtain evidence proving the control was fixed and retested.
 
-## 23. Java: tạo digest cho evidence artifact
+## 23. Java: Generating Digests for Evidence Artifacts
 
-Ví dụ sau tính SHA-256 cho một artifact và in ra digest dạng hexadecimal. Digest có thể được đưa vào evidence manifest để phát hiện file thay đổi sau khi thu thập.
+The following example computes SHA-256 for an artifact and prints the hexadecimal digest. Digests can be recorded in evidence manifests to detect post-collection file changes.
 
 ```java
 import java.io.InputStream;
@@ -403,48 +403,48 @@ public final class EvidenceDigest {
 }
 ```
 
-Ví dụ cần Java 17 trở lên do dùng `HexFormat` và `Path.of`. Với JDK cũ, có thể chuyển digest bytes sang hex bằng formatter tương thích. Trong production, manifest phải ghi digest algorithm, artifact identity, source, collectedAt, collector và scope. SHA-256 chỉ phát hiện thay đổi nếu digest/manifest gốc được bảo vệ độc lập; nó không chứng minh nguồn file hoặc người tạo file. Có thể ký manifest bằng signing key chuyên dụng và lưu signature/checkpoint ở repository tách biệt.
+This example requires Java 17 or higher because of `HexFormat` and `Path.of`. On older JDKs, convert digest bytes to hex using a compatible formatter. In production, manifests must record digest algorithm, artifact identity, source, `collectedAt`, collector, and scope. SHA-256 detects modification only when the original digest/manifest is independently protected; it does not prove file origin or author. Sign manifests with a dedicated signing key and store signatures/checkpoints in a separate repository.
 
-Không tính digest sau khi file đã bị chỉnh sửa rồi coi đó là bằng chứng nguyên bản. Digest cần được tạo ngay khi thu thập hoặc tiếp nhận từ nguồn tin cậy, sau đó được bảo vệ cùng chain of custody.
+Never compute a digest after modifying a file and present it as original evidence. Digests must be generated immediately upon collection or receipt from a trusted source, then preserved with chain of custody.
 
-## 24. Review và phê duyệt evidence package
+## 24. Reviewing and Approving Evidence Packages
 
-Trước khi gửi cho auditor hoặc assessor, evidence owner nên thực hiện quality review:
+Before submitting packages to auditors or assessors, evidence owners should perform a quality review:
 
-1. Kiểm tra requirement/control mapping đúng phiên bản và đúng scope.
-2. Kiểm tra population, query/filter, account/region và kỳ thời gian.
-3. Kiểm tra artifact có đầy đủ, đọc được, không bị cắt và có schema.
-4. Xác minh source, timestamp, collector, digest và chain of custody.
-5. Đối chiếu các artifact liên quan để tìm mâu thuẫn, ví dụ policy cho phép nhưng access review ghi đã revoke.
-6. Redact secret, personal data và metadata không cần thiết.
-7. Xác minh retention class, access permission và legal hold.
-8. Ghi reviewer, decision, finding và follow-up.
-9. Phát hành evidence package với manifest/version và kênh chia sẻ được phê duyệt.
+1. Verify requirement/control mappings match correct versions and scope.
+2. Check population, queries/filters, accounts/regions, and time periods.
+3. Confirm artifacts are complete, readable, untruncated, and have schemas.
+4. Verify source, timestamp, collector, digest, and chain of custody.
+5. Cross-check related artifacts for contradictions—e.g., a policy allowing access while an access review records revocation.
+6. Redact secrets, personal data, and unnecessary metadata.
+7. Confirm retention class, access permissions, and legal holds.
+8. Record reviewer, decision, findings, and follow-ups.
+9. Release the evidence package with manifest/version over approved sharing channels.
 
-Nếu evidence thiếu hoặc mâu thuẫn, đánh dấu `INCOMPLETE` hoặc `NEEDS_FOLLOW_UP`; không tự điền giá trị suy đoán. Ghi rõ limitation để assessor không diễn giải artifact vượt quá phạm vi.
+If evidence is missing or contradictory, mark it `INCOMPLETE` or `NEEDS_FOLLOW_UP`; never fill gaps with assumptions. State limitations clearly so assessors do not interpret artifacts beyond their scope.
 
-## 25. Checklist compliance evidence cho key management
+## 25. Compliance Evidence Checklist for Key Management
 
-Trước khi đóng kỳ assurance, hãy xác nhận:
+Before closing an assurance period, confirm:
 
-- [ ] Requirement/control mapping có version, scope, owner và approval.
-- [ ] Population key, principal, account, region và operation được xác định và đối chiếu.
-- [ ] Có phân biệt design, implementation, operating và outcome evidence.
-- [ ] Evidence source, query/filter, timestamp, collector và schema được ghi.
-- [ ] Artifact đầy đủ, relevant, reliable, timely và có thể tái lập.
-- [ ] Manifest có evidence ID, control ID, source reference, digest và classification.
-- [ ] Integrity, authenticity và chain of custody được bảo vệ phù hợp.
-- [ ] Repository có access control, encryption, retention, audit và backup.
-- [ ] Không có raw key material, private key, password, PIN hoặc token trong evidence.
-- [ ] Key inventory và ownership được reconcile với KMS/HSM/provider.
-- [ ] Access evidence bao gồm effective access, grant, ABAC và remediation.
-- [ ] Rotation evidence bao gồm rollout, dependency, verification và key cũ.
-- [ ] Backup/restore evidence nêu rõ scope, kết quả, RTO/RPO và limitation.
-- [ ] Revocation/destruction evidence phù hợp semantics provider và có dependency check.
-- [ ] Audit/monitoring evidence thể hiện completeness, integrity, retention và gap handling.
-- [ ] Third-party report đúng scope, kỳ hiệu lực và CUEC đã được xử lý.
-- [ ] Sampling method và giới hạn kết luận được ghi rõ.
-- [ ] Findings/exception có owner, deadline, approval và retest evidence.
-- [ ] Evidence package được review, phê duyệt và chia sẻ qua kênh kiểm soát.
+- [ ] Requirement/control mappings include version, scope, owner, and approvals.
+- [ ] Key, principal, account, region, and operation populations are defined and reconciled.
+- [ ] Design, implementation, operating, and outcome evidence are distinguished.
+- [ ] Evidence sources, queries/filters, timestamps, collectors, and schemas are recorded.
+- [ ] Artifacts are complete, relevant, reliable, timely, and reproducible.
+- [ ] Manifests include evidence ID, control ID, source reference, digest, and classification.
+- [ ] Integrity, authenticity, and chain of custody are properly protected.
+- [ ] Repositories enforce access control, encryption, retention, auditing, and backups.
+- [ ] Raw key material, private keys, passwords, PINs, or tokens are absent from evidence.
+- [ ] Key inventory and ownership are reconciled against KMS/HSM/providers.
+- [ ] Access evidence covers effective access, grants, ABAC, and remediation.
+- [ ] Rotation evidence covers rollout, dependencies, verification, and legacy keys.
+- [ ] Backup/restore evidence states scope, results, RTO/RPO, and limitations.
+- [ ] Revocation/destruction evidence matches provider semantics and includes dependency checks.
+- [ ] Audit/monitoring evidence shows completeness, integrity, retention, and gap handling.
+- [ ] Third-party reports match scope and validity dates, and CUECs are addressed.
+- [ ] Sampling methods and conclusion limits are documented.
+- [ ] Findings/exceptions have owners, deadlines, approvals, and retest evidence.
+- [ ] Evidence packages are reviewed, approved, and shared via controlled channels.
 
-Compliance evidence có giá trị khi người đánh giá có thể truy xuất từ yêu cầu đến kiểm soát, từ kiểm soát đến nguồn dữ liệu và từ artifact đến kết luận mà không phải tin vào lời khẳng định đơn lẻ. Với quản lý khóa, bằng chứng cần bao phủ toàn bộ vòng đời và quyền sử dụng, phản ánh đúng population và kỳ đánh giá, đồng thời bảo vệ integrity, provenance, confidentiality và retention. Khi thiết kế evidence matrix, manifest, chain of custody và quy trình remediation rõ ràng, tổ chức có thể chứng minh mức assurance thực tế mà không làm lộ chính những bí mật mà hệ thống đang bảo vệ.
+Compliance evidence carries value when assessors can trace from requirements to controls, from controls to data sources, and from artifacts to conclusions without relying on unverified assertions. For key management, evidence must cover the full lifecycle and access controls, accurately reflect the population and period, and preserve integrity, provenance, confidentiality, and retention. Establishing clear evidence matrices, manifests, chain of custody, and remediation workflows enables organizations to demonstrate genuine assurance without exposing the very secrets the system protects.

@@ -1,68 +1,68 @@
-# Định dạng chữ ký ECDSA trong JOSE và lỗi chuyển đổi giữa hệ thống
+# ECDSA Signature Format in JOSE and Cross-System Conversion Bugs
 
-## 1. Vì sao định dạng chữ ký ECDSA dễ gây lỗi liên thông?
+## 1. Why Does ECDSA Signature Formatting Easily Cause Interoperability Bugs?
 
-ECDSA tạo chữ ký từ hai số nguyên `r` và `s`. Tuy nhiên, các thư viện mật mã không phải lúc nào cũng trả hai số này theo cùng một cách:
+ECDSA generates a signature from two integers `r` and `s`. However, cryptographic libraries do not always return these two integers in the same format:
 
-- Nhiều API mật mã tổng quát trả chữ ký dưới dạng **ASN.1 DER**, một cấu trúc có độ dài biến thiên.
-- Một số API trả dạng **IEEE P1363**, tức nối hai số nguyên thành các trường có độ rộng cố định.
-- **JOSE/JWS yêu cầu dạng nối cố định `R || S`**, không phải ASN.1 DER.
+- Many general-purpose cryptographic APIs return signatures in **ASN.1 DER**, a variable-length structure.
+- Some APIs return **IEEE P1363** format, concatenating the two integers as fixed-width fields.
+- **JOSE/JWS requires fixed-width concatenation `R || S`**, not ASN.1 DER.
 
-Nếu issuer lấy DER rồi Base64URL trực tiếp để tạo JWT, verifier tuân thủ JWS có thể từ chối chữ ký. Ngược lại, nếu verifier đưa raw `R || S` vào API chỉ nhận DER, xác minh cũng thất bại. Đây là lỗi tích hợp định dạng, không nhất thiết là lỗi khóa hoặc thuật toán ECDSA.
+If an issuer takes DER and Base64URL-encodes it directly into a JWT, a JWS-compliant verifier may reject the signature. Conversely, if a verifier passes raw `R || S` into an API accepting only DER, verification also fails. This is a format integration bug, not necessarily a key or ECDSA algorithm bug.
 
-Bài học thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**. Phạm vi tập trung vào định dạng chữ ký ECDSA trong JOSE, chuyển đổi DER và raw, xử lý byte đầu, độ dài, kiểm tra miền giá trị và kiểm thử liên thông. Nội dung áp dụng chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module. Scope covers ECDSA signature formatting in JOSE, DER-to-raw and raw-to-DER conversions, leading-byte handling, lengths, range validation, and interoperability testing. Content applies generally, independent of programming language or framework.
 
-## 2. ECDSA tạo ra hai số nguyên R và S
+## 2. ECDSA Produces Two Integers R and S
 
-### 2.1. Chữ ký toán học
+### 2.1. The Mathematical Signature
 
-ECDSA ký thông điệp bằng private key và tạo ra một cặp số nguyên:
+ECDSA signs a message using a private key and yields a pair of integers:
 
 ~~~text
 signature = (r, s)
 ~~~
 
-Hai giá trị này thuộc miền số nguyên modulo cấp `n` của điểm sinh đường cong:
+Both values belong to the integer domain modulo the order `n` of the curve's generator point:
 
 ~~~text
 1 <= r < n
 1 <= s < n
 ~~~
 
-Public key và đường cong tương ứng được dùng để xác minh cặp `(r,s)`. Các số này không phải hai tọa độ X/Y của public key; cũng không phải hai digest độc lập.
+The corresponding public key and curve are used to verify the `(r,s)` pair. These numbers are not the X/Y coordinates of the public key, nor are they two independent digests.
 
-### 2.2. Mỗi đường cong có độ rộng khác nhau
+### 2.2. Each Curve Has a Different Width
 
-Trong JWS, mỗi số nguyên được mã hóa thành số byte cố định theo độ rộng của đường cong:
+In JWS, each integer is encoded as a fixed byte length matching the curve's coordinate width:
 
-| JWS `alg` | Đường cong | Độ rộng mỗi số R/S | Độ dài chữ ký |
+| JWS `alg` | Curve | Width of Each R/S Integer | Signature Length |
 | --- | --- | ---: | ---: |
-| `ES256` | P-256 | 32 byte | 64 byte |
-| `ES384` | P-384 | 48 byte | 96 byte |
-| `ES512` | P-521 | 66 byte | 132 byte |
+| `ES256` | P-256 | 32 bytes | 64 bytes |
+| `ES384` | P-384 | 48 bytes | 96 bytes |
+| `ES512` | P-521 | 66 bytes | 132 bytes |
 
-Với P-521, cần 66 byte để chứa một số nguyên 521 bit. Hai trường R và S do đó chiếm tổng cộng 132 byte.
+For P-521, 66 bytes are required to hold a 521-bit integer. The two fields R and S therefore occupy 132 bytes in total.
 
-### 2.3. JWS không lưu cặp số dưới dạng JSON
+### 2.3. JWS Does Not Store the Pair as JSON
 
-JWS không đặt `r` và `s` thành hai trường JSON, cũng không dùng chuỗi hex có dấu phân cách. Hai số được mã hóa thành byte theo quy tắc chuẩn rồi nối trực tiếp:
+JWS neither stores `r` and `s` as two JSON fields nor uses delimiter-separated hex strings. The two integers are encoded into bytes according to standard rules and concatenated directly:
 
 ~~~text
 signatureBytes = I2OSP(r, width) || I2OSP(s, width)
 ~~~
 
-Trong đó:
+Where:
 
-- `I2OSP` chuyển số nguyên không dấu thành chuỗi byte có độ rộng cố định.
-- Byte được sắp theo thứ tự **big-endian**.
-- Nếu số nguyên cần ít byte hơn độ rộng quy định, thêm các byte `0x00` ở bên trái.
-- `||` biểu thị phép nối byte.
+- `I2OSP` converts an unsigned integer into a fixed-width byte string.
+- Bytes are ordered in **big-endian** order.
+- If an integer needs fewer bytes than the required width, `0x00` bytes are prepended on the left.
+- `||` denotes byte concatenation.
 
-## 3. Định dạng ECDSA trong JOSE/JWS
+## 3. ECDSA Format in JOSE/JWS
 
-### 3.1. Raw fixed-width R || S
+### 3.1. Raw Fixed-Width R || S
 
-Theo RFC 7518, mục 3.4, chữ ký ECDSA của JWS là hai chuỗi octet có độ dài bằng nhau, nối lại thành một chuỗi duy nhất:
+According to RFC 7518, Section 3.4, a JWS ECDSA signature consists of two equal-length octet sequences concatenated into a single sequence:
 
 ~~~text
 R = I2OSP(r, width)
@@ -70,19 +70,19 @@ S = I2OSP(s, width)
 JWS_signature = R || S
 ~~~
 
-Độ dài bắt buộc:
+Required lengths:
 
-| Thuật toán | Raw signature sau khi giải mã Base64URL |
+| Algorithm | Raw Signature After Base64URL Decoding |
 | --- | ---: |
-| ES256 | Chính xác 64 byte |
-| ES384 | Chính xác 96 byte |
-| ES512 | Chính xác 132 byte |
+| ES256 | Exactly 64 bytes |
+| ES384 | Exactly 96 bytes |
+| ES512 | Exactly 132 bytes |
 
-Định dạng này thường được gọi là **raw ECDSA**, **P1363** hoặc **IEEE P1363 fixed-width** trong tài liệu của một số thư viện. Khi dùng các tên này, vẫn cần kiểm tra tài liệu API để chắc chắn byte đầu ra đúng thứ tự R trước, S sau và đúng độ rộng JWS.
+This format is often called **raw ECDSA**, **P1363**, or **IEEE P1363 fixed-width** in library documentation. When seeing those names, still inspect the API docs to ensure output bytes are ordered R first, S second, at the exact JWS width.
 
-### 3.2. ASN.1 DER là gì?
+### 3.2. What Is ASN.1 DER?
 
-DER là một cách mã hóa dữ liệu ASN.1 theo quy tắc Distinguished Encoding Rules. Chữ ký ECDSA DER thường có cấu trúc:
+DER is an ASN.1 data encoding following Distinguished Encoding Rules. A DER ECDSA signature typically has the structure:
 
 ~~~text
 SEQUENCE {
@@ -91,9 +91,9 @@ SEQUENCE {
 }
 ~~~
 
-Mỗi INTEGER là số nguyên có dấu theo biểu diễn two's complement. Vì R và S của ECDSA phải là số dương, DER có thể cần một byte `0x00` ở đầu INTEGER để biểu diễn số dương nếu byte dữ liệu đầu tiên có bit cao nhất bằng 1.
+Each INTEGER is a signed integer in two's complement representation. Because ECDSA's R and S must be positive, DER may require a leading `0x00` byte on an INTEGER to keep it positive if the first data byte has its most significant bit set to 1.
 
-Ví dụ cấu trúc minh họa:
+Illustrative structure example:
 
 ~~~text
 30 <sequence-length>
@@ -101,74 +101,74 @@ Ví dụ cấu trúc minh họa:
    02 <s-length> <s-integer-bytes>
 ~~~
 
-Các byte `30`, `02` là tag ASN.1 thường gặp cho SEQUENCE và INTEGER. Độ dài được mã hóa theo quy tắc DER. Nếu độ dài phần nội dung lớn hơn 127 byte, DER dùng dạng long-form length; chữ ký P-521 có thể rơi vào trường hợp này.
+The bytes `30` and `02` are common ASN.1 tags for SEQUENCE and INTEGER. Lengths are encoded per DER rules. If the content length exceeds 127 bytes, DER uses long-form length encoding; P-521 signatures can fall into this case.
 
-**Độ dài DER thay đổi** theo cách biểu diễn R và S. Một INTEGER có thể cần byte dấu `0x00`, còn INTEGER khác thì không. Do đó DER không có độ dài cố định 64/96/132 byte như chữ ký JWS.
+**DER length varies** depending on how R and S are represented. One INTEGER may need a `0x00` sign byte while another does not. Thus DER does not have the fixed 64/96/132-byte length of a JWS signature.
 
-### 3.3. DER và raw P1363 không thể dùng thay thế trực tiếp
+### 3.3. DER and Raw P1363 Are Not Directly Interchangeable
 
-| Đặc điểm | ASN.1 DER | JOSE raw R \|\| S |
+| Characteristic | ASN.1 DER | JOSE raw R \|\| S |
 | --- | --- | --- |
-| Cấu trúc | SEQUENCE chứa hai INTEGER | Hai trường byte nối trực tiếp |
-| Độ dài | Biến thiên | Cố định theo đường cong |
-| INTEGER | Có quy tắc dấu và độ dài DER | Không dấu, big-endian, độ rộng cố định |
-| Byte `0x00` đầu | Có thể là byte dấu bắt buộc | Có thể là byte đệm để đủ độ rộng |
-| Dùng trực tiếp trong JWS | Không | Có |
-| Dùng trực tiếp với API chỉ nhận DER | Có | Không, trừ khi API hỗ trợ P1363 |
+| Structure | SEQUENCE containing two INTEGERs | Two directly concatenated byte fields |
+| Length | Variable | Fixed per curve |
+| INTEGER | Signed with DER length rules | Unsigned, big-endian, fixed width |
+| Leading `0x00` byte | Can be a mandatory sign byte | Can be padding to reach fixed width |
+| Usable directly in JWS | No | Yes |
+| Usable directly with DER-only APIs | Yes | No, unless API supports P1363 |
 
-Không được Base64URL toàn bộ DER rồi coi đó là đoạn chữ ký JWS. Cũng không được cắt bỏ hai byte tag đầu hoặc chia DER thành hai nửa theo độ dài cố định. Cần parse ASN.1 đúng chuẩn và chuyển đổi R/S.
+Never Base64URL-encode the full DER structure and treat it as a JWS signature segment. Nor should you strip two leading tag bytes or split DER in half by fixed length. Parse ASN.1 properly and convert R/S.
 
-## 4. Quy tắc chuyển đổi DER sang JOSE raw R || S
+## 4. Rules for Converting DER to JOSE Raw R || S
 
-### 4.1. Xác định độ rộng theo thuật toán
+### 4.1. Determine Width from Algorithm
 
-Trước khi chuyển đổi, xác định thuật toán JWS từ cấu hình tin cậy và curve của khóa:
+Before converting, determine the JWS algorithm from trusted config and the key's curve:
 
 | `alg` | Curve | Width |
 | --- | --- | ---: |
-| ES256 | P-256 | 32 byte |
-| ES384 | P-384 | 48 byte |
-| ES512 | P-521 | 66 byte |
+| ES256 | P-256 | 32 bytes |
+| ES384 | P-384 | 48 bytes |
+| ES512 | P-521 | 66 bytes |
 
-Không chọn width bằng cách đoán từ độ dài DER. DER có độ dài biến thiên và có thể có nhiều biểu diễn tùy độ dài R/S.
+Do not pick width by guessing from DER length. DER has variable length and multiple valid encodings depending on R/S lengths.
 
-### 4.2. Parse DER nghiêm ngặt
+### 4.2. Strict DER Parsing
 
-Quy trình DER sang raw:
+DER-to-raw workflow:
 
-1. Parse một DER SEQUENCE hoàn chỉnh.
-2. Xác nhận SEQUENCE chỉ chứa đúng hai INTEGER: R và S.
-3. Xác nhận length encoding là DER hợp lệ, definite length và tối giản theo DER.
-4. Xác nhận không còn byte thừa sau SEQUENCE.
-5. Xác nhận R và S là số nguyên dương, không rỗng, không âm và không có leading zero dư thừa.
-6. Nếu INTEGER bắt đầu bằng `0x00`, chỉ bỏ byte đó khi nó là sign-padding cần thiết vì byte kế tiếp có bit cao nhất bằng 1.
-7. Sau khi loại sign-padding hợp lệ, kiểm tra mỗi số không dài hơn width yêu cầu.
-8. Thêm byte `0x00` ở bên trái để mỗi số đủ width.
-9. Chuyển thành `R || S` và kiểm tra `1 <= r,s < n` theo order của curve.
+1. Parse a complete DER SEQUENCE.
+2. Confirm the SEQUENCE contains strictly two INTEGERs: R and S.
+3. Confirm length encodings are valid DER, definite-length, and minimal per DER.
+4. Confirm no trailing bytes remain after the SEQUENCE.
+5. Confirm R and S are positive, non-empty, non-negative, and free of redundant leading zeros.
+6. If an INTEGER starts with `0x00`, strip that byte only when it is necessary sign-padding because the next byte has its high bit set to 1.
+7. After removing valid sign-padding, confirm neither integer exceeds the required width.
+8. Prepend `0x00` bytes on the left so each integer reaches exact width.
+9. Assemble `R || S` and check `1 <= r,s < n` per the curve order.
 
-Parser phải từ chối DER sai định dạng, INTEGER âm, INTEGER bằng 0, INTEGER quá dài, length không tối giản, thiếu INTEGER hoặc có byte thừa. Không cố “sửa” dữ liệu không hợp lệ để tạo chữ ký có vẻ đúng.
+The parser must reject malformed DER, negative INTEGERs, zero INTEGERs, oversized INTEGERs, non-minimal lengths, missing INTEGERs, or trailing bytes. Never attempt to "fix" invalid data to construct a seemingly valid signature.
 
-### 4.3. Vì sao phải xử lý byte 0x00 đầu?
+### 4.3. Why Handle Leading 0x00 Bytes Carefully?
 
-DER INTEGER là số nguyên có dấu. Nếu byte đầu của giá trị dương có bit cao nhất bằng 1, DER thêm byte `0x00` để biểu diễn số dương:
+A DER INTEGER is a signed integer. If the first byte of a positive value has its high bit equal to 1, DER prepends a `0x00` byte to indicate a positive number:
 
 ~~~text
 DER INTEGER:
 00 A7 31 ...
    ^
-   byte dấu, có thể bỏ khi chuyển sang số nguyên không dấu
+   sign byte, can be stripped when converting to unsigned integer
 ~~~
 
-Trong raw JWS, trường R/S là số nguyên **không dấu**. Byte `0x00` ở đầu raw có thể là byte đệm cần thiết để đạt độ rộng cố định; không được tự động xóa nó.
+In raw JWS, R and S fields are **unsigned** integers. A leading `0x00` byte in raw format may be required padding to achieve fixed width; never strip it blindly.
 
-Có hai thao tác khác nhau:
+There are two distinct operations:
 
-- **DER -> raw:** bỏ đúng byte sign-padding của DER nếu có, rồi left-pad về width cố định.
-- **Raw -> DER:** bỏ các byte zero ở đầu biểu diễn unsigned để lấy số nguyên tối giản, sau đó thêm một byte `0x00` nếu cần tránh diễn giải âm.
+- **DER -> raw:** strip the exact DER sign-padding byte if present, then left-pad to fixed width.
+- **Raw -> DER:** strip leading zero bytes from the unsigned representation to obtain the minimal integer, then prepend one `0x00` byte if needed to avoid negative interpretation.
 
-Nhầm hai thao tác này là nguyên nhân phổ biến làm mất byte hoặc tạo số nguyên sai.
+Confusing these two operations is a common cause of dropped bytes or corrupted integers.
 
-### 4.4. Mã giả chuyển DER sang raw
+### 4.4. DER-to-Raw Pseudocode
 
 ~~~text
 function derToJose(derSignature, width, curveOrder):
@@ -196,25 +196,25 @@ function derToJose(derSignature, width, curveOrder):
     return R || S
 ~~~
 
-`parsePositiveMinimalDerInteger` phải thực hiện kiểm tra DER thực sự: từ chối INTEGER âm và leading zero dư thừa; chỉ bỏ byte `0x00` đầu nếu byte đó là sign-padding hợp lệ. Không nên viết parser DER tùy tiện bằng cách tìm tag byte `02` trong chuỗi.
+`parsePositiveMinimalDerInteger` must perform true DER validation: reject negative INTEGERs and redundant leading zeros; strip a leading `0x00` byte only if it is valid sign-padding. Never write an ad-hoc DER parser by scanning for `02` tag bytes in a buffer.
 
-## 5. Quy tắc chuyển đổi JOSE raw R || S sang DER
+## 5. Rules for Converting JOSE Raw R || S to DER
 
-### 5.1. Tách hai trường cố định
+### 5.1. Splitting the Two Fixed-Width Fields
 
-Khi verifier dùng API chỉ nhận DER, cần chuyển chữ ký JWS raw sang DER:
+When a verifier uses an API that accepts only DER, convert the raw JWS signature to DER:
 
-1. Giải mã Base64URL của đoạn chữ ký.
-2. Xác định width từ `alg` và curve đã được policy cho phép.
-3. Kiểm tra tổng độ dài đúng bằng `2 * width`.
-4. Lấy width byte đầu làm R và width byte tiếp theo làm S.
-5. Chuyển từng trường từ unsigned big-endian thành số nguyên.
-6. Kiểm tra `1 <= r,s < n`.
-7. Mã hóa từng số thành DER INTEGER dương, tối giản.
-8. Nối hai INTEGER vào DER SEQUENCE với length hợp lệ.
-9. Đưa DER cho API xác minh ECDSA.
+1. Base64URL-decode the signature segment.
+2. Determine width from the policy-permitted `alg` and curve.
+3. Verify total length equals `2 * width`.
+4. Take the first `width` bytes as R and the next `width` bytes as S.
+5. Convert each field from unsigned big-endian to an integer.
+6. Verify `1 <= r,s < n`.
+7. Encode each integer as a minimal positive DER INTEGER.
+8. Wrap both INTEGERs in a DER SEQUENCE with valid lengths.
+9. Pass the DER to the ECDSA verification API.
 
-### 5.2. Mã giả chuyển raw sang DER
+### 5.2. Raw-to-DER Pseudocode
 
 ~~~text
 function joseToDer(rawSignature, width, curveOrder):
@@ -234,20 +234,20 @@ function joseToDer(rawSignature, width, curveOrder):
     return encodeDerSequence(derR || derS)
 ~~~
 
-`encodeMinimalPositiveDerInteger` phải:
+`encodeMinimalPositiveDerInteger` must:
 
-- Bỏ các byte zero ở đầu của biểu diễn unsigned để tạo INTEGER tối giản.
-- Giữ lại ít nhất một byte nếu cần biểu diễn giá trị.
-- Thêm một byte `0x00` ở đầu nếu byte đầu tiên còn lại có bit cao nhất bằng 1.
-- Ghi độ dài DER chính xác.
+- Strip leading zero bytes of the unsigned representation to form a minimal INTEGER.
+- Retain at least one byte if needed to represent the value.
+- Prepend one `0x00` byte if the first remaining byte has its high bit equal to 1.
+- Write exact DER lengths.
 
-Nếu một thư viện hỗ trợ trực tiếp P1363/fixed-width signature, có thể truyền raw R||S trực tiếp và tránh bước chuyển đổi. Phải xác nhận chế độ API bằng tài liệu chính thức và kiểm thử, không dựa vào tên hàm chung chung.
+If a library natively supports P1363/fixed-width signatures, you can pass raw R||S directly and skip the conversion step. Confirm the API mode via official docs and tests rather than relying on generic function names.
 
-## 6. Minh họa độ dài và lỗi byte đầu
+## 6. Illustrating Lengths and Leading-Byte Bugs
 
 ### 6.1. ES256
 
-ES256 dùng P-256 nên mỗi trường có 32 byte:
+ES256 uses P-256, so each field is 32 bytes:
 
 ~~~text
 raw signature:
@@ -257,29 +257,29 @@ raw signature:
 |<---------------- 64 bytes total ------------------------------>|
 ~~~
 
-Sau Base64URL không padding, đoạn chữ ký có 86 ký tự. DER thường dài khoảng 70-72 byte, nhưng độ dài thực tế có thể thay đổi do R/S cần hoặc không cần sign-padding.
+After unpadded Base64URL encoding, the signature segment is 86 characters. DER is typically ~70–72 bytes, though actual length varies depending on whether R/S need sign-padding.
 
-### 6.2. ES384 và ES512
+### 6.2. ES384 and ES512
 
-| Thuật toán | R | S | Raw tổng | Base64URL không padding |
+| Algorithm | R | S | Total Raw | Unpadded Base64URL |
 | --- | ---: | ---: | ---: | ---: |
-| ES256 | 32 byte | 32 byte | 64 byte | 86 ký tự |
-| ES384 | 48 byte | 48 byte | 96 byte | 128 ký tự |
-| ES512 | 66 byte | 66 byte | 132 byte | 176 ký tự |
+| ES256 | 32 bytes | 32 bytes | 64 bytes | 86 characters |
+| ES384 | 48 bytes | 48 bytes | 96 bytes | 128 characters |
+| ES512 | 66 bytes | 66 bytes | 132 bytes | 176 characters |
 
-Với ES512, DER có thể vượt 127 byte phần nội dung và cần long-form length. Parser chỉ hỗ trợ short-form length sẽ có thể hoạt động với ES256 nhưng thất bại với ES512.
+With ES512, DER content length can exceed 127 bytes and require long-form length encoding. A parser supporting only short-form lengths may pass ES256 yet fail on ES512.
 
-### 6.3. Byte zero đầu trường raw không phải byte thừa
+### 6.3. A Leading Zero Byte in Raw Fields Is Not Redundant
 
-Giả sử R có giá trị cần 31 byte nhưng width của ES256 là 32 byte. Raw R phải có một byte `0x00` ở đầu để đạt 32 byte. Nếu bỏ byte đó, tổng chữ ký chỉ còn 63 byte và vị trí bắt đầu của S cũng bị lệch.
+Suppose R has a value needing 31 bytes while ES256's width is 32 bytes. Raw R must carry a leading `0x00` byte to reach 32 bytes. Stripping that byte shrinks the total signature to 63 bytes and shifts S's offset.
 
-Ngược lại, DER INTEGER có thể bắt đầu bằng `0x00` vì quy tắc dấu. Byte đó không nhất thiết là một phần có ý nghĩa của giá trị unsigned. Chuyển đổi phải hiểu ngữ nghĩa của từng định dạng, không dùng thao tác trim zero chung.
+Conversely, a DER INTEGER can start with `0x00` due to sign rules. That byte is not necessarily part of the unsigned value's significant bytes. Conversion must respect each format's semantics rather than calling a generic zero-trimming helper.
 
-## 7. Đặt chuyển đổi đúng vị trí trong luồng JWS
+## 7. Placing Conversion at the Right Point in the JWS Flow
 
-### 7.1. Khi ký JWT
+### 7.1. When Signing a JWT
 
-Luồng ký đúng:
+Correct signing flow:
 
 ~~~text
 header64 = BASE64URL(UTF8(protectedHeaderJSON))
@@ -292,11 +292,11 @@ rawSignature = DER_TO_JOSE(derSignature, curveWidth)
 jwt = header64 + "." + payload64 + "." + BASE64URL(rawSignature)
 ~~~
 
-Nếu API ký đã trả raw P1363 đúng width, bỏ bước DER_TO_JOSE. Không chuyển đổi signing input hoặc payload; chỉ chuyển đổi **byte chữ ký**.
+If the signing API already returns fixed-width raw P1363, omit `DER_TO_JOSE`. Never convert the signing input or payload; convert only **the signature bytes**.
 
-### 7.2. Khi xác minh JWT
+### 7.2. When Verifying a JWT
 
-Luồng xác minh:
+Verification flow:
 
 ~~~text
 (header64, payload64, signature64) = parseJws(token)
@@ -313,176 +313,176 @@ require ECDSA_VERIFY(key, signingInput, derSignature, hash)
 validateClaimsAndAuthorizationPolicy()
 ~~~
 
-Nếu API xác minh nhận raw P1363, có thể bỏ bước JOSE_TO_DER. Không parse JSON rồi serialize lại để dựng signing input; phải dùng nguyên văn hai đoạn Base64URL đầu.
+If the verification API accepts raw P1363, you may omit `JOSE_TO_DER`. Do not parse and re-serialize JSON to build the signing input; use the verbatim first two Base64URL segments.
 
-### 7.3. Sơ đồ chuyển đổi giữa issuer và verifier
+### 7.3. Conversion Diagram Between Issuer and Verifier
 
 ~~~mermaid
 flowchart TD
-    A[Issuer tạo header64.payload64] --> B[Signing input]
-    B --> C[Thư viện ECDSA]
-    C --> D{Định dạng API ký}
-    D -->|DER| E[DER sang raw R||S]
-    D -->|P1363 raw| F[Kiểm tra fixed width]
-    E --> G[Base64URL chữ ký]
+    A[Issuer builds header64.payload64] --> B[Signing input]
+    B --> C[ECDSA library]
+    C --> D{Signing API format}
+    D -->|DER| E[DER to raw R||S]
+    D -->|P1363 raw| F[Validate fixed width]
+    E --> G[Base64URL signature]
     F --> G
     G --> H[JWS Compact]
-    H --> I[Verifier giải mã Base64URL]
-    I --> J{Định dạng API verify}
-    J -->|Nhận DER| K[Raw R||S sang DER]
-    J -->|Nhận raw| L[Kiểm tra fixed width]
+    H --> I[Verifier Base64URL-decodes]
+    I --> J{Verify API format}
+    J -->|Accepts DER| K[Raw R||S to DER]
+    J -->|Accepts raw| L[Validate fixed width]
     K --> M[ECDSA verify]
     L --> M
 ~~~
 
-## 8. Các lỗi chuyển đổi phổ biến
+## 8. Common Conversion Mistakes
 
-| Lỗi | Nguyên nhân | Hậu quả | Cách xử lý |
+| Mistake | Cause | Consequence | Fix |
 | --- | --- | --- | --- |
-| Đưa DER trực tiếp vào JWS | Nhầm DER với raw R||S | Verifier từ chối do sai định dạng/độ dài | Chuyển DER sang fixed-width raw |
-| Đưa raw vào API chỉ nhận DER | Không chuyển đổi ngược | API parse ASN.1 thất bại | Raw sang DER đúng chuẩn |
-| Cắt DER thành hai nửa | DER có tag/length và độ dài biến thiên | R/S sai hoàn toàn | Parse ASN.1 thay vì chia chuỗi |
-| Bỏ mọi byte zero đầu | Nhầm sign-padding DER với padding raw | Mất độ rộng, lệch S hoặc đổi giá trị | Chỉ bỏ sign-padding DER hợp lệ; raw phải giữ width |
-| Không thêm zero khi raw cần đủ width | Chuyển số nguyên không fixed-width | Chữ ký ngắn hơn quy định | Left-pad R/S về đúng width |
-| Không xử lý DER long-form length | Parser chỉ giả định length một byte | ES512 có thể thất bại | Dùng parser DER chuẩn |
-| Chấp nhận INTEGER âm hoặc zero | Parser lỏng | Giá trị R/S không hợp lệ | Kiểm tra INTEGER dương và miền giá trị |
-| Không kiểm tra byte thừa | Chỉ parse phần đầu | Chấp nhận input mơ hồ | Yêu cầu parser tiêu thụ toàn bộ input |
-| Dùng sai width | Nhầm ES512 với P-512 hoặc curve sai | Chữ ký sai độ dài | Lấy width từ JWA algorithm/curve |
-| Nhầm thứ tự R và S | Thư viện hoặc adapter khác quy ước | Chữ ký không xác minh được | Chuẩn hóa R trước, S sau |
-| So sánh chữ ký byte-for-byte giữa hai lần ký | ECDSA có thể dùng nonce khác nhau | Test sai dù cả hai chữ ký hợp lệ | Kiểm tra verify, không giả định byte giống nhau |
+| Putting DER directly into JWS | Confusing DER with raw R\|\|S | Verifier rejects due to wrong format/length | Convert DER to fixed-width raw |
+| Passing raw to a DER-only API | Missing reverse conversion | API ASN.1 parsing fails | Convert raw to standard DER |
+| Splitting DER in half | DER has tag/length headers and variable length | R/S completely corrupted | Parse ASN.1 instead of slicing buffer |
+| Stripping all leading zeros | Confusing DER sign-padding with raw padding | Lost width, shifted S, or altered value | Strip only valid DER sign-padding; raw must preserve width |
+| Failing to zero-pad raw to full width | Encoding integers without fixed width | Signature shorter than specified | Left-pad R/S to exact width |
+| Not handling DER long-form lengths | Parser assumes 1-byte length | ES512 can fail | Use a compliant DER parser |
+| Accepting negative or zero INTEGERs | Lenient parser | Invalid R/S values | Validate positive INTEGERs and value range |
+| Not checking trailing bytes | Only parsing prefix | Accepts ambiguous inputs | Require parser to consume full input |
+| Using wrong width | Confusing ES512 with P-512 or wrong curve | Wrong signature length | Derive width from JWA algorithm/curve |
+| Swapping R and S order | Different library or adapter convention | Signature fails verification | Standardize on R first, S second |
+| Comparing signatures byte-for-byte across signings | ECDSA can use different nonces | Tests fail even though both signatures are valid | Verify signatures instead of assuming identical bytes |
 
-### 8.1. Không đoán định dạng chỉ bằng độ dài
+### 8.1. Never Guess Format by Length Alone
 
-Một adapter không nên thử DER, rồi nếu lỗi thì coi dữ liệu là raw, hoặc ngược lại. Cách tự động đoán dễ che giấu cấu hình sai và tạo hành vi khác nhau giữa các phiên bản.
+An adapter must never try DER, and if that fails treat the bytes as raw, or vice versa. Auto-guessing masks misconfigurations and causes inconsistent behavior across versions.
 
-Định dạng đầu ra của API phải được xác định rõ trong cấu hình/tích hợp:
+An API's output format must be explicitly defined in config/integration:
 
-- DER ASN.1.
-- Raw/P1363 fixed-width.
-- Một kiểu đóng gói riêng có tài liệu.
+- ASN.1 DER.
+- Fixed-width raw/P1363.
+- A documented custom wrapper format.
 
-Sau khi xác định, kiểm tra độ dài và cấu trúc tương ứng. Nếu dữ liệu không khớp định dạng đã cấu hình, từ chối với lỗi rõ ràng.
+Once defined, validate the corresponding length and structure. If data fails to match the configured format, reject with a clear error.
 
-### 8.2. Không nhầm lỗi chữ ký với lỗi claims
+### 8.2. Never Confuse Signature Errors with Claims Errors
 
-Verifier có thể báo token không hợp lệ vì nhiều nguyên nhân:
+A verifier can reject a token for multiple reasons:
 
-- Chuyển đổi DER/raw sai: lỗi định dạng hoặc xác minh mật mã.
-- Public key không đúng: lỗi key selection.
-- Curve/alg không khớp: lỗi cấu hình thuật toán.
-- Chữ ký hợp lệ nhưng `iss`, `aud`, `exp` hoặc quyền sai: lỗi chính sách token.
+- Wrong DER/raw conversion: format or cryptographic verification error.
+- Wrong public key: key selection error.
+- Curve/alg mismatch: algorithm configuration error.
+- Valid signature yet wrong `iss`, `aud`, `exp`, or permissions: token policy error.
 
-Log vận hành nên phân loại lỗi nhưng không ghi private key, secret, toàn bộ token hoặc dữ liệu nhạy cảm. Khi debug, có thể ghi `kid`, `alg`, issuer đã cấu hình, độ dài chữ ký và mã lỗi an toàn.
+Operational logs should classify errors without logging private keys, secrets, full tokens, or sensitive data. For debugging, you may log `kid`, `alg`, configured issuer, signature byte length, and safe error codes.
 
-## 9. Kiểm thử liên thông giữa thư viện
+## 9. Cross-Library Interoperability Testing
 
-### 9.1. Ma trận API ký và xác minh
+### 9.1. Sign and Verify API Matrix
 
-Lập ma trận cho mọi cặp signer/verifier quan trọng:
+Build a matrix covering every critical signer/verifier pair:
 
-| Signer trả về | Verifier nhận | Xử lý cần có | Kết quả |
+| Signer Returns | Verifier Accepts | Required Handling | Outcome |
 | --- | --- | --- | --- |
-| DER | DER | Không cần chuyển đổi định dạng ở adapter | PASS |
-| DER | Raw/P1363 | DER sang raw | PASS |
-| Raw/P1363 | DER | Raw sang DER | PASS |
-| Raw/P1363 | Raw/P1363 | Không cần chuyển đổi định dạng | PASS |
-| DER | Raw nhưng gửi nguyên DER | Sai định dạng | FAIL |
-| Raw | DER nhưng gửi nguyên raw | Sai định dạng | FAIL |
+| DER | DER | No format conversion in adapter | PASS |
+| DER | Raw/P1363 | DER to raw | PASS |
+| Raw/P1363 | DER | Raw to DER | PASS |
+| Raw/P1363 | Raw/P1363 | No format conversion | PASS |
+| DER | Raw, yet sent raw DER | Format mismatch | FAIL |
+| Raw | DER, yet sent raw R\|\|S | Format mismatch | FAIL |
 
-Các trường hợp PASS cần được kiểm tra bằng token thật và đúng curve. Không chỉ test hàm chuyển đổi riêng lẻ.
+PASS cases should be tested with real tokens and the exact curve, not just isolated conversion unit tests.
 
-### 9.2. Test vector và trường hợp biên
+### 9.2. Test Vectors and Edge Cases
 
-Với mỗi curve, kiểm thử:
+For each curve, test:
 
-1. R/S có byte đầu high-bit bằng 1 khiến DER cần sign-padding.
-2. R hoặc S có nhiều byte zero đầu trong độ rộng raw cố định.
-3. R/S có độ dài tối thiểu sau khi bỏ sign-padding DER.
-4. DER có short-form và long-form length hợp lệ.
-5. DER có leading zero dư thừa, INTEGER âm hoặc INTEGER rỗng.
-6. DER có thiếu R/S, thêm INTEGER thứ ba hoặc byte thừa.
-7. Raw signature ngắn hơn hoặc dài hơn đúng width.
-8. R/S bằng 0 hoặc lớn hơn/equal curve order.
-9. Chữ ký được tạo ở một thư viện và xác minh ở thư viện khác.
-10. Token bị sửa một byte sau khi ký.
+1. R/S with a high-bit-1 leading byte causing DER to require sign-padding.
+2. R or S with multiple leading zero bytes in fixed-width raw format.
+3. R/S with shorter-than-width length after stripping DER sign-padding.
+4. Valid DER with short-form and long-form lengths.
+5. DER with redundant leading zeros, negative INTEGERs, or empty INTEGERs.
+6. DER missing R/S, having an extra third INTEGER, or trailing bytes.
+7. Raw signature shorter or longer than exact width.
+8. R/S equal to 0 or greater than/equal to curve order.
+9. Signatures created by one library and verified by another.
+10. Tokens altered by a single byte after signing.
 
-Nên dùng test vector chuẩn của thuật toán và bổ sung test chuyển đổi. Không chỉ dựa vào một chữ ký ngẫu nhiên tình cờ không có byte đầu đặc biệt.
+Use standard algorithm test vectors supplemented by conversion edge cases. Do not rely on one random signature that happened to have no special leading bytes.
 
-### 9.3. ECDSA không nhất thiết tạo cùng byte chữ ký
+### 9.3. ECDSA Does Not Necessarily Produce Identical Signature Bytes
 
-ECDSA có thể sử dụng nonce ngẫu nhiên, nên cùng một signing input và private key có thể tạo ra các cặp R/S khác nhau. Cả hai vẫn hợp lệ. Một số triển khai dùng nonce xác định theo RFC 6979, nhưng không nên giả định mọi thư viện đều làm như vậy.
+ECDSA can use random nonces, so the same signing input and private key can produce different `(R, S)` pairs. Both remain valid. Some implementations use deterministic nonces per RFC 6979, yet you should not assume every library does so.
 
-Vì thế, kiểm thử liên thông nên:
+Accordingly, interoperability tests should:
 
-- Ký ở hệ thống A, xác minh ở hệ thống B.
-- Ký ở hệ thống B, xác minh ở hệ thống A.
-- So sánh kết quả xác minh và claims, không mặc định chữ ký của hai lần ký phải giống byte-for-byte.
-- Dùng test vector cố định khi cần kiểm tra kết quả mã hóa chính xác.
+- Sign in System A, verify in System B.
+- Sign in System B, verify in System A.
+- Compare verification outcomes and claims, rather than assuming two signings yield byte-for-byte identical signatures.
+- Use fixed test vectors when asserting exact encoded byte outputs.
 
-### 9.4. Kiểm thử đúng môi trường triển khai
+### 9.4. Test in the Exact Target Deployment Environment
 
-Kiểm tra cùng phiên bản thư viện, crypto provider, runtime, container image và KMS/HSM được sử dụng ở production. Một thư viện có thể thay đổi mặc định định dạng chữ ký giữa phiên bản hoặc cung cấp các chế độ DER/P1363 khác nhau.
+Test with the exact library versions, crypto providers, runtimes, container images, and KMS/HSM used in production. A library can change its default signature format across versions or expose distinct DER/P1363 modes.
 
-Ghi nhận:
+Record:
 
-- Tên và phiên bản thư viện JOSE/JWT.
-- Tên và phiên bản API mật mã.
-- Định dạng chữ ký API trả về/nhận vào.
-- Curve và thuật toán JWS.
-- Kích thước chữ ký trước/sau Base64URL.
-- Kết quả test chéo và test âm tính.
+- Name and version of the JOSE/JWT library.
+- Name and version of the cryptographic API.
+- Signature format returned/accepted by the API.
+- Curve and JWS algorithm.
+- Signature sizes before/after Base64URL.
+- Cross-test and negative test outcomes.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-### 10.1. Phía issuer
+### 10.1. Issuer Side
 
-- [ ] Đã xác định chính xác JWS `alg` và curve.
-- [ ] Đã xác nhận API ký trả DER hay raw/P1363.
-- [ ] Nếu API trả DER, đã chuyển thành raw fixed-width R||S.
-- [ ] R và S được mã hóa unsigned big-endian.
-- [ ] Mỗi trường có đúng width 32/48/66 byte.
-- [ ] Đã kiểm tra miền giá trị R/S.
-- [ ] Chỉ Base64URL sau khi có raw signature đúng chuẩn.
-- [ ] Signing input là nguyên văn `header64.payload64`.
+- [ ] Identified exact JWS `alg` and curve.
+- [ ] Confirmed whether the signing API returns DER or raw/P1363.
+- [ ] If API returns DER, converted to fixed-width raw R||S.
+- [ ] R and S encoded as unsigned big-endian integers.
+- [ ] Each field has exact width 32/48/66 bytes.
+- [ ] Validated R/S value ranges.
+- [ ] Applied Base64URL only after producing a standard-compliant raw signature.
+- [ ] Signing input is the verbatim `header64.payload64`.
 
-### 10.2. Phía verifier
+### 10.2. Verifier Side
 
-- [ ] Đã allowlist `ES256`, `ES384` hoặc `ES512`.
-- [ ] Public key thuộc đúng issuer và curve.
-- [ ] Đoạn chữ ký được Base64URL decode nghiêm ngặt.
-- [ ] Raw signature có đúng 64/96/132 byte.
-- [ ] Nếu API chỉ nhận DER, đã chuyển raw sang DER chuẩn.
-- [ ] DER parser từ chối INTEGER âm, length sai và byte thừa.
-- [ ] Xác minh chữ ký trước khi tin claims.
-- [ ] Kiểm tra `iss`, `aud`, `exp`, `nbf`, token type và quyền.
+- [ ] Allowlisted `ES256`, `ES384`, or `ES512`.
+- [ ] Public key belongs to the right issuer and curve.
+- [ ] Signature segment strictly Base64URL-decoded.
+- [ ] Raw signature is strictly 64/96/132 bytes.
+- [ ] If API only accepts DER, converted raw to standard DER.
+- [ ] DER parser rejects negative INTEGERs, wrong lengths, and trailing bytes.
+- [ ] Signature verified before trusting claims.
+- [ ] Validated `iss`, `aud`, `exp`, `nbf`, token type, and permissions.
 
-### 10.3. Toàn hệ thống
+### 10.3. System-Wide
 
-- [ ] Đã chạy test vector và test biên cho từng curve.
-- [ ] Đã kiểm thử signer-verifier chéo.
-- [ ] Đã xác nhận gateway và các service cùng hiểu định dạng.
-- [ ] Đã kiểm thử trên đúng provider/KMS/HSM production.
-- [ ] Đã phân loại lỗi định dạng, lỗi chữ ký và lỗi claims.
-- [ ] Không log private key, secret hoặc token nhạy cảm.
+- [ ] Executed test vectors and edge-case tests for every curve.
+- [ ] Executed cross signer-verifier tests.
+- [ ] Confirmed gateway and services share understanding of the format.
+- [ ] Tested against actual production provider/KMS/HSM.
+- [ ] Separated format errors, signature errors, and claims errors.
+- [ ] No private keys, secrets, or sensitive tokens logged.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao JWS không sử dụng nguyên ASN.1 DER cho chữ ký ECDSA?
-2. Định dạng raw R||S khác DER ở cấu trúc, độ dài và cách biểu diễn INTEGER như thế nào?
-3. ES256, ES384 và ES512 cần raw signature dài bao nhiêu byte?
-4. Vì sao DER INTEGER dương đôi khi có byte `0x00` ở đầu?
-5. Khi chuyển DER sang raw, vì sao phải left-pad mỗi số về width cố định?
-6. Khi chuyển raw sang DER, vì sao phải xử lý lại byte dấu?
-7. Tại sao parser DER cần từ chối byte thừa và length encoding không hợp lệ?
-8. Vì sao không nên tự động đoán API đang trả DER hay P1363 chỉ từ một mẫu chữ ký?
-9. Vì sao hai lần ký ECDSA cùng thông điệp có thể tạo byte chữ ký khác nhau nhưng đều xác minh được?
-10. Nếu chữ ký xác minh thành công nhưng `aud` sai, verifier có được chấp nhận JWT không?
+1. Why does JWS not use raw ASN.1 DER for ECDSA signatures?
+2. How does raw R||S format differ from DER in structure, length, and INTEGER representation?
+3. How many raw signature bytes do ES256, ES384, and ES512 require?
+4. Why does a positive DER INTEGER sometimes have a leading `0x00` byte?
+5. When converting DER to raw, why must each integer be left-padded to fixed width?
+6. When converting raw to DER, why must the sign byte be handled again?
+7. Why must a DER parser reject trailing bytes and invalid length encodings?
+8. Why should you not auto-detect whether an API returns DER or P1363 from a single signature sample?
+9. Why can two ECDSA signings of the same message yield different signature bytes while both verify?
+10. If signature verification succeeds yet `aud` is wrong, should the verifier accept the JWT?
 
-## 12. Tiêu chuẩn và tài liệu tham khảo
+## 12. Standards and References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), cấu trúc JWS Compact, signing input và đoạn chữ ký.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), đặc biệt **mục 3.4** quy định ES256/ES384/ES512 và biểu diễn R||S.
-- [RFC 3279 — Algorithms and Identifiers for the Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc3279), định dạng chữ ký ECDSA ASN.1 trong hệ sinh thái X.509.
-- [ITU-T X.690 — ASN.1 encoding rules: BER, CER and DER](https://www.itu.int/rec/T-REC-X.690), quy tắc mã hóa ASN.1 DER.
-- [RFC 6979 — Deterministic Usage of DSA and ECDSA](https://www.rfc-editor.org/rfc/rfc6979), nonce xác định và test ECDSA.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), xác minh thuật toán, khóa và ngữ cảnh JWT.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact structure, signing input, and signature segment.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), especially **Section 3.4** specifying ES256/ES384/ES512 and R||S representation.
+- [RFC 3279 — Algorithms and Identifiers for the Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc3279), ASN.1 ECDSA signature format in the X.509 ecosystem.
+- [ITU-T X.690 — ASN.1 encoding rules: BER, CER and DER](https://www.itu.int/rec/T-REC-X.690), ASN.1 DER encoding rules.
+- [RFC 6979 — Deterministic Usage of DSA and ECDSA](https://www.rfc-editor.org/rfc/rfc6979), deterministic nonces and ECDSA tests.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), verifying algorithms, keys, and JWT context.

@@ -1,33 +1,33 @@
-# NetFlow, sFlow và IPFIX: quan sát luồng mạng để vận hành và phát hiện rủi ro
+# NetFlow, sFlow, and IPFIX: Observing Network Flows for Operations and Risk Detection
 
-**NetFlow, sFlow và IPFIX** là ba họ công nghệ giúp **thu thập telemetry về lưu lượng mạng** từ router, switch, firewall, gateway, hypervisor hoặc một số datapath phần mềm. Chúng trả lời những câu hỏi như: thiết bị nào trao đổi với thiết bị nào; dùng IP, port và giao thức gì; có bao nhiêu gói/byte; lưu lượng tăng từ đâu; có dấu hiệu quét cổng, di chuyển ngang, nghẽn liên kết hay xuất dữ liệu bất thường không?
+**NetFlow, sFlow, and IPFIX** are three families of technologies for **collecting network traffic telemetry** from routers, switches, firewalls, gateways, hypervisors, or software datapaths. They answer questions such as: which devices communicate with which; using what IPs, ports, and protocols; how many packets/bytes; where traffic spikes originate; and whether there are signs of port scanning, lateral movement, link congestion, or anomalous data egress?
 
-Bài **NetFlow, sFlow và IPFIX** thuộc chương **Giám sát mạng và telemetry** của học phần **SECURITY_NETWORK_SECURITY**. Kiến thức này hỗ trợ phân tích lưu lượng, phân đoạn mạng, firewall, VPN, IDS/IPS, kiểm soát kết nối, bảo vệ DNS, mạng không dây và cloud, từ đó xây dựng **kiến trúc mạng an toàn có thể đo lường và điều tra**.
+The **NetFlow, sFlow, and IPFIX** lesson belongs to the **Network Monitoring and Telemetry** chapter of the **SECURITY_NETWORK_SECURITY** module. This knowledge supports traffic analysis, network segmentation, firewalls, VPNs, IDS/IPS, connection control, DNS protection, wireless networks, and cloud, enabling **measurable and investigable secure network architectures**.
 
-Điều quan trọng: **flow telemetry không tương đương full packet capture**. NetFlow/IPFIX thường xuất các **bản ghi tổng hợp kết nối/luồng**, còn sFlow thường **lấy mẫu gói cùng bộ đếm giao diện**. Độ phủ, độ chính xác, độ trễ và thông tin thấy được phụ thuộc **exporter, thiết bị, cấu hình, sampling, điểm quan sát, template và transport**. Không được kết luận “không có traffic” chỉ vì collector không ghi nhận flow.
+Crucially, **flow telemetry is not equivalent to full packet capture**. NetFlow/IPFIX typically exports **aggregated connection/flow records**, whereas sFlow typically **samples packets alongside interface counters**. Coverage, accuracy, latency, and visible fields depend on the **exporter, device, configuration, sampling, observation point, templates, and transport**. Never conclude "there was no traffic" merely because the collector recorded no flow.
 
-**Phạm vi thực hành:** dùng lab/thiết bị được ủy quyền, địa chỉ IP minh họa thuộc dải tài liệu, dữ liệu giả và các lệnh đọc-only. Không bật mirror/capture trên hệ thống ngoài quyền hoặc đưa dữ liệu nội bộ, credential và sơ đồ mạng lên dịch vụ công cộng. Ví dụ cấu hình gắn nhãn *pseudoconfiguration* là minh họa, **không phải lệnh vendor dùng nguyên xi**.
+**Practice scope:** use authorized labs/devices, illustrative IPs from documentation ranges, synthetic data, and read-only commands. Never enable mirroring/capture on unauthorized systems or upload internal data, credentials, and network diagrams to public services. Configuration examples labeled *pseudoconfiguration* are illustrative, **not verbatim vendor commands**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài học, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Phân biệt **packet, flow, conversation, interface counter, exporter, collector và observation point**.
-2. Giải thích cơ chế **NetFlow v5, NetFlow v9, IPFIX (v10) và sFlow v5**.
-3. Nêu sự khác biệt giữa **flow aggregation** và **packet sampling**, cách dùng template, counter sampling và selection metadata.
-4. Đọc các trường **source/destination IP, port, protocol, bytes, packets, timestamps, interface, TCP flags, sampler và observation domain**.
-5. Biết khi nào dữ liệu mang tính **đếm gần đầy đủ**, khi nào chỉ là **ước lượng có sai số**, và khi nào không thể dùng để kết luận.
-6. Thiết kế pipeline **network device → exporter → collector → parser/enrichment → storage → dashboard/SIEM/NDR**.
-7. Hiểu **active/inactive timeouts, cache eviction, exporter reboot, template loss, UDP drops, clock skew và duplicate records**.
-8. Phân tích **NAT, asymmetric routing, overlay/VXLAN, IPv6, cloud flow logs và encrypted traffic**.
-9. Áp flow telemetry vào **capacity planning, top talkers, DDoS, port scanning, east–west movement và data exfiltration investigation** mà không phóng đại bằng chứng.
-10. Xây **security controls, data governance, SLI cho pipeline, ma trận kiểm thử và incident runbook**.
+1. Distinguish **packet, flow, conversation, interface counter, exporter, collector, and observation point**.
+2. Explain the mechanisms of **NetFlow v5, NetFlow v9, IPFIX (v10), and sFlow v5**.
+3. State the difference between **flow aggregation** and **packet sampling**, and how templates, counter sampling, and selection metadata are used.
+4. Read fields including **source/destination IP, port, protocol, bytes, packets, timestamps, interface, TCP flags, sampler, and observation domain**.
+5. Know when data represents **near-complete counts**, when it is an **estimate with error bounds**, and when it cannot support a conclusion.
+6. Design the pipeline **network device → exporter → collector → parser/enrichment → storage → dashboard/SIEM/NDR**.
+7. Understand **active/inactive timeouts, cache eviction, exporter reboots, template loss, UDP drops, clock skew, and duplicate records**.
+8. Analyze **NAT, asymmetric routing, overlay/VXLAN, IPv6, cloud flow logs, and encrypted traffic**.
+9. Apply flow telemetry to **capacity planning, top talkers, DDoS, port scanning, east–west movement, and data exfiltration investigations** without overstating evidence.
+10. Build **security controls, data governance, pipeline SLIs, test matrices, and incident runbooks**.
 
-## 2. Flow telemetry dùng để trả lời câu hỏi nào?
+## 2. Which Questions Does Flow Telemetry Answer?
 
-Một kết nối TCP tới web API có thể trao đổi hàng nghìn packets. Nếu lưu từng packet, dung lượng và mức lộ thông tin có thể cao. **Flow record** thu gọn nhiều packet cùng đặc trưng thành một mục chứa counters/timestamps/metadata.
+A single TCP connection to a web API can exchange thousands of packets. Storing every packet can carry high storage and exposure costs. A **flow record** summarizes many packets sharing common characteristics into an entry with counters/timestamps/metadata.
 
-Ví dụ minh họa một bản ghi:
+Illustrative example record:
 
 ~~~text
 Exporter: edge-router-a
@@ -45,53 +45,53 @@ TCP flags: 0x1B (example aggregate bitmap)
 Sampling:  none reported
 ~~~
 
-**Đây là bản ghi được dựng để học**, không phải output mặc định của một exporter. Địa chỉ 198.51.100.25 thuộc dải tài liệu. TCP flags ở đây là **bitmask tổng hợp**, không mô tả thứ tự handshake; chính xác cách tổng hợp phụ thuộc exporter.
+**This is a constructed learning record**, not default output from a specific exporter. Address `198.51.100.25` belongs to the documentation range. TCP flags here are an **aggregated bitmask**, not describing handshake sequence; exact aggregation depends on the exporter.
 
-### 2.1. Ví dụ câu hỏi vận hành
+### 2.1. Operational Question Examples
 
-- Liên kết WAN nào đang gần bão hòa? Top source/destination nào dùng nhiều bytes?
-- Có đột biến outbound sau khi deploy một service không?
-- Một subnet Prod có đột nhiên gửi kết nối sang Dev/Mgmt không?
-- Gateway VPN đang chuyển bao nhiêu traffic theo các ứng dụng?
-- Một application bị chậm do throughput, packets/second hay kết nối quá nhiều?
+- Which WAN link is nearing saturation? Which top sources/destinations consume the most bytes?
+- Was there an outbound spike after deploying a service?
+- Did a Prod subnet suddenly send connections to Dev/Mgmt?
+- How much traffic is the VPN gateway carrying by application?
+- Is an application slow due to throughput, packets/second, or excessive connections?
 
-### 2.2. Ví dụ câu hỏi bảo mật
+### 2.2. Security Question Examples
 
-- Một workstation có chạm hàng trăm destination ports trong thời gian ngắn?
-- Một workload gọi một địa chỉ ngoài danh sách partner đã phê duyệt?
-- Có outbound bytes lớn và kéo dài đến destination chưa có owner?
-- Có sự thay đổi đột ngột của DNS traffic hoặc connection attempts?
-- Một security control vừa bị sửa có kéo theo thay đổi flow patterns không?
+- Did a workstation touch hundreds of destination ports in a short window?
+- Did a workload call an address outside the approved partner list?
+- Is there sustained high outbound byte volume to an unowned destination?
+- Was there a sudden shift in DNS traffic or connection attempts?
+- Did modifying a security control alter flow patterns?
 
-**Flow records trả lời “đường đi và hình thái traffic” tốt hơn “payload/ý nghĩa nghiệp vụ”**. Cần đối chiếu DNS, firewall decisions, TLS/proxy logs, IAM và application audit.
+**Flow records answer "traffic paths and shape" better than "payload/business meaning."** Cross-check DNS, firewall decisions, TLS/proxy logs, IAM, and application audits.
 
-## 3. Packet, flow, conversation và observation point
+## 3. Packet, Flow, Conversation, and Observation Point
 
-| Thuật ngữ | Ý nghĩa | Minh họa |
+| Term | Meaning | Illustration |
 |---|---|---|
-| **Packet** | Đơn vị traffic tại lớp mạng với headers và có thể payload | Một IP packet TCP gửi 1.500 bytes |
-| **Flow** | Nhóm packet theo key và khoảng thời gian quan sát của exporter | Src IP/port → Dst IP/port, protocol |
-| **Unidirectional flow** | Một hướng của cuộc trao đổi | A:50214 → B:443 |
-| **Biflow / conversation** | Hai hướng được liên kết theo phương thức thu/chuẩn hóa | A↔B với counters theo hướng nếu thiết bị hỗ trợ |
-| **Exporter** | Thiết bị/phần mềm đo, tạo và gửi flow/sample records | Router, firewall, switch, software sensor |
-| **Collector** | Hệ thống nhận export datagrams/messages và giải mã | Flow collector trong datacenter |
-| **Observation point** | Nơi traffic được quan sát, ví dụ interface/hook | WAN uplink, vSwitch, tunnel endpoint |
-| **Observation domain** | Nhóm observation points được định danh trong thiết kế export tương ứng | ID trong IPFIX/NetFlow v9 theo exporter |
-| **Template** | Sơ đồ trường/định dạng cho records động | IPFIX/v9 Template ID và danh sách fields |
-| **Sampling** | Chọn một phần gói/flow để đo | sFlow 1/N, sampled NetFlow/IPFIX |
+| **Packet** | Network-layer traffic unit with headers and optional payload | A TCP/IP packet carrying 1,500 bytes |
+| **Flow** | Group of packets by key and exporter observation window | Src IP/port → Dst IP/port, protocol |
+| **Unidirectional flow** | One direction of an exchange | A:50214 → B:443 |
+| **Biflow / conversation** | Both directions linked by collection/normalization method | A↔B with directional counters if device-supported |
+| **Exporter** | Device/software measuring, building, and sending flow/sample records | Router, firewall, switch, software sensor |
+| **Collector** | System receiving export datagrams/messages and decoding them | Datacenter flow collector |
+| **Observation point** | Where traffic is observed, e.g., interface/hook | WAN uplink, vSwitch, tunnel endpoint |
+| **Observation domain** | Group of observation points identified in the export design | ID in IPFIX/NetFlow v9 per exporter |
+| **Template** | Field layout/schema for dynamic records | IPFIX/v9 Template ID and field list |
+| **Sampling** | Selecting a subset of packets/flows to measure | sFlow 1/N, sampled NetFlow/IPFIX |
 
-### 3.1. Flow key là lựa chọn của exporter
+### 3.1. Flow Key Is an Exporter Choice
 
-Thường gặp **5-tuple**:
+Commonly a **5-tuple**:
 - Source IP.
 - Destination IP.
 - Source transport port.
 - Destination transport port.
 - IP protocol.
 
-Có thể bổ sung **ingress interface, VLAN, VRF, DSCP, tunnel info, ICMP type/code, TCP flags, application ID hoặc exporter-specific context**. Hai exporters có flow keys/timeouts khác nhau có thể tạo số bản ghi khác nhau cho cùng traffic.
+It may also include **ingress interface, VLAN, VRF, DSCP, tunnel info, ICMP type/code, TCP flags, application ID, or exporter-specific context**. Two exporters with different flow keys or timeouts may produce different record counts for the same traffic.
 
-### 3.2. Một cuộc gọi có thể tạo hai bản ghi hướng ngược
+### 3.2. One Call Can Produce Two Reverse Records
 
 ~~~mermaid
 sequenceDiagram
@@ -102,129 +102,129 @@ sequenceDiagram
     X->>B: Client-to-server flow
     B->>X: TCP packets inbound
     X->>A: Server-to-client flow
-    Note over X: Hai flow một chiều có thể export riêng
+    Note over X: Two unidirectional flows may export separately
 ~~~
 
-Với exporters quan sát **cả ingress lẫn egress** và nhiều thiết bị dọc đường, một packet còn có thể được tính hơn một lần nếu ta cộng các observation points. Phải chọn **điểm đo chuẩn** trước khi tính tổng traffic.
+With exporters observing **both ingress and egress** across multiple devices along a path, a single packet can be counted more than once if observation points are summed. Choose a **canonical measurement point** before summing traffic.
 
-## 4. Tổng quan ba họ công nghệ
+## 4. Overview of the Three Technology Families
 
-| Công nghệ | Mô hình dữ liệu | Định dạng | Điểm mạnh | Lưu ý |
+| Technology | Data Model | Format | Strengths | Notes |
 |---|---|---|---|---|
-| **NetFlow v5** | Tổng hợp flow với record layout cố định, truyền thống IPv4 | Fixed fields | Dễ triển khai/parse, nhiều hệ thống cũ | Không đủ linh hoạt cho nhiều thuộc tính hiện đại |
-| **NetFlow v9** | Flow records theo **templates** do exporter mô tả | Template-based | Fields linh hoạt, hỗ trợ nhiều kiểu network info | Parser phải theo đúng templates, exporter/observation domain |
-| **IPFIX (v10)** | Chuẩn mở dựa trên template architecture | Template-based + Information Elements | Tính chuẩn hóa và khả năng mở rộng, IPv6, vendor IEs | Có transport/template lifecycle, vẫn cần kiểm chứng implementation |
-| **sFlow v5** | **Lấy mẫu gói** và **bộ đếm interface** | sFlow datagrams + sample records | Thích hợp quan sát high-speed switched networks, chi phí đo thấp tùy ASIC | Flow sample không là thống kê đủ mọi packet; độ chính xác phụ thuộc rate |
+| **NetFlow v5** | Flow aggregation with fixed record layout, traditionally IPv4 | Fixed fields | Easy to deploy/parse, broad legacy support | Not flexible enough for many modern attributes |
+| **NetFlow v9** | Flow records defined by exporter-described **templates** | Template-based | Flexible fields, supports diverse network info | Parsers must track templates, exporter/observation domain |
+| **IPFIX (v10)** | Open standard based on template architecture | Template-based + Information Elements | Standardization and extensibility, IPv6, vendor IEs | Involves transport/template lifecycle; verify implementation |
+| **sFlow v5** | **Packet sampling** and **interface counters** | sFlow datagrams + sample records | Suited to high-speed switched networks, low ASIC measurement cost | Flow samples do not capture every packet; accuracy depends on rate |
 
-**NetFlow là tên gắn với hệ công nghệ ban đầu của Cisco**, được nhiều thiết bị triển khai dưới nhiều biến thể; **IPFIX** là chuẩn của IETF; **sFlow** là cơ chế sampling/telemetry riêng, không phải “NetFlow phiên bản nhẹ”. Một số nhà sản xuất dùng tên “flow telemetry”, “Flexible NetFlow” hoặc “J-Flow” cho sản phẩm có semantics khác nhau. Luôn xem export version và field support thực tế.
+**NetFlow originated with Cisco** and is implemented by many vendors in variants; **IPFIX** is the IETF standard; **sFlow** is a distinct sampling/telemetry mechanism, not "lightweight NetFlow." Some vendors use names like "flow telemetry," "Flexible NetFlow," or "J-Flow" for features with differing semantics. Always verify actual export versions and field support.
 
-### 4.1. Dòng phát triển khái quát
+### 4.1. Conceptual Lineage
 
 ~~~mermaid
 flowchart LR
     V5[NetFlow v5: fixed layout] --> V9[NetFlow v9: templates]
     V9 --> IPFIX[IPFIX v10: IETF standard]
-    SF[sFlow v5: packet/counter sampling] -.Khác cách đo.-> IPFIX
+    SF[sFlow v5: packet/counter sampling] -.Different measurement model.-> IPFIX
 ~~~
 
-Mũi tên thể hiện **mối liên hệ thiết kế**, không có nghĩa mọi NetFlow v9 exporter tự tương thích byte-for-byte với IPFIX hoặc tất cả sFlow records đều chuyển đổi không mất mát thành IPFIX.
+Arrows show **design relationships**, not that every NetFlow v9 exporter is byte-for-byte compatible with IPFIX or that all sFlow records convert losslessly into IPFIX.
 
-## 5. NetFlow v5: flow record cố định
+## 5. NetFlow v5: Fixed Flow Records
 
-NetFlow v5 là định dạng truyền thống thường có:
+NetFlow v5 is a legacy format typically carrying:
 - IPv4 source/destination.
 - Source/destination TCP/UDP ports.
-- IP protocol và Type of Service/ToS theo dạng field.
+- IP protocol and Type of Service/ToS field.
 - Ingress/egress interface indexes.
 - Packet/byte counters.
-- Start/end timestamps gắn với exporter uptime.
-- TCP flags, AS numbers hoặc masks theo khả năng trường sẵn có.
-- Header metadata như exporter timestamps và flow count.
+- Start/end timestamps tied to exporter uptime.
+- TCP flags, AS numbers, or masks per available fields.
+- Header metadata such as exporter timestamps and flow count.
 
-### 5.1. Cách làm việc khái quát
+### 5.1. High-Level Operation
 
-1. Thiết bị quan sát traffic tại interface/hook được cấu hình.
-2. Packet đủ điều kiện cập nhật entry trong **flow cache**.
-3. Khi flow idle/active timeout hoặc eviction, thiết bị export record.
-4. Collector nhận packet export và giải mã fixed layout.
-5. Collector quy đổi thời gian/counters rồi đưa vào storage.
+1. The device observes traffic at configured interfaces/hooks.
+2. Eligible packets update entries in the **flow cache**.
+3. On idle/active timeout or cache eviction, the device exports the record.
+4. The collector receives the export packet and decodes the fixed layout.
+5. The collector normalizes timestamps/counters and writes to storage.
 
-### 5.2. Giới hạn quan trọng
+### 5.2. Important Limitations
 
-- **IPv4-focused fixed layout:** không biểu diễn IPv6 hoặc các thuộc tính hiện đại như một hệ template.
-- Tập fields cố định khiến vendor cần extension/định dạng mới để hỗ trợ dữ liệu khác.
-- UDP export nếu sử dụng có thể mất packets; không bảo đảm delivery.
-- Packet/byte count có thể chịu ảnh hưởng sampling, exporter reset, cache behavior và điểm đo.
-- Không ghi plaintext HTTP body, token hoặc nội dung TLS chỉ vì có flow.
+- **IPv4-focused fixed layout:** cannot represent IPv6 or modern attributes like a template system.
+- Fixed field set forced vendors to create extensions/new formats for additional data.
+- UDP export, when used, can lose packets with no delivery guarantee.
+- Packet/byte counts are affected by sampling, exporter resets, cache behavior, and vantage point.
+- Does not record plaintext HTTP bodies, tokens, or TLS contents.
 
-### 5.3. Khi nào vẫn hữu ích?
+### 5.3. When Is It Still Useful?
 
-Một hạ tầng cũ chỉ cần 5-tuple, volume và interface utilization có thể vẫn sử dụng v5. Nhưng **đối với IPv6, NAT correlation, VRF/tunnel metadata, app-level context hoặc khả năng mở rộng**, nên đánh giá v9/IPFIX hoặc sensor khác. Không bật migration mà không xét collector compatibility và capacity.
+Legacy infrastructure needing only 5-tuples, volume, and interface utilization may still use v5. However, **for IPv6, NAT correlation, VRF/tunnel metadata, app-level context, or extensibility**, evaluate v9/IPFIX or other sensors. Never migrate without checking collector compatibility and capacity.
 
-## 6. NetFlow v9: template-based flow export
+## 6. NetFlow v9: Template-Based Flow Export
 
-NetFlow v9 tách **template** mô tả field layout khỏi **data records** chứa giá trị. Exporter có thể tạo các templates khác nhau cho nhiều loại flow, interface và routing domains.
+NetFlow v9 separates **templates** describing field layouts from **data records** carrying values. Exporters can create distinct templates for different flow types, interfaces, and routing domains.
 
-### 6.1. Luồng template và data
+### 6.1. Template and Data Flow
 
 ~~~mermaid
 sequenceDiagram
     participant E as NetFlow v9 Exporter
     participant C as Collector
     E->>C: Template FlowSet (Template ID, fields)
-    E->>C: Data FlowSet (records theo Template ID)
-    C-->>C: Decode theo template đã biết
+    E->>C: Data FlowSet (records per Template ID)
+    C-->>C: Decode using known template
     E->>C: Template refresh / restart
-    E->>C: Data FlowSet mới
-    Note over C: Nếu chưa có template thì chưa thể decode đúng
+    E->>C: New Data FlowSet
+    Note over C: Cannot decode properly until template is received
 ~~~
 
-### 6.2. Những vấn đề cần xử lý
+### 6.2. Operational Considerations
 
-- Collector cần cache đúng template theo **exporter/source, domain/stream context, template ID và thời điểm hiệu lực**.
-- **Template IDs có thể được tái sử dụng** cho schema khác sau restart/reconfiguration; không cache theo ID trần.
-- Packet chứa data tới trước template, template bị mất hoặc collector restart → có records chưa thể decode.
-- Exporter có thể gửi **Options Templates** chứa metadata sampling và context.
-- Templates và vendor-specific fields không giống nhau giữa thiết bị/firmware.
-- Export sequence và timestamps giúp phát hiện bất thường, nhưng cách dùng counters/sequence cần theo đúng format/version.
+- Collectors must cache templates keyed by **exporter/source, domain/stream context, template ID, and validity period**.
+- **Template IDs can be reused** for a different schema after restart/reconfiguration; never cache by bare ID alone.
+- Data packets arriving before templates, lost template packets, or collector restarts yield undecodable records.
+- Exporters may send **Options Templates** carrying sampling metadata and context.
+- Templates and vendor-specific fields vary across devices/firmware.
+- Export sequence numbers and timestamps help detect anomalies, though sequence semantics vary by format/version.
 
-### 6.3. Khi nào v9 có lợi hơn v5?
+### 6.3. When Does v9 Beat v5?
 
-Khi cần fields linh hoạt như IPv6, VRF, next-hop, flow direction hoặc vendor-specific metadata trên thiết bị hỗ trợ, v9 phù hợp hơn v5. Tuy nhiên **có template không bảo đảm mọi field đều thực sự được xuất**; phải kiểm tra cấu hình record definition và decoder.
+When flexible fields like IPv6, VRF, next-hop, flow direction, or vendor-specific metadata are needed on supporting devices, v9 outperforms v5. However, **having templates does not guarantee every field is actually exported**; check record configuration and decoders.
 
-## 7. IPFIX: Information Protocol Flow Information eXport
+## 7. IPFIX: IP Flow Information eXport
 
-**IPFIX**, định danh protocol version 10, là chuẩn mở của IETF cho flow information export, thường gắn với **RFC 7011** và information model **RFC 7012** cùng các cập nhật/liên quan. Nó sử dụng **Template Sets, Data Sets và Information Elements (IEs)** để mô tả dữ liệu trong mỗi export stream.
+**IPFIX**, identified as protocol version 10, is an IETF open standard for flow information export, centered on **RFC 7011** and the information model **RFC 7012** along with related updates. It uses **Template Sets, Data Sets, and Information Elements (IEs)** to describe data in each export stream.
 
-### 7.1. Thành phần dữ liệu chính
+### 7.1. Core Data Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Exporting Process** | Xuất IPFIX messages từ Observation Domain |
-| **Collecting Process** | Nhận và giải mã IPFIX messages |
-| **Observation Domain ID** | Phân biệt các observation domains của exporter |
-| **Template Record** | Danh sách IE và độ dài fields của một record layout |
-| **Options Template** | Metadata đi kèm như sampling, scope, exporter context |
-| **Data Record** | Giá trị thuộc các field của template |
-| **Information Element ID** | Định danh chuẩn của một thuộc tính IPFIX |
-| **Enterprise Number** | Phân biệt vendor-specific IEs theo registry/enterprise |
-| **Transport Session** | Kết nối/ngữ cảnh giao vận để chuyển messages và templates |
+| **Exporting Process** | Emits IPFIX messages from an Observation Domain |
+| **Collecting Process** | Receives and decodes IPFIX messages |
+| **Observation Domain ID** | Distinguishes exporter observation domains |
+| **Template Record** | List of IEs and field lengths for a record layout |
+| **Options Template** | Accompanying metadata such as sampling, scope, exporter context |
+| **Data Record** | Values corresponding to template fields |
+| **Information Element ID** | Standard identifier of an IPFIX attribute |
+| **Enterprise Number** | Distinguishes vendor-specific IEs per registry/enterprise |
+| **Transport Session** | Connection/transport context carrying messages and templates |
 
-### 7.2. Information Elements thường gặp
+### 7.2. Common Information Elements
 
 - **sourceIPv4Address / destinationIPv4Address**.
 - **sourceIPv6Address / destinationIPv6Address**.
 - **sourceTransportPort / destinationTransportPort**.
 - **protocolIdentifier**.
-- **packetDeltaCount / octetDeltaCount** hoặc counters phù hợp record.
-- **flowStartMilliseconds / flowEndMilliseconds** và các dạng timestamps khác.
+- **packetDeltaCount / octetDeltaCount** or record-appropriate counters.
+- **flowStartMilliseconds / flowEndMilliseconds** and other timestamp forms.
 - **ingressInterface / egressInterface**.
 - **tcpControlBits**, **ipClassOfService**, **bgpSourceAsNumber**.
-- IEs về **NAT, tunnel, sampling/selection** nếu exporter implementation hỗ trợ.
+- **NAT, tunnel, and sampling/selection IEs** where supported by the exporter implementation.
 
-Tên IE/semantics cần xác minh theo **IANA IPFIX Information Element Registry và tài liệu exporter version**, không suy tất cả collectors tự hiểu mọi enterprise IE.
+Verify IE names/semantics against the **IANA IPFIX Information Element Registry and exporter version documentation**; do not assume all collectors understand every enterprise IE automatically.
 
-### 7.3. Template Set và Options Template
+### 7.3. Template Set and Options Template
 
 ~~~text
 IPFIX Export Message (conceptual)
@@ -243,32 +243,32 @@ IPFIX Export Message (conceptual)
     scope and sampling metadata...
 ~~~
 
-Dòng này **không phải byte-level wire format chuẩn**, chỉ cho thấy cấu trúc logic. IPFIX records cũng có thể dùng variable-length fields hoặc IEs không được ví dụ liệt kê; exporter quyết định layout.
+This snippet is **not a byte-level wire format**; it shows logical structure only. IPFIX records can also use variable-length fields or IEs not listed here; the exporter dictates the layout.
 
-### 7.4. Giao vận và bảo mật
+### 7.4. Transport and Security
 
-IPFIX có khả năng sử dụng **SCTP, TCP, UDP** trong những cấu hình/implementation phù hợp, với những cơ chế bảo mật giao vận như TLS/DTLS tùy khả năng và tiêu chuẩn liên quan. **Không mặc định tất cả thiết bị hỗ trợ mọi transport hoặc mã hóa.**
+IPFIX can use **SCTP, TCP, or UDP** in supporting configurations/implementations, with transport security mechanisms such as TLS/DTLS depending on capabilities and standards. **Do not assume every device supports every transport or encryption.**
 
-- **UDP:** đơn giản, ít overhead nhưng không có cơ chế tự bảo đảm nhận/đúng thứ tự; template refresh và loss detection rất quan trọng.
-- **TCP/SCTP:** có tính năng vận chuyển khác UDP, nhưng không loại bỏ mọi rủi ro khi exporter/collector quá tải hoặc reset.
-- **TLS/DTLS được hỗ trợ:** tăng bảo mật data-in-transit và peer authentication theo kiến trúc. Có thể dùng private management network/VPN/IPsec/ACL khi thiết bị không hỗ trợ mã hóa native.
-- **Transport security không tự bảo đảm semantic correctness** của counters, fields hoặc source identity nếu collector chấp nhận dữ liệu giả mạo từ đầu khác.
+- **UDP:** simple, low overhead, yet lacks built-in delivery/ordering guarantees; template refreshes and loss detection are critical.
+- **TCP/SCTP:** provide different transport semantics from UDP, though they do not eliminate risks when exporters/collectors overload or reset.
+- **When TLS/DTLS is supported:** improves data-in-transit confidentiality and peer authentication per architecture. Private management networks/VPNs/IPsec/ACLs can compensate when devices lack native encryption.
+- **Transport security does not guarantee semantic correctness** of counters, fields, or source claims if a collector accepts spoofed data from a compromised sender.
 
-### 7.5. IPFIX hơn NetFlow v9 ở điểm nào?
+### 7.5. How Does IPFIX Improve on NetFlow v9?
 
-IPFIX chuẩn hóa message, IE model, enterprise fields và các cơ chế liên quan để nhiều vendor cùng triển khai. **Không đồng nghĩa đổi port/version là đủ để migration thành công**: cần map IEs, templates, counter semantics, sampling info, parser compatibility và retention schema.
+IPFIX standardizes messaging, the IE model, enterprise fields, and related mechanisms for multi-vendor interoperability. **Changing ports/versions alone is not a successful migration**: map IEs, templates, counter semantics, sampling metadata, parser compatibility, and retention schemas.
 
-## 8. sFlow v5: sampling gói và interface counters
+## 8. sFlow v5: Packet Sampling and Interface Counters
 
-**sFlow** thường lấy mẫu **một số packets** tại thiết bị rồi xuất **Flow Samples**, đồng thời xuất **Counter Samples** (ví dụ interface octets, packets, drops/errors) theo chu kỳ hoặc cơ chế thu khác. **Một sFlow Flow Sample không phải flow-cache record tổng hợp toàn bộ một 5-tuple như NetFlow/IPFIX**.
+**sFlow** typically samples **selected packets** at a device and exports **Flow Samples**, while periodically exporting **Counter Samples** (such as interface octets, packets, drops/errors). **An sFlow Flow Sample is not a flow-cache record summarizing an entire 5-tuple like NetFlow/IPFIX.**
 
-### 8.1. sFlow agent hoạt động khái quát
+### 8.1. High-Level sFlow Agent Operation
 
 ~~~mermaid
 flowchart LR
-    P[Packets trên interface] --> S{Sampler 1:N}
+    P[Packets on interface] --> S{Sampler 1:N}
     S -->|Sampled packets| H[Packet header sample + metadata]
-    S -->|Unsampled packets| F[Forward bình thường]
+    S -->|Unsampled packets| F[Normal forwarding]
     I[Interface counters] --> C[Counter Samples]
     H --> A[sFlow Agent]
     C --> A
@@ -277,107 +277,107 @@ flowchart LR
     COL --> OBS[Analytics / SIEM / Dashboards]
 ~~~
 
-**Mũi tên sampled/unsampled là logic:** sFlow lấy mẫu để quan sát chứ không mặc định thay đổi forwarding behavior.
+**The sampled/unsampled arrows are logical:** sFlow samples for observation and does not alter forwarding behavior by default.
 
-### 8.2. Hai tín hiệu cần đọc khác nhau
+### 8.2. Two Distinct Signals to Read Separately
 
-| Loại | Ví dụ | Cách diễn giải |
+| Type | Example | Interpretation |
 |---|---|---|
-| **Flow Sample** | Phần đầu packet L2/L3/L4 đã được chọn, sampling rate, ingress/egress ifIndex, sample pool | Đại diện cho traffic được lấy mẫu, không bao phủ mọi packet |
-| **Counter Sample** | ifInOctets/ifOutOctets, errors/drops hoặc interface counters tương ứng | Có thể đại diện gần đầy đủ cho interface counter tùy phần cứng, không cùng sai số với packet sampling |
+| **Flow Sample** | Selected L2/L3/L4 packet header, sampling rate, ingress/egress ifIndex, sample pool | Represents sampled traffic, does not cover every packet |
+| **Counter Sample** | `ifInOctets`/`ifOutOctets`, errors/drops, or equivalent interface counters | Can represent near-complete interface counters per hardware, free from packet sampling error |
 
-### 8.3. Những trường sFlow v5 thường gặp
+### 8.3. Common sFlow v5 Fields
 
-- Agent address/sub-agent ID.
-- Datagram sequence number và agent uptime.
+- Agent address / sub-agent ID.
+- Datagram sequence number and agent uptime.
 - Flow sample sequence number.
 - Sampling rate, sample pool, dropped samples.
 - Input/output interface metadata.
-- Sampled packet header và original packet length theo record format.
-- Interface counters và extended attributes khi exporter hỗ trợ.
+- Sampled packet header and original packet length per record format.
+- Interface counters and extended attributes when supported by the exporter.
 
-**Các sampled headers có thể chứa nhiều hơn chỉ IP 5-tuple**, tùy header capture length, encapsulation và record type. Vì vậy sFlow có **rủi ro privacy cao hơn một số flow metadata exports** nếu sample gồm vùng payload ứng dụng. Không mặc định sFlow “chỉ thu địa chỉ và port”.
+**Sampled headers can contain more than just the IP 5-tuple**, depending on header capture length, encapsulation, and record type. Consequently, sFlow carries **higher privacy risk than pure flow metadata exports** if samples capture application payload regions. Never assume sFlow "only captures addresses and ports."
 
-### 8.4. Điều sFlow làm tốt và không làm tốt
+### 8.4. What sFlow Does Well and Poorly
 
-**Thường hữu ích cho:** nhìn **top talkers**, phân bố giao thức, traffic classes, link saturation khi kết hợp interface counters, xu hướng heavy hitters trong high-speed switching.
+**Typically useful for:** spotting **top talkers**, protocol distribution, traffic classes, link saturation when paired with interface counters, and heavy-hitter trends in high-speed switching.
 
-**Không đủ để kết luận một mình:** có hay không một flow rất ngắn/hiếm, đếm chính xác số kết nối, phát hiện mọi beacon nhỏ hoặc tái tạo toàn bộ TCP session. Sampling 1:1000 có thể bỏ sót phần lớn các flows ít packet.
+**Insufficient alone to conclude:** presence or absence of a very short/rare flow, exact connection counts, detection of every small beacon, or full TCP session reconstruction. 1:1000 sampling can miss most low-packet flows.
 
-## 9. So sánh chuyên sâu: chọn NetFlow, sFlow hay IPFIX?
+## 9. Deep Comparison: Choosing NetFlow, sFlow, or IPFIX
 
-| Tiêu chí | NetFlow v5 | NetFlow v9 | IPFIX | sFlow v5 |
+| Criterion | NetFlow v5 | NetFlow v9 | IPFIX | sFlow v5 |
 |---|---|---|---|---|
-| Đơn vị dữ liệu cốt lõi | Flow records | Template-based flow records | Standardized template-based records | Sampled packets + counters |
+| Core data unit | Flow records | Template-based flow records | Standardized template-based records | Sampled packets + counters |
 | Record layout | Fixed | Templates | Templates + IE registry | sFlow sample formats |
-| IPv6 | Không native trong fixed v5 record | Có thể qua templates | Có IEs chuẩn | Có thể quan sát qua sampled packet header |
-| Dynamic/custom fields | Hạn chế | Có theo exporter | Có standardized/enterprise IEs | Sample records/extended data theo agent |
-| Sampling | Tùy exporter/config, không mặc định | Có thể dùng sampling/options | Có thể biểu diễn sampling/selection metadata | Packet sampling là trung tâm của flow samples |
-| Interface counters | Không phải trọng tâm format v5 | Có thể qua option/vendor data | Có thể có IEs/options phù hợp | Counter samples là thành phần chính |
-| Template lifecycle | Không | Có | Có | Không giống v9/IPFIX templates |
-| Transport thường gặp | UDP | UDP | UDP/TCP/SCTP tùy hỗ trợ | UDP |
-| Ước lượng heavy hitters | Dựa counters/selection behavior | Dựa counters/selection behavior | Dựa counters/selection behavior | Ước lượng từ samples và rate |
-| Sự kiện rất ngắn | Có thể thành flow record nếu exporter nhìn/giữ và xuất | Tương tự | Tương tự | Có thể không được lấy mẫu |
-| Security/privacy | 5-tuple/counters | Fields có thể mở rộng | IEs có thể rất chi tiết | Sample headers có thể lộ nội dung ngoài L3/L4 |
-| Mức interoperable | Phù hợp legacy | Vendor semantics | Chuẩn hóa tốt hơn theo IE/schema | Phụ thuộc sFlow agent, collector |
-| Điểm thích hợp | Hạ tầng IPv4 cũ | Flow metadata mở rộng | Multi-vendor flow analytics | High-speed switches và capacity monitoring |
+| IPv6 | Not native in fixed v5 record | Supported via templates | Standard IEs | Observable via sampled packet headers |
+| Dynamic/custom fields | Limited | Per exporter | Standardized/enterprise IEs | Sample records/extended data per agent |
+| Sampling | Optional/config-dependent, not default | Sampling/options supported | Represents sampling/selection metadata | Packet sampling central to flow samples |
+| Interface counters | Not core to v5 format | Possible via options/vendor data | Possible via IEs/options | Counter samples are a core component |
+| Template lifecycle | No | Yes | Yes | Not like v9/IPFIX templates |
+| Common transport | UDP | UDP | UDP/TCP/SCTP depending on support | UDP |
+| Heavy-hitter estimation | Based on counters/selection behavior | Based on counters/selection behavior | Based on counters/selection behavior | Estimated from samples and rate |
+| Very short events | Can become flow record if seen/kept/exported | Similar | Similar | Easily missed by sampling |
+| Security/privacy | 5-tuple/counters | Extensible fields | IEs can be very detailed | Sample headers can expose beyond L3/L4 |
+| Interoperability | Suits legacy | Vendor semantics | Better standardized via IEs/schemas | Depends on sFlow agent and collector |
+| Best fit | Legacy IPv4 infra | Extended flow metadata | Multi-vendor flow analytics | High-speed switches and capacity monitoring |
 
-**Không có người thắng tuyệt đối.** Cần chọn dựa trên **mục tiêu, loại thiết bị, datapath, loss/sampling, scalability, bộ mã hóa, quyền riêng tư và kỹ năng vận hành**. Một tổ chức có thể đồng thời dùng IPFIX ở WAN/firewall, sFlow ở fabric switches và cloud flow logs ở VPC.
+**There is no universal winner.** Choose based on **objectives, device type, datapath, loss/sampling, scalability, encryption, privacy, and operational skills**. An organization may simultaneously use IPFIX at WAN/firewalls, sFlow on fabric switches, and cloud flow logs in VPCs.
 
-## 10. Data model: phân biệt key, counters và enrichment
+## 10. Data Model: Separating Keys, Counters, and Enrichment
 
-Một hệ thống phân tích nên tách **fields gốc** từ exporter và **fields được suy ra/làm giàu** sau ingest.
+An analytics pipeline should keep **original fields** from the exporter separate from **derived/enriched fields** added post-ingest.
 
-### 10.1. Fields gốc thường cần
+### 10.1. Commonly Required Raw Fields
 
-| Field | Ví dụ | Tại sao cần |
+| Field | Example | Why Needed |
 |---|---|---|
-| exporterId / agentAddress | edge-router-a | Biết ai quan sát |
-| observationDomainId / subAgentId | 17 | Không nhầm records từ các observation contexts |
-| sourceIp / destinationIp | 10.24.8.15 / 198.51.100.25 | Phân tích endpoints |
-| sourcePort / destinationPort | 50214 / 443 | 5-tuple/transport |
-| protocolNumber | 6 | TCP/UDP/ICMP… |
-| firstSeen / lastSeen | Timestamps chuẩn UTC | Duration, timeline |
-| packetCount / byteCount | 184 / 156320 | Volume/pps/bps theo semantics |
-| ingressIfIndex / egressIfIndex | 12 / 7 | Routing/path attribution |
-| flowDirection / tcpControlBits | Outbound / mask | Phân tích flow patterns |
-| samplingMetadata | Selected 1:1000, method | Không suy đếm mẫu là exact |
-| rawRecordType / templateId | IPFIX Template ID 300 | Truy vết parser/schema |
-| transport / ingest timestamps | UDP, receivedAt | Phát hiện exporter/collector lag |
+| `exporterId` / `agentAddress` | `edge-router-a` | Know who observed |
+| `observationDomainId` / `subAgentId` | `17` | Separate records across observation contexts |
+| `sourceIp` / `destinationIp` | `10.24.8.15` / `198.51.100.25` | Endpoint analysis |
+| `sourcePort` / `destinationPort` | `50214` / `443` | 5-tuple/transport |
+| `protocolNumber` | `6` | TCP/UDP/ICMP… |
+| `firstSeen` / `lastSeen` | Normalized UTC timestamps | Duration, timeline |
+| `packetCount` / `byteCount` | `184` / `156320` | Volume/pps/bps per semantics |
+| `ingressIfIndex` / `egressIfIndex` | `12` / `7` | Routing/path attribution |
+| `flowDirection` / `tcpControlBits` | Outbound / mask | Flow pattern analysis |
+| `samplingMetadata` | Selected 1:1000, method | Avoid treating sample counts as exact |
+| `rawRecordType` / `templateId` | IPFIX Template ID 300 | Trace parser/schema |
+| `transport` / `ingest timestamps` | UDP, `receivedAt` | Detect exporter/collector lag |
 
-### 10.2. Fields được enrich nên có nguồn và thời điểm
+### 10.2. Enriched Fields Must Carry Source and Timestamp
 
-- Geo/ASN mapping, DNS reverse lookup hoặc FQDN association.
+- Geo/ASN mapping, reverse DNS lookup, or FQDN association.
 - CMDB asset, team owner, environment, classification.
-- Cloud workload/Pod UID, node và namespace (theo snapshot timeline).
+- Cloud workload/Pod UID, node, and namespace (via timeline snapshots).
 - Firewall policy ID, NAT translations, VPN tunnel context.
-- Threat intelligence match và confidence.
-- Service/port labels hoặc application identity.
+- Threat intelligence match and confidence.
+- Service/port labels or application identity.
 
-**Không gắn domain cho một IP chỉ vì DNS từng trả IP đó.** Trên CDN/shared hosting, nhiều domains dùng chung IP; reverse DNS không chứng minh HTTP hostname thật. Enrichment phải giữ **source, version/time và mức tin cậy**, tránh biến suy luận thành “ground truth”.
+**Never bind a domain to an IP solely because DNS once returned that IP.** On CDNs/shared hosting, many domains share an IP; reverse DNS does not prove the real HTTP hostname. Enrichment must preserve **source, version/time, and confidence**, avoiding turning inference into "ground truth."
 
-### 10.3. Một chiều với hai chiều
+### 10.3. Unidirectional vs. Bidirectional
 
-Nếu hai unidirectional flows được ghép thành conversation:
-- Phải dùng canonicalized endpoint pair **và** time windows đủ phù hợp.
-- NAT có thể thay 5-tuple ở giữa path.
-- Asymmetric routing có thể khiến một chiều không xuất hiện.
-- Hai flows có thể là hai kết nối khác nhau dùng lại port theo thời gian.
-- Các exporter có thể xuất biflow counters sẵn theo implementation.
+If two unidirectional flows are stitched into a conversation:
+- Require canonicalized endpoint pairs **and** tight time windows.
+- NAT may alter the 5-tuple mid-path.
+- Asymmetric routing may prevent one direction from appearing.
+- Two flows may be distinct connections reusing a port over time.
+- Some exporters emit pre-stitched biflow counters depending on implementation.
 
-**Không tự tạo dữ liệu hướng trả lời** nếu chưa quan sát được nó.
+**Never fabricate reply-direction data** when it was not observed.
 
-## 11. Active timeout, inactive timeout và flow cache
+## 11. Active Timeout, Inactive Timeout, and Flow Cache
 
-**Flow cache** giúp exporter tổng hợp packets theo flow key trước khi xuất. Export không nhất thiết xảy ra ngay sau packet đầu tiên.
+A **flow cache** lets an exporter aggregate packets by flow key before exporting. Export does not necessarily occur immediately after the first packet.
 
-### 11.1. Inactive timeout
+### 11.1. Inactive Timeout
 
-Nếu flow không có packet mới trong một khoảng cấu hình, exporter có thể **expire** entry và gửi record. Ví dụ một kết nối chỉ có vài packets có thể xuất sau khi không thấy traffic một khoảng. Nếu exporter bị reboot trước khi export hoặc cache thiếu tài nguyên, có thể mất record.
+If a flow receives no new packets for a configured interval, the exporter **expires** the entry and emits a record. A brief connection with a few packets may export after an idle period. If the exporter reboots before export or the cache overflows, records can be lost.
 
-### 11.2. Active timeout
+### 11.2. Active Timeout
 
-Một flow chạy liên tục, ví dụ video transfer hoặc replication, không nên ở trong cache mãi. **Active timeout** cho phép xuất các segment records định kỳ; flow vẫn đang hoạt động có thể sinh **nhiều bản ghi qua các cửa sổ**.
+A long-lived flow, such as video streaming or replication, should not remain in cache indefinitely. **Active timeout** periodically exports segment records; an ongoing flow can generate **multiple records across windows**.
 
 ~~~mermaid
 flowchart LR
@@ -392,31 +392,31 @@ flowchart LR
     R3 --> S
 ~~~
 
-Không kết luận **ba bản ghi = ba TCP connections**. Phải đọc start/end timestamps, exporter context, TCP flags, active timeout và record reason (nếu có).
+Do not conclude **three records = three TCP connections**. Inspect start/end timestamps, exporter context, TCP flags, active timeout, and flow end reason (if present).
 
-### 11.3. Timeout ảnh hưởng câu hỏi nào?
+### 11.3. Which Questions Do Timeouts Affect?
 
-| Cấu hình/điều kiện | Tác động |
+| Setting/Condition | Impact |
 |---|---|
-| Active timeout dài | Ít exports hơn nhưng visibility của long-lived connections chậm |
-| Active timeout ngắn | Freshness tốt hơn, nhiều records/export traffic hơn |
-| Inactive timeout dài | Flow ngắn xuất trễ, SIEM detection latency cao hơn |
-| Inactive timeout ngắn | Entries expire nhanh, tách burst cùng 5-tuple thành nhiều records |
-| Cache eviction/overflow | Có thể export sớm hoặc mất/đánh dấu records tùy thiết bị |
-| Exporter reboot | Sequence reset, template loss, clock/uptime changes |
-| Sampling mode thay đổi | Counters và record volume không còn cùng semantics |
+| Long active timeout | Fewer exports, yet delayed visibility into long-lived connections |
+| Short active timeout | Better freshness, higher record/export volume |
+| Long inactive timeout | Short flows export later, higher SIEM detection latency |
+| Short inactive timeout | Entries expire quickly, splitting bursts on the same 5-tuple into many records |
+| Cache eviction/overflow | Can export early or lose/flag records depending on device |
+| Exporter reboot | Sequence resets, template loss, clock/uptime shifts |
+| Sampling mode change | Counters and record volumes no longer share semantics |
 
-Không có timeout tối ưu áp dụng mọi thiết bị; xác định theo **alert latency, throughput, exporter CPU/memory, number of active flows và collector load**.
+There is no universal optimal timeout for all devices; tune according to **alert latency, throughput, exporter CPU/memory, active flow count, and collector load**.
 
-### 11.4. Flow end reason
+### 11.4. Flow End Reason
 
-Một số IPFIX exporters có thể cung cấp Information Element như **flowEndReason** để chỉ timeout, end-of-flow, lack of resources hoặc các lý do khác. Nếu exporter không xuất trường này, đừng gán “TCP FIN” chỉ từ thời điểm record kết thúc. TCP flags được OR vào record cũng không thay toàn bộ event sequence.
+Some IPFIX exporters provide an Information Element such as **`flowEndReason`** indicating timeout, end-of-flow, lack of resources, or other causes. If the exporter omits this field, do not infer "TCP FIN" merely because a record ended. OR'd TCP flags in a record do not preserve event sequence either.
 
-## 12. Template IDs, Observation Domains và schema evolution
+## 12. Template IDs, Observation Domains, and Schema Evolution
 
-Với NetFlow v9/IPFIX, một **Template ID** không phải tên global cho cùng một record type. ID đó có nghĩa trong **ngữ cảnh exporter và transport session/observation domain** phù hợp, cùng version/time.
+In NetFlow v9/IPFIX, a **Template ID** is not a global identifier for a fixed record type. Its meaning is scoped to the **exporter and transport session/observation domain**, along with version/time.
 
-### 12.1. Một ví dụ thay template
+### 12.1. Template Change Example
 
 ~~~text
 Time 10:00 - Exporter edge-a / Domain 17 / Template 300
@@ -426,124 +426,124 @@ Time 11:00 - Exporter config changed / Template 300 reused
   srcIPv6, dstIPv6, octetDeltaCount, flowStartMilliseconds
 ~~~
 
-Nếu collector giữ cache cũ chỉ vì thấy ID 300, nó có thể decode sai hoặc từ chối messages. Vì vậy cần **template lifecycle management**: refresh, withdrawal khi áp dụng, session reset, parser versioning, kiểm tra field lengths và khả năng xuất unknown IEs nguyên vẹn.
+If the collector holds a stale cache just because it sees ID 300, it will misdecode or drop messages. Implement **template lifecycle management**: refreshes, withdrawals when applicable, session resets, parser versioning, field-length validation, and lossless preservation of unknown IEs.
 
-### 12.2. Những thông tin parser cần lưu
+### 12.2. Metadata the Parser Must Store
 
-- Sender/exporter identity và transport endpoint tin cậy.
-- IPFIX observationDomainId hoặc NetFlow v9 source ID.
-- Protocol version, transport session context.
+- Sender/exporter identity and trusted transport endpoint.
+- IPFIX `observationDomainId` or NetFlow v9 source ID.
+- Protocol version and transport session context.
 - Template ID, template schema, first/last valid time.
-- IANA IE identifiers và enterprise-specific IE mapping.
-- Options/sampling metadata và thời điểm hiệu lực.
-- Export sequence/time, collector receivedAt và parse status.
-- Raw record identifier hoặc checksum/id để hỗ trợ debug khi được phép.
+- IANA IE identifiers and enterprise-specific IE mappings.
+- Options/sampling metadata and validity periods.
+- Export sequence/time, collector `receivedAt`, and parse status.
+- Raw record identifier or checksum/ID to aid authorized debugging.
 
-### 12.3. Template refresh khi dùng UDP
+### 12.3. Template Refresh Over UDP
 
-UDP có thể mất template packet và collector có data không decode được. Hệ thống vận hành cần **refresh policy** phù hợp thiết bị/traffic, theo dõi **unknown template records**, reset cache khi exporter reboot/session thay và không âm thầm gắn field đoán được.
+UDP can drop template packets, leaving the collector with undecodable data. Operations need device/traffic-appropriate **refresh policies**, monitoring for **unknown template records**, cache resets on exporter reboot/session changes, and never silently guessing fields.
 
-### 12.4. Unknown enterprise IE
+### 12.4. Unknown Enterprise IEs
 
-Nếu exporter gửi IE tùy biến mà collector chưa nhận ra:
-1. Parse phần chuẩn và giữ raw metadata khi policy cho phép.
-2. Đánh dấu field unknown và exporter model/firmware.
-3. Map đúng enterprise number + IE ID + length/semantics.
-4. Kiểm thử những bản ghi sau migration.
-5. Không tự đặt semantic label như “threatScore” cho một field chưa xác minh.
+If an exporter sends a custom IE unrecognized by the collector:
+1. Parse standard fields and preserve raw metadata where policy permits.
+2. Flag the unknown field along with exporter model/firmware.
+3. Map the exact enterprise number + IE ID + length/semantics.
+4. Test records after migration.
+5. Never invent a semantic label like `threatScore` for an unverified field.
 
-## 13. Sampling: hiểu đúng định nghĩa trước khi nhân rộng counters
+## 13. Sampling: Verify the Definition Before Scaling Counters
 
-**Sampling** có thể diễn ra ở packet-level, flow-level, hardware ASIC hoặc software exporter. Hai bộ dữ liệu đều có trường rate=1000 nhưng không chắc **định nghĩa chọn mẫu giống nhau**.
+**Sampling** can occur at the packet level, flow level, hardware ASIC, or software exporter. Two datasets both showing `rate=1000` do not necessarily use **the same sampling definition**.
 
-### 13.1. Packet sampling
+### 13.1. Packet Sampling
 
-Một sFlow agent có thể chọn trung bình **1 trong N packets**. Nếu N=1000, một packet được chọn mang thông tin đại diện cho nhóm traffic lớn hơn theo thiết kế sampling. Khi đếm số sample, đây **không phải** số packet thật của kết nối.
+An sFlow agent may select on average **1 in N packets**. If N=1000, one selected packet represents a larger traffic group per the sampling design. Counting samples does **not** give the real packet count of a connection.
 
-### 13.2. Flow sampling
+### 13.2. Flow Sampling
 
-Một số NetFlow/IPFIX implementations chỉ chọn **một phần flows** hoặc một phần packets để tạo records. Nếu một record được sinh từ sampled packets, packet/byte counters của nó có thể là **raw sampled counters hoặc already scaled estimates** tùy exporter/field. **Không tự nhân N lần nữa** nếu firmware đã scale.
+Some NetFlow/IPFIX implementations select only a **fraction of flows** or packets to build records. If a record comes from sampled packets, its packet/byte counters may be **raw sampled counters or pre-scaled estimates** depending on exporter/field. **Never multiply by N a second time** if firmware already scaled it.
 
-### 13.3. sFlow counter samples không giống packet sampling
+### 13.3. sFlow Counter Samples Differ from Packet Sampling
 
-Interface counter snapshots thường dựa vào số đo trực tiếp của thiết bị (ví dụ octets tổng qua interface) và có thể cho **link throughput** đáng tin hơn phép suy từ 3 sampled packets. Packet samples thì hữu ích để **phân bố traffic theo endpoints/protocols**, còn counter samples dùng để đo tổng tải và drops/errors theo thiết bị.
+Interface counter snapshots generally reflect direct device measurements (e.g., total octets through an interface) and yield more reliable **link throughput** than extrapolating from 3 sampled packets. Packet samples help **attribute traffic by endpoints/protocols**, while counter samples measure total load and device drops/errors.
 
-### 13.4. Metadata sampling nên giữ lại
+### 13.4. Sampling Metadata to Retain
 
-- Sampling method: systematic, random hoặc phương pháp vendor.
-- Sampling rate/probability và thời điểm áp dụng.
-- Sampler/selector ID và observation point.
-- Sample pool, dropped samples/queue overrun nếu hỗ trợ.
-- Raw counters so với normalized/estimated counters.
-- Confidence/coverage flags; thiết bị không report sampling là **unknown**, không tự gán unsampled.
+- Sampling method: systematic, random, or vendor method.
+- Sampling rate/probability and active period.
+- Sampler/selector ID and observation point.
+- Sample pool, dropped samples/queue overruns if supported.
+- Raw counters vs. normalized/estimated counters.
+- Confidence/coverage flags; devices not reporting sampling should be marked **unknown**, never assumed unsampled.
 
-## 14. Ước lượng từ samples và sai số
+## 14. Estimating from Samples and Error Bounds
 
-Với **independent random packet sampling** lý tưởng, xác suất chọn mỗi packet là:
+Under ideal **independent random packet sampling**, each packet's selection probability is:
 
 \[
 p=\frac{1}{N}.
 \]
 
-Nếu có **k** packets được chọn trong một nhóm và sampling rate N, ước lượng packet count đơn giản là:
+If **k** packets are sampled in a group at rate N, a simple packet count estimate is:
 
 \[
 \widehat{P}=kN.
 \]
 
-Nếu sampled packet chứa thông tin **original packet length**, một ước lượng lượng bytes có thể là:
+If sampled packets carry **original packet length**, a byte volume estimate can be:
 
 \[
 \widehat{B}=\sum_{i=1}^{k}N L_i
 \]
 
-với **Lᵢ** là packet length cần đo và cùng semantics với thiết bị. Đây chỉ là mô hình cơ bản; hardware deterministic sampling, dropped samples, truncated headers và variation of sampling rate có thể làm sai lệch kết quả.
+where **Lᵢ** is the packet length to measure with matching device semantics. This is only a basic model; deterministic hardware sampling, dropped samples, truncated headers, and varying sampling rates can skew results.
 
-### 14.1. Ví dụ
+### 14.1. Example
 
-Một interface sFlow sampling 1:1000 ghi được 25 packet samples thuộc một destination trong một cửa sổ.
+An sFlow interface sampling at 1:1000 records 25 packet samples to a destination in one window.
 
 \[
 \widehat{P}=25\times1000=25{,}000\ \text{packets}.
 \]
 
-Con số 25.000 là **ước lượng**, không phải 25.000 packets đã được quan sát trực tiếp. Nếu một host chỉ tạo 3 packets, xác suất không lấy được sample của nó dưới independent Bernoulli p=0.001 xấp xỉ:
+The figure 25,000 is an **estimate**, not 25,000 directly observed packets. If a host sends only 3 packets, the probability of missing it under independent Bernoulli p=0.001 is roughly:
 
 \[
 (1-0.001)^3\approx 99.7\%.
 \]
 
-Vậy **một flow nhỏ không xuất hiện trong sFlow samples là bình thường**, không phải chứng cứ host đó không truyền gói.
+Thus, **a small flow absent from sFlow samples is normal**, not proof that the host sent zero packets.
 
-### 14.2. Sai số tương đối
+### 14.2. Relative Standard Error
 
-Dưới mô hình independent random sampling và **số sampled packets k đủ lớn**, sai số chuẩn tương đối của ước lượng counts thường xấp xỉ:
+Under independent random sampling and a **sufficiently large sample count k**, the relative standard error of count estimates is approximately:
 
 \[
 \operatorname{RSE}\approx\frac{1}{\sqrt{k}}.
 \]
 
-Nếu chỉ có k=25 samples, RSE xấp xỉ 20%. Một khoảng gần 95% dưới giả định xấp xỉ chuẩn có thể rộng cỡ **±40%** quanh estimate; không phải bảo đảm xác suất chuẩn cho mọi thiết bị/traffic. Nếu k=1, RSE rất lớn; không dùng để phân tích chính xác long-tail flows.
+With only k=25 samples, RSE is roughly 20%. An approximate 95% interval under normal approximation can span roughly **±40%** around the estimate; and normal guarantees do not hold for every device/traffic pattern. When k=1, RSE is huge; do not use it for precise long-tail flow analysis.
 
-### 14.3. Khi nào không nên dùng công thức nhân N?
+### 14.3. When Not to Multiply by N
 
-- Samples chọn theo thuật toán deterministic có periodicity trùng loại traffic.
-- Exporter đã chuẩn hóa/scale counters.
-- Sample rate thay đổi giữa ports/thiết bị hoặc theo thời gian.
-- sFlow collector bị drop datagrams hoặc queue overrun.
-- Sampling chỉ áp dụng một hướng/interface.
-- Có NAT/encapsulation khiến một packet được ghi ở nhiều hops.
-- Bạn cần đếm **số kết nối khác nhau**, không phải số packets.
+- Samples follow deterministic periodicity aligning with traffic patterns.
+- The exporter already normalized/scaled counters.
+- Sample rates vary across ports/devices or over time.
+- The sFlow collector drops datagrams or suffers queue overruns.
+- Sampling applies to only one direction/interface.
+- NAT/encapsulation causes a packet to be recorded at multiple hops.
+- You need to count **distinct connections**, not packet counts.
 
-**Không nhân số flow records với sampling rate để mặc định ra số TCP sessions**. Flow selection probability và packet selection probability là hai thứ khác nhau; phân tích cardinality cần mô hình thống kê phù hợp.
+**Do not multiply flow record counts by the sampling rate to infer TCP session counts.** Flow selection probability and packet selection probability are different quantities; cardinality estimation requires proper statistical models.
 
-### 14.4. Interface counters làm baseline
+### 14.4. Interface Counters as a Baseline
 
-Để ước lượng tỷ lệ traffic theo protocol từ samples có thể so sample distribution với **total interface byte counters** trong cùng window. Nhưng phải kiểm tra packet length semantics, L2 overhead, VLAN/tunnel headers, drops, time alignment và interface identity. Không bắt dữ liệu từ hai scope khác nhau rồi coi tỷ lệ chính xác.
+To estimate protocol traffic shares from samples, compare sample distributions against **total interface byte counters** over the same window. Still check packet length semantics, L2 overhead, VLAN/tunnel headers, drops, time alignment, and interface identity. Never compare data from two different scopes and claim exact ratios.
 
-## 15. Kiến trúc thu nhận: exporter → collector → analytics
+## 15. Ingestion Architecture: Exporter → Collector → Analytics
 
-Một pipeline tối thiểu:
+A minimal pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -563,72 +563,72 @@ flowchart LR
 
 ### 15.1. Ingestion
 
-- Chỉ nhận từ **exporter sources được phê duyệt** (IP/identity/VPN/TLS nếu có).
-- Phân biệt source devices, observation domains và transport sessions.
-- Kiểm tra message version, length, record count và schema consistency.
-- Rate-limit/queue quotas để một exporter lỗi không làm nghẽn toàn pipeline.
-- Có buffer hoặc agent gần thiết bị khi product cho phép.
+- Accept only **approved exporter sources** (IP/identity/VPN/TLS where available).
+- Distinguish source devices, observation domains, and transport sessions.
+- Validate message version, length, record count, and schema consistency.
+- Apply rate limits/queue quotas so a malfunctioning exporter cannot overwhelm the pipeline.
+- Place buffers or agents near devices where supported.
 
 ### 15.2. Parsing
 
-- NetFlow v5 fixed decoder theo version.
-- NetFlow v9/IPFIX template cache và options context.
+- Versioned fixed decoder for NetFlow v5.
+- NetFlow v9/IPFIX template cache and options context.
 - sFlow agent/subagent/datagram/sample decoder.
-- Decode IPv4/IPv6, TCP/UDP/ICMP, TCP flags và tunnel fields theo schema.
-- Ghi trạng thái parse errors/unknown fields; không gán defaults nguy hiểm.
-- Có versioned normalization và regression tests.
+- Decode IPv4/IPv6, TCP/UDP/ICMP, TCP flags, and tunnel fields per schema.
+- Record parse errors/unknown fields; never substitute dangerous defaults.
+- Maintain versioned normalization and regression tests.
 
 ### 15.3. Enrichment
 
-- Map IP ↔ CMDB/asset/team/namespace **theo thời điểm**, không theo IP hiện tại.
-- Map NAT original/translated tuples khi logs sẵn có.
-- Map interface ifIndex ↔ interfaceName/VRF/zone/version.
-- Đánh dấu source/destination thuộc Prod/Dev/Mgmt.
-- Gắn threat-intel feeds với freshness/confidence, không coi match là bằng chứng tấn công.
-- Phân biệt **observed** vs **enriched** vs **inferred** fields.
+- Map IP ↔ CMDB/asset/team/namespace **by event timestamp**, not current IP.
+- Map NAT original/translated tuples when logs are available.
+- Map interface `ifIndex` ↔ `interfaceName`/VRF/zone/version.
+- Tag source/destination as Prod/Dev/Mgmt.
+- Attach threat-intel feeds with freshness/confidence, never treating a match as proof of attack.
+- Separate **observed** vs. **enriched** vs. **inferred** fields.
 
 ### 15.4. Analytics
 
-- Dashboard top talkers, per-interface bps/pps, protocol mix, regional traffic.
-- Security detections theo baseline, fan-out, off-hours, bytes, ports.
-- Investigations theo five-tuple/time/device, NAT mapping và policy changes.
-- Capacity planning theo link counters cùng sampled breakdown.
+- Dashboards for top talkers, per-interface bps/pps, protocol mix, regional traffic.
+- Security detections by baseline, fan-out, off-hours, bytes, ports.
+- Investigations by 5-tuple/time/device, NAT mappings, and policy changes.
+- Capacity planning using link counters paired with sampled breakdowns.
 
-## 16. Bố trí exporter và observation point đúng chỗ
+## 16. Placing Exporters and Observation Points Correctly
 
-Một nơi quan sát sai có thể làm dữ liệu dù không mất packet cũng **không đại diện** cho câu hỏi đang nghiên cứu.
+A misplaced observation point can yield data that—even without packet loss—**does not represent** the question being investigated.
 
-### 16.1. Các điểm thông dụng
+### 16.1. Common Vantage Points
 
-| Vị trí | Hữu ích cho | Điều cần lưu ý |
+| Location | Useful For | Things to Watch |
 |---|---|---|
-| Internet edge/router | Internet ingress/egress, top talkers | NAT pre/post, asymmetric routing |
+| Internet edge/router | Internet ingress/egress, top talkers | Pre/post NAT, asymmetric routing |
 | WAN/MPLS router | Site-to-site utilization | Route changes, QoS, interface direction |
-| Data-center switch | East–west sample mix, link utilization | ASIC sampling, overlays/VLAN |
-| Firewall | Allowed connections, zones, NAT | Firewall log state vs exporter flow timeout |
-| Load balancer/gateway | Service connection rates | Reverse proxy termination thay five-tuple |
-| VPN gateway | Tunnel-level volume, remote-user paths | Inner traffic có thể nằm trong tunnel |
-| Kubernetes CNI/node | Pod-to-Pod and external flows nếu supported | Pod UID/IP reuse, hostNetwork semantics |
-| Cloud flow service | VPC/subnet/ENI flows | Provider format không tự là IPFIX |
-| Wireless controller/AP | Client/SSID/VLAN traffic theo hỗ trợ | Roaming, tunneling, sampled vs full counters |
+| Data-center switch | East–west sample mix, link utilization | ASIC sampling, overlays/VLANs |
+| Firewall | Allowed connections, zones, NAT | Firewall log state vs. exporter flow timeout |
+| Load balancer/gateway | Service connection rates | Reverse proxy termination changes 5-tuple |
+| VPN gateway | Tunnel-level volume, remote-user paths | Inner traffic may be hidden inside tunnel |
+| Kubernetes CNI/node | Pod-to-Pod and external flows if supported | Pod UID/IP reuse, `hostNetwork` semantics |
+| Cloud flow service | VPC/subnet/ENI flows | Provider format is not automatically IPFIX |
+| Wireless controller/AP | Client/SSID/VLAN traffic where supported | Roaming, tunneling, sampled vs. full counters |
 
-### 16.2. Chọn điểm đo cho Internet egress
+### 16.2. Choosing a Measurement Point for Internet Egress
 
-Nếu hỏi “Prod workload nào gửi nhiều bytes ra ngoài?”, sensor ở **trước SNAT** có thể thấy private source IP, còn ở **sau SNAT** chỉ thấy public gateway IP. Có thể dùng cả hai cùng NAT translation logs để correlate, nhưng **không cộng bytes ở hai điểm** như hai traffic streams độc lập.
+If asking "Which Prod workload sends the most bytes outbound?", a **pre-SNAT** sensor sees private source IPs, while a **post-SNAT** sensor sees only the public gateway IP. You can use both alongside NAT translation logs for correlation, but **never sum bytes from both points** as two independent traffic streams.
 
-### 16.3. Tránh đếm kép
+### 16.3. Avoiding Double Counting
 
-Một packet có thể đi qua top-of-rack, core, firewall và WAN edge; mỗi thiết bị đều có record. Khi tính tổng enterprise egress, chọn đúng **boundary và direction** thay vì cộng mọi exporters. Với ECMP, flows có thể phân bố nhiều router nên một router riêng có thể chỉ thấy một tập con.
+A packet can traverse top-of-rack, core, firewall, and WAN edge switches; each device emits a record. When computing total enterprise egress, pick the exact **boundary and direction** instead of summing all exporters. With ECMP, flows split across multiple routers, so any single router may see only a subset.
 
-### 16.4. Sampling theo từng interface
+### 16.4. Per-Interface Sampling
 
-Một số thiết bị bật sFlow trên vài ports hoặc dùng per-interface sampling rates. Dashboard phải hiển thị **coverage map**; nếu port chưa bật sampler, không được xem traffic của nó bằng không. Interface counters có thể được collect riêng khi được hỗ trợ.
+Some devices enable sFlow only on certain ports or use per-interface sampling rates. Dashboards must display a **coverage map**; if a port has no sampler enabled, never treat its traffic as zero. Interface counters may still be collected separately where supported.
 
-## 17. Overlay networking, encapsulation và tunnel visibility
+## 17. Overlay Networking, Encapsulation, and Tunnel Visibility
 
-Các lớp mạng hiện đại sử dụng **VXLAN, Geneve, GRE, MPLS, IPsec, WireGuard, SSL VPN và service mesh**. Flow exporter có thể quan sát **outer headers**, **inner headers** hoặc cả hai tùy phần cứng và nơi đặt hook.
+Modern network layers use **VXLAN, Geneve, GRE, MPLS, IPsec, WireGuard, SSL VPN, and service mesh**. Flow exporters may observe **outer headers**, **inner headers**, or both depending on hardware and hook placement.
 
-### 17.1. Ví dụ overlay
+### 17.1. Overlay Example
 
 ~~~mermaid
 flowchart LR
@@ -639,19 +639,19 @@ flowchart LR
     N2 -.Outer flow telemetry if supported.-> C
 ~~~
 
-Nếu chỉ quan sát outer tunnel, collector có thể thấy **node IP ↔ node IP UDP/4789** mà không biết Pod A gọi Pod B. Muốn attribution cần **inner flow records** từ CNI/node datapath hoặc mapping từ overlay metadata. Không nhận diện tất cả VXLAN UDP packets bằng ứng dụng thực dựa riêng port.
+If observing only the outer tunnel, the collector sees **node IP ↔ node IP UDP/4789** without knowing Pod A called Pod B. Attribution requires **inner flow records** from the CNI/node datapath or overlay metadata mapping. Never classify all VXLAN UDP packets as real applications based solely on port.
 
-### 17.2. VPN encryption
+### 17.2. VPN Encryption
 
-Tại uplink bên ngoài IPsec/WireGuard, exporter có thể thấy tunnel endpoints, bytes/packets và protocol/port nhưng không biết inner destinations. Sensor phía **sau giải mã** hoặc tại workload có thể có flow metadata rõ hơn. Cần quyết định đúng vị trí và giới hạn quyền thu; không giải mã nội dung chỉ để cải thiện dashboards khi không có nhu cầu/phê duyệt.
+At an uplink outside IPsec/WireGuard, an exporter sees tunnel endpoints, bytes/packets, and protocol/port without inner destinations. Sensors **post-decryption** or at workloads have clearer flow metadata. Place sensors appropriately and limit collection privileges; never decrypt content merely to improve dashboards without justification/approval.
 
-### 17.3. Service mesh mTLS
+### 17.3. Service Mesh mTLS
 
-Một sidecar/ambient datapath có thể tạo proxy telemetry bổ sung **service identity và L7 request statistics**; NetFlow/sFlow/IPFIX tại network fabric chủ yếu cho L3/L4/packet sample view. Hai lớp bổ trợ: flow metadata không tự biết user/API authorization, proxy logs không tự thấy mọi packet drops ở CNI/underlay.
+A sidecar/ambient datapath can emit proxy telemetry providing **service identity and L7 request statistics**; NetFlow/sFlow/IPFIX in the network fabric mainly yields L3/L4/packet-sample views. The two complement each other: flow metadata lacks user/API authorization, and proxy logs miss CNI/underlay packet drops.
 
-## 18. NAT, proxies và bất đối xứng tuyến đường
+## 18. NAT, Proxies, and Path Asymmetry
 
-### 18.1. NAT đổi five-tuple theo điểm đo
+### 18.1. NAT Alters the 5-Tuple by Measurement Point
 
 ~~~text
 BEFORE SNAT
@@ -662,180 +662,180 @@ AFTER SNAT (illustrative)
 Different observers may export different tuples for one logical flow.
 ~~~
 
-Flow metadata không tự ghép được hai tuple nếu không có NAT translation metadata/log đúng thời điểm. Một public egress IP có thể phục vụ hàng trăm Pods/users.
+Flow metadata alone cannot stitch the two tuples without point-in-time NAT translation metadata/logs. One public egress IP can serve hundreds of Pods/users.
 
-### 18.2. IPFIX và NAT metadata
+### 18.2. IPFIX and NAT Metadata
 
-Một số exporters/IPFIX implementations có thể xuất **NAT-related Information Elements hoặc NAT event records**. Khi hỗ trợ, cần map pre/post fields và event times, nhưng không mặc định mọi NetFlow/IPFIX source cung cấp đầy đủ NAT state. Nhiều hệ thống cần **firewall NAT logs/cloud NAT logs** riêng.
+Some exporters/IPFIX implementations export **NAT-related Information Elements or NAT event records**. When supported, map pre/post fields and event times, but never assume all NetFlow/IPFIX sources provide full NAT state. Many environments require separate **firewall NAT logs/cloud NAT logs**.
 
-### 18.3. Asymmetric routing
+### 18.3. Asymmetric Routing
 
-Một chiều A→B có thể đi qua router X, chiều B→A đi qua router Y. Nếu chỉ quan sát X, bạn có thể thấy **outbound packets nhưng không có reply flow** dù kết nối hoạt động. Trước khi báo “scan/no response”, đối chiếu route telemetry và nhiều sensors.
+Forward direction A→B may traverse router X while return direction B→A traverses router Y. Observing only X shows **outbound packets without reply flows** even though connections succeed. Before alerting "scan/no response," check route telemetry and multiple sensors.
 
-### 18.4. Reverse proxy và load balancer
+### 18.4. Reverse Proxies and Load Balancers
 
-Một L7 proxy thường **chấm dứt kết nối client rồi tạo kết nối mới tới backend**. Hai five-tuples không là hai phần của cùng TCP session; chúng là hai sessions liên quan bởi application request. Cần trace/request ID hoặc proxy logs để correlate, không chỉ đảo src/dst.
+An L7 proxy typically **terminates the client connection and opens a new connection to the backend**. The two 5-tuples are not halves of the same TCP session; they are two sessions linked by an application request. Correlate using trace/request IDs or proxy logs rather than reversing src/dst.
 
-## 19. IPv6, dual-stack và các vùng mạng nhạy cảm
+## 19. IPv6, Dual-Stack, and Sensitive Network Zones
 
-**NetFlow v5 fixed records truyền thống không cung cấp địa chỉ IPv6**, trong khi NetFlow v9/IPFIX có thể diễn tả IPv6 qua template/IE, và sFlow có thể quan sát sampled IPv6 headers khi agent hỗ trợ.
+Traditional **NetFlow v5 fixed records lack IPv6 addresses**, whereas NetFlow v9/IPFIX can express IPv6 via templates/IEs, and sFlow can observe sampled IPv6 headers where supported by the agent.
 
-### 19.1. Những trường cần giữ cho IPv6
+### 19.1. Fields to Retain for IPv6
 
-- Full 128-bit addresses; không cắt về 32-bit.
-- IPv6 source/destination prefix hoặc routing context nếu có.
+- Full 128-bit addresses; never truncate to 32 bits.
+- IPv6 source/destination prefixes or routing context if available.
 - Protocol/transport ports, direction, interface.
-- Các trường link-local/ULA/Global Unicast theo phân loại đúng.
-- Flow label/extension-header metadata nếu exporter hỗ trợ.
-- NAT64/IPv4-mapped addresses nếu có, kèm translation context.
-- IPv6 firewall/routing/segmentation zones và cloud account.
+- Link-local/ULA/Global Unicast classifications per proper scope.
+- Flow label/extension-header metadata if exporter-supported.
+- NAT64/IPv4-mapped addresses with translation context if applicable.
+- IPv6 firewall/routing/segmentation zones and cloud accounts.
 
-### 19.2. Không lẫn address families khi aggregate
+### 19.2. Do Not Mix Address Families When Aggregating
 
-Một host dual-stack có thể tạo hai flows song song với A/AAAA khác nhau. Nếu dashboard chỉ lọc IPv4, có thể bỏ qua đường dữ liệu IPv6. Thiết kế collector/storage/query có **address-family field** và chuẩn IPv6 canonicalization.
+A dual-stack host can generate parallel flows for A and AAAA records. Dashboards filtering only IPv4 will miss IPv6 data paths. Design collectors/storage/queries with an **address-family field** and standard IPv6 canonicalization.
 
-### 19.3. Nội bộ không đồng nghĩa an toàn
+### 19.3. Internal Does Not Mean Safe
 
-RFC1918 IPv4, IPv6 ULA, link-local, cloud metadata, management endpoints và east–west Prod↔Dev traffic đều cần telemetry theo rủi ro. Một rule “chỉ giám sát public IP” dễ bỏ qua lateral movement. Khi dùng flow data để tìm SSRF/metadata, không có URL/payload nên phải đối chiếu app, DNS và IAM logs.
+RFC1918 IPv4, IPv6 ULA, link-local, cloud metadata, management endpoints, and east–west Prod↔Dev traffic all need risk-based telemetry. A rule to "monitor public IPs only" misses lateral movement. When searching flow data for SSRF/metadata access, payloads/URLs are absent, so cross-check app, DNS, and IAM logs.
 
-## 20. Cảnh báo về bảo mật và quyền riêng tư của flow exports
+## 20. Security and Privacy Warnings for Flow Exports
 
-**Flow telemetry không hẳn là dữ liệu vô hại.** Source/destination IP, times, ports, interface names, NAT mapping, VLAN/VRF, TLS/domain extensions và sample headers có thể tiết lộ người dùng, internal topology, đối tác hoặc thậm chí một phần payload.
+**Flow telemetry is not harmless data.** Source/destination IPs, timestamps, ports, interface names, NAT mappings, VLANs/VRFs, TLS/domain extensions, and sample headers can disclose users, internal topology, partners, or even partial payloads.
 
-### 20.1. Threat model cho collector
+### 20.1. Collector Threat Model
 
-- **Spoofed exporters:** bên lạ gửi NetFlow/sFlow/IPFIX giả vào UDP socket.
-- **Record manipulation:** giả timestamps/counters hoặc template IDs làm parse sai.
-- **Denial of service:** datagrams tốc độ cao, template churn, high-cardinality fields gây quá tải.
-- **Eavesdropping:** UDP không mã hóa đi qua mạng không đáng tin.
-- **Credential compromise:** đọc kho flow logs, query topology/nhân sự.
-- **Tampering:** xóa/đổi dữ liệu hoặc tắt exporters để che hoạt động.
-- **Supply chain vulnerability:** collector/parser có lỗi khi xử lý payload malformed.
-- **Data over-retention:** records để quá lâu, không có quyền/hạn lưu rõ.
-- **sFlow payload exposure:** truncated packet samples chứa thông tin vượt IP headers.
+- **Spoofed exporters:** unauthorized actors injecting fake NetFlow/sFlow/IPFIX into UDP sockets.
+- **Record manipulation:** faking timestamps/counters or template IDs to corrupt parsing.
+- **Denial of service:** high-rate datagrams, template churn, or high-cardinality fields exhausting collectors.
+- **Eavesdropping:** unencrypted UDP traversing untrusted networks.
+- **Credential compromise:** reading flow log stores, querying topology/personnel activity.
+- **Tampering:** deleting/altering records or disabling exporters to hide activity.
+- **Supply chain vulnerabilities:** bugs in collector/parser libraries handling malformed payloads.
+- **Data over-retention:** keeping records excessively without clear permissions/limits.
+- **sFlow payload exposure:** truncated packet samples leaking information beyond IP headers.
 
-### 20.2. Network và transport hardening
+### 20.2. Network and Transport Hardening
 
-1. Chỉ cho **known exporter sources** tới collector/ingest ports.
-2. Ưu tiên **dedicated management network, VPN/IPsec hoặc authenticated/encrypted export** nếu sản phẩm hỗ trợ.
-3. Không mở collector UDP listeners ra public Internet.
-4. Tách ingest interfaces khỏi query/admin interfaces.
-5. Rate-limit/queue resource budget và cảnh báo abusive exporters.
-6. Version/patch collectors và sử dụng parser libraries có kiểm chứng.
-7. Store data encrypted at rest, RBAC/ABAC, audit query access.
-8. Quản lý sensitive fields/retention; không mặc định ghi full sFlow sampled payload.
-9. Có independent monitoring cho collector/exporter liveness.
-10. Rotate credentials/certificates và review network access sau thay đổi.
+1. Allow only **known exporter sources** to reach collector/ingest ports.
+2. Prefer **dedicated management networks, VPN/IPsec, or authenticated/encrypted exports** when supported by devices.
+3. Never expose collector UDP listeners to the public Internet.
+4. Separate ingest interfaces from query/admin interfaces.
+5. Apply rate limits/queue resource budgets and alert on abusive exporters.
+6. Version/patch collectors and use vetted parser libraries.
+7. Encrypt stored data at rest, enforce RBAC/ABAC, and audit query access.
+8. Manage sensitive fields/retention; never record full sFlow sampled payloads by default.
+9. Run independent liveness monitoring for collectors/exporters.
+10. Rotate credentials/certificates and review network access after changes.
 
-### 20.3. Không gán danh tính từ IP trần
+### 20.3. Do Not Attribute Identity from Bare IPs
 
-Một IP có thể được cấp lại cho nhiều Pods/VMs hoặc NAT nhiều users. Nếu muốn quy kết tới workload, phải có **timestamp + IP allocation/Pod UID/NAT mapping + identity audit**. Reverse DNS hoặc GeoIP không phải bằng chứng chắc chắn về chủ thể.
+An IP can be reassigned across Pods/VMs or NAT many users. Attributing to a workload requires **timestamp + IP allocation/Pod UID/NAT mapping + identity audit**. Reverse DNS or GeoIP is never definitive proof of ownership.
 
-### 20.4. Cân bằng telemetry và privacy
+### 20.4. Balancing Telemetry and Privacy
 
-- Thu những fields có mục đích rõ.
-- Hạn chế sampled header length của sFlow theo risk/feature requirements.
-- Bỏ PII/payload không cần trước khi export hoặc lưu trữ.
-- Phân quyền riêng cho SRE, SOC, network admins và incident analysts.
-- Audit các truy vấn cross-tenant/cross-team.
-- Đặt retention theo classification/compliance, không khẳng định một số ngày cố định cho mọi tổ chức.
-- Ghi dữ liệu đúng vùng địa lý nếu có data residency requirements.
+- Collect fields with clear, documented purposes.
+- Bound sFlow sampled header length per risk/feature requirements.
+- Strip unnecessary PII/payloads before export or storage.
+- Separate permissions for SREs, SOC, network admins, and incident analysts.
+- Audit cross-tenant/cross-team queries.
+- Set retention per classification/compliance rather than assuming a universal day count.
+- Store data in the required geography where data residency rules apply.
 
-**Flow logs có thể là chứng cứ điều tra nhạy cảm.** Việc truy cập/mở rộng phạm vi thu phải theo authorization và privacy policy.
+**Flow logs can be sensitive investigative evidence.** Expanding collection scope requires authorization and privacy review.
 
-## 21. Sử dụng flow telemetry trong phát hiện an ninh
+## 21. Using Flow Telemetry in Security Detection
 
-**NetFlow/IPFIX/sFlow tạo tín hiệu theo hành vi lưu lượng**, không tự xác định một gói là malware hoặc một user là attacker. Để điều tra, cần đánh giá **baseline của hệ thống, danh tính nguồn, mục đích nghiệp vụ, vị trí quan sát, sampling và tương quan với các nguồn khác**.
+**NetFlow/IPFIX/sFlow generate behavioral traffic signals**, never automatically proving a packet is malware or a user is an attacker. Investigation requires **system baselines, source identity, business purpose, observation point, sampling, and cross-source correlation**.
 
-### 21.1. Các lớp phát hiện
+### 21.1. Detection Classes
 
-| Tình huống | Feature từ flow | Nguồn cần đối chiếu |
+| Scenario | Flow Features | Sources to Cross-Check |
 |---|---|---|
-| **Port scanning** | Nhiều destination ports/IPs, short-lived flows | Firewall deny, host EDR, change ticket |
-| **Lateral movement** | East–west connectivity mới, đến management ports | Segment policy, IAM, auth logs |
-| **DDoS / volumetric** | Tăng bps/pps, nhiều sources cùng một destination | Interface counters, firewall, LB, upstream ISP |
-| **Data exfiltration** | Outbound bytes/ratio/duration khác baseline | Proxy/DLP, endpoint/app export audit |
-| **C2 beaconing** | Các kết nối nhỏ lặp theo chu kỳ, destination lạ | DNS, endpoint detections, TI, proxy |
-| **DNS tunneling nghi vấn** | Query frequency/size, DNS destination changes | DNS logs, resolver labels, entropy/rcode |
-| **Misconfiguration** | Traffic tới networks không được phép, new port | IaC, ACL/NetworkPolicy changes |
-| **Proxy/NAT bottleneck** | Flow churn, throughput, resets theo quan sát | Proxy queues, NAT ports, device health |
-| **Unauthorized service discovery** | Fan-out connections từ user endpoint | Inventory, EDR và ticket vận hành |
-| **Sudden traffic shifts** | Tăng traffic mới theo zone/ASN/region | Deployment, routing, business workload |
+| **Port scanning** | Many destination ports/IPs, short-lived flows | Firewall denies, host EDR, change tickets |
+| **Lateral movement** | New east–west connectivity to management ports | Segmentation policies, IAM, auth logs |
+| **DDoS / volumetric** | Spikes in bps/pps, many sources hitting one destination | Interface counters, firewalls, LBs, upstream ISPs |
+| **Data exfiltration** | Outbound bytes/ratio/duration deviating from baseline | Proxy/DLP, endpoint/app export audits |
+| **C2 beaconing** | Small periodic connections to unfamiliar destinations | DNS, endpoint detections, threat intel, proxies |
+| **Suspected DNS tunneling** | Query frequency/size, DNS destination shifts | DNS logs, resolver labels, entropy/rcode |
+| **Misconfiguration** | Traffic to unapproved networks or new ports | IaC, ACL/NetworkPolicy changes |
+| **Proxy/NAT bottleneck** | Flow churn, throughput, observed resets | Proxy queues, NAT ports, device health |
+| **Unauthorized service discovery** | Fan-out connections from user endpoints | Inventory, EDR, and operational tickets |
+| **Sudden traffic shifts** | Traffic spikes by zone/ASN/region | Deployments, routing, business workloads |
 
-### 21.2. Từ feature tới alert
+### 21.2. From Features to Alerts
 
-Một detection nên có:
+A detection should specify:
 - **Scope:** source zone, workload type, destination zone, direction.
-- **Window:** ví dụ 5 phút, 1 giờ hoặc 1 ngày.
-- **Feature:** số destinations độc lập, bytes, flows, observed ports, intervals.
-- **Baseline:** so cùng time-of-day/day-of-week hoặc class service tương tự.
-- **Exception:** backup, patching, vulnerability scans được phê duyệt.
-- **Quality:** sample rate, percentage of exporters present, template validity, ingest lag.
+- **Window:** e.g., 5 minutes, 1 hour, or 1 day.
+- **Features:** unique destinations, bytes, flows, observed ports, intervals.
+- **Baseline:** same time-of-day/day-of-week or equivalent service class.
+- **Exceptions:** approved backups, patching, vulnerability scans.
+- **Quality:** sample rate, percentage of exporters reporting, template validity, ingest lag.
 - **Risk:** destination sensitivity, user/device identity, production criticality.
-- **Evidence:** raw record IDs/time windows, không chỉ severity label.
-- **Next step:** enrich, correlate, contain theo incident policy.
+- **Evidence:** raw record IDs/time windows, not just a severity label.
+- **Next step:** enrich, correlate, contain per incident policy.
 
-### 21.3. Không đảo chiều logic
+### 21.3. Do Not Invert Logic
 
-Một IP xuất hiện trong threat intelligence có thể là shared hosting/CDN hoặc dữ liệu lỗi thời. Một flow TCP/443 tới IP đó không tự chứng minh dữ liệu đã bị đánh cắp. Ngược lại, một flow không xuất hiện do sampling hoặc exporter outage không chứng minh host an toàn. **Đánh giá cùng certainty/visibility flags**.
+An IP on a threat-intel feed may be shared hosting/CDN or stale data. A TCP/443 flow to that IP does not prove data was stolen. Conversely, a missing flow due to sampling or exporter outage does not prove a host is safe. **Always evaluate alongside certainty/visibility flags.**
 
-## 22. DDoS và lưu lượng đột biến: ưu tiên counters và tốc độ
+## 22. DDoS and Traffic Spikes: Prioritize Counters and Rates
 
-DDoS volumetric gây bão hòa đường mạng/thiết bị. Flow/sFlow có thể gợi ý **top sources/destinations, protocols, ports và thay đổi traffic mix**.
+Volumetric DDoS saturates network links/appliances. Flow/sFlow data can indicate **top sources/destinations, protocols, ports, and traffic-mix shifts**.
 
-### 22.1. Các phép tính cơ bản
+### 22.1. Basic Calculations
 
-Với một interface có **delta octets** trong khoảng \(\Delta t\) giây:
+For an interface with **delta octets** over \(\Delta t\) seconds:
 
 \[
 \mathrm{bps}=\frac{8\times\Delta\mathrm{octets}}{\Delta t}
 \]
 
-Với delta packets:
+For delta packets:
 
 \[
 \mathrm{pps}=\frac{\Delta\mathrm{packets}}{\Delta t}
 \]
 
-Ví dụ trong 60 giây, interface nhận thêm 750.000.000 octets:
+For example, if an interface receives 750,000,000 additional octets in 60 seconds:
 
 \[
 \mathrm{bps}=\frac{8\times750{,}000{,}000}{60}
 =100{,}000{,}000\ \mathrm{bps}=100\ \mathrm{Mbps}
 \]
 
-**Phải xử lý counter wrap/reset, interface errors và thời điểm lấy mẫu**. Với sFlow, dùng **Counter Samples** thích hợp để đo tổng utilization, dùng Flow Samples cho traffic attribution; không thay totals bằng lượng bytes sample nhân rate khi có counter tốt hơn.
+**Handle counter wraps/resets, interface errors, and sampling timestamps.** With sFlow, use **Counter Samples** for total utilization and Flow Samples for traffic attribution; do not replace totals with sampled-bytes × rate when accurate counters exist.
 
-### 22.2. Các chỉ số bổ sung
+### 22.2. Supplemental Indicators
 
-- Bytes/s và packets/s theo source/destination/service.
-- Flows/s hay samples/s và **new flow rate**.
-- TCP SYN-like patterns nếu exporter cung cấp **tcpControlBits**, nhưng bitmask không cho thứ tự handshake.
-- UDP/ICMP traffic mix, fragments và asymmetric paths.
+- Bytes/s and packets/s by source/destination/service.
+- Flows/s or samples/s and **new flow rate**.
+- TCP SYN-like patterns if the exporter provides **`tcpControlBits`**, remembering bitmasks lack handshake order.
+- UDP/ICMP traffic mix, fragments, and asymmetric paths.
 - Link drops, interface errors, queue occupancy, policer drops.
-- Load balancer connection rejects và application 5xx.
-- Sampling/collector loss khi attack volume tăng.
+- Load balancer connection rejects and application 5xx.
+- Sampling/collector loss as attack volume rises.
 
-### 22.3. Giới hạn của flow exports trong microbursts
+### 22.3. Flow Export Limits During Microbursts
 
-Active timeouts và counter sampling windows có thể **làm mượt burst ngắn**. Một burst 20 ms gây drop có thể không nổi bật trên biểu đồ trung bình 1 phút. Khi điều tra cần thiết bị có high-frequency interface/queue counters, packet telemetry hoặc network device drop diagnostics tương ứng.
+Active timeouts and counter sampling windows **smooth short bursts**. A 20 ms burst causing drops may be invisible on a 1-minute average chart. Investigating microbursts requires high-frequency interface/queue counters, packet telemetry, or device drop diagnostics.
 
-### 22.4. Hành động khi nghi DDoS
+### 22.4. Acting on Suspected DDoS
 
-Không tự kết luận DDoS chỉ từ top talkers. Đối chiếu business event, CDN, ISP upstream, firewall, load balancer và capacity. Các giải pháp mitigation như scrubbing/rate-limit/ACL phải theo playbook có thẩm quyền, được kiểm chứng về false positives và khả năng phá nhầm traffic hợp lệ.
+Do not conclude DDoS from top talkers alone. Check business events, CDNs, upstream ISPs, firewalls, load balancers, and capacity. Mitigations like scrubbing/rate-limiting/ACLs must follow authorized playbooks tested against false positives and collateral impact on legitimate traffic.
 
-## 23. Port scanning, fan-out và east–west movement
+## 23. Port Scanning, Fan-Out, and East–West Movement
 
-### 23.1. Các đặc trưng có thể quan sát
+### 23.1. Observable Characteristics
 
-- Một source liên hệ nhiều **unique destination IPs** trong một cửa sổ ngắn.
-- Một source thử nhiều **destination ports** tới một host.
-- Nhiều short flows với ít bytes/packets.
-- Tăng đột ngột hướng Dev→Prod, endpoint→server hoặc User VLAN→Management VLAN.
-- Chuyển sang các ports quản trị khác baseline (SSH, RDP, database, remote admin).
-- Dòng request từ service account bất thường tới cùng zone.
+- One source contacting many **unique destination IPs** in a short window.
+- One source probing many **destination ports** on a single host.
+- Many short flows with few bytes/packets.
+- Sudden increases from Dev→Prod, endpoints→servers, or User VLAN→Management VLAN.
+- Shifts to management ports outside baseline (SSH, RDP, database, remote admin).
+- Unusual requests from service accounts within the same zone.
 
-### 23.2. Ví dụ detection intent
+### 23.2. Example Detection Intent
 
 ~~~text
 Window: 5 minutes
@@ -848,93 +848,93 @@ Evidence: unsampled or quality-qualified flow records + firewall events
 Result: investigate; not automatically classify as malicious
 ~~~
 
-Ngưỡng ở đây **chỉ minh họa**, không là rule dùng chung. Một monitoring agent, asset discovery platform hoặc deployment orchestrator hợp lệ cũng có fan-out cao. Hãy áp baseline theo **asset role, work schedule, change window và policy context**.
+Thresholds here are **illustrative only**, not universal rules. A monitoring agent, asset discovery tool, or deployment orchestrator can also exhibit high fan-out. Apply baselines by **asset role, work schedule, change window, and policy context**.
 
-### 23.3. Flow sampling có thể bỏ short scans
+### 23.3. Flow Sampling Can Miss Short Scans
 
-Với sFlow 1:1000, hàng trăm kết nối mỗi kết nối chỉ có vài packets có thể không được lấy mẫu. **Không dùng sampled sFlow alone để bảo đảm phát hiện mọi scan**. Nếu bảo vệ management networks là mục tiêu quan trọng, có thể cần firewall connection logs, NetFlow/IPFIX unsampled theo năng lực, IDS/IPS hoặc host EDR.
+With 1:1000 sFlow, hundreds of connections of just a few packets each may never be sampled. **Do not rely on sampled sFlow alone to guarantee scan detection.** Protecting management networks may require firewall connection logs, unsampled NetFlow/IPFIX where supported, IDS/IPS, or host EDR.
 
-### 23.4. Bất đối xứng tuyến khiến “không có phản hồi” chưa đủ
+### 23.4. Path Asymmetry Makes "No Response" Inconclusive
 
-Nếu chỉ quan sát chiều request, bạn có thể không thấy response dù session thành công. Đừng dùng absence of reverse flow như bằng chứng quét thất bại/thành công mà chưa xem route/NAT/source/destination observation points.
+If you only see the request direction, you may miss responses even when sessions succeed. Never use absence of reverse flows as proof of failed/successful scans without checking routes, NAT, and source/destination observation points.
 
-## 24. Data exfiltration và C2: chỉ báo không phải kết luận
+## 24. Data Exfiltration and C2: Indicators, Not Conclusions
 
-### 24.1. Những dấu hiệu outbound có thể hữu ích
+### 24.1. Useful Outbound Signals
 
-- Outbound **byte volume** cao bất thường so với workload role.
-- Chênh lệch bytes giữa hướng outbound và inbound đối với một destination.
-- Long-lived connections tới external IP/domain không có business owner.
-- Traffic xuất hiện ngoài giờ, sau credential change hoặc deploy lạ.
-- Nhiều kết nối nhỏ định kỳ tới một destination ít gặp.
-- Thay đổi protocol/port hoặc kết nối từ service không được phép ra Internet.
+- Unusually high outbound **byte volume** relative to workload role.
+- Outbound-to-inbound byte imbalance toward a destination.
+- Long-lived connections to external IPs/domains lacking a business owner.
+- Traffic occurring off-hours, after credential changes, or after odd deployments.
+- Many small periodic connections to an uncommon destination.
+- Protocol/port shifts or Internet connections from services not permitted Internet egress.
 
-### 24.2. Exfil có thể đi qua approved destination
+### 24.2. Exfiltration Can Traverse Approved Destinations
 
-Một workload được allow gọi object storage/telemetry SaaS có thể gửi dữ liệu nhạy cảm tới **đúng destination hợp lệ** nếu application authorization và IAM sai. Flow records chỉ cho biết volume/direction, **không biết dữ liệu gửi đi là gì**. Cần:
-- Data access audit và cloud object storage API logs.
-- Proxy/SWG/CASB hoặc DLP ở điểm có visibility và quyền phù hợp.
-- IAM/resource policy, tenant restrictions, token scopes.
-- Egress policy và approved destinations inventory.
-- Endpoint/process telemetry gắn workload và process.
-- Cơ chế phân loại dữ liệu; không cần đọc payload trái quyền để suy đoán.
+A workload allowed to call object storage/telemetry SaaS can still send sensitive data to an **approved destination** if application authorization or IAM is misconfigured. Flow records show only volume/direction, **not what data was sent**. You also need:
+- Data access audits and cloud object storage API logs.
+- Proxy/SWG/CASB or DLP at points with proper visibility and authorization.
+- IAM/resource policies, tenant restrictions, token scopes.
+- Egress policies and approved destination inventories.
+- Endpoint/process telemetry linking workload and process.
+- Data classification controls; never read payloads outside authority to guess.
 
-### 24.3. Beaconing và traffic định kỳ
+### 24.3. Beaconing and Periodic Traffic
 
-Nếu một máy gửi request nhỏ mỗi 60 giây, có thể là C2 nhưng cũng có thể là health check/agent/metrics heartbeat. Sampling, active timeouts, exporter clock skew và record aggregation có thể làm **periodicity giả hoặc bỏ sót chu kỳ**.
+A host sending small requests every 60 seconds could be C2, or a health check/agent/metrics heartbeat. Sampling, active timeouts, exporter clock skew, and aggregation can create **false periodicity or hide true intervals**.
 
-Một phân tích thận trọng:
-1. Chỉ dùng records cùng exporter/observation scope và quality tương thích.
-2. Tính khoảng giữa flow start times.
-3. So với baseline của ứng dụng, vendor agent và lịch scheduled jobs.
-4. Correlate DNS/proxy/TLS/EDR và threat intel.
-5. Tránh khẳng định “C2 confirmed” chỉ từ flow pattern.
+A cautious analysis:
+1. Use only records from the same exporter/observation scope with compatible quality.
+2. Measure intervals between flow start times.
+3. Compare against application, vendor agent, and scheduled job baselines.
+4. Correlate DNS/proxy/TLS/EDR and threat intelligence.
+5. Avoid asserting "C2 confirmed" from flow patterns alone.
 
-### 24.4. DNS tunneling không thể xác minh từ IPFIX 5-tuple đơn thuần
+### 24.4. DNS Tunneling Cannot Be Verified from IPFIX 5-Tuple Alone
 
-Flow metadata có thể thấy DNS resolver/port, query volume hoặc byte sizes. Nhưng **DNS labels/query content** thường không có trong flow records chuẩn nếu exporter không cung cấp L7 extension; cần DNS query logs, resolver events hoặc packet inspection được cấp phép để đánh giá query entropy, NXDOMAIN, TXT records và unusual subdomains. Với DoH, flow thấy TCP/UDP 443 đến resolver/gateway, không tự thấy các DNS questions bên trong TLS.
+Flow metadata can show DNS resolvers/ports, query volumes, or byte sizes. However, **DNS labels/query content** are usually absent from standard flow records unless the exporter provides L7 extensions; you need DNS query logs, resolver events, or authorized packet inspection to assess query entropy, NXDOMAIN, TXT records, and unusual subdomains. With DoH, flows show TCP/UDP 443 to resolvers/gateways without inner DNS questions.
 
-## 25. Capacity planning, Top Talkers và chất lượng phân bổ
+## 25. Capacity Planning, Top Talkers, and Attribution Quality
 
-Đo băng thông và phát hiện bottleneck cần phân biệt **tổng traffic** với **phân bố các contributors**.
+Measuring bandwidth and spotting bottlenecks requires separating **total traffic** from **contributor breakdowns**.
 
-### 25.1. Quy trình Top Talkers
+### 25.1. Top Talkers Workflow
 
-1. Chọn đúng **boundary/direction**: ví dụ WAN egress interface của cluster.
-2. Lấy interface counter bps/pps để biết total.
-3. Lấy flow records hoặc sFlow flow samples để phân bổ theo source/destination/service.
-4. Sửa NAT/overlay attribution theo thời điểm nếu cần.
-5. Phân loại **unsampled, sampled-and-weighted, unknown**.
-6. Hiển thị confidence/coverage, không giả precision đồng đều.
-7. So top contributors với business schedules, backups, deployments.
-8. Kiểm tra multi-router ECMP và tránh đếm trùng observation points.
+1. Pick the exact **boundary/direction**: e.g., cluster WAN egress interface.
+2. Read interface counters (bps/pps) for totals.
+3. Use flow records or sFlow flow samples to attribute shares by source/destination/service.
+4. Correct NAT/overlay attribution at event time if needed.
+5. Label records as **unsampled, sampled-and-weighted, or unknown**.
+6. Display confidence/coverage rather than feigning uniform precision.
+7. Compare top contributors against business schedules, backups, and deployments.
+8. Check multi-router ECMP and avoid double-counting observation points.
 
-### 25.2. Một số loại biểu đồ
+### 25.2. Common Chart Types
 
-| Biểu đồ | Dữ liệu phù hợp | Mục đích |
+| Chart | Appropriate Data | Purpose |
 |---|---|---|
-| WAN bps/pps over time | Interface counters hoặc reliable flow aggregates | Capacity và saturation |
-| Top source/destination | Flow/IPFIX counts hoặc weighted sFlow estimates | Traffic attribution |
-| Protocol mix | Samples/flow data theo protocol và volume | Thay đổi giao thức |
+| WAN bps/pps over time | Interface counters or reliable flow aggregates | Capacity and saturation |
+| Top sources/destinations | Flow/IPFIX counts or weighted sFlow estimates | Traffic attribution |
+| Protocol mix | Sample/flow data by protocol and volume | Protocol shifts |
 | TCP connection churn | Unsampled connection records + firewall events | NAT/connection pressure |
-| East–west heatmap | Source/destination zones theo flow | Segmentation review |
+| East–west heatmap | Source/destination zones from flows | Segmentation review |
 | DNS resolver usage | Flow + DNS query logs | Resolver governance |
-| Failed connection trend | Firewall/proxy/TCP flags theo reliability | Troubleshooting |
-| Sampling/collector drop rate | Collector/exporter self-metrics | Độ tin cậy telemetry |
+| Failed connection trend | Firewall/proxy/TCP flags per reliability | Troubleshooting |
+| Sampling/collector drop rate | Collector/exporter self-metrics | Telemetry reliability |
 
-### 25.3. Không nhầm octets trên wire
+### 25.3. Do Not Confuse On-Wire Octets
 
-Một flow exporter có thể đếm **IP octets** còn interface counter đo **link-level octets** theo semantics của thiết bị. Ethernet framing, VLAN tags, encapsulation, FCS hoặc accounting boundaries có thể làm totals không bằng nhau. Không ép hai nguồn trùng tuyệt đối khi định nghĩa bytes khác.
+A flow exporter may count **IP octets** while an interface counter counts **link-level octets** per device semantics. Ethernet framing, VLAN tags, encapsulation, FCS, or accounting boundaries can cause totals to differ. Never force two sources to match exactly when byte definitions differ.
 
-### 25.4. Network throughput và application throughput khác nhau
+### 25.4. Network Throughput Differs from Application Throughput
 
-Một ứng dụng gửi 10 MB response body có thể tạo network octets nhiều hơn do TLS, TCP/IP, retransmissions hoặc overlays. Ngược lại, HTTP compression làm payload khác raw resource size. Khi debug bottleneck, chọn cùng lớp đo hoặc ghi rõ sự khác biệt.
+An application sending a 10 MB response body generates more network octets due to TLS, TCP/IP headers, retransmissions, or overlays. Conversely, HTTP compression makes wire size smaller than raw resource size. When debugging bottlenecks, align measurement layers or document the difference.
 
-## 26. Normalized record schema và provenance
+## 26. Normalized Record Schema and Provenance
 
-Các pipeline multi-vendor cần schema thống nhất **mà không làm mất thông tin nguyên gốc**.
+Multi-vendor pipelines need a unified schema **without losing original provenance**.
 
-### 26.1. Ví dụ JSON nội bộ
+### 26.1. Internal JSON Example
 
 ~~~json
 {
@@ -977,28 +977,28 @@ Các pipeline multi-vendor cần schema thống nhất **mà không làm mất t
 }
 ~~~
 
-**Đây là schema chuẩn hóa do tài liệu minh họa, không phải IPFIX wire JSON**. Đặc biệt **reported:false không đồng nghĩa unsampled**: nếu exporter không công bố sampling, phải để mode=unknown cho tới khi xác minh cấu hình và counters.
+**This is an illustrative normalized schema, not IPFIX wire JSON.** Specifically, **`reported: false` does not mean unsampled**: if an exporter does not advertise sampling, set `mode=unknown` until configuration and counters are verified.
 
-### 26.2. Những cờ chất lượng hữu ích
+### 26.2. Useful Quality Flags
 
-| Flag | Khi nào dùng |
+| Flag | When Used |
 |---|---|
-| templateValid | Decoder có đúng template/context |
-| exporterClockQuality | Timestamps có khả năng lệch |
-| observationPointKnown | Có mapping ifIndex/zone chính xác |
-| samplingKnown | Rate/method verified |
-| possibleDuplicate | Có thể là record từ nhiều sensors |
-| sequenceGapDetected | Có bất thường vận chuyển/sequence theo schema |
-| natMappingAvailable | Có original/translated tuple ở thời điểm |
-| exporterHealthKnown | Sensor liveness và drops được theo dõi |
-| expectedCoverage | Ghi source interfaces/directions thuộc scope |
-| enrichmentConfidence | Phân biệt observed facts và lookup suy luận |
+| `templateValid` | Decoder has the right template/context |
+| `exporterClockQuality` | Timestamps may be skewed |
+| `observationPointKnown` | Accurate `ifIndex`/zone mapping exists |
+| `samplingKnown` | Rate/method verified |
+| `possibleDuplicate` | Record may come from multiple sensors |
+| `sequenceGapDetected` | Transport/sequence anomaly per schema |
+| `natMappingAvailable` | Point-in-time original/translated tuple exists |
+| `exporterHealthKnown` | Sensor liveness and drops monitored |
+| `expectedCoverage` | Records in-scope source interfaces/directions |
+| `enrichmentConfidence` | Separates observed facts from inferred lookups |
 
-**Không bỏ quality flags khi chuyển dữ liệu sang SIEM**; nếu không, detection rules có thể biến ước lượng thiếu chính xác thành cảnh báo “100% chắc chắn”.
+**Never drop quality flags when forwarding to the SIEM**; otherwise, detection rules can turn uncertain estimates into "100% confirmed" alerts.
 
-## 27. Phân tích dữ liệu bằng SQL: ví dụ có điều kiện
+## 27. Analyzing Data with SQL: Conditional Examples
 
-Giả sử một hệ thống lưu các **unsampled flow segments** trong bảng **flow_records** với các cột:
+Suppose a system stores **unsampled flow segments** in a **`flow_records`** table with columns:
 
 ~~~text
 event_time | exporter_id | observation_domain_id
@@ -1007,9 +1007,9 @@ bytes_observed | packets_observed
 sampling_mode | quality_status | observation_boundary
 ~~~
 
-Tất cả examples sau chỉ là **SELECT read-only** trên bảng giả lập, không áp trực tiếp vào production database. Cần điều chỉnh field names, time data types, exporter semantics, session/window và storage engine thật.
+All examples below are **read-only `SELECT`s** on a hypothetical table, not to be run directly against production databases. Adapt field names, timestamp types, exporter semantics, session/window rules, and storage engine syntax.
 
-### 27.1. Top outbound source hosts trong 15 phút
+### 27.1. Top Outbound Source Hosts in 15 Minutes
 
 ~~~sql
 SELECT
@@ -1027,9 +1027,9 @@ ORDER BY outbound_bytes DESC
 LIMIT 20;
 ~~~
 
-**Cảnh báo diễn giải:** chỉ cộng record segments nếu thiết bị xuất **delta/non-overlapping counters** phù hợp và không có duplicate records; active timeouts có thể sinh nhiều segments hợp lệ. Nếu exporter đã dùng cumulative totals hoặc observation points trùng, SUM sẽ sai.
+**Interpretation warning:** only sum record segments if the device emits **delta/non-overlapping counters** without duplicates; active timeouts legitimately emit multiple segments. If an exporter emits cumulative totals or overlapping observation points, `SUM` will be wrong.
 
-### 27.2. Fan-out tới nhiều destination ports
+### 27.2. Fan-Out to Many Destination Ports
 
 ~~~sql
 SELECT
@@ -1049,21 +1049,21 @@ HAVING COUNT(DISTINCT dst_port) > 60
 ORDER BY distinct_destination_ports DESC;
 ~~~
 
-**COUNT(DISTINCT dst_port)** là cardinality của ports thấy được, **không** là số kết nối TCP độc lập. Threshold 60 mang tính giả định; real policy cần baseline/authorized scanners, read permissions và incident review.
+**`COUNT(DISTINCT dst_port)`** is the cardinality of observed ports, **not** independent TCP connection counts. The threshold `60` is hypothetical; real policies require baselines/authorized scanners, read permissions, and incident review.
 
-### 27.3. Lưu ý về thời gian và flow records
+### 27.3. Time and Flow Record Caveats
 
-Nếu record có **firstSeen/lastSeen** trải qua 2 cửa sổ và được export tại end time, gộp theo **event_time** có thể dồn bytes vào thời điểm flow kết thúc, không phải thời điểm packets thực sự được gửi. Phân phối bytes theo thời gian có thể yêu cầu **interpolation hoặc time-sliced records** với assumptions rõ ràng. Không vẽ “per-second exact throughput” từ một flow 1 giờ rồi coi chính xác mỗi giây.
+If a record's **`firstSeen`/`lastSeen`** spans two windows and exports at end time, grouping by **`event_time`** may pile all bytes into the ending window rather than when packets were sent. Distributing bytes over time may require **interpolation or time-sliced records** with explicit assumptions. Never plot "exact per-second throughput" from a 1-hour flow and treat every second as exact.
 
-### 27.4. Dữ liệu sampled không dùng query giống unsampled
+### 27.4. Sampled Data Cannot Use the Same Queries as Unsampled Data
 
-Với sampled records phải lưu **sampling methodology, rate, weight và confidence**; query riêng để ước lượng, phân biệt count of sampled observations với weighted packet/byte estimates. Với sFlow **interface counters**, có thể làm throughput dashboard theo delta snapshots và dùng sample distribution để gán contributors.
+For sampled records, store **sampling methodology, rate, weight, and confidence**; write dedicated estimation queries distinguishing sampled observation counts from weighted packet/byte estimates. With sFlow **interface counters**, build throughput dashboards from delta snapshots while using sample distributions to attribute contributors.
 
-## 28. Ghép Flow + DNS + Firewall + VPN + IDS/IPS + IAM
+## 28. Combining Flow + DNS + Firewall + VPN + IDS/IPS + IAM
 
-Một phát hiện mạnh thường đến từ **nhiều nguồn độc lập**.
+Strong detections usually come from **multiple independent sources**.
 
-### 28.1. Một flow điều tra mạng ra ngoài
+### 28.1. An Outbound Network Investigation Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1084,719 +1084,719 @@ sequenceDiagram
     Note over C: Correlate time, tuples, verified identity and confidence
 ~~~
 
-Mũi tên mô tả **ngữ cảnh logic**, không nhất thiết là cùng một implementation datapath. NetFlow export có thể đến sau active/inactive timeout; SIEM phải có time windows đủ cho record delay.
+Arrows depict **logical context**, not necessarily one unified datapath implementation. NetFlow exports may arrive after active/inactive timeouts; SIEM windows must accommodate record delay.
 
-### 28.2. Trường liên kết
+### 28.2. Joining Fields
 
 - **Flow:** src/dst IP, ports, protocol, first/last seen, exporter/ifIndex.
-- **DNS:** query name, resolver, response A/AAAA, TTL, client, timestamp.
-- **Firewall:** action allow/deny, rule ID, original/translated tuples.
-- **Proxy:** authenticated caller, hostname, CONNECT target, URL route nếu có L7 visibility.
-- **VPN:** tunnel/user/device identifier theo quyền hợp lệ.
-- **Cloud IAM:** principal, resource, API action và result.
+- **DNS:** query name, resolver, A/AAAA responses, TTL, client, timestamp.
+- **Firewall:** allow/deny action, rule ID, original/translated tuples.
+- **Proxy:** authenticated caller, hostname, CONNECT target, URL route if L7 visible.
+- **VPN:** tunnel/user/device identifier within authorized scope.
+- **Cloud IAM:** principal, resource, API action, and outcome.
 - **Application:** tenant/user/business action, request ID, data access decision.
-- **IDS/IPS/NDR:** alert signature/anomaly, sensor placement và confidence.
+- **IDS/IPS/NDR:** alert signature/anomaly, sensor placement, and confidence.
 
-### 28.3. Correlation không phải equality
+### 28.3. Correlation Is Not Equality
 
-Một DNS query có thể không dẫn tới connection; một cached DNS answer có thể tạo connection mà không có query trong window; một shared CDN IP có nhiều domains. Không biến **last DNS lookup for destination IP** thành “domain chắc chắn đã gọi”. Giữ provenance và mức tin cậy cho mọi association.
+A DNS query may lead to no connection; a cached DNS answer may produce a connection with no query in the window; a shared CDN IP hosts many domains. Never turn **"last DNS lookup for destination IP"** into "the domain definitely called." Retain provenance and confidence for every association.
 
-## 29. Collector reliability, template health và pipeline SLI
+## 29. Collector Reliability, Template Health, and Pipeline SLIs
 
-Một pipeline telemetry có thể **trông vẫn up** nhưng đang mất data, đổi schema hoặc ngập queue.
+A telemetry pipeline can **appear up** while dropping data, shifting schemas, or overflowing queues.
 
-### 29.1. Những số liệu self-monitoring
+### 29.1. Self-Monitoring Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Exporters expected vs active | Thiết bị nào ngừng gửi |
-| Datagrams/messages received | Lưu lượng ingest |
-| Parse errors/malformed messages | Tính hợp lệ decoder |
-| Unknown/missing templates | Khả năng giải mã v9/IPFIX |
-| Sequence gaps/reset indicators | Dấu hiệu drop/reordering/restart, cần giải thích theo protocol |
-| Sampler changes/rate unknown | Độ tin cậy ước lượng |
+| Exporters expected vs. active | Which devices stopped sending |
+| Datagrams/messages received | Ingestion traffic |
+| Parse errors/malformed messages | Decoder validity |
+| Unknown/missing templates | v9/IPFIX decoding ability |
+| Sequence gaps/reset indicators | Signs of drops/reordering/restarts; interpret per protocol |
+| Sampler changes/unknown rate | Estimate reliability |
 | Collector queue occupancy | Backpressure risk |
-| Dropped messages/records | Mất telemetry tại collector |
+| Dropped messages/records | Telemetry loss at collector |
 | Records decoded/normalized/exported | Delivery completeness |
-| Ingest lag (event vs received) | Freshness của dữ liệu |
-| Storage index/query lag | Độ mới dashboard/SIEM |
-| Device interface counters vs flow totals | Sanity check theo accounting semantics |
+| Ingest lag (event vs. received) | Data freshness |
+| Storage index/query lag | Dashboard/SIEM freshness |
+| Device interface counters vs. flow totals | Accounting-semantics sanity check |
 | High cardinality/IE schema churn | Resource pressure |
-| TLS/auth rejection on ingest | Spoof attempts hoặc certificate misconfig |
+| TLS/auth rejection on ingest | Spoof attempts or certificate misconfig |
 
-### 29.2. Không gộp mọi sequence gap thành packet loss chính xác
+### 29.2. Do Not Turn Every Sequence Gap into Exact Packet Loss
 
-Sequence semantics khác giữa NetFlow v5/v9, IPFIX và sFlow, và giữa vendors; UDP packet reordering, exporter reboot và transport session resets có thể làm số nhảy. Với **IPFIX**, sequence counter theo protocol records không đơn giản là đếm UDP datagrams. Với sFlow còn có **agent datagram/sample sequence**. Chỉ tính loss estimate sau khi phân biệt đúng version và state changes.
+Sequence semantics differ across NetFlow v5/v9, IPFIX, and sFlow, and across vendors; UDP reordering, exporter reboots, and transport session resets cause numbers to jump. In **IPFIX**, sequence counters track protocol records rather than simply counting UDP datagrams. In sFlow, there are separate **agent datagram and sample sequences**. Estimate loss only after accounting for exact version and state transitions.
 
-### 29.3. Telemetry freshness
+### 29.3. Telemetry Freshness
 
-Một security detection cần nhanh có thể bị vô hiệu nếu **active timeout 5 phút + collector queue 10 phút + SIEM ingest 5 phút**. Đo:
-- Export delay từ end-of-observation tới send nếu có.
-- Transport/collector received delay.
-- Normalize/storage delay.
+Fast security detections can be defeated if **5-minute active timeout + 10-minute collector queue + 5-minute SIEM ingest** stack up. Measure:
+- Export delay from end-of-observation to send where available.
+- Transport/collector receive delay.
+- Normalization/storage delay.
 - Query/alert evaluation delay.
 
-Nếu exporter timestamps không đáng tin do clock drift, cần ghi **collector arrival time** riêng và dùng source clock quality flags.
+If exporter timestamps are untrustworthy due to clock drift, store **collector arrival time** separately and apply source clock quality flags.
 
-### 29.4. SLI gợi ý
+### 29.4. Suggested SLI
 
-Ví dụ một SLI ingestion completeness theo **expected exporters**:
+Example ingestion completeness SLI based on **expected exporters**:
 
-> Trong mỗi khoảng 5 phút, ít nhất 99% exporters quan trọng có gửi heartbeat/valid telemetry theo phương thức thiết kế, và tất cả collectors đều cảnh báo khi source critical mất dữ liệu.
+> Over every 5-minute interval, at least 99% of critical exporters emit heartbeats/valid telemetry per design, and all collectors alert whenever a critical source goes silent.
 
-Đây là **SLI ví dụ**, cần thay thông số theo yêu cầu kinh doanh, exporter modes và độ trễ. **Exporter heartbeat healthy không bảo đảm mọi packet được quan sát**; phải có sampling/coverage, parse quality và gaps indicators.
+This is an **illustrative SLI**; adjust parameters to business needs, exporter modes, and latency budgets. **A healthy exporter heartbeat does not guarantee every packet was observed**; pair it with sampling/coverage, parse quality, and gap indicators.
 
-### 29.5. HA và backpressure
+### 29.5. HA and Backpressure
 
-- Phân vùng collectors theo region/source class/volume.
-- Active-active/load balancing chỉ khi hỗ trợ template/session affinity phù hợp.
-- Dùng queues/buffers hoặc local collectors khi tính năng cho phép.
+- Partition collectors by region/source class/volume.
+- Use active-active/load balancing only when template/session affinity is supported.
+- Use queues/buffers or local collectors where supported.
 - Rate-limit malformed/noisy exporters.
-- Không tự bắn duplicate data đến hai collectors rồi cộng cả hai.
-- Lưu monitoring riêng cho collector health và backend availability.
-- Khôi phục template cache/session đúng sau failover.
+- Never send duplicate data to two collectors and sum both.
+- Monitor collector health and backend availability separately.
+- Restore template cache/session state properly after failover.
 
-## 30. Storage, cost, access control và retention
+## 30. Storage, Cost, Access Control, and Retention
 
-Flow records số lượng lớn có thể tăng nhanh; nếu biến mỗi src_ip/dst_ip/port/templateId thành label trong time-series metrics, **cardinality bùng nổ**.
+High-volume flow records grow rapidly; turning every `src_ip`/`dst_ip`/port/`templateId` into a time-series metric label causes **cardinality explosion**.
 
-### 30.1. Tách raw records và aggregated metrics
+### 30.1. Separating Raw Records and Aggregated Metrics
 
-- **Raw/normalized flow records:** phù hợp columnar/time-partitioned search, kiểm soát data class và hạn lưu.
-- **Aggregated metrics:** bps/pps by interface, top zone/service, exporter health; labels bounded.
-- **Security events:** detections đã enrich, traceable tới record IDs/evidence.
-- **Reference metadata:** exporter inventory, interface maps, NAT allocation history và parser versions.
+- **Raw/normalized flow records:** suited for columnar/time-partitioned search with controlled data classification and retention.
+- **Aggregated metrics:** bps/pps by interface, top zone/service, exporter health; bounded labels.
+- **Security events:** enriched detections traceable to record IDs/evidence.
+- **Reference metadata:** exporter inventory, interface maps, NAT allocation history, and parser versions.
 
-### 30.2. Cardinality budget
+### 30.2. Cardinality Budget
 
-Không đưa **every 5-tuple** vào nhãn Prometheus với mỗi timestamp; số series có thể rất lớn. Giữ metrics có tập labels hữu hạn như exporter_id, interface, region, direction, protocol class, zone và health status. Truy vấn chi tiết theo 5-tuple trong storage phù hợp và với quyền có giới hạn.
+Never put **every 5-tuple** into Prometheus labels at every timestamp; series counts explode. Keep metrics to bounded labels like `exporter_id`, `interface`, `region`, `direction`, `protocol_class`, `zone`, and health status. Run 5-tuple queries in appropriate storage with restricted access.
 
-### 30.3. Chọn retention theo nhu cầu
+### 30.3. Choosing Retention by Need
 
-| Loại dữ liệu | Nhu cầu | Rủi ro |
+| Data Type | Need | Risk |
 |---|---|---|
-| Raw sFlow packet samples | Debug traffic distribution | Có thể lộ packet headers và phần dữ liệu nhạy cảm |
-| Unsampled flow records | Incident timeline, connection reconstruction | Chứa hành vi của hosts/users |
-| Aggregated traffic metrics | Capacity/SLO lâu dài | Mất chi tiết điều tra từng source |
-| Security detections/evidence | Điều tra và compliance | Cần integrity/chain of custody |
-| NAT/DNS enrichment snapshots | Attribution đúng thời điểm | Mapping nhạy cảm và có thể lỗi nếu stale |
-| Collector health/audit logs | Chứng minh telemetry completeness | Có thể chứa internal topology |
+| Raw sFlow packet samples | Debug traffic distribution | Can leak packet headers and sensitive data |
+| Unsampled flow records | Incident timelines, connection reconstruction | Contains host/user behavior |
+| Aggregated traffic metrics | Long-term capacity/SLO | Loses per-source investigative detail |
+| Security detections/evidence | Investigation and compliance | Needs integrity/chain of custody |
+| NAT/DNS enrichment snapshots | Point-in-time attribution | Sensitive mappings that go stale if unversioned |
+| Collector health/audit logs | Prove telemetry completeness | Can expose internal topology |
 
-Không áp một thời hạn lưu giữ “chuẩn” không có căn cứ; xác định theo classification, incident needs, compliance, privacy/data residency, storage budget và quyền xóa. Audit mọi export/query nhạy cảm.
+Never adopt an arbitrary "standard" retention period; decide based on classification, incident needs, compliance, privacy/data residency, storage budget, and deletion rights. Audit all sensitive queries/exports.
 
-### 30.4. Data minimization và query security
+### 30.4. Data Minimization and Query Security
 
-- Phân quyền theo role/tenant/team/security use case.
-- Có cơ chế redact/mask các trường quá chi tiết khi không cần.
-- Nếu sFlow lưu packet header length dài, đánh giá nội dung thực và giảm nếu có nguy cơ payload.
-- Mã hóa at rest/in transit và quản lý keys.
-- Có audit trail cho queries và exports.
-- Không sao chép raw flow data tới tickets/LLM/services bên ngoài khi chưa được phê duyệt.
-- Gắn schema/provenance để kết quả query không mất context.
+- Enforce RBAC by role/tenant/team/security use case.
+- Redact/mask overly detailed fields when unneeded.
+- If sFlow captures long packet headers, inspect real content and shrink headers if payload leakage risks exist.
+- Encrypt at rest and in transit, with proper key management.
+- Maintain audit trails for queries and exports.
+- Never copy raw flow data into tickets/LLMs/external services without authorization.
+- Preserve schema/provenance so query results never lose context.
 
-## 31. Triển khai NetFlow/sFlow/IPFIX theo từng giai đoạn
+## 31. Phased Rollout of NetFlow/sFlow/IPFIX
 
-Triển khai trên toàn mạng trong một lần có thể gây **quá tải exporter/collector**, làm đổi datapath/CPU của thiết bị, tăng volume lưu trữ hoặc làm rò topology. Cần đi theo nhu cầu quan sát và kiểm chứng tác động.
+Enabling across the entire network at once can **overload exporters/collectors**, alter device datapath/CPU, spike storage, or expose topology. Proceed according to observation needs and verified impact.
 
-### Giai đoạn 1 — Xác định câu hỏi và phạm vi
+### Phase 1 — Define Questions and Scope
 
-1. Ghi business/security objectives: WAN capacity, DDoS, lateral movement, egress exfiltration hay cloud flow attribution.
-2. Chọn **observation boundary** và hướng ingress/egress đúng câu hỏi.
+1. Document business/security objectives: WAN capacity, DDoS, lateral movement, egress exfiltration, or cloud flow attribution.
+2. Choose **observation boundaries** and ingress/egress directions matching the questions.
 3. Inventory routers, switches, firewalls, gateways, CNI/cloud exporters.
-4. Xác định **NetFlow v5/v9, IPFIX, sFlow versions** và vendor support thực tế.
-5. Xác định flows/packet samples/interface counters, sampling rates, timer semantics.
-6. Tạo map interfaces/VRFs/VLANs/tunnels và NAT points.
-7. Phân loại data sensitivity, authorization và destinations của exports.
-8. Đo baseline device CPU/memory, line rate, drops, collector I/O.
+4. Identify **NetFlow v5/v9, IPFIX, sFlow versions** and real vendor support.
+5. Determine flows/packet samples/interface counters, sampling rates, timer semantics.
+6. Map interfaces/VRFs/VLANs/tunnels and NAT points.
+7. Classify data sensitivity, authorization, and export destinations.
+8. Baseline device CPU/memory, line rates, drops, and collector I/O.
 
-### Giai đoạn 2 — Thiết kế pipeline
+### Phase 2 — Design the Pipeline
 
-1. Chọn collector địa lý gần nguồn, có HA và network segmentation.
-2. Chọn transport và mã hóa/phân đoạn management phù hợp capabilities của thiết bị.
-3. Ghi source exporters/observation domains/template cache scope.
-4. Tách **raw, normalized, sampled, inferred/enriched** data.
-5. Quy định timestamp format, timezone UTC, clock sync, ingest time.
-6. Tạo parser tests cho template refresh, vendor IE, IPv6 và malformed records.
-7. Định nghĩa storage, index, retention và role-based query access.
-8. Cấu hình exporter/collector self-monitoring: drops, gaps, lag, active sources.
-9. Chọn canonical point cho link bps/pps và security thresholds.
-10. Có rollback nếu export làm tăng tải thiết bị hoặc pipeline bottleneck.
+1. Place collectors geographically near sources with HA and network segmentation.
+2. Choose transport and encryption/management segmentation suited to device capabilities.
+3. Document source exporters/observation domains/template cache scope.
+4. Separate **raw, normalized, sampled, inferred/enriched** data.
+5. Specify timestamp formats, UTC normalization, clock sync, ingest time.
+6. Write parser tests for template refreshes, vendor IEs, IPv6, and malformed records.
+7. Define storage, indexing, retention, and role-based query access.
+8. Configure exporter/collector self-monitoring: drops, gaps, lag, active sources.
+9. Pick canonical points for link bps/pps and security thresholds.
+10. Prepare rollback if exports raise device load or bottleneck the pipeline.
 
-### Giai đoạn 3 — Lab/staging và canary
+### Phase 3 — Lab/Staging and Canary
 
-1. Dùng **synthetic traffic thuộc quyền** trên mạng lab.
-2. Xác nhận collector nhận đúng protocol/version/template/record fields.
-3. Xác nhận sFlow flow samples khác counter samples.
-4. So interface counters với flow totals trong cùng scope khi có thể.
-5. Kiểm tra active/inactive timeouts và expected export delay.
-6. Kiểm tra exporter restart, packet loss, template refresh, parser recovery.
-7. Thử IPv4/IPv6, TCP/UDP, DNS và tunnel scenarios.
-8. Đo sampling rate thực hoặc điều kiện dropped samples.
-9. Kiểm tra dữ liệu sFlow sample không vượt data-minimization policy.
-10. Đo ingestion/storage cost, query latency, backlog, CPU và disk.
-11. Chạy positive/negative test cho telemetry loss alerts.
-12. Review service ownership, false positive detections và incident paths.
+1. Use **authorized synthetic traffic** in the lab network.
+2. Confirm collector receives expected protocols/versions/templates/record fields.
+3. Verify sFlow flow samples stay distinct from counter samples.
+4. Compare interface counters against flow totals in the same scope where feasible.
+5. Check active/inactive timeouts and expected export delays.
+6. Test exporter restarts, packet loss, template refreshes, and parser recovery.
+7. Test IPv4/IPv6, TCP/UDP, DNS, and tunnel scenarios.
+8. Verify effective sampling rates and dropped-sample conditions.
+9. Confirm sFlow sample data stays within data-minimization policy.
+10. Measure ingestion/storage costs, query latency, backlog, CPU, and disk.
+11. Run positive/negative tests for telemetry loss alerts.
+12. Review service ownership, false-positive detections, and incident paths.
 
-### Giai đoạn 4 — Rollout production theo sóng
+### Phase 4 — Wave-Based Production Rollout
 
-1. Bắt đầu từ một interface/thiết bị noncritical có owner.
-2. Giám sát exporter CPU/memory, interface packet loss và collector queue.
-3. Thêm devices/ports theo capacity budget, không bật mọi interface cùng lúc.
-4. Đối chiếu throughput với interface counters/known traffic baseline.
-5. Không đổi sampling rate giữa chừng mà quên gắn version/time vào dữ liệu.
-6. Đảm bảo exporter identification không bị nhầm khi traffic qua NAT/gateway.
-7. Kiểm tra records từ thiết bị mới không bị decode theo template cũ.
-8. Mở rộng detection rules sau khi baseline đủ và có exceptions.
-9. Có change record và xác nhận quyền xem dữ liệu theo nhóm.
-10. Chỉ đánh dấu hoàn thành khi positive test, integrity và loss-monitoring đều đạt.
+1. Start with one noncritical interface/device with a clear owner.
+2. Monitor exporter CPU/memory, interface packet loss, and collector queues.
+3. Add devices/ports within capacity budgets rather than enabling all interfaces simultaneously.
+4. Cross-check throughput against interface counters/known traffic baselines.
+5. Never change sampling rates mid-stream without tagging version/time on the data.
+6. Ensure exporter identification isn't confused when traffic traverses NAT/gateways.
+7. Verify records from new devices are not decoded with stale templates.
+8. Expand detection rules only after baselines stabilize and exceptions exist.
+9. Record changes and verify team-scoped data permissions.
+10. Mark completion only when positive tests, integrity checks, and loss monitoring all pass.
 
-### Giai đoạn 5 — Vận hành và nâng cấp
+### Phase 5 — Operations and Upgrades
 
-- Review exporter coverage, template errors, collector lag và drop rate hằng ngày/tuần theo mục tiêu.
-- Diễn tập collector restart, exporter reboot, firmware upgrade và routing failover.
-- Audit vendor schema/IE changes sau update.
-- Kiểm tra IP allocation/NAT mapping retention để attribution không sai theo thời gian.
-- Theo dõi business traffic mùa vụ, backup jobs, patch schedules.
-- Quản lý permissions, certificate rotation và network export ACL.
-- Xóa stale exporters và thu hồi credentials/ports không còn dùng.
-- Re-run regression tests khi cloud/CNI/mesh/firmware đổi.
+- Review exporter coverage, template errors, collector lag, and drop rates daily/weekly per targets.
+- Drill collector restarts, exporter reboots, firmware upgrades, and routing failovers.
+- Audit vendor schema/IE changes after updates.
+- Verify IP allocation/NAT mapping retention so historical attribution stays accurate.
+- Track seasonal business traffic, backup jobs, and patch schedules.
+- Manage permissions, certificate rotations, and export network ACLs.
+- Remove stale exporters and revoke unused credentials/ports.
+- Re-run regression tests whenever cloud/CNI/mesh/firmware changes.
 
-## 32. Lab an toàn: quan sát dữ liệu và sức khỏe collector
+## 32. Safe Lab: Observing Data and Collector Health
 
-Các ví dụ bên dưới là **read-only** trên **collector/thiết bị/lab được cấp quyền**. Tên service/namespace/interfaces là minh họa; thay theo môi trường thật. Không mở listener ra Internet, không bật packet capture tùy tiện và không xuất raw telemetry ngoài hệ thống được phê duyệt.
+Examples below are **read-only** on **authorized collectors/devices/labs**. Service/namespace/interface names are illustrative; adapt to your real environment. Never open listeners to the Internet, enable arbitrary packet captures, or export raw telemetry outside authorized systems.
 
-### 32.1. Kiểm tra máy collector trên Linux
+### 32.1. Checking the Collector Host on Linux
 
 ~~~bash
-# Đọc đồng hồ UTC, hữu ích khi kiểm tra timestamp drift
+# Read UTC clock, useful for checking timestamp drift
 date -u
 
-# Xem UDP sockets/listeners, không sửa cấu hình
+# View UDP sockets/listeners without modifying config
 ss -lun
 
-# Đọc counters của interfaces được phép xem
+# Read counters of authorized interfaces
 ip -s link show
 
-# Đọc route table, không thay đổi
+# Read routing table without changes
 ip route show
 ip -6 route show
 ~~~
 
-Các lệnh trên **không chứng minh collector đang giải mã records**; chúng chỉ giúp xem host/network conditions. Để xác nhận NetFlow/IPFIX/sFlow cần xem logs, parser status, templates và ingestion metrics của collector cụ thể.
+These commands **do not prove the collector is decoding records**; they only inspect host/network conditions. Confirming NetFlow/IPFIX/sFlow operation requires inspecting the collector's logs, parser status, templates, and ingestion metrics.
 
-### 32.2. Một số cổng thường gặp
+### 32.2. Common Ports
 
-| Giao thức | Port thường thấy trong triển khai | Lưu ý |
+| Protocol | Ports Commonly Seen in Deployments | Notes |
 |---|---|---|
-| NetFlow v5/v9 qua UDP | 2055, 9995 hoặc cổng được cấu hình | Không có một port bắt buộc cho mọi thiết bị |
-| IPFIX | 4739 thường được dùng theo đăng ký giao thức, có các lựa chọn khác | Kiểm tra UDP/TCP/SCTP và bảo mật đúng vendor |
-| sFlow v5 | UDP/6343 thường gặp | Cần ACL, source validation và drop monitoring |
+| NetFlow v5/v9 over UDP | 2055, 9995, or configured port | No single mandatory port for all devices |
+| IPFIX | 4739 commonly used per protocol registration; alternatives exist | Verify UDP/TCP/SCTP and vendor security |
+| sFlow v5 | UDP/6343 common | Requires ACLs, source validation, and drop monitoring |
 
-**Không dùng port number đơn độc để xác định giao thức**: một listener UDP/2055 có thể nhận format khác; parser cần kiểm tra version/format. Nếu sản phẩm dùng cổng khác theo chính sách, phải ghi trong inventory.
+**Never identify protocols by port number alone**: a UDP/2055 listener can receive other formats; parsers must check version/format. If products use non-standard ports per policy, document them in inventory.
 
-### 32.3. Kiểm tra collector trên Kubernetes nếu được phép
+### 32.3. Checking Collectors on Kubernetes When Authorized
 
 ~~~bash
-# Tên namespace chỉ là ví dụ
+# Namespace name is illustrative only
 kubectl get pods -n network-observability -o wide
 
-# Tên Pod/containers minh họa, dùng đúng nguồn logs được cấp quyền
+# Pod/container names are illustrative; read only authorized logs
 kubectl logs -n network-observability flow-collector-lab-0 \
   --since=10m --tail=100
 
-# Đọc Services trong namespace collector
+# Read Services in the collector namespace
 kubectl get services -n network-observability
 ~~~
 
-Collector có thể không chạy trong Kubernetes; đừng suy không có Pod nghĩa không thu telemetry. Với sFlow packet samples có thể có dữ liệu nhạy cảm, **redact output trước khi ghi ticket**.
+Collectors may not run in Kubernetes; do not assume missing Pods mean no telemetry is collected. Because sFlow packet samples can contain sensitive data, **redact output before pasting into tickets**.
 
-### 32.4. Kiểm tra những counters đúng ý nghĩa
+### 32.4. Checking Meaningful Counters
 
-Một collector tốt nên có health metrics kiểu:
-- export packets/datagrams received.
-- records decoded by protocol/version.
-- missing template records.
-- sequence gap/reboot indicators.
-- sampling metadata known vs unknown.
-- malformed packets/parse errors.
-- dropped ingest queues, exporter not seen.
-- event-time vs received-at lag.
-- normalized records emitted/storage errors.
+A good collector exposes health metrics such as:
+- Export packets/datagrams received.
+- Records decoded by protocol/version.
+- Missing template records.
+- Sequence gap/reboot indicators.
+- Sampling metadata known vs. unknown.
+- Malformed packets/parse errors.
+- Dropped ingest queues, missing exporters.
+- Event-time vs. received-at lag.
+- Normalized records emitted / storage errors.
 
-**Tên metrics API cụ thể tùy phần mềm**. Không sử dụng URL/path “/metrics” tự bịa trên production collector mà chưa xem tài liệu/cấu hình được phê duyệt.
+**Exact metrics API names vary by software.** Never probe fabricated `/metrics` paths on production collectors without reading approved documentation/configuration.
 
-### 32.5. Test đối chiếu bằng nguồn độc lập
+### 32.5. Cross-Checking with an Independent Source
 
-Nếu một WAN interface counter tăng 1 GByte trong 1 phút nhưng NetFlow collector thấy ít hơn nhiều:
-1. Có export tất cả directions/flows không?
-2. Có sampling/packet counters semantics không?
-3. Flow timeouts khiến data xuất trễ?
-4. Có sFlow counter sample thay flow sample?
-5. Có duplicate hoặc missing templates/UDP loss?
-6. Có tính L2 framing, encapsulation và interface direction khác nhau?
-7. Collector có lọc records/traffic ngoài phạm vi query?
+If a WAN interface counter rises by 1 GByte in 1 minute while the NetFlow collector sees far less:
+1. Are all directions/flows exported?
+2. Are sampling or packet counter semantics involved?
+3. Are flow timeouts delaying exports?
+4. Are sFlow counter samples confused with flow samples?
+5. Are there duplicate or missing templates/UDP drops?
+6. Are L2 framing, encapsulation, and interface directions counted differently?
+7. Is the collector filtering records outside query scope?
 
-**Không ép chỉnh một hệ số nhân cho đến khi số trùng**; tìm lý do đo lường khác nhau.
+**Do not force an arbitrary multiplier until numbers match**; find why the measurements differ.
 
-## 33. Ma trận kiểm thử exporter, collector và dữ liệu
+## 33. Exporter, Collector, and Data Test Matrix
 
-Mỗi phép thử phải có **owner, lab/environment, exporter model/firmware, protocol/version, observation point/interface, sampler config, template version, timestamp, expected/actual và evidence**. Các phép thử network failure hoặc tải lớn chỉ chạy trong lab/staging hoặc production change window được duyệt.
+Every test must document **owner, lab/environment, exporter model/firmware, protocol/version, observation point/interface, sampler config, template version, timestamp, expected/actual, and evidence**. Network failure or heavy load tests belong only in labs/staging or approved production change windows.
 
-| ID | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| F01 | NetFlow v5 IPv4 record | Decode đúng fixed fields | Parsed 5-tuple/count |
-| F02 | NetFlow v5 gặp IPv6 traffic | Không tuyên bố IPv6 được bao phủ | Coverage inventory |
-| F03 | NetFlow v9 template trước data | Records decode đúng | Template cache status |
-| F04 | NetFlow v9 data đến trước template | Chưa decode/đánh dấu, không gán nhầm field | Unknown-template metric |
-| F05 | Template ID tái sử dụng schema khác sau restart | Không decode bằng template cũ | Session reset evidence |
-| F06 | IPFIX v10 template-based record | IE types/lengths đúng | Parser decode test |
-| F07 | IPFIX Options Template sampling info | Metadata gắn đúng period/source | Options state |
-| F08 | Enterprise-specific IPFIX IE | Giữ provenance, không bịa nghĩa field | IE mapping table |
-| F09 | IPFIX IPv6 src/dst | Lưu trọn 128-bit addresses | Normalized record |
-| F10 | IPFIX record có timestamps khác kiểu | Quy đổi UTC/đơn vị đúng | Before/after conversion |
-| F11 | sFlow v5 agent datagram | Nhận đúng agent/subagent/sequence | Datagram decode |
-| F12 | sFlow Flow Sample | Packet header + sampling rate được đọc đúng | Sample record |
-| F13 | sFlow Counter Sample | Counter delta dùng đúng cho throughput | Interface stats |
-| F14 | sFlow sampled header dài hơn dự kiến | Không lưu payload ngoài privacy policy | Redaction validation |
-| F15 | Sampling rate đổi trong lab | Weight/quality version theo thời gian | Config/event log |
-| F16 | Sampling unknown | Không tự gắn unsampled | Quality flag |
-| F17 | 1:1000 sampling flow rất nhỏ | Chấp nhận khả năng bị bỏ mẫu | Statistical check |
-| F18 | Interface counters wrap/reset | Không sinh bps âm hoặc spike giả | Counter reset test |
-| F19 | Active timeout long-lived connection | Có nhiều segments, không đếm thành sessions | Flow start/end metadata |
-| F20 | Inactive timeout short flow | Record xuất sau delay hợp lý | Timelines |
-| F21 | Exporter reboot | Sequence/time/template state phục hồi đúng | Reboot/reset logs |
-| F22 | UDP export loss trong lab | Loss indicators và alerts xuất hiện | Collector health |
-| F23 | Collector restart | Template/recovery đúng như thiết kế | Decoder health |
-| F24 | Collector HA failover | Không double count/mất source quá scope | HA evidence |
-| F25 | Malformed datagram từ synthetic source | Parser từ chối an toàn, không crash | Parser error logs |
-| F26 | Source exporter không được duyệt | ACL/auth chặn ingest | Firewall/auth verdict |
-| F27 | Exporter thiếu sync clock | Quality flag và timestamp handling | Clock monitoring |
-| F28 | sFlow/NetFlow port không theo mặc định | Parser phân loại theo format thực | Listener/version logs |
-| F29 | WAN ingress vs egress | Không cộng hai hướng cùng packet khi tính tổng | Observation mapping |
-| F30 | Một packet qua hai routers | Không double-count cùng traffic | Boundary selection |
-| F31 | ECMP split flows | Có coverage toàn bộ relevant paths | Exporter map |
-| F32 | SNAT pre/post | Correlate original/translated tuple theo log | NAT audit |
-| F33 | Proxy termination | Không nhầm hai TCP sessions thành một | Proxy correlation |
-| F34 | Asymmetric return path | Không kết luận no reply khi sensor chưa thấy | Routing/flow diff |
-| F35 | VXLAN outer-only sensor | Không tuyên bố thấy Pod inner 5-tuple | Overlay test |
-| F36 | VPN encrypted outer traffic | Chỉ kỳ vọng tunnel metadata ở outer tap | Tunnel placement |
-| F37 | IPv6 dual-stack egress | Có IPv6 data hoặc ghi rõ coverage gap | Flow schema |
-| F38 | Cloud VPC flow log ingest | Không mặc định tương đương IPFIX wire format | Provider schema mapping |
-| F39 | TCP/UDP traffic và ICMP | Decode protocol/ports/type đúng khả năng | Protocol test |
-| F40 | DNS query có flow record nhưng không có L7 | Không suy ra query hostname | DNS-log correlation |
-| F41 | Simulated port scanning trong lab | Detection theo baseline/quality, có false-positive review | Detections + firewall |
-| F42 | Authorized vulnerability scanner chạy | Có exception/identity để tránh báo sai | Change ticket |
-| F43 | Bulk outbound synthetic transfer | Volume anomaly có data confidence | Flow + app audit |
-| F44 | Ứng dụng legitimate backup | Không nhầm backup với exfil | Schedule + owner |
-| F45 | Data collected bằng sFlow samples | Confidence/uncertainty được hiển thị | Sampling stats |
-| F46 | High-cardinality enrichment labels | Budget và alerts bảo vệ metrics | Storage/TSDB health |
-| F47 | Collector ingest queue bị quá tải | Alert drops/lag, không mất âm thầm | Queue metrics |
-| F48 | Malformed/sensitive telemetry field | Redaction và access controls đúng | Sanitized log test |
+| F01 | NetFlow v5 IPv4 record | Fixed fields decoded accurately | Parsed 5-tuple/counts |
+| F02 | NetFlow v5 encounters IPv6 traffic | Does not claim IPv6 coverage | Coverage inventory |
+| F03 | NetFlow v9 template before data | Records decode properly | Template cache state |
+| F04 | NetFlow v9 data arrives before template | Marked undecoded, never misassigned fields | Unknown-template metric |
+| F05 | Template ID reused for new schema post-restart | Not decoded using old template | Session reset evidence |
+| F06 | IPFIX v10 template-based record | Accurate IE types/lengths | Parser decode test |
+| F07 | IPFIX Options Template sampling info | Metadata bound to right period/source | Options state |
+| F08 | Enterprise-specific IPFIX IE | Provenance kept, field meaning not guessed | IE mapping table |
+| F09 | IPFIX IPv6 src/dst | Full 128-bit addresses stored | Normalized record |
+| F10 | IPFIX record with varied timestamp types | Converted cleanly to UTC/units | Before/after conversion |
+| F11 | sFlow v5 agent datagram | Agent/subagent/sequence parsed | Datagram decode |
+| F12 | sFlow Flow Sample | Packet header + sampling rate read properly | Sample record |
+| F13 | sFlow Counter Sample | Counter deltas used properly for throughput | Interface stats |
+| F14 | sFlow sampled header longer than expected | Payload beyond privacy policy not stored | Redaction validation |
+| F15 | Sampling rate changed in lab | Weight/quality versioned over time | Config/event log |
+| F16 | Unknown sampling | Not auto-tagged unsampled | Quality flag |
+| F17 | 1:1000 sampling on tiny flow | Possibility of un-sampled miss accepted | Statistical check |
+| F18 | Interface counters wrap/reset | No negative bps or false spikes | Counter reset test |
+| F19 | Active timeout on long-lived connection | Multiple segments, not counted as sessions | Flow start/end metadata |
+| F20 | Inactive timeout on short flow | Record exported after reasonable delay | Timelines |
+| F21 | Exporter reboot | Sequence/time/template state recovers properly | Reboot/reset logs |
+| F22 | UDP export loss in lab | Loss indicators and alerts appear | Collector health |
+| F23 | Collector restart | Template recovery works as designed | Decoder health |
+| F24 | Collector HA failover | No double counting or out-of-scope source loss | HA evidence |
+| F25 | Malformed datagram from synthetic source | Parser rejects safely without crashing | Parser error logs |
+| F26 | Unapproved exporter source | ACL/auth blocks ingest | Firewall/auth verdict |
+| F27 | Exporter lacks clock sync | Quality flag and timestamp handling | Clock monitoring |
+| F28 | Non-default sFlow/NetFlow port | Parser classifies by actual format | Listener/version logs |
+| F29 | WAN ingress vs. egress | Both directions of same packet not summed into total | Observation mapping |
+| F30 | One packet traverses two routers | Traffic not double-counted | Boundary selection |
+| F31 | ECMP split flows | Coverage spans all relevant paths | Exporter map |
+| F32 | SNAT pre/post | Original/translated tuples correlated via logs | NAT audit |
+| F33 | Proxy termination | Two TCP sessions not conflated as one | Proxy correlation |
+| F34 | Asymmetric return path | No-reply not concluded when sensor lacks return view | Routing/flow diff |
+| F35 | VXLAN outer-only sensor | Does not claim inner Pod 5-tuple visibility | Overlay test |
+| F36 | Encrypted VPN outer traffic | Expects tunnel metadata only at outer tap | Tunnel placement |
+| F37 | IPv6 dual-stack egress | IPv6 data present or coverage gap logged | Flow schema |
+| F38 | Cloud VPC flow log ingest | Not assumed identical to IPFIX wire format | Provider schema mapping |
+| F39 | TCP/UDP traffic and ICMP | Protocol/ports/types decoded per capability | Protocol test |
+| F40 | DNS query has flow record but no L7 | Query hostname not fabricated | DNS-log correlation |
+| F41 | Simulated port scanning in lab | Baseline/quality detection with FP review | Detections + firewall |
+| F42 | Authorized vulnerability scanner runs | Exception/identity prevents false alert | Change ticket |
+| F43 | Bulk synthetic outbound transfer | Volume anomaly carries data confidence | Flow + app audit |
+| F44 | Legitimate application backup | Backup not confused with exfiltration | Schedule + owner |
+| F45 | Data from sFlow samples | Confidence/uncertainty displayed | Sampling stats |
+| F46 | High-cardinality enrichment labels | Budgets and alerts protect metrics | Storage/TSDB health |
+| F47 | Collector ingest queue overloaded | Alerts on drops/lag, never silent loss | Queue metrics |
+| F48 | Malformed/sensitive telemetry field | Redaction and access controls hold | Sanitized log test |
 | F49 | Multi-region DR flow export | Policy/schema/retention/security parity | Region comparison |
-| F50 | Restore historical IP→Pod mapping | Attribution theo thời điểm đúng | Inventory snapshot |
+| F50 | Restore historical IP→Pod mapping | Point-in-time attribution accurate | Inventory snapshot |
 
-### 33.1. PASS phải dựa trên chứng cứ
+### 33.1. PASS Must Be Evidence-Based
 
-Một test **không thể PASS** chỉ vì:
-- UDP socket mở nhưng không có valid data records.
-- Parser có records nhưng template chưa valid.
-- Thấy sFlow Flow Samples mà không xác minh sampling metadata.
-- Query không có flow tới management zone nhưng coverage thiếu exporter.
-- Flow total khác interface counter mà chưa kiểm tra scope.
-- Dữ liệu mất trong exporter/collector nhưng dashboard không cảnh báo.
-- Phát hiện fan-out bị ghi “attack confirmed” mà không có review.
+A test **cannot PASS** merely because:
+- The UDP socket is open without valid data records.
+- The parser sees records without valid templates.
+- sFlow Flow Samples appear without verifying sampling metadata.
+- Queries find zero flows to a management zone while exporter coverage is missing.
+- Flow totals differ from interface counters without scope verification.
+- Data drops inside the exporter/collector while dashboards fail to alert.
+- A fan-out detection is labeled "attack confirmed" without review.
 
-Đối với case có phép ước lượng sampling, ghi **confidence/assumptions** thay vì khẳng định measured exact.
+For sampling-based estimates, record **confidence/assumptions** rather than claiming exact measurements.
 
-## 34. Chẩn đoán lỗi thường gặp
+## 34. Common Fault Diagnosis
 
-### 34.1. Collector nhận UDP nhưng không có decoded flows
+### 34.1. Collector Receives UDP Yet Decodes Zero Flows
 
-**Khả năng:** protocol version khác, data packet đến khi chưa có template, parser không hỗ trợ IE, malformed datagram, thiết bị đang xuất sFlow vào NetFlow listener.
+**Possibilities:** protocol version mismatch, data packets arriving before templates, parser lacking IE support, malformed datagrams, or device sending sFlow to a NetFlow listener.
 
-**Kiểm tra:** exporter protocol/version, template cache, parser errors, received vs decoded counters, source addresses. Không đổi mọi devices sang một protocol trước khi xác minh.
+**Checks:** exporter protocol/version, template cache, parser errors, received vs. decoded counters, source addresses. Never switch all devices to one protocol before verifying.
 
-### 34.2. NetFlow v9/IPFIX đột nhiên có fields vô nghĩa
+### 34.2. NetFlow v9/IPFIX Suddenly Shows Nonsense Fields
 
-**Khả năng:** template ID reuse, exporter restart/firmware upgrade, vendor IE mapping sai hoặc parser cache stale.
+**Possibilities:** template ID reuse, exporter restart/firmware upgrade, wrong vendor IE mapping, or stale parser cache.
 
-**Kiểm tra:** template scope, session reset, schema/length, observed domain, exact firmware và raw record metadata trong hệ thống được phép. Không sửa dữ liệu bằng cách gán tên field đoán được.
+**Checks:** template scope, session resets, schema/lengths, observed domains, exact firmware, and raw record metadata in an authorized system. Never "fix" data by guessing field names.
 
-### 34.3. sFlow top talkers biến động mạnh
+### 34.3. sFlow Top Talkers Fluctuate Wildly
 
-**Khả năng:** sample size nhỏ, heavy-tail traffic, sampling ratio thay đổi hoặc sampler bị drop.
+**Possibilities:** small sample size, heavy-tailed traffic, sampling ratio change, or sampler drops.
 
-**Kiểm tra:** sample counts/rate/pool, confidence, interface counters và window dài hơn. Không hạ alerts threshold dựa trên một sample ngẫu nhiên.
+**Checks:** sample counts/rates/pools, confidence, interface counters, and longer windows. Never lower alert thresholds based on a single random sample.
 
-### 34.4. Interface bps cao nhưng flow bytes thấp
+### 34.4. High Interface bps Yet Low Flow Bytes
 
-**Khả năng:** partial interface coverage, sampled NetFlow, active flow export delay, IP vs Ethernet byte accounting, UDP loss hoặc double-filter query.
+**Possibilities:** partial interface coverage, sampled NetFlow, active flow export delay, IP vs. Ethernet byte accounting, UDP loss, or double-filtered queries.
 
-**Kiểm tra:** counter semantics, directions, exporter timeouts, sample rate, parse health và time window. Đừng tự nhân một hệ số cố định.
+**Checks:** counter semantics, directions, exporter timeouts, sample rates, parse health, and time windows. Never multiply by an arbitrary constant.
 
-### 34.5. Flow hiển thị toàn NAT gateway IP
+### 34.5. Flows Show Only the NAT Gateway IP
 
-**Khả năng:** observation point nằm sau SNAT. Cần pre-NAT exporter, NAT mapping logs hoặc authenticated proxy/app source metadata; không quy một IP public cho một user duy nhất.
+**Possibilities:** observation point sits post-SNAT. Use a pre-NAT exporter, NAT mapping logs, or authenticated proxy/app source metadata; never attribute a public IP to a single user.
 
-### 34.6. Có only one-way flow records
+### 34.6. Only One-Way Flow Records Appear
 
-**Khả năng:** asymmetric routing, return path qua sensor khác, direction filter, firewall drop hoặc exporter không quan sát reverse traffic.
+**Possibilities:** asymmetric routing, return path traversing another sensor, direction filters, firewall drops, or exporter not observing reverse traffic.
 
-**Kiểm tra:** interface/direction map, routes/NAT, firewall event logs và sensor coverage; không kết luận remote server không phản hồi chỉ từ một router.
+**Checks:** interface/direction maps, routes/NAT, firewall event logs, and sensor coverage; never conclude a remote server is unresponsive from one router alone.
 
-### 34.7. IPv6 không xuất hiện
+### 34.7. IPv6 Does Not Appear
 
-**Khả năng:** dùng NetFlow v5, exporter không bật IPv6 template, interface thiếu coverage, collector schema không có IPv6 field hoặc query chỉ lọc IPv4.
+**Possibilities:** using NetFlow v5, exporter lacks IPv6 template enabled, missing interface coverage, collector schema lacks IPv6 fields, or query filters IPv4 only.
 
-**Kiểm tra:** vendor feature/version, observation point, parser and database address-family support. Không khẳng định IPv6 traffic vắng mặt.
+**Checks:** vendor features/versions, observation points, parser and database address-family support. Never assert IPv6 traffic is absent.
 
-### 34.8. Dữ liệu xuất hiện chậm 10 phút
+### 34.8. Data Appears 10 Minutes Late
 
-**Khả năng:** active/inactive timeout, exporter queue, collector ingestion lag, storage indexing hoặc clock skew.
+**Possibilities:** active/inactive timeouts, exporter queues, collector ingestion lag, storage indexing, or clock skew.
 
-**Kiểm tra:** firstSeen/lastSeen, exportTime, receivedAt, backend visibleAt; phân biệt source delay và processing lag.
+**Checks:** `firstSeen`/`lastSeen`, `exportTime`, `receivedAt`, backend `visibleAt`; separate source delay from processing lag.
 
-### 34.9. Bị double-count traffic sau khi thêm router
+### 34.9. Traffic Double-Counted After Adding a Router
 
-**Khả năng:** sensors ở hai hops đều thấy cùng packet/flow, ECMP topology mapping sai hoặc HA duplicate export.
+**Possibilities:** sensors at two hops seeing the same packets/flows, mis-mapped ECMP topology, or HA duplicate exports.
 
-**Kiểm tra:** exporter, interface direction, flow tuples/timestamps, chosen boundary và dedupe strategy có provenance. Không tự xóa một trong hai sources nếu cần cho security investigations.
+**Checks:** exporters, interface directions, flow tuples/timestamps, chosen boundaries, and provenance-preserving deduplication strategies. Never delete one source blindly if both are needed for security investigations.
 
-### 34.10. Collector restart khiến nhiều records không decode được
+### 34.10. Collector Restart Leaves Many Records Undecodable
 
-**Khả năng:** templates chưa được refresh, transport session context khác hoặc Options metadata mất.
+**Possibilities:** templates not yet refreshed, different transport session context, or lost Options metadata.
 
-**Kiểm tra:** template refresh cycle, unknown-template metrics, exporter restart behavior và collector recovery. Không cố decode record cũ với arbitrary template mới.
+**Checks:** template refresh cycles, unknown-template metrics, exporter restart behavior, and collector recovery. Never force-decode old records with an arbitrary new template.
 
-### 34.11. SIEM báo port scan từ monitoring server
+### 34.11. SIEM Reports Port Scan from Monitoring Server
 
-**Khả năng:** vulnerability scan/asset inventory hợp lệ hoặc deployment automation. Kiểm tra identity, change ticket, host role, window và scan destinations; giảm false positives có kiểm soát, không tắt toàn bộ rule.
+**Possibilities:** legitimate vulnerability scanning/asset inventory or deployment automation. Verify identity, change tickets, host roles, windows, and scan targets; tune false positives carefully without disabling the whole rule.
 
-### 34.12. Nghi C2 beacon nhưng record intervals không đều
+### 34.12. Suspected C2 Beacon Yet Record Intervals Are Irregular
 
-**Khả năng:** exporter active/inactive timeouts, sampling, long-lived connections, network retry, SIEM aggregation hoặc clock skew.
+**Possibilities:** exporter active/inactive timeouts, sampling, long-lived connections, network retries, SIEM aggregation, or clock skew.
 
-**Kiểm tra:** app/EDR/DNS/proxy logs, raw first/last timestamps, exporter timeouts và sampling data. Không gán C2 chỉ từ chu kỳ suy đoán.
+**Checks:** app/EDR/DNS/proxy logs, raw first/last timestamps, exporter timeouts, and sampling data. Never label C2 from guessed periodicity alone.
 
-### 34.13. Nghi sFlow chứa dữ liệu nhạy cảm
+### 34.13. Suspected Sensitive Data in sFlow
 
-**Khả năng:** sampled packet header length bao gồm L7 payload ở một số packets. Thu hẹp access, phân loại dữ liệu, giảm header size/recorded fields theo policy và kiểm tra pipeline/storage/backup copies. Không chia sẻ raw samples để debug ngoài scope.
+**Possibilities:** sampled packet header length captures L7 payloads in some packets. Restrict access, classify data, shorten header sizes/recorded fields per policy, and inspect pipeline/storage/backup copies. Never share raw samples outside authorized scope for debugging.
 
-### 34.14. UDP drops tăng khi traffic spike
+### 34.14. UDP Drops Rise During Traffic Spikes
 
-**Khả năng:** NIC kernel receive buffer, collector queue, CPU parser, route congestion, exporter burst. So exporter vs receiver counters, dropped packets, storage lag và resource usage. Dùng capacity scaling/rate budgeting/segmentation; không coi 100% records received chỉ vì exporter healthy.
+**Possibilities:** NIC kernel receive buffers, collector queues, parser CPU, route congestion, or exporter bursts. Compare exporter vs. receiver counters, dropped packets, storage lag, and resource usage. Apply capacity scaling/rate budgeting/segmentation; never assume 100% receipt just because exporters are healthy.
 
-## 35. Tình huống thực tế và phân tích
+## 35. Real-World Scenarios and Analysis
 
-### Tình huống A — NetFlow v5 không hiển thị kết nối IPv6
+### Scenario A — NetFlow v5 Misses IPv6 Connections
 
-Hệ thống dual-stack cho IPv6 outbound, nhưng collector chỉ có IPv4 v5 records.
+A dual-stack system allows IPv6 outbound traffic, yet the collector holds only IPv4 v5 records.
 
-**Phân tích:** fixed v5 record truyền thống không chứa IPv6. Cần v9/IPFIX hoặc sensor khác có IPv6 support, cùng query/storage schema. Không gọi đây là IPv6 deny.
+**Analysis:** traditional fixed v5 records lack IPv6. Use v9/IPFIX or another IPv6-capable sensor, plus updated query/storage schemas. Never call this an IPv6 deny.
 
-### Tình huống B — Parser nhận Template ID 300 nhưng giải mã sai
+### Scenario B — Parser Receives Template ID 300 Yet Decodes Incorrectly
 
-Một firewall reboot và reuse Template ID 300 cho record layout mới.
+A firewall reboots and reuses Template ID 300 for a new record layout.
 
-**Phân tích:** template cache phải gắn exporter/session/observation domain/time, invalidate/refresh đúng. Không dùng ID 300 như global schema.
+**Analysis:** template caches must be keyed by exporter/session/observation domain/time and invalidated/refreshed cleanly. Never treat ID 300 as a global schema.
 
-### Tình huống C — sFlow 1:1000 không thấy traffic scan nhỏ
+### Scenario C — sFlow 1:1000 Misses Small Scan Traffic
 
-Có 30 packets trong lab scan, collector không ghi sample.
+A lab scan sends 30 packets, and the collector records zero samples.
 
-**Phân tích:** sampling có khả năng bỏ sót rất cao. Dùng firewall events/IDS/unsampled flow logs khi cần chứng minh truy cập; sFlow samples phù hợp thống kê heavy traffic hơn.
+**Analysis:** sampling has a high probability of missing short flows. Use firewall events/IDS/unsampled flow logs when access proof is required; sFlow samples fit heavy-traffic statistics better.
 
-### Tình huống D — sFlow Flow Samples và Counter Samples cho ra volume khác
+### Scenario D — sFlow Flow Samples and Counter Samples Show Different Volumes
 
-Interface counter tăng nhiều nhưng chỉ vài sampled packets.
+Interface counters rise sharply while only a few packets are sampled.
 
-**Phân tích:** counter có thể đo tổng traffic; flow samples chỉ là mẫu. Không lấy số sample thô so trực tiếp octets tổng, cần đúng sample weights và byte accounting.
+**Analysis:** counters measure total traffic; flow samples are just samples. Never compare raw sample counts directly against total octets without proper sample weights and byte accounting.
 
-### Tình huống E — Một backup dài tạo 12 flow records
+### Scenario E — A Long Backup Generates 12 Flow Records
 
-Một long-lived transfer xuất mỗi active timeout, SIEM tưởng 12 sessions độc lập.
+A long-lived transfer exports on every active timeout, and the SIEM thinks 12 separate sessions occurred.
 
-**Phân tích:** segmentation theo timeout, không nhất thiết có 12 TCP handshakes. Dùng flowStart/End, TCP flags theo semantics, session correlation và application logs.
+**Analysis:** timeout segmentation, not necessarily 12 TCP handshakes. Inspect `flowStart`/`End`, TCP flags per semantics, session correlation, and application logs.
 
-### Tình huống F — Sau chuyển collector, flow records biến mất 5 phút
+### Scenario F — After Collector Migration, Flow Records Vanish for 5 Minutes
 
-IPFIX UDP data đến nhưng template mới chưa được nhận.
+IPFIX UDP data arrives, yet new templates have not been received.
 
-**Phân tích:** xem template refresh, session cache, unknown-template counts và exporter config. Không ép parser dùng stale template.
+**Analysis:** check template refreshes, session caches, unknown-template counts, and exporter config. Never force parsers to use stale templates.
 
-### Tình huống G — Public IP chỉ ra “một máy xuất dữ liệu”
+### Scenario G — Public IP Points to "One Exfiltrating Host"
 
-WAN edge thấy source 203.0.113.10 gửi nhiều bytes nhưng đó là shared SNAT.
+The WAN edge sees `203.0.113.10` sending many bytes, yet it is a shared SNAT.
 
-**Phân tích:** cần NAT translation log, time window, pre-NAT flow, workload identity; không quy kết cả hành vi cho một cá nhân.
+**Analysis:** NAT translation logs, time windows, pre-NAT flows, and workload identities are needed; never blame an entire shared SNAT behavior on one individual.
 
-### Tình huống H — Một link 10 Gbps có microburst mất gói
+### Scenario H — A 10 Gbps Link Experiences Microburst Packet Loss
 
-Biểu đồ NetFlow 1 phút bình thường nhưng switch queue drop tăng.
+1-minute NetFlow charts look normal while switch queue drops climb.
 
-**Phân tích:** flow timeout/aggregation che burst; dùng high-frequency interface/queue counters và device telemetry. Không phủ nhận microburst vì bps trung bình thấp.
+**Analysis:** flow timeouts/aggregation mask bursts; check high-frequency interface/queue counters and device telemetry. Never deny microbursts because 1-minute bps is low.
 
-### Tình huống I — Trong VXLAN chỉ thấy UDP/4789
+### Scenario I — Only UDP/4789 Visible in VXLAN
 
-Core switch exporter thấy node-to-node tunnels, không thấy Pod inner IPs.
+Core switch exporters see node-to-node tunnels without inner Pod IPs.
 
-**Phân tích:** sensor nằm underlay. Cần CNI/host inner flow telemetry hoặc overlay metadata được phép; không gán toàn tunnel cho một app.
+**Analysis:** the sensor sits on the underlay. Use authorized CNI/host inner flow telemetry or overlay metadata; never attribute an entire tunnel to a single app.
 
-### Tình huống J — NetworkPolicy deny nhưng collector vẫn thấy attempt
+### Scenario J — NetworkPolicy Denies Yet Collector Still Sees Attempts
 
-CNI/firewall log có deny event, flow collector ở điểm trước enforcement có packets.
+CNI/firewall logs show deny events, while an upstream flow collector sees packets.
 
-**Phân tích:** “flow observed” không tương đương “connection thành công”. Xác định observation placement và phối hợp deny/allow logs, TCP state.
+**Analysis:** "flow observed" does not equal "connection succeeded." Determine sensor placement and combine deny/allow logs with TCP state.
 
-### Tình huống K — Top talker IP chuyển sang máy khác
+### Scenario K — Top Talker IP Shifts to Another Machine
 
-Một Pod IP được tái sử dụng sau rescheduling và dashboard hiện source owner sai.
+A Pod IP is reused after rescheduling, and dashboards show the wrong source owner.
 
-**Phân tích:** enrichment phải dựa **Pod UID/CMDB allocation tại timestamp**, không map hiện tại. Cần lưu lịch sử và confidence.
+**Analysis:** enrichment must use **Pod UID/CMDB allocation at timestamp**, not current maps. Store history and confidence.
 
-### Tình huống L — SIEM báo C2 vì kết nối 60 giây
+### Scenario L — SIEM Alerts C2 Due to 60-Second Connections
 
-Một application heartbeat tới approved telemetry endpoint mỗi 60 giây.
+An application sends a heartbeat to an approved telemetry endpoint every 60 seconds.
 
-**Phân tích:** periodicity là tín hiệu, không kết luận. So owner, schedule, DNS/proxy/TLS và EDR; threshold và exception có review.
+**Analysis:** periodicity is a signal, not a verdict. Check owners, schedules, DNS/proxy/TLS, and EDR; tune thresholds and exceptions with review.
 
-### Tình huống M — Báo cáo exfil chỉ dựa outbound bytes
+### Scenario M — Exfil Alert Based Solely on Outbound Bytes
 
-Một service backup gửi 100 GB theo lịch tới approved region, SIEM gắn severity critical.
+A backup service sends 100 GB on schedule to an approved region, and the SIEM marks it critical.
 
-**Phân tích:** flow volume chưa là exfil. Kiểm tra data classification, backup contract, app audit, IAM, time pattern và DLP. Không tắt rule, hãy bổ sung business context.
+**Analysis:** flow volume alone is not exfiltration. Inspect data classification, backup contracts, app audits, IAM, timing patterns, and DLP. Do not disable the rule; add business context.
 
-### Tình huống N — Multiple exporters cộng thành throughput gấp ba
+### Scenario N — Multiple Exporters Triple-Count Throughput
 
-Traffic Internet đi qua top-of-rack, core, WAN edge, mỗi thiết bị export cùng flow.
+Internet traffic traverses top-of-rack, core, and WAN edge switches, each exporting the same flow.
 
-**Phân tích:** chọn canonical observation boundary hoặc có dedup/correlation đúng; không tổng mọi record theo five-tuple.
+**Analysis:** select a canonical observation boundary or apply proper deduplication/correlation; never blindly sum all records by 5-tuple.
 
-### Tình huống O — IPFIX decoded thành công nhưng sample rate unknown
+### Scenario O — IPFIX Decodes Successfully Yet Sample Rate Is Unknown
 
-Exporter bật packet sampling, nhưng collector không ingest Options metadata.
+An exporter enables packet sampling, yet the collector does not ingest Options metadata.
 
-**Phân tích:** không coi byteCount là exact; lấy/đảm bảo selection metadata đúng version và ghi quality unknown cho giai đoạn thiếu. Không tự nhân rate lần hai.
+**Analysis:** do not treat `byteCount` as exact; ingest version-appropriate selection metadata and flag missing periods as quality unknown. Never multiply rates twice.
 
-### Tình huống P — Collector đang up nhưng storage chậm 20 phút
+### Scenario P — Collector Is Up Yet Storage Lags by 20 Minutes
 
-Dashboard gần hiện tại chỉ có ít traffic, network team tưởng egress giảm.
+Near-real-time dashboards show little traffic, leading the network team to think egress dropped.
 
-**Phân tích:** theo dõi receivedAt, storage lag, record delivery/drop metrics và interface counters độc lập. Cần alert telemetry freshness.
+**Analysis:** track `receivedAt`, storage lag, record delivery/drop metrics, and independent interface counters. Alert on telemetry freshness.
 
-### Tình huống Q — Môi trường dùng sFlow captured header dài
+### Scenario Q — Environment Captures Long sFlow Headers
 
-Security team lưu sample headers dài, vô tình chứa một số bytes nội dung ứng dụng.
+The security team retains long sample headers, inadvertently capturing bytes of application content.
 
-**Phân tích:** data governance và privacy incident. Giới hạn header length, redaction, access/retention, kiểm tra bản sao storage, không tự xem packet samples là metadata vô hại.
+**Analysis:** this is a data governance and privacy incident. Restrict header lengths, redact, tighten access/retention, check storage copies, and never assume packet samples are harmless metadata.
 
-### Tình huống R — Disaster recovery đổi routing và mất một hướng flow
+### Scenario R — Disaster Recovery Changes Routing and Loses One Flow Direction
 
-Sau failover, outbound qua router B còn inbound đi router A; chỉ một exporter được bật.
+After failover, outbound goes via router B while inbound returns via router A; only one exporter is active.
 
-**Phân tích:** asymmetric routing và coverage drift. Kiểm tra route map, exporter inventory và HA telemetry parity; không gán no response.
+**Analysis:** asymmetric routing and coverage drift. Audit route maps, exporter inventory, and HA telemetry parity; never misclassify as no response.
 
-## 36. Runbook khi telemetry bất thường hoặc nghi sự cố mạng
+## 36. Runbook for Telemetry Anomalies or Suspected Network Incidents
 
-### Giai đoạn A — Xác minh độ tin cậy dữ liệu
+### Phase A — Verify Data Reliability
 
-1. Xác định **time window UTC, exporter(s), observation domain, interface và direction**.
-2. Kiểm tra exporter liveness, collector received/decoded/dropped và template state.
-3. Xác định NetFlow v5/v9, IPFIX hay sFlow, record type và sampling settings.
-4. Kiểm tra counters đã raw hay scaled; có duplicate observation points không.
-5. Kiểm tra active/inactive timeouts, exporter clock và ingest lag.
-6. So với interface counters hoặc log nguồn độc lập.
-7. Đánh dấu data-quality caveats trước khi dùng để ra quyết định.
+1. Identify **UTC time window, exporter(s), observation domain, interface, and direction**.
+2. Check exporter liveness, collector received/decoded/dropped counts, and template state.
+3. Identify NetFlow v5/v9, IPFIX, or sFlow, record types, and sampling settings.
+4. Check whether counters are raw or scaled, and whether duplicate observation points exist.
+5. Check active/inactive timeouts, exporter clocks, and ingest lag.
+6. Compare against interface counters or independent log sources.
+7. Document data-quality caveats before making decisions.
 
-### Giai đoạn B — Khoanh vùng lưu lượng
+### Phase B — Scope the Traffic
 
-1. Xác định source/destination tuples và environment/zone.
-2. Kiểm tra IPv4/IPv6, NAT, VPN, overlay, asymmetric routes.
-3. Enrich theo asset/workload identity **ở đúng timestamp**.
-4. Liên kết DNS answers và proxy/firewall decisions nếu có.
-5. Đối chiếu với application, cloud IAM/endpoint và endpoint/EDR logs.
-6. Phân biệt traffic mới, sanctioned maintenance, backup và unapproved activity.
-7. Đánh giá confidentiality/integrity/availability impacts, không suy từ flow volume đơn độc.
+1. Identify source/destination tuples and environments/zones.
+2. Check IPv4/IPv6, NAT, VPN, overlays, and asymmetric routes.
+3. Enrich with asset/workload identity **at the exact timestamp**.
+4. Link DNS answers and proxy/firewall decisions where available.
+5. Cross-check application, cloud IAM/endpoint, and endpoint/EDR logs.
+6. Distinguish new traffic, sanctioned maintenance, backups, and unapproved activity.
+7. Assess confidentiality/integrity/availability impacts without inferring from flow volume alone.
 
-### Giai đoạn C — Ứng phó theo rủi ro
+### Phase C — Respond by Risk
 
-- **Nghi scan/lateral movement:** kiểm tra firewall segmentation và nguồn identity, dùng incident-approved containment có chọn lọc.
-- **Nghi exfil:** kiểm tra data access, DLP, resource IAM/token scope và approved SaaS destination; hạn chế export permissions theo playbook.
-- **Nghi DDoS:** đối chiếu line-rate counters, device drops và ISP/LB, kích hoạt mitigation được phê duyệt nếu cần.
-- **Mất telemetry:** khôi phục exporter/template/collector path, bật loss alerts, dùng nguồn độc lập tạm thời.
-- **Parser/config drift:** rollback schema/firmware exporter nếu approved, tránh decode sai silent.
-- **Privacy risk:** giới hạn quyền, ngăn thu thêm thông tin nhạy cảm và phối hợp data-incident process.
+- **Suspected scan/lateral movement:** inspect firewall segmentation and source identity; apply selective IR-approved containment.
+- **Suspected exfil:** inspect data access, DLP, resource IAM/token scopes, and approved SaaS destinations; restrict export permissions per playbook.
+- **Suspected DDoS:** cross-check line-rate counters, device drops, and ISP/LB; trigger approved mitigation if needed.
+- **Telemetry loss:** restore exporter/template/collector paths, enable loss alerts, and rely temporarily on independent sources.
+- **Parser/config drift:** roll back exporter schemas/firmware if approved; avoid silent misdecoding.
+- **Privacy risk:** tighten permissions, stop excessive sensitive collection, and engage data-incident processes.
 
-### Giai đoạn D — Phục hồi và nghiệm thu
+### Phase D — Recovery and Acceptance
 
-1. Test legitimate traffic và security deny paths trong lab/change window.
-2. Xác minh exporter/collector metrics hồi phục; không còn template errors bất thường.
-3. So volume với interface counters theo accounting scope.
-4. Xác minh sampling metadata và quality flags, không còn unknown ngoài phần được chấp nhận.
-5. Xác minh multi-device, IPv6, NAT và DR coverage.
-6. Kiểm tra dashboards/alerts theo baseline và false-positive handling.
-7. Xem lưu lượng còn hoạt động nhưng vẫn có security controls/segmentation đúng.
-8. Ghi recovery timeline, artifacts được redact và owner.
+1. Test legitimate traffic and security deny paths in lab/change windows.
+2. Confirm exporter/collector metrics recover with zero abnormal template errors.
+3. Reconcile volumes against interface counters within accounting scope.
+4. Confirm sampling metadata and quality flags, eliminating unaccepted unknowns.
+5. Verify multi-device, IPv6, NAT, and DR coverage.
+6. Review dashboards/alerts against baselines and false-positive handling.
+7. Confirm traffic continues flowing while security controls/segmentation remain intact.
+8. Document recovery timeline, redacted artifacts, and owners.
 
-### Giai đoạn E — Hậu kiểm
+### Phase E — Postmortem
 
-- Root cause thuộc exporter, collector, template, transport, topology hay detection logic?
-- Dữ liệu đã thiếu trong khoảng nào và quyết định nào bị ảnh hưởng?
-- Có nhầm sampled flow với unsampled counters không?
-- Có data leakage qua sampled packet headers hoặc query access không?
-- Cần thay đổi sampling/timeouts, parser tests, coverage map hay storage schema gì?
-- Ai sở hữu remediation, deadline và kiểm thử hồi quy?
-- Có cần thông báo incident theo quy trình tổ chức không?
+- Was the root cause exporter, collector, template, transport, topology, or detection logic?
+- Over what window was data missing, and which decisions were affected?
+- Were sampled flows confused with unsampled counters?
+- Did sampled packet headers or query access leak data?
+- What changes are needed for sampling/timeouts, parser tests, coverage maps, or storage schemas?
+- Who owns remediation, deadlines, and regression tests?
+- Is incident notification required under organizational policy?
 
-**Không tuyên bố điều tra hoàn tất chỉ vì dashboard sáng xanh**. Cần có đủ **provenance, quality, correlation và negative tests** để chứng minh luồng được phép/không được phép theo kiến trúc.
+**Never declare an investigation complete just because dashboards are green.** You need **provenance, quality, correlation, and negative tests** proving allowed/forbidden flows match architecture.
 
-## 37. Những sai lầm thường gặp
+## 37. Common Mistakes
 
-1. **Coi NetFlow/IPFIX/sFlow là full PCAP.** Flow records không chứa toàn bộ packets.
-2. **Coi sFlow Flow Sample là NetFlow cache record.** Cách đo khác nhau.
-3. **Coi sample count là total packets.** Phải có phương pháp ước lượng phù hợp.
-4. **Nhân sampling rate hai lần.** Có exporter đã scale counters.
-5. **Coi sampling metadata không có nghĩa unsampled.** Thiếu dữ liệu phải đánh dấu unknown.
-6. **Bỏ sFlow Counter Samples khi tính link utilization.** Packet samples không thay interface counters.
-7. **Tin 1:1000 sample thấy mọi short flow.** Long tail dễ bị bỏ.
-8. **Nhân số flow records với N để ra số sessions.** Không tương đương packet sampling.
-9. **Dùng NetFlow v5 để kết luận IPv6 không có traffic.** v5 fixed record không chứa IPv6.
-10. **Coi NetFlow v9 là IPFIX chỉ khác port.** Template/schema/protocol khác nhau.
-11. **Cache Template ID không kèm exporter/context.** Decode nhầm.
-12. **Không xử lý exporter restart/template reuse.** Schema corruption.
-13. **Gán nghĩa ngẫu nhiên cho vendor enterprise IE.** Sai phân tích.
-14. **Coi UDP export có delivery guaranteed.** Có packet loss/reordering.
-15. **Bỏ qua collector dropped records/queue.** Mất visibility.
-16. **Diễn giải sequence gap không theo protocol.** Không chứng minh loss count.
-17. **Coi flow end là TCP connection end.** Active timeout có thể cắt long flow.
-18. **Coi TCP flags aggregate thể hiện handshake đầy đủ.** Không có packet order.
-19. **Nhầm flow count với request count.** HTTP keep-alive/retries/proxy làm khác.
-20. **Không phân biệt observation point và direction.** Tính sai volume.
-21. **Cộng nhiều exporters cùng thấy một packet.** Double counting.
-22. **Bỏ qua ECMP/asymmetric routing.** Thiếu một hướng.
-23. **Coi SNAT public IP là user identity.** NAT nhiều nguồn.
-24. **Bỏ IP allocation history/Pod UID.** Attribution sai khi IP reuse.
-25. **Tin reverse DNS là hostname đã được client yêu cầu.** Shared IP/CDN.
-26. **Không xét outer/inner tunnel headers.** Overlay attribution sai.
-27. **Coi encrypted VPN flow cung cấp inner endpoints.** Tùy sensor placement.
-28. **Gộp IPv4 và IPv6 mà cắt IPv6 address.** Mất định danh/coverage.
-29. **Không map ifIndex/VRF theo phiên bản.** Interface attribution drift.
-30. **So Ethernet counter với IP octets như cùng định nghĩa.** Accounting khác.
-31. **Phát hiện DDoS chỉ bằng bps trung bình 1 phút.** Bỏ microbursts.
-32. **Tuyên bố C2 chỉ vì kết nối định kỳ.** Cần baseline/EDR/DNS context.
-33. **Tuyên bố exfil chỉ vì outbound bytes lớn.** Backup/CDN hợp lệ có thể giống.
-34. **Coi absence of flow là deny thành công.** Exporter/sampling có thể thiếu.
-35. **Coi có flow nghĩa connection thành công.** Sensor có thể ở trước firewall deny.
-36. **Không phân biệt source/destination zones.** Làm lệch lateral movement rules.
-37. **Không bảo vệ ingest UDP.** Có thể spoof exporter hoặc DoS collector.
-38. **Không mã hóa flow data khi qua mạng không tin cậy.** Lộ topology.
-39. **Coi sFlow sampled headers luôn chỉ chứa metadata.** Có thể lộ payload.
-40. **Cho mọi developer truy vấn toàn flow logs.** Privacy và tenant access risk.
-41. **Không có retention/data classification.** Lưu quá nhiều dữ liệu nhạy cảm.
-42. **Đưa mọi 5-tuple vào Prometheus labels.** Cardinality explosion.
-43. **Không tách raw/enriched/inferred fields.** Biến suy đoán thành fact.
-44. **Không theo dõi telemetry freshness.** Dashboard rỗng có thể do lag.
-45. **Không thử failover/firmware schema changes.** Pipeline hỏng âm thầm.
-46. **Chỉ làm positive tests và bỏ parser failure tests.** Không biết khi nào dữ liệu sai.
-47. **Không ghi thời điểm/tham số sampling thay đổi.** So sánh lịch sử sai.
-48. **Đồng nhất IPFIX với IDS/IPS.** Telemetry không mặc định chặn tấn công.
+1. **Treating NetFlow/IPFIX/sFlow as full PCAP.** Flow records do not hold all packets.
+2. **Treating an sFlow Flow Sample as a NetFlow cache record.** Measurement models differ.
+3. **Treating sample counts as total packets.** Proper estimation methods are required.
+4. **Multiplying sampling rates twice.** Some exporters pre-scale counters.
+5. **Assuming absent sampling metadata means unsampled.** Mark missing metadata as unknown.
+6. **Ignoring sFlow Counter Samples when measuring link utilization.** Packet samples do not replace interface counters.
+7. **Trusting 1:1000 sampling to see every short flow.** Long tails are easily missed.
+8. **Multiplying flow record counts by N to estimate session counts.** Not equivalent to packet sampling.
+9. **Using NetFlow v5 to conclude zero IPv6 traffic exists.** v5 fixed records lack IPv6.
+10. **Assuming NetFlow v9 equals IPFIX on a different port.** Templates, schemas, and protocols differ.
+11. **Caching Template IDs without exporter/context.** Causes misdecoding.
+12. **Failing to handle exporter restarts/template reuse.** Corrupts schemas.
+13. **Assigning guessed meanings to vendor enterprise IEs.** Corrupts analysis.
+14. **Assuming UDP export guarantees delivery.** Packet loss and reordering occur.
+15. **Ignoring collector dropped records/queues.** Causes invisible blind spots.
+16. **Interpreting sequence gaps without protocol semantics.** Does not directly prove exact loss counts.
+17. **Assuming flow end equals TCP connection end.** Active timeouts split long flows.
+18. **Assuming aggregated TCP flags show a complete handshake.** Packet order is lost.
+19. **Confusing flow counts with request counts.** HTTP keep-alive, retries, and proxies diverge.
+20. **Ignoring observation point and direction.** Breaks volume calculations.
+21. **Summing multiple exporters observing the same packet.** Double-counts traffic.
+22. **Ignoring ECMP/asymmetric routing.** Misses one direction.
+23. **Treating SNAT public IP as user identity.** Multiple sources share NAT.
+24. **Ignoring IP allocation history/Pod UIDs.** Misattributes reused IPs.
+25. **Trusting reverse DNS as client-requested hostname.** Shared IPs/CDNs break 1:1 mapping.
+26. **Ignoring outer/inner tunnel headers.** Breaks overlay attribution.
+27. **Assuming encrypted VPN flows reveal inner endpoints.** Depends on sensor placement.
+28. **Merging IPv4/IPv6 while truncating IPv6 addresses.** Destroys identity/coverage.
+29. **Failing to map `ifIndex`/VRF across versions.** Causes interface attribution drift.
+30. **Comparing Ethernet counters directly with IP octets.** Accounting layers differ.
+31. **Detecting DDoS purely by 1-minute average bps.** Misses microbursts.
+32. **Declaring C2 solely from periodic connections.** Needs baseline/EDR/DNS context.
+33. **Declaring exfil solely from high outbound bytes.** Legitimate backups/CDNs look similar.
+34. **Treating flow absence as proven deny.** Exporters/sampling may drop data.
+35. **Treating observed flow as successful connection.** Sensor may sit before a denying firewall.
+36. **Failing to separate source/destination zones.** Skews lateral movement rules.
+37. **Leaving UDP ingest unprotected.** Enables exporter spoofing or collector DoS.
+38. **Sending unencrypted flow data across untrusted networks.** Leaks topology.
+39. **Assuming sFlow sampled headers hold metadata only.** Can leak payload bytes.
+40. **Letting all developers query all flow logs.** Creates privacy and cross-tenant risks.
+41. **Lacking retention/data classification.** Retains excessive sensitive data.
+42. **Putting every 5-tuple into Prometheus labels.** Triggers cardinality explosion.
+43. **Failing to separate raw/enriched/inferred fields.** Turns guesses into facts.
+44. **Not monitoring telemetry freshness.** Empty dashboards may simply be lag.
+45. **Not testing failover or firmware schema changes.** Pipelines break silently.
+46. **Running positive tests only while skipping parser failure tests.** Hides broken data handling.
+47. **Not recording when/how sampling parameters changed.** Breaks historical comparisons.
+48. **Equating IPFIX with IDS/IPS.** Telemetry does not block attacks by default.
 
-## 38. Checklist vận hành NetFlow, sFlow và IPFIX
+## 38. NetFlow, sFlow, and IPFIX Operations Checklist
 
-- [ ] Xác định use case cụ thể: capacity, DDoS, east–west, exfil, troubleshooting.
-- [ ] Có inventory exporters, owners, firmware, interfaces và observation domains.
-- [ ] Có sơ đồ observation points và đường đi traffic/NAT/overlay.
-- [ ] Biết device xuất NetFlow v5/v9, IPFIX v10 hay sFlow v5.
-- [ ] Đã phân biệt **flow records**, **flow samples** và **counter samples**.
-- [ ] Có map IPv4/IPv6 support và device feature limitations.
-- [ ] Có danh sách template IDs/context, options và vendor IEs được hỗ trợ.
-- [ ] Collector xử lý template refresh, reuse và missing template states.
-- [ ] Có log/metric malformed records và unknown IE fields.
-- [ ] Đã xác minh active/inactive timeouts và export delay.
-- [ ] Sampling rate/method/time được lưu; unknown không mặc định là unsampled.
-- [ ] Đã xác minh record counters raw hoặc already scaled.
-- [ ] Không dùng packet sampling để đếm exact short flows.
-- [ ] Có interface counters độc lập cho link capacity.
-- [ ] Cẩn thận L2/IP bytes, VLAN/MPLS/VXLAN overhead.
-- [ ] Không double-count observation points trên cùng boundary.
-- [ ] Có coverage map cho ECMP, asymmetric routes và standby paths.
-- [ ] NAT translation logs và IP/Pod allocation history được giữ theo thời điểm.
-- [ ] IPv6 addresses lưu đủ 128-bit và có dual-stack dashboards.
-- [ ] Có phân biệt outer/inner tunnel flow visibility.
-- [ ] Collector chỉ nhận từ exporter sources/identities đã phê duyệt.
-- [ ] Có network isolation hoặc authenticated/encrypted transport khi có thể.
-- [ ] Có thiết kế rate-limit, queue/backpressure và collector HA.
-- [ ] Có alerts exporter missing, queue drops, template errors, ingest lag.
-- [ ] Có clock synchronization và giữ eventTime/receivedAt riêng.
-- [ ] Có normalized schema version, provenance và quality flags.
-- [ ] Enrichment CMDB/DNS/Geo/ASN/IAM có time/version/confidence.
-- [ ] Có role-based access, audit log queries và data classification.
-- [ ] sFlow sampled header length tuân privacy policy.
-- [ ] Raw data và aggregate metrics được lưu đúng hệ thống.
-- [ ] Không đưa every 5-tuple vào high-cardinality metric labels.
-- [ ] Retention/time partitioning theo privacy/cost/compliance.
-- [ ] Có baseline top talkers, zone flows và interface bps/pps.
-- [ ] DDoS analysis kết hợp drops/queues và load balancer.
-- [ ] Lateral movement/scan alerts có trusted identity và exception review.
-- [ ] Exfil alerts được correlate với app/DLP/IAM, không chỉ bytes.
-- [ ] Có DNS/proxy/firewall/VPN/IDS/IPS correlation khi cần.
-- [ ] Tất cả security alerts có data-quality caveats.
-- [ ] Có positive tests cho known traffic của đúng interfaces.
-- [ ] Có negative tests cho template loss, UDP drop, exporter spoof.
-- [ ] Có test sFlow sampling, interface counters và packet header sanitization.
-- [ ] Có tests cho NAT, asymmetric routes, IPv6 và tunnel flows.
-- [ ] Có test collector restart/HA/firmware upgrades.
-- [ ] Có test telemetry-loss alert và ingestion freshness.
-- [ ] Có process change review và rollback cho exporter settings.
-- [ ] Không coi một dashboard có số liệu là bằng chứng coverage đầy đủ.
+- [ ] Specific use cases defined: capacity, DDoS, east–west, exfil, troubleshooting.
+- [ ] Inventory covers exporters, owners, firmware, interfaces, and observation domains.
+- [ ] Diagram maps observation points and traffic/NAT/overlay paths.
+- [ ] Device export formats known: NetFlow v5/v9, IPFIX v10, or sFlow v5.
+- [ ] **Flow records**, **flow samples**, and **counter samples** distinguished.
+- [ ] IPv4/IPv6 support and device feature limits mapped.
+- [ ] Supported template IDs/contexts, options, and vendor IEs cataloged.
+- [ ] Collector handles template refreshes, reuse, and missing-template states.
+- [ ] Metrics/logs capture malformed records and unknown IE fields.
+- [ ] Active/inactive timeouts and export delays verified.
+- [ ] Sampling rate/method/timestamps stored; unknown never defaulted to unsampled.
+- [ ] Verified whether record counters are raw or pre-scaled.
+- [ ] Packet sampling never used to count exact short flows.
+- [ ] Independent interface counters used for link capacity.
+- [ ] L2/IP bytes and VLAN/MPLS/VXLAN overhead accounted for.
+- [ ] Observation points on the same boundary never double-counted.
+- [ ] Coverage map covers ECMP, asymmetric routes, and standby paths.
+- [ ] NAT translation logs and IP/Pod allocation history retained by timestamp.
+- [ ] Full 128-bit IPv6 addresses stored with dual-stack dashboards.
+- [ ] Outer vs. inner tunnel flow visibility distinguished.
+- [ ] Collector accepts only approved exporter sources/identities.
+- [ ] Network isolation or authenticated/encrypted transport enabled where possible.
+- [ ] Rate limits, queues/backpressure, and collector HA designed.
+- [ ] Alerts fire on missing exporters, queue drops, template errors, and ingest lag.
+- [ ] Clocks synchronized; `eventTime` and `receivedAt` stored separately.
+- [ ] Normalized schema versions, provenance, and quality flags preserved.
+- [ ] CMDB/DNS/Geo/ASN/IAM enrichment carries timestamps/versions/confidence.
+- [ ] RBAC, query audit logs, and data classification enforced.
+- [ ] sFlow sampled header lengths comply with privacy policy.
+- [ ] Raw data and aggregate metrics stored in appropriate systems.
+- [ ] No 5-tuples placed in high-cardinality metric labels.
+- [ ] Retention and time partitioning aligned with privacy/cost/compliance.
+- [ ] Baselines cover top talkers, zone flows, and interface bps/pps.
+- [ ] DDoS analysis combines drops/queues and load balancers.
+- [ ] Lateral movement/scan alerts include trusted identity and exception review.
+- [ ] Exfil alerts correlate app/DLP/IAM, not just bytes.
+- [ ] DNS/proxy/firewall/VPN/IDS/IPS correlation ready where needed.
+- [ ] All security alerts display data-quality caveats.
+- [ ] Positive tests cover known traffic on intended interfaces.
+- [ ] Negative tests cover template loss, UDP drops, and exporter spoofing.
+- [ ] Tests cover sFlow sampling, interface counters, and packet header sanitization.
+- [ ] Tests cover NAT, asymmetric routes, IPv6, and tunnel flows.
+- [ ] Tests cover collector restarts/HA/firmware upgrades.
+- [ ] Tests verify telemetry-loss alerts and ingestion freshness.
+- [ ] Change review and rollback processes govern exporter settings.
+- [ ] Populated dashboards never treated as proof of full coverage.
 
-## 39. Bảng thuật ngữ và các điểm cần nhớ
+## 39. Glossary and Key Takeaways
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 |---|---|
-| **NetFlow v5** | Định dạng flow record cố định, truyền thống tập trung IPv4 |
-| **NetFlow v9** | Cơ chế flow export dựa trên templates |
-| **IPFIX v10** | Chuẩn IETF flow information export dùng templates và IEs |
-| **Information Element (IE)** | Đơn vị field chuẩn/vendor trong IPFIX |
-| **Template Set** | Mô tả field layout của IPFIX data records |
-| **Observation Domain** | Nhóm observation points theo context của exporter |
-| **Exporter** | Thiết bị/phần mềm đo và gửi telemetry |
-| **Collector** | Hệ thống nhận, decode, lưu/forward records |
-| **sFlow Flow Sample** | Mẫu packet/headers và metadata |
-| **sFlow Counter Sample** | Mẫu đọc counters như interface octets/errors |
-| **Sampling rate** | Xác suất/tỷ lệ chọn packet/flow theo định nghĩa exporter |
-| **Sample pool** | Metadata liên quan tập packets được xem xét lấy mẫu |
-| **Active timeout** | Khoảng xuất records cho flow còn hoạt động |
-| **Inactive timeout** | Khoảng không có packet khiến flow có thể expire |
-| **Five-tuple** | Source/destination IP, source/destination port và protocol |
-| **Uniflow / Biflow** | Flow một chiều hoặc hai hướng theo mô hình exporter |
-| **Sequence gap** | Bất thường sequence cần giải thích theo protocol |
-| **NAT/SNAT** | Dịch source/destination IP/port qua security boundary |
-| **ECMP** | Chia traffic qua nhiều equal-cost paths |
-| **VXLAN/Geneve** | Overlay encapsulation làm đổi visibility outer/inner |
+| **NetFlow v5** | Fixed flow record format, traditionally focused on IPv4 |
+| **NetFlow v9** | Template-based flow export mechanism |
+| **IPFIX v10** | IETF flow information export standard using templates and IEs |
+| **Information Element (IE)** | Standard/vendor field unit in IPFIX |
+| **Template Set** | Describes the field layout of IPFIX data records |
+| **Observation Domain** | Group of observation points scoped by an exporter |
+| **Exporter** | Device/software measuring and sending telemetry |
+| **Collector** | System receiving, decoding, storing/forwarding records |
+| **sFlow Flow Sample** | Sampled packet/headers and metadata |
+| **sFlow Counter Sample** | Periodic snapshot of counters like interface octets/errors |
+| **Sampling rate** | Packet/flow selection probability/ratio per exporter definition |
+| **Sample pool** | Metadata on the population of packets eligible for sampling |
+| **Active timeout** | Interval for exporting records on an ongoing flow |
+| **Inactive timeout** | Idle duration after which a flow may expire |
+| **Five-tuple** | Source/destination IP, source/destination port, and protocol |
+| **Uniflow / Biflow** | Unidirectional or bidirectional flow per exporter model |
+| **Sequence gap** | Sequence anomaly requiring protocol-specific explanation |
+| **NAT/SNAT** | Translating source/destination IP/port across a boundary |
+| **ECMP** | Splitting traffic across multiple equal-cost paths |
+| **VXLAN/Geneve** | Overlay encapsulation altering outer/inner visibility |
 | **bps / pps** | Bits per second / packets per second |
-| **Top talker** | Nguồn/đích đóng góp traffic lớn theo phạm vi chọn |
-| **Cardinality** | Số tổ hợp labels/series khi aggregate |
-| **Data provenance** | Nguồn, version, context và cách tạo fields |
-| **Confidence/quality** | Đánh giá giới hạn đo/ước lượng/thiếu dữ liệu |
+| **Top talker** | Source/destination contributing heavy traffic within a chosen scope |
+| **Cardinality** | Count of label/series combinations during aggregation |
+| **Data provenance** | Source, version, context, and lineage of fields |
+| **Confidence/quality** | Assessment of measurement/estimation/missing-data limits |
 | **NDR** | Network Detection and Response |
 | **SIEM** | Security Information and Event Management |
 | **DLP** | Data Loss Prevention |
-| **RSE** | Relative Standard Error của một phép ước lượng |
+| **RSE** | Relative Standard Error of an estimate |
 
-### 39.1. Điểm tự kiểm tra
+### 39.1. Self-Check Summary
 
-- **NetFlow v5**: layout cố định; phù hợp legacy IPv4.
-- **NetFlow v9**: template-based; collector phải xử lý template lifecycle.
-- **IPFIX**: chuẩn IETF, IEs và enterprise extensibility; transport/config theo exporter.
-- **sFlow**: packet samples và counter samples; không suy flow sampling là exact connection logging.
-- **Coverage**: phụ thuộc interface, direction, routes, NAT, sampling và health.
-- **Security**: flow cho metadata/behavior, cần DNS/firewall/identity/app/DLP để kết luận.
+- **NetFlow v5:** fixed layout; fits legacy IPv4.
+- **NetFlow v9:** template-based; collectors must manage template lifecycles.
+- **IPFIX:** IETF standard with IEs and enterprise extensibility; transport/config per exporter.
+- **sFlow:** packet samples and counter samples; do not equate flow sampling with exact connection logging.
+- **Coverage:** depends on interfaces, directions, routes, NAT, sampling, and health.
+- **Security:** flows provide metadata/behavior; DNS/firewall/identity/app/DLP are needed for conclusions.
 
-## 40. Tổng kết
+## 40. Summary
 
-**NetFlow, sFlow và IPFIX** giúp biến traffic khối lượng lớn thành những tín hiệu có thể phân tích về **source, destination, protocol, thời gian, volume, interface và network behavior**. Chúng hỗ trợ **capacity planning, performance troubleshooting, DDoS investigation, lateral movement detection và phát hiện outbound bất thường**. Tuy nhiên, dữ liệu chỉ đúng theo **điểm quan sát, exporter semantics, sampling, template và độ đầy đủ của pipeline**.
+**NetFlow, sFlow, and IPFIX** turn high-volume traffic into analyzable signals covering **source, destination, protocol, time, volume, interface, and network behavior**. They support **capacity planning, performance troubleshooting, DDoS investigation, lateral movement detection, and anomalous outbound detection**. Still, data is only as accurate as its **observation point, exporter semantics, sampling, templates, and pipeline completeness**.
 
-**NetFlow v5** hữu ích trong hạ tầng cũ với fixed IPv4 records; **NetFlow v9** đưa vào templates; **IPFIX v10** chuẩn hóa các Information Elements và khả năng mở rộng; **sFlow v5** dựa trên packet sampling và interface counters, thường phù hợp quan sát mạng tốc độ cao với chi phí lấy mẫu có thể kiểm soát. Không nên chọn công nghệ theo tên gọi mà phải xác nhận **coverage, byte accounting, IP version, sampling uncertainty, privacy và collector compatibility**.
+**NetFlow v5** serves legacy infrastructure with fixed IPv4 records; **NetFlow v9** introduces templates; **IPFIX v10** standardizes Information Elements and extensibility; **sFlow v5** relies on packet sampling and interface counters, fitting high-speed switched monitoring at controllable sampling cost. Never select a technology by name alone—verify **coverage, byte accounting, IP versions, sampling uncertainty, privacy, and collector compatibility**.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, flow telemetry đạt giá trị cao nhất khi kết hợp **firewall, VPN, DNS, proxy, IDS/IPS, mTLS/workload identity, cloud audit và DLP**. Khi triển khai, cần một pipeline **được bảo mật, có template/decoder chính xác, đo được loss/lag, quản lý NAT/IPv6/overlay, giữ provenance và có positive/negative tests**. Chỉ khi đó, dữ liệu mới đủ đáng tin để ra quyết định vận hành và bảo mật thay vì trở thành nguồn kết luận sai hoặc điểm mù trong kiến trúc mạng.
+In the **SECURITY_NETWORK_SECURITY** module, flow telemetry delivers its highest value when combined with **firewalls, VPNs, DNS, proxies, IDS/IPS, mTLS/workload identities, cloud audits, and DLP**. Deploy a pipeline that is **secured, accurately templated/decoded, monitored for loss and lag, aware of NAT/IPv6/overlays, provenance-preserving, and validated with positive/negative tests**. Only then is the data reliable enough for operational and security decisions rather than becoming a source of wrong conclusions or blind spots in the network architecture.

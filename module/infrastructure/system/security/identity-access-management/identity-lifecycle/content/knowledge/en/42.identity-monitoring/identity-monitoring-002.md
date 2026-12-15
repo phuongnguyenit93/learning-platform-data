@@ -1,119 +1,119 @@
-# Account anomaly trong Identity monitoring và vòng đời danh tính IAM
+# Account Anomaly in Identity Monitoring and IAM Identity Lifecycle
 
-**Account anomaly** (*bất thường của tài khoản*) là sự kiện, hành vi hoặc trạng thái của một account **khác đáng kể so với chính sách, vòng đời, quyền được phê duyệt hoặc mẫu hoạt động đáng tin cậy**. Trong quản lý danh tính, bất thường có thể là một đăng nhập có dấu hiệu chiếm quyền, một tài khoản được cấp quyền không có phê duyệt, service account dùng ngoài mục đích hoặc tài khoản đã Leaver vẫn truy cập được ứng dụng.
+An **account anomaly** is an event, behavior, or state of an account that **deviates significantly from policy, lifecycle, approved permissions, or trusted activity patterns**. In identity management, an anomaly may be a sign-in showing indicators of account compromise, an account granted permissions without approval, a service account used outside its intended purpose, or a Leaver account still able to access an application.
 
-Điều quan trọng: **anomaly không đồng nghĩa incident đã được xác nhận**. Một lần đăng nhập từ địa chỉ IP mới có thể do VPN, công tác hoặc dịch vụ mạng; trong khi một request có vẻ bình thường nhưng được thực hiện bằng quyền admin tồn dư sau Mover có thể là vi phạm rõ ràng. Hệ thống giám sát cần kết hợp **baseline hành vi, dữ liệu vòng đời và bằng chứng authorization thực tế**, sau đó triage trước khi kết luận và hành động tương xứng.
+Crucially: **an anomaly does not equate to a confirmed incident**. A login from a new IP address may result from a VPN, business travel, or network service; meanwhile, an apparently normal request executed using residual admin permissions after a Mover event may be a clear violation. A monitoring system must combine **behavioral baselines, lifecycle data, and actual authorization evidence**, and then triage before drawing conclusions and taking proportional action.
 
-Ví dụ, một nhân viên chuyển từ bộ phận Finance sang Analytics nhưng tài khoản ERP vẫn phê duyệt hóa đơn bằng session cũ. IdP có thể ghi login thành công và không coi địa chỉ IP là lạ, nhưng đối chiếu với sự kiện **Mover** cho thấy `invoice.approve` không còn hợp lệ. Đây là **lifecycle entitlement anomaly** quan trọng, thường đáng ưu tiên hơn một cảnh báo vị trí địa lý đơn lẻ.
+For example, an employee transfers from Finance to Analytics, yet their ERP account still approves invoices using an old session. The IdP may log a successful login and not consider the IP address unusual, but correlating with the **Mover** event shows `invoice.approve` is no longer valid. This is an important **lifecycle entitlement anomaly**, often warranting higher priority than an isolated geolocation alert.
 
-Bài học thuộc chương **Identity monitoring**, trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mục tiêu của module là kiểm soát vòng đời **Joiner–Mover–Leaver (JML)** từ xác minh, cấp tài khoản và quyền đến rà soát và thu hồi. Account anomaly monitoring liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, session/token, kiểm toán và account reconciliation** để phát hiện quyền truy cập tồn dư.
+This lesson belongs to the **Identity monitoring** chapter, within module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. The module's goal is controlling the **Joiner–Mover–Leaver (JML)** lifecycle from verification, account and permission provisioning to review and revocation. Account anomaly monitoring connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, sessions/tokens, auditing, and account reconciliation** to detect residual access.
 
-## 1. Phân biệt anomaly, violation, alert và incident
+## 1. Distinguishing Anomaly, Violation, Alert, and Incident
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Anomaly** | Khác với mẫu hoặc trạng thái mong đợi | Service account gọi API vào giờ khác thường |
-| **Policy violation** | Hành động/trạng thái trái quy tắc có thể kiểm chứng | Leaver account vẫn có role admin |
-| **Detection** | Quy tắc hoặc mô hình nhận ra tín hiệu | Correlate Leaver với API Permit |
-| **Alert** | Thông báo cần triage và mức độ ưu tiên | Cảnh báo Permit sau Leaver |
-| **Finding** | Sai lệch đã có căn cứ | Direct grant ở SaaS không có approval |
-| **Incident** | Sự kiện an ninh được xác nhận/quản lý theo quy trình | Credential bị đánh cắp và dùng để xuất dữ liệu |
-| **False positive** | Cảnh báo nhưng không thực sự có vi phạm/rủi ro như giả định | VPN khiến geo-IP đổi |
-| **False negative** | Hành vi rủi ro thực tế không được phát hiện | Local API key không được thu thập log |
+| Concept | Meaning | Example |
+|---|---|---|
+| **Anomaly** | Deviates from expected pattern or state | Service account calling an API at an unusual hour |
+| **Policy violation** | Action/state contrary to verifiable rules | Leaver account still holds admin role |
+| **Detection** | Rule or model recognizing a signal | Correlating Leaver with API Permit |
+| **Alert** | Notification requiring triage and priority level | Permit-after-Leaver alert |
+| **Finding** | Substantiated deviation | Direct grant in SaaS lacking approval |
+| **Incident** | Confirmed/managed security event per procedure | Stolen credential used to export data |
+| **False positive** | Alert without the assumed violation/risk | VPN causes geo-IP shift |
+| **False negative** | Actual risky behavior goes undetected | Local API key logs not collected |
 
-**Không tự khóa tất cả account chỉ vì một anomaly score cao**, trừ khi chính sách ứng cứu đã định rõ điều kiện và biện pháp bảo vệ. Ngược lại, **không bỏ qua hard violation** như access sau Leaver chỉ vì hành vi giống trước đây.
+**Do not automatically lock all accounts just because of a high anomaly score**, unless response policy clearly defines conditions and safeguards. Conversely, **do not ignore hard violations** such as post-Leaver access merely because behavior looks familiar.
 
-## 2. Những nhóm bất thường account thường gặp
+## 2. Common Account Anomaly Categories
 
-| Nhóm | Tín hiệu | Rủi ro cần điều tra |
-| --- | --- | --- |
-| **Authentication** | Nhiều lần login thất bại, MFA challenge bất thường | Brute force, password spray, MFA fatigue |
-| **Session/token** | Refresh token reuse, token sau revoke vẫn dùng | Session theft, stale session |
-| **Authorization** | Permit vượt tenant, role hoặc resource | Broken access control |
-| **Privilege escalation** | Role admin được thêm bất thường | Cấp quyền không phê duyệt, takeover |
-| **Lifecycle** | Account Leaver active hoặc Mover giữ role cũ | Residual access |
-| **Provisioning** | Account được tạo ngoài IAM workflow | Shadow account, orphan |
-| **Account ownership** | Owner đã nghỉ, sponsor/hợp đồng hết hạn | Không ai giải trình |
-| **Non-human identity** | API key dùng sau retirement, workload gọi đích mới | Credential leak hoặc drift |
-| **Recovery/break-glass** | Emergency login không có incident | Lạm dụng đường khẩn cấp |
-| **Data access** | Đọc số lượng lớn tài nguyên nhạy cảm | Exfiltration, automation lỗi |
-| **Policy/configuration** | Gỡ MFA, sửa conditional access, thay trust | Mở rộng đường truy cập |
+| Category | Signals | Risk to Investigate |
+|---|---|---|
+| **Authentication** | Multiple failed logins, anomalous MFA challenges | Brute force, password spray, MFA fatigue |
+| **Session/token** | Refresh token reuse, post-revoke token use | Session theft, stale session |
+| **Authorization** | Permit across tenant, role, or resource boundaries | Broken access control |
+| **Privilege escalation** | Admin role added unusually | Unapproved provisioning, takeover |
+| **Lifecycle** | Leaver account active or Mover retains old role | Residual access |
+| **Provisioning** | Account created outside IAM workflow | Shadow account, orphan |
+| **Account ownership** | Owner departed, sponsor/contract expired | Lack of accountability |
+| **Non-human identity** | API key used after retirement, workload calls new target | Credential leak or drift |
+| **Recovery/break-glass** | Emergency login without an incident | Abuse of emergency path |
+| **Data access** | Large-volume reads of sensitive resources | Exfiltration, broken automation |
+| **Policy/configuration** | MFA removed, conditional access edited, trust changed | Widening access paths |
 
-Một account có thể có nhiều loại anomaly cùng lúc. Correlation giúp phân biệt **triệu chứng** và **chuỗi hoạt động có tác động thực tế**.
+An account can exhibit multiple anomaly types simultaneously. Correlation helps separate **symptoms** from **activity chains with real impact**.
 
-## 3. Dữ liệu cần cho giám sát
+## 3. Data Required for Monitoring
 
-Phát hiện chính xác cần dữ liệu từ nhiều lớp:
+Accurate detection requires data from multiple layers:
 
-- **HRIS/contract source**: trạng thái Joiner/Mover/Leaver, thời điểm hiệu lực, manager, partner expiry.
-- **IdP/directory**: login, MFA, account status, group, session và rủi ro xác thực.
-- **SSO/OIDC/SAML**: liên hệ giữa IdP session, RP session, token grant và client.
-- **SCIM/provisioning connector**: tạo, cập nhật, vô hiệu account/group cùng kết quả xử lý.
-- **Application/ERP/SaaS**: local account, entitlement, authorization Permit/Deny và business action.
-- **PAM/cloud IAM**: privileged role assignment, activation, policy change và emergency access.
+- **HRIS/contract source**: Joiner/Mover/Leaver status, effective timestamps, manager, partner expiry.
+- **IdP/directory**: logins, MFA, account status, groups, sessions, and authentication risk.
+- **SSO/OIDC/SAML**: links between IdP sessions, RP sessions, token grants, and clients.
+- **SCIM/provisioning connector**: account/group creates, updates, disables, and processing results.
+- **Application/ERP/SaaS**: local accounts, entitlements, Permit/Deny authorization, and business actions.
+- **PAM/cloud IAM**: privileged role assignments, activations, policy changes, and emergency access.
 - **Secrets manager/PKI**: key retrieval, credential rotation/revocation, certificate metadata.
-- **CI/CD/Kubernetes**: principal, workload subject, runner, deployment và service identity.
+- **CI/CD/Kubernetes**: principals, workload subjects, runners, deployments, and service identities.
 - **Resource server/API gateway**: actor, tenant, resource, action, access result.
-- **CMDB/workload/partner register**: owner, purpose, contract, environment và dependencies.
+- **CMDB/workload/partner register**: owner, purpose, contract, environment, and dependencies.
 
-**Không dùng IdP login log làm bằng chứng đầy đủ của mọi truy cập**. API có thể chấp nhận access token đã phát, SaaS có session cục bộ, còn ứng dụng kỹ thuật có API key độc lập với SSO.
+**Do not treat IdP login logs as complete evidence of all access.** APIs can accept previously issued access tokens, SaaS apps have local sessions, and technical apps have API keys independent of SSO.
 
-## 4. Thiết kế event schema cho account anomaly
+## 4. Designing an Event Schema for Account Anomalies
 
-Một event chuẩn hóa có thể dùng metadata sau:
+A normalized event can use the following metadata:
 
-| Field | Ý nghĩa |
-| --- | --- |
-| `eventId` | ID sự kiện duy nhất để deduplicate |
-| `eventTime`, `ingestedAt` | Phân biệt thời điểm xảy ra và nhận log |
-| `subjectId`, `accountId` | Liên kết identity với account ở đích |
+| Field | Meaning |
+|---|---|
+| `eventId` | Unique event ID for deduplication |
+| `eventTime`, `ingestedAt` | Distinguishes occurrence time from log ingestion time |
+| `subjectId`, `accountId` | Links identity to target account |
 | `subjectType` | Human, partner, service, machine |
-| `clientId`, `workloadId` | Ứng dụng hoặc workload thực hiện |
-| `sourceSystem`, `tenantId` | Nguồn và ranh giới tài nguyên |
-| `action`, `resourceRef` | Hành động/tài nguyên liên quan |
-| `decision`, `outcome` | Permit/Deny và kết quả thực thi nếu có |
-| `sessionRef`, `tokenRef` | Tham chiếu bảo vệ, không phải token thật |
-| `policyId`, `policyVersion` | Quy tắc đang áp dụng |
-| `lifecycleEventId` | Event JML liên quan |
-| `reasonCode`, `riskTier` | Lý do/mức độ ưu tiên |
-| `correlationId` | Nối event xuyên hệ thống |
-| `ownerId` | Người/nhóm chịu xử lý, có thể được enrich |
-| `confidence` | Mức tin cậy của detector nếu có |
+| `clientId`, `workloadId` | Executing application or workload |
+| `sourceSystem`, `tenantId` | Source and resource boundary |
+| `action`, `resourceRef` | Related action/resource |
+| `decision`, `outcome` | Permit/Deny and execution result if available |
+| `sessionRef`, `tokenRef` | Protected references, not actual tokens |
+| `policyId`, `policyVersion` | Applied rule |
+| `lifecycleEventId` | Related JML event |
+| `reasonCode`, `riskTier` | Reason/priority level |
+| `correlationId` | Connects events across systems |
+| `ownerId` | Responsible person/team, enrichable |
+| `confidence` | Detector confidence level if applicable |
 
-Đây là **schema minh họa**, không phải chuẩn bắt buộc. Không log mật khẩu, access/refresh token, session cookie, private key hoặc API key dưới dạng plaintext. Kể cả địa chỉ IP, user ID và resource ID cũng cần giới hạn mục đích, phân quyền xem và thời hạn lưu.
+This is an **illustrative schema**, not a mandatory standard. Do not log passwords, access/refresh tokens, session cookies, private keys, or API keys in plaintext. Even IP addresses, user IDs, and resource IDs require purpose limitation, viewing access controls, and retention limits.
 
-## 5. Baseline hành vi và trạng thái kỳ vọng
+## 5. Behavioral Baselines and Expected State
 
-Một baseline có thể mô tả **mẫu hành vi bình thường** của subject hoặc workload: tần suất request, giờ hoạt động, loại API, device posture hoặc tenant quen thuộc. Nhưng IAM cần thêm **baseline chuẩn tắc**: account có nên tồn tại, ai sở hữu, những quyền nào được phê duyệt và quan hệ còn hiệu lực không.
+A baseline can describe a subject's or workload's **normal behavioral pattern**: request frequency, active hours, API types, device posture, or familiar tenants. However, IAM also needs **normative baselines**: should the account exist, who owns it, which permissions are approved, and is the relationship still valid?
 
-| Baseline | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Behavioral** | Account thường hoạt động như thế nào? | Job báo cáo chạy sáng thứ Hai |
-| **Lifecycle** | Account có đủ điều kiện hoạt động không? | Contractor contract chưa hết hạn |
-| **Entitlement** | Account có quyền nào được phê duyệt? | Role `invoice.read` |
-| **Resource** | Account được truy cập tenant nào? | Chỉ tenant A |
-| **Credential** | Loại key/token nào đang hợp lệ? | Client certificate chưa bị revoke |
-| **Ownership** | Ai xác nhận và quản lý account? | Nhóm Data Platform |
-| **Operational** | Có bảo trì, disaster recovery hay migration? | Runbook on-call có lịch |
+| Baseline | Question | Example |
+|---|---|---|
+| **Behavioral** | How does the account normally operate? | Reporting job runs Monday mornings |
+| **Lifecycle** | Is the account eligible to operate? | Contractor contract has not expired |
+| **Entitlement** | Which permissions are approved for the account? | Role `invoice.read` |
+| **Resource** | Which tenants is the account allowed to access? | Tenant A only |
+| **Credential** | Which key/token types are valid? | Non-revoked client certificate |
+| **Ownership** | Who certifies and manages the account? | Data Platform team |
+| **Operational** | Is there maintenance, disaster recovery, or migration? | Scheduled on-call runbook |
 
-**Một hành vi quen thuộc vẫn có thể trái chính sách**, chẳng hạn service account có thói quen dùng role admin quá rộng. Ngược lại, một lần chạy khôi phục hiếm gặp có thể hợp lệ dù chưa có trong baseline hành vi.
+**A familiar behavior can still violate policy**, such as a service account habitually using an overly broad admin role. Conversely, a rare recovery run can be legitimate even if absent from the behavioral baseline.
 
-## 6. Bộ máy phát hiện: rule, correlation và analytics
+## 6. Detection Engine: Rules, Correlation, and Analytics
 
-Có thể kết hợp:
+These can be combined:
 
-1. **Deterministic rules:** phát hiện violation rõ như `Leaver AND API Permit`.
-2. **Threshold rules:** số lần login failure hoặc credential retrieval tăng đột biến.
-3. **Sequence detection:** đăng nhập bất thường → cấp role admin → xuất dữ liệu.
-4. **Entity correlation:** ghép HR identity với account phụ và service principal.
-5. **Behavioral analytics:** đánh giá khác biệt theo actor, nhóm tương đương, ứng dụng.
-6. **Graph analysis:** tìm đường privilege qua group kế thừa, federated trust và principal.
-7. **Risk scoring:** kết hợp tín hiệu theo tác động, độ tin cậy và độ mới.
-8. **Threat intelligence:** bổ sung indicator khi đã kiểm chứng nguồn và ngữ cảnh.
+1. **Deterministic rules:** detect clear violations such as `Leaver AND API Permit`.
+2. **Threshold rules:** spikes in login failures or credential retrievals.
+3. **Sequence detection:** anomalous login → admin role grant → data export.
+4. **Entity correlation:** linking HR identities with secondary accounts and service principals.
+5. **Behavioral analytics:** assessing deviations per actor, peer group, and application.
+6. **Graph analysis:** finding privilege paths through inherited groups, federated trust, and principals.
+7. **Risk scoring:** combining signals by impact, confidence, and freshness.
+8. **Threat intelligence:** enriching with indicators once source and context are verified.
 
-Không nên coi một mô hình bất thường là nguồn quyết định cuối cùng. Các kết quả từ mô hình phải được **giải thích, kiểm thử trên dữ liệu đại diện và giám sát false positives/negatives**.
+An anomaly model should never be the sole final decision source. Model outputs must be **explainable, tested on representative data, and monitored for false positives/negatives**.
 
-## 7. Sơ đồ giám sát end-to-end
+## 7. End-to-End Monitoring Diagram
 
 ```mermaid
 flowchart TD
@@ -124,245 +124,245 @@ flowchart TD
     E --> N[Normalize + identity correlation]
     N --> B[Behavioral baseline + desired access]
     B --> D[Rules / anomaly detection]
-    D --> Q{Triage và xác minh}
+    D --> Q{Triage and verify}
     Q -->|Legitimate| F[Record false positive / tune]
     Q -->|Violation| R[Contain, revoke, reconcile]
-    Q -->|Uncertain| X[Investigate với owner và SLA]
+    Q -->|Uncertain| X[Investigate with owner and SLA]
     R --> T[Readback + API negative test]
-    T --> S[Audit evidence và closure]
+    T --> S[Audit evidence and closure]
     F --> S
     X --> S
 ```
 
-**Pipeline có thể mất log hoặc trễ event**, vì vậy phải đo coverage và freshness. Một dashboard không thấy truy cập sau Leaver **không chứng minh access đã bị chặn** nếu không có request hoặc log đang mất.
+**Pipelines can drop logs or delay events**, so coverage and freshness must be measured. A dashboard showing no post-Leaver access **does not prove access is blocked** if no requests were made or logs are missing.
 
-## 8. Authentication anomaly
+## 8. Authentication Anomalies
 
-Những tín hiệu thường quan sát:
+Commonly observed signals:
 
-- **Password spray:** nhiều identity bị thử mật khẩu tương tự; phân tích theo nguồn, ứng dụng và khoảng thời gian.
-- **Credential stuffing:** đăng nhập thất bại/thành công theo mẫu tự động, có thể phân tán IP.
-- **MFA push fatigue:** nhiều challenge liên tục, đặc biệt sau khi login password thành công.
-- **Impossible travel:** hai điểm địa lý trong khoảng ngắn, nhưng cần tính độ tin cậy geo-IP.
-- **Unfamiliar sign-in:** thiết bị, browser hoặc ASN khác mẫu cũ.
-- **Authentication method downgrade:** chuyển từ passkey/FIDO2 sang cơ chế yếu hơn bất thường.
-- **Recovery anomaly:** đổi MFA/password/recovery method không gắn quy trình hợp lệ.
-- **Privileged login anomaly:** tài khoản admin đăng nhập ngoài lịch, từ môi trường mới.
+- **Password spray:** multiple identities tried with similar passwords; analyze by source, application, and time window.
+- **Credential stuffing:** automated failed/successful logins, potentially IP-distributed.
+- **MFA push fatigue:** repeated challenges, especially after successful password login.
+- **Impossible travel:** two geographic points in a short interval, factoring in geo-IP confidence.
+- **Unfamiliar sign-in:** device, browser, or ASN differing from prior patterns.
+- **Authentication method downgrade:** unusual switch from passkey/FIDO2 to a weaker mechanism.
+- **Recovery anomaly:** changing MFA/password/recovery methods unlinked to a valid process.
+- **Privileged login anomaly:** admin account signing in off-schedule from a new environment.
 
-**Impossible travel là tín hiệu, không phải chứng cứ tuyệt đối** vì VPN, cellular carrier, proxy và IP geolocation có sai số. Đối với quyết định chặn, cần đánh giá bối cảnh và cơ chế hỗ trợ khôi phục an toàn.
+**Impossible travel is a signal, not absolute proof**, because VPNs, cellular carriers, proxies, and IP geolocation have error margins. Blocking decisions require evaluating context and safe recovery support.
 
-## 9. Authorization anomaly
+## 9. Authorization Anomalies
 
-Anomaly về authorization đặc biệt quan trọng vì login hợp lệ vẫn có thể đi kèm quyền không còn phù hợp.
+Authorization anomalies are especially critical because valid logins can still accompany permissions that are no longer appropriate.
 
-| Tín hiệu | Điều cần kiểm tra |
-| --- | --- |
-| API Permit sau Leaver | Account/token/session nào còn được chấp nhận? |
-| Action cũ Permit sau Mover | Stale role, local grant hoặc JWT claim? |
-| Cross-tenant request | Enforcement đã Deny hay chỉ UI chặn? |
-| SoD conflict | Có self-approval hoặc tổ hợp role xung đột? |
-| Privileged role grant ngoài change | Ai cấp, nguồn policy và approval? |
-| Role kế thừa bất ngờ | Group lồng nhau, cloud project parent |
-| API Permit sau credential revoke | Token TTL, cache, revocation mechanism |
-| Local SaaS grant không có trong IAM | Provisioning bypass, direct grant |
-| Data export lớn bằng admin | Mục đích nghiệp vụ, incident và authorization |
+| Signal | What to Check |
+|---|---|
+| API Permit after Leaver | Which account/token/session is still accepted? |
+| Old action Permit after Mover | Stale role, local grant, or JWT claim? |
+| Cross-tenant request | Did enforcement Deny, or only the UI? |
+| SoD conflict | Is there self-approval or conflicting role combination? |
+| Privileged role grant outside change | Who granted it, policy source, and approval? |
+| Unexpected inherited role | Nested groups, cloud project parent |
+| API Permit after credential revoke | Token TTL, cache, revocation mechanism |
+| Local SaaS grant missing in IAM | Provisioning bypass, direct grant |
+| Large data export via admin | Business purpose, incident, and authorization |
 
-**Authorization log cần phân biệt PDP decision và PEP enforcement outcome**. Nếu policy engine ghi `DENY` nhưng API thực tế vẫn xử lý do bypass middleware, đó là lỗi enforcement nghiêm trọng.
+**Authorization logs must distinguish PDP decisions from PEP enforcement outcomes.** If the policy engine logs `DENY` yet the API still processes the request due to middleware bypass, that is a critical enforcement failure.
 
-## 10. Account anomaly trong Joiner
+## 10. Account Anomalies in Joiner
 
-Ở giai đoạn Joiner, rủi ro gồm tạo tài khoản sai người, kích hoạt quá sớm hoặc cấp quyền vượt birthright.
+In the Joiner stage, risks include creating an account for the wrong person, activating too early, or granting permissions beyond birthright.
 
-Kiểm tra:
+Checks:
 
-1. Account mới có identity proofing/registration hợp lệ?
-2. HR start date hoặc trạng thái quan hệ đã có hiệu lực?
-3. Account ở đúng ứng dụng, tenant và môi trường?
-4. Account ID có trùng hoặc gắn sai employee/partner identity không?
-5. Birthright role có được tính theo dữ liệu HR đáng tin?
-6. Privileged entitlement có request, approval và SoD phù hợp?
-7. Có login trước ngày hiệu lực hoặc trước MFA enrollment bắt buộc?
-8. Có direct grant ngoài provisioning workflow?
-9. Có session/token được cấp khi identity chưa eligible?
-10. Có quyền ở đích ngoài desired state không?
+1. Does the new account have valid identity proofing/registration?
+2. Has the HR start date or relationship status taken effect?
+3. Is the account in the right application, tenant, and environment?
+4. Is the account ID duplicated or bound to the wrong employee/partner identity?
+5. Are birthright roles computed from trusted HR data?
+6. Do privileged entitlements have appropriate requests, approvals, and SoD?
+7. Was there a login before the effective date or before mandatory MFA enrollment?
+8. Is there a direct grant outside the provisioning workflow?
+9. Was a session/token issued while the identity was not yet eligible?
+10. Are there target permissions outside the desired state?
 
-Một `SCIM_CREATE_SUCCESS` không chứng minh role đúng. Cần target readback và khi rủi ro yêu cầu, **positive/negative authorization tests**.
+A `SCIM_CREATE_SUCCESS` does not prove roles are correct. Target readback and, where risk requires, **positive/negative authorization tests** are needed.
 
-## 11. Account anomaly trong Mover
+## 11. Account Anomalies in Mover
 
-Mover thay đổi trách nhiệm. Cảnh báo hữu ích nhất là **quyền cũ còn dùng được sau thời điểm thay đổi**.
+Mover changes responsibilities. The most useful alert is **old permissions remaining usable after the change timestamp**.
 
-Ví dụ:
+Example:
 
 ```text
-T0: User có Finance role
-T1: HRIS phát sự kiện MOVER sang Analytics
-T2: IAM yêu cầu gỡ role Finance
-T3: SCIM connector hoàn thành
-T4: ERP API vẫn PERMIT invoice.approve
-T5: Detector tạo alert STALE_MOVER_ENTITLEMENT
+T0: User holds Finance role
+T1: HRIS emits MOVER event to Analytics
+T2: IAM requests removing Finance role
+T3: SCIM connector completes
+T4: ERP API still returns PERMIT for invoice.approve
+T5: Detector raises alert STALE_MOVER_ENTITLEMENT
 ```
 
-Có thể có độ trễ propagation đã được phê duyệt, nhưng cần đo **time-to-deny** và so với SLA. Khi điều tra phải xác định:
+An approved propagation delay may exist, but **time-to-deny** must be measured and compared against SLA. Investigation must determine:
 
-- Role Finance còn được gán trực tiếp tại ERP?
-- Session/JWT có claim cũ, cache có refresh không?
-- Group kế thừa vẫn cấp entitlement?
-- Yêu cầu revoke thất bại hoặc queue bị trễ?
-- Grant cũ bị retry sau khi revoke?
-- Có exception được phê duyệt và chưa hết hạn?
+- Is the Finance role still directly assigned at the ERP?
+- Do sessions/JWTs carry old claims, and are caches refreshing?
+- Do inherited groups still grant the entitlement?
+- Did the revoke request fail or is the queue delayed?
+- Was the old grant retried after revocation?
+- Is there an approved, unexpired exception?
 
-**Mover không chỉ thêm quyền mới**. Giám sát cần tìm cả quyền dư và xung đột SoD sau thay đổi.
+**Mover is not just about adding new permissions.** Monitoring must search for both residual permissions and SoD conflicts post-change.
 
-## 12. Account anomaly trong Leaver
+## 12. Account Anomalies in Leaver
 
-Leaver cần các **hard invariants** rõ ràng: tài khoản đã chấm dứt quan hệ không còn được cấp truy cập trái chính sách.
+Leaver requires clear **hard invariants**: accounts whose relationship has terminated must no longer grant out-of-policy access.
 
-| Đường truy cập | Tín hiệu bất thường |
-| --- | --- |
-| IdP login | Login Success sau thời điểm Leaver có hiệu lực |
-| Refresh token | Token mới vẫn được cấp cho subject bị chặn |
-| RP session | Cookie cũ vẫn thực hiện hành động nghiệp vụ |
-| Access token | API Permit quyền cũ ngoài SLA |
-| Local SaaS account | Account còn Active ngoài exception |
-| Privileged account | Admin login/activation sau Leaver |
-| API key cá nhân | Key còn truy cập tài nguyên |
-| Partner identity | Truy cập sau hợp đồng hết hạn |
-| Credential custody | Leaver còn đọc vault hoặc thay pipeline |
-| Re-provisioning | Grant cũ sống lại sau sự kiện revoke |
+| Access Path | Anomalous Signal |
+|---|---|
+| IdP login | Login Success after Leaver effective time |
+| Refresh token | New tokens still issued for blocked subject |
+| RP session | Old cookie still performs business actions |
+| Access token | API Permits old permission past SLA |
+| Local SaaS account | Account still Active outside exceptions |
+| Privileged account | Admin login/activation post-Leaver |
+| Personal API key | Key still accesses resources |
+| Partner identity | Access after contract expiration |
+| Credential custody | Leaver can still read vault or edit pipelines |
+| Re-provisioning | Old grant resurrects after revoke event |
 
-**SCIM `active=false` không bảo đảm mọi phiên, token và local role bị vô hiệu tức thì**. Cần theo dõi các lớp thực thi. Đồng thời, phải phân biệt **Leaver của nhân viên sở hữu service account** với **Leaver của workload**: không xóa mù dịch vụ sản xuất, mà chuyển owner, thu hồi custody của người cũ và đánh giá credential.
+**SCIM `active=false` does not guarantee all sessions, tokens, and local roles are invalidated immediately.** Enforcement layers must be tracked. Also, distinguish **Leaver of an employee owning a service account** from **Leaver of a workload**: do not blindly delete production services; transfer ownership, revoke the former employee's custody, and assess credentials.
 
-## 13. Service, machine và non-human account anomalies
+## 13. Service, Machine, and Non-Human Account Anomalies
 
-Workload thường ít tương tác nên giám sát cần khác với user login.
+Workloads are typically non-interactive, so monitoring must differ from user logins.
 
-| Anomaly | Nguyên nhân có thể | Cách điều tra |
-| --- | --- | --- |
-| OAuth client dùng audience mới | Config drift hoặc credential theft | Kiểm issuer, client ID, API scope |
-| API key được dùng từ workload lạ | Key bị sao chép hoặc thay deployment | Correlate runner/host/secret reference |
-| Service principal không có owner | Workload đổi nhóm hoặc orphan | Tra CMDB, approval, consumer |
-| Token issuance tăng mạnh | Vòng lặp lỗi hoặc lạm dụng | Kiểm traffic và deployment |
-| Service account xin quyền admin mới | Privilege escalation | Kiểm IaC/change/approval |
-| Workload federation subject đổi | Repo/branch/env thay hoặc trust rộng | Kiểm issuer-subject-audience |
-| Key cũ dùng sau rotation | Consumer chưa cutover hoặc attacker | Revoke tại issuer, tìm bản sao |
-| Retired job vẫn truy cập API | Pipeline cũ hoặc principal tồn dư | Kiểm desired state, role và token |
-| Certificate sắp hết hạn | Rotation owner thiếu | Thông báo và kế hoạch thay |
-| Tài khoản chạy job khác lịch | Bảo trì hoặc hoạt động trái mục đích | Đối chiếu workload schedule |
+| Anomaly | Possible Cause | How to Investigate |
+|---|---|---|
+| OAuth client uses new audience | Config drift or credential theft | Check issuer, client ID, API scope |
+| API key used from unfamiliar workload | Key copied or deployment changed | Correlate runner/host/secret reference |
+| Service principal lacks owner | Workload changed teams or orphaned | Check CMDB, approvals, consumers |
+| Token issuance spikes sharply | Error loop or abuse | Check traffic and deployments |
+| Service account requests new admin role | Privilege escalation | Check IaC/changes/approvals |
+| Workload federation subject changes | Repo/branch/env changed or broad trust | Check issuer-subject-audience |
+| Old key used after rotation | Consumer did not cut over or attacker | Revoke at issuer, locate copies |
+| Retired job still calls API | Old pipeline or residual principal | Check desired state, roles, and tokens |
+| Certificate nearing expiry | Missing rotation owner | Notify and schedule replacement |
+| Account runs job off-schedule | Maintenance or out-of-purpose activity | Compare against workload schedule |
 
-**Không gửi MFA push đến bot như cách giải quyết chung.** Với machine identity, biện pháp phù hợp là quản lý issuer/trust, chứng chỉ, managed identity, workload scope và quyền thực thi ở resource server.
+**Do not send MFA pushes to bots as a general solution.** For machine identities, appropriate measures are managing issuer/trust, certificates, managed identities, workload scope, and resource-server enforcement.
 
-## 14. Orphan và dormant account
+## 14. Orphan and Dormant Accounts
 
-**Orphan account** không có owner hoặc workload/purpose xác minh được; **dormant account** ít hoạt động trong khoảng quan sát. Hai trạng thái không đồng nghĩa.
+An **orphan account** lacks a verifiable owner or workload/purpose; a **dormant account** has little or no activity over the observation window. The two states are not synonymous.
 
-Một account phục vụ disaster recovery có thể không đăng nhập nhiều tháng nhưng vẫn cần. Đối với account nghi bỏ quên:
+A disaster recovery account may not log in for months yet still be needed. For suspected abandoned accounts:
 
-1. Xác định issuer, account ID, tenant và effective entitlements.
-2. Tra workload register, owner và contract.
-3. Kiểm tra lịch batch, DR runbook, backup hoặc emergency access.
-4. Đối chiếu credential references và đường sử dụng thực tế.
-5. Phân loại Keep, Reduce, Transfer, Rotate, Investigate hoặc Revoke.
-6. Không tự động xóa production account chỉ dựa `lastUsed`.
-7. Nếu có credential compromise, ưu tiên chặn theo incident runbook.
-8. Readback quyền sau remediation, đánh dấu trạng thái xử lý.
+1. Identify issuer, account ID, tenant, and effective entitlements.
+2. Check workload register, owner, and contract.
+3. Check batch schedules, DR runbooks, backup, or emergency access.
+4. Cross-reference credential references and actual usage paths.
+5. Classify as Keep, Reduce, Transfer, Rotate, Investigate, or Revoke.
+6. Do not automatically delete production accounts based solely on `lastUsed`.
+7. If credential compromise exists, prioritize blocking per incident runbook.
+8. Read back permissions after remediation and mark handling status.
 
-**Phát hiện nhiều orphan hơn có thể do discovery tốt hơn**, không nhất thiết do bảo mật xấu hơn. Cần đánh giá cùng mức bao phủ inventory.
+**Finding more orphans may stem from better discovery**, not necessarily worse security. Evaluate alongside inventory coverage.
 
-## 15. Risk scoring và ưu tiên xử lý
+## 15. Risk Scoring and Handling Prioritization
 
-Một alert cần ưu tiên theo **tác động, độ tin cậy, mức đặc quyền, độ nhạy tài nguyên và khả năng quyền đang hoạt động**.
+An alert should be prioritized by **impact, confidence, privilege level, resource sensitivity, and whether permissions are actively usable**.
 
-| Tiêu chí | Tăng độ ưu tiên khi |
-| --- | --- |
-| Identity status | Leaver/inactive vẫn Permit |
+| Criterion | Increase Priority When |
+|---|---|
+| Identity status | Leaver/inactive still returns Permit |
 | Privilege | Global admin, IAM policy, vault, audit delete |
-| Data | Dữ liệu nhạy cảm hoặc xuất hàng loạt |
-| Credential | Key bị lộ hoặc token reuse |
-| Reachability | API có thể truy cập từ môi trường ngoài |
-| Source confidence | Event từ target/resource server đáng tin |
-| Cross-system evidence | Nhiều nguồn xác nhận cùng bất thường |
-| Activity | Đã có Permit và side effect, không chỉ attempt |
-| Blast radius | Nhiều tenant, project hoặc service |
-| Time since detection | Quyền tồn dư vượt SLA |
+| Data | Sensitive data or bulk export |
+| Credential | Exposed key or token reuse |
+| Reachability | API reachable from external environments |
+| Source confidence | Events come from trusted target/resource server |
+| Cross-system evidence | Multiple sources confirm the same anomaly |
+| Activity | Permit and side effects occurred, not just attempts |
+| Blast radius | Multiple tenants, projects, or services |
+| Time since detection | Residual access exceeds SLA |
 
-Không nên cộng điểm máy móc nếu tín hiệu phụ thuộc nhau, chẳng hạn IP lạ và địa lý lạ đều suy từ cùng một IP. Cần tránh **double counting**, ghi reason code và có quy trình điều chỉnh mức độ.
+Do not sum scores mechanically if signals depend on one another—for example, unfamiliar IP and unfamiliar geography both derived from the same IP. Avoid **double counting**, record reason codes, and maintain a severity adjustment process.
 
-## 16. Quy trình triage một alert
+## 16. Alert Triage Workflow
 
 ```mermaid
 flowchart TD
-    A[Account anomaly alert] --> B[Xác minh dữ liệu nguồn và correlation]
-    B --> C[Kiểm lifecycle, owner, entitlement, incident/change]
-    C --> D{Có hành vi nguy hiểm đang diễn ra?}
-    D -->|Có| E[Contain theo runbook và thẩm quyền]
-    D -->|Chưa rõ| F[Điều tra signal, log và phụ thuộc]
+    A[Account anomaly alert] --> B[Verify source data and correlation]
+    B --> C[Check lifecycle, owner, entitlement, incident/change]
+    C --> D{Is dangerous behavior ongoing?}
+    D -->|Yes| E[Contain per runbook and authority]
+    D -->|Unclear| F[Investigate signals, logs, and dependencies]
     E --> G[Revoke / isolate / reduce access]
     F --> H{Legitimate activity?}
-    H -->|Có| I[Close with evidence / tune detector]
-    H -->|Không| G
-    H -->|Chưa chắc| J[Escalate với owner và deadline]
+    H -->|Yes| I[Close with evidence / tune detector]
+    H -->|No| G
+    H -->|Uncertain| J[Escalate with owner and SLA]
     G --> K[Readback + negative authorization test]
-    K --> L[Post-incident audit và reconciliation]
+    K --> L[Post-incident audit and reconciliation]
     I --> L
     J --> L
 ```
 
-Các bước triage:
+Triage steps:
 
-- Xác nhận **identity/account mapping** bằng ID ổn định, không chỉ username/email.
-- Đối chiếu request/authorization logs và application business outcomes.
-- Tìm policy change, JML event, maintenance window, deployment hoặc incident hợp lệ.
-- Đánh giá có token/session/credential còn tác dụng không.
-- Phân tích **phạm vi tài nguyên, tenant, role kế thừa và các đường trust khác**.
-- Liên hệ owner hoặc incident commander theo mức độ; không gửi bí mật qua kênh chat.
-- Chọn containment phù hợp, tránh mở rộng sự cố bằng thao tác thiếu kiểm soát.
-- Ghi kết luận và evidence, không chỉ đổi trạng thái alert thành Closed.
+- Confirm **identity/account mapping** via stable IDs, not just username/email.
+- Cross-check request/authorization logs and application business outcomes.
+- Look for valid policy changes, JML events, maintenance windows, deployments, or incidents.
+- Assess whether active tokens/sessions/credentials remain effective.
+- Analyze **resource scope, tenants, inherited roles, and other trust paths**.
+- Contact the owner or incident commander per severity; never send secrets over chat.
+- Select appropriate containment, avoiding incident expansion through uncontrolled actions.
+- Record conclusions and evidence rather than merely flipping alert status to Closed.
 
-## 17. Phản ứng với account compromise
+## 17. Responding to Account Compromise
 
-Khi có bằng chứng credential bị lộ hoặc phiên bị chiếm:
+When evidence shows compromised credentials or hijacked sessions:
 
-1. Xác định account, principal, client, tenant và nguồn credential.
-2. Chặn access phù hợp theo incident runbook, có thẩm quyền được xác định trước.
-3. Thu hồi/rotate credential tại **issuer**, không chỉ xóa bản lưu ở vault.
-4. Xử lý refresh token, access token đã phát và RP sessions theo khả năng nền tảng.
-5. Kiểm tra role, policy, group, trust binding bị attacker sửa.
-6. Theo dõi dấu vết API Permit, data access, grant và thay credential.
-7. Bảo toàn log và dấu vết cần điều tra, không lưu token thô vào ticket.
-8. Cấp đường truy cập mới được bảo vệ cho workload/user hợp lệ khi cần.
-9. Xác minh resource server **Deny credential/quyền cũ**.
-10. Kiểm tra tài khoản phụ, service account và đường persistence được tạo.
-11. Ghi remediation owner, SLA và kết quả hậu kiểm.
+1. Identify affected accounts, principals, clients, tenants, and credential sources.
+2. Block access appropriately per incident runbook with pre-authorized authority.
+3. Revoke/rotate credentials at the **issuer**, not just by deleting the stored copy in vault.
+4. Handle refresh tokens, issued access tokens, and RP sessions per platform capabilities.
+5. Inspect roles, policies, groups, and trust bindings modified by the attacker.
+6. Trace API Permits, data access, grants, and credential changes.
+7. Preserve investigative logs and traces without storing raw tokens in tickets.
+8. Provision new protected access paths for legitimate workloads/users when needed.
+9. Verify the resource server **Denies old credentials/permissions**.
+10. Check secondary accounts, service accounts, and created persistence paths.
+11. Record remediation owner, SLA, and post-review results.
 
-**Password reset không tự đảm bảo mọi JWT tự chứa hoặc session tại ứng dụng mất hiệu lực**. Kết luận ứng cứu cần dựa vào mức chặn thực tế và cửa sổ token tồn dư đã được xác định.
+**A password reset does not guarantee all self-contained JWTs or app sessions are invalidated.** Response closure must rest on actual blocking and defined residual token windows.
 
-## 18. Time-to-detect, time-to-contain và time-to-deny
+## 18. Time-to-Detect, Time-to-Contain, and Time-to-Deny
 
-Ba chỉ số khác nhau:
+Three distinct metrics:
 
 ```text
-T0: Sự kiện bất thường hoặc quyền hết hiệu lực
-T1: Detector tạo alert
-T2: Incident team quyết định containment
-T3: IAM/issuer thực hiện revoke hoặc policy change
-T4: Resource server không còn Permit trái quyền
+T0: Anomalous event or permission expiration
+T1: Detector creates alert
+T2: Incident team decides containment
+T3: IAM/issuer performs revocation or policy change
+T4: Resource server no longer Permits unauthorized actions
 
 Time to detect  = T1 - T0
 Time to contain = T3 - T1
 Time to deny    = T4 - T0
 ```
 
-**Không thể tính time-to-deny chỉ từ không có log mới**: có thể không ai gọi API hoặc log pipeline bị lỗi. Cần negative authorization test hoặc cơ chế xác minh enforcement tương đương, ghi giới hạn kiểm chứng.
+**Time-to-deny cannot be calculated solely from the absence of new logs**: no one may have called the API or the log pipeline may have failed. Negative authorization tests or equivalent enforcement verification are needed, noting verification limits.
 
-Đối với Mover/Leaver, bắt đầu đo từ **thời điểm hiệu lực chính sách/JML** thay vì thời điểm báo cáo được mở. Với cấp quyền tạm/JIT, cần xác định rõ thời hạn và điều kiện kết thúc.
+For Mover/Leaver, start measuring from **policy/JML effective time** rather than when a report was opened. For temporary/JIT grants, define expiration and termination conditions clearly.
 
-## 19. SIEM correlation và ví dụ truy vấn
+## 19. SIEM Correlation and Example Queries
 
-Giả sử hệ thống tập trung có bảng trạng thái `lifecycle_events` và `authorization_events`. Có thể phát hiện **API Permit sau Leaver** bằng truy vấn minh họa:
+Assume a centralized system has state tables `lifecycle_events` and `authorization_events`. **API Permit after Leaver** can be detected with an illustrative query:
 
 ```sql
--- SQL minh họa, cần điều chỉnh theo dữ liệu và lifecycle version.
+-- Illustrative SQL; adjust to actual data and lifecycle versioning.
 SELECT
     a.subject_id,
     a.account_id,
@@ -378,9 +378,9 @@ WHERE l.event_type = 'LEAVER'
   AND a.event_time >= l.effective_at;
 ```
 
-Truy vấn tạo **ứng viên điều tra**; cần xử lý rehire, nhiều event lifecycle, tình trạng các quyền được phép sau khi chấm dứt và enforcement outcome. Nếu API log chỉ ghi PDP `PERMIT` nhưng request thất bại trước khi thực thi, không được tự kết luận đã có side effect nghiệp vụ.
+The query yields **investigation candidates**; rehires, multiple lifecycle events, post-termination permitted entitlements, and enforcement outcomes must be handled. If an API log only records PDP `PERMIT` while the request failed before execution, do not assume a business side effect occurred.
 
-Một truy vấn khác để tìm **account đặc quyền mới**:
+Another query to find **new privileged accounts**:
 
 ```sql
 SELECT subject_id, target_system, role_id, actor_id, event_time
@@ -389,187 +389,187 @@ WHERE role_classification = 'PRIVILEGED'
   AND approval_reference IS NULL;
 ```
 
-Không có approval reference trong event **không tự chứng minh chưa được phê duyệt**; correlation có thể lỗi hoặc một emergency workflow hợp lệ lưu evidence ở nguồn khác. Cần tra chéo và phân biệt missing evidence với policy violation.
+Missing an approval reference in an event **does not prove lack of approval**; correlation may have failed or a valid emergency workflow may store evidence elsewhere. Cross-check and distinguish missing evidence from policy violations.
 
-## 20. Tín hiệu sai lệch từ IdP, SSO, SCIM và RBAC/ABAC
+## 20. Drift Signals Across IdP, SSO, SCIM, and RBAC/ABAC
 
-| Công nghệ | Điều nên giám sát | Giới hạn |
-| --- | --- | --- |
-| **IdP** | Login risk, account disabled, group changes | Không luôn kiểm soát local app session |
-| **SSO** | Federation, RP login, logout events | Logout IdP không chắc revoke mọi RP |
-| **SCIM** | Create/Update/Deactivate, retry, error | Không thu hồi mọi token/key |
-| **RBAC** | Role grant/revoke, inherited permission | Role name không nói hết effective access |
-| **ABAC/PBAC** | Attribute drift, policy version, context | Decision thay đổi theo resource/environment |
-| **PAM/JIT** | Elevation, activation, expiry, privileged session | Cần kiểm chứng thu hồi sau kết thúc |
-| **Resource server** | Permit/Deny action, tenant, scope | Có thể thiếu actor correlation |
-| **Audit/reconciliation** | Desired vs observed, evidence integrity | Không tự chặn truy cập |
-| **Secret/PKI** | Credential issuance/rotation/revoke | Xóa record không đồng nghĩa revoke token |
+| Technology | What to Monitor | Limitations |
+|---|---|---|
+| **IdP** | Login risk, account disabled, group changes | Does not always control local app sessions |
+| **SSO** | Federation, RP logins, logout events | IdP logout may not revoke all RPs |
+| **SCIM** | Create/Update/Deactivate, retries, errors | Does not revoke all tokens/keys |
+| **RBAC** | Role grant/revoke, inherited permissions | Role names do not capture full effective access |
+| **ABAC/PBAC** | Attribute drift, policy version, context | Decisions vary by resource/environment |
+| **PAM/JIT** | Elevation, activation, expiry, privileged sessions | Must verify post-expiry revocation |
+| **Resource server** | Permit/Deny actions, tenant, scope | May lack actor correlation |
+| **Audit/reconciliation** | Desired vs observed, evidence integrity | Does not block access by itself |
+| **Secret/PKI** | Credential issuance/rotation/revoke | Deleting a record does not equal revoking tokens |
 
-Một hệ thống chỉ giám sát “login failure tăng” sẽ bỏ qua **đặc quyền tồn dư sau Mover**, **bot chạy ngoài mục đích** và **đăng nhập emergency không có incident**.
+A system monitoring only "rising login failures" will miss **residual privileges after Mover**, **bots running outside purpose**, and **emergency logins without incidents**.
 
-## 21. Phòng chống false positive và alert fatigue
+## 21. Preventing False Positives and Alert Fatigue
 
-Giám sát không nên gây khóa nhầm liên tục:
+Monitoring should not trigger constant erroneous lockouts:
 
-- **Context enrichment:** lịch bảo trì, VPN, địa chỉ NAT, thay đổi ca trực và lịch batch.
-- **Entity-specific baseline:** phân biệt admin, nhân viên văn phòng, bot và DR account.
-- **Threshold theo rủi ro:** hành động privileged nhạy cảm không nên đợi nhiều lần.
-- **Deduplication:** nhóm các alert cùng incident, token hoặc principal.
-- **Suppression có thời hạn:** chỉ cho use case được phê duyệt, không che hard violations.
-- **Feedback loop:** lưu kết luận false positive và nguyên nhân.
-- **Confidence annotation:** cho analyst thấy nguồn dữ liệu và độ mới.
-- **Review định kỳ:** kiểm tỷ lệ bỏ sót, phản hồi analyst và tín hiệu không còn hữu ích.
-- **Manual override có audit:** không biến exception thành quyền bỏ qua giám sát vĩnh viễn.
+- **Context enrichment:** maintenance schedules, VPNs, NAT addresses, shift changes, and batch calendars.
+- **Entity-specific baselines:** differentiate admins, office employees, bots, and DR accounts.
+- **Risk-based thresholds:** sensitive privileged actions should not wait for high repetition.
+- **Deduplication:** group alerts sharing the same incident, token, or principal.
+- **Time-bound suppression:** only for approved use cases, never masking hard violations.
+- **Feedback loop:** store false-positive conclusions and root causes.
+- **Confidence annotation:** show analysts data sources and freshness.
+- **Periodic review:** audit miss rates, analyst feedback, and stale signals.
+- **Audited manual overrides:** never turn exceptions into permanent monitoring bypasses.
 
-Ví dụ một VPN doanh nghiệp có thể làm địa chỉ IP trông như từ quốc gia khác. Không nên vì thế bỏ mọi cảnh báo IP lạ; nên nâng độ chính xác bằng **device trust, session history và hành động thực tế**.
+For example, a corporate VPN may make IP addresses look like another country. Do not discard all unfamiliar IP alerts; improve accuracy using **device trust, session history, and actual actions**.
 
-## 22. Bảo vệ quyền riêng tư và chất lượng dữ liệu
+## 22. Protecting Privacy and Data Quality
 
-Account monitoring có thể chứa IP, thông tin thiết bị, lịch làm việc và quan hệ nhân sự. Nguyên tắc thiết kế:
+Account monitoring may contain IPs, device info, work schedules, and HR relationships. Design principles:
 
-1. **Purpose limitation:** thu thập cho bảo mật IAM với mục tiêu rõ.
-2. **Data minimization:** không sao chép toàn bộ nội dung resource nếu không cần.
-3. **Access control:** giới hạn người xem sự kiện và truy vấn account.
-4. **Retention:** thời hạn phù hợp nghĩa vụ, không giữ vô hạn.
-5. **Integrity:** bảo vệ log khỏi sửa/xóa trái phép.
-6. **Separation of Duties:** người bị kiểm toán không tự sửa/xóa bằng chứng của mình.
-7. **Secret redaction:** che token, cookie, password, key, OTP.
-8. **Timestamp quality:** phân biệt event time và ingestion time.
-9. **Correlation quality:** tránh ghép nhầm identity qua email tái sử dụng.
-10. **Transparency và review:** có cơ chế kiểm tra false positive hợp lệ.
+1. **Purpose limitation:** collect for IAM security with clear objectives.
+2. **Data minimization:** avoid copying full resource payloads unnecessarily.
+3. **Access control:** restrict who views events and queries accounts.
+4. **Retention:** durations matching obligations, avoiding indefinite retention.
+5. **Integrity:** protect logs against unauthorized alteration/deletion.
+6. **Separation of Duties:** audited individuals cannot alter/delete their own evidence.
+7. **Secret redaction:** mask tokens, cookies, passwords, keys, OTPs.
+8. **Timestamp quality:** separate event time from ingestion time.
+9. **Correlation quality:** avoid mislinking identities via recycled emails.
+10. **Transparency and review:** mechanisms to verify valid false positives.
 
-Một event `LoginFailed` có thể chứa username không có thật, attacker nhập tên người khác hoặc alias cũ; phải tránh tự động khẳng định đó là hành động của một nhân viên cụ thể khi correlation chưa chắc chắn.
+A `LoginFailed` event may contain a non-existent username, someone else's typed name, or an old alias; avoid attributing it automatically to a specific employee when correlation is uncertain.
 
-## 23. Bằng chứng kiểm toán cho một anomaly
+## 23. Audit Evidence for an Anomaly
 
-Một hồ sơ điều tra nên ghi:
+An investigation record should store:
 
-| Field | Vai trò |
-| --- | --- |
-| `caseId`, `alertId` | Liên kết detector và điều tra |
-| `detectionRuleVersion` | Giải thích quy tắc lúc phát hiện |
-| `subjectId/accountId` | Danh tính/tài khoản liên quan |
-| `sourceEventRefs` | Tham chiếu log đã bảo vệ |
-| `lifecycleContext` | Joiner/Mover/Leaver và thời điểm |
-| `expectedEntitlements` | Quyền mong muốn đã được duyệt |
-| `observedEntitlements` | Quyền thực tế tại đích |
-| `authorizationEvidence` | Permit/Deny và enforcement outcome |
+| Field | Role |
+|---|---|
+| `caseId`, `alertId` | Links detector and investigation |
+| `detectionRuleVersion` | Explains rule at detection time |
+| `subjectId/accountId` | Related identity/account |
+| `sourceEventRefs` | Protected log references |
+| `lifecycleContext` | Joiner/Mover/Leaver and timestamps |
+| `expectedEntitlements` | Approved desired permissions |
+| `observedEntitlements` | Actual permissions at target |
+| `authorizationEvidence` | Permit/Deny and enforcement outcome |
 | `triageDecision` | Legitimate, suspicious, confirmed violation |
-| `containmentActions` | Disable/revoke/isolate và kết quả |
-| `verification` | Readback và negative authorization test |
-| `owner`, `deadline` | Trách nhiệm remediation |
-| `closedAt`, `reviewer` | Chứng nhận kết thúc |
+| `containmentActions` | Disable/revoke/isolate and outcomes |
+| `verification` | Readback and negative authorization tests |
+| `owner`, `deadline` | Remediation accountability |
+| `closedAt`, `reviewer` | Closure certification |
 
-Chỉ ghi **token reference/fingerprint không nhạy cảm** nếu cần. Việc đưa bearer token thô vào báo cáo có thể tạo một đường đánh cắp credential từ chính hệ thống kiểm toán.
+Record only **non-sensitive token references/fingerprints** when needed. Putting raw bearer tokens into reports creates a credential theft path from the audit system itself.
 
-## 24. Kiểm thử detection end-to-end
+## 24. End-to-End Detection Testing
 
-| Kịch bản | Expected outcome |
-| --- | --- |
-| Joiner có account trước ngày hiệu lực | Alert hoặc hard deny đúng policy |
-| User Login Success từ IP mới hợp lệ | Risk evaluation, không tự kết luận compromise |
-| Login failures trên nhiều account | Correlation nhận ra password-spray pattern |
-| MFA push liên tục | Alert/response chống MFA fatigue |
-| Mover gỡ Finance role | API Finance Deny trong SLA |
-| Leaver còn RP session | Phát hiện Permit nếu API thực sự còn cho quyền |
-| SCIM disable nhưng SaaS role cục bộ còn | Reconciliation tạo finding |
-| OAuth client retired vẫn xin token | Cảnh báo issuance trái lifecycle |
-| Service key cũ dùng sau rotation | Alert credential residue |
-| Workload từ tenant A gọi resource B | API Deny và log đúng scope |
-| Break-glass được dùng ngoài incident | Alert cần hậu kiểm |
-| Một account được cấp admin ngoài workflow | Alert và đối chiếu approval |
-| Risk engine/collector ngừng gửi log | Health alert về thiếu coverage |
-| Event duplicate/out-of-order | Không tạo false finding hoặc bỏ mất revoke |
-| Log có raw access token | Redaction/quality test thất bại |
-| Incident remediation đã thực hiện | API negative test chứng minh deny |
-| Credential bị chiếm nhưng owner đã nghỉ | Escalate theo backup owner/security |
-| Emergency identity ít hoạt động | Không auto-delete chỉ vì dormant |
+| Scenario | Expected Outcome |
+|---|---|
+| Joiner account exists before effective date | Alert or hard deny per policy |
+| User Login Success from valid new IP | Risk evaluation, no automatic compromise verdict |
+| Login failures across multiple accounts | Correlation identifies password-spray pattern |
+| Repeated MFA pushes | Alert/response against MFA fatigue |
+| Mover removes Finance role | Finance API Denies within SLA |
+| Leaver retains RP session | Detect Permit if API genuinely still grants access |
+| SCIM disable yet local SaaS role stays | Reconciliation creates finding |
+| Retired OAuth client still requests tokens | Lifecycle-violating issuance alert |
+| Old service key used post-rotation | Credential residue alert |
+| Workload from tenant A calls resource B | API Denies and logs proper scope |
+| Break-glass used outside an incident | Alert requiring post-review |
+| Account granted admin outside workflow | Alert and approval cross-check |
+| Risk engine/collector stops sending logs | Health alert for missing coverage |
+| Duplicate/out-of-order events | No false findings or dropped revocations |
+| Log contains raw access token | Redaction/quality test fails |
+| Incident remediation executed | API negative test proves deny |
+| Compromised credential whose owner departed | Escalate to backup owner/security |
+| Rarely active emergency identity | Do not auto-delete merely for dormancy |
 
-Các kiểm thử nên dùng **test identity, test resources và event synthetic có nhãn** để không tạo hoạt động nguy hiểm hoặc tác động nhầm tới production.
+Tests should use **test identities, test resources, and labeled synthetic events** to avoid risky activity or unintended production impact.
 
-## 25. Các chỉ số vận hành account monitoring
+## 25. Operational Metrics for Account Monitoring
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| **Detection coverage** | Hệ thống/loại account trong scope có nguồn dữ liệu |
-| **Event freshness** | Độ trễ thu thập log |
-| **Time to detect** | Từ sự kiện đến alert |
-| **Time to contain** | Từ phát hiện đến biện pháp chặn |
-| **Time to deny** | Từ revoke có hiệu lực đến API từ chối |
-| **True-positive rate** | Tỷ lệ alert xác nhận có giá trị |
-| **False-positive rate** | Tỷ lệ cảnh báo sai theo định nghĩa |
-| **Missed detection rate** | Lỗi bỏ sót trong tập kiểm thử có nhãn |
-| **High-risk residual access** | Quyền nhạy cảm còn sau Mover/Leaver |
-| **Unowned active NHA** | Machine/service accounts không owner nhưng active |
-| **Uninvestigated high-severity alerts** | Alert rủi ro cao chưa có người xử lý |
-| **Overdue remediation** | Finding quá SLA |
-| **Privileged activity coverage** | Mức log cho admin/break-glass |
-| **Re-provision incidents** | Grant cũ sống lại sau revoke |
-| **Verified closure rate** | Case có readback/negative test và audit |
+| Metric | Meaning |
+|---|---|
+| **Detection coverage** | In-scope systems/account types with data sources |
+| **Event freshness** | Log collection latency |
+| **Time to detect** | From event to alert |
+| **Time to contain** | From detection to blocking measures |
+| **Time to deny** | From revocation effective time to API denial |
+| **True-positive rate** | Share of alerts confirmed valuable |
+| **False-positive rate** | Share of false alerts per definition |
+| **Missed detection rate** | Misses in labeled test sets |
+| **High-risk residual access** | Sensitive permissions remaining post-Mover/Leaver |
+| **Unowned active NHA** | Active ownerless machine/service accounts |
+| **Uninvestigated high-severity alerts** | Unassigned high-risk alerts |
+| **Overdue remediation** | Findings past SLA |
+| **Privileged activity coverage** | Logging coverage for admin/break-glass |
+| **Re-provision incidents** | Old grants resurrecting after revoke |
+| **Verified closure rate** | Cases with readback/negative test and audit |
 
-**Số alert tăng** không tự chứng minh tình hình xấu đi: có thể do mới mở rộng log coverage. Đánh giá cần xét mẫu kiểm thử, chất lượng detection và rủi ro được giảm thực tế.
+**Rising alert counts** do not prove conditions worsened: they may reflect newly expanded log coverage. Evaluation must examine test samples, detection quality, and actual risk reduction.
 
-## 26. Sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hệ quả | Khắc phục |
-| --- | --- | --- |
-| Coi mọi IP lạ là compromise | Khóa nhầm user hợp lệ | Multi-signal triage |
-| Chỉ xem authentication logs | Bỏ sót local API rights và token tồn dư | Target authorization logs |
-| Không correlation HR/JML | Không thấy Permit sau Leaver | Stable identity IDs |
-| Chỉ giám sát human identities | Bỏ sót OAuth clients/API keys | Machine identity telemetry |
-| Last-used cũ thì xóa account | Hỏng DR hoặc batch theo kỳ | Owner/purpose verification |
-| Không phân biệt PDP/PEP | Log Deny nhưng API vẫn xử lý | Enforcement verification |
-| Alert không có owner | Không ai xử lý finding | Ownership/escalation |
-| Tối ưu alert count thay risk | Bỏ sót privilege anomalies | Risk-based metrics |
-| Không xem policy version | Khó tái dựng quyết định | Versioned rules |
-| Không quan sát mất log | False negative âm thầm | Pipeline health checks |
-| Reset password và đóng incident | Token/session còn Permit | Session/token revoke tests |
-| Chỉ tin SCIM response | Role cục bộ vẫn active | Target readback |
-| Grant cũ có thể retry | Privilege resurrection | Lifecycle fencing + reconciliation |
-| Ghi plaintext token vào SIEM | Lộ credential | Secret redaction |
-| Không nhận diện SoD | Self-approval tồn tại | Transaction authorization logs |
+| Mistake | Consequence | Remedy |
+|---|---|---|
+| Treating any new IP as compromise | Locks out legitimate users | Multi-signal triage |
+| Viewing authentication logs only | Misses local API rights and residual tokens | Target authorization logs |
+| Not correlating HR/JML | Misses Permits after Leaver | Stable identity IDs |
+| Monitoring human identities only | Misses OAuth clients/API keys | Machine identity telemetry |
+| Deleting accounts by old last-used | Breaks DR or periodic batches | Owner/purpose verification |
+| Not distinguishing PDP/PEP | Logs Deny while API still executes | Enforcement verification |
+| Ownerless alerts | Findings go unaddressed | Ownership/escalation |
+| Optimizing alert count over risk | Misses privilege anomalies | Risk-based metrics |
+| Ignoring policy versions | Difficult to reconstruct decisions | Versioned rules |
+| Not observing log loss | Silent false negatives | Pipeline health checks |
+| Resetting password and closing incident | Tokens/sessions still Permit | Session/token revoke tests |
+| Trusting SCIM responses only | Local roles remain active | Target readback |
+| Allowing old grants to retry | Privilege resurrection | Lifecycle fencing + reconciliation |
+| Logging plaintext tokens to SIEM | Exposes credentials | Secret redaction |
+| Failing to recognize SoD | Self-approvals persist | Transaction authorization logs |
 
-## 27. Checklist triển khai Account anomaly monitoring
+## 27. Account Anomaly Monitoring Implementation Checklist
 
-- [ ] Định nghĩa rõ account anomalies, hard violations và incident criteria.
-- [ ] Có inventory nguồn IdP, HRIS, SCIM, app, cloud IAM, vault, CI/CD.
-- [ ] Identity/account/workload correlation dùng ID ổn định.
-- [ ] Theo dõi cả human, partner, privileged và non-human accounts.
-- [ ] Có baseline behavioral và desired-state/entitlement.
-- [ ] Có detection rule cho Permit sau Leaver, role dư sau Mover.
-- [ ] Theo dõi OAuth token issuance, refresh reuse và session anomalies.
-- [ ] Theo dõi role admin, SoD, break-glass và privileged activations.
-- [ ] Có cảnh báo credential/key sau retirement hoặc rotation.
-- [ ] Risk scoring phân biệt độ tin cậy và impact.
-- [ ] Triage có owner, SLA, exception và escalation.
-- [ ] Không tự coi geolocation một mình là bằng chứng compromise.
-- [ ] Có response runbook và kiểm soát tác động vận hành.
-- [ ] Readback quyền tại đích sau remediation.
-- [ ] Negative API test khi kết luận đã thu hồi quyền.
-- [ ] Đo event freshness, coverage và log pipeline health.
-- [ ] Có schema/version, deduplication và event ordering.
-- [ ] Bảo vệ PII, token/secret và integrity của audit.
-- [ ] Có thử nghiệm false positive/negative định kỳ.
-- [ ] Không đóng case chỉ vì alert biến mất khỏi dashboard.
+- [ ] Clearly define account anomalies, hard violations, and incident criteria.
+- [ ] Inventory IdP, HRIS, SCIM, app, cloud IAM, vault, and CI/CD sources.
+- [ ] Correlate identities/accounts/workloads using stable IDs.
+- [ ] Track human, partner, privileged, and non-human accounts.
+- [ ] Maintain both behavioral baselines and desired-state/entitlement baselines.
+- [ ] Implement detection rules for post-Leaver Permit and post-Mover residual roles.
+- [ ] Monitor OAuth token issuance, refresh reuse, and session anomalies.
+- [ ] Monitor admin roles, SoD, break-glass, and privileged activations.
+- [ ] Alert on credentials/keys used after retirement or rotation.
+- [ ] Distinguish confidence from impact in risk scoring.
+- [ ] Support triage with owners, SLAs, exceptions, and escalations.
+- [ ] Never treat geolocation alone as proof of compromise.
+- [ ] Maintain response runbooks and operational impact controls.
+- [ ] Perform target readback after remediation.
+- [ ] Run negative API tests when concluding permissions are revoked.
+- [ ] Measure event freshness, coverage, and log pipeline health.
+- [ ] Enforce schema/versioning, deduplication, and event ordering.
+- [ ] Protect PII, tokens/secrets, and audit integrity.
+- [ ] Conduct periodic false-positive/negative testing.
+- [ ] Never close cases merely because alerts disappeared from a dashboard.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Tình huống A:** Nhân viên đăng nhập từ IP mới sau khi bật VPN. Có thể kết luận account bị chiếm không? **Không.** Cần xác minh nguồn, thiết bị, MFA, phiên và hành vi, không chỉ vị trí.
+**Scenario A:** An employee logs in from a new IP after enabling a VPN. Can account compromise be concluded? **No.** Source, device, MFA, session, and behavior must be verified, not location alone.
 
-**Tình huống B:** IdP đã disable người Leaver nhưng ERP vẫn ghi `invoice.approve=PERMIT`. Đây là gì? **Bất thường quyền tồn dư có rủi ro cao**, phải điều tra RP session, role tại đích và token.
+**Scenario B:** IdP disabled a Leaver, yet the ERP still logs `invoice.approve=PERMIT`. What is this? **A high-risk residual access anomaly**, requiring investigation of the RP session, target roles, and tokens.
 
-**Tình huống C:** Job backup không đăng nhập suốt sáu tháng. Có tự động xóa service account? **Không** nếu workload vẫn có purpose DR; phải xác minh owner và runbook.
+**Scenario C:** A backup job has not logged in for six months. Should the service account be automatically deleted? **No** if the workload still has a DR purpose; verify the owner and runbook.
 
-**Tình huống D:** SCIM trả success cho role revoke, nhưng access token cũ vẫn được API chấp nhận. Có thể đóng case chưa? **Chưa**, cần đo time-to-deny và kiểm tra authorization ở API.
+**Scenario D:** SCIM returned success for a role revoke, yet the old access token is still accepted by the API. Can the case be closed? **Not yet**; measure time-to-deny and verify API authorization.
 
-**Tình huống E:** Alert chứa một credential bearer token đầy đủ. Vấn đề gì? **Giám sát tự gây rò bí mật**; cần hạn chế truy cập, xử lý sự cố tiết lộ và redaction.
+**Scenario E:** An alert contains a full credential bearer token. What is the issue? **Monitoring itself caused secret leakage**; restrict access, handle the exposure incident, and implement redaction.
 
-**Tình huống F:** PDP log Deny, nhưng backend bypass PEP nên giao dịch vẫn được thực hiện. Kết luận? **Policy enforcement failure**; chỉ log Deny không đủ.
+**Scenario F:** The PDP logs Deny, but the backend bypasses the PEP so the transaction still executes. Conclusion? **Policy enforcement failure**; logging Deny alone is insufficient.
 
-**Tình huống G:** Kỹ sư owner service account nghỉ việc, job vẫn hoạt động. Cần làm gì? **Chuyển owner và thu hồi custody của người cũ**, không xóa mù account hợp lệ.
+**Scenario G:** The engineer owning a service account leaves the company, while the job keeps running. What should be done? **Transfer ownership and revoke the former employee's custody**, rather than blindly deleting a valid account.
 
-**Tình huống H:** Detector không ghi nhận Permit nào sau Leaver. Có phải bằng chứng mọi truy cập đã mất hiệu lực? **Không.** Có thể không có request hoặc log thiếu; cần negative test nếu mục tiêu là chứng minh deny.
+**Scenario H:** The detector recorded no Permits after Leaver. Is that proof all access is invalidated? **No.** There may have been no requests or missing logs; negative testing is needed if proving deny is the goal.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Account anomaly monitoring** phải phát hiện không chỉ hành vi đăng nhập khác thường mà còn **trạng thái tài khoản hoặc quyền trái với vòng đời và chính sách hiện hành**. Một hệ thống đáng tin cần **đa nguồn dữ liệu, identity correlation, behavioral baseline và desired state, risk-based triage, phản ứng có kiểm soát, readback và negative authorization testing**. Kết hợp **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, service/machine identities, session/token, kiểm toán và reconciliation** để nhận diện **quyền truy cập tồn dư**, giảm false positives và **chứng minh biện pháp thu hồi đã có hiệu lực tại hệ thống đích**.
+**Account anomaly monitoring** must detect not only unusual login behavior but also **account or permission states that violate lifecycle and current policy**. A reliable system requires **multi-source data, identity correlation, behavioral baselines and desired state, risk-based triage, controlled response, readback, and negative authorization testing**. Combine **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, service/machine identities, sessions/tokens, auditing, and reconciliation** to identify **residual access**, reduce false positives, and **prove revocation measures have taken effect at target systems**.

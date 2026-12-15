@@ -1,96 +1,96 @@
-# RSA PKCS#1 v1.5 và nhóm thuật toán RS256, RS384, RS512
+# RSA PKCS#1 v1.5 and the RS256, RS384, RS512 Algorithm Family
 
-## 1. Vai trò của chữ ký RSA trong JWT
+## 1. The Role of RSA Signatures in JWT
 
-Trong **Security - JSON Web Token (JWT)**, một trường hợp sử dụng phổ biến là hệ thống phát hành JWT phải chứng minh rằng nội dung token chưa bị sửa và thực sự do một bên sở hữu **khóa ký hợp lệ** tạo ra. Khi JWT được biểu diễn dưới dạng **JSON Web Signature (JWS)**, nhóm thuật toán `RS256`, `RS384`, `RS512` thực hiện việc này bằng cơ chế **RSA với lược đồ chữ ký RSASSA-PKCS1-v1_5**.
+In **Security - JSON Web Token (JWT)**, a common use case is that the JWT issuer must prove the token contents have not been modified and were genuinely produced by a party holding a **valid signing key**. When a JWT is represented as a **JSON Web Signature (JWS)**, the `RS256`, `RS384`, and `RS512` algorithm family accomplishes this using **RSA with the RSASSA-PKCS1-v1_5 signature scheme**.
 
-Đặc điểm quan trọng nhất của nhóm RS là dùng **mật mã bất đối xứng**:
+The most important characteristic of the RS family is **asymmetric cryptography**:
 
-- **Khóa riêng (private key):** bên phát hành giữ bí mật và dùng để **ký** token.
-- **Khóa công khai (public key):** các bên được tin cậy về nguồn gốc khóa có thể dùng để **xác minh** chữ ký.
-- Người chỉ có khóa công khai có thể kiểm tra chữ ký nhưng không thể từ đó tạo ra chữ ký RSA hợp lệ cho thông điệp mới trong điều kiện bảo mật thông thường.
+- **Private key:** kept secret by the issuer and used to **sign** tokens.
+- **Public key:** parties that trust the key's origin can use it to **verify** signatures.
+- Someone holding only the public key can verify signatures but cannot derive a valid RSA signature for a new message under standard security assumptions.
 
-Nhờ tách quyền ký và quyền xác minh, một nhà cung cấp định danh có thể phát hành JWT cho nhiều API độc lập mà không cần chia sẻ khóa riêng. Tuy nhiên, **chữ ký RSA không mã hóa JWT**: payload của JWS thông thường vẫn đọc được sau khi giải mã Base64URL. Nếu cần che giấu nội dung, phải chọn thiết kế dữ liệu và cơ chế mã hóa phù hợp, chẳng hạn JWE.
+By separating signing authority from verification authority, an identity provider can issue JWTs for many independent APIs without sharing its private key. However, **an RSA signature does not encrypt the JWT**: the payload of a typical JWS remains readable after Base64URL decoding. If content confidentiality is needed, choose appropriate data design and encryption mechanisms, such as JWE.
 
-**Phạm vi:** bài thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**, tập trung vào chuẩn mật mã, định dạng JWS, quản trị khóa, xác minh và các rủi ro triển khai. Mọi ví dụ mang tính độc lập với ngôn ngữ lập trình và framework.
+**Scope:** This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module, focusing on cryptographic standards, JWS format, key governance, verification, and implementation risks. All examples are independent of programming language and framework.
 
-## 2. RSA và lược đồ RSASSA-PKCS1-v1_5
+## 2. RSA and the RSASSA-PKCS1-v1_5 Scheme
 
-### 2.1. Nền tảng của cặp khóa RSA
+### 2.1. Foundations of an RSA Key Pair
 
-RSA sử dụng cặp khóa toán học liên quan với nhau. Ở mức khái niệm:
+RSA uses a mathematically related pair of keys. Conceptually:
 
-- **Khóa công khai** gồm mô-đun `n` và số mũ công khai `e`.
-- **Khóa riêng** chứa thông tin cần thiết để thực hiện phép toán ký, thường gồm `d` cùng các tham số tối ưu tính toán; các tham số đó phải được bảo vệ như bí mật.
-- Chữ ký được tính với khóa riêng; kết quả được kiểm chứng với khóa công khai tương ứng.
+- **The public key** consists of a modulus `n` and a public exponent `e`.
+- **The private key** holds the information needed to perform the signing operation, typically including `d` along with optimization parameters; those parameters must be protected as secrets.
+- The signature is computed with the private key; the result is checked against the corresponding public key.
 
-Độ an toàn của RSA dựa vào việc tạo cặp khóa đúng chuẩn, kích thước mô-đun đủ lớn, bảo vệ khóa riêng và triển khai lược đồ chữ ký chính xác. Không nên tự hiện thực toán học RSA, tự tạo padding hoặc tự kiểm tra các byte cấu trúc chữ ký bằng mã ứng dụng thông thường.
+RSA security relies on proper key-pair generation, a sufficiently large modulus size, protection of the private key, and accurate signature-scheme implementation. You should never hand-roll RSA math, build padding manually, or inspect signature structure bytes directly in ordinary application code.
 
-Một nhầm lẫn hay gặp là xem chữ ký RSA như thao tác “mã hóa hash bằng khóa riêng”. Cách diễn đạt này thiếu chính xác và dễ dẫn tới triển khai sai. **RSASSA-PKCS1-v1_5 là lược đồ chữ ký đã được định nghĩa đầy đủ**, gồm hàm băm, mã hóa thông điệp theo chuẩn, phép toán RSA và quy tắc kiểm tra nghiêm ngặt.
+A common misconception is viewing RSA signing as "encrypting a hash with the private key." That phrasing is imprecise and often leads to flawed implementations. **RSASSA-PKCS1-v1_5 is a fully specified signature scheme**, comprising a hash function, standardized message encoding, the RSA primitive, and strict verification rules.
 
-### 2.2. PKCS#1 v1.5 dùng cho chữ ký là gì?
+### 2.2. What Is PKCS#1 v1.5 for Signatures?
 
-**PKCS#1** là họ tiêu chuẩn định nghĩa các cơ chế liên quan đến RSA. Phần **RSASSA-PKCS1-v1_5** quy định cách tạo và xác minh *chữ ký số*. Đây là cơ chế khác với **RSAES-PKCS1-v1_5** dùng cho *mã hóa RSA*; không được đồng nhất hai loại chỉ vì cùng có cụm “PKCS#1 v1.5”.
+**PKCS#1** is a family of standards defining RSA-related mechanisms. The **RSASSA-PKCS1-v1_5** section specifies how to generate and verify *digital signatures*. This is a different mechanism from **RSAES-PKCS1-v1_5** used for *RSA encryption*; the two must not be conflated simply because both contain "PKCS#1 v1.5."
 
-Với thông điệp byte `M`, thuật toán băm `H` và kích thước mô-đun RSA bằng `k` byte, bước mã hóa phục vụ chữ ký có dạng khái niệm:
+Given a byte message `M`, hash algorithm `H`, and RSA modulus size of `k` bytes, the encoding step for signing takes the conceptual form:
 
 ~~~text
 digest = H(M)
 T      = DER_Encode(DigestInfo(hashAlgorithm, digest))
 EM     = 0x00 || 0x01 || PS || 0x00 || T
 
-PS     = các byte 0xFF liên tiếp, dài ít nhất 8 byte
-length(EM) = k byte
+PS     = consecutive 0xFF bytes, at least 8 bytes long
+length(EM) = k bytes
 ~~~
 
-`DigestInfo` chứa định danh thuật toán băm và giá trị băm, được biểu diễn theo DER với cấu trúc ASN.1 được tiêu chuẩn quy định. Sau khi xây dựng `EM`, lược đồ dùng phép toán RSA với khóa riêng để tạo chữ ký. Bên xác minh thực hiện phép toán khóa công khai rồi đối chiếu **chính xác** cấu trúc và giá trị mã hóa mong đợi theo tiêu chuẩn.
+`DigestInfo` contains the hash algorithm identifier and the hash value, DER-encoded with an ASN.1 structure defined by the standard. After constructing `EM`, the scheme applies the RSA operation with the private key to produce the signature. The verifier applies the public-key operation and checks for an **exact** match against the standard-expected structure and encoding.
 
-Điều này có những hệ quả thực tế:
+This has practical consequences:
 
-1. Padding và cấu trúc `DigestInfo` là **thành phần bắt buộc của chữ ký**; chỉ kiểm tra xem một phần hash có xuất hiện trong kết quả RSA là không đủ.
-2. Bộ xác minh cần từ chối padding sai, độ dài sai hoặc cấu trúc DER không hợp lệ; xác minh lỏng lẻo từng gây ra các lỗi giả mạo chữ ký RSA trong thực tế.
-3. Với cùng khóa riêng, cùng signing input và cùng thuật toán băm, RSASSA-PKCS1-v1_5 có tính **xác định**: chữ ký được tạo ra giống nhau. Đây không phải là bằng chứng rằng một JWT không thể bị phát lại.
-4. Nếu kích thước khóa không đủ để chứa phần mã hóa được yêu cầu, phép ký không hợp lệ. Vì vậy phải dùng khóa RSA đáp ứng yêu cầu của tiêu chuẩn và chính sách hệ thống.
+1. Padding and the `DigestInfo` structure are **mandatory parts of the signature**; merely checking whether a hash substring appears inside the RSA output is insufficient.
+2. A verifier must reject malformed padding, wrong lengths, or invalid DER structures; lenient verification has historically enabled RSA signature forgery vulnerabilities in practice.
+3. With the same private key, signing input, and hash algorithm, RSASSA-PKCS1-v1_5 is **deterministic**: the generated signature is identical. This is not proof that a JWT cannot be replayed.
+4. If the key size is too small to accommodate the required encoding, signing is invalid. Therefore, you must use RSA keys meeting the requirements of the standard and system policy.
 
-**Quy tắc triển khai:** sử dụng thư viện mật mã/JOSE đã được kiểm chứng để gọi trực tiếp lược đồ `RSASSA-PKCS1-v1_5` với hàm băm phù hợp. Không tự tạo `DigestInfo`, padding hoặc phép lũy thừa mô-đun trong mã xác thực JWT.
+**Implementation rule:** use a vetted cryptographic/JOSE library to invoke `RSASSA-PKCS1-v1_5` directly with the appropriate hash function. Do not construct `DigestInfo`, padding, or modular exponentiation manually in JWT authentication code.
 
-## 3. RS256, RS384, RS512 khác nhau như thế nào?
+## 3. How Do RS256, RS384, and RS512 Differ?
 
-Theo **JSON Web Algorithms (JWA, RFC 7518)**, ba giá trị `alg` sau đều dùng **RSASSA-PKCS1-v1_5**; điểm khác nhau là hàm băm SHA-2:
+According to **JSON Web Algorithms (JWA, RFC 7518)**, the following three `alg` values all use **RSASSA-PKCS1-v1_5**; they differ by their SHA-2 hash function:
 
-| `alg` của JWS | Lược đồ chữ ký | Hàm băm | Độ dài digest |
+| JWS `alg` | Signature Scheme | Hash Function | Digest Length |
 | --- | --- | --- | --- |
-| `RS256` | RSASSA-PKCS1-v1_5 | SHA-256 | 256 bit = 32 byte |
-| `RS384` | RSASSA-PKCS1-v1_5 | SHA-384 | 384 bit = 48 byte |
-| `RS512` | RSASSA-PKCS1-v1_5 | SHA-512 | 512 bit = 64 byte |
+| `RS256` | RSASSA-PKCS1-v1_5 | SHA-256 | 256 bits = 32 bytes |
+| `RS384` | RSASSA-PKCS1-v1_5 | SHA-384 | 384 bits = 48 bytes |
+| `RS512` | RSASSA-PKCS1-v1_5 | SHA-512 | 512 bits = 64 bytes |
 
-**Mỗi thuật toán trên yêu cầu khóa RSA có mô-đun ít nhất 2.048 bit theo RFC 7518, mục 3.3.** Đây là mức tối thiểu của JWA, không nhất thiết là lựa chọn phù hợp cho mọi thời hạn bảo vệ hoặc chính sách tổ chức. Hệ thống có thể yêu cầu khóa 3.072 bit hoặc lớn hơn theo nhu cầu và khuyến nghị mật mã hiện hành.
+**Each of these algorithms requires an RSA key with a modulus of at least 2,048 bits per RFC 7518, Section 3.3.** That is the JWA minimum, not necessarily the right choice for every protection lifetime or organizational policy. Systems may mandate 3,072-bit or larger keys depending on requirements and current cryptographic guidance.
 
-### 3.1. Độ dài chữ ký không bằng độ dài SHA
+### 3.1. Signature Length Does Not Equal SHA Length
 
-Một điểm dễ nhầm là hậu tố `256`, `384`, `512` **không xác định kích thước chữ ký RSA**. Với RSASSA-PKCS1-v1_5, độ dài chữ ký bằng **độ dài mô-đun RSA tính theo byte**, bất kể hàm băm nào trong nhóm RS được sử dụng với cùng cặp khóa.
+A common confusion is thinking the `256`, `384`, and `512` suffixes **determine the RSA signature size**. With RSASSA-PKCS1-v1_5, the signature length equals **the RSA modulus length in bytes**, regardless of which hash function in the RS family is used with that same key pair.
 
-| Kích thước mô-đun RSA | Chữ ký nhị phân | Đoạn chữ ký Base64URL không padding |
+| RSA Modulus Size | Binary Signature | Unpadded Base64URL Signature Segment |
 | --- | --- | --- |
-| 2.048 bit | 256 byte | 342 ký tự |
-| 3.072 bit | 384 byte | 512 ký tự |
-| 4.096 bit | 512 byte | 683 ký tự |
+| 2,048 bits | 256 bytes | 342 characters |
+| 3,072 bits | 384 bytes | 512 characters |
+| 4,096 bits | 512 bytes | 683 characters |
 
-Các kích thước trên giả định mô-đun có số bit đúng như ghi trong bảng. Khi dùng **cùng khóa RSA 2.048 bit**, cả RS256, RS384 và RS512 đều cho chữ ký dài **256 byte**, mặc dù SHA-256, SHA-384 và SHA-512 có độ dài digest khác nhau.
+These sizes assume the modulus has the exact bit length shown in the table. When using **the same 2,048-bit RSA key**, RS256, RS384, and RS512 all produce a **256-byte** signature, even though SHA-256, SHA-384, and SHA-512 have different digest lengths.
 
-Đổi `RS256` thành `RS512` **không tự tăng kích thước khóa RSA**, không giải quyết nguy cơ khóa riêng bị lộ và không thay thế việc kiểm tra claims. Lựa chọn thuật toán phải dựa trên chính sách mật mã, khả năng tương thích và mô hình đe dọa tổng thể.
+Changing `RS256` to `RS512` **does not automatically increase the RSA key size**, does not resolve the risk of a compromised private key, and does not replace claims validation. Algorithm selection must be grounded in cryptographic policy, compatibility, and the overall threat model.
 
-### 3.2. Phân biệt nhóm RS và PS
+### 3.2. Distinguishing the RS and PS Families
 
-JWS còn định nghĩa nhóm `PS256`, `PS384`, `PS512`, sử dụng **RSASSA-PSS**. Cả nhóm RS và PS đều là chữ ký RSA, nhưng **cơ chế padding khác nhau**, nên chữ ký RS256 không được kiểm tra như PS256 và ngược lại. PSS sử dụng thành phần ngẫu nhiên trong quá trình ký; PKCS#1 v1.5 cho chữ ký xác định với cùng thông điệp.
+JWS also defines the `PS256`, `PS384`, and `PS512` family, which uses **RSASSA-PSS**. Both RS and PS are RSA signatures, but **their padding mechanisms differ**, so an RS256 signature cannot be verified as PS256 and vice versa. PSS incorporates randomness during signing, whereas PKCS#1 v1.5 produces deterministic signatures for the same message.
 
-Tên thuật toán trong header JWT cần khớp **chính xác** lược đồ được bộ xác minh cấu hình. “RSA với SHA-256” còn thiếu thông tin nếu không biết hệ thống dùng PKCS#1 v1.5 hay PSS.
+The algorithm name in the JWT header must match **the exact** scheme configured on the verifier. "RSA with SHA-256" is underspecified unless you know whether the system uses PKCS#1 v1.5 or PSS.
 
-## 4. Chữ ký RS được gắn vào JWT như thế nào?
+## 4. How Is an RS Signature Attached to a JWT?
 
 ### 4.1. JWS Compact Serialization
 
-JWT có chữ ký ở dạng JWS Compact thường gồm ba đoạn:
+A signed JWT in JWS Compact format typically consists of three segments:
 
 ~~~text
 BASE64URL(UTF8(protectedHeaderJSON))
@@ -100,7 +100,7 @@ BASE64URL(UTF8(payloadJSON))
 BASE64URL(signatureBytes)
 ~~~
 
-Ví dụ header **trước khi mã hóa**:
+Example header **before encoding**:
 
 ~~~json
 {
@@ -110,7 +110,7 @@ Ví dụ header **trước khi mã hóa**:
 }
 ~~~
 
-Ví dụ payload **trước khi mã hóa**:
+Example payload **before encoding**:
 
 ~~~json
 {
@@ -122,13 +122,13 @@ Ví dụ payload **trước khi mã hóa**:
 }
 ~~~
 
-Các giá trị chỉ dùng để minh họa. `iat` và `exp` là **NumericDate**, biểu diễn giây từ Unix epoch, không phải mili giây. `typ` cho biết loại token mong đợi, còn `kid` là mã nhận diện khóa; cả hai không thay thế việc xác minh chữ ký và áp dụng chính sách JWT.
+These values are for illustration only. `iat` and `exp` are **NumericDate**, representing seconds since the Unix epoch, not milliseconds. `typ` indicates the expected token type, while `kid` is a key identifier; neither replaces signature verification or JWT policy enforcement.
 
-**Base64URL** chỉ mã hóa dữ liệu thành chuỗi ký tự an toàn cho URL, **không cung cấp tính bí mật**. Trong JWS Compact, ký tự `-` và `_` thay cho `+` và `/` của Base64 thông thường; bỏ dấu đệm `=` ở cuối từng đoạn.
+**Base64URL** merely encodes data into a URL-safe character string and **provides no confidentiality**. In JWS Compact, `-` and `_` replace `+` and `/` from standard Base64; trailing `=` padding is omitted from each segment.
 
-### 4.2. Chính xác dữ liệu nào được ký?
+### 4.2. Which Exact Data Is Signed?
 
-Với JWT thông dụng sử dụng JWS Compact, signing input được tạo từ **hai đoạn đầu đã mã hóa**, gồm dấu chấm ở giữa:
+For standard JWTs using JWS Compact, the signing input is formed from **the first two encoded segments**, including the dot between them:
 
 ~~~text
 header64 = BASE64URL(UTF8(protectedHeaderJSON))
@@ -145,40 +145,40 @@ signatureBytes = RSASSA_PKCS1_V1_5_SIGN(
 jwt = header64 + "." + payload64 + "." + BASE64URL(signatureBytes)
 ~~~
 
-Khi chọn `RS384` hoặc `RS512`, dùng lần lượt SHA-384 hoặc SHA-512 trong lược đồ chữ ký. **Không chỉ ký payload JSON**, không tự băm rồi coi digest là chữ ký, và không đưa Base64URL đã giải mã vào hàm xác minh khi tiêu chuẩn yêu cầu chuỗi signing input.
+When choosing `RS384` or `RS512`, use SHA-384 or SHA-512 respectively in the signature scheme. **Do not sign only the payload JSON**, do not manually hash and treat the digest as a signature, and do not pass Base64URL-decoded bytes into the verification function when the standard requires the signing input string.
 
 ~~~mermaid
 flowchart TD
-    H[Protected header JSON] --> HE[UTF-8 và Base64URL]
-    P[Payload JSON] --> PE[UTF-8 và Base64URL]
+    H[Protected header JSON] --> HE[UTF-8 and Base64URL]
+    P[Payload JSON] --> PE[UTF-8 and Base64URL]
     HE --> I[header64.payload64]
     PE --> I
-    I --> S[RSASSA-PKCS1-v1_5 với SHA-2]
-    PR[Khóa riêng của issuer] --> S
-    S --> B[Base64URL của chữ ký]
-    I --> T[JWT ba đoạn]
+    I --> S[RSASSA-PKCS1-v1_5 with SHA-2]
+    PR[Issuer private key] --> S
+    S --> B[Base64URL of signature]
+    I --> T[Three-segment JWT]
     B --> T
-    T --> V[Verifier với khóa công khai tin cậy]
+    T --> V[Verifier with trusted public key]
 ~~~
 
-**Lưu ý về biểu diễn JSON:** thay đổi thứ tự trường, khoảng trắng hoặc cách escape có thể thay đổi các byte được ký dù dữ liệu JSON mang cùng ý nghĩa. Vì vậy bên xác minh phải lấy **nguyên văn hai đoạn Base64URL từ token nhận được**, rồi nối lại bằng dấu chấm để xác minh, thay vì parse rồi serialize JSON và tự dựng lại token.
+**Note on JSON representation:** changing field order, whitespace, or escaping can alter the signed bytes even if the JSON data carries the same meaning. Consequently, the verifier must take the **verbatim two Base64URL segments from the received token** and join them with a dot for verification, rather than parsing and re-serializing JSON to reconstruct the token.
 
-### 4.3. Vì sao sửa payload không thể giữ nguyên chữ ký?
+### 4.3. Why Tampering with the Payload Invalidates the Signature
 
-Giả sử JWT ký hợp lệ chứa `"sub": "user-123"`. Một người quan sát có thể giải mã payload, sửa thành `"sub": "admin"` và tạo lại đoạn Base64URL. Nhưng signing input đã thay đổi. Nếu không có khóa riêng tương ứng, người đó không thể tạo chữ ký RS256 mới hợp lệ; bộ xác minh dùng khóa công khai đáng tin cậy sẽ từ chối token bị sửa.
+Suppose a validly signed JWT contains `"sub": "user-123"`. An observer can decode the payload, edit it to `"sub": "admin"`, and regenerate the Base64URL segment. However, the signing input has changed. Without the corresponding private key, that person cannot produce a valid new RS256 signature; a verifier using a trusted public key will reject the modified token.
 
-Điểm khác với HMAC (`HS256`, `HS384`, `HS512`) là **dịch vụ giữ khóa công khai RSA chỉ có quyền xác minh**; không tự nhiên có quyền ký token mới. Đây là lý do nhóm RS thường phù hợp khi một issuer phục vụ nhiều hệ thống xác minh độc lập.
+Unlike HMAC (`HS256`, `HS384`, `HS512`), **a service holding an RSA public key only has verification capability**; it does not inherently possess the capability to sign new tokens. This is why the RS family is well suited when a single issuer serves many independent verification systems.
 
-## 5. Thiết kế kiến trúc phát hành và xác minh
+## 5. Designing Issuance and Verification Architecture
 
-### 5.1. Ranh giới giữa issuer và các dịch vụ sử dụng JWT
+### 5.1. Boundary Between the Issuer and JWT-Consuming Services
 
-Hãy xét hệ thống gồm một **Identity Provider** và hai API: Inventory API, Billing API.
+Consider a system comprising an **Identity Provider** and two APIs: Inventory API and Billing API.
 
-1. Identity Provider sinh và bảo vệ cặp khóa RSA.
-2. Identity Provider dùng **private key** để phát hành JWT với `alg: RS256`.
-3. Inventory API và Billing API nhận **public key** từ một nguồn đã được cấu hình tin cậy, chẳng hạn JWKS của issuer.
-4. Mỗi API xác minh chữ ký và kiểm tra **audience** của chính mình: token dành cho Inventory API không được chấp nhận tại Billing API chỉ vì chữ ký hợp lệ.
+1. The Identity Provider generates and protects an RSA key pair.
+2. The Identity Provider uses the **private key** to issue JWTs with `alg: RS256`.
+3. Inventory API and Billing API obtain the **public key** from a trustedly configured source, such as the issuer's JWKS.
+4. Each API verifies the signature and checks its own **audience**: a token meant for Inventory API must not be accepted at Billing API merely because the signature is valid.
 
 ~~~mermaid
 flowchart LR
@@ -189,28 +189,28 @@ flowchart LR
     Api2[Billing API]
     Client[Client]
 
-    Secret -->|Ký JWT| Issuer
-    Issuer -->|Phát token| Client
+    Secret -->|Sign JWT| Issuer
+    Issuer -->|Issue token| Client
     Client -->|Bearer JWT| Api1
     Client -->|Bearer JWT| Api2
-    Public -->|Xác minh chữ ký| Api1
-    Public -->|Xác minh chữ ký| Api2
+    Public -->|Verify signature| Api1
+    Public -->|Verify signature| Api2
 ~~~
 
-Việc một API chấp nhận JWT còn phụ thuộc loại token, issuer, thời hạn, phạm vi quyền và chính sách truy cập. **Xác minh chữ ký chỉ chứng minh được phần mật mã**: token khớp với một khóa ký trong tập tin cậy.
+Whether an API accepts a JWT also depends on token type, issuer, expiration, permission scopes, and access policy. **Signature verification only proves the cryptographic part**: the token matches a signing key in the trusted set.
 
-### 5.2. Phát hành token bằng khóa riêng
+### 5.2. Issuing Tokens with the Private Key
 
-Quy trình phát hành đề xuất:
+Recommended issuance workflow:
 
-1. Chọn thuật toán JWS dựa trên **cấu hình bên phát hành**, ví dụ cố định `RS256`.
-2. Chọn cặp khóa RSA hợp lệ: mô-đun đủ kích thước; khóa riêng được quản trị và lưu trữ an toàn.
-3. Tạo protected header với `alg` đã định và `kid` tương ứng khóa ký đang dùng.
-4. Tạo claims phù hợp, như `iss`, `sub`, `aud`, `iat`, `exp`, quyền hạn; tránh đặt dữ liệu bí mật không cần thiết vào token.
-5. Tạo signing input từ hai đoạn Base64URL như mục 4; ký bằng **RSASSA-PKCS1-v1_5 + đúng hàm SHA-2**.
-6. Trả JWT đã ghép ba đoạn qua một kênh truyền được bảo vệ, thường là HTTPS.
+1. Select the JWS algorithm based on **issuer-side configuration**, for instance fixed `RS256`.
+2. Choose a valid RSA key pair: sufficient modulus size; private key securely governed and stored.
+3. Build the protected header with the configured `alg` and the `kid` corresponding to the active signing key.
+4. Construct appropriate claims such as `iss`, `sub`, `aud`, `iat`, `exp`, and permissions; avoid placing unnecessary secrets in the token.
+5. Build the signing input from the two Base64URL segments as in Section 4; sign with **RSASSA-PKCS1-v1_5 + the matching SHA-2 function**.
+6. Return the assembled three-segment JWT over a protected transport channel, typically HTTPS.
 
-**Mã giả minh họa**:
+**Illustrative pseudocode**:
 
 ~~~text
 function issueJwt(claims, signerConfig):
@@ -236,18 +236,18 @@ function issueJwt(claims, signerConfig):
     return header64 + "." + payload64 + "." + BASE64URL(rawSignature)
 ~~~
 
-Mã giả nhấn mạnh thứ tự xử lý, không thay thế thư viện JOSE/JWT đã được kiểm chứng.
+This pseudocode emphasizes the order of processing and does not replace a vetted JOSE/JWT library.
 
-### 5.3. Xác minh token bằng khóa công khai
+### 5.3. Verifying Tokens with the Public Key
 
-Một quy trình xác minh chặt chẽ cần:
+A rigorous verification workflow should:
 
-1. Kiểm tra giới hạn kích thước và định dạng token ba phần; từ chối Base64URL hoặc JSON không hợp lệ, header chứa tham số quan trọng (`crit`) không hiểu.
-2. Parse header nhưng xem nó là **dữ liệu chưa xác thực** cho tới khi chữ ký được kiểm chứng. So `alg` với danh sách thuật toán **cho phép từ cấu hình phía verifier**.
-3. Chọn public key đã được tin cậy cho đúng issuer, loại token và thuật toán. `kid` chỉ hỗ trợ tra khóa trong tập đã quản trị; tuyệt đối không dùng làm đường dẫn hoặc URL bất kỳ.
-4. Xác minh chữ ký bằng **đúng RSASSA-PKCS1-v1_5 và đúng hàm băm**. Kiểm tra độ dài chữ ký và tính hợp lệ của phép xác minh bằng thư viện mật mã tiêu chuẩn.
-5. **Sau khi chữ ký hợp lệ**, kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token, giới hạn thời gian sống, `sub`, scopes/roles và chính sách phân quyền theo ngữ cảnh.
-6. Chỉ cấp quyền nếu toàn bộ điều kiện cần thiết đều đạt.
+1. Enforce size limits and three-part token formatting; reject invalid Base64URL or JSON, or headers containing unrecognized critical (`crit`) parameters.
+2. Parse the header but treat it as **unauthenticated data** until the signature is verified. Match `alg` against the list of **permitted algorithms from verifier-side configuration**.
+3. Select a trusted public key for the expected issuer, token type, and algorithm. `kid` only assists key lookup within the managed set; never use it as an arbitrary file path or URL.
+4. Verify the signature using **the exact RSASSA-PKCS1-v1_5 scheme and hash function**. Validate signature length and verification correctness via a standard cryptographic library.
+5. **After the signature passes**, validate `iss`, `aud`, `exp`, `nbf`, token type, lifetime limits, `sub`, scopes/roles, and context-specific authorization policies.
+6. Grant access only if all required conditions pass.
 
 ~~~text
 function verifyJwt(token, verificationPolicy, trustedKeySet):
@@ -290,38 +290,38 @@ function verifyJwt(token, verificationPolicy, trustedKeySet):
     return claims
 ~~~
 
-Mã giả giả định một trường hợp **JWT access token** bắt buộc có `exp`. Chuẩn JWT không buộc mọi loại JWT phải có tất cả các claims; điều kiện nào bắt buộc là **chính sách của bên nhận**. Hệ thống thật cần xử lý đúng dạng `aud` là chuỗi hoặc mảng, NumericDate theo giây UTC, sai lệch đồng hồ nhỏ nếu cho phép, claim trùng lặp và các loại token khác nhau.
+The pseudocode assumes a **JWT access token** case where `exp` is mandatory. The JWT standard does not force every JWT type to contain all claims; which claims are required is a **policy decision of the recipient**. Real systems must properly handle `aud` as either a string or array, NumericDate in UTC seconds, small clock skew if permitted, duplicate claims, and differing token types.
 
-Việc đọc một số thông tin header hoặc issuer *chưa xác thực* để xác định **các khóa ứng viên trong tập đã tin cậy** có thể cần thiết, nhưng không được cho thông tin đó quyền chọn nhà cung cấp khóa tùy ý hoặc quyết định phân quyền trước khi chữ ký hợp lệ.
+Reading certain *unauthenticated* header or issuer fields to identify **candidate keys within a trusted set** can be necessary, but those fields must never be granted authority to pick an arbitrary key provider or make authorization decisions before the signature is verified.
 
-## 6. Quản lý khóa RSA và JWKS
+## 6. RSA Key Management and JWKS
 
-### 6.1. Bảo vệ private key
+### 6.1. Protecting the Private Key
 
-Khóa riêng là tài sản nhạy cảm nhất của issuer:
+The private key is the issuer's most sensitive asset:
 
-- Sinh khóa với thư viện/CSPRNG và bộ sinh khóa RSA đáng tin cậy; dùng mô-đun tối thiểu 2.048 bit theo JWA và đáp ứng chính sách dài hạn của tổ chức.
-- Lưu khóa riêng trong **KMS, HSM hoặc secret manager** nếu kiến trúc cho phép; giảm số lượng tiến trình và con người có quyền đọc hoặc sử dụng khóa.
-- Không đưa private key vào mã nguồn, kho Git, build artifact công khai, log, payload JWT hoặc cấu hình được phát cho verifier.
-- Tách khóa theo môi trường, issuer, mục đích sử dụng hoặc tenant khi cần. Không dùng cùng một khóa riêng cho mọi hệ thống mà không có lý do thiết kế rõ ràng.
-- Kiểm soát quyền ký, giám sát thao tác quản trị khóa và có quy trình thu hồi/luân chuyển khi nghi ngờ lộ khóa.
+- Generate keys with a trusted library/CSPRNG and RSA key generator; use at least a 2,048-bit modulus per JWA and satisfy the organization's long-term policy.
+- Store private keys in a **KMS, HSM, or secret manager** if architecture allows; minimize the number of processes and people permitted to read or use the key.
+- Never place private keys in source code, Git repositories, public build artifacts, logs, JWT payloads, or configurations distributed to verifiers.
+- Segregate keys by environment, issuer, usage purpose, or tenant as needed. Never reuse the same private key across all systems without a clear design rationale.
+- Control signing permissions, monitor key management operations, and maintain a revocation/rotation procedure in case of suspected compromise.
 
-Khóa riêng có thể ở các định dạng đóng gói khác nhau, ví dụ **PKCS#8** (thường có PEM `BEGIN PRIVATE KEY`) hoặc cấu trúc **PKCS#1 RSA private key** (thường có PEM `BEGIN RSA PRIVATE KEY`). Khóa công khai thường được trao đổi bằng **SubjectPublicKeyInfo** (PEM `BEGIN PUBLIC KEY`) hoặc JWK. Những định dạng biểu diễn này khác **lược đồ chữ ký RSASSA-PKCS1-v1_5**; không nên suy ra thuật toán JWS chỉ từ nhãn PEM.
+Private keys can appear in different packaging formats, such as **PKCS#8** (often PEM `BEGIN PRIVATE KEY`) or **PKCS#1 RSA private key** structure (often PEM `BEGIN RSA PRIVATE KEY`). Public keys are commonly exchanged using **SubjectPublicKeyInfo** (PEM `BEGIN PUBLIC KEY`) or JWK. These representation formats differ from the **RSASSA-PKCS1-v1_5 signature scheme**; you should not infer the JWS algorithm merely from a PEM label.
 
-### 6.2. Chia sẻ public key bằng JSON Web Key
+### 6.2. Sharing Public Keys with JSON Web Key
 
-**JSON Web Key (JWK)** là định dạng JSON mô tả khóa mật mã. Public JWK cho RSA thường có các thuộc tính:
+**JSON Web Key (JWK)** is a JSON format describing cryptographic keys. A public JWK for RSA typically contains these properties:
 
-| Trường JWK | Ý nghĩa |
+| JWK Field | Meaning |
 | --- | --- |
-| `kty` = `RSA` | Loại khóa là RSA |
-| `n` | Mô-đun RSA, mã hóa Base64URLUInt |
-| `e` | Số mũ công khai RSA, mã hóa Base64URLUInt |
-| `kid` | Mã nhận diện khóa để hỗ trợ lựa chọn và luân chuyển |
-| `alg` | Thông tin thuật toán dự kiến, nếu được cung cấp |
-| `use` = `sig` | Mục đích sử dụng: ký/xác minh, nếu được cung cấp |
+| `kty` = `RSA` | Key type is RSA |
+| `n` | RSA modulus, Base64URLUInt-encoded |
+| `e` | RSA public exponent, Base64URLUInt-encoded |
+| `kid` | Key identifier to support selection and rotation |
+| `alg` | Intended algorithm metadata, if provided |
+| `use` = `sig` | Intended use: signing/verifying, if provided |
 
-Ví dụ minh họa **không phải khóa thật và không dùng được để xác minh**:
+Illustrative example, **not a real key and cannot be used for verification**:
 
 ~~~json
 {
@@ -334,103 +334,103 @@ Ví dụ minh họa **không phải khóa thật và không dùng được để
 }
 ~~~
 
-`e = AQAB` là cách Base64URLUInt biểu diễn số mũ công khai phổ biến 65537. Trường `n` trong ví dụ chỉ là placeholder. **Public JWK không được chứa thông số khóa riêng** như `d`, `p`, `q`, `dp`, `dq`, `qi`.
+`e = AQAB` is the Base64URLUInt representation of the common public exponent 65537. The `n` field in the example is only a placeholder. **A public JWK must never contain private key parameters** such as `d`, `p`, `q`, `dp`, `dq`, or `qi`.
 
-**JWKS (JSON Web Key Set)** là tập các JWK, thường được issuer công bố qua endpoint HTTPS đã biết và được cấu hình tin cậy. Việc public key công khai **không tự làm nó đáng tin**: verifier phải biết key set đến từ đúng issuer và không bị thay thế bằng nguồn do người gửi token chỉ định.
+**JWKS (JSON Web Key Set)** is a set of JWKs, typically published by the issuer over a known, trustedly configured HTTPS endpoint. Making a public key public **does not automatically make it trusted**: the verifier must know the key set comes from the right issuer and was not substituted with a source specified by the token sender.
 
-### 6.3. `kid`, nguồn khóa và chống thay thế khóa
+### 6.3. `kid`, Key Sources, and Preventing Key Substitution
 
-`kid` nằm trong protected header nhưng **chưa đáng tin khi mới parse**. Verifier có thể dùng nó như chỉ số tìm kiếm trong tập khóa đã được tin cậy; đồng thời ràng buộc khóa với issuer, thuật toán, loại token và mục đích sử dụng.
+`kid` resides in the protected header and is **untrusted upon initial parsing**. The verifier may use it as a lookup index within a trusted key set, while also binding the key to the issuer, algorithm, token type, and intended use.
 
-Các trường header tham chiếu khóa như `jku` hoặc `x5u` không nên khiến hệ thống tải URL tùy ý do token cung cấp: hành vi đó có thể cho phép dùng khóa của kẻ tấn công hoặc dẫn đến **SSRF**. Nếu thiết kế có dùng nguồn từ xa, chỉ dùng endpoint đã được cấu hình/phê duyệt, xác thực TLS, kiểm soát redirect, caching và chính sách truy cập mạng.
+Key-referencing header fields such as `jku` or `x5u` must not cause the system to fetch arbitrary URLs supplied by the token: doing so can allow use of an attacker-controlled key or lead to **SSRF**. If a design uses remote sources, use only approved/configured endpoints, enforce TLS verification, and control redirects, caching, and network access policies.
 
-Một giá trị `kid` không cần độc nhất trên toàn Internet. Có thể có hai issuer cùng dùng `kid: current`; vì vậy phải xác định **không gian tin cậy của issuer** trước khi tra khóa. Đừng chỉ so `kid` giữa các hệ thống rồi cho rằng khóa nào có cùng tên cũng hợp lệ.
+A `kid` value does not need to be globally unique across the Internet. Two issuers might both use `kid: current`; therefore you must establish the **issuer's trust namespace** before looking up a key. Never match `kid` across systems and assume any key sharing the same name is valid.
 
-### 6.4. Quy trình luân chuyển khóa RSA
+### 6.4. RSA Key Rotation Procedure
 
-Ví dụ issuer có khóa cũ `key-2026-q3` và sắp dùng `key-2026-q4`:
+Suppose an issuer has an old key `key-2026-q3` and is preparing to switch to `key-2026-q4`:
 
-1. Tạo cặp khóa mới, kiểm tra yêu cầu mật mã và triển khai **public key mới** đến các verifier tin cậy (qua JWKS hoặc phân phối cấu hình).
-2. Trong giai đoạn chuyển tiếp, verifier chấp nhận chữ ký bởi **cả khóa cũ và khóa mới** theo chính sách; issuer chuyển sang **ký token mới bằng khóa riêng mới**, gắn `kid` mới.
-3. Chờ các token hợp lệ ký bằng khóa cũ hết hạn, tính thêm khoảng cho độ trễ đồng bộ hoặc sai lệch đồng hồ được chấp nhận; sau đó gỡ public key cũ khỏi các bộ xác minh.
-4. Thu hồi quyền sử dụng và hủy hoặc lưu trữ khóa riêng cũ theo chính sách.
+1. Generate a new key pair, verify cryptographic requirements, and deploy the **new public key** to trusted verifiers (via JWKS or configuration distribution).
+2. During the transition period, verifiers accept signatures from **both the old and new keys** per policy; the issuer switches to **signing new tokens with the new private key**, attaching the new `kid`.
+3. Wait for valid tokens signed with the old key to expire, adding margin for sync delays or allowed clock skew; then remove the old public key from verifiers.
+4. Revoke usage permissions and destroy or archive the old private key according to policy.
 
-Đây là **rotation có kế hoạch**. Khi khóa riêng bị lộ hoặc nghi ngờ bị lộ, không thể chỉ chờ token cũ hết hạn: cần **ngừng tin tưởng khóa bị lộ**, đánh giá phạm vi ảnh hưởng và xử lý thu hồi token/phiên theo quy trình sự cố. Public key cũ bị loại bỏ khỏi verifier sẽ khiến chữ ký bằng khóa tương ứng không còn được chấp nhận, kể cả token vốn chưa hết hạn.
+This is a **planned rotation**. When a private key is compromised or suspected of compromise, you cannot wait for old tokens to expire: you must **cease trusting the compromised key**, assess blast radius, and handle token/session revocation under incident response procedures. Removing the old public key from verifiers causes signatures made with the corresponding key to no longer be accepted, even for tokens not yet expired.
 
-## 7. Các rủi ro và lỗi triển khai thường gặp
+## 7. Common Risks and Implementation Mistakes
 
-| Rủi ro / lỗi | Hệ quả | Phòng tránh |
+| Risk / Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tin `alg` từ header mà không áp dụng allowlist | Có thể chấp nhận `none`, thuật toán yếu hoặc loại thuật toán không đúng chính sách | Cố định thuật toán được phép theo issuer/ứng dụng và khóa |
-| Trộn RSA với HMAC không kiểm tra loại khóa | **Algorithm confusion**: một số triển khai sai có thể diễn giải public key như secret HMAC | Không dùng chung cơ chế khóa cho các họ thuật toán; xác minh ràng buộc `alg`, loại khóa, mục đích |
-| Nhầm `RS256` với `PS256` | Hai bên dùng lược đồ padding khác nhau nên xác minh thất bại, hoặc triển khai kiểm tra sai | Cấu hình rõ tên JWS `alg` và đúng lược đồ mật mã |
-| Xác minh PKCS#1 v1.5 lỏng lẻo | Padding hoặc `DigestInfo` bất thường có thể bị chấp nhận | Dùng thư viện triển khai kiểm tra theo chuẩn, từ chối mã hóa không hợp lệ |
-| Khóa RSA quá ngắn hoặc sinh không an toàn | Nguy cơ yếu về mật mã hoặc vi phạm yêu cầu JWA | Dùng tối thiểu 2.048 bit, ưu tiên kích thước theo chính sách an toàn hiện hành |
-| Lấy public key từ URL do token khai báo | Cho phép kẻ tấn công chọn khóa hoặc gây SSRF | Chỉ chấp nhận endpoint và tập khóa đã được cấu hình tin cậy |
-| Dùng `kid` làm tên tệp/đường dẫn SQL trực tiếp | Có thể gây lộ dữ liệu, injection, path traversal hoặc chọn sai khóa | Tra cứu `kid` trong tập định danh khóa hợp lệ, ràng buộc với issuer |
-| Parse rồi serialize JSON trước khi kiểm tra chữ ký | Signing input khác byte gốc, token hợp lệ bị từ chối | Dùng nguyên văn hai đoạn Base64URL của token |
-| Chỉ xác minh chữ ký, bỏ qua `aud`/`iss`/`exp` | Token hết hạn hoặc phát cho dịch vụ khác vẫn được chấp nhận | Kiểm tra claims, loại token và phân quyền sau khi xác minh |
-| Cho rằng JWT có chữ ký là nội dung bí mật | Header/payload JWS có thể được đọc | Tránh đưa bí mật vào payload; dùng mã hóa khi cần |
-| Cho rằng RSA loại bỏ replay | Bearer token bị đánh cắp vẫn có thể dùng lại | TLS, thời hạn hợp lý, audience cụ thể, thu hồi và biện pháp ràng buộc token theo nhu cầu |
+| Trusting `alg` from the header without an allowlist | May accept `none`, weak algorithms, or a policy-disallowed algorithm family | Pin allowed algorithms per issuer/application and key |
+| Mixing RSA with HMAC without checking key type | **Algorithm confusion**: flawed implementations may interpret a public key as an HMAC secret | Do not share key handling across algorithm families; verify `alg`, key type, and usage bindings |
+| Confusing `RS256` with `PS256` | Both sides use different padding schemes causing verification failure, or flawed custom checks | Explicitly configure the JWS `alg` name and exact cryptographic scheme |
+| Lenient PKCS#1 v1.5 verification | Malformed padding or `DigestInfo` might be accepted | Use a library enforcing standard checks and rejecting invalid encodings |
+| RSA key too short or insecurely generated | Cryptographic weakness or JWA compliance violation | Use at least 2,048 bits, preferring sizes per current security guidance |
+| Fetching public key from a URL declared by the token | Allows attacker-chosen keys or causes SSRF | Only accept trustedly configured endpoints and key sets |
+| Using `kid` directly as a file path or SQL query input | Can cause data disclosure, injection, path traversal, or wrong key selection | Look up `kid` in a valid key identifier set bound to the issuer |
+| Parsing and re-serializing JSON before checking signature | Signing input differs from original bytes, causing valid tokens to be rejected | Use the verbatim two Base64URL segments from the token |
+| Verifying only the signature, ignoring `aud`/`iss`/`exp` | Expired tokens or tokens issued for other services are still accepted | Validate claims, token type, and authorization after signature verification |
+| Assuming a signed JWT has confidential contents | JWS header/payload can still be read | Avoid putting secrets in payload; use encryption when required |
+| Assuming RSA eliminates replay | Stolen bearer tokens can still be replayed | TLS, reasonable lifetimes, specific audiences, revocation, and token binding as needed |
 
-**Trường hợp minh họa về algorithm confusion:** một hệ thống dự kiến xác minh `RS256` bằng public key nhưng lại cho phép `HS256` và đưa cùng dữ liệu public key vào hàm HMAC như secret. Kẻ tấn công biết public key có thể tạo MAC `HS256` rồi gửi token tự ký. Bộ xác minh lỗi có nguy cơ chấp nhận token này. Cách ngăn chặn là **không chọn cơ chế kiểm tra dựa chỉ trên giá trị `alg` do token khai báo**; thuật toán, kiểu khóa và nguồn khóa phải bị ràng buộc bởi chính sách tin cậy.
+**Illustrative algorithm confusion case:** a system intends to verify `RS256` with a public key, yet also permits `HS256` and passes the exact same public key bytes into the HMAC function as the secret. An attacker who knows the public key can compute an `HS256` MAC and submit a self-signed token. A buggy verifier risks accepting that token. Prevention means **never choosing the verification mechanism based solely on the token's declared `alg`**; algorithm, key type, and key source must be bound by trust policy.
 
-**Trường hợp minh họa về sai đối tượng nhận:** issuer phát JWT cho `aud: inventory-api`, chữ ký RS256 chính xác. Billing API vẫn phải từ chối token nếu chính sách của mình yêu cầu `aud: billing-api`. RSA chỉ chứng minh chữ ký, không tự xác định quyền truy cập.
+**Illustrative wrong-audience case:** an issuer emits a JWT with `aud: inventory-api` and a valid RS256 signature. Billing API must still reject the token if its policy requires `aud: billing-api`. RSA only proves the signature, not access rights.
 
-## 8. Cách chẩn đoán khi chữ ký RS không hợp lệ
+## 8. How to Diagnose Invalid RS Signatures
 
-Khi một JWT được phát hành nhưng verifier báo chữ ký sai, kiểm tra lần lượt các nhóm vấn đề sau:
+When an issued JWT fails signature verification at the verifier, check the following areas in order:
 
-1. **Thuật toán:** header là `RS256`, `RS384` hay `RS512`? Verifier có sử dụng đúng SHA-2 và **PKCS#1 v1.5**, không phải RSA-PSS không?
-2. **Đúng cặp khóa:** public key có thực sự khớp private key dùng ký không? `kid` đã trỏ đúng phiên bản khóa chưa? Key set đã đồng bộ khi rotation chưa?
-3. **Định dạng và byte ký:** signing input có đúng `header64.payload64` nhận được không? Có tự thêm padding Base64, chuẩn hóa JSON, đổi encoding hoặc ký trên payload đã giải mã không?
-4. **Định dạng chữ ký:** chữ ký trong JWT là Base64URL của **dãy byte chữ ký RSA có kích thước bằng mô-đun**; không phải ASN.1 DER chứa cặp số như một số họ chữ ký khác.
-5. **Ràng buộc xác minh:** thuật toán, issuer, mục đích khóa và trạng thái khóa có được cho phép không? Xác minh mật mã có thể thành công nhưng token vẫn thất bại ở bước `aud`, `exp`, `nbf` hay chính sách khác.
+1. **Algorithm:** is the header `RS256`, `RS384`, or `RS512`? Is the verifier using the right SHA-2 hash and **PKCS#1 v1.5**, rather than RSA-PSS?
+2. **Matching key pair:** does the public key genuinely match the private key used to sign? Does `kid` point to the right key version? Has the key set synced during rotation?
+3. **Format and signed bytes:** is the signing input the exact `header64.payload64` received? Was Base64 padding added, JSON canonicalized, encoding altered, or signing performed over a decoded payload?
+4. **Signature format:** the signature in a JWT is Base64URL of **the RSA signature byte sequence equal in length to the modulus**; it is not an ASN.1 DER structure containing a pair of integers like some other signature families.
+5. **Verification bindings:** are the algorithm, issuer, key purpose, and key status permitted? Cryptographic verification may succeed while the token still fails `aud`, `exp`, `nbf`, or other policy checks.
 
-**Không** khắc phục bằng cách bỏ qua xác minh chữ ký, chấp nhận mọi `alg`, tự động tải khóa từ header hoặc tắt kiểm tra thời hạn. Hãy phân biệt rõ lỗi **mật mã** với lỗi **chính sách token**.
+**Do not** fix failures by bypassing signature verification, accepting any `alg`, automatically fetching keys from headers, or disabling expiration checks. Clearly distinguish **cryptographic** failures from **token policy** failures.
 
-## 9. Chọn RS256, RS384, RS512 trong tình huống thực tế
+## 9. Choosing RS256, RS384, or RS512 in Practical Scenarios
 
-**Tình huống 1 — Một issuer phát token cho nhiều API độc lập.** Nhóm RS phù hợp khi issuer cần giữ bí mật khóa riêng và API chỉ cần public key để xác minh. `RS256` là lựa chọn phổ biến nếu đáp ứng chính sách bảo mật và khả năng tương thích.
+**Scenario 1 — One issuer issues tokens for many independent APIs.** The RS family fits when the issuer must keep the private key secret and APIs only need the public key to verify. `RS256` is a common choice when it meets security policy and interoperability requirements.
 
-**Tình huống 2 — Chính sách yêu cầu SHA-384 hoặc SHA-512.** `RS384` hoặc `RS512` cung cấp hàm băm tương ứng, nhưng phải chắc chắn tất cả thành phần hỗ trợ đúng thuật toán và cặp khóa đạt yêu cầu. Không dựa vào hậu tố lớn hơn để bỏ qua quản trị khóa.
+**Scenario 2 — Policy mandates SHA-384 or SHA-512.** `RS384` or `RS512` provides the corresponding hash function, but verify that all components support the exact algorithm and key-pair requirements. Do not rely on a larger numeric suffix to neglect key governance.
 
-**Tình huống 3 — Cần token ngắn.** Với khóa RSA 2.048 bit, riêng chữ ký đã dài khoảng 342 ký tự Base64URL. Cả ba thuật toán RS có cùng kích thước chữ ký trên cùng khóa; đổi RS512 về RS256 **không làm chữ ký ngắn đi** nếu kích thước mô-đun giữ nguyên. Cần đánh giá yêu cầu về đường truyền hoặc thiết kế token, và có thể cân nhắc nhóm chữ ký khác khi phù hợp.
+**Scenario 3 — Compact tokens are needed.** With a 2,048-bit RSA key, the signature alone is roughly 342 Base64URL characters. All three RS algorithms produce the same signature size for the same key; changing RS512 down to RS256 **does not shorten the signature** if the modulus size remains unchanged. Evaluate transport constraints or token design, and consider another signature family when appropriate.
 
-**Tình huống 4 — Muốn dùng RSA-PSS.** Cần chọn đúng nhóm **PS**, vì RS và PS khác lược đồ mã hóa chữ ký. Việc chuyển thuật toán yêu cầu phối hợp issuer, verifier, key policy, tài liệu tích hợp và kiểm thử tương thích.
+**Scenario 4 — RSA-PSS is desired.** You must explicitly select the **PS** family, since RS and PS use different signature encoding schemes. Migrating algorithms requires coordinating the issuer, verifiers, key policy, integration docs, and compatibility testing.
 
-**Tình huống 5 — Muốn ẩn claims trong JWT.** RS256/384/512 chỉ cung cấp tính toàn vẹn và xác thực nguồn theo chữ ký; cần dùng phương án hạn chế thông tin trong token hoặc mã hóa như JWE khi yêu cầu bảo mật nội dung.
+**Scenario 5 — Claims inside the JWT must be hidden.** RS256/384/512 only provide integrity and signature-based source authenticity; minimize data in the token or use encryption such as JWE when payload confidentiality is required.
 
-## 10. Những hiểu lầm cần tránh
+## 10. Misconceptions to Avoid
 
-**“RS512 tạo chữ ký dài gấp đôi RS256.”** Sai khi dùng cùng cặp khóa RSA. Phần số trong tên RS chỉ hàm băm. Độ dài chữ ký phụ thuộc kích thước mô-đun RSA.
+**"RS512 produces a signature twice as long as RS256."** False when using the same RSA key pair. The number in the RS name indicates the hash function. Signature length depends on the RSA modulus size.
 
-**“Có public key là có thể tạo JWT mới hợp lệ.”** Sai trong mô hình chữ ký RSA an toàn. Public key dùng để xác minh; private key tương ứng mới dùng để ký.
+**"Having the public key allows creating valid new JWTs."** False in a secure RSA signature model. The public key is for verification; only the corresponding private key signs.
 
-**“Nếu public key tải được qua HTTPS thì chắc chắn là khóa đúng.”** Chưa đủ. Cần thiết lập tin cậy với đúng issuer, đúng endpoint/key set và chính sách phù hợp; HTTPS chỉ bảo vệ kết nối tới endpoint đã chọn.
+**"If the public key was downloaded over HTTPS, it must be the right key."** Not sufficient. You must establish trust in the right issuer, right endpoint/key set, and matching policy; HTTPS only protects the transport connection to the chosen endpoint.
 
-**“JWT có chữ ký RSA thì thông tin được mã hóa.”** Sai. JWS chứa payload có thể giải mã Base64URL. Chữ ký bảo đảm phát hiện thay đổi không hợp lệ, không che giấu nội dung.
+**"An RSA-signed JWT has encrypted contents."** False. JWS contains a Base64URL-decodable payload. The signature ensures unauthorized modifications are detected, not that contents are concealed.
 
-**“Ký hợp lệ thì token phải được cấp quyền.”** Sai. Verifier cần kiểm tra thời gian, issuer, audience, loại token, quyền và mọi điều kiện nghiệp vụ cần thiết.
+**"A valid signature means the token must be granted access."** False. The verifier must validate timestamps, issuer, audience, token type, permissions, and all required business conditions.
 
-**“PKCS#1 v1.5 luôn giống nhau dù dùng ký hay mã hóa.”** Sai. RSASSA-PKCS1-v1_5 dành cho chữ ký khác với RSAES-PKCS1-v1_5 dành cho mã hóa. Cần phân biệt chính xác lược đồ.
+**"PKCS#1 v1.5 is always the same whether used for signing or encryption."** False. RSASSA-PKCS1-v1_5 for signatures differs from RSAES-PKCS1-v1_5 for encryption. Distinguish the schemes accurately.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao kiến trúc nhiều API độc lập thường thuận lợi khi issuer dùng RSA thay vì chia sẻ một khóa HMAC?
-2. RS256, RS384 và RS512 khác nhau ở bước nào của lược đồ chữ ký? Nếu dùng cùng RSA 2.048 bit, chữ ký của chúng dài bao nhiêu byte?
-3. Signing input của JWS Compact gồm những byte nào? Tại sao không nên serialize lại payload JSON trước khi xác minh?
-4. Tại sao bộ xác minh phải ràng buộc thuật toán, loại khóa và issuer, thay vì tin tuyệt đối vào trường `alg` hoặc `kid` trong header?
-5. JWT có chữ ký RSA hợp lệ nhưng hết hạn hoặc có `aud` sai có được chấp nhận không?
-6. Phân biệt `RS256` với `PS256` và giải thích vì sao không được dùng lẫn bộ xác minh chữ ký.
-7. Trong một đợt luân chuyển khóa, vì sao JWKS thường cần công bố song song khóa cũ và khóa mới?
-8. Nếu private key của issuer bị lộ, việc đổi `RS256` thành `RS512` có đủ để xử lý sự cố không? Vì sao?
+1. Why is an architecture with many independent APIs often better served when the issuer uses RSA rather than sharing an HMAC key?
+2. At which step of the signature scheme do RS256, RS384, and RS512 differ? If using the same 2,048-bit RSA key, how many bytes long are their signatures?
+3. Which bytes make up a JWS Compact signing input? Why should you not re-serialize the payload JSON before verification?
+4. Why must the verifier bind the algorithm, key type, and issuer instead of blindly trusting `alg` or `kid` in the header?
+5. Should a JWT with a valid RSA signature that is expired or has the wrong `aud` be accepted?
+6. Distinguish `RS256` from `PS256` and explain why their signature verifiers must not be mixed.
+7. During a key rotation, why does JWKS typically need to publish the old and new keys concurrently?
+8. If an issuer's private key is compromised, is switching `RS256` to `RS512` sufficient to handle the incident? Why?
 
-## 12. Tiêu chuẩn và tài liệu tham khảo
+## 12. Standards and References
 
-- [RFC 8017 — PKCS #1: RSA Cryptography Specifications Version 2.2](https://www.rfc-editor.org/rfc/rfc8017), đặc biệt các mục về **RSASSA-PKCS1-v1_5** và **EMSA-PKCS1-v1_5**.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), định dạng JWS Compact, protected header và signing input.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), đặc biệt **mục 3.3** quy định `RS256`, `RS384`, `RS512` và yêu cầu khóa RSA tối thiểu.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), biểu diễn JWK/JWKS và metadata khóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), cấu trúc token và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), các khuyến nghị về xác minh thuật toán, quản lý khóa, cross-JWT confusion và kiểm tra ngữ cảnh.
+- [RFC 8017 — PKCS #1: RSA Cryptography Specifications Version 2.2](https://www.rfc-editor.org/rfc/rfc8017), especially the sections on **RSASSA-PKCS1-v1_5** and **EMSA-PKCS1-v1_5**.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact format, protected header, and signing input.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), especially **Section 3.3** specifying `RS256`, `RS384`, `RS512`, and minimum RSA key requirements.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS representation and key metadata.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), token structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on algorithm verification, key management, cross-JWT confusion, and context validation.

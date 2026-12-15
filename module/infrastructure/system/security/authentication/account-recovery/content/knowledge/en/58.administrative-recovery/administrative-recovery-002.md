@@ -1,28 +1,28 @@
-# Administrator factor override: ghi đè yếu tố xác thực có kiểm soát
+# Administrator factor override: controlled authentication factor override
 
-## 1. Ghi đè yếu tố xác thực là quyết định gì?
+## 1. What kind of decision is an authentication factor override?
 
-Trong khôi phục tài khoản, người dùng có thể còn biết mật khẩu nhưng mất điện thoại chứa TOTP, mất khóa bảo mật hoặc không còn thiết bị lưu passkey. Nếu tất cả đường khôi phục tự phục vụ đã hết, bộ phận hỗ trợ đôi khi cần can thiệp. **Administrator factor override** là một ngoại lệ được cấp có chủ đích để thay đổi yêu cầu đối với một yếu tố xác thực cụ thể, nhằm đưa chủ tài khoản hợp lệ vào quy trình đăng ký lại yếu tố đó.
+During account recovery, a user may still know their password but have lost the phone containing TOTP, lost a security key, or no longer have the device storing a passkey. When all self-service recovery paths are exhausted, support staff sometimes need to intervene. An **administrator factor override** is an intentionally granted exception to change the requirement for a specific authentication factor, in order to place the legitimate account owner into a re-enrollment flow for that factor.
 
-Đây là quyền có thể dẫn đến chiếm tài khoản nếu cấp sai người. Trong dịch vụ `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, override phải thuộc cùng một chuỗi kiểm soát với xác minh danh tính, đánh giá rủi ro, token dùng một lần, chống lạm dụng và quản lý phiên. Một nút “Reset MFA” không thể thay thế chuỗi kiểm soát này.
+This is a permission that can lead to account takeover if granted to the wrong person. Within the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` service, an override must belong to the same control chain as identity verification, risk assessment, single-use tokens, abuse prevention, and session management. A single “Reset MFA” button cannot replace this control chain.
 
-Ví dụ: tài khoản có mật khẩu và TOTP, người dùng mất thiết bị TOTP và không còn mã dự phòng. Sau khi hoàn thành bằng chứng được chính sách chấp nhận, quản trị viên có thể cho phép người dùng **đăng ký lại TOTP trong một phiên khôi phục hạn chế**. Quyết định đó không có nghĩa người dùng vừa vượt qua TOTP, cũng không tự cấp quyền truy cập toàn bộ ứng dụng.
+For example, an account has a password and TOTP; the user loses the TOTP device and has no backup codes left. After completing policy-accepted evidence, an administrator may allow the user to **re-enroll TOTP within a restricted recovery session**. That decision does not mean the user just passed TOTP, nor does it automatically grant access to the entire application.
 
-Cần phân biệt ba thao tác thường bị gộp chung:
+Three operations that are often conflated must be distinguished:
 
-| Thao tác | Thay đổi thực sự | Điều không được suy diễn |
+| Operation | Actual change | What must not be inferred |
 | --- | --- | --- |
-| Vô hiệu hóa một factor bị mất | Factor cũ không còn được chấp nhận theo chính sách | Danh tính người yêu cầu đã được xác minh |
-| Cho phép đăng ký factor thay thế | Mở một khả năng hạn chế, có thời hạn | Mọi API đã có thể bỏ kiểm tra xác thực |
-| Hoàn tất recovery | Factor mới đã được kiểm chứng, trạng thái tài khoản đã được cập nhật | Mọi quyền nhạy cảm lập tức được khôi phục |
+| Invalidate a lost factor | The old factor is no longer accepted under policy | The requester's identity has been verified |
+| Allow replacement factor enrollment | Opens a restricted, time-limited capability | All APIs can skip authentication checks |
+| Complete recovery | The new factor has been verified and account state updated | All sensitive permissions are immediately restored |
 
-Override nên là một đối tượng nghiệp vụ có trạng thái và lịch sử, thay vì một cờ `mfaDisabled=true` tồn tại không giới hạn.
+An override should be a business object with state and history, rather than an unbounded `mfaDisabled=true` flag.
 
-## 2. Xác định chính xác đối tượng và phạm vi
+## 2. Precisely identifying the target and scope
 
-Trước khi phê duyệt, hệ thống phải biết đang thay đổi **factor nào, thuộc tài khoản nào, trong tenant nào, cho mục đích gì**. Một tài khoản có thể có nhiều factor: hai khóa bảo mật, một TOTP và một nhóm recovery code. Mất một factor không mặc nhiên cho phép xóa tất cả factor còn lại.
+Before approval, the system must know **which factor, belonging to which account, in which tenant, for what purpose** is being changed. An account may have multiple factors: two security keys, one TOTP, and a set of recovery codes. Losing one factor does not implicitly permit deleting all remaining factors.
 
-Một yêu cầu override có thể chứa:
+An override request may contain:
 
 ```yaml
 overrideId: ovr_example_42
@@ -37,71 +37,71 @@ state: REQUESTED
 expiresAt: 2030-01-10T10:30:00Z
 ```
 
-Thời điểm trong ví dụ chỉ minh họa cấu trúc. Thời hạn thực tế do chính sách của hệ thống quy định. Các ID phải được máy chủ phân giải và kiểm tra; không tin `tenantId` hoặc `accountId` chỉ vì chúng xuất hiện trong request của giao diện quản trị.
+The timestamp in the example only illustrates structure. Actual lifetimes are defined by system policy. IDs must be resolved and validated by the server; do not trust `tenantId` or `accountId` simply because they appear in an admin UI request.
 
-Các bất biến quan trọng:
+Key invariants:
 
-- Override thuộc đúng một tài khoản và một phạm vi tenant đã xác minh.
-- Override xác định factor hoặc tập factor cụ thể, không dùng mặc định “tất cả”.
-- Khả năng được cấp chỉ đủ để hoàn thành bước recovery được cho phép.
-- Override có hạn sử dụng, có thể bị thu hồi và có giới hạn sử dụng.
-- Override không được dùng để tự nâng quyền quản trị hoặc tự phê duyệt recovery của chính người vận hành.
-- Không sửa lịch sử để biểu diễn rằng factor cũ đã được sử dụng thành công.
+- An override belongs to exactly one account and one verified tenant scope.
+- An override specifies a particular factor or factor set, without defaulting to “all.”
+- The granted capability is only sufficient to complete the authorized recovery step.
+- An override has an expiration time, can be revoked, and has usage limits.
+- An override must not be used to self-escalate administrative privileges or self-approve an operator's own recovery.
+- Do not alter history to represent that the old factor was used successfully.
 
-Đối với passkey, cần phân biệt credential đã đăng ký tại máy chủ với khóa riêng trên authenticator. Quản trị viên có thể thu hồi credential hoặc cho đăng ký credential mới theo quy trình; họ không thể khôi phục khóa riêng đã mất bằng một thao tác trong cơ sở dữ liệu.
+For passkeys, distinguish the server-registered credential from the private key on the authenticator. Administrators can revoke a credential or allow registering a new credential per workflow; they cannot recover a lost private key via a database operation.
 
-## 3. Điều kiện cho phép: bằng chứng phải đứng trước quyền can thiệp
+## 3. Authorization conditions: evidence must precede intervention authority
 
-Khả năng đăng nhập vào trang quản trị chỉ chứng minh quyền của nhân viên vận hành. Nó không chứng minh người đang yêu cầu recovery là chủ tài khoản. Quy trình phải giải quyết hai câu hỏi độc lập:
+Being able to sign in to the admin portal only proves the operator's authority. It does not prove the person requesting recovery is the account owner. The workflow must resolve two independent questions:
 
-1. Nhân viên này có quyền đề xuất, phê duyệt hoặc thực thi override đối với tài khoản đích không?
-2. Hồ sơ recovery có đủ bằng chứng và điều kiện để cho phép thay factor không?
+1. Is this employee authorized to propose, approve, or execute an override for the target account?
+2. Does the recovery case have sufficient evidence and conditions to allow replacing the factor?
 
-Một cuộc gọi có giọng nói quen thuộc, số điện thoại hiển thị, email gửi từ địa chỉ có tên giống người dùng hoặc thông tin tìm được trên mạng xã hội không nên tự nó trở thành bằng chứng đủ mạnh. Người vận hành cần dùng các phương thức được chính sách quy định, đồng thời xem xét khả năng kênh liên lạc đã bị chiếm quyền.
+A call with a familiar voice, displayed phone number, email sent from an address resembling the user's name, or information found on social media should not by itself be considered strong enough evidence. Operators need to use policy-specified methods while considering the possibility that communication channels have been compromised.
 
-Các nhóm thông tin có thể được đưa vào hồ sơ gồm factor còn hoạt động, bằng chứng danh tính theo chính sách, liên kết với hồ sơ doanh nghiệp đã xác minh và tín hiệu rủi ro của yêu cầu. Không có một tổ hợp cố định phù hợp mọi sản phẩm. Tài khoản quản trị tenant, tài khoản tài chính và tài khoản người dùng thông thường có thể cần các mức kiểm soát khác nhau.
+Information groups that may be included in a case consist of still-active factors, identity evidence per policy, links to verified enterprise records, and request risk signals. There is no single fixed combination suitable for every product. Tenant admin accounts, financial accounts, and standard user accounts may require different control levels.
 
-Một kết quả xác minh cần ghi rõ:
+A verification result should clearly record:
 
-- Phương pháp và chính sách đã áp dụng, cùng phiên bản chính sách.
-- Chủ thể được xác minh và tài khoản mà kết quả có hiệu lực.
-- Thời điểm hoàn thành và thời điểm hết hiệu lực của kết quả.
-- Trạng thái kết luận: đủ điều kiện, không đủ hoặc cần đánh giá tiếp.
-- Tham chiếu đến bằng chứng được lưu tại nơi có kiểm soát truy cập.
+- Method and policy applied, along with policy version.
+- Verified subject and the account for which the result is valid.
+- Completion timestamp and expiration timestamp of the result.
+- Conclusion status: eligible, insufficient, or requires further review.
+- Reference to evidence stored in an access-controlled location.
 
-Không đưa ảnh giấy tờ, câu trả lời bí mật hoặc dữ liệu cá nhân đầy đủ vào log của override. Hồ sơ nên tham chiếu kho bằng chứng chuyên biệt và áp dụng chính sách lưu trữ phù hợp.
+Do not place document images, secret answers, or full personal data into override logs. The case should reference a dedicated evidence store and apply an appropriate retention policy.
 
-Đánh giá rủi ro phải có khả năng **chặn** yêu cầu, không chỉ tạo một điểm số để người vận hành bỏ qua. Ví dụ, tài khoản vừa đổi email và số điện thoại, sau đó yêu cầu thay factor từ một ngữ cảnh mới có thể cần đánh giá bổ sung. Lý do “người dùng đang rất gấp” không phải bằng chứng làm giảm rủi ro.
+Risk assessment must be able to **block** a request, rather than merely producing a score that operators ignore. For example, an account that recently changed email and phone number and then requests a factor replacement from a new context may require additional review. The excuse “the user is in a big hurry” is not evidence that reduces risk.
 
-## 4. Phân tách đề xuất, phê duyệt và thực thi
+## 4. Separating proposal, approval, and execution
 
-Một mô hình thường dùng là maker–checker: người lập yêu cầu không tự phê duyệt yêu cầu đó. Với tài khoản nhạy cảm, hệ thống có thể yêu cầu thêm người phê duyệt hoặc phân tách cả người thực thi. Số lượng và vai trò là quyết định của chính sách, nhưng các điều kiện đó phải được máy chủ cưỡng chế.
+A common model is maker–checker: the requester does not self-approve that request. For sensitive accounts, the system may require additional approvers or separate the executor as well. The count and roles are policy decisions, but those conditions must be enforced by the server.
 
-| Vai trò | Quyền điển hình | Giới hạn |
+| Role | Typical permissions | Limits |
 | --- | --- | --- |
-| Nhân viên hỗ trợ | Mở hồ sơ, thu thập bằng chứng, đề xuất override | Không tự đổi trạng thái xác thực |
-| Người phê duyệt | Kiểm tra hồ sơ và chấp nhận đúng phạm vi | Không phê duyệt yêu cầu do chính mình lập |
-| Dịch vụ thực thi | Kiểm tra lại điều kiện và tạo quyền recovery hạn chế | Không tự mở rộng factor hoặc thời hạn đã duyệt |
-| Bộ phận kiểm toán | Xem quyết định và lịch sử | Không cấp hoặc sử dụng token recovery |
+| Support agent | Open case, collect evidence, propose override | Cannot directly change authentication state |
+| Approver | Review case and accept exact scope | Cannot approve requests created by themselves |
+| Execution service | Re-check conditions and create bounded recovery permission | Cannot expand approved factors or deadlines |
+| Audit team | View decisions and history | Cannot issue or use recovery tokens |
 
-Quyền vận hành nên kết hợp RBAC với điều kiện theo tài nguyên: role cho biết được thực hiện loại hành động nào; tenant, nhóm tài khoản và mức nhạy cảm quyết định được hành động trên tài khoản nào. Một người có role `RECOVERY_APPROVER` ở tenant A không có quyền tương ứng ở tenant B.
+Operational permissions should combine RBAC with resource-based conditions: the role indicates what type of action is allowed; tenant, account group, and sensitivity level determine which accounts can be acted upon. Someone holding the `RECOVERY_APPROVER` role in tenant A does not hold the corresponding authority in tenant B.
 
-Các hành động phê duyệt và thực thi cần xác thực quản trị đủ mạnh, có thể yêu cầu step-up và giới hạn độ mới của lần xác thực. Chỉ kiểm tra cookie đăng nhập từ nhiều giờ trước là không đủ cho một quyết định có tác động như thay yếu tố xác thực.
+Approval and execution actions require sufficiently strong admin authentication, potentially requiring step-up and authentication freshness limits. Checking a login cookie from hours earlier is insufficient for a decision as impactful as changing an authentication factor.
 
-Quyền tạm thời theo hồ sơ, hết hạn sau nhiệm vụ và ghi nhận đầy đủ thường dễ kiểm soát hơn quyền reset thường trực cho toàn bộ nhân viên hỗ trợ. Các trường hợp break-glass cần một đường kiểm soát riêng được định nghĩa trước, không phải một tham số `force=true` để bỏ tất cả cổng kiểm tra.
+Temporary per-case permissions that expire after the task and are fully logged are usually easier to control than permanent reset permissions for all support agents. Break-glass scenarios need a separate predefined control path, not a `force=true` parameter that skips all gates.
 
-## 5. Vòng đời của một override
+## 5. Lifecycle of an override
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> REVIEW_REQUIRED
-    REVIEW_REQUIRED --> APPROVED: đủ bằng chứng và phê duyệt
-    REVIEW_REQUIRED --> DENIED: không đáp ứng chính sách
-    APPROVED --> ACTIVATED: kiểm tra lại và cấp capability
-    ACTIVATED --> COMPLETED: đăng ký và kiểm chứng factor mới
+    REVIEW_REQUIRED --> APPROVED: sufficient evidence and approval
+    REVIEW_REQUIRED --> DENIED: policy not met
+    APPROVED --> ACTIVATED: re-check and issue capability
+    ACTIVATED --> COMPLETED: enroll and verify new factor
     REQUESTED --> EXPIRED
     REVIEW_REQUIRED --> EXPIRED
     APPROVED --> EXPIRED
@@ -110,11 +110,11 @@ stateDiagram-v2
     ACTIVATED --> REVOKED
 ```
 
-Mỗi chuyển trạng thái cần điều kiện rõ ràng. `APPROVED` không đồng nghĩa đã cấp token; `ACTIVATED` không đồng nghĩa người dùng đã chứng minh quyền kiểm soát factor mới; `COMPLETED` chỉ được ghi sau khi mọi thay đổi bắt buộc đã thành công.
+Each state transition requires clear conditions. `APPROVED` does not mean a token has been issued; `ACTIVATED` does not mean the user has proven control of the new factor; `COMPLETED` is recorded only after all mandatory changes have succeeded.
 
-Phê duyệt phải ràng buộc với nội dung quyết định. Nếu thay `factorId`, tài khoản đích, capability, bằng chứng hoặc thời hạn, hệ thống phải vô hiệu hóa phê duyệt cũ hoặc buộc đánh giá lại. Có thể dùng phiên bản hồ sơ và một digest của các trường đã duyệt để phát hiện thay đổi.
+Approval must bind to the decision content. If `factorId`, target account, capability, evidence, or expiration changes, the system must invalidate the prior approval or force re-evaluation. Case versioning and a digest of approved fields can be used to detect changes.
 
-Ví dụ:
+For example:
 
 ```text
 approval binds to:
@@ -123,33 +123,33 @@ approval binds to:
   requestedCapability + maximumExpiry
 ```
 
-Digest giúp phát hiện sai khác nội dung, không tự thay thế xác thực người phê duyệt hoặc chữ ký của hệ thống. Quyết định hợp lệ còn phụ thuộc trạng thái hiện tại, thời gian và quyền hiện hành của các chủ thể liên quan.
+A digest helps detect content discrepancies; it does not replace approver authentication or system signatures. A valid decision also depends on current state, time, and current permissions of the involved subjects.
 
-Tại thời điểm thực thi cần kiểm tra lại vì sau phê duyệt có thể xuất hiện sự kiện mới: hồ sơ bị thu hồi, tài khoản bị khóa do nghi ngờ xâm nhập, người phê duyệt bị gỡ quyền hoặc factor đích đã thay đổi. Không sử dụng một kết quả `allowed=true` cũ để thực thi vô thời hạn.
+At execution time, re-checking is necessary because new events may occur after approval: the case was revoked, the account was locked due to suspected compromise, the approver lost permissions, or the target factor changed. Do not use a stale `allowed=true` result to execute indefinitely.
 
-Nếu hệ thống phụ thuộc để xác minh điều kiện không sẵn sàng, yêu cầu nên chờ hoặc bị từ chối có thể thử lại theo chính sách, thay vì tự mặc định là đủ điều kiện.
+If a dependency needed to verify conditions is unavailable, the request should wait or be denied in a retryable manner per policy, rather than defaulting to eligible.
 
-## 6. Luồng thực thi từ hỗ trợ đến đăng ký factor mới
+## 6. Execution flow from support to new factor enrollment
 
-Một luồng đầy đủ có thể diễn ra như sau:
+A complete flow may proceed as follows:
 
-1. Nhân viên mở recovery case cho tài khoản đã được định vị bằng nguồn tin cậy.
-2. Dịch vụ đánh giá các đường tự phục vụ và thu thập bằng chứng theo chính sách.
-3. Nhân viên đề xuất thay đúng factor bị mất; hệ thống lưu phạm vi và phiên bản hồ sơ.
-4. Người phê duyệt độc lập kiểm tra hồ sơ, thực hiện step-up nếu được yêu cầu và ghi quyết định.
-5. Khi kích hoạt, máy chủ kiểm tra lại quyền, bằng chứng, rủi ro, factor và thời hạn trong một cơ chế kiểm soát đồng thời.
-6. Hệ thống cấp token dùng một lần hoặc capability tương đương cho phiên recovery hạn chế.
-7. Người dùng đăng ký factor mới và hoàn thành kiểm chứng phù hợp với loại factor đó.
-8. Hệ thống tiêu thụ quyền recovery, thu hồi factor cũ theo quyết định, cập nhật trạng thái phiên và ghi hoàn tất.
-9. Thông báo được gửi đến các kênh phù hợp; các hạn chế sau recovery tiếp tục có hiệu lực theo chính sách.
+1. An agent opens a recovery case for an account located via an authoritative source.
+2. The service evaluates self-service paths and collects evidence per policy.
+3. The agent proposes replacing the exact lost factor; the system saves the scope and case version.
+4. An independent approver reviews the case, performs step-up if required, and records the decision.
+5. Upon activation, the server re-checks permissions, evidence, risk, factor, and expiration under a concurrency control mechanism.
+6. The system issues a single-use token or equivalent capability for a restricted recovery session.
+7. The user enrolls the new factor and completes verification appropriate for that factor type.
+8. The system consumes the recovery capability, revokes the old factor per decision, updates session state, and records completion.
+9. Notifications are sent to appropriate channels; post-recovery restrictions remain in effect per policy.
 
-Luồng này không nên tạo một mật khẩu tạm để nhân viên đăng nhập thay người dùng. Nhân viên cũng không nên nhìn thấy secret TOTP mới, recovery code mới hoặc token của người dùng trong giao diện quản trị thông thường.
+This flow should not create a temporary password for staff to log in on the user's behalf. Staff should also not see the user's new TOTP secret, new recovery codes, or token in the standard admin interface.
 
-Nếu factor cũ bị nghi lộ, việc đình chỉ hoặc thu hồi factor đó có thể phải diễn ra ngay khi đánh giá sự cố, trước khi hoàn tất đăng ký thay thế. Đây là quyết định bảo vệ tài khoản riêng cần ghi rõ, bởi thu hồi sớm có thể khiến người dùng mất thêm đường truy cập. Không để thao tác thay thế thất bại làm khôi phục lại một factor đã được xác định là bị xâm phạm.
+If the old factor is suspected compromised, suspending or revoking that factor may need to happen immediately during incident assessment, before replacement enrollment finishes. This is a separate account protection decision that must be clearly recorded, because early revocation can remove another access path for the user. Do not let a failed replacement operation restore a factor that was identified as compromised.
 
-## 7. Capability hạn chế thay cho bỏ qua xác thực toàn hệ thống
+## 7. Restricted capability instead of system-wide authentication bypass
 
-Sau override, người yêu cầu chỉ nên có khả năng truy cập các hành động phục vụ recovery. Có thể mô hình hóa một principal riêng:
+After an override, the requester should only have access to actions serving recovery. A dedicated principal can be modeled:
 
 ```json
 {
@@ -162,19 +162,19 @@ Sau override, người yêu cầu chỉ nên có khả năng truy cập các hà
 }
 ```
 
-Các trường trên biểu diễn ý nghĩa quyền hạn, không phải một token mà client được tự tạo. Máy chủ phải xác thực credential thật của phiên và lấy phạm vi từ trạng thái có thẩm quyền.
+The fields above represent permission semantics, not a token the client is allowed to construct itself. The server must authenticate the actual session credential and derive scope from authoritative state.
 
-Principal recovery không được vượt qua kiểm tra “đã xác thực đầy đủ” chỉ vì có `accountId`. Mọi API nhạy cảm cần phân biệt phiên recovery với phiên ứng dụng thông thường. Capability đăng ký lại factor không bao gồm quyền xem dữ liệu riêng tư, đổi email, tạo API key, thêm quản trị viên hoặc thực hiện giao dịch.
+A recovery principal must not pass a “fully authenticated” check simply because it carries an `accountId`. Every sensitive API must distinguish a recovery session from a normal application session. A factor re-enrollment capability does not include viewing private data, changing email, creating API keys, adding administrators, or executing transactions.
 
-Sau khi đăng ký mới, yếu tố đó phải được kiểm chứng. Với TOTP, việc tạo secret chưa đủ; cần hoàn thành bước chứng minh phù hợp rằng người dùng có authenticator tương ứng. Với khóa công khai, máy chủ cần hoàn tất xác minh ceremony đăng ký và các ràng buộc của giao thức đang dùng. Không đánh dấu factor là hoạt động chỉ vì giao diện báo “đã quét mã”.
+After new enrollment, that factor must be verified. For TOTP, generating a secret is insufficient; an appropriate proof step must be completed showing the user has the corresponding authenticator. For public-key factors, the server must complete registration ceremony verification and the constraints of the protocol in use. Do not mark a factor active simply because the UI reports “QR code scanned.”
 
-Các thuộc tính về phương thức và độ mới của xác thực phải phản ánh sự kiện thực tế. Ví dụ, không tự thêm `amr=otp` vào phiên chỉ vì quản trị viên đã phê duyệt reset TOTP. Factor mới được đăng ký cũng không biến bằng chứng recovery yếu thành một lần xác thực trước đó có độ bảo đảm cao hơn.
+Attributes regarding authentication method and freshness must reflect actual events. For example, do not automatically add `amr=otp` to a session just because an administrator approved a TOTP reset. A newly enrolled factor also does not turn weak recovery evidence into a higher-assurance prior authentication.
 
-## 8. Ví dụ Java: cổng quyết định trước khi kích hoạt
+## 8. Java example: decision gate before activation
 
-Ví dụ dưới tách kiểm tra chính sách thành một hàm quyết định thuần. Nó minh họa cách từ chối khi thiếu điều kiện, không thực hiện transaction, cấp token hay gọi dịch vụ định danh. Các giá trị đầu vào phải được máy chủ lấy từ nguồn có thẩm quyền; không ánh xạ trực tiếp các boolean từ request của client.
+The example below isolates policy checking into a pure decision function. It illustrates rejecting when conditions are missing, without executing transactions, issuing tokens, or calling identity services. Input values must be obtained by the server from authoritative sources; do not map booleans directly from client requests.
 
-Chính sách ví dụ yêu cầu một người phê duyệt độc lập với người đề xuất, người thực thi có quyền hiện hành, xác thực quản trị còn mới và phê duyệt khớp phiên bản hồ sơ. Các hệ thống nhạy cảm có thể áp dụng điều kiện nghiêm ngặt hơn.
+The example policy requires an approver independent from the proposer, an executor with current permissions, fresh admin authentication, and an approval matching the case version. Sensitive systems may apply stricter conditions.
 
 ```java
 import java.time.Duration;
@@ -278,29 +278,29 @@ public final class OverrideActivationPolicy {
 }
 ```
 
-Ví dụ giả định các ID bắt buộc đã được kiểm tra không rỗng và cùng không gian định danh. Trong hệ thống tách định danh nhân viên với định danh khách hàng, kiểm tra tự recovery phải dùng liên kết chủ thể chuẩn hóa, không so sánh hai chuỗi ID không liên quan.
+The example assumes required IDs have been checked as non-empty and within the same identifier namespace. In systems separating employee identifiers from customer identifiers, self-recovery checks must use a normalized subject link rather than comparing two unrelated ID strings.
 
-Một kết quả cho phép chỉ là đầu vào cho bước kích hoạt có tính nguyên tử. Nếu đọc trạng thái, gọi hàm trên rồi cập nhật không có khóa hoặc kiểm tra phiên bản, yêu cầu vẫn có thể bị thực thi sau khi hồ sơ đã đổi. Hàm chính sách cũng không thay thế kiểm soát CSRF, kiểm tra quyền ở API, rate limit hoặc cơ chế bảo vệ credential quản trị.
+An allow result is only an input to an atomic activation step. Reading state, calling the function above, and updating without locks or version checks can still allow a request to execute after the case has changed. The policy function also does not replace CSRF protection, API authorization checks, rate limits, or admin credential protection mechanisms.
 
-## 9. Transaction, cạnh tranh và tính dùng một lần
+## 9. Transactions, concurrency, and single-use semantics
 
-Hai lần bấm nút, retry từ mạng hoặc hai người vận hành có thể kích hoạt cùng một yêu cầu. Hệ thống cần bảo đảm chỉ có một lần chuyển hợp lệ từ `APPROVED` sang `ACTIVATED`.
+Double-clicks, network retries, or two operators may trigger the same request. The system must ensure at most one valid transition from `APPROVED` to `ACTIVATED`.
 
-Một cách tổ chức ở tầng dữ liệu:
+One way to organize the data layer:
 
 ```text
 BEGIN TRANSACTION
-  khóa override và trạng thái recovery của tài khoản theo thứ tự cố định
-  đọc lại caseVersion, phê duyệt, factor và trạng thái tài khoản
-  kiểm tra thời hạn bằng thời gian máy chủ có thẩm quyền
-  kiểm tra lại chính sách và điều kiện thu hồi
-  chuyển APPROVED -> ACTIVATED với expectedVersion
-  tạo bản ghi capability và lưu verifier của token
-  ghi audit event và outbox event trong cùng transaction
+  lock the override and account recovery state in a fixed order
+  re-read caseVersion, approval, factor, and account state
+  check expiration using authoritative server time
+  re-check policy and revocation conditions
+  transition APPROVED -> ACTIVATED with expectedVersion
+  create capability record and store token verifier
+  write audit event and outbox event in the same transaction
 COMMIT
 ```
 
-Nếu dùng optimistic locking, một cập nhật có điều kiện có thể trông như sau:
+If using optimistic locking, a conditional update might look like:
 
 ```sql
 UPDATE recovery_override
@@ -314,56 +314,56 @@ WHERE tenant_id = :tenant_id
   AND expires_at > :server_now;
 ```
 
-Số hàng bị thay đổi phải bằng một. Câu SQL chỉ minh họa điều kiện chuyển trạng thái; các bản ghi phê duyệt, factor và tài khoản liên quan vẫn cần được khóa, kiểm tra phiên bản hoặc bảo vệ bằng cơ chế nhất quán tương ứng. Khóa riêng bản ghi override không ngăn một giao dịch khác thay đổi factor ngoài luồng.
+The number of affected rows must equal one. The SQL statement only illustrates the state transition condition; related approval, factor, and account records still need locking, version checks, or corresponding consistency protection. Locking only the override record does not prevent another transaction from modifying the factor out-of-band.
 
-Khi người dùng sử dụng capability để đăng ký factor, kiểm tra chưa tiêu thụ và ghi nhận tiêu thụ cũng phải nguyên tử. Không làm theo mô hình “đọc `used=false`, xử lý, rồi ghi `used=true`” mà không chống cạnh tranh.
+When the user uses the capability to enroll a factor, checking non-consumption and recording consumption must also be atomic. Do not follow a pattern of “read `used=false`, process, then write `used=true`” without concurrency protection.
 
-Idempotency hỗ trợ xử lý retry, nhưng không cho phép dùng lại quyền đã tiêu thụ. Một khóa idempotency phải gắn với actor, tài khoản đích và fingerprint của thao tác. Gửi cùng khóa với payload khác phải bị từ chối. Nếu token chỉ được hiển thị một lần và phản hồi bị mất, hệ thống cần chính sách cấp lại có kiểm soát, thu hồi token trước đó; không lưu token dạng rõ lâu dài chỉ để phục vụ retry.
+Idempotency supports retry handling, but it does not permit reusing an already-consumed capability. An idempotency key must be bound to the actor, target account, and operation fingerprint. Sending the same key with a different payload must be rejected. If a token is displayed only once and the response is lost, the system needs a controlled re-issuance policy that revokes the previous token; do not store plaintext tokens long-term solely for retries.
 
-Trong kiến trúc nhiều dịch vụ, một transaction cơ sở dữ liệu không thể tự bảo đảm mọi tác động bên ngoài cùng thành công. Có thể dùng transactional outbox và consumer idempotent để phát sự kiện thu hồi phiên, thông báo hoặc cập nhật hệ thống liên quan. Các cổng cấp quyền nhạy cảm phải kiểm tra trạng thái bảo vệ tài khoản trong thời gian các tác động đó còn đang xử lý.
+In a multi-service architecture, a database transaction cannot by itself guarantee all external side effects succeed together. A transactional outbox and idempotent consumers can be used to emit session revocation events, notifications, or related system updates. Sensitive authorization gates must check account protection state while those effects are still in flight.
 
-## 10. Token đăng ký lại factor
+## 10. Factor re-enrollment tokens
 
-Token là một bí mật có quyền hạn, không phải mã hồ sơ hỗ trợ. Nó cần được sinh bằng nguồn ngẫu nhiên mật mã, đủ khó đoán, có thời hạn ngắn theo chính sách và chỉ dùng cho đúng bước được cấp.
+A token is a privileged secret, not a support case ID. It must be generated using a cryptographic random source, be sufficiently unpredictable, have a short policy-defined lifetime, and be usable only for the exact granted step.
 
-Các thuộc tính máy chủ cần quản lý gồm:
+Server-managed attributes should include:
 
-- Liên kết với `overrideId`, tài khoản, tenant và factor đích.
-- Mục đích, thời điểm hết hạn và trạng thái thu hồi.
-- Số lần sử dụng cho phép, thường là một lần hoàn tất hợp lệ.
-- Phiên bản recovery để vô hiệu hóa khi hồ sơ thay đổi.
-- Verifier hoặc dạng bảo vệ phù hợp thay cho lưu bí mật dạng rõ.
+- Binding to `overrideId`, account, tenant, and target factor.
+- Purpose, expiration timestamp, and revocation status.
+- Allowed usage count, typically a single valid completion.
+- Recovery version to invalidate when the case changes.
+- Verifier or appropriate protected representation instead of storing a plaintext secret.
 
-Không gửi token qua kênh vừa được thêm trong cùng yêu cầu chỉ vì kênh đó do người yêu cầu cung cấp. Kênh bàn giao phải được lựa chọn theo chính sách và kết quả xác minh. Nếu kênh cũ cũng bị nghi chiếm quyền, cần quy trình thay thế được phê duyệt, không tự chuyển sang email mới nhập.
+Do not send the token via a channel newly added in the same request simply because that channel was provided by the requester. The delivery channel must be selected based on policy and verification results. If the old channel is also suspected compromised, an approved alternative workflow is required rather than switching directly to a newly entered email.
 
-Nếu token nằm trong liên kết, tránh để URL xuất hiện trong log, analytics, lịch sử chuyển hướng hoặc tài nguyên bên thứ ba. Một lần GET do công cụ kiểm tra liên kết của email không nên tự hoàn tất recovery. Việc tiêu thụ quyền phải gắn với hành động xác nhận có bảo vệ thích hợp và kiểm chứng đăng ký factor ở máy chủ.
+If the token is embedded in a link, avoid exposing the URL in logs, analytics, redirect histories, or third-party resources. A GET request by an email link scanner should not automatically complete recovery. Capability consumption must be tied to a confirmation action with appropriate protection and server-side factor enrollment verification.
 
-Nếu dùng token tự chứa, chữ ký hợp lệ chưa giải quyết yêu cầu dùng một lần và thu hồi trước hạn. Máy chủ vẫn cần trạng thái hoặc cơ chế tương đương để biết capability còn được phép sử dụng. TTL dài không phải cách xử lý khi gửi thông báo chậm.
+If using self-contained tokens, a valid signature does not satisfy single-use and early revocation requirements. The server still needs state or an equivalent mechanism to know whether the capability remains permitted. A long TTL is not a remedy for slow notification delivery.
 
-## 11. Factor cũ, phiên cũ và quyền sau recovery
+## 11. Old factors, old sessions, and post-recovery permissions
 
-Khôi phục thành công mà giữ nguyên mọi phiên và credential cũ có thể để kẻ đang chiếm tài khoản tiếp tục hoạt động. Tuy nhiên, “logout tất cả” cũng cần được định nghĩa bằng tài nguyên cụ thể, không chỉ xóa một cookie trên trình duyệt hiện tại.
+Succeeding in recovery while leaving all old sessions and credentials intact can allow an account hijacker to remain active. However, “logout all” also needs to be defined by concrete resources, not merely clearing one cookie in the current browser.
 
-| Tài nguyên | Quyết định cần xem xét |
+| Resource | Decision to consider |
 | --- | --- |
-| Factor bị mất hoặc nghi lộ | Đình chỉ hoặc thu hồi; không chấp nhận challenge mới từ factor đó |
-| Phiên ứng dụng | Hủy hoặc yêu cầu xác thực lại theo phạm vi rủi ro |
-| Refresh token, phiên thiết bị tin cậy | Thu hồi family hoặc tăng phiên bản xác thực theo thiết kế |
-| Recovery code | Vô hiệu hóa bộ cũ và phát bộ mới nếu chính sách yêu cầu |
-| API key hoặc credential độc lập | Đánh giá riêng; không mặc định bị thu hồi bởi thao tác MFA |
-| Phiên recovery | Kết thúc sau hoàn tất, hết hạn hoặc thu hồi |
+| Lost or suspected compromised factor | Suspend or revoke; reject new challenges from that factor |
+| Application sessions | Terminate or require re-authentication based on risk scope |
+| Refresh tokens, trusted device sessions | Revoke family or increment authentication version per design |
+| Recovery codes | Invalidate old set and issue a new set if policy requires |
+| API keys or independent credentials | Evaluate separately; not implicitly revoked by an MFA operation |
+| Recovery session | End upon completion, expiration, or revocation |
 
-Một thiết kế có thể tăng `authenticationVersion` hoặc `recoveryEpoch` của tài khoản, rồi buộc các verifier từ chối phiên mang phiên bản cũ. Để có hiệu lực tức thời, các thành phần chấp nhận token cần kiểm tra nguồn trạng thái phù hợp hoặc có cơ chế phân phối thu hồi với độ trễ được kiểm soát. Access token tự chứa chỉ được kiểm tra chữ ký sẽ không tự mất hiệu lực vì một bản ghi ở cơ sở dữ liệu đã đổi.
+A design may increment an account's `authenticationVersion` or `recoveryEpoch` and require verifiers to reject sessions carrying an older version. For immediate effect, token-accepting components must check an appropriate state source or have a revocation distribution mechanism with controlled latency. Self-contained access tokens verified solely by signature will not automatically become invalid because a database record changed.
 
-Nếu hệ thống có liên kết SSO, thu hồi phiên tại ứng dụng không mặc nhiên chấm dứt phiên ở nhà cung cấp danh tính. Luồng đăng nhập sau recovery phải được thiết kế để một phiên upstream cũ không lập tức tạo lại quyền truy cập ngoài ý muốn.
+If the system uses SSO federation, revoking sessions at the application does not implicitly terminate the session at the identity provider. Post-recovery login flows must be designed so an old upstream session does not immediately recreate unintended access.
 
-Sau khi đăng ký factor mới, có thể cần khoảng chờ hoặc kiểm chứng bổ sung trước khi cho phép thay email, thêm quản trị viên, xuất dữ liệu hay chuyển tiền. Phạm vi hạn chế dựa trên rủi ro và chính sách; đừng giải quyết bằng cách gắn nhãn rằng tài khoản đã “MFA verified” rồi bỏ toàn bộ kiểm tra.
+After enrolling a new factor, a waiting period or additional verification may be needed before allowing email changes, adding administrators, exporting data, or transferring funds. Restriction scope is based on risk and policy; do not solve this by labeling the account “MFA verified” and skipping all checks.
 
-## 12. Audit và thông báo phải giải thích được quyết định
+## 12. Audits and notifications must explain decisions
 
-Một bản ghi audit hữu ích cần trả lời được ai yêu cầu, ai phê duyệt, ai thực thi, cho tài khoản nào, thay factor nào, dựa trên chính sách nào và kết quả ra sao. Chỉ lưu chuỗi “admin reset MFA” khiến việc điều tra gần như không đủ dữ kiện.
+A useful audit record must answer who requested, who approved, who executed, for which account, which factor was replaced, under which policy, and with what outcome. Simply storing the string “admin reset MFA” leaves far too little evidence for investigation.
 
-Các trường có thể gồm:
+Fields may include:
 
 ```text
 eventId, occurredAt, correlationId
@@ -375,50 +375,50 @@ previousState, nextState, decisionCode
 authenticationContextReference
 ```
 
-Không ghi token recovery, secret TOTP, mã dự phòng, session cookie hay toàn bộ nội dung bằng chứng vào audit. Quyền đọc audit phải được kiểm soát; một người có quyền reset không mặc nhiên cần quyền xem dữ liệu định danh đầy đủ.
+Do not log recovery tokens, TOTP secrets, backup codes, session cookies, or full evidence contents in audit records. Audit read access must be controlled; someone with reset permissions does not automatically need permission to view full identity data.
 
-Ghi thay đổi nghiệp vụ cùng sự kiện audit trong cùng transaction hoặc cơ chế bền vững tương đương giúp tránh trạng thái “reset thành công nhưng không có dấu vết”. Các yêu cầu bị từ chối cũng cần được ghi nhận với mức thông tin phù hợp, đồng thời chống việc kẻ tấn công tạo vô hạn log.
+Writing the business change and audit event in the same transaction or an equivalent durable mechanism helps avoid a state of “reset succeeded without a trace.” Denied requests must also be recorded with an appropriate level of detail, while protecting against attackers generating unbounded logs.
 
-Thông báo cho chủ tài khoản nên nêu đã có yêu cầu hoặc thay đổi factor, thời điểm, cách phản đối và kênh hỗ trợ chính thức. Không gửi bí mật trong thông báo an ninh. Kênh cũ, kênh mới và kênh tổ chức có thể có vai trò khác nhau theo chính sách; việc thông báo không được coi là bằng chứng người nhận đã đồng ý.
+Notifications to the account owner should state that a factor request or change occurred, the timestamp, how to dispute it, and official support channels. Do not send secrets in security notifications. Old channels, new channels, and organizational channels may have different roles under policy; sending a notification must not be treated as proof that the recipient consented.
 
-Nếu gửi thông báo thất bại, hệ thống cần retry và cảnh báo theo quy trình. Không xóa audit hoặc tự đảo ngược một thao tác đã hoàn tất chỉ vì email không đến được ngay. Nếu chính sách yêu cầu thông báo thành công trước một bước nào đó, điều kiện này phải xuất hiện rõ trong state machine.
+If notification delivery fails, the system must retry and alert according to procedure. Do not delete audit records or automatically reverse a completed operation just because an email could not be delivered immediately. If policy requires successful notification before a certain step, that condition must appear explicitly in the state machine.
 
-## 13. Các tình huống lạm dụng và cách chặn
+## 13. Abuse scenarios and how to block them
 
-| Tình huống | Điểm kiểm soát trực tiếp |
+| Scenario | Direct control point |
 | --- | --- |
-| Kẻ tấn công giả làm người dùng cần hỗ trợ gấp | Bằng chứng theo chính sách, đánh giá rủi ro và phê duyệt độc lập |
-| Nhân viên hỗ trợ đổi ID trong request để reset tài khoản khác | Kiểm tra tài nguyên và tenant ở máy chủ trên từng thao tác |
-| Người lập yêu cầu tự phê duyệt | Kiểm tra phân tách nhiệm vụ bằng định danh chủ thể chuẩn hóa |
-| Hồ sơ đổi factor sau khi đã duyệt | Phê duyệt gắn với phiên bản và phạm vi; bắt buộc duyệt lại |
-| Hai request đồng thời dùng một override | Khóa hoặc kiểm tra phiên bản cùng cập nhật nguyên tử |
-| Link recovery bị dùng lại | Capability dùng một lần, kiểm tra trạng thái và thu hồi |
-| Kẻ tấn công vẫn giữ refresh token | Thu hồi credential phù hợp và cưỡng chế phiên bản xác thực |
-| Quản trị viên bị chiếm phiên | Step-up, quyền tạm thời, giới hạn phạm vi và cảnh báo bất thường |
-| Thông đồng giữa người có quyền | Phân tách trách nhiệm, kiểm toán độc lập và phát hiện mẫu hành vi |
+| Attacker impersonating a user needing urgent help | Policy-mandated evidence, risk assessment, and independent approval |
+| Support agent altering ID in request to reset another account | Server-side resource and tenant checks on every operation |
+| Requester self-approving | Separation-of-duties checks using normalized subject identifiers |
+| Case changing factor after approval | Approval bound to version and scope; mandatory re-approval |
+| Two concurrent requests using one override | Locking or version checks with atomic update |
+| Recovery link reused | Single-use capability, state checks, and revocation |
+| Attacker retaining refresh tokens | Revoke appropriate credentials and enforce authentication version |
+| Administrator session hijacked | Step-up, temporary permissions, scope limits, and anomaly alerts |
+| Collusion among privileged personnel | Separation of duties, independent auditing, and behavioral pattern detection |
 
-Ngoài số lần người dùng nhập sai, hệ thống nên giới hạn việc tạo yêu cầu, gửi thông báo, phê duyệt và cấp lại token. Phạm vi rate limit có thể kết hợp tài khoản đích, actor vận hành, tenant và ngữ cảnh mạng. Chỉ giới hạn theo IP không đủ, còn khóa cứng tài khoản đích theo mọi request chưa xác thực có thể bị lợi dụng để gây từ chối dịch vụ.
+Beyond user entry failure counts, the system should rate-limit request creation, notification sending, approvals, and token re-issuance. Rate-limit scopes can combine target account, operator actor, tenant, and network context. Rate-limiting by IP alone is insufficient, while hard-locking a target account on every unauthenticated request can be abused to cause denial of service.
 
-Giám sát nên phát hiện một nhân viên reset số lượng lớn bất thường, nhiều yêu cầu cho tài khoản đặc quyền, nhiều case bị từ chối rồi được mở lại, hoặc phê duyệt diễn ra quá nhanh so với quy trình. Những tín hiệu này giúp điều tra, không tự chứng minh mọi yêu cầu trong nhóm đó là gian lận.
+Monitoring should detect an agent resetting an unusually large volume, multiple requests for privileged accounts, multiple rejected cases reopened, or approvals occurring too quickly relative to the workflow. These signals aid investigation; they do not by themselves prove every request in that group is fraudulent.
 
-## 14. Ví dụ xuyên suốt: mất thiết bị TOTP
+## 14. End-to-end example: lost TOTP device
 
-Mai thuộc tenant A, còn mật khẩu nhưng mất điện thoại TOTP và không còn mã dự phòng. Nhân viên hỗ trợ mở case chỉ cho tài khoản của Mai. Kết quả xác minh danh tính được ghi nhận theo chính sách áp dụng, có hạn hiệu lực; thông tin nhạy cảm nằm trong kho bằng chứng, không nằm trong ticket công khai.
+Mai belongs to tenant A, still knows her password, but lost her TOTP phone and has no backup codes left. A support agent opens a case solely for Mai's account. Identity verification results are recorded per applicable policy with an expiration window; sensitive information resides in the evidence store, not in public ticket fields.
 
-Nhân viên đề xuất `REPLACE_FACTOR` cho đúng factor TOTP. Một người đủ quyền khác xem hồ sơ, xác nhận phạm vi và phê duyệt phiên bản hiện tại. Nếu tài khoản của Mai thuộc nhóm đặc quyền, hệ thống chuyển sang chính sách bổ sung thay vì dùng quyền reset thông thường.
+The agent proposes `REPLACE_FACTOR` for the exact TOTP factor. Another authorized person reviews the case, confirms the scope, and approves the current version. If Mai's account belongs to a privileged group, the system routes to additional policy rather than using standard reset permissions.
 
-Khi kích hoạt, dịch vụ kiểm tra tenant, quyền quản trị, độ mới của xác thực, phiên bản hồ sơ, thời hạn và rủi ro. Thành công chỉ tạo một phiên recovery được đăng ký TOTP mới. Phiên này chưa thể đọc dữ liệu ứng dụng, đổi email hoặc tạo API key.
+Upon activation, the service checks tenant, admin permissions, authentication freshness, case version, expiration, and risk. Success creates only a recovery session allowed to enroll a new TOTP. This session cannot yet read application data, change email, or create API keys.
 
-Mai nhận quyền recovery qua kênh phù hợp với hồ sơ đã xác minh, đăng ký TOTP mới và hoàn tất kiểm chứng. Trong thao tác hoàn tất được bảo vệ chống cạnh tranh, hệ thống tiêu thụ capability, cập nhật factor mới, thu hồi factor cũ theo quyết định và ghi trạng thái hoàn tất. Những phiên hoặc credential thuộc diện thu hồi bị vô hiệu hóa theo thiết kế.
+Mai receives recovery access via a channel matching the verified case, enrolls the new TOTP, and completes verification. In a concurrency-protected completion operation, the system consumes the capability, updates the new factor, revokes the old factor per decision, and records completion. Sessions or credentials within revocation scope are invalidated per design.
 
-Nếu Mai không hoàn tất trước hạn, capability hết hiệu lực và phiên recovery không thể tiếp tục. Hệ thống giữ audit, xử lý trạng thái factor đã đình chỉ theo chính sách và yêu cầu đánh giá lại trước khi cấp quyền mới. Nhân viên không “gia hạn cho tiện” bằng cách đổi trực tiếp `expiresAt` của một phê duyệt cũ.
+If Mai does not complete before the deadline, the capability expires and the recovery session cannot proceed. The system retains audit records, handles the suspended factor state per policy, and requires re-evaluation before issuing new access. Staff do not “extend for convenience” by directly editing `expiresAt` on an old approval.
 
-Nếu sau đó phát hiện người yêu cầu là kẻ giả mạo, quy trình ứng phó có thể thu hồi capability còn sống, đình chỉ credential vừa đăng ký và bảo vệ tài khoản. Không xóa case hoặc ghi đè lịch sử để che thao tác sai; các sự kiện bù trừ phải thể hiện rõ điều đã xảy ra.
+If it is later discovered that the requester was an impersonator, response procedures can revoke any live capability, suspend the newly enrolled credential, and protect the account. Do not delete the case or overwrite history to hide the mistaken operation; compensating events must clearly show what happened.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Administrator factor override là một ngoại lệ có phạm vi, bằng chứng, người chịu trách nhiệm và thời hạn. Nó đưa người dùng vào một đường đăng ký lại factor được kiểm soát, không thay thế bằng chứng xác thực hoặc tạo quyền truy cập ứng dụng mặc định.
+An administrator factor override is an exception bounded by scope, evidence, accountable actors, and expiration. It places the user into a controlled factor re-enrollment path without replacing authentication evidence or granting default application access.
 
-Thiết kế vững bắt đầu từ việc định vị đúng tài khoản và factor, đánh giá danh tính độc lập với quyền quản trị, ràng buộc phê duyệt với nội dung hồ sơ và thực thi chuyển trạng thái một cách nguyên tử. Token dùng một lần, phiên recovery hạn chế, kiểm chứng factor mới, thu hồi phiên phù hợp và audit bền vững hoàn thành chuỗi kiểm soát đó.
+Sound design starts by accurately locating the account and factor, evaluating identity independently from admin permissions, binding approvals to case content, and executing state transitions atomically. Single-use tokens, restricted recovery sessions, verification of new factors, appropriate session revocation, and durable auditing complete that control chain.
 
-Nếu một chức năng “Reset MFA” không giải thích được ai đã cho phép, điều gì được thay đổi, người nhận được làm gì, quyền đó hết hạn khi nào và những credential cũ nào còn hiệu lực, chức năng đó còn thiếu mô hình bảo mật của một quy trình account recovery hoàn chỉnh.
+If a “Reset MFA” feature cannot explain who authorized it, what was changed, what the recipient is allowed to do, when that permission expires, and which old credentials remain valid, that feature is missing the security model of a complete account recovery workflow.

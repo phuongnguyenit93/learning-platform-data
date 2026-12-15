@@ -1,58 +1,58 @@
-# Dấu phân cách
+# Delimiters
 
-Trong HTTP URL, **dấu phân cách** quyết định ranh giới giữa **path** và **query**, giữa **các tham số query**, cũng như giữa **tên tham số** và **giá trị**. Những ký tự nhỏ như `?`, `&` và `=` ảnh hưởng trực tiếp đến ý nghĩa của request. Khi ký HTTP request bằng HMAC, client và server phải thống nhất không chỉ danh sách tham số mà cả **cách nhận biết ranh giới và tạo canonical query bytes**.
+In an HTTP URL, **delimiters** define the boundaries between **path** and **query**, between **query parameters**, and between **parameter name** and **value**. Small characters like `?`, `&`, and `=` directly affect the meaning of a request. When signing HTTP requests with HMAC, client and server must agree not only on the parameter list, but also on **how boundaries are recognized and how canonical query bytes are built**.
 
-Ví dụ hai request:
+Compare two requests:
 
 ~~~http
 GET /v1/orders?status=open&limit=10 HTTP/1.1
 GET /v1/orders?status=open%26limit%3D10 HTTP/1.1
 ~~~
 
-Không được mặc định chúng tương đương. Request thứ nhất có thể chứa **hai tham số**, còn request thứ hai có thể chứa **một giá trị tham số** chứa các ký tự đã percent-encode, nếu protocol cho phép và decode đúng. Nếu signer và verifier phân tách query khác với router, một chữ ký hợp lệ có thể bảo vệ **một cách hiểu** trong khi business handler thực thi **cách hiểu khác**.
+Never assume they are equivalent. The first request can contain **two parameters**, while the second can contain **one parameter value** holding percent-encoded characters, if the protocol allows and decodes them properly. If the signer and verifier split the query differently from the router, a valid signature can protect **one interpretation** while the business handler executes **another interpretation**.
 
-Bài học thuộc chương **Query canonicalization** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun thiết kế xác thực HTTP request bằng shared secret và HMAC trên canonical request gồm method, URI, header hoặc body theo hợp đồng ký; vì vậy quy tắc dấu phân cách query cần kết hợp với timestamp/nonce chống replay, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+This lesson belongs to the **Query canonicalization** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication using a shared secret and HMAC over a canonical request containing the method, URI, headers, or body per a signing contract; therefore, query delimiter rules must be combined with timestamp/nonce replay protection, key rotation, proxy/gateway testing, and separating authentication from authorization.
 
-> **Nguyên tắc trung tâm:** Parser query và canonicalizer phải thống nhất với nhau và với handler về **bao nhiêu tham số tồn tại, tên/giá trị từng tham số là gì và tham số nào ảnh hưởng đến thao tác**. Không đủ để hai phía cùng dùng thuật toán HMAC nếu chúng chia query theo những dấu phân cách khác nhau.
+> **Core principle:** The query parser and canonicalizer must agree with each other and with the handler on **how many parameters exist, what each parameter's name/value is, and which parameters affect the operation**. It is not enough for both sides to use the same HMAC algorithm if they split the query on different delimiters.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dấu `?`, `&`, `=`, `;`, `#` và các percent escape như `%26`, `%3D` trong URL/query.
-2. Mô tả cách parser xác định path, query, name và value mà không làm mất byte gốc trước khi canonicalize.
-3. Giải thích các trường hợp **thiếu dấu bằng, giá trị rỗng, dấu phân cách thừa, tham số trùng, query rỗng** và ý nghĩa bảo mật của chúng.
-4. Thiết kế một hợp đồng **StrictQueryV1** với chính sách dấu phân cách, thứ tự tham số, encoding và giới hạn tài nguyên rõ ràng.
-5. Viết Java 17 để tạo canonical query xác định, đưa kết quả vào canonical HMAC request và kiểm tra test cases.
-6. Nhận diện lỗi **HTTP parameter pollution**, double decoding và khác biệt parsing giữa client, proxy, verifier, framework/router.
-7. Tách canonicalization khỏi chống replay, key rotation và authorization.
+1. Distinguish `?`, `&`, `=`, `;`, `#`, and percent escapes like `%26` and `%3D` in URLs/queries.
+2. Describe how a parser identifies path, query, name, and value without losing original bytes before canonicalization.
+3. Explain **missing equals signs, empty values, extra delimiters, duplicate parameters, and empty queries** along with their security implications.
+4. Design a **StrictQueryV1** contract with explicit delimiter policies, parameter ordering, encoding, and resource bounds.
+5. Write Java 17 code to produce a deterministic canonical query, feed it into a canonical HMAC request, and validate test cases.
+6. Identify **HTTP parameter pollution**, double decoding, and parsing discrepancies across client, proxy, verifier, and framework/router.
+7. Separate canonicalization from anti-replay, key rotation, and authorization.
 
-## 2. Cấu trúc URL/query và các dấu phân cách
+## 2. URL/Query Structure and Delimiters
 
-Ví dụ:
+Example:
 
 ~~~text
 https://api.example.test/v1/orders?status=open&limit=10
 \_________________________/\________/\__________________/
-        authority              path         query
+         authority            path          query
 ~~~
 
-Dấu `?` đầu tiên **theo cấu trúc URI đã được parse** ngăn phần path với phần query. Trong phần query, nhiều API dùng `&` để tách các cặp tham số và `=` để tách tên với giá trị.
+The first `?` **according to parsed URI structure** separates the path component from the query component. Inside the query, many APIs use `&` to separate parameter pairs and `=` to separate name from value.
 
-| Ký tự | Vai trò thường gặp | Điều cần quyết định trong contract |
+| Character | Common role | Decision required in contract |
 | --- | --- | --- |
-| `?` | Ngăn cách path với query | Query vắng mặt và query hiện diện nhưng rỗng có được coi giống nhau? |
-| `&` | Phân cách các cặp trong cách biểu diễn key/value phổ biến | Có cho dấu `&` ở đầu/cuối, `&&`, hay cần escape khi nằm trong giá trị? |
-| `=` | Phân cách tên và giá trị | Nếu có nhiều `=` thì tách ở dấu đầu hay từ chối? Giá trị rỗng có hợp lệ? |
-| `;` | Một số framework/legacy parser cũng dùng làm dấu phân tách | Có cho `;` là dữ liệu hay là delimiter? Hai phía phải giống nhau |
-| `+` | Thường biểu thị dấu cách trong `application/x-www-form-urlencoded` | Trong URI query khác, có thể được hiểu là dấu cộng literal; cần quy định |
-| `%HH` | Percent-encoding cho byte đã mã hóa | Decode trước hay sau tách? Dấu phân cách đã encode được coi là dữ liệu hay cấu trúc? |
-| `#` | Bắt đầu fragment của URI reference | Fragment thông thường không gửi đến HTTP server; raw `#` bất thường trong request-target phải bị xử lý rõ |
-| `/` | Dùng trong path; cũng có thể xuất hiện trong query | Không được coi là dấu phân cách tham số chỉ vì có trong query |
+| `?` | Separates path from query | Are an absent query and a present-but-empty query treated identically? |
+| `&` | Separates pairs in common key/value style | Are leading/trailing `&` or `&&` allowed, or must `&` inside values be escaped? |
+| `=` | Separates name and value | If multiple `=` appear, split on the first or reject? Is an empty value valid? |
+| `;` | Used as a separator by some frameworks/legacy parsers | Treat `;` as data or as a delimiter? Both sides must agree |
+| `+` | Often represents space in `application/x-www-form-urlencoded` | In other URI queries, may be literal plus; must be specified |
+| `%HH` | Percent-encoding for an encoded byte | Decode before or after splitting? Are encoded delimiters data or structure? |
+| `#` | Starts a URI reference fragment | Fragments are not normally sent to HTTP servers; abnormal raw `#` in request-target must be handled explicitly |
+| `/` | Used in paths; may also appear in queries | Must not be treated as a parameter delimiter merely because it appears in a query |
 
-**Lưu ý về tiêu chuẩn:** RFC 3986 định nghĩa thành phần query của URI, nhưng **không bắt mọi ứng dụng phải biểu diễn query dưới dạng các cặp `name=value` ngăn bằng `&`**. Cách diễn giải `name=value` và `&` là **quy ước của protocol/framework**, nên hợp đồng HMAC phải nêu chính xác cách dùng.
+**Standards note:** RFC 3986 defines the URI query component, yet **does not require applications to represent queries as `&`-separated `name=value` pairs**. Interpreting `name=value` and `&` is **a protocol/framework convention**, so the HMAC contract must state the exact usage.
 
-### 2.1. Tách path và query đúng ranh giới
+### 2.1. Splitting Path and Query at the Exact Boundary
 
 ~~~text
 Request-target: /v1/orders?status=open&limit=10
@@ -61,13 +61,13 @@ Path:  /v1/orders
 Query: status=open&limit=10
 ~~~
 
-Trước khi làm gì khác, HTTP adapter cần phân biệt hai thành phần. Nếu verifier ký `/v1/orders` còn handler sử dụng `status=open&limit=10` để lọc quyền hoặc dữ liệu, thì **query cũng phải được ràng buộc vào chữ ký**.
+Before doing anything else, the HTTP adapter must separate these two components. If the verifier signs `/v1/orders` while the handler uses `status=open&limit=10` to filter permissions or data, then **the query must also be bound into the signature**.
 
-Không dùng một hàm tùy tiện như `split("?")` trên chuỗi URL đã bị biến đổi nhiều lần, vì nó có thể mất thông tin query rỗng, xử lý sai trường hợp absolute-form, hoặc khác cách parser HTTP thật đọc request-target.
+Do not use an ad-hoc call like `split("?")` on a URL string that has undergone multiple transformations, because it can drop empty-query information, mishandle absolute-form targets, or diverge from how the real HTTP parser reads the request-target.
 
-### 2.2. Dấu bằng tách ở đâu?
+### 2.2. Where Does the Equals Sign Split?
 
-Xét:
+Consider:
 
 ~~~text
 a=1
@@ -77,17 +77,17 @@ a=1=2
 =a
 ~~~
 
-Các quy ước có thể khác nhau:
+Conventions can vary:
 
-- `a=1`: thường là tên `a`, giá trị `1`.
-- `a=`: giá trị là chuỗi rỗng.
-- `a`: một số framework hiểu giá trị rỗng hoặc null; framework khác coi là flag.
-- `a=1=2`: nhiều parser tách ở **dấu `=` đầu**, giá trị còn lại là `1=2`; parser nghiêm ngặt có thể từ chối.
-- `=a`: có tên rỗng, đôi khi được chấp nhận; nhiều API nên từ chối.
+- `a=1`: typically name `a`, value `1`.
+- `a=`: value is the empty string.
+- `a`: some frameworks treat the value as empty or null; others treat it as a flag.
+- `a=1=2`: many parsers split at **the first `=`**, leaving `1=2` as the value; strict parsers may reject.
+- `=a`: empty name, sometimes accepted; most APIs should reject.
 
-Nếu client ký `a` như `a=` nhưng handler phân biệt hai dạng đó, verifier có thể xác minh một thông điệp không tương ứng với ý nghĩa nghiệp vụ. Hợp đồng ký phải quy định rõ **cặp không có dấu bằng** và **giá trị rỗng**.
+If the client signs `a` as `a=` while the handler distinguishes the two, the verifier may validate a message that does not match the business meaning. The signing contract must explicitly govern **pairs without an equals sign** and **empty values**.
 
-### 2.3. Dấu & trống và tham số rỗng
+### 2.3. Empty Ampersands and Empty Parameters
 
 ~~~text
 a=1&b=2
@@ -97,60 +97,60 @@ a=1&&b=2
 &
 ~~~
 
-Một số thư viện bỏ qua các phần rỗng, thư viện khác giữ chúng trong danh sách tham số. Khi canonicalizer tự bỏ phần rỗng còn router dùng phần rỗng theo nghĩa khác, hai request có thể được coi tương đương bởi HMAC nhưng khác nghĩa với ứng dụng.
+Some libraries ignore empty segments while others keep them in the parameter list. When the canonicalizer silently drops empty segments while the router attaches meaning to them, two requests may be considered equivalent by HMAC yet mean different things to the application.
 
-**Chính sách đơn giản:** Nếu API không có yêu cầu hỗ trợ cặp rỗng, từ chối chúng thay vì im lặng xóa.
+**Simple policy:** If the API has no requirement to support empty pairs, reject them rather than silently deleting them.
 
-## 3. Dấu phân cách đã percent-encode
+## 3. Percent-Encoded Delimiters
 
-Percent-encoding biểu diễn byte qua `%HH`, ví dụ:
+Percent-encoding represents bytes via `%HH`, for example:
 
-| Escape | Byte sau decode | Ký tự thường hiển thị |
+| Escape | Decoded byte | Typically displayed character |
 | --- | --- | --- |
 | `%26` | `0x26` | `&` |
 | `%3D` | `0x3D` | `=` |
 | `%3F` | `0x3F` | `?` |
 | `%3B` | `0x3B` | `;` |
 | `%2B` | `0x2B` | `+` |
-| `%20` | `0x20` | Dấu cách |
+| `%20` | `0x20` | Space |
 | `%25` | `0x25` | `%` |
 
-Một query:
+A query:
 
 ~~~text
 filter=red%26blue&mode=strict
 ~~~
 
-nếu được parser theo `&` literal trước, sẽ cho hai cặp:
+if parsed on literal `&` first, produces two pairs:
 
 ~~~text
-filter = "red%26blue"  --decode 1 lần--> "red&blue"
+filter = "red%26blue"  --decode once--> "red&blue"
 mode   = "strict"
 ~~~
 
-Nếu một tầng lại **decode toàn bộ query trước rồi mới split theo `&`**, nó có thể biến thành:
+If a layer instead **decodes the entire query first and then splits on `&`**, it can turn into:
 
 ~~~text
 filter=red&blue&mode=strict
 ~~~
 
-khiến parser ở tầng sau hiểu thành ba phần. Đây là ví dụ điển hình của **decode–split order mismatch**.
+causing a downstream parser to see three segments. This is a classic example of a **decode–split order mismatch**.
 
-### 3.1. Quy tắc quan trọng: tách và decode phải có thứ tự
+### 3.1. Critical Rule: Splitting and Decoding Must Follow a Defined Order
 
-Nếu protocol cho phép percent-encoding, cần quy định thứ tự xử lý rõ ràng, chẳng hạn:
+If the protocol allows percent-encoding, specify an explicit processing order, such as:
 
-1. Đọc **raw query** ở ranh giới tin cậy.
-2. Tách cặp bằng **dấu `&` literal**, trước khi giải mã escapes.
-3. Với mỗi cặp, xác định ranh giới `=` theo quy tắc của protocol.
-4. Kiểm tra escape hợp lệ và decode **một lần** trong phạm vi từng name/value.
-5. Chuẩn hóa UTF-8/Unicode/percent-encoding theo version.
-6. So sánh, sắp xếp và serialize theo dạng canonical.
-7. Bảo đảm handler sử dụng **cùng tập name/value đã xác minh** hoặc một diễn giải tương đương đã được chứng minh.
+1. Read the **raw query** at the trust boundary.
+2. Split pairs by **literal `&`**, before decoding escapes.
+3. For each pair, locate the `=` boundary per protocol rules.
+4. Validate escapes and decode **once** within the scope of each name/value.
+5. Normalize UTF-8/Unicode/percent-encoding per contract version.
+6. Compare, sort, and serialize in canonical form.
+7. Ensure the handler uses **the exact same verified name/value set** or a proven equivalent interpretation.
 
-Vì cách xử lý percent escapes tương đối phức tạp, bài này xây dựng một **StrictQueryV1 không hỗ trợ percent-encoding**. Khi cần escape các ký tự phân cách trong giá trị, phải dùng contract V2 được thiết kế đầy đủ chứ không tự nới lỏng parser V1.
+Because handling percent escapes adds complexity, this lesson constructs a **`StrictQueryV1` that does not support percent-encoding**. When delimiter escaping inside values is needed, use a properly designed V2 contract rather than loosening the V1 parser ad hoc.
 
-### 3.2. Dấu + và dấu cách
+### 3.2. Plus Signs and Spaces
 
 ~~~text
 q=a+b
@@ -158,137 +158,137 @@ q=a%20b
 q=a%2Bb
 ~~~
 
-Một form-style decoder có thể hiểu dấu `+` là dấu cách, nhưng một parser query URI khác có thể coi `+` là dấu cộng literal. Vì vậy, không dùng `URLDecoder` tùy tiện rồi cho rằng kết quả là canonical query cho mọi protocol.
+A form-style decoder may interpret `+` as a space, whereas another URI query parser treats `+` as a literal plus sign. Therefore, never call `URLDecoder` arbitrarily assuming the output is a canonical query for every protocol.
 
-Nếu API muốn hỗ trợ cả dấu cách và dấu cộng trong query value, contract phải quy định **form encoding hay URI encoding**, cách escape `+`, và normalize về biểu diễn nào. Nếu không thể thống nhất giữa client và gateway, có thể chuyển dữ liệu phức tạp sang JSON body và HMAC bảo vệ raw body hash.
+If an API needs to support both spaces and plus signs in query values, the contract must specify **form encoding vs. URI encoding**, how `+` is escaped, and which form is canonical. If client and gateway cannot agree, consider moving complex data into a JSON body and protecting the raw body hash with HMAC.
 
-### 3.3. Ký tự ? và # bên trong query
+### 3.3. `?` and `#` Characters Inside the Query
 
-Theo ngữ pháp URI, ký tự `?` **có thể xuất hiện bên trong query**. Nó không nhất thiết bắt đầu một query mới. Ví dụ trong một hệ thống có thể có `next=/page?tab=1` như dữ liệu của query, nhưng một số cách parse thủ công sẽ xử lý sai.
+Per URI grammar, `?` **can appear inside a query**; it does not start a new query. For instance, a system might pass `next=/page?tab=1` as query data, though naive manual parsers can mishandle it.
 
-Dấu `#` là dấu mở đầu fragment trong URI reference; fragment không được truyền trong request-target HTTP thông thường. Một request chứa `#` raw cần được xử lý theo protocol/wire parser, không mặc nhiên coi mọi phần sau `#` là query.
+`#` begins a fragment in a URI reference; fragments are not sent in normal HTTP request-targets. A request containing a raw `#` must be handled by the protocol/wire parser rather than silently assuming everything after `#` is query data.
 
-StrictQueryV1 trong bài **từ chối cả `?` và `#` bên trong raw query**, như một lựa chọn giới hạn để tránh nhập nhằng, không phải quy định chung rằng mọi URI query đều cấm `?`.
+`StrictQueryV1` in this lesson **rejects both `?` and `#` inside the raw query** as a restrictive choice to avoid ambiguity, not as a universal claim that URI queries forbid `?`.
 
-## 4. Tham số trùng và HTTP parameter pollution
+## 4. Duplicate Parameters and HTTP Parameter Pollution
 
-Xét:
+Consider:
 
 ~~~http
 GET /v1/reports?role=user&role=admin HTTP/1.1
 ~~~
 
-Một số parser lấy **giá trị đầu tiên** (`role=user`), số khác lấy **giá trị cuối cùng** (`role=admin`) hoặc trả danh sách hai giá trị. Nếu verifier canonicalize bằng cách chỉ lấy một giá trị trong khi business handler lấy giá trị khác, request đã được ký theo một nghĩa nhưng được thực thi theo nghĩa khác.
+Some parsers keep **the first value** (`role=user`), while others keep **the last value** (`role=admin`) or return a two-element list. If the verifier canonicalizes by keeping one value while the business handler picks the other, the request is signed under one meaning and executed under another.
 
-Đây là một dạng **HTTP parameter pollution**.
+This is a form of **HTTP parameter pollution**.
 
-### 4.1. Các chính sách có thể chọn
+### 4.1. Selectable Policies
 
-| Chính sách | `tag=a&tag=b` | Điều kiện an toàn |
+| Policy | `tag=a&tag=b` | Safety condition |
 | --- | --- | --- |
-| Từ chối tên trùng | Bị từ chối | Dễ kiểm soát với API dùng tham số đơn trị |
-| Cho phép multivalue có thứ tự | Giữ hai giá trị theo thứ tự | Ký thứ tự và router xử lý cùng danh sách |
-| Cho phép multivalue không thứ tự | Canonicalize đa tập giá trị | Phải chứng minh thứ tự không ảnh hưởng ý nghĩa |
-| First wins / last wins | Chọn một giá trị | Không nên dùng nếu các thành phần khác có thể chọn ngược |
+| Reject duplicate names | Rejected | Easy to enforce for single-valued APIs |
+| Allow ordered multivalue | Keeps both values in order | Sign order and router processes the same list |
+| Allow unordered multivalue | Canonicalizes value multiset | Must prove order has no semantic impact |
+| First wins / last wins | Picks one value | Avoid if other components might pick the opposite |
 
-Bài học chọn **từ chối duplicate keys** trong V1. Với API cần nhiều tag hoặc danh sách, có thể dùng repeated keys nhưng cần một **contract multivalue có version**, không tự chuyển từ `Map<String,String>` sang `Map<String,List<String>>` mà không đổi quy tắc ký.
+This lesson chooses **rejecting duplicate keys** in V1. For APIs needing multiple tags or lists, repeated keys can be used under a **versioned multivalue contract**, rather than silently switching from `Map<String,String>` to `Map<String,List<String>>` without updating signing rules.
 
-### 4.2. Tham số ảnh hưởng quyền và xử lý nghiệp vụ
+### 4.2. Parameters Affecting Permissions and Business Processing
 
-Giả sử handler đọc `tenantId` từ query:
+Suppose a handler reads `tenantId` from the query:
 
 ~~~http
 DELETE /v1/orders/42?tenantId=A&tenantId=B HTTP/1.1
 ~~~
 
-Nếu verifier ký tenant A nhưng handler dùng tenant B, đó có thể là sai khác nghiêm trọng. Ngoài việc từ chối duplicates, **authorization không được lấy quyền truy cập từ query tự khai**, kể cả khi query đã HMAC ký bằng khóa client A. Quyền thực phải dựa trên principal và policy server-side.
+If the verifier signs tenant A while the handler uses tenant B, the discrepancy can be severe. Beyond rejecting duplicates, **authorization must never derive access rights from a self-declared query**, even when the query is HMAC-signed with client A's key. Actual permissions must rely on the principal and server-side policy.
 
-## 5. Thứ tự tham số có phải dấu phân cách về mặt ngữ nghĩa không?
+## 5. Is Parameter Order a Semantic Delimiter?
 
-Hai query:
+Two queries:
 
 ~~~text
 a=1&b=2
 b=2&a=1
 ~~~
 
-có thể mang cùng ý nghĩa nếu API định nghĩa query là một **ánh xạ tên → giá trị đơn trị, không có thứ tự**. Tuy nhiên, nếu API phụ thuộc thứ tự hoặc có repeated keys, hai query có thể khác ý nghĩa.
+can have the same meaning if the API defines the query as an **unordered map of `name → single value`**. However, if the API depends on order or has repeated keys, the two queries can carry different meanings.
 
-Có hai lựa chọn thông dụng:
+Two common choices:
 
-- **Preserve order:** ký đúng raw query hoặc danh sách cặp đã parse theo thứ tự, phù hợp khi thứ tự có ngữ nghĩa.
-- **Canonical sort:** sắp xếp tên/value theo quy tắc byte xác định, phù hợp khi thứ tự không ảnh hưởng business logic.
+- **Preserve order:** sign the exact raw query or parsed pair list in order, suitable when order carries meaning.
+- **Canonical sort:** sort names/values by a deterministic byte rule, suitable when order has no business impact.
 
-Trong V1 của bài, query được hiểu là **unordered map với key duy nhất**. Vì thế client và verifier canonicalize bằng cách sắp xếp key theo thứ tự ASCII. Cách này **chỉ an toàn nếu router/handler cũng không phụ thuộc thứ tự raw query**.
+In this lesson's V1, the query is treated as an **unordered map with unique keys**. Thus client and verifier canonicalize by sorting keys in ASCII order. This is **safe only if the router/handler likewise has no dependence on raw query order**.
 
-Không dùng locale-sensitive sorting hoặc các so sánh bỏ qua chữ hoa/thường. `A` và `a` là **hai tên khác nhau** theo V1, và thứ tự sorting phải được xác định thống nhất.
+Never use locale-sensitive sorting or case-insensitive comparisons. `A` and `a` are **two distinct names** in V1, and sort order must be defined uniformly.
 
-## 6. Hợp đồng StrictQueryV1: dấu phân cách xác định
+## 6. Contract `StrictQueryV1`: Deterministic Delimiters
 
-Để có một ví dụ đủ rõ để triển khai Java và test, ta định nghĩa một API mà query chứa **các tham số đơn trị không thứ tự**, với tên/giá trị chỉ dùng ký tự ASCII unreserved.
+To provide a concrete example suitable for Java implementation and testing, we define an API whose query contains **unordered single-valued parameters** using only ASCII unreserved characters for names and values.
 
-### 6.1. Đặc tả V1
+### 6.1. V1 Specification
 
-1. HTTP adapter tách **path và raw query** đúng một lần theo request-target. Hàm canonicalizer **chỉ nhận raw query**, không nhận cả dấu `?`.
-2. **Không có query** được biểu diễn bằng `null` ở API Java và canonical query là **chuỗi rỗng**.
-3. **Có dấu `?` nhưng query rỗng** (raw query = `""`) bị **từ chối**. Như vậy `/orders` được phép, còn `/orders?` không được tự coi là tương đương.
-4. Query có một hoặc nhiều cặp, phân cách bằng **dấu `&` literal**. Không có `&` ở đầu, cuối hoặc lặp `&&`.
-5. Mỗi cặp bắt buộc có **chính xác một dấu `=` literal**.
-6. Tên tham số **không rỗng**; giá trị **có thể rỗng**. `flag=` hợp lệ, nhưng `flag` không hợp lệ.
-7. Tên và giá trị chỉ chứa `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`. Không cho dấu cách, `+`, `;`, `?`, `#`, `%`, slash hoặc ký tự Unicode trong V1.
-8. Tên tham số **phân biệt hoa/thường**. Không cho hai cặp có **cùng tên chính xác**.
-9. Thứ tự cặp trong raw query không có ngữ nghĩa. Canonical query là các cặp đã **sắp xếp theo tên ASCII tăng dần** và nối bằng `&`.
-10. Giới hạn ví dụ: tối đa **4.096 byte ASCII**, tối đa **50 cặp**. Kiểm tra trước khi thực hiện thao tác tốn chi phí.
-11. Không trim, lowercase, percent-decode, bỏ cặp rỗng, collapse delimiter hay tự thêm `=`. Đầu vào ngoài contract phải bị từ chối.
-12. Chữ ký HMAC ràng buộc **canonical query V1** vào canonical request có protocol version riêng.
+1. The HTTP adapter splits **path and raw query** once from the request-target. The canonicalizer accepts **only the raw query**, never including `?`.
+2. **Absent query** is represented by `null` in the Java API, and its canonical query is **the empty string**.
+3. **Present `?` with an empty query** (raw query = `""`) is **rejected**. Thus `/orders` is permitted, whereas `/orders?` is not silently treated as equivalent.
+4. A query has one or more pairs separated by **literal `&`**. No leading `&`, trailing `&`, or repeated `&&`.
+5. Every pair must have **exactly one literal `=`**.
+6. Parameter name must be **non-empty**; value **may be empty**. `flag=` is valid, while `flag` is invalid.
+7. Names and values contain only `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`. Spaces, `+`, `;`, `?`, `#`, `%`, slashes, and Unicode are disallowed in V1.
+8. Parameter names are **case-sensitive**. No two pairs may share **the exact same name**.
+9. Pair order in the raw query has no semantic meaning. The canonical query consists of pairs **sorted in ascending ASCII name order** and joined by `&`.
+10. Example limits: max **4,096 ASCII bytes**, max **50 pairs**. Check before expensive operations.
+11. Never trim, lowercase, percent-decode, drop empty pairs, collapse delimiters, or insert `=`. Out-of-contract inputs must be rejected.
+12. The HMAC signature binds **V1 canonical query** into a canonical request carrying its own protocol version.
 
-**Đây là hợp đồng minh họa**, không phải một quy tắc được RFC 3986 áp đặt cho mọi HTTP API. Với dữ liệu như email, số điện thoại có `+`, URL lồng hoặc chuỗi Unicode, cần định nghĩa V2 hỗ trợ escaping hoặc đưa dữ liệu vào body theo contract ký.
+**This is an illustrative contract**, not a rule imposed by RFC 3986 on all HTTP APIs. For data like emails, `+` phone numbers, nested URLs, or Unicode strings, define a V2 supporting escaping or move data into a signed body.
 
-### 6.2. Ví dụ canonicalization
+### 6.2. Canonicalization Examples
 
-| Raw query (không có dấu `?`) | Kết quả V1 | Giải thích |
+| Raw query (without `?`) | V1 result | Explanation |
 | --- | --- | --- |
-| `null` (vắng mặt) | `""` | Không có query |
-| `a=1` | `a=1` | Một cặp hợp lệ |
-| `b=2&a=1` | `a=1&b=2` | Sort theo tên |
-| `a=1&b=2` | `a=1&b=2` | Đã theo thứ tự |
-| `flag=` | `flag=` | Value rỗng được phép |
-| `A=1&a=2` | `A=1&a=2` | Tên khác case, phân biệt |
-| `a=1&empty=` | `a=1&empty=` | Hai cặp, value rỗng |
-| `""` (query hiện diện nhưng trống) | **Từ chối** | `/path?` ngoài contract |
-| `a` | Từ chối | Thiếu `=` |
-| `=1` | Từ chối | Tên rỗng |
-| `a=1=2` | Từ chối | Nhiều `=` |
-| `a=1&` | Từ chối | Dấu `&` cuối |
-| `&a=1` | Từ chối | Dấu `&` đầu |
-| `a=1&&b=2` | Từ chối | Cặp rỗng ở giữa |
-| `a=1&a=2` | Từ chối | Tên trùng |
-| `a=1;b=2` | Từ chối | `;` không được cho phép |
-| `q=a+b` | Từ chối | `+` không được cho phép |
-| `q=a%20b` | Từ chối | Percent-encoding ngoài V1 |
-| `q=a%26b` | Từ chối | Encoded delimiter ngoài V1 |
-| `url=https://a` | Từ chối | Dấu `:` và slash ngoài V1 |
-| `q=đơn` | Từ chối | Unicode ngoài V1 |
-| `a=1?b=2` | Từ chối | `?` bên trong query ngoài V1 |
-| `a=1#x` | Từ chối | `#` raw ngoài V1 |
+| `null` (absent) | `""` | No query |
+| `a=1` | `a=1` | One valid pair |
+| `b=2&a=1` | `a=1&b=2` | Sorted by name |
+| `a=1&b=2` | `a=1&b=2` | Already sorted |
+| `flag=` | `flag=` | Empty value permitted |
+| `A=1&a=2` | `A=1&a=2` | Different casing, distinct |
+| `a=1&empty=` | `a=1&empty=` | Two pairs, empty value |
+| `""` (present but empty query) | **Reject** | `/path?` outside contract |
+| `a` | Reject | Missing `=` |
+| `=1` | Reject | Empty name |
+| `a=1=2` | Reject | Multiple `=` |
+| `a=1&` | Reject | Trailing `&` |
+| `&a=1` | Reject | Leading `&` |
+| `a=1&&b=2` | Reject | Empty pair in middle |
+| `a=1&a=2` | Reject | Duplicate name |
+| `a=1;b=2` | Reject | `;` disallowed |
+| `q=a+b` | Reject | `+` disallowed |
+| `q=a%20b` | Reject | Percent-encoding outside V1 |
+| `q=a%26b` | Reject | Encoded delimiter outside V1 |
+| `url=https://a` | Reject | `:` and slash outside V1 |
+| `q=đơn` | Reject | Unicode outside V1 |
+| `a=1?b=2` | Reject | `?` inside query outside V1 |
+| `a=1#x` | Reject | Raw `#` outside V1 |
 
-### 6.3. Vì sao từ chối `a=1=2` thay vì lấy phần sau dấu = đầu tiên?
+### 6.3. Why Reject `a=1=2` Instead of Taking Everything After the First `=`?
 
-Một số parser coi `a=1=2` là tên `a`, giá trị `1=2`. Đó là một quy tắc có thể dùng nếu **được contract quy định và mọi tầng cùng tuân theo**.
+Some parsers treat `a=1=2` as name `a`, value `1=2`. That rule is viable if **specified by the contract and followed consistently by every layer**.
 
-StrictQueryV1 chọn **chính xác một dấu bằng** để dễ chứng minh parsing không nhập nhằng. Nếu giá trị cần chứa dấu `=`, có thể chuyển sang V2 có `%3D` và quy tắc parse/decode chặt chẽ.
+`StrictQueryV1` picks **exactly one equals sign** to make unambiguous parsing easy to prove. If values must contain `=`, move to a V2 with `%3D` and strict parse/decode rules.
 
-### 6.4. Vì sao không đơn giản xóa dấu & thừa?
+### 6.4. Why Not Simply Strip Extra `&` Characters?
 
-Nếu canonicalizer biến `a=1&&b=2` thành `a=1&b=2` nhưng handler giữ cặp rỗng hoặc xử lý dấu `&` khác, verifier đã chuẩn hóa mất một phần dữ liệu request. Chính sách “reject invalid input” giúp phát hiện sớm sự không tương thích của client.
+If the canonicalizer turns `a=1&&b=2` into `a=1&b=2` while the handler keeps empty pairs or treats `&` differently, the verifier has normalized away part of the request data. A "reject invalid input" policy catches client incompatibilities early.
 
-### 6.5. V1 sắp xếp query nhưng không sửa HTTP request
+### 6.5. V1 Sorts the Query Without Modifying the HTTP Request
 
-V1 cho phép signer gửi raw query `b=2&a=1` và ký canonical query `a=1&b=2`. Điều này an toàn **chỉ trong giả định** application xử lý query như unordered map với unique keys. Nếu business handler dùng **thứ tự raw query** để quyết định nghiệp vụ, V1 không phù hợp. Khi đó hãy chọn hợp đồng preserve order hoặc thay đổi business API để order không có ý nghĩa.
+V1 lets the signer transmit raw query `b=2&a=1` and sign canonical query `a=1&b=2`. This is safe **only under the assumption** that the application treats the query as an unordered map with unique keys. If the business handler relies on **raw query order** for business decisions, V1 is unsuitable; choose a preserve-order contract or change the business API so order carries no meaning.
 
-## 7. Java 17: StrictQueryV1 canonicalizer
+## 7. Java 17: `StrictQueryV1` Canonicalizer
 
-Ví dụ sau là một implementation đơn giản, có thể kiểm thử độc lập. Nó **không percent-decode** và không cần dùng `URLDecoder`. Vì V1 chỉ nhận ASCII unreserved, `String.compareTo` cho thứ tự từ điển tương ứng theo byte ASCII với các tên được phép.
+The example below is a simple, independently testable implementation. It performs **no percent-decoding** and needs no `URLDecoder`. Because V1 accepts only ASCII unreserved characters, `String.compareTo` produces exact ASCII byte lexicographical order across allowed names.
 
 ~~~java
 import java.util.SortedMap;
@@ -308,11 +308,11 @@ public final class StrictQueryV1 {
     private StrictQueryV1() {}
 
     /**
-     * rawQuery: null nếu URL không có dấu '?';
-     *           "" nếu URL có '?' nhưng phần query rỗng;
-     *           ngược lại là đúng raw query, không bao gồm '?' đầu.
+     * rawQuery: null if the URL has no '?';
+     *           "" if the URL has '?' with an empty query part;
+     *           otherwise the exact raw query excluding leading '?'.
      *
-     * Hợp đồng: unordered unique-key map, mỗi cặp có đúng một '='.
+     * Contract: unordered unique-key map, each pair has exactly one '='.
      */
     public static String canonicalize(String rawQuery) {
         if (rawQuery == null) {
@@ -324,7 +324,7 @@ public final class StrictQueryV1 {
             throw new IllegalArgumentException("Invalid query");
         }
 
-        // Pattern cho phép ASCII nên length == số UTF-8 bytes hợp lệ.
+        // Pattern permits ASCII only, so length == valid UTF-8 byte count.
         String[] pairs = rawQuery.split("&", -1);
         if (pairs.length == 0 || pairs.length > MAX_PAIRS) {
             throw new IllegalArgumentException("Invalid query");
@@ -334,7 +334,7 @@ public final class StrictQueryV1 {
         for (String pair : pairs) {
             int equalsIndex = pair.indexOf('=');
 
-            // Có đúng một '=', và name không rỗng.
+            // Exactly one '=', and name is non-empty.
             if (equalsIndex <= 0 ||
                     equalsIndex != pair.lastIndexOf('=')) {
                 throw new IllegalArgumentException("Invalid query");
@@ -348,7 +348,7 @@ public final class StrictQueryV1 {
                 throw new IllegalArgumentException("Invalid query");
             }
 
-            // Value có thể là ""; duplicate key không được phép.
+            // Value may be ""; duplicate keys are forbidden.
             if (sorted.putIfAbsent(name, value) != null) {
                 throw new IllegalArgumentException("Duplicate query key");
             }
@@ -363,17 +363,17 @@ public final class StrictQueryV1 {
 }
 ~~~
 
-Đặc tính của hàm:
+Characteristics of this function:
 
-- **Không có query** trả về chuỗi rỗng. **Query rỗng hiện diện** ném lỗi.
-- `b=2&a=1` được chuẩn hóa thành `a=1&b=2`.
-- Giá trị rỗng được giữ (`flag=`), không tự biến thành “không có tham số”.
-- Tên tham số trùng bị từ chối trước khi tính chữ ký.
-- Các ký tự `;`, `+`, `%`, `?`, `#`, `/`, Unicode, dấu cách đều bị từ chối do regex.
-- Vì không decode, `%26` và `%3D` không được hiểu là delimiter hay dữ liệu hợp lệ trong V1.
-- Độ dài và số lượng tham số có giới hạn; production còn cần giới hạn request-target tại HTTP server/gateway.
+- **Absent query** returns an empty string. **Present empty query** throws an exception.
+- `b=2&a=1` canonicalizes to `a=1&b=2`.
+- Empty values are preserved (`flag=`), never silently converted to "absent parameter."
+- Duplicate parameter names are rejected before computing a signature.
+- Characters `;`, `+`, `%`, `?`, `#`, `/`, Unicode, and spaces are all rejected by regex.
+- Because there is no decoding, `%26` and `%3D` are not interpreted as valid delimiters or valid data in V1.
+- Length and parameter counts are bounded; production also needs request-target limits at the HTTP server/gateway.
 
-### 7.1. Ví dụ sử dụng
+### 7.1. Usage Example
 
 ~~~java
 assert StrictQueryV1.canonicalize(null).equals("");
@@ -382,17 +382,17 @@ assert StrictQueryV1.canonicalize("b=2&a=1").equals("a=1&b=2");
 assert StrictQueryV1.canonicalize("flag=").equals("flag=");
 assert StrictQueryV1.canonicalize("A=1&a=2").equals("A=1&a=2");
 
-// Các trường hợp phải ném IllegalArgumentException:
+// Inputs that must throw IllegalArgumentException:
 // "", "a", "=1", "a=1=2", "a=1&", "&a=1",
 // "a=1&&b=2", "a=1&a=2", "a=1;b=2",
 // "q=a+b", "q=a%20b", "q=đơn".
 ~~~
 
-Để biến chúng thành unit test có ý nghĩa, viết `assertThrows` cho từng input, không chỉ ghi chú.
+To turn these into meaningful unit tests, write `assertThrows` for each input rather than leaving them as comments.
 
-### 7.2. Khi nào dùng `Map`, khi nào không?
+### 7.2. When to Use `Map`, and When Not To
 
-`TreeMap<String,String>` thích hợp ở đây **vì contract cấm duplicate keys và tuyên bố query không có thứ tự**. Không nên tái sử dụng đoạn code này cho:
+`TreeMap<String,String>` is suitable here **because the contract forbids duplicate keys and declares the query unordered**. Do not reuse this code for:
 
 ~~~text
 tag=java&tag=security
@@ -400,23 +400,23 @@ range=2026&range=2027
 steps=one&steps=two
 ~~~
 
-nếu API cần multivalue. Việc bỏ một giá trị hoặc tự gộp về cùng key có thể thay đổi nghĩa mà handler thực thi. V2 phải định nghĩa rõ danh sách cặp, cách sort theo name/value và quan hệ với thứ tự xử lý.
+if the API requires multivalues. Dropping a value or merging keys can alter the meaning executed by the handler. A V2 must explicitly define pair lists, name/value sorting, and their relationship to processing order.
 
-## 8. Đưa canonical query vào HMAC request signature
+## 8. Including the Canonical Query in the HMAC Request Signature
 
-Một hợp đồng HMAC minh họa sử dụng:
+An illustrative HMAC contract uses:
 
 - Algorithm: HMAC-SHA256.
-- Canonical path: đã validate theo hợp đồng path riêng.
+- Canonical path: validated separately under a path contract.
 - Canonical query: `StrictQueryV1.canonicalize(rawQuery)`.
-- Timestamp: Unix seconds, được ràng buộc vào HMAC.
-- Nonce: giá trị ngẫu nhiên đủ mạnh, được ràng buộc vào HMAC.
-- Key ID: chọn đúng shared secret còn hiệu lực do server quản lý.
-- Body digest: SHA-256 của raw body bytes.
-- Audience: service ID đáng tin như `orders-api`.
-- Canonical text: UTF-8, các dòng nối bởi LF và **không có LF ở cuối**.
+- Timestamp: Unix seconds, bound into HMAC.
+- Nonce: strong random value, bound into HMAC.
+- Key ID: selects the valid server-managed shared secret.
+- Body digest: SHA-256 of raw body bytes.
+- Audience: trusted service ID such as `orders-api`.
+- Canonical text: UTF-8, lines joined by LF with **no trailing LF**.
 
-### 8.1. HTTP request ví dụ
+### 8.1. Example HTTP Request
 
 ~~~http
 GET /v1/orders?status=open&limit=10 HTTP/1.1
@@ -431,7 +431,7 @@ Raw query: `status=open&limit=10`.
 
 Canonical query V1: `limit=10&status=open`.
 
-Nếu body là dãy byte rỗng, canonical request minh họa:
+If the body is an empty byte array, illustrative canonical request:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -445,9 +445,9 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<sha256-of-empty-body-hex>
 ~~~
 
-Phần `<sha256-of-empty-body-hex>` là placeholder cho SHA-256 hex của byte rỗng. Protocol phải nêu **chính xác** các dòng được ký, quy tắc với header có/không có và cách xử lý raw body.
+`<sha256-of-empty-body-hex>` is a placeholder for the hex SHA-256 of zero bytes. The protocol must specify **the exact** signed lines, rules for present/absent headers, and raw body handling.
 
-Chữ ký được tính:
+The signature is computed as:
 
 ~~~text
 canonicalBytes = UTF8(canonicalRequest)
@@ -455,17 +455,17 @@ signatureBytes = HMAC-SHA256(K_mac, canonicalBytes)
 X-Signature     = Base64URLWithoutPadding(signatureBytes)
 ~~~
 
-Ở ví dụ này, thứ tự raw query có thể thay đổi từ `status=open&limit=10` sang `limit=10&status=open` mà canonical query **vẫn giống nhau**. Điều đó là có chủ đích vì contract định nghĩa query như **unordered unique-key map**. Ngược lại, sửa `limit=10` thành `limit=100` sẽ đổi canonical query và làm MAC cũ không còn khớp.
+In this example, raw query order can change from `status=open&limit=10` to `limit=10&status=open` while the canonical query **remains identical**. That is intentional because the contract defines the query as an **unordered unique-key map**. Conversely, modifying `limit=10` to `limit=100` alters the canonical query and invalidates the old MAC.
 
-### 8.2. Query rỗng cần biểu diễn nhất quán
+### 8.2. Empty Queries Need Consistent Representation
 
-Request không có query:
+Request without a query:
 
 ~~~http
 GET /v1/orders HTTP/1.1
 ~~~
 
-Canonical query V1 là **chuỗi rỗng**. Trong canonical text, dòng dành cho query vẫn tồn tại dưới dạng **dòng trống**:
+Canonical query V1 is **the empty string**. In the canonical text, the line reserved for the query still exists as **an empty line**:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -476,17 +476,17 @@ audience:orders-api
 ...
 ~~~
 
-Request có dấu `?` nhưng không có tham số (`GET /v1/orders?`) bị V1 **từ chối**, thay vì âm thầm tạo cùng canonical text. Điều này loại bỏ nhập nhằng giữa “query vắng mặt” và “query tồn tại nhưng rỗng”.
+Requests containing `?` with no parameters (`GET /v1/orders?`) are **rejected** by V1 rather than silently generating the same canonical text. This removes ambiguity between "absent query" and "present-empty query."
 
-### 8.3. Không nhầm dấu phân cách của canonical request với delimiter query
+### 8.3. Do Not Confuse Canonical Request Delimiters with Query Delimiters
 
-Trong canonical text, mỗi phần lớn có thể được phân tách bằng **LF**, còn bên trong query các cặp được phân tách bằng **`&`** và key/value bằng **`=`**.
+In the canonical text, major sections may be separated by **LF**, while inside the query pairs are separated by **`&`** and key/value by **`=`**.
 
-Không được nhầm hai lớp phân cách này. Trước khi nối canonical text, mọi field như method, path, key ID, timestamp, nonce và canonical query phải được validate để không chứa CR/LF hoặc các byte có thể phá format. Một yêu cầu an toàn hơn có thể sử dụng length-prefixed fields, nhưng ví dụ này dùng hợp đồng dòng LF cố định và input đã giới hạn.
+Never conflate these two delimiter layers. Before joining the canonical text, every field—method, path, key ID, timestamp, nonce, and canonical query—must be validated against containing CR/LF or bytes that could break the format. A stricter design can use length-prefixed fields, whereas this example uses a fixed LF-line contract with bounded inputs.
 
-## 9. Java 17: ký/xác minh HMAC với canonical query
+## 9. Java 17: Signing and Verifying HMAC with a Canonical Query
 
-Đoạn mã sau minh họa việc ghép canonical query V1 vào canonical request và tính HMAC với JCA. Nó giả định method/path/key ID/nonce đã được validate ở các tầng tương ứng.
+The code below shows integrating canonical query V1 into a canonical request and computing HMAC with JCA. It assumes method/path/key ID/nonce were validated at their respective layers.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -514,8 +514,8 @@ public final class SignedQueryRequest {
                 .digest(rawBody);
         String bodyHex = HexFormat.of().formatHex(bodyHash);
 
-        // Mọi tham số ngoài query phải được validate riêng:
-        // cấm CR/LF, path/query phải ở đúng ranh giới tin cậy.
+        // All non-query parameters must be validated separately:
+        // forbid CR/LF; path/query must come from the exact trust boundary.
         String canonical = String.join("\n",
                 "HMAC-REQUEST-V1",
                 method,
@@ -570,77 +570,77 @@ public final class SignedQueryRequest {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Đây là helper mật mã và canonical query, **chưa phải HTTP authentication filter hoàn chỉnh**. Không nhận secret từ request, không tin key ID trước khi xác minh, không bỏ qua timestamp/nonce hoặc phân quyền.
+**Scope limitations:** This is a cryptographic and canonical-query helper, **not a complete HTTP authentication filter**. Never accept secrets from the request, never trust key IDs before verification, and never skip timestamp/nonce or authorization.
 
-Ngoài ra:
+Additionally:
 
-- `canonicalPath` phải được chuẩn hóa/validate theo hợp đồng path riêng.
-- `method`, `keyId`, `nonce`, timestamp và các signed header khác phải được kiểm tra format và không chứa ký tự điều khiển.
-- `rawBody` phải là đúng byte body theo ranh giới ký; tránh parse rồi serialize JSON lại.
-- Signature Base64URL không padding của HMAC-SHA256 đầy đủ có 32 byte, biểu diễn thành **43 ký tự**.
-- Production cần giới hạn body size, request timeouts, secret management, lỗi xác thực chung và kiểm soát log.
+- `canonicalPath` must be normalized/validated under a separate path contract.
+- `method`, `keyId`, `nonce`, timestamp, and other signed headers must be format-checked and free of control characters.
+- `rawBody` must be the exact body bytes at the signing boundary; avoid parsing and re-serializing JSON.
+- Unpadded Base64URL of a full 32-byte HMAC-SHA256 tag is **43 characters**.
+- Production systems need body size limits, request timeouts, secret management, generic auth errors, and safe logging.
 
-### 9.1. Lấy raw query từ HTTP adapter
+### 9.1. Extracting the Raw Query from an HTTP Adapter
 
-Với Servlet API:
+With the Servlet API:
 
 ~~~java
 String requestUri = request.getRequestURI();
 String rawQuery = request.getQueryString();
 
-// requestUri được xử lý theo hợp đồng canonical path riêng.
-// rawQuery == null nghĩa là URL không có query.
-// rawQuery.equals("") nghĩa là query hiện diện nhưng rỗng,
-// và StrictQueryV1 sẽ từ chối.
+// requestUri is processed per a separate canonical path contract.
+// rawQuery == null means the URL has no query.
+// rawQuery.equals("") means a query is present but empty,
+// which StrictQueryV1 will reject.
 String canonicalQuery = StrictQueryV1.canonicalize(rawQuery);
 ~~~
 
-`getQueryString()` nói chung giữ query dưới dạng chưa decode theo Servlet API, nhưng proxy/container có thể đã rewrite request. Cần kiểm thử với gateway/framework thật, không mặc định giá trị đã đọc là nguyên vẹn từ client Internet.
+`getQueryString()` generally retains the undecoded query per the Servlet API, though a proxy/container may already have rewritten the request. Test against the real gateway/framework rather than assuming values read are untouched from the internet client.
 
-Không dùng trực tiếp `request.getParameterMap()` để xây canonical query nếu chưa chứng minh nó giữ đủ thông tin cần thiết: nó có thể đã decode, gộp duplicate keys, xử lý `+` hoặc `;` theo cấu hình khác. StrictQueryV1 nên parse raw query trước, rồi truyền **tập tham số đã được chấp nhận** cho tầng nghiệp vụ hoặc bảo đảm handler parser tương thích.
+Never use `request.getParameterMap()` directly to construct the canonical query unless proven it keeps all required fidelity: it may have decoded, merged duplicate keys, or treated `+`/`;` under different settings. `StrictQueryV1` should parse the raw query first, then pass **the accepted parameter set** to the business layer or ensure the handler parser matches.
 
-## 10. Những lựa chọn ngoài StrictQueryV1
+## 10. Options Beyond `StrictQueryV1`
 
-StrictQueryV1 rất dễ kiểm tra nhưng quá hạn chế với API cần email, số điện thoại, URL lồng trong query hay Unicode. Khi đó cần protocol v2 và quy tắc dấu phân cách/escape rõ ràng.
+`StrictQueryV1` is trivial to verify yet too restrictive for APIs carrying emails, phone numbers with `+`, nested URLs, or Unicode. Those require a V2 protocol with explicit delimiter and escaping rules.
 
-### 10.1. Hỗ trợ dấu phân cách trong value
+### 10.1. Supporting Delimiters Inside Values
 
-Ví dụ muốn truyền literal value `red&blue`, request có thể dùng:
+For example, to pass the literal value `red&blue`, a request might use:
 
 ~~~text
 color=red%26blue
 ~~~
 
-V2 cần quy định:
+V2 must specify:
 
-- Dấu `&` literal dùng để tách cặp.
-- `%26` khi decode trong **value** là dữ liệu literal `&`, không tạo cặp mới.
-- `%3D` khi decode trong value là dấu bằng literal.
-- Canonicalizer dùng biểu diễn percent-encode chuẩn và router không decode thêm lần nữa.
-- Tên/giá trị sau decode phải có UTF-8 hợp lệ, giới hạn độ dài và không phá cấu trúc của signed fields.
+- Literal `&` separates pairs.
+- `%26` decoded inside a **value** is literal `&` data, never starting a new pair.
+- `%3D` decoded inside a value is a literal equals sign.
+- The canonicalizer uses a standard percent-encoded representation and the router does not decode again.
+- Decoded names/values must be valid UTF-8, length-bounded, and incapable of breaking signed field framing.
 
-**Không decode toàn bộ query trước khi tách `&`**.
+**Never decode the whole query before splitting `&`.**
 
-### 10.2. Chấp nhận semicolon hay không?
+### 10.2. Accepting Semicolons or Not?
 
-Một số hệ thống cũ hoặc framework có thể chấp nhận `;` như delimiter. Nếu một tầng hiểu `a=1;b=2` là hai cặp còn tầng khác hiểu là một cặp `a → 1;b=2`, ta có parser differential.
+Some legacy systems or frameworks accept `;` as a delimiter. If one layer reads `a=1;b=2` as two pairs while another reads it as one pair `a → 1;b=2`, you have a parser differential.
 
-Để hỗ trợ semicolon phải định nghĩa tường minh rằng nó có/không là delimiter, cách escape `%3B` và thứ tự canonicalize; đồng thời **không được để gateway và backend có quy tắc khác nhau**. Với thiết kế mới, thường đơn giản hơn khi chỉ cho dấu phân cách `&` theo contract.
+To support semicolons, explicitly specify whether they are delimiters, how `%3B` is escaped, and canonicalization order—and **never allow the gateway and backend to have different rules**. For greenfield designs, allowing only `&` per contract is usually simpler.
 
-### 10.3. Cặp trùng và tham số có thứ tự
+### 10.3. Duplicate Pairs and Ordered Parameters
 
-API `tag=java&tag=security` có thể cần danh sách nhiều giá trị. V2 cần lựa chọn:
+An API like `tag=java&tag=security` may need a multi-value list. V2 must choose:
 
-- Giữ nguyên thứ tự xuất hiện của các cặp hay sort theo name/value?
-- `tag=java&tag=security` có tương đương `tag=security&tag=java` không?
-- Tên trùng có phải được hiểu là một danh sách, hay có loại tham số chỉ được xuất hiện một lần?
-- Router/framework có thực thi cùng mô hình không?
+- Preserve pair arrival order or sort by name/value?
+- Is `tag=java&tag=security` equivalent to `tag=security&tag=java`?
+- Are repeated names interpreted as a list, or can certain parameters appear only once?
+- Does the router/framework enforce the exact same model?
 
-HMAC không tự quyết định những ngữ nghĩa này. Thiết kế signed query cần xuất phát từ **kiểu dữ liệu query mà handler thật sử dụng**.
+HMAC does not decide these semantics on its own. Signed query design must follow **the query data model the real handler uses**.
 
-### 10.4. Các giá trị có dấu + hoặc dấu cách
+### 10.4. Values Containing `+` or Spaces
 
-Nếu dùng `application/x-www-form-urlencoded`, `+` thường biểu diễn space; nếu dùng URI query tổng quát, dấu cộng có thể là ký tự literal. V2 phải công bố một mô hình rõ và xác nhận các thư viện JS/Java/Python có cùng kết quả trên test vectors:
+Under `application/x-www-form-urlencoded`, `+` usually represents space; under generic URI queries, plus may be literal. V2 must publish an unambiguous model and verify that JS/Java/Python libraries match on test vectors:
 
 ~~~text
 q=a+b
@@ -648,19 +648,19 @@ q=a%20b
 q=a%2Bb
 ~~~
 
-Không tự coi ba dạng này bằng nhau. Chúng có thể biểu diễn các giá trị khác nhau tùy parser.
+Never blindly equate these three forms. Depending on the parser, they can represent distinct values.
 
-### 10.5. Tham số chứa URL hoặc query lồng
+### 10.5. Parameters Containing Nested URLs or Queries
 
 ~~~text
 next=https%3A%2F%2Fexample.test%2Fpay%3Fa%3D1%26b%3D2
 ~~~
 
-Nếu cần URL lồng, V2 phải encode nó như **một value**, không để dấu `?` hay `&` bên trong tạo thêm tham số ngoài. Canonicalizer và redirect handler cũng cần kiểm tra an toàn open redirect/SSRF riêng; HMAC đúng không chứng minh URL đích là an toàn hoặc được phép.
+If nested URLs are needed, V2 must encode them as **a single value**, ensuring inner `?` or `&` characters do not inject outer parameters. The canonicalizer and redirect handler must also enforce separate open-redirect/SSRF checks; a valid HMAC does not prove a target URL is safe or authorized.
 
-## 11. Proxy/gateway và khác biệt query parser
+## 11. Proxies/Gateways and Query Parser Differentials
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 flowchart LR
@@ -670,23 +670,23 @@ flowchart LR
     R --> H[Business handler]
 ~~~
 
-Gateway có thể:
+A gateway may:
 
-- Sort hoặc reorder query parameters.
-- Decode percent escapes hoặc chuyển `+` thành space.
-- Gộp duplicate names theo “first wins”/“last wins”.
-- Loại những cặp rỗng hoặc dấu `&` ở cuối.
-- Parse và serialize lại URI, làm đổi escaping hoặc thứ tự.
-- Thay path prefix hoặc authority; ảnh hưởng canonical request tổng thể.
-- Retry request qua instance khác với replay store chưa đồng bộ.
+- Sort or reorder query parameters.
+- Decode percent escapes or convert `+` into space.
+- Collapse duplicate names via "first wins"/"last wins."
+- Strip empty pairs or trailing `&`.
+- Parse and re-serialize the URI, altering escaping or order.
+- Alter path prefixes or authority, affecting the overall canonical request.
+- Retry a request across another instance whose replay store is not synchronized.
 
-### 11.1. Hai điểm xác minh
+### 11.1. Two Verification Locations
 
-**Verifier tại gateway:** Gateway nhìn request ở biên, parse và ký theo đúng contract trước khi rewrite. Backend chỉ nhận principal/structured request context từ gateway qua kênh tin cậy, đồng thời phải bảo đảm dữ liệu query **mà handler sử dụng** chính là dữ liệu được xác minh, hoặc tương đương theo contract.
+**Verifier at the gateway:** The gateway sees the request at the edge, parses and signs per contract prior to rewrites. The backend receives only the principal/structured request context from the gateway over a trusted channel, while ensuring the query data **used by the handler** is the verified data or contract-equivalent.
 
-**Verifier tại backend:** Gateway cần giữ nguyên những byte/trường thuộc hợp đồng ký, hoặc có mapping biến đổi được định nghĩa để client và backend tái tạo cùng canonical request. Không được tin header `X-Original-Query` tự khai từ Internet; nếu dùng metadata từ proxy, proxy phải xóa input của client và bảo vệ kênh nội bộ.
+**Verifier at the backend:** The gateway must preserve the signed bytes/fields or provide a defined transformation mapping allowing client and backend to reconstruct identical canonical requests. Never trust internet-supplied `X-Original-Query` headers; if using proxy metadata, the proxy must strip client inputs and protect the internal channel.
 
-### 11.2. Ví dụ parser differential
+### 11.2. Parser Differential Example
 
 ~~~http
 GET /v1/orders?tenant=A;tenant=B HTTP/1.1
@@ -694,37 +694,37 @@ X-Key-Id: partner-a-k3
 X-Signature: <illustrative-tag>
 ~~~
 
-- Verifier có thể coi toàn bộ `tenant=A;tenant=B` là một cặp.
-- Một parser legacy có thể tách ở `;` thành hai cặp.
-- Handler có thể chọn giá trị cuối `tenant=B`, khác với giá trị mà verifier tưởng đã ký.
+- The verifier may treat the whole `tenant=A;tenant=B` as one pair.
+- A legacy parser may split on `;` into two pairs.
+- The handler may select the last value `tenant=B`, differing from what the verifier believed it signed.
 
-**Với StrictQueryV1, request này phải bị từ chối từ bước query validation.** Với V2 hỗ trợ semicolon, cần kiểm tra tất cả các tầng phân tích giống nhau; chữ ký hợp lệ không sửa được một hợp đồng parsing mơ hồ.
+**Under `StrictQueryV1`, this request must be rejected at query validation.** Under a V2 supporting semicolons, test that every layer parses identically; a valid signature cannot repair an ambiguous parsing contract.
 
-### 11.3. Kiểm thử end-to-end thật
+### 11.3. Real End-to-End Testing
 
-Một unit test `StrictQueryV1.canonicalize()` là chưa đủ. Cần gửi request qua:
+A unit test of `StrictQueryV1.canonicalize()` alone is insufficient. Send requests through:
 
 ~~~text
 Client -> Load balancer/WAF -> Gateway -> Verifier -> Framework -> Handler
 ~~~
 
-Ở môi trường thử nghiệm có thể ghi nhận raw query tại biên, canonical query đã ký, tập tham số mà framework cung cấp và thao tác/tài nguyên cuối cùng. Dùng test secret và tránh log full signed request production có thể replay.
+In a test environment, capture the raw query at the edge, the signed canonical query, the parameter set delivered by the framework, and the final action/resource. Use test secrets and avoid logging replayable full signed production requests.
 
-## 12. Dấu phân cách không giải quyết replay, key rotation và quyền
+## 12. Delimiters Do Not Solve Replay, Key Rotation, or Authorization
 
-### 12.1. Timestamp và nonce chống replay
+### 12.1. Timestamp and Nonce Replay Protection
 
-Một canonical query hoàn hảo không ngăn kẻ khác **phát lại nguyên một signed request** trong cửa sổ thời gian. Contract cần HMAC bảo vệ `X-Timestamp` và `X-Nonce`.
+A spotless canonical query does not stop an attacker from **replaying an entire signed request** within the time window. The contract needs HMAC protection over `X-Timestamp` and `X-Nonce`.
 
 Server:
 
-1. Kiểm tra timestamp nằm trong khoảng cho phép.
-2. Tra secret theo key ID và tính lại HMAC trên canonical request.
-3. Chỉ **sau khi MAC hợp lệ**, ghi nonce với thao tác `putIfAbsent` nguyên tử trong shared store.
-4. Từ chối nonce đã sử dụng; TTL phải bao phủ toàn bộ thời gian request còn được chấp nhận.
-5. Với thao tác nhạy cảm, cân nhắc fail closed khi store lỗi; idempotency xử lý lặp nghiệp vụ do retry mới.
+1. Verify the timestamp is within the allowed skew.
+2. Look up the secret by key ID and recompute HMAC over the canonical request.
+3. Only **after the MAC is valid**, record the nonce using an atomic `putIfAbsent` in a shared store.
+4. Reject previously used nonces; TTL must cover the entire window the request remains acceptable.
+5. For sensitive operations, consider failing closed on store errors; idempotency handles business duplicates from fresh retries.
 
-### 12.2. Key rotation
+### 12.2. Key Rotation
 
 ~~~text
 client: partner-a
@@ -732,11 +732,11 @@ keyId: partner-a-k2 -> secret v2, RETIRING
 keyId: partner-a-k3 -> secret v3, ACTIVE
 ~~~
 
-Verifier phải dùng đúng `keyId` đã được ký để tra key record, kiểm tra audience, trạng thái, thuật toán và secret tương ứng. Nếu thay đổi canonical query contract khi di trú, cần version hóa protocol và kiểm thử trên cả client/gateway/server. Không thử hàng loạt cách parse dấu phân cách và các secret cho đến khi tìm được tag khớp.
+The verifier must use the exact signed `keyId` to look up the key record, verifying audience, state, algorithm, and matching secret. When migrating a canonical query contract, version the protocol and test across client/gateway/server. Never loop over multiple delimiter parsing rules and secrets trying to find a matching tag.
 
-### 12.3. Authentication khác authorization
+### 12.3. Authentication Differs from Authorization
 
-Một client có HMAC hợp lệ hoàn toàn có thể chủ động ký request:
+A client with a valid HMAC can intentionally sign:
 
 ~~~http
 DELETE /v1/orders/42?tenant=B HTTP/1.1
@@ -746,56 +746,56 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-tag>
 ~~~
 
-Canonical query `tenant=B` có thể đúng V1, timestamp/nonce có thể mới và HMAC có thể hợp lệ với secret của tenant A. **Không có nghĩa client A được phép xóa order của tenant B.** Sau xác thực, authorization phải đối chiếu principal, action, resource và tenant với chính sách server-side.
+Canonical query `tenant=B` may satisfy V1, timestamp/nonce may be fresh, and the HMAC may match tenant A's secret. **That does not mean client A is allowed to delete tenant B's order.** Post-authentication, authorization must compare principal, action, resource, and tenant against server-side policy.
 
-Không lấy tenant có quyền từ query do caller tự khai. Chữ ký chỉ bảo vệ rằng caller đã ký **yêu cầu đó**.
+Never derive authorized tenants from a caller-asserted query. The signature proves only that the caller signed **that request**.
 
-## 13. Ma trận kiểm thử dấu phân cách query
+## 13. Query Delimiter Test Matrix
 
-| Test | Raw query / tình huống | Kỳ vọng với StrictQueryV1 |
+| Test | Raw query / scenario | Expectation under `StrictQueryV1` |
 | --- | --- | --- |
-| Query vắng mặt | `null` | Canonical query rỗng |
-| Query hiện diện nhưng rỗng | `""` | Từ chối |
-| Một cặp | `a=1` | Giữ `a=1` |
-| Hai cặp đúng thứ tự | `a=1&b=2` | Giữ nguyên |
-| Hai cặp đảo thứ tự | `b=2&a=1` | Canonical thành `a=1&b=2` |
-| Giá trị rỗng | `flag=` | Chấp nhận |
-| Chỉ tên | `flag` | Từ chối |
-| Tên rỗng | `=1` | Từ chối |
-| Hai dấu bằng | `a=1=2` | Từ chối |
-| Dấu & đầu | `&a=1` | Từ chối |
-| Dấu & cuối | `a=1&` | Từ chối |
-| Hai dấu & liên tiếp | `a=1&&b=2` | Từ chối |
-| Chỉ có & | `&` | Từ chối |
-| Tên trùng | `a=1&a=2` | Từ chối |
-| Tên khác case | `A=1&a=2` | Chấp nhận, phân biệt |
-| Semicolon | `a=1;b=2` | Từ chối |
-| Dấu cộng | `q=a+b` | Từ chối |
-| Encoded ampersand | `q=a%26b` | Từ chối |
-| Encoded equal | `q=a%3Db` | Từ chối |
-| Encoded space | `q=a%20b` | Từ chối |
-| Encoded percent | `q=a%2526b` | Từ chối |
-| Dấu hỏi trong query | `a=1?b=2` | Từ chối theo V1 |
-| Fragment marker raw | `a=1#frag` | Từ chối theo V1 |
-| Dấu / trong value | `p=a/b` | Từ chối theo V1 |
-| Unicode | `q=đơn` | Từ chối theo V1 |
-| Dài quá giới hạn | Raw query hơn 4.096 byte | Từ chối sớm |
-| Quá nhiều tham số | Hơn 50 cặp | Từ chối sớm |
-| Sửa giá trị sau ký | `limit=10` → `limit=100` | HMAC cũ không khớp |
-| Đổi thứ tự cặp hợp lệ | `a=1&b=2` → `b=2&a=1` | Canonical query giống nhau theo V1 |
-| Đổi method/path sau ký | Giữ query/tag, thay method/path đã ký | HMAC không khớp |
-| Body bị sửa | Thay byte body mà giữ tag | HMAC không khớp khi body digest được ký |
-| Key bị thu hồi | Tag đúng bằng secret cũ | Từ chối do credential status |
-| Timestamp cũ | Tag đúng nhưng quá hạn | Từ chối freshness |
-| Nonce lặp | Gửi lại signed request | Từ chối replay |
-| Replay đồng thời | Hai node nhận cùng nonce | Tối đa một request vượt replay gate |
-| Gateway sort/rewrite | Proxy làm thay query byte hoặc semantics | Phải theo contract và bảo toàn ý nghĩa handler |
-| Parameter pollution | `tenant=A&tenant=B` | Từ chối duplicate keys |
-| Authenticated, sai tenant | Client A ký `tenant=B` | Authentication có thể đúng; authorization từ chối |
+| Absent query | `null` | Empty canonical query |
+| Present-but-empty query | `""` | Reject |
+| Single pair | `a=1` | Preserve `a=1` |
+| Two ordered pairs | `a=1&b=2` | Preserve verbatim |
+| Two reversed pairs | `b=2&a=1` | Canonicalizes to `a=1&b=2` |
+| Empty value | `flag=` | Accept |
+| Name only | `flag` | Reject |
+| Empty name | `=1` | Reject |
+| Two equals signs | `a=1=2` | Reject |
+| Leading `&` | `&a=1` | Reject |
+| Trailing `&` | `a=1&` | Reject |
+| Consecutive `&` | `a=1&&b=2` | Reject |
+| Only `&` | `&` | Reject |
+| Duplicate name | `a=1&a=2` | Reject |
+| Different-case names | `A=1&a=2` | Accept, keep distinct |
+| Semicolon | `a=1;b=2` | Reject |
+| Plus sign | `q=a+b` | Reject |
+| Encoded ampersand | `q=a%26b` | Reject |
+| Encoded equals | `q=a%3Db` | Reject |
+| Encoded space | `q=a%20b` | Reject |
+| Encoded percent | `q=a%2526b` | Reject |
+| Question mark inside query | `a=1?b=2` | Reject per V1 |
+| Raw fragment marker | `a=1#frag` | Reject per V1 |
+| `/` inside value | `p=a/b` | Reject per V1 |
+| Unicode | `q=đơn` | Reject per V1 |
+| Exceeds length limit | Raw query > 4,096 bytes | Reject early |
+| Too many parameters | Over 50 pairs | Reject early |
+| Modify value after signing | `limit=10` → `limit=100` | Old HMAC fails |
+| Reorder valid pairs | `a=1&b=2` → `b=2&a=1` | Same canonical query per V1 |
+| Modify method/path after signing | Keep query/tag, alter signed method/path | HMAC fails |
+| Modify body | Alter body bytes while keeping tag | HMAC fails when body digest is signed |
+| Revoked key | Valid tag under old secret | Reject per credential status |
+| Stale timestamp | Valid tag but expired | Reject freshness |
+| Repeated nonce | Replay signed request | Reject replay |
+| Concurrent replay | Two nodes receive same nonce | At most one request passes replay gate |
+| Gateway sort/rewrite | Proxy changes query bytes or semantics | Must adhere to contract and preserve handler meaning |
+| Parameter pollution | `tenant=A&tenant=B` | Reject duplicate keys |
+| Authenticated, wrong tenant | Client A signs `tenant=B` | Authentication may pass; authorization denies |
 
-### 13.1. Differential test giữa các chuỗi
+### 13.1. Differential Tests Between Strings
 
-Nên so sánh các cặp:
+Compare pairs:
 
 ~~~text
 a=1&b=2       vs b=2&a=1
@@ -809,23 +809,23 @@ role=user     vs role=user&role=admin
 A=1&a=2       vs a=2&A=1
 ~~~
 
-V1 phải có quyết định xác định cho từng cặp: chỉ những chuỗi **hợp lệ** theo V1 có cùng map key/value mới được canonicalize giống nhau. Mọi biến thể không thuộc contract phải bị từ chối, không được lén loại bỏ dữ liệu.
+V1 must make a deterministic decision for each pair: only **valid** V1 strings with identical key/value maps may canonicalize identically. Every out-of-contract variant must be rejected rather than silently stripping data.
 
-### 13.2. Test bằng raw HTTP, không chỉ object map
+### 13.2. Test with Raw HTTP, Not Just Object Maps
 
-Khi kiểm thử, so sánh:
+During testing, compare:
 
-- Raw request-target tại gateway.
-- Raw query tại verifier.
-- Canonical query bytes mà client/verifier ký.
-- Map/list query mà framework cung cấp cho handler.
-- Route, resource ID, principal và authorization decision.
+- Raw request-target at the gateway.
+- Raw query at the verifier.
+- Canonical query bytes signed by client/verifier.
+- Query map/list provided to the handler by the framework.
+- Route, resource ID, principal, and authorization decision.
 
-Các test quan trọng nhất là những trường hợp **verifier và handler có thể hiểu khác nhau**; chúng không thể được phát hiện chỉ bằng việc hai hàm HMAC cho cùng tag trên một chuỗi tùy ý.
+The most important tests are cases where **the verifier and handler could interpret things differently**; these cannot be uncovered merely by having two HMAC functions produce the same tag on an arbitrary string.
 
-## 14. Tình huống thực tế: webhook cập nhật đơn hàng
+## 14. Real-World Scenario: Order-Update Webhook
 
-Một đối tác ký request để truy vấn và cập nhật trạng thái đơn:
+A partner signs requests to query and update order status:
 
 ~~~http
 GET /v1/orders?status=pending&limit=10 HTTP/1.1
@@ -836,89 +836,89 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <hmac-tag>
 ~~~
 
-Client dùng query gốc `status=pending&limit=10` nhưng HMAC ký canonical query `limit=10&status=pending`. Gateway giữ nguyên ngữ nghĩa query, verifier chọn secret của key ID, tái tạo chuỗi canonical và kiểm tra tag. Sau freshness và nonce, handler lọc đơn hàng thuộc **tenant của principal đã xác thực**.
+The client uses raw query `status=pending&limit=10`, while HMAC signs canonical query `limit=10&status=pending`. The gateway preserves query semantics, the verifier selects the key ID's secret, reconstructs the canonical string, and verifies the tag. After freshness and nonce checks, the handler filters orders belonging to **the verified principal's tenant**.
 
-**Tình huống A — đảo thứ tự:** Client gửi `limit=10&status=pending`. Với V1, canonical query giống nhau nên signature có thể khớp nếu mọi signed fields khác không đổi. Tuy vậy, request nonce đã dùng thì vẫn phải bị từ chối replay.
+**Scenario A — Reordering:** The client sends `limit=10&status=pending`. Under V1, the canonical query matches so the signature can verify if all other signed fields are unchanged. However, a reused nonce must still be rejected as a replay.
 
-**Tình huống B — dấu & thừa:** Client gửi `status=pending&&limit=10`. V1 từ chối vì xuất hiện cặp rỗng. Không tự xóa `&` thừa trước khi ký.
+**Scenario B — Extra `&`:** The client sends `status=pending&&limit=10`. V1 rejects because an empty pair appears. Never strip extra `&` characters before signing.
 
-**Tình huống C — semicolon:** Client gửi `status=pending;limit=10`. Nếu gateway xem `;` là delimiter nhưng backend không xem như vậy, có thể sai nghĩa. V1 từ chối để không phụ thuộc parser legacy.
+**Scenario C — Semicolon:** The client sends `status=pending;limit=10`. If the gateway treats `;` as a delimiter while the backend does not, meaning diverges. V1 rejects to avoid depending on legacy parsers.
 
-**Tình huống D — giá trị có dấu &:** Client muốn truyền `q=red&blue` như **một giá trị**. V1 không hỗ trợ. Hãy dùng một contract V2 có `%26` trong value với quy tắc tách/decode chặt, hoặc truyền dữ liệu phức tạp qua body được ký.
+**Scenario D — Value containing `&`:** The client wants to pass `q=red&blue` as **a single value**. V1 does not support this. Use a V2 contract supporting `%26` in values with strict split/decode rules, or pass complex data in a signed body.
 
-**Tình huống E — tên trùng:** Client cố gửi `tenant=A&tenant=B`. V1 từ chối để ngăn parameter pollution. Ngay cả khi query chỉ có `tenant=B` và HMAC hợp lệ với secret A, authorization vẫn phải kiểm tra tenant thực tế.
+**Scenario E — Duplicate names:** The client attempts `tenant=A&tenant=B`. V1 rejects to block parameter pollution. Even if the query contains only `tenant=B` with a valid HMAC under secret A, authorization must still check the actual tenant.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-### 15.1. Decode trước rồi mới split query
+### 15.1. Decoding Before Splitting the Query
 
-`%26` có thể biến thành dấu `&` literal rồi tạo tham số mới ở tầng sau. Nếu hỗ trợ percent encoding, tách dấu phân cách literal trước, decode mỗi name/value theo contract và ngăn double decoding.
+`%26` can turn into a literal `&` and create a new parameter downstream. When supporting percent-encoding, split on literal delimiters first, decode each name/value per contract, and block double decoding.
 
-### 15.2. Coi semicolon như & tại một tầng
+### 15.2. Treating Semicolon as `&` at One Layer
 
-Một gateway tách `;` nhưng backend không tách sẽ tạo parser differential. Đồng nhất contract hoặc từ chối semicolon.
+A gateway splitting on `;` while the backend does not creates a parser differential. Align the contract or reject semicolons.
 
-### 15.3. Bỏ cặp rỗng và dấu & thừa
+### 15.3. Dropping Empty Pairs and Extra `&`
 
-Việc âm thầm biến `a=1&&b=2` thành `a=1&b=2` có thể làm mất dữ liệu và dẫn tới ký một ý nghĩa khác request gốc. Chính sách StrictQueryV1 chọn từ chối.
+Silently rewriting `a=1&&b=2` into `a=1&b=2` can discard data and sign a different meaning from the original request. `StrictQueryV1` chooses to reject.
 
-### 15.4. Gộp tham số trùng bằng Map trước khi xác minh
+### 15.4. Collapsing Duplicate Parameters into a Map Before Verification
 
-Nếu handler lấy giá trị cuối trong khi canonicalizer giữ giá trị đầu, chữ ký sẽ bảo vệ giá trị không được thực thi. Chỉ dùng `Map<String,String>` sau khi đã bảo đảm **duplicate keys không tồn tại**.
+If the handler takes the last value while the canonicalizer keeps the first, the signature protects an unexecuted value. Use `Map<String,String>` only after guaranteeing **duplicate keys do not exist**.
 
-### 15.5. Sử dụng URLDecoder bất kể query encoding
+### 15.5. Using `URLDecoder` Regardless of Query Encoding
 
-`URLDecoder` có semantics form encoding đối với dấu `+`. Không mặc nhiên áp dụng nó vào mọi URI query. Chọn chuẩn encoding và test giữa các client khác nhau.
+`URLDecoder` applies form-encoding semantics to `+`. Never apply it blindly to every URI query. Standardize encoding and test across clients.
 
-### 15.6. Sort tất cả tham số khi thứ tự có ý nghĩa
+### 15.6. Sorting All Parameters When Order Matters
 
-Nếu handler xử lý `step=first&step=second` theo thứ tự, sorting làm mất nghĩa gốc. Cần preserve-order protocol hoặc khai báo structured body phù hợp.
+If a handler processes `step=first&step=second` in sequence, sorting erases the original meaning. Use a preserve-order protocol or an appropriate structured body.
 
-### 15.7. Tin query đã ký là bằng chứng quyền
+### 15.7. Trusting a Signed Query as Proof of Permission
 
-Client có secret thật vẫn có thể ký `tenant=B`. HMAC không chứng minh họ có quyền với B. Server phải kiểm tra authorization từ authenticated principal.
+A client holding a real secret can still sign `tenant=B`. HMAC does not prove permission for B. The server must check authorization from the authenticated principal.
 
-### 15.8. Bỏ query khỏi canonical request
+### 15.8. Excluding the Query from the Canonical Request
 
-Nếu query ảnh hưởng lọc, đối tượng hay action, thay query mà không cần thay HMAC sẽ làm cơ chế xác thực thiếu phạm vi. Ký canonical query cùng method, path, metadata và body digest cần thiết.
+If the query affects filtering, target objects, or actions, altering the query without changing the HMAC leaves authentication under-scoped. Sign the canonical query alongside method, path, metadata, and necessary body digests.
 
-## 16. Bài tập tự thực hành
+## 16. Hands-On Exercises
 
-1. **Phân loại delimiter:** Với V1, cho biết kết quả của `a=1&b=2`, `b=2&a=1`, `a=`, `a`, `a=1=2`, `a=1&&b=2` và `a=1;b=2`.
-2. **Viết unit test Java:** Dùng JUnit kiểm tra `StrictQueryV1.canonicalize()` trên các ca hợp lệ/không hợp lệ. Đặc biệt kiểm tra query vắng mặt (`null`) khác query hiện diện nhưng rỗng (`""`).
-3. **Viết golden test:** Tạo request `GET /v1/orders?b=2&a=1`, xác định canonical query, body SHA-256 của byte rỗng, canonical bytes và HMAC Base64URL.
-4. **Parameter pollution:** Tạo hai parser giả lập: “first wins” và “last wins” cho `tenant=A&tenant=B`. Chứng minh kết quả khác nhau rồi áp dụng policy từ chối duplicates ở ranh giới trước HMAC.
-5. **Gateway test:** Gửi request thật qua reverse proxy với `%26`, `+`, `;`, `&&`, query order đảo và tên trùng. Đối chiếu raw query, canonical query và tập tham số trong handler.
-6. **Replay và authorization:** Một client A gửi request mới, HMAC đúng, query `tenant=B`. Hãy giải thích vì sao nonce mới chưa đủ và bước authorization nào cần từ chối.
+1. **Delimiter classification:** Under V1, determine the outcomes of `a=1&b=2`, `b=2&a=1`, `a=`, `a`, `a=1=2`, `a=1&&b=2`, and `a=1;b=2`.
+2. **Write Java unit tests:** Using JUnit, test `StrictQueryV1.canonicalize()` on valid and invalid cases. Specifically test absent query (`null`) vs. present-empty query (`""`).
+3. **Write a golden test:** Build request `GET /v1/orders?b=2&a=1`, determine the canonical query, empty-byte body SHA-256, canonical bytes, and Base64URL HMAC.
+4. **Parameter pollution:** Implement two mock parsers—"first wins" and "last wins"—for `tenant=A&tenant=B`. Demonstrate the differing outputs, then apply a duplicate-rejection policy at the pre-HMAC boundary.
+5. **Gateway testing:** Send real requests through a reverse proxy containing `%26`, `+`, `;`, `&&`, reversed query order, and duplicate names. Compare raw query, canonical query, and parameters seen in the handler.
+6. **Replay and authorization:** Client A sends a fresh request with valid HMAC and query `tenant=B`. Explain why a fresh nonce is insufficient and which authorization step must deny it.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Contract phân biệt rõ path, query và các dấu `?`, `&`, `=`.
-- [ ] Có quyết định tường minh cho query vắng mặt, query rỗng, flag thiếu `=` và value rỗng.
-- [ ] Quy định dấu phân cách cặp literal, dấu `&` thừa, `&&`, dấu `=` lặp và tên trùng.
-- [ ] Quy định có/không hỗ trợ semicolon delimiter, percent-encoding và dấu cộng form-encoding.
-- [ ] Nếu percent-decode, tách các delimiter literal trước và decode name/value đúng một lần theo chuẩn đã chọn.
-- [ ] Canonicalizer và framework handler cùng mô hình dữ liệu query, tránh first/last-wins mismatch.
-- [ ] Quy định thứ tự (preserve hoặc sort) và ý nghĩa của repeated keys; không sort mù quáng.
-- [ ] Giới hạn chiều dài query, số cặp, encoding và các ký tự điều khiển.
-- [ ] Canonical query là thành phần được HMAC ký cùng method, path, audience và signed header/body quan trọng.
-- [ ] Key ID gắn với secret đang hiệu lực, đúng audience/algorithm; rotation và revocation có quy trình kiểm soát.
-- [ ] Timestamp/nonce được ký, server dùng shared nonce store nguyên tử và TTL đủ dài để chống replay.
-- [ ] HTTPS/TLS bảo vệ kết nối; gateway không biến đổi query ngoài hợp đồng hoặc tạo parser differential.
-- [ ] Authorization kiểm tra principal, action, resource, tenant độc lập với query do caller tự khai.
-- [ ] Có positive, negative và end-to-end tests đi qua HTTP client, gateway, verifier và router thật.
+- [ ] Contract clearly separates path, query, and delimiters `?`, `&`, `=`.
+- [ ] Explicit decisions exist for absent queries, empty queries, flags missing `=`, and empty values.
+- [ ] Rules cover literal pair separators, extra `&`, `&&`, repeated `=`, and duplicate names.
+- [ ] Explicitly specifies whether semicolon delimiters, percent-encoding, and form-encoded pluses are supported.
+- [ ] If percent-decoding is used, split literal delimiters first and decode names/values once per the chosen standard.
+- [ ] Canonicalizer and framework handler share the same query data model, avoiding first/last-wins mismatches.
+- [ ] Ordering (preserve or sort) and repeated-key semantics are specified; never sort blindly.
+- [ ] Enforce bounds on query length, pair count, encoding, and control characters.
+- [ ] Canonical query is HMAC-signed alongside method, path, audience, and critical signed headers/body.
+- [ ] Key ID maps to an active secret with matching audience/algorithm; rotation and revocation follow controlled procedures.
+- [ ] Timestamp/nonce are signed; server uses a shared atomic nonce store with sufficient TTL against replays.
+- [ ] HTTPS/TLS protects connections; gateways neither transform queries outside the contract nor introduce parser differentials.
+- [ ] Authorization checks principal, action, resource, and tenant independently of caller-supplied queries.
+- [ ] Positive, negative, and end-to-end tests traverse the real HTTP client, gateway, verifier, and router.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Dấu `?` dùng để làm gì?** Ngăn path với query trong URI, không phải delimiter giữa các cặp query.
-2. **Dấu `&` có bắt buộc là separator theo mọi RFC URI không?** Không. Nó là quy ước key/value được hợp đồng HMAC trong bài chọn.
-3. **`a=` và `a` có giống nhau trong V1 không?** Không. `a=` hợp lệ với giá trị rỗng; `a` bị từ chối vì thiếu `=`.
-4. **Vì sao `a=1&&b=2` bị từ chối?** Vì có một cặp rỗng giữa hai dấu `&`.
-5. **Vì sao không decode `%26` trước khi split?** Vì nó có thể biến dữ liệu của value thành dấu phân cách cấu trúc.
-6. **`a=1&b=2` và `b=2&a=1` có cùng canonical query V1 không?** Có, vì V1 định nghĩa unordered unique-key map và sort theo tên ASCII.
-7. **Vì sao `role=user&role=admin` bị từ chối?** Vì tên trùng có thể tạo first/last-wins mismatch và parameter pollution.
-8. **Dấu `+` có luôn nghĩa là space trong HTTP query không?** Không; điều đó phụ thuộc quy tắc form encoding và parser.
-9. **Query canonicalization có tự chống replay không?** Không. Cần timestamp, nonce và kho lưu nonce nguyên tử.
-10. **Một query có HMAC đúng cho tenant B có cấp quyền cho client A không?** Không. Authorization phải kiểm tra principal và resource từ chính sách server.
+1. **What is `?` used for?** Separating the path from the query in a URI, not delimiting between query pairs.
+2. **Is `&` mandated as the separator by all URI RFCs?** No. It is a key/value convention adopted by this lesson's HMAC contract.
+3. **Are `a=` and `a` identical in V1?** No. `a=` is valid with an empty value; `a` is rejected for missing `=`.
+4. **Why is `a=1&&b=2` rejected?** Because an empty pair appears between the two `&` delimiters.
+5. **Why not decode `%26` before splitting?** Because it can turn value data into a structural delimiter.
+6. **Do `a=1&b=2` and `b=2&a=1` share the same V1 canonical query?** Yes, because V1 defines an unordered unique-key map sorted by ASCII name.
+7. **Why is `role=user&role=admin` rejected?** Because duplicate names can cause first/last-wins mismatches and parameter pollution.
+8. **Does `+` always mean space in HTTP queries?** No; that depends on form-encoding rules and the parser.
+9. **Does query canonicalization prevent replays by itself?** No. Signed timestamps, nonces, and an atomic nonce store are required.
+10. **Does a query with a valid HMAC for tenant B authorize client A?** No. Authorization must check the principal and resource against server policy.
 
-**Kết luận:** Dấu phân cách query quyết định **ranh giới của dữ liệu được HMAC bảo vệ**. Một thiết kế an toàn cần công bố chính xác cách tách `?`, `&`, `=` và xử lý `;`, `+`, percent escapes, tham số trùng hoặc rỗng; sau đó bảo đảm signer, verifier, gateway và handler dùng cùng semantics. Chữ ký HMAC chỉ bảo vệ các byte đã được canonicalize; chống replay, quản lý khóa và phân quyền vẫn là những lớp kiểm soát độc lập.
+**Conclusion:** Query delimiters define **the boundaries of HMAC-protected data**. A secure design must publish exact rules for splitting `?`, `&`, `=` and handling `;`, `+`, percent escapes, duplicate parameters, and empty parameters, then ensure the signer, verifier, gateway, and handler share identical semantics. An HMAC signature protects only the canonicalized bytes; replay protection, key management, and authorization remain independent control layers.

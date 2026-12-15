@@ -1,179 +1,179 @@
-# MFA enrollment trong quản lý vòng đời danh tính IAM
+# MFA Enrollment in IAM Identity Lifecycle Management
 
-## 1. MFA enrollment là gì?
+## 1. What is MFA enrollment?
 
-**MFA enrollment (đăng ký phương thức xác thực đa yếu tố)** là quy trình liên kết một hoặc nhiều **authenticator** với đúng danh tính/tài khoản, nhằm cho phép hệ thống yêu cầu bằng chứng xác thực mạnh hơn khi người dùng đăng nhập hoặc thực hiện hành động nhạy cảm. Trong quản lý vòng đời danh tính **Identity and Access Management (IAM)**, enrollment là một bước an ninh quan trọng của **Joiner** và tiếp tục được quản lý ở các giai đoạn **Mover–Leaver**.
+**MFA enrollment** is the process of binding one or more **authenticators** to the right identity/account so the system can demand stronger authentication evidence when a user logs in or performs a sensitive action. In **Identity and Access Management (IAM)** lifecycle management, enrollment is a critical security step of **Joiner** and continues to be managed across **Mover–Leaver**.
 
-**Multi-Factor Authentication (MFA)** thường dựa vào những loại yếu tố độc lập:
+**Multi-Factor Authentication (MFA)** typically relies on independent factor categories:
 
-- **Something you know:** bí mật đã ghi nhớ, ví dụ mật khẩu/PIN.
-- **Something you have:** thiết bị hoặc khóa bảo mật được đăng ký và có thể chứng minh quyền sở hữu.
-- **Something you are:** đặc điểm sinh trắc học, thường được sử dụng như bước mở khóa/bảo vệ authenticator khi được phép.
+- **Something you know:** Memorized secret, e.g., password/PIN.
+- **Something you have:** Enrolled device or security key capable of proving possession.
+- **Something you are:** Biometric characteristics, often used as an unlock/protection step for an authenticator when permitted.
 
-**MFA enrollment không đơn thuần là “bật một nút MFA”**. Hệ thống phải trả lời được:
+**MFA enrollment is not simply "flipping an MFA toggle."** The system must be able to answer:
 
-1. Danh tính này đã được xác lập và có quan hệ làm việc hợp lệ chưa?
-2. Ai đang yêu cầu đăng ký authenticator, qua phiên hoặc kênh nào?
-3. Loại authenticator có đáp ứng chính sách rủi ro và mức bảo đảm mong muốn không?
-4. Thiết bị/khóa có thực sự thuộc quyền kiểm soát của người đăng ký không?
-5. Đã xác minh authenticator hoạt động trước khi ghi nhận là `ACTIVE` chưa?
-6. Authenticator được sử dụng, thay thế, khôi phục và thu hồi ra sao trong toàn bộ vòng đời?
+1. Has this identity been established with a valid working relationship?
+2. Who is requesting authenticator enrollment, through which session or channel?
+3. Does the authenticator type meet risk policy and desired assurance levels?
+4. Is the device/key genuinely under the registrant's control?
+5. Has the authenticator been verified to work before marking it `ACTIVE`?
+6. How is the authenticator used, replaced, recovered, and revoked throughout the entire lifecycle?
 
-Ví dụ: một nhân viên nhận tài khoản IdP, đăng ký khóa bảo mật FIDO2 rồi hoàn tất một thử thách hợp lệ. Khi đó IdP liên kết credential với đúng danh tính và có thể yêu cầu khóa ấy khi đăng nhập. Việc chỉ gửi một email “hãy bật MFA” không phải bằng chứng enrollment đã hoàn tất.
+For example: an employee receives an IdP account, enrolls a FIDO2 security key, and completes a valid challenge. The IdP then binds the credential to the right identity and can require that key at login. Merely sending an email saying "please enable MFA" is not proof that enrollment is complete.
 
-## 2. Phân biệt MFA, enrollment, authentication và recovery
+## 2. Distinguishing MFA, enrollment, authentication, and recovery
 
-| Khái niệm | Câu hỏi | Đầu ra |
+| Concept | Question | Output |
 |---|---|---|
-| **Identity proofing** | Người được tạo danh tính có đúng là chủ thể đã khai báo? | Kết quả xác minh danh tính đủ tin cậy |
-| **MFA enrollment** | Authenticator nào đã được gắn với đúng danh tính? | Credential và bản ghi liên kết authenticator |
-| **MFA authentication** | Người đăng nhập có chứng minh đang kiểm soát authenticator hợp lệ không? | Kết quả xác thực và phiên theo chính sách |
-| **Step-up authentication** | Hành động nhạy cảm có cần bằng chứng xác thực mạnh hơn phiên hiện tại không? | Xác thực bổ sung trong giao dịch cụ thể |
-| **Authenticator replacement** | Cần thay thiết bị/khóa cũ bằng thiết bị/khóa mới? | Authenticator mới được duyệt, credential cũ được thu hồi |
-| **Account recovery** | Người dùng mất phương thức đăng nhập có thể lấy lại tài khoản bằng cách nào? | Khôi phục có xác minh và kiểm soát nguy cơ chiếm tài khoản |
-| **Authorization (RBAC/ABAC)** | Danh tính được phép truy cập tài nguyên nào? | Quyền được cấp theo chính sách |
+| **Identity proofing** | Is the person for whom an identity is created truly the claimed principal? | Sufficiently trustworthy identity verification result |
+| **MFA enrollment** | Which authenticator has been bound to the right identity? | Credential and authenticator binding record |
+| **MFA authentication** | Does the logging-in user prove current control of a valid authenticator? | Authentication result and session per policy |
+| **Step-up authentication** | Does a sensitive action require stronger auth evidence than the current session? | Additional authentication for a specific transaction |
+| **Authenticator replacement** | Should an old device/key be replaced with a new device/key? | Approved new authenticator; old credential revoked |
+| **Account recovery** | How can a user who lost login methods regain their account? | Verified recovery with account-takeover risk controls |
+| **Authorization (RBAC/ABAC)** | Which resources may the identity access? | Permissions granted per policy |
 
-Enrollment và authentication có liên hệ nhưng là **hai thời điểm khác nhau**. Một thiết bị chưa từng được xác minh không nên trở thành yếu tố đăng nhập được tin cậy chỉ vì client gửi ID thiết bị. Ngược lại, một lần đăng nhập MFA thành công không tự động trao thêm quyền vào hệ thống tài chính.
+Enrollment and authentication are related yet occur at **two different points in time**. An unverified device should never become a trusted login factor merely because a client sends a device ID. Conversely, one successful MFA login does not automatically grant extra permissions to financial systems.
 
-Cần phân biệt **IAL** (đảm bảo về danh tính đã proofing), **AAL** (đảm bảo về phương thức xác thực) và **FAL** (đảm bảo liên kết xác thực trong federation) nếu tổ chức áp dụng hệ quy chiếu này. Không được suy diễn rằng một tài khoản dùng MFA mạnh thì nguồn gốc danh tính ban đầu chắc chắn đã được xác minh tốt.
+One must distinguish **IAL** (assurance about proofed identity), **AAL** (assurance about authentication method), and **FAL** (federated assertion assurance) if the organization applies this reference framework. Never infer that because an account uses strong MFA, its initial identity origin was necessarily well proofed.
 
-## 3. Tại sao đăng ký MFA là bước có rủi ro cao?
+## 3. Why is MFA enrollment a high-risk step?
 
-Một kẻ tấn công có thể **chiếm tài khoản mà không cần đánh cắp MFA hiện có** nếu chúng tìm được cách tự đăng ký authenticator của mình vào tài khoản nạn nhân. Những lỗ hổng hay gặp:
+An attacker can **take over an account without stealing existing MFA** if they find a way to enroll their own authenticator onto the victim's account. Common vulnerabilities include:
 
-- Người dùng mới chỉ biết username và một mật khẩu tạm dùng chung nhưng đã có thể thêm thiết bị MFA.
-- Helpdesk chấp thuận thêm số điện thoại mới chỉ dựa trên câu hỏi dễ đoán hoặc thông tin công khai.
-- Một liên kết enrollment trong email bị chuyển tiếp hoặc đánh cắp, không ràng buộc với đúng tài khoản và phiên.
-- Người dùng đăng nhập bằng phiên cũ bị chiếm; giao diện cho phép đăng ký thêm authenticator không cần xác thực lại.
-- Token bootstrap không giới hạn thời hạn, không dùng một lần hoặc bị ghi vào log.
-- Một kênh recovery yếu có thể dùng để loại bỏ MFA mạnh, biến chính sách mạnh trên giấy thành vô nghĩa.
+- A new user only knows a username and a shared temporary password yet can already add an MFA device.
+- Helpdesk approves adding a new phone number based only on guessable questions or public info.
+- An enrollment link in email is forwarded or stolen, lacking binding to the exact account and session.
+- A user is logged in with an old hijacked session; the UI allows enrolling another authenticator without re-authenticating.
+- Bootstrap tokens have no expiration, are not single-use, or get written into logs.
+- A weak recovery channel can be used to remove strong MFA, rendering strong policies meaningless on paper.
 
-**Đăng ký authenticator mới là thay đổi thuộc tính an ninh của tài khoản**, vì thế thường cần bảo vệ ít nhất tương xứng với việc thay hoặc khôi phục authenticator. Đặc biệt, với tài khoản quản trị, quyền thanh toán và dữ liệu nhạy cảm, cần quy trình có mức tin cậy cao.
+**Enrolling a new authenticator alters an account's security attributes**, so it typically requires protection at least commensurate with replacing or recovering an authenticator. In particular, administrative accounts, payment privileges, and sensitive data require high-trust processes.
 
-## 4. Các loại authenticator thường đăng ký
+## 4. Commonly enrolled authenticator types
 
-| Phương thức | Cách hoạt động khái quát | Khả năng chống phishing | Điều cần lưu ý khi enrollment |
+| Method | High-level operation | Phishing resistance | Enrollment considerations |
 |---|---|---|---|
-| **Khóa bảo mật FIDO2/WebAuthn** | Khóa giữ private key, đăng ký public key với RP/IdP | Có thể chống phishing nhờ ràng buộc theo RP/origin | Bảo vệ challenge, RP ID, origin, user verification và quản lý thiết bị |
-| **Passkey** | Credential WebAuthn được tạo trên thiết bị/nền tảng; có thể đồng bộ tùy loại | Có đặc tính ràng buộc RP, chống phishing khi xác thực đúng giao thức | Phân biệt credential **device-bound** và credential **syncable** theo chính sách |
-| **TOTP app** | Ứng dụng sinh mã thời gian dựa trên secret được chia sẻ | **Không chống phishing**: mã có thể bị chuyển tiếp đến trang giả | Bảo vệ secret/QR, yêu cầu nhập mã để xác nhận, chống replay |
-| **Push authenticator** | Ứng dụng nhận yêu cầu và người dùng chấp thuận | Push thông thường **không mặc nhiên chống phishing** | Ngăn MFA fatigue, ràng buộc giao dịch, number matching nếu hỗ trợ |
-| **SMS/voice OTP** | Mã gửi qua mạng viễn thông | Không chống phishing và có nguy cơ SIM swap | Cân nhắc hạn chế sử dụng cho hệ thống nhạy cảm theo chính sách |
-| **Recovery code** | Mã khẩn cấp dùng khi mất authenticator | Không thay MFA chính và có thể bị lộ nếu lưu sai | Sinh ngẫu nhiên, dùng một lần, bảo vệ khi hiển thị và lưu verifier an toàn |
-| **Authenticator dạng chứng thư/thiết bị doanh nghiệp** | Khóa riêng hoặc chứng thư gắn với thiết bị được quản lý | Phụ thuộc thiết kế giao thức và chính sách | Quản lý phát hành, thiết bị, thu hồi chứng thư, vòng đời khóa |
+| **FIDO2/WebAuthn security key** | Key holds private key, registers public key with RP/IdP | Can resist phishing via RP/origin binding | Protect challenge, RP ID, origin, user verification, and device management |
+| **Passkey** | WebAuthn credential created on device/platform; may sync depending on type | Has RP-binding traits, resists phishing when verified per protocol | Distinguish **device-bound** vs. **syncable** credentials per policy |
+| **TOTP app** | App generates time-based codes from a shared secret | **Not phishing-resistant**: codes can be relayed to fake sites | Protect secret/QR, require entering code to confirm, anti-replay |
+| **Push authenticator** | App receives prompt and user approves | Standard push is **not inherently phishing-resistant** | Prevent MFA fatigue, transaction binding, number matching if supported |
+| **SMS/voice OTP** | Codes sent over telecom networks | Not phishing-resistant and carries SIM-swap risk | Consider restricting for sensitive systems per policy |
+| **Recovery code** | Emergency code used when authenticator is lost | Does not replace primary MFA and can leak if mis-stored | Generate randomly, single-use, protect display and store verifier safely |
+| **Certificate / enterprise device authenticator** | Private key or certificate tied to managed device | Depends on protocol design and policy | Manage issuance, devices, certificate revocation, key lifecycle |
 
-**Hai mã từ cùng một ứng dụng không tạo ra hai yếu tố độc lập.** MFA cần xem xét nguồn gốc và tính độc lập của các yếu tố. Một phương thức có thể được coi là **multi-factor cryptographic authenticator** nếu thiết kế kết hợp possession với user verification như PIN/sinh trắc học bảo vệ khóa, nhưng việc đáp ứng mức bảo đảm cụ thể vẫn do chính sách và thông số xác thực quyết định.
+**Two codes from the same app do not create two independent factors.** MFA must examine factor provenance and independence. A method can be considered a **multi-factor cryptographic authenticator** if its design combines possession with user verification such as PIN/biometrics protecting the key, though meeting a specific assurance level still depends on policy and authentication parameters.
 
-### 4.1. Passkey không phải lúc nào cũng tương đương khóa cứng quản trị
+### 4.1. Passkeys are not always equivalent to admin hardware keys
 
-Passkey WebAuthn có thể là **đồng bộ qua hệ sinh thái thiết bị** hoặc **ràng buộc với một thiết bị vật lý**. Cả hai đều có ưu điểm ràng buộc đăng nhập theo miền hợp lệ, nhưng chính sách tài khoản đặc quyền có thể yêu cầu thiết bị được quản lý hoặc khóa không thể xuất/đồng bộ. Do đó, cần lưu đặc tính authenticator được xác minh theo khả năng nền tảng, không chỉ gán nhãn chung “passkey = mức cao nhất”.
+WebAuthn passkeys can be **synced across a device ecosystem** or **bound to a physical device**. Both have the advantage of binding login to valid domains, yet privileged account policies may require managed devices or non-exportable/non-syncable keys. Hence, verified authenticator properties must be recorded per platform capabilities rather than applying a blanket label "passkey = highest level."
 
-### 4.2. TOTP và SMS không bằng chứng chống phishing
+### 4.2. TOTP and SMS are not phishing-resistant
 
-Người dùng có thể vô tình nhập mã OTP vào trang giả và mã bị dùng ngay tại dịch vụ thật. Với những ứng dụng có rủi ro cao, nên ưu tiên các phương thức **phishing-resistant** phù hợp khả năng IdP và chính sách tổ chức, không coi thêm “một mã nữa” là đủ chống mọi loại tấn công.
+Users can inadvertently type OTP codes onto fake pages where codes are used immediately on the real service. For high-risk apps, prioritize **phishing-resistant** methods matching IdP capabilities and organizational policy, rather than treating "one more code" as sufficient against every attack.
 
-## 5. Điều kiện tiên quyết trước khi enrollment
+## 5. Prerequisites prior to enrollment
 
-Một yêu cầu đăng ký MFA nên kiểm tra đồng thời **danh tính, quan hệ nghiệp vụ, độ mạnh của phiên, quyền thao tác và rủi ro**.
+An MFA enrollment request should concurrently check **identity, business relationship, session strength, operation authorization, and risk**.
 
-### 5.1. Danh tính và quan hệ làm việc
+### 5.1. Identity and engagement relationship
 
-- **HRIS/HCM** hoặc nguồn hợp đồng có thẩm quyền xác nhận Joiner hay danh tính hiện tại.
-- **Identity proofing** đã đáp ứng yêu cầu tạo tài khoản theo chính sách.
-- Identity ID/worker ID được liên kết đúng với tài khoản IdP.
-- Tài khoản không đang bị chặn do sự cố, đình chỉ hoặc Leaver.
-- Những trường hợp chưa đến ngày bắt đầu hoặc đang `PRE_HIRE` chỉ được enrollment nếu chính sách cho phép, với truy cập nghiệp vụ vẫn bị hạn chế đúng thời điểm.
+- **HRIS/HCM** or authoritative contract source confirms the Joiner or current identity.
+- **Identity proofing** has satisfied account-creation requirements per policy.
+- Identity ID / worker ID is accurately mapped to the IdP account.
+- The account is not blocked due to incident, suspension, or Leaver.
+- Cases before start date or in `PRE_HIRE` may enroll only if allowed by policy, with business access still restricted until the proper time.
 
-Một hồ sơ nhân sự hợp lệ **chưa chứng minh người đang cầm thiết bị là nhân sự đó**. Đặc biệt khi thiết lập MFA lần đầu từ xa, quy trình bootstrap phải ràng buộc đúng người với danh tính đã được proofing.
+A valid HR record **does not yet prove the person holding the device is that employee**. Especially during remote initial MFA setup, the bootstrap process must bind the right human to the proofed identity.
 
-### 5.2. Quyền thao tác và xác thực lại
+### 5.2. Operation authority and re-authentication
 
-- Tài khoản đích lấy từ ngữ cảnh xác thực phía server hoặc yêu cầu được ủy quyền; không tin `user_id` do trình duyệt tự khai báo.
-- Nếu đã có authenticator, việc thêm một authenticator mới thường cần **xác thực lại gần đây** bằng phương thức đủ mạnh hoặc step-up.
-- Nếu **chưa có MFA nào**, cần luồng bootstrap dựa trên xác minh danh tính có thẩm quyền, token enrollment bảo vệ và điều kiện rủi ro rõ ràng.
-- Với tài khoản đặc quyền, cân nhắc quy trình enrollment trên thiết bị quản lý và kiểm tra bổ sung theo policy.
-- Khi có dấu hiệu tài khoản bị chiếm, không cho tự thêm authenticator mới chỉ dựa vào session đáng ngờ.
+- Target account comes from server-side authentication context or an authorized request; never trust browser-claimed `user_id`.
+- If an authenticator already exists, adding a new one usually requires **recent re-authentication** with a sufficiently strong method or step-up.
+- If **no MFA exists yet**, a bootstrap flow based on authoritative identity verification, protected enrollment tokens, and explicit risk conditions is required.
+- For privileged accounts, consider enrollment on managed devices and additional checks per policy.
+- When indicators of account compromise exist, never allow adding new authenticators based solely on suspicious sessions.
 
-### 5.3. Chống giả mạo phiên
+### 5.3. Session anti-forgery
 
-- Chỉ dùng kênh HTTPS/TLS được bảo vệ, miền IdP chính thức.
-- Áp dụng CSRF protection cho giao diện dựa vào cookie.
-- Mỗi phiên enrollment có **request ID, challenge/nonce**, thời hạn và ràng buộc với danh tính đúng.
-- Giới hạn số lần thử, ngăn brute-force hoặc spam xác minh.
-- Không tiết lộ secret, seed, challenge nhạy cảm, mã bootstrap hoặc token vào URL query, log, analytics.
-- Kiểm tra lại trạng thái tài khoản và policy **trước bước commit**, tránh enrollment hoàn tất sau khi tài khoản vừa bị khóa.
+- Use only protected HTTPS/TLS channels and official IdP domains.
+- Enforce CSRF protection for cookie-based interfaces.
+- Every enrollment session has a **request ID, challenge/nonce**, TTL, and binding to the exact identity.
+- Rate-limit attempts to block brute force or verification spam.
+- Never expose secrets, seeds, sensitive challenges, bootstrap codes, or tokens in URL queries, logs, or analytics.
+- Re-check account status and policy **before commit**, preventing enrollment completion after an account was just locked.
 
-## 6. Quy trình MFA enrollment tổng quát
+## 6. General MFA enrollment workflow
 
-Một luồng enrollment an toàn có thể chia thành các bước:
+A secure enrollment flow can be divided into steps:
 
-1. **Khởi tạo:** IAM/IdP xác định lý do enrollment, identity ID, phương thức được phép và chính sách rủi ro.
-2. **Đánh giá bootstrap:** người dùng đã có authenticator tin cậy hay đang đăng ký đầu tiên? Chọn cách xác minh phù hợp.
-3. **Tạo phiên có kiểm soát:** cấp challenge hoặc enrollment transaction ngắn hạn, liên kết với đúng tài khoản.
-4. **Khởi tạo authenticator:** người dùng thực hiện thao tác tạo credential trên thiết bị hoặc nhận seed/QR theo giao thức đã chọn.
-5. **Chứng minh quyền kiểm soát:** server xác minh phản hồi challenge, chữ ký hoặc OTP hợp lệ, chứ không chỉ nhận dữ liệu đăng ký.
-6. **Kiểm tra chính sách:** phương thức và đặc tính authenticator có đáp ứng yêu cầu với loại tài khoản không?
-7. **Commit liên kết:** lưu credential ID, public key hoặc secret được bảo vệ cùng metadata cần thiết; chuyển trạng thái `ACTIVE` bằng thao tác an toàn.
-8. **Cung cấp phương án dự phòng:** đăng ký authenticator thứ hai hoặc recovery đã kiểm soát để tránh khóa tài khoản.
-9. **Thông báo và audit:** ghi thời điểm, loại phương thức, kết quả, context và cảnh báo thêm authenticator mới.
-10. **Xác minh hậu enrollment:** kiểm tra khả năng dùng authenticator theo quy trình phù hợp; tiếp tục theo dõi bất thường.
+1. **Initialize:** IAM/IdP identifies enrollment reason, identity ID, allowed methods, and risk policy.
+2. **Assess bootstrap:** Does the user already have a trusted authenticator or is this initial enrollment? Pick the right verification path.
+3. **Create controlled session:** Issue a short-lived challenge or enrollment transaction bound to the exact account.
+4. **Initialize authenticator:** User performs credential creation on the device or receives seed/QR per the chosen protocol.
+5. **Prove control:** Server verifies challenge response, signature, or valid OTP, not merely receiving registration payload.
+6. **Check policy:** Do the method and authenticator traits meet requirements for the account type?
+7. **Commit binding:** Persist credential ID, public key, or protected secret with needed metadata; transition to `ACTIVE` atomically.
+8. **Provide backup option:** Enroll a second authenticator or controlled recovery to prevent lockout.
+9. **Notify and audit:** Record timestamp, method type, outcome, context, and alert on new authenticator addition.
+10. **Post-enrollment check:** Verify authenticator usability per workflow; continue monitoring anomalies.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu enrollment từ đúng danh tính"] --> B["Kiểm tra HR/identity status và policy"]
-    B --> C{"Có authenticator đã tin cậy?"}
-    C -->|Có| D["Recent auth / step-up bằng authenticator hiện có"]
-    C -->|Chưa| E["Bootstrap từ proofing / kênh kích hoạt có thẩm quyền"]
-    D --> F["Phiên enrollment gắn identity + challenge + expiry"]
+    A["Enrollment request from right identity"] --> B["Check HR/identity status and policy"]
+    B --> C{"Trusted authenticator exists?"}
+    C -->|Yes| D["Recent auth / step-up via existing authenticator"]
+    C -->|No| E["Bootstrap from proofing / authoritative activation channel"]
+    D --> F["Enrollment session bound to identity + challenge + expiry"]
     E --> F
-    F --> G["Đăng ký FIDO2 / TOTP / push theo policy"]
-    G --> H["Xác minh proof of possession / user verification"]
-    H --> I{"Đáp ứng policy?"}
-    I -->|Không| J["Không kích hoạt, xử lý lỗi/ngoại lệ"]
-    I -->|Có| K["Lưu credential và metadata an toàn"]
-    K --> L["Kiểm tra phiên bản tài khoản; chống trùng/race"]
-    L --> M["Chuyển ACTIVE, ghi audit và thông báo"]
-    M --> N["Thiết lập dự phòng/recovery được duyệt"]
-    N --> O["Cho phép sử dụng theo chính sách AAL và JML"]
+    F --> G["Enroll FIDO2 / TOTP / push per policy"]
+    G --> H["Verify proof of possession / user verification"]
+    H --> I{"Satisfies policy?"}
+    I -->|No| J["Do not activate, handle error/exception"]
+    I -->|Yes| K["Store credential and metadata securely"]
+    K --> L["Check account version; prevent duplicates/races"]
+    L --> M["Transition ACTIVE, audit, and notify"]
+    M --> N["Set up approved backup/recovery"]
+    N --> O["Allow usage per AAL and JML policies"]
 ```
 
-Sơ đồ minh họa một luồng chung. Giao thức cụ thể khác nhau nhiều giữa WebAuthn, TOTP và ứng dụng push. **Không áp dụng chung một cách kiểm tra challenge cho mọi phương thức**.
+The diagram shows a general flow. Specific protocols vary significantly across WebAuthn, TOTP, and push apps. **Never apply a single generic challenge check across all methods.**
 
-## 7. Enrollment WebAuthn/FIDO2 và passkey
+## 7. WebAuthn/FIDO2 and passkey enrollment
 
-**WebAuthn/FIDO2** sử dụng cặp khóa mật mã không đối xứng. Khi đăng ký, authenticator tạo credential cho một **Relying Party (RP)**; server giữ public key và thông tin định danh credential, trong khi private key phải được bảo vệ bởi authenticator hoặc nền tảng tương ứng.
+**WebAuthn/FIDO2** uses asymmetric cryptographic key pairs. At registration, the authenticator generates a credential for a **Relying Party (RP)**; the server keeps the public key and credential identifier, while the private key must remain protected by the authenticator or corresponding platform.
 
-### 7.1. Các bước khái niệm
+### 7.1. Conceptual steps
 
-1. Người dùng bắt đầu đăng ký tại **origin hợp lệ** của IdP/RP.
-2. Server tạo **challenge khó đoán, ngắn hạn, dùng cho một lần đăng ký** và cấu hình RP ID, user handle, thuật toán cho phép, chính sách user verification.
-3. Browser/client gọi API WebAuthn tạo credential trên authenticator.
-4. Authenticator tạo khóa và phản hồi dữ liệu đăng ký, có thể kèm attestation tùy thiết bị và chính sách.
-5. Server xác minh **challenge**, loại ceremony, origin, RP ID hash, cấu trúc dữ liệu, thuật toán và các điều kiện user presence/user verification liên quan.
-6. Nếu policy yêu cầu attestation hay thiết bị quản lý, đánh giá bằng chứng theo chính sách đó; không tự giả định mọi thiết bị đều cung cấp attestation tin cậy.
-7. Server liên kết **credential ID/public key** với đúng identity ID và ghi metadata.
-8. Trạng thái chuyển sang `ACTIVE` sau khi commit; các lần xác thực tiếp theo dùng challenge mới và chữ ký của authenticator.
+1. User initiates enrollment at a **valid origin** of the IdP/RP.
+2. Server generates an **unpredictable, short-lived, single-registration challenge** and configures RP ID, user handle, allowed algorithms, and user verification policy.
+3. Browser/client calls the WebAuthn API to create the credential on the authenticator.
+4. Authenticator generates keys and returns registration data, optionally including attestation per device and policy.
+5. Server verifies **challenge**, ceremony type, origin, RP ID hash, data structure, algorithm, and relevant user presence/user verification flags.
+6. If policy demands attestation or managed devices, evaluate evidence per that policy; never assume all devices supply trusted attestation.
+7. Server binds **credential ID/public key** to the right identity ID and stores metadata.
+8. Status becomes `ACTIVE` after commit; subsequent logins use fresh challenges and authenticator signatures.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser / Client
     participant I as IdP / WebAuthn RP
-    participant K as Khóa / Passkey Authenticator
-    U->>I: Yêu cầu thêm authenticator
-    I->>I: Xác minh phiên, quyền enrollment và rủi ro
+    participant K as Key / Passkey Authenticator
+    U->>I: Request to add authenticator
+    I->>I: Verify session, enrollment authority, and risk
     I-->>B: registration options (challenge, rpId, user, UV)
     B->>K: WebAuthn create()
-    K->>K: Tạo credential và thực hiện UP/UV theo policy
+    K->>K: Create credential and perform UP/UV per policy
     K-->>B: Attestation / credential response
-    B->>I: Gửi registration response
+    B->>I: Send registration response
     I->>I: Verify challenge, origin, rpIdHash, type, flags, algorithms
-    I->>I: Kiểm tra policy và lưu credential ID/public key
-    I-->>U: Enrollment thành công, ghi audit
+    I->>I: Check policy and store credential ID/public key
+    I-->>U: Enrollment succeeded, write audit
 ```
 
-### 7.2. Cấu trúc metadata mẫu
+### 7.2. Sample metadata structure
 
 ```json
 {
@@ -189,50 +189,50 @@ sequenceDiagram
 }
 ```
 
-Đây là **bản ghi minh họa**, không phải phản hồi chuẩn WebAuthn. Trong ứng dụng thật, cần lưu đủ thuộc tính để thực hiện xác thực và chính sách, ví dụ thuật toán khóa, signature counter khi được hỗ trợ và thông tin thiết bị/phương thức được xác minh.
+This is an **illustrative record**, not a standard WebAuthn response. In real apps, store sufficient attributes for authentication and policy enforcement, such as key algorithm, signature counter when supported, and verified device/method details.
 
-**Server không lưu private key của WebAuthn authenticator**. Không được xuất private key từ authenticator chỉ để tiện quản trị. Nếu người dùng mất thiết bị, phải dùng authenticator dự phòng hoặc recovery được kiểm soát.
+**The server never stores the private key of a WebAuthn authenticator.** Private keys must never be exported from an authenticator merely for administrative convenience. If a user loses a device, use a backup authenticator or controlled recovery.
 
-### 7.3. Những kiểm soát quan trọng
+### 7.3. Critical controls
 
-- Xác minh **origin và RP ID** chính xác để tránh credential bị đăng ký cho miền khác.
-- Ràng buộc challenge với **đúng phiên, đúng người và thời hạn**; chống replay.
-- Kiểm tra **user verification** khi chính sách yêu cầu, không đánh đồng user presence với xác minh người dùng.
-- Không coi attestation “không có” đồng nghĩa đăng ký thất bại trong mọi trường hợp; chính sách doanh nghiệp quyết định có bắt buộc hay không.
-- Phân biệt credential **syncable** và **device-bound** nếu cần quản lý đảm bảo của thiết bị; không khẳng định mọi passkey là phần cứng không xuất được.
-- Thận trọng với signature counter: thiết bị đồng bộ có thể có đặc tính counter khác nhau; đây là tín hiệu hỗ trợ chứ không phải tiêu chí đơn lẻ để xác định xâm nhập.
-- Rà soát credential bị đăng ký trùng, bất thường hoặc không nằm trong loại được phép.
+- Verify exact **origin and RP ID** so credentials cannot be enrolled for another domain.
+- Bind challenges to **exact session, person, and expiration**; prevent replay.
+- Check **user verification** when required by policy; never equate user presence with user verification.
+- Do not treat "no attestation" as registration failure in all cases; enterprise policy dictates whether it is mandatory.
+- Distinguish **syncable** vs. **device-bound** credentials if device assurance is managed; never assert every passkey is non-exportable hardware.
+- Be cautious with signature counters: synced devices may behave differently; this is a supporting signal rather than a standalone compromise indicator.
+- Review duplicate, anomalous, or disallowed credential enrollments.
 
-## 8. Enrollment TOTP qua ứng dụng authenticator
+## 8. TOTP enrollment via authenticator app
 
-**TOTP (Time-based One-Time Password)** sử dụng **một secret chia sẻ** giữa verifier và ứng dụng sinh mã, cộng thời gian để tạo OTP có hạn ngắn. Luồng phổ biến gồm một QR code chứa URI cấu hình hoặc chuỗi secret được cung cấp qua giao diện bảo vệ.
+**TOTP (Time-based One-Time Password)** uses **a shared secret** between verifier and code-generating app plus time to compute short-lived OTPs. A typical flow includes a QR code holding a configuration URI or a secret string delivered over a protected interface.
 
-### 8.1. Quy trình đúng
+### 8.1. Proper workflow
 
-1. Người dùng đã vượt qua điều kiện bootstrap/re-authentication.
-2. Server sinh **secret đủ ngẫu nhiên** và lưu ở trạng thái `PENDING`, liên kết với đúng tài khoản/phiên enrollment.
-3. Ứng dụng authenticator quét QR hoặc nhập secret theo cơ chế bảo vệ.
-4. Người dùng nhập mã TOTP được ứng dụng tạo.
-5. Server kiểm tra mã, cửa sổ thời gian và giới hạn số lần thử; ngăn dùng lại OTP đã được chấp nhận theo chính sách.
-6. Chỉ khi xác minh thành công, authenticator mới được **kích hoạt** cho tài khoản.
-7. Mã/QR khởi tạo không được tiếp tục hiển thị vô hạn; phiên enrollment hết hạn được dọn an toàn.
-8. Ghi audit và khuyến nghị người dùng đăng ký phương thức dự phòng.
+1. User has passed bootstrap/re-authentication conditions.
+2. Server generates a **sufficiently random secret** and stores it in `PENDING` state, linked to the exact account/enrollment session.
+3. Authenticator app scans the QR or enters the secret via a protected mechanism.
+4. User submits a TOTP code generated by the app.
+5. Server validates the code, time window, and attempt rate limits; prevents reusing an already-accepted OTP per policy.
+6. Only upon successful verification is the authenticator **activated** for the account.
+7. Initialization code/QR must not remain displayed indefinitely; expired enrollment sessions are cleaned up securely.
+8. Write audit and recommend enrolling a backup method.
 
-### 8.2. Những sai lầm dễ gặp
+### 8.2. Common mistakes
 
-| Sai lầm | Rủi ro |
+| Mistake | Risk |
 |---|---|
-| Quét QR là lập tức `ACTIVE` | Chưa chứng minh người dùng kiểm soát app/secret |
-| Secret TOTP xuất hiện trong log URL hoặc ticket | Kẻ khác tạo được mã như chủ tài khoản |
-| Cho thử mã không giới hạn | Tăng khả năng brute force |
-| Dùng cửa sổ thời gian quá rộng hoặc không chống replay | Mã có thể được dùng lại hoặc kéo dài thời gian tấn công |
-| Secret lưu plaintext không kiểm soát | Dễ sao chép toàn bộ seed nếu kho dữ liệu lộ |
-| Coi TOTP là phishing-resistant | Mã có thể bị chuyển tiếp theo thời gian thực |
-| Không có phương án mất thiết bị | Người dùng bị khóa và helpdesk dễ bị social engineering |
+| Marking `ACTIVE` as soon as QR is shown | Has not proven the user controls the app/secret |
+| TOTP secret appears in URL logs or tickets | Others can generate codes like the account owner |
+| Allowing unlimited code attempts | Increases brute-force feasibility |
+| Overly wide time window or no anti-replay | Codes can be reused or attack window widened |
+| Storing secret in uncontrolled plaintext | Easy to copy all seeds if database leaks |
+| Treating TOTP as phishing-resistant | Codes can be relayed in real time |
+| No lost-device plan | Users get locked out and helpdesk faces social engineering |
 
-**Secret TOTP khác password verifier.** Verifier cần dùng secret để tính/kiểm tra mã, nên secret thường phải **được mã hóa và kiểm soát truy cập tại nơi lưu** hoặc bảo vệ theo cơ chế mật mã phù hợp; không thể thay bằng một hash một chiều đơn giản rồi vẫn kiểm tra TOTP theo cách thông thường.
+**TOTP secrets differ from password verifiers.** The verifier needs the secret to compute/check codes, so secrets typically must be **encrypted and access-controlled at rest** or protected via suitable cryptographic mechanisms; they cannot be replaced with a simple one-way hash while still verifying TOTP conventionally.
 
-### 8.3. Ví dụ bản ghi trạng thái không chứa secret
+### 8.3. Sample secret-free status record
 
 ```json
 {
@@ -247,279 +247,279 @@ sequenceDiagram
 }
 ```
 
-Trường `last_accepted_time_step` chỉ minh họa cách theo dõi chống dùng lại mã trong một khoảng chấp nhận. Trong thực tế cần thiết kế kiểm soát đồng thời và xử lý lệch đồng hồ phù hợp; không ghi secret thật hoặc QR chứa secret vào ví dụ, audit hay log.
+`last_accepted_time_step` merely illustrates tracking to prevent code reuse within an acceptance interval. Production designs must handle concurrency control and clock drift properly; never put real secrets or QR codes containing secrets into examples, audits, or logs.
 
-## 9. Enrollment push MFA và các phương thức hạn chế hơn
+## 9. Push MFA and more limited methods enrollment
 
-Ứng dụng push có thể đăng ký thiết bị thông qua khóa được sinh trên thiết bị, liên kết tài khoản và trao đổi challenge. **Một số hệ thống chỉ gửi push phê duyệt**, trong khi hệ thống mạnh hơn cung cấp số đối chiếu, ngữ cảnh giao dịch và xác thực trên thiết bị.
+Push apps can enroll a device using a key generated on the device, account binding, and challenge exchanges. **Some systems only send approve prompts**, while stronger systems supply number matching, transaction context, and on-device verification.
 
 ### 9.1. Push enrollment
 
-- Chứng minh người đang đăng ký có quyền liên kết thiết bị.
-- Liên kết chính xác app instance/device key với identity ID.
-- Yêu cầu **chứng minh quyền kiểm soát** thiết bị qua thử thách đã được kiểm tra.
-- Giới hạn đăng ký nhiều thiết bị trong khoảng ngắn hoặc từ nguồn bất thường.
-- Có thông báo qua kênh trước đó đã tin cậy khi thêm thiết bị mới.
-- Khi đăng nhập, hạn chế **MFA fatigue** do kẻ tấn công spam các yêu cầu phê duyệt.
+- Prove the registrant is authorized to bind the device.
+- Accurately bind the app instance/device key to the identity ID.
+- Require **proof of control** over the device via a verified challenge.
+- Rate-limit enrolling multiple devices in a short window or from unusual sources.
+- Notify via a previously trusted channel when a new device is added.
+- During login, curb **MFA fatigue** caused by attackers spamming approval prompts.
 
-**Number matching giúp giảm phê duyệt nhầm**, nhưng tự nó không biến mọi push MFA thành phương thức chống phishing. Mức bảo đảm phụ thuộc vào ràng buộc kênh, mật mã, ngữ cảnh giao dịch và thiết kế cụ thể.
+**Number matching reduces accidental approvals**, yet does not by itself turn every push MFA into a phishing-resistant method. Assurance depends on channel binding, cryptography, transaction context, and exact design.
 
-### 9.2. SMS và voice OTP
+### 9.2. SMS and voice OTP
 
-SMS/voice OTP có thể hữu ích khi thiết bị không hỗ trợ phương thức mạnh hơn, nhưng có rủi ro **SIM swap, chuyển hướng số và phishing mã**. Việc thêm hoặc đổi số điện thoại cần được xem như **thay đổi authenticator nhạy cảm**, không chỉ cập nhật trường số điện thoại trong hồ sơ HR.
+SMS/voice OTP can be useful when devices lack support for stronger methods, yet carries **SIM swap, number porting, and code-phishing** risks. Adding or changing a phone number must be treated as a **sensitive authenticator change**, not just updating a phone field in an HR profile.
 
-Với hệ thống nhạy cảm, nên ưu tiên phương thức phù hợp yêu cầu phishing resistance. Nếu vẫn cần SMS theo chính sách, phải quản lý rủi ro và lộ trình nâng cấp.
+For sensitive systems, prioritize methods matching phishing-resistance needs. Where SMS remains necessary by policy, manage risk and maintain an upgrade roadmap.
 
-## 10. Bootstrap: đăng ký MFA lần đầu trong Joiner lifecycle
+## 10. Bootstrap: first-time MFA enrollment in the Joiner lifecycle
 
-**Bootstrap** là phần khó vì người mới **chưa có authenticator MFA đã được tin cậy** để xác thực lại. Hệ thống không thể yêu cầu “dùng MFA cũ” khi chưa tồn tại MFA nào.
+**Bootstrap** is challenging because a new hire **does not yet have a trusted MFA authenticator** to re-authenticate with. The system cannot demand "use your old MFA" when no MFA exists yet.
 
-Ví dụ một quy trình nhân viên mới:
+Example new-hire workflow:
 
-1. HRIS phát sự kiện Joiner được duyệt, kèm identity/worker ID, ngày bắt đầu và người quản lý.
-2. Người mới hoàn thành **identity proofing** theo chính sách: từ xa hoặc trực tiếp, đối chiếu với nguồn có thẩm quyền.
-3. IAM/IdP tạo tài khoản ở trạng thái chuẩn bị, chưa có quyền nghiệp vụ ngoài phạm vi kích hoạt cần thiết.
-4. Người mới nhận **invitation/enrollment transaction** qua kênh đã xác minh, có thời hạn, một lần dùng và ràng buộc đúng tài khoản.
-5. Người dùng thiết lập phương thức xác thực ban đầu và đăng ký MFA loại được phép.
-6. Server kiểm tra proof of possession và chính sách authenticator trước khi chuyển `ACTIVE`.
-7. Người dùng thiết lập **phương án dự phòng hoặc recovery** được quản trị.
-8. Khi quan hệ làm việc có hiệu lực và các điều kiện quyền được phê duyệt, IAM mới cấp/kích hoạt tài khoản và entitlement cần thiết.
+1. HRIS emits an approved Joiner event with identity/worker ID, start date, and manager.
+2. The new hire completes **identity proofing** per policy: remote or in-person, checked against authoritative sources.
+3. IAM/IdP creates the account in a staged state without business permissions beyond needed activation scope.
+4. The new hire receives an **invitation/enrollment transaction** via a verified channel—time-limited, single-use, and bound to the right account.
+5. The user sets up their initial auth method and enrolls a permitted MFA type.
+6. Server verifies proof of possession and authenticator policy before transitioning to `ACTIVE`.
+7. The user sets up a governed **backup or recovery option**.
+8. Once the engagement takes effect and permission conditions are approved, IAM grants/activates required accounts and entitlements.
 
-### 10.1. Không dùng mật khẩu tạm làm bằng chứng duy nhất
+### 10.1. Do not use a temporary password as sole proof
 
-Nếu mật khẩu tạm được gửi qua một email có thể bị chiếm, kẻ tấn công biết mật khẩu và có thể đăng ký MFA của mình. Vì vậy, luồng bootstrap cần **kết hợp bằng chứng xác minh danh tính và kênh phát hành đủ tin cậy**, không coi việc biết mật khẩu tạm là đủ.
+If a temporary password is sent to a compromisable email inbox, an attacker gets the password and can enroll their own MFA. Therefore, bootstrap flows must **combine identity proofing evidence and sufficiently trusted issuance channels**, rather than treating temporary-password knowledge as enough.
 
-### 10.2. Pre-provisioning không phải pre-authorization
+### 10.2. Pre-provisioning is not pre-authorization
 
-Doanh nghiệp có thể chuẩn bị tài khoản trước ngày làm việc để cấp thiết bị và hỗ trợ người mới. Nhưng **hoàn thành MFA enrollment không tự kích hoạt quyền truy cập nghiệp vụ** khi quan hệ HR chưa có hiệu lực hoặc phê duyệt chưa hoàn thành. Những điều kiện này phải được kiểm tra riêng.
+Enterprises can prepare accounts prior to day one to issue devices and support new hires. Yet **completing MFA enrollment does not automatically activate business access** when the HR engagement has not taken effect or approvals are incomplete. Those conditions must be checked separately.
 
-## 11. Thêm authenticator thứ hai và thiết kế phương án dự phòng
+## 11. Adding a second authenticator and designing backups
 
-Một người chỉ có một thiết bị MFA sẽ dễ bị khóa khi mất máy. Tổ chức có thể khuyến khích đăng ký **một phương thức dự phòng độc lập** mà vẫn bảo vệ thao tác thêm phương thức mới.
+Someone with only one MFA device easily gets locked out upon losing it. Organizations can encourage enrolling **an independent backup method** while still protecting the operation of adding new methods.
 
-### 11.1. Thêm thiết bị mới
+### 11.1. Adding a new device
 
-Luồng an toàn nên:
+A secure flow should:
 
-1. Yêu cầu phiên đăng nhập hợp lệ và **recent MFA/step-up** bằng authenticator đã được tin cậy theo chính sách.
-2. Xác định danh tính từ phía server; không cho client chỉ định tài khoản người khác.
-3. Tạo phiên enrollment mới với challenge riêng, thời hạn ngắn và giới hạn thử.
-4. Xác minh quyền kiểm soát authenticator mới.
-5. Kiểm tra policy về loại thiết bị, số lượng được phép và các dấu hiệu gian lận.
-6. Lưu vào danh sách authenticator và gửi thông báo an ninh.
-7. Cho phép người dùng xem và nhận diện các thiết bị mình đã đăng ký.
+1. Require a valid login session and **recent MFA/step-up** using a trusted authenticator per policy.
+2. Resolve the identity server-side; never let the client specify someone else's account.
+3. Create a fresh enrollment session with its own challenge, short TTL, and attempt limit.
+4. Verify control of the new authenticator.
+5. Check policy on device type, allowed count, and fraud signals.
+6. Save to the authenticator list and send a security notification.
+7. Let users view and recognize devices enrolled to their account.
 
-**Thêm một authenticator mới không được làm yếu khả năng khôi phục hay tự động xóa phương thức mạnh đang có**. Nếu một thao tác cần thay thế, phải xác minh mới trước khi thu hồi cũ khi điều kiện cho phép.
+**Adding a new authenticator must not weaken recovery or automatically delete an existing strong method.** When replacement is needed, verify the new one before revoking the old one where conditions allow.
 
-### 11.2. Mất thiết bị
+### 11.2. Lost device
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Dùng khóa bảo mật/passkey dự phòng đã đăng ký.
-- Sử dụng recovery code một lần được lưu an toàn.
-- Dùng luồng khôi phục có kiểm tra danh tính và phê duyệt theo mức rủi ro.
-- Liên hệ bộ phận hỗ trợ theo quy trình được phân quyền, có audit và kiểm soát chống social engineering.
+- Using an enrolled backup security key/passkey.
+- Using a securely stored single-use recovery code.
+- Using a recovery flow with identity verification and risk-based approval.
+- Contacting support under a role-restricted workflow with auditing and anti-social-engineering controls.
 
-**Mất thiết bị không phải lý do bỏ qua mọi xác minh.** Nếu có dấu hiệu bị chiếm tài khoản, cần ưu tiên thu hồi phiên/credential đáng ngờ và điều tra trước khi cho thêm thiết bị mới.
+**Losing a device is not a reason to skip all verification.** If account compromise is suspected, prioritize revoking suspicious sessions/credentials and investigating before allowing new devices to be added.
 
-## 12. Recovery codes và chính sách khôi phục an toàn
+## 12. Recovery codes and secure recovery policy
 
-Recovery code là phương án xử lý khi người dùng không thể dùng authenticator chính. Vì có thể vượt qua một phần luồng MFA thông thường, **recovery là một trong những mắt xích có nguy cơ bị tấn công nhất**.
+Recovery codes handle situations where users cannot use their primary authenticator. Because they bypass part of the normal MFA flow, **recovery is one of the most targeted attack links**.
 
-Thiết kế nên:
+Design should:
 
-- Sinh code **đủ ngẫu nhiên**, giới hạn số lượng, mỗi code chỉ dùng một lần.
-- Chỉ hiển thị ở bước được kiểm soát, khuyến khích lưu trong password manager hoặc phương án an toàn khác.
-- Không gửi code ở dạng plaintext trong email, ticket hoặc log.
-- Lưu **verifier được bảo vệ** thay vì code thô khi thiết kế cho phép; kiểm tra và đánh dấu đã dùng nguyên tử.
-- Giới hạn số lần thử, cảnh báo lần dùng bất thường và cho phép vô hiệu hóa code.
-- Sau khi dùng để khôi phục, yêu cầu liên kết authenticator mới qua luồng đủ tin cậy.
-- Không cho một recovery code đã sử dụng hoặc hết hạn được dùng lại.
+- Generate codes with **sufficient randomness**, bounded quantity, each code single-use.
+- Display only during controlled steps, encouraging storage in a password manager or other safe option.
+- Never send codes in plaintext inside emails, tickets, or logs.
+- Store **protected verifiers** instead of raw codes where design permits; check and mark used atomically.
+- Limit attempts, alert on unusual use, and allow revoking codes.
+- After recovery use, require binding a new authenticator via a sufficiently trusted flow.
+- Never allow a used or expired recovery code to be reused.
 
 ### 12.1. Helpdesk-assisted recovery
 
-Nhân viên hỗ trợ có thể bị **social engineering** để thêm thiết bị của kẻ tấn công. Quy trình nên có:
+Support staff can face **social engineering** to add an attacker's device. Workflows should have:
 
-- Xác minh danh tính theo phương thức được chấp thuận, không chỉ câu hỏi bí mật dễ đoán.
-- Xác nhận ticket, phạm vi và lý do khôi phục.
-- Phê duyệt bổ sung hoặc phân tách nhiệm vụ với tài khoản đặc quyền.
-- Phát hiện và cảnh báo hành động thay authenticator với người dùng qua kênh tin cậy.
-- Ghi dấu vết người duyệt, thời điểm, kết quả và trạng thái các authenticator cũ.
+- Identity verification via approved methods, not merely guessable secret questions.
+- Verification of ticket, scope, and recovery reason.
+- Additional approval or separation of duties for privileged accounts.
+- Detection and independent notification to the user regarding authenticator changes.
+- Audit trail of approver, timestamp, outcome, and status of old authenticators.
 
-Không nên **tắt MFA tạm thời vô hạn** để giúp người dùng đăng nhập. Nếu cần exception, phải có lý do, người duyệt, thời hạn và kiểm soát bù tương xứng.
+Never **disable MFA indefinitely** just to help a user log in. If an exception is needed, require a reason, approver, expiration, and commensurate compensating controls.
 
-## 13. MFA enrollment và Mover lifecycle
+## 13. MFA enrollment and Mover lifecycle
 
-Khi người dùng đổi vai trò, MFA enrollment thường **không cần lặp lại toàn bộ** nếu authenticator hiện có vẫn đáp ứng chính sách. Tuy nhiên, quyền và rủi ro mới có thể yêu cầu thay đổi.
+When a user changes roles, MFA enrollment usually **does not need to be repeated entirely** if existing authenticators still meet policy. However, new privileges and risk may require changes.
 
-| Sự kiện Mover | Câu hỏi | Hành động phù hợp |
+| Mover event | Question | Appropriate action |
 |---|---|---|
-| Chuyển từ nhóm ít nhạy cảm sang nhóm tài chính | Authenticator có đáp ứng chính sách truy cập mới không? | Yêu cầu phương thức mạnh hơn hoặc step-up nếu cần |
-| Được cấp quyền quản trị sản xuất | Có yêu cầu khóa bảo mật device-bound/thiết bị được quản lý không? | Kiểm tra loại authenticator, thiết bị và phê duyệt quyền |
-| Chuyển sang làm việc từ xa | Rủi ro đăng nhập và thiết bị thay đổi thế nào? | Đánh giá policy theo ngữ cảnh, không tự cấp thêm quyền |
-| Đổi người quản lý | Ai có thẩm quyền phê duyệt recovery/exception? | Cập nhật luồng phê duyệt |
-| Chuyển pháp nhân hoặc tenant | Credential có thể dùng ở RP/IdP mới không? | Đánh giá federation và yêu cầu enrollment riêng nếu cần |
-| Tài khoản đặc quyền bị thu hồi | Có authenticator riêng gắn với quyền đặc quyền không? | Thu hồi quyền và phiên; quản lý credential theo policy |
+| Moving from low-sensitivity group to finance | Does the authenticator satisfy the new access policy? | Require a stronger method or step-up if needed |
+| Granted production admin privileges | Is a device-bound security key / managed device required? | Check authenticator type, device, and permission approvals |
+| Switching to remote work | How do login and device risks change? | Evaluate contextual policy without granting extra permissions |
+| Changing manager | Who holds authority to approve recovery/exceptions? | Update approval routing |
+| Changing legal entity or tenant | Can credentials work at the new RP/IdP? | Evaluate federation and require separate enrollment if needed |
+| Privileged account revoked | Is there a separate authenticator tied to privileged access? | Revoke privileges and sessions; manage credentials per policy |
 
-**Thêm MFA mạnh không thay thế RBAC/ABAC hay kiểm tra SoD.** Một người có authenticator tốt vẫn không được giữ nhóm cũ không còn cần khi chuyển vai trò.
+**Adding strong MFA does not replace RBAC/ABAC or SoD checks.** A person with a strong authenticator still must not retain obsolete groups when changing roles.
 
-### 13.1. Step-up khác re-enrollment
+### 13.1. Step-up vs. re-enrollment
 
-- **Step-up:** dùng authenticator đã đăng ký để chứng minh lại quyền kiểm soát trong một thao tác nhạy cảm.
-- **Re-enrollment:** đăng ký mới hoặc thay đổi authenticator, có thể do thiết bị cũ không đáp ứng chính sách hoặc bị mất.
-- **Re-proofing:** xác minh lại danh tính con người nếu độ tin cậy gốc không đủ hoặc có nghi ngờ mạo danh.
+- **Step-up:** Using an enrolled authenticator to re-prove control for a sensitive operation.
+- **Re-enrollment:** Enrolling anew or replacing an authenticator, e.g., when the old device fails policy or is lost.
+- **Re-proofing:** Re-verifying the human's identity if initial trust is insufficient or impersonation is suspected.
 
-Không nên sử dụng ba thuật ngữ thay thế cho nhau.
+These three terms should not be used interchangeably.
 
-## 14. MFA và Leaver: thu hồi đúng thời điểm
+## 14. MFA and Leaver: timely revocation
 
-Khi nhân viên nghỉ việc hoặc nhà thầu hết hợp đồng, quy trình Leaver phải chấm dứt truy cập **bất kể họ có MFA mạnh đến đâu**.
+When an employee leaves or a contractor expires, the Leaver workflow must terminate access **no matter how strong their MFA was**.
 
-Một workflow Leaver thường:
+A typical Leaver workflow:
 
-1. Nhận sự kiện chấm dứt quan hệ có thẩm quyền từ HRIS/VMS/sponsor.
-2. Khóa hoặc disable tài khoản IdP theo thời điểm hiệu lực và mức rủi ro.
-3. Thu hồi phiên, refresh token và các đường truy cập được kiểm soát.
-4. Thu hồi nhóm, vai trò, quyền trực tiếp ở IdP và ứng dụng qua SCIM/API hoặc quy trình thủ công.
-5. Vô hiệu hóa credential/authenticator liên kết với tài khoản theo chính sách tài khoản và lưu giữ.
-6. Xử lý tài khoản local, khóa API, SSH key và credential độc lập.
-7. Đối soát trạng thái tại các hệ thống đích, lưu bằng chứng hoàn tất.
+1. Receive authoritative termination event from HRIS/VMS/sponsor.
+2. Lock or disable the IdP account per effective time and risk level.
+3. Revoke sessions, refresh tokens, and controlled access paths.
+4. Revoke groups, roles, and direct permissions at the IdP and apps via SCIM/APIs or manual workflows.
+5. Disable credentials/authenticators bound to the account per account and retention policies.
+6. Handle local accounts, API keys, SSH keys, and independent credentials.
+7. Reconcile state at target systems and store completion evidence.
 
-### 14.1. Xóa authenticator có đủ không?
+### 14.1. Is deleting the authenticator enough?
 
-**Không.** Xóa TOTP seed hoặc credential WebAuthn có thể ngăn người đó dùng phương thức MFA ấy trong lần đăng nhập mới, nhưng:
+**No.** Deleting a TOTP seed or WebAuthn credential prevents using that MFA method for new logins, yet:
 
-- Một phiên SSO/app có thể đang hoạt động.
-- Một refresh/access token còn hiệu lực theo đặc tính hệ thống.
-- Một tài khoản local của SaaS có thể có mật khẩu riêng.
-- Nhóm/role/credential kỹ thuật vẫn còn quyền.
+- An SSO/app session may still be active.
+- A refresh/access token may remain valid depending on system behavior.
+- A SaaS local account may have its own password.
+- Technical groups/roles/credentials still hold permissions.
 
-Do đó, **MFA de-enrollment là một phần của offboarding**, không thay thế disable tài khoản và thu hồi entitlement.
+Thus, **MFA de-enrollment is part of offboarding**, not a replacement for disabling accounts and revoking entitlements.
 
-### 14.2. Nhiều quan hệ hợp lệ
+### 14.2. Multiple valid engagements
 
-Nếu một cá nhân kết thúc assignment A nhưng vẫn có hợp đồng B đang hiệu lực, không tự xóa mọi authenticator chỉ vì một nguồn báo kết thúc. IAM cần xác định danh tính/tài khoản gắn với từng quan hệ và chính sách tương ứng. Khi một tenant hoặc IdP riêng hết quyền truy cập, credential ở tenant đó có thể cần thu hồi mà không ảnh hưởng đến một tài khoản khác được phép còn tồn tại.
+If an individual ends assignment A while keeping active contract B, do not automatically delete all authenticators merely because one source reported a termination. IAM must resolve identities/accounts linked to each engagement and corresponding policies. When access to a specific tenant or IdP expires, credentials in that tenant may require revocation without breaking another still-authorized account.
 
-## 15. Tài khoản dịch vụ và ranh giới áp dụng MFA enrollment
+## 15. Service accounts and boundaries of MFA enrollment
 
-**Service account, bot, CI/CD runner, workload identity** không phải người đang cầm điện thoại hoặc khóa bảo mật để nhập OTP. Với danh tính máy, cần dùng những cơ chế xác thực phù hợp:
+**Service accounts, bots, CI/CD runners, and workload identities** are not humans holding a phone or security key to enter OTPs. For machine identities, use suitable authentication mechanisms:
 
-- Workload identity được nền tảng cấp dựa trên môi trường triển khai và bằng chứng nguồn gốc.
-- Chứng thư, mTLS, khóa mật mã, token ngắn hạn hoặc cơ chế federation workload-to-workload.
-- Secret manager/vault, rotation và phân quyền tối thiểu cho workload.
-- Owner được xác định qua service catalog, CMDB hoặc hệ thống triển khai.
-- Thu hồi khi workload hết hoạt động hoặc owner/quan hệ nghiệp vụ thay đổi theo chính sách.
+- Platform-issued workload identities based on deployment environment and provenance evidence.
+- Certificates, mTLS, cryptographic keys, short-lived tokens, or workload-to-workload federation.
+- Secret manager/vault, rotation, and least privilege for workloads.
+- Owners identified via service catalog, CMDB, or deployment systems.
+- Revocation when the workload retires or owner/business engagement changes per policy.
 
-Không nên dùng **một tài khoản cá nhân với TOTP chia sẻ cho nhiều service** như giải pháp mặc định; cách đó khó bảo vệ bí mật, không có trách nhiệm rõ và khiến offboarding phức tạp.
+Never use **a personal account with shared TOTP for multiple services** as a default solution; that makes secret protection hard, blurs accountability, and complicates offboarding.
 
-Tuy vậy, **con người quản trị service account** có thể cần MFA phishing-resistant khi truy cập console, vault hoặc thao tác phát hành credential. Khi owner là một nhân viên chuyển vai trò/nghỉ việc, IAM cần chuyển ownership và rà soát quyền quản trị, không mặc nhiên hủy workload còn cần chạy.
+Still, **humans administering service accounts** may need phishing-resistant MFA when accessing consoles, vaults, or credential-issuance operations. When an employee owner changes roles or leaves, IAM must transfer ownership and review administrative access without arbitrarily breaking workloads that must keep running.
 
-## 16. IdP, SSO, SCIM, RBAC/ABAC và chính sách MFA
+## 16. IdP, SSO, SCIM, RBAC/ABAC, and MFA policies
 
-Các thành phần của hệ thống IAM có trách nhiệm khác nhau:
+Components of an IAM system carry distinct responsibilities:
 
-| Thành phần | Vai trò đối với MFA enrollment | Không được giả định |
+| Component | Role regarding MFA enrollment | Must not be assumed |
 |---|---|---|
-| **HRIS / nguồn danh tính** | Cung cấp trạng thái quan hệ, ngày hiệu lực, người quản lý | HRIS tự xác minh thiết bị MFA |
-| **Identity proofing** | Xác lập độ tin cậy về người đang đăng ký lần đầu | Proofing tự tạo credential MFA |
-| **IdP** | Quản lý authenticator, xác thực, MFA policy, session | IdP biết hết quyền local của mọi SaaS |
-| **SSO / SAML / OIDC** | Truyền kết quả xác thực giữa hệ thống qua assertion/token | MFA claim trong token chứng minh mọi quy trình enrollment đã được kiểm tra theo policy hiện hành |
-| **SCIM / provisioning** | Tạo/cập nhật/disable user và group ở ứng dụng | SCIM là giao thức enrollment MFA dùng chung |
-| **RBAC / ABAC** | Quyết định quyền theo role/thuộc tính, có thể yêu cầu mức xác thực cao hơn cho tài nguyên | MFA mạnh tự cấp thêm role |
-| **IGA / Access governance** | Phê duyệt, review, SoD, theo dõi JML | Chỉ bật MFA thì quyền tồn dư tự biến mất |
-| **PAM** | Yêu cầu authenticator mạnh hơn với tác vụ đặc quyền | Mọi quyền quản trị được quản lý qua cùng một IdP |
+| **HRIS / identity source** | Supplies relationship status, effective date, manager | HRIS itself verifies MFA devices |
+| **Identity proofing** | Establishes trust in who is enrolling initially | Proofing automatically creates MFA credentials |
+| **IdP** | Manages authenticators, authN, MFA policy, sessions | IdP knows every local permission across all SaaS apps |
+| **SSO / SAML / OIDC** | Passes authN results across systems via assertions/tokens | MFA claim in token proves all enrollment workflows passed current policy |
+| **SCIM / provisioning** | Creates/updates/disables users and groups in apps | SCIM is a universal MFA enrollment protocol |
+| **RBAC / ABAC** | Decides permissions by role/attributes; may demand higher authN for resources | Strong MFA automatically grants more roles |
+| **IGA / Access governance** | Approvals, reviews, SoD, JML tracking | Turning on MFA causes residual access to vanish automatically |
+| **PAM** | Demands stronger authenticators for privileged tasks | All admin privileges are governed via a single IdP |
 
-### 16.1. Truyền thông tin MFA qua federation
+### 16.1. Communicating MFA information across federation
 
-Một ứng dụng có thể yêu cầu IdP chứng minh phiên đã đáp ứng một **authentication context** nhất định. Trong OIDC hoặc SAML, các claim/attribute về phương thức hoặc mức xác thực có thể được dùng khi có hợp đồng tin cậy rõ ràng.
+An application can require the IdP to prove a session met a specific **authentication context**. In OIDC or SAML, claims/attributes regarding method or assurance can be used under an explicit trust contract.
 
-Không nên chỉ tin một chuỗi client tự khai báo như `mfa=true`. Bên nhận phải xác minh **issuer, chữ ký, audience, thời điểm xác thực và chính sách mapping** tương ứng. Một assertion đúng chữ ký nhưng đã quá cũ hoặc không mang context mong muốn không tự đáp ứng yêu cầu step-up của ứng dụng nhạy cảm.
+Never trust a mere client-asserted string like `mfa=true`. The recipient must verify **issuer, signature, audience, auth timestamp, and mapping policy**. A validly signed assertion that is too old or lacks the required context does not automatically satisfy a sensitive app's step-up requirement.
 
-## 17. Thiết kế dữ liệu quản lý authenticator
+## 17. Data design for authenticator management
 
-Một danh tính có thể đăng ký **nhiều authenticator** với mức assurance và trạng thái khác nhau.
+One identity can enroll **multiple authenticators** with different assurance levels and states.
 
-| Thuộc tính logic | Ví dụ | Mục đích |
+| Logical attribute | Example | Purpose |
 |---|---|---|
-| `identity_id` / `account_id` | `identity-4821` | Liên kết đúng chủ thể và tài khoản |
-| `authenticator_id` | `authn-209` | Khóa định danh nội bộ cho authenticator |
-| `type` | `WEBAUTHN`, `TOTP`, `PUSH` | Xác định loại và giao thức |
-| `enrollment_method` | `JOINER_BOOTSTRAP`, `STEP_UP` | Truy vết cách thêm thiết bị |
-| `status` | `PENDING`, `ACTIVE`, `REVOKED` | Kiểm soát hiệu lực sử dụng |
-| `credential_reference` | ID khóa hoặc vị trí secret được bảo vệ | Không lưu secret trong audit |
-| `policy_version` | `MFA-ENROLL-V3` | Giải thích điều kiện được duyệt |
-| `enrolled_at` / `last_used_at` | ISO 8601 time | Audit và review |
-| `revoked_at` / `revocation_reason` | Thời điểm và lý do | Điều tra sự cố và Leaver |
-| `assurance_properties` | `phishing_resistant` nếu được xác minh | Áp dụng chính sách phù hợp |
-| `device_management_ref` | Tham chiếu thiết bị nếu có | Kiểm soát thiết bị doanh nghiệp |
-| `risk_and_review_state` | `REQUIRES_REVIEW` | Xử lý đăng ký bất thường |
+| `identity_id` / `account_id` | `identity-4821` | Link right principal and account |
+| `authenticator_id` | `authn-209` | Internal key identifying authenticator |
+| `type` | `WEBAUTHN`, `TOTP`, `PUSH` | Identify type and protocol |
+| `enrollment_method` | `JOINER_BOOTSTRAP`, `STEP_UP` | Trace how device was added |
+| `status` | `PENDING`, `ACTIVE`, `REVOKED` | Control usage eligibility |
+| `credential_reference` | Key ID or protected secret location | Keep secrets out of audit |
+| `policy_version` | `MFA-ENROLL-V3` | Explain approval conditions |
+| `enrolled_at` / `last_used_at` | ISO 8601 time | Audit and review |
+| `revoked_at` / `revocation_reason` | Timestamp and reason | Incident investigation and Leaver |
+| `assurance_properties` | `phishing_resistant` if verified | Enforce appropriate policy |
+| `device_management_ref` | Device reference if present | Enterprise device control |
+| `risk_and_review_state` | `REQUIRES_REVIEW` | Handle anomalous enrollments |
 
-### 17.1. Trạng thái gợi ý
+### 17.1. Suggested states
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PENDING: Đạt bootstrap / re-auth
-    PENDING --> ACTIVE: Proof of possession và policy PASS
-    PENDING --> EXPIRED: Hết hạn chưa hoàn tất
-    PENDING --> REJECTED: Không đạt policy
-    ACTIVE --> SUSPENDED: Rủi ro / tạm khóa
-    SUSPENDED --> ACTIVE: Khôi phục được duyệt
-    ACTIVE --> REVOKED: Mất thiết bị / thay thế / Leaver
-    SUSPENDED --> REVOKED: Kết thúc quan hệ / sự cố
+    REQUESTED --> PENDING: Passed bootstrap / re-auth
+    PENDING --> ACTIVE: Proof of possession and policy PASS
+    PENDING --> EXPIRED: Expired before completion
+    PENDING --> REJECTED: Failed policy
+    ACTIVE --> SUSPENDED: Risk / temporary lock
+    SUSPENDED --> ACTIVE: Approved recovery
+    ACTIVE --> REVOKED: Lost device / replaced / Leaver
+    SUSPENDED --> REVOKED: Engagement ended / incident
     REVOKED --> [*]
     EXPIRED --> [*]
     REJECTED --> [*]
 ```
 
-Đây là một **state machine minh họa**. Hệ thống thực tế có thể cần trạng thái theo từng transaction enrollment và theo từng credential. **Không nên chuyển `PENDING` sang `ACTIVE` chỉ vì người dùng đã nhìn thấy QR hoặc bấm “Xong”.**
+This is an **illustrative state machine**. Real systems may need states per enrollment transaction and per credential. **Never transition `PENDING` to `ACTIVE` merely because the user viewed the QR or clicked "Done."**
 
-### 17.2. Đồng thời và trạng thái lỗi
+### 17.2. Concurrency and failure states
 
-Nếu hai phiên cùng đăng ký thiết bị, IAM phải tránh ghi đè authenticator hoặc cho kích hoạt trùng một credential không hợp lệ. Nên dùng **transaction ID, versioning, unique credential binding, kiểm tra phiên hiện hành và commit nguyên tử** ở mức phù hợp.
+If two sessions concurrently enroll devices, IAM must prevent overwriting authenticators or duplicating invalid activations. Use **transaction IDs, versioning, unique credential bindings, current-session checks, and atomic commits** as appropriate.
 
-Một request có thể timeout sau khi server đã commit authenticator; client không nên tự tạo thêm credential mới vô hạn chỉ vì chưa thấy thông báo thành công. Phải kiểm tra trạng thái giao dịch và cho retry an toàn.
+A request may time out after the server already committed the authenticator; clients should not endlessly create new credentials just because a success message was missed. Transaction status must be checked to allow safe retries.
 
-## 18. Mối đe dọa và biện pháp kiểm soát
+## 18. Threats and control measures
 
-| Mối đe dọa | Cơ chế tấn công | Biện pháp giảm rủi ro |
+| Threat | Attack mechanism | Risk-reduction control |
 |---|---|---|
-| **MFA enrollment hijack** | Attacker có session hoặc mật khẩu yếu rồi tự thêm authenticator | Recent auth/step-up, proofing đủ mạnh, thông báo kênh tin cậy |
-| **Enrollment token theft** | Link mời bị lộ hoặc chuyển tiếp | Token khó đoán, thời hạn ngắn, ràng buộc account/transaction, single-use |
-| **QR/TOTP seed exposure** | QR hiển thị qua screenshot, log, support ticket | Giới hạn hiển thị, TLS, bảo vệ secret, không lưu log |
-| **MFA fatigue** | Spam push khiến người dùng bấm duyệt | Rate limit, number matching, cảnh báo và chặn mẫu bất thường |
-| **Real-time phishing OTP** | Đưa mã TOTP/SMS vào trang giả rồi chuyển tiếp | Ưu tiên phishing-resistant authenticators |
-| **SIM swapping** | Chiếm số điện thoại để nhận OTP hoặc recovery | Hạn chế SMS, kiểm soát đổi số và đánh giá rủi ro |
-| **Malicious helpdesk reset** | Kẻ gian giả danh nhân viên để yêu cầu đổi MFA | Proofing, phê duyệt, SoD và audit |
-| **Stale session** | Phiên cũ còn quyền thêm authenticator sau khi tài khoản bị khóa | Recheck source/account state trước commit và thu hồi phiên |
-| **Wrong identity linking** | Credential thêm vào tài khoản có email trùng | Dùng identity/account ID ổn định từ server |
-| **Recovery bypass** | Kênh khôi phục yếu hơn chính sách MFA | Recovery đủ đảm bảo, code một lần, kiểm soát ngoại lệ |
-| **Overbroad device policy** | Cho thiết bị không được phép vào tài khoản admin | Phân loại device-bound/synced, policy theo mức rủi ro |
-| **Audit secret leakage** | Ghi seed/OTP/challenge vào log | Redaction, audit metadata tối thiểu |
+| **MFA enrollment hijack** | Attacker uses weak password or session to self-add authenticator | Recent auth/step-up, strong proofing, trusted-channel notification |
+| **Enrollment token theft** | Invite link leaked or forwarded | Unpredictable token, short TTL, account/transaction binding, single-use |
+| **QR/TOTP seed exposure** | QR shown in screenshots, logs, support tickets | Limit display, TLS, protect secrets, never log |
+| **MFA fatigue** | Spam pushes until user taps approve | Rate limits, number matching, alerts, and blocking anomalous patterns |
+| **Real-time OTP phishing** | Entering TOTP/SMS into fake site and relaying | Prioritize phishing-resistant authenticators |
+| **SIM swapping** | Hijacking phone number to intercept OTP or recovery | Restrict SMS, control number changes, and evaluate risk |
+| **Malicious helpdesk reset** | Impersonating employee to request MFA swap | Proofing, approval, SoD, and audit |
+| **Stale session** | Old session retains ability to add authenticator after lock | Recheck source/account state prior to commit and revoke sessions |
+| **Wrong identity linking** | Credential added to another user's colliding email | Server-side stable identity/account IDs |
+| **Recovery bypass** | Recovery channel weaker than MFA policy | Sufficiently assured recovery, single-use codes, exception controls |
+| **Overbroad device policy** | Allowing non-compliant devices on admin accounts | Classify device-bound/synced, risk-tiered policies |
+| **Audit secret leakage** | Logging seeds/OTPs/challenges | Redaction, minimal audit metadata |
 
-**Không có một biện pháp đơn lẻ đủ mạnh.** Phishing-resistant authentication giảm một lớp tấn công, nhưng enrollment vẫn cần bảo vệ quyền liên kết credential, kênh recovery và các thay đổi do quản trị viên thực hiện.
+**No single control is sufficient alone.** Phishing-resistant authentication eliminates one class of attacks, yet enrollment still needs protection over credential-binding rights, recovery channels, and admin-performed changes.
 
-## 19. Kiểm toán và các chỉ số vận hành
+## 19. Auditing and operational metrics
 
-Quy trình MFA cần có audit để trả lời: **ai đăng ký phương thức nào, thông qua quy trình tin cậy nào, khi nào được kích hoạt hoặc thu hồi?**
+The MFA process requires auditing to answer: **who enrolled which method, via which trusted workflow, and when was it activated or revoked?**
 
-### 19.1. Dữ liệu audit nên có
+### 19.1. Audit data to include
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id` / `request_id` | Khóa tra cứu giao dịch |
-| `identity_id` / `account_id` | Đúng chủ thể được liên kết |
+| `event_id` / `request_id` | Transaction lookup key |
+| `identity_id` / `account_id` | Exact bound principal |
 | `event_type` | `MFA_ENROLLMENT_REQUESTED`, `MFA_ENROLLED`, `MFA_REVOKED` |
-| `authenticator_id` / `method` | Phương thức và thiết bị/credential logic |
-| `enrollment_context` | Bootstrap, step-up, recovery hay admin-assisted |
-| `verification_result` | Proof of possession/UV và policy có đạt không |
-| `policy_version` | Căn cứ chính sách áp dụng |
-| `requested_at` / `verified_at` | Độ trễ và thời điểm quyết định |
-| `initiator` / `approver` | Người thực hiện hoặc người duyệt ngoại lệ |
-| `risk_signals` | Mã tín hiệu an ninh cần thiết, không chứa PII dư thừa |
-| `result` / `correlation_id` | Liên kết các bước xử lý, hỗ trợ điều tra |
+| `authenticator_id` / `method` | Logical method and device/credential |
+| `enrollment_context` | Bootstrap, step-up, recovery, or admin-assisted |
+| `verification_result` | Whether proof of possession/UV and policy passed |
+| `policy_version` | Basis of applied policy |
+| `requested_at` / `verified_at` | Latency and decision timestamps |
+| `initiator` / `approver` | Operator or exception approver |
+| `risk_signals` | Required security signal codes, no excessive PII |
+| `result` / `correlation_id` | Link processing steps, support investigations |
 
-Ví dụ bản ghi audit **không chứa TOTP seed, passkey private key, SMS OTP hoặc recovery code**:
+Sample audit record **containing no TOTP seed, passkey private key, SMS OTP, or recovery code**:
 
 ```json
 {
@@ -538,115 +538,115 @@ Ví dụ bản ghi audit **không chứa TOTP seed, passkey private key, SMS OTP
 }
 ```
 
-### 19.2. Các chỉ số hữu ích
+### 19.2. Useful metrics
 
-- **Enrollment completion rate:** tỷ lệ người dùng hoàn tất đăng ký được xác minh.
-- **Time to enrollment:** thời gian từ Joiner được chấp thuận đến khi authenticator hoạt động.
-- **Phishing-resistant coverage:** tỷ lệ tài khoản có phương thức chống phishing đáp ứng policy.
-- **Authenticator backup coverage:** tỷ lệ tài khoản có phương án dự phòng hợp lệ.
-- **Enrollment anomaly rate:** số yêu cầu đăng ký từ phiên, thiết bị hoặc vị trí có rủi ro.
-- **Recovery/re-enrollment rate:** tỷ lệ đăng ký lại do mất thiết bị hoặc sự cố.
-- **Suspicious device additions:** số thiết bị thêm trong điều kiện bất thường.
-- **Leaver credential revocation time:** độ trễ thu hồi authenticator/credential sau Leaver.
-- **Audit completeness:** tỷ lệ sự kiện có đủ identity, method, policy version và kết quả kiểm chứng.
-- **Helpdesk override rate:** số ngoại lệ cần admin-assisted enrollment và phê duyệt.
+- **Enrollment completion rate:** Share of users completing verified enrollment.
+- **Time to enrollment:** Time from approved Joiner to active authenticator.
+- **Phishing-resistant coverage:** Share of accounts holding policy-compliant phishing-resistant methods.
+- **Authenticator backup coverage:** Share of accounts with valid backup options.
+- **Enrollment anomaly rate:** Enrollment requests from risky sessions, devices, or locations.
+- **Recovery/re-enrollment rate:** Re-enrollment rate due to lost devices or incidents.
+- **Suspicious device additions:** Devices added under unusual conditions.
+- **Leaver credential revocation time:** Delay in revoking authenticators/credentials after Leaver.
+- **Audit completeness:** Share of events containing identity, method, policy version, and verification result.
+- **Helpdesk override rate:** Exceptions needing admin-assisted enrollment and approval.
 
-Không nên tối ưu duy nhất tỷ lệ bật MFA. **Một phương thức MFA dễ bị phishing được đăng ký qua luồng bootstrap yếu vẫn để lại rủi ro đáng kể**.
+Never optimize solely for MFA enablement rate. **A phishable MFA method enrolled through a weak bootstrap flow still leaves significant risk.**
 
-## 20. Tình huống thực tế: nhân viên từ xa được cấp passkey
+## 20. Practical scenario: remote employee issued a passkey
 
-Giả sử **Linh** được tuyển làm nhân viên phân tích tại công ty, mã nhân sự `W-4821`, ngày bắt đầu 01/12. Linh làm việc từ xa và sẽ truy cập hệ thống báo cáo thông qua SSO.
+Suppose **Linh** is hired as an analyst, worker ID `W-4821`, start date 01/12. Linh works remotely and accesses reporting systems via SSO.
 
-### Giai đoạn A — Joiner và proofing
+### Phase A — Joiner and proofing
 
-HRIS xác nhận hợp đồng, manager và ngày bắt đầu. IAM tạo identity ID `identity-4821` và tài khoản IdP ở trạng thái chuẩn bị. Linh thực hiện identity proofing theo kênh được phê duyệt để chứng minh mình là người được tuyển.
+HRIS confirms contract, manager, and start date. IAM creates identity ID `identity-4821` and a staged IdP account. Linh completes identity proofing via an approved channel to prove she is the hired person.
 
-### Giai đoạn B — MFA enrollment
+### Phase B — MFA enrollment
 
-IdP tạo một giao dịch đăng ký passkey mới, có challenge và thời hạn riêng. Browser và authenticator thực hiện WebAuthn registration. IdP kiểm tra origin, RP ID, response, user verification theo policy rồi lưu public key và credential ID của Linh.
+IdP creates a new passkey enrollment transaction with its own challenge and expiration. Browser and authenticator perform WebAuthn registration. IdP verifies origin, RP ID, response, and user verification per policy, then saves Linh's public key and credential ID.
 
-Linh đăng ký thêm phương thức dự phòng được policy chấp nhận. Hệ thống **không yêu cầu Linh chia sẻ mật khẩu, private key, TOTP seed hoặc recovery code với helpdesk**.
+Linh enrolls a policy-accepted backup method. The system **never asks Linh to share passwords, private keys, TOTP seeds, or recovery codes with the helpdesk**.
 
-### Giai đoạn C — Kích hoạt và quyền ban đầu
+### Phase C — Activation and initial permissions
 
-Đến ngày làm việc có hiệu lực, IAM kiểm tra HR status, kết quả proofing và MFA enrollment. IdP cho phép đăng nhập theo chính sách. SCIM/API provision tài khoản hoặc nhóm vào công cụ cộng tác; RBAC/ABAC giới hạn quyền báo cáo theo dự án của Linh.
+On the effective start date, IAM checks HR status, proofing outcome, and MFA enrollment. IdP permits login per policy. SCIM/API provisions accounts or groups into collaboration tools; RBAC/ABAC limits reporting permissions to Linh's projects.
 
-**Đã enrollment passkey không đồng nghĩa được cấp quyền quản trị.** Các entitlement nghiệp vụ vẫn cần phê duyệt.
+**Having enrolled a passkey does not mean receiving admin privileges.** Business entitlements still require approval.
 
-### Giai đoạn D — Mover sang quyền nhạy cảm
+### Phase D — Mover to sensitive privileges
 
-Sau một năm, Linh được giao nhiệm vụ cần truy cập dữ liệu tài chính nhạy cảm. Policy có thể yêu cầu một **khóa bảo mật được quản lý và device-bound**, tùy rủi ro. Nếu credential hiện có chưa đáp ứng, IAM tổ chức enrollment thêm theo luồng recent MFA/step-up và phê duyệt liên quan.
+A year later, Linh is assigned tasks requiring access to sensitive financial data. Policy may require a **managed, device-bound security key**, depending on risk. If the existing credential does not meet it, IAM runs an additional enrollment via recent MFA/step-up and related approvals.
 
-Quyền cũ của dự án trước vẫn phải được thu hồi. Một khóa MFA mạnh không làm các quyền cũ trở nên hợp lệ.
+Old project permissions must still be revoked. A strong MFA key does not make stale permissions valid.
 
-### Giai đoạn E — Mất thiết bị
+### Phase E — Lost device
 
-Linh bị mất điện thoại. Linh sử dụng khóa dự phòng hoặc recovery được kiểm soát; IdP thu hồi authenticator gắn với thiết bị mất và yêu cầu xác minh đủ mạnh để đăng ký thiết bị mới. Nếu nghi ngờ thiết bị đã bị xâm nhập, xử lý thêm session và credential liên quan.
+Linh loses her phone. Linh uses a backup key or controlled recovery; IdP revokes the authenticator bound to the lost device and requires sufficiently strong verification to enroll a new device. If device compromise is suspected, related sessions and credentials are also handled.
 
-### Giai đoạn F — Leaver
+### Phase F — Leaver
 
-Khi Linh kết thúc hợp đồng, HRIS phát sự kiện Leaver. IAM disable tài khoản IdP, thu hồi quyền và phiên liên quan tại các ứng dụng, vô hiệu hóa credential theo chính sách và **đối soát trạng thái thực tế**. Việc Linh từng đăng ký MFA mạnh không cho phép duy trì truy cập sau nghỉ việc.
+When Linh's contract ends, HRIS emits a Leaver event. IAM disables the IdP account, revokes related permissions and sessions in applications, disables credentials per policy, and **reconciles actual state**. Linh having previously enrolled strong MFA does not permit retaining access after departure.
 
-## 21. Những tình huống kiểm thử quan trọng
+## 21. Important test scenarios
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 |---|---|
-| Joiner có HR record hợp lệ nhưng chưa proofing | Không cho enrollment/activation vượt mức policy cho phép |
-| Người mới nhận link mời đã hết hạn | Từ chối và yêu cầu giao dịch bootstrap mới |
-| Enrollment token bị dùng lại | Từ chối replay; không tạo authenticator trùng |
-| Người dùng gửi account ID của người khác | Server không cho liên kết credential vào tài khoản không được ủy quyền |
-| Session cũ bị chiếm, yêu cầu thêm MFA | Bị chặn nếu thiếu recent auth/step-up thích hợp |
-| WebAuthn challenge không khớp | Không tạo credential ACTIVE |
-| WebAuthn origin hoặc RP ID sai | Từ chối đăng ký |
-| WebAuthn thiếu user verification khi policy bắt buộc | Từ chối hoặc giữ pending |
-| Authenticator không có attestation mà policy không yêu cầu | Không từ chối chỉ vì thiếu attestation |
-| Policy yêu cầu khóa device-bound, client dùng credential syncable | Chỉ chấp nhận nếu đáp ứng chính sách; nếu không, chọn phương thức khác |
-| TOTP QR đã hiển thị nhưng chưa nhập OTP hợp lệ | Giữ `PENDING`, không kích hoạt |
-| TOTP OTP bị phát lại hoặc thử quá nhiều | Từ chối, rate limit, ghi dấu vết |
-| Push MFA bị spam liên tục | Rate limit, cảnh báo và phòng chống MFA fatigue |
-| SMS bị đổi số bất thường | Xác minh bổ sung, không cập nhật kênh recovery chỉ từ dữ liệu tự khai |
-| Admin thêm thiết bị cho tài khoản đặc quyền | Có approval, proofing và audit theo chính sách |
-| Người dùng mất tất cả thiết bị | Recovery độc lập, không tắt MFA vô hạn |
-| Recovery code dùng lại | Từ chối lần thứ hai |
-| Thêm MFA nhưng HR đã phát Leaver trong lúc transaction | Chặn commit, không hồi sinh tài khoản |
-| Mover cần mức authenticator cao hơn | Yêu cầu phương thức phù hợp, không tự cấp thêm quyền |
-| Session app còn tồn tại sau de-enrollment | Không đánh dấu đã thu hồi mọi truy cập; xử lý session/token |
-| Service account cần đăng nhập máy–máy | Dùng workload identity/secret rotation, không ép TOTP cá nhân |
-| Hai phiên đồng thời đăng ký cùng credential | Kiểm tra uniqueness/transaction và không tạo trạng thái sai |
-| Audit log sinh ra sau enrollment | Không chứa secret/OTP/recovery code/private key |
+| Joiner has valid HR record but no proofing yet | Disallow enrollment/activation beyond what policy permits |
+| New hire receives expired invite link | Reject and require fresh bootstrap transaction |
+| Enrollment token reused | Reject replay; do not create duplicate authenticator |
+| User submits someone else's account ID | Server prevents binding credential to unauthorized account |
+| Old hijacked session requests adding MFA | Blocked without appropriate recent auth/step-up |
+| WebAuthn challenge mismatch | Do not create ACTIVE credential |
+| Wrong WebAuthn origin or RP ID | Reject registration |
+| WebAuthn missing user verification when policy mandates | Reject or keep pending |
+| Authenticator lacks attestation when policy does not require | Do not reject merely for lacking attestation |
+| Policy requires device-bound key, client uses syncable credential | Accept only if compliant with policy; otherwise choose another method |
+| TOTP QR displayed without valid OTP entered yet | Keep `PENDING`, do not activate |
+| TOTP OTP replayed or guessed repeatedly | Reject, rate-limit, record audit trail |
+| Push MFA spammed continuously | Rate-limit, alert, and defend against MFA fatigue |
+| Anomalous SMS number change | Additional verification; never update recovery channel from self-declared data alone |
+| Admin adds device for privileged account | Approval, proofing, and audit per policy |
+| User loses all devices | Independent recovery, no indefinite MFA disable |
+| Recovery code reused | Reject second attempt |
+| Adding MFA while HR emits Leaver mid-transaction | Block commit, do not resurrect account |
+| Mover needs higher authenticator level | Require appropriate method; do not auto-grant extra permissions |
+| App session persists after de-enrollment | Do not mark all access revoked; handle sessions/tokens |
+| Service account needs machine-to-machine login | Use workload identity/secret rotation; do not force personal TOTP |
+| Two concurrent sessions enroll same credential | Enforce uniqueness/transaction and avoid invalid state |
+| Audit log emitted after enrollment | Contains no secret/OTP/recovery code/private key |
 
-## 22. Các sai lầm phổ biến cần tránh
+## 22. Common mistakes to avoid
 
-| Sai lầm | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ cần biết mật khẩu tạm để đăng ký MFA đầu tiên | Attacker có mật khẩu tạm dễ chiếm tài khoản | Proofing/bootstrapping và liên kết phiên an toàn |
-| Chỉ bấm “đã quét QR” là kích hoạt TOTP | Người dùng chưa chứng minh kiểm soát secret | Yêu cầu và xác minh OTP hợp lệ |
-| Không xác minh origin/challenge/RP ID của WebAuthn | Credential binding không an toàn | Xác minh ceremony ở phía server |
-| Coi mọi MFA đều chống phishing | Vẫn bị phishing OTP hoặc push fatigue | Ưu tiên phishing-resistant khi cần |
-| Cho thêm authenticator mới không yêu cầu recent auth | Phiên bị chiếm có thể mở đường đăng nhập lâu dài | Step-up và risk assessment |
-| Dùng SMS làm phương thức cao nhất cho mọi tài khoản | SIM swap và phishing mã | Đánh giá rủi ro, dùng phương thức mạnh hơn |
-| Không có backup hoặc recovery an toàn | Người dùng mất thiết bị bị khóa, helpdesk phải bypass | Phương thức dự phòng và quy trình recovery có kiểm soát |
-| Ghi QR seed, OTP hoặc recovery code vào audit | Lộ bí mật xác thực | Chỉ lưu metadata được phép và redaction |
-| Tự gỡ MFA cho Leaver mà không disable tài khoản | Session hoặc quyền khác tiếp tục hiệu lực | Offboarding cả IdP, phiên, token, entitlement |
-| Mover chỉ nâng MFA mà không thu hồi quyền cũ | Quyền truy cập tồn dư ngày càng lớn | RBAC/ABAC, access review, reconciliation |
-| Coi MFA policy chỉ là một cờ boolean | Không biết phương thức, độ mạnh và trạng thái | Lưu metadata authenticator và policy version |
-| Đăng ký MFA bằng email trùng user khác | Credential liên kết sai danh tính | Identity/account ID ổn định từ server |
-| Dùng TOTP của người cho bot hoặc CI/CD | Bí mật chia sẻ khó quản trị, phụ thuộc cá nhân | Workload identity và secret manager |
-| Không kiểm soát helpdesk reset | Social engineering có thể phá toàn bộ MFA | Phê duyệt, proofing, SoD và audit |
+| Needing only a temporary password to enroll first MFA | Attacker with temp password easily takes over account | Secure proofing/bootstrapping and session binding |
+| Marking TOTP active just by clicking "QR scanned" | User has not proven control of secret | Require and verify valid OTP |
+| Not verifying WebAuthn origin/challenge/RP ID | Insecure credential binding | Verify ceremony server-side |
+| Treating all MFA as phishing-resistant | Still vulnerable to OTP phishing or push fatigue | Prioritize phishing-resistant when needed |
+| Letting new authenticators be added without recent auth | Hijacked session opens long-term login path | Step-up and risk assessment |
+| Using SMS as highest method for all accounts | SIM swap and code phishing | Assess risk, use stronger methods |
+| Lacking secure backups or recovery | Users losing devices get locked out, helpdesk forced to bypass | Backup methods and controlled recovery workflows |
+| Logging QR seeds, OTPs, or recovery codes in audit | Authentication secrets exposed | Store only permitted metadata and redact |
+| Only removing MFA for Leaver without disabling account | Sessions or other permissions remain valid | Offboard IdP, sessions, tokens, and entitlements |
+| Mover only elevates MFA without revoking old permissions | Residual access keeps growing | RBAC/ABAC, access reviews, reconciliation |
+| Treating MFA policy as a boolean flag | Unknown method, strength, and status | Store authenticator metadata and policy version |
+| Enrolling MFA using an email colliding with another user | Credential bound to wrong identity | Server-side stable identity/account IDs |
+| Using a human's TOTP for bots or CI/CD | Shared secrets hard to govern, personal dependency | Workload identity and secret manager |
+| Uncontrolled helpdesk resets | Social engineering can defeat all MFA | Approvals, proofing, SoD, and auditing |
 
-## 23. Nguyên tắc cần ghi nhớ
+## 23. Principles to remember
 
-**MFA enrollment là quá trình tạo mối liên kết có căn cứ giữa danh tính và authenticator**, giúp những lần xác thực sau có thể đạt mức bảo đảm cao hơn. Để triển khai hiệu quả trong IAM lifecycle:
+**MFA enrollment is the process of establishing a justified link between an identity and an authenticator**, enabling subsequent authentications to reach higher assurance. To deploy effectively in the IAM lifecycle:
 
-1. **Xác minh đúng người và quan hệ có thẩm quyền:** đặc biệt ở Joiner lần đầu và recovery.
-2. **Bảo vệ chính hành động enrollment:** recent auth/step-up, bootstrap token ngắn hạn, chống CSRF/replay và giới hạn thử.
-3. **Xác minh quyền kiểm soát authenticator trước khi kích hoạt:** challenge WebAuthn, OTP TOTP hoặc cơ chế proof of possession phù hợp.
-4. **Ưu tiên phương thức phishing-resistant** khi rủi ro yêu cầu; hiểu giới hạn của OTP, SMS và push.
-5. **Quản lý nhiều authenticator cùng vòng đời:** đăng ký bổ sung, dự phòng, trạng thái, thu hồi, mất thiết bị và khôi phục an toàn.
-6. **Không làm yếu MFA qua recovery:** helpdesk và kênh đặt lại cần kiểm soát tương xứng.
-7. **Kết nối JML:** Joiner đăng ký an toàn, Mover tăng mức xác thực khi cần nhưng vẫn thu hồi quyền cũ, Leaver chặn truy cập và vô hiệu hóa credential.
-8. **Phân biệt IdP/SSO, SCIM và authorization:** MFA chứng minh quyền kiểm soát authenticator, không tự trao entitlement nghiệp vụ.
-9. **Xử lý riêng danh tính máy:** dùng workload identity và credential lifecycle, không áp luồng đăng ký OTP cá nhân.
-10. **Xác minh trạng thái thực tế và ghi audit an toàn:** không khẳng định hoàn tất chỉ từ nút bấm, response API hoặc một cờ `mfa_enabled`.
+1. **Verify the right person and authoritative relationship:** Especially during initial Joiner and recovery.
+2. **Protect the enrollment action itself:** Recent auth/step-up, short-lived bootstrap tokens, CSRF/replay protection, and attempt limits.
+3. **Verify control of the authenticator before activation:** WebAuthn challenge, TOTP OTP, or appropriate proof-of-possession mechanism.
+4. **Prioritize phishing-resistant methods** when risk demands; understand limitations of OTP, SMS, and push.
+5. **Manage multiple authenticators with lifecycles:** Additional enrollment, backups, states, revocation, lost devices, and secure recovery.
+6. **Never weaken MFA via recovery:** Helpdesk and reset channels need commensurate controls.
+7. **Connect JML:** Joiner enrolls securely, Mover raises assurance when needed while revoking old permissions, Leaver blocks access and disables credentials.
+8. **Distinguish IdP/SSO, SCIM, and authorization:** MFA proves authenticator control, not business entitlements.
+9. **Handle machine identities separately:** Use workload identities and credential lifecycles, not personal OTP enrollment flows.
+10. **Verify actual state and log safely:** Never confirm completion solely from a button click, API response, or an `mfa_enabled` flag.
 
-**Kết luận:** đăng ký MFA chỉ thực sự nâng an toàn khi **đúng người được đăng ký đúng authenticator qua một quy trình đáng tin**, và khi những authenticator đó tiếp tục được quản lý, thu hồi và đối soát song hành với toàn bộ vòng đời danh tính. Đây là một lớp bảo vệ quan trọng nhưng **không thay thế** RBAC/ABAC, kiểm toán, deprovisioning hay việc giảm **quyền truy cập tồn dư**.
+**Conclusion:** MFA enrollment truly improves security only when **the right person enrolls the right authenticator through a trustworthy workflow**, and when those authenticators continue to be managed, revoked, and reconciled alongside the entire identity lifecycle. This is an important layer of defense, yet **does not replace** RBAC/ABAC, auditing, deprovisioning, or reducing **residual access**.

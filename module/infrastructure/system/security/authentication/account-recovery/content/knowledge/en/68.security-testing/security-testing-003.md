@@ -1,95 +1,95 @@
-# Replay security test trong khôi phục tài khoản
+# Replay security test in account recovery
 
-## 1. Mục tiêu của kiểm thử replay
+## 1. Goal of replay testing
 
-**Replay** là việc gửi lại một thông điệp hoặc bằng chứng đã được hệ thống xử lý, với mục tiêu làm hệ thống chấp nhận lại quyền đã dùng. Trong khôi phục tài khoản, thông điệp đó có thể chứa link đặt lại mật khẩu, OTP, recovery code, recovery grant hoặc challenge của bước đăng ký lại thiết bị xác thực.
+**Replay** is the retransmission of a message or piece of evidence already processed by the system, aiming to make the system accept previously spent authority again. In account recovery, that message might carry a password reset link, OTP, recovery code, recovery grant, or an authenticator re-enrollment challenge.
 
-Ví dụ: người dùng đã đổi mật khẩu bằng token `T`. Một request sau vẫn dùng `T` nhưng đặt một mật khẩu khác. Nếu request sau tiếp tục thay đổi tài khoản, token chưa thực sự có tính chất dùng một lần, dù nó được tạo ngẫu nhiên và chỉ có thời hạn vài phút.
+For example, a user has already changed their password using token `T`. A subsequent request still uses `T` but sets a different password. If the second request continues to modify the account, the token is not truly single-use, even if it was generated randomly and has a lifetime of only a few minutes.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, kiểm thử cần bao phủ luồng mất mật khẩu, MFA, passkey và thiết bị xác thực. Điều cần bảo vệ là quyền thay đổi trạng thái tài khoản: bằng chứng cũ không được tiếp tục đặt mật khẩu, gỡ MFA, thêm passkey hay tạo phiên khôi phục mới ngoài contract đã được cấp.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, testing must cover flows for lost passwords, MFA, passkeys, and authenticator devices. What must be protected is the authority to mutate account state: spent evidence must not continue setting passwords, removing MFA, adding passkeys, or creating new recovery sessions outside the granted contract.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị token hoặc mã reset có thời hạn và chỉ sử dụng một lần. Hai đặc tính này cần kiểm tra riêng: hết hạn ngăn sử dụng quá muộn, còn single-use ngăn sử dụng lại ngay trong thời gian còn hiệu lực.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends that reset tokens or codes have an expiration time and be single-use. These two properties must be tested separately: expiration prevents late use, whereas single-use prevents reuse even while still within the validity window.
 
-[NIST SP 800-63B-4, mục Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) giải thích chống replay ở giao thức xác thực vượt ra ngoài sự bảo vệ của kênh truyền. HTTPS vẫn cần thiết, nhưng không tự ngăn ứng dụng chấp nhận lại thông điệp đã thu được ở đầu cuối.
+[NIST SP 800-63B-4, Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) explains that replay resistance in authentication protocols goes beyond transport-channel protection. HTTPS remains necessary, but it does not automatically stop an application from re-accepting a message captured at an endpoint.
 
-Các ma trận, endpoint, mã kiểm thử và mô hình giao dịch bên dưới là ví dụ của bài học. Chúng cần được ánh xạ vào contract của sản phẩm, không phải schema do OWASP hoặc NIST quy định.
+The matrices, endpoints, test code, and transaction models below are lesson examples. They must be mapped onto the product's actual contract rather than treated as schemas mandated by OWASP or NIST.
 
-### Replay không đồng nghĩa mọi lần gửi lại đều là tấn công
+### Replay does not mean every retransmission is an attack
 
-Trình duyệt có thể gửi lại request khi mất mạng; người dùng có thể bấm hai lần; proxy có thể retry; queue có thể giao một event nhiều lần. Hệ thống có thể trả lại biên nhận của thao tác cũ mà vẫn bảo đảm chỉ một thay đổi được commit.
+A browser may resend a request on network loss; a user may double-click; a proxy may retry; a queue may deliver an event multiple times. A system may return the receipt of the prior operation while still guaranteeing that only one mutation was committed.
 
-Ngược lại, việc bên chiếm được token dùng nó **trước** chủ tài khoản là vấn đề chiếm dụng bằng chứng còn hiệu lực. Một test chặn lần sử dụng thứ hai không chứng minh rằng lần sử dụng đầu tiên luôn thuộc người chính đáng. Cần hiểu giới hạn này để không kết luận quá rộng.
+Conversely, when a party who intercepted a token uses it **before** the account owner, that is an issue of exploiting valid unspent evidence. A test that blocks the second use does not prove the first use always came from the legitimate owner. Understand this limit so you do not overclaim.
 
-## 2. Xác định chính xác đối tượng phải dùng một lần
+## 2. Identify the exact object that must be single-use
 
-Một luồng có thể trao đổi bằng chứng qua nhiều bước. Đừng chỉ kiểm tra token trong email rồi bỏ qua quyền mà token đó sinh ra.
+A flow may exchange evidence across multiple steps. Do not test only the token in the email while ignoring the authority that token spawns.
 
 ```mermaid
 flowchart LR
-    A[Bằng chứng khôi phục] --> B[Xác minh và tiêu thụ bằng chứng]
-    B --> C[Quyền khôi phục giới hạn]
-    C --> D[Xác nhận thay đổi credential]
-    D --> E[Hoàn tất và vô hiệu quyền đã dùng]
+    A[Recovery evidence] --> B[Verify and consume evidence]
+    B --> C[Scoped recovery authority]
+    C --> D[Confirm credential change]
+    D --> E[Complete and invalidate spent authority]
 ```
 
-Sơ đồ minh họa một thiết kế có bước đổi bằng chứng lấy recovery grant. Một thiết kế khác có thể dùng token trực tiếp ở thao tác cuối. Cần ghi rõ mô hình thực tế trước khi lập kỳ vọng.
+The diagram illustrates a design with a step exchanging evidence for a recovery grant. Another design might use the token directly at the final operation. Document the actual model before establishing expectations.
 
-| Đối tượng | Đơn vị cần theo dõi | Câu hỏi kiểm thử |
-| --- | --- | --- |
-| Token reset qua email | Một token thuộc một yêu cầu và tài khoản | Sau lần redeem thành công, token có đổi mật khẩu thêm được không? |
-| OTP gửi qua kênh khôi phục | Challenge, tài khoản, mục đích và thế hệ mã | OTP cũ có mở thêm grant hoặc xác minh lại challenge đã hoàn tất không? |
-| Recovery code lưu sẵn | Một code trong một bộ code của tài khoản | Code đã dùng có khởi động một lần khôi phục khác không? |
-| Recovery grant | Một quyền cho tập hành động và flow cụ thể | Sau khi hoàn tất, grant có tiếp tục thêm credential hoặc tạo grant con không? |
-| Challenge đăng ký passkey | Một ceremony, tài khoản và ngữ cảnh xác minh | Có nhận lại phản hồi của ceremony cũ cho lần đăng ký mới không? |
-| Recovery session | Phiên giới hạn quyền và vòng đời của flow | Phiên đã hoàn tất có còn gọi được endpoint đặc quyền không? |
-| Lệnh trong queue | Một operation đã được chấp nhận | Event giao lại có gây thêm một thay đổi nghiệp vụ không? |
+| Object | Unit to track | Test questions |
+|---|---|---|
+| Email reset token | One token belonging to one request and account | After a successful redemption, can the token change the password again? |
+| OTP sent via recovery channel | Challenge, account, purpose, and code generation | Can an old OTP open an extra grant or re-verify a completed challenge? |
+| Stored recovery code | One code within an account's code set | Can a used code initiate another recovery? |
+| Recovery grant | One authority for a specific action set and flow | After completion, can the grant keep adding credentials or spawning child grants? |
+| Passkey registration challenge | One ceremony, account, and verification context | Can an old ceremony response be accepted for a new registration? |
+| Recovery session | Scoped session and flow lifecycle | Can a completed session still invoke privileged endpoints? |
+| Queued command | One accepted operation | Does redelivering an event cause an extra business mutation? |
 
-Ở bước nhập mật khẩu mới, lỗi policy hoặc lỗi nhập lại không khớp có thể được phép sửa và gửi lại trước khi quyền bị tiêu thụ. Đây là một lựa chọn contract. Cần phân biệt request chưa đạt điều kiện với request đã hoàn tất thay đổi credential.
+At the new-password entry step, a policy error or mismatch in confirmation input may be allowed to be corrected and resubmitted before authority is consumed. That is a contract choice. Distinguish requests that did not yet meet conditions from requests that already completed the credential change.
 
-Nếu sản phẩm chỉ cho phép một grant từ một lần xác minh OTP, việc tạo hai grant sau hai lần gửi cùng OTP là lỗi ngay cả khi mỗi grant sau đó chỉ dùng một lần. Quyền đã bị nhân đôi ở bước trao đổi.
+If the product allows only one grant from a single OTP verification, creating two grants after submitting the same OTP twice is a bug even if each resulting grant is single-use. Authority was duplicated at the exchange step.
 
-## 3. Định nghĩa oracle bằng trạng thái nghiệp vụ
+## 3. Define the oracle using business state
 
-**Oracle** là cách xác định kết quả kiểm thử đúng hay sai. Với replay, HTTP status đơn lẻ thường không đủ.
+An **oracle** is how a test determines pass or fail. For replay, a single HTTP status is usually insufficient.
 
-Cho một bằng chứng `P` đã đủ điều kiện thực hiện một thay đổi cuối cùng, đặt:
+Given evidence `P` eligible to perform one final change, define:
 
 ```text
-U(P) = số lần quyền từ P được chấp nhận cho thao tác cuối
-M(P) = số thay đổi credential được commit từ quyền đó
-G(P) = số quyền khôi phục mới được cấp từ lần trao đổi P
+U(P) = number of times authority from P is accepted for the final operation
+M(P) = number of credential mutations committed from that authority
+G(P) = number of new recovery authorities issued from exchanging P
 ```
 
-Một contract minh họa yêu cầu `U(P) <= 1` và `M(P) <= 1`. Nếu `P` dùng để đổi lấy đúng một grant thì `G(P) <= 1`. Từng đại lượng phải đo ở đúng tầng, không suy từ số dòng access log.
+An illustrative contract requires `U(P) <= 1` and `M(P) <= 1`. If `P` is exchanged for exactly one grant, then `G(P) <= 1`. Each quantity must be measured at the proper layer, not inferred from access log line counts.
 
-| Tín hiệu quan sát | Có thể kết luận | Chưa thể kết luận |
-| --- | --- | --- |
-| Request thứ hai nhận 400 | Có phản hồi lỗi công khai | Credential không bị thay đổi trước khi trả lỗi |
-| Hai request cùng nhận 200 | Contract công khai trả thành công hai lần | Có hai mutation; một response có thể là biên nhận cũ |
-| Chỉ một password hash hiện tại | Có một giá trị cuối cùng | Có thể đã bị ghi đè nhiều lần trước khi lấy snapshot |
-| Credential version tăng một lần, một operation commit | Có bằng chứng một mutation trong fixture | Mọi đường API khác đều chống replay |
-| Có nhiều event audit | Có nhiều quan sát hoặc lần thử | Có nhiều lần thay đổi credential |
-| Queue giao event hai lần | Có duplicate delivery | Consumer đã áp dụng hai tác động nghiệp vụ |
+| Observed signal | What can be concluded | What cannot yet be concluded |
+|---|---|---|
+| Second request receives 400 | Public error response occurred | Credential was not mutated before returning the error |
+| Both requests receive 200 | Public contract returned success twice | Two mutations occurred; one response may be a prior receipt |
+| Only one current password hash | One final value exists | It could have been overwritten multiple times before snapshotting |
+| Credential version increments once, one operation committed | Evidence of one mutation in the fixture | All other API paths are replay-resistant |
+| Multiple audit events exist | Multiple observations or attempts occurred | Multiple credential changes occurred |
+| Queue delivers event twice | Duplicate delivery occurred | Consumer applied two business effects |
 
-Ở fixture không có hoạt động cạnh tranh khác, có thể dùng tổ hợp credential version, operation ID, grant state và số mutation đã commit. Với môi trường dùng chung, cần lọc theo account và operation của test; bộ đếm toàn hệ thống không có giá trị chứng minh.
+In a fixture free of competing activity, you can use a combination of credential version, operation ID, grant state, and committed mutation count. In a shared environment, filter by the test's account and operation; system-wide counters prove nothing.
 
-Audit nên phân biệt `recovery_attempted`, `recovery_committed` và `recovery_replay_rejected`. Nhiều lần thử bị từ chối có thể tạo nhiều audit event hợp lệ. Tiêu chí single-use nằm ở quyền và tác động nghiệp vụ.
+Auditing should distinguish `recovery_attempted`, `recovery_committed`, and `recovery_replay_rejected`. Multiple rejected attempts may legitimately emit multiple audit events. The single-use criterion rests on authority and business impact.
 
-## 4. Chuẩn bị fixture và bằng chứng kiểm thử
+## 4. Prepare fixtures and test evidence
 
-Mỗi kịch bản dùng tài khoản tổng hợp riêng hoặc được reset rõ ràng. Cần biết trước credential đang có, flow đang mở, thời hạn bằng chứng và epoch bảo mật của tài khoản.
+Each scenario uses a dedicated synthetic account or is explicitly reset. Existing credentials, open flows, evidence expirations, and the account's security epoch must be known beforehand.
 
-Một fixture tối thiểu gồm:
+A minimal fixture includes:
 
-- Tài khoản `account-A` ở tenant A, cùng một tài khoản đối chiếu ở tenant B.
-- Mail sink hoặc SMS sandbox để lấy đúng bằng chứng do test tạo.
-- Hai credential mới hợp lệ, gọi bằng alias `candidate-A` và `candidate-B` trong báo cáo.
-- Một cách đọc trạng thái đã commit qua giao diện quan sát nội bộ được phân quyền.
-- Đồng hồ có thể điều khiển trong test thời gian, cùng khả năng định tuyến tới nhiều instance trong test phân tán.
+- `account-A` in tenant A, plus a reference account in tenant B.
+- Mail sink or SMS sandbox to retrieve the exact evidence generated by the test.
+- Two valid new credentials, referred to by aliases `candidate-A` and `candidate-B` in reports.
+- A way to read committed state via an access-controlled internal observation interface.
+- A controllable clock for time tests, plus routing capability to multiple instances for distributed tests.
 
-Không ghi token thô, OTP, recovery code, mật khẩu hoặc cookie vào báo cáo. Dùng grant ID nội bộ, operation ID hoặc nhãn fixture để liên kết bằng chứng. Nếu cần fingerprint cho bearer token ngẫu nhiên đủ entropy, có thể dùng HMAC dành cho quan sát; tránh fingerprint công khai từ mã ngắn dễ vét cạn. Secret dùng khi chạy test nằm trong kho tạm được kiểm soát.
+Do not record raw tokens, OTPs, recovery codes, passwords, or cookies in reports. Use internal grant IDs, operation IDs, or fixture labels to correlate evidence. If a fingerprint is needed for high-entropy random bearer tokens, use an HMAC dedicated to observability; avoid public fingerprints of short easily brute-forced codes. Secrets used during test runs stay in a controlled temporary store.
 
-Snapshot trước và sau nên có cấu trúc như sau:
+Before and after snapshots should follow a structure like:
 
 ```text
 account_ref: fixture-account-A
@@ -101,34 +101,34 @@ new_authenticator_count: 0
 operation_ref: fixture-operation-42
 ```
 
-Các số là dữ liệu minh họa. Không mặc định mọi sản phẩm có field này; test adapter có thể lấy bằng chứng tương đương từ bảng nghiệp vụ hoặc API kiểm thử. Endpoint quan sát chỉ phục vụ môi trường kiểm thử, không được tạo thành API công khai tiết lộ trạng thái tài khoản.
+Numbers are illustrative data. Do not assume every product has these exact fields; test adapters may pull equivalent evidence from business tables or test APIs. Observation endpoints exist solely for test environments and must not become public APIs exposing account state.
 
-## 5. Ma trận kiểm thử replay
+## 5. Replay test matrix
 
-| ID | Kịch bản | Điều cần chứng minh |
-| --- | --- | --- |
-| R01 | Redeem hợp lệ rồi gửi lại nguyên request | Không có mutation hoặc quyền mới lần hai |
-| R02 | Dùng lại token với credential đích khác | Credential từ lần đầu không bị ghi đè |
-| R03 | Hai request đồng thời dùng một grant | Tối đa một thay đổi commit |
-| R04 | Redeem trên instance A, replay qua instance B | Trạng thái tiêu thụ có hiệu lực liên instance |
-| R05 | Restart instance rồi replay bằng chứng đã dùng | Quyền đã tiêu thụ không sống lại do mất cache |
-| R06 | Dùng OTP đã xác minh để đổi thêm grant | Không nhân đôi quyền từ cùng challenge |
-| R07 | Dùng recovery code đã dùng trong flow khác | Code không mở thêm lần khôi phục |
-| R08 | Dùng grant của account hoặc tenant khác | Không có thay đổi ngoài principal và tenant đã ràng buộc |
-| R09 | Dùng bằng chứng ở endpoint có mục đích khác | Quyền reset mật khẩu không biến thành quyền gỡ MFA |
-| R10 | Resend hoặc phát hành thế hệ bằng chứng mới | Bằng chứng cũ xử lý đúng policy được công bố |
-| R11 | Replay sau cancel, revoke hoặc thay đổi epoch | Quyền cũ không được tái chấp nhận |
-| R12 | Timeout sau commit, client retry | Có thể trả biên nhận cũ, không commit lần hai |
-| R13 | Cùng idempotency key nhưng payload khác | Không áp dụng payload mới dưới operation cũ |
-| R14 | Hết hạn trước thời điểm chấp nhận quyền | Không thay đổi credential bằng bằng chứng quá hạn |
-| R15 | Lỗi và rollback giữa consume với mutation | Không xuất hiện trạng thái commit nửa chừng |
-| R16 | Duplicate event hoặc callback sau hoàn tất | Không mở lại flow hay lặp tác động nghiệp vụ |
+| ID | Scenario | What must be proven |
+|---|---|---|
+| R01 | Valid redemption then resend exact request | No second mutation or new authority |
+| R02 | Reuse token with a different target credential | Credential from first run is not overwritten |
+| R03 | Two concurrent requests using one grant | At most one change commits |
+| R04 | Redeem on instance A, replay via instance B | Consumption state holds across instances |
+| R05 | Restart instance then replay spent evidence | Consumed authority does not revive from cache loss |
+| R06 | Use already verified OTP to exchange extra grant | Authority is not duplicated from same challenge |
+| R07 | Use spent recovery code in another flow | Code does not open another recovery |
+| R08 | Use another account's or tenant's grant | No change outside the bound principal and tenant |
+| R09 | Use evidence at an endpoint with a different purpose | Password reset authority cannot remove MFA |
+| R10 | Resend or issue new evidence generation | Old evidence follows published policy |
+| R11 | Replay after cancel, revoke, or epoch change | Old authority is not re-accepted |
+| R12 | Timeout after commit, client retries | May return prior receipt, no second commit |
+| R13 | Same idempotency key with different payload | New payload is not applied under old operation |
+| R14 | Expired before authority acceptance time | Credential is not changed with expired evidence |
+| R15 | Failure and rollback between consume and mutation | No half-committed state appears |
+| R16 | Duplicate event or callback after completion | Flow does not reopen or repeat business effect |
 
-Thời hạn, resend và revoke là những điều kiện liên quan tới freshness. Không gọi chúng là một bài test duy nhất: một token chưa hết hạn nhưng đã dùng cần bị chặn vì single-use; một token chưa dùng nhưng hết hạn cần bị chặn vì thời gian.
+Expiration, resend, and revocation are freshness-related conditions. Do not lump them into a single test: an unexpired but already spent token must be blocked for single-use; an unused but expired token must be blocked for expiration.
 
-## 6. Kiểm thử tuần tự với payload thay đổi
+## 6. Sequential testing with changed payload
 
-Giả sử contract minh họa hoàn tất khôi phục bằng `POST /api/recovery/complete` và không hỗ trợ trả biên nhận qua idempotency key.
+Assume the illustrative contract completes recovery via `POST /api/recovery/complete` and does not support returning receipts via an idempotency key.
 
 ```http
 POST /api/recovery/complete HTTP/1.1
@@ -138,9 +138,9 @@ Content-Type: application/json
 {"grant":"<fresh-fixture-grant>","newPassword":"<candidate-A-from-secret-store>"}
 ```
 
-Sau lần gọi đầu, chờ tới khi thao tác thực sự được commit. Ghi nhận operation ID, credential version và trạng thái grant. Nếu API trả 202, cần theo dõi operation tới trạng thái cuối bằng cơ chế quan sát của test; việc được tiếp nhận chưa đồng nghĩa đã hoàn thành.
+After the first call, wait until the operation actually commits. Record the operation ID, credential version, and grant state. If the API returns 202, track the operation to its terminal state using test observation mechanisms; acceptance does not equal completion.
 
-Gửi lại request đầu, sau đó gửi một request dùng **cùng grant** nhưng thay mật khẩu bằng `candidate-B`.
+Resend the first request, then send a request using the **same grant** while substituting the password with `candidate-B`.
 
 ```http
 POST /api/recovery/complete HTTP/1.1
@@ -150,75 +150,75 @@ Content-Type: application/json
 {"grant":"<same-fixture-grant>","newPassword":"<candidate-B-from-secret-store>"}
 ```
 
-Kỳ vọng của contract này là hai lần sau đều không làm thay đổi credential. Chúng có thể nhận mã lỗi công khai chung, không cần tiết lộ chính xác grant đã dùng hay chưa tồn tại. Mã HTTP cụ thể do sản phẩm chọn.
+This contract expects both subsequent attempts to leave credentials unchanged. They may receive a generic public error code without revealing specifically whether the grant was spent or never existed. Specific HTTP codes are chosen by the product.
 
-Đối chiếu version và mutation journal. Nếu được phép trong fixture, kiểm tra qua verifier kiểm thử rằng credential hiện tại vẫn là `candidate-A`; thực hiện riêng kiểm tra `candidate-B` không được chấp nhận. Các thao tác thử đăng nhập có thể làm tăng bộ đếm thất bại hoặc kích hoạt lockout, nên phải kiểm soát chúng để không gây nhiễu.
+Compare versions and the mutation journal. If permitted in the fixture, verify via the test verifier that the current credential remains `candidate-A`; separately verify `candidate-B` is not accepted. Login checks can increment failure counters or trigger lockout, so control them to avoid interference.
 
-Một lỗi quan trọng là server đổi mật khẩu trước, rồi mới phát hiện token đã dùng và trả 400. Test chỉ assert 400 sẽ bỏ lọt việc chiếm lại tài khoản. Vì vậy, snapshot sau replay là một phần bắt buộc của oracle.
+A critical bug occurs when the server updates the password first, then discovers the token was already used and returns 400. A test asserting only 400 would miss the account re-takeover. Therefore, a post-replay snapshot is a mandatory part of the oracle.
 
-## 7. Replay qua bước trao đổi và ranh giới quyền
+## 7. Replay across exchange steps and authority boundaries
 
-### OTP đổi lấy recovery grant
+### OTP exchanged for a recovery grant
 
-Chuỗi kiểm thử minh họa:
+Illustrative test sequence:
 
-1. Tạo challenge `C1` cho tài khoản A và lấy OTP từ sandbox.
-2. Xác minh OTP để nhận grant `G1`.
-3. Gửi lại OTP cùng `C1` để thử nhận `G2`.
-4. Lặp lại ở một flow khác, một instance khác và một recovery session khác theo contract.
-5. Đếm số grant mới thực sự được cấp, không chỉ so response body.
+1. Create challenge `C1` for account A and fetch the OTP from the sandbox.
+2. Verify the OTP to obtain grant `G1`.
+3. Resubmit the OTP with `C1` to attempt obtaining `G2`.
+4. Repeat in another flow, on another instance, and in another recovery session per contract.
+5. Count the actual new grants issued, not just compare response bodies.
 
-Nếu contract cho retry bằng biên nhận, lần sau có thể trả cùng tham chiếu kết quả đã có theo quyền truy xuất phù hợp. Nó không được biến một bằng chứng đã tiêu thụ thành một nguồn cấp grant mới không giới hạn.
+If the contract permits retries via receipts, subsequent attempts may return the existing result reference under appropriate retrieval authorization. It must not turn consumed evidence into an unlimited source of new grants.
 
-Với mã ngắn, cùng chuỗi số có thể xuất hiện ở hai challenge độc lập. Không thiết kế oracle theo quy tắc toàn hệ thống rằng “chuỗi 123456 chỉ được dùng một lần mãi mãi”. Đơn vị theo dõi cần phản ánh tài khoản, challenge hoặc phạm vi verifier và loại bằng chứng. Với TOTP được dùng như một yếu tố trong recovery, việc chặn lặp trong thời gian còn hiệu lực phải theo phạm vi authenticator phù hợp; không reset dấu đã dùng chỉ vì client tạo một flow mới.
+For short codes, the same numeric string can appear in two independent challenges. Do not design an oracle with a system-wide rule that "the string 123456 can only ever be used once forever." The tracking unit must reflect the account, challenge or verifier scope, and evidence type. When TOTP is used as a recovery factor, blocking reuse within its validity window must follow the appropriate authenticator scope; do not clear the used mark simply because the client starts a new flow.
 
-### Account, tenant, purpose và ceremony
+### Account, tenant, purpose, and ceremony
 
-Thử thay account ID hoặc tenant ID trong request mà giữ nguyên grant. Server phải lấy hoặc đối chiếu principal với quyền đã cấp; field account do client gửi không thể mở rộng quyền của grant.
+Try changing the account ID or tenant ID in the request while keeping the grant unchanged. The server must resolve or match the principal against the granted authority; client-supplied account fields cannot broaden a grant's scope.
 
-Tương tự, một grant chỉ cho đặt lại mật khẩu không được tự dùng ở endpoint xóa MFA, thay recovery address hoặc thêm passkey. Nếu sản phẩm có grant bao phủ nhiều hành động, cần định nghĩa rõ hành động nào, số lần nào và thời điểm kết thúc; không mặc định tất cả grant có cùng phạm vi.
+Similarly, a password-reset-only grant must not work at endpoints for removing MFA, changing a recovery address, or adding a passkey. If a product has grants covering multiple actions, clearly define which actions, how many times, and when they end; do not assume all grants share the same scope.
 
-Với passkey, phát lại phản hồi đăng ký cũ vào ceremony mới phải được kiểm tra theo challenge và tài khoản của ceremony, cùng các điều kiện xác minh WebAuthn tương ứng. Không dùng riêng sự thay đổi của signature counter làm oracle cho tính mới của ceremony. Kiểm thử phải phân biệt replay phản hồi giao thức với việc người dùng chủ ý thực hiện một lần đăng ký mới có challenge mới và đủ quyền.
+For passkeys, replaying an old registration response into a new ceremony must be checked against the ceremony's challenge and account, along with corresponding WebAuthn verification checks. Do not use signature counter changes alone as the oracle for ceremony freshness. Tests must distinguish replaying a protocol response from a user intentionally performing a new registration with a fresh challenge and sufficient authorization.
 
-[WebAuthn Level 2, Registering a New Credential](https://www.w3.org/TR/webauthn-2/#sctn-registering-a-new-credential) mô tả việc đối chiếu challenge trong client data với challenge của lần đăng ký. Khi áp dụng vào recovery, test cần kiểm tra cả việc hoàn tất ceremony cũ lẫn việc cố đưa phản hồi đó sang ceremony khác.
+[WebAuthn Level 2, Registering a New Credential](https://www.w3.org/TR/webauthn-2/#sctn-registering-a-new-credential) describes matching the challenge in client data against the registration's challenge. When applied to recovery, tests must cover both completing an old ceremony and trying to inject that response into a different ceremony.
 
-## 8. Hai request đồng thời: kiểm tra điểm quyết định quyền
+## 8. Two concurrent requests: testing the authorization decision point
 
-Một lỗi thường gặp xuất hiện khi server đọc trạng thái trước rồi cập nhật ở một bước độc lập:
+A common bug appears when the server reads state first and updates it in a separate step:
 
 ```text
-Instance A: đọc grant ACTIVE
-Instance B: đọc grant ACTIVE
-Instance A: đổi credential thành candidate-A
-Instance B: đổi credential thành candidate-B
-Instance A: đánh dấu grant USED
-Instance B: đánh dấu grant USED
+Instance A: reads grant ACTIVE
+Instance B: reads grant ACTIVE
+Instance A: changes credential to candidate-A
+Instance B: changes credential to candidate-B
+Instance A: marks grant USED
+Instance B: marks grant USED
 ```
 
-Trạng thái cuối vẫn là `USED`, nhưng có hai thay đổi. Gắn annotation transaction lên một method chưa tự chứng minh rằng chuỗi trên bị ngăn; cần biết điều kiện cập nhật, khóa, mức cô lập và các thao tác có thực sự nằm trong cùng transaction hay không.
+The final state is still `USED`, yet two mutations occurred. Adding a transaction annotation to a method does not automatically prove the sequence above is prevented; you must know the update predicates, locks, isolation levels, and whether operations actually execute inside the same transaction.
 
-Kiểm thử cạnh tranh nên tạo hai request dùng cùng grant và hai credential đích khác nhau. Cho chúng chờ tại barrier rồi thả gần đồng thời. Dùng hai kết nối độc lập; nếu client hoặc gateway tuần tự hóa toàn bộ request thì test chưa tạo được điều kiện cần kiểm tra.
+Concurrency tests should send two requests using the same grant and two distinct target credentials. Hold them at a barrier and release them nearly simultaneously. Use two independent connections; if the client or gateway serializes all requests, the test has not created the condition under test.
 
-Một barrier ở phía client chỉ làm request xuất phát gần nhau, không bảo đảm hai transaction chồng lấn ở điểm quyết định. Trong test tích hợp có kiểm soát, có thể thêm hook để tạm dừng cả hai tại bước phù hợp, quan sát transaction hoặc dùng công cụ điều phối độ trễ. Hook phải thuộc hạ tầng kiểm thử, không tạo đường bỏ qua xác minh trong sản phẩm.
+A client-side barrier only starts requests close together; it does not guarantee two transactions overlap at the decision point. In controlled integration tests, hooks can pause both at the appropriate step, inspect transactions, or use delay coordination tools. Hooks must live in test infrastructure and never create a verification bypass in production.
 
-Kỳ vọng là một mutation commit và các request khác không tạo quyền mới. Nếu một request nhận lỗi transport hoặc bị rate limit trước khi tới điểm quyết định, chưa được tính đó là bằng chứng rằng cơ chế consume chịu được race. Cần ghi rõ request nào thực sự tới backend và kiểm tra trạng thái cuối sau khi mọi thao tác đã kết thúc.
+The expectation is one committed mutation while the other request creates no new authority. If one request fails with a transport error or gets rate-limited before reaching the decision point, that does not count as proof that consumption withstands races. Record which requests actually reached the backend and check final state after all operations complete.
 
-### Mô hình giao dịch để định hướng oracle
+### Transaction model to guide the oracle
 
-Ví dụ sau mô tả một thiết kế mà grant và credential nằm trong cùng cơ sở dữ liệu. Nó dùng account lock để phối hợp các thay đổi epoch và consume có điều kiện để quyết định quyền. Đây là SQL khái niệm, cần triển khai theo database thực tế.
+The following example describes a design where grants and credentials reside in the same database. It uses an account lock to coordinate epoch changes and conditional consumption to decide authority. This is conceptual SQL to be adapted to the real database.
 
 ```sql
 BEGIN;
 
--- Principal được resolve từ grant ở phía server, không tin account từ client.
+-- Principal is resolved server-side from the grant; never trust client account input.
 SELECT security_epoch
 FROM account
 WHERE tenant_id = :resolved_tenant
   AND account_id = :resolved_account
 FOR UPDATE;
 
--- Sau khi lấy khóa, đọc thời gian từ nguồn thời gian có thẩm quyền.
--- :locked_epoch là epoch vừa đọc; :authorization_time không do client gửi.
+-- After acquiring the lock, read time from an authoritative clock.
+-- :locked_epoch is the epoch just read; :authorization_time is not client-supplied.
 UPDATE recovery_grant
 SET state = 'USED',
     used_at = :authorization_time,
@@ -231,7 +231,7 @@ WHERE tenant_id = :resolved_tenant
   AND state = 'ACTIVE'
   AND expires_at > :authorization_time;
 
--- Chỉ tiếp tục nếu affected rows = 1; nếu khác, rollback và không mutation.
+-- Proceed only if affected rows = 1; otherwise rollback with no mutation.
 UPDATE account
 SET password_hash = :prepared_password_hash,
     credential_version = credential_version + 1,
@@ -240,7 +240,7 @@ WHERE tenant_id = :resolved_tenant
   AND account_id = :resolved_account
   AND security_epoch = :locked_epoch;
 
--- Cũng yêu cầu affected rows = 1.
+-- Also require affected rows = 1.
 INSERT INTO recovery_operation(operation_id, tenant_id, account_id, state)
 VALUES (:operation_id, :resolved_tenant, :resolved_account, 'COMMITTED');
 
@@ -250,19 +250,19 @@ VALUES (:operation_id, 'RECOVERY_COMPLETED', 'PENDING');
 COMMIT;
 ```
 
-Mô hình giả định token digest định danh duy nhất grant trong phạm vi thích hợp, operation ID có ràng buộc duy nhất và outbox có ràng buộc duy nhất cho cặp operation/event kind. Password policy và việc chuẩn bị password hash thực hiện qua đường xử lý phù hợp trước đoạn khóa ngắn; không lưu mật khẩu thô vào operation hoặc outbox.
+The model assumes the token digest uniquely identifies the grant within the appropriate scope, the operation ID has a unique constraint, and the outbox has a unique constraint on the operation/event kind pair. Password policy validation and password hash preparation occur via the appropriate path before the short lock section; never store raw passwords in operations or outbox records.
 
-Thiết kế ví dụ tăng security epoch khi reset thành công, vì contract của nó vô hiệu các grant cũ cùng tài khoản. Các đường phát hành grant và thay đổi epoch phải phối hợp theo cùng quy tắc khóa hoặc kiểm tra tương đương. Nếu một đường bỏ qua quy tắc đó, chỉ kiểm tra endpoint complete không đủ.
+The example design increments the security epoch on a successful reset because its contract invalidates older grants for the same account. Grant-issuance paths and epoch-changing paths must coordinate under the same locking rules or equivalent checks. If one path skips that rule, testing only the complete endpoint is insufficient.
 
-Thời hạn trong mô hình được đánh giá tại thời điểm chấp nhận quyền có điều kiện sau khi lấy khóa. Nó không tuyên bố transaction phải commit trước `expires_at`. Nếu sản phẩm yêu cầu hạn tại thời điểm commit, cần cơ chế và test khác tương ứng. Đặc biệt, không lấy timestamp quá sớm rồi dùng lại sau một thời gian chờ khóa dài; một số database có hàm thời gian cố định theo đầu transaction, nên phải chọn nguồn thời gian đúng semantics.
+Expiration in the model is evaluated at the conditional authority-acceptance time after acquiring the lock. It does not claim the transaction must commit before `expires_at`. If a product requires validity at commit time, a different mechanism and corresponding tests are needed. In particular, do not read a timestamp too early and reuse it after a long lock wait; some databases fix time functions to transaction start, so choose a time source with the right semantics.
 
-Khi hai transaction tranh cùng grant, một transaction thắng và commit. Transaction còn lại phải thấy quyền không còn đủ điều kiện hoặc gặp xung đột được xử lý thành không có mutation. Nếu transaction thắng rollback toàn bộ, một lần thử sau có thể được chấp nhận tùy policy. Thuộc tính cần giữ là không có hai lần **commit** bằng cùng quyền, không phải request nào tới sớm hơn chắc chắn luôn thắng.
+When two transactions contend for the same grant, one wins and commits. The other transaction must see the authority is no longer eligible or hit a conflict handled without mutation. If the winning transaction rolls back completely, a later attempt may be accepted depending on policy. The invariant to preserve is no two **commits** using the same authority, not that whichever request arrived slightly earlier is guaranteed to win.
 
-Giao dịch database không bao trùm tự động mail provider, session store ngoài hoặc dịch vụ credential khác. Với kiến trúc đó, cần operation bền vững, cơ chế khôi phục và consumer có xử lý duplicate; không coi một transaction cục bộ là cam kết exactly-once xuyên mọi hệ thống.
+A database transaction does not automatically span mail providers, external session stores, or separate credential services. In such architectures, durable operations, recovery mechanisms, and duplicate-handling consumers are required; do not treat a local transaction as an exactly-once guarantee across all systems.
 
-## 9. Harness Java minh họa kiểm tra tuần tự và cạnh tranh
+## 9. Illustrative Java harness for sequential and concurrent checks
 
-Mã Java dưới đây dùng các API từ Java 17 để diễn đạt oracle. `Port` là adapter do bộ kiểm thử tích hợp cung cấp; đoạn mã chưa kết nối hay kiểm chứng một hệ thống khôi phục cụ thể. Alias credential được adapter đổi thành secret của fixture, tránh đưa secret vào mã ví dụ.
+The Java code below uses Java 17 APIs to express the oracle. `Port` is an adapter supplied by the integration test suite; the snippet is not wired to or verifying a concrete recovery system. Credential aliases are mapped to fixture secrets by the adapter to avoid placing secrets in example code.
 
 ```java
 import java.util.List;
@@ -358,129 +358,129 @@ final class RecoveryReplayChecks {
 }
 ```
 
-Contract của adapter cho phép `redeem` trả `Reply` với cả kết quả chấp nhận lẫn bị từ chối; lỗi transport ném exception, không tự coi là replay bị chặn. `awaitSettled` có timeout hữu hạn, biết response nào không tạo operation và chỉ trả khi các operation được tạo đã có kết quả cuối. Nó không được chỉ chờ HTTP response hoặc ngủ một khoảng cố định rồi đoán công việc đã xong.
+The adapter contract allows `redeem` to return a `Reply` for both accepted and rejected outcomes; transport errors throw exceptions rather than automatically counting as blocked replays. `awaitSettled` has a finite timeout, knows which responses created no operation, and returns only once created operations have terminal states. It must not merely wait for the HTTP response or sleep a fixed duration and guess work is finished.
 
-`snapshot` phải đọc trạng thái đã commit từ nguồn có thẩm quyền, cho cùng fixture và đúng grant. Việc xác định alias credential dựa trên verifier kiểm thử hoặc cách kiểm tra được kiểm soát, không so password hash ngẫu nhiên theo byte và không cần lưu mật khẩu thô trong bảng quan sát.
+`snapshot` must read committed state from an authoritative source for the exact fixture and grant. Determining the credential alias relies on a test verifier or controlled check rather than comparing salted password hashes byte-by-byte, and avoids storing raw passwords in observation tables.
 
-Hai phương thức minh họa contract password reset hoàn tất trực tiếp và không hỗ trợ idempotency receipt. Chúng chưa kiểm tra số grant mới, MFA, passkey, cookie, queue consumer hay mạng nhiều instance. Cần bổ sung oracle tương ứng cho từng loại tài sản. Một lần harness thành công cũng không chứng minh mọi lịch xen kẽ transaction đều an toàn; bằng chứng kiểm thử cần đi cùng cơ chế cập nhật nguyên tử và kiểm tra đúng đường triển khai.
+The two methods illustrate a password-reset contract that completes directly and does not support idempotency receipts. They do not yet check new grant counts, MFA, passkeys, cookies, queue consumers, or multi-instance networking. Add corresponding oracles for each asset type. A single passing harness run also does not prove every transaction interleaving is safe; test evidence must be paired with atomic update mechanisms and checks on the real deployment path.
 
-## 10. Retry hợp lệ và idempotency sau khi mất response
+## 10. Legitimate retries and idempotency after response loss
 
-Xét trường hợp server đã commit nhưng response bị đứt trước khi tới client. Nếu client gửi lại một thao tác y hệt, có hai contract thường gặp:
+Consider when the server committed but the response dropped before reaching the client. If the client resends an identical operation, two contracts are common:
 
-| Contract | Hành vi khi gửi lại | Yêu cầu trạng thái |
-| --- | --- | --- |
-| Redeem chỉ một lần, không có biên nhận retry | Trả kết quả từ chối hoặc hướng dẫn kiểm tra kết quả | Không có mutation lần hai |
-| Operation có idempotency | Trả cùng tham chiếu kết quả trong phạm vi được phép | Không tạo operation hoặc quyền mới |
+| Contract | Resend behavior | State requirement |
+|---|---|---|
+| Single-use redeem without retry receipt | Returns rejection or instructions to check status | No second mutation |
+| Idempotent operation | Returns the same result reference within allowed scope | No new operation or authority created |
 
-Không chốt FAIL chỉ vì nhận hai response thành công khi contract thứ hai được triển khai đúng. Cần xác minh operation ID giống nhau và số mutation không tăng.
+Do not mark FAIL simply for receiving two success responses when the second contract is properly implemented. Verify that the operation ID matches and the mutation count did not increase.
 
-Một idempotency key phải được ràng buộc với ngữ cảnh đủ chặt: tenant, principal được phép, mục đích, grant hoặc flow, cùng fingerprint của nội dung nghiệp vụ. Key do client gửi không phải bằng chứng xác minh danh tính. Không cho một người gọi bất kỳ lấy kết quả hoặc bí mật của người khác chỉ vì biết key.
+An idempotency key must be bound to a tight enough context: tenant, authorized principal, purpose, grant or flow, and a fingerprint of the business content. A client-sent key is not proof of identity. Never let an arbitrary caller retrieve another user's result or secrets merely by knowing the key.
 
-Ma trận bổ sung cho endpoint hỗ trợ idempotency:
+Additional matrix for endpoints supporting idempotency:
 
-| Thử lại | Kỳ vọng minh họa |
-| --- | --- |
-| Cùng key, cùng grant và cùng payload sau commit | Cùng operation hoặc receipt, không mutation thêm |
-| Cùng key, đổi credential đích | Báo xung đột theo contract, không thay credential |
-| Cùng key, đổi tenant hoặc principal | Không tái dùng quyền hoặc lộ receipt chéo phạm vi |
-| Key mới, grant đã dùng | Grant vẫn bị chặn; đổi key không khôi phục quyền |
-| Không có key, grant đã dùng | Không phát sinh quyền mới |
-| Cache receipt bị hết hạn | Grant vẫn đã dùng, không thực thi lại operation |
-| Cùng key được gửi đồng thời trước commit | Một operation được quyết định bền vững, request còn lại chờ hoặc nhận trạng thái đang xử lý |
+| Retry | Illustrative expectation |
+|---|---|
+| Same key, same grant, and same payload after commit | Same operation or receipt, no extra mutation |
+| Same key, changed target credential | Report conflict per contract, do not change credential |
+| Same key, changed tenant or principal | Do not reuse authority or leak receipt across scopes |
+| New key, spent grant | Grant remains blocked; changing key does not restore authority |
+| Missing key, spent grant | No new authority arises |
+| Receipt cache expired | Grant remains spent, operation does not re-execute |
+| Same key sent concurrently before commit | One operation decides durably; the other waits or receives in-progress status |
 
-Fingerprint phải phản ánh các field có tác động nghiệp vụ sau khi chuẩn hóa theo contract. Khi nội dung liên quan tới secret, không lưu request body có mật khẩu thô để làm cache idempotency; chọn cách ràng buộc an toàn, chẳng hạn HMAC có quản lý khóa và thời gian lưu phù hợp. Việc trả receipt cũng không được vô tình tạo một full session mới sau mỗi lần retry.
+The fingerprint must cover business-impacting fields after canonicalization per contract. When content involves secrets, do not store raw-password request bodies as an idempotency cache; choose a safe binding such as a key-managed HMAC with an appropriate retention window. Returning a receipt must also not accidentally mint a fresh full session on each retry.
 
-Để kiểm thử mất response, đặt fault sau commit và trước khi trả kết quả trong môi trường test. Sau đó gửi lại cùng key, đồng thời thử key mới và payload khác. Nếu fault thực ra xảy ra trước commit, đó là test rollback, chưa bao phủ tình huống kết quả đã commit nhưng client không biết.
+To test response loss, inject a fault after commit and before returning the response in the test environment. Then resend with the same key, while also testing a new key and altered payload. If the fault actually triggers before commit, that tests rollback and does not cover the committed-but-unknown-to-client scenario.
 
-## 11. Hết hạn, phát hành lại và vô hiệu bằng chứng cũ
+## 11. Expiration, re-issuance, and invalidating old evidence
 
-### Kiểm tra ranh giới thời gian
+### Testing time boundaries
 
-Giả sử contract cho phép consume khi `authorizationTime < expiresAt`. Với đồng hồ kiểm thử, tạo các fixture độc lập cho từng trường hợp:
+Suppose the contract allows consumption when `authorizationTime < expiresAt`. Using a test clock, create independent fixtures for each case:
 
-| Thời điểm consume | Kỳ vọng theo contract minh họa |
-| --- | --- |
-| Trước hạn một đơn vị chính xác mà hệ thống hỗ trợ | Có thể chấp nhận nếu mọi điều kiện khác hợp lệ |
-| Bằng đúng thời điểm hết hạn | Bị từ chối |
-| Sau hạn | Bị từ chối |
-| Request tới sớm nhưng chờ khóa tới sau hạn | Bị từ chối nếu consume mới là thời điểm quyết định |
-| Đã consume và commit, retry khi token vẫn chưa hết hạn | Không có quyền thực thi mới |
-| Đã consume, xóa cache receipt rồi replay | Không có quyền thực thi mới |
+| Consumption time | Expectation under illustrative contract |
+|---|---|
+| One supported precision unit before expiration | Acceptable if all other conditions hold |
+| Equal to exact expiration timestamp | Rejected |
+| After expiration | Rejected |
+| Request arrived early but waited on lock past expiration | Rejected if consumption is the decision point |
+| Already consumed and committed, retried before token expires | No new execution authority |
+| Already consumed, receipt cache cleared, then replayed | No new execution authority |
 
-Không dùng cùng một grant cho cả test trước hạn và đúng hạn rồi kết luận nhánh đúng hạn hoạt động: grant đã bị tiêu thụ trước đó, nên việc bị từ chối có thể chỉ chứng minh single-use. Cũng không dùng thời gian phía client làm oracle cho đồng hồ server.
+Do not reuse the same grant for both before-expiration and at-expiration tests and conclude the at-expiration branch works: the grant was already consumed earlier, so rejection might only reflect single-use. Also avoid using client-side time as an oracle for the server clock.
 
-Ưu tiên clock có thể điều khiển hoặc adapter thời gian trong test tích hợp. Khi phải chạy qua môi trường nhiều service, ghi rõ nguồn thời gian và độ chính xác lưu trữ. Việc ngủ đúng một số mili giây ở client dễ làm test chập chờn, nhất là khi request còn chờ queue hoặc transaction lock.
+Prefer a controllable clock or time adapter in integration tests. When running across multiple services, record the time source and storage precision. Sleeping a specific number of milliseconds on the client makes tests flaky, especially when requests wait in queues or on transaction locks.
 
-### Resend không có một policy duy nhất
+### Resend has no single universal policy
 
-Một hệ thống có thể quy định phát hành token mới lập tức vô hiệu token cũ; hệ thống khác cho nhiều yêu cầu cùng tồn tại trước khi có một lần recovery thành công. Kiểm thử cần ghi policy nào đang áp dụng.
+One system may specify that issuing a new token immediately invalidates the old token; another allows multiple requests to coexist until one recovery succeeds. Testing must record which policy applies.
 
-Nếu chỉ thế hệ mới nhất hợp lệ, tạo `T1`, phát hành `T2`, rồi thử `T1` trước và sau khi dùng `T2`. Nếu cho nhiều token cùng tồn tại, cần kiểm tra token nào còn hợp lệ và trạng thái nào làm kết thúc tất cả quyền đang chờ theo contract. Không tự coi việc phát hành hai token độc lập là replay của cùng một token.
+If only the latest generation is valid, create `T1`, issue `T2`, then try `T1` before and after using `T2`. If multiple tokens may coexist, verify which tokens remain valid and which state terminates all pending authorities per contract. Do not treat issuing two independent tokens as replaying the same token.
 
-Trong mô hình epoch của bài, một lần khôi phục hoàn tất làm các grant phát hành ở epoch cũ không còn được chấp nhận. Test nên giữ một token chưa dùng cùng epoch, hoàn tất bằng token khác, rồi thử token giữ lại. Đây là cách phát hiện đường xác minh vẫn chỉ kiểm chữ ký hoặc TTL mà bỏ qua trạng thái tài khoản hiện tại.
+In this lesson's epoch model, a completed recovery makes grants issued in earlier epochs no longer acceptable. Tests should hold back an unused token from the same epoch, complete recovery using another token, and then try the held-back token. This catches verification paths that check only signatures or TTL while ignoring current account state.
 
-Tương tự, cancel flow, thu hồi recovery session, thay đổi yếu tố bảo mật hoặc xử lý nghi ngờ chiếm đoạt có thể làm quyền cũ mất hiệu lực. Chỉ đưa từng sự kiện vào kỳ vọng khi policy của sản phẩm xác định rõ tác động. Việc đổi recovery address không được ngầm chuyển token cũ sang địa chỉ hoặc principal mới.
+Similarly, canceling a flow, revoking a recovery session, changing security factors, or handling suspected compromise may invalidate older authority. Include each event in expectations only when the product's policy specifies its effect. Changing a recovery address must not implicitly transfer old tokens to the new address or principal.
 
-## 12. Replay trên nhiều instance và sau restart
+## 12. Replay across multiple instances and after restarts
 
-Một cấu trúc `Set` hoặc map trong bộ nhớ có thể chặn replay ở một process nhưng không giữ được quyết định giữa các process hay sau restart. Test triển khai cần kiểm tra đường phục vụ thật thay vì chỉ unit test một object.
+An in-memory `Set` or map may block replay within a single process, yet fails to preserve decisions across processes or restarts. Deployment tests must exercise the real serving path rather than unit-testing a single object.
 
-| Tình huống | Cách tạo điều kiện trong môi trường test | Bằng chứng cần lấy |
-| --- | --- | --- |
-| A thành công, B nhận replay | Định tuyến có kiểm soát tới hai instance | Một grant consume, một mutation toàn cụm |
-| Hai instance tranh cùng lúc | Hai kết nối tới A và B, phối hợp điểm chờ | Không có hai operation commit |
-| Restart sau thành công | Restart instance kiểm thử, dùng lại token cũ | Trạng thái bền vững vẫn chặn quyền cũ |
-| Cache bị evict hoặc TTL cache hết | Làm mất riêng cache kiểm thử | Cache miss không được hiểu thành token chưa dùng |
-| Replica đọc chậm | Mô phỏng lag, giữ đường quyết định cập nhật thật | Quyết định cuối không dựa riêng vào bản ACTIVE cũ |
-| Chuyển vai trò kho dữ liệu | Chạy kịch bản failover cô lập nếu hệ thống hỗ trợ | Quyết định consume đã được xác nhận không sống lại ngoài cam kết lưu bền |
-| JWT recovery còn chữ ký hợp lệ | Replay sau khi grant hoặc flow đã kết thúc | Chữ ký và `exp` không thay thế kiểm tra trạng thái single-use |
+| Situation | How to set up in test environment | Evidence to gather |
+|---|---|---|
+| A succeeds, B receives replay | Controlled routing to two instances | One grant consumed, one mutation cluster-wide |
+| Two instances contend simultaneously | Two connections to A and B, coordinated wait point | No two operations commit |
+| Restart after success | Restart test instance, reuse old token | Durable state still blocks old authority |
+| Cache evicted or cache TTL expires | Evict test cache specifically | Cache miss is never interpreted as unused token |
+| Lagging read replica | Simulate lag, keep real update decision path | Final decision never relies solely on stale ACTIVE read |
+| Data store role failover | Run isolated failover scenario if supported | Confirmed consumption does not revive outside durability guarantees |
+| Recovery JWT still has valid signature | Replay after grant or flow ended | Signature and `exp` do not replace single-use state checks |
 
-Nếu dùng JWT làm recovery grant, test cần biết nguồn lưu việc đã tiêu thụ hoặc cơ chế tương đương. Một claim `jti` chỉ là định danh nếu verifier không thực sự dùng nó để kiểm tra và cập nhật trạng thái. Nonce được gửi trong request cũng không tự có tính chất single-use nếu server không ràng buộc và tiêu thụ nó đúng cách.
+If JWTs are used as recovery grants, tests must identify the store tracking consumption or its equivalent mechanism. A `jti` claim is merely an identifier if the verifier never uses it to check and update state. A nonce sent in a request likewise is not automatically single-use unless the server binds and consumes it properly.
 
-Khi mô hình lưu trữ có khả năng mất một quyết định consume đã được client xem là thành công trong tình huống failover, cần đánh giá cam kết nhất quán và lưu bền của hệ thống. Không thể khắc phục khoảng trống đó chỉ bằng retry ở controller. Test phải ghi topology, nguồn đọc và kết quả của operation trước sự cố để người đọc hiểu giới hạn bằng chứng.
+When a storage model can lose a consumption decision already reported as successful to the client during a failover, evaluate the system's consistency and durability guarantees. You cannot patch that gap purely by retrying in a controller. Tests must record topology, read sources, and pre-failure operation outcomes so readers understand the evidence's limits.
 
-Không đặt tiêu chí rằng đổi IP, user-agent hoặc xóa cookie luôn phải bị từ chối: một số recovery link được thiết kế dùng trên trình duyệt khác. Phạm vi binding cần bám contract. Dù client đổi thông tin đó, bằng chứng **đã tiêu thụ** vẫn không được tự trở thành quyền mới.
+Do not set a criterion that changing IP, user-agent, or clearing cookies must always be rejected: some recovery links are designed to open in another browser. Binding scope must follow the contract. Even if the client changes those attributes, **already consumed** evidence must never become new authority.
 
-## 13. Fault injection và duplicate event
+## 13. Fault injection and duplicate events
 
-Kiểm thử lỗi cần đặt fault ở vị trí có tên rõ ràng; một timeout chung ở client không cho biết database đã commit hay chưa.
+Fault testing must place faults at explicitly named points; a generic client timeout does not tell you whether the database committed.
 
-| Vị trí fault | Điều cần kiểm tra |
-| --- | --- |
-| Sau validate, trước khi giành quyền consume | Không có credential mutation âm thầm |
-| Sau consume trong transaction, trước cập nhật credential | Nếu rollback toàn giao dịch, không lưu nửa trạng thái |
-| Sau cập nhật credential, trước commit | Không coi thay đổi chưa commit là thành công cuối |
-| Sau commit, trước response | Retry không gây mutation lần hai |
-| Sau commit, trước publish outbox | Operation đã hoàn tất; outbox có thể được phát lại theo cơ chế phục hồi |
-| Sau consumer xử lý, trước ack | Event giao lại không tạo thêm credential hoặc grant |
-| Sau gọi mail provider, trước ghi nhận kết quả gửi | Phân biệt khả năng gửi trùng notification với việc lặp quyền khôi phục |
+| Fault point | What to verify |
+|---|---|
+| After validation, before acquiring consume lock | No silent credential mutation |
+| After consume inside transaction, before credential update | Full transaction rollback leaves no half-applied state |
+| After credential update, before commit | Uncommitted changes are never treated as final success |
+| After commit, before response | Retry does not cause a second mutation |
+| After commit, before outbox publish | Operation completed; outbox can replay via recovery mechanism |
+| After consumer processes, before ack | Redelivered event creates no extra credential or grant |
+| After calling mail provider, before recording send result | Distinguish duplicate notification risk from repeated recovery authority |
 
-Trong thiết kế cùng database, rollback toàn bộ consume và mutation giúp trạng thái nhất quán. Một thiết kế khác có thể cố ý tiêu thụ quyền trước và yêu cầu bắt đầu lại khi lỗi để fail closed. Đó có thể là vấn đề khả dụng nếu không có đường phục hồi; không tự gọi nó là vượt quyền. Cần đối chiếu contract thay vì bắt mọi kiến trúc có cùng hành vi retry.
+In a shared-database design, rolling back both consumption and mutation keeps state consistent. Another design may deliberately consume authority first and require restarting on error to fail closed. That may be an availability issue if there is no recovery path; do not automatically label it privilege escalation. Compare against the contract instead of forcing all architectures to share the same retry behavior.
 
-Đối với queue, tái giao đúng event ID hoặc operation ID của fixture. Quan sát consumer không áp dụng lại lệnh đổi mật khẩu, không tăng thêm epoch cho cùng operation và không tạo thêm quyền đăng nhập. Một bảng dedup độc lập với mutation cũng có thể gặp race hoặc crash giữa hai bước; kiểm tra cách chúng được phối hợp.
+For queues, redeliver the exact event ID or operation ID of the fixture. Observe that the consumer does not re-apply the password change, does not increment the epoch again for the same operation, and does not grant additional login access. A deduplication table separate from the mutation can also suffer races or crashes between the two steps; test how they are coordinated.
 
-Một event hoàn tất khôi phục thường có notification và session invalidation. Việc giao event theo cơ chế at-least-once không bảo đảm chỉ có một request tới nhà cung cấp email. Nếu external provider không có giao thức idempotency phù hợp, một thông báo có thể được gửi trùng sau lỗi mất response. Báo cáo riêng điều đó; không lấy số email làm bộ đếm số lần password reset đã commit.
+A recovery-completed event often triggers notifications and session invalidation. At-least-once event delivery does not guarantee only one request to the email provider. If an external provider lacks an appropriate idempotency protocol, a notification might be sent twice after a lost response. Report that separately; do not use email count as the counter of committed password resets.
 
-Không khôi phục token đã dùng về `ACTIVE` chỉ vì gửi notification thất bại. Có thể retry tác vụ thông báo theo operation đã commit, còn quyền khôi phục vẫn đã kết thúc.
+Never reset a spent token back to `ACTIVE` merely because notification delivery failed. The notification task may retry based on the committed operation, while recovery authority remains terminated.
 
-## 14. Session và quyền sau khi khôi phục
+## 14. Sessions and authority after recovery
 
-Một token có thể bị chặn ở endpoint password reset nhưng recovery session nó sinh ra vẫn còn quyền đặc biệt. Cần theo dõi cả hai.
+A token may be blocked at the password reset endpoint while the recovery session it spawned still holds special privileges. Monitor both.
 
-Sau khi hoàn tất, thử lại các thao tác được cấp bởi recovery session: complete flow, đổi credential thêm lần nữa, mở phiên recovery khác và gọi endpoint quản lý yếu tố xác thực. Đánh giá từng thao tác theo scope và vòng đời đã công bố. Nếu session chỉ được phép xem trang xác nhận cuối, việc nó vẫn tồn tại dưới dạng cookie không tự là lỗi; việc nó còn quyền thay đổi tài khoản mới là vấn đề cần chứng minh.
+After completion, retry operations permitted by the recovery session: completing the flow, changing credentials again, opening another recovery session, and calling factor-management endpoints. Evaluate each operation against its published scope and lifecycle. If the session is only allowed to view the final confirmation page, its mere existence as a cookie is not automatically a bug; retaining account-modification rights is what needs to be proven.
 
-Với recovery do nghi ngờ chiếm đoạt, policy có thể yêu cầu thu hồi các session cũ, refresh token và bằng chứng recovery đang chờ. Kiểm thử bằng một session cũ của fixture sau thời điểm hoàn tất. Nếu thu hồi diễn ra bất đồng bộ, đo khoảng thời gian thực tế và so với cửa sổ được chấp nhận trong thiết kế; không đánh dấu PASS chỉ vì cuối cùng nó cũng hết hạn theo TTL thông thường.
+For suspected-compromise recovery, policy may require revoking old sessions, refresh tokens, and pending recovery evidence. Test using a pre-existing fixture session after completion. If revocation occurs asynchronously, measure the actual delay and compare it against the design's acceptable window; do not mark PASS simply because it eventually expires via normal TTL.
 
-Một thao tác replay bị từ chối có thể được ghi audit hoặc làm tăng bộ đếm chống lạm dụng theo policy. Tuy nhiên, cần kiểm tra nó không có tác động ngoài dự kiến như vô hiệu credential mới của chủ tài khoản, thêm một thiết bị hoặc tăng quyền của recovery session. Assertion nên bao gồm các tác động đó khi endpoint thực tế có khả năng gây ra chúng.
+A rejected replay attempt may be audited or increment anti-abuse counters per policy. However, verify it has no unintended side effects such as invalidating the owner's new credential, adding a device, or elevating the recovery session's privileges. Assertions should include those effects whenever the endpoint is capable of causing them.
 
-Đặc biệt, test password reset không tự chứng minh an toàn của MFA reset. Một recovery grant cho MFA có thể làm thay đổi yếu tố bảo mật khác với password grant; cần có fixture và oracle đếm authenticator bị gỡ hoặc thêm. Với passkey, kiểm tra số credential đã đăng ký cùng ownership sau từng lần replay.
+Specifically, password-reset tests do not prove MFA-reset safety. A recovery grant for MFA can alter different security factors than a password grant; dedicated fixtures and oracles counting removed or added authenticators are needed. For passkeys, verify registered credential counts and ownership after each replay attempt.
 
-## 15. Báo cáo kết quả có thể tái hiện
+## 15. Reproducible result reporting
 
-Một báo cáo replay hữu ích cần nêu điều kiện ban đầu, đơn vị bằng chứng, thứ tự request, trạng thái đã commit và giới hạn quan sát. Không chỉ ghi “token dùng lại bị lỗi”.
+A useful replay report states initial conditions, evidence units, request ordering, committed state, and observation limits. Do not merely write "reused token failed."
 
-Mẫu dưới là **dữ liệu giả định để minh họa cách báo cáo**, không phải kết quả đã chạy trên một hệ thống:
+The template below is **hypothetical data illustrating how to report**, not an actual run on a system:
 
 ```yaml
 exampleOnly: true
@@ -514,42 +514,42 @@ evidence:
 result: PASS_FOR_THIS_SCENARIO
 ```
 
-Ngoài cấu hình phiên bản ứng dụng và database, báo cáo nên ghi cách ép định tuyến, cách đồng bộ request và cách chờ công việc bất đồng bộ hoàn tất. Nếu test chưa tạo được overlap, không có quyền đọc trạng thái có thẩm quyền hoặc bị rate limit trước điểm consume, kết quả phù hợp là `INCONCLUSIVE` kèm lý do.
+Besides application and database versions, reports should document how routing was forced, how requests were synchronized, and how async work was awaited. If the test failed to achieve overlap, lacked access to authoritative state, or hit rate limits before the consume point, the proper result is `INCONCLUSIVE` with the reason.
 
-Khi một future hoặc request bị timeout, việc dừng thread kiểm thử không bảo đảm server đã dừng công việc. Trước khi reset fixture, cần xác định operation còn chạy hay đã kết thúc; giữ nguyên bằng chứng cần thiết nếu không xác định được. Không sử dụng lại một account đang có operation chưa rõ kết quả cho test tiếp theo.
+When a future or request times out, stopping the test thread does not guarantee the server stopped working. Before resetting the fixture, determine whether the operation is still running or finished; preserve necessary evidence if uncertain. Never reuse an account with an indeterminate operation for subsequent tests.
 
-Nếu phát hiện lỗi, mô tả tác động cụ thể: grant cũ đổi được mật khẩu lần hai, một OTP tạo được hai grant, hay event lặp đăng ký thêm authenticator. Dùng ảnh chụp trạng thái hoặc log đã che secret để chứng minh. Mức độ rủi ro phụ thuộc phạm vi quyền bị lặp và điều kiện lấy được bằng chứng, không suy chỉ từ tên HTTP status.
+When a bug is found, describe the concrete impact: an old grant changed the password a second time, one OTP created two grants, or a duplicate event enrolled an extra authenticator. Prove it using state snapshots or secret-redacted logs. Severity depends on the scope of duplicated authority and conditions to obtain evidence, not solely on HTTP status names.
 
-## 16. Các kết luận sai thường gặp
+## 16. Common false conclusions
 
-| Kết luận dễ nhầm | Vì sao thiếu bằng chứng | Cách kiểm tra thích hợp |
-| --- | --- | --- |
-| Token có TTL nên chống replay | Có thể dùng nhiều lần trong TTL | Redeem thành công rồi dùng lại ngay |
-| HTTPS đã xử lý replay | Ứng dụng vẫn có thể nhận request lặp từ endpoint | Kiểm tra vòng đời quyền tại server |
-| JWT có chữ ký nên chỉ dùng một lần | Chữ ký không tự lưu dấu đã tiêu thụ | Kiểm tra trạng thái consume hoặc cơ chế tương đương |
-| Request sau trả lỗi nên an toàn | Mutation có thể xảy ra trước lỗi | Đọc trạng thái đã commit và operation |
-| Có hai response 200 nên chắc chắn lỗi | Có thể là cùng receipt idempotent | Đếm mutation, đối chiếu operation và phạm vi receipt |
-| Redis hoặc database đã được dùng nên hết race | Cách phối hợp consume và mutation có thể vẫn sai | Tạo lịch xen kẽ và fault tại đúng ranh giới |
-| Một process vượt qua test nên cả cụm an toàn | State có thể chỉ ở bộ nhớ hoặc đọc replica cũ | Test qua nhiều instance, restart và đường lưu trữ thật |
-| Nhiều audit event chứng minh nhiều reset | Audit có thể ghi mọi lần thử bị chặn | Phân biệt attempt với committed operation |
-| Trình duyệt bị disable nút nên không replay được | Client khác có thể gửi request độc lập | Gọi endpoint bằng adapter kiểm thử có kiểm soát |
+| Misleading conclusion | Why evidence is insufficient | Proper way to verify |
+|---|---|---|
+| Token has a TTL so it blocks replay | Can be reused multiple times within TTL | Redeem successfully then reuse immediately |
+| HTTPS already prevents replay | Application can still accept repeated endpoint requests | Test authority lifecycle on the server |
+| JWT is signed so it is single-use | Signatures do not store spent state | Verify consumption state or equivalent mechanism |
+| Subsequent request returned an error so it is safe | Mutation may have occurred before the error | Read committed state and operations |
+| Two 200 responses mean a guaranteed bug | Could be the same idempotent receipt | Count mutations, match operations, check receipt scope |
+| Redis or database is used so no races exist | Coordination of consume and mutation can still fail | Create interleaving schedules and boundary faults |
+| One process passed so the cluster is safe | State may live only in memory or read stale replicas | Test across multiple instances, restarts, and real storage |
+| Multiple audit events prove multiple resets | Audit logs may record every blocked attempt | Distinguish attempts from committed operations |
+| Browser disabled the button so replay is impossible | Another client can send independent requests | Call the endpoint using a controlled test adapter |
 
-## 17. Tự kiểm tra hiểu biết
+## 17. Self-check questions
 
-**Tình huống 1:** Hai request đồng thời đều nhận 200, cùng operation ID, credential version chỉ tăng một và payload của chúng giống nhau. Có thể chốt lỗi replay không?
+**Scenario 1:** Two concurrent requests both receive 200, share the same operation ID, credential version increments by only one, and their payloads match. Can you conclude a replay bug?
 
-Chưa đủ. Nếu contract có idempotency và quyền lấy receipt được kiểm tra đúng, đó có thể là kết quả hợp lệ. Cần thử payload khác, key mới với grant đã dùng và kiểm tra không có session hoặc quyền mới được cấp.
+Not enough evidence. If the contract supports idempotency and receipt-retrieval authorization is properly checked, that may be valid behavior. Test a different payload, a new key with the spent grant, and verify no new session or authority was granted.
 
-**Tình huống 2:** Request replay trả 409, nhưng credential version tăng thêm một lần và credential đích thay đổi. Kết quả là gì?
+**Scenario 2:** A replay request returns 409, yet credential version increments again and the target credential changes. What is the verdict?
 
-Đó là lỗi của thuộc tính chống replay đối với thao tác đã đo. Mã lỗi công khai không xóa được mutation đã commit. Báo cáo cần chỉ rõ thay đổi credential và operation gây ra nó.
+That is a failure of the anti-replay property for the measured operation. A public error code does not erase a committed mutation. The report must pinpoint the credential change and the operation that caused it.
 
-**Tình huống 3:** Token cũ bị chặn sau khi dùng, nhưng hoạt động lại khi restart một instance. Cần tìm điều gì?
+**Scenario 3:** An old token is blocked after use, yet works again after restarting an instance. What should you investigate?
 
-Kiểm tra trạng thái consume có chỉ nằm trong bộ nhớ hoặc cache dễ mất không, verifier có thực sự kiểm tra nguồn bền vững không và có đường xử lý cache miss thành hợp lệ không. Sau khi xác định cơ chế, tái hiện qua instance khác để làm rõ phạm vi.
+Check whether consumption state lives only in memory or a volatile cache, whether the verifier actually checks durable storage, and whether a cache miss falls back to treating the token as valid. Once identified, reproduce across another instance to clarify scope.
 
-**Tình huống 4:** Sau khi dùng một OTP để tạo grant, OTP đó tạo thêm một grant khác; mỗi grant riêng lẻ vẫn chỉ complete được một lần. Có đạt mục tiêu single-use không?
+**Scenario 4:** After using an OTP to create a grant, that OTP creates another grant; each individual grant can still only be completed once. Does this satisfy the single-use goal?
 
-Không đạt contract một OTP chỉ trao đổi được một grant. Việc kiểm tra cần đặt ở cả bước trao đổi bằng chứng lẫn bước sử dụng quyền cuối cùng. Chặn lặp ở bước cuối không bù được quyền đã bị nhân đôi ở bước trước.
+It fails the contract where one OTP can exchange for only one grant. Checks must be placed at both the evidence-exchange step and the final authority-usage step. Blocking repetition at the final step does not compensate for authority already duplicated at the prior step.
 
-Một bộ kiểm thử replay đáng tin cậy nối được ba lớp bằng chứng: thông điệp đã gửi lại, quyết định chấp nhận quyền ở server và tác động đã commit lên tài khoản. Khi cả ba lớp được quan sát theo đúng contract, kết quả mới phân biệt được retry hợp lệ với việc bằng chứng cũ tiếp tục tạo quyền thay đổi credential.
+A reliable replay test suite connects three layers of evidence: the retransmitted message, the server's authority-acceptance decision, and the committed effect on the account. Only when all three layers are observed against the exact contract can results distinguish valid retries from spent evidence continuing to grant credential-changing authority.

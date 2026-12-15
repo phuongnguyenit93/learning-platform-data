@@ -1,79 +1,79 @@
-# Mô phỏng lỗi audience, issuer, loại token và thời gian hiệu lực
+# Simulating Audience, Issuer, Token Type, and Validity Time Errors
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Trong bài này, bạn xây dựng một bộ xác minh access token JWT cho một API giả lập, sau đó chủ động tạo các token sai để chứng minh verifier từ chối đúng lý do.
+In this lesson, you will build a JWT access token verifier for a mock API, then deliberately construct invalid tokens to prove that the verifier rejects each one for the right reason.
 
-Bài tập tập trung vào bốn nhóm điều kiện thường bị cấu hình thiếu hoặc kiểm tra không nhất quán:
+The exercise focuses on four groups of conditions commonly misconfigured or checked inconsistently:
 
-- **Issuer (iss):** token phải do đúng authorization server đã được tin cậy phát hành.
-- **Audience (aud):** token phải được cấp cho đúng resource server đang nhận request.
-- **Token type (typ):** endpoint phải nhận đúng loại JWT theo protocol profile, tránh dùng nhầm access token, ID Token hoặc assertion.
-- **Thời gian (exp, nbf, iat):** token phải nằm trong cửa sổ hiệu lực và tuân thủ chính sách clock skew, tuổi tối đa.
+- **Issuer (`iss`):** the token must be issued by the exact trusted authorization server.
+- **Audience (`aud`):** the token must be issued for the exact resource server receiving the request.
+- **Token type (`typ`):** the endpoint must accept the right JWT type per protocol profile, avoiding confusion among access tokens, ID Tokens, and assertions.
+- **Timestamps (`exp`, `nbf`, `iat`):** the token must fall within the validity window and comply with clock skew and maximum token age policies.
 
-Bạn sẽ tạo token hợp lệ, tạo token có chữ ký hợp lệ nhưng sai từng claim, gửi chúng tới verifier, quan sát kết quả và hoàn thiện test matrix. Bài cũng kiểm tra trường hợp sửa payload mà không ký lại để phân biệt lỗi chữ ký với lỗi claims validation.
+You will create a valid token, create validly signed tokens failing each individual claim, send them to the verifier, observe the outcomes, and complete a test matrix. The exercise also tests modifying payloads without re-signing to distinguish signature errors from claim validation errors.
 
-Bài học thuộc chương **Thực hành tổng hợp** của học phần **Security - JSON Web Token (JWT)** (SECURITY_TOKEN_SECURITY_JWT). Toàn bộ bài tập dùng khái niệm JWT/JOSE và OAuth/OIDC tổng quát, có thể triển khai bằng bất kỳ ngôn ngữ hoặc thư viện phù hợp; không yêu cầu Java hay Spring Security.
+This lesson belongs to the **Comprehensive Hands-on Exercises** chapter of the **Security - JSON Web Token (JWT)** module (`SECURITY_TOKEN_SECURITY_JWT`). The entire exercise uses general JWT/JOSE and OAuth/OIDC concepts and can be implemented in any suitable language or library; Java or Spring Security is not required.
 
-## 2. Kết quả cần đạt
+## 2. Target Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Cấu hình một trust profile cho issuer và resource server cụ thể.
-2. Verify chữ ký JWS trước khi tin payload claims.
-3. Kiểm tra iss bằng phép so sánh chính xác với issuer đã cấu hình.
-4. Kiểm tra aud theo đúng audience của API, hỗ trợ cả dạng string và array theo profile.
-5. Phân biệt access token với ID Token hoặc JWT có mục đích khác bằng token profile và protected header typ.
-6. Kiểm tra exp, nbf, iat, clock skew và tuổi tối đa của token.
-7. Tạo test fixture để mỗi ca kiểm thử chỉ sai điều kiện đang được kiểm tra.
-8. Chứng minh verifier từ chối token sai và chấp nhận token hợp lệ bằng kết quả có thể lặp lại.
+1. Configure a trust profile for a specific issuer and resource server.
+2. Verify the JWS signature before trusting payload claims.
+3. Validate `iss` using exact comparison against the configured issuer.
+4. Validate `aud` against the API's exact audience, supporting both string and array formats per profile.
+5. Distinguish access tokens from ID Tokens or other-purpose JWTs using the token profile and protected header `typ`.
+6. Validate `exp`, `nbf`, `iat`, clock skew, and maximum token age.
+7. Build test fixtures so that each test case violates only the condition under test.
+8. Prove that the verifier rejects invalid tokens and accepts valid tokens with repeatable results.
 
-## 3. Bối cảnh lab
+## 3. Lab Context
 
-Bạn đang xây dựng orders-api, một resource server chỉ nhận access token được phát hành bởi identity provider trong lab.
+You are building `orders-api`, a resource server that accepts only access tokens issued by an identity provider in the lab.
 
 ```mermaid
 flowchart LR
-    C[Client thử nghiệm] -->|Bearer access token| R[orders-api]
-    I[Lab issuer] -->|JWS và public JWKS| R
+    C[Test client] -->|Bearer access token| R[orders-api]
+    I[Lab issuer] -->|JWS and public JWKS| R
     R --> V[Token verifier]
     V --> P[Issuer / Audience / Type / Time]
-    P -->|Pass| A[Authorization và xử lý API]
+    P -->|Pass| A[Authorization and API handling]
     P -->|Fail| X[401 Unauthorized]
 ```
 
-Thông tin môi trường:
+Environment details:
 
-| Thuộc tính | Giá trị trong lab |
+| Attribute | Lab Value |
 | --- | --- |
-| Issuer tin cậy | https://idp.lab.example |
+| Trusted issuer | https://idp.lab.example |
 | Resource server | orders-api |
-| Client thử nghiệm | web-console |
+| Test client | web-console |
 | Subject | user-42 |
-| Thuật toán ký minh họa | ES256 |
+| Illustrative signing algorithm | ES256 |
 | Key ID | lab-signing-2026-01 |
-| Token profile | OAuth JWT access token theo RFC 9068 |
-| Token type trong protected header | at+jwt |
-| Clock kiểm thử ban đầu | 2030-01-01T00:00:00Z |
-| Clock skew tối đa | 30 giây |
-| Tuổi access token tối đa trong lab | 600 giây |
-| TTL của token hợp lệ mẫu | 300 giây |
+| Token profile | OAuth JWT access token per RFC 9068 |
+| Token type in protected header | at+jwt |
+| Initial test clock | 2030-01-01T00:00:00Z |
+| Maximum clock skew | 30 seconds |
+| Maximum access token age in lab | 600 seconds |
+| TTL of sample valid token | 300 seconds |
 
-Các giá trị là cấu hình minh họa để bài tập có kết quả xác định. Trong hệ thống thực tế, issuer, audience, thuật toán, TTL, clock skew và profile phải được thống nhất với authorization server và resource server.
+These values are illustrative configurations so the exercise produces deterministic results. In real systems, issuer, audience, algorithm, TTL, clock skew, and profile must be agreed upon by the authorization server and resource server.
 
-## 4. Chuẩn bị môi trường thử nghiệm
+## 4. Preparing the Test Environment
 
-### 4.1. Tạo khóa riêng cho lab
+### 4.1. Generating Lab-Specific Keys
 
-Tạo một cặp khóa thử nghiệm bằng thuật toán được thư viện của bạn hỗ trợ và policy lab cho phép. Ví dụ này dùng ES256.
+Generate a test key pair using an algorithm supported by your library and permitted by lab policy. This example uses `ES256`.
 
-- Private key chỉ dùng để ký token thử nghiệm.
-- Public key được đưa vào JWKS cục bộ của issuer lab.
-- kid là lab-signing-2026-01.
-- Không dùng private key production hoặc khóa của người dùng thật.
-- Không công bố JWKS thử nghiệm lên endpoint công khai.
+- The private key is used solely to sign test tokens.
+- The public key is placed in the lab issuer's local JWKS.
+- `kid` is `lab-signing-2026-01`.
+- Never use production private keys or real user keys.
+- Never publish the test JWKS to a public endpoint.
 
-JWKS minh họa:
+Illustrative JWKS:
 
 ```json
 {
@@ -92,13 +92,13 @@ JWKS minh họa:
 }
 ```
 
-Thay PUBLIC_X và PUBLIC_Y bằng public coordinates do công cụ tạo khóa cung cấp. Không đặt private parameter d vào JWKS công khai.
+Replace `PUBLIC_X` and `PUBLIC_Y` with the public coordinates generated by your key generation tool. Never place the private parameter `d` in a public JWKS.
 
-Nếu thư viện hoặc runtime của bạn không hỗ trợ ES256, chọn một thuật toán bất đối xứng khác trong allowlist của lab, cập nhật key type tương ứng và ghi rõ lựa chọn. Không tự động chấp nhận thuật toán mà token yêu cầu.
+If your library or runtime does not support `ES256`, choose another asymmetric algorithm from the lab allowlist, update the key type accordingly, and document the choice. Never automatically accept whatever algorithm the token requests.
 
-### 4.2. Cấu hình trust profile
+### 4.2. Configuring the Trust Profile
 
-Verifier phải biết trước issuer nào được tin cậy, key set nào thuộc issuer đó và API nào đang xác minh token.
+The verifier must know in advance which issuers are trusted, which key set belongs to each issuer, and which API is verifying the token.
 
 ```yaml
 resource_server:
@@ -122,21 +122,21 @@ resource_server:
     require_nbf_if_present: true
 ```
 
-Đây là cấu hình khái niệm, không phải schema chuẩn của một thư viện. Hãy chuyển nó sang cấu hình tương đương trong công cụ bạn chọn.
+This is a conceptual configuration, not the standard schema of any specific library. Translate it into the equivalent configuration in your chosen tool.
 
-**Quy tắc trust quan trọng:**
+**Important trust rules:**
 
-- Không lấy jku hoặc x5u trong token để tải khóa từ URL tùy ý.
-- Với một issuer duy nhất, dùng JWKS source đã cấu hình cho issuer đó.
-- Nếu hỗ trợ nhiều issuer, có thể dùng giá trị iss chưa xác minh để tra cứu trong một danh sách issuer tĩnh đã tin cậy, nhưng phải xác minh chữ ký và so sánh lại iss sau đó.
-- kid chỉ là gợi ý chọn khóa bên trong key set đã tin cậy; nó không chứng minh token hợp lệ.
-- alg trong header là dữ liệu chưa tin cậy; verifier phải áp dụng allowlist từ policy.
+- Do not read `jku` or `x5u` from a token to fetch keys from an arbitrary URL.
+- With a single issuer, use the JWKS source configured for that issuer.
+- When supporting multiple issuers, an unverified `iss` value may be used to look up an entry in a static trusted issuer list, but you must verify the signature and compare `iss` again afterward.
+- `kid` is only a key selection hint within a trusted key set; it does not prove the token is valid.
+- `alg` in the header is untrusted data; the verifier must enforce the allowlist from policy.
 
-### 4.3. Dùng đồng hồ giả lập
+### 4.3. Using a Simulated Clock
 
-Để kiểm tra thời gian có thể lặp lại, không phụ thuộc thời gian thật của máy, tạo một clock abstraction hoặc cơ chế time injection.
+To make time checks repeatable and independent of the machine's real-world time, create a clock abstraction or time-injection mechanism.
 
-Giá trị ban đầu:
+Initial values:
 
 ```text
 T0 = 1893456000
@@ -145,11 +145,11 @@ clock_skew = 30 seconds
 max_token_age = 600 seconds
 ```
 
-Các test phải dùng cùng T0 cho đến khi chủ động thay đổi clock trong một test. Không sửa đồng hồ hệ điều hành của máy đang dùng; chỉ thay clock được truyền vào validator hoặc test harness.
+Tests must use the same `T0` until explicitly advancing or adjusting the clock in a test. Do not change the host operating system's clock; change only the clock injected into the validator or test harness.
 
-## 5. Định nghĩa access token hợp lệ
+## 5. Defining a Valid Access Token
 
-Tạo một JWS Compact có protected header:
+Create a JWS Compact token with protected header:
 
 ```json
 {
@@ -175,22 +175,22 @@ Payload claims:
 }
 ```
 
-Token này hợp lệ trong lab tại thời điểm T0 vì:
+This token is valid in the lab at time `T0` because:
 
-- Chữ ký được tạo bằng private key tương ứng với public key đã cấu hình.
-- iss khớp issuer tin cậy.
-- aud chứa đúng orders-api.
-- typ là at+jwt, phù hợp access token profile được chọn.
-- iat không nằm trong tương lai.
-- nbf đã đến thời điểm hiệu lực.
-- exp nằm trong tương lai.
-- Tuổi token nằm trong giới hạn 600 giây.
+- The signature was created with the private key matching the configured public key.
+- `iss` matches the trusted issuer.
+- `aud` contains `orders-api` exactly.
+- `typ` is `at+jwt`, matching the chosen access token profile.
+- `iat` is not in the future.
+- `nbf` has already taken effect.
+- `exp` is in the future.
+- Token age is within the 600-second limit.
 
-Đây là fixture cho bài thực hành, không phải token dùng trong production. iat, nbf và exp là NumericDate tính bằng giây kể từ Unix epoch.
+This is a fixture for the exercise, not a production token. `iat`, `nbf`, and `exp` are `NumericDate` values in seconds since Unix epoch.
 
-## 6. Xây dựng luồng xác minh
+## 6. Building the Verification Flow
 
-Một verifier cần thực hiện kiểm tra theo thứ tự có kiểm soát. Có thể dùng pseudocode sau làm hợp đồng hành vi, sau đó triển khai bằng thư viện đã chọn.
+A verifier must perform checks in a controlled order. You can use the following pseudocode as a behavioral contract, then implement it using your chosen library.
 
 ```text
 function validateAccessToken(compactToken, policy, clock):
@@ -228,25 +228,25 @@ function validateAccessToken(compactToken, policy, clock):
     return authenticatedPrincipal(claims.sub, claims.scope)
 ```
 
-Đây là pseudocode mô tả yêu cầu, không phải API cụ thể. Trong triển khai thực tế, thư viện có thể kết hợp parse và verify trong một hàm; điều quan trọng là claims chỉ được tin sau khi chữ ký hợp lệ.
+This is pseudocode describing requirements, not a specific API. In real implementations, a library may combine parsing and verification into a single function; what matters is that claims are trusted only after the signature is valid.
 
-### 6.1. Thứ tự xác minh
+### 6.1. Order of Verification
 
-1. Giới hạn kích thước và parse cấu trúc token theo giới hạn an toàn.
-2. Chọn validator/profile đã được endpoint cấu hình.
-3. Kiểm tra thuật toán trong allowlist.
-4. Chọn khóa từ nguồn tin cậy; không tải khóa theo URL do token chỉ định.
-5. Verify chữ ký.
-6. Chỉ sau khi verify thành công mới tin payload claims.
-7. Kiểm tra issuer, audience, token type và thời gian.
-8. Kiểm tra claim bắt buộc, kiểu dữ liệu và policy authorization.
-9. Tạo principal/context đã xác thực cho request.
+1. Enforce size limits and parse the token structure within safe bounds.
+2. Select the validator/profile configured by the endpoint.
+3. Check that the algorithm is in the allowlist.
+4. Select the key from a trusted source; never fetch keys from URLs specified by the token.
+5. Verify the signature.
+6. Trust payload claims only after verification succeeds.
+7. Validate issuer, audience, token type, and timestamps.
+8. Validate required claims, data types, and authorization policy.
+9. Create the authenticated principal/context for the request.
 
-Một số bước kiểm tra cấu trúc header phải diễn ra trước verify vì verifier cần đọc alg và kid để chọn phép xác minh. Những giá trị này vẫn là dữ liệu không tin cậy và chỉ được dùng trong phạm vi allowlist, key set và profile đã cấu hình.
+Certain header structural checks must occur before verification because the verifier needs `alg` and `kid` to select the verification operation. Those values remain untrusted data and may only be used within the bounds of the configured allowlist, key set, and profile.
 
-### 6.2. Không fallback giữa các loại token
+### 6.2. Do Not Fall Back Across Token Types
 
-Không xây dựng verifier kiểu:
+Do not build a verifier like:
 
 ```text
 tryValidateAsAccessToken(token)
@@ -256,56 +256,56 @@ if failed:
     tryValidateAsGenericJwt(token)
 ```
 
-Fallback như vậy dễ tạo token type confusion. Endpoint orders-api phải gọi access-token validator đã cấu hình. OIDC client phải dùng ID Token validator riêng, với các kiểm tra OIDC tương ứng.
+Such fallbacks easily create token type confusion. The `orders-api` endpoint must invoke the configured access-token validator. An OIDC client must use a separate ID Token validator with corresponding OIDC checks.
 
-## 7. Kiểm tra issuer (iss)
+## 7. Validating Issuer (`iss`)
 
-Issuer xác định bên phát hành token. Verifier phải so sánh claim iss với issuer được tin cậy trong cấu hình.
+The issuer identifies the party that issued the token. The verifier must compare the `iss` claim against the trusted issuer in configuration.
 
-Trong lab, giá trị hợp lệ là:
+In the lab, the valid value is:
 
 ```text
 https://idp.lab.example
 ```
 
-Các trường hợp phải từ chối:
+Cases that must be rejected:
 
-- Issuer khác host.
-- Issuer khác scheme.
-- Issuer thiếu hoặc rỗng.
-- Issuer có thêm path không được cấu hình.
-- Issuer khác do dấu slash cuối hoặc khác chữ hoa/chữ thường.
-- Issuer là URL tùy ý do token đưa vào nhưng không nằm trong trust configuration.
+- Issuer with a different host.
+- Issuer with a different scheme.
+- Missing or empty issuer.
+- Issuer with an extra unconfigured path.
+- Issuer differing by trailing slash or letter casing.
+- Issuer that is an arbitrary URL supplied by the token and not in the trust configuration.
 
-Không tự ý chuẩn hóa URL trước khi so sánh nếu profile không định nghĩa việc chuẩn hóa. Hãy dùng đúng quy tắc so sánh của JWT và profile được triển khai; trong lab, dùng exact string match với giá trị đã cấu hình.
+Do not arbitrarily normalize URLs before comparing unless the profile explicitly defines normalization. Follow the exact comparison rules of JWT and the implemented profile; in the lab, use exact string matching against the configured value.
 
-### 7.1. Tạo fixture sai issuer nhưng chữ ký vẫn hợp lệ
+### 7.1. Creating a Wrong-Issuer Fixture with a Valid Signature
 
-Để kiểm tra riêng iss, không sửa chuỗi payload của một token đã ký rồi gửi lại. Việc đó làm chữ ký hỏng và verifier có thể từ chối ở bước signature, chưa kiểm tra issuer.
+To test `iss` in isolation, do not edit the payload string of an already-signed token and resend it. Doing so breaks the signature, causing the verifier to reject at the signature step without testing issuer validation.
 
-Thay vào đó:
+Instead:
 
-1. Sao chép claims của token hợp lệ.
-2. Đổi iss thành https://other-issuer.lab.example.
-3. Dùng chính lab signer tạo một chữ ký mới cho payload đã đổi.
-4. Gửi token mới tới orders-api.
-5. Xác nhận chữ ký pass nhưng issuer validation fail.
+1. Copy the claims of the valid token.
+2. Change `iss` to `https://other-issuer.lab.example`.
+3. Use the lab signer itself to create a new signature for the modified payload.
+4. Send the new token to `orders-api`.
+5. Confirm the signature passes while issuer validation fails.
 
-Đây là fixture có chữ ký hợp lệ về mặt mật mã để cô lập điều kiện issuer. Trong production, mỗi issuer phải có key riêng và trust binding riêng; lab dùng chung signer chỉ để kiểm tra logic validator.
+This fixture has a cryptographically valid signature specifically to isolate the issuer condition. In production, each issuer must have its own keys and trust bindings; the lab shares the signer only to test validator logic.
 
-### 7.2. Kiểm tra unknown issuer
+### 7.2. Testing Unknown Issuer
 
-Tạo một token có iss không nằm trong danh sách issuer tin cậy và kid không có trong key set tương ứng. Verifier phải từ chối mà không tự truy cập URL issuer hoặc JWKS do token cung cấp.
+Create a token whose `iss` is not in the trusted issuer list and whose `kid` is not in the corresponding key set. The verifier must reject it without connecting to the issuer URL or JWKS provided by the token.
 
-Nếu hệ thống hỗ trợ nhiều issuer, test riêng cả trường hợp issuer được cấu hình nhưng token sai chữ ký và issuer không nằm trong allowlist.
+If the system supports multiple issuers, separately test both a configured issuer with an invalid signature and an issuer not in the allowlist.
 
-## 8. Kiểm tra audience (aud)
+## 8. Validating Audience (`aud`)
 
-Audience cho biết token được cấp cho một hoặc nhiều recipient. orders-api chỉ chấp nhận token có audience phù hợp với chính resource server này.
+Audience indicates that the token was issued for one or more recipients. `orders-api` accepts only tokens whose audience matches this exact resource server.
 
-### 8.1. Dạng string
+### 8.1. String Format
 
-Một token hợp lệ có thể dùng:
+A valid token can use:
 
 ```json
 {
@@ -313,7 +313,7 @@ Một token hợp lệ có thể dùng:
 }
 ```
 
-Một token sai:
+An invalid token:
 
 ```json
 {
@@ -321,11 +321,11 @@ Một token sai:
 }
 ```
 
-Verifier của orders-api phải từ chối token chỉ dành cho billing-api.
+The `orders-api` verifier must reject tokens intended solely for `billing-api`.
 
-### 8.2. Dạng array
+### 8.2. Array Format
 
-JWT cho phép aud được biểu diễn bằng một string hoặc một array các StringOrURI. Nếu profile và implementation hỗ trợ dạng array, token có thể chứa:
+JWT allows `aud` to be represented as a string or an array of `StringOrURI`. If the profile and implementation support array format, a token may contain:
 
 ```json
 {
@@ -333,11 +333,11 @@ JWT cho phép aud được biểu diễn bằng một string hoặc một array 
 }
 ```
 
-Token này thỏa audience của orders-api vì giá trị chính xác có mặt trong array. Nếu profile của tổ chức yêu cầu một audience duy nhất, hãy áp dụng quy tắc hẹp hơn đã được định nghĩa.
+This token satisfies `orders-api`'s audience requirement because the exact value is present in the array. If your organization's profile requires a single audience, enforce the narrower defined rule.
 
-### 8.3. So sánh chính xác, không dùng substring
+### 8.3. Exact Matching, Never Substring Matching
 
-Token sau không được chấp nhận cho orders-api:
+The following token must not be accepted for `orders-api`:
 
 ```json
 {
@@ -345,44 +345,44 @@ Token sau không được chấp nhận cho orders-api:
 }
 ```
 
-Không dùng kiểm tra kiểu contains("orders-api") trên một chuỗi tùy ý. Với array, so sánh từng phần tử theo quy tắc StringOrURI; không so khớp một phần, prefix hoặc substring.
+Do not use checks like `contains("orders-api")` on an arbitrary string. For arrays, compare each element under `StringOrURI` rules; never do partial, prefix, or substring matching.
 
-### 8.4. Tạo fixture sai audience
+### 8.4. Creating a Wrong-Audience Fixture
 
-Để cô lập lỗi audience:
+To isolate an audience error:
 
-1. Sao chép claims của token hợp lệ.
-2. Đổi aud thành billing-api.
-3. Ký lại token bằng lab private key.
-4. Giữ nguyên iss, typ, iat, nbf và exp.
-5. Gửi tới orders-api.
-6. Xác nhận signature, issuer, type và time pass; audience fail.
+1. Copy the claims of the valid token.
+2. Change `aud` to `billing-api`.
+3. Re-sign the token with the lab private key.
+4. Keep `iss`, `typ`, `iat`, `nbf`, and `exp` unchanged.
+5. Send to `orders-api`.
+6. Confirm signature, issuer, type, and timestamps pass; audience fails.
 
-Tạo thêm ca array không có orders-api và ca orders-api-admin để chứng minh verifier không chấp nhận audience gần giống.
+Also create an array case without `orders-api` and an `orders-api-admin` case to prove the verifier does not accept lookalike audiences.
 
-## 9. Kiểm tra token type (typ) và ngăn nhầm access token với ID Token
+## 9. Validating Token Type (`typ`) and Preventing Access Token / ID Token Confusion
 
-typ là tham số trong JOSE protected header, không phải claim trong payload. Với OAuth JWT access token profile theo RFC 9068, lab yêu cầu typ là at+jwt.
+`typ` is a parameter in the JOSE protected header, not a claim in the payload. For the OAuth JWT access token profile per RFC 9068, the lab requires `typ` to be `at+jwt`.
 
-Verifier phải chọn profile theo endpoint và policy. Không chỉ dựa vào hình dạng JWT hoặc việc token có sub, aud, exp để suy ra loại token.
+The verifier must select the profile based on endpoint and policy. Do not rely solely on JWT structure or the presence of `sub`, `aud`, `exp` to infer the token type.
 
-### 9.1. Các fixture sai type
+### 9.1. Wrong-Type Fixtures
 
-Tạo các token có chữ ký hợp lệ nhưng protected header thay đổi:
+Create validly signed tokens with modified protected headers:
 
-| Fixture | Header typ | Kết quả tại orders-api |
+| Fixture | Header `typ` | Result at `orders-api` |
 | --- | --- | --- |
-| Đúng access token | at+jwt | Chấp nhận nếu các điều kiện khác pass |
-| Generic JWT | JWT | Từ chối |
-| ID Token profile | JWT hoặc typ theo profile OIDC của lab | Từ chối |
-| Thiếu typ | Không có | Từ chối theo policy lab |
-| Loại không biết | example+jwt | Từ chối |
+| Valid access token | `at+jwt` | Accept if all other conditions pass |
+| Generic JWT | `JWT` | Reject |
+| ID Token profile | `JWT` or `typ` per the lab's OIDC profile | Reject |
+| Missing `typ` | None | Reject per lab policy |
+| Unknown type | `example+jwt` | Reject |
 
-Khi tạo fixture type sai, phải ký lại token vì protected header là một phần của JWS signing input.
+When creating wrong-type fixtures, you must re-sign the token because the protected header is part of the JWS signing input.
 
-### 9.2. Mô phỏng ID Token gửi nhầm tới resource server
+### 9.2. Simulating an ID Token Mistakenly Sent to a Resource Server
 
-Tạo một token fixture đại diện cho ID Token của client:
+Create a fixture token representing a client's ID Token:
 
 ```json
 {
@@ -395,99 +395,99 @@ Tạo một token fixture đại diện cho ID Token của client:
 }
 ```
 
-Header có thể dùng typ JWT theo profile OIDC của lab. Gửi token này tới orders-api.
+The header may use `typ` `JWT` per the lab's OIDC profile. Send this token to `orders-api`.
 
-Kết quả mong đợi: resource server từ chối vì token không phải access token theo profile và audience không phải orders-api. Không được chấp nhận chỉ vì chữ ký hợp lệ và có sub.
+Expected outcome: the resource server rejects it because the token is not an access token per profile and its audience is not `orders-api`. Never accept it merely because the signature is valid and `sub` is present.
 
-Ngược lại, nếu access token được đưa vào nơi client mong đợi ID Token, OIDC client phải từ chối vì token không thỏa ID Token validation, bao gồm audience/client binding và các điều kiện theo authorization request như nonce khi được yêu cầu.
+Conversely, if an access token is submitted where a client expects an ID Token, the OIDC client must reject it because it does not satisfy ID Token validation, including audience/client binding and authorization-request conditions such as `nonce` when required.
 
-### 9.3. token_use không thay thế typ
+### 9.3. `token_use` Does Not Replace `typ`
 
-Một số hệ thống thêm private claim như token_use: "access". Claim này có thể là một kiểm tra bổ sung theo profile riêng, nhưng không tự thay thế typ hoặc các quy tắc OAuth/OIDC.
+Some systems add a private claim such as `token_use: "access"`. That claim can serve as an additional check under a proprietary profile, but it does not automatically replace `typ` or OAuth/OIDC rules.
 
-Nếu dùng token_use, phải định nghĩa rõ issuer, audience, semantics và validation. Không để một token có token_use: access vượt qua validator khi protected header hoặc audience sai.
+If `token_use` is used, clearly define its issuer, audience, semantics, and validation. Never let a token with `token_use: access` bypass the validator when the protected header or audience is wrong.
 
-## 10. Kiểm tra thời gian hiệu lực
+## 10. Validating Validity Time Claims
 
-JWT dùng NumericDate cho các claim thời gian. Các giá trị được biểu diễn bằng số giây kể từ Unix epoch.
+JWT uses `NumericDate` for time claims. Values are represented as seconds since the Unix epoch.
 
-Trong lab:
+In the lab:
 
-- Clock hiện tại là T0 = 1893456000.
-- Clock skew được chấp nhận tối đa là 30 giây.
-- Tuổi tối đa của access token là 600 giây.
-- Token hợp lệ mẫu có iat = T0, nbf = T0 - 30, exp = T0 + 300.
+- Current clock is `T0 = 1893456000`.
+- Maximum accepted clock skew is 30 seconds.
+- Maximum access token age is 600 seconds.
+- The sample valid token has `iat = T0`, `nbf = T0 - 30`, `exp = T0 + 300`.
 
-### 10.1. exp — thời điểm hết hạn
+### 10.1. `exp` — Expiration Time
 
-Token không được chấp nhận khi thời điểm hiện tại đã đạt hoặc vượt quá thời điểm hết hạn, có xét leeway theo policy.
+A token must not be accepted when the current time has reached or passed the expiration time, accounting for policy-defined leeway.
 
-Trong lab, quy tắc là:
+In the lab, the rule is:
 
 ```text
 reject if now >= exp + clock_skew
 ```
 
-Tạo các fixture:
+Create fixtures:
 
-| Fixture | Giá trị exp | Kết quả tại T0, skew 30s |
+| Fixture | `exp` Value | Result at `T0`, 30s skew |
 | --- | ---: | --- |
-| Hết hạn rõ ràng | 1893455969 (T0 - 31) | Từ chối |
-| Vừa nằm trong vùng leeway | 1893455985 (T0 - 15) | Chấp nhận theo policy lab |
-| Token hợp lệ mẫu | 1893456300 (T0 + 300) | Chấp nhận |
-| Không có exp | Thiếu claim | Từ chối vì lab yêu cầu |
+| Clearly expired | 1893455969 (`T0 - 31`) | Reject |
+| Barely within leeway | 1893455985 (`T0 - 15`) | Accept per lab policy |
+| Sample valid token | 1893456300 (`T0 + 300`) | Accept |
+| Missing `exp` | Claim omitted | Reject as required by lab |
 
-Leeway chỉ xử lý sai lệch đồng hồ nhỏ. Không dùng leeway dài để kéo dài đáng kể tuổi token.
+Leeway handles only minor clock differences. Never use a large leeway to significantly extend token lifetimes.
 
-### 10.2. nbf — thời điểm bắt đầu có hiệu lực
+### 10.2. `nbf` — Not Before Time
 
-Token chưa được phép sử dụng trước thời điểm nbf, có xét clock skew.
+A token must not be used before its `nbf` timestamp, accounting for clock skew.
 
-Trong lab:
+In the lab:
 
 ```text
 reject if now + clock_skew < nbf
 ```
 
-Các fixture:
+Fixtures:
 
-| Fixture | Giá trị nbf | Kết quả tại T0, skew 30s |
+| Fixture | `nbf` Value | Result at `T0`, 30s skew |
 | --- | ---: | --- |
-| Bắt đầu hiệu lực trong tương lai vượt skew | 1893456031 (T0 + 31) | Từ chối |
-| Nằm trong vùng leeway | 1893456015 (T0 + 15) | Chấp nhận theo policy lab |
-| Đã đến thời điểm hiệu lực | 1893455970 (T0 - 30) | Chấp nhận |
-| Không có nbf | Thiếu claim | Chấp nhận nếu profile không yêu cầu |
+| Takes effect in future beyond skew | 1893456031 (`T0 + 31`) | Reject |
+| Within leeway window | 1893456015 (`T0 + 15`) | Accept per lab policy |
+| Already in effect | 1893455970 (`T0 - 30`) | Accept |
+| Missing `nbf` | Claim omitted | Accept if profile does not require it |
 
-nbf không bắt buộc trong mọi JWT. Lab chỉ yêu cầu kiểm tra đúng khi claim xuất hiện; nếu profile thực tế yêu cầu nbf, phải cấu hình bắt buộc.
+`nbf` is not mandatory in every JWT. The lab only requires validating it properly when present; if a real profile mandates `nbf`, configure it as required.
 
-### 10.3. iat — thời điểm phát hành
+### 10.3. `iat` — Issued At Time
 
-iat cho biết token được phát hành lúc nào. Nó không tự thay thế exp và không tự làm token hết hạn.
+`iat` indicates when the token was issued. It does not replace `exp` and does not expire a token on its own.
 
-Trong lab, profile yêu cầu iat và áp dụng hai chính sách bổ sung:
+In the lab, the profile requires `iat` and enforces two additional policies:
 
-- Không chấp nhận iat nằm trong tương lai vượt quá clock skew.
-- Không chấp nhận access token cũ hơn 600 giây, có xét leeway.
+- Reject `iat` in the future beyond clock skew.
+- Reject access tokens older than 600 seconds, accounting for leeway.
 
 ```text
 reject if iat > now + clock_skew
 reject if now - iat > max_token_age + clock_skew
 ```
 
-Tạo các fixture:
+Create fixtures:
 
-| Fixture | Giá trị iat | Kết quả |
+| Fixture | `iat` Value | Result |
 | --- | ---: | --- |
-| Thời điểm hiện tại | 1893456000 | Chấp nhận |
-| Tương lai vượt skew | 1893456031 | Từ chối |
-| Quá cũ | 1893455369 (T0 - 631) | Từ chối |
-| Thiếu iat | Thiếu claim | Từ chối vì profile lab yêu cầu |
+| Current time | 1893456000 | Accept |
+| Future beyond skew | 1893456031 | Reject |
+| Too old | 1893455369 (`T0 - 631`) | Reject |
+| Missing `iat` | Claim omitted | Reject as required by lab profile |
 
-Yêu cầu kiểm tra future iat và max age là policy của lab/profile. JWT core định nghĩa ý nghĩa iat; không nên tuyên bố mọi verifier JWT đều bắt buộc áp dụng max age giống nhau.
+Validating future `iat` and max age are lab/profile policies. Core JWT defines the meaning of `iat`; do not claim that every JWT verifier universally enforces the same max age.
 
-### 10.4. Kiểm tra kiểu dữ liệu NumericDate
+### 10.4. Validating `NumericDate` Data Types
 
-Không chấp nhận giá trị thời gian dạng string nếu validator yêu cầu NumericDate:
+Reject string-formatted timestamps when the validator requires `NumericDate`:
 
 ```json
 {
@@ -496,29 +496,29 @@ Không chấp nhận giá trị thời gian dạng string nếu validator yêu c
 }
 ```
 
-Cũng cần từ chối null, object, array, NaN hoặc giá trị không hữu hạn theo khả năng biểu diễn của parser. Không âm thầm chuyển đổi string thành number vì có thể tạo khác biệt giữa các thành phần.
+Also reject `null`, objects, arrays, `NaN`, or non-finite values according to parser capabilities. Never silently coerce strings into numbers, as that can introduce discrepancies across components.
 
-### 10.5. Clock skew và đồng bộ đồng hồ
+### 10.5. Clock Skew and Clock Synchronization
 
-Các service có thể có đồng hồ lệch nhau. Kiểm thử cần mô phỏng:
+Services may have drifting clocks. Testing should simulate:
 
-- Verifier chậm hơn issuer 45 giây.
-- Verifier nhanh hơn issuer 45 giây.
-- Sai lệch trong giới hạn 30 giây.
-- Sai lệch vượt giới hạn.
-- Một node có cấu hình leeway khác node còn lại.
+- Verifier 45 seconds behind the issuer.
+- Verifier 45 seconds ahead of the issuer.
+- Skew within the 30-second limit.
+- Skew exceeding the limit.
+- One node configured with a different leeway than the remaining nodes.
 
-Mục tiêu là xác định hành vi thống nhất và phát hiện node có clock drift. Trong production, đồng bộ thời gian bằng cơ chế NTP hoặc dịch vụ thời gian được quản trị; monitor clock offset và cảnh báo khi vượt ngưỡng.
+The goal is to verify consistent behavior and detect nodes experiencing clock drift. In production, synchronize time using NTP or a managed time service; monitor clock offset and alert when thresholds are exceeded.
 
-## 11. Tạo test fixtures đúng cách
+## 11. Creating Test Fixtures Properly
 
-Một test chỉ có giá trị nếu nó kiểm tra đúng điều kiện dự kiến.
+A test is valuable only if it tests the exact intended condition.
 
-### 11.1. Claim validation test phải có chữ ký hợp lệ
+### 11.1. Claim Validation Tests Must Have Valid Signatures
 
-Để kiểm tra iss, aud, exp, nbf, iat hoặc typ, hãy tạo token mới và ký lại bằng lab private key sau khi thay đổi fixture.
+To test `iss`, `aud`, `exp`, `nbf`, `iat`, or `typ`, generate a new token and re-sign it with the lab private key after modifying the fixture.
 
-Ví dụ:
+Example:
 
 ```text
 function createSignedFixture(baseClaims, headerOverrides, claimOverrides):
@@ -531,67 +531,67 @@ function createSignedFixture(baseClaims, headerOverrides, claimOverrides):
     return signJws(header, claims, labPrivateKey)
 ```
 
-Mỗi test chỉ thay đổi một điều kiện khi có thể. Điều này giúp kết quả chỉ ra validator nào đang hoạt động.
+Each test should alter only one condition whenever possible. This ensures the outcome clearly identifies which validator rule is active.
 
-### 11.2. Tampering test phải giữ nguyên chữ ký cũ
+### 11.2. Tampering Tests Must Keep the Original Signature
 
-Để kiểm tra integrity:
+To test integrity:
 
-1. Lấy token hợp lệ.
-2. Sửa một byte trong payload segment hoặc protected header segment.
-3. Giữ nguyên signature segment.
-4. Gửi token tới verifier.
-5. Xác nhận verifier từ chối ở bước signature verification.
+1. Take a valid token.
+2. Modify one byte in the payload segment or protected header segment.
+3. Keep the signature segment intact.
+4. Send the token to the verifier.
+5. Confirm the verifier rejects at the signature verification step.
 
-Không dùng token bị sửa payload để kết luận audience hoặc issuer validation hoạt động, vì chữ ký đã sai trước khi các claims được tin.
+Do not use a payload-tampered token to conclude that audience or issuer validation works, because the signature is already invalid before claims are trusted.
 
-### 11.3. Tách lỗi key lookup khỏi lỗi claims
+### 11.3. Separate Key Lookup Errors from Claims Errors
 
-Nếu kid không tồn tại hoặc public key không đúng, verifier phải từ chối trước claims validation. Đừng ghi nhận ca đó là test issuer/audience.
+If `kid` does not exist or the public key is wrong, the verifier must reject prior to claims validation. Never record such a case as an issuer/audience test.
 
-Duy trì hai nhóm test độc lập:
+Maintain two independent test groups:
 
-- **Cryptographic/key tests:** algorithm, kid, key type, signature integrity.
-- **Claims/profile tests:** issuer, audience, type và thời gian với chữ ký hợp lệ.
+- **Cryptographic/key tests:** algorithm, `kid`, key type, signature integrity.
+- **Claims/profile tests:** issuer, audience, type, and timestamps with valid signatures.
 
-## 12. Ma trận kiểm thử bắt buộc
+## 12. Mandatory Test Matrix
 
-Dùng bảng sau làm test plan. Mỗi dòng phải có token fixture riêng, expected result và actual result.
+Use the following table as a test plan. Each row must have its own token fixture, expected result, and actual result.
 
-| ID | Thay đổi so với token hợp lệ | Chữ ký | Kết quả mong đợi | Nhóm lỗi nội bộ |
+| ID | Change from Valid Token | Signature | Expected Outcome | Internal Error Group |
 | --- | --- | --- | --- | --- |
-| V-01 | Không thay đổi | Hợp lệ | Chấp nhận | PASS |
-| ISS-01 | iss là issuer khác | Hợp lệ, ký lại | Từ chối | ISSUER_MISMATCH |
-| ISS-02 | iss thiếu hoặc rỗng | Hợp lệ, ký lại | Từ chối | REQUIRED_CLAIM_MISSING |
-| ISS-03 | Issuer không nằm trong trust list | Không có trusted key binding | Từ chối | UNTRUSTED_ISSUER |
-| AUD-01 | aud chỉ có billing-api | Hợp lệ, ký lại | Từ chối | AUDIENCE_MISMATCH |
-| AUD-02 | aud là orders-api-admin | Hợp lệ, ký lại | Từ chối | AUDIENCE_MISMATCH |
-| AUD-03 | aud array có orders-api | Hợp lệ, ký lại | Chấp nhận nếu profile hỗ trợ array | PASS |
-| AUD-04 | aud array không có orders-api | Hợp lệ, ký lại | Từ chối | AUDIENCE_MISMATCH |
-| AUD-05 | aud sai kiểu dữ liệu | Hợp lệ, ký lại | Từ chối | INVALID_CLAIM_TYPE |
-| TYP-01 | typ là JWT | Hợp lệ, ký lại | Từ chối | TOKEN_TYPE_MISMATCH |
-| TYP-02 | Thiếu typ | Hợp lệ, ký lại | Từ chối theo profile lab | TOKEN_TYPE_MISMATCH |
-| TYP-03 | typ không được nhận diện | Hợp lệ, ký lại | Từ chối | TOKEN_TYPE_MISMATCH |
-| TYP-04 | ID Token fixture gửi tới orders-api | Hợp lệ, ký lại | Từ chối | TOKEN_TYPE_OR_AUDIENCE_MISMATCH |
-| EXP-01 | exp = T0 - 31 | Hợp lệ, ký lại | Từ chối | TOKEN_EXPIRED |
-| EXP-02 | exp = T0 - 15 | Hợp lệ, ký lại | Chấp nhận theo leeway lab | PASS |
-| EXP-03 | Thiếu exp | Hợp lệ, ký lại | Từ chối | REQUIRED_CLAIM_MISSING |
-| NBF-01 | nbf = T0 + 31 | Hợp lệ, ký lại | Từ chối | TOKEN_NOT_YET_VALID |
-| NBF-02 | nbf = T0 + 15 | Hợp lệ, ký lại | Chấp nhận theo leeway lab | PASS |
-| IAT-01 | iat = T0 + 31 | Hợp lệ, ký lại | Từ chối | ISSUED_AT_IN_FUTURE |
-| IAT-02 | iat = T0 - 631 | Hợp lệ, ký lại | Từ chối | TOKEN_TOO_OLD |
-| IAT-03 | Thiếu iat | Hợp lệ, ký lại | Từ chối | REQUIRED_CLAIM_MISSING |
-| TIME-01 | exp, iat hoặc nbf là string | Hợp lệ, ký lại | Từ chối | INVALID_CLAIM_TYPE |
-| SIG-01 | Payload bị sửa, giữ signature cũ | Không hợp lệ | Từ chối | SIGNATURE_INVALID |
-| SIG-02 | Ký bằng key không tin cậy | Không được tin cậy | Từ chối | SIGNATURE_OR_KEY_INVALID |
-| ALG-01 | alg ngoài allowlist hoặc none | Không được chấp nhận | Từ chối | ALGORITHM_NOT_ALLOWED |
-| KEY-01 | kid không tồn tại | Không có key phù hợp | Từ chối | UNKNOWN_KEY |
+| V-01 | Unchanged | Valid | Accept | PASS |
+| ISS-01 | `iss` is another issuer | Valid, re-signed | Reject | ISSUER_MISMATCH |
+| ISS-02 | `iss` missing or empty | Valid, re-signed | Reject | REQUIRED_CLAIM_MISSING |
+| ISS-03 | Issuer not in trust list | No trusted key binding | Reject | UNTRUSTED_ISSUER |
+| AUD-01 | `aud` is `billing-api` only | Valid, re-signed | Reject | AUDIENCE_MISMATCH |
+| AUD-02 | `aud` is `orders-api-admin` | Valid, re-signed | Reject | AUDIENCE_MISMATCH |
+| AUD-03 | `aud` array includes `orders-api` | Valid, re-signed | Accept if profile supports arrays | PASS |
+| AUD-04 | `aud` array excludes `orders-api` | Valid, re-signed | Reject | AUDIENCE_MISMATCH |
+| AUD-05 | `aud` wrong data type | Valid, re-signed | Reject | INVALID_CLAIM_TYPE |
+| TYP-01 | `typ` is `JWT` | Valid, re-signed | Reject | TOKEN_TYPE_MISMATCH |
+| TYP-02 | Missing `typ` | Valid, re-signed | Reject per lab profile | TOKEN_TYPE_MISMATCH |
+| TYP-03 | Unrecognized `typ` | Valid, re-signed | Reject | TOKEN_TYPE_MISMATCH |
+| TYP-04 | ID Token fixture sent to `orders-api` | Valid, re-signed | Reject | TOKEN_TYPE_OR_AUDIENCE_MISMATCH |
+| EXP-01 | `exp = T0 - 31` | Valid, re-signed | Reject | TOKEN_EXPIRED |
+| EXP-02 | `exp = T0 - 15` | Valid, re-signed | Accept per lab leeway | PASS |
+| EXP-03 | Missing `exp` | Valid, re-signed | Reject | REQUIRED_CLAIM_MISSING |
+| NBF-01 | `nbf = T0 + 31` | Valid, re-signed | Reject | TOKEN_NOT_YET_VALID |
+| NBF-02 | `nbf = T0 + 15` | Valid, re-signed | Accept per lab leeway | PASS |
+| IAT-01 | `iat = T0 + 31` | Valid, re-signed | Reject | ISSUED_AT_IN_FUTURE |
+| IAT-02 | `iat = T0 - 631` | Valid, re-signed | Reject | TOKEN_TOO_OLD |
+| IAT-03 | Missing `iat` | Valid, re-signed | Reject | REQUIRED_CLAIM_MISSING |
+| TIME-01 | `exp`, `iat`, or `nbf` is a string | Valid, re-signed | Reject | INVALID_CLAIM_TYPE |
+| SIG-01 | Tampered payload, old signature kept | Invalid | Reject | SIGNATURE_INVALID |
+| SIG-02 | Signed with untrusted key | Untrusted | Reject | SIGNATURE_OR_KEY_INVALID |
+| ALG-01 | `alg` outside allowlist or `none` | Not accepted | Reject | ALGORITHM_NOT_ALLOWED |
+| KEY-01 | Non-existent `kid` | No matching key | Reject | UNKNOWN_KEY |
 
-Nếu một test bị từ chối ở bước khác với nhóm lỗi dự kiến, ghi nhận là test chưa cô lập đúng điều kiện. Không đổi expected result chỉ để làm test pass.
+If a test is rejected at a different step than the expected error group, note that the test did not properly isolate the condition. Never change the expected result just to make the test pass.
 
-## 13. Tự động hóa test suite
+## 13. Automating the Test Suite
 
-Tạo một bộ test chạy được nhiều lần với clock cố định và fixture xác định.
+Create a repeatable test suite using a fixed clock and deterministic fixtures.
 
 Pseudocode:
 
@@ -621,13 +621,13 @@ for testCase in testMatrix:
     )
 ```
 
-Mã giả không yêu cầu API cụ thể. Khi dùng thư viện, hãy ánh xạ sang validator/configuration API của thư viện và bổ sung lớp profile validation nếu thư viện chỉ cung cấp JOSE primitive.
+Pseudocode does not mandate a specific API. When using a library, map this to its validator/configuration API and add a profile validation layer if the library provides only JOSE primitives.
 
-### 13.1. Tách lỗi nội bộ và phản hồi bên ngoài
+### 13.1. Separating Internal Errors from External Responses
 
-Trong test report có thể ghi lý do chi tiết như ISSUER_MISMATCH hoặc TOKEN_EXPIRED. API production không nhất thiết phải trả chi tiết này cho caller.
+Test reports may record detailed reasons such as `ISSUER_MISMATCH` or `TOKEN_EXPIRED`. Production APIs do not necessarily need to return those details to callers.
 
-Ví dụ phản hồi bên ngoài:
+Illustrative external response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -635,147 +635,147 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ```
 
-Không trả raw token, payload, chữ ký, tên private key, JWKS nội bộ hoặc stack trace. Log nội bộ dùng request ID và test ID; không ghi nguyên bearer token.
+Never return raw tokens, payloads, signatures, private key names, internal JWKS, or stack traces. Internal logs should use request IDs and test IDs; never log verbatim bearer tokens.
 
-## 14. Các lỗi triển khai thường gặp cần phát hiện
+## 14. Common Implementation Mistakes to Catch
 
-### 14.1. Chỉ verify chữ ký
+### 14.1. Verifying Only the Signature
 
-Một token có chữ ký hợp lệ vẫn có thể:
+A token with a valid signature can still be:
 
-- Được phát hành bởi issuer khác.
-- Được cấp cho API khác.
-- Là ID Token được gửi nhầm vào resource server.
-- Đã hết hạn hoặc chưa đến thời điểm hiệu lực.
-- Có claims sai kiểu hoặc thiếu claim bắt buộc.
+- Issued by a different issuer.
+- Issued for a different API.
+- An ID Token mistakenly sent to a resource server.
+- Expired or not yet valid.
+- Containing mistyped claims or missing required claims.
 
-Chữ ký chỉ xác minh tính toàn vẹn và nguồn khóa ký theo trust model; nó không tự xác minh mọi policy của ứng dụng.
+The signature only verifies integrity and signing key origin under the trust model; it does not automatically enforce all application policies.
 
-### 14.2. Không kiểm tra audience
+### 14.2. Omitting Audience Validation
 
-Nếu API chỉ kiểm tra chữ ký và exp, một token được cấp cho billing-api có thể bị dùng tại orders-api khi cùng issuer và key được chấp nhận.
+If an API checks only signature and `exp`, a token issued for `billing-api` could be used at `orders-api` when sharing the same issuer and keys.
 
-Mỗi resource server phải có expected audience rõ ràng. Không dùng một validator chung chấp nhận token của mọi API trừ khi kiến trúc có một gateway/policy đặc biệt được thiết kế rõ.
+Every resource server must define a clear expected audience. Never use a generic validator accepting tokens for all APIs unless the architecture has an explicitly designed gateway/policy for that pattern.
 
-### 14.3. Tin issuer hoặc JWKS URL từ token
+### 14.3. Trusting Issuer or JWKS URL from the Token
 
-Không lấy iss chưa xác minh rồi ghép thành URL JWKS để fetch tùy ý. Điều đó có thể tạo SSRF hoặc đưa verifier tới nguồn khóa attacker kiểm soát.
+Never take an unverified `iss` and construct a JWKS URL to fetch arbitrarily. That can create SSRF risks or direct the verifier to an attacker-controlled key source.
 
-Dùng trust configuration tĩnh hoặc discovery đã được thiết lập từ một issuer được phê duyệt. Sau khi verify chữ ký, so sánh iss với issuer expected.
+Use static trust configuration or established discovery from an approved issuer. After verifying the signature, compare `iss` with the expected issuer.
 
-### 14.4. Chấp nhận mọi token có cấu trúc JWT
+### 14.4. Accepting Any JWT-Structured Token
 
-Access token, ID Token, client assertion và DPoP proof đều có thể là JWT nhưng có mục đích và validation khác nhau. Chọn validator theo endpoint/protocol context, kiểm tra typ và audience, không thử nhiều profile cho tới khi một profile pass.
+Access tokens, ID Tokens, client assertions, and DPoP proofs can all be JWTs, yet have distinct purposes and validations. Select the validator by endpoint/protocol context, check `typ` and audience, and never try multiple profiles until one passes.
 
-### 14.5. Dùng clock skew quá lớn
+### 14.5. Using Excessive Clock Skew
 
-Leeway lớn làm token hết hạn tiếp tục được chấp nhận lâu hơn và có thể cho token tương lai vượt qua kiểm tra. Hãy đo clock drift thật, đồng bộ thời gian và giữ leeway nhỏ theo policy.
+Large leeway allows expired tokens to remain valid longer and may let future-dated tokens pass validation. Measure actual clock drift, synchronize clocks, and keep leeway small per policy.
 
-### 14.6. Dùng iat thay cho exp
+### 14.6. Using `iat` Instead of `exp`
 
-iat là thời điểm phát hành. Token có iat cũ không tự động hết hạn nếu không có exp hoặc max-age policy. Với access token profile, yêu cầu exp và kiểm tra nó độc lập.
+`iat` is issuance time. A token with an old `iat` does not automatically expire without `exp` or a max-age policy. For access token profiles, require `exp` and validate it independently.
 
-## 15. Deliverables cần nộp
+## 15. Deliverables
 
-Sau khi hoàn thành, thư mục lab của bạn nên có các artifact sau (đường dẫn chỉ mang tính gợi ý, không phải file cần ghi vào module Knowledge):
+Upon completion, your lab directory should contain the following artifacts (paths are illustrative only, not files to write into the Knowledge module):
 
-| Artifact | Nội dung |
+| Artifact | Content |
 | --- | --- |
-| Trust policy | Issuer, JWKS source, allowed algorithm, audience, token type và time policy |
-| Test key set | Key thử nghiệm và JWKS chỉ chứa public key |
-| Valid fixture | Một access token hợp lệ đã ký |
-| Negative fixtures | Token sai issuer, audience, type, exp, nbf, iat và kiểu dữ liệu |
-| Signature fixture | Token bị sửa payload nhưng giữ signature cũ |
-| Test matrix | ID, cách tạo token, expected result, actual result và internal reason |
-| Test report | Tổng số pass/fail, lỗi còn tồn tại và bằng chứng chạy lại |
-| README lab | Cách tạo khóa, chạy test, đặt fixed clock và dọn dữ liệu |
+| Trust policy | Issuer, JWKS source, allowed algorithm, audience, token type, and time policy |
+| Test key set | Test keys and JWKS containing public keys only |
+| Valid fixture | One validly signed access token |
+| Negative fixtures | Tokens failing issuer, audience, type, `exp`, `nbf`, `iat`, and data types |
+| Signature fixture | Token with tampered payload keeping old signature |
+| Test matrix | ID, how token was constructed, expected result, actual result, and internal reason |
+| Test report | Pass/fail totals, remaining failures, and repeatability evidence |
+| Lab README | Instructions for key generation, running tests, setting fixed clock, and cleanup |
 
-Không đưa private key, bearer token hoặc dữ liệu thật vào repository công khai. Nếu lưu fixture JWT trong repo thử nghiệm, chỉ dùng key và subject giả lập, đồng thời bảo đảm không thể dùng credential đó ở môi trường khác.
+Do not commit private keys, bearer tokens, or real data to public repositories. If storing JWT fixtures in a test repo, use only synthetic keys and subjects, and ensure those credentials cannot be used in any other environment.
 
-## 16. Tiêu chí hoàn thành và đánh giá
+## 16. Completion and Evaluation Criteria
 
-### 16.1. Điều kiện pass
+### 16.1. Pass Criteria
 
-- Token hợp lệ được chấp nhận.
-- Token có chữ ký hợp lệ nhưng sai iss bị từ chối ở issuer validation.
-- Token có chữ ký hợp lệ nhưng sai aud bị từ chối ở audience validation.
-- Token sai hoặc thiếu typ bị từ chối theo access-token profile.
-- ID Token fixture không được chấp nhận ở orders-api.
-- Token hết hạn ngoài leeway bị từ chối.
-- Token chưa tới nbf ngoài leeway bị từ chối.
-- iat tương lai hoặc quá cũ bị xử lý theo profile lab.
-- Claims thời gian sai kiểu bị từ chối.
-- Token bị sửa mà không ký lại bị từ chối do signature invalid.
-- Unknown kid và thuật toán ngoài allowlist bị từ chối.
-- Không có test nào pass chỉ vì verifier fallback sang profile khác.
+- Valid token is accepted.
+- Validly signed token with wrong `iss` is rejected at issuer validation.
+- Validly signed token with wrong `aud` is rejected at audience validation.
+- Token with wrong or missing `typ` is rejected per the access-token profile.
+- ID Token fixture is rejected by `orders-api`.
+- Token expired beyond leeway is rejected.
+- Token before `nbf` beyond leeway is rejected.
+- Future or overly old `iat` is handled per the lab profile.
+- Mistyped time claims are rejected.
+- Tampered token without re-signing is rejected as invalid signature.
+- Unknown `kid` and disallowed algorithms are rejected.
+- No test passes merely because the verifier fell back to another profile.
 
-### 16.2. Thang đánh giá gợi ý
+### 16.2. Suggested Grading Rubric
 
-| Hạng mục | Điểm |
+| Category | Points |
 | --- | ---: |
-| Trust configuration, issuer và key selection | 15 |
-| Audience validation chính xác | 15 |
+| Trust configuration, issuer, and key selection | 15 |
+| Exact audience validation | 15 |
 | Token type separation | 15 |
-| Time validation, leeway và fixed clock | 20 |
-| Fixture cô lập đúng lỗi và test matrix | 20 |
-| Test report, logging an toàn và khả năng lặp lại | 10 |
-| Giải thích giới hạn profile và quyết định thiết kế | 5 |
-| **Tổng** | **100** |
+| Time validation, leeway, and fixed clock | 20 |
+| Properly isolated failure fixtures and test matrix | 20 |
+| Test report, safe logging, and repeatability | 10 |
+| Explanation of profile limits and design decisions | 5 |
+| **Total** | **100** |
 
-Một bài làm không đạt nếu token sai audience, sai issuer, sai type hoặc hết hạn vẫn được API chấp nhận, kể cả khi phần lớn test khác pass.
+A submission fails if a token with wrong audience, wrong issuer, wrong type, or expired lifetime is still accepted by the API, even if most other tests pass.
 
-## 17. Câu hỏi tự đánh giá sau lab
+## 17. Post-Lab Self-Assessment Questions
 
-1. Vì sao token có chữ ký hợp lệ vẫn có thể không được orders-api chấp nhận?
-2. Vì sao phải ký lại fixture sau khi thay iss hoặc aud để kiểm tra claims validation?
-3. Nếu sửa payload nhưng giữ chữ ký cũ, verifier nên từ chối ở bước nào?
-4. aud dạng array được kiểm tra như thế nào để không vô tình chấp nhận substring?
-5. Vì sao typ at+jwt hữu ích khi phân biệt access token theo RFC 9068?
-6. Vì sao không nên dùng một validator chung để thử access token và ID Token?
-7. iat có tự làm token hết hạn không? Vì sao vẫn cần exp?
-8. Leeway 30 giây ảnh hưởng thế nào đến kiểm tra exp và nbf?
-9. Nếu một verifier có clock chậm 45 giây trong khi leeway chỉ 30 giây, có thể xảy ra điều gì?
-10. Vì sao không được dùng iss hoặc jku chưa xác minh để tải JWKS từ URL tùy ý?
-11. Nếu aud đúng nhưng scope không đủ, request nên bị xử lý ở lớp nào?
-12. Làm thế nào để chứng minh test suite thực sự kiểm tra issuer thay vì chỉ phát hiện chữ ký sai?
+1. Why might a token with a valid signature still be rejected by `orders-api`?
+2. Why must you re-sign a fixture after changing `iss` or `aud` to test claims validation?
+3. If you modify the payload while keeping the old signature, at which step should the verifier reject it?
+4. How should array-formatted `aud` be checked to avoid accidentally accepting substrings?
+5. Why is `typ: at+jwt` helpful when distinguishing access tokens per RFC 9068?
+6. Why shouldn't a single generic validator try both access token and ID Token validation?
+7. Does `iat` expire a token on its own? Why is `exp` still needed?
+8. How does a 30-second leeway affect `exp` and `nbf` checks?
+9. If a verifier's clock lags by 45 seconds while leeway is only 30 seconds, what can happen?
+10. Why must unverified `iss` or `jku` never be used to fetch JWKS from an arbitrary URL?
+11. If `aud` is correct but `scope` is insufficient, at which layer should the request be handled?
+12. How do you prove a test suite truly tests issuer validation rather than merely catching an invalid signature?
 
-## 18. Mở rộng bài thực hành
+## 18. Extending the Exercise
 
-Sau khi toàn bộ test cơ bản pass, có thể mở rộng:
+Once all baseline tests pass, you can extend the lab with:
 
-- **Nhiều issuer:** cấu hình hai issuer tin cậy với key set riêng; kiểm tra token issuer A không thể được xác minh bằng key của B.
-- **Nhiều audience:** kiểm tra một token có nhiều audience và policy của từng resource server.
-- **OIDC ID Token:** triển khai validator riêng, kiểm tra client audience, nonce và các điều kiện của authorization flow.
-- **Clock drift phân tán:** chạy verifier với các clock offset khác nhau và đo tỷ lệ false reject/false accept trong leeway.
-- **Key rotation:** publish key mới, chuyển signer, giữ overlap và kiểm tra kid cũ/mới.
-- **Claim type confusion:** gửi exp dạng string, aud dạng object và iss dạng array.
-- **Policy regression:** thay đổi thư viện hoặc cấu hình và chạy lại toàn bộ matrix để phát hiện validator bị nới lỏng.
+- **Multiple issuers:** configure two trusted issuers with separate key sets; verify tokens from issuer A cannot verify with B's key.
+- **Multiple audiences:** test a token with multiple audiences and each resource server's policy.
+- **OIDC ID Token:** implement a separate validator checking client audience, `nonce`, and authorization flow conditions.
+- **Distributed clock drift:** run verifiers with varying clock offsets and measure false reject/false accept rates within leeway.
+- **Key rotation:** publish a new key, switch the signer, maintain overlap, and test old/new `kid`.
+- **Claim type confusion:** send `exp` as a string, `aud` as an object, and `iss` as an array.
+- **Policy regression:** change libraries or configurations and re-run the entire matrix to catch loosened validation.
 
-Mỗi phần mở rộng cần có expected behavior và test ID riêng. Không thay đổi baseline fixture khi chưa ghi lại phiên bản policy.
+Each extension must have its own expected behavior and test ID. Never alter baseline fixtures without recording the policy version.
 
-## 19. Checklist kết thúc lab
+## 19. Lab Completion Checklist
 
-- [ ] Lab chạy trong môi trường cô lập và dùng key giả lập.
-- [ ] Issuer, JWKS source, audience và token profile được cấu hình rõ.
-- [ ] Thuật toán ký nằm trong allowlist.
-- [ ] Token hợp lệ mẫu được ký và verify thành công.
-- [ ] Các ca issuer sai được ký lại để chữ ký vẫn hợp lệ.
-- [ ] Các ca audience sai được ký lại để chữ ký vẫn hợp lệ.
-- [ ] Các ca type sai được ký lại vì protected header nằm trong signing input.
-- [ ] exp, nbf, iat được kiểm tra bằng fixed clock.
-- [ ] Clock skew và max token age có policy riêng, không nhập nhằng.
-- [ ] Token sai kiểu claim bị từ chối.
-- [ ] Token sửa payload nhưng giữ signature cũ bị từ chối ở signature validation.
-- [ ] Unknown issuer, unknown kid và thuật toán không cho phép bị từ chối.
-- [ ] Access token và ID Token dùng validator riêng.
-- [ ] Không có fallback thử nhiều profile.
-- [ ] Test matrix có expected/actual result và internal reason.
-- [ ] Log và report không chứa raw bearer token hoặc private key.
-- [ ] Toàn bộ test có thể chạy lại với cùng fixture và clock.
+- [ ] Lab runs in an isolated environment using synthetic keys.
+- [ ] Issuer, JWKS source, audience, and token profile are clearly configured.
+- [ ] Signing algorithm is in the allowlist.
+- [ ] Valid sample token is signed and verified successfully.
+- [ ] Wrong-issuer cases are re-signed so signatures remain valid.
+- [ ] Wrong-audience cases are re-signed so signatures remain valid.
+- [ ] Wrong-type cases are re-signed because the protected header is in the signing input.
+- [ ] `exp`, `nbf`, and `iat` are tested with a fixed clock.
+- [ ] Clock skew and max token age have distinct, unambiguous policies.
+- [ ] Tokens with wrong claim types are rejected.
+- [ ] Tokens with tampered payloads keeping old signatures are rejected at signature validation.
+- [ ] Unknown issuer, unknown `kid`, and disallowed algorithms are rejected.
+- [ ] Access tokens and ID Tokens use separate validators.
+- [ ] No fallback attempts across multiple profiles.
+- [ ] Test matrix includes expected/actual results and internal reasons.
+- [ ] Logs and reports contain no raw bearer tokens or private keys.
+- [ ] All tests are repeatable with identical fixtures and clock.
 
-**Kết luận:** Bài thực hành hoàn thành khi verifier chấp nhận access token hợp lệ và từ chối chính xác các token sai issuer, audience, type hoặc thời gian. Hãy tạo fixture có chữ ký hợp lệ cho từng lỗi claims, dùng fixed clock để kiểm tra thời gian, và giữ riêng test sửa payload không ký lại để kiểm tra integrity. Việc tách profile access token khỏi ID Token, ràng buộc issuer với key set tin cậy và kiểm tra audience của từng resource server giúp ngăn token hợp lệ về mật mã bị sử dụng sai ngữ cảnh.
+**Conclusion:** The exercise is complete when the verifier accepts valid access tokens and accurately rejects tokens with invalid issuer, audience, type, or timestamps. Create validly signed fixtures for each claim failure, use a fixed clock for time checks, and keep payload-tampering tests without re-signing separate to test integrity. Separating the access token profile from ID Tokens, binding issuers to trusted key sets, and validating each resource server's audience prevents cryptographically valid tokens from being used out of context.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725)

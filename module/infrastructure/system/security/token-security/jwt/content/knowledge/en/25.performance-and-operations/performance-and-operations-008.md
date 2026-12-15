@@ -1,120 +1,120 @@
-# Quan sát sự kiện bằng mã tham chiếu an toàn thay vì token đầy đủ
+# Observing Events Using Safe Reference Identifiers Instead of Full Tokens
 
-Khi điều tra một request được xác thực bằng JWT, nhóm vận hành thường cần nối các sự kiện giữa client, gateway, resource server và hệ thống audit. Ghi toàn bộ access token vào log để tìm các request liên quan là cách làm nguy hiểm: bearer token là credential, có thể bị phát lại và thường được sao chép sang nhiều hệ thống quan sát. Cách an toàn hơn là dùng mã tham chiếu có phạm vi rõ ràng: request ID hoặc trace ID để nối các bước xử lý; event ID để nhận diện một sự kiện; và token reference dạng giả danh chỉ khi thật sự cần tương quan cùng một token qua nhiều sự kiện.
+When investigating a JWT-authenticated request, operations teams often need to correlate events across clients, gateways, resource servers, and audit systems. Logging full access tokens to locate related requests is dangerous: bearer tokens are credentials, can be replayed, and are frequently replicated across multiple observability backends. A safer approach uses scoped reference identifiers: request IDs or trace IDs to connect processing steps; event IDs to identify individual records; and pseudonymized token references only when correlating the exact same token across events is strictly required.
 
-Bài học thuộc chương **Hiệu năng và vận hành** của module **Security – JSON Web Token (JWT)**. Nội dung tập trung vào thiết kế mã tham chiếu an toàn, ghi nhận sự kiện xác thực/ủy quyền mà không lưu credential, lựa chọn HMAC fingerprint khi cần, truyền correlation context giữa các dịch vụ, giảm rủi ro riêng tư và kiểm thử toàn bộ pipeline logging. Các nguyên tắc áp dụng cho mọi ngôn ngữ, runtime và nền tảng.
+This lesson belongs to the **Performance and Operations** chapter of the **Security – JSON Web Token (JWT)** module. It focuses on designing safe reference identifiers, recording authentication/authorization events without storing credentials, choosing HMAC fingerprints when needed, propagating correlation context across services, reducing privacy risks, and testing the full logging pipeline. These principles apply across all languages, runtimes, and platforms.
 
-## 1. Vì sao cần mã tham chiếu thay cho token đầy đủ?
+## 1. Why Use Reference Identifiers Instead of Full Tokens?
 
-JWT access token và refresh token là credential. Người sở hữu bearer token còn hiệu lực có thể thử sử dụng token trong phạm vi quyền được cấp. Khi raw token xuất hiện trong log hoặc trace, những người có quyền đọc hệ thống quan sát có thể có khả năng sử dụng lại credential đó.
+JWT access tokens and refresh tokens are credentials. Anyone possessing a valid bearer token can attempt to use it within its granted scope. When raw tokens appear in logs or traces, anyone with read access to observability systems may gain the ability to replay those credentials.
 
-Ghi raw token còn tạo ra các vấn đề vận hành:
+Logging raw tokens also creates operational hazards:
 
-- Log được sao chép, lập chỉ mục, backup và lưu lâu hơn token trong ứng dụng.
-- Nhiều nhóm vận hành, nhà cung cấp APM hoặc hệ thống hỗ trợ có thể truy cập dữ liệu.
-- Token có thể xuất hiện trong screenshot, ticket, HAR, diagnostic bundle hoặc bản export.
-- Log chứa token làm tăng phạm vi ảnh hưởng khi một tài khoản log bị xâm nhập.
-- Tìm kiếm theo token khiến credential bị lặp lại ở nhiều nơi.
-- Payload JWT có thể chứa subject, tenant, role hoặc thông tin cá nhân.
+- Logs are copied, indexed, backed up, and retained longer than application token lifetimes.
+- Multiple operations teams, APM vendors, or support tools may access log data.
+- Tokens can surface in screenshots, tickets, HAR files, diagnostic bundles, or exports.
+- Logs holding tokens widen the blast radius if a logging account is compromised.
+- Searching by token duplicates credentials across query histories and UIs.
+- JWT payloads may carry subjects, tenants, roles, or personal data.
 
-Mục tiêu quan sát là trả lời các câu hỏi vận hành như:
+Observability aims to answer operational questions such as:
 
-- Request nào bị từ chối và ở bước xác minh nào?
-- Gateway đã chuyển request tới service nào?
-- Các service có cùng xử lý một request không?
-- Những sự kiện nào liên quan đến cùng một phiên hoặc token?
-- Quyết định authorization được đưa ra theo policy nào?
-- Lỗi bắt đầu ở issuer, gateway, resource server hay hệ thống downstream?
+- Which request was rejected and at which verification step?
+- Which services did the gateway route the request to?
+- Did multiple services process the same request?
+- Which events relate to the same session or token?
+- Under which policy was the authorization decision made?
+- Did the error originate at the issuer, gateway, resource server, or downstream system?
 
-Hầu hết câu hỏi này không cần raw JWT. Chúng cần một định danh tương quan an toàn và metadata tối thiểu.
+Almost none of these questions require raw JWTs. They require safe correlation identifiers and minimal metadata.
 
-## 2. Phân biệt các loại mã tham chiếu
+## 2. Distinguishing Types of Reference Identifiers
 
-Không nên dùng một ID duy nhất cho mọi mục đích. Mỗi loại mã cần phạm vi và vòng đời riêng.
+Do not overload a single ID for every purpose. Each identifier needs its own scope and lifecycle.
 
-| Loại mã | Nhận diện | Phạm vi phù hợp | Có nên chứa token hoặc PII? |
+| Identifier Type | Identifies | Appropriate Scope | Should It Contain Tokens or PII? |
 | --- | --- | --- | --- |
-| Request ID | Một request HTTP/RPC | Một lần gọi từ điểm vào tới các hop liên quan | Không |
-| Trace ID | Một distributed trace | Một luồng công việc có nhiều span/service | Không |
-| Span ID | Một thao tác trong trace | Một đoạn xử lý cụ thể | Không |
-| Event ID | Một bản ghi sự kiện | Một sự kiện audit/log | Không |
-| Session reference | Một phiên đăng nhập | Các sự kiện trong vòng đời phiên | Không; dùng ID opaque hoặc pseudonymous |
-| Token reference | Một credential cụ thể | Tương quan có kiểm soát giữa các sự kiện về cùng token | Không chứa raw token; phải được bảo vệ như dữ liệu giả danh |
-| Subject reference | Một principal | Tương quan sự kiện của một người dùng/workload | Không chứa sub/email trực tiếp nếu không cần |
-| Authorization decision ID | Một quyết định quyền | Request, policy evaluation và audit liên quan | Không |
+| Request ID | One HTTP/RPC request | Single call from ingress across related hops | No |
+| Trace ID | One distributed trace | Workflow spanning multiple spans/services | No |
+| Span ID | One operation in a trace | Specific processing segment | No |
+| Event ID | One event record | Single audit/log entry | No |
+| Session reference | One login session | Events across a session lifecycle | No; use opaque or pseudonymous IDs |
+| Token reference | One specific credential | Controlled correlation across events for the same token | No raw tokens; protect as pseudonymous data |
+| Subject reference | One principal | Correlating events for a user/workload | Avoid raw `sub`/email unless required |
+| Authorization decision ID | One permission decision | Request, policy evaluation, and related audit | No |
 
 ### 2.1. Request ID
 
-Request ID nhận diện một lần request. Gateway có thể tạo ID ngẫu nhiên nếu request chưa có ID tin cậy. ID này được ghi vào log và truyền tới các service downstream.
+A Request ID identifies a single request. Gateways can generate a random ID if the incoming request lacks a trusted one. This ID is logged and propagated to downstream services.
 
-Ví dụ:
+Example:
 
 ~~~text
 request_id = req-01J8M4K7W6F2
 ~~~
 
-Request ID không chứng minh request hợp lệ, không đại diện cho người dùng và không được dùng làm credential. Nó chỉ giúp nhóm vận hành tìm các log thuộc cùng một request.
+A Request ID does not prove request validity, represent a user, or serve as a credential. It simply lets operators find logs belonging to the same request.
 
-### 2.2. Trace ID và Span ID
+### 2.2. Trace ID and Span ID
 
-Distributed tracing biểu diễn một request hoặc workflow qua nhiều service bằng trace ID và các span ID. Trace context giúp nối thứ tự và quan hệ giữa các thao tác.
+Distributed tracing models a request or workflow across services via a trace ID and span IDs. Trace context captures ordering and relationships between operations.
 
-- Trace ID nhận diện toàn bộ trace.
-- Span ID nhận diện một thao tác.
-- Parent/span relationship biểu diễn luồng gọi giữa các thành phần.
+- Trace ID identifies the overall trace.
+- Span ID identifies one operation.
+- Parent/span relationships map call flows between components.
 
-Trace context không phải nơi truyền access token, refresh token, session cookie hoặc claims nhạy cảm. Không đặt credential trong trace baggage hoặc span attribute.
+Trace context is not a place to carry access tokens, refresh tokens, session cookies, or sensitive claims. Never place credentials in trace baggage or span attributes.
 
 ### 2.3. Event ID
 
-Event ID nhận diện một bản ghi audit hoặc security event. Nếu cùng một sự kiện được gửi lại do retry, event ID có thể giúp hệ thống downstream nhận ra bản ghi trùng.
+An Event ID identifies a single audit or security event record. If the same event is redelivered on retry, the Event ID lets downstream systems detect duplicates.
 
-Event ID nên được sinh bằng nguồn ngẫu nhiên đủ mạnh hoặc cơ chế ID phù hợp với hệ thống phân tán. Không tạo ID bằng cách nối email, subject, token hoặc timestamp có thể nhận diện người dùng.
+Event IDs should be generated with sufficient randomness or an ID scheme suited for distributed systems. Never construct IDs by concatenating emails, subjects, tokens, or timestamps that identify users.
 
-### 2.4. Token reference
+### 2.4. Token Reference
 
-Token reference dùng khi cần biết nhiều sự kiện có liên quan đến cùng một token, nhưng không muốn lưu token gốc. Đây là mã giả danh, không phải token xác thực mới.
+A Token Reference is used when multiple events must be linked to the same token without storing the original token. It is a pseudonymous reference, not a new authentication token.
 
-Ví dụ:
+Example:
 
 ~~~text
 token_ref = tref:v2:<128-bit-or-longer-digest>
 ~~~
 
-Giá trị trên chỉ là placeholder minh họa. Digest triển khai thực tế phải có độ dài được chọn theo quy mô và xác suất collision; nếu rút gọn HMAC-SHA-256 thì giữ ít nhất 128 bit sau khi đánh giá rủi ro. Token reference cần được tạo bằng quy trình được kiểm soát, có giới hạn truy cập và retention. Không chấp nhận token reference trong Authorization header hoặc coi nó là bằng chứng người gọi sở hữu JWT.
+The value above is an illustrative placeholder. Production digests must have length sized for scale and collision probability; if truncating HMAC-SHA-256, retain at least 128 bits after risk assessment. Token references must be generated via controlled processes with restricted access and retention. Never accept a token reference in an `Authorization` header or treat it as proof the caller holds a JWT.
 
-## 3. Chọn mã tham chiếu theo câu hỏi cần điều tra
+## 3. Choosing Reference Identifiers by Investigation Question
 
-Không phải sự kiện nào cũng cần token reference. Ưu tiên ID có phạm vi ngắn và ít khả năng liên kết dữ liệu.
+Not every event needs a token reference. Prefer shorter-lived IDs with minimal linkability.
 
-| Câu hỏi | Mã tham chiếu nên dùng | Lý do |
+| Question | Reference ID to Use | Reason |
 | --- | --- | --- |
-| Vì sao request này bị 401? | Request ID | Đủ để tìm các log trong cùng request |
-| Gateway đã gọi những service nào? | Trace ID và Span ID | Thể hiện chuỗi hop và thời gian |
-| Một audit event có bị ghi lặp? | Event ID | Nhận diện cùng một bản ghi |
-| Một phiên bị kết thúc ở đâu? | Session reference | Nối các sự kiện vòng đời phiên |
-| Cùng một token có xuất hiện trong nhiều request không? | Token reference có khóa | Chỉ dùng nếu điều tra thực sự cần |
-| Một người dùng có nhiều lần bị từ chối? | Subject reference được kiểm soát | Tránh ghi subject/email trực tiếp |
-| Quyết định policy nào đã chặn request? | Authorization decision ID | Nối request với policy evaluation |
+| Why did this request return 401? | Request ID | Sufficient to retrieve logs for that request |
+| Which services did the gateway call? | Trace ID and Span ID | Shows hop chain and timing |
+| Was an audit event logged twice? | Event ID | Identifies identical records |
+| Where did a session terminate? | Session reference | Links session-lifecycle events |
+| Did the same token appear across multiple requests? | Keyed token reference | Use only if investigations truly require it |
+| Was a user rejected repeatedly? | Controlled subject reference | Avoids logging raw subject/email |
+| Which policy decision blocked the request? | Authorization decision ID | Links request to policy evaluation |
 
-Một quy tắc hữu ích: dùng request/trace ID cho luồng xử lý; chỉ dùng token reference khi cần tương quan ở cấp credential. Không tạo token reference mặc định cho mọi request nếu không có use case rõ ràng.
+A helpful rule: use request/trace IDs for execution flows; use token references only when credential-level correlation is required. Do not emit token references by default on every request without a clear use case.
 
-## 4. Không ghi raw token trong bất kỳ trường quan sát nào
+## 4. Never Log Raw Tokens in Any Observability Field
 
-Các trường sau phải được loại bỏ hoặc redact trước khi log/export:
+Strip or redact the following prior to logging/export:
 
-- Authorization và Proxy-Authorization.
-- Cookie và Set-Cookie.
-- access_token, refresh_token, id_token.
-- JWT compact string hoặc decoded token object.
-- Authorization code, client assertion và client secret.
-- Private key, signing secret và encryption key.
-- Request/response body có chứa credential.
-- Exception, debug dump hoặc trace baggage chứa token.
+- `Authorization` and `Proxy-Authorization`.
+- `Cookie` and `Set-Cookie`.
+- `access_token`, `refresh_token`, `id_token`.
+- Compact JWT strings or decoded token objects.
+- Authorization codes, client assertions, and client secrets.
+- Private keys, signing secrets, and encryption keys.
+- Request/response bodies containing credentials.
+- Exceptions, debug dumps, or trace baggage containing tokens.
 
-Không chỉ tìm field có tên token. Credential có thể bị nhúng trong message text, URL, query string, nested JSON, form body hoặc object được serialize tự động.
+Do not scan solely for fields named `token`. Credentials can hide inside message text, URLs, query strings, nested JSON, form bodies, or automatically serialized objects.
 
-### 4.1. Log không an toàn
+### 4.1. Unsafe Log
 
 ~~~json
 {
@@ -129,9 +129,9 @@ Không chỉ tìm field có tên token. Credential có thể bị nhúng trong m
 }
 ~~~
 
-Log này chứa credential và dữ liệu nhận diện không cần thiết. Chỉ che token ở dashboard cũng chưa đủ nếu raw event đã được gửi tới collector hoặc lưu trong index.
+This log exposes credentials and unnecessary identifying data. Masking tokens solely in the dashboard UI is insufficient if raw events were already shipped to collectors or indexed.
 
-### 4.2. Log an toàn hơn
+### 4.2. Safer Log
 
 ~~~json
 {
@@ -147,56 +147,56 @@ Log này chứa credential và dữ liệu nhận diện không cần thiết. C
 }
 ~~~
 
-Log an toàn ghi giai đoạn, mã lỗi và mã tương quan. Nó không cần lưu token hoặc toàn bộ claims. Các ID và metadata ví dụ là dữ liệu giả.
+The safer log captures stage, failure code, and correlation IDs without storing tokens or full claims. Sample IDs and metadata above are synthetic.
 
-## 5. Token reference bằng HMAC fingerprint
+## 5. Token References via HMAC Fingerprints
 
-Khi cần xác định nhiều sự kiện có cùng một raw token hay không, có thể tạo fingerprint bằng HMAC-SHA-256 với khóa dành riêng cho logging:
+When you must determine whether multiple events share the same raw token, derive a fingerprint via HMAC-SHA-256 using a key dedicated to logging:
 
 ~~~text
 token_ref = HMAC-SHA-256(logging_key, domain || issuer_id || raw_token)
 ~~~
 
-Trong đó:
+Where:
 
-- logging_key là khóa bí mật chỉ dùng cho mục đích tạo reference.
-- domain là chuỗi phân tách mục đích, ví dụ jwt-log-token-ref:v1.
-- issuer_id là định danh issuer đã được cấu hình; không dùng URL tùy ý từ token chưa xác minh làm nguồn trust.
-- raw_token là byte sequence của token nhận được, chỉ dùng trong bộ nhớ để tính HMAC.
+- `logging_key` is a secret key reserved exclusively for generating references.
+- `domain` is a purpose-separation string, e.g., `jwt-log-token-ref:v1`.
+- `issuer_id` is the configured issuer identifier; never trust an arbitrary URL from an unverified token.
+- `raw_token` is the received token byte sequence, kept strictly in memory to compute the HMAC.
 
-HMAC tạo ra mã tham chiếu có tính ổn định với cùng đầu vào và cùng khóa, nhưng người không có logging_key không thể tự tính fingerprint cho một token ứng viên.
+HMAC produces deterministic references for identical inputs and keys, while anyone lacking `logging_key` cannot compute the fingerprint of a candidate token.
 
-### 5.1. Vì sao không dùng hash thường?
+### 5.1. Why Not Use a Plain Hash?
 
-Hash không khóa như SHA-256(raw_token) có thể cho phép bên có log và một tập token ứng viên tính lại hash rồi so sánh. JWT thường có entropy cao, nhưng không nên dựa vào điều đó như một biện pháp bảo vệ log.
+An unkeyed hash such as `SHA-256(raw_token)` lets anyone holding logs and a set of candidate tokens recompute hashes and match them. JWTs usually carry high entropy, yet relying on entropy alone is not a sound log-protection control.
 
-HMAC thêm một khóa bí mật riêng. Người chỉ đọc log không thể tự tạo fingerprint cho token ứng viên nếu không có khóa.
+HMAC introduces a dedicated secret key. Log readers without the key cannot forge fingerprints for candidate tokens.
 
-Không dùng:
+Do not use:
 
 ~~~text
 token_ref = SHA-256(raw_token)
 ~~~
 
-Ưu tiên HMAC với khóa logging được quản lý riêng nếu fingerprint thực sự cần thiết.
+Prefer HMAC with a separately managed logging key whenever fingerprints are genuinely necessary.
 
-### 5.2. Tách khóa logging khỏi khóa ký và khóa mã hóa
+### 5.2. Separating Logging Keys from Signing and Encryption Keys
 
-Không tái sử dụng:
+Never reuse:
 
-- Private key ký JWT.
-- HMAC secret dùng ký token.
-- Khóa mã hóa JWE.
-- Client secret OAuth.
-- Khóa database hoặc khóa mã hóa backup.
+- JWT signing private keys.
+- Token-signing HMAC secrets.
+- JWE encryption keys.
+- OAuth client secrets.
+- Database keys or backup encryption keys.
 
-Khóa logging có mục đích, vòng đời và quyền truy cập khác. Nếu khóa này bị lộ, kẻ tấn công có thể tạo fingerprint cho token ứng viên và liên kết sự kiện trong log; nhưng không được phép có khả năng ký JWT hoặc giải mã dữ liệu.
+Logging keys have separate purposes, lifecycles, and access scopes. If a logging key leaks, an attacker can compute fingerprints for candidate tokens and link log events, but must never gain the ability to sign JWTs or decrypt data.
 
-### 5.3. Domain separation và namespace issuer
+### 5.3. Domain Separation and Issuer Namespacing
 
-Đầu vào HMAC nên có domain separation để cùng một khóa không tạo cùng fingerprint cho các mục đích khác nhau. Nên namespace theo issuer để tránh trùng token bytes hoặc nhầm ngữ cảnh giữa các miền phát hành.
+HMAC inputs should include domain separation so the same key never yields identical fingerprints across different purposes. Namespace by issuer to prevent cross-issuer token-byte collisions or context confusion.
 
-Ví dụ biểu diễn đầu vào:
+Example input representation:
 
 ~~~text
 message =
@@ -207,130 +207,130 @@ message =
     || raw_token_bytes
 ~~~
 
-Đây là định dạng minh họa; cần cố định encoding, delimiter và version để tránh ambiguity. Không đưa sub, email hoặc tenant vào chuỗi đầu vào trừ khi có lý do và policy riêng.
+This is an illustrative encoding; fix encoding, delimiters, and versioning to prevent ambiguity. Do not include `sub`, email, or tenant in the input string without specific justification and policy.
 
-### 5.4. Độ dài fingerprint và nguy cơ collision
+### 5.4. Fingerprint Length and Collision Risk
 
-HMAC-SHA-256 tạo digest 256 bit. Có thể lưu toàn bộ digest hoặc cắt còn ít nhất 128 bit nếu đã đánh giá quy mô và xác suất va chạm.
+HMAC-SHA-256 outputs a 256-bit digest. You may store the full digest or truncate to at least 128 bits after evaluating scale and collision probability.
 
-Nếu rút ngắn:
+If truncating:
 
-- Cố định số bit giữ lại và version format.
-- Không cắt tùy tiện theo số ký tự không nhất quán.
-- Tính xác suất collision theo số lượng token dự kiến.
-- Không dùng reference rút ngắn làm khóa bảo mật hoặc bằng chứng xác thực.
-- Khi có collision suspicion, không gộp hai principal hoặc hai credential thành một.
+- Fix the retained bit length and format version.
+- Never truncate arbitrarily by inconsistent character counts.
+- Compute collision probability against expected token volumes.
+- Never use truncated references as security keys or authentication evidence.
+- When collisions are suspected, never merge two principals or credentials into one.
 
-Token reference chỉ phục vụ tương quan log. Nó không được dùng làm primary key của người dùng, không thay thế jti trong protocol và không cấp quyền.
+Token references exist strictly for log correlation. Never use them as user primary keys, replacements for `jti` in protocols, or authorization proof.
 
-### 5.5. Key rotation và phạm vi tương quan
+### 5.5. Key Rotation and Correlation Scope
 
-Nếu logging_key thay đổi, cùng một token sẽ có fingerprint khác. Đây thường là đặc tính có lợi vì nó giới hạn khả năng liên kết dữ liệu qua thời gian.
+When `logging_key` rotates, the same token yields a new fingerprint. This is generally desirable because it limits long-term linkability across time.
 
-Thiết kế nên:
+Designs should:
 
-- Gắn key version vào token reference, ví dụ tref:v2:....
-- Chỉ giữ khóa cũ trong khoảng điều tra/retention cần thiết.
-- Không lưu khóa trong log hoặc cùng kho dữ liệu với fingerprint.
-- Giới hạn ai có thể yêu cầu tính lại fingerprint.
-- Có quy trình thu hồi và rotation khi khóa logging bị lộ.
-- Không cố duy trì một fingerprint vĩnh viễn nếu không có nhu cầu nghiệp vụ rõ ràng.
+- Tag token references with key version, e.g., `tref:v2:...`.
+- Retain old keys only as long as required for active investigation/retention windows.
+- Never store keys in logs or alongside fingerprints in the same datastore.
+- Restrict who can request fingerprint recomputation.
+- Maintain revocation and rotation procedures if the logging key leaks.
+- Avoid preserving permanent fingerprints without a clear business requirement.
 
-## 6. Token reference không thay thế jti hoặc session ID
+## 6. Token References Do Not Replace jti or Session IDs
 
-Các định danh trong JWT và hệ thống phiên có ngữ nghĩa riêng. Không dùng lẫn chúng.
+Identifiers inside JWTs and session systems carry distinct semantics. Never conflate them.
 
-| Giá trị | Nguồn | Ý nghĩa | Lưu ý |
+| Value | Origin | Meaning | Notes |
 | --- | --- | --- | --- |
-| jti | JWT issuer | JWT ID, định danh token theo issuer | Chỉ tin sau khi xác minh; namespace theo iss |
-| sid | Profile/session issuer | Định danh phiên trong một số profile | Không phải mọi JWT đều có sid |
-| sub | Issuer | Subject của token | Có thể là user hoặc workload; là dữ liệu liên kết |
-| request ID | Gateway/server | Một request | Không đại diện cho token hay user |
-| trace ID | Tracing system | Một trace | Không phải credential |
-| token reference | Logging pipeline | Mã giả danh để tương quan cùng credential | Không dùng trong giao thức xác thực |
+| `jti` | JWT issuer | JWT ID, issuer-scoped token identifier | Trust only after verification; namespace by `iss` |
+| `sid` | Profile/session issuer | Session identifier in some profiles | Not present on all JWTs |
+| `sub` | Issuer | Token subject | May be user or workload; linkable data |
+| request ID | Gateway/server | One request | Represents neither token nor user |
+| trace ID | Tracing system | One trace | Not a credential |
+| token reference | Logging pipeline | Pseudonym to correlate same credential | Never used in authentication protocols |
 
-### 6.1. Khi dùng jti trong audit
+### 6.1. Using jti in Audits
 
-RFC 7519 định nghĩa jti là JWT ID và yêu cầu issuer bảo đảm xác suất va chạm không đáng kể. Tuy vậy, jti không nhất thiết duy nhất giữa các issuer và có thể là dữ liệu liên kết.
+RFC 7519 defines `jti` as JWT ID and requires issuers to ensure negligible collision probability. Even so, `jti` is not necessarily unique across issuers and constitutes linkable data.
 
-Nếu cần dùng jti:
+When using `jti`:
 
-- Chỉ đọc và tin jti sau khi token đã được xác minh.
-- Namespace bằng issuer ID.
-- Không giả định jti luôn tồn tại nếu profile không yêu cầu.
-- Cân nhắc pseudonymize trước khi ghi log.
-- Không coi jti đơn lẻ là bằng chứng token hợp lệ.
+- Read and trust `jti` only after verifying the token.
+- Namespace by issuer ID.
+- Do not assume `jti` exists unless mandated by profile.
+- Consider pseudonymizing before logging.
+- Never treat `jti` alone as proof a token is valid.
 
-### 6.2. Khi dùng session reference
+### 6.2. Using Session References
 
-Session reference nhận diện phiên đăng nhập chứ không phải từng access token. Một phiên có thể phát hành nhiều access token trong suốt vòng đời.
+A session reference identifies a login session rather than an individual access token. One session can mint many access tokens over its lifetime.
 
-Nếu cần điều tra đăng xuất, refresh rotation hoặc thiết bị bị mất, session reference thường hữu ích hơn token reference. Nó cũng cần được bảo vệ vì có thể liên kết hành vi của một người dùng qua thời gian.
+For investigating logouts, refresh rotations, or lost devices, session references are usually more useful than token references. Protect them as well since they link user activity over time.
 
-## 7. Sinh và truyền request/trace ID an toàn
+## 7. Generating and Propagating Request/Trace IDs Safely
 
-Request ID và trace ID có thể được tạo ở edge hoặc nhận từ caller. Không nên tin mù quáng mọi giá trị bên ngoài.
+Request IDs and trace IDs may originate at the edge or arrive from callers. Never trust external values blindly.
 
-### 7.1. Request ID từ client
+### 7.1. Client-Supplied Request IDs
 
-Client có thể gửi một correlation ID để hỗ trợ debug. Gateway nên:
+Clients may send correlation IDs to aid debugging. Gateways should:
 
-1. Kiểm tra độ dài, charset và format.
-2. Từ chối giá trị quá dài hoặc chứa control character.
-3. Không cho phép ID chứa token, email hoặc dữ liệu cá nhân.
-4. Có thể lưu incoming ID như external_correlation_id riêng biệt.
-5. Tạo internal request ID do hệ thống kiểm soát.
-6. Ghi mapping giữa internal ID và external ID nếu cần.
+1. Validate length, character set, and format.
+2. Reject overly long values or control characters.
+3. Prohibit tokens, emails, or personal data inside IDs.
+4. Optionally store incoming IDs separately as `external_correlation_id`.
+5. Generate a system-controlled internal request ID.
+6. Record mappings between internal and external IDs when needed.
 
-Không dùng external request ID để xác thực, phân quyền hoặc chọn tenant.
+Never use external request IDs for authentication, authorization, or tenant selection.
 
-### 7.2. Truyền qua các service
+### 7.2. Propagating Across Services
 
-Gateway có thể truyền request ID và trace context qua các hop nội bộ. Mỗi service cần:
+Gateways can propagate request IDs and trace context through internal hops. Each service must:
 
-- Giữ nguyên trace context hợp lệ theo chuẩn tracing.
-- Tạo span mới cho thao tác của chính nó.
-- Không tự thay trace ID để che giấu lỗi liên kết.
-- Không thêm Authorization, Cookie hoặc claims vào baggage.
-- Không dùng trace context làm bằng chứng user identity.
-- Không chấp nhận giá trị context quá lớn hoặc malformed.
+- Preserve valid trace context per tracing standards.
+- Start a new span for its own operation.
+- Never overwrite trace IDs in ways that break correlation.
+- Never add `Authorization`, `Cookie`, or claims to baggage.
+- Never treat trace context as proof of user identity.
+- Reject oversized or malformed context headers.
 
-Nếu một service xử lý công việc bất đồng bộ, event/message nên mang trace context đã được lọc cùng event ID. Credential không được đưa vào message metadata chỉ để tương quan.
+For asynchronous work, events/messages should carry sanitized trace context and an event ID. Credentials must never be placed in message metadata merely for correlation.
 
-### 7.3. Trace context không phải security context
+### 7.3. Trace Context Is Not Security Context
 
-Trace context trả lời câu hỏi “các thao tác này thuộc cùng một luồng xử lý nào?”. Security context trả lời “principal nào đã được xác thực và có quyền gì?”.
+Trace context answers "which execution flow do these operations belong to?" Security context answers "which principal is authenticated and what permissions do they hold?"
 
-Không đặt subject, role, access token hoặc session secret trong traceparent/tracestate/baggage. Nếu cần liên kết audit với trace, chỉ ghi trace ID trong audit event và lưu security decision trong trường riêng có quyền truy cập phù hợp.
+Never place subjects, roles, access tokens, or session secrets in `traceparent`/`tracestate`/baggage. To link audits with traces, log only the trace ID in the audit event and store security decisions in separate fields with proper access controls.
 
-## 8. Thiết kế event schema cho quan sát JWT
+## 8. Designing Event Schemas for JWT Observability
 
-Structured event giúp tìm kiếm và tổng hợp mà không cần ghi token.
+Structured events enable querying and aggregation without logging tokens.
 
-### 8.1. Trường cơ bản
+### 8.1. Baseline Fields
 
-Một security event có thể chứa:
+A security event may include:
 
-| Trường | Mục đích | Ghi chú |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| timestamp | Thời điểm sự kiện | UTC |
-| event_id | Định danh bản ghi | Opaque, không chứa PII |
-| event_type | Loại sự kiện | Ví dụ jwt.validation |
-| request_id | Liên kết request | Internal ID |
-| trace_id/span_id | Liên kết tracing | Theo chuẩn tracing |
-| service_name | Thành phần phát sự kiện | Tên service |
-| issuer_profile | Trust profile đã chọn | Chỉ sau khi resolve an toàn |
-| token_profile | Loại token được kỳ vọng | Ví dụ oauth_access_token |
-| validation_stage | Giai đoạn xử lý | parse, signature, claims, authorization |
-| result/failure_code | Kết quả chuẩn hóa | Không chứa raw exception |
-| audience_profile | Resource profile | Có thể dùng tên cấu hình thay URL nhạy cảm |
-| policy_version | Phiên bản policy | Hữu ích khi điều tra |
-| duration_ms | Thời gian xử lý | Phục vụ hiệu năng |
-| token_ref | Mã giả danh tùy chọn | Chỉ khi có use case |
+| `timestamp` | Event time | UTC |
+| `event_id` | Record identifier | Opaque, PII-free |
+| `event_type` | Event category | e.g., `jwt.validation` |
+| `request_id` | Request linkage | Internal ID |
+| `trace_id`/`span_id` | Tracing linkage | Per tracing standard |
+| `service_name` | Emitting component | Service name |
+| `issuer_profile` | Selected trust profile | Only after safe resolution |
+| `token_profile` | Expected token kind | e.g., `oauth_access_token` |
+| `validation_stage` | Processing stage | `parse`, `signature`, `claims`, `authorization` |
+| `result`/`failure_code` | Standardized outcome | No raw exceptions |
+| `audience_profile` | Resource profile | Configured alias instead of sensitive URLs |
+| `policy_version` | Policy version | Useful during investigations |
+| `duration_ms` | Processing time | For performance tracking |
+| `token_ref` | Optional pseudonym | Only when an explicit use case exists |
 
-Không phải event nào cũng cần tất cả trường. Dùng schema theo từng loại event và chỉ thêm trường cần thiết.
+Not every event needs every field. Define schemas per event type and include only necessary fields.
 
-### 8.2. Ví dụ event xác minh thất bại
+### 8.2. Example Failed Validation Event
 
 ~~~json
 {
@@ -350,7 +350,7 @@ Không phải event nào cũng cần tất cả trường. Dùng schema theo t�
 }
 ~~~
 
-### 8.3. Ví dụ event có token reference
+### 8.3. Example Event with Token Reference
 
 ~~~json
 {
@@ -366,13 +366,13 @@ Không phải event nào cũng cần tất cả trường. Dùng schema theo t�
 }
 ~~~
 
-Chỉ bật token_ref khi có yêu cầu điều tra rõ ràng, chẳng hạn phát hiện cùng một credential bị sử dụng ở nhiều request. Không mặc định thêm nó vào mọi event hoặc mọi metric.
+Enable `token_ref` only for explicit investigative needs, such as tracking replay of a single credential across requests. Never include it by default in every event or metric.
 
-## 9. Quan sát quyết định authorization
+## 9. Observing Authorization Decisions
 
-Khi API từ chối một request, nhóm vận hành thường cần biết vì sao. Có thể ghi policy outcome thay vì ghi claims đầy đủ.
+When an API rejects a request, operators often need to know why. Log policy outcomes instead of full claims.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -390,25 +390,25 @@ Ví dụ:
 }
 ~~~
 
-Không cần ghi invoice payload, email, toàn bộ subject claims hoặc raw token. Nếu cần nhận diện tài nguyên, dùng resource reference giả danh hoặc ID nội bộ có kiểm soát, không đưa dữ liệu cá nhân vào message.
+There is no need to log invoice payloads, emails, full subject claims, or raw tokens. To identify resources, use pseudonymous references or controlled internal IDs without embedding personal data in messages.
 
-### 9.1. Không biến log thành bản sao của authorization database
+### 9.1. Do Not Turn Logs into a Replica of the Authorization Database
 
-Log chỉ nên ghi quyết định và metadata cần điều tra. Không sao chép:
+Logs should capture decisions and minimal investigative metadata. Avoid copying:
 
-- Toàn bộ user profile.
-- Danh sách role/group dài.
-- Toàn bộ policy document.
-- Nội dung resource.
-- Claims chưa được xác minh.
+- Full user profiles.
+- Long role/group lists.
+- Full policy documents.
+- Resource contents.
+- Unverified claims.
 
-Nếu cần điều tra sâu, dùng decision ID để truy vấn hệ thống audit/policy chuyên biệt có kiểm soát quyền truy cập.
+For deep investigations, use `decision_id` to query an access-controlled audit/policy store.
 
-## 10. Metrics: tránh dùng token reference làm label
+## 10. Metrics: Never Use Token References as Labels
 
-Metrics cần nhãn có cardinality thấp. Không đưa token_ref, request ID, trace ID, sub, email hoặc session ID vào metric labels.
+Metrics require low-cardinality labels. Never put `token_ref`, request IDs, trace IDs, `sub`, emails, or session IDs into metric labels.
 
-Ví dụ metrics phù hợp:
+Suitable metrics:
 
 ~~~text
 jwt_validation_total{issuer_profile="corporate",result="rejected",reason="expired"}
@@ -416,256 +416,256 @@ jwt_validation_duration_seconds{issuer_profile="corporate"}
 authorization_decisions_total{service="billing-api",result="denied",reason="wrong_scope"}
 ~~~
 
-Metrics không phù hợp:
+Unsuitable metrics:
 
 ~~~text
 jwt_validation_total{token_ref="tref:...",subject="person-42"}
 ~~~
 
-Cardinality cao làm tăng chi phí storage/query và có thể khiến dữ liệu nhận diện xuất hiện trong hệ thống metrics có quyền truy cập rộng. Dùng log/trace có kiểm soát để tương quan từng request; dùng metrics để xem xu hướng tổng hợp.
+High cardinality spikes storage/query costs and leaks identifying data into broadly accessible metric systems. Use access-controlled logs/traces for per-request correlation; use metrics for aggregate trends.
 
-## 11. Quyền truy cập, retention và privacy
+## 11. Access Control, Retention, and Privacy
 
-Mã tham chiếu an toàn hơn raw token nhưng không mặc nhiên là dữ liệu công khai. Request ID, trace ID, session reference và token reference có thể được liên kết với hành vi hoặc tài khoản khi kết hợp dữ liệu khác.
+Reference identifiers are safer than raw tokens, yet are not automatically public data. Request IDs, trace IDs, session references, and token references can be correlated with behavior or accounts when joined with other datasets.
 
-### 11.1. Phân quyền theo mục đích
+### 11.1. Purpose-Based Access Control
 
-- Nhóm vận hành có thể xem request ID và failure code.
-- Nhóm bảo mật có thể được cấp quyền xem token reference trong điều tra đã phê duyệt.
-- Nhóm phát triển không mặc nhiên cần truy cập raw audit data chứa PII.
-- Nhà cung cấp APM chỉ nhận các trường đã được lọc theo hợp đồng và policy.
-- Quyền truy cập log cần audit và định kỳ rà soát.
+- Operations teams can view request IDs and failure codes.
+- Security teams can be granted access to token references during approved investigations.
+- Developers do not need default access to raw audit records containing PII.
+- APM vendors receive only filtered fields matching contracts and policies.
+- Audit and periodically review log access permissions.
 
-### 11.2. Retention theo loại dữ liệu
+### 11.2. Retention by Data Class
 
-Không dùng một retention period cho mọi dữ liệu:
+Do not apply one retention window to all data:
 
-- Request/trace ID có thể được giữ theo thời gian phục vụ vận hành.
-- Security audit event có thể có retention theo yêu cầu quản trị/pháp lý.
-- Token reference nên có thời hạn tương ứng với mục đích điều tra và được xóa/ẩn danh khi hết nhu cầu.
-- HMAC logging key chỉ được giữ trong thời gian cần để tạo/tái tạo reference theo policy.
-- Raw token không nên được lưu trong log ngay từ đầu.
+- Request/trace IDs follow operational troubleshooting retention.
+- Security audit events follow governance/regulatory retention.
+- Token references should expire per investigative need and be purged or anonymized once no longer needed.
+- HMAC logging keys are retained only as long as needed to compute/verify references per policy.
+- Raw tokens must never enter logs in the first place.
 
-### 11.3. Giảm khả năng liên kết dài hạn
+### 11.3. Limiting Long-Term Linkability
 
-Một token reference ổn định trong nhiều tháng có thể giúp liên kết hành vi giữa các dịch vụ và thời điểm. Để giảm rủi ro:
+A token reference stable over months can link activity across services and time. To mitigate risk:
 
-- Dùng key rotation theo chu kỳ.
-- Có thể phân tách khóa theo môi trường hoặc miền dữ liệu.
-- Giới hạn token reference vào security audit thay vì analytics tổng quát.
-- Không chia sẻ reference xuyên tenant nếu không có lý do.
-- Tránh kết hợp token_ref với sub/email/IP trong cùng một bản ghi.
-- Xóa hoặc chuyển sang thống kê tổng hợp khi hết mục đích điều tra.
+- Rotate logging keys periodically.
+- Partition keys by environment or data domain.
+- Restrict token references to security audits rather than general analytics.
+- Avoid sharing references cross-tenant without justification.
+- Avoid combining `token_ref` with `sub`/email/IP in the same record.
+- Purge or aggregate once investigative purposes end.
 
-## 12. Hiệu năng và độ tin cậy
+## 12. Performance and Reliability
 
-Mã tham chiếu giúp giảm kích thước log và chi phí lưu trữ so với raw token hoặc toàn bộ claims. Tuy nhiên, việc tạo ID, HMAC và export event vẫn cần được thiết kế phù hợp tải.
+Reference identifiers shrink log sizes and storage costs compared to raw tokens or full claims. Still, ID generation, HMAC computation, and event export must be sized for load.
 
-### 12.1. Chi phí tính toán
+### 12.1. Computational Cost
 
-- Request ID và event ID có thể được tạo bằng generator nhẹ.
-- Trace context được tạo/truyền bởi instrumentation.
-- HMAC-SHA-256 trên token có chi phí nhỏ so với nhiều thao tác mạng/cryptographic validation, nhưng không nên thực hiện nếu không có nhu cầu.
-- Không parse lại toàn bộ JWT chỉ để ghi log.
-- Không giải mã JWE chỉ để tạo token reference; fingerprint raw bytes là đủ nếu policy yêu cầu.
+- Request IDs and event IDs can use lightweight generators.
+- Trace context is managed by instrumentation.
+- HMAC-SHA-256 over a token is cheap compared to network calls or cryptographic validation, yet skip it when unnecessary.
+- Never re-parse an entire JWT solely to log.
+- Never decrypt a JWE solely to compute a token reference; fingerprinting the raw wire bytes suffices if policy demands it.
 
-### 12.2. Không để logging làm hỏng request path
+### 12.2. Prevent Logging from Degrading the Request Path
 
-- Dùng structured event nhỏ và giới hạn kích thước.
-- Có queue/buffer có giới hạn.
-- Đặt timeout cho exporter.
-- Không block xác minh JWT chỉ để gửi log đồng bộ.
-- Có backpressure và drop policy được quan sát.
-- Không drop security audit quan trọng một cách âm thầm; có metric/alert khi event không được ghi.
+- Emit compact, size-bounded structured events.
+- Use bounded queues/buffers.
+- Set exporter timeouts.
+- Never block JWT verification on synchronous log shipping.
+- Enforce observable backpressure and drop policies.
+- Never drop mandatory security audits silently; emit metrics/alerts when audit writes fail.
 
-Phân biệt telemetry thông thường với audit event bắt buộc. Tracing có thể sampling; audit security quan trọng có thể cần ghi bền vững theo policy. Không dùng sampling để vô tình bỏ mất sự kiện bảo mật phải lưu.
+Distinguish routine telemetry from mandatory audit events. Traces may be sampled; critical security audits may require durable recording per policy. Never let sampling silently drop required security events.
 
-### 12.3. Khi logging pipeline bị lỗi
+### 12.3. When the Logging Pipeline Fails
 
-Hệ thống cần quyết định theo loại sự kiện:
+Define fallback behavior by data type:
 
-| Loại dữ liệu | Khi exporter lỗi |
+| Data Category | On Exporter Failure |
 | --- | --- |
-| Debug trace | Có thể retry/drop theo sampling và policy |
-| Operational metrics | Buffer/retry có giới hạn |
-| Security audit bắt buộc | Dùng durable queue/outbox hoặc cơ chế lưu bền vững |
-| Token reference | Không được fallback sang ghi raw token |
-| Diagnostic payload | Không gửi sang nơi khác để né lỗi exporter |
+| Debug traces | May retry/drop per sampling and policy |
+| Operational metrics | Bounded buffer/retry |
+| Mandatory security audits | Use durable queue/outbox or persistent storage |
+| Token references | Never fall back to logging raw tokens |
+| Diagnostic payloads | Never route elsewhere to bypass exporter errors |
 
-Không bao giờ tắt redaction chỉ để khôi phục log khi pipeline gặp sự cố.
+Never disable redaction just to recover logs during a pipeline outage.
 
-## 13. Quy trình điều tra sự kiện JWT
+## 13. Investigating JWT Events
 
-Một quy trình điều tra có thể bắt đầu bằng request ID và chỉ mở rộng sang token reference nếu cần:
+An investigation can start from a request ID and expand to token references only if needed:
 
-1. Nhận request ID hoặc event ID từ báo cáo lỗi.
-2. Tìm security event tương ứng trong log đã được redact.
-3. Dùng trace ID để xem các hop gateway/resource service.
-4. Xem validation stage và failure code.
-5. Xem policy version, issuer profile và audience profile.
-6. Nếu nghi ngờ cùng token được phát lại, tìm token_ref trong security audit có quyền truy cập hạn chế.
-7. Đối chiếu thời điểm, service, network context và authorization outcome.
-8. Nếu cần hành động thu hồi, dùng session/grant/token registry chính thức; không dùng log reference làm credential.
-9. Ghi kết quả điều tra bằng event ID và reference an toàn.
+1. Obtain the request ID or event ID from the error report.
+2. Locate corresponding redacted security events in logs.
+3. Follow the trace ID across gateway and resource-service hops.
+4. Inspect validation stage and failure code.
+5. Check policy version, issuer profile, and audience profile.
+6. If token replay is suspected, query `token_ref` inside restricted security audits.
+7. Correlate timestamps, services, network context, and authorization outcomes.
+8. If revocation is required, act through the official session/grant/token registry; never treat log references as credentials.
+9. Document findings using event IDs and safe references.
 
 ~~~mermaid
 flowchart TD
-    A["Báo cáo sự cố / request ID"] --> B["Tìm event đã redact"]
-    B --> C["Mở trace theo trace ID"]
-    C --> D["Xem validation stage và failure code"]
-    D --> E{"Cần tương quan cùng token?"}
-    E -- "Không" --> H["Kết luận theo request/policy"]
-    E -- "Có" --> F["Tra token_ref trong security audit hạn chế"]
-    F --> G["Đối chiếu sự kiện và session state"]
+    A["Incident report / request ID"] --> B["Find redacted events"]
+    B --> C["Open trace via trace ID"]
+    C --> D["Inspect validation stage and failure code"]
+    D --> E{"Need same-token correlation?"}
+    E -- "No" --> H["Conclude by request/policy"]
+    E -- "Yes" --> F["Look up token_ref in restricted security audit"]
+    F --> G["Correlate events and session state"]
     G --> H
-    H --> I["Ghi kết quả bằng event ID/reference an toàn"]
+    H --> I["Record findings via safe event ID/reference"]
 ~~~
 
-## 14. Khi token reference bị lộ hoặc lạm dụng
+## 14. When Token References Leak or Are Abused
 
-Token reference không phải bearer credential, nhưng vẫn có thể tiết lộ khả năng liên kết sự kiện. Nếu HMAC logging key bị lộ, kẻ tấn công có thể tạo fingerprint cho token ứng viên và tìm sự kiện tương ứng trong log.
+A token reference is not a bearer credential, yet it still reveals event linkability. If the HMAC logging key leaks, an attacker can fingerprint candidate tokens and locate matching log records.
 
-Khi có sự cố:
+Incident steps:
 
-1. Xác định loại reference bị lộ: request ID, session reference hay token reference.
-2. Kiểm tra có raw token hoặc logging key đi kèm hay không.
-3. Nếu chỉ lộ reference, đánh giá khả năng liên kết và dữ liệu có thể suy ra.
-4. Nếu logging key bị lộ, rotate key và chuyển sang key version mới.
-5. Hạn chế truy cập log có reference bị ảnh hưởng.
-6. Kiểm tra các hệ thống đã nhận reference và bản export.
-7. Nếu raw token cũng bị lộ, xử lý như credential exposure: thu hồi token/grant hoặc session theo khả năng.
-8. Rà soát quyền truy cập và nguyên nhân dữ liệu bị phát tán.
+1. Identify which reference leaked: request ID, session reference, or token reference.
+2. Check whether raw tokens or logging keys leaked alongside it.
+3. If only references leaked, assess linkability and inferable metadata.
+4. If the logging key leaked, rotate it and advance to a new key version.
+5. Restrict access to logs holding affected references.
+6. Audit downstream systems and exports that received the references.
+7. If raw tokens also leaked, handle as credential exposure: revoke tokens/grants or sessions where supported.
+8. Review access controls and how the data escaped.
 
-Không nhầm việc rotate logging key với thu hồi JWT. Hai khóa có mục đích khác nhau; đổi khóa fingerprint không làm access token mất hiệu lực.
+Do not confuse rotating logging keys with revoking JWTs. Those keys serve separate purposes; changing the fingerprint key does not invalidate active access tokens.
 
-## 15. Checklist triển khai mã tham chiếu an toàn
+## 15. Safe Reference Identifiers Implementation Checklist
 
-### Thiết kế định danh
+### Identifier Design
 
-- [ ] Mỗi ID có mục đích và phạm vi rõ: request, trace, event, session, token hoặc decision.
-- [ ] ID không chứa raw token, subject, email, tenant hoặc dữ liệu cá nhân.
-- [ ] Request ID bên ngoài được kiểm tra và tách khỏi internal request ID.
-- [ ] Trace ID/Span ID không được dùng làm credential hoặc security context.
-- [ ] Token reference chỉ được bật khi có use case cụ thể.
-- [ ] Token reference không được chấp nhận trong Authorization header.
+- [ ] Every ID has a clear purpose and scope: request, trace, event, session, token, or decision.
+- [ ] IDs contain no raw tokens, subjects, emails, tenants, or personal data.
+- [ ] External request IDs are validated and kept separate from internal request IDs.
+- [ ] Trace IDs/Span IDs are never used as credentials or security context.
+- [ ] Token references are enabled only for explicit use cases.
+- [ ] Token references are never accepted in `Authorization` headers.
 
-### Token reference và khóa
+### Token References and Keys
 
-- [ ] Dùng HMAC-SHA-256 thay vì hash thường khi cần fingerprint token.
-- [ ] Logging key tách biệt với signing/encryption/client secrets.
-- [ ] Có domain separation và issuer namespace.
-- [ ] Có key version, rotation và retention.
-- [ ] Không ghi logging key hoặc raw token.
-- [ ] Giới hạn người có quyền tra cứu hoặc tính fingerprint.
-- [ ] Không dùng token_ref làm user ID, revocation proof hoặc authorization credential.
+- [ ] Use HMAC-SHA-256 instead of plain hashes when token fingerprints are needed.
+- [ ] Logging keys are isolated from signing, encryption, and client secrets.
+- [ ] Domain separation and issuer namespacing are applied.
+- [ ] Key versioning, rotation, and retention are enforced.
+- [ ] Logging keys and raw tokens are never logged.
+- [ ] Restrict who can query or recompute fingerprints.
+- [ ] `token_ref` is never used as a user ID, revocation proof, or authorization credential.
 
-### Logging và tracing
+### Logging and Tracing
 
-- [ ] Redact Authorization, Cookie, token field và credential ở nguồn.
-- [ ] Structured logging dùng allowlist.
-- [ ] Event ghi request ID, trace ID, failure code và policy metadata cần thiết.
-- [ ] Không ghi toàn bộ claims hoặc exception chứa token.
-- [ ] Không đưa token/PII vào baggage hoặc span attribute.
-- [ ] Metrics không dùng token_ref/request ID/subject làm label.
-- [ ] Audit event quan trọng có durable delivery theo policy.
+- [ ] Redact `Authorization`, `Cookie`, token fields, and credentials at the source.
+- [ ] Structured logging enforces field allowlists.
+- [ ] Events log request ID, trace ID, failure code, and essential policy metadata.
+- [ ] Never log full claims or exceptions containing tokens.
+- [ ] Never put tokens or PII into trace baggage or span attributes.
+- [ ] Metrics never use `token_ref`, request IDs, or subjects as labels.
+- [ ] Mandatory audit events use durable delivery per policy.
 
-### Privacy và vận hành
+### Privacy and Operations
 
-- [ ] Quyền đọc log/reference theo nguyên tắc least privilege.
-- [ ] Retention phù hợp mục đích và yêu cầu quản trị.
-- [ ] Có key rotation và incident response cho logging key.
-- [ ] Có canary test để phát hiện raw token trong pipeline.
-- [ ] Không tắt redaction khi exporter lỗi.
-- [ ] Có hướng dẫn điều tra bắt đầu từ request ID, chỉ dùng token_ref khi cần.
+- [ ] Read access to logs/references follows least privilege.
+- [ ] Retention matches purpose and governance requirements.
+- [ ] Key rotation and incident response cover logging keys.
+- [ ] Canary tests verify raw tokens never appear in the pipeline.
+- [ ] Redaction is never disabled during exporter failures.
+- [ ] Investigation runbooks start with request IDs and use `token_ref` only when necessary.
 
-## 16. Ma trận kiểm thử
+## 16. Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Request có Authorization Bearer | Raw header không xuất hiện trong log/trace |
-| Nhiều service xử lý cùng request | Internal request ID và trace ID nối được các event |
-| Client gửi request ID quá dài hoặc chứa control chars | Gateway từ chối hoặc tạo internal ID mới theo policy |
-| Client gửi request ID có email/token | Giá trị bị từ chối hoặc không đưa vào log |
-| Cùng token được ghi ở nhiều event và token_ref được bật | Reference giống nhau trong cùng key version/issuer namespace |
-| Token giống bytes nhưng issuer namespace khác | Reference khác nhau |
-| Logging key được rotate | Reference có version mới; không giả định fingerprint cũ và mới bằng nhau |
-| Logging key bị lộ | Có thể rotate và hạn chế tra cứu; không ảnh hưởng signing key |
-| Token reference được gửi như bearer credential | Resource server từ chối |
-| jti bị thiếu trong token profile tùy chọn | Không làm parser tự tạo jti; event dùng request/event ID |
-| jti trùng giữa hai issuer | Namespace issuer giữ hai định danh riêng |
-| Trace baggage chứa Authorization | Redaction/test phát hiện và loại bỏ trước export |
-| Token_ref được dùng làm metric label | Kiểm thử schema/metric policy từ chối |
-| Logging exporter bị lỗi | Không fallback sang ghi raw token |
-| Raw token canary xuất hiện trong log backend | Kiểm thử thất bại và phát cảnh báo |
-| Security audit event bị retry | Event ID giúp nhận diện duplicate mà không cần token |
+| Request with `Authorization: Bearer` | Raw header never appears in logs/traces |
+| Multiple services process one request | Internal request ID and trace ID link all events |
+| Client sends oversized request ID or control chars | Gateway rejects or issues fresh internal ID per policy |
+| Client sends request ID containing email/token | Value rejected or excluded from logs |
+| Same token logged across events with `token_ref` enabled | Identical reference within same key version/issuer namespace |
+| Identical token bytes under different issuer namespaces | Distinct references |
+| Logging key rotated | Reference carries new version; old and new fingerprints not assumed equal |
+| Logging key compromised | Rotated and lookup restricted; signing keys unaffected |
+| Token reference sent as bearer credential | Resource server rejects |
+| `jti` missing in optional token profile | Parser does not fabricate `jti`; events use request/event IDs |
+| Identical `jti` across two issuers | Issuer namespace keeps identifiers separate |
+| Trace baggage carries `Authorization` | Redaction/tests catch and strip before export |
+| `token_ref` used as metric label | Schema/metric policy checks reject |
+| Logging exporter fails | Never falls back to logging raw tokens |
+| Canary raw token appears in log backend | Test fails and triggers alert |
+| Security audit event retried | Event ID enables duplicate detection without tokens |
 
-## 17. Tình huống thực tế
+## 17. Real-World Scenarios
 
-### Tình huống A — Nhóm vận hành tìm request bằng raw JWT
+### Scenario A — Operations Team Searches Requests by Raw JWT
 
-Một nhóm ghi token vào log để tìm mọi request dùng cùng credential. Log được gửi sang APM và nhiều nhóm có quyền truy cập.
+A team logs tokens to find every request using the same credential. Logs ship to an APM accessed by many groups.
 
-**Bài học:** dùng request ID/trace ID cho luồng xử lý; token_ref HMAC chỉ khi thực sự cần tương quan credential.
+**Lesson:** use request IDs/trace IDs for execution flows; enable HMAC `token_ref` only when credential correlation is genuinely needed.
 
-### Tình huống B — Request ID do client kiểm soát
+### Scenario B — Client-Controlled Request ID
 
-Client gửi một chuỗi dài chứa email và token vào header correlation. Gateway ghi nguyên giá trị vào log.
+A client sends a long string containing an email and token in a correlation header. The gateway logs it verbatim.
 
-**Bài học:** validate external ID, giới hạn độ dài/charset và tạo internal request ID do hệ thống kiểm soát.
+**Lesson:** validate external IDs, cap length/charset, and generate system-controlled internal request IDs.
 
-### Tình huống C — Dùng SHA-256(raw token) làm token reference
+### Scenario C — Using SHA-256(raw token) as Token Reference
 
-Log lưu hash token. Một người có tập token ứng viên có thể tính lại hash và tìm các sự kiện tương ứng.
+Logs store plain token hashes. Someone possessing logs and candidate tokens recomputes hashes to match events.
 
-**Bài học:** dùng HMAC với logging key riêng nếu fingerprint cần thiết; hash thường không có khóa không bảo vệ tốt trước phép so sánh ứng viên.
+**Lesson:** use HMAC with a dedicated logging key when fingerprints are needed; unkeyed hashes do not protect well against candidate matching.
 
-### Tình huống D — Token reference dùng chung quá lâu
+### Scenario D — Token Reference Reused Too Long
 
-Một fingerprint ổn định được ghi trong mọi hệ thống suốt nhiều năm. Người đọc dữ liệu có thể liên kết hoạt động của cùng credential qua nhiều dịch vụ.
+One stable fingerprint is logged across all systems for years. Readers can correlate the same credential's activity across services indefinitely.
 
-**Bài học:** key rotation, giới hạn phạm vi và retention; không bật token_ref trên mọi event.
+**Lesson:** rotate keys, bound scope and retention, and avoid enabling `token_ref` on every event.
 
-### Tình huống E — Trace baggage mang access token
+### Scenario E — Trace Baggage Carries Access Token
 
-Một service đưa Authorization vào baggage để downstream service có thể đọc. Trace được export tới vendor và archive.
+A service puts `Authorization` into baggage so downstreams can read it. Traces are exported to vendors and archives.
 
-**Bài học:** trace context chỉ mang correlation metadata; credential phải đi trong kênh request được bảo vệ và không xuất hiện trong telemetry.
+**Lesson:** trace context carries only correlation metadata; credentials travel via protected request channels and must never enter telemetry.
 
-### Tình huống F — Logging pipeline lỗi nên raw request được dump
+### Scenario F — Logging Pipeline Fails and Raw Requests Are Dumped
 
-Exporter không khả dụng. Một nhánh fallback ghi toàn bộ request object để không mất thông tin.
+An exporter goes offline. A fallback branch dumps complete request objects to avoid losing data.
 
-**Bài học:** fallback không bao giờ được tắt redaction; dùng buffer/durable queue cho audit theo policy.
+**Lesson:** fallbacks must never disable redaction; use bounded buffers/durable queues for audits per policy.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Có cần raw JWT để nối log giữa gateway và resource service không? | **Không.** Request ID và trace ID thường đủ. |
-| Token reference có phải credential thay thế không? | **Không.** Nó chỉ là mã giả danh để tương quan log. |
-| Khi nào nên tạo token reference? | Chỉ khi có nhu cầu điều tra cùng một token qua nhiều sự kiện và request/trace ID không đủ. |
-| Vì sao HMAC phù hợp hơn hash thường cho fingerprint? | HMAC cần khóa bí mật riêng nên người chỉ đọc log không thể tự tính reference cho token ứng viên. |
-| Có nên dùng signing key để tạo token reference không? | **Không.** Dùng logging key riêng. |
-| Có thể dùng jti thay request ID không? | **Không.** jti nhận diện token; request ID nhận diện một request. |
-| Có nên đặt token_ref trong metrics label không? | **Không.** Cardinality cao và rủi ro liên kết dữ liệu. |
-| Trace baggage có nên chứa access token không? | **Không.** Trace context không phải security context. |
-| Rotate logging key có thu hồi JWT không? | **Không.** Hai loại khóa có mục đích khác nhau. |
-| Token reference có thể dùng làm bằng chứng authorization không? | **Không.** Authorization phải dựa trên credential đã xác minh và policy. |
+| Are raw JWTs needed to correlate logs across gateway and resource services? | **No.** Request IDs and trace IDs usually suffice. |
+| Is a token reference a substitute credential? | **No.** It is strictly a pseudonymous identifier for log correlation. |
+| When should token references be generated? | Only when investigating the same token across multiple events and request/trace IDs do not suffice. |
+| Why is HMAC better than plain hashing for fingerprints? | HMAC uses a dedicated secret key so log readers cannot compute references for candidate tokens. |
+| Should signing keys be used to generate token references? | **No.** Use a dedicated logging key. |
+| Can `jti` replace request IDs? | **No.** `jti` identifies a token; request ID identifies one request. |
+| Should `token_ref` be a metric label? | **No.** High cardinality and linkability risk. |
+| Should trace baggage hold access tokens? | **No.** Trace context is not security context. |
+| Does rotating the logging key revoke JWTs? | **No.** Both keys serve distinct purposes. |
+| Can a token reference serve as authorization proof? | **No.** Authorization requires verified credentials and policies. |
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Không ghi raw JWT hoặc bearer credential để phục vụ quan sát.
-- Dùng request ID, trace ID, span ID và event ID cho tương quan theo request/workflow/sự kiện.
-- Chỉ dùng token reference khi cần tương quan cùng credential; coi nó là dữ liệu giả danh cần kiểm soát.
-- Nếu cần fingerprint, dùng HMAC-SHA-256 với logging key riêng, domain separation và issuer namespace.
-- Không dùng hash thường, signing key hoặc encryption key để tạo token reference.
-- Phân biệt token reference với jti, sid, sub, request ID và session reference.
-- Không đưa token hoặc PII vào trace baggage, span attributes hoặc metric labels.
-- Structured logging nên dùng allowlist, failure code và policy metadata tối thiểu.
-- Key rotation của logging không thay thế token revocation; raw token bị lộ vẫn cần quy trình credential incident.
-- Kiểm thử toàn bộ pipeline từ ứng dụng, gateway, collector, APM đến archive để bảo đảm raw token không xuất hiện.
+- Never log raw JWTs or bearer credentials for observability.
+- Use request IDs, trace IDs, span IDs, and event IDs to correlate requests, workflows, and events.
+- Use token references only when correlating the same credential is necessary; govern them as sensitive pseudonymous data.
+- When fingerprints are needed, use HMAC-SHA-256 with a dedicated logging key, domain separation, and issuer namespacing.
+- Never use plain hashes, signing keys, or encryption keys to build token references.
+- Keep token references distinct from `jti`, `sid`, `sub`, request IDs, and session references.
+- Never place tokens or PII in trace baggage, span attributes, or metric labels.
+- Structured logging should enforce allowlists, failure codes, and minimal policy metadata.
+- Rotating logging keys does not replace token revocation; exposed raw tokens still require credential incident response.
+- Test the entire pipeline—application, gateway, collector, APM, and archive—to confirm raw tokens never appear.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and Reference Documents
 
 - [RFC 7519 – JSON Web Token (JWT), jti Claim](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)

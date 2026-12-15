@@ -1,62 +1,62 @@
 # Configuration input
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể nhận diện cấu hình như một loại đầu vào ảnh hưởng trực tiếp đến hành vi và quyền của ứng dụng, lập bản đồ nguồn cấu hình và thứ tự ưu tiên, phân biệt dữ liệu cấu hình thông thường với secret, đồng thời đánh giá rủi ro khi cấu hình được nạp, phân tích, ghép chuỗi hoặc cập nhật lúc chạy. Bạn cũng sẽ biết cách xác thực cấu hình theo schema, áp dụng mặc định an toàn, bảo vệ tính toàn vẹn và nguồn gốc, quản lý thay đổi, phát hiện drift và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to recognize configuration as an input type that directly affects application behavior and privileges, map configuration sources and precedence order, distinguish ordinary configuration data from secrets, and assess risks when configuration is loaded, parsed, interpolated, or updated at runtime. You will also learn how to validate configuration against schemas, apply safe defaults, protect integrity and provenance, manage changes, detect drift, and test within an approved scope.
 
-## 1. Configuration input là gì?
+## 1. What is configuration input?
 
-**Configuration input** là giá trị hoặc tập giá trị được cung cấp cho ứng dụng để quyết định cách ứng dụng khởi tạo, vận hành, kết nối dịch vụ, xử lý dữ liệu và áp dụng chính sách. Cấu hình có thể được đọc khi build, khi khởi động hoặc được cập nhật trong lúc ứng dụng đang chạy.
+**Configuration input** is a value or set of values provided to an application to determine how it initializes, operates, connects to services, processes data, and enforces policies. Configuration may be read at build time, startup time, or updated dynamically while the application is running.
 
-Ví dụ cấu hình thường gặp:
+Common configuration examples:
 
-- Biến môi trường như `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL` hoặc `FEATURE_X_ENABLED`.
-- Tệp cấu hình YAML, JSON, TOML, INI hoặc định dạng riêng của ứng dụng.
-- Tham số dòng lệnh và tham số khởi động container.
-- Giá trị trong ConfigMap, secret store, parameter store hoặc hệ thống quản lý cấu hình tập trung.
-- Cấu hình được tải từ API hoặc remote configuration service.
-- Cấu hình hạ tầng dưới dạng mã (IaC), manifest Kubernetes, Helm values và pipeline variables.
-- Cấu hình tenant, chính sách sản phẩm, feature flag và thiết lập do quản trị viên thay đổi.
-- Metadata từ cloud, orchestrator, service discovery hoặc hệ thống triển khai.
+- Environment variables such as `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL`, or `FEATURE_X_ENABLED`.
+- YAML, JSON, TOML, INI, or custom-format configuration files.
+- Command-line arguments and container startup parameters.
+- Values stored in `ConfigMap`, secret stores, parameter stores, or centralized configuration management systems.
+- Settings loaded from APIs or remote configuration services.
+- Infrastructure as Code (IaC), Kubernetes manifests, Helm values, and pipeline variables.
+- Tenant settings, product policies, feature flags, and administrator-modifiable preferences.
+- Metadata from cloud providers, orchestrators, service discovery, or deployment systems.
 
-Cấu hình không chỉ là dữ liệu vận hành vô hại. Một giá trị có thể quyết định ứng dụng lắng nghe trên địa chỉ nào, gọi đến máy chủ nào, tin CA nào, bật chức năng quản trị nào, dùng role nào, ghi log dữ liệu gì hoặc cho phép kết nối đến tài nguyên nào. Nếu nguồn cấu hình bị kiểm soát, cấu hình bị sửa hoặc ứng dụng diễn giải giá trị không an toàn, kẻ tấn công có thể thay đổi hành vi hệ thống mà không cần sửa mã nguồn.
+Configuration is not harmless operational data. A single value can determine which address an application listens on, which server it calls, which CA it trusts, which admin features it enables, which role it uses, what data it logs, or which resources it allows connecting to. If a configuration source is compromised, settings are altered, or the application interprets values unsafely, an attacker can change system behavior without modifying source code.
 
-Do đó, configuration input cần được xem như một phần của bề mặt tấn công và được quản lý với cùng sự nghiêm túc như dữ liệu từ request, API hoặc tệp người dùng tải lên.
+Therefore, configuration input must be treated as part of the attack surface and managed with the same rigor as request payloads, API inputs, or user-uploaded files.
 
-## 2. Các loại cấu hình và mức độ nhạy cảm
+## 2. Configuration types and sensitivity levels
 
-Không phải mọi cấu hình đều có cùng tính chất. Hãy phân loại theo chức năng, nguồn gốc, khả năng thay đổi và tác động khi bị sửa.
+Not all configurations share the same characteristics. Classify them by function, origin, mutability, and impact if misconfigured or tampered with.
 
-| Loại cấu hình | Ví dụ | Tác động nếu sai hoặc bị sửa |
+| Configuration type | Examples | Impact if invalid or tampered |
 |---|---|---|
-| Runtime behavior | Log level, timeout, worker count | Lộ thông tin, cạn tài nguyên hoặc gián đoạn dịch vụ |
-| Network endpoint | Hostname, port, proxy, callback URL | Kết nối sai đích, SSRF hoặc rò rỉ dữ liệu |
-| Security policy | CORS, CSP, TLS, authentication mode | Mở rộng quyền hoặc làm suy yếu bảo vệ |
-| Authorization mapping | Role, group, tenant policy | Cấp quyền sai hoặc truy cập chéo tenant |
-| Feature flag | Bật/tắt tính năng, beta endpoint | Lộ chức năng chưa sẵn sàng hoặc bỏ qua kiểm soát |
-| Data handling | Retention, export, cache, masking | Lưu quá lâu, lộ dữ liệu hoặc xóa nhầm |
-| Secret reference/value | API key, password, private key, token | Chiếm quyền dịch vụ hoặc truy cập dữ liệu |
-| Build/deployment | Image tag, artifact source, deployment target | Triển khai mã hoặc cấu hình không đáng tin cậy |
-| Tenant/user setting | Webhook URL, branding, workflow rule | Lạm dụng tích hợp hoặc ảnh hưởng tenant khác |
-| Cloud/IaC | IAM role, bucket policy, security group | Mở rộng quyền hoặc phơi lộ tài nguyên |
+| Runtime behavior | Log level, timeout, worker count | Information disclosure, resource exhaustion, or service disruption |
+| Network endpoint | Hostname, port, proxy, callback URL | Wrong destination connection, SSRF, or data leakage |
+| Security policy | CORS, CSP, TLS, authentication mode | Broadened permissions or weakened protections |
+| Authorization mapping | Role, group, tenant policy | Incorrect privileges or cross-tenant access |
+| Feature flag | Feature toggles, beta endpoints | Exposing unready features or bypassing controls |
+| Data handling | Retention, export, caching, masking | Over-retention, data leakage, or accidental deletion |
+| Secret reference/value | API key, password, private key, token | Service takeover or unauthorized data access |
+| Build/deployment | Image tag, artifact source, deployment target | Deploying untrusted code or configuration |
+| Tenant/user setting | Webhook URL, branding, workflow rules | Integration abuse or impact on other tenants |
+| Cloud/IaC | IAM role, bucket policy, security group | Privilege expansion or resource exposure |
 
-Một số cấu hình có thể được người dùng hoặc quản trị viên thay đổi qua giao diện. Khi đó, giá trị vẫn là input và cần xác thực ở server. Không nên tin cấu hình chỉ vì nó được nhập từ trang quản trị; tài khoản quản trị có thể bị chiếm hoặc có quyền hạn chế hơn quyền hệ thống.
+Some configurations can be modified by users or administrators through a UI. In those cases, the values remain input and must be validated on the server. Never trust configuration simply because it came from an admin console; admin accounts can be compromised or hold narrower privileges than the underlying system.
 
-### 2.1. Cấu hình thông thường và secret
+### 2.1. Ordinary configuration vs. secrets
 
-Cấu hình thông thường có thể được hiển thị hoặc lưu trong repository nếu chính sách cho phép, ví dụ log level hoặc tên dịch vụ. Secret là giá trị cho phép xác thực, ký, giải mã hoặc truy cập tài nguyên, chẳng hạn password, API key, access token, refresh token, private key và connection string có credential.
+Ordinary configuration may be displayed or stored in a repository if policy permits, such as log level or service name. Secrets are values enabling authentication, signing, decryption, or resource access—such as passwords, API keys, access tokens, refresh tokens, private keys, and connection strings containing credentials.
 
-Không nên nhúng secret trực tiếp vào tệp cấu hình, image, source code, ticket hoặc log. Tệp cấu hình nên tham chiếu đến secret manager hoặc cơ chế cấp credential phù hợp. Nếu secret được truyền qua biến môi trường, cần hiểu rằng biến môi trường có thể bị lộ qua dump tiến trình, debug endpoint, crash report, child process hoặc công cụ vận hành.
+Never embed secrets directly inside config files, images, source code, tickets, or logs. Config files should reference a secret manager or appropriate credential-issuing mechanism. If secrets are passed via environment variables, recognize that environment variables can leak via process dumps, debug endpoints, crash reports, child processes, or operational tools.
 
-### 2.2. Cấu hình tĩnh và cấu hình động
+### 2.2. Static vs. dynamic configuration
 
-Cấu hình tĩnh thường được đóng gói hoặc nạp khi khởi động. Cấu hình động có thể được thay đổi mà không cần triển khai lại, ví dụ feature flag, tenant policy hoặc remote configuration. Cấu hình động giúp phản ứng nhanh nhưng làm tăng nhu cầu xác thực nguồn, phân quyền thay đổi, kiểm soát phiên bản và audit.
+Static configuration is typically packaged or loaded at startup. Dynamic configuration can be altered without redeploying, such as feature flags, tenant policies, or remote configuration. Dynamic configuration enables rapid response while increasing demands for origin authentication, change authorization, version control, and auditing.
 
-Với cấu hình động, cần biết giá trị nào có hiệu lực, khi nào được cập nhật, các node có đồng bộ không và hành vi ra sao nếu dịch vụ cấu hình không khả dụng. Một thay đổi chỉ xuất hiện ở một số instance có thể tạo ra chính sách không nhất quán.
+For dynamic configuration, know which value is currently effective, when it takes effect, whether nodes are synchronized, and how the system behaves if the config service becomes unavailable. A change active on only a subset of instances can produce inconsistent policy enforcement.
 
-## 3. Nguồn cấu hình và ranh giới tin cậy
+## 3. Configuration sources and trust boundaries
 
-Ứng dụng thường hợp nhất cấu hình từ nhiều nguồn. Mỗi nguồn có mức tin cậy, quyền ghi và chu kỳ thay đổi khác nhau.
+Applications commonly merge configuration from multiple sources. Each source has a different trust level, write access model, and change cadence.
 
 ```mermaid
 flowchart TD
@@ -73,66 +73,66 @@ flowchart TD
     R --> AUDIT[Version, source and audit record]
 ```
 
-Các ranh giới cần xem xét:
+Boundaries to inspect:
 
-- **Repository sang build:** ai có thể thay đổi default, script hoặc cấu hình được đóng gói?
-- **CI/CD sang deployment:** pipeline nào có quyền đặt biến môi trường, image và tham số triển khai?
-- **Orchestrator sang workload:** ai có thể sửa ConfigMap, Secret, pod spec hoặc service account?
-- **Secret manager sang ứng dụng:** workload nào được phép đọc secret nào và credential được cấp ra sao?
-- **Remote config sang runtime:** ứng dụng xác minh nguồn, chữ ký, phiên bản và tính toàn vẹn như thế nào?
-- **Admin UI sang policy store:** người quản trị được phép thay đổi trường nào, trong tenant nào và có cần phê duyệt không?
-- **Tenant input sang shared service:** cấu hình của một tenant có thể ảnh hưởng tenant khác hoặc tài nguyên dùng chung không?
+- **Repository to build:** who can alter defaults, scripts, or packaged configs?
+- **CI/CD to deployment:** which pipelines have permissions to set environment variables, images, and deployment parameters?
+- **Orchestrator to workload:** who can edit `ConfigMap`, `Secret`, pod specs, or service accounts?
+- **Secret manager to application:** which workloads may read which secrets and how are credentials issued?
+- **Remote config to runtime:** how does the application verify origin, signatures, version, and integrity?
+- **Admin UI to policy store:** which fields may admins alter, within which tenant, and is approval required?
+- **Tenant input to shared service:** can one tenant's configuration impact another tenant or shared resources?
 
-Không nên coi mọi nguồn nội bộ là đáng tin cậy như nhau. Một biến môi trường được đưa vào bởi pipeline có quyền cao; một trường webhook URL do tenant nhập; và một default được review trong repository có mức tin cậy khác nhau. Hãy xác định ai có thể ghi từng nguồn, ai có thể đọc, cách xác minh và hậu quả nếu nguồn bị xâm nhập.
+Never treat all internal sources as equally trustworthy. An environment variable injected by a privileged pipeline, a webhook URL entered by a tenant, and a reviewed repository default hold distinct trust levels. Identify who can write each source, who can read it, how it is verified, and the impact if that source is compromised.
 
-## 4. Thứ tự ưu tiên và hợp nhất cấu hình
+## 4. Precedence order and configuration merging
 
-Ứng dụng thường hợp nhất nhiều nguồn cấu hình. Ví dụ, giá trị mặc định trong code có thể bị ghi đè bởi file cấu hình, rồi biến môi trường hoặc tham số dòng lệnh. Remote config có thể cập nhật một số giá trị trong runtime.
+Applications routinely merge multiple configuration sources. For example, code defaults may be overridden by a config file, then environment variables, or CLI flags. Remote config may update certain values at runtime.
 
-Thứ tự ưu tiên phải được xác định rõ và tài liệu hóa. Nếu không, người vận hành có thể nghĩ rằng một policy đang có hiệu lực trong khi một nguồn khác ghi đè nó.
+Precedence order must be explicitly defined and documented. Otherwise, operators may believe a policy is active while another source silently overrides it.
 
-Ví dụ thứ tự minh họa:
+Illustrative order:
 
 ```text
-Default trong ứng dụng
-    < Tệp cấu hình
+In-application defaults
+    < Config file
     < Deployment/environment setting
-    < Tham số khởi động được cho phép
-    < Remote policy có xác thực và phiên bản
+    < Approved startup arguments
+    < Authenticated and versioned remote policy
 ```
 
-Đây chỉ là ví dụ. Thứ tự thực tế tùy framework và ứng dụng; không nên sao chép thứ tự này nếu chưa xác minh. Với mỗi key, cần biết nguồn nào có quyền ghi đè và liệu một nguồn ít tin cậy có thể ghi đè một giá trị bảo mật hay không.
+This is illustrative only. Actual precedence varies by framework and application; never copy this order without verification. For each key, identify which sources may override it and whether a less-trusted source could override a security-critical setting.
 
-### 4.1. Tránh cấu hình bảo mật bị ghi đè ngoài ý muốn
+### 4.1. Preventing unintended security configuration overrides
 
-Không nên cho một biến môi trường tùy tiện ghi đè chính sách quan trọng như bật anonymous admin, bỏ xác minh TLS hoặc tắt audit. Nếu cần override khẩn cấp, hãy yêu cầu quyền đặc biệt, thời hạn, lý do, audit và quy trình hoàn nguyên.
+Never let an arbitrary environment variable override critical policies such as enabling anonymous admin access, disabling TLS verification, or turning off auditing. When emergency overrides are needed, require special privileges, time bounds, justification, auditing, and rollback procedures.
 
-Tách cấu hình theo môi trường và phạm vi. Một giá trị dành cho development không được vô tình áp dụng cho production. Các giá trị như debug mode, permissive CORS, test credential và endpoint giả lập cần bị chặn hoặc cảnh báo khi xuất hiện trong production.
+Isolate configurations by environment and scope. A setting intended for development must never accidentally apply to production. Settings like debug mode, permissive CORS, test credentials, and mock endpoints must be blocked or trigger alerts if present in production.
 
-### 4.2. Xử lý giá trị thiếu và mặc định
+### 4.2. Handling missing values and defaults
 
-Khi cấu hình thiếu hoặc không hợp lệ, ứng dụng cần hành vi mặc định an toàn. Ví dụ, nếu không xác định được policy xác thực, hệ thống không nên tự chuyển sang anonymous access. Nếu không thể xác minh TLS peer, không nên âm thầm bỏ qua kiểm tra chứng thư.
+When configuration is missing or invalid, the application needs safe default behavior. For example, if authentication policy cannot be loaded, the system must never fall back to anonymous access. If TLS peers cannot be verified, never silently skip certificate validation.
 
-Với cấu hình không thiết yếu, ứng dụng có thể dùng default đã được review. Với cấu hình bảo mật trọng yếu, nên fail closed hoặc không khởi động thành phần phụ thuộc cho đến khi có giá trị hợp lệ. Tránh dùng một chuỗi rỗng hoặc giá trị mặc định chung cho nhiều môi trường mà không hiểu tác động.
+For non-essential settings, applications can use reviewed defaults. For security-critical configuration, fail closed or refuse to start the dependent component until a valid value exists. Avoid empty strings or shared cross-environment defaults without understanding their impact.
 
-## 5. Xác thực cấu hình theo schema
+## 5. Validating configuration against schemas
 
-Mọi cấu hình cần được phân tích và xác thực trước khi được sử dụng. Schema giúp xác định key hợp lệ, kiểu dữ liệu, trường bắt buộc, miền giá trị và quan hệ giữa các trường.
+All configuration must be parsed and validated before use. Schemas define allowed keys, data types, required fields, value ranges, and cross-field relationships.
 
-Các kiểm tra cơ bản:
+Core checks:
 
-- **Allowlist key:** chỉ chấp nhận key đã được định nghĩa; từ chối hoặc cách ly key không biết.
-- **Kiểu dữ liệu:** xác nhận boolean, integer, string, list, map hoặc object đúng kiểu.
-- **Miền giá trị:** giới hạn port, timeout, kích thước, số worker, URL scheme và mức log.
-- **Định dạng:** kiểm tra hostname, URI, certificate reference, enum và identifier.
-- **Trường bắt buộc:** bảo đảm cấu hình quan trọng có mặt và không rỗng.
-- **Quan hệ giữa trường:** ví dụ `min_workers` không lớn hơn `max_workers`, hoặc endpoint production yêu cầu TLS.
-- **Phạm vi:** kiểm tra key áp dụng cho đúng môi trường, tenant hoặc service.
-- **Phiên bản:** xác định schema version và cách xử lý cấu hình cũ.
+- **Key allowlist:** accept only defined keys; reject or quarantine unknown keys.
+- **Data types:** confirm booleans, integers, strings, lists, maps, or objects match expected types.
+- **Value ranges:** bound ports, timeouts, sizes, worker counts, URL schemes, and log levels.
+- **Formats:** validate hostnames, URIs, certificate references, enums, and identifiers.
+- **Required fields:** ensure critical settings exist and are non-empty.
+- **Cross-field relationships:** e.g., `min_workers` does not exceed `max_workers`, or production endpoints require TLS.
+- **Scope:** verify keys apply to the proper environment, tenant, or service.
+- **Version:** verify schema version and legacy configuration handling.
 
-Không nên chỉ kiểm tra kiểu dữ liệu. Một giá trị string có thể đúng kiểu nhưng chứa URL ngoài allowlist, đường dẫn filesystem nhạy cảm hoặc mẫu biểu thức gây tiêu thụ tài nguyên. Cần xác thực theo ngữ cảnh sử dụng.
+Never validate data types alone. A string may be properly typed yet contain an out-of-allowlist URL, sensitive filesystem path, or resource-exhausting pattern. Validate in context of usage.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```yaml
 service:
@@ -150,34 +150,34 @@ limits:
   max_workers: 8
 ```
 
-Các giá trị chỉ minh họa. Trong triển khai thực tế, cần kiểm tra host đích, port, timeout và quan hệ giữa trường theo policy của tổ chức. Không dùng ví dụ này như cấu hình production hoàn chỉnh.
+Values are illustrative. In production deployments, validate target hosts, ports, timeouts, and cross-field rules against organizational policy. Never copy this example as a complete production config.
 
-### 5.1. Parse an toàn
+### 5.1. Safe parsing
 
-Chọn parser được duy trì và cấu hình chế độ an toàn. Với YAML, tránh bật cơ chế deserialize có thể khởi tạo object hoặc gọi hành vi tùy ý từ nội dung đầu vào; ưu tiên safe loader chỉ tạo kiểu dữ liệu cơ bản. Với JSON, giới hạn kích thước, độ sâu lồng nhau và số phần tử để tránh tiêu thụ tài nguyên quá mức.
+Select maintained parsers and enable safe modes. For YAML, avoid deserialization modes capable of instantiating arbitrary objects or invoking behaviors from input; prefer safe loaders producing only basic data types. For JSON, cap size, nesting depth, and element counts to prevent excessive resource consumption.
 
-Không deserialize dữ liệu cấu hình không đáng tin cậy thành object tùy ý bằng cơ chế có thể thực thi constructor hoặc code. Không dùng `eval`, dynamic import hoặc shell để diễn giải chuỗi cấu hình. Nếu cần biểu thức hoặc template, dùng ngôn ngữ giới hạn có grammar và sandbox phù hợp, đồng thời đặt giới hạn thời gian và tài nguyên.
+Never deserialize untrusted configuration into arbitrary objects via mechanisms that can invoke constructors or execute code. Never use `eval`, dynamic imports, or shells to evaluate configuration strings. If expressions or templates are needed, use a constrained language with a strict grammar and proper sandbox, paired with time and resource caps.
 
-### 5.2. Kiểm tra đường dẫn và file reference
+### 5.2. Validating paths and file references
 
-Nếu cấu hình chứa đường dẫn file, certificate, plugin hoặc template, cần xác minh đường dẫn nằm trong thư mục được phép, xử lý symlink và path normalization đúng cách, và giới hạn quyền đọc. Không nối chuỗi trực tiếp từ input vào path rồi mở file tùy ý.
+If configuration contains file, certificate, plugin, or template paths, verify paths stay inside permitted directories, handle symlinks and path normalization properly, and restrict read access. Never concatenate raw input into paths to open arbitrary files.
 
-Nếu ứng dụng cho phép cấu hình plugin hoặc module, chỉ nạp từ registry hoặc thư mục được kiểm soát, xác minh nguồn gốc và chữ ký nếu phù hợp. Không cho tenant hoặc người dùng thường chọn đường dẫn module tùy ý trên máy chủ.
+If the application permits configuring plugins or modules, load only from controlled registries or directories and verify origin and signatures where appropriate. Never let tenants or regular users pick arbitrary module paths on the server.
 
-## 6. Rủi ro từ interpolation, template và command
+## 6. Risks from interpolation, templates, and commands
 
-Cấu hình thường chứa placeholder, template hoặc giá trị được ghép vào câu lệnh. Đây là nơi dữ liệu có thể chuyển thành cú pháp thực thi.
+Configuration often contains placeholders, templates, or values interpolated into statements. This is where data can turn into executable syntax.
 
-Các tình huống cần rà soát:
+Scenarios to review:
 
-- Ghép biến cấu hình vào shell command.
-- Đưa cấu hình vào SQL hoặc truy vấn NoSQL bằng string concatenation.
-- Dùng template engine để render cấu hình do tenant cung cấp.
-- Tạo URL từ hostname, path hoặc query parameter không được kiểm tra.
-- Dùng cấu hình làm biểu thức regular expression hoặc filter động.
-- Dùng tên class, package hoặc module từ cấu hình để dynamic load.
+- Concatenating config variables into shell commands.
+- Inserting config into SQL or NoSQL queries via string concatenation.
+- Using template engines to render tenant-supplied configuration.
+- Building URLs from unvalidated hostnames, paths, or query parameters.
+- Using config as dynamic regular expressions or filters.
+- Using class, package, or module names from config for dynamic loading.
 
-Ví dụ minh họa cách truyền tham số an toàn cho tiến trình:
+Example illustrating safe parameter passing to a process:
 
 ```python
 import subprocess
@@ -196,307 +196,307 @@ subprocess.run(
 )
 ```
 
-Ví dụ này dùng allowlist, truyền đối số riêng và không bật shell. Trong hệ thống thực tế, cần xác minh executable, quyền tiến trình, thư mục làm việc và các tham số khác. Tránh nhận cả một chuỗi command từ cấu hình rồi chuyển cho shell.
+This example uses an allowlist, passes arguments separately, and disables the shell. In real systems, also verify the executable, process privileges, working directory, and remaining arguments. Avoid taking an entire command string from configuration and passing it to a shell.
 
-Với SQL, dùng parameterized query. Với template, escape theo ngữ cảnh hoặc giới hạn template language. Với regex, giới hạn độ dài và thời gian xử lý để giảm nguy cơ ReDoS. Với URL, xác minh scheme, host, port, redirect và địa chỉ IP theo policy trước khi ứng dụng kết nối.
+For SQL, use parameterized queries. For templates, escape by context or restrict template languages. For regexes, cap length and processing time to mitigate ReDoS. For URLs, verify scheme, host, port, redirects, and resolved IP addresses per policy before connecting.
 
-## 7. Cấu hình URL và nguy cơ SSRF
+## 7. URL configurations and SSRF risks
 
-Một số ứng dụng cho phép cấu hình webhook destination, callback URL, image fetch URL, proxy hoặc endpoint tích hợp. Nếu server thực hiện request đến URL do người dùng hoặc tenant kiểm soát, cấu hình có thể trở thành đầu vào SSRF.
+Some applications allow configuring webhook destinations, callback URLs, image fetch URLs, proxies, or integration endpoints. If the server sends requests to user- or tenant-controlled URLs, configuration becomes an SSRF input.
 
-Rủi ro gồm kết nối đến địa chỉ loopback, mạng riêng, metadata service của cloud, control plane, cổng quản trị hoặc hostname nội bộ. Chỉ kiểm tra chuỗi URL không đủ vì DNS resolution, redirect, IPv4/IPv6 và cách biểu diễn địa chỉ có thể làm thay đổi đích thực tế.
+Risks include connecting to loopback addresses, private networks, cloud metadata services, control planes, admin ports, or internal hostnames. String checks on URLs alone are insufficient because DNS resolution, redirects, IPv4/IPv6 forms, and address representations can alter the actual target.
 
-Biện pháp giảm thiểu:
+Mitigations:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Dùng allowlist hostname hoặc registry endpoint đã được phê duyệt khi phù hợp.
-- Chặn loopback, link-local, private và địa chỉ metadata theo chính sách mạng.
-- Kiểm tra DNS resolution và đích sau redirect; tránh để redirect đi đến mạng bị cấm.
-- Giới hạn port, thời gian, kích thước response và số lần redirect.
-- Áp dụng egress filtering ở mạng/workload như lớp bảo vệ bổ sung.
-- Không gửi credential nội bộ hoặc header nhạy cảm đến URL do tenant cấu hình.
-- Ghi nhận owner, mục đích và phạm vi của webhook hoặc callback.
+- Allow only necessary schemes, typically HTTPS.
+- Use allowlists of approved hostnames or endpoint registries where applicable.
+- Block loopback, link-local, private, and metadata addresses per network policy.
+- Verify DNS resolution and post-redirect destinations; prevent redirects into forbidden networks.
+- Cap ports, timeouts, response sizes, and redirect counts.
+- Enforce network/workload egress filtering as defense in depth.
+- Never send internal credentials or sensitive headers to tenant-configured URLs.
+- Record owner, purpose, and scope for each webhook or callback.
 
-Nếu nghiệp vụ yêu cầu kết nối đến endpoint tùy chỉnh, nên dùng quy trình xác minh và phê duyệt destination, kiểm tra lại khi DNS hoặc cấu hình thay đổi và cung cấp cơ chế thu hồi. Không dựa vào một lần kiểm tra URL lúc tạo cấu hình nếu hostname có thể thay đổi đích về sau.
+If business logic requires connecting to custom endpoints, enforce a destination verification and approval process, re-verify when DNS or configs change, and provide revocation mechanisms. Never rely on a one-time URL check at config creation if DNS can subsequently change targets.
 
-## 8. Cấu hình bảo mật và phân quyền
+## 8. Security policies and authorization configuration
 
-Một số cấu hình trực tiếp quyết định mức bảo vệ của ứng dụng. Những giá trị này cần được coi là policy, có owner và quy trình thay đổi rõ ràng.
+Some configurations directly establish the application's protection level. Treat these values as policies with clear owners and change workflows.
 
-Ví dụ:
+Examples:
 
-- Authentication mode và danh sách issuer/audience được tin cậy.
-- CORS allowed origins, CSP directives và cookie attributes.
-- TLS minimum version, CA bundle và certificate validation.
-- IAM role, service account, permission boundary và network policy.
-- Session timeout, MFA requirement, password policy và token lifetime.
-- Tenant isolation, data export và retention policy.
-- Audit logging, alert routing và incident response settings.
+- Authentication modes and lists of trusted issuers/audiences.
+- CORS allowed origins, CSP directives, and cookie attributes.
+- Minimum TLS version, CA bundles, and certificate validation.
+- IAM roles, service accounts, permission boundaries, and network policies.
+- Session timeouts, MFA requirements, password policies, and token lifetimes.
+- Tenant isolation, data export, and retention policies.
+- Audit logging, alert routing, and incident response settings.
 
-Các kiểm soát nên có:
+Required controls:
 
-- Chỉ cho phép nhóm hoặc pipeline được chỉ định thay đổi policy.
-- Dùng allowlist và enum thay vì chuỗi tự do khi có thể.
-- Tách quyền đọc, sửa, phê duyệt và triển khai cấu hình nhạy cảm.
-- Yêu cầu review hoặc phê duyệt bổ sung cho thay đổi làm giảm mức bảo vệ.
-- Ghi audit trước/sau thay đổi, người thực hiện, lý do và ticket liên quan.
-- Kiểm tra policy sau khi nạp và định kỳ đối chiếu với baseline.
-- Cảnh báo khi cấu hình production bật debug, tắt TLS verification hoặc mở quyền ngoài chuẩn.
+- Allow only designated teams or pipelines to modify policies.
+- Use allowlists and enums instead of free-form strings wherever possible.
+- Separate permissions to read, edit, approve, and deploy sensitive configurations.
+- Require reviews or extra approvals for changes that weaken protection levels.
+- Audit before/after values, actor, rationale, and linked tickets.
+- Validate policies after loading and periodically reconcile against baselines.
+- Alert if production configuration enables debug mode, disables TLS verification, or opens out-of-standard permissions.
 
-Không nên đặt một boolean chung như `security_enabled` để điều khiển nhiều kiểm soát khác nhau. Tách cấu hình theo mục đích để giảm nguy cơ một thay đổi vô tình tắt nhiều lớp bảo vệ.
+Avoid using a single broad boolean such as `security_enabled` to toggle multiple distinct controls. Separate settings by purpose so one change does not inadvertently disable multiple layers of defense.
 
-## 9. Quản lý secret trong cấu hình
+## 9. Managing secrets inside configuration
 
-Secret có thể xuất hiện trong environment variables, file, container environment, CI/CD variables, command line, remote config hoặc hệ thống quản lý cấu hình. Cần xác định nơi secret được tạo, lưu, phân phối, sử dụng, xoay vòng và thu hồi.
+Secrets can appear in environment variables, files, container environments, CI/CD variables, command lines, remote configs, or configuration management systems. Track where secrets are generated, stored, distributed, consumed, rotated, and revoked.
 
-Nguyên tắc:
+Principles:
 
-- Dùng secret manager, KMS hoặc HSM phù hợp thay vì lưu secret trong repository.
-- Cấp credential ngắn hạn hoặc workload identity khi có thể.
-- Giới hạn quyền đọc secret theo workload, môi trường và mục đích.
-- Không đưa secret vào image, artifact, source map, crash dump hoặc log.
-- Tránh truyền secret qua command line vì có thể xuất hiện trong process listing hoặc shell history.
-- Nếu dùng environment variable, hạn chế quyền đọc tiến trình, debug và dump; đánh giá cách secret được truyền đến child process.
-- Xoay vòng và thu hồi credential khi thay đổi owner, phát hiện lộ hoặc kết thúc vòng đời tài sản.
-- Theo dõi truy cập secret và cảnh báo hành vi bất thường.
+- Use a secret manager, KMS, or HSM instead of storing secrets in repositories.
+- Issue short-lived credentials or use workload identities wherever possible.
+- Restrict secret read access by workload, environment, and purpose.
+- Never embed secrets inside images, artifacts, source maps, crash dumps, or logs.
+- Avoid passing secrets via command lines where they appear in process listings or shell history.
+- When using environment variables, restrict process inspection, debug access, and dumps; evaluate how secrets propagate to child processes.
+- Rotate and revoke credentials on owner changes, suspected leaks, or asset retirement.
+- Monitor secret access and alert on anomalous patterns.
 
-Tệp cấu hình có thể chứa tham chiếu như `secret://payments/prod/api-key`, nhưng tham chiếu cũng cần được kiểm tra quyền và phạm vi. Không để một workload có thể thay secret reference thành secret của dịch vụ khác mà không qua policy.
+Config files may hold references like `secret://payments/prod/api-key`, yet those references also require permission and scope checks. Never allow one workload to swap a secret reference to point at another service's secret without policy approval.
 
-Nếu secret bị commit hoặc đóng gói vào artifact, xóa khỏi file ở commit mới chưa đủ. Cần thu hồi/rotate secret, xác định lịch sử và artifact đã phát hành, kiểm tra log/cache và xác minh không còn bản triển khai sử dụng credential cũ.
+If a secret is committed or packaged into an artifact, removing it in a new commit is insufficient. Rotate/revoke the secret, identify exposed history and released artifacts, inspect logs/caches, and verify no deployments continue using the old credential.
 
-## 10. Remote configuration và tính toàn vẹn
+## 10. Remote configuration and integrity
 
-Remote configuration service cho phép thay đổi hành vi ứng dụng mà không cần phát hành binary mới. Điều này có thể hữu ích cho feature flag, rollout, policy hoặc điều chỉnh vận hành, nhưng tạo thêm một nguồn có khả năng tác động trực tiếp đến runtime.
+Remote configuration services allow altering application behavior without shipping new binaries. While useful for feature flags, rollouts, policies, or operational tuning, they introduce a source capable of directly changing runtime behavior.
 
-Hãy xác định:
+Verify:
 
-- Dịch vụ nào được quyền phát hành cấu hình và client nào được phép nhận?
-- Request và response có xác thực, mã hóa và ràng buộc tenant/environment không?
-- Cấu hình có chữ ký hoặc cơ chế xác minh integrity phù hợp không?
-- Phiên bản, timestamp hoặc sequence number có được kiểm tra để chống replay không?
-- Cấu hình cũ có thể bị phát lại hoặc rollback trái phép không?
-- Node xử lý thế nào khi không thể tải cấu hình mới?
-- Thay đổi nào cần phê duyệt, canary hoặc kiểm tra trước khi áp dụng?
-- Có audit log và khả năng xác định cấu hình hiệu lực trên từng instance không?
+- Which services are authorized to publish configs and which clients may fetch them?
+- Are requests and responses authenticated, encrypted, and bound to tenant/environment?
+- Do configs carry signatures or appropriate integrity verification?
+- Are versions, timestamps, or sequence numbers verified to prevent replay?
+- Can older configs be replayed or rolled back improperly?
+- How do nodes behave when new configs cannot be fetched?
+- Which changes require approvals, canarying, or pre-application checks?
+- Are audit logs and visibility into active per-instance versions available?
 
-Nếu dùng chữ ký, cần xác minh danh tính ký và key rotation, không chỉ kiểm tra rằng chữ ký tồn tại. Chữ ký hợp lệ chứng minh nội dung gắn với khóa ký được xác nhận; nó không chứng minh giá trị là an toàn hoặc người phê duyệt có thẩm quyền. Cần kết hợp kiểm tra policy và quyền phát hành.
+When using signatures, verify signer identity and key rotation, not merely signature presence. A valid signature proves the content matches the signing key; it does not prove values are safe or the approver held authority. Combine signature checks with policy and publishing-permission checks.
 
-### 10.1. Versioning và chống rollback
+### 10.1. Versioning and anti-rollback
 
-Mỗi bản cấu hình nên có version hoặc revision ổn định, nguồn, thời điểm và người/automation phát hành. Với policy bảo mật, cần ngăn cấu hình cũ yếu hơn bị phát lại ngoài quy trình. Có thể dùng monotonic version, approval record hoặc baseline đã ký. Rollback hợp lệ cần được ghi nhận như một thay đổi có chủ đích, có lý do và giới hạn thời gian.
+Each config revision should carry a stable version/revision, origin, timestamp, and publisher/automation identity. For security policies, prevent weaker legacy revisions from being replayed out of process using monotonic versions, approval records, or signed baselines. Legitimate rollbacks must be recorded as deliberate changes with rationale and time bounds.
 
-### 10.2. Hành vi khi remote config không khả dụng
+### 10.2. Behavior when remote config is unavailable
 
-Ứng dụng cần có chiến lược rõ khi dịch vụ cấu hình bị lỗi: tiếp tục dùng bản cuối đã xác minh, dùng default an toàn hoặc từ chối khởi động một chức năng nhạy cảm. Không nên tải cấu hình từ nguồn dự phòng không được xác minh hoặc tự chuyển sang chế độ ít bảo vệ hơn chỉ để duy trì availability.
+Applications need an explicit strategy when the config service fails: continue using the last verified revision, fall back to safe defaults, or refuse to start sensitive features. Never fetch config from unverified fallback sources or silently downgrade to weaker security modes solely to preserve availability.
 
-## 11. IaC, container và orchestration configuration
+## 11. IaC, container, and orchestration configuration
 
-Infrastructure as Code, Dockerfile, Helm chart, Kubernetes manifest và pipeline YAML là cấu hình có thể tạo hoặc thay đổi tài nguyên production. Sai sót trong các tệp này có thể mở network, cấp IAM quá rộng, công khai storage hoặc đưa secret vào workload.
+Infrastructure as Code, Dockerfiles, Helm charts, Kubernetes manifests, and pipeline YAML represent configuration capable of creating or altering production resources. Errors in these files can expose networks, grant overly broad IAM permissions, make storage public, or inject secrets into workloads.
 
-Những mục cần rà soát:
+Items to review:
 
-- IAM role và policy có quyền tối thiểu không?
-- Security group, firewall và network policy có mở đúng luồng cần thiết không?
-- Storage, database và dashboard có bị công khai ngoài dự kiến không?
-- Container chạy với user không đặc quyền, filesystem và capability phù hợp không?
-- Pod có service account và quyền Kubernetes cần thiết không?
-- Secret có được tham chiếu từ secret manager và tránh lưu plaintext không?
-- Image được tham chiếu bằng digest hoặc nguồn tin cậy không?
-- Pipeline có quyền sửa cấu hình production hoặc đọc secret vượt nhu cầu không?
-- Policy admission và kiểm tra IaC có chặn cấu hình nguy hiểm trước khi triển khai không?
+- Do IAM roles and policies follow least privilege?
+- Do security groups, firewalls, and network policies open only required flows?
+- Are storage, databases, or dashboards unintentionally public?
+- Do containers run with non-privileged users, proper filesystems, and dropped capabilities?
+- Do pods use scoped service accounts and minimal Kubernetes RBAC?
+- Are secrets referenced from a secret manager rather than stored in plaintext?
+- Are images referenced by digest or trusted sources?
+- Do pipelines hold privileges to alter production config or read secrets beyond their need?
+- Do admission policies and IaC checks block dangerous configurations prior to deployment?
 
-Review IaC nên được tích hợp vào pull request và CI. Công cụ scan hỗ trợ tìm cấu hình sai nhưng cần người có trách nhiệm đánh giá ngữ cảnh, ngoại lệ và tác động. Không tự động áp dụng thay đổi phá hủy lên production chỉ vì một scanner báo lỗi; cần quy trình sửa và kiểm chứng.
+Integrate IaC reviews into pull requests and CI. Scanning tools help catch misconfigurations, yet accountable engineers must still evaluate context, exceptions, and blast radius. Never blindly apply destructive automated fixes to production just because a scanner raised an alert; follow structured fix-and-verify workflows.
 
-## 12. Cấu hình do tenant hoặc quản trị viên cung cấp
+## 12. Tenant- or administrator-supplied configuration
 
-Ứng dụng SaaS thường cho phép tenant cấu hình webhook, domain tùy chỉnh, workflow, role mapping, integration, retention hoặc feature flag. Đây là input có thể ảnh hưởng đến dịch vụ dùng chung.
+SaaS applications often let tenants configure webhooks, custom domains, workflows, role mappings, integrations, retention, or feature flags. This constitutes input capable of affecting shared services.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực tenant từ danh tính đã xác thực; không tin tenant ID tùy ý trong payload.
-- Kiểm tra người thao tác có quyền thay đổi loại cấu hình đó.
-- Tách cấu hình theo tenant và kiểm tra mọi truy vấn/consumer theo tenant context.
-- Giới hạn trường được phép, kích thước, định dạng, số lượng và miền giá trị.
-- Không cho tenant đặt hostname, callback hoặc file path tùy ý nếu chưa có kiểm soát phù hợp.
-- Xem xét ảnh hưởng đến các tenant khác, shared worker, queue và tài nguyên chung.
-- Audit thay đổi và hỗ trợ khôi phục phiên bản trước.
-- Có quy trình xác minh domain hoặc endpoint trước khi kích hoạt tích hợp.
+- Derive tenant from the authenticated identity; never trust arbitrary tenant IDs in payloads.
+- Verify the actor holds permissions to change that configuration type.
+- Isolate configurations by tenant and filter every query/consumer by tenant context.
+- Restrict allowed fields, sizes, formats, counts, and value domains.
+- Disallow arbitrary tenant-selected hostnames, callbacks, or file paths without proper controls.
+- Evaluate blast radius across other tenants, shared workers, queues, and shared infrastructure.
+- Audit changes and support reverting to prior versions.
+- Enforce domain or endpoint verification before activating integrations.
 
-Ví dụ, một tenant có thể cấu hình webhook URL. Khi worker gửi sự kiện, cần xác minh destination theo policy, không gửi credential nội bộ, giới hạn redirect và ghi nhận kết quả. Cấu hình của tenant A không được làm thay đổi egress policy hoặc secret mà worker dùng cho tenant B.
+For example, a tenant may configure a webhook URL. When workers dispatch events, validate the destination per policy, withhold internal credentials, cap redirects, and log results. Tenant A's config must never alter egress policies or secrets used by workers for Tenant B.
 
-## 13. Configuration drift và đối chiếu baseline
+## 13. Configuration drift and baseline reconciliation
 
-**Configuration drift** là trạng thái cấu hình thực tế khác với cấu hình đã được phê duyệt hoặc khai báo trong nguồn chuẩn. Drift có thể xuất hiện do thao tác thủ công, automation lỗi, thay đổi khẩn cấp, tài nguyên tạo ngoài IaC hoặc một tài khoản bị xâm nhập.
+**Configuration drift** is the state where live runtime configuration diverges from the approved or declared baseline in authoritative sources. Drift can stem from manual changes, buggy automation, emergency edits, resources provisioned outside IaC, or compromised accounts.
 
-Ví dụ:
+Examples:
 
-- Security group production được mở thêm port nhưng không có thay đổi trong IaC.
-- Debug mode được bật trên một instance.
-- Một workload được cấp role rộng hơn baseline.
-- CORS allowlist có thêm origin không được phê duyệt.
-- Một tenant webhook bị đổi sang destination không mong muốn.
-- Remote config trên một số node không đồng bộ với version hiện hành.
+- A production security group opens an extra port absent from IaC.
+- Debug mode is enabled on one instance.
+- A workload receives a broader role than baseline.
+- A CORS allowlist gains an unapproved origin.
+- A tenant webhook is redirected to an unexpected destination.
+- Remote config on certain nodes falls out of sync with the active version.
 
-Quy trình quản lý drift:
+Drift management workflow:
 
-1. Xác định baseline có thẩm quyền và owner của từng cấu hình.
-2. Thu thập trạng thái thực tế từ runtime, cloud API, orchestrator và hệ thống cấu hình.
-3. Chuẩn hóa và so sánh theo key, version, môi trường và phạm vi.
-4. Phân loại khác biệt: thay đổi đã phê duyệt, ngoại lệ tạm thời, sai lệch vận hành hoặc dấu hiệu xâm nhập.
-5. Giao owner xác minh tác động và quyết định hoàn nguyên hoặc cập nhật baseline.
-6. Ghi lại phê duyệt, thời hạn ngoại lệ và bằng chứng.
-7. Kiểm tra lại sau khắc phục và theo dõi tái diễn.
+1. Establish authoritative baselines and owners for each configuration.
+2. Collect live state from runtime, cloud APIs, orchestrators, and config stores.
+3. Normalize and compare by key, version, environment, and scope.
+4. Classify discrepancies: approved change, temporary exception, operational error, or compromise indicator.
+5. Assign owners to assess impact and either revert or update the baseline.
+6. Record approvals, exception expirations, and evidence.
+7. Re-verify after remediation and monitor for recurrence.
 
-Không phải mọi khác biệt đều là sự cố. Một thay đổi khẩn cấp có thể hợp lệ nhưng cần ticket, owner, thời hạn và kế hoạch đưa vào nguồn chuẩn. Drift kéo dài không có owner là rủi ro vì tổ chức không biết chính sách nào đang thực sự có hiệu lực.
+Not every discrepancy is an incident. An emergency change may be legitimate yet still requires a ticket, owner, expiration, and a plan to codify into the authoritative source. Persistent ownerless drift creates risk because the organization no longer knows which policies actually govern production.
 
-## 14. Quy trình thay đổi cấu hình an toàn
+## 14. Safe configuration change workflow
 
-Một thay đổi cấu hình có thể làm thay đổi quyền, luồng dữ liệu hoặc khả năng tiếp cận hệ thống. Quy trình nên tương xứng với mức độ tác động.
+A configuration change can alter permissions, data flows, or system exposure. The workflow should match the change's impact level.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu thay đổi] --> B[Xác định owner, phạm vi và mục đích]
-    B --> C[Validate schema và policy]
-    C --> D[Review / approval theo rủi ro]
-    D --> E[Kiểm thử trong môi trường phù hợp]
-    E --> F[Phát hành có version và audit]
+    A[Change request] --> B[Identify owner, scope, and purpose]
+    B --> C[Validate schema and policy]
+    C --> D[Risk-based review / approval]
+    D --> E[Test in appropriate environment]
+    E --> F[Release with versioning and audit]
     F --> G[Canary / rollout]
-    G --> H[Quan sát và xác minh hiệu lực]
-    H --> I{Ổn định và đúng policy?}
-    I -->|Có| J[Hoàn tất và cập nhật inventory]
-    I -->|Không| K[Rollback an toàn / khắc phục]
+    G --> H[Observe and verify effectiveness]
+    H --> I{Stable and policy-compliant?}
+    I -->|Yes| J[Complete and update inventory]
+    I -->|No| K[Safe rollback / remediation]
     K --> H
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. Xác định mục đích, tài sản, môi trường, tenant và người chịu trách nhiệm.
-2. Đánh giá ảnh hưởng đến xác thực, phân quyền, mạng, dữ liệu và secret.
-3. Xác thực schema, kiểu, miền giá trị và quan hệ giữa trường.
-4. Review thay đổi và yêu cầu phê duyệt bổ sung nếu giảm mức bảo vệ.
-5. Kiểm thử trong môi trường phù hợp bằng dữ liệu không nhạy cảm.
-6. Phát hành có version, nguồn và audit record.
-7. Rollout theo nhóm hoặc canary khi có thể; theo dõi lỗi và policy.
-8. Xác nhận cấu hình hiệu lực trên các instance.
-9. Có rollback được kiểm tra trước và bảo đảm rollback không khôi phục secret hoặc policy đã bị thu hồi.
-10. Cập nhật inventory, baseline và tài liệu vận hành.
+1. Define purpose, assets, environment, tenants, and accountable owner.
+2. Assess impact on authentication, authorization, networking, data, and secrets.
+3. Validate schema, types, value domains, and cross-field rules.
+4. Review the change and require additional approvals if protection levels decrease.
+5. Test in an appropriate environment using non-sensitive data.
+6. Release with version, provenance, and audit records.
+7. Roll out in stages or canaries where feasible; monitor errors and policies.
+8. Confirm effective configuration across running instances.
+9. Maintain a pre-tested rollback plan ensuring rollbacks never restore revoked secrets or weaker policies.
+10. Update inventory, baselines, and operational documentation.
 
-## 15. Kiểm thử configuration input có kiểm soát
+## 15. Scoped configuration input testing
 
-Kiểm thử cần có scope rõ: ứng dụng, repository, môi trường, nguồn cấu hình, quyền được cấp, loại thay đổi và giới hạn tác động. Không thử sửa cấu hình production hoặc thay đổi network/IAM thật nếu chưa có phê duyệt cụ thể.
+Testing requires clear scope: applications, repositories, environments, config sources, granted permissions, change types, and impact limits. Never edit production configurations or alter live network/IAM settings without explicit approval.
 
-Các tình huống kiểm tra an toàn:
+Safe test scenarios:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Thiếu key bắt buộc | Ứng dụng từ chối khởi động hoặc dùng default an toàn đã định nghĩa |
-| Sai kiểu hoặc ngoài miền giá trị | Parser/schema validation từ chối trước khi áp dụng |
-| Key không được biết | Hệ thống từ chối hoặc cảnh báo theo policy; không âm thầm kích hoạt hành vi khác |
-| Cấu hình debug trong production | CI/policy hoặc runtime chặn và cảnh báo |
-| URL đích không được phép | Allowlist, DNS/redirect và egress policy ngăn kết nối |
-| YAML/object không an toàn | Safe parser không thực thi constructor hoặc code tùy ý |
-| Secret reference sai phạm vi | Workload không thể đọc secret của dịch vụ/tenant khác |
-| Remote config có chữ ký/version sai | Client từ chối cấu hình và ghi nhận sự kiện |
-| Cấu hình cũ bị phát lại | Version/anti-rollback policy phát hiện và từ chối |
-| Drift ngoài IaC | Hệ thống phát hiện, phân loại và giao owner xử lý |
-| Tenant thay đổi trường nhạy cảm | Server kiểm tra quyền và allowlist; không cấp role hoặc tenant tùy ý |
-| Rollback | Trạng thái quay lại đúng phiên bản được phê duyệt và không hồi sinh secret/policy đã thu hồi |
+| Missing mandatory key | Application refuses startup or applies defined safe default |
+| Wrong type or out-of-range value | Parser/schema validation rejects prior to application |
+| Unknown key | System rejects or alerts per policy; never silently triggers alternate behavior |
+| Debug config in production | CI/policy or runtime blocks and alerts |
+| Disallowed destination URL | Allowlists, DNS/redirect checks, and egress policy block connection |
+| Unsafe YAML/object payload | Safe parser never executes constructors or arbitrary code |
+| Out-of-scope secret reference | Workload cannot read another service/tenant's secret |
+| Remote config with invalid signature/version | Client rejects config and logs event |
+| Replayed legacy config | Version/anti-rollback policy detects and rejects |
+| Out-of-IaC drift | System detects, classifies, and routes to owner |
+| Tenant alters sensitive fields | Server enforces permissions and allowlists; never grants arbitrary roles or tenants |
+| Rollback | State reverts cleanly to approved version without reviving revoked secrets/policies |
 
-Ưu tiên static review, schema tests, policy-as-code, test fixture và staging. Khi cần kiểm tra runtime, dùng giá trị giả, endpoint thử nghiệm và tài khoản có quyền giới hạn. Không dùng payload gây cạn tài nguyên hoặc URL nhắm đến metadata/internal service thật để chứng minh SSRF nếu chưa có môi trường mô phỏng được phê duyệt.
+Prioritize static review, schema tests, policy-as-code, test fixtures, and staging. When runtime checks are necessary, use synthetic values, test endpoints, and limited-privilege accounts. Never use resource-exhausting payloads or real internal/metadata URLs to prove SSRF outside an approved simulated environment.
 
-## 16. Ghi nhận phát hiện và ưu tiên khắc phục
+## 16. Recording findings and prioritizing remediation
 
-Một phát hiện cấu hình cần cho biết key, nguồn, giá trị đã che, môi trường, owner, hành vi bị ảnh hưởng và bằng chứng. Không đưa secret nguyên dạng vào ticket hoặc báo cáo.
+A configuration finding must specify key, source, redacted value, environment, owner, affected behavior, and evidence. Never put plaintext secrets into tickets or reports.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| Debug mode bật trong production | Lộ thông tin hoặc mở chức năng chẩn đoán | Chặn qua baseline và yêu cầu approval ngoại lệ |
-| URL webhook tùy ý | SSRF hoặc gửi dữ liệu đến đích ngoài dự kiến | Allowlist, xác minh DNS/redirect và egress control |
-| Secret lưu trong file hoặc image | Chiếm credential | Rotate, chuyển sang secret manager và kiểm tra artifact đã phát hành |
-| Role hoặc tenant lấy từ input client | Cấp quyền sai hoặc truy cập chéo tenant | Tính toán ở server từ context đáng tin cậy |
-| Parser deserialize không an toàn | Thực thi hành vi không mong muốn | Safe parser, schema validation và giới hạn dữ liệu |
-| Remote config không xác minh integrity | Thay đổi runtime trái phép | Xác thực nguồn, chữ ký, version và audit |
-| Cấu hình drift không owner | Policy không nhất quán và khó điều tra | Gán owner, phân loại và hoàn nguyên/cập nhật baseline |
-| TLS verification bị tắt | Kết nối không xác minh peer | Chặn trong production và kiểm tra CA/certificate đúng cách |
+| Debug mode enabled in production | Info leakage or exposed diagnostics | Block via baseline and require approved exceptions |
+| Arbitrary webhook URLs | SSRF or data sent to unintended destinations | Allowlists, DNS/redirect checks, and egress controls |
+| Secrets stored in files or images | Credential compromise | Rotate, move to secret manager, and audit released artifacts |
+| Role or tenant taken from client input | Wrong permissions or cross-tenant access | Derive server-side from trusted context |
+| Unsafe parser deserialization | Unwanted execution behavior | Safe parser, schema validation, and data limits |
+| Unverified remote config integrity | Unauthorized runtime modifications | Origin auth, signatures, versioning, and auditing |
+| Ownerless configuration drift | Inconsistent policies and difficult investigation | Assign owner, classify, and revert/update baseline |
+| TLS verification disabled | Unverified peer connections | Block in production and configure proper CA/cert validation |
 
-Ưu tiên theo khả năng tác động đến quyền, dữ liệu, kết nối, thực thi mã, phạm vi tenant và môi trường production. Một giá trị cấu hình có thể mở đường đến nhiều tài sản cùng lúc nên cần đánh giá đường tấn công và quyền của workload sử dụng cấu hình.
+Prioritize by impact on permissions, data, connectivity, code execution, tenant isolation, and production environments. Because a single configuration value can unlock multiple assets simultaneously, evaluate attack paths and privileges of the consuming workloads.
 
-## 17. Ví dụ: cấu hình webhook cho SaaS
+## 17. Example: webhook configuration for SaaS
 
-Giả sử một nền tảng SaaS cho phép tenant khai báo URL để nhận sự kiện đơn hàng. Giá trị được lưu trong tenant settings và worker dùng nó để gửi webhook.
+Suppose a SaaS platform allows tenants to declare a URL to receive order events. The value is stored in tenant settings, and a worker uses it to dispatch webhooks.
 
-Thiết kế cần bảo đảm:
+The design must ensure:
 
-1. Người thay đổi URL phải có quyền quản lý tích hợp của đúng tenant.
-2. Server kiểm tra scheme, hostname, port và destination theo policy; không tin URL chỉ vì được lưu trong database.
-3. Destination được xác minh và kiểm tra lại khi DNS hoặc redirect thay đổi.
-4. Worker dùng egress policy, timeout, giới hạn response và không gửi credential nội bộ.
-5. Secret ký webhook được quản lý riêng theo tenant và không nằm trong URL.
-6. Thay đổi URL được audit, có thể rollback và có thể tạm ngừng tích hợp.
-7. Log chỉ ghi hostname hoặc reference đã được chuẩn hóa, không ghi secret hoặc payload nhạy cảm không cần thiết.
+1. The person changing the URL holds integration-management privileges for that exact tenant.
+2. The server validates scheme, hostname, port, and destination against policy; never trust a URL simply because it came from the database.
+3. The destination is verified and re-checked if DNS or redirects change.
+4. Workers enforce egress policies, timeouts, response limits, and withhold internal credentials.
+5. Webhook signing secrets are managed separately per tenant and never embedded in URLs.
+6. URL edits are audited, rollback-capable, and allow pausing the integration.
+7. Logs record only normalized hostnames or references, avoiding secrets or unnecessary sensitive payloads.
 
-Nếu tenant đổi URL sang một hostname không được phép, server từ chối lưu hoặc đánh dấu chờ phê duyệt theo policy. Nếu hostname được phép nhưng DNS sau đó trỏ đến địa chỉ bị cấm, worker cần ngăn kết nối ở thời điểm thực thi. Điều này cho thấy kiểm tra cấu hình lúc nhập và kiểm soát mạng lúc sử dụng cần phối hợp với nhau.
+If a tenant switches the URL to a disallowed hostname, the server rejects saving or marks it pending approval per policy. If the hostname is allowed yet DNS later resolves to a forbidden address, the worker blocks the connection at execution time. This shows that ingestion-time validation and execution-time network controls must work together.
 
-## 18. Theo dõi và chỉ số vận hành
+## 18. Monitoring and operational metrics
 
-Configuration security cần được duy trì liên tục vì giá trị và nguồn cấu hình thay đổi theo release, tenant, cloud và vận hành.
+Configuration security requires continuous maintenance because settings and sources evolve across releases, tenants, cloud accounts, and operations.
 
-Các sự kiện nên theo dõi:
+Events to monitor:
 
-- Thay đổi key bảo mật, IAM, network, CORS, TLS, authentication hoặc retention.
-- Thay đổi remote config, version, signature hoặc nguồn phát hành.
-- Secret được đọc từ workload hoặc principal ngoài dự kiến.
-- Debug mode hoặc cấu hình permissive xuất hiện trong production.
-- Cấu hình URL/webhook mới hoặc destination thay đổi.
-- Drift giữa IaC, baseline và runtime.
-- Thay đổi role, tenant policy hoặc feature flag nhạy cảm.
-- Cấu hình bị từ chối do schema, signature, version hoặc policy không hợp lệ.
-- Rollback, emergency override và ngoại lệ quá hạn.
+- Changes to security keys, IAM, networking, CORS, TLS, authentication, or retention.
+- Changes to remote config, versions, signatures, or publishers.
+- Secrets read by unexpected workloads or principals.
+- Debug mode or permissive configurations appearing in production.
+- New URL/webhook settings or destination changes.
+- Drift among IaC, baselines, and runtime.
+- Changes to roles, tenant policies, or sensitive feature flags.
+- Configurations rejected for invalid schema, signature, version, or policy.
+- Rollbacks, emergency overrides, and overdue exceptions.
 
-Chỉ số có thể gồm:
+Useful metrics include:
 
-- Tỷ lệ cấu hình quan trọng có owner và schema/baseline.
-- Số drift chưa được xác nhận hoặc vượt thời hạn xử lý.
-- Số secret bị phát hiện trong repository, image hoặc log.
-- Tỷ lệ remote config có version, nguồn và integrity verification.
-- Số thay đổi policy nhạy cảm thiếu phê duyệt hoặc audit.
-- Số cấu hình production không an toàn bị chặn trước triển khai.
-- Thời gian trung bình từ phát hiện drift đến khi xử lý.
-- Số tenant endpoint không đáp ứng policy destination.
+- Percentage of critical configurations with assigned owners and schemas/baselines.
+- Count of unacknowledged or SLA-overdue drift items.
+- Count of secrets detected in repositories, images, or logs.
+- Percentage of remote configs with verified version, origin, and integrity.
+- Count of sensitive policy changes lacking approval or audit.
+- Count of unsafe production configs blocked prior to deployment.
+- Mean time from drift detection to remediation.
+- Count of tenant endpoints violating destination policies.
 
-Log cần ghi ai hoặc automation nào thay đổi cấu hình, key nào thay đổi, nguồn và version, lý do, phê duyệt và kết quả. Với secret, chỉ ghi metadata và reference; không ghi giá trị. Với dữ liệu tenant, giới hạn nội dung log theo mục đích và quyền riêng tư.
+Logs should capture which person or automation changed configuration, which key changed, source and version, rationale, approval, and outcome. For secrets, log metadata and references only; never log values. For tenant data, scope log contents to purpose and privacy requirements.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-- **“Cấu hình nội bộ luôn đáng tin.”** Nguồn nội bộ có thể bị sửa bởi pipeline, tài khoản quản trị hoặc workload bị xâm nhập.
-- **“File YAML/JSON chỉ là dữ liệu.”** Parser hoặc cách ghép chuỗi không an toàn có thể biến dữ liệu thành hành vi thực thi.
-- **“Biến môi trường an toàn hơn file.”** Chúng vẫn có thể lộ qua process, dump, debug hoặc child process.
-- **“Chỉ cần validate khi người dùng nhập.”** Cấu hình có thể thay đổi sau đó, bị sửa trực tiếp hoặc đến từ remote service; cần validate khi nạp và trước khi sử dụng nhạy cảm.
-- **“URL đã được lưu thì có thể gọi.”** DNS, redirect và địa chỉ đích có thể thay đổi; cần kiểm soát SSRF tại thời điểm kết nối.
-- **“Chữ ký hợp lệ nghĩa là cấu hình an toàn.”** Cần xác minh danh tính ký, quyền phát hành, schema và policy.
-- **“Default tiện dụng có thể dùng ở production.”** Default phải được đánh giá theo môi trường và mức rủi ro; debug hoặc permissive mode không nên tự bật.
-- **“IaC nghĩa là không có drift.”** Thay đổi thủ công và automation khác vẫn có thể làm runtime lệch nguồn chuẩn.
-- **“Rollback luôn an toàn.”** Rollback có thể hồi sinh policy yếu hoặc secret đã thu hồi nếu không kiểm soát phiên bản và vòng đời.
+- **"Internal configuration is always trustworthy."** Internal sources can be modified by pipelines, admin accounts, or compromised workloads.
+- **"YAML/JSON files are just data."** Unsafe parsers or string concatenation can turn data into execution behavior.
+- **"Environment variables are safer than files."** They can still leak via processes, dumps, debugging, or child processes.
+- **"Validating only on user input is enough."** Configuration can change afterward, be edited directly, or arrive from remote services; validate at load time and before sensitive use.
+- **"Stored URLs are safe to call."** DNS, redirects, and target IPs can change; enforce SSRF checks at connection time.
+- **"A valid signature means the config is safe."** Verify signer identity, publishing permissions, schemas, and policies.
+- **"Convenient defaults are fine for production."** Defaults must be evaluated per environment and risk; debug or permissive modes must never auto-enable.
+- **"IaC means zero drift."** Manual edits and other automation can still push runtime away from the authoritative source.
+- **"Rollbacks are always safe."** Rollbacks can revive weak policies or revoked secrets without proper version and lifecycle controls.
 
-## 20. Checklist configuration input review
+## 20. Configuration input review checklist
 
-- [ ] Đã liệt kê biến môi trường, file, CLI, remote config, secret, IaC và tenant settings chưa?
-- [ ] Mỗi nguồn có owner, quyền đọc/ghi và ranh giới tin cậy rõ ràng chưa?
-- [ ] Thứ tự ưu tiên cấu hình và nguồn được phép override đã được tài liệu hóa chưa?
-- [ ] Cấu hình có schema, allowlist key, kiểu, miền giá trị và kiểm tra quan hệ giữa trường không?
-- [ ] Parser dùng chế độ an toàn, giới hạn kích thước/độ sâu và không thực thi input tùy ý chưa?
-- [ ] Interpolation, template, SQL, command, regex, module load và file path có được xử lý theo ngữ cảnh an toàn không?
-- [ ] URL/webhook có allowlist, kiểm tra DNS/redirect, giới hạn port và egress policy chống SSRF không?
-- [ ] Secret có nằm trong secret manager hoặc cơ chế được phê duyệt, với quyền tối thiểu và rotation không?
-- [ ] Cấu hình security policy, IAM, TLS, CORS và authentication có review/approval/audit không?
-- [ ] Remote config có xác thực nguồn, integrity, version và chống rollback không?
-- [ ] IaC/container/orchestration config có được scan và review trước triển khai không?
-- [ ] Cấu hình tenant được phân quyền và cách ly, không ảnh hưởng tenant khác không?
-- [ ] Có baseline, drift detection, owner và quy trình xử lý ngoại lệ không?
-- [ ] Rollout, canary và rollback có được kiểm tra, có audit và không hồi sinh secret/policy đã thu hồi không?
-- [ ] Log/monitoring có đủ bằng chứng mà không lưu secret hoặc dữ liệu nhạy cảm nguyên dạng không?
-- [ ] Kiểm thử dùng fixture, staging và giá trị giả trong phạm vi được phê duyệt chưa?
+- [ ] Are environment variables, files, CLI flags, remote config, secrets, IaC, and tenant settings inventoried?
+- [ ] Does every source have an owner, read/write permissions, and clear trust boundaries?
+- [ ] Are configuration precedence and allowed override sources documented?
+- [ ] Does configuration enforce schemas, key allowlists, types, value ranges, and cross-field rules?
+- [ ] Do parsers run in safe mode, enforce size/depth limits, and refuse arbitrary input execution?
+- [ ] Are interpolation, templates, SQL, commands, regexes, module loading, and file paths handled safely per context?
+- [ ] Do URLs/webhooks enforce allowlists, DNS/redirect verification, port caps, and anti-SSRF egress policies?
+- [ ] Are secrets stored in a secret manager or approved mechanism with least privilege and rotation?
+- [ ] Do security policy, IAM, TLS, CORS, and authentication configs enforce review/approval/auditing?
+- [ ] Does remote config enforce origin authentication, integrity, versioning, and anti-rollback?
+- [ ] Are IaC/container/orchestration configs scanned and reviewed before deployment?
+- [ ] Are tenant configs authorized and isolated so they cannot affect other tenants?
+- [ ] Are baselines, drift detection, owners, and exception workflows established?
+- [ ] Are rollouts, canaries, and rollbacks tested, audited, and prevented from reviving revoked secrets/policies?
+- [ ] Do logs/monitoring retain sufficient evidence without storing plaintext secrets or sensitive data?
+- [ ] Does testing use fixtures, staging, and synthetic values within approved scope?
 
-## Kết luận
+## Conclusion
 
-Configuration input quyết định cách ứng dụng vận hành, kết nối, xác thực và áp dụng quyền, nên mọi nguồn cấu hình đều cần được xem xét như một phần của bề mặt tấn công. Khi lập bản đồ nguồn và thứ tự ưu tiên, xác thực theo schema, parse an toàn, bảo vệ secret, kiểm tra URL và policy, xác minh integrity của remote config, quản lý IaC và phát hiện drift, đội ngũ có thể ngăn cấu hình sai hoặc bị can thiệp làm suy yếu bảo mật và duy trì trạng thái runtime có thể kiểm chứng.
+Configuration input governs how an application runs, connects, authenticates, and enforces privileges, so every configuration source must be treated as part of the attack surface. By mapping sources and precedence, validating against schemas, parsing safely, protecting secrets, checking URLs and policies, verifying remote config integrity, governing IaC, and detecting drift, teams prevent misconfiguration or tampering from weakening security and maintain a verifiable runtime state.

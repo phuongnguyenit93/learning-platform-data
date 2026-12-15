@@ -1,159 +1,159 @@
-# Account suspension (Tạm ngưng tài khoản)
+# Account suspension
 
-> **Chương:** Account lifecycle  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Account lifecycle  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners learn to model trust boundaries, defend against phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Thiết kế trạng thái tạm ngưng tài khoản như một biện pháp kiểm soát vòng đời có phạm vi, lý do, thời hạn và quy trình xem xét rõ ràng; bảo đảm trạng thái được thực thi nhất quán trên đăng nhập, session, token, API và các hệ thống liên kết, đồng thời hỗ trợ khôi phục có kiểm soát.
+> **Focus:** Designing account suspension as a lifecycle control with explicit scope, reason, duration, and review workflow; ensuring consistent enforcement across login, sessions, tokens, APIs, and federated systems while supporting controlled recovery.
 
-## Mục tiêu học tập
+## Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích account suspension và phân biệt với account lockout, disablement, deactivation, deletion và thu hồi credential.
-2. Mô hình hóa trạng thái tài khoản, chuyển trạng thái và điều kiện cho phép đăng nhập hoặc sử dụng tài nguyên.
-3. Xác định phạm vi của suspension: toàn tài khoản, một tenant, một ứng dụng, một phương thức xác thực hay một phiên.
-4. Thiết kế enforcement nhất quán trên login, session store, access token, refresh token, API và hệ thống federation.
-5. Xử lý phiên đang hoạt động, token đã phát hành, request đồng thời và cache phân tán khi tài khoản bị tạm ngưng.
-6. Thiết kế quy trình suspend, review, reinstate và recovery có xác thực người yêu cầu, phân quyền và audit.
-7. Phòng chống lạm dụng quyền quản trị, giả mạo sự kiện provisioning, account enumeration và việc tự động khóa nhầm.
-8. Kiểm thử suspension, propagation, expiry, reactivation, tenant isolation và các tình huống lỗi hoặc race condition.
+1. Explain account suspension and distinguish it from account lockout, disablement, deactivation, deletion, and credential revocation.
+2. Model account states, state transitions, and conditions permitting login or resource access.
+3. Determine suspension scope: account-wide, single tenant, single application, single authentication method, or single session.
+4. Design consistent enforcement across login, session stores, access tokens, refresh tokens, APIs, and federation systems.
+5. Handle active sessions, already-issued tokens, concurrent requests, and distributed caches when an account is suspended.
+6. Design suspend, review, reinstate, and recovery workflows with requester authentication, authorization, and audits.
+7. Defend against administrative abuse, spoofed provisioning events, account enumeration, and erroneous automatic locking.
+8. Test suspension, propagation, expiry, reactivation, tenant isolation, and error or race-condition scenarios.
 
-## 1. Account suspension là gì?
+## 1. What is account suspension?
 
-**Account suspension (tạm ngưng tài khoản)** là trạng thái trong đó hệ thống tạm thời hạn chế hoặc ngăn tài khoản sử dụng một phần hay toàn bộ chức năng trong một khoảng thời gian hoặc cho tới khi một điều kiện xem xét được đáp ứng.
+**Account suspension** is a state in which the system temporarily restricts or blocks an account from using part or all of its capabilities for a period of time or until a review condition is met.
 
-Tài khoản có thể bị tạm ngưng vì:
+An account may be suspended because:
 
-- Có dấu hiệu account takeover hoặc credential compromise.
-- Chủ tài khoản yêu cầu tạm dừng truy cập.
-- Có yêu cầu điều tra hoặc review bảo mật.
-- Tổ chức thay đổi trạng thái nhân sự, hợp đồng hoặc tư cách thành viên.
-- Có dấu hiệu lạm dụng, vi phạm chính sách hoặc rủi ro vận hành.
-- Hệ thống cần giữ tài khoản trong trạng thái chờ xác minh bổ sung.
+- There are signs of account takeover or credential compromise.
+- The account owner requests a temporary pause on access.
+- A security investigation or review is required.
+- The organization changes employment, contract, or membership status.
+- There is evidence of abuse, policy violation, or operational risk.
+- The system needs to hold the account pending additional verification.
 
-Suspension là một quyết định về **quyền sử dụng tài khoản trong vòng đời hiện tại**. Nó không nhất thiết xóa danh tính, lịch sử, credential hoặc dữ liệu của người dùng. Khi nguyên nhân được xử lý, tài khoản có thể được khôi phục theo quy trình được kiểm soát.
+Suspension is a decision about **account usage rights within its current lifecycle**. It does not necessarily delete the user's identity, history, credentials, or data. Once the cause is resolved, the account can be reinstated through a controlled workflow.
 
-### Ví dụ
+### Example
 
-Một học viên báo rằng điện thoại có passkey đã bị mất. Bộ phận hỗ trợ xác minh yêu cầu và tạm ngưng đăng nhập của tài khoản trong lúc thu hồi authenticator bị mất. Tài khoản vẫn tồn tại, dữ liệu học tập được giữ lại, nhưng các phiên hiện hành bị thu hồi và các lần đăng nhập mới bị từ chối cho đến khi người học hoàn thành quy trình khôi phục.
+A student reports that the phone holding their passkey was lost. Support verifies the request and temporarily suspends sign-ins on the account while revoking the lost authenticator. The account still exists and learning records are preserved, while active sessions are revoked and new logins are rejected until the student completes the recovery process.
 
-Tình huống này khác với xóa tài khoản. Mục tiêu là giảm nguy cơ truy cập trái phép trong khi vẫn giữ khả năng phục hồi danh tính và quyền lợi hợp lệ.
+This differs from account deletion. The goal is to reduce unauthorized access risk while preserving the ability to restore legitimate identity and rights.
 
-## 2. Phân biệt suspension với các trạng thái tài khoản khác
+## 2. Distinguishing suspension from other account states
 
-Các hệ thống thường dùng nhiều trạng thái gần nghĩa. Nếu không định nghĩa rõ, một thành phần có thể coi tài khoản bị khóa là tài khoản bị xóa, trong khi thành phần khác vẫn cho phép token tiếp tục truy cập.
+Systems often use several similar-sounding statuses. Without clear definitions, one component may treat a locked account as deleted while another component continues letting tokens access APIs.
 
-| Trạng thái | Ý nghĩa | Phạm vi/thời gian thường gặp |
+| Status | Meaning | Typical scope / duration |
 | --- | --- | --- |
-| **Active** | Tài khoản được phép hoạt động theo policy. | Trạng thái bình thường. |
-| **Suspended** | Tạm ngưng một phần hoặc toàn bộ khả năng sử dụng. | Có thể có thời hạn hoặc chờ review. |
-| **Locked** | Tạm khóa đăng nhập, thường do failed attempts hoặc cơ chế bảo vệ tự động. | Thường ngắn hạn hoặc tới khi unlock. |
-| **Disabled** | Tài khoản bị vô hiệu hóa theo quyết định quản trị hoặc nguồn vòng đời. | Có thể kéo dài đến khi được bật lại. |
-| **Deactivated** | Tài khoản không còn hoạt động trong nghiệp vụ hoặc tổ chức. | Có thể chờ tái kích hoạt hoặc chuyển sang lưu trữ. |
-| **Pending verification** | Chưa hoàn tất xác minh danh tính hoặc điều kiện kích hoạt. | Chờ người dùng hoặc tổ chức hoàn thành bước xác minh. |
-| **Deleted** | Tài khoản đã đi qua quy trình xóa theo policy. | Có thể không thể khôi phục; dữ liệu xử lý theo retention/legal rules. |
-| **Credential revoked** | Một credential cụ thể không còn được chấp nhận. | Có thể tài khoản vẫn active nếu còn phương thức khác. |
+| **Active** | Account permitted to operate per policy. | Normal operating state. |
+| **Suspended** | Temporarily pauses part or all usage capability. | May have an expiration or await review. |
+| **Locked** | Temporarily blocks login, usually from failed attempts or automated protection. | Usually short-lived or until unlocked. |
+| **Disabled** | Account disabled by administrative decision or lifecycle source. | May persist until explicitly re-enabled. |
+| **Deactivated** | Account is no longer active in business or organizational context. | May await reactivation or transition to archive. |
+| **Pending verification** | Identity verification or activation preconditions incomplete. | Waiting for user or organization to complete verification. |
+| **Deleted** | Account has completed a policy-governed deletion process. | May be unrecoverable; data handled per retention/legal rules. |
+| **Credential revoked** | A specific credential is no longer accepted. | Account may stay active if other methods remain. |
 
-### Suspension và lockout
+### Suspension vs. lockout
 
-Lockout thường là biện pháp tự động sau một số lần xác thực thất bại. Suspension thường là trạng thái vòng đời rộng hơn, có thể do người dùng, quản trị viên, tổ chức hoặc risk engine khởi tạo.
+Lockout is typically an automated measure triggered after repeated failed authentication attempts. Suspension is a broader lifecycle status that may be initiated by the user, an administrator, an organization, or a risk engine.
 
-Không nên biến mọi lockout thành suspension vĩnh viễn. Kẻ tấn công có thể cố ý nhập sai mật khẩu để khóa tài khoản của nạn nhân, gây denial of service. Lockout cần có giới hạn, rate limit, challenge hoặc quy trình mở khóa phù hợp.
+Avoid turning every lockout into permanent suspension. An attacker could intentionally enter wrong passwords to lock a victim's account, causing denial of service. Lockouts require bounded duration, rate limits, challenges, or safe unlock flows.
 
-### Suspension và credential revocation
+### Suspension vs. credential revocation
 
-Nếu một passkey bị mất, có thể chỉ cần thu hồi credential đó và yêu cầu đăng ký lại. Nếu có bằng chứng tài khoản bị chiếm, cần cân nhắc tạm ngưng toàn tài khoản, revoke phiên/token và kiểm tra các credential khác.
+If one passkey is lost, revoking that credential and requiring re-enrollment may suffice. If there is evidence of account takeover, consider suspending the entire account, revoking sessions/tokens, and auditing other credentials.
 
-Phạm vi xử lý cần dựa trên sự cố thực tế. Thu hồi một credential không tự động chứng minh các credential khác an toàn; nhưng tạm ngưng toàn bộ tài khoản cũng có thể gây gián đoạn quá mức nếu rủi ro chỉ giới hạn ở một authenticator.
+The response scope should match the actual incident. Revoking one credential does not prove other credentials are safe; conversely, suspending the entire account can cause unnecessary disruption when risk is isolated to a single authenticator.
 
-## 3. Phạm vi của suspension
+## 3. Scope of suspension
 
-Một thiết kế tốt phải xác định chính xác điều gì bị ngăn chặn. Từ “suspended” mà không có scope sẽ dễ tạo cách hiểu khác nhau giữa ứng dụng.
+A good design defines precisely what is blocked. Calling an account "suspended" without a scope easily causes inconsistent interpretation across applications.
 
-| Scope | Ví dụ | Tác động |
+| Scope | Example | Impact |
 | --- | --- | --- |
-| **Account-wide** | Tài khoản có dấu hiệu bị chiếm. | Không cho đăng nhập hoặc truy cập tài nguyên trong toàn hệ thống. |
-| **Tenant-scoped** | Người dùng không còn tư cách trong một tổ chức. | Chặn truy cập tenant đó; có thể vẫn dùng tenant khác nếu policy cho phép. |
-| **Application-scoped** | Tạm ngưng quyền dùng Staff Console. | Không truy cập ứng dụng cụ thể; tài khoản chung có thể còn active. |
-| **Credential-scoped** | Một passkey hoặc chứng chỉ bị mất. | Credential đó bị revoke; phương thức khác có thể còn dùng được. |
-| **Session-scoped** | Một session có dấu hiệu bị đánh cắp. | Chỉ session đó bị revoke. |
-| **Action-scoped** | Tạm dừng thay đổi payout hoặc cấp quyền. | Người dùng vẫn truy cập các chức năng khác. |
+| **Account-wide** | Account shows signs of takeover. | Blocks login and resource access across the entire system. |
+| **Tenant-scoped** | User no longer holds status in one organization. | Blocks access to that tenant; may continue using other tenants if policy permits. |
+| **Application-scoped** | Suspend access to Staff Console. | Blocks that specific application; general account may remain active. |
+| **Credential-scoped** | A passkey or certificate is lost. | Only that credential is revoked; other methods may still work. |
+| **Session-scoped** | A single session appears hijacked. | Only that session is revoked. |
+| **Action-scoped** | Pause payout changes or privilege grants. | User can still access other features. |
 
-### Mô hình hóa trạng thái và scope riêng
+### Modeling status and scope separately
 
-Không nên nhồi tất cả trạng thái vào một boolean duy nhất như suspended. Một mô hình có thể gồm:
+Never cram every state into a single boolean such as `suspended`. A model can include:
 
-- Trạng thái tài khoản: active, suspended, disabled, deleted.
-- Phạm vi: global, tenant, application, credential, session hoặc action.
-- Lý do: security incident, administrative review, user request, policy violation, organization status.
-- Thời gian: createdAt, effectiveAt, expiresAt, reviewedAt.
-- Nguồn: user, administrator, identity provider, HR/provisioning, risk engine.
-- Trạng thái review: pending, approved, rejected, expired.
-- Reference: case ID hoặc event ID liên quan.
+- Account status: `active`, `suspended`, `disabled`, `deleted`.
+- Scope: `global`, `tenant`, `application`, `credential`, `session`, or `action`.
+- Reason: security incident, administrative review, user request, policy violation, organization status.
+- Timestamps: `createdAt`, `effectiveAt`, `expiresAt`, `reviewedAt`.
+- Source: user, administrator, identity provider, HR/provisioning, risk engine.
+- Review status: `pending`, `approved`, `rejected`, `expired`.
+- Reference: related case ID or event ID.
 
-Một ứng dụng chỉ nên thực thi đúng scope đã được phê duyệt. Không suy diễn account-wide từ một suspension ở tenant hoặc application.
+An application should enforce only the approved scope. Never extrapolate an account-wide ban from a tenant- or application-scoped suspension.
 
-## 4. Mô hình trạng thái tài khoản
+## 4. Account state model
 
-Một state machine rõ giúp các thành phần áp dụng cùng một quy tắc và tránh chuyển trạng thái tùy tiện.
+An explicit state machine ensures all components apply identical rules and prevents arbitrary transitions.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PendingVerification
-    PendingVerification --> Active: Xác minh và kích hoạt
+    PendingVerification --> Active: Verify and activate
     Active --> Suspended: User/Admin/Policy decision
-    Suspended --> Active: Review và reinstatement
-    Suspended --> Disabled: Quyết định vô hiệu hóa dài hạn
+    Suspended --> Active: Review and reinstatement
+    Suspended --> Disabled: Long-term disablement decision
     Active --> Disabled: Admin/Organization action
-    Disabled --> Active: Reactivation được phê duyệt
-    Active --> Deleted: Quy trình xóa
-    Suspended --> Deleted: Quy trình xóa được phê duyệt
-    Disabled --> Deleted: Quy trình xóa được phê duyệt
+    Disabled --> Active: Approved reactivation
+    Active --> Deleted: Deletion workflow
+    Suspended --> Deleted: Approved deletion workflow
+    Disabled --> Deleted: Approved deletion workflow
     Deleted --> [*]
 ~~~
 
-Sơ đồ chỉ minh họa các trạng thái chính. Hệ thống thực tế có thể cần trạng thái phụ như suspension pending, under review, expired, appeal pending hoặc recovery required.
+This diagram illustrates core states only. Real systems may need sub-states like `suspension pending`, `under review`, `expired`, `appeal pending`, or `recovery required`.
 
-### Các nguyên tắc chuyển trạng thái
+### State transition principles
 
-- Chỉ actor có quyền mới được suspend, lift suspension hoặc delete.
-- Mọi chuyển trạng thái cần có event ID, actor, thời điểm, reason code và scope.
-- Không tự động chuyển suspended về active chỉ vì hết thời gian nếu policy yêu cầu review.
-- Nếu suspension có expiry tự động, phải định nghĩa hành động khi expiry: tự mở lại, chuyển pending review hay tiếp tục suspended.
-- Không cho phép client gửi trạng thái tài khoản tùy ý trong request.
-- Kiểm tra version/state hiện tại để tránh hai quản trị viên ghi đè quyết định của nhau.
-- Các chuyển trạng thái nhạy cảm cần idempotency và audit.
+- Only authorized actors may suspend, lift a suspension, or delete.
+- Every state transition requires an event ID, actor, timestamp, reason code, and scope.
+- Never automatically transition `suspended` back to `active` merely upon timer expiration if policy requires review.
+- If a suspension has automatic expiration, define the exact expiry action: auto-lift, transition to pending review, or stay suspended.
+- Never allow clients to send arbitrary account statuses in requests.
+- Check current version/state so two administrators cannot overwrite each other's decisions.
+- Sensitive state transitions require idempotency and audits.
 
-### Suspension pending và suspension effective
+### Suspension pending vs. suspension effective
 
-Một số tổ chức cần quy trình phê duyệt trước khi thay đổi có hiệu lực. Có thể phân biệt:
+Some organizations require an approval workflow before changes take effect. Distinguish:
 
-- **Pending:** yêu cầu đã được tạo nhưng chưa có hiệu lực.
-- **Effective:** enforcement đã được áp dụng.
-- **Lift pending:** yêu cầu mở lại đang chờ phê duyệt.
-- **Lifted:** suspension đã được gỡ.
-- **Expired:** hết hạn theo policy và đã được xử lý.
+- **Pending:** request created, not yet enforced.
+- **Effective:** enforcement is active.
+- **Lift pending:** reinstatement request awaiting approval.
+- **Lifted:** suspension has been removed.
+- **Expired:** policy period elapsed and handled.
 
-Không nên hiển thị trạng thái “suspended” cho hệ thống downstream trước khi quyết định có hiệu lực, trừ khi policy cố ý dùng trạng thái pending để chặn tạm thời.
+Do not expose "suspended" to downstream systems before the decision becomes effective, unless policy intentionally uses pending status to place a temporary hold.
 
-## 5. Những thành phần cần enforcement
+## 5. Components requiring enforcement
 
-Suspension chỉ hiệu quả khi mọi đường truy cập có liên quan đều kiểm tra trạng thái tài khoản.
+Suspension works only when every relevant access path checks account status.
 
-Các điểm thường cần enforcement:
+Common enforcement points:
 
-1. Authentication endpoint: không hoàn tất login cho subject bị suspend.
-2. Session service: revoke hoặc đánh dấu session không còn hợp lệ.
-3. Authorization server: ngừng cấp hoặc refresh token theo policy.
-4. Resource server/API: kiểm tra trạng thái account/subject khi xử lý request.
-5. Federation/RP: xử lý disable/logout event từ IdP hoặc nguồn quản trị.
-6. Provisioning: đồng bộ trạng thái sang ứng dụng downstream.
-7. Recovery flow: không cho dùng recovery để vượt qua suspension đang hiệu lực.
-8. Administrative console: hiển thị trạng thái và cho phép hành động theo quyền.
+1. Authentication endpoint: refuse to complete login for a suspended subject.
+2. Session service: revoke or mark existing sessions invalid.
+3. Authorization server: stop issuing or refreshing tokens per policy.
+4. Resource server/API: check account/subject status when handling requests.
+5. Federation/RP: process disable/logout events from the IdP or authoritative source.
+6. Provisioning: sync status to downstream applications.
+7. Recovery flow: prevent recovery from bypassing an active suspension.
+8. Administrative console: display status and permit actions by authority.
 
-### Quy tắc kiểm tra trung tâm
+### Central check rule
 
-Một policy đơn giản có thể biểu diễn:
+A simplified policy rule:
 
 ~~~text
 if account.status != ACTIVE:
@@ -169,206 +169,206 @@ otherwise:
     continue_authentication_and_authorization()
 ~~~
 
-Đây là pseudocode khái niệm. Trạng thái tài khoản và scope phải được xác định từ nguồn server-side đáng tin cậy. Một tài khoản có thể active toàn cục nhưng suspended trong một tenant hoặc ứng dụng cụ thể.
+This is conceptual pseudocode. Account status and scope must come from a trusted server-side source. An account can be globally active yet suspended within a specific tenant or application.
 
-## 6. Điều gì xảy ra với session đang hoạt động?
+## 6. What happens to active sessions?
 
-Một lỗi phổ biến là chỉ chặn lần đăng nhập mới. Người dùng đã có session hoặc cookie từ trước vẫn có thể tiếp tục truy cập.
+A common mistake is blocking only new logins. Users holding prior sessions or cookies can continue accessing the system.
 
-Khi suspension có hiệu lực, policy cần quyết định:
+When a suspension takes effect, policy must determine:
 
-- Revoke mọi session hiện tại hay chỉ session liên quan?
-- Có kết thúc session ở IdP và các RP khác không?
-- Có giữ phiên read-only để người dùng xem thông báo hoặc tải dữ liệu cá nhân không?
-- Các phiên của administrator/support có bị ảnh hưởng không?
-- Các session khác tenant có tiếp tục hoạt động không?
+- Revoke all current sessions or only affected sessions?
+- Terminate sessions at the IdP and other RPs?
+- Retain a read-only session so the user can view notices or export personal data?
+- Are administrator/support sessions affected?
+- Do sessions in other tenants continue working?
 
-### Revoke session server-side
+### Server-side session revocation
 
-- Đánh dấu session reference là revoked.
-- Xóa hoặc vô hiệu hóa session record.
-- Đồng bộ trạng thái revoke tới các node/cache liên quan.
-- Xóa cookie phía browser nếu có thể, nhưng không dựa vào việc xóa cookie như biện pháp duy nhất.
-- Từ chối cookie cũ ở request tiếp theo.
+- Mark session references as revoked.
+- Delete or invalidate session records.
+- Propagate revocation status to relevant nodes and caches.
+- Clear browser cookies where possible, but never rely on cookie deletion alone.
+- Reject old cookies on subsequent requests.
 
-Nếu session store phân tán, tất cả node cần nhìn thấy trạng thái revoke trong thời gian mục tiêu. Sticky session hoặc xóa cookie ở một browser không đủ để thu hồi session bị sao chép.
+In distributed session stores, all nodes must observe the revocation within the target window. Sticky sessions or clearing cookies on one browser cannot revoke copied session tokens.
 
-### Cần giữ session giới hạn?
+### Should a restricted session be kept?
 
-Một số ứng dụng có thể cho phép người dùng bị suspend truy cập trang giải thích, tải dữ liệu cá nhân hoặc gửi appeal. Nếu có, hãy tạo một luồng hạn chế riêng:
+Some applications allow suspended users to view an explanation page, download personal data, or file an appeal. If so, build a separate restricted flow:
 
-- Chỉ cấp quyền cho endpoint được allowlist.
-- Không giữ session authenticated đầy đủ.
-- Không cho phép thay credential hoặc thay đổi dữ liệu nhạy cảm.
-- Gắn trạng thái read-only/appeal-only rõ ràng.
-- Có timeout ngắn và audit.
+- Authorize only allowlisted endpoints.
+- Do not maintain a full authenticated session.
+- Disallow credential changes or sensitive data modification.
+- Tag the session explicitly as `read-only`/`appeal-only`.
+- Enforce short timeouts and audits.
 
-Không tái sử dụng session cũ với quyền đầy đủ chỉ để hiển thị trang thông báo.
+Never reuse a full-privilege session just to render a notice page.
 
-## 7. Access token, refresh token và API
+## 7. Access tokens, refresh tokens, and APIs
 
-Suspension cần được áp dụng cả với token đã phát hành. Nếu chỉ chặn trang login, access token có thể tiếp tục gọi API.
+Suspension must extend to already-issued tokens. Blocking only the login page leaves access tokens able to call APIs.
 
-### Refresh token
+### Refresh tokens
 
-Authorization server nên kiểm tra trạng thái account và grant trước khi cấp access token mới. Khi suspension có hiệu lực, có thể revoke refresh token hoặc token family theo policy.
+Authorization servers should check account and grant status before minting new access tokens. Upon suspension, revoke the refresh token or token family per policy.
 
-### Access token dạng opaque
+### Opaque access tokens
 
-Resource server có thể dùng introspection để hỏi authorization server token còn active không. Nếu trạng thái account hoặc token đã bị thu hồi, authorization server có thể trả active=false.
+Resource servers can use introspection to ask the authorization server whether the token remains active. If the account or token is revoked, the authorization server returns `active=false`.
 
-### JWT access token tự chứa
+### Self-contained JWT access tokens
 
-Resource server thường xác minh chữ ký và claim cục bộ. JWT đã phát hành có thể còn hợp lệ tới exp nếu không có kiểm tra trạng thái bổ sung.
+Resource servers commonly validate signatures and claims locally. Already-issued JWTs remain valid until `exp` unless supplementary status checks exist.
 
-Các lựa chọn:
+Options:
 
-- TTL access token ngắn.
-- Token introspection hoặc kiểm tra trạng thái với cache có giới hạn.
-- Denylist theo jti hoặc token/session reference.
-- Subject/account version để so sánh với version hiện tại.
-- Event-driven cache invalidation khi account bị suspend.
-- Sender-constrained token nếu kiến trúc hỗ trợ và phù hợp.
+- Short access token TTLs.
+- Token introspection or status checks with bounded caching.
+- Denylists keyed by `jti` or token/session reference.
+- Subject/account version compared against current version.
+- Event-driven cache invalidation upon suspension.
+- Sender-constrained tokens where supported and appropriate.
 
-Mỗi lựa chọn có trade-off giữa latency, availability và tốc độ thu hồi. Không tuyên bố token đã bị thu hồi tức thời nếu resource server chỉ kiểm tra chữ ký offline.
+Each option trades off latency, availability, and revocation speed. Never claim tokens are revoked immediately if resource servers only validate signatures offline.
 
-### API key và workload identity
+### API keys and workload identities
 
-Nếu tài khoản là service account hoặc workload identity, suspension cần xét các credential máy:
+For service accounts or workload identities, suspension must address machine credentials:
 
-- API key.
-- Client certificate.
+- API keys.
+- Client certificates.
 - OAuth client credentials.
-- Private key dùng ký client assertion.
-- Workload identity binding.
-- Refresh token hoặc long-lived secret.
+- Private keys signing client assertions.
+- Workload identity bindings.
+- Refresh tokens or long-lived secrets.
 
-Chặn interactive login không có nghĩa API key của service account đã bị thu hồi. Cần policy scope và cơ chế revoke cho từng loại credential.
+Blocking interactive login does not revoke a service account's API key. Define scope policies and revocation mechanisms for each credential type.
 
-## 8. Suspension trong SSO và federation
+## 8. Suspension in SSO and federation
 
-Với OIDC/SAML, IdP có thể là nguồn trạng thái tài khoản. Nhưng mỗi RP thường có local session riêng, nên suspension cần được truyền và thực thi ở các bên.
+With OIDC/SAML, the IdP may be the source of account status. However, each RP usually maintains its own local session, so suspension must propagate and be enforced across parties.
 
-### Từ IdP tới RP
+### From IdP to RP
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. IdP ghi nhận account suspension.
-2. IdP ngừng xác thực mới và refresh grant theo policy.
-3. IdP phát logout notification hoặc event phù hợp tới RP.
-4. RP xác minh issuer, audience, chữ ký và session binding.
-5. RP revoke local session liên quan.
-6. RP kiểm tra trạng thái account khi nhận request tiếp theo.
-7. Provisioning service đồng bộ disabled/suspended status tới ứng dụng khác nếu cần.
+1. IdP records the account suspension.
+2. IdP stops new authentications and refresh grants per policy.
+3. IdP emits appropriate logout notifications or events to RPs.
+4. RP validates issuer, audience, signature, and session binding.
+5. RP revokes affected local sessions.
+6. RP checks account status on subsequent requests.
+7. Provisioning service syncs disabled/suspended status to other apps as needed.
 
-OIDC Back-Channel Logout có thể kết thúc session liên quan. SAML Single Logout có thể phối hợp logout. Tuy nhiên, logout protocol không tự thay thế provisioning hoặc account status synchronization.
+OIDC Back-Channel Logout can terminate associated sessions. SAML Single Logout can coordinate logout. However, logout protocols do not replace provisioning or account status synchronization.
 
-### Không nhầm logout với suspension
+### Do not confuse logout with suspension
 
-Logout kết thúc một hoặc nhiều phiên. Suspension là trạng thái tài khoản ngăn việc sử dụng tiếp hoặc đăng nhập lại theo scope. Nếu chỉ gửi logout mà không lưu trạng thái suspended, người dùng có thể đăng nhập lại ngay khi IdP session vẫn còn hoặc credential vẫn hợp lệ.
+Logout ends one or more sessions. Suspension is an account status blocking ongoing use or re-login within scope. Sending logout without persisting suspended status allows the user to sign right back in if their IdP session or credentials remain valid.
 
-Tương tự, nếu chỉ đánh dấu suspended ở IdP nhưng RP không kiểm tra session/token cục bộ, các phiên hiện có có thể còn hoạt động.
+Conversely, marking an account suspended at the IdP without RPs checking local sessions/tokens leaves existing sessions active.
 
-## 9. Nguyên nhân và quy trình suspend
+## 9. Causes and suspend workflows
 
-Suspension cần có reason code và nguồn khởi tạo rõ. Những lý do phổ biến:
+Suspensions require explicit reason codes and origins. Common causes:
 
-| Nhóm nguyên nhân | Ví dụ | Kiểm soát phù hợp |
+| Cause category | Examples | Appropriate controls |
 | --- | --- | --- |
-| Security incident | Credential bị lộ, session bị chiếm, passkey mất. | Tạm ngưng, revoke session/token, xử lý credential và recovery. |
-| Risk signal | Nhiều dấu hiệu bất thường, cần review. | Step-up, giới hạn hành động hoặc suspension có thời hạn theo policy. |
-| User request | Người dùng yêu cầu tạm dừng tài khoản. | Xác minh người yêu cầu và scope. |
-| Organization lifecycle | Nhân viên nghỉ việc, học viên hết tư cách. | Đồng bộ nguồn HR/directory/provisioning đã xác minh. |
-| Policy enforcement | Vi phạm điều khoản hoặc hành vi lạm dụng đã được xác minh. | Quy trình review, thông báo và appeal phù hợp. |
-| Legal/administrative hold | Có yêu cầu được phê duyệt. | Scope, retention và quyền truy cập theo quy trình pháp lý/quản trị. |
+| Security incident | Leaked credential, hijacked session, lost passkey. | Suspend, revoke sessions/tokens, address credentials and recovery. |
+| Risk signal | Multiple anomalies requiring review. | Step-up, action restrictions, or time-limited suspension per policy. |
+| User request | User asks to pause account. | Verify requester and scope. |
+| Organization lifecycle | Employee leaves, student loses eligibility. | Sync from verified HR/directory/provisioning sources. |
+| Policy enforcement | Verified terms violation or abuse. | Review workflow, notification, and appropriate appeal path. |
+| Legal/administrative hold | Approved legal or administrative order. | Scope, retention, and access rights per legal/admin procedure. |
 
-### Quy trình suspend gợi ý
+### Recommended suspend workflow
 
-1. Nhận yêu cầu từ actor hoặc hệ thống có thẩm quyền.
-2. Xác minh danh tính actor và quyền suspend trong đúng tenant/scope.
-3. Xác định subject bằng định danh ổn định, không chỉ email hiển thị.
-4. Kiểm tra trạng thái hiện tại và các suspension đang tồn tại.
-5. Chọn scope, reason code, effective time, expiry/review date.
-6. Ghi quyết định vào nguồn trạng thái có thẩm quyền.
-7. Phát event có version/idempotency key tới session, token, RP và provisioning services.
-8. Revoke các phiên/token theo policy.
-9. Xác minh enforcement trên các đường truy cập.
-10. Thông báo cho người dùng hoặc đầu mối tổ chức theo policy, tránh tiết lộ thông tin điều tra.
+1. Receive request from an authorized actor or system.
+2. Verify actor identity and suspend authority in the right tenant/scope.
+3. Identify subject using a stable identifier, not display email alone.
+4. Check current status and existing suspensions.
+5. Select scope, reason code, effective time, and expiry/review date.
+6. Persist decision to the authoritative status source.
+7. Emit versioned, idempotent events to session, token, RP, and provisioning services.
+8. Revoke sessions/tokens per policy.
+9. Verify enforcement across access paths.
+10. Notify the user or org contact per policy without leaking investigative details.
 
-### Suspend tự động bởi risk engine
+### Automated suspension by risk engine
 
-Risk engine có thể phát hiện dấu hiệu account takeover, nhưng không nên mặc định mọi high score đều khóa tài khoản dài hạn. Có thể dùng các mức:
+A risk engine can detect account takeover signals, but high scores should not automatically lock accounts long-term by default. Graduated responses include:
 
-- Step-up cho bất thường vừa phải.
-- Rate limit khi có automation.
-- Tạm giữ hành động nhạy cảm.
-- Suspension ngắn hạn khi có bằng chứng đủ mạnh hoặc nguy cơ tức thời.
-- Review của con người trước quyết định kéo dài hoặc có tác động lớn.
+- Step-up authentication for moderate anomalies.
+- Rate limits for automation signals.
+- Temporary holds on sensitive actions.
+- Short-term suspension when evidence is strong or risk is immediate.
+- Human review before prolonged or high-impact decisions.
 
-Cần có ngưỡng, giải thích, audit, khả năng rollback và quy trình hỗ trợ người dùng hợp pháp bị chặn nhầm.
+Require clear thresholds, explanations, audits, rollback capability, and support paths for legitimately blocked users.
 
-## 10. Reinstatement: gỡ suspension và khôi phục tài khoản
+## 10. Reinstatement: lifting suspension and restoring access
 
-**Reinstatement (khôi phục trạng thái hoạt động)** là quá trình đưa tài khoản từ suspended trở lại active sau khi điều kiện đã được đáp ứng và quyết định được phê duyệt.
+**Reinstatement** is the process of returning an account from `suspended` to `active` once conditions are met and approval is granted.
 
-Không nên chỉ đổi một cột status về active mà bỏ qua nguyên nhân ban đầu. Nếu suspension xuất phát từ credential compromise, attacker có thể vẫn giữ refresh token, passkey hoặc session cũ.
+Never merely flip a status column back to `active` while ignoring the root cause. If the suspension followed credential compromise, an attacker may still hold old refresh tokens, passkeys, or sessions.
 
-### Các bước khôi phục
+### Reinstatement steps
 
-1. Xác định suspension nào cần được gỡ và phạm vi của nó.
-2. Xác minh yêu cầu đến từ chủ tài khoản hoặc administrator có thẩm quyền.
-3. Xem xét nguyên nhân ban đầu và bằng chứng đã xử lý.
-4. Thu hồi credential bị mất/lộ và kiểm tra authenticator còn lại.
-5. Yêu cầu đăng ký lại hoặc xác thực bằng phương thức phù hợp.
-6. Revoke session/token cũ theo policy; không tái kích hoạt chúng.
-7. Ghi trạng thái reinstatement, actor, thời điểm và approval reference.
-8. Đồng bộ trạng thái mới tới các RP, API và provisioning consumers.
-9. Gửi thông báo bảo mật qua kênh đã đăng ký trước nếu phù hợp.
-10. Theo dõi đăng nhập đầu tiên và các hành động nhạy cảm sau khôi phục.
+1. Identify which suspension is being lifted and its scope.
+2. Verify the request comes from the account owner or an authorized administrator.
+3. Review the original reason and evidence of remediation.
+4. Revoke lost/compromised credentials and inspect remaining authenticators.
+5. Require re-enrollment or authentication via an appropriate method.
+6. Revoke old sessions/tokens per policy; never reactivate them.
+7. Record reinstatement status, actor, timestamp, and approval reference.
+8. Sync the updated status to RPs, APIs, and provisioning consumers.
+9. Send a security notification via a pre-registered channel if appropriate.
+10. Monitor initial sign-ins and sensitive actions post-reinstatement.
 
-### Reinstatement không có nghĩa khôi phục mọi quyền
+### Reinstatement does not restore all permissions
 
-Nếu tài khoản bị suspend trong một tenant do hết tư cách, việc khôi phục login toàn cục không tự cấp lại membership hoặc role cũ. Quyền cần được tính lại từ nguồn authorization/provisioning hiện tại.
+If an account was suspended in one tenant due to expired eligibility, restoring global login must not automatically restore old memberships or roles. Permissions must be recomputed from current authorization/provisioning sources.
 
-Nếu suspension liên quan đến điều tra, có thể gỡ hạn chế đăng nhập nhưng giữ một số action ở trạng thái review. Scope của suspension và scope của authorization cần được quản lý riêng.
+If a suspension relates to an investigation, login restrictions may lift while certain actions remain under review. Suspension scope and authorization scope must be managed independently.
 
-## 11. Quyền quản trị và chống lạm dụng suspension
+## 11. Admin privileges and preventing suspension abuse
 
-Quyền suspend tài khoản có thể gây gián đoạn lớn. Kẻ tấn công chiếm được tài khoản quản trị có thể khóa hàng loạt người dùng hoặc nhân viên.
+Authority to suspend accounts can cause massive disruption. An attacker compromising an admin account could lock out large numbers of users or employees.
 
-### Kiểm soát quản trị
+### Administrative controls
 
-- Least privilege: chỉ cấp quyền suspend trong phạm vi cần thiết.
-- Tenant boundary: admin tenant A không được suspend subject ở tenant B.
-- Separation of duties: quyết định kéo dài hoặc account-wide có thể cần hai người phê duyệt.
-- Step-up authentication: thao tác suspend hàng loạt hoặc gỡ suspension nhạy cảm cần xác thực mới.
-- Reason code bắt buộc và case reference cho quyết định có tác động lớn.
-- Rate limit và anomaly detection cho thao tác quản trị.
-- Audit append-only hoặc hệ thống log có bảo vệ tính toàn vẹn.
-- Break-glass account có kiểm soát, MFA chống phishing và review sau sử dụng.
-- Notification tới chủ tài khoản hoặc security team theo policy.
-- Quy trình emergency rollback khi thao tác nhầm.
+- Least privilege: grant suspend authority only within necessary scope.
+- Tenant boundaries: a Tenant A admin must never suspend subjects in Tenant B.
+- Separation of duties: prolonged or account-wide decisions may require dual approval.
+- Step-up authentication: bulk suspensions or sensitive reinstatements require fresh authentication.
+- Mandatory reason codes and case references for high-impact decisions.
+- Rate limits and anomaly detection on administrative actions.
+- Append-only audits or integrity-protected log storage.
+- Controlled break-glass accounts with phishing-resistant MFA and post-use review.
+- Notifications to account owners or security teams per policy.
+- Emergency rollback procedures for mistaken actions.
 
-### Không cho phép self-approval nguy hiểm
+### Disallow dangerous self-approval
 
-Một administrator không nên vừa tạo vừa tự phê duyệt một quyết định có thể ảnh hưởng diện rộng nếu policy yêu cầu separation of duties. Tương tự, không nên để một tài khoản bị suspend có thể tự gỡ trạng thái bằng cách gửi request từ chính phiên bị nghi ngờ.
+An administrator should not both initiate and self-approve a broad-impact decision where policy requires separation of duties. Likewise, a suspended account must never be able to self-reinstate by submitting a request from the suspected session itself.
 
-### Bảo vệ khỏi mass suspension
+### Protecting against mass suspension
 
-- Giới hạn số tài khoản có thể suspend trong một khoảng thời gian.
-- Yêu cầu approval cho bulk action.
-- Hiển thị preview số lượng và scope trước khi áp dụng.
-- Có dry-run và audit cho job provisioning.
-- Phát hiện thay đổi trạng thái bất thường từ integration account.
-- Có khả năng dừng rollout và khôi phục trạng thái trước đó bằng event/version.
+- Cap the number of accounts suspendable within a timeframe.
+- Require approval for bulk actions.
+- Display a preview of affected count and scope before applying.
+- Provide dry-run mode and audits for provisioning jobs.
+- Detect anomalous status changes from integration accounts.
+- Maintain the ability to halt rollouts and revert prior states using events/versions.
 
-## 12. Đồng bộ trạng thái trong hệ thống phân tán
+## 12. Status synchronization in distributed systems
 
-Một hệ thống có nhiều service có thể nhận suspension event ở thời điểm khác nhau. Trong khoảng trễ, một API có thể còn cache account active.
+Multi-service systems may receive suspension events at different times. During propagation lag, an API may retain a cached active status.
 
 ### Event model
 
-Một event có thể mang các trường:
+An event can carry fields such as:
 
 ~~~json
 {
@@ -385,204 +385,204 @@ Một event có thể mang các trường:
 }
 ~~~
 
-Đây là schema minh họa, không phải chuẩn chung. Event không nên chứa password, token, session cookie, recovery code hoặc chi tiết điều tra không cần cho consumer.
+This is an illustrative schema, not a universal standard. Events must never carry passwords, tokens, session cookies, recovery codes, or investigative details unnecessary for consumers.
 
-### Các yêu cầu đồng bộ
+### Synchronization requirements
 
-- Event có ID duy nhất và version tăng đơn điệu theo subject/scope.
-- Consumer xử lý idempotent.
-- Event cũ đến muộn không được ghi đè trạng thái mới.
-- Có retry, dead-letter queue và reconciliation.
-- Cache TTL phù hợp với thời gian thu hồi yêu cầu.
-- Có cơ chế invalidation nhanh cho account-wide suspension.
-- Xác thực producer và bảo vệ message integrity.
-- Ghi nhận consumer đã nhận/áp dụng event để đo propagation lag.
+- Events carry unique IDs and monotonically increasing versions per subject/scope.
+- Consumers process events idempotently.
+- Late-arriving older events must never overwrite newer state.
+- Implement retries, dead-letter queues, and reconciliation.
+- Align cache TTLs with required revocation windows.
+- Provide fast invalidation paths for account-wide suspensions.
+- Authenticate producers and protect message integrity.
+- Track when consumers receive/apply events to measure propagation lag.
 
-### Race condition
+### Race conditions
 
-Giả sử request API bắt đầu ngay trước thời điểm suspension có hiệu lực. Có thể request đã qua kiểm tra account status nhưng chưa hoàn thành tác vụ. Với thao tác nhạy cảm, cần xác định điểm commit và kiểm tra trạng thái lần cuối hoặc dùng version/fencing token để tránh một request cũ hoàn tất sau suspension.
+Suppose an API request starts right before a suspension takes effect. The request might pass the initial account status check before finishing the operation. For sensitive actions, define a commit point and run a final status check or use versions/fencing tokens so stale requests cannot commit post-suspension.
 
-Không phải mọi thao tác đọc đều cần cùng độ nghiêm ngặt. Policy cần định nghĩa mức nhất quán theo rủi ro và hậu quả.
+Not every read operation needs the same strictness. Policy must define consistency levels according to risk and impact.
 
-## 13. Bảo vệ dữ liệu và trải nghiệm người dùng
+## 13. Data protection and user experience
 
-Suspension có thể ảnh hưởng tới quyền truy cập dữ liệu, dịch vụ học tập, công việc và khả năng liên hệ hỗ trợ.
+Suspensions affect access to data, learning services, work, and support contacts.
 
-### Thông báo cho người dùng
+### User notifications
 
-Thông báo nên đủ rõ để người dùng hiểu:
+Notifications should clearly state:
 
-- Tài khoản hoặc chức năng nào đang bị tạm ngưng.
-- Trạng thái có thời hạn hay đang chờ review.
-- Người dùng cần làm gì tiếp theo.
-- Kênh hỗ trợ/appeal chính thức.
-- Cách xác minh an toàn nếu cần recovery.
+- Which account or capability is suspended.
+- Whether the status is time-bound or awaiting review.
+- What the user should do next.
+- Official support/appeal channels.
+- How to verify securely if recovery is required.
 
-Không tiết lộ chi tiết indicator, tài khoản báo cáo, phương pháp điều tra hoặc dữ liệu có thể giúp attacker né phát hiện. Đồng thời, không dùng thông báo quá mơ hồ khiến người dùng không biết cách khôi phục quyền truy cập.
+Never expose specific indicators, reporting accounts, investigative methods, or data that helps attackers evade detection. At the same time, avoid overly vague notices that leave legitimate users unable to recover access.
 
-### Dữ liệu và retention
+### Data and retention
 
-Suspension không tự động cho phép xóa hoặc giữ mọi dữ liệu vô thời hạn. Cần áp retention policy riêng cho:
+Suspension does not authorize deleting or retaining all data indefinitely. Apply separate retention policies for:
 
-- Hồ sơ tài khoản.
-- Dữ liệu nghiệp vụ.
-- Audit/security event.
-- Case và bằng chứng điều tra.
+- Account records.
+- Business data.
+- Audit/security events.
+- Investigation cases and evidence.
 - Credential metadata.
-- Dữ liệu cá nhân cần xuất hoặc xóa theo quyền hợp lệ.
+- Personal data subject to legitimate export or deletion rights.
 
-Không lưu raw token, session cookie, mật khẩu, OTP hoặc recovery secret trong case suspension. Nếu cần tham chiếu, lưu identifier đã bảo vệ hoặc event ID.
+Never store raw tokens, session cookies, passwords, OTPs, or recovery secrets inside suspension cases. Store protected identifiers or event IDs when references are needed.
 
-### Trạng thái read-only hoặc export
+### Read-only or export access
 
-Một số sản phẩm có thể cho phép người dùng bị suspend tải dữ liệu cá nhân hoặc xem lý do/appeal. Cần tách endpoint và authorization riêng, có rate limit, audit và giới hạn dữ liệu. Không cấp lại session đầy đủ chỉ để hỗ trợ một chức năng read-only.
+Some products let suspended users export personal data or view reasons/appeals. Separate endpoints and authorization with rate limits, audits, and data bounds. Never re-issue a full session just to support a read-only action.
 
-## 14. Các mối đe dọa và lỗi triển khai thường gặp
+## 14. Common threats and implementation mistakes
 
-| Rủi ro | Cách xảy ra | Biện pháp |
+| Risk | How it occurs | Mitigation |
 | --- | --- | --- |
-| **Login-only enforcement** | Chặn login mới nhưng session cũ vẫn gọi API. | Revoke session/token và kiểm tra account status tại resource server. |
-| **Stale cache** | Node còn cache active sau suspension. | Versioned event, cache invalidation, TTL và kiểm tra trạng thái theo risk. |
-| **Token survival** | JWT đã phát hành còn hợp lệ tới exp. | TTL ngắn, introspection, denylist hoặc account version. |
-| **Scope confusion** | Suspension một tenant bị hiểu thành toàn tài khoản hoặc ngược lại. | Lưu scope rõ và kiểm tra tenant/application/action. |
-| **Admin abuse** | Attacker chiếm admin và suspend hàng loạt. | MFA, least privilege, approval, rate limit và audit. |
-| **Self-unlock** | User bị suspend tự gỡ qua endpoint không kiểm tra quyền. | Reinstatement workflow và authorization server-side. |
-| **Provisioning spoofing** | Event giả hoặc producer bị compromise đổi trạng thái tài khoản. | Xác thực producer, chữ ký/message integrity, version và allowlist. |
-| **Lockout DoS** | Attacker cố tình gây failed attempts để khóa nạn nhân. | Tách lockout khỏi suspension, rate limit và recovery an toàn. |
-| **Recovery bypass** | Recovery flow tạo session đầy đủ dù suspension còn hiệu lực. | Kiểm tra account status ở mọi recovery step; yêu cầu review/lift riêng. |
-| **Reactivation with old tokens** | Gỡ suspension khiến token/session cũ tự hoạt động lại. | Revoke phiên cũ; reinstatement không khôi phục credential/session đã thu hồi. |
-| **Account enumeration** | Login response tiết lộ chính xác tài khoản suspended. | Thông báo có kiểm soát, không làm lộ trạng thái nhạy cảm cho người không xác thực. |
-| **Audit tampering** | Admin sửa/xóa lý do hoặc lịch sử suspension. | Log append-only, integrity protection và quyền truy cập tách biệt. |
+| **Login-only enforcement** | New logins blocked while old sessions still call APIs. | Revoke sessions/tokens and enforce account status at resource servers. |
+| **Stale cache** | Nodes retain cached active status post-suspension. | Versioned events, cache invalidation, TTLs, and risk-based status checks. |
+| **Token survival** | Issued JWTs remain valid until `exp`. | Short TTLs, introspection, denylists, or account versions. |
+| **Scope confusion** | Single-tenant suspension treated as account-wide or vice versa. | Store explicit scope and check tenant/application/action. |
+| **Admin abuse** | Attacker compromises admin and mass-suspends users. | MFA, least privilege, approvals, rate limits, and audits. |
+| **Self-unlock** | Suspended user lifts status via an unguarded endpoint. | Reinstatement workflow and server-side authorization. |
+| **Provisioning spoofing** | Fake events or compromised producers alter account status. | Producer auth, signatures/message integrity, versions, and allowlists. |
+| **Lockout DoS** | Attacker triggers failed attempts to lock out victims. | Separate lockout from suspension, rate limits, and safe recovery. |
+| **Recovery bypass** | Recovery flow issues full sessions while suspended. | Check account status at every recovery step; require separate review/lift. |
+| **Reactivation with old tokens** | Lifting suspension revives old tokens/sessions. | Revoke old sessions; reinstatement never restores revoked credentials/sessions. |
+| **Account enumeration** | Login responses leak exact suspended status. | Controlled messaging avoiding sensitive status leaks to unauthenticated callers. |
+| **Audit tampering** | Admin alters or deletes suspension reasons or history. | Append-only logs, integrity protection, and segregated access controls. |
 
-## 15. Ví dụ thực tế: nền tảng học tập
+## 15. Practical examples: learning platform
 
-Learning Platform phục vụ nhiều trường đại học. Một tài khoản học viên có thể dùng cùng identity để truy cập Learning Portal và Support Desk; quyền học tập được gắn theo tenant.
+Learning Platform serves multiple universities. A student account can use the same identity to access the Learning Portal and Support Desk; academic permissions are tenant-scoped.
 
-### Tình huống A: passkey bị mất
+### Scenario A: lost passkey
 
-1. Học viên báo mất điện thoại qua kênh hỗ trợ.
-2. Support xác minh yêu cầu theo quy trình recovery.
-3. Security service tạm ngưng account-wide hoặc tạm khóa credential liên quan theo mức rủi ro.
-4. Passkey bị mất được revoke.
-5. Các session đang hoạt động và refresh token liên quan được xử lý theo policy.
-6. Học viên hoàn thành recovery và đăng ký passkey mới.
-7. Administrator hoặc workflow có thẩm quyền gỡ suspension.
-8. Học viên đăng nhập lại; hệ thống tạo session mới và thông báo bảo mật.
+1. Student reports a lost phone via support channels.
+2. Support verifies the request per recovery policy.
+3. Security service applies temporary account-wide suspension or locks the affected credential based on risk.
+4. The lost passkey is revoked.
+5. Active sessions and related refresh tokens are handled per policy.
+6. Student completes recovery and registers a new passkey.
+7. Authorized administrator or workflow lifts the suspension.
+8. Student signs in again; the system establishes a new session and sends a security notification.
 
-### Tình huống B: nhân viên nghỉ việc ở một trường
+### Scenario B: staff departure at one university
 
-1. HR system gửi sự kiện kết thúc hợp đồng đã xác thực.
-2. Provisioning service xác định tenant và subject.
-3. Quyền ở tenant của trường đó bị suspend/deprovision theo policy.
-4. Learning Portal và Staff Console của tenant nhận trạng thái mới.
-5. Tài khoản có thể tiếp tục hoạt động ở tenant khác nếu membership riêng còn hiệu lực.
-6. Audit ghi event nguồn, version và kết quả từng consumer.
+1. HR system sends an authenticated contract-termination event.
+2. Provisioning service resolves tenant and subject.
+3. Permissions in that university's tenant are suspended/deprovisioned per policy.
+4. That tenant's Learning Portal and Staff Console receive the updated status.
+5. The account may continue operating in another tenant where independent membership remains valid.
+6. Audit records source event, version, and per-consumer results.
 
-Đây là ví dụ tenant-scoped. Không được chuyển thành account-wide suspension chỉ vì một membership hết hiệu lực.
+This is tenant-scoped. Never escalate it to an account-wide suspension simply because one membership ended.
 
-### Tình huống C: phát hiện account takeover
+### Scenario C: account takeover detection
 
-1. Risk engine phát hiện session bất thường và credential compromise có bằng chứng.
-2. Security workflow áp dụng suspension account-wide tạm thời.
-3. Authentication service chặn login mới; session store revoke phiên hiện có.
-4. Authorization server revoke refresh token family.
-5. API kiểm tra account version hoặc trạng thái revoke để chặn token còn lại theo SLA.
-6. Người dùng xác minh danh tính, thu hồi credential bị lộ và đăng ký phương thức mới.
-7. Security reviewer phê duyệt reinstatement.
-8. Hệ thống tạo session mới và giám sát các hành động nhạy cảm sau khôi phục.
+1. Risk engine detects anomalous sessions and evidence of credential compromise.
+2. Security workflow applies temporary account-wide suspension.
+3. Authentication service blocks new sign-ins; session store revokes existing sessions.
+4. Authorization server revokes refresh token families.
+5. APIs check account version or revocation status to block remaining tokens within SLA.
+6. User verifies identity, revokes compromised credentials, and registers new methods.
+7. Security reviewer approves reinstatement.
+8. System creates a fresh session and monitors sensitive actions post-reinstatement.
 
-## 16. Kiểm thử account suspension
+## 16. Testing account suspension
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | Test approach | Expected outcome |
 | --- | --- | --- |
-| Login khi suspended | Đăng nhập bằng credential hợp lệ của subject suspended. | Không tạo phiên authenticated. |
-| Existing session | Dùng cookie đã tạo trước khi suspend. | Server từ chối sau khi suspension có hiệu lực theo SLA. |
-| Refresh token | Dùng refresh token của subject suspended. | Authorization server từ chối hoặc token family đã bị revoke. |
-| JWT access token cũ | Gọi API bằng token đã phát hành trước suspension. | Resource server từ chối theo revocation design/SLA đã định nghĩa. |
-| Tenant-scoped suspension | Suspend subject ở tenant A, truy cập tenant B. | Chỉ tenant A bị chặn nếu policy cho phép tenant B. |
-| Application-scoped suspension | Suspend Staff Console. | Ứng dụng khác không bị ảnh hưởng ngoài policy. |
-| Credential-scoped suspension | Revoke một passkey. | Passkey đó không còn dùng được; account policy xử lý credential còn lại. |
-| Session-scoped suspension | Revoke một session bị nghi ngờ. | Session khác không bị revoke nhầm. |
-| Lockout vs suspension | Tạo nhiều failed login. | Lockout policy hoạt động; không tự chuyển thành suspension dài hạn ngoài policy. |
-| Recovery trong suspension | Thử password reset/recovery khi account còn suspended. | Không dùng recovery để bypass; trạng thái cần được lift đúng quy trình. |
-| Expiry | Đưa suspension tới thời điểm hết hạn. | Hành động đúng policy: review, auto-lift hoặc tiếp tục suspended. |
-| Reinstatement | Gỡ suspension sau review. | Tài khoản active theo scope; session/token cũ không tự sống lại. |
-| Duplicate event | Gửi cùng event ID nhiều lần. | Consumer xử lý idempotent. |
-| Out-of-order event | Gửi event version cũ sau event mới. | Trạng thái mới hơn không bị ghi đè. |
-| Stale cache | Một node giữ cache active khi account bị suspend. | Invalidation/TTL đưa node về trạng thái đúng trong SLA. |
-| Concurrent request | Request bắt đầu trước suspension và commit sau đó. | Enforcement theo consistency policy; action nhạy cảm không vượt qua fencing/version check. |
-| Forged provisioning event | Gửi event từ producer không tin cậy. | Event bị từ chối và audit. |
-| Admin privilege boundary | Admin tenant A thử suspend user tenant B. | Authorization từ chối. |
-| Bulk suspension | Thử suspend số lượng lớn không có approval. | Rate limit/approval ngăn thao tác trái phép. |
-| Audit integrity | Thử sửa hoặc xóa audit record. | Bị ngăn hoặc phát hiện theo cơ chế integrity. |
-| Account enumeration | Thử dò trạng thái tài khoản qua login response. | Không tiết lộ thông tin nhạy cảm cho người chưa xác thực. |
+| Login while suspended | Sign in with valid credentials of suspended subject. | No authenticated session created. |
+| Existing session | Use cookie created prior to suspension. | Server rejects once suspension takes effect within SLA. |
+| Refresh token | Use refresh token of suspended subject. | Authorization server rejects or token family is revoked. |
+| Old JWT access token | Call API with token issued before suspension. | Resource server rejects per defined revocation design/SLA. |
+| Tenant-scoped suspension | Suspend subject in Tenant A, access Tenant B. | Only Tenant A blocked if policy allows Tenant B. |
+| Application-scoped suspension | Suspend Staff Console. | Other apps unaffected outside policy. |
+| Credential-scoped suspension | Revoke one passkey. | That passkey stops working; account policy governs remaining methods. |
+| Session-scoped suspension | Revoke one suspected session. | Other sessions are not mistakenly revoked. |
+| Lockout vs. suspension | Trigger repeated failed logins. | Lockout policy activates; does not auto-escalate to long-term suspension outside policy. |
+| Recovery while suspended | Attempt password reset/recovery while still suspended. | Recovery cannot bypass; status must be lifted properly. |
+| Expiry | Advance suspension to expiration timestamp. | Policy-defined behavior: review, auto-lift, or remain suspended. |
+| Reinstatement | Lift suspension after review. | Account active per scope; old sessions/tokens stay dead. |
+| Duplicate event | Deliver the same event ID multiple times. | Consumer processes idempotently. |
+| Out-of-order event | Deliver an older version event after a newer event. | Newer state is not overwritten. |
+| Stale cache | One node caches active when account is suspended. | Invalidation/TTL brings node to correct state within SLA. |
+| Concurrent request | Request starts pre-suspension and commits afterward. | Enforced per consistency policy; sensitive actions fail fencing/version checks. |
+| Forged provisioning event | Send event from untrusted producer. | Event rejected and audited. |
+| Admin privilege boundary | Tenant A admin attempts to suspend Tenant B user. | Authorization rejects. |
+| Bulk suspension | Attempt mass suspension without approval. | Rate limits/approvals block unauthorized action. |
+| Audit integrity | Attempt to edit or delete audit records. | Prevented or detected by integrity mechanisms. |
+| Account enumeration | Probe account status via login responses. | No sensitive details leaked to unauthenticated callers. |
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-- [ ] Đã định nghĩa rõ suspended, locked, disabled, deactivated, pending và deleted.
-- [ ] Suspension có scope, reason code, source, actor, effective time và review/expiry policy.
-- [ ] State transition được kiểm tra quyền và version; không tin trạng thái từ client.
-- [ ] Đã xác định enforcement ở login, session, authorization server, resource API và provisioning.
-- [ ] Existing session bị revoke hoặc hạn chế theo policy.
-- [ ] Refresh token và access token được xử lý với giới hạn thu hồi thực tế.
-- [ ] Có xử lý riêng cho service account, API key, certificate và workload credential.
-- [ ] SSO/RP nhận logout hoặc account-status event và xác minh nguồn.
-- [ ] Recovery không bypass suspension.
-- [ ] Reinstatement có review, identity proof và xử lý credential/session cũ.
-- [ ] Tenant/application/credential/session scope không bị nhầm lẫn.
-- [ ] Admin có least privilege, step-up, approval và audit.
-- [ ] Có rate limit và chống mass suspension/lockout DoS.
-- [ ] Event có ID/version, consumer idempotent và xử lý out-of-order.
-- [ ] Cache invalidation và propagation lag đáp ứng SLA.
-- [ ] Có policy cho partial failure, retry và reconciliation.
-- [ ] Thông báo người dùng rõ ràng nhưng không tiết lộ thông tin điều tra.
-- [ ] Dữ liệu, audit và retention được bảo vệ; không lưu raw credential/token.
-- [ ] Có test existing session, refresh/JWT, recovery, expiry, reinstatement và tenant isolation.
+- [ ] Clearly define `suspended`, `locked`, `disabled`, `deactivated`, `pending`, and `deleted`.
+- [ ] Suspensions record scope, reason code, source, actor, effective time, and review/expiry policy.
+- [ ] State transitions check authority and version; never trust client-submitted status.
+- [ ] Enforcement covers login, sessions, authorization server, resource APIs, and provisioning.
+- [ ] Existing sessions are revoked or restricted per policy.
+- [ ] Refresh tokens and access tokens are handled acknowledging practical revocation limits.
+- [ ] Dedicated handling exists for service accounts, API keys, certificates, and workload credentials.
+- [ ] SSO/RPs receive logout or account-status events and authenticate sources.
+- [ ] Recovery cannot bypass active suspensions.
+- [ ] Reinstatement includes review, identity proof, and handling of old credentials/sessions.
+- [ ] Tenant/application/credential/session scopes are never conflated.
+- [ ] Admins have least privilege, step-up, approvals, and audits.
+- [ ] Rate limits and protections prevent mass suspension and lockout DoS.
+- [ ] Events include IDs/versions, idempotent consumers, and out-of-order handling.
+- [ ] Cache invalidation and propagation lag meet SLA.
+- [ ] Policies cover partial failures, retries, and reconciliation.
+- [ ] User notifications are clear without leaking investigative details.
+- [ ] Data, audits, and retention are protected; never store raw credentials/tokens.
+- [ ] Tests cover existing sessions, refresh/JWTs, recovery, expiry, reinstatement, and tenant isolation.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Câu 1.** Account suspension khác account lockout như thế nào?
+**Question 1.** How does account suspension differ from account lockout?
 
-**Đáp án:** Lockout thường là cơ chế tạm khóa đăng nhập sau failed attempts; suspension là trạng thái vòng đời có scope và lý do rộng hơn, có thể do user, admin, tổ chức hoặc security workflow khởi tạo.
+**Answer:** Lockout is typically a temporary login lock after failed attempts; suspension is a broader lifecycle state with explicit scope and reason, initiated by users, admins, organizations, or security workflows.
 
-**Câu 2.** Chặn login mới có đủ để thực thi suspension không?
+**Question 2.** Is blocking new logins enough to enforce suspension?
 
-**Đáp án:** Không. Session cũ, refresh token, access token và API key có thể tiếp tục hoạt động. Cần enforcement trên các đường truy cập và xử lý credential/token liên quan.
+**Answer:** No. Existing sessions, refresh tokens, access tokens, and API keys may remain active. Enforcement across access paths and handling of related credentials/tokens are required.
 
-**Câu 3.** Suspension ở một tenant có phải chặn toàn bộ tài khoản không?
+**Question 3.** Must a suspension in one tenant block the entire account?
 
-**Đáp án:** Không nhất thiết. Scope phải được lưu rõ; tenant-scoped suspension chỉ tác động tenant tương ứng nếu policy cho phép.
+**Answer:** Not necessarily. Scope must be persisted explicitly; tenant-scoped suspension affects only that tenant when policy allows.
 
-**Câu 4.** Vì sao cần revoke session server-side?
+**Question 4.** Why must sessions be revoked server-side?
 
-**Đáp án:** Cookie có thể đã bị sao chép. Xóa cookie trên browser không làm server ngừng chấp nhận bản cookie attacker đang giữ.
+**Answer:** Cookies can be copied. Deleting a cookie on one browser does not stop the server from accepting a cookie copy held by an attacker.
 
-**Câu 5.** JWT access token đã phát hành có tự mất hiệu lực khi account bị suspended không?
+**Question 5.** Do already-issued JWT access tokens automatically become invalid when an account is suspended?
 
-**Đáp án:** Không nhất thiết. Nếu resource server chỉ xác minh chữ ký cục bộ, token có thể còn hợp lệ tới exp. Cần TTL ngắn, introspection, denylist, account version hoặc cơ chế tương đương.
+**Answer:** Not automatically. If resource servers verify signatures locally, tokens remain valid until `exp`. Short TTLs, introspection, denylists, account versions, or equivalent controls are needed.
 
-**Câu 6.** Logout event có thay thế account suspension không?
+**Question 6.** Does a logout event replace account suspension?
 
-**Đáp án:** Không. Logout kết thúc phiên; suspension ngăn việc sử dụng hoặc đăng nhập lại theo scope. Cần lưu trạng thái suspension và thực thi ở các đường truy cập.
+**Answer:** No. Logout ends sessions; suspension prevents continued use or re-login within scope. Suspension status must be persisted and enforced across access paths.
 
-**Câu 7.** Khi reinstatement, có nên khôi phục session cũ không?
+**Question 7.** Upon reinstatement, should old sessions be restored?
 
-**Đáp án:** Không. Session/token cũ cần được xử lý theo policy và thường phải tạo phiên mới sau khi xác minh. Gỡ suspension không tự làm credential đã revoke sống lại.
+**Answer:** No. Old sessions/tokens must be handled per policy, generally requiring new sessions after verification. Lifting suspension does not revive revoked credentials.
 
-**Câu 8.** Vì sao phải tách lockout khỏi suspension?
+**Question 8.** Why separate lockout from suspension?
 
-**Đáp án:** Attacker có thể cố ý gây failed login để khóa nạn nhân. Tách hai trạng thái giúp giảm denial of service và cho phép dùng rate limit/challenge phù hợp.
+**Answer:** Attackers can deliberately trigger failed logins to lock victims out. Separating the two states mitigates denial of service and allows tailored rate limits/challenges.
 
-**Câu 9.** Làm thế nào để tránh event cũ ghi đè trạng thái suspension mới?
+**Question 9.** How do you prevent old events from overwriting newer suspension state?
 
-**Đáp án:** Dùng event ID và version tăng đơn điệu, consumer idempotent và từ chối event có version cũ hơn trạng thái đã áp dụng.
+**Answer:** Use event IDs, monotonically increasing versions, idempotent consumers, and reject events carrying versions older than applied state.
 
-**Câu 10.** Vì sao reinstatement cần xem lại nguyên nhân ban đầu?
+**Question 10.** Why must reinstatement review the original cause?
 
-**Đáp án:** Nếu credential hoặc session bị compromise mà chưa được thu hồi, việc bật lại tài khoản có thể mở đường cho attacker tiếp tục truy cập. Cần xử lý nguyên nhân và xác minh trước khi khôi phục.
+**Answer:** If a compromised credential or session was never revoked, re-enabling the account reopens attacker access. Root causes must be remediated and verified before reinstatement.
 
-## Ghi nhớ
+## Takeaways
 
-**Account suspension** là trạng thái tạm ngưng sử dụng tài khoản theo một scope, lý do và thời hạn hoặc điều kiện review xác định. Nó khác lockout, disablement, deactivation, deletion và credential revocation. Hệ thống phải thực thi trạng thái trên login, session, refresh/access token, API và các RP liên kết; chỉ chặn đăng nhập mới là chưa đủ.
+**Account suspension** temporarily pauses account use according to a defined scope, reason, and duration or review condition. It differs from lockout, disablement, deactivation, deletion, and credential revocation. Systems must enforce the status across login, sessions, refresh/access tokens, APIs, and linked RPs; blocking only new logins is insufficient.
 
-Thiết kế suspension cần state transition có quyền, audit, version và idempotency; xử lý session/token đang tồn tại; truyền trạng thái nhất quán trong hệ thống phân tán; bảo vệ khỏi admin abuse và lockout DoS. Reinstatement phải xử lý nguyên nhân ban đầu, xác minh người yêu cầu, thu hồi credential/phiên cũ và tạo phiên mới theo policy. **Tạm ngưng tài khoản là một quyết định vòng đời có thể kiểm tra và khôi phục; mọi thành phần truy cập phải hiểu cùng một scope và trạng thái có thẩm quyền.**
+Designing suspension requires authorized state transitions, audits, versioning, and idempotency; handling existing sessions/tokens; consistent distributed propagation; and defense against admin abuse and lockout DoS. Reinstatement must address the root cause, verify the requester, revoke old credentials/sessions, and establish fresh sessions per policy. **Account suspension is an auditable, recoverable lifecycle decision; every access component must share the exact same authoritative scope and status.**

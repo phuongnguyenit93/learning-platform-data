@@ -1,144 +1,144 @@
-# Bằng chứng cryptography: Chứng minh các kiểm soát mật mã hoạt động đúng
+# Cryptographic Evidence: Proving Cryptographic Controls Operate Properly
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **bằng chứng cryptography** trong security assurance: bằng chứng nào cho thấy cơ chế mật mã được lựa chọn, triển khai, cấu hình và vận hành phù hợp mục tiêu.
-2. Phân biệt **design evidence, source/configuration evidence, deployment evidence, runtime evidence, test evidence và provider attestation**, đồng thời hiểu giới hạn suy luận của từng loại.
-3. Lập **cryptographic inventory** gồm dữ liệu được bảo vệ, thuật toán, giao thức, khóa/chứng chỉ, nơi sử dụng, chủ sở hữu và vòng đời.
-4. Đánh giá bằng chứng cho **encryption in transit, encryption at rest, application-level encryption, key management, digital signatures, MAC, hashing và certificate lifecycle**.
-5. Hiểu cách KMS/HSM, envelope encryption, key rotation, access separation, revocation và cryptographic erasure ảnh hưởng tới assurance.
-6. Thiết kế kiểm thử positive, negative và failure cho TLS, mã hóa dữ liệu, xác minh chữ ký, quyền dùng khóa, rotate/revoke và phục hồi.
-7. Đánh giá **provenance, integrity, freshness, scope, completeness, confidentiality và reproducibility** của evidence artifact.
-8. Áp dụng vào hệ thống Java/Spring Boot có API, database, broker, worker, payment provider, KMS và backup; xây risk-control-evidence mapping có giới hạn kết luận rõ.
+1. Explain **cryptographic evidence** in security assurance: what evidence shows cryptographic mechanisms are selected, implemented, configured, and operated to meet objectives.
+2. Distinguish **design evidence, source/configuration evidence, deployment evidence, runtime evidence, test evidence, and provider attestations**, and understand the inferential limits of each type.
+3. Build a **cryptographic inventory** spanning protected data, algorithms, protocols, keys/certificates, usage sites, owners, and lifecycles.
+4. Assess evidence for **encryption in transit, encryption at rest, application-level encryption, key management, digital signatures, MACs, hashing, and certificate lifecycles**.
+5. Understand how KMS/HSM, envelope encryption, key rotation, access separation, revocation, and cryptographic erasure shape assurance.
+6. Design positive, negative, and failure tests for TLS, data encryption, signature verification, key usage permissions, rotation/revocation, and recovery.
+7. Evaluate **provenance, integrity, freshness, scope, completeness, confidentiality, and reproducibility** of evidence artifacts.
+8. Apply these practices to a Java/Spring Boot system featuring APIs, databases, brokers, workers, payment providers, KMS, and backups; build risk-control-evidence mappings with clear conclusion bounds.
 
-Bài thuộc chương **Mã hóa và khóa** của module **SECURITY_SECURITY_ASSURANCE**. Mục tiêu module là đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ rủi ro và security controls đến kiểm thử, audit, khắc phục phát hiện và assurance liên tục. Với cryptography, câu hỏi không chỉ là “đã bật encryption chưa?” mà là **“đúng dữ liệu có được bảo vệ bằng cơ chế phù hợp, khóa được quản lý an toàn, verifier kiểm tra đúng, và bằng chứng nào chứng minh điều đó trên phiên bản đang chạy?”**
+This lesson belongs to the **Encryption and Keys** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module's goal is **evidence-based assessment** confirming a system meets security objectives—from risks and security controls through testing, audits, finding remediation, and continuous assurance. For cryptography, the question is not merely "is encryption turned on?" but **"is the right data protected by appropriate mechanisms, are keys securely governed, do verifiers check properly, and what evidence proves this on the running version?"**
 
-## 2. Bằng chứng cryptography là gì?
+## 2. What Is Cryptographic Evidence?
 
-**Bằng chứng cryptography** là thông tin có thể kiểm tra, có nguồn gốc và phạm vi rõ ràng, hỗ trợ một nhận định về **thiết kế, triển khai hoặc vận hành các kiểm soát mật mã**.
+**Cryptographic evidence** is verifiable information with clear provenance and scope supporting a claim about **the design, implementation, or operation of cryptographic controls**.
 
-Ví dụ về các nhận định cần chứng minh:
+Examples of claims needing proof:
 
-- Kết nối giữa client và API chỉ chấp nhận giao thức/cipher suites được tổ chức cho phép.
-- Dữ liệu nhạy cảm trong database/object storage được mã hóa theo chính sách và khóa được bảo vệ.
-- Ứng dụng lấy khóa từ KMS/secret manager được phê duyệt, không hard-code khóa trong source hoặc image.
-- Chỉ workload/role được ủy quyền mới có thể yêu cầu KMS encrypt/decrypt.
-- Dữ liệu được xác minh integrity/authenticity trước khi xử lý.
-- Chứng chỉ được kiểm tra đúng hostname, chain, validity và trust policy.
-- Key rotation/revocation được thực hiện và có thể chứng minh.
-- Khi một khóa bị nghi lộ, tổ chức có quy trình containment, re-encryption/rewrap và đánh giá tác động.
-- Phương pháp mật mã không còn phù hợp được nhận diện và thay thế theo kế hoạch crypto agility.
+- Connections between clients and APIs accept only organization-permitted protocols/cipher suites.
+- Sensitive data in databases/object storage is encrypted per policy with protected keys.
+- Applications fetch keys from approved KMS/secret managers rather than hard-coding keys in source or images.
+- Only authorized workloads/roles can invoke KMS encrypt/decrypt.
+- Data undergoes integrity/authenticity checks prior to processing.
+- Certificates are validated for exact hostnames, chains, validity, and trust policies.
+- Key rotation/revocation are executed and verifiable.
+- When a key is suspected exposed, the organization executes containment, re-encryption/rewrap, and impact assessment.
+- Outdated cryptographic methods are identified and replaced under crypto agility plans.
 
-**Có thư viện crypto trong dependency tree không chứng minh hệ thống dùng đúng thư viện. Có cấu hình encryption không chứng minh mọi bản sao dữ liệu đều được mã hóa. Có KMS không chứng minh quyền gọi KMS được giới hạn.** Assurance phải nối claim với artifact, test và runtime evidence đúng phạm vi.
+**Having a crypto library in the dependency tree does not prove the system uses it properly. Having an encryption setting does not prove all data copies are encrypted. Having KMS does not prove KMS calling permissions are restricted.** Assurance must connect claims to scoped artifacts, tests, and runtime evidence.
 
-### 2.1. Crypto assurance không chỉ là kiểm tra thuật toán
+### 2.1. Crypto Assurance Is More Than Checking Algorithms
 
-Một cơ chế mật mã có thể dùng thuật toán mạnh nhưng thất bại vì:
+A cryptographic mechanism can use strong algorithms yet fail because:
 
-- Khóa bị commit vào Git hoặc ghi trong log.
-- Nonce/IV bị tái sử dụng sai cách.
-- Chứng chỉ không được xác minh hostname.
-- JWT được ký nhưng verifier chấp nhận sai issuer/audience.
-- Dữ liệu đã mã hóa nhưng plaintext còn trong cache, trace hoặc export.
-- Key rotation chỉ đổi alias, trong khi dữ liệu vẫn phụ thuộc khóa cũ không còn quản lý.
-- Quyền decrypt được cấp cho quá nhiều service.
-- Recovery hoặc backup làm sống lại khóa/credential đã bị thu hồi.
+- Keys are committed to Git or written to logs.
+- Nonces/IVs are improperly reused.
+- Certificates skip hostname verification.
+- JWTs are signed yet verifiers accept wrong issuers/audiences.
+- Data is encrypted yet plaintext persists in caches, traces, or exports.
+- Key rotation swaps only an alias while legacy data relies on unmanaged old keys.
+- Decrypt permissions are granted to too many services.
+- Recovery or backups resurrect previously revoked keys/credentials.
 
-Do đó, đánh giá cryptography phải bao phủ **thuật toán + protocol + implementation + key lifecycle + data flows + access control + operations + evidence**.
+Therefore, cryptographic assessment must span **algorithms + protocols + implementations + key lifecycles + data flows + access controls + operations + evidence**.
 
-## 3. Từ claim tới bằng chứng có thể kiểm chứng
+## 3. From Claim to Verifiable Evidence
 
-Một kết luận assurance nên có cấu trúc:
+An assurance conclusion should follow a clear structure:
 
-- **Claim:** điều tổ chức muốn chứng minh.
-- **Argument:** vì sao thiết kế và kiểm soát được cho là đạt mục tiêu.
-- **Evidence:** artifacts, tests, configuration, runtime records và kết quả đánh giá.
-- **Assumptions:** giả định về cloud provider, client, HSM, trust roots, clock hoặc dữ liệu.
-- **Scope:** service, environment, region, tenant, build, key version và thời gian.
-- **Limitations:** đường chưa thử, bản sao không kiểm chứng trực tiếp hoặc phụ thuộc ngoài phạm vi.
-- **Decision:** trạng thái đạt/không đạt/chưa đủ bằng chứng và residual risk owner.
+- **Claim:** what the organization seeks to prove.
+- **Argument:** why the design and controls are expected to meet the objective.
+- **Evidence:** artifacts, tests, configurations, runtime records, and assessment outcomes.
+- **Assumptions:** assumptions regarding cloud providers, clients, HSMs, trust roots, clocks, or data.
+- **Scope:** services, environments, regions, tenants, builds, key versions, and timeframe.
+- **Limitations:** untested paths, indirectly verified copies, or out-of-scope dependencies.
+- **Decision:** pass/fail/insufficient-evidence status and residual risk owner.
 
-Ví dụ claim: “Mọi kết nối từ Internet tới Transfer API trong production được xác thực máy chủ và sử dụng cấu hình TLS phù hợp baseline được phê duyệt.”
+Example claim: "All Internet-to-Transfer-API connections in production authenticate the server and use TLS configurations matching the approved baseline."
 
-Bằng chứng cần liên kết baseline TLS, cấu hình load balancer/gateway, backend TLS termination, kết quả kiểm tra endpoint, negative tests với chứng chỉ sai/hết hạn/chain không tin cậy, deployment revision và phạm vi chưa kiểm tra. Một dòng “TLS enabled” trong checklist không đủ hỗ trợ claim này.
+Evidence must link the TLS baseline, load balancer/gateway configs, backend TLS termination, endpoint scan results, negative tests with wrong/expired/untrusted-chain certs, deployment revisions, and untested paths. A "TLS enabled" line on a checklist is insufficient to support this claim.
 
-## 4. Phân biệt các loại bằng chứng
+## 4. Distinguishing Evidence Types
 
-| Loại evidence | Nó chứng minh điều gì? | Ví dụ | Giới hạn |
+| Evidence Type | What Does It Prove? | Example | Limitation |
 | --- | --- | --- | --- |
-| **Design evidence** | Cơ chế dự kiến có khả năng đáp ứng mục tiêu? | Crypto architecture, threat model, key hierarchy | Không chứng minh đã triển khai |
-| **Source/code evidence** | Code gọi thư viện và áp dụng logic nào? | Review encryption/decryption, signature verification | Không chứng minh production dùng đúng build/config |
-| **Configuration evidence** | Policy/cấu hình được khai báo ra sao? | TLS policy, KMS key policy, storage encryption setting | Có thể khác runtime hoặc có bypass |
-| **Deployment evidence** | Artifact/cấu hình nào được triển khai, ở đâu? | Release ID, image digest, IaC revision | Không chứng minh hành vi thực tế |
-| **Runtime evidence** | Hệ thống đang vận hành thế nào? | TLS handshake, KMS audit logs, certificate status | Có thể chỉ bao phủ một thời điểm/đường |
-| **Test evidence** | Kết quả trong các tình huống đã thử? | Wrong-key, tampered ciphertext, revoked cert | Không chứng minh tình huống chưa thử |
-| **Operational evidence** | Kiểm soát được thực hiện liên tục? | Rotation records, access review, expiry alerts | Cần kiểm tra sampling và độ đầy đủ |
-| **Independent assessment** | Bên đánh giá đã xem xét trong phạm vi nào? | Audit report, penetration test, attestation | Không tự bao phủ mọi service/key/region |
-| **Provider assurance** | Dịch vụ nền tảng cung cấp kiểm soát gì? | KMS documentation, compliance report | Phải kiểm tra scope, shared responsibility và kỳ hiệu lực |
+| **Design evidence** | Can the intended mechanism meet the objective? | Crypto architecture, threat model, key hierarchy | Does not prove deployment |
+| **Source/code evidence** | Which libraries and logic does code invoke? | Encryption/decryption, signature verification reviews | Does not prove production runs that build/config |
+| **Configuration evidence** | How are policies/configs declared? | TLS policies, KMS key policies, storage encryption settings | May differ from runtime or have bypasses |
+| **Deployment evidence** | Which artifacts/configs shipped, and where? | Release IDs, image digests, IaC revisions | Does not prove live runtime behavior |
+| **Runtime evidence** | How is the system actually operating? | TLS handshakes, KMS audit logs, cert statuses | May cover only one point in time/path |
+| **Test evidence** | What occurred in tested scenarios? | Wrong-key, tampered ciphertext, revoked cert | Does not prove untested cases |
+| **Operational evidence** | Are controls executed continuously? | Rotation records, access reviews, expiry alerts | Requires checking sampling and completeness |
+| **Independent assessment** | What did reviewers inspect and in what scope? | Audit reports, pentests, attestations | Doesn't auto-cover all services/keys/regions |
+| **Provider assurance** | Which controls does the platform provider supply? | KMS docs, compliance reports | Must verify scope, shared responsibility, validity period |
 
-### 4.1. Evidence không phải một ảnh chụp màn hình bất kỳ
+### 4.1. Evidence Is Not an Arbitrary Screenshot
 
-Screenshot của cloud console có thể hỗ trợ kiểm tra một setting tại một thời điểm, nhưng thường thiếu người thu thập, thời gian, account/project, region, resource, runtime mapping, policy exception và tính toàn vẹn sau khi thu thập.
+A cloud console screenshot can help check one setting at one moment, yet typically lacks collector identity, timestamp, account/project, region, resource ID, runtime mapping, policy exceptions, and post-collection integrity.
 
-Nên lưu **export có nguồn, API/config snapshot, command output có ngữ cảnh, test report và deployment reference** khi phù hợp. Screenshot là phần bổ trợ, không nên là bằng chứng duy nhất cho control trọng yếu.
+Store **sourced exports, API/config snapshots, contextualized command outputs, test reports, and deployment references** where fitting. Screenshots serve as supplements, never sole evidence for critical controls.
 
-## 5. Cryptographic inventory: biết hệ thống đang dùng mật mã ở đâu
+## 5. Cryptographic Inventory: Know Where Cryptography Runs
 
-Không thể chứng minh độ phủ nếu không biết hệ thống có những cơ chế mật mã nào.
+Coverage cannot be proven without knowing what cryptographic mechanisms exist across the system.
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Details to Record |
 | --- | --- |
-| Asset/data class | Dữ liệu, secret, message, credential hoặc tài sản cần bảo vệ |
-| Security objective | Confidentiality, integrity, authenticity hoặc mục tiêu liên quan |
-| Location/data flow | API, database, broker, object store, backup, vendor |
+| Asset/data class | Data, secrets, messages, credentials, or assets needing protection |
+| Security objective | Confidentiality, integrity, authenticity, or related goals |
+| Location/data flow | APIs, databases, brokers, object stores, backups, vendors |
 | Algorithm/protocol | TLS, AES-GCM, RSA/ECDSA, HMAC, hash/KDF |
-| Parameters | Key size, mode, tag, curve, protocol version, digest, salt/work factor theo policy |
-| Key/certificate ID | Định danh tham chiếu; không ghi secret key/private key |
-| Key owner/provider | Team, KMS/HSM hoặc bên cung cấp |
+| Parameters | Key size, mode, tag, curve, protocol version, digest, salt/work factor per policy |
+| Key/certificate ID | Reference identifier; never store secret/private keys |
+| Key owner/provider | Team, KMS/HSM, or external provider |
 | Usage/purpose | Encrypt, decrypt, sign, verify, wrap, derive |
-| Access principals | Workloads/roles được phép sử dụng |
+| Access principals | Authorized workloads/roles |
 | Lifecycle | Creation, activation, rotation, suspension, revocation, destruction |
-| Environment | Dev/test/staging/prod, region, tenant hoặc boundary |
-| Evidence refs | Config, test, audit log, attestation và review |
-| Exception/deprecation | Legacy use, expiry, compensating controls và kế hoạch thay thế |
+| Environment | Dev/test/staging/prod, region, tenant, or boundary |
+| Evidence refs | Configs, tests, audit logs, attestations, and reviews |
+| Exception/deprecation | Legacy uses, expiries, compensating controls, and replacement plans |
 
-### 5.1. Inventory phải gắn với data flow
+### 5.1. Inventories Must Tie to Data Flows
 
-Một ứng dụng có thể mã hóa database nhưng đồng thời gửi plaintext sang broker, ghi payload vào log, lưu CSV ở object storage, đồng bộ analytics, tạo backup khác chính sách, dùng cache persistence hoặc gửi dữ liệu tới payment provider.
+An application may encrypt its database while simultaneously sending plaintext to a broker, logging payloads, saving CSVs in object storage, syncing analytics, creating backups under another policy, persisting caches, or calling payment providers.
 
-Vì vậy, inventory nên nối **data class → data flow → cryptographic boundary → key → consumer → evidence**. Danh sách thuật toán riêng lẻ không đủ. Mỗi entry cần owner và ngày review; khi thêm field nhạy cảm, broker topic hoặc vendor consumer, inventory phải được cập nhật cùng change control.
+Accordingly, inventories must link **data class → data flow → cryptographic boundary → key → consumer → evidence**. An isolated list of algorithms is insufficient. Every entry needs an owner and review date; whenever sensitive fields, broker topics, or vendor consumers are added, inventories must update under change control.
 
-## 6. Chọn thuật toán và cấu hình theo chính sách
+## 6. Policy-Aligned Algorithm and Configuration Selection
 
-Assurance cần chứng minh lựa chọn mật mã **phù hợp mục tiêu và chuẩn/phiên bản áp dụng**, không tự tạo một danh sách thuật toán vĩnh viễn.
+Assurance must demonstrate cryptographic choices **fit objectives and applicable standards/versions**, rather than compiling a static forever-list of algorithms.
 
-Các câu hỏi:
+Questions:
 
-- Mục tiêu là confidentiality, integrity, authenticity hay key establishment?
-- Dữ liệu cần bảo vệ bao lâu và trước năng lực tấn công nào?
-- Thuật toán, mode và tham số có được baseline cho phép không?
-- Thư viện có được duy trì và sử dụng đúng API?
-- Có nguy cơ downgrade hoặc fallback sang thuật toán yếu?
-- Có yêu cầu validation/chứng nhận module mật mã trong môi trường cụ thể?
-- Có kế hoạch thay thế khi thuật toán/protocol bị deprecate?
+- Is the goal confidentiality, integrity, authenticity, or key establishment?
+- How long must data stay protected and against what attacker capabilities?
+- Are algorithms, modes, and parameters permitted by the baseline?
+- Are libraries actively maintained and invoked via safe APIs?
+- Are downgrades or fallbacks to weak algorithms possible?
+- Are validated cryptographic modules/certifications mandated in this environment?
+- Is there a replacement plan when algorithms/protocols deprecate?
 
-| Nhóm | Mục đích | Ví dụ | Không nên nhầm |
+| Group | Purpose | Example | Do Not Confuse |
 | --- | --- | --- | --- |
-| **Symmetric encryption** | Mã hóa/giải mã bằng khóa bí mật | AES-GCM | Không tự cung cấp key distribution |
-| **Asymmetric cryptography** | Cặp khóa công khai/bí mật | Chữ ký, thiết lập khóa theo protocol | Không phải lúc nào cũng mã hóa trực tiếp payload lớn |
-| **AEAD** | Confidentiality + integrity/authentication của ciphertext và AAD | AES-GCM, ChaCha20-Poly1305 | Phải quản lý nonce và xác minh tag |
-| **Hash** | Digest một chiều | SHA-256 fingerprint | Hash thường không phải encryption |
-| **MAC/HMAC** | Integrity/authentication với khóa chung | HMAC-SHA-256 | Không có non-repudiation giữa các bên cùng giữ khóa |
-| **Digital signature** | Xác minh chữ ký bằng public key | Ký artifact/chứng từ | Không tự bảo đảm dữ liệu bí mật |
-| **Password KDF** | Lưu verifier cho password | Argon2id, scrypt, PBKDF2 theo policy | Không dùng hash nhanh thông thường thay KDF |
+| **Symmetric encryption** | Encrypt/decrypt with secret key | AES-GCM | Does not solve key distribution on its own |
+| **Asymmetric cryptography** | Public/private key pairs | Signatures, protocol key establishment | Not always suited for directly encrypting huge payloads |
+| **AEAD** | Confidentiality + integrity/authenticity of ciphertext and AAD | AES-GCM, ChaCha20-Poly1305 | Requires nonce management and tag verification |
+| **Hash** | One-way digest | SHA-256 fingerprints | Plain hashes are not encryption |
+| **MAC/HMAC** | Integrity/authentication via shared key | HMAC-SHA-256 | Lacks non-repudiation among parties sharing the key |
+| **Digital signature** | Verify signatures via public key | Artifact/document signing | Does not keep data confidential on its own |
+| **Password KDF** | Store password verifiers | Argon2id, scrypt, PBKDF2 per policy | Never substitute plain fast hashes for KDFs |
 
-Ví dụ chỉ nêu loại primitive phổ biến. Lựa chọn cụ thể phải dựa vào **baseline tổ chức, chuẩn đúng ấn bản, thư viện được phê duyệt và threat model**.
+Examples show only common primitive families. Specific selections must come from **organizational baselines, exact standard editions, approved libraries, and threat models**.
 
-## 7. Bằng chứng encryption in transit
+## 7. Evidence for Encryption in Transit
 
-**Encryption in transit** bảo vệ dữ liệu khi truyền qua một kết nối hoặc trust boundary. Cần xem từng đoạn, không chỉ public endpoint:
+**Encryption in transit** protects data crossing connections or trust boundaries. Examine every hop, not just public endpoints:
 
 - Browser/mobile → CDN/load balancer.
 - Load balancer → API Gateway.
@@ -148,50 +148,50 @@ Ví dụ chỉ nêu loại primitive phổ biến. Lựa chọn cụ thể phả
 - Worker → payment provider.
 - Service → KMS/secret manager.
 
-| Claim | Bằng chứng |
+| Claim | Evidence |
 | --- | --- |
-| Endpoint dùng TLS theo baseline | TLS handshake scan và cấu hình listener |
-| Server certificate đúng hostname và trust chain | Certificate chain/hostname tests |
-| Client không chấp nhận chứng chỉ không tin cậy | Negative tests với cert sai, hết hạn hoặc CA không tin |
-| Internal hop được bảo vệ theo policy | Service mesh/mTLS/gateway config và connection tests |
-| Không có plaintext fallback ngoài policy | Protocol review và downgrade tests |
-| Certificate lifecycle được quản lý | Inventory, expiry alert, renewal/rotation logs |
-| Private key được bảo vệ | KMS/HSM/secret manager settings, access policy và audit |
+| Endpoints enforce baseline TLS | TLS handshake scans and listener configs |
+| Server certs match hostnames and trust chains | Certificate chain/hostname tests |
+| Clients reject untrusted certificates | Negative tests with wrong, expired, or untrusted-CA certs |
+| Internal hops protected per policy | Service mesh/mTLS/gateway configs and connection tests |
+| Zero out-of-policy plaintext fallbacks | Protocol reviews and downgrade tests |
+| Certificate lifecycles governed | Inventories, expiry alerts, renewal/rotation logs |
+| Private keys protected | KMS/HSM/secret manager settings, access policies, audits |
 
-### 7.1. TLS termination và đoạn truyền phía sau
+### 7.1. TLS Termination and Downstream Hops
 
-Nếu TLS kết thúc tại load balancer, phải xem **đoạn load balancer → application**. Không thể tuyên bố end-to-end encryption chỉ từ việc browser thấy HTTPS. Nếu đoạn nội bộ dùng plaintext trong một network boundary, cần nêu rõ đường nào mã hóa, đường nào không, lý do, risk treatment và phạm vi.
+If TLS terminates at a load balancer, inspect the **load balancer → application** hop. Never claim end-to-end encryption solely because browsers show HTTPS. If an internal segment uses plaintext inside a network boundary, explicitly state which legs are encrypted, which are not, the rationale, risk treatment, and scope.
 
-### 7.2. Kiểm tra certificate validation ở client
+### 7.2. Checking Client-Side Certificate Validation
 
-Một client HTTPS có custom trust manager chấp nhận mọi certificate sẽ làm mất mục tiêu xác thực máy chủ, dù dữ liệu vẫn được mã hóa.
+An HTTPS client carrying a custom trust manager that accepts all certificates defeats server authentication, even if traffic remains encrypted.
 
-Tests nên bao gồm hostname đúng/sai, chain tin cậy/không tin cậy, certificate hết hạn/chưa có hiệu lực, trạng thái revocation theo cơ chế đã chọn và protocol/cipher bị cấm. Không dùng `trust all` hoặc tắt hostname verification trong production để “sửa nhanh” lỗi chứng chỉ.
+Tests should cover valid/invalid hostnames, trusted/untrusted chains, expired/not-yet-valid certs, revocation behavior per selected mechanism, and banned protocols/ciphers. Never use `trust all` or disable hostname verification in production to "quick-fix" certificate errors.
 
-## 8. Bằng chứng encryption at rest
+## 8. Evidence for Encryption at Rest
 
-**Encryption at rest** có thể được cung cấp ở storage/media, database/tablespace, file/object storage, application-level field/record, backup/snapshot và endpoint/device. Một hệ thống có thể dùng nhiều lớp nhưng phải nói rõ **lớp nào bảo vệ trước threat nào**.
+**Encryption at rest** may operate across storage/media, database/tablespaces, file/object storage, application-level fields/records, backups/snapshots, and endpoints/devices. A system may combine layers yet must clearly state **which layer defends against which threat**.
 
-Evidence nên gồm:
+Evidence should include:
 
-- Cấu hình encryption của database instance/cluster.
-- Encryption setting và key reference của bucket/object.
-- Policy ngăn tạo storage resource không mã hóa.
-- KMS key policy và principals được phép encrypt/decrypt.
-- Runtime metadata của objects/snapshots thực tế.
-- IaC plan/deployment state và negative tests với resource mới.
-- Audit logs cho thao tác thay đổi encryption hoặc key association.
+- Encryption configs on database instances/clusters.
+- Encryption settings and key references on buckets/objects.
+- Policies blocking creation of unencrypted storage resources.
+- KMS key policies and principals allowed to encrypt/decrypt.
+- Live runtime metadata of real objects/snapshots.
+- IaC plans/deployment states and negative tests with new resources.
+- Audit logs tracking encryption or key-association edits.
 
-Storage encryption không tự bảo vệ khỏi workload có quyền đọc plaintext, admin có quyền decrypt, SQL injection đọc dữ liệu qua ứng dụng, log/export/cache lưu plaintext, backup key bị lộ hoặc service được quyền dùng KMS quá rộng. Cần kết hợp **encryption + access control + key management + data minimization + monitoring**.
+Storage encryption does not protect against workloads allowed to read plaintext, admins with decrypt rights, SQL injection reading through the app, plaintext sitting in logs/exports/caches, exposed backup keys, or services holding overbroad KMS privileges. Combine **encryption + access control + key management + data minimization + monitoring**.
 
-## 9. Envelope encryption: DEK và KEK
+## 9. Envelope Encryption: DEKs and KEKs
 
-Một mô hình phổ biến là **envelope encryption**:
+A common model is **envelope encryption**:
 
-- **DEK (Data Encryption Key):** khóa dùng mã hóa dữ liệu thực tế.
-- **KEK (Key Encryption Key):** khóa bảo vệ/bao bọc DEK.
-- KMS/HSM giữ hoặc kiểm soát KEK; ứng dụng nhận kết quả encrypt/decrypt theo policy.
-- Ciphertext và encrypted DEK có thể được lưu cùng metadata cần thiết; plaintext key không được ghi vào log hay kho dữ liệu không bảo vệ.
+- **DEK (Data Encryption Key):** key encrypting the actual data.
+- **KEK (Key Encryption Key):** key protecting/wrapping DEKs.
+- KMS/HSM holds or controls the KEK; apps obtain encrypt/decrypt results per policy.
+- Ciphertext and encrypted DEKs can sit alongside required metadata; plaintext keys never enter logs or unprotected stores.
 
 ```mermaid
 flowchart TD
@@ -208,164 +208,164 @@ flowchart TD
     DEC --> OUT["Plaintext only after verification"]
 ```
 
-### 9.1. Bằng chứng envelope encryption
+### 9.1. Envelope Encryption Evidence
 
-- Sơ đồ key hierarchy và data flow đã review.
-- KMS key ID/alias và policy revision.
-- Application configuration dùng đúng key reference.
-- Audit logs cho encrypt/decrypt/unwrap, principal, context và thời điểm.
-- Tests với key ID sai, ciphertext bị sửa, AAD sai và caller không được phép.
-- Bằng chứng DEK plaintext không được ghi vào log hoặc persistence.
-- Quy trình rotate KEK và xử lý DEK đã được kiểm thử.
+- Reviewed key hierarchy diagrams and data flows.
+- KMS key IDs/aliases and policy revisions.
+- App configs referencing exact key IDs.
+- Audit logs covering encrypt/decrypt/unwrap, principals, contexts, and timestamps.
+- Tests with wrong key IDs, tampered ciphertext, wrong AAD, and unauthorized callers.
+- Evidence proving plaintext DEKs never reach logs or persistent stores.
+- Tested procedures for rotating KEKs and handling DEKs.
 
-### 9.2. AAD giúp ràng buộc ngữ cảnh
+### 9.2. AAD Binds Context
 
-AEAD có thể nhận **Additional Authenticated Data (AAD)**: dữ liệu không mã hóa nhưng được bảo vệ integrity cùng ciphertext. Ví dụ AAD gắn tenant ID, record type hoặc schema version để ciphertext không thể bị chuyển sang context khác mà vẫn xác minh thành công.
+AEAD accepts **Additional Authenticated Data (AAD)**: unencrypted data whose integrity is verified alongside ciphertext. For example, AAD binds `tenantId`, `recordType`, or `schemaVersion` so ciphertext cannot be moved into another context and still verify.
 
-AAD không bí mật và không thay thế authorization. Phải dùng **canonical encoding** nhất quán khi encrypt/decrypt; nếu nối chuỗi không phân định rõ, có thể tạo nhập nhằng.
+AAD is neither secret nor a replacement for authorization. Use consistent **canonical encoding** across encrypt/decrypt; ambiguous string concatenation can create subtle mismatches or bypasses.
 
-## 10. Quản lý khóa: lifecycle là phần cốt lõi của evidence
+## 10. Key Management: Lifecycle Is Central to Evidence
 
-Một key lifecycle thường gồm:
+A key lifecycle generally includes:
 
-1. **Generation:** tạo khóa bằng nguồn ngẫu nhiên và cơ chế được phê duyệt.
-2. **Registration/activation:** ghi metadata, purpose, owner, algorithm và trạng thái.
-3. **Distribution/binding:** cấp quyền dùng khóa cho principals được phép.
-4. **Storage/protection:** KMS/HSM/secret store và kiểm soát truy cập.
-5. **Use/monitoring:** log operation metadata, phát hiện sử dụng bất thường.
-6. **Rotation/rekey:** thay khóa theo lịch, risk hoặc sự kiện.
-7. **Suspension/revocation:** dừng sử dụng khi nghi lộ, sai mục đích hoặc hết hiệu lực.
-8. **Archival/recovery:** giữ khả năng giải mã dữ liệu còn nghĩa vụ nếu chính sách yêu cầu.
-9. **Destruction:** hủy theo thẩm quyền và xác minh đúng phạm vi.
-10. **Retirement:** đóng metadata, loại bỏ dependency cũ và giữ evidence theo lịch.
+1. **Generation:** generating keys using approved random sources and mechanisms.
+2. **Registration/activation:** recording metadata, purpose, owner, algorithm, and state.
+3. **Distribution/binding:** granting key permissions to authorized principals.
+4. **Storage/protection:** KMS/HSM/secret stores and access controls.
+5. **Use/monitoring:** logging operation metadata and spotting anomalous calls.
+6. **Rotation/rekey:** changing keys on schedules, risks, or events.
+7. **Suspension/revocation:** halting usage on suspected leaks, misuse, or expiry.
+8. **Archival/recovery:** preserving decryption rights for retention-bound data if policy mandates.
+9. **Destruction:** destroying under authority and verifying exact scope.
+10. **Retirement:** closing metadata, clearing old dependencies, and retaining scheduled evidence.
 
-Key inventory nên ghi Key ID/version, purpose, algorithm, creation/activation time, owner, provider, environment/region, principals, state, rotation/review date, dependencies, recovery requirements và evidence references.
+Key inventories should log Key ID/version, purpose, algorithm, creation/activation timestamps, owner, provider, environment/region, principals, state, rotation/review dates, dependencies, recovery needs, and evidence references.
 
-**Không ghi raw key, private key, seed hoặc secret value vào inventory/evidence.** Dùng định danh tham chiếu và kho được bảo vệ.
+**Never store raw keys, private keys, seeds, or secret values inside inventories/evidence.** Use reference IDs and protected repositories.
 
-## 11. KMS/HSM: bằng chứng về quyền, cấu hình và hoạt động
+## 11. KMS/HSM: Evidence of Permissions, Config, and Operations
 
-KMS/HSM có thể cung cấp chức năng tạo, lưu, sử dụng và quản lý khóa, nhưng không tự bảo đảm ứng dụng sử dụng đúng.
+KMS/HSMs supply key creation, storage, execution, and management features, yet do not automatically ensure applications use them safely.
 
-Các câu hỏi assurance:
+Assurance questions:
 
-- Key được tạo bằng cơ chế phù hợp và thuộc đúng account/region/environment?
-- Key purpose/usage có giới hạn?
-- Policy có principal wildcard hoặc quyền admin/decrypt quá rộng?
-- Service có thể decrypt bất kỳ ciphertext nào hay chỉ đúng context?
-- Có separation of duties cho key admin và data operator?
-- KMS audit logs có bật, được bảo vệ và giám sát?
-- Rotation có được hỗ trợ cho key type đang dùng và dữ liệu có thực sự theo key mới?
-- Disable/revoke có ảnh hưởng đúng tới workloads và recovery?
-- Có backup/replication/cross-region behavior phù hợp?
-- Provider outage có tạo fallback yếu?
+- Were keys created via proper mechanisms inside the right account/region/environment?
+- Are key purposes/usages constrained?
+- Do policies contain wildcard principals or overly broad admin/decrypt grants?
+- Can services decrypt arbitrary ciphertexts or only valid contexts?
+- Is separation of duties enforced between key admins and data operators?
+- Are KMS audit logs enabled, protected, and monitored?
+- Is rotation supported for the active key type, and does data actually move to new keys?
+- Do disable/revoke actions affect workloads and recovery as intended?
+- Are backups/replication/cross-region behaviors aligned?
+- Do provider outages trigger weak fallbacks?
 
-Evidence thực tế gồm KMS key metadata, key/IAM policy export, cloud audit events, IaC/deployment state, access review, positive/negative tests, rotation report và provider assurance report.
+Practical evidence includes KMS key metadata, key/IAM policy exports, cloud audit events, IaC/deployment states, access reviews, positive/negative tests, rotation reports, and provider assurance reports.
 
-### 11.1. Chứng nhận module không phải chứng nhận toàn hệ thống
+### 11.1. Module Certification Is Not Full-System Certification
 
-Nếu HSM/crypto module có validation theo scheme cụ thể, cần xác minh đúng module/version/firmware/operational mode, validated configuration, algorithm/service trong scope và cách ứng dụng quản lý key/permissions/plaintext/lifecycle.
+If an HSM/crypto module carries validation under a specific scheme, verify exact module/version/firmware/operational mode, validated configs, in-scope algorithms/services, and how the application handles keys/permissions/plaintext/lifecycles.
 
-Một chứng nhận của thành phần không tự chứng minh **toàn bộ ứng dụng hoặc quy trình crypto** đáp ứng mọi yêu cầu.
+A component certification never proves **an entire application or crypto workflow** satisfies every requirement.
 
-## 12. Key access control và separation of duties
+## 12. Key Access Control and Separation of Duties
 
-Khóa là tài sản đặc quyền. Cần xem xét tách biệt quyền tạo key, sửa policy/alias/rotation, gọi encrypt/decrypt/sign/verify, disable/revoke/destroy và quản lý audit logs.
+Keys are privileged assets. Consider separating rights to create keys, edit policies/aliases/rotations, invoke encrypt/decrypt/sign/verify, disable/revoke/destroy, and administer audit logs.
 
-Developer có thể cần deploy service nhưng không mặc nhiên cần decrypt mọi dữ liệu production. SRE có thể vận hành KMS nhưng không nhất thiết cần đọc plaintext nghiệp vụ.
+Developers may need to deploy services without implicitly holding rights to decrypt all production data. SREs may operate KMS without needing to read business plaintext.
 
-Evidence gồm IAM/KMS policy export có revision, mapping principal → action → resource, access review, negative tests từ role không được phép, audit event cho policy changes và break-glass records có scope/expiry/approval.
+Evidence includes revisioned IAM/KMS policy exports, `principal → action → resource` mappings, access reviews, negative tests from unauthorized roles, audit events for policy edits, and break-glass records carrying scope/expiry/approvals.
 
-**Một policy JSON nhìn có vẻ chặt** vẫn cần kiểm tra role inheritance, group membership, resource policy, organization policy, service-linked roles và runtime identity thực tế.
+**A policy JSON that looks tight on paper** still requires checking role inheritance, group memberships, resource policies, organization policies, service-linked roles, and live runtime identities.
 
-## 13. Key rotation: thay khóa có nghĩa gì?
+## 13. Key Rotation: What Does Replacing a Key Mean?
 
-“Rotate key” có thể mô tả nhiều thao tác:
+"Rotating a key" can describe distinct operations:
 
-- Thay key version để mã hóa dữ liệu mới.
-- Rewrap DEK bằng KEK version mới.
-- Re-encrypt dữ liệu bằng DEK mới.
-- Thay chứng chỉ/private key của endpoint.
-- Thay API secret hoặc signing key.
-- Thay trust root hoặc key của bên liên kết.
+- Switching key versions to encrypt new data.
+- Rewrapping DEKs under a new KEK version.
+- Re-encrypting data under a new DEK.
+- Replacing endpoint certificates/private keys.
+- Replacing API secrets or signing keys.
+- Replacing trust roots or partner keys.
 
-| Hành động | Thay đổi | Bằng chứng cần |
+| Action | What Changes | Evidence Required |
 | --- | --- | --- |
-| **KEK rotation** | Khóa bảo vệ DEK thay đổi; có thể rewrap encrypted DEKs | Key version, rewrap completion, decrypt tests, old-key retirement plan |
-| **DEK rotation** | Dữ liệu được mã hóa lại bằng khóa dữ liệu mới | Record coverage, re-encryption jobs, integrity/decrypt verification |
-| **Certificate renewal** | Certificate/validity thay đổi; private key có thể giữ hoặc đổi | Certificate inventory, deployment, handshake và expiry tests |
-| **Signing-key rotation** | Verifier tin key mới và xử lý chữ ký cũ theo policy | JWKS/trust update, key overlap, old-key revocation/verification plan |
+| **KEK rotation** | DEK-protecting key changes; encrypted DEKs may be rewrapped | Key versions, rewrap completion, decrypt tests, old-key retirement plan |
+| **DEK rotation** | Data re-encrypted with new data key | Record coverage, re-encryption jobs, integrity/decrypt checks |
+| **Certificate renewal** | Certificate/validity changes; private key may stay or rotate | Cert inventory, deployment, handshake, and expiry tests |
+| **Signing-key rotation** | Verifiers trust new key and handle legacy signatures per policy | JWKS/trust updates, key overlap, old-key revocation/verify plans |
 
-Một log “KMS rotation completed” không chứng minh mọi ciphertext đã được chuyển. Báo cáo cần chỉ rõ dữ liệu mới dùng key version nào, dữ liệu cũ còn phụ thuộc key nào, khi nào có thể retire old key và record nào chưa migrate.
+A "KMS rotation completed" log does not prove every ciphertext transitioned. Reports must state which key version protects new data, which key protects legacy data, when old keys retire, and which records remain unmigrated.
 
-## 14. Revocation, compromise và key incident
+## 14. Revocation, Compromise, and Key Incidents
 
-Khi key/certificate bị nghi lộ, tổ chức cần **ngăn sử dụng trái phép và đánh giá dữ liệu/đối tượng phụ thuộc**.
+When keys/certificates are suspected exposed, organizations must **block unauthorized usage and assess dependent data/objects**.
 
-Các bước:
+Steps:
 
-1. Xác nhận key ID/version, owner, purpose, scope và dấu hiệu compromise.
-2. Bảo toàn audit evidence của các thao tác key và workload.
-3. Đánh giá thời gian phơi nhiễm, principals đã dùng key và dữ liệu có thể truy cập.
-4. Disable/revoke theo quy trình và điều kiện an toàn nghiệp vụ.
-5. Rotate/rekey, cập nhật trust configuration và credential consumers.
-6. Re-encrypt/rewrap dữ liệu khi cần và khả thi.
-7. Kiểm tra certificates, JWT signing keys, message signatures và integrations.
-8. Theo dõi errors, unauthorized calls và fallback.
-9. Kiểm thử key cũ không còn được chấp nhận ở những đường phải chặn.
-10. Quyết định residual risk và thông báo nếu có nghĩa vụ áp dụng.
+1. Confirm key ID/version, owner, purpose, scope, and compromise indicators.
+2. Preserve audit evidence of key and workload operations.
+3. Assess exposure window, principals that used the key, and potentially accessed data.
+4. Disable/revoke per workflows and business safety constraints.
+5. Rotate/rekey, update trust configurations and credential consumers.
+6. Re-encrypt/rewrap data where required and feasible.
+7. Check certificates, JWT signing keys, message signatures, and integrations.
+8. Monitor errors, unauthorized calls, and fallbacks.
+9. Test that old keys are rejected on blocked paths.
+10. Decide residual risk and notify where obligations apply.
 
-### 14.1. Disable không luôn đồng nghĩa destroy
+### 14.1. Disabling Does Not Equal Destroying
 
-Disable có thể chặn thao tác sử dụng key trong khi vẫn giữ metadata hoặc khả năng phục hồi theo policy. Destroy có thể khiến dữ liệu không thể giải mã. Phải phân biệt **containment, revocation, retirement và destruction**.
+Disabling halts key usage while retaining metadata or policy-governed recoverability. Destroying can render data permanently undecryptable. Separate **containment, revocation, retirement, and destruction**.
 
-### 14.2. Key compromise có thể ảnh hưởng chữ ký và mã hóa khác nhau
+### 14.2. Key Compromise Hits Signatures and Encryption Differently
 
-- Lộ **encryption key** có thể làm dữ liệu đã mã hóa bị đọc.
-- Lộ **signing private key** có thể cho phép tạo chữ ký giả được verifier tin.
-- Lộ **HMAC key** có thể cho phép tạo MAC hợp lệ và giả mạo thông điệp.
-- Lộ **TLS private key** có tác động tùy giao thức, cấu hình forward secrecy, thời gian và khả năng thu thập traffic trước đó.
+- Exposing an **encryption key** can allow reading previously encrypted data.
+- Exposing a **signing private key** can allow forging signatures trusted by verifiers.
+- Exposing an **HMAC key** can allow forging valid MACs and messages.
+- Exposing a **TLS private key** carries impacts depending on protocols, forward secrecy, timing, and past traffic capture.
 
-Incident response phải hiểu **key purpose** và các phụ thuộc thực, không chỉ gọi tất cả là “lộ khóa”.
+Incident response must match **key purpose** and real dependencies, rather than treating everything generically as a "leaked key."
 
-## 15. Certificate lifecycle và PKI evidence
+## 15. Certificate Lifecycle and PKI Evidence
 
-Chứng chỉ số là một đối tượng trong trust model, không phải chỉ một file có ngày hết hạn.
+A digital certificate is an object in a trust model, not merely a file with an expiration date.
 
-Inventory nên ghi Subject/SAN và service identity, Issuer/CA, chain/trust store, serial/fingerprint, validity, public key type/parameters, key usage/extensions, private key storage/provider, principals, environment, endpoint, owner, renewal/rotation và revocation evidence.
+Inventories should record Subject/SAN and service identities, Issuer/CA, chains/trust stores, serials/fingerprints, validity, public key types/parameters, key usage/extensions, private key storage/providers, principals, environments, endpoints, owners, renewal/rotation, and revocation evidence.
 
-Các claim thường gặp:
+Common claims:
 
-- Chứng chỉ được cấp bởi CA/issuer thuộc trust policy.
-- Hostname/service identity được xác minh đúng.
-- Certificate không hết hạn/chưa có hiệu lực.
-- Private key không xuất hiện trong repository/image/log.
-- Renewal diễn ra trước hạn và không tạo fallback yếu.
-- Consumers cập nhật trust state sau revoke/replace.
-- Không còn certificate test/self-signed yếu trong production ngoài ngoại lệ được duyệt.
+- Certificates were issued by CAs/issuers within trust policy.
+- Hostname/service identities validate accurately.
+- Certificates are neither expired nor not-yet-valid.
+- Private keys are absent from repositories/images/logs.
+- Renewals run ahead of expiry without creating weak fallbacks.
+- Consumers update trust states post-revocation/replacement.
+- Zero weak test/self-signed certs linger in production outside approved exceptions.
 
-OCSP/CRL và các cơ chế revocation có đặc điểm khác nhau; cache, network failure và client support ảnh hưởng kết quả. Không tuyên bố “revocation tức thời toàn cầu” nếu kiến trúc không bảo đảm. Cần mô tả **cơ chế được chọn, hành vi khi không kiểm tra được và giới hạn thực tế**.
+OCSP/CRL and revocation mechanisms vary; caches, network failures, and client support impact results. Never declare "instant global revocation" if architecture cannot guarantee it. Describe **selected mechanisms, failure behavior, and practical limits**.
 
-## 16. Digital signatures, MAC và hash: chứng minh đúng mục tiêu
+## 16. Digital Signatures, MACs, and Hashes: Proving the Exact Objective
 
-| Cơ chế | Ai có thể tạo? | Ai xác minh? | Bằng chứng hỗ trợ |
+| Mechanism | Who Can Create? | Who Verifies? | Supporting Evidence |
 | --- | --- | --- | --- |
-| **Digital signature** | Bên giữ private signing key | Bên có public key và trust policy | Signature validation, certificate/key provenance, signed content |
-| **MAC/HMAC** | Bên có shared secret | Bên có cùng secret | MAC verification, key access policy, replay/context tests |
-| **Cryptographic hash** | Bất kỳ bên nào tính digest | So sánh digest với nguồn tin cậy | Hash algorithm, source integrity và chain-of-custody |
-| **AEAD tag** | Bên có encryption key khi encrypt | Bên có key khi decrypt | Tamper tests, nonce/AAD rules, tag verification |
+| **Digital signature** | Holder of private signing key | Holder of public key and trust policy | Signature validation, cert/key provenance, signed content |
+| **MAC/HMAC** | Holder of shared secret | Holder of identical secret | MAC verification, key access policy, replay/context tests |
+| **Cryptographic hash** | Anyone computing the digest | Comparing digest against trusted source | Hash algorithm, source integrity, chain-of-custody |
+| **AEAD tag** | Holder of encryption key on encrypt | Holder of key on decrypt | Tamper tests, nonce/AAD rules, tag verification |
 
-Một file có SHA-256 checksum không tự chứng minh ai tạo file. Nếu attacker thay file và checksum ở cùng nơi, đối chiếu vẫn có thể thành công. Muốn chứng minh nguồn gốc, cần **trusted channel, digital signature, HMAC với key được bảo vệ, immutable evidence store hoặc quy trình ký/đối chiếu đáng tin**.
+A file paired with a SHA-256 checksum does not prove who produced the file. If an attacker alters both the file and checksum in the same place, checks still pass. To prove provenance, use **trusted channels, digital signatures, HMACs with protected keys, immutable evidence stores, or trusted signing/reconciliation workflows**.
 
-Chữ ký giúp xác minh integrity và nguồn ký theo trust model; nội dung vẫn có thể đọc công khai. Nếu cần confidentiality, phải có encryption riêng. Password verifier thường cần **password hashing/KDF có salt và tham số phù hợp**, không cần khả năng giải mã password; không dùng hash nhanh thông thường thay KDF.
+Signatures verify integrity and origin under a trust model while leaving content readable. Confidentiality requires separate encryption. Password verifiers typically demand **salted password hashing/KDFs with fitting parameters**, requiring zero decryption capability—never replace KDFs with plain fast hashes.
 
-## 17. Cryptographic implementation evidence trong Java/Spring Boot
+## 17. Cryptographic Implementation Evidence in Java/Spring Boot
 
-Ứng dụng Java nên dùng **JCA/JCE và thư viện/SDK được duy trì, cấu hình theo policy**; không tự xây thuật toán, padding, random generator hoặc protocol.
+Java apps should use **JCA/JCE and maintained libraries/SDKs configured per policy**; never invent algorithms, padding, random generators, or protocols.
 
-### 17.1. Ví dụ AES-GCM có xác thực
+### 17.1. Authenticated AES-GCM Example
 
-Mẫu dưới đây minh họa cấu trúc sử dụng AEAD. Trong hệ thống thật, khóa được lấy từ KMS hoặc key provider được kiểm soát; không tạo key tĩnh trong source và không dùng lại nonce với cùng key.
+The sample below illustrates AEAD usage structure. In live systems, fetch keys from KMS or controlled providers; never hard-code static keys in source or reuse nonces with the same key.
 
 ```java
 public final class FieldEncryption {
@@ -414,154 +414,154 @@ public final class FieldEncryption {
         );
         cipher.updateAAD(canonicalAad);
 
-        // AEAD tag được xác minh trong doFinal.
-        // Không sử dụng plaintext nếu xác minh thất bại.
+        // AEAD tag is verified in doFinal.
+        // Never use plaintext if verification fails.
         return cipher.doFinal(value.ciphertextAndTag());
     }
 }
 ```
 
-Đây là **mẫu giảng dạy**, chưa phải lớp hoàn chỉnh để đưa thẳng vào production. `DataKeyProvider` và `EncryptedValue` là abstraction minh họa. Cần thêm:
+This is a **teaching sample**, not a production-ready class. `DataKeyProvider` and `EncryptedValue` are illustrative abstractions. You must add:
 
-- Quản lý key version và migration.
-- Đảm bảo nonce **không lặp với cùng key** theo mô hình/giới hạn sử dụng đã chọn.
-- Xác thực độ dài, encoding, version và input bounds.
-- Canonical AAD nhất quán, có ràng buộc tenant/record/schema nếu phù hợp.
-- Không log key/plaintext hoặc context nhạy cảm.
-- Xử lý lỗi authentication tag an toàn, không trả partial plaintext.
-- Quản lý memory, concurrency và key cache theo threat model.
-- Tests cho tampering, wrong AAD, wrong key, nonce metadata và rotation.
+- Key version governance and migration.
+- Nonce **non-repetition under the same key** per chosen model/usage limits.
+- Validation of lengths, encodings, versions, and input bounds.
+- Consistent canonical AAD binding tenant/record/schema where appropriate.
+- Zero logging of keys/plaintext or sensitive context.
+- Safe authentication tag error handling returning zero partial plaintext.
+- Memory, concurrency, and key cache management per threat model.
+- Tests for tampering, wrong AAD, wrong keys, nonce metadata, and rotation.
 
-### 17.2. Bằng chứng cho implementation
+### 17.2. Implementation Evidence
 
-- Code review xác minh dùng `AES/GCM/NoPadding` hoặc transformation được policy phê duyệt.
-- Review nguồn `SecureRandom`/provider và key retrieval.
-- Tests với ciphertext thay đổi một bit, tag sai và AAD khác.
-- Runtime evidence về key ID/version và principal gọi KMS.
-- Scan source/image/repository tìm hard-coded key hoặc secrets.
-- Xác minh plaintext không xuất hiện trong logs/traces/errors.
-- Kiểm tra deployed build digest tương ứng source/test report.
+- Code reviews confirming `AES/GCM/NoPadding` or policy-approved transformations.
+- Reviews of `SecureRandom`/provider sources and key retrieval.
+- Tests flipping one ciphertext bit, altering tags, and mismatching AAD.
+- Runtime evidence of key IDs/versions and KMS-calling principals.
+- Source/image/repository scans for hard-coded keys or secrets.
+- Verification that plaintext never enters logs/traces/errors.
+- Confirming deployed build digests match reviewed source/test reports.
 
-### 17.3. Ví dụ về sai lầm cần phát hiện
+### 17.3. Example Flaw to Detect
 
 ```java
-// CHỈ MINH HỌA CẤU HÌNH NGUY HIỂM - KHÔNG DÙNG.
+// DANGEROUS CONFIGURATION ILLUSTRATION ONLY - DO NOT USE.
 Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 cipher.init(Cipher.ENCRYPT_MODE, hardCodedKey);
 byte[] encrypted = cipher.doFinal(plaintext);
 ```
 
-Các vấn đề: ECB không cung cấp cấu trúc bảo vệ integrity/authenticity phù hợp; khóa hard-code có thể bị trích xuất từ source/image; không có key lifecycle, nonce/IV management, AAD/context hoặc evidence về quyền truy cập và rotation.
+Flaws: ECB fails to provide fitting integrity/authenticity protection; hard-coded keys extract easily from source/images; lacks key lifecycle, nonce/IV handling, AAD/context, and access/rotation evidence.
 
-## 18. Kiểm thử mật mã: positive, negative và failure
+## 18. Cryptographic Testing: Positive, Negative, and Failure
 
-Một kế hoạch test phải chứng minh **đường hợp lệ hoạt động và đường sai bị chặn**.
+A test plan must prove **valid paths work and invalid paths fail closed**.
 
-| Test ID | Kịch bản | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| CRYPTO-01 | Encrypt/decrypt với key và context hợp lệ | Plaintext khôi phục đúng |
-| CRYPTO-02 | Ciphertext bị thay đổi | AEAD/signature verification thất bại |
-| CRYPTO-03 | AAD khác tenant/record | Decrypt thất bại |
-| CRYPTO-04 | Key ID không tồn tại hoặc không đúng purpose | Từ chối, không fallback yếu |
-| CRYPTO-05 | Principal không có quyền decrypt | KMS từ chối và có audit |
-| CRYPTO-06 | Nonce metadata không hợp lệ | Input bị từ chối an toàn |
-| CRYPTO-07 | TLS certificate sai hostname | Client từ chối |
-| CRYPTO-08 | Certificate hết hạn hoặc chain không tin | Client từ chối theo policy |
-| CRYPTO-09 | Protocol/cipher suite bị cấm | Không thương lượng |
-| CRYPTO-10 | Key rotation khi dữ liệu cũ còn tồn tại | Dữ liệu được giải mã theo kế hoạch; version được truy vết |
-| CRYPTO-11 | Old key bị disable/revoke | Hành vi đúng policy; không vô tình mở lại quyền |
-| CRYPTO-12 | KMS timeout/outage | Không dùng fallback hard-coded/plaintext |
-| CRYPTO-13 | Signed artifact bị sửa | Signature verification thất bại |
-| CRYPTO-14 | Wrong issuer/public key | Signature/JWT verification thất bại |
-| CRYPTO-15 | Replay message có chữ ký hợp lệ | Anti-replay/business state controls chặn nếu yêu cầu |
-| CRYPTO-16 | Restore từ backup có ciphertext cũ | Recovery theo key lifecycle, không mất kiểm soát |
-| CRYPTO-17 | Rotation/re-encryption job crash giữa chừng | Retry an toàn, trạng thái partial rõ |
-| CRYPTO-18 | Log/exception khi decrypt lỗi | Không chứa key hoặc plaintext |
+| CRYPTO-01 | Encrypt/decrypt with valid key and context | Plaintext recovered accurately |
+| CRYPTO-02 | Ciphertext altered | AEAD/signature verification fails |
+| CRYPTO-03 | AAD differs in tenant/record | Decryption fails |
+| CRYPTO-04 | Non-existent or wrong-purpose key ID | Rejected, zero weak fallbacks |
+| CRYPTO-05 | Principal lacks decrypt rights | KMS denies and audits |
+| CRYPTO-06 | Invalid nonce metadata | Input safely rejected |
+| CRYPTO-07 | TLS cert has wrong hostname | Client rejects |
+| CRYPTO-08 | Expired cert or untrusted chain | Client rejects per policy |
+| CRYPTO-09 | Banned protocol/cipher suite | Negotiation fails |
+| CRYPTO-10 | Key rotation while legacy data persists | Data decrypts per plan; versions traceable |
+| CRYPTO-11 | Old key disabled/revoked | Behavior matches policy; rights don't reopen |
+| CRYPTO-12 | KMS timeout/outage | Zero hard-coded/plaintext fallbacks |
+| CRYPTO-13 | Signed artifact tampered | Signature verification fails |
+| CRYPTO-14 | Wrong issuer/public key | Signature/JWT verification fails |
+| CRYPTO-15 | Replaying validly signed message | Anti-replay/business state checks block if needed |
+| CRYPTO-16 | Restore from backup with old ciphertext | Recovery follows key lifecycle safely |
+| CRYPTO-17 | Rotation/re-encryption job crashes mid-run | Safe retries, explicit partial states |
+| CRYPTO-18 | Logs/exceptions on decrypt error | Zero keys or plaintext exposed |
 
-Một test encrypt/decrypt pass chỉ chứng minh một cặp dữ liệu/khóa/context hoạt động; không chứng minh tất cả records/stores được bảo vệ, key không bị chia sẻ rộng, backup/export/logs cùng chính sách hoặc rotation/revocation đã hoạt động trong production.
+One passing encrypt/decrypt test proves only that a single data/key/context tuple works; it does not prove all records/stores are protected, keys aren't overshared, backups/exports/logs share policies, or rotation/revocation work in production.
 
-Negative tests cần xác nhận đúng nguyên nhân. Ví dụ request decrypt trả 403 vì user không đăng nhập không chứng minh KMS từ chối principal trái quyền. Test cần **principal đã xác thực nhưng không được phép**, để kiểm tra đúng boundary.
+Negative tests must verify the exact cause. A decrypt request returning 403 because no user logged in does not prove KMS blocks unauthorized principals. Test with an **authenticated yet unauthorized principal** to probe the true boundary.
 
-## 19. Failure modes và cách đánh giá hành vi
+## 19. Failure Modes and Evaluating Failure Behavior
 
-Cryptographic control phải có hành vi rõ khi phụ thuộc hoặc dữ liệu lỗi:
+Cryptographic controls require defined behavior when dependencies or inputs fail:
 
-- KMS/HSM unavailable hoặc latency cao.
-- Certificate hết hạn hoặc renewal thất bại.
-- Signing key rotate nhưng verifier chưa cập nhật trust.
-- Secret cache giữ key cũ sau revoke.
-- Clock skew làm sai validity/expiry checks.
-- AEAD tag sai hoặc ciphertext bị truncate.
-- Một vùng cloud chưa nhận key version mới.
-- Key backup/replication lỗi.
-- Rotation job chạy một phần rồi dừng.
-- Provider đổi thuật toán mặc định hoặc loại bỏ cipher suite.
+- KMS/HSM unreachable or high latency.
+- Expired certificates or failed renewals.
+- Signing key rotated while verifiers hold stale trust.
+- Secret caches retaining revoked keys.
+- Clock skew breaking validity/expiry checks.
+- Bad AEAD tags or truncated ciphertext.
+- A cloud region missing the new key version.
+- Failed key backups/replication.
+- Partial rotation jobs halting mid-run.
+- Providers altering default algorithms or dropping cipher suites.
 
-Nếu KMS không sẵn sàng, ứng dụng có thể không thực hiện decrypt dữ liệu nhạy cảm; nhưng vẫn có thể phục vụ thao tác công khai hoặc read-only không cần khóa đó theo policy. Cần định nghĩa operation nào được tiếp tục, operation nào phải dừng, retry, thông báo và quyền emergency exception. **Không dùng fallback plaintext hoặc key hard-code chỉ để giữ availability.**
+If KMS is down, apps cannot decrypt sensitive data—yet may keep serving public or read-only operations that don't need that key per policy. Specify which operations proceed, which halt, retries, alerts, and emergency exception authority. **Never fall back to plaintext or hard-coded keys solely for availability.**
 
-Test cả retry có backoff, circuit breaker, queue reconciliation, duplicate payment prevention, rotation resume sau restart, backup restore với key version cần thiết và monitoring phân biệt permission denied/invalid ciphertext/provider outage.
+Test exponential backoff retries, circuit breakers, queue reconciliation, duplicate payment guards, post-crash rotation resumption, backup restores with historical key versions, and monitoring that distinguishes permission denies, corrupt ciphertexts, and provider outages.
 
-## 20. Crypto agility và quản lý thuật toán lỗi thời
+## 20. Crypto Agility and Managing Obsolete Algorithms
 
-**Crypto agility** là khả năng thay đổi thuật toán, tham số, key format, certificate và protocol có kiểm soát khi yêu cầu an toàn thay đổi.
+**Crypto agility** is the ability to update algorithms, parameters, key formats, certificates, and protocols cleanly as security requirements shift.
 
-Một chương trình cần inventory algorithm/protocol/key version; phân loại legacy/approved/deprecated theo baseline có phiên bản; tìm dependencies trong source/runtime/certificate/data stores/vendors; ưu tiên theo exposure và thời gian cần bảo vệ dữ liệu; thiết kế migration cho dữ liệu cũ; hạn chế overlap; kiểm tra rollback không quay lại cấu hình yếu; lưu evidence của rollout, test và exceptions.
+Programs require inventorying algorithms/protocols/key versions; classifying legacy/approved/deprecated against versioned baselines; locating dependencies across source/runtime/certificates/data stores/vendors; prioritizing by exposure and protection lifespan; designing legacy data migrations; bounding overlaps; verifying rollbacks avoid weak configs; and retaining evidence of rollouts, tests, and exceptions.
 
-Nếu ciphertext cũ vẫn dùng thuật toán hoặc key cũ, đổi cấu hình cho dữ liệu mới không tự migrate lịch sử. Cần xác định **data-at-rest migration strategy**, cách xác minh dữ liệu sau chuyển đổi và xử lý records không migrate được.
+If legacy ciphertext relies on old algorithms or keys, updating config for new writes does not migrate historical records. Define a **data-at-rest migration strategy**, post-migration verification, and disposition of unmigratable records.
 
-## 21. Cryptographic erasure: bằng chứng xóa bằng khóa
+## 21. Cryptographic Erasure: Evidence of Erasure via Keys
 
-**Cryptographic erasure** là phương pháp làm dữ liệu không còn giải mã được bằng cách xử lý khóa cần thiết, trong điều kiện dữ liệu đã được mã hóa đúng và mọi bản sao khóa liên quan được kiểm soát.
+**Cryptographic erasure** renders data undecryptable by appropriately disposing of required keys, provided data was solidly encrypted and all related key copies are governed.
 
-Claim cần chứng minh:
+Claims require proving:
 
-- Tất cả dữ liệu trong scope thực sự được mã hóa bằng key/DEK được định danh.
-- Không còn plaintext copy ngoài scope đã xác định.
-- Không còn key copy, backup key, escrow hoặc wrapped key có thể khôi phục theo threat model.
-- Key destruction được thực hiện đúng thẩm quyền và provider xác nhận trong phạm vi.
-- Khả năng giải mã đã bị mất theo phương pháp kiểm chứng được.
-- Export, logs, cache và vendor copies đã được đánh giá riêng.
+- All in-scope data was genuinely encrypted using the identified keys/DEKs.
+- Zero plaintext copies linger outside defined scope.
+- Zero recoverable key copies, key backups, escrows, or wrapped keys exist under the threat model.
+- Key destruction executed under proper authority with provider confirmation in scope.
+- Decryption capability is verifiably lost.
+- Exports, logs, caches, and vendor copies were assessed separately.
 
-Rotate KEK thường giữ khả năng giải mã dữ liệu cũ bằng key version khác; nó không chứng minh dữ liệu đã bị xóa. Disable có thể reversible; destruction có thể irreversible. Nếu khóa dùng chung cho nhiều tenant/records, hủy khóa có thể làm mất dữ liệu vẫn cần giữ. Phải đánh giá key hierarchy và dependency graph trước khi chấp nhận claim.
+Rotating a KEK usually preserves decryption of old data under another key version; it never proves data erasure. Disabling can be reversible; destruction can be irreversible. If keys are shared across tenants/records, destroying keys can wipe data that must stay retained. Inspect key hierarchies and dependency graphs before accepting erasure claims.
 
-## 22. Third-party, cloud provider và shared responsibility
+## 22. Third-Party, Cloud Providers, and Shared Responsibility
 
-Một phần cryptography có thể do cloud provider, payment provider, SaaS hoặc service mesh cung cấp.
+Parts of cryptography may run under cloud providers, payment processors, SaaS platforms, or service meshes.
 
-| Control area | Provider có thể chịu trách nhiệm | Khách hàng vẫn cần chịu trách nhiệm |
+| Control Area | What Provider May Manage | What Customer Must Still Own |
 | --- | --- | --- |
-| KMS/HSM infrastructure | Bảo vệ hạ tầng dịch vụ, vận hành module theo dịch vụ | Key policy, principals, key purpose và lifecycle |
-| Storage encryption | Cơ chế mã hóa nền tảng | Bật đúng cấu hình, chọn key, kiểm soát access |
-| TLS endpoint | Quản lý cert ở managed edge theo dịch vụ | TLS policy, origin/backend hop và trust |
-| Certificate authority | Cấp/duy trì CA theo hợp đồng | Kiểm tra hostname, trust roots, renewal và usage |
-| Backup encryption | Mã hóa nền tảng | Scope, retention, restore access và key dependencies |
-| Audit logging | Cung cấp event sources | Bật, thu, bảo vệ, giám sát và giữ evidence |
-| Payment provider encryption | Bảo vệ phần provider kiểm soát | Data minimization, integration security và contract review |
+| KMS/HSM infrastructure | Service infra protection, module ops per service | Key policies, principals, key purposes, lifecycles |
+| Storage encryption | Underlying platform encryption mechanism | Enabling proper configs, picking keys, access control |
+| TLS endpoints | Managed edge cert handling per service | TLS policies, origin/backend hops, trust |
+| Certificate authorities | Issuing/maintaining CAs per contract | Checking hostnames, trust roots, renewals, usage |
+| Backup encryption | Platform encryption | Scope, retention, restore access, key dependencies |
+| Audit logging | Emitting event sources | Enabling, collecting, protecting, monitoring, retaining evidence |
+| Payment provider crypto | Provider-controlled segments | Data minimization, integration security, contract reviews |
 
-Khi dùng report/attestation, kiểm tra dịch vụ/region trong scope, kỳ đánh giá, controls do khách hàng cấu hình, exceptions, complementary user entity controls, subprocessors và sự liên quan đúng key/service/tenant. Không coi chứng nhận cloud tổng quát là bằng chứng mọi KMS policy của tenant đã cấu hình đúng.
+When relying on reports/attestations, check in-scope services/regions, audit periods, customer-configured controls, exceptions, complementary user entity controls, subprocessors, and alignment to exact keys/services/tenants. Never treat broad cloud certifications as proof that every tenant KMS policy is configured securely.
 
-## 23. Cryptographic evidence package: cấu trúc hồ sơ
+## 23. Cryptographic Evidence Package: Dossier Structure
 
-Một evidence package có thể chia:
+An evidence package may organize into:
 
 1. **Claim and scope:** control ID, service, data classes, environment, region, build.
-2. **Crypto inventory:** algorithms, protocols, keys/certificates, owners và dependencies.
+2. **Crypto inventory:** algorithms, protocols, keys/certificates, owners, dependencies.
 3. **Design:** architecture, threat model, key hierarchy, trust boundaries.
 4. **Configuration:** TLS/KMS/storage/IAM settings, policy versions.
-5. **Implementation:** source review, dependency versions, secure coding findings.
-6. **Deployment:** artifact digest, IaC revision, runtime mapping.
-7. **Verification:** positive/negative/failure tests và independent assessment.
-8. **Operations:** key rotation, access review, expiry, revocation, audit logs.
-9. **Exceptions:** legacy algorithms, provider limitations, approved risk decisions.
-10. **Conclusion:** evidence coverage, limitations, residual risk và next review trigger.
+5. **Implementation:** source reviews, dependency versions, secure coding findings.
+6. **Deployment:** artifact digests, IaC revisions, runtime mappings.
+7. **Verification:** positive/negative/failure tests and independent assessments.
+8. **Operations:** key rotations, access reviews, expiries, revocations, audit logs.
+9. **Exceptions:** legacy algorithms, provider limits, approved risk decisions.
+10. **Conclusion:** evidence coverage, limitations, residual risk, next review triggers.
 
-Metadata nên có Evidence ID, claim/control ID, system/build, environment/region, crypto object, policy version, method, collected-at UTC, collector/source, result, scope, limitations, integrity/provenance và reviewer/owner.
+Metadata should include Evidence ID, claim/control ID, system/build, environment/region, crypto object, policy version, method, collected-at UTC, collector/source, outcome, scope, limitations, integrity/provenance, and reviewer/owner.
 
-Evidence có thể chứa key IDs, certificate metadata, architecture, IAM principal names hoặc cấu hình nhạy cảm. Dùng kho có access control; không đưa private key/secret/plaintext vào artifact; che thông tin không cần; bảo vệ integrity/provenance; đặt retention cho evidence; ghi rõ bản gốc, bản trích hay bản đã redact.
+Evidence can hold sensitive key IDs, certificate metadata, architectures, IAM principal names, or configurations. Store in access-controlled repositories; never put private keys/secrets/plaintext into artifacts; redact unneeded details; protect integrity/provenance; enforce evidence retention; and distinguish originals, extracts, and redacted copies.
 
-## 24. Mẫu YAML: cryptographic control evidence
+## 24. Sample YAML: Cryptographic Control Evidence
 
-Mẫu sau chỉ phục vụ học tập và thiết kế evidence record. Placeholder không phải cấu hình đã được đánh giá.
+The sample below serves strictly for learning and designing evidence records. Placeholders are not evaluated configs.
 
 ```yaml
 cryptographic_assurance:
@@ -645,230 +645,230 @@ cryptographic_assurance:
       - "Key compromise, rotation failure or certificate incident"
 ```
 
-Các trường key reference, certificate ID và artifact là **định danh hoặc đường dẫn kiểm soát**, không phải nơi chép secret value. Không lưu key material trong Git, Markdown, ticket hoặc evidence manifest thông thường.
+Key reference, certificate ID, and artifact fields are **identifiers or controlled paths**, never places to paste secret values. Never commit key material into Git, Markdown, tickets, or standard evidence manifests.
 
-## 25. Risk–control–evidence matrix
+## 25. Risk–Control–Evidence Matrix
 
-| Risk | Control objective | Control | Evidence |
+| Risk | Control Objective | Control | Evidence |
 | --- | --- | --- | --- |
-| R-CR-01: nghe lén dữ liệu API | Bảo vệ dữ liệu trên đường truyền | TLS policy, hostname validation | Handshake/config, wrong-cert tests |
-| R-CR-02: plaintext ở storage | Bảo vệ data at rest theo scope | DB/object/backup encryption | Runtime metadata, KMS key reference, access policy |
-| R-CR-03: key lộ trong source | Không lưu secret trong code/artifact | KMS/secret provider, secret scanning | Repo/image scan, runtime identity |
-| R-CR-04: decrypt trái quyền | Chỉ workload được phép dùng key | KMS IAM/key policy, least privilege | Policy review, unauthorized principal test, audit |
-| R-CR-05: ciphertext bị sửa | Phát hiện tampering | AEAD hoặc integrity mechanism phù hợp | Bit-flip/AAD mismatch tests |
-| R-CR-06: cert hết hạn | Duy trì xác thực peer | Inventory, renewal, monitoring | Expiry alerts, renewal test, live endpoint checks |
-| R-CR-07: old key vẫn dùng sau rotation | Chuyển đổi và retire đúng | Key rotation/re-encryption plan | Key version mapping, decrypt/rewrap test |
-| R-CR-08: signing key bị compromise | Ngăn chữ ký giả tiếp tục được tin | Revocation/trust update | Wrong-key/revoked-key verification tests |
-| R-CR-09: backup không thể giải mã khi DR | Duy trì khả năng phục hồi có kiểm soát | Backup key lifecycle, restore procedure | Restore exercise, key access audit |
-| R-CR-10: KMS outage gây fallback yếu | Không hạ cấp bảo mật khi lỗi | Failure policy, circuit breaker, retry | Fault tests, runtime logs |
-| R-CR-11: xóa khóa không xóa mọi bản sao | Crypto-erasure đúng phạm vi | Key dependency inventory, destruction process | Key lifecycle attestation, decryptability assessment |
-| R-CR-12: thuật toán cũ không được phát hiện | Crypto agility | Inventory, deprecation review, migration | Scan/report, approved exception, retest |
+| R-CR-01: API traffic eavesdropping | Protect data in transit | TLS policies, hostname validation | Handshakes/configs, wrong-cert tests |
+| R-CR-02: plaintext in storage | Protect data at rest per scope | DB/object/backup encryption | Runtime metadata, KMS key refs, access policies |
+| R-CR-03: keys leaked in source | Keep secrets out of code/artifacts | KMS/secret providers, secret scanning | Repo/image scans, runtime identities |
+| R-CR-04: unauthorized decrypt | Only authorized workloads use keys | KMS IAM/key policies, least privilege | Policy reviews, unauthorized principal tests, audits |
+| R-CR-05: tampered ciphertext | Detect modification | AEAD or proper integrity mechanisms | Bit-flip/AAD mismatch tests |
+| R-CR-06: expired certs | Maintain peer authentication | Inventory, renewals, monitoring | Expiry alerts, renewal tests, live endpoint checks |
+| R-CR-07: old keys used post-rotation | Clean transitions and retirements | Key rotation/re-encryption plans | Key version maps, decrypt/rewrap tests |
+| R-CR-08: signing key compromised | Stop forged signatures being trusted | Revocation/trust updates | Wrong-key/revoked-key verification tests |
+| R-CR-09: backups undecryptable in DR | Maintain controlled recoverability | Backup key lifecycles, restore procedures | Restore drills, key access audits |
+| R-CR-10: KMS outage triggers weak fallback | Prevent security downgrades on errors | Failure policies, circuit breakers, retries | Fault tests, runtime logs |
+| R-CR-11: deleting keys leaves copies | Scoped crypto-erasure | Key dependency inventories, destruction workflows | Key lifecycle attestations, decryptability checks |
+| R-CR-12: undetected legacy algorithms | Crypto agility | Inventories, deprecation reviews, migrations | Scans/reports, approved exceptions, retests |
 
-Một KMS key có thể bảo vệ nhiều data classes; một data class có thể được bảo vệ ở TLS, application encryption, database encryption và backup. Giữ canonical key/control IDs và mapping nhiều–nhiều; không suy diễn evidence của một flow áp dụng cho mọi flow.
+One KMS key can protect multiple data classes; one data class can span TLS, application encryption, database encryption, and backups. Maintain canonical key/control IDs and many-to-many mappings—never extrapolate one flow's evidence across all flows.
 
-## 26. Case study: Cryptographic assurance cho nền tảng chuyển tiền
+## 26. Case Study: Cryptographic Assurance for a Money Transfer Platform
 
-### 26.1. Kiến trúc giả định
+### 26.1. Hypothetical Architecture
 
-- Mobile/web client kết nối API Gateway.
-- Transfer API viết bằng Java/Spring Boot.
-- PostgreSQL lưu tài khoản, giao dịch và lịch chuyển.
-- Broker và payment worker xử lý giao dịch bất đồng bộ.
-- KMS quản lý KEK; ứng dụng dùng DEK cho một số field nhạy cảm.
-- Object storage giữ file export và backup.
-- SIEM lưu security events; payment provider là hệ thống ngoài.
-- CI/CD quản lý artifact và triển khai.
+- Mobile/web clients connect to an API Gateway.
+- Transfer API runs on Java/Spring Boot.
+- PostgreSQL stores accounts, transactions, and transfer schedules.
+- Brokers and payment workers process transactions asynchronously.
+- KMS manages KEKs; the app uses DEKs for selected sensitive fields.
+- Object storage holds export files and backups.
+- SIEM stores security events; payment provider is external.
+- CI/CD manages artifacts and deployments.
 
-### 26.2. Mục tiêu bảo vệ
+### 26.2. Protection Objectives
 
-1. **Confidentiality in transit:** dữ liệu không bị đọc khi truyền qua trust boundaries được xác định.
-2. **Confidentiality at rest:** bản lưu thuộc scope được mã hóa theo policy.
-3. **Integrity/authenticity:** ciphertext, message và artifact được kiểm tra trước khi sử dụng.
-4. **Key protection:** chỉ principal được ủy quyền mới có thể dùng key theo purpose.
-5. **Availability/recoverability:** hệ thống có thể phục hồi dữ liệu hợp lệ mà không làm lộ khóa.
-6. **Lifecycle:** rotation, revocation, backup và destruction được quản trị.
-7. **Evidence:** claim có test/runtime evidence đúng build, region và kỳ.
+1. **Confidentiality in transit:** data unreadable across defined trust boundaries.
+2. **Confidentiality at rest:** in-scope stores encrypted per policy.
+3. **Integrity/authenticity:** ciphertexts, messages, and artifacts verified before use.
+4. **Key protection:** only authorized principals use keys per purpose.
+5. **Availability/recoverability:** valid data recovers cleanly without exposing keys.
+6. **Lifecycle:** rotation, revocation, backups, and destruction governed.
+7. **Evidence:** claims backed by build-, region-, and period-specific tests/runtime evidence.
 
-### 26.3. Evidence plan
+### 26.3. Evidence Plan
 
 | Control | Verification | Artifact |
 | --- | --- | --- |
-| Edge TLS | Scan handshake, invalid cert, hostname | Endpoint test + listener config |
-| Internal mTLS/TLS | Service-to-service test và trust config | Mesh/gateway policy + runtime events |
-| DB encryption | Instance/storage metadata và key mapping | Cloud config export + KMS policy |
-| Field AEAD | Tamper, wrong AAD, wrong key | Integration test report + code review |
-| KMS access | Allowed/denied principals | Key policy + audit logs |
-| Worker identity | Giả mạo service và gọi ngoài scope | Workload IAM/mTLS tests |
-| Key rotation | KEK rewrap và old/new key verification | Rotation run report + record coverage |
-| Backup recovery | Restore với key version cần thiết | DR test và access audit |
-| Signing | Artifact sửa đổi hoặc wrong signing key | Signature verification tests |
-| Incident readiness | Disable/revoke key và phản ứng | Tabletop/runbook + evidence |
+| Edge TLS | Scan handshakes, invalid certs, hostnames | Endpoint tests + listener configs |
+| Internal mTLS/TLS | Service-to-service tests and trust configs | Mesh/gateway policies + runtime events |
+| DB encryption | Instance/storage metadata and key mappings | Cloud config exports + KMS policies |
+| Field AEAD | Tamper, wrong AAD, wrong key | Integration test reports + code reviews |
+| KMS access | Allowed/denied principals | Key policies + audit logs |
+| Worker identity | Service impersonation and out-of-scope calls | Workload IAM/mTLS tests |
+| Key rotation | KEK rewraps and old/new key verification | Rotation run reports + record coverage |
+| Backup recovery | Restores using needed key versions | DR tests and access audits |
+| Signing | Altered artifacts or wrong signing keys | Signature verification tests |
+| Incident readiness | Key disable/revoke drills and responses | Tabletops/runbooks + evidence |
 
-### 26.4. Finding giả định: TLS đúng ở edge nhưng plaintext ở internal hop
+### 26.4. Hypothetical Finding: TLS Valid at Edge Yet Plaintext on Internal Hop
 
-Test cho thấy mobile → gateway dùng TLS, nhưng gateway → Transfer API chạy HTTP trên network nội bộ. Tổ chức từng ghi “all application traffic encrypted in transit”.
+Testing reveals mobile → gateway uses TLS, yet gateway → Transfer API runs HTTP over an internal network. The organization previously reported "all application traffic encrypted in transit."
 
-- **Finding:** claim rộng hơn phạm vi bằng chứng.
-- **Risk:** attacker đã có foothold trong network có thể quan sát dữ liệu giữa gateway và API.
-- **Root cause:** trust boundary nội bộ được coi là an toàn mà không có assessment/evidence.
-- **Treatment:** bật TLS/mTLS theo architecture, xác minh service identity và trust roots; nếu có exception cần risk treatment.
-- **Retest:** kiểm tra đúng hop, cert invalid tests và service-to-service authentication.
-- **Evidence:** config revision, deployed build, handshake report và negative tests.
-- **Conclusion:** claim cũ không được hỗ trợ; chỉ công bố phạm vi đã retest.
+- **Finding:** claim exceeds evidence scope.
+- **Risk:** attackers with a network foothold can observe traffic between gateway and API.
+- **Root cause:** internal trust boundaries assumed safe without assessment/evidence.
+- **Treatment:** enable TLS/mTLS per architecture, verify service identities and trust roots; any exception requires formal risk treatment.
+- **Retest:** verify exact hop, invalid-cert tests, and service-to-service authentication.
+- **Evidence:** config revisions, deployed builds, handshake reports, and negative tests.
+- **Conclusion:** prior claim unsupported; publish only retested scope.
 
-### 26.5. Finding giả định: KMS rotate nhưng ciphertext cũ vẫn dùng key cũ
+### 26.5. Hypothetical Finding: KMS Rotated Yet Old Ciphertexts Keep Old Key
 
-Dashboard cho thấy automatic rotation bật, nhưng metadata record cho biết nhiều DEK còn wrapped bằng version cũ.
+Dashboards show automatic rotation enabled, yet record metadata indicates numerous DEKs remain wrapped under old versions.
 
-- **Finding:** rotation của KEK chưa đồng nghĩa toàn bộ data key đã rewrap.
-- **Risk:** nếu key version cũ bị compromise, dữ liệu phụ thuộc có thể bị ảnh hưởng.
-- **Treatment:** inventory wrapped DEKs, rewrap theo policy, kiểm tra backup/replicas và giữ old key tới khi dependencies được xử lý.
-- **Retest:** giải mã records cũ/mới theo version đúng, kiểm tra old key usage và coverage.
-- **Evidence:** mapping key versions, job report, decrypt tests, audit.
-- **Conclusion:** báo riêng “new encryptions use current key” và “legacy wrapped keys pending”; không gộp thành “all keys rotated”.
+- **Finding:** KEK rotation did not automatically rewrap all data keys.
+- **Risk:** if the old key version is compromised, dependent data faces exposure.
+- **Treatment:** inventory wrapped DEKs, rewrap per policy, verify backups/replicas, and retain old keys until dependencies resolve.
+- **Retest:** decrypt old/new records under matching versions; check old key usage and coverage.
+- **Evidence:** key version maps, job reports, decrypt tests, audits.
+- **Conclusion:** report separately "new encryptions use current key" and "legacy wrapped keys pending"—never merge into "all keys rotated."
 
-### 26.6. Quyết định release
+### 26.6. Release Decision
 
-Nếu TLS, KMS và AEAD tests pass nhưng **backup restore chưa kiểm thử**, kết luận không phải “cryptography fully assured”. Báo cáo cần ghi controls đã verified, backup/restore chưa assessed, owner/thời hạn DR test, release gate hoặc exception và điều kiện retest trước khi công bố claim rộng hơn.
+If TLS, KMS, and AEAD tests pass yet **backup restores remain untested**, the conclusion is not "cryptography fully assured." Reports must note verified controls, unassessed backup/restore, DR test owner/deadline, release gates or exceptions, and retest criteria ahead of broader claims.
 
-## 27. Bằng chứng vận hành định kỳ và metrics
+## 27. Periodic Operational Evidence and Metrics
 
-Một control được cấu hình đúng tại ngày triển khai có thể suy giảm do drift, key access change hoặc certificate expiry.
+A control configured cleanly on launch day can degrade via drift, key access edits, or certificate expiration.
 
-Các hoạt động định kỳ:
+Periodic activities:
 
-- Kiểm tra inventory và key/cert owners.
-- Review principals và KMS permissions.
-- Kiểm tra certificate expiry/renewal và TLS policy.
-- Theo dõi failed decrypt/sign/verify và bất thường KMS calls.
-- Kiểm tra rotation coverage và old-key dependencies.
-- Rà soát deprecated algorithms/protocols.
-- Đối chiếu storage/backup encryption state với baseline.
-- Kiểm tra log redaction và plaintext exposure.
-- Thực hiện recovery/restore tests theo kế hoạch.
-- Review exceptions, compensating controls và expiry.
-- Kiểm tra vendor evidence theo đúng kỳ và scope.
+- Verify inventories and key/cert owners.
+- Review principals and KMS permissions.
+- Check certificate expiry/renewals and TLS policies.
+- Monitor failed decrypt/sign/verify calls and KMS call anomalies.
+- Verify rotation coverage and old-key dependencies.
+- Audit deprecated algorithms/protocols.
+- Reconcile storage/backup encryption states against baselines.
+- Verify log redaction and plaintext exposure.
+- Execute planned recovery/restore tests.
+- Review exceptions, compensating controls, and expiries.
+- Review vendor evidence per exact period and scope.
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| Tỷ lệ data flows có crypto inventory và owner | Độ phủ inventory | Không chứng minh cấu hình đúng |
-| Tỷ lệ endpoints pass TLS baseline | Độ phủ kiểm tra transport | Cần tính internal hops và client validation |
-| Tỷ lệ stores có encryption metadata được xác minh | Độ phủ at-rest | Không chứng minh plaintext copies không tồn tại |
-| Tỷ lệ keys có owner/purpose/access review | Quản trị khóa | Có metadata không đồng nghĩa quyền chặt |
-| Keys/algorithms deprecated | Crypto agility backlog | Cần phân tích exposure và migration |
-| Rotation coverage theo key version/dependency | Theo dõi chuyển đổi | Auto-rotation không đồng nghĩa re-encryption |
-| Số principal có decrypt/sign quyền rộng | Nhận diện blast radius | Phải xét IAM conditions và actual use |
-| Certificate sắp hết hạn/quá hạn | Rủi ro outage/trust | Cần đánh giá renewal và endpoint thực tế |
-| Failed integrity/decrypt events | Phát hiện lỗi/tampering | Có thể gồm lỗi vận hành; cần triage |
-| Evidence freshness | Bằng chứng còn áp dụng cho build/config? | Mới không đồng nghĩa đủ |
-| Backup restore test coverage | Khả năng phục hồi crypto | Một lần test không bao phủ mọi region/data class |
-| Open exceptions/old-key dependencies | Rủi ro còn tồn tại | Không được ẩn ngoại lệ chưa hết hạn |
+| % of data flows with crypto inventories and owners | Inventory coverage | Does not prove proper configuration |
+| % of endpoints passing TLS baseline | Transport check coverage | Must include internal hops and client validation |
+| % of stores with verified encryption metadata | At-rest coverage | Does not prove plaintext copies don't exist |
+| % of keys with owner/purpose/access reviews | Key governance | Metadata doesn't guarantee tight permissions |
+| Deprecated keys/algorithms | Crypto agility backlog | Must analyze exposure and migration |
+| Rotation coverage by key version/dependency | Transition tracking | Auto-rotation doesn't equal re-encryption |
+| Principals with broad decrypt/sign rights | Blast radius visibility | Account for IAM conditions and actual usage |
+| Expiring/overdue certificates | Outage/trust risk | Evaluate renewals and live endpoints |
+| Failed integrity/decrypt events | Error/tamper detection | Includes ops errors; triage required |
+| Evidence freshness | Does evidence match current build/config? | Freshness alone doesn't mean sufficient |
+| Backup restore test coverage | Crypto recoverability | One test doesn't cover all regions/data classes |
+| Open exceptions/old-key dependencies | Remaining risk | Never hide unexpired exceptions |
 
-Một tỷ lệ “100% storage encryption enabled” không cho biết **KMS key policy, app-level copies, logs, exports, backup hoặc plaintext access**. Dashboard cần hiển thị cả scope và các chiều evidence.
+A metric of "100% storage encryption enabled" reveals nothing about **KMS key policies, app-level copies, logs, exports, backups, or plaintext access**. Dashboards must display both scope and every evidence dimension.
 
-## 28. Vai trò, sai lầm thường gặp và checklist
+## 28. Roles, Common Mistakes, and Checklists
 
-### 28.1. Vai trò và trách nhiệm
+### 28.1. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data Owner** | Phân loại dữ liệu, mục đích, thời gian bảo vệ và yêu cầu confidentiality/integrity |
-| **Crypto/Security Architect** | Crypto baseline, protocol/key architecture, algorithm lifecycle và threat model |
-| **KMS/HSM Owner** | Key creation, policy, lifecycle, audit và provider coordination |
-| **Platform/SRE** | TLS, certificates, storage encryption, backup, runtime configuration và monitoring |
-| **Application Engineering** | Sử dụng thư viện an toàn, key references, AEAD/signature logic và không lộ plaintext |
-| **IAM Team** | Principal/role lifecycle và separation of duties |
-| **QA/AppSec/Assessor** | Positive/negative/failure tests, evidence review và limitations |
-| **Risk Owner** | Quyết định treatment/acceptance của residual risk |
-| **Vendor/Contract Owner** | Shared responsibilities, provider evidence và remediation |
-| **Internal Audit** | Kiểm tra độc lập theo phạm vi được giao |
+| **Data Owner** | Classifies data, defines purposes, protection lifetimes, and confidentiality/integrity needs |
+| **Crypto/Security Architect** | Crypto baselines, protocol/key architectures, algorithm lifecycles, threat models |
+| **KMS/HSM Owner** | Key creation, policies, lifecycles, audits, provider coordination |
+| **Platform/SRE** | TLS, certificates, storage encryption, backups, runtime configs, monitoring |
+| **Application Engineering** | Safe libraries, key references, AEAD/signature logic, zero plaintext leaks |
+| **IAM Team** | Principal/role lifecycles and separation of duties |
+| **QA/AppSec/Assessor** | Positive/negative/failure tests, evidence reviews, limitations |
+| **Risk Owner** | Decides treatment/acceptance of residual risks |
+| **Vendor/Contract Owner** | Shared responsibilities, provider evidence, remediation |
+| **Internal Audit** | Independent checks within assigned scope |
 
-Người có quyền vận hành KMS không mặc nhiên có quyền đọc dữ liệu nghiệp vụ; người viết code crypto cũng không tự phê duyệt ngoại lệ cho chính implementation của mình.
+Someone operating KMS does not implicitly hold rights to read business data; developers writing crypto code must never self-approve exceptions for their own implementations.
 
-### 28.2. Những sai lầm thường gặp
+### 28.2. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| “Có AES” là coi đạt encryption | Bỏ qua mode, key, nonce, integrity và storage | Review design/implementation/lifecycle |
-| “HTTPS” là coi end-to-end encrypted | Bỏ qua TLS termination và internal hops | Map từng trust boundary |
-| “KMS có mặt” là coi key an toàn | Policy có thể quá rộng hoặc service không đúng key | Review principal/action/resource và runtime audit |
-| “Auto rotation enabled” là mọi data đã đổi key | Ciphertext/DEK cũ vẫn phụ thuộc key cũ | Kiểm tra key version và rewrap/re-encryption |
-| Lưu key cạnh ciphertext | Attacker lấy cả dữ liệu và khóa | Key separation và KMS/HSM |
-| Dùng ECB hoặc tự thiết kế crypto | Rủi ro pattern leakage/misuse | Dùng AEAD và thư viện được duy trì |
-| Tái sử dụng nonce sai cách | Có thể phá confidentiality/integrity | Nonce strategy có review và test |
-| Tắt certificate validation để fix lỗi | Mất xác thực peer | Sửa trust/hostname/cert lifecycle |
-| Coi hash là chữ ký | Không chứng minh nguồn gốc | Chọn MAC/signature và quản lý key |
-| Coi ký là mã hóa | Dữ liệu vẫn công khai | Kết hợp confidentiality control riêng |
-| Ghi secret vào logs/evidence | Tạo đường lộ khóa mới | Redaction, metadata references và access control |
-| Chỉ dùng screenshot console | Thiếu provenance, scope và runtime mapping | Config export, deployment, tests và logs |
-| Chứng nhận module = toàn hệ thống đạt | Bỏ qua operational mode và app integration | Kiểm tra scope/validated config/shared responsibility |
-| Không thử wrong key/AAD/tampering | Không biết integrity được thực thi | Negative tests có chủ đích |
-| Bỏ qua backup và restore | Có thể mất khả năng phục hồi hoặc tái lộ dữ liệu | Restore exercises và key dependency inventory |
-| Disable key là coi đã destroy | Key có thể bật lại hoặc còn backup | Phân biệt key states và semantics |
-| Rotation làm mất dữ liệu cũ | Không có plan giải mã/migration | Versioned key mapping và rollback/recovery |
-| Không quản lý legacy algorithm | Crypto debt tích lũy | Inventory, exception expiry và crypto agility |
-| Tin provider report chung | Không đúng region/key/tenant | Kiểm tra scope và customer responsibilities |
-| Không gắn evidence với build | Test cũ bị suy rộng cho release mới | Build/config/version provenance |
+| "Has AES" equals encryption passed | Ignores modes, keys, nonces, integrity, and storage | Review design/implementation/lifecycle |
+| "HTTPS" equals end-to-end encrypted | Misses TLS termination and internal hops | Map every trust boundary |
+| "KMS present" equals safe keys | Policies may be overbroad or services pick wrong keys | Review principals/actions/resources and runtime audits |
+| "Auto rotation enabled" equals all data rekeyed | Legacy ciphertexts/DEKs keep relying on old keys | Inspect key versions and rewrap/re-encryption |
+| Storing keys beside ciphertext | Attackers steal data and keys together | Key separation and KMS/HSM |
+| Using ECB or custom crypto | Risks pattern leakage/misuse | Use AEAD and maintained libraries |
+| Reusing nonces improperly | Can break confidentiality/integrity | Reviewed and tested nonce strategies |
+| Disabling cert checks to fix errors | Destroys peer authentication | Fix trust/hostnames/cert lifecycles |
+| Treating hashes as signatures | Proves zero origin | Pick MACs/signatures and manage keys |
+| Treating signing as encryption | Content stays public | Pair with separate confidentiality controls |
+| Logging secrets in logs/evidence | Opens new key-leak paths | Redaction, metadata references, access controls |
+| Relying solely on console screenshots | Lacks provenance, scope, runtime mappings | Config exports, deployments, tests, logs |
+| Module cert = full system passes | Misses operational modes and app integrations | Check scope/validated configs/shared duties |
+| Skipping wrong-key/AAD/tamper tests | Unknown if integrity is actually enforced | Intentional negative tests |
+| Skipping backups and restores | Risk losing recovery or re-exposing data | Restore drills and key dependency inventories |
+| Treating Disable as Destroy | Keys can re-enable or linger in backups | Distinguish key states and semantics |
+| Rotation breaks legacy data reads | Missing decryption/migration plans | Versioned key maps and rollback/recovery |
+| Ignoring legacy algorithms | Accumulates crypto debt | Inventories, exception expiries, crypto agility |
+| Trusting generic provider reports | Misses exact region/key/tenant | Inspect scope and customer responsibilities |
+| Failing to tie evidence to builds | Old tests misapplied to new releases | Build/config/version provenance |
 
-### 28.3. Checklist đánh giá bằng chứng cryptography
+### 28.3. Cryptographic Evidence Assessment Checklist
 
-- [ ] Có crypto inventory đầy đủ theo data class, data flow, key, certificate, protocol và owner?
-- [ ] Mỗi claim có scope, objective, threat model và tiêu chí được duyệt?
-- [ ] Algorithm/mode/parameters nằm trong baseline có phiên bản?
-- [ ] TLS được kiểm tra ở mọi trust boundary quan trọng, gồm internal hops?
-- [ ] Client kiểm tra hostname, chain, validity và trust đúng policy?
-- [ ] Encryption at rest bao phủ database, object store, snapshots và backup trong scope?
-- [ ] Plaintext copies trong logs, cache, export, queue và analytics được xem xét?
-- [ ] Key hierarchy, DEK/KEK và KMS/HSM responsibilities rõ?
-- [ ] Key policies giới hạn principal, purpose và actions?
-- [ ] Không có raw key/private key/seed trong source, image, logs hoặc evidence?
-- [ ] Nonce/IV, AAD, tag và error handling được thiết kế/test đúng?
-- [ ] Signature/MAC/hash được dùng đúng mục tiêu và trust model?
-- [ ] Certificate/key lifecycle có inventory, renewal, rotation, revocation và owner?
-- [ ] Rotation evidence phân biệt key version change, rewrap và re-encryption?
-- [ ] Old-key dependencies và backup/recovery được kiểm kê?
-- [ ] Có negative tests cho tamper, wrong key, wrong AAD, invalid cert, wrong issuer/audience và unauthorized KMS use?
-- [ ] Có failure tests cho KMS outage, rotation partial, clock skew và provider dependency?
-- [ ] Crypto-erasure claim có key/data-copy dependency evidence?
-- [ ] Provider assurance report đúng scope, version, region, period và shared responsibilities?
-- [ ] Evidence có provenance, integrity, freshness, completeness, confidentiality và limitations?
-- [ ] Findings/exceptions có owner, deadline, retest và residual-risk decision?
-- [ ] Crypto inventory và evidence được cập nhật khi thêm data flow, key, service hoặc vendor?
+- [ ] Complete crypto inventory mapped by data class, data flow, key, certificate, protocol, and owner?
+- [ ] Every claim has approved scope, objective, threat model, and criteria?
+- [ ] Algorithms/modes/parameters align with a versioned baseline?
+- [ ] TLS checked across all critical trust boundaries, including internal hops?
+- [ ] Clients enforce hostname, chain, validity, and policy-compliant trust?
+- [ ] Encryption at rest covers in-scope databases, object stores, snapshots, and backups?
+- [ ] Plaintext copies in logs, caches, exports, queues, and analytics examined?
+- [ ] Key hierarchy, DEKs/KEKs, and KMS/HSM responsibilities clear?
+- [ ] Key policies constrain principals, purposes, and actions?
+- [ ] Zero raw keys/private keys/seeds in source, images, logs, or evidence?
+- [ ] Nonces/IVs, AAD, tags, and error handling properly designed/tested?
+- [ ] Signatures/MACs/hashes applied accurately to intended purposes and trust models?
+- [ ] Certificate/key lifecycles include inventories, renewals, rotations, revocations, and owners?
+- [ ] Rotation evidence distinguishes key version swaps, rewraps, and re-encryption?
+- [ ] Legacy-key dependencies and backups/recovery inventoried?
+- [ ] Negative tests cover tampering, wrong keys, wrong AAD, invalid certs, wrong issuers/audiences, and unauthorized KMS calls?
+- [ ] Failure tests cover KMS outages, partial rotations, clock skew, and provider dependencies?
+- [ ] Crypto-erasure claims backed by key/data-copy dependency evidence?
+- [ ] Provider assurance reports match exact scope, versions, regions, periods, and shared responsibilities?
+- [ ] Evidence maintains provenance, integrity, freshness, completeness, confidentiality, and limitations?
+- [ ] Findings/exceptions carry owners, deadlines, retests, and residual-risk decisions?
+- [ ] Crypto inventories and evidence update whenever data flows, keys, services, or vendors change?
 
-Checklist là công cụ assurance, không thay thế baseline mật mã, tiêu chuẩn áp dụng hoặc đánh giá chuyên môn cho môi trường cụ thể.
+Checklists are assurance tools—not substitutes for cryptographic baselines, applicable standards, or expert environment-specific reviews.
 
-## 29. Bài tập vận dụng
+## 29. Applied Exercises
 
-**Bài 1 — Claim và evidence.** Một nhóm tuyên bố “mọi dữ liệu khách hàng đều được mã hóa”. Hãy xác định claim cần làm rõ, data flows cần inventory và evidence để kiểm tra database, log, cache, export, broker, analytics và backup.
+**Exercise 1 — Claims and evidence.** A team states "all customer data is encrypted." Define the exact claim to clarify, data flows to inventory, and evidence required across databases, logs, caches, exports, brokers, analytics, and backups.
 
-**Bài 2 — TLS boundary.** Browser → gateway dùng HTTPS nhưng gateway → Spring Boot chạy HTTP. Viết finding, risk, remediation, negative tests và giới hạn của claim sau khắc phục.
+**Exercise 2 — TLS boundaries.** Browser → gateway runs HTTPS while gateway → Spring Boot runs HTTP. Write the finding, risk, remediation, negative tests, and post-remediation claim boundaries.
 
-**Bài 3 — KMS policy.** Một KMS key cho phép toàn bộ workload trong account decrypt. Phân tích blast radius, least privilege, principal review và test chứng minh workload không liên quan bị từ chối.
+**Exercise 3 — KMS policies.** One KMS key grants every workload in the account decrypt rights. Analyze blast radius, least privilege, principal reviews, and tests proving unrelated workloads are denied.
 
-**Bài 4 — Envelope encryption.** Thiết kế key hierarchy DEK/KEK cho field nhạy cảm; nêu AAD, metadata, rotation và evidence mà không ghi plaintext key.
+**Exercise 4 — Envelope encryption.** Design a DEK/KEK key hierarchy for sensitive fields; specify AAD, metadata, rotation, and evidence without recording plaintext keys.
 
-**Bài 5 — Nonce reuse.** Review một implementation AES-GCM dùng nonce cố định. Giải thích rủi ro và thiết kế test/nonce management strategy theo library và usage model.
+**Exercise 5 — Nonce reuse.** Review an AES-GCM implementation using a static nonce. Explain risks and design tests/nonce management aligned with libraries and usage patterns.
 
-**Bài 6 — Rotation.** KMS báo automatic rotation hoàn tất nhưng 30% records vẫn tham chiếu key version cũ. Viết assurance report phân biệt new encryption, rewrap, re-encryption và old-key dependencies.
+**Exercise 6 — Rotation.** KMS reports auto-rotation completed, yet 30% of records reference old key versions. Write an assurance report distinguishing new encryptions, rewraps, re-encryption, and legacy-key dependencies.
 
-**Bài 7 — Certificate lifecycle.** Một service certificate hết hạn nhưng monitoring không cảnh báo. Thiết kế inventory, expiry alert, renewal test, wrong-hostname test và evidence.
+**Exercise 7 — Certificate lifecycle.** A service certificate expires without monitoring alerts. Design inventory, expiry alerts, renewal tests, wrong-hostname tests, and evidence.
 
-**Bài 8 — Hash hay signature.** Một team lưu SHA-256 cạnh file và gọi đó là bằng chứng nguồn gốc. Hãy chỉ ra hạn chế và đề xuất cơ chế integrity/authenticity phù hợp.
+**Exercise 8 — Hash vs. signature.** A team stores a SHA-256 hash beside a file and calls it proof of origin. Point out limitations and propose fitting integrity/authenticity mechanisms.
 
-**Bài 9 — Key compromise.** Private signing key của service bị nghi lộ. Lập response plan cho revoke/trust update, signed artifacts/tokens, evidence, consumer migration và residual risk.
+**Exercise 9 — Key compromise.** A service's private signing key is suspected leaked. Create a response plan covering revocation/trust updates, signed artifacts/tokens, evidence, consumer migration, and residual risk.
 
-**Bài 10 — Backup restore.** Database restore từ snapshot cũ cần key đã bị disable. Xác định các quyết định về key retention, access, recovery, risk và tests trước khi production restore.
+**Exercise 10 — Backup restore.** Restoring a database from an old snapshot requires a disabled key. Define decisions on key retention, access, recovery, risk, and pre-production restore tests.
 
-**Bài 11 — Cryptographic erasure.** Tổ chức destroy một KEK nhưng có escrow/backup copy. Đánh giá claim erasure, key dependency graph và evidence cần bổ sung.
+**Exercise 11 — Cryptographic erasure.** An organization destroys a KEK while escrow/backup copies remain. Assess the erasure claim, key dependency graph, and missing evidence.
 
-**Bài 12 — Assurance package.** Tạo YAML evidence record cho TLS, DB encryption, application AEAD và KMS; ghi rõ scope, build, policy version, result, limitations và risk owner.
+**Exercise 12 — Assurance package.** Create a YAML evidence record spanning TLS, DB encryption, application AEAD, and KMS; state scope, builds, policy versions, outcomes, limitations, and risk owners.
 
-**Bài 13 — Validated module.** Một nhà cung cấp gửi chứng nhận module mật mã. Lập danh sách kiểm tra version, operational mode, algorithm scope, deployment configuration và customer responsibilities trước khi sử dụng làm evidence.
+**Exercise 13 — Validated modules.** A vendor provides a cryptographic module certificate. List checks for versions, operational modes, algorithm scope, deployment configs, and customer duties before accepting it as evidence.
 
-**Bài 14 — Crypto agility.** Một thuật toán/protocol được đưa vào danh sách deprecation theo baseline mới. Thiết kế inventory query, prioritization, migration, exception expiry và regression tests.
+**Exercise 14 — Crypto agility.** An algorithm/protocol is deprecated in a new baseline. Design inventory queries, prioritization, migrations, exception expiries, and regression tests.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Bằng chứng cryptography** phải chứng minh được mối liên hệ giữa **mục tiêu bảo mật, dữ liệu và trust boundaries, thuật toán/giao thức, implementation, key/certificate lifecycle, quyền sử dụng khóa và hành vi vận hành**. Một cấu hình encryption, một thư viện crypto, một chứng nhận của nhà cung cấp hoặc một test encrypt/decrypt đơn lẻ chỉ hỗ trợ một phần claim; chúng không tự chứng minh mọi bản sao dữ liệu được bảo vệ hay mọi principal sử dụng khóa đúng quyền.
+**Cryptographic evidence** must prove the links connecting **security objectives, data and trust boundaries, algorithms/protocols, implementations, key/certificate lifecycles, key usage rights, and operational behavior**. An isolated encryption setting, crypto library, vendor certificate, or single encrypt/decrypt test supports only a fraction of a claim; none proves all data copies are shielded or all principals invoke keys within bounds.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, kết luận đáng tin cần truy vết **risk → crypto requirement → control → inventory/config/build → positive/negative/failure tests → runtime and lifecycle evidence → limitations → residual risk and remediation**. Bằng chứng phải có nguồn gốc, toàn vẹn, đúng phạm vi và còn hiệu lực; đồng thời không được chứa chính bí mật mà nó cần bảo vệ. Khi key, protocol, data flow, provider hoặc môi trường thay đổi, crypto inventory và evidence phải được đánh giá lại để duy trì assurance liên tục.
+Within **SECURITY_SECURITY_ASSURANCE**, credible conclusions trace **risk → crypto requirement → control → inventory/config/build → positive/negative/failure tests → runtime and lifecycle evidence → limitations → residual risk and remediation**. Evidence must maintain provenance, integrity, exact scope, and freshness—never containing the very secrets it is meant to safeguard. Whenever keys, protocols, data flows, providers, or environments change, re-evaluate crypto inventories and evidence to sustain continuous assurance.

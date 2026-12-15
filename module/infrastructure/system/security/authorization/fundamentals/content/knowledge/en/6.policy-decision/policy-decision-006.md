@@ -1,147 +1,147 @@
-# Default decision — Quyết định mặc định trong phân quyền
+# Default Decision — Default Decisions in Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, hệ thống phải quyết định một **principal** có được thực hiện một **action** trên **resource** trong **context** hiện tại hay không. Bài **Default decision**, thuộc chương **Policy decision**, trả lời câu hỏi quan trọng: **Hệ thống phải làm gì nếu không tìm được quy tắc cho phép hoặc không đủ dữ liệu để đánh giá quyền?**
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the system must decide whether a **principal** is permitted to perform an **action** on a **resource** in the current **context**. The **Default decision** lesson, in the **Policy decision** chapter, answers a crucial question: **What must the system do if no granting rule is found or there is insufficient data to evaluate permissions?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `PERMIT`/`ALLOW`, `DENY`, `NOT_APPLICABLE` và `INDETERMINATE`, cũng như quyết định mặc định cuối cùng của hệ thống.
-2. Giải thích và áp dụng hai nguyên tắc **deny by default** và **fail closed** tại điểm thực thi phân quyền phía server.
-3. Thiết kế quy tắc kết hợp nhiều chính sách, xử lý quyền tường minh, role, thuộc tính ABAC, đối tượng và tenant mà không vô tình tạo đường cấp quyền mặc định.
-4. Đảm bảo mọi endpoint, tài nguyên và hành động nhạy cảm đều đi qua bước kiểm tra, bao gồm tác vụ nền, quyền cấp đối tượng và các API chỉ dành cho dịch vụ.
-5. Kiểm thử, audit và xử lý tình huống thiếu chính sách, dữ liệu không đáng tin, lỗi hệ thống quyết định quyền và cập nhật chính sách.
+1. Distinguish `PERMIT`/`ALLOW`, `DENY`, `NOT_APPLICABLE`, and `INDETERMINATE`, as well as the system's final default decision.
+2. Explain and apply the two principles **deny by default** and **fail closed** at server-side authorization enforcement points.
+3. Design rules combining multiple policies, handling explicit grants, roles, ABAC attributes, objects, and tenants without accidentally creating a default-allow path.
+4. Ensure every endpoint, resource, and sensitive action goes through checks, including background jobs, object-level permissions, and service-only APIs.
+5. Test, audit, and handle missing policies, untrusted data, decision-system failures, and policy updates.
 
-## 1. Default decision là gì?
+## 1. What Is a Default Decision?
 
-**Default decision** là kết quả hệ thống sử dụng khi không có điều kiện chính sách nào cho phép một yêu cầu, hoặc khi quá trình quyết định không tạo được một kết quả cho phép hợp lệ. Đối với những tài nguyên cần bảo vệ, lựa chọn an toàn thông thường là **mặc định từ chối** (*deny by default*).
+A **default decision** is the outcome a system uses when no policy condition permits a request, or when the decision process cannot produce a valid allow outcome. For resources requiring protection, the standard safe choice is **deny by default**.
 
-Ví dụ, tài liệu `doc-601` của tenant `team-a` chỉ được đọc bởi người có quyền `document.read` trong tenant đó. Người dùng `usr-42` đăng nhập và gửi yêu cầu:
+For example, document `doc-601` in tenant `team-a` may only be read by users holding the `document.read` permission in that tenant. User `usr-42` logs in and sends a request:
 
 ```http
 GET /api/tenants/team-a/documents/doc-601 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Server có thể xác thực `usr-42`, nhưng nếu không tìm được quyền đọc hợp lệ trên `doc-601`, quyết định cuối cùng phải là `DENY`. **Đã đăng nhập không phải là một quy tắc `ALLOW`.**
+The server may authenticate `usr-42`, yet if no valid read permission on `doc-601` is found, the final decision must be `DENY`. **Being logged in is not an `ALLOW` rule.**
 
 ```text
 authorize(principal, action, resource, context)
   -> ALLOW | DENY
 
-Không có bằng chứng ALLOW đáng tin cậy -> DENY
+No reliable ALLOW evidence -> DENY
 ```
 
-| Thành phần | Giá trị ví dụ | Vai trò trong quyết định |
+| Component | Example Value | Role in the Decision |
 | --- | --- | --- |
-| **Principal** | User `usr-42` | Chủ thể được xét quyền; xác thực danh tính trước khi sử dụng |
-| **Action** | `document.read` | Permission cụ thể được yêu cầu |
-| **Resource** | `doc-601` | Tài nguyên thực, có tenant, chủ sở hữu và trạng thái |
-| **Context** | Tenant `team-a`, thời điểm, chính sách hiện hành | Các điều kiện phải thỏa |
+| **Principal** | User `usr-42` | Subject being evaluated; identity verified before use |
+| **Action** | `document.read` | Specific permission requested |
+| **Resource** | `doc-601` | Actual resource, having tenant, owner, and state |
+| **Context** | Tenant `team-a`, timestamp, active policy | Conditions that must hold |
 
-**Tính chất mặc định từ chối** không phụ thuộc vào việc API dùng `GET`, `POST`, `PUT` hay `DELETE`: action cần được xác định theo ý nghĩa nghiệp vụ. Ví dụ `POST /documents/{id}/publish` phải kiểm tra `document.publish` ngay cả khi URL không chứa từ `admin` hoặc `write`.
+The **deny-by-default property** does not depend on whether the API uses `GET`, `POST`, `PUT`, or `DELETE`: actions must be identified by business meaning. For example, `POST /documents/{id}/publish` must check `document.publish` even when the URL contains neither `admin` nor `write`.
 
-## 2. Các kết quả trung gian cần phân biệt
+## 2. Intermediate Outcomes to Distinguish
 
-Một **Policy Decision Point (PDP)** có thể trả nhiều loại kết quả nội bộ. Bốn trạng thái dưới đây là một mô hình tư duy thường gặp; tên và cách biểu diễn cụ thể phụ thuộc hệ thống chính sách, không phải mọi thư viện đều trả nguyên văn bốn chuỗi này.
+A **Policy Decision Point (PDP)** may return several internal outcome types. The four states below form a common mental model; exact names and representations depend on the policy system, and not every library returns these exact four strings verbatim.
 
-| Kết quả | Ý nghĩa | Cách xử lý an toàn ở bước thực thi cuối |
+| Outcome | Meaning | Safe Handling at Final Enforcement |
 | --- | --- | --- |
-| **`PERMIT` / `ALLOW`** | Có chính sách áp dụng và xác nhận yêu cầu được phép | Chỉ thực thi khi kết quả cuối cùng hợp lệ và mọi điều kiện bắt buộc đã thỏa |
-| **`DENY`** | Có quy tắc từ chối tường minh hoặc bộ kết hợp đã quyết định từ chối | Không thực thi hành động |
-| **`NOT_APPLICABLE`** | Không có quy tắc đang xét nào khớp với yêu cầu | Mặc định từ chối nếu không có chính sách khác cho phép |
-| **`INDETERMINATE`** | Không thể đánh giá chắc chắn do thiếu dữ liệu tin cậy, lỗi parse, lỗi PIP/PDP hoặc lỗi hệ thống | **Fail closed**: không cấp quyền khi chưa có `PERMIT` hợp lệ |
+| **`PERMIT` / `ALLOW`** | An applicable policy confirms the request is permitted | Execute only when the final outcome is valid and all mandatory conditions hold |
+| **`DENY`** | An explicit deny rule or combiner decided refusal | Do not execute the action |
+| **`NOT_APPLICABLE`** | None of the evaluated rules matched the request | Deny by default if no other policy grants permission |
+| **`INDETERMINATE`** | Unable to evaluate reliably due to missing trusted data, parse error, PIP/PDP error, or system error | **Fail closed**: do not grant access without a valid `PERMIT` |
 
-Điểm quan trọng: **`NOT_APPLICABLE` không phải là `PERMIT`**. Một rule chỉ áp dụng cho `invoice.read` không cho phép `invoice.delete`; không thể vì “không tìm thấy rule cấm xóa” mà suy thành được xóa.
+Key point: **`NOT_APPLICABLE` is not `PERMIT`**. A rule applying only to `invoice.read` does not allow `invoice.delete`; you cannot infer deletion is allowed just because "no rule forbidding deletion was found".
 
-Tương tự, `INDETERMINATE` không đồng nghĩa với `DENY` tường minh trong nhật ký: hai trạng thái khác nhau về **nguyên nhân**, nhưng điểm thực thi phải chặn hành động nếu không có một kết quả cho phép hợp lệ.
+Similarly, `INDETERMINATE` is not synonymous with an explicit `DENY` in logs: the two states differ in **cause**, yet the enforcement point must block the action whenever there is no valid allow outcome.
 
-### 2.1. Deny by default và fail closed khác nhau ở đâu?
+### 2.1. How Do Deny by Default and Fail Closed Differ?
 
-- **Deny by default:** Khi mọi quy tắc đã được đánh giá hợp lệ nhưng không có quy tắc `ALLOW` áp dụng, quyết định cuối là `DENY`.
-- **Fail closed:** Khi không thể xác nhận an toàn một quyết định, chẳng hạn PDP hết thời gian chờ hoặc dữ liệu quyền không đọc được, hệ thống không được chuyển lỗi thành `ALLOW`.
+- **Deny by default:** When all rules have been validly evaluated yet no `ALLOW` rule applies, the final decision is `DENY`.
+- **Fail closed:** When a decision cannot be safely confirmed—such as a PDP timeout or unreadable permission data—the system must not turn the failure into `ALLOW`.
 
-Ví dụ: không có role nào cấp `document.delete` là trường hợp **deny by default**. Database chứa membership bị lỗi và server không thể biết người dùng còn quyền hay không là trường hợp **fail closed**.
+Example: no role granting `document.delete` is a **deny by default** case. The membership database failing so the server cannot tell whether the user still has permissions is a **fail closed** case.
 
-Không nên đồng nhất hai trường hợp này ở tầng quan sát. Khi audit, phân biệt `policy_no_match` với `policy_evaluation_error` giúp phát hiện thiếu chính sách, sự cố hạ tầng và hành vi bất thường.
+Do not conflate these two cases at the observability layer. During auditing, distinguishing `policy_no_match` from `policy_evaluation_error` helps detect missing policies, infrastructure outages, and anomalous behavior.
 
-## 3. Từ yêu cầu HTTP đến quyết định cuối cùng
+## 3. From HTTP Request to Final Decision
 
-Một kiến trúc phân quyền điển hình có các thành phần:
+A typical authorization architecture has these components:
 
-- **PEP (Policy Enforcement Point):** điểm chặn và thực thi kết quả; thường ở route handler, middleware, service layer hoặc nơi gọi dữ liệu.
-- **PDP (Policy Decision Point):** nhận principal, action, resource, context và đánh giá các rule để ra quyết định.
-- **PIP (Policy Information Point):** nguồn cung cấp thuộc tính, quan hệ và dữ liệu tin cậy; ví dụ membership tenant, ACL đối tượng, trạng thái tài khoản.
-- **Policy store:** nơi lưu quy tắc hoặc các phiên bản chính sách được PDP sử dụng.
+- **PEP (Policy Enforcement Point):** blocks and enforces the outcome; typically in route handlers, middleware, the service layer, or data access points.
+- **PDP (Policy Decision Point):** receives principal, action, resource, and context, and evaluates rules to reach a decision.
+- **PIP (Policy Information Point):** source supplying trusted attributes, relationships, and facts; e.g., tenant memberships, object ACLs, account state.
+- **Policy store:** where rules or policy versions used by the PDP reside.
 
 ```mermaid
 flowchart TD
-    A["Client gọi API"] --> B["PEP: xác thực phiên/token"]
-    B -->|Không hợp lệ| U["Từ chối: 401"]
-    B -->|Hợp lệ| C["PEP xác định action và resource cần bảo vệ"]
-    C --> D["PDP đánh giá chính sách"]
-    D --> E["PIP: membership, ACL, tenant, thuộc tính"]
+    A["Client calls API"] --> B["PEP: verify session/token"]
+    B -->|Invalid| U["Reject: 401"]
+    B -->|Valid| C["PEP identifies action and protected resource"]
+    C --> D["PDP evaluates policies"]
+    D --> E["PIP: membership, ACL, tenant, attributes"]
     E --> D
-    D --> F{"Quyết định cuối là PERMIT hợp lệ?"}
-    F -->|Có| G["PEP cho thực hiện action"]
-    F -->|Không / lỗi / không khớp| H["PEP từ chối và ghi audit"]
+    D --> F{"Final decision is valid PERMIT?"}
+    F -->|Yes| G["PEP allows action execution"]
+    F -->|No / error / no match| H["PEP denies and writes audit"]
 ```
 
-PEP phải có khả năng **không thực hiện** hành động khi PDP từ chối hoặc không trả kết quả đáng tin cậy. Nếu PDP trả `DENY` nhưng endpoint vẫn tiếp tục đọc database rồi gửi dữ liệu, đó là lỗi ở PEP; chất lượng chính sách không cứu được đường thực thi bỏ qua kiểm tra.
+The PEP must be capable of **not executing** the action when the PDP denies or fails to return a reliable outcome. If the PDP returns `DENY` yet the endpoint still reads the database and sends data, that is a bug in the PEP; policy quality cannot rescue an execution path that skips checks.
 
-**Không tin vào dữ liệu tự khai:** `userId`, `role`, `tenantId`, `isAdmin`, `resource.ownerId` hoặc `visibility` do client tự gửi không đủ để làm thuộc tính cho phép. Danh tính phải được ánh xạ từ session/token đã xác minh; membership, tenant thật, ACL và trạng thái tài nguyên phải được lấy từ nguồn có thẩm quyền.
+**Do not trust self-declared data:** client-supplied `userId`, `role`, `tenantId`, `isAdmin`, `resource.ownerId`, or `visibility` are not valid granting attributes. Identity must be mapped from a verified session/token; membership, actual tenant, ACLs, and resource state must come from authoritative sources.
 
-## 4. Quy tắc kết hợp nhiều policy
+## 4. Rules for Combining Multiple Policies
 
-Một yêu cầu có thể khớp nhiều chính sách: role ở tenant, chia sẻ trực tiếp, quyền chủ sở hữu, yêu cầu MFA và chính sách hạn chế dữ liệu nhạy cảm. **Default decision chỉ có ý nghĩa khi quy tắc kết hợp được định nghĩa rõ.**
+A request may match multiple policies: tenant role, direct sharing, owner permission, MFA requirement, and sensitive-data restriction policies. **A default decision is only meaningful when combining rules are clearly defined.**
 
-| Cách kết hợp thường gặp | Ý nghĩa | Rủi ro nếu dùng sai |
+| Common Combining Strategy | Meaning | Risk If Misused |
 | --- | --- | --- |
-| **Deny-overrides** | `DENY` tường minh được ưu tiên khi có nhiều rule áp dụng | Nếu không định nghĩa phạm vi `DENY` chính xác, có thể từ chối quá rộng |
-| **Permit-overrides** | Một `PERMIT` có thể thắng các kết quả khác theo ngữ nghĩa cụ thể của bộ kết hợp | Có thể bỏ qua một rule chặn bảo mật quan trọng nếu kết hợp sai |
-| **First-applicable** | Quy tắc áp dụng đầu tiên quyết định | Thứ tự policy trở thành yếu tố bảo mật; một rule tổng quát có thể che rule cụ thể |
-| **All-of / yêu cầu đồng thời** | Chỉ cho phép nếu nhiều điều kiện bắt buộc cùng thỏa | Cần phân biệt rule bắt buộc và rule tùy chọn |
+| **Deny-overrides** | Explicit `DENY` takes precedence when multiple rules apply | If `DENY` scope is imprecise, may over-deny |
+| **Permit-overrides** | A `PERMIT` can override other results per specific combiner semantics | Can bypass an important security blocking rule if miscombined |
+| **First-applicable** | The first matching rule decides | Policy ordering becomes a security factor; a broad rule can shadow a specific rule |
+| **All-of / simultaneous requirement** | Allows only if multiple mandatory conditions hold simultaneously | Must separate mandatory rules from optional rules |
 
-### 4.1. Chính sách minh họa: DENY ưu tiên và mặc định từ chối
+### 4.1. Illustrative Policy: DENY Takes Priority and Deny by Default
 
-Để học cách xử lý default decision, bài này chọn **quy ước minh họa** sau:
+To learn how to handle default decisions, this lesson adopts the following **illustrative convention**:
 
-1. Nếu bất kỳ rule từ chối **tường minh, có hiệu lực** nào khớp, kết quả cuối là `DENY`.
-2. Nếu đánh giá rule có khả năng tác động đến kết quả gặp `INDETERMINATE`, xử lý theo **fail closed**; không cho phép cho đến khi đủ bằng chứng.
-3. Nếu không có `DENY` hoặc lỗi, và có ít nhất một `PERMIT` phù hợp, quyết định cuối là `PERMIT`.
-4. Nếu tất cả rule là `NOT_APPLICABLE` hoặc không có rule nào được cấu hình, kết quả cuối là `DENY`.
+1. If any **explicit, effective** deny rule matches, the final outcome is `DENY`.
+2. If evaluating a rule that could affect the outcome hits `INDETERMINATE`, **fail closed**; do not allow until sufficient evidence exists.
+3. If there is no `DENY` or error, and at least one matching `PERMIT`, the final decision is `PERMIT`.
+4. If all rules are `NOT_APPLICABLE` or no rules are configured, the final outcome is `DENY`.
 
-Đây là **quy tắc thiết kế của ví dụ**, không phải hành vi mặc định của mọi engine chính sách. Các engine có thể có thuật toán kết hợp khác nhau hoặc phân biệt nhiều loại `INDETERMINATE`. Khi triển khai phải đọc đúng semantics của engine được chọn, kiểm thử và cố định cấu hình kết hợp ở phiên bản chính sách.
+This is **an illustrative design rule**, not the default behavior of every policy engine. Engines may have different combining algorithms or distinguish multiple `INDETERMINATE` types. When implementing, read the exact semantics of your chosen engine, test them, and pin the combining configuration in the policy version.
 
-| Rule cấp quyền | Rule hạn chế | Trạng thái đánh giá | Quyết định cuối của chính sách ví dụ |
+| Granting Rule | Restrictive Rule | Evaluation Status | Final Decision of Example Policy |
 | --- | --- | --- | --- |
-| `PERMIT` | `NOT_APPLICABLE` | Đủ dữ liệu | `PERMIT` |
-| `PERMIT` | `DENY` | Đủ dữ liệu | `DENY` |
-| `NOT_APPLICABLE` | `NOT_APPLICABLE` | Đủ dữ liệu | `DENY` mặc định |
-| `PERMIT` | `INDETERMINATE` (rule hạn chế liên quan) | Thiếu dữ liệu | `DENY` do fail closed |
-| Không có rule nào | Không có | Không có cấu hình | `DENY` mặc định |
+| `PERMIT` | `NOT_APPLICABLE` | Sufficient data | `PERMIT` |
+| `PERMIT` | `DENY` | Sufficient data | `DENY` |
+| `NOT_APPLICABLE` | `NOT_APPLICABLE` | Sufficient data | Default `DENY` |
+| `PERMIT` | `INDETERMINATE` (relevant restrictive rule) | Missing data | `DENY` due to fail closed |
+| No rules at all | None | Unconfigured | Default `DENY` |
 
-**Lưu ý:** Quy tắc kết hợp được áp dụng ở **bên trong PDP**; PEP chỉ nên nhận quyết định cuối và thực thi. Không thiết kế nhiều tầng kiểm tra mỗi nơi tự diễn giải một kiểu `NOT_APPLICABLE`, làm kết quả giữa gateway và service khác nhau.
+**Note:** Combining rules run **inside the PDP**; the PEP should only receive the final decision and enforce it. Do not build multiple check layers that each interpret `NOT_APPLICABLE` differently, causing gateway and service outcomes to diverge.
 
-## 5. Default decision trong RBAC, ABAC và quyền theo đối tượng
+## 5. Default Decisions in RBAC, ABAC, and Object-Level Permissions
 
-### 5.1. RBAC: không có role phù hợp nghĩa là không có quyền
+### 5.1. RBAC: No Matching Role Means No Permission
 
-Role-based access control ánh xạ role đến permission trong một phạm vi nhất định. Ví dụ:
+Role-based access control maps roles to permissions within a defined scope. Example:
 
-| Role trong tenant | `invoice.read` | `invoice.update` | `invoice.delete` |
+| Role in Tenant | `invoice.read` | `invoice.update` | `invoice.delete` |
 | --- | --- | --- | --- |
-| `viewer` | `PERMIT` | Không có rule `PERMIT` | Không có rule `PERMIT` |
-| `editor` | `PERMIT` | `PERMIT` | Không có rule `PERMIT` |
-| `billing_admin` | `PERMIT` | `PERMIT` | `PERMIT`, nếu đủ điều kiện khác |
+| `viewer` | `PERMIT` | No `PERMIT` rule | No `PERMIT` rule |
+| `editor` | `PERMIT` | `PERMIT` | No `PERMIT` rule |
+| `billing_admin` | `PERMIT` | `PERMIT` | `PERMIT`, if other conditions hold |
 
-Nếu principal là `editor` nhưng muốn `invoice.delete`, **không có grant tương ứng** nên kết quả là `DENY`. Không dựa vào cách gọi role như `editor`, `supervisor` để suy quyền chưa được ánh xạ cụ thể.
+If a principal is an `editor` yet requests `invoice.delete`, **there is no matching grant**, so the outcome is `DENY`. Do not infer unmapped permissions from role names like `editor` or `supervisor`.
 
-Role thường có phạm vi: một user là `billing_admin` tại tenant A không mặc nhiên được xóa hóa đơn tại tenant B. Nếu một hệ thống lưu role toàn cục nhưng dữ liệu có ranh giới tenant, cần thêm điều kiện tenant hoặc membership trước khi trả `PERMIT`.
+Roles are usually scoped: a user who is `billing_admin` in tenant A is not implicitly permitted to delete invoices in tenant B. If a system stores global roles while data has tenant boundaries, add tenant or membership checks before returning `PERMIT`.
 
-### 5.2. ABAC: thiếu thuộc tính tin cậy không tự trở thành đạt điều kiện
+### 5.2. ABAC: Missing Trusted Attributes Never Become Satisfied Conditions
 
-ABAC sử dụng thuộc tính của principal, action, resource và context. Ví dụ, chỉ cho phép xuất báo cáo mật khi:
+ABAC uses attributes of the principal, action, resource, and context. For example, allow exporting confidential reports only when:
 
 ```text
 principal.department == "finance"
@@ -150,27 +150,27 @@ AND resource.classification == "restricted"
 AND context.mfaVerified == true
 ```
 
-Nếu hệ thống không tải được thuộc tính `mfaVerified` hoặc không xác minh được nguồn phát hành, điều kiện **không được tự hiểu là `true`**. Khi không đủ dữ liệu để quyết định, xử lý theo **fail closed**. Nếu thuộc tính có giá trị xác định nhưng không thỏa, quy tắc có thể trả `DENY` hoặc `NOT_APPLICABLE` theo thiết kế; dù cách nào, cũng không có `PERMIT` hợp lệ để thực thi.
+If the system fails to load `mfaVerified` or cannot verify its issuer, the condition **must never be treated as `true`**. When data is insufficient to decide, **fail closed**. If the attribute has a definite value that fails the check, the rule may return `DENY` or `NOT_APPLICABLE` by design; either way, there is no valid `PERMIT` to execute.
 
-### 5.3. Quyền cấp đối tượng và tenant
+### 5.3. Object-Level and Tenant Permissions
 
-Quyền truy cập một đối tượng không có nghĩa được truy cập tất cả đối tượng cùng loại. `invoice.read` được cấp cho `inv-101` không cho phép đọc `inv-102` nếu không có grant khác.
+Access to one object does not mean access to every object of the same type. `invoice.read` granted for `inv-101` does not allow reading `inv-102` without another grant.
 
-Một quyết định hợp lệ cần xét tối thiểu:
+A valid decision must examine at minimum:
 
-1. Principal đã được xác thực bằng cơ chế phù hợp; anonymous chỉ được dùng cho những action công khai được định nghĩa rõ.
-2. Principal được phép hoạt động trong tenant đang xét (trừ chính sách công khai xuyên tenant được thiết kế rõ).
-3. Resource thực tế thuộc tenant/đối tượng mà chính sách đang đánh giá.
-4. Action được cấp bởi role, quan hệ sở hữu, ACL hoặc rule ABAC phù hợp.
-5. Không có điều kiện ngăn truy cập như tài khoản bị vô hiệu hóa, thời hạn grant hết hiệu lực hoặc trạng thái tài nguyên bị khóa.
+1. Principal authenticated by an appropriate mechanism; anonymous is allowed only for clearly defined public actions.
+2. Principal permitted to operate in the target tenant (excluding explicitly designed public cross-tenant policies).
+3. Resource actually belongs to the tenant/object the policy is evaluating.
+4. Action granted by an appropriate role, ownership relationship, ACL, or ABAC rule.
+5. No blocking condition exists, such as a disabled account, expired grant, or locked resource state.
 
-Nếu thiếu grant hoặc resource không thuộc tenant, **không có đường mặc định cho phép**. Chỉ việc đổi URL từ `/tenants/a/...` sang `/tenants/b/...` không được khiến hệ thống suy ra một `PERMIT` mới.
+If a grant is missing or the resource does not belong to the tenant, **there is no default-allow path**. Merely changing a URL from `/tenants/a/...` to `/tenants/b/...` must never cause the system to infer a new `PERMIT`.
 
-## 6. Ngoại lệ có chủ đích: tài nguyên công khai cũng cần rule `PERMIT`
+## 6. Intentional Exceptions: Public Resources Still Need a `PERMIT` Rule
 
-Không phải mọi request đều yêu cầu user đăng nhập. Trang tin đã được xuất bản hoặc một tài liệu được đánh dấu công khai có thể cho phép anonymous đọc. **Điểm quan trọng là quyền công khai phải được cấp tường minh bằng chính sách**, không phải do hệ thống thiếu rule nên mặc định cho phép.
+Not every request requires a logged-in user. Published news articles or documents marked public may allow anonymous reading. **The key point is that public access must be explicitly granted by policy**, never allowed by default simply because the system lacks a rule.
 
-Ví dụ rule:
+Rule example:
 
 ```text
 IF action == "article.read"
@@ -180,19 +180,19 @@ THEN PERMIT
 ELSE NOT_APPLICABLE
 ```
 
-Trong ví dụ này, server phải tải `visibility` và `publicationStatus` của **đúng bài viết** từ nguồn đáng tin. Nếu bài viết bị chuyển sang `private`, nếu chưa được xuất bản hoặc nếu không tải được trạng thái, rule không tạo ra `PERMIT` hợp lệ. Quyền `article.update`, `article.delete` vẫn phải được xét theo policy riêng.
+In this example, the server must load `visibility` and `publicationStatus` for **the exact article** from a trusted source. If the article switches to `private`, is not yet published, or its status fails to load, the rule produces no valid `PERMIT`. `article.update` and `article.delete` must still be governed by separate policies.
 
-**Tránh lỗ hổng chuyển đổi từ public sang private:** khi trạng thái tài nguyên đổi, invalidate cache và search index theo chính sách phù hợp. Nếu cache giữ kết quả `PERMIT` cũ mà bỏ qua phiên bản trạng thái, dữ liệu có thể bị lộ dù PDP hiện tại sẽ từ chối.
+**Preventing public-to-private transition leaks:** when resource state changes, invalidate caches and search indexes per policy. If a cache retains an old `PERMIT` while ignoring state versions, data can leak even though the live PDP would deny.
 
-## 7. Ví dụ TypeScript: từ kết quả rule đến default DENY
+## 7. TypeScript Example: From Rule Outcome to Default DENY
 
-Đoạn mã dưới đây minh họa một PDP đơn giản cho tài liệu nội bộ. Các điều kiện được áp dụng:
+The snippet below illustrates a simple PDP for internal documents. Conditions applied:
 
-- User phải active và có membership trong đúng tenant. `tenant_admin` được đọc và sửa tài liệu của tenant; `editor` được đọc và sửa tài liệu do mình sở hữu; `viewer` chỉ được đọc tài liệu của tenant.
-- Tài liệu bị xóa hoặc bị khóa phân quyền sẽ tạo `DENY` tường minh.
-- Policy trả `NOT_APPLICABLE` khi không có rule cho phép đúng action.
-- Dữ liệu chưa được xác minh, bị thiếu hoặc quá trình tính quyền có lỗi phải tạo kết quả không cho phép.
-- **Không triển khai quyền xóa trong ví dụ**: `document.delete` sẽ mặc định bị từ chối cho đến khi có rule riêng.
+- User must be active and hold membership in the exact tenant. `tenant_admin` can read and edit tenant documents; `editor` can read and edit documents they own; `viewer` can only read tenant documents.
+- Deleted or access-locked documents produce an explicit `DENY`.
+- Policy returns `NOT_APPLICABLE` when no rule permits the exact action.
+- Unverified data, missing data, or permission calculation errors must produce a non-permitting outcome.
+- **Delete permission is unimplemented in this example**: `document.delete` will be denied by default until a dedicated rule exists.
 
 ```ts
 type Action = "document.read" | "document.update" | "document.delete";
@@ -226,12 +226,12 @@ function evaluateDocumentPolicy(
   action: Action,
   document: Document | null
 ): RuleDecision {
-  // Document/membership phải do server tải từ nguồn có thẩm quyền.
+  // Document/membership must be loaded by server from authoritative sources.
   if (document === null) return "INDETERMINATE";
   if (!principal.accountActive) return "DENY";
   if (document.deleted || document.accessLocked) return "DENY";
 
-  // Đây là rào chắn tenant dùng cho MỌI action.
+  // Tenant guardrail applied to ALL actions.
   if (principal.activeTenantId !== document.tenantId) return "DENY";
   if (
     !membership || !membership.active ||
@@ -240,7 +240,7 @@ function evaluateDocumentPolicy(
   ) return "DENY";
 
   if (action === "document.read") {
-    return "PERMIT"; // Mọi role trong tenant đều có quyền đọc theo ví dụ.
+    return "PERMIT"; // All tenant roles have read access in this example.
   }
   if (action === "document.update") {
     const isTenantAdmin = membership.role === "tenant_admin";
@@ -249,21 +249,21 @@ function evaluateDocumentPolicy(
     return (isTenantAdmin || isOwnerEditor) ? "PERMIT" : "NOT_APPLICABLE";
   }
 
-  // document.delete chưa có chính sách cho phép: NOT_APPLICABLE.
+  // document.delete has no granting policy yet: NOT_APPLICABLE.
   return "NOT_APPLICABLE";
 }
 
 function enforceDefaultDeny(decision: RuleDecision): boolean {
-  // Chỉ PERMIT tường minh mới mở khóa hành động.
+  // Only explicit PERMIT unlocks the action.
   return decision === "PERMIT";
 }
 ```
 
-Ví dụ áp dụng ở route handler:
+Example usage in a route handler:
 
 ```ts
-// Pseudocode: chỉ chạy sau khi request đã được xác thực.
-// principal, membership và document đều do server xác minh/truy xuất.
+// Pseudocode: runs only after request authentication.
+// principal, membership, and document are all server-verified/fetched.
 try {
   const ruleDecision = evaluateDocumentPolicy(
     principal, membership, "document.update", document
@@ -273,23 +273,23 @@ try {
   }
   return await updateDocumentWithConditions(document.id, incomingChanges);
 } catch (error) {
-  auditPolicyEvaluationError(error); // Không ghi token hoặc dữ liệu nhạy cảm.
-  return denyResponse();            // Fail closed, không chạy UPDATE.
+  auditPolicyEvaluationError(error); // Never log tokens or sensitive data.
+  return denyResponse();            // Fail closed, do not run UPDATE.
 }
 ```
 
-Đoạn route trên dùng các hàm minh họa và phải được đặt trong hệ thống bảo đảm dữ liệu ở thời điểm cập nhật còn hợp lệ (transaction, ghi có điều kiện, versioning hoặc cơ chế tương đương). Tránh lỗi **TOCTOU** khi quyền, tenant hoặc trạng thái tài liệu thay đổi giữa lúc kiểm tra và lúc ghi. Ngoài TypeScript compile-time, dữ liệu runtime cần được xác thực schema và nguồn tin cậy; không nên ép kiểu tùy ý từ body để tạo `principal`, `membership` hoặc `document`.
+The route snippet uses illustrative functions and must sit inside a system guaranteeing data remains valid at update time (transactions, conditional writes, versioning, or equivalent). Avoid **TOCTOU** bugs when permissions, tenant, or document state change between check and write. Beyond TypeScript compile-time checks, runtime data must validate schemas and trusted provenance; never blindly cast request bodies to build `principal`, `membership`, or `document`.
 
-### 7.1. Nếu kết hợp nhiều rule thì sao?
+### 7.1. What About Combining Multiple Rules?
 
-Ví dụ minh họa quy tắc **deny-overrides và fail-closed** đã chọn ở mục 4:
+Illustrative example of **deny-overrides and fail-closed** chosen in section 4:
 
 ```ts
 function combineDecisions(results: readonly RuleDecision[]): RuleDecision {
   if (results.includes("DENY")) return "DENY";
   if (results.includes("INDETERMINATE")) return "INDETERMINATE";
   if (results.includes("PERMIT")) return "PERMIT";
-  return "DENY"; // Không có policy nào áp dụng.
+  return "DENY"; // No policy applies.
 }
 
 function isAuthorized(results: readonly RuleDecision[]): boolean {
@@ -297,51 +297,51 @@ function isAuthorized(results: readonly RuleDecision[]): boolean {
 }
 ```
 
-Đây là cách kết hợp **bảo thủ**: nếu một rule liên quan không đánh giá được, không cho phép chỉ nhờ một rule khác `PERMIT`. Trong hệ thống thật, cần xác định **phạm vi áp dụng** của từng rule trước khi kết hợp. Một lỗi trong policy không liên quan không nhất thiết phải tham gia tập kết quả. Không đưa các kết quả tùy ý từ client vào hàm này.
+This is a **conservative** combiner: if a relevant rule fails to evaluate, do not allow access merely because another rule returned `PERMIT`. In real systems, determine each rule's **applicability scope** before combining. An error in an unrelated policy does not necessarily have to enter the combined result set. Never feed arbitrary client-supplied results into this function.
 
-## 8. Rủi ro của “mặc định cho phép” trong thực tế
+## 8. Real-World Risks of "Allow by Default"
 
-Một số mẫu code nhìn đơn giản nhưng tạo lỗ hổng:
+Some deceptively simple code patterns create vulnerabilities:
 
 ```ts
-// KHÔNG AN TOÀN: absence of DENY bị diễn giải thành ALLOW.
+// UNSAFE: absence of DENY is interpreted as ALLOW.
 const allowed = decision !== "DENY";
 
-// KHÔNG AN TOÀN: lỗi dịch vụ phân quyền biến thành cho phép.
+// UNSAFE: authorization service failure turns into allow.
 try {
   return await checkPermission();
 } catch {
   return true;
 }
 
-// KHÔNG AN TOÀN: không khai báo quyền cho route mới thì được truy cập.
+// UNSAFE: undeclared permission for a new route allows access.
 if (!routePolicy) return next();
 ```
 
-Các lỗi này có thể làm `NOT_APPLICABLE`, `INDETERMINATE` hoặc **route mới chưa đăng ký** trở thành đường vào trái phép. Mẫu an toàn hơn là định nghĩa quyền theo action, kiểm tra ở server và chỉ tiếp tục khi PDP trả `PERMIT` hợp lệ.
+These mistakes can turn `NOT_APPLICABLE`, `INDETERMINATE`, or an **unregistered new route** into an unauthorized entry point. A safer pattern is defining permissions per action, checking on the server, and proceeding only when the PDP returns a valid `PERMIT`.
 
-| Lỗi | Tình huống | Cách khắc phục |
+| Mistake | Situation | Fix |
 | --- | --- | --- |
-| **Implicit allow** | Không có policy thì “đi tiếp” | Mọi route nhạy cảm cần policy; thiếu policy phải từ chối |
-| **Fail open** | PDP timeout, code trả `true` | Khi không đánh giá được, từ chối và ghi nhận lỗi |
-| **Quyền toàn cục không có scope** | `admin` ở tenant A đọc tenant B | Membership/grant theo tenant và resource thực |
-| **Tin role từ client** | Header `X-Role: admin` mở quyền | Principal/role phải do server xác thực và truy xuất |
-| **Bỏ qua object-level** | Có `invoice.read` nên đọc mọi hóa đơn | Kiểm tra quan hệ với đúng resource, tenant và scope |
-| **Policy mới che rule hạn chế** | `PERMIT` tổng quát vượt `DENY` nhạy cảm | Định nghĩa precedence/kết hợp và test xung đột |
-| **Cache `PERMIT` thiếu ngữ cảnh** | Grant bị thu hồi nhưng cache còn cho phép | Cache key và cơ chế invalidation theo principal, action, resource, tenant, phiên bản policy |
-| **Kiểm tra chỉ ở UI** | Ẩn nút xóa nhưng API xóa vẫn hoạt động | PEP thực thi ở backend trước mỗi thao tác bảo vệ |
+| **Implicit allow** | Missing policy means "proceed" | Every sensitive route requires a policy; missing policy must deny |
+| **Fail open** | PDP times out, code returns `true` | When unable to evaluate, deny and log the error |
+| **Unscoped global role** | `admin` in tenant A reads tenant B | Scope memberships/grants by tenant and actual resource |
+| **Trusting client role** | Header `X-Role: admin` unlocks permissions | Principal/role must be authenticated and fetched by server |
+| **Skipping object-level checks** | Having `invoice.read` reads every invoice | Verify relationship to exact resource, tenant, and scope |
+| **New policy shadows restrictive rule** | Broad `PERMIT` overrides sensitive `DENY` | Define precedence/combining and test conflicts |
+| **Context-missing `PERMIT` cache** | Grant revoked yet cache still allows | Cache key and invalidation across principal, action, resource, tenant, policy version |
+| **UI-only checks** | Delete button hidden yet delete API still works | PEP enforces on backend before every protected operation |
 
-### 8.1. Default decision cho endpoint mới
+### 8.1. Default Decisions for New Endpoints
 
-Khi triển khai một API mới, **sự thiếu vắng cấu hình phân quyền phải là trạng thái bị từ chối**. Một cách triển khai là yêu cầu route đăng ký `action` cụ thể và đảm bảo test phát hiện các route chưa có policy. Cũng cần duy trì danh sách endpoint công khai đã được phê duyệt rõ ràng; ngoại lệ công khai phải có rule `PERMIT` thích hợp, không dựa trên cơ chế “route nào chưa khai báo thì public”.
+When deploying a new API, **the absence of an authorization configuration must be a denied state**. One implementation approach requires routes to register a specific `action` and uses tests to detect routes without policies. Also maintain an explicitly approved list of public endpoints; public exceptions must have appropriate `PERMIT` rules, never relying on "any undeclared route is public".
 
-### 8.2. Default decision cho service principal và tác vụ nền
+### 8.2. Default Decisions for Service Principals and Background Jobs
 
-Tác vụ tự động, job queue consumer hoặc service-to-service API cũng cần principal và policy riêng. Không tạo trường hợp ngoại lệ kiểu “service nội bộ luôn được phép”. Một worker có grant `report.read` không mặc nhiên có `report.delete`. Nếu worker hành động thay người dùng, phải xét quyền của actor service, effective user và delegated scope, tránh lỗi **confused deputy**.
+Automated tasks, queue consumers, and service-to-service APIs also need dedicated principals and policies. Never create exceptions like "internal services are always allowed". A worker granted `report.read` does not implicitly have `report.delete`. When a worker acts on behalf of a user, evaluate the service actor's permissions, effective user, and delegated scope to prevent **confused deputy** vulnerabilities.
 
-## 9. Audit và khả năng giải thích kết quả
+## 9. Auditing and Explaining Outcomes
 
-Một bản ghi audit hữu ích cần phân biệt **kết quả đánh giá rule** với **quyết định cuối tại PEP**:
+A useful audit record distinguishes the **rule evaluation outcome** from the **final decision at the PEP**:
 
 ```json
 {
@@ -358,34 +358,34 @@ Một bản ghi audit hữu ích cần phân biệt **kết quả đánh giá ru
 }
 ```
 
-Nên ghi thêm thời điểm, actor/effective principal nếu có ủy quyền và kết quả thực thi nếu hành động đã được phép. Khi xảy ra lỗi PIP/PDP, ghi mã lý do **đã lọc thông tin nhạy cảm**, thay vì đẩy lỗi chi tiết hoặc access token vào log. Tài nguyên bị từ chối có thể được trả `403 Forbidden` hoặc `404 Not Found` tùy chính sách che giấu sự tồn tại; nhật ký nội bộ vẫn nên giúp điều tra quyết định.
+Include timestamp, actor/effective principal if delegated, and execution outcome if the action was permitted. When PIP/PDP errors occur, record **sanitized** reason codes rather than dumping raw stack traces or access tokens into logs. Denied resources may return `403 Forbidden` or `404 Not Found` depending on existence-hiding policy; internal logs should still support investigating decisions.
 
-**Không xem `PERMIT` là bằng chứng thao tác đã hoàn tất.** Sau khi cấp quyền, thao tác cập nhật vẫn có thể thất bại vì version mismatch, ràng buộc dữ liệu hoặc lỗi hệ thống. Audit nên phân biệt `authorizationDecision` và `executionOutcome`.
+**Do not treat `PERMIT` as proof the operation completed.** After granting access, an update can still fail due to version mismatch, data constraints, or system failure. Audits should separate `authorizationDecision` from `executionOutcome`.
 
-## 10. Kiểm thử default decision
+## 10. Testing Default Decisions
 
-Hãy chuẩn bị ít nhất hai principal (`usr-42` và `usr-99`), hai tenant (`team-a`, `team-b`) và hai tài liệu khác owner. Tạo policy chỉ cho `viewer` đọc tài liệu tenant mình; `editor` có thể cập nhật tài liệu được phân quyền; không có rule cấp `document.delete`.
+Prepare at least two principals (`usr-42` and `usr-99`), two tenants (`team-a`, `team-b`), and two documents with different owners. Create policies allowing `viewer` to read documents in their tenant; `editor` to update authorized documents; and no rule granting `document.delete`.
 
-| Tình huống | Quyết định mong đợi | Lý do |
+| Scenario | Expected Decision | Reason |
 | --- | --- | --- |
-| `viewer` đọc đúng tài liệu trong tenant được phép | `PERMIT` nếu các điều kiện khác đều hợp lệ | Có rule `ALLOW` rõ ràng |
-| `viewer` gọi `document.update` | `DENY` | Không có rule `ALLOW` cho action này |
-| `editor` gọi `document.delete` khi chưa khai báo policy xóa | `DENY` | `NOT_APPLICABLE` chuyển thành default deny |
-| User đổi resource ID sang tài liệu tenant khác | `DENY` | Tenant và object permission không khớp |
-| User giả mạo `role=admin` trong body/header | `DENY` nếu thiếu grant thật | Client tự khai không quyết định quyền |
-| Role bị thu hồi, policy cache được cập nhật | `DENY` | Không còn grant có hiệu lực |
-| PDP timeout hoặc PIP không tải được membership | `DENY` tại PEP | `INDETERMINATE` phải fail closed |
-| Hai rule đồng thời trả `PERMIT` và `DENY` | `DENY` | Theo thuật toán deny-overrides đã chọn |
-| Route mới không có policy | Từ chối | Không được mặc định mở quyền |
-| Anonymous đọc bài viết `public` đã xuất bản | `PERMIT` | Có policy công khai tường minh |
-| Anonymous cập nhật bài viết `public` | `DENY` | Rule công khai chỉ cấp `read` |
-| Dịch vụ có grant `report.read` gọi `report.delete` | `DENY` | Scope không cho phép thao tác xóa |
+| `viewer` reads valid document in allowed tenant | `PERMIT` if other conditions hold | Explicit `ALLOW` rule exists |
+| `viewer` calls `document.update` | `DENY` | No `ALLOW` rule for this action |
+| `editor` calls `document.delete` before delete policy is declared | `DENY` | `NOT_APPLICABLE` becomes default deny |
+| User swaps resource ID to a document in another tenant | `DENY` | Tenant and object permissions mismatch |
+| User spoofs `role=admin` in body/header | `DENY` if real grant is missing | Client claims do not decide permissions |
+| Role revoked, policy cache updated | `DENY` | No active grant remains |
+| PDP times out or PIP fails to load membership | `DENY` at PEP | `INDETERMINATE` must fail closed |
+| Two rules simultaneously return `PERMIT` and `DENY` | `DENY` | Under chosen deny-overrides algorithm |
+| New route has no policy | Deny | Must not open access by default |
+| Anonymous reads published `public` article | `PERMIT` | Explicit public policy exists |
+| Anonymous updates `public` article | `DENY` | Public rule only grants `read` |
+| Service with `report.read` grant calls `report.delete` | `DENY` | Scope does not allow delete operation |
 
-Các bài test cần thực thi ở **API/server**, không chỉ mô phỏng giao diện. Thử thêm truy vấn danh sách, tải file đính kèm, API GraphQL, batch action, endpoint quản trị, tác vụ bất đồng bộ và các đường truy cập qua service khác. Với truy vấn trả nhiều tài nguyên, cần giới hạn dữ liệu theo quyền tại điểm lấy dữ liệu; không đọc tất cả bản ghi rồi gửi cho client với hy vọng UI sẽ tự lọc.
+Tests must execute against the **API/server**, not just UI simulations. Also test list queries, attachment downloads, GraphQL APIs, batch actions, admin endpoints, async jobs, and cross-service access paths. For multi-resource queries, restrict data by permission at retrieval time; never load all records and send them to the client hoping the UI will filter them.
 
-## 11. Tình huống thực hành: một chính sách bị thiếu
+## 11. Practice Scenario: A Missing Policy
 
-**Bối cảnh:** Ứng dụng quản lý hóa đơn có tenant `north` và `south`. Người dùng Lan là `viewer` ở `north`, `editor` ở `south`. API hiện có rule `invoice.read` cho `viewer` và `editor`, rule `invoice.update` cho `editor`; chưa có rule `invoice.delete` và chưa có rule truy cập công khai. Một nhóm lập trình viên thêm endpoint xóa hóa đơn và xử lý như sau:
+**Context:** An invoice management app has tenants `north` and `south`. User Lan is a `viewer` in `north` and an `editor` in `south`. The API currently has an `invoice.read` rule for `viewer` and `editor`, and an `invoice.update` rule for `editor`; there is no `invoice.delete` rule and no public access rule yet. A developer team adds an invoice deletion endpoint implemented as:
 
 ```ts
 const decision = await policyEngine.evaluate(request);
@@ -394,24 +394,24 @@ if (decision !== "DENY") {
 }
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao code trên có thể xóa hóa đơn dù chưa khai báo quyền `invoice.delete`?
-2. Khi `evaluate` trả `NOT_APPLICABLE` hoặc `INDETERMINATE`, quyết định cuối cần là gì?
-3. Nếu Lan là `editor` ở `south`, liệu role đó có cấp quyền xóa ở `north` không?
-4. Cần thêm những kiểm tra gì trước khi xóa một hóa đơn được chọn qua ID?
-5. Nếu một hóa đơn được công khai cho người chưa đăng nhập xem, quyền công khai đó có cho phép xóa hóa đơn không?
-6. Audit nên lưu những thông tin nào để biết có request nào bị từ chối do thiếu policy thay vì do lỗi hệ thống?
+1. Why can the code above delete an invoice even though `invoice.delete` has not been declared?
+2. When `evaluate` returns `NOT_APPLICABLE` or `INDETERMINATE`, what must the final decision be?
+3. If Lan is an `editor` in `south`, does that role grant deletion permission in `north`?
+4. What additional checks are needed before deleting an invoice selected by ID?
+5. If an invoice is made public for unauthenticated viewing, does that public permission allow deleting the invoice?
+6. What information should audits store to tell whether requests were denied due to missing policy versus system error?
 
-**Gợi ý lời giải:**
+**Suggested Answers:**
 
-1. Điều kiện `decision !== "DENY"` coi cả `NOT_APPLICABLE`, `INDETERMINATE` và các giá trị khác như được phép. Đây là lỗi **implicit allow**.
-2. `DENY` tại PEP; cần lưu rõ nguyên nhân là không có rule áp dụng hay không thể đánh giá được.
-3. Không. Role thuộc phạm vi tenant; action `invoice.delete` còn chưa được cấp trong chính sách.
-4. Xác thực principal, kiểm tra membership đúng tenant, tải tài nguyên thật từ server, kiểm tra owner/ACL hoặc role theo policy, trạng thái và điều kiện nghiệp vụ, rồi thực thi xóa có kiểm soát đồng thời và audit.
-5. Không. Quyền `invoice.read` công khai (nếu có rule tường minh) chỉ áp dụng cho hành động đọc trong điều kiện đã định, không tự cấp `invoice.delete`.
-6. Lưu request ID, principal/actor, tenant, action, resource, kết quả trung gian (`NOT_APPLICABLE`/`INDETERMINATE`), quyết định cuối, mã lý do, phiên bản policy và thời điểm; tránh lộ dữ liệu nhạy cảm trong log.
+1. The condition `decision !== "DENY"` treats `NOT_APPLICABLE`, `INDETERMINATE`, and any other values as allowed. This is an **implicit allow** bug.
+2. `DENY` at the PEP; record clearly whether the cause was no applicable rule or inability to evaluate.
+3. No. Roles belong to a tenant scope; furthermore, `invoice.delete` is not even granted in the policy.
+4. Authenticate the principal, verify membership in the right tenant, load the real resource from the server, check owner/ACL or policy role, state, and business conditions, then execute deletion with concurrency control and auditing.
+5. No. Public `invoice.read` permission (if explicitly defined by a rule) applies only to reading under specified conditions and never implicitly grants `invoice.delete`.
+6. Record request ID, principal/actor, tenant, action, resource, intermediate result (`NOT_APPLICABLE`/`INDETERMINATE`), final decision, reason code, policy version, and timestamp; avoid leaking sensitive data in logs.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Default decision an toàn cho tài nguyên cần bảo vệ là `DENY`, trừ khi một quy tắc `PERMIT` có hiệu lực đã được đánh giá đầy đủ.** `NOT_APPLICABLE` không có nghĩa được phép; `INDETERMINATE` phải được xử lý theo **fail closed**. Quyền cần được quyết định theo **principal, action, resource và context**, bao gồm RBAC, ABAC, quyền cấp đối tượng và tenant. PEP ở server phải thực thi kết quả trên mọi đường truy cập, hỗ trợ audit phân biệt thiếu quyền với lỗi đánh giá và được kiểm thử khi có route mới, thay đổi policy hoặc thu hồi grant.
+**The safe default decision for protected resources is `DENY`, unless an effective `PERMIT` rule has been fully evaluated.** `NOT_APPLICABLE` does not mean allowed; `INDETERMINATE` must be handled by **failing closed**. Permissions must be decided by **principal, action, resource, and context**, spanning RBAC, ABAC, object-level, and tenant permissions. The server-side PEP must enforce outcomes across every access path, support audits distinguishing missing permissions from evaluation errors, and be tested whenever routes are added, policies change, or grants are revoked.

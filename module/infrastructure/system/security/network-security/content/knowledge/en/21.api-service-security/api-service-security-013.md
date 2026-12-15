@@ -1,38 +1,38 @@
-# Log security event của API gateway
+# API Gateway Security Event Logging
 
-> **Chương:** API và network service security  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Phạm vi:** Ghi nhận, chuẩn hóa, bảo vệ và phân tích các sự kiện an ninh tại API gateway trong kiến trúc nhiều lớp gồm DNS, TLS/mTLS, CDN/WAF, reverse proxy, load balancer, VPN, firewall, IDS/IPS, workload identity, các dịch vụ cloud và backend.  
-> **Trọng tâm:** Log phải giúp chứng minh **điều gì đã được kiểm tra, quyết định nào được thực thi, tại điểm nào và đối với danh tính nào**, mà không tiết lộ credential hoặc làm sai lệch kết luận khi một request không đi tới backend.
+> **Chapter:** API and network service security  
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Scope:** Recording, normalizing, securing, and analyzing security events at the API gateway within multi-layered architectures spanning DNS, TLS/mTLS, CDN/WAF, reverse proxies, load balancers, VPNs, firewalls, IDS/IPS, workload identities, cloud services, and backends.  
+> **Focus:** Logs must prove **what was checked, which decision was enforced, at which point, and for which identity**—without leaking credentials or misleading analysts when requests never reach the backend.
 
-## 1. Log security event của API gateway là gì?
+## 1. What Is API Gateway Security Event Logging?
 
-**API gateway** là điểm vào điều phối và kiểm soát request tới một hay nhiều dịch vụ. Ngoài định tuyến và cân bằng tải, gateway có thể thực thi **TLS, xác thực token/API key/mTLS, phân quyền theo route/scope, giới hạn tốc độ, quota, WAF/API schema validation, kiểm soát địa chỉ nguồn và chính sách egress** tùy sản phẩm.
+An **API gateway** is the entry point routing and controlling requests to one or more services. Beyond routing and load balancing, gateways can enforce **TLS, token/API-key/mTLS authentication, route/scope authorization, rate limits, quotas, WAF/API schema validation, source IP controls, and egress policies**, depending on product capabilities.
 
-**Security event log** ghi lại một sự kiện hoặc quyết định có ý nghĩa bảo mật: token hết hạn, chữ ký JWT không hợp lệ, quyền gọi route không đủ, client certificate sai trust domain, rate-limit bị vượt, WAF chặn yêu cầu, một rule chuyển chế độ, hoặc một quản trị viên thay policy. Event phải có đủ ngữ cảnh để phân tích **ai/đối tượng nào, hành động gì, ở đâu, khi nào, kết quả gì và dựa trên policy nào**.
+A **security event log** captures security-relevant events or decisions: expired tokens, invalid JWT signatures, insufficient route permissions, client certificates from wrong trust domains, breached rate limits, WAF blocks, rule mode switches, or admin policy edits. Events must carry enough context to analyze **who/which entity, what action, where, when, what outcome, and under which policy**.
 
-Ví dụ hai yêu cầu đều trả **HTTP 403**:
+Consider two requests both returning **HTTP 403**:
 
-- Gateway từ chối request vì **mTLS client identity** không nằm trong allowlist.
-- Backend chấp nhận mạng và token nhưng trả 403 do **đối tượng dữ liệu không thuộc tenant của user**.
+- The gateway denies the request because the **mTLS client identity** is not on the allowlist.
+- The backend accepts network and token checks, yet returns 403 because the **data object belongs to another tenant**.
 
-Nếu chỉ ghi status=403 mà không có **decision_source, reason_code, enforcement_point và request_id**, SOC có thể nhầm lớp tạo quyết định, tìm sai hệ thống và mở ngoại lệ nguy hiểm.
+Logging only `status=403` without **`decision_source`, `reason_code`, `enforcement_point`, and `request_id`** leaves the SOC guessing which layer denied it, inspecting the wrong system, and risking dangerous policy exceptions.
 
-**Thông điệp cốt lõi:** Một HTTP access log cho biết **request đi qua ra sao**. Security event log cho biết **biện pháp bảo vệ đã đánh giá và thực thi điều gì**. Hai loại log bổ sung cho nhau nhưng không đồng nghĩa; log đầy đủ cũng không tự khẳng định hệ thống đang có chính sách bảo mật đúng.
+**Core Message:** An HTTP access log describes **how requests passed through**. A security event log records **what protections evaluated and enforced**. They complement rather than replace each other; complete logs alone also never prove security policies are properly designed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **access log, security decision event, audit/config event và trace**.
-2. Thiết kế sự kiện cho **AuthN, AuthZ, JWT/OAuth2, API key, mTLS, WAF, validation, rate limit và bot/abuse**.
-3. Chuẩn hóa **event ID, request ID, trace/span, actor, client IP đáng tin, tenant, policy ID, action, reason và HTTP status**.
-4. Thiết kế collection pipeline và SIEM phát hiện tấn công nhưng không ghi **token, cookie, khóa, body hoặc PII** ngoài nhu cầu.
-5. Phân biệt **401/403/429/502/503, WAF BLOCK/COUNT/CHALLENGE và app-level deny**.
-6. Xây dựng detection có tính đến **false positive, NAT, retries, CDN cache, multi-region và clock skew**.
-7. Kiểm thử end-to-end, xây dashboard, thực hiện runbook sự cố và kiểm chứng độ toàn vẹn log.
+1. Distinguish **access logs, security decision events, audit/config events, and traces**.
+2. Design events for **AuthN, AuthZ, JWT/OAuth2, API keys, mTLS, WAF, validation, rate limits, and bot/abuse controls**.
+3. Standardize **event IDs, request IDs, traces/spans, actors, trusted client IPs, tenants, policy IDs, actions, reasons, and HTTP statuses**.
+4. Build collection pipelines and SIEM detections without logging unneeded **tokens, cookies, keys, bodies, or PII**.
+5. Distinguish **401/403/429/502/503, WAF BLOCK/COUNT/CHALLENGE, and app-level denials**.
+6. Engineer detections accounting for **false positives, NAT, retries, CDN caching, multi-region setups, and clock skew**.
+7. Execute end-to-end tests, build dashboards, follow incident runbooks, and verify log integrity.
 
-## 2. Sơ đồ đường đi và các điểm ghi sự kiện
+## 2. Traffic Path Diagram and Event Collection Points
 
 ~~~mermaid
 flowchart LR
@@ -52,108 +52,108 @@ flowchart LR
     Q --> L[SIEM / Log Analytics / Alerting]
 ~~~
 
-**Không phải mọi request đều tới backend.** Request bị WAF BLOCK, gateway từ chối token, thiếu scope, bị rate-limit hoặc được CDN trả từ cache có thể **không có application log tương ứng**. Trái lại, một API call có thể tới nhiều backend vì fan-out/retry; phải dùng ID và ngữ cảnh theo lần thử.
+**Not every request reaches the backend.** Requests stopped by WAF BLOCK, gateway token rejections, missing scopes, rate limits, or CDN cache hits often **produce zero application logs**. Conversely, one API call can fan out or retry across multiple backends; correlate by ID and per-attempt context.
 
-| Lớp | Quyết định/log thường thấy | Giới hạn quan sát |
+| Layer | Typical Decisions / Logs | Visibility Limitations |
 |---|---|---|
-| **CDN/Edge** | TLS, host, cache, edge ID, deny ở edge | Có thể không thấy backend authorization |
-| **WAF/WAAP** | Signature/rule match, anomaly score, count/challenge/block | Match một rule chưa chắc đã block |
-| **API gateway** | AuthN, API key, JWT, mTLS, scope/route ACL, quota, routing | Không tự hiểu quyền object-level trong backend nếu chưa được tích hợp |
-| **IdP/OAuth authorization server** | Token issuance, login/MFA, key rotation, revocation | Gateway cần mapping, không mặc định mọi event login tạo API request |
-| **Backend** | Permission từng đối tượng, tenant, business action | Có thể không thấy request bị chặn ở edge |
-| **Firewall/NDR/IDS** | Network allow/deny, flow, peer TLS metadata | Không mặc định đọc HTTP headers trong TLS |
-| **SIEM** | Tương quan event/alert theo actor, policy, trace | Phải tính sampling, ingestion gap, quyền truy cập và time skew |
+| **CDN/Edge** | TLS, host, cache, edge ID, edge denials | Blind to backend authorization |
+| **WAF/WAAP** | Signature/rule matches, anomaly scores, count/challenge/block | A rule match does not guarantee a block |
+| **API gateway** | AuthN, API keys, JWTs, mTLS, scope/route ACLs, quotas, routing | Blind to backend object-level permissions unless integrated |
+| **IdP/OAuth authorization server** | Token issuance, login/MFA, key rotations, revocations | Needs mapping; not every login triggers immediate API requests |
+| **Backend** | Per-object, tenant, and business action permissions | Blind to edge-blocked requests |
+| **Firewall/NDR/IDS** | Network allow/deny, flows, peer TLS metadata | Cannot read HTTP headers inside TLS by default |
+| **SIEM** | Cross-source correlation by actor, policy, trace | Must factor sampling, ingest lag, access rights, time skew |
 
-**Các lớp cần có ranh giới tin cậy rõ ràng.** Nếu backend public cho phép bỏ qua gateway, log gateway không còn đại diện cho toàn bộ traffic đi tới API. Cần bảo vệ origin/backend bằng security group, firewall, service mesh mTLS hoặc network policy thích hợp.
+**Trust boundaries must stay intact.** If a public backend lets callers bypass the gateway, gateway logs no longer cover all traffic hitting the API. Protect origins/backends with security groups, firewalls, service mesh mTLS, or network policies.
 
-## 3. Access log, security event, audit log và trace khác nhau thế nào?
+## 3. How Access Logs, Security Events, Audit Logs, and Traces Differ
 
-| Loại telemetry | Tập trung vào | Ví dụ |
+| Telemetry Type | Focus | Example |
 |---|---|---|
-| **HTTP access log** | Một request/response, phương thức, route, status, duration, upstream | GET /v1/items → 200, 47 ms |
-| **Security decision event** | Một quyết định kiểm soát truy cập hoặc bảo vệ | AUTHZ_DENY do thiếu scope orders:write |
-| **Security detection event** | Phát hiện hoặc tín hiệu nguy cơ, chưa chắc chặn | WAF RULE_MATCH ở chế độ COUNT |
-| **Control-plane audit event** | Người/quy trình nào sửa security policy, key, role, gateway config | Admin đổi rate-limit policy, phiên bản v4 → v5 |
-| **Distributed trace** | Quan hệ nhân quả/độ trễ giữa các span | Gateway → Orders → Inventory |
-| **Metric** | Số lượng, tỷ lệ và phân bố theo thời gian | Tỷ lệ 401, p99 gateway latency, số WAF blocks |
-| **Incident/alert** | Kết luận hoặc giả thuyết từ rule phân tích nhiều events | Alert credential abuse có bằng chứng và severity |
+| **HTTP access log** | One request/response, method, route, status, duration, upstream | `GET /v1/items → 200, 47 ms` |
+| **Security decision event** | Access control or defense decision | `AUTHZ_DENY` missing scope `orders:write` |
+| **Security detection event** | Anomaly or rule signal, not necessarily blocking | `WAF RULE_MATCH` in `COUNT` mode |
+| **Control-plane audit event** | Who/what modified security policies, keys, roles, gateway configs | Admin updated rate-limit policy `v4 → v5` |
+| **Distributed trace** | Causal span relationships and latency | `Gateway → Orders → Inventory` |
+| **Metric** | Counts, rates, and distributions over time | 401 rate, p99 gateway latency, WAF block count |
+| **Incident/alert** | Analytic conclusion or hypothesis from correlated events | Credential abuse alert with evidence and severity |
 
-**Một request có thể tạo nhiều security events**: JWT hợp lệ, scope được allow, WAF match nhưng chỉ COUNT và cuối cùng rate-limit deny. Không nên gộp mọi event thành một status hoặc coi sự kiện "rule matched" là kết quả cuối.
+**One request can emit multiple security events**: JWT valid, scope allowed, WAF matched in COUNT only, and finally rate-limit denied. Never collapse every event into one status code or treat "rule matched" as the final outcome.
 
-### 3.1. Event khác alert
+### 3.1. Events Differ from Alerts
 
-Một **event** là dữ kiện nguồn, ví dụ token validation thất bại. Một **alert** là tín hiệu phân tích rằng tập events có thể cần điều tra, ví dụ số lượng token sai tăng bất thường theo client/tenant. Một event không đồng nghĩa một cuộc tấn công; user cấu hình sai, lệch đồng hồ, token hết hạn hoặc ứng dụng retry cũng có thể sinh sự kiện.
+An **event** is a raw fact—for example, a failed token validation. An **alert** is an analytical signal indicating events warrant investigation—for example, invalid-token spikes per client/tenant. One event does not equal an attack; misconfigured clients, clock drift, expired tokens, or app retries emit events too.
 
-### 3.2. Control-plane không giống data-plane
+### 3.2. Control-Plane Differs from Data-Plane
 
-**Data-plane events** ghi các request thực được gateway kiểm tra. **Control-plane audit events** ghi ai thay đổi policy, secret reference, route, trust store, IdP config hoặc chế độ WAF. Một incident có thể bắt nguồn từ một thay đổi config dù traffic logs chỉ cho thấy mức 403/200 biến động. Cần giữ **policy_version/config_revision/change_id** trong cả hai nhóm để đối chiếu.
+**Data-plane events** record live requests checked by the gateway. **Control-plane audit events** record who edited policies, secret references, routes, trust stores, IdP configs, or WAF modes. Incidents often stem from a config edit even though traffic logs show only shifting 403/200 rates. Include **`policy_version`/`config_revision`/`change_id`** in both streams for cross-referencing.
 
-## 4. Phân loại security event theo quyết định
+## 4. Classifying Security Events by Decision
 
-| Nhóm | Event type đề xuất | Khi nào ghi | Quyết định thường gặp |
+| Category | Suggested Event Type | When Recorded | Common Decision |
 |---|---|---|---|
-| **TLS** | TLS_HANDSHAKE_REJECTED | TLS protocol/cert validation thất bại ở gateway | REJECT |
-| **mTLS** | CLIENT_CERT_REJECTED | Thiếu, hết hạn, sai identity/EKU/trust theo policy | REJECT |
-| **Authentication** | AUTHN_FAILED | Credential/token không hợp lệ hoặc không có | DENY/CHALLENGE |
-| **Authentication** | AUTHN_SUCCEEDED | Danh tính đã được xác thực | ALLOW_AT_AUTHN_LAYER |
-| **Authorization** | AUTHZ_DENIED | Không có role/scope/permission tới route | DENY |
-| **Authorization** | AUTHZ_GRANTED | Route permission đã được đánh giá và cấp | ALLOW_AT_AUTHZ_LAYER |
-| **API key** | API_KEY_REJECTED | Key không hợp lệ/thu hồi/không thuộc consumer | DENY |
-| **Quota/rate-limit** | RATE_LIMIT_EXCEEDED | Vượt ngân sách request theo policy | THROTTLE/DENY |
-| **WAF** | WAF_RULE_MATCHED | Rule/signature/anomaly kiểm tra thấy match | COUNT/BLOCK/CHALLENGE theo final action |
-| **Schema** | REQUEST_SCHEMA_INVALID | Body/parameters/content type không đáp ứng contract | REJECT |
-| **Network policy** | SOURCE_POLICY_DENIED | Source/zone không được phép qua gateway | DENY |
-| **Bot/abuse** | AUTOMATION_SUSPECTED | Tín hiệu bot/abuse theo engine | DETECT/CHALLENGE/BLOCK |
-| **Configuration** | SECURITY_POLICY_CHANGED | Thay đổi ACL, route policy, rule, IAM mapping | AUDIT |
-| **Key/trust** | JWKS_REFRESH_FAILED | Không tải được key material theo policy | ERROR; tác động auth tùy cấu hình |
-| **Availability** | SECURITY_CONTROL_UNAVAILABLE | Rate limiter/WAF/auth provider không khả dụng | FAIL_OPEN/FAIL_CLOSED nếu sản phẩm ghi được |
+| **TLS** | `TLS_HANDSHAKE_REJECTED` | TLS protocol/cert validation failed at gateway | `REJECT` |
+| **mTLS** | `CLIENT_CERT_REJECTED` | Missing, expired, or invalid identity/EKU/trust per policy | `REJECT` |
+| **Authentication** | `AUTHN_FAILED` | Missing or invalid credential/token | `DENY`/`CHALLENGE` |
+| **Authentication** | `AUTHN_SUCCEEDED` | Identity verified successfully | `ALLOW_AT_AUTHN_LAYER` |
+| **Authorization** | `AUTHZ_DENIED` | Missing role/scope/permission for route | `DENY` |
+| **Authorization** | `AUTHZ_GRANTED` | Route permissions evaluated and granted | `ALLOW_AT_AUTHZ_LAYER` |
+| **API key** | `API_KEY_REJECTED` | Invalid/revoked key or wrong consumer | `DENY` |
+| **Quota/rate-limit** | `RATE_LIMIT_EXCEEDED` | Request budget exceeded per policy | `THROTTLE`/`DENY` |
+| **WAF** | `WAF_RULE_MATCHED` | Rule/signature/anomaly matched | `COUNT`/`BLOCK`/`CHALLENGE` per final action |
+| **Schema** | `REQUEST_SCHEMA_INVALID` | Body/params/content-type violates contract | `REJECT` |
+| **Network policy** | `SOURCE_POLICY_DENIED` | Source/zone disallowed at gateway | `DENY` |
+| **Bot/abuse** | `AUTOMATION_SUSPECTED` | Bot/abuse signals triggered engine | `DETECT`/`CHALLENGE`/`BLOCK` |
+| **Configuration** | `SECURITY_POLICY_CHANGED` | ACL, route policy, rule, IAM mapping modified | `AUDIT` |
+| **Key/trust** | `JWKS_REFRESH_FAILED` | Failed fetching key material per policy | `ERROR`; auth impact varies by config |
+| **Availability** | `SECURITY_CONTROL_UNAVAILABLE` | Rate limiter/WAF/auth provider unavailable | `FAIL_OPEN`/`FAIL_CLOSED` if product logs it |
 
-Tên event ở đây là **schema tham chiếu do bài học đề xuất**, không phải danh sách mặc định của một vendor. Thực tế phải ánh xạ events của mỗi nhà cung cấp vào taxonomy chung mà **không đánh mất mã lỗi gốc**.
+These event names are a **lesson reference taxonomy**, not a universal vendor default. Map each vendor's native events into a unified taxonomy **without losing original error codes**.
 
-### 4.1. Final disposition và rule evaluation
+### 4.1. Final Disposition vs. Rule Evaluation
 
-Đề xuất tách ba thuộc tính:
+Separate three attributes:
 
-- **rule_match**: kiểm tra nào phát hiện điều kiện?
-- **policy_action**: cấu hình của rule là count, block, challenge, allow, skip?
-- **final_disposition**: request thực sự được forward, chặn hay xử lý bằng cơ chế nào?
+- **`rule_match`**: which check triggered?
+- **`policy_action`**: is the rule set to `count`, `block`, `challenge`, `allow`, or `skip`?
+- **`final_disposition`**: was the request actually forwarded, blocked, or challenged?
 
-Một request có thể match ba WAF rules nhưng chỉ **final_disposition=ALLOW** vì policy đang ở chế độ monitor. Ghi "BLOCK" chỉ vì rule match sẽ làm sai báo cáo sự cố.
+A request can match three WAF rules yet finish with **`final_disposition=ALLOW`** in monitor mode. Reporting "BLOCK" just because a rule matched corrupts incident metrics.
 
-## 5. Một security event tốt phải trả lời được sáu câu hỏi
+## 5. A Good Security Event Answers Six Questions
 
-1. **When:** thời điểm sự kiện và timestamp của nguồn, theo UTC/offset.
-2. **Where:** ingress, gateway ID, cloud region, environment, route, backend/zone nếu có.
-3. **Who:** danh tính client/user/workload đã xác thực, API consumer/tenant theo quyền được phép; không lấy header tự khai thay identity.
-4. **What:** loại hành động/request và security check đang thực thi.
-5. **Outcome:** match, action, final disposition, HTTP/gRPC status và reason code.
-6. **Why/how:** policy/rule ID, config version, source control plane và correlation IDs.
+1. **When:** event timestamp and source timestamp, in UTC/with offset.
+2. **Where:** ingress, gateway ID, cloud region, environment, route, backend/zone if applicable.
+3. **Who:** authenticated client/user/workload identity and API consumer/tenant per policy; never substitute self-asserted headers.
+4. **What:** request/operation type and security check executed.
+5. **Outcome:** match, action, final disposition, HTTP/gRPC status, and reason code.
+6. **Why/how:** policy/rule ID, config version, control-plane source, and correlation IDs.
 
-### 5.1. Trường tối thiểu đề xuất
+### 5.1. Recommended Minimum Fields
 
-| Trường | Loại | Nội dung |
+| Field | Type | Content |
 |---|---|---|
-| event_id | String unique | ID của **bản ghi event**, không dùng rule_id thay thế |
-| event_time | UTC timestamp | Thời điểm event xảy ra |
-| ingest_time | UTC timestamp (tại collector) | Thời điểm pipeline nhận event |
-| schema_version | String | Phiên bản hợp đồng log |
-| event_type | Enum/string chuẩn hóa | AUTHN_FAILED, WAF_RULE_MATCHED... |
-| security_control | Enum | jwt, mtls, api_key, waf, rate_limit, route_acl... |
-| gateway_id / service | String | Nguồn event và điểm thực thi |
-| request_id / trace_id | String có giới hạn format | Liên kết với HTTP access log/trace |
-| actor_type / actor_id | String scoped | User, client application, service hoặc anonymous |
-| tenant_id | String scoped | Khi ứng dụng multi-tenant và đã xác minh nguồn |
-| route_template / http_method | String đã chuẩn hóa | Không log URL/query thô mặc định |
-| decision / final_disposition | Enum | ALLOW, DENY, BLOCK, CHALLENGE, COUNT... |
-| reason_code | Enum | Mã lý do máy đọc được, không chứa secret |
-| policy_id / rule_id / policy_version | String | Kiểm soát gây quyết định |
-| http_status / grpc_status | Number/string hoặc null | Kết quả tại lớp tương ứng |
-| trusted_client_ip | IP hoặc null | Chỉ khi biết rõ trusted proxy chain |
-| source_context_trust | Enum | verified_gateway, trusted_edge, untrusted |
+| `event_id` | Unique string | ID of the **event record**, never overloaded with `rule_id` |
+| `event_time` | UTC timestamp | When the event occurred |
+| `ingest_time` | UTC timestamp (at collector) | When the pipeline ingested the event |
+| `schema_version` | String | Log contract version |
+| `event_type` | Normalized enum/string | `AUTHN_FAILED`, `WAF_RULE_MATCHED`, etc. |
+| `security_control` | Enum | `jwt`, `mtls`, `api_key`, `waf`, `rate_limit`, `route_acl`, ... |
+| `gateway_id` / `service` | String | Event producer and enforcement point |
+| `request_id` / `trace_id` | Format-bounded string | Links to HTTP access logs/traces |
+| `actor_type` / `actor_id` | Scoped string | User, client app, service, or anonymous |
+| `tenant_id` | Scoped string | In multi-tenant apps, once source-verified |
+| `route_template` / `http_method` | Normalized string | Avoid logging raw URLs/queries by default |
+| `decision` / `final_disposition` | Enum | `ALLOW`, `DENY`, `BLOCK`, `CHALLENGE`, `COUNT`, ... |
+| `reason_code` | Enum | Machine-readable reason containing zero secrets |
+| `policy_id` / `rule_id` / `policy_version` | String | Enforcing control |
+| `http_status` / `grpc_status` | Number/string or null | Result at that layer |
+| `trusted_client_ip` | IP or null | Only when derived from a verified trusted proxy chain |
+| `source_context_trust` | Enum | `verified_gateway`, `trusted_edge`, `untrusted` |
 
-**Không cần mọi event đều có tất cả trường.** Một lỗi TLS handshake có thể xảy ra **trước khi có HTTP request ID/route/user**, trong khi audit thay cấu hình không liên quan HTTP request nào. Dùng null hoặc field absent với semantics rõ.
+**Not every event populates every field.** A TLS handshake error occurs **before any HTTP request ID, route, or user exists**, while admin config audits involve no HTTP request. Use `null` or absent fields with explicit semantics.
 
-## 6. Schema JSON mẫu cho security decision event
+## 6. Sample JSON Schema for a Security Decision Event
 
 ~~~json
 {
@@ -188,16 +188,16 @@ Một request có thể match ba WAF rules nhưng chỉ **final_disposition=ALLO
 }
 ~~~
 
-Toàn bộ giá trị là **dữ liệu minh họa**. Không có field chứa JWT, API key, Authorization/Cookie hoặc body. **required_permission** trong ví dụ là tên scope, không phải scope token được lấy từ dữ liệu chưa kiểm chứng.
+All values are **illustrative data**. Zero fields hold JWTs, API keys, `Authorization`/`Cookie` headers, or bodies. **`required_permission`** here names the required scope, not unverified token claims.
 
-### 6.1. Ý nghĩa của decision so với HTTP status
+### 6.1. Decision vs. HTTP Status
 
-- **decision=DENY** nói rằng control hiện tại đã từ chối.
-- **http_status=403** mô tả response tại gateway, không nhất thiết status sẽ giống ở tất cả proxies trước nó.
-- **upstream_attempt_count=0** giải thích vì sao backend không có request log.
-- **actor_id** chỉ nên được điền khi identity đã được xác minh; khi token không hợp lệ, dùng actor_type=unknown hoặc anonymous và tách giá trị chưa được tin cậy.
+- **`decision=DENY`** states this specific control denied the request.
+- **`http_status=403`** reflects the gateway response, which upstream proxies might not mirror identically.
+- **`upstream_attempt_count=0`** explains why backend logs contain no entry for this request.
+- **`actor_id`** is populated only after identity verification; for invalid tokens, record `actor_type=unknown` or `anonymous` and isolate unverified claims.
 
-### 6.2. Schema cho một event chưa xác thực
+### 6.2. Schema for an Unauthenticated Event
 
 ~~~json
 {
@@ -217,69 +217,69 @@ Toàn bộ giá trị là **dữ liệu minh họa**. Không có field chứa JW
 }
 ~~~
 
-**Không ghi subject, tenant hay quyền được khai trong một JWT sai chữ ký thành identity đã xác thực.** Nếu cần nghiên cứu mẫu credential không hợp lệ, dùng phân loại reason an toàn và metadata tối thiểu theo chính sách điều tra.
+**Never promote `sub`, `tenant`, or roles claimed inside an unverified-signature JWT into verified identity fields.** To study invalid tokens, log safe reason codes and minimal metadata per investigation policy.
 
-## 7. Authentication events: token, session và OAuth2
+## 7. Authentication Events: Tokens, Sessions, and OAuth2
 
-API gateway thường phải xác định **có chứng thực phù hợp** trước khi chuyển request tới backend. Các cơ chế bao gồm OAuth 2.0 bearer token, JWT hoặc opaque access token, API key, session cookie, mTLS và các cơ chế cấp danh tính khác.
+API gateways typically verify **valid credentials** before forwarding requests upstream, supporting OAuth 2.0 bearer tokens, JWTs, opaque tokens, API keys, session cookies, mTLS, and other schemes.
 
-| Event reason | Điều gì đã xảy ra? | Không nên suy ra |
+| Event Reason | What Happened? | Do Not Conclude |
 |---|---|---|
-| MISSING_CREDENTIAL | Không có credential theo policy | Chưa đủ kết luận hành vi ác ý |
-| TOKEN_EXPIRED | Thời hạn token không còn phù hợp | Không chứng minh user cố tình tấn công |
-| TOKEN_NOT_YET_VALID | Token chưa tới thời điểm hợp lệ theo policy | Có thể là clock skew/client lỗi |
-| TOKEN_SIGNATURE_INVALID | Không xác minh được chữ ký token | Không tin claims bên trong token |
-| TOKEN_ISSUER_INVALID | Issuer không nằm trong danh sách được tin | Không tự đổi allowlist theo giá trị nhận được |
-| TOKEN_AUDIENCE_INVALID | Audience không dành cho API này | Không chấp nhận token của dịch vụ khác |
-| TOKEN_REVOKED | Token/session bị thu hồi theo hệ thống hỗ trợ | Cần kiểm tra freshness của cơ chế revocation |
-| API_KEY_INVALID | API key không hợp lệ/thu hồi | Không log key để "debug" |
-| MTLS_CLIENT_CERT_INVALID | Client identity không hợp lệ theo chain/SAN/EKU/trust policy | Không thay bằng trust-all |
-| AUTH_PROVIDER_UNAVAILABLE | Hệ thống xác thực phụ trợ không khả dụng | Phân biệt security failure với outage |
+| `MISSING_CREDENTIAL` | Credential absent per policy | Not enough to prove malicious intent |
+| `TOKEN_EXPIRED` | Token lifetime elapsed | Does not prove user is attacking |
+| `TOKEN_NOT_YET_VALID` | Token `nbf` in the future per policy | Could be clock skew or client bug |
+| `TOKEN_SIGNATURE_INVALID` | Cryptographic signature failed | Never trust any claims inside |
+| `TOKEN_ISSUER_INVALID` | Issuer not on trusted allowlist | Never expand allowlist to fit incoming token |
+| `TOKEN_AUDIENCE_INVALID` | Token audience targets another API | Never accept tokens meant for other services |
+| `TOKEN_REVOKED` | Token/session revoked per supporting mechanism | Verify freshness/lag of revocation checks |
+| `API_KEY_INVALID` | API key invalid or revoked | Never log the raw key to "debug" |
+| `MTLS_CLIENT_CERT_INVALID` | Client cert failed chain/SAN/EKU/trust policy | Never switch to trust-all |
+| `AUTH_PROVIDER_UNAVAILABLE` | Backing auth provider unreachable | Distinguish security failure from outage |
 
-### 7.1. HTTP 401 và HTTP 403
+### 7.1. HTTP `401` and HTTP `403`
 
-Theo semantics HTTP, **401 Unauthorized** thường gắn với request thiếu hoặc có credential không được chấp nhận ở cơ chế xác thực thích hợp, có thể cần **WWW-Authenticate** challenge. **403 Forbidden** thường biểu thị server đã hiểu request nhưng từ chối thực hiện; cả nguồn từ chối và cách ánh xạ status phụ thuộc gateway/ứng dụng.
+Per HTTP semantics, **`401 Unauthorized`** applies when requests lack valid credentials for the authentication scheme and may include a **`WWW-Authenticate`** challenge. **`403 Forbidden`** indicates the server understood the request yet refuses to fulfill it; exact mapping depends on gateway and API contracts.
 
-Một token JWT có chữ ký hợp lệ **nhưng không đủ scope** thường phù hợp với event **AUTHZ_DENIED**; HTTP status cụ thể phải theo contract/API và tiêu chuẩn bearer-token liên quan. Tránh đồng nhất mọi trường hợp 401/403 với credential bị đánh cắp.
+A validly signed JWT **lacking required scope** normally maps to **`AUTHZ_DENIED`**; returned HTTP statuses follow your API contract and bearer-token standards. Avoid treating every 401/403 as stolen credentials.
 
-### 7.2. Event sau MFA hoặc IdP login
+### 7.2. Events After MFA or IdP Login
 
-Gateway có thể thấy request hợp lệ nhờ access token, nhưng **MFA challenge/login** có thể diễn ra ở IdP. Không tự giả định gateway có thể xác minh MFA chỉ vì nhận một JWT có chuỗi text bất kỳ. Cần dùng **claims/cơ chế đã ký và policy xác thực bởi IdP**, đồng thời tương quan với IdP logs theo session/actor khi được phép.
+Gateways validate access tokens, while **MFA challenges and interactive logins** occur at the IdP. Never assume a gateway verified MFA merely by reading an arbitrary text string in a JWT. Rely on **signed claims/mechanisms verified under IdP policy**, correlating with IdP session/actor logs where authorized.
 
-## 8. JWT validation security events
+## 8. JWT Validation Security Events
 
-Một JWT access token cần được kiểm tra theo hồ sơ triển khai: **chữ ký và thuật toán được phép, issuer, audience, thời gian, token type, key ID/JWKS và các claims bắt buộc**. Cần tuân theo hướng dẫn thực hành JWT, không để dữ liệu từ token tự quyết định cách kiểm tra.
+Validate JWT access tokens per your deployment profile: **signature and allowed algorithms, issuer, audience, timestamps, token type, key ID/JWKS, and required claims**. Follow JWT best practices rather than letting token headers dictate verification behavior.
 
-### 8.1. Những trường nên log
+### 8.1. Fields to Log
 
-- **validation_result**: thành công/thất bại.
-- **reason_code**: EXP, NBF, INVALID_SIGNATURE, UNKNOWN_KID, BAD_ISS, BAD_AUD hoặc mã tương đương.
-- **issuer_config_id** (nếu được phép) và **JWKS source/cache state**.
-- **algorithm_policy_version**, không cần log JWT header/payload thô.
-- **scope/role đã xác thực** ở mức cần thiết cho audit, không phơi toàn bộ claims.
-- **latency / cache hit / timeout** khi validator gọi JWKS/introspection.
+- **`validation_result`**: pass/fail.
+- **`reason_code`**: `EXP`, `NBF`, `INVALID_SIGNATURE`, `UNKNOWN_KID`, `BAD_ISS`, `BAD_AUD`, or equivalents.
+- **`issuer_config_id`** (when permitted) and **JWKS source/cache state**.
+- **`algorithm_policy_version`**, without logging raw JWT headers/payloads.
+- **Verified scopes/roles** minimally as needed for auditing without dumping all claims.
+- **Latency / cache hits / timeouts** during JWKS/introspection calls.
 
-### 8.2. Phân biệt ba nhóm lỗi
+### 8.2. Separating Three Failure Classes
 
-| Nhóm | Biểu hiện | Hành động điều tra |
+| Category | Symptoms | Investigation Action |
 |---|---|---|
-| **Credential không hợp lệ** | Token signature, issuer, audience hoặc time fail | Giữ DENY, xác minh client/version và nguồn phát |
-| **Validator/config lỗi** | JWKS URI sai, trust cache lỗi, key rotation thiếu đồng bộ | Kiểm tra IdP/JWKS config/change logs |
-| **Hạ tầng không khả dụng** | JWKS/introspection timeout, DNS/TLS error, clock drift | Kiểm tra dependency health và failure policy |
+| **Invalid credential** | Signature, issuer, audience, or time check fails | Keep `DENY`; check client version and issuer |
+| **Validator/config error** | Wrong JWKS URI, stale trust cache, unsynced rotation | Inspect IdP/JWKS configs and change logs |
+| **Infrastructure outage** | JWKS/introspection timeouts, DNS/TLS errors, clock drift | Check dependency health and fail-mode policies |
 
-**Không tự động kết luận hàng loạt UNKNOWN_KID là tấn công.** IdP đổi signing key nhưng gateway chưa refresh JWKS có thể gây sự cố diện rộng; dù vậy vẫn phải **từ chối token không xác minh được**, rồi khắc phục trust synchronization.
+**Never assume a spike in `UNKNOWN_KID` is an attack.** When the IdP rotates signing keys before the gateway refreshes JWKS, widespread 401s erupt; keep **rejecting unverifiable tokens** while fixing trust synchronization.
 
-### 8.3. Không đưa JWT vào log
+### 8.3. Never Log Raw JWTs
 
-JWT có thể chứa thông tin nhận dạng và access token có thể được dùng lại như bearer credential. **Không ghi Authorization, token string, refresh token, cookie hay secret**. Hash thông thường của secret giá trị thấp hoặc token ngắn có thể tạo rủi ro liên kết/đoán; nếu thực sự cần fingerprint điều tra, dùng **HMAC với khóa bảo vệ và scope/retention được duyệt**, không log giá trị gốc.
+JWTs often carry PII and act as replayable bearer credentials. **Never log `Authorization`, token strings, refresh tokens, cookies, or secrets.** Plain hashes of low-entropy secrets or short tokens risk correlation/guessing; if forensic fingerprinting is genuinely required, use a **keyed HMAC with a protected secret and approved scope/retention**, never raw values.
 
-## 9. Authorization events: từ route ACL đến object-level
+## 9. Authorization Events: From Route ACLs to Object-Level
 
-Gateway có thể thực hiện **route authorization** dựa trên scope, role, consumer, tenant, mTLS client identity hoặc resource allowlist. Tuy nhiên nhiều lỗi API nguy hiểm nằm **bên trong ứng dụng**: BOLA (Broken Object Level Authorization), BFLA (Broken Function Level Authorization), quyền theo thuộc tính hoặc tenant boundary.
+Gateways commonly enforce **route authorization** using scopes, roles, consumers, tenants, mTLS identities, or resource allowlists. Yet severe API flaws live **inside the application**: BOLA (Broken Object Level Authorization), BFLA (Broken Function Level Authorization), attribute rules, and tenant boundaries.
 
-### 9.1. Vì sao AuthN thành công không đủ?
+### 9.1. Why Successful AuthN Is Insufficient
 
-Một user có token hợp lệ để GET /v1/orders có thể **không được đọc một đơn hàng thuộc user/tenant khác**. Gateway chỉ biết route tổng quát, trừ khi đã được cấp ngữ cảnh đáng tin và tích hợp mô hình authorization từng object. Backend vẫn phải kiểm tra **subject → action → object/tenant**.
+A user holding a valid token for `GET /v1/orders` still **must not read another user's or tenant's order**. Gateways see only coarse routes unless integrated with fine-grained authorization engines. Backends must check **`subject → action → object/tenant`**.
 
 ~~~mermaid
 flowchart TD
@@ -293,61 +293,61 @@ flowchart TD
     Y -. Request/trace + app reason .-> L
 ~~~
 
-**Nếu app trả 403**, không tự ghi **gateway AUTHZ_DENIED**. Gateway đã pass một lớp còn app tạo quyết định ở lớp sau. Schema cần **decision_source=backend_application** và **event_origin** tương ứng để tránh đổ lỗi sai.
+**When the app returns 403**, never emit **`gateway AUTHZ_DENIED`**. The gateway passed one layer while the app denied at a deeper layer. Schemas need **`decision_source=backend_application`** and accurate **`event_origin`** so teams do not troubleshoot the wrong tier.
 
-### 9.2. Điều không nên ghi vào event
+### 9.2. What to Omit from Authorization Events
 
-Tránh log full object ID khi có thể là PII hoặc bí mật; ưu tiên **resource_type, action, tenant mismatch reason** và định danh pseudonymous theo chính sách. Không log toàn bộ path/query để phân loại BOLA nếu path chứa customer IDs.
+Avoid logging full object IDs when they constitute PII or secrets; prefer **`resource_type`, `action`, `tenant_mismatch` reasons**, and pseudonymous IDs per policy. Never log full paths/queries containing customer IDs just to classify BOLA.
 
-### 9.3. Policy change và hiệu lực của quyền
+### 9.3. Policy Edits and Permission Propagation
 
-Khi quyền bị đổi giữa session, gateway có thể dùng cached policy hoặc token đã cấp trước đó. Log nên có **policy_version, token validation time, cache age** nếu hữu ích, nhưng không tiết lộ nội dung credential. Quan sát event không đủ để khẳng định quyền đã được thu hồi tức thì; cần kiểm chứng **session/token revocation, policy refresh và backend authorization**.
+When permissions change mid-session, gateways may hold cached decisions or unexpired tokens. Log **`policy_version`, token validation timestamp, and cache age** where useful without exposing credentials. Observing one event does not prove revocation took effect instantly; verify **session/token revocation, policy refresh, and backend checks**.
 
-## 10. API key, consumer identity và lifecycle
+## 10. API Keys, Consumer Identities, and Lifecycles
 
-API key là một cơ chế nhận diện/kiểm soát API consumer theo sản phẩm. Nó thường **không thay được user authentication** và có thể bị lộ nếu nhúng vào ứng dụng public/mobile không được bảo vệ.
+API keys identify/control API consumers per product design. They **do not replace user authentication** and leak readily if embedded in public/mobile apps.
 
-| Event | Ý nghĩa | Dữ liệu nên ghi |
+| Event | Meaning | Data to Log |
 |---|---|---|
-| API_KEY_REJECTED | Key không hợp lệ hoặc đã thu hồi | Reason, consumer_id nếu đã được xác minh, key reference không nhạy cảm |
-| API_KEY_QUOTA_EXCEEDED | Consumer vượt quota | Plan/quota ID, bucket, giới hạn, thời gian áp dụng |
-| API_KEY_ROTATED | Key được thay thế theo change | Key alias, owner, actor quản trị, time, policy version |
-| API_KEY_REVOKED | Key bị vô hiệu hóa | Owner, reason_code, effective time và admin event |
-| API_KEY_USAGE_ANOMALY | Mẫu sử dụng khác baseline | Service/route, region, count, false-positive context |
+| `API_KEY_REJECTED` | Key invalid or revoked | Reason, verified `consumer_id` if applicable, non-sensitive key ref |
+| `API_KEY_QUOTA_EXCEEDED` | Consumer exceeded quota | Plan/quota ID, bucket, limit, active window |
+| `API_KEY_ROTATED` | Key rotated under change control | Key alias, owner, admin actor, time, policy version |
+| `API_KEY_REVOKED` | Key disabled | Owner, `reason_code`, effective time, admin event |
+| `API_KEY_USAGE_ANOMALY` | Usage deviates from baseline | Service/route, region, count, false-positive context |
 
-**Không ghi API key ở path, query, log headers hoặc ticket.** Nếu hệ thống dùng key ID tách khỏi secret thì key ID có thể dùng để tra audit theo quyền phù hợp; đừng dùng **hash của key yếu** như một lựa chọn mặc định mà không đánh giá rủi ro.
+**Never log API keys in paths, queries, headers, or tickets.** If key IDs are separate from secrets, log only the key ID under access controls; avoid weak hashes of raw keys by default without risk review.
 
-### 10.1. Truy cập theo consumer không thay user authorization
+### 10.1. Consumer Access Never Replaces User Authorization
 
-Một API key đối tác có thể chỉ cho phép gọi **/v1/partner/report**. Backend vẫn cần xác minh user/tenant và loại dữ liệu được phép xuất. Mô hình **consumer identity → route policy → application authorization** phải có log đủ liên kết để xử lý nghi vấn vượt quyền.
+A partner API key may permit calling **`/v1/partner/report`**, yet the backend must still verify user/tenant scope and permitted export data. Link **`consumer identity → route policy → application authorization`** across logs to investigate privilege escalation.
 
-## 11. mTLS, certificate identity và security event
+## 11. mTLS, Certificate Identities, and Security Events
 
-Trong API-to-API traffic, gateway có thể yêu cầu **mutual TLS (mTLS)** và kiểm tra client certificate. Event hữu ích gồm:
+For API-to-API traffic, gateways often enforce **mutual TLS (mTLS)** and validate client certificates. Useful events include:
 
-- Thiếu certificate khi route yêu cầu mTLS.
-- Certificate hết hạn, chưa hiệu lực, sai chain/trust bundle hoặc danh tính SAN không khớp.
-- Trust domain/URI SAN không được phép đối với service đích.
-- Certificate hợp lệ nhưng **client workload không được gọi route**.
-- Session/peer identity khác với IAM authorization context được kỳ vọng.
+- Missing client cert on mTLS-mandatory routes.
+- Expired, not-yet-valid, untrusted-chain, or SAN-mismatched certificates.
+- Disallowed trust domains or URI SANs for target services.
+- Valid cert yet **client workload unauthorized for the route**.
+- Peer transport identity conflicting with expected IAM authorization context.
 
-### 11.1. Một event TLS có thể không có HTTP request
+### 11.1. TLS Events May Have No HTTP Request
 
-Nếu handshake thất bại trước HTTP, gateway có thể chỉ biết **IP peer, SNI trong giới hạn, TLS alert, listener, certificate metadata có thể quan sát và time**; không có route, user hay request ID. Ghi **event_stage=tls_handshake** thay vì tạo request ID giả hoặc suy đoán API path.
+When handshakes fail before HTTP starts, the gateway knows only **peer IP, limited SNI, TLS alert, listener, observable cert metadata, and timestamp**—no route, user, or request ID exists. Log **`event_stage=tls_handshake`** instead of fabricating fake request IDs or guessing API paths.
 
-### 11.2. Không lấy CN làm service identity mặc định
+### 11.2. Never Default to CN as Service Identity
 
-Với DNS server identity, xác minh SAN theo hostname kỳ vọng. Với workload dùng SPIFFE, xác minh **URI SAN, trust domain và exact SPIFFE ID** theo authorization policy. Chỉ vì client cert được ký bởi root CA tin cậy không có nghĩa nó được phép gọi mọi API.
+For DNS server identity, check SANs against expected hostnames. For SPIFFE workloads, check **URI SANs, trust domains, and exact SPIFFE IDs** per policy. A client cert signed by a trusted root CA never automatically grants access to every API.
 
-### 11.3. Certificate metadata trong log
+### 11.3. Certificate Metadata in Logs
 
-Issuer, serial, fingerprint và identity SAN có thể dùng cho điều tra nhưng vẫn có thể nhạy cảm; giữ mức tối thiểu, RBAC và retention. Không log **private key, raw certificate chain không cần thiết hoặc token bảo mật** chỉ để chứng minh mTLS.
+Issuers, serials, fingerprints, and identity SANs aid investigations yet can still be sensitive; enforce minimal retention, RBAC, and access limits. Never log **private keys, unneeded raw certificate chains, or session secrets** just to prove mTLS ran.
 
-## 12. WAF, WAAP và schema validation events
+## 12. WAF, WAAP, and Schema Validation Events
 
-WAF/API protection có thể kiểm tra HTTP method, path, header, body schema, signature, anomaly score, bot classification hoặc quy tắc tuỳ chỉnh. Tùy product, WAF đứng trước gateway hoặc tích hợp vào gateway.
+WAF/API protection inspects HTTP methods, paths, headers, body schemas, signatures, anomaly scores, bot signals, and custom rules—either inline before the gateway or integrated within it.
 
-### 12.1. Rule match không phải final decision
+### 12.1. A Rule Match Is Not a Final Decision
 
 ~~~json
 {
@@ -363,32 +363,32 @@ WAF/API protection có thể kiểm tra HTTP method, path, header, body schema, 
 }
 ~~~
 
-Event trên chỉ biểu thị **điều kiện detection**. Client có thể nhận HTTP 200 từ backend sau đó. Nếu muốn đếm security blocks thực tế, lọc **final_disposition=BLOCK** tại điểm tạo quyết định, không đếm mọi match.
+This event records **detection only**. The client may subsequently receive HTTP 200 from the backend. To count actual security blocks, filter by **`final_disposition=BLOCK`** at the deciding point—never sum raw rule matches.
 
-### 12.2. Các loại tín hiệu
+### 12.2. Signal Categories
 
-| Tín hiệu | Ý nghĩa có thể có | Điều cần phân biệt |
+| Signal | Possible Meaning | Distinction Needed |
 |---|---|---|
-| REQUEST_SCHEMA_INVALID | Payload không đúng OpenAPI/JSON Schema/gateway contract | Client lỗi version và dữ liệu độc hại có thể giống nhau |
-| METHOD_NOT_ALLOWED | Phương thức không cho route | Gateway 405 vs backend 405 tùy thiết kế |
-| BODY_SIZE_LIMIT | Body vượt giới hạn | Upload hợp lệ, client bug hoặc abuse |
-| CONTENT_TYPE_MISMATCH | Content type ngoài contract | Client SDK version sai hoặc cố tạo input bất thường |
-| WAF_SIGNATURE_MATCH | Mẫu request trùng rule | False positive và rule mode |
-| BOT_SCORE_LOW | Engine đánh giá khả năng automation cao | Score phụ thuộc nền tảng và không phải sự thật tuyệt đối |
-| SOURCE_IP_POLICY_DENY | Gateway từ chối theo nguồn đã xác minh | NAT/proxy/VPN có thể làm sai attribution nếu trust chain sai |
-| REQUEST_HEADER_INVALID | Header không đúng syntax hoặc vượt giới hạn | Client bug, proxy rewrite hoặc abuse |
+| `REQUEST_SCHEMA_INVALID` | Payload violates OpenAPI/JSON Schema/contract | Client version bug vs. crafted malicious input |
+| `METHOD_NOT_ALLOWED` | Method forbidden for route | Gateway 405 vs. backend 405 per design |
+| `BODY_SIZE_LIMIT` | Body exceeded limit | Valid upload, client bug, or abuse |
+| `CONTENT_TYPE_MISMATCH` | Out-of-contract content type | Old SDK vs. probing |
+| `WAF_SIGNATURE_MATCH` | Request matched rule pattern | False positives and rule mode |
+| `BOT_SCORE_LOW` | Engine scored high automation likelihood | Vendor-dependent heuristic, not absolute truth |
+| `SOURCE_IP_POLICY_DENY` | Gateway rejected verified source | NAT/proxy/VPN distortion if trust chain is misconfigured |
+| `REQUEST_HEADER_INVALID` | Malformed syntax or over-limit header | Client bug, proxy rewrite, or abuse |
 
-**Không log payload thô để phân tích signature nếu chưa có phê duyệt đặc biệt.** Một body có thể chứa mật khẩu, dữ liệu thanh toán, thông tin bệnh nhân hoặc dữ liệu khách hàng. Ưu tiên **rule ID, field name được allowlist, size, schema error code, validated route và event action**.
+**Never log raw payloads to inspect signature hits without explicit approval.** Bodies often carry passwords, payment info, health records, or customer secrets. Prefer **rule IDs, allowlisted field names, sizes, schema error codes, validated routes, and actions**.
 
-### 12.3. Phân biệt gateway validation với ứng dụng
+### 12.3. Separating Gateway Validation from Application Validation
 
-Gateway kiểm tra schema giúp giảm traffic không hợp lệ, nhưng không thể thay **validation nghiệp vụ** như giá trị đặt hàng, quyền sửa object, tính nhất quán giao dịch hoặc kiểm tra dữ liệu từ dependency. Application phải ghi security events riêng khi phát hiện vi phạm ranh giới này.
+Gateway schema validation filters malformed traffic, yet cannot replace **business validation** like valid order amounts, object edit rights, transaction invariants, or downstream data checks. Applications must emit separate security events when those boundaries fail.
 
-## 13. Rate limit, quota và sự kiện 429
+## 13. Rate Limits, Quotas, and `429` Events
 
-**Rate limiting** hạn chế tốc độ request trong một khoảng thời gian theo một khóa xác định, còn **quota** có thể đại diện ngân sách dài hơn theo consumer, tenant hoặc plan. Tùy policy, gateway có thể trả HTTP 429 hoặc cách báo lỗi khác.
+**Rate limiting** bounds request speed over short windows per key, whereas **quotas** track longer-term budgets per consumer, tenant, or plan. Gateways return HTTP 429 or policy-configured responses.
 
-### 13.1. Một rate-limit event nên có gì?
+### 13.1. What Belongs in a Rate-Limit Event?
 
 ~~~json
 {
@@ -408,49 +408,49 @@ Gateway kiểm tra schema giúp giảm traffic không hợp lệ, nhưng không 
 }
 ~~~
 
-Thông số giả định và **observed_count** chịu semantics của implementation, đồng hồ cửa sổ, phân tán counter và tính nhất quán giữa regions; không lấy JSON này làm hợp đồng tuyệt đối cho token bucket/sliding window của mọi hãng.
+Values are synthetic, and **`observed_count`** reflects vendor-specific algorithm semantics, window clocks, distributed counters, and cross-region consistency—never treat this JSON as a universal contract across token-bucket/sliding-window products.
 
-### 13.2. Khóa rate limit phải đáng tin
+### 13.2. Rate-Limit Keys Must Be Trustworthy
 
-| Key | Khi phù hợp | Rủi ro |
+| Key | When Suitable | Risk |
 |---|---|---|
-| **Verified user ID** | Đã xác thực user và cần fair-use theo user | Một user có thể dùng nhiều device, cần bảo vệ privacy |
-| **Verified consumer/API key alias** | API dành cho đối tác/server-to-server | Nếu key bị chia sẻ/rò rỉ, nhiều nguồn vào cùng bucket |
-| **Tenant ID đã xác thực** | Quota theo tenant | Không lấy tenant từ query/header chưa kiểm tra |
-| **Trusted client IP** | Request anonymous trước xác thực | NAT/CGNAT/proxy; dễ false positive |
-| **Device/workload identity** | mTLS hoặc managed device | Cần tính rotation, certificate mapping |
+| **Verified user ID** | Post-auth fair use per user | Multiple devices per user; privacy protections needed |
+| **Verified consumer/API key alias** | Partner/server-to-server APIs | Shared/leaked keys collapse multiple callers into one bucket |
+| **Verified tenant ID** | Per-tenant quotas | Never read tenant from unverified queries/headers |
+| **Trusted client IP** | Anonymous pre-auth traffic | NAT/CGNAT/proxies; prone to false positives |
+| **Device/workload identity** | mTLS or managed devices | Account for rotation and cert mapping |
 
-**Không dùng X-Forwarded-For tự khai làm khóa rate limit tin cậy.** Nếu attacker đổi header để né bucket, log và enforcement cùng bị sai. Với distributed gateway, đồng bộ hoặc chia sẻ rate-limit state cần được thiết kế và giám sát.
+**Never key rate limits on unverified `X-Forwarded-For` headers.** Attackers alter headers to evade buckets, corrupting both enforcement and logs. In distributed gateways, design and monitor counter state sync explicitly.
 
-### 13.3. 429 tăng có phải tấn công?
+### 13.3. Is a `429` Surge Always an Attack?
 
-Chưa chắc. Có thể do mobile SDK retry sai, batch job lịch, burst sau downtime, thay quota, NAT nhiều user hoặc bot thực sự. Cần đối chiếu **route, consumer, thời điểm deploy, success rate, WAF signals và traffic baseline** trước khi chặn nguồn rộng.
+Not necessarily. Causes include buggy mobile SDK retry loops, scheduled batch jobs, post-outage bursts, quota reductions, shared NAT, or genuine bots. Cross-check **routes, consumers, deploy timestamps, success rates, WAF signals, and traffic baselines** before blocking broad sources.
 
-## 14. Bot, enumeration, abuse và DDoS ở tầng API
+## 14. Bots, Enumeration, Abuse, and API-Layer DDoS
 
-API gateway/WAF có thể phát hiện dấu hiệu **credential stuffing, endpoint enumeration, scraping vượt chính sách, bot automation, request floods và abuse của token hợp lệ**. Đây là nhóm tín hiệu có **false positive** đáng kể; cần dữ liệu thống kê và business context.
+API gateways/WAFs can detect **credential stuffing, endpoint enumeration, unauthorized scraping, bot automation, request floods, and abuse of valid tokens**. Because **false positives** are common here, pair signals with statistics and business context.
 
-### 14.1. Các mẫu thường cần điều tra
+### 14.1. Patterns Worth Investigating
 
-- 401/403 tăng nhanh theo **verified consumer/source context** và route.
-- Nhiều request tới các route không tồn tại hoặc không thuộc danh sách client được phép.
-- 429/503 tăng cùng traffic surge, latency hoặc exhausted backend connections.
-- Một API key hợp lệ đột ngột xuất hiện trên nhiều khu vực/nền tảng không theo baseline.
-- Một tenant dùng endpoint xuất dữ liệu với số lượng/rate ngoài ngưỡng được duyệt.
-- WAF block/challenge tăng sau khi bật rule mới hoặc bot engine đổi phiên bản.
-- Auth token validation error tăng đồng thời với **JWKS/IdP outage**.
+- Rapid 401/403 spikes grouped by **verified consumer/source context** and route.
+- High volumes hitting nonexistent routes or routes outside client permissions.
+- 429/503 surges paired with traffic spikes, latency, or saturated backend connections.
+- A valid API key suddenly appearing across unexpected regions/platforms outside baseline.
+- One tenant pulling export endpoints far above approved norms.
+- WAF blocks/challenges jumping right after rule updates or bot engine upgrades.
+- Token validation error spikes coinciding with **JWKS/IdP outages**.
 
-**Không coi một fingerprint, IP hoặc user-agent string là định danh chắc chắn.** Mobile networks, NAT, VPN, IPv6 privacy addresses và automation hợp lệ tạo nhiều trường hợp khó phân biệt.
+**Never treat fingerprints, IPs, or `User-Agent` strings as absolute identifiers.** Mobile networks, NAT, VPNs, IPv6 privacy addresses, and legitimate automation generate overlapping artifacts.
 
-### 14.2. DDoS volumetric khác L7 abuse
+### 14.2. Volumetric DDoS Differs from L7 Abuse
 
-Một sự cố băng thông/packet-per-second ở uplink có thể khiến request **không tới API gateway** nên security event count tại gateway thấp. Ngược lại, một L7 request flood có thể tạo nhiều 429/503 tại gateway dù uplink chưa nghẽn. Cần kết hợp **ISP/CDN traffic, WAF/LB, firewall flows, APIM metrics và backend SLI**.
+Uplink bandwidth/packet floods can drop packets **before reaching the API gateway**, leaving gateway security event counts low. Conversely, L7 request floods emit heavy 429/503s at the gateway even with idle links. Correlate **ISP/CDN traffic, WAF/LB, firewall flows, APIM metrics, and backend SLIs**.
 
-**Gateway logs không đại diện cho gói tin đã bị chặn upstream.** Khi phân tích DDoS, xác định điểm quan sát và những traffic bị loại trước nơi log.
+**Gateway logs never show packets dropped upstream.** Always account for vantage point and upstream filtering during DDoS analysis.
 
-## 15. Trusted client IP, proxy chain và mối nguy header spoofing
+## 15. Trusted Client IPs, Proxy Chains, and Header Spoofing
 
-Gateway thường nằm sau CDN/reverse proxy hoặc trước service mesh. Một request có thể mang **Forwarded**, **X-Forwarded-For**, **X-Real-IP**, **X-Forwarded-Proto** và các header riêng của CDN.
+Gateways commonly sit behind CDNs/reverse proxies or before service meshes. Requests arrive with **`Forwarded`**, **`X-Forwarded-For`**, **`X-Real-IP`**, **`X-Forwarded-Proto`**, and CDN-specific headers.
 
 ~~~text
 Client 192.0.2.24
@@ -458,164 +458,164 @@ Client 192.0.2.24
   -> API gateway 198.51.100.20
   -> Backend 10.20.30.20
 
-Backend socket peer thường là gateway.
-Client IP chỉ được gán là trusted nếu proxy chain đã xác thực.
+Backend socket peer is normally the gateway.
+Client IP is trustworthy only if the proxy chain is authenticated.
 ~~~
 
-### 15.1. Quy tắc trust boundary
+### 15.1. Trust Boundary Rules
 
-1. Xác định **socket peer** và những CDN/proxy nằm trong allowlist theo kiến trúc.
-2. **Loại bỏ hoặc ghi đè** forwarded headers do client Internet tự gửi tại điểm thích hợp.
-3. Khôi phục client IP qua logic **trusted proxy chain** theo sản phẩm, không mặc định chọn phần tử đầu tiên của XFF.
-4. Ghi thêm **client_ip_source, trusted_hop_count/proxy_chain_version** khi hữu ích và đáng tin.
-5. Giới hạn client access trực tiếp đến origin/gateway/backends bằng firewall, security group, mTLS, private endpoint hoặc tương đương.
-6. Test **IPv4/IPv6, proxy protocol, NAT, failover và cloud ingress đổi kiến trúc**.
+1. Identify **socket peers** and approved CDN/proxy ranges per architecture.
+2. **Strip or overwrite** Internet-supplied forwarded headers at the proper edge.
+3. Reconstruct client IP via your product's **trusted proxy chain** logic—never blindly pick the leftmost XFF entry.
+4. Log **`client_ip_source`** and **`trusted_hop_count`/`proxy_chain_version`** where useful and verified.
+5. Block direct client access to origins/gateways/backends using firewalls, SGs, mTLS, private endpoints, or equivalents.
+6. Test **IPv4/IPv6, PROXY protocol, NAT, failovers, and cloud ingress migrations**.
 
-### 15.2. Hai trường IP khác nhau
+### 15.2. Two Distinct IP Fields
 
-- **network_peer_ip:** địa chỉ peer TCP/QUIC/TLS ở điểm log.
-- **trusted_client_ip:** địa chỉ client được suy ra bằng chuỗi proxy đã xác minh, có thể null nếu không đủ bằng chứng.
+- **`network_peer_ip`:** TCP/QUIC/TLS peer address at the logging point.
+- **`trusted_client_ip`:** client address derived from a verified proxy chain—or `null` when provenance is unproven.
 
-Đây là phân biệt cần thiết để phát hiện spoofing và giải thích **một nguồn NAT tạo hàng nghìn 401**. Tuy nhiên IP vẫn có thể là dữ liệu cá nhân; cần RBAC và retention phù hợp.
+Separating these exposes header spoofing and clarifies events like **one NAT IP emitting thousands of 401s**. Since IPs can constitute personal data, apply RBAC and retention limits.
 
-## 16. Request ID, event ID, trace ID và WAF event ID
+## 16. Request IDs, Event IDs, Trace IDs, and WAF Event IDs
 
-Một request có thể tạo nhiều security events nhưng vẫn cùng **request ID**.
+One request can emit many security events while sharing one **request ID**.
 
 ~~~mermaid
 flowchart TD
     R[HTTP Request ID R] --> E1[Event ID E1 / JWT VALIDATED]
     R --> E2[Event ID E2 / SCOPE DENIED]
     R --> E3[Event ID E3 / GATEWAY 403]
-    R --> T[Trace ID T nếu được instrument]
-    T --> S1[Span gateway]
-    T --> S2[Span downstream nếu forwarded]
+    R --> T[Trace ID T if instrumented]
+    T --> S1[Gateway span]
+    T --> S2[Downstream span if forwarded]
     E2 --> P[Policy ID + version]
 ~~~
 
-| ID | Phạm vi | Quy tắc |
+| ID | Scope | Rule |
 |---|---|---|
-| **event_id** | Một event cụ thể | Sinh riêng; hỗ trợ dedup ingestion theo nguồn |
-| **request_id** | Một HTTP request theo chiến lược ingress | Giữ qua các hop hoặc có mapping |
-| **trace_id** | Distributed trace | Không đảm bảo mọi request có trace vì sampling/instrumentation |
-| **span_id** | Một hoạt động trong trace | Không dùng một span ID cho mọi hop |
-| **waf_event_id** | Sự kiện đánh giá WAF cụ thể | Không phải rule ID |
-| **policy_id/rule_id** | Bộ quy tắc gây quyết định | Có thể lặp lại cho nhiều request |
-| **edge_request_id** | Request ID do nhà cung cấp CDN tạo | Cần log mapping tới gateway request ID |
-| **attempt_id** | Một upstream forwarding attempt | Một request có thể có nhiều attempt |
+| **`event_id`** | Single event record | Generated per event; supports ingestion dedup |
+| **`request_id`** | Single HTTP request per ingress policy | Preserved across hops or explicitly mapped |
+| **`trace_id`** | Distributed trace | Not guaranteed on every request due to sampling/instrumentation |
+| **`span_id`** | Single operation inside a trace | Never reuse one span ID across hops |
+| **`waf_event_id`** | Specific WAF evaluation event | Distinct from `rule_id` |
+| **`policy_id`/`rule_id`** | Evaluating rule/policy | Repeats across many requests |
+| **`edge_request_id`** | CDN-assigned request ID | Log mapping to gateway request ID |
+| **`attempt_id`** | One upstream forwarding attempt | One request can trigger multiple attempts |
 
-### 16.1. Sinh ID ở trusted ingress
+### 16.1. Generate IDs at Trusted Ingress
 
-Không tin **X-Request-ID** do client Internet tự khai. Ở điểm vào được kiểm soát, gateway/CDN có thể **sinh một ID ngẫu nhiên đủ duy nhất**, validate format, giới hạn độ dài và ghi mapping nếu vendor có ID riêng. Các hop downstream tiếp tục ID đã được tin thay vì tự ghi đè liên tục.
+Never trust Internet client-supplied **`X-Request-ID`**. At the controlled ingress, the gateway/CDN should **generate a sufficiently unique random ID**, validate format/length, and log mappings if vendors assign separate IDs. Downstream hops propagate the trusted ID instead of overwriting it repeatedly.
 
-### 16.2. W3C Trace Context và untrusted metadata
+### 16.2. W3C Trace Context and Untrusted Metadata
 
-**traceparent** chứa trace ID/parent span ID/flags theo W3C, dùng để nối distributed trace; **tracestate** và **baggage** có thể mang metadata. Tất cả có thể do client tự gửi, nên **không dùng làm bằng chứng danh tính, quyền, MFA, tenant hoặc bypass WAF**. Tại boundary, validate kích thước/cú pháp, có thể tạo trace mới theo policy; không ghi baggage chứa credential/PII.
+**`traceparent`** carries W3C trace ID, parent span ID, and flags; **`tracestate`** and **`baggage`** carry metadata. Since clients can send any of these, **never use them as proof of identity, permissions, MFA, tenant, or WAF bypass**. At the boundary, validate size/syntax, start fresh traces per policy, and keep credentials/PII out of baggage.
 
-### 16.3. Một request bị block vẫn phải có ID
+### 16.3. Blocked Requests Still Need IDs
 
-Nếu security policy từ chối request **trước khi backend chạy**, log gateway/WAF vẫn nên có **request_id, event_id, policy_id, decision và final status**. Không đòi backend tạo log cho một request chưa từng được forward.
+When security policies reject requests **before backends run**, gateway/WAF logs must still emit **`request_id`, `event_id`, `policy_id`, `decision`, and final status**. Never expect backend logs for requests that were never forwarded.
 
-## 17. Bảo vệ bí mật, PII và dữ liệu kinh doanh trong security logs
+## 17. Protecting Secrets, PII, and Business Data in Security Logs
 
-Nhật ký bảo mật vừa là công cụ điều tra vừa là **kho dữ liệu có giá trị cao**. Nếu ghi body hoặc credential để debug, một compromise ở SIEM có thể ảnh hưởng nhiều khách hàng hơn sự cố API ban đầu.
+Security logs are both investigative tools and **high-value targets**. Logging bodies or credentials for debugging means a SIEM breach can harm far more customers than the original API issue.
 
-| Dữ liệu | Nguy cơ | Cách ghi an toàn hơn |
+| Data | Risk | Safer Logging Practice |
 |---|---|---|
-| **Authorization: Bearer ...** | Lộ access token có thể sử dụng lại | Không log token; chỉ validation result/reason |
-| **Refresh token, session cookie** | Lộ session, chiếm quyền | Không log; dùng session reference đã kiểm soát nếu cần |
-| **API key, client secret** | Giả danh consumer | Log key alias/ref không nhạy cảm, không log secret |
-| **Request/response body** | Mật khẩu, PII, thông tin tài chính, dữ liệu riêng | Không ghi mặc định; metadata size/schema error là đủ cho đa số sự kiện |
-| **Full URL/query string** | Token, email, số đơn, dữ liệu nhạy cảm | Route template, query keys allowlisted nếu thật sự cần |
-| **Raw JWT claims** | Identity/scope/tenant chưa xác thực hoặc dữ liệu cá nhân | Chỉ dùng claims sau validation, tối thiểu theo mục tiêu |
-| **Client IP/device ID** | Dữ liệu cá nhân, địa điểm/sự kiện truy cập | Restrict access, retention, purpose limitation |
-| **WAF matched payload/snippet** | Payload có thể chứa secret hoặc dữ liệu khách | Chỉ giữ signature/rule ID, length, field category đã làm sạch |
-| **TLS certificate Subject/SAN** | Có thể tiết lộ hệ thống nội bộ/danh tính | Giữ alias/fingerprint có kiểm soát nếu cần |
-| **Exception stack trace** | Đường dẫn, SQL, secret, nội dung nội bộ | Error code và stack chỉ ở vùng log hạn chế/đã redact |
+| **`Authorization: Bearer ...`** | Exposes replayable access tokens | Never log tokens; log validation result/reason only |
+| **Refresh tokens, session cookies** | Session hijacking | Omit; log controlled session references if needed |
+| **API keys, client secrets** | Consumer impersonation | Log non-sensitive key aliases/refs, never secrets |
+| **Request/response bodies** | Passwords, PII, financial/private data | Omit by default; size/schema metadata suffices |
+| **Full URL/query strings** | Tokens, emails, order numbers, secrets | Log normalized route templates; allowlist query keys only if essential |
+| **Raw JWT claims** | Unverified identity/scope/tenant or PII | Log minimal verified claims strictly for purpose |
+| **Client IP/device ID** | Personal data, location/access tracking | Restrict access, cap retention, limit purpose |
+| **WAF matched payload/snippets** | Snippets often hold secrets or user data | Keep rule ID, length, sanitized field category only |
+| **TLS cert Subject/SAN** | Can expose internal topology/identities | Controlled aliases/fingerprints where needed |
+| **Exception stack traces** | Paths, SQL, secrets, internal state | Error codes in public logs; stacks only in restricted redacted zones |
 
-**Redaction phải thực hiện càng gần nguồn càng tốt**, trước khi event vào collector hoặc kho tìm kiếm. Không chỉ dựa vào dashboard ẩn trường sau khi secret đã được lưu nguyên bản.
+**Redact as close to the source as possible**, before events reach collectors or search indexes. Never rely purely on UI field masking after storing raw secrets.
 
-### 17.1. Các cấp hiển thị
+### 17.1. Visibility Tiers
 
-- **Security telemetry vận hành:** event type, route, decision, policy, service, reason, pseudonymous actor, IP khi cần.
-- **Incident investigation có phê duyệt:** metadata chi tiết hơn, evidence references và retention hạn chế.
-- **Secret/raw payload:** không lưu mặc định; nếu có ngoại lệ cực hạn thì cần quy trình bảo mật độc lập, phạm vi và xóa đúng hạn.
+- **Operational security telemetry:** event type, route, decision, policy, service, reason, pseudonymous actor, IP where needed.
+- **Approved incident investigations:** richer metadata, evidence references, strict retention.
+- **Secrets/raw payloads:** never stored by default; extreme exceptions require independent security sign-off, narrow scope, and timed deletion.
 
-### 17.2. Pseudonymization không mặc định là ẩn danh
+### 17.2. Pseudonymization Is Not Automatic Anonymization
 
-Hash của email, số điện thoại hoặc user ID thuộc tập giá trị dễ đoán **có thể bị đảo qua thử nghiệm/dictionary**. Nếu cần liên kết sự kiện mà giảm lộ identity, cân nhắc **tokenization hoặc HMAC có khóa bí mật, scope, rotation và chính sách truy cập** phù hợp; bản ghi vẫn có thể là dữ liệu cá nhân theo chính sách/pháp luật áp dụng.
+Plain hashes of emails, phone numbers, or predictable user IDs **can be reversed via dictionary/brute-force attacks**. To link events while curbing identity exposure, consider **tokenization or keyed HMACs with protected keys, scoping, rotation, and access controls**—recognizing records may still qualify as personal data under applicable regulations.
 
-## 18. Log injection, dữ liệu giả và tính toàn vẹn của audit trail
+## 18. Log Injection, Spoofed Data, and Audit Trail Integrity
 
-Security events không chỉ đến từ hệ thống đáng tin. Nhiều trường như URL path, User-Agent, request header và thậm chí một phần lỗi JSON có thể bắt nguồn từ **client không đáng tin**. Nếu nối raw value thành dòng log, attacker có thể tạo **newline, control characters, ký tự phá JSON hoặc chuỗi gây nhầm parser**.
+Security events incorporate fields derived from **untrusted clients**—URL paths, `User-Agent`, request headers, and parts of JSON errors. Concatenating raw strings into log lines lets attackers inject **newlines, control characters, broken JSON, or parser-confusing strings**.
 
-### 18.1. Quy tắc xử lý đầu vào
+### 18.1. Input-Handling Rules
 
-1. **Không dùng string concatenation để tạo JSON log**; dùng serializer đảm bảo escaping đúng.
-2. **Giới hạn chiều dài và charset** của request ID, trace context, header name/value và các field lấy từ request.
-3. Chuẩn hóa **route template** từ router config thay vì ghi path động chứa thông tin khách hàng.
-4. Chuyển **reason code** về enum do server chọn; không đưa raw exception message vào lý do an ninh hiển thị công khai.
-5. Nếu cần giữ giá trị chưa được tin, đặt vào **raw_untrusted_context** trong vùng lưu hạn chế, không dùng để join actor/quyết định.
-6. Không dùng request header làm **index name, table name, metric label hoặc lệnh truy vấn SIEM**.
+1. **Never build JSON logs via string concatenation**; use serializers enforcing proper escaping.
+2. **Bound lengths and character sets** for request IDs, trace contexts, header names/values, and request-derived fields.
+3. Record **normalized route templates** from router configs rather than dynamic customer-ID paths.
+4. Map **reason codes** to server-owned enums; never echo raw exception strings publicly.
+5. If storing untrusted snippets is truly required, isolate them in **`raw_untrusted_context`** under restricted access, never joining actors/decisions on them.
+6. Never interpolate request headers into **SIEM index names, table names, metric labels, or queries**.
 
-### 18.2. Chống sửa/xóa log
+### 18.2. Protecting Against Log Tampering/Deletion
 
-| Biện pháp | Mục tiêu | Giới hạn |
+| Measure | Goal | Limitation |
 |---|---|---|
-| **mTLS/IAM giữa producer–collector** | Xác thực nguồn gửi log | Không tự bảo đảm producer đã ghi sự thật |
-| **Append-only/immutable retention** | Giảm khả năng thay hoặc xóa event đã lưu | Cần kiểm soát quyền admin và chính sách retention |
-| **Checksum/signature/sequence khi thiết kế** | Hỗ trợ phát hiện mất/sửa chuỗi event | Không thay kiểm tra nguồn và clock |
-| **Phân quyền ghi/đọc/xóa riêng** | Giảm blast radius | Chính sách IAM phải được audit liên tục |
-| **Centralization ngoài gateway node** | Tránh mất log khi node hỏng/compromise | Có thể trễ hoặc mất nếu pipeline quá tải |
-| **Config/audit log độc lập** | Truy được ai tắt security logging | Nếu admin có quyền cả hai hệ sẽ còn rủi ro |
-| **Retention + legal hold theo nhu cầu** | Giữ bằng chứng đúng thời gian | Không phải giữ vô hạn mọi PII |
+| **mTLS/IAM between producer and collector** | Authenticate log senders | Does not verify the producer logged truthfully |
+| **Append-only/immutable retention** | Prevent altering or deleting stored events | Requires guarding admin rights and retention rules |
+| **Checksums/signatures/sequences where designed** | Detect missing/altered event chains | Does not replace source and clock integrity |
+| **Separate write/read/delete permissions** | Limit blast radius | IAM policies require continuous auditing |
+| **Centralization off gateway nodes** | Preserve logs if nodes crash/compromise | Can lag or drop if pipelines saturate |
+| **Independent config/audit logs** | Spot who disabled security logging | Risk persists if one admin controls both systems |
+| **Retention + legal hold per policy** | Retain evidence appropriately | Avoid holding all PII indefinitely |
 
-**Bản ghi đã được ký không chứng minh nguồn dữ liệu đầu vào là thật.** Nếu gateway nhận X-Forwarded-For giả rồi ghi vào log đã ký, chữ ký chỉ chứng minh record không đổi, không chứng minh địa chỉ do client tự khai là đáng tin.
+**Signed log records do not prove input truth.** If a gateway logs a spoofed `X-Forwarded-For` inside a signed record, the signature proves only record integrity—not that the client IP was authentic.
 
-### 18.3. Giám sát chính việc logging
+### 18.3. Monitor Logging Health Itself
 
-Tắt, giảm hoặc làm mất log security events phải được xem là **sự kiện vận hành bảo mật**. Theo dõi cấu hình logging, agent/collector health, số event/second, queue depth, dropped count, ingestion lag và thay đổi quyền ghi log.
+Disabling, throttling, or dropping security event logs must trigger **security operational alerts**. Monitor logging config, agent/collector health, events/second, queue depth, drop counts, ingest lag, and write-permission changes.
 
-## 19. Dòng thời gian: event time, ingest time và đồng hồ phân tán
+## 19. Timelines: Event Time, Ingest Time, and Distributed Clocks
 
-Một event có thể phát ở gateway tại **09:05:14 UTC**, nhưng collector chỉ nhận lúc **09:05:22 UTC** do queue/retry. IdP có thể ghi token revoke tại một region khác, WAF ghi request blocked sớm hơn và backend gửi log trễ hơn. Nếu phân tích chỉ theo thời gian nhập kho, SOC có thể đảo ngược nguyên nhân/kết quả.
+An event emitted at **09:05:14 UTC** by a gateway may hit collectors at **09:05:22 UTC** after queuing/retries. Meanwhile, an IdP logs token revocation in another region, WAF logs blocks earlier, and backends flush logs later. Ordering investigations solely by ingest time flips cause and effect.
 
-| Khái niệm | Ý nghĩa | Tránh nhầm |
+| Concept | Meaning | Pitfall to Avoid |
 |---|---|---|
-| **event_time** | Thời điểm producer cho biết event xảy ra | Đồng hồ nguồn có thể lệch |
-| **ingest_time** | Lúc hệ thống nhận/đọc được event | Pipeline latency không phải thời gian xử lý request |
-| **request_start_time** | Lúc gateway nhận request | Không đồng nghĩa lúc app bắt đầu |
-| **decision_time** | Lúc security check đưa ra quyết định | Có thể có nhiều quyết định trong một request |
-| **response_complete_time** | Lúc gateway hoàn tất response/log | Có thể sau backend log hoặc lâu với streaming |
-| **duration_ms** | Khoảng thời gian do một hop đo | Nên lấy monotonic timer tại cùng process khi có |
+| **`event_time`** | When producer reports event occurred | Source clocks can drift |
+| **`ingest_time`** | When log pipeline received/indexed the event | Pipeline lag ≠ request duration |
+| **`request_start_time`** | When gateway accepted request | Not when backend started |
+| **`decision_time`** | When a security check decided | Multiple decisions occur per request |
+| **`response_complete_time`** | When gateway finished response/log | May trail backend logs or drag during streaming |
+| **`duration_ms`** | Measured interval on one hop | Use monotonic clocks within the same process |
 
-### 19.1. NTP và cửa sổ tương quan
+### 19.1. NTP and Correlation Windows
 
-- Đồng bộ thời gian NTP/chrony hoặc hệ thống phù hợp, theo dõi offset và lỗi nguồn thời gian.
-- Ghi timezone rõ ràng (UTC hoặc ISO 8601 có offset).
-- Với correlation đa region, dùng **request ID/trace/span + causal relationships**; thời gian chỉ là một tín hiệu bổ sung.
-- Cửa sổ phân tích có thể phải cho phép **late arrivals và clock skew**, tránh đánh mất event khi hệ thống vừa failover.
-- Ghi **event/ingest latency** để phát hiện pipeline chậm và đánh giá độ tin cậy của cảnh báo real-time.
+- Sync clocks via NTP/chrony or platform services; alert on offset and sync failures.
+- Emit explicit timezones (UTC or ISO 8601 with offset).
+- Across regions, correlate via **`request_id`/`trace`/`span` + causal links**; timestamps are supporting signals.
+- Allow **late arrivals and clock skew** in analytics windows so failovers do not drop correlations.
+- Track **event-to-ingest latency** to gauge pipeline delays and real-time alert reliability.
 
-### 19.2. Một request nhiều lần kiểm tra
+### 19.2. Multiple Checks per Request
 
 ~~~text
-09:05:14.100 Gateway nhận request R
+09:05:14.100 Gateway receives request R
 09:05:14.104 JWT validation SUCCESS (event E1)
 09:05:14.107 Route authorization DENY (event E2)
-09:05:14.109 Gateway trả 403 (access event E3)
-09:05:14.450 Collector nhận E2
-09:05:14.610 Collector nhận E1
-09:05:15.010 Collector nhận E3
+09:05:14.109 Gateway returns 403 (access event E3)
+09:05:14.450 Collector receives E2
+09:05:14.610 Collector receives E1
+09:05:15.010 Collector receives E3
 
-Không sắp xếp E1/E2 chỉ theo ingest_time để suy ra quyết định.
+Never sort E1/E2 solely by ingest_time to reconstruct decisions.
 ~~~
 
-## 20. Control-plane audit events: policy, secrets và vai trò quản trị
+## 20. Control-Plane Audit Events: Policies, Secrets, and Admin Roles
 
-Không ít sự cố API đến từ **thay đổi cấu hình hợp lệ về mặt cú pháp nhưng sai phạm vi**: một admin chuyển WAF từ BLOCK sang COUNT, cập nhật route ACL sang allow-all, xóa rate limit cho đối tác hoặc thêm một CA/trust bundle không đúng.
+Many API incidents trace back to **syntactically valid config changes with excessive scope**: an admin flips WAF from `BLOCK` to `COUNT`, sets route ACLs to allow-all, removes partner rate limits, or adds an unintended CA/trust bundle.
 
-### 20.1. Audit record phải khác data-plane request
+### 20.1. Audit Records Differ from Data-Plane Requests
 
 ~~~json
 {
@@ -639,25 +639,25 @@ Không ít sự cố API đến từ **thay đổi cấu hình hợp lệ về m
 }
 ~~~
 
-Đây là JSON minh họa. **Không ghi API secret, private key, policy token hoặc config có secrets ở trạng thái before/after**. Nếu phải lưu diff, tách dữ liệu an toàn khỏi secrets và quản lý quyền chi tiết.
+This is illustrative JSON. **Never log API secrets, private keys, policy tokens, or configs containing secrets in before/after diffs.** Separate safe config metadata from secrets and restrict diff access.
 
-### 20.2. Những thay đổi phải audit
+### 20.2. Changes That Must Be Audited
 
-| Sự kiện | Nguy cơ | Liên kết cần có |
+| Event | Risk | Required Correlation |
 |---|---|---|
-| Thay API route/auth mode | Bypass AuthN/AuthZ | Change ID, review, old/new policy version |
-| WAF chuyển BLOCK → COUNT | Request độc hại không còn bị chặn | Rule ID, reason, owner, expiry |
-| Tắt rate limit | Abuse vượt quota | Consumer group, route, change window |
-| Thêm JWT issuer/audience | Token từ bên khác có thể được tin | Verified admin, validation policy version |
-| Thêm CA/trust bundle mTLS | Mở rộng danh tính có thể được xác nhận | Scope, approval, rollback |
-| Tạo/rotate/revoke API key | Tiếp tục hoặc cắt quyền consumer | Key alias, consumer owner, effective time |
-| Cập nhật logging config | Mất visibility sự kiện bảo mật | Who/when, pipeline heartbeat, canary |
-| Đổi IAM/permission quản trị | Tăng quyền thay chính sách | Admin IAM audit, MFA, approval |
-| Cấu hình fail-open/fail-closed | Thay behavior khi dependency down | Service SLO, risk acceptance, rollback |
+| API route/auth mode changed | AuthN/AuthZ bypass | Change ID, review, old/new policy version |
+| WAF switched `BLOCK → COUNT` | Malicious requests no longer blocked | Rule ID, justification, owner, expiry |
+| Rate limits disabled | Quota abuse | Consumer group, route, change window |
+| JWT issuer/audience added | Foreign tokens accepted | Verified admin, validation policy version |
+| mTLS CA/trust bundle added | Widens trusted peer identities | Scope, approval, rollback |
+| API key created/rotated/revoked | Grants or cuts consumer access | Key alias, consumer owner, effective time |
+| Logging config updated | Blinds security visibility | Who/when, pipeline heartbeat, canary |
+| Admin IAM/permissions edited | Escalates policy-editing power | Admin IAM audit, MFA, approval |
+| Fail-open/fail-closed changed | Shifts outage behavior | Service SLO, risk acceptance, rollback |
 
-**Không dùng event từ data plane để thay một audit trail do control plane ký/ghi riêng**. Nếu người vận hành tắt security check, event "ALLOW" có thể biến mất và không nêu được ai đã tắt.
+**Never use data-plane events to replace independent control-plane audit trails.** If an operator turns off a security check, `ALLOW` events stop telling you who turned it off.
 
-## 21. Pipeline thu thập log, độ tin cậy và xử lý lỗi
+## 21. Log Collection Pipelines, Reliability, and Failure Handling
 
 ~~~mermaid
 flowchart LR
@@ -674,67 +674,67 @@ flowchart LR
     S -. Ingest lag / access audit .-> H
 ~~~
 
-### 21.1. Vì sao logging pipeline cần kiến trúc riêng?
+### 21.1. Why Logging Pipelines Need Dedicated Architecture
 
-Một API gateway phục vụ hàng chục nghìn request/giây có thể tạo khối lượng event lớn. **Ghi đồng bộ từng event trực tiếp vào SIEM** trên đường trả response sẽ tăng latency và làm phụ thuộc availability của gateway vào log backend. Ngược lại, đẩy event hoàn toàn bất đồng bộ không có buffer/health sẽ làm mất dữ liệu khi node hỏng.
+An API gateway handling tens of thousands of requests/second generates massive event volume. **Writing synchronously into a SIEM** on the response path inflates latency and couples gateway uptime to log backends. Conversely, fire-and-forget async shipping without buffers/monitoring drops events on node failures.
 
-Thiết kế cần cân bằng:
+Balance carefully:
 
-1. **Availability:** request chính không bị treo do collector chậm trong chế độ vận hành được phê duyệt.
-2. **Audit integrity:** những security events quan trọng không bị mất âm thầm.
-3. **Backpressure:** buffer và queue depth có giới hạn, giám sát dropped events.
-4. **Security:** producer–collector transport được xác thực/mã hóa theo ranh giới.
-5. **Privacy:** redaction, RBAC, retention và region restrictions trước/tại storage.
-6. **Recovery:** có replay/idempotent ingest, dedup khi collector retry và runbook khi storage unavailable.
+1. **Availability:** primary API requests do not stall on slow log collectors under normal operating modes.
+2. **Audit integrity:** critical security events are not dropped silently.
+3. **Backpressure:** bounded buffers/queues with drop monitoring.
+4. **Security:** authenticated/encrypted producer–collector transport across boundaries.
+5. **Privacy:** redaction, RBAC, retention, and residency enforced pre-/at-storage.
+6. **Recovery:** replay/idempotent ingest, retry deduplication, and storage-outage runbooks.
 
-### 21.2. Không hứa exactly-once nếu nền tảng không hỗ trợ
+### 21.2. Do Not Promise Exactly-Once Unless Platform-Guaranteed
 
-Một collector có thể retry gửi một batch sau timeout. Hệ SIEM nhận **bản ghi trùng**; ngược lại việc gateway crash trước khi flush có thể tạo **event missing**. Cần **event_id, source_id, sequence/offset khi có, duplicate-detection và telemetry coverage**. Không mặc định mọi hệ thống log có exactly-once semantics.
+Collectors retrying after timeouts create **duplicate SIEM records**; gateway crashes pre-flush create **missing events**. Rely on **`event_id`, `source_id`, sequences/offsets where supported, duplicate detection, and coverage metrics**—never assume automatic exactly-once delivery.
 
-### 21.3. Security check fail-open vs logging fail-open
+### 21.3. Security Check Fail-Open vs. Logging Fail-Open
 
-Đây là **hai quyết định độc lập**:
+These are **two independent decisions**:
 
-- Nếu **JWT validator/authorization provider** unavailable, chính sách truy cập có thể từ chối để tránh cấp quyền khi chưa xác minh hoặc dùng phương án được thiết kế rõ.
-- Nếu **log exporter** unavailable, việc gateway tiếp tục xử lý hay ngừng nhận request phải theo **audit requirements, regulatory constraints, criticality và risk acceptance**, không tự dùng cùng một rule cho mọi hệ.
+- When a **JWT validator/authorization provider** fails, access policies may reject to avoid unverified grants or invoke an explicit fallback.
+- When a **log exporter** fails, whether gateways keep serving or halt depends on **audit mandates, regulatory rules, criticality, and risk acceptance**—never one blanket rule.
 
-Phải ghi nhận **dạng lỗi, hành vi thực và thời gian diễn ra**. Không tự coi "log pipeline down" là lý do cho phép mọi request vượt AuthN/ACL.
+Log **failure mode, actual behavior, and duration**. Never use "log pipeline down" as an excuse to skip AuthN/ACL checks.
 
-## 22. Cloud, multi-region, serverless và dịch vụ quản lý
+## 22. Cloud, Multi-Region, Serverless, and Managed Services
 
-API gateway có thể chạy on-prem, Kubernetes, managed cloud gateway hoặc phối hợp CDN/WAF cloud. Mỗi môi trường có nguồn log và phạm vi kiểm soát khác nhau.
+API gateways run on-prem, on Kubernetes, as managed cloud gateways, or behind cloud CDNs/WAFs—each offering distinct log sources and control scopes.
 
-### 22.1. Ma trận triển khai
+### 22.1. Deployment Matrix
 
-| Môi trường | Nguồn security event | Rủi ro nổi bật |
+| Environment | Security Event Sources | Notable Risks |
 |---|---|---|
-| **Self-hosted Nginx/Envoy gateway** | Access/error logs, auth plugins, filter decisions, sidecar | Config logging không nhất quán, log node mất khi container bị xóa |
-| **Kubernetes ingress/API gateway** | Proxy logs, controller audit, policy CRD changes | Pod churn, context propagation, namespace trust |
-| **Managed API gateway cloud** | Provider access/execution/audit logs, WAF, IAM | Field/retention/coverage phụ thuộc dịch vụ/tier |
-| **Multi-region CDN/WAF** | Edge request IDs, WAF actions, geo/POP/region, sampled logs | Clock skew, rule version drift, vendor log delays |
-| **Serverless API** | API gateway decision và function logs | Cold start, invocation ID, backend log thiếu khi chặn ở gateway |
-| **VPN/private endpoint API** | VPN/IAM logs, private DNS, mTLS, gateway authorization | Khó xác định original actor nếu mọi request qua NAT |
-| **Service mesh** | mTLS identity, policy deny, Envoy access logs, distributed spans | Không phải mọi service đều nằm trong mesh hoặc ở strict mTLS |
+| **Self-hosted Nginx/Envoy** | Access/error logs, auth plugins, filter decisions, sidecars | Inconsistent logging configs; node logs lost on container exit |
+| **Kubernetes ingress/API gateway** | Proxy logs, controller audits, policy CRD changes | Pod churn, context propagation, namespace trust |
+| **Managed cloud API gateway** | Provider access/execution/audit logs, WAF, IAM | Field names, retention, and coverage vary by tier/service |
+| **Multi-region CDN/WAF** | Edge request IDs, WAF actions, geo/POP/region, sampled logs | Clock skew, rule version drift, vendor log lag |
+| **Serverless APIs** | Gateway decisions and function logs | Cold starts, invocation IDs, absent backend logs on gateway blocks |
+| **VPN/private endpoint APIs** | VPN/IAM logs, private DNS, mTLS, gateway authZ | Harder actor attribution when NAT hides callers |
+| **Service mesh** | mTLS identities, policy denials, Envoy logs, spans | Not all services sit inside mesh or enforce strict mTLS |
 
-**Không khẳng định một cloud vendor luôn xuất đầy đủ log identity/raw payload**. Tên trường, tính năng bật/tắt, quota và sampling có thể khác theo product/version. Khi triển khai, dùng tài liệu vendor hiện hành, ghi rõ log source, version và những quyết định chỉ backend mới biết.
+**Never assume a cloud vendor exports full identity logs or raw details automatically.** Field names, toggles, quotas, and sampling vary by product/version. Consult current vendor docs and note which decisions only the backend knows.
 
-### 22.2. Data residency và tenant isolation
+### 22.2. Data Residency and Tenant Isolation
 
-Khi logs từ nhiều region/tenant về một SIEM, cần đánh giá **quyền truy cập xuyên vùng, chính sách lưu trữ, thông tin cá nhân và log ownership**. Một security analyst không mặc nhiên được xem mọi yêu cầu của mọi tenant chỉ vì có quyền tìm request ID.
+When aggregating multi-region/multi-tenant logs into one SIEM, enforce **cross-region transfer rules, storage policies, PII protections, and log ownership**. A security analyst should not automatically read every tenant's logs just by holding request-ID search rights.
 
-### 22.3. Multi-region consistency
+### 22.3. Multi-Region Consistency
 
-Một policy mới có thể được áp ở region A trước region B. Event cần có **gateway/region/config_revision**, giúp SOC phân biệt một chiến dịch tấn công với **configuration drift**. Kiểm tra cả IPv4/IPv6, primary/failover và các edge POP khác nhau.
+New policies often roll out to Region A before Region B. Include **`gateway`/`region`/`config_revision`** on events so SOC separates live attacks from **configuration drift**. Verify parity across IPv4/IPv6, primary/failover, and edge POPs.
 
-## 23. HTTP, gRPC, GraphQL, WebSocket và sự kiện bảo mật khác biệt
+## 23. HTTP, gRPC, GraphQL, WebSockets, and Protocol-Specific Security Events
 
-### 23.1. HTTP status không luôn phản ánh ứng dụng
+### 23.1. HTTP Status Does Not Always Reflect Application Outcomes
 
-Gateway trả 200 chỉ nói HTTP layer đã trả thành công theo semantics của lớp đó. Có thể backend trả lỗi nghiệp vụ trong body, hoặc một API gateway trả 200 từ cache mà backend không tham gia. Khi cần security monitoring, phải ghi **decision_source** và application outcome riêng.
+A gateway returning 200 confirms only HTTP-layer success. Backends may return business errors inside payloads, or gateways may return 200 from cache without touching backends. Record **`decision_source`** and application outcomes separately.
 
 ### 23.2. gRPC
 
-Nhiều gRPC calls dùng HTTP/2 status 200 và mã lỗi thực tế nằm ở **grpc-status** trong trailers. Security event nên tách:
+Many gRPC calls carry HTTP/2 status 200 while actual errors sit in **`grpc-status`** trailers. Separate them in security events:
 
 ~~~json
 {
@@ -748,27 +748,27 @@ Nhiều gRPC calls dùng HTTP/2 status 200 và mã lỗi thực tế nằm ở *
 }
 ~~~
 
-Đây là **ví dụ thiết kế log**; không áp cứng rằng mọi gRPC unauthorized request luôn trả HTTP 200 — một gateway có thể chặn ngay ở HTTP/TLS layer mà không tạo đầy đủ gRPC exchange.
+This is an **illustrative log design**; never force every gRPC failure to show HTTP 200—gateways blocking at HTTP/TLS layers reject prior to gRPC trailers.
 
 ### 23.3. GraphQL
 
-GraphQL thường dùng một HTTP endpoint như **POST /graphql**, bên trong có nhiều field/operation. Nếu chỉ nhóm theo HTTP route, SOC không nhìn thấy những permission khác nhau ở resolver.
+GraphQL uses a single HTTP endpoint like **`POST /graphql`** serving many operations/fields. Grouping solely by HTTP route blinds SOC to per-resolver permissions.
 
-Nên ghi **operation name hoặc operation type đã được chuẩn hóa**, query complexity/cost, authorization decisions và resource category. Không mặc định log toàn bộ **GraphQL query/variables** vì có thể chứa ID khách hàng, token hoặc dữ liệu nhạy cảm. Persisted queries/operation allowlist có thể hỗ trợ giảm rủi ro và cardinality.
+Log **normalized operation names/types**, query complexity/cost, authorization decisions, and resource categories. Avoid logging raw **GraphQL queries/variables** by default since they carry customer IDs, tokens, or sensitive inputs. Persisted queries/operation allowlists shrink both risk and cardinality.
 
-### 23.4. WebSocket và streaming
+### 23.4. WebSockets and Streaming
 
-Khi upgrade WebSocket, gateway có thể ghi handshake 101 rồi kết nối kéo dài. Các security checks có thể diễn ra ở **handshake**, trong từng message hoặc ở backend; nếu chỉ có access log khi kết nối đóng, incident khó thấy thời điểm vượt quyền.
+On WebSocket upgrades, gateways log a 101 handshake before long-lived sessions run. Security checks occur at **handshake**, per message, or in backends; logging only on connection close hides when privilege violations occurred.
 
-Thiết kế **connection/session ID, authenticated principal, message action category, policy decision, close reason, duration và sampling/redaction** phù hợp. Không ghi toàn bộ WebSocket payload mặc định.
+Log **connection/session IDs, authenticated principals, message action categories, policy decisions, close reasons, durations, and sanitized sampling**—never raw payloads by default.
 
-### 23.5. SSE, HTTP/3 và non-browser clients
+### 23.5. SSE, HTTP/3, and Non-Browser Clients
 
-SSE/streaming có response dài, còn HTTP/3/QUIC dùng cách multiplexing khác TCP HTTP/1.1. Không coi connection 5-tuple là request identity duy nhất. Một số client SDK không tự gửi trace headers; gateway vẫn cần tạo **request ID đáng tin** và có log đủ để tìm request.
+SSE streams run long responses, and HTTP/3/QUIC multiplexes differently from HTTP/1.1 TCP. Never treat a 5-tuple as a unique request ID. Since non-browser SDKs may omit trace headers, gateways must still mint **trusted request IDs** for full traceability.
 
-## 24. Tương quan gateway, WAF, IdP, backend và firewall
+## 24. Correlating Gateway, WAF, IdP, Backend, and Firewall Logs
 
-Mục tiêu không phải nhét mọi log vào một record khổng lồ mà là xây **khóa nối và mối quan hệ được chứng minh**.
+The goal is not cramming everything into one giant record, but maintaining **provable join keys and relationships**.
 
 ~~~mermaid
 sequenceDiagram
@@ -792,27 +792,27 @@ sequenceDiagram
     A-->>S: R + app event + trace/span
 ~~~
 
-Sơ đồ mô tả request **được cho phép tới backend**; với WAF BLOCK hoặc AuthN DENY, có thể không có bước tới backend. Với JWT tự xác minh offline, gateway **không nhất thiết gọi IdP trên mỗi request**, nên SIEM không được đòi một IdP event tương ứng cho tất cả các request hợp lệ.
+This traces requests **forwarded to backends**; WAF BLOCK or AuthN DENY stops before backend hops. With offline JWT validation, gateways **skip per-request IdP calls**, so SIEM rules must not demand an IdP event for every valid API request.
 
-### 24.1. Tại sao không chỉ join theo client IP?
+### 24.1. Why Not Join Solely by Client IP?
 
-Một IP sau **NAT, CDN, VPN hoặc mobile carrier** có thể phục vụ nhiều người, trong khi một user có thể đổi IP giữa các request. Đối chiếu ưu tiên **request_id/trace_id, verified actor/tenant, exact time, endpoint và event source**; IP là ngữ cảnh bổ sung.
+IPs behind **NAT, CDNs, VPNs, or mobile carriers** serve many users, while single users switch IPs between requests. Join primarily on **`request_id`/`trace_id`, verified actor/tenant, exact timestamp, endpoint, and event source**; treat IP as supplemental context.
 
-### 24.2. Correlation gap không luôn là lỗ hổng
+### 24.2. Correlation Gaps Are Not Always Bugs
 
-- **WAF BLOCK** → không có backend log là đúng.
-- **CDN cache HIT** → không có origin request là bình thường.
-- **JWT offline verification** → không có IdP lookup theo request.
-- **Trace sampling** → không có span không đồng nghĩa không có request.
-- **Ingestion lag/outage** → event đến muộn hoặc thiếu cần điều tra telemetry health.
+- **WAF BLOCK** → missing backend logs is expected.
+- **CDN cache HIT** → missing origin requests is normal.
+- **Offline JWT verification** → no per-request IdP log.
+- **Trace sampling** → missing span does not mean missing request.
+- **Ingestion lag/outage** → late/missing events need telemetry health checks.
 
-**Không tự tạo event backend giả** để lấp chuỗi; hãy ghi lý do thiếu và mức độ chắc chắn của phân tích.
+**Never fabricate dummy backend events** to fill chains; explicitly note missing hops and confidence levels.
 
-## 25. Truy vấn SIEM để điều tra security events
+## 25. Querying the SIEM to Investigate Security Events
 
-Các ví dụ dưới dùng bảng giả định **normalized_api_security_events** và SQL khái niệm; cần chỉnh cú pháp/timestamp functions, index, IAM và field mapping theo hệ kho log thực. Chỉ truy vấn dữ liệu thuộc phạm vi đã được phép.
+Examples below use a hypothetical **`normalized_api_security_events`** table and conceptual SQL; adapt syntax, timestamps, indexes, IAM, and fields to your log platform. Query only within authorized scope.
 
-### 25.1. Tìm chuỗi theo request ID
+### 25.1. Tracing an Event Chain by Request ID
 
 ~~~sql
 SELECT event_time, ingest_time, event_id, event_type,
@@ -824,9 +824,9 @@ WHERE request_id = 'a9c31d6e5b4c4ed29cbd095a70ab8e11'
 ORDER BY event_time, event_id;
 ~~~
 
-Nếu không thấy event từ backend, xem **final_disposition, cache_status, upstream_attempt_count** trước khi cho rằng log bị mất.
+If backend events are absent, inspect **`final_disposition`, `cache_status`, and `upstream_attempt_count`** before assuming log loss.
 
-### 25.2. Đếm AuthN failures theo route và reason
+### 25.2. Counting AuthN Failures by Route and Reason
 
 ~~~sql
 SELECT route_template, reason_code, gateway_id,
@@ -839,9 +839,9 @@ GROUP BY route_template, reason_code, gateway_id
 ORDER BY failure_events DESC;
 ~~~
 
-**COUNT(*) ở đây đếm events, không nhất thiết đếm client requests duy nhất**. Nếu gateway tạo nhiều events cho cùng request, cần distinct request_id hoặc dedup theo event_id/schema. Nếu pipeline duplicate events do retry, phải xử lý tại ingest hoặc trong query.
+**`COUNT(*)` counts events, not unique client requests.** When one request emits multiple events or pipeline retries duplicate rows, deduplicate by `event_id` or count distinct `request_id`.
 
-### 25.3. Phân biệt WAF match và block
+### 25.3. Separating WAF Matches from Blocks
 
 ~~~sql
 SELECT rule_id, policy_version, final_disposition,
@@ -853,9 +853,9 @@ GROUP BY rule_id, policy_version, final_disposition
 ORDER BY request_count DESC;
 ~~~
 
-**Không tổng các rule counts rồi suy ra tổng requests:** một request có thể match nhiều rules. Cũng phải xem field **final_disposition** có được log ở event match hay cần join với gateway decision event.
+**Never sum per-rule counts to get total requests:** one request can trigger multiple rules. Confirm whether `final_disposition` sits on match events or requires joining gateway decisions.
 
-### 25.4. Kiểm tra sự thay đổi chính sách trước khi tăng 403
+### 25.4. Checking Policy Changes Before a 403 Spike
 
 ~~~sql
 SELECT event_time, actor_id, resource_id,
@@ -867,9 +867,9 @@ WHERE event_type = 'SECURITY_POLICY_CHANGED'
 ORDER BY event_time;
 ~~~
 
-Đối chiếu với events data-plane theo **policy_version + gateway/region + event_time**; đừng mặc định một thay đổi đã triển khai đồng thời trên mọi POP/gateway instance.
+Cross-reference data-plane events by **`policy_version + gateway/region + event_time`**; never assume policy edits roll out simultaneously across every POP/gateway node.
 
-### 25.5. Kiểm tra ingestion lag
+### 25.5. Checking Ingestion Lag
 
 ~~~sql
 SELECT gateway_id, region,
@@ -880,36 +880,36 @@ WHERE ingest_time >= TIMESTAMP '2026-11-28 09:00:00'
 GROUP BY gateway_id, region;
 ~~~
 
-Query này chỉ là một phần của health check. Khi **producer hoàn toàn không gửi event**, không có row trong bảng không tự chỉ ra nguyên nhân; phải dùng **heartbeat, expected traffic/control events và exporter health metrics** độc lập.
+This check alone is incomplete: when a **producer stops emitting completely**, zero rows cannot explain why—pair with independent **heartbeats, expected traffic/control events, and exporter health metrics**.
 
-## 26. Detection engineering: từ event tới cảnh báo có căn cứ
+## 26. Detection Engineering: From Events to Evidence-Backed Alerts
 
-Một detection rule tốt thường có:
+Strong detection rules specify:
 
-1. **Mục tiêu cụ thể:** cảnh báo điều gì (ví dụ token validation failures đột biến, revoke key dùng lại, gateway policy chuyển chế độ trái phép)?
-2. **Nguồn sự kiện và coverage:** nguồn nào đủ tin, region/gateway nào chưa gửi?
-3. **Đơn vị nhóm:** verified consumer, tenant, actor, route hoặc trusted IP tùy loại hành vi.
-4. **Baseline/threshold:** theo lượng request hợp lệ, giờ trong ngày, workload và kỳ vọng.
-5. **Exclusions có owner và expiry:** deployment, health check, canary hoặc pentest có phép.
-6. **Output:** severity, evidence IDs, time window, triage guidance và confidence.
-7. **Validation:** replay dữ liệu đã làm sạch/lab event, đo precision/recall hợp lý.
+1. **Concrete objective:** what condition triggers (e.g., sudden token validation spikes, revoked key reuse, unauthorized gateway mode edits)?
+2. **Event sources and coverage:** which sources are trusted, and which regions/gateways might be silent?
+3. **Grouping key:** verified consumer, tenant, actor, route, or trusted IP depending on behavior.
+4. **Baselines/thresholds:** calibrated to valid volume, time of day, workloads, and expectations.
+5. **Owned, expiring exclusions:** deployments, health checks, canaries, authorized pentests.
+6. **Output:** severity, evidence IDs, time window, triage steps, confidence.
+7. **Validation:** replayed against sanitized/lab events to measure precision/recall.
 
-### 26.1. Một số giả thuyết phát hiện
+### 26.1. Candidate Detection Hypotheses
 
-| Detection | Dữ liệu chính | Giải thích khác cần loại trừ |
+| Detection | Primary Data | Benign Explanations to Rule Out |
 |---|---|---|
-| **401 spike** | AUTHN_FAILED theo route/consumer/time | Token hết hạn hàng loạt, SDK lỗi, clock skew |
-| **Unknown JWKS kid surge** | TOKEN_KID_UNKNOWN + validator health | Signing key rotation chưa đồng bộ |
-| **403 spike** | AUTHZ_DENIED theo policy_version/gateway | Deploy rule mới, thay IAM scopes |
-| **WAF BLOCK surge** | final_disposition BLOCK, rule_id, route | Managed rule update gây false positive |
-| **API key reused unusually** | Verified consumer, region/device context | Traffic chạy qua multi-region/VPN đúng thiết kế |
-| **Rate-limit exceed burst** | RATE_LIMIT_EXCEEDED, quota subject, response | Batch hợp lệ, app retries, NAT shared |
-| **Scope expansion** | Admin audit change to allow/mode | Change đã được phê duyệt và có expiration |
-| **Logging gap** | heartbeat, expected traffic, ingest lag, dropped events | Collector maintenance/outage hoặc route không phát request |
-| **mTLS identity mismatch** | CLIENT_CERT_REJECTED, trust domain, route | CA migration/trust bundle drift |
-| **Export API anomaly** | Verified user/tenant, export count, data classification | Báo cáo định kỳ được owner duyệt |
+| **401 spike** | `AUTHN_FAILED` by route/consumer/time | Mass token expiry, SDK bugs, clock skew |
+| **Unknown JWKS `kid` surge** | `TOKEN_KID_UNKNOWN` + validator health | Unsynced signing key rotation |
+| **403 spike** | `AUTHZ_DENIED` by `policy_version`/gateway | New rule deploy, IAM scope edits |
+| **WAF `BLOCK` surge** | `final_disposition=BLOCK`, `rule_id`, route | Managed rule update causing false positives |
+| **Unusual API key reuse** | Verified consumer, region/device context | Designed multi-region/VPN routing |
+| **Rate-limit exceed bursts** | `RATE_LIMIT_EXCEEDED`, quota subject, response | Valid batches, app retries, shared NAT |
+| **Scope expansion** | Admin audit changes to allow/mode | Approved changes with expirations |
+| **Logging gap** | Heartbeats, expected volume, ingest lag, drops | Collector maintenance/outage or idle routes |
+| **mTLS identity mismatch** | `CLIENT_CERT_REJECTED`, trust domain, route | CA migration/trust bundle drift |
+| **Export API anomaly** | Verified user/tenant, export counts, classification | Owner-approved periodic reporting |
 
-### 26.2. Mẫu cảnh báo chuẩn hóa
+### 26.2. Normalized Alert Template
 
 ~~~json
 {
@@ -934,41 +934,41 @@ Một detection rule tốt thường có:
 }
 ~~~
 
-Mọi số trong JSON chỉ minh họa. **Token expired spike** có thể là lỗi ứng dụng hàng loạt, không phải bằng chứng attacker. Alert nên mô tả **giả thuyết và độ tin cậy**, không ghi kết luận chắc chắn trước điều tra.
+Numbers here are illustrative. A **`TOKEN_EXPIRED` spike** often reflects a client app bug rather than an attacker. Alerts should state **hypotheses and confidence**, never pre-judging root causes before triage.
 
-## 27. False positive, false negative và giới hạn nhìn thấy
+## 27. False Positives, False Negatives, and Visibility Limits
 
-### 27.1. False positive
+### 27.1. False Positives
 
-- Quản trị viên bật WAF rule mới làm tăng block ở khách hợp lệ.
-- Client cũ gửi JWT thiếu audience theo validation policy mới.
-- NAT nhiều người làm source-IP rate limit nhầm một nhóm.
-- Batch upload tăng content-size rejects nhưng không phải tấn công.
-- Đổi routing/failover làm event volume khác giữa gateway instances.
+- Admins enable new WAF rules blocking legitimate customers.
+- Old clients send JWTs missing an audience newly enforced by policy.
+- Shared NAT causes source-IP rate limits to block an innocent group.
+- Batch uploads trigger content-size rejections without malicious intent.
+- Routing shifts/failovers skew event volumes across gateway instances.
 
-### 27.2. False negative
+### 27.2. False Negatives
 
-- Backend có **đường direct-to-origin**, request không qua gateway.
-- Security logging bị tắt ở một instance/route, collector drop events.
-- Gateway chỉ ghi 5xx mà không log authz denials hoặc admin changes.
-- WAF match ở chế độ COUNT nhưng detection dashboard chỉ đếm BLOCK.
-- Payload/API abuse xảy ra sau gateway tại object-level, gateway không đủ ngữ cảnh.
-- Tracing sampling khiến chuỗi span không có, trong khi gateway event vẫn tồn tại.
+- Backends expose **direct-to-origin** paths skipping the gateway.
+- Security logging disabled on an instance/route, or collectors drop events.
+- Gateways log only 5xx while omitting authz denials or admin changes.
+- WAF runs in `COUNT` mode while dashboards query only `BLOCK`.
+- API abuse hits object-level logic behind the gateway lacking context.
+- Trace sampling drops spans while gateway security events exist.
 
-### 27.3. Độ phủ logging phải đo được
+### 27.3. Measure Logging Coverage Explicitly
 
-Không nên đặt mục tiêu "100% requests có trace đầy đủ" nếu sampling đã được chọn theo thiết kế. Thay vào đó:
+Avoid claiming "100% full traces" if sampling is active by design. Instead:
 
-- **Data-plane security decisions trọng yếu** phải có logging theo mức độ yêu cầu/coverage được cam kết.
-- **Control-plane changes** phải có audit trail độc lập.
-- **Traces và access logs** bổ sung cho phân tích nhân quả/latency, có thể sampling theo policy.
-- **Heartbeat/agent metrics** cần cho biết chỗ không phát ra event, không chỉ dựa vào tổng số events.
+- **Critical data-plane security decisions** must achieve committed logging coverage.
+- **Control-plane edits** must maintain independent audit trails.
+- **Traces and access logs** supplement causal/latency triage under defined sampling policies.
+- **Heartbeats/agent metrics** reveal silent producers rather than relying purely on total event counts.
 
-**Ít sự kiện DENY không có nghĩa hệ thống an toàn hơn**; có thể do traffic ít, rules sai hoặc không có logging.
+**Fewer `DENY` events never automatically mean a safer system**; traffic may have dropped, rules may be broken, or logging may be dead.
 
-## 28. Pseudocode policy: log events tại API gateway
+## 28. Policy Pseudocode: Gateway Security Event Logging
 
-Ví dụ mô tả **ý định chính sách**, không phải cấu hình chạy trực tiếp cho Kong, Envoy, Nginx, Apigee, AWS API Gateway, Azure API Management hoặc dịch vụ cloud khác.
+Expresses **policy intent**, not runnable configs for Kong, Envoy, Nginx, Apigee, AWS API Gateway, Azure API Management, or other cloud services.
 
 ~~~yaml
 api_gateway_security_logging:
@@ -1044,112 +1044,112 @@ api_gateway_security_logging:
     rollback_plan_required: true
 ~~~
 
-**Không sao chép pseudocode vào production.** Mỗi nền tảng có định nghĩa field, mức logging, quyền bật event, dữ liệu có thể thấy khi TLS chưa hoàn tất và chi phí khác nhau. Phải map tới đúng **vendor/version**, xác minh raw output, làm sạch dữ liệu và kiểm tra performance.
+**Never copy pseudocode directly to production.** Platforms differ in field names, logging granularity, pre-TLS visibility, and overhead. Map carefully to your **vendor/version**, verify raw outputs, sanitize fields, and benchmark performance.
 
-## 29. Dashboard và chỉ số SLO cho security logging
+## 29. Dashboards and SLO Indicators for Security Logging
 
-Dashboard tốt phải cho biết **API gateway có đang bảo vệ đúng không**, **người dùng hợp lệ có bị ảnh hưởng không** và **pipeline giám sát có còn đủ dữ liệu để kết luận không**.
+Good dashboards show **whether the gateway protects accurately**, **whether valid users suffer collateral impact**, and **whether pipelines collect complete evidence**.
 
-### 29.1. Các nhóm biểu đồ gợi ý
+### 29.1. Recommended Panel Groups
 
-| Nhóm | Metric gợi ý | Cách diễn giải |
+| Group | Suggested Metrics | Interpretation Guidance |
 |---|---|---|
-| **AuthN** | AUTHN_FAILED/s theo reason, route, region | Cần baseline; token expired surge có thể do SDK lỗi |
-| **AuthZ** | AUTHZ_DENIED/request theo policy/role | Tăng sau policy deploy có thể là misconfiguration |
-| **WAF** | Rule matches, final BLOCK/CHALLENGE/COUNT | Không nhầm rule matched với request blocked |
-| **Rate limiting** | Throttle count, 429 rate, bucket utilization | Phân biệt bot/abuse và quota không phù hợp |
-| **TLS/mTLS** | Invalid client cert, unknown CA, handshake failure rate | Theo certificate rotation và trust store changes |
-| **Config audit** | Security policy changes theo actor/route/change window | Cảnh báo thay đổi ngoài approval |
-| **Availability** | Gateway 5xx, auth dependency failures, latency p95/p99 | Kiểm soát bảo mật không được làm outage ngoài mong đợi |
-| **Logging health** | Event ingestion lag, parser rejects, queue depth, drops | Ít events có thể do thiếu telemetry |
-| **Identity coverage** | % decisions có verified_actor/consumer khi kỳ vọng | Anonymous events hợp lệ vẫn tồn tại trước AuthN |
-| **Correlation coverage** | % eligible request có request ID, policy ID, source | Không mặc định TLS handshake đã có HTTP request ID |
+| **AuthN** | `AUTHN_FAILED`/s by reason, route, region | Compare to baseline; expired-token surges often trace to SDK bugs |
+| **AuthZ** | `AUTHZ_DENIED`/request by policy/role | Post-deploy spikes often signal misconfiguration |
+| **WAF** | Rule matches, final `BLOCK`/`CHALLENGE`/`COUNT` | Never confuse rule matches with blocked requests |
+| **Rate limiting** | Throttle counts, 429 rates, bucket utilization | Separate bot abuse from under-sized quotas |
+| **TLS/mTLS** | Invalid client certs, unknown CAs, handshake failure rates | Watch cert rotations and trust-store updates |
+| **Config audit** | Security policy edits by actor/route/change window | Alert on unapproved changes |
+| **Availability** | Gateway 5xx, auth dependency failures, p95/p99 latency | Security controls must not cause unexpected outages |
+| **Logging health** | Ingestion lag, parser rejects, queue depth, drops | Zero events can signal blind telemetry |
+| **Identity coverage** | % decisions carrying `verified_actor`/consumer when expected | Valid anonymous events still precede AuthN |
+| **Correlation coverage** | % eligible requests carrying request ID, policy ID, source | TLS handshakes lack HTTP request IDs |
 
-### 29.2. Tỷ lệ lỗi phải có mẫu số đúng
+### 29.2. Error Rates Need Accurate Denominators
 
-Ví dụ **tỷ lệ request bị WAF BLOCK** nên tính trên tập **request thực được WAF đánh giá** trong khoảng đo, không chia trên tổng số **rule match events** nếu một request có nhiều matches. Với tỷ lệ 401, phải xác định đó là **gateway final responses**, không đơn thuần số authentication checks. Dashboard cần nêu **định nghĩa metrics**.
+Compute **WAF `BLOCK` rate** over **actual WAF-evaluated requests** in the window—never divide by total **rule match events** when one request matches multiple rules. For 401 rates, use **gateway final responses**, not raw auth-check retries. Document metric definitions directly on dashboards.
 
-### 29.3. Metrics không nên chứa request_id/user_id làm nhãn
+### 29.3. Never Put `request_id`/`user_id` into Metric Labels
 
-**request_id, trace_id, raw URL, user ID, token ID hoặc unbounded client IP** có độ đa dạng cao, gây nổ cardinality trong Prometheus/monitoring. Dùng các nhãn được kiểm soát như **service, route template, region, event_type, reason_code, status class, policy family**; tra định danh cụ thể trong logs/traces với RBAC.
+**`request_id`, `trace_id`, raw URLs, user IDs, token IDs, and unbounded client IPs** explode Prometheus/monitoring cardinality. Restrict metric labels to **service, route template, region, `event_type`, `reason_code`, status class, and policy family**; look up exact IDs in RBAC-protected logs/traces.
 
-### 29.4. Kiểm tra counter trên nhiều instance
+### 29.4. Counting Across Multiple Instances
 
-Một region có nhiều gateway instances có thể ghi cùng một request ở nhiều lớp/hops hoặc nhiều retries. Đừng cộng tất cả event counts rồi gọi đó là "số client requests". Lấy số request ở **điểm ingress được xác định**, hoặc dedup theo khóa đã thiết kế.
+Multi-instance gateways log across hops and retries. Never sum raw event counts across layers and call it "client requests." Measure total requests at **designated ingress points** or deduplicate explicitly.
 
-## 30. Chẩn đoán an toàn và kiểm chứng log tại API gateway
+## 30. Safe Diagnostics and Verifying API Gateway Logs
 
-Các thao tác bên dưới dành cho **endpoint và log được tổ chức quản lý**, không dùng với khách hàng/địa chỉ bên ngoài khi chưa được phép. Không tạo brute force, spam rate limit hay cố vượt WAF trong production.
+Operations below target **organization-owned endpoints and logs**, never external addresses or unapproved targets. Never brute-force, spam rate limits, or probe WAF bypasses on production.
 
-### 30.1. Đọc response metadata
+### 30.1. Reading Response Metadata
 
 ~~~bash
-# Kiểm tra response HTTPS của một endpoint kiểm thử được cấp phép.
-# Thay hostname/path bằng tài sản thuộc test plan.
+# Check HTTPS response on an authorized test endpoint.
+# Replace hostname/path with test-plan assets.
 curl --silent --show-error --head \
   https://api.example.com/health
 
-# Xem response headers và status code, không gửi credential.
+# View response headers and status code without sending credentials.
 curl --silent --show-error --output /dev/null \
   --dump-header - https://api.example.com/health
 ~~~
 
-**Lưu ý:** response header **X-Request-ID** nếu có có thể hỗ trợ user báo ticket, nhưng nó **không chứng minh security event đã được ghi hoặc backend đã xử lý**. Chỉ kiểm tra thông qua SIEM/gateway log với quyền phù hợp.
+**Note:** an `X-Request-ID` response header helps users report tickets, yet **does not prove security events logged or backends executed**. Confirm directly inside SIEM/gateway logs under proper permissions.
 
-### 30.2. Đọc log JSON đã được làm sạch
+### 30.2. Inspecting Sanitized JSON Logs
 
 ~~~bash
-# File dưới đây là bản xuất security events đã được phê duyệt và redacted.
-# Không tạo hay xuất log chứa token/cookie để chạy ví dụ này.
+# File below is an approved, redacted security event export.
+# Never generate or export logs holding tokens/cookies for this exercise.
 jq -c 'select(.event_type == "AUTHZ_DENIED") |
   {event_time, event_id, request_id, reason_code,
    policy_id, gateway_id, final_disposition}' \
   sanitized-api-security-events.jsonl
 ~~~
 
-Đây là **lệnh chỉ đọc** trên file JSON Lines được phép truy cập, không có tác dụng sửa policy. Nếu log là định dạng khác, cần điều chỉnh parser; một JSONL record lỗi phải được xử lý như **parse error** thay vì bỏ qua âm thầm.
+This is a **read-only command** on an authorized JSON Lines file that alters no policies. Adjust parsers for other formats; treat malformed JSONL rows as **parse errors** rather than dropping them silently.
 
-### 30.3. Với Kubernetes hoặc managed gateway
+### 30.3. Kubernetes or Managed Gateways
 
-Không nên mặc định đọc raw pod logs là đủ: gateway có thể ghi **decision events** vào một audit exporter riêng. Khi truy vấn controller/cluster, phải tách **application logs, ingress proxy logs, policy CRD/audit events và service mesh deny logs**. Dùng công cụ read-only phù hợp RBAC; không mở rộng quyền service account hoặc bật debug payload logging toàn cluster chỉ để khắc phục một ticket.
+Never assume reading raw Pod stdout suffices: gateways often stream **decision events** to dedicated audit exporters. In clusters, separate **application logs, ingress proxy logs, policy CRD/audit events, and service-mesh deny logs**. Use least-privilege read-only RBAC; never widen service accounts or turn on cluster-wide debug payload logging just to resolve one ticket.
 
-### 30.4. Bằng chứng tối thiểu cho một quyết định
+### 30.4. Minimum Evidence for Any Decision
 
-Một case "API bị 403" nên có **gateway final status, decision_source, security event ID, policy/rule ID, request ID, timestamp, auth context đã xác minh, upstream_attempt_count và backend status nếu thực sự có upstream**. Nếu thiếu, ghi rõ **không đủ bằng chứng** thay vì khẳng định request bị WAF hay bị backend từ chối.
+An "API returned 403" case needs **gateway final status, `decision_source`, security event ID, policy/rule ID, request ID, timestamp, verified auth context, `upstream_attempt_count`, and backend status if forwarded**. When items are absent, state **insufficient evidence** rather than guessing between WAF and backend denials.
 
-## 31. Runbook triển khai security event logging
+## 31. Security Event Logging Deployment Runbook
 
-### Bước 1 — Inventory và threat model
+### Step 1 — Inventory and Threat Model
 
-Liệt kê gateway, CDN/WAF, backend, IdP, rate limiter, mTLS terminator, cloud regions, log exporters, kho SIEM, kết nối VPN/private endpoint, route public/private. Xác định ranh giới mạng và **đường direct-to-origin** có thể bỏ qua gateway.
+Map gateways, CDNs/WAFs, backends, IdPs, rate limiters, mTLS terminators, cloud regions, log exporters, SIEM stores, VPN/private endpoints, and public/private routes. Identify network boundaries and **direct-to-origin paths** capable of bypassing the gateway.
 
-### Bước 2 — Phân loại sự kiện cần ghi
+### Step 2 — Classify Events to Capture
 
-Chọn AuthN/AuthZ, JWT/mTLS/API key, WAF, quota, schema validation, gateway fail-open/closed và control-plane changes. Với mỗi event, xác định **owner, impact, criticality, retention và điều tra cần trường nào**.
+Select AuthN/AuthZ, JWT/mTLS/API key, WAF, quota, schema validation, gateway fail-open/closed, and control-plane events. For each event, define **owner, impact, criticality, retention, and required investigative fields**.
 
-### Bước 3 — Thiết kế schema và trust boundary
+### Step 3 — Design Schemas and Trust Boundaries
 
-Xác định **event_id/request_id/trace_id**, source của client IP, scope identity/tenant, policy IDs, reason codes, event vs ingest timestamp và schema version. Thiết kế log **null** cho dữ liệu chưa có, không tự điền actor từ token chưa được xác thực.
+Define **`event_id`/`request_id`/`trace_id`**, client IP provenance, identity/tenant scope, policy IDs, reason codes, event vs. ingest timestamps, and schema versions. Enforce `null` defaults for pre-auth/unverified stages; never populate verified actors from unverified tokens.
 
-### Bước 4 — Bảo vệ dữ liệu và đường vận chuyển
+### Step 4 — Secure Data and Transport
 
-Thiết lập **redaction trước export**, transport được xác thực/mã hóa, collector IAM, RBAC theo vai trò, retention, storage region, immutable archive khi có yêu cầu và audit truy vấn. Không bật raw request/response logging trong production như một mặc định.
+Implement **pre-export redaction**, encrypted/authenticated collector transport, collector IAM, role-based RBAC, retention, residency, immutable archives where mandated, and query audits. Never enable raw request/response body logging in production by default.
 
-### Bước 5 — Instrument và kiểm thử ở staging
+### Step 5 — Instrument and Test in Staging
 
-Thử request allow, thiếu token, token expired trong lab, thiếu scope, WAF COUNT/BLOCK, rate limit nhỏ dành riêng test, mTLS mismatch, JWKS outage mô phỏng và admin policy change. Kiểm tra **event type, decision source, reason, HTTP status, upstream/no-upstream**.
+Test allowed calls, missing tokens, lab-expired tokens, missing scopes, WAF `COUNT`/`BLOCK`, tight test rate limits, mTLS mismatches, simulated JWKS outages, and admin policy edits. Verify **event types, decision sources, reasons, HTTP statuses, and upstream/no-upstream flags**.
 
-### Bước 6 — Kết nối SIEM và đo mất dữ liệu
+### Step 6 — Wire SIEM and Measure Loss
 
-Chuẩn hóa field mapping, dedup, event/ingest time, parse-error handling, drop counters và producer heartbeat. Tạo truy vấn mẫu theo request_id, reason_code, policy_version và test RBAC cho analyst/tenant.
+Normalize field mappings, deduplication, event/ingest time handling, parse-error tracking, drop counters, and producer heartbeats. Build canned queries by `request_id`, `reason_code`, `policy_version`, and verify analyst/tenant RBAC isolation.
 
-### Bước 7 — Canary và rollout có rollback
+### Step 7 — Canary and Rollout with Rollback
 
-Áp dụng từng service/region/route. Đo gateway p95/p99 latency, collector load, disk/buffer, event counts, ingest lag, auth availability và ảnh hưởng người dùng. Nếu logging gây gián đoạn, rollback theo policy đã duyệt nhưng vẫn phải **giữ các quyết định AuthN/AuthZ/WAF**.
+Enable per service/region/route. Monitor gateway p95/p99 latency, collector CPU, disk/buffers, event volume, ingest lag, auth availability, and user impact. If logging degrades service, roll back logging per change plan while **keeping AuthN/AuthZ/WAF enforcement active**.
 
-### Bước 8 — Regression và audit định kỳ
+### Step 8 — Regression and Periodic Audits
 
-Kiểm tra lại khi thay JWT issuer/JWKS, WAF rules, quota, plugin/gateway version, DNS/TLS, ingress, cloud region, failover hoặc authorization layer. Review quyền xem log, retention và thay đổi schema/cấu hình.
+Re-verify after changing JWT issuers/JWKS, WAF rules, quotas, gateway/plugin versions, DNS/TLS, ingresses, cloud regions, failovers, or authorization layers. Audit log access, retention, and config changes periodically.
 
 ~~~mermaid
 flowchart TD
@@ -1165,330 +1165,330 @@ flowchart TD
     I --> J[Dashboards, alerts, regression, audit]
 ~~~
 
-## 32. Runbook điều tra tăng đột biến 401/403/429
+## 32. Runbook for Investigating 401/403/429 Spikes
 
-### Giai đoạn 1 — Xác định ảnh hưởng và phạm vi
+### Phase 1 — Scope Impact
 
-1. Ghi **incident ID, event window, timezone, gateway/region, route, tenant/consumer grouping, thay đổi gần đây**.
-2. Tách **401 (AuthN), 403 (AuthZ/WAF/app) và 429 (rate/quota)** theo **decision_source**, không chỉ gộp là "client errors".
-3. Đo **tổng requests, tỷ lệ thành công, p95/p99 latency, downstream SLI** và lượng người dùng hợp lệ bị ảnh hưởng.
-4. Kiểm tra **logging pipeline health**, vì một đợt sụt log đồng thời có thể làm sai tỷ lệ.
+1. Record **incident ID, event window, timezone, gateway/region, route, tenant/consumer grouping, recent changes**.
+2. Split **401 (AuthN), 403 (AuthZ/WAF/app), and 429 (rate/quota)** by **`decision_source`** instead of lumping them as "client errors."
+3. Measure **total requests, success rate, p95/p99 latency, downstream SLIs**, and affected legitimate users.
+4. Check **logging pipeline health**, since concurrent log drops distort ratios.
 
-### Giai đoạn 2 — Phân biệt lỗi hệ thống và hoạt động đáng ngờ
+### Phase 2 — Separate System Faults from Suspicious Activity
 
-| Dấu hiệu | Kiểm tra trước |
+| Signal | Check First |
 |---|---|
-| TOKEN_EXPIRED tăng trên nhiều client | Token refresh SDK, IdP availability, client clock |
-| INVALID_SIGNATURE hoặc UNKNOWN_KID tăng | JWKS key rotation, cache freshness, cấu hình issuer |
-| AUTHZ_DENIED sau deploy | Scope/role policy, gateway version, backend authorization |
-| WAF BLOCK tăng sau rule update | Managed/custom rule changes, endpoint false positive |
-| 429 tăng sau marketing/batch job | Quota budget, traffic burst, NAT shared, retry policies |
-| mTLS failures tại một region | CA/trust bundle rotation, certificate expiry, SNI/hostname |
-| Chỉ một client/consumer bị deny | Consumer permissions, compromised credentials, client bug |
+| `TOKEN_EXPIRED` rises across clients | Token-refresh SDKs, IdP availability, client clocks |
+| `INVALID_SIGNATURE` or `UNKNOWN_KID` spikes | JWKS rotation, cache freshness, issuer config |
+| `AUTHZ_DENIED` post-deploy | Scope/role policies, gateway version, backend AuthZ |
+| WAF `BLOCK` jumps after rule update | Managed/custom rule edits, endpoint false positives |
+| `429` spikes after campaign/batch job | Quota budgets, bursts, shared NAT, retry policies |
+| mTLS failures in one region | CA/trust bundle rotation, cert expiry, SNI/hostnames |
+| Single client/consumer denied | Consumer permissions, compromised credentials, client bugs |
 
-Không kết luận "tấn công" khi chỉ có một ngưỡng thống kê. Xem **nhiều nguồn**: gateway events, WAF action, control-plane changes, IdP/JWKS health, firewall flows và app logs có quyền.
+Never declare an "attack" from one threshold spike alone. Correlate **multiple sources**: gateway events, WAF actions, control-plane edits, IdP/JWKS health, firewall flows, and authorized app logs.
 
-### Giai đoạn 3 — Giảm thiểu phù hợp
+### Phase 3 — Appropriate Mitigation
 
-- Nếu phát hiện **key/identity bị lộ hoặc abuse rõ ràng**, phối hợp IAM/SOC để **revoke/rotate credential, hạn quyền consumer, giảm quota hợp lý, áp rule hẹp** theo phê duyệt.
-- Nếu do **policy deployment sai**, ưu tiên **rollback đúng version** hoặc exception scope hẹp có owner và expiration.
-- Nếu do **IdP/JWKS outage**, xử lý source/caching/reachability, không tắt JWT signature validation để làm API trả 200.
-- Nếu rate limit chặn user hợp lệ, chỉnh bucket/key theo **verified identity và nhu cầu dịch vụ**, không tin XFF client tự khai.
-- Không bật **ALLOW_ALL**, tắt WAF toàn bộ hoặc log raw bearer tokens chỉ để debug.
+- If **compromised keys/identities or clear abuse** appear, coordinate with IAM/SOC to **revoke/rotate credentials, scope down consumers, tune quotas, or apply narrow rules** per approval.
+- If caused by **bad policy deployment**, roll back the exact version or apply a narrow, owned, time-bounded exception.
+- If **IdP/JWKS outage**, restore sources/caching/reachability—never disable JWT signature verification just to return 200s.
+- If rate limits block legitimate users, adjust keys/budgets by **verified identity and real load**—never trust client-sent XFF.
+- Never turn on **`ALLOW_ALL`**, disable the whole WAF, or log raw bearer tokens to debug.
 
-### Giai đoạn 4 — Xác minh và hậu kiểm
+### Phase 4 — Verify and Post-Incident Review
 
-Chạy test cả **request hợp lệ được allow** và **request thiếu quyền bị deny**; đối chiếu source of decision, log coverage, end-user SLI và configuration drift trên các region. Bổ sung detection, owner và regression matrix, ghi rõ **những giả thuyết đã loại trừ**.
+Test both **valid requests succeeding** and **unauthorized requests failing**; reconcile decision sources, log coverage, end-user SLIs, and cross-region drift. Update detections, owners, regression matrices, and explicitly list **ruled-out hypotheses**.
 
-## 33. Runbook khi security events không đến SIEM
+## 33. Runbook When Security Events Stop Reaching SIEM
 
-### Tình huống
+### Scenario
 
-Dashboard AUTHN_FAILED giảm gần về 0 trong lúc traffic tổng và số 401 ở CDN vẫn bình thường. Đây có thể là **mất telemetry** chứ không có nghĩa hệ thống hết lỗi bảo mật.
+`AUTHN_FAILED` drops near zero while total traffic and CDN 401s stay normal. This likely indicates **telemetry loss**, not disappearing security errors.
 
-### Bước 1 — Phân biệt request không có và logging không có
+### Step 1 — Separate Absent Requests from Absent Logs
 
-So **trusted ingress request count**, gateway HTTP statuses, event exporter heartbeat, collector metrics và last-ingest-time theo **gateway ID/region/route**. Xác định các sự kiện hiện tại có xuất tại source nhưng không đến storage không.
+Compare **trusted ingress request counts**, gateway HTTP statuses, exporter heartbeats, collector metrics, and last-ingest timestamps per **gateway ID/region/route** to see if events emit locally yet fail to land in storage.
 
-### Bước 2 — Kiểm tra health pipeline
+### Step 2 — Check Pipeline Health
 
-Kiểm tra agent process, buffer/queue depth, disk quota, network/TLS giữa exporter–collector, service account IAM, schema parsing errors và SIEM quota. Không copy raw logs chứa PII/credential sang hệ thống khác ngoài quy trình.
+Inspect agent processes, buffer/queue depths, disk quotas, exporter–collector network/TLS, service-account IAM, schema parse errors, and SIEM quotas. Never copy raw logs holding PII/credentials into ad-hoc external systems.
 
-### Bước 3 — Khôi phục đúng mức
+### Step 3 — Recover Proportionately
 
-- Nếu collector lỗi, phục hồi consumer/queue và replay **trong giới hạn retention**.
-- Nếu gateway logging config bị thay, điều tra admin audit và rollback thay đổi trái phép.
-- Nếu parser từ chối schema mới, sửa schema mapping, giữ raw redacted copy theo yêu cầu và chạy lại regression.
-- Nếu mất log không thể khôi phục, ghi **data gap rõ phạm vi/thời điểm** vào incident và điều chỉnh kết luận về traffic trong khoảng đó.
-- Không hy sinh **AuthN/AuthZ enforcement** chỉ để phục hồi telemetry.
+- If collectors broke, restore consumers/queues and replay **within retention bounds**.
+- If gateway logging configs changed, inspect admin audits and revert unauthorized edits.
+- If parsers reject new schemas, fix mappings while preserving redacted raw buffers and rerun regressions.
+- If events are unrecoverably lost, document the **exact time/scope data gap** in incidents and qualify traffic conclusions over that window.
+- Never weaken **AuthN/AuthZ enforcement** just to restore telemetry.
 
-### Bước 4 — Xác minh và cải tiến
+### Step 4 — Verify and Harden
 
-Thử tạo **canary security decision có phép** (ví dụ request test thiếu credential tới route test) và theo dõi **event ID từ gateway đến SIEM**. Bổ sung heartbeat độc lập, alert ingestion lag, giới hạn buffer và cảnh báo khi audit logging bị tắt.
+Trigger an **authorized canary security decision** (e.g., tokenless test request to a test route) and trace **`event_id` from gateway into SIEM**. Add independent heartbeats, ingest-lag alerts, buffer bounds, and alerts whenever audit logging shuts off.
 
-## 34. Các tình huống thực tế
+## 34. Practical Scenarios
 
-### Tình huống A — JWT sai chữ ký nhưng log ghi nhầm subject
+### Scenario A — Invalid-Signature JWT Logs Spoofed Subject
 
-**Triệu chứng:** security log hiển thị subject "admin" lấy từ payload JWT, dù validation thất bại.
+**Symptom:** security logs show subject `"admin"` pulled from a JWT payload even though validation failed.
 
-**Vấn đề:** claims trong token chưa được xác minh bị đưa vào **verified_actor_id**, gây sai attribution và có thể ảnh hưởng detection/rate limiting.
+**Issue:** unverified claims leaked into **`verified_actor_id`**, corrupting attribution and distorting detections/rate limits.
 
-**Xử lý:** chỉ điền actor_id sau validation; với invalid token dùng **unknown/unverified context** hoặc không ghi claims. Kiểm tra token validation logic và schema mapping, không sửa bằng cách lưu raw JWT để đối chiếu.
+**Fix:** populate `actor_id` only post-validation; mark failed tokens **`unknown`/unverified** or omit claims. Fix validation mapping without logging raw JWTs as a workaround.
 
-### Tình huống B — WAF báo hàng nghìn sự kiện nhưng khách không bị chặn
+### Scenario B — WAF Reports Thousands of Events Yet Users Aren't Blocked
 
-**Triệu chứng:** dashboard hiển thị nhiều rule matches; help desk không nhận ticket 403.
+**Symptom:** dashboards show heavy rule matches while support gets zero 403 tickets.
 
-**Giải thích:** WAF đang ở **COUNT/monitor mode** hoặc một rule match không phải final disposition. Đếm matched_rule và blocked_requests riêng; không tuyên bố một chiến dịch đã bị chặn khi chỉ quan sát.
+**Explanation:** WAF is in **`COUNT`/monitor mode**, or rule matches aren't final blocks. Count `matched_rule` vs. `blocked_requests` separately; never claim an attack was blocked based solely on match events.
 
-### Tình huống C — User hợp lệ bị 429 vì NAT nhà mạng
+### Scenario C — Legitimate Users Hit 429 Behind Carrier NAT
 
-**Triệu chứng:** hàng trăm user di động chia sẻ địa chỉ public IP, bucket rate limit theo IP làm nhiều người bị chặn.
+**Symptom:** hundreds of mobile users share one public IP and trigger IP-bucket throttling.
 
-**Xử lý:** với user đã xác thực, cân nhắc bucket theo **verified user/consumer/tenant**, kết hợp giới hạn anonymous theo trusted IP. Không dựa vào XFF do client tự khai để tách bucket.
+**Fix:** for authenticated callers, bucket by **verified user/consumer/tenant**, keeping anonymous limits on trusted IPs. Never trust client-sent XFF to split buckets.
 
-### Tình huống D — Sau JWKS rotation, 401 tăng toàn region
+### Scenario D — Region-Wide 401 Spike After JWKS Rotation
 
-**Triệu chứng:** nhiều clients hợp lệ bị TOKEN_KID_UNKNOWN cùng thời điểm IdP thay signing key.
+**Symptom:** valid clients suddenly hit `TOKEN_KID_UNKNOWN` right when the IdP rotates signing keys.
 
-**Giải thích:** key distribution/JWKS cache chưa đồng bộ, không nhất thiết là tấn công. Giữ validation chặt, khắc phục refresh/config theo hướng dẫn nền tảng, kiểm thử tokens hợp lệ và token sai trước khi đóng incident.
+**Explanation:** key distribution/JWKS cache lag, not necessarily an attack. Keep strict validation enabled, fix refresh/caching per platform guidance, and verify both valid and invalid tokens before closing.
 
-### Tình huống E — Gateway 403, backend không có log
+### Scenario E — Gateway Emits 403; Backend Shows Zero Logs
 
-**Triệu chứng:** đội ứng dụng không tìm thấy request ID trong app log.
+**Symptom:** app team cannot find the request ID in app logs.
 
-**Giải thích:** gateway từ chối **AUTHZ_DENIED** trước upstream. Cần log request_id, policy, 403, upstream_attempts=0 và log tương ứng ở gateway; absence của backend log không phải lỗi bắt buộc.
+**Explanation:** gateway rejected **`AUTHZ_DENIED`** pre-upstream. Confirm `request_id`, policy, 403, `upstream_attempts=0`, and gateway logs; missing backend logs are normal here.
 
-### Tình huống F — Backend 403 nhưng gateway authn thành công
+### Scenario F — Backend Emits 403 After Gateway AuthN Succeeded
 
-**Triệu chứng:** Gateway ghi AUTHN_SUCCEEDED, app trả 403 khi user mở dữ liệu thuộc tenant khác.
+**Symptom:** gateway logs `AUTHN_SUCCEEDED`, while the app returns 403 when a user opens another tenant's data.
 
-**Giải thích:** đây có thể là **object-level authorization đúng ở backend**. Gateway không được tự gán AUTHZ_DENIED cho một rule chưa thực thi. Cần correlation ID và app-level audit event, không mở quyền toàn tenant ở gateway.
+**Explanation:** proper **backend object-level authorization**. The gateway must not label this as a gateway `AUTHZ_DENIED` for a rule it didn't run. Link gateway and app audit events via correlation IDs rather than loosening tenant access at the gateway.
 
-### Tình huống G — Control plane tắt security logging
+### Scenario G — Control Plane Disables Security Logging
 
-**Triệu chứng:** log deny sụt đột ngột trên một gateway instance ngay sau một thay đổi IAM.
+**Symptom:** deny logs plunge on one gateway node right after an IAM edit.
 
-**Nguy cơ:** mất visibility hoặc có hành vi cố tình che dấu. Xem **admin audit, exporter heartbeat, config diff, IAM rights** và event rate từ ingress, không vội kết luận không còn request độc hại.
+**Risk:** blinded visibility or intentional tampering. Inspect **admin audits, exporter heartbeats, config diffs, IAM rights**, and ingress rates instead of assuming bad requests stopped.
 
-### Tình huống H — SIEM ghi nhầm mọi event là cùng một request
+### Scenario H — SIEM Merges Unrelated Events Into One Request
 
-**Triệu chứng:** một client gửi X-Request-ID cố định, gateway tin nguyên giá trị rồi ghép hàng nghìn request thành một transaction.
+**Symptom:** a client sends a static `X-Request-ID`, and the gateway trusts it blindly, grouping thousands of requests into one transaction.
 
-**Giải pháp:** trusted ingress tạo/validate request ID và giới hạn nguồn tin cậy. Traces/IDs do client gửi chỉ là context **không phải định danh có thẩm quyền**.
+**Fix:** generate/validate request IDs at trusted ingress boundaries and limit trusted sources. Client-sent traces/IDs are **non-authoritative context**.
 
-### Tình huống I — Một security event xuất hiện hai lần
+### Scenario I — One Security Event Appears Twice
 
-**Triệu chứng:** alert count tăng gấp đôi sau khi pipeline queue retry.
+**Symptom:** alert counts double after pipeline queue retries.
 
-**Giải thích:** collector phát lại cùng event sau timeout. Cần **event_id + producer/source ID** để dedup phù hợp; không đếm ingested records là requests duy nhất.
+**Explanation:** collector replayed the batch after timeouts. Deduplicate by **`event_id + producer/source ID`** instead of treating raw ingested rows as unique requests.
 
-### Tình huống J — mTLS vẫn hợp lệ nhưng client không nên dùng API
+### Scenario J — Valid mTLS Client Should Not Call Production API
 
-**Triệu chứng:** workload staging có cert hợp lệ từ trust bundle chung và gateway cho phép vào API production.
+**Symptom:** a staging workload holds a valid cert from a shared trust bundle and the gateway passes it to production APIs.
 
-**Nguy cơ:** gateway chỉ kiểm tra chain, không kiểm tra **exact SPIFFE/service identity, environment hoặc allowlist**. Sửa AuthZ policy và trust-domain boundary; ghi event VALID_CERT_BUT_UNAUTHORIZED_IDENTITY theo taxonomy phù hợp.
+**Risk:** gateway checked only chain trust without verifying **exact SPIFFE/service identity, environment, or allowlist**. Tighten AuthZ policies and trust-domain boundaries; log `VALID_CERT_BUT_UNAUTHORIZED_IDENTITY` per taxonomy.
 
-### Tình huống K — 502 tại gateway bị báo là WAF block
+### Scenario K — Gateway 502 Reported as WAF Block
 
-**Triệu chứng:** incident dashboard gộp mọi non-2xx thành security deny.
+**Symptom:** incident dashboards lump all non-2xx responses into security denials.
 
-**Giải thích:** 502 có thể do gateway không kết nối upstream, không phải WAF. Cần **status_source, upstream_error, WAF final disposition**; sửa rules query để tách availability events khỏi security decisions.
+**Explanation:** 502 means the gateway failed reaching upstream, not a WAF block. Separate **`status_source`, `upstream_error`, and `WAF final_disposition`** in queries to isolate availability faults from security blocks.
 
-### Tình huống L — GraphQL 200 che dấu lỗi permission
+### Scenario L — GraphQL 200 Masks Permission Denials
 
-**Triệu chứng:** GraphQL HTTP 200 chứa error cho một field người dùng không được đọc, nhưng gateway dashboard chỉ ghi success.
+**Symptom:** GraphQL returns HTTP 200 containing field-level permission errors while gateway dashboards report 100% success.
 
-**Giải thích:** HTTP status không đủ phản ánh permission của resolver. Backend cần có **operation/field-level security events** được thiết kế bảo vệ PII; gateway có thể tương quan theo request/trace ID.
+**Explanation:** HTTP transport status hides resolver rejections. Backends must emit PII-safe **operation/field-level security events** correlated to the gateway via `request_id`/`trace_id`.
 
-## 35. Ma trận kiểm thử security event logging
+## 35. Security Event Logging Test Matrix
 
-**Chỉ thử nghiệm trên hệ thống và tài khoản kiểm thử được cấp quyền.** Không dò quét route thật, không brute-force token, không tự gây DDoS hay thay policy production ngoài change approval.
+**Test only on authorized systems and test accounts.** Never scan live third-party routes, brute-force tokens, self-inflict DDoS, or alter production policies outside change approvals.
 
-| ID | Kịch bản | Kết quả kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| **T-01** | Request hợp lệ được xác thực | AuthN/route decision đúng, access success | Gateway event, backend log |
-| **T-02** | Route test thiếu credential | AUTHN_FAILED hoặc challenge phù hợp | Reason, status, upstream=0 |
-| **T-03** | Token test hết hạn | TOKEN_EXPIRED, không ghi token | JWT validator event |
-| **T-04** | Token test có chữ ký sai trong lab | SIGNATURE_INVALID, actor không xác minh | Security log, validator |
-| **T-05** | Token có issuer/audience sai | DENY đúng policy | Policy/reason, không upstream |
-| **T-06** | Consumer có AuthN nhưng thiếu scope | AUTHZ_DENIED đúng route | Reason, policy_version |
-| **T-07** | App object-level deny | Backend event, không gán nhầm gateway deny | Request ID, app audit |
-| **T-08** | API key test bị thu hồi | API_KEY_REJECTED; không lộ secret | Key reference, event |
-| **T-09** | mTLS test client hợp lệ | Peer identity đúng và role allow | TLS/gateway + backend |
-| **T-10** | mTLS test client sai trust/identity | CLIENT_CERT_REJECTED tại đúng stage | Certificate validation metadata |
-| **T-11** | TLS handshake bị lỗi trước HTTP | Event không có fabricated route/user/request ID | TLS event schema |
-| **T-12** | WAF COUNT trong lab | Rule match nhưng final disposition không bị báo BLOCK | Matched/action fields |
-| **T-13** | WAF BLOCK trên test rule | Gateway/WAF event có final BLOCK, backend không cần log | Rule/event/request ID |
-| **T-14** | WAF CHALLENGE flow test | Log challenge không đồng nghĩa final block | WAF state events |
-| **T-15** | Rate-limit test bucket thấp | 429 + verified subject + rule | Counter event, status |
-| **T-16** | Multiple users qua NAT lab | Không nhầm actor; bucket policy đúng | Trusted identity/IP logs |
-| **T-17** | Client tự gửi X-Forwarded-For | Không thể giả trusted client IP | Peer/proxy trust validation |
-| **T-18** | Client tự gửi X-Request-ID | Trusted ingress overwrite/validate đúng | Request ID at edge/backend |
-| **T-19** | Header có ký tự điều khiển trong lab | Parser an toàn, không log injection | Structured logs/validator |
-| **T-20** | Request chứa test marker trong query/cookie | Không lưu token/cookie/query nhạy cảm | Redaction audit |
-| **T-21** | Event AuthN không thành công | Không ghi unverified claims như actor_verified | Schema/identity fields |
-| **T-22** | Thay WAF rule trong staging | Có control-plane audit + policy version | Change log và traffic test |
-| **T-23** | Key rotation được mô phỏng | Có event quản trị, không lộ key | Key lifecycle audit |
-| **T-24** | IdP/JWKS timeout trong lab | Event phụ thuộc unavailable và failure policy rõ | Auth service metrics |
-| **T-25** | CDN cache HIT | Không đòi backend event từ request không tới origin | Edge/cache log |
-| **T-26** | Backend 403 sau gateway ALLOW | Hai quyết định có source đúng | Correlation trace/log |
-| **T-27** | Gateway 502/504 vì upstream | Không nhầm network error với WAF block | Status source, upstream |
-| **T-28** | GraphQL application deny | Backend security event tương ứng | Operation/trace, authz |
-| **T-29** | gRPC PERMISSION_DENIED | Có grpc_status, không chỉ HTTP 200 | Gateway/gRPC metadata |
-| **T-30** | WebSocket/streaming test | Log lifecycle và decisions đúng | Connection ID/status |
-| **T-31** | Collector lag/outage được mô phỏng | Phát hiện lag/drop và replay/dedup nếu hỗ trợ | Pipeline metrics |
-| **T-32** | Exporter logging bị tắt trái policy trong lab | Phát hiện config drift/heartbeat gap | Control plane audit |
-| **T-33** | Multi-region config rollout | Log có gateway/region/policy_version | Edge region comparison |
-| **T-34** | Request retries/fan-out | Event/request/attempt IDs không double count | Correlation graph |
-| **T-35** | Analyst tìm request ID của tenant khác | RBAC/tenant scope ngăn lộ logs | Access audit |
-| **T-36** | SIEM ingest một event hai lần | Dedup tránh alert count sai | event_id/source |
-| **T-37** | Security metrics theo route/event_type | Không có ID ngẫu nhiên làm metric label | Cardinality report |
-| **T-38** | Rollback policy sau test | ALLOW hợp lệ và DENY bất hợp lệ vẫn đúng | Positive/negative regression |
+| **T-01** | Valid authenticated request | Accurate AuthN/route decision and success log | Gateway event, backend log |
+| **T-02** | Test route missing credential | `AUTHN_FAILED` or policy challenge | Reason, status, `upstream=0` |
+| **T-03** | Lab-expired test token | `TOKEN_EXPIRED`; raw token omitted | JWT validator event |
+| **T-04** | Lab token with bad signature | `SIGNATURE_INVALID`; actor unverified | Security log, validator |
+| **T-05** | Token with wrong issuer/audience | Policy-compliant `DENY` | Policy/reason, zero upstream calls |
+| **T-06** | Authenticated consumer missing scope | `AUTHZ_DENIED` on exact route | Reason, `policy_version` |
+| **T-07** | App object-level denial | Backend event; never mislabeled as gateway denial | Request ID, app audit |
+| **T-08** | Revoked test API key | `API_KEY_REJECTED`; secret omitted | Key reference, event |
+| **T-09** | Valid mTLS test client | Verified peer identity and allowed role | TLS/gateway + backend |
+| **T-10** | mTLS test client with wrong trust/identity | `CLIENT_CERT_REJECTED` at handshake/auth stage | Cert validation metadata |
+| **T-11** | TLS handshake fails pre-HTTP | Event lacks fabricated route/user/request ID | TLS event schema |
+| **T-12** | WAF `COUNT` mode in lab | Rule matches without reporting `BLOCK` disposition | Matched/action fields |
+| **T-13** | WAF `BLOCK` on test rule | Gateway/WAF logs final `BLOCK`; backend log unneeded | Rule/event/request IDs |
+| **T-14** | WAF `CHALLENGE` flow test | Challenge logged distinctly from final block | WAF state events |
+| **T-15** | Low test rate-limit bucket | 429 + verified subject + rule | Counter event, status |
+| **T-16** | Multiple users behind lab NAT | Distinct actors; accurate bucket policy | Trusted identity/IP logs |
+| **T-17** | Client sends fake `X-Forwarded-For` | Cannot spoof `trusted_client_ip` | Peer/proxy trust checks |
+| **T-18** | Client sends fake `X-Request-ID` | Trusted ingress overwrites/validates cleanly | Edge/backend request IDs |
+| **T-19** | Header with control characters in lab | Safe parsing; zero log injection | Structured logs/validator |
+| **T-20** | Request with test markers in query/cookie | Tokens/cookies/sensitive queries excluded | Redaction audit |
+| **T-21** | Failed AuthN event | Unverified claims never written as `actor_verified` | Schema/identity fields |
+| **T-22** | WAF rule edited in staging | Control-plane audit + `policy_version` logged | Change log and traffic test |
+| **T-23** | Simulated key rotation | Admin audit event emitted without leaking key | Key lifecycle audit |
+| **T-24** | IdP/JWKS timeout in lab | Dependency outage event and explicit fail behavior | Auth service metrics |
+| **T-25** | CDN cache `HIT` | No backend log demanded when origin skipped | Edge/cache logs |
+| **T-26** | Backend 403 after gateway `ALLOW` | Both decisions carry accurate `decision_source` | Correlated trace/logs |
+| **T-27** | Gateway 502/504 from upstream | Not misclassified as WAF block | Status source, upstream |
+| **T-28** | GraphQL application denial | Backend emits resolver security event | Operation/trace, authz |
+| **T-29** | gRPC `PERMISSION_DENIED` | Records `grpc_status`, not just HTTP 200 | Gateway/gRPC metadata |
+| **T-30** | WebSocket/streaming test | Lifecycle and per-action decisions logged | Connection ID/status |
+| **T-31** | Simulated collector lag/outage | Detects lag/drops and replays/dedups if supported | Pipeline metrics |
+| **T-32** | Exporter logging disabled in lab | Alerts on config drift/heartbeat gap | Control-plane audit |
+| **T-33** | Multi-region config rollout | Logs carry `gateway`/`region`/`policy_version` | Cross-region comparison |
+| **T-34** | Request retries/fan-out | Event/request/attempt IDs avoid double counting | Correlation graph |
+| **T-35** | Analyst queries another tenant's request ID | RBAC/tenant scope blocks unauthorized log view | Access audit |
+| **T-36** | SIEM ingests duplicate event | Deduplication prevents doubled alerts | `event_id`/source |
+| **T-37** | Security metrics by route/`event_type` | No random IDs in metric labels | Cardinality report |
+| **T-38** | Post-test policy rollback | Valid `ALLOW` and invalid `DENY` hold | Positive/negative regressions |
 
-### 35.1. Mỗi test phải xác minh cả behavior và evidence
+### 35.1. Every Test Must Verify Both Behavior and Evidence
 
-Ví dụ, request thiếu token bị 401 **chưa đủ** nếu security log lại ghi AUTHN_SUCCEEDED hoặc chứa raw Authorization. Ngược lại, một event AUTHZ_DENIED xuất hiện nhưng client vẫn được backend cho phép là **mismatch cần điều tra**. Kết quả chính sách, status cuối, data path và log record phải được đối chiếu cùng nhau.
+Getting 401 without a token is **insufficient** if security logs emit `AUTHN_SUCCEEDED` or store raw `Authorization`. Conversely, logging `AUTHZ_DENIED` while the backend still serves data is a **critical mismatch**. Always reconcile final policy decision, HTTP status, data path, and log output together.
 
-### 35.2. Test khắc phục không được vô hiệu hóa bảo mật
+### 35.2. Never Disable Security to Make Tests Pass
 
-Khi negative test thất bại, không dùng cách **disable certificate verification, bỏ JWT signature check, mở API route any/any hoặc tắt WAF** để làm test xanh. Cần xác định sai ở schema, ingress header, policy engine, trust, exporter hay app authorization.
+When a negative test fails, never **turn off certificate verification, skip JWT signature checks, open any/any routes, or disable the WAF** to turn tests green. Fix the schema, ingress header handling, policy engine, trust config, exporter, or app authorization.
 
-## 36. Những ngộ nhận thường gặp
+## 36. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| **"Mọi HTTP access log đều là security event."** | Access log và security decision/audit là các tín hiệu có mục đích khác nhau. |
-| **"Một 403 luôn do API gateway chặn."** | Có thể do WAF, gateway AuthZ hoặc backend object-level authorization. |
-| **"WAF rule match nghĩa là request bị block."** | Có thể là COUNT/CHALLENGE, phải xem final disposition. |
-| **"JWT sai chữ ký vẫn lấy được subject tin cậy."** | Claims chưa xác minh không được dùng như verified identity. |
-| **"401 spike nghĩa là attacker đang tấn công."** | Có thể do token expiry, SDK lỗi, JWKS rotation hoặc clock drift. |
-| **"API key là user identity."** | API key thường đại diện consumer/client; user authorization là lớp khác. |
-| **"Có mTLS cert hợp lệ thì mọi service được gọi."** | Phải xác minh exact identity, trust domain và route/API authorization. |
-| **"Lấy XFF đầu tiên là địa chỉ khách thật."** | Client có thể giả XFF; cần trusted proxy chain. |
-| **"Request ID là bằng chứng được phép xem log."** | Request ID là correlation metadata, không phải credential. |
-| **"Một event ID tương đương một request."** | Một request có thể tạo nhiều events; retry pipeline còn gây duplicate. |
-| **"Không có backend log là lỗi."** | WAF BLOCK, gateway deny và cache HIT có thể không gọi backend. |
-| **"Mọi API gateway thấy được BOLA."** | Object-level authorization thường cần backend context. |
-| **"HTTP 200 ở gRPC là thành công."** | Cần xem grpc-status khi có gRPC exchange. |
-| **"Nếu log JSON thì không còn log injection."** | Vẫn phải escape, giới hạn và validate input untrusted. |
-| **"Log càng nhiều payload càng bảo mật."** | Raw token/body có thể tạo rủi ro lớn; ghi metadata tối thiểu. |
-| **"Token có hash thì luôn an toàn để log."** | Hash có thể bị đoán/liên kết; cần risk review và kỹ thuật phù hợp. |
-| **"SIEM không có event nghĩa là không có request."** | Có thể mất log, sampling, cache hoặc block trước nguồn quan sát. |
-| **"Log signed nghĩa là forwarded IP đúng."** | Tính toàn vẹn record không xác minh dữ liệu client tự khai. |
-| **"Mọi thay đổi policy đều có request ID."** | Control-plane changes không nhất thiết liên quan một HTTP request. |
-| **"Security events tự thay firewall/WAF/AuthZ."** | Logging quan sát/điều tra; enforcement vẫn cần policy đúng. |
+| **"Every HTTP access log is a security event."** | Access logs and security decision/audit logs serve distinct purposes. |
+| **"Every 403 is blocked by the API gateway."** | Could be WAF, gateway AuthZ, or backend object-level authorization. |
+| **"A WAF rule match means the request was blocked."** | Could be `COUNT`/`CHALLENGE`; check `final_disposition`. |
+| **"Invalid-signature JWTs still yield a trusted subject."** | Unverified claims must never populate verified identities. |
+| **"A 401 spike means attackers are attacking."** | Could be expired tokens, SDK bugs, JWKS rotation, or clock drift. |
+| **"API keys are user identities."** | API keys usually identify consumers/clients; user AuthZ is separate. |
+| **"Valid mTLS cert lets a client call any service."** | Must verify exact identity, trust domain, and route/API authorization. |
+| **"Leftmost XFF is always the true client IP."** | Clients can spoof XFF; use trusted proxy chains. |
+| **"Knowing a Request ID authorizes viewing its logs."** | Request IDs are correlation metadata, not access credentials. |
+| **"One event ID equals one request."** | One request can emit many events; pipeline retries also duplicate records. |
+| **"Missing backend logs indicate a logging bug."** | WAF `BLOCK`, gateway denials, and cache `HIT`s never hit backends. |
+| **"Every API gateway sees BOLA."** | Object-level authorization generally requires backend business context. |
+| **"HTTP 200 in gRPC means success."** | Inspect `grpc-status` on gRPC exchanges. |
+| **"JSON logs are immune to log injection."** | Still require escaping, bounds, and sanitization on untrusted input. |
+| **"Logging full payloads makes systems safer."** | Raw tokens/bodies create major exposure risks; log minimal metadata. |
+| **"Hashed tokens are always safe to log."** | Plain hashes can be guessed/linked; require risk review and keyed protections. |
+| **"Zero events in SIEM means zero requests."** | Log loss, sampling, caching, or upstream blocks can leave blind spots. |
+| **"Signed logs prove forwarded IPs are real."** | Record integrity never verifies untrusted client-sent fields. |
+| **"Every policy change carries a request ID."** | Control-plane edits do not necessarily tie to data-plane HTTP requests. |
+| **"Security event logs replace firewalls/WAF/AuthZ."** | Logging observes and supports investigations; enforcement requires active policies. |
 
-## 37. Checklist triển khai production
+## 37. Production Deployment Checklist
 
-- [ ] Có inventory API gateways, CDN/WAF, IdP, service mesh, backends, regions và network boundaries.
-- [ ] Xác định **data-plane security decisions** khác **access logs và control-plane audit logs**.
-- [ ] Taxonomy có AuthN, AuthZ, JWT, API key, mTLS, WAF, rate limit, schema và policy changes.
-- [ ] Mỗi event có **event_id, timestamp, event_type, decision, source, reason_code, policy_id/version** khi áp dụng.
-- [ ] Có quy tắc null cho sự kiện trước HTTP handshake hoặc trước khi identity được xác minh.
-- [ ] Không dùng unverified JWT claims làm actor_id/tenant_id đáng tin.
-- [ ] Không dùng raw X-Forwarded-For, X-Request-ID, traceparent hoặc baggage để cấp quyền.
-- [ ] Trusted ingress xác định/protect client IP, request ID và source trust theo kiến trúc.
-- [ ] Ghi **rule match/action/final disposition** riêng; không báo mọi WAF count như block.
-- [ ] Phân biệt 401, 403, 429, 502/504 và HTTP vs gRPC status theo decision source.
-- [ ] Biết gateway có thể từ chối trước upstream; không đòi backend log trong mọi trường hợp.
-- [ ] Backend ghi object-level/tenant authorization riêng, liên kết request ID/trace.
-- [ ] Kiểm soát API key lifecycle và IAM/MFA; log alias, không log key secret.
-- [ ] mTLS kiểm tra chain, identity, trust domain và authorization theo policy.
-- [ ] Có event khi auth provider/JWKS/cert validator/rate limiter unavailable và biết fail behavior.
-- [ ] Chuẩn hóa **schema version, reason codes, event/ingest time, route template**.
-- [ ] Không ghi Authorization, Cookie, raw JWT, refresh token, private key hoặc body mặc định.
-- [ ] Redaction trước export, log input escaping/size limits để ngăn injection.
-- [ ] Bảo vệ export bằng TLS/mTLS/IAM, RBAC, retention và audit truy vấn log.
-- [ ] Dùng storage có yêu cầu chống sửa/xóa khi incident/audit policy cần.
-- [ ] Có heartbeat, ingestion lag, drop/error/replay/dedup metrics của log pipeline.
-- [ ] Control-plane audit ghi ai thay WAF/ACL/JWKS/quota/logging và policy before/after version an toàn.
-- [ ] Dashboard tách matched WAF rules và final blocked requests; đếm đúng mẫu số.
-- [ ] Metrics không gắn request ID/trace ID/user ID vào nhãn high-cardinality.
-- [ ] Alert có baseline, business context, false-positive handling và evidence references.
-- [ ] Log schema, policy và quyền truy cập được kiểm tra giữa các region, IPv4/IPv6 và failover.
-- [ ] Có test 401/403/429, WAF count/block, gateway timeout, mTLS, gRPC, GraphQL, async.
-- [ ] Có negative tests cho header spoofing, sensitive data redaction và cross-tenant log access.
-- [ ] Có runbook khi tăng deny events và khi log exporter/collector outage.
-- [ ] Mỗi change có owner, approval, test plan, canary, rollback và regression.
-- [ ] Chỉ sử dụng dữ liệu và endpoint được phê duyệt trong thực hành; không dò quét khách hàng.
+- [ ] Inventory API gateways, CDN/WAFs, IdPs, service meshes, backends, regions, and network boundaries.
+- [ ] Distinguish **data-plane security decisions** from **access logs and control-plane audit logs**.
+- [ ] Taxonomy covers AuthN, AuthZ, JWT, API keys, mTLS, WAF, rate limits, schema checks, and policy changes.
+- [ ] Every event includes **`event_id`, timestamp, `event_type`, `decision`, `source`, `reason_code`, `policy_id`/`version`** where applicable.
+- [ ] Explicit `null` rules for pre-HTTP handshake or pre-identity-verification failures.
+- [ ] Never promote unverified JWT claims into trusted `actor_id`/`tenant_id`.
+- [ ] Never authorize from raw `X-Forwarded-For`, `X-Request-ID`, `traceparent`, or `baggage`.
+- [ ] Trusted ingress establishes/protects client IPs, request IDs, and source trust per architecture.
+- [ ] Log **rule match/action/final disposition** separately; never count `COUNT` hits as blocks.
+- [ ] Separate 401, 403, 429, 502/504, and HTTP vs. gRPC statuses by `decision_source`.
+- [ ] Account for gateway pre-upstream denials rather than expecting backend logs on every request.
+- [ ] Backends emit object-level/tenant authorization logs linked via request/trace IDs.
+- [ ] Govern API key lifecycles and IAM/MFA; log key aliases, never secret values.
+- [ ] mTLS verifies chains, identities, trust domains, and policy authorization.
+- [ ] Emit events when auth providers/JWKS/cert validators/rate limiters fail, with documented fail modes.
+- [ ] Standardize **schema versions, reason codes, event/ingest timestamps, and route templates**.
+- [ ] Exclude `Authorization`, `Cookie`, raw JWTs, refresh tokens, private keys, and default bodies.
+- [ ] Redact pre-export; escape and bound logged inputs against log injection.
+- [ ] Protect log transport with TLS/mTLS/IAM, RBAC, retention, and log-query audits.
+- [ ] Use tamper-resistant/immutable storage where compliance/incident policies mandate.
+- [ ] Track log pipeline heartbeats, ingest lag, drops, parse errors, replays, and dedup metrics.
+- [ ] Control-plane audits record who changed WAF/ACL/JWKS/quotas/logging with secret-free before/after versions.
+- [ ] Dashboards separate matched WAF rules from final blocks using accurate denominators.
+- [ ] Metrics never attach `request_id`/`trace_id`/`user_id` to high-cardinality labels.
+- [ ] Alerts incorporate baselines, business context, false-positive handling, and evidence refs.
+- [ ] Verify log schemas, policies, and access controls across regions, IPv4/IPv6, and failovers.
+- [ ] Test 401/403/429, WAF count/block, gateway timeouts, mTLS, gRPC, GraphQL, and async flows.
+- [ ] Negative tests cover header spoofing, secret redaction, and cross-tenant log access.
+- [ ] Maintain runbooks for deny spikes and log exporter/collector outages.
+- [ ] Every change carries owner, approval, test plan, canary, rollback, and regressions.
+- [ ] Use only authorized data and endpoints during exercises—never probe customer traffic.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-**1. Security event log khác access log như thế nào?**  
-Security event tập trung vào một kiểm tra/điều kiện/điều khiển bảo mật và quyết định của nó; access log tập trung request/response đã được một lớp xử lý. Hai loại có thể cùng request ID nhưng không thay thế nhau.
+**1. How do security event logs differ from access logs?**  
+Security events capture a specific security check/condition/control and its decision; access logs record HTTP request/response handling at a layer. They can share a request ID yet never replace each other.
 
-**2. Vì sao API gateway cần ghi event khi request bị WAF BLOCK?**  
-Vì request không đi tới backend; nếu chỉ ghi log ở app thì SOC không thấy dấu vết chặn. Event cần request ID, WAF rule/action/final disposition và policy version.
+**2. Why must the API gateway emit events when WAF BLOCK rejects a request?**  
+Because the request never reaches the backend; logging only in the app leaves SOC blind to blocked attempts. Events need request ID, WAF rule/action/final disposition, and policy version.
 
-**3. Có được ghi subject của JWT sai chữ ký làm verified user không?**  
-Không. Claims chưa xác minh là dữ liệu untrusted, có thể bị giả mạo và làm sai attribution.
+**3. May the subject from an invalid-signature JWT be logged as the verified user?**  
+No. Unverified claims are untrusted input that can be forged and corrupt attribution.
 
-**4. AuthN thành công nhưng backend 403 có phải gateway thất bại không?**  
-Không nhất thiết. Gateway có thể xác thực đúng, còn backend từ chối quyền đối tượng/tenant theo business authorization.
+**4. If AuthN succeeds yet the backend returns 403, did the gateway fail?**  
+Not necessarily. The gateway may have authenticated properly while the backend enforced object/tenant business authorization.
 
-**5. Vì sao một WAF rule match chưa chắc là một block?**  
-Vì rule có thể ở chế độ COUNT/monitor, hoặc có nhiều rule evaluations; phải xem final disposition.
+**5. Why isn't a WAF rule match always a block?**  
+Rules may run in `COUNT`/monitor mode or combine across evaluations; check `final_disposition`.
 
-**6. Một request có thể tạo mấy security events?**  
-Có thể nhiều: token validated, scope denied, rate-limit checked, WAF matched hoặc gateway final decision. Event ID khác request ID.
+**6. How many security events can one request generate?**  
+Multiple: token validated, scope denied, rate limit evaluated, WAF matched, or gateway final disposition. Event IDs differ from request IDs.
 
-**7. Có nên lấy X-Forwarded-For bên trái nhất để biết khách hàng?**  
-Không mặc định. Phải dùng trusted proxy chain và network peer; nếu không client Internet có thể giả source.
+**7. Should you always take the leftmost `X-Forwarded-For` entry as the real client?**  
+Not by default. Rely on trusted proxy chains and verified network peers; otherwise Internet clients can spoof sources.
 
-**8. Log rate-limit theo IP có thể sai trong tình huống nào?**  
-Nhiều user chia NAT/CGNAT hoặc cùng reverse proxy, gây chung bucket; cần đánh giá verified consumer/user identity và false-positive impact.
+**8. When can IP-based rate-limit logs mislead?**  
+When multiple users share NAT/CGNAT or reverse proxies into one bucket; evaluate verified consumer/user identities and false-positive impacts.
 
-**9. Tại sao log 429 không tự là bằng chứng DDoS?**  
-429 có thể do quota thấp, batch hợp lệ, SDK retry hoặc traffic surge. Cần baseline và upstream/network context.
+**9. Why aren't 429 logs automatic proof of DDoS?**  
+429s can stem from tight quotas, valid batches, SDK retry bugs, or legitimate surges. Check baselines and upstream/network context.
 
-**10. Vì sao mTLS certificate hợp lệ vẫn cần authorization?**  
-Certificate chứng minh identity theo trust policy, nhưng không cấp quyền gọi mọi route/API hoặc đọc mọi dữ liệu.
+**10. Why do valid mTLS certificates still need authorization?**  
+Certificates prove peer identity under trust policy, without granting rights to call every route/API or read arbitrary data.
 
-**11. Một lỗi TLS handshake có luôn có HTTP request ID không?**  
-Không. TLS có thể bị từ chối trước khi tạo request HTTP, route hoặc actor context.
+**11. Does a TLS handshake error always carry an HTTP request ID?**  
+No. TLS rejections happen before HTTP requests, routes, or actor contexts exist.
 
-**12. Tại sao không log raw token để truy vấn trùng lặp?**  
-Token có thể là bearer credential và chứa PII; lộ log có thể dẫn tới chiếm quyền. Dùng validation result, reason và metadata không nhạy cảm.
+**12. Why avoid logging raw tokens even for deduplication?**  
+Tokens are replayable bearer credentials and often hold PII; log leaks enable hijacking. Use validation results, reasons, and non-sensitive metadata.
 
-**13. Khi SIEM không có log AUTHN_FAILED, cần kiểm tra gì?**  
-Kiểm tra request volume, gateway event source, config audit, exporter heartbeat, queue, dropped count, parser và ingest lag trước khi kết luận không còn lỗi.
+**13. When SIEM shows zero `AUTHN_FAILED` logs, what should you check?**  
+Check request volume, gateway emitters, config audits, exporter heartbeats, queues, drops, parsers, and ingest lag before assuming errors vanished.
 
-**14. Tại sao cần event_time và ingest_time riêng?**  
-Vì logs có thể đến muộn qua buffer/retry; ingest order không luôn phản ánh thời gian quyết định bảo mật.
+**14. Why separate `event_time` and `ingest_time`?**  
+Because logs arrive late through buffers/retries; ingestion order does not always mirror security decision timing.
 
-**15. Vì sao không dùng request ID làm Prometheus label?**  
-Định danh gần như duy nhất gây high-cardinality và chi phí/tải storage lớn; dùng route template/reason/status class làm nhãn.
+**15. Why keep `request_id` out of Prometheus labels?**  
+Near-unique identifiers create extreme cardinality and overload storage/memory; use route templates, reasons, and status classes as labels.
 
-**16. Khi phát hiện token hết hạn tăng đột biến, cần kiểm tra yếu tố nào ngoài attacker?**  
-Token refresh SDK, IdP/JWKS, clock skew, policy update, thay đổi client release và ảnh hưởng người dùng.
+**16. When expired-token events spike, what benign causes should you check besides attackers?**  
+SDK token refresh bugs, IdP/JWKS issues, clock skew, policy edits, recent client releases, and user impact.
 
-**17. Những quyết định nào cần audit ngoài request logs?**  
-Thay AuthN/AuthZ, issuer/JWKS/trust bundle, WAF mode, quota, API keys, logging configuration và quyền quản trị.
+**17. What decisions need auditing outside request logs?**  
+Changes to AuthN/AuthZ, issuers/JWKS/trust bundles, WAF modes, quotas, API keys, logging configs, and admin privileges.
 
-**18. Test một log system đạt yêu cầu phải xem những gì?**  
-Behavior thật (ALLOW/DENY), event type/reason đúng, final status, event/request IDs, log không lộ secrets, pipeline nhận đủ và truy vấn log được RBAC bảo vệ.
+**18. What must testing a logging system verify?**  
+Real behavior (`ALLOW`/`DENY`), accurate event types/reasons, final statuses, event/request IDs, zero leaked secrets, complete pipeline delivery, and RBAC-protected log queries.
 
-## 39. Tài liệu tham khảo
+## 39. References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế security logs, trường dữ liệu, dữ liệu không nên log, chống injection và phân quyền.
-- [OWASP API Security Top 10 — 2023](https://owasp.org/API-Security/editions/2023/en/0x00-header/): các nhóm rủi ro API như BOLA, broken authentication, BFLA và resource consumption.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): bảo vệ REST API, xác thực, token, input và dịch vụ.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): authorization mặc định từ chối, kiểm tra mọi request và object-level permissions.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa HTTP status, methods và các semantics giao thức.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): mã trạng thái HTTP 429 Too Many Requests.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer tokens và mô hình báo lỗi/challenge.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc và claims JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các nguy cơ và thực hành xác thực/kiểm tra JWT.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): header Forwarded và chuỗi proxy.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent, tracestate và phân biệt trace/span IDs.
-- [W3C Baggage](https://www.w3.org/TR/baggage/): metadata truyền theo request và giới hạn bảo mật.
-- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/): mô hình sự kiện log và trace correlation.
-- [OpenTelemetry — Documentation](https://opentelemetry.io/docs/): logs, traces, metrics và context propagation.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): quản trị log an ninh, phân tích, retention và bảo vệ bằng chứng.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): xác thực/authorization theo danh tính và không tin cậy mặc định dựa trên vị trí mạng.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát audit, access control, system monitoring và bảo vệ dữ liệu.
-- [gRPC — Status Codes](https://grpc.github.io/grpc/core/md_doc_statuscodes): các mã trạng thái riêng của gRPC cần phân biệt với HTTP transport status.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): designing security logs, fields, exclusions, injection prevention, and access control.
+- [OWASP API Security Top 10 — 2023](https://owasp.org/API-Security/editions/2023/en/0x00-header/): API risk categories including BOLA, broken authentication, BFLA, and unrestricted resource consumption.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): securing REST APIs, authentication, tokens, inputs, and services.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default authorization, per-request checks, and object-level permissions.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status codes, methods, and protocol semantics.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): HTTP `429 Too Many Requests`.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer tokens and error/challenge models.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): risks and best practices for verifying/using JWTs.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): `Forwarded` header and proxy chains.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate`, and distinguishing trace/span IDs.
+- [W3C Baggage](https://www.w3.org/TR/baggage/): request-propagated metadata and security boundaries.
+- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/): log event models and trace correlation.
+- [OpenTelemetry — Documentation](https://opentelemetry.io/docs/): logs, traces, metrics, and context propagation.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): security log governance, analysis, retention, and evidence protection.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity-based AuthN/AuthZ without implicit trust in network location.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): audit, access control, monitoring, and data-protection control families.
+- [gRPC — Status Codes](https://grpc.github.io/grpc/core/md_doc_statuscodes): gRPC-specific statuses distinct from HTTP transport statuses.
 
-**Ghi nhớ:** Log security event của API gateway chỉ có giá trị khi mỗi record phản ánh đúng **sự kiện, điểm kiểm soát, identity đã được xác minh, policy/rule, lý do và quyết định cuối**, được gắn **event/request/trace IDs** phù hợp, có thời gian và nguồn đáng tin. Phải phân biệt **request bị chặn trước backend** với ứng dụng từ chối, **rule match** với **final BLOCK**, **AuthN thành công** với **AuthZ đúng** và **sự cố security** với **lỗi cấu hình/khả dụng**. Giữ log có cấu trúc, không rò credential/PII, bảo vệ pipeline và audit control plane; kết hợp **WAF, IAM, TLS/mTLS, firewall/segmentation, SIEM/OpenTelemetry và kiểm thử âm tính** để có khả năng giám sát và ứng phó thực sự.
+**Key Takeaway:** API gateway security event logging is valuable only when every record accurately reflects **the event, enforcement point, verified identity, policy/rule, reason, and final disposition**, bound with proper **event/request/trace IDs**, trustworthy timestamps, and verified provenance. Always separate **pre-backend rejections** from application denials, **rule matches** from **final `BLOCK`s**, **successful AuthN** from **proper AuthZ**, and **security incidents** from **config or availability faults**. Keep logs structured, free of leaked credentials/PII, protect pipelines, audit the control plane, and combine **WAF, IAM, TLS/mTLS, firewalls/segmentation, SIEM/OpenTelemetry, and negative testing** for genuine monitoring and response capability.

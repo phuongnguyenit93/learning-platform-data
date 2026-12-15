@@ -1,83 +1,83 @@
 # Temporary file
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể nhận diện file tạm và vùng lưu trữ tạm trong ứng dụng, hệ điều hành, container và dịch vụ cloud; đánh giá rủi ro từ tên file dễ đoán, quyền truy cập yếu, symlink và race condition; đồng thời thiết kế cách tạo, sử dụng, chia sẻ và dọn dẹp file tạm an toàn. Bạn cũng sẽ biết cách bảo vệ dữ liệu nhạy cảm trong luồng upload, giải nén, chuyển đổi và xử lý nền, quản lý vòng đời file theo môi trường triển khai và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to identify temporary files and temporary storage areas across applications, operating systems, containers, and cloud services; assess risks from predictable filenames, weak access permissions, symlinks, and race conditions; and design safe creation, usage, sharing, and cleanup of temporary files. You will also learn how to protect sensitive data across upload, extraction, conversion, and background processing flows, manage file lifecycles per deployment environment, and test within approved scope.
 
-## 1. Temporary file là gì?
+## 1. What is a temporary file?
 
-**Temporary file** (file tạm) là tệp được tạo để hỗ trợ một thao tác trung gian và thường chỉ cần tồn tại trong một khoảng thời gian giới hạn. Ứng dụng có thể tạo file tạm khi nhận upload, giải nén archive, chuyển đổi tài liệu, tạo báo cáo, xử lý ảnh, ghép dữ liệu, tạo bản xem trước, ghi log trung gian hoặc trao đổi dữ liệu giữa các tiến trình.
+A **temporary file** is a file created to support an intermediate operation and typically needs to exist only for a limited period. Applications may create temporary files when receiving uploads, extracting archives, converting documents, generating reports, processing images, merging data, creating previews, writing intermediate logs, or exchanging data between processes.
 
-File tạm có thể nằm ở nhiều nơi:
+Temporary files can reside in many places:
 
-- Thư mục tạm của hệ điều hành, chẳng hạn `/tmp` hoặc `/var/tmp` trên Unix-like và thư mục được chỉ định bởi `%TEMP%`/`%TMP%` trên Windows.
-- Thư mục tạm riêng của ứng dụng hoặc từng worker.
-- Vùng lưu trữ staging cho upload, download hoặc xử lý file.
-- Thư mục cache, spool, scratch space hoặc thư mục làm việc của thư viện.
-- Volume tạm trong container, Kubernetes `emptyDir` hoặc ổ đĩa ephemeral của máy ảo.
-- Thư mục tạm của function/serverless runtime.
-- Vùng lưu trữ trung gian do dịch vụ chuyển đổi, antivirus hoặc hệ thống xử lý media tạo ra.
+- Operating system temp directories, such as `/tmp` or `/var/tmp` on Unix-like systems and the directory specified by `%TEMP%`/`%TMP%` on Windows.
+- Dedicated temporary directories for an application or individual worker.
+- Staging storage areas for uploads, downloads, or file processing.
+- Cache, spool, scratch space, or library working directories.
+- Temporary volumes in containers, Kubernetes `emptyDir`, or ephemeral VM disks.
+- Temporary storage in function/serverless runtimes.
+- Intermediate storage areas created by conversion services, antivirus scanners, or media processing systems.
 
-File tạm vẫn là một tài sản cần bảo vệ. Nó có thể chứa dữ liệu cá nhân, báo cáo nội bộ, nội dung upload, token, dữ liệu đã giải mã hoặc kết quả xử lý. Từ “temporary” chỉ mô tả mục đích và thời gian dự kiến; nó không bảo đảm file sẽ tự biến mất, không thể truy cập hoặc không để lại bản sao.
+A temporary file is still an asset requiring protection. It can contain personal data, internal reports, uploaded contents, tokens, decrypted data, or processing results. The word "temporary" describes only its purpose and expected lifetime; it does not guarantee the file will vanish on its own, be inaccessible, or leave no copies behind.
 
-## 2. Vì sao file tạm thuộc attack surface?
+## 2. Why do temporary files belong to the attack surface?
 
-File tạm thường được tạo tự động và nằm ngoài luồng quản lý dữ liệu chính. Một ứng dụng có thể bảo vệ database và object storage tốt nhưng vẫn để lộ bản sao trong thư mục tạm, thư mục cache, thư mục làm việc của worker hoặc ổ đĩa của container.
+Temporary files are often created automatically and sit outside primary data management flows. An application may protect databases and object storage well while still leaving copies exposed in temp directories, cache directories, worker working directories, or container disks.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- **Tên file dễ đoán:** tiến trình khác có thể dự đoán tên và truy cập hoặc can thiệp vào file.
-- **Quyền truy cập quá rộng:** file hoặc thư mục tạm cho phép user/process khác đọc, ghi hoặc thay thế nội dung.
-- **Symlink và TOCTOU:** attacker thay đổi đường dẫn giữa bước kiểm tra và bước mở/ghi file.
-- **Dữ liệu nhạy cảm tồn tại lâu:** file không được xóa sau khi job thất bại hoặc tiến trình bị dừng.
-- **Rò rỉ qua shared storage:** nhiều tenant hoặc worker dùng chung vùng tạm mà không cách ly.
-- **Path traversal:** tên file hoặc đường dẫn do client cung cấp thoát khỏi thư mục dự kiến.
-- **Archive extraction:** archive chứa đường dẫn bất thường hoặc liên kết có thể ghi ra ngoài thư mục đích.
-- **Lộ qua log và crash dump:** nội dung, tên file, token hoặc đường dẫn chứa thông tin nhạy cảm.
-- **Tài nguyên bị tiêu thụ:** file lớn, số lượng file nhiều hoặc tiến trình tạo file liên tục làm đầy disk/inode.
-- **Bản sao ngoài dự kiến:** antivirus, preview, converter, backup hoặc snapshot giữ lại nội dung trung gian.
+- **Predictable filenames:** other processes can predict names and access or tamper with the file.
+- **Overly broad permissions:** temporary files or directories allow other users/processes to read, write, or replace contents.
+- **Symlinks and TOCTOU:** attackers swap paths between validation and open/write operations.
+- **Long-lived sensitive data:** files remain undeleted after job failures or process terminations.
+- **Leakage through shared storage:** multiple tenants or workers share temp space without isolation.
+- **Path traversal:** client-provided filenames or paths escape the intended directory.
+- **Archive extraction:** archives contain anomalous paths or links that write outside the target directory.
+- **Exposure via logs and crash dumps:** contents, filenames, tokens, or paths hold sensitive information.
+- **Resource exhaustion:** large files, excessive file counts, or runaway processes fill disk/inodes.
+- **Unintended copies:** antivirus, previews, converters, backups, or snapshots retain intermediate content.
 
-Đánh giá file tạm cần xem ai có thể tạo, đọc, sửa, đổi tên, xóa và quan sát file; file tồn tại bao lâu; dữ liệu thuộc tenant nào; và tiến trình nào có quyền xử lý nó.
+Evaluating temporary files requires examining who can create, read, modify, rename, delete, and observe the file; how long it persists; which tenant owns the data; and which processes have permission to handle it.
 
-## 3. Vòng đời file tạm
+## 3. Temporary file lifecycle
 
-Một vòng đời điển hình gồm tạo file, ghi dữ liệu, xử lý, chuyển kết quả đến nơi lưu chính thức và dọn dẹp. Mỗi bước cần có owner và điều kiện thất bại rõ ràng.
+A typical lifecycle includes creating the file, writing data, processing, moving results to official storage, and cleaning up. Each stage needs an owner and explicit failure conditions.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu / upload] --> B[Kiểm tra scope và kích thước]
-    B --> C[Tạo file tạm an toàn]
-    C --> D[Ghi dữ liệu với quyền hạn chế]
-    D --> E[Quét / parse / chuyển đổi]
-    E --> F{Kết quả hợp lệ?}
-    F -->|Có| G[Chuyển kết quả sang storage chính]
-    F -->|Không| H[Đánh dấu lỗi và cách ly nếu cần]
-    G --> I[Đóng file descriptor]
+    A[Receive request / upload] --> B[Verify scope and size]
+    B --> C[Create temporary file safely]
+    C --> D[Write data with restricted permissions]
+    D --> E[Scan / parse / convert]
+    E --> F{Result valid?}
+    F -->|Yes| G[Move result to primary storage]
+    F -->|No| H[Mark failed and quarantine if needed]
+    G --> I[Close file descriptor]
     H --> I
-    I --> J[Dọn dẹp file và metadata tạm]
-    J --> K[Audit và xác nhận hoàn tất]
+    I --> J[Clean up temp files and metadata]
+    J --> K[Audit and confirm completion]
 ```
 
-Ở mỗi bước, cần xác định:
+At each step, determine:
 
-- File được tạo bởi tiến trình hoặc service account nào?
-- Thư mục cha thuộc quyền sở hữu của ai và có bị tiến trình khác ghi không?
-- Tên file được sinh như thế nào?
-- Quyền đọc/ghi có giới hạn cho đúng owner không?
-- Dữ liệu có được mã hóa khi lưu nếu cần không?
-- File có thể bị mở đồng thời bởi worker khác không?
-- Khi exception, timeout, process crash hoặc node restart thì ai dọn dẹp?
-- Bản sao nào được tạo bởi scanner, converter, backup hoặc cache?
+- Which process or service account creates the file?
+- Who owns the parent directory, and can other processes write to it?
+- How is the filename generated?
+- Are read/write permissions restricted strictly to the owner?
+- Is data encrypted at rest when required?
+- Can another worker open the file concurrently?
+- On exception, timeout, process crash, or node restart, who cleans up?
+- What copies are created by scanners, converters, backups, or caches?
 
-Không nên chỉ đặt một lệnh xóa ở cuối luồng thành công. Dọn dẹp cần được thực hiện cả khi có lỗi, timeout, hủy job hoặc tiến trình kết thúc bất thường.
+Do not place a delete call only at the end of the happy path. Cleanup must run on errors, timeouts, job cancellations, and abnormal process exits.
 
-## 4. Tạo file tạm an toàn
+## 4. Creating temporary files safely
 
-### 4.1. Dùng API tạo file tạm của nền tảng
+### 4.1. Use platform temporary file creation APIs
 
-Ưu tiên thư viện hoặc API chuẩn đã xử lý việc tạo tên duy nhất và mở file một cách an toàn. Ví dụ trong Python, module `tempfile` cung cấp `TemporaryFile`, `NamedTemporaryFile`, `TemporaryDirectory` và `SpooledTemporaryFile`.
+Prefer standard libraries or APIs that handle unique name generation and safe file opening. For example, in Python, the `tempfile` module provides `TemporaryFile`, `NamedTemporaryFile`, `TemporaryDirectory`, and `SpooledTemporaryFile`.
 
-Ví dụ dùng thư mục tạm riêng và tự động dọn dẹp:
+Example using a dedicated temporary directory with automatic cleanup:
 
 ```python
 from pathlib import Path
@@ -94,275 +94,275 @@ with TemporaryDirectory(prefix="report-job-") as temp_dir:
     publish_result(output_path)
 ```
 
-`TemporaryDirectory` giúp giới hạn file trung gian trong một thư mục có vòng đời rõ ràng và dọn dẹp khi thoát context. Trong ứng dụng thực tế, vẫn cần xử lý tiến trình bị kill, host crash, quyền của thư mục cha và dữ liệu còn nằm trong snapshot hoặc backup.
+`TemporaryDirectory` confines intermediate files inside a directory with an explicit lifecycle and cleans up when exiting the context. In production applications, still account for killed processes, host crashes, parent directory permissions, and data lingering in snapshots or backups.
 
-Nếu cần một file tạm có tên để tiến trình khác mở lại, dùng API như `NamedTemporaryFile` hoặc cơ chế tương đương của nền tảng. Hành vi mở lại và xóa file khác nhau giữa hệ điều hành; cần kiểm tra tài liệu thư viện cho Windows và Unix-like thay vì tự tạo tên rồi mở bằng thao tác riêng.
+If a named temporary file is needed so another process can reopen it, use APIs like `NamedTemporaryFile` or platform equivalents. Reopening and deletion behaviors vary across operating systems; verify library documentation for Windows and Unix-like platforms rather than inventing a name and opening it separately.
 
-### 4.2. Tạo và mở file theo thao tác nguyên tử
+### 4.2. Atomic file creation and opening
 
-Không dùng quy trình “kiểm tra tên chưa tồn tại, sau đó mới tạo file” bằng hai thao tác tách rời. Một tiến trình khác có thể tạo hoặc thay thế đường dẫn giữa hai bước.
+Never use a two-step pattern of "check that name does not exist, then create file." Another process can create or replace the path between the two operations.
 
-Ưu tiên API tạo file độc quyền và nguyên tử (exclusive create), hoặc API temp file chuyên dụng thực hiện cả sinh tên lẫn mở file trong một thao tác an toàn. Trên các nền tảng hỗ trợ, file descriptor và thư mục cha đã được mở an toàn giúp giảm phụ thuộc vào việc tra cứu lại đường dẫn.
+Prefer exclusive atomic creation APIs (`exclusive create`) or dedicated temp file APIs that perform both name generation and file opening in one safe operation. On supported platforms, holding an open file descriptor and parent directory handle reduces reliance on path re-lookups.
 
-Không tự ghép timestamp, username, số thứ tự hoặc giá trị ngẫu nhiên yếu vào tên rồi giả định rằng tên đó không thể bị đoán. Tính duy nhất và tính khó đoán là hai thuộc tính khác nhau; API chuẩn giúp xử lý việc tạo độc quyền và tránh va chạm.
+Never concatenate timestamps, usernames, sequential numbers, or weak randomness into a name and assume it is unguessable. Uniqueness and unpredictability are distinct properties; standard APIs handle exclusive creation and prevent collisions.
 
-### 4.3. Quyền file và thư mục
+### 4.3. File and directory permissions
 
-File tạm cần quyền tối thiểu. Trên Unix-like, file nhạy cảm thường cần quyền chỉ owner đọc/ghi, ví dụ mode `0600`, và thư mục riêng thường cần quyền chỉ owner truy cập, ví dụ `0700`, tùy mô hình user/group và yêu cầu chia sẻ. Cần xem xét `umask` và quyền mặc định của thư viện.
+Temporary files require least privilege. On Unix-like systems, sensitive files generally need owner-only read/write permissions, such as mode `0600`, and dedicated directories need owner-only access, such as `0700`, depending on user/group models and sharing needs. Account for `umask` and library defaults.
 
-Trên Windows, cần dùng ACL phù hợp để chỉ tài khoản dịch vụ và principal cần thiết có quyền truy cập. Không nên giả định mode POSIX được áp dụng giống hệt trên mọi filesystem hoặc runtime Windows.
+On Windows, apply appropriate ACLs so only the service account and necessary principals hold access. Never assume POSIX modes apply identically across all Windows filesystems or runtimes.
 
-Các nguyên tắc:
+Principles:
 
-- Tạo thư mục làm việc riêng cho từng ứng dụng, job hoặc tenant khi phù hợp.
-- Không đặt file nhạy cảm vào thư mục có quyền ghi cho mọi người dùng nếu không cần.
-- Kiểm tra quyền kế thừa từ thư mục cha.
-- Không chạy worker với quyền quản trị chỉ để xử lý file tạm.
-- Tách quyền đọc, ghi, thực thi và xóa khi kiến trúc cho phép.
-- Tránh dùng file tạm có bit thực thi hoặc chạy nội dung upload như chương trình.
+- Create dedicated working directories per application, job, or tenant where appropriate.
+- Avoid placing sensitive files in world-writable directories unnecessarily.
+- Check permissions inherited from parent directories.
+- Never run workers with administrative privileges merely to handle temporary files.
+- Separate read, write, execute, and delete permissions where architecture allows.
+- Avoid setting executable bits on temporary files or executing uploaded content as programs.
 
-## 5. Tên file và đường dẫn
+## 5. Filenames and paths
 
-Tên file do client cung cấp không nên được dùng trực tiếp làm tên file trên filesystem. Tên có thể chứa dấu phân cách đường dẫn, ký tự điều khiển, ký tự Unicode gây nhầm lẫn, phần mở rộng giả hoặc tên đặc biệt trên hệ điều hành.
+Client-supplied filenames must not be used directly as filesystem filenames. Names may contain path separators, control characters, misleading Unicode characters, spoofed extensions, or OS-special names.
 
-Nguyên tắc:
+Principles:
 
-- Sinh tên nội bộ ngẫu nhiên hoặc dùng identifier do server cấp.
-- Lưu tên gốc của người dùng dưới dạng metadata riêng nếu cần hiển thị.
-- Không nối trực tiếp input vào đường dẫn filesystem.
-- Chuẩn hóa và xác minh path theo thư mục gốc được phép.
-- Kiểm tra symlink/reparse point và đường dẫn thực tế theo API của nền tảng.
-- Không dùng phần mở rộng file làm bằng chứng duy nhất về loại nội dung.
-- Không cho client kiểm soát thư mục cha hoặc tên file nội bộ.
+- Generate random internal names or use server-issued identifiers.
+- Store the user's original filename as separate metadata if display is required.
+- Never concatenate inputs directly into filesystem paths.
+- Normalize and verify paths against the permitted root directory.
+- Check symlinks/reparse points and real paths using platform APIs.
+- Never rely on file extensions as sole proof of content type.
+- Never let clients control parent directories or internal filenames.
 
-Ví dụ, file upload `../../config/app.yml` có thể chứa path traversal nếu server nối tên này vào thư mục upload. Dùng tên nội bộ do server tạo và lưu tên gốc trong metadata sẽ giảm rủi ro path traversal và va chạm.
+For instance, an uploaded file named `../../config/app.yml` can cause path traversal if the server appends it to the upload directory. Using server-generated internal names and keeping original names in metadata mitigates path traversal and collisions.
 
 ### 5.1. Path traversal
 
-Path traversal xảy ra khi dữ liệu đường dẫn làm ứng dụng truy cập ra ngoài thư mục được phép. Chỉ loại bỏ chuỗi `../` không đủ vì có thể tồn tại path separator khác, encoding, Unicode, symlink hoặc khác biệt chuẩn hóa giữa nền tảng.
+Path traversal occurs when path inputs cause an application to access outside its permitted directory. Stripping `../` is insufficient due to alternative path separators, encodings, Unicode, symlinks, or cross-platform normalization differences.
 
-Hãy dùng API path của hệ điều hành, xác định root directory, chuẩn hóa đường dẫn và kiểm tra kết quả vẫn nằm trong root đã cho phép. Với thao tác nhạy cảm, ưu tiên API làm việc tương đối với directory handle đã mở và không đi theo symlink ngoài ý muốn. Không dùng kiểm tra chuỗi đơn giản thay cho kiểm soát filesystem.
+Use OS path APIs, define a root directory, normalize paths, and confirm the result remains within the allowed root. For sensitive operations, prefer APIs operating relative to an already-open directory handle without following unintended symlinks. Never use simple string checks in place of filesystem controls.
 
-### 5.2. Phần mở rộng và content type
+### 5.2. Extensions and content types
 
-Phần mở rộng `.pdf`, `.png` hoặc `.csv` không chứng minh nội dung thực sự có định dạng đó. File có thể chứa nội dung khác, polyglot hoặc dữ liệu gây lỗi cho parser. Hãy kiểm tra định dạng bằng parser hoặc content inspection phù hợp, giới hạn kích thước và xử lý trong môi trường có quyền hạn thấp.
+Extensions such as `.pdf`, `.png`, or `.csv` do not prove the content truly has that format. Files may hold other data, polyglots, or payloads breaking parsers. Verify formats using appropriate parsers or content inspection, cap sizes, and process inside low-privilege environments.
 
-Không dùng tên file do client gửi để quyết định executable, interpreter hoặc chương trình chuyển đổi sẽ chạy. Chọn processor từ allowlist theo loại nội dung đã xác minh.
+Never use client-sent filenames to choose which executable, interpreter, or conversion tool to run. Select processors from an allowlist based on verified content type.
 
-## 6. Symlink, hard link và TOCTOU
+## 6. Symlinks, hard links, and TOCTOU
 
-### 6.1. Symlink attack
+### 6.1. Symlink attacks
 
-Symlink là đường dẫn tham chiếu đến một file hoặc thư mục khác. Nếu ứng dụng tạo file tạm bằng tên dễ đoán trong thư mục mà user khác có thể ghi, kẻ tấn công có thể tạo symlink trước để ứng dụng vô tình ghi vào file khác mà service account có quyền truy cập.
+A symlink is a path referencing another file or directory. If an application creates temporary files with predictable names inside a directory writable by another user, an attacker can pre-create a symlink so the application unwittingly writes to another file accessible to the service account.
 
-Biện pháp giảm thiểu:
+Mitigations:
 
-- Không tự tạo tên file tạm dễ đoán.
-- Dùng API tạo file độc quyền và an toàn của nền tảng.
-- Tạo file trong thư mục riêng có quyền truy cập hạn chế.
-- Không đi theo symlink khi thao tác cần bảo đảm file nằm trong thư mục dự kiến.
-- Dùng file descriptor hoặc directory handle để giữ tham chiếu đến đối tượng đã mở.
-- Trên hệ điều hành hỗ trợ, cân nhắc các cờ/API chống follow symlink như `O_NOFOLLOW` hoặc thao tác tương đương; không tự mô phỏng bằng kiểm tra trước rồi mở sau.
+- Never generate predictable temporary filenames.
+- Use safe, exclusive platform temp creation APIs.
+- Create files in dedicated directories with restricted access.
+- Avoid following symlinks when operations must stay inside the intended directory.
+- Use file descriptors or directory handles to retain references to already-open objects.
+- On supported OSes, consider anti-symlink-follow flags/APIs such as `O_NOFOLLOW` or equivalents; never emulate them by checking first and opening afterward.
 
-### 6.2. TOCTOU race condition
+### 6.2. TOCTOU race conditions
 
-TOCTOU (time-of-check to time-of-use) xảy ra khi ứng dụng kiểm tra một điều kiện tại thời điểm T1 nhưng đối tượng thay đổi trước khi sử dụng ở T2. Ví dụ, ứng dụng kiểm tra file chưa tồn tại rồi mở đường dẫn; giữa hai bước, một tiến trình khác tạo symlink cùng tên.
+TOCTOU (time-of-check to time-of-use) occurs when an application checks a condition at time T1, yet the target changes before use at T2. For example, an application verifies a file does not exist and then opens the path; in between, another process creates a symlink with that name.
 
-Giải pháp là kết hợp kiểm tra và sử dụng trong một thao tác nguyên tử hoặc làm việc qua handle đã mở. Không dựa vào `exists()` rồi mới `open()` cho file nhạy cảm. Nếu cần kiểm tra thuộc tính, hãy kiểm tra trên file descriptor/handle đang sử dụng thay vì tra cứu lại tên đường dẫn.
+The solution is combining check and use in one atomic operation or operating via an already-open handle. Avoid relying on `exists()` followed by `open()` for sensitive files. When checking attributes, check on the open file descriptor/handle rather than re-resolving the pathname.
 
-### 6.3. Hard link và quyền thư mục
+### 6.3. Hard links and directory permissions
 
-Hard link có thể khiến nhiều đường dẫn cùng trỏ đến một inode trên filesystem hỗ trợ. Xóa một tên không nhất thiết xóa dữ liệu nếu còn hard link khác. Quyền ghi thư mục, sticky bit, ownership và chính sách filesystem ảnh hưởng đến việc user khác có thể tạo hoặc thay thế entry hay không.
+Hard links can point multiple pathnames to the same inode on supporting filesystems. Deleting one name does not necessarily delete the data if another hard link remains. Directory write permissions, sticky bits, ownership, and filesystem policies determine whether other users can create or replace entries.
 
-Sticky bit trên thư mục dùng chung như `/tmp` giúp hạn chế việc user xóa hoặc đổi tên file của user khác trong một số điều kiện; nó không thay thế thư mục riêng, quyền file chặt chẽ hoặc API tạo file an toàn. Không nên dựa vào sticky bit để bảo vệ nội dung file nhạy cảm.
+The sticky bit on shared directories like `/tmp` restricts users from deleting or renaming another user's files under certain conditions; it does not replace private directories, strict file permissions, or safe file-creation APIs. Do not rely on the sticky bit to protect sensitive file contents.
 
-## 7. File tạm trong upload và download
+## 7. Temporary files in uploads and downloads
 
-Luồng upload thường ghi nội dung vào file tạm trước khi quét, xác minh, chuyển đổi hoặc đưa vào object storage. Đây là giai đoạn mà dữ liệu chưa đáng tin và có thể chứa nội dung độc hại.
+Upload flows often write content to temporary files before scanning, verifying, converting, or moving to object storage. During this stage, data is untrusted and may contain malicious payloads.
 
-Kiểm soát cần có:
+Required controls:
 
-- Giới hạn kích thước file, số lượng file, tổng dung lượng và thời gian upload.
-- Sinh tên file nội bộ; không dùng đường dẫn hoặc tên gốc từ client làm path.
-- Đặt file trong staging directory riêng, không phục vụ trực tiếp qua web server.
-- Xác minh loại nội dung bằng parser hoặc signature phù hợp; không chỉ tin MIME type do client gửi.
-- Quét malware hoặc dùng sandbox theo yêu cầu nghiệp vụ.
-- Chuyển đổi bằng worker quyền hạn thấp, có timeout và giới hạn CPU/memory/disk.
-- Không cho phép file upload được thực thi như chương trình hoặc plugin.
-- Chỉ publish sang storage chính sau khi kiểm tra thành công.
-- Dọn dẹp file staging khi hoàn tất hoặc thất bại.
+- Cap file size, file count, total volume, and upload duration.
+- Generate internal filenames; never use client-provided paths or original names as paths.
+- Place files in a dedicated staging directory not served directly by the web server.
+- Verify content types using appropriate parsers or signatures; never trust client-sent MIME types alone.
+- Run malware scanning or sandboxing per business requirements.
+- Convert files using low-privilege workers with timeouts and CPU/memory/disk caps.
+- Disallow uploaded files from executing as programs or plugins.
+- Publish to primary storage only after checks succeed.
+- Clean up staging files on completion or failure.
 
-Đối với download, file tạm được tạo khi backend tạo báo cáo, export hoặc package. Cần xác minh người yêu cầu có quyền trên dữ liệu, giới hạn kích thước, không để file export ở đường dẫn công khai có thể đoán và áp dụng thời hạn truy cập phù hợp. Nếu dùng URL ký, cần giới hạn tài nguyên, thời hạn và khả năng thu hồi theo thiết kế.
+For downloads, temporary files are created when backends build reports, exports, or packages. Verify the requester has permissions on the data, cap sizes, avoid placing export files at guessable public paths, and apply appropriate access expirations. If using signed URLs, restrict resource, lifetime, and revocation capability as designed.
 
-## 8. Archive extraction và file trung gian
+## 8. Archive extraction and intermediate files
 
-Giải nén ZIP, TAR hoặc định dạng archive khác có thể tạo nhiều file tạm. Archive có thể chứa đường dẫn tuyệt đối, `../`, tên file đặc biệt, symlink, hard link hoặc số lượng entry rất lớn.
+Extracting ZIP, TAR, or other archive formats can produce many temporary files. Archives may contain absolute paths, `../`, special filenames, symlinks, hard links, or huge entry counts.
 
-Các rủi ro gồm:
+Risks include:
 
-- **Zip Slip/path traversal:** entry ghi ra ngoài thư mục giải nén.
-- **Symlink/hard-link abuse:** entry tạo liên kết đến file hoặc vị trí ngoài dự kiến.
-- **Zip bomb:** kích thước sau giải nén lớn hơn nhiều so với kích thước archive.
-- **File count exhaustion:** số lượng entry lớn làm cạn inode hoặc thời gian xử lý.
-- **Nested archive:** archive lồng nhiều tầng làm tăng chi phí đệ quy.
-- **Overwrite:** entry ghi đè file đã tồn tại hoặc file cấu hình.
+- **Zip Slip/path traversal:** entries writing outside the extraction directory.
+- **Symlink/hard-link abuse:** entries creating links to files or locations outside expectations.
+- **Zip bomb:** decompressed size vastly exceeding archive size.
+- **File count exhaustion:** large entry counts exhausting inodes or processing time.
+- **Nested archives:** multi-layered archives multiplying recursion costs.
+- **Overwrite:** entries overwriting existing or configuration files.
 
-Biện pháp:
+Measures:
 
-- Dùng thư viện archive được duy trì và kiểm tra đường dẫn entry trước khi ghi.
-- Chỉ giải nén vào thư mục riêng mới tạo, có quyền hạn chế.
-- Từ chối path tuyệt đối, traversal, entry không hợp lệ và link ngoài phạm vi nếu không có nhu cầu rõ ràng.
-- Giới hạn tổng kích thước sau giải nén, số entry, độ sâu archive và thời gian xử lý.
-- Không ghi đè file đã tồn tại nếu không có chính sách rõ ràng.
-- Chạy parser/worker trong sandbox hoặc container với quyền và tài nguyên giới hạn.
-- Chỉ chuyển nội dung hợp lệ sang storage chính sau khi xác minh.
+- Use maintained archive libraries and validate entry paths before writing.
+- Extract only into freshly created, dedicated directories with restricted permissions.
+- Reject absolute paths, traversal, invalid entries, and out-of-scope links unless clearly needed.
+- Limit total decompressed size, entry count, archive depth, and processing duration.
+- Disallow overwriting existing files without explicit policy.
+- Run parsers/workers in sandboxes or containers with restricted permissions and resources.
+- Move only valid contents to primary storage after verification.
 
-## 9. Dữ liệu nhạy cảm trong file tạm
+## 9. Sensitive data in temporary files
 
-File tạm có thể chứa dữ liệu đã giải mã hoặc dữ liệu ở dạng dễ đọc hơn bản lưu chính. Ví dụ, ứng dụng giải mã một archive, tạo PDF từ hồ sơ khách hàng hoặc ghi CSV export trước khi tải xuống. Bản tạm có thể có cùng mức nhạy cảm hoặc nhạy cảm hơn dữ liệu gốc.
+Temporary files can hold decrypted data or data in a more readable form than primary storage. For example, an application decrypts an archive, generates a PDF from customer records, or writes a CSV export prior to download. Temporary copies can be as sensitive as, or more sensitive than, source data.
 
-Hãy phân loại nội dung trước khi ghi file. Nếu dữ liệu nhạy cảm, cần xem xét:
+Classify content before writing files. For sensitive data, consider:
 
-- Quyền file và thư mục chỉ cho tiến trình cần thiết.
-- Mã hóa ở lớp storage hoặc filesystem khi phù hợp.
-- Mã hóa nội dung file bằng khóa có vòng đời riêng nếu threat model yêu cầu.
-- Không lưu dữ liệu nhạy cảm lâu hơn thời gian xử lý cần thiết.
-- Không ghi nội dung file vào log, trace, crash report hoặc telemetry.
-- Không tạo bản sao trong thư mục cache hoặc backup ngoài dự kiến.
-- Giới hạn quyền truy cập vào snapshot, volume và bản backup.
-- Dọn dẹp khi job hoàn tất, bị hủy hoặc hết thời hạn.
+- File and directory permissions restricted solely to required processes.
+- Storage- or filesystem-layer encryption where appropriate.
+- Encrypting file contents with lifecycle-managed keys if the threat model requires it.
+- Retaining sensitive data no longer than needed for processing.
+- Never logging file contents into logs, traces, crash reports, or telemetry.
+- Avoiding unintended copies in cache or backup directories.
+- Restricting access to snapshots, volumes, and backups.
+- Cleaning up upon job completion, cancellation, or expiration.
 
-Mã hóa ổ đĩa không bảo vệ khỏi mọi tiến trình đang có quyền đọc file khi volume đã được mount. Nếu attacker có quyền của service account hoặc host, họ có thể đọc dữ liệu đang sử dụng. Vì vậy, cần kết hợp phân quyền, cách ly tiến trình, thời gian lưu giữ và quản lý khóa.
+Disk encryption does not protect against processes holding read rights once a volume is mounted. If an attacker gains the service account or host privileges, they can read active data. Combine access control, process isolation, retention limits, and key management.
 
-## 10. Cleanup, retention và giới hạn của secure deletion
+## 10. Cleanup, retention, and limits of secure deletion
 
-### 10.1. Dọn dẹp bình thường
+### 10.1. Normal cleanup
 
-Ưu tiên context manager, `finally`, RAII hoặc cơ chế lifecycle tương đương để đóng file handle và dọn thư mục tạm ngay cả khi có exception. File descriptor cần được đóng đúng cách; việc đóng handle không tự xóa file nếu API không quy định như vậy.
+Prefer context managers, `finally`, RAII, or equivalent lifecycle constructs to close file handles and remove temp directories even on exceptions. File descriptors must be closed properly; closing a handle does not delete the file unless specified by the API.
 
-Với job bất đồng bộ hoặc tiến trình có thể bị kill, cần thêm cơ chế cleanup độc lập:
+For asynchronous jobs or killable processes, add an independent cleanup mechanism:
 
-- TTL hoặc expiration metadata cho từng file/job.
-- Sweeper định kỳ chỉ xóa file thuộc owner và namespace được quản lý.
-- Job lease hoặc trạng thái để không xóa file đang được worker sử dụng.
-- Giới hạn dung lượng và quota để tránh disk exhaustion.
-- Cảnh báo file quá hạn hoặc thư mục tăng trưởng bất thường.
-- Quy trình cleanup khi deployment, pod hoặc worker kết thúc.
+- TTL or expiration metadata per file/job.
+- Periodic sweepers deleting only files within managed owners and namespaces.
+- Job leases or states preventing deletion of files actively used by workers.
+- Space limits and quotas to prevent disk exhaustion.
+- Alerts on overdue files or abnormal directory growth.
+- Cleanup hooks when deployments, pods, or workers terminate.
 
-Sweeper không nên xóa file chỉ dựa trên tên hoặc tuổi nếu có thể nhầm với file khác. Cần xác minh thư mục gốc, owner, metadata job và trạng thái xử lý trước khi xóa.
+Sweepers must not delete files based solely on name or age if they might collide with other files. Verify root directory, owner, job metadata, and processing state before deleting.
 
-### 10.2. Xóa file không đồng nghĩa dữ liệu biến mất hoàn toàn
+### 10.2. Deleting a file does not mean data vanishes completely
 
-Trên nhiều filesystem, thao tác xóa thường loại bỏ directory entry hoặc tham chiếu; dữ liệu có thể còn trong block chưa ghi đè. SSD, copy-on-write filesystem, journaling, snapshot, backup, cache và replication có thể giữ bản sao ngoài vị trí ban đầu. Vì vậy, ghi đè file nhiều lần không phải bảo đảm phổ quát rằng dữ liệu đã bị xóa an toàn.
+On many filesystems, deletion removes only the directory entry or reference; data can remain in unoverwritten blocks. SSDs, copy-on-write filesystems, journaling, snapshots, backups, caches, and replication can retain copies outside the original location. Therefore, multi-pass file overwriting is not a universal guarantee of secure erasure.
 
-Nếu dữ liệu có yêu cầu xóa nghiêm ngặt, hãy thiết kế từ đầu:
+If data has strict deletion requirements, design from the start:
 
-- Giảm tối đa dữ liệu được ghi ra file tạm.
-- Dùng storage và retention policy phù hợp với mức phân loại.
-- Mã hóa dữ liệu bằng khóa riêng theo job hoặc đối tượng khi cần.
-- Quản lý vòng đời khóa và khả năng hủy khóa theo quy trình được phê duyệt.
-- Kiểm soát snapshot, backup, replica và log liên quan.
-- Dùng cơ chế sanitization/crypto-erasure được hỗ trợ và xác minh bởi nền tảng lưu trữ.
+- Minimize data written to temporary files.
+- Use storage and retention policies aligned with classification.
+- Encrypt data with per-job or per-object keys when needed.
+- Manage key lifecycles and key destruction per approved procedures.
+- Control snapshots, backups, replicas, and related logs.
+- Use storage-platform-supported and verified sanitization/crypto-erasure mechanisms.
 
-Không tuyên bố dữ liệu đã bị xóa vĩnh viễn chỉ vì ứng dụng gọi `unlink`, `remove` hoặc ghi đè file. Mức bảo đảm phụ thuộc filesystem, thiết bị, snapshot và chính sách lưu trữ.
+Never claim data is permanently erased solely because an application called `unlink`, `remove`, or overwrote the file. Actual assurance depends on filesystem, hardware, snapshots, and storage policies.
 
-## 11. Thư mục tạm dùng chung và cách ly tenant
+## 11. Shared temporary directories and tenant isolation
 
-Trong môi trường multi-user hoặc multi-tenant, nhiều tiến trình có thể cùng dùng thư mục tạm. Nếu không cách ly, một tenant có thể quan sát tên file, đọc dữ liệu, ghi đè hoặc gây cạn tài nguyên ảnh hưởng tenant khác.
+In multi-user or multi-tenant environments, multiple processes may share temporary directories. Without isolation, one tenant may observe filenames, read data, overwrite files, or exhaust resources affecting other tenants.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng thư mục riêng theo ứng dụng, worker hoặc tenant khi phù hợp.
-- Dùng quyền owner/group/ACL rõ ràng và không cho user khác đọc file.
-- Không dùng tên file chứa tenant ID hoặc user ID nếu nó tiết lộ thông tin không cần thiết.
-- Không tin metadata tenant từ tên file; xác định tenant từ job record và danh tính đã xác thực.
-- Giới hạn quota theo tenant và theo loại tác vụ.
-- Dọn dẹp chỉ trong namespace do service sở hữu.
-- Không để worker của tenant A xử lý file của tenant B do path hoặc queue reference bị sửa.
-- Kiểm tra quyền khi tải file kết quả, kể cả khi biết file reference.
+- Use separate directories per application, worker, or tenant where appropriate.
+- Apply explicit owner/group/ACL permissions and disallow reads by other users.
+- Avoid filenames embedding tenant IDs or user IDs if that leaks unnecessary info.
+- Never trust tenant metadata from filenames; derive tenant from job records and authenticated identity.
+- Cap quotas per tenant and per task type.
+- Clean up strictly within service-owned namespaces.
+- Prevent Tenant A workers from processing Tenant B files via manipulated paths or queue references.
+- Check permissions when retrieving output files, even if the file reference is known.
 
-Nếu cần chia sẻ file giữa các worker, dùng cơ chế handoff có xác thực và metadata job rõ ràng. Chia sẻ qua một thư mục world-readable hoặc bằng cách đoán tên file không phải cơ chế phối hợp an toàn.
+If files must be shared between workers, use authenticated handoff mechanisms and explicit job metadata. Sharing via a world-readable directory or guessing filenames is not a safe coordination mechanism.
 
-## 12. Container, Kubernetes và serverless
+## 12. Containers, Kubernetes, and serverless
 
-### 12.1. Container
+### 12.1. Containers
 
-Container có thể có filesystem layer ghi được, thư mục `/tmp` hoặc volume mount. File tạm có thể tồn tại trong writable layer cho đến khi container bị xóa, hoặc được giữ lại trong volume. Cần xác định mount nào ephemeral, mount nào persistent, quyền truy cập và cách thu hồi khi container kết thúc.
+Containers may have a writable filesystem layer, `/tmp`, or mounted volumes. Temporary files can persist in the writable layer until the container is removed, or persist in volumes. Identify which mounts are ephemeral versus persistent, access rights, and reclamation on container exit.
 
-Chạy ứng dụng bằng user không đặc quyền, giới hạn writable paths, dùng read-only root filesystem nếu phù hợp và mount một vùng tạm riêng với quota. Không giả định xóa container sẽ xử lý mọi bản sao nếu dữ liệu đã được ghi vào volume, log hoặc storage ngoài.
+Run applications as unprivileged users, limit writable paths, use read-only root filesystems where feasible, and mount a dedicated temporary area with quotas. Do not assume deleting a container handles all copies if data was written to volumes, logs, or external storage.
 
 ### 12.2. Kubernetes
 
-`emptyDir` thường có vòng đời gắn với Pod và có thể dùng storage node hoặc memory-backed volume tùy cấu hình. Cần xem xét quota, `sizeLimit`, `securityContext`, quyền volume, node-level access và hành vi khi Pod được thay thế. Memory-backed volume vẫn cần đánh giá tài nguyên và giới hạn; không tự động bảo đảm dữ liệu không thể bị quan sát bởi thành phần có quyền trên node.
+`emptyDir` typically ties its lifecycle to the Pod and can use node storage or memory-backed volumes depending on configuration. Review quotas, `sizeLimit`, `securityContext`, volume permissions, node-level access, and behavior when Pods are replaced. Memory-backed volumes still require resource evaluation and limits, and do not automatically prevent privileged node components from observing data.
 
-Tránh mount cùng một vùng tạm ghi được vào nhiều container nếu không cần. Nếu sidecar scanner cần đọc file, xác định rõ quyền và giao thức handoff; không chia sẻ rộng hơn mức cần thiết.
+Avoid mounting the same writable temp area into multiple containers unnecessarily. If a sidecar scanner needs read access, define explicit permissions and handoff protocols; never share more broadly than needed.
 
-### 12.3. Serverless và function runtime
+### 12.3. Serverless and function runtimes
 
-Một số serverless runtime cung cấp vùng `/tmp` hoặc scratch storage có thể tồn tại qua nhiều lần gọi trong cùng một execution environment ấm. Không giả định vùng này được tạo mới cho từng request hoặc được xóa ngay sau khi handler trả về.
+Some serverless runtimes provide `/tmp` or scratch storage that persists across invocations within the same warm execution environment. Never assume this space is fresh for each request or cleared immediately when a handler returns.
 
-Ứng dụng cần tự dọn file theo job, tránh dùng tên có thể va chạm giữa invocation, không để dữ liệu của request trước được trả cho request sau và áp dụng quota. Khi dùng nhiều invocation đồng thời hoặc nhiều instance, cần xác định phạm vi chia sẻ thực tế của filesystem.
+Applications must clean up per-job files themselves, avoid colliding names across invocations, prevent prior request data from being returned to subsequent requests, and enforce quotas. With concurrent invocations or multiple instances, determine the actual filesystem sharing scope.
 
-## 13. File tạm và các tiến trình phụ thuộc
+## 13. Temporary files and dependent processes
 
-File tạm thường được chuyển qua nhiều thành phần: antivirus, OCR, image converter, office document renderer, archive extractor, report generator hoặc worker queue. Mỗi thành phần có thể tạo thêm file trung gian hoặc bản sao.
+Temporary files often pass through multiple components: antivirus, OCR, image converters, office document renderers, archive extractors, report generators, or worker queues. Each component may create additional intermediate files or copies.
 
-Hãy lập bản đồ:
+Map:
 
-- Thành phần tạo file và vị trí tạo.
-- Thành phần đọc/ghi tiếp theo và quyền cần thiết.
-- Loại dữ liệu đi qua từng bước.
-- File nào được giữ lại khi lỗi hoặc retry.
-- Thư viện nào tự tạo cache/temp file ở nơi khác.
-- Process nào có quyền thực thi hoặc mở file.
-- Thành phần nào tạo log, thumbnail, preview hoặc crash dump.
-- Điều kiện xóa và thời hạn retention cho từng bản sao.
+- Component creating the file and creation location.
+- Subsequent reading/writing components and required permissions.
+- Data types flowing through each step.
+- Which files remain upon error or retry.
+- Which libraries create internal caches/temp files elsewhere.
+- Which processes hold execution or open rights.
+- Which components generate logs, thumbnails, previews, or crash dumps.
+- Deletion conditions and retention periods for each copy.
 
-Không giả định thư viện chỉ ghi vào thư mục mà ứng dụng truyền vào. Kiểm tra tài liệu và cấu hình của thư viện; nhiều công cụ có thể dùng thư mục temp mặc định của hệ điều hành. Nếu cần kiểm soát, cấu hình temp directory riêng cho tiến trình hoặc thư viện và xác minh bằng quan sát trong môi trường thử nghiệm.
+Never assume a library writes only to the directory passed by the application. Check library documentation and configs; many tools fall back to OS default temp directories. When control is needed, configure dedicated temp directories per process or library and verify via observation in test environments.
 
-## 14. Giới hạn tài nguyên và chống DoS
+## 14. Resource limits and DoS prevention
 
-File tạm có thể bị lạm dụng để làm đầy disk, inode, memory hoặc worker pool. Những tác vụ như nén/giải nén, chuyển đổi PDF, xử lý ảnh và export dữ liệu thường có mức tiêu thụ không dễ dự đoán.
+Temporary files can be abused to fill disks, inodes, memory, or worker pools. Tasks like compression/decompression, PDF conversion, image processing, and data exports often have unpredictable consumption.
 
-Kiểm soát cần có:
+Required controls:
 
-- Giới hạn kích thước input và output.
-- Giới hạn số file, số entry archive và độ sâu lồng nhau.
-- Giới hạn CPU, memory, disk, inode, thời gian và concurrency.
-- Dùng streaming hoặc spooled file để tránh giữ toàn bộ nội dung lớn trong memory.
-- Đặt quota theo user, tenant, job và service.
-- Theo dõi dung lượng còn lại và ngưỡng cảnh báo.
-- Hủy job và dọn file khi vượt giới hạn.
-- Áp dụng backpressure và hàng đợi có giới hạn.
-- Tách workload xử lý file nặng khỏi dịch vụ request chính.
+- Cap input and output sizes.
+- Cap file counts, archive entry counts, and nesting depth.
+- Cap CPU, memory, disk, inodes, duration, and concurrency.
+- Use streaming or spooled files to avoid holding massive content in memory.
+- Enforce quotas per user, tenant, job, and service.
+- Monitor remaining capacity and alert thresholds.
+- Abort jobs and clean up files when limits are exceeded.
+- Apply backpressure and bounded queues.
+- Separate heavy file processing workloads from main request-serving services.
 
-Không chỉ kiểm tra kích thước upload. Một file nhỏ có thể giải nén hoặc chuyển đổi thành dữ liệu lớn hơn nhiều; cần giới hạn cả kích thước sau xử lý và chi phí tài nguyên.
+Do not check upload size alone. A small file can decompress or convert into vastly larger data; limit post-processing size and resource cost as well.
 
-## 15. Kiểm kê temporary file surface
+## 15. Inventorying the temporary file surface
 
-Mỗi luồng tạo file tạm nên được ghi nhận như một tài sản trong file/resource attack surface inventory.
+Every temporary file creation flow should be recorded as an asset in the file/resource attack surface inventory.
 
-Các trường nên có:
+Recommended fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Temp flow ID | Định danh ổn định của luồng xử lý |
-| Application/service | Thành phần tạo hoặc sử dụng file |
-| Trigger | Upload, export, conversion, archive, cache hoặc job |
-| Location | Temp directory, volume, bucket hoặc runtime scratch area |
-| Owner/process identity | User, service account hoặc worker tạo file |
-| Naming strategy | API tạo temp, random opaque name hoặc identifier nội bộ |
-| Permissions/ACL | Quyền đọc, ghi, thực thi và xóa |
-| Data classification | Loại dữ liệu và mức nhạy cảm |
-| Tenant isolation | Cách phân vùng và kiểm tra quyền |
-| Dependencies | Scanner, converter, archive tool, queue hoặc sidecar |
-| Retention/cleanup | TTL, điều kiện xóa và cleanup owner |
-| Resource limits | Size, count, CPU, memory, disk và concurrency |
-| Encryption/key reference | Cơ chế bảo vệ dữ liệu và khóa nếu có |
-| Monitoring | Quota, orphan files, access và cleanup failures |
-| Owner/last verified | Nhóm chịu trách nhiệm và ngày xác minh |
+| Temp flow ID | Stable identifier of the processing flow |
+| Application/service | Component creating or using the file |
+| Trigger | Upload, export, conversion, archive, cache, or job |
+| Location | Temp directory, volume, bucket, or runtime scratch area |
+| Owner/process identity | User, service account, or worker creating the file |
+| Naming strategy | Platform temp API, random opaque name, or internal ID |
+| Permissions/ACL | Read, write, execute, and delete permissions |
+| Data classification | Data type and sensitivity level |
+| Tenant isolation | Partitioning and permission checking approach |
+| Dependencies | Scanner, converter, archive tool, queue, or sidecar |
+| Retention/cleanup | TTL, deletion conditions, and cleanup owner |
+| Resource limits | Size, count, CPU, memory, disk, and concurrency |
+| Encryption/key reference | Data protection mechanism and key if applicable |
+| Monitoring | Quotas, orphan files, access, and cleanup failures |
+| Owner/last verified | Accountable team and verification date |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ```yaml
 temp_flow_id: DOC-CONVERT-STAGING-01
@@ -388,109 +388,109 @@ owner_team: document-platform-team
 last_verified: 2026-11-20
 ```
 
-Đây là ví dụ cấu trúc, không phải cấu hình production bắt buộc. Không ghi tên file thực chứa dữ liệu cá nhân, nội dung upload hoặc credential vào inventory nếu không cần.
+This is a structural example, not a mandatory production configuration. Do not store real filenames holding personal data, uploaded contents, or credentials in the inventory unnecessarily.
 
-## 16. Kiểm thử temporary file có kiểm soát
+## 16. Controlled temporary file testing
 
-Kiểm thử cần xác định rõ ứng dụng, môi trường, worker, thư mục tạm, tài khoản thử nghiệm, loại dữ liệu và giới hạn dung lượng. Không tạo symlink hoặc race condition trên thư mục hệ thống hay môi trường production dùng chung nếu chưa có phê duyệt cụ thể.
+Testing must clearly define the application, environment, workers, temp directories, test accounts, data types, and storage limits. Never create symlinks or race conditions in system directories or shared production environments without explicit approval.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** xác định service, job, temp directory/volume, owner và quyền được cấp.
-2. **Quan sát tạo file:** dùng test fixture để ghi nhận nơi file được tạo, tên, quyền và process owner.
-3. **Kiểm tra tính duy nhất:** xác minh ứng dụng dùng API temp an toàn, không dựa trên tên dễ đoán hoặc check-then-open.
-4. **Kiểm tra permission:** xác minh user/process không liên quan không thể đọc, ghi hoặc xóa file.
-5. **Kiểm tra path handling:** dùng tên file thử nghiệm có ký tự đặc biệt và đường dẫn giả để xác minh server dùng tên nội bộ và giữ file trong root.
-6. **Kiểm tra symlink/race:** review code và dùng test harness cô lập để xác minh thao tác mở file nguyên tử hoặc dùng handle an toàn.
-7. **Kiểm tra cleanup:** xác minh file được dọn khi thành công, lỗi, timeout, cancel và retry; kiểm tra TTL sweeper không xóa file đang dùng.
-8. **Kiểm tra dữ liệu:** xác minh file tạm không chứa secret ngoài nhu cầu và không bị ghi vào log/crash report.
-9. **Kiểm tra quota:** dùng file giả có kích thước và số lượng tăng dần trong giới hạn được phê duyệt.
-10. **Kiểm tra multi-tenant:** xác minh worker/tenant khác không đọc hoặc sửa file ngoài namespace.
-11. **Retest:** xác minh quyền, cleanup, quota và monitoring sau khắc phục.
+1. **Confirm scope:** identify services, jobs, temp directories/volumes, owners, and granted permissions.
+2. **Observe creation:** use test fixtures to record where files are created, names, permissions, and process owners.
+3. **Verify uniqueness:** verify the application uses safe temp APIs rather than predictable names or check-then-open.
+4. **Verify permissions:** confirm unrelated users/processes cannot read, write, or delete files.
+5. **Verify path handling:** use test filenames with special characters and dummy paths to verify server-generated names and root containment.
+6. **Verify symlinks/races:** review code and use isolated test harnesses to verify atomic opens or safe handles.
+7. **Verify cleanup:** confirm files are cleaned on success, failure, timeout, cancellation, and retry; verify TTL sweepers do not delete active files.
+8. **Verify data hygiene:** confirm temp files do not hold unneeded secrets and are not logged/dumped on crashes.
+9. **Verify quotas:** use dummy files of increasing size and count within approved limits.
+10. **Verify multi-tenancy:** confirm other workers/tenants cannot read or modify files outside their namespace.
+11. **Retest:** verify permissions, cleanup, quotas, and monitoring after remediation.
 
-Ưu tiên code review, permission inspection, test fixture và môi trường staging. Không cần thử ghi đè file hệ thống hoặc đọc file của user khác để chứng minh thiếu kiểm soát; có thể xác minh bằng cấu hình, quyền thư mục và test harness an toàn.
+Prefer code review, permission inspection, test fixtures, and staging environments. You do not need to overwrite system files or read other users' files to prove missing controls; verify via configuration, directory permissions, and safe test harnesses.
 
-## 17. Giám sát và ứng phó sự cố
+## 17. Monitoring and incident response
 
-Các sự kiện cần theo dõi:
+Events to monitor:
 
-- Dung lượng temp directory tăng đột biến hoặc vượt quota.
-- Số file tạm hoặc inode tăng bất thường.
-- File vượt TTL hoặc orphan file không có job owner.
-- Lỗi cleanup, permission denied hoặc file bị giữ mở quá lâu.
-- Tiến trình không thuộc service truy cập thư mục tạm nhạy cảm.
-- File được tạo với quyền rộng hoặc vị trí ngoài baseline.
-- Upload/archive có kích thước sau giải nén bất thường.
-- Nhiều lần thất bại khi parse/convert cùng một loại file.
-- File chứa secret hoặc dữ liệu nhạy cảm xuất hiện trong log/crash dump.
-- Volume, snapshot hoặc backup giữ dữ liệu sau thời hạn dự kiến.
+- Sudden spikes or quota breaches in temp directory usage.
+- Abnormal growth in temp file count or inode usage.
+- Files exceeding TTL or orphaned files lacking job owners.
+- Cleanup errors, permission denied errors, or files held open excessively long.
+- Non-service processes accessing sensitive temp directories.
+- Files created with overly broad permissions or outside baseline locations.
+- Uploads/archives with abnormally large decompressed sizes.
+- Repeated parse/conversion failures on the same file type.
+- Files holding secrets or sensitive data appearing in logs/crash dumps.
+- Volumes, snapshots, or backups retaining data past expected lifetimes.
 
-Khi phát hiện:
+Upon detection:
 
-1. Xác định service, host/container, job, owner và vùng lưu trữ liên quan.
-2. Giới hạn hoặc tạm dừng luồng tạo file nếu có nguy cơ disk exhaustion hoặc truy cập trái phép.
-3. Cô lập file nghi ngờ theo quy trình, không mở bằng công cụ không an toàn trên máy xử lý chính.
-4. Bảo toàn metadata và log cần thiết mà không sao chép credential hoặc nội dung nhạy cảm không cần thiết.
-5. Thu hồi quyền hoặc credential nếu có dấu hiệu truy cập trái phép.
-6. Xác định bản sao trong cache, volume, snapshot, backup và converter workspace.
-7. Dọn dẹp hoặc xử lý retention theo quy trình dữ liệu và incident response.
-8. Sửa nguyên nhân gốc: quyền, naming, symlink, parser, quota hoặc cleanup.
-9. Kiểm tra lại các worker, node và region liên quan.
+1. Identify affected service, host/container, job, owner, and storage zone.
+2. Throttle or pause file-creating flows if disk exhaustion or unauthorized access is a risk.
+3. Quarantine suspected files per procedure; never open them with unsafe tools on primary processing hosts.
+4. Preserve required metadata and logs without copying unnecessary credentials or sensitive contents.
+5. Revoke permissions or credentials if unauthorized access is indicated.
+6. Identify copies in caches, volumes, snapshots, backups, and converter workspaces.
+7. Clean up or apply retention per data and incident response procedures.
+8. Fix root causes: permissions, naming, symlinks, parsers, quotas, or cleanup.
+9. Re-check affected workers, nodes, and regions.
 
-Log nên ghi job ID, file reference nội bộ, kích thước, loại xử lý, kết quả, thời điểm và owner. Không ghi nội dung file hoặc secret nguyên dạng. Với file nhạy cảm, chỉ lưu hash hoặc metadata đủ để đối chiếu theo chính sách.
+Logs should record job ID, internal file reference, size, processing type, outcome, timestamp, and owner. Do not log raw file contents or plaintext secrets. For sensitive files, store only hashes or sufficient metadata for policy correlation.
 
-## 18. Ví dụ: xử lý upload tài liệu
+## 18. Example: processing document uploads
 
-Giả sử ứng dụng SaaS nhận PDF từ khách hàng, quét malware, tạo preview ảnh và lưu tài liệu hợp lệ vào object storage.
+Suppose a SaaS application receives PDFs from customers, scans for malware, generates image previews, and saves valid documents to object storage.
 
-Luồng an toàn có thể gồm:
+A secure flow may include:
 
-1. API xác thực user và kiểm tra quyền upload trong tenant.
-2. Server giới hạn kích thước, số lượng và loại file được phép.
-3. Server sinh tên nội bộ ngẫu nhiên và tạo file trong thư mục staging riêng của job với quyền hạn chế.
-4. Upload stream được ghi vào file tạm; tên gốc chỉ lưu trong metadata đã chuẩn hóa.
-5. Worker quyền hạn thấp quét và parse file trong môi trường có CPU, memory, disk và timeout giới hạn.
-6. Preview được tạo trong thư mục job riêng; không cho phép converter ghi ra ngoài workspace.
-7. Kết quả được xác minh rồi chuyển sang object storage theo tenant namespace và policy truy cập.
-8. File staging và preview tạm được dọn ngay khi job hoàn tất; TTL sweeper xử lý trường hợp worker crash.
-9. Log ghi job reference, kích thước, kết quả scan và thời gian; không ghi nội dung hoặc token.
+1. API authenticates user and checks upload rights within the tenant.
+2. Server enforces size, count, and allowed file type limits.
+3. Server generates a random internal name and creates a file in a per-job staging directory with restricted permissions.
+4. Upload stream is written to the temp file; original name is stored only in normalized metadata.
+5. Low-privilege worker scans and parses the file in an environment with capped CPU, memory, disk, and timeout.
+6. Preview is generated inside the job directory; converter is disallowed from writing outside the workspace.
+7. Results are verified and moved to object storage under tenant namespace and access policy.
+8. Staging files and temp previews are cleaned immediately upon job completion; a TTL sweeper handles worker crashes.
+9. Logs record job reference, size, scan outcome, and duration; never contents or tokens.
 
-Trong review, nhóm dùng PDF giả và tài khoản thuộc hai tenant thử nghiệm. Họ xác minh file có quyền owner-only, tên client không điều khiển path, archive/path traversal không thoát staging directory, worker không đọc file của tenant khác và cleanup hoạt động khi converter lỗi. Sau đó nhóm kiểm tra quota, orphan-file alert và trạng thái volume sau khi job kết thúc.
+During review, the team uses dummy PDFs and accounts across two test tenants. They verify owner-only permissions, client filenames do not control paths, archive/path traversal cannot escape staging, workers cannot read other tenants' files, and cleanup works when converters fail. They then verify quotas, orphan-file alerts, and volume state after job completion.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-- **“File tạm sẽ tự biến mất.”** File có thể tồn tại sau lỗi, restart hoặc trong volume/cache/snapshot.
-- **“Đặt tên ngẫu nhiên là đủ.”** Cần API tạo độc quyền, quyền thư mục và thao tác chống race; tên khó đoán không thay thế ACL.
-- **“Thư mục `/tmp` luôn an toàn.”** Shared temp directory có thể chứa file của nhiều user; cần quyền file và API an toàn.
-- **“Sticky bit bảo vệ nội dung file.”** Nó chỉ hạn chế một số thao tác directory entry; không thay thế quyền đọc/ghi file.
-- **“Xóa file là dữ liệu đã biến mất.”** Filesystem, SSD, snapshot và backup có thể giữ bản sao.
-- **“File upload đã kiểm tra extension thì an toàn.”** Extension và MIME do client gửi không chứng minh nội dung.
-- **“Kiểm tra path trước khi mở là đủ.”** Symlink hoặc race có thể thay đổi đối tượng giữa hai thao tác.
-- **“Container xóa là hết dữ liệu.”** Volume, log, snapshot và storage ngoài có thể tồn tại lâu hơn container.
-- **“Serverless `/tmp` là riêng cho từng request.”** Runtime có thể tái sử dụng execution environment qua nhiều invocation.
-- **“Chỉ file upload mới cần bảo vệ.”** Export, report, converter, cache và thư viện cũng tạo file tạm.
+- **"Temporary files disappear by themselves."** Files can linger after errors, restarts, or inside volumes/caches/snapshots.
+- **"Random naming is enough."** Exclusive creation APIs, directory permissions, and anti-race operations are needed; unguessable names do not replace ACLs.
+- **"`/tmp` is always safe."** Shared temp directories hold files from many users; file permissions and safe APIs are still required.
+- **"The sticky bit protects file contents."** It only restricts certain directory entry operations; it does not replace file read/write permissions.
+- **"Deleting a file erases the data."** Filesystems, SSDs, snapshots, and backups can retain copies.
+- **"Uploaded files with checked extensions are safe."** Client extensions and MIME do not prove content.
+- **"Checking the path before opening is enough."** Symlinks or races can change the target between the two operations.
+- **"Deleting a container removes all data."** Volumes, logs, snapshots, and external storage can outlive containers.
+- **"Serverless `/tmp` is per-request isolated."** Runtimes can reuse warm execution environments across invocations.
+- **"Only uploaded files need protection."** Exports, reports, converters, caches, and libraries also create temporary files.
 
-## 20. Checklist temporary file review
+## 20. Temporary file review checklist
 
-- [ ] Đã liệt kê file tạm từ upload, download, export, archive, conversion, cache và thư viện chưa?
-- [ ] Mỗi luồng có owner, vị trí, process identity, data classification và retention chưa?
-- [ ] File được tạo bằng API an toàn, duy nhất và nguyên tử chưa?
-- [ ] Tên file client có được tách khỏi tên/path nội bộ không?
-- [ ] Quyền file và thư mục có giới hạn theo owner/service/tenant không?
-- [ ] Có kiểm soát symlink, hard link, TOCTOU và path traversal không?
-- [ ] File tạm có nằm ngoài web root và không thể thực thi như chương trình không?
-- [ ] Upload/archive có giới hạn kích thước, số entry, độ sâu và thời gian xử lý không?
-- [ ] Worker/converter có sandbox, quyền tối thiểu và giới hạn tài nguyên không?
-- [ ] Dữ liệu nhạy cảm có được giảm thiểu, bảo vệ và không ghi vào log/crash dump không?
-- [ ] Cleanup hoạt động khi thành công, lỗi, timeout, cancel và process crash không?
-- [ ] TTL sweeper có xác minh owner/job và tránh xóa file đang sử dụng không?
-- [ ] Shared temp area có cách ly tenant và quota không?
-- [ ] Container/Kubernetes/serverless volume có vòng đời và quyền rõ ràng không?
-- [ ] Snapshot, backup, cache và bản sao do thư viện tạo có được kiểm kê không?
-- [ ] Có cảnh báo disk/inode, orphan file, cleanup failure và access bất thường không?
-- [ ] Kiểm thử dùng file giả, test account và môi trường được phê duyệt chưa?
-- [ ] Sau khắc phục đã retest quyền, cleanup, quota và trạng thái lưu trữ chưa?
+- [ ] Temporary files from uploads, downloads, exports, archives, conversions, caches, and libraries listed?
+- [ ] Does every flow have an owner, location, process identity, data classification, and retention?
+- [ ] Are files created with safe, unique, atomic APIs?
+- [ ] Are client filenames separated from internal names/paths?
+- [ ] Are file and directory permissions restricted by owner/service/tenant?
+- [ ] Are symlinks, hard links, TOCTOU, and path traversal controlled?
+- [ ] Are temporary files kept outside web roots and non-executable as programs?
+- [ ] Do uploads/archives cap sizes, entry counts, depth, and processing times?
+- [ ] Do workers/converters have sandboxing, least privilege, and resource limits?
+- [ ] Is sensitive data minimized, protected, and excluded from logs/crash dumps?
+- [ ] Does cleanup run on success, error, timeout, cancellation, and process crash?
+- [ ] Do TTL sweepers verify owner/job and avoid deleting active files?
+- [ ] Do shared temp areas enforce tenant isolation and quotas?
+- [ ] Do container/Kubernetes/serverless volumes have explicit lifecycles and permissions?
+- [ ] Are snapshots, backups, caches, and library-created copies inventoried?
+- [ ] Are alerts configured for disk/inodes, orphan files, cleanup failures, and anomalous access?
+- [ ] Do tests use dummy files, test accounts, and approved environments?
+- [ ] Were permissions, cleanup, quotas, and storage state retested after remediation?
 
-## Kết luận
+## Conclusion
 
-File tạm hỗ trợ nhiều luồng xử lý nhưng vẫn có thể chứa dữ liệu nhạy cảm và tạo đường truy cập vào filesystem. Khi tạo file bằng API an toàn, giới hạn quyền và đường dẫn, phòng chống symlink/TOCTOU, cách ly upload và worker, đặt quota, dọn dẹp theo vòng đời và theo dõi bản sao trong volume/cache/snapshot, đội ngũ có thể giảm nguy cơ rò rỉ dữ liệu, ghi đè file, leo thang quyền và cạn tài nguyên từ temporary file surface.
+Temporary files support many processing flows yet can still hold sensitive data and create filesystem access paths. By creating files via safe APIs, restricting permissions and paths, defending against symlinks/TOCTOU, isolating uploads and workers, enforcing quotas, cleaning up across lifecycles, and tracking copies in volumes/caches/snapshots, teams reduce risks of data leakage, file overwrites, privilege escalation, and resource exhaustion from the temporary file surface.

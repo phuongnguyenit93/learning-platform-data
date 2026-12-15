@@ -1,54 +1,54 @@
-# Monitoring gap: Nhận diện và khắc phục khoảng trống giám sát bảo mật
+# Monitoring Gap: Identifying and Remediating Security Monitoring Gaps
 
-## 1. Monitoring gap là gì và vì sao nguy hiểm?
+## 1. What Is a Monitoring Gap and Why Is It Dangerous?
 
-**Monitoring gap** (khoảng trống giám sát) là phần tài sản, hành vi, sự kiện, khoảng thời gian hoặc chuỗi xử lý mà tổ chức **cần quan sát để đáp ứng một mục tiêu bảo mật, nhưng chưa thể quan sát hoặc chưa thể chứng minh được bằng bằng chứng đủ tin cậy**. Gap có thể phát sinh ở nơi tạo tín hiệu, trên đường truyền log, tại hệ thống xử lý, trong luật phát hiện, khi chuyển cảnh báo hoặc khi lưu bằng chứng phục vụ kiểm toán.
+A **monitoring gap** is any asset, behavior, event, time window, or processing chain that an organization **needs to observe to satisfy a security objective, yet cannot observe or cannot prove with sufficiently trustworthy evidence**. Gaps can arise where signals are generated, along log transport, in processing systems, inside detection rules, during alert routing, or when storing audit evidence.
 
-Một hệ thống có rất nhiều dashboard và hàng triệu dòng log mỗi ngày vẫn có thể có monitoring gap nghiêm trọng. Chẳng hạn, 99 máy chủ đang gửi log nhưng một máy chủ production chứa dữ liệu nhạy cảm chưa được cấu hình audit; tổng lượng log lớn không bù được việc mất khả năng quan sát đối với tài sản đó.
+A system with numerous dashboards and millions of log lines per day can still suffer severe monitoring gaps. For example, 99 servers send logs while one production server storing sensitive data lacks audit configuration; high total log volume does not compensate for losing visibility on that asset.
 
-Trong chương **Logging và monitoring** của module **SECURITY_SECURITY_ASSURANCE**, nhiệm vụ không dừng ở việc phát hiện sự cố. Ta cần **đánh giá có bằng chứng rằng các security controls được quan sát đúng phạm vi, các kết luận đủ cơ sở và những điểm mù được xử lý có trách nhiệm**. Monitoring gap ảnh hưởng trực tiếp đến độ tin cậy của kết quả security assurance:
+Within the **Logging and Monitoring** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the task goes beyond incident detection. We must **evaluate with evidence that security controls are observed within proper scope, conclusions rest on sound foundations, and blind spots are responsibly addressed**. Monitoring gaps directly undermine the trustworthiness of security assurance results:
 
-- Không thể xác định một control hoạt động liên tục nếu có khoảng thời gian không kiểm chứng được.
-- Không thấy cảnh báo **không đồng nghĩa** không có hành vi bất thường khi nguồn dữ liệu hoặc detection rule đã ngừng hoạt động.
-- Một kết quả scan đạt PASS ở các tài sản nhìn thấy **không chứng minh** những tài sản bị bỏ sót cũng an toàn.
-- Gap tồn tại lâu làm giảm khả năng điều tra sự cố, xác định phạm vi ảnh hưởng, chứng minh tuân thủ và xác minh đã khắc phục.
+- Continuous control operation cannot be verified if unobservable time gaps exist.
+- Zero alerts **does not mean** zero anomalous behavior when data sources or detection rules have stopped working.
+- Passing scan results on visible assets **do not prove** omitted assets are also secure.
+- Prolonged gaps impair incident investigation, blast-radius scoping, compliance proof, and remediation verification.
 
-### Tình huống mở đầu
+### Opening Scenario
 
-Một hệ thống thanh toán có 12 cluster Kubernetes. Dashboard cho biết tất cả 11 cluster được kết nối đều có mức audit log bình thường; cluster thứ 12 vừa được tạo nhưng chưa có trong danh mục thu thập. Đội an ninh kết luận “100% cluster đạt yêu cầu monitoring” vì **11/11** nguồn đã đăng ký đều xanh.
+A payment system operates 12 Kubernetes clusters. Dashboards show all 11 connected clusters have normal audit log rates; the 12th cluster was just provisioned and has not been added to the collection inventory. The security team concludes “100% of clusters meet monitoring requirements” because **11/11** registered sources are green.
 
-Kết luận đúng phải bắt đầu từ **12/12 cluster trong phạm vi**: chỉ 11 cluster có nguồn quan sát, một cluster thiếu dữ liệu; tỷ lệ bao phủ nguồn là **11/12 ≈ 91,7%**. Việc 11 nguồn hiện tại khỏe mạnh không giải quyết monitoring gap của cluster còn lại. Nếu cluster thứ 12 chứa workload quan trọng hoặc có quyền quản trị nhạy cảm, gap cần được ưu tiên theo rủi ro của tài sản đó.
+The accurate conclusion must start from **12/12 in-scope clusters**: only 11 clusters report telemetry, while one lacks data; source coverage is **11/12 ≈ 91.7%**. Health across the 11 active sources does not resolve the monitoring gap on the 12th cluster. If cluster 12 runs critical workloads or holds sensitive admin permissions, the gap must be prioritized according to that asset's risk.
 
-## 2. Phân biệt monitoring gap với vi phạm bảo mật và sự kiện yên lặng
+## 2. Distinguishing Monitoring Gaps from Security Violations and Quiet Events
 
-| Tình huống | Diễn giải đúng | Ví dụ |
+| Situation | Accurate Interpretation | Example |
 | --- | --- | --- |
-| **Monitoring gap** | Thiếu khả năng quan sát cần thiết hoặc dữ liệu không đủ tin cậy | Cluster không bật API audit; log bị rơi tại collector |
-| **Security-control failure** | Có bằng chứng rằng một yêu cầu kiểm soát thực tế không đạt | Quy tắc yêu cầu audit luôn chuyển tới kho tập trung; event thử đã phát sinh nhưng không đến đích sau ngưỡng cho phép |
-| **Security event / incident** | Có dấu hiệu hoặc bằng chứng liên quan đến hành vi đe dọa | Principal chưa được duyệt thay đổi quyền IAM |
-| **No matching event** | Chưa có sự kiện khớp rule trong dữ liệu đã quan sát | Không có thao tác cấp quyền trong khoảng đã kiểm tra |
-| **Unknown** | Chưa đủ dữ liệu hoặc không đủ quyền để xác định trạng thái | Query log thất bại; collector không có quyền đọc tài nguyên |
-| **Not applicable** | Đã xác nhận rule không áp dụng theo baseline và phạm vi | Yêu cầu giám sát Pod không áp dụng cho máy ảo không dùng container |
+| **Monitoring gap** | Missing required visibility or untrustworthy data | Cluster lacks API audit; logs dropped at collector |
+| **Security-control failure** | Evidence shows a control requirement actually failed | Policy requires audits to reach central store; test event emitted but did not arrive past allowed lag |
+| **Security event / incident** | Indicators or evidence of threat behavior | Unapproved principal modified IAM permissions |
+| **No matching event** | No rule-matching event appeared in observed data | No privilege grant operations occurred in inspected period |
+| **Unknown** | Insufficient data or permissions to determine state | Log query failed; collector lacked read access to resource |
+| **Not applicable** | Confirmed rule does not apply per baseline and scope | Pod-monitoring requirement does not apply to containerless VMs |
 
-Không có bản ghi về một thao tác IAM có thể là do thao tác chưa xảy ra, log chưa được bật, cấu hình lọc loại bỏ sự kiện, kết nối bị đứt, dữ liệu đến muộn, thời hạn lưu đã hết, người kiểm tra thiếu quyền hoặc truy vấn không đúng schema. Cần xác định khả năng nào xảy ra **trước khi kết luận**.
+No record of an IAM action could mean the action never occurred, logging was disabled, filters dropped it, connectivity broke, data arrived late, retention expired, the assessor lacked query access, or queries used the wrong schema. Determine which occurred **before concluding**.
 
-Khi audit logging là một security control bắt buộc, việc nguồn audit bị tắt có thể vừa là **monitoring gap**, vừa là **control failure**. Hai khái niệm mô tả hai khía cạnh: khoảng trống bằng chứng và tình trạng không đáp ứng yêu cầu kiểm soát. Khi chưa biết nguyên nhân do mất quyền truy vấn hay do audit bị tắt, kết quả đánh giá nên là **UNKNOWN** cho đến khi thu thập được dữ liệu bổ sung.
+When audit logging is a mandatory security control, disabled audit sources can be both a **monitoring gap** and a **control failure**. These terms describe two facets: missing evidence and unmet control requirements. When it is unclear whether missing logs stem from lost query permissions or disabled auditing, the assessment outcome should be **UNKNOWN** until supplemental data is gathered.
 
-## 3. Monitoring gap có thể xuất hiện ở những lớp nào?
+## 3. At Which Layers Can Monitoring Gaps Appear?
 
-Monitoring là một chuỗi nhiều mắt xích. Quan sát được một mắt xích không chứng minh các mắt xích phía sau còn hoạt động.
+Monitoring is a multi-link chain. Observing one link does not prove downstream links still work.
 
 ```mermaid
 flowchart TD
-    A["Asset inventory và mục tiêu bảo mật"] --> B["Nguồn sự kiện / agent / cloud API"]
-    B --> C["Collector và transport"]
-    C --> D["Parser / chuẩn hóa / lưu trữ"]
-    D --> E["Detection và correlation"]
+    A["Asset inventory and security objectives"] --> B["Event source / agent / cloud API"]
+    B --> C["Collector and transport"]
+    C --> D["Parser / normalization / storage"]
+    D --> E["Detection and correlation"]
     E --> F["Alert routing / on-call"]
-    D --> G["Kho bằng chứng audit"]
-    F --> H["Điều tra, khắc phục, retest"]
+    D --> G["Audit evidence store"]
+    F --> H["Investigation, remediation, retest"]
     G --> H
-    I["Đối chiếu phạm vi và kiểm thử end-to-end"] -.-> B
+    I["Scope reconciliation and end-to-end tests"] -.-> B
     I -.-> C
     I -.-> D
     I -.-> E
@@ -56,93 +56,93 @@ flowchart TD
     I -.-> G
 ```
 
-| Lớp | Loại khoảng trống | Dấu hiệu phát hiện | Cách xác minh |
+| Layer | Gap Type | Detection Indicators | Verification Method |
 | --- | --- | --- | --- |
-| **Inventory/scope** | Tài sản mới, identity hoặc account chưa được đưa vào monitoring | Số tài sản trên cloud API khác số nguồn trong monitoring | Đối chiếu từ nguồn inventory độc lập |
-| **Instrumentation** | Event/metric không được sinh ra, audit policy bỏ qua hoạt động quan trọng | Không thấy loại event bắt buộc dù có sự kiện kiểm thử | Đọc cấu hình hiệu lực, tạo sự kiện thử có kiểm soát |
-| **Collection** | Agent bị gỡ, crash, thiếu quyền, exporter ngừng hoạt động | Heartbeat mất, log nguồn có nhưng collector không đọc được | Agent health và kiểm tra quyền/collector logs |
-| **Transport** | Queue nghẽn, retry thất bại, log bị drop hoặc đến muộn | Ingestion lag, queue backlog, delivery error | Đối chiếu ID sự kiện nguồn và đích |
-| **Parsing/normalization** | Thay schema khiến event bị bỏ hoặc gán sai asset | Tỷ lệ parse errors tăng, thiếu trường principal | Schema test, raw event so với bản chuẩn hóa |
-| **Storage/retention** | Log bị xóa sớm, mất khóa giải mã hoặc không truy xuất được | Truy vấn dữ liệu cũ thất bại, retention thực tế ngắn hơn quy định | Kiểm thử đọc lại và kiểm tra cấu hình lưu trữ |
-| **Detection** | Luật sai, không chạy, query lỗi, whitelist quá rộng | Event đã có trong kho nhưng không tạo finding | Replay/synthetic positive & negative tests |
-| **Alert routing** | Alert tạo thành công nhưng không đến người chịu trách nhiệm | Có alert trong engine, không có receipt/escalation | Test định tuyến, on-call acknowledgement |
-| **Evidence/governance** | Có log nhưng thiếu nguồn gốc, thời gian hoặc baseline version | Auditor không tái dựng được kết luận | Kiểm tra hồ sơ bằng chứng và lịch sử thay đổi |
+| **Inventory/scope** | New assets, identities, or accounts omitted from monitoring | Cloud API asset count differs from monitored sources | Reconcile against independent inventory sources |
+| **Instrumentation** | Events/metrics not generated; audit policy skips critical actions | Mandatory event types absent despite test triggers | Read effective configs; emit controlled test events |
+| **Collection** | Agent removed, crashed, missing rights, exporter stopped | Lost heartbeats; source has logs collector cannot read | Check agent health, permissions, and collector logs |
+| **Transport** | Queue congestion, failed retries, dropped or delayed logs | Ingestion lag, queue backlogs, delivery errors | Reconcile source and destination event IDs |
+| **Parsing/normalization** | Schema shifts drop events or misassign assets | Rising parse error rates, missing principal fields | Schema tests; compare raw vs. normalized events |
+| **Storage/retention** | Logs purged early, lost decryption keys, or unqueryable | Old-data queries fail; effective retention shorter than policy | Readback tests and storage config inspection |
+| **Detection** | Broken rules, unscheduled runs, query errors, overbroad allowlists | Events sit in store without creating findings | Replay/synthetic positive and negative tests |
+| **Alert routing** | Alerts generated yet never reach accountable responders | Alerts exist in engine without receipts/escalations | Routing tests, on-call acknowledgements |
+| **Evidence/governance** | Logs exist without provenance, timestamps, or baseline versions | Auditors cannot reproduce conclusions | Inspect evidence records and change histories |
 
-Một hệ thống có thể có **nhiều gap đồng thời**. Ví dụ agent không hoạt động trên node mới; sau khi sửa agent, parser vẫn không nhận event từ phiên bản runtime mới. Vì vậy, cần kiểm tra xuyên suốt đường đi của dữ liệu và ghi rõ mỗi lỗi ở lớp nào.
+A system can suffer **multiple simultaneous gaps**. For example, an agent fails on new nodes; after fixing the agent, parsers still fail on events from a newer runtime version. Trace the entire data path and record which layer each fault affects.
 
-## 4. Định nghĩa phạm vi: biết điều gì đáng lẽ phải được giám sát
+## 4. Defining Scope: Knowing What Should Be Monitored
 
-Điểm khởi đầu của gap analysis là **danh mục kỳ vọng**, không phải danh sách thiết bị đã gửi log. Các nguồn tạo danh mục có thể gồm cloud resource inventory, CMDB/service catalog, Kubernetes API, hệ thống IAM, dữ liệu triển khai, danh sách account và repository hạ tầng.
+Gap analysis starts from the **expected inventory**, not the list of devices currently sending logs. Inventory sources include cloud resource inventories, CMDB/service catalogs, Kubernetes APIs, IAM systems, deployment records, account lists, and infrastructure repositories.
 
-Đối với mỗi tài sản, nên biết:
+For each asset, record:
 
-- **Asset ID ổn định:** cloud account/project, cluster UID, node ID, namespace, workload, identity hoặc hệ thống lưu dữ liệu.
-- **Môi trường và mức rủi ro:** production, staging, dữ liệu nhạy cảm, tier quan trọng, quyền đặc biệt và bề mặt exposed.
-- **Control áp dụng:** audit IAM, Kubernetes API auditing, workload runtime, network flow, backup, thay đổi cấu hình hoặc log truy cập dữ liệu.
-- **Nguồn tín hiệu bắt buộc:** API log, host agent, cloud audit service, metric exporter, synthetic probe hoặc inventory snapshot.
-- **Độ mới và thời hạn:** tối đa bao lâu có thể không thấy heartbeat, độ trễ ingest nào chấp nhận được, retention bao lâu.
-- **Người chịu trách nhiệm:** owner của tài sản, owner của telemetry và risk owner khi có ngoại lệ.
+- **Stable Asset ID:** cloud account/project, cluster UID, node ID, namespace, workload, identity, or data store.
+- **Environment and risk level:** production, staging, sensitive data, criticality tier, special privileges, and exposure surface.
+- **Applicable controls:** IAM auditing, Kubernetes API auditing, workload runtime, network flows, backups, config changes, or data access logs.
+- **Mandatory signal sources:** API logs, host agents, cloud audit services, metric exporters, synthetic probes, or inventory snapshots.
+- **Freshness and durations:** max silent heartbeat interval, acceptable ingest latency, and retention window.
+- **Accountable parties:** asset owner, telemetry owner, and risk owner for exceptions.
 
-### Ma trận asset–control–source
+### Asset–Control–Source Matrix
 
-Giả sử có ba nhóm tài sản:
+Suppose there are three asset groups:
 
-| Nhóm tài sản | Control cần chứng minh | Nguồn tối thiểu | Thiếu nguồn thì sao? |
+| Asset Group | Control to Prove | Minimum Sources | What If Source Is Missing? |
 | --- | --- | --- | --- |
-| Cluster production | Thay đổi quyền RBAC có audit | Kubernetes API audit, log sink, event test | Không được kết luận audit coverage đạt |
-| Node production | Có khả năng quan sát trạng thái và biến đổi runtime cần thiết | Inventory node, collector health, runtime events | Ghi gap theo node, kiểm tra agent và quyền |
-| Cloud IAM | Thay đổi chính sách và trust được truy vết | Cloud audit configuration, management events, alert rule | Ghi gap theo account/project và loại sự kiện |
+| Production clusters | RBAC changes are audited | Kubernetes API audit, log sink, test events | Cannot conclude audit coverage passes |
+| Production nodes | Necessary runtime state and mutations are observable | Node inventory, collector health, runtime events | Record per-node gap; inspect agents and permissions |
+| Cloud IAM | Policy and trust changes are traceable | Cloud audit configs, management events, alert rules | Record gap by account/project and event type |
 
-Nếu một node được miễn runtime monitoring vì lý do kỹ thuật, sự miễn trừ phải được **phê duyệt cụ thể**, kèm biện pháp bù trừ và thời hạn. Không được xóa node khỏi danh sách kỳ vọng để làm đẹp tỷ lệ coverage.
+If a node is exempted from runtime monitoring for technical reasons, the exemption must be **explicitly approved**, with compensating controls and an expiration date. Never delete the node from the expected list just to inflate coverage percentages.
 
-Các hệ thống tự động thay đổi quy mô như autoscaling, serverless và workload ngắn hạn cần cơ chế theo dõi theo **vòng đời**, không chỉ quét định kỳ. Một container chạy hai phút rồi biến mất giữa hai lần scan vẫn có thể thực hiện hành động quan trọng. Khi đó, nguồn audit/event streaming và inventory theo sự kiện có thể cần bổ sung cho snapshot định kỳ.
+Dynamic environments like autoscaling, serverless, and ephemeral workloads require **lifecycle-based** tracking rather than periodic scans alone. A container running two minutes and terminating between scans can still perform critical actions. Event-driven audit streams and event-based inventories may need to supplement periodic snapshots.
 
-## 5. Các chiều đo của monitoring coverage
+## 5. Dimensions of Monitoring Coverage
 
-**Coverage không phải một con số duy nhất.** Tổ chức nên công bố nhiều chiều cùng định nghĩa mẫu số.
+**Coverage is not a single number.** Organizations should report multiple dimensions alongside explicit denominator definitions.
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| **Asset coverage** | Bao nhiêu tài sản trong phạm vi có đủ nguồn giám sát yêu cầu? | 95/100 node có agent hoạt động |
-| **Control coverage** | Bao nhiêu cặp tài sản–control bắt buộc có phép đánh giá hợp lệ? | Audit RBAC trên 8/10 cluster đã được kiểm thử |
-| **Event-type coverage** | Các loại sự kiện cần thiết có được tạo và chuyển đúng? | Role grant được ghi nhưng role deletion bị bỏ qua |
-| **Time coverage** | Có khoảng thời gian nào thiếu dữ liệu trong assessment window? | Log mất từ 02:00 đến 03:30 UTC |
-| **Pipeline coverage** | Dữ liệu có đi qua collector, parser, detection và storage không? | Log đến SIEM nhưng không được parser nhận diện |
-| **Alert coverage** | Rule có tạo và chuyển cảnh báo cho người xử lý không? | Alert có trong engine nhưng routing bị tắt |
-| **Evidence coverage** | Có dữ liệu để tái dựng đánh giá, điều tra và audit không? | Không tìm lại được log theo retention đã cam kết |
+| **Asset coverage** | How many in-scope assets have all required monitoring sources? | 95/100 nodes run active agents |
+| **Control coverage** | How many mandatory asset–control pairs have valid evaluations? | RBAC auditing tested on 8/10 clusters |
+| **Event-type coverage** | Are required event classes generated and routed accurately? | Role grants logged while role deletions skipped |
+| **Time coverage** | Were any intervals missing data inside the assessment window? | Logs lost from 02:00 to 03:30 UTC |
+| **Pipeline coverage** | Did data pass collector, parser, detection, and storage? | Logs reached SIEM yet failed parser recognition |
+| **Alert coverage** | Do rules generate and deliver alerts to responders? | Alerts exist in engine yet routing disabled |
+| **Evidence coverage** | Is data preserved for reproducing assessments, investigations, and audits? | Logs missing within committed retention window |
 
-Ví dụ công thức ở mức tài sản:
+Example asset-level formula:
 
 \[
-\text{Asset coverage} = \frac{\text{Số tài sản thuộc phạm vi có đầy đủ nguồn bắt buộc và dữ liệu hợp lệ}}{\text{Tổng tài sản thuộc phạm vi}} \times 100\%.
+\text{Asset coverage} = \frac{\text{In-scope assets with all mandatory sources and valid data}}{\text{Total in-scope assets}} \times 100\%.
 \]
 
-Giả sử 50 workload production phải có cả Kubernetes audit và thông tin runtime. Có 42 workload đủ cả hai nguồn, 5 chỉ có audit, 3 không thấy nguồn nào. **Coverage đầy đủ = 42/50 = 84%**, dù tổng số workload có ít nhất một nguồn là 47/50. Cần công bố cả hai nếu chúng có ý nghĩa, với tên chỉ số và công thức rõ ràng.
+Suppose 50 production workloads require both Kubernetes audit and runtime telemetry. 42 workloads have both, 5 have audit only, and 3 report neither. **Full coverage = 42/50 = 84%**, even though 47/50 have at least one source. Publish both figures if meaningful, with clear metric names and formulas.
 
-Ở mức control, có thể đặt tập `R` gồm **các cặp (asset, rule) bắt buộc** và `V` là các cặp có bằng chứng hợp lệ trong khoảng đánh giá:
+At the control level, let `R` be the set of **mandatory (asset, rule) pairs** and `V` be pairs with valid evidence in the assessment window:
 
 \[
 \text{Control evidence coverage} = \frac{|V|}{|R|} \times 100\%.
 \]
 
-**Được kiểm tra không có nghĩa đạt PASS.** Một cặp có thể được đánh giá hợp lệ và cho kết quả FAIL. Tỷ lệ đạt kiểm soát là chỉ số riêng, cần trình bày số lượng PASS/FAIL/UNKNOWN/EXCEPTION. Khi báo cáo có rủi ro không đồng đều, nên bổ sung coverage theo tier dữ liệu và mức quan trọng, thay vì chỉ lấy trung bình toàn hệ thống.
+**Evaluated does not mean PASS.** A pair can have valid evidence showing FAIL. Control pass rate is a separate metric; report counts of PASS/FAIL/UNKNOWN/EXCEPTION. Where risk varies unevenly, break coverage down by data tier and criticality rather than relying solely on system-wide averages.
 
-## 6. Phát hiện gap bằng đối chiếu inventory độc lập
+## 6. Detecting Gaps via Independent Inventory Reconciliation
 
-Một lỗi kinh điển là chỉ kiểm tra những nguồn đã biết. Ví dụ, hệ thống monitoring có 100 target và tất cả đều khỏe; nhưng hệ thống quản lý tài sản có 115 server. Nếu lấy mẫu số là 100, 15 server bị bỏ sót biến mất khỏi báo cáo.
+A classic mistake is inspecting only already-known sources. For example, monitoring lists 100 healthy targets, yet asset management shows 115 servers. Using 100 as the denominator makes 15 unmonitored servers vanish from reports.
 
-### Quy trình đối chiếu
+### Reconciliation Procedure
 
-1. Trích xuất inventory tài sản từ nguồn đủ độc lập và có quyền đọc phù hợp.
-2. Chuẩn hóa định danh (cloud resource ID, cluster UID, node ID) và xác định phạm vi theo baseline.
-3. Lấy danh sách nguồn giám sát thực tế, thời điểm heartbeat và trạng thái pipeline.
-4. Ghép hai tập dữ liệu bằng **ID ổn định**, không chỉ dựa vào tên hiển thị hoặc địa chỉ IP có thể thay đổi.
-5. Xếp loại: `COVERED`, `MISSING_SOURCE`, `STALE_SOURCE`, `UNKNOWN`, `NOT_APPLICABLE` có căn cứ.
-6. Mở finding và gắn owner cho các nguồn thiếu; đối soát lại sau khắc phục.
+1. Extract asset inventories from sufficiently independent sources with appropriate read access.
+2. Normalize identifiers (cloud resource IDs, cluster UIDs, node IDs) and determine scope per baseline.
+3. Pull active monitoring sources, heartbeat timestamps, and pipeline statuses.
+4. Join both datasets on **stable IDs**, not mutable display names or changing IP addresses.
+5. Classify: `COVERED`, `MISSING_SOURCE`, `STALE_SOURCE`, `UNKNOWN`, or justified `NOT_APPLICABLE`.
+6. Open findings with owners for missing sources; reconcile again post-remediation.
 
-### Ví dụ SQL cho báo cáo nguồn bị thiếu
+### Illustrative SQL for a Missing-Source Report
 
-Đây là **SQL minh họa cho kho dữ liệu inventory và telemetry đã chuẩn hóa**. Tên bảng và cột do hệ thống giả định định nghĩa; không phải câu lệnh trực tiếp trên Kubernetes hay cloud API.
+This is **illustrative SQL for a normalized inventory and telemetry warehouse**. Table and column names are hypothetical; this is not a direct query against Kubernetes or cloud APIs.
 
 ```sql
 WITH expected AS (
@@ -171,23 +171,23 @@ FROM expected AS e
 LEFT JOIN latest AS l ON l.asset_id = e.asset_id;
 ```
 
-Ngưỡng **10 phút** chỉ là ví dụ cho hệ thống có heartbeat thường xuyên. Cần chọn theo chu kỳ phát tín hiệu, jitter, độ trễ ingest và thời hạn phát hiện được phê duyệt. `HEARTBEAT_RECENT` chỉ xác nhận heartbeat đủ mới; vẫn phải kiểm tra các nguồn audit, runtime events và chất lượng log nếu baseline yêu cầu.
+The **10-minute** threshold is illustrative for systems with frequent heartbeats. Tune per emission cadence, jitter, ingest delay, and approved detection deadlines. `HEARTBEAT_RECENT` confirms only fresh heartbeats; still verify audit streams, runtime events, and log quality if required by baseline.
 
-## 7. Phát hiện gap trong metrics và sự biến mất của target
+## 7. Detecting Gaps in Metrics and Disappearing Targets
 
-Với Prometheus, biểu thức `up == 0` chỉ cho biết các target **còn tồn tại trong tập scrape đang quan sát** nhưng scrape thất bại. Nó không bảo đảm phát hiện asset bị loại khỏi service discovery; khi một series biến mất, không phải lúc nào cũng có vector để so sánh.
+In Prometheus, `up == 0` identifies only targets **still present in active service discovery** whose scrape failed. It does not reliably catch assets dropped from service discovery; when a series disappears, no vector remains to compare.
 
-### Hai kiểm tra có phạm vi khác nhau
+### Two Checks with Different Scopes
 
 ```promql
-# Những target còn được scrape nhưng lần scrape gần nhất thất bại.
+# Targets still scraped whose latest scrape failed.
 up{job="node-exporter"} == 0
 
-# Không có mẫu cho toàn bộ job trong 10 phút: không cho biết từng node bị thiếu.
+# No samples for the entire job over 10 minutes: does not identify individual missing nodes.
 absent_over_time(up{job="node-exporter"}[10m])
 ```
 
-Để phát hiện một node **đáng lẽ tồn tại** nhưng không còn heartbeat, phải có danh mục kỳ vọng độc lập, chẳng hạn `platform_expected_node` với nhãn `cluster`, `node` và `environment`. Biểu thức minh họa:
+To detect a node that **should exist** yet stopped sending heartbeats, maintain an independent expected inventory metric, such as `platform_expected_node` with labels `cluster`, `node`, and `environment`. Illustrative expression:
 
 ```promql
 platform_expected_node{environment="production"} == 1
@@ -197,72 +197,72 @@ unless on (cluster, node)
 )
 ```
 
-Ở đây `platform_expected_node` và `platform_agent_heartbeat` là **metrics giả định do tổ chức triển khai**. Biểu thức chỉ hoạt động nếu inventory metric tiếp tục tồn tại độc lập với agent, các nhãn `cluster` và `node` khớp ổn định, và heartbeat biểu thị đúng trạng thái hoạt động. Cần kiểm thử tình huống node bị xóa khỏi service discovery, đổi tên, autoscaling và exporter bị lỗi. Nó vẫn **không kiểm tra** pipeline log/audit; một agent khỏe mạnh chưa chắc tất cả loại sự kiện đều được thu thập.
+Here `platform_expected_node` and `platform_agent_heartbeat` are **hypothetical organization-implemented metrics**. This expression works only if inventory metrics persist independently of the agent, `cluster` and `node` labels match consistently, and heartbeats accurately reflect operational health. Test scenarios where nodes leave service discovery, rename, autoscale, or exporters crash. It still **does not check** log/audit pipelines; a healthy agent does not guarantee every event class is collected.
 
-Với workload ngắn hạn, không nên chỉ dựa vào heartbeat theo node. Cần kết hợp sự kiện tạo/xóa workload, nguồn audit control plane và các quy tắc áp dụng theo vòng đời của tài sản.
+For ephemeral workloads, do not rely solely on node heartbeats. Combine workload create/delete events, control-plane audits, and lifecycle-aligned rules.
 
-## 8. Phân biệt "không có sự kiện" với "không có khả năng thu thập"
+## 8. Distinguishing “No Events” from “Unable to Collect”
 
-Audit logs không phải lúc nào cũng xuất hiện định kỳ: một hệ thống không thay quyền IAM trong nhiều giờ có thể không phát sinh sự kiện cấp quyền nào. Vì vậy, **độ mới của sự kiện nghiệp vụ không phải lúc nào cũng là health check hợp lệ**.
+Audit logs do not always arrive periodically: a system with no IAM changes for hours legitimately produces zero privilege-grant events. Therefore, **business event freshness is not always a valid health check**.
 
-Các phương pháp xác minh đúng hơn:
+Better verification methods:
 
-1. **Control-plane/API readback:** kiểm tra nguồn audit đang bật, phạm vi event types, bộ lọc và nơi gửi.
-2. **Collector health:** quan sát lỗi đọc/ghi, trạng thái xác thực, queue backlog, dropped records và lệnh gửi cuối cùng.
-3. **Synthetic/canary event:** thực hiện một thao tác an toàn, được phê duyệt, có ID duy nhất để truy vết từ nguồn tới kho log.
-4. **End-to-end detection test:** xác nhận sự kiện đã được parser nhận diện, rule kích hoạt và alert đến owner nếu đó là mục tiêu.
-5. **Retention/retrieval test:** tìm lại sự kiện đã biết trong kho bằng chứng theo thời gian lưu đã phê duyệt.
+1. **Control-plane/API readback:** verify auditing is enabled, event type scopes, filters, and destinations.
+2. **Collector health:** inspect read/write errors, authentication status, queue backlogs, dropped records, and last send attempts.
+3. **Synthetic/canary events:** execute an authorized, harmless operation with a unique ID to trace from source to log store.
+4. **End-to-end detection tests:** verify parsers recognize the event, rules fire, and alerts reach owners if targeted.
+5. **Retention/retrieval tests:** retrieve known events from the evidence store throughout approved retention windows.
 
-Trong production, không nên tạo sự kiện thay đổi quyền nguy hiểm chỉ để kiểm tra. Có thể dùng tài nguyên thử với quyền tối thiểu, môi trường staging hoặc một loại event an toàn nhưng đi qua cùng pipeline. Nếu bài thử chỉ xác minh một phân hệ, phải nêu rõ phần chưa được kiểm chứng tại production.
+In production, never perform dangerous permission grants just to test. Use minimal-privilege dummy resources, staging environments, or harmless events traversing the same pipeline. If tests cover only one subsystem, explicitly note what remains unverified in production.
 
-### Phân biệt hai đồng hồ thời gian
+### Distinguishing Two Clocks
 
-- **Event time:** thời điểm nguồn cho rằng sự kiện đã xảy ra.
-- **Ingest time:** thời điểm kho lưu trữ nhận bản ghi.
+- **Event time:** when the source states the event occurred.
+- **Ingest time:** when the storage system received the record.
 
-Độ trễ ingest có thể do queue, mạng, batch hoặc retry. Chênh lệch timestamp còn chịu ảnh hưởng clock skew; vì vậy cần đồng bộ thời gian và kiểm tra độ tin cậy timestamp. Một sự kiện đến muộn không nhất thiết đã mất vĩnh viễn, nhưng có thể tạo **detection gap tạm thời** nếu hệ thống không phát hiện trong thời hạn cần thiết.
+Ingest lag can stem from queues, networks, batches, or retries. Timestamp gaps also reflect clock skew, requiring time synchronization and timestamp reliability checks. A delayed event is not necessarily permanently lost, yet can create a **temporary detection gap** if the system fails to detect within required deadlines.
 
-## 9. Các khoảng trống do pipeline, schema và detection rule
+## 9. Gaps Caused by Pipelines, Schemas, and Detection Rules
 
-### 9.1. Gap ở collection và transport
+### 9.1. Collection and Transport Gaps
 
-Các nguyên nhân thường gặp gồm agent bị crash, log path thay đổi khi nâng cấp, cloud API hết quota, token collector hết hạn, quyền ghi sink bị thu hồi, queue đầy hoặc mạng phân vùng. Cần quan sát cả **failed reads**, **failed writes**, **retries**, **dropped events** và **dead-letter records** nếu hệ thống hỗ trợ. Một lần gửi báo thành công không bảo đảm mọi record đã đến đích khi có cơ chế sampling hoặc drop có chủ đích.
+Common causes include agent crashes, changed log paths after upgrades, cloud API quota exhaustion, expired collector tokens, revoked sink write rights, full queues, or network partitions. Observe **failed reads**, **failed writes**, **retries**, **dropped events**, and **dead-letter records** if supported. A successful send indicator does not guarantee all records arrived when intentional sampling or drops occur.
 
-Khi triển khai buffering, cần xác định dung lượng, thời gian lưu trước khi mất dữ liệu, chính sách backpressure và cách khôi phục sau sự cố. Vận hành phải biết khác biệt giữa “log có thể được gửi lại” và “log đã mất vĩnh viễn”.
+When implementing buffering, specify capacity, hold duration before data loss, backpressure policies, and post-outage recovery. Operations must distinguish “logs queued for resend” from “logs permanently lost”.
 
-### 9.2. Gap do parsing và schema
+### 9.2. Parsing and Schema Gaps
 
-Sau khi một provider đổi schema event hoặc công cụ upgrade, bản ghi gốc có thể vẫn vào kho nhưng parser không trích xuất được `principal`, `action`, `resource`, hoặc gắn sai account. Rule dựa vào trường cũ sẽ không nhận diện vi phạm.
+When a provider updates event schemas or tools upgrade, raw records may still land in storage while parsers fail to extract `principal`, `action`, `resource`, or assign the wrong account. Rules relying on legacy fields stop catching violations.
 
-Kiểm thử cần gồm bản ghi **được kỳ vọng khớp**, **không được kỳ vọng khớp**, và bản ghi thiếu trường. Thu thập tỷ lệ parse failures, schema version, danh sách event chưa được map và kiểm tra correlation IDs. Nếu mất các trường quan trọng, đánh giá tính đầy đủ của detection phải là UNKNOWN hoặc FAIL theo điều kiện được định nghĩa, dù ingest volume không đổi.
+Testing must include **expected-match**, **expected-non-match**, and missing-field records. Track parse failure rates, schema versions, unmapped event lists, and correlation IDs. If critical fields vanish, detection completeness must read UNKNOWN or FAIL per defined criteria, even when ingest volume looks flat.
 
-### 9.3. Gap tại detection và alert routing
+### 9.3. Detection and Alert Routing Gaps
 
-Rule có thể bị vô hiệu hóa, query timeout, lịch chạy sai, exception/allowlist quá rộng hoặc severity bị thay đổi khiến sự kiện không chuyển cho người trực. Một rule hoạt động trên staging không bảo đảm hoạt động trên production nếu nguồn dữ liệu, schema hoặc quyền truy vấn khác nhau.
+Rules can be disabled, time out, run on wrong schedules, carry overly broad exclusions/allowlists, or have altered severities preventing delivery to responders. A rule working in staging does not guarantee production behavior if data sources, schemas, or query permissions differ.
 
-Để đánh giá end-to-end, cần xác nhận ba điều kiện độc lập:
+To evaluate end-to-end, confirm three independent conditions:
 
-1. Sự kiện phù hợp **tồn tại** trong nguồn dữ liệu yêu cầu.
-2. Phiên bản rule hiện hành **phát hiện đúng** sự kiện và tạo finding/alert.
-3. Hệ thống điều phối **gửi tới đúng owner**, có escalation hoặc acknowledgement theo chính sách.
+1. Matching events **exist** in the required data source.
+2. The active rule version **accurately detects** events and creates findings/alerts.
+3. Orchestration **delivers to the right owner**, with escalation or acknowledgement per policy.
 
-Tạo alert chỉ là một khâu. Nếu đội on-call không còn người sở hữu service, ticket không được tạo hoặc channel bị mute vô thời hạn, gap vẫn tồn tại ở lớp phản ứng.
+Creating an alert is only one step. If on-call rosters lack service owners, tickets fail to create, or channels stay muted indefinitely, a gap still exists at the response layer.
 
-## 10. Monitoring baseline: định nghĩa thế nào là đủ bằng chứng
+## 10. Monitoring Baseline: Defining Sufficient Evidence
 
-Một baseline tốt cần có **phạm vi, phiên bản, chủ sở hữu, điều kiện kiểm tra và hành động khi thiếu dữ liệu**. Bảng sau là ví dụ cho một tổ chức vận hành cluster và cloud account production.
+A sound baseline specifies **scope, version, owner, check criteria, and missing-data handling**. The table below illustrates one for an organization operating production clusters and cloud accounts.
 
-| Rule | Yêu cầu | Phương pháp xác minh | Loại gap khi không đạt |
+| Rule | Requirement | Verification Method | Gap Type When Unmet |
 | --- | --- | --- | --- |
-| GAP-01 | Mọi cluster trong inventory có API audit theo policy | Đối chiếu inventory + audit settings + event tại sink | Missing asset/source hoặc source gap |
-| GAP-02 | Node production có runtime signals đủ mới | Node inventory + heartbeat + runtime sample | Missing/stale collector |
-| GAP-03 | Security events quan trọng đến đích trước ngưỡng xử lý | Source/sink correlation + ingest delay | Transport/timing gap |
-| GAP-04 | Event schema hiện hành được parser và rule nhận diện | Parser tests + detection rule tests | Parsing/detection gap |
-| GAP-05 | Alert quan trọng đến người được phân công | Alert creation + delivery + route test | Routing/response gap |
-| GAP-06 | Bằng chứng được truy xuất theo retention | Storage/readback + integrity check | Evidence/retention gap |
-| GAP-07 | Mất khả năng quan sát được phát hiện riêng | Independent watchdog/health alert | Self-monitoring gap |
+| GAP-01 | Every in-scope cluster has policy-compliant API auditing | Reconcile inventory + audit settings + sink events | Missing asset/source or source gap |
+| GAP-02 | Production nodes emit sufficiently fresh runtime signals | Node inventory + heartbeats + runtime samples | Missing/stale collector |
+| GAP-03 | Critical security events arrive within processing limits | Source/sink correlation + ingest delay | Transport/timing gap |
+| GAP-04 | Active event schemas are recognized by parsers and rules | Parser tests + detection rule tests | Parsing/detection gap |
+| GAP-05 | Critical alerts reach assigned responders | Alert creation + delivery + routing tests | Routing/response gap |
+| GAP-06 | Evidence remains retrievable per retention | Storage/readback + integrity checks | Evidence/retention gap |
+| GAP-07 | Loss of observability is detected independently | Independent watchdog/health alerts | Self-monitoring gap |
 
-Ví dụ một hồ sơ YAML **để mô tả yêu cầu**, không phải cấu hình sẵn chạy được với Kubernetes, Prometheus hoặc SIEM:
+Illustrative YAML **describing requirements**, not ready-to-run configuration for Kubernetes, Prometheus, or a SIEM:
 
 ```yaml
 baseline:
@@ -289,7 +289,7 @@ checks:
   - id: GAP-03
     requirement: "Critical audit events arrive within approved delay"
     threshold:
-      maxIngestDelaySeconds: 300  # Giá trị ví dụ, phải được phê duyệt
+      maxIngestDelaySeconds: 300  # Illustrative value; must be approved
     expectedEvidence:
       - controlled-event-source-time
       - controlled-event-ingest-time
@@ -307,120 +307,120 @@ checks:
     severity: high
 ```
 
-Các trường như `expectedEvidence` và `missingDataResult` là quy ước của hệ thống assurance **minh họa**. Cần định nghĩa rõ evaluator, tiêu chí PASS/FAIL, cách nhận diện data gap, ngoại lệ và phiên bản baseline áp dụng cho từng asset. Ngưỡng 300 giây là ví dụ; hệ thống có rủi ro cao có thể cần mức thấp hơn, hệ thống batch có thể phải có điều kiện khác.
+Fields such as `expectedEvidence` and `missingDataResult` are **illustrative** assurance system conventions. Define evaluators, PASS/FAIL criteria, gap detection rules, exceptions, and baseline versions per asset. The 300-second threshold is an example; high-risk systems may demand lower bounds, while batch systems need different rules.
 
-## 11. Kiểm thử end-to-end: từ event nguồn tới bằng chứng
+## 11. End-to-End Testing: From Source Event to Evidence
 
-Kiểm thử từng thành phần riêng lẻ có thể bỏ sót lỗi giữa các thành phần. Một phép thử end-to-end cho sự kiện audit cần được thiết kế như sau:
+Testing components in isolation can miss integration failures between hops. An end-to-end audit test should be structured as follows:
 
 ```mermaid
 flowchart LR
-    A["Chuẩn bị canary được phê duyệt"] --> B["Tạo sự kiện với test ID"]
-    B --> C["Xác nhận tại nguồn"]
-    C --> D["Tìm cùng event tại sink"]
-    D --> E["Kiểm tra parser và correlation"]
-    E --> F["Xác nhận alert/route nếu bắt buộc"]
-    F --> G["Lưu kết quả và thời gian"]
-    D -->|"Không có sau ngưỡng"| H["Finding / điều tra gap"]
-    E -->|"Không nhận diện"| H
-    F -->|"Không nhận được alert"| H
+    A["Prepare approved canary"] --> B["Emit event with test ID"]
+    B --> C["Verify at source"]
+    C --> D["Locate same event at sink"]
+    D --> E["Verify parser and correlation"]
+    E --> F["Confirm alert/route if required"]
+    F --> G["Save outcomes and timings"]
+    D -->|"Missing past threshold"| H["Finding / gap investigation"]
+    E -->|"Unrecognized"| H
+    F -->|"Alert not received"| H
 ```
 
-Một test case cần ghi:
+A test case should record:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 | --- | --- |
-| Test ID | Mã duy nhất và thời điểm thực hiện có timezone |
-| Asset & scope | Account/cluster, loại event, source và destination |
-| Điều kiện đầu vào | Control và baseline version, quyền được phép, điều kiện kỳ vọng |
-| Xác nhận tại nguồn | Event ID, source timestamp, nguồn dữ liệu gốc |
-| Xác nhận tại đích | Event ID tương ứng, ingest timestamp, parser fields |
-| Kết quả rule | Detection rule/version, finding và severity |
-| Kết quả routing | Alert ID, người nhận, thời điểm, acknowledgment nếu áp dụng |
-| Kết luận | PASS/FAIL/UNKNOWN, giới hạn test và hành động tiếp theo |
+| Test ID | Unique code and execution timestamp with timezone |
+| Asset & scope | Account/cluster, event type, source, and destination |
+| Input conditions | Control and baseline versions, authorized permissions, expected condition |
+| Source verification | Event ID, source timestamp, original data source |
+| Destination verification | Matching event ID, ingest timestamp, parsed fields |
+| Rule outcome | Detection rule/version, finding, and severity |
+| Routing outcome | Alert ID, recipient, timestamp, acknowledgement if applicable |
+| Conclusion | PASS/FAIL/UNKNOWN, test limitations, and next actions |
 
-### Bộ kịch bản kiểm thử tối thiểu
+### Minimum Test Suite
 
-- **Positive test:** event vi phạm giả lập trong môi trường được phép phải đến detection và tạo alert.
-- **Negative test:** event hợp lệ không vi phạm rule phải được phân loại đúng, tránh cảnh báo giả kéo dài.
-- **Missing-source test:** vô hiệu hóa nguồn trong môi trường kiểm thử hoặc mô phỏng mất heartbeat phải tạo health/gap alert.
-- **Pipeline-delay test:** queue hoặc event trễ giả lập phải được giám sát và báo đúng giới hạn thời gian.
-- **Schema-change test:** event chứa trường mới/thiếu trường phải được xử lý hoặc tạo lỗi có thể quan sát.
-- **Routing test:** người nhận/escalation phải được xác nhận, bao gồm thay đổi on-call roster.
-- **Retrieval test:** bản ghi đã lưu phải truy xuất được theo retention và quyền được duyệt.
+- **Positive test:** simulated violating event in an authorized environment reaches detection and fires an alert.
+- **Negative test:** legitimate non-violating events classify cleanly, avoiding chronic false alerts.
+- **Missing-source test:** disabling a source in a test environment or simulating heartbeat loss triggers health/gap alerts.
+- **Pipeline-delay test:** simulated queue/event lag is monitored and flagged accurately at time limits.
+- **Schema-change test:** events with added/missing fields are handled or raise observable errors.
+- **Routing test:** recipients/escalations are verified, including on-call roster changes.
+- **Retrieval test:** stored records remain retrievable per retention and authorized roles.
 
-Không chạy các hành động gây gián đoạn hoặc thao tác cấp quyền nguy hiểm trên production chỉ để sinh sự kiện kiểm thử. Nếu test chạy trên staging hoặc dùng synthetic logs, cần ghi rõ mức suy rộng và các control production vẫn chưa được kiểm chứng trực tiếp.
+Never execute disruptive operations or dangerous privilege grants in production solely to generate test logs. If tests run in staging or via synthetic logs, state extrapolation limits and which production controls remain unverified directly.
 
-## 12. Ví dụ thực tế với Kubernetes: cluster mới không có audit log
+## 12. Real-World Kubernetes Example: New Cluster Without Audit Logs
 
-Giả sử nhóm nền tảng tạo cluster `prod-eu-c` cho dịch vụ thanh toán. Theo baseline, cluster production phải có Kubernetes API audit, log được chuyển tới kho tập trung và rule phát hiện thay đổi `ClusterRoleBinding`. Một tuần sau, inventory cho thấy cluster có workload hoạt động nhưng không có event audit nào trong kho.
+Suppose the platform team provisions cluster `prod-eu-c` for the payment service. Per baseline, production clusters require Kubernetes API auditing, logs forwarded to the central store, and rules detecting `ClusterRoleBinding` changes. A week later, inventory shows active workloads on the cluster with zero audit events in the store.
 
-### Phân tích theo từng lớp
+### Layer-by-Layer Analysis
 
-1. **Inventory:** xác nhận `prod-eu-c` thực sự thuộc production và có trong danh sách các cluster cần monitoring. Kiểm tra asset owner và thời điểm tạo.
-2. **Nguồn:** kiểm tra nhà cung cấp/cluster đã bật audit phù hợp với loại sự kiện yêu cầu chưa; với managed cluster, xem cơ chế cấu hình và quyền truy cập do provider cung cấp.
-3. **Collector/transport:** kiểm tra log sink, policy ghi log, log delivery errors, queue, quyền service principal và trạng thái routing.
-4. **Parser:** tìm raw events, kiểm tra các trường `verb`, `user`, `objectRef`, resource và response status; xác định có bị lọc hoặc parser lỗi không.
-5. **Detection:** xác nhận rule có scope bao gồm `prod-eu-c`, không chỉ cluster cũ; kiểm tra version và lịch sử kích hoạt.
-6. **Alert routing:** xác nhận owner của cluster có trong on-call mapping và nhận được test alert.
-7. **Bằng chứng:** ghi thời gian bắt đầu thiếu log có thể xác định, nguồn dữ liệu đối chiếu, kết quả test và giới hạn điều tra.
+1. **Inventory:** confirm `prod-eu-c` is indeed production and listed among clusters requiring monitoring. Check asset owner and creation time.
+2. **Source:** verify whether the provider/cluster enabled auditing for required event classes; for managed clusters, check provider config mechanisms and access controls.
+3. **Collector/transport:** check log sinks, logging policies, delivery errors, queues, service principal rights, and routing status.
+4. **Parser:** search raw events; verify `verb`, `user`, `objectRef`, resource, and response status fields; check for filters or parser errors.
+5. **Detection:** confirm rule scope covers `prod-eu-c`, not only older clusters; verify versions and trigger history.
+6. **Alert routing:** confirm cluster owners appear in on-call mappings and receive test alerts.
+7. **Evidence:** document earliest determinable missing-log start time, reconciliation sources, test outcomes, and investigative limits.
 
-Lệnh **chỉ đọc** dưới đây giúp quan sát một phần trạng thái cluster, nhưng **không tự kiểm tra được API audit delivery**:
+The **read-only** commands below inspect partial cluster state, yet **do not verify API audit delivery by themselves**:
 
 ```bash
-# Kiểm tra context trước khi đọc thông tin cluster.
+# Verify context before reading cluster information.
 kubectl config current-context
 
-# Liệt kê namespaces và node, đối chiếu với inventory mong đợi.
+# List namespaces and nodes, reconciling against expected inventory.
 kubectl get namespaces
 kubectl get nodes -o wide
 
-# Kiểm tra các RoleBinding ở namespace mẫu.
+# Inspect RoleBindings in a sample namespace.
 kubectl get rolebindings -n payments -o yaml
 
-# Kiểm tra sự kiện vận hành hiện còn được API cung cấp.
+# Check operational events currently available from the API.
 kubectl get events -n payments --sort-by=.lastTimestamp
 ```
 
-**Kubernetes Events không phải Kubernetes API audit logs.** Việc nhìn thấy kết quả `kubectl get events` không chứng minh thao tác quản trị đã được ghi lại. Để kết luận về audit, cần nguồn audit của cluster/provider và phép đối chiếu sự kiện tại sink theo chính sách được duyệt.
+**Kubernetes Events are not Kubernetes API audit logs.** Seeing `kubectl get events` output does not prove administrative actions were audited. Auditing conclusions require the cluster/provider audit stream and sink-level event reconciliation per approved policy.
 
-### Giải thích kết quả
+### Interpreting Outcomes
 
-| Quan sát | Đánh giá |
+| Observation | Assessment |
 | --- | --- |
-| Không tìm thấy log do service account kiểm tra thiếu quyền truy vấn | **UNKNOWN** đối với quy tắc; cần bổ sung quyền hoặc nguồn bằng chứng |
-| Audit được xác nhận tắt trong khi baseline yêu cầu bật | **FAIL** của control, đồng thời có monitoring gap |
-| Event thử có ở nguồn, không đến sink quá thời gian cho phép | **FAIL** của pipeline delivery control; mở gap finding |
-| Event có tại sink nhưng rule không nhận diện vì thiếu mapping cluster | **FAIL** của detection control; nguồn log vẫn có |
-| Event và alert test đạt sau khi sửa | Có bằng chứng kiểm soát hiện tại hoạt động; **không khôi phục các log lịch sử đã mất** |
+| Logs not found because test service account lacked query rights | **UNKNOWN** for the rule; obtain permissions or alternate evidence |
+| Auditing confirmed disabled when baseline mandates it | Control **FAIL**, plus monitoring gap |
+| Test event exists at source, absent at sink past time limit | Pipeline delivery control **FAIL**; open gap finding |
+| Event sits at sink yet rule misses due to missing cluster mapping | Detection control **FAIL**; log source works |
+| Post-fix test events and alerts pass | Proves current control operates; **does not recover lost historical logs** |
 
-## 13. Tình huống thứ hai: một giờ mất log IAM trên cloud
+## 13. Second Scenario: One Hour of Missing Cloud IAM Logs
 
-Lúc 09:00 UTC, đội vận hành thay quyền của log collector theo yêu cầu triển khai mới. Từ 09:05 đến 10:05, nguồn quản trị cloud vẫn tạo audit events nhưng sink trung tâm không nhận được. Sau khi quyền được sửa, log lại xuất hiện bình thường.
+At 09:00 UTC, operations modifies log collector permissions for a new deployment. From 09:05 to 10:05, the cloud control plane still emits audit events, yet the central sink fails to receive them. Once permissions are restored, logs resume normally.
 
-Một báo cáo chính xác cần phân biệt:
+An accurate report must distinguish:
 
-- **Khoảng mất quan sát:** chỉ rõ mốc bắt đầu/kết thúc được xác nhận, nguồn thông tin và độ bất định của timestamp.
-- **Dữ liệu gốc có còn không:** có log phía provider/queue có thể gửi lại không, hay dữ liệu đã mất vĩnh viễn?
-- **Tài nguyên và control bị ảnh hưởng:** IAM policy changes, trust changes, cloud account nào, log type nào và các detection rules liên quan.
-- **Hành động trong khoảng gap:** đối chiếu audit nguồn khác, snapshot cấu hình và lịch sử IaC/deploy; nêu giới hạn nếu không thể tái dựng đầy đủ.
-- **Khắc phục:** sửa quyền collector theo tối thiểu cần thiết, kiểm thử canary từ nguồn tới sink, kiểm tra detection và alert routing.
-- **Ngăn tái diễn:** monitor delivery failures, heartbeat, log ingest lag; tạo cảnh báo độc lập khi không nhận được dữ liệu kỳ vọng.
+- **Unobservable window:** exact confirmed start/end bounds, data sources, and timestamp uncertainty.
+- **Do raw logs survive?** Are logs retained provider-side/queued for replay, or permanently lost?
+- **Affected resources and controls:** IAM policy changes, trust changes, cloud accounts, log types, and linked detection rules.
+- **Activity during the gap:** reconcile alternate audit sources, config snapshots, and IaC/deploy history; note limits if full reconstruction is impossible.
+- **Remediation:** restore least-privilege collector rights, canary-test source to sink, check detections and routing.
+- **Recurrence prevention:** monitor delivery failures, heartbeats, and ingest lag; create independent alerts when expected data ceases.
 
-Không thể nói “không có thay đổi trái phép trong một giờ đó” chỉ vì SIEM không có bản ghi. Nếu nguồn provider còn log gốc, có thể phục hồi một phần phạm vi điều tra; nếu không còn, khoảng trống phải được ghi nhận như một **giới hạn assurance** và đánh giá theo mức rủi ro của dữ liệu, quyền và tài sản liên quan.
+Never claim “no unauthorized changes occurred during that hour” just because the SIEM has no records. If provider logs remain, partial reconstruction is possible; otherwise, record the gap as an **assurance limitation** and evaluate risk across the affected data, privileges, and assets.
 
-## 14. Từ phát hiện gap tới hồ sơ bằng chứng
+## 14. From Gap Discovery to Evidence Record
 
-Một finding về monitoring gap nên là một đối tượng có thể truy vết, thay vì ghi chú mơ hồ “thiếu log”. Tối thiểu cần:
+A monitoring gap finding should be a traceable artifact rather than a vague note saying “missing logs”. Minimum contents:
 
-- **Asset và control:** asset ID, môi trường, rule ID và baseline version tại thời điểm gap.
-- **Phạm vi gap:** nguồn/event type bị thiếu, mắt xích bị lỗi và các asset chịu ảnh hưởng.
-- **Thời gian:** `firstKnownGood`, `firstKnownBad`, `detectedAt`, `recoveredAt` (nếu có); không suy đoán thời điểm chính xác khi chỉ biết khoảng giữa hai lần kiểm tra.
-- **Dữ liệu quan sát:** expected source, actual state, kiểm tra đã thực hiện, tool/query version và mức chắc chắn.
-- **Ảnh hưởng:** control/detection nào không thể đánh giá, khả năng điều tra còn lại, mức quan trọng của tài sản.
-- **Trách nhiệm và xử lý:** owner, finding/ticket, quyết định risk acceptance, hành động, retest và tài liệu lưu trữ.
+- **Asset and control:** asset ID, environment, rule ID, and baseline version at gap time.
+- **Gap scope:** missing sources/event types, failing pipeline link, and affected assets.
+- **Timing:** `firstKnownGood`, `firstKnownBad`, `detectedAt`, `recoveredAt` (if any); avoid guessing exact timestamps when only check intervals are known.
+- **Observed data:** expected source, actual state, checks performed, tool/query versions, and certainty level.
+- **Impact:** which controls/detections cannot be assessed, remaining investigative capability, asset criticality.
+- **Accountability and handling:** owner, finding/ticket, risk acceptance decision, actions, retest, and archival records.
 
-Ví dụ JSON **giả định**:
+**Hypothetical** JSON example:
 
 ```json
 {
@@ -447,130 +447,130 @@ Ví dụ JSON **giả định**:
 }
 ```
 
-Trường `firstKnownGood` và `firstKnownBad` trong ví dụ mô tả **hai quan sát**; khoảng bắt đầu chính xác của gap có thể nằm giữa chúng. Không tính toàn bộ khoảng đó là thời gian mất dữ liệu đã được chứng minh. Khi biết giới hạn thời gian, báo cáo cần mô tả độ bất định để người điều tra không nhận kết luận chính xác giả tạo.
+`firstKnownGood` and `firstKnownBad` here reflect **two observations**; the exact gap onset lies somewhere between them. Do not report the whole span as proven data loss duration. When time bounds exist, express uncertainty so investigators do not rely on false precision.
 
-Đảm bảo bằng chứng gốc có nguồn, thời điểm có múi giờ, quyền thu thập và cơ chế kiểm tra tính toàn vẹn phù hợp; bảo vệ quyền truy xuất, retention và thông tin nhạy cảm. Không đưa token, private key, credential, dữ liệu khách hàng hoặc raw log không cần thiết vào ticket chỉ để chứng minh có gap.
+Ensure raw evidence carries sources, timezone-aware timestamps, collection permissions, and integrity checks; protect retrieval rights, retention, and sensitive data. Never paste tokens, private keys, credentials, customer data, or unnecessary raw logs into tickets just to prove a gap exists.
 
-## 15. Xếp mức độ ưu tiên và quyết định xử lý gap
+## 15. Prioritizing and Deciding How to Handle Gaps
 
-Mức ưu tiên không nên chỉ dựa vào số bản ghi bị thiếu. Cần xem xét đồng thời:
+Priority should never rest solely on missing record counts. Weigh simultaneously:
 
-| Yếu tố | Câu hỏi ưu tiên |
+| Factor | Prioritization Question |
 | --- | --- |
-| **Asset criticality** | Đó có phải production, dữ liệu nhạy cảm, control plane hoặc hệ thống thanh toán? |
-| **Attack surface** | Gap có che API public, privileged identity hay workload đa thuê không? |
-| **Control importance** | Có mất khả năng audit truy cập nhạy cảm hoặc hành động quản trị đặc quyền không? |
-| **Breadth** | Một node, toàn cluster, nhiều account hay toàn bộ log pipeline? |
-| **Duration** | Gap xảy ra bao lâu và độ bất định thời gian là bao nhiêu? |
-| **Detectability elsewhere** | Có nguồn độc lập nào vẫn cung cấp bằng chứng để điều tra không? |
-| **Recovery potential** | Log có thể replay từ nguồn/queue không, hay đã mất vĩnh viễn? |
-| **Compensating controls** | Có policy ngăn hành động nguy hiểm, access review hoặc snapshot đủ mới không? |
+| **Asset criticality** | Is this production, sensitive data, control plane, or payment systems? |
+| **Attack surface** | Does the gap blind public APIs, privileged identities, or multi-tenant workloads? |
+| **Control importance** | Is auditing lost for sensitive data access or privileged admin actions? |
+| **Breadth** | One node, a whole cluster, multiple accounts, or the entire log pipeline? |
+| **Duration** | How long has the gap persisted, and what is the timing uncertainty? |
+| **Detectability elsewhere** | Do independent sources still supply investigative evidence? |
+| **Recovery potential** | Can logs replay from sources/queues, or are they permanently lost? |
+| **Compensating controls** | Are there preventive policies, access reviews, or sufficiently fresh snapshots? |
 
-Ví dụ, một dashboard metric cho workload thử nghiệm bị trễ vài phút thường có mức ảnh hưởng khác với mất audit cho các thao tác quản trị trên cloud production. Nếu các điều kiện rủi ro chưa được biết vì thiếu dữ liệu, phải ghi **uncertainty** và nâng mức ưu tiên điều tra tương ứng, không giả định mức rủi ro bằng không.
+For instance, a few minutes of delayed dashboard metrics on a test workload differs sharply from losing production cloud admin audits. When risk factors are unknown due to missing data, record **uncertainty** and elevate investigative priority accordingly—never assume zero risk.
 
-### Runbook xử lý gap
+### Gap Handling Runbook
 
-1. **Xác nhận scope và owner:** tài sản nào đáng lẽ có telemetry, nguồn nào có quyền chịu trách nhiệm?
-2. **Xác định gap type:** thiếu inventory, source, pipeline, parser, detection, route hay evidence.
-3. **Khoanh vùng khoảng thời gian:** tìm last known good, first known bad, độ trễ và nguồn thời gian.
-4. **Đánh giá tác động:** control nào không thể chứng minh, tình huống nào có thể đã bị bỏ sót.
-5. **Giảm rủi ro:** hạn chế thay đổi nhạy cảm nếu cần, tăng quan sát từ nguồn độc lập và phối hợp incident response theo chính sách.
-6. **Sửa nguyên nhân:** khôi phục audit/collector, quyền tối thiểu, queue, parser, rule, alert route hoặc cập nhật inventory.
-7. **Retest end-to-end:** xác nhận sự kiện thử qua đúng các mắt xích và cảnh báo tới người xử lý.
-8. **Đóng hoặc chấp nhận rủi ro:** lưu bằng chứng, khoảng không thể phục hồi, residual risk, phê duyệt ngoại lệ nếu còn cần.
-9. **Phòng ngừa tái diễn:** kiểm tra onboarding, health monitoring, alert, automation và hướng dẫn vận hành.
+1. **Confirm scope and owner:** which assets ought to have telemetry, and which source owner is accountable?
+2. **Identify gap type:** inventory, source, pipeline, parser, detection, routing, or evidence gap.
+3. **Bound the timeframe:** determine last known good, first known bad, lag, and clock sources.
+4. **Assess impact:** which controls cannot be proven, and which scenarios could have gone unseen?
+5. **Mitigate risk:** restrict sensitive changes if warranted, increase independent-source checks, and coordinate incident response per policy.
+6. **Fix root cause:** restore audits/collectors, least-privilege rights, queues, parsers, rules, alert routes, or inventory entries.
+7. **Retest end-to-end:** verify synthetic events traverse every link and alerts reach responders.
+8. **Close or accept risk:** retain evidence, unrecoverable intervals, residual risk, and exception approvals if still needed.
+9. **Prevent recurrence:** audit onboarding, health monitoring, alerts, automation, and runbooks.
 
-**Khắc phục hiện tại không xóa được lịch sử gap.** Khi nguồn dữ liệu quá khứ không thể phục hồi, cần giữ khoảng thiếu trong hồ sơ audit và xác định mức độ tin cậy của các kết luận trong giai đoạn đó.
+**Fixing the present does not erase historical gaps.** When historical data is unrecoverable, keep the blind window in audit records and qualify confidence in conclusions covering that period.
 
-## 16. Giám sát chính hệ thống monitoring
+## 16. Monitoring the Monitoring System Itself
 
-Một hệ thống giám sát tốt phải phát hiện được việc **nó ngừng nhìn thấy** những đối tượng đã cam kết quan sát. Đây là nguyên tắc *monitor the monitor* hoặc *watchdog*.
+A sound monitoring system must detect when **it stops seeing** targets it committed to observe. This is the *monitor the monitor* or *watchdog* principle.
 
-Các kiểm soát đề xuất:
+Recommended controls:
 
-- **Heartbeat có nguồn kỳ vọng:** đối chiếu inventory và last-seen theo từng asset, tránh chỉ kiểm tra tổng số message.
-- **Canary event định kỳ:** tạo event an toàn có test ID và xác minh nó đến đích trong ngưỡng.
-- **Independent health path:** đặt kiểm tra bên ngoài pipeline chính khi rủi ro mất toàn bộ pipeline là đáng kể.
-- **Queue/delivery monitoring:** theo dõi backlog, retry, dropped count và ingest delay theo nguồn.
-- **Parser/detection health:** kiểm thử schema, query failure, rule disabled/suppression, kết quả synthetic tests.
-- **Alert-route health:** test thông báo tới on-call, xác nhận escalation và theo dõi mute/silence hết hạn.
-- **Evidence retrievability:** kiểm tra định kỳ rằng dữ liệu đã lưu theo retention có thể tìm lại với quyền hợp lệ.
+- **Heartbeats with expected inventories:** reconcile inventories against per-asset last-seen timestamps rather than checking total message volume alone.
+- **Periodic canary events:** emit safe events with test IDs and verify arrival at destination within thresholds.
+- **Independent health path:** place checks outside the primary pipeline when full-pipeline outage risk is significant.
+- **Queue/delivery monitoring:** track backlogs, retries, dropped counts, and ingest delays by source.
+- **Parser/detection health:** test schemas, query failures, disabled/suppressed rules, and synthetic test results.
+- **Alert-route health:** test notifications to on-call, confirm escalation, and monitor expiring mutes/silences.
+- **Evidence retrievability:** periodically verify retained logs remain searchable under authorized roles.
 
-Không có một watchdog nào là hoàn hảo. Nếu watchdog dùng cùng mạng, cùng credential và cùng log store với đường chính, lỗi chung có thể làm cả hai mất tín hiệu. Khi yêu cầu assurance cao, cần phân tích **common-mode failures** và cân nhắc một đường quan sát độc lập thực sự.
+No watchdog is infallible. If the watchdog shares the same network, credentials, and log store as the primary path, common faults blind both. For high assurance, analyze **common-mode failures** and consider truly independent observation paths.
 
-## 17. Chỉ số theo dõi monitoring gap
+## 17. Metrics for Tracking Monitoring Gaps
 
-| Chỉ số | Cách tính hoặc ý nghĩa | Cảnh báo diễn giải |
+| Metric | Calculation or Meaning | Interpretation Caveats |
 | --- | --- | --- |
-| **Asset coverage** | Tài sản có đủ nguồn bắt buộc / tất cả tài sản trong phạm vi | Bỏ sót asset từ inventory làm mẫu số thấp giả tạo |
-| **Control evidence coverage** | Cặp asset–control có evidence hợp lệ / cặp bắt buộc | Coverage không phải tỷ lệ PASS |
-| **Number of open gaps** | Số finding chưa xử lý, phân theo severity và lớp lỗi | Một gap toàn hệ thống có thể nguy hiểm hơn nhiều gap nhỏ |
-| **Gap duration** | Khoảng mất quan sát có cơ sở xác định, kèm bất định | Không suy ra thời gian bắt đầu chính xác từ hai lần sample |
-| **Time to detect gap** | Thời gian từ khi gap bắt đầu đến lúc được xác định nếu có timestamp tin cậy | Không nên ghi số liệu chính xác khi thiếu mốc gốc |
-| **Time to restore visibility** | Thời gian từ finding đến khi retest chứng minh đường quan sát phục hồi | Đóng ticket không đồng nghĩa phục hồi |
-| **Pipeline delivery rate** | Số event xác nhận đến đích / số event có thể đếm đáng tin tại nguồn | Cần định nghĩa xử lý duplicate, sampling, batch và late arrival |
-| **Ingestion delay** | Khoảng cách giữa event time và ingest time | Chịu ảnh hưởng clock skew và độ trễ chuyển tiếp |
-| **Detection test pass rate** | Số positive/negative/missing-source tests đạt / số tests bắt buộc | Test không tương đương bảo đảm mọi event đều được phát hiện |
-| **Unrecoverable evidence windows** | Khoảng thời gian mất bằng chứng không thể phục hồi | Phải giữ lại trong đánh giá rủi ro và audit |
+| **Asset coverage** | Assets with all mandatory sources / all in-scope assets | Omitting assets from inventory artificially shrinks denominators |
+| **Control evidence coverage** | Asset–control pairs with valid evidence / mandatory pairs | Coverage is not pass rate |
+| **Number of open gaps** | Unresolved findings by severity and fault layer | One system-wide gap can outweigh many minor gaps |
+| **Gap duration** | Evidenced blind window, including uncertainty | Never infer exact onset from two periodic samples |
+| **Time to detect gap** | Elapsed time from gap start to detection if trusted timestamps exist | Do not state exact metrics without origin timestamps |
+| **Time to restore visibility** | Elapsed time from finding to retest proving path recovery | Closing a ticket does not mean visibility returned |
+| **Pipeline delivery rate** | Events confirmed at sink / reliably counted source events | Must define handling of duplicates, sampling, batches, and late arrivals |
+| **Ingestion delay** | Gap between event time and ingest time | Affected by clock skew and forwarding delays |
+| **Detection test pass rate** | Passing positive/negative/missing-source tests / mandatory tests | Passing tests do not guarantee every real event is caught |
+| **Unrecoverable evidence windows** | Periods of permanently lost evidence | Must remain visible in risk assessments and audits |
 
-Tổ chức có thể thống kê **risk-weighted gap exposure** bằng cách kết hợp số tài sản, mức quan trọng và thời gian thiếu quan sát. Tuy nhiên, trọng số phải được định nghĩa, phê duyệt và công bố; tránh biến một điểm tổng hợp thành lời khẳng định bảo mật tuyệt đối.
+Organizations can compute **risk-weighted gap exposure** combining asset counts, criticality, and unobservable durations. However, weights must be defined, approved, and published; never turn a composite score into an absolute security claim.
 
-Khi trình bày dashboard, nên thể hiện các khoảng trống theo timeline và tài sản, phân biệt `PASS`, `FAIL`, `UNKNOWN`, `EXCEPTION`, `NOT_APPLICABLE`. Ví dụ, một account mới chưa thể truy vấn audit do thiếu quyền phải được hiển thị **UNKNOWN và ảnh hưởng coverage**, thay vì bị loại khỏi báo cáo.
+On dashboards, display gaps by timeline and asset, separating `PASS`, `FAIL`, `UNKNOWN`, `EXCEPTION`, and `NOT_APPLICABLE`. For instance, a new account lacking audit query permissions should display as **UNKNOWN with coverage impact**, rather than dropping off reports.
 
-## 18. Tích hợp gap analysis vào SDLC và vận hành
+## 18. Integrating Gap Analysis into SDLC and Operations
 
-| Giai đoạn | Việc cần làm | Bằng chứng cần lưu |
+| Stage | Activities | Evidence to Retain |
 | --- | --- | --- |
-| Thiết kế | Định nghĩa log/monitoring requirements, threat model, ownership và baseline | Control mapping, nguồn kỳ vọng, acceptance criteria |
-| Tạo tài nguyên | Bắt buộc onboarding monitoring cho account/cluster/node mới | Provisioning workflow, inventory reconciliation |
-| Pull request | Review log policy, parser, detection rules, alert routing và quyền collector | Diff, approval, automated checks |
-| Trước deploy | Test nguồn telemetry, schema, positive/negative và missing-source scenarios | Test results, release decision, rollback plan |
-| Sau deploy | Kiểm tra source-to-sink, freshness, coverage và owner | Canary ID, API state, snapshot evidence |
-| Vận hành liên tục | Đối chiếu inventory, phát hiện data gap, route finding và xử lý | Coverage dashboard, gap register, incident ticket |
-| Định kỳ | Truy xuất log theo retention, review ngoại lệ và test khôi phục pipeline | Retrieval report, approved exceptions, retest |
-| Sau sự cố | Xác định blind spots và giới hạn điều tra, bổ sung detection gaps | Incident timeline, root cause, cải tiến có kiểm chứng |
+| Design | Define log/monitoring requirements, threat models, ownership, and baselines | Control mappings, expected sources, acceptance criteria |
+| Resource creation | Mandate monitoring onboarding for new accounts/clusters/nodes | Provisioning workflows, inventory reconciliation |
+| Pull request | Review log policies, parsers, detection rules, alert routes, and collector rights | Diffs, approvals, automated checks |
+| Pre-deploy | Test telemetry sources, schemas, positive/negative, and missing-source cases | Test results, release decisions, rollback plans |
+| Post-deploy | Verify source-to-sink, freshness, coverage, and owners | Canary IDs, API states, snapshot evidence |
+| Continuous operations | Reconcile inventories, detect data gaps, route findings, remediate | Coverage dashboards, gap registers, incident tickets |
+| Periodic | Retrieve logs per retention, review exceptions, test pipeline recovery | Retrieval reports, approved exceptions, retests |
+| Post-incident | Identify blind spots and investigation limits; add detection gaps | Incident timelines, root causes, verified improvements |
 
-**RACI** cần xác định rõ: đội tạo tài nguyên chịu trách nhiệm onboarding, đội observability/logging duy trì pipeline, đội detection/security duy trì luật, chủ dịch vụ xử lý các ảnh hưởng nghiệp vụ và risk owner chấp thuận ngoại lệ. Cơ cấu có thể khác nhau nhưng không nên để một gap tồn tại vì “không rõ đội nào sở hữu”.
+**RACI** must be explicit: resource creators own onboarding, observability/logging owns pipelines, detection/security owns rules, service owners handle business impact, and risk owners approve exceptions. Structures vary, yet no gap should linger because “ownership was unclear”.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-1. **Đếm nguồn đã đăng ký thay vì tài sản kỳ vọng:** mất tài sản mới khỏi mẫu số.
-2. **Coi không có alert là không có sự cố:** bỏ qua khả năng rule, collector hoặc tuyến cảnh báo bị hỏng.
-3. **Dùng một heartbeat để chứng minh mọi loại log:** health của exporter không chứng minh Kubernetes audit hoặc IAM events có đủ.
-4. **Nhầm Kubernetes Events với audit logs:** bỏ sót những API calls quan trọng.
-5. **Tin tổng lượng ingest cao nghĩa là coverage tốt:** một nguồn quan trọng có thể mất dữ liệu khi những nguồn khác vẫn tạo lượng log lớn.
-6. **Dựa vào `up == 0` cho tài sản đã mất khỏi service discovery:** không đối chiếu inventory độc lập.
-7. **Không thử parser sau nâng cấp:** raw event vẫn có nhưng detection không còn nhận diện.
-8. **Tạo alert nhưng không thử người nhận:** rule đúng nhưng không ai xử lý được.
-9. **Bỏ qua khoảng thời gian và nguồn timestamp:** suy luận sai detection latency và phạm vi ảnh hưởng.
-10. **Không ghi nhận dữ liệu không thể phục hồi:** đóng finding khiến hồ sơ audit đánh mất lịch sử điểm mù.
-11. **Đánh dấu UNKNOWN thành PASS:** làm sai lệch tỷ lệ tuân thủ và cảm giác an toàn.
-12. **Mở rộng retention mà không kiểm soát dữ liệu nhạy cảm:** tăng chi phí, rủi ro privacy và nguy cơ lộ secret.
-13. **Dùng allowlist/suppression không thời hạn:** che mất hành vi thật sau đợt tuning.
-14. **Chỉ kiểm thử thành phần riêng lẻ:** không phát hiện được lỗi source–sink–parser–alert.
-15. **Dựa vào test staging để tuyên bố production an toàn:** bỏ qua khác biệt về policy, identity và event types.
+1. **Counting registered sources instead of expected assets:** drops new assets from the denominator.
+2. **Assuming no alerts means no incidents:** overlooks broken rules, collectors, or alert routes.
+3. **Using one heartbeat to prove all log classes:** exporter health does not prove Kubernetes audit or IAM events arrive.
+4. **Confusing Kubernetes Events with audit logs:** misses critical API calls.
+5. **Trusting high total ingest volume as good coverage:** one critical source can drop silently while noisy sources keep volume high.
+6. **Relying on `up == 0` for assets dropped from service discovery:** lacks independent inventory reconciliation.
+7. **Skipping parser tests after upgrades:** raw events arrive yet detections stop matching.
+8. **Creating alerts without testing recipients:** sound rules go unactioned.
+9. **Ignoring time intervals and clock sources:** miscalculates detection latency and blast-radius windows.
+10. **Failing to log unrecoverable data:** closing findings erases historical blind spots from audit trails.
+11. **Marking UNKNOWN as PASS:** distorts compliance ratios and creates false confidence.
+12. **Extending retention without controlling sensitive data:** increases cost, privacy risk, and secret exposure.
+13. **Using indefinite allowlists/suppressions:** masks real threats after tuning.
+14. **Testing only isolated components:** misses source–sink–parser–alert integration failures.
+15. **Using staging tests to claim production safety:** overlooks policy, identity, and event-type differences.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-Assessment Exercises
 
-1. Inventory có 24 cloud accounts production, trong đó 20 accounts đã bật audit và có canary đến sink, 2 accounts không có cấu hình audit, 2 accounts API collector thiếu quyền. Hãy tính asset coverage, xác định trạng thái của 4 accounts còn lại và đề xuất cách khắc phục.
-2. Một dashboard cho thấy không có thay đổi `ClusterRoleBinding` trong tuần. Hãy thiết kế một phép thử chứng minh rule phát hiện loại thay đổi này còn hoạt động và một phép thử mất nguồn.
-3. Sau nâng cấp runtime, số log được ingest không đổi nhưng tỷ lệ phát hiện container đặc quyền giảm. Có thể xuất hiện những gap nào tại parser, rule, nguồn event hoặc phạm vi asset?
-4. Prometheus trả về không có kết quả cho `up{job="node-exporter"} == 0`, trong khi có node mới trên cloud. Vì sao điều này không có nghĩa mọi node khỏe mạnh? Thiết kế cơ chế đối chiếu kỳ vọng.
-5. Sự kiện audit được sinh lúc 10:00, đến SIEM lúc 10:15 nhưng alert phát lúc 10:17. Hãy phân biệt ingestion delay với detection/alerting delay; cần biết thêm gì để tin vào các timestamp đó?
-6. Một cluster không có log hai giờ, log provider vẫn còn một phần nhưng SIEM bị mất vĩnh viễn phần khác. Hãy viết kết luận assurance thể hiện đúng giới hạn quan sát và cách xử lý dữ liệu không thể phục hồi.
-7. Một rule monitoring bị mute có thời hạn vì bảo trì nhưng không tự bật lại. Hãy phân loại gap, xác định chủ sở hữu, kiểm soát bù trừ và phép retest cần thiết.
-8. Xây dựng bảng asset–control–evidence cho một hệ thống có API, Kubernetes, database, IAM và CI/CD; chỉ rõ tài sản nào phải phát sinh loại log gì và người nào xác minh.
+1. An inventory holds 24 production cloud accounts: 20 have auditing enabled with canaries reaching the sink, 2 lack audit config, and 2 have API collectors lacking permissions. Compute asset coverage, classify the 4 remaining accounts, and propose remediation.
+2. A dashboard shows zero `ClusterRoleBinding` changes this week. Design a test proving the detection rule for such changes works and a missing-source test.
+3. After a runtime upgrade, total ingested log volume stays flat while privileged-container detections drop. Which gaps could arise across parsers, rules, event sources, or asset scope?
+4. Prometheus returns empty for `up{job="node-exporter"} == 0` while new cloud nodes were added. Why does this not mean every node is healthy? Design an expected-inventory reconciliation check.
+5. An audit event is emitted at 10:00, reaches SIEM at 10:15, and alerts at 10:17. Distinguish ingestion delay from detection/alerting delay; what else is needed to trust these timestamps?
+6. A cluster lost logs for two hours: provider logs survive partially, while SIEM lost another part permanently. Draft an assurance conclusion accurately reflecting observation limits and unrecoverable data handling.
+7. A monitoring rule was temporarily muted for maintenance yet never auto-re-enabled. Classify the gap, assign owners, define compensating controls, and specify required retests.
+8. Build an asset–control–evidence table for a system with APIs, Kubernetes, databases, IAM, and CI/CD; specify which asset emits which logs and who verifies them.
 
-**Tiêu chí đánh giá câu trả lời:** phải trình bày được **tài sản trong phạm vi → yêu cầu bảo mật → nguồn tín hiệu kỳ vọng → quan sát thực tế và độ tin cậy → loại gap/khoảng thời gian → quyết định xử lý → bằng chứng retest**. Nêu rõ trường hợp nào còn UNKNOWN, trường hợp nào thực sự FAIL và tại sao.
+**Answer evaluation criteria:** must present **in-scope assets → security requirement → expected signal sources → actual observations and trustworthiness → gap type/timeframe → handling decision → retest evidence**. Clearly separate what remains UNKNOWN versus truly FAIL and why.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM) for Federal Information Systems and Organizations:** tư duy giám sát liên tục gắn với rủi ro, lựa chọn chỉ số, đánh giá và hành động.
-- **NIST SP 800-53**, các nhóm **AU** (Audit and Accountability), **SI** (System and Information Integrity), **CA** (Assessment, Authorization, and Monitoring), **CM** (Configuration Management), **IR** (Incident Response): tham khảo quy tắc logging, monitoring, assessment và xử lý.
-- **Kubernetes Documentation – Auditing, Events, RBAC, API Access Control:** phân biệt loại tín hiệu, nguồn ghi và giới hạn khi quan sát control plane.
-- **Prometheus Documentation – Querying, Alerting, Service Discovery:** ngữ nghĩa `up`, `absent_over_time`, vector matching và những trường hợp target biến mất.
-- **OpenTelemetry Documentation – Collector, Logs, Metrics, Traces:** hiểu pipeline thu thập, xử lý, chuyển tiếp và cơ chế xác định nguồn telemetry.
-- **OWASP Logging Cheat Sheet:** cân bằng yêu cầu ghi nhận sự kiện bảo mật với bảo vệ dữ liệu nhạy cảm.
-- **Tài liệu auditing và monitoring của nhà cung cấp cloud** theo dịch vụ cụ thể: xác minh loại sự kiện, cơ chế lưu trữ, giới hạn API, điều kiện bật log và trách nhiệm giữa nhà cung cấp với khách hàng.
+- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM) for Federal Information Systems and Organizations:** risk-driven continuous monitoring, metric selection, assessment, and action.
+- **NIST SP 800-53**, families **AU** (Audit and Accountability), **SI** (System and Information Integrity), **CA** (Assessment, Authorization, and Monitoring), **CM** (Configuration Management), **IR** (Incident Response): rules for logging, monitoring, assessment, and remediation.
+- **Kubernetes Documentation – Auditing, Events, RBAC, API Access Control:** distinguishing signal types, audit sources, and control-plane observability limits.
+- **Prometheus Documentation – Querying, Alerting, Service Discovery:** semantics of `up`, `absent_over_time`, vector matching, and disappearing targets.
+- **OpenTelemetry Documentation – Collector, Logs, Metrics, Traces:** collection pipelines, processing, forwarding, and telemetry source identification.
+- **OWASP Logging Cheat Sheet:** balancing security event recording with sensitive data protection.
+- **Cloud provider auditing and monitoring documentation** per specific service: verifying event classes, storage mechanisms, API limits, log enablement conditions, and shared responsibility.
 
-**Monitoring gap** là một rủi ro cần được đo và xử lý như các phát hiện bảo mật khác. Chương trình security assurance có cơ sở khi xác định được **mọi tài sản cần giám sát, những nguồn bằng chứng bắt buộc, khoảng thời gian không thể quan sát và kết quả kiểm thử sau khắc phục**. Khả năng nhìn thấy chính các điểm mù của mình là điều kiện thiết yếu để đưa ra kết luận an toàn có trách nhiệm.
+A **monitoring gap** is a risk that must be measured and remediated like any security finding. A security assurance program stands on solid ground when it identifies **all assets needing monitoring, mandatory evidence sources, unobservable intervals, and post-remediation test outcomes**. Seeing your own blind spots is essential for responsible security conclusions.

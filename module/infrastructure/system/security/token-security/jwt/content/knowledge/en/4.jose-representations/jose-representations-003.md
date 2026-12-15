@@ -1,23 +1,23 @@
-# JWS JSON Serialization: dạng tổng quát và dạng rút gọn
+# JWS JSON Serialization: General and Flattened Forms
 
-## 1. JWS JSON Serialization là gì?
+## 1. What Is JWS JSON Serialization?
 
-Trong họ tiêu chuẩn **JOSE** (*JSON Object Signing and Encryption*), **JWS JSON Serialization** là cách biểu diễn nội dung được bảo vệ bằng chữ ký số hoặc MAC (*Message Authentication Code*) dưới dạng một đối tượng JSON. Tiêu chuẩn được định nghĩa trong [RFC 7515 – JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515).
+Within the **JOSE** (*JSON Object Signing and Encryption*) family of standards, **JWS JSON Serialization** is a way of representing content protected by a digital signature or MAC (*Message Authentication Code*) as a JSON object. The standard is defined in [RFC 7515 – JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515).
 
-Khác với **JWS Compact Serialization** chỉ biểu diễn một chữ ký/MAC bằng chuỗi ba đoạn, JWS JSON Serialization hỗ trợ hai hình thức:
+Unlike **JWS Compact Serialization**, which represents only a single signature/MAC as a three-segment string, JWS JSON Serialization supports two forms:
 
-- **General JWS JSON Serialization:** chứa mảng `signatures`, cho phép gắn nhiều chữ ký/MAC độc lập lên cùng một payload.
-- **Flattened JWS JSON Serialization:** biểu diễn một chữ ký/MAC duy nhất bằng các trường ở cấp cao nhất, không cần mảng.
+- **General JWS JSON Serialization:** contains a `signatures` array, allowing multiple independent signatures/MACs to be attached to the same payload.
+- **Flattened JWS JSON Serialization:** represents a single signature/MAC using top-level fields, without requiring an array.
 
-Hai hình thức này cùng bảo vệ một payload theo cơ chế JWS. Chúng khác nhau ở cấu trúc JSON và số lượng chữ ký được biểu diễn, không phải hai thuật toán mật mã khác nhau.
+Both forms protect a payload under the JWS mechanism. They differ in JSON structure and the number of signatures represented, not in being two different cryptographic algorithms.
 
-Trong phạm vi **Security - JSON Web Token (JWT)**, cần phân biệt rõ: RFC 7519 định nghĩa JWT được tuần tự hóa bằng **JWS Compact Serialization** hoặc **JWE Compact Serialization**. Một đối tượng JWS JSON Serialization có payload là JSON claims vẫn là một JWS JSON Serialization; nó **không trở thành biểu diễn JWT chuẩn theo RFC 7519** chỉ vì payload trông giống Claims Set.
+In the context of **Security - JSON Web Token (JWT)**, it is important to distinguish: RFC 7519 defines JWTs serialized via **JWS Compact Serialization** or **JWE Compact Serialization**. A JWS JSON Serialization object whose payload is JSON claims remains a JWS JSON Serialization; it **does not become a standard RFC 7519 JWT representation** simply because its payload looks like a Claims Set.
 
-## 2. Hai hình thức biểu diễn
+## 2. Two Serialization Forms
 
 ### 2.1. General JWS JSON Serialization
 
-General Serialization sử dụng một đối tượng JSON có `payload` chung và mảng `signatures`. Mỗi phần tử của mảng mô tả một chữ ký/MAC riêng:
+General Serialization uses a JSON object with a shared `payload` and a `signatures` array. Each element of the array describes an individual signature/MAC:
 
 ```json
 {
@@ -41,21 +41,21 @@ General Serialization sử dụng một đối tượng JSON có `payload` chung
 }
 ```
 
-Các chuỗi đặt trong dấu ngoặc nhọn ở ví dụ là placeholder để minh họa cấu trúc, không phải giá trị base64url hoặc chữ ký có thể xác minh.
+Strings in angle brackets in the example are placeholders to illustrate structure, not verifiable base64url values or signatures.
 
-Đặc điểm:
+Characteristics:
 
-- `payload` được biểu diễn một lần và dùng chung cho các chữ ký.
-- `signatures` là mảng các đối tượng chữ ký.
-- Mỗi đối tượng chữ ký có giá trị `signature` và có thể có `protected` cùng `header`.
-- Mỗi chữ ký có thể sử dụng protected header, khóa và thuật toán riêng, tùy chính sách của hệ thống.
-- Các chữ ký được xác minh độc lập trên signing input tương ứng, cùng tham chiếu tới payload chung.
+- `payload` is represented once and shared across all signatures.
+- `signatures` is an array of signature objects.
+- Each signature object has a `signature` value and may include `protected` and `header`.
+- Each signature can use its own protected header, key, and algorithm, depending on system policy.
+- Signatures are verified independently over their respective signing inputs, referencing the common payload.
 
-Một đối tượng General Serialization có thể chứa nhiều chữ ký từ nhiều bên hoặc nhiều chữ ký của cùng một hệ thống theo các khóa/thuật toán khác nhau. Cấu trúc này không tự định nghĩa ai là bên có thẩm quyền, cần bao nhiêu chữ ký, hay chữ ký nào bắt buộc phải hợp lệ. Những điều kiện đó thuộc chính sách của ứng dụng nhận.
+A General Serialization object can contain multiple signatures from different parties or multiple signatures from the same system using different keys/algorithms. The structure itself does not define who is authorized, how many signatures are required, or which signatures must be valid. Those conditions belong to the receiving application's policy.
 
 ### 2.2. Flattened JWS JSON Serialization
 
-Flattened Serialization dùng khi chỉ cần một chữ ký/MAC. Thay vì mảng `signatures`, các trường của một đối tượng chữ ký được đặt trực tiếp ở cấp cao nhất:
+Flattened Serialization is used when only one signature/MAC is needed. Instead of a `signatures` array, the fields of a single signature object are placed directly at the top level:
 
 ```json
 {
@@ -68,47 +68,47 @@ Flattened Serialization dùng khi chỉ cần một chữ ký/MAC. Thay vì mả
 }
 ```
 
-Các trường có ý nghĩa tương ứng với một phần tử trong mảng `signatures` của General Serialization:
+The fields correspond to a single element in the `signatures` array of General Serialization:
 
-- `payload`: payload được mã hóa base64url theo quy tắc JWS thông thường.
-- `protected`: protected header được mã hóa base64url.
-- `header`: unprotected header dưới dạng JSON, nếu có.
-- `signature`: chữ ký/MAC được mã hóa base64url.
+- `payload`: the payload base64url-encoded per standard JWS rules.
+- `protected`: the base64url-encoded protected header.
+- `header`: the unprotected header in JSON form, if present.
+- `signature`: the base64url-encoded signature/MAC.
 
-Flattened Serialization giúp cấu trúc gọn hơn khi chỉ có một chữ ký. Nó vẫn là JWS JSON Serialization, không phải JWS Compact và cũng không phải JWT Compact.
+Flattened Serialization provides a more compact JSON structure when there is only one signature. It remains a JWS JSON Serialization, neither JWS Compact nor JWT Compact.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct Comparison
 
-| Tiêu chí | General Serialization | Flattened Serialization |
+| Criterion | General Serialization | Flattened Serialization |
 | --- | --- | --- |
-| Cấu trúc chữ ký | Mảng `signatures` | Các trường chữ ký ở cấp cao nhất |
-| Số chữ ký được biểu diễn | Một hoặc nhiều chữ ký | Một chữ ký |
-| Payload | Một payload dùng chung | Một payload |
-| Protected/unprotected header | Riêng cho từng chữ ký | Một cặp header |
-| Trường hợp phù hợp | Nhiều chữ ký, nhiều bên xác nhận, chuyển đổi thuật toán | Một chữ ký với cấu trúc JSON |
-| Có phải JWT Compact không? | Không | Không |
+| Signature structure | `signatures` array | Signature fields at top level |
+| Number of signatures represented | One or more signatures | One signature |
+| Payload | One shared payload | One payload |
+| Protected/unprotected header | Separate per signature | Single header pair |
+| Suitable use cases | Multiple signatures, multi-party attestation, algorithm migration | Single signature in a JSON structure |
+| Is it JWT Compact? | No | No |
 
 ```mermaid
 flowchart TB
-    P["Payload chung"] --> G["General JWS JSON"]
+    P["Shared Payload"] --> G["General JWS JSON"]
     P --> F["Flattened JWS JSON"]
     G --> GA["signatures[]"]
-    GA --> S1["Chữ ký A"]
-    GA --> S2["Chữ ký B"]
-    GA --> SN["... Chữ ký N"]
-    F --> FS["Một chữ ký ở cấp cao nhất"]
+    GA --> S1["Signature A"]
+    GA --> S2["Signature B"]
+    GA --> SN["... Signature N"]
+    F --> FS["Single top-level signature"]
 ```
 
-## 3. Protected Header và Unprotected Header
+## 3. Protected Header and Unprotected Header
 
-JWS JSON Serialization hỗ trợ hai vùng header:
+JWS JSON Serialization supports two header areas:
 
-| Vùng | Trường JSON | Biểu diễn | Có nằm trong signing input? |
+| Area | JSON Field | Representation | Included in Signing Input? |
 | --- | --- | --- | --- |
-| **Protected Header** | `protected` | JSON Header được mã hóa UTF-8 rồi base64url | Có |
-| **Unprotected Header** | `header` | Đối tượng JSON trực tiếp | Không |
+| **Protected Header** | `protected` | JSON Header UTF-8 encoded then base64url encoded | Yes |
+| **Unprotected Header** | `header` | Direct JSON object | No |
 
-Ví dụ một chữ ký:
+Example of one signature:
 
 ```json
 {
@@ -121,71 +121,71 @@ Ví dụ một chữ ký:
 }
 ```
 
-Protected header có thể chứa các tham số như `alg`, `typ`, `cty`, `crit` và `kid`. Các tham số này được đưa vào dữ liệu ký/MAC thông qua phần protected header đã mã hóa.
+The protected header can contain parameters such as `alg`, `typ`, `cty`, `crit`, and `kid`. These parameters are included in the signed/MACed data via the encoded protected header segment.
 
-Unprotected header có thể chứa thông tin bổ trợ không cần được bảo vệ bằng chữ ký/MAC. Ví dụ `kid` đôi khi được đặt ở vùng này để hỗ trợ tra cứu khóa. Vì vùng này **không được ký**, người nhận không được xem giá trị ở đó là bằng chứng xác thực hoặc cho phép nó ghi đè chính sách tin cậy.
+The unprotected header can carry auxiliary information that does not require signature/MAC protection. For example, `kid` is sometimes placed here to assist key lookup. Because this area **is not signed**, the recipient must not treat values placed there as authentication evidence or allow them to override trust policy.
 
-Một số quy tắc quan trọng:
+Important rules:
 
-1. Không được có cùng tên tham số trong cả protected header và unprotected header của cùng một chữ ký. Nếu trùng tên, phải từ chối JWS vì cách hiểu trở nên mơ hồ.
-2. Tham số quyết định thuật toán như `alg` phải được xử lý theo chính sách tin cậy; trong thiết kế an toàn, đặt chúng trong protected header để bảo vệ tính toàn vẹn.
-3. Tham số `crit` và các phần mở rộng ảnh hưởng tới cách diễn giải JWS phải được bảo vệ và phải được bên nhận hiểu rõ. Nếu có critical parameter mà bên nhận không hỗ trợ, phải từ chối.
-4. `kid` chỉ là gợi ý chọn khóa. Dù nằm trong protected header, nó không tự xác lập nguồn gốc hoặc độ tin cậy của khóa.
+1. The same parameter name must not appear in both the protected header and unprotected header of the same signature. If a name is duplicated, the JWS must be rejected because interpretation becomes ambiguous.
+2. Algorithm-determining parameters such as `alg` must be handled under trust policy; in secure designs, place them in the protected header to protect integrity.
+3. The `crit` parameter and extensions affecting JWS interpretation must be integrity-protected and understood by the recipient. If an unsupported critical parameter is present, reject the JWS.
+4. `kid` is only a key-selection hint. Even when inside the protected header, it does not independently establish key origin or trustworthiness.
 
-**Đừng nhầm base64url với mã hóa bí mật:** protected header được mã hóa theo dạng biểu diễn, nhưng ai có JWS đều có thể giải mã base64url để đọc nó. Unprotected header vốn đã là JSON hiển thị trực tiếp.
+**Do not confuse base64url with encryption:** the protected header is encoded for representation, and anyone with the JWS can base64url-decode and read it. The unprotected header is already directly visible JSON.
 
-## 4. Payload dùng chung và dữ liệu được ký
+## 4. Shared Payload and Signed Data
 
-Trong JWS JSON Serialization thông thường, trường `payload` chứa payload được mã hóa base64url. Nếu payload là JSON, quy trình thường là:
+In standard JWS JSON Serialization, the `payload` field contains the base64url-encoded payload. If the payload is JSON, the workflow is typically:
 
-1. Tuần tự hóa đối tượng JSON thành chuỗi JSON theo quy tắc của ứng dụng.
-2. Chuyển chuỗi JSON thành bytes UTF-8.
-3. Mã hóa bytes bằng base64url không dấu đệm để tạo giá trị `payload`.
-4. Dùng chính giá trị payload đó để tính signing input cho từng chữ ký.
+1. Serialize the JSON object to a JSON string according to application rules.
+2. Convert the JSON string to UTF-8 bytes.
+3. Encode the bytes using unpadded base64url to produce the `payload` value.
+4. Use that exact payload value to compute the signing input for each signature.
 
-Với chữ ký thứ *i*, đặt:
+For the *i*-th signature, let:
 
-- `protected_i`: giá trị chuỗi base64url trong trường `protected` của chữ ký thứ *i*.
-- `payload`: giá trị chuỗi base64url dùng chung trong đối tượng JWS.
+- `protected_i`: the base64url string value in the `protected` field of signature *i*.
+- `payload`: the shared base64url string value in the JWS object.
 
-Signing input theo quy tắc JWS:
+Signing input per JWS rules:
 
 ```text
 signingInput_i =
     ASCII(protected_i + "." + payload)
 ```
 
-Nếu protected header không được biểu diễn riêng trong một trường hợp JWS hợp lệ, phần tương ứng trong signing input là chuỗi rỗng. Tuy nhiên, với JWS có thuật toán bảo vệ thông thường, tham số `alg` cần được xử lý đúng và phải chịu sự kiểm soát của bên xác minh.
+If the protected header is not separately represented in a valid JWS case, the corresponding part in the signing input is an empty string. However, for standard cryptographically protected JWSs, the `alg` parameter must be properly handled and enforced by the verifier.
 
-Điểm quan trọng là **mỗi chữ ký có signing input riêng**, bởi protected header của từng chữ ký có thể khác nhau. Payload được dùng chung, nhưng chữ ký A không xác minh trên protected header của chữ ký B.
+The crucial point is that **each signature has its own signing input**, because each signature's protected header can differ. The payload is shared, but signature A does not verify against signature B's protected header.
 
 ```mermaid
 flowchart TD
-    P["Payload bytes"] --> PB["Base64url một lần"]
-    PB --> SH["Payload segment dùng chung"]
+    P["Payload bytes"] --> PB["Base64url encoded once"]
+    PB --> SH["Shared payload segment"]
     H1["Protected Header A"] --> H1B["Base64url A"]
     H2["Protected Header B"] --> H2B["Base64url B"]
     H1B --> I1["ASCII(headerA + '.' + payload)"]
     SH --> I1
     H2B --> I2["ASCII(headerB + '.' + payload)"]
     SH --> I2
-    I1 --> S1["Ký/MAC bằng khóa A"]
-    I2 --> S2["Ký/MAC bằng khóa B"]
-    S1 --> OUT["Một JWS JSON có hai chữ ký"]
+    I1 --> S1["Sign/MAC with Key A"]
+    I2 --> S2["Sign/MAC with Key B"]
+    S1 --> OUT["One JWS JSON with two signatures"]
     S2 --> OUT
 ```
 
-Unprotected header **không nằm trong signing input**. Thay đổi nó không làm chữ ký/MAC thất bại, vì thế dữ liệu ở vùng này không được dùng làm cơ sở duy nhất cho quyết định bảo mật.
+The unprotected header **is not included in the signing input**. Modifying it does not cause signature/MAC verification to fail, so data in this area must never be used as the sole basis for security decisions.
 
-## 5. Ví dụ General Serialization với hai chữ ký
+## 5. General Serialization Example with Two Signatures
 
-Giả sử một tổ chức muốn cùng một thông điệp được ký bởi hai khóa độc lập:
+Suppose an organization wants the same message signed by two independent keys:
 
-- Khóa A dùng thuật toán chữ ký RSA-PSS với SHA-256 (`PS256`).
-- Khóa B dùng thuật toán chữ ký ECDSA P-256 với SHA-256 (`ES256`).
-- Payload là cùng một nội dung JSON.
+- Key A uses RSA-PSS with SHA-256 (`PS256`).
+- Key B uses ECDSA P-256 with SHA-256 (`ES256`).
+- The payload is the same JSON content.
 
-Đối tượng minh họa:
+Illustrative object:
 
 ```json
 {
@@ -203,93 +203,93 @@ Giả sử một tổ chức muốn cùng một thông điệp được ký bở
 }
 ```
 
-Đây là ví dụ về cấu trúc, không phải token có thể xác minh. Các placeholder cần được thay bằng bytes và chữ ký thật theo đúng thuật toán.
+This is a structural example, not a verifiable token. Placeholders must be replaced with real bytes and signatures matching the respective algorithms.
 
-Khi xác minh:
+During verification:
 
-1. Đọc `payload` một lần và kiểm tra biểu diễn base64url.
-2. Với chữ ký A, giải mã protected header A, kiểm tra `alg`, chọn khóa xác minh A từ nguồn tin cậy, tạo signing input A và xác minh chữ ký A.
-3. Với chữ ký B, thực hiện tương tự nhưng dùng protected header B, khóa B và signing input B.
-4. Đưa kết quả từng chữ ký vào chính sách chấp nhận đã được cấu hình.
+1. Read `payload` once and validate its base64url representation.
+2. For signature A, decode protected header A, validate `alg`, select verification key A from a trusted source, construct signing input A, and verify signature A.
+3. For signature B, repeat similarly using protected header B, key B, and signing input B.
+4. Feed each signature's result into the configured acceptance policy.
 
-Nếu chữ ký A hợp lệ còn chữ ký B không hợp lệ, đối tượng JWS không tự cho biết ứng dụng nên chấp nhận hay từ chối. Có thể tồn tại chính sách yêu cầu **cả hai chữ ký**, hoặc chỉ cần **một chữ ký thuộc tập khóa được tin cậy**. Ứng dụng phải quy định rõ điều kiện đó.
+If signature A is valid while signature B is invalid, the JWS object does not by itself state whether the application should accept or reject. Policy might require **both signatures**, or only **one signature from a trusted key set**. The application must explicitly specify that condition.
 
-### Nhiều chữ ký không đồng nghĩa với chữ ký ngưỡng
+### Multiple Signatures Do Not Equal Threshold Signatures
 
-General Serialization chỉ là cách mang nhiều chữ ký/MAC trên cùng payload. Nó không tự triển khai:
+General Serialization is merely a way to carry multiple signatures/MACs over the same payload. It does not implement:
 
-- Cơ chế *threshold signature* hoặc chia sẻ khóa.
-- Quy tắc biểu quyết hay đồng thuận.
-- Danh sách người ký bắt buộc.
-- Thứ tự ưu tiên hoặc cấp bậc thẩm quyền giữa người ký.
-- Chính sách “ít nhất N trên M chữ ký”.
+- *Threshold signature* schemes or key sharing.
+- Voting or consensus rules.
+- Mandatory signer lists.
+- Priority order or authority hierarchy among signers.
+- "At least N of M signatures" policies.
 
-Nếu nghiệp vụ yêu cầu các điều kiện này, ứng dụng phải định nghĩa và kiểm tra chúng riêng. Không được suy luận ý nghĩa chính sách chỉ từ việc mảng `signatures` có nhiều phần tử.
+If business logic requires these conditions, the application must define and enforce them separately. Policy semantics must not be inferred merely from the `signatures` array having multiple entries.
 
-## 6. Khi nào dùng General và khi nào dùng Flattened?
+## 6. When to Use General vs. Flattened?
 
-### Dùng General khi có nhiều chữ ký
+### Use General When Multiple Signatures Are Needed
 
-Một số tình huống phù hợp:
+Suitable scenarios include:
 
-- **Nhiều tổ chức cùng xác nhận một thông điệp:** mỗi bên ký cùng payload bằng khóa riêng của mình.
-- **Chuyển đổi thuật toán:** trong giai đoạn chuyển đổi, hệ thống có thể phát hành nhiều chữ ký để các nhóm người nhận hỗ trợ những bộ thuật toán/khóa khác nhau, theo chính sách rõ ràng.
-- **Nhiều lớp xác nhận độc lập:** một tài liệu có thể cần chữ ký của đơn vị tạo và đơn vị phê duyệt.
-- **Kiểm tra chữ ký theo nhiều khóa:** một thông điệp được ký bằng nhiều khóa có mục đích khác nhau.
+- **Multiple organizations attesting to one message:** each party signs the same payload with its own private key.
+- **Algorithm transition:** during a migration period, a system may issue multiple signatures so recipient groups supporting different algorithm/key suites can verify under explicit policy.
+- **Multiple independent approval layers:** a document may require signatures from both creator and approver units.
+- **Verification across multiple keys:** a message is signed with multiple keys serving different purposes.
 
-General Serialization chỉ cung cấp cấu trúc mang chữ ký. Việc chữ ký đại diện cho tổ chức nào, vai trò gì và chữ ký nào cần hợp lệ phải được xác định bằng cấu hình tin cậy bên ngoài và chính sách nghiệp vụ.
+General Serialization only provides the container for carrying signatures. Which organization a signature represents, what role it plays, and which signatures must be valid must be determined via external trust configuration and business policy.
 
-### Dùng Flattened khi chỉ có một chữ ký
+### Use Flattened When Only One Signature Is Needed
 
-Flattened phù hợp khi:
+Flattened is suitable when:
 
-- Payload chỉ cần một chữ ký/MAC.
-- Hệ thống muốn biểu diễn theo JSON thay vì chuỗi Compact.
-- Cần dùng cấu trúc `header` và `protected` riêng biệt.
-- Giao thức trao đổi đã quy định rõ đối tượng JWS JSON Serialization.
+- The payload needs only a single signature/MAC.
+- The system prefers a JSON representation over a Compact string.
+- Separate `header` and `protected` structures are needed.
+- The exchange protocol explicitly mandates a JWS JSON Serialization object.
 
-Nếu ứng dụng cần định dạng JWT theo RFC 7519, hãy dùng đúng JWS Compact hoặc JWE Compact theo yêu cầu. Không tự thay JWT Compact bằng Flattened chỉ vì payload có các claim giống JWT.
+If an application requires the JWT format per RFC 7519, use JWS Compact or JWE Compact as specified. Do not substitute Flattened for JWT Compact merely because the payload contains JWT-like claims.
 
-## 7. Quy trình xác minh JWS JSON Serialization
+## 7. JWS JSON Serialization Verification Flow
 
-Quy trình xác minh cần xử lý cấu trúc JSON, từng protected header, payload chung và chính sách chữ ký. Một luồng tổng quát:
+The verification workflow must handle JSON structure, each protected header, the shared payload, and signature policy. A general flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận JWS JSON"] --> B["Parse JSON nghiêm ngặt"]
-    B --> C{"General hay Flattened?"}
-    C -->|General| D["Đọc payload và mảng signatures"]
-    C -->|Flattened| E["Đọc payload và một signature"]
-    D --> F["Lặp qua từng chữ ký"]
-    E --> G["Xử lý chữ ký duy nhất"]
-    F --> H["Giải mã protected header"]
+    A["Receive JWS JSON"] --> B["Parse JSON strictly"]
+    B --> C{"General or Flattened?"}
+    C -->|General| D["Read payload and signatures array"]
+    C -->|Flattened| E["Read payload and single signature"]
+    D --> F["Iterate over each signature"]
+    E --> G["Process single signature"]
+    F --> H["Decode protected header"]
     G --> H
-    H --> I["Ghép header đã bảo vệ<br/>với payload chung"]
-    I --> J["Chọn khóa tin cậy,<br/>kiểm tra thuật toán"]
-    J --> K{"Chữ ký/MAC hợp lệ?"}
-    K -->|Không| L["Ghi nhận thất bại"]
-    K -->|Có| M["Ghi nhận chữ ký hợp lệ"]
-    L --> N["Áp dụng chính sách<br/>chữ ký bắt buộc"]
+    H --> I["Combine protected header<br/>with shared payload"]
+    I --> J["Select trusted key,<br/>check algorithm"]
+    J --> K{"Signature/MAC valid?"}
+    K -->|No| L["Record failure"]
+    K -->|Yes| M["Record valid signature"]
+    L --> N["Apply mandatory<br/>signature policy"]
     M --> N
-    N --> O{"Đáp ứng chính sách?"}
-    O -->|Không| R["Từ chối"]
-    O -->|Có| S["Chấp nhận payload<br/>theo ngữ cảnh"]
+    N --> O{"Policy satisfied?"}
+    O -->|No| R["Reject"]
+    O -->|Yes| S["Accept payload<br/>in context"]
 ```
 
-Các bước nên thực hiện:
+Recommended steps:
 
-1. **Parse JSON nghiêm ngặt:** yêu cầu đúng kiểu đối tượng, trường bắt buộc và cấu trúc General hoặc Flattened; từ chối tên thành viên JSON trùng lặp để tránh khác biệt cách diễn giải giữa các parser.
-2. **Xác định dạng serialization:** nếu có `signatures`, xử lý General; nếu có `signature` ở cấp cao nhất, xử lý Flattened. Không chấp nhận cấu trúc lai hoặc trường mâu thuẫn.
-3. **Kiểm tra payload:** kiểm tra biểu diễn base64url và lấy đúng bytes payload. Nếu giao thức dùng detached payload, phải có đúng bytes bên ngoài theo quy tắc đã thống nhất.
-4. **Xử lý từng chữ ký:** giải mã protected header, kết hợp về mặt ngữ nghĩa với unprotected header, từ chối tham số trùng tên và kiểm tra các critical parameter.
-5. **Kiểm tra thuật toán:** chỉ chấp nhận thuật toán nằm trong allowlist của ngữ cảnh; kiểm tra tương thích với loại khóa và mục đích sử dụng.
-6. **Chọn khóa từ nguồn tin cậy:** dùng cấu hình issuer/đối tác và `kid` như gợi ý tra cứu. Không lấy khóa từ header chưa tin cậy làm nguồn gốc tin cậy.
-7. **Tạo signing input riêng:** dùng nguyên giá trị protected header đã mã hóa và payload segment theo đúng quy tắc JWS.
-8. **Xác minh từng chữ ký:** kiểm tra chữ ký số/MAC với khóa và thuật toán tương ứng.
-9. **Áp dụng chính sách:** quyết định cần tất cả, một chữ ký cụ thể hay một tập chữ ký đạt điều kiện. Không mặc định rằng một chữ ký hợp lệ là đủ.
-10. **Sử dụng payload:** chỉ sau khi các kiểm tra cần thiết thành công mới phân tích và sử dụng nội dung theo ngữ cảnh ứng dụng.
+1. **Parse JSON strictly:** enforce object type, mandatory fields, and General or Flattened structure; reject duplicate JSON member names to avoid parser interpretation discrepancies.
+2. **Identify serialization form:** if `signatures` is present, handle General; if top-level `signature` is present, handle Flattened. Reject hybrid structures or conflicting fields.
+3. **Validate payload:** validate base64url encoding and extract exact payload bytes. If the protocol uses a detached payload, obtain the exact external bytes per agreed rules.
+4. **Process each signature:** decode protected header, semantically merge with unprotected header, reject duplicate parameter names, and validate critical parameters.
+5. **Check algorithm:** accept only algorithms on the context's allowlist; verify compatibility with key type and intended usage.
+6. **Select key from trusted source:** use issuer/partner configuration and `kid` as a lookup hint. Do not use a key from an untrusted header as the root of trust.
+7. **Construct per-signature signing input:** use the exact encoded protected header value and payload segment per JWS rules.
+8. **Verify each signature:** validate the digital signature/MAC with the corresponding key and algorithm.
+9. **Apply acceptance policy:** determine whether all, a specific signature, or a qualifying subset of signatures is required. Do not assume one valid signature suffices.
+10. **Consume payload:** only after required checks pass should the content be parsed and used in the application context.
 
-### Mã giả xác minh tổng quát
+### General Verification Pseudocode
 
 ```text
 function verifyJwsJson(jwsObject, trustPolicy):
@@ -340,108 +340,108 @@ function verifyJwsJson(jwsObject, trustPolicy):
     return payloadBytes
 ```
 
-Đây là mã giả mô tả các trách nhiệm bảo mật, không phải triển khai đầy đủ. Ví dụ giả định payload được nhúng và dùng cách mã hóa base64url mặc định; đồng thời áp dụng profile chặt yêu cầu thuật toán lấy từ protected header. Nếu dùng `kid` trong unprotected header làm gợi ý tra cứu, kết quả vẫn phải được ràng buộc với nguồn khóa và chính sách tin cậy đã cấu hình. Một triển khai thực tế cần kiểm tra kiểu dữ liệu, giới hạn kích thước, lỗi parser, tham số bắt buộc và các quy tắc riêng của thuật toán. Chính sách chấp nhận chữ ký phải được xác định bởi ứng dụng, không do payload hoặc unprotected header tự quyết định.
+This pseudocode illustrates security responsibilities, not a complete implementation. The example assumes an embedded payload with default base64url encoding, and enforces a strict profile requiring the algorithm to come from the protected header. If `kid` in an unprotected header is used as a lookup hint, the resolved key must still be bound to the configured key source and trust policy. An actual implementation must validate data types, size limits, parser errors, required parameters, and algorithm-specific rules. Signature acceptance policy must be determined by the application, never dictated by the payload or unprotected header.
 
-## 8. Quan hệ với JWT
+## 8. Relationship with JWT
 
-JWS JSON Serialization và JWT có thể dùng cùng các khái niệm như payload, protected header, thuật toán và khóa, nhưng chúng có phạm vi khác nhau:
+JWS JSON Serialization and JWT share concepts like payload, protected header, algorithms, and keys, but they differ in scope:
 
-| Đặc điểm | JWS JSON Serialization | JWT dùng JWS Compact |
+| Characteristic | JWS JSON Serialization | JWT Using JWS Compact |
 | --- | --- | --- |
-| Định dạng ngoài | Đối tượng JSON | Chuỗi Compact ba đoạn |
-| Payload | Dữ liệu byte bất kỳ | JWT Claims Set |
-| Số chữ ký | General: nhiều; Flattened: một | Một chữ ký/MAC trong JWS Compact |
-| Header | Có protected và unprotected header | JOSE Header được bảo vệ |
-| Có phải JWT theo RFC 7519? | Không | Có, nếu payload và các điều kiện JWT phù hợp |
-| Mã hóa bí mật payload? | Không; JWS chỉ ký/MAC | Không; JWS chỉ ký/MAC |
+| Outer format | JSON object | Three-segment Compact string |
+| Payload | Arbitrary byte data | JWT Claims Set |
+| Number of signatures | General: multiple; Flattened: one | One signature/MAC in JWS Compact |
+| Header | Has protected and unprotected headers | Protected JOSE Header |
+| Is it a JWT per RFC 7519? | No | Yes, if payload and JWT conditions fit |
+| Encrypts payload for secrecy? | No; JWS only signs/MACs | No; JWS only signs/MACs |
 
-Một hệ thống có thể đặt JSON Claims Set làm payload của JWS JSON Serialization để bảo vệ dữ liệu. Tuy nhiên, nếu giao thức yêu cầu JWT theo RFC 7519, đối tượng JWS JSON đó không thay thế được JWT Compact. Nếu cần JWT có nhiều lớp bảo vệ, có thể cân nhắc **Nested JWT** theo đúng cấu trúc JWS Compact bên trong JWE Compact, thay vì tự mở rộng định dạng JWT bằng General Serialization.
+A system can place a JSON Claims Set as the payload of a JWS JSON Serialization to protect data. However, if a protocol requires an RFC 7519 JWT, that JWS JSON object cannot replace JWT Compact. If a JWT requires multiple protection layers, consider a **Nested JWT** structured as JWS Compact inside JWE Compact, rather than extending the JWT format with General Serialization.
 
-JWS JSON Serialization cũng không mã hóa payload. Base64url chỉ chuyển bytes sang dạng văn bản có thể nhúng trong JSON. Nếu dữ liệu cần được giữ kín với người quan sát, phải thiết kế cơ chế mã hóa phù hợp, chẳng hạn JWE.
+JWS JSON Serialization also does not encrypt the payload. Base64url merely converts bytes into text embeddable in JSON. If data must remain confidential from observers, an appropriate encryption mechanism such as JWE must be designed.
 
-## 9. Những lỗi thiết kế và xử lý thường gặp
+## 9. Common Design and Processing Mistakes
 
-### 9.1. Tin unprotected header
+### 9.1. Trusting the unprotected header
 
-Unprotected header không tham gia signing input, nên bên trung gian có thể thay đổi nó mà không làm chữ ký thất bại. Nếu ứng dụng dùng một giá trị ở đây để chọn thuật toán, xác định issuer hoặc cấp quyền, kẻ tấn công có thể tác động đến quyết định đó.
+The unprotected header is not part of the signing input, so intermediaries can modify it without breaking signature verification. If an application uses a value from here to pick an algorithm, identify an issuer, or grant permissions, an attacker can influence that decision.
 
-**Cách xử lý:** tham số ảnh hưởng đến xác minh phải nằm trong vùng được bảo vệ hoặc được lấy từ cấu hình tin cậy; unprotected header chỉ dùng cho thông tin bổ trợ không nhạy cảm.
+**Remediation:** parameters affecting verification must reside in the protected area or come from trusted configuration; use the unprotected header only for non-sensitive auxiliary metadata.
 
-### 9.2. Chấp nhận một chữ ký hợp lệ mà không có chính sách
+### 9.2. Accepting any single valid signature without policy
 
-Một General Serialization có thể chứa nhiều chữ ký. Nếu ứng dụng chỉ kiểm tra “có ít nhất một chữ ký đúng” trong khi nghiệp vụ yêu cầu cả bên phát hành và bên phê duyệt, thông điệp có thể được chấp nhận thiếu xác nhận cần thiết.
+A General Serialization object can contain multiple signatures. If an application only checks "at least one valid signature" when business logic requires both issuer and approver, messages may be accepted without required authorization.
 
-**Cách xử lý:** định nghĩa rõ danh tính/nhóm khóa cần có, số lượng chữ ký hợp lệ, vai trò của từng chữ ký và hành vi khi có chữ ký lỗi hoặc không nhận diện được.
+**Remediation:** explicitly define required identities/key groups, count of valid signatures, role of each signature, and behavior when invalid or unrecognized signatures are present.
 
-### 9.3. Dùng chung payload nhưng xác minh sai signing input
+### 9.3. Sharing the payload but verifying with the wrong signing input
 
-Mỗi chữ ký có protected header riêng. Dùng header A để xác minh chữ ký B sẽ tạo signing input sai. Tương tự, parse rồi serialize lại payload có thể làm thay đổi bytes và khiến xác minh không còn đúng.
+Each signature has its own protected header. Using header A to verify signature B produces the wrong signing input. Similarly, parsing and re-serializing the payload can alter bytes and cause verification to fail.
 
-**Cách xử lý:** với từng chữ ký, lấy đúng protected segment của nó và payload segment gốc trong đối tượng; ghép hai chuỗi bằng dấu chấm để tạo signing input.
+**Remediation:** for each signature, take its exact protected segment and the original payload segment in the object; join the two strings with a dot to form the signing input.
 
-### 9.4. Coi nhiều chữ ký là nhiều lớp mã hóa
+### 9.4. Treating multiple signatures as multiple encryption layers
 
-Nhiều chữ ký không che giấu payload và không làm nội dung bí mật hơn. Bất kỳ ai có đối tượng JWS đều có thể đọc payload base64url thông thường.
+Multiple signatures do not conceal the payload and do not make content more confidential. Anyone holding the JWS object can read the standard base64url payload.
 
-**Cách xử lý:** nếu yêu cầu tính bí mật, sử dụng JWE hoặc một cơ chế mã hóa phù hợp. JWS và JWE giải quyết các thuộc tính bảo mật khác nhau.
+**Remediation:** if confidentiality is required, use JWE or an appropriate encryption mechanism. JWS and JWE address different security properties.
 
-### 9.5. Coi JSON Serialization là JWT
+### 9.5. Treating JSON Serialization as a JWT
 
-Một payload có `iss`, `sub`, `aud`, `exp` vẫn không làm đối tượng JWS JSON trở thành JWT theo RFC 7519. Hình thức tuần tự hóa JWT được quy định riêng.
+A payload containing `iss`, `sub`, `aud`, and `exp` still does not make a JWS JSON object an RFC 7519 JWT. JWT serialization forms are specified separately.
 
-**Cách xử lý:** xác định rõ giao thức cần JWS JSON hay JWT; kiểm tra đúng định dạng đầu vào và không dùng thay thế lẫn nhau.
+**Remediation:** explicitly define whether the protocol expects JWS JSON or JWT; validate the exact input format and do not use them interchangeably.
 
-### 9.6. Không kiểm soát parser và kích thước
+### 9.6. Lacking parser and size controls
 
-Đối tượng JSON có thể bị làm lớn bất thường, chứa nhiều chữ ký, trường trùng tên hoặc giá trị không đúng kiểu. Parser khác nhau có thể diễn giải không thống nhất.
+JSON objects can be crafted to be abnormally large, contain many signatures, have duplicate fields, or hold wrong types. Different parsers may interpret them inconsistently.
 
-**Cách xử lý:** giới hạn kích thước payload và số chữ ký, từ chối tên thành viên trùng, kiểm tra kiểu/giá trị trường và xử lý lỗi theo cách fail-closed.
+**Remediation:** cap payload size and signature count, reject duplicate member names, validate field types/values, and fail closed on errors.
 
-## 10. Bảng quyết định lựa chọn
+## 10. Selection Decision Table
 
-| Nhu cầu | Hình thức nên xem xét | Lý do |
+| Need | Format to Consider | Reason |
 | --- | --- | --- |
-| Một chữ ký, giao thức yêu cầu chuỗi token ngắn | JWS Compact | Biểu diễn ba đoạn đơn giản |
-| Một chữ ký, giao thức trao đổi đối tượng JSON | Flattened JWS JSON | Không cần mảng chữ ký |
-| Nhiều bên ký cùng payload | General JWS JSON | Mỗi chữ ký có header và giá trị xác minh riêng |
-| Chuyển đổi thuật toán với nhiều nhóm người nhận | General JWS JSON, nếu chính sách cho phép | Có thể mang nhiều chữ ký trên cùng payload |
-| Cần JWT theo RFC 7519 | JWS Compact hoặc JWE Compact | Đây là các dạng tuần tự hóa JWT được quy định |
-| Cần bảo mật nội dung payload | JWE | JWS JSON chỉ ký/MAC, không mã hóa payload |
-| Cần ký và đồng thời mã hóa JWT | Nested JWT theo chuẩn | Kết hợp JWS và JWE theo các lớp được quy định |
+| Single signature, protocol requires short token string | JWS Compact | Simple three-segment representation |
+| Single signature, protocol exchanges JSON objects | Flattened JWS JSON | No need for a signatures array |
+| Multiple parties signing the same payload | General JWS JSON | Each signature has its own header and verification value |
+| Algorithm transition across recipient groups | General JWS JSON, if policy allows | Can carry multiple signatures over the same payload |
+| Needs RFC 7519 JWT | JWS Compact or JWE Compact | These are the specified JWT serialization forms |
+| Needs payload confidentiality | JWE | JWS JSON only signs/MACs, does not encrypt payload |
+| Needs both signed and encrypted JWT | Standard Nested JWT | Combines JWS and JWE in defined layers |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** General JWS JSON Serialization khác Flattened ở điểm cốt lõi nào?
+**Question 1.** What is the core difference between General JWS JSON Serialization and Flattened?
 
-**Đáp án:** General dùng mảng `signatures` để biểu diễn nhiều chữ ký; Flattened đặt các trường của một chữ ký ở cấp cao nhất.
+**Answer:** General uses a `signatures` array to represent multiple signatures; Flattened places a single signature's fields at the top level.
 
-**Câu 2.** Hai chữ ký trong General Serialization có cùng signing input không?
+**Question 2.** Do two signatures in General Serialization share the same signing input?
 
-**Đáp án:** Không nhất thiết. Payload segment dùng chung, nhưng protected header của từng chữ ký có thể khác, nên signing input được tạo riêng cho từng chữ ký.
+**Answer:** Not necessarily. The payload segment is shared, but each signature's protected header can differ, so the signing input is constructed individually per signature.
 
-**Câu 3.** Thay đổi unprotected header có làm chữ ký thất bại không?
+**Question 3.** Does modifying the unprotected header cause the signature to fail?
 
-**Đáp án:** Không nhất thiết, vì unprotected header không nằm trong signing input. Đây là lý do không dùng nó làm căn cứ bảo mật.
+**Answer:** Not necessarily, because the unprotected header is not part of the signing input. That is why it must not be used as a security basis.
 
-**Câu 4.** Một General JWS có hai chữ ký hợp lệ có tự động chứng minh rằng nghiệp vụ đã được hai bên phê duyệt không?
+**Question 4.** Does a General JWS with two valid signatures automatically prove two-party business approval?
 
-**Đáp án:** Không. Ứng dụng phải xác định khóa nào thuộc bên nào và định nghĩa rõ chính sách chữ ký bắt buộc.
+**Answer:** No. The application must determine which key belongs to which party and define an explicit required-signature policy.
 
-**Câu 5.** Payload của JWS JSON có chứa `iss`, `sub`, `exp` thì đối tượng đó có phải JWT theo RFC 7519 không?
+**Question 5.** If a JWS JSON payload contains `iss`, `sub`, and `exp`, is that object an RFC 7519 JWT?
 
-**Đáp án:** Không chỉ dựa vào các claim. JWT theo RFC 7519 sử dụng JWS Compact hoặc JWE Compact Serialization; JWS JSON vẫn là một biểu diễn JWS JSON.
+**Answer:** Not based on the claims alone. RFC 7519 JWTs use JWS Compact or JWE Compact Serialization; JWS JSON remains a JWS JSON representation.
 
-**Câu 6.** General Serialization có mã hóa payload vì nó là JSON không?
+**Question 6.** Does General Serialization encrypt the payload because it is JSON?
 
-**Đáp án:** Không. Payload thường được base64url-encode để biểu diễn, không phải mã hóa bí mật. Muốn bảo mật nội dung cần JWE hoặc cơ chế mã hóa phù hợp.
+**Answer:** No. The payload is typically base64url-encoded for representation, not confidentially encrypted. Content secrecy requires JWE or an appropriate encryption mechanism.
 
-## 12. Tài liệu chuẩn tham khảo
+## 12. Normative References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): định nghĩa General và Flattened JWS JSON Serialization, protected/unprotected header, signing input và xác minh chữ ký.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): quy định JWT Claims Set và các dạng tuần tự hóa JWT.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWK Set.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán chữ ký, MAC và mã hóa dùng trong JOSE.
-- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): phần mở rộng payload không base64url trong JWS và các điều kiện áp dụng.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): hướng dẫn an toàn khi xử lý JWT, thuật toán, khóa và ngữ cảnh sử dụng.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): defines General and Flattened JWS JSON Serialization, protected/unprotected headers, signing input, and signature verification.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): specifies JWT Claims Set and JWT serialization forms.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWK Set.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signature, MAC, and encryption algorithms used in JOSE.
+- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): non-base64url payload extension in JWS and applicability conditions.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security guidance for handling JWTs, algorithms, keys, and usage contexts.
 
-**Ghi nhớ:** General Serialization mang nhiều chữ ký trên cùng payload; Flattened Serialization mang một chữ ký bằng các trường ở cấp cao nhất. Cả hai đều là JWS JSON Serialization. Chúng bảo vệ tính toàn vẹn/xác thực theo chữ ký hoặc MAC, không mã hóa bí mật payload và không thay thế định dạng JWT Compact được RFC 7519 quy định.
+**Takeaway:** General Serialization carries multiple signatures over a shared payload; Flattened Serialization carries a single signature using top-level fields. Both are JWS JSON Serializations. They protect integrity/authenticity via signature or MAC, do not confidentially encrypt the payload, and do not replace the JWT Compact format specified by RFC 7519.

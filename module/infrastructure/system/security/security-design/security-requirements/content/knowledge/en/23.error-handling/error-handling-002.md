@@ -1,26 +1,26 @@
-# Không lộ stack trace
+# No stack trace disclosure
 
-## 1. Mục tiêu của yêu cầu
+## 1. Objective of the requirement
 
-Một request lỗi không nên trở thành cách tải về thông tin triển khai của hệ thống. Khi client gửi dữ liệu sai, một dependency ngừng hoạt động hoặc chương trình gặp lỗi bất ngờ, phản hồi vẫn phải tuân theo một hợp đồng công khai đã được thiết kế trước.
+A failed request should not become a way to download implementation details of the system. When a client sends invalid data, a dependency goes down, or the program hits an unexpected bug, responses must still follow a pre-designed public contract.
 
-Trong chương Error handling, yêu cầu **không lộ stack trace** có nghĩa là thông tin chẩn đoán nội bộ không vượt qua ranh giới tới người hoặc thành phần không được phép nhận thông tin đó. Phạm vi không chỉ là response JSON: trang HTML lỗi, header, luồng sự kiện, thông báo trên giao diện và công cụ hỗ trợ cũng có thể làm lộ cùng dữ liệu.
+In the Error handling chapter, the requirement **no stack trace disclosure** means internal diagnostic information does not cross the boundary to unauthorized people or components. Scope is not limited to JSON responses: HTML error pages, headers, event streams, UI notifications, and support tools can leak the same data.
 
-Trong module đặc tả yêu cầu bảo mật, câu “ẩn lỗi trên production” chưa đủ. Cần chỉ rõ:
+In a security requirements specification module, saying "hide errors in production" is insufficient. You must specify:
 
-- Thông tin nào được phép xuất hiện ở từng đầu ra.
-- Tầng nào chịu trách nhiệm khi lỗi xảy ra trước hoặc sau controller.
-- Cách hỗ trợ điều tra mà không đưa chi tiết nội bộ cho client.
-- Cách kiểm chứng trên đường thành công, đường lỗi và cấu hình triển khai thực tế.
-- Người chịu trách nhiệm cho yêu cầu, bằng chứng và rủi ro còn lại.
+- Which information is permitted in each output.
+- Which layer is responsible when errors occur before or after the controller.
+- How to support investigations without exposing internal details to clients.
+- How to verify across happy paths, error paths, and actual deployment configurations.
+- Who owns the requirements, evidence, and residual risk.
 
-Sau bài này, người học có thể biến một nguy cơ lộ thông tin qua lỗi thành yêu cầu đo được, gắn yêu cầu với thiết kế xử lý lỗi và viết tiêu chí nghiệm thu tương ứng.
+After this lesson, learners can turn error-disclosure risks into measurable requirements, tie requirements to error-handling design, and write corresponding acceptance criteria.
 
-## 2. Stack trace tiết lộ những gì?
+## 2. What does a stack trace disclose?
 
-Stack trace mô tả chuỗi lời gọi tại thời điểm một exception được tạo hoặc ghi nhận. Trong Java, đầu ra chẩn đoán thường đi kèm tên exception, message, các frame và có thể có chuỗi nguyên nhân hoặc exception bị suppressed.
+A stack trace describes the call chain at the moment an exception is created or captured. In Java, diagnostic output typically includes the exception name, message, stack frames, and potentially a cause chain or suppressed exceptions.
 
-Ví dụ minh họa bằng dữ liệu tổng hợp:
+Illustrative example using synthetic data:
 
 ```text
 com.example.persistence.QueryExecutionException:
@@ -30,19 +30,19 @@ com.example.persistence.QueryExecutionException:
 Caused by: java.lang.IllegalStateException: configuration rejected
 ```
 
-Nếu nội dung này xuất hiện trong response công khai, nó có thể tiết lộ:
+If this content appears in a public response, it can disclose:
 
-| Nhóm thông tin | Ví dụ | Giá trị đối với hành vi lạm dụng |
+| Information category | Example | Value to abuse |
 |---|---|---|
-| Cấu trúc chương trình | Package, class, method, tên module | Suy luận thành phần và đường đi của request |
-| Chi tiết triển khai | Tên file, số dòng, đường dẫn nội bộ | Đối chiếu lỗi với phiên bản hoặc cấu trúc triển khai |
-| Hạ tầng | Hostname, cổng, tên database hoặc service | Lập bản đồ các thành phần phía sau API |
-| Dữ liệu và truy vấn | Tên bảng, câu truy vấn, tham số | Hiểu mô hình dữ liệu hoặc nhận dữ liệu vốn không được phép xem |
-| Bí mật bị đưa vào message | Token, connection string, thông tin xác thực | Có thể tạo ra rủi ro trực tiếp vượt quá việc nhận diện công nghệ |
+| Program structure | Package, class, method, module names | Infer components and request execution paths |
+| Implementation details | File names, line numbers, internal paths | Correlate errors with versions or deployment layout |
+| Infrastructure | Hostname, port, database or service name | Map components behind the API |
+| Data and queries | Table names, query statements, parameters | Understand data model or obtain unauthorized data |
+| Secrets embedded in messages | Tokens, connection strings, credentials | Can create direct risk beyond technology fingerprinting |
 
-Không phải mọi stack trace đều có mọi nhóm trên. Mức tác động phụ thuộc vào nội dung cụ thể, quyền truy cập và khả năng kết hợp với thông tin khác.
+Not every stack trace contains all of the above categories. Impact depends on the specific content, access permissions, and ability to combine with other information.
 
-Ngược lại, **không có frame stack trace chưa đồng nghĩa không lộ thông tin**. Những phản hồi sau vẫn không phù hợp nếu chưa được cho phép trong hợp đồng công khai:
+Conversely, **absence of stack trace frames does not imply absence of disclosure**. The following responses are still non-compliant if unapproved in the public contract:
 
 ```json
 {"error":"Connection refused at db-internal.example:5432"}
@@ -52,41 +52,41 @@ Ngược lại, **không có frame stack trace chưa đồng nghĩa không lộ 
 {"error":"Failed SQL: select * from internal_customer_record"}
 ```
 
-Một dòng `exception.getMessage()` hoặc `exception.toString()` có thể đã chứa dữ liệu cần bảo vệ. Vì vậy, yêu cầu phải kiểm soát cả trace và thông tin chẩn đoán liên quan, thay vì chỉ xóa những dòng bắt đầu bằng `at`.
+A single line from `exception.getMessage()` or `exception.toString()` may already contain protected data. Therefore, requirements must control both traces and related diagnostic data, rather than merely stripping lines starting with `at`.
 
-## 3. Rủi ro và ranh giới tin cậy
+## 3. Risks and trust boundaries
 
-### 3.1. Kịch bản đe dọa cần được ghi thành quan hệ nhân quả
+### 3.1. Threat scenarios must be stated as cause-and-effect
 
-Một kịch bản có thể viết như sau:
+A scenario can be written as:
 
-> Khi một request gây lỗi truy vấn, bộ xử lý lỗi mặc định đưa exception message và stack trace vào response. Một người gọi API không cần quyền quản trị có thể lặp lại request để thu thập tên bảng, class và địa chỉ nội bộ, từ đó hỗ trợ thăm dò hoặc khai thác các điểm yếu khác.
+> When a request triggers a query error, the default error handler places the exception message and stack trace in the response. An unprivileged API caller can repeat the request to harvest table, class, and internal host names, aiding reconnaissance or exploitation of other weaknesses.
 
-Một kịch bản khác không cần người gọi cố tình gây lỗi:
+Another scenario requires no deliberate error inducement by the caller:
 
-> Khi giao diện hiển thị nguyên response lỗi, dữ liệu cá nhân trong exception message xuất hiện trên màn hình dùng chung hoặc được gửi tiếp trong ảnh chụp hỗ trợ.
+> When the UI renders the raw error response, personal data in the exception message appears on a shared screen or is forwarded in a support screenshot.
 
-Hai kịch bản dẫn tới yêu cầu khác nhau nhưng liên quan: kiểm soát response ở server và kiểm soát cách client trình bày hoặc chuyển tiếp lỗi.
+These two scenarios drive distinct but related requirements: controlling responses on the server and controlling how the client presents or forwards errors.
 
-### 3.2. Ranh giới “nội bộ” phải được xác định cụ thể
+### 3.2. "Internal" boundaries must be concretely defined
 
-| Đầu ra | Đối tượng nhận | Chính sách nên có |
+| Output | Recipient | Policy to enforce |
 |---|---|---|
-| API hoặc trang lỗi cho người dùng | Người gọi theo hợp đồng sản phẩm | Chỉ nhận thông tin công khai đã cho phép |
-| API service-to-service | Service với quyền và mục đích cụ thể | Có hợp đồng lỗi riêng; không mặc định được nhận toàn bộ trace |
-| Log vận hành | Vai trò vận hành được cấp quyền | Chỉ nhận trường cần thiết, theo quy tắc giảm dữ liệu |
-| Kho chẩn đoán chuyên sâu | Nhóm điều tra được ủy quyền | Kiểm soát truy cập, thời hạn lưu và quy trình sử dụng chặt hơn |
-| Ticket hoặc file xuất hỗ trợ | Nhân sự và bên nhận theo quy trình | Giảm dữ liệu trước khi chia sẻ, không tự đính kèm trace thô |
+| User-facing API or error page | Callers under product contract | Receive only approved public information |
+| Service-to-service API | Services with specific roles and purposes | Maintain dedicated error contract; do not receive full traces by default |
+| Operational logs | Authorized operations roles | Receive only necessary fields per data-minimization rules |
+| Deep diagnostic store | Authorized investigation group | Stricter access controls, retention limits, and usage procedures |
+| Support tickets or exports | Staff and recipients per workflow | Minimize data before sharing; do not attach raw traces automatically |
 
-Một service nằm trong private network vẫn có thể được nhiều đội hoặc nhiều tenant gián tiếp sử dụng. Vị trí mạng không tự xác lập quyền xem exception nội bộ.
+A service inside a private network may still be used indirectly by multiple teams or tenants. Network location does not automatically establish permission to view internal exceptions.
 
-Mã theo dõi request cũng không phải bằng chứng ủy quyền. Biết một request ID không cho phép người gọi mở log, tải trace hay xem lỗi của người khác.
+A request tracking ID is likewise not authorization proof. Knowing a request ID does not allow a caller to open logs, download traces, or view another user's errors.
 
-## 4. Thiết kế hợp đồng lỗi công khai
+## 4. Designing the public error contract
 
-### 4.1. Phản hồi phải hữu ích và nằm trong tập dữ liệu cho phép
+### 4.1. Responses must be helpful and stay within allowed data
 
-Ví dụ lỗi bất ngờ của một API HTTP:
+Example of an unexpected error for an HTTP API:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -95,32 +95,32 @@ Cache-Control: no-store
 
 {
   "code": "INTERNAL_ERROR",
-  "message": "Không thể xử lý yêu cầu lúc này.",
+  "message": "Unable to process the request right now.",
   "requestId": "8fcfe14d-69dd-4db4-97f0-50ac5c148186"
 }
 ```
 
-Các trường có trách nhiệm riêng:
+The fields have distinct responsibilities:
 
-- `code`: mã ổn định để client xử lý theo hợp đồng, không phải tên class exception.
-- `message`: nội dung công khai đã được phê duyệt; có thể dịch theo ngôn ngữ mà vẫn giữ nguyên ý nghĩa.
-- `requestId`: định danh ngẫu nhiên, không chứa dữ liệu cá nhân hoặc bí mật, dùng để đối chiếu với sự kiện nội bộ.
+- `code`: stable code for programmatic client handling per contract, not an exception class name.
+- `message`: approved public wording; localizable while preserving meaning.
+- `requestId`: random identifier containing no personal data or secrets, used to correlate with internal events.
 
-Không cần biến mọi lỗi thành “đã có lỗi”. Lỗi nhập liệu có thể chỉ rõ quy tắc công khai bị vi phạm:
+Not every error needs to be turned into "an error occurred." Input errors can identify the violated public rule:
 
 ```json
 {
   "code": "INVALID_REQUEST",
-  "message": "Ngày kết thúc phải sau ngày bắt đầu.",
+  "message": "End date must be after start date.",
   "requestId": "c2cf4aa9-f219-48bc-91bc-5a56db52d0e8"
 }
 ```
 
-Điều kiện là thông báo này được tạo từ quy tắc nghiệp vụ đã cho phép công khai, không phải lấy nguyên message từ thư viện hoặc database. Với lỗi nhiều field, có thể bổ sung danh sách mã field và mã quy tắc theo allowlist; không cần phản chiếu lại giá trị nhạy cảm mà người dùng đã gửi.
+The condition is that this message is constructed from an approved public business rule, not copied verbatim from a library or database message. For multi-field errors, an allowlisted set of field codes and rule codes can be included without reflecting sensitive user-submitted values.
 
-### 4.2. Những trường không nên tự xuất hiện
+### 4.2. Fields that must not appear automatically
 
-Hợp đồng công khai không có các trường sau nếu chúng chỉ phục vụ chẩn đoán nội bộ:
+Public contracts exclude the following fields when used solely for internal diagnostics:
 
 ```text
 exception
@@ -133,103 +133,103 @@ internalHost
 debugDump
 ```
 
-Chỉ kiểm tra tên trường là chưa đủ. Trace có thể bị nhét vào `message`, header hoặc một chuỗi JSON bên trong `details`. Kiểm soát đúng phải bắt đầu từ nguồn tạo dữ liệu và kiểu dữ liệu response.
+Checking field names alone is insufficient. Traces can be stuffed into `message`, headers, or a JSON string inside `details`. Proper control must begin at the data source and response types.
 
-### 4.3. Giữ đúng ngữ nghĩa giao thức và nghiệp vụ
+### 4.3. Preserving protocol and business semantics
 
-Che thông tin không có nghĩa là đổi tất cả lỗi thành HTTP 200 hoặc HTTP 500. Với API HTTP được thiết kế theo status, lỗi request không hợp lệ, không được phép thực hiện, xung đột trạng thái và lỗi server cần được phân biệt theo hợp đồng.
+Hiding information does not mean turning every error into HTTP 200 or HTTP 500. For status-based HTTP APIs, invalid requests, unauthorized actions, state conflicts, and server errors must remain distinct per contract.
 
-Không tự công khai sự tồn tại của tài khoản hoặc tài nguyên chỉ để làm thông báo cụ thể hơn. Thông báo và status trong các luồng nhạy cảm phải tuân theo chính sách chống dò tìm của chính luồng đó.
+Do not expose account or resource existence merely to make messages more specific. Messages and statuses in sensitive flows must follow that flow's anti-enumeration policy.
 
-Không mặc định yêu cầu người dùng gửi lại mọi request lỗi. Một thao tác ghi có thể đã hoàn tất ở dependency trước khi phản hồi bị lỗi. Quy tắc retry, idempotency và đối soát phải được đặc tả riêng; thông báo lỗi không được cam kết thao tác “chưa xảy ra” khi hệ thống chưa biết điều đó.
+Do not instruct users to retry every failed request by default. A write operation may have completed at a dependency before the response failed. Retry, idempotency, and reconciliation rules must be specified separately; error messages must not claim an operation "did not happen" when the system does not know that.
 
-## 5. Chuyển mục tiêu thành yêu cầu kiểm chứng được
+## 5. Turning objectives into verifiable requirements
 
-Mỗi yêu cầu cần có phạm vi, hành vi, trường hợp lỗi và bằng chứng. Từ “không bao giờ lộ lỗi” quá rộng nếu không xác định những kênh và thành phần nằm trong phạm vi kiểm soát.
+Each requirement needs scope, behavior, failure cases, and evidence. "Never leak errors" is too broad without specifying the channels and components under control.
 
-Một bộ yêu cầu minh họa:
+An illustrative requirement set:
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| ERR-01 | Mọi phản hồi lỗi của các endpoint công khai trong danh mục phải dùng schema lỗi được phép, trừ ngoại lệ giao thức đã ghi rõ | Ma trận endpoint, schema và kết quả kiểm thử |
-| ERR-02 | Response không chứa stack frame, exception message nội bộ, cause hoặc suppressed exception từ các lỗi được kích hoạt trong bộ thử | So sánh phản hồi đã giải mã với marker và fixture nội bộ |
-| ERR-03 | Lỗi nghiệp vụ được ánh xạ qua danh sách mã và thông báo công khai; lỗi chưa được ánh xạ dùng thông báo lỗi bất ngờ cố định | Bảng ánh xạ và thử một exception chưa biết |
-| ERR-04 | Header, trang HTML lỗi và dữ liệu gửi tới client không chứa nội dung chẩn đoán bị cấm | Kiểm tra toàn bộ response và giao diện lỗi |
-| ERR-05 | Mỗi lỗi thuộc phạm vi đối chiếu có request ID do thành phần tin cậy tạo; response và sự kiện nội bộ dùng cùng ID khi việc ghi sự kiện thành công | Bằng chứng liên kết response với bản ghi thử |
-| ERR-06 | Tham số, header hoặc quyền người dùng thông thường không thể bật trace công khai trong môi trường triển khai | Thử các cơ chế debug đã nhận diện trong inventory |
-| ERR-07 | Lỗi trước controller, trong serializer và ở trang lỗi mặc định được xử lý bởi tầng có trách nhiệm | Thử lỗi tại từng tầng, không chỉ lỗi nghiệp vụ |
-| ERR-08 | Khi hệ thống logging gặp lỗi, handler vẫn giữ hợp đồng lỗi an toàn và không dùng trace công khai làm fallback | Fault injection vào logging và kiểm tra response |
-| ERR-09 | Dữ liệu chẩn đoán được giảm dữ liệu trước khi tới sink không có quyền nhận dữ liệu gốc | Kiểm tra trường, redaction và quyền truy cập |
-| ERR-10 | Cấu hình triển khai được kiểm tra không cho phép chế độ hiển thị lỗi phát triển trên các route công khai | Cấu hình hiệu lực và bằng chứng kiểm tra trên bản triển khai |
-| ERR-11 | Đường lỗi sau khi response đã bắt đầu gửi không nối thêm trace hoặc dump vào stream | Thử lỗi giữa luồng và quan sát dữ liệu thực nhận |
-| ERR-12 | Client không hiển thị hoặc gửi tiếp trace thô nhận được từ upstream ngoài hợp đồng | Kiểm thử UI, telemetry và quy trình hỗ trợ |
+| ERR-01 | All error responses for listed public endpoints must use the approved error schema, barring documented protocol exceptions | Endpoint matrix, schema, and test results |
+| ERR-02 | Responses contain no stack frames, internal exception messages, causes, or suppressed exceptions from test-triggered errors | Comparison of decoded responses against internal markers and fixtures |
+| ERR-03 | Business errors map through an approved catalog of public codes and messages; unmapped errors use a fixed unexpected-error message | Mapping table and test with an unknown exception |
+| ERR-04 | Headers, HTML error pages, and client-sent data contain no prohibited diagnostic content | Inspection of full responses and error UI |
+| ERR-05 | Each error in correlation scope carries a request ID generated by a trusted component; responses and internal events share the ID when logging succeeds | Evidence linking responses to test records |
+| ERR-06 | Parameters, headers, or ordinary user roles cannot enable public traces in deployed environments | Probing debug mechanisms identified in the inventory |
+| ERR-07 | Pre-controller, serializer, and default error-page failures are handled by their responsible layers | Fault testing at each layer, not just business errors |
+| ERR-08 | When logging fails, handlers preserve the safe error contract and never fall back to public traces | Fault injection on logging and response inspection |
+| ERR-09 | Diagnostic data is minimized before reaching sinks unauthorized for raw data | Field inspection, redaction checks, and access controls |
+| ERR-10 | Effective deployment configuration is verified to disallow development error display on public routes | Effective config and verification evidence on deployed artifact |
+| ERR-11 | Error paths after response streaming has begun do not append traces or dumps to the stream | Mid-stream fault testing and inspection of actual received bytes |
+| ERR-12 | Clients do not display or forward raw traces received from out-of-contract upstreams | UI, telemetry, and support workflow testing |
 
-Các yêu cầu này là mẫu để đặc tả dự án. Chúng chưa chứng minh một sản phẩm cụ thể đã đáp ứng hoặc bộ thử đã bao phủ toàn bộ không gian lỗi.
+These requirements are project specification templates. They do not prove a specific product complies or that a test suite covers the entire error space.
 
-### 5.1. Đặc tả sâu hơn cho ERR-02
+### 5.1. Deeper specification for ERR-02
 
 ```text
-Phạm vi:
-  Các response lỗi trên route công khai của bản triển khai được nghiệm thu.
+Scope:
+  Error responses on public routes of the candidate deployment under acceptance.
 
-Hành vi:
-  Không đưa Throwable hoặc cấu trúc chẩn đoán nội bộ vào DTO công khai.
-  Message công khai chỉ được tạo từ danh sách thông báo đã xác nhận.
+Behavior:
+  Do not place Throwable or internal diagnostic structures in public DTOs.
+  Public messages are constructed solely from the approved message catalog.
 
-Các kênh cần kiểm tra:
-  Body, header, trang HTML thay thế và phần dữ liệu đã gửi của stream.
+Channels to inspect:
+  Body, headers, fallback HTML pages, and already-sent stream bytes.
 
-Điều kiện đạt của bộ thử:
-  Không có marker chẩn đoán nội bộ trong các kênh trên.
-  Schema và status đúng hợp đồng của từng ca.
-  Không có trace từ cause hoặc suppressed exception được chèn gián tiếp.
+Pass criteria for the test suite:
+  No internal diagnostic markers in the above channels.
+  Schema and status match the contract for each case.
+  No traces from cause or suppressed exceptions injected indirectly.
 
-Giới hạn bằng chứng:
-  Kết luận chỉ áp dụng cho các route, cấu hình và nhánh đã kiểm tra.
+Evidence limitations:
+  Conclusions apply only to the tested routes, configurations, and branches.
 ```
 
-Nếu chỉ viết “không xuất hiện chữ Exception”, kiểm thử có thể bỏ sót một trace đã đổi định dạng, đồng thời báo sai với dữ liệu hợp lệ có chứa từ đó. Oracle phải dựa vào hợp đồng và fixture, có thể bổ sung heuristic để phát hiện bất thường.
+Writing only "the word Exception does not appear" can miss reformatted traces while falsely flagging valid data containing that word. Oracles must rely on contracts and fixtures, optionally supplemented by heuristics to detect anomalies.
 
-## 6. Kiến trúc xử lý lỗi ở nhiều tầng
+## 6. Multi-layer error-handling architecture
 
-Một luồng HTTP thường có nhiều nơi tạo lỗi:
+An HTTP flow typically has multiple error origins:
 
 ```text
 Client
   -> CDN / reverse proxy / gateway
-  -> HTTP server và bộ lọc
-  -> xác thực, phân quyền, giới hạn lưu lượng
-  -> giải mã request và validation
-  -> controller và service
-  -> database hoặc dependency
-  -> serializer và ghi response
+  -> HTTP server and filters
+  -> authentication, authorization, rate limiting
+  -> request decoding and validation
+  -> controller and service
+  -> database or dependency
+  -> serializer and response writer
   -> Client
 ```
 
-Bộ xử lý exception của controller chỉ kiểm soát được một phần luồng. Nó có thể không nhận lỗi do gateway từ chối request, lỗi parser xảy ra trước điểm xử lý, lỗi ghi response hoặc lỗi ở background task.
+A controller exception handler controls only part of the flow. It may not receive errors where the gateway rejects a request, parser errors occurring before dispatch, response-write errors, or background task errors.
 
-Vì vậy cần chỉ định chủ sở hữu ở từng tầng:
+Therefore, owners must be assigned per layer:
 
-| Tầng | Loại lỗi minh họa | Trách nhiệm |
+| Layer | Illustrative error type | Responsibility |
 |---|---|---|
-| Edge hoặc gateway | Upstream timeout, request quá lớn, upstream không sẵn sàng | Dùng trang hoặc body lỗi an toàn của tầng edge |
-| Bộ lọc và bảo mật | Không xác thực được, bị từ chối quyền, vượt giới hạn | Giữ hợp đồng tương ứng, không đính kèm exception của middleware |
-| Parser và validation | JSON hỏng, kiểu dữ liệu sai | Trả lỗi nhập liệu an toàn, không echo payload hoặc thông tin parser nội bộ |
-| Ứng dụng | Lỗi miền nghiệp vụ, lỗi dependency, lỗi bất ngờ | Ánh xạ lỗi theo policy trung tâm |
-| Serializer | Không thể chuyển object thành response | Dùng fallback tối giản nếu chưa commit response |
-| Luồng đã bắt đầu gửi | Stream đang chạy gặp lỗi | Theo hợp đồng kết thúc luồng; không nối stack trace vào dữ liệu |
-| Job hoặc consumer | Lỗi không nằm trong vòng đời request | Ghi trạng thái và sự kiện nội bộ; payload lỗi công khai vẫn phải an toàn |
+| Edge or gateway | Upstream timeout, oversized request, upstream unavailable | Serve safe edge error page or body |
+| Filters and security | Unauthenticated, access denied, rate limit exceeded | Uphold respective contracts without attaching middleware exceptions |
+| Parser and validation | Malformed JSON, wrong data type | Return safe input error without echoing payload or internal parser info |
+| Application | Domain errors, dependency errors, unexpected errors | Map errors via central policy |
+| Serializer | Cannot convert object to response | Use minimal fallback if response is uncommitted |
+| Started stream | Mid-stream failure | Follow stream termination contract; do not append stack traces to data |
+| Job or consumer | Out-of-request-lifecycle error | Record state and internal event; public error payloads remain safe |
 
-Fallback phải đơn giản, ít phụ thuộc vào thành phần đang lỗi. Một trang lỗi cần truy vấn database có thể thất bại đúng lúc database ngừng hoạt động.
+Fallbacks must be simple with minimal dependency on failing components. An error page that queries the database will fail precisely when the database is down.
 
-Không thể bảo đảm một response JSON hoàn chỉnh nếu kết nối đã bị đóng hoặc tiến trình không còn hoạt động. Yêu cầu phù hợp trong trường hợp đó là không gửi thêm dữ liệu chẩn đoán, đóng hoặc kết thúc theo giao thức và để tầng bao ngoài áp dụng hành vi lỗi an toàn trong khả năng của nó.
+A complete JSON response cannot be guaranteed if the connection is closed or the process has crashed. The appropriate requirement in that case is to send no further diagnostic data, close or terminate per protocol, and let outer layers apply safe error behavior within their capabilities.
 
-## 7. Ví dụ ánh xạ lỗi trong Java
+## 7. Java error-mapping example
 
-### 7.1. Mẫu nguy hiểm
+### 7.1. Dangerous pattern
 
 ```java
-// Không dùng làm response công khai.
+// Do not use as a public response.
 return Map.of(
     "message", exception.getMessage(),
     "exception", exception.toString(),
@@ -237,17 +237,17 @@ return Map.of(
 );
 ```
 
-Các biến thể vẫn có vấn đề:
+Problematic variants:
 
-- Đưa nguyên exception vào một object để JSON serializer tự xử lý.
-- Chỉ dùng message của root cause vì nghĩ rằng đã bỏ trace.
-- Ghép `exception` vào chuỗi thông báo, làm gọi `toString()` gián tiếp.
-- Chỉ cắt trace còn vài dòng đầu; phần đầu có thể chứa dữ liệu nhạy cảm nhất.
-- Mã hóa hoặc nén trace rồi trả cho client; client vẫn nhận được dữ liệu.
+- Passing the raw exception inside an object for the JSON serializer to inspect.
+- Returning only the root cause message assuming the trace was removed.
+- Concatenating `exception` into a message string, implicitly calling `toString()`.
+- Truncating the trace to the first few lines; the top lines may contain the most sensitive data.
+- Encoding or compressing the trace before returning it to the client; the client still receives the data.
 
-### 7.2. DTO công khai chỉ chứa dữ liệu được phép
+### 7.2. Public DTO containing only permitted data
 
-Ví dụ sau dùng cú pháp Java 17 trở lên. Đây là policy ánh xạ ở mức mã nguồn, chưa phải một HTTP server hoàn chỉnh.
+The following example uses Java 17+ syntax. It shows source-level mapping policy, not a complete HTTP server.
 
 ```java
 import java.util.UUID;
@@ -263,8 +263,8 @@ public final class PublicErrorPolicy {
 
     public record ErrorReply(int status, ErrorBody body) {}
 
-    // Kiểu lỗi miền có ý nghĩa xác định bởi ứng dụng.
-    // Internal message không được chuyển thành public message.
+    // Domain error type with application-defined semantics.
+    // Internal message must never become the public message.
     public static final class InputRejected extends RuntimeException {
         public InputRejected(String internalMessage) {
             super(internalMessage);
@@ -281,19 +281,19 @@ public final class PublicErrorPolicy {
         if (failure instanceof InputRejected) {
             return reply(
                 400, "INVALID_REQUEST",
-                "Dữ liệu yêu cầu không hợp lệ.", requestId
+                "Invalid request data.", requestId
             );
         }
         if (failure instanceof StateConflict) {
             return reply(
                 409, "STATE_CONFLICT",
-                "Không thể thực hiện thao tác ở trạng thái hiện tại.",
+                "Cannot perform operation in current state.",
                 requestId
             );
         }
         return reply(
             500, "INTERNAL_ERROR",
-            "Không thể xử lý yêu cầu lúc này.", requestId
+            "Unable to process the request right now.", requestId
         );
     }
 
@@ -308,31 +308,31 @@ public final class PublicErrorPolicy {
 }
 ```
 
-Những quyết định bảo mật nằm trong mẫu này:
+Security decisions embedded in this pattern:
 
-- DTO không chứa `Throwable`, cause hoặc trường trace.
-- Message được chọn từ literal công khai, không đọc message của exception.
-- Hai loại lỗi miền được phân biệt rõ với lỗi chưa biết.
-- `requestId` là kiểu UUID do tầng tin cậy cung cấp, không phải chuỗi header thô.
-- Status và mã lỗi là dữ liệu riêng, giúp adapter HTTP giữ đúng hợp đồng.
+- The DTO contains no `Throwable`, cause, or trace fields.
+- Messages are selected from public literals, never read from exception messages.
+- Two domain error types are clearly separated from unknown errors.
+- `requestId` is a UUID provided by a trusted layer, not a raw header string.
+- Status and error code are separate fields, helping the HTTP adapter uphold the contract.
 
-Ứng dụng cần tạo ID ở đầu vòng đời request, trước các thao tác có khả năng lỗi, rồi truyền cùng ID tới policy và logging. Nếu cần lưu correlation ID từ client, hãy coi đó là dữ liệu không tin cậy: có giới hạn và trường lưu riêng; không để nó thay thế ID nội bộ hoặc tạo dòng log giả.
+The application should generate the ID at the start of the request lifecycle, before operations that can fail, and propagate the same ID to policy and logging. If client correlation IDs must be stored, treat them as untrusted data: enforce limits and use a separate field; never let them replace the internal ID or inject fake log lines.
 
-Adapter HTTP phải đặt status thực từ `ErrorReply.status()`, dùng JSON serializer cho `body` và áp dụng header theo policy. Trả nguyên object `ErrorReply` với status HTTP 200 sẽ làm sai hợp đồng.
+The HTTP adapter must set the actual status from `ErrorReply.status()`, serialize `body` as JSON, and apply policy headers. Returning the raw `ErrorReply` object with HTTP 200 violates the contract.
 
-Không suy diễn rằng mọi `IllegalArgumentException` đều là lỗi nhập liệu của người gọi. Nó có thể phát sinh từ bug bên trong. Chỉ ánh xạ những loại lỗi mà ứng dụng đã xác định rõ ngữ nghĩa công khai; các lỗi chưa biết đi theo nhánh an toàn.
+Do not assume every `IllegalArgumentException` is a caller input error. It can arise from an internal bug. Map only error types for which the application has defined clear public semantics; unknown errors take the safe path.
 
-### 7.3. Những phần mẫu ánh xạ chưa giải quyết
+### 7.3. Unaddressed parts of the mapping sample
 
-Policy trên chưa xử lý lỗi parser, gateway, serializer, logging hoặc response đã commit. Nó cũng chưa xác minh dữ liệu miền đầu vào, phân quyền hay idempotency.
+The policy above does not handle parser, gateway, serializer, logging, or already-committed response errors. It also does not verify domain input, authorization, or idempotency.
 
-Không nên bắt toàn bộ `Throwable` rồi giả định tiến trình có thể tiếp tục bình thường. Các lỗi nghiêm trọng của JVM có thể làm cho việc tạo response hoặc ghi log không còn đáng tin cậy. Cần có thiết kế vận hành và tầng bao ngoài phù hợp; đường lỗi không được phát hành trace công khai như một cơ chế dự phòng.
+Do not catch all `Throwable` and assume the process can continue normally. Severe JVM errors can render response generation or logging unreliable. Proper operational design and outer layers are needed; error paths must never release public traces as a fallback.
 
-## 8. Giữ khả năng chẩn đoán mà không tạo kênh lộ mới
+## 8. Preserving diagnostics without creating new leak channels
 
-### 8.1. Tách hợp đồng công khai khỏi dữ liệu điều tra
+### 8.1. Separating public contracts from investigation data
 
-Một sự kiện vận hành tối thiểu có thể chứa:
+A minimal operational event may contain:
 
 ```json
 {
@@ -345,105 +345,105 @@ Một sự kiện vận hành tối thiểu có thể chứa:
 }
 ```
 
-Các giá trị trên là ví dụ tổng hợp. `routeId` là tên route ổn định, không phải URL thô chứa query string hoặc định danh cá nhân. `failureCategory` được ánh xạ theo danh sách nội bộ, không được ghép từ input tùy ý.
+The values above are synthetic examples. `routeId` is a stable route name, not a raw URL containing query strings or personal identifiers. `failureCategory` is mapped from an internal list, never concatenated from arbitrary input.
 
-Khi điều tra cần stack trace, việc thu thập phải theo policy riêng cho kênh chẩn đoán. Không suy từ yêu cầu “client không thấy trace” rằng có thể đẩy toàn bộ exception vào mọi sink logging.
+When investigations require stack traces, collection must follow a dedicated diagnostic channel policy. Do not infer from "clients do not see traces" that full exceptions can be pushed to every logging sink.
 
-Trace thường đi kèm message của exception, cause và suppressed exception. Bất kỳ phần nào cũng có thể chứa token, dữ liệu người dùng hoặc thông tin kết nối. Vì vậy cần xem xét toàn bộ cây exception khi quyết định dữ liệu nào được lưu.
+Traces often carry the exception message, causes, and suppressed exceptions. Any part may contain tokens, user data, or connection details. Examine the entire exception tree when deciding what data may be stored.
 
-### 8.2. Yêu cầu cho kênh chẩn đoán
+### 8.2. Requirements for diagnostic channels
 
-- Chỉ thu dữ liệu có mục đích điều tra rõ ràng và trong phạm vi quyền được cấp.
-- Giảm hoặc loại nội dung nhạy cảm trước khi chuyển tới sink không được phép nhận dữ liệu gốc.
-- Không ghi authorization header, cookie, password hoặc toàn bộ body theo mặc định.
-- Giới hạn kích thước, số cause, số frame và tần suất để giảm áp lực lưu trữ; giới hạn kích thước không thay thế redaction.
-- Xác định thời hạn giữ, quyền tìm kiếm, quyền export và người được chia sẻ.
-- Kiểm soát SDK báo lỗi, tracing agent và dịch vụ thu thập bên thứ ba như những bên nhận dữ liệu thực sự.
-- Dùng dữ liệu tổng hợp để kiểm chứng đường đi của dữ liệu nhạy cảm và các quy tắc loại bỏ.
+- Collect only data with a clear investigative purpose and within granted permissions.
+- Minimize or strip sensitive content before sending to sinks unauthorized for raw data.
+- Do not log authorization headers, cookies, passwords, or full bodies by default.
+- Limit size, cause depth, frame count, and rate to reduce storage pressure; size limits do not replace redaction.
+- Define retention periods, search permissions, export permissions, and authorized recipients.
+- Govern error-reporting SDKs, tracing agents, and third-party collectors as actual data recipients.
+- Use synthetic data to verify sensitive data flows and removal rules.
 
-Một lời gọi kiểu `logger.error("failed", exception)` có thể tự render cả exception message và trace. Cần xác minh formatter, appender và agent đang dùng; thêm một bộ lọc vào message thông thường chưa chứng minh phần exception đã được xử lý.
+A call like `logger.error("failed", exception)` may render both the exception message and trace automatically. Verify active formatters, appenders, and agents; filtering regular messages does not prove exceptions are handled.
 
-Đối với bí mật có cấu trúc không dự đoán trước được, regex đơn lẻ thường không đủ làm ranh giới bảo mật. Ưu tiên không đưa dữ liệu không cần thiết vào exception từ đầu, ghi trường theo allowlist và dùng cơ chế xử lý chẩn đoán được thiết kế rõ.
+For secrets with unpredictable structure, regexes alone are generally insufficient as a security boundary. Prefer excluding unnecessary data from exceptions at the source, logging allowlisted fields, and using explicitly designed diagnostic handlers.
 
-### 8.3. Khi logging lỗi
+### 8.3. When logging fails
 
-Logging có thể timeout, đầy dung lượng, sai cấu hình hoặc gặp lỗi serialization. Không được để lỗi này khiến handler trả exception mới cho client, hoặc rơi về `printStackTrace()` trong response.
+Logging can time out, run out of space, be misconfigured, or fail serialization. Such errors must not cause handlers to return a new exception to clients or fall back to `printStackTrace()` in responses.
 
-Thiết kế cần xác định đường fallback có giới hạn, tín hiệu cảnh báo không chứa payload và cách tránh vòng lặp “ghi lỗi của logger bằng chính logger đang lỗi”.
+The design must define a bounded fallback path, payload-free alert signals, and prevention of loops where "logger failures are logged to the failing logger."
 
-Nếu sự kiện nội bộ chưa được lưu thành công, không nên cam kết mọi request ID đều tìm thấy trace. Có thể theo dõi số lần ghi thất bại bằng telemetry tối thiểu, đồng thời giữ hợp đồng response an toàn.
+If the internal event was not persisted, do not promise that every request ID will find a trace. Track write failures via minimal telemetry while preserving a safe response contract.
 
-## 9. Cấu hình môi trường và cơ chế debug
+## 9. Environment configuration and debug mechanisms
 
-### 9.1. Kiểm tra cấu hình hiệu lực
+### 9.1. Verifying effective configuration
 
-Một file cấu hình ghi “tắt trace” không đủ nếu biến môi trường, profile khác hoặc cấu hình framework ghi đè nó khi triển khai.
+A config file saying "disable traces" is insufficient if environment variables, another profile, or framework defaults override it at deployment.
 
-Cần kiểm tra những nhóm cấu hình phù hợp với stack công nghệ thực tế:
+Check configuration groups relevant to the actual technology stack:
 
-| Nhóm | Điều cần xác minh |
+| Group | What to verify |
 |---|---|
-| Error renderer | Không thêm trace, exception message hoặc dump vào body |
-| Trang lỗi mặc định | Không hiển thị trang phát triển khi route lỗi không có mapping |
-| Debug và development mode | Không bật công khai trong môi trường triển khai |
-| Content negotiation | JSON, HTML và các định dạng hỗ trợ đều áp dụng policy |
-| Gateway hoặc web server | Trang lỗi thay thế không chứa upstream dump hoặc đường dẫn cấu hình |
-| Debug endpoint | Không cho người dùng thông thường xem trace hoặc cấu hình nội bộ |
-| SDK và client telemetry | Không tự gửi response thô tới bên nhận ngoài phạm vi cho phép |
+| Error renderer | Does not add traces, exception messages, or dumps to bodies |
+| Default error pages | Does not show development pages for unmapped error routes |
+| Debug and development mode | Not publicly enabled in deployed environments |
+| Content negotiation | JSON, HTML, and all supported formats enforce the policy |
+| Gateway or web server | Fallback error pages contain no upstream dumps or config paths |
+| Debug endpoints | Ordinary users cannot view traces or internal configurations |
+| SDKs and client telemetry | Do not automatically send raw responses to unauthorized recipients |
 
-Tên property và giá trị cụ thể phụ thuộc framework và phiên bản. Phải xác minh trên stack của dự án trước khi đưa thành yêu cầu cấu hình; không sao chép tên property từ ví dụ của một công nghệ khác rồi coi là đã bảo vệ.
+Exact property names and values depend on framework and version. Verify against the project's stack before turning them into config requirements; do not copy property names from another technology's example and assume protection.
 
-### 9.2. Không mở debug bằng dữ liệu request không tin cậy
+### 9.2. Do not enable debug via untrusted request data
 
-Những cơ chế như query parameter `debug=true`, header tự đặt hoặc cookie phát triển có thể tạo kênh bật chi tiết lỗi nếu được nối trực tiếp vào error renderer.
+Mechanisms like `debug=true` query parameters, custom headers, or development cookies can create channels exposing error details if wired directly into error renderers.
 
-Trong môi trường có người dùng thực, một vai trò quản trị sản phẩm không tự đồng nghĩa có quyền xem stack trace của backend. Nếu tổ chức cần công cụ chẩn đoán từ xa, đó phải là một chức năng nội bộ có xác thực, phân quyền và audit riêng; không phải một tùy chọn biến API công khai thành trang debug.
+In environments with real users, a product-admin role does not automatically equate to permission to view backend stack traces. If the organization needs remote diagnostic tools, that must be a separate internal feature with authentication, authorization, and audit; not an option turning public APIs into debug pages.
 
-### 9.3. Môi trường ngoài production cũng có ranh giới
+### 9.3. Non-production environments also have boundaries
 
-Staging truy cập rộng hoặc có dữ liệu sao chép từ thật vẫn cần kiểm soát lỗi phù hợp. Tên môi trường không quyết định mức nhạy cảm của dữ liệu và khả năng truy cập.
+Broadly accessible staging environments or those with copied production data still require appropriate error controls. Environment names do not determine data sensitivity or accessibility.
 
-Trên máy phát triển cô lập, trace có thể hữu ích cho lập trình viên. Cần bảo đảm cấu hình thuận tiện đó không tự đi vào artifact hoặc cấu hình triển khai tiếp theo.
+On isolated developer machines, traces can help engineers. Ensure those convenience configs never leak into artifacts or subsequent deployment configs.
 
-## 10. Những đường lỗi dễ bị bỏ sót
+## 10. Easily overlooked error paths
 
-### 10.1. Đầu vào không đi tới controller
+### 10.1. Inputs that never reach the controller
 
-JSON sai cú pháp, content type không hỗ trợ, body vượt kích thước, path sai kiểu hoặc multipart hỏng có thể được xử lý trước controller. Mỗi trường hợp cần được kiểm tra tại tầng thực sự nhận lỗi.
+Malformed JSON, unsupported content types, oversized bodies, mistyped path parameters, or corrupted multipart payloads may be handled before the controller. Each case must be tested at the layer that actually handles the failure.
 
-Thông báo validation cũng cần được kiểm soát. Một thông báo hiển thị toàn bộ rejected value có thể làm lộ password hoặc nội dung riêng tư dù không có trace.
+Validation messages must also be controlled. A message displaying the full rejected value can leak passwords or private content even without a trace.
 
-### 10.2. Lỗi được upstream bọc lại
+### 10.2. Errors wrapped from upstreams
 
-Không trả nguyên body lỗi của database gateway, dịch vụ thanh toán hay HTTP client cho người dùng cuối. Upstream có thể dùng hợp đồng chẩn đoán khác và chứa thông tin mà downstream không được công khai.
+Do not return raw error bodies from database gateways, payment providers, or HTTP clients to end users. Upstreams may use different diagnostic contracts and include details downstream must not expose.
 
-Cần ánh xạ lỗi tại ranh giới sở hữu của ứng dụng. Khi muốn truyền một mã lỗi nghiệp vụ của upstream, chỉ truyền mã và nội dung thuộc allowlist đã thống nhất.
+Map errors at the application's ownership boundary. When passing through an upstream business error code, pass only allowlisted codes and content.
 
-### 10.3. Lỗi trong serialization hoặc template
+### 10.3. Serialization or template errors
 
-Nếu DTO chứa object miền hoặc exception, serializer có thể duyệt sâu và làm lộ thuộc tính ngoài ý định. Một template lỗi cũng có thể vô tình render biến chẩn đoán.
+If a DTO embeds a domain object or exception, the serializer may traverse deeply and expose unintended properties. An error template may also accidentally render diagnostic variables.
 
-Sử dụng DTO lỗi tối giản, không cho tùy ý gắn `Map<String, Object>` từ context nội bộ. Với HTML, áp dụng cơ chế escape phù hợp và không chèn input thô vào template; escape giúp bảo vệ cách render, còn việc thông tin nào được công khai vẫn cần policy riêng.
+Use minimal error DTOs; never attach arbitrary `Map<String, Object>` from internal contexts. For HTML, apply appropriate escaping and avoid injecting raw input into templates; escaping protects rendering, while disclosure decisions still require a separate policy.
 
-### 10.4. GraphQL, RPC và stream
+### 10.4. GraphQL, RPC, and streams
 
-Với GraphQL, cần kiểm soát nội dung của từng error và phần mở rộng do thư viện hoặc ứng dụng thêm vào. Không dựa hoàn toàn vào status HTTP để xác định lỗi an toàn.
+For GraphQL, control the contents of each error and extensions added by libraries or application code. Do not rely solely on HTTP status codes to determine safe errors.
 
-Với RPC, kiểm tra status description, metadata và trường chi tiết lỗi. Đổi tên `stackTrace` thành `details` không thay đổi mức nhạy cảm.
+For RPC, inspect status descriptions, metadata, and error detail fields. Renaming `stackTrace` to `details` does not change sensitivity.
 
-Với WebSocket hoặc server-sent events, cần hợp đồng riêng cho sự kiện lỗi hoặc cách đóng kết nối. Khi một phần dữ liệu đã được gửi, không nối một trang HTML debug hay trace vào cuối luồng.
+For WebSockets or server-sent events, define a dedicated contract for error events or connection closure. Once partial data is sent, do not append a debug HTML page or trace to the end of the stream.
 
-### 10.5. Dữ liệu lỗi bị lưu ở client hoặc cache
+### 10.5. Error data retained by clients or caches
 
-Browser console, công cụ theo dõi lỗi frontend, mobile crash reporter, cache và ticket hỗ trợ có thể giữ response lâu hơn request ban đầu.
+Browser consoles, frontend error trackers, mobile crash reporters, caches, and support tickets can retain responses longer than the initial request.
 
-`Cache-Control: no-store` là một phần policy cho response không nên được lưu bởi cache tuân thủ chỉ dẫn. Nó không thu hồi bản sao đã tạo, không xóa screenshot và không thay thế việc kiểm soát body lỗi. Cần kiểm tra cả cấu hình cache ở edge và cách client xử lý lỗi.
+`Cache-Control: no-store` is part of the policy for responses that compliant caches must not store. It does not retract copies already made, delete screenshots, or replace error-body controls. Check both edge cache configurations and client error handling.
 
-## 11. Thiết kế kiểm thử theo bằng chứng
+## 11. Evidence-based test design
 
-### 11.1. Dùng marker tổng hợp và kích hoạt lỗi có chủ đích
+### 11.1. Using synthetic markers and intentional fault triggers
 
-Có thể tạo một exception thử với message chứa marker như:
+Create test exceptions with marker messages such as:
 
 ```text
 DIAGNOSTIC_ONLY_7C9B
@@ -451,117 +451,117 @@ INTERNAL_HOST_FIXTURE_4D2A
 SYNTHETIC_SECRET_DO_NOT_EXPORT_8E31
 ```
 
-Đặt marker khác nhau vào message cấp ngoài, cause và suppressed exception. Sau đó kích hoạt lỗi trong môi trường kiểm soát và xác minh marker không có ở những kênh bị cấm.
+Place distinct markers in the outer message, cause, and suppressed exceptions. Then trigger failures in a controlled environment and verify markers are absent from prohibited channels.
 
-Không dùng token đang hoạt động, thông tin khách hàng hay dữ liệu thật để chứng minh cơ chế chống lộ hoạt động.
+Never use active tokens, customer information, or real data to prove anti-disclosure controls work.
 
-Marker là một oracle có thể tái hiện, nhưng không phát hiện mọi hình thức tiết lộ. Cần kết hợp kiểm tra schema, xem đường tạo response và quan sát các loại lỗi khác nhau. Nếu có nén hoặc encoding, kiểm tra nội dung sau khi client giải mã; chỉ tìm trên byte nén có thể cho kết quả âm tính giả.
+Markers provide a reproducible oracle but do not catch every disclosure form. Combine with schema checks, response-construction reviews, and observation across error types. If compression or encoding is used, inspect content after client decoding; searching raw compressed bytes yields false negatives.
 
-### 11.2. Ma trận kiểm thử minh họa
+### 11.2. Illustrative test matrix
 
-| Ca | Cách kích hoạt | Điều cần kiểm tra |
+| Case | Trigger | What to verify |
 |---|---|---|
-| TC-01 | Exception ứng dụng chưa được ánh xạ | Mã lỗi bất ngờ cố định; không có message hoặc frame nội bộ |
-| TC-02 | Lỗi miền đã được ánh xạ | Status và mã nghiệp vụ đúng; message nội bộ không bị dùng thay thế |
-| TC-03 | Exception có nhiều tầng cause và suppressed | Marker ở mọi tầng đều không xuất hiện công khai |
-| TC-04 | JSON sai cú pháp hoặc kiểu dữ liệu sai | Parser không trả class, vị trí mã nguồn hoặc payload nhạy cảm |
-| TC-05 | Lỗi ở bộ lọc xác thực hoặc phân quyền | Hợp đồng của tầng bảo mật được giữ; không có trace middleware |
-| TC-06 | Dependency timeout hoặc trả body lỗi có marker | Body upstream không được chuyển thẳng tới client |
-| TC-07 | Serializer hoặc template phát sinh lỗi | Fallback an toàn nếu chưa commit; không có trang debug |
-| TC-08 | Yêu cầu cùng route bằng các định dạng hỗ trợ | Body JSON, HTML và header đều tuân theo policy |
-| TC-09 | Bật các tùy chọn debug đã nhận diện bằng request | Người gọi thông thường không bật được trace |
-| TC-10 | Logger hoặc sink chẩn đoán thất bại | Response vẫn an toàn, không lặp lỗi hoặc đính kèm trace fallback |
-| TC-11 | Lỗi sau khi stream đã bắt đầu | Không có trace, dump hoặc template debug nối thêm |
-| TC-12 | Gateway tạo lỗi do upstream không sẵn sàng | Trang lỗi của gateway không làm lộ thông tin bị cấm |
-| TC-13 | Client nhận response lỗi có marker từ server thử | UI và telemetry không phát tán nội dung thô trái policy |
-| TC-14 | Gửi correlation header tùy ý hoặc quá dài | ID nội bộ không bị thay thế; không có log injection hoặc echo không giới hạn |
+| TC-01 | Unmapped application exception | Fixed unexpected error code; no internal message or frames |
+| TC-02 | Mapped domain error | Correct status and business code; internal message not substituted |
+| TC-03 | Exception with nested causes and suppressed exceptions | Markers at all levels do not appear publicly |
+| TC-04 | Malformed JSON or wrong data type | Parser returns no class names, source locations, or sensitive payload |
+| TC-05 | Failure in authentication or authorization filter | Security layer contract preserved; no middleware trace |
+| TC-06 | Dependency timeout or error body containing markers | Upstream body not forwarded directly to client |
+| TC-07 | Serializer or template throws an error | Safe fallback if uncommitted; no debug page |
+| TC-08 | Request same route across supported formats | JSON, HTML bodies, and headers comply with policy |
+| TC-09 | Enable identified debug options via request | Ordinary callers cannot enable traces |
+| TC-10 | Logger or diagnostic sink fails | Response remains safe; no error loops or fallback trace attached |
+| TC-11 | Error after stream has started | No appended traces, dumps, or debug templates |
+| TC-12 | Gateway generates error due to unavailable upstream | Gateway error page leaks no prohibited info |
+| TC-13 | Client receives error response containing markers from test server | UI and telemetry do not propagate raw content contrary to policy |
+| TC-14 | Send arbitrary or oversized correlation header | Internal ID not replaced; no log injection or unbounded echo |
 
-Một ca thử cần chứng minh đã kích hoạt đúng nhánh lỗi. Nếu dependency thực tế không timeout, việc response không có trace không xác minh được handler timeout.
+Test cases must prove the target error branch actually executed. If the dependency did not actually time out, a trace-free response does not verify the timeout handler.
 
-### 11.3. Đọc cả phần cho phép và phần bị cấm
+### 11.3. Checking both permitted and prohibited elements
 
-Một response rỗng do kết nối bị lỗi không đủ để kết luận handler đạt yêu cầu. Với ca phải trả được hợp đồng JSON, cần xác nhận đồng thời:
+An empty response due to a dropped connection is insufficient to conclude a handler passes. For cases required to return a JSON contract, verify simultaneously:
 
-1. Lỗi thử đã thực sự xảy ra ở tầng mục tiêu.
-2. Status và schema phản hồi đúng hợp đồng.
-3. Mã lỗi, message và request ID thuộc tập cho phép.
-4. Không có marker hoặc thông tin chẩn đoán bị cấm trong body và header.
-5. Sự kiện nội bộ liên kết được với request nếu logging được thiết kế thành công trong ca đó.
-6. Sự kiện và kênh chẩn đoán cũng không vi phạm policy về dữ liệu nhạy cảm.
+1. The test fault actually occurred at the target layer.
+2. Response status and schema match the contract.
+3. Error code, message, and request ID belong to the permitted set.
+4. No prohibited markers or diagnostic info appear in bodies or headers.
+5. Internal events correlate with the request if logging is designed to succeed in that case.
+6. Events and diagnostic channels also comply with sensitive-data policy.
 
-Đối với ca cố ý làm đứt stream hoặc tắt tiến trình, oracle phải dùng hợp đồng tương ứng. Không áp yêu cầu “luôn trả JSON hoàn chỉnh” cho những điều kiện không còn khả năng gửi response.
+For cases intentionally breaking streams or killing processes, the oracle must use the corresponding contract. Do not apply "always return complete JSON" under conditions incapable of sending a response.
 
-### 11.4. Định lượng trong phạm vi đã chốt
+### 11.4. Quantifying within fixed scope
 
-Một tiêu chí nghiệm thu có thể là:
+An acceptance criterion may be:
 
-> Trên candidate build và cấu hình được ghi trong hồ sơ, mọi ca thuộc ma trận lỗi bắt buộc cho các route đã liệt kê đều có kết quả; không ca nào phát hành marker chẩn đoán ở kênh bị cấm, và tất cả ca yêu cầu response có cấu trúc đều đạt schema cùng status đã đặc tả.
+> On the candidate build and recorded configuration, every case in the mandatory error matrix for the listed routes produces a result; no case emits diagnostic markers in prohibited channels, and all cases requiring structured responses satisfy the specified schema and status.
 
-Tiêu chí này đo được vì biết tập route, tập ca, bản build và điều kiện đạt. Nó không tuyên bố đã chứng minh mọi lỗi có thể xảy ra trong tương lai.
+This criterion is measurable because the route set, test cases, build, and pass conditions are known. It does not claim to have proven every possible future failure.
 
-Để lại phần chưa bao phủ dưới dạng bằng chứng còn thiếu hoặc rủi ro cần xử lý, không gộp vào số ca PASS. Khi có route mới, framework mới hoặc error renderer mới, cập nhật ma trận theo phạm vi thay đổi.
+Document uncovered areas as missing evidence or open risks rather than folding them into PASS counts. When adding new routes, frameworks, or error renderers, update the matrix to match the changed scope.
 
-## 12. Truy vết rủi ro, thiết kế và tiêu chí nghiệm thu
+## 12. Tracing risks, design, and acceptance criteria
 
-Một chuỗi truy vết minh họa:
+An illustrative traceability chain:
 
 ```text
-Rủi ro:
-  Exception của dependency làm lộ cấu trúc và dữ liệu nội bộ.
-    -> Yêu cầu ERR-02, ERR-03, ERR-07
-    -> Thiết kế DTO công khai + policy ánh xạ + handler tại từng tầng
-    -> Ca TC-01, TC-03, TC-06, TC-07
-    -> Bằng chứng response, cấu hình và sự kiện tổng hợp
-    -> Quyết định về phần đã đạt và phần chưa được kiểm chứng
+Risk:
+  Dependency exception leaks internal structure and data.
+    -> Requirements ERR-02, ERR-03, ERR-07
+    -> Design: public DTO + mapping policy + per-layer handlers
+    -> Cases TC-01, TC-03, TC-06, TC-07
+    -> Evidence: responses, configurations, and synthetic events
+    -> Decision on passed items and unverified areas
 ```
 
-Một ticket triển khai nên chỉ rõ:
+An implementation ticket should specify:
 
-| Trường | Nội dung ví dụ |
+| Field | Example content |
 |---|---|
-| Rủi ro | Người gọi nhận message và trace của dependency |
-| Phạm vi | Route và middleware được liệt kê; edge có hạng mục riêng |
-| Yêu cầu | Không phát hành trace, cause và message nội bộ; giữ status đúng |
-| Thiết kế | DTO công khai, mapper và fallback tối giản |
-| Chủ sở hữu | Đội ứng dụng cho mapper; đội nền tảng cho trang lỗi edge |
-| Bằng chứng | Response đã giải mã, cấu hình hiệu lực, kết quả ca thử |
-| Điều kiện đóng | Các ca bắt buộc đạt; không còn nhánh trong phạm vi chưa có chủ sở hữu |
-| Giới hạn | Những giao thức, route hoặc điều kiện chưa được kiểm chứng |
+| Risk | Callers receive dependency messages and traces |
+| Scope | Listed routes and middleware; edge has a separate item |
+| Requirement | Do not emit traces, causes, or internal messages; preserve accurate status |
+| Design | Public DTO, mapper, and minimal fallback |
+| Owner | Application team for mapper; platform team for edge error pages |
+| Evidence | Decoded responses, effective configs, test case results |
+| Closing criteria | Mandatory cases pass; no unowned branches remain in scope |
+| Limitations | Unverified protocols, routes, or conditions |
 
-Việc merge một mapper không tự chứng minh gateway hoặc client đã an toàn. Điều kiện đóng phải dựa vào phạm vi yêu cầu, không chỉ tên file được sửa.
+Merging a mapper alone does not prove the gateway or client is safe. Closing criteria must rest on requirement scope, not merely modified file names.
 
-Các bằng chứng cũng cần được giảm dữ liệu. Không đính kèm response thực chứa bí mật vào ticket rộng quyền để chứng minh rằng đã tìm thấy lộ thông tin.
+Evidence must also be minimized. Never attach real responses containing secrets to broadly accessible tickets to prove a disclosure was found.
 
-## 13. Các cách làm dễ tạo cảm giác đã bảo vệ
+## 13. Practices that create a false sense of security
 
-| Cách làm | Vấn đề còn lại | Cách đặc tả tốt hơn |
+| Practice | Remaining gap | Better specification |
 |---|---|---|
-| Xóa riêng trường `stackTrace` | Message, cause hoặc HTML vẫn chứa chi tiết | Dùng allowlist cho toàn bộ dữ liệu công khai |
-| Trả `getMessage()` cho dễ hỗ trợ | Message có thể chứa truy vấn, input hoặc token | Dùng mã ổn định và request ID |
-| Chỉ bắt lỗi ở controller | Parser, middleware, gateway hoặc serializer nằm ngoài | Giao trách nhiệm cho từng tầng |
-| Bật debug cho tài khoản quản trị sản phẩm | Quyền nghiệp vụ bị dùng thay quyền chẩn đoán hạ tầng | Có chức năng chẩn đoán nội bộ với quyền riêng |
-| Đổi mọi lỗi thành status thành công | Client mất khả năng xử lý đúng, có thể retry sai | Giữ ngữ nghĩa lỗi theo giao thức |
-| Chuyển toàn bộ trace sang logging | Log và dịch vụ thu thập trở thành kênh lộ mới | Giảm dữ liệu và phân quyền các sink |
-| Dùng regex làm biện pháp duy nhất | Không biết trước mọi định dạng message hoặc bí mật | Giới hạn nguồn dữ liệu và dùng DTO cho phép |
-| Chỉ thử một lỗi service | Không bao phủ trước controller và sau commit | Dùng ma trận theo tầng, giao thức và cấu hình |
-| Chỉ kiểm tra file cấu hình trong repository | Cấu hình hiệu lực có thể khác khi triển khai | Xác minh cả artifact và môi trường thực thi |
-| Bật cảnh báo rồi đóng yêu cầu | Phát hiện không ngăn việc phát hành dữ liệu | Có kiểm soát tại nguồn và tiêu chí nghiệm thu |
+| Deleting only the `stackTrace` field | Message, cause, or HTML may still contain details | Use an allowlist for all public data |
+| Returning `getMessage()` to aid support | Message may contain queries, input, or tokens | Use stable codes and request IDs |
+| Catching errors only in controllers | Parsers, middleware, gateways, or serializers sit outside | Assign responsibility to every layer |
+| Enabling debug for product-admin accounts | Business roles used instead of infrastructure diagnostic roles | Provide separate internal diagnostics with dedicated permissions |
+| Changing all errors to success status | Clients lose proper handling and may retry wrongly | Preserve protocol error semantics |
+| Sending full traces to logging | Logs and collectors become new leak channels | Minimize data and enforce sink authorization |
+| Using regex as the sole safeguard | Cannot anticipate every message or secret format | Restrict data sources and use approved DTOs |
+| Testing only one service error | Misses pre-controller and post-commit paths | Use a matrix across layers, protocols, and configs |
+| Checking only config files in the repository | Effective runtime configuration may differ | Verify both artifacts and runtime environments |
+| Enabling alerts and closing the requirement | Detection does not prevent data disclosure | Enforce source controls and acceptance criteria |
 
-## 14. Thực hành đặc tả cho một API đơn hàng
+## 14. Specification practice for an orders API
 
-Một API tạo đơn hàng gọi dịch vụ tồn kho và thanh toán. Khi thanh toán timeout, HTTP client tạo exception chứa URL nội bộ và một đoạn body của upstream. Controller hiện trả `exception.getMessage()` cho frontend; frontend gửi toàn bộ lỗi tới dịch vụ theo dõi bên ngoài. Gateway có trang lỗi riêng cho trường hợp backend không sẵn sàng.
+An order-creation API calls inventory and payment services. When payment times out, the HTTP client constructs an exception containing the internal URL and a snippet of the upstream body. The controller currently returns `exception.getMessage()` to the frontend; the frontend sends the full error to an external tracking service. The gateway has a separate error page for backend unavailability.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification containing:
 
-1. Hai kịch bản rủi ro: một cho response API, một cho kênh telemetry frontend.
-2. Danh sách đầu ra và đối tượng được phép nhận từng loại thông tin.
-3. Schema lỗi công khai, mã lỗi ổn định và cách tạo request ID.
-4. Quy tắc phân biệt lỗi nhập liệu, xung đột và lỗi chưa biết.
-5. Hành vi khi kết quả thanh toán chưa xác định, tránh thông báo sai rằng giao dịch chắc chắn chưa xảy ra.
-6. Yêu cầu cho handler ứng dụng, trang lỗi gateway và formatter logging.
-7. Ca thử có marker trong outer message, cause, suppressed exception và body upstream.
-8. Ca thử logger ngừng hoạt động và ca frontend nhận lỗi ngoài hợp đồng.
-9. Điều kiện nghiệm thu gắn với build, cấu hình và danh mục route cụ thể.
-10. Chủ sở hữu và bằng chứng còn thiếu của từng yêu cầu.
+1. Two risk scenarios: one for the API response and one for the frontend telemetry channel.
+2. A list of outputs and authorized recipients for each type of information.
+3. Public error schema, stable error codes, and request ID generation method.
+4. Rules distinguishing input errors, conflicts, and unknown errors.
+5. Behavior when payment outcome is indeterminate, avoiding false claims that the transaction definitely did not occur.
+6. Requirements for the application handler, gateway error page, and logging formatter.
+7. Test cases with markers in the outer message, cause, suppressed exception, and upstream body.
+8. Test cases for logger outage and for the frontend receiving out-of-contract errors.
+9. Acceptance criteria tied to a specific build, configuration, and route catalog.
+10. Owners and missing evidence for each requirement.
 
-Sản phẩm của bài thực hành là một hợp đồng lỗi có thể kiểm chứng và một chuỗi truy vết từ rủi ro đến bằng chứng. Khả năng hỗ trợ điều tra đến từ mã lỗi, request ID và kênh chẩn đoán được kiểm soát, trong khi phản hồi công khai chỉ chứa những gì người nhận được phép biết.
+The deliverable of this exercise is a verifiable error contract and a traceability chain from risk to evidence. Investigative supportability comes from error codes, request IDs, and controlled diagnostic channels, while public responses contain only what the recipient is permitted to know.

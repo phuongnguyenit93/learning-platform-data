@@ -1,366 +1,366 @@
-# Kiến trúc nhiều instance và cân bằng tải
+# Multi-Instance Architecture and Load Balancing
 
-Chạy nhiều instance Keycloak giúp giảm phụ thuộc vào một process hoặc một máy chủ, nhưng không tự tạo ra một hệ thống có tính sẵn sàng cao. Các instance cần phục vụ cùng một danh tính phát hành, phối hợp trạng thái theo mô hình được hỗ trợ và có database, mạng cùng những phụ thuộc đủ tin cậy.
+Running multiple Keycloak instances reduces dependence on a single process or server, but it does not automatically create a high-availability system. Instances need to serve the same issuer identity, coordinate state according to a supported model, and have sufficiently reliable databases, networks, and dependencies.
 
-Load balancer quyết định request được gửi tới đâu. Cluster và tầng dữ liệu quyết định instance đó có đủ thông tin để xử lý đúng hay không. Hai nhóm chức năng phải được thiết kế cùng nhau.
+The load balancer decides where requests are sent. The cluster and data layer decide whether that instance has enough information to process them correctly. Both groups of functions must be designed together.
 
-Bài học mở đầu chương **HA và hiệu năng**, tập trung vào kiến trúc nhiều instance, phân phối lưu lượng, giới hạn dung lượng và kiểm chứng hành vi khi có lỗi. Nội dung áp dụng cho Keycloak làm nền tảng danh tính tập trung cho các ứng dụng OIDC/SAML, không phụ thuộc ngôn ngữ hoặc framework của bên tích hợp.
+This lesson opens the **HA and Performance** chapter, focusing on multi-instance architecture, traffic distribution, capacity limits, and verifying behavior under failure. The content applies to Keycloak as a centralized identity platform for OIDC/SAML applications, independent of the integrator's language or framework.
 
-## 1. Cần sẵn sàng cho hành vi nào?
+## 1. Which Behaviors Need to Be Available?
 
-Một hệ thống danh tính có nhiều loại lưu lượng:
+An identity system handles many types of traffic:
 
-- Đăng nhập mới và các bước MFA/required action.
-- Đổi authorization code lấy token.
-- Refresh token hoặc client credentials.
-- Discovery, JWKS, userinfo và introspection theo tích hợp.
-- Logout và các cơ chế thông báo phiên.
-- Quản trị, đồng bộ tài khoản và tác vụ nền.
+- New logins and MFA/required action steps.
+- Exchanging an authorization code for tokens.
+- Refresh tokens or client credentials.
+- Discovery, JWKS, userinfo, and introspection depending on the integration.
+- Logout and session notification mechanisms.
+- Administration, account synchronization, and background jobs.
 
-Khi Keycloak tạm không truy cập được, API xác thực access token JWT cục bộ có thể vẫn phục vụ những token còn được chấp nhận. Trong khi đó, người dùng mới không đăng nhập được hoặc workload không xin token mới được.
+When Keycloak is temporarily unreachable, APIs that validate JWT access tokens locally can still serve tokens that remain accepted. Meanwhile, new users cannot log in or workloads cannot request new tokens.
 
-Vì vậy, “website vẫn mở được” không đủ để đánh giá HA của hệ thống danh tính. Cần xác định SLO và phép thử cho từng nhóm hành vi quan trọng.
+Therefore, "the website still opens" is not sufficient to evaluate the HA of an identity system. SLOs and tests need to be defined for each critical behavior group.
 
-| Hành vi | Điều cần đo |
+| Behavior | What to Measure |
 |---|---|
-| Login mới | Tỷ lệ thành công, thời gian hoàn tất và lỗi ở từng bước |
-| Token request | Tỷ lệ thành công và độ trễ tại tải mục tiêu |
-| Refresh | Thành công khi chuyển node, sau failover và theo chính sách token |
-| Luồng đang dở | Mức mất tiến trình khi một node dừng |
-| Quản trị/automation | Khả năng thực hiện thay đổi và audit đúng |
-| Failover | Thời gian phát hiện lỗi, chuyển tải và phục hồi |
+| New login | Success rate, completion time, and errors at each step |
+| Token request | Success rate and latency at target load |
+| Refresh | Success when switching nodes, after failover, and according to token policy |
+| In-flight flows | Extent of progress loss when a node stops |
+| Administration/automation | Ability to execute changes and audit accurately |
+| Failover | Time to detect failure, shift traffic, and recover |
 
-## 2. Kiến trúc tham chiếu trong một vùng
+## 2. Single-Region Reference Architecture
 
 ```mermaid
 flowchart TB
-    CLIENT[Trình duyệt, ứng dụng, API] --> DNS[Hostname công khai cố định]
-    DNS --> LB[Load balancer / Reverse proxy có dự phòng]
+    CLIENT[Browsers, applications, APIs] --> DNS[Fixed public hostname]
+    DNS --> LB[Redundant load balancer / reverse proxy]
     LB --> KC1[Keycloak instance 1]
     LB --> KC2[Keycloak instance 2]
     LB --> KC3[Keycloak instance 3]
-    KC1 <--> CLUSTER[Truyền thông cluster / Cache theo mô hình hỗ trợ]
+    KC1 <--> CLUSTER[Cluster communication / Cache per supported model]
     KC2 <--> CLUSTER
     KC3 <--> CLUSTER
-    KC1 --> DB[(Database có kế hoạch HA)]
+    KC1 --> DB[(Database with HA plan)]
     KC2 --> DB
     KC3 --> DB
-    KC1 --> EXT[LDAP / IdP / SMTP / Kho khóa nếu có]
+    KC1 --> EXT[LDAP / IdP / SMTP / Key store if applicable]
     KC2 --> EXT
     KC3 --> EXT
-    MON[Monitoring và probe được bảo vệ] --> KC1
+    MON[Protected monitoring and probes] --> KC1
     MON --> KC2
     MON --> KC3
 ```
 
-Mô hình thể hiện các trách nhiệm:
+The model illustrates the responsibilities:
 
-- Hostname chuẩn giữ địa chỉ và issuer ổn định.
-- Load balancer chỉ đưa lưu lượng tới instance đủ điều kiện.
-- Instance chạy cùng artifact và cấu hình chung phù hợp.
-- Database và cluster cung cấp trạng thái theo kiến trúc được hỗ trợ.
-- Phụ thuộc ngoài và đường giám sát có kế hoạch riêng.
+- The canonical hostname keeps the address and issuer stable.
+- The load balancer routes traffic only to eligible instances.
+- Instances run the same artifact and matching shared configuration.
+- The database and cluster provide state according to the supported architecture.
+- External dependencies and monitoring paths have separate plans.
 
-Database hoặc load balancer đơn lẻ vẫn có thể là điểm lỗi đơn dù Keycloak có nhiều replica.
+A single database or single load balancer can still be a single point of failure even if Keycloak has many replicas.
 
-## 3. Các instance phải cùng phục vụ một authority
+## 3. Instances Must Serve the Same Authority
 
-Trong một cụm phục vụ cùng realm, các node cần thống nhất:
+In a cluster serving the same realm, nodes need to agree on:
 
-- Phiên bản/artifact và provider theo kế hoạch triển khai được hỗ trợ.
-- Public hostname, scheme, port và path prefix.
-- Cấu hình database/schema tương ứng.
-- Những lựa chọn cluster/cache và cơ chế discovery.
-- Khả năng truy cập key provider/secret provider nếu nằm ngoài database.
-- Chính sách proxy header và đường mạng.
+- Version/artifact and providers according to the supported deployment plan.
+- Public hostname, scheme, port, and path prefix.
+- Corresponding database/schema configuration.
+- Cluster/cache options and discovery mechanism.
+- Access to key providers/secret providers if located outside the database.
+- Proxy header policies and network paths.
 
-Issuer không được đổi thành hostname riêng của node chỉ vì request được chuyển sang node khác.
+The issuer must not change to a node-specific hostname just because a request was routed to a different node.
 
-Ví dụ issuer chuẩn:
+Example of a canonical issuer:
 
 ```text
 https://sso.example.com/realms/learning
 ```
 
-Các địa chỉ như `kc-1.internal` và `kc-2.internal` phục vụ vận chuyển/hạ tầng, không tự trở thành issuer khác cho cùng realm.
+Addresses such as `kc-1.internal` and `kc-2.internal` serve transport/infrastructure purposes; they do not automatically become different issuers for the same realm.
 
-### Không đặt hai hệ độc lập sau cùng hostname rồi coi là cluster
+### Do Not Put Two Independent Systems Behind the Same Hostname and Call It a Cluster
 
-Nếu hai instance dùng database riêng không được đồng bộ theo mô hình phù hợp, người dùng tạo ở node này có thể không tồn tại ở node kia; khóa và cấu hình cũng có thể khác nhau.
+If two instances use separate databases that are not synchronized under an appropriate model, a user created on one node may not exist on the other; keys and configuration can also differ.
 
-Round-robin DNS hoặc load balancer không tự đồng bộ dữ liệu. Hai server trả cùng tên realm vẫn có thể là hai hệ thống khác trạng thái.
+Round-robin DNS or a load balancer does not automatically synchronize data. Two servers returning the same realm name can still be two systems with different state.
 
-## 4. Keycloak nhiều instance không hoàn toàn không trạng thái
+## 4. Multi-Instance Keycloak Is Not Completely Stateless
 
-Một số request có thể được xử lý mà không cần thông tin chỉ nằm trên một node, nhưng toàn bộ hệ thống đăng nhập vẫn có trạng thái.
+Some requests can be handled without information residing only on a single node, but the overall login system is still stateful.
 
-| Nhóm trạng thái | Ví dụ | Ý nghĩa khi nhiều instance |
+| State Group | Examples | Implications in Multi-Instance |
 |---|---|---|
-| Dữ liệu lưu bền | Realm, client, người dùng, role, credential | Các node phải thấy dữ liệu đúng và tương thích |
-| Cache cấu hình/người dùng | Bản sao giúp giảm truy cập database | Cần cơ chế cập nhật/vô hiệu cache phù hợp |
-| Trạng thái authentication flow | Tiến trình đăng nhập nhiều bước | Chuyển node hoặc mất node có thể tác động nếu trạng thái chưa khả dụng |
-| Online/offline session | Trạng thái phục vụ SSO và refresh theo cấu hình | Cách lưu bền/cache phụ thuộc phiên bản và chế độ vận hành |
-| Trạng thái tạm khác | Dữ liệu ngắn hạn và tác vụ phối hợp | Cần hiểu giới hạn khi restart hoặc network partition |
+| Persistent data | Realm, client, users, roles, credentials | Nodes must see accurate and compatible data |
+| Configuration/user cache | Copies to reduce database access | Requires appropriate cache update/invalidation mechanism |
+| Authentication flow state | Multi-step login progress | Switching or losing a node can impact it if state is not yet available |
+| Online/offline sessions | State serving SSO and refresh per policy | How it is persisted/cached depends on version and operating mode |
+| Other transient state | Short-lived data and coordination tasks | Need to understand limits during restart or network partition |
 
-Không áp dụng nguyên xi một mô hình session của phiên bản cũ cho mọi phiên bản mới. Việc session được lưu bền hay phân phối ra sao phụ thuộc cấu hình và khả năng được hỗ trợ.
+Do not blindly apply a session model from an older version to every newer version. How sessions are persisted or distributed depends on configuration and supported capabilities.
 
-Đồng thời, không suy rằng mọi trạng thái đều nằm trong database nên có thể chạy các instance với cache local độc lập mà không cần đánh giá cluster. Tính nhất quán và cập nhật cache vẫn có vai trò.
+At the same time, do not infer that all state resides in the database and therefore instances can run with independent local caches without evaluating the cluster. Consistency and cache updates still play a role.
 
-## 5. Database là phần của đường phục vụ
+## 5. The Database Is Part of the Serving Path
 
-Các node của cùng triển khai cần dùng nguồn dữ liệu theo topology được Keycloak và hệ database hỗ trợ. Không tùy ý phân một node vào database chính và node khác vào một read replica có độ trễ rồi mong mọi thao tác xác thực/ghi hoạt động giống nhau.
+Nodes of the same deployment need to use data sources according to a topology supported by Keycloak and the database system. Do not arbitrarily point one node to the primary database and another node to a lagging read replica and expect all authentication/write operations to behave identically.
 
-Database HA cần xem xét:
+Database HA needs to consider:
 
-- Điểm kết nối sau failover và cách client tìm primary hợp lệ.
-- Mức mất dữ liệu có thể chấp nhận và độ trễ replication.
-- Hành vi giao dịch đang dở khi primary thay đổi.
-- Connection pool và việc loại bỏ kết nối lỗi.
-- Thời gian phục hồi, timeout và tránh retry dồn dập.
-- Backup/PITR, vì replication không thay thế backup.
+- The connection endpoint after failover and how clients find a valid primary.
+- Acceptable data loss and replication lag.
+- Behavior of in-flight transactions when the primary changes.
+- Connection pools and eviction of broken connections.
+- Recovery time, timeouts, and avoiding retry storms.
+- Backup/PITR, because replication does not replace backups.
 
-Một thao tác xóa nhầm hoặc dữ liệu lỗi có thể được replicate sang node dự phòng. Khả năng tiếp tục chạy và khả năng quay về một mốc dữ liệu là hai mục tiêu khác nhau.
+An accidental deletion or corrupted data can be replicated to a standby node. Continuity of operation and the ability to roll back to a point in time are two different goals.
 
-### Tổng pool tăng theo số instance
+### Total Pool Size Grows with Instance Count
 
-Nếu mỗi node có pool tối đa `P`, cần tính tổng cho số node lớn nhất trong triển khai, kể cả node tăng tạm khi rollout:
+If each node has a maximum pool size `P`, you must calculate the total for the maximum number of nodes in the deployment, including temporary surge nodes during rollout:
 
 ```text
-Tổng kết nối dự kiến = N_node_tối_đa × P + kết nối vận hành và phần dự phòng
+Expected total connections = Max_node_count × P + operational connections and reserve margin
 ```
 
-Thêm replica có thể làm database quá tải nếu pool được giữ nguyên và tổng không còn phù hợp. Khi đó, scale-out Keycloak có thể làm chất lượng dịch vụ giảm thay vì tăng.
+Adding replicas can overload the database if the pool size is left unchanged and the total is no longer appropriate. In that case, scaling out Keycloak can degrade service quality instead of improving it.
 
-## 6. Cluster discovery và truyền thông nội bộ
+## 6. Cluster Discovery and Internal Communication
 
-Các node cần tìm thấy nhau theo cơ chế cluster/discovery được phiên bản và nền tảng hỗ trợ. Tên stack, mặc định và phương thức discovery có thể thay đổi; không sao chép cấu hình cũ chỉ vì từng hoạt động trên một nền tảng khác.
+Nodes need to find each other using a cluster/discovery mechanism supported by the version and platform. Stack names, defaults, and discovery methods can change; do not copy old configurations just because they worked on another platform.
 
-Cần kiểm chứng:
+Verify that:
 
-- Node được nhận diện đúng và tham gia đúng cụm.
-- Không vô tình gộp staging với production.
-- Cổng và đường mạng cluster chỉ mở cho thành viên cần thiết.
-- Cơ chế bảo vệ truyền thông nội bộ phù hợp với phiên bản/topology.
-- Mất một đường mạng hoặc một node không tạo hành vi ngoài giới hạn đã thiết kế.
-- Startup đồng thời không làm một nhóm node hoạt động như cụm riêng ngoài ý muốn.
+- Nodes are properly identified and join the right cluster.
+- Staging is not accidentally merged with production.
+- Cluster ports and network paths are open only to required members.
+- Protection mechanisms for internal communication match the version/topology.
+- Losing a network path or a node does not cause behavior outside designed bounds.
+- Simultaneous startup does not cause a subset of nodes to operate as an unintended separate cluster.
 
-Không công bố cổng cluster qua public load balancer. Truyền thông cluster, traffic HTTP của người dùng và management interface là các nhóm đường khác nhau.
+Do not expose cluster ports through the public load balancer. Cluster communication, user HTTP traffic, and the management interface are distinct path groups.
 
-### Network partition cần được kiểm thử riêng
+### Network Partitions Must Be Tested Separately
 
-Một process còn sống không chứng minh nó còn thấy database hoặc thành viên cluster đúng cách. Chia cắt mạng có thể gây timeout, trạng thái không khả dụng hoặc những vấn đề nhất quán tùy kiến trúc.
+A live process does not prove it still sees the database or cluster members properly. A network partition can cause timeouts, unavailable state, or consistency issues depending on the architecture.
 
-Không mô tả mọi tình huống partition bằng một quy tắc chung như “load balancer sẽ tự sửa”. Cần hiểu topology/cache/database được hỗ trợ và phản ứng của probe/đường phục vụ khi mất liên lạc.
+Do not describe all partition scenarios with a blanket rule like "the load balancer will auto-heal." You need to understand the supported topology/cache/database and how probes/serving paths react when connectivity is lost.
 
-## 7. Chọn chính sách cân bằng tải
+## 7. Choosing a Load Balancing Policy
 
-Các thuật toán như round robin hoặc least connections phân phối request theo thông tin mà load balancer biết. Không có một thuật toán tối ưu cho mọi tải.
+Algorithms such as round robin or least connections distribute requests based on information the load balancer knows. There is no single optimal algorithm for all workloads.
 
-| Chính sách | Ưu điểm tiềm năng | Điều cần chú ý |
+| Policy | Potential Benefits | Things to Watch Out For |
 |---|---|---|
-| Round robin | Đơn giản, phân đều theo lượt request | Request có chi phí khác nhau; node có thể không cùng khả năng |
-| Least connections | Phản ánh phần nào số kết nối đang mở | Kết nối không luôn tương đương số tác vụ/chi phí thực |
-| Chính sách có trọng số | Phù hợp node có dung lượng khác nhau trong mô hình được chọn | Trọng số phải dựa trên bằng chứng và cập nhật khi điều kiện đổi |
-| Affinity/sticky session | Giảm chuyển node cho một chuỗi tương tác | Không thay thế sao chép/truy cập trạng thái và xử lý failover |
+| Round robin | Simple, distributes evenly by request count | Requests have different costs; nodes may not have equal capacity |
+| Least connections | Somewhat reflects the number of open connections | Connections do not always equate to actual tasks/cost |
+| Weighted policies | Suitable for nodes with different capacities in the chosen model | Weights must be evidence-based and updated when conditions change |
+| Affinity/sticky session | Reduces node switching for a sequence of interactions | Does not replace state replication/access and failover handling |
 
-Không chỉ đo số request tới từng node. Cần quan sát CPU, bộ nhớ, độ trễ, pool database và loại request mà node xử lý.
+Do not measure only the request count per node. Observe CPU, memory, latency, database pool, and the types of requests each node processes.
 
-### HTTP keep-alive và connection reuse
+### HTTP Keep-Alive and Connection Reuse
 
-Proxy giữ kết nối backend có thể cải thiện hiệu quả, nhưng cấu hình timeout và số kết nối cần phù hợp với server. Kết nối cũ tới node đang draining không nên tiếp tục giữ lưu lượng ngoài kế hoạch.
+Proxies keeping backend connections open can improve efficiency, but timeout and connection count settings must align with the server. Existing connections to a draining node should not continue carrying traffic beyond plan.
 
-Nếu có nhiều tầng load balancer/proxy, cần xem tổng hành vi chứ không chỉ cấu hình của tầng ngoài cùng.
+If there are multiple layers of load balancers/proxies, look at the combined behavior rather than just the configuration of the outermost layer.
 
-## 8. Affinity hữu ích nhưng không phải cơ chế HA
+## 8. Affinity Is Useful, Not an HA Mechanism
 
-Trong một login flow nhiều bước, đưa các request liên quan về cùng node có thể giảm trao đổi trạng thái hoặc giảm chi phí xử lý tùy kiến trúc/cache. Keycloak và load balancer có thể hỗ trợ affinity theo cookie hoặc cơ chế tương ứng của phiên bản.
+In a multi-step login flow, routing related requests to the same node can reduce state exchange or processing overhead depending on the architecture/cache. Keycloak and the load balancer may support affinity via cookies or the version's corresponding mechanism.
 
-Không hardcode tên/định dạng cookie từ một ví dụ cũ mà chưa kiểm tra triển khai thật. Cần xác định load balancer đang dùng cookie do nó tạo hay thông tin routing do Keycloak cung cấp.
+Do not hardcode a cookie name/format from an old example without checking the actual deployment. Determine whether the load balancer uses a cookie it generates itself or routing information provided by Keycloak.
 
-### Affinity cần đạt những điều kiện gì?
+### What Conditions Must Affinity Meet?
 
-- Không cho dữ liệu cookie tùy ý chỉ định một đích ngoài tập backend được phép.
-- Khi node không còn khả dụng, request được chuyển theo chính sách thay thế.
-- Không để affinity giữ tải trên một node đã bị loại khỏi phục vụ.
-- Không dùng một ánh xạ lâu dài làm tải bị lệch quá mức.
-- Thuộc tính cookie và chính sách trình duyệt phù hợp với flow.
+- Do not allow arbitrary cookie data to specify a target outside the allowed backend pool.
+- When a node is no longer available, requests are routed according to the fallback policy.
+- Do not let affinity keep load on a node that has been removed from service.
+- Do not use a long-lived mapping that causes excessive load skew.
+- Cookie attributes and browser policies are compatible with the flow.
 
-Sticky session không sao chép dữ liệu. Nếu node giữ thông tin chưa khả dụng ở nơi khác rồi bị mất, load balancer không tự tạo lại thông tin đó.
+Sticky sessions do not replicate data. If a node holds information not yet available elsewhere and is lost, the load balancer does not recreate that information on its own.
 
-Cần phân biệt khả năng tiếp tục phục vụ người dùng với việc bảo đảm mọi bước đăng nhập đang dở không bao giờ phải làm lại. Mức bảo đảm phụ thuộc loại trạng thái, cấu hình và tình huống lỗi đã kiểm chứng.
+Distinguish between the ability to continue serving users and guaranteeing that no in-flight login step ever needs to be restarted. The level of guarantee depends on the state type, configuration, and verified failure scenarios.
 
-## 9. TLS, hostname và proxy header phải nhất quán
+## 9. TLS, Hostnames, and Proxy Headers Must Be Consistent
 
-Các node cần hiểu đúng URL công khai dù backend dùng một địa chỉ khác. Một thiết kế thường là HTTPS ở edge, sau đó kết nối tới backend theo chính sách mạng/TLS đã chọn.
+Nodes need to understand the public URL accurately even when backends use a different address. A common design is HTTPS at the edge, followed by backend connections according to the chosen network/TLS policy.
 
-Cần giữ:
+Maintain:
 
-- Hostname/issuer cố định cho cùng authority.
-- Proxy ghi đè header forwarded theo dữ liệu được kiểm soát.
-- Backend không nhận request trực tiếp từ nguồn ngoài thiết kế.
-- TLS tới edge và, khi cần, tới backend được xác thực đúng.
-- Scheme/port/prefix trong discovery, redirect và token không phụ thuộc node.
+- Fixed hostname/issuer for the same authority.
+- Proxy overwriting forwarded headers with controlled data.
+- Backends not accepting direct requests from outside the designed sources.
+- Properly validated TLS to the edge and, when required, to the backend.
+- Node-independent scheme/port/prefix in discovery, redirects, and tokens.
 
-Không dùng một hostname riêng cho từng backend trong cấu hình public hostname để “phục vụ sticky”. Routing nội bộ và danh tính công khai là hai trách nhiệm khác nhau.
+Do not use a separate hostname per backend in the public hostname configuration "for stickiness." Internal routing and public identity are two separate responsibilities.
 
-Đường quản trị nên có chính sách truy cập riêng. Nhiều node phía sau public edge không phải lý do đưa Admin Console, Admin REST API hoặc health/metrics ra Internet.
+Administrative paths should have their own access policy. Having multiple nodes behind a public edge is not a reason to expose the Admin Console, Admin REST API, or health/metrics to the Internet.
 
-## 10. Health, readiness và liveness
+## 10. Health, Readiness, and Liveness
 
 ### Readiness
 
-Readiness cho biết instance có sẵn sàng nhận loại lưu lượng mà hệ thống dự kiến gửi tới hay không. Load balancer/orchestrator dùng nó để quyết định phục vụ.
+Readiness indicates whether an instance is ready to receive the type of traffic the system expects to send it. The load balancer/orchestrator uses it to make serving decisions.
 
-Cần kiểm tra endpoint và điều kiện thật sự được phiên bản cung cấp. Một phép kiểm tra chỉ thấy process nhận TCP có thể quá yếu so với khả năng xử lý đăng nhập/token.
+Check the actual endpoints and conditions provided by the version. A check that merely verifies the process accepts TCP may be too weak relative to the ability to handle logins/tokens.
 
 ### Liveness
 
-Liveness hỗ trợ xác định process cần được khởi động lại trong tình huống phù hợp. Nếu mọi lỗi phụ thuộc database đều lập tức làm liveness thất bại, một sự cố database có thể gây restart hàng loạt và làm phục hồi chậm hơn.
+Liveness helps determine whether the process needs to be restarted in appropriate situations. If every database dependency error immediately fails liveness, a database incident can trigger mass restarts and slow down recovery.
 
 ### Startup
 
-Build/runtime, kết nối phụ thuộc và khởi tạo server cần thời gian. Startup probe hoặc thời gian khởi động cho phép phải đủ theo bằng chứng, không chỉ lấy một con số từ môi trường phát triển.
+Build/runtime, dependency connections, and server initialization take time. The startup probe or allowed startup time must be sufficient based on evidence, not just picked from a development environment number.
 
-| Kiểm tra | Quyết định chính | Sai cấu hình thường gây gì? |
+| Check | Primary Decision | What Does Misconfiguration Usually Cause? |
 |---|---|---|
-| Startup | Có cho instance thêm thời gian khởi động không? | Server bị giết trước khi sẵn sàng |
-| Readiness | Có đưa lưu lượng vào không? | Gửi request tới node chưa phục vụ được hoặc loại node quá sớm |
-| Liveness | Có cần restart process không? | Restart storm khi phụ thuộc chung lỗi |
+| Startup | Should the instance be given more time to start? | Server killed before it is ready |
+| Readiness | Should traffic be routed to it? | Sending requests to a node unable to serve, or removing a node too early |
+| Liveness | Does the process need a restart? | Restart storm when a shared dependency fails |
 
-Nếu health được phục vụ trên management interface riêng, cấu hình mạng/probe phải đi tới đúng interface. Không route cổng quản lý ra Internet chỉ để load balancer kiểm tra dễ hơn.
+If health is served on a dedicated management interface, network/probe configuration must target that interface. Do not route the management port to the Internet just to make load balancer checks easier.
 
-## 11. Draining và dừng có kiểm soát
+## 11. Draining and Controlled Shutdown
 
-Dừng một instance là chuỗi hành động, không chỉ xóa process:
+Stopping an instance is a sequence of actions, not just killing a process:
 
-1. Đánh dấu node không nhận lưu lượng mới theo cơ chế triển khai.
-2. Cho load balancer cập nhật trạng thái backend.
-3. Cho request đang xử lý hoàn tất trong giới hạn phù hợp.
-4. Dừng process bằng cơ chế graceful shutdown được hỗ trợ.
-5. Xác nhận node rời cụm và tài nguyên được giải phóng.
+1. Mark the node not to receive new traffic using the deployment mechanism.
+2. Allow the load balancer to update backend status.
+3. Allow in-flight requests to complete within an appropriate limit.
+4. Stop the process using the supported graceful shutdown mechanism.
+5. Confirm the node leaves the cluster and resources are released.
 
-Cần điều chỉnh thời gian drain, termination grace và timeout theo flow/tải thật. Một login flow có nhiều request qua thời gian không có nghĩa giữ mọi connection mãi; affinity và trạng thái cần có cách chuyển khi node bị dừng.
+Drain duration, termination grace period, and timeouts must be tuned to actual flows and load. A login flow spanning multiple requests over time does not mean keeping every connection open forever; affinity and state need a transition path when a node stops.
 
-### Retry có thể làm sai ngữ nghĩa
+### Retries Can Break Semantics
 
-Không cấu hình retry tự động mọi request token ở proxy. Authorization code thường có tính dùng một lần; refresh token có thể chịu rotation và các điều kiện sử dụng. Nếu response bị mất sau khi server đã xử lý, việc gửi lại không luôn tương đương lần đầu.
+Do not configure automatic retries for all token requests at the proxy. Authorization codes are typically single-use; refresh tokens may be subject to rotation and usage constraints. If a response is lost after the server has processed it, resending is not always equivalent to the first attempt.
 
-Phân biệt lỗi kết nối trước khi xử lý với trường hợp không biết thao tác đã hoàn tất hay chưa. Dùng chính sách retry phù hợp phương thức/giao thức và hành vi client, tránh biến một lỗi node thành nhiều yêu cầu lặp.
+Distinguish connection failures before processing from cases where it is unknown whether the operation completed. Use retry policies aligned with the method/protocol and client behavior, avoiding turning a node failure into repeated requests.
 
-## 12. Dự phòng dung lượng khi mất một node
+## 12. Capacity Headroom When Losing a Node
 
-Có ba replica không có nghĩa hệ thống chịu được mất một replica tại mọi mức tải. Phần còn lại phải đủ dung lượng ở điều kiện độ trễ/tỷ lệ lỗi mục tiêu.
+Having three replicas does not mean the system can survive losing one replica at every load level. The remaining ones must have enough capacity under the target latency/error rate conditions.
 
-Một mô hình kế hoạch:
+A planning model:
 
 ```text
 (N - F) × C_node × U >= L_peak
 ```
 
-Trong đó:
+Where:
 
-- `N`: số node sẵn sàng trước sự cố.
-- `F`: số node muốn chịu mất đồng thời.
-- `C_node`: năng lực đo được của một node trong kịch bản đại diện.
-- `U`: hệ số sử dụng mục tiêu để giữ phần dư.
-- `L_peak`: tải đỉnh cần phục vụ trong cùng đơn vị đo.
+- `N`: number of available nodes before the incident.
+- `F`: number of simultaneous node losses to tolerate.
+- `C_node`: measured capacity of a single node in a representative scenario.
+- `U`: target utilization factor to maintain headroom.
+- `L_peak`: peak load to serve in the same measurement unit.
 
-Ví dụ, một phép đo đại diện cho thấy mỗi node xử lý được 200 đơn vị request/giây theo giới hạn chất lượng đã chọn. Nếu dùng hệ số 0,6, ba node và muốn chịu mất một node:
+For example, a representative measurement shows each node handles 200 request units/second within chosen quality limits. Using a factor of 0.6, three nodes, and tolerating one node loss:
 
 ```text
-(3 - 1) × 200 × 0,6 = 240 đơn vị request/giây
+(3 - 1) × 200 × 0.6 = 240 request units/second
 ```
 
-Nếu tải đỉnh mục tiêu là 220 trong cùng profile, phép tính có phần dư. Đây chỉ là ước lượng ban đầu: database, cache, network và provider ngoài có thể khiến cụm không scale tuyến tính như giả định.
+If the target peak load is 220 in the same profile, the calculation has headroom. This is only an initial estimate: database, cache, network, and external providers can prevent the cluster from scaling linearly as assumed.
 
-Không dùng một phép đo chỉ tải JWKS để suy năng lực đăng nhập với password/MFA. Loại request, chi phí băm credential và phụ thuộc ngoài khác nhau rất nhiều.
+Do not use a JWKS-only load test to extrapolate login capacity with password/MFA. Request types, credential hashing costs, and external dependencies vary widely.
 
-### Bảo vệ các miền lỗi
+### Protecting Failure Domains
 
-Đặt mọi replica trên cùng máy chủ hoặc cùng miền lỗi làm giảm giá trị dự phòng. Thiết kế placement/anti-affinity và phân bố vùng theo khả năng nền tảng, đồng thời kiểm tra dependency chung.
+Placing all replicas on the same host or in the same failure domain diminishes redundancy value. Design placement/anti-affinity and zone distribution according to platform capabilities while checking shared dependencies.
 
-Phân bố nhiều zone không tự loại mọi vấn đề. Độ trễ, topology database/cache và hành vi khi mất zone phải nằm trong mô hình được hỗ trợ.
+Multi-zone distribution does not automatically eliminate all issues. Latency, database/cache topology, and behavior on zone loss must fall within a supported model.
 
-## 13. Nhiều vùng địa lý cần kiến trúc riêng
+## 13. Multiple Geographic Regions Require Dedicated Architecture
 
-Không kéo một cluster có giả định mạng nội vùng qua các khu vực xa chỉ bằng cách mở thêm cổng và thêm backend vào load balancer.
+Do not stretch a cluster with intra-region network assumptions across distant regions simply by opening more ports and adding backends to a load balancer.
 
-Độ trễ WAN và network partition có thể tác động tới:
+WAN latency and network partitions can impact:
 
-- Trao đổi cache/cluster.
-- Giao dịch database và replication.
-- Tính nhất quán phiên và cấu hình.
-- Phát hiện lỗi và quyết định failover.
-- Mức mất dữ liệu và thời gian phục hồi.
+- Cache/cluster exchanges.
+- Database transactions and replication.
+- Session and configuration consistency.
+- Failure detection and failover decisions.
+- Data loss levels and recovery time.
 
-Mô hình multi-site, active/passive hoặc active/active cần được thiết kế theo khả năng hỗ trợ của phiên bản, hệ database/cache và yêu cầu RPO/RTO. Một hostname duy nhất không chứng minh hai vùng có trạng thái phù hợp để đồng thời phục vụ.
+Multi-site, active/passive, or active/active models must be designed according to the supported capabilities of the version, the database/cache system, and RPO/RTO requirements. A single hostname does not prove two regions have compatible state to serve simultaneously.
 
-Trước khi mở rộng nhiều vùng, thường cần chứng minh kiến trúc trong một vùng hoạt động tốt, có backup/restore và hiểu giới hạn lỗi của từng thành phần.
+Before expanding across multiple regions, you generally need to prove the single-region architecture works well, has backup/restore, and has well-understood failure limits for each component.
 
-## 14. Phụ thuộc ngoài có thể quyết định độ sẵn sàng
+## 14. External Dependencies Can Determine Availability
 
-Một login liên kết có thể cần identity provider ngoài; một tài khoản federation có thể cần LDAP; đăng ký/xác minh có thể cần email; ký token có thể phụ thuộc kho khóa ngoài theo thiết kế.
+A federated login may require an external identity provider; a federated account may require LDAP; registration/verification may require email; token signing may depend on an external key store by design.
 
-Thêm Keycloak replica không làm những phụ thuộc đó tự tăng dung lượng hoặc sẵn sàng hơn.
+Adding Keycloak replicas does not automatically increase the capacity or availability of those dependencies.
 
-Cần lập bản đồ theo flow:
+Map them by flow:
 
-| Flow | Phụ thuộc nổi bật cần kiểm chứng |
+| Flow | Notable Dependencies to Verify |
 |---|---|
-| Login local | Database, credential provider, cluster theo cấu hình |
-| Login LDAP | LDAP, DNS, mạng và cách provider xử lý lỗi |
-| Login qua IdP | Endpoint/khóa của IdP, callback, mạng ngoài |
-| Gửi liên kết thao tác tài khoản | SMTP/dịch vụ email và thời gian xử lý |
-| Ký bằng provider ngoài | Khả năng dùng khóa, quota, latency và quyền |
-| Đồng bộ nền | Database, provider nguồn và lịch/job |
+| Local login | Database, credential provider, cluster per configuration |
+| LDAP login | LDAP, DNS, network, and how the provider handles errors |
+| Login via IdP | IdP endpoints/keys, callbacks, external network |
+| Sending account action links | SMTP/email service and processing time |
+| Signing with external provider | Key availability, quota, latency, and permissions |
+| Background sync | Database, source provider, and schedule/jobs |
 
-Thiết kế timeout, giới hạn đồng thời và xử lý lỗi để một phụ thuộc chậm không làm cạn tài nguyên của mọi node. Không mở quyền truy cập hoặc bỏ bước xác thực để duy trì một con số availability.
+Design timeouts, concurrency limits, and error handling so a slow dependency does not exhaust resources across all nodes. Do not open access or bypass authentication steps just to maintain an availability number.
 
-## 15. Ma trận kiểm thử lỗi
+## 15. Failure Testing Matrix
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Required Evidence |
 |---|---|
-| Dừng một node khi không có tải | Node bị loại khỏi LB, cụm còn lại hoạt động |
-| Dừng một node khi đang có login/token request | Tỷ lệ lỗi và thời gian phục hồi trong mục tiêu đã chọn |
-| Drain trước rollout | Không còn lưu lượng mới ngoài thời gian dự kiến; request đang xử lý được xử lý phù hợp |
-| Mất đường cluster | Hành vi rõ ràng theo topology, probe và giới hạn hỗ trợ |
-| Database failover | Kết nối mới phục hồi, pool không giữ lỗi kéo dài, dữ liệu đúng theo mục tiêu |
-| LDAP/IdP chậm | Không gây cạn tài nguyên ngoài giới hạn đã thiết kế |
-| Mất một zone | Dung lượng còn lại, database/cache và đường mạng vẫn đáp ứng mục tiêu |
-| Tăng replica | Không vượt pool/quota và node mới có đúng issuer/configuration |
-| Rollout artifact mới | Các phiên bản được phối hợp theo đường nâng cấp được hỗ trợ |
-| Chuyển vùng dự phòng | Issuer, khóa, dữ liệu và chính sách thu hồi đúng kế hoạch |
+| Stop a node under no load | Node removed from LB, remaining cluster operational |
+| Stop a node during active login/token requests | Error rate and recovery time within chosen targets |
+| Drain before rollout | No new traffic beyond expected window; in-flight requests handled appropriately |
+| Loss of cluster path | Clear behavior matching topology, probes, and support limits |
+| Database failover | New connections recover, pool does not retain stale errors, data matches targets |
+| Slow LDAP/IdP | Does not exhaust resources beyond designed limits |
+| Loss of a zone | Remaining capacity, database/cache, and network paths still meet targets |
+| Scale up replicas | Does not exceed pool/quota, and new nodes have correct issuer/configuration |
+| Rollout of new artifact | Versions coordinated along a supported upgrade path |
+| Failover to standby region | Issuer, keys, data, and revocation policies follow plan |
 
-Thực hiện trong phạm vi kiểm thử được phép, có dữ liệu/credential phù hợp. Không chỉ gửi request tới trang gốc; bao phủ login mới, flow đang dở, refresh, machine-to-machine và quản trị cần thiết.
+Execute within authorized testing scope with appropriate data and credentials. Do not just send requests to the root page; cover new logins, in-flight flows, refreshes, machine-to-machine, and necessary administration.
 
-## 16. Ví dụ cho nền tảng học tập
+## 16. Example for a Learning Platform
 
-Một nền tảng có giờ cao điểm lúc bắt đầu ca học. Kiến trúc gồm ba Keycloak instance, public hostname cố định, load balancer có dự phòng và database có cơ chế failover đã kiểm thử.
+A platform experiences peak hours at the start of class sessions. The architecture consists of three Keycloak instances, a fixed public hostname, a redundant load balancer, and a database with a tested failover mechanism.
 
-Thiết kế vận hành:
+Operational design:
 
-- Mọi node dùng cùng image digest và public issuer.
-- Cluster/discovery và mạng nội bộ được cấu hình cho nền tảng đã chọn.
-- Affinity được dùng theo cơ chế đã kiểm chứng để giảm chuyển node, nhưng failover không phụ thuộc vào việc node cũ luôn tồn tại.
-- Pool được tính cho cả replica tăng tạm khi rollout.
-- Readiness điều khiển nhận lưu lượng; liveness không tạo restart storm khi database ngắn hạn lỗi.
-- Quản trị và management interface có đường được bảo vệ riêng.
+- All nodes use the same image digest and public issuer.
+- Cluster/discovery and internal networking are configured for the chosen platform.
+- Affinity is used via a verified mechanism to reduce node switching, but failover does not depend on the old node remaining present.
+- Connection pools are sized to account for temporary surge replicas during rollouts.
+- Readiness controls traffic intake; liveness does not trigger a restart storm on transient database errors.
+- Administration and management interfaces have separate protected paths.
 
-Trong kiểm thử dừng node, token request còn hoạt động nhưng một số login đang dở phải thực hiện lại bước phù hợp. Nhóm ghi nhận mức tác động theo loại flow thay vì báo “không mất session” cho mọi tình huống.
+During node-stop testing, token requests continued working, but some in-flight logins had to repeat the appropriate step. The team documented the impact per flow type rather than claiming "zero session loss" for all scenarios.
 
-Trong kiểm thử database failover, phát hiện các node cùng retry dồn dập và phục hồi chậm. Nhóm điều chỉnh timeout/retry/pool theo bằng chứng. Việc thêm node trước đó không giải quyết nút thắt này.
+During database failover testing, the team discovered that nodes retried simultaneously in a burst and recovered slowly. They adjusted timeouts, retries, and pools based on evidence. Adding nodes beforehand did not resolve this bottleneck.
 
-## 17. Tiêu chí hoàn thành kiến trúc
+## 17. Architecture Completion Criteria
 
-Một kiến trúc nhiều instance và cân bằng tải đủ cơ sở vận hành cần có bằng chứng rằng:
+A multi-instance and load-balancing architecture has sufficient operational basis when there is evidence that:
 
-- Các node phục vụ cùng issuer và trạng thái theo topology được hỗ trợ.
-- Database, edge và phụ thuộc quan trọng có kế hoạch sẵn sàng/phục hồi riêng.
-- Cluster/discovery được bảo vệ và hoạt động đúng giữa các thành viên.
-- Chính sách cân bằng tải/affinity có cơ chế khi backend không còn sẵn sàng.
-- Probe, draining và shutdown đã được kiểm thử trong rollout.
-- Dung lượng còn lại đáp ứng profile tải mục tiêu khi mất miền lỗi đã chọn.
-- Token flow, login đang dở và các loại session được đánh giá riêng.
-- Multi-zone/multi-region không vượt ngoài những giả định đã kiểm chứng.
+- Nodes serve the same issuer and state according to a supported topology.
+- Database, edge, and critical dependencies have separate availability/recovery plans.
+- Cluster/discovery is protected and functions properly among members.
+- Load-balancing/affinity policies handle unavailable backends properly.
+- Probes, draining, and shutdown have been tested during rollouts.
+- Remaining capacity meets the target load profile upon losing the chosen failure domain.
+- Token flows, in-flight logins, and session types are evaluated separately.
+- Multi-zone/multi-region setups do not exceed verified assumptions.
 
-Nhiều instance tạo thêm khả năng dự phòng. Tính sẵn sàng thực tế đến từ việc phối hợp routing, trạng thái, dữ liệu, dung lượng và quy trình xử lý lỗi của toàn bộ đường danh tính.
+Multiple instances add redundancy capacity. True availability comes from coordinating routing, state, data, capacity, and failure-handling procedures across the entire identity path.

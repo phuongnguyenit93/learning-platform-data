@@ -1,142 +1,142 @@
 # Identity federation
 
-## 1. Identity federation là gì?
+## 1. What is identity federation?
 
-**Identity federation, hay liên kết định danh**, cho phép một hệ thống dựa vào thông tin xác thực hoặc thuộc tính identity do một bên khác cung cấp, trong một quan hệ tin cậy được thiết lập rõ ràng.
+**Identity federation** enables a system to rely on authentication assertions or identity attributes provided by another party within an explicitly established trust relationship.
 
-Ví dụ, một doanh nghiệp cho nhân viên dùng tài khoản công ty để đăng nhập cổng quản lý dự án của nhà cung cấp. Doanh nghiệp quản lý việc xác thực nhân viên; cổng dự án kiểm tra kết quả nhận được và quyết định người đó được truy cập dữ liệu nào.
+For example, an enterprise lets employees use corporate accounts to sign into a vendor's project management portal. The enterprise handles employee authentication; the project portal verifies the received evidence and decides which data the person may access.
 
-Liên kết định danh không có nghĩa là ứng dụng “tin mọi thứ do bên đăng nhập gửi”. Ứng dụng phải xác định:
+Identity federation does not mean the application "trusts everything sent by the login provider." The application must define:
 
-- Tin tổ chức phát hành nào và trong phạm vi nào.
-- Chấp nhận loại bằng chứng nào.
-- Kiểm tra bằng chứng ra sao.
-- Ánh xạ identity bên ngoài vào tài khoản nội bộ thế nào.
-- Thuộc tính nào có thể ảnh hưởng tới quyền truy cập.
-- Điều gì xảy ra khi người dùng bị khóa, khóa ký thay đổi hoặc bên cung cấp identity gặp sự cố.
+- Which issuing organizations are trusted and within what scope.
+- Which types of evidence are accepted.
+- How evidence is verified.
+- How external identities map to internal accounts.
+- Which attributes can influence access permissions.
+- What happens when users are locked, signing keys rotate, or the identity provider suffers an outage.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là biến “hỗ trợ đăng nhập bằng tài khoản doanh nghiệp” thành một hợp đồng có thể triển khai, kiểm thử và vận hành. Các cấu hình và ngưỡng thời gian trong bài là ví dụ của một hệ thống giả định, không phải mặc định của mọi sản phẩm.
+In security requirements design, the goal is turning "support enterprise login" into an implementable, testable, and operable contract. Configurations and time thresholds in this lesson exemplify a hypothetical system, not universal product defaults.
 
-## 2. Các bên và ranh giới tin cậy
+## 2. Parties and trust boundaries
 
-### 2.1. Các vai trò chính
+### 2.1. Primary roles
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Người dùng | Bắt đầu đăng nhập và thực hiện yêu cầu nghiệp vụ |
-| Identity provider — IdP | Xác thực người dùng, phát hành bằng chứng theo giao thức và chính sách đã thống nhất |
-| Relying party — RP / Service provider — SP | Kiểm tra bằng chứng, liên kết tài khoản, tạo phiên và thực thi chính sách truy cập |
-| Trình duyệt | Chuyển hướng hoặc vận chuyển thông điệp; không phải nguồn đáng tin cho nội dung nhận được |
-| Dịch vụ tài nguyên / API | Kiểm tra bằng chứng truy cập dành cho mình và quyền trên tài nguyên |
-| Người quản trị federation | Thiết lập issuer, endpoint, khóa, ánh xạ thuộc tính và phạm vi tenant |
+| User | Initiates login and performs business requests |
+| Identity provider — IdP | Authenticates users, issues evidence per agreed protocol and policy |
+| Relying party — RP / Service provider — SP | Validates evidence, links accounts, creates sessions, enforces access policies |
+| Browser | Redirects or transports messages; not a trusted source for received content |
+| Resource service / API | Verifies access evidence intended for it and resource permissions |
+| Federation administrator | Configures issuers, endpoints, keys, attribute mappings, and tenant scopes |
 
-Tên RP thường dùng trong OpenID Connect; SP thường dùng trong SAML. Một sản phẩm có thể đóng nhiều vai trò, nhưng đặc tả phải làm rõ vai trò trong từng kết nối.
+RP is commonly used in OpenID Connect; SP is commonly used in SAML. One product may play multiple roles, so specs must clarify roles per connection.
 
-Chẳng hạn, một identity broker là RP đối với IdP doanh nghiệp nhưng lại đóng vai trò IdP đối với ứng dụng cuối. Ứng dụng cuối đang tin broker và các quy tắc chuyển đổi của broker; không được bỏ qua mắt xích này khi phân tích rủi ro.
+For instance, an identity broker acts as RP toward an enterprise IdP while acting as IdP toward downstream apps. Downstream apps trust the broker and its transformation rules; do not overlook this link during risk analysis.
 
-### 2.2. Luồng tin cậy tổng quát
+### 2.2. General trust flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant A as Ứng dụng RP/SP
-    participant I as IdP đã được cấu hình
-    participant P as Chính sách tài khoản và quyền nội bộ
-    U->>B: Mở ứng dụng
-    B->>A: Yêu cầu đăng nhập
-    A->>B: Khởi tạo giao dịch đăng nhập
-    B->>I: Chuyển tới IdP được chọn
-    I->>U: Xác thực theo chính sách
-    I-->>B: Phản hồi giao thức
-    B->>A: Chuyển phản hồi tới callback
-    Note over A,I: Kiểm tra tương quan và đổi code nếu giao thức yêu cầu
-    A->>A: Xác minh bằng chứng theo profile
-    A->>P: Ánh xạ identity, kiểm tra trạng thái và membership
-    P-->>A: Quyết định nội bộ
-    A-->>B: Tạo phiên hoặc từ chối
+    actor U as User
+    participant B as Browser
+    participant A as RP/SP Application
+    participant I as Configured IdP
+    participant P as Internal Account & Permission Policy
+    U->>B: Open application
+    B->>A: Request login
+    A->>B: Initiate login transaction
+    B->>I: Redirect to selected IdP
+    I->>U: Authenticate per policy
+    I-->>B: Protocol response
+    B->>A: Deliver response to callback
+    Note over A,I: Verify correlation and exchange code if protocol requires
+    A->>A: Validate evidence per profile
+    A->>P: Map identity, check status and membership
+    P-->>A: Internal decision
+    A-->>B: Create session or reject
 ```
 
-Đây là luồng khái quát. Với OIDC Authorization Code Flow, callback mang authorization code; ứng dụng đổi code tại token endpoint rồi kiểm tra ID token. Với SAML Web Browser SSO dùng POST, phản hồi có thể mang assertion theo profile được lựa chọn.
+This is a conceptual flow. With OIDC Authorization Code Flow, the callback carries an authorization code; the app exchanges it at the token endpoint and validates the ID token. With SAML Web Browser SSO using POST, the response carries an assertion per the chosen profile.
 
-Điểm quan trọng là bằng chứng đi qua trình duyệt vẫn phải được xác minh ở phía máy chủ trước khi tạo phiên hoặc cấp quyền.
+Crucially, evidence passing through the browser must still be verified server-side before creating sessions or granting permissions.
 
-## 3. Federation, SSO, OAuth và provisioning khác nhau ra sao?
+## 3. How do federation, SSO, OAuth, and provisioning differ?
 
-| Khái niệm | Vấn đề giải quyết | Điều không tự bảo đảm |
+| Concept | Problem solved | What is not automatically guaranteed |
 |---|---|---|
-| Federation | Tin cậy identity giữa các hệ thống hoặc miền quản trị | Quyền nghiệp vụ chính xác tại ứng dụng |
-| Single sign-on — SSO | Giảm việc xác thực lặp lại khi đi qua nhiều ứng dụng | Tài khoản cục bộ và phiên đều bị thu hồi ngay khi khóa ở IdP |
-| OAuth 2.0 | Cấp quyền truy cập tài nguyên theo mô hình ủy quyền | Định nghĩa đầy đủ một giao thức đăng nhập người dùng |
-| OpenID Connect — OIDC | Lớp identity trên OAuth 2.0 phục vụ xác thực người dùng | Thay ứng dụng quyết định quyền trên mọi đối tượng |
-| SAML 2.0 | Trao đổi assertion theo các profile, trong đó có đăng nhập liên kết | Mọi cấu hình SAML đều có cùng thuộc tính bảo mật |
-| Provisioning / deprovisioning | Tạo, cập nhật, vô hiệu hóa tài khoản và liên kết liên quan | Phiên hoặc token đã cấp tự động mất hiệu lực |
+| Federation | Trusting identities across systems or admin domains | Accurate business permissions inside the application |
+| Single sign-on — SSO | Reducing repeated authentication across apps | Local accounts and sessions immediately revoking when locked at IdP |
+| OAuth 2.0 | Granting resource access via delegation model | Defining a complete user login protocol |
+| OpenID Connect — OIDC | Identity layer over OAuth 2.0 for user authentication | Replacing application permission decisions across all objects |
+| SAML 2.0 | Exchanging assertions per profiles, including federated login | Every SAML config sharing identical security properties |
+| Provisioning / deprovisioning | Creating, updating, disabling accounts and related links | Issued sessions or tokens automatically losing validity |
 
-OIDC xác định một lớp identity và các claim phục vụ xác thực trên OAuth 2.0. Không nên coi mọi OAuth access token là bằng chứng đăng nhập có thể dùng tùy ý. Xem [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
+OIDC defines an identity layer and authentication claims on top of OAuth 2.0. Do not treat arbitrary OAuth access tokens as login evidence. See [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
 
-SCIM là một giao thức phục vụ quản lý identity giữa các hệ thống; nó bổ trợ quản trị vòng đời tài khoản, không thay thế giao thức đăng nhập. Xem [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
+SCIM is a protocol for cross-system identity management; it supplements account lifecycle governance rather than replacing login protocols. See [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
 
-Một hệ thống có federation và SSO vẫn cần quy định riêng về tạo tài khoản, membership, quyền, phiên, thu hồi và kiểm toán.
+Systems with federation and SSO still need separate specifications for account creation, memberships, permissions, sessions, revocation, and auditing.
 
-## 4. Thiết lập hợp đồng tin cậy trước khi cho đăng nhập
+## 4. Establishing the trust contract before allowing logins
 
-Một kết nối federation cần được quản trị như một cấu hình bảo mật có phiên bản.
+A federation connection must be governed as a versioned security configuration.
 
-### 4.1. Những quyết định phải ghi rõ
+### 4.1. Decisions that must be explicitly recorded
 
-| Nhóm quyết định | Nội dung cần đặc tả |
+| Decision group | Content to specify |
 |---|---|
-| Bên tin cậy | Issuer hoặc entity ID chính xác; tenant nào được phép dùng |
-| Giao thức | OIDC hay SAML; profile, flow và binding được hỗ trợ |
-| Điểm đến | Redirect URI hoặc assertion consumer service đã đăng ký |
-| Khóa và thuật toán | Nguồn khóa tin cậy; thuật toán cho phép; quy trình thay khóa |
-| Subject | Định danh bên ngoài nào dùng để liên kết với tài khoản nội bộ |
-| Thuộc tính | Claim nào bắt buộc, nguồn nào có thẩm quyền, cách chuẩn hóa |
-| Assurance | Mức xác thực cần thiết, độ mới của lần xác thực, quy tắc step-up |
-| Vòng đời | Cách tạo, vô hiệu hóa, khôi phục và xóa liên kết |
-| Sự cố | Hành vi khi IdP lỗi, metadata cũ hoặc khóa bị lộ |
-| Bằng chứng | Nhật ký, người quản trị thay đổi, kết quả kiểm thử |
+| Trusted party | Exact issuer or entity ID; which tenants may use it |
+| Protocol | OIDC or SAML; supported profiles, flows, and bindings |
+| Destinations | Exact registered redirect URIs or assertion consumer services |
+| Keys and algorithms | Trusted key sources; permitted algorithms; key rotation workflow |
+| Subject | Which external identifier links to internal accounts |
+| Attributes | Mandatory claims, authoritative sources, normalization rules |
+| Assurance | Required authentication level, auth freshness, step-up rules |
+| Lifecycle | Creating, disabling, restoring, and deleting links |
+| Incidents | Behavior when IdP fails, metadata goes stale, or keys leak |
+| Evidence | Logs, admin change actors, test results |
 
-Issuer hợp lệ về cú pháp không đồng nghĩa issuer được ứng dụng chấp thuận. Việc thêm một IdP mới phải qua quy trình cấu hình được cấp quyền, thay vì tự chấp nhận issuer xuất hiện trong token.
+A syntactically valid issuer does not mean the issuer is approved by the application. Adding a new IdP must pass an authorized configuration workflow rather than dynamically accepting issuers appearing inside tokens.
 
-Metadata và discovery giúp tự động hóa cấu hình nhưng không tự tạo ra thẩm quyền tin cậy. Phải xác định trước issuer được chấp thuận, cách lấy metadata, kiểm tra sự nhất quán và các giới hạn truy cập mạng.
+Metadata and discovery aid configuration automation without creating trust authority. Pre-define approved issuers, how metadata is fetched, consistency checks, and network access restrictions.
 
-### 4.2. Mô hình nhiều tenant
+### 4.2. Multi-tenant model
 
-Giả sử ứng dụng phục vụ hai khách hàng:
+Suppose an application serves two customers:
 
-- Tenant A tin IdP A.
-- Tenant B tin IdP B.
+- Tenant A trusts IdP A.
+- Tenant B trusts IdP B.
 
-Một token hợp lệ từ IdP A không được cấp quyền vào tenant B chỉ vì người dùng sửa tenant ID trong URL, cookie hoặc request body.
+A valid token from IdP A must not grant access to tenant B merely because a user alters a tenant ID in a URL, cookie, or request body.
 
-Nếu một issuer phục vụ nhiều tổ chức, chỉ kiểm tra issuer có thể chưa đủ để phân biệt tổ chức. Hợp đồng phải định nghĩa thuộc tính tổ chức có thẩm quyền và ràng buộc nó với tenant nội bộ. Không mặc định tên miền email là bằng chứng membership.
+If one issuer serves multiple organizations, checking issuer alone may fail to distinguish organizations. Contracts must define authoritative organization attributes and bind them to internal tenants. Never assume email domains prove membership.
 
-Một yêu cầu mẫu:
+Sample requirement:
 
-> Kết nối federation chỉ được sử dụng cho tenant đã liên kết trong cấu hình phía máy chủ. Hệ thống phải từ chối đăng nhập hoặc truy cập khi identity không có membership hợp lệ trong tenant đích, kể cả khi chữ ký và thời hạn bằng chứng đều hợp lệ.
+> Federation connections may be used only for tenants linked in server-side configuration. Systems must deny login or access when an identity lacks valid membership in the target tenant, even if signatures and evidence lifetimes are valid.
 
-## 5. Ánh xạ identity và liên kết tài khoản
+## 5. Identity mapping and account linking
 
-### 5.1. Không dùng email làm khóa identity duy nhất
+### 5.1. Do not use email as the sole identity key
 
-Email có thể thay đổi, được tái cấp, có bí danh hoặc đến từ một IdP mà ứng dụng chỉ tin cho phạm vi khác. Việc tự động gộp tài khoản theo email có thể dẫn đến chiếm đoạt tài khoản.
+Emails can change, be recycled, have aliases, or come from an IdP trusted only for a different scope. Auto-merging accounts by email can lead to account takeover.
 
-Đối với thiết kế OIDC thông thường, dùng cặp issuer và subject làm cơ sở nhận diện identity bên ngoài:
+For typical OIDC designs, use the issuer and subject pair to identify external identities:
 
 ```text
 external identity = (issuer, subject)
-external identity + cấu hình kết nối đã xác minh
+external identity + verified connection configuration
     -> internal principal
-internal principal + membership nội bộ
-    -> phạm vi tenant và quyền
+internal principal + internal membership
+    -> tenant scope and permissions
 ```
 
-Ứng dụng nhiều tenant có thể cần thêm định danh kết nối hoặc phạm vi tổ chức theo mô hình đã chọn. Điều đó không thay thế việc kiểm tra issuer, subject và membership.
+Multi-tenant apps may add connection IDs or org scopes per their chosen model. That does not replace checking issuer, subject, and membership.
 
-Đối với SAML, hợp đồng cần lựa chọn định danh subject phù hợp, có quy tắc về phạm vi và tính ổn định. Không mặc định mọi NameID đều bền vững; định danh tạm thời không đủ để duy trì liên kết tài khoản lâu dài nếu không có cơ chế bổ sung.
+For SAML, contracts must pick appropriate subject identifiers with scope and stability rules. Never assume every NameID is persistent; transient identifiers cannot maintain long-term account bindings without extra mechanisms.
 
-Một bộ ánh xạ minh họa:
+Illustrative mapping configuration:
 
 ```yaml
 connectionId: federation-tenant-a
@@ -153,246 +153,245 @@ roleMapping:
   defaultRole: NONE
 ```
 
-Đây là cấu hình mô tả ý tưởng, không phải schema của một thư viện cụ thể.
+This is a conceptual config, not a specific library's schema.
 
-### 5.2. Liên kết tài khoản cần chứng minh quyền kiểm soát
+### 5.2. Account linking requires proving control
 
-Nếu người dùng muốn nối identity liên kết vào tài khoản đã có, ứng dụng cần một quy trình riêng: xác thực tài khoản hiện tại với độ mới phù hợp, xác thực identity muốn liên kết và kiểm tra chính sách membership.
+If a user wants to connect a federated identity to an existing account, the app needs a separate flow: authenticate the current account with appropriate freshness, authenticate the identity to link, and check membership policies.
 
-Không chỉ hỏi người dùng nhập email của tài khoản muốn nối. Tương tự, không cho phép người quản trị tenant A nối identity của mình vào principal đặc quyền thuộc tenant B.
+Never merely ask the user to type the email of the account to connect. Likewise, forbid tenant A admins from linking their identity to a privileged principal in tenant B.
 
-Thay đổi IdP, chuyển issuer hoặc thay đổi subject mapping là migration identity. Cần kế hoạch đối chiếu, xử lý trùng lặp và khôi phục; không âm thầm đổi khóa ánh xạ trên hệ thống đang chạy.
+Switching IdPs, changing issuers, or changing subject mappings constitutes identity migration. It requires reconciliation plans, duplicate handling, and recovery; never silently alter mapping keys on a live system.
 
-### 5.3. Cấp tài khoản tại lần đăng nhập đầu
+### 5.3. Account provisioning at first login
 
-Just-in-time provisioning có thể tạo tài khoản khi đăng nhập lần đầu. Điều kiện tạo phải rõ: kết nối được phép, membership đã được xác nhận, lời mời còn hiệu lực hoặc nguồn thuộc tính có thẩm quyền.
+Just-in-time provisioning can create accounts at first login. Creation conditions must be explicit: permitted connection, confirmed membership, valid invitation, or authoritative attribute source.
 
-Không nên hiểu “xác thực thành công” là “được tạo tài khoản có quyền mặc định rộng”. Với tài nguyên nhạy cảm, một thiết kế hợp lệ là tạo tài khoản ở trạng thái chưa có quyền cho đến khi hoàn tất cấp quyền nội bộ.
+"Successful authentication" must not mean "create an account with broad default permissions." For sensitive resources, a valid design creates the account in a zero-permission state until internal provisioning completes.
 
-## 6. Yêu cầu kiểm tra bằng chứng giao thức
+## 6. Protocol evidence verification requirements
 
-### 6.1. Chọn một profile có thể kiểm chứng
+### 6.1. Choosing a verifiable profile
 
-Yêu cầu “token phải hợp lệ” quá mơ hồ. Cần xác định profile, loại token hoặc assertion, tập kiểm tra bắt buộc và kết quả khi kiểm tra thất bại.
+Saying "tokens must be valid" is too vague. Define the profile, token or assertion types, mandatory checks, and failure outcomes.
 
-Đối với một ứng dụng web giả định, có thể chọn:
+For a hypothetical web app, one may select:
 
-> Ứng dụng dùng OIDC Authorization Code Flow với PKCE S256, redirect URI HTTPS đã đăng ký chính xác, giao dịch đăng nhập một lần và ID token có chữ ký theo thuật toán đã phê duyệt.
+> The application uses OIDC Authorization Code Flow with PKCE S256, exact registered HTTPS redirect URIs, single-use login transactions, and signed ID tokens under approved algorithms.
 
-Đây là lựa chọn thiết kế của ví dụ. Các biện pháp bảo vệ redirect và PKCE cần đối chiếu với [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html).
+This is the example's design choice. Redirect protections and PKCE should align with [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-### 6.2. Profile OIDC của ví dụ
+### 6.2. The example's OIDC profile
 
-Trước khi tạo phiên, ứng dụng phải hoàn tất kiểm tra bằng thư viện giao thức phù hợp, gồm:
+Before creating a session, the app must complete verification using a suitable protocol library, including:
 
-1. Đối chiếu phản hồi với giao dịch đăng nhập đã khởi tạo và IdP dự kiến.
-2. Kiểm tra giá trị tương quan theo thiết kế, chẳng hạn state gắn với trình duyệt và giao dịch một lần.
-3. Đổi code tại token endpoint đã được cấu hình; dùng code verifier đúng giao dịch.
-4. Xác minh chữ ký ID token bằng khóa của issuer được tin cậy và thuật toán nằm trong danh sách cho phép.
-5. Kiểm tra issuer khớp chính xác cấu hình; audience chứa client ID phù hợp; xử lý các điều kiện nhiều audience và authorized party theo profile.
-6. Kiểm tra thời hạn và các điều kiện thời gian bắt buộc; chỉ chấp nhận độ lệch đồng hồ trong giới hạn đã công bố.
-7. Vì ví dụ này luôn gửi nonce, kiểm tra nonce của ID token khớp giao dịch, rồi tiêu thụ giao dịch để chặn dùng lại.
-8. Kiểm tra các thuộc tính assurance cần thiết cho hành động dự định.
-9. Ánh xạ subject, trạng thái tài khoản và tenant trước khi tạo phiên.
+1. Correlate response to the initiated login transaction and expected IdP.
+2. Validate correlation values per design, such as browser-bound single-use `state`.
+3. Exchange the code at the configured token endpoint using the transaction's matching `code_verifier`.
+4. Verify ID token signature with the trusted issuer's key and an allowlisted algorithm.
+5. Verify issuer matches configuration exactly; audience contains the right client ID; handle multi-audience and authorized party rules per profile.
+6. Verify expiration and mandatory time conditions; accept clock skew only within published bounds.
+7. Because this example always sends `nonce`, verify the ID token's `nonce` matches the transaction, then consume the transaction to prevent reuse.
+8. Verify required assurance attributes for intended actions.
+9. Map subject, account status, and tenant before creating a session.
 
-Chi tiết các quy tắc ID token nằm trong [OIDC Core, mục ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation). Không thay thư viện xác minh bằng thao tác decode JWT hoặc tự viết vài phép so sánh claim.
+Exact ID token rules appear in [OIDC Core, ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation). Never replace validation libraries with bare JWT decoding or ad-hoc claim comparisons.
 
-ID token phục vụ RP xác thực người dùng. API cần loại bằng chứng truy cập được thiết kế cho API đó; không chấp nhận ID token thay access token chỉ vì cùng định dạng JWT. Các bộ quy tắc kiểm tra phải phân biệt được token dành cho mục đích khác nhau. Xem [RFC 8725, mục 3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12).
+ID tokens serve RPs authenticating users. APIs require access evidence designed for APIs; never accept ID tokens in place of access tokens simply because both use JWT format. Validation rule sets must distinguish tokens meant for different purposes. See [RFC 8725, section 3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12).
 
-Một số access token không phải JWT. Cách xác minh phải theo hợp đồng giữa bên phát hành và dịch vụ tài nguyên, không suy từ hình dạng chuỗi.
+Some access tokens are not JWTs. Verification must follow the contract between issuer and resource service, not string appearance.
 
-### 6.3. Profile SAML cần được chỉ rõ tương tự
+### 6.3. SAML profiles must be equally explicit
 
-Nếu lựa chọn SAML Web Browser SSO, đặc tả phải nêu binding, cách bắt đầu luồng và yêu cầu ký hoặc mã hóa theo profile đã chọn.
+If selecting SAML Web Browser SSO, specifications must state bindings, initiation flows, and signing or encryption requirements per chosen profile.
 
-Đối với luồng SP-initiated của ví dụ:
+For the example's SP-initiated flow:
 
-- Kiểm tra issuer và nguồn khóa từ quan hệ tin cậy đã cấu hình.
-- Xác minh chữ ký theo profile; bảo đảm nội dung dùng tạo phiên chính là nội dung đã được xác minh.
-- Kiểm tra audience, recipient và destination theo quy tắc áp dụng.
-- Đối chiếu InResponseTo với yêu cầu còn hiệu lực.
-- Kiểm tra điều kiện thời gian, subject confirmation và các điều kiện bắt buộc.
-- Chặn dùng lại assertion theo chính sách và thời gian hiệu lực.
-- Chỉ ánh xạ tài khoản sau khi hoàn tất kiểm tra.
+- Verify issuer and key source from configured trust relationships.
+- Verify signatures per profile; ensure content used to create sessions is the exact verified content.
+- Verify audience, recipient, and destination per applicable rules.
+- Match `InResponseTo` against a still-valid request.
+- Verify time conditions, subject confirmation, and mandatory conditions.
+- Block assertion replay per policy and validity windows.
+- Map accounts only after completing all checks.
 
-Các quy tắc cụ thể phụ thuộc profile và binding; đối chiếu [OASIS SAML 2.0 Profiles, Web Browser SSO](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+Exact rules depend on profile and binding; cross-check [OASIS SAML 2.0 Profiles, Web Browser SSO](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Luồng IdP-initiated có thể không có yêu cầu SP tương ứng. Nếu hỗ trợ, phải đặc tả một profile và các biện pháp chống replay, sai đích và nhầm phiên phù hợp; không tùy ý bỏ kiểm tra của SP-initiated để “làm cho đăng nhập được”.
+IdP-initiated flows may lack a corresponding SP request. If supported, specify a profile and fitting anti-replay, wrong-destination, and session-confusion defenses; never arbitrarily drop SP-initiated checks just to "make login work."
 
-Đối với XML, dùng parser và thư viện SAML được cấu hình bảo mật; không tự tìm một phần tử có tên Assertion rồi dùng nội dung của nó mà bỏ qua quan hệ với phần đã ký.
+For XML, use securely configured SAML libraries and parsers; never extract an `Assertion` element manually and use its contents while ignoring its relationship to signed sections.
 
-## 7. Thuộc tính từ IdP và quyết định phân quyền
+## 7. IdP attributes and authorization decisions
 
-Chữ ký hợp lệ chứng minh nguồn và tính toàn vẹn theo quan hệ tin cậy; nó không chứng minh mọi claim đều có quyền quyết định mọi chính sách nội bộ.
+A valid signature proves origin and integrity under a trust relationship; it does not prove every claim has authority to dictate internal policies.
 
-| Thuộc tính nhận được | Cách dùng có kiểm soát |
+| Received attribute | Controlled usage |
 |---|---|
-| Subject ổn định | Ánh xạ identity bên ngoài |
-| Email và tên hiển thị | Hồ sơ hoặc liên lạc theo chính sách; không tự gộp tài khoản |
-| Organization / tenant claim | Kiểm tra theo hợp đồng nguồn có thẩm quyền |
-| Group hoặc role | Ánh xạ qua danh sách cho phép, giới hạn phạm vi tenant |
-| Authentication context | Đánh giá mức xác thực theo thỏa thuận cụ thể |
-| Thời điểm xác thực | Đánh giá độ mới khi hành động cần step-up |
+| Stable subject | External identity mapping |
+| Email and display name | Profile or contact per policy; never auto-merge accounts |
+| Organization / tenant claim | Check against authoritative source contract |
+| Group or role | Map via allowlists, restricted to tenant scope |
+| Authentication context | Evaluate authentication level per concrete agreement |
+| Authentication timestamp | Evaluate freshness when actions require step-up |
 
-Ví dụ, claim `role=admin` từ IdP khách hàng không được tự biến người dùng thành quản trị viên nền tảng SaaS. Nếu được hỗ trợ, nó chỉ ánh xạ tới vai trò nội bộ cụ thể của tenant đó và trong giới hạn cấu hình.
+For example, `role=admin` from a customer's IdP must not turn a user into a SaaS platform administrator. If supported, it maps only to a specific internal role of that tenant within configuration limits.
 
-Tên nhóm trùng nhau giữa hai IdP cũng không tạo cùng ý nghĩa. Ánh xạ phải gắn với kết nối và nguồn, không chỉ chuỗi tên nhóm.
+Matching group names across two IdPs also confer no shared meaning. Mappings must bind to connection and source, not merely group name strings.
 
-Thiếu claim bắt buộc, claim sai kiểu hoặc giá trị không được hỗ trợ phải dẫn đến kết quả xác định. Không mặc định thiếu nhóm nghĩa là người dùng có mọi nhóm; cũng không âm thầm giữ quyền cũ mãi khi chính sách yêu cầu làm mới.
+Missing mandatory claims, wrong claim types, or unsupported values must yield deterministic outcomes. Never treat missing groups as holding all groups; never silently retain old permissions forever when policy requires refreshing.
 
-### Mức xác thực và step-up
+### Assurance levels and step-up
 
-Yêu cầu “đã đăng nhập bằng SSO thì được làm mọi việc” bỏ qua mức rủi ro của hành động.
+Saying "logged in via SSO lets them do anything" ignores action risk levels.
 
-Một yêu cầu mẫu:
+Sample requirement:
 
-> Trước khi thay đổi cấu hình federation production, hệ thống phải yêu cầu mức xác thực đáp ứng profile assurance đã thống nhất với IdP và thời điểm xác thực không quá 5 phút, hoặc thực hiện quy trình step-up được phê duyệt.
+> Before modifying production federation configuration, systems must require an authentication level meeting the IdP-agreed assurance profile with an authentication timestamp no older than 5 minutes, or execute an approved step-up workflow.
 
-Không chỉ tìm chuỗi “mfa” bất kỳ trong token. Phải định nghĩa claim, giá trị được chấp nhận, ý nghĩa do IdP cam kết và hành vi khi IdP không đáp ứng. Tên phương thức xác thực không tự biểu diễn đầy đủ chất lượng hay độ mới của việc xác thực.
+Do not merely search for any string "mfa" inside a token. Define claims, accepted values, IdP-committed semantics, and behavior when the IdP cannot comply. Authentication method names alone do not fully represent authentication quality or freshness.
 
-## 8. Quản trị phiên, thu hồi và deprovisioning
+## 8. Session governance, revocation, and deprovisioning
 
-### 8.1. Phân biệt các trạng thái độc lập
+### 8.1. Separating independent states
 
-Sau một lần đăng nhập liên kết, hệ thống có thể tồn tại đồng thời:
+Following a federated login, systems may simultaneously hold:
 
-- Phiên đăng nhập tại IdP.
-- Giao dịch đăng nhập đang chờ tại RP.
-- Phiên cục bộ của ứng dụng.
-- Access token và refresh token nếu luồng có phát hành.
-- Trạng thái tài khoản và membership nội bộ.
+- Login session at the IdP.
+- Pending login transaction at the RP.
+- Application local session.
+- Access tokens and refresh tokens if issued by the flow.
+- Internal account status and memberships.
 
-Khóa tài khoản tại IdP có thể chặn lần đăng nhập mới nhưng không tự động xóa mọi phiên hoặc vô hiệu hóa mọi token đã phát hành. Phải đặc tả cơ chế lan truyền và thời gian tối đa để quyền truy cập thực sự chấm dứt.
+Locking an account at the IdP blocks new logins yet does not automatically wipe all sessions or invalidate all issued tokens. Specify propagation mechanisms and maximum times until access truly terminates.
 
-### 8.2. Yêu cầu thu hồi có thể đo được
+### 8.2. Measurable revocation requirements
 
-Một ví dụ cho cổng quản trị:
+An admin portal example:
 
-> Sau khi hệ thống nhận và xác thực sự kiện vô hiệu hóa identity từ nguồn có thẩm quyền, ứng dụng phải đánh dấu tài khoản không được phép truy cập và vô hiệu hóa phiên liên quan trong 60 giây. Các API phải chấm dứt chấp nhận quyền đã thu hồi trong tối đa 2 phút theo cơ chế được thiết kế.
+> After receiving and authenticating an identity-disable event from an authoritative source, the application must mark the account unpermitted to access and invalidate associated sessions within 60 seconds. APIs must stop accepting revoked permissions within at most 2 minutes per designed mechanisms.
 
-Đây là hai mốc sau khi nhận sự kiện, chưa phải cam kết đầu cuối từ lúc người dùng bị khóa tại IdP. Nếu mục tiêu đầu cuối là 5 phút, phải phân bổ ngân sách cho phát hiện ở nguồn, truyền sự kiện, xử lý, cache và việc chấp nhận token.
+These are two markers after event receipt, not an end-to-end commitment from when the user was locked at the IdP. If the end-to-end target is 5 minutes, allocate budgets across source detection, event transport, processing, caches, and token acceptance.
 
-Một JWT còn hạn có thể vẫn được kiểm tra chữ ký ngoại tuyến thành công. Để đạt mục tiêu thu hồi ngắn hơn thời hạn token, cần cơ chế bổ sung như kiểm tra trạng thái, phiên có thể thu hồi hoặc danh sách từ chối theo thiết kế. Không chỉ giảm TTL trong tài liệu mà không kiểm chứng mọi đường truy cập.
+An unexpired JWT can still pass offline signature checks. To achieve revocation faster than token lifetimes, add mechanisms such as status lookups, revocable sessions, or deny lists by design. Never merely lower TTLs in documents without verifying every access path.
 
-### 8.3. Logout không phải một khái niệm duy nhất
+### 8.3. Logout is not a single concept
 
-Đặc tả cần phân biệt đăng xuất khỏi ứng dụng, kết thúc phiên IdP, lan truyền logout và thu hồi credential. Một thao tác logout ở trình duyệt không mặc định bảo đảm access token đã mất hiệu lực tại mọi API.
+Specs must separate application logout, IdP session termination, logout propagation, and credential revocation. Browser logout does not by default guarantee access tokens lost validity across all APIs.
 
-Nếu hỗ trợ thông báo logout hoặc sự kiện bảo mật, hệ thống phải kiểm tra nguồn, đối tượng đích, thời gian và chống replay của thông báo. Từ đó cập nhật đúng phiên hoặc identity, không vô hiệu hóa nhầm toàn tenant.
+If supporting logout notifications or security events, verify message origin, target subject, timestamp, and anti-replay. Update only the exact session or identity, never mistakenly disabling an entire tenant.
 
-## 9. Khóa, metadata và vận hành khi sự cố
+## 9. Keys, metadata, and incident operations
 
-### 9.1. Nguồn khóa phải nằm trong quan hệ tin cậy
+### 9.1. Key sources must stay within trust relationships
 
-Không để token tự chỉ định một URL tùy ý rồi tải khóa từ đó để xác minh chính token ấy. Việc tin một khóa phải bắt nguồn từ cấu hình hoặc metadata đã được chấp thuận.
+Never let a token specify an arbitrary URL and fetch keys from it to verify that very token. Trusting a key must stem from approved configuration or metadata.
 
-Một `kid` lạ chỉ là yêu cầu tìm khóa, không phải bằng chứng rằng khóa mới được tin. Cần giới hạn tần suất làm mới, timeout, kích thước phản hồi và điểm đến mạng để tránh lạm dụng. Những rủi ro liên quan tới header chỉ tới khóa và xử lý claim được nêu tại [RFC 8725, mục 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
+An unknown `kid` is only a key lookup hint, not proof the new key is trusted. Bound refresh frequency, timeouts, response sizes, and network destinations to prevent abuse. Risks around key-pointing headers and claim handling are detailed in [RFC 8725, section 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
 
-### 9.2. Thay khóa định kỳ và xử lý lộ khóa khác nhau
+### 9.2. Scheduled key rotation vs. key compromise
 
-Với thay khóa định kỳ, có thể cần khoảng chồng lấn được xác định để bằng chứng còn hạn vẫn được kiểm tra. Với khóa bị lộ, tiếp tục chấp nhận khóa cũ theo cùng lịch định kỳ có thể kéo dài khả năng giả mạo.
+For scheduled rotation, a defined overlap window may be needed so still-valid evidence continues verifying. For compromised keys, continuing to accept the old key on a routine schedule can extend spoofing windows.
 
-Yêu cầu nên chỉ rõ:
+Requirements should clarify:
 
-- Ai được cập nhật khóa và metadata.
-- Cách xác minh thay đổi thuộc đúng issuer.
-- Giới hạn độ cũ của cache.
-- Hành vi khi gặp khóa chưa biết.
-- Cách vô hiệu hóa khẩn cấp một khóa hoặc kết nối.
-- Cách xử lý phiên và khoản cấp quyền đã tạo bằng bằng chứng đáng ngờ.
+- Who may update keys and metadata.
+- How changes are verified as belonging to the right issuer.
+- Cache staleness limits.
+- Behavior upon encountering unknown keys.
+- How to emergency-disable a key or connection.
+- How sessions and grants created from suspect evidence are handled.
 
-Ngắt kết nối IdP chỉ ngăn bằng chứng mới nếu ứng dụng vẫn giữ phiên cũ. Kịch bản sự cố cần bao quát cả trạng thái đã phát sinh.
+Disconnecting an IdP blocks only new evidence if the app keeps old sessions. Incident playbooks must cover already-issued state too.
 
-### 9.3. IdP không khả dụng
+### 9.3. IdP unavailability
 
-Một chính sách vận hành có thể chọn:
+An operational policy may choose:
 
-> Không tạo phiên mới nếu không hoàn tất xác minh bắt buộc. Phiên cục bộ còn hợp lệ chỉ tiếp tục trong giới hạn đã định, tùy mức rủi ro và khả năng kiểm tra trạng thái tài khoản.
+> Do not create new sessions if mandatory verification cannot complete. Valid local sessions continue only within defined bounds depending on risk level and account status checkability.
 
-Đây là quyết định phải được thiết kế, không phải hành vi ngầm định. Cache khóa còn tin cậy có thể giúp kiểm tra một số bằng chứng mà không gọi trực tiếp IdP, nhưng không tự cung cấp trạng thái thu hồi mới nhất.
+This is a designed decision, not implicit behavior. Still-trusted key caches help verify some evidence without calling the IdP directly, though they do not supply the latest revocation statuses.
 
-Tài khoản truy cập khẩn cấp, nếu có, phải có điều kiện sử dụng, thời hạn, giám sát và hậu kiểm. Không tự động chuyển mọi người sang đăng nhập cục bộ yếu hơn khi SSO lỗi.
+Emergency access accounts, if any, need usage conditions, expirations, monitoring, and post-event audits. Never automatically fall back everyone to weaker local login when SSO fails.
 
-## 10. Các mối đe dọa và yêu cầu tương ứng
+## 10. Threats and corresponding requirements
 
-| Mối đe dọa | Sai sót thiết kế | Yêu cầu cần có |
+| Threat | Design flaw | Required requirement |
 |---|---|---|
-| Giả issuer | Tin giá trị issuer do token khai báo mà không giới hạn | Chỉ dùng kết nối đã được chấp thuận và kiểm tra khớp chính xác |
-| Dùng token sai đích | Chỉ kiểm tra chữ ký | Kiểm tra audience và profile của bên nhận |
-| Token substitution | Chấp nhận mọi JWT có chữ ký | Phân biệt mục đích và bộ quy tắc xác minh |
-| Replay | Nhận lại phản hồi cũ để tạo phiên | Tương quan giao dịch một lần và chống dùng lại theo giao thức |
-| Nhầm IdP trong hệ thống nhiều kết nối | Callback không ràng buộc IdP dự kiến | Bảo vệ giao dịch khỏi mix-up |
-| Chiếm tài khoản bằng email trùng | Tự gộp tài khoản từ nguồn khác | Liên kết có chứng minh quyền kiểm soát |
-| Vượt tenant | Membership lấy trực tiếp từ tham số người dùng | Ràng buộc kết nối, identity và tenant phía máy chủ |
-| Leo thang quyền bằng claim | Role ngoài được dùng như đặc quyền toàn hệ thống | Ánh xạ giới hạn và kiểm tra quyền nội bộ |
-| Tải khóa do kẻ tấn công chọn | Tin URL khóa trong thông điệp chưa xác minh | Nguồn khóa tin cậy và giới hạn mạng |
-| Quyền còn tồn tại sau nghỉ việc | Chỉ ngăn đăng nhập mới | Deprovisioning, vô hiệu phiên và giới hạn thu hồi API |
-| Lạm dụng cấu hình federation | Người dùng tự đổi issuer hoặc role mapping | Phân quyền quản trị, phê duyệt và audit thay đổi |
+| Issuer spoofing | Trusting token-declared issuer without bounds | Use approved connections only and verify exact match |
+| Wrong-recipient token use | Checking signature only | Validate audience and recipient profile |
+| Token substitution | Accepting any signed JWT | Distinguish purposes and validation rule sets |
+| Replay | Re-accepting old responses to create sessions | Single-use transaction correlation and protocol anti-replay |
+| IdP mix-up in multi-connection systems | Callback unbound to expected IdP | Protect transactions against mix-up |
+| Email-collision takeover | Auto-merging accounts from other sources | Linking requires proof of control |
+| Cross-tenant breach | Membership taken directly from user params | Bind connection, identity, and tenant server-side |
+| Claim-based privilege escalation | External roles treated as platform-wide privileges | Bounded mapping and internal permission checks |
+| Attacker-chosen key fetching | Trusting key URLs inside unverified messages | Trusted key sources and network restrictions |
+| Lingering privileges post-departure | Blocking only new logins | Deprovisioning, session invalidation, and API revocation bounds |
+| Federation config abuse | Users self-edit issuers or role mappings | Admin privileges, approvals, and change audits |
 
-Đây là đầu vào cho đặc tả, không phải khẳng định rằng chỉ cần triển khai một hàng là loại bỏ toàn bộ rủi ro của loại tấn công đó.
+This feeds specifications; it does not claim implementing one row eliminates all risk from that attack class.
 
-## 11. Bộ yêu cầu mẫu có thể nghiệm thu
+## 11. Sample acceptance-ready requirements set
 
-### FED-01 — Giới hạn kết nối tin cậy
+### FED-01 — Restricting trusted connections
 
-> Ứng dụng chỉ được xác thực thông qua kết nối federation đang được phê duyệt và kích hoạt cho tenant đích. Mọi thay đổi issuer, endpoint, khóa tin cậy hoặc ánh xạ đặc quyền phải được phân quyền, có phiên bản và có bằng chứng quản trị.
+> The application must authenticate only via federation connections approved and enabled for the target tenant. Any change to issuers, endpoints, trusted keys, or privileged mappings must be authorized, versioned, and carry governance evidence.
 
-### FED-02 — Xác minh trước khi tạo phiên
+### FED-02 — Verification before session creation
 
-> Trước khi tạo phiên, ứng dụng phải hoàn tất bộ kiểm tra của profile đã chọn, bao gồm nguồn phát hành, chữ ký theo chính sách, đích nhận, thời hạn và ràng buộc giao dịch. Bất kỳ kiểm tra bắt buộc nào thất bại đều phải ngăn tạo phiên.
+> Before creating a session, the application must complete the chosen profile's verification suite, covering issuer, policy-compliant signature, audience, validity window, and transaction bindings. Any mandatory check failure must block session creation.
 
-### FED-03 — Tách identity khỏi quyền
+### FED-03 — Separating identity from permissions
 
-> Kết quả xác thực liên kết không tự cấp đặc quyền nội bộ. Mọi truy cập phải dựa trên principal đã ánh xạ, trạng thái tài khoản, membership tenant và chính sách quyền tương ứng.
+> Federated authentication outcomes grant no internal privileges automatically. All access must rely on mapped principals, account states, tenant memberships, and corresponding permission policies.
 
-### FED-04 — Liên kết tài khoản có kiểm soát
+### FED-04 — Controlled account linking
 
-> Hệ thống không được tự liên kết tài khoản chỉ dựa trên email. Quy trình liên kết phải xác minh quyền kiểm soát các identity theo chính sách và ngăn liên kết chéo tenant trái phép.
+> Systems must not auto-link accounts solely on email. Linking workflows must verify control of involved identities per policy and block unauthorized cross-tenant linking.
 
-### FED-05 — Thu hồi có ngân sách thời gian
+### FED-05 — Time-budgeted revocation
 
-> Hệ thống phải công bố giới hạn thời gian chấm dứt truy cập cho từng loại phiên và credential, đo từ mốc sự kiện được xác định rõ. Kiểm thử phải bao gồm các credential đã được phát hành trước khi identity bị vô hiệu hóa.
+> Systems must publish access-termination time bounds per session and credential type, measured from a clearly defined event marker. Tests must cover credentials issued before the identity was disabled.
 
-### FED-06 — Bằng chứng và bảo vệ dữ liệu
+### FED-06 — Evidence and data protection
 
-> Quyết định federation phải có mã kết quả, kết nối, tenant, principal nội bộ khi xác định được, phiên bản chính sách và mã tương quan. Không ghi đầy đủ token, assertion, authorization code, refresh token hoặc client secret vào log.
+> Federation decisions must record outcome code, connection, tenant, internal principal when resolved, policy version, and correlation ID. Never log full tokens, assertions, authorization codes, refresh tokens, or client secrets.
 
-Số liệu nhạy cảm phải được giảm thiểu. Có thể dùng định danh nội bộ hoặc định danh được bảo vệ phù hợp cho kiểm toán; việc debug không được biến kho log thành nơi lưu credential.
+Sensitive fields must be minimized. Internal or appropriately protected identifiers serve audits; debugging must never turn log stores into credential dumps.
 
-## 12. Kiểm thử các ranh giới quan trọng
+## 12. Testing critical boundaries
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Bằng chứng hợp lệ từ issuer chưa đăng ký | Từ chối |
-| Issuer và chữ ký hợp lệ nhưng audience là ứng dụng khác | Từ chối |
-| Sửa subject hoặc group sau khi ký | Xác minh thất bại |
-| Dùng ID token tại endpoint chỉ nhận access token | Từ chối theo profile |
-| State hoặc nonce không khớp giao dịch của ví dụ | Không tạo phiên |
-| Gửi lại callback sau khi giao dịch đã tiêu thụ | Không tạo thêm phiên theo giao dịch đó |
-| Dùng SAML response của yêu cầu khác trong SP-initiated | Từ chối |
-| Hai IdP trả cùng email nhưng khác identity | Không tự gộp tài khoản |
-| Identity thuộc tenant A truy cập tenant B | Từ chối nếu không có membership hợp lệ |
-| Claim role ngoài yêu cầu đặc quyền toàn nền tảng | Không tự cấp đặc quyền |
-| Thay khóa theo lịch với cache đang tồn tại | Đăng nhập hoạt động đúng trong chính sách thay khóa |
-| Token khai URL khóa không được chấp thuận | Không tải hoặc tin khóa tùy ý |
-| IdP timeout khi cần xác minh bắt buộc | Không tạo phiên bằng cách bỏ kiểm tra |
-| Vô hiệu identity sau khi đã có phiên và access token | Truy cập chấm dứt trong từng ngân sách thời gian đã cam kết |
-| Kết nối bị đình chỉ do sự cố | Bằng chứng mới bị từ chối; phiên cũ được xử lý đúng kế hoạch |
-| Kiểm tra log của cả luồng thành công và lỗi | Có bằng chứng quyết định, không lộ credential |
+| Valid evidence from unregistered issuer | Reject |
+| Valid issuer and signature yet audience is another app | Reject |
+| Subject or group altered post-signing | Verification fails |
+| Using ID token at access-token-only endpoint | Reject per profile |
+| State or nonce mismatching example transaction | No session created |
+| Replaying callback after transaction consumed | No additional session created for that transaction |
+| Using another request's SAML response in SP-initiated | Reject |
+| Two IdPs return same email yet different identities | Do not auto-merge accounts |
+| Identity in tenant A accesses tenant B | Reject lacking valid membership |
+| External role claim requesting platform-wide privileges | Do not auto-grant privileges |
+| Scheduled key rotation with active caches | Logins work cleanly under rotation policy |
+| Token declaring unapproved key URL | Do not fetch or trust arbitrary keys |
+| IdP timeout when mandatory verification required | Do not bypass check to create session |
+| Disable identity after sessions and access tokens exist | Access terminates within each committed time budget |
+| Connection suspended due to incident | New evidence rejected; old sessions handled per plan |
+| Inspecting logs of success and failure flows | Decision evidence present, zero credentials leaked |
 
-Để đo thu hồi, phải kiểm tra đến API tài nguyên thực tế, không chỉ nhìn trạng thái tài khoản trong màn hình quản trị. Để đo cách ly tenant, phải kiểm tra dữ liệu của tenant đích, không chỉ kiểm tra tên tenant hiển thị sau đăng nhập.
+To measure revocation, test down to real resource APIs, not just account status in admin screens. To measure tenant isolation, test target tenant data, not merely the displayed tenant name post-login.
 
-Các ca thử này là tiêu chí cho vòng triển khai và nghiệm thu; việc viết yêu cầu chưa chứng minh hệ thống đã đáp ứng chúng.
+These test cases are criteria for implementation and acceptance; writing requirements does not prove any system meets them yet.
 
-## 13. Hoàn thiện đặc tả federation
+## 13. Completing the federation specification
 
-Một đặc tả đầy đủ cần trả lời được ba lớp câu hỏi.
+A complete specification answers three layers of questions.
 
-**Lớp tin cậy:** ai được phát hành bằng chứng, ứng dụng tin họ cho mục đích nào, khóa và metadata được quản trị ra sao?
+**Trust layer:** who issues evidence, for what purpose the application trusts them, and how keys and metadata are governed?
 
-**Lớp quyết định:** bằng chứng nào được nhận, cách kiểm tra, cách ánh xạ identity và cách giới hạn quyền theo tenant?
+**Decision layer:** which evidence is accepted, how it is verified, how identities map, and how permissions stay bounded per tenant?
 
-**Lớp vòng đời:** tài khoản và quyền thay đổi thế nào, phiên sống bao lâu, thu hồi mất bao lâu, sự cố và migration được xử lý bằng quy trình nào?
+**Lifecycle layer:** how accounts and permissions change, how long sessions live, how quickly revocation occurs, and how incidents and migrations are handled?
 
-Identity federation giúp tập trung xác thực và giảm việc quản lý nhiều credential, đồng thời đưa một phần phụ thuộc bảo mật sang bên cung cấp identity. Yêu cầu bảo mật phải làm rõ phần phụ thuộc đó và giữ quyền quyết định tài nguyên ở đúng nơi có thẩm quyền.
-
+Identity federation centralizes authentication and reduces managing many credentials, while shifting part of the security dependency to the identity provider. Security requirements must make that dependency explicit and keep resource authorization in the right authoritative place.

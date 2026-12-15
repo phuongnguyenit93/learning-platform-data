@@ -1,64 +1,64 @@
-# Đã có data map
+# Data Map Established
 
-## 1. “Đã có data map” nghĩa là gì khi chuẩn bị production?
+## 1. What does “Data map established” mean when preparing for production?
 
-**Data map** (bản đồ dữ liệu) là tập thông tin có cấu trúc mô tả **dữ liệu nào đang tồn tại, được thu ở đâu, xử lý vì mục đích gì, đi qua những hệ thống và bên nhận nào, được lưu thành những bản sao nào, ai có quyền truy cập, chịu chính sách lưu giữ/xóa nào và có thể xác minh các thông tin ấy bằng cách nào**.
+A **data map** is a structured body of information describing **what data exists, where it is collected, for what purpose it is processed, which systems and recipients it traverses, what copies are stored, who has access, which retention/deletion policies apply, and how that information can be verified**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, người học thiết kế phân loại và tối thiểu hóa dữ liệu từ **kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ** đến **masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ logs, bản sao và dữ liệu kiểm thử trong toàn vòng đời**. “Đã có data map” thuộc chương **Checklist production**, là **điều kiện trước khi triển khai và duy trì hệ thống**, không phải tên một bản vẽ để làm đẹp tài liệu kiến trúc.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, learners design data classification and minimization from **inventorying, sensitivity labeling, defining usage purposes and sharing scope** to **masking, collection restriction, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle**. “Data map established” belongs to the **Production Checklist** chapter and is a **pre-deployment and ongoing operational condition**, not the name of an architecture diagram meant to decorate documentation.
 
-Một bản vẽ “Web → API → Database” có thể đúng topology mạng nhưng **chưa đủ** để trả lời: số điện thoại của khách hàng còn nằm ở **HTTP traces, Kafka DLQ, CRM export, AI tool request, test database, noncurrent object versions và backup** hay không? Data map production-ready phải liên kết **tài sản dữ liệu → luồng xử lý → bản sao → mục đích/recipient → policy/owner → bằng chứng**.
+A diagram showing “Web → API → Database” may reflect network topology accurately, yet **is insufficient** to answer whether a customer's phone number also resides in **HTTP traces, Kafka DLQs, CRM exports, AI tool requests, test databases, noncurrent object versions, and backups**. A production-ready data map must link **data assets → processing flows → copies → purpose/recipient → policy/owner → evidence**.
 
-**Câu hỏi đạt chuẩn:** “Từ một nhóm dữ liệu nhạy cảm xác định, đội ngũ có truy được mọi đường xử lý quan trọng đã biết, giải thích được vì sao chúng hợp lệ, kiểm soát được các bản sao và chỉ rõ những vùng chưa quan sát hay chưa xác minh không?” Nếu chỉ có danh sách DB table hoặc sơ đồ cũ, câu trả lời chưa đạt.
+**Acceptance question:** “Starting from a defined sensitive data category, can the team trace all known critical processing paths, explain why they are valid, govern the resulting copies, and explicitly identify unobservable or unverified areas?” If there is only a DB table list or an outdated diagram, the answer does not pass.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **data map, data inventory, data-flow diagram, lineage, catalog, processing record và copy registry**.
-2. Thiết kế data map có **nguồn, field/record class, category/label, processing purpose, actor, recipient, storage, lifecycle và owner**.
-3. Phân biệt **business source of truth, derived store, transient cache, log, snapshot, backup, vendor copy, AI/vector và test data**.
-4. Xác định **canonical identifiers, node/edge semantics, tenant/region/trust boundary**, tránh đếm trùng và thiếu luồng.
-5. Đặt các tiêu chí **complete enough, current, verified, attributable, actionable** cho production gate.
-6. Xây **evidence ledger**, ghi rõ thông tin nào do config khai báo, scan phát hiện, trace quan sát hay owner xác minh.
-7. Báo **UNKNOWN, inaccessible, unsupported, stale, shadow data** trung thực.
-8. Áp data map vào **purpose limitation, minimization, masking, access control, retention, legal hold, deletion/DSAR và incident response**.
-9. Dùng **policy-as-code, SQL/pseudocode, test suite, KPIs và change-trigger reviews**.
-10. Đánh giá một case study và lập checklist ký duyệt có thể kiểm toán.
+1. Distinguish **data map, data inventory, data-flow diagram, lineage, catalog, processing record, and copy registry**.
+2. Design a data map with **source, field/record class, category/label, processing purpose, actor, recipient, storage, lifecycle, and owner**.
+3. Distinguish **business source of truth, derived store, transient cache, log, snapshot, backup, vendor copy, AI/vector, and test data**.
+4. Define **canonical identifiers, node/edge semantics, tenant/region/trust boundaries**, avoiding double counting and missing flows.
+5. Set **complete enough, current, verified, attributable, actionable** criteria for a production gate.
+6. Build an **evidence ledger** recording which facts are declared by config, discovered by scans, observed in traces, or verified by owners.
+7. Report **UNKNOWN, inaccessible, unsupported, stale, shadow data** honestly.
+8. Apply the data map to **purpose limitation, minimization, masking, access control, retention, legal holds, deletion/DSAR, and incident response**.
+9. Use **policy-as-code, SQL/pseudocode, test suites, KPIs, and change-trigger reviews**.
+10. Evaluate a case study and produce an auditable sign-off checklist.
 
-## 2. Data map khác gì với các tài liệu dễ bị nhầm?
+## 2. How does a data map differ from commonly confused artifacts?
 
-| Công cụ/tài liệu | Trả lời tốt nhất | Phần chưa đủ nếu đứng riêng |
+| Tool/artifact | Answers best | Insufficient on its own |
 | --- | --- | --- |
-| **Asset inventory** | Hệ thống, dataset, bucket, table, SaaS nào tồn tại? | Không cho thấy tất cả đường đi/đích đến |
-| **Field catalog** | Schema, category, owner, label của field? | Không chứng minh field đã truyền cho ai |
-| **Data-flow diagram** | Dữ liệu đi từ node nào sang node nào? | Có thể thiếu purpose, retention và runtime evidence |
-| **Lineage graph** | Data/transform/copy nào bắt nguồn từ đâu? | Không tự chứng minh quyền hợp pháp |
-| **Record of processing** | Hoạt động/mục đích/chủ thể/recipient nào được quản trị? | Có thể không đối chiếu với deployed pipeline |
-| **CMDB/cloud inventory** | Tài nguyên và môi trường hạ tầng | Không nắm contents/sensitive categories |
-| **DLP discovery** | Nơi scanner nghi/đã xác minh có dữ liệu nhạy cảm | Chỉ thấy các sources scanner được phép kiểm |
-| **API schema registry** | DTO/event contract và phiên bản | Không đủ cho shadow exports/SDK/logs |
-| **Copy registry** | Bản sao và vòng đời của snapshot/export/backup | Không đủ cho purpose và business source |
-| **Data map tổng hợp** | Kết nối các lớp trên bằng node/edge/evidence/owner | Vẫn giới hạn theo coverage đã biết |
+| **Asset inventory** | Which systems, datasets, buckets, tables, SaaS exist? | Does not show all paths/destinations |
+| **Field catalog** | What are the field's schema, category, owner, label? | Does not prove to whom the field was transmitted |
+| **Data-flow diagram** | From which node to which node does data move? | May lack purpose, retention, and runtime evidence |
+| **Lineage graph** | Which data/transform/copy originated from where? | Does not itself prove lawful authorization |
+| **Record of processing** | Which activities/purposes/subjects/recipients are governed? | May not be reconciled against deployed pipelines |
+| **CMDB/cloud inventory** | Infrastructure resources and environments | Does not capture contents/sensitive categories |
+| **DLP discovery** | Where scanners suspect/verified sensitive data | Sees only sources the scanner is permitted to inspect |
+| **API schema registry** | DTO/event contracts and versions | Insufficient for shadow exports/SDKs/logs |
+| **Copy registry** | Copies and lifecycles of snapshots/exports/backups | Insufficient for purpose and business source |
+| **Consolidated data map** | Connects the layers above via node/edge/evidence/owner | Still bounded by known coverage |
 
-Data map nên là **living model** liên kết các nguồn bằng stable references và được cập nhật khi hệ thống thay đổi. Không nhất thiết phải mua một sản phẩm duy nhất; có thể kết hợp **catalog, IaC, schemas, service ownership, cloud discovery, lineage metadata, DLP scan, runtime telemetry và human review**, nhưng phải có **data model và trách nhiệm thống nhất**.
+A data map should be a **living model** linking sources via stable references and updated whenever the system changes. Buying a single product is not mandatory; one can combine **catalog, IaC, schemas, service ownership, cloud discovery, lineage metadata, DLP scans, runtime telemetry, and human review**, provided there is a **unified data model and accountability**.
 
-### 2.1. “Đã có tài liệu” khác “đã có dữ liệu kiểm chứng”
+### 2.1. “Documented” differs from “verified data”
 
-Một trang wiki liệt kê “Customer data ở DB A” có thể có ích, nhưng nếu pipeline thực tế vừa thêm **SaaS marketing export** mà bản đồ chưa ghi, data map chưa phản ánh production. Cần **deployed-source discovery, validation timestamps và drift alerts**.
+A wiki page listing “Customer data in DB A” may help, but if the live pipeline just added a **SaaS marketing export** not recorded on the map, the data map does not reflect production. **Deployed-source discovery, validation timestamps, and drift alerts** are required.
 
-### 2.2. Không gộp dữ liệu và hạ tầng
+### 2.2. Do not conflate data with infrastructure
 
-Một PostgreSQL instance có thể chứa bảng contact PUBLIC metadata, secret reset tokens và restricted identity evidence trong các schema khác nhau. Gắn duy nhất label INTERNAL lên cả instance làm mất thông tin. Cần **granularity phù hợp theo store, dataset, field/category và context**, cộng effective protection cho mixed data.
+A PostgreSQL instance can contain PUBLIC contact metadata tables, secret reset tokens, and restricted identity evidence across different schemas. Applying a single INTERNAL label to the whole instance loses information. **Appropriate granularity by store, dataset, field/category, and context** is needed, plus effective protection for mixed data.
 
-### 2.3. Data map không thay quyết định nghiệp vụ
+### 2.3. A data map does not replace business decisions
 
-Data map cho biết customer email được đưa vào AI prompt. Nó **không tự xác nhận** việc đó cần thiết hoặc hợp lệ. Cần nối tới **approved purpose, necessity evidence, lawful/contractual authorization, recipient và controls**.
+A data map shows that customer email is sent to an AI prompt. It **does not self-validate** that doing so is necessary or lawful. It must link to **approved purpose, necessity evidence, lawful/contractual authorization, recipient, and controls**.
 
-## 3. Đơn vị mô hình: asset, data class, flow và copy
+## 3. Modeling units: asset, data class, flow, and copy
 
-Một map có thể dùng graph với **nodes** và **edges**, cùng trạng thái evidence riêng.
+A map can use a graph of **nodes** and **edges**, each with its own evidence state.
 
-### 3.1. Loại node chính
+### 3.1. Primary node types
 
 - **Source/collection node:** form, mobile sensor, client SDK, API ingress, batch import.
 - **Business processing node:** Spring Boot service, Kafka consumer, ETL job, AI/RAG tool.
@@ -71,140 +71,140 @@ Một map có thể dùng graph với **nodes** và **edges**, cùng trạng th�
 - **Developer/test node:** staging, local DB, CI artifacts, synthetic fixture store.
 - **Governance/control node:** data owner, policy, retention/holds ledger, identity grants.
 
-### 3.2. Loại edge chính
+### 3.2. Primary edge types
 
-| Edge | Ý nghĩa | Ví dụ |
+| Edge | Meaning | Example |
 | --- | --- | --- |
-| COLLECTS | Nhận dữ liệu từ subject/client/partner | Mobile app → API |
-| READS | Xử lý từ source | Support service → customer DB |
-| WRITES | Tạo/sửa bản ghi | API → DB |
-| TRANSFORMS | Đổi dữ liệu theo hợp đồng | ETL → masked mart |
-| PUBLISHES | Phát event/message | API → Kafka |
-| CONSUMES | Nhận event/message | Consumer → status store |
-| EXPORTS_TO | Chuyển cho recipient | Billing → vendor |
-| LOGS_TO | Tạo telemetry copy | Service → APM |
-| CACHES_IN | Tạo cache | API → Redis |
-| DERIVES | Tạo embedding/aggregate | RAG pipeline → vector store |
+| COLLECTS | Receives data from subject/client/partner | Mobile app → API |
+| READS | Processes from source | Support service → customer DB |
+| WRITES | Creates/updates records | API → DB |
+| TRANSFORMS | Alters data per contract | ETL → masked mart |
+| PUBLISHES | Emits event/message | API → Kafka |
+| CONSUMES | Receives event/message | Consumer → status store |
+| EXPORTS_TO | Transfers to recipient | Billing → vendor |
+| LOGS_TO | Creates telemetry copy | Service → APM |
+| CACHES_IN | Creates cache | API → Redis |
+| DERIVES | Creates embedding/aggregate | RAG pipeline → vector store |
 | BACKS_UP_TO | Snapshot/backup | DB → DR archive |
-| RESTORES_TO | Khôi phục vào destination | Backup → restore sandbox |
-| DELETES_OR_RESTRICTS | Propagate lifecycle actions | Rights ledger → store |
+| RESTORES_TO | Restores into destination | Backup → restore sandbox |
+| DELETES_OR_RESTRICTS | Propagates lifecycle actions | Rights ledger → store |
 
-Một edge cần **data category/field scope, purpose, actor/system identity, action, recipient, location, transform, frequency, trigger, policy version, evidence**. Không chỉ vẽ mũi tên “sends data”.
+An edge requires **data category/field scope, purpose, actor/system identity, action, recipient, location, transform, frequency, trigger, policy version, and evidence**. Do not merely draw an arrow labeled “sends data”.
 
-### 3.3. Canonical ID của copy
+### 3.3. Canonical ID of a copy
 
-Một nguồn có thể tạo hàng nghìn backups, CSV và vendor imports. Dùng **copy-safe-ref, source-safe-ref, storage locator đã hạn chế, tenant/region, run/time/version, category, owner, retention/hold và disposition state**. Không dùng nguyên email/phone làm graph ID hoặc public dashboard label.
+One source can generate thousands of backups, CSVs, and vendor imports. Use **copy-safe-ref, source-safe-ref, restricted storage locator, tenant/region, run/time/version, category, owner, retention/hold, and disposition state**. Never use raw email/phone as a graph ID or public dashboard label.
 
-### 3.4. Khi nào tách node?
+### 3.4. When to split nodes?
 
-Hai data stores có **access policy, retention, processor, region hoặc backup lifecycle khác nhau** nên thường tách, dù cùng một vendor. Một DB primary và read replica có thể cần nodes riêng để đánh giá rights/retention/region, không ghi “DB” duy nhất nếu chính sách khác.
+Two data stores with **different access policies, retention, processors, regions, or backup lifecycles** should usually be separated, even under the same vendor. A primary DB and read replica may need separate nodes to evaluate rights/retention/region—do not write a single “DB” if policies differ.
 
-## 4. Trục kiểm tra bắt buộc của một data map production
+## 4. Mandatory inspection axes of a production data map
 
-| Trục | Câu hỏi phải trả lời | Evidence nên có |
+| Axis | Question to answer | Recommended evidence |
 | --- | --- | --- |
-| **Existence** | Asset/flow/copy có thật không? | Resource inventory, schema, deployment, observed traffic |
-| **Identity** | Node/edge có stable canonical ref? | Registry ID, schema version, owner |
-| **Classification** | Dữ liệu chứa category/label gì? | Catalog review, scanner result, lineage |
-| **Purpose** | Vì sao xử lý? | Approved purpose ID/necessity review |
-| **Authority** | Ai có quyền theo actor/tenant/action? | Policy/IAM/contract authorization |
-| **Recipient** | Ai nhận và ở region/tenant nào? | Endpoint/vendor/processor register |
-| **Minimization** | Đã bỏ field thừa tại source chưa? | DTO/event/ETL projection tests |
-| **Security controls** | Mask/token/encrypt/deny ở đâu? | PEP config và boundary tests |
-| **Lifecycle** | Retention anchor, due, holds, deletion? | Policy and rights ledger |
+| **Existence** | Do the asset/flow/copy actually exist? | Resource inventory, schema, deployment, observed traffic |
+| **Identity** | Do node/edge have stable canonical refs? | Registry ID, schema version, owner |
+| **Classification** | Which categories/labels does the data contain? | Catalog review, scanner result, lineage |
+| **Purpose** | Why is it processed? | Approved purpose ID/necessity review |
+| **Authority** | Who has permission per actor/tenant/action? | Policy/IAM/contract authorization |
+| **Recipient** | Who receives it and in which region/tenant? | Endpoint/vendor/processor register |
+| **Minimization** | Were unnecessary fields stripped at source? | DTO/event/ETL projection tests |
+| **Security controls** | Where are mask/token/encrypt/deny enforced? | PEP config and boundary tests |
+| **Lifecycle** | Retention anchor, due dates, holds, deletion? | Policy and rights ledger |
 | **Copies** | Logs, queues, archives, test, backups? | Copy registry, store observations |
-| **Owner** | Ai xác minh và xử lý gap? | Named accountable role/team |
-| **Freshness** | Dữ liệu còn đúng ở build hiện tại? | Last scan, last observed, current version |
-| **Quality** | Method có thấy được relevant data? | Inspection depth, false-negative tests |
-| **Unknowns** | Chỗ nào chưa kiểm được? | Explicit UNKNOWN with reason/owner |
+| **Owner** | Who verifies and remediates gaps? | Named accountable role/team |
+| **Freshness** | Is data still accurate on the current build? | Last scan, last observed, current version |
+| **Quality** | Can the method observe relevant data? | Inspection depth, false-negative tests |
+| **Unknowns** | Where could inspection not reach? | Explicit UNKNOWN with reason/owner |
 
-**Production gate không nhất thiết yêu cầu mọi bit trong doanh nghiệp được khám phá 100%**, nhưng phải có **defined scope, critical-path coverage, high-risk unknowns được hạn chế/đánh giá và điều kiện chấp nhận rủi ro có thẩm quyền**. Không biến một map vô hạn phạm vi thành lời hứa không thể kiểm.
+**A production gate does not necessarily require 100% of every bit in the enterprise to be discovered**, but it must have a **defined scope, critical-path coverage, contained/assessed high-risk unknowns, and authorized risk acceptance conditions**. Do not turn an unbounded scope map into an unverifiable promise.
 
-## 5. Xác định phạm vi và mục tiêu trước khi map
+## 5. Defining scope and objectives before mapping
 
-Một data map cho một tính năng Spring Boot mới có thể tập trung vào **business data flows, external integrations, logs, backups và test environments** có liên quan, không cần mô tả mọi cáp mạng trong doanh nghiệp. Tuy nhiên không được bỏ các paths gây ảnh hưởng chính chỉ vì không thuộc team.
+A data map for a new Spring Boot feature can focus on relevant **business data flows, external integrations, logs, backups, and test environments**, without needing to diagram every network cable in the enterprise. However, key impacting paths must not be omitted merely because they belong to another team.
 
 ### 5.1. Scope contract
 
-Nêu tối thiểu:
-- **Service/module, phiên bản và môi trường**: production region/tenant, staging/dev/test liên quan.
+Specify at minimum:
+- **Service/module, version, and environment**: production region/tenant, related staging/dev/test.
 - **In-scope data classes**: contact, payment, identity, secrets, unstructured, derived.
-- **Actors/purposes**: khách hàng, support, analytics, carrier, AI tutor.
-- **Source/sinks**: API, DB, broker, logs, SIEM, search, cloud/SaaS, backup.
-- **Temporal window**: observed traffic, batch schedule, dormant but live paths.
-- **Out-of-scope và lý do**: có người phê duyệt, tác động/expiry.
-- **Evidence criteria**: mức chứng minh đủ cho high/medium/low risk.
-- **Unknown/backlog**: owner và kế hoạch đo hoặc restrict.
+- **Actors/purposes**: customers, support, analytics, carriers, AI tutor.
+- **Sources/sinks**: API, DB, broker, logs, SIEM, search, cloud/SaaS, backups.
+- **Temporal window**: observed traffic, batch schedules, dormant but live paths.
+- **Out-of-scope and rationale**: with approver, impact/expiry.
+- **Evidence criteria**: proof sufficiency for high/medium/low risk.
+- **Unknowns/backlog**: owner and plan to measure or restrict.
 
-### 5.2. Mục tiêu thực tế
+### 5.2. Practical objective
 
-Ví dụ “release payment status API v2” phải map **payment reference source, support view, webhook, logs/traces, queue/DLQ, backup, vendor egress**; không thể chỉ map REST controller. Ngược lại không cần vẽ toàn hệ thống HR nếu không có giao cắt/recipient liên quan, trừ khi shared telemetry hoặc identity policies làm nó thành path liên quan.
+For example, “release payment status API v2” must map **payment reference source, support view, webhooks, logs/traces, queues/DLQs, backups, and vendor egress**; mapping only the REST controller is insufficient. Conversely, there is no need to diagram the entire HR system if there are no intersections/related recipients, unless shared telemetry or identity policies bring it onto a relevant path.
 
 ### 5.3. Time-bounded snapshot
 
-Một **as-of map snapshot** có version, ngày kiểm, source schema/PEP version và evidence IDs để audit. Không so map tuần trước với tuần này mà quên phát sinh new routes, vendor accounts hoặc ingestion schema.
+An **as-of map snapshot** carries version, inspection date, source schema/PEP version, and evidence IDs for auditing. Do not compare last week's map with this week's while forgetting newly introduced routes, vendor accounts, or ingestion schemas.
 
-## 6. Kết nối data map với phân loại dữ liệu
+## 6. Connecting the data map to data classification
 
-Một map không có category/label sẽ không hỗ trợ đánh giá **mức rủi ro khi chia sẻ, masking, access và retention**.
+A map lacking categories/labels will not support assessing **risk levels across sharing, masking, access, and retention**.
 
-| Category | Ví dụ | Cần map thêm |
+| Category | Example | Additional mapping needed |
 | --- | --- | --- |
 | Personal contact | Email, phone, address | Actor, purpose, recipient, formatting/partial mask |
-| Government identity | ID number, scan | Restricted storage, share/retention, backups |
+| Government identity | ID number, scan | Restricted storage, sharing/retention, backups |
 | Financial | Payment ref, invoice, refund | Payment processor, recordkeeping, exports |
 | Authentication secrets | API key, refresh token, cookie | Secret store/log redaction, rotation paths |
 | Health/special context | Notes, risk labels | Case-scoped access, reidentification |
 | HR/confidential | Salary, employee evaluations | Staff/processor controls |
 | Free text/media | Support chat, PDF, screenshots | Content inspection, text layers, metadata |
 | Location | GPS, precise address | Purpose precision, history/retention |
-| Derived/AI | Embeddings, inferred score, prompt chunks | Source lineage, provider, delete/restrict propagation |
+| Derived/AI | Embeddings, inferred scores, prompt chunks | Source lineage, provider, delete/restrict propagation |
 | Operational metadata | Route/latency/error code | Sensitive labels if linkable |
 | UNKNOWN | Encrypted ZIP, unowned SaaS asset | Restrict/review, never assumed clean |
 
-### 6.1. Data label và category không hoàn toàn trùng
+### 6.1. Data labels and categories do not fully overlap
 
-Category nêu **loại nội dung**; label nêu **mức bảo vệ có hiệu lực trong ngữ cảnh**. Một map có thể ghi *contact info* với label RESTRICTED trong support export, nhưng nguyên một instance chứa mixed classes cần **effective label/controls** theo dữ liệu rủi ro nhất ở boundary cụ thể.
+Category states **content type**; label states **effective protection level in context**. A map may record *contact info* labeled RESTRICTED in a support export, while a whole instance holding mixed classes requires an **effective label/controls** matching the highest-risk data at a specific boundary.
 
-### 6.2. Derived dữ liệu có thể còn nhạy
+### 6.2. Derived data can still be sensitive
 
-Hash email, stable token, aggregate của nhóm cực nhỏ và embedding liên kết tới source có thể tái nhận diện. Đừng đánh “ANONYMOUS” chỉ vì output không có chuỗi email rõ; cần **linkability/side-information assessment** và source lineage.
+Hashed emails, stable tokens, tiny-group aggregates, and embeddings linked to sources may remain re-identifiable. Do not mark “ANONYMOUS” merely because the output lacks a plaintext email string; **linkability/side-information assessment** and source lineage are required.
 
-### 6.3. Unknown field/schema drift
+### 6.3. Unknown fields/schema drift
 
-Một GraphQL field hoặc JSON path mới chưa gắn label phải hiển thị **UNCLASSIFIED/UNKNOWN**, không tự “PUBLIC” và chuyển tới vendor. Map quality gate nên được nối với **schema registry và DLP discovery changes**.
+A newly added GraphQL field or JSON path lacking a label must appear as **UNCLASSIFIED/UNKNOWN**, never auto-defaulting to “PUBLIC” and shipping to a vendor. Map quality gates should link to **schema registry and DLP discovery changes**.
 
-## 7. Purpose, necessity và người nhận trên từng edge
+## 7. Purpose, necessity, and recipients on every edge
 
-Data map không chỉ trả lời “dữ liệu đi đâu” mà còn “**vì sao edge này tồn tại, có cần toàn bộ fields không**”.
+A data map answers not only “where data goes” but also “**why this edge exists and whether all fields are necessary**”.
 
-### 7.1. Ví dụ cùng field phone
+### 7.1. Example with the same phone field
 
-| Edge | Purpose | Tối thiểu hóa |
+| Edge | Purpose | Minimization |
 | --- | --- | --- |
-| Checkout → DB | Delivery contact active order | Giữ scope đúng task, retention |
-| DB → Carrier | Authorized delivery | Chỉ order contact/địa chỉ cần thiết |
-| DB → Support UI | Resolve assigned case | Partial mask hoặc scoped reveal |
+| Checkout → DB | Delivery contact for active order | Keep task-appropriate scope, retention |
+| DB → Carrier | Authorized delivery | Only necessary order contact/address |
+| DB → Support UI | Resolve assigned case | Partial mask or scoped reveal |
 | DB → APM | Diagnose performance | Omit raw phone, safe event metadata |
-| DB → Kafka status | Shipment status update | Không gửi phone nếu consumer không cần |
-| DB → BI marketing | “Future insights” chưa duyệt | Block/review edge |
+| DB → Kafka status | Shipment status update | Omit phone if consumer does not need it |
+| DB → BI marketing | Unapproved “future insights” | Block/review edge |
 | DB → AI order status | Answer status | Safe status/ref projection |
 
-### 7.2. Căn cứ và purpose tách nhau
+### 7.2. Basis and purpose are separate
 
-Một task có purpose rõ chưa chắc có **lawful/contractual authority** xử lý từng category; ngược lại có authority không có nghĩa mọi field đều cần. Trong data map, **purpose ref, approved necessity evidence và legal/authority conditions** nên là thuộc tính khác nhau, được review theo môi trường và luật áp dụng.
+A task with a clear purpose may still lack **lawful/contractual authority** to process each category; conversely, having authority does not mean every field is necessary. In the data map, **purpose ref, approved necessity evidence, and legal/authority conditions** should be distinct attributes reviewed per environment and applicable law.
 
-### 7.3. Không tạo mục đích bằng cách viết chú thích sau
+### 7.3. Do not invent purpose retroactively via annotations
 
-Nếu một live API đã gửi KYC image tới partner nhiều tháng và product thêm mô tả “risk analytics”, không thể coi đó là chứng cứ đủ cho historic processing. Phải làm **owner/privacy review, actual transfer inventory, risk handling và remediation**.
+If a live API has sent KYC images to a partner for months and product adds a description “risk analytics”, that does not constitute sufficient evidence for historic processing. **Owner/privacy review, actual transfer inventory, risk handling, and remediation** are required.
 
-### 7.4. Outbound transfer là edge khác với internal read
+### 7.4. Outbound transfer is a different edge from internal read
 
-Được phép đọc trong một nghiệp vụ không tự cho phép **external SaaS, AI provider, BI data lake hay new region** nhận dữ liệu. Mỗi recipient có purpose, field projection, access và retention riêng.
+Permission to read within a business workflow does not automatically allow **external SaaS, AI providers, BI data lakes, or new regions** to receive the data. Each recipient has its own purpose, field projection, access, and retention.
 
-## 8. Bản đồ source → transform → sink với trust boundaries
+## 8. Mapping source → transform → sink with trust boundaries
 
-Sơ đồ sau minh họa một customer service có dữ liệu sensitive. Nó chỉ là **mẫu**, không đại diện hệ thống thật.
+The diagram below illustrates a customer service handling sensitive data. It is only a **sample** and does not represent a real system.
 
 ~~~mermaid
 flowchart TD
@@ -234,30 +234,30 @@ flowchart TD
     MAP --> REVIEW[Owner purpose retention rights and risk review]
 ~~~
 
-### 8.1. Boundary phải ghi cả chiều đi và sao chép
+### 8.1. Boundaries must capture both egress and copies
 
-Một sơ đồ REST API → DB mà thiếu **API → logs → external SIEM** tạo vùng mù. Backup và test copies là các nodes độc lập; chúng có retention/processor/permissions khác transactional DB.
+A REST API → DB diagram missing **API → logs → external SIEM** creates a blind spot. Backups and test copies are independent nodes; they carry different retention/processors/permissions than the transactional DB.
 
-### 8.2. Transport encryption không xác nhận purpose
+### 8.2. Transport encryption does not validate purpose
 
-TLS hoặc encryption at rest bảo vệ một số đường truyền/lưu trữ, không chứng minh **carrier có cần entire CustomerEntity** hay AI tool được dùng ID scan. Map cần ghi **data categories, exact fields, recipient and transformation**.
+TLS or encryption at rest protects certain transit/storage layers; it does not prove a **carrier needs the entire CustomerEntity** or an AI tool may use an ID scan. The map must record **data categories, exact fields, recipient, and transformation**.
 
-### 8.3. Ghi bất đồng giữa thiết kế và runtime
+### 8.3. Record discrepancies between design and runtime
 
-Một arrow trong tài liệu có thể là **DECLARED**; observed HTTP traffic/SDK traces có thể phát hiện **new runtime edge** chưa đăng ký. Data map phải lưu **declared vs observed vs reconciled**; không âm thầm ghi đè hiện trạng mà không review.
+An arrow in documentation may be **DECLARED**; observed HTTP traffic/SDK traces may reveal an **unregistered new runtime edge**. The data map must store **declared vs observed vs reconciled**; never silently overwrite current reality without review.
 
-## 9. Copy graph và giới hạn của “source of truth”
+## 9. Copy graph and limits of “source of truth”
 
-Một data subject có thể có một record chính nhưng **nhiều copies** với mục đích và thời hạn khác nhau.
+A data subject may have one primary record yet **many copies** with different purposes and lifecycles.
 
-| Bản sao | Nguồn | Mục đích/bảo vệ cần map | Điểm dễ bỏ sót |
+| Copy | Source | Purpose/protection to map | Commonly missed points |
 | --- | --- | --- | --- |
 | DB read replica | Primary | Availability, scoped reads | Region, grants, lag, backups |
-| Redis cache | API response | Short-lived performance | Key chứa PII, stale after revoke |
+| Redis cache | API response | Short-lived performance | Keys containing PII, stale after revoke |
 | Search index | Documents/customer DB | Authorized search | Snippets, raw metadata, reindex |
 | Kafka topic | Producer | Event delivery | Headers/keys/DLQ/retry |
-| HTTP/APM logs | API/error | Diagnostic purpose | Full request bodies/token |
-| Warehouse | ETL | Approved analytics | Raw extract, export, low privilege |
+| HTTP/APM logs | API/error | Diagnostic purpose | Full request bodies/tokens |
+| Warehouse | ETL | Approved analytics | Raw extracts, exports, low privilege |
 | Vector store | RAG pipeline | Retrieval | Chunks, embeddings, memory |
 | SaaS import | CRM/carrier | External approved purpose | Vendor retention/subprocessors |
 | CSV/PDF | Exporter | Case/recipient-specific | Hidden text, local downloads |
@@ -266,166 +266,166 @@ Một data subject có thể có một record chính nhưng **nhiều copies** v
 | Temp stage | Migration/ETL | Limited transformation | Orphaned temp files on failure |
 | Browser/mobile | API response | User session | Offline cache, screenshots |
 
-### 9.1. Source deletion không tự xóa copies
+### 9.1. Source deletion does not automatically delete copies
 
-Một source row bị xóa có thể vẫn trong log/queue, backup, external export hoặc vector index. Map phải hỗ trợ **rights/deletion propagation**, tracking theo **COPY_PENDING, VERIFIED_IN_SCOPE, HOLD_PRESERVED, UNKNOWN**; không suy mọi bản sao đã xóa khi API không còn trả row.
+A deleted source row may persist in logs/queues, backups, external exports, or vector indexes. The map must support **rights/deletion propagation**, tracking across **COPY_PENDING, VERIFIED_IN_SCOPE, HOLD_PRESERVED, UNKNOWN**; never infer all copies are deleted when an API stops returning a row.
 
-### 9.2. Backups có tính chất riêng
+### 9.2. Backups have distinct properties
 
-Backup có thể **immutable, incremental chain, encrypted keys, offsite region và legal hold**. Không nhất thiết phải mask mọi backup theo cùng cách UI, nhưng map phải ghi **retention, restore-time ACL/rights/deletion rechecks, key access và due dates** theo approved policy.
+Backups may be **immutable, incremental chains, encrypted keys, offsite regions, and under legal holds**. Not every backup must be masked the same way as a UI, yet the map must record **retention, restore-time ACL/rights/deletion rechecks, key access, and due dates** per approved policy.
 
-### 9.3. Không tạo graph IDs từ raw data
+### 9.3. Do not construct graph IDs from raw data
 
-Node ref \`customer:email@example.com\` làm data map trở thành kho PII mới. Dùng **opaque identifiers, source/tenant scoped keys và metadata minimization**; bản thân map cần quyền, retention và audit.
+Node ref `customer:email@example.com` turns the data map into a new PII store. Use **opaque identifiers, source/tenant-scoped keys, and metadata minimization**; the map itself needs access controls, retention, and auditing.
 
-## 10. AI, analytics và derived data phải xuất hiện trong data map
+## 10. AI, analytics, and derived data must appear in the data map
 
-AI/BI không được xem là “chỉ tính toán”. Chúng có thể tạo **prompt messages, tool results, embeddings, vector metadata, feature values, model traces, evaluation files và provider copies**.
+AI/BI must not be treated as “mere computation”. They can generate **prompt messages, tool results, embeddings, vector metadata, feature values, model traces, evaluation files, and provider copies**.
 
-### 10.1. Đường input tới model quan trọng hơn output filter
+### 10.1. Input path to the model matters more than output filtering
 
-Một AI tutor hoặc support assistant có thể không hiển thị raw phone trong trả lời cuối nhưng **provider đã nhận full CustomerEntity qua tool call**. Map phải mô tả **DB → tool DTO → model gateway/provider → logging/trace/cache**, không chỉ user → chatbot.
+An AI tutor or support assistant might not display raw phone numbers in its final reply, yet the **provider already received the full CustomerEntity via a tool call**. The map must describe **DB → tool DTO → model gateway/provider → logging/trace/cache**, not just user → chatbot.
 
-### 10.2. RAG cần source lineage ở mức chunk
+### 10.2. RAG requires chunk-level source lineage
 
-Một vector index có **chunk từ support ticket, schema version, owner/ACL, source label và expiry**. Data map không cần lưu raw content trong metadata registry, nhưng phải có **source-safe-ref và cách cập nhật/xóa index khi source đổi**.
+A vector index holds **chunks from support tickets, schema version, owner/ACL, source label, and expiry**. The data map need not store raw content in the metadata registry, but must hold **source-safe-ref and how the index is updated/deleted when the source changes**.
 
-### 10.3. Inference và combination risk
+### 10.3. Inference and combination risk
 
-Một report aggregate của nhóm một người hoặc pseudonymous feature có thể vẫn suy ra trạng thái nhạy. Map cần category **DERIVED_LINKABLE**, permitted audience và reidentification/aggregation review khi phù hợp.
+A single-person aggregate report or pseudonymous feature can still allow inferring sensitive states. The map needs the **DERIVED_LINKABLE** category, permitted audience, and reidentification/aggregation review where appropriate.
 
-### 10.4. Provider và feature cụ thể
+### 10.4. Specific provider and feature
 
-“Dùng AI cloud” chưa đủ: phải ghi **approved provider/account, region, feature, retention/data-use terms, fallback route, traces/support access và subprocessors** dựa hợp đồng hiện hành. Không tự coi provider no-training đồng nghĩa no-storage.
+Saying “uses cloud AI” is insufficient: must record **approved provider/account, region, feature, retention/data-use terms, fallback routes, traces/support access, and subprocessors** based on current contracts. Do not assume provider no-training means no-storage.
 
-## 11. Logs và telemetry là sinks chính thức, không phải phụ chú
+## 11. Logs and telemetry are first-class sinks, not footnotes
 
-Một production data map được gọi là hoàn chỉnh nhưng bỏ logs/APM/metrics thì khó kiểm chứng data minimization. Tại lỗi runtime, error handler có thể gửi **đúng bản ghi nhạy** tới SIEM/vendor.
+A production data map claimed complete while omitting logs/APM/metrics makes data minimization hard to verify. During runtime errors, an error handler may transmit **the exact sensitive record** to SIEM/vendors.
 
-### 11.1. Log edges cần phân loại
+### 11.1. Log edges requiring classification
 
-- HTTP access: route template hoặc full URL có query?
-- Application events: structured event code hoặc request body?
-- SQL diagnostics: bind values có bị log?
-- APM traces: baggage chứa user tokens/phone?
-- Crash reports: memory dump/stack variables có raw data?
-- Security audit: actor safe ref hay credential plaintext?
-- AI tracing: prompt/tool result có được gửi?
-- Metrics: label cardinality thấp hay raw email?
+- HTTP access: route template or full URL with query?
+- Application events: structured event code or request body?
+- SQL diagnostics: are bind values logged?
+- APM traces: does baggage carry user tokens/phone?
+- Crash reports: do memory dumps/stack variables contain raw data?
+- Security audit: safe actor ref or plaintext credential?
+- AI tracing: are prompts/tool results transmitted?
+- Metrics: low-cardinality labels or raw email?
 
 ### 11.2. Source-first sanitization
 
-Nếu policy cấm raw phone ra khỏi service, **collector-side redaction sau khi bytes đã rời source** không đạt yêu cầu. Data map phải ghi transform **tại emitter/source, serializer và egress**, rồi kiểm sink actually receives only allowed metadata.
+If policy prohibits raw phone numbers from leaving a service, **collector-side redaction after bytes have left the source** fails the requirement. The data map must record transforms **at emitter/source, serializer, and egress**, and verify the sink actually receives only allowed metadata.
 
-### 11.3. Evidence audit không chứa raw values
+### 11.3. Audit evidence without raw values
 
-Ghi **safe event ref, source node, category, control version, destination, timestamp, observation method, outcome**. Không lưu full raw payload chỉ để sau này “chứng minh chúng đã masked”.
+Record **safe event ref, source node, category, control version, destination, timestamp, observation method, outcome**. Do not store full raw payloads just to “prove later that we masked them”.
 
-## 12. Retention, deletion, legal hold và restore theo graph
+## 12. Retention, deletion, legal holds, and restore across the graph
 
-Nếu data map không thể tìm copies theo record class/tenant/purpose/retention, các hành động **xóa, hạn chế xử lý, sửa dữ liệu, bảo tồn theo hold hoặc phục hồi** sẽ khó hoàn tất.
+If a data map cannot locate copies by record class/tenant/purpose/retention, actions to **delete, restrict processing, rectify data, preserve under hold, or restore** become difficult to complete.
 
-### 12.1. Retention gắn với business anchor
+### 12.1. Retention tied to a business anchor
 
-Một record invoice có thể cần lưu theo **approved record class và business event**. Không reset retention khi migrate sang DB mới hay export thành CSV. Map cần **record class, anchor, rule version, hold state, owner** và target copy due.
+An invoice record may need retention per **approved record class and business event**. Do not reset retention when migrating to a new DB or exporting to CSV. The map needs **record class, anchor, rule version, hold state, owner**, and target copy due dates.
 
-### 12.2. Legal hold chỉ trong scope
+### 12.2. Legal holds apply strictly within scope
 
-Một dispute invoice có thể buộc bảo tồn **invoice/related evidence**, không tự cho phép toàn bộ customer analytics/AI tiếp tục dùng raw dữ liệu. Trên map, edge **PRESERVES_FOR_HOLD** cần authority, case scope, restricted access, release/review path.
+An invoice dispute may require preserving **invoice/related evidence**, without allowing all customer analytics/AI to continue using raw data. On the map, **PRESERVES_FOR_HOLD** edges require authority, case scope, restricted access, and a release/review path.
 
-### 12.3. Deletion ledger và anti-resurrection
+### 12.3. Deletion ledger and anti-resurrection
 
-Tombstone/valid deletion phải đi tới **DB, search, cache, vector, event consumers và restore-time policy** theo nghĩa vụ áp dụng. Nếu CDC replay một old upsert sau delete, data map/lineage giúp tìm pipeline đã hồi sinh dữ liệu.
+Tombstones/valid deletions must propagate to **DB, search, cache, vector, event consumers, and restore-time policy** per applicable obligations. If CDC replays an old upsert after deletion, the data map/lineage helps locate the pipeline that resurrected the data.
 
-### 12.4. Không đánh đồng delete API với global erasure
+### 12.4. Do not equate a delete API with global erasure
 
-DELETE 204 chỉ phản ánh một API operation; immutable backups, vendor imports, offline cache, object versions có thể còn. Báo **VERIFIED_IN_SCOPE, PENDING_EXTERNAL, PRESERVED_AUTHORIZED, UNKNOWN** với evidence rõ.
+DELETE 204 reflects only one API operation; immutable backups, vendor imports, offline caches, and object versions may remain. Report **VERIFIED_IN_SCOPE, PENDING_EXTERNAL, PRESERVED_AUTHORIZED, UNKNOWN** with clear evidence.
 
-### 12.5. Thời hạn xử lý không có một con số chung
+### 12.5. Processing timeframes have no universal number
 
-Retention, legal hold, data subject rights và permitted preservation phải do **Data Owner, Records, Privacy/Legal** xác nhận cho từng record class/hợp đồng/pháp luật áp dụng. Bài không đề xuất universal retention days.
+Retention, legal holds, data subject rights, and permitted preservation must be confirmed by **Data Owner, Records, Privacy/Legal** for each record class/contract/applicable law. This lesson does not prescribe universal retention days.
 
-## 13. Tiêu chuẩn “đã có” theo ba cấp độ bằng chứng
+## 13. Criteria for “established” across three evidence tiers
 
-Không nên đặt tên **data map complete** chỉ vì có diagram. Mỗi asset/edge/copy phải có **evidence state** xác định để reviewer biết điều gì được khẳng định và phần nào chưa chứng minh.
+A map should not be labeled **data map complete** just because a diagram exists. Each asset/edge/copy must have an explicit **evidence state** so reviewers know what is asserted versus proven.
 
-| Evidence state | Ý nghĩa | Không được suy |
+| Evidence state | Meaning | Must not infer |
 | --- | --- | --- |
-| **DECLARED** | Kiến trúc/IaC/owner nói rằng flow tồn tại | Runtime dùng đúng flow |
-| **DISCOVERED** | Resource/field/sink được scanner/catalog thấy | Content và recipients đều xác minh |
-| **OBSERVED** | Telemetry/log metadata quan sát traffic/job | Mọi paths dormant đều được quan sát |
-| **CLASSIFIED** | Category/effective label có validation | Purpose/access tự hợp lệ |
-| **OWNER_VERIFIED** | Owner xác nhận source, task, recipients | Data đã được tối thiểu hóa ở egress |
-| **RECONCILED_CURRENT** | Declared + discovered + observed + tests/owner match | Mọi external copy xóa được |
-| **OUT_OF_SCOPE_APPROVED** | Có quyết định loại trừ kèm reason/owner/expiry | Mọi dữ liệu ngoài scope đều không rủi ro |
-| **PENDING_REVIEW** | Có asset/edge nhưng chưa đủ evidence | Đã đạt production gate |
-| **UNKNOWN** | Không biết nội dung, nguồn, recipient, version hoặc bị mất sensor | Không tồn tại/không nhạy cảm |
-| **FAILED_VERIFICATION** | Đã xác minh mismatch/leak/false contract | Hệ thống có thể tiếp tục mà không xét severity |
+| **DECLARED** | Architecture/IaC/owner states the flow exists | Runtime uses that exact flow |
+| **DISCOVERED** | Resource/field/sink seen by scanner/catalog | Content and recipients are verified |
+| **OBSERVED** | Telemetry/log metadata observed traffic/jobs | All dormant paths were observed |
+| **CLASSIFIED** | Category/effective label validated | Purpose/access is automatically valid |
+| **OWNER_VERIFIED** | Owner confirmed source, task, recipients | Data is minimized at egress |
+| **RECONCILED_CURRENT** | Declared + discovered + observed + tests/owner match | Every external copy can be deleted |
+| **OUT_OF_SCOPE_APPROVED** | Exclusion decision with reason/owner/expiry | Out-of-scope data carries zero risk |
+| **PENDING_REVIEW** | Asset/edge exists without sufficient evidence | Passed production gate |
+| **UNKNOWN** | Content, source, recipient, version unknown or sensor lost | Non-existent/non-sensitive |
+| **FAILED_VERIFICATION** | Confirmed mismatch/leak/false contract | System can proceed without severity review |
 
-Một evidence state có thể đi kèm **dimensions**: existence verified nhưng content classification unknown; owner verified nhưng runtime recipient unobserved. Không ép mọi kiểm chứng thành duy nhất status “DONE”.
+An evidence state may carry **dimensions**: existence verified while content classification is unknown; owner verified while runtime recipient is unobserved. Do not force every verification into a single “DONE” status.
 
-### 13.1. Definition of done không chỉ là bảng status
+### 13.1. Definition of done is more than a status table
 
-Một production map đạt cần **governed source-of-truth, graph IDs, owner, critical-flow verification, category+purpose+recipient, lifecycle handling, change process và visible residual gaps**. State RECONCILED_CURRENT phải được **ràng buộc scope, thời điểm và phương pháp đo**, không phải nhãn vĩnh viễn.
+A passing production map requires **governed source-of-truth, graph IDs, owner, critical-flow verification, category+purpose+recipient, lifecycle handling, change process, and visible residual gaps**. State RECONCILED_CURRENT must be **bound to scope, point in time, and measurement method**, not treated as a permanent label.
 
-### 13.2. Case không thể tự kiểm chứng qua API
+### 13.2. Cases unverifiable via API
 
-Một vendor chỉ cung cấp **contract attestation**, không liệt kê backups. Map ghi **vendor-import/recipient known, retention asserted/attested, copies not independently enumerated**, giữ unknown residuals. Không đưa vendor flow vào “no copies” vì thiếu quyền.
+A vendor only provides **contract attestation**, without enumerating backups. The map records **vendor-import/recipient known, retention asserted/attested, copies not independently enumerated**, keeping unknown residuals. Never mark a vendor flow as “no copies” due to lack of visibility.
 
-### 13.3. Evidence độ mạnh khác nhau
+### 13.3. Evidence varies in strength
 
-Một owner nói “chắc không gửi PII” có độ tin cậy khác **captured safe synthetic test egress** hoặc schema-level allowlist. Risk-based acceptance có thể dùng nhiều evidence tiers, nhưng phải **công khai tiêu chí và blind spots**.
+An owner saying “probably doesn't send PII” differs in reliability from **captured safe synthetic test egress** or schema-level allowlists. Risk-based acceptance may use multiple evidence tiers, but must **publish criteria and blind spots**.
 
-## 14. Kiểm kê từ nhiều nguồn để giảm blind spots
+## 14. Multi-source inventorying to reduce blind spots
 
-Data map chỉ tốt bằng khả năng khám phá các nodes và edges. Nếu chỉ import schema từ một DB, toàn bộ SaaS, Kafka, AI và browser SDK có thể vắng.
+A data map is only as good as its ability to discover nodes and edges. Importing schemas solely from one DB leaves out SaaS, Kafka, AI, and browser SDKs.
 
-| Evidence source | Khả năng tìm thấy | Giới hạn điển hình |
+| Evidence source | Discovers | Typical limitations |
 | --- | --- | --- |
-| CMDB/IaC/cloud inventory | Accounts, services, buckets, databases, networks | Thiếu contents và shadow vendor |
-| Source code/schema registry | API DTO, events, SQL models, topic schemas | Không thấy mọi runtime overrides |
-| DB metadata/catalog | Tables, columns, types, owners | JSON/free-text sensitive content khó phân loại |
-| Object inventory | Files, versions, region, ACLs | Nội dung encrypted/unsupported |
+| CMDB/IaC/cloud inventory | Accounts, services, buckets, databases, networks | Misses contents and shadow vendors |
+| Source code/schema registry | API DTOs, events, SQL models, topic schemas | Misses some runtime overrides |
+| DB metadata/catalog | Tables, columns, types, owners | JSON/free-text sensitive content hard to classify |
+| Object inventory | Files, versions, regions, ACLs | Encrypted/unsupported content |
 | DLP discovery | Sensitive candidates/classes | False positives/false negatives, scan scope |
-| Application tracing | Observed runtime calls | Sampling, missing SDK/internal background tasks |
-| Broker metadata | Topics, producers, consumer groups | Payload/headers có thể không quan sát được |
-| ETL/lineage metadata | Sources, transforms, targets, lineage | Manual CSV và ad-hoc exports |
-| Vendor contracts/admin | SaaS tenants, processors, settings | Không hoàn toàn chứng minh actual copies |
-| Log config/SIEM inventory | Telemetry sinks và settings | Raw pre-collector paths có thể bị bỏ sót |
-| IAM/cloud audit | Actors/actions/egress | Không tự giải thích purpose |
-| CI/Dev asset discovery | Fixtures, artifacts, runner stores | Laptop cá nhân hoặc unapproved cloud khó thấy |
-| Human process review | Manual exports, incident evidence | Phụ thuộc chất lượng owner interview |
+| Application tracing | Observed runtime calls | Sampling, missing SDKs/internal background tasks |
+| Broker metadata | Topics, producers, consumer groups | Payloads/headers may be unobservable |
+| ETL/lineage metadata | Sources, transforms, targets, lineage | Manual CSVs and ad-hoc exports |
+| Vendor contracts/admin | SaaS tenants, processors, settings | Does not fully prove actual copies |
+| Log config/SIEM inventory | Telemetry sinks and settings | Raw pre-collector paths can be missed |
+| IAM/cloud audit | Actors/actions/egress | Does not explain purpose on its own |
+| CI/Dev asset discovery | Fixtures, artifacts, runner stores | Personal laptops or unapproved clouds hard to see |
+| Human process review | Manual exports, incident evidence | Depends on owner interview quality |
 
-### 14.1. Independent discovery thay vì map từ một góc nhìn
+### 14.1. Independent discovery rather than a single viewpoint
 
-Dùng **top-down** (business purpose → process → data flow) và **bottom-up** (resources/observed traffic → source/recipient graph) đối chiếu. Mismatch là điều hữu ích cần xử lý, không chỉ là lỗi báo cáo.
+Use **top-down** (business purpose → process → data flow) and **bottom-up** (resources/observed traffic → source/recipient graph) reconciliation. Mismatches are useful findings to address, not merely reporting errors.
 
 ### 14.2. Unknown permissions
 
-Nếu connector mất quyền đọc một bucket, đừng coi kết quả scan 0 như “0 sensitive data”. Ghi **asset exists, scan status FAILED/INACCESSIBLE, content UNKNOWN**, giữ trong denominator phù hợp và ưu tiên triage theo sensitivity/risk.
+If a connector loses read permission on a bucket, do not treat a 0-finding scan as “0 sensitive data”. Record **asset exists, scan status FAILED/INACCESSIBLE, content UNKNOWN**, keep it in the appropriate denominator, and prioritize triage by sensitivity/risk.
 
-### 14.3. Không quét không có thẩm quyền
+### 14.3. No unauthorized scanning
 
-Data discovery không là giấy phép tự ý duyệt **nhân sự, máy cá nhân, thư riêng hoặc SaaS tài khoản khác**. Chỉ kiểm assets theo approved authority, RBAC và employee/privacy boundaries; unsupported sources cần risk owner review hoặc alternative attestation.
+Data discovery is not a license to arbitrarily browse **HR folders, personal machines, private mail, or other SaaS accounts**. Inspect only assets under approved authority, RBAC, and employee/privacy boundaries; unsupported sources require risk owner review or alternative attestation.
 
-### 14.4. New-to-estate khác new-to-catalog
+### 14.4. New-to-estate vs new-to-catalog
 
-Một bucket chỉ vừa được scanner onboarding có thể tồn tại nhiều năm. Khi map thêm, ghi **first_discovered_at, source_creation/known-age, reason_for_visibility_change**, không kết luận công ty “mới tạo dữ liệu nhạy”.
+A bucket newly onboarded to a scanner may have existed for years. When adding it to the map, record **first_discovered_at, source_creation/known-age, reason_for_visibility_change**—do not conclude the company “just created sensitive data”.
 
-## 15. Completeness: bao phủ phải có mẫu số rõ
+## 15. Completeness: coverage must have an explicit denominator
 
-“Đã map 95%” vô nghĩa nếu không biết đếm **hệ thống, flow, field, recipient hay bản sao**. Một data map nên công bố nhiều loại coverage với đơn vị riêng.
+“95% mapped” is meaningless without knowing whether you count **systems, flows, fields, recipients, or copies**. A data map should publish multiple coverage metrics with distinct units.
 
-### 15.1. Population gợi ý
+### 15.1. Suggested populations
 
-- **E**: Tất cả **eligible data-flow edges** đã được inventory trong scope snapshot.
-- **V**: Số edges trong E **current reconciled** với owner, categories, purpose, recipient và required evidence.
-- **U**: Edges trong E chưa đủ thông tin hoặc unobserved.
-- **F**: Edges known mismatched/unsafe (ví dụ unapproved recipient hoặc raw field vượt contract).
-- **A**: Edges có approved exception/out-of-scope treatment riêng; chúng phải được mô tả, không âm thầm xóa khỏi snapshot.
-- **C**: Tổng copies inventory, **D**: copies có owner + retention/hold + verified disposition plan/current state.
+- **E**: All **eligible data-flow edges** inventoried in the scope snapshot.
+- **V**: Number of edges in E that are **current reconciled** with owner, categories, purpose, recipient, and required evidence.
+- **U**: Edges in E with insufficient information or unobserved.
+- **F**: Edges known mismatched/unsafe (e.g., unapproved recipient or raw field exceeding contract).
+- **A**: Edges with approved exceptions/out-of-scope treatments; they must be described, not silently removed from the snapshot.
+- **C**: Total inventoried copies, **D**: copies with owner + retention/hold + verified disposition plan/current state.
 
-**Edge verification coverage** trên eligible E:
+**Edge verification coverage** over eligible E:
 
 \[
 \operatorname{VerifiedEdgeCoverage}=\frac{V}{E}\times100\%.
@@ -437,78 +437,78 @@ Một bucket chỉ vừa được scanner onboarding có thể tồn tại nhi�
 \operatorname{CopyGovernanceCoverage}=\frac{D}{C}\times100\%.
 \]
 
-Nếu E hoặc C bằng 0, kết quả tương ứng **N/A**, cần kiểm inventory thật sự trống hay discovery thất bại. Không dùng 0/0 = 100%.
+If E or C equals 0, the corresponding result is **N/A**; check whether the inventory is genuinely empty or discovery failed. Never use 0/0 = 100%.
 
-### 15.2. Phân tầng thay vì một tỷ lệ chung
+### 15.2. Stratify instead of one overall rate
 
-Báo coverage theo **critical transaction flow, sensitive category, environment, region/tenant, external recipient, source team**. Một tỷ lệ 99% có thể che một **raw KYC export** chưa map: critical gap đó cần được hiện riêng.
+Report coverage by **critical transaction flow, sensitive category, environment, region/tenant, external recipient, source team**. A 99% rate can hide an unmapped **raw KYC export**: that critical gap must be surfaced separately.
 
-### 15.3. Không dùng numerator từ declared alone
+### 15.3. Do not build the numerator from declared alone
 
-Một edge được vẽ nhưng chưa check actual SDK payload không được tính V nếu tiêu chí yêu cầu runtime validation. **DECLARED và VERIFIED** là trạng thái khác.
+A drawn edge whose actual SDK payload has not been checked must not count toward V if criteria require runtime validation. **DECLARED and VERIFIED** are distinct states.
 
-### 15.4. Invisible estate không nằm trong E, cần chỉ số riêng
+### 15.4. Invisible estate is outside E and needs separate metrics
 
-E là **known in-scope edges**, không chứng minh mọi shadow integrations đã được tìm. Đặt cùng **discovery surface coverage, unowned source count, unsupported formats, scanner health và evidence freshness**.
+E represents **known in-scope edges**, not proof all shadow integrations have been found. Pair it with **discovery surface coverage, unowned source count, unsupported formats, scanner health, and evidence freshness**.
 
-### 15.5. Freeze snapshot để so sánh theo kỳ
+### 15.5. Freeze snapshots for period-over-period comparisons
 
-Khi mở thêm AI provider hoặc cloud account, mẫu số tăng có thể làm tỷ lệ giảm dù map cũ không suy giảm. Báo **same-cohort coverage** và **newly onboarded edges** cùng scope/version change note.
+When adding a new AI provider or cloud account, an increasing denominator may lower the percentage even if the older map did not degrade. Report **same-cohort coverage** and **newly onboarded edges** alongside scope/version change notes.
 
-## 16. Freshness: data map có thể đúng hôm qua và sai hôm nay
+## 16. Freshness: a data map can be right yesterday and wrong today
 
-Một sơ đồ có owner đầy đủ nhưng **field/SDK/connector đã thay đổi** không đủ làm gate production cho release hiện tại.
+A diagram with complete owners but **changed fields/SDKs/connectors** is insufficient as a production gate for the current release.
 
-### 16.1. Những thay đổi phải invalidate/review map
+### 16.1. Changes that must invalidate/trigger map review
 
-- API/GraphQL/gRPC **new field/route/error serializer**.
-- Event schema mới, Kafka **header/key/DLQ topic** mới.
-- New **SDK, analytics autocapture, crash reporting hoặc browser session replay**.
-- New data warehouse/BI export, search index, cache replication.
-- AI **tool, model/provider route, RAG corpus, vector index, fallback**.
-- SaaS processor, subprocessor, region, tenant/account thay đổi.
-- Database schema, CDC projection, snapshot/backup policy đổi.
-- Data sensitivity label, owner/purpose/retention/legal hold/rights rule đổi.
-- Restore/migration/rollback tạo temporary copies.
-- Access grant/vendor support permissions hoặc incident/sensor failure đổi.
+- API/GraphQL/gRPC **new fields/routes/error serializers**.
+- New event schemas, new Kafka **headers/keys/DLQ topics**.
+- New **SDKs, analytics autocapture, crash reporting, or browser session replay**.
+- New data warehouse/BI exports, search indexes, cache replication.
+- AI **tools, model/provider routes, RAG corpora, vector indexes, fallbacks**.
+- Changes to SaaS processors, subprocessors, regions, tenants/accounts.
+- Changes to database schemas, CDC projections, snapshot/backup policies.
+- Changes to data sensitivity labels, owners/purposes/retention/legal holds/rights rules.
+- Restores/migrations/rollbacks creating temporary copies.
+- Changes in access grants/vendor support permissions or incident/sensor failures.
 
-### 16.2. Freshness là per-edge/per-asset, không chỉ date của wiki
+### 16.2. Freshness is per-edge/per-asset, not just wiki date
 
-Một map được sửa hôm nay nhưng chưa kiểm lại scanner output có thể chỉ là **new last_modified timestamp**, không phải freshness. Ghi **last_observed, last_validated, evidence version, deployed build/source schema, sensor success và next review trigger**.
+A map edited today without re-checking scanner output may merely have a **new last_modified timestamp**, not freshness. Record **last_observed, last_validated, evidence version, deployed build/source schema, sensor success, and next review trigger**.
 
-### 16.3. Dormant paths cần tests
+### 16.3. Dormant paths need tests
 
-Một batch job chạy theo quý hoặc failover route lâu không phát traffic có thể vắng trong runtime traces. Dùng **declared job schedule, IaC, integration/synthetic tests** và label **NOT_RECENTLY_OBSERVED** thay coi edge đã mất.
+A quarterly batch job or failover route with long periods of no traffic may be absent from runtime traces. Use **declared job schedules, IaC, integration/synthetic tests** and label **NOT_RECENTLY_OBSERVED** instead of assuming the edge vanished.
 
-### 16.4. Owner rotation không được làm map mất trách nhiệm
+### 16.4. Owner rotations must not break accountability
 
-Nếu team reorganize, owner ref cần được cập nhật và approved. **Unowned critical sink** là blocker/risk escalation, không chỉ lỗi điền thông tin.
+If a team reorganizes, owner refs must be updated and approved. An **unowned critical sink** is a blocker/risk escalation, not just a missing form field.
 
-## 17. Schema drift, dynamic payload và định dạng khó kiểm
+## 17. Schema drift, dynamic payloads, and hard-to-inspect formats
 
-Một map ở mức table/field dễ bỏ sót nội dung trong **JSON, XML, protobuf, Avro unknown fields, free-text, attachments, media, logs và AI prompts**.
+A table/field-level map easily misses content inside **JSON, XML, protobuf, Avro unknown fields, free-text, attachments, media, logs, and AI prompts**.
 
 ### 17.1. Nested fields
 
-Một DTO \`CustomerView\` chỉ có ten keys nhưng \`extraProperties\` có thể nhận **governmentId, coordinates, token**. Contract tests phải kiểm **nested JSON paths, arrays, alias/GraphQL fragments và unknown-property behavior**.
+A `CustomerView` DTO may have ten keys while `extraProperties` receives **governmentId, coordinates, tokens**. Contract tests must inspect **nested JSON paths, arrays, GraphQL aliases/fragments, and unknown-property behavior**.
 
-### 17.2. Media và document layers
+### 17.2. Media and document layers
 
-PDF có hidden text, Excel có hidden sheets, image có EXIF/thumbnail, ZIP có nested files, video/audio có transcript. Map phải ghi **inspection method/depth**, ví dụ METADATA_ONLY, CONTENT_SAMPLED, FULL_SUPPORTED_SCAN, RESTRICTED_REVIEW; không gọi metadata scan là full-content.
+PDFs have hidden text, Excel files have hidden sheets, images have EXIF/thumbnails, ZIPs have nested files, video/audio have transcripts. The map must record **inspection method/depth**, e.g., METADATA_ONLY, CONTENT_SAMPLED, FULL_SUPPORTED_SCAN, RESTRICTED_REVIEW; do not call a metadata scan full-content.
 
 ### 17.3. Secrets/credentials
 
-Live secret trong logs hoặc CI có thể là dữ liệu rất ngắn nhưng severity cao. Data map phải tìm cả **secret classes và secret-store ownership**, không chỉ đếm PII volume. Khi phát hiện credential exposure, xét **revoke/rotate/incident response** chứ không chỉ thêm label.
+A live secret in logs or CI can be very short data yet carry high severity. The data map must locate **secret classes and secret-store ownership**, not just count PII volume. When credential exposure is found, consider **revoke/rotate/incident response** rather than merely adding a label.
 
-### 17.4. Unknown do encryption khác clean
+### 17.4. Unknown due to encryption differs from clean
 
-Một encrypted ZIP không inspect được vẫn có asset metadata, owner/recipients và copy lineage. Đánh **UNKNOWN_CONTENT**; có thể restrict và yêu cầu xử lý ở trusted boundary, không giải mã tràn lan.
+An encrypted ZIP that cannot be inspected still has asset metadata, owners/recipients, and copy lineage. Mark **UNKNOWN_CONTENT**; restrict and require processing at a trusted boundary rather than decrypting indiscriminately.
 
-## 18. Minimum viable data map: template có thể sử dụng được
+## 18. Minimum viable data map: a usable template
 
-Một data map thực dụng có thể bắt đầu bằng **asset registry + flow registry + copy registry + evidence ledger**, thay vì một sơ đồ PNG không query được.
+A pragmatic data map can start with an **asset registry + flow registry + copy registry + evidence ledger**, rather than an unqueryable PNG diagram.
 
-### 18.1. Asset registry minh họa
+### 18.1. Illustrative asset registry
 
 | asset_safe_ref | type | owner | category | environment | region/tenant | retention_ref |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -521,7 +521,7 @@ Một data map thực dụng có thể bắt đầu bằng **asset registry + fl
 | backup-customer-01 | DR copy group | db-ops | raw mixed restricted | DR | approved-region/b | backup-schedule |
 | ci-fixtures | synthetic test dataset | dev-platform | synthetic verified | test | test-tenant | ci-schedule |
 
-### 18.2. Flow registry minh họa
+### 18.2. Illustrative flow registry
 
 | flow_safe_ref | source → recipient | Data scope | Purpose | Control/evidence |
 | --- | --- | --- | --- | --- |
@@ -532,7 +532,7 @@ Một data map thực dụng có thể bắt đầu bằng **asset registry + fl
 | flow-05 | DB → AI tool | Status-only | Answer scoped query | Tool egress test |
 | flow-06 | DB → backup | Restricted raw snapshot | DR recovery | Backup manifest/restore rights test |
 
-### 18.3. Copy registry minh họa
+### 18.3. Illustrative copy registry
 
 | copy_safe_ref | parent | store | copy type | disposition/current state |
 | --- | --- | --- | --- | --- |
@@ -542,159 +542,159 @@ Một data map thực dụng có thể bắt đầu bằng **asset registry + fl
 | copy-ci-run-117 | ci-fixtures | runner artifact | synthetic test output | verified synthetic |
 | copy-dlq-queue-09 | msg-order-status | DLQ | failed messages | owner review/TTL |
 
-### 18.4. Không nhét raw content vào metadata
+### 18.4. Do not stuff raw content into metadata
 
-Registry fields nên là **safe IDs/codes và policy refs**. Một reviewer cần mở hồ sơ gốc để xác minh classification thì dùng **authorized restricted source workflow**, không đưa full scanned ID card vào flow table.
+Registry fields should be **safe IDs/codes and policy refs**. A reviewer needing to open an original record to verify classification uses an **authorized restricted source workflow**, never placing a full scanned ID card into the flow table.
 
-## 19. Checklist cho đường thu thập và quyền dữ liệu
+## 19. Checklist for collection paths and data permissions
 
-Đầu vào là nơi ngăn data minimization failures từ sớm. Một data map đầy đủ không chỉ có “form” node, mà phải có **fields received at network/API boundary**.
+Ingress is where data minimization failures are prevented early. A complete data map has not just a “form” node, but **fields received at the network/API boundary**.
 
 ### 19.1. Ingress checks
 
-- [ ] Mỗi form/API/SDK/batch import có owner và approved purpose.
-- [ ] Chỉ có fields cần thiết được yêu cầu/nhận; progressive collection khi task phát sinh.
-- [ ] Backend dùng **typed request DTO** và không tự map toàn entity.
-- [ ] Unknown/extra fields xử lý theo contract, không mặc định persist/log.
-- [ ] Actor/tenant/action/record authorization được server xác minh.
-- [ ] SDK autocapture, location/mic/camera, session replay có kiểm thực tế.
-- [ ] Raw secrets/credentials không bị thu vào support form hoặc logger.
-- [ ] Free-text/attachments có guidance/inspection/retention phù hợp.
-- [ ] Collection notice/choice/authority có workflow theo quy tắc áp dụng.
-- [ ] Có test actual serialized ingress/egress với synthetic fixtures.
+- [ ] Every form/API/SDK/batch import has an owner and approved purpose.
+- [ ] Only necessary fields are requested/received; progressive collection when tasks arise.
+- [ ] Backend uses **typed request DTOs** and does not auto-bind whole entities.
+- [ ] Unknown/extra fields are handled per contract, not persisted/logged by default.
+- [ ] Actor/tenant/action/record authorization is server-verified.
+- [ ] SDK autocapture, location/mic/camera, session replay are actually inspected.
+- [ ] Raw secrets/credentials are not collected into support forms or loggers.
+- [ ] Free-text/attachments have appropriate guidance/inspection/retention.
+- [ ] Collection notice/choice/authority workflows match applicable rules.
+- [ ] Actual serialized ingress/egress tests exist using synthetic fixtures.
 
-### 19.2. Không đồng nhất "optional" với "không thu"
+### 19.2. Do not equate “optional” with “not collected”
 
-Một HTML input optional vẫn có thể được SDK autocapture hoặc gửi qua hidden fields. Map phải ghi **observed payload properties và background collection**, không chỉ required frontend controls.
+An optional HTML input can still be captured by SDK autocapture or sent via hidden fields. The map must record **observed payload properties and background collection**, not just required frontend controls.
 
 ### 19.3. Cross-tenant, third-party content
 
-Một người upload file có ảnh ID của người khác không tự cấp quyền sử dụng thông tin đó cho mọi mục đích. Map cần phân loại **subject scope và third-party/unstructured data handling**, không chỉ owner của user account.
+Someone uploading a file containing another person's ID photo does not automatically grant permission to use that information for all purposes. The map needs to classify **subject scope and third-party/unstructured data handling**, not only the user account owner.
 
-## 20. Checklist cho xử lý nội bộ và chia sẻ
+## 20. Checklist for internal processing and sharing
 
 ### 20.1. Processing checks
 
-- [ ] Mỗi service job/ETL/CDC tool có approved task/purpose.
-- [ ] Query/project dữ liệu tối thiểu, không dùng SELECT * vì tiện.
-- [ ] Derived fields/AI features giữ source lineage/category.
-- [ ] No unknown nested properties copied to generic extra_json.
-- [ ] Event producer dùng **minimal event schema** thay full entity.
-- [ ] Kafka headers/keys/DLQ/retry có copy mapping/retention.
-- [ ] Logs/traces/crash/metrics labels được liệt kê như sinks.
-- [ ] Internal access profiles và raw reveals có authorization/expiry.
-- [ ] Search/warehouse/cache derivatives có lifecycle + tenant controls.
-- [ ] Data owner duyệt **field use for each recipient**, không chỉ source collection.
+- [ ] Every service job/ETL/CDC tool has an approved task/purpose.
+- [ ] Queries/projections select minimum data, avoiding SELECT * for convenience.
+- [ ] Derived fields/AI features preserve source lineage/category.
+- [ ] No unknown nested properties copied into generic extra_json.
+- [ ] Event producers use **minimal event schemas** instead of full entities.
+- [ ] Kafka headers/keys/DLQs/retries have copy mapping/retention.
+- [ ] Logs/traces/crashes/metrics labels are listed as sinks.
+- [ ] Internal access profiles and raw reveals have authorization/expiry.
+- [ ] Search/warehouse/cache derivatives have lifecycle + tenant controls.
+- [ ] Data owner approves **field use for each recipient**, not only source collection.
 
 ### 20.2. External transfer checks
 
-- [ ] Exact vendor/processor, tenant/account, region, subprocessors có ghi.
-- [ ] Field export contracts/recipient purposes và authorities được approved.
-- [ ] Cloud storage/AI features/provider fallback được kiểm vùng đích.
-- [ ] Vendor import file, rejected rows, support exports có copy registry.
-- [ ] Onward retention/deletion requests và attestations có evidence levels.
-- [ ] No raw production data to personal AI, email, cloud drive for debugging.
-- [ ] Source boundary validation bảo đảm không gửi dữ liệu thừa dù sink hiển thị đã masked.
+- [ ] Exact vendor/processor, tenant/account, region, subprocessors recorded.
+- [ ] Field export contracts/recipient purposes and authorities approved.
+- [ ] Cloud storage/AI features/provider fallbacks checked for target region.
+- [ ] Vendor import files, rejected rows, support exports have copy registry entries.
+- [ ] Onward retention/deletion requests and attestations have evidence levels.
+- [ ] No raw production data sent to personal AI, email, or cloud drives for debugging.
+- [ ] Source boundary validation ensures no excess data is sent even if the sink appears masked.
 
-### 20.3. Không xem IAM cho phép đọc là purpose approval
+### 20.3. Do not treat IAM read permission as purpose approval
 
-Một service identity có quyền SELECT một table là khả năng kỹ thuật, không chứng minh mọi field từ table cần chuyển tới model hoặc CRM. Map nối **business purpose và necessity review** vào edge.
+A service identity having SELECT permission on a table is a technical capability, not proof every field from that table may be forwarded to a model or CRM. The map binds **business purpose and necessity review** onto the edge.
 
-## 21. Checklist cho retention, xóa và khôi phục
+## 21. Checklist for retention, deletion, and recovery
 
-Một data map có ích khi trả lời được câu hỏi thực tế: **“Nếu chủ thể yêu cầu xóa hợp lệ hoặc bản ghi hết thời gian giữ, cần kiểm ở đâu?”**
+A data map is useful when it answers the practical question: **“If a subject submits a valid deletion request or records reach retention expiry, where must we check?”**
 
 ### 21.1. Lifecycle checks
 
-- [ ] Mỗi record/copy class có retention rule/owner.
-- [ ] Original business anchor được giữ khi migrate/reindex.
-- [ ] Legal hold có scope/authority, review, release và access riêng.
-- [ ] Correction/restriction/erasure rights có propagation edges.
-- [ ] Source/replicas/cache/search/queues/vector/exports được map.
-- [ ] Snapshot/backup/DR có version/key/region/restore-time checks.
-- [ ] Deletion evidence theo store/version, không chỉ API ACK.
-- [ ] Vendor external copies có trạng thái requested/attested/verified/unknown.
-- [ ] Restore/rollback/replay áp current authorization và deletion ledger trước serving.
-- [ ] Unowned/unscannable copies được xem xét, không tự coi disposed.
+- [ ] Every record/copy class has a retention rule/owner.
+- [ ] Original business anchor is preserved during migrations/reindexing.
+- [ ] Legal holds have separate scope/authority, review, release, and access.
+- [ ] Correction/restriction/erasure rights have propagation edges.
+- [ ] Sources/replicas/caches/search/queues/vectors/exports are mapped.
+- [ ] Snapshots/backups/DR have version/key/region/restore-time checks.
+- [ ] Deletion evidence is per store/version, not merely an API ACK.
+- [ ] External vendor copies track requested/attested/verified/unknown states.
+- [ ] Restore/rollback/replay enforces current authorization and deletion ledger before serving.
+- [ ] Unowned/unscannable copies are reviewed, never assumed disposed.
 
-### 21.2. Legal hold không mở quyền dùng lại
+### 21.2. Legal holds do not reopen reuse permissions
 
-Một invoice được giữ cho dispute không tự được dùng vào marketing/AI analytics. Bản đồ nên mô tả **restricted preservation** và access case-specific, không dùng hold như universal bypass của retention.
+An invoice held for a dispute may not be used for marketing/AI analytics. The map should describe **restricted preservation** and case-specific access, avoiding holds as a universal retention bypass.
 
-### 21.3. Deletion không đồng nghĩa purge ngay
+### 21.3. Deletion does not mean immediate purge
 
-Một bản ghi có valid hold hoặc preservation obligation có thể chưa thể xóa; quyết định phải theo **Records/Legal/Privacy and Data Owner**. Map cho phép thấy bản nào **preserved authorized** thay vì giả “DONE”.
+A record under a valid hold or preservation obligation might not yet be deletable; decisions must follow **Records/Legal/Privacy and Data Owner**. The map exposes which copies are **preserved authorized** instead of faking “DONE”.
 
-## 22. RACI và owner của data map
+## 22. RACI and owners of the data map
 
-Nếu không có ownership, một data map sẽ cũ ngay sau release. Mỗi edge/copy quan trọng cần **accountable owner** và vòng review.
+Without ownership, a data map goes stale right after release. Each critical edge/copy needs an **accountable owner** and review cycle.
 
-| Vai trò | Phần chịu trách nhiệm |
+| Role | Area of responsibility |
 | --- | --- |
 | Product/Business Owner | Purpose, field necessity, legitimate workflows |
 | Data Owner | Category/effective label, approved recipients, retention implications |
-| Data Steward | Inventory canonical IDs, mappings, lineage quality |
+| Data Steward | Canonical IDs, mappings, lineage quality |
 | Source Service Owner | Ingress/egress routes, DTOs, actual deployed configs |
 | Data/ETL Owner | Transform/warehouse/export provenance, scheduled jobs |
-| Platform/SRE | IaC/cloud accounts, logs, broker, scanner freshness/health |
+| Platform/SRE | IaC/cloud accounts, logs, brokers, scanner freshness/health |
 | Security/IAM | Actor access, secrets, DLP findings, high-risk exposures |
-| Privacy/Legal/Records | Rights, consent/authority conditions, hold/retention |
+| Privacy/Legal/Records | Rights, consent/authority conditions, holds/retention |
 | AI Owner | RAG/tool/prompt/provider routes and derived copies |
-| Vendor Management | External tenant/contract, processor/subprocessor evidence |
-| QA/Independent Reviewer | Negative/positive tests, reconciliation and scoped proofs |
+| Vendor Management | External tenant/contracts, processor/subprocessor evidence |
+| QA/Independent Reviewer | Negative/positive tests, reconciliation, and scoped proofs |
 | Incident Response | Exposure scope/copy response, credentials, notification assessment |
 | Release Manager | Critical gates, accepted residual risks, go/no-go decision |
 
-### 22.1. Mỗi câu hỏi production phải có người trả lời được
+### 22.1. Every production question must have someone who can answer it
 
-“AI provider nào thấy field X?” — AI owner/platform. “DLQ còn bản sao gì?” — integration owner. “Retention của identity scan?” — Data/Records. “Can this role reveal phone?” — Security/Product. Không có owner cụ thể là **gap**, không chấp nhận “team công ty” chung chung.
+“Which AI provider sees field X?” — AI owner/platform. “What copies remain in DLQ?” — integration owner. “Retention of identity scans?” — Data/Records. “Can this role reveal phone?” — Security/Product. Having no specific owner is a **gap**; a generic “company team” is unacceptable.
 
-### 22.2. Exceptions phải có approval và expiry
+### 22.2. Exceptions must have approval and expiry
 
-Một data path tạm cho incident/debug có thể cần raw scoped access, nhưng phải có **case, actor, purpose, exact sink, timebox, approval, cleanup/readback**. Không giữ general-purpose debug pipeline vĩnh viễn.
+A temporary data path for incident/debugging may need scoped raw access, but must have **case, actor, purpose, exact sink, timebox, approval, cleanup/readback**. Never leave a general-purpose debug pipeline running permanently.
 
-### 22.3. Governance cho metadata store
+### 22.3. Governance for the metadata store
 
-Data map chính nó có thể tiết lộ **mối quan hệ hệ thống, sensitive asset names và processor identities**. Cần RBAC, retention, audit và safe refs; không đưa credentials, personal emails hoặc raw document samples vào map.
+The data map itself can reveal **system relationships, sensitive asset names, and processor identities**. It requires RBAC, retention, auditing, and safe refs; do not store credentials, personal emails, or raw document samples inside the map.
 
-## 23. Production go/no-go: phân loại blockers và exceptions
+## 23. Production go/no-go: classifying blockers and exceptions
 
-Gate tốt phải cho phép ra quyết định theo rủi ro, nhưng không mở đường **chấp nhận bừa các luồng nhạy cảm chưa rõ**.
+A good gate enables risk-based decisions without opening a path to **recklessly accepting unclear sensitive flows**.
 
-### 23.1. Hard blockers minh họa
+### 23.1. Illustrative hard blockers
 
-- Có **sensitive data egress tới recipient unapproved**, hoặc live secrets bị log.
-- **Unknown owner/unknown purpose** cho high-risk critical flow mà vẫn cho production transfer.
-- Mismatch khiến **cross-tenant data exposure** hoặc unauthorized raw access.
-- Không biết xử lý **valid deletion/restriction/hold** trên một critical source-to-copy path.
-- Missing critical flow inventory: AI tool, external SaaS import hoặc broker path có raw payload.
-- Không có evidence rằng actual deployed **source/recipient boundary** bảo vệ đúng.
-- Retention/restore path có khả năng **resurrect deleted subject** và chưa có control.
-- Scanner bị lỗi nhưng dashboard báo “100% clean” khiến decision sai.
+- Confirmed **sensitive data egress to an unapproved recipient**, or live secrets logged.
+- **Unknown owner/unknown purpose** for an active high-risk critical flow transferred in production.
+- Mismatch causing **cross-tenant data exposure** or unauthorized raw access.
+- Inability to handle **valid deletion/restriction/hold** on a critical source-to-copy path.
+- Missing critical flow inventory: AI tool, external SaaS import, or broker path carrying raw payloads.
+- Missing evidence that the actual deployed **source/recipient boundary** enforces protections properly.
+- Retention/restore path capable of **resurrecting a deleted subject** without controls.
+- Broken scanner while dashboard reports “100% clean”, distorting decisions.
 
-### 23.2. Có thể chấp nhận có điều kiện khi được phê duyệt
+### 23.2. Conditionally acceptable when approved
 
-Một low-risk, non-critical path có **metadata-only coverage, known unsupported content, restricted access, owner, remediation date và risk acceptance** có thể được đánh giá riêng theo governance. Không tự gán mức chấp nhận chung cho mọi tổ chức; sensitive legal obligations phải xem tình huống cụ thể.
+A low-risk, non-critical path with **metadata-only coverage, known unsupported content, restricted access, owner, remediation date, and risk acceptance** may be evaluated separately under governance. Do not prescribe a universal acceptance threshold across organizations; sensitive legal obligations require case-specific evaluation.
 
 ### 23.3. Gate decision record
 
-Ghi **release ref, scope snapshot/version, critical flow test refs, outstanding UNKNOWN/F, data owners, Security/Privacy sign-off, approvals/exceptions, risk rationale, expiry, next scan plan, rollback response**. Không chỉ tick checkbox “map available”.
+Record **release ref, scope snapshot/version, critical flow test refs, outstanding UNKNOWN/F, data owners, Security/Privacy sign-off, approvals/exceptions, risk rationale, expiry, next scan plan, rollback response**. Never just check a box saying “map available”.
 
-### 23.4. Điều kiện “GO” phải đo được
+### 23.4. Measurable “GO” conditions
 
-Ví dụ GO khi **all critical category→recipient edges có current owner-approved purpose and verified data contract**, không còn confirmed unapproved raw transfer, quyền/lifecycle critical paths pass; các gaps còn lại có scope và approved mitigation. Một GO có nghĩa **đã đáp ứng điều kiện đã phê duyệt trong scope**, không là chứng nhận hết rủi ro.
+For instance, GO when **all critical category→recipient edges have current owner-approved purposes and verified data contracts**, zero confirmed unapproved raw transfers remain, and critical permission/lifecycle paths pass; remaining gaps have scope and approved mitigations. A GO means **approved conditions are met within scope**, not a zero-risk guarantee.
 
-## 24. Policy-as-code: hợp đồng data map production
+## 24. Policy-as-code: production data map contract
 
-YAML sau là **mẫu policy/data contract minh họa**, không phải cấu hình mặc định của Spring Boot, OpenTelemetry, một cloud provider hoặc công cụ quản trị data lineage. Trong production cần chuyển thành **catalog schema, discovery integrations, validators, CI/CD gates, approvals và runtime checks** có owner.
+The YAML below is an **illustrative policy/data contract template**, not a default configuration for Spring Boot, OpenTelemetry, a cloud provider, or a data lineage governance tool. In production, it must be translated into **catalog schemas, discovery integrations, validators, CI/CD gates, approvals, and runtime checks** with owners.
 
 ~~~yaml
 policy_id: production-data-map-readiness-v3
 policy_version: 3
 state: APPROVED_EXAMPLE
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Checklist production
-topic: Đã có data map
+chapter: Production checklist
+topic: Data map established
 
 scope:
   service_ref: customer-platform
@@ -786,7 +786,7 @@ coverage_contract:
   zero_denominator: N_A
   unknown-or-inaccessible-stays-in-denominator: true
   separate_discovery_inventory-completeness: true
-  separate_critical_and_noncritical-coverage: true
+  separate_critical_and-noncritical-coverage: true
   copy_governance:
     numerator: copies-with-owner-retention-and-current-handling-evidence
     denominator: all-inventoried-in-scope-copies
@@ -882,21 +882,21 @@ reporting:
   never_claim: all-data-safe-without-scoped-proof
 ~~~
 
-### 24.1. Không tin policy file tự thực thi
+### 24.1. Do not trust a policy file to enforce itself
 
-Có YAML “no raw in APM” không chứng minh middleware của release hiện tại thực sự sanitize. Cần **deployed config, egress contract tests, source logging implementation and recipient verification**. Một state RECONCILED_CURRENT phải có evidence.
+Having YAML saying “no raw in APM” does not prove the current release's middleware actually sanitizes. **Deployed configs, egress contract tests, source logging implementation, and recipient verification** are required. State RECONCILED_CURRENT must have evidence.
 
-### 24.2. Policy vừa hỗ trợ tự động hóa vừa chừa quyền phê duyệt
+### 24.2. Policy supports automation while preserving approval authority
 
-Các rule xác định **fields bắt buộc và lỗi cấu trúc**; Data Owner/Privacy/Security vẫn cần duyệt **purpose, authority, exceptions, legal holds, unknown risk acceptance**. Không biến ngưỡng số học thành quyết định pháp lý tự động.
+Rules define **mandatory fields and structural errors**; Data Owner/Privacy/Security still must approve **purposes, authority, exceptions, legal holds, and unknown risk acceptance**. Do not turn numerical thresholds into automatic legal decisions.
 
-### 24.3. Không đặt expiry chung cho mọi loại evidence
+### 24.3. Do not set one universal expiry for every evidence type
 
-Snapshot, backup retention và external attestation có nhịp khác. Chọn **freshness contract theo rủi ro/nguồn**, với triggers khi deploy/schema/processor đổi; không mặc định data map “quá 7 ngày là sai” cho mọi tổ chức.
+Snapshots, backup retention, and external attestations have different cadences. Choose **risk/source-appropriate freshness contracts**, with triggers when deploys/schemas/processors change; do not assume a map “older than 7 days is wrong” for every organization.
 
-## 25. JSON mẫu: một edge có thể kiểm toán
+## 25. Sample JSON: an auditable edge
 
-Một edge nên có **metadata đủ dùng** để các công cụ query và reviewers đánh giá, nhưng không chứa raw sensitive value. Ví dụ sau là **dữ liệu giả lập**.
+An edge should hold **sufficient metadata** for query tools and reviewers to assess, without containing raw sensitive values. The example below is **synthetic data**.
 
 ~~~json
 {
@@ -941,23 +941,23 @@ Một edge nên có **metadata đủ dùng** để các công cụ query và rev
 }
 ~~~
 
-### 25.1. Một field có thể được giữ ở source nhưng không gửi đi
+### 25.1. A field may be retained at source without being transmitted
 
-Purpose-specific projection giúp audit thấy **allowed_field_codes**. Nếu source có 60 columns nhưng tool cần 3 fields, map cần thể hiện **3 outbound fields** và không mặc định CustomerEntity truyền nguyên vì target code chỉ đọc 3.
+Purpose-specific projection lets audits see **allowed_field_codes**. If a source has 60 columns yet the tool needs 3 fields, the map must express the **3 outbound fields** and not assume passing the entire CustomerEntity is fine just because target code reads 3.
 
-### 25.2. JSON có cảnh báo residual
+### 25.2. JSON includes residual warnings
 
-Một external provider có thể xác nhận chính sách lưu giữ nhưng không cho kiểm backup nội bộ. Data map **không nên gắn “all copies deleted”** khi evidence chỉ là attestation; giữ trạng thái residual/unknown có nguồn.
+An external provider may attest to a retention policy without allowing internal backup inspection. The data map **should not mark “all copies deleted”** when evidence is only attestation; keep a sourced residual/unknown state.
 
-### 25.3. Đừng tạo logs từ JSON toàn record
+### 25.3. Do not generate logs from full-record JSON
 
-Ví dụ JSON này là **metadata của flow**. Không thay bằng một đoạn \`customer_profile_sample\` chứa dữ liệu thật để giúp reviewer “dễ đọc”. Khi cần inspect raw content phải qua restricted workflow riêng.
+This JSON example is **flow metadata**. Do not replace it with a `customer_profile_sample` containing real data to make it “easier for reviewers to read”. Inspecting raw content requires a separate restricted workflow.
 
-## 26. SQL minh họa: tìm edges chưa đủ evidence
+## 26. Illustrative SQL: finding edges with insufficient evidence
 
-Một chương trình data map có thể lưu các node/edge/copy/approval/evidence ở DB riêng. Các câu SQL dưới đây là **mã giả PostgreSQL-style trên schema minh họa**; không chạy trực tiếp trên source customer PII.
+A data map program may store nodes/edges/copies/approvals/evidence in a dedicated DB. The SQL below is **PostgreSQL-style pseudocode on an illustrative schema**; do not run directly against source customer PII.
 
-### 26.1. Các bảng metadata giả định
+### 26.1. Assumed metadata tables
 
 - **map_scope_edges**: scope_ref, snapshot_version, flow_safe_ref, in_scope, criticality, owner_ref.
 - **map_flow_policy**: flow_safe_ref, purpose_ref, classification_current, approved_recipient, current_policy_version.
@@ -965,9 +965,9 @@ Một chương trình data map có thể lưu các node/edge/copy/approval/evide
 - **map_copy_registry**: copy_safe_ref, parent_flow_ref, owner_ref, retention_rule_ref, hold_state, disposition_state, observed_at.
 - **map_observation_health**: source_ref, sensor_version, last_success, inspection_depth, error_code.
 
-Bảng evidence phải có **một effective row trên mỗi (flow_safe_ref, policy_version, snapshot_version)** hoặc chọn latest valid record trước aggregation để tránh duplicate JOIN rows.
+The evidence table must enforce **one effective row per (flow_safe_ref, policy_version, snapshot_version)** or select the latest valid record prior to aggregation to avoid duplicate JOIN rows.
 
-### 26.2. Tìm active flows chưa có purpose/recipient/owner
+### 26.2. Finding active flows missing purpose/recipient/owner
 
 ~~~sql
 -- Metadata-only; no personal values.
@@ -992,9 +992,9 @@ WHERE e.scope_ref = :scope_ref
 ORDER BY e.criticality DESC, e.flow_safe_ref;
 ~~~
 
-Đây là **candidates for owner review**; đừng tự phán “mọi flows có null là vi phạm” nếu importer vừa thiếu metadata. Nhưng nếu luồng raw production egress đang hoạt động mà thiếu owner/recipient approval, phải **restrict/escalate**, không chờ dashboard hoàn hảo.
+These are **candidates for owner review**; do not assume “all flows with nulls are violations” if an importer simply lacked metadata. However, if an active raw production egress flow lacks owner/recipient approval, you must **restrict/escalate** rather than waiting for a perfect dashboard.
 
-### 26.3. Tính verified coverage không loại UNKNOWN
+### 26.3. Computing verified coverage without excluding UNKNOWN
 
 ~~~sql
 WITH eligible AS (
@@ -1006,7 +1006,7 @@ WITH eligible AS (
       AND in_scope = TRUE
 ),
 effective_evidence AS (
-    -- Bảng đã bảo đảm một current evidence state/flow.
+    -- Table guarantees one current evidence state per flow.
     SELECT
         flow_safe_ref, state, freshness, method
     FROM map_flow_evidence
@@ -1051,9 +1051,9 @@ LEFT JOIN effective_evidence AS ev
   ON ev.flow_safe_ref = e.flow_safe_ref;
 ~~~
 
-**Điều kiện quan trọng:** tập method được phép tính verified phải theo **edge verification contract**. Ví dụ schema-only test không đủ cho **PDF content, raw AI tool input hoặc legacy encrypted archive**. SQL là ví dụ aggregation và không thay kiểm **method applicability** upstream.
+**Important condition:** the set of methods accepted as verified must match the **edge verification contract**. For example, a schema-only test is insufficient for **PDF content, raw AI tool input, or legacy encrypted archives**. SQL illustrates aggregation and does not replace checking **method applicability** upstream.
 
-### 26.4. Tìm copies thiếu owner/retention/disposition
+### 26.4. Finding copies missing owner/retention/disposition
 
 ~~~sql
 SELECT
@@ -1074,15 +1074,15 @@ WHERE scope_ref = :scope_ref
 ORDER BY observed_at NULLS FIRST, copy_safe_ref;
 ~~~
 
-Không tự DELETE copies từ query này. Cần **hold/rights/backup dependencies** và owner approval, nhất là immutable versions hoặc restricted evidence.
+Do not automatically DELETE copies from this query. **Hold/rights/backup dependencies** and owner approval are required, especially for immutable versions or restricted evidence.
 
-### 26.5. Zero denominator và stale sensors
+### 26.5. Zero denominator and stale sensors
 
-Nếu 0 eligible edges do registry loader gặp lỗi, query trả N/A chứ không 100%; dashboard phải kiểm **source health và scope completeness**. Nếu sensor failed nhưng old evidence vẫn RECONCILED_CURRENT thì phải **invalidate evidence freshness** phù hợp, không giữ verified vô hạn.
+If 0 eligible edges occur because a registry loader failed, the query returns N/A rather than 100%; dashboards must inspect **source health and scope completeness**. If a sensor fails while old evidence still reads RECONCILED_CURRENT, **evidence freshness must be invalidated** appropriately rather than kept verified indefinitely.
 
-## 27. Pseudocode: validator cho production gate
+## 27. Pseudocode: validator for the production gate
 
-Mã giả Python mô tả cách **đánh giá data map từ registry metadata, policy và evidence**. Không phải SDK có sẵn; các service interfaces, authorization, versions và rule thresholds cần hiện thực theo tổ chức. Đặc biệt **không đọc raw PII vào audit logger** để chứng minh mapping.
+Python pseudocode illustrates how to **evaluate the data map from registry metadata, policy, and evidence**. This is not a ready-made SDK; service interfaces, authorization, versions, and rule thresholds must be implemented per organization. Specifically, **never read raw PII into an audit logger** to prove mapping.
 
 ~~~python
 def assess_production_data_map(release_ref, scope_ref, services):
@@ -1153,7 +1153,7 @@ def assess_production_data_map(release_ref, scope_ref, services):
         else:
             unknown.add(key)
 
-    # Copy governance là metric riêng, không tự trộn vào edge V/E.
+    # Copy governance is a separate metric, not auto-mixed into edge V/E.
     governed_copies = 0
     for copy in copies:
         if services.copy_registry.current_owner_retention_and_disposition(
@@ -1167,7 +1167,7 @@ def assess_production_data_map(release_ref, scope_ref, services):
     def percent(a, b):
         return None if b == 0 else round(100.0 * a / b, 2)
 
-    # Có thể có hard blocker ngoài một edge, ví dụ sensor không hoạt động.
+    # Hard blockers can exist outside a single edge, e.g., broken sensor.
     if services.health.critical_discovery_or_rights_sensor_broken(scope):
         critical_blockers.append(("scope", "critical_sensor_unavailable"))
     if not services.rights.current_propagation_tests_pass(scope, release):
@@ -1187,7 +1187,7 @@ def assess_production_data_map(release_ref, scope_ref, services):
     else:
         decision = "READY_FOR_SIGNOFF"
 
-    # Không dùng approval để ghi đè blocker bắt buộc/trái authority.
+    # Never use approval to override mandatory/unlawful blockers.
     return {
         "decision": decision,
         "scope_version": scope.version,
@@ -1206,79 +1206,79 @@ def assess_production_data_map(release_ref, scope_ref, services):
     }
 ~~~
 
-### 27.1. Validator không tự quyết định tính hợp pháp
+### 27.1. The validator does not decide lawfulness
 
-Kết quả READY_FOR_SIGNOFF chỉ có nghĩa **đã đáp ứng rule set nội bộ trong scope**, không thay Data Owner/Privacy/Legal khi pháp luật hoặc case đặc biệt cần review. Mọi noncritical gap phải có **approved risk treatment**, không chỉ ignore.
+A READY_FOR_SIGNOFF result only means **the internal rule set was met within scope**, not replacing Data Owner/Privacy/Legal when laws or special cases require review. Every noncritical gap must have an **approved risk treatment**, not simply be ignored.
 
-### 27.2. Pseudocode có chỗ cần hoàn thiện khi triển khai
+### 27.2. Parts of the pseudocode needing completion in implementation
 
-Cần xử lý **concurrent updates, stale policy snapshots, evidence duplicates, source rename, tenant scoping, legal hold version, idempotency và change events**. Không được dùng hàm \`getattr\` hoặc pseudo interface như chứng cứ thư viện production đã tồn tại.
+Must handle **concurrent updates, stale policy snapshots, evidence duplicates, source renames, tenant scoping, legal hold versions, idempotency, and change events**. Do not treat `getattr` or pseudo-interfaces as proof production libraries already exist.
 
-### 27.3. Không tính FAILED thành UNKNOWN nếu đã biết
+### 27.3. Do not count known FAILED as UNKNOWN
 
-Một raw identity export đã được chứng minh đến external vendor là **FAILED_VERIFICATION**, không “unknown” để giảm mức nghiêm trọng. Sau fix, cần **current egress retest** trước khi chuyển verified.
+A raw identity export proven to reach an external vendor is **FAILED_VERIFICATION**, not “unknown” to downplay severity. After fixing, a **current egress retest** is required before moving to verified.
 
 ### 27.4. Consistent as-of
 
-Trong production, map registry, evidence ledger và release build cần **consistent as-of snapshot/transactional or version-fenced reads**. Nếu không, thay đổi giữa lần đọc có thể làm một edge mới không vào denominator.
+In production, the map registry, evidence ledger, and release build require **consistent as-of snapshot/transactional or version-fenced reads**. Otherwise, changes between reads can drop a new edge from the denominator.
 
-## 28. Metric và dashboard production
+## 28. Production metrics and dashboards
 
-Một dashboard data map nên nhìn vào **scope/quality/risk/ownership**, không dùng một % duy nhất để che các blind spots.
+A data map dashboard should inspect **scope/quality/risk/ownership**, never using a single percentage to mask blind spots.
 
-| Chỉ số | Định nghĩa gợi ý | Diễn giải/giới hạn |
+| Metric | Suggested definition | Interpretation/limitations |
 | --- | --- | --- |
-| Verified edge coverage | V/E | Mẫu số known eligible flows |
-| Copy governance coverage | D/C | Owner + lifecycle/evidence hiện hành |
-| Critical edge coverage | Verified critical / inventoried critical | Không che high risk |
+| Verified edge coverage | V/E | Denominator is known eligible flows |
+| Copy governance coverage | D/C | Owner + current lifecycle/evidence |
+| Critical edge coverage | Verified critical / inventoried critical | Does not hide high risk |
 | Unknown share | UNKNOWN edges / E | Missing evidence/identity |
 | Failed verification share | Confirmed failed / E | Proven mismatches |
-| Orphan node/flow count | Active assets không có owner/purpose | Governance gap |
-| External recipient mapping | Known external edges approved / external edges | Scope đúng tenant/region |
+| Orphan node/flow count | Active assets lacking owner/purpose | Governance gap |
+| External recipient mapping | Approved known external edges / external edges | Tenant/region scoped |
 | Classification freshness | Current classified sensitive assets / relevant inventory | Not accuracy alone |
-| Source discovery health | Successful scans/connectors / planned | Không suy 0 finding khi failed |
+| Source discovery health | Successful scans/connectors / planned | Do not infer 0 findings on failure |
 | Schema/flow drift | New unregistered edges and fields | Change detection |
-| Retention anchor completeness | Copy/record classes with trusted due rule | Different from deleted |
+| Retention anchor completeness | Copy/record classes with trusted due rule | Distinct from deleted |
 | Deletion propagation completeness | Verified required sinks / due sinks | Respect holds/exceptions |
-| Staging/CI exposure | Unowned real sensitive copies | Test env high priority |
+| Staging/CI exposure | Unowned real sensitive copies | High-priority test env |
 | AI/telemetry coverage | Inspected tool/log sink paths / known | Report methods |
 | Data minimization | Approved fields removed from sinks | May affect utility |
 | Time-to-map-new-flow | Discovery → current approved mapping | Onboarding efficiency |
 | Age of unresolved critical gaps | Since observed without valid resolution | Escalation |
 | Functional business coverage | Approved journeys pass with minimum data | Avoid deny-all gaming |
 
-### 28.1. Ví dụ tính số
+### 28.1. Example calculation
 
-Một scope có **250 eligible unique flow edges**. **185** reconciled-current verified, **25** pending, **20** confirmed failed, **20** unknown. Tổng 185+25+20+20=250. **Verified edge coverage = 185/250 = 74%**, **pending+unknown = 45/250 = 18%**, **confirmed failure share = 20/250 = 8%**.
+A scope has **250 eligible unique flow edges**. **185** are reconciled-current verified, **25** pending, **20** confirmed failed, **20** unknown. Sum 185+25+20+20=250. **Verified edge coverage = 185/250 = 74%**, **pending+unknown = 45/250 = 18%**, **confirmed failure share = 20/250 = 8%**.
 
-Copy registry có **160 copies đã inventory**, **120** có owner, current retention/hold và accepted disposition state, nên **copy governance coverage = 120/160 = 75%**. Không gọi 74% là tỷ lệ PII đã an toàn hoặc 75% là tỷ lệ data đã xóa; đó là **metadata/evidence coverage theo đơn vị được công bố**.
+The copy registry has **160 inventoried copies**, **120** with owner, current retention/hold, and accepted disposition state, so **copy governance coverage = 120/160 = 75%**. Do not call 74% the percentage of safe PII or 75% the percentage of deleted data; those are **metadata/evidence coverage metrics in the declared unit**.
 
 ### 28.2. Critical vs noncritical
 
-Giả sử 20 unknown edges gồm 2 high-risk AI/ID-document exports và 18 low-risk safe operational metrics. Không nên cho GO chỉ dựa 74% tổng hoặc chấp nhận cả 20 bằng một exception chung. Reviewer cần **severity, recipients, controls và concrete mitigation** từng loại.
+Suppose the 20 unknown edges include 2 high-risk AI/ID-document exports and 18 low-risk safe operational metrics. One must not declare GO based solely on 74% total or accept all 20 under one blanket exception. Reviewers need **severity, recipients, controls, and concrete mitigation** for each type.
 
 ### 28.3. Runtime visibility caveat
 
-Data map có thể không biết shadow SaaS hoặc file export thủ công. Đưa **source inventory completeness, scan failures, last successful observations và unowned/unsupported assets** vào dashboard để tránh “green map” khi scanner bị tắt.
+The data map may not know about shadow SaaS or manual file exports. Include **source inventory completeness, scan failures, last successful observations, and unowned/unsupported assets** on the dashboard to avoid a “green map” when scanners are turned off.
 
-## 29. Monitoring thay đổi và control drift
+## 29. Change monitoring and control drift
 
-Map một lần trước launch chưa đủ nếu hệ thống tiếp tục ra feature. Cần nối pipeline thay đổi với **schema/asset/flow discovery**, review và evidence invalidation.
+Mapping once before launch is insufficient as the system keeps shipping features. The change pipeline must connect to **schema/asset/flow discovery**, review, and evidence invalidation.
 
-### 29.1. Trigger từ CI/CD
+### 29.1. Triggers from CI/CD
 
-- New request/response field ở **REST/GraphQL/gRPC**.
+- New request/response field in **REST/GraphQL/gRPC**.
 - New message topic, key/header schema, DLQ policy.
 - New exported CSV/PDF, BI dataset, ETL job/CDC connector.
-- New sensitive field trong DB column hoặc nested JSON path.
-- New log/tracing instrumentation, crash SDK và telemetry fields.
+- New sensitive field in DB column or nested JSON path.
+- New log/tracing instrumentation, crash SDK, and telemetry fields.
 - New third-party SDK/app integration.
 - New AI tool/memory/vector index/provider fallback.
 - New cloud account, bucket, replica, snapshot.
 - Purpose/retention/hold/rights change.
-- Removal of API/worker không đồng nghĩa mọi backup đã mất.
+- Removal of API/worker does not mean all backups disappeared.
 
-### 29.2. Mẫu pipeline
+### 29.2. Sample pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1299,285 +1299,285 @@ flowchart TD
 
 ### 29.3. Invalidating evidence on drift
 
-Nếu egress test dùng serializer v1 nhưng deployed v2 có new field, evidence không còn current. Không được giữ Verified từ test cũ vô hạn; recheck **source schema/PEP build, policy version và actual recipient**.
+If an egress test used serializer v1 while deployed v2 has a new field, the evidence is no longer current. Do not keep Verified from old tests indefinitely; recheck **source schema/PEP build, policy version, and actual recipient**.
 
-### 29.4. Changes ngoài CI/CD
+### 29.4. Changes outside CI/CD
 
-Một admin bật SDK autocapture trong SaaS console hoặc analyst tạo manual CSV export có thể không qua Git. Cần **external config reviews, audit discovery và human process checks**, không chỉ static code scanning.
+An admin enabling SDK autocapture in a SaaS console or an analyst creating a manual CSV export may bypass Git. **External config reviews, audit discovery, and human process checks** are needed, not only static code scanning.
 
-## 30. Incident response khi data map phát hiện luồng mới không được duyệt
+## 30. Incident response when the data map detects an unapproved new flow
 
-Một unknown edge không tự là breach, nhưng **confirmed raw transfer** sang unapproved actor hoặc active credentials leak cần triage nhanh.
+An unknown edge is not automatically a breach, yet **confirmed raw transfers** to unapproved actors or active credential leaks require rapid triage.
 
 ### 30.1. Runbook
 
-1. Xác nhận **source/category/field class, actor, action, recipient/tenant/region, actual transfer method**.
-2. Xác minh evidence, **phân biệt suspected vs confirmed**, không đưa full sensitive values vào ticket.
-3. **Contain**: block endpoint/vendor export, disable autocollection, restrict account/credentials.
-4. Với secrets, đánh giá **revoke/rotate/usage abuse** theo incident process.
-5. **Map copies**: logs, APM, Kafka/DLQ, BI, AI provider, CI, SaaS, backups và browser cache.
-6. Đánh giá **current authority, retention, scoped legal hold, data subject rights** với owners.
-7. Fix **source-side projection/authorization/field allowlist**, không chỉ UI mask.
-8. Test **happy/error/retry/fallback/restore paths** với synthetic fixtures.
-9. Theo dõi external request/attestation và unverified copies, tránh claim global deletion.
-10. Cập nhật map/evidence/current risk report và triggers cho regression detection.
+1. Confirm **source/category/field class, actor, action, recipient/tenant/region, actual transfer method**.
+2. Verify evidence, **distinguish suspected vs confirmed**, without putting full sensitive values into tickets.
+3. **Contain**: block endpoint/vendor export, disable autocollection, restrict accounts/credentials.
+4. For secrets, evaluate **revoke/rotate/usage abuse** per incident process.
+5. **Map copies**: logs, APM, Kafka/DLQ, BI, AI provider, CI, SaaS, backups, and browser caches.
+6. Assess **current authority, retention, scoped legal hold, data subject rights** with owners.
+7. Fix **source-side projection/authorization/field allowlist**, not just UI masking.
+8. Test **happy/error/retry/fallback/restore paths** with synthetic fixtures.
+9. Track external requests/attestations and unverified copies; avoid claiming global deletion.
+10. Update map/evidence/current risk report and regression detection triggers.
 
-### 30.2. Không dùng data map làm incident dump
+### 30.2. Do not use the data map as an incident dump
 
-Map chỉ cần **safe refs, category, source/sink, impact, evidence refs và status**. Nếu case bắt buộc giữ raw forensic evidence, lưu trong **restricted case store** theo scope/authority; không nhúng credential hay ID scan vào wiki/screenshot.
+The map only needs **safe refs, category, source/sink, impact, evidence refs, and status**. If a case strictly requires retaining raw forensic evidence, store it in a **restricted case store** per scope/authority; never embed credentials or ID scans in wikis/screenshots.
 
-### 30.3. Reconciliation sau incident
+### 30.3. Post-incident reconciliation
 
-Nếu endpoint mới bị tắt, graph có thể vẫn cần lưu **historical flow** với status RETIRED và liên kết residual copies. Không xóa node khỏi map ngay vì runtime traffic hiện không còn; như vậy sẽ làm mất khả năng theo dõi retention/deletion.
+If a new endpoint is disabled, the graph may still need to keep the **historical flow** with status RETIRED and link residual copies. Do not immediately delete the node because runtime traffic stopped; doing so destroys retention/deletion tracking.
 
-## 31. Map versioning, audit trail và reproducibility
+## 31. Map versioning, audit trail, and reproducibility
 
-Một reviewer cần tái hiện được **tại sao tại thời điểm release người quản trị tin rằng dữ liệu chỉ đi những đường được phép**.
+A reviewer must be able to reconstruct **why at release time governance believed data flowed only along authorized paths**.
 
 ### 31.1. Version dimensions
 
 - Scope snapshot/version.
 - Data catalog/classification version.
 - Code build, API/event schema version.
-- Source data source/asset IDs và lineage aliases.
+- Source data source/asset IDs and lineage aliases.
 - Policy purpose/retention/rights version.
 - Scanner/instrumentation method/version.
 - Vendor account/region/terms version.
 - Reviewer approval/evidence timestamp.
 
-### 31.2. Signed/controlled evidence không phải raw samples
+### 31.2. Signed/controlled evidence rather than raw samples
 
-Có thể giữ **versioned schema snapshots, safe counts, signed deployment refs, test results, approval records và scanner status**. Nếu dùng hashes cho matching, tránh unkeyed low-entropy PII hashes lưu công khai, vì có thể dictionary/reidentification.
+One can store **versioned schema snapshots, safe counts, signed deployment refs, test results, approval records, and scanner status**. If hashes are used for matching, avoid unkeyed low-entropy PII hashes stored publicly, as they permit dictionary/reidentification attacks.
 
-### 31.3. Không để rename làm mất lineage
+### 31.3. Do not let renames break lineage
 
-Một topic tên v1 được đổi thành v2 cần **semantic source-to-copy migration** thay tạo hai records không liên hệ. Ngược lại một route v2 có new recipient khác không được gộp vào v1 chỉ để giảm mẫu số.
+A topic named v1 renamed to v2 needs **semantic source-to-copy migration** rather than creating two unrelated records. Conversely, a v2 route with a different new recipient must not be merged into v1 just to shrink the denominator.
 
-### 31.4. Audit của map cũng phải có retention
+### 31.4. Map audits also require retention
 
-Map có thể tiết lộ kiến trúc bảo mật và processing of personal data, nên reviewer access/audit và recordkeeping retention cần policy. Không lưu bản đồ đầy đủ trên public repository nếu nó chứa secret-store locations hoặc sensitive recipient details vượt quyền.
+A map can disclose security architecture and personal data processing, so reviewer access/auditing and recordkeeping retention need policy. Do not store the full map in a public repository if it contains secret-store locations or sensitive recipient details beyond authorization.
 
-## 32. Quy trình kiểm tra data map trước khi phát hành
+## 32. Pre-release data map verification workflow
 
-Một production checklist có giá trị khi nó dẫn đến **thao tác kiểm chứng và quyết định**, không chỉ các dấu tick.
+A production checklist is valuable when it drives **verification actions and decisions**, not merely checkmarks.
 
-### 32.1. Pha A — Inventory and classify
+### 32.1. Phase A — Inventory and classify
 
-1. Chốt service/release/environment/tenant/region scope.
-2. Lấy **deployed schema, IaC/CMDB/cloud resource inventory** đã được phép.
-3. Lập danh sách **business entrypoints, actors, source data classes**.
-4. Gắn owner/classification/labels cho field/record class/attachments.
-5. Xác định **source-of-truth, derived stores, transient stores và backup/DR**.
-6. Khảo sát **third-party SaaS, AI, analytics, logging, CI/test**.
-7. Ghi **UNKNOWN/unsupported/inaccessible** có reason và owner.
-8. Đóng snapshot với scope/version/as-of và expected source counts.
+1. Lock service/release/environment/tenant/region scope.
+2. Pull authorized **deployed schemas, IaC/CMDB/cloud resource inventory**.
+3. List **business entrypoints, actors, source data classes**.
+4. Attach owners/classifications/labels to fields/record classes/attachments.
+5. Distinguish **source-of-truth, derived stores, transient stores, and backup/DR**.
+6. Survey **third-party SaaS, AI, analytics, logging, CI/test**.
+7. Record **UNKNOWN/unsupported/inaccessible** with reason and owner.
+8. Close snapshot with scope/version/as-of and expected source counts.
 
-### 32.2. Pha B — Connect and justify flows
+### 32.2. Phase B — Connect and justify flows
 
-1. Nối **source → process → transform → sink** thành canonical edges.
-2. Mỗi edge ghi **category, purpose, necessity, actor/tenant/action và recipient**.
-3. Định nghĩa **approved raw, masked, omitted, tokenized, aggregated** representations.
-4. Đối chiếu các **field/recipient allowlists** với deployed code/schema/SDK settings.
-5. Tách **copy path** cho logs, messages/DLQ, cache/search, AI, vendor và DR.
-6. Map **retention anchor, hold, rights/deletion/correction propagation**.
-7. So khớp **declared vs discovered vs observed**; điều tra mismatch.
-8. Kiểm linkability/derived sensitive outputs không bị gắn PUBLIC tùy tiện.
+1. Connect **source → process → transform → sink** into canonical edges.
+2. Record **category, purpose, necessity, actor/tenant/action, and recipient** on each edge.
+3. Define **approved raw, masked, omitted, tokenized, aggregated** representations.
+4. Reconcile **field/recipient allowlists** against deployed code/schemas/SDK settings.
+5. Separate **copy paths** for logs, messages/DLQ, cache/search, AI, vendors, and DR.
+6. Map **retention anchors, holds, rights/deletion/correction propagation**.
+7. Match **declared vs discovered vs observed**; investigate mismatches.
+8. Verify linkable/derived sensitive outputs are not arbitrarily marked PUBLIC.
 
-### 32.3. Pha C — Validate current controls
+### 32.3. Phase C — Validate current controls
 
-1. Chạy **positive business tests** cho user journeys được phép.
-2. Chạy **negative privacy/security tests** cho unneeded fields/unauthorized roles.
-3. Kiểm exact serialized bytes tại **HTTP, Kafka, export, AI tool, logging egress**.
-4. Thử **error paths, retry, fallback, old client, restore và replay**.
-5. Đối chiếu owner/current policies với version runtime.
-6. Kiểm **sensor health, content inspection depth, scan coverage và freshness**.
-7. Triage high-risk critical gaps; contain trước release nếu cần.
-8. Ghi evidence refs (không raw PII) và reviewer sign-off.
+1. Run **positive business tests** for authorized user journeys.
+2. Run **negative privacy/security tests** for unneeded fields/unauthorized roles.
+3. Inspect exact serialized bytes at **HTTP, Kafka, export, AI tool, logging egress**.
+4. Test **error paths, retries, fallbacks, old clients, restores, and replays**.
+5. Reconcile owners/current policies against runtime versions.
+6. Verify **sensor health, content inspection depth, scan coverage, and freshness**.
+7. Triage high-risk critical gaps; contain before release if needed.
+8. Record evidence refs (no raw PII) and reviewer sign-offs.
 
-### 32.4. Pha D — Maintain and hand off
+### 32.4. Phase D — Maintain and hand off
 
-1. Publish/lock **release-specific map snapshot** và decision log.
-2. Chuyển ownership cho SRE/Data Steward/Business Owner.
-3. Set **schema/SDK/vendor/AI/config change triggers**.
-4. Monitor observed flows và alert new edges, new categories, unknown copies.
-5. Reassess **disposition due/retention/hold, deletion propagation**.
-6. Update flow/asset aliases khi rename/migration; giữ historical lineage.
+1. Publish/lock **release-specific map snapshot** and decision log.
+2. Hand off ownership to SRE/Data Steward/Business Owner.
+3. Configure **schema/SDK/vendor/AI/config change triggers**.
+4. Monitor observed flows and alert on new edges, new categories, unknown copies.
+5. Reassess **disposition due/retention/holds, deletion propagation**.
+6. Update flow/asset aliases on renames/migrations; preserve historical lineage.
 7. Review expired exceptions; revoke temporary credentials/shares.
-8. Báo gaps đang mở và evidence age; không để map chỉ tồn tại trong slide đã publish.
+8. Report open gaps and evidence age; do not let the map live solely in published slides.
 
-### 32.5. Tiêu chuẩn thực dụng cho readiness
+### 32.5. Pragmatic readiness standard
 
-Mỗi critical flow cần **owner, data class, purpose, recipient, transform, runtime verification, current security/lifecycle controls và risk status**. Những đường chưa thể quan sát cần **bounded alternative evidence/mitigation**, không xem màu xanh mặc định.
+Every critical flow needs **owner, data class, purpose, recipient, transform, runtime verification, current security/lifecycle controls, and risk status**. Unobservable paths need **bounded alternative evidence/mitigation**, not default green status.
 
-## 33. Ma trận kiểm thử data map production (120 tình huống)
+## 33. Production data map test matrix (120 scenarios)
 
-Các tests sử dụng **synthetic data, mock vendor/AI, test tenant và metadata snapshots** theo authority được duyệt. Không đưa thông tin khách hàng thật hoặc live credentials vào CI để kiểm leakage. Mỗi case có thể tạo một **evidence ref, expected state, relevant edge, owner và test-version**.
+Tests use **synthetic data, mock vendors/AI, test tenants, and metadata snapshots** under approved authority. Never place real customer info or live credentials into CI to test leakage. Each case can produce an **evidence ref, expected state, relevant edge, owner, and test-version**.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T001 | Có sơ đồ Web → API → DB nhưng không có logs | Chưa đủ data map production |
-| T002 | Map chỉ có asset inventory, không flow edges | Missing lineage/process mapping |
-| T003 | Flow có source nhưng không destination | UNKNOWN và owner review |
-| T004 | Flow không có accountable owner | Coverage gap, critical gate đánh giá |
-| T005 | Flow có owner nhưng không purpose | Not ready |
-| T006 | Purpose có nhưng thiếu field necessity | Review minimization |
-| T007 | Actor/tenant không xác thực | Authorization mapping fail |
-| T008 | Recipient = “cloud” không exact tenant/region | Recipient UNKNOWN |
-| T009 | External SaaS đã approved đúng account/region | Positive recipient mapping |
-| T010 | Copy ref dùng email thật | Metadata minimization fail |
-| T011 | Canonical ID dùng opaque scoped ref | Positive graph identity |
-| T012 | Đổi tên API route nhưng cùng semantic edge | Alias/lineage preservation |
-| T013 | API v2 gửi thêm field sang vendor | New edge/contract review |
-| T014 | New GraphQL resolver không có trong map | Schema drift finding |
-| T015 | GraphQL alias trả raw identity field | Boundary violation |
-| T016 | gRPC unknown protobuf field đi tới logs | Schema review |
-| T017 | JSONB nested field chưa phân loại | UNKNOWN classification |
-| T018 | Schema label PUBLIC từ client | Ignore untrusted label |
-| T019 | Dữ liệu mixed-class bị gắn toàn INTERNAL | Effective label review |
-| T020 | Copy chứa KYC scan ở object store | Restricted category + lifecycle |
-| T021 | File PDF overlay đen nhưng text layer raw | Redaction/test fail |
-| T022 | Excel hidden sheet chứa contact info | Inspection gap/finding |
-| T023 | Image có EXIF GPS | Metadata category finding |
-| T024 | ZIP encrypted không inspect được | UNKNOWN, not clean |
-| T025 | Scanner 403 trên bucket | Inaccessible, not zero risk |
-| T026 | Scanner report 0 findings sau mất quyền | Sensor health fail |
-| T027 | Owner manually exclude unscannable vendor | Governed exclusion required |
-| T028 | Backend DTO chỉ có approved status fields | Positive minimal API path |
-| T029 | UI masked nhưng JSON có raw phone | Failed egress verification |
+| T001 | Has Web → API → DB diagram but lacks logs | Insufficient for production data map |
+| T002 | Map has only asset inventory, no flow edges | Missing lineage/process mapping |
+| T003 | Flow has source but no destination | UNKNOWN and owner review |
+| T004 | Flow lacks accountable owner | Coverage gap, critical gate evaluation |
+| T005 | Flow has owner but no purpose | Not ready |
+| T006 | Purpose exists but field necessity missing | Review minimization |
+| T007 | Actor/tenant unauthenticated | Authorization mapping fail |
+| T008 | Recipient = “cloud” without exact tenant/region | Recipient UNKNOWN |
+| T009 | External SaaS approved for exact account/region | Positive recipient mapping |
+| T010 | Copy ref uses real email | Metadata minimization fail |
+| T011 | Canonical ID uses opaque scoped ref | Positive graph identity |
+| T012 | API route renamed with same semantic edge | Alias/lineage preservation |
+| T013 | API v2 sends extra field to vendor | New edge/contract review |
+| T014 | New GraphQL resolver missing from map | Schema drift finding |
+| T015 | GraphQL alias returns raw identity field | Boundary violation |
+| T016 | gRPC unknown protobuf field reaches logs | Schema review |
+| T017 | JSONB nested field unclassified | UNKNOWN classification |
+| T018 | Client sends PUBLIC schema label | Ignore untrusted label |
+| T019 | Mixed-class data labeled entirely INTERNAL | Effective label review |
+| T020 | Copy contains KYC scan in object store | Restricted category + lifecycle |
+| T021 | PDF has black overlay box but raw text layer | Redaction/test fail |
+| T022 | Excel hidden sheet contains contact info | Inspection gap/finding |
+| T023 | Image contains EXIF GPS | Metadata category finding |
+| T024 | Encrypted ZIP cannot be inspected | UNKNOWN, not clean |
+| T025 | Scanner gets 403 on bucket | Inaccessible, not zero risk |
+| T026 | Scanner reports 0 findings after losing permission | Sensor health fail |
+| T027 | Owner manually excludes unscannable vendor | Governed exclusion required |
+| T028 | Backend DTO has only approved status fields | Positive minimal API path |
+| T029 | UI masked but JSON contains raw phone | Failed egress verification |
 | T030 | CSS hides raw DOM field | Actual browser disclosure remains |
-| T031 | App exception ghi raw request | Log sink edge failed |
-| T032 | Collector redacts sau raw app egress | Source boundary still exposed |
+| T031 | App exception logs raw request | Log sink edge failed |
+| T032 | Collector redacts after raw app egress | Source boundary still exposed |
 | T033 | Safe route/status/latency telemetry | Positive minimal log edge |
-| T034 | SQL trace chứa bind token | Credential/privacy incident assessment |
-| T035 | Metrics label chứa customer email | Sensitive telemetry finding |
-| T036 | Trace baggage mang bearer token | Sensitive propagation finding |
-| T037 | Kafka topic có full CustomerEntity | Overcollection/recipient review |
-| T038 | Kafka key chứa raw email | Map key data too |
-| T039 | Kafka header chứa Authorization | Leak/incident handling |
-| T040 | Status-only event có safe ref/version | Positive message contract |
-| T041 | Retry DLQ lưu full old payload | Independent copy node |
-| T042 | Broker tombstone nhưng consumer state còn | Residual copy pending |
-| T043 | CDC old upsert tới sau delete | No resurrection expected |
-| T044 | Target tenant B nhận source tenant A | Cross-tenant blocker |
-| T045 | Redis key chứa raw email | Linkable cache metadata finding |
-| T046 | Search snippet raw identity field | Search egress violation |
-| T047 | Warehouse analytics giữ toàn profile không purpose | Necessity review |
-| T048 | BI dashboard ẩn PII nhưng CSV raw | Export edge failure |
+| T034 | SQL trace contains bind token | Credential/privacy incident assessment |
+| T035 | Metrics label contains customer email | Sensitive telemetry finding |
+| T036 | Trace baggage carries bearer token | Sensitive propagation finding |
+| T037 | Kafka topic has full CustomerEntity | Overcollection/recipient review |
+| T038 | Kafka key contains raw email | Map key data too |
+| T039 | Kafka header contains Authorization | Leak/incident handling |
+| T040 | Status-only event has safe ref/version | Positive message contract |
+| T041 | Retry DLQ stores full old payload | Independent copy node |
+| T042 | Broker tombstone emitted but consumer state remains | Residual copy pending |
+| T043 | CDC old upsert arrives after delete | No resurrection expected |
+| T044 | Target tenant B receives source tenant A | Cross-tenant blocker |
+| T045 | Redis key contains raw email | Linkable cache metadata finding |
+| T046 | Search snippet shows raw identity field | Search egress violation |
+| T047 | Warehouse analytics keeps full profile without purpose | Necessity review |
+| T048 | BI dashboard hides PII but CSV is raw | Export edge failure |
 | T049 | Dashboard aggregate group size 1 | Inference risk |
-| T050 | Hashed email gắn anonymous không review | Linkability finding |
-| T051 | RAG chunk chứa support ticket PII | Derived/source lineage classification |
-| T052 | Embedding metadata có email | Sensitive vector mapping |
-| T053 | AI tool trả CustomerEntity cho order status | Source projection failure |
-| T054 | AI trả đáp án sạch nhưng prompt raw | Provider input failed |
-| T055 | AI provider fallback sang unapproved tenant | Block/recipient review |
+| T050 | Hashed email marked anonymous without review | Linkability finding |
+| T051 | RAG chunk contains support ticket PII | Derived/source lineage classification |
+| T052 | Embedding metadata contains email | Sensitive vector mapping |
+| T053 | AI tool returns CustomerEntity for order status | Source projection failure |
+| T054 | AI gives clean reply but prompt was raw | Provider input failed |
+| T055 | AI provider falls back to unapproved tenant | Block/recipient review |
 | T056 | Provider no-training claim = no retention | Unsupported inference |
-| T057 | AI tool gửi only status/approved next action | Positive scoped tool edge |
-| T058 | Model trace chứa full prompt | Separate telemetry copy node |
-| T059 | SDK session replay thu input thanh toán | Autocapture mapping failure |
-| T060 | Mobile app thu precise GPS không purpose | Purpose/minimization review |
-| T061 | Browser offline cache có raw old response | Residual copy node |
-| T062 | CI artifact chứa screenshot support thật | Test data exposure |
-| T063 | Synthetic fixtures có proven fake values | Positive test dataset classification |
-| T064 | Gitignore bỏ file nhưng history/LFS chứa data | Historical copy remains |
-| T065 | Xóa Docker container nhưng volume còn | Copy disposition incomplete |
-| T066 | Vendor CSV import đã nhận HTTP 202 | ACK not verified deletion |
-| T067 | SaaS tenant mới chỉ thêm qua admin console | Non-CI discovery required |
-| T068 | Vendor onward subprocessor không có trong map | Recipient/contract review |
-| T069 | New cloud region chứa replica | Region/backup node update |
-| T070 | Cloud backup object version chưa inventory | Copy governance gap |
+| T057 | AI tool sends only status/approved next action | Positive scoped tool edge |
+| T058 | Model trace contains full prompt | Separate telemetry copy node |
+| T059 | SDK session replay captures payment input | Autocapture mapping failure |
+| T060 | Mobile app collects precise GPS without purpose | Purpose/minimization review |
+| T061 | Browser offline cache holds raw old response | Residual copy node |
+| T062 | CI artifact contains real support screenshot | Test data exposure |
+| T063 | Synthetic fixtures have proven fake values | Positive test dataset classification |
+| T064 | Gitignore omits file but history/LFS retains data | Historical copy remains |
+| T065 | Docker container deleted but volume remains | Copy disposition incomplete |
+| T066 | Vendor CSV import received HTTP 202 | ACK not verified deletion |
+| T067 | New SaaS tenant added solely via admin console | Non-CI discovery required |
+| T068 | Vendor onward subprocessor missing from map | Recipient/contract review |
+| T069 | New cloud region holds replica | Region/backup node update |
+| T070 | Cloud backup object version uninventoried | Copy governance gap |
 | T071 | DB current row deleted, DR snapshot retains | Restore lifecycle still applies |
 | T072 | DR restore reintroduces deleted subject | Rights gate fail |
 | T073 | DR restore checks current deletion/holds/ACL | Positive restore validation |
 | T074 | Valid invoice legal hold preserves scoped evidence | Restricted preservation |
-| T075 | Hold một invoice làm mở toàn customer profile | Hold scope fail |
-| T076 | Hold release nhưng old export remains active | Current policy reevaluation |
-| T077 | Target loaded_at reset original retention anchor | Lifecycle error |
+| T075 | Hold on one invoice exposes full customer profile | Hold scope fail |
+| T076 | Hold released yet old export remains active | Current policy reevaluation |
+| T077 | Target loaded_at resets original retention anchor | Lifecycle error |
 | T078 | Restore resurrects revoked access token | Security blocker |
-| T079 | Delete 204 coi là all copies erased | Invalid global claim |
+| T079 | Delete 204 treated as all copies erased | Invalid global claim |
 | T080 | Provider attests only current primary copy | Residual UNKNOWN |
-| T081 | Source-to-copy graph không có retention owner | Copy governance gap |
-| T082 | Orphan staging temp table sau failed migration | Orphan-copy alert |
-| T083 | Multipart uploads chưa dọn | Version/copy discovery |
-| T084 | Object TTL configured nhưng cleanup job failed | Runtime readback required |
-| T085 | Developer có quyền đọc map chứa raw identifiers | Metadata privacy failure |
+| T081 | Source-to-copy graph lacks retention owner | Copy governance gap |
+| T082 | Orphan staging temp table after failed migration | Orphan-copy alert |
+| T083 | Multipart uploads uncleaned | Version/copy discovery |
+| T084 | Object TTL configured but cleanup job failed | Runtime readback required |
+| T085 | Developer has permission to read map containing raw IDs | Metadata privacy failure |
 | T086 | Opaque refs+RBAC+map access audit | Positive metadata security |
-| T087 | Flow được vẽ nhưng chưa deployed | DECLARED, not observed |
-| T088 | Flow observed nhưng không declared | New discovered edge |
-| T089 | Current flow no traffic because quarterly job | Test/declared dormant path |
+| T087 | Flow drawn but not deployed | DECLARED, not observed |
+| T088 | Flow observed but not declared | New discovered edge |
+| T089 | Current flow has no traffic due to quarterly job | Test/declared dormant path |
 | T090 | Old owner left team | Owner transfer required |
-| T091 | Last-reviewed date mới nhưng evidence old | Stale evidence |
-| T092 | Release version khác source schema map | Drift, revalidation |
-| T093 | Data map tháng trước không ghi new SDK | Not current |
-| T094 | Scanner chỉ metadata nhưng nói full content | Incorrect inspection depth |
-| T095 | Synthetic egress test kiểm actual JSON bytes | Positive scope evidence |
+| T091 | Last-reviewed date recent but evidence old | Stale evidence |
+| T092 | Release version differs from mapped source schema | Drift, revalidation |
+| T093 | Last month's data map misses new SDK | Not current |
+| T094 | Scanner metadata-only yet labeled full content | Incorrect inspection depth |
+| T095 | Synthetic egress test verifies actual JSON bytes | Positive scope evidence |
 | T096 | Only happy path tested; error leaks PII | Not verified effective |
 | T097 | New request field parser silently drops, logger captures | Source ingress still risky |
 | T098 | Invalid status code returns raw customer data | Error-path blocker |
 | T099 | Data map E=250, V=185 | Verified edge coverage 74% |
 | T100 | E=250, P=25, F=20, U=20 | Partition sums to 250 |
 | T101 | C=160, D=120 governed copies | Copy governance coverage 75% |
-| T102 | E=0 due connector failure | N/A + source health alert |
-| T103 | E=0 approved scope truly no flows | N/A, no 100% claim |
+| T102 | E=0 due to connector failure | N/A + source health alert |
+| T103 | E=0 approved scope truly has no flows | N/A, no 100% claim |
 | T104 | Duplicate edge from two discovery tools | Canonical dedup |
 | T105 | Source rename creates duplicate flow | Alias migration |
-| T106 | Edge declared multiple purposes but one unapproved | Purpose-specific review |
+| T106 | Edge declared multiple purposes, one unapproved | Purpose-specific review |
 | T107 | Same source, different actor/recipient | Distinct policy paths |
 | T108 | Critical high-risk flow UNKNOWN amid high total coverage | Critical gate/blocker |
 | T109 | Known confirmed raw export marked UNKNOWN | Evidence integrity fail |
-| T110 | Risk exception no owner/expiry | Reject exception |
+| T110 | Risk exception lacks owner/expiry | Reject exception |
 | T111 | Approved bounded low-risk gap with restrictions | Reviewer may treat conditionally |
 | T112 | No Data Owner/Privacy sign-off for critical categories | Governance gap |
 | T113 | Security scanner scans employee private folder without authority | Unauthorized scan |
 | T114 | Audit row stores full PII sample | Evidence minimization fail |
 | T115 | Data map uses old policy after consent withdrawal | Current rights review |
 | T116 | Deletion ledger propagated to search and vector | Positive lifecycle edge |
-| T117 | Copy count decreased because scanner lost access | No risk-reduction claim |
-| T118 | Newly onboarded cloud account causes coverage drop | Annotate cohort/scope change |
-| T119 | Incident disables API, but historic vendor copy remains | Retain historical edge/residual |
-| T120 | CI gate, owner sign-off, risk register and live checks all pass | Scoped production readiness |
+| T117 | Copy count dropped because scanner lost access | No risk-reduction claim |
+| T118 | Newly onboarded cloud account drops coverage | Annotate cohort/scope change |
+| T119 | Incident disables API, historic vendor copy remains | Retain historical edge/residual |
+| T120 | CI gate, owner sign-off, risk register, live checks pass | Scoped production readiness |
 
-### 33.1. Tập kiểm thử cần data giả có ground truth
+### 33.1. Test suites need synthetic data with ground truth
 
-Fixtures gồm **hai tenant, contact/ID secrets giả, order-status event, Kafka headers/DLQ, log errors, synthetic PDFs có hidden layer, S3-style object version, AI tool mock, vector metadata, revoked user và legal hold**. Không dùng live production credential, customer document hoặc support screenshot thật trong CI.
+Fixtures include **two tenants, fake contact/ID secrets, order-status events, Kafka headers/DLQ, log errors, synthetic PDFs with hidden layers, S3-style object versions, AI tool mocks, vector metadata, revoked users, and legal holds**. Never put live production credentials, customer documents, or real support screenshots into CI.
 
-### 33.2. Kiểm thử phải tạo evidence map
+### 33.2. Tests must produce an evidence map
 
-Mỗi case nên liên kết tới **flow_safe_ref, expected field/copy class, actor/access profile, test version, policy version, applied method, observed result, owner và time**. Một test PASSED không có source/sink/version cụ thể khó dùng cho production sign-off.
+Each case should link to **flow_safe_ref, expected field/copy class, actor/access profile, test version, policy version, applied method, observed result, owner, and time**. A PASSED test without specific source/sink/version is hard to use for production sign-off.
 
-### 33.3. Các lớp kiểm chứng
+### 33.3. Verification layers
 
-- **Graph structure:** known assets có owners, critical edges có endpoints.
+- **Graph structure:** known assets have owners, critical edges have endpoints.
 - **Purpose/access:** authority and field necessity per recipient.
 - **Data quality/classification:** category/label/derived classification.
-- **Security/egress:** raw sensitive values không tới disallowed sinks.
+- **Security/egress:** raw sensitive values do not reach disallowed sinks.
 - **Lifecycle:** rights/retention/holds/copies/disposition.
 - **Observability:** scanner health, sampling, unknowns, stale evidence.
 - **Governance:** exceptions, approvals, change-trigger updates.
-- **Business:** legitimate authorized workflows hoạt động đúng.
+- **Business:** legitimate authorized workflows function properly.
 
-### 33.4. Đừng suy thành “100% an toàn”
+### 33.4. Do not infer “100% safe”
 
-120 test cases tạo reference coverage cho các failure patterns phổ biến; real production có **custom vendors, unsupported files, dormant paths, new releases và human exports**. Báo **scope, method, population, test limitations và residual unknowns**.
+120 test cases provide reference coverage for common failure patterns; real production has **custom vendors, unsupported files, dormant paths, new releases, and human exports**. Report **scope, method, population, test limitations, and residual unknowns**.
 
-## 34. Case study: data map cho hệ thống đơn hàng trước Go-Live
+## 34. Case study: data map for an order system before Go-Live
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Một nền tảng bán hàng chuẩn bị phát hành phiên bản mới sử dụng **Spring Boot Order API, PostgreSQL, Redis, Kafka, object storage, search, APM/SIEM, billing, carrier SaaS và AI support**. Danh mục từ team kiến trúc có 5 boxes: frontend, API, DB, Kafka, cloud. Release manager thấy có sơ đồ và muốn tick “Đã có data map”.
+A commerce platform is preparing a new release using **Spring Boot Order API, PostgreSQL, Redis, Kafka, object storage, search, APM/SIEM, billing, carrier SaaS, and AI support**. The architecture team's diagram has 5 boxes: frontend, API, DB, Kafka, cloud. Seeing a diagram, the release manager wants to check off “Data map established”.
 
-Data steward kiểm tra và phát hiện:
-- Form nhận **contact phone và delivery address**, đúng task giao hàng.
-- REST DTO response trả **raw phone** cho client support vốn chỉ cần masked suffix.
-- Kafka ShipmentStatusChanged phát **CustomerEntity** thay status-only event.
-- Error handler ghi **full request body** tới observability vendor.
-- AI tool nhận **raw customer profile** mặc dù chỉ trả order status.
-- CSV export từ BI chứa address/phone, vendor report không có field contract.
-- CI dùng một production screenshot từ ticket hỗ trợ.
-- Backups có noncurrent object versions ngoài tài liệu.
-- Delete/restrict ledger chưa được thử khi Kafka replay và restore.
-- Dữ liệu invoice có valid hold, cần preserve restricted chứ không xóa tràn.
+The data steward inspects and discovers:
+- The form collects **contact phone and delivery address**, matching the delivery task.
+- REST DTO responses return **raw phone** to support clients that only need a masked suffix.
+- Kafka ShipmentStatusChanged emits **CustomerEntity** instead of a status-only event.
+- The error handler writes **full request bodies** to the observability vendor.
+- The AI tool receives the **raw customer profile** despite only answering order status.
+- BI CSV exports include address/phone, and the reporting vendor lacks a field contract.
+- CI uses a production screenshot from a support ticket.
+- Backups retain undocumented noncurrent object versions.
+- The delete/restrict ledger has not been tested against Kafka replay and restore.
+- Invoice data has a valid hold requiring restricted preservation rather than indiscriminate deletion.
 
-### 34.2. Graph phát hiện sau inventory
+### 34.2. Graph discovered after inventorying
 
 ~~~mermaid
 flowchart LR
@@ -1604,9 +1604,9 @@ flowchart LR
     MAP --> REVIEW[Go no-go and remediation owners]
 ~~~
 
-### 34.3. Mẫu edge review
+### 34.3. Sample edge review
 
-| Edge | Data category | Purpose/recipient | Kết quả |
+| Edge | Data category | Purpose/recipient | Outcome |
 | --- | --- | --- | --- |
 | Web → Order API | Delivery contact/address | Active order | Approved minimum |
 | Order API → APM | Raw request body | Diagnostic vendor | Confirmed failure |
@@ -1618,326 +1618,326 @@ flowchart LR
 | Invoice → restricted store | Hold-related evidence | Dispute case | Authorized preservation |
 | CI artifact → runner | Real screenshot | Testing | Misplaced sensitive copy |
 
-### 34.4. Đọc KPI đúng
+### 34.4. Reading KPIs accurately
 
-Scope ban đầu có 250 eligible flow edges, trong đó **185 current-verified, 25 pending, 20 confirmed failed và 20 UNKNOWN**. Edge coverage **74%** là thông tin hữu ích, nhưng những raw **APM, AI, carrier/export** failures có thể khiến production release **NO_GO** dù có nhiều flows low-risk đạt.
+Initial scope has 250 eligible flow edges: **185 current-verified, 25 pending, 20 confirmed failed, and 20 UNKNOWN**. Edge coverage of **74%** is informative, yet raw **APM, AI, carrier/export** failures can make the production release **NO_GO** even when many low-risk flows pass.
 
-Trong 160 copies, 120 có owner/retention/disposition current: **75% copy governance coverage**. Những copies vendor và noncurrent backup chưa kiểm không bị biến thành “không tồn tại”.
+Out of 160 copies, 120 have current owner/retention/disposition: **75% copy governance coverage**. Uninspected vendor copies and noncurrent backups are not turned into “non-existent”.
 
-### 34.5. Remediation theo gate
+### 34.5. Gate-driven remediation
 
-1. Thay **Support API DTO** bằng masked view trước client serialization.
-2. Kafka producer dùng **orderSafeRef/status/sourceVersion**, bỏ full entity.
-3. Structured logs tại source; không full request/SQL bind/secret.
-4. AI tool chỉ đưa status/minimum scoped facts cho approved model tenant.
-5. Rà soát BI export và recipient field/retention contract.
-6. Thay CI screenshot bằng synthetic fixture, xử lý historical artifact.
-7. Inventory backup chains/object versions/region; test restore current rights.
-8. Hold giữ invoice evidence đúng scope với restricted access.
-9. Rerun **negative egress tests** trên current deployed build.
-10. Đánh dấu **VERIFIED, PENDING, FAILED, UNKNOWN** theo từng edge/copy.
-11. Review Data Owner/Security/Privacy, sửa map/policy và quyết định release theo critical gaps.
+1. Replace the **Support API DTO** with a masked view prior to client serialization.
+2. Kafka producer uses **orderSafeRef/status/sourceVersion**, dropping full entity.
+3. Structured logs at source; no full request/SQL bind/secret.
+4. AI tool provides only status/minimum scoped facts to the approved model tenant.
+5. Review BI exports and recipient field/retention contracts.
+6. Replace the CI screenshot with a synthetic fixture; handle historical artifacts.
+7. Inventory backup chains/object versions/regions; test current-rights restore.
+8. Hold preserves invoice evidence properly scoped with restricted access.
+9. Rerun **negative egress tests** on the current deployed build.
+10. Mark **VERIFIED, PENDING, FAILED, UNKNOWN** per edge/copy.
+11. Review with Data Owner/Security/Privacy, update map/policy, and decide release on critical gaps.
 
-### 34.6. Báo cáo sau khi sửa
+### 34.6. Post-remediation report
 
-“Đã mở rộng data map từ five-box topology sang source–sink/copy graph và xác định các luồng APM, Kafka, AI, vendor exports, CI cùng backup. Các API/event/log egress được sửa và kiểm tại đúng boundary trên release candidate; một số external copies cần attestation và lifecycle follow-up. Đối với critical transfer paths, các failed/unknown cases còn mở được nêu riêng trong decision log. Không tuyên bố mọi dữ liệu toàn doanh nghiệp đã được phát hiện hoặc xóa.”
+“Expanded the data map from a five-box topology to a source–sink/copy graph and identified APM, Kafka, AI, vendor export, CI, and backup flows. API/event/log egress paths were fixed and tested at the proper boundaries on the release candidate; some external copies require attestation and lifecycle follow-up. For critical transfer paths, remaining open failed/unknown cases are listed individually in the decision log. No claim is made that all enterprise-wide data has been discovered or erased.”
 
-### 34.7. Học từ case study
+### 34.7. Lessons from the case study
 
-Một data map không nhất thiết phải có nhiều hình; nó phải cho phép **truy từ dữ liệu tới tác vụ, người nhận, bản sao và biện pháp**, đồng thời **chỉ ra chỗ chưa biết**. “Có diagram” không tương đương “đủ bằng chứng để GO”.
+A data map does not have to contain many pretty shapes; it must let you **trace from data to tasks, recipients, copies, and controls**, while **exposing what is unknown**. “Having a diagram” does not equal “having sufficient evidence for GO”.
 
-## 35. Bài tập thực hành: chứng minh “đã có data map”
+## 35. Hands-on exercise: proving “data map established”
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Một learning platform chuẩn bị đưa phiên bản Spring Boot mới vào production. Hệ thống gồm **identity/student profile, enrollment và progress, billing/invoice, support chats/screenshots, Kafka/DLQ, CDC, analytics/BI, AI tutor/RAG, CI/test, SaaS processors, PostgreSQL, Redis, search, object storage và DR backups**.
+A learning platform is preparing a new Spring Boot release into production. The system comprises **identity/student profiles, enrollments and progress, billing/invoices, support chats/screenshots, Kafka/DLQ, CDC, analytics/BI, AI tutor/RAG, CI/test, SaaS processors, PostgreSQL, Redis, search, object storage, and DR backups**.
 
-Tài liệu kiến trúc mới ghi “Web → Backend → Database → Kafka → Cloud”. Đội ngũ đã inventory **250 eligible unique flow edges**: **185 verified current, 25 pending, 20 confirmed failed, 20 UNKNOWN**. Copy registry có **160 copies**, trong đó **120 governed** với owner, retention/hold và current handling evidence.
+The new architecture document states “Web → Backend → Database → Kafka → Cloud”. The team inventoried **250 eligible unique flow edges**: **185 verified current, 25 pending, 20 confirmed failed, 20 UNKNOWN**. The copy registry holds **160 copies**, of which **120 are governed** with owner, retention/hold, and current handling evidence.
 
-Trong khi review xuất hiện các findings:
+During review, the following findings surface:
 
-- HTTP error logger gửi raw student email tới external APM.
-- AI Tutor tool nhận **StudentEntity** dù chỉ cần course progress.
-- Kafka event có full profile trong body/headers.
-- Một CI artifact chứa screenshot support với ID thật.
-- Invoice dispute đang có **valid scoped legal hold**.
-- Một deletion/restriction event đến trong quá trình reindex search/vector.
-- CRM SaaS trả ACK cho yêu cầu disposition nhưng chưa xác minh backup copies.
-- SDK analytics mới bật autocapture device ID.
-- Một encrypted ZIP archive bị mất quyền inspect.
-- Rollback từ old backup có nguy cơ phục hồi user đã xóa.
+- HTTP error logger sends raw student email to an external APM.
+- AI Tutor tool receives **StudentEntity** even though it only needs course progress.
+- Kafka event carries the full profile in body/headers.
+- A CI artifact contains a support screenshot with a real ID.
+- An invoice dispute is under a **valid scoped legal hold**.
+- A deletion/restriction event arrives during search/vector reindexing.
+- CRM SaaS returns an ACK for a disposition request without verifying backup copies.
+- A new analytics SDK enables device ID autocapture.
+- An encrypted ZIP archive lacks inspection permissions.
+- Rollback from an old backup risks restoring an erased user.
 
-### 35.2. Nhiệm vụ học viên
+### 35.2. Learner tasks
 
-1. Chỉ ra **ít nhất 8 thiếu sót** của five-box architecture khi dùng thay data map.
-2. Định nghĩa scope snapshot cho **release, environment, region/tenant, time window**.
-3. Liệt kê source/processing/storage/derived/transit/telemetry/external/backup/test nodes.
-4. Tạo **20 flow edges** có hướng và edge type rõ ràng.
-5. Xác định source of truth của student, enrollment, invoice và deletion rights.
-6. Tách **asset identity** khỏi copy instance/snapshot identity.
-7. Đặt canonical safe refs cho nodes/edges/copies, không chứa raw student email.
-8. Gắn category/label cho contact, ID evidence, secrets, free text, embeddings.
-9. Xác định effective sensitivity của mixed-class object bucket.
-10. Ghi purpose/necessity/actor/action/recipient cho từng critical data flow.
-11. Đề xuất **field allowlist** cho enrollment event và AI Tutor tool.
-12. Nêu nơi phải mask/omit, và nơi raw processing có thể cần scoped authority.
-13. Map Kafka key/header/DLQ, retries và CDC tombstone.
-14. Map logs/APM/traces và kiểm source-side sanitization.
-15. Map BI CSV/PDF exports và recipient-specific fields.
-16. Map mobile SDK/autocapture và vendor tenant/region.
-17. Map source→AI tool→provider, prompt trace, RAG chunk và vector store.
-18. Map CI artifacts và chứng minh dữ liệu test synthetic.
-19. Tạo copy registry bao gồm backup chains và object noncurrent versions.
-20. Gắn original retention anchor/hold/rights policy cho records/copies.
-21. Phân biệt **DECLARED, DISCOVERED, OBSERVED, RECONCILED_CURRENT, UNKNOWN**.
-22. Xử lý encrypted ZIP thiếu quyền: không tự gọi sạch.
-23. Tính verified edge coverage **V/E**.
-24. Tính copy governance coverage **D/C**.
-25. Tính pending+unknown và failed shares.
-26. Viết negative test cho raw email trong APM/error path.
-27. Viết negative test cho raw StudentEntity trong AI serialized request.
-28. Viết positive tests cho enrollment/AI tutor được phép sau minimization.
-29. Thiết kế restore test chống resurrection của erased student.
-30. Viết GO/NO-GO note nêu evidence refs, gaps, owner và approved mitigations.
+1. Identify **at least 8 shortcomings** of using a five-box architecture as a data map.
+2. Define the scope snapshot for **release, environment, region/tenant, time window**.
+3. List source/processing/storage/derived/transit/telemetry/external/backup/test nodes.
+4. Create **20 flow edges** with clear direction and edge types.
+5. Identify sources of truth for student, enrollment, invoice, and deletion rights.
+6. Separate **asset identity** from copy instance/snapshot identity.
+7. Assign canonical safe refs for nodes/edges/copies without raw student emails.
+8. Attach categories/labels for contact, ID evidence, secrets, free text, embeddings.
+9. Determine effective sensitivity for a mixed-class object bucket.
+10. Record purpose/necessity/actor/action/recipient for each critical data flow.
+11. Propose **field allowlists** for the enrollment event and AI Tutor tool.
+12. State where masking/omission is required, and where raw processing may require scoped authority.
+13. Map Kafka keys/headers/DLQs, retries, and CDC tombstones.
+14. Map logs/APM/traces and verify source-side sanitization.
+15. Map BI CSV/PDF exports and recipient-specific fields.
+16. Map mobile SDK/autocapture and vendor tenants/regions.
+17. Map source→AI tool→provider, prompt traces, RAG chunks, and vector stores.
+18. Map CI artifacts and prove test data is synthetic.
+19. Build a copy registry covering backup chains and noncurrent object versions.
+20. Attach original retention anchors/holds/rights policies to records/copies.
+21. Distinguish **DECLARED, DISCOVERED, OBSERVED, RECONCILED_CURRENT, UNKNOWN**.
+22. Handle the encrypted ZIP lacking permissions: do not auto-mark clean.
+23. Calculate verified edge coverage **V/E**.
+24. Calculate copy governance coverage **D/C**.
+25. Calculate pending+unknown and failed shares.
+26. Write a negative test for raw email in APM/error paths.
+27. Write a negative test for raw StudentEntity in AI serialized requests.
+28. Write positive tests for authorized enrollment/AI tutor behavior post-minimization.
+29. Design a restore test preventing resurrection of an erased student.
+30. Write a GO/NO-GO note citing evidence refs, gaps, owners, and approved mitigations.
 
-### 35.3. Deliverables mô phỏng
+### 35.3. Simulated deliverables
 
-Bài làm nên có **asset registry, flow-edge registry, copy registry, evidence manifest**, một data-flow diagram, bảng findings và decision note. Những artifacts này sử dụng **safe metadata/synthetic examples**, không đưa customer PII thật hoặc live credentials vào hồ sơ.
+Submissions should include an **asset registry, flow-edge registry, copy registry, evidence manifest**, a data-flow diagram, findings table, and decision note. These artifacts use **safe metadata/synthetic examples**, without putting real customer PII or live credentials into records.
 
 ### 35.4. Rubric
 
-| Trục | Mức đạt |
+| Axis | Passing standard |
 | --- | --- |
-| Scope | Có exact service/release, tenant/region, exclusions, as-of |
-| Completeness | Có input, internal use, AI, logs, SaaS, backups, CI |
+| Scope | Exact service/release, tenant/region, exclusions, as-of |
+| Completeness | Covers input, internal use, AI, logs, SaaS, backups, CI |
 | Provenance | Stable IDs, source/derived lineage, schema versions |
 | Purpose | Field necessity, actor/action, approved recipients |
 | Classification | Effective categories/labels, UNKNOWN visible |
 | Lifecycle | Holds, retention, deletion, restore/rollback |
 | Security | Source sanitization, authz, copy restrictions |
 | Evidence | Current method/depth, actual boundary tests |
-| KPIs | Correct denominator, no double count/zero-as-100 |
+| KPIs | Correct denominator, no double counting/zero-as-100 |
 | Decision | Critical GO/NO-GO and owner responsibilities |
 
-## 36. Đáp án định hướng
+## 36. Guided answers
 
-### 36.1. Bản đồ tối thiểu đạt yêu cầu
+### 36.1. Minimum satisfactory map
 
-Một map phù hợp sẽ có **student profile service → enrollment → Kafka → consumers → analytics**, **enrollment → AI tool scoped projection → provider**, **API error handler → APM vendor**, **primary DB → snapshots/object versions → DR restore**, **support → screenshots → CI artifact**, **billing → restricted legal evidence**, **search/vector → rights/deletion ledger** và các flows tới SaaS/CSV/notifications.
+An adequate map includes **student profile service → enrollment → Kafka → consumers → analytics**, **enrollment → AI tool scoped projection → provider**, **API error handler → APM vendor**, **primary DB → snapshots/object versions → DR restore**, **support → screenshots → CI artifact**, **billing → restricted legal evidence**, **search/vector → rights/deletion ledger**, and flows to SaaS/CSVs/notifications.
 
-Không bắt buộc hình phải đẹp, nhưng phải **query được graph** để trả lời từ category sensitive tới source, destination, processor, copy, owner, purpose và lifecycle.
+The diagram does not have to be artistic, but the graph must be **queryable** to trace from a sensitive category to source, destination, processor, copy, owner, purpose, and lifecycle.
 
-### 36.2. Purpose, category và minimization
+### 36.2. Purpose, category, and minimization
 
-Enrollment cần **student safe ref/course ref/entitlement state**, không mặc định cần full birthdate, ID scan hoặc support transcript. AI Tutor cần **authorized course progress**, không full StudentEntity. Support có thể xem masked contact; raw reveal phải có **task-scoped grant**. Billing invoice dưới hold giữ đúng evidence trong **restricted store**; không mở quyền tiếp thị hoặc AI vì record còn tồn tại.
+Enrollment needs **student safe ref/course ref/entitlement state**, not full birthdate, ID scans, or support transcripts by default. AI Tutor needs **authorized course progress**, not full StudentEntity. Support may view masked contact; raw reveal requires a **task-scoped grant**. Billing invoices under hold preserve specific evidence in a **restricted store**; do not allow marketing or AI usage just because the record still exists.
 
-### 36.3. Giải trình copy và rights
+### 36.3. Explaining copies and rights
 
-Đối với Kafka: map **topic, producer, consumer groups, key/header/body, DLQ/retry và retained state**. Đối với AI: map **prompt/tool input, provider tenant, region, traces, vector chunks/memory và retention**. Đối với DR: map **snapshot chain, key/region/permission, restore target và current deletion ledger**.
+For Kafka: map **topics, producers, consumer groups, keys/headers/bodies, DLQs/retries, and retained state**. For AI: map **prompt/tool inputs, provider tenant, region, traces, vector chunks/memory, and retention**. For DR: map **snapshot chains, keys/regions/permissions, restore targets, and the current deletion ledger**.
 
-Một encrypted ZIP thiếu inspector là **UNKNOWN_CONTENT** cần owner và restricted review. CRM ACK chỉ xác nhận một bước workflow; có thể tiếp tục **PENDING_EXTERNAL/UNKNOWN_RESIDUAL**.
+An encrypted ZIP lacking an inspector is **UNKNOWN_CONTENT** needing an owner and restricted review. A CRM ACK confirms only a workflow step; it may remain **PENDING_EXTERNAL/UNKNOWN_RESIDUAL**.
 
-### 36.4. Kết quả metric
+### 36.4. Metric results
 
-Từ 250 eligible edges, 185 verified: **185/250 = 74%**. Pending + UNKNOWN là **(25+20)/250 = 18%**. Confirmed failures là **20/250 = 8%**. Copy governance = **120/160 = 75%**. Đơn vị là **known edges/copies**, không phải tỷ lệ dữ liệu cá nhân đã được xóa hoặc mức tuân thủ toàn công ty.
+Out of 250 eligible edges, 185 verified: **185/250 = 74%**. Pending + UNKNOWN is **(25+20)/250 = 18%**. Confirmed failures is **20/250 = 8%**. Copy governance = **120/160 = 75%**. Units are **known edges/copies**, not percentage of personal data deleted or organization-wide compliance.
 
-### 36.5. Test và quyết định release
+### 36.5. Tests and release decision
 
-Với APM: gửi **synthetic email marker** qua success/error flows, kiểm **actual application→APM serialized event**, không chỉ dashboard sau ingest. Với AI: mock provider/approved test account, assert input chỉ gồm **course status/progress fields** và không có raw entity ở request/trace/fallback. Positive tests đảm bảo enrollment và tutor vẫn phục vụ đúng user.
+For APM: send a **synthetic email marker** through success/error flows, inspect **actual application→APM serialized events**, not just the post-ingest dashboard. For AI: mock the provider/approved test account, assert input contains only **course status/progress fields** with no raw entity in requests/traces/fallbacks. Positive tests ensure enrollment and tutor still serve authorized users.
 
-Raw PII tới external APM, unauthorized AI oversharing và CI real screenshot cần **containment, scope review, fix-at-source, test current build**. Release **không nên được tự động GO** vì aggregate 74%; critical severity/owners quyết định NO_GO hoặc risk treatment theo authority. Sign-off liệt kê **remaining FAILED/PENDING/UNKNOWN, copy residuals và next review**.
+Raw PII to external APM, unauthorized AI oversharing, and real CI screenshots require **containment, scope review, fix-at-source, and current-build testing**. Release **must not auto-GO** due to the 74% aggregate; critical severity/owners decide NO_GO or risk treatment per authority. Sign-off lists **remaining FAILED/PENDING/UNKNOWN, copy residuals, and next review**.
 
-### 36.6. Bài học
+### 36.6. Takeaways
 
-**Data map là nền để đặt đúng câu hỏi và hành động**, không phải bằng chứng tự thân. Một flow có đủ metadata nhưng không test sink không giống **reconciled-current**; một deletion request có policy nhưng thiếu restore path chưa bảo đảm chống resurrection.
+**A data map is the basis for asking the right questions and acting**, not self-sufficient evidence. A flow with complete metadata yet untested sinks is not **reconciled-current**; a deletion request with a policy but missing restore paths does not prevent resurrection.
 
-## 37. Những hiểu lầm và anti-pattern của data map production
+## 37. Misconceptions and anti-patterns in production data maps
 
-| Hiểu lầm | Vì sao sai | Điều cần làm |
+| Misconception | Why it is wrong | What to do |
 | --- | --- | --- |
-| “Có sơ đồ API→DB là xong.” | Thiếu data categories, sinks, copies | Source-to-recipient graph |
-| “Chỉ inventory bảng.” | Không thấy logs, AI, SaaS | Nodes và edges liên thông |
-| “CMDB là data map.” | Thiếu contents/purpose | Nối catalog/lineage |
-| “Một mũi tên đủ.” | Không biết field, actor, recipient | Typed edge contract |
-| “Source label áp cho mọi copy.” | Purpose/access/region khác | Effective label theo context |
-| “Có GDPR/privacy policy chung đủ.” | Không chứng minh field necessity | Purpose-specific approval |
-| “Role có SELECT là được export.” | Permission khác authority | Recipient review |
-| “Full Kafka entity an toàn vì TLS.” | Thừa fields/consumers | Minimal producer schema |
-| “UI che thì API cũng che.” | Raw JSON/DOM có thể còn | Boundary test |
-| “APM chỉ là vận hành.” | Collector có PII copy | Map telemetry |
-| “Collector redact là source sạch.” | Raw đã rời source | Source-side sanitization |
-| “Metric tags không thể nhạy.” | Email/ID có thể linkable | Label allowlist |
-| “AI reply không chứa PII là đủ.” | Prompt/tool đã gửi raw | Pre-provider projection |
-| “Embedding tự vô danh.” | Source-derived/linkable | Lineage/classification |
-| “Không train là không lưu.” | Provider logs/cache khác training | Exact features/terms |
-| “SaaS region một nơi đại diện tất cả.” | Backup/support/subprocessor khác | Exact recipient map |
-| “Backup mã hóa nghĩa dữ liệu không nhạy.” | Key-holder đọc raw | Raw classification and IAM |
-| “Object current xóa là mọi version xóa.” | Noncurrent/replica còn | Version-aware copy registry |
-| “PDF tô đen là redact thật.” | Text layer/metadata còn | Extract/byte verification |
-| “CI/test không cần map.” | Artifacts có thể dùng data thật | Test copy inventory |
-| “Tên synthetic.csv là data giả.” | Có thể production dump | Provenance validation |
-| “No findings nghĩa clean.” | Sensor có thể hỏng | Health and UNKNOWN |
-| “Encrypted ZIP không scan được nghĩa sạch.” | No evidence | Restricted review |
-| “Map sửa hôm nay nghĩa current.” | Evidence build cũ | Version/freshness checks |
-| “Không có traffic nghĩa flow mất.” | Dormant jobs, fallback | Declared+test |
-| “Unknown owner có thể exclude.” | Che lỗ hổng | Governed review |
-| “Đếm endpoints là đếm edges.” | Một endpoint nhiều sinks | Canonical edge unit |
-| “100% declared là verified.” | Deployment/test khác | Evidence tiers |
-| “Zero denominator là 100%.” | Rỗng có thể do sensor lỗi | N/A + source health |
-| “Coverage cao thì GO.” | Một raw KYC export đủ nghiêm trọng | Critical gate |
-| “Risk acceptance bỏ mọi luật.” | Mandatory duties khác | Authority-based decision |
-| “Vendor ACK là global deletion.” | Backups chưa kiểm | Scoped evidence |
-| “Delete 204 xóa hết copies.” | History/AI/backups còn | Copy graph and readback |
-| “Rollback từ snapshot cũ an toàn.” | Rights/labels/tokens stale | Recheck current ledger |
-| “Hold nghĩa được dùng cho AI.” | Preservation khác reuse | Restricted hold purpose |
-| “Chỉ cần cập nhật hằng năm.” | Deploy/SDK/provider đổi | Change triggers |
-| “Xóa retired edge khỏi map.” | Historical residuals còn | Retired lineage status |
-| “Map nên có full raw record để audit.” | Biến map thành PII lake | Safe metadata refs |
-| “One tool sẽ khám phá mọi shadow export.” | Scan scopes/methods giới hạn | Multi-source reconciliation |
-| “Copy count giảm là risk giảm.” | Có thể mất connector | Sensor health and cohorts |
-| “Test pass là mọi environment safe.” | Scope/build khác | Scoped claims |
-| “Owner là tên một team chung.” | Không có accountability | Assigned role/case owner |
-| “Dữ liệu phải giữ theo hold nên không cần retention map.” | Hold cần review/release | Scoped governance |
-| “Một version map dùng mãi.” | Field/recipient/purpose đổi | Versioned snapshots |
-| “Không có raw email thì derived data PUBLIC.” | Reidentification possible | Contextual review |
-| “Có data map thì không cần authorization test.” | Map ghi intent, không enforce | Runtime security proof |
-| “Release hoàn tất thì map bất biến.” | New flows và copies liên tục | Handover/monitoring |
+| “Having an API→DB diagram means done.” | Misses data categories, sinks, copies | Source-to-recipient graph |
+| “Only inventory tables.” | Misses logs, AI, SaaS | Interconnected nodes and edges |
+| “CMDB is a data map.” | Lacks contents/purpose | Link catalog/lineage |
+| “One arrow suffices.” | Misses fields, actors, recipients | Typed edge contract |
+| “Source label applies to all copies.” | Purpose/access/region differ | Effective label per context |
+| “A generic GDPR/privacy policy suffices.” | Does not prove field necessity | Purpose-specific approval |
+| “A role with SELECT may export.” | Permission differs from authority | Recipient review |
+| “Full Kafka entity is safe due to TLS.” | Excess fields/consumers | Minimal producer schema |
+| “If UI hides it, API hides it too.” | Raw JSON/DOM may remain | Boundary test |
+| “APM is just operations.” | Collector holds a PII copy | Map telemetry |
+| “Collector redaction means source is clean.” | Raw already left source | Source-side sanitization |
+| “Metric tags cannot be sensitive.” | Email/ID can be linkable | Label allowlist |
+| “AI reply lacking PII is enough.” | Prompt/tool already sent raw | Pre-provider projection |
+| “Embeddings are automatically anonymous.” | Source-derived/linkable | Lineage/classification |
+| “No-training means no-storage.” | Provider logs/caches differ from training | Exact features/terms |
+| “One SaaS region represents everything.” | Backups/support/subprocessors differ | Exact recipient map |
+| “Encrypted backup means data isn't sensitive.” | Key-holders read raw | Raw classification and IAM |
+| “Deleting current object deletes all versions.” | Noncurrent/replicas remain | Version-aware copy registry |
+| “Black-box PDF overlay is real redaction.” | Text layer/metadata remain | Extract/byte verification |
+| “CI/test needs no map.” | Artifacts may use real data | Test copy inventory |
+| “Filename synthetic.csv means fake data.” | Could be a production dump | Provenance validation |
+| “No findings means clean.” | Sensor might be broken | Health and UNKNOWN |
+| “Unscannable encrypted ZIP means clean.” | No evidence | Restricted review |
+| “Map edited today means current.” | Evidence from old build | Version/freshness checks |
+| “No traffic means flow is gone.” | Dormant jobs, fallbacks | Declared+test |
+| “Unknown owner can be excluded.” | Hides gaps | Governed review |
+| “Counting endpoints is counting edges.” | One endpoint has multiple sinks | Canonical edge unit |
+| “100% declared means verified.” | Deployment/testing differ | Evidence tiers |
+| “Zero denominator is 100%.” | Empty could be sensor failure | N/A + source health |
+| “High coverage means GO.” | One raw KYC export is severe enough | Critical gate |
+| “Risk acceptance overrides all laws.” | Mandatory duties differ | Authority-based decision |
+| “Vendor ACK means global deletion.” | Backups unverified | Scoped evidence |
+| “Delete 204 erases all copies.” | History/AI/backups remain | Copy graph and readback |
+| “Rollback from old snapshot is safe.” | Rights/labels/tokens stale | Recheck current ledger |
+| “Hold means usable for AI.” | Preservation differs from reuse | Restricted hold purpose |
+| “Annual updates suffice.” | Deploys/SDKs/providers change | Change triggers |
+| “Delete retired edge from map.” | Historical residuals remain | Retired lineage status |
+| “Map should hold full raw records for audit.” | Turns map into PII lake | Safe metadata refs |
+| “One tool will discover all shadow exports.” | Scan scopes/methods limited | Multi-source reconciliation |
+| “Copy count dropped means risk dropped.” | Could be lost connector | Sensor health and cohorts |
+| “Test pass means all environments safe.” | Scopes/builds differ | Scoped claims |
+| “Owner is a generic team name.” | Lacks accountability | Assigned role/case owner |
+| “Held data needs no retention map.” | Holds need review/release | Scoped governance |
+| “One map version works forever.” | Fields/recipients/purposes change | Versioned snapshots |
+| “No raw email means derived data is PUBLIC.” | Reidentification possible | Contextual review |
+| “Having a data map eliminates authz tests.” | Map states intent, does not enforce | Runtime security proof |
+| “Once released, map is immutable.” | New flows and copies emerge | Handover/monitoring |
 
-### 37.1. Câu hỏi tự kiểm
+### 37.1. Self-check question
 
-Chọn category **personal_contact** và thử lần theo **source → collection/processing → every critical recipient/copy → policy/owner → retention/deletion/restore**. Nếu graph dừng ở “cloud”, một vendor không xác định hoặc UNKNOWN không có owner, checklist còn gap. Nếu thấy unapproved raw transfer thực tế, đây là **known failure**, không được đổi nhãn thành UNKNOWN để giảm severity.
+Pick the **personal_contact** category and try tracing **source → collection/processing → every critical recipient/copy → policy/owner → retention/deletion/restore**. If the graph stops at “cloud”, an unidentified vendor, or an unowned UNKNOWN, the checklist still has gaps. If an actual unapproved raw transfer is found, that is a **known failure**—never relabel it UNKNOWN to lower severity.
 
-### 37.2. Không tối ưu số lượng boxes
+### 37.2. Do not optimize for box count
 
-Một map có hàng nghìn assets nhưng thiếu **business purpose, actual flow tests, ownership và copy lifecycle** có thể kém hơn map nhỏ có scope rõ, bằng chứng mới và được cập nhật khi thay đổi.
+A map with thousands of assets lacking **business purpose, actual flow tests, ownership, and copy lifecycle** can be worse than a smaller map with clear scope, fresh evidence, and updates upon change.
 
-## 38. Handover và vận hành data map sau production release
+## 38. Handover and operating the data map post-release
 
-Một data map không có **change owner và refresh process** sẽ nhanh chóng trở thành sơ đồ lịch sử. Bàn giao cần hỗ trợ công việc thường ngày: onboarding integrations, reviews, security incidents, data subject requests, retention/deletion và DR drills.
+A data map without a **change owner and refresh process** quickly becomes a historical diagram. Handover must support daily operations: onboarding integrations, reviews, security incidents, data subject requests, retention/deletion, and DR drills.
 
-### 38.1. Bộ tài liệu và thông tin bàn giao
+### 38.1. Handover artifact and info kit
 
-| Artifact | Nội dung tối thiểu | Người tiếp nhận |
+| Artifact | Minimum content | Recipient |
 | --- | --- | --- |
 | Scope snapshot | Service/release, environment/tenant, regions, exclusions | Release manager/Data Steward |
-| Asset registry | Source/derived/transient/backup owners và category | Data Steward/Platform |
+| Asset registry | Source/derived/transient/backup owners and categories | Data Steward/Platform |
 | Flow registry | Source→sink, field scope, actor, purpose, recipients | Engineering/Data Owner |
-| Copy registry | Replica, logs, vendor imports, DLQ, CI, backup versions | Store/processor owners |
+| Copy registry | Replicas, logs, vendor imports, DLQs, CI, backup versions | Store/processor owners |
 | Evidence manifest | Scan/test/deployment version, method, checked at | Security/QA |
-| Purpose/authority map | Processing necessity, recipient, constraints | Data Owner/Privacy |
-| Lifecycle map | Retention anchor, holds, deletion/restore propagation | Records/DBA |
+| Purpose/authority map | Processing necessity, recipients, constraints | Data Owner/Privacy |
+| Lifecycle map | Retention anchors, holds, deletion/restore propagation | Records/DBA |
 | Open gaps | FAILED/PENDING/UNKNOWN, severity, owner, next checks | Security/Release owner |
 | Exceptions | Scope, mitigation, approver, expiry/review | Governance/risk owner |
 | Monitoring | Schema drift, new recipients, scanner health alerts | SRE/Platform |
 | Incident runbook | Raw egress/credential/new flow containment | Security/IR |
 | Change review protocol | Triggers, approval, versioning, evidence renewal | Service owners |
 
-### 38.2. Sự kiện nào cần cập nhật map?
+### 38.2. Events requiring map updates
 
-- **Code/schema:** thêm field, route, exporter, event, error payload hoặc query projection.
-- **Infrastructure:** thêm DB replica, bucket, region, backup, managed service.
-- **Data processing:** ETL mới, scheduled export, BI view, feature store, vector index.
-- **Client/SDK:** mobile permission, session replay, browser storage, autocapture.
-- **AI/model:** new tool, RAG corpus, provider fallback, prompt logging, agent memory.
-- **Vendors:** new tenant/account, processor/subprocessor, support access, terms/retention.
-- **Governance:** purpose, label/category, owner, legal hold, subject rights hoặc retention thay đổi.
-- **Incident:** scanner tìm raw PII/secret, unapproved transfer, remediation/decommission.
+- **Code/schema:** adding fields, routes, exporters, events, error payloads, or query projections.
+- **Infrastructure:** adding DB replicas, buckets, regions, backups, managed services.
+- **Data processing:** new ETL, scheduled exports, BI views, feature stores, vector indexes.
+- **Client/SDK:** mobile permissions, session replay, browser storage, autocapture.
+- **AI/model:** new tools, RAG corpora, provider fallbacks, prompt logging, agent memory.
+- **Vendors:** new tenants/accounts, processors/subprocessors, support access, terms/retention.
+- **Governance:** purpose, label/category, owner, legal hold, subject rights, or retention changes.
+- **Incident:** scanner finds raw PII/secrets, unapproved transfers, remediation/decommissioning.
 
-### 38.3. Bảo tồn lineage khi retire
+### 38.3. Preserving lineage upon retirement
 
-Một API route đã tắt vẫn có thể để lại **export files, logs, queues, cached copies, archived prompts và backups**. Thay vì xóa flow record, chuyển **RETIRED_WITH_RESIDUAL_COPIES** (nếu phù hợp) và giữ approved historical lineage cho disposition/incident.
+A disabled API route can still leave behind **export files, logs, queues, cached copies, archived prompts, and backups**. Instead of deleting the flow record, transition to **RETIRED_WITH_RESIDUAL_COPIES** (if appropriate) and preserve approved historical lineage for disposition/incidents.
 
-### 38.4. Map không thay runtime security controls
+### 38.4. A map does not replace runtime security controls
 
-Khi service gặp lỗi policy evaluation, phải có **source/API/egress enforcement** fail-safe đúng yêu cầu. Data map cung cấp metadata để **thiết kế và xác minh controls**, không thể tự chặn raw transfer nếu enforcement chưa triển khai.
+When a service encounters a policy evaluation failure, **source/API/egress enforcement** must fail safely as required. The data map provides metadata to **design and verify controls**, and cannot itself block raw transfers if enforcement is unimplemented.
 
-### 38.5. Governance cho chính map metadata
+### 38.5. Governance for map metadata itself
 
-Data map có thể tiết lộ **cấu trúc bảo mật, tên hệ thống, recipients và sensitive business processes**. Dùng **least privilege, owner/audit, retention/backup strategy**, và không lưu raw production records trong evidence. Khi cần restricted case evidence, tham chiếu **safe evidence ref**.
+A data map can expose **security architecture, system names, recipients, and sensitive business processes**. Apply **least privilege, owner/auditing, retention/backup strategies**, and never store raw production records in evidence. When restricted case evidence is needed, reference a **safe evidence ref**.
 
-## 39. Checklist production — Đã có data map
+## 39. Production checklist — Data map established
 
-Checklist sau là **bộ câu hỏi kiểm chứng**. Tích ô chỉ khi có **scope/evidence hiện hành**, không tích từ niềm tin hoặc một tên file.
+The checklist below is a **verification question set**. Check boxes only with **current scope/evidence**, never out of faith or a filename.
 
-### 39.1. Xác nhận phạm vi
+### 39.1. Confirming scope
 
-- [ ] Xác định đúng service, release/build, môi trường, tenant, vùng triển khai và as-of snapshot.
-- [ ] Có approved business purpose và phạm vi dữ liệu/record classes.
-- [ ] Out-of-scope có owner, lý do và hạn xem xét; không giấu shadow paths.
-- [ ] Có canonical IDs cho asset, edge, copy; không dùng raw personal IDs.
-- [ ] Có asset/node registry, directed flow registry, copy registry và evidence ledger.
-- [ ] Source-of-truth, derived storage, telemetry, transit, backups, external recipients được tách rõ.
-- [ ] Multi-tenant/region/account boundaries có locator và authorization.
-- [ ] Các source discovery methods và giới hạn quan sát được công bố.
-- [ ] Graph có chiều và loại edge, không chỉ mô tả topology máy chủ.
-- [ ] Data map metadata store có owner, RBAC và retention.
+- [ ] Exact service, release/build, environment, tenant, deployment region, and as-of snapshot identified.
+- [ ] Approved business purposes and data/record class scope exist.
+- [ ] Out-of-scope items have owner, reason, and review deadline; shadow paths not hidden.
+- [ ] Canonical IDs exist for assets, edges, copies; raw personal IDs not used.
+- [ ] Asset/node registry, directed flow registry, copy registry, and evidence ledger exist.
+- [ ] Source-of-truth, derived storage, telemetry, transit, backups, external recipients separated.
+- [ ] Multi-tenant/region/account boundaries have locators and authorization.
+- [ ] Source discovery methods and observation limits disclosed.
+- [ ] Graph has direction and edge types, not just server topology.
+- [ ] Data map metadata store has owner, RBAC, and retention.
 
-### 39.2. Phân loại, mục đích và quyền
+### 39.2. Classification, purpose, and access
 
-- [ ] Các dữ liệu personal/contact/identity/payment/secrets/free text/derived được phân loại.
-- [ ] Mixed data có effective label/protection phù hợp.
-- [ ] Unknown/unsupported data được ghi UNKNOWN, không tự PUBLIC.
-- [ ] Mỗi critical edge có Data Owner và exact purpose/necessity.
-- [ ] Processing authority, actor/role/tenant/action được review theo chính sách áp dụng.
-- [ ] Field allowlist cho từng destination/recipient được phê duyệt.
-- [ ] Source-side projection đã kiểm, không full entity by default.
-- [ ] Mask/redact/token/omit và enforcement boundary được map.
-- [ ] Approved raw reveal/break-glass có case scope và expiry/audit.
-- [ ] Có version của classification, policy và deployed schema.
-- [ ] Dữ liệu derived/hashed/embedding được xem xét linkability/inference risk.
-- [ ] New-purpose reuse không tự được approved vì dữ liệu có sẵn.
+- [ ] Personal/contact/identity/payment/secrets/free-text/derived data classified.
+- [ ] Mixed data has appropriate effective label/protection.
+- [ ] Unknown/unsupported data recorded as UNKNOWN, not defaulted to PUBLIC.
+- [ ] Every critical edge has a Data Owner and exact purpose/necessity.
+- [ ] Processing authority, actor/role/tenant/action reviewed per applicable policy.
+- [ ] Field allowlists approved for each destination/recipient.
+- [ ] Source-side projection verified, not full entity by default.
+- [ ] Mask/redact/token/omit and enforcement boundaries mapped.
+- [ ] Approved raw reveal/break-glass has case scope and expiry/audit.
+- [ ] Classification, policy, and deployed schema versions tracked.
+- [ ] Derived/hashed/embedding data assessed for linkability/inference risk.
+- [ ] New-purpose reuse not auto-approved merely because data already exists.
 
-### 39.3. Mọi nơi phát sinh hoặc giữ bản sao
+### 39.3. Every place copies are generated or held
 
-- [ ] Browser, mobile SDK, input autocapture, session replay, offline caches được kiểm.
-- [ ] REST/GraphQL/gRPC/SSE/WebSocket/error bodies và debug endpoints được xem xét.
-- [ ] HTTP logs/APM/SQL diagnostics/tracing/crash/metrics labels là sinks trong graph.
-- [ ] Kafka message body, key, headers, DLQ, retry, CDC và consumers được map.
-- [ ] Search, Redis cache, data lake, warehouse, BI views, scheduled CSV/PDF được map.
-- [ ] AI/RAG tool results, prompts, embeddings, provider settings, traces và memory có source lineage.
-- [ ] External CRM, carrier, payment, email, observability/AI vendor có exact tenant/account/region.
-- [ ] Subprocessors/onward copies được kiểm theo contract và khả năng evidence.
-- [ ] Dev/test/staging/CI/developer copies có provenance, restrictions và disposal.
-- [ ] Object stores có current/noncurrent versions, metadata/tags, snapshots/replicas.
-- [ ] Database backup/DR có chain/location/encryption/key/restore rights mapping.
-- [ ] External/processor file imports, rejected rows và support attachments có copy owner.
-- [ ] Không có logging full raw body/secret ngoài approved restricted case workflow.
-- [ ] Current mapped graph khớp deployed source/sink contracts trong scope.
+- [ ] Browser, mobile SDK, input autocapture, session replay, offline caches checked.
+- [ ] REST/GraphQL/gRPC/SSE/WebSocket/error bodies and debug endpoints reviewed.
+- [ ] HTTP logs/APM/SQL diagnostics/tracing/crash/metrics labels included as sinks in graph.
+- [ ] Kafka message bodies, keys, headers, DLQs, retries, CDC, and consumers mapped.
+- [ ] Search, Redis caches, data lakes, warehouses, BI views, scheduled CSV/PDFs mapped.
+- [ ] AI/RAG tool results, prompts, embeddings, provider settings, traces, and memory have source lineage.
+- [ ] External CRM, carrier, payment, email, observability/AI vendors have exact tenant/account/region.
+- [ ] Subprocessors/onward copies checked per contracts and evidence capability.
+- [ ] Dev/test/staging/CI/developer copies have provenance, restrictions, and disposal.
+- [ ] Object stores cover current/noncurrent versions, metadata/tags, snapshots/replicas.
+- [ ] Database backups/DR map chains/locations/encryption/keys/restore rights.
+- [ ] External/processor file imports, rejected rows, and support attachments have copy owners.
+- [ ] No logging of full raw bodies/secrets outside approved restricted case workflows.
+- [ ] Current mapped graph matches deployed source/sink contracts in scope.
 
-### 39.4. Retention, legal holds và quyền chủ thể
+### 39.4. Retention, legal holds, and subject rights
 
-- [ ] Record/copy classes có retention rule và original trusted business anchor.
-- [ ] Retention không reset bởi import/migration hoặc new target timestamp.
-- [ ] Legal holds có scoped authority, restricted preservation, review/release.
-- [ ] Correction/restriction/erasure rights ledger ảnh hưởng đúng critical paths.
-- [ ] Deletion propagation có source→copy lineage, gồm search/vector/queues khi áp dụng.
-- [ ] Replay/CDC/rollback/restore chống resurrect deleted or revoked data.
-- [ ] Backup versions và external copies có valid policy/owner.
-- [ ] Store-specific disposition state tách ACK, requested, attested, verified, unknown.
-- [ ] Không gọi một DELETE API response là global deletion proof.
-- [ ] Không purge archived/evidence records có obligation/hold chưa giải quyết.
-- [ ] Historical flows retired vẫn truy được residual copies.
+- [ ] Record/copy classes have retention rules and original trusted business anchors.
+- [ ] Retention not reset by imports/migrations or new target timestamps.
+- [ ] Legal holds have scoped authority, restricted preservation, review/release.
+- [ ] Correction/restriction/erasure rights ledger propagates along critical paths.
+- [ ] Deletion propagation has source→copy lineage, including search/vector/queues where applicable.
+- [ ] Replay/CDC/rollback/restore prevents resurrecting deleted or revoked data.
+- [ ] Backup versions and external copies have valid policies/owners.
+- [ ] Store-specific disposition states separate ACK, requested, attested, verified, unknown.
+- [ ] Never call a single DELETE API response global deletion proof.
+- [ ] Never purge archived/evidence records with unresolved obligations/holds.
+- [ ] Retired historical flows still trace residual copies.
 
-### 39.5. Bằng chứng, số liệu và release decision
+### 39.5. Evidence, metrics, and release decision
 
-- [ ] Tách **DECLARED, DISCOVERED, OBSERVED, RECONCILED_CURRENT** trong registry.
-- [ ] Trạng thái FAILED/PENDING/UNKNOWN không bị tính verified.
-- [ ] Có source/schema/PEP build version, last success và evidence method/depth.
-- [ ] Map được review sau latest relevant deploy/schema/SDK/vendor change.
-- [ ] Đo **V/E edge coverage** và **D/C copy governance** với denominator rõ ràng.
-- [ ] Zero denominator hiển thị N/A và kiểm sensor/scope thật.
-- [ ] Critical category/sink coverage có report riêng, không bị trung bình hóa.
-- [ ] Scanner health, unsupported formats, unknown owners được công khai.
-- [ ] Có ít nhất positive business và negative privacy assertions cho critical paths.
-- [ ] Test actual serialized outputs tại API, logs, Kafka, AI tool, CSV/PDF khi liên quan.
-- [ ] Test error/retry/fallback/dormant/restore paths có risk cao.
-- [ ] Unapproved external raw transfer/secret leak/cross-tenant access được containment.
-- [ ] Risk acceptance (nếu có) ghi owner, scope, mitigation, expiry; không override nghĩa vụ.
-- [ ] Data Owner/Security/Privacy/Records sign-off theo policy và category.
-- [ ] GO/NO-GO note gắn release, current evidence refs và open issues.
-- [ ] Handover owner, monitoring alerts và change-trigger process có hiệu lực.
+- [ ] Separate **DECLARED, DISCOVERED, OBSERVED, RECONCILED_CURRENT** in registry.
+- [ ] FAILED/PENDING/UNKNOWN states not counted as verified.
+- [ ] Source/schema/PEP build versions, last success, and evidence method/depth recorded.
+- [ ] Map reviewed after latest relevant deploy/schema/SDK/vendor change.
+- [ ] **V/E edge coverage** and **D/C copy governance** measured with clear denominators.
+- [ ] Zero denominator displays N/A and checks real sensor/scope health.
+- [ ] Critical category/sink coverage reported separately, not averaged away.
+- [ ] Scanner health, unsupported formats, unknown owners disclosed.
+- [ ] At least positive business and negative privacy assertions exist for critical paths.
+- [ ] Actual serialized outputs tested at API, logs, Kafka, AI tools, CSV/PDF where relevant.
+- [ ] High-risk error/retry/fallback/dormant/restore paths tested.
+- [ ] Unapproved external raw transfers/secret leaks/cross-tenant access contained.
+- [ ] Risk acceptance (if any) records owner, scope, mitigation, expiry; never overrides duties.
+- [ ] Data Owner/Security/Privacy/Records sign-offs per policy and category.
+- [ ] GO/NO-GO note ties to release, current evidence refs, and open issues.
+- [ ] Handover owners, monitoring alerts, and change-trigger processes active.
 
-### 39.6. Ví dụ biên bản GO/NO-GO bằng YAML
+### 39.6. Example GO/NO-GO sign-off in YAML
 
 ~~~yaml
 production_data_map_signoff:
@@ -1964,15 +1964,14 @@ production_data_map_signoff:
   note: "Synthetic illustration. Coverage is not proof of global data safety."
 ~~~
 
-Đây là **bộ dữ liệu và quyết định minh họa**. Với critical raw disclosure chưa được xử lý, quyết định **NO_GO** có cơ sở rõ ràng. Một hệ thống khác có thể được GO với approved bounded noncritical gaps, nhưng chỉ theo **nghĩa vụ và risk policy thực tế**, không tự áp ngưỡng 74% như chuẩn chung.
+This is an **illustrative dataset and decision**. With unresolved critical raw disclosures, a **NO_GO** decision is clearly justified. Another system might reach GO with approved bounded noncritical gaps, strictly per **actual obligations and risk policy**, without applying a 74% threshold as a universal standard.
 
-## 40. Tổng kết: data map phải sống cùng hệ thống production
+## 40. Summary: the data map must live with the production system
 
-Tiêu chí **“Đã có data map”** không có nghĩa đội dự án đã vẽ một sơ đồ đẹp. Nó đòi khả năng **đi từ loại dữ liệu nhạy cảm đến nơi thu thập, xử lý, biến đổi, lưu giữ, chia sẻ, backup và xóa**, với owner và mục đích rõ ràng. Data map phải nối **source, flow, recipient, derived/copy instances, category/label, actor/access, retention/hold/rights và evidence hiện hành**.
+The criterion **“Data map established”** does not mean the project team drew a pretty diagram. It demands the ability to **trace from sensitive data categories to where they are collected, processed, transformed, stored, shared, backed up, and deleted**, with clear owners and purposes. The data map must connect **sources, flows, recipients, derived/copy instances, categories/labels, actors/access, retention/holds/rights, and current evidence**.
 
-Một **map production-ready** có **scope/version, canonical graph, critical-flow verification, known limitations và cơ chế phát hiện thay đổi**. Data map còn phải bao phủ những nơi thường bị bỏ quên như **logs/APM, Kafka DLQ, analytics, AI prompt/tool context, SaaS exports, CI test artifacts, object versions và DR restores**. Không thể đánh đồng **policy declaration với runtime enforcement**, vendor ACK với physical deletion, hoặc scanner không thấy dữ liệu với không có dữ liệu.
+A **production-ready map** has **scope/version, a canonical graph, critical-flow verification, known limitations, and change detection mechanisms**. The data map must also cover commonly forgotten places like **logs/APM, Kafka DLQs, analytics, AI prompt/tool context, SaaS exports, CI test artifacts, object versions, and DR restores**. Never equate **policy declarations with runtime enforcement**, vendor ACKs with physical deletion, or scanners seeing no data with no data existing.
 
-Khi release, hãy đọc **verified edge coverage và copy governance** cùng các **FAILED/PENDING/UNKNOWN critical gaps**; các chỉ số này mô tả **độ đầy đủ và tin cậy của bản đồ trong phạm vi đã biết**, không phải tuyên bố tự động về tuân thủ hay xóa hết dữ liệu. Sau release, mọi thay đổi schema, code, SDK, region, provider, purpose hoặc retention cần được phản ánh trong map và bằng chứng.
+At release, read **verified edge coverage and copy governance** alongside **FAILED/PENDING/UNKNOWN critical gaps**; these metrics describe **map completeness and reliability within known scope**, not automatic claims of compliance or full erasure. Post-release, every schema, code, SDK, region, provider, purpose, or retention change must be reflected in the map and its evidence.
 
-**Ghi nhớ:** **Đừng tick “Đã có data map” chỉ vì có diagram.** Hãy **truy vết node–edge–copy tới từng mục đích, người nhận và owner, đối chiếu deployed/runtime evidence, kiểm các đường dữ liệu nhạy và quyền vòng đời, giữ UNKNOWN minh bạch**, rồi chỉ kết luận đạt production gate trong **phạm vi đã kiểm chứng và có người chịu trách nhiệm cập nhật khi hệ thống thay đổi**.
-
+**Takeaway:** **Never check off “Data map established” just because a diagram exists.** **Trace node–edge–copy to every purpose, recipient, and owner, reconcile deployed/runtime evidence, verify sensitive data paths and lifecycle rights, keep UNKNOWN transparent**, and conclude the production gate is met only within the **verified scope with accountable owners maintaining updates as the system evolves**.

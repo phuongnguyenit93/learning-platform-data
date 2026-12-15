@@ -1,16 +1,16 @@
-# Rò rỉ liên kết khôi phục trong analytics
+# Recovery link leakage in analytics
 
-## 1. Khi một lượt xem trang làm lộ quyền khôi phục
+## 1. When a page view exposes recovery privilege
 
-Liên kết khôi phục thường mang một token cho phép tiếp tục một thao tác nhạy cảm: đặt lại mật khẩu, khôi phục MFA hoặc bắt đầu quy trình đăng ký lại passkey sau khi mất thiết bị. Nếu token hoạt động như một **bearer credential**, người sở hữu nó có thể thực hiện quyền mà token cấp trong thời gian còn hiệu lực, trừ khi hệ thống yêu cầu thêm bằng chứng.
+A recovery link often carries a token that allows continuing a sensitive operation: resetting a password, recovering MFA, or starting a process to re-register a passkey after losing a device. If the token acts as a **bearer credential**, whoever possesses it can exercise the privilege the token grants while it remains valid, unless the system requires additional evidence.
 
-Xét liên kết minh họa sau; mọi token trong bài đều là dữ liệu giả:
+Consider the following illustrative link; all tokens in this article are dummy data:
 
 ```text
 https://accounts.example.test/recovery/password?token=DEMO_SECRET_NOT_VALID
 ```
 
-Trang khôi phục dùng chung layout với trang công khai. Layout nạp tag manager và tự động gửi lượt xem:
+The recovery page shares a layout with public pages. The layout loads a tag manager and automatically sends a page view:
 
 ```json
 {
@@ -19,44 +19,44 @@ Trang khôi phục dùng chung layout với trang công khai. Layout nạp tag m
 }
 ```
 
-Ứng dụng chưa hề chủ động gọi một API “gửi token cho bên thứ ba”. Tuy nhiên, SDK đã sao chép URL chứa token vào payload. Dữ liệu có thể tiếp tục đi qua hàng đợi, máy chủ thu thập, kho dữ liệu, dashboard, bản xuất và tài khoản của người phân tích.
+The application never explicitly called an API to "send the token to a third party". However, the SDK copied the URL containing the token into the payload. The data can continue flowing through queues, collection servers, data warehouses, dashboards, exports, and analysts' accounts.
 
-Điểm cần bảo vệ là ranh giới giữa **quyền khôi phục tài khoản** và **dữ liệu đo lường**. Người được quyền xem báo cáo chuyển đổi không mặc nhiên được quyền đặt lại mật khẩu hay thay yếu tố xác thực của người dùng.
+What must be protected is the boundary between **account recovery privilege** and **measurement data**. Someone authorized to view conversion reports is not implicitly authorized to reset passwords or replace users' authentication factors.
 
-HTTPS bảo vệ dữ liệu trên đường truyền tới nơi nhận. Nó vẫn chuyển nguyên payload nhạy cảm cho máy chủ analytics nếu ứng dụng gửi payload đó.
+HTTPS protects data in transit to the recipient. It still delivers the intact sensitive payload to the analytics server if the application sends that payload.
 
-## 2. Những đường đi của liên kết vào hệ thống đo lường
+## 2. Paths by which links enter measurement systems
 
-| Nguồn thu thập | Dữ liệu có thể bị sao chép | Tình huống thường gặp |
+| Collection source | Data that may be copied | Common scenario |
 | --- | --- | --- |
-| Tự động ghi nhận lượt xem | URL hiện tại, tiêu đề, nguồn giới thiệu | SDK khởi tạo trong layout trước mã xử lý recovery |
-| Theo dõi điều hướng SPA | URL cũ, URL mới, trạng thái router | Chuyển sang trang lỗi làm SDK gửi lại URL có token |
-| Theo dõi lượt nhấp | `href`, nhãn liên kết, thuộc tính phần tử | Email hoặc trang hỗ trợ chứa liên kết khôi phục |
-| Session replay | DOM, thuộc tính, trạng thái biểu mẫu | Token nằm trong input ẩn hoặc thuộc tính HTML |
-| Báo lỗi và giám sát hiệu năng | URL, breadcrumb, request body | Handler lỗi đính kèm toàn bộ request để chẩn đoán |
-| Thu thập phía máy chủ | Request target, header, tham số | Proxy analytics nhận URL nguyên bản rồi chuyển tiếp |
-| Theo dõi click trong email | Địa chỉ đích đầy đủ của liên kết | Nhà cung cấp email bọc recovery URL qua miền theo dõi |
+| Automatic page view recording | Current URL, title, referrer | SDK initialized in the layout before recovery handling code |
+| SPA navigation tracking | Old URL, new URL, router state | Transitioning to an error page causes the SDK to re-send the tokenized URL |
+| Click tracking | `href`, link label, element attributes | Emails or support pages containing recovery links |
+| Session replay | DOM, attributes, form state | Token stored in a hidden input or HTML attribute |
+| Error reporting and performance monitoring | URL, breadcrumbs, request body | Error handler attaches the full request for diagnostics |
+| Server-side collection | Request target, headers, parameters | Analytics proxy receives the original URL and forwards it |
+| Email click tracking | Full destination address of the link | Email provider wraps recovery URLs through a tracking domain |
 
-Danh sách này mô tả các điểm cần xem xét theo cách tích hợp thực tế; không phải mọi SDK đều thu thập tất cả các trường trên. Tuy vậy, cấu hình mặc định của một SDK có thể đủ để tạo sự cố. Ví dụ, tài liệu Google Analytics định nghĩa `page_location` là URL đầy đủ của trang, mặc định lấy từ `document.location`; `page_referrer` mặc định lấy từ `document.referrer`. [Nguồn: Google Analytics Configuration](https://developers.google.com/analytics/devguides/collection/ga4/reference/config#page_location).
+This list describes points to examine based on real-world integrations; not every SDK collects all of the fields above. Nevertheless, default SDK configurations can be enough to cause an incident. For example, Google Analytics documentation defines `page_location` as the full URL of the page, taken by default from `document.location`; `page_referrer` is taken by default from `document.referrer`. [Source: Google Analytics Configuration](https://developers.google.com/analytics/devguides/collection/ga4/reference/config#page_location).
 
-Một endpoint thu thập nằm trên chính tên miền của ứng dụng vẫn có thể chuyển dữ liệu tới nhà cung cấp khác. Đổi từ third-party endpoint sang first-party proxy chỉ đổi chặng đầu, chưa chứng minh token được loại khỏi payload.
+A collection endpoint hosted on the application's own domain can still forward data to another vendor. Switching from a third-party endpoint to a first-party proxy only changes the first hop; it does not prove the token was stripped from the payload.
 
-## 3. Phân biệt Referer, payload JavaScript và fragment
+## 3. Distinguishing Referer, JavaScript payloads, and fragments
 
-### 3.1. Header Referer
+### 3.1. The Referer header
 
-Trình duyệt có thể gửi header HTTP `Referer` khi tải tài nguyên hoặc điều hướng. Lượng thông tin phụ thuộc vào referrer policy và quan hệ origin.
+Browsers may send the HTTP `Referer` header when loading resources or navigating. The amount of information depends on the referrer policy and origin relationship.
 
-Với `strict-origin-when-cross-origin`, một request cùng origin có thể mang đường dẫn và query của trang nguồn; request khác origin qua HTTPS chỉ mang origin. Vì vậy, không nên giả định mọi request analytics khác origin đều tự động nhận toàn bộ token qua header này. Ngược lại, cũng không nên coi một collector cùng origin là an toàn.
+With `strict-origin-when-cross-origin`, a same-origin request can carry the source page's path and query; a cross-origin request over HTTPS carries only the origin. Therefore, one should not assume every cross-origin analytics request automatically receives the entire token via this header. Conversely, one should also not treat a same-origin collector as safe.
 
-`Referrer-Policy: no-referrer` ngăn trình duyệt gửi header nguồn giới thiệu cho các request thuộc phạm vi áp dụng. Chính sách này không lọc các thuộc tính JSON do JavaScript tự tạo. [Nguồn: W3C Referrer Policy, mục 3 và 4](https://www.w3.org/TR/referrer-policy/).
+`Referrer-Policy: no-referrer` prevents the browser from sending the referrer header for requests within its scope. This policy does not filter JSON properties constructed directly by JavaScript. [Source: W3C Referrer Policy, sections 3 and 4](https://www.w3.org/TR/referrer-policy/).
 
-### 3.2. Payload do JavaScript tạo
+### 3.2. Payloads constructed by JavaScript
 
-Đoạn mã sau tự đưa token vào dữ liệu gửi đi:
+The following snippet directly puts the token into outgoing data:
 
 ```javascript
-// Ví dụ không an toàn trên trang khôi phục.
+// Unsafe example on a recovery page.
 navigator.sendBeacon(
   "/telemetry",
   JSON.stringify({
@@ -66,79 +66,79 @@ navigator.sendBeacon(
 );
 ```
 
-Header `Referer` có bị loại bỏ hoàn toàn thì thuộc tính `url` trong body vẫn còn. CORS cũng không phải cơ chế che bí mật khỏi một script đang chạy trong trang; script đó đã có thể đọc URL và tạo request theo các khả năng của trình duyệt.
+Even if the `Referer` header is completely stripped, the `url` property in the body remains. CORS is also not a mechanism to hide secrets from a script running in the page; that script can already read the URL and make requests according to browser capabilities.
 
-### 3.3. Token trong fragment
+### 3.3. Tokens in fragments
 
-Đổi liên kết thành:
+Changing the link to:
 
 ```text
 https://accounts.example.test/recovery#token=DEMO_SECRET_NOT_VALID
 ```
 
-có thể giảm một số chỗ xuất hiện của token: fragment không nằm trong request target HTTP gửi tới máy chủ và bị loại khi tạo giá trị header `Referer`. Tuy nhiên, JavaScript trong trang vẫn đọc được `location.hash` hoặc `location.href`. SDK thu thập URL đầy đủ vẫn có thể gửi token. [Nguồn: W3C Referrer Policy, mục 8.4](https://www.w3.org/TR/referrer-policy/#strip-url).
+can reduce some places where the token appears: the fragment is not included in the HTTP request target sent to the server and is stripped when constructing the `Referer` header value. However, JavaScript on the page can still read `location.hash` or `location.href`. An SDK collecting the full URL can still send the token. [Source: W3C Referrer Policy, section 8.4](https://www.w3.org/TR/referrer-policy/#strip-url).
 
-Nếu chọn thiết kế dùng fragment, ứng dụng cần một bước gửi token có kiểm soát tới backend, giữ trang nhận token không có script thu thập và xử lý đầy đủ CSRF, XSS, vòng đời token. Fragment chỉ thay đổi đường truyền dữ liệu; nó không tự tạo một vùng tin cậy cho analytics.
+If choosing a design that uses fragments, the application needs a controlled step to send the token to the backend, keep the token-receiving page free of collection scripts, and properly handle CSRF, XSS, and token lifecycle. Fragments only alter the data transmission path; they do not automatically create a trust zone for analytics.
 
-## 4. Vì sao token ngắn hạn vẫn cần được giữ kín
+## 4. Why short-lived tokens still need to be kept secret
 
-Giả sử token còn hiệu lực trong một khoảng ngắn và chỉ dùng một lần. Analytics nhận token trước khi người dùng hoàn thành khôi phục. Một người hoặc tiến trình có quyền đọc dữ liệu thu thập vẫn có thể giành quyền sử dụng trước.
+Suppose a token is valid for a short period and is single-use. Analytics receives the token before the user completes recovery. A person or process with read access to collected data can still race to use it first.
 
-Ngay cả khi token đã hết hạn tại thời điểm xem báo cáo, dữ liệu đã thu thập có thể:
+Even when a token has already expired by the time reports are viewed, collected data can:
 
-- Tiết lộ người dùng nào đang khôi phục tài khoản và thời điểm thực hiện.
-- Chứa email hoặc định danh nằm kèm token trong URL.
-- Bị sao chép sang nhiều kho có thời hạn lưu trữ và quyền truy cập khác nhau.
-- Giúp nối các hoạt động nhạy cảm với hồ sơ hành vi hoặc chiến dịch email.
+- Reveal which user is recovering their account and when they did so.
+- Contain an email address or identifier alongside the token in the URL.
+- Be copied across multiple stores with differing retention periods and access controls.
+- Help link sensitive activities to behavioral profiles or email campaigns.
 
-Token một lần, thời hạn hiệu lực và lưu trữ an toàn là các lớp bảo vệ cần có. Chúng không thay thế việc ngăn token đi vào analytics. OWASP khuyến nghị token khôi phục được sinh bằng nguồn ngẫu nhiên an toàn, đủ mạnh, gắn với người dùng và mất hiệu lực sau khi sử dụng. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+Single-use tokens, expiration windows, and secure storage are necessary layers of defense. They do not replace preventing tokens from entering analytics. OWASP recommends that recovery tokens be generated using a secure random source, be sufficiently strong, bound to the user, and invalidated after use. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-Trong khôi phục MFA hoặc passkey, cần giữ đúng mục đích của quyền được cấp. Ví dụ, token cho bước xác nhận địa chỉ email không tự động đủ để xóa mọi yếu tố xác thực. Nếu token bị lộ, phạm vi tác động phải bị giới hạn bởi chính sách khôi phục và các bằng chứng bổ sung mà giao dịch yêu cầu.
+In MFA or passkey recovery, the granted privilege's intended purpose must be preserved. For instance, a token for an email address confirmation step is not automatically sufficient to delete all authentication factors. If a token leaks, the blast radius must be bounded by recovery policy and the additional evidence required by the transaction.
 
-## 5. Thiết kế trang recovery có ranh giới thu thập riêng
+## 5. Designing recovery pages with a separate collection boundary
 
-### 5.1. Loại công cụ thu thập khỏi toàn bộ luồng nhạy cảm
+### 5.1. Remove collection tools from the entire sensitive flow
 
-Trang nhận liên kết khôi phục nên dùng một shell tối giản riêng, không kế thừa vô điều kiện layout marketing. Loại bỏ tag manager, analytics phía trình duyệt, session replay, quảng cáo và widget không cần thiết khỏi các bước có bí mật hoặc dữ liệu xác minh.
+The page receiving the recovery link should use a dedicated minimal shell, without unconditionally inheriting the marketing layout. Remove tag managers, browser-side analytics, session replay, ads, and unnecessary widgets from steps handling secrets or verification data.
 
-Phạm vi cần bao gồm:
+The scope should include:
 
-- Trang tiếp nhận liên kết.
-- Trang nhập hoặc xác nhận thông tin khôi phục.
-- Trang lỗi, hết hạn và liên kết đã dùng.
-- Điều hướng nội bộ liên quan, kể cả khi SPA giữ nguyên tài liệu đang chạy.
-- Thành phần hỗ trợ và trình báo lỗi được nạp ở cấp ứng dụng.
+- The link intake page.
+- Pages for entering or confirming recovery details.
+- Error, expired, and already-used link pages.
+- Related internal navigations, even when an SPA keeps the same running document.
+- Support components and error reporters loaded at the application level.
 
-Việc chỉ bỏ lệnh gửi `page_view` thủ công không dừng được mọi listener hoặc SDK đã khởi tạo. Với một SPA đã nạp công cụ thu thập từ trang trước, chuyển sang một route có nhãn “private” cũng không tự gỡ chúng. Một tài liệu HTML riêng cho recovery giúp ranh giới nạp mã rõ ràng hơn.
+Merely removing manual `page_view` calls does not stop every already-initialized listener or SDK. In an SPA that already loaded collection tools from a prior page, navigating to a route labeled "private" does not automatically unload them. A separate HTML document for recovery provides a clearer code-loading boundary.
 
-### 5.2. Làm sạch URL bằng chuyển trạng thái phía máy chủ
+### 5.2. Cleaning the URL via server-side state transition
 
-Một phương án kiến trúc là tiếp nhận token ở endpoint chuyên dụng, giữ nó trong trạng thái tạm trên máy chủ rồi chuyển người dùng sang URL sạch:
+One architectural approach is to receive the token at a dedicated endpoint, hold it in temporary server-side state, and redirect the user to a clean URL:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant R as Dịch vụ recovery
-    participant M as Bộ đếm nội bộ
+    participant B as Browser
+    participant R as Recovery service
+    participant M as Internal counter
     B->>R: GET /recovery/entry?token=...
-    Note over R: Không ghi raw URL/token; không đổi thông tin tài khoản
-    R-->>B: Cookie handle tạm + 303 tới /recovery/continue
+    Note over R: Do not log raw URL/token; do not change account info
+    R-->>B: Temp handle cookie + 303 to /recovery/continue
     B->>R: GET /recovery/continue
-    R-->>B: Biểu mẫu tối giản + CSRF token
-    B->>R: POST xác nhận tiếp tục
-    Note over R: Kiểm tra bằng chứng và chuyển trạng thái nguyên tử
-    R->>M: Sự kiện có schema tối giản
+    R-->>B: Minimal form + CSRF token
+    B->>R: POST confirmation to continue
+    Note over R: Verify evidence and transition state atomically
+    R->>M: Event with minimal schema
 ```
 
-Cookie ở đây chỉ chứa handle ngẫu nhiên trỏ tới trạng thái tạm, có thời hạn ngắn và thuộc tính `Secure`, `HttpOnly`, `SameSite` phù hợp. Nó chưa phải session đăng nhập đầy đủ. Server không đặt token gốc vào `Location`, HTML, dữ liệu bootstrap hoặc thông báo lỗi.
+The cookie here contains only a random handle pointing to temporary state, with a short lifetime and appropriate `Secure`, `HttpOnly`, and `SameSite` attributes. It is not yet a full login session. The server must not place the raw token in `Location`, HTML, bootstrap data, or error messages.
 
-GET có thể tạo trạng thái tạm được giới hạn tài nguyên, nhưng không nên tự đặt lại mật khẩu, thay MFA hoặc tiêu thụ token chỉ vì liên kết được mở. Trình quét email và công cụ xem trước cũng có thể mở URL. Khi nhận thao tác POST rõ ràng, backend mới áp dụng kiểm tra CSRF, mục đích token, hạn dùng, trạng thái giao dịch và bằng chứng bổ sung; việc tiêu thụ token hoặc đổi sang quyền khôi phục tiếp theo phải được thực hiện nguyên tử.
+GET can create resource-bounded temporary state, but should not directly reset passwords, change MFA, or consume the token merely because the link was opened. Email scanners and preview tools can also open the URL. Only upon receiving an explicit POST action does the backend apply CSRF checks, token purpose, expiration, transaction state, and additional evidence; token consumption or exchanging for the next recovery privilege must be performed atomically.
 
-Phương án này vẫn có điểm cần bảo vệ: request đầu tiên chứa token trong query. CDN, WAF, reverse proxy, tracing và application access log phải có chính sách loại bỏ dữ liệu nhạy cảm trước khi lưu hoặc xuất. Redirect không xóa dữ liệu đã được tầng trước ghi nhận.
+This approach still has a point requiring protection: the initial request containing the token in the query. CDNs, WAFs, reverse proxies, tracing, and application access logs must have policies to strip sensitive data before saving or exporting. A redirect does not erase data already recorded by preceding layers.
 
-### 5.3. Áp dụng header phòng vệ đúng vai trò
+### 5.3. Applying defensive headers according to their role
 
-Ví dụ phản hồi của một trang recovery không dùng JavaScript:
+Example response for a recovery page that does not use JavaScript:
 
 ```http
 Cache-Control: no-store
@@ -146,26 +146,26 @@ Referrer-Policy: no-referrer
 Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-Đây là ví dụ chính sách cho một trang tối giản, cần điều chỉnh theo tài nguyên thực sự cần thiết. Áp dụng header cho cả phản hồi redirect, trang đích và trang lỗi có liên quan. Backend vẫn cần bảo vệ CSRF cho form.
+This is an example policy for a minimal page and must be adjusted to actually needed resources. Apply headers to redirect responses, landing pages, and related error pages alike. The backend still needs CSRF protection for forms.
 
-`no-store` yêu cầu cache không lưu phản hồi; nó không xóa URL khỏi log hoặc lịch sử đã có. CSP giới hạn khả năng nạp và gửi dữ liệu của trang; nếu cho phép một script cùng origin đọc token rồi gửi tới endpoint được phép, CSP không tự phân loại payload đó thành bí mật.
+`no-store` instructs caches not to store the response; it does not erase URLs from existing logs or history. CSP restricts what resources the page can load and where it can send data; if a same-origin script is permitted to read the token and send it to an allowed endpoint, CSP does not automatically classify that payload as a secret.
 
-### 5.4. Giới hạn của history.replaceState
+### 5.4. Limits of history.replaceState
 
 ```javascript
-// Chỉ là biện pháp bổ sung sau khi ứng dụng đã giữ trạng thái hợp lệ.
+// Only a supplementary measure after the application already holds valid state.
 history.replaceState(null, "", "/recovery/continue");
 ```
 
-Lệnh này thay địa chỉ hiển thị trong entry lịch sử hiện tại. Nó không thu hồi beacon đã gửi, không sửa bản sao URL SDK đã giữ trong bộ nhớ và không xóa log của request ban đầu.
+This call replaces the displayed address in the current history entry. It does not retract already-sent beacons, fix URL copies an SDK already kept in memory, or erase logs of the initial request.
 
-Nếu script thu thập chạy trước lệnh này, rò rỉ có thể đã xảy ra. Vì vậy, không dùng việc “xóa query thật nhanh khi trang load” làm kiểm soát duy nhất.
+If a collection script runs before this call, leakage may already have occurred. Therefore, do not use "quickly stripping the query on page load" as the sole control.
 
-## 6. Vẫn đo được hiệu quả recovery mà không gửi liên kết
+## 6. Still measuring recovery effectiveness without sending links
 
-Thông tin vận hành hữu ích thường là số yêu cầu, thời gian hoàn thành theo nhóm, tỷ lệ hết hạn và kết quả các bước. Có thể tạo các sự kiện này ở backend sau một chuyển trạng thái đã xác định.
+Useful operational information is typically request counts, completion times by bucket, expiration rates, and step outcomes. These events can be emitted on the backend after a confirmed state transition.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -178,11 +178,11 @@ Ví dụ payload:
 }
 ```
 
-Payload này không cần URL đầy đủ, token, email, user ID, nội dung form hay định danh giao dịch recovery. Các giá trị phân loại phải lấy từ tập giá trị cố định do hệ thống định nghĩa.
+This payload needs no full URL, token, email, user ID, form contents, or recovery transaction identifier. Categorical values must come from fixed sets defined by the system.
 
-Một schema allowlist cần giới hạn cả **tên trường** và **giá trị**. Cho phép trường `outcome` nhưng chấp nhận mọi chuỗi vẫn có thể làm lộ bí mật nếu code truyền nguyên thông báo lỗi chứa URL vào trường đó.
+An allowlist schema must restrict both **field names** and **values**. Allowing an `outcome` field while accepting arbitrary strings can still leak secrets if code passes raw error messages containing URLs into that field.
 
-Mã giả cho collector chuyên dụng:
+Pseudocode for a dedicated collector:
 
 ```text
 receiveRecoveryMetric(input):
@@ -199,72 +199,72 @@ receiveRecoveryMetric(input):
     emit only the validated fields
 ```
 
-Collector không tự bổ sung raw request URL, cookie, header nguồn, định danh người dùng hoặc body gốc vào bản ghi sự kiện. Nếu từ chối payload, nó ghi mã lỗi theo schema thay vì ghi toàn bộ payload bị từ chối. Tầng thu thập vẫn có thể nhìn thấy metadata mạng như IP, nên cần chính sách giảm thiểu và lưu trữ riêng cho lớp này.
+The collector must not automatically append the raw request URL, cookies, source headers, user identifiers, or raw body to the event record. If rejecting a payload, it logs a schema error code rather than logging the entire rejected payload. The collection layer can still see network metadata such as IP, so separate minimization and retention policies are needed for this layer.
 
-Đối với product analytics, có thể tổng hợp số đếm theo thời gian trước khi xuất. Đối với chống lạm dụng và điều tra bảo mật, dùng kênh audit riêng có kiểm soát truy cập và thời hạn lưu trữ phù hợp. Audit có thể cần định danh nội bộ, nhưng vẫn không cần token hoặc liên kết có khả năng thực thi.
+For product analytics, counts can be aggregated over time before export. For abuse prevention and security investigations, use a separate audit channel with access controls and appropriate retention. Audits may require internal identifiers, yet still do not need tokens or executable links.
 
-## 7. Cấu hình SDK: cần hiểu phạm vi từng công tắc
+## 7. SDK configuration: understand each switch's scope
 
-Nếu một khu vực ít nhạy cảm hơn của sản phẩm vẫn dùng Google Analytics, `send_page_view: false` kiểm soát lượt xem mặc định của snippet; không nên suy ra rằng mọi loại sự kiện, tag và cơ chế đo lường khác đều ngừng hoạt động. [Nguồn: Google Analytics Configuration, send_page_view](https://developers.google.com/analytics/devguides/collection/ga4/reference/config#send_page_view).
+If a less sensitive area of the product still uses Google Analytics, `send_page_view: false` controls the snippet's default page view; one should not infer that every other event type, tag, and measurement mechanism stops running. [Source: Google Analytics Configuration, send_page_view](https://developers.google.com/analytics/devguides/collection/ga4/reference/config#send_page_view).
 
-Với recovery, ưu tiên không nạp SDK ở nơi có bí mật. Nếu cần sự kiện từ một trang sạch sau khi hoàn thành, dữ liệu đầu vào phải được tạo từ giá trị đã phê duyệt thay vì sao chép URL hiện tại rồi cố xóa một vài tham số.
+For recovery, prefer not loading SDKs where secrets exist. If events are needed from a clean page after completion, input data must be built from approved values rather than copying the current URL and trying to strip a few parameters.
 
-Một quy tắc “xóa query của mọi URL” vẫn có thể bỏ sót:
+A rule to "strip the query from every URL" can still miss:
 
-- Token nằm trong path hoặc fragment.
-- URL nhạy cảm nằm lồng trong tham số `redirect`, `return_to` hoặc chuỗi JSON.
-- Thuộc tính `href` của liên kết và dữ liệu trong DOM.
-- Breadcrumb hoặc hàng đợi do SDK khác giữ trước đó.
-- Tham số chiến dịch bị gán email hoặc định danh tài khoản.
+- Tokens located in the path or fragment.
+- Sensitive URLs nested inside `redirect`, `return_to`, or JSON strings.
+- `href` attributes of links and data in the DOM.
+- Breadcrumbs or queues held earlier by another SDK.
+- Campaign parameters assigned an email address or account identifier.
 
-Không dùng regex xóa riêng `token=` làm lớp bảo vệ cuối cùng. Giảm số nguồn thu thập và phát sinh dữ liệu đo lường từ schema cố định giúp kiểm soát ranh giới rõ hơn.
+Do not rely on regex stripping just `token=` as the final line of defense. Reducing collection sources and generating measurement data from a fixed schema keeps the boundary much clearer.
 
-## 8. Những cách xử lý dễ tạo cảm giác an toàn sai
+## 8. Approaches that easily create a false sense of security
 
-| Cách xử lý | Giới hạn còn lại |
+| Approach | Remaining limitation |
 | --- | --- |
-| Chỉ bật HTTPS | Nơi nhận analytics vẫn đọc được payload |
-| Chỉ đặt `no-referrer` | JavaScript vẫn có thể gửi URL trong body |
-| Chỉ chuyển token sang fragment | Script trong trang vẫn đọc được fragment |
-| Chỉ tắt session replay | Lượt xem, theo dõi click và báo lỗi có thể vẫn chạy |
-| Chỉ che token trên dashboard | Dữ liệu thô có thể đã vào collector và kho xuất |
-| Chỉ xóa token sau khi SDK khởi tạo | SDK có thể đã gửi hoặc xếp hàng dữ liệu |
-| Gửi hash token thay cho token | Tạo dấu nối giữa các hệ thống; không cần thiết cho số đếm và có thể nguy hiểm nếu giá trị đó được chấp nhận ở nơi khác |
-| Bọc token bằng URL encoding hoặc Base64 | Đây là biểu diễn có thể đảo ngược, không loại bỏ bí mật |
-| Dùng tên miền thu thập nội bộ | Collector vẫn có thể lưu hoặc chuyển tiếp payload đầy đủ |
+| Only enabling HTTPS | The analytics receiver can still read the payload |
+| Only setting `no-referrer` | JavaScript can still send the URL in the body |
+| Only moving the token to the fragment | Scripts on the page can still read the fragment |
+| Only disabling session replay | Page views, click tracking, and error reporting may still run |
+| Only masking tokens in the dashboard | Raw data may already be in the collector and export stores |
+| Only deleting the token after SDK init | The SDK may have already sent or queued the data |
+| Sending a token hash instead of the token | Creates a join key across systems; unnecessary for counts and dangerous if that value is accepted elsewhere |
+| Wrapping the token in URL encoding or Base64 | These are reversible representations, not secret removal |
+| Using an internal collection domain | The collector can still store or forward the full payload |
 
-Hash dùng để kiểm tra token trong kho recovery có mục đích khác với một thuộc tính analytics. Không xuất giá trị kiểm tra token hoặc biến thể của nó sang hệ thống báo cáo chỉ để nối các bước trong funnel.
+A hash used to verify tokens in the recovery store serves a different purpose from an analytics attribute. Do not export token verification values or variants of them to reporting systems merely to join funnel steps.
 
-## 9. Email và attribution cũng thuộc ranh giới bảo vệ
+## 9. Email and attribution also belong to the protection boundary
 
-Một email giao dịch có thể bị nền tảng gửi thư tự động thay liên kết bằng URL theo dõi lượt nhấp. Khi URL đích chứa recovery token, nền tảng theo dõi có thể nhận quyền truy cập đó trước khi trình duyệt tới ứng dụng.
+A transactional email can have its links automatically replaced with click-tracking URLs by the sending platform. When the destination URL contains a recovery token, the tracking platform may receive that access right before the browser reaches the application.
 
-Với liên kết mang bí mật:
+For links carrying secrets:
 
-- Tắt click tracking hoặc link rewriting cho đúng loại liên kết theo khả năng của nhà cung cấp.
-- Tránh dịch vụ rút gọn liên kết và redirect phục vụ chiến dịch.
-- Không nhúng email, token hoặc ID người dùng vào `utm_*`.
-- Đo số thư gửi và kết quả recovery từ các sự kiện nghiệp vụ phù hợp, thay vì đưa URL bí mật vào attribution.
+- Disable click tracking or link rewriting for the specific link category according to provider capabilities.
+- Avoid link shorteners and campaign-oriented redirects.
+- Do not embed email addresses, tokens, or user IDs into `utm_*`.
+- Measure emails sent and recovery outcomes from appropriate business events rather than feeding secret URLs into attribution.
 
-Tắt click tracking không loại bỏ vai trò của nhà cung cấp email trong việc chuyển thư, cũng không kiểm soát mọi hệ thống quét thư của người nhận. Thiết kế token và hành vi GET phải chịu được việc liên kết được mở tự động.
+Disabling click tracking does not eliminate the email provider's role in delivering messages, nor does it control all recipient-side mail scanners. Token design and GET behavior must withstand links being opened automatically.
 
-## 10. Khi phát hiện token đã đi vào analytics
+## 10. When a token is found to have entered analytics
 
-Xử lý theo cả hai hướng: chặn đường rò rỉ đang hoạt động và giảm khả năng sử dụng các quyền đã lộ.
+Respond in both directions: stop the active leak path and reduce the usability of exposed privileges.
 
-1. Xác định nguồn gửi và ngừng thu thập ở luồng recovery bị ảnh hưởng, gồm cả tag động và hàng đợi còn giữ dữ liệu.
-2. Xác định khoảng thời gian, mục đích token và các đích nhận; tránh sao chép token thật sang ticket, chat hoặc tài liệu điều tra.
-3. Vô hiệu hóa token hoặc giao dịch recovery còn hiệu lực trong phạm vi có bằng chứng bị lộ. Không chờ thao tác xóa dữ liệu bên analytics mới thu hồi quyền.
-4. Kiểm tra hành vi khôi phục và thay đổi yếu tố xác thực bất thường. Khi xác định có chiếm đoạt tài khoản, áp dụng quy trình ứng phó và thu hồi session phù hợp với tài khoản bị ảnh hưởng.
-5. Hạn chế truy cập dữ liệu liên quan, phối hợp xóa hoặc xử lý bản sao tại collector, kho dữ liệu và các đích xuất theo khả năng thực tế.
-6. Ghi nhận nguyên nhân, phạm vi và biện pháp khắc phục bằng định danh điều tra nội bộ, không bằng liên kết còn sử dụng được.
+1. Identify the sending source and halt collection in the affected recovery flow, including dynamic tags and queues still holding data.
+2. Determine the timeframe, token purposes, and receiving destinations; avoid copying real tokens into tickets, chats, or investigation documents.
+3. Invalidate still-valid tokens or recovery transactions within the scope with evidence of exposure. Do not wait for analytics data deletion before revoking privileges.
+4. Check for abnormal recovery actions and authentication factor changes. When account takeover is confirmed, apply incident response and session revocation appropriate to affected accounts.
+5. Restrict access to related data, and coordinate deletion or handling of copies at collectors, data warehouses, and export targets as practically feasible.
+6. Document the root cause, scope, and remediation using internal investigation identifiers, not usable links.
 
-Không suy ra rằng mọi tài khoản đều cần đặt lại mật khẩu chỉ từ một cấu hình analytics sai. Quyết định ứng phó cần dựa trên dữ liệu đã đi đâu, token còn quyền gì và có dấu hiệu sử dụng trái phép hay không.
+Do not conclude that every account needs a password reset solely from a misconfigured analytics setup. Response decisions must be based on where the data went, what privileges tokens still hold, and whether there are signs of unauthorized use.
 
-## 11. Ví dụ áp dụng xuyên suốt
+## 11. End-to-end application example
 
-Một dịch vụ có ba luồng: đặt lại mật khẩu, yêu cầu khôi phục MFA và đăng ký lại passkey sau khi mất thiết bị. Cả ba từng dùng layout có tag manager.
+A service has three flows: password reset, MFA recovery request, and passkey re-registration after device loss. All three previously used a layout with a tag manager.
 
-Thiết kế cải tiến dùng tài liệu recovery riêng, không nạp các công cụ thu thập phía trình duyệt. Endpoint nhận liên kết chuyển sang URL sạch qua trạng thái tạm phía máy chủ; các tầng ingress không lưu bí mật. Backend chỉ phát sự kiện theo schema cố định khi có chuyển trạng thái nghiệp vụ. Mỗi luồng giữ yêu cầu bằng chứng và phạm vi quyền riêng.
+The improved design uses a dedicated recovery document that loads no browser-side collection tools. The link-receiving endpoint transitions to a clean URL via temporary server-side state; ingress layers do not store secrets. The backend emits only fixed-schema events on business state transitions. Each flow maintains its own evidence requirements and privilege scope.
 
-Nhờ đó, nhóm sản phẩm vẫn xem được tỷ lệ hoàn thành theo phương thức và các nhóm thời gian, trong khi quyền đọc analytics không kéo theo quyền tiếp tục khôi phục tài khoản. Sự phân tách này cần được duy trì khi thêm công cụ báo lỗi, widget hỗ trợ hoặc cơ chế attribution mới.
+As a result, the product team can still view completion rates by method and duration buckets, while analytics read access does not grant permission to continue account recovery. This separation must be maintained whenever adding error reporting tools, support widgets, or new attribution mechanisms.

@@ -1,56 +1,56 @@
 # Data flow
 
-## 1. Data flow là gì và tại sao phải lập bản đồ?
+## 1. What is data flow and why map it?
 
-Một ứng dụng học trực tuyến nhận email khi người học đăng ký. Email ban đầu xuất hiện trong request API, sau đó có thể đi vào bảng tài khoản, hệ thống gửi thư, hàng đợi sự kiện, công cụ chăm sóc khách hàng, dịch vụ thống kê và cả log. Nếu nhóm phát triển chỉ kiểm kê cột `users.email` trong cơ sở dữ liệu, họ sẽ bỏ sót các bản sao và đường truyền thực tế. Khi người dùng yêu cầu xóa dữ liệu hoặc khi chính sách chia sẻ thay đổi, nhóm không biết cần xử lý ở đâu.
+An online learning app collects an email address when a learner signs up. The email initially arrives in an API request, then may enter the accounts table, email delivery system, event queue, customer support tool, analytics service, and even logs. If engineering inventories only the `users.email` column in the database, they miss live copies and transmission paths. When a user requests deletion or sharing policies change, the team does not know where to act.
 
-**Data flow (luồng dữ liệu)** mô tả cách dữ liệu được tạo hoặc tiếp nhận, di chuyển, biến đổi, lưu trữ, sử dụng, chia sẻ và kết thúc vòng đời giữa các thành phần. **Data flow mapping** là hoạt động nhận diện và ghi lại những đường đi ấy để một tổ chức trả lời được:
+**Data flow** describes how data is created or ingested, moved, transformed, stored, used, shared, and retired across components. **Data flow mapping** is the activity of identifying and recording those paths so an organization can answer:
 
-- Dữ liệu nào đang đi qua hệ thống, ở mức trường, bản ghi, tệp hay tập dữ liệu?
-- Dữ liệu đến từ đâu; đi đến thành phần, kho lưu trữ hoặc bên thứ ba nào?
-- Ai hoặc dịch vụ nào xử lý dữ liệu; vì mục đích nào và bằng cách nào?
-- Dữ liệu bị biến đổi, rút gọn, gắn nhãn, sao chép, cache, log hoặc xuất ra ở bước nào?
-- Đường truyền nào vượt qua ranh giới tin cậy, tổ chức, vùng mạng hoặc vùng pháp lý?
-- Dữ liệu được giữ bao lâu, được xóa ở đâu và có thể tái xuất hiện từ bản sao nào?
+- Which data flows through the system, at the field, record, file, or dataset level?
+- Where does the data come from; which components, stores, or third parties does it go to?
+- Who or which service processes the data, for what purpose, and how?
+- At which steps is data transformed, minimized, labeled, copied, cached, logged, or exported?
+- Which transmission paths cross trust, organizational, network, or legal boundaries?
+- How long is data kept, where is it deleted, and which copies could resurrect it?
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, data flow là một phần quan trọng của **kiểm kê dữ liệu (data inventory)**. Bản đồ luồng là cơ sở để thiết kế chính sách phân loại và tối thiểu hóa dữ liệu, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ, triển khai masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, data flow is a core element of **data inventory**. Flow maps serve as the basis for designing classification and minimization policies, sensitivity labeling, defining usage purposes and sharing scope, implementing masking, limiting collection, retention, deletion, and protecting logs, copies, and test data across the lifecycle.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt danh mục tài sản dữ liệu, sơ đồ luồng dữ liệu, data lineage và sơ đồ kiến trúc triển khai.
-2. Biểu diễn một hệ thống thành nguồn/đích, tiến trình xử lý, kho dữ liệu, luồng và ranh giới tin cậy.
-3. Ghi lại metadata đủ để trả lời **dữ liệu nào – từ đâu – tới đâu – vì sao – ai được nhận – bao lâu – bảo vệ thế nào**.
-4. Lần theo dữ liệu cá nhân qua API, service, database, event, analytics, log, cache, backup và bên thứ ba.
-5. Phát hiện luồng thừa, nhãn bị mất, trường truyền quá mức và bản sao khó xóa.
-6. Dùng bản đồ luồng làm đầu vào cho kiểm soát truy cập, masking, retention, xóa và rà soát thay đổi.
+1. Distinguish an asset catalog, data flow diagram, data lineage, and deployment architecture diagram.
+2. Represent a system as sources/destinations, processes, data stores, flows, and trust boundaries.
+3. Record metadata sufficient to answer **what data – from where – to where – why – who receives – how long – how protected**.
+4. Trace personal data across APIs, services, databases, events, analytics, logs, caches, backups, and third parties.
+5. Detect redundant flows, lost labels, over-transmitted fields, and hard-to-delete copies.
+6. Use flow maps as inputs for access control, masking, retention, deletion, and change reviews.
 
-## 2. Ba lớp thông tin không nên nhầm lẫn
+## 2. Three layers of information not to confuse
 
-| Khái niệm | Mục tiêu chính | Ví dụ |
+| Concept | Primary objective | Example |
 | --- | --- | --- |
-| **Data inventory / data catalog** | Biết những tài sản dữ liệu nào tồn tại, ở đâu, ai phụ trách, nhạy cảm ra sao | Bảng `users`, bucket tài liệu, topic `registration-events`, dashboard thống kê |
-| **Data flow diagram / flow map** | Biết dữ liệu dịch chuyển qua những thành phần nào và dưới điều kiện nào | Trình duyệt → API đăng ký → DB; API → email provider |
-| **Data lineage** | Truy vết nguồn gốc, phép biến đổi và quan hệ phụ thuộc của dữ liệu dẫn xuất | Cột `monthly_active_learners` được tổng hợp từ các sự kiện phiên học |
+| **Data inventory / data catalog** | Know which data assets exist, where they sit, who owns them, and how sensitive they are | `users` table, document bucket, `registration-events` topic, stats dashboard |
+| **Data flow diagram / flow map** | Know which components data moves across and under what conditions | Browser → Registration API → DB; API → email provider |
+| **Data lineage** | Trace origins, transformations, and dependencies of derived data | `monthly_active_learners` column aggregated from session events |
 
-Một sơ đồ kiến trúc thường trả lời “ứng dụng nào gọi ứng dụng nào”. Bản đồ data flow cần đi xa hơn: **trong lời gọi đó có loại dữ liệu gì, trường nào, phục vụ mục đích gì và hệ quả lưu giữ/chia sẻ ra sao**.
+An architecture diagram typically answers "which app calls which app." A data flow map must go further: **what data categories and fields travel in that call, for what purpose, and with what retention/sharing consequences**.
 
-Ví dụ:
+Example:
 
 ```text
 Architecture: Learning API  -->  Notification Service
 Data flow:    Learning API  --[email, template_id, request_id]--> Notification Service
-              Purpose: gửi email xác minh tài khoản
-              Storage: hàng đợi + log kỹ thuật theo chính sách riêng
-              Restriction: không gửi password, ngày sinh hoặc bài làm
+              Purpose: send account verification email
+              Storage: queue + technical logs under separate policy
+              Restriction: do not send password, date of birth, or coursework
 ```
 
-Nếu chỉ ghi một mũi tên `Learning API --> Notification Service`, người rà soát không thể biết mũi tên đó có mang dữ liệu cá nhân hay nội dung bí mật không.
+Writing only a single arrow `Learning API --> Notification Service` leaves reviewers unable to tell whether that edge carries personal data or confidential content.
 
-### 2.1. Mỗi luồng là một “hợp đồng dữ liệu”
+### 2.1. Every flow is a "data contract"
 
-Một luồng có thể được mô tả bằng bộ thành phần:
+A flow can be described using this set of attributes:
 
 ```text
 Flow = {
@@ -68,249 +68,249 @@ Flow = {
 }
 ```
 
-Đây là mô hình khái niệm, không phải tiêu chuẩn schema bắt buộc. Một trường có thể chưa biết ở giai đoạn khám phá; khi đó cần đánh dấu `UNKNOWN` và người chịu trách nhiệm điều tra thay vì giả định dữ liệu an toàn.
+This is a conceptual model, not a mandatory schema standard. Fields may be unknown during discovery; mark them `UNKNOWN` with an owner assigned to investigate rather than assuming the data is safe.
 
-### 2.2. Node và edge
+### 2.2. Nodes and edges
 
-Để biểu diễn rõ ràng, có thể xem bản đồ như một **đồ thị có hướng**:
+For clarity, model the map as a **directed graph**:
 
-- **Node (nút):** điểm sinh dữ liệu, thành phần xử lý, kho dữ liệu, người nhận hoặc tác nhân bên ngoài.
-- **Edge (cạnh/luồng):** hoạt động truyền hoặc trao quyền truy cập dữ liệu từ một node sang node khác.
-- **Transformation (biến đổi):** thao tác làm dữ liệu thay đổi như lọc trường, mã hóa, giải mã, tổng hợp, masking hoặc tokenization.
-- **Trust boundary (ranh giới tin cậy):** ranh giới thay đổi mức độ kiểm soát hoặc danh tính quản trị, ví dụ browser ↔ API, ứng dụng ↔ đối tác, production ↔ development.
+- **Node:** data generation point, processing component, data store, recipient, or external actor.
+- **Edge:** act of transmitting or granting data access from one node to another.
+- **Transformation:** operation altering data such as field filtering, encryption, decryption, aggregation, masking, or tokenization.
+- **Trust boundary:** boundary where control level or administrative identity changes, e.g., browser ↔ API, app ↔ partner, production ↔ development.
 
-Tương tác đọc dữ liệu cũng là một flow, ngay cả khi không tạo bản sao lâu dài. Đường đọc từ database sang service và phản hồi trả về browser có thể bộc lộ thông tin cá nhân nên cần được thể hiện.
+Read interactions are also flows, even without creating persistent copies. A read path from database to service and response back to the browser can expose personal information and must be represented.
 
-## 3. Các thành phần của sơ đồ luồng dữ liệu
+## 3. Components of a data flow diagram
 
-### 3.1. Nguồn dữ liệu (source)
+### 3.1. Data source
 
-Nguồn có thể là:
+Sources may include:
 
-- Người dùng nhập biểu mẫu, tải tài liệu, cung cấp vị trí hoặc chọn tùy chọn.
-- Thiết bị hoặc trình duyệt tạo telemetry, cookie, định danh phiên.
-- Hệ thống nội bộ tạo log, sự kiện nghiệp vụ hoặc dữ liệu dẫn xuất.
-- Đối tác cung cấp thông tin giao dịch, kết quả xác minh hoặc tệp dữ liệu.
-- Bản nhập thủ công, batch job, import từ dữ liệu cũ.
+- Users filling forms, uploading documents, providing location, or selecting preferences.
+- Devices or browsers generating telemetry, cookies, session identifiers.
+- Internal systems generating logs, business events, or derived data.
+- Partners supplying transaction info, verification results, or data files.
+- Manual imports, batch jobs, or migrations from legacy data.
 
-Khi kiểm kê cần ghi rõ **nguồn gốc và căn cứ tiếp nhận**, nhất là khi dữ liệu được nhập từ nguồn thứ ba. Một dữ liệu không do người dùng nhập trực tiếp vẫn có thể là dữ liệu cá nhân và cần kiểm soát.
+When inventorying, explicitly record **provenance and intake basis**, especially when data comes from third parties. Data not entered directly by a user can still be personal data requiring control.
 
-### 3.2. Tiến trình xử lý (process)
+### 3.2. Process
 
-Process là thành phần đọc, quyết định hoặc biến đổi dữ liệu: API, nghiệp vụ đăng ký, dịch vụ thanh toán, bộ xử lý sự kiện, ETL/ELT, tác vụ phân tích, job đồng bộ, cơ chế tìm kiếm.
+A process is a component that reads, decides on, or transforms data: APIs, registration logic, payment services, event processors, ETL/ELT, analytics tasks, sync jobs, search engines.
 
-Đừng chỉ đặt tên chung chung như “backend”. Nếu một backend thực hiện ba mục đích với ba tập dữ liệu khác nhau, tách thành ba process logic có thể giúp thấy nơi cần hạn chế trường, quyền và thời hạn. Không nhất thiết mỗi process trên sơ đồ là một microservice triển khai riêng.
+Avoid generic names like "backend." If one backend serves three distinct purposes with three datasets, splitting it into three logical processes reveals where to restrict fields, permissions, and retention. Each logical process on the diagram need not be a separately deployed microservice.
 
-### 3.3. Kho lưu trữ (data store)
+### 3.3. Data store
 
-Data store không chỉ là bảng quan hệ. Cần kiểm kê các nơi dữ liệu có thể tồn tại:
+Data stores are not only relational tables. Inventory every place data may persist:
 
-| Nơi lưu | Ví dụ | Rủi ro dễ bỏ sót |
+| Storage location | Examples | Commonly missed risks |
 | --- | --- | --- |
-| Cơ sở dữ liệu chính | SQL/NoSQL, kho nghiệp vụ | Quyền truy vấn rộng, giữ dữ liệu lâu |
-| Cache và session | Redis, cache ứng dụng, session store | TTL không đúng, dữ liệu sống sau khi logout |
-| Object/file storage | Ảnh giấy tờ, bản xuất CSV, tệp đính kèm | URL chia sẻ, bản sao tệp và quyền tải |
-| Event bus/queue/DLQ | Kafka topic, broker queue, dead-letter queue | Payload giữ lại dài, consumer không được kiểm soát |
-| Analytics/search | Data warehouse, BI, chỉ mục tìm kiếm | Truy vấn lại và ghép nối nhiều nguồn |
-| Logs/traces/APM | Access log, exception, request trace | Dính token, số điện thoại, payload không dự kiến |
-| Backup/snapshot | DB snapshot, object version, backup | Khó xác minh xóa, phục hồi bản cũ |
-| Development/test | Bản chụp môi trường, fixture, dump | Sao chép dữ liệu sản xuất sang nơi ít kiểm soát |
-| Thiết bị/client | Browser local storage, file tải xuống | Dữ liệu rời khỏi vùng kiểm soát server |
+| Primary databases | SQL/NoSQL, operational stores | Broad query permissions, long retention |
+| Caches and sessions | Redis, app caches, session stores | Misconfigured TTLs, data outliving logout |
+| Object/file storage | ID scans, CSV exports, attachments | Shareable URLs, file copies, download rights |
+| Event bus/queues/DLQs | Kafka topics, broker queues, dead-letter queues | Payloads retained long, uncontrolled consumers |
+| Analytics/search | Data warehouses, BI, search indexes | Re-querying and joining across multiple sources |
+| Logs/traces/APM | Access logs, exceptions, request traces | Leaked tokens, phone numbers, unexpected payloads |
+| Backups/snapshots | DB snapshots, object versions, backups | Hard to verify deletion, restoring old copies |
+| Development/test | Environment snapshots, fixtures, dumps | Copying production data to lower-control zones |
+| Devices/clients | Browser local storage, downloaded files | Data leaving server-controlled boundaries |
 
-Không phải mọi luồng đều có kho lưu trữ trung gian: dữ liệu có thể được xử lý trong bộ nhớ rồi chỉ giữ kết quả. Tuy nhiên, middleware, proxy hoặc công cụ giám sát vẫn có thể lưu payload; phải kiểm tra thực tế.
+Not every flow uses an intermediate store: data may be processed in memory with only results persisted. Still, middleware, proxies, or monitoring tools might capture payloads; verify against reality.
 
-### 3.4. Bên nhận và hệ thống bên ngoài
+### 3.4. Recipients and external systems
 
-Đối tượng nhận có thể là người dùng khác, bộ phận nội bộ, nhà cung cấp hạ tầng, đối tác vận chuyển, hệ thống gửi thư, nhà cung cấp thanh toán hoặc tổ chức kiểm toán. Ghi rõ **đơn vị kiểm soát và vai trò nhận dữ liệu**, không gom tất cả thành một node “third party”.
+Recipients may be other users, internal departments, infrastructure providers, shipping partners, email systems, payment providers, or audit firms. Explicitly record **controlling entity and receiving role**, rather than lumping everyone into one "third party" node.
 
-Với mỗi bên ngoài, kiểm tra hợp đồng dữ liệu, mục đích, trường được truyền, lưu giữ, khả năng chuyển tiếp tới nhà thầu phụ và cơ chế xóa khi kết thúc quan hệ. Các nghĩa vụ cụ thể phụ thuộc thỏa thuận và quy định đang áp dụng.
+For each external party, verify data contracts, purpose, transmitted fields, retention, onward transfer to subcontractors, and deletion mechanisms upon offboarding. Exact obligations depend on agreements and applicable regulations.
 
-### 3.5. Ranh giới tin cậy
+### 3.5. Trust boundaries
 
-Sơ đồ cần đánh dấu điểm dữ liệu rời khỏi vùng kiểm soát hiện tại:
+Diagrams must mark where data crosses out of the current control perimeter:
 
-- Browser/mobile ↔ API: client có thể bị thao túng và có thể giữ dữ liệu cục bộ.
-- Public API gateway ↔ dịch vụ nội bộ: cần xác thực, phân quyền và giới hạn dữ liệu.
-- Dịch vụ ↔ database: tài khoản workload và quyền truy cập cấp bảng/trường.
-- Hệ thống nội bộ ↔ đối tác: thay đổi tổ chức quản trị và mục đích sử dụng.
-- Production ↔ test/analytics: thay đổi nhóm truy cập và mức bảo vệ.
-- Vùng/quốc gia triển khai khác nhau: có thể phát sinh yêu cầu pháp lý hoặc chuyển dữ liệu riêng.
+- Browser/mobile ↔ API: clients can be tampered with and can store data locally.
+- Public API gateway ↔ internal services: requires authentication, authorization, and data limits.
+- Service ↔ database: workload identities and table/field-level permissions.
+- Internal system ↔ partner: change of governing organization and usage purpose.
+- Production ↔ test/analytics: change of user groups and protection levels.
+- Different deployment regions/countries: may trigger separate legal or data transfer requirements.
 
-**Mã hóa đường truyền** là kiểm soát quan trọng, nhưng không tự chứng minh rằng dữ liệu đi qua ranh giới đó là cần thiết hoặc bên nhận được phép sử dụng nó cho mọi mục đích.
+**Transport encryption** is an important control, yet it does not prove that data crossing the boundary is necessary or that the recipient may use it for arbitrary purposes.
 
-## 4. Mẫu sơ đồ Data Flow Diagram (DFD)
+## 4. Data Flow Diagram (DFD) patterns
 
-Một cách tiếp cận phổ biến là mô hình hóa DFD ở hai mức:
+A common approach models DFDs at two levels:
 
-1. **Mức bối cảnh (context):** hệ thống cần kiểm kê và các tác nhân/hệ thống bên ngoài; phù hợp để xác định phạm vi.
-2. **Mức chi tiết:** tách luồng thu thập, xử lý, lưu trữ, phân tích, chia sẻ, xóa và các ranh giới quan trọng. Có thể tiếp tục đi sâu vào những luồng rủi ro cao.
+1. **Context level:** the system under inventory and external actors/systems; suited for scoping.
+2. **Detailed level:** separates collection, processing, storage, analytics, sharing, deletion, and key boundaries. High-risk flows can be decomposed further.
 
-### 4.1. Ví dụ mức bối cảnh
+### 4.1. Context-level example
 
 ```mermaid
 flowchart LR
-  LEARNER["Người học"] -->|"Đăng ký, tiến độ học"| LMS["Nền tảng học tập"]
-  LMS -->|"Xác minh email"| MAIL["Nhà cung cấp email"]
-  LMS -->|"Thanh toán có kiểm soát"| PAY["Nhà cung cấp thanh toán"]
-  LMS -->|"Chỉ số học tập đã tổng hợp"| BI["Báo cáo nội bộ"]
-  ADMIN["Nhân viên hỗ trợ"] <-->|"Yêu cầu hỗ trợ được phân quyền"| LMS
+  LEARNER["Learner"] -->|"Registration, learning progress"| LMS["Learning platform"]
+  LMS -->|"Email verification"| MAIL["Email provider"]
+  LMS -->|"Controlled payments"| PAY["Payment provider"]
+  LMS -->|"Aggregated learning metrics"| BI["Internal reporting"]
+  ADMIN["Support staff"] <-->|"Authorized support requests"| LMS
 ```
 
-Sơ đồ trên hữu ích để thảo luận phạm vi, nhưng chưa cho biết trường dữ liệu cụ thể đi qua từng đường. Cần phân rã khi đưa ra quyết định classification và minimization.
+This diagram helps discuss scope, yet does not show exact fields traversing each path. Decompose it when making classification and minimization decisions.
 
-### 4.2. Ví dụ mức chi tiết có điểm kiểm soát
+### 4.2. Detailed example with control points
 
 ```mermaid
 flowchart LR
-  subgraph CLIENT["Vùng người học / thiết bị"]
-    B["Browser hoặc ứng dụng di động"]
+  subgraph CLIENT["Learner / device zone"]
+    B["Browser or mobile app"]
   end
-  subgraph PROD["Vùng sản xuất do tổ chức kiểm soát"]
+  subgraph PROD["Organization-controlled production zone"]
     API["API Gateway / Auth"]
-    REG["Dịch vụ đăng ký"]
-    DB[("CSDL người học")]
-    OUTBOX[("Outbox / hàng đợi")]
-    MIN["Bộ tổng hợp tiến độ"]
-    AUDIT[("Audit / log đã lọc")]
+    REG["Registration service"]
+    DB[("Learner DB")]
+    OUTBOX[("Outbox / queue")]
+    MIN["Progress aggregator"]
+    AUDIT[("Filtered audit / logs")]
   end
-  subgraph EXT["Vùng nhà cung cấp bên ngoài"]
+  subgraph EXT["External vendor zone"]
     EMAIL["Email provider"]
   end
-  subgraph REPORT["Vùng báo cáo"]
-    DASH["Dashboard tổng hợp"]
+  subgraph REPORT["Reporting zone"]
+    DASH["Aggregated dashboard"]
   end
-  B -->|"email, tên hiển thị"| API
-  API -->|"trường hợp lệ, danh tính/ngữ cảnh"| REG
-  REG -->|"dữ liệu tài khoản cần lưu"| DB
-  REG -->|"email, mã xác minh cần thiết"| OUTBOX
-  OUTBOX -->|"nội dung xác minh"| EMAIL
-  DB -->|"tiến độ phục vụ phép tính"| MIN
-  MIN -->|"course_id, tháng, số đếm"| DASH
-  API -->|"request_id, kết quả, mã lỗi"| AUDIT
-  REG -->|"sự kiện kỹ thuật đã lọc"| AUDIT
+  B -->|"email, display name"| API
+  API -->|"valid fields, identity/context"| REG
+  REG -->|"required account data"| DB
+  REG -->|"email, required verification code"| OUTBOX
+  OUTBOX -->|"verification content"| EMAIL
+  DB -->|"progress for computation"| MIN
+  MIN -->|"course_id, month, counts"| DASH
+  API -->|"request_id, outcome, error code"| AUDIT
+  REG -->|"filtered technical events"| AUDIT
 ```
 
-Các khung chỉ là trust boundary khái niệm. Sơ đồ không có nghĩa toàn bộ nhà cung cấp bên ngoài đều ở cùng một mạng hoặc sở hữu cùng một chính sách. Cần mô tả rõ hợp đồng xử lý cho từng bên.
+Boxes represent conceptual trust boundaries. The diagram does not mean all external providers share one network or one policy. Processing contracts must be documented per party.
 
-**Điểm phân tích:** báo cáo học tập không nhận email và nội dung bài làm; dịch vụ thư không nhận toàn bộ hồ sơ; audit nhận metadata kỹ thuật đã lọc; dữ liệu trước khi ra khỏi vùng kiểm soát được chọn trường theo mục đích.
+**Analysis points:** learning reports exclude emails and coursework submissions; the email service excludes full profiles; audit receives filtered technical metadata; fields are selected by purpose before leaving controlled zones.
 
-### 4.3. Đọc một cạnh trên sơ đồ
+### 4.3. Reading an edge on the diagram
 
-Xét cạnh `Outbox → Email provider`. Mô tả đầy đủ nên trả lời:
+Consider the edge `Outbox → Email provider`. A complete description should answer:
 
-| Thuộc tính của luồng | Giá trị minh họa |
+| Flow attribute | Illustrative value |
 | --- | --- |
 | Flow ID | `FLOW-EMAIL-01` |
-| Từ → đến | `registration-outbox` → `email-provider` |
-| Mục đích | Gửi email xác minh tài khoản |
-| Dữ liệu | Email, mẫu nội dung, mã/liên kết xác minh có hiệu lực giới hạn |
-| Không truyền | Password hash, số giấy tờ, lịch sử học |
-| Nhãn | Ví dụ `CONFIDENTIAL` vì có dữ liệu liên hệ; điều chỉnh theo taxonomy tổ chức |
-| Cơ chế | API qua HTTPS, danh tính workload được kiểm soát |
-| Lưu giữ | Payload trong hàng đợi/nhà cung cấp theo chính sách và thỏa thuận |
-| Người chịu trách nhiệm | Owner chức năng đăng ký và owner tích hợp |
-| Xóa/thu hồi | Hết hạn mã xác minh; cơ chế xóa dữ liệu ở bên nhận theo yêu cầu hợp lệ |
-| Bằng chứng | API schema, cấu hình queue, hợp đồng provider, kiểm tra luồng thực tế |
+| From → to | `registration-outbox` → `email-provider` |
+| Purpose | Send account verification email |
+| Data | Email, message template, time-limited verification code/link |
+| Not transmitted | Password hash, ID number, learning history |
+| Label | E.g., `CONFIDENTIAL` due to contact info; adapt to organization taxonomy |
+| Mechanism | API over HTTPS, controlled workload identity |
+| Retention | Payload in queue/provider per policy and agreement |
+| Accountable owner | Registration feature owner and integration owner |
+| Deletion/revocation | Verification code expiration; recipient data deletion mechanism on valid request |
+| Evidence | API schema, queue config, provider contract, live flow check |
 
-Không nên ghi “lưu giữ 0 ngày” khi chưa xác minh provider có lưu metadata giao email hoặc bản sao kỹ thuật. Nếu chưa có bằng chứng, đánh dấu cần xác minh.
+Never record "0-day retention" without verifying whether the provider retains delivery metadata or technical copies. If unverified, mark as needing verification.
 
-## 5. Thu thập thông tin để lập bản đồ luồng
+## 5. Gathering information to build a flow map
 
-### 5.1. Bước 1 — Chốt phạm vi và mục tiêu kiểm kê
+### 5.1. Step 1 — Lock inventory scope and objective
 
-Phạm vi nên đủ rõ để có thể kiểm chứng. Ví dụ: “mọi đường xử lý dữ liệu cá nhân của tính năng đăng ký và học khóa miễn phí trong production, gồm bên gửi email và dashboard sản phẩm”.
+Make scope verifiable. For example: "all personal data processing paths for registration and free-course learning in production, including the email sender and product dashboard."
 
-Nêu những gì nằm trong phạm vi: ứng dụng, API, hệ thống dữ liệu, môi trường và các bên thứ ba. Cũng ghi các giới hạn cần điều tra sau, tránh kết luận toàn bộ hệ thống đã được lập bản đồ khi mới khảo sát một chức năng.
+List what is in scope: applications, APIs, data systems, environments, and third parties. Also note boundaries deferred for later investigation, avoiding claims that the whole enterprise is mapped after surveying one feature.
 
-Đầu ra mong đợi: danh sách các process, các data store và tập flow ID ban đầu.
+Expected output: list of processes, data stores, and initial flow IDs.
 
-### 5.2. Bước 2 — Kiểm kê nguồn, đích và dữ liệu ở mỗi cạnh
+### 5.2. Step 2 — Inventory sources, destinations, and data per edge
 
-Kết hợp phỏng vấn data owner, nhóm phát triển, vận hành và đội phụ trách các hệ thống nhận. Tham chiếu API schema, cấu hình tích hợp, truy vấn, pipeline và quan sát telemetry ở mức an toàn.
+Combine interviews with data owners, developers, operations, and teams managing receiving systems. Cross-check API schemas, integration configs, queries, pipelines, and safely accessed telemetry.
 
-Với mỗi cạnh, ghi:
+For each edge, record:
 
-1. **Định danh luồng** để truy vết và quản lý phiên bản.
-2. **Nguồn và đích** kèm owner của hai bên.
-3. **Loại dữ liệu/trường** (schema, tính nhạy cảm, trường có thể nhận diện).
-4. **Mục đích** và hành động: đọc, ghi, đồng bộ, tổng hợp, xuất, phục hồi.
-5. **Kích hoạt/tần suất:** theo yêu cầu, lịch chạy, sự kiện, đồng bộ gần thời gian thực.
-6. **Biến đổi:** lọc, masking, chuẩn hóa, kết hợp, mã hóa, tổng hợp.
-7. **Kiểm soát:** xác thực, quyền, giới hạn số lượng, ranh giới, mã hóa, giám sát.
-8. **Retention và xóa** tại nguồn, đích, queue, backup, cache.
-9. **Bằng chứng và mức tin cậy:** tài liệu, cấu hình, kiểm thử hoặc lời xác nhận.
+1. **Flow ID** for traceability and versioning.
+2. **Source and destination** with owners on both sides.
+3. **Data categories/fields** (schema, sensitivity, identifying fields).
+4. **Purpose** and action: read, write, sync, aggregate, export, restore.
+5. **Trigger/frequency:** on-demand, scheduled, event-driven, near real-time sync.
+6. **Transformations:** filtering, masking, normalization, joins, encryption, aggregation.
+7. **Controls:** authentication, authorization, rate limits, boundaries, encryption, monitoring.
+8. **Retention and deletion** at source, target, queues, backups, caches.
+9. **Evidence and confidence:** documentation, configs, tests, or attestation.
 
-**Độ chính xác của bản đồ** phụ thuộc bằng chứng. Mũi tên dựa hoàn toàn trên suy đoán cần được đánh dấu chưa xác minh, không mặc định thành sự thật vận hành.
+**Map accuracy** depends on evidence. Arrows based purely on guesswork must be marked unverified, never assumed as operational truth.
 
-### 5.3. Bước 3 — Tìm những luồng “vô hình”
+### 5.3. Step 3 — Uncover "invisible" flows
 
-Những luồng dễ bị bỏ sót thường nằm ngoài code nghiệp vụ chính:
+Easy-to-miss flows often sit outside main business logic:
 
-- Access log, error log, distributed tracing và công cụ giám sát hiệu năng.
-- SDK phân tích ứng dụng, crash reporting, session replay, email tracking.
-- CDC, ETL/ELT, lịch đồng bộ dữ liệu, BI connector, notebook và truy vấn ad hoc.
-- Dead-letter queue, retry queue, cache, chỉ mục tìm kiếm và hệ thống chống gian lận.
-- Snapshot, backup, object versioning, bản xuất CSV, file đính kèm email.
-- Dữ liệu được copy để debug, nội dung ticket hỗ trợ, ảnh chụp màn hình và dữ liệu test.
-- Công cụ quản trị với đường truy cập trực tiếp database.
-- Hệ thống downstream của đối tác và nhà thầu phụ trong phạm vi có thể kiểm kê.
+- Access logs, error logs, distributed tracing, and APM tools.
+- App analytics SDKs, crash reporting, session replay, email tracking.
+- CDC, ETL/ELT, sync schedules, BI connectors, notebooks, ad-hoc queries.
+- Dead-letter queues, retry queues, caches, search indexes, fraud engines.
+- Snapshots, backups, object versioning, CSV exports, email attachments.
+- Data copied for debugging, support ticket contents, screenshots, test data.
+- Admin tools with direct database access.
+- Downstream systems of partners and subcontractors within inventoryable reach.
 
-Luồng kết thúc ở “analytics” vẫn chưa đầy đủ nếu trong analytics có một job xuất lại hồ sơ sang bảng tính chia sẻ rộng. Cần lần theo đến **người nhận, mục đích và vòng đời đủ để kiểm soát**.
+A flow ending at "analytics" is incomplete if analytics runs a job re-exporting profiles into broadly shared spreadsheets. Trace through to **recipients, purposes, and controllable lifecycles**.
 
-### 5.4. Bước 4 — Đánh dấu vùng rủi ro và chỗ thiếu dữ liệu
+### 5.4. Step 4 — Flag risk hotspots and data gaps
 
-Ưu tiên rà soát:
+Prioritize reviewing:
 
-- Các cạnh mang trường có nhãn nhạy cảm cao hoặc danh tính/bí mật xác thực.
-- Các cạnh vượt ranh giới tổ chức, production hoặc pháp lý.
-- Các luồng tổng hợp nhiều nguồn làm tăng khả năng tái nhận diện.
-- Các đường xuất hàng loạt, chia sẻ tệp, quyền đọc trực tiếp, debug và hỗ trợ.
-- Những node không rõ owner, thiếu TTL hoặc không hỗ trợ quy trình xóa.
-- Các cạnh mang tất cả trường (`SELECT *`, full payload event, object serialization).
+- Edges carrying high-sensitivity labels, identities, or authentication secrets.
+- Edges crossing organizational, production, or jurisdictional boundaries.
+- Flows joining multiple sources that elevate re-identification risk.
+- Bulk export paths, file shares, direct read access, debug, and support paths.
+- Nodes lacking owners, TTLs, or deletion support.
+- Edges carrying every field (`SELECT *`, full payload events, full object serialization).
 
-Đánh dấu `UNKNOWN_CLASSIFICATION`, `UNKNOWN_PURPOSE` hoặc `RETENTION_UNVERIFIED` như **trạng thái cần xử lý**; không chuyển chúng thành nhãn thấp nhất để tiếp tục cho phép chia sẻ.
+Mark `UNKNOWN_CLASSIFICATION`, `UNKNOWN_PURPOSE`, or `RETENTION_UNVERIFIED` as **actionable states needing resolution**; never downgrade them to the lowest label just to permit continued sharing.
 
-## 6. Metadata và cấu trúc lưu Data Flow Inventory
+## 6. Metadata and structure for a Data Flow Inventory
 
-Bản đồ trực quan giúp trao đổi, nhưng tổ chức thường cần một **bảng inventory có thể tìm kiếm và cập nhật**. Có thể ghi hai loại bản ghi: *asset* (node) và *flow* (edge).
+Visual maps aid communication, yet organizations normally need a **searchable, updatable inventory table**. Two record types work well: *assets* (nodes) and *flows* (edges).
 
-### 6.1. Bảng tài sản dữ liệu (node inventory)
+### 6.1. Data asset table (node inventory)
 
-| Trường | Nội dung | Ví dụ |
+| Field | Content | Example |
 | --- | --- | --- |
-| `asset_id` | ID ổn định | `asset-learner-db` |
-| `name`, `type` | Tên và loại tài sản | `learner-db`, database |
-| `owner` | Nhóm chịu trách nhiệm | `learning-platform` |
+| `asset_id` | Stable ID | `asset-learner-db` |
+| `name`, `type` | Name and asset type | `learner-db`, database |
+| `owner` | Accountable team | `learning-platform` |
 | `environment` | Production/test/analytics | `production` |
-| `classification` | Nhãn dữ liệu đã đánh giá | `CONFIDENTIAL` |
-| `categories` | Loại dữ liệu/ nghĩa vụ | `personal_data`, `contact_information` |
-| `region` | Vùng xử lý/lưu trữ nếu cần | `VN` |
-| `retention_policy` | Quy tắc retention | `learner-account-policy` |
-| `deletion_method` | Cách xử lý khi hết hạn | Xóa bản chính và điều phối các bản sao |
-| `evidence` | Nguồn xác minh | DDL/schema, cấu hình, owner review |
+| `classification` | Evaluated data label | `CONFIDENTIAL` |
+| `categories` | Data categories / obligations | `personal_data`, `contact_information` |
+| `region` | Processing/storage region if needed | `VN` |
+| `retention_policy` | Retention rule | `learner-account-policy` |
+| `deletion_method` | Expiration handling | Delete primary and orchestrate copies |
+| `evidence` | Verification sources | DDL/schema, configs, owner review |
 
-### 6.2. Bảng luồng dữ liệu (edge inventory)
+### 6.2. Data flow table (edge inventory)
 
-| Trường | Nội dung | Ví dụ |
+| Field | Content | Example |
 | --- | --- | --- |
-| `flow_id` | Định danh không đổi khi chỉnh sơ đồ | `flow-register-01` |
-| `source_asset_id` | Node nguồn | `browser` |
-| `destination_asset_id` | Node đích | `registration-api` |
-| `data_elements` | Trường/loại dữ liệu được truyền | `email`, `display_name` |
-| `purpose` | Mục đích nghiệp vụ | `create_learner_account` |
-| `trigger` | Sự kiện/tần suất | Người dùng gửi biểu mẫu |
-| `transformation` | Quy tắc biến đổi | Xác thực, chuẩn hóa |
-| `classification` | Độ nhạy cảm của payload | `CONFIDENTIAL` minh họa |
-| `trust_boundary` | Có vượt ranh giới không | `internet_to_production` |
-| `recipients` | Nhóm/dịch vụ được nhận | `registration-service` |
-| `controls` | Kiểm soát được thực thi | TLS, rate limit, auth theo quy trình |
-| `retention_destination` | Có lưu ở đích không, bao lâu | Chuyển sang kho tài khoản theo policy |
-| `evidence` | Bằng chứng | API contract, config, integration test |
-| `review_status` | Xác minh tới đâu | `verified`, `needs_review` |
+| `flow_id` | ID unchanged when rearranging diagram | `flow-register-01` |
+| `source_asset_id` | Source node | `browser` |
+| `destination_asset_id` | Destination node | `registration-api` |
+| `data_elements` | Transferred fields/categories | `email`, `display_name` |
+| `purpose` | Business purpose | `create_learner_account` |
+| `trigger` | Event/frequency | User submits form |
+| `transformation` | Transformation rules | Validation, normalization |
+| `classification` | Payload sensitivity | Illustrative `CONFIDENTIAL` |
+| `trust_boundary` | Crosses boundary? | `internet_to_production` |
+| `recipients` | Authorized groups/services | `registration-service` |
+| `controls` | Enforced controls | TLS, rate limit, auth per workflow |
+| `retention_destination` | Persisted at target, how long? | Enters account store per policy |
+| `evidence` | Evidence | API contract, config, integration test |
+| `review_status` | Verification state | `verified`, `needs_review` |
 
-Nhãn ở cấp payload không nhất thiết giống tất cả trường bên trong; bảng còn có thể cần metadata ở cấp trường. Nếu một tệp chứa nhiều trường và không có kiểm soát tách rời, chính sách bảo vệ toàn tệp thường phải xét thành phần có mức nhạy cảm cao nhất.
+Payload-level labels need not match every nested field; field-level metadata may still be needed. If a file mixes fields without separate access controls, overall file protection generally must reflect its most sensitive component.
 
-### 6.3. Ví dụ YAML minh họa
+### 6.3. Illustrative YAML example
 
 ```yaml
 assets:
@@ -342,17 +342,17 @@ flows:
     review_status: verified
 ```
 
-Schema này phục vụ **mô tả tư duy**, không phải định dạng chuẩn chính thức. Những giá trị như `classification`, `retention_policy`, `controls` cần ánh xạ sang taxonomy và chính sách thực tế của tổ chức. Tránh ghi giá trị email, token hoặc giấy tờ thật trong file inventory; inventory cũng cần phân quyền vì tiết lộ cấu trúc hệ thống và dữ liệu nhạy cảm.
+This schema illustrates **the conceptual model**, not a formal standard format. Values like `classification`, `retention_policy`, and `controls` must map to the organization's actual taxonomy and policies. Avoid placing real emails, tokens, or IDs inside inventory files; the inventory itself requires access control because it reveals system structure and sensitive data locations.
 
-## 7. Từ Data Flow sang classification và minimization
+## 7. From Data Flow to classification and minimization
 
-Một lợi ích trực tiếp của sơ đồ luồng là nhìn thấy các điểm nên **ngừng truyền**, **giảm dữ liệu**, **đổi cách xử lý** hoặc **giảm thời hạn lưu**.
+A direct benefit of flow diagrams is spotting where to **stop transmitting**, **reduce data**, **change processing**, or **shorten retention**.
 
-### 7.1. Đánh giá mục đích trên từng cạnh
+### 7.1. Evaluating purpose on each edge
 
-Xét một sự kiện phát sau khi người học hoàn thành bài. Nếu mục đích của consumer là thống kê số lượt hoàn thành theo khóa, việc gửi nguyên đối tượng `Learner` có email, ngày sinh và địa chỉ thường vượt nhu cầu.
+Consider an event emitted when a learner completes a lesson. If the consumer's purpose is counting completions per course, sending the entire `Learner` object with email, date of birth, and home address exceeds need.
 
-**Payload truyền quá mức:**
+**Over-transmitted payload:**
 
 ```json
 {
@@ -368,7 +368,7 @@ Xét một sự kiện phát sau khi người học hoàn thành bài. Nếu m�
 }
 ```
 
-**Nếu chỉ cần báo cáo theo ngày**, một upstream processor có quyền có thể tổng hợp để gửi:
+**If only daily counts are needed**, an authorized upstream processor can aggregate and emit:
 
 ```json
 {
@@ -379,123 +379,123 @@ Xét một sự kiện phát sau khi người học hoàn thành bài. Nếu m�
 }
 ```
 
-Đây là ví dụ minh họa. Nếu mục đích là đếm **người học duy nhất**, upstream có thể cần xử lý định danh để loại trùng trước khi phát số đếm; nếu mục đích là chứng nhận tiến độ cá nhân, kho nghiệp vụ còn cần dữ liệu theo người học. Data minimization nhằm hạn chế dữ liệu **theo từng mục đích và từng cạnh**, không ép mọi nghiệp vụ chỉ dùng thống kê tổng hợp.
+This is illustrative. If the goal is counting **unique learners**, upstream may need identifier processing to deduplicate before emitting counts; if the goal is issuing individual progress certificates, the operational store still needs per-learner data. Data minimization restricts data **per purpose and per edge**, rather than forcing every business task onto aggregated statistics.
 
-### 7.2. Gắn nhãn trên dữ liệu đã biến đổi
+### 7.2. Labeling transformed data
 
-Các quy tắc cần có:
+Required rules:
 
-1. Sao chép nguyên trạng thì nhãn và nghĩa vụ bảo vệ của nguồn phải tiếp tục được áp dụng.
-2. Ghép dữ liệu từ nhiều nguồn có thể làm tăng khả năng suy luận hoặc tái nhận diện.
-3. Masking, băm và pseudonymization không mặc nhiên tạo dữ liệu `PUBLIC`.
-4. Chỉ xem xét hạ nhãn sau khi đánh giá kết quả biến đổi, nguy cơ liên kết và quy trình phê duyệt.
-5. Dữ liệu dẫn xuất cần có owner, mục đích, thời hạn và lịch sử nguồn (`lineage`).
+1. Exact copies continue inheriting source labels and protection obligations.
+2. Joining multiple sources can increase inference or re-identification risk.
+3. Masking, hashing, and pseudonymization do not automatically create `PUBLIC` data.
+4. Consider downgrading labels only after assessing transformed outputs, linkability risks, and formal approval.
+5. Derived data requires an owner, purpose, retention limit, and source history (`lineage`).
 
-Ví dụ, dashboard chỉ có số đếm vẫn có thể lộ thông tin một cá nhân nếu một nhóm được lọc xuống đúng một người. Vì vậy, việc chuyển từ “dữ liệu từng người” sang “báo cáo tổng hợp” là thay đổi cần đánh giá; không bảo đảm đã ẩn danh chỉ vì bỏ tên.
+For example, a count-only dashboard can still reveal information about an individual if filters narrow a group down to one person. Thus, moving from "per-person data" to "aggregated reports" requires evaluation; dropping names does not guarantee anonymity.
 
-### 7.3. Kiểm tra kiểm soát tại ranh giới tin cậy
+### 7.3. Checking controls at trust boundaries
 
-Một cạnh mang dữ liệu cá nhân qua ranh giới thường cần xem đồng thời:
+An edge carrying personal data across a boundary typically requires reviewing simultaneously:
 
-- **Ai gọi?** Xác thực người dùng hoặc workload, quyền hạn và tình trạng phiên.
-- **Đi để làm gì?** Mục đích xử lý, loại thao tác và phạm vi người nhận.
-- **Gửi trường nào?** Projection, lọc bản ghi, masking hoặc mã tham chiếu.
-- **Truyền thế nào?** Bảo vệ khi truyền, chống phát lại hoặc truy cập sai theo nhu cầu.
-- **Bên nhận giữ gì?** Cache, queue, metadata, log, bản sao, retention.
-- **Có thể thu hồi/xóa ra sao?** Truy vết ID, chính sách hết hạn, liên hệ bên nhận khi cần.
+- **Who is calling?** User or workload authentication, permissions, and session state.
+- **Why is it moving?** Processing purpose, operation type, and recipient scope.
+- **Which fields are sent?** Projection, row filtering, masking, or reference tokens.
+- **How is it transmitted?** In-transit protection, replay or misuse controls as needed.
+- **What does the recipient keep?** Caches, queues, metadata, logs, copies, retention.
+- **How is it revoked/deleted?** Traceable IDs, expiration policies, contacting recipients when needed.
 
-Một kết nối HTTPS bảo vệ dữ liệu trên đường truyền nhưng vẫn có thể chuyển quá nhiều thông tin tới bên nhận. Kiểm soát truyền và giảm lượng truyền phải được thiết kế song song.
+An HTTPS connection protects data in transit yet can still ship far too much information to the recipient. Transport protection and payload minimization must be designed together.
 
-### 7.4. Ánh xạ luồng tới Zero Trust
+### 7.4. Mapping flows to Zero Trust
 
-Trong triển khai Zero Trust, quyết định truy cập dựa vào danh tính, thuộc tính tài nguyên, hành động và ngữ cảnh. Data flow inventory giúp cung cấp **nhãn của tài nguyên, mục đích dự kiến, đường truy cập và điểm thực thi**. Ví dụ một báo cáo có dữ liệu cá nhân không nên được truy cập chỉ vì nhân viên đang ở VPN nội bộ.
+In Zero Trust architectures, access decisions rely on identity, resource attributes, action, and context. Data flow inventories supply **resource labels, intended purposes, access paths, and enforcement points**. For example, a report containing personal data should not be accessible merely because an employee is on the corporate VPN.
 
-Nếu mỗi cạnh có owner, danh sách trường và ranh giới rõ ràng, nhóm kỹ thuật dễ xác định nơi đặt kiểm soát như API gateway, service authorization, row/column filtering, hạn chế export và audit. Chính sách phải được thực thi thực tế, không chỉ tồn tại trong sơ đồ.
+When each edge has an owner, field list, and clear boundary, engineering easily identifies where to place controls—API gateways, service authorization, row/column filtering, export limits, and auditing. Policies must be enforced in live systems, not exist only on diagrams.
 
-## 8. Liên hệ flow với retention, xóa và bản sao
+## 8. Connecting flows to retention, deletion, and copies
 
-Lập bản đồ để tìm dữ liệu rồi xóa không phải chỉ duyệt qua database chính. Cùng một giá trị có thể hiện diện ở nhiều node và cạnh với vòng đời khác nhau.
+Mapping to locate and delete data is not merely scanning the primary database. The same value can live across multiple nodes and edges with distinct lifespans.
 
-### 8.1. Ba câu hỏi của mỗi data store
+### 8.1. Three questions for every data store
 
-Đối với mỗi nơi lưu:
+For every place data is stored:
 
-1. **Vì sao lưu?** Bản chính, cache, hàng đợi, log, bản sao phục hồi, bản phân tích hay bản tạm.
-2. **Lưu bao lâu?** Thời hạn, sự kiện khởi đầu, ngoại lệ, cơ chế hết hạn và người chịu trách nhiệm.
-3. **Khi phải xóa thì làm gì?** Xóa vật lý, xóa logic kèm chính sách xử lý tiếp theo, ẩn danh hóa đã đánh giá, hoặc hết hạn bản sao lưu theo quy trình.
+1. **Why is it stored?** Primary record, cache, queue, log, recovery copy, analytics copy, or temporary file.
+2. **How long is it kept?** Retention duration, start event, exceptions, expiration mechanism, and accountable owner.
+3. **What happens on deletion?** Physical delete, logical delete with follow-up policy, evaluated anonymization, or lifecycle expiration of backups.
 
-Thời hạn cụ thể phụ thuộc mục đích, yêu cầu pháp lý và khả năng kỹ thuật, không được suy ra chỉ từ nhãn `RESTRICTED` hay `CONFIDENTIAL`.
+Exact durations depend on purpose, legal obligations, and technical capabilities—never derive them solely from labels like `RESTRICTED` or `CONFIDENTIAL`.
 
-### 8.2. Luồng xóa cũng là một data flow
+### 8.2. Deletion is also a data flow
 
-Để xử lý một yêu cầu xóa hợp lệ, có thể cần:
+Fulfilling a valid deletion request may require:
 
 ```mermaid
 flowchart TD
-  REQ["Yêu cầu xóa đã xác minh"] --> ORCH["Điều phối theo asset ID / lineage"]
-  ORCH --> DB["Bản ghi nghiệp vụ"]
-  ORCH --> CACHE["Cache và search index"]
-  ORCH --> EXPORT["Bản xuất và dữ liệu dẫn xuất có liên quan"]
-  ORCH --> EXT["Đối tác nhận dữ liệu trong phạm vi nghĩa vụ"]
-  ORCH --> BACKUP["Chính sách backup, hết hạn và phục hồi"]
-  DB --> VERIFY["Bằng chứng và trạng thái xử lý"]
+  REQ["Verified deletion request"] --> ORCH["Orchestrate by asset ID / lineage"]
+  ORCH --> DB["Operational records"]
+  ORCH --> CACHE["Caches and search indexes"]
+  ORCH --> EXPORT["Relevant exports and derived data"]
+  ORCH --> EXT["External recipients within obligation scope"]
+  ORCH --> BACKUP["Backup, expiration, and restore policy"]
+  DB --> VERIFY["Evidence and processing status"]
   CACHE --> VERIFY
   EXPORT --> VERIFY
   EXT --> VERIFY
   BACKUP --> VERIFY
 ```
 
-Sơ đồ trên không có nghĩa mọi yêu cầu xóa đều phải xóa lập tức tất cả bản sao, bởi có thể tồn tại ngoại lệ lưu giữ hợp lệ và những giới hạn kỹ thuật của backup. Điều cần thiết là **biết từng nơi dữ liệu tồn tại, áp dụng chính sách đúng và báo cáo trạng thái trung thực**. Khi phục hồi từ backup, phải ngăn dữ liệu hết hạn hoặc đã xóa tái xuất hiện ngoài chính sách hiện hành.
+This diagram does not imply every deletion request deletes all copies instantaneously, as valid retention exceptions and backup technical limits may exist. What matters is **knowing every place data resides, applying the right policy, and reporting status truthfully**. When restoring from backups, expired or deleted data must be prevented from reappearing contrary to current policy.
 
-### 8.3. Data flow cho log, bản sao và test
+### 8.3. Data flows for logs, copies, and test data
 
-Đặc biệt xem:
+Inspect especially:
 
-- **Log:** nếu request body chứa số điện thoại, một dòng `log.info(request)` có thể tạo bản sao trong hệ thống giám sát. Chỉ ghi thuộc tính được cho phép, tránh payload, token và bí mật.
-- **Cache:** TTL của key và dữ liệu trong cache; cơ chế vô hiệu hóa khi hồ sơ bị sửa hoặc xóa.
-- **Dead-letter queue:** payload lỗi có thể được giữ lâu hơn luồng thành công; cần quyền và retention.
-- **Backup:** vị trí, chu kỳ tạo, lưu giữ, mã hóa, kiểm soát phục hồi và điều kiện xử lý khi hết hạn.
-- **Test/dev:** tránh nhân bản dữ liệu sản xuất; ưu tiên dữ liệu tổng hợp giả lập, nếu dùng dữ liệu đã biến đổi phải đánh giá nguy cơ tái nhận diện.
-- **File export:** CSV, PDF, bảng tính, tệp tạm trên máy nhân viên; có owner, mục đích, nơi nhận, thời hạn và cơ chế thu hồi.
+- **Logs:** if request bodies include phone numbers, a `log.info(request)` line creates a copy inside monitoring systems. Log only allowlisted attributes; avoid payloads, tokens, and secrets.
+- **Caches:** key TTLs and cached fields; invalidation mechanisms when profiles change or are deleted.
+- **Dead-letter queues:** failed payloads may be retained longer than success paths; require permissions and retention.
+- **Backups:** storage locations, creation cycles, retention, encryption, restore controls, and expiration handling.
+- **Test/dev:** avoid cloning production data; prefer synthetic data, and if transformed data is used, assess re-identification risk.
+- **File exports:** CSVs, PDFs, spreadsheets, temporary files on staff laptops; need owners, purposes, recipients, retention, and revocation mechanisms.
 
-Một luồng thực tế có thể **không chủ động gửi dữ liệu** tới một kho ngoài phạm vi, nhưng cơ chế logging hoặc snapshot vẫn tạo ra nơi lưu mới. Bởi vậy inventory cần được đối chiếu với cấu hình chạy thực tế, không chỉ sơ đồ thiết kế ban đầu.
+A live flow may **not intentionally send data** to an out-of-scope store, yet logging or snapshots still create a new repository. Therefore, the inventory must be reconciled against live runtime configs, not just initial design diagrams.
 
-## 9. Tình huống thực hành: đăng ký và hoàn thành khóa học
+## 9. Practical scenario: course registration and completion
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Nền tảng học trực tuyến có các thành phần:
+An online learning platform has:
 
-- Ứng dụng web và API đăng ký/đăng nhập.
-- Cơ sở dữ liệu tài khoản và tiến độ.
-- Email provider để xác minh tài khoản và gửi thông báo đã chọn.
-- Event bus phân phối sự kiện học tập.
-- Dashboard thống kê.
-- Helpdesk giải quyết yêu cầu.
-- Hệ thống log, backup, test.
+- Web app and registration/login API.
+- Account and progress databases.
+- Email provider for account verification and opted-in notifications.
+- Event bus distributing learning events.
+- Statistics dashboard.
+- Helpdesk handling support requests.
+- Logging, backup, and test systems.
 
-Nhóm cần trả lời: **email, tiến độ học và dữ liệu xác minh đi đâu, vì sao và khi nào nên xóa?**
+The team must answer: **where do emails, learning progress, and verification data go, why, and when should they be deleted?**
 
-### 9.2. Bảng luồng ban đầu
+### 9.2. Initial flow table
 
-| Flow ID | Nguồn → Đích | Dữ liệu | Mục đích | Câu hỏi cần kiểm chứng |
+| Flow ID | Source → Destination | Data | Purpose | Questions to verify |
 | --- | --- | --- | --- | --- |
-| F01 | Browser → Registration API | Email, tên hiển thị | Tạo tài khoản | Có thu trường dư? Có SDK nào ghi biểu mẫu? |
-| F02 | Registration API → Account DB | ID, email, tên hiển thị và metadata cần thiết | Duy trì tài khoản | Nhãn, quyền cột, retention, xóa |
-| F03 | Registration → Email provider | Email, liên kết/mã xác minh | Xác minh tài khoản | Provider lưu payload/log bao lâu? |
-| F04 | Learning service → Progress DB | ID người học, khóa, trạng thái | Theo dõi học tập/cấp chứng chỉ | Mục đích và thời hạn giữ tiến độ |
-| F05 | Learning service → Event bus | Sự kiện hoàn thành | Đồng bộ/tính số liệu | Có truyền thừa toàn bộ profile? DLQ/retention? |
-| F06 | Aggregator → BI | Khóa học, tháng, chỉ số | Dashboard tổng hợp | Có còn định danh cá nhân? Rủi ro nhóm nhỏ? |
-| F07 | API → Log/APM | Request ID, mã lỗi, metadata kỹ thuật | Vận hành, phát hiện sự cố | Có payload nhạy cảm hoặc token? |
-| F08 | Production DB → Backup | Bản sao dữ liệu sản xuất | Khôi phục | Ai quản lý, thời hạn, cách xử lý khi phục hồi? |
-| F09 | Helpdesk UI → Nhân viên hỗ trợ | Tài khoản/yêu cầu được phân quyền | Hỗ trợ đúng phiếu | Có lọc bản ghi và trường không? |
-| F10 | Production → Test (nếu có) | Bản trích dữ liệu | Kiểm thử | Có thể thay bằng dữ liệu tổng hợp? |
+| F01 | Browser → Registration API | Email, display name | Create account | Are extra fields collected? Do any SDKs capture forms? |
+| F02 | Registration API → Account DB | ID, email, display name, required metadata | Maintain account | Labels, column permissions, retention, deletion |
+| F03 | Registration → Email provider | Email, verification link/code | Verify account | How long does provider keep payloads/logs? |
+| F04 | Learning service → Progress DB | Learner ID, course, status | Track learning/issue certificates | Purpose and progress retention period |
+| F05 | Learning service → Event bus | Completion event | Sync/compute metrics | Is full profile forwarded? DLQ/retention? |
+| F06 | Aggregator → BI | Course, month, metrics | Aggregated dashboard | Any personal identifiers left? Small-group risk? |
+| F07 | API → Logs/APM | Request ID, error code, technical metadata | Operations, incident detection | Any sensitive payloads or tokens? |
+| F08 | Production DB → Backups | Production data copy | Recovery | Who manages, retention, post-restore handling? |
+| F09 | Helpdesk UI → Support agent | Authorized account/request | Handle assigned ticket | Are records and fields filtered? |
+| F10 | Production → Test (if any) | Data extract | Testing | Can it be replaced with synthetic data? |
 
-**F10 là một luồng cần xác minh**, không phải giả định mọi hệ thống đều đưa production vào test. Nếu không tồn tại, ghi nhận kết quả khảo sát và không tạo mũi tên giả.
+**F10 is a flow requiring verification**, not an assumption that every system copies production into test. If it does not exist, record the survey outcome and avoid drawing fictional arrows.
 
-### 9.3. Phân tích một thay đổi
+### 9.3. Analyzing a change
 
-Giả sử consumer của F05 chỉ cần số lượt hoàn thành theo khóa, nhưng sự kiện hiện tại có:
+Suppose the consumer of F05 needs only completion counts per course, yet the current event sends:
 
 ```json
 {
@@ -511,113 +511,113 @@ Giả sử consumer của F05 chỉ cần số lượt hoàn thành theo khóa, 
 }
 ```
 
-Cách xử lý:
+How to handle:
 
-1. Kiểm tra **các consumer thật sự** trước khi sửa schema: một consumer cấp chứng chỉ có thể cần ID người học; dashboard không cần email hay địa chỉ.
-2. Tách hợp đồng luồng theo mục đích: event nghiệp vụ cho consumer có quyền và một luồng aggregate cho BI; loại các trường không cần khỏi mỗi cạnh.
-3. Kiểm tra nơi lưu payload cũ: event retention, dead-letter queue, log, connector, snapshot và dữ liệu downstream.
-4. Phối hợp thay đổi schema có version với consumer; cập nhật inventory, nhãn, quyền truy cập và retention.
-5. Xác minh bằng dữ liệu thử nghiệm không chứa thông tin thật: dashboard vẫn đếm đúng, certificate vẫn xử lý đúng, payload mới không có trường bị loại.
+1. Check **actual consumers** before editing the schema: a certificate issuer may need `learnerId`; the dashboard needs neither email nor address.
+2. Split flow contracts by purpose: an operational event for authorized consumers and an aggregated flow for BI; drop unneeded fields from each edge.
+3. Check historical payload stores: event retention, dead-letter queues, logs, connectors, snapshots, and downstream data.
+4. Coordinate versioned schema changes with consumers; update inventory, labels, permissions, and retention.
+5. Verify with test data containing no real details: dashboard still counts accurately, certificates still work, and new payloads exclude dropped fields.
 
-Sửa cấu trúc event mà không xử lý nơi lưu payload cũ sẽ không giải quyết toàn bộ dữ liệu đã phân tán. Cần quản lý cả **luồng hiện tại** và **dấu vết dữ liệu quá khứ**.
+Fixing the event schema without addressing historical payload stores leaves scattered data unresolved. Manage both **current flows** and **past data footprints**.
 
-### 9.4. Thử thay đổi mục đích
+### 9.4. Testing a purpose change
 
-Sau ba tháng, nhóm marketing muốn lấy email của mọi người đã hoàn thành khóa từ dashboard để gửi quảng cáo.
+Three months later, the marketing team asks to pull emails of all course completers from the dashboard to send promotional campaigns.
 
-Trên bản đồ data flow, đây là một **mục đích và người nhận mới**, không phải quyền ngầm có được vì email từng tồn tại ở cơ sở dữ liệu. Cần đánh giá căn cứ xử lý, phạm vi dữ liệu và chính sách truyền thông áp dụng; có thể dùng một hệ thống quản lý lựa chọn liên hệ riêng thay vì mở rộng quyền đọc kho tiến độ hoặc data warehouse.
+On the data flow map, this is a **new purpose and new recipient**, not an implied permission merely because emails exist in the database. Evaluate lawful/policy basis, data scope, and applicable communication policies; use a dedicated contact-preference management system rather than broadening read access to the progress store or data warehouse.
 
-## 10. Quản lý chất lượng và thay đổi của bản đồ
+## 10. Managing map quality and changes
 
-### 10.1. Bản đồ phải phản ánh hệ thống đang chạy
+### 10.1. Maps must reflect running systems
 
-Tài liệu thiết kế có thể sai lệch khi ứng dụng đổi phiên bản, thêm provider, bật SDK mới hoặc thay pipeline. Để hạn chế sai lệch:
+Design documents drift when apps release new versions, add providers, turn on new SDKs, or alter pipelines. To curb drift:
 
-- Gắn `flow_id` và `asset_id` ổn định; ghi owner, ngày rà soát và nguồn bằng chứng.
-- Kiểm tra schema API/event cùng thời điểm thay đổi phiên bản.
-- Rà soát tích hợp ngoài, job batch, connector và đường xuất dữ liệu định kỳ theo mức rủi ro.
-- Đối chiếu danh sách consumer và data store thực tế với inventory, xử lý những điểm chưa rõ.
-- Đưa việc cập nhật flow vào checklist phát hành chức năng dùng dữ liệu mới.
-- Khi xảy ra sự cố hoặc phát hiện log chứa dữ liệu nhạy cảm, cập nhật sơ đồ để thể hiện đường đi thực tế và biện pháp xử lý.
+- Assign stable `flow_id` and `asset_id`; record owners, review dates, and evidence sources.
+- Inspect API/event schemas alongside version releases.
+- Periodically review external integrations, batch jobs, connectors, and export paths based on risk.
+- Reconcile live consumers and data stores against the inventory, resolving unclear items.
+- Add flow updates to release checklists for features handling new data.
+- Whenever incidents occur or logs expose sensitive data, update the map to capture actual paths and mitigations.
 
-**Tự động hóa khám phá** qua catalog, metadata, schema registry hoặc công cụ quan sát có thể hỗ trợ, nhưng không tự biết mục đích nghiệp vụ và căn cứ chia sẻ. Chủ sở hữu dữ liệu vẫn phải xác nhận những thuộc tính đó.
+**Automated discovery** via catalogs, metadata, schema registries, or observability helps, yet cannot infer business purpose and sharing basis on its own. Data owners must still confirm those attributes.
 
-### 10.2. Gắn nhãn mức độ xác minh
+### 10.2. Tagging verification status
 
-Có thể dùng:
+Consider using:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| `proposed` | Dự kiến theo thiết kế, chưa triển khai | Xác nhận trước phát hành |
-| `observed` | Đã nhìn thấy luồng kỹ thuật | Gắn owner, mục đích, nhãn và retention |
-| `verified` | Đã đối chiếu owner và bằng chứng phù hợp | Rà soát lại khi đổi hệ thống/mục đích |
-| `needs_review` | Thiếu thông tin hoặc phát hiện mâu thuẫn | Điều tra và áp dụng kiểm soát an toàn |
-| `retired` | Luồng đã dừng | Xác minh dữ liệu còn lưu và nhu cầu xóa/retention |
+| `proposed` | Planned in design, not deployed | Confirm prior to release |
+| `observed` | Technical flow detected | Attach owner, purpose, label, and retention |
+| `verified` | Reconciled with owner and valid evidence | Re-review when system/purpose changes |
+| `needs_review` | Missing information or detected conflict | Investigate and apply safe interim controls |
+| `retired` | Flow stopped | Verify remaining stored data and deletion/retention needs |
 
-`retired` không tự đồng nghĩa mọi bản sao đã bị xóa. Cần kiểm kê và xác minh trạng thái dữ liệu tồn dư.
+`retired` does not automatically mean all copies are deleted. Inventory and verify residual data status.
 
-### 10.3. Đo hiệu quả của Data Flow Inventory
+### 10.3. Measuring Data Flow Inventory effectiveness
 
-| Chỉ số gợi ý | Điều cần hiểu |
+| Suggested metric | What it reveals |
 | --- | --- |
-| Tỷ lệ luồng có owner, mục đích và nhãn | Phạm vi quản trị đã được mô tả |
-| Tỷ lệ luồng qua ranh giới tin cậy đã xác minh | Mức hiểu biết về đường chia sẻ rủi ro |
-| Số luồng không có retention hoặc thông tin bên nhận | Các khoảng trống cần ưu tiên giải quyết |
-| Số API/event chứa trường ngoài nhu cầu | Cơ hội tối thiểu hóa dữ liệu |
-| Số nơi chứa bản sao dữ liệu thô | Độ phân tán và chi phí quản lý xóa |
-| Tỷ lệ thay đổi schema/consumer có cập nhật inventory | Khả năng duy trì bản đồ theo phiên bản |
-| Thời gian xác định nơi dữ liệu tồn tại khi có yêu cầu hợp lệ | Mức hữu ích thực tế của inventory |
+| Share of flows with owner, purpose, and label | Scope of documented governance |
+| Share of cross-boundary flows verified | Visibility into higher-risk sharing paths |
+| Count of flows missing retention or recipient info | Priority gaps to resolve |
+| Count of APIs/events carrying unneeded fields | Data minimization opportunities |
+| Count of raw-data copy locations | Dispersion and deletion management cost |
+| Share of schema/consumer changes updating inventory | Ability to keep maps current across releases |
+| Time to locate all data copies for a valid request | Practical utility of the inventory |
 
-Không nên chỉ đặt mục tiêu tăng số mũi tên được ghi. Một bản đồ nhiều luồng nhưng thiếu mục đích, owner và đường xóa vẫn khó hỗ trợ quyết định.
+Do not chase higher arrow counts as a goal. A dense map missing purposes, owners, and deletion paths still fails to guide decisions.
 
-## 11. Các lỗi phổ biến khi lập bản đồ Data Flow
+## 11. Common mistakes when mapping Data Flows
 
-| Sai sót | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ vẽ kiến trúc service, không ghi payload | Không biết trường nhạy cảm đi qua cạnh nào | Ghi data category, schema và mẫu trường |
-| Chỉ kiểm kê database chính | Bỏ sót cache, event, log, BI, backup và file export | Theo dõi mọi nơi phát sinh hoặc tồn tại bản sao |
-| Coi truy cập đọc là không có flow | Bỏ qua dữ liệu được hiển thị/tải về | Vẽ phản hồi API, export, các quyền đọc |
-| “Mọi thứ trong VPC đều tin cậy” | Không kiểm soát truy cập workload và mục đích | Xác định trust boundary và chính sách cho từng đường |
-| Gắn nhãn nguồn nhưng mất nhãn ở dữ liệu dẫn xuất | Bản sao giảm mức bảo vệ không có căn cứ | Ghi lineage, quy tắc kế thừa và quy trình đánh giá lại |
-| Mọi event mang nguyên đối tượng người dùng | Truyền quá nhiều PII cho các consumer | Dùng hợp đồng event theo mục đích, projection và aggregate |
-| Bỏ qua retry/DLQ/trace | Payload có thể tồn tại lâu ở kênh lỗi | Kiểm kê đường xử lý lỗi và retention riêng |
-| Đánh dấu “đã xóa” khi chỉ xóa bản chính | Dữ liệu còn trong cache, bản xuất, backup | Truy vết node, kiểm tra trạng thái xóa và phục hồi |
-| Không quản lý owner hoặc trạng thái bằng chứng | Bản đồ lỗi thời và không ai chịu trách nhiệm | Có người xác nhận, ngày rà soát và review trigger |
-| Tự nhận mọi kết quả tổng hợp là công khai | Có thể lộ dữ liệu qua nhóm nhỏ hoặc ghép nối | Đánh giá lại nhãn và rủi ro suy luận |
+| Drawing only service architecture without payloads | Unknown which edges carry sensitive fields | Record data categories, schemas, and sample fields |
+| Inventorying only primary databases | Misses caches, events, logs, BI, backups, and exports | Trace everywhere copies originate or reside |
+| Treating read access as having no flow | Misses displayed/downloaded data | Map API responses, exports, and read privileges |
+| "Everything inside the VPC is trusted" | Fails to control workload access and purpose | Define trust boundaries and per-path policies |
+| Labeling sources while losing labels downstream | Copies drop protection without justification | Track lineage, inheritance rules, and re-evaluation workflows |
+| Emitting full user objects in every event | Over-exposes PII to consumers | Use purpose-scoped event contracts, projections, and aggregates |
+| Ignoring retries/DLQs/traces | Payloads persist long in error channels | Inventory error paths and separate retention |
+| Marking "deleted" after deleting primary | Data remains in caches, exports, backups | Trace nodes, verify deletion and restore behavior |
+| Not managing owners or evidence status | Maps rot and nobody takes responsibility | Assign verifiers, review dates, and review triggers |
+| Assuming all aggregates are public | May expose individuals via small groups or joins | Re-evaluate labels and inference risks |
 
-## 12. Bài tập vận dụng
+## 12. Applied exercise
 
-Một hệ thống đặt lịch tư vấn thu email, tên hiển thị, thời gian hẹn và ghi chú tự do. Nó gửi thông báo qua email provider, cho phép chuyên viên xem lịch, có dashboard số lịch theo tuần và lưu error log. Một bản sao cơ sở dữ liệu đôi khi được dùng để kiểm thử lỗi.
+A consultation booking system collects email, display name, appointment time, and free-text notes. It sends notices via an email provider, lets specialists view schedules, includes a weekly appointment-count dashboard, and writes error logs. A database copy is occasionally used to debug bugs.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ DFD mức bối cảnh với người đặt lịch, hệ thống đặt lịch, chuyên viên, email provider và dashboard.
-2. Vẽ DFD mức chi tiết có ít nhất các node: browser, API, DB, queue, mail provider, dashboard, log, backup và test.
-3. Gán cho mỗi cạnh một `flow_id`, mục đích, danh sách trường, owner, trust boundary và quy tắc retention cần xác minh.
-4. Chỉ ra các cạnh có thể loại `ghi_chu_tu_do` hoặc thay bằng giá trị ít chi tiết hơn.
-5. Chỉ ra nơi cần đánh giá masking, phân quyền theo lịch được giao và khả năng dữ liệu nhạy cảm rơi vào log.
-6. Xây dựng kịch bản xóa lịch hẹn đã hết mục đích, tính cả cache, file xuất, backup và đối tác trong phạm vi nghĩa vụ.
+1. Draw a context-level DFD with bookers, booking system, specialists, email provider, and dashboard.
+2. Draw a detailed DFD with at least these nodes: browser, API, DB, queue, mail provider, dashboard, logs, backups, and test.
+3. Assign each edge a `flow_id`, purpose, field list, owner, trust boundary, and retention rules needing verification.
+4. Identify edges that can drop `free_text_notes` or replace them with less granular values.
+5. Identify where masking, schedule-scoped authorization, and sensitive-data log leakage must be evaluated.
+6. Design a deletion scenario for expired appointments, including caches, exports, backups, and partners within obligation scope.
 
-**Gợi ý kiểm tra:** email provider chỉ cần dữ liệu gửi thông báo; dashboard đếm lịch theo tuần thường không cần email và ghi chú; chuyên viên chỉ cần lịch được phân công và thông tin phục vụ buổi tư vấn; ghi chú tự do có thể chứa thông tin cá nhân nhạy cảm, cần nhãn, quyền và chính sách lưu giữ phù hợp. Môi trường test nên ưu tiên dữ liệu tổng hợp giả lập; không mặc nhiên sao chép production. Mỗi giả định chưa kiểm chứng cần được ghi rõ.
+**Verification hints:** the email provider needs only notification data; the weekly count dashboard normally needs neither emails nor notes; specialists need only assigned appointments and consultation details; free-text notes may hold sensitive personal info requiring appropriate labels, permissions, and retention. Test environments should prefer synthetic data rather than copying production by default. Every unverified assumption must be explicitly flagged.
 
-### Checklist hoàn thành Data Flow Inventory
+### Data Flow Inventory completion checklist
 
-- [ ] Đã xác định phạm vi hệ thống, nguồn dữ liệu và owner.
-- [ ] Đã có danh sách node: actor, process, data store, đối tác.
-- [ ] Đã gắn ID và mô tả trường/loại dữ liệu cho từng edge.
-- [ ] Mỗi edge có mục đích cụ thể, hành động, tần suất và bên nhận.
-- [ ] Đã đánh dấu các ranh giới tin cậy và điều kiện bảo vệ.
-- [ ] Đã gắn nhãn phân loại và lưu lineage khi dữ liệu biến đổi.
-- [ ] Đã kiểm tra khả năng giảm trường, lọc hàng, masking và tổng hợp.
-- [ ] Đã kiểm kê log, queue, DLQ, cache, analytics, export, backup và môi trường test.
-- [ ] Đã có retention, cách xóa/thu hồi và người phụ trách ở từng nơi lưu.
-- [ ] Đã đánh dấu bằng chứng, trạng thái xác minh và điểm còn chưa biết.
-- [ ] Đã xác định điều kiện kích hoạt rà soát lại khi có thay đổi schema, provider, mục đích hoặc người nhận.
+- [ ] System scope, data sources, and owners are defined.
+- [ ] Node list includes actors, processes, data stores, and partners.
+- [ ] Each edge has an ID and field/data-category description.
+- [ ] Each edge specifies purpose, action, frequency, and recipients.
+- [ ] Trust boundaries and protection conditions are marked.
+- [ ] Classification labels and lineage are preserved across transformations.
+- [ ] Opportunities for field reduction, row filtering, masking, and aggregation are checked.
+- [ ] Logs, queues, DLQs, caches, analytics, exports, backups, and test environments are inventoried.
+- [ ] Retention, deletion/revocation mechanisms, and owners are set per store.
+- [ ] Evidence, verification status, and remaining unknowns are flagged.
+- [ ] Review triggers are set for schema, provider, purpose, or recipient changes.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-**Data flow là bản đồ chuyển động và vòng đời của dữ liệu**, không chỉ là sơ đồ lời gọi giữa các dịch vụ. Một inventory có giá trị khi giúp chỉ đúng **dữ liệu nào đi qua đâu, vì mục đích gì, ai nhận, nhãn và biện pháp bảo vệ nào áp dụng, dữ liệu tồn tại ở đâu và được xóa như thế nào**.
+**Data flow is the map of data movement and lifecycle**, not merely a service call diagram. An inventory delivers value when it pinpoints **which data travels where, for what purpose, who receives it, which labels and controls apply, where it persists, and how it is deleted**.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy dùng bản đồ này làm đường nối giữa **kiểm kê tài sản → phân loại nhạy cảm → mục đích sử dụng → minimization trên từng luồng → kiểm soát truy cập và chia sẻ → masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử**. Luồng chưa rõ mục đích hoặc chưa có bằng chứng nên được coi là việc phải điều tra, không phải mặc nhiên an toàn.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, use this map to connect **asset inventory → sensitivity classification → usage purpose → per-flow minimization → access and sharing controls → masking, retention, deletion, and protecting logs, copies, and test data**. Any flow with unclear purpose or missing evidence must be treated as an investigation item, never assumed safe.
 
-**Tham khảo định hướng:** Các kỹ thuật Data Flow Diagram và data lineage trong quản trị dữ liệu; nguyên tắc quản trị rủi ro của NIST Privacy Framework; hướng dẫn về data minimization và giới hạn mục đích trong các khung quyền riêng tư phù hợp; OWASP Logging Cheat Sheet để hạn chế dữ liệu nhạy cảm đi vào log. Khi triển khai thực tế, cần đối chiếu chính sách tổ chức và các quy định áp dụng.
+**Reference guidance:** Data Flow Diagram and data lineage techniques in data governance; NIST Privacy Framework risk management principles; data minimization and purpose limitation guidance in applicable privacy frameworks; OWASP Logging Cheat Sheet to prevent sensitive data from entering logs. When implementing in production, align with organizational policies and applicable regulations.

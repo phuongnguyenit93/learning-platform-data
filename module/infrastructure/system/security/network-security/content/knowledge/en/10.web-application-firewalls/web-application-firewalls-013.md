@@ -1,439 +1,439 @@
-# WAF không thay thế secure coding
+# WAF Does Not Replace Secure Coding
 
-**Web Application Firewall (WAF)** giúp giám sát và thực thi chính sách đối với lưu lượng HTTP/HTTPS nhằm giảm rủi ro từ một số kiểu yêu cầu nguy hiểm. Nhưng **WAF không thể thay thế secure coding** — quá trình thiết kế, lập trình, kiểm thử và vận hành ứng dụng theo nguyên tắc bảo mật ngay từ nguồn. Một ứng dụng vẫn có thể bị truy cập trái phép vào dữ liệu dù mọi yêu cầu đều đi qua WAF và không xuất hiện một cảnh báo tấn công nào.
+A **Web Application Firewall (WAF)** monitors and enforces policies on HTTP/HTTPS traffic to reduce risk from certain categories of malicious requests. However, **a WAF cannot replace secure coding**—the practice of designing, programming, testing, and operating applications securely from the source. An application can still suffer unauthorized data access even when every request passes through a WAF and zero attack alerts fire.
 
-Ví dụ: người dùng đã đăng nhập gửi yêu cầu xem đơn hàng với một mã đơn hợp lệ nhưng đơn hàng thuộc khách hàng khác. Cú pháp HTTP và tham số hoàn toàn bình thường. Nếu ứng dụng **không kiểm tra quyền sở hữu đơn hàng**, nó có thể trả dữ liệu trái phép. WAF thường không biết mô hình sở hữu đơn hàng bên trong cơ sở dữ liệu để ngăn chặn chính xác hành vi này. Đây là lỗi **broken access control**, phải được sửa trong ứng dụng.
+For example, an authenticated user sends a request to view an order using a valid order ID that belongs to another customer. The HTTP syntax and parameters are completely normal. If the application **fails to check order ownership**, it will return unauthorized data. A WAF typically lacks awareness of internal database order ownership to block this precisely. This is a **broken access control** flaw that must be fixed inside the application.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, WAF là một phần của phòng vệ nhiều lớp, phối hợp với firewall, VPN, phân đoạn mạng, kiểm soát danh tính, IDS/IPS, bảo vệ DNS, giám sát và hạ tầng cloud. Giá trị của WAF là **giảm xác suất một số yêu cầu độc hại đến được ứng dụng, cung cấp dấu hiệu điều tra và hỗ trợ giảm thiểu tạm thời**. Trách nhiệm bảo đảm tính đúng đắn của truy vấn, quyền truy cập và luồng nghiệp vụ vẫn thuộc về thiết kế và mã ứng dụng.
+In the **SECURITY_NETWORK_SECURITY** module, a WAF is one layer of defense in depth working alongside firewalls, VPNs, network segmentation, identity controls, IDS/IPS, DNS security, monitoring, and cloud infrastructure. A WAF's value lies in **reducing the likelihood of certain malicious requests reaching the application, supplying investigative telemetry, and providing temporary mitigation**. Responsibility for query safety, access permissions, and business logic correctness remains with application design and code.
 
-## 1. Tư duy đúng: WAF bảo vệ cửa vào, secure coding bảo vệ hành vi
+## 1. The Right Mindset: WAF Protects the Gate, Secure Coding Protects Behavior
 
-Hãy hình dung ứng dụng quản lý đơn hàng:
+Picture an order-management application:
 
 ```mermaid
 flowchart LR
-    Client["Trình duyệt / API client"]
-    WAF["WAF / API gateway\nQuan sát và kiểm soát HTTP"]
-    App["Ứng dụng / API\nAuthN, AuthZ, validation,\nnghiệp vụ"]
-    DB[("Cơ sở dữ liệu\nquyền tối thiểu")]
-    Service["Service nội bộ / job / queue"]
+    Client["Browser / API client"]
+    WAF["WAF / API gateway\nHTTP visibility and control"]
+    App["Application / API\nAuthN, AuthZ, validation,\nbusiness logic"]
+    DB[("Database\nleast privilege")]
+    Service["Internal service / job / queue"]
     Cloud["Cloud IAM / network policy"]
-    SIEM["Logs / SIEM / cảnh báo"]
+    SIEM["Logs / SIEM / alerts"]
     Client -->|"HTTPS"| WAF --> App --> DB
     Service --> App
     Service --> DB
-    Cloud -. "giới hạn kết nối" .-> App
-    Cloud -. "giới hạn kết nối" .-> DB
+    Cloud -. "connection limits" .-> App
+    Cloud -. "connection limits" .-> DB
     WAF -. "request, rule, action" .-> SIEM
-    App -. "quyết định quyền, trace" .-> SIEM
-    DB -. "DB audit phù hợp" .-> SIEM
+    App -. "authz decision, trace" .-> SIEM
+    DB -. "appropriate DB audit" .-> SIEM
 ```
 
-Tại WAF, câu hỏi thường là: “Request này có khớp chính sách HTTP, mẫu tấn công hoặc tín hiệu bất thường không?” Tại ứng dụng, câu hỏi sâu hơn: “**Chủ thể này** có quyền thực hiện **hành động này** trên **đối tượng cụ thể này** trong **trạng thái nghiệp vụ hiện tại** hay không?” Hai câu hỏi phục vụ những cấp độ khác nhau.
+At the WAF, the typical question is: “Does this request match HTTP policies, attack patterns, or anomaly signals?” Inside the application, the deeper question is: “Is **this principal** authorized to perform **this action** on **this specific object** in the **current business state**?” The two questions operate at different levels.
 
-Một request có thể trông bình thường đối với WAF nhưng gây sai lệch nghiệp vụ. Ngược lại, dữ liệu hợp lệ chứa những từ như **SELECT** hoặc ký tự đặc biệt có thể bị một rule WAF quá rộng coi là nguy hiểm. Vì vậy, hệ thống bảo vệ tốt cần cả **phòng ngừa từ gốc ở code** và **kiểm soát ở điểm vào**, kèm khả năng giải thích quyết định.
+A request can look completely normal to a WAF yet corrupt business state. Conversely, legitimate data containing words like **SELECT** or special punctuation can be misflagged by a broad WAF rule. Effective defense requires both **root-level prevention in code** and **perimeter controls**, backed by explainable decisions.
 
-### 1.1. Vai trò và giới hạn
+### 1.1. Roles and Limitations
 
-| Phạm vi | WAF hỗ trợ gì? | Secure coding phải đảm bảo gì? |
+| Scope | How Does a WAF Help? | What Must Secure Coding Guarantee? |
 | --- | --- | --- |
-| Dấu hiệu SQL injection | Phát hiện/chặn một số request có cú pháp nghi vấn | Prepared statement, query an toàn, dữ liệu tách khỏi cú pháp SQL |
-| Cross-site scripting (XSS) | Phát hiện một số chuỗi/kiểu request nghi ngờ | Output encoding đúng ngữ cảnh, xử lý DOM an toàn, template an toàn |
-| Broken access control | Có thể lọc theo path, phiên, IP, token/role khi tích hợp | Kiểm tra quyền ở từng resource và operation, tenant isolation |
-| Xác thực phiên | Rate limiting, bot detection, IP reputation, rules | MFA khi cần, xác thực đúng chuẩn, bảo vệ phiên/token, thu hồi quyền |
-| SSRF | Có thể nhận diện một số URL hoặc đầu vào đáng ngờ | Kiểm soát điểm đến từ server, phân giải/redirect an toàn, egress policy |
-| Business logic | Có thể hỗ trợ rate limit và phát hiện hành vi khác thường | Ràng buộc bất biến nghiệp vụ, hạn mức, trạng thái, chống race condition |
-| Upload tệp | Kiểm tra loại request/kích thước/chữ ký theo khả năng | Kiểm tra nội dung, cô lập lưu trữ, quyền truy cập, xử lý file an toàn |
-| Thư viện lỗi thời | Không trực tiếp sửa mã thư viện | Quản lý dependency, cập nhật bản vá và kiểm thử tương thích |
-| Bí mật bị lộ | Có thể giám sát một phần nội dung HTTP | Quản lý secret, không hardcode, rotation, kiểm soát logs |
-| Kết nối trực tiếp đến DB/job | Thường ngoài phạm vi WAF HTTP | Phân quyền service, xác thực giữa thành phần, DB least privilege |
+| SQL injection indicators | Detects/blocks some requests with suspicious syntax | Prepared statements, safe queries, data separated from SQL syntax |
+| Cross-site scripting (XSS) | Detects some suspicious strings/request patterns | Context-aware output encoding, safe DOM handling, safe templates |
+| Broken access control | Can filter by path, session, IP, or token/role when integrated | Permission checks on every resource and operation, tenant isolation |
+| Session authentication | Rate limiting, bot detection, IP reputation, rules | MFA where needed, proper auth, session/token protection, revocation |
+| SSRF | May recognize some suspicious URLs or inputs | Server-side destination checks, safe resolution/redirects, egress policies |
+| Business logic | Supports rate limiting and anomalous behavior detection | Business invariants, quotas, state checks, race-condition defenses |
+| File uploads | Checks request type/size/signatures where capable | Content inspection, isolated storage, access rights, safe file handling |
+| Outdated libraries | Does not directly patch library code | Dependency management, timely patching, compatibility tests |
+| Exposed secrets | Can monitor partial HTTP content | Secret management, no hardcoding, rotation, log scrubbing |
+| Direct DB/job connections | Typically outside HTTP WAF scope | Service auth, inter-component authentication, DB least privilege |
 
-**WAF không phải “vá lỗ hổng trong code”.** Ngay cả khi một rule WAF chặn được một cách khai thác, luồng lỗi bên trong ứng dụng vẫn tồn tại và có thể bị chạm đến qua giao diện khác hoặc sau khi policy thay đổi.
+**A WAF is not a “code vulnerability patch.”** Even when a WAF rule blocks one exploit vector, the underlying code flaw remains and can be reached via another interface or after policy changes.
 
-## 2. Tại sao WAF không nhìn thấy toàn bộ bề mặt tấn công?
+## 2. Why Does a WAF Not See the Entire Attack Surface?
 
-Một WAF hoạt động hiệu quả khi các request cần bảo vệ đi qua nó và dữ liệu có thể được phân tích đúng. Nhưng không phải mọi đường truy cập ứng dụng đều nằm trong điều kiện này.
+A WAF works effectively when protected requests traverse it and payloads can be parsed accurately. Not every application access path meets those conditions.
 
-### 2.1. Những đường không nhất thiết đi qua WAF
+### 2.1. Paths That Do Not Necessarily Traverse the WAF
 
-- **Origin trực tiếp:** máy chủ backend vẫn có IP public hoặc hostname riêng cho phép truy cập ngoài CDN/WAF.
-- **Dịch vụ nội bộ:** service-to-service, message queue, batch job hoặc API nội bộ có thể đọc/ghi cùng DB mà không qua WAF.
-- **Giao thức khác HTTP:** SSH, kết nối cơ sở dữ liệu, giao thức TCP tùy chỉnh không phải phạm vi xử lý của WAF HTTP thông thường.
-- **Luồng nâng cấp/streaming:** một số sản phẩm không phân tích mọi message WebSocket hoặc toàn bộ request lớn.
-- **Ứng dụng di động và API:** endpoint có JSON, multipart, GraphQL hay định dạng mà parser của rule set chưa bao phủ đầy đủ.
-- **Môi trường staging/admin:** có thể đi qua VPN hoặc reverse proxy khác với site public.
-- **Dữ liệu đã lưu:** dữ liệu nguy hiểm có thể được lưu ở thời điểm trước rồi gây lỗi khi job nội bộ sử dụng lại; WAF trên request ban đầu không thể bảo đảm phát hiện.
+- **Direct origin:** backend servers still expose a public IP or alternate hostname reachable outside the CDN/WAF.
+- **Internal services:** service-to-service calls, message queues, batch jobs, or internal APIs reading/writing the same DB without hitting the WAF.
+- **Non-HTTP protocols:** SSH, database protocols, and custom TCP protocols fall outside standard HTTP WAFs.
+- **Upgraded/streaming traffic:** some products do not inspect every WebSocket message or full oversized requests.
+- **Mobile apps and APIs:** endpoints using JSON, multipart, GraphQL, or formats poorly covered by rule-set parsers.
+- **Staging/admin environments:** may traverse VPNs or separate reverse proxies rather than the public WAF.
+- **Stored data:** malicious data stored earlier may trigger flaws later inside background jobs; a WAF inspecting the initial write cannot guarantee detection.
 
-**Chính sách mạng phải bảo đảm đường đi dự kiến.** Nếu kiến trúc yêu cầu WAF trước origin, hãy xác minh origin chỉ nhận kết nối từ đường đã được phê duyệt. Tuy nhiên, ngay cả khi origin được khóa đúng, các luồng xử lý nội bộ vẫn cần secure coding riêng.
+**Network policies must enforce intended paths.** If the architecture requires a WAF ahead of the origin, verify the origin accepts traffic solely from approved paths. Even with a locked-down origin, internal processing flows still demand secure coding.
 
-### 2.2. HTTPS và giới hạn độ quan sát
+### 2.2. HTTPS and Visibility Boundaries
 
-WAF ở vị trí kết thúc TLS hợp lệ có thể đọc HTTP request; nếu lưu lượng chưa được giải mã tại điểm đó, khả năng kiểm tra payload sẽ hạn chế. Hơn nữa, WAF có thể có ngưỡng kích thước body, giới hạn parser hoặc phương thức xử lý từng Content-Type khác nhau.
+A WAF at a valid TLS termination point can read HTTP requests; if traffic remains encrypted there, payload inspection is restricted. Furthermore, WAFs impose body size caps, parser limits, or varying `Content-Type` handlers.
 
-Một số vấn đề cần xác minh:
+Issues to verify:
 
-| Điều kiện | Rủi ro nhận định sai |
+| Condition | Misinterpretation Risk |
 | --- | --- |
-| Body vượt giới hạn kiểm tra | Không có alert dù WAF chưa xem toàn bộ dữ liệu |
-| Mismatch giữa parser WAF và framework | WAF và app hiểu cùng request theo hai cách khác nhau |
-| JSON lồng sâu, multipart hoặc GraphQL | Một số trường dữ liệu không được kiểm tra như dự kiến |
-| HTTP/2, HTTP/3 hoặc proxy chain | Khác biệt trong diễn giải/ngữ cảnh request và log |
-| Proxy thêm hoặc thay header | Nguồn IP, scheme, hostname có thể bị gán nhầm |
-| TLS termination ở sai điểm | WAF không nhìn thấy nội dung cần phát hiện |
+| Body exceeds inspection cap | Zero alerts despite WAF not inspecting the full payload |
+| Mismatch between WAF and framework parsers | WAF and app interpret the same request differently |
+| Deeply nested JSON, multipart, or GraphQL | Certain fields escape intended inspection |
+| HTTP/2, HTTP/3, or proxy chains | Divergent request interpretation/context and logging |
+| Proxies add or modify headers | Source IP, scheme, or hostname misattributed |
+| TLS terminated at wrong hop | WAF cannot read plaintext needed for detection |
 
-Vì vậy, **không xuất hiện sự kiện WAF** không phải là bằng chứng ứng dụng không có lỗ hổng.
+Therefore, **zero WAF events** is never proof that an application lacks vulnerabilities.
 
-## 3. Signature, anomaly scoring và giới hạn của phát hiện
+## 3. Signatures, Anomaly Scoring, and Detection Limits
 
-WAF thường kết hợp chữ ký, quy tắc theo HTTP field, phân loại URL/đích, rate limiting và đôi khi sử dụng anomaly scoring hoặc mô hình hành vi.
+WAFs typically blend signatures, HTTP-field rules, URL/target rules, rate limits, and sometimes anomaly scoring or behavioral models.
 
 ```mermaid
 flowchart TD
-    Req["HTTP request vào WAF"]
-    Parse["Parse / normalize dữ liệu"]
-    Detect["Signature, schema,\nrate, behavioral rule"]
-    Score{"Khớp rule hoặc\nvượt ngưỡng?"}
+    Req["HTTP request enters WAF"]
+    Parse["Parse / normalize data"]
+    Detect["Signatures, schemas,\nrates, behavioral rules"]
+    Score{"Matches rule or\nexceeds threshold?"}
     Allow["Allow / monitor"]
-    Block["Block / challenge / log-only\ntheo policy"]
-    App["Ứng dụng vẫn phải\nxác thực, phân quyền,\nvalidate và dùng API an toàn"]
+    Block["Block / challenge / log-only\nper policy"]
+    App["Application must still\nauthenticate, authorize,\nvalidate, and use safe APIs"]
     Log["Audit / SIEM"]
     Req --> Parse --> Detect --> Score
-    Score -- Không --> Allow --> App
-    Score -- Có --> Block
+    Score -- No --> Allow --> App
+    Score -- Yes --> Block
     Allow -. event .-> Log
     Block -. event .-> Log
 ```
 
-Mô hình trên chỉ minh họa luồng quyết định, không phải pipeline cố định của mọi nhà cung cấp. **Block**, **detect-only**, **challenge** và **allow** là những kết quả khác nhau, phải phân biệt trong log.
+This diagram illustrates decision flow only, not a fixed pipeline for every vendor. **Block**, **detect-only**, **challenge**, and **allow** are distinct outcomes that must be separated in logs.
 
-### 3.1. False positive và false negative
+### 3.1. False Positives and False Negatives
 
-**False positive:** WAF chặn một yêu cầu hợp lệ. Ví dụ trang bài học bảo mật có nội dung **SELECT, JOIN, script**; một rule chỉ nhìn từ khóa có thể nhận định sai. **False negative:** WAF bỏ sót một hoạt động gây hại, có thể do parser không hỗ trợ, logic nghiệp vụ không có dấu hiệu đặc trưng, rule quá hẹp hoặc request không qua WAF.
+**False positive:** the WAF blocks a legitimate request. For instance, a security lesson page contains **SELECT, JOIN, script**; a naive keyword rule misflags it. **False negative:** the WAF misses malicious activity due to unsupported parsers, normal-looking business logic abuse, overly narrow rules, or non-WAF paths.
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
+| Scenario | Possible Cause | Handling |
 | --- | --- | --- |
-| Văn bản học SQL bị chặn | Chữ ký khớp từ khóa hợp lệ | Kiểm tra matched field, chỉnh exception hẹp và regression test |
-| Dữ liệu khác tenant bị đọc nhưng WAF không báo | Request có cú pháp hợp lệ; thiếu authorization trong code | Thêm resource-level authorization, kiểm thử cross-tenant |
-| Payload trong JSON không có alert | Parser/giới hạn body hoặc rule không áp | Kiểm tra coverage WAF và bổ sung validation server-side |
-| Sau nâng rule set xuất hiện nhiều 403 | Rule mới nhạy hơn với traffic hợp lệ | Xác minh log, triển khai rollback/tuning có phạm vi |
-| WAF báo “SQLi” nhưng DB an toàn | Signature match không nhất thiết chứng minh SQL thực thi | Đối chiếu app trace, DB audit, prepared statement |
+| SQL tutorial text blocked | Signature matches valid keywords | Inspect matched field; add narrow exclusion and regression test |
+| Cross-tenant data read with no WAF alert | Syntactically valid request; missing code authorization | Implement resource-level authz; run cross-tenant tests |
+| Payload in JSON triggers no alert | Parser/body limit or unapplied rule | Check WAF coverage and add server-side validation |
+| 403s spike after rule-set upgrade | New rules more sensitive to valid traffic | Verify logs, execute scoped rollback/tuning |
+| WAF alerts “SQLi” while DB is safe | Signature match does not prove SQL execution | Correlate app traces, DB audits, prepared statements |
 
-**Không điều chỉnh WAF bằng cách tắt toàn bộ bảo vệ cho một endpoint** khi chưa xác minh root cause. Điều chỉnh tối thiểu nên gắn với rule/field/path cụ thể, có chủ sở hữu, giới hạn thời gian và phép kiểm thử sau thay đổi.
+**Never tune a WAF by turning off all protection for an endpoint** before confirming root cause. Keep adjustments minimal—tied to specific rules/fields/paths, with an owner, expiry, and post-change verification.
 
-## 4. Secure coding bắt đầu từ dữ liệu không tin cậy
+## 4. Secure Coding Starts with Untrusted Data
 
-Nguyên tắc nền tảng là **mọi dữ liệu đi qua ranh giới tin cậy phải được xử lý theo ngữ cảnh sử dụng**. Không chỉ dữ liệu nhập trực tiếp từ client mới không đáng tin: nội dung lưu ở DB, message từ queue, metadata từ cloud hoặc phản hồi service khác cũng có thể xuất phát từ nguồn chưa được kiểm soát.
+The foundational rule is **all data crossing a trust boundary must be handled according to its usage context**. Untrusted data is not limited to direct client input: database contents, queue messages, cloud metadata, and responses from other services may originate from unvalidated sources.
 
-Có thể chia trách nhiệm thành bốn nhóm:
+Responsibilities divide into four pillars:
 
-1. **Validation:** ràng buộc kiểu, phạm vi, độ dài, định dạng và cấu trúc theo hợp đồng nghiệp vụ.
-2. **Context-safe APIs:** dùng các API tách dữ liệu khỏi cú pháp, ví dụ prepared statement thay vì ghép chuỗi SQL.
-3. **Authorization:** kiểm tra ai được phép làm gì trên đối tượng cụ thể, kể cả khi dữ liệu đầu vào có vẻ hợp lệ.
-4. **Output handling:** mã hóa/escape theo ngữ cảnh đích như HTML, JavaScript, URL, header hay shell; không dùng một hàm escape chung cho mọi môi trường.
+1. **Validation:** constrain type, range, length, format, and structure per business contract.
+2. **Context-safe APIs:** use APIs separating data from syntax, such as prepared statements instead of SQL concatenation.
+3. **Authorization:** check who is allowed to do what on a specific object, even when input looks completely valid.
+4. **Output handling:** encode/escape for the destination context (HTML, JavaScript, URL, headers, shell); never use one generic escaper everywhere.
 
-**Input validation không tương đương output encoding**, và cả hai cũng không thay thế phân quyền. Một giá trị số hợp lệ vẫn có thể tham chiếu đơn hàng của khách khác; một chuỗi văn bản hợp lệ vẫn có thể gây XSS nếu được đưa không an toàn vào HTML.
+**Input validation is not output encoding**, and neither replaces authorization. A valid integer can still reference another customer's order; valid text can still trigger XSS if inserted unsafely into HTML.
 
-## 5. Ví dụ 1: SQL injection cần sửa ở nơi tạo câu SQL
+## 5. Example 1: SQL Injection Must Be Fixed Where SQL Is Built
 
-Giả sử API nhận **customerId** để trả đơn hàng. Một cách viết có rủi ro là đưa trực tiếp input vào câu SQL:
+Suppose an API accepts **`customerId`** to return orders. An unsafe pattern interpolates input directly into SQL:
 
 ```java
-// Cách viết KHÔNG AN TOÀN, chỉ dùng để giải thích lỗi.
+// UNSAFE pattern, shown solely to explain the flaw.
 String customerId = request.getParameter("customerId");
 String query = "SELECT id, amount FROM orders WHERE customer_id = " + customerId;
 Statement stmt = connection.createStatement();
 ResultSet rs = stmt.executeQuery(query);
 ```
 
-WAF có thể phát hiện một số mẫu đầu vào đáng ngờ, nhưng nguyên nhân gốc là giá trị client được ghép trực tiếp vào **cú pháp SQL**. Cách sửa là dùng **prepared statement**, kiểm soát kiểu đầu vào và **ràng buộc dữ liệu theo danh tính thực**:
+A WAF may catch some suspicious input shapes, yet the root flaw is concatenating client data into **SQL syntax**. The fix uses a **prepared statement**, enforces input typing, and **scopes data to the authenticated identity**:
 
 ```java
-// Minh họa truy vấn an toàn hơn bằng JDBC.
-long customerId = principal.customerId(); // lấy từ danh tính tin cậy sau xác thực
+// Safer JDBC query illustration.
+long customerId = principal.customerId(); // derived from verified identity post-auth
 String sql = "SELECT id, amount FROM orders WHERE customer_id = ?";
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, customerId);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Chuyển đổi dữ liệu phù hợp quyền truy cập.
+            // Map fields appropriate to access permissions.
         }
     }
 }
 ```
 
-Ở đây, **?** là tham số dữ liệu; **customerId** được lấy từ danh tính đã xác thực thay vì tin tưởng giá trị bất kỳ do client gửi. Nếu API cho phép chọn khách hàng theo vai trò quản trị, logic authorization phải xác minh role và phạm vi được quản lý trước khi truy vấn.
+Here, **?** is a bind parameter and **`customerId`** comes from the authenticated principal rather than trusting arbitrary client input. If an admin role may select customers, authorization logic must verify the role and managed scope prior to querying.
 
-### 5.1. Các câu hỏi secure coding khi dùng SQL
+### 5.1. Secure Coding Checklist for SQL
 
-- Mọi truy vấn có dữ liệu không tin cậy đã dùng **bind parameter** chưa?
-- Tên bảng, tên cột, hướng **ORDER BY** động đã được chọn qua allowlist chưa? Không phải mọi identifier SQL đều bind như value.
-- Tài khoản DB của dịch vụ có **chỉ các quyền cần thiết** không?
-- Dữ liệu có được giới hạn theo tenant/chủ sở hữu không?
-- Lỗi SQL có bị hiển thị trực tiếp với client không?
-- Có phép thử hồi quy cho các nhánh tìm kiếm, cập nhật, báo cáo, job xử lý và import dữ liệu không?
+- Do all queries touching untrusted data use **bind parameters**?
+- Are dynamic table names, column names, and **`ORDER BY`** directions picked via allowlists? Not every SQL identifier can bind as a value.
+- Does the service DB account hold **only necessary privileges**?
+- Is data scoped by tenant/owner?
+- Are raw SQL errors hidden from clients?
+- Are there regression tests across search, update, reporting, background jobs, and data-import paths?
 
-**WAF có thể là lớp giảm thiểu trong thời gian sửa code, nhưng không được xem là lý do trì hoãn việc tham số hóa truy vấn.**
+**A WAF can serve as temporary mitigation while fixing code, never an excuse to delay parameterizing queries.**
 
-## 6. Ví dụ 2: XSS cần output encoding đúng ngữ cảnh
+## 6. Example 2: XSS Requires Context-Aware Output Encoding
 
-**Cross-site scripting (XSS)** xảy ra khi dữ liệu không tin cậy được đưa vào môi trường thực thi của trình duyệt theo cách tạo ra mã hoặc hành vi ngoài ý muốn. WAF có thể phát hiện một số input nghi vấn nhưng không thể hiểu đầy đủ mọi vị trí đầu ra hoặc luồng DOM.
+**Cross-site scripting (XSS)** happens when untrusted data enters a browser execution context in a way that produces unintended code or behavior. A WAF can catch some suspicious inputs, yet lacks full visibility into every output sink or DOM path.
 
-Ví dụ client hiển thị nội dung mô tả sản phẩm dưới dạng HTML. Đầu vào chứa ký tự đặc biệt không phải bản thân là lỗ hổng; lỗ hổng phát sinh khi code **diễn giải nó như markup/script**.
+Suppose the client displays product descriptions as HTML. Special characters in input are not themselves a vulnerability; the flaw occurs when code **interprets them as markup/script**.
 
-### 6.1. Minh họa trên frontend
+### 6.1. Frontend Illustration
 
 ```javascript
-// KHÔNG NÊN làm với dữ liệu không tin cậy:
+// DO NOT do this with untrusted data:
 container.innerHTML = product.description;
 
-// An toàn hơn khi mục đích là hiển thị văn bản thuần:
+// Safer when intending to display plain text:
 container.textContent = product.description;
 ```
 
-Nếu ứng dụng thực sự cho phép **rich text HTML**, phải dùng cơ chế **sanitize HTML có chính sách** và cấu hình tin cậy phù hợp, không chỉ thay mọi chuỗi bằng textContent. Nếu xuất dữ liệu vào template server, sử dụng cơ chế auto-escaping của template engine và tránh tắt nó tùy tiện.
+If the application genuinely supports **rich-text HTML**, use a maintained, policy-driven **HTML sanitizer** rather than converting everything to `textContent`. In server-side templates, rely on the engine's auto-escaping and never disable it lightly.
 
-### 6.2. Ngữ cảnh đầu ra khác nhau
+### 6.2. Diverse Output Contexts
 
-| Ngữ cảnh | Hướng xử lý |
+| Context | Handling Approach |
 | --- | --- |
-| HTML text node | HTML escaping/auto-escaping hoặc textContent |
-| HTML attribute | Attribute encoding phù hợp, kiểm soát tên thuộc tính |
-| URL/href | Kiểm tra scheme, nguồn cho phép và encode theo URL context |
-| JavaScript literal | Tránh nhúng trực tiếp dữ liệu; dùng JSON serialization an toàn và API DOM phù hợp |
-| CSS | Không ghép tùy ý input vào stylesheet; dùng allowlist giá trị có thể dùng |
-| DOM HTML động | Không dùng sink nguy hiểm với dữ liệu chưa được xử lý phù hợp |
+| HTML text node | HTML escaping/auto-escaping or `textContent` |
+| HTML attribute | Proper attribute encoding; control attribute names |
+| URL/`href` | Validate scheme and allowed origins; encode for URL context |
+| JavaScript literal | Avoid direct string embedding; use safe JSON serialization and DOM APIs |
+| CSS | Never concatenate arbitrary input into stylesheets; allowlist safe values |
+| Dynamic DOM HTML | Avoid dangerous sinks with unvalidated/unsanitized data |
 
-**Content Security Policy (CSP)** có thể hạn chế một số tác động của XSS nhưng không thay thế output encoding và DOM API an toàn. Nếu dữ liệu đã lưu trong DB được hiển thị ở trang khác, lỗi có thể là **stored XSS**; WAF kiểm tra request ghi dữ liệu không nhất thiết nhận biết ngữ cảnh hiển thị sau này.
+**Content Security Policy (CSP)** reduces XSS impact but does not replace output encoding and safe DOM APIs. When stored DB data renders on another page, **stored XSS** can arise; a WAF inspecting the write request rarely knows future rendering contexts.
 
-## 7. Ví dụ 3: Broken Access Control không thể giải quyết chỉ bằng WAF
+## 7. Example 3: Broken Access Control Cannot Be Solved by a WAF Alone
 
-Đây là nhóm lỗ hổng minh họa rõ nhất giới hạn của WAF. Xét API:
+This category illustrates WAF limits most clearly. Consider:
 
-- **GET /api/orders/101** trả đơn hàng của người dùng A.
-- **GET /api/orders/102** trả đơn hàng của người dùng B.
+- **`GET /api/orders/101`** returns User A's order.
+- **`GET /api/orders/102`** returns User B's order.
 
-Một client hợp lệ có thể gửi cả hai request với cấu trúc bình thường, không từ khóa SQLi/XSS. Nếu server chỉ kiểm tra “đã đăng nhập” mà **không kiểm tra chủ sở hữu order**, nó có thể tiết lộ dữ liệu.
+Any valid client can issue both requests cleanly with zero SQLi/XSS keywords. If the server checks only “is logged in” without **checking order ownership**, it leaks data.
 
-### 7.1. Quyền phải được kiểm tra trên từng đối tượng
+### 7.1. Enforce Permissions on Every Object
 
 ```java
-// Pseudocode minh họa ý tưởng: không phải một controller đầy đủ.
+// Conceptual pseudocode: not a complete controller.
 Order order = orderRepository.findById(orderId)
     .orElseThrow(() -> new NotFoundException());
 
 if (!authorizationService.canReadOrder(principal, order)) {
-    throw new AccessDeniedException("Không có quyền đọc đơn hàng");
+    throw new AccessDeniedException("Not authorized to read order");
 }
 
 return orderMapper.toAuthorizedView(order);
 ```
 
-Một cách khác là truy vấn trực tiếp **theo cả orderId và customerId thuộc principal** để giảm khả năng truy xuất đối tượng ngoài quyền, nhưng vẫn cần kiểm tra các điều kiện nghiệp vụ khác. Trong hệ thống multi-tenant, tenant ID phải đến từ ngữ cảnh đã xác thực và được kiểm tra ở mọi thao tác đọc, sửa, xóa, export và batch.
+Alternatively, query directly **by both `orderId` and the principal's `customerId`** to narrow exposure, while still checking other business conditions. In multi-tenant systems, derive `tenantId` from the authenticated context and enforce it across all reads, edits, deletes, exports, and batch jobs.
 
-### 7.2. Những thao tác WAF không đủ ngữ cảnh
+### 7.2. Operations Where a WAF Lacks Context
 
-| Request có vẻ bình thường | Điều code phải xác minh |
+| Normal-Looking Request | What Code Must Verify |
 | --- | --- |
-| Xem đơn hàng với ID hợp lệ | Người dùng có quyền xem đúng đơn hàng |
-| Thay đổi email tài khoản | Chủ thể có quyền, có xác minh phù hợp với thao tác nhạy cảm |
-| Tải hóa đơn theo UUID | UUID không phải cơ chế phân quyền; phải kiểm tra quyền |
-| Thay giá hoặc mã giảm giá | Server áp quy tắc giá/khuyến mại, không tin dữ liệu client |
-| Xuất báo cáo toàn tenant | Giới hạn tenant và vai trò, tránh data leak qua export |
-| Gọi API admin bằng token user | Authorization theo quyền của action, không chỉ dựa trên route |
+| Viewing an order by valid ID | User has permission for that exact order |
+| Changing account email | Principal is authorized with suitable step-up verification |
+| Downloading an invoice by UUID | UUIDs are not authorization; enforce ownership checks |
+| Modifying price or promo code | Server applies pricing/promo rules; never trust client totals |
+| Exporting tenant-wide reports | Scope to tenant and role to prevent cross-tenant leaks |
+| Calling admin API with user token | Authorize per action capability, not merely route |
 
-WAF có thể chặn đường dẫn admin từ Internet hoặc yêu cầu các tín hiệu danh tính, nhưng **nó không thể tự bảo đảm ràng buộc sở hữu dữ liệu trong mọi nghiệp vụ**. Cần kiểm tra **AuthZ ở server** trong cả luồng web, API, job và event handler.
+A WAF can block external access to admin routes or check identity tokens, yet **cannot enforce data ownership across business workflows**. Server-side **AuthZ** must cover web, API, background jobs, and event handlers.
 
-## 8. Ví dụ 4: Business logic và race condition cần bất biến nghiệp vụ
+## 8. Example 4: Business Logic and Race Conditions Need Business Invariants
 
-Ứng dụng thương mại điện tử có thể có quy tắc: “Mỗi khách hàng chỉ được đổi một voucher một lần”. Một người dùng gửi nhiều yêu cầu **POST /redeem** có body hoàn toàn hợp lệ. WAF có thể thấy nhiều request, thậm chí bật rate limit, nhưng không thể bảo đảm cơ sở dữ liệu không xử lý trùng nếu ứng dụng thiếu cơ chế giao dịch.
+An e-commerce app enforces: “Each customer may redeem a voucher once.” A user fires multiple concurrent **`POST /redeem`** requests with completely valid bodies. The WAF sees normal requests—even with rate limiting enabled, it cannot ensure the database avoids duplicate redemptions if application transactions are missing.
 
-**Root fix** có thể bao gồm:
+**Root fixes** can include:
 
-- Constraint **UNIQUE(customer_id, voucher_id)** trong DB khi phù hợp.
-- Giao dịch bảo đảm kiểm tra điều kiện và ghi nhận việc đổi voucher là một thao tác nguyên tử.
-- **Idempotency key** cho API thanh toán/ghi nhận trạng thái, có vòng đời rõ ràng.
-- Kiểm tra trạng thái nghiệp vụ và chống lặp trong hệ thống worker/queue.
-- Kiểm thử cạnh tranh đồng thời và hành vi retry hợp lệ.
+- A **`UNIQUE(customer_id, voucher_id)`** DB constraint where appropriate.
+- Transactions making eligibility checks and redemption writes atomic.
+- **Idempotency keys** with clear lifecycles for payment/state-changing APIs.
+- Business state checks and deduplication in workers/queues.
+- Testing concurrent races and valid retry behavior.
 
-**Rate limiting ở WAF chỉ giảm lượng request**, không tạo được tính nguyên tử cho giao dịch. Một lượng nhỏ request đồng thời vẫn có thể gây race condition nếu code thiếu ràng buộc.
+**WAF rate limiting only slows request arrival**, never creating transactional atomicity. Even a handful of concurrent requests can trigger race conditions without code/DB invariants.
 
-Các yêu cầu tương tự xuất hiện ở chuyển tiền, đặt vé, cấp quyền, reset mật khẩu, đăng ký dịch vụ và quy trình phê duyệt nhiều bước. Mỗi workflow cần **invariant** được kiểm soát tại hệ thống sở hữu dữ liệu.
+Similar requirements govern fund transfers, ticketing, role grants, password resets, signups, and multi-step approvals. Every workflow needs **invariants** enforced by the system of record.
 
-## 9. Ví dụ 5: SSRF cần kiểm soát đích truy cập từ server
+## 9. Example 5: SSRF Requires Server-Side Destination Controls
 
-**Server-Side Request Forgery (SSRF)** xảy ra khi ứng dụng có chức năng gửi request đến một tài nguyên bên ngoài và dữ liệu từ người dùng làm server truy cập đích ngoài phạm vi cho phép. WAF có thể nhận diện một số URL hoặc chuỗi đáng ngờ trong request vào, nhưng không nhất thiết biết server sẽ **resolve DNS, theo redirect hoặc kết nối tới IP nào** sau đó.
+**Server-Side Request Forgery (SSRF)** occurs when an app fetches external resources and user-controlled input causes the server to connect to unauthorized targets. A WAF may catch suspicious URLs in inbound requests, yet cannot necessarily predict how the server will **resolve DNS, follow redirects, or connect to final IPs**.
 
-Tình huống hợp lệ: hệ thống tạo thumbnail từ ảnh được người dùng gửi qua URL. Cách bảo vệ không thể chỉ là chặn vài từ khóa ở WAF.
+Valid feature: generating thumbnails from user-provided image URLs. Defense cannot rely solely on blocking a few WAF keywords.
 
-### 9.1. Biện pháp ngay trong ứng dụng và mạng
+### 9.1. In-Application and Network Controls
 
-1. **Giảm khả năng dùng URL tùy ý**: nếu nghiệp vụ cho phép, chỉ nhận định danh đối tượng trong kho đã được kiểm soát, thay vì một URL bất kỳ.
-2. **Allowlist đích theo nhu cầu**: xác định scheme, hostname và cổng được hỗ trợ.
-3. **Kiểm tra phân giải và đích thực**: xem xét IPv4/IPv6, dải nội bộ, loopback, link-local và đích không được phép; phòng thay đổi kết quả DNS giữa kiểm tra và kết nối.
-4. **Kiểm soát redirect**: không tự động đi sang đích mới ngoài chính sách.
-5. **Egress filtering**: hạn chế nơi workload được phép kết nối ở firewall, VPC và network policy.
-6. **Bảo vệ cloud metadata service** bằng cấu hình và quyền workload phù hợp.
-7. **Không trả nguyên dữ liệu nhạy cảm của remote response** cho người dùng; áp giới hạn kích thước, timeout và content type.
-8. **Ghi log quyết định** và thiết lập cảnh báo cho đích kết nối bất thường.
+1. **Avoid arbitrary URLs when possible:** accept managed object IDs from an internal store instead of free-form URLs.
+2. **Allowlist permitted targets:** explicitly restrict allowed schemes, hostnames, and ports.
+3. **Validate resolved targets:** check IPv4/IPv6, private ranges, loopback, link-local, and blocked destinations; prevent DNS rebinding between check and connect.
+4. **Control redirects:** do not automatically follow redirects to out-of-policy destinations.
+5. **Egress filtering:** restrict where workloads may connect via firewalls, VPCs, and network policies.
+6. **Protect cloud metadata services** using hardened config and workload IAM rules.
+7. **Never reflect raw remote responses** back to users; enforce size caps, timeouts, and content types.
+8. **Log decisions** and alert on anomalous outbound targets.
 
-Chính sách chỉ so khớp một chuỗi URL ở request đầu vào có thể sai lệch với kết nối cuối cùng. WAF và **egress firewall** hỗ trợ nhau, nhưng kiểm soát nguồn gốc phải nằm trong API chịu trách nhiệm gửi request.
+Matching URL strings on inbound requests diverges easily from final outbound connections. WAFs and **egress firewalls** complement each other, yet primary controls must live inside the API issuing outbound requests.
 
-## 10. Các lỗ hổng khác cần được giải quyết trong mã nguồn
+## 10. Other Vulnerabilities That Must Be Solved in Source Code
 
-| Nhóm rủi ro | Giới hạn WAF | Thực hành secure coding |
+| Risk Category | WAF Limitation | Secure Coding Practice |
 | --- | --- | --- |
-| Command injection | Chữ ký HTTP không biết mọi ngữ cảnh shell | Tránh shell nếu có API hệ thống; dùng argument tách biệt và allowlist |
-| Path traversal | Có thể phát hiện mẫu đường dẫn, nhưng parser/app có thể diễn giải khác | Canonicalize an toàn, giới hạn root, kiểm soát quyền tệp |
-| Insecure deserialization | Payload có thể mã hóa/phức tạp hoặc lưu trước đó | Không deserialize dữ liệu không tin cậy thành object nguy hiểm; dùng kiểu/schema an toàn |
-| File upload | WAF không thay thế toàn bộ kiểm tra file/nội dung | Allowlist định dạng, kích thước, kiểm tra file, lưu tách biệt, tránh execute |
-| CSRF | WAF không tự biết ý định người dùng đã đăng nhập | Anti-CSRF token đúng cách, SameSite khi phù hợp, kiểm tra Origin và thiết kế API |
-| Sensitive data exposure | WAF không luôn thấy dữ liệu phát sinh từ nội bộ | Data minimization, encryption, secret management, kiểm soát response |
-| Insecure dependency | Rule có thể chặn vài mẫu khai thác đã biết | SCA/SBOM, update bản vá, review package và khả năng rollback |
-| Insecure configuration | WAF có thể chặn một số route nhưng không sửa dịch vụ mặc định | Hardening, least privilege, secure defaults, IaC review |
-| Broken authentication | Bot/rate policy không bảo đảm quản lý phiên an toàn | MFA, credential handling, session lifecycle, token validation |
-| Logging/security monitoring failures | WAF chỉ có góc nhìn HTTP mà nó xử lý | Audit nghiệp vụ, log ứng dụng/DB, SIEM và bảo vệ dữ liệu log |
+| Command injection | HTTP signatures miss diverse shell contexts | Avoid shells when system APIs exist; separate args and allowlist |
+| Path traversal | May spot path patterns, yet parsers/apps diverge | Safe canonicalization, root containment, file permissions |
+| Insecure deserialization | Payloads can be encoded/complex or stored earlier | Never deserialize untrusted data into arbitrary objects; use safe schemas/types |
+| File upload | WAF does not replace full file/content verification | Allowlist types, enforce size, inspect files, isolate storage, prevent execution |
+| CSRF | WAF cannot infer authenticated user intent | Proper anti-CSRF tokens, `SameSite` where fitting, `Origin` checks, safe API design |
+| Sensitive data exposure | WAF misses internally generated leaks | Data minimization, encryption, secret management, response controls |
+| Insecure dependencies | Rules block only a subset of known exploits | SCA/SBOM, patching, package reviews, rollback readiness |
+| Insecure configuration | WAF blocks some routes without fixing insecure services | Hardening, least privilege, secure defaults, IaC reviews |
+| Broken authentication | Bot/rate rules do not secure session lifecycles | MFA, credential handling, session lifecycles, token validation |
+| Logging/monitoring failures | WAF sees only the HTTP traffic it handles | Business audits, app/DB logs, SIEM, log data protection |
 
-Cách tiếp cận tốt nhất là ghép **đường dữ liệu**, **điểm ra quyết định** và **lớp phòng vệ** của từng nhóm lỗi. Không phải WAF không hữu ích, mà chức năng của nó có **phạm vi cụ thể**.
+Map **data paths**, **decision points**, and **defense layers** per flaw class. A WAF is genuinely helpful, provided it operates within its **true capability scope**.
 
-## 11. WAF có thể hỗ trợ virtual patching nhưng không phải bản vá cuối cùng
+## 11. WAFs Support Virtual Patching, Never Permanent Fixes
 
-**Virtual patching** là sử dụng kiểm soát bên ngoài ứng dụng — chẳng hạn rule WAF — để giảm khả năng một lỗ hổng đã xác định bị khai thác trong thời gian đội phát triển sửa nguồn gốc. Đây là một biện pháp giảm thiểu rủi ro có giá trị, nhất là khi việc sửa code cần thời gian kiểm thử và phát hành.
+**Virtual patching** uses external controls—such as WAF rules—to reduce exploitation likelihood for an identified flaw while developers build and test a permanent code fix. It is valuable when patching requires extensive regression testing and release coordination.
 
-Tuy nhiên:
+However:
 
-- Rule chỉ bảo vệ những **đường đi và mẫu** mà nó có thể quan sát.
-- Một số luồng nội bộ hoặc client khác vẫn có thể chạm vào lỗi.
-- Thay đổi ứng dụng hoặc rule set có thể làm giảm hiệu quả.
-- False positive có thể làm gián đoạn nghiệp vụ.
-- Việc chặn request không làm dữ liệu đã lộ được phục hồi.
-- Sau khi sửa code, vẫn cần kiểm tra lại và quyết định giữ/điều chỉnh rule theo chính sách.
+- Rules protect only the **paths and patterns** they can observe.
+- Internal flows or alternate clients may still trigger the bug.
+- App changes or rule updates can degrade effectiveness.
+- False positives can disrupt business operations.
+- Blocking future requests never restores already-leaked data.
+- Once code is patched, verify the fix and decide whether to retain or retire the temporary rule per policy.
 
-### 11.1. Ví dụ quy trình xử lý khi phát hiện SQLi
+### 11.1. Example Workflow When Discovering SQLi
 
 ```mermaid
 flowchart TD
-    Found["Phát hiện lỗ hổng\nở ứng dụng"]
-    Confirm["Xác minh phạm vi, đường đi\nvà mức ảnh hưởng"]
-    Shield["Giảm thiểu tạm thời:\nWAF rule / ACL / disable chức năng"]
-    Fix["Sửa code:\nprepared statement + authz"]
-    Test["Test unit, integration,\nsecurity và hồi quy"]
-    Deploy["Triển khai bản sửa\nvà xác minh thực tế"]
-    Review["Rà soát virtual patch,\nlog, rủi ro còn lại"]
+    Found["Vulnerability discovered\nin application"]
+    Confirm["Verify scope, paths,\nand impact"]
+    Shield["Temporary mitigation:\nWAF rule / ACL / disable feature"]
+    Fix["Fix code:\nprepared statement + authz"]
+    Test["Unit, integration,\nsecurity, and regression tests"]
+    Deploy["Deploy fix\nand verify in production"]
+    Review["Review virtual patch,\nlogs, and residual risk"]
     Found --> Confirm --> Shield --> Fix --> Test --> Deploy --> Review
 ```
 
-Trong sự cố nghiêm trọng, cô lập dịch vụ hoặc thu hồi credential có thể diễn ra song song. Thứ tự xử lý do quy trình ứng phó quyết định, không cứng nhắc theo sơ đồ.
+In severe incidents, service isolation or credential revocation may occur in parallel. Incident response procedures govern sequencing rather than rigid diagrams.
 
-**Tiêu chí đóng rủi ro không nên chỉ là “đã bật rule WAF”.** Cần chứng minh nguồn gốc đã được sửa, test đủ đường đi liên quan và có quyết định chấp nhận rủi ro còn lại.
+**Never close a risk item solely because “a WAF rule is enabled.”** Prove the root cause is patched, test all related paths, and formally document any accepted residual risk.
 
-## 12. Secure SDLC: đưa bảo mật vào từng bước phát triển
+## 12. Secure SDLC: Building Security into Every Development Stage
 
-Vì WAF không thay thế secure coding, tổ chức cần triển khai **Secure Software Development Life Cycle (Secure SDLC)**. Một lộ trình phù hợp cho web/API:
+Because a WAF cannot replace secure coding, organizations must practice a **Secure Software Development Life Cycle (Secure SDLC)**. Practical steps for web/API teams:
 
-### 12.1. Thiết kế và threat modeling
+### 12.1. Design and Threat Modeling
 
-Trước khi viết code, trả lời:
+Before coding, answer:
 
-- Tài sản nhạy cảm là gì: tài khoản, dữ liệu cá nhân, thanh toán, log, quyền quản trị?
-- User/role/tenant nào được phép xem hoặc sửa từng đối tượng?
-- Dữ liệu nào đi qua **ranh giới tin cậy**: Internet → WAF → app → DB, user → service, service → cloud?
-- Có thao tác nào có thể bị lạm dụng với **request hoàn toàn hợp lệ**?
-- Nếu một service hoặc credential bị xâm nhập, nó có quyền truy cập ngang ra sao?
-- Những kiểm soát nào phải nằm trong mã, những kiểm soát nào thuộc WAF/NGFW/cloud?
+- What are the sensitive assets: accounts, PII, payments, logs, admin rights?
+- Which user/role/tenant may view or modify each object?
+- Where does data cross **trust boundaries**: Internet → WAF → app → DB, user → service, service → cloud?
+- Can any workflow be abused using **completely valid requests**?
+- If a service or credential is compromised, what lateral access does it hold?
+- Which controls belong in code versus WAF/NGFW/cloud?
 
-Có thể dùng **abuse case/misuse case** kết hợp STRIDE để phát hiện các tình huống không mong muốn. Ví dụ abuse case “Khách hàng truy cập hóa đơn của khách khác” được chuyển thành yêu cầu kiểm tra **object-level authorization**, không phải chỉ tạo một rule HTTP.
+Pair **abuse cases/misuse cases** with STRIDE to uncover unwanted paths. For example, the abuse case “Customer views another customer's invoice” translates into **object-level authorization** in code, never merely an HTTP rule.
 
-### 12.2. Viết code theo nguyên tắc mặc định an toàn
+### 12.2. Coding by Secure-by-Default Principles
 
-- Không tin đầu vào từ client hoặc service khác.
-- Dùng API an toàn theo ngữ cảnh (bind SQL, DOM text API, serializer, đường dẫn chuẩn).
-- **Deny by default** với quyền truy cập resource/action.
-- Áp **least privilege** với DB role, service account và cloud IAM.
-- Không hardcode bí mật trong mã nguồn hoặc frontend.
-- Trả lỗi rõ về trạng thái nhưng không lộ stack trace, query hay credential.
-- Bảo đảm thao tác quan trọng có transaction, invariant và idempotency khi cần.
+- Never trust input from clients or peer services.
+- Use context-safe APIs (parameterized SQL, DOM text APIs, safe serializers, canonical paths).
+- Enforce **deny by default** on resource/action permissions.
+- Apply **least privilege** to DB roles, service accounts, and cloud IAM.
+- Never hardcode secrets in source code or frontends.
+- Return clear status errors without exposing stack traces, queries, or credentials.
+- Protect critical operations with transactions, invariants, and idempotency where needed.
 
-### 12.3. Code review theo đường dữ liệu
+### 12.3. Data-Flow Code Reviews
 
-Một review có giá trị không chỉ kiểm tra style. Người review cần truy vết:
+Effective reviews go beyond formatting, tracing:
 
 **Source → transformation → validation → authorization → sink**
 
-Ví dụ:
+Example:
 
-- Source: orderId trong URL.
-- Transformation: parse thành số nguyên.
-- Validation: orderId có đúng định dạng.
-- Authorization: user có quyền đọc orderId thuộc tenant đó.
-- Sink: truy vấn DB và response trả về.
+- Source: `orderId` in URL.
+- Transformation: parse as integer.
+- Validation: verify `orderId` format.
+- Authorization: confirm user may read `orderId` within that tenant.
+- Sink: DB query and response serialization.
 
-Nếu chỉ có validation số nguyên mà không có authorization theo tài nguyên, **lỗ hổng vẫn còn** dù WAF không cảnh báo.
+Having integer validation without resource authorization leaves the **vulnerability intact**, even when the WAF sees nothing wrong.
 
-### 12.4. CI/CD và các loại kiểm thử bảo mật
+### 12.4. CI/CD and Security Testing Types
 
-| Phương pháp | Giá trị | Giới hạn |
+| Method | Value | Limitations |
 | --- | --- | --- |
-| **Unit test** | Kiểm tra hàm phân quyền, validator, query builder, quy tắc nghiệp vụ | Không tự đại diện đầy đủ pipeline HTTP/cloud |
-| **Integration test** | Xác minh app, DB, IdP, message bus và policy cùng hoạt động | Cần môi trường dữ liệu và cấu hình đúng |
-| **SAST** | Tìm mẫu code có nguy cơ và luồng dữ liệu đáng ngờ | Có thể báo sai và bỏ sót logic nghiệp vụ |
-| **DAST** | Kiểm thử hành vi web/API đang chạy trong môi trường được phép | Không nhìn thấy toàn bộ mã hay nhánh nội bộ |
-| **SCA** | Phát hiện thư viện/phụ thuộc có vấn đề đã biết | Không chứng minh package được khai thác hoặc tất cả lỗi đã được nhận diện |
-| **Secret scanning** | Phát hiện credential/secret bị commit hoặc phát hành | Secret vẫn cần được thu hồi nếu đã lộ |
-| **Threat modeling / manual review** | Tìm lỗi thiết kế, phân quyền, business logic | Phụ thuộc phạm vi và chuyên môn |
-| **WAF policy test** | Kiểm tra rule, logging, false block và đường origin | Không thay thế kiểm thử mã ứng dụng |
+| **Unit tests** | Verifies authz functions, validators, query builders, business rules | Does not represent full HTTP/cloud pipelines |
+| **Integration tests** | Confirms app, DB, IdP, queues, and policies work together | Requires realistic test data and configs |
+| **SAST** | Finds risky code patterns and tainted data flows | Produces false positives and misses business logic |
+| **DAST** | Tests live web/API behavior in authorized environments | Blind to full source code and internal branches |
+| **SCA** | Flags libraries/dependencies with known issues | Does not prove reachability or catch all flaws |
+| **Secret scanning** | Spots committed/published credentials | Leaked secrets still require revocation |
+| **Threat modeling / manual review** | Uncovers design, authz, and business logic flaws | Depends on scope and reviewer expertise |
+| **WAF policy tests** | Verifies rules, logging, false blocks, and origin paths | Never substitutes for app code testing |
 
-**Không có một công cụ riêng lẻ nào bảo đảm ứng dụng an toàn**. Nên kết hợp các phép kiểm thử và gắn kết quả vào ticket theo chủ sở hữu, mức độ rủi ro, bản sửa và bằng chứng.
+**No single tool guarantees secure software.** Combine methods and track findings in tickets with owners, severity, fixes, and verification evidence.
 
-## 13. Kiểm thử đúng: phải kiểm tra cả WAF lẫn code
+## 13. Proper Testing: Verify Both WAF and Code
 
-Một hệ thống có thể vượt qua bài kiểm tra “WAF đã chặn request nghi vấn” trong khi vẫn thất bại bài kiểm tra “Người dùng không được đọc dữ liệu của người khác”.
+A system can pass “WAF blocked suspicious request” while failing “Users cannot read someone else's data.”
 
-Hãy tạo ma trận nghiệm thu song song:
+Build a parallel acceptance matrix:
 
-| ID | Tình huống | Kết quả ở WAF | Kết quả bắt buộc ở ứng dụng |
+| ID | Scenario | WAF Outcome | Mandatory Application Outcome |
 | --- | --- | --- | --- |
-| T01 | Khách hợp lệ xem đơn của mình | Allow | 200 với dữ liệu thuộc quyền |
-| T02 | Khách hợp lệ xem đơn của tenant khác | Có thể allow vì request bình thường | 403/404 theo thiết kế, **không trả dữ liệu ngoài quyền** |
-| T03 | Trường tìm kiếm chứa ví dụ câu SQL hợp lệ | Không nên chặn nhầm | Dữ liệu giữ vai trò văn bản; truy vấn tham số hóa |
-| T04 | Bộ test SQLi đã phê duyệt tại staging | Phát hiện/chặn theo policy | Code không tạo truy vấn SQL nguy hiểm |
-| T05 | Mô tả sản phẩm chứa ký tự HTML đặc biệt | Không chặn dữ liệu hợp lệ vô cớ | Render thành nội dung an toàn, không thực thi script ngoài ý muốn |
-| T06 | Người dùng thử đổi voucher lần thứ hai | Không có dấu hiệu WAF bắt buộc | Server/DB từ chối theo invariant nghiệp vụ |
-| T07 | Request lên API từ đường không qua WAF | Đường công khai trái thiết kế phải bị chặn bằng network policy | AuthN/AuthZ và validation vẫn phải đúng dù WAF không có mặt |
-| T08 | Bộ kiểm thử ứng dụng sau cập nhật WAF rule | Không phát sinh chặn nhầm lớn | Chức năng hợp lệ và kiểm tra quyền vẫn hoạt động |
-| T09 | Upload file không phù hợp chính sách | Hỗ trợ giới hạn phù hợp | Server kiểm tra loại/kích thước/lưu trữ; không execute file |
-| T10 | Service nội bộ gọi backend API | WAF có thể không quan sát | Backend vẫn xác thực service và kiểm tra quyền |
+| T01 | Valid customer views own order | Allow | 200 with authorized data |
+| T02 | Valid customer requests other tenant's order | May allow since syntax is normal | 403/404 per design; **never return unauthorized data** |
+| T03 | Search field contains valid SQL example | Should not misblock | Treated as plain text; query parameterized |
+| T04 | Approved staging SQLi test suite | Detected/blocked per policy | Code never constructs unsafe SQL |
+| T05 | Product description contains HTML characters | Do not block valid data needlessly | Safely rendered without unintended script execution |
+| T06 | User attempts to redeem voucher twice | No mandatory WAF indicator | Server/DB rejects per business invariant |
+| T07 | Request hits API bypassing WAF | Unauthorized public path blocked by network policy | AuthN/AuthZ and validation still hold without WAF |
+| T08 | App suite after WAF rule update | No major false-block spike | Valid flows and permission checks still work |
+| T09 | Out-of-policy file upload | Assists with size/type bounds | Server validates type/size/storage; never executes file |
+| T10 | Internal service calls backend API | WAF may not observe | Backend still authenticates service and checks authz |
 
-### 13.1. Thứ tự ưu tiên phép thử
+### 13.1. Prioritizing Tests
 
-1. **Rủi ro cao nhất:** thao tác liên quan dữ liệu nhạy cảm, thanh toán, quản trị, cross-tenant và quản lý phiên.
-2. **Code path nhiều nguồn đầu vào:** URL, JSON, cookie, upload, queue và dữ liệu đã lưu.
-3. **Đường không qua WAF:** worker, admin interface, internal API, private network hoặc origin.
-4. **Regression sau bản sửa:** kiểm tra tình huống khai thác được phép mô phỏng, đồng thời bảo đảm use case hợp lệ.
-5. **WAF tuning:** xác nhận rule dự kiến khớp, action đúng, không có false positive nghiêm trọng.
+1. **Highest risk:** sensitive data, payments, admin actions, cross-tenant isolation, and session management.
+2. **Multi-source code paths:** URLs, JSON, cookies, uploads, queues, and stored data.
+3. **Non-WAF paths:** workers, admin interfaces, internal APIs, private networks, and origins.
+4. **Post-fix regressions:** authorized simulated exploit scenarios alongside valid use cases.
+5. **WAF tuning:** confirm intended rules fire accurately without severe false positives.
 
-Chỉ thử với hệ thống/tài khoản/dữ liệu **được phép kiểm tra**, ưu tiên staging hoặc lab. Tránh quét hay gửi tải phá hoại lên production. Mục tiêu là kiểm chứng kiểm soát, không tạo gián đoạn.
+Test only on **authorized systems, accounts, and data**, preferring staging or labs. Avoid disruptive scans or load against production. The goal is verifying controls, not causing outages.
 
-## 14. Vận hành WAF và secure coding cùng một hệ thống bằng chứng
+## 14. Operating WAF and Secure Coding Under One Evidence System
 
-Đội an ninh và đội phát triển cần nói cùng một ngôn ngữ khi xử lý cảnh báo. Một request WAF bị chặn chỉ là một **bằng chứng về điểm thực thi**, không phải chẩn đoán toàn bộ mã nguồn.
+Security and development teams need a shared language when triaging alerts. A WAF block is **evidence from one enforcement point**, not a full diagnosis of application code.
 
-Một bản ghi điều tra nên chứa:
+An investigation record should include:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| **Thời gian UTC / timezone** | Các log có cùng khung thời gian không? |
-| **Request ID / trace ID** | WAF, API gateway và ứng dụng có liên kết được? |
-| **Endpoint, method, field** | Dữ liệu gây cảnh báo nằm ở đâu? |
-| **Rule ID / rule set version** | WAF khớp quy tắc gì và ở chế độ nào? |
-| **Action** | Block, allow, challenge hay detect-only? |
-| **Identity / tenant context** | Client đang làm việc với quyền nào (đã che dữ liệu nhạy cảm)? |
-| **App decision** | AuthN/AuthZ, validator và business rule trả kết quả gì? |
-| **DB/service telemetry** | Có thao tác bất thường, lỗi, thay đổi dữ liệu không? |
-| **Code fix / test** | Lỗi đã sửa ở commit/bản phát hành và kiểm thử nào? |
-| **Residual risk** | Còn đường đi hay trường hợp chưa xác minh? |
+| **UTC time / timezone** | Are logs aligned to the same clock? |
+| **Request ID / trace ID** | Can WAF, API gateway, and app logs be linked? |
+| **Endpoint, method, field** | Where did the flagged input live? |
+| **Rule ID / rule set version** | Which rule matched and in what mode? |
+| **Action** | Block, allow, challenge, or detect-only? |
+| **Identity / tenant context** | Which permissions did the caller hold (sensitive fields scrubbed)? |
+| **App decision** | What did AuthN/AuthZ, validators, and business rules return? |
+| **DB/service telemetry** | Were there abnormal queries, errors, or data changes? |
+| **Code fix / test** | Which commit/release and tests fixed the flaw? |
+| **Residual risk** | Which paths or cases remain unverified? |
 
-Ví dụ một bản ghi minh họa:
+Illustrative record example:
 
 ```yaml
 case_id: WAF-CODE-013
@@ -459,137 +459,137 @@ confidence: "Example scenario for training; not an actual incident"
 owner: "Application team + Security"
 ```
 
-Bản ghi cho thấy **WAF allow** vẫn có thể đi kèm lỗ hổng trong code. Các giá trị trên chỉ là ví dụ; không nên dùng làm chứng cứ một sự cố có thật.
+This record demonstrates how **WAF allow** can coexist with a code vulnerability. Values are illustrative only; never treat training examples as real incident evidence.
 
-**Bảo vệ dữ liệu log:** query string, cookie, body và Authorization header có thể chứa secret hoặc dữ liệu cá nhân. Hạn chế log payload, redact token/cookie, chỉ thu thập dữ liệu cần điều tra, kiểm soát quyền truy cập và áp chính sách lưu trữ/xóa.
+**Protecting log data:** query strings, cookies, bodies, and `Authorization` headers may hold secrets or personal data. Minimize payload logging, redact tokens/cookies, collect only triage-essential data, restrict read access, and enforce retention/deletion policies.
 
-## 15. Quy trình phối hợp xử lý một cảnh báo WAF
+## 15. Cross-Team Workflow for Handling a WAF Alert
 
-Khi WAF cảnh báo SQLi/XSS/SSRF, nên kết hợp công việc của **network security**, **application security** và **owner dịch vụ**:
+When the WAF flags SQLi/XSS/SSRF, coordinate **network security**, **application security**, and **service owners**:
 
-### Bước 1 — Xác minh sự kiện
+### Step 1 — Verify the Event
 
-- Log có đúng action **block** hay chỉ **detect-only**?
-- Request có đi tới backend không?
-- Rule nào khớp, trường nào bị đánh dấu?
-- Có dấu hiệu false positive hay request hợp lệ đáng ngờ?
-- Có WAF bypass path hoặc route khác không?
+- Did the log record **block** or merely **detect-only**?
+- Did the request reach the backend?
+- Which rule matched and which field triggered it?
+- Is this a false positive or suspicious valid-looking traffic?
+- Are there WAF bypass paths or alternate routes?
 
-### Bước 2 — Xác định tác động
+### Step 2 — Assess Impact
 
-- Người dùng/role/tenant nào liên quan?
-- Có log app/DB hoặc dữ liệu chỉ ra quyền bị vượt qua?
-- Có thay đổi dữ liệu, lỗi truy vấn hoặc đột biến request?
-- Bằng chứng có đủ để khẳng định khai thác thành công chưa?
+- Which users/roles/tenants are involved?
+- Do app/DB logs show breached permissions?
+- Were data modified, queries errored, or request rates anomalous?
+- Is evidence sufficient to confirm exploitation?
 
-### Bước 3 — Giảm rủi ro tức thời
+### Step 3 — Immediate Risk Reduction
 
-Nếu cần, áp rule WAF tạm thời, giới hạn endpoint, yêu cầu xác thực bổ sung, chặn đường origin hoặc giảm phạm vi dịch vụ. Ghi **thời hạn và người sở hữu** của ngoại lệ/biện pháp giảm thiểu.
+If warranted, deploy a temporary WAF rule, restrict endpoints, require extra auth, lock down origin paths, or shed service scope. Record **expiration and owner** for every temporary mitigation.
 
-### Bước 4 — Sửa gốc trong code
+### Step 4 — Fix Root Cause in Code
 
-Dựa trên đường dữ liệu đã tìm thấy, sửa kiểm tra quyền, prepared statement, output encoding, validation, transaction hoặc cấu hình dịch vụ. Review tác động các code path khác có cùng mẫu lỗi.
+Using the traced data flow, fix authorization checks, prepared statements, output encoding, validation, transactions, or service configs. Audit sibling code paths sharing the same flaw pattern.
 
-### Bước 5 — Kiểm thử và phát hành
+### Step 5 — Test and Release
 
-Kiểm thử âm tính (truy cập sai quyền phải bị từ chối) và dương tính (người có quyền vẫn sử dụng được). Chạy bộ regression ở ứng dụng và WAF. Triển khai qua quy trình kiểm soát thay đổi, có rollback.
+Run negative tests (unauthorized access denied) and positive tests (authorized users succeed). Run app and WAF regression suites. Deploy through change control with rollback ready.
 
-### Bước 6 — Đóng và theo dõi
+### Step 6 — Close and Monitor
 
-Xác nhận không còn hành vi lỗi tại phiên bản mới, theo dõi log và quyết định có cần giữ rule WAF hay không. Chỉ đóng ticket theo **tiêu chí khắc phục**, không chỉ vì số WAF alert giảm.
+Confirm the flaw is gone in the new release, watch logs, and decide whether to keep or retire temporary WAF rules. Close tickets based on **verified remediation criteria**, not merely falling WAF alert counts.
 
-## 16. Tình huống triển khai: ứng dụng bán hàng trên cloud
+## 16. Deployment Scenario: Cloud E-Commerce Application
 
-Giả sử tổ chức triển khai:
+Suppose an organization runs:
 
-- Website khách hàng qua **CDN + WAF**.
-- API sau **load balancer**.
-- Cơ sở dữ liệu trong private subnet.
-- Worker xử lý đơn từ message queue.
-- Nhân viên quản trị truy cập qua VPN/ZTNA và bastion.
+- Customer storefront behind **CDN + WAF**.
+- API behind a **load balancer**.
+- Database in a private subnet.
+- Workers processing orders from a message queue.
+- Admins connecting via VPN/ZTNA and bastions.
 
-### 16.1. Các sự cố giả định
+### 16.1. Hypothetical Incidents
 
-**Tình huống A — WAF chặn SQLi nhưng code vẫn ghép SQL.** Rule đã ngăn một số request ở edge, nhưng một service nội bộ gọi chung hàm query không an toàn. Cách sửa đúng là **tham số hóa SQL trong service**, hạn chế quyền DB, thêm test cho cả HTTP và xử lý nội bộ. Giữ WAF rule trong khi xử lý chỉ là lớp giảm thiểu.
+**Scenario A — WAF blocks SQLi while code still concatenates SQL.** Rules stop edge probes, yet an internal service calls the same unsafe query helper. Proper fix: **parameterize SQL inside the service**, drop DB privileges, and test both HTTP and internal flows. Keep the WAF rule strictly as interim defense.
 
-**Tình huống B — Khách xem đơn hàng người khác.** WAF không báo vì endpoint nhận một ID hợp lệ. Cần sửa **object-level authorization**, ràng buộc order với tenant/user, kiểm thử mọi phương thức đọc/sửa/xuất dữ liệu và xem lại log truy cập có liên quan.
+**Scenario B — Customer views another customer's order.** WAF stays silent because the ID parameter is syntactically valid. Fix **object-level authorization**, bind orders to tenant/user, test all read/edit/export methods, and review related access logs.
 
-**Tình huống C — WAF gây false positive với trang học SQL.** Người dùng nhập bài viết kỹ thuật, rule khớp từ khóa. Không tắt toàn bộ SQLi protection; xác minh output được encode, dữ liệu được lưu qua truy vấn tham số hóa và tạo exception hẹp cho trường nội dung nếu cần.
+**Scenario C — WAF causes false positives on SQL tutorial page.** Users post technical articles matching keyword signatures. Never turn off SQLi protection globally; verify safe output encoding and parameterized storage, then add a narrow field exception if needed.
 
-**Tình huống D — Origin cloud bị truy cập trực tiếp.** Rule WAF hoạt động trên hostname công khai nhưng VM/load balancer gốc vẫn mở từ Internet. Phải hạn chế **network path đến origin**, bật authz ở backend và kiểm thử đường truy cập trực tiếp. Không dựa vào việc origin khó đoán.
+**Scenario D — Cloud origin accessed directly.** Public hostname uses WAF, yet the origin VM/load balancer remains open to the Internet. Restrict **network paths to origin**, keep backend authz active, and test direct connectivity. Never rely on obscurity of origin endpoints.
 
-### 16.2. Chia trách nhiệm trong doanh nghiệp
+### 16.2. Shared Responsibility Across Enterprise Teams
 
-| Nhóm | Trách nhiệm chủ yếu |
+| Team | Primary Responsibility |
 | --- | --- |
-| **Developer / application owner** | Thiết kế API, authz, query an toàn, validation, output handling, test và sửa root cause |
-| **AppSec** | Threat modeling, secure coding standard, code review, SAST/DAST, xác minh lỗ hổng |
-| **Network/Security operations** | WAF/NGFW policy, rule, logging, origin access, phân đoạn, giám sát và xử lý cảnh báo |
-| **Platform/Cloud** | Cloud IAM, security group, secrets, network paths, deployment security, logging infrastructure |
-| **DBA/Data owner** | Quyền DB, backup, audit, data classification, kiểm soát truy cập dữ liệu |
-| **Product/business owner** | Quy tắc nghiệp vụ, phạm vi dữ liệu, quyết định quyền và rủi ro chấp nhận |
+| **Developer / application owner** | API design, authz, safe queries, validation, output handling, testing, root-cause fixes |
+| **AppSec** | Threat modeling, secure coding standards, code review, SAST/DAST, vulnerability verification |
+| **Network/Security operations** | WAF/NGFW policies, rules, logging, origin access, segmentation, monitoring, triage |
+| **Platform/Cloud** | Cloud IAM, security groups, secrets, network paths, deployment security, logging infra |
+| **DBA/Data owner** | DB permissions, backups, auditing, data classification, data access controls |
+| **Product/business owner** | Business rules, data scope, permission decisions, risk acceptance |
 
-Bảo mật bền vững cần trách nhiệm rõ ràng và cơ chế phối hợp, không phải giao toàn bộ vấn đề cho nhóm quản trị WAF.
+Sustainable security relies on clear ownership and collaboration, never dumping everything onto WAF administrators.
 
-## 17. Đo hiệu quả theo khả năng chống lỗi gốc, không chỉ theo số request bị chặn
+## 17. Measuring Effectiveness by Root-Cause Resilience, Not Block Counts
 
-Một dashboard WAF có hàng nghìn request bị block có thể chứng minh lưu lượng đã bị rule chặn, nhưng **không chứng minh ứng dụng không còn lỗ hổng**. Nên kết hợp hai nhóm chỉ số:
+A WAF dashboard showing thousands of blocked requests proves rules stopped traffic, yet **does not prove the application is free of vulnerabilities**. Track both metric families side by side:
 
-| Chỉ số WAF / mạng | Chỉ số ứng dụng / secure coding |
+| WAF / Network Metrics | Application / Secure Coding Metrics |
 | --- | --- |
-| Tỷ lệ endpoint public đi qua WAF đúng thiết kế | Tỷ lệ endpoint có resource-level authorization test |
-| Số cảnh báo đã xác minh/đã xử lý | Số lỗi root cause đang mở theo mức ảnh hưởng |
-| False positive rate và số request hợp lệ bị block | Tỷ lệ regression test bảo mật pass |
-| Độ trễ và khả năng quan sát WAF | Mức bao phủ SAST/SCA/DAST cùng review thủ công |
-| Thời gian triển khai mitigation rule | Thời gian sửa mã nguồn và triển khai bản vá |
-| Số origin ngoài WAF bị phát hiện | Số credential/dependency/config issue chưa xử lý |
-| Độ đầy đủ log WAF → SIEM | Khả năng tương quan request → authz → DB operation |
-| Số rule tạm thời quá hạn | Số test nghiệp vụ nhạy cảm/race condition còn thiếu |
+| Share of public endpoints cleanly traversing WAF | Share of endpoints with resource-level authz tests |
+| Alerts triaged and resolved | Open root-cause defects by severity |
+| False-positive rate and valid requests blocked | Security regression test pass rate |
+| WAF parsing accuracy and visibility | SAST/SCA/DAST coverage plus manual review |
+| Time to deploy mitigation rules | Time to patch code and ship fixes |
+| Exposed non-WAF origins detected | Unresolved credential/dependency/config findings |
+| WAF → SIEM log completeness | Request → authz → DB trace correlation rate |
+| Overdue temporary rules | Missing tests on sensitive business/race flows |
 
-Các chỉ số cần có nguồn dữ liệu và định nghĩa rõ. Ví dụ một endpoint có nhiều test nhưng bỏ sót trường hợp cross-tenant vẫn có thể thiếu kiểm soát; “100% test pass” chỉ áp dụng cho **tập trường hợp đã viết**.
+Metrics require clear data sources and definitions. For example, passing many tests while omitting cross-tenant checks leaves a gap; “100% tests pass” applies strictly to **the tests written**.
 
-## 18. Những hiểu lầm cần tránh
+## 18. Misconceptions to Avoid
 
-| Hiểu lầm | Vì sao sai | Cách tiếp cận đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “WAF chặn SQLi nên không cần prepared statement” | Root cause vẫn ở query builder | Dùng bind parameter, kiểm tra quyền DB |
-| “HTTP request hợp lệ thì không thể gây tấn công” | Broken access control và business logic thường dùng cú pháp bình thường | Kiểm tra role, ownership, tenant, invariant |
-| “Không có WAF alert nghĩa là ứng dụng an toàn” | WAF có vùng mù và false negative | Code review, SAST/DAST, kiểm thử logic |
-| “Bật WAF là đã vá lỗ hổng” | Rule có thể chỉ chặn một đường khai thác | Xem mitigation tạm thời, sửa code cuối cùng |
-| “Tắt WAF trên route có false positive là nhanh nhất” | Có thể tạo vùng bỏ kiểm tra rộng | Điều chỉnh field/rule hẹp có test |
-| “Chặn IP làm được phân quyền người dùng” | IP có thể thay đổi/chia sẻ hoặc đi qua proxy | Identity-aware policy và authz ở server |
-| “CSP thay được output encoding” | CSP giảm tác động nhưng không sửa injection root | Output encoding, DOM API an toàn |
-| “Rate limit đủ chống race condition” | Một vài request hợp lệ có thể gây race | Transaction, constraint, idempotency |
-| “WAF nhìn được mọi JSON, WebSocket và HTTPS” | Tùy đường đi, parser và TLS termination | Kiểm chứng coverage, bảo vệ ở backend |
-| “Hệ thống có WAF nên không cần kiểm tra origin” | Request có thể đi đường trực tiếp | Hạn chế origin, kiểm thử network paths |
-| “Chỉ cần sửa web API, worker nội bộ an toàn” | Cùng logic/DB có thể bị tác động ngoài HTTP | Bảo vệ mọi entry point và service boundary |
-| “WAF block là bằng chứng ứng dụng đã bị xâm nhập” | Log thể hiện quyết định rule, không chứng minh tác động DB | Tương quan WAF, app, DB, auth logs |
+| “WAF blocks SQLi so prepared statements aren’t needed” | Root cause remains in query construction | Use bind parameters and least-privilege DB rights |
+| “Valid HTTP requests can’t be attacks” | Broken access control and logic flaws use normal syntax | Check roles, ownership, tenants, invariants |
+| “Zero WAF alerts means the app is safe” | WAF has blind spots and false negatives | Code review, SAST/DAST, logic testing |
+| “Enabling WAF patched the bug” | Rules often block only one exploit vector | Treat as interim mitigation; fix code permanently |
+| “Turn off WAF on routes with false positives” | Leaves broad inspection gaps | Tune narrow field/rule exclusions with tests |
+| “Blocking IPs enforces user permissions” | IPs change, share NAT, or traverse proxies | Identity-aware policies and server-side authz |
+| “CSP replaces output encoding” | CSP limits blast radius without fixing injection roots | Output encoding and safe DOM APIs |
+| “Rate limits prevent race conditions” | A few valid concurrent calls still race | Transactions, DB constraints, idempotency |
+| “WAF sees all JSON, WebSockets, and HTTPS” | Depends on routing, parsers, and TLS termination | Verify coverage and protect the backend |
+| “With WAF, origin restrictions aren’t needed” | Direct traffic skips the WAF | Lock down origin and test network paths |
+| “Fixing web APIs suffices; internal workers are safe” | Shared logic/DB can be abused outside HTTP | Protect all entry points and service boundaries |
+| “WAF block proves the app was breached” | Logs show rule decisions, not DB impact | Correlate WAF, app, DB, and auth logs |
 
-## 19. Checklist nghiệm thu kiến trúc WAF + secure coding
+## 19. WAF + Secure Coding Architecture Acceptance Checklist
 
-- [ ] Mỗi endpoint có owner, tài sản, nguồn dữ liệu và vai trò truy cập rõ ràng.
-- [ ] Xác định WAF đứng ở đâu, loại traffic nào được nhìn thấy và đường nào không qua WAF.
-- [ ] Origin/private API được bảo vệ theo thiết kế, không có đường truy cập public ngoài dự kiến.
-- [ ] Mã ứng dụng không ghép input chưa tin cậy thành SQL hoặc lệnh hệ điều hành.
-- [ ] Có prepared statement/ORM dùng đúng cách; tên trường và sort động dùng allowlist.
-- [ ] Mọi thao tác trên resource có server-side authorization theo user/tenant/role.
-- [ ] Các quy tắc nghiệp vụ nhạy cảm được bảo vệ bằng transaction, constraint và idempotency khi cần.
-- [ ] Đã kiểm tra output encoding, DOM sink và CSP ở ngữ cảnh phù hợp.
-- [ ] URL-fetch/upload/deserialization và secret handling được kiểm soát ở backend.
-- [ ] Các service nội bộ, background worker và message handler cũng thực thi kiểm tra phù hợp.
-- [ ] DB role, service account và cloud IAM tuân thủ least privilege.
-- [ ] WAF có rule, action, body parser, TLS placement và logging phù hợp traffic thực tế.
-- [ ] Exception WAF có phạm vi hẹp, owner và thời hạn rà soát.
-- [ ] Có test cho request hợp lệ và request sai quyền; không chỉ test payload bị WAF block.
-- [ ] Có kiểm thử SAST/SCA/DAST, integration, code review và kiểm thử thủ công phần logic nhạy cảm.
-- [ ] Có khả năng liên kết log WAF, API, authz và DB qua timestamp/trace ID.
-- [ ] Dữ liệu log/capture được giảm thiểu, che secret và lưu giữ đúng chính sách.
-- [ ] Mọi virtual patch đều liên kết với ticket sửa root cause trong code.
-- [ ] Sau phát hành có regression test, giám sát false positive và phương án rollback.
-- [ ] Kết quả đánh giá rủi ro có ghi hạn chế quan sát và phần chưa được xác minh.
+- [ ] Every endpoint has an explicit owner, assets, data sources, and access roles.
+- [ ] Documented where the WAF sits, which traffic it sees, and which paths skip it.
+- [ ] Origins/private APIs are protected by design with zero unintended public exposure.
+- [ ] Application code never concatenates untrusted input into SQL or OS commands.
+- [ ] Prepared statements/ORMs are used safely; dynamic field/sort names use allowlists.
+- [ ] Every resource operation enforces server-side authorization by user/tenant/role.
+- [ ] Sensitive business invariants are protected by transactions, constraints, and idempotency where needed.
+- [ ] Verified output encoding, DOM sinks, and CSP for relevant contexts.
+- [ ] URL fetching, uploads, deserialization, and secrets are controlled on the backend.
+- [ ] Internal services, background workers, and message handlers also enforce appropriate checks.
+- [ ] DB roles, service accounts, and cloud IAM adhere to least privilege.
+- [ ] WAF rules, actions, body parsers, TLS placement, and logging match real traffic.
+- [ ] WAF exceptions have narrow scope, owners, and review deadlines.
+- [ ] Tests cover both valid requests and unauthorized requests—not merely WAF-blocked payloads.
+- [ ] SAST/SCA/DAST, integration tests, code review, and manual review cover sensitive logic.
+- [ ] Logs across WAF, API, authz, and DB link via timestamps/trace IDs.
+- [ ] Logs/captures minimize data, scrub secrets, and obey retention policies.
+- [ ] Every virtual patch links to a root-cause code-fix ticket.
+- [ ] Post-release checks include regression tests, false-positive monitoring, and rollback readiness.
+- [ ] Risk assessments explicitly document observation limits and unverified areas.
 
-## 20. Tổng kết
+## 20. Summary
 
-**WAF và secure coding không phải hai lựa chọn thay thế nhau**. WAF kiểm soát một phần traffic HTTP đi vào hệ thống và cung cấp khả năng phát hiện, giảm thiểu, giám sát. Secure coding bảo vệ **cách dữ liệu được diễn giải, cách quyền được quyết định, cách trạng thái nghiệp vụ thay đổi và cách ứng dụng tương tác với DB, hệ điều hành và dịch vụ khác**.
+**WAF and secure coding are not mutually exclusive alternatives.** A WAF governs a subset of inbound HTTP traffic to detect, mitigate, and monitor threats. Secure coding governs **how data is interpreted, how permissions are enforced, how business state changes, and how apps interact with databases, OSes, and peer services**.
 
-Một kiến trúc mạng an toàn cần cả **WAF được đặt đúng đường, policy được vận hành có bằng chứng, mã nguồn được thiết kế an toàn, kiểm thử quyền và nghiệp vụ, quyền DB tối thiểu, phân đoạn mạng và giám sát toàn chuỗi**. Khi phát hiện một lỗ hổng, hãy dùng WAF để giảm rủi ro nếu phù hợp, nhưng **kết thúc bằng việc sửa nguyên nhân gốc trong code và chứng minh bằng kiểm thử hồi quy**.
+A resilient network architecture requires **properly placed WAFs, evidence-driven policies, securely designed source code, permission and logic testing, least-privilege DB access, network segmentation, and end-to-end monitoring**. When a vulnerability surfaces, use a WAF to reduce immediate exposure if helpful, yet **finish by fixing the root cause in code and proving it with regression tests**.

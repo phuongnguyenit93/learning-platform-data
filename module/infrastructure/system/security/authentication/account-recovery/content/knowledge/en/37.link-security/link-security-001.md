@@ -1,47 +1,47 @@
-# Secure recovery link scheme — Thiết kế liên kết khôi phục an toàn
+# Secure recovery link scheme — Designing secure recovery links
 
-## 1. Liên kết khôi phục là một đường dẫn mang quyền hạn chế
+## 1. A recovery link is a path carrying restricted privilege
 
-Một liên kết khôi phục không chỉ dẫn người dùng đến một trang web. Nó thường mang token có thể được dùng để tiếp tục một bước khôi phục tài khoản. Vì vậy, toàn bộ đường đi của liên kết cần được xem như đường đi của một bí mật có quyền hạn chế.
+A recovery link does not merely guide a user to a web page. It usually carries a token that can be used to continue an account recovery step. Therefore, the entire path of the link must be treated as the path of a secret with restricted privilege.
 
-**Secure recovery link scheme** bao gồm hai lớp thiết kế:
+A **secure recovery link scheme** consists of two design layers:
 
-- URI scheme và cấu trúc URL: giao thức nào, host nào, đường dẫn nào và dữ liệu nào được đưa vào liên kết.
-- Hợp đồng sử dụng: máy chủ kiểm chứng token ra sao, khi nào tiêu thụ và hành động nào được phép sau đó.
+- URI scheme and URL structure: which protocol, which host, which path, and which data are placed into the link.
+- Usage contract: how the server verifies the token, when it is consumed, and which actions are permitted afterward.
 
-Một URL dùng HTTPS chưa đủ an toàn nếu host do người tấn công lựa chọn. Một token ngẫu nhiên mạnh cũng chưa đủ nếu nó bị đưa qua hệ thống theo dõi click hoặc được tiêu thụ ngay khi bộ quét email mở trang.
+An HTTPS URL is not yet secure if the host is chosen by an attacker. A strong random token is also not enough if it passes through a click-tracking system or is consumed as soon as an email scanner opens the page.
 
-Ví dụ cấu trúc minh họa:
+Illustrative structure example:
 
 ~~~text
 https://accounts.example.com/recovery/continue?v=1&token=<opaque-token>
 ~~~
 
-Tên miền, phiên bản và placeholder trên chỉ phục vụ giải thích. Không có token thật trong ví dụ.
+The domain name, version, and placeholder above are for explanation only. There is no real token in the example.
 
-Máy chủ cần bảo đảm liên kết trỏ đến đúng ứng dụng, token chỉ có phạm vi đã cấp và việc mở trang không tự trở thành một hành động khôi phục ngoài ý muốn.
+The server must ensure that the link points to the right application, the token only has its granted scope, and opening the page does not itself become an unintended recovery action.
 
-## 2. Xác định rõ từng thành phần của URL
+## 2. Clearly define each URL component
 
-| Thành phần | Ví dụ | Quy tắc thiết kế |
+| Component | Example | Design rule |
 | --- | --- | --- |
-| Scheme | https | Phát hành URL HTTPS ngay từ đầu |
-| Host | accounts.example.com | Lấy từ cấu hình hoặc mapping đã được cho phép |
-| Port | Mặc định của HTTPS | Chỉ dùng giá trị nằm trong chính sách origin |
-| Path | /recovery/continue | Route cố định của tuyến khôi phục |
-| Query version | v=1 | Chọn định dạng trong danh mục được hỗ trợ; không cho phép downgrade tùy ý |
-| Token | Giá trị opaque | Chứa phần bí mật đủ mạnh và chỉ được kiểm chứng ở máy chủ |
-| Đích tiếp tục | Một route nội bộ đã định nghĩa | Không nhận URL bất kỳ để chuyển tiếp |
+| Scheme | https | Issue HTTPS URLs from the start |
+| Host | accounts.example.com | Taken from configuration or an allowlisted mapping |
+| Port | Default for HTTPS | Only use values within the origin policy |
+| Path | /recovery/continue | Fixed route of the recovery flow |
+| Query version | v=1 | Select a format from the supported list; do not allow arbitrary downgrade |
+| Token | Opaque value | Contains a sufficiently strong secret part and is verified only on the server |
+| Continuation destination | A defined internal route | Do not accept an arbitrary URL for forwarding |
 
-Token opaque không cần làm lộ email, số điện thoại, account ID hoặc thông tin mất MFA trong URL. Máy chủ có thể giữ quan hệ giữa token và những dữ liệu đó trong bản ghi nội bộ.
+An opaque token does not need to expose an email address, phone number, account ID, or MFA loss details in the URL. The server can store the relationship between the token and that data in an internal record.
 
-Không lấy `purpose=DISABLE_MFA`, `account=...` hoặc `expires=...` trong query làm nguồn quyết định quyền. Nếu có những trường đó cho mục đích định tuyến hoặc hiển thị, chúng phải được đối chiếu với dữ liệu có thẩm quyền.
+Do not take `purpose=DISABLE_MFA`, `account=...`, or `expires=...` in the query as the source for privilege decisions. If such fields are present for routing or display purposes, they must be cross-checked against authoritative data.
 
-Tương tự, `v=1` không được biến thành quyền yêu cầu máy chủ dùng bất kỳ thuật toán nào. Phiên bản đầu vào phải thuộc danh mục cho phép và phù hợp với bản ghi hoặc giao thức đã được bảo vệ.
+Similarly, `v=1` must not become a privilege for requesting the server to use an arbitrary algorithm. The input version must belong to the allowlist and match the protected record or protocol.
 
-## 3. Origin phát hành phải đến từ nguồn tin cậy
+## 3. The issuing origin must come from a trusted source
 
-Một lỗi nguy hiểm là dựng URL từ request hiện tại:
+A dangerous mistake is constructing the URL from the current request:
 
 ~~~text
 recoveryUrl =
@@ -52,85 +52,85 @@ recoveryUrl =
     + token
 ~~~
 
-Nếu host hoặc thông tin proxy có thể bị người gọi điều khiển, email hợp lệ của dịch vụ có thể chứa một liên kết đến host của kẻ tấn công. Người dùng bấm vào đó có thể gửi token tới nơi không được phép.
+If the host or proxy information can be controlled by the caller, a legitimate email from the service could contain a link to an attacker's host. A user clicking it could send the token to an unauthorized destination.
 
-OWASP yêu cầu tránh dựa trực tiếp vào Host header để tạo URL đặt lại mật khẩu; dùng URL đã cấu hình hoặc danh sách domain tin cậy, đồng thời dùng HTTPS. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP requires avoiding direct reliance on the Host header to generate password reset URLs; use a configured URL or a trusted domain allowlist, and use HTTPS. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Một cách tổ chức:
+One way to structure this:
 
 ~~~text
-tenant được máy chủ xác định hợp lệ
+server-determined valid tenant
     ↓
-mapping origin khôi phục đã được quản lý
+managed recovery origin mapping
     ↓
-endpoint cố định của tuyến
+fixed route endpoint
     ↓
-token do máy chủ vừa cấp
+newly server-issued token
     ↓
-URL được dựng bằng quy tắc encoding đã xác định
+URL built using defined encoding rules
 ~~~
 
-Với nhiều tenant hoặc custom domain, mapping cần có quy trình cho phép và quản lý riêng. Một domain tồn tại trong dữ liệu do client gửi không tự trở thành đích được phát hành token.
+With multiple tenants or custom domains, the mapping needs a dedicated allowlisting and management process. A domain existing in client-submitted data does not automatically become a valid destination for issuing tokens.
 
-Nếu đứng sau reverse proxy, chỉ tin các header chuyển tiếp từ proxy nằm trong ranh giới được cấu hình. Đọc `X-Forwarded-Host` thay cho Host không tự giải quyết vấn đề nếu người ngoài vẫn có thể đưa giá trị đó tới ứng dụng.
+If behind a reverse proxy, only trust forwarded headers from proxies within the configured boundary. Reading `X-Forwarded-Host` instead of `Host` does not by itself solve the problem if external callers can still pass that value to the application.
 
-Nên so sánh origin theo các thành phần URL đã phân tích: scheme, hostname và port hiệu lực theo chính sách. Không kiểm tra bằng một phép tìm chuỗi con.
+Compare origins using parsed URL components: scheme, hostname, and effective port according to policy. Do not check using a substring search.
 
-Hai URL sau không trỏ đến host mong muốn:
+The following two URLs do not point to the intended host:
 
 ~~~text
 https://accounts.example.com.attacker.example/recovery/continue
 https://accounts.example.com@attacker.example/recovery/continue
 ~~~
 
-Trong ví dụ thứ hai, phần trước ký tự @ là userinfo, không phải host đích. Việc chuỗi hiển thị có tên thương hiệu không chứng minh URL thuộc dịch vụ.
+In the second example, the part before the `@` character is userinfo, not the destination host. Having the brand name in the displayed string does not prove the URL belongs to the service.
 
-## 4. HTTPS bảo vệ đường truyền, không quyết định quyền
+## 4. HTTPS protects transit, not authorization
 
-Phát hành liên kết HTTPS ngay từ đầu giúp tránh việc token phải đi qua một yêu cầu HTTP không mã hóa trước khi bị chuyển hướng.
+Issuing an HTTPS link from the start avoids having the token travel over an unencrypted HTTP request before being redirected.
 
-Không nên tạo:
+Do not generate:
 
 ~~~text
 http://accounts.example.com/recovery/continue?token=...
 ~~~
 
-rồi dựa vào redirect sang HTTPS như toàn bộ biện pháp bảo vệ. Token có thể đã đi qua chặng không được bảo vệ trước đó.
+and rely on redirecting to HTTPS as the entire protection. The token may have already traversed an unprotected hop before that.
 
-Ứng dụng cần giữ toàn tuyến nhạy cảm trên HTTPS, gồm trang đích, tài nguyên tải kèm và các yêu cầu trao đổi token. Cấu hình TLS và hạ tầng kết thúc TLS cũng thuộc ranh giới bảo vệ.
+The application must keep the entire sensitive flow on HTTPS, including the landing page, loaded assets, and token exchange requests. TLS configuration and TLS termination infrastructure also belong to the protection boundary.
 
-Tuy nhiên, HTTPS không giúp phân biệt:
+However, HTTPS does not distinguish:
 
-- Token còn hiệu lực hay đã được dùng.
-- Người mở liên kết là chủ tài khoản hay người lấy được email.
-- Một host có chứng chỉ hợp lệ có thuộc dịch vụ của mình hay không.
-- Mục đích của token có cho phép thay mật khẩu hoặc gỡ MFA không.
+- Whether a token is still valid or has already been used.
+- Whether the person opening the link is the account owner or someone who obtained the email.
+- Whether a host with a valid certificate belongs to your own service.
+- Whether the token's purpose allows changing the password or removing MFA.
 
-Kẻ tấn công có thể có một website HTTPS của riêng họ. Vì thế, kiểm soát host và kiểm chứng quyền ở máy chủ vẫn là các điều kiện riêng.
+Attackers can have an HTTPS website of their own. Therefore, host control and server-side privilege verification remain separate conditions.
 
-## 5. Chọn vị trí token và hiểu đường rò tương ứng
+## 5. Choose the token placement and understand corresponding leak paths
 
-| Vị trí | Đặc điểm | Điều phải xử lý |
+| Placement | Characteristics | What must be handled |
 | --- | --- | --- |
-| Query string | Máy chủ nhận được trong URL yêu cầu | Access log, proxy, lịch sử, referrer theo chính sách |
-| Path | Máy chủ cũng nhận được trong URL | Không tự tránh log hoặc lịch sử chỉ vì bỏ dấu hỏi |
-| Fragment | Không được gửi trong HTTP request ban đầu | Cần logic phía trình duyệt nếu muốn chuyển cho máy chủ; script vẫn có thể đọc |
-| Body của POST | Phù hợp cho bước nộp token sau trang đích | Vẫn có thể bị log bởi ứng dụng, APM hoặc hạ tầng |
-| Cookie quyền hạn chế sau trao đổi | Giảm việc tiếp tục mang token gốc trong URL | Cần quản lý cookie, CSRF, phạm vi quyền và thời hạn |
+| Query string | Received by the server in the request URL | Access logs, proxies, history, referrer according to policy |
+| Path | Also received by the server in the URL | Does not automatically avoid logs or history just by removing the question mark |
+| Fragment | Not sent in the initial HTTP request | Needs browser-side logic if sending to the server; scripts can still read it |
+| POST body | Suitable for submitting the token after the landing page | Can still be logged by the application, APM, or infrastructure |
+| Restricted-privilege cookie after exchange | Reduces continued exposure of the original token in the URL | Requires cookie management, CSRF protection, privilege scoping, and expiration |
 
-Không có lựa chọn nào tự xóa toàn bộ rủi ro.
+No option automatically eliminates all risks.
 
-Query string có thể là lựa chọn thực dụng cho một liên kết email, nếu hệ thống kiểm soát các đường rò tương ứng. Path không phải cách “giấu token khỏi server log”.
+A query string can be a practical choice for an email link if the system controls the corresponding leak paths. A path is not a way to "hide the token from server logs".
 
-Fragment có thể giảm việc token xuất hiện trong request URL ban đầu, nhưng nó đưa thêm trách nhiệm vào frontend. Mã bên thứ ba, mã độc cùng origin hoặc công cụ phân tích đọc toàn bộ location có thể vẫn thấy token. Không nên chọn fragment rồi tuyên bố token không thể rò.
+A fragment can reduce the token's appearance in the initial request URL, but it shifts more responsibility onto the frontend. Third-party code, same-origin malicious code, or analytics tools reading the full location can still see the token. Do not choose a fragment and claim the token cannot leak.
 
-POST giúp tách bước thay đổi trạng thái khỏi việc điều hướng đọc trang. Nó không phải một cơ chế mã hóa và không bảo đảm body bị ẩn khỏi mọi hệ thống ghi log.
+POST helps separate state-changing steps from page-reading navigation. It is not an encryption mechanism and does not guarantee the body is hidden from all logging systems.
 
-Lựa chọn vị trí phải đi cùng hợp đồng parsing duy nhất. Không để một lớp đọc token từ query, lớp khác đọc từ path, còn một endpoint dự phòng nhận digest thay cho token gốc.
+The placement choice must go along with a single parsing contract. Do not let one layer read the token from the query, another layer read it from the path, and a fallback endpoint accept a digest instead of the original token.
 
-## 6. Token phải được ràng buộc với dữ liệu máy chủ
+## 6. Tokens must be bound to server-side data
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ~~~yaml
 token_id: recovery_tok_12
@@ -139,100 +139,100 @@ account_id: account_28
 flow_id: recovery_flow_6
 purpose: PASSWORD_RESET
 verifier_scheme: SHA256_RANDOM_SECRET_V1
-verifier: "<gia-tri-kiem-chung-khong-phai-token-goc>"
+verifier: "<verification-value-not-the-raw-token>"
 state: ACTIVE
 generation: 2
 expires_at: "2026-11-23T05:10:00Z"
 ~~~
 
-Máy chủ kiểm chứng phần bí mật đã nhận theo scheme được phép. Sau đó, nó kiểm tra phạm vi và trạng thái hiện hành trước khi chấp nhận.
+The server verifies the received secret part according to an allowed scheme. Then, it checks the scope and current state before accepting.
 
-Các thuộc tính cần có:
+Required properties:
 
-- Bí mật được sinh bằng nguồn ngẫu nhiên mật mã, không suy từ email hoặc thời gian.
-- Phần bí mật có đủ không gian để chống đoán theo yêu cầu của tuyến.
-- Bản ghi xác minh không cần giữ token nguyên văn.
-- Token có thời hạn và mục đích cụ thể.
-- Token đã tiêu thụ, thu hồi hoặc bị thay thế không được tiếp tục cấp quyền.
-- Thao tác tiêu thụ phối hợp với việc tạo quyền hoặc hành động được bảo vệ.
+- The secret is generated by a cryptographic random source, not derived from email or time.
+- The secret part has a sufficiently large keyspace to resist guessing per flow requirements.
+- The verification record does not need to store the raw token.
+- The token has an expiration time and a specific purpose.
+- A consumed, revoked, or superseded token must no longer grant privilege.
+- The consumption operation coordinates with creating the grant or protected action.
 
-Một token có chữ ký cũng cần kiểm chứng đúng giao thức và các claim phù hợp. Chữ ký hợp lệ không tự chứng minh token chưa được dùng hoặc chưa bị thay thế.
+A signed token must also be verified for the correct protocol and appropriate claims. A valid signature does not by itself prove that the token has not been used or superseded.
 
-Nếu hệ thống yêu cầu ràng buộc trình duyệt hay ngữ cảnh khác, liên kết phải được dùng cùng điều kiện đó. Không có cookie tương ứng không phải lý do để một endpoint dự phòng bỏ điều kiện ràng buộc.
+If the system requires browser or other context binding, the link must be used with that same condition. Missing the corresponding cookie is not a reason for a fallback endpoint to bypass the binding condition.
 
-## 7. Tách mở liên kết khỏi tiêu thụ token
+## 7. Separate opening the link from consuming the token
 
-Một liên kết email có thể được mở bởi:
+An email link may be opened by:
 
-- Người dùng.
-- Bộ quét an toàn thư.
-- Trình xem trước.
-- Công cụ tự động phân tích liên kết.
-- Người được chuyển tiếp email.
+- The user.
+- An email security scanner.
+- A preview renderer.
+- Automated link analysis tools.
+- Someone the email was forwarded to.
 
-Vì vậy, không nên gắn hành động thay đổi mật khẩu, bỏ MFA hoặc cấp session có quyền vào một GET đơn thuần.
+Therefore, do not attach password change, MFA removal, or privileged session issuance to a plain GET request.
 
-RFC 9110 định nghĩa các phương thức safe với ngữ nghĩa về cơ bản là đọc, và GET thuộc nhóm này. Việc áp dụng ở đây là giữ hành động khôi phục có tác dụng an ninh ngoài lần mở trang đọc thông thường. [RFC 9110 — Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
+RFC 9110 defines safe methods as having essentially read-only semantics, and GET belongs to this group. Applying that here keeps security-sensitive recovery actions outside normal page-reading requests. [RFC 9110 — Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~text
 GET /recovery/continue?v=1&token=...
-    → Hiển thị trang xác nhận tối giản.
-    → Không tiêu thụ token hoặc cấp quyền khôi phục.
+    → Render a minimal confirmation page.
+    → Do not consume the token or grant recovery privilege.
 
 POST /recovery/redeem
-    → Người dùng thực hiện thao tác rõ ràng.
-    → Kiểm tra token, ngữ cảnh, CSRF và chính sách.
-    → Tiêu thụ nguyên tử và tạo quyền hạn chế G.
+    → User performs an explicit action.
+    → Check token, context, CSRF, and policy.
+    → Atomically consume and create restricted grant G.
 
-303 tới /recovery/reset
-    → URL không tiếp tục mang token gốc.
-    → G được chuyển bằng cơ chế session phù hợp.
+303 to /recovery/reset
+    → URL no longer carries the raw token.
+    → G is carried by an appropriate session mechanism.
 
 POST /recovery/reset
-    → Kiểm tra G, CSRF và phạm vi hành động.
-    → Thực hiện thay đổi được duyệt và kết thúc quyền tương ứng.
+    → Check G, CSRF, and action scope.
+    → Perform the approved change and terminate the corresponding privilege.
 ~~~
 
-Một POST tự động chạy ngay khi trang vừa tải có thể vẫn bị môi trường quét có thực thi script kích hoạt. Đổi tên phương thức không thay thế việc thiết kế hành vi và điều kiện chuyển trạng thái.
+An automatic POST that runs immediately when the page loads can still be triggered by scanning environments that execute scripts. Renaming the method does not replace designing the behavior and state-transition conditions.
 
-Trang xác nhận cũng không phải bằng chứng xác minh danh tính mới. Một nút “Tiếp tục” giúp thể hiện ý định thao tác; nó không biến người có liên kết bị đánh cắp thành chủ tài khoản hợp lệ.
+A confirmation page is also not new identity verification evidence. A "Continue" button helps express intent for the action; it does not turn someone with a stolen link into the legitimate account owner.
 
-Mỗi quyền G chỉ nên cho phép bước đã được duyệt. Với tuyến đặt lại mật khẩu, G không tự có quyền đăng ký passkey hoặc vô hiệu hóa MFA.
+Each grant G should only permit the approved step. For a password reset flow, G does not automatically carry permission to register a passkey or disable MFA.
 
-## 8. Giảm rò qua referrer, cache và nội dung trang
+## 8. Reduce leakage via referrer, cache, and page content
 
-Một trang chứa token trong URL không nên tải tùy ý mã theo dõi, công cụ ghi phiên hoặc tài nguyên bên thứ ba.
+A page containing a token in the URL should not arbitrarily load tracking scripts, session recording tools, or third-party resources.
 
-Ví dụ chính sách phản hồi:
+Example response policy:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-`Referrer-Policy: no-referrer` yêu cầu bỏ thông tin Referer trong các request liên quan theo chính sách đó. Tài liệu MDN mô tả ý nghĩa của directive này. [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy)
+`Referrer-Policy: no-referrer` instructs omitting `Referer` information in related requests under that policy. MDN documentation describes the meaning of this directive. [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy)
 
-Không phải mọi request cross-origin ở mọi cấu hình đều gửi nguyên path và query. Nội dung referrer phụ thuộc chính sách và ngữ cảnh. Tuy nhiên, tự cấu hình một chính sách phù hợp giúp tuyến khôi phục không phải dựa vào giả định mơ hồ về mặc định của môi trường.
+Not every cross-origin request in every configuration sends the full path and query. Referrer content depends on policy and context. However, explicitly configuring an appropriate policy keeps the recovery flow from relying on vague assumptions about environment defaults.
 
-`no-store` hướng đến việc không lưu phản hồi trong HTTP cache. Nó không tự xóa:
+`no-store` aims to prevent storing the response in HTTP caches. It does not automatically remove:
 
-- URL đã có trong email hoặc lịch sử trình duyệt.
-- Log ở CDN, reverse proxy hoặc load balancer.
-- Trace ứng dụng.
-- Ảnh chụp màn hình.
-- Bản sao ở nhà cung cấp chuyển phát.
+- URLs already in email or browser history.
+- Logs at CDNs, reverse proxies, or load balancers.
+- Application traces.
+- Screenshots.
+- Copies at delivery providers.
 
-Trang đích cần tối giản dữ liệu. Trước khi xác minh, không nhất thiết hiển thị tên đầy đủ, danh sách yếu tố MFA hoặc các thông tin tài khoản chỉ vì query có một token trông hợp lệ.
+The landing page should minimize data. Before verification, there is no need to display the full name, list of MFA factors, or account details merely because the query has a seemingly valid token.
 
-Nếu đặt token vào form để nộp POST, phải encode đúng ngữ cảnh HTML và không đưa nó vào mã thực thi. Cơ chế bảo vệ XSS và CSRF vẫn cần được áp dụng theo thiết kế của ứng dụng.
+If placing the token into a form for POST submission, it must be encoded properly for the HTML context and not placed into executable code. XSS and CSRF protections still need to be applied according to the application's design.
 
-## 9. Redirect và tracking có thể làm token đi sai nơi
+## 9. Redirects and tracking can send tokens to the wrong place
 
-### Tránh đích chuyển tiếp tùy ý
+### Avoid arbitrary forwarding targets
 
-Một URL dạng:
+A URL like:
 
 ~~~text
 https://accounts.example.com/recovery/continue
@@ -240,33 +240,33 @@ https://accounts.example.com/recovery/continue
     &next=https://attacker.example/collect
 ~~~
 
-có thể tạo nguy cơ chuyển hướng không được phép. Nếu logic còn chuyển tiếp token hoặc grant đến `next`, quyền khôi phục cũng có thể bị mang đi.
+can create a risk of unauthorized redirection. If logic also forwards the token or grant to `next`, recovery privilege can also be carried away.
 
-Một phương án dễ kiểm soát hơn là dùng một khóa route nội bộ:
+A more controllable approach is to use an internal route key:
 
 ~~~text
 continuation = PASSWORD_RESET_FORM
 ~~~
 
-Máy chủ ánh xạ khóa đó sang route cố định đã cho phép. Không cần cho caller chọn URL bất kỳ.
+The server maps that key to an approved fixed route. There is no need to let the caller choose an arbitrary URL.
 
-Nếu phải nhận return URL, dùng bộ phân tích URL hoặc helper phù hợp, kiểm tra thành phần và quyền sử dụng. Không chỉ kiểm tra chuỗi bắt đầu bằng dấu /, vì giá trị dạng `//attacker.example/path` có thể được diễn giải là đích ngoài.
+If a return URL must be accepted, use a proper URL parser or helper, and validate components and usage permissions. Do not just check that the string starts with `/`, because a value like `//attacker.example/path` can be interpreted as an external destination.
 
-OWASP khuyến nghị hạn chế và xác thực đích redirect thay vì tin đầu vào chưa được kiểm chứng. [OWASP — Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html)
+OWASP recommends restricting and validating redirect destinations rather than trusting unverified input. [OWASP — Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html)
 
-### Theo dõi click và rút gọn liên kết
+### Click tracking and link shortening
 
-Một dịch vụ trung gian có thể bọc URL thành liên kết theo dõi. Nếu URL đích chứa T, hệ thống trung gian có thể giữ bản sao của T trong cấu hình, log hoặc báo cáo.
+An intermediary service may wrap URLs into tracking links. If the destination URL contains T, the intermediary system may keep a copy of T in configuration, logs, or reports.
 
-Với tuyến khôi phục, cần quyết định rõ việc có cho phép tracking và rút gọn hay không. Không tự dùng cùng cấu hình marketing cho email mang token bảo mật.
+For recovery flows, explicitly decide whether tracking and shortening are allowed. Do not reuse the same marketing configuration for emails carrying security tokens.
 
-Ngay cả khi tắt tracking của nhà cung cấp gửi, hệ thống bảo vệ thư ở phía người nhận vẫn có thể xử lý liên kết. Thiết kế không được mặc định chỉ trình duyệt người dùng có thể nhìn hoặc mở URL.
+Even when sender-side tracking is disabled, recipient-side mail protection systems may still process links. The design must not assume only the user's browser can see or open the URL.
 
-Không đặt một liên kết chứa token thật vào công cụ kiểm tra URL công khai để chẩn đoán một sự cố. Việc dán vào đó là cung cấp bí mật cho một bên khác.
+Do not paste a link containing a real token into a public URL checker tool to diagnose an incident. Pasting it there gives the secret to another party.
 
-## 10. Dựng liên kết theo một hợp đồng hẹp
+## 10. Construct links under a narrow contract
 
-Mã giả dưới đây minh họa bước phát hành, không phải một triển khai dịch vụ hoàn chỉnh:
+The pseudocode below illustrates the issuance step, not a complete service implementation:
 
 ~~~text
 createRecoveryLink(serverContext, recoveryRequest):
@@ -298,22 +298,22 @@ createRecoveryLink(serverContext, recoveryRequest):
     return genericRequestAcceptedResponse()
 ~~~
 
-Những điều cần giữ rõ:
+Points to keep clear:
 
-- Endpoint được lấy từ cấu hình đã quản lý, không ghép từ một base URL do client gửi.
-- Dữ liệu động được encode theo đúng vị trí trong URL.
-- Không gửi token như đã được cấp nếu giao dịch lưu trạng thái thất bại.
-- Kênh nhận được lấy từ quyết định được cho phép, không tùy ý đổi theo request.
-- Nếu giữ token phục vụ gửi lại, bản lưu chuyển phát cần bảo vệ riêng và thời gian lưu phù hợp.
-- Phản hồi công khai không cần trả token cho người chỉ mới khai địa chỉ email.
+- The endpoint is taken from managed configuration, not assembled from a client-supplied base URL.
+- Dynamic data is encoded appropriately for its URL position.
+- Do not dispatch the token as issued if the state-persistence transaction fails.
+- The delivery channel is taken from an approved decision, not arbitrarily changed per request.
+- If retaining the token for resending, the delivery store needs separate protection and an appropriate retention period.
+- Public responses do not need to return the token to someone who merely entered an email address.
 
-Ở bước nhận liên kết, parser cần giới hạn độ dài, bảng ký tự, số trường và phiên bản. Nếu có hai tham số token trùng tên, không nên để proxy, framework và logic nghiệp vụ chọn những giá trị khác nhau. Hợp đồng nhận cần xử lý trường hợp nhập nhằng một cách nhất quán.
+At the link-receiving step, the parser needs to limit length, character set, number of fields, and version. If there are two duplicate-named token parameters, proxies, frameworks, and business logic must not pick different values. The receiving contract must handle ambiguous cases consistently.
 
-Không giải mã URL nhiều lần ở các tầng khác nhau mà không có quy tắc. Không “sửa hộ” token bằng cách đổi hoa/thường hoặc bỏ ký tự dư để cố làm nó khớp.
+Do not URL-decode multiple times across different layers without rules. Do not "auto-fix" a token by changing case or stripping extra characters to try to make it match.
 
-## 11. Điểm chốt quyền cần kiểm tra lại trạng thái
+## 11. Privilege checkpoints must re-verify state
 
-Một quy trình nhận token minh họa:
+An illustrative token redemption process:
 
 ~~~text
 redeemRecoveryLink(request):
@@ -341,55 +341,55 @@ redeemRecoveryLink(request):
     return grantUsingApprovedSessionMechanism()
 ~~~
 
-Đường dẫn trong URL không tự xác định quyền. Token được cấp cho bước xác minh email không được dùng để gọi route gỡ MFA chỉ vì người gọi thay path.
+The path in the URL does not itself determine privilege. A token issued for an email verification step must not be usable to call an MFA removal route merely because the caller changed the path.
 
-Khi hai node cùng nhận một liên kết, việc tiêu thụ và tạo quyền cần giữ nhất quán để chỉ kết quả được phép thành công. Chữ ký hoặc digest khớp không ngăn được dùng lại nếu trạng thái chưa được chốt nguyên tử.
+When two nodes receive a link simultaneously, consumption and grant creation must remain consistent so that only the permitted outcome succeeds. A matching signature or digest does not prevent reuse if state has not been locked atomically.
 
-Nếu kho dữ liệu có thẩm quyền không khả dụng, không dùng một bản cache ACTIVE cũ để cấp quyền. Nếu client mất phản hồi sau commit, cơ chế retry phải tránh tạo thêm grant từ cùng token.
+If the authoritative data store is unavailable, do not use a stale ACTIVE cache entry to grant privilege. If the client loses the response after commit, retry handling must avoid creating an additional grant from the same token.
 
-Liên kết đã dùng hoặc hết hạn có thể dẫn đến thông báo tiếp tục phù hợp. Không hiển thị chi tiết nội bộ như verifier, số byte khớp hoặc toàn bộ trạng thái tài khoản cho người chưa được xác minh.
+A used or expired link can lead to an appropriate continuation notice. Do not expose internal details such as the verifier, number of matching bytes, or full account state to an unverified caller.
 
-## 12. Cấp lại, bàn giao cho ứng dụng và session sau khôi phục
+## 12. Reissuance, app handoff, and post-recovery sessions
 
-### Cấp liên kết mới
+### Issuing a new link
 
-Cần định nghĩa việc “gửi lại” là gửi lại cùng tác vụ hay cấp token mới. Nếu token mới thay token cũ, máy chủ cần chốt quan hệ hiệu lực nhất quán.
+Define whether "resend" means resending the same task or issuing a new token. If a new token replaces an old token, the server must enforce a consistent validity relationship.
 
-Không cho một yêu cầu công khai liên tục vô hiệu hóa mọi liên kết đang dùng mà thiếu kiểm soát lạm dụng. Điều đó có thể bị dùng để cản chủ tài khoản hoàn thành khôi phục.
+Do not allow an unauthenticated public request to continuously invalidate all active links without abuse controls. That could be used to block the account owner from completing recovery.
 
-Email cũ đến muộn không làm token cũ sống lại. Thứ tự chuyển phát không phải nguồn chuẩn của token hiện hành.
+An old email arriving late must not revive an old token. Delivery order is not the source of truth for the currently valid token.
 
-### Bàn giao cho ứng dụng
+### App handoff
 
-Nếu tuyến cần mở ứng dụng di động, cần thiết kế riêng việc xác định ứng dụng nhận và trao đổi quyền. Không cho client tùy ý đổi scheme từ HTTPS sang một giá trị tự khai rồi chuyển raw token theo.
+If the flow needs to open a mobile app, design app identification and privilege exchange separately. Do not let the client arbitrarily change the scheme from HTTPS to a self-declared value and pass the raw token along.
 
-Một mã bàn giao hạn chế, có thời hạn và dùng một lần có thể là một thành phần của thiết kế, nhưng nó cũng cần được ràng buộc với đúng đích và hành động. Không coi thêm một redirect là đủ để bảo vệ bàn giao.
+A restricted, short-lived, single-use handoff code can be part of the design, but it also needs to be bound to the right destination and action. Do not assume adding another redirect is enough to protect the handoff.
 
-### Session và mức xác minh
+### Sessions and verification level
 
-Hoàn thành bước từ liên kết có thể tạo session khôi phục hạn chế. Session này cần định danh và thời hạn phù hợp, bảo vệ cookie và kiểm tra quyền tại hành động nhạy cảm.
+Completing a step from a link can create a restricted recovery session. This session needs an appropriate identifier and lifetime, cookie protections, and privilege checks at sensitive actions.
 
-Khôi phục mật khẩu không tự cho phép tự động đăng nhập đầy đủ hoặc thay mọi yếu tố xác thực. Luồng mất MFA, passkey hoặc thiết bị xác thực có thể cần thêm bằng chứng và quyết định rủi ro riêng.
+Password recovery does not automatically permit full login or replacing all authentication factors. Lost MFA, passkey, or authenticator device flows may require additional evidence and separate risk decisions.
 
-Sau khi hành động cuối hoàn tất, xử lý grant, token liên quan và các session hiện có theo chính sách của tuyến. Không chỉ xóa token khỏi thanh địa chỉ rồi coi vòng đời quyền đã kết thúc.
+After the final action completes, handle the grant, related tokens, and existing sessions according to the flow's policy. Do not merely remove the token from the address bar and consider the privilege lifecycle finished.
 
-## 13. Những tình huống cần có kết quả rõ ràng
+## 13. Scenarios requiring clear outcomes
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 | --- | --- |
-| Request đưa Host khác vào bước yêu cầu khôi phục | Không dùng trực tiếp giá trị đó để phát hành URL |
-| URL dùng HTTPS nhưng host ngoài danh sách | Không coi là URL khôi phục hợp lệ của dịch vụ |
-| Token nằm trong path | Vẫn kiểm soát log, lịch sử và các đường rò |
-| Token nằm trong fragment | Không mặc định frontend hoặc script không thể thấy |
-| Bộ quét mở GET | Không tự tiêu thụ token hoặc tạo quyền |
-| POST tự động khi trang vừa tải | Không coi tên phương thức là đủ chứng minh ý định |
-| Tham số next trỏ ra ngoài | Từ chối hoặc ánh xạ sang đích đã cho phép |
-| URL có nhiều tham số token | Xử lý theo hợp đồng không nhập nhằng |
-| Token đúng nhưng đã bị thay | Không cấp quyền dù thời hạn cũ chưa hết |
-| Token đúng nhưng purpose khác | Không cho đổi hành động bằng cách sửa route |
-| Hai yêu cầu cùng nộp token | Chỉ chốt kết quả theo quy tắc dùng một lần |
-| URL sạch sau redirect | Giảm truyền token tiếp; không xóa các bản sao đã có |
-| Tracking giữ bản sao URL | Xem đó là một đường truy cập dữ liệu bí mật |
-| Liên kết email dùng trong luồng mất MFA | Chỉ có mức bằng chứng mà tuyến email được phép cung cấp |
+| Request supplies a different Host during the recovery request step | Do not use that value directly to issue the URL |
+| URL uses HTTPS but an off-list host | Do not treat it as a valid recovery URL of the service |
+| Token is in the path | Still control logs, history, and leak paths |
+| Token is in the fragment | Do not assume frontend or scripts cannot see it |
+| Scanner opens GET | Do not automatically consume the token or create a grant |
+| Automatic POST on page load | Do not treat the method name as sufficient proof of intent |
+| `next` parameter points externally | Reject or map to an approved destination |
+| URL has multiple token parameters | Handle according to an unambiguous contract |
+| Valid token that has been superseded | Do not grant privilege even if the old expiration has not elapsed |
+| Valid token with a different purpose | Do not allow changing the action by editing the route |
+| Two requests submit the token concurrently | Finalize outcome strictly under single-use rules |
+| Clean URL after redirect | Reduces onward token transmission; does not erase existing copies |
+| Tracking keeps a copy of the URL | Treat it as a secret access path |
+| Email link used in a lost-MFA flow | Only holds the level of evidence the email channel is permitted to provide |
 
-Một thiết kế liên kết an toàn cần giữ đúng cả đích đến lẫn ý nghĩa quyền: origin được kiểm soát, token được bảo vệ trên đường đi, parsing rõ ràng và trạng thái được chốt ở máy chủ. Những thuộc tính đó phải còn đúng khi liên kết được mở tự động, chuyển tiếp, gửi lại hoặc dùng đồng thời.
+A secure link design must preserve both destination and privilege semantics: controlled origin, protected token in transit, clear parsing, and server-side state finalization. Those properties must still hold when links are opened automatically, forwarded, resent, or used concurrently.

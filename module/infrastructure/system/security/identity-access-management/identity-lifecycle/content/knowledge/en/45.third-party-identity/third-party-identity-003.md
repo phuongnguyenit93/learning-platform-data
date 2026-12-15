@@ -1,113 +1,113 @@
-# Vendor identity: quản lý danh tính nhà cung cấp trong vòng đời IAM
+# Vendor Identity: Managing Supplier Identities in the IAM Lifecycle
 
-## 1. Vendor identity là gì?
+## 1. What is vendor identity?
 
-Trong **Identity and Access Management (IAM)**, **vendor identity** là tập hợp danh tính, thuộc tính tin cậy, quan hệ hợp đồng và quyền truy cập dùng để xác định **nhà cung cấp (vendor/supplier)** cùng những con người và hệ thống đại diện cho họ khi làm việc với tài nguyên của một tổ chức.
+In **Identity and Access Management (IAM)**, **vendor identity** is the set of identities, trust attributes, contractual relationships, and access rights used to identify a **vendor/supplier** along with the humans and systems representing them when working with an organization's resources.
 
-Nhà cung cấp có thể phát triển phần mềm, triển khai sản phẩm, bảo trì hạ tầng, vận hành dịch vụ thuê ngoài, cung ứng thiết bị, quản lý chuỗi cung ứng hoặc xử lý dữ liệu theo hợp đồng. Để hoàn thành công việc, vendor có thể cần truy cập cổng mua hàng, kho mã nguồn, hệ thống ticket, môi trường staging/production, dashboard hoặc API. Các quyền đó cần được quản lý xuyên suốt **Joiner–Mover–Leaver**, từ xác minh danh tính, tạo tài khoản và cấp quyền đến rà soát, thay đổi và thu hồi.
+A vendor may develop software, deploy products, maintain infrastructure, operate outsourced services, supply equipment, manage supply chains, or process data under contract. To get work done, a vendor may need access to procurement portals, source code repositories, ticketing systems, staging/production environments, dashboards, or APIs. Those permissions must be managed across **Joiner–Mover–Leaver**, from identity verification, account creation, and provisioning to reviews, updates, and revocation.
 
-Một quan hệ vendor thường chứa ba lớp danh tính:
+A vendor relationship typically involves three identity layers:
 
-1. **Tổ chức cung ứng:** doanh nghiệp hoặc pháp nhân, hợp đồng, loại dịch vụ, trạng thái hợp tác và người chịu trách nhiệm nội bộ.
-2. **Con người:** kỹ sư hỗ trợ, chuyên viên tư vấn, nhân viên triển khai, kiểm toán viên thuê ngoài, nhân sự nhà thầu phụ.
-3. **Workload/tích hợp:** OAuth client, service account, workload identity, chứng thư số, tác vụ đồng bộ dữ liệu và pipeline CI/CD do vendor sử dụng.
+1. **Supplying organization:** business or legal entity, contract, service type, collaboration status, and internal accountable person.
+2. **Humans:** support engineers, consultants, implementation staff, outsourced auditors, subcontractor personnel.
+3. **Workloads/integrations:** OAuth clients, service accounts, workload identities, digital certificates, data-sync jobs, and CI/CD pipelines used by the vendor.
 
-**Ví dụ xuyên suốt:** Công ty A thuê B bảo trì hệ thống đơn hàng. B có hai kỹ sư được xem log trong staging, một kỹ sư trực sự cố có thể xin quyền production theo ticket và một API client gửi kết quả chẩn đoán cho A. Cả danh tính con người lẫn client đều phải gắn với hợp đồng và bị thu hồi khi không còn nhu cầu.
+**End-to-end example:** Company A hires B to maintain its order system. B has two engineers allowed to view logs in staging, one on-call engineer who can request production access per ticket, and one API client sending diagnostic results to A. Both human identities and the client must be tied to the contract and revoked when no longer needed.
 
-### Vendor, partner và external user khác nhau thế nào?
+### How do vendor, partner, and external user differ?
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 |---|---|---|
-| External user | Một cá nhân bên ngoài cần truy cập hệ thống | Kỹ sư B đăng nhập cổng hỗ trợ A |
-| Partner identity | Quan hệ tin cậy với tổ chức hợp tác, có thể cùng kinh doanh hoặc tích hợp | Đại lý B cùng phân phối sản phẩm A |
-| **Vendor identity** | Quan hệ cung ứng dịch vụ/sản phẩm, quyền phát sinh từ hợp đồng và phạm vi công việc | B được A thuê bảo trì máy chủ |
-| Workload identity | Danh tính tiến trình/ứng dụng, có thể do vendor hoặc nội bộ vận hành | Client B gọi API A |
+| External user | An external individual needing system access | B's engineer logging into A's support portal |
+| Partner identity | Trust relationship with a collaborating organization, possibly co-business or integrated | Reseller B distributing A's products |
+| **Vendor identity** | Service/product supply relationship; permissions derive from contract and scope of work | B hired by A to maintain servers |
+| Workload identity | Process/application identity, operated either by a vendor or internally | Client B calling A's API |
 
-Các khái niệm giao nhau nhưng không đồng nhất. Một nhân viên vendor là external user; một vendor có thể đồng thời là partner. Điểm nhấn của vendor identity là **quản lý rủi ro truy cập trong quan hệ cung ứng**, kể cả đặc quyền hỗ trợ kỹ thuật, nhà thầu phụ và credential máy.
+These concepts overlap but are not identical. A vendor employee is an external user; a vendor can simultaneously be a partner. The emphasis of vendor identity is **managing access risk in supply relationships**, including technical support privileges, subcontractors, and machine credentials.
 
-## 2. Vì sao vendor identity phức tạp?
+## 2. Why is vendor identity complex?
 
-Với nhân sự nội bộ, hệ thống HR thường phát sự kiện tuyển dụng, chuyển vị trí và nghỉ việc. Với vendor, tổ chức A không luôn biết khi nhân viên B chuyển dự án, rời công ty hoặc mất quyền đại diện. Tín hiệu có thể đến từ mua sắm, pháp chế, hệ thống hợp đồng, sponsor, IdP của B hoặc email từ đầu mối vendor.
+For internal staff, HR systems typically emit hire, transfer, and termination events. For vendors, organization A does not always know when B's employee switches projects, leaves the company, or loses representative authority. Signals may come from procurement, legal, contract systems, sponsors, B's IdP, or email from a vendor contact.
 
-Những rủi ro phổ biến:
+Common risks:
 
-- **Thiếu nguồn Leaver kịp thời:** tài khoản vendor có thể còn hoạt động sau khi người dùng rời dự án.
-- **Quyền kỹ thuật nhạy cảm:** nhân viên hỗ trợ đôi khi cần truy cập production, log có dữ liệu khách hàng hoặc công cụ triển khai.
-- **Truy cập không thường xuyên:** tài khoản chỉ dùng khi sự cố xảy ra, dễ bị bỏ quên nhiều tháng.
-- **Nhiều lớp nhà thầu:** B có thể thuê C thực hiện một phần công việc, nhưng C không mặc nhiên có quyền vào tài nguyên A.
-- **Tích hợp máy chạy lâu dài:** API token, certificate và service account thường không nằm trong quy trình nhân sự.
-- **Quyền phân tán:** một người có thể có group trên IdP, role trong SaaS, quyền kho mã và ACL trực tiếp ở ứng dụng.
-- **Phạm vi hợp đồng thay đổi:** vendor còn active nhưng một dự án hoặc môi trường đã hết quyền.
+- **Lack of timely Leaver signals:** vendor accounts can remain active after a user leaves a project.
+- **Sensitive technical privileges:** support staff sometimes need access to production, logs containing customer data, or deployment tools.
+- **Infrequent access:** accounts used only during incidents are easily forgotten for months.
+- **Multiple tiers of contractors:** B may subcontract C for part of the work, yet C does not implicitly gain access to A's resources.
+- **Long-lived machine integrations:** API tokens, certificates, and service accounts typically sit outside HR workflows.
+- **Fragmented permissions:** one person may hold groups in the IdP, roles in SaaS, repo rights, and direct ACLs in applications.
+- **Contract scope changes:** the vendor remains active while one project or environment loses eligibility.
 
-**Mục tiêu IAM:** mọi quyền phải có lý do, owner, phạm vi, thời hạn và bằng chứng; khi mục đích chấm dứt, quyền phải được thu hồi và kiểm chứng trên hệ thống đích.
+**IAM goal:** every permission must have a justification, owner, scope, expiry, and evidence; when the purpose ends, permissions must be revoked and verified on target systems.
 
-## 3. Mô hình dữ liệu cho vendor identity
+## 3. Data model for vendor identity
 
-### 3.1. Bản ghi cấp tổ chức
+### 3.1. Organization-level record
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| vendor_id | Khóa nội bộ ổn định | VEN-2084 |
-| legal_entity_ref | Pháp nhân đã được xác minh | Hồ sơ doanh nghiệp B |
-| relationship_id / contract_ref | Quan hệ hợp đồng tạo ra quyền | SUP-2026-093 |
-| vendor_status | requested, active, suspended, offboarded... | active |
-| sponsor / vendor owner | Người phía A chịu trách nhiệm | Trưởng nhóm vận hành |
-| verified_vendor_contact | Đầu mối B được xác minh | Quản trị viên kỹ thuật B |
-| resource_scope | Ứng dụng, dự án, môi trường, dữ liệu | staging / project-F1 |
-| valid_from / expires_at | Khoảng thời gian quan hệ | Hết hạn 31/12/2026 |
-| trust_profile | IdP, issuer, certificate hoặc client đã duyệt | OIDC issuer B |
-| review_date | Ngày rà soát tiếp theo | Theo mức rủi ro |
+| `vendor_id` | Stable internal key | VEN-2084 |
+| `legal_entity_ref` | Verified legal entity | Corporate profile B |
+| `relationship_id` / `contract_ref` | Contractual relationship generating access | SUP-2026-093 |
+| `vendor_status` | `requested`, `active`, `suspended`, `offboarded`... | active |
+| `sponsor` / `vendor owner` | Accountable person at A | Operations team lead |
+| `verified_vendor_contact` | Verified contact at B | Technical administrator B |
+| `resource_scope` | Applications, projects, environments, data | staging / project-F1 |
+| `valid_from` / `expires_at` | Relationship timeframe | Expires 2026-12-31 |
+| `trust_profile` | Approved IdP, issuer, certificate, or client | OIDC issuer B |
+| `review_date` | Next review date | Risk-based |
 
-**Vendor ID, tenant ID và IdP issuer là ba thực thể khác nhau.** Một vendor có thể có nhiều hợp đồng, nhiều tenant hoặc nhiều IdP; một IdP cũng có thể được nhiều tổ chức dùng chung. Cần quản lý ánh xạ tường minh, không suy danh tính tổ chức chỉ từ tên hiển thị hoặc đuôi email.
+**Vendor ID, tenant ID, and IdP issuer are three distinct entities.** A vendor may have multiple contracts, tenants, or IdPs; one IdP may also be shared by multiple organizations. Explicit mappings must be managed rather than inferring organizational identity solely from display names or email suffixes.
 
-### 3.2. Bản ghi principal
+### 3.2. Principal record
 
-Mỗi người hoặc workload cần có:
+Each human or workload requires:
 
-1. Principal ID nội bộ và loại danh tính (human/workload);
-2. Định danh ổn định và nguồn xác thực đã kiểm tra;
-3. Vendor ID, quan hệ/hợp đồng và membership tương ứng;
-4. Sponsor, owner ứng dụng và người phê duyệt;
-5. Role, entitlement, tenant/project/environment scope;
-6. Ngày hết hạn, trạng thái active/suspended/revoked và lịch review;
-7. Lịch sử tạo, cập nhật, truy cập và thu hồi.
+1. Internal Principal ID and identity type (human/workload);
+2. Stable identifier and verified authentication source;
+3. `Vendor ID`, corresponding relationship/contract, and membership;
+4. Sponsor, application owner, and approver;
+5. Roles, entitlements, tenant/project/environment scope;
+6. Expiration date, `active`/`suspended`/`revoked` status, and review schedule;
+7. History of creation, updates, access, and revocation.
 
-Với **OIDC**, khóa liên kết user thường nên dựa trên cặp **(issuer, subject)** sau khi xác minh token. Với **SAML**, cần định danh ổn định được thỏa thuận và liên kết với issuer tin cậy. Email có thể đổi hoặc được tái sử dụng nên không đủ để ghép tài khoản tự động. Với workload, định danh có thể là OAuth client gắn với authorization server, chứng thư đã xác thực hoặc subject của workload federation.
+With **OIDC**, user binding keys should generally rely on the **(issuer, subject)** pair after token verification. With **SAML**, an agreed stable identifier bound to a trusted issuer is needed. Email can change or be recycled and is insufficient for automatic account merging. For workloads, identifiers can be an OAuth client bound to an authorization server, a verified certificate, or a workload federation subject.
 
-### 3.3. Trách nhiệm các bên
+### 3.3. Responsibilities of involved parties
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Procurement / vendor manager | Xác minh quan hệ cung ứng, hợp đồng, thời hạn và đầu mối B |
-| Business sponsor A | Xác nhận nhu cầu, bảo trợ tài khoản, yêu cầu thu hồi khi hết việc |
-| Resource owner A | Phê duyệt quyền cụ thể trên ứng dụng và dữ liệu |
-| IAM / Security A | Cấu hình tin cậy, policy, provisioning, kiểm soát rủi ro và audit |
-| App owner A | Thực thi phân quyền và xác minh revoke tại hệ thống đích |
-| Vendor admin B | Xác minh nhân sự B, báo thay đổi và vận hành theo thỏa thuận |
-| Incident responder | Điều phối ngắt truy cập khi có nghi vấn hoặc sự cố |
+| Procurement / vendor manager | Verify supply relationship, contract, duration, and B's contact |
+| Business sponsor A | Confirm business need, sponsor account, request revocation when work ends |
+| Resource owner A | Approve specific permissions on applications and data |
+| IAM / Security A | Configure trust, policies, provisioning, risk controls, and auditing |
+| App owner A | Enforce authorization and verify revocation at target systems |
+| Vendor admin B | Verify B's staff, report changes, and operate per agreement |
+| Incident responder | Coordinate cutting off access when suspicion or an incident arises |
 
-Việc A ủy quyền cho B quản lý một số user không đồng nghĩa B được tự cấp quyền admin toàn cục. **Trần quyền và quyết định cho phép truy cập tài nguyên của A do A quản lý.**
+A delegating management of certain users to B does not mean B can grant itself global admin rights. **Permission ceilings and authorization decisions for A's resources are managed by A.**
 
-## 4. Kiến trúc tin cậy trong truy cập vendor
+## 4. Trust architecture in vendor access
 
-Mỗi yêu cầu truy cập cần trả lời ba câu hỏi độc lập:
+Every access request must answer three independent questions:
 
-1. **Quan hệ hợp lệ?** Vendor, hợp đồng và phạm vi dịch vụ còn hiệu lực?
-2. **Danh tính xác thực?** Con người hoặc workload chứng minh được danh tính qua nguồn được tin cậy?
-3. **Hành động được phép?** Role, scope và các điều kiện của tài nguyên yêu cầu có khớp?
+1. **Valid relationship?** Are the vendor, contract, and service scope still valid?
+2. **Verified identity?** Did the human or workload prove identity via a trusted source?
+3. **Permitted action?** Do the role, scope, and conditions of the requested resource match?
 
 ~~~mermaid
 flowchart LR
-    subgraph V["Nhà cung cấp B"]
-      U["Kỹ sư B"] --> IDP["IdP B"]
+    subgraph V["Vendor B"]
+      U["Engineer B"] --> IDP["IdP B"]
       C["Workload/API client B"]
     end
-    subgraph A["Tổ chức A"]
-      SSO["SSO / cổng vendor / ZTNA"]
+    subgraph A["Organization A"]
+      SSO["SSO / vendor portal / ZTNA"]
       API["API Gateway"]
       IAM["Vendor registry + IAM"]
       POL["RBAC / ABAC / PAM policy"]
-      RES["Ứng dụng, log, hạ tầng"]
+      RES["Applications, logs, infrastructure"]
       AUD["Audit + access review"]
       SSO --> POL
       API --> POL
@@ -116,159 +116,159 @@ flowchart LR
       IAM --> AUD
       RES --> AUD
     end
-    IDP -->|"OIDC hoặc SAML"| SSO
-    C -->|"OAuth/mTLS khi phù hợp"| API
-    OWN["Sponsor / Resource owner A"] -->|"Duyệt, review"| IAM
-    SCIM["Hệ thống provisioning"] -->|"SCIM nếu có"| IAM
+    IDP -->|"OIDC or SAML"| SSO
+    C -->|"OAuth/mTLS when appropriate"| API
+    OWN["Sponsor / Resource owner A"] -->|"Approve, review"| IAM
+    SCIM["Provisioning system"] -->|"SCIM if available"| IAM
 ~~~
 
-**IdP/SSO** phục vụ xác thực, **SCIM** có thể đồng bộ vòng đời bản ghi, **RBAC/ABAC** quyết định quyền, **PAM** kiểm soát đặc quyền, còn backend/resource server phải thực thi kết quả. Một token hợp lệ hoặc việc kết nối VPN thành công không tự tạo ra quyền vào mọi hệ thống.
+**IdP/SSO** handles authentication, **SCIM** can synchronize record lifecycles, **RBAC/ABAC** decides permissions, **PAM** controls privileges, and the backend/resource server must enforce the result. A valid token or successful VPN connection does not automatically grant access to every system.
 
-## 5. Joiner: tiếp nhận nhà cung cấp và cấp quyền
+## 5. Joiner: onboarding a vendor and provisioning access
 
-Joiner diễn ra ở **cấp quan hệ vendor** trước, sau đó tới **từng human/workload principal**. Trình tự này cho phép IAM liên kết quyền với hợp đồng và chủ động thu hồi khi hợp đồng thay đổi.
+Joiner happens at the **vendor relationship level** first, then for **each human/workload principal**. This sequence lets IAM tie permissions to contracts and proactively revoke them when contracts change.
 
-### 5.1. Xác minh doanh nghiệp, hợp đồng và người đại diện
+### 5.1. Verify enterprise, contract, and representatives
 
-Trước khi mở truy cập, cần làm rõ:
+Before opening access, clarify:
 
-- Vendor nào cung cấp dịch vụ, pháp nhân và đầu mối chính thức là ai?
-- Công việc nào cần thực hiện, dữ liệu/tài nguyên nào được hợp đồng cho phép?
-- Ai ở A là sponsor và resource owner?
-- Có nhà thầu phụ không, và có được A phê duyệt không?
-- Vendor sử dụng IdP, MFA, thiết bị và phương thức kết nối nào?
-- Ai thông báo khi nhân viên nghỉ việc, đổi vai trò hoặc có sự cố?
-- Truy cập có ngày bắt đầu và kết thúc rõ ràng không?
+- Which vendor provides the service, and who are the legal entity and official contacts?
+- Which work must be performed, and which data/resources are contractually permitted?
+- Who at A serves as sponsor and resource owner?
+- Are there subcontractors, and has A approved them?
+- Which IdP, MFA, devices, and connectivity methods does the vendor use?
+- Who notifies A when employees resign, change roles, or when incidents occur?
+- Does access have explicit start and end dates?
 
-Thẩm định rủi ro chuỗi cung ứng có thể bổ sung điều kiện an ninh và riêng tư. Tuy nhiên, **vendor đã qua thẩm định không có nghĩa mọi nhân viên của họ đều được cấp quyền**; mỗi principal vẫn phải có nhu cầu và phê duyệt hợp lệ.
+Supply chain risk assessments may add security and privacy requirements. However, **a vetted vendor does not mean all of its employees are granted access**; each principal still requires a valid need and approval.
 
-### 5.2. Yêu cầu cấp quyền có trách nhiệm
+### 5.2. Accountable access request
 
-| Trường yêu cầu | Nội dung |
+| Request field | Content |
 |---|---|
-| Requester / sponsor | Ai yêu cầu và bảo trợ |
-| Principal | Người hoặc workload cụ thể |
-| Business justification | Hợp đồng, ticket, dự án hoặc hạng mục công việc |
-| Resources | Ứng dụng, host, API, repository, môi trường |
-| Permissions | Đọc log, ghi trạng thái, triển khai, quản trị... |
-| Scope | Tenant, project, môi trường, loại dữ liệu |
-| Validity | Thời điểm bắt đầu và hết hạn |
-| Approval | Resource owner, phê duyệt bổ sung khi quyền nhạy cảm |
-| Security conditions | MFA, thiết bị, ZTNA, PAM, ghi phiên nếu cần |
+| Requester / sponsor | Who requests and sponsors |
+| Principal | Specific human or workload |
+| Business justification | Contract, ticket, project, or work item |
+| Resources | Applications, hosts, APIs, repositories, environments |
+| Permissions | Read logs, write status, deploy, administer... |
+| Scope | Tenant, project, environment, data type |
+| Validity | Start and expiration timestamps |
+| Approval | Resource owner; additional approvals for sensitive permissions |
+| Security conditions | MFA, device, ZTNA, PAM, session recording if required |
 
-Ví dụ: B được quyền đọc log staging để xử lý ticket F42 trong 14 ngày. Không có căn cứ để tự cấp quyền production admin vô thời hạn.
+Example: B gets permission to read staging logs to handle ticket F42 for 14 days. There is no basis to auto-grant indefinite production admin permissions.
 
-### 5.3. Khởi tạo danh tính và cấu hình xác thực
+### 5.3. Identity initialization and authentication setup
 
-Một số lựa chọn:
+Options include:
 
-- **Federation OIDC/SAML:** nhân viên B xác thực qua IdP B; A kiểm tra issuer và token/assertion, duy trì local membership và chính sách quyền của mình.
-- **Guest account tại A:** A quản lý tài khoản khách và invitation, áp dụng kiểm soát truy cập phù hợp.
-- **SCIM/pre-provisioning:** bản ghi người dùng/nhóm được tạo, cập nhật và vô hiệu hóa qua kênh đồng bộ có kiểm soát.
-- **Just-in-time (JIT) user provisioning:** tạo local user khi đăng nhập lần đầu, nhưng vẫn đòi hỏi sponsor, invitation hoặc điều kiện membership đã được duyệt.
-- **Workload onboarding:** tạo riêng client, certificate hoặc workload identity có owner, scope và ngày review.
+- **OIDC/SAML federation:** B's staff authenticate via IdP B; A checks issuer and token/assertion while maintaining local memberships and authorization policies.
+- **Guest account at A:** A manages guest accounts and invitations, applying appropriate access controls.
+- **SCIM/pre-provisioning:** user/group records are created, updated, and deactivated through a controlled sync channel.
+- **Just-in-time (JIT) user provisioning:** creates local users on first login, but still requires an approved sponsor, invitation, or membership condition.
+- **Workload onboarding:** creates dedicated clients, certificates, or workload identities with an owner, scope, and review date.
 
-**JIT tạo tài khoản** khác với **JIT elevation cấp đặc quyền trong thời gian ngắn**. Cần chọn và ghi rõ cơ chế nào đang được sử dụng.
+**JIT account creation** differs from **JIT elevation granting short-lived privileges**. Explicitly select and document which mechanism is used.
 
-### 5.4. Kiểm thử trước khi mở truy cập
+### 5.4. Testing before opening access
 
-1. User B đọc đúng log staging được duyệt nhưng không đọc được production.
-2. User khác từ cùng IdP B nhưng không có grant không tự nhận quyền.
-3. Role viewer không thể cập nhật dữ liệu hoặc cấp quyền cho người khác.
-4. Token sai issuer, audience, signature hoặc hết hạn bị từ chối.
-5. Request chéo tenant/vendor bị từ chối ở backend.
-6. Khi contract/grant hết hạn, mọi request mới phải bị từ chối theo chính sách.
-7. API client chỉ gọi được endpoint với audience/scope và resource phù hợp.
+1. User B reads approved staging logs properly but cannot read production.
+2. Another user from the same IdP B without a grant does not automatically gain access.
+3. Viewer role cannot update data or grant permissions to others.
+4. Tokens with invalid issuer, audience, signature, or expired are rejected.
+5. Cross-tenant/cross-vendor requests are denied at the backend.
+6. When contract/grant expires, all new requests must be denied per policy.
+7. API client can only call endpoints with matching audience/scope and resource.
 
-## 6. Mover: quản lý thay đổi trong thời gian cung ứng
+## 6. Mover: managing changes during the supply engagement
 
-Mover có thể đến từ **thay đổi nhân sự, hợp đồng, dự án, đầu mối, IdP hoặc tích hợp**. Quan trọng nhất là tính lại nhu cầu quyền và thu hồi những quyền không còn phù hợp.
+Mover can stem from **changes in personnel, contracts, projects, contacts, IdPs, or integrations**. Most important is recalculating permission needs and revoking permissions that are no longer appropriate.
 
-| Sự kiện | Quyền cần đánh giá lại | Xử lý |
+| Event | Permissions to re-evaluate | Handling |
 |---|---|---|
- Kỹ sư B chuyển từ triển khai sang hỗ trợ | Repo/CI/CD và công cụ hỗ trợ | Gỡ quyền cũ, duyệt role mới |
- Một ticket khẩn cấp cần sửa production | Đặc quyền theo ticket | Cấp JIT/PAM có hạn và theo dõi phiên |
- Hợp đồng gia hạn nhưng thu hẹp scope | Quyền ngoài phạm vi mới | Cập nhật expiry đúng phần còn hiệu lực, thu hồi phần bị loại |
- B đổi nhà thầu phụ | Quyền của người/đơn vị cũ và mới | Offboard bên cũ, xác minh và duyệt bên mới |
- B đổi IdP hoặc signing certificate | Nguồn xác thực đã được A tin cậy | Thẩm định thay đổi, chuyển đổi có kiểm soát |
- Sponsor phía A rời vị trí | Ai tiếp tục chịu trách nhiệm? | Chỉ định owner mới và review các grants |
- B ngừng một API integration | Client/credential liên quan | Vô hiệu hóa client và key cũ |
+| Engineer B moves from deployment to support | Repos/CI/CD and support tools | Remove old permissions, approve new role |
+| Urgent ticket requires fixing production | Ticket-scoped privileges | Grant time-bound JIT/PAM with session monitoring |
+| Contract renewed with narrowed scope | Permissions outside the new scope | Update expiry for active portion, revoke excluded portion |
+| B switches subcontractors | Permissions of old and new personnel/entities | Offboard old party, verify and approve new party |
+| B changes IdP or signing certificate | Authentication source trusted by A | Vet change, perform controlled transition |
+| Sponsor at A leaves position | Who remains accountable? | Assign new owner and review grants |
+| B retires an API integration | Related client/credentials | Disable old client and keys |
 
-**Không chỉ cộng thêm role:** Mover đúng phải kiểm tra quyền trước–sau, loại quyền cũ và kiểm chứng trạng thái trên hệ thống đích. Nếu kỹ sư B chuyển sang dự án F51, quyền dự án F42 không được tồn tại chỉ vì đã từng được phê duyệt.
+**Do not only add roles:** proper Mover checks before–after permissions, removes old permissions, and verifies state on target systems. If engineer B transfers to project F51, F42 permissions must not remain simply because they were once approved.
 
-Khi B đổi IdP, không tự ghép tài khoản mới với tài khoản cũ qua email. Phải xác minh yêu cầu từ đầu mối B đã được xác thực, đăng ký issuer/khóa mới, liên kết identity cũ–mới bằng bằng chứng đáng tin, kiểm tra membership và vô hiệu hóa trust cũ theo kế hoạch.
+When B changes IdP, do not automatically merge the new account with the old account by email. Verify the request from an authenticated B contact, register the new issuer/keys, link old–new identities with reliable evidence, check memberships, and deactivate old trust according to plan.
 
-## 7. Leaver: thu hồi quyền khi công việc kết thúc
+## 7. Leaver: revoking access when work ends
 
-Leaver của vendor có ba phạm vi:
+Vendor Leaver has three scopes:
 
-| Phạm vi | Cần thu hồi | Không nên ảnh hưởng |
+| Scope | Must revoke | Should not affect |
 |---|---|---|
- Một nhân viên B nghỉ việc | Guest/local principal, group, grants, session/token cá nhân | Các nhân viên B hợp lệ khác |
- Một tích hợp B ngừng hoạt động | OAuth client, API key, service account, cert, webhook, grants | Những tích hợp B vẫn hợp lệ |
- Toàn bộ hợp đồng hoặc vendor chấm dứt | Tất cả quyền phát sinh từ relationship, cả người và máy | Audit evidence/dữ liệu phải giữ theo chính sách |
+| One B employee resigns | Guest/local principal, groups, grants, individual sessions/tokens | Other valid B employees |
+| One B integration stops operating | OAuth client, API keys, service account, certs, webhooks, grants | Other still-valid integrations of B |
+| Entire contract or vendor terminates | All permissions stemming from the relationship, human and machine | Audit evidence/data retained per policy |
 
-### Quy trình Leaver có kiểm chứng
+### Verifiable Leaver workflow
 
-1. **Nhận và xác minh sự kiện:** từ vendor manager, hợp đồng, sponsor, IdP/SCIM hoặc incident; xác định đúng phạm vi.
-2. **Chặn cấp quyền mới:** đặt principal hoặc relationship vào trạng thái suspended/revoked theo chính sách.
-3. **Gỡ quyền ở IAM và ứng dụng đích:** role, group, SaaS ACL, repository, VPN/ZTNA, cloud IAM, dashboard, data share, quyền CI/CD.
-4. **Xử lý session/token:** hủy session và refresh token nơi được hỗ trợ; với access token đã phát hành cần TTL ngắn, token introspection, kiểm tra trạng thái tại resource server hoặc cơ chế thu hồi phù hợp.
-5. **Thu hồi credential máy:** disable client/service account, revoke API key/certificate, xoay secret dùng chung nếu cần.
-6. **Ngăn tái cấp quyền ngoài ý muốn:** tránh sync SCIM trễ, JIT tự tạo lại user hoặc workflow cũ tái kích hoạt grants đã thu hồi.
-7. **Đối soát:** so sánh trạng thái IAM với tài khoản và quyền thực tế trong ứng dụng, ghi lỗi còn tồn tại và bằng chứng hoàn thành.
-8. **Xử lý dữ liệu:** trả, lưu hoặc xóa theo hợp đồng, chính sách và nghĩa vụ pháp lý; giữ audit trail cần thiết.
+1. **Receive and verify event:** from vendor manager, contract, sponsor, IdP/SCIM, or incident; confirm exact scope.
+2. **Block new provisioning:** set principal or relationship to suspended/revoked per policy.
+3. **Remove permissions in IAM and target apps:** roles, groups, SaaS ACLs, repositories, VPN/ZTNA, cloud IAM, dashboards, data shares, CI/CD permissions.
+4. **Handle sessions/tokens:** revoke sessions and refresh tokens where supported; for issued access tokens, use short TTLs, token introspection, resource-server status checks, or appropriate revocation mechanisms.
+5. **Revoke machine credentials:** disable clients/service accounts, revoke API keys/certificates, rotate shared secrets if needed.
+6. **Prevent unintended re-provisioning:** prevent delayed SCIM syncs, JIT auto-recreation, or old workflows from reactivating revoked grants.
+7. **Reconcile:** compare IAM state against actual accounts and permissions in applications, logging remaining errors and completion evidence.
+8. **Handle data:** return, retain, or delete per contract, policy, and legal obligations; preserve necessary audit trails.
 
-**Lưu ý:** Khóa tài khoản tại IdP vendor không tự làm mọi phiên hoặc JWT đang tồn tại tại A vô hiệu lập tức. SCIM deactivate cũng không đảm bảo các hệ thống ngoài phạm vi đồng bộ đã thu hồi quyền.
+**Note:** Locking an account at the vendor's IdP does not automatically invalidate all live sessions or JWTs at A. SCIM deactivation also does not guarantee systems outside sync scope have revoked permissions.
 
 ~~~mermaid
 flowchart TD
-    E["Sự kiện Leaver vendor"] --> S{"Phạm vi?"}
-    S -->|"Một người"| U["Disable principal và user grants"]
-    S -->|"Một workload"| W["Disable client và credential"]
-    S -->|"Toàn bộ vendor/hợp đồng"| V["Suspend relationship và related grants"]
-    U --> R["Xử lý session/token"]
+    E["Vendor Leaver event"] --> S{"Scope?"}
+    S -->|"One person"| U["Disable principal and user grants"]
+    S -->|"One workload"| W["Disable client and credentials"]
+    S -->|"Entire vendor/contract"| V["Suspend relationship and related grants"]
+    U --> R["Handle sessions/tokens"]
     W --> R
     V --> R
-    R --> A["Thu hồi ở hệ thống đích"]
-    A --> C{"Đối soát đầy đủ?"}
-    C -->|"Chưa"| F["Xử lý lỗi, kiểm tra lại"]
+    R --> A["Revoke in target systems"]
+    A --> C{"Fully reconciled?"}
+    C -->|"No"| F["Resolve errors, re-check"]
     F --> C
-    C -->|"Rồi"| D["Lưu bằng chứng và đóng yêu cầu"]
+    C -->|"Yes"| D["Save evidence and close request"]
 ~~~
 
-## 8. Xác thực vendor: IdP, SSO và federation
+## 8. Vendor authentication: IdP, SSO, and federation
 
-### 8.1. OIDC và SAML
+### 8.1. OIDC and SAML
 
-Nếu B có IdP riêng, A có thể nhận xác thực qua **OIDC** hoặc **SAML** theo quan hệ tin cậy đã đăng ký. Ứng dụng phía A cần kiểm tra những điều kiện liên quan đến giao thức:
+If B has its own IdP, A can accept authentication via **OIDC** or **SAML** under a registered trust relationship. Applications on A's side must verify protocol-relevant conditions:
 
-- Với **OIDC**: chữ ký, issuer, audience, thời gian hiệu lực, nonce/flow binding khi áp dụng và ánh xạ cặp (issuer, subject) tới principal đã duyệt.
-- Với **SAML**: chữ ký, issuer, audience, recipient/destination, điều kiện thời gian, InResponseTo/chống replay khi áp dụng.
-- Với cả hai: định danh đối tác, chính sách session, xử lý trust rotation, điều kiện MFA và quyền được A phê duyệt.
+- With **OIDC**: signature, issuer, audience, validity window, nonce/flow binding where applicable, and mapping `(issuer, subject)` to the approved principal.
+- With **SAML**: signature, issuer, audience, recipient/destination, time conditions, InResponseTo/anti-replay where applicable.
+- With both: partner identifier, session policy, trust rotation handling, MFA requirements, and A-approved permissions.
 
-Nếu IdP B gửi claim role mang giá trị admin, A **không tự động trao quyền admin**. Mọi role mapping phải theo danh sách ánh xạ được A kiểm soát và phải giới hạn tenant/project/contract.
+If IdP B sends a role claim with value `admin`, A **does not automatically grant admin permissions**. Every role mapping must follow an A-controlled mapping list and be scoped to tenant/project/contract.
 
-### 8.2. MFA, ZTNA và quản lý phiên
+### 8.2. MFA, ZTNA, and session management
 
-MFA, ưu tiên cơ chế chống phishing ở vị trí nhạy cảm, giúp giảm rủi ro chiếm tài khoản. Có thể kết hợp điều kiện thiết bị, ngữ cảnh truy cập, mức độ rủi ro và ZTNA/VPN theo kiến trúc. Tuy nhiên **kết nối mạng nội bộ không đủ để cấp quyền toàn mạng**; ứng dụng và backend vẫn phải phân quyền theo tài nguyên.
+MFA, prioritizing phishing-resistant methods in sensitive positions, helps reduce account takeover risk. Device conditions, access context, risk level, and ZTNA/VPN can be combined depending on architecture. However, **internal network connectivity is insufficient to grant network-wide access**; applications and backends must still authorize by resource.
 
-Phiên vendor nên có thời hạn và điều kiện tái xác thực phù hợp với mức rủi ro. Quyền hỗ trợ production có thể được cấp theo ticket và timebox, sau đó tự thu hồi; không nên chuyển thành quyền admin thường trực.
+Vendor sessions should have timeouts and re-authentication rules matched to risk. Production support privileges can be granted per ticket and timeboxed, then auto-revoked; they should not turn into standing admin rights.
 
-## 9. Provisioning qua SCIM và kiểm soát sai lệch
+## 9. Provisioning via SCIM and drift control
 
-**SCIM** là cơ chế quản lý bản ghi người dùng/nhóm qua API được chuẩn hóa; chỉ áp dụng khi các hệ thống thực sự hỗ trợ và có cấu hình tin cậy. SCIM khác với SSO và không thay thế kiểm tra quyền tại resource server.
+**SCIM** is a mechanism to manage user/group records via standardized APIs; apply only when systems genuinely support it with trusted configuration. SCIM differs from SSO and does not replace authorization checks at the resource server.
 
-| Sự kiện | Xử lý mong muốn | Kiểm soát |
+| Event | Desired handling | Control |
 |---|---|---|
- Create user | Tạo/liên kết user đúng vendor | Chống trùng, kiểm tra sponsor |
- Add group | Cấp grant theo mapping được duyệt | Không cho vendor tự nâng admin |
- Change attributes | Cập nhật thuộc tính hợp lệ | Xác minh nguồn và phạm vi |
- Remove group | Gỡ grant phụ thuộc | Kiểm tra ACL trong app |
- Deactivate user | Chặn tài khoản, kích hoạt revoke | Xử lý session và ứng dụng ngoài SCIM |
- Sync failure | Retry và cảnh báo | Reconciliation desired/actual state |
+| Create user | Create/link user to right vendor | Anti-duplication, verify sponsor |
+| Add group | Grant access per approved mapping | Prevent vendor from self-elevating to admin |
+| Change attributes | Update valid attributes | Verify source and scope |
+| Remove group | Remove dependent grants | Check in-app ACLs |
+| Deactivate user | Lock account, trigger revocation | Handle sessions and non-SCIM apps |
+| Sync failure | Retry and alert | Reconcile desired/actual state |
 
-Ví dụ PATCH SCIM vô hiệu hóa user:
+Example SCIM PATCH to deactivate a user:
 
 ~~~http
 PATCH /scim/v2/Users/7841 HTTP/1.1
@@ -283,27 +283,27 @@ Content-Type: application/scim+json
 }
 ~~~
 
-API provisioning phải xác thực nguồn, giới hạn quyền và kiểm tra kết quả tại hệ thống đích. Khi hợp đồng bị chấm dứt, chính sách IAM phải ngăn bản ghi từ nguồn đồng bộ cũ tái cấp quyền. **SCIM không tự hủy tất cả session, credential máy hoặc quyền ngoài phạm vi tích hợp.**
+Provisioning APIs must authenticate sources, restrict permissions, and check outcomes at target systems. When a contract ends, IAM policy must prevent records from old sync sources from re-granting permissions. **SCIM does not automatically kill all sessions, machine credentials, or permissions outside integration scope.**
 
-## 10. RBAC, ABAC và Zero Trust cho vendor
+## 10. RBAC, ABAC, and Zero Trust for vendors
 
-### 10.1. RBAC: vai trò theo công việc
+### 10.1. RBAC: job-based roles
 
-Một role chung có tên vendor chỉ thể hiện phân loại nguồn người dùng, chưa đủ để cấp quyền an toàn. Nên thiết kế vai trò theo hành động và trách nhiệm.
+A generic role named `vendor` only indicates user-source classification, not enough for safe authorization. Design roles by action and responsibility.
 
-| Vai trò minh họa | Hành động được phép | Giới hạn bổ sung |
+| Illustrative role | Allowed actions | Additional constraints |
 |---|---|---|
-| vendor_ticket_viewer | Xem ticket được gán | Vendor, project, hợp đồng |
-| vendor_staging_operator | Đọc log và thao tác staging cho ứng dụng được duyệt | Chỉ staging và tài nguyên cụ thể |
-| vendor_release_assistant | Hỗ trợ quy trình release | Không tự phê duyệt thay đổi nhạy cảm của mình |
-| vendor_prod_support_jit | Thao tác production theo sự cố | Ticket, phê duyệt, thời hạn ngắn |
-| vendor_api_reader | Đọc dữ liệu qua API | Audience, scope, tenant/resource |
+| `vendor_ticket_viewer` | View assigned tickets | Vendor, project, contract |
+| `vendor_staging_operator` | Read logs and operate staging for approved apps | Staging and specific resources only |
+| `vendor_release_assistant` | Support release process | Cannot self-approve own sensitive changes |
+| `vendor_prod_support_jit` | Operate production during incidents | Ticket, approval, short duration |
+| `vendor_api_reader` | Read data via API | Audience, scope, tenant/resource |
 
-Nguyên tắc **Separation of Duties (SoD)** rất quan trọng với release và thanh toán. Nếu quy trình yêu cầu hai người độc lập duyệt và triển khai, vendor không nên được phép tự tạo yêu cầu rồi tự phê duyệt và tự triển khai một thay đổi nhạy cảm.
+The **Separation of Duties (SoD)** principle is critical for releases and payments. If processes require two independent people to approve and deploy, a vendor must not be permitted to create, self-approve, and deploy a sensitive change.
 
-### 10.2. ABAC: điều kiện theo quan hệ
+### 10.2. ABAC: relationship-based conditions
 
-**Attribute-Based Access Control (ABAC)** đánh giá thêm tình trạng vendor, hạn hợp đồng, membership, môi trường, tenant, dữ liệu, ticket và mức độ nhạy cảm. Mã giả:
+**Attribute-Based Access Control (ABAC)** also evaluates vendor status, contract expiry, membership, environment, tenant, data, ticket, and sensitivity level. Pseudocode:
 
 ~~~text
 authorize(principal, request, context):
@@ -330,121 +330,121 @@ authorize(principal, request, context):
     ALLOW
 ~~~
 
-Đây là logic minh họa. Trong thực tế cần xử lý policy conflict, nguồn thuộc tính đáng tin, hiệu lực thời gian, cách cache quyền và trạng thái khi thành phần IAM không khả dụng. Các API chứa dữ liệu nhạy cảm nên áp dụng **deny by default** khi thiếu bằng chứng cần thiết.
+This is illustrative logic. Real implementations must handle policy conflicts, trusted attribute sources, time validity, permission caching, and behavior when IAM components are unavailable. APIs holding sensitive data should enforce **deny by default** when required evidence is missing.
 
-### 10.3. Bẫy cross-tenant và truy cập object trực tiếp
+### 10.3. Cross-tenant and direct object access traps
 
-Giả sử B bảo trì dữ liệu dự án F42 còn C bảo trì F51. Nếu API chỉ kiểm tra role vendor_ticket_viewer mà không kiểm tra **ticket.project_id và vendor membership**, nhân viên B có thể thay ID trên URL để đọc ticket F51. Backend phải kiểm tra quyền trên chính **object/tài nguyên được yêu cầu**, không phụ thuộc vào việc giao diện đã ẩn link.
+Suppose B maintains data for project F42 while C maintains F51. If the API only checks the `vendor_ticket_viewer` role without verifying **`ticket.project_id` and vendor membership**, B's employee can alter the ID in the URL to read F51 tickets. The backend must authorize against the **actual requested object/resource**, rather than relying on the UI hiding links.
 
-Trong tư duy **Zero Trust**, mỗi request được kiểm tra theo danh tính, trạng thái và ngữ cảnh thích hợp; người dùng không tự có quyền toàn mạng vì đã kết nối VPN, từng xác thực thành công hoặc có hợp đồng với tổ chức.
+In a **Zero Trust** mindset, each request is evaluated by identity, status, and appropriate context; users do not gain network-wide permissions simply by connecting to VPN, previously authenticating, or holding a contract with the organization.
 
-## 11. PAM và JIT elevation cho vendor hỗ trợ production
+## 11. PAM and JIT elevation for vendor production support
 
-**Privileged Access Management (PAM)** tập trung quản lý quyền đặc biệt như truy cập máy chủ, tài khoản quản trị hoặc khả năng thao tác production. **Just-in-Time elevation** chỉ nâng quyền khi có yêu cầu hợp lệ và trong khoảng thời gian giới hạn.
+**Privileged Access Management (PAM)** focuses on managing special privileges such as server access, administrative accounts, or production operations. **Just-in-Time elevation** elevates privileges only upon a valid request and for a limited duration.
 
-### Luồng truy cập theo ticket
+### Ticket-based access flow
 
 ~~~mermaid
 sequenceDiagram
-    participant V as Kỹ sư vendor B
-    participant P as Cổng hỗ trợ A
-    participant O as Resource owner A
+    participant V as Vendor Engineer B
+    participant P as Support Portal A
+    participant O as Resource Owner A
     participant PAM as PAM / JIT
-    participant S as Production system
-    V->>P: Yêu cầu xử lý INC-2048
-    P->>O: Trình phạm vi, lý do, thời hạn
-    O-->>P: Phê duyệt theo chính sách
-    P->>PAM: Kích hoạt quyền tạm theo ticket
-    PAM->>S: Thiết lập phiên/credential giới hạn
-    V->>S: Thực hiện thao tác được phép
-    S-->>PAM: Event và dấu vết phiên
-    PAM->>S: Thu hồi quyền khi hết hạn/kết thúc
-    PAM->>P: Xác nhận và bằng chứng
+    participant S as Production System
+    V->>P: Request to handle INC-2048
+    P->>O: Submit scope, reason, duration
+    O-->>P: Approve per policy
+    P->>PAM: Activate temporary ticket-scoped access
+    PAM->>S: Establish bounded session/credential
+    V->>S: Perform permitted operations
+    S-->>PAM: Events and session trail
+    PAM->>S: Revoke access on expiry/completion
+    PAM->>P: Confirmation and evidence
 ~~~
 
-Các yếu tố vận hành:
+Operational elements:
 
-1. Xác thực mạnh, kiểm tra user và vendor vẫn active.
-2. Gắn yêu cầu với ticket, tài nguyên, hành động và lý do.
-3. Phê duyệt bởi người đủ thẩm quyền; áp dụng nguyên tắc tối thiểu.
-4. Hạn thời gian rõ ràng; credential không bị lộ trực tiếp khi hệ thống hỗ trợ.
-5. Ghi log, giám sát hoặc recording theo chính sách an ninh và quyền riêng tư.
-6. Tự thu hồi và kiểm tra lại khi phiên kết thúc hoặc ticket đóng.
+1. Strong authentication, verifying user and vendor remain active.
+2. Bind request to ticket, resources, actions, and justification.
+3. Approval by authorized personnel; apply least privilege.
+4. Explicit time limit; credentials are not exposed directly when supported by the system.
+5. Logging, monitoring, or recording per security and privacy policies.
+6. Auto-revocation and re-checking when the session ends or ticket closes.
 
-Trường hợp khẩn cấp có thể cần **break-glass** được thiết kế trước với thời hạn, người chịu trách nhiệm, giám sát và hậu kiểm. Break-glass không phải lý do cấp admin thường trực cho vendor.
+Emergencies may require pre-designed **break-glass** access with time limits, accountable owners, monitoring, and post-incident review. Break-glass is not an excuse to grant vendors standing admin rights.
 
-## 12. Workload và service account do vendor vận hành
+## 12. Vendor-operated workloads and service accounts
 
-Vendor có thể cần agent giám sát, đồng bộ dữ liệu, API nhận trạng thái hoặc pipeline CI/CD. Những tác vụ này không có người đăng nhập tại thời điểm chạy và cần **workload identity riêng** gắn với vendor, service owner, hợp đồng và mục đích.
+Vendors may need monitoring agents, data syncs, status-receiving APIs, or CI/CD pipelines. These tasks have no user logging in at runtime and need **dedicated workload identities** bound to the vendor, service owner, contract, and purpose.
 
-### 12.1. OAuth 2.0 client credentials cho tích hợp máy
+### 12.1. OAuth 2.0 client credentials for machine integrations
 
 ~~~mermaid
 sequenceDiagram
     participant C as Workload B
     participant AS as Authorization Server
-    participant API as API của A
+    participant API as A's API
     participant IAM as Vendor IAM/policy
     C->>AS: Client authentication + client_credentials
     AS-->>C: Access token (audience, scope, expiry)
     C->>API: HTTPS request + access token
     API->>API: Validate issuer/signature/audience/expiry
     API->>IAM: Check vendor, client, contract, tenant, scope
-    IAM-->>API: ALLOW hoặc DENY
+    IAM-->>API: ALLOW or DENY
     API-->>C: Response
 ~~~
 
-Token phải được xác thực đúng bởi resource server và client phải được liên kết với vendor hợp lệ. Chỉ đọc client_id do người gọi tự khai không phải xác thực. **OIDC ID token dùng cho xác thực người dùng, không thay thế access token khi gọi API.**
+The token must be properly validated by the resource server and the client bound to a valid vendor. Merely reading a caller-supplied `client_id` is not authentication. **OIDC ID tokens are for user authentication; do not substitute them for access tokens when calling APIs.**
 
-### 12.2. Credential quản lý thế nào?
+### 12.2. How should credentials be managed?
 
-- Tạo workload identity/client riêng theo vendor, ứng dụng, môi trường và mục đích; không chia sẻ chung giữa nhiều vendor.
-- Ưu tiên phương thức xác thực máy phù hợp như private_key_jwt, mTLS, workload federation khi kiến trúc hỗ trợ; nếu phải dùng client secret, bảo vệ trong secret manager.
-- Hạn chế scope/audience/TTL của access token và kiểm tra entitlement theo tài nguyên ở API.
-- Không đưa secret, private key hoặc access token còn dùng được vào ticket, repository hay log.
-- Gán owner, chu kỳ review và kế hoạch rotation, thay thế khẩn cấp, thu hồi.
-- Khi Leaver, tìm cả client, service account, key, webhook, certificate trust và quyền CI/CD liên quan.
+- Create dedicated workload identities/clients per vendor, application, environment, and purpose; never share across vendors.
+- Prefer suitable machine authentication methods such as `private_key_jwt`, mTLS, or workload federation where architecture supports it; if client secrets must be used, protect them in a secret manager.
+- Restrict access token scope/audience/TTL and verify resource entitlements at the API.
+- Never put secrets, private keys, or live access tokens into tickets, repositories, or logs.
+- Assign an owner, review cadence, and plans for rotation, emergency replacement, and revocation.
+- On Leaver, check all related clients, service accounts, keys, webhooks, certificate trusts, and CI/CD permissions.
 
-**mTLS không tự quyết định quyền nghiệp vụ.** Chứng thư được xác minh có thể chứng minh khả năng sở hữu khóa và quan hệ tin cậy được cấu hình; ứng dụng vẫn cần kiểm tra client thuộc vendor nào, có quyền trên dữ liệu gì và hợp đồng còn hiệu lực hay không.
+**mTLS does not decide business permissions on its own.** A verified certificate can prove key possession and configured trust; the application still needs to verify which vendor owns the client, what data it may access, and whether the contract remains active.
 
-### 12.3. Tài khoản hỗ trợ dùng chung
+### 12.3. Shared support accounts
 
-Tài khoản như vendor_support được nhiều kỹ sư sử dụng làm mất khả năng quy thao tác về một cá nhân. Nên ưu tiên danh tính từng người và PAM có dấu vết người yêu cầu/phiên. Nếu hệ thống cũ bắt buộc dùng một tài khoản kỹ thuật, cần vault credential, cấp phát theo phiên, rotation, log truy cập và kế hoạch thay thế dần.
+Accounts like `vendor_support` used by multiple engineers destroy individual attribution. Prefer individual identities and PAM with requester/session trails. If a legacy system forces a shared technical account, vault credentials, issue per session, rotate, log access, and plan gradual replacement.
 
-## 13. Access review, audit và đối soát
+## 13. Access review, auditing, and reconciliation
 
-### 13.1. Rà soát quyền theo rủi ro
+### 13.1. Risk-based access review
 
-Người rà soát cần đối chiếu quyền với **công việc hiện tại và điều kiện hợp đồng**, không chỉ kiểm tra tài khoản còn active:
+Reviewers must check permissions against **current work and contractual conditions**, not merely whether accounts are active:
 
-- Vendor, hợp đồng và project còn hiệu lực không?
-- Sponsor và resource owner có còn làm đúng vai trò không?
-- Người dùng có còn thuộc nhóm vendor được phép, kể cả nhà thầu phụ?
-- Quyền production, CI/CD, database, repo, cloud và SaaS có còn cần?
-- Grant tạm thời có vô tình trở thành quyền lâu dài không?
-- Client/workload nào không hoạt động, không có owner hoặc chưa được rotation/review?
-- IAM và hệ thống đích có trùng trạng thái quyền không?
+- Are the vendor, contract, and project still valid?
+- Are the sponsor and resource owner still serving in the right roles?
+- Does the user still belong to the permitted vendor group, including subcontractors?
+- Are production, CI/CD, database, repo, cloud, and SaaS permissions still needed?
+- Have any temporary grants accidentally become permanent?
+- Which clients/workloads are inactive, ownerless, or unrotated/unreviewed?
+- Do IAM and target systems match in permission state?
 
-Chu kỳ review dựa trên độ nhạy: quyền đặc biệt cần điều kiện chặt hơn quyền đọc ticket ít nhạy cảm. Ngoài lịch định kỳ, những sự kiện như thay đổi hợp đồng, sponsor, danh sách nhân sự hoặc sự cố phải kích hoạt đánh giá khi thích hợp.
+Review cadence depends on sensitivity: privileged permissions need stricter criteria than low-sensitivity ticket reading. Besides scheduled reviews, events like contract updates, sponsor changes, roster changes, or incidents must trigger reviews when appropriate.
 
 ### 13.2. Audit evidence
 
-| Loại sự kiện | Cần ghi |
+| Event type | Must record |
 |---|---|
- Vendor/contract onboarding | vendor_id, hợp đồng, sponsor, thời hạn, người xác minh |
- Tạo principal | ID, nguồn danh tính, owner, vai trò, scope |
- Thay federation/credential | Issuer/certificate/client reference trước–sau, người duyệt |
- Cấp/đổi/thu hồi quyền | Lý do, request/ticket, người duyệt, trạng thái trước–sau |
- Privileged access | Người thực hiện, ticket, phiên, tài nguyên, thời hạn |
- Request ứng dụng/API | Vendor, principal, tenant, resource, action, allow/deny |
- SCIM/reconciliation | Nguồn đồng bộ, kết quả, retry, sai lệch chưa xử lý |
- Leaver/access review | Sự kiện, hệ thống đã thu hồi, xác nhận, lỗi |
+| Vendor/contract onboarding | `vendor_id`, contract, sponsor, duration, verifier |
+| Principal creation | ID, identity source, owner, role, scope |
+| Federation/credential change | Before–after issuer/certificate/client reference, approver |
+| Grant/change/revoke access | Reason, request/ticket, approver, before–after state |
+| Privileged access | Actor, ticket, session, resources, duration |
+| Application/API request | Vendor, principal, tenant, resource, action, allow/deny |
+| SCIM/reconciliation | Sync source, result, retries, unresolved drift |
+| Leaver/access review | Event, revoked systems, verification, errors |
 
-Audit log cần được bảo vệ tính toàn vẹn và hạn chế quyền đọc, có retention policy và correlation ID để nối yêu cầu IAM với hành động ở resource server. Không log mật khẩu, private key, access token hoặc dữ liệu cá nhân không cần thiết.
+Audit logs need integrity protection and restricted read access, a retention policy, and correlation IDs linking IAM requests to resource-server actions. Do not log passwords, private keys, access tokens, or unnecessary personal data.
 
-### 13.3. Desired state và actual state
+### 13.3. Desired state and actual state
 
-Khi IAM gỡ một group, ứng dụng BI có thể vẫn giữ ACL độc lập. Khi vendor tắt user ở IdP, token còn hạn hoặc session đã mở có thể tiếp tục tồn tại. **Reconciliation** phát hiện sai khác giữa quyền dự kiến và quyền thực tế.
+When IAM removes a group, a BI application may still hold an independent ACL. When a vendor disables a user at the IdP, valid tokens or open sessions may persist. **Reconciliation** detects discrepancies between expected and actual permissions.
 
 ~~~text
 for each vendor in registry:
@@ -458,93 +458,93 @@ for each vendor in registry:
         remediate_and_verify(differences)
 ~~~
 
-Đây là mã giả vận hành. Hệ thống không có API đọc quyền có thể đòi hỏi cơ chế kiểm tra khác và phải nêu rõ giới hạn độ bao phủ.
+This is operational pseudocode. Systems lacking permission-read APIs may require alternative verification methods and must clearly document coverage limitations.
 
-### 13.4. Chỉ số hữu ích
+### 13.4. Useful metrics
 
-| Chỉ số | Điều cho thấy |
+| Metric | What it shows |
 |---|---|
- Số user/vendor active sau khi hợp đồng hết hạn | Nguy cơ quyền truy cập tồn dư |
- Tỷ lệ principal có owner, scope và expiry | Mức độ đầy đủ của quản trị |
- Thời gian từ sự kiện Leaver đến xác minh revoke | Khả năng thu hồi theo SLA/rủi ro |
- Số grant quá hạn review | Điểm mù về nhu cầu truy cập |
- Số quyền production admin thường trực | Rủi ro đặc quyền bên thứ ba |
- Số workload không có owner hoặc credential overdue | Rủi ro danh tính máy |
- Số lỗi đồng bộ/quyền khác biệt còn mở | Chênh lệch desired và actual state |
+| Active users/vendors after contract expiry | Residual access risk |
+| Percentage of principals with owner, scope, and expiry | Governance completeness |
+| Time from Leaver event to verified revocation | Revocation capability per SLA/risk |
+| Overdue grant reviews | Blind spots in access need |
+| Standing production admin rights | Third-party privilege risk |
+| Workloads without owner or overdue credentials | Machine identity risk |
+| Open sync errors/permission mismatches | Drift between desired and actual state |
 
-Ngưỡng cảnh báo và lịch review do tổ chức xác định theo tính nhạy cảm và yêu cầu hợp đồng. Không mặc định một con số là phù hợp với mọi vendor.
+Alert thresholds and review schedules are set by the organization based on sensitivity and contractual requirements. Do not assume one number fits every vendor.
 
-## 14. Kịch bản thực tế: vendor bảo trì hệ thống thanh toán
+## 14. Practical scenario: vendor maintaining a payment platform
 
-Giả sử A vận hành nền tảng thanh toán; B cung cấp dịch vụ bảo trì trong sáu tháng. Hai kỹ sư B cần truy cập ticket và staging; một API client của B gửi kết quả chẩn đoán; đôi khi phải có phiên hỗ trợ production được phê duyệt.
+Suppose A operates a payment platform; B provides maintenance services for six months. Two engineers of B need ticket and staging access; an API client of B submits diagnostic results; occasionally an approved production support session is needed.
 
-| Mốc | Sự kiện | Xử lý IAM |
+| Milestone | Event | IAM handling |
 |---|---|---|
- Ngày 1 | Ký hợp đồng | Xác minh B, tạo vendor_id và contract_ref, gán sponsor, scope và expiry |
- Ngày 2 | Hai kỹ sư cần truy cập | Liên kết định danh OIDC/guest, MFA, cấp ticket/staging role theo dự án |
- Ngày 3 | API gửi kết quả chẩn đoán | Tạo client riêng, cấp scope ghi kết quả theo đúng tenant |
- Ngày 15 | Sự cố production | Cấp PAM/JIT theo ticket, resource owner duyệt, ghi sự kiện và timebox |
- Ngày 30 | Một kỹ sư B nghỉ việc | Thu hồi membership, role và session; xác minh tại hệ thống đích |
- Ngày 60 | B thay nhà thầu phụ | Xác minh/duyệt chủ thể mới và gỡ quyền cũ |
- Ngày 150 | Thu hẹp phạm vi hỗ trợ | Thu hồi quyền kho mã và CI/CD không còn cần |
- Ngày 180 | Hết hợp đồng | Suspend relationship, revoke user/workload, trust và grants phù hợp, đối soát |
+| Day 1 | Contract signed | Verify B, create `vendor_id` and `contract_ref`, assign sponsor, scope, and expiry |
+| Day 2 | Two engineers need access | Bind OIDC/guest identities, MFA, assign project-scoped ticket/staging roles |
+| Day 3 | API sends diagnostics | Create dedicated client, grant write-results scope within the right tenant |
+| Day 15 | Production incident | Grant ticket-based PAM/JIT, resource owner approves, log events and timebox |
+| Day 30 | One B engineer resigns | Revoke memberships, roles, and sessions; verify at target systems |
+| Day 60 | B changes subcontractor | Verify/approve new principal and remove old permissions |
+| Day 150 | Support scope narrowed | Revoke repo and CI/CD permissions no longer needed |
+| Day 180 | Contract ends | Suspend relationship, revoke users/workloads, trust, and applicable grants, reconcile |
 
-**Ca kiểm thử 1:** Kỹ sư B có role staging_operator nhưng gửi request đọc production logs. Đăng nhập OIDC vẫn hợp lệ, nhưng backend phải **DENY** vì environment sai scope.
+**Test case 1:** Engineer B has `staging_operator` role but sends a request to read production logs. OIDC login remains valid, yet the backend must **DENY** due to out-of-scope environment.
 
-**Ca kiểm thử 2:** Trong sự cố đã duyệt, kỹ sư B nhận grant tạm cho host X. Hết phiên, PAM thu hồi grant trong khi tài khoản guest vẫn có thể tiếp tục xem các ticket được giao. Điều này cho phép thu hồi **đặc quyền tạm** mà không phải xóa mọi quyền hợp lệ.
+**Test case 2:** During an approved incident, engineer B receives a temporary grant for host X. When the session ends, PAM revokes the grant while the guest account can continue viewing assigned tickets. This allows revoking **temporary privileges** without wiping out all valid permissions.
 
-**Ca kiểm thử 3:** Ngày 180, A đã khóa hai user nhưng vẫn để client chẩn đoán B hoạt động. Đây là Leaver chưa hoàn tất: một workload vẫn có quyền gọi API. IAM phải liên kết cả user và client với quan hệ vendor để truy vết và thu hồi đầy đủ.
+**Test case 3:** On Day 180, A locks the two users but leaves B's diagnostic client active. This is an incomplete Leaver: a workload still retains API access. IAM must link both users and clients to the vendor relationship for complete tracking and revocation.
 
-## 15. Các sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
- Dùng chung tài khoản hỗ trợ cho mọi kỹ sư | Không quy trách nhiệm cho từng người | Account riêng, MFA, PAM session |
- Cấp admin vĩnh viễn để tiện xử lý sự cố | Quyền đặc biệt tồn dư | JIT elevation theo ticket, hết hạn tự động |
- Tin email domain là đủ để xác định vendor | Ghép nhầm danh tính và vượt phê duyệt | Vendor ID và nguồn danh tính đã xác minh |
- Tin role do IdP vendor tự gửi là quyền admin tại A | Vendor có thể tự nâng quyền | Role mapping do A quản lý |
- Chỉ xử lý Leaver ở IdP/SCIM | Session, token và ACL còn tồn tại | Revoke xuyên hệ thống và reconciliation |
- Quên API client, khóa và service account | Tích hợp máy vẫn chạy sau hợp đồng | Workload identity có owner và expiry |
- Không kiểm tra tenant/resource trên backend | Truy cập chéo khách hàng | ABAC scope ở điểm thực thi |
- Bỏ qua nhà thầu phụ | Chủ thể chưa được duyệt vẫn vào hệ thống | Xác minh và phê duyệt subcontractor |
- Để nguồn đồng bộ cũ tái kích hoạt user | Quyền đã thu hồi quay lại | Kiểm tra partner/contract state trước provisioning |
- Xóa sạch audit khi kết thúc hợp đồng | Không điều tra/đối soát được | Retention đúng hợp đồng và chính sách |
+| Sharing one support account across all engineers | Cannot attribute actions to individuals | Individual accounts, MFA, PAM sessions |
+| Granting permanent admin for incident convenience | Residual privileged access | Ticket-based JIT elevation, automatic expiration |
+| Trusting email domain as enough to identify vendor | Identity mis-linking and bypassed approvals | Verified Vendor ID and identity source |
+| Treating vendor-IdP roles as admin rights at A | Vendor can self-elevate | A-managed role mapping |
+| Processing Leaver only at IdP/SCIM | Sessions, tokens, and ACLs survive | Cross-system revocation and reconciliation |
+| Forgetting API clients, keys, and service accounts | Machine integrations keep running post-contract | Workload identities with owner and expiry |
+| Skipping backend tenant/resource checks | Cross-customer access | ABAC scope at enforcement point |
+| Ignoring subcontractors | Unapproved subjects enter systems | Verify and approve subcontractors |
+| Letting old sync sources reactivate users | Revoked permissions return | Check partner/contract state before provisioning |
+| Wiping all audit logs on contract end | Unable to investigate/reconcile | Retention per contract and policy |
 
-## 16. Checklist triển khai
+## 16. Deployment checklist
 
-1. Vendor có danh tính tổ chức ổn định, pháp nhân/đầu mối được xác minh, sponsor và hợp đồng hợp lệ.
-2. Mỗi human/workload có principal riêng, owner, scope, trạng thái và hạn sử dụng.
-3. Joiner yêu cầu tài nguyên, mục đích, phê duyệt và điều kiện bảo mật cụ thể.
-4. Federation OIDC/SAML hoặc guest access được cấu hình và kiểm tra xác thực đúng giao thức.
-5. Quyền RBAC/ABAC giới hạn tenant, dự án, môi trường và trạng thái hợp đồng tại backend.
-6. PAM/JIT được áp dụng cho tác vụ đặc quyền theo rủi ro.
-7. Credential API/service account được bảo vệ, review, rotation và có khả năng revoke.
-8. Mover đánh giá quyền trước–sau khi đổi nhân sự, IdP, hợp đồng hoặc hạng mục.
-9. Leaver thu hồi user, workload, session, token và quyền ứng dụng đích; có kiểm chứng.
-10. Access review, audit, SCIM monitoring và reconciliation phát hiện quyền tồn dư.
+1. Vendor has a stable organizational identity, verified legal entity/contacts, sponsor, and valid contract.
+2. Each human/workload has a dedicated principal, owner, scope, status, and expiration date.
+3. Joiner specifies resources, justification, approvals, and security conditions.
+4. OIDC/SAML federation or guest access is configured and verified per protocol.
+5. RBAC/ABAC permissions enforce tenant, project, environment, and contract status on the backend.
+6. PAM/JIT is applied for risk-based privileged tasks.
+7. API/service account credentials are protected, reviewed, rotated, and revocable.
+8. Mover evaluates before–after permissions on staff, IdP, contract, or scope changes.
+9. Leaver revokes users, workloads, sessions, tokens, and target app permissions; verified.
+10. Access reviews, auditing, SCIM monitoring, and reconciliation detect residual access.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-**Câu 1:** B có hợp đồng active và nhân viên B đăng nhập thành công qua SSO. Có thể cấp quyền production admin không?
+**Question 1.** B has an active contract and B's employee logs in successfully via SSO. Can production admin permissions be granted?
 
-**Trả lời:** Chưa. Phải có nhu cầu cụ thể, resource owner phê duyệt, scope, thời hạn và kiểm soát rủi ro; có thể dùng PAM/JIT thay quyền admin thường trực.
+**Answer:** Not yet. There must be a specific need, resource owner approval, scope, duration, and risk controls; PAM/JIT can be used instead of standing admin access.
 
-**Câu 2:** SCIM đã vô hiệu hóa một kỹ sư. Điều đó có nghĩa mọi quyền của người ấy đã bị thu hồi?
+**Question 2.** SCIM has deactivated an engineer. Does that mean all of their permissions have been revoked?
 
-**Trả lời:** Không. Phải kiểm tra session/token, grant tại ứng dụng đích, ACL và hệ thống ngoài SCIM; đối soát kết quả.
+**Answer:** No. You must check sessions/tokens, grants at target applications, ACLs, and systems outside SCIM; reconcile outcomes.
 
-**Câu 3:** Vì sao không dùng cùng một OAuth client cho hai vendor?
+**Question 3.** Why not use the same OAuth client for two vendors?
 
-**Trả lời:** Dùng chung làm mờ trách nhiệm, quyền và nhật ký sử dụng, đồng thời khó thu hồi chọn lọc khi chỉ một vendor kết thúc hợp đồng. Cần client và scope riêng theo quan hệ.
+**Answer:** Sharing blurs accountability, permissions, and usage logs, while making selective revocation hard when only one vendor's contract ends. Separate clients and scopes per relationship are needed.
 
-**Câu 4:** Một vendor viewer thay ticket ID để đọc ticket khách hàng khác. Kiểm soát nào ngăn sự cố?
+**Question 4.** A vendor viewer swaps a ticket ID to read another customer's ticket. Which control prevents this?
 
-**Trả lời:** Backend phải kiểm tra đồng thời principal, vendor membership, project/tenant ownership, entitlement và trạng thái hợp đồng cho **từng tài nguyên**, không chỉ vai trò viewer.
+**Answer:** The backend must simultaneously verify principal, vendor membership, project/tenant ownership, entitlement, and contract status for **each resource**, not just the viewer role.
 
-**Câu 5:** Vendor B đổi nhà thầu phụ từ C sang D, xử lý IAM thế nào?
+**Question 5.** Vendor B switches subcontractors from C to D; how should IAM handle this?
 
-**Trả lời:** Xác minh D được phép tham gia và danh tính người thực hiện, sponsor/resource owner phê duyệt quyền mới; thu hồi quyền C không còn hợp lệ và xác minh tại hệ thống đích.
+**Answer:** Verify D is authorized to participate and verify the actor's identity, have sponsor/resource owner approve new permissions; revoke C's no-longer-valid permissions and verify at target systems.
 
-## Kết luận
+## Conclusion
 
-**Vendor identity** kết nối quản lý danh tính của **nhà cung cấp, con người và workload** với phạm vi quan hệ cung ứng. Mô hình **Joiner–Mover–Leaver** giúp kiểm soát việc xác minh và cấp quyền ban đầu, thay đổi nhiệm vụ, gia hạn hoặc thu hẹp hợp đồng, rồi thu hồi khi không còn nhu cầu. Phối hợp **IdP, SSO, SCIM, RBAC/ABAC, PAM, service account, access review, audit và reconciliation** giúp tổ chức kiểm soát truy cập bên thứ ba, giảm quyền tồn dư và có bằng chứng rõ ràng khi hợp đồng hoặc hoạt động hỗ trợ kết thúc.
+**Vendor identity** connects identity management of **suppliers, humans, and workloads** with the scope of the supply relationship. The **Joiner–Mover–Leaver** model helps govern initial verification and provisioning, duty changes, contract renewals or reductions, and revocation when no longer needed. Coordinating **IdP, SSO, SCIM, RBAC/ABAC, PAM, service accounts, access reviews, auditing, and reconciliation** enables organizations to control third-party access, reduce residual permissions, and maintain clear evidence when contracts or support engagements conclude.

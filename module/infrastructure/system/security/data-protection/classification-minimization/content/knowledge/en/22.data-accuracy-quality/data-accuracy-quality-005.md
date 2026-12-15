@@ -1,12 +1,12 @@
-# Duplicate data — Nhận diện và xử lý dữ liệu trùng lặp an toàn
+# Duplicate data — Safely detecting and handling duplicate data
 
-## 1. Duplicate data là gì và vì sao ảnh hưởng đến bảo vệ dữ liệu?
+## 1. What is duplicate data and why does it impact data protection?
 
-**Duplicate data** là tình trạng nhiều bản ghi, sự kiện hoặc đối tượng dữ liệu cùng biểu diễn **một thực thể hoặc một sự kiện nghiệp vụ** theo tiêu chí đã định, trong khi hệ thống đáng lẽ chỉ lưu hoặc xử lý một đại diện chuẩn cho mục đích đó. Ví dụ một đơn giao hàng bị ghi hai lần sau khi API retry, hoặc một khách hàng có hai hồ sơ vì tên/số liên hệ được nhập khác định dạng.
+**Duplicate data** occurs when multiple records, events, or data objects represent the **same business entity or event** under defined criteria, whereas the system ought to retain or process a single canonical representation for that purpose. For example, a delivery order recorded twice after an API retry, or a customer having two profiles because name/contact details were entered in different formats.
 
-Trong chương **Accuracy và chất lượng**, duplicate data trước hết là vấn đề **độ chính xác và tính toàn vẹn**: một khách bị đếm thành hai người, một đơn bị tính hai lần doanh thu, hoặc một yêu cầu xóa chỉ áp cho một trong hai hồ sơ. Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, dữ liệu trùng còn tác động đến **phân loại, tối thiểu hóa, phạm vi chia sẻ, masking, retention, xóa, log, bản sao và dữ liệu kiểm thử**.
+In the **Accuracy and quality** chapter, duplicate data is first an **accuracy and integrity** issue: one customer counted as two people, one order counted twice in revenue, or a deletion request applied to only one of two profiles. In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, duplicates also impact **classification, minimization, sharing scope, masking, retention, deletion, logs, copies, and test data**.
 
-Ví dụ: cùng một khách hàng có hai hồ sơ:
+Example: the same customer has two profiles:
 
 ~~~text
 customers
@@ -14,102 +14,102 @@ CUST-0142 | tenant_A | "Nguyen Van An"  | contact_ref_1
 CUST-0885 | tenant_A | "Nguyễn Văn An"  | contact_ref_1
 ~~~
 
-Hai dòng có vẻ liên quan, nhưng **không đủ bằng chứng** để tự động khẳng định chúng là cùng một người. Nếu xác minh đúng là hai hồ sơ của cùng chủ thể, việc duy trì cả hai ngoài nhu cầu có thể gây:
+The two rows appear related, yet **lack sufficient proof** to automatically conclude they are the same person. If verified as two profiles for the same subject, keeping both beyond need can cause:
 
-- Gửi hai thông báo hoặc ghi nhận hai tài khoản trong thống kê.
-- Quyền truy cập và nhãn dữ liệu không đồng nhất.
-- Một bản ghi được cập nhật địa chỉ còn bản kia lỗi thời.
-- Một hồ sơ đã xóa theo yêu cầu nhưng hồ sơ còn lại vẫn lưu dữ liệu.
-- Data warehouse, CRM và nhà cung cấp nhận thông tin trùng làm tăng phạm vi dữ liệu.
-- Merge sai dẫn tới **gán đơn hàng hoặc thông tin cá nhân của người này cho người khác**.
+- Sending duplicate notifications or counting two accounts in statistics.
+- Inconsistent access permissions and data labels.
+- One record receiving an address update while the other stays stale.
+- One profile deleted upon request while the other still retains data.
+- Data warehouses, CRMs, and vendors receiving duplicate info, expanding data footprint.
+- Erroneous merges **assigning one person's orders or personal data to someone else**.
 
-**Mục tiêu không phải xóa mọi dữ liệu trông giống nhau**, mà là xác định đúng thế nào là trùng, chứng minh khi nào được hợp nhất, ngăn trùng mới phát sinh và xử lý những dữ liệu liên quan trong suốt vòng đời.
+**The goal is not deleting everything that looks similar**, but defining what counts as duplicate, proving when merging is permitted, preventing new duplicates, and handling related copies across the lifecycle.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt duplicate record, duplicate event, duplicate delivery, redundant copy và các giá trị lặp hợp lệ.
-2. Xác định business key, phạm vi tenant và quy tắc nhận diện trùng theo nghiệp vụ.
-3. Thiết kế kiểm tra exact match, normalized match, probabilistic/fuzzy match cùng ngưỡng review.
-4. Áp các kỹ thuật SQL như `GROUP BY`, `ROW_NUMBER()`, unique constraint và upsert đúng ngữ cảnh.
-5. Thiết kế idempotency cho API, consumer, batch/ETL để ngăn tạo trùng do retry.
-6. Hợp nhất hồ sơ bằng quy trình có provenance, xung đột thuộc tính và quyền kiểm tra.
-7. Phân tích tác động của dedup đối với classification, purpose, quyền, bản sao, retention và deletion.
-8. Thiết kế test và chỉ số đo chất lượng mà không thu hoặc rò rỉ thêm dữ liệu cá nhân.
+1. Distinguish duplicate records, duplicate events, duplicate deliveries, redundant copies, and legitimate repeated values.
+2. Define business keys, tenant scopes, and domain-specific duplicate detection rules.
+3. Design exact-match, normalized-match, and probabilistic/fuzzy-match checks with review thresholds.
+4. Apply SQL techniques like `GROUP BY`, `ROW_NUMBER()`, unique constraints, and upserts in proper context.
+5. Design idempotency for APIs, consumers, and batch/ETL to prevent retry-induced duplicates.
+6. Merge records via workflows handling provenance, attribute conflicts, and authorization checks.
+7. Analyze deduplication impacts on classification, purpose, permissions, copies, retention, and deletion.
+8. Design tests and quality metrics without collecting or leaking additional personal data.
 
-## 2. Những trường hợp trông giống nhau nhưng không đồng nghĩa trùng
+## 2. Cases that look alike yet do not mean duplicates
 
-Để xử lý đúng, phải xác định **đơn vị thực thể/sự kiện** và **mục đích** trước khi so sánh.
+To handle duplicates properly, define the **entity/event unit** and **purpose** before comparing.
 
-| Hiện tượng | Ví dụ | Có phải duplicate cần loại? |
+| Phenomenon | Example | Is it a duplicate to remove? |
 |---|---|---|
-| **Exact duplicate record** | Hai dòng cùng tenant, cùng external event ID, cùng nội dung đại diện một sự kiện | Thường là có, sau kiểm tra ràng buộc |
-| **Semantic duplicate** | Hai hồ sơ khách với tên và liên hệ biến thể, xác minh cùng người | Có thể, nếu đủ bằng chứng và quyền |
-| **Duplicate delivery** | Broker gửi cùng event ID nhiều lần do at-least-once | Consumer phải xử lý idempotent |
-| **Redundant copy** | Cùng dữ liệu trong staging, cache, warehouse | Đây là bản sao; cần review storage minimization, không nhất thiết merge hàng |
-| **Legitimate repetition** | Một khách mua cùng sản phẩm hai lần | Hai giao dịch hợp lệ, không xóa |
-| **Shared attribute** | Hai người dùng chung số điện thoại gia đình | Không suy ra cùng một người |
-| **Coincidental match** | Hai khách có cùng họ tên | Không đủ chứng cứ hợp nhất |
-| **Historical version** | Hai phiên bản địa chỉ trong lịch sử thay đổi | Có thể cần giữ cho mục đích audit/đối soát |
-| **Multi-valued relation** | Một user có nhiều role hoặc nhiều đơn | Không được DISTINCT/merge sai quan hệ |
-| **Event recurrence** | `page_view` mỗi lần truy cập cùng trang | Có thể là các event độc lập hợp lệ |
+| **Exact duplicate record** | Two rows sharing tenant, external event ID, and content representing one event | Usually yes, after constraint checks |
+| **Semantic duplicate** | Two customer profiles with variant names/contacts, verified same person | Potentially, with sufficient evidence and authority |
+| **Duplicate delivery** | Broker delivers same event ID multiple times due to at-least-once | Consumer must process idempotently |
+| **Redundant copy** | Same data in staging, cache, warehouse | This is a copy; review storage minimization, not necessarily row merging |
+| **Legitimate repetition** | Customer buys the same product twice | Two valid transactions, do not delete |
+| **Shared attribute** | Two family members share a household phone number | Do not infer same person |
+| **Coincidental match** | Two customers share the same full name | Insufficient evidence to merge |
+| **Historical version** | Two address versions in change history | May require retention for audit/reconciliation |
+| **Multi-valued relation** | One user holds multiple roles or multiple orders | Never wrongly DISTINCT/merge relationships |
+| **Event recurrence** | `page_view` on each visit to the same page | Potentially valid independent events |
 
-### 2.1. “Giống chuỗi” và “cùng thực thể” là hai mệnh đề khác nhau
+### 2.1. "Identical strings" and "same entity" are distinct claims
 
-Hai dòng giống `email` không luôn biểu diễn một người; hai dòng khác `email` cũng có thể thuộc một người. Quyết định phụ thuộc domain: đơn hàng, pháp nhân, tài khoản, người liên hệ, giao dịch và thông báo có **tiêu chí duy nhất khác nhau**.
+Two rows sharing `email` do not always represent one person; two rows with different `email`s can also belong to one person. Decisions depend on the domain: orders, legal entities, accounts, contacts, transactions, and notifications have **different uniqueness criteria**.
 
-Trước khi làm dedup, cần trả lời:
+Before deduplicating, answer:
 
-- Thực thể nào cần duy nhất: `customer_profile`, `account`, `order`, `shipment` hay `event`?
-- Duy nhất trong **tenant**, nhà cung cấp hay toàn nền tảng?
-- Duy nhất theo thời điểm hay suốt vòng đời?
-- Có trường hợp hợp lệ một người giữ hai tài khoản không?
-- Dữ liệu cần giữ lại để chứng minh lịch sử và giao dịch hay không?
-- Những ràng buộc nào phụ thuộc purpose hoặc hợp đồng?
+- Which entity needs uniqueness: `customer_profile`, `account`, `order`, `shipment`, or `event`?
+- Unique within a **tenant**, provider, or entire platform?
+- Unique at a point in time or across the whole lifecycle?
+- Are there valid cases where one person holds two accounts?
+- Must data be retained to prove history and transactions?
+- Which constraints depend on purpose or contracts?
 
-**Không đặt unique toàn cục** lên email hoặc số điện thoại chỉ vì muốn “sạch dữ liệu” nếu nghiệp vụ cho phép liên hệ chung hoặc tài khoản nhiều tenant.
+**Do not place global unique constraints** on email or phone number just to keep data "clean" if business allows shared contacts or multi-tenant accounts.
 
-## 3. Taxonomy lỗi trùng lặp theo nguồn phát sinh
+## 3. Taxonomy of duplicate errors by origin
 
-| Nguồn | Cách phát sinh | Dấu hiệu | Kiểm soát phù hợp |
+| Origin | How it arises | Symptoms | Appropriate control |
 |---|---|---|---|
-| **Form/UI** | User bấm Submit hai lần | Request gần nhau, cùng ý định | Disable duplicate submission + idempotency ở backend |
-| **API retry** | Client timeout rồi gửi lại | Cùng idempotency key | Store outcome và trả kết quả cũ |
-| **Message broker** | At-least-once delivery, re-delivery sau crash | Cùng event ID, consumer nhận nhiều lần | Inbox/idempotent consumer |
-| **ETL replay** | Job backfill lại kỳ đã tải | Trùng source event/business key | Merge key, checkpoint, replay strategy |
-| **CDC/replication** | Snapshot + stream overlap | Cùng bản ghi/LSN theo pipeline | Snapshot boundary và ordering |
-| **Manual entry** | Nhập lại do tìm kiếm không thấy | Tên/liên hệ gần giống | Search-before-create và review |
-| **Data migration** | Hai hệ thống nguồn cấp ID khác nhau | Nhiều profile chỉ một người | Identity resolution với provenance |
-| **Normalization** | Unicode, khoảng trắng, dấu, định dạng số | Chuỗi khác nhưng cùng giá trị chuẩn | Canonicalization được kiểm soát |
-| **Merge nhiều nguồn** | CRM và support đều lưu contact | Trùng thực thể, khác metadata | Entity resolution và ownership |
-| **Join fan-out** | JOIN một-nhiều khiến order thành nhiều dòng | Số dòng tăng sau JOIN | Kiểm tra cardinality/aggregation đúng |
-| **Cache và index** | Rebuild không xóa key cũ | Bản biểu diễn tìm kiếm trùng | Versioning, upsert và cleanup |
-| **Restore/rollback** | Phục hồi snapshot rồi replay sai mốc | Trùng các event đã áp | Restore gate và replay idempotent |
+| **Form/UI** | User clicks Submit twice | Close requests, identical intent | Disable duplicate submission + backend idempotency |
+| **API retry** | Client times out and retries | Same idempotency key | Store outcome and return prior result |
+| **Message broker** | At-least-once delivery, re-delivery after crash | Same event ID delivered repeatedly | Inbox/idempotent consumer |
+| **ETL replay** | Backfill job reruns already-loaded period | Duplicate source event/business keys | Merge keys, checkpoints, replay strategy |
+| **CDC/replication** | Snapshot + stream overlap | Same record/LSN across pipeline | Snapshot boundaries and ordering |
+| **Manual entry** | Re-entered because search missed it | Similar names/contacts | Search-before-create and review |
+| **Data migration** | Two source systems issue different IDs | Multiple profiles for one person | Identity resolution with provenance |
+| **Normalization** | Unicode, whitespace, diacritics, number formats | Different strings, same canonical value | Controlled canonicalization |
+| **Multi-source merge** | CRM and support both store contacts | Duplicate entities, differing metadata | Entity resolution and ownership |
+| **Join fan-out** | One-to-many JOIN duplicates order rows | Row count inflates after JOIN | Check cardinality/proper aggregation |
+| **Caches and indexes** | Rebuild fails to delete old keys | Duplicate search entries | Versioning, upserts, and cleanup |
+| **Restore/rollback** | Snapshot restore replays past wrong milestone | Re-applies already-applied events | Restore gates and idempotent replay |
 
-Phân biệt **trùng nguồn** với **trùng do truy vấn** rất quan trọng. Nếu bảng `orders` có một dòng nhưng JOIN với hai `order_items` làm đơn xuất hiện hai lần trong kết quả, không được kết luận database chứa hai đơn và xóa một `order_item`.
+Distinguishing **source duplicates** from **query-induced duplicates** is vital. If `orders` has one row yet joining two `order_items` makes the order appear twice in results, never conclude the database holds two orders and delete an `order_item`.
 
-## 4. Data accuracy, quality và duplicate data
+## 4. Data accuracy, quality, and duplicate data
 
-Duplicate data ảnh hưởng các chiều chất lượng dữ liệu khác nhau:
+Duplicate data impacts multiple data quality dimensions:
 
-| Chiều | Tác động khi trùng | Ví dụ |
+| Dimension | Impact of duplicates | Example |
 |---|---|---|
-| **Uniqueness** | Nhiều đại diện cho cùng business entity/event | Một event ID xuất hiện 3 lần |
-| **Accuracy** | Giá trị phản ánh sai thực tế | Khách được tính hai lần |
-| **Consistency** | Bản trùng chứa thông tin trái nhau | Một profile ghi số cũ, một profile ghi số mới |
-| **Completeness** | Có nhiều record nhưng vẫn thiếu một trường quan trọng | Hai hồ sơ không record nào có consent hợp lệ |
-| **Timeliness** | Dữ liệu lỗi thời được chọn làm canonical | Địa chỉ cũ ghi đè địa chỉ mới |
-| **Validity** | Bản ghi không thỏa chuẩn hoặc khóa hợp lệ | Event thiếu `source_event_id` |
-| **Integrity** | Quan hệ tham chiếu bị sai khi xóa/merge | Đơn hàng trỏ đến profile đã bị xóa |
+| **Uniqueness** | Multiple representations of the same business entity/event | One event ID appears 3 times |
+| **Accuracy** | Values misrepresent reality | A customer is counted twice |
+| **Consistency** | Duplicate records hold conflicting data | One profile holds old number, one holds new |
+| **Completeness** | Multiple records exist yet all lack a key field | Neither profile holds valid consent |
+| **Timeliness** | Outdated data gets chosen as canonical | Old address overwrites new address |
+| **Validity** | Records fail standards or key requirements | Event lacks `source_event_id` |
+| **Integrity** | Referential links break upon deletion/merge | Orders point to deleted profile |
 
-### 4.1. Đừng cải thiện một chỉ số bằng cách làm hỏng chỉ số khác
+### 4.1. Do not improve one metric by breaking another
 
-Xóa hàng loạt các dòng trùng exact có thể tăng uniqueness nhưng làm mất lịch sử audit hoặc phá khóa ngoại. Ngược lại, giữ đủ lịch sử vì nghĩa vụ hợp lệ có thể khiến bảng có nhiều phiên bản cùng business key: lúc đó cần phân biệt **bản ghi phiên bản** và **bản ghi hiện hành** thay vì xóa tất cả ngoại trừ một.
+Mass-deleting exact duplicate rows can boost uniqueness while destroying audit history or breaking foreign keys. Conversely, retaining history for valid obligations can yield multiple versions sharing a business key: in that case distinguish **version records** from **current active records** rather than deleting all but one.
 
-### 4.2. Duplicate rate phải có mẫu số và phạm vi rõ
+### 4.2. Duplicate rates need clear denominators and scopes
 
-Ví dụ:
+Examples:
 
 ~~~text
 duplicate_record_rate =
@@ -121,48 +121,48 @@ duplicate_key_group_rate =
     / number_of_valid_business_key_groups
 ~~~
 
-Hai tỷ lệ khác nhau, đều không có nghĩa phổ quát nếu không xác định **business key, phạm vi tenant, thời điểm, tiêu chí hợp lệ và xử lý giá trị thiếu**.
+These two rates differ and lack universal meaning without specifying **business key, tenant scope, point in time, validity criteria, and missing-value handling**.
 
-## 5. Chọn business key: điều kiện tiên quyết của dedup
+## 5. Choosing a business key: prerequisite for deduplication
 
-**Business key** là một tổ hợp thuộc tính nghiệp vụ giúp nhận diện một thực thể/sự kiện trong phạm vi xác định, khác với **surrogate key** chỉ là ID kỹ thuật của một hàng.
+A **business key** is a combination of business attributes identifying an entity/event within a defined scope, unlike a **surrogate key** which is just a technical row ID.
 
-| Đối tượng | Surrogate key | Business key có thể phù hợp | Lưu ý |
+| Object | Surrogate key | Potentially suitable business key | Notes |
 |---|---|---|---|
-| Đơn hàng | `orders.id` UUID | `(tenant_id, external_order_ref)` | Mã nguồn phải có tính duy nhất theo contract |
-| Shipment | `shipment_id` | `(provider_id, provider_shipment_ref)` | Cùng order có thể nhiều shipment |
-| Payment attempt | `attempt_id` | `(tenant_id, provider, provider_attempt_id)` | Không gộp các lần thanh toán hợp lệ |
-| Event | `event_row_id` | `(source_system, source_event_id)` | Cần phân biệt event mới với re-delivery |
-| Customer profile | `customer_id` | Thường không có một khóa đơn giản toàn cục | Cần quyết định entity resolution |
-| Ticket | `ticket_uuid` | `(tenant_id, external_ticket_id)` | Ticket trùng nội dung chưa chắc cùng vụ việc |
+| Order | `orders.id` UUID | `(tenant_id, external_order_ref)` | Source code must be unique per contract |
+| Shipment | `shipment_id` | `(provider_id, provider_shipment_ref)` | Same order may have multiple shipments |
+| Payment attempt | `attempt_id` | `(tenant_id, provider, provider_attempt_id)` | Do not merge valid separate payment attempts |
+| Event | `event_row_id` | `(source_system, source_event_id)` | Distinguish new events from re-deliveries |
+| Customer profile | `customer_id` | Often lacks a simple global key | Requires entity resolution decisions |
+| Ticket | `ticket_uuid` | `(tenant_id, external_ticket_id)` | Duplicate ticket content ≠ same case |
 
-### 5.1. Khóa phải có scope
+### 5.1. Keys must be scoped
 
-`order_number = 1001` có thể tồn tại hợp lệ ở tenant A và tenant B. Unique chỉ theo `order_number` có thể tạo collision hoặc làm rò rỉ việc tồn tại đơn của tenant khác qua lỗi đăng ký.
+`order_number = 1001` can validly exist in Tenant A and Tenant B. Uniqueness on `order_number` alone can cause collisions or leak the existence of another tenant's order via creation errors.
 
-Ví dụ nên xét:
+Consider:
 
 ~~~text
 business_key = (source_system, tenant_id, external_order_ref)
 ~~~
 
-Nếu `source_system` và `tenant_id` là thành phần tin cậy có thể xác minh, một chỉ số duy nhất theo ba thành phần này giúp ngăn một mã external được tạo lại ngoài ý muốn **trong đúng phạm vi nguồn**.
+If `source_system` and `tenant_id` are trusted verifiable components, a unique constraint on all three prevents accidental duplicate external IDs **within the right source scope**.
 
-### 5.2. Missing/NULL business key
+### 5.2. Missing/NULL business keys
 
-Một giá trị `NULL` không tự bằng `NULL` khác theo nhiều semantics SQL. Không được dùng `GROUP BY COALESCE(email, 'UNKNOWN')` rồi gộp tất cả hồ sơ không có email thành một khách.
+A `NULL` does not equal another `NULL` in standard SQL semantics. Never write `GROUP BY COALESCE(email, 'UNKNOWN')` and merge all emailless profiles into one customer.
 
-Khi một business key bắt buộc, hãy **kiểm tra NOT NULL** hoặc quarantine record thiếu khóa. Nếu không thể có khóa, cần matching theo những thuộc tính khác hoặc workflow review, không cưỡng ép merge thiếu chứng cứ.
+When a business key is mandatory, **enforce NOT NULL** or quarantine keyless records. If no key is possible, match on other attributes with a review workflow—never force merges without evidence.
 
-### 5.3. Business key có thể thay đổi
+### 5.3. Business keys can change
 
-Số điện thoại, email, tên và địa chỉ có thể đổi, bị tái sử dụng hoặc dùng chung. Đừng chọn chúng làm khóa canonical bất biến cho một con người nếu không phù hợp nghiệp vụ. Một hệ thống có thể dùng ID nội bộ bền vững, còn email/phone chỉ là **tín hiệu tìm ứng viên trùng**, kèm xác minh bổ sung.
+Phone numbers, emails, names, and addresses can change, be recycled, or be shared. Avoid picking them as immutable canonical keys for human beings unless business semantics justify it. Systems can use stable internal IDs, treating email/phone as **signals for candidate duplicates** subject to extra verification.
 
-## 6. Exact duplicate: phát hiện trùng theo khóa và nội dung
+## 6. Exact duplicates: detecting duplication by key and content
 
-Exact duplicate thường là trường hợp dễ xác định nhất khi contract quy định một sự kiện chỉ xuất hiện một lần.
+Exact duplicates are usually clearest when contracts stipulate an event occurs only once.
 
-Giả sử có bảng staging:
+Suppose a staging table:
 
 ~~~text
 raw_order_events(
@@ -178,7 +178,7 @@ raw_order_events(
 )
 ~~~
 
-Nếu mỗi `(tenant_id, source_system, source_event_id)` phải duy nhất, có thể tìm nhóm bị lặp:
+If `(tenant_id, source_system, source_event_id)` must be unique, find duplicated groups:
 
 ~~~sql
 SELECT
@@ -192,27 +192,27 @@ GROUP BY tenant_id, source_system, source_event_id
 HAVING COUNT(*) > 1;
 ~~~
 
-**Đọc kết quả:** truy vấn tìm **nhóm khóa lặp** theo giả định contract. Nó chưa chứng minh các payload giống nhau hoặc việc merge có thể an toàn: hai event cùng ID nhưng nội dung khác có thể biểu thị **lỗi nguồn, reuse ID, tấn công hoặc corruption**.
+**Reading results:** the query finds **repeated key groups** under contract assumptions. It does not prove payloads match or merging is safe: two events sharing an ID yet differing in content may indicate **source bugs, ID reuse, attacks, or corruption**.
 
-### 6.1. Cùng ID nhưng payload khác
+### 6.1. Same ID, different payload
 
-Nếu một event ID lặp với hai payload hash khác nhau, không chọn bản “mới hơn” mù quáng. Cần:
+If a repeated event ID carries two different payload hashes, never blindly pick the "newer" one. Instead:
 
-1. Quarantine nhóm xung đột theo chính sách.
-2. Kiểm tra version contract, nguồn phát, thời điểm, ordering và chữ ký khi có.
-3. Xác định ID bị reuse hay có lỗi cập nhật.
-4. Chọn hành động do owner có thẩm quyền phê duyệt.
-5. Giữ metadata audit đủ để điều tra nhưng không chép raw PII không cần.
+1. Quarantine the conflicting group per policy.
+2. Inspect contract version, producer, timestamp, ordering, and signatures if present.
+3. Determine whether the ID was reused or an update error occurred.
+4. Apply the action approved by the authoritative owner.
+5. Retain audit metadata sufficient for investigation without copying unnecessary raw PII.
 
-Hash nội dung có ích để nhận biết **có thay đổi hay không**, nhưng hash giống nhau không phải bằng chứng pháp lý tuyệt đối về cùng thực thể, và hash của dữ liệu cá nhân vẫn có thể bị đối chiếu.
+Content hashes help detect **whether changes occurred**, yet matching hashes are not absolute legal proof of the same entity, and hashes of personal data remain linkable.
 
-### 6.2. Nguyên tắc về giá trị lặp hợp lệ
+### 6.2. Principle on legitimate repeated values
 
-Cùng `order_total`, cùng `customer_id` hoặc cùng timestamp gần nhau không đủ để gọi là duplicate. Một khách có thể đặt hai đơn giống hệt trong một phút. Chỉ gộp khi business key/idempotency context cho thấy hai record đại diện một hành động duy nhất.
+Identical `order_total`, `customer_id`, or close timestamps do not suffice to call records duplicates. One customer can place two identical orders within a minute. Merge only when business key/idempotency context shows two records represent a single action.
 
-## 7. SQL ROW_NUMBER để chọn ứng viên canonical, không xóa vội
+## 7. SQL ROW_NUMBER to select canonical candidates without hasty deletion
 
-Một cách chọn một dòng đại diện trong nhóm duplicate:
+One way to pick a representative row inside a duplicate group:
 
 ~~~sql
 WITH ranked AS (
@@ -238,19 +238,19 @@ FROM ranked
 WHERE rn > 1;
 ~~~
 
-Ở đây `rn > 1` chỉ tạo **danh sách dòng phụ theo luật xếp hạng minh họa**. Chưa được `DELETE` chỉ vì `rn > 1`:
+Here `rn > 1` only produces a **list of secondary rows under an illustrative ranking rule**. Do not run `DELETE` just because `rn > 1`:
 
-- Event có thể có revision/correction được phép.
-- `observed_at` do client khai có thể không đáng tin.
-- Payload khác nhau có thể cần review.
-- Một số dòng đã được dùng làm tham chiếu bởi job/downstream.
-- Nghĩa vụ giữ audit có thể cần giữ lịch sử event.
+- Events may carry authorized revisions/corrections.
+- Client-supplied `observed_at` may be untrustworthy.
+- Differing payloads may require review.
+- Some rows may already be referenced by downstream jobs.
+- Audit obligations may require retaining event history.
 
-**Lựa chọn canonical phải ổn định và có thứ tự tiebreaker**, nếu không hai lần chạy có thể chọn hai bản khác nhau. Với hồ sơ con người, không được dùng `ROW_NUMBER` theo ngày mới nhất như tiêu chí xác minh “cùng người”.
+**Canonical selection must be deterministic with explicit tiebreakers**, or two runs may select different records. For human profiles, never use `ROW_NUMBER` by latest date as verification of "same person."
 
-### 7.1. Preview trước, thực thi sau
+### 7.1. Preview first, execute second
 
-Quy trình giảm rủi ro:
+Risk-reducing workflow:
 
 ~~~text
 Detect candidate groups
@@ -263,15 +263,15 @@ Detect candidate groups
     -> verify quality + rights + lifecycle
 ~~~
 
-Một câu SQL xóa được N dòng **không đủ để xác nhận thành công** nếu báo cáo BI, API, search hoặc yêu cầu xóa vẫn tham chiếu sai.
+A SQL query deleting N rows **does not confirm success** if BI reports, APIs, search, or deletion requests still hold broken references.
 
-## 8. Ngăn trùng từ database: unique constraint và UPSERT
+## 8. Preventing duplicates at the database: unique constraints and UPSERT
 
-Phòng ngừa tạo duplicate thường ít rủi ro hơn việc xử lý các bản đã nhân rộng.
+Preventing duplicate creation is usually far less risky than cleaning up propagated duplicates.
 
-### 8.1. Unique key cho đối tượng có định danh nghiệp vụ đáng tin
+### 8.1. Unique keys for objects with trusted business identifiers
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE external_orders (
@@ -286,9 +286,9 @@ CREATE TABLE external_orders (
 );
 ~~~
 
-**Điều kiện áp dụng:** tổ chức đã xác minh `external_order_ref` thực sự duy nhất cho một đơn trong nguồn và tenant. Nếu một source cho phép tái sử dụng mã theo kỳ, cần thêm thành phần business key tương ứng. Không sao chép constraint này sang mọi domain.
+**Preconditions:** the organization verified `external_order_ref` is genuinely unique per order within that source and tenant. If a source reuses codes by period, add the corresponding business-key component. Do not copy this constraint blindly across every domain.
 
-### 8.2. Upsert có điều kiện
+### 8.2. Conditional upsert
 
 ~~~sql
 INSERT INTO external_orders (
@@ -302,33 +302,33 @@ ON CONFLICT (tenant_id, source_system, external_order_ref)
 DO NOTHING;
 ~~~
 
-`DO NOTHING` phù hợp khi trùng nghĩa là “đã ghi rồi” và không cần cập nhật bản ghi. Nó **không tự chứng minh** payload mới hoàn toàn giống payload cũ. Với sự kiện giao dịch hoặc payment, cần xử lý **cùng key + payload khác** theo conflict policy rõ ràng, không âm thầm bỏ thông tin.
+`DO NOTHING` fits when duplicate means "already recorded" and no update is needed. It **does not verify** the new payload matches the old payload. For transactional or payment events, handle **same key + different payload** per explicit conflict policy rather than silently dropping info.
 
-Nếu dùng `DO UPDATE`, phải định nghĩa:
+If using `DO UPDATE`, define:
 
-- Những trường được phép thay đổi.
-- Điều kiện version/ordering/concurrency.
-- Có được sửa `tenant_id`, owner hoặc classification không?
-- Có thể làm ghi đè giá trị đúng bằng dữ liệu lỗi thời không?
-- Có cần audit trước/sau và quyền actor không?
+- Which fields may change.
+- Version/ordering/concurrency conditions.
+- Whether `tenant_id`, owner, or classification may change.
+- Whether accurate values could be overwritten by stale data.
+- Whether before/after audit and actor permissions are required.
 
-### 8.3. Unique NULL, soft delete và dữ liệu lịch sử
+### 8.3. Unique NULLs, soft deletes, and historical data
 
-Trong PostgreSQL và nhiều SQL DB, unique constraint truyền thống có semantics đặc biệt với `NULL`; nhiều giá trị NULL có thể cùng tồn tại. PostgreSQL có khả năng `NULLS NOT DISTINCT` ở các phiên bản hỗ trợ, nhưng chỉ dùng nếu business semantics thực sự coi NULL bằng nhau.
+In PostgreSQL and many SQL DBs, traditional unique constraints have special `NULL` semantics allowing multiple NULLs. PostgreSQL supports `NULLS NOT DISTINCT` on newer versions—use only if business semantics genuinely treat NULLs as equal.
 
-Với soft delete, một partial unique index như “chỉ unique khi `deleted_at IS NULL`” có thể đúng với một số entity, nhưng lại mở khả năng tái tạo cùng mã khi bản cũ bị soft-delete. Cần phân tích identity, retention, restore và việc có được reuse key hay không, không tự dùng partial index chỉ để vượt constraint.
+With soft deletes, a partial unique index like "unique only when `deleted_at IS NULL`" fits some entities, yet allows re-creating the same code once an old record is soft-deleted. Analyze identity, retention, restores, and whether key reuse is permitted before adding partial indexes merely to bypass constraints.
 
-### 8.4. Constraint không thay authorization
+### 8.4. Constraints do not replace authorization
 
-Một unique violation có thể bộc lộ rằng một ID hoặc email đã tồn tại. Cần giới hạn thông báo lỗi, rate limiting phù hợp và không cho người dùng suy luận dữ liệu tenant khác từ message chi tiết của DB. Quyền CREATE/UPDATE phải vẫn kiểm tra đúng actor, tenant và purpose.
+A unique violation can reveal that an ID or email already exists. Limit error messages, apply appropriate rate limiting, and prevent users from inferring another tenant's data via detailed DB error messages. CREATE/UPDATE permissions must still check actor, tenant, and purpose.
 
-## 9. Idempotency cho API: retry không tạo nhiều giao dịch
+## 9. API idempotency: retries without duplicate transactions
 
-Một request có thể đã thành công ở server nhưng client nhận timeout. Nếu client gửi lại, hệ thống phải biết đây là **cùng một ý định** hay **giao dịch mới hợp lệ**.
+A request may succeed on the server while the client sees a timeout. When the client retries, the system must tell **same intent** apart from **valid new transaction**.
 
 ### 9.1. Idempotency key
 
-Ví dụ một API tạo đơn có thể nhận:
+An order-creation API might accept:
 
 ~~~text
 POST /orders
@@ -341,18 +341,18 @@ body: {
 }
 ~~~
 
-Idempotency key cần được **scope đúng theo principal/tenant/operation**, không được tin rằng key ngẫu nhiên tự thay authorization. Backend lưu trạng thái yêu cầu và outcome trong thời hạn theo nghiệp vụ.
+Idempotency keys must be **scoped properly by principal/tenant/operation**; never assume random keys replace authorization. The backend persists request state and outcome for a business-appropriate duration.
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Key mới, payload hợp lệ | Thực hiện đúng một lần theo contract |
-| Cùng key, cùng payload, request đã hoàn tất | Trả outcome đã ghi, không tạo đơn thứ hai |
-| Cùng key khi request đang chạy | Chặn/đợi hoặc trả trạng thái đang xử lý theo thiết kế |
-| Cùng key nhưng payload khác | Báo conflict, không âm thầm tạo hoặc đổi đơn |
-| Key hết thời hạn | Cần chính sách rõ về retry, tái sử dụng và hậu quả |
-| Key từ tenant khác | Không dùng chung outcome/dữ liệu; vẫn xác thực và authorize |
+| New key, valid payload | Execute exactly once per contract |
+| Same key, same payload, already completed | Return recorded outcome, create no second order |
+| Same key while request is in flight | Block/wait or return in-progress status per design |
+| Same key with different payload | Return conflict; never silently create or alter order |
+| Key expired | Needs clear policy on retries, reuse, and consequences |
+| Key from another tenant | Never share outcome/data; still authenticate and authorize |
 
-### 9.2. Giả mã xử lý an toàn
+### 9.2. Safe handling pseudocode
 
 ~~~text
 function createOrder(request, principal):
@@ -379,17 +379,17 @@ function createOrder(request, principal):
     return minimalOrderResponse(order)
 ~~~
 
-Đây là **giả mã**, không phải code production. Hệ phân tán có thể cần transaction/outbox/saga; không thể tuyên bố exactly-once end-to-end chỉ vì API có key. Cần xử lý crash ở các mốc commit, timeout và side effects như gửi email, thanh toán hoặc tạo shipment.
+This is **pseudocode**, not production code. Distributed systems may require transactions/outbox/sagas; API keys alone cannot claim end-to-end exactly-once. Handle crashes around commits, timeouts, and side effects like sending emails, payments, or creating shipments.
 
-### 9.3. Không log body hoặc idempotency token không cần
+### 9.3. Do not log unneeded bodies or idempotency tokens
 
-Khóa idempotency, reference và digest có thể vẫn là metadata nhạy cảm. Không lưu raw credit card/payment fields hoặc request body vào idempotency table chỉ để so sánh. Digest an toàn hơn phải được cân nhắc theo độ dễ đoán của dữ liệu, tránh làm lộ thông tin qua hash công khai.
+Idempotency keys, references, and digests can remain sensitive metadata. Never store raw credit card/payment fields or request bodies in idempotency tables just for comparison. Safer digests must account for data guessability to prevent leaks via exposed hashes.
 
-## 10. Message broker: at-least-once và consumer idempotent
+## 10. Message brokers: at-least-once and idempotent consumers
 
-Nhiều broker và pipeline có thể **gửi lại cùng sự kiện** sau timeout, consumer crash hoặc rebalance. “Đã nhận hai lần” không đồng nghĩa “có hai sự kiện nghiệp vụ”.
+Many brokers and pipelines **redeliver the same event** after timeouts, consumer crashes, or rebalances. "Received twice" does not mean "two business events."
 
-### 10.1. Event envelope tối thiểu
+### 10.1. Minimal event envelope
 
 ~~~json
 {
@@ -403,9 +403,9 @@ Nhiều broker và pipeline có thể **gửi lại cùng sự kiện** sau time
 }
 ~~~
 
-Event thực cần phân loại theo payload và purpose. Ví dụ này **không** chứa tên, email, điện thoại hoặc địa chỉ khách hàng vì consumer đếm số shipment hoàn tất không cần những trường đó.
+Real events need classification by payload and purpose. This example **omits** customer names, emails, phones, or addresses because a consumer counting completed shipments does not need them.
 
-### 10.2. Inbox/dedup registry theo consumer
+### 10.2. Per-consumer inbox/dedup registry
 
 ~~~text
 function onMessage(message):
@@ -426,18 +426,18 @@ function onMessage(message):
     return ACK_SUCCESS
 ~~~
 
-Quan trọng:
+Important:
 
-- `insertInboxIfAbsent` và thay đổi nghiệp vụ phải được đồng bộ giao dịch **trong cùng vùng có khả năng transaction**, hoặc có thiết kế phục hồi tương đương.
-- Nếu consumer tạo side effect bên ngoài, cần idempotency ở **đích bên ngoài** hoặc cơ chế outbox/workflow riêng.
-- Inbox key phải đủ scope theo nguồn và consumer, tránh collision.
-- **Dedup window** phải phù hợp replay/retention và khả năng event đến trễ.
-- Không xóa toàn bộ inbox keys quá sớm rồi replay khiến event cũ được áp lại.
-- Bất kỳ event ID được reuse với payload xung đột phải được xử lý bằng policy, không mặc định ACK như trùng đúng.
+- `insertInboxIfAbsent` and business state updates must be synchronized **within the same transactional boundary**, or have equivalent recovery design.
+- If the consumer triggers external side effects, apply idempotency at the **external target** or use separate outbox/workflow mechanisms.
+- Inbox keys must be scoped by source and consumer to avoid collisions.
+- **Dedup windows** must cover replay/retention windows and potential late events.
+- Do not purge inbox keys too early if replays can reapply old events.
+- Any reused event ID with conflicting payloads must follow conflict policy, never silently ACK as an exact duplicate.
 
-### 10.3. Late arrivals và thứ tự sự kiện
+### 10.3. Late arrivals and event ordering
 
-Một shipment có thể phát `IN_TRANSIT`, `DELIVERED` rồi một retry của `IN_TRANSIT` đến sau. Idempotency theo event ID **không đủ** để ngăn trạng thái đi lùi nếu đó là hai event khác nhau. Cần kiểm tra version/sequence/timestamp đáng tin và transition rules.
+A shipment may emit `IN_TRANSIT`, `DELIVERED`, and then a delayed retry of `IN_TRANSIT`. Idempotency by event ID **does not prevent state regression** when those are two distinct events. Check trusted version/sequence/timestamps and transition rules.
 
 ~~~text
 if incoming.eventVersion <= stored.lastAppliedEventVersion:
@@ -447,28 +447,28 @@ else:
     applyAndRecordVersion()
 ~~~
 
-Event version có thể do producer bảo đảm theo từng aggregate; nếu không có bảo đảm này, cần mô hình ordering khác. Không tự tin rằng `ingested_at` lớn hơn tức nội dung đúng hơn.
+Event versions may be guaranteed by producers per aggregate; without that guarantee, use another ordering model. Never assume a larger `ingested_at` means truer content.
 
-## 11. ETL, batch, CDC và lỗi duplicate khi JOIN
+## 11. ETL, batch, CDC, and duplicate errors from JOINs
 
 ### 11.1. Batch replay
 
-Một job chạy lại kỳ tháng có thể ghi thêm các record giống nhau nếu dùng `INSERT` không có merge key hoặc partition strategy.
+A job re-running a monthly period may append duplicate rows if it uses `INSERT` without a merge key or partition strategy.
 
-Phương án:
+Approaches:
 
-- Chọn business key và ingestion ID rõ.
-- Sử dụng `MERGE`/upsert đúng semantics của engine.
-- Có checkpoint và idempotent backfill.
-- Phân biệt nguồn snapshot với luồng CDC.
-- Rà dữ liệu staging sau khi job fail/retry.
-- Kiểm tra dữ liệu được lưu ở queue, landing bucket và DLQ.
+- Choose clear business keys and ingestion IDs.
+- Use `MERGE`/upsert matching engine semantics.
+- Maintain checkpoints and idempotent backfills.
+- Separate snapshot sources from CDC streams.
+- Inspect staging data after job failures/retries.
+- Check data held in queues, landing buckets, and DLQs.
 
-Không xóa tất cả rồi ghi lại khi có nghĩa vụ audit, quy tắc access hoặc truy vấn đang hoạt động mà chưa thiết kế transition.
+Never truncate-and-reload when audit obligations, access rules, or active queries exist without designing safe transitions.
 
-### 11.2. JOIN fan-out không phải duplicate bản ghi nguồn
+### 11.2. JOIN fan-out is not source record duplication
 
-Giả sử:
+Suppose:
 
 ~~~text
 orders:
@@ -479,7 +479,7 @@ ORD-1, ITEM-A
 ORD-1, ITEM-B
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT o.order_id, o.total, i.item_id
@@ -487,9 +487,9 @@ FROM orders o
 JOIN order_items i ON i.order_id = o.order_id;
 ~~~
 
-Sẽ trả hai dòng chứa `ORD-1`, nhưng đây là **hai quan hệ item hợp lệ**. Nếu tính `SUM(o.total)` sau JOIN, doanh thu có thể bị nhân đôi. Cách xử lý là **chọn hạt dữ liệu (grain) phù hợp hoặc pre-aggregate đúng bảng**, không xóa item thứ hai.
+Returns two rows containing `ORD-1`, representing **two valid item relationships**. Computing `SUM(o.total)` post-JOIN would double-count revenue. The fix is **choosing the right grain or pre-aggregating properly**, not deleting the second item.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT SUM(total) AS total_revenue
@@ -497,9 +497,9 @@ FROM orders
 WHERE status = 'COMPLETED';
 ~~~
 
-Khi báo cáo cần điều kiện theo item, phải định nghĩa chính xác order-level vs item-level grain, dùng `EXISTS`, pre-aggregation hoặc một chiến lược khác bảo toàn semantics.
+When reports filter by item conditions, define order-level vs. item-level grain explicitly, using `EXISTS`, pre-aggregation, or another semantics-preserving strategy.
 
-### 11.3. Kiểm soát cardinality
+### 11.3. Cardinality checks
 
 ~~~text
 source_order_rows = count_distinct_orders(orders)
@@ -510,120 +510,119 @@ if joined_order_rows > joined_distinct_orders:
     investigate_expected_one_to_many_relationship()
 ~~~
 
-Số dòng tăng sau JOIN có thể là đúng; **cảnh báo khi không phù hợp với contract**, không tự đánh dấu mọi fan-out là dữ liệu trùng cần xóa.
+Row growth after a JOIN can be valid; **alert when it violates the contract**, rather than automatically flagging every fan-out as duplicate data to delete.
 
-## 12. Normalization và canonicalization — chuẩn hóa trước khi đối sánh
+## 12. Normalization and canonicalization — standardizing before matching
 
-Nhiều bản ghi “không giống chuỗi” vì khác cách biểu diễn. Nhưng chuẩn hóa sai cũng có thể làm hai thực thể khác nhau trông giống nhau.
+Many records "look different as strings" due to representation variance. Yet faulty normalization can also make two distinct entities look identical.
 
-| Loại dữ liệu | Biến thể thường gặp | Cách tiếp cận |
+| Data type | Common variants | Approach |
 |---|---|---|
-| Unicode | Ký tự tổ hợp hoặc dựng sẵn | Unicode normalization có kiểm thử |
-| Tên | Dấu, khoảng trắng, chữ hoa/thường | Chuẩn hóa để sinh ứng viên; không coi tên trùng là chứng minh identity |
-| Email | Chữ hoa/thường, khoảng trắng | Đánh giá domain, provider semantics và khả năng liên kết |
-| Điện thoại | Prefix nội địa/quốc tế, dấu cách | Chuẩn hóa theo quốc gia/ngữ cảnh; kiểm tra số hợp lệ |
-| Địa chỉ | Viết tắt, thứ tự thành phần | Chuẩn hóa theo ngôn ngữ/địa phương, kết hợp bằng chứng khác |
-| Mã sản phẩm | Dấu gạch, leading zeros | Tuân theo mã chuẩn và contract nguồn |
-| Timestamp | Offset và timezone | Chuyển mốc so sánh nhưng giữ đủ ngữ nghĩa nghiệp vụ |
-| Đơn vị đo | kg/g, VND/đơn vị khác | Chuyển đổi có version và quy tắc làm tròn |
+| Unicode | Composed vs. decomposed characters | Tested Unicode normalization |
+| Names | Diacritics, whitespace, casing | Normalize to generate candidates; never treat matching names as proof of identity |
+| Emails | Casing, whitespace | Evaluate domain, provider semantics, and linkability |
+| Phones | Domestic/international prefixes, spaces | Normalize per country/context; validate numbers |
+| Addresses | Abbreviations, component order | Normalize per language/locality, combine with other evidence |
+| Product codes | Hyphens, leading zeros | Follow canonical codes and source contracts |
+| Timestamps | Offsets and timezones | Convert comparison anchors while keeping business semantics |
+| Units | kg/g, VND/other units | Versioned conversions and rounding rules |
 
-### 12.1. Email không phải business key toàn năng
+### 12.1. Email is not an all-purpose business key
 
-Không mặc định loại bỏ dấu chấm, phần sau dấu cộng hoặc mọi khác biệt chữ hoa cho tất cả email provider: những semantics này **khác nhau theo nhà cung cấp** và một số địa chỉ có thể dùng chung. Nên dùng cách chuẩn hóa có căn cứ, đồng thời giới hạn mục đích xử lý và không dùng email làm khóa nhận diện con người tuyệt đối.
+Do not blindly strip dots, plus-tags, or case differences across all email providers: those semantics **vary by provider** and some addresses are shared. Use justified normalization, limit processing purpose, and never use email as an absolute human identifier.
 
-### 12.2. Unicode và tiếng Việt
+### 12.2. Unicode and Vietnamese
 
-Tên `Nguyễn Văn An` có thể được biểu diễn bằng Unicode dạng dựng sẵn hoặc tổ hợp dấu. Chuẩn hóa Unicode giúp so sánh nhất quán, nhưng:
+The name `Nguyễn Văn An` can be encoded in Unicode NFC (precomposed) or NFD (combining marks). Unicode normalization makes comparisons consistent, yet:
 
-- Bỏ toàn bộ dấu có thể làm **hai tên hợp lệ khác nhau** thành một chuỗi.
-- Thứ tự tên và tên đệm có thể thay đổi.
-- Một người có thể đổi tên.
-- Nhiều người có thể cùng họ tên.
+- Stripping all diacritics can collapse **two distinct valid names** into one string.
+- Given-name and middle-name order can vary.
+- One person can change names.
+- Many people share the same full name.
 
-Do đó **normalized name chỉ nên là một đặc trưng ghép cặp**, không phải lệnh merge tự động cho hồ sơ khách hàng.
+Hence **normalized names should serve only as a matching feature**, never an automatic merge command for customer profiles.
 
-### 12.3. Không ghi bản rõ nhiều hơn vì normalization
+### 12.3. Do not log extra plaintext due to normalization
 
-Nếu đã có trường tên/email nhạy cảm, chuẩn hóa tạo thêm một dạng dữ liệu có thể liên kết. Hãy xem nó là **dữ liệu cần bảo vệ**, hạn quyền, retention và tránh ghi raw/normalized value vào log hoặc ticket thông thường.
+If sensitive names/emails are already present, normalization creates another linkable representation. Treat it as **protected data**—restrict permissions, retention, and keep raw/normalized values out of routine logs or tickets.
 
-## 13. Fuzzy matching và entity resolution
+## 13. Fuzzy matching and entity resolution
 
-Khi không có business key đáng tin, hệ thống có thể cần **entity resolution**: quyết định hai record có cùng người, cùng tổ chức hoặc cùng thực thể nghiệp vụ không.
+When no trusted business key exists, systems may need **entity resolution**: deciding whether two records represent the same person, organization, or business entity.
 
-Quy trình thường gồm:
+Typical workflow:
 
-1. **Blocking/candidate generation:** tạo nhóm ứng viên có khả năng trùng thay vì so mọi cặp.
-2. **Feature computation:** tính tương đồng từ những thuộc tính được phép (tên, liên hệ, địa chỉ, quan hệ, ID nguồn, bối cảnh).
-3. **Scoring:** quy tắc hoặc mô hình ước lượng mức phù hợp.
-4. **Thresholding:** phân nhóm high-confidence, ambiguous và non-match.
-5. **Human review:** xử lý vùng không chắc chắn theo quyền hạn.
-6. **Merge/Link decision:** lưu quyết định, provenance và lý do.
-7. **Monitoring:** đánh giá false merges, missed matches và drift khi dữ liệu đổi.
+1. **Blocking/candidate generation:** group likely duplicate candidates rather than comparing every pair.
+2. **Feature computation:** compute similarity across permitted attributes (name, contact, address, links, source ID, context).
+3. **Scoring:** rules or models estimating match likelihood.
+4. **Thresholding:** split into high-confidence, ambiguous, and non-match.
+5. **Human review:** resolve uncertain zones under proper authority.
+6. **Merge/Link decision:** persist decision, provenance, and rationale.
+7. **Monitoring:** track false merges, missed matches, and drift as data evolves.
 
 ~~~mermaid
 flowchart TD
-    A["Bản ghi từ nguồn được duyệt"] --> B["Chuẩn hóa trong vùng bảo vệ"]
-    B --> C["Candidate blocking<br/>giảm số cặp so sánh"]
-    C --> D["Feature matching<br/>theo purpose và quyền"]
+    A["Records from approved sources"] --> B["Normalize inside protected zone"]
+    B --> C["Candidate blocking<br/>reduce pair comparisons"]
+    C --> D["Feature matching<br/>per purpose and permissions"]
     D --> E{"Confidence + risk"}
-    E -->|"Độ tin cậy cao<br/>theo policy"| F["Approved automatic link<br/>nếu hợp lệ"]
-    E -->|"Không chắc chắn"| G["Human review<br/>evidence tối thiểu"]
-    E -->|"Không khớp"| H["Keep separate"]
-    G --> I{"Quyết định"}
+    E -->|"High confidence<br/>per policy"| F["Approved automatic link<br/>if valid"]
+    E -->|"Uncertain"| G["Human review<br/>minimal evidence"]
+    E -->|"Non-match"| H["Keep separate"]
+    G --> I{"Decision"}
     I -->|"Same entity"| J["Merge/link plan<br/>provenance + permissions"]
     I -->|"Different"| H
     F --> J
     J --> K["Downstream remediation<br/>test + audit + lifecycle"]
 ~~~
 
-### 13.1. Confidence không thay bằng chứng và quyền
+### 13.1. Confidence does not replace evidence and authority
 
-Một model trả score 0,97 **không tự có nghĩa 97% xác suất đúng** nếu score chưa được hiệu chuẩn và kiểm thử trên dữ liệu đại diện. Đặc biệt với dữ liệu cá nhân, hậu quả **false merge** có thể nghiêm trọng hơn bỏ sót một duplicate: người dùng A có thể thấy giao dịch của B hoặc lịch sử sai bị gán cho tài khoản.
+A model returning score 0.97 **does not automatically mean a 97% probability of correctness** unless calibrated and tested on representative data. Especially for personal data, the harm of a **false merge** can far exceed missing a duplicate: User A may see User B's transactions or have wrong history attached to their account.
 
-### 13.2. Ngưỡng theo rủi ro
+### 13.2. Risk-based thresholds
 
-| Kết quả matching | Xử lý tham khảo |
+| Matching outcome | Reference handling |
 |---|---|
-| Match chắc chắn theo khóa được chứng thực | Tự xử lý nếu domain policy cho phép |
-| Nhiều bằng chứng phù hợp nhưng không chắc chắn | Đưa vào review, không mở quyền |
-| Tên giống nhưng thiếu định danh xác minh | Giữ tách biệt, yêu cầu bằng chứng khác |
-| Hai hồ sơ cùng tên nhưng tenant khác | Không cross-merge nếu không có thẩm quyền và mục đích |
-| Matching mâu thuẫn về dữ liệu nhạy cảm | Escalate, giữ bảo vệ thận trọng |
-| Detector báo “candidate duplicate” | Ghi trạng thái nghi vấn, không gán đã xác nhận |
+| Certain match on verified keys | Auto-handle if domain policy allows |
+| Strong supporting evidence yet uncertain | Route to review, do not open access |
+| Similar name lacking verified identifiers | Keep separate, require additional evidence |
+| Two profiles with same name in different tenants | Never cross-merge without authority and purpose |
+| Match conflicts on sensitive data | Escalate, maintain conservative protection |
+| Detector flags "candidate duplicate" | Record suspected status, do not mark confirmed |
 
-Không nên dùng một ngưỡng giống nhau cho **event replay** và **hồ sơ người**; mức hậu quả của merge sai khác nhau đáng kể.
+Never apply the same threshold to **event replays** and **human profiles**; the consequences of a wrong merge differ vastly.
 
-### 13.3. Quyền riêng tư khi chạy matching
+### 13.3. Privacy when running matching
 
-Entity resolution thường đòi kết hợp dữ liệu từ nhiều nguồn, do đó có rủi ro tạo **profile phong phú hơn**. Trước khi chạy:
+Entity resolution often combines data across sources, risking creating **richer profiles**. Before running:
 
-- Xác định purpose và người nhận đã được duyệt.
-- Chỉ dùng thuộc tính thật sự cần cho matching.
-- Giữ xử lý ở vùng có quyền, hạn chế raw export và notebook.
-- Không mở rộng quyền đọc chỉ vì hai dataset nằm chung warehouse.
-- Giới hạn retention của candidate pairs/features và review evidence.
-- Ghi version của matcher và quyết định nhưng không chép toàn bộ hồ sơ vào ticket.
+- Confirm approved purpose and recipients.
+- Use only attributes genuinely needed for matching.
+- Keep processing in authorized zones; limit raw exports and notebooks.
+- Do not widen read access merely because two datasets sit in the same warehouse.
+- Limit retention of candidate pairs/features and review evidence.
+- Log matcher versions and decisions without copying whole profiles into tickets.
 
-**Đối sánh để khắc phục dữ liệu trùng không tự tạo quyền sử dụng hồ sơ đã nối cho marketing hoặc phân tích mục đích mới.**
+**Matching to fix duplicates does not grant permission to use linked profiles for marketing or new analytics purposes.**
 
+## 14. Merge, link, and golden records — not always deletion
 
-## 14. Merge, link và golden record — không phải lúc nào cũng xóa
+For customer data, three distinct handling paths exist:
 
-Với dữ liệu khách hàng, có ba hướng xử lý khác nhau:
-
-| Hành động | Ý nghĩa | Khi có thể phù hợp |
+| Action | Meaning | When potentially appropriate |
 |---|---|---|
-| **Ignore replay/duplicate event** | Bỏ qua lần giao nhận lại của cùng event | Event ID và semantics được chứng thực |
-| **Link records** | Hai record vẫn tồn tại nhưng cùng tham chiếu thực thể đã xác minh | Cần bảo toàn nguồn gốc/hợp đồng hoặc lịch sử hệ thống |
-| **Merge records** | Tạo/chọn hồ sơ canonical và chuyển quan hệ về một đại diện | Nghiệp vụ yêu cầu một hồ sơ hiện hành, có quy tắc xung đột |
-| **Retain separate** | Giữ hai hồ sơ riêng | Bằng chứng không đủ hoặc có lý do nghiệp vụ |
-| **Quarantine** | Tạm giữ để reviewer quyết định | Xung đột định danh, quyền, mục đích hoặc thông tin nhạy cảm |
+| **Ignore replay/duplicate event** | Discard redelivery of the same event | Event ID and semantics verified |
+| **Link records** | Both records remain while referencing a verified entity | Need to preserve source/contracts or system history |
+| **Merge records** | Create/select canonical profile and migrate links | Business needs single current profile with conflict rules |
+| **Retain separate** | Keep two separate profiles | Insufficient proof or valid business reason |
+| **Quarantine** | Hold for reviewer decision | Conflicts in identity, permissions, purpose, or sensitive info |
 
-### 14.1. Golden record là gì?
+### 14.1. What is a golden record?
 
-**Golden record** là đại diện chuẩn được dùng cho một thực thể trong một ngữ cảnh nghiệp vụ cụ thể. Nó có thể tổng hợp thuộc tính từ nhiều nguồn nhưng phải có **provenance** — trường dữ liệu đến từ đâu, ai duyệt, phiên bản nào, cập nhật khi nào và mức độ tin cậy.
+A **golden record** is the canonical representation used for an entity in a specific business context. It may combine attributes from multiple sources yet must track **provenance**—where each field came from, who approved it, which version, when updated, and trust level.
 
-Ví dụ, hai nguồn:
+Example, two sources:
 
 ~~~text
 CRM:
@@ -639,90 +638,90 @@ Support:
   verified_at: 2026-11-20
 ~~~
 
-Không được chọn **toàn bộ Support** chỉ vì `verified_at` mới hơn. Trường phone và address có thể được xác minh theo các tiêu chí khác nhau. Một số thuộc tính phải hỏi lại chủ thể hoặc đối chiếu nguồn đáng tin theo policy.
+Do not pick **all of Support** merely because `verified_at` is newer. Phone and address may have been verified under different criteria. Some attributes may require re-confirming with the subject or checking trusted sources per policy.
 
-### 14.2. Quy tắc survivorship theo từng trường
+### 14.2. Field-level survivorship rules
 
-| Thuộc tính | Quy tắc cân nhắc | Lưu ý |
+| Attribute | Rule to consider | Notes |
 |---|---|---|
-| `tenant_id` | Không tự đổi/gộp tenant | Ranh giới quyền ưu tiên hàng đầu |
-| `customer_id` | Chọn canonical ID theo registry và provenance | Giữ alias mapping có kiểm soát |
-| `contact_channel` | Chỉ dùng liên hệ đã xác minh và được phép | Không đoán giá trị đúng từ timestamp |
-| `delivery_address` | Phụ thuộc shipment/mốc sử dụng | Địa chỉ lịch sử có thể cần cho đối soát |
-| `support_consent_or_preference` | Cần provenance, mục đích và thời hạn | Không “lấy bản đồng ý rộng nhất” |
-| `classification` | Đánh giá nhạy cảm của kết quả hợp nhất | Không hạ nhãn vì chọn bản canonical |
-| `retention` | Xem nghĩa vụ riêng của từng nguồn/trường | Không kéo dài mọi dữ liệu theo record sống lâu nhất |
-| `security_notes` | Hạn quyền và phân loại lại | Không tự đưa nội dung bảo mật vào profile chung |
+| `tenant_id` | Never auto-change/merge tenants | Security boundary takes top priority |
+| `customer_id` | Pick canonical ID per registry and provenance | Keep controlled alias mapping |
+| `contact_channel` | Use only verified and permitted contacts | Never guess truth from timestamps alone |
+| `delivery_address` | Depends on shipment/usage milestone | Historical addresses may be needed for reconciliation |
+| `support_consent_or_preference` | Requires provenance, purpose, and expiration | Never "pick the broadest consent" |
+| `classification` | Assess sensitivity of merged output | Do not downgrade labels when picking canonical record |
+| `retention` | Check separate obligations of each source/field | Do not extend all data to the longest-lived record |
+| `security_notes` | Restrict permissions and reclassify | Never pull security content into general profiles |
 
-**Không dùng “mới nhất thắng” làm mặc định cho mọi thuộc tính.** Khi giá trị mâu thuẫn, ghi trạng thái cần xác minh và đừng tự tạo dữ liệu trông chính xác nhưng không có căn cứ.
+**Never default to "newest wins" for every attribute.** When values conflict, record verification-needed status rather than synthesizing plausible-looking unverified data.
 
-### 14.3. Merge có thể mở rộng quyền ngoài ý muốn
+### 14.3. Merging can unintentionally expand permissions
 
-Nếu hồ sơ A chỉ được support team A đọc, còn hồ sơ B thuộc một purpose khác, việc gộp cả hai vào golden record rồi mở quyền cho team A có thể tiết lộ dữ liệu B trái phạm vi. Cần thiết kế **field/record-level provenance, purpose restrictions và tenant/actor scope** ngay khi xét merge.
+If Profile A is readable only by Support Team A while Profile B belongs to a different purpose, merging both into a golden record and exposing it to Team A can disclose B's data out of scope. Design **field/record-level provenance, purpose restrictions, and tenant/actor scope** before merging.
 
-### 14.4. Khi nào chỉ nên link?
+### 14.4. When should you only link?
 
-Có trường hợp hai nguồn cần duy trì identity riêng:
+Sometimes two sources must retain separate identities:
 
-- CRM và hệ thống kế toán sử dụng mã theo hợp đồng khác nhau.
-- Hồ sơ đã gắn chứng cứ audit không được phép sửa lịch sử.
-- Một khách có nhiều account hợp lệ.
-- Một mối quan hệ parent/child hoặc hộ gia đình không tương đương một người.
-- Cần truy vết original IDs cho yêu cầu xóa, sửa và notification downstream.
+- CRM and accounting use distinct codes under contracts.
+- Records carry audit evidence disallowing historical edits.
+- One customer validly holds multiple accounts.
+- Parent/child or household relationships are not one person.
+- Original IDs must remain traceable for downstream deletion, correction, and notifications.
 
-**Link** có thể giảm duplicate trong báo cáo mà không xóa record nguồn, nhưng bảng alias/link cũng là dữ liệu có thể liên kết danh tính và phải được phân loại, hạn quyền và có lifecycle.
+**Linking** eliminates duplicate counting in reports without deleting source records; still, alias/link tables remain identity-linkable data requiring classification, access controls, and lifecycle limits.
 
-## 15. Quy trình xử lý duplicate data có phê duyệt và khả năng truy vết
+## 15. Approved and traceable duplicate-handling workflow
 
-Một workflow an toàn gồm các bước:
+A safe workflow includes:
 
-1. **Define uniqueness policy:** business entity, key, scope tenant và trường hợp lặp hợp lệ.
-2. **Detect:** tạo candidate pairs/groups từ nguồn đã được cấp quyền.
+1. **Define uniqueness policy:** business entity, key, tenant scope, and valid repetitions.
+2. **Detect:** generate candidate pairs/groups from authorized sources.
 3. **Classify:** exact replay, data-entry duplicate, fuzzy identity, join fan-out, copy redundancy.
-4. **Assess impact:** kiểm tra business state, quyền, nhãn, purpose, người nhận, FK, xuất dữ liệu và nghĩa vụ giữ.
-5. **Verify evidence:** xác minh match/conflict; xử lý false positives và thiếu dữ liệu.
-6. **Decide:** ignore, link, merge, quarantine hoặc keep separate theo thẩm quyền.
-7. **Prepare execution:** chọn canonical, mapping, kế hoạch rollback/compensation, migration các tham chiếu.
-8. **Apply safely:** dùng transaction/idempotency khi có thể, kiểm soát concurrency.
-9. **Propagate:** cập nhật cache, index, BI, CRM, search, vendor và yêu cầu deletion/lifecycle.
-10. **Verify:** query assertions, quyền, chất lượng dữ liệu, audit và trạng thái từng đích.
-11. **Prevent recurrence:** sửa API, unique key, message consumer hoặc ETL source.
-12. **Review metrics:** theo dõi false merges, duplicate recurrence và remediation backlog.
+4. **Assess impact:** check business state, permissions, labels, purposes, recipients, FKs, exports, and retention obligations.
+5. **Verify evidence:** verify matches/conflicts; handle false positives and missing info.
+6. **Decide:** ignore, link, merge, quarantine, or keep separate under proper authority.
+7. **Prepare execution:** pick canonical, mapping, rollback/compensation plan, reference migrations.
+8. **Apply safely:** use transactions/idempotency where possible, control concurrency.
+9. **Propagate:** update caches, indexes, BI, CRM, search, vendors, and deletion/lifecycle requests.
+10. **Verify:** query assertions, permissions, data quality, audits, and target statuses.
+11. **Prevent recurrence:** fix APIs, unique keys, message consumers, or ETL sources.
+12. **Review metrics:** track false merges, duplicate recurrence, and remediation backlog.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện candidate duplicate"] --> B["Kiểm tra business key<br/>tenant + purpose"]
-    B --> C{"Loại trùng?"}
-    C -->|"Event replay rõ"| D["Idempotency / ignore duplicate"]
-    C -->|"Join fan-out"| E["Sửa grain và query logic"]
-    C -->|"Identity có thể trùng"| F["Evidence + classification<br/>privacy risk review"]
-    F --> G{"Đủ bằng chứng?"}
-    G -->|"Không"| H["Quarantine / human review"]
-    G -->|"Có"| I{"Merge hay link?"}
+    A["Detect candidate duplicate"] --> B["Check business key<br/>tenant + purpose"]
+    B --> C{"Duplicate type?"}
+    C -->|"Clear event replay"| D["Idempotency / ignore duplicate"]
+    C -->|"Join fan-out"| E["Fix grain and query logic"]
+    C -->|"Possible identity duplicate"| F["Evidence + classification<br/>privacy risk review"]
+    F --> G{"Sufficient evidence?"}
+    G -->|"No"| H["Quarantine / human review"]
+    G -->|"Yes"| I{"Merge or link?"}
     I --> J["Canonical + survivorship plan"]
     J --> K["Reference migration<br/>audit + rollback/compensation"]
     K --> L["Downstream sync<br/>access, index, cache, BI"]
     L --> M{"Verification PASS?"}
-    M -->|"Chưa"| N["Open remediation + retry"]
-    M -->|"Rồi"| O["Close case + prevent recurrence"]
+    M -->|"Not yet"| N["Open remediation + retry"]
+    M -->|"Yes"| O["Close case + prevent recurrence"]
     D --> O
     E --> O
 ~~~
 
-### 15.1. Không xóa trước khi rà tham chiếu
+### 15.1. Do not delete before reviewing references
 
-Một `customer_id` có thể xuất hiện trong:
+A `customer_id` can appear in:
 
-- `orders.customer_id` và `payments.customer_id`.
-- Support tickets/chat, notifications, subscriptions.
-- Warehouse hoặc feature store.
-- Search/vector index và cache.
-- Vendor exports và partner systems.
-- Logs, audit history và backup.
+- `orders.customer_id` and `payments.customer_id`.
+- Support tickets/chats, notifications, subscriptions.
+- Warehouses or feature stores.
+- Search/vector indexes and caches.
+- Vendor exports and partner systems.
+- Logs, audit histories, and backups.
 
-Xóa duplicate record trước khi xử lý mapping có thể phá quan hệ, làm lịch sử giao dịch không truy được hoặc khiến hệ thống tự tạo lại hồ sơ từ nguồn đồng bộ.
+Deleting a duplicate record before handling mappings can break relationships, orphan transaction history, or cause synced sources to recreate the profile.
 
-### 15.2. Decision record minh họa
+### 15.2. Illustrative decision record
 
 ~~~yaml
 dedup_case_id: dup-review-2026-014
@@ -756,13 +755,13 @@ closure:
   owner: customer-data-owner
 ~~~
 
-Không chép họ tên, email, điện thoại hoặc thông tin tài khoản thật vào metadata ticket khi **reference bảo vệ** đã đủ. `confirmed_same_entity` trong ví dụ là quyết định giả định đã có evidence; không nên ghi trạng thái này chỉ vì model score vượt ngưỡng.
+Do not copy real full names, emails, phones, or account info into ticket metadata when **protected references** suffice. `confirmed_same_entity` here assumes verified evidence; never assign this status solely because a model score crossed a threshold.
 
-## 16. Merge bảo toàn integrity, lịch sử và khả năng khôi phục
+## 16. Merging while preserving integrity, history, and recoverability
 
-### 16.1. Kế hoạch ref mapping
+### 16.1. Ref mapping plan
 
-Trước khi merge, lập:
+Before merging, map out:
 
 ~~~text
 alias_mapping:
@@ -776,20 +775,20 @@ affected references:
     search_index.customer_ref
 ~~~
 
-Không nhất thiết **update mọi bản lịch sử** thành canonical ID. Với dữ liệu audit hoặc nguồn hệ thống khác, có thể giữ original ID và join qua bảng alias có provenance. Quyết định phụ thuộc tính đúng của nghiệp vụ và yêu cầu lưu giữ.
+You do not necessarily **update every historical record** to the canonical ID. For audit data or external source systems, you can keep original IDs and join via a provenance-backed alias table. The choice depends on business correctness and retention needs.
 
-### 16.2. Chống merge đồng thời
+### 16.2. Guarding against concurrent merges
 
-Nếu hai reviewer cùng merge cùng hồ sơ theo hai hướng khác nhau, có thể tạo alias cycle hoặc split-brain identity. Cần:
+If two reviewers merge the same profiles in opposite directions concurrently, they can create alias cycles or split-brain identities. Enforce:
 
-- Version/optimistic concurrency của case và entity.
-- Lock hoặc transaction phù hợp trên mapping.
-- Kiểm tra alias target không tạo vòng.
-- Quy tắc không merge cross-tenant trái thẩm quyền.
-- Idempotent merge operation khi retry.
-- Kế hoạch compensation nếu cập nhật downstream một phần.
+- Versioning/optimistic concurrency on cases and entities.
+- Appropriate locks or transactions on mappings.
+- Checks preventing alias cycles.
+- Rules blocking unauthorized cross-tenant merges.
+- Idempotent merge operations on retry.
+- Compensation plans if downstream updates fail partially.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 function executeApprovedMerge(case):
@@ -808,62 +807,62 @@ function executeApprovedMerge(case):
     return "MERGE_APPROVED_PENDING_DOWNSTREAM_VERIFICATION"
 ~~~
 
-Với kiến trúc phân tán, `transaction` trên là **ranh giới logic**; không thể giả định DB, search index, SaaS và broker cùng commit nguyên tử. Dùng outbox, retry, idempotency, trạng thái theo đích và compensation khi cần.
+In distributed architectures, `transaction` above is a **logical boundary**; DB, search index, SaaS, and broker cannot commit atomically together. Use outbox, retries, idempotency, per-target state tracking, and compensation as needed.
 
-### 16.3. Unmerge và sửa quyết định sai
+### 16.3. Unmerging and fixing wrong decisions
 
-Không phải merge nào cũng đúng. Nếu sau này chứng minh hai hồ sơ thuộc hai người khác nhau, cần khả năng:
+Not every merge is right. If later evidence shows two profiles belong to two different people, ensure capability to:
 
-1. Xác định record và nguồn ban đầu.
-2. Tách mapping theo người có thẩm quyền.
-3. Rà các giao dịch đã liên kết sai và quyền đã cấp.
-4. Sửa dữ liệu phái sinh, cache, search và report.
-5. Đánh giá có disclosure hay quyết định nghiệp vụ sai đã xảy ra không.
-6. Giữ lịch sử audit về quyết định và việc sửa sau đó, không xóa dấu vết.
+1. Identify original records and sources.
+2. Split mappings under authorized control.
+3. Audit mislinked transactions and granted permissions.
+4. Fix derived data, caches, search, and reports.
+5. Assess whether disclosure or erroneous business decisions occurred.
+6. Keep audit history of both the decision and subsequent fix without erasing trails.
 
-Không cam kết “unmerge hoàn toàn” khi các bên nhận bên ngoài hoặc tác vụ đã chạy không thể đảo ngược một cách chắc chắn; cần báo rõ phần chưa thể xác minh.
+Never promise "complete unmerge" when external recipients or executed actions cannot be reliably reversed; clearly report what remains unverifiable.
 
-## 17. Duplicate data, classification và quyền truy cập
+## 17. Duplicate data, classification, and access permissions
 
-Dữ liệu trùng vẫn cần **được phân loại theo nội dung thực**; hợp nhất không tự làm giảm mức nhạy cảm.
+Duplicate data still requires **classification based on actual content**; merging never automatically lowers sensitivity.
 
-Ví dụ một profile A là Confidential chứa mã khách hàng, profile B là Restricted chứa số liên hệ và ghi chú hỗ trợ. Golden record nối A/B có thể tạo một tập dữ liệu **nhạy cảm hơn** vì khả năng liên kết thông tin.
+For instance, Profile A is Confidential containing customer codes, while Profile B is Restricted containing contact numbers and support notes. A golden record combining A and B can produce a **more sensitive** dataset due to information linkability.
 
-### 17.1. Các chiều phải đánh giá riêng
+### 17.1. Dimensions requiring separate review
 
-| Chiều | Câu hỏi khi dedup/merge | Kiểm soát |
+| Dimension | Question during dedup/merge | Control |
 |---|---|---|
-| **Classification** | Kết quả có nhạy cảm hơn nguồn riêng lẻ? | Reclassification với evidence |
-| **Actor/row scope** | Người xem A có được thấy B không? | Tenant/owner/assignment enforcement |
-| **Field scope** | Nhóm vận hành chỉ cần trường nào? | Projection/masking, không tự mở toàn profile |
-| **Purpose** | Dữ liệu mới nối có dùng cho mục đích cũ? | Purpose change review nếu khác |
-| **Recipient** | Data mart/vendor nào sẽ nhận mapping hoặc merged profile? | Data map và recipient review |
-| **Consent/permission metadata** | Quyền/ưu tiên nào còn hiệu lực? | Provenance, không chọn bản “rộng nhất” |
-| **Retention** | Mỗi nguồn/trường có nghĩa vụ giữ khác nhau? | Lifecycle theo asset/field và nguồn |
-| **Audit** | Cần chứng cứ nào để giải thích merge? | Immutable decision metadata, least privilege |
+| **Classification** | Is the result more sensitive than individual sources? | Reclassification with evidence |
+| **Actor/row scope** | Should viewer of A see B? | Tenant/owner/assignment enforcement |
+| **Field scope** | Which fields does operations actually need? | Projection/masking, do not auto-open full profile |
+| **Purpose** | Does newly linked data fit the old purpose? | Purpose change review if different |
+| **Recipient** | Which data mart/vendor receives mappings or merged profiles? | Data map and recipient review |
+| **Consent/permission metadata** | Which permissions/preferences remain valid? | Provenance, never pick "broadest" |
+| **Retention** | Do sources/fields carry distinct retention duties? | Lifecycle by asset/field and source |
+| **Audit** | What evidence explains the merge? | Immutable decision metadata, least privilege |
 
-### 17.2. Không dedup cross-tenant mù quáng
+### 17.2. Never blindly deduplicate cross-tenant
 
-Một người có thể tồn tại ở hai tenant và **cùng email**, nhưng dữ liệu giữa tenant thường có ranh giới truy cập và mục đích khác nhau. Ghép danh tính ở cấp toàn nền tảng có thể làm lộ cho tenant A rằng người đó giao dịch với tenant B.
+One person can exist in two tenants with the **same email**, yet cross-tenant data typically carries separate access boundaries and purposes. Linking identities platform-wide can reveal to Tenant A that the user transacts with Tenant B.
 
-Ngay cả khi một identity service nội bộ cần mapping cross-tenant, nó phải có **mục đích, scope, thẩm quyền và kỹ thuật bảo vệ** khác với một báo cáo CRM thông thường.
+Even when an internal identity service needs cross-tenant mapping, it requires a completely different **purpose, scope, authority, and safeguards** than an ordinary CRM report.
 
-### 17.3. Không đưa toàn bộ match evidence vào dashboard
+### 17.3. Do not put full match evidence onto dashboards
 
-Một reviewer có thể cần xem bằng chứng hạn quyền để xác minh identity; một analyst chỉ cần số nhóm duplicate theo nguồn. Hãy cung cấp dashboard **số liệu tổng hợp** và chỉ cho reviewer được cấp quyền truy cập chi tiết trong workflow.
+Reviewers may need restricted-access evidence to verify identity; analysts only need duplicate group counts by source. Serve **aggregated dashboards** and restrict detailed evidence access to authorized reviewers inside the workflow.
 
-## 18. Duplicate data và data minimization trong analytics
+## 18. Duplicate data and data minimization in analytics
 
-Duplicate event hoặc entity có thể làm số liệu sai:
+Duplicate events or entities skew metrics:
 
-- **Conversion:** retry làm hai conversion thay vì một.
-- **Revenue:** JOIN fan-out hoặc duplicate order tăng doanh thu.
-- **Unique customers:** một người có hai profile nên bị đếm hai lần nếu không có identity resolution phù hợp.
-- **Support tickets:** retry tạo hai ticket, khiến backlog tăng.
-- **Fraud/model features:** cùng hành vi được tính nhiều lần.
-- **Retention reports:** nhiều bản copy khiến số hồ sơ “đã xóa” gây hiểu nhầm.
+- **Conversion:** retries yield two conversions instead of one.
+- **Revenue:** JOIN fan-outs or duplicate orders inflate revenue.
+- **Unique customers:** one person with two profiles is counted twice without proper identity resolution.
+- **Support tickets:** retries create two tickets, inflating backlogs.
+- **Fraud/model features:** identical behavior counted repeatedly.
+- **Retention reports:** multiple copies make "deleted" counts misleading.
 
-### 18.1. Phân biệt event counts và unique entities
+### 18.1. Distinguishing event counts and unique entities
 
 ~~~sql
 SELECT
@@ -874,22 +873,22 @@ FROM authorized_order_event_summary
 GROUP BY report_month;
 ~~~
 
-Truy vấn trên có ích **nếu** `source_event_id` đủ đáng tin và không NULL. Nó không tự giải quyết hai ID khác nhau nhưng biểu diễn cùng nghiệp vụ, hoặc hai sự kiện hợp lệ cùng order.
+This query works **if** `source_event_id` is trustworthy and non-NULL. It does not solve two different IDs representing one business action, or two valid events on the same order.
 
-Một metric cần ghi rõ **grain**:
+Metrics must specify **grain**:
 
 ~~~text
-event_count: số sự kiện duy nhất theo source event ID
-order_count: số đơn duy nhất theo business order identity
-payment_attempt_count: số lần thử thanh toán hợp lệ
-unique_customer_count: số chủ thể theo identity resolution đã phê duyệt
+event_count: unique events by source event ID
+order_count: unique orders by business order identity
+payment_attempt_count: valid payment attempts
+unique_customer_count: unique subjects under approved identity resolution
 ~~~
 
-**Đừng dùng `COUNT(DISTINCT customer_id)` để tuyên bố số người thật** nếu hệ thống cho phép nhiều profile cùng người. Ngược lại, không được gộp khách bằng số điện thoại chung để đạt chỉ tiêu tăng “unique quality”.
+**Do not use `COUNT(DISTINCT customer_id)` to claim real person counts** if the system allows multiple profiles per person. Conversely, never merge customers on shared phone numbers just to boost "unique quality" KPIs.
 
-### 18.2. Tối thiểu hóa dữ liệu cho dedup reporting
+### 18.2. Minimizing data for dedup reporting
 
-Một dashboard chất lượng có thể chỉ cần:
+A quality dashboard may only need:
 
 ~~~text
 report_month
@@ -901,28 +900,28 @@ false_merge_cases
 remediation_pending
 ~~~
 
-Không cần truyền danh sách email, số điện thoại hoặc bằng chứng match thô sang BI nếu mục đích chỉ là đo chất lượng.
+No need to send email lists, phone numbers, or raw match evidence to BI when the goal is simply tracking quality.
 
-### 18.3. Identity resolution cho analytics là một use case riêng
+### 18.3. Identity resolution for analytics is a separate use case
 
-Khi marketing muốn “hợp nhất mọi tài khoản để hiểu hành vi”, đây không nhất thiết là mục đích ban đầu của **sửa lỗi duplicate**. Phải review purpose, quyền, tính cần thiết, bên nhận, liên kết dữ liệu và retention. Không dùng việc có bảng canonical ID như giấy phép thu thập mọi lịch sử cá nhân.
+When marketing wants to "unify all accounts to understand behavior", that is not necessarily the original purpose of **fixing duplicate bugs**. Review purpose, permissions, necessity, recipients, data linkage, and retention. Never treat a canonical ID table as license to aggregate all personal histories.
 
-## 19. Retention và deletion với nhiều hồ sơ trùng
+## 19. Retention and deletion across duplicate profiles
 
-Một tác vụ xóa dữ liệu có thể thất bại nếu chỉ biết một `customer_id` mà còn hồ sơ duplicate/alias, data mart hoặc bản sao ngoài hệ thống.
+Data deletion tasks can fail if they only know one `customer_id` while duplicate/alias profiles, data marts, or external copies persist.
 
-### 19.1. Khi xử lý yêu cầu hợp lệ
+### 19.1. Handling valid requests
 
-1. Xác minh chủ thể và phạm vi yêu cầu theo quy trình phù hợp.
-2. Tra các **định danh/alias đã được xác minh** thuộc cùng chủ thể trong scope được phép.
-3. Phân biệt các dữ liệu phải xóa/hạn chế với dữ liệu còn nghĩa vụ lưu giữ hợp lệ.
-4. Truy các vị trí downstream: CRM, warehouse, support, cache, index, vendor, export.
-5. Áp điều kiện xóa/hạn chế ở mỗi đích, có retry và xác minh.
-6. Ngăn reingest tạo lại profile từ nguồn hoặc retry queue.
-7. Xử lý backup theo vòng đời được duyệt, reapply deletion records khi restore.
-8. Ghi trạng thái từng đích; không đóng là “đã xóa mọi nơi” khi chưa xác minh.
+1. Verify the subject and request scope under proper workflows.
+2. Look up **verified identifiers/aliases** belonging to that subject within authorized scope.
+3. Separate data to delete/restrict from data with valid retention obligations.
+4. Trace downstream locations: CRM, warehouse, support, caches, indexes, vendors, exports.
+5. Enforce deletion/restriction at each target with retries and verification.
+6. Prevent re-ingestion from recreating profiles from sources or retry queues.
+7. Manage backups per approved lifecycle, reapplying deletion records on restore.
+8. Record status per target; never close as "deleted everywhere" until verified.
 
-### 19.2. Bảng trạng thái minh họa
+### 19.2. Illustrative status table
 
 ~~~yaml
 case_id: lifecycle-2026-029
@@ -949,86 +948,86 @@ processing:
 case_status: not_fully_verified
 ~~~
 
-Trạng thái `unresolved_candidates` không được dùng như lý do tự động xóa dữ liệu **người khác có thể bị match nhầm**. Cần giải quyết identity confidence và quyền xác minh trước hành động có tác động không đảo ngược.
+`unresolved_candidates` must never trigger auto-deletion of **someone else's potentially mis-matched data**. Resolve identity confidence and verification authority before irreversible actions.
 
-### 19.3. Dữ liệu merge mapping cũng cần retention
+### 19.3. Merge mapping data also requires retention
 
-Bảng alias và lịch sử merge có thể cần cho bảo toàn integrity, ngăn tái tạo trùng hoặc truy vết yêu cầu xóa. Nhưng nó vẫn là dữ liệu có khả năng liên kết danh tính. Xác định mục đích, thời hạn và cách xử lý khi hết nghĩa vụ; không giữ vô hạn chỉ vì “metadata thôi”.
+Alias tables and merge histories may be needed to preserve integrity, prevent duplicate recreation, or trace deletion requests. Yet they remain identity-linkable data. Define purpose, retention limits, and post-obligation disposal; never retain indefinitely just because "it's only metadata."
 
-### 19.4. Legal hold và nghĩa vụ giữ
+### 19.4. Legal holds and retention obligations
 
-Nếu một giao dịch hoặc hồ sơ thuộc nghĩa vụ giữ hợp lệ, không tự xóa nó chỉ để giảm duplicate count. Có thể hạn chế truy cập hoặc đánh dấu không dùng trong profile hiện hành, đồng thời giữ bằng chứng có scope và thời hạn theo quy trình. Nhãn “duplicate” **không xóa bỏ nghĩa vụ lưu giữ**.
+If a transaction or profile falls under a valid retention obligation, never delete it solely to lower duplicate counts. Restrict access or mark inactive in current profiles while maintaining scoped, time-bound evidence per process. A "duplicate" tag **does not erase retention obligations**.
 
-## 20. Dữ liệu trùng và bản sao trong log, cache, QA, backup, AI
+## 20. Duplicates and copies in logs, caches, QA, backups, and AI
 
-Một chương về duplicate data trong bảo vệ dữ liệu phải phân biệt **data quality** với **storage minimization**.
+A chapter on duplicate data in data protection must separate **data quality** from **storage minimization**.
 
-### 20.1. Trùng bản ghi khác với bản sao vật lý
+### 20.1. Record duplication vs. physical copies
 
 ~~~text
 orders table:
-  ORD-1 xuất hiện hai dòng vì retry     -> duplicate record
+  ORD-1 appears twice due to retry       -> duplicate record
 
-production DB -> read replica            -> data copy có thể cần
-production DB -> backup snapshot         -> data copy có thể cần
-production DB -> QA full clone            -> copy cần được thẩm định
-event source -> log raw request body      -> bản sao không mong muốn
+production DB -> read replica            -> potentially needed data copy
+production DB -> backup snapshot         -> potentially needed data copy
+production DB -> QA full clone            -> copy requiring scrutiny
+event source -> log raw request body     -> unwanted copy
 ~~~
 
-Không được xóa backup cần thiết chỉ để giảm tỷ lệ duplicate ở dashboard. Ngược lại, không để staging hoặc QA clone tồn tại vô thời hạn chỉ vì chúng không gây trùng `business key` trong bảng chính.
+Never delete necessary backups just to cut dashboard duplicate counts. Conversely, never leave staging or QA clones running indefinitely merely because they do not duplicate `business key`s in the primary table.
 
-### 20.2. Log và DLQ
+### 20.2. Logs and DLQs
 
-- Không log raw PII, secret hoặc toàn bộ candidate pairs để debug matcher.
-- Ghi `case_id`, `rule_version`, `source_ref`, `decision`, `conflict_type` và timestamp nếu cần.
-- Hạn retention của retry queue/DLQ theo mục đích và nghĩa vụ.
-- Khi replay dữ liệu cũ, kiểm tra idempotency và deletion/retention hiện hành.
-- Nếu cần evidence gốc, tách kho hạn quyền và ghi truy cập.
+- Never log raw PII, secrets, or full candidate pairs to debug matchers.
+- Record `case_id`, `rule_version`, `source_ref`, `decision`, `conflict_type`, and timestamps as needed.
+- Bound retention of retry queues/DLQs per purpose and obligations.
+- When replaying old data, check idempotency and current deletion/retention states.
+- If original evidence is needed, isolate it in restricted stores and audit reads.
 
-### 20.3. QA/test
+### 20.3. QA/testing
 
-Tạo synthetic cases mô phỏng:
+Create synthetic cases simulating:
 
-- Unicode tiếng Việt dạng tổ hợp và dựng sẵn.
-- Hai người cùng tên.
-- Số điện thoại dùng chung.
-- Hai đơn giống nội dung nhưng là hai giao dịch.
-- Same event ID với payload khác.
-- Tenant A/B có cùng external order ref.
-- Event retry sau timeout và re-delivery.
-- Identity merge sau đó phát hiện false positive.
+- Precomposed and decomposed Vietnamese Unicode.
+- Two individuals sharing a name.
+- Shared phone numbers.
+- Two orders with identical contents yet distinct transactions.
+- Same event ID with differing payloads.
+- Tenant A/B sharing an external order ref.
+- API retry after timeout and broker re-delivery.
+- Identity merge later found to be a false positive.
 
-Không copy production customer tables vào môi trường QA chỉ để tạo cặp dữ liệu gần giống. Nếu không thể tái hiện lỗi bằng synthetic fixtures, cần ngoại lệ có căn cứ, giảm scope và kế hoạch xóa.
+Never copy production customer tables into QA just to get near-duplicate pairs. If an edge case cannot be reproduced with synthetic fixtures, require a justified exception, narrow scope, and a purge plan.
 
-### 20.4. Search và AI index
+### 20.4. Search and AI indexes
 
-Khi merge customer profiles:
+When merging customer profiles:
 
-- Search index có thể vẫn trả cả `CRM-42` và `SPT-105`.
-- Vector index/embedding có thể giữ fragment của hồ sơ cũ.
-- Chatbot có thể tìm thấy tài liệu trước khi quyền đã đổi.
-- Cached answer có thể nhắc lại thông tin đã bị hợp nhất/sửa/xóa.
+- Search indexes may still return both `CRM-42` and `SPT-105`.
+- Vector indexes/embeddings may retain fragments of the old profile.
+- Chatbots may retrieve documents reflecting outdated permissions.
+- Cached answers may repeat info already merged/edited/deleted.
 
-Cần kiểm soát lineage, reindex/invalidation, quyền retrieval và lifecycle. Không xem việc cập nhật primary DB là đủ.
+Control lineage, reindexing/invalidation, retrieval authorization, and lifecycle. Updating the primary DB alone is never sufficient.
 
-## 21. Audit, trách nhiệm và quyền trong dedup workflow
+## 21. Audit, accountability, and permissions in dedup workflows
 
-### 21.1. Phân vai
+### 21.1. Role separation
 
-| Vai trò | Trách nhiệm phù hợp |
+| Role | Appropriate responsibility |
 |---|---|
-| **Data owner** | Định nghĩa business entity, uniqueness semantics và ảnh hưởng nghiệp vụ |
-| **Data steward** | Duy trì data quality rules, case review, catalog và lineage |
-| **Engineering** | Constraints, idempotency, ETL/replay, transaction và backfill |
-| **Security** | Phạm vi quyền, tenant isolation, logging, integrity và sự cố |
-| **Privacy/compliance** | Mục đích, liên kết danh tính, retention, yêu cầu xử lý và nghĩa vụ liên quan |
-| **Analytics owner** | Metric grain, quality tests, tránh JOIN fan-out và số liệu sai |
-| **Operations/SRE** | Retry, DLQ, restore, monitoring và khắc phục runtime |
-| **Auditor** | Kiểm tra bằng chứng và bất biến quy trình mà không cần mở PII thô |
+| **Data owner** | Define business entities, uniqueness semantics, and business impacts |
+| **Data steward** | Maintain quality rules, case reviews, catalogs, and lineage |
+| **Engineering** | Constraints, idempotency, ETL/replays, transactions, and backfills |
+| **Security** | Permission scopes, tenant isolation, logging, integrity, and incidents |
+| **Privacy/compliance** | Purpose, identity linkage, retention, processing requests, and obligations |
+| **Analytics owner** | Metric grain, quality tests, avoiding JOIN fan-out and skewed counts |
+| **Operations/SRE** | Retries, DLQs, restores, monitoring, and runtime recovery |
+| **Auditor** | Verify evidence and workflow invariants without opening raw PII |
 
-Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng người được lợi từ merge không nên được tùy ý mở quyền cho mình mà thiếu review phù hợp.
+One person may wear multiple hats in small teams, yet anyone benefiting from a merge should not unilaterally widen their own access without proper review.
 
-### 21.2. Audit event cho quyết định
+### 21.2. Audit event for decisions
 
 ~~~json
 {
@@ -1046,99 +1045,99 @@ Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng người
 }
 ~~~
 
-Các `sourceRefs` và `canonicalRef` vẫn có thể liên kết người, do đó audit cần phân quyền, retention và tránh gửi ra chat/email chung. Khi cần bằng chứng chi tiết để xử lý tranh chấp, dùng reference tới kho bảo vệ, không chép raw PII vào alert.
+`sourceRefs` and `canonicalRef` remain linkable to individuals, so audit logs need access controls, retention, and exclusion from general chat/email. When detailed evidence is needed for disputes, point to a protected store rather than copying raw PII into alerts.
 
-### 21.3. Phân biệt data quality finding và security incident
+### 21.3. Distinguish data quality findings from security incidents
 
-Một duplicate profile chưa chứng minh có truy cập trái phép. Nhưng **false merge gây lộ đơn của khách A cho khách B** có thể cần xử lý sự cố. Nên ghi rõ:
+A duplicate profile does not prove unauthorized access occurred. However, a **false merge exposing Customer A's orders to Customer B** may require incident response. Track clearly:
 
-- `duplicate_detected`: phát hiện ứng viên.
-- `confirmed_duplicate`: đã xác minh đúng trùng.
-- `merge_error`: xác minh quyết định gộp sai.
-- `potential_exposure`: nghi quyền/đầu ra đã vượt phạm vi.
-- `confirmed_unauthorized_access`: có bằng chứng đã truy cập/truyền trái phép.
+- `duplicate_detected`: candidate identified.
+- `confirmed_duplicate`: verified true duplicate.
+- `merge_error`: erroneous merge decision confirmed.
+- `potential_exposure`: suspected scope/permission breach.
+- `confirmed_unauthorized_access`: evidence of unauthorized access/transmission.
 
-Không dùng một nhãn “duplicate fixed” để che phần điều tra chưa xong; cũng không gọi mọi duplicate là sự cố đã xác nhận.
+Never use a "duplicate fixed" label to mask unfinished investigations; equally, never label every duplicate a confirmed security incident.
 
-## 22. Metrics đo chất lượng dedup và tác động nghiệp vụ
+## 22. Metrics for measuring dedup quality and business impact
 
-### 22.1. Chất lượng matching
+### 22.1. Matching quality
 
-Đối với bộ nhãn đánh giá đã được xây theo quy trình có quyền:
+On an evaluation set built under authorized procedures:
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **Precision** | Trong những cặp được dự đoán trùng, bao nhiêu cặp thực sự trùng? | False merge có thể rất nguy hiểm |
-| **Recall** | Trong những cặp trùng thật, phát hiện được bao nhiêu? | Khó biết nếu nhãn thực tế thiếu |
-| **False merge rate** | Tỷ lệ những cặp khác người/thực thể bị gộp nhầm | Phải đo theo severity và loại entity |
-| **Missed duplicate rate** | Cặp trùng nhưng không phát hiện | Có thể gây số liệu sai hoặc dư dữ liệu |
-| **Review workload** | Số case cần người xác minh | Nếu quá lớn cần cải thiện blocking/matching |
-| **Time-to-remediation** | Thời gian phát hiện → xác minh → đồng bộ | Phải tách trường hợp khẩn cấp |
-| **Recurrent duplicate rate** | Duplicate tái xuất sau khi sửa pipeline | Phản ánh idempotency/quality gốc |
-| **Downstream verification** | Phần đích đã áp mapping/xử lý đúng | Metadata ở nguồn chưa chứng minh xong |
+| **Precision** | Among pairs predicted duplicate, how many truly are? | False merges can be highly dangerous |
+| **Recall** | Among true duplicates, how many were caught? | Hard to know if ground-truth labels are incomplete |
+| **False merge rate** | Rate of distinct people/entities wrongly merged | Must measure by severity and entity type |
+| **Missed duplicate rate** | True duplicates undetected | Can skew counts or leave redundant data |
+| **Review workload** | Cases needing human verification | If too high, improve blocking/matching |
+| **Time-to-remediation** | Detection → verification → downstream sync | Separate urgent cases |
+| **Recurrent duplicate rate** | Duplicates reappearing after pipeline fixes | Reflects source idempotency/quality |
+| **Downstream verification** | Share of targets verified to apply mappings | Source metadata alone proves nothing |
 
-Với:
+Where:
 
 ~~~text
-TP = dự đoán duplicate và đúng là duplicate
-FP = dự đoán duplicate nhưng thực ra khác entity
-FN = bỏ sót duplicate thực
+TP = predicted duplicate and truly duplicate
+FP = predicted duplicate yet actually distinct entities
+FN = missed true duplicate
 
 precision = TP / (TP + FP)
 recall    = TP / (TP + FN)
 ~~~
 
-Khi mẫu số bằng 0, cần quy tắc báo cáo rõ (N/A hoặc không xác định), không hiển thị 100% một cách gây hiểu nhầm.
+When denominators equal 0, define clear reporting rules (N/A or undefined) rather than displaying misleading 100%s.
 
-### 22.2. Đánh giá ở đúng đơn vị
+### 22.2. Evaluate at the right unit
 
-- **Pair-level metrics:** một cặp record đúng/sai.
-- **Entity-cluster metrics:** nhóm nhiều record có được gom đúng?
-- **Business-impact metrics:** số giao dịch bị đếm trùng, notification gửi đôi, lỗi quyền.
-- **Lifecycle metrics:** alias/copy đã được xử lý/xác minh bao nhiêu đích.
+- **Pair-level metrics:** whether individual pairs match rightly.
+- **Entity-cluster metrics:** whether multi-record groups cluster properly.
+- **Business-impact metrics:** double-counted transactions, duplicate notifications, permission errors.
+- **Lifecycle metrics:** how many targets have verified alias/copy handling.
 
-Một hệ thống có pair precision cao vẫn có thể gây hậu quả lớn khi **một cluster sai nối hai nhóm khách hàng**. Cần đánh giá cả mức cluster và rủi ro phân quyền.
+High pair precision can still cause major harm if **one bad cluster links two customer groups**. Evaluate both cluster quality and permission risk.
 
-### 22.3. Chia chỉ số theo nhóm đặc thù
+### 22.3. Slice metrics across subgroups
 
-Dữ liệu có thể khác nhau theo ngôn ngữ, nguồn, loại tài khoản hoặc mức độ đầy đủ. Nếu matcher chỉ hiệu quả với tên không dấu nhưng kém với tên Việt có dấu, cần kiểm thử trên các nhóm dữ liệu đại diện, tránh một chỉ số tổng che sai lệch.
+Data varies by language, source, account type, or completeness. If a matcher works well on unaccented names yet poorly on accented Vietnamese names, evaluate across representative subsets so aggregate metrics do not hide disparities.
 
-Không thu thêm thuộc tính nhạy cảm không cần chỉ để chia báo cáo chất lượng; các phép đo cần tuân thủ purpose và minimization.
+Do not collect unneeded sensitive attributes solely to slice quality reports; measurements must obey purpose and minimization.
 
-## 23. Kiểm thử xử lý duplicate: từ exact key tới false merge
+## 23. Testing duplicate handling: from exact keys to false merges
 
-| Test | Dữ liệu/tình huống | Kỳ vọng |
+| Test | Data/scenario | Expectation |
 |---|---|---|
-| Exact duplicate event | Cùng source+tenant+event ID, payload tương đương | Xử lý nghiệp vụ một lần |
-| Same ID, different payload | Event ID lặp nhưng hash khác | Conflict/quarantine, không âm thầm bỏ |
-| Different valid orders | Cùng khách, sản phẩm và thời điểm gần nhau, order refs khác | Giữ hai đơn hợp lệ |
-| Cross-tenant key reuse | `ORD-1042` ở hai tenant | Không collision/cross-merge |
-| Null key | Hai record thiếu email | Không tự coi cùng identity |
-| Unicode equivalent | Tên có dấu dựng sẵn/tổ hợp | Candidate match nhất quán, cần bằng chứng |
-| Same name, different people | Hai khách cùng họ tên | Không merge chỉ vì tên |
-| Shared phone | Hai thành viên gia đình chung số | Không gộp không có bằng chứng khác |
-| Changed email | Một khách đổi email | Giữ identity/alias theo policy, không phá lịch sử |
-| API retry after timeout | Client gửi lại cùng key | Không tạo thêm đơn hay side effect |
-| Same key, different body | Idempotency key reuse với payload khác | Conflict, không sửa outcome cũ |
-| Concurrent requests | Hai request cùng key đến đồng thời | Transaction/lock bảo vệ một lần xử lý |
-| Broker redelivery | Consumer crash, message được gửi lại | Không cập nhật nghiệp vụ hai lần |
-| Out-of-order events | `IN_TRANSIT` đến sau `DELIVERED` | Không làm trạng thái đi lùi |
-| Batch rerun | ETL backfill cùng kỳ | Output idempotent, số liệu không tăng |
-| Snapshot+CDC overlap | Một record xuất cả hai đường | Dedup theo source/version boundary |
-| JOIN 1:N | Một order có hai items | Không xóa item, doanh thu không nhân đôi |
-| Concurrent merge | Hai reviewer đổi canonical khác nhau | Detect conflict, không alias cycle |
-| False merge | A/B được gộp rồi có chứng cứ khác người | Correction/unmerge, review quyền và output |
-| Assignment changes | Sau merge, quyền support thay đổi | Không mở dữ liệu ngoài nhiệm vụ |
-| Classification after merge | Golden record nối thông tin nhạy cảm | Đánh giá lại nhãn và masking |
-| Data subject request | Có alias xác minh và candidate chưa rõ | Xử lý đúng phạm vi, không xóa người khác |
-| Downstream index | Alias cũ còn ở search | Reindex/update và verify |
-| QA clone | Dùng synthetic fixtures | Không có raw production PII |
-| Log safety | Matching phát hiện raw contact | Audit chỉ có metadata/reference |
-| Backup restore | Snapshot cũ + replay | Không tạo lại duplicate/vi phạm deletion |
-| Legal hold | Duplicate thuộc bằng chứng phải giữ | Không xóa trái nghĩa vụ |
-| Vendor sync | CRM bên thứ ba giữ alias cũ | Có reconciliation và trạng thái xác minh |
+| Exact duplicate event | Same source+tenant+event ID, matching payload | Business effect runs once |
+| Same ID, different payload | Repeated event ID with differing hash | Conflict/quarantine, never silently dropped |
+| Distinct valid orders | Same customer, item, close times, different order refs | Keep two valid orders |
+| Cross-tenant key reuse | `ORD-1042` in two tenants | No collision/cross-merge |
+| Null key | Two records missing email | Never assumed same identity |
+| Unicode equivalence | Precomposed vs. decomposed diacritics | Consistent candidate match, still needs evidence |
+| Same name, different people | Two customers with identical names | Do not merge on name alone |
+| Shared phone | Two family members sharing one number | Do not merge without other evidence |
+| Changed email | One customer changes email | Keep identity/alias per policy without breaking history |
+| API retry after timeout | Client retries with same key | No second order or side effect |
+| Same key, different body | Idempotency key reused with different payload | Conflict, no mutation of prior outcome |
+| Concurrent requests | Two requests with same key arrive simultaneously | Transaction/lock enforces single execution |
+| Broker redelivery | Consumer crashes, message redelivered | No duplicate business state updates |
+| Out-of-order events | `IN_TRANSIT` arrives after `DELIVERED` | State does not regress |
+| Batch rerun | ETL backfills same period | Idempotent output, counts do not rise |
+| Snapshot+CDC overlap | Record appears on both paths | Deduplicated by source/version boundary |
+| JOIN 1:N | One order with two items | Item preserved, revenue not doubled |
+| Concurrent merge | Two reviewers pick opposite canonicals | Conflict detected, no alias cycle |
+| False merge | A/B merged then disproven | Correction/unmerge, review permissions and outputs |
+| Assignment change | Support permissions change post-merge | No exposure outside assignment |
+| Classification post-merge | Golden record joins sensitive info | Re-evaluate labels and masking |
+| Data subject request | Verified alias plus uncertain candidate | Scoped properly, others not wrongly deleted |
+| Downstream index | Old alias remains in search | Reindex/update and verify |
+| QA clone | Synthetic fixtures used | Zero raw production PII |
+| Log safety | Matcher encounters raw contacts | Audit holds metadata/references only |
+| Backup restore | Old snapshot + replay | No duplicate recreation or deletion breach |
+| Legal hold | Duplicate is held evidence | Not deleted against obligations |
+| Vendor sync | Third-party CRM retains old alias | Reconciliation and verification status |
 
-### 23.1. Test theo invariant
+### 23.1. Invariant-based tests
 
 ~~~text
 for each event_id_in_scope:
@@ -1160,15 +1159,15 @@ for each deletion_case:
     assert retention_exceptions_are_recorded()
 ~~~
 
-Đây là **bất biến mục tiêu**, không phải script chạy trực tiếp. Không thể hứa exactly-once ở mọi hệ thống bên ngoài chỉ từ một test; phải thiết kế side-effect idempotency và kiểm tra các trường hợp crash/partial failure.
+These are **target invariants**, not runnable scripts. One test cannot promise end-to-end exactly-once across external systems; design idempotent side effects and test crash/partial-failure cases.
 
-### 23.2. Test không dùng raw PII
+### 23.2. Testing without raw PII
 
-Dùng dữ liệu tổng hợp giả lập, UUID giả, địa chỉ email `.invalid` và mã liên hệ không hoạt động. Đối với matching tên, thử Unicode, khoảng trắng, dấu và các trường hợp đồng âm. Nếu buộc phải xem dữ liệu thật, dùng môi trường được cấp quyền, chỉ lấy mẫu tối thiểu và không chép vào CI/ticket thông thường.
+Use synthetic generated data, dummy UUIDs, `.invalid` emails, and inactive contact codes. For name matching, test Unicode, spaces, diacritics, and homonyms. If real data inspection is unavoidable, use authorized environments, minimal samples, and never copy to CI or routine tickets.
 
-## 24. Tình huống thực hành: duplicate data trong nền tảng thương mại
+## 24. Practical scenario: duplicate data in a commerce platform
 
-Một hệ thống thương mại gồm:
+A commerce system has:
 
 ~~~text
 customers(
@@ -1198,51 +1197,51 @@ support_tickets(
 )
 ~~~
 
-Nhãn theo chính sách minh họa: thông tin liên hệ và địa chỉ được bảo vệ ở mức cao; `customer_id` liên kết giao dịch là Confidential; thông tin hỗ trợ có thể chứa dữ liệu Restricted tùy nội dung. Các bảng nguồn đi qua queue, ETL, warehouse, search index và backup.
+Illustrative policy labels: contacts and addresses are highly protected; `customer_id` linked to transactions is Confidential; support tickets may contain Restricted data depending on content. Source tables flow through queues, ETL, warehouse, search index, and backups.
 
-### 24.1. Sáu tình huống
+### 24.1. Six scenarios
 
-**A — API retry:** sau timeout, một khách đặt hàng gửi lại request tạo đơn. Hai dòng trong `orders` có cùng `external_order_ref`, nhưng chưa rõ backend đã gửi thông báo hoặc tạo shipment mấy lần.
+**A — API retry:** after a timeout, a customer retries an order creation request. Two rows in `orders` share `external_order_ref`, and it is unclear how many times the backend notified or created shipments.
 
-**B — Queue replay:** event `shipment.delivered` xuất hiện ba lần trong `raw_events` cùng event ID và cùng hash. Dữ liệu báo cáo tính ba lần giao thành công.
+**B — Queue replay:** `shipment.delivered` appears three times in `raw_events` with the same event ID and hash. Reports count three successful deliveries.
 
-**C — Join fan-out:** báo cáo doanh thu JOIN `orders` với `shipments`; một đơn có hai lần giao, làm tổng doanh thu bị nhân đôi.
+**C — Join fan-out:** a revenue report JOINs `orders` with `shipments`; one order has two deliveries, doubling total revenue.
 
-**D — Fuzzy customer match:** hai profile trong cùng tenant có tên gần giống và một trường liên hệ trùng, nhưng còn khác ngày cập nhật và địa chỉ. Support muốn merge ngay để giảm số account.
+**D — Fuzzy customer match:** two profiles in the same tenant have similar names and one matching contact field, yet differ in update dates and addresses. Support wants an immediate merge to lower account counts.
 
-**E — Cross-tenant identity:** cùng số liên hệ được đăng ký trong hai tenant. Đội analytics muốn hợp nhất thành một người dùng toàn nền tảng.
+**E — Cross-tenant identity:** the same contact number is registered in two tenants. Analytics wants to merge them into one platform-wide user.
 
-**F — Deletion request:** một khách có profile chính và alias đã xác minh, một candidate duplicate chưa được xác minh, bản sao ở warehouse và vendor; có backup chứa phiên bản cũ.
+**F — Deletion request:** a customer has a primary profile, a verified alias, an unverified candidate duplicate, copies in warehouse and vendor, plus backups holding prior versions.
 
-### 24.2. Yêu cầu người học
+### 24.2. Learner tasks
 
-1. Với A–F, phân biệt **exact duplicate, replay, fan-out, possible entity duplicate, legitimate cross-tenant record**.
-2. Chọn business key và scope thích hợp cho `orders`, `shipments` và `raw_events`.
-3. Viết SQL phát hiện event lặp và một test chống JOIN fan-out.
-4. Thiết kế idempotency key và bảng trạng thái outcome cho API tạo đơn.
-5. Nêu cách bảo đảm không gửi notification/tạo shipment đôi sau crash.
-6. Với D, xây evidence checklist và các điều kiện không được tự merge.
-7. Với E, phân tích tenant/purpose boundary và nguy cơ liên kết hành vi.
-8. Với F, thiết kế xử lý các alias đã xác minh và candidate còn nghi vấn mà không xóa nhầm dữ liệu người khác.
-9. Vẽ lineage từ primary tới cache, queue, BI, search, vendor và backup.
-10. Đề xuất luật chọn golden record theo từng field và audit/rollback/compensation.
-11. Đề xuất tối thiểu tám test, gồm same-key-different-payload, concurrency, restore và false merge.
-12. Thiết kế chỉ số chất lượng: duplicate rate, precision, false merge và downstream verification.
-13. Đề xuất cải tiến giảm dữ liệu đưa vào analytics, không xuất danh sách contact để đo chất lượng matching.
-14. Xác định người có thẩm quyền duyệt merge, hạ nhãn và mục đích mới.
+1. Across A–F, distinguish **exact duplicate, replay, fan-out, possible entity duplicate, and legitimate cross-tenant record**.
+2. Choose appropriate business keys and scopes for `orders`, `shipments`, and `raw_events`.
+3. Write SQL to detect duplicate events and a test guarding against JOIN fan-out.
+4. Design an idempotency key and outcome state table for order creation APIs.
+5. Explain how to prevent duplicate notifications/shipments after crashes.
+6. For D, build an evidence checklist and conditions prohibiting auto-merging.
+7. For E, analyze tenant/purpose boundaries and behavior-linking risks.
+8. For F, design handling for verified aliases and uncertain candidates without deleting someone else's data.
+9. Draw lineage from primary to caches, queues, BI, search, vendors, and backups.
+10. Propose field-level golden-record survivorship rules and audit/rollback/compensation.
+11. Propose at least eight tests, including same-key-different-payload, concurrency, restore, and false merge.
+12. Design quality metrics: duplicate rate, precision, false merges, and downstream verification.
+13. Propose improvements minimizing analytics data without exporting contact lists to measure matching quality.
+14. Identify who holds authority to approve merges, label downgrades, and new purposes.
 
-### 24.3. Hướng giải tham khảo
+### 24.3. Reference guidance
 
-| Tình huống | Phân tích | Hành động chính |
+| Scenario | Analysis | Primary action |
 |---|---|---|
-| **A** | Có thể là trùng đơn do retry | Xác minh scope/order intent, idempotency, kiểm tra side effects, không xóa ngay |
-| **B** | Có dấu hiệu duplicate delivery cùng event ID | Inbox/idempotent consumer, sửa số liệu, phân biệt event ID reuse |
-| **C** | Fan-out do quan hệ một-nhiều | Sửa query/metric grain, không xóa shipment hợp lệ |
-| **D** | Candidate semantic duplicate chưa đủ chứng cứ | Review/verification, conflict analysis, link/merge khi được duyệt |
-| **E** | Trùng contact xuyên tenant chưa đủ để gộp identity | Giữ ranh giới tenant/purpose, chỉ link khi có căn cứ/thẩm quyền |
-| **F** | Lifecycle bao gồm alias và downstream | Xác minh identity, xử lý từng đích, backup restore gate, không xóa candidate chưa rõ |
+| **A** | Potential retry-induced order duplicate | Verify scope/order intent, idempotency, check side effects, do not delete hastily |
+| **B** | Signs of duplicate delivery sharing event ID | Inbox/idempotent consumer, fix metrics, distinguish event ID reuse |
+| **C** | Fan-out from one-to-many relationship | Fix query/metric grain, do not delete valid shipments |
+| **D** | Semantic duplicate candidate lacking proof | Review/verification, conflict analysis, link/merge only once approved |
+| **E** | Cross-tenant contact match insufficient to merge identity | Keep tenant/purpose boundaries, link only with basis/authority |
+| **F** | Lifecycle spans aliases and downstream | Verify identity, process each target, backup restore gate, do not delete uncertain candidates |
 
-### 24.4. Ví dụ uniqueness contract
+### 24.4. Uniqueness contract example
 
 ~~~yaml
 contract_id: orders-unique-per-source
@@ -1266,11 +1265,11 @@ governance:
   review_on: [source_change, schema_change, purpose_change]
 ~~~
 
-Đây là hợp đồng mẫu; không phải một cấu hình tự hoạt động. Tên và phương thức thực thi cần được ánh xạ vào database, API hoặc ETL hiện hành.
+This is a sample contract, not self-executing config. Names and enforcement methods must map to actual databases, APIs, or ETL.
 
-### 24.5. Phương án SQL tránh doanh thu nhân đôi khi cần lọc shipment
+### 24.5. SQL pattern avoiding revenue double-counting when filtering shipments
 
-Giả sử cần doanh thu của các đơn có ít nhất một shipment trạng thái Delivered:
+Suppose we need revenue of orders with at least one Delivered shipment:
 
 ~~~sql
 SELECT SUM(o.order_total) AS delivered_order_revenue
@@ -1285,81 +1284,79 @@ WHERE o.status = 'COMPLETED'
   );
 ~~~
 
-`EXISTS` trả về điều kiện tồn tại thay vì nhân bản một dòng order theo số shipment. **Tuy nhiên**, định nghĩa doanh thu và kỳ báo cáo còn tùy nghiệp vụ (refund, tax, partial shipment, currency). Đây là ví dụ grain correctness, không phải logic kế toán production.
+`EXISTS` evaluates an existence predicate rather than multiplying order rows by shipment count. **However**, revenue and reporting-period definitions still depend on business logic (refunds, taxes, partial shipments, currencies). This illustrates grain correctness, not production accounting logic.
 
-### 24.6. Tiêu chí hoàn thành
+### 24.6. Completion criteria
 
-Một bài làm đạt yêu cầu phải có:
+A complete solution must include:
 
-- Business key đúng scope và ví dụ lặp hợp lệ.
-- Cơ chế idempotency cho retry, broker và ETL replay.
-- Phân biệt duplicate record với fan-out query và redundant copy.
-- Quy trình merge/link có evidence, provenance, phân quyền và khả năng sửa sai.
-- Kế hoạch downstream/retention/deletion với trạng thái xác minh.
-- Test chứng minh dữ liệu không bị gộp nhầm giữa người/tenant.
-- Chỉ số chất lượng có định nghĩa và mẫu số rõ ràng.
+- Scoped business keys and legitimate repetition examples.
+- Idempotency mechanisms for retries, brokers, and ETL replays.
+- Distinctions among duplicate records, fan-out queries, and redundant copies.
+- Merge/link workflow with evidence, provenance, authorization, and error reversibility.
+- Downstream/retention/deletion plan with verification statuses.
+- Tests proving data is not wrongly merged across people/tenants.
+- Quality metrics with clear definitions and denominators.
 
-## 25. Sai lầm thường gặp
+## 25. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Coi mọi giá trị giống nhau là duplicate | Xóa giao dịch hoặc quan hệ hợp lệ | Định nghĩa entity/grain/business key |
-| Dùng `SELECT DISTINCT` để “sửa dữ liệu” | Che lỗi JOIN/ingestion, mất semantics | Tìm nguyên nhân gốc và dữ liệu đúng |
-| Khóa unique chỉ theo email/số điện thoại | Gộp người dùng chung liên hệ | Xác minh domain và scope |
-| Dùng ID ngẫu nhiên làm bằng chứng không trùng | Hai IDs khác vẫn có thể cùng entity | Business key và entity resolution |
-| Bỏ tenant khỏi key | Collision và nguy cơ rò cross-tenant | Tenant-scoped uniqueness/authorization |
-| Gộp mọi record thiếu email | False merge hàng loạt | Missing key → review, không coi NULL là identity |
-| Dùng normalized name làm kết luận | Người khác tên giống bị gộp | Nhiều evidence và human review |
-| Chọn bản mới nhất không xét nguồn | Giá trị đúng bị ghi đè | Field-level survivorship + provenance |
-| Tự merge khi model score cao | False merge gây lộ dữ liệu | Risk thresholds, calibration và review |
-| Chạy `DELETE` trên `rn > 1` không dry-run | Phá FK/audit và mất dữ liệu hợp lệ | Preview, decision, migration, verification |
-| Dùng `DO NOTHING` cho payload xung đột | Im lặng mất hoặc bỏ qua sự kiện lỗi | Same ID/different payload → conflict |
-| Tin API idempotency xử lý mọi side effect | Email/shipments vẫn có thể tạo đôi | Outbox và idempotency ở đích |
-| Chỉ dedup theo event ID cho mọi nghiệp vụ | Hai event khác nhau có thể cùng trạng thái/ý định | Event identity và business state transition |
-| Không xét replay/restore | Duplicate tái sinh sau backup | Inbox keys, replay boundary, restore gate |
-| Dùng `SUM` sau JOIN 1:N | Số liệu nhân đôi | Aggregate theo đúng grain, `EXISTS`/pre-aggregate |
-| Merge mở toàn bộ quyền trên golden record | Lộ dữ liệu ngoài purpose/tenant | Policy per scope/field, recipient review |
-| Xóa profile cũ mà quên alias | FK, search, vendor còn dữ liệu sai | Lineage, mapping, downstream verification |
-| Quên candidate chưa xác minh khi xử lý xóa | Có thể xóa sai người hoặc bỏ sót | Identity review và trạng thái riêng |
-| Xem hash/mã hóa là data không nhạy cảm | Dữ liệu vẫn có thể liên kết | Classification theo rủi ro thực |
-| Log raw contact để xem match | Log trở thành bản sao PII | Opaque references và evidence hạn quyền |
-| Copy production vào QA để test tên trùng | Tăng diện truy cập dữ liệu thật | Synthetic data/controlled exception |
-| Đánh đồng lỗi duplicate với sự cố lộ dữ liệu | Báo cáo vượt chứng cứ | Phân biệt quality finding, potential exposure, incident |
-| Đo chỉ duplicate rate giảm | Có thể do merge nhầm hoặc mất tín hiệu | Precision, false merges và business impact |
+| Treating all identical values as duplicates | Deletes valid transactions or links | Define entity/grain/business key |
+| Using `SELECT DISTINCT` to "fix data" | Masks JOIN/ingestion bugs, drops semantics | Fix root cause and data accuracy |
+| Unique key on email/phone alone | Merges users sharing contacts | Verify domain and scope |
+| Using random IDs as proof of non-duplication | Two distinct IDs can still share an entity | Business keys and entity resolution |
+| Omitting tenant from keys | Collisions and cross-tenant leak risk | Tenant-scoped uniqueness/authorization |
+| Merging all records lacking email | Mass false merges | Missing key → review, never treat NULL as identity |
+| Concluding from normalized names | Distinct people with similar names merged | Multiple evidence signals and human review |
+| Picking newest record regardless of source | Overwrites right values | Field-level survivorship + provenance |
+| Auto-merging on high model scores | False merges leak data | Risk thresholds, calibration, and review |
+| Running `DELETE` on `rn > 1` without dry-run | Breaks FKs/audits and loses valid data | Preview, decide, migrate, verify |
+| Using `DO NOTHING` on conflicting payloads | Silently loses or ignores buggy events | Same ID/different payload → conflict |
+| Trusting API idempotency handles all side effects | Emails/shipments can still duplicate | Outbox and target-side idempotency |
+| Deduping by event ID alone everywhere | Two distinct events can share state/intent | Event identity and business state transitions |
+| Ignoring replays/restores | Duplicates resurface post-backup | Inbox keys, replay boundaries, restore gates |
+| Running `SUM` after 1:N JOIN | Double-counts metrics | Aggregate at right grain, `EXISTS`/pre-aggregate |
+| Merge opens all permissions on golden record | Exposes data outside purpose/tenant | Scope/field-level policies, recipient review |
+| Deleting old profile while forgetting aliases | FKs, search, vendors retain bad data | Lineage, mapping, downstream verification |
+| Forgetting unverified candidates on deletion | Risk deleting wrong person or missing copy | Identity review and separate states |
+| Treating hashes/encrypted values as non-sensitive | Data remains linkable | Classify by actual risk |
+| Logging raw contacts to inspect matches | Logs become PII copies | Opaque references and restricted evidence |
+| Copying production to QA to test duplicate names | Expands exposure of real data | Synthetic data/controlled exceptions |
+| Equating duplicate bugs with data breaches | Overclaims beyond evidence | Separate quality findings, potential exposures, incidents |
+| Measuring only falling duplicate rates | Can result from bad merges or dropped signals | Track precision, false merges, and business impact |
 
-## 26. Checklist triển khai Duplicate data an toàn
+## 26. Safe Duplicate data implementation checklist
 
-- [ ] Xác định entity/event/grain cần duy nhất cho từng nghiệp vụ.
-- [ ] Phân biệt exact duplicate, semantic duplicate, event retry, fan-out và data copy.
-- [ ] Định nghĩa business key cùng source/tenant/time scope được chứng thực.
-- [ ] Xem xét trường hợp NULL, soft delete, key reuse và giá trị lặp hợp lệ.
-- [ ] Có unique constraint/upsert hợp lý khi domain cho phép.
-- [ ] API tạo tài nguyên có idempotency scope và kiểm soát same-key-different-payload.
-- [ ] Side effect ngoài DB có outbox/idempotency/retry được thiết kế.
-- [ ] Broker consumer xử lý at-least-once và out-of-order events.
-- [ ] ETL/backfill/CDC có checkpoint, merge key và test chạy lại.
-- [ ] Dashboard đo theo đúng grain, không tự dùng `DISTINCT` để che JOIN fan-out.
-- [ ] Normalization theo ngôn ngữ và nguồn, không dùng tên/email làm bằng chứng duy nhất.
-- [ ] Fuzzy matcher có test precision/recall, false merge và dữ liệu đại diện.
-- [ ] Các case chưa chắc chắn được review, không tự merge/xóa.
-- [ ] Mỗi quyết định merge/link có owner, evidence, policy/model version và audit.
-- [ ] Có quy tắc survivorship cho từng trường và provenance nguồn.
-- [ ] Có kiểm tra quyền theo tenant, owner, assignment và purpose sau merge.
-- [ ] Nhãn của golden record và output phái sinh được đánh giá lại.
-- [ ] Không tự mở quyền sử dụng dữ liệu nối cho mục đích mới.
-- [ ] Alias mapping và lịch sử merge được bảo vệ như dữ liệu liên kết danh tính.
-- [ ] Có kế hoạch migration FK, cache, index, BI, vendor và các downstream khác.
-- [ ] Có version/concurrency guard để tránh alias cycle và merge xung đột.
-- [ ] Có khả năng correction/unmerge hoặc compensation khi phát hiện sai.
-- [ ] Retention và nghĩa vụ giữ được rà trước khi xóa record duplicate.
-- [ ] Yêu cầu xóa/sửa dữ liệu xét alias đã xác minh và candidate chưa chắc chắn.
-- [ ] Reingest/restore không tự tạo lại duplicate hoặc dữ liệu đã bị hạn chế/xóa hợp lệ.
-- [ ] Log/alert/ticket không chứa raw PII/secret không cần.
-- [ ] QA dùng synthetic fixtures và test các ca giống nhau nhưng không cùng thực thể.
-- [ ] Các chỉ số có mẫu số, business scope và cách lấy ground truth rõ ràng.
-- [ ] Theo dõi downstream verification, false merge và recurrence sau khi khắc phục.
-- [ ] Mọi ngoại lệ có lý do, phạm vi, quyền phê duyệt và review trigger.
+- [ ] Defined entities/events/grains requiring uniqueness per business workflow.
+- [ ] Distinguished exact duplicates, semantic duplicates, event retries, fan-outs, and data copies.
+- [ ] Defined business keys with verified source/tenant/time scope.
+- [ ] Considered NULLs, soft deletes, key reuse, and legitimate repetitions.
+- [ ] Applied appropriate unique constraints/upserts where domain permits.
+- [ ] Resource-creation APIs enforce scoped idempotency and same-key-different-payload checks.
+- [ ] External DB side effects have designed outbox/idempotency/retry handling.
+- [ ] Broker consumers handle at-least-once and out-of-order events.
+- [ ] ETL/backfill/CDC maintain checkpoints, merge keys, and rerun tests.
+- [ ] Dashboards measure at right grain without masking JOIN fan-out via `DISTINCT`.
+- [ ] Language- and source-aware normalization; never use name/email as sole identity proof.
+- [ ] Fuzzy matchers tested for precision/recall, false merges, and representative data.
+- [ ] Uncertain cases go to review—never auto-merged or deleted.
+- [ ] Each merge/link decision records owner, evidence, policy/model version, and audit.
+- [ ] Field-level survivorship rules and source provenance defined.
+- [ ] Post-merge permission checks cover tenant, owner, assignment, and purpose.
+- [ ] Labels of golden records and derived outputs re-evaluated.
+- [ ] Never automatically expand permissions to use linked data for new purposes.
+- [ ] Alias mappings and merge history protected as identity-linkable data.
+- [ ] Migration plan covers FKs, caches, indexes, BI, vendors, and other downstream targets.
+- [ ] Versioning/concurrency guards prevent alias cycles and conflicting merges.
+- [ ] Correction/unmerge or compensation capability exists when errors surface.
+- [ ] Retention and hold obligations reviewed before deleting duplicate records.
+- [ ] Deletion/correction requests evaluate verified aliases and uncertain candidates.
+- [ ] Re-ingestion/restores do not recreate duplicates or lawfully restricted/deleted data.
+- [ ] Logs/alerts/tickets contain no unneeded raw PII/secrets.
+- [ ] QA uses synthetic fixtures testing look-alike yet distinct entities.
+- [ ] Metrics state denominators, business scope, and ground-truth methods clearly.
+- [ ] Track downstream verification, false merges, and recurrence post-remediation.
+- [ ] Every exception documents rationale, scope, approval authority, and review triggers.
 
-**Điểm cần ghi nhớ:** *Duplicate data* không chỉ làm báo cáo sai; nó có thể làm thông tin cá nhân bị nhân bản, nhãn và quyền không nhất quán, khiến yêu cầu xóa bỏ sót hoặc làm lộ dữ liệu khi hai hồ sơ bị gộp nhầm. Xử lý đúng bắt đầu từ **định nghĩa duy nhất theo nghiệp vụ và tenant**, ngăn trùng qua **constraints/idempotency**, nhận diện trùng có **bằng chứng và độ tin cậy**, rồi **merge/link có trách nhiệm, quyền, provenance và kiểm chứng downstream**. Một hệ thống chất lượng không chỉ có ít duplicate hơn, mà còn **không mất dữ liệu hợp lệ, không hợp nhất sai người và không giữ hay chia sẻ bản sao ngoài mục đích**.
-
-
+**Key takeaway:** *Duplicate data* does more than skew reports; it multiplies personal data, causes inconsistent labels and permissions, leaves deletion requests incomplete, or leaks data when two profiles are wrongly merged. Proper handling starts with **business- and tenant-scoped uniqueness definitions**, preventing duplication via **constraints/idempotency**, detecting duplicates with **evidence and confidence**, and **merging/linking with accountability, permissions, provenance, and downstream verification**. A high-quality system does not merely have fewer duplicates—it **never loses valid data, never merges the wrong individuals, and never retains or shares copies outside purpose**.

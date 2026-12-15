@@ -1,58 +1,58 @@
-# Giới hạn tốc độ token issuance
+# Rate Limiting Token Issuance
 
-Một Authorization Server (AS) có thể kiểm mật khẩu, xác thực client, đối chiếu authorization code và ký JWT đúng chuẩn nhưng vẫn gặp sự cố nếu một client gửi **hàng nghìn yêu cầu cấp token mỗi giây**. Kẻ tấn công có thể tận dụng khả năng phát hành token để làm cạn tài nguyên, thử đoán thông tin xác thực, lợi dụng refresh token bị lộ hoặc khiến các client hợp pháp không thể đăng nhập. **Giới hạn tốc độ token issuance (token issuance rate limiting)** là kiểm soát số lượng và nhịp độ các yêu cầu liên quan đến việc cấp token, áp dụng theo chính sách và nhiều chiều nhận dạng.
+An Authorization Server (AS) may verify passwords, authenticate clients, match authorization codes, and sign JWTs properly, yet still fail if a single client sends **thousands of token requests per second**. Attackers can abuse token issuance to exhaust resources, brute-force credentials, exploit leaked refresh tokens, or prevent legitimate clients from logging in. **Token issuance rate limiting** controls the volume and pace of token-issuance-related requests based on policy and multiple identity dimensions.
 
-Điểm cốt lõi: **rate limiting không thay thế xác thực, phân quyền hay kiểm tra token**. Hạn mức không làm cho một JWT trở nên an toàn nếu thiếu kiểm `iss`, `aud`, `exp` và chữ ký; cũng không ngăn hoàn toàn việc phát lại bearer token đã bị đánh cắp. Nó giảm khả năng lạm dụng **quy trình phát hành token**, bổ sung cho các bảo vệ grant, client, phiên người dùng và vòng đời token.
+Core point: **rate limiting does not replace authentication, authorization, or token verification**. Quotas will not make a JWT secure if `iss`, `aud`, `exp`, and signature checks are missing; nor do they prevent replaying an already-stolen bearer token. They reduce abuse of the **token issuance workflow**, complementing protections on grants, clients, user sessions, and token lifecycles.
 
-Trong chương **Token issuance** của module **Security Token Security Fundamentals**, bài này giải thích cách đặt giới hạn tại các điểm cấp token của OAuth 2.0/OIDC, phân biệt JWT/opaque access token với refresh token, thiết kế quota nhiều lớp, xử lý HTTP/OAuth error và vận hành rate limiter trong môi trường nhiều instance.
+Within the **Token issuance** chapter of the **Security Token Security Fundamentals** module, this lesson explains how to place limits across OAuth 2.0/OIDC issuance points, distinguishes JWT/opaque access tokens from refresh tokens, designs multi-layer quotas, handles HTTP/OAuth errors, and operates rate limiters across multi-instance deployments.
 
-## 1. Vì sao phải giới hạn tốc độ cấp token?
+## 1. Why Must Token Issuance Be Rate Limited?
 
-Giả sử hệ thống có ba client:
+Suppose a system has three clients:
 
-- **Web App** dùng Authorization Code + PKCE để đăng nhập người dùng và gọi API.
-- **Billing Worker** dùng `client_credentials` để gọi API nội bộ.
-- **Mobile App** sử dụng refresh token để duy trì phiên mà không yêu cầu đăng nhập lại ở mỗi lần access token hết hạn.
+- **Web App** uses Authorization Code + PKCE for user login and API calls.
+- **Billing Worker** uses `client_credentials` to call internal APIs.
+- **Mobile App** uses refresh tokens to keep sessions alive without re-prompting login every time an access token expires.
 
-Trong điều kiện bình thường, tất cả đều cần nhận token. Nhưng khi một script liên tục xin token hoặc một ứng dụng có lỗi retry vô hạn, AS có thể gặp các rủi ro:
+Under normal conditions, all three need tokens. Yet if a script continuously requests tokens or an application hits an infinite retry bug, the AS faces risks:
 
-| Rủi ro | Ví dụ | Tại sao liên quan đến issuance |
+| Risk | Example | Why It Relates to Issuance |
 |---|---|---|
-| **Cạn tài nguyên** | Client hợp lệ hoặc bot gọi `/token` liên tục | AS phải xác thực, tra grant/session, đọc dữ liệu và đôi khi ký JWT qua HSM/KMS |
-| **Đoán thông tin xác thực** | Thử nhiều client secret hoặc lạm dụng luồng đăng nhập | Gây brute force/password spraying ở các điểm liên quan xác thực |
-| **Lạm dụng refresh token** | Một token bị đánh cắp bị dùng liên tục để đổi access token | Tăng số lần thử sử dụng bí mật và áp lực lên kho grant/token |
-| **Lỗi client tạo bão retry** | Sau lỗi mạng, hàng nghìn pod đồng thời thử lại | Retry storm, thậm chí khi không có kẻ tấn công |
-| **Bất công tài nguyên** | Một tenant lớn chiếm toàn bộ năng lực AS | Client/tenant khác bị tăng độ trễ hoặc không được phục vụ |
-| **Phát hành vượt chính sách** | Service xin hàng loạt token có scope rộng | Tăng bề mặt bị đánh cắp nếu cấp phát không được giới hạn hợp lý |
-| **Làm nhiễu giám sát** | Bot tạo nhiều yêu cầu thất bại | Khó phân biệt sự cố thật với tấn công |
+| **Resource exhaustion** | Legitimate client or bot hammers `/token` | AS must authenticate, look up grants/sessions, read data, and sometimes sign JWTs via HSM/KMS |
+| **Credential guessing** | Trying many client secrets or abusing login flows | Drives brute-force/password spraying at authentication points |
+| **Refresh token abuse** | A stolen token is rapidly used to mint access tokens | Increases secret misuse attempts and load on grant/token stores |
+| **Client bug causes retry storm** | After a network glitch, thousands of pods retry simultaneously | Retry storm even without an attacker |
+| **Resource unfairness** | One large tenant consumes the AS's entire capacity | Other clients/tenants experience high latency or outages |
+| **Out-of-policy issuance** | Service requests batches of overly broad tokens | Expands stolen-token blast radius if issuance is unbounded |
+| **Monitoring noise** | Bots generate floods of failed requests | Obscures real incidents vs. attacks |
 
-Hai nhóm mục tiêu nên được theo dõi riêng:
+Two goal categories should be tracked separately:
 
-1. **Bảo vệ khả năng sẵn sàng (availability):** chặn lưu lượng quá mức trước những bước tốn chi phí, phân chia năng lực công bằng.
-2. **Giảm lạm dụng bảo mật:** hạn chế thử sai credential/grant, quan sát mẫu hành vi đáng ngờ và bổ sung chính sách khóa/step-up khi cần.
+1. **Availability protection:** drop excessive traffic prior to expensive steps and allocate capacity fairly.
+2. **Security abuse mitigation:** curb credential/grant guessing, observe suspicious patterns, and trigger locking/step-up policies when needed.
 
-Một ngưỡng cố định như “100 token/phút cho tất cả” thường **không đủ**. Mỗi grant, loại client, tenant và profile sử dụng có đặc điểm khác nhau. Các giá trị minh họa trong bài **không phải ngưỡng do OAuth quy định**.
+A static threshold like "100 tokens/minute for everyone" is usually **insufficient**. Each grant, client type, tenant, and usage profile has different characteristics. Illustrative numbers in this lesson **are not OAuth-mandated thresholds**.
 
-## 2. Phải giới hạn ở đâu trong các luồng OAuth 2.0/OIDC?
+## 2. Where Should Limits Be Placed in OAuth 2.0/OIDC Flows?
 
-Không phải mọi yêu cầu trong OAuth đều là yêu cầu **phát hành token**. Phân biệt vị trí kiểm soát giúp tránh giới hạn sai đối tượng.
+Not every OAuth request is a **token issuance** request. Separating control points avoids throttling the wrong parties.
 
-| Điểm vào hoặc hoạt động | Token được cấp trực tiếp? | Nguy cơ/kiểm soát cần ưu tiên |
+| Entry Point or Activity | Issues Tokens Directly? | Priority Risks/Controls |
 |---|---|---|
-| **Authorization endpoint** (`/authorize`) | Thường bắt đầu luồng xin authorization code; chưa nhất thiết cấp access token | Tốc độ khởi tạo flow, consent/login spam, kiểm `state`, `redirect_uri`, PKCE, chống CSRF |
-| **Trang đăng nhập/MFA/recovery** | Thường không trực tiếp cấp OAuth access token | Giới hạn thử mật khẩu/OTP, chống credential stuffing, bảo vệ người dùng tránh bị khóa hàng loạt |
-| **Token endpoint** (`/token`) | Có: đổi code, refresh token, client credential, device code hoặc grant được hỗ trợ | Giới hạn theo client/grant/nguồn, kiểm grant một lần và quyền trước khi cấp |
-| **Device authorization endpoint** | Thường cấp `device_code`/`user_code` chứ chưa cấp access token | Giới hạn tạo thiết bị, chống quét mã và lạm dụng QR/user code |
-| **Device flow polling tại token endpoint** | Cấp token khi người dùng hoàn thành ủy quyền | Tuân thủ `interval`, `authorization_pending` và `slow_down` |
-| **Token exchange endpoint / grant** | Có thể cấp token downstream mới | Giới hạn theo client, subject/actor, resource/audience và delegation |
-| **Token refresh** | Thường cấp access token mới, đôi khi refresh token mới | Chống refresh storm, bảo đảm rotation/kiểm reuse an toàn |
-| **Introspection endpoint** | Không cấp access token mới | Rate limit **riêng** để bảo vệ tra cứu token; không gộp bừa với quota phát hành |
-| **Revocation endpoint** | Không cấp access token mới | Kiểm client/quyền và giới hạn lạm dụng; không cản thu hồi hợp lệ theo cách gây nguy hiểm |
-| **JWKS endpoint** | Công bố khóa xác minh, không phát hành token | Cache và rate limit riêng, tránh làm resource server mất khả năng kiểm chữ ký |
+| **Authorization endpoint** (`/authorize`) | Usually starts the authorization code flow; doesn't necessarily issue access tokens yet | Flow initiation rate, consent/login spam, checking `state`, `redirect_uri`, PKCE, CSRF defense |
+| **Login/MFA/recovery pages** | Typically does not directly issue OAuth access tokens | Password/OTP attempt limits, anti-credential stuffing, protecting users from mass lockouts |
+| **Token endpoint** (`/token`) | Yes: exchanges codes, refresh tokens, client credentials, device codes, or supported grants | Limit by client/grant/source; enforce single-use grants and permissions before issuing |
+| **Device authorization endpoint** | Usually issues `device_code`/`user_code` rather than access tokens | Limit device generation, anti-code scanning, and QR/user-code abuse |
+| **Device flow polling at token endpoint** | Issues tokens once user completes authorization | Respect `interval`, `authorization_pending`, and `slow_down` |
+| **Token exchange endpoint / grant** | May issue new downstream tokens | Limit by client, subject/actor, resource/audience, and delegation |
+| **Token refresh** | Typically issues new access tokens, sometimes new refresh tokens | Stop refresh storms; ensure safe rotation/reuse checks |
+| **Introspection endpoint** | Does not issue new access tokens | **Separate** rate limit to protect token lookups; do not lump with issuance quotas |
+| **Revocation endpoint** | Does not issue new access tokens | Check client/permissions and throttle abuse without dangerously blocking valid revocations |
+| **JWKS endpoint** | Publishes verification keys; does not issue tokens | Separate caching and rate limits; avoid breaking resource servers' signature checks |
 
-Điểm quan trọng với **JWT và opaque token**: cả hai có thể được phát hành bởi token endpoint, nên quota theo yêu cầu/token **không nên phụ thuộc vào việc token có parse được tại client hay không**. Ký JWT có thể tốn CPU/HSM, còn cấp opaque token có thể tốn thao tác ghi vào kho trạng thái. Cần đo chi phí thực của hệ thống.
+Key note on **JWT vs. opaque tokens**: both can be issued by the token endpoint, so request/token quotas **should not depend on whether the client can parse the token**. Signing JWTs can tax CPU/HSMs, while issuing opaque tokens can tax state-store writes. Measure actual system costs.
 
-### Luồng cấp token với hai lớp giới hạn
+### Token Issuance Flow With Two Limiting Layers
 
 ~~~mermaid
 sequenceDiagram
@@ -62,98 +62,98 @@ sequenceDiagram
     participant AS as Authorization Server
     participant L as Shared Limiter
     participant DB as Grant & Token Store
-    C->>G: POST /token (grant hợp lệ hoặc không)
-    G->>G: Kiểm kích thước, kết nối, hạn mức thô
-    alt Vượt hạn mức edge
+    C->>G: POST /token (valid or invalid grant)
+    G->>G: Check size, connections, coarse limits
+    alt Edge limit exceeded
         G-->>C: 429 + Retry-After
-    else Qua được hạn mức edge
-        G->>AS: Chuyển request
-        AS->>L: Kiểm/đặt trước quota grant và client
-        alt Vượt quota
+    else Passed edge limit
+        G->>AS: Forward request
+        AS->>L: Check/reserve grant and client quota
+        alt Quota exceeded
             L-->>AS: DENY + retryAfter
-            AS-->>C: 429 (không cấp token)
-        else Trong quota
+            AS-->>C: 429 (no token issued)
+        else Within quota
             L-->>AS: ALLOW / reservation
-            AS->>AS: Xác thực client, kiểm grant và chính sách
-            AS->>DB: Tiêu thụ grant/rotate refresh atomically nếu hợp lệ
-            DB-->>AS: Trạng thái hợp lệ
-            AS->>AS: Cấp token đúng aud/scope/thời hạn
-            AS-->>C: Token response có no-store
+            AS->>AS: Authenticate client, verify grant and policy
+            AS->>DB: Consume grant/rotate refresh atomically if valid
+            DB-->>AS: Valid state
+            AS->>AS: Issue token with right aud/scope/lifetime
+            AS-->>C: Token response with no-store
         end
     end
 ~~~
 
-Sơ đồ chỉ nêu **các ranh giới trách nhiệm**; trong hệ thống thật, bước xác thực client và mức limiter chuyên biệt có thể sắp xếp khác để tránh tin một `client_id` do attacker tự khai. Điều bất biến là **không cấp token nếu chưa đủ điều kiện**, và phải kiểm quota/tiêu thụ grant theo trình tự có thể xử lý đồng thời an toàn.
+The diagram highlights **responsibility boundaries**; in real systems, client authentication and specialized limiters may be ordered differently to avoid trusting an attacker-declared `client_id`. The invariant is **never issue tokens unless conditions pass**, and evaluate quotas/consume grants in a concurrency-safe order.
 
-## 3. Đếm cái gì: request, lần thử xác thực hay token được cấp?
+## 3. What to Count: Requests, Auth Attempts, or Issued Tokens?
 
-Nếu chỉ giới hạn “số token cấp thành công”, attacker có thể gửi vô hạn request sai mà không chạm quota. Nếu chỉ giới hạn tất cả request như nhau, một client bị lỗi mạng có thể bị khóa lâu dù chưa nhận token nào.
+If you limit only "successfully issued tokens," attackers can send endless invalid requests without touching the quota. If you limit all requests identically, a client hitting network glitches might stay locked out despite receiving zero tokens.
 
-| Chỉ số | Cách đếm | Dùng để bảo vệ |
+| Metric | How It Counts | What It Protects |
 |---|---|---|
-| **Request attempts** | Mọi request đến điểm vào, kể cả bị từ chối sớm | Chống flood, bảo vệ CPU/network |
-| **Failed authentication attempts** | Lần xác thực client hoặc người dùng thất bại, theo ngữ cảnh | Chống đoán client secret/mật khẩu/OTP; phát hiện rủi ro |
-| **Grant validation failures** | Code sai/đã dùng, refresh token bị từ chối, device code sai | Nhận diện dò grant và lỗi tích hợp |
-| **Successful token responses** | Lần cấp token thành công, gồm access token và có thể refresh token | Quản trị năng lực issuer, chi phí ký/ghi trạng thái |
-| **Concurrent operations** | Số phép xác thực/ký/ghi token đang thực hiện cùng lúc | Chống cạn connection pool/HSM/KMS/DB |
-| **Bytes/compute cost** | Kích thước payload, chi phí introspection/KMS/DB theo flow | Điều tiết đường xử lý đắt tiền |
+| **Request attempts** | All requests hitting the entry point, including early rejections | Stops floods, protects CPU/network |
+| **Failed authentication attempts** | Failed client or user authentications, by context | Stops client secret/password/OTP guessing; detects risk |
+| **Grant validation failures** | Wrong/reused codes, rejected refresh tokens, wrong device codes | Spots grant probing and integration bugs |
+| **Successful token responses** | Successful token issuances (access and possibly refresh tokens) | Manages issuer capacity, signing/state-write costs |
+| **Concurrent operations** | Simultaneous auth/signing/token-write operations in flight | Prevents exhausting connection pools/HSM/KMS/DB |
+| **Bytes/compute cost** | Payload size, introspection/KMS/DB cost per flow | Throttles expensive execution paths |
 
-Một hệ thống thực tế thường dùng **ít nhất hai lớp**:
+A practical system uses **at least two layers**:
 
-- Hạn mức **request thô** để từ chối flood trước khi xử lý tốn kém.
-- Hạn mức **đã định danh** theo client, subject/tenant và grant nhằm chia sẻ năng lực công bằng.
+- **Coarse request limits** to drop floods prior to expensive processing.
+- **Authenticated limits** by client, subject/tenant, and grant for fair capacity sharing.
 
-Có thể bổ sung quota **token cấp thành công** cho client hoặc tenant, nhưng quota thành công **không thay thế** hạn mức lần thử thất bại. Các bộ đếm cần độc lập để hệ thống có thể chẩn đoán “đột biến người dùng thật” khác “brute force”.
+You can add **successful token issuance** quotas per client or tenant, yet success quotas **do not replace** failed-attempt limits. Counters must remain independent so operators can distinguish "legitimate user spike" from "brute force."
 
-## 4. Chọn khóa rate limiting thế nào để vừa công bằng vừa chống lạm dụng?
+## 4. Choosing Rate Limiting Keys for Fairness and Anti-Abuse
 
-Rate limit theo **IP duy nhất** thường gây khó khăn: nhiều người dùng sau NAT hoặc proxy cùng địa chỉ IP sẽ bị khóa lẫn nhau; mạng bot có nhiều IP lại né được ngưỡng. Rate limit theo **`client_id` duy nhất** cũng rủi ro: attacker có thể gửi một client ID của nạn nhân để tiêu quota của nạn nhân nếu limiter tin giá trị chưa xác thực.
+Limiting by **IP alone** causes pain: users behind corporate NAT or shared proxies share one IP and block one another, while botnets with many IPs evade thresholds. Limiting by **`client_id` alone** is also risky: an attacker can send a victim's client ID to exhaust the victim's quota if the limiter trusts unauthenticated values.
 
-### Các chiều có thể dùng
+### Available Key Dimensions
 
-| Chiều khóa | Ví dụ | Điểm mạnh | Hạn chế |
+| Key Dimension | Example | Strengths | Limitations |
 |---|---|---|---|
-| **Nguồn kết nối đáng tin** | IP mà edge nhìn thấy, mạng/ASN theo chính sách | Chặn traffic thô ngay ở edge | NAT, botnet, sai nguồn nếu tin `X-Forwarded-For` không an toàn |
-| **Client đã xác thực** | `client_id` được AS xác minh | Công bằng giữa client hợp lệ, đặc biệt `client_credentials` | Chỉ dùng khi đã xác thực hoặc có lớp chống spoofing |
-| **Người dùng đã xác thực** | `issuer + subject`/session nội bộ | Giới hạn lạm dụng per-user | Không có ở các request chưa đăng nhập |
-| **Tenant hoặc tổ chức** | `tenant-A` từ nguồn quyền tin cậy | Giới hạn noisy tenant, đảm bảo công bằng | Một tenant lớn có lưu lượng hợp pháp cao |
-| **Grant type** | `authorization_code`, `refresh_token`, `client_credentials` | Chia quota theo rủi ro và tần suất hợp pháp | Grant type do request khai báo, phải validate shape |
-| **Resource/audience được phép** | `invoice-api`, `payments-api` theo AS | Điều tiết tài nguyên đích và loại token đắt tiền | Không tin `aud` do client tự khai ngoài chính sách |
-| **Điểm rủi ro/thiết bị** | Session, thiết bị có bằng chứng đáng tin | Điều chỉnh khi có hành vi bất thường | Fingerprint thiết bị có thể thiếu ổn định và ảnh hưởng quyền riêng tư |
+| **Trusted connection source** | Edge-observed IP, network/ASN per policy | Drops raw floods right at the edge | NAT, botnets, spoofing if trusting `X-Forwarded-For` unsafely |
+| **Authenticated client** | AS-verified `client_id` | Fair across legitimate clients, especially `client_credentials` | Usable only after authentication or with anti-spoofing |
+| **Authenticated user** | `issuer + subject`/internal session | Bounds per-user abuse | Unavailable on unauthenticated requests |
+| **Tenant or organization** | `tenant-A` from trusted authority | Contains noisy tenants, ensures fairness | Large tenants have legitimately high traffic |
+| **Grant type** | `authorization_code`, `refresh_token`, `client_credentials` | Splits quotas by risk and legitimate frequency | Grant type is request-declared; validate shape first |
+| **Permitted resource/audience** | `invoice-api`, `payments-api` per AS | Throttles target resources and costly token types | Never trust client-declared `aud` outside policy |
+| **Risk/device score** | Session, device with trustworthy evidence | Adapts to anomalous behavior | Device fingerprints can be unstable and affect privacy |
 
-**Phương pháp ghép tầng:**
+**Layered approach:**
 
 ~~~text
-1. Edge:        limit by trusted network source + endpoint
-2. AS, trước auth: limit malformed/unauthenticated attempts by source
-3. AS, sau auth:  limit by verified client_id + grant_type
-4. AS, theo flow: limit by verified user/session/tenant/resource
-5. Hệ thống:    global quota + concurrency guard cho DB/HSM/KMS
+1. Edge:         limit by trusted network source + endpoint
+2. AS, pre-auth: limit malformed/unauthenticated attempts by source
+3. AS, post-auth: limit by verified client_id + grant_type
+4. AS, per flow: limit by verified user/session/tenant/resource
+5. System:       global quota + concurrency guard for DB/HSM/KMS
 ~~~
 
-Các bước này cần chịu được **key cardinality attack**: attacker tạo vô hạn client ID ngẫu nhiên khiến bộ nhớ Redis/memory đầy vì mỗi ID sinh một bucket. Đặt giới hạn số lượng key, TTL, kiểm dạng request sớm và chỉ cấp bucket định danh đắt tiền cho identity đã xác minh.
+These layers must withstand **key cardinality attacks**: an attacker sends endless random client IDs to fill Redis/memory because each ID spawns a bucket. Cap key counts, set TTLs, validate request shapes early, and allocate expensive identity buckets only for verified identities.
 
-### Khóa kiểm trước và sau xác thực là hai tập khác nhau
+### Pre-Auth and Post-Auth Keys Are Two Separate Sets
 
-Trước xác thực client, `client_id` hoặc email trong request **chưa đáng tin**. Có thể dùng chúng làm *tín hiệu phòng thủ* kết hợp IP, nhưng **không** được coi là danh tính đã xác minh; cần tránh “một attacker gọi tên client của người khác để khóa client thật”. Sau khi AS xác thực, có thể dùng khóa ổn định như `verified_client_id + grant_type` để quản lý quota riêng.
+Prior to client authentication, a `client_id` or email in the request is **untrusted**. You can use them as *defensive signals* combined with IP, yet **never** treat them as verified identities; avoid letting "an attacker naming someone else's client lock out the real client." Once the AS authenticates, use stable keys like `verified_client_id + grant_type` for isolated quotas.
 
-Nếu cần giới hạn theo tài khoản trong bước đăng nhập, tránh thiết kế chỉ khóa tài khoản sau N lần sai vì attacker có thể tạo **denial-of-service theo tài khoản**. Thường kết hợp giảm nhịp theo nguồn, kiểm tín hiệu rủi ro, cảnh báo, xác thực tăng cường hoặc bảo vệ ngoài băng khi cần.
+When limiting per-account during login, avoid locking an account permanently after N failures, as attackers can trigger **account-level denial-of-service**. Typically combine source throttling, risk signals, alerts, step-up verification, or out-of-band protections.
 
-## 5. Chọn thuật toán hạn mức: cố định, trượt, token bucket và concurrency
+## 5. Choosing Rate Limiting Algorithms: Fixed, Sliding, Token Bucket, and Concurrency
 
-Thuật toán không quyết định chính sách kinh doanh, nhưng ảnh hưởng mạnh đến việc client có bị chặn nhầm và limiter có chống được burst hay không.
+Algorithms do not set business policy, yet strongly affect false rejections and burst resistance.
 
-| Thuật toán | Nguyên lý | Ưu điểm | Cần lưu ý |
+| Algorithm | Principle | Pros | Considerations |
 |---|---|---|---|
-| **Fixed window** | Đếm request trong mỗi khoảng thời gian cố định | Dễ triển khai | Có thể có burst gấp đôi quanh ranh giới cửa sổ |
-| **Sliding window** | Đếm trong cửa sổ di động hoặc xấp xỉ | Giảm burst mép cửa sổ | Tốn bộ nhớ/compute hơn tùy cách hiện thực |
-| **Token bucket** | Bucket có `capacity`, bổ sung token theo `refill rate`; mỗi request tiêu đơn vị | Cho phép burst ngắn có kiểm soát và tốc độ trung bình | Cần thao tác cập nhật nguyên tử giữa nhiều instance |
-| **Leaky bucket / GCRA** | Điều tiết nhịp yêu cầu theo thời gian | Làm mượt lưu lượng và kiểm nhịp | Khả năng cho burst phụ thuộc tham số |
-| **Concurrency limiter** | Giới hạn số xử lý đang hoạt động | Bảo vệ connection pool, KMS, DB khi độ trễ tăng | Không tự giới hạn tổng request trong một khoảng dài |
+| **Fixed window** | Counts requests per fixed time interval | Simple to implement | Allows up to 2x bursts straddling window boundaries |
+| **Sliding window** | Counts over a moving window or approximation | Smooths boundary bursts | Higher memory/compute cost depending on implementation |
+| **Token bucket** | Bucket of `capacity` refilled at `refill rate`; each request consumes units | Allows bounded short bursts plus average rate | Requires atomic updates across multiple instances |
+| **Leaky bucket / GCRA** | Paces request rate evenly over time | Smooths traffic and enforces pacing | Burst tolerance depends on parameters |
+| **Concurrency limiter** | Caps active in-flight operations | Protects connection pools, KMS, DB under rising latency | Does not bound total requests over long intervals |
 
-### Ví dụ token bucket cho một client
+### Token Bucket Example for a Client
 
-Giả định **chỉ để minh họa**: một client đã xác thực có bucket sức chứa **12** và được thêm **0,2 token/giây** (trung bình 12 request/phút). Mỗi request có chi phí 1 token:
+**Purely for illustration:** an authenticated client has a bucket of capacity **12**, refilled at **0.2 tokens/second** (averaging 12 requests/minute). Each request costs 1 token:
 
 ~~~text
 capacity = 12
@@ -171,70 +171,70 @@ onRequest(now):
     return ALLOW
 ~~~
 
-Ở thời điểm bucket đầy, tối đa 12 request có thể đi qua ngay; sau đó nhịp bổ sung quyết định khi nào được nhận yêu cầu tiếp. **Không chọn con số này làm mặc định sản xuất**: một web client phục vụ nhiều người dùng hoặc máy chủ M2M có thể cần khả năng cấp phát cao hơn nhiều.
+When the bucket is full, up to 12 requests pass immediately; afterward, the refill rate dictates when subsequent requests succeed. **Do not adopt these numbers as production defaults**: a web client serving many users or an M2M server may require far higher issuance throughput.
 
-Đo lường `granted`/`denied` và p95/p99 latency theo **loại grant**; đặt capacity/burst/rate theo SLO, năng lực hệ thống và lưu lượng thực, thay vì chỉ nhìn tổng request.
+Measure `granted`/`denied` and p95/p99 latency by **grant type**; set capacity/burst/rate from SLOs, system capacity, and real traffic rather than staring solely at total request counts.
 
-## 6. Chính sách riêng cho các grant và luồng đặc thù
+## 6. Grant-Specific and Flow-Specific Policies
 
 ### Authorization Code + PKCE
 
-Trong Authorization Code Flow, mã `code` thường **ngắn hạn và chỉ dùng một lần**. Rate limiter tại `/token` giảm brute force và flood, nhưng không được thay thế:
+In Authorization Code Flow, `code` is normally **short-lived and single-use**. Rate limiting at `/token` curbs brute force and floods, yet must never replace:
 
-- Liên kết authorization code với client, redirect URI và điều kiện PKCE theo giao thức.
-- Kiểm code chưa hết hạn và chưa được dùng; **tiêu thụ atomically**.
-- Không tái cấp token bằng cách chấp nhận lại code đã dùng chỉ vì client gặp lỗi mạng.
+- Binding the authorization code to client, redirect URI, and PKCE conditions per protocol.
+- Checking the code is unexpired and unused; **consuming atomically**.
+- Never re-issuing tokens by re-accepting a consumed code just because a client hit a network glitch.
 
-Nếu request bị từ chối do throttle **trước khi** code được xác nhận/tiêu thụ, client có thể đợi rồi thử lại **khi code còn hiệu lực**. Nếu AS đã cấp token và tiêu thụ code nhưng response bị mất, việc retry bằng cùng code phải tuân thủ nguyên tắc **code một lần**; ứng dụng có thể cần khởi tạo authorization flow mới. **Không dùng retry “bất chấp” làm cơ chế khôi phục.**
+If throttled **before** the code is validated/consumed, the client can wait and retry **while the code remains valid**. If the AS issued tokens and consumed the code yet the response dropped, retrying the same code must obey the **single-use code** rule; the app may need to restart the authorization flow. **Do not rely on "blind retries" as a recovery mechanism.**
 
-### Refresh token grant và rotation
+### Refresh Token Grant and Rotation
 
-Refresh token thường tồn tại lâu hơn access token và có khả năng được dùng để xin token mới theo grant hiện hành. Những điểm cần kiểm:
+Refresh tokens typically outlive access tokens and can obtain new tokens under active grants. Checks required:
 
-1. Xác thực client và ràng buộc refresh token với client/grant theo hợp đồng.
-2. Kiểm hiệu lực, thu hồi, expiry, device/session nếu có.
-3. Không tự tăng scope/audience vượt grant đã cho phép.
-4. Nếu dùng **refresh token rotation**, đánh dấu token cũ đã dùng và phát hành token kế tiếp bằng thao tác nhất quán, chống phát lại.
-5. Kiểm các request đồng thời hoặc retry chậm, tránh nhận nhầm tình huống race hợp lệ thành hành vi đánh cắp; nhưng không được bỏ cơ chế phát hiện reuse.
+1. Authenticate client and bind refresh token to client/grant per contract.
+2. Verify validity, revocation, expiry, and device/session if applicable.
+3. Never auto-escalate scope/audience beyond the permitted grant.
+4. When using **refresh token rotation**, mark the old token used and issue the successor atomically, preventing replay.
+5. Guard against concurrent requests or slow retries so benign races aren't misread as theft, without disabling reuse detection.
 
-**Ví dụ:** Hai tab cùng dùng refresh token R1. Tab A đổi R1 thành R2; tab B gần như đồng thời gửi R1. Nếu AS không xử lý atomically, có thể tạo hai nhánh refresh token hợp lệ, làm yếu rotation. Nếu AS phát hiện R1 được dùng lại, cần chính sách phản ứng phù hợp như điều tra/thu hồi token family; cũng nên có thiết kế client **single-flight refresh** để tránh tự gây race.
+**Example:** Two tabs both hold refresh token R1. Tab A exchanges R1 for R2; tab B nearly simultaneously submits R1. If the AS fails to act atomically, two valid refresh branches could emerge, weakening rotation. When the AS detects R1 reuse, apply an appropriate response such as investigating/revoking the token family; clients should also implement **single-flight refresh** to avoid self-induced races.
 
-Rate limiting giảm tần suất refresh storm, **không** thay thế rotation, binding, expiry hoặc replay detection.
+Rate limiting curbs refresh storm frequency; it does **not** replace rotation, binding, expiry, or replay detection.
 
 ### Client Credentials
 
-Client dùng `client_credentials` thường xin token đại diện cho **service**, không nhất thiết có người dùng cuối. Quota cần tính đến:
+Clients using `client_credentials` request tokens representing a **service**, typically without an end user. Quotas must account for:
 
-- Mỗi client đã xác thực và ứng dụng workload; tách quyền/ưu tiên giữa công việc batch và online.
-- Caching access token ở client tới khi gần hết hạn, **không xin token mới cho mỗi API call**.
-- Giới hạn ký JWT hoặc ghi opaque token, đặt concurrency guard khi AS/HSM bị quá tải.
-- Không coi `client_id` tự khai là đã xác thực; client authentication phải đúng phương thức đã đăng ký.
+- Each authenticated client and workload application; isolate quotas/priorities between batch jobs and online traffic.
+- Client-side caching of access tokens until near expiry, **never requesting a new token per API call**.
+- Limiting JWT signing or opaque token writes; placing concurrency guards when AS/HSM slows down.
+- Never treating self-declared `client_id` as authenticated; client authentication must use the registered method.
 
 ### Device Authorization Grant (RFC 8628)
 
-Device Flow cần **polling token endpoint** trong lúc người dùng xác nhận trên thiết bị khác. Đây là loại request lặp **được giao thức dự kiến**, không nên xử lý y hệt flood chung:
+Device Flow requires **polling the token endpoint** while the user confirms on another device. These repeated requests are **protocol-expected**, not generic floods:
 
-- Client tuân thủ tham số `interval` được trả về; nếu không có, RFC 8628 quy định giá trị mặc định.
-- Khi chưa được chấp thuận, AS trả OAuth error **`authorization_pending`**; client tiếp tục sau khoảng chờ.
-- Khi AS trả **`slow_down`**, client phải tăng khoảng chờ theo quy tắc RFC 8628 (tăng 5 giây cho yêu cầu hiện tại và các yêu cầu tiếp theo của phiên polling).
-- Khi hết hạn `device_code` hoặc người dùng từ chối, client phải dừng theo thông tin lỗi tương ứng.
+- Clients respect the returned `interval`; if omitted, RFC 8628 defines a default.
+- While awaiting approval, the AS returns OAuth error **`authorization_pending`**; the client waits another interval.
+- When the AS returns **`slow_down`**, the client must increase its wait per RFC 8628 rules (adding 5 seconds for the current and all subsequent polls in the session).
+- When `device_code` expires or the user denies, the client stops per the corresponding error.
 
-**Đừng thay thế máy móc `authorization_pending` hoặc `slow_down` bằng mọi trường hợp `429`** mà làm client Device Flow không hiểu trạng thái; có thể bổ sung bảo vệ hạ tầng nếu quá tải, nhưng phải tôn trọng đặc tả của grant.
+**Do not mechanically replace `authorization_pending` or `slow_down` with `429` everywhere** in ways that break Device Flow clients' state handling; infrastructure overload protections can complement it while still respecting the grant's specification.
 
-### Token Exchange và đổi audience
+### Token Exchange and Audience Switching
 
-Với OAuth 2.0 Token Exchange (RFC 8693), một service có thể xin token dành cho resource server khác. Ngoài quota chung, cần xét:
+With OAuth 2.0 Token Exchange (RFC 8693), a service can request a token targeting another resource server. Beyond general quotas, check:
 
-- Identity của client/actor đã xác minh.
-- Subject token và actor token nếu có; tính hợp lệ và quyền delegation.
-- Số request theo resource/audience được phép, tránh một client đánh vào mọi API.
-- **Downscoping**: không tự tăng scope hoặc audience ngoài chính sách của AS.
+- Verified identity of the client/actor.
+- Subject token and actor token if present; validity and delegation permissions.
+- Request volume per permitted resource/audience, preventing one client from hammering every API.
+- **Downscoping**: never self-expand scopes or audiences beyond AS policy.
 
-Đối với access token mới — JWT hay opaque — resource server đích vẫn phải kiểm `aud` và scope/quyền đối tượng; quota token exchange không chứng minh quyền của token sau đó.
+For the newly minted access token—whether JWT or opaque—the target resource server must still check `aud` and scope/object permissions; token exchange quotas do not prove downstream authorization.
 
-## 7. Thực thi limiter an toàn trong kiến trúc phân tán
+## 7. Enforcing Limiters Safely in Distributed Architectures
 
-Nếu AS có 20 instance mà mỗi instance giữ bộ đếm riêng “12 request/phút/client”, một client có thể thực tế dùng tới khoảng 240 request/phút khi load balancer phân đều. Muốn một quota **toàn cụm**, cần lưu/đồng bộ trạng thái phù hợp.
+If an AS has 20 instances each maintaining a local counter of "12 requests/minute/client," a client can actually achieve ~240 requests/minute when load-balanced evenly. A **cluster-wide** quota requires shared/synchronized state.
 
 ~~~mermaid
 flowchart LR
@@ -250,11 +250,11 @@ flowchart LR
     A3 --> D
 ~~~
 
-### Một lần kiểm và cập nhật quota phải nguyên tử
+### Quota Check and Update Must Be Atomic
 
-Với Redis hoặc kho đồng bộ tương đương, phép “đọc số token → tính refill → trừ → lưu lại” cần được thực hiện **atomically** (ví dụ script Lua/transaction thích hợp). Nếu hai instance cùng đọc bucket còn 1 token rồi cả hai cho phép, quota đã bị vượt.
+With Redis or an equivalent shared store, "read count → compute refill → decrement → save" must run **atomically** (e.g., via appropriate Lua scripts/transactions). If two instances both read 1 remaining token and both permit, the quota has been bypassed.
 
-Một giao diện phía AS có thể là:
+An AS-side interface might look like:
 
 ~~~text
 interface IssuanceLimiter:
@@ -266,36 +266,36 @@ interface IssuanceLimiter:
     ) -> ALLOW(reservationId) | DENY(retryAfterSeconds)
 ~~~
 
-Đây là **mã giả về contract**, không phải thư viện có sẵn. Nếu hệ thống dùng nhiều data center/region, cần quyết định quota có **toàn cầu chính xác** hay chấp nhận **giới hạn xấp xỉ theo region**. Phân tán nhiều vùng có thể chọn quota cục bộ cộng quota hệ thống để giảm latency, nhưng phải hiểu mức vượt có thể có trong khoảng đồng bộ.
+This is **contract pseudocode**, not an off-the-shelf library. In multi-region deployments, decide whether quotas must be **globally exact** or accept **approximate per-region limits**. Multi-region setups may combine local quotas with global quotas to cut latency, while understanding the bounded overshoot during sync windows.
 
-### Limiter hỏng thì fail-open hay fail-closed?
+### Should Limiter Failures Fail-Open or Fail-Closed?
 
-Không có một đáp án cho mọi đường vào:
+There is no single answer for every path:
 
-| Tình huống | Phương án cân nhắc | Rủi ro cần hiểu |
+| Situation | Option to Consider | Risks to Understand |
 |---|---|---|
-| Lưu lượng internet không xác thực tăng đột biến | Ưu tiên chặn/phòng vệ ở edge, quota dự phòng | Fail-open vô điều kiện dễ làm sập AS |
-| Service nội bộ thiết yếu bị mất kết nối limiter | Có thể dùng quota dự phòng cục bộ rất hạn chế và cảnh báo | Fail-closed toàn bộ có thể làm gián đoạn nghiệp vụ quan trọng |
-| Yêu cầu grant/refresh token có dấu hiệu tấn công | Từ chối hoặc yêu cầu bước bảo vệ mạnh hơn theo policy | Không bỏ kiểm grant/token chỉ vì limiter lỗi |
-| Limiter mất trạng thái phân tán | Hạn mức cục bộ tạm thời, circuit breaker, giảm tải có kiểm soát | Dữ liệu quota có thể không chính xác |
+| Unauthenticated internet traffic spike | Prefer edge blocking/defense and fallback quotas | Unconditional fail-open easily crashes the AS |
+| Critical internal service loses limiter connection | Tightly bounded local fallback quota plus alerts | Full fail-closed can disrupt vital business workflows |
+| Grant/refresh request shows attack indicators | Deny or require stronger checks per policy | Never skip grant/token checks just because the limiter failed |
+| Limiter loses distributed state | Temporary local caps, circuit breakers, controlled load shedding | Quota enforcement becomes approximate |
 
-**Dù lựa chọn fallback nào, không được fail-open đối với xác thực client, xác minh grant, PKCE, rotation hay phân quyền.** Fail-open ở đây chỉ nói về **quota phụ trợ**, không phải bỏ điều kiện bảo mật cốt lõi.
+**Regardless of fallback choice, never fail-open on client authentication, grant verification, PKCE, rotation, or authorization.** Fail-open here applies solely to **auxiliary rate quotas**, never bypassing core security checks.
 
-### Đếm quota và tiêu thụ grant: tránh lỗi thứ tự
+### Quota Counting vs. Grant Consumption: Avoid Ordering Bugs
 
-Một thiết kế an toàn cần xác định:
+A safe design establishes:
 
-1. Trước bước kiểm tra nặng, áp dụng **cheap admission control**.
-2. Sau khi xác thực đủ ngữ cảnh, xét **quota client/tenant/grant chính xác hơn**.
-3. Trước phát hành, kiểm và **tiêu thụ grant/rotate refresh token atomically**; chống hai request đổi cùng một grant.
-4. Tạo response token một lần theo kết quả giao dịch và không cấp token nếu grant đã dùng hoặc bị thu hồi.
-5. Ghi metric/phí quota theo semantics đã thiết kế, có logic xử lý reservation thất bại mà **không biến code/refresh token thành dùng nhiều lần**.
+1. Prior to heavy checks, apply **cheap admission control**.
+2. After authenticating sufficient context, evaluate **finer client/tenant/grant quotas**.
+3. Before issuance, verify and **consume the grant/rotate the refresh token atomically**; stop two requests from redeeming the same grant.
+4. Build the token response once from transaction results and never issue tokens if the grant was already used or revoked.
+5. Record metrics/quota charges per designed semantics, handling reservation failures cleanly **without making codes/refresh tokens multi-use**.
 
-Không nên **tiêu thụ authorization code rồi mới quyết định chặn do quota**: client có thể bị mất code mà chưa bao giờ nhận token. Ngược lại, cũng không nên **ký token rồi chờ quota và sau đó rollback theo cách không thu hồi được token đã phát hành**. Thiết kế reservation, grant transaction và response phải nhất quán, đặc biệt khi DB, limiter và AS ở nhiều hệ thống khác nhau.
+Never **consume an authorization code and then reject due to quota**: the client loses its code without ever receiving a token. Conversely, never **sign a token, wait on quota, and roll back in a way that fails to revoke an already-emitted token**. Align reservations, grant transactions, and responses carefully—especially when DB, limiter, and AS span separate systems.
 
-## 8. Minh họa Java: PEP hạn mức trước logic phát hành
+## 8. Java Illustration: Rate-Limiting PEP Before Issuance Logic
 
-Ví dụ sau biểu diễn một **use case Java 17/Spring** với interface chính sách nội bộ. Nó không phải ứng dụng chạy độc lập và không thay thế token endpoint được cung cấp bởi Authorization Server framework; mục tiêu là làm rõ vị trí kiểm tra.
+The following illustrates a **Java 17/Spring use case** with an internal policy interface. It is not a standalone runnable app and does not replace the token endpoint provided by an Authorization Server framework; the goal is clarifying check placement.
 
 ~~~java
 public interface IssuanceRateLimiter {
@@ -314,7 +314,7 @@ public final class TokenRequestHandler {
     private final TokenIssuer issuer;
 
     public TokenResponse handle(TokenRequest request, TrustedNetworkSource source) {
-        // Lớp admission chống flood thô trước các phép kiểm tốn kém.
+        // Coarse pre-auth admission layer before expensive checks.
         LimitDecision preAuth = limiter.check(
             "edge:" + source.stableKey(), request.normalizedGrantType());
         if (!preAuth.allowed()) {
@@ -323,15 +323,15 @@ public final class TokenRequestHandler {
 
         VerifiedClient client = authenticator.authenticate(request);
 
-        // Không lấy client_id thô từ request làm identity tin cậy.
+        // Never use raw request client_id as a trusted identity.
         LimitDecision clientQuota = limiter.check(
             "client:" + client.id(), request.normalizedGrantType());
         if (!clientQuota.allowed()) {
             throw new TooManyRequestsException(clientQuota.retryAfterSeconds());
         }
 
-        // Gồm kiểm PKCE/code một lần, refresh rotation, audience,
-        // scope/grant và chính sách của từng loại grant.
+        // Includes PKCE/single-use code, refresh rotation, audience,
+        // scope/grant, and per-grant policies.
         VerifiedGrant grant = grantValidator.validateAndConsumeAtomically(
             client, request);
 
@@ -340,15 +340,15 @@ public final class TokenRequestHandler {
 }
 ~~~
 
-Các kiểu `TrustedNetworkSource`, `VerifiedClient`, `VerifiedGrant`, `TokenIssuer` và exception ở đây là **tên minh họa do ứng dụng thiết kế**. Ở production, cần chiến lược phân tán **atomic limiter**, kiểm grant cùng transaction, thời gian chờ, chống trùng, thứ tự quota và code HTTP phù hợp. Đặc biệt, bước `validateAndConsumeAtomically` và `issueWithinVerifiedGrant` phải phối hợp được khi ký token hoặc ghi kho lưu trạng thái bị lỗi; chỉ mô tả trong hai lệnh không bảo đảm giao dịch phân tán thực sự nguyên tử.
+`TrustedNetworkSource`, `VerifiedClient`, `VerifiedGrant`, `TokenIssuer`, and the exceptions are **illustrative application-designed types**. Production requires distributed **atomic limiters**, transactional grant checks, timeouts, deduplication, quota ordering, and matching HTTP codes. Notably, `validateAndConsumeAtomically` and `issueWithinVerifiedGrant` must coordinate if token signing or state persistence fails; writing two lines does not magically make distributed calls atomic.
 
-Không viết một interceptor “rate-limit theo client_id trong JSON” rồi coi đó là bảo mật vì attacker có thể chọn tên client bất kỳ. Trong Spring, nếu chèn filter vào chain, cần bảo đảm nó **không bỏ lọt token endpoint** thực tế do Authorization Server framework quản lý.
+Never write an interceptor that "rate-limits by `client_id` in JSON" and call it secure, since attackers can pick any client name. In Spring, if adding filters to the chain, verify they **do not miss the actual token endpoint** managed by the Authorization Server framework.
 
-## 9. Khi vượt hạn mức: HTTP 429, OAuth errors và retry
+## 9. When Limits Are Exceeded: HTTP 429, OAuth Errors, and Retries
 
 ### HTTP 429 Too Many Requests
 
-Đối với throttling HTTP thông thường, có thể trả **429 Too Many Requests** kèm **`Retry-After`** để hướng dẫn client khi nào có thể thử lại:
+For standard HTTP throttling, return **429 Too Many Requests** with **`Retry-After`** telling the client when it may retry:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -359,142 +359,142 @@ Content-Type: application/json
 {"error":"rate_limited"}
 ~~~
 
-`Retry-After: 5` ở đây là **5 giây minh họa**, không phải giá trị mặc định chuẩn. Client có thể sử dụng exponential backoff, jitter và giới hạn số lần thử; phải tôn trọng `Retry-After` nếu server cung cấp và không flood lại ngay lập tức.
+`Retry-After: 5` here is an **illustrative 5 seconds**, not a standard default. Clients should use exponential backoff, jitter, and retry caps; respect `Retry-After` if supplied rather than immediately re-flooding.
 
-Với token endpoint OAuth, **đừng trộn** throttling với lỗi grant:
+At the OAuth token endpoint, **do not conflate** throttling with grant errors:
 
-| Điều kiện | Phản hồi thường gặp | Ý nghĩa |
+| Condition | Typical Response | Meaning |
 |---|---|---|
-| **Chạm hạn mức phát hành HTTP** | `429` và có thể `Retry-After` | Thử lại theo chính sách; chưa kết luận grant sai |
-| **Authorization code/refresh token sai, đã hết hạn hoặc không hợp lệ** | OAuth `invalid_grant`, thường HTTP `400` | Grant bị từ chối; không được lặp vô hạn |
-| **Client authentication sai** | `invalid_client`; trong ngữ cảnh thích hợp có thể HTTP `401` | Client không được xác thực; throttling không thay validation |
-| **Client không được dùng grant** | `unauthorized_client` (theo OAuth error semantics) | Chính sách grant/đăng ký client |
-| **Device Flow chưa được người dùng duyệt** | `authorization_pending` | Tiếp tục polling theo interval |
-| **Device Flow poll quá nhanh** | `slow_down` | Tăng interval đúng RFC 8628 |
-| **Hạ tầng quá tải không chỉ do một client** | `503 Service Unavailable` và backoff phù hợp trong một số thiết kế | Vấn đề khả dụng chung; không nhất thiết là quota cá nhân |
+| **Hit HTTP issuance rate limit** | `429` and optionally `Retry-After` | Retry per policy; does not imply invalid grant |
+| **Wrong, expired, or invalid authorization code/refresh token** | OAuth `invalid_grant`, typically HTTP `400` | Grant rejected; never loop endlessly |
+| **Client authentication failed** | `invalid_client`; HTTP `401` in appropriate context | Client unauthenticated; throttling does not replace validation |
+| **Client not permitted to use grant** | `unauthorized_client` (per OAuth error semantics) | Grant/client registration policy |
+| **Device Flow awaiting user approval** | `authorization_pending` | Continue polling per interval |
+| **Device Flow polling too fast** | `slow_down` | Increase interval per RFC 8628 |
+| **Infrastructure overload not caused by one client** | `503 Service Unavailable` and backoff in some designs | Shared availability issue, not necessarily per-client quota |
 
-Với OAuth, thông điệp lỗi phải được xây dựng theo **endpoint, grant và profile tương ứng**; không nhất thiết mọi AS đều trả JSON `{"error":"rate_limited"}` theo cùng một extension. Nếu dùng RFC 6749 token error response, cần không tạo ra một error code tùy biến rồi giả vờ đó là error code chuẩn của OAuth.
+With OAuth, error payloads must conform to the **corresponding endpoint, grant, and profile**; not every AS returns JSON `{"error":"rate_limited"}` under the same extension. When using RFC 6749 token error responses, do not invent custom error codes and pretend they are standard OAuth error codes.
 
-**Đừng cung cấp chi tiết có thể hỗ trợ dò tài khoản/client**, ví dụ tiết lộ chính xác tài khoản nào tồn tại, còn bao nhiêu lần đoán mật khẩu hoặc client nào đang hoạt động. Có thể công bố quota cho client hợp pháp qua kênh quản trị riêng và thống nhất behavior lỗi ở API công khai.
+**Do not expose details aiding account/client enumeration**, such as disclosing exactly which accounts exist, remaining password guesses, or which clients are active. Quotas can be communicated to legitimate clients via admin channels while keeping public API errors uniform.
 
-### Client retry mà không tạo bão request
+### Safe Client Retries Without Causing Request Storms
 
-- **429 hoặc 503:** tôn trọng `Retry-After` khi có, dùng backoff tăng dần và jitter; giới hạn retry budget, chống nhiều instance đồng loạt thử lại.
-- **`invalid_grant`:** không đổi code/refresh token cũ vô hạn; điều tra tình huống hết hạn, reuse, rotation hoặc bắt đầu lại flow khi phù hợp.
-- **`invalid_client`:** không brute force credential; sửa cấu hình client/secret một cách an toàn.
-- **Authorization Code Flow:** nếu code đã được tiêu thụ thì retry cùng code không tạo quyền dùng lần hai.
-- **Refresh token rotation:** client nên phối hợp **một yêu cầu refresh tại một thời điểm** cho một token family/session và cập nhật token mới an toàn; timeout không chứng minh yêu cầu đầu chắc chắn thất bại.
-- **Device Flow:** tuân thủ `interval`, `authorization_pending`, `slow_down` thay vì retry bằng thuật toán của API nghiệp vụ.
+- **429 or 503:** respect `Retry-After` if present, apply exponential backoff + jitter; bound retry budgets and prevent synchronized fleet retries.
+- **`invalid_grant`:** do not keep retrying old codes/refresh tokens forever; investigate expiry, reuse, rotation, or restart the flow when appropriate.
+- **`invalid_client`:** do not brute-force credentials; fix client/secret configuration safely.
+- **Authorization Code Flow:** once a code is consumed, retrying the same code will never grant a second exchange.
+- **Refresh token rotation:** clients should coordinate **one active refresh per token family/session** and persist new tokens safely; timeouts do not prove the initial request failed.
+- **Device Flow:** obey `interval`, `authorization_pending`, and `slow_down` rather than applying generic business-API retry loops.
 
-## 10. Hạn mức và bảo mật token: điều gì được và không được giải quyết?
+## 10. Rate Limits and Token Security: What They Do and Do Not Solve
 
-| Vấn đề | Rate limiting hỗ trợ gì? | Điều kiện bảo vệ vẫn phải có |
+| Issue | How Rate Limiting Helps | Protections Still Required |
 |---|---|---|
-| **Bearer access token bị lộ** | Có thể giảm nhịp yêu cầu cấp token mới của attacker | TLS, bảo vệ lưu trữ, audience/scope hẹp, thời hạn, thu hồi, sender-constraining khi phù hợp |
-| **Refresh token bị đánh cắp** | Giới hạn số lần gọi `/token` và phát hiện đột biến | Rotation/reuse detection, binding client, session/grant revocation |
-| **Client secret bị đoán** | Giới hạn thử sai, phát hiện brute force | Client authentication đúng, secret mạnh/mTLS/private_key_jwt tùy thiết kế |
-| **Authorization code bị phát lại** | Giảm tốc độ thử code | Code ngắn hạn, single-use atomic, PKCE, client/redirect binding |
-| **JWT giả mạo** | Không trực tiếp khắc phục | Kiểm chữ ký, thuật toán/khóa tin cậy, `iss`, `aud`, `exp`, type/profile |
-| **Lạm dụng scope** | Có thể giới hạn tần suất xin scope nhạy cảm | Kiểm grant và quyền được cấp; không tự mở rộng scope |
-| **Vượt quyền tài nguyên** | Không tự giải quyết | Resource Server kiểm scope, tenant, owner, role, dữ liệu thực và business policy |
-| **Token exchange sai delegation** | Có thể giới hạn số lần xin đổi token | AS xác minh subject/actor và quyền xuống resource server đích |
+| **Leaked bearer access token** | Slows attacker's pace of minting fresh tokens | TLS, secure storage, narrow audience/scope, short lifetime, revocation, sender-constraining where suitable |
+| **Stolen refresh token** | Caps `/token` calls and surfaces spikes | Rotation/reuse detection, client binding, session/grant revocation |
+| **Client secret guessing** | Throttles guesses, detects brute force | Proper client authentication, strong secrets/mTLS/`private_key_jwt` per design |
+| **Replayed authorization code** | Slows code guessing/probing | Short-lived codes, atomic single-use, PKCE, client/redirect binding |
+| **Forged JWT** | Does not fix directly | Signature checks, trusted algorithms/keys, `iss`, `aud`, `exp`, type/profile |
+| **Scope abuse** | Bounds frequency of requesting sensitive scopes | Validate grants and permitted rights; never auto-expand scopes |
+| **Out-of-bounds resource access** | Does not solve itself | Resource Server checks scope, tenant, owner, role, live data, and business policy |
+| **Unauthorized token exchange delegation** | Limits exchange request frequency | AS verifies subject/actor and target resource server permissions |
 
-Ví dụ: Một attacker có bearer access token hợp lệ `aud=payments-api` và `scope=payment:write`. Họ có thể **gọi Payments API bằng chính token đó**, không cần xin token mới. Giới hạn phát hành ở AS **không chặn được** các request sử dụng access token đã có. Payments API cần **rate limiting cho tài nguyên/giao dịch**, object-level authorization, anti-replay/transaction confirmation và cơ chế phát hiện gian lận riêng.
+Example: An attacker holds a valid bearer access token with `aud=payments-api` and `scope=payment:write`. They can **call Payments API directly with that token**, without ever requesting a new one. Issuance rate limits at the AS **cannot stop** requests using an existing access token. Payments API needs its own **resource/transaction rate limiting**, object-level authorization, anti-replay/transaction confirmations, and fraud detection.
 
-## 11. Giám sát, cảnh báo và điều chỉnh chính sách
+## 11. Monitoring, Alerting, and Policy Tuning
 
-Rate limiting chỉ hữu ích khi có số liệu. Những tín hiệu nên đo:
+Rate limiting is effective only with telemetry. Signals to measure:
 
-| Tín hiệu | Phân đoạn nên theo dõi | Dùng để làm gì? |
+| Signal | Breakdown to Track | Purpose |
 |---|---|---|
-| **RPS tại `/token`** | Grant type, client class, edge zone | Phát hiện burst và định cỡ hệ thống |
-| **Tỷ lệ từ chối 429 / slow_down** | Grant/client đã xác thực (ẩn danh hóa khi cần) | Phát hiện hạn mức quá thấp hoặc lạm dụng |
-| **Tỷ lệ `invalid_client` / `invalid_grant`** | Nguồn/nhóm client, không lộ bí mật | Phát hiện sai cấu hình, brute force và replay |
-| **Token phát hành thành công/phút** | Access/refresh, JWT/opaque, tenant, audience | Dự báo chi phí AS/DB/HSM |
-| **p50/p95/p99 latency của token issuance** | Grant type và tầng hạ tầng | Cảnh báo suy giảm SLO |
-| **Concurrent issuance/signing operations** | HSM/KMS/DB pool/AS instance | Ngăn quá tải hệ thống |
-| **Refresh reuse/race events** | Phiên/token family đã băm ID | Phát hiện mất token hoặc lỗi đồng thời |
-| **Limiter backend errors** | Region, instance, datastore | Đánh giá phương án fallback |
+| **RPS at `/token`** | Grant type, client class, edge zone | Spot bursts and size capacity |
+| **429 / `slow_down` rejection rate** | Grant/authenticated client (anonymized as needed) | Spot overly tight limits or abuse |
+| **`invalid_client` / `invalid_grant` rate** | Source/client group, without secrets | Spot misconfigs, brute force, and replay |
+| **Successful tokens issued/minute** | Access/refresh, JWT/opaque, tenant, audience | Forecast AS/DB/HSM costs |
+| **p50/p95/p99 token issuance latency** | Grant type and infrastructure layer | Alert on SLO degradation |
+| **Concurrent issuance/signing operations** | HSM/KMS/DB pool/AS instance | Prevent system overload |
+| **Refresh reuse/race events** | Hashed session/token family IDs | Detect stolen tokens or concurrency bugs |
+| **Limiter backend errors** | Region, instance, datastore | Evaluate fallback behavior |
 
-Đừng đưa access token, refresh token, authorization code, client secret hay OTP vào log/metrics labels. `client_id` và subject ID có thể là định danh nhạy cảm; dùng nhãn phân nhóm, hashing có quản lý hoặc cardinality thấp cho metrics, và lưu audit chi tiết trong hệ thống kiểm soát truy cập khi cần.
+Never put access tokens, refresh tokens, authorization codes, client secrets, or OTPs into logs or metric labels. `client_id` and subject IDs may be sensitive identifiers; use grouping labels, managed hashes, or low-cardinality metrics, keeping detailed audits inside access-controlled systems when needed.
 
-### Quy trình chọn ngưỡng
+### Threshold Selection Process
 
-1. **Đo baseline** theo từng grant, client class, tenant và resource trong lúc chưa siết ngưỡng.
-2. **Ước lượng khả năng chịu tải** của AS, DB, signing/KMS và downstream, bao gồm traffic tăng đột biến hợp pháp.
-3. **Chọn chính sách nhiều lớp** (edge request, verified client, tenant, grant và concurrency) với burst phù hợp.
-4. **Bật chế độ chỉ quan sát/shadow** nếu hạ tầng hỗ trợ để ước lượng false positive.
-5. **Canary và điều chỉnh** từ metric 429, cấp token thất bại, latency, tỷ lệ hoàn tất login và lỗi refresh.
-6. **Xem lại theo sự kiện**: release client mới, thay TTL access token, chuyển từ JWT sang opaque hoặc thêm token exchange có thể thay đổi RPS.
+1. **Measure baselines** by grant, client class, tenant, and resource before tightening limits.
+2. **Estimate capacity** of AS, DB, signing/KMS, and downstream dependencies, including legitimate traffic spikes.
+3. **Adopt multi-layer policies** (edge requests, verified clients, tenants, grants, concurrency) with suitable burst allowances.
+4. **Enable observe-only/shadow mode** if supported by infrastructure to estimate false positives.
+5. **Canary and tune** using 429 metrics, issuance failures, latency, login completion rates, and refresh errors.
+6. **Re-evaluate on changes**: new client launches, access token TTL adjustments, JWT-to-opaque migrations, or adding token exchange all shift RPS.
 
-Thay đổi **TTL của access token** có tác động đến tần suất refresh: TTL ngắn hơn có thể tăng lưu lượng `/token` dù cải thiện giới hạn thời gian hiệu lực của bearer token. Phải cân bằng bảo mật và năng lực AS, không chỉ giảm TTL mà quên đo quota.
+Changing **access token TTL** directly affects refresh traffic: shorter TTLs increase `/token` load even while shrinking bearer token exposure windows. Balance security and AS capacity rather than slashing TTLs without re-sizing quotas.
 
-## 12. Ma trận kiểm thử: bảo mật và độ sẵn sàng
+## 12. Test Matrix: Security and Availability
 
-| Trường hợp | Đầu vào | Kết quả kỳ vọng |
+| Case | Input | Expected Outcome |
 |---|---|---|
-| **Client hợp lệ trong quota** | `client_credentials` đúng, tần suất bình thường | Cấp token đúng audience/scope/thời hạn |
-| **Burst vượt token bucket** | Nhiều request từ cùng client hợp lệ | Từ chối request vượt quota; không ký hoặc ghi token ngoài chính sách |
-| **Attacker giả client ID** | Nhiều request không xác thực khai `client_id` của client thật | Không dễ khóa quota đã xác thực của nạn nhân bằng dữ liệu tự khai |
-| **Nhiều người dùng sau NAT** | Request hợp pháp cùng public IP | Không vô tình chặn hàng loạt chỉ vì dùng IP quota duy nhất |
-| **Botnet đổi IP** | Nhiều IP cùng tấn công một loại grant | Có giới hạn nguồn/tài nguyên và tín hiệu rủi ro bổ sung |
-| **Nhiều AS instance** | Request đồng thời qua nhiều replica | Quota toàn cụm/region theo thiết kế; không double-spend bucket ngoài sai số đã công bố |
-| **Authorization code dùng lại** | Hai request đổi cùng code | Tối đa một lần tiêu thụ code hợp lệ; request còn lại bị từ chối |
-| **Refresh rotation race** | Hai tab gửi cùng R1 gần đồng thời | Không phát hai nhánh token trái quy tắc; xử lý reuse/race theo policy |
-| **429 và retry** | Client bị throttle rồi thử lại sau `Retry-After` | Không retry storm; grant không bị tiêu thụ chỉ vì quota reject |
-| **Device Flow poll quá nhanh** | Poll trước interval | Có phản hồi `slow_down`/chính sách grant phù hợp; client tăng interval |
-| **JWT signing quá tải** | KMS tăng latency | Concurrency limiter/backpressure; không làm cạn pool vô hạn |
-| **Limiter datastore bị lỗi** | Redis/shared limiter mất kết nối | Fallback theo chính sách, cảnh báo; không bỏ xác thực/grant validation |
-| **Client bị thu hồi quyền** | Vẫn xin scope cao sau role change | AS không tự cấp scope ngoài quyền hiện hành |
-| **Token exchange sai audience** | Client xin token cho API không được phép | AS từ chối hoặc chỉ cấp phạm vi/resource được phép |
-| **Opaque token bị thu hồi** | Dùng opaque token đã inactive tại resource API | RS từ chối theo introspection; quota issuance không thay thế bước này |
-| **Bearer token cũ gọi API** | Không xin token mới, gọi liên tục tới resource | Rate limit tại AS không có tác dụng trực tiếp; RS phải có hạn mức riêng |
+| **Valid client within quota** | Valid `client_credentials`, normal rate | Issues token with right audience/scope/lifetime |
+| **Burst exceeding token bucket** | Rapid requests from same valid client | Rejects excess requests; does not sign or persist out-of-policy tokens |
+| **Attacker spoofs client ID** | Many unauthenticated requests claiming victim `client_id` | Cannot easily exhaust victim's authenticated quota via self-declared input |
+| **Many users behind NAT** | Legitimate requests sharing one public IP | Does not mass-block users solely due to an IP-only quota |
+| **IP-rotating botnet** | Many IPs attacking one grant | Source/resource caps and additional risk signals engage |
+| **Multiple AS instances** | Concurrent requests across replicas | Cluster/region quota enforced per design; no double-spending buckets beyond documented bounds |
+| **Reused authorization code** | Two requests exchanging same code | At most one valid code consumption; other rejected |
+| **Refresh rotation race** | Two tabs send same R1 nearly simultaneously | No unauthorized dual token branches; handles reuse/race per policy |
+| **429 and retry** | Client throttled then retries after `Retry-After` | No retry storm; grants not consumed solely on quota rejection |
+| **Device Flow polling too fast** | Poll prior to interval | Returns `slow_down`/grant policy response; client increases interval |
+| **JWT signing overloaded** | KMS latency spikes | Concurrency limiter/backpressure prevents unbounded pool exhaustion |
+| **Limiter datastore fails** | Redis/shared limiter unreachable | Fallback per policy, alerts; never skips auth/grant validation |
+| **Client privileges revoked** | Continues asking for elevated scopes after role change | AS refuses to issue scopes beyond current entitlements |
+| **Token exchange wrong audience** | Client requests token for unauthorized API | AS denies or issues only permitted resources/scopes |
+| **Revoked opaque token** | Inactive opaque token presented at resource API | RS denies via introspection; issuance quotas don't replace this step |
+| **Old bearer token calls API** | No new token requested, hammering resource directly | AS rate limits have no direct effect; RS enforces its own limits |
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Ứng dụng **Shop Mobile** có access token thời hạn 10 phút và refresh token được rotation. Đội phát triển vừa giảm access-token TTL từ 30 phút xuống 10 phút, nhưng vẫn đặt quota `5 request/phút trên mỗi IP` tại token endpoint. Mỗi giờ cao điểm, hàng nghìn người dùng trong mạng công ty/NAT cùng nhận IP public; nhiều request refresh đồng thời bị 429. Client thấy 429 liền retry 10 lần/giây, trong khi hai tab của cùng một người dùng vẫn cùng refresh bằng token R1.
+The **Shop Mobile** app uses 10-minute access tokens and rotating refresh tokens. The team recently cut access-token TTL from 30 minutes to 10 minutes, yet left a `5 requests/minute per IP` quota on the token endpoint. Every peak hour, thousands of corporate/NAT users share one public IP; many concurrent refreshes get 429. Upon seeing 429, the client retries 10 times/second while two tabs of the same user keep refreshing concurrently with R1.
 
-**Câu hỏi 1: Vì sao limiter hiện tại gây lỗi dù không có tấn công?**
+**Question 1: Why does the current limiter fail even without an attack?**
 
-Quota duy nhất theo IP gom nhiều người dùng hợp pháp vào cùng bucket. TTL ngắn hơn làm refresh thường xuyên hơn; chính sách cũ chưa được tính lại. Retry không backoff làm phát sinh bão request mới.
+An IP-only quota lumps many legitimate users into one bucket. Shorter TTLs increase refresh frequency; the old policy was never re-sized. Retries without backoff trigger a new request storm.
 
-**Câu hỏi 2: Cần thay đổi những gì?**
+**Question 2: What needs to change?**
 
-Dùng quota nhiều lớp: network-source admission rộng ở edge, quota theo client đã xác thực, theo phiên/user đã xác thực và grant, cùng giới hạn concurrency hệ thống. Định cỡ theo baseline mới, hỗ trợ `Retry-After`/backoff+jitter, và cân nhắc quota riêng cho refresh so với login hoặc M2M.
+Adopt multi-layer quotas: generous edge network-source admission, quotas per authenticated client, per verified user/session and grant, plus system concurrency limits. Re-size to the new baseline, support `Retry-After`/backoff+jitter, and consider separate quotas for refreshes vs. logins or M2M.
 
-**Câu hỏi 3: Nếu hai tab cùng đổi R1, chỉ tăng quota đã đủ chưa?**
+**Question 3: If two tabs both exchange R1, is raising the quota enough?**
 
-Chưa. Client nên dùng **single-flight refresh** và cập nhật refresh token mới an toàn. AS phải bảo đảm rotation **nguyên tử**, kiểm reuse và có chính sách phản ứng với race; rate limiting không thay thế an toàn của refresh token.
+No. Clients must use **single-flight refresh** and persist new refresh tokens safely. The AS must ensure **atomic** rotation, reuse checks, and race policies; rate limiting does not replace refresh token security.
 
-**Câu hỏi 4: Nếu Shop Mobile đã có access token dùng gọi Payment API 1.000 lần/phút thì quota tại `/token` có chặn không?**
+**Question 4: If Shop Mobile already holds an access token and calls Payment API 1,000 times/minute, will the `/token` quota stop it?**
 
-Không. Đây là lưu lượng **sử dụng access token tại Resource Server**, không phải phát hành token. Payment API cần kiểm audience/scope/object permission, rate limit nghiệp vụ và kiểm soát anti-abuse riêng.
+No. That traffic is **access token usage at the Resource Server**, not token issuance. Payment API needs audience/scope/object permission checks, business rate limits, and its own anti-abuse controls.
 
-## 13. Checklist triển khai token issuance rate limiting
+## 13. Token Issuance Rate Limiting Implementation Checklist
 
-1. **Nhận diện mọi điểm vào:** `/authorize`, login/MFA, `/token`, device flow, token exchange, introspection và revocation có chính sách tương ứng, không dùng một quota cho tất cả?
-2. **Phân loại grant:** authorization code, refresh token, client credentials, device polling và exchange được định cỡ theo hành vi thực tế?
-3. **Giới hạn nhiều chiều:** edge/source, client **đã xác thực**, tenant/user/session có bằng chứng và quota toàn hệ thống?
-4. **Chống spoofing & DoS:** Không dùng mỗi IP hoặc `client_id` tự khai làm khóa cho mọi quyết định; chống high-cardinality bucket?
-5. **Chọn thuật toán rõ ràng:** Burst, refill/window, concurrency limit và ngữ nghĩa đếm được tài liệu hóa?
-6. **Đồng bộ đa instance:** Cập nhật quota atomic, có chiến lược cross-region/fallback và quan sát các tình huống race?
-7. **Không làm yếu grant:** PKCE, authorization code một lần, refresh token rotation và token exchange delegation vẫn được xác minh đầy đủ?
-8. **Phát hành tối thiểu:** Chỉ cấp token với `aud`, `scope` và thời hạn được AS cho phép, dù request đang trong quota?
-9. **Phản hồi đúng giao thức:** Phân biệt 429/`Retry-After` với `invalid_grant`, `invalid_client`, và `slow_down` của device flow?
-10. **Client retry an toàn:** Backoff, jitter, retry budget, refresh single-flight và không dùng lại code/token theo cách phá rotation?
-11. **Quan sát và cảnh báo:** Đo attempt/failure/success, latency, issuer capacity, token reuse và lỗi limiter; tuyệt đối không log secret/token?
-12. **Kiểm thử hồi quy:** Dùng nhiều instance, shared NAT, botnet, Redis outage, token giả, quyền thay đổi, overload và bypass edge để xác minh các lớp phòng vệ?
+1. **Identify all entry points:** Do `/authorize`, login/MFA, `/token`, device flow, token exchange, introspection, and revocation each have tailored policies rather than one blanket quota?
+2. **Classify grants:** Are authorization code, refresh token, client credentials, device polling, and exchange sized to real traffic patterns?
+3. **Multi-dimensional limits:** Edge/source, **authenticated** client, verified tenant/user/session, and system-wide concurrency quotas?
+4. **Anti-spoofing & anti-DoS:** Avoid relying solely on IP or self-declared `client_id` for all decisions; defend against high-cardinality buckets?
+5. **Explicit algorithms:** Are bursts, refill/windows, concurrency caps, and counting semantics documented?
+6. **Multi-instance sync:** Atomic quota updates, cross-region/fallback strategies, and race monitoring in place?
+7. **Never weaken grants:** Are PKCE, single-use authorization codes, refresh token rotation, and token exchange delegation still fully verified?
+8. **Least-privilege issuance:** Issue tokens strictly within AS-permitted `aud`, `scope`, and lifetimes, even when requests sit within quota?
+9. **Protocol-compliant responses:** Distinguish 429/`Retry-After` from `invalid_grant`, `invalid_client`, and device flow's `slow_down`?
+10. **Safe client retries:** Backoff, jitter, retry budgets, single-flight refreshes, and never reusing codes/tokens in ways that break rotation?
+11. **Observability & alerts:** Measure attempts/failures/successes, latency, issuer capacity, token reuse, and limiter errors while strictly avoiding logging secrets/tokens?
+12. **Regression tests:** Test multi-instance, shared NAT, botnets, Redis outages, forged tokens, changing permissions, overloads, and edge bypasses to verify defense layers?
 
-**Ghi nhớ:** Giới hạn tốc độ phát hành token là **một chính sách availability và anti-abuse đặt quanh Authorization Server**. Làm đúng đòi hỏi **đếm cả request sai lẫn token được cấp**, phân biệt từng grant, dùng khóa định danh đáng tin, limiter phân tán nguyên tử, và phản hồi để client có thể retry đúng cách. Quota chỉ kiểm **bao nhiêu lần được thử/cấp**, còn quyền cấp token và quyền dùng token vẫn phải dựa vào **grant hợp lệ, issuer, audience, scope, hiệu lực, bảo vệ refresh token và chính sách của resource server**.
+**Key takeaway:** Token issuance rate limiting is **an availability and anti-abuse policy wrapped around the Authorization Server**. Doing it right requires **counting both failed requests and issued tokens**, distinguishing each grant, using trustworthy identity keys, atomic distributed limiters, and responses enabling clients to retry safely. Quotas only govern **how often one may try or receive tokens**; authority to issue and use tokens still rests on **valid grants, issuer, audience, scope, lifetime, refresh token protection, and resource server policies**.
 
-### Chuẩn tham khảo
+### Standard References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, grant types, `scope` và token error response.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách sử dụng bearer token tại resource server, khác bước issuance.
-- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** polling, `interval`, `authorization_pending` và `slow_down`.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** grant đổi token và kiểm delegation cho token downstream.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** chỉ định resource đích khi xin token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và profile của JWT access token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra hiệu lực của opaque/reference token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token, hoạt động khác với issuance.
-- **RFC 7519 — JSON Web Token (JWT):** `iss`, `aud`, `exp`, `jti` và các quy tắc JWT.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, grant types, `scope`, and token error responses.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** using bearer tokens at resource servers, distinct from issuance.
+- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** polling, `interval`, `authorization_pending`, and `slow_down`.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** token exchange grant and delegation checks for downstream tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** specifying target resources when requesting tokens.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and profile of JWT access tokens.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying validity of opaque/reference tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens, distinct from issuance.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `aud`, `exp`, `jti`, and JWT rules.

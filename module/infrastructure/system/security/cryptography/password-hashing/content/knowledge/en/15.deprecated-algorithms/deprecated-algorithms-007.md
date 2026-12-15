@@ -1,270 +1,270 @@
-# Chuỗi tự chế: vì sao không nên tự ghép thuật toán để lưu mật khẩu?
+# Home-Grown Hashing Chains: Why You Should Not Chain Algorithms Yourself to Store Passwords
 
-## 1. Vấn đề: một chuỗi xử lý dài không đồng nghĩa với mật khẩu được bảo vệ tốt
+## 1. The Problem: A Long Processing Chain Does Not Mean Well-Protected Passwords
 
-Trong một dự án cũ, nhóm phát triển phát hiện đoạn mã dùng để lưu mật khẩu:
+In a legacy project, developers uncover code used to store passwords:
 
 ```text
 digest = SHA256(MD5(password) || salt)
 digest = SHA256(digest)
 digest = SHA256(digest)
 ...
-Lưu digest vào database.
+Store digest in database.
 ```
 
-Người viết mã giải thích: «Chúng ta đã kết hợp nhiều thuật toán và băm rất nhiều lần. Như vậy chắc chắn an toàn hơn chỉ dùng một hash». Đây là một **chuỗi tự chế** (*home-grown hashing scheme*): lập trình viên tự ghép các phép băm, nối chuỗi, biến đổi encoding hoặc thêm vòng lặp mà không sử dụng một thiết kế password hashing đã được đánh giá rộng rãi.
+The author explains: "We combined multiple algorithms and hashed many times. Surely that's safer than using just one hash." This is a **home-grown hashing scheme**: developers manually stitch together hash calls, concatenations, encoding tweaks, or loops instead of using a widely reviewed password hashing design.
 
-Vấn đề không phải là mọi phép tính trong chuỗi đều sai về toán học. Vấn đề là **không có cơ sở đáng tin cậy để kết luận chuỗi đó bảo vệ tốt trước việc dò đoán mật khẩu ngoại tuyến**, nhất là khi cách tạo salt, chi phí CPU/RAM, định dạng đầu vào và lộ trình nâng cấp không được thiết kế, kiểm thử và duy trì đúng.
+The issue is not that every step in the chain is mathematically broken. The issue is that **there is no reliable basis to conclude the chain defends well against offline password guessing**, especially when salt generation, CPU/RAM cost, input formatting, and upgrade paths are not properly designed, tested, and maintained.
 
-Trong chương **Thuật toán lỗi thời** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, bài học “Chuỗi tự chế” tập trung vào:
+In the **Deprecated Algorithms** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the "Home-Grown Hashing Chains" lesson focuses on:
 
-1. Nhận diện các mô hình tự ghép hash/KDF thường gặp trong hệ thống cũ.
-2. Phân biệt **hash nhanh**, **mã hóa có thể giải mã** và **password hashing có work factor**.
-3. Phân tích vì sao thêm nhiều lớp hash, salt cố định hoặc pepper hardcode không đủ.
-4. Chọn thuật toán thay thế như **Argon2id, scrypt, bcrypt hoặc PBKDF2** với salt và cost phù hợp.
-5. Xây kế hoạch **xác minh hash cũ, nâng cấp sau đăng nhập hợp lệ**, bảo vệ người dùng trong quá trình chuyển đổi.
+1. Recognizing common ad-hoc hash/KDF chaining patterns in legacy systems.
+2. Distinguishing **fast hashes**, **decryptable encryption**, and **work-factored password hashing**.
+3. Analyzing why stacking hash layers, static salts, or hardcoded peppers is insufficient.
+4. Choosing replacement algorithms such as **Argon2id, scrypt, bcrypt, or PBKDF2** with proper salts and costs.
+5. Planning **legacy hash verification, upgrading after valid login**, and protecting users during migration.
 
-**Thông điệp chính:** không tự chế công thức mật khẩu chỉ vì nó có nhiều bước hoặc trông khó hiểu. Hãy dùng API password hashing đã được kiểm chứng, lưu metadata đầy đủ và đo chi phí trên hạ tầng thực tế.
+**Core message:** do not invent custom password formulas merely because they look multi-step or obscure. Use vetted password hashing APIs, store full metadata, and measure costs on real infrastructure.
 
-## 2. “Chuỗi tự chế” gồm những dạng nào?
+## 2. What Forms Do "Home-Grown Chains" Take?
 
-Một chuỗi tự chế không nhất thiết chỉ có một phép `SHA256`. Nó có thể là tổ hợp của nhiều bước hợp lệ riêng lẻ nhưng không có phân tích bảo mật tổng thể.
+A home-grown chain does not have to be just a single `SHA256`. It can combine multiple individually valid primitives without an end-to-end security analysis.
 
-| Ví dụ khái niệm | Điều người viết kỳ vọng | Vấn đề cần kiểm tra |
+| Conceptual Example | What the Author Expected | Issues to Check |
 | --- | --- | --- |
-| `MD5(password)` hoặc `SHA1(password)` | Có hash là đã an toàn | Hash nhanh, không work factor chuyên cho mật khẩu; MD5/SHA-1 còn lỗi thời cho nhiều mục đích mật mã |
-| `SHA256(SHA256(password))` | Băm hai lần chắc chắn mạnh hơn | Hai phép SHA-256 vẫn tính rất nhanh, không có salt riêng |
-| `SHA256^1000(password)` | Nhiều vòng lặp chống brute force | Chi phí có tăng nhưng công thức tự chế, dễ thiếu salt/metadata và không memory-hard |
-| `SHA256(MD5(password) || salt)` | Ghép hai thuật toán tốt hơn dùng một | Lớp hash nhanh bên trong không tạo ra password hashing được chuẩn hóa |
-| `SHA256(global_salt || password)` | Có salt bí mật chung là đủ | Salt cố định không độc lập từng hash; không có work factor |
-| `Base64(SHA256(password))` | Mã hóa đầu ra thêm một lớp | Base64 chỉ là biểu diễn dữ liệu, không thêm công việc mật mã đáng kể |
-| `Encrypt(password, shared_key)` để đối chiếu khi login | Có thể giải mã để gửi lại mật khẩu | Khóa giải mã bị lộ có thể làm lộ mật khẩu gốc; không đúng mục tiêu password hashing |
-| `SHA256(email || password || "secret")` | Gắn danh tính và chuỗi bí mật chống dò đoán | Email dễ đoán, literal secret thường bị lộ cùng code; xử lý input có thể nhập nhằng |
-| `SHA256(salt || bcrypt(password))` | Chồng thêm thuật toán để chắc chắn hơn | Dễ phá tương thích, tăng độ phức tạp, có thể lưu nhầm intermediate và bỏ qua bảo vệ dự kiến |
+| `MD5(password)` or `SHA1(password)` | Hashing means it is secure | Fast hash, no password-specific work factor; MD5/SHA-1 are also deprecated for many cryptographic uses |
+| `SHA256(SHA256(password))` | Hashing twice must be stronger | Two SHA-256 passes still compute very fast, no unique salt |
+| `SHA256^1000(password)` | Many loops stop brute force | Cost rises, yet custom formula easily lacks salts/metadata and is not memory-hard |
+| `SHA256(MD5(password) || salt)` | Combining two algorithms beats one | An inner fast hash does not produce standardized password hashing |
+| `SHA256(global_salt || password)` | Having a shared secret salt is enough | Static salt is not independent per hash; no work factor |
+| `Base64(SHA256(password))` | Encoding output adds another layer | Base64 is merely data representation, adding negligible cryptographic work |
+| `Encrypt(password, shared_key)` compared at login | Can decrypt to resend passwords | Compromised decryption key exposes original passwords; wrong goal for password hashing |
+| `SHA256(email || password || "secret")` | Binds identity and secret string against guessing | Emails are predictable, literal secrets often leak with source code; input handling may be ambiguous |
+| `SHA256(salt || bcrypt(password))` | Stacking algorithms for extra certainty | Breaks compatibility, adds complexity, risks storing intermediates and bypassing intended protections |
 
-Ký hiệu `SHA256^1000(password)` trong bảng có nghĩa áp dụng SHA-256 lặp lại 1.000 lần. Đây là **ví dụ phản diện để phân tích**, không phải công thức được khuyến nghị. Kết quả bảo mật còn phụ thuộc nhiều chi tiết bị ẩn trong mô tả một dòng, chẳng hạn salt xuất hiện ở đâu, định dạng byte, số vòng và cách kiểm tra.
+The notation `SHA256^1000(password)` in the table denotes applying SHA-256 repeatedly 1,000 times. It is a **counterexample for analysis**, not a recommended formula. Actual security also depends on details hidden by a one-line summary, such as where salts sit, byte formats, iteration counts, and verification checks.
 
-### Một câu hỏi hữu ích khi đọc mã legacy
+### A Useful Question When Reading Legacy Code
 
-Thay vì hỏi «đã băm mấy lớp?», hãy hỏi:
+Instead of asking "how many layers did we hash?", ask:
 
-> Nếu database gồm salt, tham số và hash bị sao chép, một kẻ tấn công có thể kiểm tra được bao nhiêu mật khẩu ứng viên mỗi giây với phần cứng của họ?
+> If the database containing salts, parameters, and hashes is copied, how many candidate passwords per second can an attacker test with their hardware?
 
-Không phải mọi hệ thống đều có thể biết chính xác năng lực phần cứng của kẻ tấn công. Nhưng câu hỏi này đưa việc đánh giá về **chi phí dò đoán ngoại tuyến**, thay vì nhầm tính bí mật của công thức với độ an toàn.
+Not every system knows an attacker's exact hardware budget. Yet this question anchors evaluation in **offline guessing cost**, rather than mistaking formula obscurity for security.
 
-## 3. Vì sao thêm một hoặc nhiều lớp hash nhanh chưa đủ?
+## 3. Why Adding One or More Fast Hash Layers Is Not Enough
 
-### 3.1. Hàm hash mật mã thông thường được thiết kế để chạy nhanh
+### 3.1. General Cryptographic Hash Functions Are Designed to Run Fast
 
-SHA-256 phù hợp cho nhiều mục đích như tính toàn vẹn, thành phần của HMAC và các giao thức mật mã, nhưng **SHA-256 đơn lẻ không được thiết kế để làm chậm việc thử mật khẩu do con người chọn**. Kẻ tấn công có bản sao hash có thể tính SHA-256 hàng loạt trên thiết bị của họ.
+SHA-256 suits many purposes such as integrity, HMAC building blocks, and cryptographic protocols, yet **standalone SHA-256 is not designed to slow down testing human-chosen passwords**. An attacker with a hash copy can evaluate SHA-256 in bulk on their own hardware.
 
-Nếu tính `SHA256` một nghìn lần, chi phí lý thuyết tăng so với một lần, nhưng:
+Computing `SHA256` a thousand times raises theoretical cost over a single call, yet:
 
-- Thiết kế vẫn không có yêu cầu bộ nhớ lớn như **Argon2id/scrypt**.
-- Một số phần của mã tự viết có thể được tối ưu hóa hoặc song song hóa mạnh trên phần cứng chuyên dụng.
-- Lập trình viên phải tự quyết định số vòng, cách đặt salt, cách mã hóa dữ liệu và cách nâng cấp định dạng; các lỗi này rất thường không lộ ra trong unit test đăng nhập thông thường.
-- Có thể tồn tại một đường xử lý cũ hoặc biến thể hỗ trợ «tương thích» với cost thấp hơn, trở thành mục tiêu tấn công dễ hơn.
+- The design still lacks large memory requirements like **Argon2id/scrypt**.
+- Parts of custom code may be heavily optimized or parallelized on specialized hardware.
+- Developers must independently get iteration counts, salt placement, data encoding, and format upgrades right; mistakes here rarely surface in basic login unit tests.
+- Older execution paths or "compatibility" branches with lower cost may linger and become an easier target.
 
-Điều này **không có nghĩa một nghìn lần SHA-256 tốn chi phí y hệt một lần**. Chi phí có thể tăng; vấn đề là đó không phải cách được khuyến nghị để thiết kế một password KDF mạnh, dễ bảo trì và dễ đánh giá.
+This **does not mean 1,000 SHA-256 passes cost the exact same as one pass**. Cost can increase; the point is that this is not the recommended way to build a strong, maintainable, auditable password KDF.
 
-### 3.2. Ghép MD5, SHA-1, SHA-256 không tự chữa điểm yếu
+### 3.2. Chaining MD5, SHA-1, and SHA-256 Does Not Cure the Root Weakness
 
-Nếu đầu vào là mật khẩu yếu `123456`, kẻ tấn công biết công thức vẫn có thể đưa `123456` qua đúng chuỗi tính toán rồi đối chiếu với hash mục tiêu. Họ không cần phát hiện collision của SHA-256 hay giải mật mã để đoán ra một mật khẩu phổ biến.
+If the input is a weak password like `123456`, an attacker knowing the formula can feed `123456` through the exact same computation chain and match against the target hash. They do not need a SHA-256 collision or cryptanalysis to guess a common password.
 
-MD5 và SHA-1 có những vấn đề đã biết về **collision resistance** trong các mục đích sử dụng nhất định. Nhưng lý do chính để **không dùng chúng làm password hashing trực tiếp** còn là: chúng là các hash nhanh, không cung cấp work factor và salt chuẩn theo thiết kế password hashing.
+MD5 and SHA-1 also have known **collision resistance** weaknesses in certain use cases. Yet a primary reason **not to use them for direct password hashing** remains: they are fast hashes lacking standard password-hashing work factors and salts.
 
-Một hệ thống dùng `SHA256(MD5(password))` có thể khiến người bảo trì khó xác định chính xác điều gì đang được bảo vệ, nhưng **không biến mật khẩu do người dùng chọn thành đầu vào ngẫu nhiên có entropy cao**.
+A system using `SHA256(MD5(password))` may obscure to maintainers what is actually protected, yet **does not turn user-chosen passwords into high-entropy random inputs**.
 
-### 3.3. Collision và password guessing là hai bài toán khác nhau
+### 3.3. Collisions and Password Guessing Are Different Problems
 
-- **Collision:** tìm *bất kỳ hai đầu vào khác nhau* cho cùng hash.
-- **Preimage mục tiêu:** với một hash đã biết, tìm *một đầu vào* cho ra hash đó.
-- **Password guessing:** thử danh sách mật khẩu ứng viên theo xác suất chúng được người dùng chọn, đối chiếu với hash tài khoản mục tiêu.
+- **Collision:** finding *any two distinct inputs* yielding the same hash.
+- **Targeted preimage:** given a known hash, finding *an input* producing that hash.
+- **Password guessing:** testing a list of candidate passwords ordered by selection probability against a target account's hash.
 
-Kẻ tấn công chiếm database không cần tìm một collision ngẫu nhiên giữa hai chuỗi bất kỳ. Họ cần một mật khẩu được hệ thống chấp nhận cho tài khoản cụ thể. Vì vậy ngay cả một hàm có tính chống collision tốt cũng có thể **không thích hợp để lưu mật khẩu** nếu nó cho phép thử ứng viên quá nhanh.
+An attacker who stole a database does not need a random collision between two arbitrary strings. They need a password the system accepts for a specific account. Hence even a function with strong collision resistance can be **unsuitable for password storage** if it allows testing candidates too rapidly.
 
-## 4. Salt trong chuỗi tự chế: có còn tác dụng không?
+## 4. Salts in Home-Grown Chains: Do They Still Help?
 
-**Salt** là dữ liệu ngẫu nhiên riêng cho mỗi lần tạo password hash, thường được sinh bằng CSPRNG và được lưu cùng hash. Nó giúp hai tài khoản có cùng mật khẩu **thường** có hash khác nhau, đồng thời giảm khả năng dùng lại bảng hash tính sẵn giữa các bản ghi.
+A **salt** is random data unique to each password hash creation, typically CSPRNG-generated and stored with the hash. It helps ensure two accounts with the same password **normally** produce distinct hashes, while hindering reuse of precomputed tables across records.
 
-Một số lỗi salt thường gặp:
+Common salt mistakes:
 
-| Mẫu triển khai | Vấn đề |
+| Implementation Pattern | Issue |
 | --- | --- |
-| Không dùng salt | Dễ thấy các mật khẩu trùng; cùng một ứng viên cho cùng digest trên nhiều tài khoản |
-| Một salt cố định cho toàn bộ dịch vụ | Vẫn lộ dấu hiệu trùng mật khẩu, dễ dùng lại công việc tính toán giữa các bản ghi |
-| Lấy username/email làm salt | Dễ đoán, có thể đổi và không phải chuỗi ngẫu nhiên độc lập |
-| Sinh salt bằng hàm random không phù hợp mật mã | Có thể bị dự đoán hoặc va chạm nhiều hơn mong muốn |
-| Có salt nhưng dùng `SHA256(salt || password)` | Chống một số hình thức tính sẵn, nhưng **mỗi phép thử vẫn nhanh** |
-| Tự nối salt vào chuỗi không có format/length rõ | Có nguy cơ nhập nhằng dữ liệu, lỗi encoding, không kiểm thử đủ trường hợp |
+| No salt | Exposes duplicate passwords; one candidate yields the same digest across accounts |
+| Single static salt across the whole service | Still leaks duplicate passwords; makes reusing work across records easy |
+| Using username/email as salt | Predictable, mutable, and not an independent random string |
+| Generating salts with non-cryptographic RNG | Can be predicted or collide far more often than intended |
+| Salted, yet using `SHA256(salt || password)` | Defeats some precomputation, yet **every guess stays fast** |
+| Concatenating salt without explicit format/length | Risks input ambiguity, encoding bugs, and untested edge cases |
 
-**Salt không phải secret.** Nếu database bị lộ, hãy giả định kẻ tấn công cũng có salt. Độ an toàn vẫn phải phụ thuộc vào mật khẩu khó đoán và một password KDF có **work factor** phù hợp.
+**Salts are not secrets.** If the database leaks, assume the attacker also has the salts. Security must still rest on hard-to-guess passwords and a password KDF with an appropriate **work factor**.
 
-### Pepper không cứu một chuỗi tự chế bằng cách “giấu công thức”
+### A Pepper Does Not Save a Home-Grown Chain via "Formula Secrecy"
 
-**Pepper** là khóa bí mật tùy chọn được giữ **ngoài database** và tham gia tạo/kiểm tra verifier. Nó có thể làm giảm thiệt hại khi *chỉ* bản sao database bị lộ mà secret chưa bị lộ. Tuy nhiên:
+A **pepper** is an optional secret key stored **outside the database** and incorporated into verifier creation/checking. It can limit damage when *only* a database copy leaks while the secret stays safe. However:
 
-- Pepper cần được quản lý qua secret manager/KMS/HSM và có phương án xoay vòng/mất khóa.
-- Hardcode pepper trong source hoặc đưa nó vào backup chung với database làm mất lợi ích phân tách.
-- Nếu pepper bị lộ, hệ thống vẫn cần thuật toán password hashing mạnh, salt riêng và mật khẩu khó đoán.
-- Không nên tự ghép `SHA256(password || pepper)` hoặc `SHA256(pepper || password)` rồi coi đó là cơ chế keyed MAC đã được kiểm chứng. Khi cần biến đổi có khóa, sử dụng thiết kế HMAC và password KDF phù hợp, được đánh giá rõ ràng.
+- Peppers must be managed via a secret manager/KMS/HSM with key-rotation and key-loss recovery plans.
+- Hardcoding a pepper in source code or placing it in shared database backups destroys isolation.
+- If the pepper leaks, the system still relies on a strong password hashing algorithm, unique salts, and hard-to-guess passwords.
+- Never ad-hoc concatenate `SHA256(password || pepper)` or `SHA256(pepper || password)` and treat it as a vetted keyed MAC. When a keyed transformation is required, use a properly evaluated HMAC and password KDF design.
 
-Một quy tắc thiết kế tốt là **không thêm pepper cho mục đích che giấu rằng đang dùng KDF yếu**.
+A good design rule is **never add a pepper to conceal the fact that a weak KDF is being used**.
 
-## 5. Work factor, memory hardness và lý do dùng thuật toán chuẩn
+## 5. Work Factor, Memory Hardness, and Why to Use Standard Algorithms
 
-Password hashing chuyên dụng có mục tiêu làm **mỗi lần kiểm tra một mật khẩu ứng viên** tốn tài nguyên. Khác biệt chính giữa các lựa chọn:
+Dedicated password hashing aims to make **checking each candidate password** resource-intensive. Key differences among options:
 
-| Thuật toán | Salt riêng | Điều chỉnh chi phí | Bản chất |
+| Algorithm | Unique Salt | Tunable Cost | Nature |
 | --- | --- | --- | --- |
-| **Argon2id** | Có | `m` (RAM), `t` (passes), `p` (lanes) | *Memory-hard*, thường ưu tiên cho hệ thống mới |
-| **scrypt** | Có | `N`, `r`, `p` | *Memory-hard*, tăng nhu cầu CPU/RAM |
-| **bcrypt** | Có | `cost`, công việc tăng theo lũy thừa của 2 | Phổ biến ở hệ thống hiện có; lưu ý giới hạn đầu vào thường là 72 byte |
-| **PBKDF2-HMAC** | Có | `iterations` | Password-based KDF chuẩn, tăng CPU; không memory-hard |
-| **SHA-256 lặp tự viết** | Tùy lập trình viên | Số vòng tự chọn | Không phải giải pháp được khuyến nghị cho hệ thống mới |
-| **MD5/SHA-1 hoặc SHA-256 đơn lẻ** | Thường không, hoặc tự nối salt | Không có work factor password hashing chuẩn | Không dùng trực tiếp để lưu mật khẩu |
+| **Argon2id** | Yes | `m` (RAM), `t` (passes), `p` (lanes) | *Memory-hard*, generally preferred for new systems |
+| **scrypt** | Yes | `N`, `r`, `p` | *Memory-hard*, raises CPU/RAM demands |
+| **bcrypt** | Yes | `cost`, work scales exponentially as powers of 2 | Common in existing systems; watch the typical 72-byte input limit |
+| **PBKDF2-HMAC** | Yes | `iterations` | Standard password-based KDF raising CPU work; not memory-hard |
+| **Custom looped SHA-256** | Developer-dependent | Arbitrary round count | Not recommended for new systems |
+| **Standalone MD5/SHA-1 or SHA-256** | Often absent, or manual salt concatenation | No standard password-hashing work factor | Do not use directly to store passwords |
 
-Ưu điểm của thư viện password hashing được duy trì không chỉ là thuật toán:
+Maintained password hashing libraries provide benefits beyond the core math:
 
-1. Tạo **salt ngẫu nhiên** đúng cách.
-2. Lưu **tên thuật toán, phiên bản, tham số và salt** trong định dạng dễ xác minh.
-3. Hỗ trợ **verify** không đòi hỏi phải giải mã mật khẩu.
-4. Hỗ trợ **xác định cần rehash** khi tham số đã cũ.
-5. Có thiết kế được phân tích và tài liệu giới hạn rõ ràng hơn các chuỗi tự chế.
+1. Properly generating **random salts**.
+2. Encoding **algorithm name, version, parameters, and salt** in an easily verifiable format.
+3. Supporting **verify** without requiring password decryption.
+4. Detecting **when a rehash is needed** as parameters age.
+5. Providing analyzed designs and clearer documented limits than home-grown chains.
 
-Không có nghĩa mọi cấu hình Argon2id/scrypt/bcrypt/PBKDF2 đều tự an toàn. Chi phí quá thấp vẫn tạo rủi ro; chi phí quá cao không kiểm soát có thể gây DoS cho chính máy chủ đăng nhập.
+Not every Argon2id/scrypt/bcrypt/PBKDF2 configuration is automatically safe. Too low a cost still creates risk; too high an unbounded cost can trigger DoS on your own login servers.
 
-### Vì sao không tự “chế PBKDF2”?
+### Why Not "Roll Your Own PBKDF2"?
 
-PBKDF2 không chỉ là gọi `HMAC_SHA256(password, salt)` rồi lặp một vòng `for` tùy ý. Nó có **cấu trúc khối, PRF, đếm vòng và XOR các giá trị trung gian** được chuẩn hóa trong RFC 8018. Việc tự tái hiện gần giống nhưng không đúng chuẩn làm hệ thống khó phân tích và không tương thích các thư viện bảo mật khác.
+PBKDF2 is not merely calling `HMAC_SHA256(password, salt)` in an arbitrary `for` loop. It specifies **block structure, a PRF, iteration counting, and XORing intermediate blocks** standardized in RFC 8018. Re-implementing something roughly similar yet non-standard makes systems hard to analyze and incompatible with other security libraries.
 
-Hãy gọi `hashlib.pbkdf2_hmac()` hoặc API PBKDF2 của thư viện phù hợp thay vì tự viết vòng HMAC. Nếu không có ràng buộc cụ thể phải dùng PBKDF2, hãy cân nhắc lựa chọn memory-hard như Argon2id.
+Call `hashlib.pbkdf2_hmac()` or an appropriate library's PBKDF2 API rather than hand-coding HMAC loops. Unless a concrete constraint mandates PBKDF2, consider a memory-hard choice like Argon2id.
 
-## 6. Khi chuỗi tự chế gây ra lỗi tương thích và bảo mật
+## 6. When Home-Grown Chains Cause Compatibility and Security Bugs
 
-### 6.1. Thứ tự phép toán và biểu diễn dữ liệu không rõ ràng
+### 6.1. Ambiguous Operation Order and Data Representation
 
-Hai công thức này **không tương đương**:
+These two formulas are **not equivalent**:
 
 ```text
 SHA256(salt || password)
 SHA256(password || salt)
 ```
 
-Tương tự, nối chuỗi ký tự trước khi chuyển UTF-8 khác với nối các byte đã được chuẩn hóa. Một ứng dụng cũ có thể tự động `trim()`, chuyển chữ hoa sang chữ thường, bỏ dấu tiếng Việt hoặc áp dụng Unicode normalization ở bước tạo hash nhưng không áp dụng ở bước verify.
+Similarly, concatenating character strings before UTF-8 encoding differs from concatenating normalized bytes. A legacy app might automatically `trim()`, lowercase, strip Vietnamese diacritics, or apply Unicode normalization during hash creation without applying it during verification.
 
-Ví dụ chuỗi mật khẩu chứa dấu cách đầu/cuối:
+Example of passwords with leading/trailing spaces:
 
 ```text
 Password A = " mot-passphrase"
 Password B = "mot-passphrase"
 ```
 
-Nếu một code path gọi `trim()` còn code path khác không gọi, người dùng có thể đăng nhập bằng hai chuỗi khác nhau hoặc không đăng nhập được sau khi cập nhật ứng dụng.
+If one code path calls `trim()` while another does not, users may be able to log in with two distinct strings or get locked out after an application update.
 
-**Không tự ý “sửa” quy tắc input của hash lịch sử** trước khi có kế hoạch tương thích. Tại thời điểm nâng cấp, phải verify đúng cách lịch sử đã tạo hash; sau khi mật khẩu được xác minh hợp lệ, mới có thể tạo hash mới theo chính sách hiện tại.
+**Do not silently "fix" legacy hash input rules** before putting a compatibility plan in place. During upgrade, verify strictly using the historical method that created the hash; only after the password is verified validly can a new hash be created under current policy.
 
-### 6.2. Truncation, byte NUL và password pre-hashing
+### 6.2. Truncation, NUL Bytes, and Password Pre-Hashing
 
-Đặc biệt với **bcrypt truyền thống**, nhiều triển khai chỉ xử lý tối đa **72 byte** mật khẩu. Những hệ thống tự chế có thể gặp rủi ro khi:
+Specifically with **traditional bcrypt**, many implementations only process up to **72 bytes** of password input. Home-grown setups run into risks when:
 
-- Cắt chuỗi người dùng trước hash mà không báo lỗi.
-- Đưa kết quả nhị phân của một hash khác vào API bcrypt có quy tắc xử lý byte NUL không tương thích giữa các phiên bản/thư viện cũ.
-- Dùng `bcrypt(SHA256(password))` với đầu ra đã chuẩn hóa dưới dạng hex hoặc Base64 mà không đánh giá cách tiền xử lý và tính riêng biệt của mục đích sử dụng.
-- Chuyển từ thư viện âm thầm cắt 72 byte sang thư viện từ chối đầu vào dài, khiến mật khẩu cũ từng hợp lệ không còn được chấp nhận.
+- Truncating user strings before hashing without raising an error.
+- Passing raw binary output of another hash into a bcrypt API whose NUL-byte handling differs across old library versions.
+- Using `bcrypt(SHA256(password))` with hex- or Base64-encoded outputs without evaluating preprocessing and purpose isolation.
+- Upgrading from a library that silently truncates at 72 bytes to one that rejects oversized inputs, locking out previously valid long passwords.
 
-Một vấn đề đáng chú ý ở cách **pre-hash mật khẩu bằng hash nhanh rồi mới bcrypt** là: nếu kết quả hash trung gian có thể được biết từ nơi khác, kẻ tấn công có thể thử **trực tiếp đầu vào trung gian đó** trên verifier bcrypt mà không cần biết mật khẩu gốc. Rủi ro này thường được thảo luận dưới tên *password shucking* trong các thiết kế pre-hashing không có khóa.
+A notable issue with **pre-hashing passwords with a fast hash before bcrypt** is that if the intermediate hash becomes known from elsewhere, an attacker can test **that intermediate input directly** against the bcrypt verifier without knowing the original password. This risk is often discussed as *password shucking* in unkeyed pre-hashing designs.
 
-Không phải mọi dạng pre-hashing đều bị cấm trong mọi kiến trúc, nhưng đây **không nên là công thức tự phát**. Nếu cần giải quyết giới hạn input của bcrypt, hãy ưu tiên chuyển sang password hashing có hỗ trợ đầu vào phù hợp, hoặc sử dụng một thiết kế tiền xử lý có khóa được đánh giá và quản lý secret rõ ràng.
+Not every form of pre-hashing is forbidden in all architectures, yet it **must never be an improvised formula**. If you need to overcome bcrypt's input limit, prefer migrating to password hashing with native long-input support, or use a vetted keyed preprocessing design with explicit secret management.
 
-### 6.3. So sánh verifier bằng thao tác tự viết
+### 6.3. Writing Custom Verifier Comparisons
 
-Đừng viết một vòng lặp dừng tại byte khác đầu tiên để so sánh hash. Khi sử dụng API KDF tạo ra byte, thư viện thường cung cấp cách **so sánh có tính đến timing** như `hmac.compare_digest()` của Python. Tuy nhiên, so sánh an toàn không đủ nếu API đăng nhập còn lộ tài khoản tồn tại hay không qua thông báo, trạng thái hoặc độ trễ lớn khác biệt.
+Do not write a loop that exits on the first mismatched byte to compare hashes. When using KDF APIs returning raw bytes, libraries usually offer **timing-aware comparison** such as Python's `hmac.compare_digest()`. Still, safe comparison alone is insufficient if the login API leaks account existence via messages, status codes, or large latency differences.
 
-Điều quan trọng là **dùng API verify của thư viện password hashing khi có thể**, hạn chế tự xử lý kết quả thô và bảo vệ toàn bộ luồng xác thực.
+Use the **password hashing library's verify API whenever possible**, minimize raw-digest handling, and protect the entire authentication flow.
 
-## 7. Phân tích rủi ro khi phát hiện công thức tự chế trong hệ thống thật
+## 7. Risk Analysis When Discovering Home-Grown Formulas in Real Systems
 
-Trước khi thay mã legacy, cần xác định chính xác những gì đã được triển khai. Không chỉ đọc một hàm và kết luận mọi tài khoản dùng cùng một công thức: hệ thống lâu năm có thể tồn tại nhiều phiên bản, nền tảng, encoding và tình huống di trú.
+Before replacing legacy code, determine precisely what was deployed. Never read one function and conclude all accounts share one formula: long-lived systems often span multiple versions, platforms, encodings, and prior migrations.
 
-### Những thông tin tối thiểu cần thu thập
+### Minimum Information to Gather
 
-| Câu hỏi | Vì sao cần biết? |
+| Question | Why Know It? |
 | --- | --- |
-| Tất cả phiên bản thuật toán/chuỗi băm đã được dùng? | Xác minh đúng hash lịch sử, tránh vô tình khóa người dùng |
-| Salt được tạo như thế nào, dài bao nhiêu và lưu ở đâu? | Xác định khả năng reuse, dự đoán và thiếu salt |
-| Có pepper/secret nào nằm ngoài DB hay bị lưu cùng backup? | Đánh giá ranh giới lộ dữ liệu và khả năng khôi phục |
-| Số vòng/hash format có thay đổi qua các đời ứng dụng? | Chọn bộ xác minh tương thích và trần chi phí |
-| Mật khẩu xử lý Unicode/encoding/truncation ra sao? | Tránh sự cố đăng nhập sau khi đổi thư viện |
-| Có dữ liệu hash bị lộ trong quá khứ? | Quyết định có cần reset mật khẩu hay ứng phó sự cố rộng hơn |
-| Tài khoản không đăng nhập dài hạn sẽ được xử lý thế nào? | Không thể chờ rehash qua login mãi mãi |
+| What versions of algorithms/chains were ever deployed? | Verifies historical hashes accurately, prevents locking out users |
+| How were salts generated, how long, and where stored? | Identifies reuse, predictability, and missing salts |
+| Are any peppers/secrets outside the DB or bundled in backups? | Assesses leak boundaries and recovery capability |
+| Did iteration counts or hash formats change across app versions? | Selects compatible verifiers and cost ceilings |
+| How were Unicode/encoding/truncation handled for passwords? | Prevents login outages when switching libraries |
+| Were hashes leaked in past incidents? | Determines whether password resets or broader incident response is needed |
+| How will long-inactive accounts be handled? | Cannot wait indefinitely for login-time rehashing |
 
-### Ma trận ưu tiên
+### Prioritization Matrix
 
-| Dấu hiệu | Mức rủi ro thường gặp | Phản ứng phù hợp |
+| Indicator | Typical Risk Level | Appropriate Response |
 | --- | --- | --- |
-| Lưu mật khẩu rõ hoặc mã hóa đảo ngược được để xác minh | Rất cao | Cô lập, đánh giá lộ dữ liệu, chuyển sang hash chuyên dụng; reset khi cần |
-| `MD5(password)` / `SHA1(password)` không salt | Rất cao | Ưu tiên chuyển đổi, điều tra sự cố và kế hoạch reset |
-| `SHA256(salt || password)` có salt ngẫu nhiên | Vẫn đáng lo ngại | Có cải thiện chống tính sẵn, nhưng offline guessing vẫn nhanh; chuyển password KDF |
-| Hash nhanh lặp nhiều lần với tham số tự chế | Không thể dựa vào số vòng để bảo đảm | Đánh giá chi phí, giữ verify legacy có kiểm soát, di trú sang KDF chuẩn |
-| KDF chuẩn nhưng cost cũ hoặc salt không độc lập | Phụ thuộc cấu hình và phạm vi | Tăng cost, tạo salt mới qua rehash; cân nhắc chính sách reset |
-| Argon2id/scrypt với salt riêng và cost được đo | Tốt hơn trong mô hình lộ DB | Duy trì benchmark, cập nhật cấu hình và phòng vệ đăng nhập |
+| Plaintext passwords or reversible encryption for verification | Very high | Isolate, assess data exposure, switch to dedicated hashing; reset where needed |
+| Unsalted `MD5(password)` / `SHA1(password)` | Very high | Prioritize migration, incident investigation, and reset planning |
+| `SHA256(salt || password)` with random salt | Still concerning | Improves precomputation resistance, yet offline guessing remains fast; move to password KDF |
+| Multi-round fast hash with custom parameters | Cannot rely on round count for assurance | Assess cost, keep scoped legacy verify, migrate to standard KDF |
+| Standard KDF with outdated cost or non-unique salt | Depends on config and scope | Increase cost, generate fresh salts via rehash; consider reset policy |
+| Argon2id/scrypt with unique salt and benchmarked cost | Stronger under DB-leak model | Maintain benchmarks, refresh config, and keep login defenses |
 
-Không đồng nhất “thuật toán lỗi thời” với “hash đã chắc chắn bị phá”. Đánh giá thực tế phải tính đến **độ khó đoán của mật khẩu, cách lưu salt, khả năng xử lý song song, work factor và các thông tin kẻ tấn công có được**.
+Do not equate "deprecated algorithm" with "every hash is guaranteed cracked." Practical assessment considers **password guessability, salt handling, parallelizability, work factor, and what information an attacker possesses**.
 
-## 8. Kế hoạch migration: không làm mất khả năng đăng nhập của người dùng
+## 8. Migration Plan: Avoiding User Lockouts
 
-Nếu ứng dụng đang lưu chuỗi tự chế, **không thể chuyển mọi verifier cũ thành verifier Argon2id của cùng mật khẩu mà không biết mật khẩu người dùng**. Hash được thiết kế một chiều; việc chỉ có hash cũ không cung cấp đầu vào cần thiết để tính hash mới đúng chuẩn.
+If an application stores a home-grown chain, **you cannot convert all old verifiers into standard Argon2id verifiers of the same passwords without knowing the users' passwords**. Hashes are one-way by design; having only the old hash does not provide the input needed to compute a true new hash.
 
-Một kế hoạch phổ biến là **nâng cấp sau khi verify hợp lệ**:
+A common plan is **upgrade after valid verification**:
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập mật khẩu"] --> B["Đọc thuật toán / format đã lưu"]
-    B --> C{"Định dạng nào?"}
-    C -->|Legacy| D["Verify bằng công thức lịch sử đã được kiểm tra"]
-    C -->|Argon2id hiện tại| E["Verify bằng thư viện Argon2id"]
-    D --> F{"Mật khẩu hợp lệ?"}
+    A["User enters password"] --> B["Read stored algorithm / format"]
+    B --> C{"Which format?"}
+    C -->|Legacy| D["Verify using audited historical formula"]
+    C -->|Current Argon2id| E["Verify using Argon2id library"]
+    D --> F{"Password valid?"}
     E --> F
-    F -->|Không| G["Phản hồi chung + rate limit"]
-    F -->|Có| H{"Hash cần nâng cấp?"}
-    H -->|Có| I["Tạo Argon2id hash từ mật khẩu vừa xác minh"]
-    I --> J["Salt mới + tham số hiện tại"]
-    J --> K["Cập nhật atomically khi hash cũ chưa đổi"]
-    H -->|Không| L["Giữ hash hiện tại"]
-    K --> M["Tiếp tục MFA và kiểm soát session"]
+    F -->|No| G["Generic response + rate limit"]
+    F -->|Yes| H{"Hash needs upgrade?"}
+    H -->|Yes| I["Create Argon2id hash from just-verified password"]
+    I --> J["Fresh salt + current parameters"]
+    J --> K["Update atomically if old hash unchanged"]
+    H -->|No| L["Keep current hash"]
+    K --> M["Proceed to MFA and session controls"]
     L --> M
 ```
 
-### Trình tự triển khai
+### Implementation Sequence
 
-1. **Kiểm kê định dạng legacy** đã được phát hành; định nghĩa rõ identifier và tài liệu công thức. Không đoán thuật toán chỉ từ chiều dài digest nếu nhiều biến thể có thể trùng chiều dài.
-2. **Viết bộ xác minh legacy tương thích**, giới hạn chặt input, số vòng và encoding lịch sử. Bộ mã này chỉ để **verify**, không dùng tạo hash cho tài khoản mới.
-3. **Chọn thuật toán hiện tại**: ưu tiên Argon2id nếu khả dụng; scrypt là phương án memory-hard khác; bcrypt/PBKDF2 phù hợp khi có yêu cầu tương thích và được cấu hình đúng.
-4. **Benchmark** chi phí CPU/RAM và số lần verify đồng thời. Lưu thuật toán, phiên bản, salt và tham số trong hash.
-5. **Đăng ký/đổi/reset mới chỉ dùng thuật toán hiện tại**. Sau một lần đăng nhập legacy thành công, tạo hash mới với salt mới và cập nhật có điều kiện để tránh ghi đè thay đổi đồng thời.
-6. **Theo dõi số tài khoản legacy còn lại**, theo từng phiên bản. Lên kế hoạch xử lý tài khoản không đăng nhập lâu dài, gồm reset mật khẩu qua kênh đã xác minh khi cần.
-7. **Ứng phó nếu hash đã lộ**: chỉ rehash sau đó không làm mất giá trị một mật khẩu đã bị kẻ tấn công biết. Cần đánh giá reset, phiên, MFA, mức độ tái sử dụng mật khẩu và thông báo sự cố.
+1. **Inventory deployed legacy formats**; define clear identifiers and document formulas. Never guess algorithms by digest length alone when variants may share lengths.
+2. **Write a compatible legacy verifier**, tightly bounding inputs, round counts, and historical encoding. Use this code **only to verify**, never to create hashes for new accounts.
+3. **Select the current algorithm**: prefer Argon2id if available; scrypt is another memory-hard choice; bcrypt/PBKDF2 work when compatibility mandates them and they are properly configured.
+4. **Benchmark** CPU/RAM costs and concurrent verification load. Store algorithm, version, salt, and parameters with the hash.
+5. **New registrations/changes/resets use only the current algorithm**. After a successful legacy login, compute the new hash with a fresh salt and perform a conditional update to avoid overwriting concurrent changes.
+6. **Track remaining legacy accounts** by version. Plan for long-inactive accounts, including password resets via verified channels when needed.
+7. **Respond if hashes leaked**: rehashing afterward does not invalidate a password an attacker already learned. Evaluate resets, sessions, MFA, password reuse scope, and incident notifications.
 
-### Không nên “bọc” hash cũ rồi coi đã migration hoàn tất
+### Do Not "Wrap" Old Hashes and Call Migration Complete
 
-Ví dụ:
+For example:
 
 ```text
 new_hash = Argon2id(old_sha256_hash, new_salt, new_cost)
 ```
 
-Cách này có thể làm việc kiểm tra **old_sha256_hash** tốn chi phí hơn trong một số mô hình, nhưng **không tương đương Argon2id(password)**. Nếu giá trị hash cũ từng bị lộ, kẻ tấn công có thể coi **hash cũ là đầu vào có giá trị để kiểm tra**; thuật toán bên ngoài không phục hồi tính bí mật của mật khẩu ban đầu. Đây có thể là biện pháp chuyển tiếp chỉ dưới phân tích đe dọa chặt chẽ, **không phải cách thay thế migration chuẩn**.
+This can raise the cost of checking **old_sha256_hash** in certain models, yet **is not equivalent to `Argon2id(password)`**. If the old hash value ever leaked, an attacker can treat **the old hash as a valid input to check**; the outer algorithm does not restore secrecy to the original password. This may serve as a transitional measure only under strict threat analysis, **not as a substitute for standard migration**.
 
-## 9. Ví dụ Python: verify legacy có kiểm soát, rồi nâng cấp sang Argon2id
+## 9. Python Example: Controlled Legacy Verification, Then Upgrade to Argon2id
 
-Ví dụ này cố ý mô phỏng một công thức legacy **không nên dùng cho mật khẩu mới**:
+This example intentionally simulates a legacy formula **that should not be used for new passwords**:
 
 ```text
-legacy_digest = SHA256 lặp 1000 lần, bắt đầu từ salt || UTF8(password)
+legacy_digest = SHA256 iterated 1000 times, starting from salt || UTF8(password)
 ```
 
-Mục tiêu của ví dụ **không phải hướng dẫn xây chuỗi tự chế**, mà là minh họa việc **đọc một định dạng cũ đã tồn tại**, xác minh đúng một lần, rồi thay bằng Argon2id.
+The goal is **not to teach building home-grown chains**, but to illustrate **reading an existing legacy format**, verifying it accurately once, and replacing it with Argon2id.
 
 ```python
 import hashlib
@@ -273,14 +273,14 @@ import hmac
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-# Chỉ nhận diện một phiên bản legacy đã kiểm kê chính xác.
+# Recognize only one precisely inventoried legacy version.
 LEGACY_ALGORITHM = "legacy_sha256_1000"
 LEGACY_ROUNDS = 1000
 MAX_PASSWORD_BYTES = 4096
 
 argon2 = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB: 64 MiB, chỉ là ví dụ cần benchmark
+    memory_cost=65536,  # KiB: 64 MiB, illustrative only; needs benchmarking
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -288,7 +288,7 @@ argon2 = PasswordHasher(
 
 
 def verify_legacy(stored: dict[str, str], password: str) -> bool:
-    """Chỉ dùng để kiểm tra hash lịch sử, không tạo hash mới."""
+    """Only for checking historical hashes; never create new hashes."""
     if stored.get("algorithm") != LEGACY_ALGORITHM:
         return False
 
@@ -314,13 +314,13 @@ def verify_legacy(stored: dict[str, str], password: str) -> bool:
 def verify_and_propose_upgrade(
     stored: dict[str, str], candidate: str
 ) -> tuple[bool, dict[str, str] | None]:
-    """Trả hash nâng cấp, để tầng database cập nhật an toàn."""
+    """Returns an upgraded hash for the database layer to apply safely."""
     algorithm = stored.get("algorithm")
 
     if algorithm == LEGACY_ALGORITHM:
         if not verify_legacy(stored, candidate):
             return False, None
-        # Chỉ sau khi mật khẩu legacy được xác minh thành công.
+        # Only after the legacy password verifies successfully.
         return True, {
             "algorithm": "argon2id",
             "password_hash": argon2.hash(candidate),
@@ -338,96 +338,96 @@ def verify_and_propose_upgrade(
         except (KeyError, InvalidHashError, VerificationError):
             return False, None
 
-    # Không âm thầm thử nhiều thuật toán khi metadata không rõ.
+    # Never silently try multiple algorithms when metadata is unclear.
     return False, None
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Hàm `verify_legacy` phải **khớp tuyệt đối** với quy tắc mà hệ thống cũ đã phát hành. Nếu thực tế salt ở cuối, dữ liệu bị trim, mật khẩu được chuyển UTF-16, hash dùng chuỗi hex thay vì bytes, hoặc số vòng khác, ví dụ trên sẽ không xác minh được. Không phỏng đoán mà cần xác minh từ đặc tả/hành vi lịch sử đáng tin cậy.
-- Dữ liệu lưu cần được parse và giới hạn theo schema đáng tin cậy; không lấy `algorithm`, `salt` hay số vòng tùy ý từ request người dùng.
-- Luồng đăng nhập phải triển khai **rate limit**, kiểm soát concurrency, MFA, logging an toàn và thông báo lỗi chung chống liệt kê tài khoản; mã minh họa chỉ giải quyết phép verify và rehash.
-- Sau `(True, upgraded_record)`, tầng database phải cập nhật **có điều kiện theo phiên bản/hash cũ** hoặc dùng transaction để không ghi đè một lần đổi mật khẩu đồng thời. Không tạo session trước khi hoàn thành các kiểm tra bảo mật cần thiết.
-- Với hệ thống có nhiều định dạng lịch sử, mỗi định dạng cần một bộ xác minh được kiểm thử và hạn sử dụng rõ ràng. Không duy trì logic legacy yếu mãi mãi mà thiếu lộ trình gỡ bỏ.
-- Mặc dù có `compare_digest`, an toàn của cả API vẫn cần xem xét khác biệt thời gian, thông báo tài khoản tồn tại và kiểm soát độ trễ của các nhánh.
+- `verify_legacy` must **match identically** the rules emitted by the legacy system. If in reality the salt sits at the end, inputs were trimmed, passwords used UTF-16, hashes encoded hex strings rather than raw bytes, or round counts differed, this example will fail to verify. Never guess—confirm from reliable historical specifications/behavior.
+- Stored data must be parsed and bounded against a trusted schema; never accept arbitrary `algorithm`, `salt`, or round counts from user requests.
+- The login flow must enforce **rate limits**, concurrency caps, MFA, safe logging, and generic anti-enumeration error responses; the sample covers only verification and rehashing.
+- Given `(True, upgraded_record)`, the DB layer must update **conditionally on the old version/hash** or via a transaction so it does not overwrite a concurrent password change. Never issue a session before completing all required security checks.
+- For systems with multiple historical formats, each format needs a tested verifier and a clear sunset date. Never keep weak legacy logic around indefinitely without a removal roadmap.
+- Even with `compare_digest`, API-wide security must consider timing differences, account-existence disclosures, and branch latency controls.
 
-### Tại sao ví dụ không “sửa” SHA-256 1.000 vòng thành 10.000 vòng?
+### Why Doesn't the Example "Bump" 1,000-Round SHA-256 to 10,000 Rounds?
 
-Nếu đổi số vòng trong code verify mà không đổi hash đã lưu, người dùng hợp lệ sẽ không thể đăng nhập. Nếu chỉ bọc verifier cũ hoặc đổi metadata, bạn không tạo ra một password hash mới đúng từ mật khẩu. Việc chuyển thuật toán nên dựa trên **mật khẩu người dùng vừa cung cấp và đã được xác minh**, hoặc quy trình đặt lại được bảo vệ.
+If you change the iteration count in verification code without updating stored hashes, valid users cannot log in. If you merely wrap the old verifier or alter metadata, you fail to produce a valid new hash from the password. Changing algorithms should rely on the **user-supplied and verified password**, or a protected reset flow.
 
-## 10. Đánh giá toàn bộ luồng đăng nhập sau migration
+## 10. Reviewing the Full Login Flow Post-Migration
 
-Kể cả khi toàn bộ tài khoản đã dùng Argon2id, hệ thống vẫn cần các lớp bảo vệ khác:
+Even once all accounts run on Argon2id, the system still needs complementary controls:
 
-| Giai đoạn | Cần làm | Lỗi dễ gặp |
+| Stage | What to Do | Common Pitfalls |
 | --- | --- | --- |
-| Đăng ký | Chặn mật khẩu phổ biến/bị lộ, khuyến khích mật khẩu duy nhất, dùng Argon2id/salt/cost hiện tại | Tiếp tục tạo hash legacy vì «tương thích» |
-| Đăng nhập | Verify theo định dạng đã lưu, rate limit, lỗi chung, MFA và giám sát | Cho client chọn thuật toán/cost, lộ tài khoản qua mã lỗi |
-| Nâng cấp | Chỉ rehash khi verify đúng, tạo salt mới, cập nhật atomically | Ghi đè hash của lần đổi mật khẩu đồng thời |
-| Đổi mật khẩu | Xác thực lại khi phù hợp, dùng thuật toán hiện tại | Giữ lại mật khẩu cũ ở log hoặc message queue |
-| Quên mật khẩu | Reset token ngẫu nhiên, thời hạn ngắn, một lần, kênh đã xác minh | Cố giải mã mật khẩu hoặc gửi mật khẩu mặc định |
-| Sự cố lộ database | Xác định phạm vi hash yếu/lộ, đánh giá reset, phiên và mật khẩu tái sử dụng | Chỉ nâng hash rồi kết luận mật khẩu cũ không còn nguy hiểm |
-| Vận hành | Benchmark CPU/RAM, giới hạn số tác vụ KDF đồng thời, theo dõi hash legacy | Cost quá cao gây DoS hoặc tự hạ cost khi quá tải |
+| Registration | Block common/breached passwords, encourage unique passwords, use current Argon2id/salt/cost | Continuing to emit legacy hashes for "compatibility" |
+| Login | Verify per stored format, rate limit, generic errors, MFA, and monitoring | Letting clients choose algorithm/cost; leaking accounts via error codes |
+| Upgrade | Rehash only on valid verify, generate fresh salt, update atomically | Overwriting hashes from concurrent password changes |
+| Password change | Re-authenticate when appropriate, use current algorithm | Retaining old passwords in logs or message queues |
+| Forgot password | Random, short-lived, single-use reset tokens over verified channels | Attempting to decrypt passwords or sending default passwords |
+| Database breach | Scope weak/leaked hashes, evaluate resets, sessions, and password reuse | Upgrading hashes alone and concluding old passwords pose no risk |
+| Operations | Benchmark CPU/RAM, cap concurrent KDF tasks, track legacy hashes | Overly high cost causing DoS, or auto-lowering cost under load |
 
-### Tình huống: chuỗi ba lớp trong hệ thống học tập
+### Scenario: Three-Layer Chain in a Learning Platform
 
-Một nền tảng học tập từ năm trước lưu:
+A learning platform from years ago stores:
 
 ```text
 stored = SHA256( SHA1(password) || salt_static )
 ```
 
-Đội vận hành muốn «tăng an toàn ngay lập tức» bằng cách đổi công thức thành:
+Operations wants to "boost security immediately" by changing the formula to:
 
 ```text
 stored_new = SHA256( SHA256(stored) )
 ```
 
-Trước khi đồng ý, hãy kiểm tra:
+Before agreeing, check:
 
-1. Salt có ngẫu nhiên riêng từng tài khoản không, hay một giá trị cố định?
-2. Bước hash cũ có thể bị dò đoán nhanh trên dump không? Tăng thêm hai lớp SHA-256 có thay đổi đáng kể chi phí thử trên phần cứng chuyên dụng không?
-3. Nếu kẻ tấn công đã có `stored` cũ, bọc thêm hash có làm họ «mất» giá trị đã thu được không?
-4. Vì sao cần xây luồng verify legacy, rehash sang Argon2id sau đăng nhập đúng và reset cho tài khoản không đăng nhập?
-5. Nếu đã có dấu hiệu database bị lộ, việc xử lý phiên/MFA và yêu cầu đổi mật khẩu cần được đánh giá ra sao?
+1. Is the salt random per account, or a single static value?
+2. Could the legacy hash step be guessed rapidly on a dump? Do two extra SHA-256 passes materially change testing cost on dedicated hardware?
+3. If an attacker already obtained the old `stored` value, does wrapping it with extra hashes make them "lose" the captured value?
+4. Why build a controlled legacy verify flow, rehash to Argon2id after valid login, and reset accounts that never log in?
+5. If signs of database compromise exist, how should session/MFA handling and password-change requirements be evaluated?
 
-**Gợi ý:** chuỗi trên thiếu salt riêng và work factor KDF phù hợp. Việc bọc thêm hash không khắc phục trọn vẹn rủi ro mật khẩu yếu đã bị lộ, cũng không tương đương di chuyển sang password hashing chuẩn. Cần kiểm kê, chuyển tạo hash mới sang Argon2id, verify lịch sử có kiểm soát, tăng khả năng xác thực bổ sung và ứng phó sự cố theo phạm vi thực tế.
+**Hint:** the chain lacks unique salts and a proper KDF work factor. Wrapping with extra hashes neither fully mitigates exposure of weak passwords nor matches migrating to standard password hashing. Inventory the records, switch new hash creation to Argon2id, verify legacy records in a controlled manner, strengthen additional authentication factors, and run incident response matching real scope.
 
-## 11. Checklist và câu hỏi tự kiểm tra
+## 11. Checklist and Self-Check Questions
 
-### Checklist khi rà soát mã xác thực
+### Checklist When Auditing Authentication Code
 
-- [ ] Không tự ghép MD5/SHA-1/SHA-256 hoặc Base64 thành «thuật toán hash mật khẩu mới».
-- [ ] Không coi che giấu công thức hoặc hardcode pepper là rào cản duy nhất.
-- [ ] Có salt CSPRNG **riêng từng hash**, không dùng một salt chung hoặc username làm salt.
-- [ ] Dùng Argon2id/scrypt/bcrypt/PBKDF2 qua thư viện đáng tin, lưu thuật toán và cost cùng hash.
-- [ ] Benchmark CPU/RAM và tải đăng nhập đồng thời; không đặt cost tùy hứng.
-- [ ] Không cắt mật khẩu, thay đổi Unicode/encoding hoặc xử lý byte NUL âm thầm.
-- [ ] Dữ liệu lịch sử có identifier rõ; bộ verify legacy được giới hạn và có lộ trình bỏ.
-- [ ] Rehash sau xác minh hợp lệ; dùng salt mới và cập nhật có điều kiện.
-- [ ] Không log mật khẩu, secret pepper, token reset hoặc intermediate nhạy cảm.
-- [ ] Có rate limit, MFA, bảo vệ session và reset token an toàn.
+- [ ] Never stitch MD5/SHA-1/SHA-256 or Base64 together into a "new password hashing algorithm."
+- [ ] Never rely on hiding the formula or hardcoding a pepper as the primary barrier.
+- [ ] Generate a CSPRNG salt **unique per hash**; never use a global salt or username as salt.
+- [ ] Use Argon2id/scrypt/bcrypt/PBKDF2 via trusted libraries, storing algorithm and cost with the hash.
+- [ ] Benchmark CPU/RAM and concurrent login load; never pick costs arbitrarily.
+- [ ] Never silently truncate passwords, alter Unicode/encoding, or mishandle NUL bytes.
+- [ ] Give legacy records clear identifiers; keep legacy verifiers tightly scoped with a deprecation roadmap.
+- [ ] Rehash only after valid verification, using a fresh salt and conditional update.
+- [ ] Never log passwords, secret peppers, reset tokens, or sensitive intermediates.
+- [ ] Enforce rate limits, MFA, session protection, and secure reset tokens.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `SHA256(SHA256(password))` không phải password hashing thích hợp cho hệ thống mới?
-2. Nếu tự lặp SHA-256 10.000 lần, rủi ro thiết kế và vận hành nào vẫn tồn tại?
-3. Salt khác pepper như thế nào, và vì sao salt cố định chung không đạt mục tiêu salt riêng?
-4. Tại sao kết hợp MD5 và SHA-256 không làm mật khẩu `123456` trở thành bí mật khó đoán?
-5. Điều gì có thể xảy ra nếu hệ thống legacy `trim()` mật khẩu còn thư viện mới không trim?
-6. Khi nào tiền xử lý bằng hash nhanh trước bcrypt có thể tạo rủi ro *password shucking*?
-7. Vì sao không thể chuyển toàn bộ hash legacy thành Argon2id chuẩn chỉ bằng các digest đã lưu?
-8. Khi lộ database, tại sao hash mới mạnh hơn không đảo ngược được hậu quả mật khẩu cũ đã bị đoán?
-9. Vai trò của salt, work factor, memory hardness, rate limit và MFA khác nhau thế nào?
-10. Một chương trình migration cần xử lý tài khoản không đăng nhập trong thời gian dài như thế nào?
+1. Why is `SHA256(SHA256(password))` unsuitable password hashing for new systems?
+2. If you manually loop SHA-256 10,000 times, what design and operational risks remain?
+3. How does a salt differ from a pepper, and why does a shared static salt fail the goal of unique salts?
+4. Why does combining MD5 and SHA-256 fail to turn `123456` into a hard-to-guess secret?
+5. What can go wrong if a legacy system calls `trim()` on passwords while a new library does not?
+6. When can pre-hashing with a fast hash before bcrypt create a *password shucking* risk?
+7. Why can't all legacy hashes be converted into proper Argon2id hashes using only stored digests?
+8. In a database breach, why doesn't a stronger new hash undo the fallout of old passwords already guessed?
+9. How do the roles of salt, work factor, memory hardness, rate limiting, and MFA differ?
+10. How must a migration program handle accounts that remain inactive for long periods?
 
-**Điểm cần nhớ:** độ dài của chuỗi xử lý và số lượng tên thuật toán không chứng minh hệ thống lưu mật khẩu an toàn. **Chuỗi tự chế** thường bỏ qua một hoặc nhiều yêu cầu quan trọng: salt ngẫu nhiên riêng, chi phí CPU/RAM phù hợp, định dạng versioned, kiểm soát đầu vào và nâng cấp có thể kiểm chứng. Hãy thay bằng **password hashing chuyên dụng**, ưu tiên Argon2id khi phù hợp, giữ xác minh legacy trong thời gian chuyển tiếp có kiểm soát và bảo vệ đầy đủ luồng đăng nhập/khôi phục.
+**Key takeaway:** chain length and the number of algorithm names do not prove password storage is secure. **Home-grown chains** commonly miss one or more critical requirements: unique random salts, appropriate CPU/RAM cost, versioned formats, input controls, and verifiable upgrades. Replace them with **dedicated password hashing**, preferring Argon2id where appropriate, keeping legacy verification during a controlled transition window, and defending the full login and recovery lifecycle.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — thuật toán lưu mật khẩu, work factor, salt, pepper và chuyển đổi hệ thống cũ.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — bảo vệ luồng xác thực, chống brute force và quản lý phiên.
-- MITRE, [CWE-916: Use of Password Hash With Insufficient Computational Effort](https://cwe.mitre.org/data/definitions/916.html) — mô hình điểm yếu do password hash có chi phí thấp.
-- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — thiết kế Argon2 và memory hardness.
-- IETF, [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2 và các tham số dẫn xuất khóa từ mật khẩu.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn bảo vệ mật khẩu và xác thực.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password storage algorithms, work factors, salts, peppers, and legacy migration.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — protecting authentication flows, brute-force resistance, and session management.
+- MITRE, [CWE-916: Use of Password Hash With Insufficient Computational Effort](https://cwe.mitre.org/data/definitions/916.html) — weakness model for low-cost password hashes.
+- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2 design and memory hardness.
+- IETF, [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2 and password-based key derivation parameters.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — guidance on password protection and authentication.

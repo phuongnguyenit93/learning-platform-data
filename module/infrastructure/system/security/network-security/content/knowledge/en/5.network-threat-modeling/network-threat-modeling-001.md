@@ -1,200 +1,200 @@
-# Tài sản cần bảo vệ trong network
+# Assets to Protect in a Network
 
-## 1. Vì sao threat modeling mạng phải bắt đầu từ tài sản?
+## 1. Why Must Network Threat Modeling Start from Assets?
 
-Khi thiết kế mạng an toàn, câu hỏi đầu tiên không phải là “cần đặt thêm firewall ở đâu?” mà là **“điều gì cần được bảo vệ, vì sao quan trọng và điều gì sẽ xảy ra nếu bị xâm phạm?”**. Những thứ cần được bảo vệ được gọi là **tài sản (assets)**. Tài sản có thể là thông tin khách hàng, khóa mã hóa, quyền quản trị, một dịch vụ DNS thiết yếu, một tuyến kết nối hoặc khả năng duy trì hoạt động của cả hệ thống. Một thiết bị mạng đắt tiền chưa chắc là tài sản quan trọng nhất; ngược lại, một tệp cấu hình nhỏ có chứa thông tin nhạy cảm có thể ảnh hưởng đến nhiều hệ thống.
+When designing a secure network, the first question is not "where do we need to place another firewall?" but rather **"what needs to be protected, why is it important, and what will happen if it is compromised?"**. The things that need to be protected are called **assets**. An asset can be customer information, encryption keys, administrative privileges, an essential DNS service, a connectivity path, or the ability to keep the entire system operational. An expensive network device is not necessarily the most critical asset; conversely, a small configuration file containing sensitive information can affect many systems.
 
-**Network threat modeling (mô hình hóa mối đe dọa mạng)** xác định tài sản, luồng dữ liệu, ranh giới tin cậy, tác nhân có thể tác động, các tình huống xâm phạm và biện pháp giảm thiểu. Kết quả giúp quyết định nơi cần phân đoạn mạng, áp dụng firewall, VPN, xác thực kết nối, IDS/IPS, bảo vệ DNS, mạng không dây và hạ tầng đám mây. Quá trình này cần phối hợp góc nhìn nghiệp vụ với góc nhìn kỹ thuật: điều quan trọng đối với doanh nghiệp có thể không hiển thị rõ trong danh sách địa chỉ IP.
+**Network threat modeling** identifies assets, data flows, trust boundaries, actors that can exert impact, compromise scenarios, and mitigations. The results help decide where to apply network segmentation, firewalls, VPNs, connection authentication, IDS/IPS, DNS protection, wireless networks, and cloud infrastructure. This process needs to combine a business perspective with a technical perspective: what matters to the enterprise may not be clearly visible in a list of IP addresses.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện **tài sản nghiệp vụ, dữ liệu, danh tính, kết nối, dịch vụ nền và mặt phẳng quản trị** của một hệ thống mạng.
-- Phân biệt tài sản với mối đe dọa, điểm yếu, biện pháp bảo vệ và ranh giới tin cậy.
-- Xây dựng danh mục tài sản, mô tả các luồng dữ liệu và nhận diện các phụ thuộc quan trọng.
-- Ưu tiên tài sản theo ảnh hưởng đến tính bảo mật, toàn vẹn và sẵn sàng thay vì chỉ theo giá trị phần cứng.
-- Liên kết tài sản với kịch bản đe dọa, lớp phòng vệ và cách xác minh hiệu quả bảo vệ.
+- Identify **business, data, identity, connectivity, foundational service, and management-plane assets** of a network system.
+- Distinguish assets from threats, vulnerabilities, controls, and trust boundaries.
+- Build an asset inventory, describe data flows, and identify critical dependencies.
+- Prioritize assets based on impact to confidentiality, integrity, and availability rather than hardware value alone.
+- Link assets to threat scenarios, defense layers, and ways to verify protection effectiveness.
 
-## 2. Khái niệm cơ bản: tài sản, mối đe dọa và rủi ro
+## 2. Basic Concepts: Assets, Threats, and Risks
 
-### 2.1. Tài sản không chỉ là máy chủ và thiết bị
+### 2.1. Assets Are More Than Servers and Devices
 
-**Tài sản** là bất kỳ thành phần hữu hình hoặc vô hình nào có giá trị đối với tổ chức và cần bảo vệ trước sự kiện không mong muốn. Trong mô hình mạng, tài sản có thể thuộc nhiều lớp:
+An **asset** is any tangible or intangible component that has value to the organization and needs protection against unwanted events. In a network model, assets can belong to multiple layers:
 
-- **Nghiệp vụ:** khả năng vận hành ứng dụng thanh toán, xử lý đơn hàng, quản lý nhân sự hoặc duy trì một kênh liên lạc khẩn cấp.
-- **Thông tin:** hồ sơ khách hàng, dữ liệu lương, bí mật kinh doanh, cấu hình, bản sao lưu và dữ liệu được truyền qua mạng.
-- **Danh tính và quyền:** tài khoản quản trị, tài khoản dịch vụ, token phiên, chứng chỉ số, khóa riêng, thông tin xác thực Wi-Fi/VPN và các chính sách phân quyền.
-- **Dịch vụ và hệ thống:** máy chủ ứng dụng, DNS, DHCP, NTP, hệ thống quản lý danh tính (IdP), RADIUS, proxy, VPN gateway và dịch vụ giám sát.
-- **Hạ tầng truyền dẫn và điều khiển:** router, switch, firewall, access point, liên kết WAN, bảng định tuyến, VLAN, ACL, security group, VPC/VNet và hệ thống quản trị thiết bị.
+- **Business:** the ability to operate a payment application, process orders, manage human resources, or maintain an emergency communication channel.
+- **Information:** customer records, payroll data, trade secrets, configurations, backups, and data transmitted across the network.
+- **Identities and privileges:** administrative accounts, service accounts, session tokens, digital certificates, private keys, Wi-Fi/VPN credentials, and authorization policies.
+- **Services and systems:** application servers, DNS, DHCP, NTP, identity management systems (IdP), RADIUS, proxies, VPN gateways, and monitoring services.
+- **Transport and control infrastructure:** routers, switches, firewalls, access points, WAN links, routing tables, VLANs, ACLs, security groups, VPCs/VNets, and device management systems.
 
-Một tài sản có thể tồn tại ở nhiều vị trí hoặc trạng thái. Ví dụ, dữ liệu khách hàng có thể nằm trong cơ sở dữ liệu (*data at rest*), xuất hiện trong truy vấn giữa dịch vụ và database (*data in transit*) hoặc được lưu trong bản sao lưu. Mỗi trạng thái có bề mặt tấn công và biện pháp bảo vệ riêng.
+An asset can exist in multiple locations or states. For example, customer data may reside in a database (*data at rest*), appear in queries between a service and the database (*data in transit*), or be stored in backups. Each state has its own attack surface and protective measures.
 
-### 2.2. Những khái niệm dễ nhầm
+### 2.2. Easily Confused Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| **Asset — tài sản** | Cần bảo vệ điều gì? | Cơ sở dữ liệu thông tin khách hàng |
-| **Security objective — mục tiêu bảo vệ** | Cần giữ thuộc tính nào? | Không lộ dữ liệu; dữ liệu không bị sửa sai; ứng dụng vẫn phục vụ được |
-| **Threat — mối đe dọa** | Sự kiện hoặc hành vi nào có thể gây hại? | Đánh cắp danh tính quản trị, tấn công từ chối dịch vụ |
-| **Vulnerability — điểm yếu** | Điều kiện nào khiến mối đe dọa dễ thành hiện thực? | Mở cổng quản trị ra Internet, thiếu MFA, ACL quá rộng |
-| **Attack surface — bề mặt tấn công** | Đường nào có thể bị tiếp cận hoặc lạm dụng? | VPN portal, API công khai, Wi-Fi khách, cổng quản lý thiết bị |
-| **Trust boundary — ranh giới tin cậy** | Ở đâu mức tin cậy hoặc thẩm quyền thay đổi? | Internet → VPN → mạng ứng dụng → mạng cơ sở dữ liệu |
-| **Control — biện pháp bảo vệ** | Kiểm soát nào giảm nguy cơ? | MFA, firewall deny-by-default, phân đoạn mạng, giám sát |
-| **Risk — rủi ro** | Tác động đáng lo là gì và khả năng xảy ra đến mức nào? | Rò rỉ dữ liệu khi kẻ xấu sử dụng tài khoản bị chiếm đoạt |
+| **Asset** | What needs to be protected? | Customer information database |
+| **Security objective** | Which properties must be preserved? | No data exposure; data is not altered improperly; application remains available to serve |
+| **Threat** | What event or action could cause harm? | Theft of administrative identity, denial-of-service attack |
+| **Vulnerability** | What condition makes the threat easier to materialize? | Exposing administrative ports to the Internet, missing MFA, overly broad ACLs |
+| **Attack surface** | Which paths can be reached or abused? | VPN portal, public API, guest Wi-Fi, device management ports |
+| **Trust boundary** | Where does the trust level or authority change? | Internet → VPN → application network → database network |
+| **Control** | Which safeguard reduces the risk? | MFA, deny-by-default firewall, network segmentation, monitoring |
+| **Risk** | What is the concerning impact and how likely is it to occur? | Data breach when a malicious actor uses a compromised account |
 
-Ví dụ: **DNS nội bộ** là một tài sản. **Bản ghi DNS bị thay đổi trái phép** là một kịch bản đe dọa đến tính toàn vẹn. **Quyền sửa zone quá rộng** là điểm yếu. **Phân quyền thay đổi cấu hình, ghi nhật ký và kiểm tra thay đổi** là các biện pháp giảm thiểu. Không nên coi tên một thiết bị hoặc tên một lỗ hổng là toàn bộ mô hình đe dọa.
+For example: **internal DNS** is an asset. **Unauthorized modification of DNS records** is a threat scenario against integrity. **Overly broad zone modification permissions** is a vulnerability. **Configuration change authorization, logging, and change verification** are mitigations. You should not treat the name of a device or the name of a vulnerability as the entire threat model.
 
-### 2.3. Giá trị tài sản theo CIA và các yêu cầu bổ sung
+### 2.3. Asset Value by CIA and Additional Requirements
 
-Ba thuộc tính phổ biến để đánh giá tổn thất là **CIA**:
+Three common attributes for assessing loss are **CIA**:
 
-| Thuộc tính | Khi bị vi phạm, điều gì xảy ra? | Tài sản ví dụ |
+| Attribute | What happens when violated? | Example assets |
 |---|---|---|
-| **Confidentiality — Bảo mật** | Thông tin bị xem hoặc lấy bởi người không được phép | Dữ liệu lương, token phiên, gói tin chứa thông tin nhạy cảm |
-| **Integrity — Toàn vẹn** | Dữ liệu/chính sách/bản ghi bị sửa trái phép hoặc sai lệch | Bản ghi DNS, cấu hình firewall, tuyến định tuyến, thông tin giao dịch |
-| **Availability — Sẵn sàng** | Dịch vụ hoặc kết nối không thể sử dụng đúng nhu cầu | VPN gateway, DNS resolver, WAN, kết nối ứng dụng và cơ sở dữ liệu |
+| **Confidentiality** | Information is viewed or obtained by unauthorized parties | Payroll data, session tokens, packets containing sensitive information |
+| **Integrity** | Data/policies/records are modified without authorization or corrupted | DNS records, firewall configurations, routing paths, transaction information |
+| **Availability** | Services or connections cannot be used as needed | VPN gateway, DNS resolver, WAN, application-to-database connectivity |
 
-Với mạng, cần xét thêm **tính xác thực** (có đúng thiết bị/người dùng/dịch vụ mong muốn không?), **khả năng truy vết** (có log đáng tin để điều tra không?), **khả năng phục hồi** (khôi phục trong bao lâu?) và **an toàn vận hành** (đặc biệt với hạ tầng công nghiệp hoặc y tế). Các thuộc tính bổ sung hỗ trợ đánh giá, nhưng không thay thế CIA.
+For networks, it is also necessary to consider **authenticity** (is it the intended device/user/service?), **accountability/traceability** (are there trustworthy logs for investigation?), **resilience/recoverability** (how long does recovery take?), and **operational safety** (especially for industrial or healthcare infrastructure). These additional attributes support assessment, though they do not replace CIA.
 
-## 3. Nhóm tài sản cần bảo vệ trong hệ thống mạng
+## 3. Asset Groups to Protect in a Network System
 
-### 3.1. Bản đồ tài sản theo lớp
+### 3.1. Layered Asset Map
 
-| Nhóm tài sản | Ví dụ cụ thể | Điều có thể mất | Câu hỏi kiểm kê |
+| Asset group | Concrete examples | What could be lost | Inventory questions |
 |---|---|---|---|
-| **Dữ liệu và dịch vụ nghiệp vụ** | Dữ liệu khách hàng, cơ sở dữ liệu, API thanh toán, hệ thống nhân sự | Lộ thông tin, sai giao dịch, gián đoạn nghiệp vụ | Dữ liệu nằm ở đâu, ai được dùng, luồng truyền nào đi qua mạng? |
-| **Danh tính, phiên và bí mật** | IdP, Active Directory, tài khoản dịch vụ, SSH key, API key, chứng chỉ, khóa VPN | Mất quyền kiểm soát, giả mạo, di chuyển giữa các vùng | Ai cấp quyền, bí mật được lưu/luân chuyển/thu hồi ra sao? |
-| **Máy chủ và thiết bị đầu cuối** | Máy trạm nhân viên, server, VM, container node, IoT/OT | Lộ dữ liệu, bị điều khiển từ xa, thành điểm xâm nhập | Thiết bị nào không được quản lý hoặc chậm cập nhật? |
-| **Thiết bị mạng và cấu hình** | Router, switch, firewall, ACL, bảng định tuyến, VLAN | Lệch luồng truy cập, chặn lưu lượng, chuyển hướng kết nối | Ai có quyền sửa và kiểm tra thay đổi như thế nào? |
-| **Dịch vụ nền của mạng** | DNS, DHCP, NTP, PKI/CA, RADIUS/802.1X | Kết nối sai đích, cấp cấu hình sai, không xác thực được | Mất dịch vụ có làm nhiều hệ thống khác cùng hỏng không? |
-| **Điểm truy cập và kết nối** | Internet uplink, WAN, VPN gateway, private link, Wi-Fi AP | Mất kết nối, bị nghe lén hoặc truy cập trái phép | Đường nào đi qua ranh giới tin cậy; có đường dự phòng không? |
-| **Hạ tầng đám mây và overlay** | VPC/VNet, subnet, route table, security group, cloud load balancer, private endpoint | Lộ tài nguyên nội bộ hoặc mất cô lập giữa các môi trường | Chính sách cloud có tương thích với quy tắc mạng nội bộ? |
-| **Mặt phẳng quản trị** | Bastion/jump host, console thiết bị, API quản lý, công cụ IaC, OOB network | Một thay đổi trái phép ảnh hưởng diện rộng | Truy cập quản trị có được tách khỏi luồng dữ liệu người dùng? |
-| **Giám sát và phản ứng** | Syslog, NetFlow/IPFIX, DNS logs, IDS/IPS, SIEM, cấu hình cảnh báo | Mất khả năng phát hiện, điều tra, chứng minh sự kiện | Log có đủ nguồn, đồng bộ thời gian và chống sửa/xóa không? |
-| **Khôi phục và phụ thuộc bên ngoài** | Bản sao lưu cấu hình, backup dữ liệu, ISP, nhà cung cấp DNS/IdP/cloud | Khó khôi phục; gián đoạn dây chuyền | Tài sản nằm ngoài quyền quản trị trực tiếp của ai, có phương án dự phòng? |
+| **Business data and services** | Customer data, databases, payment APIs, HR systems | Information exposure, erroneous transactions, business disruption | Where does the data reside, who is allowed to use it, and which transmission flows cross the network? |
+| **Identities, sessions, and secrets** | IdP, Active Directory, service accounts, SSH keys, API keys, certificates, VPN keys | Loss of control, impersonation, movement across zones | Who grants privileges, and how are secrets stored, rotated, and revoked? |
+| **Servers and endpoints** | Employee workstations, servers, VMs, container nodes, IoT/OT | Data exposure, remote control, becoming an entry point | Which devices are unmanaged or slow to patch? |
+| **Network devices and configurations** | Routers, switches, firewalls, ACLs, routing tables, VLANs | Misdirected access flows, blocked traffic, redirected connections | Who has permission to edit them, and how are changes verified? |
+| **Foundational network services** | DNS, DHCP, NTP, PKI/CA, RADIUS/802.1X | Connections to wrong destinations, incorrect configuration assignment, inability to authenticate | Does losing the service cause many other systems to fail together? |
+| **Access points and connectivity** | Internet uplink, WAN, VPN gateway, private link, Wi-Fi AP | Loss of connectivity, eavesdropping, or unauthorized access | Which paths cross trust boundaries; are redundant paths available? |
+| **Cloud and overlay infrastructure** | VPC/VNet, subnets, route tables, security groups, cloud load balancers, private endpoints | Exposure of internal resources or loss of isolation between environments | Are cloud policies consistent with internal network rules? |
+| **Management plane** | Bastion/jump hosts, device consoles, management APIs, IaC tools, OOB networks | A single unauthorized change causes widespread impact | Is administrative access separated from user data flows? |
+| **Monitoring and response** | Syslog, NetFlow/IPFIX, DNS logs, IDS/IPS, SIEM, alert configurations | Loss of detection, investigation, and event evidence capabilities | Do logs have sufficient sources, synchronized time, and protection against tampering/deletion? |
+| **Recovery and external dependencies** | Configuration backups, data backups, ISPs, DNS/IdP/cloud providers | Difficult recovery; cascading disruption | Which assets lie outside direct administrative control, and what fallback plans exist? |
 
-Danh sách này là khung tham khảo, không phải mặc định tất cả tài sản đều tồn tại trong một tổ chức. Cần xác minh theo kiến trúc thực tế và phạm vi đã thống nhất.
+This list is a reference framework; not all assets necessarily exist in a given organization by default. Verify against the actual architecture and agreed scope.
 
-### 3.2. Đừng bỏ sót những tài sản “vô hình”
+### 3.2. Do Not Overlook "Invisible" Assets
 
-Một số tài sản quan trọng thường bị bỏ qua khi chỉ lấy danh sách thiết bị từ công cụ quét mạng:
+Several critical assets are often missed when simply pulling a device list from network scanning tools:
 
-1. **Quyền truy cập**: quyền sửa firewall rule, route table hoặc cấu hình DNS; tài khoản quản trị cloud có thể tác động đến toàn bộ phân đoạn mạng.
-2. **Cấu hình và trạng thái điều khiển**: chính sách route, firewall, NAT, network policy, cấu hình chứng chỉ, quy tắc trust giữa các miền.
-3. **Khả năng phục hồi**: bản sao lưu cấu hình switch/router và khả năng dựng lại mạng sau sự cố; không có backup thì thiết bị thay thế vẫn chưa đủ.
-4. **Khả năng quan sát**: luồng log, thời gian hệ thống, bộ quy tắc IDS/IPS, nơi lưu bản ghi giám sát; thiếu chúng thì sự cố có thể diễn ra mà không được phát hiện.
-5. **Luồng dữ liệu và quan hệ tin cậy**: kết nối giữa ứng dụng với database, giữa VPN với IdP, giữa hệ thống DNS với máy trạm; đây là nơi cần kiểm soát, dù không phải một thiết bị độc lập.
-6. **Khả năng sẵn sàng của nhà cung cấp**: đường truyền ISP, DNS ngoài, cloud region hoặc dịch vụ định danh bên thứ ba là phụ thuộc trực tiếp đến dịch vụ của mình.
+1. **Access privileges:** permission to modify firewall rules, route tables, or DNS configurations; cloud administrative accounts can affect entire network segments.
+2. **Configurations and control state:** routing policies, firewalls, NAT, network policies, certificate configurations, and inter-domain trust rules.
+3. **Recoverability:** switch/router configuration backups and the ability to rebuild the network after an incident; without backups, replacement hardware is still insufficient.
+4. **Observability:** log streams, system time, IDS/IPS rule sets, and monitoring record storage; without them, an incident can unfold undetected.
+5. **Data flows and trust relationships:** connections between an application and a database, between a VPN and an IdP, and between DNS and workstations; these are where controls are needed, even if they are not standalone devices.
+6. **Provider availability:** ISP links, external DNS, cloud regions, or third-party identity services are direct dependencies of your own services.
 
-Ví dụ, một firewall có nhiều rule chính xác nhưng **tài khoản quản trị firewall** bị lộ thì hầu hết quy tắc có thể bị sửa. Trong trường hợp này, tài khoản và luồng quản trị xứng đáng được xem là tài sản trọng yếu ngang với chính thiết bị firewall.
+For example, a firewall may have many accurate rules, yet if the **firewall administrative account** is compromised, nearly all rules can be modified. In this case, the administrative account and management flow deserve to be treated as critical assets on par with the firewall device itself.
 
-## 4. Nhận diện tài sản bằng luồng dữ liệu và ranh giới tin cậy
+## 4. Identifying Assets Using Data Flows and Trust Boundaries
 
-Danh mục địa chỉ IP cho biết *thiết bị nào tồn tại*; sơ đồ luồng dữ liệu giúp trả lời *tài sản nào thực sự trao đổi dữ liệu, ở đâu có thay đổi mức tin cậy và ai được phép thực hiện hành động gì*. Hai góc nhìn cần được sử dụng cùng nhau.
+An IP address inventory tells you *which devices exist*; a data flow diagram helps answer *which assets actually exchange data, where the trust level changes, and who is permitted to perform what action*. Both views must be used together.
 
-### 4.1. Ví dụ: hệ thống nhân sự truy cập từ xa
+### 4.1. Example: Remote Access HR System
 
-Giả định một doanh nghiệp có nhân viên làm việc từ xa, truy cập ứng dụng nhân sự qua VPN. Ứng dụng lấy thông tin từ cơ sở dữ liệu lương; việc xác thực dựa vào IdP và MFA. Hệ thống ghi log bảo mật vào nền tảng giám sát. Đây chỉ là mô hình minh họa; quy trình, giao thức và vị trí dịch vụ sẽ khác theo triển khai.
+Assume an enterprise has remote employees accessing an HR application over a VPN. The application retrieves information from a payroll database; authentication relies on an IdP and MFA. The system writes security logs to a monitoring platform. This is purely an illustrative model; workflows, protocols, and service placement will vary by implementation.
 
 ```mermaid
 flowchart LR
-    subgraph OUT["Vùng ngoài - không tin cậy mặc định"]
-        U["Nhân viên từ xa / thiết bị đầu cuối"]
+    subgraph OUT["External zone - untrusted by default"]
+        U["Remote employee / endpoint"]
     end
-    subgraph EDGE["Ranh giới 1: Biên mạng"]
+    subgraph EDGE["Boundary 1: Network perimeter"]
         V["VPN gateway"]
         F["Firewall / policy"]
     end
-    subgraph APP["Ranh giới 2: Vùng ứng dụng"]
-        A["Ứng dụng nhân sự"]
-        N["DNS nội bộ"]
+    subgraph APP["Boundary 2: Application zone"]
+        A["HR application"]
+        N["Internal DNS"]
     end
-    subgraph DATA["Ranh giới 3: Vùng dữ liệu"]
-        D["CSDL lương"]
+    subgraph DATA["Boundary 3: Data zone"]
+        D["Payroll DB"]
     end
-    subgraph ID["Dịch vụ danh tính và giám sát"]
+    subgraph ID["Identity and monitoring services"]
         I["IdP / MFA"]
-        L["Nền tảng log / SIEM"]
+        L["Log platform / SIEM"]
     end
 
-    U -- "Kênh VPN" --> V
-    V -- "Luồng được phép" --> F
-    F -- "Truy cập ứng dụng" --> A
-    A -- "Truy vấn dữ liệu" --> D
-    V -. "Xác thực" .-> I
-    A -. "Phân giải tên" .-> N
-    V -. "Sự kiện bảo mật" .-> L
-    F -. "Sự kiện mạng" .-> L
-    A -. "Sự kiện ứng dụng" .-> L
+    U -- "VPN tunnel" --> V
+    V -- "Allowed flow" --> F
+    F -- "Application access" --> A
+    A -- "Data query" --> D
+    V -. "Authentication" .-> I
+    A -. "Name resolution" .-> N
+    V -. "Security events" .-> L
+    F -. "Network events" .-> L
+    A -. "Application events" .-> L
 ```
 
-Từ sơ đồ, không chỉ nhận diện được **CSDL lương** là tài sản trọng yếu. Cần đưa vào mô hình cả **thiết bị người dùng**, **phiên VPN**, **IdP và MFA**, **chính sách firewall**, **DNS**, **quyền của ứng dụng đối với database**, **đường truyền**, **khóa/chứng chỉ** và **nhật ký phát hiện**. Ranh giới giữa VPN và mạng ứng dụng, hoặc giữa ứng dụng và vùng dữ liệu, vẫn phải được kiểm soát. Việc một thiết bị đã vào VPN không đồng nghĩa với quyền truy cập tất cả hệ thống nội bộ.
+From the diagram, the **Payroll DB** is not the only critical asset identified. The model must also include **user devices**, **VPN sessions**, **IdP and MFA**, **firewall policies**, **DNS**, **application permissions on the database**, **transmission paths**, **keys/certificates**, and **detection logs**. The boundary between the VPN and the application network, or between the application and the data zone, must still be controlled. A device being connected to the VPN does not mean it has access to all internal systems.
 
-### 4.2. Xem xét mỗi đường đi theo sáu câu hỏi
+### 4.2. Examining Each Path with Six Questions
 
-Với một luồng như `Ứng dụng nhân sự → CSDL lương`, cần mô tả:
+For a flow such as `HR application → Payroll DB`, describe:
 
-1. **Nguồn và đích:** tiến trình/dịch vụ nào thực sự mở kết nối? Hai đầu nằm trong subnet hoặc vùng bảo mật nào?
-2. **Dữ liệu:** là truy vấn lương, bản ghi định danh, token hay dữ liệu không nhạy cảm?
-3. **Quyền:** ứng dụng được chỉ đọc, được ghi hay có quyền thay đổi cấu trúc dữ liệu?
-4. **Kết nối và xác thực:** giao thức/cổng, TLS/mTLS, danh tính dịch vụ và cách xác minh chứng chỉ có phù hợp không?
-5. **Ranh giới:** luồng có băng qua vùng người dùng, vùng ứng dụng, vùng dữ liệu, VPN, tenant hoặc cloud account nào không?
-6. **Quan sát và khôi phục:** điều gì được ghi log, cảnh báo như thế nào, mất kết nối thì ứng dụng phục hồi ra sao?
+1. **Source and destination:** which process/service actually initiates the connection? Which subnet or security zone do both ends reside in?
+2. **Data:** is it payroll queries, identity records, tokens, or non-sensitive data?
+3. **Permissions:** is the application read-only, allowed to write, or permitted to alter data schemas?
+4. **Connectivity and authentication:** are the protocol/port, TLS/mTLS, service identity, and certificate verification appropriate?
+5. **Boundaries:** does the flow cross a user zone, application zone, data zone, VPN, tenant, or cloud account?
+6. **Observability and recovery:** what is logged, how are alerts raised, and how does the application recover if connectivity is lost?
 
-**Trust boundary không tự mang lại an toàn.** Nó đánh dấu điểm cần xem xét kỹ vì người dùng, chính sách, mức tin cậy, quyền sở hữu hoặc môi trường thực thi thay đổi. Cơ chế thực thi bảo vệ có thể là firewall, policy cloud, xác thực ứng dụng, IAM, mã hóa, giới hạn truy cập hoặc nhiều lớp kết hợp.
+**A trust boundary does not provide security on its own.** It marks a point requiring close examination because users, policies, trust levels, ownership, or execution environments change. Enforcement mechanisms may include firewalls, cloud policies, application authentication, IAM, encryption, access restrictions, or a combination of multiple layers.
 
-### 4.3. Sơ đồ phụ thuộc cho thấy “điểm yếu dây chuyền”
+### 4.3. Dependency Diagrams Reveal "Cascading Weak Points"
 
-Ví dụ, ứng dụng nhân sự có thể không xử lý được đăng nhập mới nếu IdP ngừng hoạt động; IdP có thể phụ thuộc DNS và NTP; VPN gateway cũng có thể phụ thuộc IdP. Khi đó, **DNS/NTP/IdP** có ảnh hưởng lớn đến tính sẵn sàng dù bản thân chúng không lưu dữ liệu lương.
+For example, the HR application may be unable to process new logins if the IdP goes down; the IdP may depend on DNS and NTP; the VPN gateway may also depend on the IdP. In that case, **DNS/NTP/IdP** have a major impact on availability even though they do not store payroll data themselves.
 
 ```mermaid
 flowchart TD
-    DNS["DNS nội bộ"] --> IDP["IdP / xác thực"]
-    TIME["NTP / thời gian đáng tin"] --> IDP
+    DNS["Internal DNS"] --> IDP["IdP / authentication"]
+    TIME["NTP / trusted time"] --> IDP
     IDP --> VPN["VPN gateway"]
-    IDP --> APP["Ứng dụng nhân sự"]
-    VPN --> ACCESS["Người dùng truy cập được dịch vụ"]
+    IDP --> APP["HR application"]
+    VPN --> ACCESS["Users can access service"]
     APP --> ACCESS
-    DB["Cơ sở dữ liệu"] --> APP
-    WAN["WAN / kết nối"] --> VPN
+    DB["Database"] --> APP
+    WAN["WAN / connectivity"] --> VPN
 ```
 
-Mũi tên trong sơ đồ thể hiện **thành phần ở đầu mũi tên phụ thuộc vào thành phần phía trước**. Phụ thuộc có thể là vận hành thường xuyên hoặc chỉ trong lúc khởi tạo, xác thực hay phục hồi. Khi đánh giá mức độ quan trọng, phải xác nhận loại phụ thuộc thực tế; nếu không, có thể đánh giá sai tác động khi một thành phần ngừng hoạt động.
+An arrow in the diagram indicates that **the component at the arrowhead depends on the preceding component**. A dependency may be continuous during normal operation or apply only during startup, authentication, or recovery. When assessing criticality, you must confirm the actual dependency type; otherwise, you may misjudge the impact when a component stops operating.
 
-## 5. Quy trình lập danh mục tài sản phục vụ threat modeling
+## 5. Process for Building an Asset Inventory for Threat Modeling
 
-### Bước 1: Xác định phạm vi và mục tiêu nghiệp vụ
+### Step 1: Define Scope and Business Objectives
 
-Đặt ranh giới cho mô hình: một ứng dụng, một vùng mạng, một kết nối site-to-site, một hệ thống Wi-Fi doanh nghiệp hay toàn bộ môi trường hybrid cloud. Ghi rõ môi trường (production, staging), đơn vị sở hữu, dịch vụ quan trọng và những thành phần bên ngoài vẫn ảnh hưởng tới hệ thống.
+Set boundaries for the model: an application, a network zone, a site-to-site connection, an enterprise Wi-Fi system, or an entire hybrid cloud environment. Specify the environment (production, staging), owning unit, critical services, and external components that still affect the system.
 
-Ví dụ: “Bảo vệ dữ liệu lương và duy trì truy cập ứng dụng nhân sự cho nhân viên từ xa trong môi trường production; bao gồm VPN, IdP, DNS, firewall, ứng dụng, database và hạ tầng log phụ thuộc.”
+Example: "Protect payroll data and maintain HR application access for remote employees in production; includes VPN, IdP, DNS, firewall, application, database, and dependent logging infrastructure."
 
-### Bước 2: Thu thập bằng chứng từ nhiều nguồn
+### Step 2: Gather Evidence from Multiple Sources
 
-Có thể đối chiếu dữ liệu từ **CMDB/asset inventory**, IPAM, sơ đồ mạng được phê duyệt, hệ thống quản lý endpoint, cloud inventory, kho Infrastructure as Code, cấu hình firewall/switch/router, danh mục DNS, thông tin chứng chỉ, hệ thống IAM và log lưu lượng. Chủ sở hữu hệ thống cần xác nhận phần nào là nghiệp vụ trọng yếu. Các nguồn khác nhau có thể lệch nhau do tài sản tồn tại ngắn hạn, cấu hình thay đổi hoặc tài sản chưa được quản lý.
+Cross-check data from **CMDB/asset inventory**, IPAM, approved network diagrams, endpoint management systems, cloud inventory, Infrastructure as Code repositories, firewall/switch/router configurations, DNS zones, certificate records, IAM systems, and traffic logs. System owners must confirm which parts are business-critical. Different sources may diverge due to ephemeral assets, configuration drift, or unmanaged assets.
 
-Không nên mặc định “không thấy trong CMDB” nghĩa là “không tồn tại”. Cũng không nên mặc định một thiết bị được phát hiện qua IP đồng nghĩa với việc ta đã xác định đúng chủ sở hữu, giá trị và quan hệ phụ thuộc. Nếu cần dò quét, thực hiện theo phạm vi và quyền kiểm thử đã được phê duyệt.
+Do not assume "not seen in CMDB" means "does not exist." Nor should you assume that discovering a device by IP means you have correctly identified its owner, value, and dependencies. If scanning is needed, perform it strictly within approved scope and testing authorization.
 
-### Bước 3: Ghi lại đặc trưng quan trọng của từng tài sản
+### Step 3: Record Key Attributes of Each Asset
 
-Một bản ghi kiểm kê dùng cho threat modeling nên có ít nhất:
+An inventory record for threat modeling should include at least:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `asset_id`, `name`, `type` | Định danh duy nhất, tên và loại | `NET-APP-01`, Ứng dụng nhân sự, application |
-| `business_owner`, `technical_owner` | Người chịu trách nhiệm nghiệp vụ và vận hành | Chủ quy trình nhân sự, đội vận hành ứng dụng |
-| `environment`, `zone`, `location` | Môi trường, vùng mạng, nơi triển khai | production, vùng ứng dụng, cloud region |
-| `data_classification` | Độ nhạy của dữ liệu xử lý/lưu trữ | Nội bộ, mật, dữ liệu cá nhân nhạy cảm theo chính sách tổ chức |
-| `exposure`, `entry_points` | Ai có thể tiếp cận qua đường nào | Chỉ từ VPN và nhóm người dùng được cấp quyền |
-| `dependencies`, `data_flows` | Phụ thuộc và các kết nối được phép | IdP, DNS, CSDL lương; app → DB |
-| `security_objectives` | Tác động tới bảo mật, toàn vẹn, sẵn sàng | C: cao; I: cao; A: trung bình |
-| `controls`, `logging`, `recovery` | Biện pháp hiện có và cách kiểm chứng | RBAC, TLS, phân đoạn; log; backup và RTO/RPO |
-| `last_verified`, `evidence` | Thời điểm xác thực và bằng chứng | Ngày đối chiếu IaC và xác nhận của chủ sở hữu |
+| `asset_id`, `name`, `type` | Unique identifier, name, and type | `NET-APP-01`, HR application, application |
+| `business_owner`, `technical_owner` | Business and operational accountable owners | HR process owner, application operations team |
+| `environment`, `zone`, `location` | Environment, network zone, deployment location | production, application zone, cloud region |
+| `data_classification` | Sensitivity of processed/stored data | Internal, confidential, sensitive personal data per organizational policy |
+| `exposure`, `entry_points` | Who can reach it and through which paths | Only from VPN and authorized user groups |
+| `dependencies`, `data_flows` | Dependencies and allowed connections | IdP, DNS, Payroll DB; app → DB |
+| `security_objectives` | Impact to confidentiality, integrity, availability | C: high; I: high; A: medium |
+| `controls`, `logging`, `recovery` | Existing safeguards and verification methods | RBAC, TLS, segmentation; logs; backup and RTO/RPO |
+| `last_verified`, `evidence` | Verification timestamp and supporting evidence | Date of IaC reconciliation and owner sign-off |
 
-Mẫu bản ghi minh họa (các giá trị dưới đây chỉ dùng để học, không phải cấu hình sẵn của hệ thống thực):
+Illustrative sample record (the values below are for learning purposes only, not a pre-built configuration of a real system):
 
 ```yaml
 asset_id: NET-DATA-001
-name: Co so du lieu luong
+name: Payroll database
 type: data_store
 environment: production
 zone: sensitive-data
@@ -223,189 +223,189 @@ evidence_to_verify:
   - restore-test
 ```
 
-Các trường như `type`, `security_objectives` và `data_classification` cần dùng hệ phân loại thống nhất của tổ chức. Mẫu trên ghi tài sản, phụ thuộc và bằng chứng; không thay thế CMDB hoặc chính sách phân quyền đang áp dụng.
+Fields such as `type`, `security_objectives`, and `data_classification` should use the organization's standardized taxonomy. The template above records assets, dependencies, and evidence; it does not replace an active CMDB or authorization policy.
 
-### Bước 4: Nối tài sản với luồng dữ liệu và phụ thuộc
+### Step 4: Connect Assets to Data Flows and Dependencies
 
-Với mỗi tài sản trọng yếu, ghi lại **ai gọi đến nó**, **nó gọi ai**, **cần dịch vụ nền nào**, **đường nào đi qua vùng tin cậy khác** và **quyền cần thiết tối thiểu**. Đặc biệt xem xét đường quản trị ngoài đường nghiệp vụ: ứng dụng có thể chỉ đọc database, nhưng đội vận hành có thể có quyền sửa toàn bộ cấu hình qua jump host. Thiếu một trong hai đường sẽ bỏ sót kịch bản đe dọa.
+For each critical asset, document **who calls it**, **what it calls**, **which foundational services it requires**, **which paths cross other trust boundaries**, and **minimum required permissions**. Pay special attention to administrative paths outside business paths: an application may have read-only database access, while operations staff may have permission to modify the entire configuration through a jump host. Missing either path leaves threat scenarios uncovered.
 
-### Bước 5: Gắn trách nhiệm và vòng đời
+### Step 5: Assign Ownership and Lifecycle
 
-Mỗi tài sản cần người chịu trách nhiệm ra quyết định về rủi ro và người triển khai biện pháp kỹ thuật. Tài sản mới, di chuyển vùng, thay đổi chủ sở hữu hoặc ngừng sử dụng phải cập nhật cả inventory, sơ đồ luồng và chính sách kết nối. Với tài sản cloud hoặc container có vòng đời ngắn, nên kết hợp kiểm kê tự động với thông tin sở hữu và mục đích triển khai.
+Each asset needs a risk decision owner and a technical control implementer. New assets, zone moves, ownership transfers, or decommissioning must update the inventory, flow diagrams, and connectivity policies alike. For short-lived cloud or container assets, combine automated discovery with ownership and deployment purpose metadata.
 
-## 6. Phân loại mức độ quan trọng và chọn tài sản ưu tiên
+## 6. Classifying Criticality and Selecting Priority Assets
 
-### 6.1. Đánh giá theo tác động nghiệp vụ
+### 6.1. Assess by Business Impact
 
-Không đánh giá độ quan trọng chỉ bằng giá tiền mua thiết bị. Một DNS resolver giá trị phần cứng thấp có thể ảnh hưởng hàng nghìn người dùng; một bản sao dữ liệu có giá trị lưu trữ nhỏ có thể chứa thông tin cần bảo mật nghiêm ngặt.
+Do not judge criticality solely by hardware purchase price. A low-cost DNS resolver can affect thousands of users; a small data backup copy can contain strictly confidential information.
 
-Có thể chia sơ bộ thành bốn mức theo chính sách riêng của tổ chức:
+Assets can be roughly grouped into four tiers according to organizational policy:
 
-| Mức ưu tiên | Diễn giải | Ví dụ có điều kiện |
+| Priority tier | Interpretation | Conditional examples |
 |---|---|---|
-| **Rất cao — crown jewels** | Mất kiểm soát có thể gây hậu quả nghiêm trọng hoặc lan rộng | Dữ liệu nhạy cảm, hệ thống cấp phát danh tính đặc quyền, khóa gốc quan trọng |
-| **Cao** | Gián đoạn hoặc xâm phạm tác động đáng kể tới hoạt động | Firewall ranh giới chính, VPN gateway, DNS/IdP trọng yếu |
-| **Trung bình** | Ảnh hưởng trong phạm vi có thể khoanh vùng; có cách khôi phục khả thi | Một dịch vụ nội bộ với đường thay thế và ít dữ liệu nhạy cảm |
-| **Thấp** | Ảnh hưởng nhỏ, giới hạn và có thể khôi phục đơn giản | Môi trường thử nghiệm cô lập không chứa thông tin thực |
+| **Very high — crown jewels** | Loss of control can cause severe or widespread consequences | Sensitive data, privileged identity issuance systems, critical root keys |
+| **High** | Disruption or compromise significantly impacts operations | Main perimeter firewalls, VPN gateways, critical DNS/IdP |
+| **Medium** | Impact is containable within a bounded scope; feasible recovery options exist | An internal service with alternate paths and minimal sensitive data |
+| **Low** | Small, localized impact with straightforward recovery | Isolated test environment containing no real data |
 
-Các ví dụ không phải mức xếp hạng mặc định: cùng một DNS server có thể là **rất cao** nếu phục vụ mọi dịch vụ quan trọng, hoặc thấp hơn khi có dự phòng độc lập. Xác định mức ưu tiên dựa trên dữ liệu, phụ thuộc, phạm vi ảnh hưởng và yêu cầu của nghiệp vụ.
+These examples are not default ratings: the same DNS server may be **very high** if it serves all critical services, or lower if independent redundancy exists. Determine priority based on data, dependencies, blast radius, and business requirements.
 
-### 6.2. Thêm độ nhạy, mức phơi lộ và khả năng phục hồi
+### 6.2. Factor in Sensitivity, Exposure, and Recoverability
 
-Đối với tài sản có cùng mức ảnh hưởng nghiệp vụ, thứ tự xem xét có thể khác nhau do:
+For assets with the same business impact tier, review priority may differ due to:
 
-- **Phơi lộ:** tài sản có giao diện công khai, nằm trong Wi-Fi khách hoặc truy cập từ bên thứ ba cần được xem xét khác với tài sản chỉ có luồng hạn chế.
-- **Đặc quyền:** tài khoản quản trị, hệ thống IAM hay kênh quản lý cloud có khả năng thay đổi rất nhiều tài sản khác.
-- **Phụ thuộc tập trung:** DNS/IdP/đường WAN độc đạo có thể trở thành điểm lỗi chung (*single point of failure*).
-- **Khả năng phát hiện:** thiếu log, thiếu nhận diện thiết bị hoặc không có baseline làm tăng khó khăn khi điều tra.
-- **Khả năng phục hồi:** thời gian phục hồi mục tiêu (**RTO**), điểm khôi phục mục tiêu (**RPO**), phương án dự phòng và bằng chứng restore test.
+- **Exposure:** assets with public interfaces, located on guest Wi-Fi, or accessible by third parties require different scrutiny than assets with strictly limited flows.
+- **Privilege:** administrative accounts, IAM systems, or cloud management channels have the ability to alter many other assets.
+- **Centralized dependency:** a single DNS, IdP, or WAN path can become a *single point of failure*.
+- **Detectability:** lack of logs, lack of device identification, or lack of a baseline increases investigation difficulty.
+- **Recoverability:** Recovery Time Objective (**RTO**), Recovery Point Objective (**RPO**), redundancy options, and restore test evidence.
 
-**Lưu ý:** mức độ quan trọng của *tài sản* khác với điểm *rủi ro của một kịch bản*. Một tài sản rất quan trọng có thể đang được bảo vệ tốt; một tài sản kém quan trọng hơn vẫn có kịch bản rủi ro cao nếu đường truy cập của nó dẫn đến tài sản trọng yếu.
+**Note:** the criticality of an *asset* differs from the *risk score of a scenario*. A very critical asset may already be well protected; a less critical asset can still carry a high-risk scenario if its access path leads to a crown jewel asset.
 
-### 6.3. Mẫu đánh giá định tính dễ áp dụng
+### 6.3. An Easy-to-Apply Qualitative Scoring Template
 
-Khi phải so sánh nhiều kịch bản, đội dự án có thể dùng thang nội bộ cho **mức tác động** và **khả năng xảy ra**, chẳng hạn 1–5. Điểm `impact × likelihood` chỉ hỗ trợ sắp thứ tự xem xét, **không phải xác suất thống kê chính xác**. Cần nêu lý do chấm điểm và điều kiện của từng mức.
+When comparing multiple scenarios, the project team can use an internal scale for **impact** and **likelihood**, such as 1–5. The score `impact × likelihood` only helps prioritize review order and **is not a precise statistical probability**. Record the rationale for scoring and the conditions of each tier.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Kịch bản | Tài sản liên quan | Tác động (1–5) | Khả năng (1–5) | Điểm minh họa | Hành động ưu tiên |
+| Scenario | Related assets | Impact (1–5) | Likelihood (1–5) | Illustrative score | Priority action |
 |---|---|---:|---:|---:|---|
-| Cấu hình cloud mở nhầm database ra Internet | Dữ liệu nhạy cảm, security group | 5 | 3 | 15 | Thu hẹp quyền mạng; rà soát thay đổi và cảnh báo cấu hình |
-| Một DNS nội bộ ngừng hoạt động | DNS, ứng dụng và đăng nhập | 4 | 3 | 12 | Kiểm tra HA/failover, giám sát và phục hồi |
-| Máy thử nghiệm cô lập bị gián đoạn | Môi trường thử nghiệm | 1 | 2 | 2 | Duy trì cấu hình cơ bản và sao lưu khi cần |
+| Cloud misconfiguration accidentally exposes database to Internet | Sensitive data, security group | 5 | 3 | 15 | Narrow network permissions; review changes and configuration alerts |
+| An internal DNS server stops operating | DNS, applications, and login | 4 | 3 | 12 | Check HA/failover, monitoring, and recovery |
+| Isolated test machine is disrupted | Test environment | 1 | 2 | 2 | Maintain baseline configuration and backups as needed |
 
-Các con số do người phân tích **giả định** trong ví dụ; với hệ thống thực phải có dữ liệu cấu hình, mức phơi lộ, lịch sử vận hành, đánh giá nghiệp vụ và biện pháp đang áp dụng. Sau khi bổ sung kiểm soát, đánh giá lại **rủi ro còn lại (residual risk)** thay vì coi có một firewall là rủi ro bằng 0.
+The numbers are **assumed** by the analyst in the example; for a real system, they must be backed by configuration data, exposure levels, operational history, business assessment, and active controls. After adding controls, re-evaluate **residual risk** instead of assuming that having a firewall reduces risk to zero.
 
-## 7. Liên kết tài sản với kịch bản đe dọa
+## 7. Linking Assets to Threat Scenarios
 
-Sau khi tìm đúng tài sản mới xem xét các hành động hoặc sự kiện có thể gây mất thuộc tính bảo vệ. **STRIDE** là một khung gợi ý câu hỏi khi phân tích từng thành phần và luồng dữ liệu:
+Only after identifying the right assets should you examine actions or events that could violate security properties. **STRIDE** is a prompt framework for questioning each component and data flow:
 
-| Nhóm STRIDE | Câu hỏi đối với tài sản mạng | Ví dụ tài sản và hướng phòng vệ |
+| STRIDE category | Questions for network assets | Example assets and defense directions |
 |---|---|---|
-| **Spoofing — Giả mạo** | Ai có thể giả danh người dùng, thiết bị hoặc dịch vụ? | VPN/IdP: MFA chống phishing khi phù hợp, chứng chỉ thiết bị, danh tính dịch vụ |
-| **Tampering — Sửa đổi trái phép** | Ai có thể thay nội dung hoặc chính sách đường truyền? | DNS/route/firewall: kiểm soát thay đổi, phân quyền cấu hình, kiểm tra toàn vẹn |
-| **Repudiation — Chối bỏ hành động** | Có đủ bằng chứng ai đã thay cấu hình hoặc truy cập dữ liệu? | Tài khoản quản trị/log: nhật ký được đồng bộ thời gian, bảo vệ và lưu giữ theo yêu cầu |
-| **Information Disclosure — Lộ thông tin** | Dữ liệu hoặc khóa có thể bị đọc ở đâu? | Database/API/gói tin: phân quyền, mã hóa khi truyền, bảo vệ secrets |
-| **Denial of Service — Từ chối dịch vụ** | Nếu dịch vụ nền hoặc liên kết ngừng hoạt động thì sao? | DNS/WAN/VPN: năng lực chịu tải, giới hạn lưu lượng, dự phòng và kế hoạch phục hồi |
-| **Elevation of Privilege — Leo thang đặc quyền** | Quyền hẹp có thể bị biến thành quyền quản trị rộng không? | Jump host/IAM/cloud: đặc quyền tối thiểu, phân tách nhiệm vụ, giám sát thao tác quản trị |
+| **Spoofing** | Who could impersonate a user, device, or service? | VPN/IdP: phishing-resistant MFA where appropriate, device certificates, service identities |
+| **Tampering** | Who could alter content or transmission policies? | DNS/routes/firewalls: change control, configuration authorization, integrity checks |
+| **Repudiation** | Is there sufficient evidence of who changed a configuration or accessed data? | Admin accounts/logs: time-synchronized, protected, and retained logs per requirements |
+| **Information Disclosure** | Where could data or keys be read? | Databases/APIs/packets: authorization, encryption in transit, secrets protection |
+| **Denial of Service** | What happens if a foundational service or link stops operating? | DNS/WAN/VPN: capacity headroom, rate limiting, redundancy, and recovery plans |
+| **Elevation of Privilege** | Could narrow permissions be turned into broad administrative rights? | Jump hosts/IAM/cloud: least privilege, separation of duties, monitoring of admin actions |
 
-STRIDE giúp hệ thống hóa câu hỏi nhưng không tự phát hiện hết mối đe dọa. Cần xét cả lỗi thao tác, sai cấu hình, hỏng thiết bị, thiên tai, sự cố bên thứ ba và tác động từ những phụ thuộc chưa được quan sát.
+STRIDE helps systematize questions but does not automatically uncover every threat. You must also consider operator error, misconfiguration, hardware failure, natural disasters, third-party incidents, and impacts from unobserved dependencies.
 
-### 7.1. Ví dụ bảng liên kết tài sản → sự kiện → lớp phòng vệ
+### 7.1. Example Table Linking Assets → Events → Defense Layers
 
-| Tài sản trọng yếu | Kịch bản cần phân tích | Phòng vệ và cách xác minh |
+| Critical asset | Scenario to analyze | Defenses and verification methods |
 |---|---|---|
-| Tài khoản quản trị thiết bị | Tài khoản bị chiếm quyền rồi thay ACL hoặc route | MFA/kiểm soát truy cập quản trị, bastion, phân quyền; đối chiếu danh sách quản trị và nhật ký thay đổi |
-| DNS nội bộ | Bản ghi bị thay sai hoặc resolver ngừng hoạt động | Hạn chế quyền thay zone, giám sát bất thường, dự phòng; thử failover và rà soát audit log |
-| Cổng VPN | Người không được phép truy cập từ xa hoặc VPN quá tải | Xác thực mạnh, thiết bị tin cậy theo chính sách, cập nhật bản vá, giám sát phiên; kiểm tra thử quyền theo vai trò |
-| Wi-Fi doanh nghiệp | Thiết bị chưa được phê duyệt truy cập cùng vùng nội bộ | 802.1X/EAP-TLS khi phù hợp, tách Wi-Fi khách, kiểm soát thiết bị; rà soát policy và kết nối mẫu |
-| Phân đoạn dữ liệu | Máy trong vùng người dùng kết nối trực tiếp database | Deny-by-default giữa các vùng, chỉ cho phép luồng cụ thể; xác minh ma trận kết nối từ các vị trí được phép |
-| Cloud VPC/VNet | Rule hoặc route tạo đường truy cập ngoài dự kiến | IaC review, policy guardrail, giám sát cấu hình và drift; rà soát effective routes/security rules |
-| IDS/IPS và log | Mất nguồn sự kiện hoặc quy tắc bị vô hiệu hóa | Theo dõi tính liên tục của log, quyền sửa cấu hình, cảnh báo mất telemetry; thực hiện kiểm tra thu nhận sự kiện |
-| Khóa, chứng chỉ và secrets | Bí mật bị dùng ngoài mục đích hoặc hết hạn khiến dịch vụ gián đoạn | Quản lý vòng đời khóa/chứng chỉ, giới hạn phạm vi sử dụng, thu hồi và xoay vòng; đối chiếu tuổi và quyền truy cập |
+| Device administrative accounts | Account is hijacked and used to alter ACLs or routes | MFA/admin access control, bastion, authorization; reconcile admin lists and change logs |
+| Internal DNS | Records are modified improperly or resolver goes down | Restrict zone edit permissions, anomaly monitoring, redundancy; test failover and review audit logs |
+| VPN gateway | Unauthorized remote access or VPN overload | Strong authentication, policy-compliant trusted devices, timely patching, session monitoring; test role-based access |
+| Enterprise Wi-Fi | Unapproved device accesses the same internal zone | 802.1X/EAP-TLS where appropriate, separate guest Wi-Fi, device control; review policies and sample connections |
+| Data segment | Machine in user zone connects directly to database | Deny-by-default between zones, allow only specific flows; verify connectivity matrix from authorized locations |
+| Cloud VPC/VNet | Rules or routes create unexpected access paths | IaC review, policy guardrails, configuration and drift monitoring; review effective routes/security rules |
+| IDS/IPS and logs | Loss of event sources or disabled rules | Monitor log continuity, config modification permissions, telemetry-loss alerts; perform event ingestion checks |
+| Keys, certificates, and secrets | Secrets used out of scope or expired causing service outage | Key/certificate lifecycle management, usage scope limits, revocation and rotation; reconcile age and access permissions |
 
-Các biện pháp trên phải phù hợp với nguy cơ thật của từng môi trường. Ví dụ, DNSSEC có thể giúp xác thực nguồn gốc và tính toàn vẹn của dữ liệu DNS trong chuỗi xác thực thích hợp, nhưng **không thay thế** việc bảo vệ tài khoản quản trị zone hay phân quyền truy cập DNS nội bộ.
+The measures above must match the real risks of each environment. For example, DNSSEC can help authenticate the origin and integrity of DNS data within an appropriate validation chain, but it **does not replace** protecting zone administration accounts or authorizing internal DNS access.
 
-## 8. Ví dụ thực hành: xác định crown jewels trong mạng hybrid
+## 8. Hands-On Example: Identifying Crown Jewels in a Hybrid Network
 
-Giả định công ty có nhân viên dùng laptop truy cập hệ thống nhân sự qua VPN. Ứng dụng nội bộ chạy trên VM trong cloud, database chứa dữ liệu lương nằm ở vùng riêng, IdP và DNS do đội hạ tầng quản lý. Có firewall hoặc security group kiểm soát luồng giữa các vùng, đồng thời log tập trung phục vụ phát hiện xâm nhập.
+Assume a company has employees using laptops to access an HR system over VPN. The internal application runs on cloud VMs, the database containing payroll data sits in a separate zone, and IdP and DNS are managed by the infrastructure team. Firewalls or security groups control flows between zones, while centralized logging supports intrusion detection.
 
-### 8.1. Liệt kê tài sản theo mức tác động
+### 8.1. Listing Assets by Impact Level
 
-| Tài sản | Vì sao cần bảo vệ | Ưu tiên giả định |
+| Asset | Why protection is needed | Assumed priority |
 |---|---|---|
-| **Dữ liệu lương và quyền truy cập database** | Rò rỉ hoặc sai dữ liệu ảnh hưởng trực tiếp nhân viên, nghĩa vụ pháp lý và nghiệp vụ | Rất cao |
-| **IdP, tài khoản đặc quyền và khóa xác thực** | Chi phối khả năng xác thực, cấp quyền và có thể ảnh hưởng nhiều dịch vụ | Rất cao |
-| **Ứng dụng nhân sự và danh tính dịch vụ** | Là đường hợp lệ để đọc/ghi dữ liệu lương; sai quyền gây lộ hoặc sửa dữ liệu | Cao |
-| **VPN gateway, laptop được cấp quyền** | Là điểm đầu vào truy cập từ xa; trạng thái thiết bị ảnh hưởng mức tin cậy phiên | Cao |
-| **Firewall/security group và bảng route** | Quyết định kết nối nào qua được các ranh giới và khả năng cô lập vùng dữ liệu | Cao |
-| **DNS, chứng chỉ và thời gian hệ thống** | Phục vụ phân giải tên và xác thực; sự cố có thể ảnh hưởng dây chuyền | Cao, phụ thuộc kiến trúc |
-| **Log/SIEM và bản sao lưu** | Hỗ trợ phát hiện, điều tra, khôi phục sau sai sót hoặc sự cố | Cao |
+| **Payroll data and database access permissions** | Data leakage or corruption directly impacts employees, legal obligations, and operations | Very high |
+| **IdP, privileged accounts, and authentication keys** | Governs authentication and authorization and can affect multiple services | Very high |
+| **HR application and service identity** | Legitimate path for reading/writing payroll data; misconfigured permissions cause leakage or tampering | High |
+| **VPN gateway, authorized laptops** | Remote access entry point; device posture affects session trust level | High |
+| **Firewalls/security groups and route tables** | Determines which connections cross boundaries and isolates the data zone | High |
+| **DNS, certificates, and system time** | Supports name resolution and authentication; failure can have cascading effects | High, architecture-dependent |
+| **Logs/SIEM and backups** | Supports detection, investigation, and recovery after errors or incidents | High |
 
-Mức trên chỉ là **giả định phục vụ bài học**. Chủ sở hữu nghiệp vụ phải xác nhận yêu cầu về bảo mật và liên tục dịch vụ.
+The tiers above are **assumptions for lesson purposes**. Business owners must confirm confidentiality and service continuity requirements.
 
-### 8.2. Viết các giả thuyết đe dọa theo tài sản
+### 8.2. Writing Asset-Based Threat Hypotheses
 
-**Kịch bản A — tài khoản truy cập từ xa bị lạm dụng.** Tài sản mục tiêu là dữ liệu lương; đường tiếp cận qua danh tính người dùng, VPN và ứng dụng. Câu hỏi cần kiểm tra: VPN xác thực những yếu tố gì, ứng dụng có phân quyền đúng từng vai trò không, laptop có đáp ứng chính sách thiết bị không, và log có giúp phát hiện phiên đăng nhập bất thường không? Một phiên VPN thành công không được mặc định cho phép kết nối database trực tiếp.
+**Scenario A — Remote access account is abused.** The target asset is payroll data; the access path goes through user identity, VPN, and the application. Questions to verify: what factors does the VPN authenticate, does the application enforce per-role authorization properly, do laptops meet device policies, and do logs help detect anomalous login sessions? A successful VPN session must not by default allow direct database connectivity.
 
-**Kịch bản B — security group cloud bị cấu hình quá rộng.** Tài sản mục tiêu là vùng dữ liệu và chính sách kết nối. Câu hỏi cần kiểm tra: database có giao diện công khai không, route có tạo đường đi ngoài dự kiến không, thay đổi policy được phê duyệt và theo dõi thế nào? Cách xác minh gồm xem effective policies, rà soát IaC và kiểm tra quyền kết nối từ các nguồn có thẩm quyền.
+**Scenario B — Cloud security group is configured too broadly.** The target asset is the data zone and connectivity policies. Questions to verify: does the database have a public interface, do routes create unintended paths, and how are policy changes approved and monitored? Verification methods include reviewing effective policies, inspecting IaC, and testing connectivity permissions from authorized sources.
 
-**Kịch bản C — DNS hoặc IdP ngừng hoạt động.** Tài sản chịu ảnh hưởng trực tiếp là dịch vụ định danh, nhưng **ứng dụng nhân sự và quyền truy cập của nhân viên** có thể cùng mất tính sẵn sàng. Cần xác minh cơ chế dự phòng, thời gian khôi phục, khả năng dùng thông tin xác thực còn hiệu lực và kết quả thử phục hồi theo kế hoạch.
+**Scenario C — DNS or IdP stops operating.** The directly affected asset is the identity service, but **the HR application and employee access** can lose availability together. Verify redundancy mechanisms, recovery time, behavior of cached valid credentials, and planned recovery test results.
 
-**Kịch bản D — mất khả năng quan sát.** Nếu VPN hoạt động nhưng gateway không còn gửi log, tổ chức có thể không phát hiện hành vi bất thường kịp thời. Tài sản cần bảo vệ lúc này là luồng telemetry, cấu hình giám sát và khả năng điều tra. Kiểm tra cảnh báo “không nhận được log”, tính toàn vẹn và thời gian lưu giữ bản ghi.
+**Scenario D — Loss of observability.** If the VPN remains operational while the gateway stops sending logs, the organization may fail to detect anomalous behavior in time. The assets to protect here are telemetry streams, monitoring configurations, and investigative capability. Check "missing logs" alerts, integrity, and record retention periods.
 
-### 8.3. Từ mô hình thành quyết định kiến trúc
+### 8.3. Turning the Model into Architectural Decisions
 
-- **Vùng dữ liệu:** chỉ ứng dụng và đường quản trị đã kiểm soát được phép kết nối; áp dụng danh tính dịch vụ và quyền tối thiểu ở tầng dữ liệu.
-- **Vùng người dùng/VPN:** phân quyền theo vai trò và điều kiện truy cập, không coi kết nối VPN là quyền truy cập toàn bộ mạng.
-- **Mặt phẳng quản trị:** tách quyền và luồng quản trị khỏi traffic người dùng; bảo vệ tài khoản, thao tác sửa chính sách, khóa và cấu hình dự phòng.
-- **Dịch vụ nền:** xem xét rủi ro phụ thuộc vào DNS, IdP, chứng chỉ và đường truyền; định nghĩa cách phát hiện và phục hồi khi chúng gián đoạn.
-- **Phát hiện và phản ứng:** thu thập log từ những điểm có thể kiểm tra chính sách và ranh giới, bao gồm VPN, firewall, IdP, ứng dụng và cloud control plane.
+- **Data zone:** only the application and controlled administrative paths are allowed to connect; enforce service identities and least privilege at the data layer.
+- **User/VPN zone:** authorize by role and access conditions, never treating a VPN connection as permission to access the entire network.
+- **Management plane:** separate administrative privileges and flows from user traffic; protect accounts, policy modification operations, keys, and backup configurations.
+- **Foundational services:** examine dependency risks on DNS, IdP, certificates, and links; define detection and recovery procedures when they are disrupted.
+- **Detection and response:** collect logs from points where policies and boundaries can be verified, including VPN, firewall, IdP, application, and cloud control plane.
 
-Sản phẩm đầu ra nên là **sơ đồ luồng đã xác thực, danh sách tài sản có người sở hữu, ma trận kết nối được phép, các kịch bản rủi ro có mức ưu tiên và việc cần làm có thể kiểm chứng**. Chỉ có sơ đồ mạng và danh sách IP là chưa đủ.
+Outputs should be **validated flow diagrams, an asset list with owners, an allowed connectivity matrix, prioritized risk scenarios, and verifiable action items**. A network diagram and IP list alone are not enough.
 
-## 9. Bảo vệ tài sản theo nhiều lớp
+## 9. Protecting Assets Across Multiple Layers
 
-Các lớp phòng vệ cần gắn với tài sản và ranh giới cần bảo vệ:
+Defense layers should be tied to the assets and boundaries being protected:
 
-| Lớp phòng vệ | Tài sản được bảo vệ chủ yếu | Kiểm chứng thực tế |
+| Defense layer | Primary assets protected | Practical verification |
 |---|---|---|
-| **Phân đoạn mạng và firewall/ACL** | Phân vùng dữ liệu, ứng dụng, quản trị và người dùng | Ma trận luồng được phép, kiểm tra đường đi và rule không còn sử dụng |
-| **VPN, xác thực kết nối, Zero Trust** | Danh tính và truy cập từ thiết bị/vùng ít tin cậy | Chứng minh danh tính, trạng thái thiết bị và phân quyền theo từng tài nguyên |
-| **TLS/mTLS, quản lý chứng chỉ, secrets** | Thông tin khi truyền, danh tính dịch vụ và khóa | Kiểm tra xác thực peer, vòng đời chứng chỉ và quyền dùng secret |
-| **IDS/IPS, giám sát mạng và nhật ký** | Khả năng phát hiện, phân tích và phản ứng | Kiểm tra độ đầy đủ log, chất lượng cảnh báo, tính liên tục của telemetry |
-| **Bảo vệ DNS/DHCP/NTP và dịch vụ nền** | Toàn vẹn của phân giải tên, cấu hình máy trạm và thời gian | Kiểm soát thay đổi, dự phòng, cảnh báo bất thường và thử failover |
-| **Mạng không dây** | Xác thực thiết bị và cô lập Wi-Fi khách/IoT | Chính sách 802.1X nếu phù hợp, tách vùng và rà soát roaming/guest access |
-| **Cloud network/IAM/IaC** | VPC/VNet, route, security group, control plane và workload | Rà soát drift, kiểm tra quyền hiệu dụng, quy trình thay đổi có thể truy vết |
-| **Sao lưu, HA và kế hoạch ứng cứu** | Khả năng khôi phục dữ liệu, cấu hình và dịch vụ | Thử restore/failover, đối chiếu kết quả với RTO/RPO đã cam kết |
+| **Network segmentation and firewalls/ACLs** | Data, application, management, and user zones | Allowed-flow matrix, path checks, and removal of stale rules |
+| **VPN, connection authentication, Zero Trust** | Identities and access from less-trusted devices/zones | Proof of identity, device posture, and per-resource authorization |
+| **TLS/mTLS, certificate management, secrets** | Data in transit, service identities, and keys | Peer authentication checks, certificate lifecycle, and secret access permissions |
+| **IDS/IPS, network monitoring, and logging** | Detection, analysis, and response capabilities | Log completeness checks, alert quality, telemetry continuity |
+| **Protection of DNS/DHCP/NTP and foundational services** | Integrity of name resolution, client configuration, and time | Change control, redundancy, anomaly alerts, and failover tests |
+| **Wireless networks** | Device authentication and guest/IoT Wi-Fi isolation | 802.1X policy where appropriate, zone separation, and roaming/guest access review |
+| **Cloud network/IAM/IaC** | VPC/VNet, routes, security groups, control plane, and workloads | Drift reviews, effective permission checks, traceable change workflows |
+| **Backups, HA, and incident recovery plans** | Recoverability of data, configurations, and services | Restore/failover tests, comparing results against committed RTO/RPO |
 
-**Phòng vệ nhiều lớp (defense in depth)** không có nghĩa phải dùng tất cả công cụ cho tất cả tài sản. Ví dụ, bảo vệ cơ sở dữ liệu cần phối hợp giới hạn kết nối mạng, kiểm soát quyền ứng dụng, xác thực dịch vụ, mã hóa, ghi log và phương án khôi phục. Nếu chính sách tầng mạng sai, quyền truy cập của database vẫn tạo lớp bảo vệ tiếp theo; nếu tài khoản ứng dụng có quyền quá rộng, firewall không tự hạn chế được mọi thao tác bên trong một kết nối đã được phép.
+**Defense in depth** does not mean deploying every tool for every asset. For example, protecting a database requires combining network connection limits, application permission controls, service authentication, encryption, logging, and recovery plans. If a network-layer policy is wrong, database access permissions still provide the next layer of defense; if an application account has overly broad permissions, a firewall alone cannot restrict every action inside an allowed connection.
 
-## 10. Kiểm tra mô hình và duy trì theo thay đổi
+## 10. Reviewing the Model and Maintaining It Through Changes
 
-Đối với mỗi tài sản trọng yếu, có thể thực hiện cuộc rà soát ngắn theo câu hỏi:
+For each critical asset, conduct a short review using these questions:
 
-1. **Định danh:** có biết chủ sở hữu, chức năng, nơi triển khai và các phiên bản/bản sao của tài sản không?
-2. **Giá trị:** đã xác định hậu quả mất bảo mật, toàn vẹn và sẵn sàng cùng yêu cầu phục hồi chưa?
-3. **Đường vào:** ai/thiết bị nào có thể tiếp cận, bằng giao thức nào, qua ranh giới nào?
-4. **Quyền:** quyền quản trị và quyền nghiệp vụ có được phân tách và giới hạn theo nhu cầu không?
-5. **Phụ thuộc:** sự cố DNS, IdP, cloud, ISP hoặc máy chủ khác có làm tài sản không hoạt động không?
-6. **Bằng chứng:** có cấu hình, log, kết quả review policy và thử phục hồi để chứng minh biện pháp hoạt động không?
-7. **Vòng đời:** thay đổi gần đây về mạng, ứng dụng, danh tính hoặc hạ tầng cloud đã được phản ánh vào mô hình chưa?
+1. **Identification:** are the owner, function, deployment location, and versions/copies of the asset known?
+2. **Value:** have consequences of losing confidentiality, integrity, and availability—along with recovery requirements—been defined?
+3. **Entry paths:** who/which devices can reach it, over which protocols, and across which boundaries?
+4. **Permissions:** are administrative and business permissions separated and scoped to need?
+5. **Dependencies:** would an outage of DNS, IdP, cloud, ISP, or another server stop the asset from functioning?
+6. **Evidence:** are there configurations, logs, policy review results, and recovery tests proving that controls work?
+7. **Lifecycle:** have recent changes in network, application, identity, or cloud infrastructure been reflected in the model?
 
-Mô hình cần được cập nhật khi xuất hiện **dịch vụ mới**, **thay đổi đường kết nối**, **mở cổng**, **đổi nhà cung cấp**, **mở VPN/Wi-Fi cho nhóm mới**, **di chuyển lên cloud**, **đổi cách xác thực** hoặc **phát hiện sự cố**. Rà soát định kỳ cũng quan trọng, nhưng chỉ rà soát theo lịch có thể bỏ lỡ rủi ro phát sinh ngay sau thay đổi.
+The model must be updated when **new services**, **connectivity changes**, **newly opened ports**, **provider changes**, **new groups granted VPN/Wi-Fi**, **cloud migrations**, **authentication changes**, or **incidents** occur. Periodic reviews are also important, though scheduled reviews alone can miss risks introduced immediately after a change.
 
-### Các sai lầm thường gặp
+### Common Pitfalls
 
-| Sai lầm | Vì sao gây thiếu sót | Cách sửa |
+| Pitfall | Why it creates gaps | How to fix |
 |---|---|---|
-| Chỉ liệt kê router, switch, server | Bỏ qua dữ liệu, bí mật, quyền quản trị và ranh giới nghiệp vụ | Bắt đầu từ mục tiêu nghiệp vụ và luồng dữ liệu |
-| Mặc định mạng nội bộ là tin cậy | Bỏ qua nguy cơ từ tài khoản bị chiếm, endpoint hoặc luồng giữa các vùng | Phân quyền theo tài nguyên, xác thực và kiểm soát qua từng ranh giới |
-| Chỉ xem tài sản đang có IP | Bỏ sót cloud control plane, tài khoản IAM, policy, backup, SaaS | Kết hợp nhiều nguồn kiểm kê và xác nhận chủ sở hữu |
-| Không xét phụ thuộc | Đánh giá thấp sự cố dây chuyền từ DNS, IdP, WAN hoặc PKI | Vẽ phụ thuộc và xác minh khả năng phục hồi |
-| Coi biện pháp được cấu hình là đã có hiệu quả | Có thể có rule sai, log thiếu, dự phòng chưa từng thử | Gắn mỗi kiểm soát với bằng chứng xác minh |
-| Đánh đồng mức quan trọng với điểm rủi ro | Không thấy khác biệt giữa giá trị tài sản và kịch bản xâm phạm | Định giá tài sản trước, đánh giá từng tình huống rủi ro sau |
+| Listing only routers, switches, and servers | Misses data, secrets, administrative rights, and business boundaries | Start from business objectives and data flows |
+| Assuming the internal network is trusted | Overlooks risks from compromised accounts, endpoints, or cross-zone flows | Authorize per resource, authenticate, and enforce controls across every boundary |
+| Looking only at assets with IP addresses | Misses cloud control planes, IAM accounts, policies, backups, SaaS | Combine multiple inventory sources and confirm owners |
+| Ignoring dependencies | Underestimates cascading failures from DNS, IdP, WAN, or PKI | Map dependencies and verify recoverability |
+| Treating a configured control as already effective | Rules may be wrong, logs missing, redundancy never tested | Tie every control to verification evidence |
+| Equating asset criticality with risk score | Misses the distinction between asset value and compromise scenarios | Value assets first, then assess individual risk scenarios |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-**Bài tập 1 — Phân loại tài sản.** Một doanh nghiệp có: (A) dữ liệu khách hàng; (B) cổng VPN; (C) API key triển khai cloud; (D) hệ thống DNS nội bộ; (E) rule firewall; (F) log truy cập quản trị. Hãy xếp chúng vào nhóm tài sản phù hợp và xác định thuộc tính CIA ưu tiên của từng loại.
+**Exercise 1 — Classify assets.** An enterprise has: (A) customer data; (B) a VPN gateway; (C) a cloud deployment API key; (D) an internal DNS system; (E) firewall rules; (F) administrative access logs. Assign them to appropriate asset groups and identify the priority CIA attributes for each.
 
-*Gợi ý:* A là thông tin, ưu tiên bảo mật và toàn vẹn; B là điểm kết nối, ưu tiên sẵn sàng và xác thực truy cập; C là bí mật/danh tính, ưu tiên bảo mật và quản lý quyền; D là dịch vụ nền, ưu tiên toàn vẹn và sẵn sàng; E là chính sách điều khiển, ưu tiên toàn vẹn; F là bằng chứng giám sát, ưu tiên toàn vẹn, truy vết và khả dụng khi điều tra. Cả ba thuộc tính CIA vẫn có thể cần bảo vệ, tùy yêu cầu nghiệp vụ.
+*Hint:* A is information, prioritizing confidentiality and integrity; B is an access point, prioritizing availability and access authentication; C is a secret/identity, prioritizing confidentiality and privilege management; D is a foundational service, prioritizing integrity and availability; E is a control policy, prioritizing integrity; F is monitoring evidence, prioritizing integrity, traceability, and availability during investigations. All three CIA attributes may still require protection depending on business requirements.
 
-**Bài tập 2 — Vẽ luồng.** Đối với ứng dụng quản lý đơn hàng trên cloud, nhân viên truy cập qua Wi-Fi doanh nghiệp; ứng dụng dùng IdP ngoài và database trong private subnet. Hãy vẽ các điểm vào và ranh giới tin cậy, chỉ ra ít nhất năm tài sản ngoài database. Lời giải có thể bao gồm Wi-Fi AP và cơ chế xác thực thiết bị, IdP, tài khoản/phiên, ứng dụng, security group, DNS, chứng chỉ, log/SIEM và kết nối WAN. Cần ghi rõ mỗi phụ thuộc làm thay đổi điều gì khi bị xâm phạm.
+**Exercise 2 — Map flows.** For a cloud order management application, employees connect over corporate Wi-Fi; the application uses an external IdP and a database in a private subnet. Draw the entry points and trust boundaries, identifying at least five assets other than the database. A solution may include Wi-Fi APs and device authentication, IdP, accounts/sessions, the application, security groups, DNS, certificates, logs/SIEM, and WAN links. Specify what changes if each dependency is compromised.
 
-**Bài tập 3 — Ưu tiên rủi ro.** Cloud security group bị sửa khiến một dịch vụ dữ liệu có thể được tiếp cận từ nguồn không dự kiến. Hãy nêu tài sản mục tiêu, thay đổi trong bề mặt tấn công, hai biện pháp giảm thiểu và ít nhất hai bằng chứng xác minh. Một đáp án phù hợp: dữ liệu và policy mạng là tài sản; quyền truy cập mạng bị mở rộng; giới hạn inbound theo nguồn/nhu cầu và bắt buộc rà soát IaC; kiểm chứng qua effective rules, lịch sử thay đổi, thử kết nối được phê duyệt và log cảnh báo drift.
+**Exercise 3 — Prioritize risks.** A cloud security group is modified, making a data service reachable from an unintended source. Identify the target assets, the change in attack surface, two mitigations, and at least two pieces of verification evidence. An appropriate answer: data and network policy are the assets; network reachability expanded; restrict inbound by source/need and require IaC review; verify via effective rules, change history, approved connectivity tests, and drift alert logs.
 
-**Bài tập 4 — Xác định điểm lỗi chung.** Giả sử VPN và ứng dụng cùng sử dụng một IdP, IdP phụ thuộc một nhóm DNS resolver. Nếu resolver ngừng hoạt động, hãy xác định ảnh hưởng trực tiếp và gián tiếp, đặt câu hỏi về failover, RTO và cách kiểm thử. Không thể kết luận tất cả phiên đều ngừng ngay, vì hành vi cache và phiên hiện hữu tùy triển khai: phải kiểm chứng theo từng loại kết nối.
+**Exercise 4 — Identify single points of failure.** Suppose a VPN and an application share one IdP, and the IdP depends on a group of DNS resolvers. If the resolvers stop operating, determine the direct and indirect impacts, and raise questions about failover, RTO, and testing methods. You cannot assume all sessions drop immediately, since cache behavior and existing sessions depend on implementation: each connection type must be verified.
 
-## 12. Tổng kết kiến thức
+## 12. Summary
 
-Một mô hình đe dọa mạng có ích phải liên kết được **tài sản cần bảo vệ → giá trị và mục tiêu bảo vệ → đường truy cập/phụ thuộc → kịch bản đe dọa → kiểm soát → bằng chứng xác minh**. Tài sản mạng bao gồm nhiều hơn thiết bị: dữ liệu, danh tính, khóa, DNS, quyền quản trị, kết nối, chính sách cloud, hệ thống phát hiện và khả năng phục hồi đều có thể là điểm quyết định mức an toàn của dịch vụ. Khi xác định đúng “crown jewels” và các phụ thuộc của chúng, đội kỹ thuật mới ưu tiên được phân đoạn, firewall, VPN, IDS/IPS, giám sát và khôi phục theo tác động nghiệp vụ thực tế.
+A useful network threat model must connect **assets to protect → value and protection objectives → access paths/dependencies → threat scenarios → controls → verification evidence**. Network assets encompass more than devices: data, identities, keys, DNS, administrative privileges, connectivity, cloud policies, detection systems, and recoverability can all determine a service's security posture. Only by accurately identifying crown jewels and their dependencies can engineering teams prioritize segmentation, firewalls, VPNs, IDS/IPS, monitoring, and recovery based on real business impact.
 
-### Tài liệu tham khảo để đọc sâu
+### Further Reading
 
-- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): khung đánh giá rủi ro dựa trên tài sản, tác động và điều kiện đe dọa.
-- [NIST SP 800-154 — Guide to Data-Centric System Threat Modeling](https://csrc.nist.gov/pubs/sp/800/154/ipd): hướng tiếp cận threat modeling lấy dữ liệu làm trọng tâm; đây là **bản dự thảo** tham khảo, không phải tiêu chuẩn hoàn chỉnh.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): nguyên tắc kiểm soát truy cập theo tài nguyên và ranh giới tin cậy.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): danh mục biện pháp kiểm soát an toàn và quyền riêng tư.
-- [OWASP — Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html): câu hỏi và thực hành lập mô hình đe dọa theo tài sản và luồng dữ liệu.
+- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): risk assessment framework based on assets, impact, and threat conditions.
+- [NIST SP 800-154 — Guide to Data-Centric System Threat Modeling](https://csrc.nist.gov/pubs/sp/800/154/ipd): a data-centric approach to threat modeling; this is a reference **draft**, not a finalized standard.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): principles for access control based on resources and trust boundaries.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): catalog of security and privacy controls.
+- [OWASP — Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html): questions and practices for asset- and data-flow-based threat modeling.

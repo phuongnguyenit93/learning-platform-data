@@ -1,483 +1,483 @@
 # Typosquatting
 
-Typosquatting là hành vi đăng ký hoặc phát hành tên miền, package, repository, artifact hay tài khoản có tên gần giống một tên hợp pháp để khiến người dùng hoặc hệ thống chọn nhầm. Trong software supply chain, attacker có thể đặt một package tên gần giống dependency phổ biến, tạo repository giống dự án chính thức, đăng ký domain giả mạo trang tải công cụ hoặc phát hành container image có tên dễ nhầm với image được tin cậy. Khi developer gõ sai tên, copy nhầm lệnh cài đặt hoặc resolver chọn sai nguồn, mã của attacker có thể được tải và thực thi trong môi trường phát triển hoặc build.
+Typosquatting is the act of registering or publishing a domain name, package, repository, artifact, or account with a name closely resembling a legitimate name so that users or systems select the wrong one. In the software supply chain, an attacker can name a package similarly to a popular dependency, create a repository resembling an official project, register a domain impersonating a tool download site, or publish a container image with a name easily confused with a trusted image. When a developer mistypes a name, copies the wrong install command, or a resolver selects the wrong source, the attacker's code can be downloaded and executed in development or build environments.
 
-Typosquatting khai thác sự tương đồng về tên và thói quen lựa chọn, không nhất thiết phải xâm nhập package hợp pháp. Nó có thể xuất hiện ở package registry, domain, Git repository, container registry, CI action, plugin, extension, IaC module và tài liệu hướng dẫn. Một package giả có thể chứa mã độc ngay từ đầu, hoặc ban đầu trông vô hại rồi được cập nhật sau khi có người sử dụng.
+Typosquatting exploits name similarity and selection habits without necessarily compromising the legitimate package. It can occur across package registries, domains, Git repositories, container registries, CI actions, plugins, extensions, IaC modules, and documentation guides. A counterfeit package may contain malicious code from the outset, or initially appear benign and be updated later once users adopt it.
 
-Mục tiêu là giảm khả năng chọn nhầm, xác minh danh tính và nguồn phát hành, kiểm soát registry/namespace, phát hiện tên lookalike, bảo vệ credential và xử lý nhanh dependency đáng ngờ. Inventory cần liên kết tên canonical, namespace, registry/domain chính thức, owner, maintainer, consumer, version, integrity, provenance và bằng chứng xác minh.
+The goal is to reduce mistaken selection, verify identities and release sources, control registries/namespaces, detect lookalike names, protect credentials, and rapidly handle suspicious dependencies. The inventory should link canonical names, namespaces, official registries/domains, owners, maintainers, consumers, versions, integrity, provenance, and verification evidence.
 
-## 1. Typosquatting là gì?
+## 1. What is typosquatting?
 
-Typosquatting là kỹ thuật tạo một định danh gần giống định danh hợp pháp để thu hút traffic hoặc lượt cài đặt bị nhầm. Sai khác có thể rất nhỏ: thiếu/thừa ký tự, đảo vị trí, thay chữ bằng số, thêm dấu gạch, đổi hậu tố, thêm từ quen thuộc hoặc dùng ký tự Unicode nhìn giống nhau.
+Typosquatting is a technique of creating an identifier closely resembling a legitimate identifier to attract misdirected traffic or installations. Differences can be tiny: missing/extra characters, transposed positions, letter-to-number substitutions, added hyphens, changed suffixes, added familiar words, or visually identical Unicode characters.
 
-Trong supply chain, định danh bị nhắm đến có thể là:
+In the supply chain, targeted identifiers can include:
 
-- Tên package hoặc module trên registry.
-- Tên organization, scope hoặc namespace.
-- Domain tải tool, tài liệu hoặc package.
-- Git repository, release page hoặc tài khoản maintainer.
-- Container image, Helm chart hoặc artifact.
-- CI action, build plugin, IDE extension hoặc editor package.
-- Terraform/provider module, script hoặc binary.
+- Package or module names on registries.
+- Organization, scope, or namespace names.
+- Domains hosting tools, documentation, or package downloads.
+- Git repositories, release pages, or maintainer accounts.
+- Container images, Helm charts, or artifacts.
+- CI actions, build plugins, IDE extensions, or editor packages.
+- Terraform/provider modules, scripts, or binaries.
 
-Điểm nguy hiểm là package giả có thể được cài bằng một lệnh hợp lệ về mặt cú pháp. Build tool không thể biết người dùng định cài package chính thức hay tên gần giống nếu cấu hình không xác minh nguồn và danh tính.
+The danger is that a counterfeit package can be installed via a syntactically valid command. Build tools cannot tell whether the user intended the official package or a lookalike name if configurations do not verify sources and identities.
 
-## 2. Typosquatting trong supply-chain attack surface
+## 2. Typosquatting in the supply-chain attack surface
 
-Typosquatting tạo một điểm vào ở bước chọn dependency hoặc tải công cụ:
+Typosquatting creates an entry point at the dependency selection or tool download step:
 
-| Bề mặt | Ví dụ tình huống | Tác động có thể xảy ra |
+| Surface | Example scenario | Potential impact |
 |---|---|---|
-| Package registry | Tên package gần giống thư viện phổ biến | Mã độc chạy trong install/build |
-| Scope/namespace | Tên organization hoặc scope gần giống | Dependency lấy từ publisher giả |
-| Domain | Trang tải tool có typo nhỏ | Developer tải binary giả |
-| Git repository | Repository clone tên gần giống upstream | Clone/fork nhầm mã nguồn |
-| Container registry | Image name/tag gần giống image chuẩn | Runtime chạy image giả |
-| CI action/plugin | Action hoặc extension tên gần giống | Code chạy với token của workflow |
-| IaC module | Module có tên gần giống module được review | Triển khai resource hoặc policy độc hại |
-| Documentation/command | Lệnh cài đặt trong hướng dẫn giả | Developer tự thêm dependency độc hại |
+| Package registry | Package name closely resembles a popular library | Malicious code executes during install/build |
+| Scope/namespace | Organization or scope name closely resembles legitimate one | Dependencies fetched from counterfeit publisher |
+| Domain | Tool download page has a minor typo | Developers download counterfeit binaries |
+| Git repository | Cloned repository has name similar to upstream | Accidentally clones/forks wrong source code |
+| Container registry | Image name/tag resembles standard image | Runtime runs counterfeit image |
+| CI action/plugin | Action or extension has similar name | Code executes with workflow tokens |
+| IaC module | Module resembles a reviewed module | Deploys malicious resources or policies |
+| Documentation/commands | Install command in fake guide | Developers manually add malicious dependency |
 
-Một dependency có thể đi từ typo trong tài liệu đến package manifest, lockfile, CI build, artifact và production. Vì vậy, cần theo dõi cả thời điểm lựa chọn ban đầu lẫn các lần cập nhật sau đó.
+A dependency can travel from a typo in documentation into package manifests, lockfiles, CI builds, artifacts, and production. Therefore, monitor both initial selection and subsequent updates.
 
-## 3. Phân biệt typosquatting với các kỹ thuật liên quan
+## 3. Distinguishing typosquatting from related techniques
 
-Các kỹ thuật có thể kết hợp nhưng không đồng nghĩa:
+These techniques can combine but are not synonymous:
 
-| Kỹ thuật | Cách hoạt động | Điểm khác biệt chính |
+| Technique | How it works | Key distinction |
 |---|---|---|
-| Typosquatting | Tên gần giống tên hợp pháp | Dựa vào lỗi gõ hoặc nhận diện nhầm |
-| Combosquatting | Ghép tên thương hiệu/package với từ bổ sung | Tên có thể đúng chính tả nhưng tạo liên tưởng giả |
-| Homograph attack | Dùng ký tự giống hình dạng, có thể từ Unicode | Khác biệt nằm ở ký tự nhìn giống nhau |
-| Dependency confusion | Làm resolver chọn package từ nguồn không dự kiến, thường do xung đột tên/version | Không cần tên sai chính tả |
-| Brandjacking | Mạo danh thương hiệu, tổ chức hoặc maintainer | Có thể dùng tên, logo, domain hoặc tài khoản |
-| Repo/package takeover | Chiếm quyền tài khoản hoặc namespace hợp pháp | Dùng định danh thật nhưng quyền phát hành bị chiếm |
+| Typosquatting | Name closely resembles a legitimate name | Relies on typing errors or misrecognition |
+| Combosquatting | Combines brand/package name with extra words | Spelling may be valid yet creates false association |
+| Homograph attack | Uses visually similar characters, potentially Unicode | Difference lies in lookalike characters |
+| Dependency confusion | Causes resolver to pick package from unintended source, often via name/version conflict | Does not require misspelled names |
+| Brandjacking | Impersonates brand, organization, or maintainer | May use names, logos, domains, or accounts |
+| Repo/package takeover | Hijacks legitimate account or namespace | Uses real identifier while publishing rights are compromised |
 
-Phân biệt giúp chọn biện pháp đúng. Namespace allowlist và registry precedence giúp giảm dependency confusion; xác minh publisher, tên canonical và domain giúp giảm typosquatting; MFA và quyền publish giúp giảm takeover. Một incident có thể chứa nhiều kỹ thuật cùng lúc.
+Distinguishing them helps pick the right controls. Namespace allowlists and registry precedence mitigate dependency confusion; verifying publishers, canonical names, and domains mitigates typosquatting; MFA and publish permissions mitigate takeovers. A single incident can involve multiple techniques simultaneously.
 
-## 4. Các dạng biến đổi tên thường gặp
+## 4. Common name variation patterns
 
-Tên giả có thể được tạo bằng nhiều kiểu biến đổi:
+Fake names can be created via several transformations:
 
-- **Omission:** bỏ một ký tự.
-- **Insertion:** thêm một ký tự.
-- **Substitution:** thay một ký tự bằng ký tự gần giống.
-- **Transposition:** đảo vị trí hai ký tự liền kề.
-- **Duplication:** lặp một ký tự.
-- **Separator variation:** thêm/bỏ dấu gạch ngang, gạch dưới hoặc dấu chấm.
-- **Prefix/suffix variation:** thêm từ như `official`, `secure`, `dev`, `cli` hoặc `api`.
-- **Homoglyph:** dùng ký tự Unicode có hình dạng gần giống chữ Latin.
-- **TLD variation:** dùng hậu tố domain khác nhưng tạo cảm giác liên quan.
+- **Omission:** dropping a character.
+- **Insertion:** adding a character.
+- **Substitution:** replacing a character with a similar one.
+- **Transposition:** swapping two adjacent characters.
+- **Duplication:** repeating a character.
+- **Separator variation:** adding/removing hyphens, underscores, or dots.
+- **Prefix/suffix variation:** adding words such as `official`, `secure`, `dev`, `cli`, or `api`.
+- **Homoglyph:** using Unicode characters visually resembling Latin letters.
+- **TLD variation:** using a different domain suffix that implies affiliation.
 
-Không phải mọi biến thể đều độc hại. Một dự án có thể hợp pháp dùng tên khác nhau giữa package và repository; hệ sinh thái cũng có quy tắc chuẩn hóa riêng. Cần kết hợp độ tương đồng tên với publisher, nguồn, thời điểm, hành vi và quan hệ ownership.
+Not every variant is malicious. A project may legitimately use different names between its package and repository; ecosystems also have their own normalization rules. Combine name similarity with publisher, source, timing, behavior, and ownership relationships.
 
 ## 5. Package typosquatting
 
-Package typosquatting thường nhắm vào dependency có tên phổ biến hoặc package nội bộ mà tên chưa được đăng ký trên public registry. Attacker tạo package gần giống rồi chờ developer hoặc resolver chọn nhầm.
+Package typosquatting typically targets popular dependency names or internal package names not yet registered on public registries. Attackers create lookalike packages and wait for developers or resolvers to pick the wrong one.
 
-Rà soát:
+Review:
 
-- Tên dependency có khớp chính xác với package được phê duyệt không?
-- Package có nằm trong namespace/scope chính thức không?
-- Publisher và maintainer có liên hệ được với dự án gốc không?
-- Repository/source URL có khớp với upstream?
-- Release history, version và thời điểm phát hành có hợp lý không?
-- Package có lifecycle script, binary hoặc network behavior bất thường không?
-- Package có yêu cầu quyền hoặc dependency ngoài dự kiến không?
-- Có package tương tự xuất hiện đột ngột với lượt tải tăng nhanh không?
+- Does the dependency name match the approved package exactly?
+- Is the package in the official namespace/scope?
+- Are publishers and maintainers linked to the original project?
+- Does the repository/source URL match upstream?
+- Are release history, versions, and publish timestamps reasonable?
+- Does the package have unusual lifecycle scripts, binaries, or network behavior?
+- Does the package request unexpected permissions or dependencies?
+- Did a similar package suddenly appear with rapidly spiking downloads?
 
-Không cài thử package đáng ngờ trên máy developer hoặc runner có credential. Phân tích trong sandbox không có secret và network bị giới hạn.
+Never test-install suspicious packages on developer machines or runners holding credentials. Analyze in a sandbox without secrets and with restricted networking.
 
-## 6. Domain typosquatting và trang tải công cụ
+## 6. Domain typosquatting and tool download pages
 
-Domain giả có thể mạo danh trang chủ, documentation, package registry, source hosting hoặc trang tải binary. Developer có thể copy lệnh cài đặt từ trang đó, đăng nhập bằng tài khoản công ty hoặc tải file được ký bằng certificate hợp lệ của domain giả.
+Fake domains can impersonate homepages, documentation, package registries, source hosts, or binary download pages. Developers may copy install commands from those sites, log in with corporate accounts, or download files signed with a valid certificate belonging to the fake domain.
 
-Kiểm soát:
+Controls:
 
-- Duy trì danh sách domain chính thức cho toolchain và registry.
-- Bookmark hoặc dùng portal nội bộ thay vì tìm kiếm lại mỗi lần.
-- Kiểm tra hostname đầy đủ, không chỉ logo và giao diện.
-- Xác minh checksum/chữ ký binary qua kênh độc lập.
-- Theo dõi domain lookalike và certificate mới của domain gần giống.
-- Bảo vệ domain chính thức bằng MFA, registrar lock và DNS change control.
-- Dùng DNS filtering hoặc secure web gateway theo policy.
-- Cảnh báo khi browser/CI truy cập domain mới trong luồng tải tool.
+- Maintain a list of official domains for toolchains and registries.
+- Bookmark or use internal portals instead of searching repeatedly each time.
+- Inspect the full hostname, not merely logos and UI.
+- Verify binary checksums/signatures via independent channels.
+- Monitor lookalike domains and newly issued certificates for similar domains.
+- Protect official domains with MFA, registrar locks, and DNS change controls.
+- Use DNS filtering or secure web gateways per policy.
+- Alert when browsers/CI access new domains during tool download flows.
 
-HTTPS chỉ xác nhận kết nối đến domain được nêu trong certificate; nó không chứng minh domain đó thuộc nhà cung cấp chính thức mà tổ chức định truy cập.
+HTTPS only verifies a connection to the domain named in the certificate; it does not prove that domain belongs to the official vendor the organization intended to reach.
 
-## 7. Unicode homoglyph và canonicalization
+## 7. Unicode homoglyphs and canonicalization
 
-Một số ký tự Unicode có hình dạng gần giống chữ Latin. Ví dụ, chữ Latin `a` và một số ký tự từ bảng chữ cái khác có thể trông gần như nhau trong font thông thường. Domain quốc tế hóa được biểu diễn qua IDNA/Punycode; package registry có quy tắc chấp nhận và chuẩn hóa tên riêng.
+Some Unicode characters visually resemble Latin characters. For instance, Latin `a` and characters from other scripts can look nearly identical in standard fonts. Internationalized domains are represented via IDNA/Punycode; package registries enforce their own naming acceptance and normalization rules.
 
-Rà soát:
+Review:
 
-- Hiển thị cả tên gốc và dạng canonical/ASCII khi phù hợp.
-- Kiểm tra code point, script mixing và ký tự confusable.
-- Chuẩn hóa Unicode theo quy tắc của registry trước khi so sánh.
-- Không tự áp dụng một thuật toán normalization chung cho mọi package ecosystem.
-- Cảnh báo tên trộn nhiều writing system bất thường.
-- Với domain, kiểm tra hostname ASCII/Punycode và certificate subject/SAN.
-- Giữ nguyên tên package canonical trong manifest và lockfile.
+- Display both original names and canonical/ASCII forms where appropriate.
+- Check code points, script mixing, and confusable characters.
+- Normalize Unicode per registry rules prior to comparison.
+- Never blindly apply a single normalization algorithm across all package ecosystems.
+- Alert on names mixing unusual writing systems.
+- For domains, inspect ASCII/Punycode hostnames and certificate Subject/SANs.
+- Preserve canonical package names in manifests and lockfiles.
 
-Không tự động chặn mọi tên có Unicode hoặc ký tự ngoài ASCII; nhiều hệ sinh thái hỗ trợ hợp pháp. Dùng policy theo registry, namespace và loại tài sản.
+Do not automatically block every name containing Unicode or non-ASCII characters; many ecosystems legitimately support them. Apply policies tailored to registries, namespaces, and asset types.
 
-## 8. Package name normalization theo hệ sinh thái
+## 8. Package name normalization by ecosystem
 
-Mỗi registry có quy tắc tên riêng. Có hệ sinh thái không phân biệt chữ hoa/thường; có nơi chuẩn hóa dấu chấm, gạch dưới hoặc gạch ngang; có nơi hỗ trợ scope hoặc namespace.
+Each registry has its own naming rules. Some ecosystems are case-insensitive; some normalize dots, underscores, or hyphens; some support scopes or namespaces.
 
-Biện pháp:
+Mitigations:
 
-- Tra cứu canonical name theo API/tài liệu của registry cụ thể.
-- So sánh tên sau khi áp dụng đúng quy tắc normalization của ecosystem.
-- Giữ nguyên exact package identifier trong manifest và lockfile.
-- Tránh tạo alias nội bộ khác nhau chỉ vì khác dấu phân cách.
-- Kiểm tra scope và registry source cùng lúc với tên.
-- Không dùng phép so sánh string đơn giản để kết luận hai package là một.
+- Look up canonical names via the specific registry's API/documentation.
+- Compare names after applying the exact normalization rules of that ecosystem.
+- Preserve exact package identifiers in manifests and lockfiles.
+- Avoid creating distinct internal aliases differing only by separators.
+- Inspect scopes and registry sources simultaneously with names.
+- Never rely on simple string comparisons to conclude two packages are identical.
 
-Ví dụ, một số registry Python chuẩn hóa tên package bằng cách coi chuỗi dấu gạch ngang, gạch dưới và dấu chấm như nhau trong canonical project name. Quy tắc này không được áp dụng máy móc cho npm, NuGet, Cargo hoặc registry khác.
+For example, some Python registries normalize package names by treating runs of hyphens, underscores, and dots as equivalent in canonical project names. This rule must not be mechanically applied to npm, NuGet, Cargo, or other registries.
 
-## 9. Typosquatting nhắm vào package nội bộ
+## 9. Typosquatting targeting internal packages
 
-Tên package nội bộ có thể dễ bị nhầm nếu tên ngắn, thiếu namespace hoặc chỉ tồn tại trong private registry. Attacker có thể đăng ký tên tương tự trên public registry hoặc lợi dụng cấu hình resolver không rõ precedence.
+Internal package names can be easily confused if short, lacking namespaces, or existing only in private registries. Attackers can register similar names on public registries or exploit resolver configurations with unclear precedence.
 
-Kiểm soát:
+Controls:
 
-- Dùng scope/namespace thuộc organization cho package nội bộ.
-- Bảo vệ namespace trên public registry nếu có thể đăng ký.
-- Khai báo registry riêng cho scope nội bộ.
-- Không fallback âm thầm từ private registry sang public registry.
-- Dùng package allowlist cho build production.
-- Theo dõi tên gần giống package nội bộ có mặt trên registry công khai.
-- Review dependency mới và package name trong pull request.
-- Duy trì catalog canonical name, owner và registry source.
+- Use organization-owned scopes/namespaces for internal packages.
+- Protect namespaces on public registries if registration is possible.
+- Declare dedicated registries for internal scopes.
+- Prevent silent fallbacks from private registries to public registries.
+- Use package allowlists for production builds.
+- Monitor lookalike names resembling internal packages appearing on public registries.
+- Review new dependencies and package names in pull requests.
+- Maintain a catalog of canonical names, owners, and registry sources.
 
-Không chỉ dựa vào tiền tố tên như internal- nếu resolver vẫn có thể lấy package từ public registry. Ranh giới nguồn phải được thực thi bằng cấu hình registry và policy.
+Do not rely solely on name prefixes like `internal-` if the resolver can still fetch packages from public registries. Source boundaries must be enforced via registry configuration and policies.
 
-## 10. Repository, organization và maintainer impersonation
+## 10. Repository, organization, and maintainer impersonation
 
-Attacker có thể tạo repository hoặc tài khoản maintainer có tên gần giống dự án chính thức, sau đó phát hành release, issue hoặc hướng dẫn cài đặt giả. Một repository có nhiều star hoặc fork không tự chứng minh ownership.
+Attackers can create repositories or maintainer accounts named similarly to official projects, then publish fake releases, issues, or installation guides. A repository with many stars or forks does not by itself prove ownership.
 
-Rà soát:
+Review:
 
-- Repository URL có nằm trong danh mục nguồn chính thức không?
-- Organization owner có khớp với website và package metadata không?
-- Release có chữ ký/provenance hoặc xác nhận từ maintainer đã biết không?
-- Repository có lịch sử commit và release hợp lý không?
-- Maintainer mới có xuất hiện đột ngột không?
-- README có lệnh cài đặt hoặc link tải chuyển sang domain lạ không?
-- Repository có đổi tên, transfer hoặc đổi owner gần đây không?
+- Is the repository URL listed in the catalog of official sources?
+- Does the organization owner match the website and package metadata?
+- Do releases carry signatures/provenance or confirmations from known maintainers?
+- Does the repository have a plausible commit and release history?
+- Did a new maintainer appear abruptly?
+- Does the README contain install commands or download links pointing to unfamiliar domains?
+- Was the repository recently renamed, transferred, or changed ownership?
 
-Xác minh qua nhiều kênh độc lập như website chính thức, package metadata, source hosting organization và release attestation. Không dùng duy nhất README của repository đang bị nghi ngờ để xác nhận chính nó.
+Verify across multiple independent channels such as official websites, package metadata, source hosting organizations, and release attestations. Never rely solely on a suspected repository's own README to validate itself.
 
-## 11. Container image, Helm chart và artifact name
+## 11. Container images, Helm charts, and artifact names
 
-Container image và chart có thể được chọn bằng tên dễ nhầm với image chính thức. Tag có thể thay đổi theo thời gian; namespace registry quan trọng không kém image name.
+Container images and charts can be chosen using names easily confused with official images. Tags can change over time; registry namespaces matter just as much as image names.
 
-Kiểm soát:
+Controls:
 
-- Dùng registry hostname và namespace đầy đủ.
-- Pin image bằng digest thay vì chỉ tag mutable.
-- Duy trì allowlist registry/repository cho workload production.
-- Verify signature và provenance theo trust policy.
-- Kiểm tra publisher, source repository và build identity.
-- Hạn chế pull từ namespace public khi có bản mirror nội bộ được phê duyệt.
-- Kiểm tra chart dependency và image reference trong manifest.
-- Ghi audit cho image pull, chart update và registry change.
+- Use full registry hostnames and namespaces.
+- Pin images by digest rather than relying solely on mutable tags.
+- Maintain registry/repository allowlists for production workloads.
+- Verify signatures and provenance against trust policies.
+- Inspect publishers, source repositories, and build identities.
+- Restrict pulls from public namespaces when approved internal mirrors exist.
+- Check chart dependencies and image references in manifests.
+- Log audits for image pulls, chart updates, and registry changes.
 
-Không giả định image có tên giống upstream là image do upstream phát hành. Namespace, digest, signature và provenance mới là bằng chứng cần kiểm tra.
+Do not assume an image named similarly to upstream was released by upstream. Namespaces, digests, signatures, and provenance are the evidence to verify.
 
-## 12. CI action, plugin và extension typosquatting
+## 12. CI action, plugin, and extension typosquatting
 
-Workflow CI có thể gọi action, plugin hoặc extension theo tên. Một tên gần giống action phổ biến có thể khiến workflow chạy code bên ngoài với token và quyền runner.
+CI workflows can invoke actions, plugins, or extensions by name. A name closely resembling a popular action can cause the workflow to run external code with workflow tokens and runner privileges.
 
-Rà soát:
+Review:
 
-- Action/plugin source có phải organization/repository chính thức không?
-- Có pin theo commit SHA bất biến hoặc version đã xác minh không?
-- Marketplace publisher và source repository có khớp không?
-- Plugin có quyền truy cập token, workspace, network hoặc artifact nào?
-- Có action cùng tên gần giống được tạo gần đây không?
-- Workflow có dùng short name mơ hồ thay vì fully qualified source không?
-- Có policy review thay đổi workflow dependency không?
+- Is the action/plugin source the official organization/repository?
+- Is it pinned by immutable commit SHA or verified version?
+- Do the marketplace publisher and source repository match?
+- What tokens, workspaces, networks, or artifacts can the plugin access?
+- Was a similarly named action created recently?
+- Does the workflow use an ambiguous short name instead of a fully qualified source?
+- Is there a policy to review workflow dependency changes?
 
-Ưu tiên source fully qualified và immutable reference khi nền tảng hỗ trợ. Không cấp token write hoặc secret rộng cho job chỉ vì action có tên quen thuộc.
+Prefer fully qualified sources and immutable references where supported by the platform. Do not grant write tokens or broad secrets to jobs merely because an action has a familiar name.
 
-## 13. IaC module, provider và script tải về
+## 13. IaC modules, providers, and downloaded scripts
 
-Infrastructure-as-code module, provider, chart và script cài đặt có thể tạo hoặc thay đổi cloud resource. Tên gần giống module chính thức có thể khiến người vận hành triển khai sai resource hoặc policy.
+Infrastructure-as-code modules, providers, charts, and install scripts can create or modify cloud resources. Names resembling official modules can cause operators to deploy unintended resources or policies.
 
-Kiểm soát:
+Controls:
 
-- Dùng registry/provider source đầy đủ và version constraint rõ ràng.
-- Pin provider/module version và verify checksum/signature nếu có.
-- Review source, maintainer, resource behavior và permission.
-- Kiểm tra module mới có thay đổi IAM, network, storage hoặc public exposure không.
-- Không chạy install script từ domain chưa xác minh.
-- Dùng private module registry hoặc mirror được kiểm soát.
-- Review lockfile và provider checksum.
-- Tách plan/review khỏi apply có quyền production.
+- Use full registry/provider sources and explicit version constraints.
+- Pin provider/module versions and verify checksums/signatures if available.
+- Review sources, maintainers, resource behaviors, and permissions.
+- Check whether new modules alter IAM, networking, storage, or public exposure.
+- Never execute install scripts from unverified domains.
+- Use private module registries or controlled mirrors.
+- Review lockfiles and provider checksums.
+- Separate plan/review from apply steps holding production privileges.
 
-Không đánh giá module chỉ bằng README và ví dụ. Đọc resource/data source thực tế, output và dependency để hiểu tác động.
+Do not evaluate modules solely from READMEs and examples. Read actual resources/data sources, outputs, and dependencies to understand impact.
 
-## 14. Cách attacker biến tên giả thành thực thi mã
+## 14. How attackers turn fake names into code execution
 
-Một chuỗi tấn công thường có các bước:
+An attack chain typically follows these steps:
 
-1. Chọn một package, domain, action hoặc image có nhiều người sử dụng.
-2. Đăng ký định danh gần giống hoặc chiếm một namespace ít được bảo vệ.
-3. Phát hành nội dung trông hợp lệ và tối ưu metadata để được tìm thấy.
-4. Chờ developer gõ sai, copy nhầm lệnh hoặc resolver chọn nguồn ngoài ý muốn.
-5. Mã cài đặt/build chạy trong context của người dùng hoặc CI.
-6. Thu thập credential, sửa output, cài persistence hoặc thay đổi artifact.
-7. Phát tán kết quả qua package, image hoặc release tiếp theo.
+1. Select a widely used package, domain, action, or image.
+2. Register a lookalike identifier or hijack a weakly protected namespace.
+3. Publish plausible-looking content and optimize metadata for discovery.
+4. Wait for a developer to mistype, copy a wrong command, or a resolver to pick an unintended source.
+5. Install/build code executes in the user's or CI's context.
+6. Harvest credentials, modify outputs, establish persistence, or alter artifacts.
+7. Propagate results through subsequent packages, images, or releases.
 
-Không phải package typosquat nào cũng chứa malware ngay từ phiên bản đầu. Một số có thể đợi đủ lượt tải, thay maintainer hoặc cập nhật sau khi tạo được niềm tin.
+Not every typosquatted package contains malware in its initial version. Some wait for sufficient downloads, change maintainers, or update after establishing trust.
 
-## 15. Dấu hiệu nhận diện package hoặc artifact đáng ngờ
+## 15. Signs of suspicious packages or artifacts
 
-Các tín hiệu cần xem xét:
+Signals to examine:
 
-- Tên có độ tương đồng cao với dependency quan trọng nhưng publisher khác.
-- Package mới được tạo ngay trước khi có lượt tải bất thường.
-- Maintainer/repository URL không liên hệ được với dự án gốc.
-- Release history rất ít, nhảy version bất thường hoặc thay đổi lớn không giải thích.
-- Install script, binary hoặc network destination không liên quan chức năng.
-- Source code bị obfuscate hoặc chứa payload không giải thích được.
-- Dependency tree kéo thêm package không cần thiết.
-- Package metadata sao chép mô tả/logo của dự án khác.
-- Release xuất hiện ngoài lịch hoặc kênh phát hành thông thường.
-- Integrity hash, signature hoặc provenance không có/không khớp.
+- Name has high similarity to a critical dependency yet a different publisher.
+- Package was created shortly before anomalous download spikes.
+- Maintainer/repository URLs cannot be linked back to the original project.
+- Sparse release history, abnormal version jumps, or unexplained major changes.
+- Install scripts, binaries, or network destinations unrelated to functionality.
+- Obfuscated source code or unexplained payloads.
+- Dependency tree pulls in unnecessary packages.
+- Package metadata copies another project's description/logo.
+- Releases appear off-schedule or outside normal release channels.
+- Integrity hashes, signatures, or provenance are missing or mismatched.
 
-Không dùng một tín hiệu riêng lẻ làm kết luận. Package mới có thể hợp pháp; maintainer ít hoạt động không tự động là độc hại. Kết hợp tên, ownership, code, hành vi và provenance.
+Do not draw conclusions from a single isolated signal. A new package can be legitimate; an inactive maintainer is not automatically malicious. Combine name, ownership, code, behavior, and provenance.
 
-## 16. Phân tích mức độ tương đồng tên
+## 16. Name similarity analysis
 
-Tổ chức có thể dùng công cụ phát hiện lookalike để so sánh tên package/domain/repository với danh mục tài sản quan trọng.
+Organizations can use lookalike detection tools to compare package/domain/repository names against catalogs of critical assets.
 
-Phương pháp:
+Methods:
 
-- Exact match sau canonicalization theo ecosystem.
-- Edit distance hoặc Damerau-Levenshtein để phát hiện thêm/bớt/đảo ký tự.
-- Token similarity để phát hiện prefix/suffix hoặc combosquatting.
-- Unicode confusable detection và script-mixing analysis.
-- Domain/TLD similarity và Punycode inspection.
-- Namespace/owner relationship và registry source.
+- Exact match after ecosystem-specific canonicalization.
+- Edit distance or Damerau-Levenshtein to detect insertions/omissions/transpositions.
+- Token similarity to detect prefixes/suffixes or combosquatting.
+- Unicode confusable detection and script-mixing analysis.
+- Domain/TLD similarity and Punycode inspection.
+- Namespace/owner relationships and registry sources.
 
-Đặt ngưỡng cảnh báo theo mức độ quan trọng của package và độ phổ biến của tên. Một tên ngắn có thể có nhiều kết quả tương đồng hợp pháp; cần triage bằng publisher và nguồn thay vì tự động block mọi candidate.
+Tune alert thresholds according to package criticality and name popularity. Short names can produce many legitimate similar matches; triage by publisher and source rather than automatically blocking every candidate.
 
-## 17. Developer workflow và lỗi chọn nhầm
+## 17. Developer workflows and selection mistakes
 
-Typosquatting thường đi qua hành vi thường ngày: tìm kiếm package, copy lệnh cài đặt, đọc blog, mở issue hoặc chọn action trong marketplace.
+Typosquatting frequently enters through everyday behaviors: searching packages, copying install commands, reading blogs, opening issues, or choosing marketplace actions.
 
-Giảm lỗi:
+Reducing errors:
 
-- Duy trì catalog dependency và lệnh cài đặt được phê duyệt.
-- Dùng template project có registry/scope đã cấu hình.
-- Dùng autocomplete từ catalog nội bộ thay cho tìm kiếm web không kiểm soát.
-- Hiển thị publisher, namespace và source rõ trong công cụ developer.
-- Review dependency name cùng source URL trong pull request.
-- Hướng dẫn kiểm tra package trước lần cài đầu tiên.
-- Tự động cảnh báo khi package mới có tên gần giống package quan trọng.
-- Không copy lệnh từ comment, issue hoặc gist chưa xác minh.
+- Maintain a catalog of approved dependencies and install commands.
+- Use project templates with preconfigured registries/scopes.
+- Use autocomplete from internal catalogs instead of uncontrolled web searches.
+- Clearly display publishers, namespaces, and sources in developer tooling.
+- Review dependency names alongside source URLs in pull requests.
+- Guide developers to verify packages prior to first installation.
+- Automatically alert when a new package resembles a critical package.
+- Never copy commands from unverified comments, issues, or gists.
 
-Giảm thao tác thủ công và làm nguồn chính thức dễ chọn hơn sẽ giảm khả năng người dùng phải nhớ chính xác mọi chi tiết tên.
+Reducing manual steps and making official sources easier to choose lowers the chance users must recall every exact naming detail.
 
-## 18. Package allowlist và dependency policy
+## 18. Package allowlists and dependency policies
 
-Allowlist giới hạn package được sử dụng trong build hoặc runtime. Có thể áp dụng theo namespace, registry, publisher, package name, version hoặc digest.
+Allowlists restrict packages permitted in builds or runtimes. They can apply by namespace, registry, publisher, package name, version, or digest.
 
-Thiết kế:
+Design:
 
-- Xác định package được phê duyệt cho production build.
-- Dùng exact package name và registry source.
-- Yêu cầu review cho dependency mới hoặc đổi namespace.
-- Áp dụng allowlist cho package nhạy cảm và toolchain.
-- Kiểm tra dependency graph, bao gồm transitive dependencies.
-- Có exception với owner, lý do và expiry.
-- Tự động kiểm tra manifest/lockfile trong CI.
-- Quản lý allowlist theo ứng dụng và trust boundary.
+- Define approved packages for production builds.
+- Specify exact package names and registry sources.
+- Require reviews for new dependencies or namespace changes.
+- Apply allowlists to sensitive packages and toolchains.
+- Check dependency graphs, including transitive dependencies.
+- Maintain exceptions with owners, justifications, and expiries.
+- Automatically validate manifests/lockfiles in CI.
+- Manage allowlists per application and trust boundary.
 
-Allowlist cần có cơ chế cập nhật và xử lý emergency. Một danh sách cũ không được duy trì có thể chặn bản vá bảo mật hoặc tạo ngoại lệ thủ công không kiểm soát.
+Allowlists require update mechanisms and emergency handling. Stale unmaintained lists can block security patches or force uncontrolled manual exceptions.
 
-## 19. Registry configuration và source precedence
+## 19. Registry configuration and source precedence
 
-Package manager có thể đọc nhiều registry hoặc repository. Nếu thứ tự ưu tiên không rõ, cùng một package name có thể được lấy từ nguồn ngoài dự kiến.
+Package managers may read from multiple registries or repositories. If precedence order is unclear, the same package name can be fetched from an unintended source.
 
-Rà soát:
+Review:
 
-- Registry mặc định và registry theo scope là gì?
-- Private package có thể fallback sang public registry không?
-- Git URL/archive URL có được phép không?
-- Resolver có xác minh TLS và integrity không?
-- Credential registry có scope read-only không?
-- Ai có thể thay cấu hình registry hoặc mirror?
-- Build runner có thể truy cập registry trực tiếp ngoài proxy không?
+- What are the default registry and scoped registries?
+- Can private packages fall back to public registries?
+- Are Git URLs/archive URLs permitted?
+- Does the resolver verify TLS and integrity?
+- Are registry credentials scoped read-only?
+- Who can modify registry or mirror configurations?
+- Can build runners reach registries directly bypassing proxies?
 
-Ví dụ cấu hình scope cho npm có thể chỉ định package nội bộ dùng registry riêng:
+For example, an npm scope configuration can direct internal packages to a private registry:
 
 ```ini
 @example-org:registry=https://packages.example.invalid/npm/
 always-auth=true
 ```
 
-Đây chỉ là ví dụ minh họa. Tên scope, registry URL, authentication và cấu hình package manager cần được thay bằng giá trị tổ chức đã xác minh. Không đưa token thật vào file cấu hình được commit.
+This is an illustrative example only. Scope names, registry URLs, authentication, and package manager configs must be replaced with organization-verified values. Never put real tokens into committed config files.
 
-## 20. Namespace ownership và phòng ngừa đăng ký nhầm
+## 20. Namespace ownership and preventing mistaken registration
 
-Tổ chức nên chủ động bảo vệ tên package, scope, domain, repository organization và artifact namespace quan trọng.
+Organizations should proactively protect critical package names, scopes, domains, repository organizations, and artifact namespaces.
 
-Biện pháp:
+Mitigations:
 
-- Đăng ký/bảo vệ namespace chính thức trên registry cần dùng.
-- Bật MFA và giới hạn quyền owner/publisher.
-- Dùng nhiều maintainer được xác minh nhưng tránh quyền publish quá rộng.
-- Bảo vệ domain bằng registrar lock, MFA và DNS change approval.
-- Theo dõi thay đổi owner, maintainer và organization transfer.
-- Đăng ký các package name nội bộ quan trọng khi policy cho phép.
-- Thiết lập contact và quy trình xử lý abuse với registry/provider.
-- Lưu bằng chứng ownership và danh sách kênh phát hành chính thức.
+- Register/protect official namespaces on required registries.
+- Enable MFA and restrict owner/publisher permissions.
+- Use multiple verified maintainers while avoiding overly broad publish privileges.
+- Protect domains with registrar locks, MFA, and DNS change approvals.
+- Monitor owner, maintainer, and organization transfer changes.
+- Register critical internal package names when policy allows.
+- Establish abuse contacts and escalation procedures with registries/providers.
+- Retain ownership evidence and lists of official release channels.
 
-Không đăng ký hàng loạt tên gần giống chỉ để giữ chỗ nếu điều khoản registry hoặc chính sách pháp lý không cho phép. Tập trung bảo vệ namespace thực sự cần thiết và có owner.
+Do not bulk-register lookalike names solely as placeholders if registry terms or legal policies forbid it. Focus on protecting genuinely needed namespaces with clear owners.
 
-## 21. Publisher identity và release trust
+## 21. Publisher identity and release trust
 
-Publisher identity giúp xác định ai có quyền phát hành package hoặc artifact. Chỉ nhìn tên maintainer không đủ; cần kiểm tra quyền, nguồn xác thực và bằng chứng phát hành.
+Publisher identity identifies who is authorized to release packages or artifacts. Looking at maintainer names alone is insufficient; verify permissions, authentication sources, and release evidence.
 
-Kiểm soát:
+Controls:
 
-- Dùng organization-owned publisher account.
-- Bật MFA và phishing-resistant authentication khi hỗ trợ.
-- Dùng trusted publishing/OIDC thay cho long-lived publish token khi phù hợp.
-- Giới hạn quyền publish theo package/namespace.
-- Review maintainer addition/removal và ownership transfer.
-- Verify package signature hoặc provenance từ publisher identity được tin cậy.
-- Theo dõi release bất thường và cảnh báo khi quyền publish thay đổi.
-- Có quy trình revoke publisher token và quarantine release.
+- Use organization-owned publisher accounts.
+- Enable MFA and phishing-resistant authentication where supported.
+- Use trusted publishing/OIDC instead of long-lived publish tokens when appropriate.
+- Restrict publish permissions per package/namespace.
+- Review maintainer additions/removals and ownership transfers.
+- Verify package signatures or provenance from trusted publisher identities.
+- Monitor anomalous releases and alert when publish permissions change.
+- Maintain procedures to revoke publisher tokens and quarantine releases.
 
-Trusted publishing giảm rủi ro token lâu dài nhưng không tự bảo đảm workflow an toàn. Cần bảo vệ workflow identity, branch protection và build provenance.
+Trusted publishing reduces long-lived token risks but does not by itself secure workflows. Protect workflow identities, branch protections, and build provenance.
 
-## 22. Lockfile, version pinning và integrity verification
+## 22. Lockfiles, version pinning, and integrity verification
 
-Sau khi chọn package đúng, lockfile và integrity metadata giúp giữ nguyên dependency đã được review. Chúng cũng giúp phát hiện khi package name, source hoặc version thay đổi.
+After selecting the right package, lockfiles and integrity metadata help preserve reviewed dependencies. They also detect when package names, sources, or versions change.
 
-Thực hành:
+Practices:
 
-- Commit lockfile và review mọi thay đổi.
-- Pin exact version cho dependency nhạy cảm khi phù hợp.
-- Kiểm tra registry/source được ghi trong lockfile nếu ecosystem hỗ trợ.
-- Xác minh checksum/integrity hash và chữ ký.
-- Không xóa lockfile để “sửa nhanh” lỗi dependency.
-- Không chấp nhận package chỉ vì tên khớp nếu publisher/source không khớp.
-- Rebuild từ cache/registry đã xác minh khi điều tra.
+- Commit lockfiles and review all changes.
+- Pin exact versions for sensitive dependencies where appropriate.
+- Inspect registries/sources recorded in lockfiles if supported by the ecosystem.
+- Verify checksums/integrity hashes and signatures.
+- Never delete lockfiles as a "quick fix" for dependency errors.
+- Never accept a package solely on name match if publisher/source disagrees.
+- Rebuild from verified caches/registries during investigations.
 
-Lockfile không bảo vệ khỏi package độc hại đã được chọn và lock. Nó làm dependency selection có thể review và phát hiện thay đổi, nhưng trust assessment vẫn cần thiết.
+Lockfiles do not protect against malicious packages that were already chosen and locked. They make dependency selection reviewable and changes detectable, yet trust assessment remains essential.
 
-## 23. Domain protection, DNS và certificate monitoring
+## 23. Domain protection, DNS, and certificate monitoring
 
-Domain lookalike có thể được dùng để host binary, documentation, registry proxy hoặc login giả. Bảo vệ domain chính thức và phát hiện domain giả là hai phần bổ trợ.
+Lookalike domains can host counterfeit binaries, documentation, registry proxies, or logins. Protecting official domains and detecting counterfeit domains complement each other.
 
-Biện pháp:
+Mitigations:
 
-- Duy trì danh mục domain chính thức và subdomain.
-- Bật MFA/lock tại registrar và phân quyền DNS.
-- Dùng DNSSEC khi phù hợp với kiến trúc.
-- Bật certificate transparency monitoring cho domain lookalike.
-- Theo dõi typo variant có rủi ro cao theo brand/package name.
-- Dùng DNS/web filtering cho endpoint tải công cụ.
-- Xác minh hostname đầy đủ trong browser và automation.
-- Có quy trình report/takedown với registrar, hosting provider và registry.
+- Maintain inventories of official domains and subdomains.
+- Enable MFA/locks at registrars and segregate DNS permissions.
+- Use DNSSEC where appropriate for architecture.
+- Enable certificate transparency monitoring for lookalike domains.
+- Monitor high-risk typo variants based on brand/package names.
+- Use DNS/web filtering for tool download endpoints.
+- Verify full hostnames in browsers and automation.
+- Maintain reporting/takedown procedures with registrars, hosting providers, and registries.
 
-Certificate hợp lệ trên domain lookalike không làm domain đó trở thành nguồn chính thức. Cần xác minh ownership qua nguồn độc lập.
+A valid certificate on a lookalike domain does not make it an official source. Verify ownership through independent sources.
 
-## 24. Phát hiện trong source repository và CI
+## 24. Detection in source repositories and CI
 
-CI có thể kiểm tra package manifest, lockfile, workflow, image reference và IaC module trước khi build.
+CI can inspect package manifests, lockfiles, workflows, image references, and IaC modules prior to building.
 
-Các kiểm tra phù hợp:
+Appropriate checks:
 
-- So sánh dependency mới với catalog canonical package.
-- Cảnh báo tên gần giống dependency trọng yếu.
-- Kiểm tra publisher, registry và source URL.
-- Phát hiện package mới không có lockfile hoặc integrity metadata.
-- Kiểm tra CI action/plugin có source fully qualified và version pin.
-- Kiểm tra container image có registry/namespace/digest rõ.
-- Chặn dependency từ registry không được phép.
-- Lưu kết quả review cùng commit/build evidence.
+- Compare new dependencies against the canonical package catalog.
+- Alert on names closely resembling critical dependencies.
+- Verify publishers, registries, and source URLs.
+- Detect new packages lacking lockfiles or integrity metadata.
+- Verify CI actions/plugins use fully qualified sources and pinned versions.
+- Verify container images specify clear registries/namespaces/digests.
+- Block dependencies from unapproved registries.
+- Store review outcomes alongside commit/build evidence.
 
-Đặt cảnh báo theo mức độ rủi ro. Với package mới hoặc tên tương tự một dependency trọng yếu, có thể yêu cầu human review trước khi merge.
+Configure alerts by risk level. For new packages or names similar to critical dependencies, require human review prior to merging.
 
-## 25. Runtime và endpoint monitoring
+## 25. Runtime and endpoint monitoring
 
-Typosquatting có thể chỉ bị phát hiện sau khi package được cài hoặc code bắt đầu chạy. Theo dõi hành vi runtime giúp phát hiện package đã lọt qua bước review.
+Typosquatting may only be spotted after a package is installed or code begins executing. Monitoring runtime behavior helps detect packages that slipped past reviews.
 
-Tín hiệu:
+Signals:
 
-- Process mới hoặc child process bất thường sau install/build.
-- Kết nối outbound đến domain/IP chưa từng thấy.
-- Đọc environment variable hoặc file credential không phù hợp chức năng.
-- Truy cập keychain, SSH directory hoặc cloud metadata bất thường.
-- Thay đổi startup script, shell profile hoặc scheduled task.
-- Tạo file binary hoặc executable ngoài output dự kiến.
-- DNS query đến domain lookalike.
-- Package gửi telemetry hoặc dữ liệu ra ngoài không có trong tài liệu.
+- New processes or anomalous child processes after install/build.
+- Outbound connections to previously unseen domains/IPs.
+- Reading environment variables or credential files inconsistent with functionality.
+- Unusual accesses to keychains, SSH directories, or cloud metadata.
+- Modifications to startup scripts, shell profiles, or scheduled tasks.
+- Creation of binaries or executables outside expected outputs.
+- DNS queries to lookalike domains.
+- Packages transmitting undocumented telemetry or external data.
 
-Không phải mọi network call hoặc process con đều độc hại. Baseline theo tool/job và điều tra theo package, thời điểm cài, identity và destination.
+Not every network call or child process is malicious. Baseline by tool/job and investigate by package, install timestamp, identity, and destination.
 
-## 26. Quản lý false positive và triage
+## 26. Managing false positives and triage
 
-Tên gần giống có thể là sản phẩm độc lập hợp pháp, fork chính thức hoặc package compatibility. Hệ thống phát hiện cần hỗ trợ analyst phân biệt.
+Lookalike names can be legitimate independent products, official forks, or compatibility packages. Detection systems must help analysts distinguish them.
 
 Triage:
 
-1. Xác định package/domain/repository bị cảnh báo và tên canonical gần nhất.
-2. Kiểm tra registry, owner, maintainer và source repository.
-3. So sánh lịch sử phát hành và quan hệ với dự án gốc.
-4. Kiểm tra code, script, binary, network behavior và dependency graph trong sandbox.
-5. Xác minh signature, provenance và integrity.
-6. Xác định package có được cài trong repository/build nào không.
-7. Ghi kết luận, confidence, evidence và owner xử lý.
+1. Identify the alerted package/domain/repository and the closest canonical name.
+2. Inspect registry, owner, maintainer, and source repository.
+3. Compare release histories and relationships to the original project.
+4. Inspect code, scripts, binaries, network behavior, and dependency graph in a sandbox.
+5. Verify signatures, provenance, and integrity.
+6. Check whether the package is installed in any repository/build.
+7. Record conclusion, confidence, evidence, and accountable handler.
 
-Không kết luận chỉ dựa trên edit distance hoặc tuổi package. Kết hợp nguồn, hành vi và bằng chứng phát hành để giảm false positive.
+Do not conclude solely from edit distance or package age. Combine source, behavior, and release evidence to reduce false positives.
 
-## 27. Ứng phó khi phát hiện dependency typosquat
+## 27. Responding when a typosquatted dependency is detected
 
-Khi package hoặc artifact bị nghi ngờ đã được chọn nhầm, cần ngăn tiếp tục cài đặt và xác định build/host bị ảnh hưởng.
+When a package or artifact is suspected of mistaken selection, prevent further installations and identify affected builds/hosts.
 
-Quy trình:
+Process:
 
-1. Xác định package name, registry, version, digest, publisher và thời điểm phát hiện.
-2. Ngừng thêm dependency và chặn version/namespace trong registry proxy hoặc CI policy.
-3. Xác định repository, lockfile, build job, developer workstation và artifact đã sử dụng package.
-4. Cô lập runner/máy bị ảnh hưởng nếu có dấu hiệu thực thi mã độc.
-5. Bảo toàn package tarball, lockfile, build log, process/network telemetry và provenance.
-6. Xác định secret/token có thể đã bị đọc; revoke và rotate theo phạm vi.
-7. Xác định artifact/package downstream cần quarantine, rebuild hoặc thu hồi.
-8. Thay dependency bằng nguồn chính thức đã xác minh.
-9. Rebuild trong môi trường sạch và verify digest/signature/provenance.
-10. Báo registry/domain provider và phối hợp abuse/takedown khi phù hợp.
-11. Cập nhật allowlist, namespace protection, alert và developer guidance.
+1. Identify package name, registry, version, digest, publisher, and detection timestamp.
+2. Halt adding the dependency and block the version/namespace in registry proxies or CI policies.
+3. Locate repositories, lockfiles, build jobs, developer workstations, and artifacts that used the package.
+4. Isolate affected runners/machines if malicious code execution is indicated.
+5. Preserve package tarballs, lockfiles, build logs, process/network telemetry, and provenance.
+6. Identify secrets/tokens that could have been read; revoke and rotate per scope.
+7. Identify downstream artifacts/packages needing quarantine, rebuilding, or revocation.
+8. Replace the dependency with the verified official source.
+9. Rebuild in clean environments and verify digests/signatures/provenance.
+10. Notify registry/domain providers and coordinate abuse/takedown where appropriate.
+11. Update allowlists, namespace protections, alerts, and developer guidance.
 
-Không chỉ xóa dòng dependency khỏi manifest. Cần kiểm tra lockfile, cache, installed package, artifact đã phát hành và credential có thể đã bị truy cập.
+Do not merely delete the dependency line from the manifest. Inspect lockfiles, caches, installed packages, released artifacts, and potentially accessed credentials.
 
-## 28. Inventory cho typosquatting exposure
+## 28. Inventory for typosquatting exposure
 
-Inventory nên mô tả tên chính thức, nguồn tin cậy và các dependency/endpoint tiêu thụ nó.
+The inventory should describe canonical names, trusted sources, and the dependencies/endpoints consuming them.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Canonical name, ecosystem, namespace | Xác định tên chuẩn |
-| Source | Registry, domain, repository, publisher | Xác minh nguồn |
-| Ownership | Organization, owner, maintainer, contact | Giao trách nhiệm |
-| Criticality | Usage, business impact, privilege | Ưu tiên giám sát |
-| Consumers | Repository, build job, service, image | Xác định phạm vi |
-| Integrity | Version, digest, signature, provenance | Xác minh artifact |
-| Naming risk | Known variants, homoglyph, lookalike domain | Theo dõi tên giả |
-| Policy | Allowlist, registry mapping, approval | Ngăn chọn nhầm |
-| Monitoring | Registry alert, DNS alert, runtime signal | Phát hiện |
-| Incident | Blocked version, affected builds, remediation | Theo dõi xử lý |
-| Lifecycle | Review date, support status, owner | Duy trì độ mới |
-| Evidence | Scan result, audit reference, test date | Truy vết |
+| Identity | Canonical name, ecosystem, namespace | Identifies standard name |
+| Source | Registry, domain, repository, publisher | Verifies origin |
+| Ownership | Organization, owner, maintainer, contact | Assigns accountability |
+| Criticality | Usage, business impact, privileges | Prioritizes monitoring |
+| Consumers | Repositories, build jobs, services, images | Defines scope |
+| Integrity | Version, digest, signature, provenance | Verifies artifacts |
+| Naming risk | Known variants, homoglyphs, lookalike domains | Tracks counterfeit names |
+| Policy | Allowlists, registry mappings, approvals | Prevents mistaken selection |
+| Monitoring | Registry alerts, DNS alerts, runtime signals | Detection |
+| Incident | Blocked versions, affected builds, remediation | Tracks response |
+| Lifecycle | Review dates, support status, owner | Maintains freshness |
+| Evidence | Scan results, audit references, test dates | Traceability |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 canonical_dependency:
@@ -507,136 +507,136 @@ lifecycle:
   owner_review_date: recorded-in-evidence
 ```
 
-Các giá trị chỉ minh họa. Không lưu token registry, credential publisher hoặc nội dung package nhạy cảm vào inventory.
+Values are illustrative only. Never store registry tokens, publisher credentials, or sensitive package contents in the inventory.
 
-## 29. Kiểm thử typosquatting có phạm vi
+## 29. Scoped typosquatting testing
 
-Kiểm thử cần xác định package/domain/repository quan trọng, registry, consumer và loại hành động được phép. Không đăng ký tên giả trên registry công khai hoặc phát hành package thử có thể bị người khác cài nhầm.
+Testing must define critical packages/domains/repositories, registries, consumers, and permitted actions. Never register fake names on public registries or publish test packages that others could install by mistake.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Ecosystem, registry, namespace và canonical package nằm trong scope.
-- Domain/repository/artifact source được phép kiểm tra.
-- Các consumer, repository và build job liên quan.
-- Quyền read-only và API query được phép.
-- Danh sách test fixture/lookalike nội bộ không phát tán công khai.
-- Phạm vi DNS, domain monitoring và certificate monitoring.
-- Giới hạn request rate và thời gian.
-- Không đăng ký/publish package hoặc domain lookalike ngoài môi trường lab.
-- Điều kiện dừng, owner và cách xóa fixture.
-- Evidence, audit reference và người xác nhận.
+- Ecosystems, registries, namespaces, and canonical packages in scope.
+- Domains/repositories/artifact sources permitted for inspection.
+- Related consumers, repositories, and build jobs.
+- Permitted read-only permissions and API queries.
+- List of internal test fixtures/lookalikes not exposed publicly.
+- Scope of DNS, domain monitoring, and certificate monitoring.
+- Request rate and duration limits.
+- Prohibition on registering/publishing lookalike packages or domains outside lab environments.
+- Stop conditions, owners, and fixture cleanup procedures.
+- Evidence, audit references, and confirming sign-off.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu canonical name, owner, registry và source repository.
-2. Kiểm tra normalization rule đúng ecosystem.
-3. Tạo tập biến thể giả lập trong lab và đánh giá detection/triage.
-4. Xác minh CI cảnh báo dependency mới có tên gần giống package trọng yếu.
-5. Kiểm tra registry scope, source precedence và private/public fallback.
-6. Xác minh lockfile/integrity và publisher/provenance gate.
-7. Kiểm tra container image, CI action và IaC source có namespace/digest rõ.
-8. Xác minh domain allowlist, DNS filtering và certificate alert.
-9. Kiểm tra block/quarantine workflow trong registry sandbox.
-10. Đối chiếu log, false positive handling và inventory.
-11. Sau khắc phục, lặp lại test và cập nhật evidence.
+1. Reconcile canonical names, owners, registries, and source repositories.
+2. Verify ecosystem-accurate normalization rules.
+3. Create simulated variant sets in the lab and evaluate detection/triage.
+4. Verify CI alerts on new dependencies resembling critical packages.
+5. Check registry scopes, source precedence, and private/public fallbacks.
+6. Verify lockfile/integrity and publisher/provenance gates.
+7. Check container images, CI actions, and IaC sources specify clear namespaces/digests.
+8. Verify domain allowlists, DNS filtering, and certificate alerts.
+9. Test block/quarantine workflows in a sandbox registry.
+10. Reconcile logs, false positive handling, and inventories.
+11. After remediation, repeat tests and update evidence.
 
-Không cài package nghi ngờ trên workstation hoặc runner có secret. Không tạo domain/package giả trên Internet công khai để thử khả năng phát hiện; dùng fixture và registry sandbox do tổ chức kiểm soát.
+Never install suspicious packages on workstations or runners holding secrets. Never create fake domains/packages on the public Internet to test detection; use organization-controlled fixtures and sandbox registries.
 
-## 30. Ưu tiên rủi ro và chỉ số quản lý
+## 30. Risk prioritization and management metrics
 
-Ưu tiên dựa trên độ phổ biến và quyền của dependency, mức độ giống tên, nguồn phát hành, hành vi package và phạm vi consumer.
+Prioritize based on dependency popularity and privileges, name similarity, release source, package behavior, and consumer footprint.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Name similarity | Tên có gần giống package/domain quan trọng không? |
-| Source trust | Registry, publisher, domain và repository có được xác minh không? |
-| Privilege | Package chạy ở build/runner có secret hoặc publish permission không? |
-| Exposure | Bao nhiêu repository, service và developer có thể chọn nhầm? |
-| Integrity | Lockfile, digest, signature và provenance có khớp không? |
-| Registry policy | Private namespace có thể fallback sang public không? |
-| Behavior | Install script, binary và network access có phù hợp chức năng không? |
-| Detection | Có alert, triage owner và block mechanism không? |
-| Recovery | Có thể xác định build/artifact và rotate credential bị ảnh hưởng không? |
+| Name similarity | Does the name closely resemble a critical package/domain? |
+| Source trust | Are registry, publisher, domain, and repository verified? |
+| Privilege | Does the package run in builds/runners with secrets or publish rights? |
+| Exposure | How many repositories, services, and developers could misselect it? |
+| Integrity | Do lockfiles, digests, signatures, and provenance match? |
+| Registry policy | Can private namespaces fall back to public registries? |
+| Behavior | Do install scripts, binaries, and network accesses match functionality? |
+| Detection | Are alerts, triage owners, and blocking mechanisms in place? |
+| Recovery | Can affected builds/artifacts be located and credentials rotated? |
 
-Các trường hợp thường cần ưu tiên cao:
+Scenarios typically requiring high priority:
 
-- Package mới có tên gần giống dependency phổ biến hoặc nội bộ.
-- Package giả có install hook chạy trong runner có secret.
-- Resolver có thể lấy package cùng tên từ public registry ngoài dự kiến.
-- CI action/plugin có tên gần giống nhưng publisher không xác minh.
-- Domain lookalike được dùng trong lệnh tải tool hoặc đăng nhập.
-- Container image được tham chiếu bằng tên/tag mơ hồ không có registry/digest.
-- Package publisher/maintainer thay đổi bất thường.
-- Không có lockfile, integrity hoặc provenance cho artifact quan trọng.
+- New package closely resembling a popular or internal dependency.
+- Counterfeit package with install hooks running on secret-bearing runners.
+- Resolver able to fetch same-named packages from public registries unexpectedly.
+- CI actions/plugins with lookalike names and unverified publishers.
+- Lookalike domains used in tool download commands or logins.
+- Container images referenced by ambiguous names/tags lacking registry/digest.
+- Anomalous changes to package publishers/maintainers.
+- Missing lockfiles, integrity, or provenance for critical artifacts.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ dependency quan trọng có canonical owner/source | Đo inventory coverage |
-| Tỷ lệ package nội bộ dùng namespace/registry được kiểm soát | Đo namespace protection |
-| Số lookalike alert được xác minh theo mức rủi ro | Đo detection workload |
-| Tỷ lệ dependency mới qua review publisher/source | Đo onboarding control |
-| Tỷ lệ build dùng lockfile và integrity verification | Đo dependency integrity |
-| Số lần resolver fallback sang public registry ngoài policy | Phát hiện source confusion |
-| Tỷ lệ artifact có signature/provenance | Đo release assurance |
-| Thời gian chặn package/domain đáng ngờ | Đo containment |
-| Tỷ lệ consumer được xác định khi incident | Đo blast-radius visibility |
-| Số false positive và thời gian triage | Đo chất lượng detection |
+| Percentage of critical dependencies with canonical owners/sources | Measures inventory coverage |
+| Percentage of internal packages using controlled namespaces/registries | Measures namespace protection |
+| Verified lookalike alerts by risk level | Measures detection workload |
+| Percentage of new dependencies passing publisher/source review | Measures onboarding control |
+| Percentage of builds using lockfiles and integrity verification | Measures dependency integrity |
+| Count of out-of-policy resolver fallbacks to public registries | Detects source confusion |
+| Percentage of artifacts with signatures/provenance | Measures release assurance |
+| Time to block suspicious packages/domains | Measures containment |
+| Percentage of consumers identified during incidents | Measures blast-radius visibility |
+| False positive rate and triage duration | Measures detection quality |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không dùng số lượng tên tương tự làm chỉ số rủi ro duy nhất; cần xét publisher, hành vi, privilege và consumer.
+Define scope, denominators, data sources, and cadence for each metric. Never use lookalike name counts as the sole risk metric; factor in publisher, behavior, privileges, and consumers.
 
-## 31. Ví dụ thực hành: dependency có tên gần giống package nội bộ
+## 31. Practical example: dependency resembling an internal package
 
-Một nhóm phát triển dùng package nội bộ `@example-org/telemetry` thông qua registry riêng. Một pull request thêm package có tên gần giống nhưng không thuộc scope chính thức. Resolver của một job test có cấu hình fallback sang public registry. Package mới có install hook và gửi request outbound trong lúc cài đặt.
+A development team uses internal package `@example-org/telemetry` via a private registry. A pull request adds a package with a closely resembling name outside the official scope. A test job's resolver is configured to fall back to the public registry. The new package includes an install hook and sends outbound requests during installation.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Package name gần giống canonical name | Developer có thể chọn nhầm | CI cảnh báo lookalike và yêu cầu review |
-| Public fallback cho scope nội bộ | Resolver có thể lấy package ngoài tổ chức | Khóa scope vào registry nội bộ |
-| Publisher không thuộc organization | Nguồn không xác minh | Kiểm tra owner/source và chặn package |
-| Install hook chạy trong test job | Có thể truy cập token và workspace | Chạy install không secret trong sandbox |
-| Lockfile không được review | Thay đổi dependency khó nhận biết | Commit và review lockfile/integrity |
+| Package name resembles canonical name | Developers may misselect | CI alerts on lookalikes and mandates review |
+| Public fallback for internal scope | Resolver can pull external packages | Bind scope strictly to internal registry |
+| Non-organization publisher | Unverified source | Verify owner/source and block package |
+| Install hook executes in test job | Can access tokens and workspace | Run secret-free installs inside sandboxes |
+| Lockfiles unreviewed | Dependency changes go unnoticed | Commit and review lockfiles/integrity |
 
-Nhóm xác nhận canonical package và registry source, loại bỏ dependency không hợp lệ, cập nhật cấu hình scope, tách test runner khỏi release credential và thêm lookalike check cho dependency mới. Build được chạy lại từ cache sạch trong runner cô lập; audit xác nhận package giả không được publish hoặc đưa vào artifact.
+The team confirms the canonical package and registry source, removes the invalid dependency, updates scope configs, isolates test runners from release credentials, and adds lookalike checks for new dependencies. Builds re-run from clean caches in isolated runners; audits confirm the fake package was never published or included in artifacts.
 
-Ví dụ cho thấy lỗi gõ có thể trở thành thực thi code trong build. Kiểm soát tên cần đi cùng registry source, publisher identity, install isolation và dependency review.
+This example shows how typos can turn into build-time code execution. Name controls must pair with registry sources, publisher identities, install isolation, and dependency reviews.
 
-## 32. Sai lầm thường gặp
+## 32. Common mistakes
 
-- **Chỉ kiểm tra chính tả bằng mắt:** homoglyph và normalization khác nhau có thể khó nhận ra.
-- **Tin package có nhiều lượt tải:** lượt tải không chứng minh publisher hợp pháp.
-- **Chỉ xem README:** nội dung có thể sao chép từ dự án chính thức.
-- **Dùng public registry fallback cho package nội bộ:** tạo đường chọn nhầm nguồn.
-- **Không review dependency mới:** typo có thể lọt vào lockfile và CI.
-- **Cho install script chạy với secret:** package giả có thể đánh cắp credential.
-- **Dùng tên image không đầy đủ:** bỏ qua registry và namespace.
-- **Không pin action/plugin:** workflow có thể đổi nguồn thực thi.
-- **Coi HTTPS là xác minh thương hiệu:** domain giả vẫn có thể có certificate hợp lệ.
-- **Dựa vào edit distance làm kết luận:** tên gần nhau có thể hợp pháp.
-- **Không bảo vệ namespace chính thức:** attacker có thể đăng ký tên liên quan.
-- **Chỉ xóa manifest entry:** cache, lockfile và artifact cũ vẫn có thể chứa package.
-- **Không truy vết consumer:** khó xác định phạm vi build/deploy đã bị ảnh hưởng.
+- **Checking spelling only visually:** homoglyphs and differing normalization rules can be hard to spot.
+- **Trusting packages with high download counts:** downloads do not prove legitimate publishers.
+- **Reading only READMEs:** contents can be copied from official projects.
+- **Allowing public registry fallbacks for internal packages:** creates paths to pick wrong sources.
+- **Failing to review new dependencies:** typos slip into lockfiles and CI.
+- **Letting install scripts run with secrets:** counterfeit packages can steal credentials.
+- **Using incomplete image names:** omitting registries and namespaces.
+- **Not pinning actions/plugins:** workflows can switch execution sources.
+- **Treating HTTPS as brand verification:** fake domains can hold valid certificates.
+- **Drawing conclusions from edit distance alone:** similar names can be legitimate.
+- **Not protecting official namespaces:** attackers can register affiliated names.
+- **Deleting only manifest entries:** caches, lockfiles, and old artifacts may still retain the package.
+- **Not tracing consumers:** complicates scoping affected builds/deployments.
 
-## 33. Checklist quản lý typosquatting
+## 33. Typosquatting management checklist
 
-- [ ] Đã kiểm kê canonical package, domain, repository, image, action và namespace quan trọng.
-- [ ] Mỗi dependency quan trọng có owner, registry/source và publisher được xác minh.
-- [ ] Package nội bộ dùng scope/namespace và registry riêng.
-- [ ] Source precedence rõ; private package không fallback sang public ngoài policy.
-- [ ] Dependency mới và thay đổi lockfile được review.
-- [ ] Canonicalization/normalization đúng theo từng ecosystem.
-- [ ] Lookalike, homoglyph, combosquatting và domain variant được giám sát phù hợp.
-- [ ] CI action/plugin dùng source đầy đủ và version/digest pin.
-- [ ] Container image dùng registry/namespace rõ và digest được pin.
-- [ ] Publisher account có MFA, quyền publish giới hạn và audit.
-- [ ] Package signature, integrity và provenance được xác minh khi hỗ trợ.
-- [ ] Install script và package build chạy trong runner không có secret không cần thiết.
-- [ ] Domain chính thức được bảo vệ bằng registrar/DNS control và certificate monitoring.
-- [ ] Runtime egress và process behavior được theo dõi theo baseline.
-- [ ] Có quy trình triage false positive và block/quarantine package.
-- [ ] Incident response bao gồm cache, lockfile, artifact, consumer và credential rotation.
-- [ ] Kiểm thử dùng fixture/lab, không publish tên giả ra registry công khai.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Canonical packages, domains, repositories, images, actions, and critical namespaces inventoried.
+- [ ] Every critical dependency has a verified owner, registry/source, and publisher.
+- [ ] Internal packages use dedicated scopes/namespaces and private registries.
+- [ ] Source precedence is clear; private packages do not fall back to public out of policy.
+- [ ] New dependencies and lockfile modifications reviewed.
+- [ ] Canonicalization/normalization applied accurately per ecosystem.
+- [ ] Lookalikes, homoglyphs, combosquatting, and domain variants monitored appropriately.
+- [ ] CI actions/plugins use fully qualified sources and pinned versions/digests.
+- [ ] Container images specify clear registries/namespaces and pinned digests.
+- [ ] Publisher accounts enforce MFA, restricted publish rights, and auditing.
+- [ ] Package signatures, integrity, and provenance verified where supported.
+- [ ] Install scripts and package builds run on runners without unnecessary secrets.
+- [ ] Official domains protected with registrar/DNS controls and certificate monitoring.
+- [ ] Runtime egress and process behaviors monitored against baselines.
+- [ ] False positive triage and package block/quarantine workflows established.
+- [ ] Incident response covers caches, lockfiles, artifacts, consumers, and credential rotation.
+- [ ] Testing uses fixtures/labs without publishing fake names to public registries.
+- [ ] Inventory maintains evidence, review dates, exceptions, and lifecycle statuses.
 
-Typosquatting khai thác sự nhầm lẫn về tên ở điểm lựa chọn package, domain hoặc artifact. Khi tổ chức xác định nguồn canonical, bảo vệ namespace, cấu hình registry rõ ràng, xác minh publisher và provenance, cô lập build/install và theo dõi lookalike, khả năng chọn nhầm dependency độc hại và lan truyền mã không tin cậy qua supply chain sẽ giảm đáng kể.
+Typosquatting exploits naming confusion at the moment of selecting packages, domains, or artifacts. When organizations define canonical sources, protect namespaces, configure registries explicitly, verify publishers and provenance, isolate builds/installs, and monitor lookalikes, the likelihood of selecting malicious dependencies and propagating untrusted code through the supply chain drops significantly.

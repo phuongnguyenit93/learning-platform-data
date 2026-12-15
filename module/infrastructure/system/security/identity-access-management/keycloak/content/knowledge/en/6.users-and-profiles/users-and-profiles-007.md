@@ -1,80 +1,80 @@
-# Required actions cho xác minh email hoặc cập nhật hồ sơ
+# Required Actions for Email Verification or Profile Updates
 
-Một người dùng có thể nhập đúng mật khẩu nhưng vẫn cần hoàn tất bước bổ sung trước khi tiếp tục vào ứng dụng. Keycloak biểu diễn nhiều bước như vậy bằng required actions: hành động bắt buộc trong vòng đời tài khoản hoặc quá trình đăng nhập. Xác minh email và cập nhật hồ sơ là hai trường hợp thường gặp.
+A user may enter the correct password and still need to complete an additional step before continuing into an application. Keycloak models many such steps using required actions: mandatory actions during the account lifecycle or login process. Email verification and profile updates are two common cases.
 
-Required action giúp gắn một yêu cầu vào đúng ngữ cảnh danh tính. Nó không thay thế việc kiểm tra quyền ở API, không tự thu hồi mọi token đã cấp và cũng không phải cách bỏ qua một schema hồ sơ đang cấu hình sai. Bài học giải thích cách kích hoạt, thực thi và kiểm chứng các hành động này trong một realm ứng dụng.
+Required actions attach a requirement to the proper identity context. They do not replace authorization checks in APIs, do not automatically revoke all previously issued tokens, and are not a way to bypass a misconfigured profile schema. This lesson explains how to trigger, execute, and verify these actions in an application realm.
 
-## 1. Required action nằm ở đâu trong luồng?
+## 1. Where Do Required Actions Sit in the Flow?
 
-Trong một luồng đăng nhập tương tác thông thường, người dùng xác thực trước, sau đó hoàn thành những hành động bắt buộc còn thiếu. Khi các điều kiện được đáp ứng, Keycloak mới tiếp tục phản hồi giao thức theo transaction đó.
+In a typical interactive login flow, the user authenticates first and then completes any pending required actions. Only once those conditions are met does Keycloak proceed with the protocol response for that transaction.
 
 ```mermaid
 flowchart TB
-    Start[Ứng dụng khởi tạo đăng nhập]
-    Auth[Người dùng hoàn tất các bước xác thực]
-    Check{Còn hành động bắt buộc?}
-    Profile[Cập nhật hoặc xác nhận hồ sơ]
-    Email[Xác minh email]
-    Continue[Tiếp tục luồng và trở về client theo giao thức]
+    Start[Application initiates login]
+    Auth[User completes authentication steps]
+    Check{Any required actions pending?}
+    Profile[Update or confirm profile]
+    Email[Verify email]
+    Continue[Continue flow and return to client per protocol]
     Start --> Auth
     Auth --> Check
-    Check -->|Có: dữ liệu hồ sơ| Profile
-    Check -->|Có: email| Email
+    Check -->|Yes: profile data| Profile
+    Check -->|Yes: email| Email
     Profile --> Check
     Email --> Check
-    Check -->|Không| Continue
+    Check -->|No| Continue
 ```
 
-Sơ đồ thể hiện ý nghĩa, không cam kết mọi realm luôn thực thi các hành động theo đúng một thứ tự cố định. Thứ tự và điều kiện phụ thuộc cấu hình provider, flow và phiên bản.
+The diagram illustrates the concept and does not guarantee every realm always executes actions in one fixed order. Order and conditions depend on provider, flow, and version configuration.
 
-Required action khác với bước xác thực mật khẩu hoặc MFA trong authentication flow. Một bên chứng minh chủ thể bằng phương thức xác thực; bên kia buộc chủ thể hoàn thành một yêu cầu tài khoản trong ngữ cảnh được hỗ trợ. Hai cơ chế có thể phối hợp nhưng không có cùng vai trò.
+Required actions differ from password or MFA verification steps in an authentication flow. One proves the principal via an authentication method; the other compels the principal to complete an account requirement within a supported context. The two mechanisms work together, but do not serve the same role.
 
-## 2. Những hành động liên quan đến bài học
+## 2. Actions Covered in This Lesson
 
-| Hành động | Mục tiêu | Điều cần chuẩn bị |
+| Action | Goal | Prerequisites |
 | --- | --- | --- |
-| `VERIFY_EMAIL` | Xác minh khả năng kiểm soát địa chỉ email | Email đúng, SMTP, URL công khai và hành động có hiệu lực |
-| `UPDATE_PROFILE` | Yêu cầu người dùng cập nhật hồ sơ theo khả năng được cung cấp | Trường dữ liệu, quyền sửa và validation phù hợp |
-| Verify Profile hoặc cơ chế tương đương ở phiên bản hỗ trợ | Kiểm tra hồ sơ còn phù hợp với yêu cầu hiện tại | Schema User Profile và điều kiện đánh giá rõ ràng |
+| `VERIFY_EMAIL` | Verify control over an email address | Accurate email, SMTP, public URL, and active action |
+| `UPDATE_PROFILE` | Require user to update profile within provided capabilities | Data fields, edit permissions, and proper validation |
+| Verify Profile or equivalent mechanism in supported versions | Check whether profile still complies with current requirements | User Profile schema and clear evaluation conditions |
 
-Tên hiển thị và tập hành động có thể khác theo phiên bản. Các định danh đưa vào API phải là định danh mà triển khai thực tế hỗ trợ và đã bật khi cần.
+Display names and available action sets can vary by version. Identifiers passed to APIs must be identifiers supported and enabled in the actual deployment as needed.
 
-`UPDATE_PROFILE` và cơ chế kiểm tra hồ sơ động không nên được coi là một hành động giống nhau trong mọi phiên bản. Một hành động có thể được gán tường minh, trong khi một cơ chế khác đánh giá dữ liệu và schema để quyết định có cần yêu cầu cập nhật hay không.
+`UPDATE_PROFILE` and dynamic profile verification mechanisms should not be treated as identical actions across all versions. One action may be assigned explicitly, while another mechanism evaluates data and schema to decide whether an update prompt is needed.
 
-## 3. Những cách làm phát sinh required action
+## 3. How Required Actions Are Triggered
 
-### 3.1. Gán trực tiếp cho một user
+### 3.1. Assigned Directly to a User
 
-Quản trị viên có thể thêm required action vào tài khoản cụ thể theo giao diện hoặc Admin REST API được hỗ trợ.
+Administrators can add a required action to a specific account through the UI or supported Admin REST API.
 
-Ví dụ, sau một đợt rà soát dữ liệu, tài khoản `learner01` cần xác minh email. Gán `VERIFY_EMAIL` cho user đó cho phép xử lý theo phạm vi cá nhân thay vì thay chính sách của toàn realm.
+For example, after a data audit, account `learner01` needs email verification. Assigning `VERIFY_EMAIL` to that user handles it individually rather than changing realm-wide policy.
 
-### 3.2. Đặt làm hành động mặc định
+### 3.2. Configured as a Default Action
 
-Trong phần cấu hình required actions của realm, một provider có thể có trạng thái enabled và default action theo phiên bản.
+In the realm's required actions configuration, a provider may have enabled and default action states depending on version.
 
-Cần phân biệt:
+Distinguish:
 
-- **Enabled:** hành động được bật để có thể sử dụng theo cơ chế tương ứng.
-- **Default action:** được áp dụng theo cơ chế mặc định, thường liên quan tài khoản mới và luồng cấp phát được hỗ trợ.
+- **Enabled:** the action is turned on so it can be used via corresponding mechanisms.
+- **Default action:** applied via default mechanisms, typically associated with new accounts and supported provisioning flows.
 
-Bật default action không phải thao tác gán hàng loạt cho mọi user hiện có. Cần kiểm tra riêng các đường tạo user: tự đăng ký, quản trị tạo mới, import hoặc liên kết nguồn ngoài.
+Enabling a default action is not a bulk-assignment operation for all existing users. Separately verify each user creation path: self-registration, admin creation, import, or external federation.
 
-### 3.3. Phát sinh từ chính sách realm hoặc hồ sơ
+### 3.3. Triggered by Realm or Profile Policies
 
-Yêu cầu xác minh email của realm hoặc một schema User Profile có thuộc tính bắt buộc có thể làm phát sinh bước xử lý khi điều kiện tương ứng chưa được đáp ứng.
+A realm's email verification requirement or a User Profile schema containing required attributes can trigger handling steps when the corresponding conditions are unmet.
 
-Do đó, một user không có mục hiển thị trong danh sách required actions tĩnh chưa chắc không còn yêu cầu động. Cần chạy luồng thực tế và đối chiếu trạng thái dữ liệu cùng cấu hình.
+Consequently, a user showing no items in their static required actions list is not guaranteed to have no dynamic requirements. Run the actual flow and compare data state against configuration.
 
-### 3.4. Gửi email yêu cầu thực hiện hành động
+### 3.4. Sending an Action Email
 
-Quản trị viên có thể gửi một email hành động bằng API hoặc chức năng giao diện tương ứng. Đây là cách dẫn người dùng vào một luồng có thời hạn để thực hiện các việc được yêu cầu.
+Administrators can send an action email via the API or corresponding UI feature. This directs the user into a time-limited flow to complete the requested tasks.
 
-Gửi email thành công không đồng nghĩa người dùng đã hoàn thành hành động. Cần xác nhận trạng thái sau khi người dùng thực hiện.
+Successfully sending the email does not mean the user has completed the action. Confirm account state after the user acts.
 
-## 4. Chuẩn bị realm lab
+## 4. Preparing the Lab Realm
 
-Ví dụ dùng:
+Examples use:
 
 ```text
 Realm: workforce-lab
@@ -84,44 +84,44 @@ Issuer: https://id.auth-lab.test:8443/realms/workforce-lab
 Redirect URI: https://app.auth-lab.test:3443/callback
 ```
 
-Chuẩn bị:
+Prepare:
 
-- Client có luồng đăng nhập tương tác đang hoạt động.
-- User có credential phù hợp.
-- Hồ sơ trình duyệt người dùng tách khỏi hồ sơ quản trị.
-- Một hộp thư lab nhận được thư.
-- SMTP và hostname HTTPS đã được kiểm tra.
-- Schema User Profile đủ rõ để người dùng có thể hoàn thành các trường cần sửa.
+- A client with a working interactive login flow.
+- A user with an appropriate credential.
+- A user browser profile separate from the admin browser profile.
+- A lab mailbox capable of receiving emails.
+- Verified SMTP and HTTPS hostname settings.
+- A User Profile schema clear enough for users to fill in editable fields.
 
-Không dùng một địa chỉ email giả không nhận được thư để đánh giá luồng xác minh. Không thay đổi user thật hoặc flow quản trị nền tảng chỉ để thử hành động của bài.
+Do not use a fake non-receiving email address to evaluate verification flows. Do not alter real users or platform management flows just to test this lesson's actions.
 
-## 5. Gán hành động trong Admin Console
+## 5. Assigning Actions in the Admin Console
 
-### 5.1. Kiểm tra provider
+### 5.1. Check the Provider
 
-Trong phần xác thực hoặc required actions của realm:
+In the realm's Authentication or Required Actions section:
 
-1. Xác nhận đang ở `workforce-lab`.
-2. Xem hành động cần dùng có được phiên bản cung cấp không.
-3. Kiểm tra trạng thái enabled và cấu hình liên quan.
-4. Không đặt làm mặc định toàn realm nếu mục tiêu chỉ là một user lab.
+1. Confirm you are in `workforce-lab`.
+2. Check whether the needed action is provided by the version.
+3. Verify enabled status and related configuration.
+4. Do not make it a realm-wide default if the goal is only one lab user.
 
-### 5.2. Gán cho user cụ thể
+### 5.2. Assign to a Specific User
 
-Mở `learner01` và tìm trường tương tự `Required user actions`:
+Open `learner01` and locate the field similar to `Required user actions`:
 
-1. Ghi nhận các hành động đang có.
-2. Thêm hành động cần kiểm tra.
-3. Giữ lại những hành động khác vẫn cần thiết.
-4. Lưu rồi đọc lại trạng thái.
+1. Note existing actions.
+2. Add the action to test.
+3. Preserve other actions that are still needed.
+4. Save and read back the state.
 
-Nếu chỉ muốn thử xác minh email, thêm `VERIFY_EMAIL`. Nếu muốn thử cập nhật hồ sơ, chọn hành động tương ứng theo phiên bản và schema.
+To test email verification only, add `VERIFY_EMAIL`. To test profile updates, select the corresponding action per version and schema.
 
-Không xóa toàn bộ danh sách required actions để làm cho đăng nhập hết bị chặn. Có thể có yêu cầu đổi mật khẩu hoặc hoàn tất bảo vệ tài khoản được gán từ một quy trình khác.
+Do not clear the entire required actions list just to unblock login. There may be password change or account security requirements assigned by another workflow.
 
-## 6. Gán bằng Admin REST API có đối soát
+## 6. Assigning via Admin REST API with Reconciliation
 
-Đọc user trước:
+Read the user first:
 
 ```http
 GET /admin/realms/workforce-lab/users/<user-id> HTTP/1.1
@@ -129,7 +129,7 @@ Host: identity.example.com
 Authorization: Bearer <admin-access-token>
 ```
 
-Một phần biểu diễn liên quan có thể là:
+A relevant slice of the representation may look like:
 
 ```json
 {
@@ -137,98 +137,98 @@ Một phần biểu diễn liên quan có thể là:
 }
 ```
 
-Đây là minh họa trạng thái mong muốn của danh sách, không phải chỉ dẫn gửi đè lên mọi user. Khi cập nhật qua endpoint user, phải giữ các hành động còn cần thiết và tuân theo hợp đồng của phiên bản đang dùng.
+This illustrates the desired list state, not an instruction to overwrite every user blindly. When updating via the user endpoint, preserve still-needed actions and follow the contract of the version in use.
 
-Logic của automation nên gồm:
+Automation logic should include:
 
 ```text
-Đọc đúng User ID trong đúng realm
-    -> Đọc các hành động hiện tại
-    -> Hợp nhất hành động mới, không thêm trùng
-    -> Cập nhật theo API được hỗ trợ
-    -> Đọc lại và xác nhận
+Read exact User ID in exact realm
+    -> Read current actions
+    -> Merge new action without duplicates
+    -> Update via supported API
+    -> Read back and verify
 ```
 
-Cần xử lý thay đổi đồng thời. Nếu một quy trình khác vừa thêm yêu cầu bảo vệ tài khoản, không dùng bản danh sách cũ để vô tình xóa yêu cầu đó.
+Handle concurrent modifications. If another process recently added an account protection requirement, do not let a stale list overwrite and accidentally remove it.
 
-## 7. Thực hành xác minh email
+## 7. Email Verification Lab
 
-### 7.1. Chuẩn bị trạng thái
+### 7.1. Prepare the State
 
-User cần có email đúng và trạng thái xác minh phù hợp với kịch bản. Để kiểm tra đường chưa xác minh, dùng user lab chưa được đánh dấu email verified.
+The user needs an accurate email and verification status matching the scenario. To test the unverified path, use a lab user whose email is not yet marked verified.
 
-Không đánh dấu verified bằng tay rồi kết luận required action đã hoạt động. Đó là thay đổi quản trị trạng thái, không phải bằng chứng người dùng đã nhận và sử dụng liên kết.
+Do not manually mark verified and conclude the required action worked. That is an administrative state change, not evidence the user received and used the link.
 
-### 7.2. Khởi tạo một lần đăng nhập mới
+### 7.2. Initiate a New Login
 
-Dùng hồ sơ người dùng mở ứng dụng và bắt đầu đăng nhập. Sau khi xác thực, quan sát yêu cầu xác minh email theo flow.
+Use the user browser profile to open the application and begin logging in. After authenticating, observe the email verification prompt in the flow.
 
-Kiểm tra:
+Check:
 
-- Trang hướng dẫn nhắc đúng địa chỉ theo chính sách hiển thị.
-- Có khả năng gửi thư theo cấu hình.
-- Thư tới hộp thư lab.
-- Link sử dụng đúng hostname HTTPS và realm.
-- Link còn hiệu lực khi mở.
+- Does the instruction page reference the expected address per display policy?
+- Is email delivery configured to send?
+- Does the message arrive in the lab mailbox?
+- Does the link use the right HTTPS hostname and realm?
+- Is the link valid when opened?
 
-### 7.3. Hoàn tất và đọc lại trạng thái
+### 7.3. Complete and Read Back State
 
-Sau khi người dùng sử dụng link hợp lệ:
+After the user follows the valid link:
 
-- Xác nhận trạng thái email đã xác minh của đúng user.
-- Xác nhận yêu cầu tương ứng đã được xử lý theo cơ chế của phiên bản.
-- Kiểm tra người dùng tiếp tục luồng hoặc nhận thông báo hoàn tất phù hợp.
-- Thử một lần đăng nhập mới để bảo đảm không bị lặp bước ngoài dự kiến.
+- Confirm email verified status on the exact user.
+- Confirm the corresponding requirement cleared per the version's mechanism.
+- Check that the user proceeds through the flow or sees an appropriate completion message.
+- Try a fresh login to ensure the step does not repeat unexpectedly.
 
-Email đã xác minh chỉ chứng minh quyền kiểm soát địa chỉ trong ngữ cảnh đó. Nó không tự chứng minh danh tính pháp lý, tư cách nhân viên hay việc đã hoàn tất MFA.
+A verified email proves control over that address in that context. It does not by itself prove legal identity, employee status, or completion of MFA.
 
-### 7.4. Khi email thay đổi
+### 7.4. When Email Changes
 
-Nếu email được sửa trước khi hành động hoàn tất, cần kiểm tra link cũ và trạng thái mới được xử lý đúng chính sách. Link liên quan địa chỉ cũ không được trở thành lý do coi một địa chỉ mới chưa được chứng minh là đáng tin.
+If the email is edited before the action completes, verify how old links and the new state are handled per policy. A link tied to an old address must not cause an unproven new address to be treated as trusted.
 
-Với user liên kết identity provider hoặc LDAP, xác định nguồn nào sở hữu email và trạng thái xác minh. Nếu tin trạng thái do nguồn ngoài cung cấp, phải có cơ sở tin cậy và cấu hình ánh xạ tương ứng.
+For users federated via an identity provider or LDAP, determine which source owns email and verification status. If trusting status supplied by an external source, ensure a valid trust basis and matching mapping configuration exist.
 
-## 8. Thực hành cập nhật hồ sơ
+## 8. Profile Update Lab
 
-### 8.1. Chọn một yêu cầu mà user có thể hoàn thành
+### 8.1. Choose a Requirement the User Can Complete
 
-Ví dụ, yêu cầu người dùng bổ sung một trường liên lạc hoặc tên còn thiếu. Trước khi gán hành động, kiểm tra:
+For example, require the user to supply a missing contact field or name. Before assigning the action, check:
 
-- Trường có trong schema User Profile.
-- Ngữ cảnh user được xem và sửa theo chính sách.
-- Dữ liệu không bị provider bên ngoài đặt chỉ đọc theo cách mâu thuẫn.
-- Validation có thể được người dùng đáp ứng.
-- Thông báo lỗi đủ rõ để sửa đầu vào.
+- The field exists in the User Profile schema.
+- The `user` context is allowed to view and edit it per policy.
+- Data is not marked read-only by an external provider in a conflicting way.
+- Validation can be satisfied by the user.
+- Error messages are clear enough for the user to correct input.
 
-Nếu một thuộc tính chỉ admin được sửa nhưng lại bắt buộc user tự cung cấp trong bước này, luồng có thể bị mắc kẹt. Cần cấp phát dữ liệu qua đúng nguồn hoặc đổi quy trình.
+If an attribute is admin-only editable yet required from the user in this step, the flow can get stuck. Provision the data via the right source or revise the workflow.
 
-### 8.2. Quan sát form và validation
+### 8.2. Observe Form and Validation
 
-Đăng nhập bằng một transaction mới. Khi form cập nhật xuất hiện:
+Log in via a fresh transaction. When the update form appears:
 
-1. Kiểm tra chỉ có những trường thuộc phạm vi user được phép thao tác.
-2. Thử một giá trị sai có kiểm soát để xem validation phía server.
-3. Nhập giá trị hợp lệ.
-4. Hoàn tất hành động.
-5. Đọc lại hồ sơ để xác nhận dữ liệu thực sự đã được lưu.
+1. Check that only fields within user scope are editable.
+2. Test a controlled invalid input to observe server-side validation.
+3. Enter a valid value.
+4. Complete the action.
+5. Read back the profile to confirm the data actually persisted.
 
-Một form không còn hiển thị chưa đủ chứng minh dữ liệu đúng. Giá trị có thể được chuẩn hóa, bị provider ghi đè hoặc chưa nằm ở nguồn mà ứng dụng sử dụng.
+A form disappearing is not enough to prove the data is right. Values may be normalized, overwritten by a provider, or stored elsewhere than where the application reads.
 
-### 8.3. Verify Profile và schema thay đổi
+### 8.3. Verify Profile and Schema Changes
 
-Ở phiên bản có cơ chế kiểm tra hồ sơ theo schema, việc thêm thuộc tính bắt buộc có thể làm những user cũ cần bổ sung dữ liệu khi đi qua luồng tương ứng.
+In versions supporting schema-driven profile verification, adding a required attribute may cause legacy users to be prompted to supply data when passing through the corresponding flow.
 
-Điều này hữu ích khi triển khai một yêu cầu hồ sơ mới, nhưng cần kế hoạch chuyển đổi. Không chỉ kiểm tra bằng user mới đã đủ mọi trường rồi kết luận các tài khoản cũ không bị ảnh hưởng.
+This helps roll out new profile requirements, though it requires a migration plan. Do not test only with a new user who already has all fields filled and assume existing accounts are unaffected.
 
-## 9. Gửi email thực hiện nhiều hành động
+## 9. Sending an Email for Multiple Actions
 
-Admin REST API có endpoint dạng:
+The Admin REST API provides an endpoint of the form:
 
 ```text
 PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email
 ```
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 PUT /admin/realms/workforce-lab/users/<user-id>/execute-actions-email?client_id=lab-web&redirect_uri=https%3A%2F%2Fapp.auth-lab.test%3A3443%2Fcallback&lifespan=900 HTTP/1.1
@@ -239,120 +239,120 @@ Content-Type: application/json
 ["VERIFY_EMAIL", "UPDATE_PROFILE"]
 ```
 
-Các giá trị phải phù hợp với phiên bản, provider đã bật, user và chính sách của môi trường. `lifespan` trong ví dụ diễn đạt thời hạn theo đơn vị endpoint yêu cầu; với endpoint này là số giây, nên `900` tương ứng 15 phút.
+Values must fit the version, enabled providers, user, and environment policies. `lifespan` in the example specifies duration in the unit required by the endpoint; for this endpoint it is seconds, so `900` corresponds to 15 minutes.
 
-Cần kiểm tra:
+Verify:
 
-- `client_id` là client dự kiến.
-- Redirect URI thuộc danh sách client cho phép.
-- URL query được encode đúng.
-- Hộp thư user nhận được thư.
-- Các hành động yêu cầu có thể hoàn tất trong môi trường.
+- `client_id` is the intended client.
+- Redirect URI belongs to the client's allowed list.
+- URL query parameters are properly encoded.
+- The user's mailbox receives the email.
+- All requested actions can be completed in the environment.
 
-Không chuyển tiếp một redirect URI bất kỳ do người gọi không tin cậy cung cấp vào công cụ quản trị. Quy trình gửi email cũng cần kiểm soát đích trở về.
+Do not forward an arbitrary redirect URI provided by an untrusted caller into an administrative tool. Action email workflows must also constrain return destinations.
 
-### 9.1. Danh sách hành động không phải một flow tùy ý
+### 9.1. The Action List Is Not an Arbitrary Flow
 
-Không dùng vị trí trong mảng request làm bảo đảm rằng mọi phiên bản sẽ thực thi đúng một thứ tự do mình suy ra. Thứ tự thực tế còn phụ thuộc cơ chế required action và các điều kiện liên quan.
+Do not rely on array position in the request as a guarantee that every version will execute steps in an inferred order. Actual execution order depends on the required action engine and related conditions.
 
-Nếu cập nhật hồ sơ có thể thay email, cần kiểm tra quan hệ giữa cập nhật và xác minh. Mục tiêu cuối cùng là email hiện tại có trạng thái đúng và hồ sơ thỏa schema, không phải chỉ nhìn thấy hai màn hình theo thứ tự mong muốn.
+If a profile update can change the email address, inspect the interaction between updating and verifying. The end goal is that the current email holds the right status and the profile satisfies the schema—not simply seeing two screens in a preferred order.
 
-### 9.2. Email hành động là một đầu vào nhạy cảm
+### 9.2. Action Emails Are Sensitive Inputs
 
-Link có thể cho phép người nhận thực hiện hành động trong thời hạn và ngữ cảnh được cấp. Bảo vệ nó khỏi log, công cụ phân tích hoặc kênh chia sẻ ngoài phạm vi.
+Links may grant recipients ability to perform actions within the issued lifetime and context. Protect them from logs, analytics tools, or out-of-scope sharing channels.
 
-Không tự kéo thời hạn lên rất dài để tránh hỗ trợ gửi lại. Cần chọn thời gian phù hợp với độ trễ nhận thư và mức rủi ro của hành động.
+Do not set excessively long lifetimes just to avoid resending emails. Choose a duration aligned with email delivery latency and action risk.
 
-## 10. Required action không thay thế thu hồi phiên và token
+## 10. Required Actions Do Not Replace Session and Token Revocation
 
-Gán một required action không nên được coi là cách bảo đảm user đang dùng API sẽ lập tức bị chặn. Cần phân biệt:
+Assigning a required action must not be treated as a guarantee that a user currently calling an API is immediately blocked. Distinguish:
 
-| Đường đi | Điều phải kiểm chứng |
+| Path | What Must Be Verified |
 | --- | --- |
-| Đăng nhập tương tác mới | Hành động được đánh giá và yêu cầu đúng |
-| Phiên SSO đã tồn tại | Khi nào flow thực sự đánh giá lại điều kiện |
-| Refresh token | Hành vi theo chính sách và loại token của triển khai |
-| API xác minh JWT cục bộ | Token đã cấp có thể tiếp tục theo hạn và cơ chế thu hồi được thực thi |
-| Client Credentials | Là danh tính dịch vụ, không phải form hành động của người dùng thông thường |
-| Luồng không có trình duyệt tương tác | Không mặc định có khả năng hiển thị hoặc hoàn tất form required action |
+| New interactive login | Action is evaluated and prompted properly |
+| Existing SSO session | When the flow actually re-evaluates conditions |
+| Refresh token | Behavior per deployment policy and token type |
+| API performing local JWT verification | Issued tokens may continue according to lifetime and enforced revocation |
+| Client Credentials | Service identity, not an interactive end-user action form |
+| Non-browser flows | Cannot be assumed capable of rendering or completing required action forms |
 
-Nếu mục tiêu là thu hồi quyền tức thời hoặc yêu cầu mọi người dùng xác thực lại, cần thiết kế riêng với phiên, token, client và API. Không thêm `UPDATE_PROFILE` rồi suy rằng mọi request hiện tại sẽ bị Keycloak chặn.
+If the goal is immediate permission revocation or forcing everyone to re-authenticate, design explicitly across sessions, tokens, clients, and APIs. Do not add `UPDATE_PROFILE` and assume Keycloak blocks all active requests.
 
-Tương tự, luồng đưa mật khẩu trực tiếp vào token endpoint không phải cách phù hợp để hoàn tất những bước tương tác như xác minh email hoặc cập nhật hồ sơ. Cần dùng luồng được hỗ trợ cho mục tiêu tương ứng.
+Similarly, flows passing passwords directly to the token endpoint are not suited to completing interactive steps like email verification or profile updates. Use flows supported for those respective goals.
 
-## 11. Chẩn đoán vòng lặp hoặc hành động không xuất hiện
+## 11. Diagnosing Loops or Missing Actions
 
-### User đăng nhập nhưng không thấy hành động
+### User Logs In Without Seeing the Action
 
-Kiểm tra đúng realm, đúng user, hành động đã được gán hoặc điều kiện động có thực sự phát sinh không. Xem provider có được bật, trạng thái hồ sơ đã thỏa chưa và lần thử có đi qua flow tương tác cần kiểm tra không.
+Verify the right realm, right user, whether the action was actually assigned or dynamic conditions apply. Check whether the provider is enabled, whether profile state is already satisfied, and whether the attempt went through the interactive flow under test.
 
-### Hành động cứ xuất hiện lại
+### Action Keeps Reappearing
 
-Đối chiếu dữ liệu sau khi lưu, required actions còn tồn tại và schema hiện tại. Nguồn liên kết có thể ghi đè dữ liệu, hoặc một tác vụ tự động có thể liên tục gán lại hành động.
+Inspect persisted data after saving, remaining required actions, and current schema. A federated source may be overwriting data, or an automated job may be repeatedly re-assigning the action.
 
-### Form yêu cầu một trường user không được sửa
+### Form Requires a Field the User Cannot Edit
 
-Rà soát permissions của User Profile, required rule và nguồn dữ liệu. Sửa sự mâu thuẫn ở quy trình; không mở quyền sửa các thuộc tính ảnh hưởng phân quyền chỉ để thoát form.
+Review User Profile permissions, required rules, and data sources. Resolve the conflict in the workflow; do not grant edit rights on authorization-affecting attributes just to get past the form.
 
-### Link xác minh hoặc email hành động không dùng được
+### Verification or Action Email Link Fails
 
-Kiểm tra thời hạn, hostname, realm, trạng thái user, email hiện tại và việc hành động đã được xử lý trước đó. Dùng kết quả lỗi và log có kiểm soát, không gửi nguyên link vào một kênh hỗ trợ công khai.
+Check expiration, hostname, realm, user state, current email, and whether the action was already processed. Use controlled error outcomes and logs; never paste raw links into public support channels.
 
-### Thư không tới
+### Email Never Arrives
 
-Phân biệt lỗi kết nối SMTP, xác thực gửi thư, chính sách người gửi và việc hộp thư chặn hoặc phân loại thư. Gửi thành công ở tầng SMTP không chứng minh người dùng đã nhìn thấy thư.
+Distinguish SMTP connection failures, mail authentication, sender policies, and mailbox filtering/blocking. SMTP acceptance does not prove the user saw the message.
 
-### Đã xóa hành động nhưng luồng vẫn yêu cầu bổ sung hồ sơ
+### Action Removed Yet Flow Still Requests Profile Completion
 
-Có thể yêu cầu đến từ schema hoặc cơ chế kiểm tra động, không chỉ danh sách tĩnh trên user. Kiểm tra cả hai lớp.
+The requirement may originate from the schema or dynamic verification mechanisms rather than only the user's static list. Check both layers.
 
-### Đã hoàn thành nhưng ứng dụng vẫn báo chưa đủ thông tin
+### Completed Yet Application Still Reports Missing Info
 
-Kiểm tra ứng dụng đang dùng token mới hay claim cũ và mapper có phát hành trường cần thiết không. Lưu dữ liệu hồ sơ không tự sửa nội dung token đã cấp trước đó.
+Check whether the application is reading a fresh token or stale claims, and whether mappers emit the needed fields. Saving profile data does not mutate tokens issued earlier.
 
-## 12. Ma trận kiểm thử
+## 12. Test Matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Outcome to Confirm |
 | --- | --- |
-| User chưa xác minh, có `VERIFY_EMAIL` | Được dẫn qua hành động phù hợp |
-| User hoàn tất link hợp lệ | Trạng thái đúng của đúng tài khoản được cập nhật |
-| Link đã hết hạn | Không hoàn tất như một link còn hiệu lực |
-| Email thay đổi trước khi hoàn tất | Không nhầm bằng chứng của địa chỉ cũ với địa chỉ mới |
-| Hồ sơ thiếu trường user được sửa | Có thể bổ sung và hoàn tất |
-| Giá trị hồ sơ sai định dạng | Server không chấp nhận dữ liệu sai |
-| Trường bắt buộc chỉ admin được sửa | Phát hiện mâu thuẫn và xử lý quy trình trước khi áp dụng rộng |
-| User đã đáp ứng điều kiện | Không bị lặp lại yêu cầu ngoài chính sách |
-| Có hành động khác đã gán | Thêm yêu cầu mới không làm mất yêu cầu cũ |
-| User cũ sau khi schema thay đổi | Được xử lý theo kế hoạch chuyển đổi |
-| Email hành động có redirect không được phép | Không chuyển về đích ngoài chính sách |
-| API đang giữ access token cũ | Hành vi đúng thời hạn và cơ chế thu hồi đã thiết kế |
+| Unverified user with `VERIFY_EMAIL` | Guided through the appropriate action |
+| User completes valid link | Right status updated on the right account |
+| Expired link | Does not complete as a valid link |
+| Email changed before completion | Evidence from old address is not confused with new address |
+| Profile missing user-editable field | User can supply it and complete |
+| Malformed profile value | Server rejects invalid data |
+| Required field is admin-only editable | Conflict detected and workflow resolved before broad rollout |
+| User already meets conditions | Prompt does not repeat contrary to policy |
+| Other actions already assigned | Adding new requirement does not drop existing ones |
+| Legacy users after schema change | Handled per migration plan |
+| Action email with disallowed redirect | Does not redirect to out-of-policy destination |
+| API holding old access token | Behavior matches designed lifetimes and revocation |
 
-Ghi nhận mã truy vết, trạng thái hành động và dữ liệu kiểm chứng cần thiết. Không đưa password, token, cookie hoặc link hành động nguyên bản vào báo cáo chia sẻ.
+Record trace IDs, action states, and needed verification evidence. Never put passwords, tokens, cookies, or raw action links into shared reports.
 
-## 13. Triển khai rộng cho nhiều tài khoản
+## 13. Broad Rollout Across Many Accounts
 
-Khi cần yêu cầu nhiều user xác minh hoặc bổ sung hồ sơ:
+When requiring many users to verify emails or complete profiles:
 
-1. Xác định tập user và nguồn dữ liệu chính xác.
-2. Kiểm tra SMTP, khả năng nhận thư và kênh hỗ trợ.
-3. Đánh giá user nào có dữ liệu chỉ đọc hoặc không thể tự hoàn tất.
-4. Thử trên một nhóm đại diện trong môi trường thích hợp.
-5. Gán hành động mà vẫn giữ các yêu cầu đang tồn tại.
-6. Theo dõi số người đã hoàn tất, còn chờ và gặp lỗi.
-7. Xử lý các trường hợp ngoại lệ theo quy trình có thẩm quyền.
+1. Identify the exact target user set and data sources.
+2. Verify SMTP capacity, deliverability, and support channels.
+3. Assess which users have read-only data or cannot self-complete.
+4. Test on a representative cohort in an appropriate environment.
+5. Assign actions while preserving existing requirements.
+6. Monitor completion counts, pending users, and errors.
+7. Handle exceptions via authoritative workflows.
 
-Không coi việc gửi hết một đợt email là kết thúc triển khai. Kết quả cần là người dùng thực sự đạt trạng thái hồ sơ hoặc xác minh mong muốn mà không bị mắc kẹt trong flow.
+Do not treat finishing a batch email send as the end of rollout. The goal is users actually reaching the desired profile or verification state without getting trapped in the flow.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Người học cần chứng minh được:
+Learners should be able to demonstrate:
 
-- Hành động được chọn đúng mục đích và được phiên bản cung cấp.
-- Phân biệt enabled, default action, gán theo user và điều kiện động.
-- User có thể hoàn tất xác minh email hoặc cập nhật hồ sơ trong flow tương tác.
-- Schema và quyền sửa không tạo yêu cầu bất khả thi.
-- Link hành động có thời hạn, đúng realm và đích trở về hợp lệ.
-- Trạng thái sau hành động được đọc lại và không làm mất yêu cầu bảo vệ khác.
-- Phiên và token đã tồn tại được đánh giá riêng với mục tiêu thu hồi truy cập.
+- Actions selected match the purpose and are provided by the version.
+- Distinction among enabled, default action, per-user assignment, and dynamic conditions.
+- Users can complete email verification or profile updates in an interactive flow.
+- Schema and edit permissions do not create impossible requirements.
+- Action links are time-limited, realm-scoped, and use valid return targets.
+- Post-action state is read back without losing other protective requirements.
+- Existing sessions and tokens are evaluated separately for access revocation goals.
 
-Required actions hữu ích khi một điều kiện tài khoản cần được hoàn tất trước khi tiếp tục. Khi kết hợp đúng với SMTP, User Profile và vòng đời phiên, chúng tạo một quy trình có thể kiểm chứng thay vì chỉ thêm một cờ “bắt buộc” vào user rồi chờ hệ thống tự xử lý mọi trường hợp.
+Required actions are valuable when an account condition must be fulfilled before proceeding. Combined properly with SMTP, User Profile, and session lifecycles, they form a verifiable workflow rather than simply slapping a "required" flag onto a user and hoping the system handles every edge case.

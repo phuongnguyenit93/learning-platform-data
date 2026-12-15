@@ -1,296 +1,296 @@
-# Recovery trong Incident Response: Khôi phục an toàn, có bằng chứng
+# Recovery in Incident Response: Safe, Evidence-Backed Restoration
 
-Khi một sự cố bảo mật làm gián đoạn hệ thống, doanh nghiệp cần nhanh chóng phục hồi dịch vụ. Tuy nhiên, **dịch vụ hoạt động trở lại chưa đồng nghĩa sự cố đã được xử lý an toàn**. Máy chủ được khởi động lại có thể vẫn chứa mã độc; bản sao lưu có thể đã bị thay đổi; khóa truy cập bị lộ có thể vẫn còn hiệu lực; dữ liệu phục hồi có thể bị thiếu hoặc không nhất quán. Nếu vội đưa tài nguyên vào production, tổ chức có thể tái nhiễm, mất chứng cứ hoặc gây ra sự cố thứ hai.
+When a security incident disrupts systems, businesses need to restore services quickly. However, **a service returning to operation does not mean the incident was handled safely**. A restarted server may still harbor malware; a backup may have been altered; exposed access keys may remain valid; restored data may be incomplete or inconsistent. Rushing resources back into production risks reinfection, evidence loss, or triggering a second incident.
 
-**Recovery** là giai đoạn đưa hệ thống, dữ liệu và quy trình nghiệp vụ bị ảnh hưởng trở lại trạng thái hoạt động được chấp nhận sau sự cố, dựa trên biện pháp loại trừ/giảm thiểu mối đe dọa, kiểm tra tính toàn vẹn và quyết định rủi ro có thẩm quyền. Trong chương **Incident response** của module **SECURITY_SECURITY_ASSURANCE**, trọng tâm là xây dựng một quy trình **security assurance dựa trên bằng chứng**: biết chính xác điều gì được khôi phục, điều kiện an toàn nào phải đạt, ai xác nhận, bằng chứng được tạo ra ở đâu và khi nào có thể mở lại lưu lượng.
+**Recovery** is the phase of returning affected systems, data, and business processes to an acceptable operating state post-incident, grounded in threat eradication/mitigation, integrity verification, and authorized risk decisions. In the **Incident response** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the focus is building an **evidence-based security assurance** process: knowing precisely what is restored, which safety conditions must be met, who confirms them, where evidence is produced, and when traffic can reopen.
 
-Sau bài học, người học có thể phân biệt recovery với các giai đoạn ứng phó khác; xác định mục tiêu khôi phục theo mức độ quan trọng và rủi ro; lựa chọn nguồn phục hồi đáng tin cậy; triển khai khôi phục từng bước; kiểm chứng an toàn, dữ liệu và chức năng; cũng như lập hồ sơ kết quả, giới hạn và các hành động tiếp tục giám sát.
+After this lesson, learners can distinguish recovery from other response phases; define recovery objectives by criticality and risk; select trusted recovery sources; execute phased recovery; verify security, data, and functionality; and document results, limitations, and ongoing monitoring actions.
 
-## 1. Recovery nằm ở đâu trong vòng đời xử lý sự cố?
+## 1. Where Does Recovery Fit in the Incident Handling Lifecycle?
 
-Một chuỗi công việc thường gặp:
+A common workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện và phân tích"] --> B["Khoanh vùng / containment"]
-    B --> C["Loại trừ hoặc giảm mối đe dọa / eradication"]
-    C --> D["Recovery theo từng giai đoạn"]
-    D --> E["Xác minh và giám sát tăng cường"]
-    E --> F{"Đạt điều kiện trở lại bình thường?"}
-    F -->|Có| G["Nghiệm thu, bàn giao và cải tiến"]
-    F -->|Chưa| H["Khoanh vùng, điều tra hoặc khắc phục tiếp"]
+    A["Detection and analysis"] --> B["Containment"]
+    B --> C["Eradication or threat reduction"]
+    C --> D["Phased recovery"]
+    D --> E["Verification and heightened monitoring"]
+    E --> F{"Conditions to return to normal met?"}
+    F -->|Yes| G["Acceptance, handoff, and improvement"]
+    F -->|Not yet| H["Continue containment, investigation, or remediation"]
     H --> B
 ~~~
 
-Các bước có thể diễn ra **song song hoặc lặp lại**. Với hệ thống khẩn cấp, tổ chức có thể phục hồi dịch vụ tối thiểu trong môi trường được cô lập, ngay cả khi điều tra hệ thống cũ chưa hoàn tất. Trường hợp đó phải có quyết định chấp nhận rủi ro, đường kết nối được hạn chế và giám sát tăng cường. Không được xem sơ đồ là yêu cầu rằng mọi loại sự cố phải hoàn thành hoàn toàn một giai đoạn rồi mới bắt đầu giai đoạn kế tiếp.
+Steps can run **in parallel or iteratively**. For urgent systems, an organization might restore minimal service in an isolated environment even while investigation of the old system continues. Such cases require a risk acceptance decision, restricted connectivity, and heightened monitoring. Do not view the diagram as requiring every incident type to finish one phase completely before starting the next.
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Primary Question | Example |
 |---|---|---|
-| **Containment** | Làm thế nào hạn chế sự cố lan rộng hoặc tiếp tục gây hại? | Cô lập VM, thu hồi phiên, vô hiệu hóa token bị lộ, chặn đường kết nối nguy hiểm. |
-| **Eradication** | Làm thế nào loại bỏ nguyên nhân và khả năng tiếp tục bị khai thác? | Xóa cơ chế duy trì truy cập, vá lỗ hổng gốc, tái tạo tài nguyên sạch, sửa policy quyền. |
-| **Recovery** | Làm thế nào đưa dịch vụ và dữ liệu trở lại trạng thái được chấp nhận, an toàn và đo được? | Dựng workload từ image đáng tin, khôi phục dữ liệu đã xác minh, kiểm thử rồi mở traffic dần. |
-| **Business Continuity (BCP)** | Làm thế nào duy trì hoạt động kinh doanh tối thiểu trong lúc dịch vụ chính chưa trở lại? | Quy trình nhận đơn thủ công hoặc dịch vụ thay thế có giới hạn. |
-| **Disaster Recovery (DR)** | Làm thế nào khôi phục công nghệ sau gián đoạn lớn theo kịch bản dự phòng? | Failover qua vùng dự phòng, phục hồi cơ sở dữ liệu từ backup, chuyển DNS. |
-| **Post-incident review** | Vì sao sự cố xảy ra, biện pháp nào hiệu quả và phải cải tiến gì? | Phân tích nguyên nhân, cập nhật runbook, kiểm soát, bài kiểm thử và backlog khắc phục. |
+| **Containment** | How to keep the incident from spreading or causing further harm? | Isolate VM, revoke sessions, disable exposed tokens, block dangerous paths. |
+| **Eradication** | How to eliminate root cause and ongoing exploitability? | Remove persistence, patch root flaw, rebuild clean resources, fix permission policies. |
+| **Recovery** | How to return services and data to an acceptable, safe, measurable state? | Build workloads from trusted images, restore verified data, test, then reopen traffic gradually. |
+| **Business Continuity (BCP)** | How to sustain minimal business operations while primary services are unavailable? | Manual order intake procedures or limited alternate services. |
+| **Disaster Recovery (DR)** | How to restore technology after a major disruption per backup scenarios? | Fail over to standby region, restore database from backup, switch DNS. |
+| **Post-incident review** | Why did the incident occur, what worked, and what must improve? | Root cause analysis, update runbooks, controls, tests, and remediation backlog. |
 
-**Failover không mặc nhiên là recovery an toàn.** Nếu tài khoản quản trị chung đã bị xâm phạm, vùng dự phòng dùng cùng quyền truy cập hoặc bản sao dữ liệu có thể cũng bị ảnh hưởng. **Restore không mặc nhiên là sạch.** Nếu backup được tạo sau khi mã độc thiết lập persistence, quá trình restore có thể mang chính điểm yếu trở lại.
+**Failover is not automatically safe recovery.** If shared admin accounts were compromised, the standby region sharing the same access rights or data replicas may also be affected. **Restoring is not automatically clean.** If backups were taken after malware established persistence, restoring can bring that exact weakness back.
 
-## 2. Mục tiêu phục hồi: Nghiệp vụ, an toàn và tính toàn vẹn
+## 2. Recovery Objectives: Business, Security, and Integrity
 
-Recovery cần được quyết định dựa trên dịch vụ nào phải hoạt động, dữ liệu nào cần bảo vệ, và rủi ro còn lại nào có thể chấp nhận. Ba nhóm mục tiêu phải được xác định đồng thời:
+Recovery decisions must reflect which services must run, which data must be protected, and which residual risks are acceptable. Three objective groups must be defined simultaneously:
 
-1. **Khả năng hoạt động:** nghiệp vụ quan trọng phục hồi tới mức dịch vụ tối thiểu hoặc đầy đủ theo cam kết.
-2. **Tính an toàn và tin cậy:** nguyên nhân gây sự cố được loại trừ hoặc ngăn tái diễn ở phạm vi đủ để mở lại hoạt động.
-3. **Tính chính xác của dữ liệu:** dữ liệu được phục hồi nhất quán, có nguồn gốc hợp lệ, không phát sinh mất mát hoặc sai lệch vượt mức được phê duyệt.
+1. **Operational capability:** critical business workflows recover to minimal or full committed service levels.
+2. **Safety and trustworthiness:** incident causes are eliminated or blocked from recurring within a scope sufficient to reopen operations.
+3. **Data accuracy:** restored data is consistent, of valid provenance, without loss or discrepancies exceeding approved thresholds.
 
-### Các chỉ số thường dùng
+### Common Metrics
 
-| Chỉ số | Diễn giải | Phân biệt cần thiết |
+| Metric | Interpretation | Essential Distinction |
 |---|---|---|
-| **RTO — Recovery Time Objective** | Khoảng thời gian gián đoạn tối đa mà tổ chức đặt mục tiêu chịu được trước khi chức năng cần thiết phải được khôi phục. | Là **mục tiêu**, không phải thời gian đã đo. Cần định nghĩa điểm bắt đầu/kết thúc cho từng dịch vụ. |
-| **RPO — Recovery Point Objective** | Mức mất dữ liệu theo thời gian mà tổ chức đặt mục tiêu chấp nhận, tính từ thời điểm phục hồi về mốc dữ liệu an toàn. | Là **mục tiêu**; chưa chứng minh dữ liệu thực tế đã khôi phục đủ. |
-| **Actual recovery time** | Thời gian thực tế từ mốc kích hoạt được quy định đến khi dịch vụ đạt tiêu chí nghiệm thu. | Cần ghi timestamp và phạm vi; không đồng nhất việc máy chạy với nghiệp vụ đã sẵn sàng. |
-| **Actual data loss / restore point** | Khoảng dữ liệu thiếu hoặc chưa đối soát sau khôi phục. | Chỉ có thể kết luận sau khi kiểm tra tính nhất quán và giao dịch liên quan. |
-| **Minimum viable service** | Các luồng nghiệp vụ tối thiểu phải đạt trước khi mở lại từng phần. | Phải có chủ sở hữu nghiệp vụ phê duyệt; không thay thế mục tiêu khôi phục đầy đủ. |
-| **Recovery confidence** | Mức độ bằng chứng hỗ trợ rằng nền tảng, dữ liệu và kiểm soát đã sẵn sàng. | Cần nêu tiêu chí kỹ thuật, phép kiểm tra và giới hạn, không gán theo cảm tính. |
+| **RTO — Recovery Time Objective** | Maximum outage duration an organization targets tolerating before critical functions must recover. | It is a **target**, not measured elapsed time. Define start/end points per service. |
+| **RPO — Recovery Point Objective** | Time-based data loss tolerance targeting from recovery point back to a safe data point. | It is a **target**; does not prove actual data recovered sufficiently. |
+| **Actual recovery time** | Actual duration from defined trigger milestone until service meets acceptance criteria. | Record timestamps and scope; never equate host boot with business readiness. |
+| **Actual data loss / restore point** | Missing or unreconciled data interval post-recovery. | Can only be concluded after checking consistency and related transactions. |
+| **Minimum viable service** | Minimum business flows required before partial reopening. | Must be approved by business owner; does not replace full recovery target. |
+| **Recovery confidence** | Degree of evidence supporting that platform, data, and controls are ready. | State technical criteria, tests, and limits—never assign subjectively. |
 
-Ví dụ: ứng dụng đặt hàng có **RTO = 4 giờ** và **RPO = 15 phút** theo chính sách nội bộ. Nếu gián đoạn được tính từ 08:00, dịch vụ tối thiểu cần đạt tiêu chí trước 12:00. Nếu chọn điểm khôi phục dữ liệu 07:50, mức lùi dữ liệu so với mốc gián đoạn là 10 phút, nhưng vẫn phải kiểm tra những giao dịch sau điểm khôi phục: đơn nào có thể thiếu, đã thanh toán chưa, có thể replay an toàn không. Những con số này chỉ là tình huống minh họa, không phải chuẩn bắt buộc.
+Example: an ordering app has **RTO = 4 hours** and **RPO = 15 minutes** under internal policy. If outage starts at 08:00, minimal service must meet criteria before 12:00. Choosing a 07:50 restore point yields a 10-minute rollback relative to outage onset, yet transactions after that point must still be inspected: which orders might be missing, already paid, or safely replayable? These numbers are illustrative scenarios only, not mandatory standards.
 
-**RTO/RPO không phải giới hạn bảo mật**: đạt RTO nhưng vẫn còn khóa bị chiếm quyền hoặc chưa xác minh dữ liệu không đủ để kết luận recovery an toàn. Ngược lại, đôi khi cần kéo dài phục hồi để tránh tái xâm nhập; quyết định đó phải được ghi nhận cùng đánh giá tác động nghiệp vụ.
+**RTO/RPO are not security gates**: meeting RTO while compromised keys remain or data goes unverified is insufficient to conclude safe recovery. Conversely, extending recovery is sometimes needed to prevent re-intrusion; that decision must be recorded alongside a business impact assessment.
 
-## 3. Điều kiện đầu vào trước khi đưa hệ thống trở lại
+## 3. Entry Conditions Before Returning Systems
 
-Trước khi cho phép recovery, Incident Commander và các nhóm liên quan cần có câu trả lời dựa trên bằng chứng cho những điểm sau:
+Before authorizing recovery, the Incident Commander and involved teams need evidence-backed answers for:
 
-- **Phạm vi đã biết đến đâu?** Tài khoản, máy chủ, container, database, network, credential, thiết bị và bên thứ ba nào bị ảnh hưởng hoặc có thể bị ảnh hưởng?
-- **Mối đe dọa đã được chặn hoặc giảm thế nào?** Đã cô lập hệ thống nghi nhiễm, thu hồi phiên/token, sửa lỗ hổng hoặc hạn chế đường khai thác đến mức đủ an toàn chưa?
-- **Môi trường phục hồi có đáng tin?** Image, template, IaC, artifact, identity provider, khóa và kênh quản trị có được kiểm chứng trước khi dùng lại không?
-- **Nguồn dữ liệu phục hồi có đáng tin?** Backup/snapshot được tạo lúc nào, có thể đã bị xâm phạm từ trước không, có hash hoặc kiểm tra toàn vẹn không, có thể giải mã không?
-- **Bằng chứng điều tra đã được bảo toàn phù hợp?** Log, snapshot, cấu hình, timeline và dữ liệu cần cho forensics/tuân thủ đã được giữ theo phạm vi được phép chưa?
-- **Ai có quyền cho phép?** Đã có owner nghiệp vụ, incident lead, platform/security và người chấp nhận rủi ro còn lại theo quy trình chưa?
-- **Có phương án thất bại?** Nếu khôi phục tái phát dấu hiệu xâm nhập, biết dừng ở đâu, ai quyết định, cách quay lại trạng thái cô lập và truyền thông không?
+- **How well-known is the scope?** Which accounts, servers, containers, databases, networks, credentials, devices, and third parties were or could be affected?
+- **How was the threat blocked or reduced?** Are suspected infected systems isolated, sessions/tokens revoked, flaws patched, or exploit paths restricted safely enough?
+- **Is the recovery environment trustworthy?** Were images, templates, IaC, artifacts, identity providers, keys, and admin channels verified before reuse?
+- **Are recovery data sources trustworthy?** When were backups/snapshots created, could they be pre-compromised, are hashes or integrity checks available, and can they be decrypted?
+- **Is investigative evidence properly preserved?** Were logs, snapshots, configs, timelines, and forensic/compliance data retained within authorized scope?
+- **Who holds authorization authority?** Have business owner, incident lead, platform/security, and residual-risk acceptor approved per procedure?
+- **Is there a failure contingency?** If recovery triggers re-intrusion signs, do we know where to stop, who decides, how to return to isolation, and how to communicate?
 
-Không phải mọi câu hỏi đều có thể trả lời hoàn toàn ngay khi sự cố diễn ra. **Điều chưa xác định phải được ghi thành giả định, giới hạn hoặc rủi ro còn lại** kèm người xử lý. Một tình trạng “chưa có bằng chứng xâm nhập” khác với “có bằng chứng hệ thống sạch”.
+Not every question can be fully answered during an active incident. **Undetermined items must be recorded as assumptions, limitations, or residual risks** with owners. A state of "no evidence of intrusion" differs from "evidence of a clean system."
 
-### Recovery gate (điểm quyết định cho phép)
+### Recovery Gates (Authorization Decision Points)
 
-| Gate | Tiêu chí cần xác nhận | Loại bằng chứng |
+| Gate | Criteria to Confirm | Evidence Types |
 |---|---|---|
-| **G1 — Containment** | Đường tấn công đang biết đã bị cô lập/khắc phục đủ để thử phục hồi. | Firewall/IAM diff, bằng chứng revoke token, trạng thái cô lập, retest an toàn. |
-| **G2 — Trusted foundation** | Nguồn image, IaC, quản trị và khóa dùng để phục hồi đã được kiểm tra. | Artifact digest/signature nếu áp dụng, provenance, cấu hình baseline và quyền hiệu lực. |
-| **G3 — Trusted data** | Có điểm khôi phục được chọn, tính toàn vẹn có thể kiểm tra và tác động mất dữ liệu được đánh giá. | Backup job, snapshot metadata, kết quả restore thử, kiểm tra dữ liệu. |
-| **G4 — Functional readiness** | Luồng nghiệp vụ thiết yếu và phụ thuộc dịch vụ hoạt động theo điều kiện đã chốt. | Smoke/integration test, health, error rate, kết quả đối soát. |
-| **G5 — Security readiness** | Kiểm soát danh tính, logging, monitoring và biện pháp phát hiện hoạt động. | Quyền mới, MFA, audit ingest, synthetic detection, scan và review cấu hình. |
-| **G6 — Go-live approval** | Người có thẩm quyền phê duyệt phạm vi mở lại, kế hoạch rollback và giám sát. | Biên bản quyết định, danh sách giới hạn, owner, mốc thời gian và kế hoạch theo dõi. |
+| **G1 — Containment** | Known attack paths are isolated/remediated enough to attempt recovery. | Firewall/IAM diffs, token revocation proof, isolation state, safe retest. |
+| **G2 — Trusted foundation** | Source images, IaC, management, and keys for recovery are verified. | Artifact digests/signatures if applicable, provenance, baseline config, effective permissions. |
+| **G3 — Trusted data** | Restore point selected, integrity verifiable, data-loss impact assessed. | Backup jobs, snapshot metadata, test restore results, data checks. |
+| **G4 — Functional readiness** | Essential business flows and service dependencies work under agreed conditions. | Smoke/integration tests, health, error rates, reconciliation results. |
+| **G5 — Security readiness** | Identity controls, logging, monitoring, and detections operate. | New privileges, MFA, audit ingest, synthetic detections, scans, config reviews. |
+| **G6 — Go-live approval** | Authorized role approves reopening scope, rollback plan, and monitoring. | Decision record, limitation list, owners, timestamps, monitoring plan. |
 
-Mỗi gate có thể mang trạng thái **PASS**, **FAIL**, **INCONCLUSIVE** hoặc **NOT_APPLICABLE** với lý do. Một ngoại lệ được chấp nhận về rủi ro cần ghi riêng, không đổi một FAIL thành PASS. Nếu chấp nhận phục hồi hạn chế khi chưa đủ bằng chứng, phải ghi rõ phần nào được phép hoạt động, biện pháp bảo vệ và điều kiện nâng cấp/thu hồi quyết định.
+Each gate can hold status **PASS**, **FAIL**, **INCONCLUSIVE**, or **NOT_APPLICABLE** with rationale. An accepted risk exception must be logged separately rather than converting a FAIL into PASS. If approving limited recovery with incomplete evidence, state explicitly what may run, protective measures, and escalation/revocation triggers.
 
-## 4. Lập kế hoạch recovery theo mức ưu tiên
+## 4. Planning Priority-Based Recovery
 
-Không thể khôi phục mọi tài nguyên cùng lúc khi nguồn lực hạn chế. Xác định mức ưu tiên bằng **business impact analysis**, sự phụ thuộc giữa các hệ thống, mức rủi ro bảo mật và tính khả thi của từng bước.
+All resources cannot recover simultaneously under constrained capacity. Prioritize using **business impact analysis**, inter-system dependencies, security risk level, and step feasibility.
 
-| Nhóm dịch vụ | Cân nhắc | Ưu tiên minh họa |
+| Service Group | Considerations | Illustrative Priority |
 |---|---|---|
-| **Identity/DNS/PKI/secret management** | Là nền tảng để xác thực, truy cập và hoạt động an toàn của các dịch vụ khác. | Phải bảo đảm tin cậy trước khi phụ thuộc vào chúng để khôi phục workload. |
-| **Logging và detection** | Cần quan sát sự cố, phát hiện tái xâm nhập và ghi bằng chứng khi mở lại. | Khôi phục hoặc thiết lập giám sát thay thế sớm, trước khi mở traffic rộng. |
-| **Data platform** | Có thể là điểm hợp nhất dữ liệu và yêu cầu nhất quán giao dịch. | Khôi phục theo dependency và xác minh schema, transaction, quyền trước ứng dụng. |
-| **Ứng dụng lõi** | Chức năng đem lại giá trị trực tiếp cho nghiệp vụ. | Mở lại theo luồng quan trọng và tiêu chí minimum viable service. |
-| **Hệ thống phụ trợ/batch** | Có thể đợi thêm nếu không ảnh hưởng dây chuyền. | Thực hiện sau khi hệ thống nền tảng và luồng nghiệp vụ chính đạt gate. |
+| **Identity/DNS/PKI/secret management** | Foundational for authentication, access, and secure operation of other services. | Must guarantee trustworthiness before relying on them to recover workloads. |
+| **Logging and detection** | Needed to observe incidents, catch re-intrusion, and record reopening evidence. | Restore or establish alternate monitoring early, before opening broad traffic. |
+| **Data platform** | Often the data consolidation point requiring transactional consistency. | Recover per dependencies and verify schemas, transactions, and privileges before apps. |
+| **Core applications** | Functions delivering direct business value. | Reopen by critical flows and minimum viable service criteria. |
+| **Supporting/batch systems** | Can wait longer if not causing cascading impact. | Execute after foundational systems and core business flows pass gates. |
 
-Ví dụ đơn hàng phụ thuộc IdP, API gateway, kho khóa, database và hệ thống thanh toán. Nếu database đã phục hồi nhưng credentials dùng cho API chưa an toàn, bật lại API có thể gây tái xâm nhập; nếu hệ thống thanh toán không được đối soát, phát lại đơn hàng có thể tạo giao dịch kép. Từng bước phải có **thứ tự phụ thuộc, owner, tiêu chí đạt và điều kiện dừng**.
+For example, ordering depends on IdP, API gateway, key vault, database, and payment systems. If the database recovers while API credentials remain unsafe, turning the API back on risks re-intrusion; if payment isn't reconciled, replaying orders risks double charges. Each step needs **dependency ordering, owner, pass criteria, and stop conditions**.
 
-### Mô hình kịch bản khôi phục
+### Recovery Scenario Models
 
-- **Rebuild sạch (*clean rebuild*):** dựng lại VM/container hoặc service từ image và IaC đáng tin, nhập lại dữ liệu đã xác minh; thường phù hợp khi không thể bảo đảm host cũ sạch.
-- **Restore backup/snapshot:** khôi phục dữ liệu hoặc cấu hình từ điểm được chọn, có kiểm tra tính toàn vẹn, an toàn và nhất quán.
-- **Failover:** chuyển sang site/region/cluster dự phòng sau khi xác minh môi trường dự phòng không bị chung đường xâm nhập.
-- **Reprovision credentials/identities:** thay và thu hồi khóa, token, chứng chỉ, mật khẩu khi liên quan đến sự cố.
-- **Degraded mode:** chỉ cung cấp chức năng tối thiểu, giảm quyền và đường truy cập trong khi các phần khác tiếp tục điều tra.
-- **Manual fallback:** quy trình thủ công được nghiệp vụ chấp nhận, có ghi nhận giao dịch để đối soát sau.
+- **Clean rebuild:** rebuild VMs/containers or services from trusted images and IaC, then import verified data; generally suitable when old hosts cannot be guaranteed clean.
+- **Backup/snapshot restore:** restore data or configs from a selected point with integrity, security, and consistency checks.
+- **Failover:** shift to a standby site/region/cluster after verifying the standby environment does not share the same intrusion path.
+- **Reprovision credentials/identities:** rotate and revoke keys, tokens, certificates, and passwords when incident-involved.
+- **Degraded mode:** provide minimal functionality with reduced privileges and access paths while other components remain under investigation.
+- **Manual fallback:** business-accepted manual workflow recording transactions for later reconciliation.
 
-Chọn phương án bằng đánh giá rủi ro. Không ưu tiên restore nhanh nhất nếu nó đưa mã độc hoặc quyền bị chiếm đoạt quay lại.
+Select options via risk assessment. Never prioritize the fastest restore if it brings malware or hijacked privileges back.
 
-## 5. Quy trình recovery từ môi trường cô lập đến nghiệm thu
+## 5. Recovery Workflow from Isolated Environment to Acceptance
 
 ~~~mermaid
 flowchart TD
-    A["Xác định phạm vi, RTO/RPO, ưu tiên"] --> B["Đánh giá containment, nguồn sạch và bằng chứng"]
-    B --> C{"Đủ điều kiện khôi phục thử?"}
-    C -->|Không| D["Khắc phục, bảo toàn chứng cứ hoặc cấp phép ngoại lệ có hạn"]
+    A["Define scope, RTO/RPO, priorities"] --> B["Assess containment, clean sources, and evidence"]
+    B --> C{"Eligible for trial recovery?"}
+    C -->|No| D["Remediate, preserve evidence, or grant bounded exception"]
     D --> B
-    C -->|Có| E["Dựng môi trường cô lập từ nền tảng đáng tin"]
-    E --> F["Phục hồi dữ liệu / secrets / cấu hình đã kiểm chứng"]
-    F --> G["Kiểm thử toàn vẹn, nghiệp vụ, quyền và log"]
-    G --> H{"Đạt tiêu chí kỹ thuật và bảo mật?"}
-    H -->|Không| I["Giữ cô lập, điều tra và sửa"]
+    C -->|Yes| E["Build isolated environment from trusted foundation"]
+    E --> F["Restore verified data / secrets / configs"]
+    F --> G["Test integrity, business logic, privileges, and logs"]
+    G --> H{"Technical and security criteria met?"}
+    H -->|No| I["Keep isolated, investigate, and fix"]
     I --> E
-    H -->|Có| J["Canary, mở traffic dần, giám sát tăng cường"]
-    J --> K{"Ổn định và không có dấu hiệu tái nhiễm?"}
-    K -->|Không| L["Dừng mở rộng, rollback/cô lập, điều tra"]
+    H -->|Yes| J["Canary, phased traffic open, heightened monitoring"]
+    J --> K{"Stable with no reinfection signs?"}
+    K -->|No| L["Halt expansion, rollback/isolate, investigate"]
     L --> I
-    K -->|Có| M["Nghiệm thu, bàn giao, theo dõi rủi ro còn lại"]
+    K -->|Yes| M["Acceptance, handoff, track residual risks"]
 ~~~
 
-### Bước 1 — Khoanh phạm vi và bảo toàn chứng cứ
+### Step 1 — Scope Containment and Evidence Preservation
 
-Gắn recovery plan với incident ID, timeline, asset inventory, phạm vi dữ liệu, triệu chứng và kết quả điều tra hiện tại. Trước khi xóa/reimage nguồn bị nghi ngờ, phối hợp nhóm incident response/forensics để bảo toàn log, snapshot, memory/disk image hoặc artifact cần thiết theo kế hoạch và thẩm quyền. Cần ghi người thu thập, thời điểm, nguồn gốc, cách bảo quản và kiểm soát truy cập.
+Tie the recovery plan to incident ID, timeline, asset inventory, data scope, symptoms, and current investigative findings. Before deleting/reimaging suspected sources, coordinate with IR/forensics to preserve logs, snapshots, memory/disk images, or needed artifacts per plan and authority. Record collector, timestamp, origin, storage method, and access controls.
 
-Việc chụp snapshot **không tự chứng minh** chứng cứ đã hợp lệ hay đủ. Có thể phải giữ dữ liệu từ API, control plane, SIEM, EDR và nhà cung cấp; chọn phương pháp không làm mất chứng cứ quan trọng. Sự cần thiết và cách lưu phụ thuộc vào ngữ cảnh điều tra và nghĩa vụ pháp lý áp dụng.
+Taking a snapshot **does not by itself prove** evidence is valid or complete. Retention may be required across APIs, control planes, SIEM, EDR, and providers; pick methods preserving critical traces. Exact necessity and retention depend on investigative context and applicable legal obligations.
 
-### Bước 2 — Xác nhận đường tái xâm nhập đã được xử lý
+### Step 2 — Confirm Re-Intrusion Paths Are Addressed
 
-Nếu nguyên nhân là secret bị lộ, phải thu hồi khóa, token và phiên còn hiệu lực; nếu nguyên nhân là lỗ hổng phần mềm, cần vá hoặc chặn đường khai thác đã biết; nếu nguyên nhân là IAM role bị cấp sai, phải sửa quyền và kiểm tra liên kết trust policy; nếu nguyên nhân là tài khoản quản trị bị chiếm, cần xác minh các identity và cấu hình có thể đã bị sửa.
+If caused by an exposed secret, revoke active keys, tokens, and sessions; if caused by a software flaw, patch or block known exploit paths; if caused by an improper IAM role, fix permissions and inspect trust-policy links; if caused by a compromised admin account, verify potentially altered identities and configs.
 
-Không thể chỉ kiểm tra một host “không còn thấy file mã độc” và kết luận toàn bộ môi trường sạch. Kẻ tấn công có thể đã tạo tài khoản, thay scheduled task, đổi key policy, thêm OAuth grant hoặc thiết lập persistence tại nơi khác. Phải rà soát theo kết quả điều tra, threat model và phạm vi tài sản liên quan.
+Checking one host and finding "no malware file anymore" cannot conclude the entire environment is clean. Attackers may have created accounts, altered scheduled tasks, modified key policies, added OAuth grants, or planted persistence elsewhere. Sweep according to investigation findings, threat model, and related asset scope.
 
-### Bước 3 — Dựng nền tảng sạch và cô lập
+### Step 3 — Build Clean, Isolated Foundation
 
-Nếu không thể tin cậy host cũ, ưu tiên dựng mới từ image đáng tin và cấu hình đã được review. Tạo môi trường khôi phục hạn chế kết nối đầu vào/đầu ra, phân tách tài khoản quản trị và chỉ cho phép kênh cần để kiểm tra. Xác minh cấu hình hệ điều hành, patch, IAM, network, secret injection, logging và deployment artifacts.
+When old hosts cannot be trusted, prefer rebuilding fresh from trusted images and reviewed configs. Create a recovery environment with restricted ingress/egress, separated admin accounts, and only channels needed for testing. Verify OS configuration, patches, IAM, networking, secret injection, logging, and deployment artifacts.
 
-Giữ vùng cô lập cho tới khi các gate cần thiết đạt; **không kết nối mặc định** hệ thống vừa restore với mạng production hoặc nguồn backup dùng chung có thể bị ảnh hưởng.
+Keep isolation active until required gates pass; **never connect** freshly restored systems by default to production networks or shared backup sources that may be compromised.
 
-### Bước 4 — Phục hồi dữ liệu với điểm khôi phục xác định
+### Step 4 — Restore Data to a Defined Restore Point
 
-Chọn điểm khôi phục dựa trên mốc bắt đầu ảnh hưởng đáng tin cậy nhất, lịch sử thay đổi và mức mất dữ liệu có thể chấp nhận. Khôi phục vào môi trường cách ly để kiểm tra tính toàn vẹn, cấu trúc và nội dung trọng yếu. Với database, cần xét consistency của transaction, snapshot giữa nhiều dịch vụ, replication lag và các bản ghi chưa đồng bộ.
+Select the restore point based on the most reliable earliest impact timestamp, change history, and acceptable data loss. Restore into an isolated environment to check integrity, structure, and critical contents. For databases, consider transaction consistency, cross-service snapshots, replication lag, and unsynchronized records.
 
-Nếu chỉ có backup sau thời điểm nghi bị xâm nhập, không mặc định backup sạch. Có thể phục hồi chọn lọc dữ liệu, tái tạo hệ thống từ nền tảng sạch và kiểm tra dữ liệu trước khi đưa sang môi trường mới. Quy trình phải có owner nghiệp vụ xác nhận tính đúng đắn của dữ liệu, không chỉ người vận hành database.
+If only backups taken after suspected intrusion exist, do not assume they are clean. Selectively restore data, rebuild systems from clean foundations, and inspect data before moving to the new environment. Procedures require business owner sign-off on data accuracy, not solely database operators.
 
-### Bước 5 — Xác minh chức năng và bảo mật
+### Step 5 — Verify Functionality and Security
 
-Thực hiện smoke test, integration test và các bài thử nghiệp vụ thiết yếu. Đồng thời đánh giá cấu hình bảo mật, runtime version, quyền hiệu lực, secrets, audit log và detection rule. Kiểm tra rằng sự kiện thử được phép đi từ nguồn đến hệ thống giám sát, và người trực có thể nhận cảnh báo.
+Run smoke tests, integration tests, and essential business scenarios. Simultaneously assess security config, runtime versions, effective permissions, secrets, audit logs, and detection rules. Verify authorized test events travel from source to monitoring and reach on-call responders.
 
-Một health check HTTP trả 200 chỉ cho thấy một endpoint hoạt động; không chứng minh giao dịch nghiệp vụ, xác thực, phân quyền hoặc sự bảo toàn dữ liệu đã đạt.
+An HTTP 200 health check only proves an endpoint answers; it does not prove business transactions, authentication, authorization, or data integrity hold.
 
-### Bước 6 — Mở dịch vụ theo từng giai đoạn
+### Step 6 — Phased Service Opening
 
-Chọn canary, traffic shifting, vùng người dùng giới hạn hoặc tính năng đọc trước khi mở chức năng ghi nếu phù hợp. Đặt giới hạn về lưu lượng, độ trễ, lỗi, bất thường IAM, integrity anomaly và số cảnh báo. Có người quyết định dừng/rollback khi vượt ngưỡng. Nếu hạ tầng cũ còn nghi nhiễm, tuyệt đối không tự động chuyển traffic ngược về vùng đó khi rollback.
+Use canaries, traffic shifting, limited user cohorts, or read-only modes before enabling writes if appropriate. Set thresholds on traffic, latency, errors, IAM anomalies, integrity anomalies, and alert counts. Designate who decides stop/rollback upon breach. If old infrastructure remains suspected infected, never automatically route traffic back there on rollback.
 
-### Bước 7 — Nghiệm thu và bàn giao vận hành
+### Step 7 — Acceptance and Operations Handoff
 
-Chỉ chuyển sang vận hành bình thường sau khi có bằng chứng đáp ứng các tiêu chí đã phê duyệt và người có thẩm quyền chấp nhận giới hạn còn lại. Lưu trạng thái cuối của tài sản, kết quả kiểm thử, mốc thời gian, rủi ro mở, quyền truy cập được cấp lại, tình trạng giám sát và lịch đánh giá tiếp theo.
+Transition to normal operations only after evidence meets approved criteria and authorized roles accept remaining limitations. Archive final asset states, test results, timelines, open risks, re-granted permissions, monitoring status, and next review schedule.
 
-Recovery có thể hoàn tất về mặt vận hành trong khi **incident investigation, nghĩa vụ thông báo hoặc post-incident review vẫn tiếp tục**. Tránh nhầm nghiệm thu dịch vụ với tuyên bố mọi công việc sự cố đã đóng.
+Operational recovery may finish while **incident investigation, notification obligations, or post-incident reviews continue**. Avoid confusing service acceptance with declaring all incident work closed.
 
-## 6. Độ tin cậy của backup và điểm khôi phục
+## 6. Reliability of Backups and Restore Points
 
-Backup là công cụ hỗ trợ phục hồi, nhưng khả năng an toàn phải được chứng minh cả **trước**, **trong** và **sau** sự cố.
+Backups support recovery, yet safety must be proven **before**, **during**, and **after** an incident.
 
-| Câu hỏi kiểm chứng | Bằng chứng có thể dùng |
+| Verification Question | Usable Evidence |
 |---|---|
-| Backup có tồn tại, bao phủ đúng dữ liệu và được tạo thành công? | Backup catalog, job status, asset ID, lịch, bản kê tập dữ liệu. |
-| Backup có thể đã bị thay đổi hoặc mã hóa bởi kẻ tấn công? | Quyền truy cập, retention lock nếu có, audit thao tác xóa/sửa, dấu thời gian và điều tra phạm vi xâm nhập. |
-| Có thể đọc và giải mã backup không? | Thử restore, tình trạng khóa, quyền giải mã và nguồn khóa được bảo vệ phù hợp. |
-| Điểm khôi phục được chọn có đủ sạch? | Timeline sự cố, sự kiện audit, kết quả phân tích mẫu dữ liệu/artefact, baseline tin cậy. |
-| Dữ liệu có nhất quán? | Transaction check, integrity constraint, checksum ở phạm vi thích hợp, đối chiếu số lượng và nghiệp vụ. |
-| Backup có khôi phục đủ các phụ thuộc? | Cấu hình, schema, certificate, secret, metadata, deployment manifests và hạ tầng cần thiết. |
-| Có thể đáp ứng mục tiêu khôi phục? | Thử restore có đo thời gian, dung lượng, lỗi, phụ thuộc và điều kiện của kịch bản thực tế. |
+| Do backups exist, cover the right data, and complete cleanly? | Backup catalog, job status, asset IDs, schedules, dataset manifests. |
+| Could backups have been altered or encrypted by the attacker? | Access rights, retention locks if present, delete/modify audits, timestamps, compromise scoping. |
+| Can backups be read and decrypted? | Test restores, key state, decryption rights, properly protected key sources. |
+| Is the selected restore point clean enough? | Incident timeline, audit events, sampled data/artifact analysis, trusted baseline. |
+| Is data consistent? | Transaction checks, integrity constraints, appropriate checksums, count and business reconciliation. |
+| Do backups restore all dependencies? | Configs, schemas, certificates, secrets, metadata, deployment manifests, required infrastructure. |
+| Can recovery targets be met? | Timed restore tests measuring duration, capacity, errors, dependencies, and realistic conditions. |
 
-**Immutable backup** hoặc lưu trữ khóa xóa theo thời hạn có thể giảm khả năng kẻ tấn công sửa/xóa dữ liệu đã lưu, nhưng không bảo đảm toàn bộ backup sạch: nguồn có thể bị nhiễm trước khi ghi, quyền/khóa khác có thể bị chiếm, hoặc dữ liệu đã bị xóa/sai từ trước. Cần đánh giá toàn chuỗi tạo, lưu, giải mã và khôi phục.
+**Immutable backups** or time-locked retention reduce the chance an attacker alters/deletes stored data, yet do not guarantee all backups are clean: sources may be infected before writing, other permissions/keys may be hijacked, or data may already be deleted/corrupted beforehand. Assess the entire creation, storage, decryption, and restore chain.
 
-### Ví dụ mất dữ liệu và đối soát
+### Data Loss and Reconciliation Example
 
-Giả sử hệ thống ghi đơn hàng tới 10:20, nhưng bản snapshot an toàn cuối cùng ở 10:05. Nếu RPO được phê duyệt là 15 phút, khoảng lùi dữ liệu danh nghĩa bằng 15 phút. Tuy nhiên, không được kết luận ngay đã đáp ứng RPO nếu đồng hồ giữa các hệ thống lệch hoặc giao dịch trong khoảng đó chưa được xác định.
+Suppose a system records orders until 10:20, yet the last safe snapshot is at 10:05. With an approved RPO of 15 minutes, nominal rollback equals 15 minutes. However, do not immediately claim RPO met if system clocks drift or transactions in that window remain undetermined.
 
-Cần đối chiếu đơn hàng, sự kiện trong message queue, trạng thái thanh toán từ nhà cung cấp bên ngoài và idempotency key. Việc replay các message có thể tạo giao dịch lặp nếu bộ xử lý không idempotent; phải xác định thứ tự và điều kiện tái xử lý. Chủ nghiệp vụ cần xác nhận số lượng bản ghi mất, lỗi cần sửa thủ công, nghĩa vụ với khách hàng và quy trình reconciliation.
+Reconcile orders, message queue events, external payment provider states, and idempotency keys. Replaying messages can create duplicate transactions if processors are non-idempotent; define replay order and conditions. Business owners must confirm lost record counts, manual fixes needed, customer obligations, and reconciliation workflows.
 
-### Backup và bằng chứng pháp lý
+### Backups and Legal Evidence
 
-Nếu dữ liệu trong backup là nguồn chứng cứ liên quan điều tra, việc phục hồi, xóa hoặc ghi đè có thể ảnh hưởng đến khả năng phân tích. Phối hợp trước với nhóm điều tra và chủ thể có thẩm quyền về bản sao chứng cứ, quyền truy cập, retention và việc xử lý dữ liệu nhạy cảm. Không mặc định một bản backup phục vụ vận hành cũng đáp ứng toàn bộ yêu cầu chain of custody.
+If backup data serves as investigative evidence, restoring, deleting, or overwriting may impair analysis. Coordinate ahead with investigators and authorized roles on evidence copies, access rights, retention, and sensitive data handling. Never assume an operational backup automatically satisfies all chain-of-custody requirements.
 
-## 7. Tránh tái nhiễm khi khôi phục tài sản và định danh
+## 7. Preventing Reinfection When Restoring Assets and Identities
 
-### 7.1. Máy chủ, VM và workload
+### 7.1. Servers, VMs, and Workloads
 
-Với host có khả năng bị xâm nhập, làm sạch tại chỗ có thể bỏ sót persistence hoặc cấu hình bị sửa. Khi phù hợp, dựng lại từ image được kiểm chứng và cập nhật, sau đó nhập **dữ liệu cần thiết** theo danh sách cho phép. Đừng phục hồi nguyên trạng toàn bộ scheduled task, tài khoản cục bộ, script khởi động hoặc cấu hình chưa xác minh.
+For potentially compromised hosts, in-place cleanup may miss persistence or altered configurations. Where appropriate, rebuild from verified, updated images, then import **necessary data** per an allowlist. Never restore unverified scheduled tasks, local accounts, startup scripts, or configurations verbatim.
 
-Khi sử dụng golden image, kiểm tra image ID/digest, lịch sử build, signature/provenance nếu tổ chức áp dụng, phiên bản patch và scanner phù hợp. Kiểm tra rằng auto-scaling template, serverless artifact hoặc deployment manifest không tiếp tục tạo ra tài sản từ bản lỗi thời.
+When using golden images, verify image ID/digest, build history, signatures/provenance if used, patch levels, and appropriate scanners. Ensure auto-scaling templates, serverless artifacts, or deployment manifests do not continue spawning outdated assets.
 
-### 7.2. Identity và secrets
+### 7.2. Identities and Secrets
 
-Đối với sự cố chiếm quyền, phải xác định tất cả principal và session chịu ảnh hưởng: người dùng, workload identity, service account, API key, OAuth consent, federation trust, chứng chỉ, CI/CD token và break-glass account. Các bước có thể gồm revoke session, rotate token/secret, buộc xác thực lại, sửa quyền, tăng kiểm soát MFA và review quyền cấp cho bên thứ ba.
+For compromise incidents, identify all affected principals and sessions: users, workload identities, service accounts, API keys, OAuth consents, federation trusts, certificates, CI/CD tokens, and break-glass accounts. Steps may include revoking sessions, rotating tokens/secrets, forcing re-authentication, fixing permissions, strengthening MFA controls, and reviewing third-party grants.
 
-**Đổi một mật khẩu chưa chắc thu hồi được các token hoặc phiên đang tồn tại**; cần kiểm tra cơ chế hiệu lực của từng nền tảng. Khi rotate khóa mã hóa, cân nhắc dữ liệu/backup cũ còn dùng khóa nào, phương án giải mã và khả năng ngừng dịch vụ. Tránh vô hiệu hóa khóa trước khi xác nhận hậu quả và khả năng khôi phục.
+**Changing a password does not necessarily revoke existing tokens or sessions**; verify each platform's enforcement semantics. When rotating encryption keys, account for old data/backups still using which keys, decryption paths, and downtime risk. Avoid disabling keys before confirming consequences and recoverability.
 
-### 7.3. Cloud, Kubernetes và dịch vụ managed
+### 7.3. Cloud, Kubernetes, and Managed Services
 
-Trong IaaS, nhóm khách hàng thường quản lý guest OS, ứng dụng và phần lớn cấu hình tenant; CSP bảo vệ lớp hạ tầng thuộc trách nhiệm nhà cung cấp. Với managed Kubernetes, cần xác định ai quản lý control plane, node pool, add-on, secret, workload image và chính sách truy cập. Với PaaS/SaaS, khách hàng thường phụ trách tenant settings, identity, tích hợp và dữ liệu trong phạm vi được hỗ trợ, trong khi nhà cung cấp vận hành những lớp dịch vụ đã cam kết.
+In IaaS, customer teams typically manage guest OS, applications, and most tenant configs; the CSP protects provider-responsible infrastructure layers. For managed Kubernetes, clarify who manages the control plane, node pools, add-ons, secrets, workload images, and access policies. For PaaS/SaaS, customers usually manage tenant settings, identities, integrations, and data within supported bounds, while providers operate committed service layers.
 
-Nếu cần bằng chứng cho lớp khách hàng không quan sát được, dùng tài liệu dịch vụ, hợp đồng, báo cáo assurance hoặc trao đổi hỗ trợ chính thức trong phạm vi liên quan. **Không suy luận một chứng nhận CSP chứng minh tenant hoặc ứng dụng của khách hàng đã phục hồi an toàn.**
+When needing evidence for customer-unobservable layers, use service documentation, contracts, assurance reports, or official support communications within scope. **Do not infer that a CSP certification proves a customer tenant or application recovered safely.**
 
-### 7.4. Hệ thống phụ trợ và chuỗi cung ứng
+### 7.4. Supporting Systems and Supply Chain
 
-Một hệ thống mới dựng có thể bị tái xâm nhập qua runner CI/CD cũ, kho artifact bị chiếm, DNS bị sửa, webhook hoặc plugin không tin cậy, hoặc endpoint của đối tác chưa được kiểm tra. Danh sách dependency của recovery phải bao gồm đường cung cấp mã, secret, network egress, backup agent, quản trị từ xa và các tài khoản bên thứ ba có quyền truy cập.
+A newly built system can be re-compromised via old CI/CD runners, hijacked artifact registries, altered DNS, untrusted webhooks or plugins, or uninspected partner endpoints. Recovery dependency lists must cover code delivery paths, secrets, network egress, backup agents, remote management, and third-party accounts with access.
 
-## 8. Recovery assurance: Bộ kiểm tra trước khi mở lại traffic
+## 8. Recovery Assurance: Pre-Traffic Verification Suite
 
-Nên tổ chức kiểm tra theo cả **tính an toàn** và **khả năng phục vụ**, với kết quả được ghi riêng.
+Organize checks across both **security** and **serviceability**, recording results separately.
 
-| Nhóm kiểm tra | Tiêu chí ví dụ | Phương pháp / evidence |
+| Check Group | Example Criteria | Method / Evidence |
 |---|---|---|
-| **Nền tảng sạch** | Asset được tạo từ image, IaC hoặc bản phát hành đã phê duyệt; không còn đường persistence đã biết. | Resource list, artifact digest, diff cấu hình, kết quả review và quét kỹ thuật. |
-| **Lỗ hổng và root cause** | Đường khai thác liên quan đã được khắc phục hoặc ngăn chặn có hiệu lực. | Patch/build, config, thử lại an toàn, change ticket. |
-| **Danh tính/đặc quyền** | Token bị lộ đã vô hiệu hóa; quyền cần thiết được cấp tối thiểu; MFA/SSO phù hợp. | Identity inventory, session revoke, policy diff, access review, test quyền. |
-| **Dữ liệu** | Restore đúng điểm đã chọn; các kiểm tra nhất quán và đối soát đạt điều kiện nghiệp vụ. | Backup catalog, result restore, checksums, integrity query, business sign-off. |
-| **Networking** | Chỉ có đường kết nối được phê duyệt; không còn kết nối quản trị hoặc trust path đáng ngờ. | Network policy/firewall diff, route, flow log và thử reachability được phép. |
-| **Logging/detection** | Audit quan trọng đến nơi tập trung, rule phát hiện hoạt động, có người trực. | Synthetic event, SIEM query, alert/ticket, ingestion lag. |
-| **Ứng dụng** | Các luồng nghiệp vụ chủ yếu đáp ứng điều kiện chức năng và hiệu năng. | Integration test, smoke test, error rate, latency, trace/log. |
-| **Khả năng phục hồi** | Backup và đường quay lui/khôi phục phù hợp kế hoạch. | Diễn tập/kiểm tra restore, rollback rehearsal, runbook đã duyệt. |
-| **Giới hạn còn lại** | Các trạng thái chưa hoàn tất được ghi, phê duyệt và theo dõi. | Exception/risk register, owner, due date, điều kiện chấp nhận. |
+| **Clean foundation** | Assets built from approved images, IaC, or releases; no known persistence paths. | Resource lists, artifact digests, config diffs, review and technical scan results. |
+| **Flaws and root cause** | Relevant exploit paths fixed or effectively blocked. | Patches/builds, configs, safe re-tests, change tickets. |
+| **Identity/privileges** | Exposed tokens disabled; needed privileges minimized; MFA/SSO proper. | Identity inventory, session revocations, policy diffs, access reviews, permission tests. |
+| **Data** | Restored to selected point; consistency and reconciliation meet business conditions. | Backup catalogs, restore results, checksums, integrity queries, business sign-off. |
+| **Networking** | Only approved connection paths; no suspicious management or trust paths. | Network policy/firewall diffs, routes, flow logs, authorized reachability tests. |
+| **Logging/detection** | Critical audits reach central sink, detection rules active, on-call present. | Synthetic events, SIEM queries, alerts/tickets, ingestion lag. |
+| **Application** | Primary business flows meet functional and performance conditions. | Integration tests, smoke tests, error rates, latency, traces/logs. |
+| **Recoverability** | Backups and rollback/recovery paths match plan. | Restore drills/checks, rollback rehearsals, approved runbooks. |
+| **Remaining limits** | Incomplete items logged, approved, and tracked. | Exception/risk register, owners, due dates, acceptance conditions. |
 
-Cần hiểu **giới hạn của phép kiểm tra**. Một bản quét không có phát hiện không chứng minh toàn bộ hệ thống sạch; một truy vấn checksum không chứng minh mọi giao dịch nghiệp vụ đều đúng; một synthetic alert thành công không chứng minh mọi kỹ thuật tấn công đều có thể phát hiện. Kết luận phải ghi phạm vi, thời điểm và nguồn bằng chứng.
+Understand **verification limitations**. A clean scan does not prove the entire system is clean; a checksum query does not prove every business transaction is right; one successful synthetic alert does not prove every attack technique is detectable. Conclusions must state scope, time, and evidence sources.
 
-### Kiểm thử quyền ở trạng thái phục hồi
+### Testing Privileges in the Recovered State
 
-Đừng chỉ xác minh người quản trị đăng nhập được. Hãy kiểm tra người dùng bình thường không có quyền mới ngoài dự kiến, service account chỉ có quyền cần, kết nối liên vùng/tài khoản tuân theo trust policy, và các API nhạy cảm từ chối truy cập không hợp lệ. Có thể dùng tài khoản thử và phép thử an toàn đã được phê duyệt để xác minh hành vi.
+Do not merely verify admins can log in. Verify regular users lack unexpected new privileges, service accounts hold only needed rights, cross-region/account connections obey trust policies, and sensitive APIs deny invalid access. Use test accounts and approved safe checks to verify behavior.
 
-### Kiểm thử logging khi mở lại
+### Testing Logging Upon Reopening
 
-Cần xác nhận telemetry vẫn chạy khi workload mới được cấp phát hoặc thay region/cluster. Một hệ thống có thể phục hồi chức năng nhưng mất audit vì agent chưa cài, connector thiếu quyền hoặc log sink còn trỏ tới account bị cô lập. Nên phát sinh sự kiện thử không nhạy cảm, theo dõi từ nguồn đến đích và kiểm tra cảnh báo cho các hành vi trọng yếu.
+Confirm telemetry still flows when workloads provision anew or shift regions/clusters. A system may recover functionally yet drop audits because agents are missing, connectors lack permissions, or log sinks still point to isolated accounts. Emit non-sensitive test events, trace from source to destination, and test critical-behavior alerts.
 
-## 9. Phục hồi theo giai đoạn và quyết định go/no-go
+## 9. Phased Recovery and Go/No-Go Decisions
 
-Với hệ thống quan trọng, chia thành các mức:
+For critical systems, divide into stages:
 
-1. **Isolation validation:** môi trường sạch vẫn cách ly; thực hiện scan, kiểm tra secret, dữ liệu và chức năng bằng đầu vào an toàn.
-2. **Restricted service:** cho phép nhân viên/nhóm thử nghiệm đã xác định truy cập; hạn chế external integration, quyền ghi và lưu lượng nếu cần.
-3. **Controlled release:** mở một phần traffic, theo dõi error rate, dữ liệu, authentication, latency, hành vi mạng và cảnh báo tái xâm nhập.
-4. **Full service:** tăng lưu lượng và cho phép các chức năng đã được duyệt; tiếp tục giám sát tăng cường theo kế hoạch.
-5. **Operational handover:** giao cho nhóm vận hành thông thường khi incident lead và chủ nghiệp vụ chấp thuận các điều kiện kết thúc giai đoạn tăng cường.
+1. **Isolation validation:** clean environment stays isolated; run scans, secret checks, data checks, and functional checks with safe inputs.
+2. **Restricted service:** grant access to identified staff/test cohorts; restrict external integrations, write rights, and traffic as needed.
+3. **Controlled release:** open partial traffic; watch error rates, data, authentication, latency, network behavior, and re-intrusion alerts.
+4. **Full service:** increase traffic and enable approved functions; maintain planned heightened monitoring.
+5. **Operational handover:** hand over to normal ops once incident lead and business owner approve closing the heightened phase.
 
-Các ngưỡng cho go/no-go phải được xác định phù hợp với từng dịch vụ. Một ví dụ có thể yêu cầu: 100% luồng thanh toán thử trong phạm vi đạt, không có alert bảo mật nghiêm trọng chưa giải thích trong thử nghiệm, mọi dịch vụ logging bắt buộc có event xác minh, backlog message queue được đối soát và người trực xác nhận sẵn sàng. Đây là tiêu chí **minh họa**, cần được đơn vị vận hành phê duyệt.
+Go/no-go thresholds must suit each service. One example might require: 100% of in-scope test payment flows pass, zero unexplained severe security alerts during testing, every mandatory logging service shows verified events, message queue backlogs reconciled, and on-call readiness confirmed. These are **illustrative** criteria requiring operational approval.
 
-### Khi phát hiện dấu hiệu tái xâm nhập
+### When Signs of Re-Intrusion Appear
 
-Nếu xuất hiện kết nối độc hại, quyền lạ hoặc lỗi integrity liên quan sự cố trong giai đoạn mở lại: **dừng tăng traffic, đưa tài nguyên liên quan về chế độ hạn chế/cô lập theo runbook, bảo toàn bằng chứng mới, đánh giá lại phạm vi và nguyên nhân**. Quyết định quay lui phải kiểm tra độ tin cậy của điểm quay lui, không tự động phục hồi lại hệ thống cũ đã bị xâm nhập.
+If malicious connections, rogue privileges, or incident-related integrity errors surface during reopening: **halt traffic expansion, return affected resources to restricted/isolated mode per runbook, preserve new evidence, and reassess scope and cause**. Rollback decisions must verify trustworthiness of the rollback target, never auto-reverting to old compromised systems.
 
-Quy trình escalation phải có tên vai trò và đầu mối trực. Trong khẩn cấp, nhóm kỹ thuật cần biết ai có thể thực hiện hành động bảo vệ ngay và ai phải được thông báo/phê duyệt theo chính sách.
+Escalation procedures must name roles and on-call contacts. In emergencies, technical teams need clarity on who can execute immediate protective actions and who must be notified/approve per policy.
 
-## 10. RACI và truyền thông trong recovery
+## 10. RACI and Communication During Recovery
 
-Recovery thường là công việc liên nhóm. Một người chịu trách nhiệm giải trình rõ ràng cho mỗi quyết định giúp tránh tình trạng nhiều đội cho rằng đội khác sẽ xác nhận rủi ro.
+Recovery is usually cross-team work. A single clear accountable owner per decision prevents teams from assuming another team is validating the risk.
 
-| Vai trò | Trách nhiệm thường gặp |
+| Role | Typical Responsibilities |
 |---|---|
-| **Incident Commander / Incident Lead** | Điều phối, chốt tình hình, quản lý quyết định, kênh truyền thông và giai đoạn chuyển tiếp. |
-| **Security/Incident Response** | Đánh giá nguy cơ tái xâm nhập, điều kiện containment/eradication, kiểm tra an ninh và bảo toàn bằng chứng. |
-| **Platform/Cloud Operations** | Dựng hạ tầng sạch, restore, thay đổi cấu hình, theo dõi runtime, triển khai rollback. |
-| **Application Owner / Engineering** | Xác nhận chức năng, dependency, transaction, phiên bản triển khai và điều kiện nghiệp vụ. |
-| **Data Owner / DBA** | Chọn/kiểm tra điểm khôi phục, tính toàn vẹn, đối soát dữ liệu và mức mất dữ liệu. |
-| **Business Service Owner** | Xác định ưu tiên, minimum viable service, chấp nhận kết quả vận hành và tác động nghiệp vụ. |
-| **Risk/Legal/Privacy/Communications** | Tham gia khi có nghĩa vụ báo cáo, bảo vệ dữ liệu, pháp lý hoặc truyền thông tới các bên liên quan. |
-| **CSP/MSP/Third party** | Hỗ trợ hoặc thực hiện phần trách nhiệm theo hợp đồng, cung cấp dữ liệu/kết quả cần thiết. |
+| **Incident Commander / Incident Lead** | Coordinate, lock situation status, manage decisions, comms channels, and transition phases. |
+| **Security/Incident Response** | Assess re-intrusion risk, containment/eradication conditions, security checks, and evidence preservation. |
+| **Platform/Cloud Operations** | Build clean infrastructure, restore, apply config changes, monitor runtime, execute rollbacks. |
+| **Application Owner / Engineering** | Confirm functionality, dependencies, transactions, release versions, and business conditions. |
+| **Data Owner / DBA** | Select/verify restore points, integrity, data reconciliation, and data loss levels. |
+| **Business Service Owner** | Set priorities, minimum viable service, accept operational results and business impact. |
+| **Risk/Legal/Privacy/Communications** | Engage when reporting, data protection, legal, or stakeholder comms obligations apply. |
+| **CSP/MSP/Third party** | Support or execute contracted duties, supply required data/outputs. |
 
-Với một hệ thống có nhiều chủ sở hữu, có thể tạo ma trận **Responsible, Accountable, Consulted, Informed (RACI)** riêng cho restore database, rotate credential, mở traffic, nghiệm thu và quyết định chấp nhận rủi ro. Gán chính xác người *accountable* theo quy trình thực tế, không mặc định mọi quyết định chỉ thuộc đội security.
+For multi-owner systems, create a dedicated **Responsible, Accountable, Consulted, Informed (RACI)** matrix for database restores, credential rotations, traffic opening, acceptance, and risk acceptance. Assign the actual *accountable* person per real workflow—never assume security owns every decision.
 
-### Thông tin tới các bên liên quan
+### Communicating with Stakeholders
 
-Thông báo recovery nên phân biệt: dịch vụ nào đang hoạt động, chức năng nào còn giới hạn, dữ liệu/giao dịch nào chưa đối soát, mức độ tin cậy về việc ngăn tái xâm nhập, thời điểm đánh giá tiếp theo và đầu mối hỗ trợ. Tránh tuyên bố "đã khôi phục hoàn toàn" chỉ dựa trên việc ứng dụng trả lời request, hoặc thông báo mất dữ liệu bằng con số chưa được xác minh.
+Recovery notices should distinguish: which services are live, which functions remain restricted, which data/transactions remain unreconciled, confidence in preventing re-intrusion, next review time, and support contacts. Avoid claiming "fully recovered" merely because the app answers requests, or citing unverified data-loss numbers.
 
-Nếu sự cố có liên quan dữ liệu cá nhân, khách hàng, nhà cung cấp hoặc nghĩa vụ thông báo, cần phối hợp đúng bộ phận phụ trách và căn cứ pháp lý/hợp đồng thực tế. Việc khôi phục kỹ thuật không tự kết thúc trách nhiệm báo cáo hoặc bảo toàn chứng cứ.
+If personal data, customers, vendors, or notification duties are involved, coordinate with proper teams based on real legal/contractual grounds. Technical recovery does not automatically end reporting or evidence preservation duties.
 
-## 11. Hồ sơ bằng chứng của một lần recovery
+## 11. Evidence Record of a Recovery Event
 
-Một hồ sơ recovery có thể dùng trong hệ thống incident management hoặc GRC. Mẫu sau là **YAML minh họa** để liên kết tình trạng, kiểm thử, quyết định và bằng chứng; không phải cấu hình trực tiếp cho một công cụ cụ thể:
+A recovery record can live in incident management or GRC tools. The following is an **illustrative YAML** linking status, tests, decisions, and evidence—not a direct configuration for any specific tool:
 
 ~~~yaml
 incident:
@@ -304,8 +304,8 @@ objectives:
   rto_minutes: 240
   rpo_minutes: 15
   minimum_viable_service:
-    - "Xem trạng thái đơn hàng"
-    - "Tạo đơn hàng thử theo quy trình an toàn"
+    - "View order status"
+    - "Create test order via safe workflow"
 
 recovery:
   strategy: "clean-rebuild-and-verified-restore"
@@ -328,9 +328,9 @@ verification:
 
 assessment:
   result: "FAIL"
-  reason: "Chưa hoàn tất đối soát dữ liệu đơn hàng"
+  reason: "Order data reconciliation incomplete"
   remediation_owner: "Orders Data Owner"
-  next_action: "Đối soát payment events và retry queue trước khi mở ghi"
+  next_action: "Reconcile payment events and retry queue before enabling writes"
 
 evidence:
   - "secure-evidence/IR-RECOVERY-EXAMPLE-026/asset-inventory"
@@ -345,126 +345,126 @@ approval:
   review_required: true
 ~~~
 
-Các mốc thời gian, ID, giá trị true/false và tên nhóm là **giả định dành cho bài học**. Dù nền tảng sạch, quyền đã thay và smoke test đạt, việc chưa đối soát dữ liệu khiến tiêu chí nghiệm thu tổng thể **FAIL** và quyết định hiện tại là **NO_GO**. Nếu có yêu cầu mở dịch vụ đọc hạn chế, phải lập một quyết định khác với phạm vi/điều kiện đã được phê duyệt.
+Timestamps, IDs, booleans, and team names are **hypothetical for this lesson**. Even with a clean foundation, rotated privileges, and passing smoke tests, incomplete data reconciliation makes overall acceptance **FAIL** and the current decision **NO_GO**. If restricted read-only access is requested, a separate decision with approved scope/conditions must be issued.
 
-### Bằng chứng tối thiểu cần lưu
+### Minimum Evidence to Retain
 
-Một recovery record nên gắn với:
+A recovery record should reference:
 
-- **Incident ID, asset/service IDs, phạm vi và timeline:** nguồn thời gian UTC, người thu thập, liên kết tài nguyên.
-- **Mục tiêu và quyết định:** RTO/RPO, ưu tiên nghiệp vụ, phương án được chọn, người phê duyệt và lý do.
-- **Nguồn khôi phục:** image/build, IaC version, backup ID, restore point và kết quả kiểm tra nguồn.
-- **Kết quả thực hiện:** change tickets, runbook step, phiên bản trước/sau, lỗi và rollback nếu xảy ra.
-- **Kết quả kỹ thuật:** cấu hình bảo mật, IAM, network, vulnerability checks, logging/detection, health và dữ liệu.
-- **Kết quả nghiệp vụ:** thử nghiệm luồng quan trọng, đối soát giao dịch, mất dữ liệu đã xác minh, các giới hạn còn lại.
-- **Phát hiện và ngoại lệ:** trạng thái, rủi ro còn lại, người chịu trách nhiệm, thời hạn và kết quả retest.
-- **Phê duyệt chuyển giao:** go/no-go, người ký quyết định, thời điểm, mức phục hồi được chấp nhận và kế hoạch giám sát.
+- **Incident ID, asset/service IDs, scope, and timeline:** UTC time sources, collectors, resource links.
+- **Objectives and decisions:** RTO/RPO, business priorities, chosen option, approvers, and rationale.
+- **Recovery sources:** image/build, IaC version, backup ID, restore point, and source check results.
+- **Execution results:** change tickets, runbook steps, before/after versions, errors, and any rollbacks.
+- **Technical results:** security configs, IAM, network, vulnerability checks, logging/detection, health, and data.
+- **Business results:** critical flow tests, transaction reconciliation, verified data loss, remaining limits.
+- **Findings and exceptions:** statuses, residual risks, owners, deadlines, and retest results.
+- **Transition approval:** go/no-go, signatories, timestamps, accepted recovery level, and monitoring plan.
 
-Bằng chứng có thể chứa dữ liệu nhạy cảm và thông tin điều tra; phải lưu ở kho được phân quyền, có lịch sử truy cập và thời hạn giữ phù hợp. Không đưa credential, bản sao dữ liệu khách hàng hay toàn bộ artifact forensics vào báo cáo chia sẻ rộng.
+Evidence may contain sensitive data and investigative details; store in an access-controlled repository with access logs and proper retention. Never embed credentials, customer data copies, or full forensic artifacts in broadly shared reports.
 
-## 12. Đo chất lượng recovery bằng chỉ số có kiểm chứng
+## 12. Measuring Recovery Quality with Verifiable Metrics
 
-| Chỉ số | Mục tiêu đo | Cách xác minh và giới hạn |
+| Metric | Measurement Goal | Verification and Limitations |
 |---|---|---|
-| **Actual recovery duration** | Thời gian thực tế đạt điều kiện nghiệp vụ đã định nghĩa. | Mốc khởi đầu, điều kiện kết thúc, timeline và chấp thuận của owner; không dùng thời gian VM boot. |
-| **RTO achievement** | Dịch vụ đạt mục tiêu thời gian hay không. | So sánh duration với RTO đã phê duyệt của đúng dịch vụ và mức chức năng. |
-| **Actual data recovery gap** | Khoảng dữ liệu bị lùi hoặc còn thiếu chưa đối soát. | Backup point, event ledger và kết quả reconciliation; không dựa riêng timestamp snapshot. |
-| **RPO achievement** | Mất dữ liệu nằm trong mức cho phép hay không. | So sánh kết quả dữ liệu thực với RPO; đánh dấu chưa rõ nếu chưa đối soát. |
-| **Recovery test pass rate** | Tỷ lệ tiêu chí kỹ thuật/nghiệp vụ đạt trong phạm vi kiểm tra. | Báo riêng FAIL/INCONCLUSIVE, test nào là bắt buộc và test nào chưa thực hiện. |
-| **Clean-state coverage** | Tỷ lệ asset được xác minh từ nguồn tin cậy, quyền và baseline đạt. | Đối chiếu inventory; node mới/đã scale cũng nằm trong phạm vi. |
-| **Reinfection/recurrence signal** | Có dấu hiệu tái xâm nhập hoặc lỗi tương tự sau mở lại không. | EDR/SIEM, audit log, threat hunting và thời gian quan sát; không có alert không bảo đảm sạch. |
-| **Open residual risks** | Số rủi ro chưa khắc phục, mức ưu tiên và tuổi của ngoại lệ. | Risk register, owner, người phê duyệt, thời hạn và điều kiện review. |
-| **Exercise readiness** | Runbook và khả năng phục hồi có được diễn tập định kỳ theo rủi ro không. | Kết quả tabletop/restore test, những gì không được thử và hành động cải tiến. |
+| **Actual recovery duration** | Actual time to meet defined business conditions. | Start milestone, end conditions, timeline, owner sign-off; do not use VM boot time. |
+| **RTO achievement** | Whether service met its time target. | Compare duration against approved RTO for that exact service and function tier. |
+| **Actual data recovery gap** | Rolled-back or unreconciled missing data interval. | Backup point, event ledger, reconciliation results; never rely solely on snapshot timestamps. |
+| **RPO achievement** | Whether data loss stayed within permitted bounds. | Compare actual data outcome against RPO; mark unknown if unreconciled. |
+| **Recovery test pass rate** | Share of technical/business criteria passing within test scope. | Report FAIL/INCONCLUSIVE separately, noting mandatory vs unexecuted tests. |
+| **Clean-state coverage** | Share of assets verified from trusted sources, privileges, and baseline. | Reconcile against inventory; newly scaled nodes remain in scope. |
+| **Reinfection/recurrence signal** | Any signs of re-intrusion or similar defects post-reopen? | EDR/SIEM, audit logs, threat hunting, observation window; no alerts does not guarantee clean. |
+| **Open residual risks** | Unresolved risks, priorities, and exception age. | Risk register, owners, approvers, deadlines, review triggers. |
+| **Exercise readiness** | Are runbooks and recoverability exercised periodically per risk? | Tabletop/restore test outputs, untested areas, improvement actions. |
 
-Để báo cáo recovery trung thực, cần tách **khả năng khôi phục đã đo** khỏi **giới hạn chưa được kiểm chứng**. Một bài diễn tập trên staging có thể xác nhận quy trình restore nhưng không chứng minh chắc chắn RTO của production nếu dung lượng, cấu hình, dependency hoặc lưu lượng khác đáng kể.
+For honest recovery reporting, separate **measured recoverability** from **unverified limitations**. A staging drill confirms restore procedures yet cannot definitively prove production RTO if capacity, configs, dependencies, or traffic differ significantly.
 
-## 13. Tình huống thực hành: Ransomware trên hệ thống xử lý hóa đơn
+## 13. Practice Scenario: Ransomware on an Invoicing System
 
-Một công ty có hệ thống hóa đơn chạy trên ba VM và một managed database. Một nhân viên vận hành phát hiện mã hóa trái phép trên một VM, trong khi audit cloud ghi nhận một tài khoản có quyền cao vừa tạo access key mới và sửa chính sách backup. Nhóm hạ tầng xác nhận bản backup gần nhất có thể giải mã được và đề xuất khôi phục nguyên trạng VM từ snapshot rồi mở lại kết nối với database để đáp ứng RTO.
+A company runs an invoicing system on three VMs and a managed database. An operator detects unauthorized encryption on one VM, while cloud audits show a high-privilege account recently created a new access key and altered backup policies. Infrastructure confirms the latest backup decrypts and proposes restoring the VM verbatim from snapshot and reopening database connectivity to meet RTO.
 
-Dữ kiện ban đầu:
+Initial facts:
 
-- VM bị ảnh hưởng đã được cách ly; chưa xác định toàn bộ tài khoản/secret mà kẻ tấn công có thể đã truy cập.
-- Snapshot VM gần nhất được tạo **sau thời điểm đầu tiên nghi ngờ xâm nhập**.
-- Có một golden image đã phê duyệt trước sự cố và backup database được lưu ở tài khoản khác.
-- Tài khoản cloud dùng cho backup vẫn chia sẻ một trust relationship với tài khoản bị ảnh hưởng.
-- Bộ phận kinh doanh cần xem hóa đơn gấp, nhưng chức năng tạo hóa đơn mới có thể tạm ngừng.
-- Hệ thống SIEM chưa ghi nhận được log từ môi trường recovery mới.
+- The affected VM is isolated; not all accounts/secrets the attacker may have accessed are known.
+- The latest VM snapshot was created **after the earliest suspected intrusion time**.
+- A pre-incident approved golden image exists, and database backups reside in another account.
+- The cloud backup account still shares a trust relationship with the compromised account.
+- Business urgently needs to view invoices, though creating new invoices can be paused temporarily.
+- SIEM has not yet received logs from the new recovery environment.
 
-### Câu hỏi
+### Questions
 
-1. Có nên khôi phục nguyên trạng VM từ snapshot gần nhất rồi mở production ngay không? Vì sao?
-2. Những đường tái xâm nhập và nguồn bằng chứng nào phải được kiểm tra?
-3. Có thể cung cấp dịch vụ tối thiểu theo cách nào để cân bằng nhu cầu kinh doanh và an toàn?
-4. Điều kiện và bằng chứng nào đủ để đưa chức năng tạo hóa đơn trở lại?
+1. Should the VM be restored verbatim from the latest snapshot and opened to production immediately? Why or why not?
+2. Which re-intrusion paths and evidence sources must be checked?
+3. How can minimal service be provided to balance business urgency and safety?
+4. What conditions and evidence suffice to restore invoice creation?
 
-### Hướng giải quyết
+### Solution Approach
 
-**1. Bảo toàn chứng cứ và điều tra phạm vi.** Lưu bằng chứng VM, audit thay đổi quyền và backup policy, lịch sử tạo access key, kết nối và các snapshot liên quan theo quy trình. Xác định principal có thể truy cập máy chủ, database, backup và pipeline triển khai. Không xóa dữ liệu điều tra trước khi có quyết định phù hợp.
+**1. Preserve evidence and investigate scope.** Preserve VM evidence, permission and backup policy change audits, access key creation history, connections, and relevant snapshots per procedure. Identify principals able to access servers, databases, backups, and deployment pipelines. Do not delete investigative data before an appropriate decision.
 
-**2. Không tin ngay snapshot mới nhất.** Snapshot VM được tạo sau dấu hiệu xâm nhập có nguy cơ chứa persistence hoặc cấu hình bị cài cắm. Ưu tiên dựng VM mới từ golden image đã kiểm tra, cập nhật bản vá và hardening; chỉ nhập lại dữ liệu/cấu hình đã được xác minh. Kiểm tra tính tin cậy của nguồn golden image và hệ thống build.
+**2. Do not immediately trust the latest snapshot.** A VM snapshot taken after intrusion indicators risks containing persistence or planted configurations. Prefer building a fresh VM from the verified golden image, patching and hardening; import only verified data/configs. Verify trustworthiness of the golden image source and build system.
 
-**3. Kiểm tra identity và chuỗi cung ứng.** Thu hồi access key lạ, session liên quan, rà soát trust relationship với backup account, key policy, account quản trị và credential của ứng dụng. Nếu backup account chưa được bảo vệ độc lập thực sự, phải xác minh lại quyền truy cập và lịch sử thao tác trước khi sử dụng backup.
+**3. Inspect identities and supply chain.** Revoke rogue access keys and related sessions; review trust relationships with the backup account, key policies, admin accounts, and application credentials. If the backup account was not truly independently protected, re-verify its access rights and operation history before using backups.
 
-**4. Khôi phục trong vùng cô lập.** Dựng môi trường hạn chế kết nối, kiểm tra backup database, chọn điểm phục hồi an toàn dựa trên timeline, khôi phục vào môi trường thử nghiệm và kiểm tra integrity. Đối chiếu danh sách hóa đơn và giao dịch phát sinh quanh mốc sự cố; ghi rõ dữ liệu còn thiếu hoặc cần xử lý thủ công.
+**4. Recover inside an isolated zone.** Stand up a connectivity-restricted environment, inspect database backups, pick a safe restore point from the timeline, restore into testing, and verify integrity. Reconcile invoice lists and transactions around the incident timestamp; note missing data or items needing manual handling.
 
-**5. Phục hồi chức năng tối thiểu nếu được phê duyệt.** Có thể xem xét cung cấp **chế độ chỉ đọc** trên dữ liệu đã được xác minh và môi trường sạch, với quyền tối thiểu, giới hạn người dùng và quyết định chấp nhận rủi ro. Không bật chức năng tạo hóa đơn khi dữ liệu chưa nhất quán hoặc log/detection chưa sẵn sàng.
+**5. Restore minimal functionality if approved.** Consider offering **read-only mode** over verified data in a clean environment, with least privilege, restricted users, and a risk-acceptance decision. Do not enable invoice creation while data is inconsistent or logging/detection is unready.
 
-**6. Sửa và kiểm tra logging.** Cài/định tuyến lại audit từ hệ thống mới, tạo sự kiện kiểm thử có kiểm soát, kiểm tra SIEM nhận đúng, alert tới người trực và không có dấu hiệu xâm nhập mới trong cửa sổ đánh giá.
+**6. Fix and verify logging.** Reinstall/route audits from the new system, generate controlled test events, confirm SIEM receives them, alerts reach on-call, and no new intrusion signs appear during the evaluation window.
 
-**7. Go/no-go cho chức năng ghi.** Chỉ mở khi IAM, network, image/baseline, integrity, nghiệp vụ, logging và giám sát đạt tiêu chí; chủ nghiệp vụ và incident lead phê duyệt. Thực hiện canary, quan sát error/alert, sẵn sàng cô lập nếu dấu hiệu bất thường quay lại.
+**7. Go/no-go for write functionality.** Enable only once IAM, network, image/baseline, integrity, business logic, logging, and monitoring meet criteria; business owner and incident lead approve. Run canaries, watch errors/alerts, and stay ready to isolate if anomalies return.
 
-### Quyết định minh họa
+### Illustrative Decisions
 
-| Điều kiện | Trạng thái giả định ban đầu | Kết luận |
+| Condition | Initial Hypothetical State | Conclusion |
 |---|---|---|
-| VM mới từ nguồn sạch | Chưa triển khai | Không dùng snapshot VM nghi nhiễm làm nguồn tin cậy duy nhất. |
-| Quyền cloud và backup trust | Chưa xác minh | Có nguy cơ tái xâm nhập, cần đóng trước khi mở kết nối rộng. |
-| Backup database | Có thể giải mã; chưa đối soát | Chưa đủ bằng chứng về điểm khôi phục và dữ liệu. |
-| Môi trường logging | SIEM chưa nhận event | Chưa đạt tiêu chí quan sát. |
-| Nhu cầu đọc hóa đơn | Có nhu cầu khẩn | Có thể đánh giá phương án giới hạn, có người phê duyệt. |
-| Chức năng tạo hóa đơn | Chưa đủ gate | NO_GO cho chức năng ghi tới khi retest và phê duyệt. |
+| Fresh VM from clean source | Not deployed | Do not use suspected compromised VM snapshot as sole trusted source. |
+| Cloud permissions and backup trust | Unverified | Re-intrusion risk exists; close before opening broad connections. |
+| Database backup | Decryptable; unreconciled | Insufficient evidence on restore point and data. |
+| Logging environment | SIEM not receiving events | Fails observability criteria. |
+| Invoice read demand | Urgent need | Restricted option may be evaluated with authorized approval. |
+| Invoice creation function | Gates unmet | NO_GO for write functionality until retested and approved. |
 
-Đây là bài tập về **quyết định theo bằng chứng**: mức độ cấp thiết của nghiệp vụ ảnh hưởng thứ tự phục hồi và phạm vi dịch vụ tối thiểu, nhưng không làm biến mất yêu cầu xác minh mối đe dọa, dữ liệu và kiểm soát.
+This is an exercise in **evidence-based decision-making**: business urgency shapes recovery order and minimal service scope, yet never eliminates requirements to verify threats, data, and controls.
 
-## 14. Sai lầm thường gặp trong Recovery
+## 14. Common Mistakes in Recovery
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ cần ứng dụng chạy lại là đóng sự cố. | Có thể còn persistence, quyền chiếm đoạt hoặc dữ liệu sai. | Đặt gate về nền tảng, IAM, dữ liệu, logging và nghiệm thu nghiệp vụ. |
-| Khôi phục nguyên host từ snapshot sau thời điểm xâm nhập. | Đưa mã độc/cấu hình độc hại trở lại. | Đánh giá timeline, ưu tiên clean rebuild và kiểm chứng dữ liệu nhập lại. |
-| Mở traffic trước khi kiểm tra log và detection. | Tái xâm nhập không được nhận biết. | Test pipeline và alert trước khi mở rộng, giám sát tăng cường. |
-| Coi backup job success là chứng minh restore được. | Backup có thể lỗi, thiếu dữ liệu hoặc không giải mã được. | Diễn tập restore, kiểm tra integrity và dependency. |
-| Đổi mật khẩu nhưng bỏ qua token/role liên quan. | Kẻ tấn công vẫn dùng session hoặc quyền còn tồn tại. | Rà soát toàn bộ identity, trust, key và cơ chế thu hồi. |
-| Failover sang vùng dự phòng dùng chung quyền bị lộ. | Phạm vi xâm nhập chuyển sang môi trường dự phòng. | Xác minh tách biệt credential và quyền hiệu lực trước chuyển. |
-| Không đối soát giao dịch khi replay queue. | Thanh toán lặp, thiếu đơn hàng hoặc dữ liệu không nhất quán. | Kiểm tra idempotency, ledger, reconcile và phê duyệt data owner. |
-| Chỉ đo thời gian VM boot cho RTO. | Báo cáo sai trạng thái nghiệp vụ thực tế. | Định nghĩa thời điểm bắt đầu/kết thúc và điều kiện mức dịch vụ. |
-| Không giữ artifact điều tra trước reimage. | Mất bằng chứng root cause và không thể đối chiếu pháp lý. | Bảo toàn chứng cứ theo runbook và thẩm quyền trước hành động phá hủy. |
-| Rollback tự động về hệ thống cũ nghi nhiễm. | Tái mở đường xâm nhập. | Đặt rollback về điểm tin cậy/cô lập và quy trình no-go. |
-| Chấp nhận rủi ro không hạn và không owner. | Các điểm chưa khắc phục bị quên sau go-live. | Risk register có người duyệt, thời hạn, remediation và review. |
-| Không diễn tập recovery. | Đến khi sự cố xảy ra mới phát hiện backup/secret/ứng dụng không tương thích. | Thử khôi phục theo kịch bản có rủi ro, cập nhật runbook và kiểm tra lại. |
+| Closing the incident as soon as the app runs again. | Persistence, hijacked privileges, or corrupted data may remain. | Set gates across foundation, IAM, data, logging, and business sign-off. |
+| Restoring whole hosts from post-intrusion snapshots. | Reintroduces malware or malicious configurations. | Evaluate timeline, prefer clean rebuilds, and verify imported data. |
+| Opening traffic before checking logs and detections. | Re-intrusion goes unnoticed. | Test pipelines and alerts before expanding, with heightened monitoring. |
+| Treating backup job success as proof of recoverability. | Backups may be corrupt, incomplete, or undecryptable. | Rehearse restores, check integrity and dependencies. |
+| Changing passwords while ignoring related tokens/roles. | Attackers keep using surviving sessions or privileges. | Review all identities, trusts, keys, and revocation mechanisms. |
+| Failing over to a standby sharing exposed privileges. | Compromise shifts to the standby environment. | Verify credential separation and effective privileges before failover. |
+| Not reconciling transactions when replaying queues. | Duplicate payments, missing orders, or inconsistent data. | Check idempotency, ledgers, reconcile, and get data owner approval. |
+| Measuring only VM boot time for RTO. | Misreports actual business availability state. | Define start/end milestones and service-level conditions. |
+| Failing to preserve investigative artifacts before reimaging. | Loses root-cause proof and legal reconcilability. | Preserve evidence per runbook and authority before destructive acts. |
+| Auto-rolling back to old suspected compromised systems. | Reopens the intrusion path. | Set rollback targets to trusted/isolated points and define no-go workflows. |
+| Accepting risks without deadlines or owners. | Unremediated gaps are forgotten post-go-live. | Risk register with approvers, deadlines, remediation, and reviews. |
+| Never rehearsing recovery. | Discovering incompatible backups/secrets/apps only during an incident. | Test restores on risky scenarios, update runbooks, and re-verify. |
 
-## 15. Checklist nghiệm thu Recovery và bài tập tự đánh giá
+## 15. Recovery Acceptance Checklist and Self-Assessment Exercises
 
-Trước khi quyết định mở lại dịch vụ, người làm security assurance nên xác minh:
+Before deciding to reopen services, security assurance practitioners should verify:
 
-1. **Phạm vi:** Incident ID, danh sách tài sản và nguồn dữ liệu bị ảnh hưởng đã đầy đủ tới mức có thể đưa ra quyết định chưa? Các giới hạn còn chưa biết đã được ghi nhận?
-2. **Nguyên nhân và containment:** Các đường tái xâm nhập đã biết đã được xử lý hoặc kiểm soát đủ cho phạm vi phục hồi được phê duyệt chưa?
-3. **Nguồn tin cậy:** Image, IaC, artifact, backup, key, secret và môi trường quản trị được chọn có bằng chứng về nguồn gốc và tình trạng an toàn không?
-4. **Bảo toàn chứng cứ:** Snapshot, log, timeline và dữ liệu liên quan điều tra đã được lưu theo thẩm quyền trước thao tác xóa/rebuild chưa?
-5. **Dữ liệu:** Restore point, consistency, giao dịch còn thiếu, khả năng replay và đối soát với hệ thống ngoài đã được xác nhận chưa?
-6. **Chức năng:** Những luồng nghiệp vụ tối thiểu và toàn bộ phụ thuộc cần thiết đã được kiểm thử trên môi trường mục tiêu chưa?
-7. **Kiểm soát bảo mật:** IAM, MFA, session/token revoke, network segmentation, patch, hardening, audit log và detection có đạt tiêu chí không?
-8. **Quan sát sau mở lại:** Có canary, ngưỡng dừng, nguồn telemetry, người trực và phương án cô lập/rollback về trạng thái đáng tin không?
-9. **Mục tiêu:** RTO/RPO được báo bằng cách đo và đối soát phù hợp; trường hợp chưa đủ dữ liệu không bị ghi thành đạt?
-10. **Quyết định:** Ai phê duyệt go/no-go, dịch vụ được mở ở mức nào, những ngoại lệ/rủi ro còn lại có owner và thời hạn?
-11. **Bàn giao:** Nhóm vận hành và bộ phận nghiệp vụ đã nhận được timeline, giới hạn, bằng chứng, liên hệ khẩn và lịch review chưa?
-12. **Cải tiến:** Kết quả diễn tập/sự cố đã được chuyển thành thay đổi runbook, backup, IAM, architecture, logging và kiểm thử tiếp theo?
+1. **Scope:** Are Incident ID, affected asset lists, and data sources complete enough to decide? Are remaining unknown limits documented?
+2. **Cause and containment:** Are known re-intrusion paths addressed or controlled sufficiently for the approved recovery scope?
+3. **Trusted sources:** Do chosen images, IaC, artifacts, backups, keys, secrets, and admin environments have provenance and safety evidence?
+4. **Evidence preservation:** Were snapshots, logs, timelines, and investigative data saved under proper authority before delete/rebuild actions?
+5. **Data:** Are restore points, consistency, missing transactions, replay safety, and external system reconciliations confirmed?
+6. **Functionality:** Were minimum viable business flows and all required dependencies tested in the target environment?
+7. **Security controls:** Do IAM, MFA, session/token revocations, network segmentation, patches, hardening, audit logs, and detections meet criteria?
+8. **Post-reopen observation:** Are canaries, stop thresholds, telemetry sources, on-call responders, and isolation/rollback plans to trusted states ready?
+9. **Targets:** Are RTO/RPO reported via proper measurement and reconciliation, without marking incomplete data as met?
+10. **Decision:** Who approved go/no-go, at what service level, and do remaining exceptions/risks have owners and deadlines?
+11. **Handoff:** Have operations and business teams received timelines, limitations, evidence, emergency contacts, and review schedules?
+12. **Improvement:** Were drill/incident outcomes turned into runbook, backup, IAM, architecture, logging, and follow-up test updates?
 
-### Câu hỏi tình huống ngắn
+### Short Scenario Question
 
-Một dịch vụ đạt mục tiêu RTO vì ứng dụng đã hoạt động trong 2 giờ, nhanh hơn mốc 4 giờ. Tuy nhiên, nguồn logging không ghi nhận truy cập quản trị và chưa ai xác minh dữ liệu được restore từ bản sao lưu có trước thời điểm xâm nhập. Có thể kết luận Recovery đạt đầy đủ không?
+A service meets its RTO target because the application comes back online in 2 hours, beating the 4-hour mark. However, logging fails to capture admin access and no one verified whether the backup restored predates the intrusion. Can full Recovery acceptance be concluded?
 
-**Gợi ý:** Chưa thể kết luận. Mục tiêu thời gian đã đạt ở phạm vi nghiệp vụ được đo, nhưng **G3 — trusted data** và **G5 — security readiness** chưa có bằng chứng phù hợp. Cần giữ trạng thái chưa đạt hoặc chưa đủ bằng chứng tại các gate, giới hạn dịch vụ nếu cần và bổ sung kiểm tra trước khi duyệt khôi phục đầy đủ.
+**Hint:** Not yet. The time target was met for measured operational scope, yet **G3 — trusted data** and **G5 — security readiness** lack adequate evidence. Keep those gates failed or inconclusive, limit service if needed, and complete checks before approving full recovery.
 
-**Một quá trình Recovery có giá trị assurance khi hệ thống không chỉ hoạt động trở lại mà còn chứng minh được nguồn khôi phục đáng tin, dữ liệu và chức năng đúng, đường tái xâm nhập được kiểm soát, hoạt động giám sát sẵn sàng và mọi quyết định chấp nhận rủi ro đều có thể truy vết bằng bằng chứng.**
+**A Recovery process delivers assurance value when the system does not merely come back online, but proves recovery sources are trusted, data and functions are accurate, re-intrusion paths are controlled, monitoring is ready, and all risk-acceptance decisions trace cleanly to evidence.**

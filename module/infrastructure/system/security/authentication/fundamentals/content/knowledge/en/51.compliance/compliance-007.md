@@ -1,412 +1,412 @@
 # Privacy requirement
 
-## 1. Privacy requirement là gì?
+## 1. What is a privacy requirement?
 
-**Privacy requirement (yêu cầu quyền riêng tư)** là những điều kiện một hệ thống phải đáp ứng khi thu thập, sử dụng, lưu trữ, chia sẻ, bảo vệ và xóa dữ liệu liên quan đến con người. Trong authentication, dữ liệu không chỉ là username và password. Hệ thống còn xử lý email, số điện thoại, địa chỉ IP, thiết bị, vị trí gần đúng, lịch sử đăng nhập, MFA factor, passkey metadata, federation claims, session, recovery event và tín hiệu phát hiện gian lận.
+A **privacy requirement** defines the conditions a system must satisfy when collecting, using, storing, sharing, protecting, and deleting data related to individuals. In authentication, data is not limited to usernames and passwords. Systems also process email addresses, phone numbers, IP addresses, device attributes, approximate location, login history, MFA factors, passkey metadata, federation claims, sessions, recovery events, and fraud-detection signals.
 
-Authentication cần biết đủ thông tin để xác minh principal và bảo vệ tài khoản, nhưng thu thập quá nhiều có thể tạo rủi ro riêng tư, tăng hậu quả khi database bị lộ và làm dữ liệu được sử dụng ngoài mục đích ban đầu. Vì vậy, privacy requirement phải được xem xét ngay từ thiết kế luồng xác thực, không đợi đến lúc hoàn thiện giao diện hoặc viết chính sách quyền riêng tư.
+Authentication needs enough information to verify a principal and protect the account, yet collecting too much creates privacy risks, increases the blast radius of database leaks, and enables data use beyond its original purpose. Therefore, privacy requirements must be considered from the initial design of authentication flows, rather than waiting until the UI is finished or a privacy policy is drafted.
 
-Ví dụ: một ứng dụng cần xác minh người dùng bằng passkey. Relying Party thường cần public key credential, credential ID, thông tin liên kết account và kết quả user verification. Ứng dụng không cần nhận hoặc lưu dấu vân tay/khuôn mặt đã dùng để mở khóa authenticator. Nếu ứng dụng còn thu thập vị trí chính xác, danh bạ và lịch sử duyệt web mà không có mục đích xác thực cụ thể, phạm vi dữ liệu đã vượt quá nhu cầu của luồng.
+For example: an application needs to verify users with a passkey. The Relying Party typically needs the public key credential, credential ID, account binding information, and the user verification result. The application does not need to receive or store the fingerprint or face used to unlock the authenticator. If the application also collects precise location, contacts, and browsing history without a specific authentication purpose, the data scope exceeds what the flow requires.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, Privacy requirement kết nối credential, password, MFA, passkey, certificate, federation, token, session và account recovery. Người thiết kế cần vừa bảo vệ bí mật xác thực vừa giới hạn dữ liệu cá nhân theo mục đích, phạm vi và thời gian cần thiết.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, Privacy requirements connect credentials, passwords, MFA, passkeys, certificates, federation, tokens, sessions, and account recovery. Designers must both protect authentication secrets and limit personal data to the required purpose, scope, and duration.
 
-## 2. Privacy khác gì security?
+## 2. How does privacy differ from security?
 
-Privacy và security liên quan chặt chẽ nhưng trả lời các câu hỏi khác nhau:
+Privacy and security are closely related, yet answer different questions:
 
-| Góc nhìn | Câu hỏi | Ví dụ |
+| Perspective | Question | Example |
 | --- | --- | --- |
-| **Security** | Dữ liệu và hệ thống có được bảo vệ khỏi truy cập, sửa đổi hoặc phá hoại trái phép không? | Password verifier được hash và chỉ service xác thực được đọc. |
-| **Privacy** | Có nên thu thập dữ liệu này, dùng cho mục đích gì, chia sẻ với ai và giữ bao lâu? | Không lưu vị trí chính xác nếu chỉ cần quốc gia để phát hiện đăng nhập bất thường. |
-| **Data governance** | Ai sở hữu dữ liệu, ai phê duyệt mục đích, retention và quyền truy cập? | Privacy owner phê duyệt schema telemetry và thời hạn lưu. |
-| **Compliance** | Yêu cầu pháp lý, hợp đồng và chính sách nào áp dụng? | Đánh giá nghĩa vụ bảo vệ dữ liệu theo khu vực và loại dịch vụ. |
+| **Security** | Are data and systems protected against unauthorized access, modification, or destruction? | Password verifiers are hashed and readable only by the authentication service. |
+| **Privacy** | Should this data be collected, for what purpose, shared with whom, and kept how long? | Do not store precise location if only country is needed to detect anomalous logins. |
+| **Data governance** | Who owns the data, and who approves purpose, retention, and access rights? | The privacy owner approves telemetry schemas and retention durations. |
+| **Compliance** | Which legal, contractual, and policy requirements apply? | Assessing data protection obligations by jurisdiction and service type. |
 
-Một hệ thống có thể mã hóa dữ liệu rất tốt nhưng vẫn xâm phạm privacy nếu thu thập quá mức, giữ vô thời hạn hoặc dùng dữ liệu đăng nhập cho quảng cáo mà người dùng không được thông báo phù hợp. Ngược lại, xóa mọi log để giảm dữ liệu cũng có thể làm mất khả năng phát hiện account takeover và điều tra sự cố.
+A system can encrypt data very well yet still violate privacy if it over-collects, retains indefinitely, or uses login data for advertising without appropriate notice. Conversely, deleting all logs to minimize data can eliminate the ability to detect account takeovers and investigate incidents.
 
-Thiết kế tốt cần cân bằng mục đích xác thực, an toàn, khả năng kiểm toán và quyền riêng tư; từng loại dữ liệu phải có lý do, owner, quyền truy cập và vòng đời rõ ràng.
+Good design balances authentication purpose, safety, auditability, and privacy; each data category must have a clear rationale, owner, access control, and lifecycle.
 
-## 3. Nguyên tắc privacy-by-design
+## 3. Privacy-by-design principles
 
-Các nguyên tắc thường dùng khi thiết kế hệ thống authentication:
+Common principles when designing authentication systems:
 
-1. **Purpose limitation:** xác định mục đích cụ thể trước khi thu thập hoặc sử dụng dữ liệu.
-2. **Data minimization:** chỉ thu thập trường dữ liệu cần thiết cho mục đích đã xác định.
-3. **Transparency:** giải thích dễ hiểu dữ liệu nào được xử lý, vì sao và chia sẻ với ai.
-4. **Accuracy:** dữ liệu account, contact và trạng thái factor phải có cách cập nhật, sửa lỗi.
-5. **Storage limitation:** đặt thời hạn lưu và quy trình xóa hoặc ẩn danh khi hết mục đích.
-6. **Integrity and confidentiality:** giới hạn truy cập, bảo vệ khi truyền và khi lưu.
-7. **Accountability:** lưu bằng chứng về quyết định, quyền truy cập và việc thực hiện policy.
-8. **Privacy by default:** mặc định thu thập ít, chia sẻ hẹp và không bật theo dõi không cần thiết.
+1. **Purpose limitation:** define a specific purpose before collecting or using data.
+2. **Data minimization:** collect only the fields necessary for the defined purpose.
+3. **Transparency:** explain clearly what data is processed, why, and with whom it is shared.
+4. **Accuracy:** account, contact, and factor status data must have ways to be updated and corrected.
+5. **Storage limitation:** set retention limits and deletion or anonymization processes once the purpose ends.
+6. **Integrity and confidentiality:** restrict access and protect data in transit and at rest.
+7. **Accountability:** retain evidence of decisions, access rights, and policy enforcement.
+8. **Privacy by default:** collect minimally, share narrowly, and disable unnecessary tracking by default.
 
-Privacy-by-design không có nghĩa là bỏ mọi dữ liệu phục vụ bảo mật. Nó yêu cầu chứng minh vì sao một trường cần thiết, chọn độ chính xác tối thiểu đáp ứng mục đích và đặt giới hạn sử dụng.
+Privacy-by-design does not mean discarding all security data. It requires justifying why a field is necessary, choosing the minimum precision meeting the purpose, and setting usage limits.
 
-## 4. Lập inventory dữ liệu trong vòng đời authentication
+## 4. Inventorying data in the authentication lifecycle
 
-Trước khi thiết kế schema hoặc tích hợp nhà cung cấp, hãy lập inventory dữ liệu:
+Before designing schemas or integrating providers, build a data inventory:
 
-| Nhóm dữ liệu | Ví dụ | Mức nhạy cảm và lưu ý |
+| Data group | Examples | Sensitivity and notes |
 | --- | --- | --- |
-| Account identifiers | Username, email, phone, internal subject ID | Có thể nhận diện cá nhân; cần giới hạn hiển thị và tra cứu. |
-| Credential secrets | Password, TOTP seed, recovery code, API secret | Bí mật xác thực; không log, không lưu plaintext. |
-| Password verifier | Argon2id/bcrypt verifier và salt | Vẫn nhạy cảm vì có thể hỗ trợ offline guessing khi bị lộ. |
-| Passkey/WebAuthn | Credential ID, public key, RP/account mapping, authenticator metadata | Không lưu biometric template; metadata vẫn có thể nhận diện thiết bị hoặc người dùng. |
-| Certificate identity | Subject/SAN, serial, issuer, public key reference | Có thể liên kết cá nhân, thiết bị hoặc tổ chức. |
-| MFA state | Factor type, enrollment time, last-used time, challenge status | Có thể tiết lộ thói quen và mức bảo vệ tài khoản. |
-| Federation claims | Issuer, subject, email, name, groups, roles, tenant | Chỉ nhận claim cần thiết; tránh sao chép toàn bộ directory profile. |
-| Token/session | Token reference, session ID, expiry, assurance, client | Có thể cho phép truy cập; phải bảo vệ như credential. |
-| Security telemetry | IP, device signal, user agent, login time, risk result | Có thể tạo hồ sơ hành vi và vị trí. |
-| Recovery data | Recovery email/phone, recovery code status, proofing evidence | Rất nhạy cảm; recovery có thể thay đổi quyền kiểm soát account. |
-| Audit record | Actor, action, target, outcome, timestamp | Có thể chứa dữ liệu cá nhân và thông tin vận hành nhạy cảm. |
+| Account identifiers | Username, email, phone, internal subject ID | Can identify individuals; restrict display and lookup. |
+| Credential secrets | Password, TOTP seed, recovery code, API secret | Authentication secrets; never log, never store in plaintext. |
+| Password verifier | Argon2id/bcrypt verifier and salt | Still sensitive because it enables offline guessing if leaked. |
+| Passkey/WebAuthn | Credential ID, public key, RP/account mapping, authenticator metadata | Do not store biometric templates; metadata can still identify devices or users. |
+| Certificate identity | Subject/SAN, serial, issuer, public key reference | Can link to individuals, devices, or organizations. |
+| MFA state | Factor type, enrollment time, last-used time, challenge status | Can reveal habits and account protection posture. |
+| Federation claims | Issuer, subject, email, name, groups, roles, tenant | Accept only needed claims; avoid copying the entire directory profile. |
+| Token/session | Token reference, session ID, expiry, assurance, client | Can grant access; protect like credentials. |
+| Security telemetry | IP, device signals, user agent, login time, risk result | Can build behavioral and location profiles. |
+| Recovery data | Recovery email/phone, recovery code status, proofing evidence | Highly sensitive; recovery can alter account control. |
+| Audit record | Actor, action, target, outcome, timestamp | Can contain personal data and sensitive operational details. |
 
-Inventory cần ghi nguồn thu thập, mục đích, hệ thống lưu trữ, bên nhận, quyền truy cập, retention, cơ chế xóa và owner. Một trường dữ liệu có thể xuất hiện ở nhiều hệ thống; cần theo dõi cả bản sao trong cache, queue, log, backup và data warehouse.
+The inventory should document collection source, purpose, storage systems, recipients, access controls, retention, deletion mechanisms, and owner. A single field may appear across multiple systems; track copies in caches, queues, logs, backups, and data warehouses.
 
-## 5. Xác định mục đích và căn cứ xử lý
+## 5. Defining purpose and processing basis
 
-Mỗi hoạt động xử lý dữ liệu cần gắn với mục đích cụ thể, ví dụ:
+Every data processing activity must attach to a concrete purpose, for example:
 
-- Tạo và duy trì account.
-- Xác minh credential khi đăng nhập.
-- Gửi MFA challenge hoặc thông báo bảo mật.
-- Ngăn brute force, credential stuffing và account takeover.
-- Phát hành token hoặc duy trì session.
-- Liên kết danh tính qua federation.
-- Khôi phục account và xác minh thay đổi factor.
-- Điều tra sự cố và đáp ứng yêu cầu kiểm toán.
+- Creating and maintaining accounts.
+- Verifying credentials during login.
+- Sending MFA challenges or security notifications.
+- Preventing brute force, credential stuffing, and account takeover.
+- Issuing tokens or maintaining sessions.
+- Linking identities via federation.
+- Recovering accounts and verifying factor changes.
+- Investigating incidents and meeting audit requirements.
 
-Không dùng cụm từ chung chung như “cải thiện dịch vụ” để biện minh cho mọi loại telemetry. Nếu muốn dùng login history cho phân tích sản phẩm, quảng cáo hoặc profiling ngoài mục đích bảo mật, cần đánh giá riêng mục đích, căn cứ xử lý, thông báo và quyền lựa chọn phù hợp.
+Do not use vague phrases like "improving the service" to justify every type of telemetry. If login history is to be used for product analytics, advertising, or profiling beyond security purposes, separately evaluate purpose, legal basis, notices, and appropriate user choices.
 
-Consent không phải lúc nào cũng là căn cứ phù hợp cho xử lý dữ liệu authentication. Một số hoạt động có thể dựa trên hợp đồng, nghĩa vụ pháp lý hoặc lợi ích hợp pháp tùy bối cảnh và luật áp dụng. Không mặc định một checkbox đăng nhập có thể hợp thức hóa mọi hoạt động theo dõi.
+Consent is not always the right basis for processing authentication data. Certain activities may rely on contract, legal obligation, or legitimate interest depending on context and applicable law. Do not assume a single login checkbox legitimizes all tracking activities.
 
-Yêu cầu cụ thể khác nhau theo quốc gia, loại dữ liệu, vai trò controller/processor và dịch vụ. Cần đưa privacy/legal owner vào review khi xác định căn cứ, thông báo, chuyển dữ liệu xuyên biên giới hoặc quyền của chủ thể dữ liệu.
+Specific requirements vary by jurisdiction, data type, controller/processor role, and service. Involve privacy/legal owners in reviews when determining legal bases, notices, cross-border data transfers, or data subject rights.
 
-## 6. Data minimization trong account và credential
+## 6. Data minimization in accounts and credentials
 
-Account schema nên lưu những trường cần cho định danh, xác thực, liên lạc và nghiệp vụ đã xác định. Không thu thập ngày sinh, địa chỉ nhà, giới tính hoặc giấy tờ định danh nếu luồng authentication không cần chúng.
+Account schemas should store only fields needed for identification, authentication, communication, and defined business logic. Do not collect date of birth, home address, gender, or identity documents if the authentication flow does not need them.
 
-Một số thực hành:
+Practices:
 
-- Dùng internal subject ID ngẫu nhiên thay cho email làm khóa liên kết nội bộ lâu dài.
-- Giữ email/phone ở vùng dữ liệu có kiểm soát và chỉ hiển thị một phần khi cần.
-- Không dùng username/email làm secret; chúng thường có thể đoán hoặc công khai.
-- Tách credential verifier khỏi profile và business data.
-- Không sao chép toàn bộ thuộc tính từ IdP nếu chỉ cần subject và một vài claim.
-- Không lưu password gốc; lưu verifier theo password hashing scheme phù hợp.
-- Không lưu TOTP seed hoặc recovery code ở dạng plaintext.
-- Xóa dữ liệu enrollment tạm sau khi hoàn tất hoặc hết hạn.
+- Use a random internal subject ID instead of email as the long-term internal join key.
+- Keep email/phone in controlled data zones and mask partially when displayed if appropriate.
+- Never use username/email as a secret; they are often guessable or public.
+- Separate credential verifiers from profiles and business data.
+- Do not copy all attributes from an IdP if only subject and a few claims are needed.
+- Never store raw passwords; store verifiers using an appropriate password hashing scheme.
+- Never store TOTP seeds or recovery codes in plaintext.
+- Delete temporary enrollment data once completed or expired.
 
-Data minimization cũng áp dụng cho request. Nếu API chỉ cần subject ID và assurance level, đừng gửi toàn bộ profile, group list và lịch sử đăng nhập.
+Data minimization also applies to requests. If an API needs only subject ID and assurance level, do not send the entire profile, group list, and login history.
 
-## 7. Bảo vệ password và dữ liệu xác thực bí mật
+## 7. Protecting passwords and secret authentication data
 
-Password là dữ liệu người dùng cung cấp và cần được xử lý như bí mật:
+Passwords are user-supplied data and must be handled as secrets:
 
-- Chỉ nhận qua kênh TLS được cấu hình đúng.
-- Không ghi password vào log, trace, analytics, crash report hoặc support ticket.
-- Không gửi password sang service không cần xác minh credential.
-- Lưu password verifier bằng password hashing algorithm chuyên dụng với salt riêng và cost được benchmark.
-- Giới hạn quyền đọc verifier và tách khỏi dữ liệu profile.
-- Không trả verifier hoặc chi tiết kiểm tra password qua API.
-- Xóa password khỏi memory/request context sớm nhất có thể theo khả năng runtime.
+- Accept only over properly configured TLS channels.
+- Never log passwords into logs, traces, analytics, crash reports, or support tickets.
+- Never forward passwords to services that do not need to verify credentials.
+- Store password verifiers using a dedicated password hashing algorithm with unique salts and benchmarked cost parameters.
+- Restrict read access to verifiers and separate them from profile data.
+- Never return verifiers or password-check internals via APIs.
+- Clear passwords from memory/request context as early as runtime capabilities allow.
 
-Password verifier không phải dữ liệu vô hại. Khi database bị lộ, attacker có thể thử password offline. Vì vậy cần kiểm soát quyền truy cập, mã hóa storage phù hợp, backup, export và quy trình ứng phó khi compromise.
+Password verifiers are not harmless data. When a database leaks, attackers can test passwords offline. Therefore, enforce access controls, appropriate storage encryption, backup protections, export controls, and compromise response procedures.
 
-Không dùng password làm định danh, analytics key hoặc dữ liệu để so khớp giữa dịch vụ. Không gửi password qua email hoặc thông báo.
+Never use passwords as identifiers, analytics keys, or cross-service matching data. Never send passwords in emails or notifications.
 
-## 8. Privacy trong MFA và recovery factor
+## 8. Privacy in MFA and recovery factors
 
-MFA bổ sung dữ liệu về thiết bị, số điện thoại, authenticator và hành vi đăng nhập. Mỗi factor cần có mục đích và giới hạn:
+MFA adds data about devices, phone numbers, authenticators, and login behavior. Every factor needs a purpose and limits:
 
-| Factor | Dữ liệu có thể phát sinh | Yêu cầu privacy |
+| Factor | Data that may arise | Privacy requirements |
 | --- | --- | --- |
-| TOTP | Secret seed, enrollment time, last-used time | Không log seed/OTP; chỉ hiển thị seed trong enrollment có kiểm soát. |
-| SMS OTP | Phone number, provider, delivery status | Chỉ lưu số cần thiết; giới hạn bên nhận và retention metadata. |
-| Email OTP | Email, delivery status | Không dùng email xác thực cho marketing nếu chưa có mục đích/căn cứ riêng. |
-| Push MFA | Device token, push status, approval/deny time | Không thu thập thêm danh bạ/vị trí nếu không cần; giải thích dữ liệu thiết bị. |
-| Recovery code | Verifier, trạng thái used/revoked | Lưu verifier an toàn; không lưu mã hiển thị plaintext. |
-| Security key | Credential ID, public key, authenticator metadata | Chỉ lưu metadata cần để xác minh và quản lý credential. |
+| TOTP | Secret seed, enrollment time, last-used time | Never log seeds/OTPs; display seed only during controlled enrollment. |
+| SMS OTP | Phone number, provider, delivery status | Store only needed numbers; limit recipients and metadata retention. |
+| Email OTP | Email, delivery status | Do not use auth emails for marketing without separate purpose/basis. |
+| Push MFA | Device token, push status, approval/deny time | Do not collect contacts/location unnecessarily; explain device data. |
+| Recovery code | Verifier, used/revoked status | Store verifiers securely; never store displayed plaintext codes. |
+| Security key | Credential ID, public key, authenticator metadata | Store only metadata needed for verification and credential management. |
 
-Người dùng cần biết factor nào đang đăng ký và có cách xem, thay thế hoặc thu hồi factor theo quy trình xác minh an toàn. Thông báo bảo mật nên tránh tiết lộ dữ liệu quá mức trong subject/email preview hoặc trên thiết bị dùng chung.
+Users should know which factors are registered and have ways to view, replace, or revoke them via secure verification procedures. Security notifications should avoid leaking excessive details in email subjects/previews or on shared devices.
 
-## 9. Passkey, WebAuthn và biometric privacy
+## 9. Passkeys, WebAuthn, and biometric privacy
 
-Với WebAuthn/passkey, relying party thường lưu credential ID, public key, user handle và metadata cần cho xác minh. Relying party không nhận private key của authenticator.
+With WebAuthn/passkeys, the relying party typically stores credential ID, public key, user handle, and verification metadata. The relying party does not receive the authenticator's private key.
 
-Khi authenticator dùng dấu vân tay hoặc khuôn mặt để mở khóa passkey, việc so khớp biometric thường diễn ra cục bộ trên authenticator/device. Relying party nhận assertion và cờ user presence/user verification theo protocol, không nhận ảnh khuôn mặt hay mẫu vân tay từ ceremony chuẩn.
+When an authenticator uses a fingerprint or face to unlock a passkey, biometric matching typically happens locally on the authenticator/device. The relying party receives the assertion and user presence/user verification flags per protocol, not face images or fingerprint templates from a standard ceremony.
 
-Yêu cầu:
+Requirements:
 
-- Không yêu cầu hoặc thu thập biometric template nếu ứng dụng không có chức năng riêng cần xử lý dữ liệu đó.
-- Không diễn giải cờ user verification thành danh tính sinh trắc học cụ thể; nó chỉ cho biết authenticator đã đáp ứng yêu cầu xác minh người dùng theo cơ chế của nó.
-- Lưu credential metadata tối thiểu và giới hạn truy cập.
-- Giải thích nếu hệ thống thu thập thông tin về loại authenticator, backup eligibility/state hoặc device model.
-- Có quy trình xóa credential khi người dùng gỡ passkey hoặc account bị đóng.
-- Không dùng attestation để fingerprint người dùng/thiết bị vượt quá mục đích đã thông báo.
+- Do not request or collect biometric templates unless the application has a dedicated function requiring that data.
+- Do not interpret the user verification flag as a specific biometric identity; it only indicates the authenticator satisfied user verification according to its mechanism.
+- Store minimal credential metadata and restrict access.
+- Explain if the system collects authenticator type, backup eligibility/state, or device model information.
+- Maintain procedures to delete credentials when users remove passkeys or close accounts.
+- Do not use attestation to fingerprint users/devices beyond disclosed purposes.
 
-Passkey đồng bộ giữa thiết bị có thể tạo metadata từ hệ sinh thái nhà cung cấp. Cần hiểu rõ bên nào quản lý đồng bộ, dữ liệu nào được chia sẻ và tổ chức có yêu cầu authenticator gắn thiết bị hay không.
+Passkeys synced across devices may involve ecosystem provider metadata. Understand who manages syncing, what data is shared, and whether the organization requires device-bound authenticators.
 
-## 10. Certificate và workload identity
+## 10. Certificates and workload identity
 
-Certificate có thể chứa tên cá nhân, email, tổ chức, hostname, URI hoặc thông tin thiết bị. Khi dùng certificate-based authentication:
+Certificates may contain personal names, emails, organizations, hostnames, URIs, or device details. When using certificate-based authentication:
 
-- Chỉ đưa vào certificate các subject/SAN field cần cho xác minh.
-- Tránh đặt thông tin cá nhân không cần thiết vào certificate công khai hoặc dễ truy vấn.
-- Kiểm soát nơi lưu private key và ai có thể export.
-- Đặt thời hạn, rotation, revocation và owner rõ ràng.
-- Không log private key hoặc dữ liệu challenge bí mật.
-- Với workload identity, ưu tiên định danh service/namespace/workload thay vì gắn dữ liệu cá nhân của operator vào certificate.
+- Include in certificates only subject/SAN fields necessary for verification.
+- Avoid placing unnecessary personal details into public or easily queryable certificates.
+- Control where private keys are stored and who can export them.
+- Define clear expiry, rotation, revocation, and ownership.
+- Never log private keys or secret challenge data.
+- For workload identities, prefer service/namespace/workload identifiers over embedding operator personal data in certificates.
 
-Certificate transparency, public CA log hoặc directory có thể làm một số metadata trở nên công khai. Cần đánh giá nội dung certificate trước khi phát hành.
+Certificate transparency, public CA logs, or directories can make certain metadata public. Review certificate contents prior to issuance.
 
-## 11. Federation và claim minimization
+## 11. Federation and claim minimization
 
-Federation giúp một hệ thống dựa vào IdP khác để xác thực người dùng, nhưng có thể chuyển nhiều dữ liệu profile hơn mức cần thiết.
+Federation allows a system to rely on another IdP to authenticate users, yet can transfer more profile data than necessary.
 
-Ví dụ, một ứng dụng nội bộ chỉ cần biết người dùng là nhân viên đang hoạt động và thuộc tenant nào. Nó có thể không cần ngày sinh, số điện thoại cá nhân, địa chỉ, danh bạ hoặc toàn bộ group membership.
+For example, an internal application only needs to know the user is an active employee and belongs to a given tenant. It may not need date of birth, personal phone number, address, contacts, or full group memberships.
 
-Thực hành:
+Practices:
 
-- Chọn claim tối thiểu cho từng relying party.
-- Dùng pairwise/pseudonymous subject khi phù hợp để hạn chế liên kết hoạt động giữa nhiều client.
-- Không dùng email làm stable identifier nếu issuer cung cấp subject ổn định phù hợp.
-- Kiểm tra purpose và quyền truy cập của từng client/recipient.
-- Không phát hành group/role claim rộng nếu resource chỉ cần một scope cụ thể.
-- Đặt thời hạn token phù hợp và tránh nhúng dữ liệu profile nhạy cảm vào JWT.
-- Có quy trình account unlinking và xóa mapping khi quan hệ federation kết thúc.
+- Select minimal claims per relying party.
+- Use pairwise/pseudonymous subjects where appropriate to limit cross-client activity linking.
+- Do not use email as a stable identifier when the issuer provides an appropriate stable subject.
+- Review purpose and access rights of each client/recipient.
+- Do not issue broad group/role claims when a resource only needs a specific scope.
+- Set appropriate token lifetimes and avoid embedding sensitive profile data into JWTs.
+- Maintain account unlinking and mapping deletion procedures when federation relationships end.
 
-Claim trong JWT thường có thể đọc được bởi người sở hữu token nếu token chỉ được ký mà không mã hóa. Không đưa password, số định danh nhạy cảm, dữ liệu sức khỏe hoặc thông tin riêng tư không cần thiết vào access token.
+Claims inside a JWT are typically readable by anyone holding the token if the token is signed without encryption. Never place passwords, sensitive ID numbers, health data, or unnecessary private details inside access tokens.
 
-## 12. Token và session là dữ liệu nhạy cảm
+## 12. Tokens and sessions are sensitive data
 
-Access token, refresh token, ID Token và session cookie có thể cho phép truy cập hoặc tiết lộ danh tính. Cần:
+Access tokens, refresh tokens, ID Tokens, and session cookies can grant access or reveal identity. Requirements:
 
-- Không đặt token trong URL hoặc query string.
-- Không ghi token/cookie vào log, analytics, crash report hoặc ticket.
-- Không gửi token tới bên nhận không cần thiết.
-- Giới hạn audience, scope và thời hạn.
-- Dùng secure storage phù hợp với client type.
-- Xoay và thu hồi session/token theo account lifecycle.
-- Tránh chứa claim cá nhân vượt quá mục đích resource.
-- Kiểm soát quyền đọc token reference và session metadata.
+- Never put tokens in URLs or query strings.
+- Never record tokens/cookies in logs, analytics, crash reports, or tickets.
+- Never send tokens to unnecessary recipients.
+- Restrict audience, scope, and lifetime.
+- Use secure storage appropriate for the client type.
+- Rotate and revoke sessions/tokens per account lifecycle.
+- Avoid personal claims beyond the resource's purpose.
+- Restrict read access to token references and session metadata.
 
-Opaque token có thể giảm việc lộ claim trực tiếp cho client, nhưng authorization server/resource server vẫn xử lý dữ liệu liên kết ở backend. Tokenization không tự động làm dữ liệu trở nên vô danh.
+Opaque tokens can reduce direct claim exposure to clients, yet authorization servers/resource servers still process linked data on the backend. Tokenization does not automatically anonymize data.
 
-## 13. IP, thiết bị, vị trí và behavioral telemetry
+## 13. IP, device, location, and behavioral telemetry
 
-Security telemetry có thể giúp phát hiện credential stuffing, impossible travel hoặc thiết bị lạ. Tuy nhiên, IP, user agent, device fingerprint và vị trí gần đúng có thể là dữ liệu cá nhân hoặc tạo hồ sơ hành vi.
+Security telemetry can help detect credential stuffing, impossible travel, or unfamiliar devices. However, IP addresses, user agents, device fingerprints, and approximate locations can constitute personal data or create behavioral profiles.
 
-Trước khi thu thập, xác định:
+Before collecting, determine:
 
-- Tín hiệu nào thực sự cần cho risk decision?
-- Có thể dùng quốc gia hoặc network category thay cho tọa độ chính xác không?
-- Device identifier có ổn định lâu dài và có thể liên kết hoạt động qua dịch vụ không?
-- Có thể dùng pseudonymous identifier hoặc rotating identifier không?
-- Dữ liệu được dùng để bảo mật, analytics hay quảng cáo?
-- Ai có quyền truy cập và thời gian lưu là bao lâu?
-- Người dùng được thông báo thế nào và có quyền lựa chọn nào?
+- Which signals are genuinely required for risk decisions?
+- Can country or network category be used instead of exact coordinates?
+- Is the device identifier long-lived and able to link activity across services?
+- Can pseudonymous or rotating identifiers be used?
+- Is the data used for security, analytics, or advertising?
+- Who has access and how long is it retained?
+- How are users informed and what choices do they have?
 
-Không thu thập vị trí chính xác, danh bạ, sensor hoặc browsing history chỉ vì SDK hỗ trợ. Không dùng fingerprint như định danh chắc chắn; tín hiệu có thể sai, thay đổi hoặc bị giả mạo.
+Do not collect precise location, contacts, sensors, or browsing history merely because an SDK supports it. Do not treat fingerprints as certain identifiers; signals can be inaccurate, change, or be spoofed.
 
-## 14. Privacy trong error message và account enumeration
+## 14. Privacy in error messages and account enumeration
 
-Thông báo lỗi có thể tiết lộ account tồn tại, factor đã đăng ký, trạng thái khóa hoặc recovery channel. Cần:
+Error messages can reveal account existence, enrolled factors, lock status, or recovery channels. Requirements:
 
-- Dùng response chung ở nơi caller chưa được xác thực.
-- Không tiết lộ email/phone đầy đủ; nếu cần hiển thị, mask phù hợp.
-- Tránh response timing, status hoặc redirect tạo oracle cho account enumeration.
-- Không hiển thị số recovery code còn lại hoặc chi tiết factor cho người chưa xác thực.
-- Không đưa account identifier nhạy cảm vào URL.
-- Ghi lý do chi tiết trong audit nội bộ với quyền truy cập hạn chế.
+- Return generic responses to unauthenticated callers.
+- Never expose full email/phone; mask appropriately if display is required.
+- Avoid response timing, status codes, or redirects that create account enumeration oracles.
+- Do not show remaining recovery code counts or factor details to unauthenticated users.
+- Never put sensitive account identifiers in URLs.
+- Record detailed reasons in internal audits with restricted access.
 
-Generic message không thay thế kiểm soát timing, rate limit và abuse monitoring. Privacy review phải đánh giá toàn bộ observable response, không chỉ nội dung câu thông báo.
+Generic messages do not replace timing controls, rate limits, and abuse monitoring. Privacy reviews must assess all observable responses, not just message text.
 
-## 15. Logging, monitoring và audit với data minimization
+## 15. Logging, monitoring, and auditing with data minimization
 
-Audit cần đủ để phát hiện và điều tra sự cố nhưng không được chứa bí mật xác thực:
+Auditing must be sufficient to detect and investigate incidents without containing authentication secrets:
 
-| Có thể cần ghi | Không ghi |
+| May need to be recorded | Must not be recorded |
 | --- | --- |
-| Event ID, timestamp, outcome, service và request reference | Password hoặc password plaintext |
-| Pseudonymous principal/account reference | TOTP seed hoặc OTP |
-| Authentication method và assurance result | Recovery code plaintext |
-| Issuer, client, audience và token ID reference | Access/refresh token value |
-| Session reference, create/revoke và expiry | Session cookie hoặc raw session secret |
-| Device/risk category theo policy | Biometric template không cần thiết |
-| Actor, action, target resource và approval reference | Private key, client secret hoặc API key |
+| Event ID, timestamp, outcome, service, and request reference | Passwords or plaintext passwords |
+| Pseudonymous principal/account reference | TOTP seeds or OTPs |
+| Authentication method and assurance result | Plaintext recovery codes |
+| Issuer, client, audience, and token ID reference | Access/refresh token values |
+| Session reference, creation/revocation, and expiry | Session cookies or raw session secrets |
+| Device/risk category per policy | Unnecessary biometric templates |
+| Actor, action, target resource, and approval reference | Private keys, client secrets, or API keys |
 
-Tránh ghi raw request body của login, recovery hoặc token endpoint. Redaction cần thực hiện trước khi dữ liệu đi vào log pipeline, vì nhiều collector và bản sao có thể giữ payload gốc.
+Avoid logging raw request bodies of login, recovery, or token endpoints. Redaction must happen before data enters log pipelines, as multiple collectors and copies can retain raw payloads.
 
-Nếu cần tìm kiếm theo account, dùng pseudonymous identifier hoặc HMAC key được quản lý riêng. Không dùng hash không khóa của email/phone có entropy thấp nếu attacker có thể dictionary-attack để khôi phục định danh.
+If searching by account is needed, use pseudonymous identifiers or a separately managed HMAC key. Do not use unkeyed hashes of low-entropy emails/phones if an attacker could dictionary-attack them to recover identities.
 
-## 16. Retention và deletion
+## 16. Retention and deletion
 
-Mỗi loại dữ liệu cần thời hạn lưu phù hợp với mục đích:
+Each data category requires retention suited to its purpose:
 
-- Login telemetry có thể chỉ cần giữ chi tiết trong thời gian ngắn, sau đó tổng hợp hoặc xóa.
-- Audit đặc quyền có thể cần retention dài hơn theo nghĩa vụ kiểm toán hoặc điều tra.
-- MFA challenge và OTP phải hết hạn nhanh; metadata không cần thiết cần được dọn.
-- Recovery token/code phải bị vô hiệu hóa sau khi dùng hoặc hết hạn.
-- Session và refresh token cần được thu hồi khi account đóng hoặc có sự kiện bảo mật phù hợp.
-- Federation mapping cần được xóa hoặc unlink khi quan hệ kết thúc theo policy.
-- Backup và archive cần có lịch hết hạn và quy trình xử lý deletion phù hợp.
+- Detailed login telemetry may only be needed briefly, then aggregated or deleted.
+- Privileged auditing may require longer retention under audit or investigative obligations.
+- MFA challenges and OTPs must expire rapidly; unneeded metadata must be cleaned up.
+- Recovery tokens/codes must be invalidated after use or expiration.
+- Sessions and refresh tokens must be revoked when accounts close or upon appropriate security events.
+- Federation mappings must be deleted or unlinked when relationships end per policy.
+- Backups and archives must have expiration schedules and appropriate deletion handling.
 
-Không đặt một retention period duy nhất cho mọi bảng chỉ vì tiện vận hành. Thời hạn phải có mục đích, owner, trigger bắt đầu tính và cách xử lý khi hết hạn.
+Do not set a single retention period across all tables merely for operational convenience. Durations must have purpose, owner, start trigger, and end-of-life handling.
 
-Xóa account không nhất thiết có nghĩa xóa ngay mọi audit record hoặc dữ liệu phải giữ theo nghĩa vụ pháp lý. Cần phân biệt dữ liệu account hoạt động, dữ liệu backup, audit cần giữ và dữ liệu đã được ẩn danh; chỉ giữ phần có căn cứ và giới hạn quyền truy cập.
+Account deletion does not necessarily mean immediately deleting every audit record or data required under legal obligations. Distinguish active account data, backup data, retained audits, and anonymized data; retain only justified portions and restrict access.
 
-## 17. Access control và separation of duties cho dữ liệu identity
+## 17. Access control and separation of duties for identity data
 
-Không phải mọi nhân viên vận hành đều cần đọc mọi trường trong identity store:
+Not every operations staff member needs to read every field in the identity store:
 
-- Support có thể cần trạng thái account và factor type nhưng không cần đọc verifier hoặc seed.
-- Security analyst có thể cần event và pseudonymous principal nhưng không cần profile đầy đủ.
-- Identity operator có thể quản lý enrollment nhưng không được đọc password.
-- Database administrator có quyền hạ tầng nhưng không nên có quyền ứng dụng mặc định để giải mã mọi secret.
-- Privacy/legal owner cần báo cáo xử lý dữ liệu, không cần truy cập token/session đang hoạt động.
+- Support may need account status and factor type, never verifiers or seeds.
+- Security analysts may need events and pseudonymous principals, not full profiles.
+- Identity operators may manage enrollment, never read passwords.
+- Database administrators hold infrastructure permissions, yet should not have default application access to decrypt every secret.
+- Privacy/legal owners need data-processing reports, not access to active tokens/sessions.
 
-Áp dụng least privilege, role separation, approval cho truy cập khẩn cấp và audit truy cập dữ liệu. Truy cập production data để debug cần ticket, thời hạn, mục đích và cơ chế redaction.
+Enforce least privilege, role separation, approvals for emergency access, and data access auditing. Accessing production data for debugging requires a ticket, time limit, purpose, and redaction mechanisms.
 
-## 18. Data sharing và third-party processor
+## 18. Data sharing and third-party processors
 
-Authentication có thể sử dụng IdP, SMS gateway, email provider, fraud/risk vendor, analytics SDK, customer support và cloud platform. Mỗi bên nhận dữ liệu là một trust boundary.
+Authentication may rely on IdPs, SMS gateways, email providers, fraud/risk vendors, analytics SDKs, customer support tools, and cloud platforms. Every data recipient represents a trust boundary.
 
-Review cần xác định:
+Reviews must determine:
 
-- Dữ liệu nào được gửi cho nhà cung cấp và vì sao?
-- Có thể gửi identifier giả danh hoặc dữ liệu tối thiểu hơn không?
-- Nhà cung cấp có dùng dữ liệu cho mục đích riêng không?
-- Dữ liệu được lưu ở đâu, retention bao lâu và có subprocessors nào?
-- Có mã hóa, access control, incident notification và deletion mechanism không?
-- Có thỏa thuận xử lý dữ liệu và cơ chế chuyển dữ liệu xuyên biên giới phù hợp không?
-- Khi chấm dứt dịch vụ, dữ liệu và credential liên quan được xóa/thu hồi ra sao?
+- What data is sent to the provider and why?
+- Can pseudonymous identifiers or more minimal data be sent?
+- Does the provider use data for its own purposes?
+- Where is data stored, how long is it retained, and who are the subprocessors?
+- Are encryption, access controls, incident notification, and deletion mechanisms present?
+- Are data processing agreements and appropriate cross-border transfer mechanisms in place?
+- Upon service termination, how are related data and credentials deleted/revoked?
 
-Không gửi password, OTP, refresh token hoặc session cookie cho analytics/fraud vendor. Nếu SMS/email provider cần destination để gửi mã, chỉ gửi thông tin cần thiết cho delivery và không đưa nội dung nhạy cảm vào log provider.
+Never send passwords, OTPs, refresh tokens, or session cookies to analytics/fraud vendors. If an SMS/email provider needs a destination to deliver codes, send only what is required for delivery and prevent sensitive contents from entering provider logs.
 
-## 19. Privacy trong account linking và recovery
+## 19. Privacy in account linking and recovery
 
-Account linking có thể liên kết nhiều identity provider hoặc login method với cùng một người. Nếu liên kết sai, dữ liệu của hai người có thể bị gộp hoặc attacker chiếm account.
+Account linking can connect multiple identity providers or login methods to the same person. If linked incorrectly, two people's data may be merged or an attacker may take over an account.
 
-Yêu cầu:
+Requirements:
 
-- Chỉ liên kết sau khi xác minh cả account hiện tại và identity mới theo assurance phù hợp.
-- Không tự động link chỉ vì email giống nhau, trừ khi có quy tắc xác minh issuer/verified email rõ ràng và được phê duyệt.
-- Thông báo khi thêm hoặc gỡ login method.
-- Ghi audit actor, identity provider, subject mapping và thời điểm.
-- Cho phép xem và gỡ liên kết theo quy trình an toàn.
-- Xóa mapping khi mục đích liên kết kết thúc, trừ phần cần giữ có căn cứ.
+- Link only after verifying both the existing account and the new identity at appropriate assurance.
+- Never auto-link solely because emails match, unless explicit, approved issuer/verified-email verification rules exist.
+- Notify when login methods are added or removed.
+- Audit actor, identity provider, subject mapping, and timestamp.
+- Allow viewing and unlinking via secure procedures.
+- Delete mappings when linking purpose ends, except portions justified for retention.
 
-Recovery có thể yêu cầu dữ liệu bổ sung như giấy tờ hoặc bằng chứng sở hữu kênh liên lạc. Chỉ thu thập khi phương pháp recovery yêu cầu, giới hạn người được xem, che/redact phần không cần thiết và xóa theo retention đã định.
+Recovery may require extra data such as identity documents or proof of channel ownership. Collect only when required by the recovery method, restrict who can view it, mask/redact unneeded parts, and delete per defined retention.
 
-Không yêu cầu người dùng gửi password, OTP hoặc recovery code cho nhân viên hỗ trợ. Support workflow cần hướng dẫn xác minh mà không làm lộ secret.
+Never ask users to send passwords, OTPs, or recovery codes to support staff. Support workflows must guide verification without exposing secrets.
 
-## 20. Quyền của chủ thể dữ liệu và transparency
+## 20. Data subject rights and transparency
 
-Người dùng cần được thông báo phù hợp về:
+Users must be appropriately informed about:
 
-- Loại dữ liệu account và authentication được thu thập.
-- Mục đích xác thực, bảo mật, fraud prevention và audit.
-- Bên nhận hoặc nhóm nhà cung cấp có thể xử lý dữ liệu.
-- Thời hạn lưu hoặc tiêu chí xác định thời hạn.
-- Cách xem, sửa, cập nhật, tải xuống hoặc yêu cầu xóa dữ liệu khi áp dụng.
-- Cách quản lý passkey, MFA factor, recovery method và session.
-- Kênh liên hệ về quyền riêng tư.
+- Types of account and authentication data collected.
+- Purposes of authentication, security, fraud prevention, and auditing.
+- Recipients or categories of providers that may process data.
+- Retention periods or criteria determining retention.
+- How to view, correct, update, export, or request deletion of data where applicable.
+- How to manage passkeys, MFA factors, recovery methods, and sessions.
+- Privacy contact channels.
 
-Quyền cụ thể và ngoại lệ phụ thuộc luật áp dụng. Hệ thống nên có quy trình nhận diện yêu cầu, xác minh người gửi, định tuyến tới owner và ghi nhận thời hạn xử lý. Không gửi dữ liệu account cho người yêu cầu chỉ dựa vào email chưa được xác minh.
+Specific rights and exceptions depend on applicable law. Systems should have workflows to recognize requests, verify requesters, route to owners, and track handling deadlines. Never send account data to a requester based solely on an unverified email.
 
-Thông báo privacy cần dễ hiểu và gắn với thời điểm phù hợp. Không giấu mục đích xử lý quan trọng trong điều khoản dài hoặc dùng một consent chung cho nhiều mục đích không liên quan.
+Privacy notices must be clear and presented at appropriate times. Do not bury critical processing purposes in lengthy terms or bundle one blanket consent for unrelated purposes.
 
-## 21. Privacy impact assessment và threat modeling
+## 21. Privacy impact assessment and threat modeling
 
-Khi authentication xử lý dữ liệu nhạy cảm, quy mô lớn hoặc có profiling/biometric/identity proofing, cần đánh giá tác động privacy theo quy trình tổ chức và luật áp dụng. Tùy trường hợp, có thể cần DPIA hoặc review tương đương.
+When authentication processes sensitive data, operates at large scale, or involves profiling/biometrics/identity proofing, conduct a privacy impact assessment per organizational policy and applicable law. Depending on the case, a DPIA or equivalent review may be needed.
 
-Các câu hỏi:
+Questions:
 
-1. Dữ liệu nào có thể nhận diện trực tiếp hoặc gián tiếp một người?
-2. Mục đích có cụ thể và cần thiết không?
-3. Có trường nào có thể bỏ, giảm độ chính xác hoặc thay bằng reference không?
-4. Dữ liệu có thể bị liên kết giữa nhiều dịch vụ/tenant không?
-5. Ai có thể truy cập và việc truy cập được giám sát ra sao?
-6. Hậu quả nếu dữ liệu bị lộ, sửa hoặc sử dụng sai mục đích là gì?
-7. Có thể pseudonymize, encrypt, aggregate hoặc xử lý cục bộ không?
-8. Retention, deletion và backup có thực hiện được không?
-9. Nhà cung cấp/subprocessor và luồng xuyên biên giới đã được đánh giá chưa?
-10. Người dùng có được thông báo và thực hiện quyền phù hợp không?
+1. Which data can directly or indirectly identify a person?
+2. Is the purpose specific and necessary?
+3. Can any fields be removed, coarsened in precision, or replaced with references?
+4. Can data be linked across multiple services/tenants?
+5. Who can access it and how is access monitored?
+6. What is the impact if data is leaked, altered, or misused?
+7. Can data be pseudonymized, encrypted, aggregated, or processed locally?
+8. Are retention, deletion, and backup handling achievable?
+9. Have vendors/subprocessors and cross-border flows been evaluated?
+10. Are users informed and able to exercise appropriate rights?
 
-Privacy threat model nên xét cả attacker bên ngoài, insider, nhà cung cấp, log analyst, support operator và việc sử dụng dữ liệu ngoài mục đích.
+Privacy threat modeling should consider external attackers, insiders, vendors, log analysts, support operators, and secondary use beyond stated purposes.
 
-## 22. Ví dụ: thiết kế privacy cho đăng nhập passkey
+## 22. Example: privacy design for passkey login
 
-Một dịch vụ web muốn hỗ trợ passkey cho người dùng:
+A web service wants to support passkeys for users:
 
-1. Khi đăng ký, server yêu cầu user đã xác minh account và tạo WebAuthn challenge ngẫu nhiên.
-2. Browser/authenticator thực hiện ceremony; biometric nếu có được xử lý cục bộ bởi authenticator theo cơ chế của thiết bị.
-3. Server xác minh challenge, origin, RP ID, ceremony type và attestation theo policy.
-4. Server lưu credential ID, public key, user handle và metadata cần cho xác minh.
-5. Server không nhận hoặc lưu private key, dấu vân tay hay ảnh khuôn mặt từ ceremony.
-6. Khi đăng nhập, server tạo challenge mới, xác minh assertion và cập nhật metadata tối thiểu như thời điểm dùng gần nhất nếu có mục đích rõ.
-7. Audit chỉ ghi principal reference, credential reference, outcome và timestamp; không ghi assertion secret hoặc raw payload không cần thiết.
-8. Người dùng có thể xem, thêm hoặc gỡ passkey sau re-authentication; thao tác được audit.
-9. Khi account đóng, credential mapping và metadata được xóa theo retention policy; audit cần giữ được xử lý theo quy định riêng.
+1. During registration, the server requires an authenticated user and generates a random WebAuthn challenge.
+2. The browser/authenticator executes the ceremony; biometrics, if used, are processed locally by the authenticator per device mechanism.
+3. The server validates challenge, origin, RP ID, ceremony type, and attestation per policy.
+4. The server stores credential ID, public key, user handle, and metadata needed for verification.
+5. The server does not receive or store private keys, fingerprints, or face images from the ceremony.
+6. At login, the server generates a fresh challenge, validates the assertion, and updates minimal metadata such as last-used timestamp if a clear purpose exists.
+7. Auditing records only principal reference, credential reference, outcome, and timestamp; never assertion secrets or unnecessary raw payloads.
+8. Users can view, add, or remove passkeys after re-authentication; operations are audited.
+9. When an account closes, credential mappings and metadata are deleted per retention policy; required audits follow separate retention rules.
 
-**Dữ liệu được lưu:** credential ID, public key, account reference, trạng thái và metadata cần thiết.
+**Data stored:** credential ID, public key, account reference, status, and necessary metadata.
 
-**Dữ liệu không cần lưu:** private key của authenticator, biometric template và raw assertion sau khi xử lý nếu không có mục đích được phê duyệt.
+**Data not stored:** authenticator private keys, biometric templates, and post-processing raw assertions unless there is an approved purpose.
 
-## 23. Ví dụ schema inventory và retention
+## 23. Example inventory and retention schema
 
-Một bảng inventory rút gọn:
+An abbreviated inventory table:
 
 | Data element | Purpose | Access | Retention trigger |
 | --- | --- | --- | --- |
-| Internal subject ID | Liên kết principal giữa dịch vụ | Identity service, API theo scope | Theo vòng đời account |
-| Password verifier | Xác minh password | Authentication service hạn chế | Xóa/replace khi credential bị reset hoặc account đóng theo policy |
-| Passkey public key | Xác minh assertion | WebAuthn verifier | Khi credential bị gỡ hoặc account đóng |
-| MFA destination | Gửi challenge đã đăng ký | MFA service hạn chế | Khi factor bị thay hoặc account đóng |
-| Login event reference | Phát hiện abuse và điều tra | Security operations theo role | Theo retention của telemetry |
-| Session record | Duy trì phiên | Session service | Khi revoke hoặc hết hạn |
-| Recovery proofing artifact | Xác minh yêu cầu recovery | Nhóm được phê duyệt | Sau thời hạn phục vụ recovery/audit |
+| Internal subject ID | Linking principal across services | Identity service, scoped APIs | Account lifecycle |
+| Password verifier | Verifying passwords | Restricted authentication service | Deleted/replaced on credential reset or account closure per policy |
+| Passkey public key | Verifying assertions | WebAuthn verifier | When credential is removed or account closes |
+| MFA destination | Sending registered challenges | Restricted MFA service | When factor is replaced or account closes |
+| Login event reference | Abuse detection and investigation | Role-based security operations | Telemetry retention |
+| Session record | Maintaining sessions | Session service | Upon revocation or expiration |
+| Recovery proofing artifact | Verifying recovery requests | Approved team | After recovery/audit retention window |
 
-Các thời hạn cụ thể cần được tổ chức xác định theo mục đích và nghĩa vụ áp dụng; bảng này không quy định một số ngày dùng chung cho mọi hệ thống.
+Specific durations must be determined by the organization based on purpose and applicable obligations; this table does not prescribe a uniform day count across all systems.
 
-## 24. Các lỗi triển khai thường gặp
+## 24. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Thu thập quá nhiều profile field từ IdP | Tăng dữ liệu cá nhân và hậu quả khi breach. | Claim minimization theo từng relying party. |
-| Lưu biometric template dù passkey không cần | Tạo kho dữ liệu cực nhạy cảm không cần thiết. | Xử lý biometric cục bộ trên authenticator khi protocol hỗ trợ. |
-| Ghi password, OTP hoặc token vào log | Log pipeline trở thành nơi lộ credential. | Redaction trước ingestion và kiểm thử logging. |
-| Dùng email làm primary key toàn hệ thống | Dễ liên kết hoạt động và khó xử lý thay đổi email. | Internal subject ID và mapping có kiểm soát. |
-| Dùng IP/device fingerprint vô thời hạn | Tạo hồ sơ hành vi vượt mục đích. | Minimize, pseudonymize, giới hạn retention và access. |
-| Dùng login history cho marketing mà không review | Mở rộng purpose ngoài thông báo ban đầu. | Đánh giá mục đích/căn cứ và thông báo riêng. |
-| Giữ recovery evidence mãi mãi | Tăng rủi ro lộ giấy tờ và dữ liệu cá nhân. | Retention theo purpose, xóa/redact sau thời hạn. |
-| Cho support đọc secret hoặc seed | Insider hoặc support tool có thể chiếm account. | Least privilege và chỉ hiển thị trạng thái cần thiết. |
-| JWT chứa quá nhiều claim cá nhân | Người giữ token có thể đọc dữ liệu và token khó thu hồi. | Claim tối thiểu, audience hẹp và TTL phù hợp. |
-| Xóa account nhưng giữ bản sao không kiểm soát | Dữ liệu còn trong cache, queue, backup hoặc warehouse. | Deletion workflow xuyên hệ thống và kiểm tra bản sao. |
-| Chia sẻ dữ liệu MFA với vendor không cần thiết | Tăng bên nhận và rủi ro chuyển dữ liệu. | Data flow review và giới hạn payload. |
-| Coi consent là căn cứ cho mọi xử lý | Căn cứ xử lý có thể không phù hợp hoặc không tự nguyện. | Privacy/legal review theo mục đích và luật áp dụng. |
+| Collecting excessive profile fields from IdP | Expands personal data and breach impact. | Claim minimization per relying party. |
+| Storing biometric templates when passkeys do not need them | Creates unnecessary ultra-sensitive data store. | Process biometrics locally on authenticators when protocol supports. |
+| Logging passwords, OTPs, or tokens | Log pipeline becomes a credential leak point. | Pre-ingestion redaction and logging tests. |
+| Using email as system-wide primary key | Easy activity correlation and hard email changes. | Internal subject ID and controlled mapping. |
+| Keeping IP/device fingerprints indefinitely | Builds behavioral profiles beyond purpose. | Minimize, pseudonymize, limit retention and access. |
+| Using login history for marketing without review | Purpose creep beyond initial notice. | Separate purpose/basis assessment and notice. |
+| Retaining recovery evidence forever | Increases identity document and PII leak risk. | Purpose-based retention, delete/redact after window. |
+| Letting support read secrets or seeds | Insiders or support tools can take over accounts. | Least privilege and status-only display. |
+| JWTs containing excessive personal claims | Token holders can read data and tokens are hard to revoke. | Minimal claims, narrow audience, and appropriate TTL. |
+| Deleting accounts yet leaving uncontrolled copies | Data persists in caches, queues, backups, or warehouses. | Cross-system deletion workflows and copy checks. |
+| Sharing MFA data with unneeded vendors | Expands recipients and transfer risk. | Data flow review and payload minimization. |
+| Treating consent as basis for everything | Legal basis may be invalid or non-voluntary. | Privacy/legal review by purpose and applicable law. |
 
-## 25. Checklist privacy requirement cho authentication
+## 25. Privacy requirement checklist for authentication
 
-Trước khi đưa một luồng authentication vào production, hãy kiểm tra:
+Before taking an authentication flow to production, verify:
 
-1. Đã lập inventory dữ liệu từ registration tới recovery và deletion chưa?
-2. Mỗi trường có mục đích, owner, nguồn, recipient và retention rõ ràng không?
-3. Có thu thập ít nhất dữ liệu cần thiết cho authentication và risk decision không?
-4. Internal subject ID có được tách khỏi email/phone và profile data không?
-5. Password, verifier, TOTP seed, recovery code, token và session secret có được bảo vệ đúng mức không?
-6. Passkey flow có tránh thu thập biometric template và private key không?
-7. MFA, certificate và device metadata có giới hạn theo mục đích không?
-8. Federation chỉ phát hành claim cần thiết cho từng client/resource không?
-9. Token có tránh chứa PII không cần thiết và có audience/scope/TTL phù hợp không?
-10. IP, location, fingerprint và behavioral telemetry có được đánh giá purpose, precision và retention không?
-11. Error response, timing và recovery flow có tránh account/factor enumeration không?
-12. Log/trace/analytics có redaction trước ingestion và không chứa credential không?
-13. Access control, separation of duties và audit truy cập identity data đã rõ chưa?
-14. Vendor/subprocessor, data sharing và transfer đã được đánh giá chưa?
-15. Retention/deletion có bao gồm cache, queue, backup, export và warehouse không?
-16. Account linking và recovery có xác minh đúng chủ thể và giới hạn evidence không?
-17. Privacy notice và quy trình thực hiện quyền của người dùng có phù hợp không?
-18. Có privacy impact assessment khi quy mô/loại dữ liệu/risk yêu cầu không?
-19. Có quy trình xử lý breach và thông báo theo nghĩa vụ áp dụng không?
-20. Có kiểm thử schema, log redaction, deletion, access control và claim minimization không?
+1. Is data inventoried from registration through recovery and deletion?
+2. Does every field have a clear purpose, owner, source, recipient, and retention?
+3. Is only the minimum data needed for authentication and risk decisions collected?
+4. Is the internal subject ID separated from email/phone and profile data?
+5. Are passwords, verifiers, TOTP seeds, recovery codes, tokens, and session secrets protected appropriately?
+6. Do passkey flows avoid collecting biometric templates and private keys?
+7. Are MFA, certificate, and device metadata limited to stated purposes?
+8. Does federation release only claims needed for each client/resource?
+9. Do tokens avoid unnecessary PII and have appropriate audience/scope/TTL?
+10. Are IP, location, fingerprint, and behavioral telemetry evaluated for purpose, precision, and retention?
+11. Do error responses, timing, and recovery flows avoid account/factor enumeration?
+12. Do logs/traces/analytics perform pre-ingestion redaction and contain no credentials?
+13. Are access controls, separation of duties, and identity data access audits clear?
+14. Have vendors/subprocessors, data sharing, and transfers been assessed?
+15. Do retention/deletion cover caches, queues, backups, exports, and warehouses?
+16. Do account linking and recovery verify the rightful principal and limit evidence?
+17. Are privacy notices and user rights fulfillment processes appropriate?
+18. Is a privacy impact assessment conducted when scale/data types/risk require?
+19. Are breach-handling and notification procedures aligned with applicable obligations?
+20. Are schema, log redaction, deletion, access control, and claim minimization tested?
 
-**Kết luận:** Privacy requirement trong authentication bao phủ toàn bộ dữ liệu được tạo và sử dụng để xác minh, duy trì và khôi phục danh tính. Hãy xác định mục đích trước khi thu thập, giảm claim và telemetry, bảo vệ credential/token như bí mật, xử lý biometric cục bộ khi có thể, giới hạn quyền truy cập và đặt retention có thể thực thi xuyên hệ thống. Một thiết kế chỉ an toàn khi vừa ngăn truy cập trái phép vừa tránh thu thập, chia sẻ hoặc giữ dữ liệu cá nhân vượt nhu cầu xác thực và nghĩa vụ hợp lệ.
+**Conclusion:** Privacy requirements in authentication span all data created and used to verify, maintain, and recover identities. Define purpose before collecting, minimize claims and telemetry, protect credentials/tokens as secrets, process biometrics locally where possible, restrict access, and enforce retention across all systems. A design is truly secure only when it both prevents unauthorized access and avoids collecting, sharing, or retaining personal data beyond authentication needs and valid obligations.

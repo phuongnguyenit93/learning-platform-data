@@ -1,76 +1,76 @@
-# Đồng nhất thương hiệu trên đăng nhập, email và Account Console
+# Consistent branding across login, email, and Account Console
 
-Người dùng thường nhìn đăng nhập, thư khôi phục và trang quản lý tài khoản như những phần của cùng một dịch vụ. Nếu ba nơi dùng ba tên gọi, ba kiểu logo và ba cách giải thích thao tác, họ phải tự đoán xem mình có đang ở đúng hệ thống hay không. Sự đứt đoạn này đặc biệt bất lợi khi người dùng đang xử lý mật khẩu, MFA hoặc một phiên truy cập đáng ngờ.
+Users typically view sign-in, recovery emails, and the account management page as parts of the same service. If three places use three names, three logo styles, and three ways of explaining actions, users have to guess whether they are still in the right system. This disconnect is especially harmful when users are dealing with passwords, MFA, or a suspicious access session.
 
-Với Keycloak, đồng nhất thương hiệu cần được thực hiện xuyên suốt hành trình. Mục tiêu là giúp người dùng nhận ra dịch vụ, hiểu thao tác và tiếp tục công việc một cách có cơ sở. Màu sắc và logo hỗ trợ nhận diện; chúng không phải bằng chứng rằng một trang hoặc email là hợp lệ.
+With Keycloak, consistent branding must be carried out across the entire journey. The goal is to help users recognize the service, understand actions, and proceed on solid footing. Colors and logos support recognition; they are not proof that a page or email is legitimate.
 
-Bài học sử dụng dịch vụ giả định **An Phát Workspace**. Nhóm triển khai muốn đồng bộ trải nghiệm đăng nhập, email bảo mật và Account Console mà vẫn giữ đúng hành vi xác thực, khôi phục và quản lý tài khoản.
+This lesson uses the hypothetical service **An Phát Workspace**. The implementation team wants to unify the login experience, security emails, and Account Console while preserving proper authentication, recovery, and account management behavior.
 
-## 1. Xác định những gì cần nhất quán
+## 1. Identify what needs to be consistent
 
-Một yêu cầu “đổi nhận diện Keycloak” nên được tách thành những quyết định quan sát được. Nếu chỉ nói “giống website chính”, nhóm thiết kế, nhóm vận hành và nhóm làm email có thể hiểu theo các cách khác nhau.
+A request to “rebrand Keycloak” should be broken down into observable decisions. Saying only “make it look like the main website” lets the design team, operations team, and email team interpret it differently.
 
-| Lớp nhận diện | Điều cần thống nhất | Ví dụ trong An Phát Workspace |
+| Branding layer | What to standardize | Example in An Phát Workspace |
 | --- | --- | --- |
-| Tên gọi | Tên dịch vụ và tên khu vực tài khoản | Luôn dùng “An Phát Workspace”, “Tài khoản An Phát” theo ngữ cảnh đã định |
-| Hình ảnh | Logo, phiên bản sáng/tối, kích thước sử dụng | Logo ngang ở đầu trang; bản thu gọn cho vùng hẹp |
-| Màu và chữ | Vai trò màu, độ tương phản, font dự phòng | Màu chính cho hành động chính; cảnh báo có cách nhận biết riêng |
-| Thuật ngữ | Cách gọi đăng nhập, phiên, thiết bị, phương thức xác thực | Không thay “phiên” bằng “thiết bị” khi hai khái niệm khác nhau |
-| Giọng văn | Mức độ trang trọng và cách hướng dẫn | Ngắn, rõ việc cần làm; không gây áp lực khi khôi phục tài khoản |
-| Điểm liên hệ | Địa chỉ hỗ trợ và thông tin tổ chức | Cùng một kênh hỗ trợ bảo mật đã được kiểm soát |
-| Hành trình | Cách chuyển giữa ứng dụng, đăng nhập, thư và tài khoản | Người dùng hiểu vì sao chuyển trang và việc gì sẽ xảy ra tiếp theo |
+| Naming | Service name and account area name | Consistently use “An Phát Workspace” and “An Phát Account” in defined contexts |
+| Visuals | Logo, light/dark variants, usage sizes | Horizontal logo in the header; compact variant for narrow spaces |
+| Colors and typography | Color roles, contrast, fallback fonts | Primary color for primary actions; warnings have distinct indicators |
+| Terminology | Terms for sign-in, session, device, authentication method | Do not replace “session” with “device” when the two concepts differ |
+| Tone of voice | Formality level and guidance style | Concise, clear next action; avoid alarming phrasing during account recovery |
+| Contact points | Support address and organization details | Same controlled security support channel |
+| Journey | Transitions between app, login, email, and account | Users understand why pages change and what happens next |
 
-Đồng nhất không yêu cầu ba nơi có cùng bố cục. Trang nhập OTP cần tập trung vào một tác vụ; Account Console cần điều hướng nhiều mục; email phải đọc được trong các trình đọc thư khác nhau. Có thể giữ cùng hệ thống nhận diện trong khi thay đổi cách sắp xếp cho phù hợp từng môi trường.
+Consistency does not require all three places to share the same layout. An OTP entry screen needs focus on one task; Account Console needs multi-section navigation; emails must render cleanly across different mail clients. You can maintain the same brand system while adapting layout to each environment.
 
-Tương tự, không nên áp một nhãn cho các hành động khác nghĩa. “Tiếp tục”, “Xác nhận thay đổi” và “Đăng xuất” cần thể hiện đúng tác động. Sự đồng nhất hữu ích là người dùng nhận ra các chức năng tương đương khi gặp lại. Đây cũng là mục tiêu của tiêu chí Consistent Identification trong WCAG. [W3C: Consistent Identification](https://www.w3.org/WAI/WCAG22/Understanding/consistent-identification.html)
+Likewise, do not apply one label to actions with different meanings. “Continue,” “Confirm change,” and “Sign out” must reflect their actual effect. Useful consistency means users recognize equivalent functions when they encounter them again. This is also the objective of WCAG's Consistent Identification criterion. [W3C: Consistent Identification](https://www.w3.org/WAI/WCAG22/Understanding/consistent-identification.html)
 
-## 2. Lập bản đồ một hành trình hoàn chỉnh
+## 2. Map a complete journey
 
-Hãy bắt đầu từ một người dùng có công việc cụ thể. Mai mở An Phát Workspace, quên mật khẩu, nhận email khôi phục, đặt mật khẩu mới rồi kiểm tra bảo mật tài khoản. Nhóm dự án cần nhìn toàn bộ chuỗi này, thay vì duyệt từng trang riêng rẽ.
+Start from a user with a concrete task. Mai opens An Phát Workspace, forgets her password, receives a recovery email, sets a new password, and then reviews account security. The project team should examine this entire sequence rather than approving each page in isolation.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng An Phát Workspace] --> B[Đăng nhập]
-    B --> C[Yêu cầu khôi phục]
-    C --> D[Email hướng dẫn]
-    D --> E[Hoàn tất khôi phục]
-    E --> F[Quay lại dịch vụ]
+    A[An Phát Workspace App] --> B[Login]
+    B --> C[Request recovery]
+    C --> D[Instructional email]
+    D --> E[Complete recovery]
+    E --> F[Return to service]
     F --> G[Account Console]
 ```
 
-Tại mỗi điểm chuyển, đặt ba câu hỏi:
+At every transition point, ask three questions:
 
-1. Người dùng có biết mình đang làm việc với dịch vụ nào không?
-2. Lời hướng dẫn có khớp với trạng thái và tác động thật của thao tác không?
-3. Người dùng có hiểu bước tiếp theo và nơi mình sẽ đến không?
+1. Does the user know which service they are interacting with?
+2. Do the instructions match the actual state and effect of the action?
+3. Does the user understand the next step and where they will land?
 
-Ví dụ, email ghi “Đổi mật khẩu An Phát Workspace” nhưng trang mở ra chỉ hiện “Identity Portal” có thể gây nghi ngờ. Đổi lại tên hiển thị có thể giải quyết phần nhận diện, nhưng vẫn phải kiểm tra miền truy cập, liên kết và cách hệ thống tạo URL. Không nên chỉ đặt thêm logo lên một đường dẫn sai.
+For instance, an email saying “Reset your An Phát Workspace password” that opens a page titled only “Identity Portal” can raise suspicion. Updating the display name may solve the recognition part, yet you must still verify the access domain, links, and how the system generates URLs. Do not simply put a logo on top of a misconfigured URL.
 
-Bản đồ hành trình cũng cần nhánh lỗi: liên kết hết hạn, người dùng nhập sai thông tin, mở thư trên một thiết bị khác hoặc bấm yêu cầu khôi phục nhiều lần. Một trải nghiệm đồng nhất phải giúp hiểu những trạng thái này, chứ không chỉ đẹp ở trường hợp thành công.
+The journey map also needs error branches: expired links, invalid user input, opening the email on another device, or clicking recovery multiple times. A consistent experience must make these states understandable rather than only looking polished on the happy path.
 
-## 3. Phân chia trách nhiệm giữa ba loại theme và cấu hình liên quan
+## 3. Divide responsibilities across the three theme types and related config
 
-Keycloak có lựa chọn riêng cho login, account và email tại **Realm settings → Themes**. Login theme phục vụ các màn hình liên quan đến quá trình đăng nhập; account theme phục vụ Account Console; email theme phục vụ nội dung thư do Keycloak tạo. Chọn login theme không tự đổi hai phần còn lại. [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/#_themes)
+Keycloak provides separate selections for login, account, and email under **Realm settings → Themes**. The login theme serves screens tied to the sign-in process; the account theme serves Account Console; the email theme serves emails generated by Keycloak. Selecting a login theme does not automatically change the other two. [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/#_themes)
 
-Đối với An Phát Workspace, có thể dùng cùng tên gói `anphat-brand` nhưng gói đó phải cung cấp từng loại cần dùng. Bảng trách nhiệm sau giúp tránh sửa sai nơi:
+For An Phát Workspace, you can use the same package name `anphat-brand`, provided that package supplies each required type. The responsibility table below helps prevent editing the wrong place:
 
-| Yêu cầu | Nơi cần xem xét chính | Điều phải phối hợp ngoài giao diện |
+| Requirement | Primary place to examine | What must be coordinated outside the UI |
 | --- | --- | --- |
-| Logo ở trang nhập mật khẩu và bước MFA | Login theme | Luồng xác thực và phương thức thực sự được áp dụng |
-| Nhận diện trang quản lý tài khoản cá nhân | Account theme | Những khả năng tài khoản được phép sử dụng |
-| Tiêu đề và cách trình bày thư khôi phục | Email theme | Cấu hình gửi thư, dữ liệu và liên kết của tác vụ |
-| Địa chỉ công khai của hệ thống danh tính | Hostname và cấu hình hạ tầng liên quan | DNS, TLS, proxy, ứng dụng tích hợp |
-| Tên người gửi thư | Cấu hình email của realm và hạ tầng thư | Miền gửi, khả năng gửi và vận hành thư |
-| Văn bản theo ngôn ngữ | Message bundle và cấu hình localization | Nội dung đã duyệt, thuật ngữ và tham số động |
-| Đường quay lại ứng dụng | Cấu hình ứng dụng/client và hành trình tương ứng | Kiểm soát địa chỉ đích, bối cảnh đăng nhập |
+| Logo on password and MFA screens | Login theme | Authentication flow and actually enforced methods |
+| Branding on personal account management page | Account theme | Capabilities the account is allowed to use |
+| Subject and layout of recovery emails | Email theme | Mail sending config, data, and action links |
+| Public address of the identity system | Hostname and related infrastructure config | DNS, TLS, proxy, integrated applications |
+| Email sender display name | Realm email config and mail infrastructure | Sending domain, deliverability, and mail operations |
+| Language-specific text | Message bundles and localization config | Approved copy, terminology, and dynamic parameters |
+| Return path to application | Application/client config and corresponding journey | Target URL validation, login context |
 
-Nhóm thiết kế không cần nắm toàn bộ cấu hình máy chủ để viết lời hướng dẫn, nhưng phải biết ranh giới này. Ví dụ, yêu cầu “thư phải gửi từ tên An Phát” không nên được xem là đã hoàn tất chỉ vì phần chân thư HTML có dòng chữ An Phát.
+The design team does not need to know every server setting to write instructions, but it must know this boundary. For example, a requirement that “emails must be sent from An Phát” should not be considered complete merely because the HTML footer contains the words An Phát.
 
-Ngược lại, vận hành gửi thư thành công cũng không chứng minh nội dung đã nhất quán. Cần đánh giá cả người gửi, tiêu đề, nội dung và trang mà người nhận sẽ mở.
+Conversely, successful email delivery does not prove content consistency. Evaluate the sender, subject, body, and landing page together.
 
-## 4. Tạo một đặc tả nhận diện dùng chung
+## 4. Create a shared branding specification
 
-Đặc tả nên đủ nhỏ để các nhóm thực hiện theo, nhưng đủ rõ để quyết định có thể kiểm chứng. Ví dụ dưới đây là **tài liệu mô tả nội bộ**, không phải schema để import vào Keycloak và không tự tạo ra theme:
+A specification should be small enough for teams to follow, yet clear enough for verifiable decisions. The example below is an **internal descriptive document**, not a schema to import into Keycloak and does not automatically generate a theme:
 
 ```yaml
 brandRevision: anphat-2026-01
@@ -89,177 +89,177 @@ language:
     - vi
     - en
 copyRules:
-  - Không yêu cầu gửi mật khẩu hoặc OTP qua email hỗ trợ
-  - Nhãn thao tác phải thể hiện đúng phạm vi tác động
-  - Không tự đặt thời hạn khác với chính sách thực tế
+  - Do not ask users to send passwords or OTPs to support emails
+  - Action labels must accurately reflect scope of impact
+  - Do not hardcode expiration times different from actual policy
 ```
 
-Các địa chỉ `.example` chỉ minh họa. Trong một hệ thống thật, địa chỉ hỗ trợ phải được quản lý và được người có trách nhiệm xác nhận.
+The `.example` addresses are illustrative only. In a real system, the support address must be managed and verified by an accountable owner.
 
-Từ đặc tả này, nhóm web tạo cách áp dụng cho login; nhóm account áp dụng vào giao diện console; nhóm email tạo phiên bản phù hợp với thư. Không nên coi việc sao chép cùng một file CSS sang mọi nơi là bảo đảm đồng nhất. Cấu trúc trang, tài nguyên và khả năng hiển thị của các môi trường khác nhau.
+From this specification, the web team implements styling for login; the account team applies it to the console UI; the email team creates an email-compatible version. Do not assume copying the same CSS file everywhere guarantees consistency. Page structures, resources, and rendering capabilities differ across environments.
 
-Một danh mục tài nguyên nên ghi rõ:
+An asset inventory should specify:
 
-- Logo nào dùng trên nền sáng, logo nào dùng trên nền tối và khi nào dùng bản thu gọn.
-- Tên hiển thị đầy đủ, tên ngắn được phép dùng và cách xuống dòng.
-- Màu nào thể hiện hành động chính, màu nào dành cho lỗi hoặc cảnh báo.
-- Font chính và font dự phòng có thể hiển thị đầy đủ tiếng Việt.
-- Những câu hướng dẫn dùng lại, cùng chủ sở hữu nội dung.
+- Which logo goes on light backgrounds, which goes on dark backgrounds, and when to use the compact version.
+- Full display name, allowed short name, and wrapping rules.
+- Which color represents primary actions and which represents errors or warnings.
+- Primary and fallback fonts capable of rendering Vietnamese diacritics cleanly.
+- Reusable instructional phrases along with their content owner.
 
-Nên phân biệt màu nhận diện với màu ngữ nghĩa. Nếu màu thương hiệu đỏ, không thể dựa vào màu đỏ đơn thuần để người dùng nhận ra lỗi. Nhãn, biểu tượng và lời giải thích cần phối hợp để thể hiện trạng thái.
+Distinguish brand colors from semantic colors. If the brand color is red, you cannot rely on red alone for users to recognize errors. Labels, icons, and explanatory text must work together to convey state.
 
-Với chữ thông thường, WCAG 2.2 nêu mức tương phản tối thiểu 4,5:1; với chữ lớn theo định nghĩa của tiêu chí là 3:1, cùng các ngoại lệ được mô tả trong tiêu chí. Vì vậy, không nên chấp nhận mọi cặp màu chỉ vì chúng nằm trong bộ nhận diện. [W3C: Contrast Minimum](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
+For normal text, WCAG 2.2 specifies a minimum contrast ratio of 4.5:1; for large text as defined by the criterion, 3:1, along with exceptions described in the standard. Therefore, do not accept any color pair simply because it belongs to the brand palette. [W3C: Contrast Minimum](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
 
-## 5. Áp dụng vào trải nghiệm đăng nhập
+## 5. Apply branding to the login experience
 
-Login là nơi người dùng phải quyết định có tiếp tục cung cấp thông tin xác thực hay không. Nhận diện nên giúp họ hiểu bối cảnh mà không làm loãng tác vụ chính. Với An Phát Workspace, thứ tự ưu tiên có thể là tên dịch vụ, hướng dẫn bước hiện tại, trường nhập và hành động tiếp theo.
+Login is where users decide whether to proceed with supplying credentials. Branding should help them understand context without diluting the primary task. For An Phát Workspace, the priority order could be service name, current step instructions, input fields, and next action.
 
-Một trang đăng nhập dùng chung cho nhiều ứng dụng cần diễn đạt đúng quan hệ giữa dịch vụ danh tính và ứng dụng đang truy cập. Nếu mọi ứng dụng đều dùng “Tài khoản An Phát”, không nên khiến người dùng hiểu rằng phải tạo mật khẩu riêng cho từng ứng dụng. Nếu cần nêu ứng dụng đích, tên và đường dẫn phải xuất phát từ bối cảnh đã được cấu hình, không từ một chuỗi URL tùy ý mà người dùng gửi lên.
+A shared login page serving multiple applications must accurately convey the relationship between the identity service and the target application. If every application uses “An Phát Account,” avoid leading users to believe they must create separate passwords per application. If the target application must be named, its name and link must come from configured context, not from an arbitrary URL string supplied by a user.
 
-Hãy thiết kế các trạng thái sau cùng một hệ thống ngôn ngữ và hình ảnh:
+Design the following states with a unified language and visual system:
 
-| Trạng thái | Nội dung nên ưu tiên |
+| State | Content to prioritize |
 | --- | --- |
-| Nhập thông tin ban đầu | Tài khoản nào dùng được, bước tiếp theo là gì |
-| Có thêm phương thức xác thực | Loại thao tác cần thực hiện, cách chọn phương thức hợp lệ khác nếu có |
-| Sai thông tin | Lỗi có thể hành động được, theo chính sách tiết lộ thông tin của hệ thống |
-| Khôi phục | Kết quả của yêu cầu và việc người dùng nên làm tiếp theo |
-| Hết hạn thao tác | Cách bắt đầu lại, tránh nhầm với lỗi mật khẩu hoặc khóa tài khoản |
-| Chuyển sang nhà cung cấp danh tính | Vì sao có chuyển hướng và dịch vụ liên quan là gì |
+| Initial credential entry | Which account is accepted, what the next step is |
+| Additional authentication method | Type of action needed, how to switch to another valid method if available |
+| Invalid input | Actionable error consistent with the system's disclosure policy |
+| Recovery | Result of the request and what the user should do next |
+| Action expired | How to restart without confusing it with password error or account lockout |
+| Redirect to identity provider | Why the redirect happens and which service is involved |
 
-Một câu “Đăng nhập an toàn tuyệt đối” không giúp hoàn thành bước MFA. Câu “Nhập mã từ ứng dụng xác thực của bạn” hữu ích hơn khi đúng với phương thức thực tế. Không nên viết cứng rằng mọi mã đều đến từ SMS hoặc rằng mọi người dùng đều có mật khẩu nếu hệ thống hỗ trợ các hành trình khác.
+A phrase like “Ultra-secure sign-in” does not help complete an MFA step. “Enter the code from your authenticator app” is more helpful when it matches the actual method. Do not hardcode that all codes arrive via SMS or that every user has a password if the system supports other flows.
 
-Khi thay nhận diện, giữ rõ lỗi, trạng thái vô hiệu hóa, vị trí focus và thứ tự điều hướng bằng bàn phím. Thêm một hình nền lớn nhưng làm nút tiếp tục ra khỏi vùng nhìn trên điện thoại sẽ làm giảm khả năng sử dụng tại chính nơi cần ít gián đoạn.
+When updating branding, keep errors, disabled states, focus indicators, and keyboard tab order clear. Adding a large background image that pushes the continue button off-screen on mobile phones degrades usability precisely where minimal friction is needed.
 
-## 6. Email cần cùng thương hiệu và đúng ngữ cảnh giao dịch
+## 6. Emails need matching branding and transaction context
 
-Một thư có logo đẹp nhưng không nói rõ việc gì vừa xảy ra vẫn là một trải nghiệm yếu. Với thư khôi phục, An Phát Workspace có thể dùng cấu trúc nội dung:
+An email with a nice logo that fails to state what just happened is still a weak experience. For recovery emails, An Phát Workspace can use this content structure:
 
-1. Nhận diện dịch vụ bằng tên có thể đọc được.
-2. Nêu loại yêu cầu hoặc sự kiện liên quan.
-3. Hướng dẫn hành động tiếp theo bằng ngôn ngữ rõ ràng.
-4. Giải thích trường hợp người nhận không thực hiện yêu cầu, phù hợp với tác vụ.
-5. Cung cấp đường hỗ trợ đã được kiểm soát.
+1. Identify the service with a readable name.
+2. State the type of request or related event.
+3. Instruct the next action in plain language.
+4. Explain what to do if the recipient did not initiate the request, tailored to the task.
+5. Provide a controlled support path.
 
-Cấu trúc này cần được điều chỉnh theo từng loại thư. Không sao chép nguyên câu của thư đặt lại mật khẩu sang thư thông báo sự kiện và giữ một nút hành động không còn phù hợp.
+Adapt this structure to each email type. Do not copy password-reset wording verbatim into an event notification email while leaving an irrelevant action button behind.
 
-Khi chỉnh message bundle, có thể giới hạn thay đổi ban đầu ở tiêu đề:
+When editing message bundles, you can limit initial changes to the subject:
 
 ```properties
-passwordResetSubject=Đặt lại mật khẩu An Phát Workspace
+passwordResetSubject=Reset your An Phát Workspace password
 ```
 
-Phần thân thư phải giữ đúng tham số mà template của phiên bản sử dụng. Ví dụ `{0}` hoặc `{1}` có thể được thay bằng liên kết hay dữ liệu khác tùy thông điệp. Việc bỏ tham số chỉ vì nhìn giống ký tự kỹ thuật có thể làm mất hành động chính. Cần đối chiếu từng khóa với bản đang triển khai. [Message bundle email chính thức của Keycloak](https://github.com/keycloak/keycloak/blob/main/themes/src/main/resources/theme/base/email/messages/messages_en.properties)
+The email body must preserve the exact parameters used by the version's template. For example, `{0}` or `{1}` may be replaced with a link or other data depending on the message. Removing parameters because they look like technical characters can break the main action. Verify each key against the deployed version. [Official Keycloak email message bundle](https://github.com/keycloak/keycloak/blob/main/themes/src/main/resources/theme/base/email/messages/messages_en.properties)
 
-Cần duy trì cả HTML và văn bản thuần. Khi người nhận chặn ảnh, tên dịch vụ và lời hướng dẫn vẫn phải đọc được. Không đưa toàn bộ nội dung vào một ảnh lớn, không dùng logo làm cách duy nhất phân biệt dịch vụ và không giả định mọi trình đọc thư dùng được cùng cách bố trí như trình duyệt.
+Maintain both HTML and plain-text versions. When recipients block images, the service name and main instructions must remain readable. Do not put all content inside one large image, do not rely solely on the logo to identify the service, and do not assume all mail clients support the same layout as browsers.
 
-Ảnh trong thư cần địa chỉ tuyệt đối. Keycloak cung cấp các biến URL tài nguyên phù hợp như `url.resourcesUrl` và `url.resourcesCommonUrl`; đường dẫn chỉ có nghĩa trong một trang web có thể không dùng được trong email. [Mã nguồn hướng dẫn theme của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/guides/ui-customization/themes.adoc)
+Images in emails require absolute addresses. Keycloak provides appropriate resource URL variables such as `url.resourcesUrl` and `url.resourcesCommonUrl`; paths meaningful only on a web page may not work in emails. [Keycloak theme guide source](https://github.com/keycloak/keycloak/blob/main/docs/guides/ui-customization/themes.adoc)
 
-Liên kết khôi phục cần giữ nguyên ý nghĩa và dữ liệu giao dịch do hệ thống tạo. Không thay nó bằng địa chỉ trang chủ chỉ để URL trông gọn hơn; không đưa qua một bộ chuyển hướng theo dõi tiếp thị nếu chưa phân tích tác động đến bí mật nằm trong liên kết. Nội dung không nên tự hứa một thời hạn cố định khác cấu hình thực tế.
+Recovery links must retain their meaning and system-generated transaction data. Do not replace them with the homepage URL just to make the link look shorter; do not route them through marketing tracking redirects without analyzing the impact on secrets embedded in the link. Copy should not promise a fixed lifetime different from actual configuration.
 
-Tên miền là một phần cần được phối hợp với hạ tầng. Hướng dẫn hostname của Keycloak giải thích rằng URL của hệ thống xuất hiện trong các liên kết, kể cả thư khôi phục; cấu hình không đúng có thể tạo rủi ro thao túng địa chỉ. Vì thế, kiểm tra hostname và proxy cần đi cùng kiểm tra thương hiệu. [Keycloak: Configuring the hostname](https://www.keycloak.org/server/hostname)
+Domain names require coordination with infrastructure. Keycloak's hostname guide explains that system URLs appear in links, including recovery emails; misconfiguration can introduce address-manipulation risks. Therefore, hostname and proxy checks should accompany brand checks. [Keycloak: Configuring the hostname](https://www.keycloak.org/server/hostname)
 
-## 7. Account Console cần tiếp nối trải nghiệm sau đăng nhập
+## 7. Account Console must continue the post-login experience
 
-Sau khi đã xác thực, người dùng cần cảm thấy mình tiếp tục quản lý cùng một tài khoản. Có thể dùng cùng tên khu vực tài khoản, logo và giọng văn, đồng thời giữ cấu trúc phù hợp với việc quản lý hồ sơ và bảo mật.
+Once authenticated, users should feel they are continuing to manage the same account. Use the same account area name, logo, and tone of voice, while keeping a structure suited for managing profiles and security.
 
-Với Mai, câu hỏi quan trọng là: “Tôi đang sửa tài khoản nào?”, “Thay đổi này ảnh hưởng đến đâu?” và “Tôi có thể quay lại công việc bằng cách nào?”. Một tiêu đề ngắn, thông tin tài khoản đúng bối cảnh và đường điều hướng rõ ràng có giá trị hơn việc làm console giống hệt trang giới thiệu sản phẩm.
+For Mai, key questions are: “Which account am I editing?”, “What does this change affect?”, and “How do I return to my work?”. A concise header, contextual account details, and clear navigation are more valuable than making the console look identical to a product marketing landing page.
 
-Cần diễn đạt thận trọng các chức năng có phạm vi tác động khác nhau:
+Phrase features with different impact scopes carefully:
 
-| Nội dung | Điều cần làm rõ trong thiết kế |
+| Content | What to clarify in design |
 | --- | --- |
-| Thông tin cá nhân | Phân biệt thông tin có thể sửa với thông tin do hệ thống khác quản lý |
-| Phương thức xác thực | Tên gọi nhất quán với hướng dẫn trong lúc đăng nhập |
-| Phiên và hoạt động | Nhãn đúng dữ liệu đang thể hiện; không đồng nhất mọi phiên với một thiết bị vật lý |
-| Tài khoản liên kết | Giúp hiểu nhà cung cấp nào được liên kết và tác động của thao tác được cung cấp |
-| Đường quay lại ứng dụng | Thể hiện đúng nơi đích và bối cảnh dịch vụ |
+| Personal information | Distinguish editable fields from fields managed by external systems |
+| Authentication methods | Naming consistent with instructions during sign-in |
+| Sessions and activity | Label data accurately; do not equate every session with a physical device |
+| Linked accounts | Clarify which provider is linked and the effect of available actions |
+| Return path to app | Show accurate destination and service context |
 
-Đổi giao diện không làm tăng quyền của người dùng. Nếu muốn người dùng quản lý thành viên tenant hoặc cấu hình một ứng dụng, cần có chức năng và kiểm soát quyền phù hợp. Không nên gắn nút quản trị mới chỉ vì phần đầu trang đã có cùng logo với sản phẩm.
+Changing the UI does not increase user privileges. If users should manage tenant members or configure an application, build appropriate features and access controls. Do not attach new administrative buttons just because the header shares the product logo.
 
-Về triển khai, Account Console hiện đại không có cùng mô hình từng trang như bộ form đăng nhập. Hướng dẫn Keycloak nêu account sử dụng `index.ftl` để khởi tạo ứng dụng. Vì vậy, cần chọn cách tùy biến phù hợp console đang dùng, tránh sao chép một form login rồi kỳ vọng nó thay đổi các màn hình bên trong console. [Working with themes](https://www.keycloak.org/ui-customization/themes#_theme_templates)
+Implementation-wise, modern Account Console does not use the same page-by-page model as login forms. Keycloak guidance notes that account uses `index.ftl` to initialize the application. Choose customization methods suited to the console in use rather than copying a login form and expecting it to alter inner console screens. [Working with themes](https://www.keycloak.org/ui-customization/themes#_theme_templates)
 
-## 8. Ngôn ngữ và thuật ngữ là một phần của thương hiệu
+## 8. Language and terminology are part of the brand
 
-Một bộ nhận diện tốt không chỉ thống nhất hình ảnh. Nếu trang đăng nhập dùng “mã xác thực”, thư dùng “mã bảo vệ” và Account Console dùng một từ tiếng Anh không giải thích, người dùng có thể hiểu thành ba thứ khác nhau.
+A good brand identity is not just visual alignment. If the login page says “verification code,” emails say “security code,” and Account Console uses an unexplained English term, users may interpret them as three different things.
 
-An Phát Workspace nên có bảng thuật ngữ nhỏ cho những khái niệm xuất hiện xuyên hành trình. Ví dụ:
+An Phát Workspace should keep a small glossary for concepts spanning the journey. For example:
 
-| Khái niệm | Cách dùng dự kiến | Điều cần tránh |
+| Concept | Intended usage | What to avoid |
 | --- | --- | --- |
-| Tài khoản | Danh tính người dùng đang quản lý | Dùng lẫn với tenant hoặc ứng dụng |
-| Đăng nhập | Bắt đầu truy cập sau khi đáp ứng yêu cầu xác thực | Gọi mọi bước là “đăng nhập thành công” |
-| Phương thức xác thực | Cách người dùng chứng minh danh tính | Hứa một kênh cụ thể khi cấu hình có thể khác |
-| Phiên | Ngữ cảnh đăng nhập theo chức năng đang mô tả | Tự đổi thành “thiết bị” trong mọi trường hợp |
-| Khôi phục tài khoản | Hành trình lấy lại khả năng truy cập theo chính sách | Yêu cầu gửi mật khẩu cho người hỗ trợ |
+| Account | The user identity being managed | Mixing interchangeably with tenant or application |
+| Sign in | Starting access after satisfying authentication requirements | Calling every step “Sign-in successful” |
+| Authentication method | How the user proves identity | Promising a specific channel when configuration may differ |
+| Session | Login context per the feature described | Calling it “device” in every case |
+| Account recovery | Journey to regain access per policy | Asking users to send passwords to support staff |
 
-Message bundle trong theme dùng file `messages_<LOCALE>.properties`; locale và cấu hình Internationalization phải được phối hợp cho các loại liên quan. Keycloak hỗ trợ kế thừa thông điệp và giá trị ghi đè tại realm, nên cần kiểm tra nguồn văn bản có hiệu lực khi kết quả khác dự kiến. Các tham số như `{0}` phải được bảo toàn đúng nghĩa. [Keycloak Localization](https://www.keycloak.org/ui-customization/localization)
+Theme message bundles use `messages_<LOCALE>.properties` files; locales and Internationalization settings must be aligned across relevant types. Keycloak supports message inheritance and realm-level overrides, so inspect effective text sources when results differ from expectations. Parameters such as `{0}` must be preserved accurately. [Keycloak Localization](https://www.keycloak.org/ui-customization/localization)
 
-Quy trình duyệt nội dung nên theo hành trình thay vì theo file: đọc trang bắt đầu, thư nhận được, trang mở từ thư và khu vực tài khoản bằng cùng một ngôn ngữ. Cách này dễ phát hiện việc hai nhóm đã dịch cùng một khái niệm khác nhau.
+Content reviews should follow the journey rather than individual files: read the start page, received email, page opened from the email, and account area in the same language. This quickly surfaces where two teams translated the same concept differently.
 
-Đồng thời, cần thử với câu dài, tên dịch vụ dài và tiếng Việt có dấu. Một nhãn ngắn bằng tiếng Anh có thể vừa nút nhưng bản tiếng Việt xuống dòng. Sửa bố cục để chấp nhận nội dung đúng thường tốt hơn việc viết tắt đến mức người dùng không hiểu thao tác.
+Also test with long strings, long service names, and Vietnamese diacritics. A short English label might fit a button while its Vietnamese translation wraps. Adjusting layouts to accommodate accurate copy is usually better than abbreviating to the point that users misunderstand the action.
 
-## 9. Giới hạn tùy biến để duy trì và nâng cấp
+## 9. Limit customization for maintainability and upgrades
 
-Nhóm An Phát nên ghi lại lý do cho từng phần thay đổi: tài nguyên nhận diện, câu chữ, cách trình bày hay cấu trúc. Nếu nhu cầu chỉ là đồng bộ logo và màu, không nên mặc nhiên thay toàn bộ template của luồng đăng nhập.
+The An Phát team should record the rationale for every change: brand assets, copy, presentation, or structure. If the need is only aligning logos and colors, do not default to replacing every login flow template.
 
-Theme con và việc ghi đè tối thiểu giúp nhóm thấy rõ phạm vi phải duy trì. Tên theme cha, cấu trúc CSS và cách tùy biến console phụ thuộc bản triển khai; cần đối chiếu tài liệu và nguồn của chính phiên bản đó. Một bộ nhận diện dùng được ở bản trước không chứng minh mọi trạng thái ở bản mới vẫn được thể hiện đúng.
+Child themes and minimal overrides help the team clearly see what it must maintain. Parent theme names, CSS structures, and console customization methods depend on the deployed version; verify against documentation and source for that exact version. Branding that worked in an earlier version does not guarantee every state in a newer version renders correctly.
 
-Các tính năng hỗ trợ tạo theme cũng có trạng thái phát hành riêng. Chẳng hạn, hướng dẫn Quick Theme hiện mô tả công cụ này ở trạng thái preview/experimental. Nếu đánh giá công cụ cho nhu cầu đổi logo và màu, phải kiểm tra tình trạng hỗ trợ trong bản đang dùng; không xem đây là cơ chế mặc định có sẵn ở mọi hệ thống. Email vẫn cần được đánh giá trong phạm vi riêng. [Keycloak: Customizing with Quick Theme](https://www.keycloak.org/ui-customization/quick-theme)
+Theme-authoring helper features also carry their own release status. For instance, the Quick Theme guide currently describes that tool as preview/experimental. If evaluating it for changing logos and colors, check its support status in your active version; do not assume it is a universally available default mechanism. Email still requires separate evaluation. [Keycloak: Customizing with Quick Theme](https://www.keycloak.org/ui-customization/quick-theme)
 
-Bộ nhận diện cũng không nên đưa thêm phụ thuộc không cần thiết vào nơi xử lý thông tin xác thực. Ví dụ, nạp một script tiếp thị để có cùng hiệu ứng như trang chủ có thể làm mở rộng nơi đọc dữ liệu và nơi nhận yêu cầu mạng. Cần đánh giá thay đổi theo quyền và dữ liệu nó có thể chạm tới, thay vì chỉ đánh giá hình thức.
+Branding must also avoid introducing unnecessary dependencies where credentials are processed. For example, loading a marketing script to match homepage animations can expand what reads page data and receives network requests. Evaluate changes by the permissions and data they can touch, not only by visual appearance.
 
-Với tài nguyên do bên ngoài cung cấp, nên quản lý nguồn gốc, phiên bản và cách phát hành. Với template tùy biến, cần xem như thành phần mã được tin cậy. Quyền đổi nội dung nhận diện không nên tự biến thành quyền đưa template hoặc script tùy ý vào hệ thống danh tính.
+For externally provided assets, manage provenance, versioning, and release workflows. Treat custom templates as trusted code components. Permission to update brand content must not become permission to inject arbitrary templates or scripts into the identity system.
 
-## 10. Phát hành đồng bộ và chuẩn bị quay về
+## 10. Release synchronously and prepare rollback
 
-Một lần phát hành thương hiệu có ít nhất ba phần cần phối hợp: gói theme, lựa chọn theme của realm và những cấu hình liên quan như localization hoặc người gửi thư. Cập nhật một phần rồi tuyên bố hoàn tất có thể để lại hành trình nửa cũ nửa mới.
+A brand release has at least three coordinated parts: the theme package, the realm's theme selection, and related configuration such as localization or mail sender. Updating one part and declaring completion can leave a half-old, half-new journey.
 
-Có thể tổ chức lần phát hành của An Phát theo thứ tự:
+An Phát's release sequence can follow this order:
 
-1. Chốt phiên bản đặc tả, nội dung và các tài nguyên đã duyệt.
-2. Chuẩn bị theme cho từng loại cần dùng, dựa trên phiên bản máy chủ mục tiêu.
-3. Triển khai tới môi trường thử nghiệm và chọn đúng theme cho login, account, email.
-4. Kiểm tra các hành trình cùng những cấu hình URL, ngôn ngữ và thư liên quan.
-5. Đưa cùng bản tài nguyên tới các node phục vụ lưu lượng và thực hiện thay đổi cấu hình đã chuẩn bị.
-6. Quan sát kết quả, giữ khả năng quay về cả gói lẫn lựa chọn cấu hình trước đó.
+1. Finalize the specification version, copy, and approved assets.
+2. Prepare themes for each required type based on the target server version.
+3. Deploy to staging and select the right themes for login, account, and email.
+4. Test journeys alongside relevant URL, language, and mail settings.
+5. Roll out the same asset version to traffic-serving nodes and apply prepared configuration changes.
+6. Monitor results while keeping the ability to revert both packages and configuration selections.
 
-Với nhiều node, cùng tên theme chưa đủ; nội dung gói phải cùng phiên bản. Nếu yêu cầu đi qua node mới rồi node cũ, người dùng có thể gặp tài nguyên hoặc bố cục khác nhau. Phải xác minh tính nhất quán triển khai trước khi quy mọi khác biệt cho cache trình duyệt.
+With multiple nodes, matching theme names alone is not enough; package contents must match in version. If requests hit a new node and then an old node, users may receive mismatched assets or layouts. Verify deployment consistency before blaming every discrepancy on browser cache.
 
-Cache ở trình duyệt, máy chủ hoặc lớp phân phối tài nguyên cũng cần được tính tới theo kiến trúc thật. Không dùng cách tắt toàn bộ cache lâu dài để thay thế một quy trình phát hành có phiên bản. Đồng thời, không xóa tài nguyên cũ quá sớm nếu các trang đang mở hoặc thư đã gửi còn cần tải chúng.
+Browser, server, or CDN caches must also be factored in according to real architecture. Do not disable all caching long-term as a substitute for a versioned release process. Likewise, do not delete old assets too soon if open pages or already-sent emails still need to load them.
 
-Một email đã được gửi không thể được thu hồi bằng cách đổi theme. Người nhận có thể mở nó sau khi nhận diện đã chuyển sang bản mới. Do đó, lời hướng dẫn và liên kết cần tiếp tục đúng về chức năng; khi thay miền hoặc cấu trúc đường dẫn, phải đánh giá ảnh hưởng tới những tác vụ còn hiệu lực.
+An email already sent cannot be recalled by switching the theme. Recipients may open it after branding has transitioned to a new release. Therefore, instructions and links must remain functionally valid; when changing domains or path structures, assess the impact on still-valid transactions.
 
-## 11. Nghiệm thu theo bằng chứng của hành trình
+## 11. Accept based on journey evidence
 
-Tiêu chí “ba nơi trông giống nhau” quá mơ hồ để nghiệm thu. Nhóm An Phát có thể dùng bảng sau để ghi nhận kết quả quan sát. Đây là các ca kiểm tra đề xuất cho người học; không phải báo cáo một hệ thống thật đã được kiểm thử.
+“All three places look alike” is too vague as an acceptance criterion. The An Phát team can use the table below to log observations. These are proposed test cases for learners; this is not a test report from a real system.
 
-| Ca kiểm tra | Kết quả mong đợi | Bằng chứng nên ghi nhận |
+| Test case | Expected result | Evidence to record |
 | --- | --- | --- |
-| Bắt đầu đăng nhập từ ứng dụng | Tên dịch vụ, bối cảnh và hành động tiếp theo rõ ràng | Ảnh màn hình và đường đi tới màn hình |
-| Đăng nhập có bước bổ sung | Thuật ngữ, logo và lỗi vẫn nhất quán | Trạng thái thành công và lỗi của bước được cấu hình |
-| Yêu cầu khôi phục | Thông điệp không hứa sai hoặc tiết lộ quá chính sách | Nội dung hiển thị cùng cấu hình liên quan |
-| Nhận thư HTML và văn bản thuần | Đọc được tên dịch vụ và hướng dẫn chính | Hai phiên bản nội dung, trường hợp chặn ảnh |
-| Mở liên kết từ thư | Đến địa chỉ đúng, giữ đúng tác vụ và nhận diện | Miền, trạng thái giao dịch; che dữ liệu bí mật khi lưu bằng chứng |
-| Mở Account Console | Hiểu đúng tài khoản, chức năng và đường quay lại | Các trang liên quan tới tác vụ thực tế |
-| Đổi ngôn ngữ | Thuật ngữ và thông điệp xuyên hành trình chấp nhận được | Bảng nội dung theo locale |
-| Dùng bàn phím hoặc màn hình hẹp | Vẫn thấy lỗi, focus và hoàn thành thao tác | Kết quả thử ở điều kiện tương ứng |
-| Đi qua nhiều node | Cùng bản theme và tài nguyên tương thích | Phiên bản triển khai, kết quả quan sát từng node |
-| Quay về bản trước | Giao diện và cấu hình trở về trạng thái đã ghi nhận | Phiên bản gói, lựa chọn theme và kết quả khôi phục |
+| Start login from application | Service name, context, and next action are clear | Screenshot and path taken to reach the screen |
+| Login with additional step | Terminology, logo, and errors stay consistent | Success and error states of the configured step |
+| Request recovery | Messages do not over-promise or leak beyond policy | Displayed copy along with relevant configuration |
+| Receive HTML and plain-text email | Service name and main instructions are readable | Both content versions and blocked-image view |
+| Open link from email | Lands on right address, keeps task and branding | Domain, transaction state; redact secrets when saving evidence |
+| Open Account Console | Correct account, features, and return path understood | Pages covering actual tasks |
+| Switch language | Terminology and messages across journey are acceptable | Copy matrix per locale |
+| Keyboard or narrow screen | Errors and focus remain visible; tasks finish | Test results under matching conditions |
+| Traverse multiple nodes | Same theme build and compatible assets | Deployment version and observations per node |
+| Roll back to previous version | UI and configuration return to recorded baseline | Package version, theme selections, recovery result |
 
-Không lưu URL chứa token tác vụ, mật khẩu hoặc OTP vào ảnh và báo cáo chỉ để chứng minh giao diện. Có thể ghi nhận miền, loại bước và kết quả mà vẫn che dữ liệu bí mật. Bằng chứng cần đủ để đánh giá hành trình mà không tạo thêm nơi giữ thông tin nhạy cảm.
+Never save URLs containing action tokens, passwords, or OTPs into screenshots and reports merely to prove UI appearance. You can document domains, step types, and outcomes while redacting secrets. Evidence must suffice to evaluate the journey without creating another place holding sensitive data.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Giả sử An Phát vừa phát hành bộ nhận diện mới. Trang đăng nhập đã đổi logo, email vẫn có tên dịch vụ cũ, còn Account Console hiển thị một kiểu chữ khiến tiếng Việt bị lỗi. Thư khôi phục cũng có nút “Đăng nhập ngay” dù người dùng chưa hoàn tất thay mật khẩu.
+Suppose An Phát just released a new brand package. The login page shows the new logo, emails still show the old service name, and Account Console renders a font that breaks Vietnamese diacritics. The recovery email also has a “Sign in now” button even though the user has not yet finished changing their password.
 
-Hãy đề xuất phương án sửa với bốn đầu ra:
+Propose a remediation plan with four deliverables:
 
-- Bảng các điểm tiếp xúc, loại theme hoặc cấu hình chịu trách nhiệm và người phụ trách.
-- Đặc tả tên gọi, tài nguyên, thuật ngữ và nội dung cần thống nhất.
-- Danh sách hành trình cần kiểm tra, bao gồm ít nhất một nhánh lỗi và một trường hợp không tải ảnh.
-- Kế hoạch phát hành có phiên bản và cách quay về trạng thái trước đó.
+- A table of touchpoints, responsible theme types or configurations, and owners.
+- A specification of names, assets, terminology, and copy to unify.
+- A list of journeys to test, including at least one error branch and one blocked-images case.
+- A versioned release plan and rollback procedure to the prior state.
 
-Một đáp án hợp lý cần xem email và account như các phần riêng phải triển khai, sửa nhãn nút theo tác vụ thực tế, kiểm tra font dự phòng và thử lại toàn bộ đường khôi phục. Chỉ chép logo mới vào thêm hai thư mục sẽ chưa xử lý được các vấn đề về ngữ nghĩa, khả năng đọc và cấu hình.
+A sound answer treats email and account as separate components to deploy, updates the button label to match the actual task, checks fallback fonts, and retests the entire recovery path. Simply copying the new logo into two more folders will not resolve semantics, readability, and configuration issues.
 
-Khi hoàn thành bài học, người học cần biến yêu cầu thương hiệu thành các quyết định cụ thể trên từng điểm tiếp xúc, đồng thời giữ chính xác hành vi bảo mật. Một trải nghiệm nhận diện tốt giúp người dùng hiểu hệ thống và hoàn thành tác vụ; khả năng xác thực, quyền truy cập và tính hợp lệ của liên kết vẫn phải được bảo đảm bởi các cơ chế tương ứng.
+Upon completing this lesson, learners should be able to translate branding requirements into concrete decisions at each touchpoint while keeping security behaviors accurate. A good brand experience helps users understand the system and complete tasks; authentication integrity, access permissions, and link validity must still be guaranteed by their respective mechanisms.

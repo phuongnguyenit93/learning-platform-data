@@ -1,355 +1,355 @@
-# Destroy key trong KMS
+# Destroying Keys in KMS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích `destroy key` trong Key Management Service (KMS) có ý nghĩa gì đối với key material, metadata và dữ liệu đã được mã hóa.
-- Phân biệt disable, revoke, schedule deletion, cancel deletion, destroy và rotate key.
-- Xác định những phụ thuộc có thể khiến việc hủy khóa chưa thực sự làm mất khả năng giải mã, như replica, backup, bản xuất, key cache và DEK đã được unwrap.
-- Lập kế hoạch hủy khóa có kiểm soát, có phê duyệt, có thời gian chờ và có bằng chứng kiểm toán.
-- Thiết kế quy trình xác minh trước và sau khi KMS xác nhận khóa đã bị hủy.
+- Explain what `destroy key` in a Key Management Service (KMS) means for key material, metadata, and encrypted data.
+- Distinguish disable, revoke, schedule deletion, cancel deletion, destroy, and rotate key.
+- Identify dependencies that may prevent key destruction from truly eliminating decryption capability, such as replicas, backups, exports, key caches, and unwrapped DEKs.
+- Plan controlled key destruction with approvals, waiting periods, and audit evidence.
+- Design verification workflows before and after KMS confirms a key has been destroyed.
 
-## 1. Vì sao hủy khóa là một thao tác đặc biệt
+## 1. Why Key Destruction Is a Special Operation
 
-KMS quản lý khóa mật mã để ứng dụng có thể yêu cầu mã hóa, giải mã, ký, xác minh hoặc bọc khóa dữ liệu mà không cần trực tiếp nắm giữ key material lâu dài. Trong suốt vòng đời, một khóa có thể được tạo, cấp quyền, sử dụng, xoay vòng, tạm ngừng, thu hồi và cuối cùng bị hủy.
+A KMS manages cryptographic keys so applications can request encryption, decryption, signing, verification, or data key wrapping without directly holding long-lived key material. Throughout its lifecycle, a key may be created, granted access, used, rotated, suspended, revoked, and finally destroyed.
 
-Hủy khóa là điểm kết thúc có chủ đích của vòng đời. Khi key material cần thiết cho một phép giải mã bị loại bỏ trên toàn bộ các vị trí có thể sử dụng, ciphertext tương ứng có thể trở nên không thể giải mã về mặt thực tế. Đây là một cơ chế quan trọng trong crypto-erasure: dữ liệu được giữ ở dạng ciphertext, còn khả năng khôi phục bị loại bỏ bằng cách hủy bí mật mật mã bảo vệ dữ liệu.
+Key destruction is the intentional end of the lifecycle. When key material needed for decryption is eliminated across all usable locations, the corresponding ciphertext can become practically undecryptable. This is a key mechanism in crypto-erasure: data remains as ciphertext, while recoverability is removed by destroying the cryptographic secret protecting it.
 
-Tuy nhiên, một lệnh xóa tài nguyên trong giao diện KMS chưa đủ để chứng minh dữ liệu đã được crypto-erase. Key material có thể còn trong replica, bản backup, thiết bị HSM khác, external key store, gói recovery hoặc bộ nhớ của ứng dụng. Một DEK đã được unwrap trước đó cũng có thể tiếp tục giải mã dữ liệu trong thời gian nó còn tồn tại ở dạng plaintext. Vì vậy, hủy khóa phải được xem là một quy trình quản trị có kiểm soát, bao gồm phân tích phụ thuộc, di chuyển dữ liệu, phê duyệt, chờ, hủy và xác minh.
+However, a resource deletion command in a KMS UI is insufficient to prove data has been crypto-erased. Key material may persist in replicas, backups, other HSM devices, external key stores, recovery packages, or application memory. A previously unwrapped DEK can also continue decrypting data while it persists in plaintext. Therefore, key destruction must be treated as a controlled governance workflow covering dependency analysis, data migration, approvals, waiting, destruction, and verification.
 
-Một quyết định hủy khóa có thể ảnh hưởng đến nhiều hệ thống hơn dịch vụ đã tạo khóa. Ví dụ, một KEK của tenant có thể bọc hàng triệu DEK; các DEK này lại bảo vệ bản ghi giao dịch, tệp đính kèm, bản sao lưu và dữ liệu lưu trữ dài hạn. Hủy KEK quá sớm có thể làm toàn bộ dữ liệu lịch sử mất khả năng khôi phục, dù ciphertext vẫn còn nguyên vẹn.
+A key destruction decision can affect more systems than the service that created the key. For example, a tenant KEK may wrap millions of DEKs; those DEKs protect transaction records, attachments, backups, and long-term archival data. Destroying a KEK too early can render all historical data unrecoverable even though the ciphertext remains intact.
 
-## 2. Thuật ngữ và phạm vi cần phân biệt
+## 2. Terminology and Scopes to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Kết quả chính |
+| Term | Meaning | Primary outcome |
 |---|---|---|
-| Disable | Tắt khả năng sử dụng khóa qua KMS | Các thao tác mới bị từ chối theo chính sách provider; key material thường vẫn tồn tại |
-| Revoke access | Thu hồi quyền của principal, grant hoặc workload | Chủ thể bị thu hồi không còn quyền gọi thao tác được cấp |
-| Retire | Đánh dấu khóa không còn được dùng cho mục đích tạo dữ liệu mới | Có thể vẫn giữ quyền giải mã dữ liệu cũ |
-| Rotate | Chuyển hoạt động sang key version hoặc khóa mới | Khóa cũ có thể vẫn cần để đọc dữ liệu cũ |
-| Schedule deletion | Đăng ký ý định hủy và bắt đầu thời gian chờ | Khóa đi vào trạng thái chờ hủy; chưa thể kết luận key material đã bị xóa |
-| Cancel deletion | Hủy lịch hủy trong khoảng thời gian provider cho phép | Khóa có thể được phục hồi về trạng thái có thể quản lý hoặc sử dụng theo semantics của provider |
-| Destroy / purge | Hủy key material theo semantics của KMS/HSM hoặc hệ thống giữ khóa bên ngoài | Khả năng sử dụng key material bị loại bỏ theo phạm vi đã xác minh |
-| Delete metadata | Xóa alias, label hoặc bản ghi quản trị | Không chứng minh key material đã bị hủy |
+| Disable | Turns off key usage via KMS | New operations are denied per provider policy; key material usually persists |
+| Revoke access | Revokes permissions of a principal, grant, or workload | The revoked principal can no longer invoke granted operations |
+| Retire | Marks a key as no longer used for creating new data | May retain permission to decrypt historical data |
+| Rotate | Transitions operations to a new key version or key | Old key may still be needed to read historical data |
+| Schedule deletion | Registers intent to destroy and begins a waiting period | Key enters pending-deletion state; cannot yet conclude key material was erased |
+| Cancel deletion | Cancels scheduled deletion within provider-permitted window | Key may return to a manageable or usable state per provider semantics |
+| Destroy / purge | Destroys key material per semantics of KMS/HSM or external key holder | Usability of key material is eliminated within the verified scope |
+| Delete metadata | Deletes aliases, labels, or administrative records | Does not prove key material was destroyed |
 
-Các từ trên không có semantics hoàn toàn giống nhau giữa mọi nhà cung cấp. Một số KMS có thao tác schedule deletion và thời gian chờ bắt buộc; một số hệ thống có soft-delete và purge protection; một số HSM yêu cầu ceremony hoặc quorum riêng. Khi triển khai, phải đối chiếu API, trạng thái, giới hạn và cam kết của đúng provider, đúng loại khóa và đúng cấu hình region.
+These terms do not share identical semantics across all providers. Some KMS platforms offer schedule deletion with mandatory waiting periods; some have soft-delete and purge protection; some HSMs require dedicated ceremonies or quorums. When implementing, verify APIs, states, limits, and commitments for the exact provider, key type, and region configuration.
 
-Trong bài này, `destroy key` là kết quả cuối cùng mà tổ chức muốn đạt được: key material thuộc phạm vi đã phê duyệt không còn khả năng được khôi phục hoặc sử dụng từ bất kỳ bản sao được quản lý nào. `Schedule deletion` chỉ là một bước trong quy trình đó.
+In this lesson, `destroy key` refers to the final outcome an organization aims to achieve: key material within the approved scope can no longer be recovered or used from any managed copy. `Schedule deletion` is only one step in that workflow.
 
-## 3. Hủy khóa không đồng nghĩa xóa dữ liệu
+## 3. Key Destruction Does Not Mean Data Deletion
 
-KMS thường không lưu ciphertext nghiệp vụ. Lệnh hủy một khóa trong KMS không tự động xóa bản ghi trong database, object trong storage, log, snapshot hay backup. Nó tác động đến khả năng thực hiện các phép toán mật mã cần key material.
+A KMS usually does not store business ciphertext. Destroying a key in KMS does not automatically delete database records, storage objects, logs, snapshots, or backups. It affects the ability to perform cryptographic operations requiring that key material.
 
-Giả sử dữ liệu `P` được mã hóa thành ciphertext `C` bằng khóa `K`:
+Suppose data `P` is encrypted into ciphertext `C` using key `K`:
 
 ```text
 C = Encrypt(K, P)
 P = Decrypt(K, C)
 ```
 
-Nếu `K` thực sự không còn tồn tại ở mọi nơi có thể sử dụng và không có bí mật tương đương nào khác, người giữ `C` sẽ không thể thực hiện phép giải mã thông thường để thu lại `P`. Nhưng nếu có bản sao `K'` giống `K`, một DEK plaintext đã được cache, hoặc một bản backup có thể khôi phục `K`, thì dữ liệu vẫn có thể khôi phục.
+If `K` truly no longer exists anywhere usable and no other equivalent secret exists, a holder of `C` cannot perform normal decryption to recover `P`. Yet if a copy `K'` identical to `K` exists, or a cached plaintext DEK, or a backup capable of restoring `K`, the data remains recoverable.
 
-Do đó, cần tách ba câu hỏi:
+Hence, separate three questions:
 
-1. **Key material đã bị hủy chưa?** Xét tất cả phiên bản, replica, backup, HSM, external store và recovery package.
-2. **Dữ liệu nào phụ thuộc vào khóa?** Xét ciphertext, DEK được bọc, metadata, bản sao lưu, bản xuất và hệ thống downstream.
-3. **Có đường giải mã thay thế không?** Xét plaintext đã lưu, key cache, bản sao key material, khóa dự phòng, escrow và bản export.
+1. **Has the key material been destroyed?** Consider all versions, replicas, backups, HSMs, external stores, and recovery packages.
+2. **Which data depends on the key?** Consider ciphertexts, wrapped DEKs, metadata, backups, exports, and downstream systems.
+3. **Does an alternative decryption path exist?** Consider stored plaintext, key caches, key material copies, standby keys, escrow, and exports.
 
-Hủy một alias hoặc xóa một record trong catalog chỉ giải quyết quản lý metadata. Nó không trả lời được câu hỏi về key material.
+Deleting an alias or removing a catalog record only addresses metadata management. It does not answer the question about key material.
 
-## 4. Đối tượng có thể bị hủy trong KMS
+## 4. Objects That Can Be Destroyed in KMS
 
-Trước khi thao tác, cần xác định chính xác đối tượng và phạm vi hủy. Các KMS có thể mô hình hóa khóa theo nhiều cách:
+Before acting, identify the exact target object and destruction scope. KMS platforms may model keys in several ways:
 
-- **Logical key resource:** tài nguyên khóa có ID ổn định, policy, alias và cấu hình usage.
-- **Key version:** một phiên bản key material thuộc logical key, thường xuất hiện khi rotate hoặc import phiên bản mới.
-- **Regional replica:** bản sao khóa được đồng bộ hoặc quản lý tại region khác.
-- **Imported key material:** key material do tổ chức tự tạo rồi import vào KMS; vòng đời có thể khác khóa do KMS sinh.
-- **External key:** khóa được giữ trong hệ thống bên ngoài, còn KMS đóng vai trò proxy hoặc điều phối thao tác.
-- **HSM object:** đối tượng vật lý hoặc logic được quản lý bên trong HSM, có thể có quy trình hủy riêng.
+- **Logical key resource:** a key resource with a stable ID, policy, aliases, and usage configuration.
+- **Key version:** a version of key material belonging to a logical key, typically appearing upon rotation or importing new material.
+- **Regional replica:** a key copy synchronized or managed in another region.
+- **Imported key material:** key material generated by the organization and imported into KMS; its lifecycle may differ from KMS-generated keys.
+- **External key:** a key held in an external system where KMS acts as a proxy or orchestrates operations.
+- **HSM object:** a physical or logical object managed inside an HSM, possibly having its own destruction procedure.
 
-Hủy một key version có thể khác hủy toàn bộ logical key. Xóa alias có thể chỉ loại bỏ tên thân thiện. Xóa một replica có thể không xóa bản primary. Xóa bản ghi liên kết trong ứng dụng không ảnh hưởng tài nguyên KMS. Không được suy ra phạm vi hủy chỉ từ tên nút hoặc tên API.
+Destroying a key version may differ from destroying an entire logical key. Deleting an alias may remove only a friendly name. Deleting a replica may not delete the primary. Deleting an association record in an application does not affect the KMS resource. Never infer destruction scope solely from button labels or API names.
 
-Inventory trước khi hủy phải ghi nhận ít nhất provider, account/project, partition, region, key ID, version ID, loại khóa, algorithm, usage, origin, trạng thái, replica, alias và resource policy. Với khóa imported hoặc external, cần thêm vị trí nguồn và người chịu trách nhiệm tại hệ thống giữ key material.
+Pre-destruction inventory must record at minimum provider, account/project, partition, region, key ID, version ID, key type, algorithm, usage, origin, state, replicas, aliases, and resource policy. For imported or external keys, add the source location and accountable person at the system holding the key material.
 
-## 5. Mô hình trạng thái của quy trình hủy
+## 5. State Model of the Destruction Workflow
 
-Một vòng đời tổng quát có thể biểu diễn như sau. Tên trạng thái thực tế phụ thuộc provider.
+A generalized lifecycle can be represented as follows. Actual state names depend on the provider.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Enabled
-    Enabled --> Disabled: Dừng sử dụng
-    Disabled --> DeletionScheduled: Đã phê duyệt và lên lịch
-    DeletionScheduled --> Disabled: Hủy lịch trong thời gian cho phép
-    DeletionScheduled --> Destroyed: Hết thời gian chờ và purge thành công
+    Enabled --> Disabled: Stop usage
+    Disabled --> DeletionScheduled: Approved and scheduled
+    DeletionScheduled --> Disabled: Canceled within allowed window
+    DeletionScheduled --> Destroyed: Waiting period elapsed and purge succeeded
     Destroyed --> [*]
 ```
 
-`Enabled` cho phép các thao tác theo policy. `Disabled` thường ngăn các thao tác mật mã mới nhưng vẫn giữ key material. `DeletionScheduled` thể hiện ý định hủy đã được ghi nhận và có thể đi kèm một khoảng thời gian chờ. `Destroyed` là trạng thái cuối cùng theo cam kết của provider.
+`Enabled` allows operations per policy. `Disabled` usually blocks new cryptographic operations while retaining key material. `DeletionScheduled` reflects recorded destruction intent and may include a waiting period. `Destroyed` is the terminal state per provider commitment.
 
-Trong hệ thống quản trị nội bộ, nên mô hình hóa thêm các trạng thái nghiệp vụ để tránh nhầm lẫn:
+In internal governance systems, model additional business states to avoid confusion:
 
-| Trạng thái nghiệp vụ | Ý nghĩa | Điều kiện chuyển tiếp |
+| Business state | Meaning | Transition condition |
 |---|---|---|
-| `REQUESTED` | Có yêu cầu hủy | Đã xác định người yêu cầu và lý do |
-| `ASSESSED` | Đã đánh giá phạm vi và phụ thuộc | Inventory, retention, legal hold và impact được duyệt |
-| `APPROVED` | Đã có phê duyệt cần thiết | Đạt dual control hoặc quorum |
-| `FROZEN` | Ngăn workload tạo phụ thuộc mới | Alias, policy hoặc application routing đã được khóa theo kế hoạch |
-| `MIGRATED` | Dữ liệu cần giữ đã được chuyển khóa hoặc xử lý | Kiểm tra dữ liệu, backup và restore đạt yêu cầu |
-| `SCHEDULED` | KMS đã nhận lịch hủy | Lưu provider request ID và thời điểm dự kiến |
-| `CANCELED` | Lịch hủy bị hủy | Có lý do, người thực hiện và bằng chứng |
-| `DESTROYED` | Provider xác nhận hủy cuối cùng | Đã xác minh đúng key/version/region |
-| `BLOCKED` | Có điều kiện không cho phép tiếp tục | Cần xử lý dependency, hold, lỗi hoặc phê duyệt |
+| `REQUESTED` | Destruction request exists | Requester and reason identified |
+| `ASSESSED` | Scope and dependencies evaluated | Inventory, retention, legal hold, and impact approved |
+| `APPROVED` | Necessary approvals obtained | Dual control or quorum met |
+| `FROZEN` | Workloads prevented from creating new dependencies | Aliases, policies, or application routing locked per plan |
+| `MIGRATED` | Data to be retained has been rekeyed or handled | Data, backup, and restore checks passed |
+| `SCHEDULED` | KMS accepted the deletion schedule | Provider request ID and expected timestamp stored |
+| `CANCELED` | Scheduled deletion canceled | Reason, actor, and evidence recorded |
+| `DESTROYED` | Provider confirmed final destruction | Exact key/version/region verified |
+| `BLOCKED` | Conditions prevent proceeding | Dependencies, holds, errors, or approvals need resolution |
 
-Trạng thái nghiệp vụ giúp theo dõi toàn bộ quy trình, trong khi trạng thái provider phản ánh khả năng của tài nguyên trong KMS. Không nên ghi `DESTROYED` trong hệ thống nội bộ chỉ vì API schedule deletion trả về thành công.
+Business states track the overall workflow, while provider states reflect the resource's capability inside KMS. Never record `DESTROYED` internally simply because a schedule-deletion API call succeeded.
 
-## 6. Disable, revoke và destroy giải quyết các vấn đề khác nhau
+## 6. Disable, Revoke, and Destroy Solve Different Problems
 
-Disable là biện pháp ngăn sử dụng tạm thời hoặc trong giai đoạn chờ. Nếu một workload vẫn có quyền gọi KMS nhưng key đã disabled, yêu cầu có thể bị từ chối. Key material thường vẫn tồn tại nên có thể enable lại nếu policy và trạng thái provider cho phép.
+Disable is a measure to halt usage temporarily or during a waiting phase. If a workload still holds KMS permissions while the key is disabled, requests may be denied. Key material usually persists and can be re-enabled if policy and provider state allow.
 
-Revoke access thu hồi quyền của principal hoặc grant. Đây là kiểm soát danh tính và ủy quyền. Nếu một principal khác vẫn được cấp quyền, key vẫn có thể sử dụng. Thu hồi quyền cũng không xóa key material hoặc plaintext đã được lấy trước đó.
+Revoke access revokes permissions of a principal or grant. This is an identity and authorization control. If another principal remains authorized, the key can still be used. Revoking permissions also does not delete key material or previously retrieved plaintext.
 
-Destroy loại bỏ khả năng sử dụng key material theo phạm vi đã định. Đây là thao tác kết thúc vòng đời và thường không thể đảo ngược sau khi hoàn tất.
+Destroy eliminates usability of key material within the defined scope. This is an end-of-lifecycle operation and is usually irreversible once completed.
 
-| Nhu cầu | Biện pháp phù hợp | Lý do |
+| Need | Appropriate measure | Rationale |
 |---|---|---|
-| Tạm dừng workload đang gọi nhầm key | Disable hoặc policy deny | Có thể điều tra rồi khôi phục |
-| Một service không còn được phép dùng key | Revoke grant/IAM | Thu hẹp quyền của principal |
-| Dừng tạo ciphertext mới bằng key cũ nhưng vẫn đọc dữ liệu cũ | Retire hoặc policy chỉ cho phép decrypt/unwrap | Giữ khả năng đọc lịch sử |
-| Chuyển dữ liệu sang key mới | Re-encrypt hoặc rewrap tùy kiến trúc | Tách dữ liệu khỏi key cũ |
-| Loại bỏ key material đã hết thời hạn và không còn dependency | Schedule deletion rồi destroy | Kết thúc vòng đời |
-| Xử lý key compromise | Incident response, revoke, rotate/rekey, đánh giá dữ liệu và destroy theo kế hoạch | Destroy đơn lẻ không vô hiệu hóa bản sao đã lộ |
+| Pause a workload calling the wrong key | Disable or policy deny | Allows investigation and recovery |
+| A service is no longer allowed to use a key | Revoke grant/IAM | Narrows principal permissions |
+| Stop creating new ciphertexts with old key while reading old data | Retire or policy allowing decrypt/unwrap only | Preserves historical reading capability |
+| Move data to a new key | Re-encrypt or rewrap depending on architecture | Decouples data from old key |
+| Eliminate expired key material with no remaining dependencies | Schedule deletion then destroy | Ends lifecycle |
+| Handle key compromise | Incident response, revoke, rotate/rekey, assess data, and destroy per plan | Destruction alone does not invalidate exposed copies |
 
-Nếu khóa bị nghi ngờ lộ, không nên chờ hết deletion window mới bắt đầu containment. Cần chặn sử dụng, thu hồi quyền, thay khóa, đánh giá phạm vi dữ liệu và điều tra các bản sao. Việc hủy key material cũ có thể là một bước sau đó, nhưng không làm cho ciphertext đã bị sao chép hoặc plaintext đã bị lấy trước đó trở nên an toàn trở lại.
+If a key is suspected of compromise, do not wait for a deletion window to expire before starting containment. Block usage, revoke permissions, rotate keys, assess data scope, and investigate copies. Destroying old key material can be a subsequent step, yet does not make already copied ciphertext or retrieved plaintext safe again.
 
-## 7. Điều kiện để crypto-erasure có hiệu lực
+## 7. Conditions for Effective Crypto-Erasure
 
-Crypto-erasure dựa trên giả định rằng ciphertext chỉ có thể được giải mã bằng key material bị hủy hoặc bằng một bí mật tương đương. Cần kiểm tra các điều kiện sau:
+Crypto-erasure relies on the assumption that ciphertext can only be decrypted using the destroyed key material or an equivalent secret. Verify the following conditions:
 
-1. Dữ liệu đã được mã hóa bằng thuật toán và cấu hình phù hợp; khóa có entropy đủ và không bị tái sử dụng sai cách.
-2. Mọi bản sao key material thuộc phạm vi hủy đã được xác định, bao gồm replica, backup, export, escrow và hệ thống external.
-3. Không còn plaintext DEK, KEK hoặc khóa tương đương trong cache, process, crash dump, swap, file tạm hay thiết bị ứng dụng.
-4. Không có key version khác, recovery key hoặc đường dẫn giải mã dự phòng có thể mở cùng dữ liệu.
-5. Backup và archive cũng phụ thuộc vào khóa đã được hủy, hoặc đã được xử lý theo chính sách lưu giữ riêng.
-6. Metadata cần để chứng minh phạm vi đã được lưu lại mà không lưu key material.
+1. Data was encrypted using suitable algorithms and configurations; keys have sufficient entropy and were not misused.
+2. All key material copies within the destruction scope have been identified, including replicas, backups, exports, escrow, and external systems.
+3. No plaintext DEKs, KEKs, or equivalent keys remain in caches, processes, crash dumps, swap, temp files, or application devices.
+4. No other key version, recovery key, or backup decryption path can open the same data.
+5. Backups and archives also depend on the destroyed key, or have been handled under separate retention policies.
+6. Metadata needed to prove scope was retained without retaining key material.
 
-Nếu thiếu một điều kiện, kết luận phải được giới hạn. Ví dụ, có thể xác nhận KMS primary key đã bị hủy nhưng chưa thể khẳng định crypto-erasure của toàn bộ dữ liệu nếu chưa xác minh bản backup ngoài KMS.
+If any condition is missing, narrow the conclusion accordingly. For instance, you may confirm the primary KMS key is destroyed while being unable to assert crypto-erasure of all data until off-KMS backups are verified.
 
-Crypto-erasure cũng không thay thế yêu cầu xóa dữ liệu theo luật hoặc hợp đồng. Nếu tổ chức cần xóa ciphertext vật lý, xóa index, xóa replica dữ liệu hoặc xóa metadata định danh, những công việc đó phải được thực hiện theo quy trình data deletion riêng. Ngược lại, trong một số mô hình lưu trữ, giữ ciphertext vô danh sau khi hủy khóa có thể là một phần của thiết kế; quyết định này cần được pháp chế, bảo mật và chủ sở hữu dữ liệu chấp thuận.
+Crypto-erasure also does not replace legal or contractual data deletion requirements. If an organization must physically delete ciphertext, remove indexes, delete data replicas, or remove identifying metadata, those tasks must follow a separate data deletion workflow. Conversely, in some archival models, keeping anonymized ciphertext after key destruction may be part of the design; this decision requires legal, security, and data-owner approval.
 
-## 8. Đồ thị phụ thuộc của khóa
+## 8. Key Dependency Graph
 
-Một khóa thường có nhiều phụ thuộc trực tiếp và gián tiếp. Ví dụ với envelope encryption:
+A key often has direct and indirect dependencies. For example, in envelope encryption:
 
 ```mermaid
 flowchart TD
-    KEK[KEK trong KMS] --> WDEK[Wrapped DEK]
-    WDEK --> DATA[Ciphertext dữ liệu]
-    DEK[DEK plaintext trong lúc xử lý] --> DATA
+    KEK[KEK in KMS] --> WDEK[Wrapped DEK]
+    WDEK --> DATA[Data ciphertext]
+    DEK[Plaintext DEK during processing] --> DATA
     DATA --> DB[Database]
     DATA --> OBJ[Object storage]
-    DATA --> BAK[Backup và snapshot]
+    DATA --> BAK[Backups and snapshots]
     WDEK --> META[Metadata: key ID, version, context]
-    KEK --> REP[Replica / HSM / external key store]
+    KEK --> REP[Replicas / HSM / external key store]
     KEK --> REC[Recovery package / escrow]
 ```
 
-Đồ thị này cho thấy hủy KEK có thể làm mất khả năng unwrap nhiều DEK. Nhưng nếu DEK đã được lưu ở dạng plaintext trong một hệ thống khác, hủy KEK không loại bỏ DEK đó. Nếu backup chứa wrapped DEK, backup vẫn không thể giải mã sau khi KEK bị hủy, trừ khi có bản KEK hoặc DEK khác.
+This graph shows destroying a KEK can break unwrapping of many DEKs. Yet if a DEK was stored in plaintext in another system, destroying the KEK does not remove that DEK. If backups hold wrapped DEKs, backups remain undecryptable after KEK destruction unless another KEK or DEK copy exists.
 
-Trước khi hủy, cần truy vết tối thiểu các mối quan hệ:
+Before destroying, trace at minimum:
 
-- Ciphertext nào dùng key trực tiếp, key version nào và algorithm nào?
-- DEK nào được bọc bởi KEK, và wrapped blob nằm ở đâu?
-- Ứng dụng nào có thể unwrap hoặc cache DEK?
-- Backup, snapshot, archive, data lake, CDC log và bản sao vùng nào chứa ciphertext hoặc wrapped key?
-- Có key export, escrow, recovery kit hoặc bản HSM backup không?
-- Có dịch vụ downstream nào dùng key cho signing, MAC, token, certificate hoặc xác thực dữ liệu?
+- Which ciphertexts use the key directly, which key version, and which algorithm?
+- Which DEKs are wrapped by the KEK, and where do wrapped blobs reside?
+- Which applications can unwrap or cache DEKs?
+- Which backups, snapshots, archives, data lakes, CDC logs, and regional copies contain ciphertext or wrapped keys?
+- Are there key exports, escrow, recovery kits, or HSM backups?
+- Do downstream services use the key for signing, MAC, tokens, certificates, or data authentication?
 
-Nếu inventory không đủ để trả lời, trạng thái đúng là `BLOCKED` cho đến khi chủ sở hữu hệ thống hoàn thiện dữ liệu. Không nên coi việc không tìm thấy dependency là bằng chứng rằng dependency không tồn tại.
+If the inventory cannot answer these questions, the proper state is `BLOCKED` until system owners complete the data. Never treat failing to find a dependency as proof that none exists.
 
-## 9. Envelope encryption và rủi ro hủy KEK
+## 9. Envelope Encryption and KEK Destruction Risks
 
-Trong envelope encryption, ứng dụng tạo hoặc yêu cầu KMS tạo DEK. DEK mã hóa dữ liệu; KEK trong KMS bọc DEK để lưu trữ an toàn.
+In envelope encryption, applications generate or request KMS to generate a DEK. The DEK encrypts data; the KEK in KMS wraps the DEK for safe storage.
 
 ```text
 DEK = GenerateDataKey()
 Ciphertext = Encrypt(DEK, Plaintext)
 WrappedDEK = KMS.EncryptOrWrap(KEK, DEK)
 
-Khi đọc:
+When reading:
 DEK = KMS.DecryptOrUnwrap(KEK, WrappedDEK)
 Plaintext = Decrypt(DEK, Ciphertext)
 ```
 
-Hủy KEK khiến ứng dụng không thể unwrap những DEK chỉ được bảo vệ bởi KEK đó. Điều này có thể làm mất khả năng giải mã lượng lớn dữ liệu mà không cần xóa bất kỳ ciphertext nào.
+Destroying the KEK prevents applications from unwrapping DEKs protected solely by that KEK. This can lose decryption capability for massive datasets without deleting any ciphertext.
 
-Có hai hướng di chuyển phổ biến:
+Two common migration approaches exist:
 
-**Rewrap DEK:** dùng KEK cũ unwrap DEK rồi bọc cùng DEK bằng KEK mới. Ciphertext dữ liệu không đổi. Phương án này giảm chi phí xử lý dữ liệu lớn, nhưng DEK vẫn giữ nguyên và có thể không phù hợp khi chính DEK bị nghi ngờ lộ hoặc policy yêu cầu thay key material mã hóa dữ liệu.
+**Rewrap DEKs:** use the old KEK to unwrap the DEK and wrap the same DEK under the new KEK. Data ciphertext remains unchanged. This lowers processing cost for large datasets, yet the DEK itself stays the same and may be unsuitable when the DEK itself is suspected compromised or policy requires rotating data-encrypting material.
 
-**Tạo DEK mới và mã hóa lại dữ liệu:** giải mã bằng DEK cũ, tạo DEK mới, mã hóa lại plaintext và lưu wrapped DEK mới. Phương án này thay key bảo vệ dữ liệu nhưng cần xử lý tính nhất quán, dung lượng, downtime, transaction và backup.
+**Generate a new DEK and re-encrypt data:** decrypt with the old DEK, generate a new DEK, re-encrypt plaintext, and store the new wrapped DEK. This replaces the data-protecting key but requires handling consistency, capacity, downtime, transactions, and backups.
 
-Không được hủy KEK cũ cho đến khi đã xác minh toàn bộ wrapped DEK cần giữ đã được rewrap hoặc dữ liệu đã được re-encrypt. Với dữ liệu lưu trữ dài hạn, cần kiểm tra cả archive và backup offline.
+Never destroy the old KEK until verifying all wrapped DEKs requiring retention have been rewrapped or data has been re-encrypted. For long-term archival data, check archives and offline backups as well.
 
-## 10. Các bản sao khóa và vị trí thường bị bỏ sót
+## 10. Key Copies and Frequently Overlooked Locations
 
-Một cuộc hủy chỉ có hiệu lực trong phạm vi đã kiểm soát. Những vị trí sau thường bị bỏ sót:
+Destruction is effective only within the controlled scope. The following locations are often overlooked:
 
-| Vị trí | Câu hỏi cần xác minh |
+| Location | Verification question |
 |---|---|
-| Multi-region replica | Replica đã bị xóa hoặc hủy theo semantics provider chưa? Có replication lag không? |
-| HSM cluster | Các partition/node có cùng object hoặc backup object không? Ceremony hủy đã hoàn tất chưa? |
-| Imported key material | Có bản gốc tại nơi tạo khóa, file import hoặc thiết bị trung gian không? |
-| External key store | KMS chỉ mất kết nối hay key material tại external manager đã bị hủy thật? |
-| Backup KMS/HSM | Có thể restore key object hoặc key material từ backup không? Ai giữ quyền restore? |
-| Escrow/recovery kit | Có share, recovery package hoặc bản sao được phân tán cho trustee không? |
-| Secret manager/configuration | Có key bytes, wrapping key hoặc credential có thể truy cập key không? |
-| Application memory | DEK plaintext có còn trong cache, heap dump, crash dump hoặc process đang chạy không? |
-| CI/CD và máy quản trị | Có file export, artifact, biến môi trường hoặc bản ghi debug chứa key material không? |
-| DR site và archive | Có bản sao ngoài region, ngoài tài khoản hoặc ngoài tổ chức vận hành chính không? |
+| Multi-region replicas | Have replicas been deleted or destroyed per provider semantics? Is there replication lag? |
+| HSM cluster | Do partitions/nodes share objects or backup objects? Has the destruction ceremony completed? |
+| Imported key material | Do originals remain at the key origin, import files, or staging devices? |
+| External key store | Did KMS only disconnect, or was key material in the external manager actually destroyed? |
+| KMS/HSM backups | Can key objects or key material be restored from backups? Who holds restore permissions? |
+| Escrow/recovery kits | Are shares, recovery packages, or copies distributed to trustees? |
+| Secret managers/configs | Do key bytes, wrapping keys, or credentials capable of accessing keys exist? |
+| Application memory | Do plaintext DEKs remain in caches, heap dumps, crash dumps, or running processes? |
+| CI/CD and admin machines | Do export files, artifacts, environment variables, or debug records contain key material? |
+| DR sites and archives | Are there copies outside the primary region, account, or operations team? |
 
-Không phải mọi metadata đều là key material. Key ID, fingerprint, algorithm, creation time và audit event thường cần được giữ để truy vết. Ngược lại, raw key bytes, wrapped recovery secret hoặc bản backup có thể khôi phục key phải được quản lý như tài sản bí mật.
+Not all metadata is key material. Key IDs, fingerprints, algorithms, creation times, and audit events usually need retention for traceability. Conversely, raw key bytes, wrapped recovery secrets, or key-recoverable backups must be managed as secret assets.
 
-## 11. Key cache và plaintext đã được giải phóng khỏi KMS
+## 11. Key Caches and Plaintext Already Released from KMS
 
-KMS có thể kiểm soát việc unwrap hoặc giải mã, nhưng sau khi ứng dụng nhận plaintext DEK, KMS không thể tự động xóa bản plaintext đó khỏi bộ nhớ của ứng dụng. Vì vậy, lệnh destroy có thể ngăn các lần unwrap tiếp theo nhưng không nhất thiết ngăn process đang chạy tiếp tục giải mã.
+KMS can control unwrapping or decryption, yet once an application receives a plaintext DEK, KMS cannot automatically erase that plaintext from application memory. Thus, a destroy command can block subsequent unwraps without necessarily stopping running processes from continuing decryption.
 
-Thiết kế ứng dụng nên:
+Application design should:
 
-- Giới hạn thời gian sống của DEK trong memory và kích thước cache.
-- Xóa entry cache khi nhận sự kiện disable/revoke hoặc khi key version bị ngừng sử dụng.
-- Không ghi key bytes vào log, trace, exception, metrics label, crash report hoặc telemetry.
-- Hạn chế heap dump, core dump, swap và quyền truy cập debugger trên workload nhạy cảm.
-- Dừng hoặc restart workload theo runbook khi cần chắc chắn các plaintext key trong memory không còn được sử dụng.
-- Dùng key ID/version rõ ràng trong cache key để không nhầm DEK giữa tenant hoặc version.
+- Limit DEK lifetime in memory and cache size.
+- Evict cache entries upon disable/revoke events or key version retirement.
+- Never log key bytes into logs, traces, exceptions, metrics labels, crash reports, or telemetry.
+- Restrict heap dumps, core dumps, swap, and debugger access on sensitive workloads.
+- Stop or restart workloads per runbook when certainty is needed that in-memory plaintext keys are no longer used.
+- Include explicit key IDs/versions in cache keys so DEKs are never confused across tenants or versions.
 
-Các runtime managed memory có thể không bảo đảm zeroization tuyệt đối vì garbage collector, copy-on-write hoặc bản sao nội bộ. Nếu yêu cầu xóa khỏi RAM là trọng yếu, cần chọn thư viện, runtime và nền tảng có cam kết phù hợp; đồng thời ghi nhận giới hạn còn lại. Không nên tuyên bố KMS destroy đã xóa mọi bản plaintext trong bộ nhớ của mọi client.
+Managed-memory runtimes may not guarantee absolute zeroization due to garbage collection, copy-on-write, or internal copies. If RAM erasure is critical, choose libraries, runtimes, and platforms with appropriate commitments while documenting residual limits. Never claim KMS destroy erased all plaintext copies in every client's memory.
 
-## 12. Backup, archive và khả năng khôi phục
+## 12. Backups, Archives, and Recoverability
 
-Backup có thể chứa ciphertext, wrapped DEK, key metadata hoặc cả gói recovery. Cần phân biệt:
+Backups may hold ciphertext, wrapped DEKs, key metadata, or entire recovery packages. Distinguish:
 
-- Backup dữ liệu đã mã hóa: vẫn tồn tại sau khi hủy key; khả năng giải mã phụ thuộc khóa.
-- Backup key metadata: có thể cần để xác định key ID, version và context; không nên chứa raw key material.
-- HSM/KMS backup có khả năng khôi phục key material: có thể làm mất hiệu lực crypto-erasure nếu vẫn còn khả năng restore.
-- Escrow/recovery package: có thể là đường khôi phục hợp lệ được phê duyệt; phải được xử lý rõ ràng trong quyết định hủy.
+- Encrypted data backups: persist after key destruction; decryptability depends on the key.
+- Key metadata backups: may be needed to identify key IDs, versions, and contexts; should not hold raw key material.
+- HSM/KMS backups capable of recovering key material: can invalidate crypto-erasure if restore remains possible.
+- Escrow/recovery packages: may be approved valid recovery paths; must be explicitly addressed in the destruction decision.
 
-Nếu tổ chức tuyên bố hủy khóa để làm cho backup không thể khôi phục, phải xác minh không còn bản backup khóa hoặc escrow có thể phục hồi key material. Nếu chính sách yêu cầu giữ dữ liệu trong thời hạn nhất định, cần bảo đảm khả năng đọc trong thời hạn đó trước khi hủy. Hai mục tiêu “xóa không thể khôi phục” và “giữ khả năng phục hồi” có thể xung đột; chủ sở hữu dữ liệu phải quyết định và ghi nhận.
+If the organization claims key destruction renders backups unrecoverable, verify no key backup or escrow remains capable of restoring key material. If policy requires retaining data for a period, ensure readability throughout that period before destruction. The goals of "irrecoverable deletion" and "preserving recoverability" can conflict; the data owner must decide and record the choice.
 
-Một restore drill nên kiểm tra cả trường hợp tích cực và tiêu cực: dữ liệu cần giữ vẫn restore được bằng key mới; dữ liệu đã được phê duyệt crypto-erase không thể giải mã bằng đường khôi phục được quản lý. Không thực hiện thử nghiệm phá hủy trên production key hoặc backup duy nhất.
+A restore drill should test both positive and negative cases: retained data still restores using the new key; data approved for crypto-erasure cannot be decrypted through managed recovery paths. Never run destructive tests on production keys or sole backups.
 
-## 13. Điều kiện nghiệp vụ, retention và legal hold
+## 13. Business Conditions, Retention, and Legal Holds
 
-Trước khi hủy, chủ sở hữu dữ liệu phải xác nhận:
+Before destroying, the data owner must confirm:
 
-- Dữ liệu đã hết thời hạn lưu giữ hoặc đã được di chuyển theo chính sách.
-- Không có legal hold, điều tra, tranh chấp, kiểm toán hoặc yêu cầu bảo toàn chứng cứ đang áp dụng.
-- Các hợp đồng, SLA và cam kết khôi phục cho phép hủy khóa.
-- Các bản sao, archive, log và dữ liệu dẫn xuất đã được đánh giá.
-- Đơn vị sở hữu nghiệp vụ chấp nhận hậu quả không thể khôi phục.
+- Data has passed its retention period or been migrated per policy.
+- No legal holds, investigations, disputes, audits, or evidence-preservation requirements apply.
+- Contracts, SLAs, and recovery commitments allow key destruction.
+- Copies, archives, logs, and derived data have been evaluated.
+- The business owner accepts the irreversible consequences.
 
-Một key có thể phục vụ nhiều mục đích. Ví dụ, key signing có thể ký token còn hiệu lực, key HMAC có thể xác thực webhook lịch sử, key encryption có thể bảo vệ backup cần giữ. Hủy chỉ vì một ứng dụng đã ngừng sử dụng có thể phá vỡ các consumer khác.
+One key may serve multiple purposes. For instance, a signing key may have signed still-valid tokens, an HMAC key may authenticate historical webhooks, and an encryption key may protect retained backups. Destroying simply because one application stopped using it can break other consumers.
 
-Với khóa đa tenant, cần xác định ranh giới tenant. Không được hủy khóa dùng chung nếu còn tenant khác phụ thuộc, trừ khi đã di chuyển và có xác nhận cho tất cả bên liên quan. Metadata tenant và key mapping phải được kiểm tra trước khi chạy batch.
+For multi-tenant keys, identify tenant boundaries. Never destroy a shared key if other tenants still depend on it, unless migrated and confirmed by all stakeholders. Tenant metadata and key mappings must be verified before running batches.
 
-## 14. Quyền hạn và phê duyệt
+## 14. Permissions and Approvals
 
-Destroy là thao tác đặc quyền cao. Tài khoản tạo yêu cầu không nên đồng thời là người tự phê duyệt và người thực hiện purge cuối cùng. Một mô hình kiểm soát thường gồm:
+Destruction is a high-privilege operation. The account creating a request should not simultaneously self-approve and execute the final purge. A typical control model includes:
 
-- **Key owner:** chịu trách nhiệm mục đích sử dụng, dependency và quyết định nghiệp vụ.
-- **Key custodian:** quản lý thao tác kỹ thuật trong KMS/HSM và bằng chứng vận hành.
-- **Security approver:** xác nhận đánh giá rủi ro, kiểm soát truy cập và phạm vi hủy.
-- **Data owner:** xác nhận dữ liệu và retention.
-- **Compliance/legal:** tham gia khi có nghĩa vụ lưu giữ hoặc chứng cứ.
-- **Operator:** thực hiện thao tác theo phê duyệt; không tự thay đổi phạm vi.
+- **Key owner:** accountable for intended use, dependencies, and business decisions.
+- **Key custodian:** manages technical operations in KMS/HSM and operational evidence.
+- **Security approver:** confirms risk assessment, access controls, and destruction scope.
+- **Data owner:** confirms data and retention status.
+- **Compliance/legal:** participates when retention or evidentiary obligations exist.
+- **Operator:** executes approved operations; does not independently alter scope.
 
-Tùy mức độ quan trọng, tổ chức có thể yêu cầu dual control, M-of-N approval hoặc quorum của HSM. Phê duyệt phải gắn với một key ID/version cụ thể, account, region, lý do, phạm vi dữ liệu, thời điểm và kế hoạch phục hồi trong deletion window. Không dùng một phê duyệt chung cho một danh sách khóa chưa được cố định.
+Depending on criticality, organizations may require dual control, M-of-N approval, or HSM quorums. Approvals must bind to a specific key ID/version, account, region, reason, data scope, timing, and recovery plan during the deletion window. Never reuse a blanket approval for an unfixed list of keys.
 
-IAM nên tách quyền xem metadata, disable, schedule deletion, cancel deletion, purge, quản lý replica và khôi phục backup. Quyền purge cuối cùng cần giới hạn cho role chuyên biệt, có điều kiện và có audit. Không cấp quyền destroy rộng cho runtime workload.
+IAM should separate permissions to view metadata, disable, schedule deletion, cancel deletion, purge, manage replicas, and restore backups. Final purge permissions should be restricted to dedicated, conditional, audited roles. Never grant broad destroy permissions to runtime workloads.
 
-## 15. Thời gian chờ và cửa sổ hủy
+## 15. Waiting Periods and Deletion Windows
 
-Nhiều KMS cung cấp deletion window để tổ chức có thời gian phát hiện nhầm lẫn và hủy lịch trước khi key material bị purge. Khoảng thời gian tối thiểu, tối đa, trạng thái API và quyền cancel khác nhau theo provider.
+Many KMS platforms provide a deletion window giving organizations time to detect errors and cancel schedules before key material is purged. Minimum/maximum periods, API states, and cancel permissions vary by provider.
 
-Deletion window có giá trị khi tổ chức dùng nó để hoàn tất kiểm tra và quan sát. Trong khoảng này cần:
+Deletion windows add value when used to complete checks and observation. During this window:
 
-1. Xác minh key ID, version, region và account trong request.
-2. Theo dõi workload còn gọi Encrypt, Decrypt, Sign, Verify, Wrap hoặc Unwrap.
-3. Kiểm tra các job batch, scheduled task và restore workflow có thể chưa chạy trong kỳ quan sát.
-4. Xác minh migration và backup restore test đã hoàn tất.
-5. Kiểm tra event, metric và cảnh báo cho lỗi truy cập key.
-6. Cho phép chủ sở hữu yêu cầu cancel khi phát hiện dependency hoặc thay đổi retention.
+1. Verify key ID, version, region, and account in the request.
+2. Monitor workloads still calling Encrypt, Decrypt, Sign, Verify, Wrap, or Unwrap.
+3. Check batch jobs, scheduled tasks, and restore workflows that may not have run during observation.
+4. Verify migration and backup restore tests are complete.
+5. Check events, metrics, and alerts for key access errors.
+6. Allow owners to request cancellation if dependencies or retention changes are discovered.
 
-Thời gian chờ không thay thế inventory. Một workload chỉ chạy theo quý có thể không tạo request trong vài ngày; vì vậy, thời gian quan sát phải dựa trên chu kỳ sử dụng dài nhất và dữ liệu lineage, không chỉ dựa vào việc không thấy request trong log gần đây.
+Waiting periods do not replace an inventory. A quarterly workload may produce zero requests for several days; hence observation windows must align with the longest usage cycle and data lineage, not merely the absence of recent log traffic.
 
-## 16. Quy trình hủy khóa đầu-cuối
+## 16. End-to-End Key Destruction Workflow
 
-Quy trình sau là mẫu tổng quát. Cần ánh xạ sang trạng thái và API cụ thể của provider.
+The following workflow is a general template. Map it to exact provider states and APIs.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu hủy] --> B[Định danh key và owner]
-    B --> C[Inventory dependency và retention]
-    C --> D{Đủ điều kiện?}
-    D -- Không --> X[BLOCKED: bổ sung hoặc xử lý dependency]
-    D -- Có --> E[Phê duyệt độc lập]
-    E --> F[Freeze việc tạo dependency mới]
-    F --> G[Rewrap / re-encrypt / archive theo quyết định]
-    G --> H[Kiểm tra restore và đối soát]
+    A[Receive destruction request] --> B[Identify key and owner]
+    B --> C[Inventory dependencies and retention]
+    C --> D{Eligible?}
+    D -- No --> X[BLOCKED: supplement or resolve dependencies]
+    D -- Yes --> E[Independent approval]
+    E --> F[Freeze creation of new dependencies]
+    F --> G[Rewrap / re-encrypt / archive per decision]
+    G --> H[Verify restore and reconcile]
     H --> I[Schedule deletion]
-    I --> J[Theo dõi deletion window]
-    J --> K{Có phát hiện mới?}
-    K -- Có --> L[Cancel hoặc giữ trạng thái chờ]
-    K -- Không --> M[Provider purge / destroy]
-    M --> N[Readback trạng thái và kiểm tra replica]
-    N --> O[Lưu bằng chứng và đóng yêu cầu]
+    I --> J[Monitor deletion window]
+    J --> K{New findings?}
+    K -- Yes --> L[Cancel or keep pending state]
+    K -- No --> M[Provider purge / destroy]
+    M --> N[Readback status and check replicas]
+    N --> O[Store evidence and close request]
 ```
 
-### Bước 1: Nhận yêu cầu và cố định định danh
+### Step 1: Intake Request and Pin Identity
 
-Yêu cầu phải nêu lý do, owner, loại key, key ID, version, account/project, region, mục đích, dữ liệu liên quan và thời điểm mong muốn. Dùng immutable ID thay vì alias đơn lẻ vì alias có thể được trỏ sang key khác.
+Requests must state reason, owner, key type, key ID, version, account/project, region, purpose, related data, and desired timing. Use immutable IDs rather than aliases alone because aliases can be repointed to other keys.
 
-### Bước 2: Thu thập inventory và dependency
+### Step 2: Gather Inventory and Dependencies
 
-Đối chiếu KMS inventory với catalog ứng dụng, database, object storage, backup, archive, data pipeline, HSM và external key manager. Ghi nhận mọi consumer, wrapped DEK, replica và recovery path. Nếu không xác định được dependency, chuyển trạng thái `BLOCKED`.
+Cross-check KMS inventory with application catalogs, databases, object storage, backups, archives, data pipelines, HSMs, and external key managers. Record all consumers, wrapped DEKs, replicas, and recovery paths. If dependencies cannot be determined, transition to `BLOCKED`.
 
-### Bước 3: Đánh giá retention và khả năng khôi phục
+### Step 3: Evaluate Retention and Recoverability
 
-Chủ sở hữu dữ liệu xác nhận thời hạn lưu giữ, legal hold, SLA và yêu cầu khôi phục. Chọn rõ một trong các kết quả: giữ dữ liệu bằng key mới, giữ ciphertext không thể giải mã, xóa dữ liệu theo quy trình riêng hoặc trì hoãn hủy.
+Data owners confirm retention periods, legal holds, SLAs, and recovery needs. Explicitly choose one outcome: retain data under a new key, keep undecryptable ciphertext, delete data via a separate workflow, or defer destruction.
 
-### Bước 4: Phê duyệt
+### Step 4: Approval
 
-Gắn phê duyệt với bản inventory đã chốt. Nếu dependency thay đổi sau phê duyệt, phải đánh giá lại. Approval không nên chỉ xác nhận “đồng ý xóa key”; phải thể hiện người duyệt đã hiểu phạm vi dữ liệu và hậu quả không thể khôi phục.
+Bind approvals to the finalized inventory. If dependencies change post-approval, re-evaluate. Approvals should not just confirm "agree to delete key"; they must demonstrate approvers understand the data scope and irreversible consequences.
 
-### Bước 5: Freeze việc tạo dependency mới
+### Step 5: Freeze Creation of New Dependencies
 
-Chuyển writer sang key mới, cập nhật routing hoặc policy để workload không tạo ciphertext mới bằng key sắp hủy. Giữ khả năng đọc dữ liệu cũ trong giai đoạn migration nếu kế hoạch yêu cầu. Đối với key dùng chung, phải chuyển toàn bộ producer trước khi tiếp tục.
+Switch writers to the new key and update routing or policies so workloads stop creating new ciphertexts under the key slated for destruction. Maintain read access for old data during migration if planned. For shared keys, migrate all producers before continuing.
 
-### Bước 6: Di chuyển dữ liệu cần giữ
+### Step 6: Migrate Retained Data
 
-Thực hiện rewrap hoặc re-encrypt. Với rewrap, xác minh wrapped DEK mới có thể unwrap và giải mã ciphertext mẫu. Với re-encrypt, xác minh bản ghi, checksum, nonce, authentication tag và metadata được cập nhật nguyên tử. Kiểm tra archive, snapshot và bản sao lưu.
+Execute rewrapping or re-encryption. For rewrapping, verify newly wrapped DEKs unwrap and decrypt sample ciphertext. For re-encryption, verify records, checksums, nonces, authentication tags, and metadata are updated atomically. Check archives, snapshots, and backups.
 
-### Bước 7: Kiểm tra restore và đối soát
+### Step 7: Test Restore and Reconcile
 
-Khôi phục thử dữ liệu cần giữ từ bản backup đại diện bằng key mới. Đối soát số lượng object, version, checksum và trạng thái migration. Xác minh không còn consumer hợp lệ phụ thuộc key cũ.
+Test-restore retained data from representative backups using the new key. Reconcile object counts, versions, checksums, and migration states. Verify no valid consumers still depend on the old key.
 
-### Bước 8: Schedule deletion
+### Step 8: Schedule Deletion
 
-Người vận hành có quyền phù hợp gọi API schedule deletion trên đúng immutable key ID/version. Lưu request ID, thời điểm, deletion window, actor, approval ID và response. Đọc lại trạng thái từ KMS để xác nhận lịch đã được ghi nhận.
+Authorized operators call the schedule-deletion API on the exact immutable key ID/version. Store request ID, timestamp, deletion window, actor, approval ID, and response. Read back status from KMS to confirm the schedule was recorded.
 
-### Bước 9: Theo dõi deletion window
+### Step 9: Monitor the Deletion Window
 
-Theo dõi request bị từ chối, job lỗi, restore, batch chưa hoàn tất và phản hồi từ owner. Có runbook cancel rõ ràng. Nếu có dependency mới, không tiếp tục chỉ vì lịch đã được tạo; cần cancel hoặc chuyển `BLOCKED`.
+Watch for denied requests, failed jobs, restores, unfinished batches, and owner feedback. Maintain a clear cancellation runbook. If new dependencies emerge, do not proceed merely because a schedule exists; cancel or transition to `BLOCKED`.
 
-### Bước 10: Xác minh destroy và đóng yêu cầu
+### Step 10: Verify Destruction and Close Request
 
-Sau thời điểm purge, đọc lại trạng thái từ provider. Kiểm tra từng replica và external key manager theo phạm vi đã phê duyệt. Lưu bằng chứng không chứa key material. Chỉ đánh dấu `DESTROYED` khi mọi điều kiện của phạm vi đã được xác minh; nếu một hệ thống ngoài phạm vi chưa xác nhận, ghi rõ phần chưa thể kết luận.
+After purge time, read back status from the provider. Check each replica and external key manager within the approved scope. Store evidence without key material. Mark `DESTROYED` only when all scope conditions are verified; if an out-of-scope system remains unconfirmed, note what could not be concluded.
 
-## 17. Thiết kế API và tự động hóa an toàn
+## 17. Safe API Design and Automation
 
-Tự động hóa hủy khóa cần có guardrail để tránh nhầm key, chạy lặp hoặc vượt qua phê duyệt. Một workflow có thể dùng các bước logic sau:
+Key destruction automation requires guardrails to prevent targeting the wrong key, duplicate runs, or bypassing approvals. A workflow can apply the following logical steps:
 
 ```text
 request = loadDeletionRequest(requestId)
@@ -370,150 +370,150 @@ scheduleDeletion(key.id, request.deletionWindow)
 recordProviderRequestAndReadBack()
 ```
 
-Đây là pseudocode mô tả các guardrail, không phải API dùng trực tiếp cho một provider. Tên hàm, state và khả năng schedule/cancel phải được thay bằng SDK/API chính thức.
+This is pseudocode illustrating guardrails, not direct APIs for any provider. Function names, states, and schedule/cancel capabilities must be replaced with official SDKs/APIs.
 
-Các nguyên tắc triển khai:
+Implementation principles:
 
-- **Idempotency:** một request ID chỉ được schedule một lần về mặt nghiệp vụ; retry phải đọc trạng thái trước khi gọi lại.
-- **Compare-and-set:** kiểm tra phiên bản inventory và trạng thái key trước khi chuyển bước, tránh chạy theo dữ liệu đã cũ.
-- **Immutable target:** phê duyệt gắn với key ID/version/region; không resolve alias tại thời điểm purge mà không xác minh lại.
-- **Separation of duties:** người tạo yêu cầu, người duyệt và người purge được phân tách theo policy.
-- **Explicit state transition:** chỉ cho phép chuyển trạng thái hợp lệ; không nhảy từ `REQUESTED` thẳng sang `DESTROYED`.
-- **Fail closed:** thiếu approval, inventory, legal-hold result hoặc provider readback thì dừng.
-- **Rate limit và batch boundary:** chia lô nhỏ, có giới hạn số key, có checkpoint và khả năng dừng.
-- **Audit correlation:** request ID nội bộ phải liên kết được với provider operation ID và log của từng replica.
+- **Idempotency:** one request ID schedules deletion once in business terms; retries must read state before re-invoking.
+- **Compare-and-set:** check inventory version and key state before advancing steps, avoiding acting on stale data.
+- **Immutable target:** approvals bind to key ID/version/region; never resolve aliases at purge time without re-verifying.
+- **Separation of duties:** requester, approver, and purger are separated per policy.
+- **Explicit state transitions:** allow only valid transitions; never jump directly from `REQUESTED` to `DESTROYED`.
+- **Fail closed:** halt if approvals, inventory, legal-hold checks, or provider readbacks are missing.
+- **Rate limits and batch boundaries:** process in small batches with key count caps, checkpoints, and kill switches.
+- **Audit correlation:** internal request IDs must link to provider operation IDs and each replica's logs.
 
-Không nên viết script nhận một danh sách alias rồi xóa hàng loạt. Nếu cần batch, hãy resolve alias thành immutable ID, xuất preview, tính số dependency và tổng hợp approval cho chính danh sách đó trước khi thực thi.
+Never write a script accepting a list of aliases and bulk-deleting them. If batching is required, resolve aliases to immutable IDs, generate a preview, calculate dependency counts, and aggregate approvals for that exact list before execution.
 
-## 18. Xử lý lỗi, retry và race condition
+## 18. Error Handling, Retries, and Race Conditions
 
-Hủy khóa là thao tác có tác động lớn; retry ngây thơ có thể làm sai trạng thái. Các tình huống cần xử lý:
+Key destruction is a high-impact operation; naive retries can corrupt state. Scenarios to handle:
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Handling |
 |---|---|---|
-| Timeout sau khi schedule | Không biết provider đã nhận request chưa | Readback trạng thái trước khi retry |
-| Alias bị đổi đích | Hủy nhầm key | Dùng immutable ID và xác minh mapping tại thời điểm thực hiện |
-| Inventory thay đổi sau approval | Bỏ sót dependency mới | So sánh inventory version; yêu cầu đánh giá lại |
-| Hai operator cùng chạy | Tạo operation cạnh tranh | Lock hoặc compare-and-set trên request nội bộ |
-| Replica đồng bộ chậm | Một vùng vẫn có key | Kiểm tra từng region và trạng thái replication |
-| Hết deletion window trong lúc điều tra | Key bị purge trước khi xử lý | Cảnh báo trước deadline, owner trực và quyền cancel được kiểm thử |
-| Cancel timeout | Không rõ lịch đã bị hủy chưa | Readback; không giả định cancel thành công |
-| Provider API trả trạng thái không rõ | Đóng request sai | Giữ `PENDING_VERIFICATION`, mở incident nếu vượt SLA |
+| Timeout after scheduling | Unclear whether provider received the request | Read back status before retrying |
+| Alias target changed | Destroying the wrong key | Use immutable IDs and verify mapping at execution time |
+| Inventory changed post-approval | Missing new dependencies | Compare inventory versions; require re-assessment |
+| Two operators running concurrently | Competing operations | Locking or compare-and-set on internal request |
+| Slow replica synchronization | One region still retains the key | Check each region and replication status |
+| Deletion window expires during investigation | Key purged before resolution | Pre-deadline alerts, on-call owners, and tested cancel permissions |
+| Cancel timeout | Unclear if schedule was canceled | Readback; never assume cancellation succeeded |
+| Provider API returns unclear status | Prematurely closing request | Keep `PENDING_VERIFICATION`, open incident if past SLA |
 
-Mỗi thao tác cần ghi lại kết quả riêng: request gửi đi, response nhận được, trạng thái đọc lại và trạng thái nghiệp vụ. Một HTTP 2xx hoặc SDK call không thay thế readback.
+Each operation should log separate outcomes: sent request, received response, readback status, and business state. An HTTP 2xx or SDK call does not replace readback.
 
-## 19. Hủy key version, key ring và multi-region
+## 19. Destroying Key Versions, Key Rings, and Multi-Region Keys
 
-Với key ring có nhiều version, cần xác định dữ liệu nào dùng từng version. Việc version mới đã được dùng cho writer không có nghĩa version cũ hết dependency. Reader có thể vẫn cần version cũ để giải mã dữ liệu lịch sử.
+In key rings with multiple versions, identify which data uses each version. Just because a new version is active for writers does not mean old versions have zero dependencies. Readers may still need old versions to decrypt historical data.
 
-Một chiến lược an toàn là:
+A safe strategy is:
 
-1. Chuyển writer sang version mới.
-2. Giữ reader có khả năng chọn đúng version theo metadata của ciphertext.
-3. Theo dõi và di chuyển dữ liệu theo từng version.
-4. Chỉ hủy version cũ khi không còn ciphertext hoặc wrapped key cần nó.
-5. Xác minh alias và policy không còn trỏ đến version cũ.
+1. Switch writers to the new version.
+2. Keep readers capable of selecting the right version based on ciphertext metadata.
+3. Track and migrate data version by version.
+4. Destroy old versions only when no ciphertexts or wrapped keys require them.
+5. Verify aliases and policies no longer point to the old version.
 
-Trong multi-region, logical key có thể có replica tự động hoặc replica được quản lý độc lập. Cần hiểu thao tác destroy có lan truyền, yêu cầu xóa từng replica hay chỉ xóa primary. Kiểm tra replication status, region bị ngắt kết nối và region phục hồi sau sự cố. Một replica đang offline có thể không nhận được lệnh hủy ngay lập tức.
+In multi-region setups, a logical key may have automatic replicas or independently managed replicas. Understand whether destroy propagates, requires per-replica deletion, or deletes only the primary. Check replication status, disconnected regions, and regions recovering from outages. An offline replica may not receive the destruction command immediately.
 
-Nếu provider hỗ trợ multi-region key với material dùng chung, semantics có thể khác mô hình copy độc lập. Hãy dựa trên tài liệu và readback của đúng dịch vụ. Không suy luận rằng xóa một region sẽ xóa mọi region.
+If a provider supports multi-region keys with shared material, semantics may differ from independent-copy models. Rely on documentation and readbacks for the exact service. Never assume deleting one region deletes all regions.
 
-## 20. Imported key và external key store
+## 20. Imported Keys and External Key Stores
 
-Với imported key material, KMS có thể quản lý metadata và quyền sử dụng nhưng nguồn key material ban đầu có thể còn ở hệ thống của tổ chức. Hủy key trong KMS không tự động hủy file nguồn, bản backup, thiết bị tạo khóa hoặc bản import ở môi trường khác.
+With imported key material, KMS may manage metadata and usage permissions while the original key material source remains in the organization's systems. Destroying a key in KMS does not automatically destroy source files, backups, key-generation devices, or imports in other environments.
 
-Với external key store, KMS có thể gửi thao tác mật mã đến key manager bên ngoài. Có thể tồn tại hai hành động riêng:
+With external key stores, KMS may forward cryptographic operations to an external key manager. Two separate actions may exist:
 
-- Xóa hoặc ngắt liên kết external key trong KMS.
-- Hủy key material thật sự tại external key manager.
+- Deleting or disconnecting the external key in KMS.
+- Actually destroying key material in the external key manager.
 
-Ngắt kết nối có thể khiến KMS không gọi được key, nhưng key material vẫn tồn tại và có thể được dùng qua đường khác. Quy trình cần phối hợp owner của external system, lưu bằng chứng hủy tại nguồn và xác minh không còn bản sao phục hồi.
+Disconnecting may prevent KMS from calling the key, yet key material still exists and may be usable via another path. Workflows must coordinate with the external system owner, retain destruction evidence at the source, and verify no recoverable copies remain.
 
-Với HYOK/BYOK, phải xác định trách nhiệm giữa bên cung cấp dịch vụ và tổ chức sở hữu khóa. Hợp đồng và quy trình vận hành cần chỉ rõ ai có quyền schedule, ai có quyền purge, ai giữ backup và cách chứng minh key material đã bị hủy.
+For HYOK/BYOK, define responsibilities between the service provider and the key-owning organization. Contracts and runbooks must clarify who can schedule, who can purge, who holds backups, and how key material destruction is proven.
 
-## 21. Các loại khóa có tác động hủy khác nhau
+## 21. Key Types Have Different Destruction Impacts
 
-| Loại khóa | Tác động khi hủy | Kiểm tra đặc biệt |
+| Key type | Impact upon destruction | Special checks |
 |---|---|---|
-| Data Encryption Key (DEK) | Dữ liệu được mã hóa trực tiếp bằng DEK có thể mất khả năng giải mã | Wrapped DEK, cache plaintext, mọi bản sao dữ liệu |
-| Key Encryption Key (KEK) | Các DEK được bọc bởi KEK có thể không unwrap được | Toàn bộ wrapped DEK, rewrap, backup và replica |
-| Signing private key | Không thể tạo chữ ký mới bằng key đó | Token/chữ ký còn hiệu lực, trust store, timestamp và verification policy |
-| HMAC key | Không thể tạo MAC mới hoặc xác minh MAC cũ bằng key đó | Webhook, log integrity, message lịch sử và consumer xác minh |
-| TLS/private certificate key | Không thể thiết lập hoặc duy trì một số luồng xác thực dùng key | Certificate lifecycle, endpoint, mTLS, rotation và session |
-| Recovery/wrapping key | Có thể mất khả năng phục hồi nhiều key khác | Escrow, HSM backup, split knowledge và DR |
+| Data Encryption Key (DEK) | Data directly encrypted with DEK may lose decryption capability | Wrapped DEKs, plaintext caches, all data copies |
+| Key Encryption Key (KEK) | DEKs wrapped by KEK may become unwrappable | All wrapped DEKs, rewrapping, backups, and replicas |
+| Signing private key | Cannot generate new signatures with that key | Still-valid tokens/signatures, trust stores, timestamps, and verification policies |
+| HMAC key | Cannot generate new MACs or verify old MACs with that key | Webhooks, log integrity, historical messages, and verifying consumers |
+| TLS/private certificate key | Cannot establish or maintain certain key-based auth flows | Certificate lifecycle, endpoints, mTLS, rotation, and sessions |
+| Recovery/wrapping key | May lose ability to recover many other keys | Escrow, HSM backups, split knowledge, and DR |
 
-Hủy signing key không làm chữ ký cũ tự động mất hiệu lực về mặt toán học; hệ thống xác minh có thể vẫn kiểm tra được chữ ký bằng public key. Nhưng chính sách tin cậy, certificate status, timestamp và thời hạn token có thể ảnh hưởng việc chấp nhận chữ ký. Hủy private key cũng không thay thế việc revoke certificate hoặc cập nhật trust policy.
+Destroying a signing key does not automatically invalidate old signatures mathematically; verification systems can still check signatures using the public key. However, trust policies, certificate status, timestamps, and token lifetimes can affect signature acceptance. Destroying a private key also does not replace revoking certificates or updating trust policies.
 
-Hủy HMAC key có thể khiến hệ thống không xác minh được log hoặc message lịch sử. Nếu cần xác minh lịch sử lâu dài, tổ chức phải thiết kế quy trình chuyển sang cơ chế xác minh khác hoặc lưu bằng chứng độc lập trước khi hủy.
+Destroying an HMAC key can prevent systems from verifying historical logs or messages. If long-term historical verification is required, design a transition to another verification mechanism or store independent evidence before destroying.
 
-## 22. Hủy khóa khi có sự cố compromise
+## 22. Destroying Keys During a Compromise Incident
 
-Khi nghi ngờ key material bị lộ, cần phân loại loại bí mật và khả năng kẻ tấn công đã lấy được bản sao. Destroy trên KMS không thể thu hồi bản key đã bị sao chép ra ngoài. Nếu key bị export, attacker có thể tiếp tục sử dụng bản sao bất kể trạng thái KMS.
+When key material exposure is suspected, classify the secret type and likelihood that attackers obtained a copy. Destroying in KMS cannot recall key copies already exfiltrated. If a key was exported, attackers can continue using their copy regardless of KMS state.
 
-Quy trình incident response thường cần:
+Incident response workflows typically require:
 
-1. Cô lập workload và principal bị nghi ngờ; revoke credential hoặc grant bị lộ.
-2. Disable hoặc chặn key cũ để ngăn các thao tác qua KMS nếu phù hợp.
-3. Xác định thời điểm, phạm vi, dữ liệu và thuật toán bị ảnh hưởng.
-4. Tạo key mới và chuyển producer/consumer theo kế hoạch khẩn cấp.
-5. Re-encrypt dữ liệu hoặc rewrap DEK nếu phù hợp với threat model.
-6. Đánh giá chữ ký, token, MAC, certificate, backup và dữ liệu đã được xuất.
-7. Hủy key cũ khi không còn dependency và có đủ bằng chứng.
-8. Bảo toàn audit log và chứng cứ điều tra theo retention.
+1. Isolate suspected workloads and principals; revoke exposed credentials or grants.
+2. Disable or block the old key to stop KMS operations where appropriate.
+3. Determine timeline, scope, data, and algorithms affected.
+4. Generate new keys and switch producers/consumers per emergency plan.
+5. Re-encrypt data or rewrap DEKs if aligned with the threat model.
+6. Assess signatures, tokens, MACs, certificates, backups, and exported data.
+7. Destroy the old key when no dependencies remain and sufficient evidence exists.
+8. Preserve audit logs and forensic evidence per retention.
 
-Nếu attacker đã có plaintext DEK, rewrap DEK bằng KEK mới không làm DEK đó an toàn trở lại. Khi DEK bị lộ, cần tạo DEK mới và re-encrypt dữ liệu. Nếu KEK bị lộ nhưng DEK chưa bị lộ, vẫn phải đánh giá liệu attacker có thể lấy wrapped DEK và unwrap chúng hay không.
+If an attacker already obtained a plaintext DEK, rewrapping the DEK under a new KEK does not make that DEK safe again. When a DEK is exposed, generate a new DEK and re-encrypt data. If a KEK is exposed while DEKs were not, still evaluate whether attackers could obtain wrapped DEKs and unwrap them.
 
-## 23. Audit trail và bằng chứng hủy
+## 23. Audit Trails and Destruction Evidence
 
-Một hồ sơ hủy cần cho phép auditor trả lời: ai yêu cầu, ai duyệt, ai thực hiện, key nào bị hủy, tại sao, dữ liệu nào bị ảnh hưởng, dependency nào đã xử lý, provider xác nhận điều gì và thời điểm nào.
+A destruction record must allow auditors to answer: who requested, who approved, who executed, which key was destroyed, why, which data was affected, which dependencies were handled, what the provider confirmed, and when.
 
-Nên lưu các trường:
+Store fields including:
 
-- Internal request ID và provider operation ID.
-- Immutable key ID, version, account/project, region, key type và purpose.
-- Owner, requester, approver, operator và thời điểm từng hành động.
-- Lý do, ticket/change reference, retention decision và legal-hold result.
-- Inventory version, dependency summary, migration evidence và restore-test result.
-- Schedule time, deletion window, cancel event nếu có, final destroy timestamp.
-- Provider readback, replica/external confirmation và trạng thái cuối.
-- Phạm vi chưa xác minh hoặc giới hạn của kết luận.
+- Internal request ID and provider operation ID.
+- Immutable key ID, version, account/project, region, key type, and purpose.
+- Owner, requester, approver, operator, and timestamps for each action.
+- Reason, ticket/change reference, retention decision, and legal-hold result.
+- Inventory version, dependency summary, migration evidence, and restore-test results.
+- Scheduled time, deletion window, cancel events if any, and final destroy timestamp.
+- Provider readback, replica/external confirmations, and final status.
+- Unverified scope or limitations of the conclusion.
 
-Audit record không được chứa raw key material, plaintext DEK, secret share hoặc recovery credential. Có thể lưu fingerprint, key ID và metadata không nhạy cảm nếu policy cho phép. Bản ghi audit cần có kiểm soát chống sửa đổi, quyền đọc hạn chế và retention độc lập với key đang bị hủy.
+Audit records must never contain raw key material, plaintext DEKs, secret shares, or recovery credentials. Fingerprints, key IDs, and non-sensitive metadata may be stored if policy allows. Audit records require tamper-resistant controls, restricted read access, and retention independent of the key being destroyed.
 
-Không nên xóa audit log cùng lúc với key. Nếu hủy key khiến dữ liệu audit không thể giải mã, hãy chuyển audit sang cơ chế mã hóa/retention phù hợp trước khi hủy.
+Do not delete audit logs simultaneously with the key. If destroying a key would render audit data undecryptable, migrate audits to an appropriate encryption/retention mechanism before destruction.
 
-## 24. Giám sát và cảnh báo
+## 24. Monitoring and Alerting
 
-Các metric và alert hữu ích:
+Useful metrics and alerts:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số key ở trạng thái deletion scheduled | Phát hiện backlog hoặc lịch hủy bất thường |
-| Thời gian còn lại đến purge | Cảnh báo trước thời hạn cancel cuối cùng |
-| Số request Decrypt/Unwrap sau khi freeze | Phát hiện dependency còn hoạt động |
-| Số workload hoặc principal bị deny | Nhận diện consumer chưa chuyển đổi |
-| Migration completion và restore test | Đo mức sẵn sàng trước hủy |
-| Replica/external confirmation lag | Phát hiện phạm vi hủy chưa đồng bộ |
-| Cancel rate và lý do cancel | Tìm vấn đề trong inventory hoặc quy trình phê duyệt |
-| Destroy failure hoặc trạng thái không xác định | Kích hoạt xử lý vận hành |
+| Count of keys in deletion scheduled state | Detect backlogs or abnormal deletion schedules |
+| Time remaining until purge | Alert before the final cancellation deadline |
+| Decrypt/Unwrap requests after freeze | Detect still-active dependencies |
+| Denied workloads or principals | Identify unmigrated consumers |
+| Migration completion and restore tests | Measure readiness before destruction |
+| Replica/external confirmation lag | Detect unsynchronized destruction scope |
+| Cancel rate and cancel reasons | Spot issues in inventory or approval workflows |
+| Destroy failures or unknown states | Trigger operational remediation |
 
-Tránh đưa key ID nhạy cảm, tenant ID hoặc dữ liệu cá nhân vào metric label có cardinality lớn. Có thể dùng request ID nội bộ trong log kiểm soát truy cập và dashboard tổng hợp theo nhóm.
+Avoid putting sensitive key IDs, tenant IDs, or personal data into high-cardinality metric labels. Use internal request IDs in access-controlled logs and aggregated group dashboards.
 
-## 25. Ví dụ: hủy KEK của một tenant SaaS
+## 25. Example: Destroying a SaaS Tenant's KEK
 
-Một nền tảng SaaS dùng một KEK riêng cho mỗi tenant. Mỗi bản ghi có DEK riêng; DEK được bọc bởi KEK của tenant. Tenant A chấm dứt dịch vụ và yêu cầu hủy dữ liệu theo hợp đồng.
+A SaaS platform uses a separate KEK per tenant. Each record has its own DEK; DEKs are wrapped by the tenant's KEK. Tenant A terminates service and requests data destruction per contract.
 
-Trước khi hủy, nhóm vận hành cần xác định tất cả database shard, object storage, backup, archive, search index và pipeline chứa dữ liệu của tenant A. Sau khi chủ sở hữu dữ liệu xác nhận retention và legal hold, hệ thống đóng khả năng ghi mới, ngừng tạo DEK và chặn workload dùng KEK cũ.
+Before destroying, the operations team must identify all database shards, object storage, backups, archives, search indexes, and pipelines holding Tenant A's data. After the data owner confirms retention and legal holds, the system closes new writes, stops generating DEKs, and blocks workloads from using the old KEK.
 
-Nếu hợp đồng yêu cầu giữ một số dữ liệu trong thời hạn, nhóm phải di chuyển dữ liệu đó sang vùng lưu trữ và khóa phù hợp với retention. Nếu yêu cầu crypto-erasure toàn bộ dữ liệu tenant, nhóm xác minh không có wrapped DEK nào cần giữ và không có recovery package có thể mở lại KEK. Sau khi phê duyệt độc lập, key được schedule deletion, theo dõi deletion window và cuối cùng purge.
+If the contract requires retaining certain data for a period, the team must move that data to storage and keys matching retention. If full crypto-erasure of tenant data is required, the team verifies no wrapped DEKs need retention and no recovery package can re-open the KEK. After independent approval, the key is scheduled for deletion, monitored through the deletion window, and finally purged.
 
-Sau purge, nhóm đọc lại trạng thái key, xác minh replica và hệ thống external, kiểm tra các request unwrap bị từ chối, rồi lưu audit evidence. Ciphertext có thể còn trong backup theo retention, nhưng không còn đường giải mã được quản lý. Báo cáo phải nói rõ backup nào còn tồn tại, thời điểm hết hạn và cơ sở để kết luận không thể khôi phục.
+After purging, the team reads back key status, verifies replicas and external systems, checks denied unwrap requests, and stores audit evidence. Ciphertext may remain in backups under retention, yet no managed decryption path remains. The report must specify which backups persist, expiration dates, and the basis for concluding unrecoverability.
 
-Nếu tenant có một archive cần giữ để tuân thủ, không thể hủy KEK dùng chung với archive đó. Cần tách dữ liệu cần giữ sang key và policy riêng trước khi hủy. Điều này minh họa vì sao quyết định hủy phải dựa trên dependency thực tế, không chỉ trạng thái hợp đồng của tenant.
+If the tenant has an archive required for compliance, the KEK shared with that archive cannot be destroyed. Isolate retained data onto dedicated keys and policies before destruction. This illustrates why destruction decisions must rely on actual dependencies rather than tenant contract status alone.
 
-## 26. Ví dụ pseudocode: điều phối hủy có kiểm soát
+## 26. Pseudocode Example: Controlled Destruction Orchestration
 
-Đoạn mã sau minh họa các kiểm tra ở tầng ứng dụng. Các interface là trừu tượng; phần gọi KMS phải được triển khai theo SDK chính thức và policy của provider.
+The snippet below illustrates application-layer checks. Interfaces are abstract; KMS calls must be implemented using official SDKs and provider policies.
 
 ```java
 import java.time.Instant;
@@ -595,172 +595,172 @@ final class KeyDestructionCoordinator {
 }
 ```
 
-Ví dụ cố ý dừng trước thao tác purge cuối cùng. Trong hệ thống thật, bước purge phải là một hành động riêng, yêu cầu readback sau deletion window, kiểm tra approval còn hiệu lực, xác minh trạng thái provider và xử lý replica. Không đưa quyền purge vào constructor hoặc role của workload thông thường.
+The example intentionally stops before the final purge operation. In a real system, purging must be a separate action requiring post-window readback, checking that approvals remain valid, verifying provider state, and handling replicas. Never grant purge permissions to the constructor or typical workload roles.
 
-Các giới hạn của ví dụ:
+Limitations of the example:
 
-- Interface không thể thay thế kiểm tra IAM, dual control và provider state.
-- `hasReplica`/`hasExternalCopy` cần được mở rộng thành danh sách và trạng thái xác minh theo từng bản sao.
-- Cần lock hoặc compare-and-set để ngăn hai request cạnh tranh.
-- Cần lưu audit theo cấu trúc có chữ ký hoặc kho append-only; không nối dữ liệu không tin cậy vào log mà không encode.
-- Thời gian chờ phải nằm trong giới hạn provider và phù hợp chính sách tổ chức.
+- Interfaces cannot replace IAM checks, dual control, and provider state verification.
+- `hasReplica`/`hasExternalCopy` should be expanded into lists and per-copy verification statuses.
+- Locking or compare-and-set is needed to prevent two competing requests.
+- Audits must be structured with signatures or append-only stores; never concatenate untrusted data into logs without encoding.
+- Waiting periods must fall within provider limits and align with organizational policy.
 
-## 27. Kiểm thử quy trình hủy
+## 27. Testing the Destruction Workflow
 
-Kiểm thử nên tập trung vào điều kiện chặn, trạng thái và bằng chứng. Không dùng key production hoặc backup duy nhất để thử thao tác phá hủy.
+Testing should focus on blocking conditions, states, and evidence. Never use production keys or sole backups to test destructive operations.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Key còn consumer hoạt động | Không schedule; chuyển `BLOCKED` |
-| Có legal hold | Không schedule và lưu lý do |
-| Inventory version thay đổi sau approval | Yêu cầu đánh giá/phê duyệt lại |
-| Alias trỏ sang key khác | Dừng do immutable ID không khớp |
-| Schedule timeout nhưng provider đã nhận | Readback tìm operation hiện hữu, không tạo request mù |
-| Cancel trong deletion window | Đọc lại và xác minh lịch đã bị hủy |
-| Cancel thất bại | Giữ trạng thái chờ xác minh và cảnh báo owner |
-| Replica chưa đồng bộ | Không kết luận đã hủy toàn bộ phạm vi |
-| Wrapped DEK còn dùng KEK cũ | Migration check thất bại, không purge |
-| Backup restore cần key cũ | Không purge trước khi xử lý retention |
-| Key version cũ còn ciphertext | Giữ version hoặc re-encrypt trước |
-| Workload còn cache plaintext DEK | Thực hiện cache expiry/restart và đánh giá memory boundary |
-| External key chỉ bị disconnect | Không đánh dấu crypto-erasure hoàn tất |
-| Destroy thành công và readback xác nhận | Chuyển `DESTROYED` cho đúng phạm vi |
-| Audit log chứa key bytes | Kiểm thử thất bại; loại bỏ secret và xử lý incident |
+| Key still has active consumers | Do not schedule; transition to `BLOCKED` |
+| Legal hold exists | Do not schedule and record reason |
+| Inventory version changes post-approval | Require re-assessment/re-approval |
+| Alias points to a different key | Halt due to immutable ID mismatch |
+| Schedule times out while provider received it | Readback finds existing operation; do not blindly create duplicate requests |
+| Cancel during deletion window | Read back and verify schedule was canceled |
+| Cancel fails | Maintain pending-verification state and alert owner |
+| Unsynchronized replica | Do not conclude entire scope destroyed |
+| Wrapped DEKs still use old KEK | Migration check fails; do not purge |
+| Backup restore needs old key | Do not purge before handling retention |
+| Old key version still has ciphertexts | Retain version or re-encrypt first |
+| Workload still caches plaintext DEKs | Execute cache expiry/restart and evaluate memory boundary |
+| External key only disconnected | Do not mark crypto-erasure complete |
+| Destroy succeeds and readback confirms | Transition to `DESTROYED` for verified scope |
+| Audit log contains key bytes | Test fails; remove secret and handle incident |
 
-Ngoài unit test, cần kiểm thử integration với sandbox của provider để xác minh semantics schedule, cancel, purge, version, region và quyền IAM. Tài liệu provider cần được cập nhật khi API hoặc cấu hình deletion window thay đổi.
+Beyond unit tests, run integration tests against provider sandboxes to verify schedule, cancel, purge, version, region, and IAM permission semantics. Update provider documentation whenever APIs or deletion window configurations change.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-1. **Xóa alias rồi cho rằng key đã bị hủy.** Alias là tên tham chiếu; key material có thể còn nguyên.
-2. **Đánh dấu destroyed ngay sau schedule.** Schedule chỉ bắt đầu quy trình chờ.
-3. **Hủy KEK khi chưa kiểm tra wrapped DEK.** Dữ liệu có thể mất khả năng giải mã hàng loạt.
-4. **Bỏ qua backup và archive.** Backup có thể cần key cũ hoặc chứa bản sao có khả năng khôi phục key.
-5. **Chỉ kiểm tra request trong vài ngày.** Workload chạy theo tháng/quý có thể chưa xuất hiện trong log.
-6. **Tin rằng disable xóa plaintext đã unwrap.** DEK trong memory vẫn có thể hoạt động.
-7. **Hủy một replica rồi kết luận mọi region đã sạch.** Phạm vi replica phụ thuộc semantics provider.
-8. **Không phân biệt imported và external key.** Bản gốc có thể còn ở hệ thống khác.
-9. **Dùng một người yêu cầu, duyệt và purge.** Thiếu separation of duties.
-10. **Không có readback sau API.** Timeout hoặc lỗi đồng bộ có thể làm trạng thái không rõ.
-11. **Dùng alias trong batch script.** Alias có thể đổi đích giữa preview và execution.
-12. **Hủy signing key mà quên certificate/token.** Key lifecycle và trust lifecycle là hai phạm vi liên quan nhưng khác nhau.
-13. **Giữ key backup để phòng sự cố nhưng vẫn tuyên bố crypto-erasure.** Recovery copy có thể làm kết luận sai.
-14. **Không giữ audit evidence độc lập.** Sau hủy, tổ chức không thể chứng minh phạm vi và người thực hiện.
+1. **Deleting an alias and assuming the key is destroyed.** Aliases are reference names; key material may remain intact.
+2. **Marking destroyed right after scheduling.** Scheduling only starts a waiting period.
+3. **Destroying a KEK without checking wrapped DEKs.** Data may lose decryptability en masse.
+4. **Overlooking backups and archives.** Backups may require the old key or hold recoverable copies.
+5. **Checking requests over only a few days.** Monthly/quarterly workloads may not appear in recent logs.
+6. **Believing disable erases already unwrapped plaintext.** DEKs in memory can keep working.
+7. **Destroying one replica and concluding all regions are clean.** Replica scope depends on provider semantics.
+8. **Failing to distinguish imported and external keys.** Source copies may persist in other systems.
+9. **Having one person request, approve, and purge.** Lacks separation of duties.
+10. **Skipping post-API readback.** Timeouts or sync failures can leave states ambiguous.
+11. **Using aliases in batch scripts.** Aliases can change targets between preview and execution.
+12. **Destroying a signing key while forgetting certificates/tokens.** Key lifecycle and trust lifecycle are related yet distinct scopes.
+13. **Keeping key backups for safety while claiming crypto-erasure.** Recovery copies invalidate the claim.
+14. **Failing to keep independent audit evidence.** Post-destruction, the organization cannot prove scope or actors.
 
-## 29. Checklist trước khi schedule deletion
+## 29. Checklist Before Scheduling Deletion
 
-- [ ] Đã xác định immutable key ID, version, provider, account và region.
-- [ ] Đã phân biệt logical key, key version, alias, replica và external key.
-- [ ] Đã xác định owner, purpose, algorithm và usage.
-- [ ] Đã hoàn thành inventory consumer và dependency.
-- [ ] Đã rà soát wrapped DEK, ciphertext, database, object, snapshot, backup và archive.
-- [ ] Đã rà soát HSM backup, imported material, escrow và recovery package.
-- [ ] Đã xác định cache, plaintext DEK và workload đang chạy.
-- [ ] Đã xác nhận retention, legal hold, SLA và yêu cầu restore.
-- [ ] Đã chọn rõ rewrap, re-encrypt, giữ ciphertext hay xóa dữ liệu.
-- [ ] Đã hoàn tất migration và restore test cho dữ liệu cần giữ.
-- [ ] Đã freeze writer và ngăn tạo dependency mới.
-- [ ] Đã có phê duyệt độc lập gắn với đúng target và inventory version.
-- [ ] Đã xác minh quyền schedule/cancel/purge và dual control.
-- [ ] Đã kiểm tra deletion window và lịch trực trong thời gian chờ.
-- [ ] Đã chuẩn bị cảnh báo, runbook cancel và phương án xử lý timeout.
+- [ ] Identified immutable key ID, version, provider, account, and region.
+- [ ] Distinguished logical key, key version, alias, replica, and external key.
+- [ ] Identified owner, purpose, algorithm, and usage.
+- [ ] Completed consumer and dependency inventory.
+- [ ] Reviewed wrapped DEKs, ciphertexts, databases, objects, snapshots, backups, and archives.
+- [ ] Reviewed HSM backups, imported material, escrow, and recovery packages.
+- [ ] Identified caches, plaintext DEKs, and running workloads.
+- [ ] Confirmed retention, legal holds, SLAs, and restore requirements.
+- [ ] Explicitly chose rewrap, re-encrypt, keep ciphertext, or delete data.
+- [ ] Completed migration and restore tests for retained data.
+- [ ] Froze writers and blocked new dependency creation.
+- [ ] Obtained independent approvals bound to the exact target and inventory version.
+- [ ] Verified schedule/cancel/purge permissions and dual control.
+- [ ] Verified deletion window and on-call coverage during waiting period.
+- [ ] Prepared alerts, cancel runbook, and timeout handling.
 
-## 30. Checklist xác minh sau destroy
+## 30. Post-Destruction Verification Checklist
 
-- [ ] Provider xác nhận trạng thái cuối cùng cho đúng key ID/version.
-- [ ] Đã kiểm tra tất cả region và replica trong phạm vi.
-- [ ] Đã có xác nhận từ external key manager hoặc nguồn imported key nếu áp dụng.
-- [ ] Đã xác minh không còn backup/recovery copy có thể khôi phục key material trong phạm vi tuyên bố.
-- [ ] Đã xác minh workload không còn unwrap/decrypt bằng key cũ.
-- [ ] Đã xử lý cache và plaintext key trong các process theo runbook.
-- [ ] Dữ liệu cần giữ vẫn restore được bằng key mới.
-- [ ] Dữ liệu thuộc phạm vi crypto-erasure không còn đường giải mã được quản lý.
-- [ ] Audit evidence được lưu độc lập, không chứa key material.
-- [ ] Báo cáo nêu rõ phần đã xác minh và mọi giới hạn còn lại.
+- [ ] Provider confirmed final state for exact key ID/version.
+- [ ] Checked all regions and replicas within scope.
+- [ ] Obtained confirmation from external key manager or imported key source where applicable.
+- [ ] Verified no backup/recovery copies can restore key material within declared scope.
+- [ ] Verified workloads no longer unwrap/decrypt with the old key.
+- [ ] Handled caches and plaintext keys in processes per runbook.
+- [ ] Retained data still restores using the new key.
+- [ ] Data within crypto-erasure scope has no managed decryption path remaining.
+- [ ] Audit evidence is stored independently without key material.
+- [ ] Report clearly states verified portions and any remaining limitations.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Vì sao `ScheduleKeyDeletion` chưa đủ để đánh dấu key đã destroyed?**
+**1. Why is `ScheduleKeyDeletion` insufficient to mark a key as destroyed?**
 
-Vì thao tác này thường chỉ ghi nhận lịch hủy và bắt đầu deletion window. Key material có thể vẫn tồn tại và có thể còn được sử dụng hoặc cancel theo semantics của provider.
+Because this operation typically only registers a deletion schedule and begins a waiting window. Key material may still exist and remain usable or cancelable per provider semantics.
 
-**2. Disable key có tạo ra crypto-erasure không?**
+**2. Does disabling a key produce crypto-erasure?**
 
-Thông thường không. Disable chặn một số thao tác KMS nhưng key material vẫn còn; plaintext key đã được unwrap cũng có thể còn trong memory.
+Generally no. Disabling blocks certain KMS operations while key material remains; unwrapped plaintext keys may also persist in memory.
 
-**3. Xóa alias có xóa key material không?**
+**3. Does deleting an alias delete key material?**
 
-Không thể kết luận như vậy. Alias là tham chiếu hoặc tên thân thiện; phải kiểm tra trạng thái của tài nguyên key thực tế.
+No such conclusion can be drawn. An alias is a reference or friendly name; check the state of the underlying key resource.
 
-**4. Điều gì xảy ra nếu hủy KEK khi wrapped DEK vẫn còn?**
+**4. What happens if a KEK is destroyed while wrapped DEKs remain?**
 
-Ứng dụng có thể không unwrap được DEK, khiến ciphertext phụ thuộc vào các DEK đó không thể giải mã. Cần rewrap hoặc re-encrypt trước khi hủy nếu dữ liệu phải được giữ.
+Applications may be unable to unwrap DEKs, making ciphertexts depending on those DEKs undecryptable. Rewrap or re-encrypt before destruction if data must be retained.
 
-**5. Rewrap có thay đổi ciphertext dữ liệu không?**
+**5. Does rewrapping change data ciphertext?**
 
-Thông thường không. Rewrap thay lớp bọc của cùng DEK; ciphertext dữ liệu vẫn giữ nguyên. Nếu DEK bị lộ, cần đánh giá re-encrypt bằng DEK mới.
+Usually no. Rewrapping changes the wrapping layer of the same DEK; data ciphertext stays unchanged. If the DEK is exposed, evaluate re-encrypting with a new DEK.
 
-**6. Vì sao phải kiểm tra cache của ứng dụng?**
+**6. Why must application caches be checked?**
 
-Ứng dụng có thể tiếp tục dùng plaintext DEK đã lấy từ KMS trước khi key bị disable hoặc destroy. KMS không tự xóa bản sao trong memory của client.
+Applications may continue using plaintext DEKs fetched from KMS before the key was disabled or destroyed. KMS does not automatically clear copies in client memory.
 
-**7. Backup dữ liệu mã hóa có tự biến mất sau khi hủy key không?**
+**7. Do encrypted data backups automatically disappear after destroying a key?**
 
-Không. Ciphertext có thể vẫn tồn tại; khả năng giải mã phụ thuộc việc có còn key material hoặc đường khôi phục khác hay không.
+No. Ciphertext may still persist; decryptability depends on whether key material or other recovery paths remain.
 
-**8. Tại sao imported key cần kiểm tra nơi tạo khóa?**
+**8. Why do imported keys require checking the key creation source?**
 
-Vì KMS có thể chỉ giữ bản import. Bản gốc hoặc backup ở hệ thống nguồn có thể vẫn tồn tại sau khi KMS xóa bản của nó.
+Because KMS may only hold an imported copy. Originals or backups at the source system may persist after KMS deletes its copy.
 
-**9. Khi nào phải cancel deletion?**
+**9. When must deletion be canceled?**
 
-Khi phát hiện dependency chưa xử lý, legal hold, migration lỗi, approval không còn hợp lệ hoặc phạm vi key bị xác định sai, và provider còn cho phép cancel.
+When unresolved dependencies, legal holds, failed migrations, invalidated approvals, or incorrect key scopes are discovered, and the provider still allows cancellation.
 
-**10. Vì sao không nên dùng alias làm target duy nhất trong batch hủy?**
+**10. Why shouldn't aliases be used as the sole target in batch destruction?**
 
-Alias có thể được đổi đích. Phê duyệt và execution phải gắn với immutable key ID/version đã được xác minh.
+Aliases can be repointed. Approvals and execution must bind to verified immutable key IDs/versions.
 
-**11. Hủy private signing key có làm chữ ký cũ không còn kiểm chứng được không?**
+**11. Does destroying a private signing key make old signatures unverifiable?**
 
-Không nhất thiết. Public key có thể vẫn xác minh chữ ký cũ; trust policy, certificate status và timestamp quyết định hệ thống có chấp nhận chữ ký hay không.
+Not necessarily. Public keys can still verify old signatures; trust policies, certificate status, and timestamps govern whether systems accept signatures.
 
-**12. Điều kiện nào cho phép kết luận crypto-erasure đã hoàn tất?**
+**12. What conditions allow concluding crypto-erasure is complete?**
 
-Phải xác minh key material và mọi bản sao/đường phục hồi trong phạm vi đã bị loại bỏ, không còn plaintext key có thể sử dụng, dữ liệu phụ thuộc đúng vào key đó và không có khóa thay thế.
+Must verify key material and all copies/recovery paths in scope were eliminated, no usable plaintext keys remain, data genuinely depended on that key, and no alternative key exists.
 
-**13. Vì sao cần separation of duties?**
+**13. Why is separation of duties required?**
 
-Vì hủy khóa có thể gây mất dữ liệu không thể phục hồi. Tách người yêu cầu, phê duyệt và thực hiện giúp giảm sai sót và lạm dụng đặc quyền.
+Because key destruction can cause irreversible data loss. Separating requester, approver, and executor reduces mistakes and privilege abuse.
 
-**14. Nếu API schedule timeout thì có nên gọi lại ngay không?**
+**14. If the schedule API times out, should it be retried immediately?**
 
-Không. Cần readback trạng thái và operation ID trước để tránh tạo thao tác trùng hoặc xử lý sai trạng thái.
+No. Read back state and operation ID first to avoid duplicate operations or mishandling state.
 
-**15. Hủy KEK có xử lý được một KEK đã bị attacker export không?**
+**15. Does destroying a KEK neutralize a KEK already exported by an attacker?**
 
-Không. Attacker có thể tiếp tục dùng bản sao. Cần incident response, rotate/rekey, đánh giá dữ liệu và hủy bản quản lý sau khi xử lý dependency.
+No. Attackers can keep using their copy. Incident response, rotation/rekeying, data assessment, and destroying managed copies after handling dependencies are needed.
 
-**16. Vì sao cần restore test trước khi hủy?**
+**16. Why run a restore test before destruction?**
 
-Để chứng minh dữ liệu cần giữ có thể phục hồi bằng key mới và backup không còn phụ thuộc vào key cũ.
+To prove retained data can recover using the new key and backups no longer depend on the old key.
 
-**17. Một key multi-region có thể được hủy chỉ bằng thao tác ở primary không?**
+**17. Can a multi-region key be destroyed solely via an operation in the primary region?**
 
-Chỉ khi semantics provider bảo đảm phạm vi đó và đã được xác minh. Nếu replica độc lập hoặc có region offline, cần xác nhận riêng.
+Only if provider semantics guarantee that scope and it is verified. If replicas are independent or regions are offline, verify separately.
 
-**18. Audit record có nên lưu raw key material để chứng minh key đã tồn tại không?**
+**18. Should audit records store raw key material to prove a key existed?**
 
-Không. Dùng immutable ID, fingerprint và metadata được phép; không lưu raw key, DEK plaintext hoặc recovery secret.
+No. Use immutable IDs, fingerprints, and permitted metadata; never store raw keys, plaintext DEKs, or recovery secrets.
 
-**19. Nếu key được dùng cho cả encryption và signing thì cần làm gì?**
+**19. What should be done if a key is used for both encryption and signing?**
 
-Xác định mọi purpose và consumer, tách key theo mục đích nếu kiến trúc yêu cầu, xử lý dữ liệu và trust lifecycle cho từng purpose trước khi hủy.
+Identify all purposes and consumers, separate keys by purpose if architecture permits, and handle data and trust lifecycles for each purpose before destruction.
 
-**20. Khi nào phải giữ trạng thái `PENDING_VERIFICATION`?**
+**20. When must `PENDING_VERIFICATION` be maintained?**
 
-Khi provider response hoặc trạng thái replica/external chưa rõ, readback thất bại hoặc bằng chứng chưa đủ để kết luận destroy đã hoàn tất.
+When provider responses or replica/external states are unclear, readback fails, or evidence is insufficient to conclude destruction completed.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Destroy key trong KMS là thao tác kết thúc vòng đời khóa và có thể làm mất vĩnh viễn khả năng giải mã dữ liệu phụ thuộc vào khóa đó. Một quy trình an toàn phải xác định chính xác key và version, lập inventory dependency, xác nhận retention, di chuyển dữ liệu cần giữ, áp dụng phê duyệt độc lập, dùng deletion window có giám sát, xác minh replica và bản sao, rồi lưu audit evidence sau khi provider xác nhận trạng thái cuối cùng.
+Destroying keys in KMS is the end-of-lifecycle operation for a key and can permanently remove decryption capability for data depending on it. A secure workflow must identify the exact key and version, build a dependency inventory, confirm retention, migrate retained data, enforce independent approvals, use monitored deletion windows, verify replicas and copies, and store audit evidence after the provider confirms the final state.
 
-Chỉ đánh dấu hoàn tất trong phạm vi đã kiểm chứng. Nếu còn external key, backup, cache hoặc replica chưa xác nhận, báo cáo phải nêu rõ giới hạn thay vì khẳng định crypto-erasure toàn diện.
+Mark complete only within the verified scope. If external keys, backups, caches, or replicas remain unverified, reports must state limitations clearly rather than claiming comprehensive crypto-erasure.

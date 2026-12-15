@@ -1,128 +1,128 @@
 # Test environment
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt các loại môi trường development, test, QA, staging, UAT, performance, sandbox và ephemeral.
-- Lập inventory tài sản, owner, dữ liệu, identity, network path, cloud account và dependency của từng môi trường.
-- Xác định ranh giới tin cậy giữa môi trường non-production, production, CI runner, developer workstation và dịch vụ bên ngoài.
-- Đánh giá rủi ro khi môi trường test dùng chung credential, network, cloud role hoặc dữ liệu production.
-- Thiết kế dữ liệu tổng hợp, masking và quy trình quản lý bản sao dữ liệu an toàn.
-- Bảo vệ secret, service account, test user, certificate, API key và token theo least privilege.
-- Cô lập network, cloud account, storage, database, queue và endpoint của test environment.
-- Kiểm soát mã test, dependency, fixture, test runner, ephemeral environment và workflow từ pull request không tin cậy.
-- Giữ mức tương đồng cần thiết với production mà không sao chép quyền hoặc dữ liệu production một cách không kiểm soát.
-- Giám sát, xử lý sự cố và kiểm thử test environment trong phạm vi được phê duyệt.
+- Distinguish development, test, QA, staging, UAT, performance, sandbox, and ephemeral environments.
+- Inventory assets, owners, data, identities, network paths, cloud accounts, and dependencies for each environment.
+- Identify trust boundaries across non-production, production, CI runners, developer workstations, and external services.
+- Assess risks when test environments share production credentials, networks, cloud roles, or data.
+- Design synthetic data, masking, and secure data copy management workflows.
+- Protect secrets, service accounts, test users, certificates, API keys, and tokens per least privilege.
+- Isolate networks, cloud accounts, storage, databases, queues, and endpoints of test environments.
+- Control test code, dependencies, fixtures, test runners, ephemeral environments, and workflows from untrusted pull requests.
+- Maintain necessary production parity without copying production privileges or data uncontrollably.
+- Monitor, respond to incidents, and test environments within an approved scope.
 
-## 1. Test environment là gì?
+## 1. What is a test environment?
 
-**Test environment** là môi trường được tạo để phát triển, xác minh, kiểm thử, đánh giá hoặc diễn tập phần mềm trước khi đưa thay đổi vào production. Môi trường có thể chạy trên máy developer, máy chủ dùng chung, cloud account riêng, Kubernetes cluster, container hoặc nền tảng ephemeral được tạo tự động theo pull request.
+A **test environment** is an environment provisioned to develop, verify, test, evaluate, or rehearse software before introducing changes into production. Environments may run on developer machines, shared servers, dedicated cloud accounts, Kubernetes clusters, containers, or ephemeral platforms spun up automatically per pull request.
 
-Test environment thường bao gồm:
-- Application và API.
-- Database, cache, message broker và object storage.
-- Identity provider, test user và service account.
-- Network, DNS, ingress, load balancer và firewall.
-- Secret, certificate, token và configuration.
-- CI runner, test agent và build artifact.
-- Mock server, service virtualization và external sandbox.
-- Logging, metrics, tracing và test report.
-- Test data, fixture, snapshot và backup.
-- IaC, deployment manifest và automation.
+Test environments typically include:
+- Applications and APIs.
+- Databases, caches, message brokers, and object storage.
+- Identity providers, test users, and service accounts.
+- Networks, DNS, ingress, load balancers, and firewalls.
+- Secrets, certificates, tokens, and configurations.
+- CI runners, test agents, and build artifacts.
+- Mock servers, service virtualization, and external sandboxes.
+- Logging, metrics, tracing, and test reports.
+- Test data, fixtures, snapshots, and backups.
+- IaC, deployment manifests, and automation.
 
-Một môi trường test có thể chứa dữ liệu nhạy cảm, credential có quyền truy cập hệ thống thật hoặc kết nối tới production. Vì vậy, nhãn non-production không tự động có nghĩa là môi trường ít rủi ro.
+A test environment may hold sensitive data, credentials authorized for real systems, or connectivity to production. Therefore, the "non-production" label does not automatically imply low risk.
 
-## 2. Vì sao test environment thuộc attack surface?
+## 2. Why is a test environment part of the attack surface?
 
-Test environment thường có nhiều thay đổi, nhiều người truy cập và nhiều thành phần tạm thời. Nhóm phát triển có thể bật debug, mở port, dùng account dùng chung hoặc nới lỏng kiểm soát để tiện kiểm thử. Những ngoại lệ này có thể tạo đường tấn công tới dữ liệu, cloud resource hoặc production.
+Test environments typically experience frequent changes, broad user access, and numerous temporary components. Teams may enable debugging, open ports, share accounts, or relax controls for testing convenience. Those exceptions can create attack paths to data, cloud resources, or production.
 
-Một test environment bị xâm nhập có thể trở thành điểm pivot nếu:
-- Dùng lại password, token hoặc SSH key của production.
-- Có network route tới database, control plane hoặc management endpoint production.
-- Dùng chung cloud account hoặc IAM role có quyền rộng.
-- Chứa bản sao dữ liệu production chưa được masking.
-- CI runner có credential deployment hoặc package publishing.
-- Webhook hoặc integration có thể gọi production service.
-- Test artifact hoặc image được promote thẳng sang production mà thiếu provenance.
-- Debug endpoint, mock service hoặc test admin interface bị public.
-- Developer workstation và runner dùng chung credential hoặc cache.
+A compromised test environment can become a pivot point if it:
+- Reuses production passwords, tokens, or SSH keys.
+- Has network routes to production databases, control planes, or management endpoints.
+- Shares cloud accounts or overly broad IAM roles.
+- Contains unmasked copies of production data.
+- Has CI runners holding deployment or package publishing credentials.
+- Has webhooks or integrations capable of invoking production services.
+- Allows test artifacts or images to promote straight to production without provenance.
+- Exposes debug endpoints, mock services, or test admin interfaces publicly.
+- Shares credentials or caches across developer workstations and runners.
 
-### 2.1. Tài sản cần kiểm kê
+### 2.1. Assets to inventory
 
-- Môi trường và deployment target.
-- Cloud account, subscription, project và region.
-- Cluster, namespace, VM, container và server.
-- Application, API, database, cache, queue và storage.
-- DNS, certificate, ingress và network rule.
-- User, group, service account và workload identity.
-- Secret, token, key và test credential.
-- CI runner, build agent, test worker và automation.
-- Dataset, fixture, snapshot và data export.
-- Mock, sandbox và external integration.
-- Artifact, image, package và release candidate.
-- Monitoring, log, test report và backup.
-- IaC, config repository và environment variable.
+- Environments and deployment targets.
+- Cloud accounts, subscriptions, projects, and regions.
+- Clusters, namespaces, VMs, containers, and servers.
+- Applications, APIs, databases, caches, queues, and storage.
+- DNS, certificates, ingress, and network rules.
+- Users, groups, service accounts, and workload identities.
+- Secrets, tokens, keys, and test credentials.
+- CI runners, build agents, test workers, and automation.
+- Datasets, fixtures, snapshots, and data exports.
+- Mocks, sandboxes, and external integrations.
+- Artifacts, images, packages, and release candidates.
+- Monitoring, logs, test reports, and backups.
+- IaC, config repositories, and environment variables.
 
-### 2.2. Inventory tối thiểu
+### 2.2. Minimum inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Environment ID | Mã định danh môi trường |
-| Type | Dev, test, QA, staging, UAT, performance hoặc ephemeral |
-| Owner | Nhóm kỹ thuật và người chịu trách nhiệm |
-| Purpose | Mục tiêu kiểm thử hoặc phát triển |
-| Lifecycle | Thời điểm tạo, expiry và quy trình xóa |
-| Hosting | Cloud account, project, cluster hoặc data center |
-| Network zone | Private, isolated, shared hoặc public |
-| Application/version | Service và artifact đang chạy |
-| Data classification | Loại dữ liệu được sử dụng |
-| Identity | User, service account và role |
-| Secrets | Nguồn cấp, scope, rotation và owner |
-| Dependencies | Database, API, broker và external service |
-| CI/CD | Pipeline, runner và deployment permission |
-| Access policy | Người và workload được phép truy cập |
-| Monitoring | Log, metrics, alert và audit |
-| Evidence/review | Bằng chứng, exception và ngày rà soát |
+| Environment ID | Environment identifier |
+| Type | Dev, test, QA, staging, UAT, performance, or ephemeral |
+| Owner | Engineering team and accountable person |
+| Purpose | Testing or development objective |
+| Lifecycle | Creation time, expiry, and deletion workflow |
+| Hosting | Cloud account, project, cluster, or data center |
+| Network zone | Private, isolated, shared, or public |
+| Application/version | Running services and artifacts |
+| Data classification | Type of data used |
+| Identity | Users, service accounts, and roles |
+| Secrets | Provisioning source, scope, rotation, and owner |
+| Dependencies | Databases, APIs, brokers, and external services |
+| CI/CD | Pipelines, runners, and deployment permissions |
+| Access policy | Authorized users and workloads |
+| Monitoring | Logs, metrics, alerts, and audits |
+| Evidence/review | Evidence, exceptions, and review date |
 
-Inventory cần thể hiện quan hệ giữa test environment với production, pipeline, data source, external service và owner.
+The inventory must capture relationships between test environments and production, pipelines, data sources, external services, and owners.
 
-## 3. Các loại môi trường và mức tin cậy
+## 3. Environment types and trust levels
 
-Không phải mọi non-production environment có cùng mục đích hoặc rủi ro.
+Not all non-production environments share the same purpose or risk.
 
-| Loại | Mục đích | Điểm cần kiểm soát |
+| Type | Purpose | Control points |
 |---|---|---|
-| Development | Phát triển và debug | Local secret, dependency và dữ liệu thử |
-| Unit/integration test | Kiểm tra component và kết nối | Test fixture, mock và runner |
-| QA/system test | Xác minh chức năng liên dịch vụ | Test identity, data isolation và integration |
-| Staging/pre-production | Diễn tập gần production | Access, data, release candidate và parity |
-| UAT | Người dùng nghiệp vụ xác nhận | Test account, dữ liệu và audit |
-| Performance/load test | Đánh giá tải và capacity | Giới hạn tải, dữ liệu và downstream |
-| Security test | Kiểm tra kiểm soát bảo mật | Scope, test credential và bằng chứng |
-| Sandbox | Thử nghiệm công nghệ hoặc tích hợp | Quota, external access và cleanup |
-| Preview/ephemeral | Môi trường tạm theo PR hoặc branch | TTL, isolation và quyền workflow |
-| Disaster recovery test | Diễn tập phục hồi | Data copy, network và credential |
+| Development | Development and debugging | Local secrets, dependencies, and test data |
+| Unit/integration test | Validate components and connectivity | Test fixtures, mocks, and runners |
+| QA/system test | Verify cross-service functionality | Test identities, data isolation, and integrations |
+| Staging/pre-production | Rehearse near production | Access, data, release candidates, and parity |
+| UAT | Business user acceptance | Test accounts, data, and auditing |
+| Performance/load test | Assess load and capacity | Load limits, data, and downstreams |
+| Security test | Verify security controls | Scope, test credentials, and evidence |
+| Sandbox | Experiment with tech or integrations | Quotas, external access, and cleanup |
+| Preview/ephemeral | Temporary per PR or branch | TTLs, isolation, and workflow permissions |
+| Disaster recovery test | Rehearse recovery | Data copies, networking, and credentials |
 
-### 3.1. Phân loại theo dữ liệu và quyền
+### 3.1. Classifying by data and privilege
 
-Mức tin cậy cần dựa trên:
-- Loại dữ liệu có thể truy cập.
-- Quyền của principal và workload.
-- Network path tới hệ thống khác.
-- Khả năng thay đổi tài nguyên hoặc phát hành artifact.
-- Thời gian tồn tại và cách xóa môi trường.
-- Độ tin cậy của code được chạy trong môi trường.
+Trust levels must reflect:
+- Types of accessible data.
+- Principal and workload privileges.
+- Network paths to other systems.
+- Ability to alter resources or release artifacts.
+- Lifetime and deletion procedures.
+- Trustworthiness of executed code.
 
-Một staging environment có dữ liệu thật và production deployment credential có thể có rủi ro cao hơn một production-like environment cô lập, dùng dữ liệu tổng hợp và identity riêng.
+A staging environment holding real data and production deployment credentials can carry higher risk than an isolated production-like environment using synthetic data and dedicated identities.
 
-### 3.2. Không mặc định test thấp hơn production
+### 3.2. Do not assume test is inherently lower-tier than production
 
-Phân loại security control theo threat model và dữ liệu thực tế. Không miễn patching, access review, audit hoặc backup chỉ vì môi trường mang tên dev/test.
+Classify security controls based on threat models and actual data. Never exempt an environment from patching, access reviews, auditing, or backups merely because it is named dev/test.
 
-## 4. Kiến trúc và ranh giới tin cậy
+## 4. Architecture and trust boundaries
 
-Một luồng thường gặp bắt đầu từ developer hoặc pull request, đi qua CI runner, deploy vào test environment, kết nối test data và external sandbox, rồi tạo test result hoặc artifact.
+A typical flow begins with a developer or pull request, passes through CI runners, deploys into a test environment, connects to test data and external sandboxes, and produces test results or artifacts.
 
 ~~~mermaid
 flowchart LR
@@ -139,800 +139,800 @@ flowchart LR
     K[Monitoring and audit] --> E
 ~~~
 
-Sơ đồ thể hiện luồng khái niệm. Một số nền tảng chạy runner bên trong cluster hoặc dùng ephemeral environment theo PR. Cần xác định chính xác nơi credential được cấp, nơi dữ liệu được lưu và liệu test có thể gọi production endpoint hay không.
+The diagram shows a conceptual flow. Some platforms run runners inside clusters or spin up ephemeral environments per PR. Determine precisely where credentials are provisioned, where data is stored, and whether tests can invoke production endpoints.
 
-### 4.1. Ranh giới quan trọng
+### 4.1. Key boundaries
 
-- Developer workstation và repository.
-- Pull request từ contributor hoặc fork không tin cậy.
-- CI control plane và runner.
-- Build artifact và package registry.
-- Test environment và test data store.
-- Production network, identity và data store.
-- External sandbox và đối tác.
-- Secret manager và key management service.
-- Monitoring, report và log storage.
-- Shared service hoặc shared cluster giữa nhiều team.
+- Developer workstations and repositories.
+- Pull requests from untrusted contributors or forks.
+- CI control planes and runners.
+- Build artifacts and package registries.
+- Test environments and test data stores.
+- Production networks, identities, and data stores.
+- External sandboxes and partners.
+- Secret managers and key management services.
+- Monitoring, reports, and log storage.
+- Shared services or shared clusters across multiple teams.
 
-### 4.2. Câu hỏi lập bản đồ
+### 4.2. Mapping questions
 
-- Ai có thể tạo, thay đổi hoặc xóa môi trường?
-- Pipeline nào có thể deploy vào môi trường?
-- Runner có quyền truy cập network hoặc secret nào?
-- Test environment có route tới production không?
-- Dữ liệu được tạo mới, masking hay copy từ đâu?
-- Secret có được tách theo environment không?
-- Test user có quyền quản trị hoặc quyền cross-tenant không?
-- External sandbox có thể gửi webhook vào môi trường nào?
-- Artifact có được promote giữa các môi trường không?
-- Môi trường tạm có TTL và cleanup được xác minh không?
+- Who can create, modify, or delete environments?
+- Which pipelines can deploy to the environment?
+- Which networks or secrets can runners access?
+- Does the test environment have routes to production?
+- Is data freshly generated, masked, or copied from somewhere?
+- Are secrets separated by environment?
+- Do test users have administrative or cross-tenant permissions?
+- Which environments can external sandboxes send webhooks to?
+- Are artifacts promoted across environments?
+- Do temporary environments enforce TTLs and verified cleanup?
 
-## 5. Môi trường tách biệt và production boundary
+## 5. Environment separation and production boundaries
 
-Tách biệt môi trường giúp hạn chế blast radius khi test code hoặc credential bị xâm nhập.
+Separating environments limits blast radius when test code or credentials are compromised.
 
-### 5.1. Tách cloud account hoặc subscription
+### 5.1. Separating cloud accounts or subscriptions
 
-Với workload quan trọng, ưu tiên account/project/subscription riêng cho production và non-production. Tách biệt ở cấp account giúp giảm nguy cơ IAM, quota, network và resource policy bị chia sẻ ngoài ý muốn.
+For critical workloads, prefer separate accounts/projects/subscriptions for production and non-production. Account-level separation reduces unintended sharing of IAM, quotas, networks, and resource policies.
 
-Nếu buộc phải dùng chung account, cần tách bằng project, VPC/VNet, namespace, IAM boundary, resource policy, tag và guardrail; đánh giá các quyền xuyên ranh giới.
+If sharing an account is unavoidable, partition via projects, VPCs/VNets, namespaces, IAM boundaries, resource policies, tags, and guardrails; evaluate cross-boundary permissions.
 
-### 5.2. Tách network
+### 5.2. Network separation
 
-- Dùng VPC/VNet hoặc subnet riêng.
-- Hạn chế peering và transit route.
-- Không mở route tới production database chỉ để chạy test.
-- Giới hạn egress tới dependency cần thiết.
-- Tách management access và user traffic.
-- Kiểm tra IPv4, IPv6, DNS và private endpoint.
+- Use dedicated VPCs/VNets or subnets.
+- Restrict peering and transit routes.
+- Never open routes to production databases solely to run tests.
+- Restrict egress to needed dependencies.
+- Separate management access from user traffic.
+- Inspect IPv4, IPv6, DNS, and private endpoints.
 
-### 5.3. Tách identity
+### 5.3. Identity separation
 
-Dùng user, service account, role, token và certificate riêng. Không dùng credential production trong test, kể cả khi test cần xác minh một luồng tương tự.
+Use separate users, service accounts, roles, tokens, and certificates. Never use production credentials in tests, even when validating a similar flow.
 
-### 5.4. Tách data store
+### 5.4. Data store separation
 
-Dùng database, bucket, queue và cache riêng. Kiểm tra backup, replica, snapshot và export không trỏ về production ngoài thiết kế.
+Use dedicated databases, buckets, queues, and caches. Verify backups, replicas, snapshots, and exports do not target production unintentionally.
 
-### 5.5. Production connectivity exception
+### 5.5. Production connectivity exceptions
 
-Nếu cần kiểm thử integration với production:
-- Ghi use case và owner.
-- Giới hạn endpoint, method, data và thời gian.
-- Dùng identity riêng có quyền tối thiểu.
-- Dùng dữ liệu không nhạy cảm hoặc đã được phê duyệt.
-- Áp dụng rate limit và audit.
-- Có kill switch và điều kiện dừng.
-- Thu hồi quyền sau khi hoàn tất.
+If integration testing with production is necessary:
+- Record the use case and owner.
+- Restrict endpoints, methods, data, and duration.
+- Use a dedicated least-privilege identity.
+- Use non-sensitive or approved data.
+- Enforce rate limits and auditing.
+- Maintain kill switches and stop conditions.
+- Revoke access immediately upon completion.
 
-Không tạo kết nối rộng hoặc lâu dài chỉ vì một bài test cần xác minh.
+Never establish broad or long-lived connectivity merely because a single test needs validation.
 
-## 6. Configuration parity và drift
+## 6. Configuration parity and drift
 
-Test environment cần đủ tương đồng với production để kết quả kiểm thử có ý nghĩa. Tuy nhiên, parity không có nghĩa sao chép toàn bộ quyền, dữ liệu và network production.
+Test environments need enough parity with production for test results to remain meaningful. However, parity does not mean copying all production privileges, data, and networks.
 
-### 6.1. Những thành phần cần so sánh
+### 6.1. Components to compare
 
-- Application version và runtime.
-- OS, container base image và kernel khi liên quan.
-- Database engine và schema version.
-- API gateway, proxy và TLS policy.
-- Authentication provider và authorization rule.
-- Network route, DNS và firewall.
-- Feature flag và application configuration.
-- Message broker, queue và retention.
-- Storage class, backup và encryption.
-- CI workflow, build tool và dependency.
-- Observability agent và alert rule.
+- Application versions and runtimes.
+- OS, container base images, and kernels where relevant.
+- Database engines and schema versions.
+- API gateways, proxies, and TLS policies.
+- Authentication providers and authorization rules.
+- Network routes, DNS, and firewalls.
+- Feature flags and application configurations.
+- Message brokers, queues, and retention.
+- Storage classes, backups, and encryption.
+- CI workflows, build tools, and dependencies.
+- Observability agents and alert rules.
 
 ### 6.2. Configuration drift
 
-Drift xảy ra khi cấu hình thực tế khác baseline hoặc IaC. Một môi trường test có thể tích lũy port mở, role dư, secret cũ hoặc endpoint debug sau nhiều lần sửa thủ công.
+Drift occurs when actual configurations diverge from baselines or IaC. Test environments can accumulate open ports, leftover roles, stale secrets, or debug endpoints after repeated manual edits.
 
-Dùng IaC, configuration management và policy check để phát hiện drift. Ghi nhận thay đổi thủ công và đưa về source of truth theo quy trình.
+Use IaC, configuration management, and policy checks to detect drift. Document manual changes and reconcile back to the source of truth per workflow.
 
-### 6.3. Parity có kiểm soát
+### 6.3. Controlled parity
 
-Giữ tương đồng về phiên bản, schema, protocol, security setting và luồng tích hợp cần kiểm thử. Tách dữ liệu, credential, account, network boundary và quyền release.
+Maintain parity across versions, schemas, protocols, security settings, and tested integration flows. Separate data, credentials, accounts, network boundaries, and release privileges.
 
-### 6.4. Không giả định staging giống production
+### 6.4. Do not assume staging equals production
 
-Staging có thể khác về scale, region, service dependency hoặc traffic. Ghi rõ khác biệt ảnh hưởng kết quả kiểm thử và xác minh control quan trọng vẫn được áp dụng.
+Staging may differ in scale, regions, service dependencies, or traffic. Document differences affecting test outcomes and verify critical controls remain enforced.
 
-## 7. Test data và dữ liệu production
+## 7. Test data and production data
 
-Dữ liệu test có thể là dữ liệu tổng hợp, dữ liệu đã masking, dữ liệu giả lập hoặc bản sao từ production. Bản sao production làm tăng rủi ro privacy và data exposure.
+Test data can be synthetic data, masked data, mock data, or copies from production. Production copies increase privacy and data exposure risks.
 
-### 7.1. Ưu tiên dữ liệu tổng hợp
+### 7.1. Prefer synthetic data
 
-Synthetic data được tạo cho test và không đại diện trực tiếp cho cá nhân thật. Nó có thể mô phỏng:
-- Quan hệ giữa bảng và object.
-- Phân bố dữ liệu và trường hợp biên.
-- Dữ liệu lớn và tải.
-- Tenant, user và trạng thái nghiệp vụ.
-- Lỗi, null, duplicate và malformed input.
+Synthetic data is generated for testing and does not directly represent real individuals. It can model:
+- Relationships across tables and objects.
+- Data distributions and edge cases.
+- High-volume data and load.
+- Tenants, users, and business states.
+- Errors, nulls, duplicates, and malformed inputs.
 
-Dữ liệu tổng hợp cần có cấu trúc hợp lý để test phản ánh hành vi thực tế, nhưng không nên được tạo bằng cách biến đổi sơ sài dữ liệu thật rồi gọi là synthetic.
+Synthetic data should be structurally realistic so tests reflect actual behavior, yet never created by superficially tweaking real data and calling it synthetic.
 
-### 7.2. Masking và pseudonymization
+### 7.2. Masking and pseudonymization
 
-Nếu cần dùng bản sao production:
-- Xác định trường nhạy cảm và data owner.
-- Mask hoặc tokenize trước khi đưa vào test.
-- Bảo toàn quan hệ tham chiếu mà không giữ định danh gốc.
-- Xóa token, credential, email, số điện thoại và identifier không cần thiết.
-- Kiểm tra cả free-text, log, attachment, metadata và file export.
-- Giới hạn người truy cập và thời gian lưu.
+If production copies are required:
+- Identify sensitive fields and data owners.
+- Mask or tokenize prior to entering test environments.
+- Preserve referential integrity without keeping original identifiers.
+- Strip unneeded tokens, credentials, emails, phone numbers, and identifiers.
+- Inspect free-text, logs, attachments, metadata, and file exports.
+- Restrict authorized viewers and retention periods.
 
-Pseudonymization vẫn có thể cho phép liên kết lại danh tính nếu còn mapping hoặc dữ liệu phụ trợ. Cần bảo vệ mapping và đánh giá khả năng tái nhận diện.
+Pseudonymization can still permit re-identification if mappings or auxiliary data persist. Protect mappings and assess re-identification risk.
 
-### 7.3. Không chỉ mask database
+### 7.3. Mask more than just databases
 
-Dữ liệu nhạy cảm có thể nằm trong:
-- Object storage và file đính kèm.
-- Cache và search index.
-- Message queue và event log.
-- Backup, snapshot và replica.
-- Log, trace và crash dump.
-- Test report và screenshot.
-- Analytics export và notebook.
+Sensitive data can reside in:
+- Object storage and attachments.
+- Caches and search indexes.
+- Message queues and event logs.
+- Backups, snapshots, and replicas.
+- Logs, traces, and crash dumps.
+- Test reports and screenshots.
+- Analytics exports and notebooks.
 
-Phải xử lý toàn bộ bản sao trong phạm vi test data flow.
+Process all copies across the entire test data flow.
 
-### 7.4. Synthetic account và test identity
+### 7.4. Synthetic accounts and test identities
 
-Tạo test user riêng theo role và tenant. Không dùng account thật của khách hàng hoặc nhân viên để chạy automation. Gắn dữ liệu test với marker rõ để tránh gửi nhầm ra ngoài.
+Create dedicated test users per role and tenant. Never use real customer or employee accounts for automation. Tag test data with explicit markers to prevent accidental external delivery.
 
 ### 7.5. Data retention
 
-Đặt thời hạn cho fixture, snapshot và dataset. Xóa dữ liệu tạm khi hết mục đích và xác minh backup/replica tuân theo policy.
+Set expirations for fixtures, snapshots, and datasets. Delete temporary data once its purpose concludes and verify backups/replicas comply with policy.
 
-## 8. Secret và credential theo environment
+## 8. Environment-specific secrets and credentials
 
-Test environment thường cần database password, API key, certificate, signing key, OAuth client secret và token. Credential không nên được nhúng vào source, image hoặc test report.
+Test environments typically need database passwords, API keys, certificates, signing keys, OAuth client secrets, and tokens. Credentials must never be embedded in source, images, or test reports.
 
-### 8.1. Tách secret theo môi trường
+### 8.1. Separate secrets by environment
 
-- Development secret chỉ truy cập dev resource.
-- Test secret chỉ truy cập test resource.
-- Staging secret chỉ có quyền staging.
-- Production secret chỉ cấp trong deployment hoặc runtime production được kiểm soát.
+- Development secrets access only dev resources.
+- Test secrets access only test resources.
+- Staging secrets hold only staging permissions.
+- Production secrets are provisioned only in controlled production deployments or runtimes.
 
-Không tái sử dụng secret giữa environment vì một runner test bị xâm nhập có thể làm lộ production.
+Never reuse secrets across environments because a compromised test runner could expose production.
 
-### 8.2. Secret manager
+### 8.2. Secret managers
 
-Dùng secret manager hoặc workload identity để cấp secret theo runtime. Giới hạn principal đọc secret, audit access và rotation.
+Use secret managers or workload identities to inject secrets at runtime. Restrict principals permitted to read secrets, audit accesses, and rotate.
 
-### 8.3. CI secret
+### 8.3. CI secrets
 
-Không cấp secret cho job không cần. Đặc biệt, pull request từ fork hoặc code không tin cậy không được nhận production credential hoặc token có quyền write rộng.
+Withhold secrets from jobs that do not need them. Specifically, pull requests from forks or untrusted code must never receive production credentials or tokens with broad write permissions.
 
-### 8.4. Secret trong fixture và report
+### 8.4. Secrets in fixtures and reports
 
-Không lưu password hoặc token trong test fixture, snapshot, screenshot, assertion message hoặc test report. Dùng placeholder và secret injection có kiểm soát.
+Never store passwords or tokens in test fixtures, snapshots, screenshots, assertion messages, or test reports. Use placeholders and controlled secret injection.
 
-### 8.5. Rotation và cleanup
+### 8.5. Rotation and cleanup
 
-Khi môi trường ephemeral bị xóa, thu hồi credential, token và certificate của môi trường đó. Không để secret tạm tồn tại sau khi workload đã bị xóa.
+When ephemeral environments are deleted, revoke their credentials, tokens, and certificates. Never let temporary secrets outlive deleted workloads.
 
-## 9. Identity và access control
+## 9. Identity and access control
 
-Cần phân biệt người dùng, workload identity và quyền của automation.
+Distinguish human users, workload identities, and automation privileges.
 
 ### 9.1. Human access
 
-Cấp quyền theo team và purpose. Dùng SSO/MFA theo policy, session expiry và access review. Truy cập admin nên qua management path được kiểm soát.
+Grant permissions by team and purpose. Enforce SSO/MFA per policy, session expiries, and access reviews. Admin access should traverse controlled management paths.
 
-### 9.2. Test user
+### 9.2. Test users
 
-Test user cần role rõ và dữ liệu phù hợp. Tạo account riêng cho anonymous, basic user, operator, admin và tenant fixture nếu cần. Không cấp admin để giảm công sức setup test.
+Test users need clear roles and appropriate data. Create distinct accounts for anonymous, basic user, operator, admin, and tenant fixtures where needed. Never grant admin solely to simplify test setup.
 
-### 9.3. Service account
+### 9.3. Service accounts
 
-Mỗi application, test runner, data seeder và integration nên có identity riêng. Giới hạn resource và action cần thiết.
+Every application, test runner, data seeder, and integration needs its own identity. Restrict required resources and actions.
 
 ### 9.4. Temporary access
 
-Quyền tạm thời cần owner, expiry và audit. Tự động thu hồi khi test hoặc engagement kết thúc.
+Temporary access requires an owner, expiry, and auditing. Automatically revoke when tests or engagements finish.
 
 ### 9.5. Break-glass
 
-Nếu cần quyền khẩn cấp, dùng quy trình break-glass có approval, MFA, audit và review sau sự kiện. Không dùng account khẩn cấp cho automation thông thường.
+If emergency access is needed, use a break-glass workflow with approval, MFA, auditing, and post-event review. Never use emergency accounts for routine automation.
 
-## 10. Network, DNS và endpoint isolation
+## 10. Network, DNS, and endpoint isolation
 
-Test environment cần truy cập dependency của chính nó và một số dịch vụ dùng chung. Cần kiểm soát inbound, east-west và outbound.
+Test environments need access to their own dependencies and select shared services. Control inbound, east-west, and outbound paths.
 
 ### 10.1. Inbound
 
-Chỉ mở port cần thiết cho user, runner, monitoring và admin. Không public database, debug server hoặc mock endpoint chỉ để tiện truy cập.
+Open only ports needed by users, runners, monitoring, and admins. Never expose databases, debug servers, or mock endpoints publicly just for convenience.
 
 ### 10.2. East-west
 
-Giới hạn giao tiếp giữa service trong cùng môi trường. Một service bị xâm nhập không nên mặc nhiên truy cập mọi database, queue hoặc admin endpoint.
+Restrict inter-service communication within the same environment. One compromised service should not automatically access every database, queue, or admin endpoint.
 
 ### 10.3. Egress
 
-Allowlist endpoint cần thiết như package registry, identity provider, test sandbox và telemetry. Giới hạn outbound giúp giảm nguy cơ exfiltration và truy cập production.
+Allowlist required endpoints such as package registries, identity providers, test sandboxes, and telemetry. Outbound restrictions reduce exfiltration and production access risks.
 
 ### 10.4. DNS
 
-Dùng zone hoặc naming rõ cho non-production. Kiểm tra split-horizon, wildcard record, search domain và DNS alias không còn sử dụng. Tránh để hostname test trỏ tới production ngoài chủ đích.
+Use clear zones or naming for non-production. Inspect split-horizon, wildcard records, search domains, and stale DNS aliases. Prevent test hostnames from accidentally resolving to production.
 
-### 10.5. IPv6 và private endpoint
+### 10.5. IPv6 and private endpoints
 
-Kiểm tra route và firewall cho IPv4/IPv6. Private endpoint vẫn cần xác thực và authorization; private route không thay thế identity control.
+Inspect routes and firewalls for both IPv4 and IPv6. Private endpoints still require authentication and authorization; private routes do not replace identity controls.
 
-## 11. Cloud account, IAM và metadata service
+## 11. Cloud accounts, IAM, and metadata services
 
-Test workload chạy trên cloud có thể truy cập metadata service để lấy temporary credential. Một SSRF hoặc workload compromise có thể làm lộ credential nếu metadata access và role scope không được kiểm soát.
+Cloud-hosted test workloads can query metadata services for temporary credentials. SSRF or workload compromise can leak credentials if metadata access and role scopes are unconstrained.
 
-### 11.1. IAM role riêng
+### 11.1. Dedicated IAM roles
 
-Dùng role dành riêng cho test environment. Không attach production administrator role vào VM, container, function hoặc CI runner test.
+Use roles dedicated to test environments. Never attach production administrator roles to test VMs, containers, functions, or CI runners.
 
-### 11.2. Workload identity
+### 11.2. Workload identities
 
-Ưu tiên identity gắn với workload thay vì key tĩnh. Giới hạn audience, namespace, service account và resource scope.
+Prefer workload-bound identities over static keys. Restrict audience, namespace, service account, and resource scope.
 
-### 11.3. Metadata service
+### 11.3. Metadata services
 
-Dùng cơ chế bảo vệ metadata service theo cloud provider, giới hạn hop hoặc yêu cầu token khi nền tảng hỗ trợ. Kiểm soát SSRF và outbound path để workload không thể tùy ý truy cập metadata endpoint.
+Enable cloud-provider metadata protections, restrict hop limits, or require tokens where supported. Control SSRF and outbound paths so workloads cannot arbitrarily query metadata endpoints.
 
-### 11.4. Resource policy
+### 11.4. Resource policies
 
-Kiểm tra bucket policy, KMS key policy, secret policy, database access và cross-account role. Không cho test role truy cập production resource qua wildcard hoặc inherited permission.
+Inspect bucket policies, KMS key policies, secret policies, database access, and cross-account roles. Prevent test roles from reaching production resources via wildcards or inherited permissions.
 
-### 11.5. Billing và quota
+### 11.5. Billing and quotas
 
-Test load hoặc ephemeral environment có thể tạo chi phí và tiêu thụ quota. Đặt budget, quota, TTL và cleanup automation.
+Load tests or ephemeral environments can incur costs and exhaust quotas. Enforce budgets, quotas, TTLs, and cleanup automation.
 
-## 12. Database, cache và storage trong test
+## 12. Databases, caches, and storage in tests
 
-Data store test cần được tách về network, identity, data và lifecycle.
+Test data stores must be separated across networking, identity, data, and lifecycle.
 
-### 12.1. Database
+### 12.1. Databases
 
-- Dùng instance/schema riêng theo môi trường.
-- Không dùng production credential.
-- Hạn chế public listener.
-- Bật TLS khi cần.
-- Giới hạn database role và migration permission.
-- Mask hoặc tổng hợp dữ liệu.
-- Xóa dataset khi hết thời hạn.
+- Use separate instances/schemas per environment.
+- Never use production credentials.
+- Restrict public listeners.
+- Enable TLS where needed.
+- Restrict database roles and migration permissions.
+- Mask or synthesize data.
+- Delete datasets upon expiration.
 
-### 12.2. Cache
+### 12.2. Caches
 
-Không dùng chung cache namespace với production. Session, token và cache key có thể làm lẫn dữ liệu hoặc tác động người dùng thật.
+Never share cache namespaces with production. Sessions, tokens, and cache keys can mingle data or affect real users.
 
 ### 12.3. Object storage
 
-Dùng bucket/container riêng, policy riêng và encryption. Kiểm tra public access, presigned URL, retention và file upload fixture.
+Use dedicated buckets/containers, policies, and encryption. Check public access, presigned URLs, retention, and file upload fixtures.
 
-### 12.4. Backup và snapshot
+### 12.4. Backups and snapshots
 
-Snapshot test có thể chứa toàn bộ dữ liệu nguồn. Kiểm soát quyền tạo, copy, restore và xóa snapshot; áp dụng masking trước khi cấp quyền truy cập.
+Test snapshots can hold entire source datasets. Control permissions to create, copy, restore, and delete snapshots; apply masking before granting access.
 
-## 13. External integration và sandbox
+## 13. External integrations and sandboxes
 
-Test environment có thể kết nối payment gateway sandbox, email provider test mode, SMS sandbox, identity provider, webhook receiver hoặc API đối tác.
+Test environments may connect to payment gateway sandboxes, email provider test modes, SMS sandboxes, identity providers, webhook receivers, or partner APIs.
 
-### 13.1. Xác minh endpoint
+### 13.1. Verify endpoints
 
-Đảm bảo test config trỏ tới sandbox endpoint. Không chỉ dựa vào tên host; kiểm tra account, tenant, key và mode của provider.
+Ensure test configs point to sandbox endpoints. Do not rely on hostnames alone; verify provider account, tenant, keys, and mode.
 
-### 13.2. Credential riêng
+### 13.2. Dedicated credentials
 
-Sandbox credential phải khác production credential. Không cho test workflow đọc secret production để kết nối sandbox.
+Sandbox credentials must differ from production credentials. Never let test workflows read production secrets to call sandboxes.
 
-### 13.3. Webhook và callback
+### 13.3. Webhooks and callbacks
 
-Callback có thể đến từ Internet hoặc provider. Xác minh signature, timestamp, replay control và destination. Không để webhook test gọi endpoint production do URL cấu hình sai.
+Callbacks may originate from the Internet or providers. Verify signatures, timestamps, replay protections, and destinations. Prevent test webhooks from invoking production endpoints due to misconfigured URLs.
 
-### 13.4. Email, SMS và payment
+### 13.4. Email, SMS, and payments
 
-Dùng sink, mailbox test, phone number test hoặc payment instrument do provider cung cấp. Kiểm soát để test không gửi thông báo tới khách hàng thật hoặc tạo giao dịch thật.
+Use provider-supplied sinks, test mailboxes, test phone numbers, or test payment instruments. Ensure tests never notify real customers or trigger real transactions.
 
-### 13.5. Mock và service virtualization
+### 13.5. Mocks and service virtualization
 
-Mock giúp cô lập dependency nhưng không chứng minh integration production hoạt động đúng. Bảo vệ mock endpoint, fixture và behavior để tránh mock trở thành đường bypass authorization.
+Mocks isolate dependencies, yet do not prove production integrations work properly. Protect mock endpoints, fixtures, and behavior so mocks do not become authorization bypasses.
 
-## 14. CI runner và test execution
+## 14. CI runners and test execution
 
-CI runner thực thi source, dependency, script và test fixture. Runner có thể có quyền truy cập repository, artifact, secret và network.
+CI runners execute source, dependencies, scripts, and test fixtures. Runners may hold access to repositories, artifacts, secrets, and networks.
 
 ### 14.1. Runner isolation
 
-Tách runner theo trust level. Runner chạy code từ pull request không tin cậy không nên dùng chung host, workspace hoặc credential với release runner.
+Separate runners by trust level. Runners executing code from untrusted pull requests must never share hosts, workspaces, or credentials with release runners.
 
-### 14.2. Ephemeral runner
+### 14.2. Ephemeral runners
 
-Runner tạm thời giảm persistence của workspace và credential. Xác minh runner thực sự bị hủy hoặc reset sau job, bao gồm disk, cache, process và network identity.
+Temporary runners reduce workspace and credential persistence. Verify runners are truly destroyed or reset after jobs, including disks, caches, processes, and network identities.
 
-### 14.3. Permission tối thiểu
+### 14.3. Least privilege
 
-Chỉ cấp token và secret cần cho job. Tách test, package publish, release và deployment job.
+Grant only tokens and secrets needed for the job. Separate test, package publish, release, and deployment jobs.
 
 ### 14.4. Network access
 
-Runner chỉ nên truy cập source, dependency registry, test environment và artifact store cần thiết. Không cho runner test route rộng vào production management network.
+Runners should reach only necessary source, dependency registries, test environments, and artifact stores. Never give test runners broad routes into production management networks.
 
-### 14.5. Artifact và cache
+### 14.5. Artifacts and caches
 
-Cache có thể chứa dependency, source, build output hoặc dữ liệu nhạy cảm. Không chia sẻ cache giữa trust domain khác nhau nếu cache có thể bị poison hoặc đọc chéo.
+Caches can store dependencies, source, build outputs, or sensitive data. Never share caches across different trust domains if caches can be poisoned or cross-read.
 
-### 14.6. Fork và pull request
+### 14.6. Forks and pull requests
 
-Workflow từ fork cần xử lý như code không tin cậy. Không chạy script của contributor với secret hoặc token write. Tách job validation không secret khỏi job cần credential.
+Treat fork workflows as untrusted code. Never run contributor scripts with secrets or write tokens. Separate secret-free validation jobs from credentialed jobs.
 
-## 15. Test framework, fixture và dependency
+## 15. Test frameworks, fixtures, and dependencies
 
-Test code cũng là code có thể thực thi. Dependency test có thể có quyền đọc file, network, environment variable và credential của runner.
+Test code is also executable code. Test dependencies can hold privileges to read files, networks, environment variables, and runner credentials.
 
-Cần kiểm tra:
-- Test framework và plugin version.
-- Dependency manifest và lockfile.
-- Fixture, mock server và test data.
-- Setup/teardown script.
-- Browser driver và test agent.
-- Container image và base image.
-- Package registry và artifact source.
-- Test report generator và upload action.
+Verify:
+- Test frameworks and plugin versions.
+- Dependency manifests and lockfiles.
+- Fixtures, mock servers, and test data.
+- Setup/teardown scripts.
+- Browser drivers and test agents.
+- Container images and base images.
+- Package registries and artifact sources.
+- Test report generators and upload actions.
 
-### 15.1. Dependency test
+### 15.1. Test dependencies
 
-Không bỏ qua security scanning chỉ vì dependency chỉ dùng trong test. Một package độc hại có thể chạy script trong quá trình install hoặc test.
+Never skip security scanning solely because dependencies are dev/test-only. Malicious packages can execute scripts during install or testing.
 
-### 15.2. Fixture
+### 15.2. Fixtures
 
-Fixture không nên chứa secret, dữ liệu cá nhân hoặc production export. Kiểm soát file binary, snapshot và test database dump.
+Fixtures must not contain secrets, personal data, or production exports. Inspect binary files, snapshots, and test database dumps.
 
-### 15.3. Test plugin
+### 15.3. Test plugins
 
-Plugin có thể chạy code trong runner. Pin version, kiểm tra nguồn và chỉ cấp quyền cần thiết.
+Plugins can run code inside runners. Pin versions, inspect origins, and grant only needed permissions.
 
-### 15.4. Test command
+### 15.4. Test commands
 
-Không thực thi shell command được tạo từ input không tin cậy. Validate tham số và tránh ghép chuỗi command từ dữ liệu test.
+Never execute shell commands built from untrusted inputs. Validate parameters and avoid concatenating commands from test data.
 
-## 16. Ephemeral và preview environment
+## 16. Ephemeral and preview environments
 
-Ephemeral environment được tạo cho một PR, branch hoặc test run và tồn tại trong thời gian ngắn.
+Ephemeral environments are spun up for a PR, branch, or test run and live briefly.
 
-Lợi ích:
-- Giảm chia sẻ state giữa nhóm.
-- Kiểm thử integration theo từng thay đổi.
-- Tạo môi trường có thể lặp lại.
-- Giảm chi phí khi tự động cleanup.
+Benefits:
+- Reduces state sharing across teams.
+- Tests integrations per individual change.
+- Creates repeatable environments.
+- Reduces costs with automated cleanup.
 
-Rủi ro:
-- Mỗi environment tạo endpoint và identity mới.
-- DNS, certificate hoặc ingress có thể tồn tại sau cleanup.
-- Secret và test data bị bỏ quên.
-- Resource được tạo với quyền rộng.
-- Preview app có thể public hoặc bị index.
-- Cleanup job thất bại làm tài nguyên tồn tại lâu dài.
+Risks:
+- Each environment spawns new endpoints and identities.
+- DNS, certificates, or ingress can survive cleanup.
+- Secrets and test data get abandoned.
+- Resources get created with broad permissions.
+- Preview apps can become public or search-indexed.
+- Failed cleanup jobs leave resources running long-term.
 
-### 16.1. TTL và owner
+### 16.1. TTLs and owners
 
-Mỗi môi trường cần owner, creation time, expiry và cleanup policy. Dùng TTL tag hoặc controller để tự động xóa tài nguyên hết hạn.
+Every environment needs an owner, creation timestamp, expiry, and cleanup policy. Use TTL tags or controllers to automatically delete expired resources.
 
-### 16.2. Unique identity
+### 16.2. Unique identities
 
-Dùng namespace, database/schema, bucket prefix và credential riêng theo environment. Không dùng một secret dùng chung cho mọi preview.
+Use separate namespaces, databases/schemas, bucket prefixes, and credentials per environment. Never reuse one shared secret across all previews.
 
 ### 16.3. Cleanup verification
 
-Kiểm tra cả compute, volume, snapshot, DNS, certificate, IAM role, token, secret, firewall rule và artifact. Xóa Pod không có nghĩa toàn bộ tài nguyên liên quan đã được xóa.
+Verify compute, volumes, snapshots, DNS, certificates, IAM roles, tokens, secrets, firewall rules, and artifacts. Deleting a Pod does not mean all associated resources were deleted.
 
-### 16.4. Public preview
+### 16.4. Public previews
 
-Nếu preview endpoint cần truy cập bên ngoài, yêu cầu authentication, expiry, rate limit và không chứa dữ liệu thật. Tắt index hoặc discovery nếu phù hợp nhưng không coi obscurity là kiểm soát bảo mật.
+If preview endpoints require external access, enforce authentication, expiries, rate limits, and zero real data. Disable indexing or discovery where appropriate, without relying on obscurity as security.
 
-## 17. Staging và pre-production
+## 17. Staging and pre-production
 
-Staging thường mô phỏng production để xác minh release candidate, migration và cấu hình.
+Staging typically simulates production to verify release candidates, migrations, and configurations.
 
-### 17.1. Production-like nhưng có boundary riêng
+### 17.1. Production-like with separate boundaries
 
-Giữ parity về phiên bản, schema, protocol, TLS và policy cần kiểm thử. Dùng account, identity, data store, network và secret riêng.
+Maintain parity for versions, schemas, protocols, TLS, and tested policies. Use separate accounts, identities, data stores, networks, and secrets.
 
-### 17.2. Không tự động tin staging
+### 17.2. Do not implicitly trust staging
 
-Staging có thể chứa debug, test account, dữ liệu copy hoặc route tạm. Áp dụng access control, patching và monitoring phù hợp với dữ liệu và quyền thực tế.
+Staging can hold debug settings, test accounts, copied data, or temporary routes. Apply access controls, patching, and monitoring suited to its actual data and privileges.
 
-### 17.3. Release candidate
+### 17.3. Release candidates
 
-Ghi commit SHA, image digest, package version và build provenance. Staging nên kiểm thử chính artifact sẽ được promote, tránh build lại từ source khác mà không có traceability.
+Record commit SHAs, image digests, package versions, and build provenance. Staging should test the exact artifact destined for promotion, avoiding rebuilds from different sources lacking traceability.
 
-### 17.4. Migration và rollback
+### 17.4. Migrations and rollbacks
 
-Thử migration trên bản sao đã xử lý dữ liệu. Kiểm tra backup, rollback và compatibility. Không dùng staging làm nơi lưu bản sao production lâu dài ngoài policy.
+Test migrations on properly processed data copies. Verify backups, rollbacks, and compatibility. Never use staging for long-term storage of production copies outside policy.
 
-## 18. Performance và load test environment
+## 18. Performance and load test environments
 
-Performance test có thể tạo lượng lớn request, connection, message hoặc dữ liệu.
+Performance tests can generate high volumes of requests, connections, messages, or data.
 
-Rủi ro:
-- Gây quá tải shared network hoặc cloud quota.
-- Gửi traffic tới production do cấu hình sai.
-- Tạo email, SMS hoặc giao dịch thật.
-- Làm cạn database, queue hoặc storage.
-- Tạo chi phí lớn.
-- Gây ảnh hưởng tenant hoặc service dùng chung.
+Risks:
+- Overloading shared networks or cloud quotas.
+- Sending traffic to production due to misconfiguration.
+- Generating real emails, SMS, or transactions.
+- Exhausting databases, queues, or storage.
+- Incurring high costs.
+- Impacting shared tenants or services.
 
-Biện pháp:
-- Xác nhận target và scope trước khi chạy.
-- Dùng data store và downstream test riêng.
-- Đặt rate, duration, concurrency và stop condition.
-- Dùng synthetic data.
-- Theo dõi latency, error, cost và resource.
-- Có owner và kênh liên lạc vận hành.
-- Không chạy stress test production nếu chưa có approval và kế hoạch riêng.
+Mitigations:
+- Confirm targets and scopes before running.
+- Use dedicated test data stores and downstreams.
+- Enforce rate, duration, concurrency, and stop conditions.
+- Use synthetic data.
+- Monitor latency, errors, costs, and resources.
+- Assign owners and operational communication channels.
+- Never run stress tests against production without explicit approvals and dedicated plans.
 
-### 18.1. Safe load profile
+### 18.1. Safe load profiles
 
-Bắt đầu tải thấp, tăng theo bước và dừng khi đạt threshold. Không dùng uncontrolled loop hoặc traffic generator không giới hạn.
+Start with low load, step up gradually, and halt at thresholds. Never use uncontrolled loops or uncapped traffic generators.
 
-### 18.2. Shared service
+### 18.2. Shared services
 
-Nếu test phụ thuộc shared service, xác định quota và lịch sử dụng. Phân biệt lỗi do môi trường test với ảnh hưởng của team khác.
+If tests depend on shared services, define quotas and usage schedules. Distinguish test-environment errors from cross-team impact.
 
-## 19. Security test environment
+## 19. Security test environments
 
-Security testing có thể cần công cụ scanner, proxy, fuzzing, test account và payload kiểm tra. Môi trường này cần scope và data rõ.
+Security testing may involve scanners, proxies, fuzzers, test accounts, and test payloads. This environment requires clear scope and data controls.
 
-### 19.1. Dữ liệu và account
+### 19.1. Data and accounts
 
-Dùng fixture và account test. Không dùng dữ liệu khách hàng hoặc credential production trừ khi có quy trình được phê duyệt.
+Use test fixtures and test accounts. Never use customer data or production credentials unless governed by an approved workflow.
 
 ### 19.2. Tooling
 
-Công cụ security test cũng có thể đọc source, lưu request/response hoặc gửi traffic. Kiểm soát version, plugin, telemetry và nơi lưu report.
+Security tools can also read source, store requests/responses, or send traffic. Control versions, plugins, telemetry, and report storage.
 
 ### 19.3. Scope
 
-Ghi hostname, IP, API, account, time window, rate và thao tác được phép. Không để scanner tự mở rộng sang production hoặc third-party target.
+Record hostnames, IPs, APIs, accounts, time windows, rates, and permitted actions. Prevent scanners from automatically expanding onto production or third-party targets.
 
 ### 19.4. Evidence
 
-Bảo vệ report, screenshot, packet capture và payload. Các artifact này có thể chứa token, PII hoặc chi tiết khai thác.
+Protect reports, screenshots, packet captures, and payloads. These artifacts may contain tokens, PII, or exploitation details.
 
 ### 19.5. Cleanup
 
-Thu hồi test account, reset data fixture và xóa temporary listener sau test. Xác minh không còn webhook, token hoặc firewall exception tạm.
+Revoke test accounts, reset data fixtures, and delete temporary listeners post-test. Verify no temporary webhooks, tokens, or firewall exceptions linger.
 
-## 20. Container, Kubernetes và shared cluster
+## 20. Containers, Kubernetes, and shared clusters
 
-Nhiều team có thể dùng chung cluster cho dev/test/staging. Namespace là lớp tổ chức, không phải ranh giới cô lập hoàn chỉnh.
+Multiple teams may share clusters for dev/test/staging. Namespaces are organizational layers, not complete isolation boundaries.
 
-Cần kiểm tra:
-- Namespace và RBAC.
-- NetworkPolicy và CNI enforcement.
-- ServiceAccount và token automount.
-- Pod Security Standards và securityContext.
-- Node pool và workload placement.
-- Secret và ConfigMap.
-- Persistent volume và snapshot.
-- Ingress, LoadBalancer và NodePort.
-- Admission policy và image registry.
-- ClusterRole, CRD và operator.
-- Runtime class và privileged workload.
+Inspect:
+- Namespaces and RBAC.
+- NetworkPolicies and CNI enforcement.
+- ServiceAccounts and token automounting.
+- Pod Security Standards and `securityContext`.
+- Node pools and workload placement.
+- Secrets and ConfigMaps.
+- Persistent volumes and snapshots.
+- Ingress, LoadBalancers, and NodePorts.
+- Admission policies and image registries.
+- ClusterRoles, CRDs, and operators.
+- Runtime classes and privileged workloads.
 
-### 20.1. Shared cluster
+### 20.1. Shared clusters
 
-Nếu dùng chung cluster, tách namespace, RBAC, network, quota, secret và storage. Workload không tin cậy không nên chạy cùng node hoặc có quyền quản trị cluster.
+When sharing clusters, separate namespaces, RBAC, networks, quotas, secrets, and storage. Untrusted workloads should not share nodes with or hold cluster-admin privileges.
 
-### 20.2. Test namespace
+### 20.2. Test namespaces
 
-Không cấp cluster-admin cho test runner. Dùng role theo namespace và giới hạn resource. Tắt automount service account token nếu workload không cần Kubernetes API.
+Never grant `cluster-admin` to test runners. Use namespace-scoped roles and resource limits. Disable service account token automounting if workloads do not call the Kubernetes API.
 
-### 20.3. Pod và container
+### 20.3. Pods and containers
 
-Chạy non-root, drop capabilities, read-only root filesystem khi phù hợp, seccomp/LSM và resource limit. Không mount runtime socket hoặc hostPath nhạy cảm vào workload test.
+Run non-root, drop capabilities, use read-only root filesystems where appropriate, enforce seccomp/LSM, and set resource limits. Never mount runtime sockets or sensitive hostPaths into test workloads.
 
 ### 20.4. Preview ingress
 
-Đặt authentication và expiry cho preview endpoint. Xóa ingress, DNS và certificate khi environment hết hạn.
+Require authentication and expiries for preview endpoints. Delete ingress, DNS, and certificates when environments expire.
 
-## 21. Logging, monitoring và observability
+## 21. Logging, monitoring, and observability
 
-Test environment vẫn cần telemetry để phát hiện truy cập trái phép, cấu hình sai và hành vi bất thường.
+Test environments still require telemetry to detect unauthorized access, misconfigurations, and anomalous behavior.
 
-### 21.1. Sự kiện nên thu thập
+### 21.1. Events to collect
 
-- Environment create/update/delete.
-- User, service account và role change.
-- Secret access và rotation.
-- Network rule, DNS và ingress change.
-- Deployment và image digest.
-- CI job, runner identity và workflow permission.
-- Database connection và authentication failure.
-- Test data import/export.
-- External sandbox request và webhook.
-- Artifact upload/download.
-- Resource creation và cleanup.
-- Policy violation và configuration drift.
+- Environment creation/update/deletion.
+- User, service account, and role changes.
+- Secret accesses and rotations.
+- Network rule, DNS, and ingress changes.
+- Deployments and image digests.
+- CI jobs, runner identities, and workflow permissions.
+- Database connections and authentication failures.
+- Test data imports/exports.
+- External sandbox requests and webhooks.
+- Artifact uploads/downloads.
+- Resource creations and cleanup.
+- Policy violations and configuration drift.
 
-### 21.2. Tín hiệu bất thường
+### 21.2. Anomalous signals
 
-- Test workload kết nối tới production endpoint.
-- Runner truy cập secret ngoài scope.
-- Public ingress được tạo không có owner.
-- Test account có quyền admin hoặc cross-tenant.
-- Dataset production xuất hiện trong test.
-- Ephemeral resource quá hạn chưa bị xóa.
-- Secret hoặc token xuất hiện trong log/report.
-- CI runner có outbound tới destination không dự kiến.
-- Image digest thay đổi ngoài pipeline.
-- Shared cache được đọc bởi job khác trust domain.
+- Test workloads connecting to production endpoints.
+- Runners accessing out-of-scope secrets.
+- Public ingress created without an owner.
+- Test accounts holding admin or cross-tenant permissions.
+- Production datasets appearing in test environments.
+- Overdue ephemeral resources remaining undeleted.
+- Secrets or tokens appearing in logs/reports.
+- CI runners making outbound connections to unexpected destinations.
+- Image digests altered outside pipelines.
+- Shared caches read by jobs of different trust domains.
 
 ### 21.3. Log hygiene
 
-Mask token, password, cookie, connection string và dữ liệu cá nhân. Không lưu full request/response nếu không cần. Giới hạn retention của test report và trace.
+Mask tokens, passwords, cookies, connection strings, and personal data. Avoid storing full requests/responses unnecessarily. Bound retention for test reports and traces.
 
-### 21.4. Audit và cost
+### 21.4. Auditing and costs
 
-Audit ai tạo, thay đổi và xóa environment. Theo dõi cost, quota và tài nguyên tồn tại lâu để phát hiện orphan resource hoặc misuse.
+Audit who creates, modifies, and deletes environments. Monitor costs, quotas, and long-lived resources to spot orphaned resources or abuse.
 
-## 22. Backup, snapshot và artifact
+## 22. Backups, snapshots, and artifacts
 
-Test environment có thể tạo backup, database dump, container image, package, test report và log.
+Test environments can produce backups, database dumps, container images, packages, test reports, and logs.
 
-Cần kiểm soát:
-- Encryption at rest và in transit.
-- Access control và owner.
-- Retention và deletion.
-- Provenance và digest.
-- Secret scanning và data classification.
-- Cross-account/cross-region copy.
-- Restore permission và test.
-- Cache và temporary artifact cleanup.
+Controls needed:
+- Encryption at rest and in transit.
+- Access control and owners.
+- Retention and deletion.
+- Provenance and digests.
+- Secret scanning and data classification.
+- Cross-account/cross-region copies.
+- Restore permissions and testing.
+- Cache and temporary artifact cleanup.
 
-Không để artifact test có quyền deploy production chỉ vì cùng package registry. Phân tách namespace, role và promotion policy.
+Never allow test artifacts production deploy rights merely because they share a package registry. Separate namespaces, roles, and promotion policies.
 
-## 23. Quản lý cấu hình bằng IaC
+## 23. Configuration management via IaC
 
-Infrastructure as Code giúp tạo môi trường nhất quán nhưng cũng có thể triển khai sai quyền hoặc public exposure nếu template lỗi.
+Infrastructure as Code keeps environments consistent, yet can provision wrong permissions or public exposure if templates are flawed.
 
-### 23.1. Module và template
+### 23.1. Modules and templates
 
-Dùng module được review, version hóa và có owner. Tránh copy template cũ chứa security group rộng, IAM wildcard hoặc public bucket.
+Use reviewed, versioned, owned modules. Avoid copying legacy templates containing broad security groups, IAM wildcards, or public buckets.
 
 ### 23.2. Policy as code
 
-Thêm kiểm tra ngăn:
-- Public data store ngoài exception.
-- IAM wildcard không cần thiết.
-- Production role gắn vào test resource.
-- Security group mở rộng.
-- Secret literal trong config.
-- Encryption hoặc audit bị tắt.
-- Resource không có owner hoặc TTL.
+Add checks blocking:
+- Unexempted public data stores.
+- Unnecessary IAM wildcards.
+- Production roles attached to test resources.
+- Overly open security groups.
+- Literal secrets in configs.
+- Disabled encryption or auditing.
+- Resources lacking owners or TTLs.
 
-### 23.3. Plan và approval
+### 23.3. Plans and approvals
 
-Review plan/diff trước khi apply. Tách quyền plan và apply; production approval không được tái sử dụng cho test job không tin cậy.
+Review plans/diffs before applying. Separate plan and apply permissions; production approvals must never be reused for untrusted test jobs.
 
 ### 23.4. Drift detection
 
-So sánh state thực tế với IaC. Phân loại drift theo severity và owner; sửa theo quy trình để không làm gián đoạn test đang chạy.
+Compare live state against IaC. Classify drift by severity and owner; remediate per procedure without disrupting active tests.
 
-## 24. Lifecycle và cleanup
+## 24. Lifecycle and cleanup
 
-Môi trường test có lifecycle từ request, provisioning, use, refresh đến decommission.
+Test environments follow a lifecycle from request, provisioning, use, and refresh to decommissioning.
 
 ### 24.1. Provisioning
 
-Mỗi environment cần:
-- Owner và purpose.
-- Classification và data policy.
-- Account, network và identity.
-- Resource quota và budget.
-- TTL hoặc review date.
-- Baseline và monitoring.
+Each environment needs:
+- Owner and purpose.
+- Classification and data policy.
+- Account, network, and identity.
+- Resource quotas and budgets.
+- TTL or review date.
+- Baseline and monitoring.
 
 ### 24.2. Refresh
 
-Khi refresh data hoặc deploy version mới, xác minh masking, secret rotation, schema và access policy. Không restore production snapshot thẳng vào test mà bỏ qua data handling.
+When refreshing data or deploying new versions, verify masking, secret rotation, schemas, and access policies. Never restore production snapshots directly into tests bypassing data handling.
 
-### 24.3. Decommission
+### 24.3. Decommissioning
 
-Khi không còn cần:
-- Chặn truy cập và dừng workload.
-- Thu hồi identity, token và certificate.
-- Xóa data store, volume, snapshot và backup theo policy.
-- Xóa DNS, ingress, firewall và private endpoint.
-- Thu hồi IAM role và secret.
-- Xóa cache, artifact và temporary report.
-- Cập nhật inventory và ghi bằng chứng cleanup.
+When no longer needed:
+- Block access and stop workloads.
+- Revoke identities, tokens, and certificates.
+- Delete data stores, volumes, snapshots, and backups per policy.
+- Delete DNS, ingress, firewalls, and private endpoints.
+- Revoke IAM roles and secrets.
+- Purge caches, artifacts, and temporary reports.
+- Update inventories and record cleanup evidence.
 
-### 24.4. Orphan resource
+### 24.4. Orphaned resources
 
-Tìm resource không còn owner, tag, deployment hoặc environment record. Có quy trình xác minh trước khi xóa để tránh xóa nhầm tài nguyên còn dùng.
+Identify resources lacking owners, tags, deployments, or environment records. Maintain a verification step before deletion to avoid deleting active resources mistakenly.
 
-## 25. Change management và exception
+## 25. Change management and exceptions
 
-Thay đổi test environment có thể mở rộng attack surface hoặc ảnh hưởng production.
+Changes to test environments can expand the attack surface or impact production.
 
-Các thay đổi cần review:
-- Public exposure hoặc network peering.
-- IAM role và cross-account access.
-- Dữ liệu production được copy.
-- Secret hoặc certificate mới.
-- Runner permission và CI trigger.
-- External integration hoặc webhook.
-- Shared cluster role và admission policy.
-- Backup, retention và snapshot.
-- TTL hoặc cleanup policy.
-- Release artifact và promotion route.
+Changes requiring review:
+- Public exposure or network peering.
+- IAM roles and cross-account access.
+- Copied production data.
+- New secrets or certificates.
+- Runner permissions and CI triggers.
+- External integrations or webhooks.
+- Shared cluster roles and admission policies.
+- Backups, retention, and snapshots.
+- TTL or cleanup policies.
+- Release artifacts and promotion routes.
 
-Exception cần owner, purpose, scope, approver, expiry, compensating control và bằng chứng. Tự động nhắc hoặc thu hồi khi hết hạn.
+Exceptions require owners, purposes, scopes, approvers, expiries, compensating controls, and evidence. Automatically remind or revoke upon expiration.
 
-## 26. Ứng phó sự cố test environment
+## 26. Test environment incident response
 
-Khi nghi ngờ test environment bị xâm nhập hoặc trở thành đường vào production:
+When test environment compromise or production pivot risk is suspected:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Scope the incident
 
-Ghi environment ID, account/project, cluster/namespace, application, owner, identity, data source, network path và thời điểm.
+Record environment ID, account/project, cluster/namespace, application, owner, identity, data source, network path, and timestamp.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve evidence
 
-Thu thập cloud audit, CI log, runner event, network flow, application log, identity event, secret access và configuration snapshot. Bảo vệ report và test data liên quan.
+Collect cloud audits, CI logs, runner events, network flows, application logs, identity events, secret accesses, and configuration snapshots. Protect related reports and test data.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Cô lập environment hoặc runner bị ảnh hưởng.
-- Thu hồi token, secret, certificate và role có nguy cơ bị lộ.
-- Chặn route tới production hoặc external destination không hợp lệ.
-- Dừng workflow và deployment liên quan.
-- Tách shared cache/storage nếu có nguy cơ truy cập chéo.
-- Bảo toàn evidence trước cleanup phá hủy.
+Per the incident commander:
+- Isolate affected environments or runners.
+- Revoke potentially exposed tokens, secrets, certificates, and roles.
+- Block routes to production or invalid external destinations.
+- Halt affected workflows and deployments.
+- Segregate shared caches/storage if cross-access risk exists.
+- Preserve evidence before destructive cleanup.
 
-### Bước 4: Đánh giá blast radius
+### Step 4: Assess blast radius
 
-Xác định attacker có thể truy cập production, cloud metadata, secret manager, repository, package registry, data store hoặc tenant khác không. Kiểm tra credential reuse và artifact đã được promote.
+Determine whether attackers could reach production, cloud metadata, secret managers, repositories, package registries, data stores, or other tenants. Check for credential reuse and promoted artifacts.
 
-### Bước 5: Khắc phục
+### Step 5: Remediation
 
-- Xóa hoặc rebuild runner/host từ image tin cậy.
-- Vá dependency và base image.
-- Sửa IAM, network, ACL và security policy.
-- Rotate credential có liên quan.
-- Mask hoặc xóa dữ liệu test không hợp lệ theo policy.
-- Sửa pipeline, IaC và cleanup automation.
+- Delete or rebuild runners/hosts from trusted images.
+- Patch dependencies and base images.
+- Fix IAM, networking, ACLs, and security policies.
+- Rotate affected credentials.
+- Mask or delete invalid test data per policy.
+- Fix pipelines, IaC, and cleanup automation.
 
-### Bước 6: Phục hồi
+### Step 6: Recovery
 
-Tạo lại environment từ template đã xác minh. Kiểm tra identity, data, network, secret, artifact và monitoring trước khi cho phép test tiếp.
+Recreate the environment from verified templates. Verify identities, data, networks, secrets, artifacts, and monitoring before resuming tests.
 
-### Bước 7: Rút kinh nghiệm
+### Step 7: Lessons learned
 
-Cập nhật inventory, trust boundary, test data process, runner isolation và alert. Bổ sung kiểm thử cho đường tấn công đã phát hiện.
+Update inventories, trust boundaries, test data workflows, runner isolation, and alerts. Add tests for the discovered attack path.
 
-## 27. Quy trình kiểm thử test environment có kiểm soát
+## 27. Controlled test environment verification workflow
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi environment, account, region, namespace, hostname, application, data store, principal, thời gian và thao tác được phép. Xác định production và third-party target bị loại trừ.
+Document environment, account, region, namespace, hostname, application, data store, principal, time window, and permitted actions. Explicitly exclude production and third-party targets.
 
-### Bước 2: Thu thập inventory read-only
+### Step 2: Collect read-only inventory
 
-Lấy owner, resource, version, identity, network, data classification, secret source, dependency và TTL. Không xuất secret hoặc dữ liệu nhạy cảm.
+Gather owners, resources, versions, identities, networks, data classifications, secret sources, dependencies, and TTLs. Do not export secrets or sensitive data.
 
-### Bước 3: Kiểm tra isolation
+### Step 3: Verify isolation
 
-Xác minh test environment không có route hoặc credential ngoài ý muốn tới production. Kiểm tra IPv4/IPv6, DNS, peering, private endpoint và egress.
+Confirm test environments have no unintended routes or credentials to production. Check IPv4/IPv6, DNS, peering, private endpoints, and egress.
 
-### Bước 4: Kiểm tra identity
+### Step 4: Verify identities
 
-Dùng principal test để xác minh quyền theo resource. Xác nhận test user không có admin hoặc cross-environment access nếu không cần.
+Use test principals to verify per-resource permissions. Confirm test users lack admin or cross-environment access unless required.
 
-### Bước 5: Kiểm tra dữ liệu
+### Step 5: Verify data
 
-Xác minh dữ liệu tổng hợp/masked, fixture và backup. Kiểm tra test report, log và object storage không chứa secret hoặc PII ngoài policy.
+Inspect synthetic/masked data, fixtures, and backups. Verify test reports, logs, and object storage hold no secrets or out-of-policy PII.
 
-### Bước 6: Kiểm tra secret
+### Step 6: Verify secrets
 
-Xác minh secret tách theo environment, scope nhỏ và rotation. Không in secret ra terminal hoặc report.
+Confirm secrets are environment-separated, narrowly scoped, and rotated. Do not print secrets to terminals or reports.
 
-### Bước 7: Kiểm tra CI runner
+### Step 7: Verify CI runners
 
-Xác minh runner không chia sẻ workspace/cache/credential giữa trust domain khác nhau. Kiểm tra fork workflow không nhận secret production.
+Confirm runners do not share workspaces/caches/credentials across different trust domains. Verify fork workflows receive no production secrets.
 
-### Bước 8: Kiểm tra artifact
+### Step 8: Verify artifacts
 
-Xác minh image/package digest, provenance và promotion policy. Test artifact không được deploy production nếu thiếu release gate.
+Inspect image/package digests, provenance, and promotion policies. Test artifacts must not deploy to production without release gates.
 
-### Bước 9: Kiểm tra ephemeral cleanup
+### Step 9: Verify ephemeral cleanup
 
-Dùng environment fixture hết hạn để xác minh compute, storage, DNS, ingress, IAM, secret và artifact được cleanup theo policy.
+Use an expired fixture environment to confirm compute, storage, DNS, ingress, IAM, secrets, and artifacts clean up per policy.
 
-### Bước 10: Kiểm tra monitoring
+### Step 10: Verify monitoring
 
-Tạo event test được phê duyệt để xác nhận audit, alert và correlation. Không tạo tải lớn hoặc gửi request tới production.
+Trigger approved test events to confirm auditing, alerts, and correlation. Do not generate heavy load or send requests to production.
 
-### Bước 11: Ghi bằng chứng
+### Step 11: Document evidence
 
-Ghi environment ID, principal, resource, policy, kết quả và thời điểm. Mask token, PII, hostname nhạy cảm và dữ liệu nghiệp vụ.
+Record environment ID, principal, resource, policy, results, and timestamp. Mask tokens, PII, sensitive hostnames, and business data.
 
-## 28. Ví dụ lệnh kiểm tra read-only
+## 28. Example read-only inspection commands
 
-Các lệnh dưới đây minh họa việc xem trạng thái trong môi trường được phê duyệt. Cú pháp phụ thuộc cloud provider, Kubernetes và công cụ đang dùng.
+The commands below illustrate checking state in an authorized environment. Exact syntax depends on the cloud provider, Kubernetes, and tooling used.
 
-Xem context Kubernetes hiện tại:
+View current Kubernetes context:
 
 ~~~bash
 kubectl config current-context
 ~~~
 
-Liệt kê namespace:
+List namespaces:
 
 ~~~bash
 kubectl get namespaces
 ~~~
 
-Xem workload và Service trong namespace test:
+View workloads and Services in the test namespace:
 
 ~~~bash
 kubectl get deployments,pods,services -n test-environment
 ~~~
 
-Xem NetworkPolicy trong namespace:
+View NetworkPolicies in the namespace:
 
 ~~~bash
 kubectl get networkpolicies -n test-environment
 ~~~
 
-Xem service account và role binding:
+View service accounts and role bindings:
 
 ~~~bash
 kubectl get serviceaccounts,rolebindings -n test-environment
 ~~~
 
-Kiểm tra Terraform plan mà không apply:
+Check Terraform plan without applying:
 
 ~~~bash
 terraform plan -refresh-only
 ~~~
 
-Lệnh Terraform có thể truy cập backend/state và provider API; chỉ chạy với workspace và credential read-only được phê duyệt. Không dùng apply hoặc destroy trong bước kiểm kê.
+Terraform commands may access backends/state and provider APIs; run only with approved read-only workspaces and credentials. Never run `apply` or `destroy` during inventory steps.
 
-Xem Git status của repository cấu hình test:
+View Git status of the test configuration repository:
 
 ~~~bash
 git status --short --branch
 ~~~
 
-Các lệnh có thể tiết lộ cluster, namespace, resource name và topology. Kiểm tra context trước khi thao tác và che dữ liệu nhạy cảm trong báo cáo. Không dùng command để truy cập production ngoài phạm vi.
+Commands can disclose clusters, namespaces, resource names, and topology. Verify context before running and mask sensitive data in reports. Never use commands to access out-of-scope production.
 
-## 29. Ví dụ thực tế: preview environment theo pull request
+## 29. Practical example: pull-request preview environment
 
-Một nhóm phát triển API tạo preview environment cho mỗi pull request. CI build image, tạo namespace riêng, deploy API và database tạm, chạy integration test rồi xóa môi trường sau khi merge hoặc hết TTL.
+An API team provisions a preview environment per pull request. CI builds an image, creates a dedicated namespace, deploys the API and temporary database, runs integration tests, and destroys the environment after merge or TTL expiry.
 
-Quy trình đánh giá:
+Assessment workflow:
 
-1. **Source trust:** pull request từ fork được xem là không tin cậy; job build không nhận secret production.
-2. **Runner:** runner ephemeral, workspace và cache không dùng chung với release runner.
-3. **Identity:** mỗi preview có service account và credential riêng, chỉ truy cập namespace và database fixture của nó.
-4. **Network:** namespace chỉ nhận traffic qua preview gateway có authentication; egress chỉ tới dependency test.
-5. **Data:** database dùng synthetic fixture, không copy production dump.
-6. **Secret:** test credential được cấp ngắn hạn và revoke khi environment kết thúc.
-7. **Artifact:** image được pin bằng digest và liên kết với commit SHA; preview không có quyền publish release.
-8. **Storage:** volume, bucket prefix và queue được tách theo preview ID.
-9. **Monitoring:** audit ghi create/delete, secret access, public route và deployment.
-10. **TTL:** controller xóa environment sau thời hạn; cleanup kiểm tra DNS, ingress, volume, IAM, secret và certificate.
-11. **Verification:** test principal của preview A không truy cập được preview B.
-12. **Recovery:** nếu cleanup lỗi, alert cho owner và quarantine resource quá hạn.
+1. **Source trust:** fork pull requests are treated as untrusted; build jobs receive no production secrets.
+2. **Runners:** ephemeral runners; workspaces and caches are not shared with release runners.
+3. **Identity:** each preview has a dedicated service account and credentials, accessing only its own namespace and fixture database.
+4. **Network:** namespace accepts traffic only via an authenticated preview gateway; egress goes only to test dependencies.
+5. **Data:** database uses synthetic fixtures, never copied production dumps.
+6. **Secrets:** test credentials are short-lived and revoked when the environment ends.
+7. **Artifacts:** images pin digests and link to commit SHAs; previews have no release publish permissions.
+8. **Storage:** volumes, bucket prefixes, and queues partition by preview ID.
+9. **Monitoring:** audits log create/delete, secret accesses, public routes, and deployments.
+10. **TTL:** controllers delete expired environments; cleanup checks DNS, ingress, volumes, IAM, secrets, and certificates.
+11. **Verification:** preview A's test principal cannot access preview B.
+12. **Recovery:** if cleanup fails, alert owners and quarantine overdue resources.
 
-Kết quả mong muốn là mỗi pull request có môi trường kiểm thử riêng, code không tin cậy không được cấp credential production và tài nguyên tạm không tồn tại vô thời hạn.
+The desired outcome is that every pull request receives its own test environment, untrusted code receives no production credentials, and temporary resources never persist indefinitely.
 
-## 30. Mẫu inventory cho test environment
+## 30. Sample test environment inventory
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 environment_id: ORDER-API-STAGING-01
@@ -983,97 +983,96 @@ review:
   date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thực tế cần phản ánh account, network, identity, data, secret và lifecycle đã được xác minh.
+Values are illustrative only. Real inventories must reflect verified accounts, networks, identities, data, secrets, and lifecycles.
 
-## 31. Những sai lầm thường gặp
+## 31. Common mistakes
 
-**Cho rằng non-production không cần bảo vệ:** test có thể chứa dữ liệu, secret và đường truy cập tới production.
+**Assuming non-production needs no protection:** test environments can contain data, secrets, and paths into production.
 
-**Dùng lại production credential:** runner hoặc developer workstation bị xâm nhập có thể làm lộ quyền production.
+**Reusing production credentials:** compromised runners or developer workstations can expose production privileges.
 
-**Copy nguyên database production:** bản sao có thể chứa PII, token, password hoặc dữ liệu nhạy cảm trong log và attachment.
+**Copying entire production databases:** copies can contain PII, tokens, passwords, or sensitive data in logs and attachments.
 
-**Chỉ mask bảng chính:** cache, queue, object storage, backup và test report vẫn có thể chứa dữ liệu thật.
+**Masking only primary tables:** caches, queues, object storage, backups, and test reports can still hold real data.
 
-**Dùng shared admin account:** khó truy vết và khó giới hạn quyền theo môi trường.
+**Using shared admin accounts:** impedes tracing and environment-level privilege restriction.
 
-**Cho test runner quyền deployment rộng:** code test không tin cậy có thể lấy secret hoặc thay đổi production.
+**Granting test runners broad deployment permissions:** untrusted test code can steal secrets or modify production.
 
-**Chia sẻ runner giữa fork PR và release:** workspace, cache và credential có thể bị truy cập chéo.
+**Sharing runners between fork PRs and releases:** workspaces, caches, and credentials can be cross-accessed.
 
-**Dựa vào private subnet:** workload trong cùng network vẫn có thể bị xâm nhập.
+**Relying on private subnets:** workloads inside the same network can still be compromised.
 
-**Mở debug endpoint tạm rồi quên:** endpoint có thể tồn tại sau khi test kết thúc.
+**Opening temporary debug endpoints and forgetting them:** endpoints may persist long after testing ends.
 
-**Cho staging kết nối production tùy ý:** test có thể thay đổi dữ liệu hoặc gửi hành động thật.
+**Allowing staging to connect arbitrarily to production:** tests can alter data or trigger real actions.
 
-**Không đặt TTL:** ephemeral environment trở thành tài nguyên tồn tại lâu dài, không owner.
+**Omitting TTLs:** ephemeral environments become long-lived, unowned resources.
 
-**Chỉ xóa Pod:** volume, snapshot, DNS, IAM role và secret có thể vẫn tồn tại.
+**Deleting only Pods:** volumes, snapshots, DNS, IAM roles, and secrets can still linger.
 
-**Dùng mock như bằng chứng production parity:** mock không xác minh behavior của dependency thật.
+**Using mocks as proof of production parity:** mocks do not verify real dependency behavior.
 
-**Không kiểm soát test dependency:** package test có thể thực thi code trong runner có credential.
+**Failing to control test dependencies:** test packages can execute code inside credentialed runners.
 
-**Không kiểm tra sau refresh:** restore snapshot có thể đưa lại dữ liệu hoặc credential nhạy cảm.
+**Failing to verify after refreshes:** restoring snapshots can reintroduce sensitive data or credentials.
 
-## 32. Checklist rà soát test environment
+## 32. Test environment review checklist
 
-- [ ] Mỗi environment có ID, type, purpose, owner và lifecycle.
-- [ ] Cloud account/project/subscription và network boundary được xác định.
-- [ ] Production và non-production được tách identity, network và data store.
-- [ ] Route, peering, DNS, IPv4/IPv6 và egress được rà soát.
-- [ ] Public ingress có authentication, owner và expiry.
-- [ ] User, service account, role và token có scope tối thiểu.
-- [ ] Không tái sử dụng production credential.
-- [ ] Secret được cấp từ secret manager và rotation.
-- [ ] Pull request/fork workflow không nhận production secret.
-- [ ] CI runner được tách theo trust level.
-- [ ] Workspace, cache và artifact không bị chia sẻ chéo ngoài policy.
-- [ ] Test data là synthetic hoặc đã masking theo policy.
-- [ ] Cache, queue, object storage, backup và report được kiểm tra dữ liệu.
-- [ ] Test account và tenant fixture có quyền giới hạn.
-- [ ] External sandbox và webhook không gọi production ngoài exception.
-- [ ] Database, cache và broker có listener private và ACL phù hợp.
-- [ ] Container/Kubernetes có RBAC, NetworkPolicy và Pod security controls.
-- [ ] IaC, policy as code và drift detection được áp dụng.
-- [ ] Artifact có digest/provenance và promotion gate.
-- [ ] Performance test có rate, duration và stop condition.
-- [ ] Security test có scope, account và evidence handling.
-- [ ] Ephemeral environment có TTL và cleanup verification.
-- [ ] Log/report không chứa secret hoặc PII ngoài policy.
-- [ ] Audit ghi environment, identity, network, data và configuration change.
-- [ ] Có alert cho production access, secret exposure và orphan resource.
-- [ ] Backup/snapshot có encryption, access control và retention.
-- [ ] Có quy trình incident response và rebuild từ baseline tin cậy.
-- [ ] Owner, exception expiry và lịch review được cập nhật.
+- [ ] Every environment has an ID, type, purpose, owner, and lifecycle.
+- [ ] Cloud accounts/projects/subscriptions and network boundaries are defined.
+- [ ] Production and non-production separate identities, networks, and data stores.
+- [ ] Routes, peering, DNS, IPv4/IPv6, and egress are reviewed.
+- [ ] Public ingress has authentication, owners, and expiries.
+- [ ] Users, service accounts, roles, and tokens hold least privilege.
+- [ ] Production credentials are never reused.
+- [ ] Secrets are provisioned from secret managers and rotated.
+- [ ] Pull request/fork workflows receive no production secrets.
+- [ ] CI runners are separated by trust level.
+- [ ] Workspaces, caches, and artifacts are not cross-shared outside policy.
+- [ ] Test data is synthetic or policy-masked.
+- [ ] Caches, queues, object storage, backups, and reports are checked for data.
+- [ ] Test accounts and tenant fixtures hold restricted permissions.
+- [ ] External sandboxes and webhooks do not call production outside approved exceptions.
+- [ ] Databases, caches, and brokers use private listeners and proper ACLs.
+- [ ] Containers/Kubernetes enforce RBAC, NetworkPolicies, and Pod security controls.
+- [ ] IaC, policy as code, and drift detection are applied.
+- [ ] Artifacts have digests/provenance and promotion gates.
+- [ ] Performance tests enforce rate, duration, and stop conditions.
+- [ ] Security tests enforce scope, dedicated accounts, and evidence handling.
+- [ ] Ephemeral environments enforce TTLs and cleanup verification.
+- [ ] Logs/reports contain no out-of-policy secrets or PII.
+- [ ] Audits log environment, identity, network, data, and configuration changes.
+- [ ] Alerts exist for production access, secret exposure, and orphaned resources.
+- [ ] Backups/snapshots enforce encryption, access control, and retention.
+- [ ] Incident response and trusted-baseline rebuild procedures exist.
+- [ ] Owners, exception expiries, and review schedules are up to date.
 
-## 33. Kết luận
+## 33. Conclusion
 
-Test environment là một phần quan trọng của attack surface vì nó thực thi source và dependency đang thay đổi, lưu test data, sử dụng credential và kết nối nhiều dịch vụ. Môi trường non-production có thể trở thành đường vào production nếu dùng chung identity, network, secret, runner hoặc dữ liệu thật.
+Test environments are a critical part of the attack surface because they execute changing source and dependencies, store test data, use credentials, and connect to multiple services. Non-production environments can become pathways into production if they share real identities, networks, secrets, runners, or data.
 
-Thiết kế an toàn cần inventory rõ ràng, phân loại theo dữ liệu và quyền, tách account/network/identity, dùng synthetic hoặc masked data, cấp secret ngắn hạn, cô lập CI runner và giới hạn external integration. Staging cần parity có kiểm soát; ephemeral environment cần TTL và cleanup xác minh. Audit, monitoring và quy trình ứng phó phải bao phủ cả tài nguyên tạm, artifact, snapshot và credential. Kiểm thử bằng principal và fixture riêng giúp xác nhận boundary thực tế hoạt động như policy.
+Secure design requires clear inventories, classification by data and privilege, separated accounts/networks/identities, synthetic or masked data, short-lived secrets, isolated CI runners, and constrained external integrations. Staging requires controlled parity; ephemeral environments require TTLs and verified cleanup. Audits, monitoring, and response procedures must encompass temporary resources, artifacts, snapshots, and credentials. Testing with dedicated principals and fixtures confirms real-world boundaries enforce policy.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Test environment:** môi trường phục vụ phát triển, kiểm thử hoặc xác minh phần mềm.
-- **Non-production:** môi trường không trực tiếp phục vụ người dùng production.
-- **Staging:** môi trường tiền production dùng để xác minh release candidate.
-- **UAT:** User Acceptance Testing, kiểm thử chấp nhận bởi người dùng nghiệp vụ.
-- **Ephemeral environment:** môi trường tạm được tạo và xóa theo vòng đời ngắn.
-- **Environment parity:** mức tương đồng cấu hình và dependency giữa các môi trường.
-- **Configuration drift:** khác biệt giữa cấu hình thực tế và baseline mong muốn.
-- **Synthetic data:** dữ liệu tổng hợp không đại diện trực tiếp cho cá nhân thật.
-- **Data masking:** thay thế hoặc che trường dữ liệu nhạy cảm.
-- **Pseudonymization:** thay identifier trực tiếp bằng giá trị thay thế có thể liên kết qua mapping được bảo vệ.
-- **Workload identity:** danh tính gắn với ứng dụng hoặc workload.
-- **CI runner:** agent thực thi build, test và pipeline job.
-- **Sandbox:** môi trường thử nghiệm được giới hạn.
-- **Test fixture:** dữ liệu hoặc trạng thái chuẩn bị sẵn cho test.
-- **Service virtualization:** mô phỏng dependency để kiểm thử mà không gọi dịch vụ thật.
-- **TTL:** Time To Live, thời hạn tồn tại của tài nguyên.
-- **Blast radius:** phạm vi tác động khi một thành phần bị xâm nhập.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-- **Artifact provenance:** bằng chứng về nguồn và quy trình tạo artifact.
-- **Cleanup verification:** xác minh tài nguyên, dữ liệu và credential đã được dọn đúng policy.
-
+- **Test environment:** an environment serving software development, testing, or verification.
+- **Non-production:** environments not directly serving production users.
+- **Staging:** a pre-production environment used to verify release candidates.
+- **UAT:** User Acceptance Testing, acceptance testing by business users.
+- **Ephemeral environment:** a temporary environment created and destroyed on a short lifecycle.
+- **Environment parity:** consistency of configurations and dependencies across environments.
+- **Configuration drift:** divergence between actual configurations and desired baselines.
+- **Synthetic data:** generated data not directly representing real individuals.
+- **Data masking:** replacing or concealing sensitive data fields.
+- **Pseudonymization:** replacing direct identifiers with substitutes linkable via protected mappings.
+- **Workload identity:** an identity bound to an application or workload.
+- **CI runner:** an agent executing build, test, and pipeline jobs.
+- **Sandbox:** a constrained testing environment.
+- **Test fixture:** pre-prepared data or state for testing.
+- **Service virtualization:** simulating dependencies for testing without calling real services.
+- **TTL:** Time To Live, the lifespan of a resource.
+- **Blast radius:** scope of impact when a component is compromised.
+- **Least privilege:** granting only the minimum necessary permissions.
+- **Artifact provenance:** evidence of an artifact's origin and creation process.
+- **Cleanup verification:** verifying resources, data, and credentials were cleaned up per policy.

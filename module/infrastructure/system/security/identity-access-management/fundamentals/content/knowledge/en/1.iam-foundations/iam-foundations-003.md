@@ -1,132 +1,132 @@
-# Access control khác authorization như thế nào
+# How Access Control Differs from Authorization
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), biết người gọi là ai chưa đủ để bảo vệ tài nguyên. Hệ thống còn phải xác định người gọi được làm gì và bảo đảm mọi đường truy cập đều tuân theo quyết định đó.
+In Identity and Access Management (IAM), knowing who the caller is does not suffice to protect resources. The system must also determine what the caller is permitted to do and ensure every access path obeys that decision.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác thực danh tính, quyết định quyền và cơ chế kiểm soát truy cập.
-- Giải thích vì sao quyết định quyền đúng vẫn có thể dẫn đến truy cập trái phép nếu thực thi sai.
-- Nhận diện nơi định nghĩa chính sách, lấy dữ kiện, ra quyết định và chặn hoặc cho phép yêu cầu.
-- Áp dụng nguyên tắc ít quyền nhất cho người dùng, tài khoản quản trị và danh tính workload.
+- Distinguish identity authentication, permission decisions, and access control mechanisms.
+- Explain why a correct permission decision can still lead to unauthorized access if enforced improperly.
+- Identify where policies are defined, facts are retrieved, decisions are made, and requests are blocked or allowed.
+- Apply the least privilege principle to users, administrative accounts, and workload identities.
 
-## 1. Điểm khác nhau cốt lõi
+## 1. The core difference
 
-**Authorization** thường được dịch là **phân quyền** hoặc **ủy quyền**, tùy ngữ cảnh. Trong bài này, khi nói đến một yêu cầu cụ thể, authorization là việc đánh giá xem một chủ thể có được thực hiện một hành động trên một tài nguyên trong bối cảnh hiện tại hay không. Việc gán vai trò, cấp quyền và thu hồi quyền là các hoạt động quản trị tạo ra đầu vào cho quá trình đánh giá đó.
+**Authorization** is often translated as **permission assignment** or **delegation**, depending on context. In this lesson, when referring to a specific request, authorization is evaluating whether a subject is permitted to perform an action on a resource in the current context. Assigning roles, granting permissions, and revoking permissions are administrative activities that produce inputs for that evaluation process.
 
-**Access control**, hay **kiểm soát truy cập**, là tập hợp chính sách, quy trình và cơ chế dùng để giới hạn truy cập tài nguyên. Trong góc nhìn kiến trúc của bài học, nó bao gồm việc tổ chức chính sách, đưa ra quyết định và thực thi quyết định tại các đường truy cập được bảo vệ.
+**Access control** is the set of policies, processes, and mechanisms used to restrict resource access. From this lesson's architectural perspective, it encompasses organizing policies, making decisions, and enforcing decisions across protected access paths.
 
-Ví dụ, hệ thống xác định “Lan được xem hóa đơn INV-42 vì Lan thuộc đúng tenant và có quyền đọc hóa đơn” là một quyết định authorization. API kiểm tra quyết định đó rồi chỉ trả dữ liệu khi được phép là hoạt động thực thi kiểm soát truy cập. Cách gán quyền, cách bảo vệ API xuất dữ liệu và cách thu hồi quyền cũng thuộc bức tranh kiểm soát truy cập.
+For example, the system determining that "Lan may view invoice INV-42 because Lan belongs to the right tenant and has the invoice read permission" is an authorization decision. The API checking that decision and returning data only when allowed is the activity of enforcing access control. How permissions are granted, how data export APIs are protected, and how permissions are revoked also belong to the access control picture.
 
-### Không phải hai thuật ngữ luôn tách biệt
+### Not two always-separated terms
 
-Trong tài liệu, thư viện và sản phẩm, hai từ này có thể được dùng gần như đồng nghĩa. Một thư viện gọi middleware chặn truy cập là “authorization middleware”; một nền tảng gọi cả hệ thống vai trò và bộ đánh giá quyền là “access control”. Cả hai cách gọi đều có thể hợp lý trong phạm vi của chúng.
+In documentation, libraries, and products, these two terms may be used almost synonymously. One library calls middleware that blocks access "authorization middleware"; a platform calls its entire role system and permission evaluator "access control". Both usages can be reasonable within their respective scopes.
 
-Vì vậy, không nên khẳng định rằng authorization luôn chỉ là một hàm trả về đúng/sai, hoặc access control luôn chỉ là thao tác chặn ở middleware. Khi trao đổi thiết kế, hãy nói rõ đang bàn về **quản trị chính sách**, **đánh giá quyền** hay **thực thi quyền**.
+Therefore, do not assert that authorization is always just a function returning true/false, or that access control is always just a blocking step in middleware. In design discussions, state clearly whether you are discussing **policy administration**, **permission evaluation**, or **permission enforcement**.
 
-| Góc nhìn | Authorization trong một yêu cầu | Access control ở mức hệ thống |
+| Perspective | Authorization in a request | Access control at the system level |
 |---|---|---|
-| Câu hỏi chính | Chủ thể này có được làm việc này không? | Hệ thống giới hạn và bảo vệ các đường truy cập như thế nào? |
-| Đầu vào điển hình | Danh tính, quyền hoặc vai trò, hành động, tài nguyên, ngữ cảnh | Chính sách, dữ kiện danh tính, bộ đánh giá, điểm thực thi, quy trình cấp và thu hồi quyền |
-| Kết quả | Cho phép, từ chối; đôi khi kèm điều kiện hoặc nghĩa vụ phải thực hiện | Yêu cầu được thực hiện trong đúng giới hạn hoặc bị chặn |
-| Ví dụ | Đánh giá Lan có được duyệt hóa đơn INV-42 không | Bảo vệ API, truy vấn dữ liệu, tác vụ nền và công cụ quản trị liên quan đến hóa đơn |
-| Sai sót thường gặp | Chính sách quá rộng hoặc dùng sai thuộc tính | Có đường đi bỏ qua kiểm tra, thực thi thiếu điều kiện hoặc dùng quyết định đã lỗi thời |
+| Main question | Is this subject allowed to do this? | How does the system restrict and protect access paths? |
+| Typical inputs | Identity, permissions or roles, action, resource, context | Policies, identity facts, evaluator, enforcement points, grant and revocation processes |
+| Output | Allow, deny; sometimes with conditions or obligations to fulfill | Request executes within proper boundaries or is blocked |
+| Example | Evaluating whether Lan may approve invoice INV-42 | Protecting APIs, data queries, background jobs, and admin tools related to invoices |
+| Common mistakes | Overly broad policies or using wrong attributes | Bypass paths skipping checks, enforcement missing conditions, or using stale decisions |
 
-## 2. Authentication đứng ở đâu?
+## 2. Where does authentication stand?
 
-**Authentication**, hay **xác thực**, kiểm tra bằng chứng để thiết lập danh tính của chủ thể theo cơ chế đang sử dụng. Bằng chứng có thể là mật khẩu cùng yếu tố thứ hai, chứng chỉ của dịch vụ hoặc token được kiểm tra đúng quy tắc.
+**Authentication** verifies evidence to establish the subject's identity under the mechanism in use. Evidence can be a password with a second factor, a service certificate, or a token verified under proper rules.
 
-Ba câu hỏi cần được phân biệt:
+Three questions must be distinguished:
 
-1. **Authentication:** Ai hoặc workload nào đang gọi? Bằng chứng có hợp lệ không?
-2. **Authorization:** Danh tính đó được thực hiện hành động được yêu cầu trên tài nguyên này không?
-3. **Thực thi access control:** Thành phần nào bảo đảm yêu cầu chỉ được xử lý trong phạm vi cho phép?
+1. **Authentication:** Which person or workload is calling? Is the evidence valid?
+2. **Authorization:** Is that identity permitted to perform the requested action on this resource?
+3. **Access control enforcement:** Which component ensures the request is only processed within the permitted scope?
 
-Đăng nhập thành công không có nghĩa là được xem tất cả dữ liệu. MFA tăng mức tin cậy của việc xác thực nhưng không tự cấp quyền quản trị. Một phiên hợp lệ cũng không bảo đảm quyền của người dùng vẫn còn phù hợp sau khi họ chuyển bộ phận.
+A successful login does not mean viewing all data. MFA increases authentication confidence but does not grant administrative permissions on its own. A valid session also does not guarantee a user's permissions remain appropriate after they transfer departments.
 
-Ngược lại, tài nguyên công khai có thể cho phép người chưa đăng nhập truy cập theo chính sách dành cho khách. Điều đó vẫn là một quyết định truy cập; không phải mọi tài nguyên đều bắt buộc có người dùng đã xác thực.
+Conversely, public resources may allow unauthenticated visitors access under a guest policy. That is still an access decision; not every resource requires an authenticated user.
 
-## 3. Một quyết định quyền cần những gì?
+## 3. What does a permission decision require?
 
-Có thể biểu diễn một yêu cầu bằng bốn thành phần:
+A request can be represented by four components:
 
 ```text
 request = (subject, action, resource, context)
 decision = evaluate(policy, request, trusted_attributes)
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Subject — chủ thể | Người dùng hoặc danh tính máy đang hành động | Nhân viên Lan, dịch vụ xử lý hóa đơn |
-| Action — hành động | Thao tác có ý nghĩa nghiệp vụ | Đọc, tạo, sửa, duyệt, xuất dữ liệu |
-| Resource — tài nguyên | Đối tượng hoặc tập dữ liệu được bảo vệ | Hóa đơn INV-42, danh sách hóa đơn của tenant A |
-| Context — ngữ cảnh | Điều kiện liên quan đến lần truy cập | Thời điểm, mức xác thực, trạng thái phiên, kênh truy cập |
+| Subject | The acting user or machine identity | Employee Lan, invoice processing service |
+| Action | Business-meaningful operation | Read, create, edit, approve, export data |
+| Resource | Protected object or dataset | Invoice INV-42, tenant A's invoice list |
+| Context | Conditions relevant to the access attempt | Time, authentication level, session status, access channel |
 
-Thuộc tính của chủ thể và tài nguyên cũng ảnh hưởng đến quyết định: tenant, bộ phận, hạn mức duyệt, người tạo hóa đơn hoặc trạng thái hồ sơ. Không nhất thiết mọi hệ thống đều lưu các thuộc tính trong cùng một cấu trúc; điều quan trọng là nguồn dữ liệu có thẩm quyền và ngữ nghĩa nhất quán.
+Attributes of the subject and resource also influence the decision: tenant, department, approval limit, invoice creator, or record status. Not every system must store attributes in the same structure; what matters is an authoritative data source and consistent semantics.
 
-Một chính sách đọc có thể là:
+A read policy might look like:
 
 ```text
-Cho phép đọc hóa đơn nếu:
-  tài khoản đang hoạt động
-  VÀ chủ thể có quyền invoice:read trong tenant đang xét
-  VÀ tenant của chủ thể phù hợp với tenant của hóa đơn.
-Các trường hợp còn lại bị từ chối.
+Allow reading an invoice if:
+  account is active
+  AND subject has invoice:read permission in the target tenant
+  AND subject's tenant matches the invoice's tenant.
+All other cases are denied.
 ```
 
-Chỉ kiểm tra `invoice:read` mà bỏ qua tenant có thể làm lộ hóa đơn của khách hàng khác. Chỉ kiểm tra tenant mà bỏ qua hành động cũng có thể cho người chỉ được xem thực hiện thao tác duyệt.
+Checking only `invoice:read` while ignoring tenant can expose another customer's invoices. Checking only tenant while ignoring action can allow a read-only user to perform approval operations.
 
-**Điểm cần nhớ:** quyền phải gắn với hành động và phạm vi tài nguyên. Tên vai trò như `manager` tự nó chưa mô tả đầy đủ phạm vi đó.
+**Key takeaway:** permissions must bind to both the action and the resource scope. A role name like `manager` by itself does not fully describe that scope.
 
-## 4. Từ chính sách đến việc thực thi
+## 4. From policy to enforcement
 
-Một mô hình thường dùng để phân tích hệ thống có bốn trách nhiệm:
+A common model for analyzing systems has four responsibilities:
 
-- **PAP — Policy Administration Point:** nơi quản trị hoặc cung cấp chính sách, chẳng hạn cấu hình vai trò, quy tắc và phiên bản chính sách.
-- **PIP — Policy Information Point:** nơi cung cấp dữ kiện cho đánh giá, chẳng hạn tenant của tài nguyên, trạng thái tài khoản và quan hệ thành viên.
-- **PDP — Policy Decision Point:** nơi đánh giá yêu cầu theo chính sách và đưa ra quyết định.
-- **PEP — Policy Enforcement Point:** nơi thực thi quyết định, chẳng hạn chặn lời gọi API hoặc giới hạn tập bản ghi được trả về.
+- **PAP — Policy Administration Point:** where policies are administered or provisioned, such as configuring roles, rules, and policy versions.
+- **PIP — Policy Information Point:** where facts are provided for evaluation, such as a resource's tenant, account status, and memberships.
+- **PDP — Policy Decision Point:** where requests are evaluated against policies and decisions are issued.
+- **PEP — Policy Enforcement Point:** where decisions are enforced, such as blocking API calls or restricting the set of returned records.
 
-Đây là các trách nhiệm logic. Một ứng dụng nhỏ có thể thực hiện tất cả trong cùng một tiến trình; không bắt buộc phải triển khai bốn dịch vụ riêng.
+These are logical responsibilities. A small application can implement all of them within the same process; deploying four separate services is not mandatory.
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc workload gửi yêu cầu] --> B[Thiết lập danh tính và ngữ cảnh tin cậy]
-    B --> C[PEP tiếp nhận yêu cầu]
-    C --> D[PDP đánh giá quyền]
-    E[PAP cung cấp chính sách] --> D
-    F[PIP cung cấp thuộc tính] --> D
-    D --> G{Quyết định}
-    G -->|Từ chối hoặc không đánh giá được| H[PEP chặn truy cập]
-    G -->|Cho phép| I[PEP áp dụng đầy đủ điều kiện]
-    I --> J[Thực hiện thao tác trong phạm vi được cấp]
+    A[User or workload sends request] --> B[Establish identity and trusted context]
+    B --> C[PEP receives request]
+    C --> D[PDP evaluates permissions]
+    E[PAP provides policy] --> D
+    F[PIP provides attributes] --> D
+    D --> G{Decision}
+    G -->|Deny or unable to evaluate| H[PEP blocks access]
+    G -->|Allow| I[PEP applies all conditions]
+    I --> J[Execute operation within granted scope]
 ```
 
-Trong luồng này, PDP đưa ra quyết định nhưng PEP mới là nơi trực tiếp ngăn yêu cầu đi tiếp. Một quyết định “từ chối” không có tác dụng nếu ứng dụng ghi nhận nó rồi vẫn trả dữ liệu.
+In this flow, the PDP makes the decision, but the PEP is what directly stops the request from proceeding. A "deny" decision has no effect if the application logs it and still returns data.
 
-Một số bộ đánh giá còn trả kết quả như “không có chính sách áp dụng” hoặc “không xác định được”. Với tài nguyên được bảo vệ theo nguyên tắc mặc định từ chối, ứng dụng không được chuyển những kết quả đó thành cho phép. Cách kết hợp nhiều chính sách, như ưu tiên từ chối hay ưu tiên cho phép, phải được định nghĩa rõ; không có một thứ tự ngầm định đúng cho mọi hệ thống.
+Some evaluators also return outcomes like "not applicable" or "indeterminate". For resources protected under default deny, the application must not convert those outcomes into allow. How multiple policies combine, such as deny-overrides or permit-overrides, must be explicitly defined; there is no single implicit order valid for every system.
 
-### Quyết định có thể kèm nghĩa vụ
+### Decisions may carry obligations
 
-Ví dụ, hệ thống cho phép bộ phận hỗ trợ xem hồ sơ nhưng phải che một số trường và ghi lại lý do truy cập. “Cho phép” khi đó không đồng nghĩa với trả toàn bộ hồ sơ. Nếu PEP không thực hiện được nghĩa vụ bắt buộc, nó phải từ chối hoặc báo lỗi theo chính sách.
+For example, the system allows support staff to view a record but requires masking certain fields and logging the access reason. "Allow" then does not equate to returning the full record. If the PEP cannot fulfill a mandatory obligation, it must deny or fail per policy.
 
-Tương tự, nếu chính sách yêu cầu xác thực tăng cường trước khi xuất dữ liệu nhạy cảm, ứng dụng phải hoàn thành bước đó và đánh giá lại trước khi xuất. Một quyết định quyền không tự tạo ra bằng chứng MFA.
+Similarly, if a policy requires step-up authentication before exporting sensitive data, the application must complete that step and re-evaluate before exporting. A permission decision does not generate MFA evidence on its own.
 
-## 5. Ví dụ xuyên suốt: duyệt hóa đơn trong ứng dụng nhiều tenant
+## 5. End-to-end example: approving an invoice in a multi-tenant application
 
-Giả sử một ứng dụng có các thông tin sau:
+Suppose an application has the following information:
 
-| Đối tượng | Thông tin |
+| Object | Details |
 |---|---|
-| Lan | Tài khoản đang hoạt động, thuộc tenant A, được duyệt hóa đơn của bộ phận Kinh doanh trong tenant A |
-| Hóa đơn INV-42 | Thuộc tenant A, bộ phận Kinh doanh, do Minh tạo, đang chờ duyệt, giá trị 30 triệu đồng |
-| Hạn mức của Lan | Tối đa 50 triệu đồng cho mỗi hóa đơn |
-| Quy tắc tách biệt nhiệm vụ | Người tạo không được tự duyệt hóa đơn của mình |
+| Lan | Active account, belongs to tenant A, permitted to approve Sales department invoices in tenant A |
+| Invoice INV-42 | Belongs to tenant A, Sales department, created by Minh, pending approval, amount 30 million VND |
+| Lan's limit | Maximum 50 million VND per invoice |
+| Separation of duties rule | Creators cannot approve their own invoices |
 
-Hệ thống chỉ cho phép Lan duyệt khi tất cả điều kiện cần thiết đều đúng: có quyền duyệt trong phạm vi tương ứng, đúng tenant, đúng bộ phận, không phải người tạo, hóa đơn còn chờ duyệt và không vượt hạn mức.
+The system only permits Lan to approve when all required conditions are true: holds approval permission in the corresponding scope, right tenant, right department, not the creator, invoice still pending approval, and within the limit.
 
-Giả mã dưới đây minh họa cách gắn đánh giá quyền với việc cập nhật dữ liệu. Nó không phải mã hoàn chỉnh của một framework cụ thể.
+The pseudocode below illustrates tying permission evaluation to data updates. It is not complete code for a specific framework.
 
 ```text
 function approveInvoice(request):
@@ -153,93 +153,93 @@ function approveInvoice(request):
     return success
 ```
 
-Hàm `evaluateApprovalPolicy` chịu trách nhiệm đánh giá đầy đủ các điều kiện đã nêu, bao gồm trạng thái tài khoản và phạm vi của quyền. Đoạn `if decision != PERMIT` cùng ranh giới cập nhật dữ liệu thể hiện trách nhiệm thực thi. Việc lưu sự kiện trong ví dụ giả định đây là bản ghi kiểm toán bắt buộc của giao dịch; nếu bắt buộc mà không lưu được thì giao dịch không được hoàn tất.
+The `evaluateApprovalPolicy` function is responsible for evaluating all listed conditions, including account status and permission scope. The `if decision != PERMIT` check and the data update boundary represent enforcement responsibility. Saving the event in the example assumes it is a mandatory transaction audit record; if mandatory and it fails to persist, the transaction must not complete.
 
-`loadInvoiceForProtectedUpdate` cần được triển khai bằng cơ chế phù hợp như khóa bản ghi hoặc kiểm soát phiên bản. Nếu dữ liệu quan trọng thay đổi giữa lúc kiểm tra và lúc cập nhật, kết luận trước đó có thể không còn đúng. Mức cô lập giao dịch và cách xử lý thu hồi quyền đồng thời phải phù hợp với yêu cầu nghiệp vụ; chỉ bọc mã trong một transaction chưa tự giải quyết mọi thay đổi quyền ở hệ thống bên ngoài.
+`loadInvoiceForProtectedUpdate` must be implemented with an appropriate mechanism such as record locking or version checking. If critical data changes between check and update, the prior conclusion may no longer hold. Transaction isolation levels and concurrent permission revocation handling must match business requirements; merely wrapping code in a transaction does not automatically resolve permission changes in external systems.
 
-### Không tin thuộc tính do client tự khai
+### Do not trust client-claimed attributes
 
-Ứng dụng không được lấy `role=approver`, `tenant=A` hay `amount=30000000` từ body rồi xem đó là dữ kiện có thẩm quyền. Client có thể sửa các giá trị này.
+Applications must not take `role=approver`, `tenant=A`, or `amount=30000000` from the request body and treat them as authoritative facts. Clients can alter these values.
 
-Danh tính phải đến từ cơ chế xác thực được kiểm tra đúng. Quyền và thành viên tenant phải đến từ nguồn được tin cậy. Tenant, số tiền, bộ phận và người tạo của hóa đơn phải được đọc hoặc kiểm chứng từ dữ liệu có thẩm quyền. Nếu client gửi lựa chọn tenant, lựa chọn đó vẫn phải được đối chiếu với phạm vi mà chủ thể được cấp.
+Identity must come from a properly verified authentication mechanism. Permissions and tenant membership must come from a trusted source. The invoice's tenant, amount, department, and creator must be read or verified from authoritative data. If the client sends a tenant selection, that selection still must be verified against the scope granted to the subject.
 
-### Vì sao giấu nút Duyệt không đủ?
+### Why hiding the Approve button is not enough
 
-Ẩn nút giúp giao diện phù hợp với quyền của người dùng, nhưng người dùng vẫn có thể gửi HTTP request trực tiếp. API phải tự thực thi kiểm soát truy cập. Tương tự, bảo vệ API duyệt không bảo vệ thay cho API sửa trực tiếp trạng thái hóa đơn nếu API thứ hai vẫn cho phép đi vòng.
+Hiding a button helps the UI reflect user permissions, yet users can still send HTTP requests directly. The API must enforce access control itself. Likewise, protecting the approve API does not protect an API that directly edits invoice status if that second API allows bypassing controls.
 
-Đây là khác biệt thực tế giữa “đã có logic authorization” và “đường truy cập đã được kiểm soát đầy đủ”.
+This is the practical difference between "having authorization logic" and "having access paths fully controlled".
 
-## 6. RBAC, ABAC, SSO và OAuth/OIDC nằm ở đâu?
+## 6. Where do RBAC, ABAC, SSO, and OAuth/OIDC fit?
 
-Những cơ chế này giải quyết các phần khác nhau trong nền tảng IAM và có thể kết hợp với nhau.
+These mechanisms solve different parts of an IAM platform and can work together.
 
-| Cơ chế | Đóng góp cho hệ thống | Điều vẫn phải làm |
+| Mechanism | Contribution to the system | What still must be done |
 |---|---|---|
-| RBAC | Gắn quyền với vai trò rồi gán vai trò cho chủ thể | Xác định phạm vi vai trò và thực thi quyền trên từng thao tác |
-| ABAC | Đánh giá thuộc tính của chủ thể, tài nguyên, hành động và môi trường theo chính sách | Bảo đảm thuộc tính có nguồn tin cậy, đủ mới và được dùng nhất quán |
-| SSO và liên kết danh tính | Cho phép ứng dụng dựa vào quan hệ tin cậy với hệ thống danh tính để thiết lập phiên hoặc danh tính | Ánh xạ danh tính ngoài vào tài khoản, tenant và quyền của ứng dụng |
-| OAuth 2.0 | Cung cấp khuôn khổ cấp quyền truy cập tài nguyên, thường bằng access token | Resource server kiểm tra token và đánh giá quyền cần thiết đối với tài nguyên cụ thể |
-| OpenID Connect | Bổ sung lớp danh tính trên OAuth 2.0, giúp ứng dụng nhận thông tin về việc xác thực người dùng | Thiết lập phiên đúng cách và áp dụng chính sách truy cập của ứng dụng |
+| RBAC | Binds permissions to roles, then assigns roles to subjects | Define role scope and enforce permissions on each operation |
+| ABAC | Evaluates attributes of subject, resource, action, and environment per policy | Ensure attributes come from trusted sources, are fresh enough, and are used consistently |
+| SSO and identity federation | Allows applications to rely on a trust relationship with an identity system to establish sessions or identities | Map external identities to application accounts, tenants, and permissions |
+| OAuth 2.0 | Provides a framework to grant resource access, typically via access tokens | Resource servers verify tokens and evaluate required permissions on specific resources |
+| OpenID Connect | Adds an identity layer on OAuth 2.0, helping applications receive user authentication information | Establish sessions properly and apply application access policies |
 
-Ví dụ, một access token có scope `invoice:read` chưa đủ để kết luận người gọi được xem mọi hóa đơn. Resource server còn phải kiểm tra token theo loại token và cấu hình tin cậy, bao gồm hiệu lực, bên phát hành, đối tượng nhận phù hợp, rồi kiểm tra phạm vi tài nguyên và tenant. Với token ký số, chữ ký hợp lệ là một điều kiện cần trong quá trình kiểm tra, không thay thế toàn bộ việc đánh giá quyền.
+For example, an access token containing the `invoice:read` scope is insufficient to conclude the caller may view every invoice. The resource server must also validate the token according to its token type and trust configuration—including validity, issuer, and intended audience—and then check resource scope and tenant. For signed tokens, a valid signature is a necessary condition in verification, not a replacement for full permission evaluation.
 
-ID token của OIDC phục vụ ứng dụng khách xác nhận thông tin xác thực; không mặc nhiên dùng nó thay access token để gọi một API. Đăng nhập SSO thành công cũng không tự động khiến người dùng có vai trò quản trị trong mọi ứng dụng liên kết.
+An OIDC ID token serves the client application to confirm authentication details; do not default to using it instead of an access token to call an API. A successful SSO login also does not automatically give a user administrative roles across all connected applications.
 
-Trong ví dụ hóa đơn, RBAC có thể cung cấp quyền `invoice:approve`, còn các điều kiện về tenant, bộ phận, số tiền và người tạo có thể được biểu diễn bằng quy tắc dựa trên thuộc tính. Mọi quyết định đó vẫn cần được thực thi ở phía máy chủ.
+In the invoice example, RBAC can provide the `invoice:approve` permission, while conditions on tenant, department, amount, and creator can be expressed as attribute-based rules. All such decisions must still be enforced server-side.
 
-## 7. Kiểm soát truy cập phải theo vòng đời quyền
+## 7. Access control must follow the permission lifecycle
 
-Quyền không đứng yên sau thời điểm tạo tài khoản. Nhân viên chuyển bộ phận, nhà thầu hết hợp đồng, dịch vụ ngừng hoạt động hoặc một quyền đặc biệt hết thời hạn đều cần được phản ánh vào hệ thống.
+Permissions do not stay static after account creation. Employees transferring departments, contractors finishing contracts, services shutting down, or special permissions expiring must all be reflected in the system.
 
-Các hoạt động cần liên kết với nhau gồm:
+Activities that must connect together include:
 
-- **Cấp phát:** tạo danh tính, xác lập chủ sở hữu và cấp đúng quyền cho đúng phạm vi.
-- **Thay đổi:** cập nhật quyền khi nhiệm vụ thay đổi; tránh chỉ cộng quyền mới mà giữ toàn bộ quyền cũ.
-- **Rà soát:** kiểm tra định kỳ quyền còn cần thiết, nhất là quyền đặc biệt và quyền quản trị.
-- **Thu hồi:** vô hiệu hóa tài khoản hoặc quyền và xác định thời gian thay đổi có hiệu lực trên phiên, token, cache và các hệ thống liên quan.
-- **Kiểm toán:** ghi đủ dữ kiện để giải thích ai đã truy cập gì, khi nào, theo quyết định và chính sách nào.
+- **Provisioning:** create identity, establish owner, and grant appropriate permissions for the right scope.
+- **Modification:** update permissions when duties change; avoid only adding new permissions while retaining all old ones.
+- **Review:** periodically review whether permissions remain necessary, especially special and administrative permissions.
+- **Revocation:** disable accounts or permissions and determine how long changes take to apply across sessions, tokens, caches, and related systems.
+- **Auditing:** record sufficient facts to explain who accessed what, when, under which decision, and under which policy.
 
-Thu hồi một vai trò trong cơ sở dữ liệu không bảo đảm mọi access token hoặc cache quyền mất hiệu lực ngay. Thiết kế phải xác định độ trễ chấp nhận được và chọn cơ chế tương ứng, chẳng hạn thời hạn token phù hợp, cập nhật cache, kiểm tra trạng thái trực tuyến hoặc thu hồi phiên khi cần. Không nên hứa “thu hồi tức thời” khi đường truy cập vẫn dùng quyền đã lưu đến lần hết hạn tiếp theo.
+Revoking a role in a database does not guarantee all access tokens or permission caches become invalid immediately. The design must define acceptable latency and select corresponding mechanisms, such as appropriate token lifetimes, cache updates, online status checks, or session revocation when needed. Do not promise "instant revocation" when access paths continue using cached permissions until the next expiration.
 
-Các nguyên tắc này cũng áp dụng cho **workload identity**: dịch vụ, tác vụ nền hoặc pipeline là chủ thể có quyền riêng. Một tác vụ chỉ đọc hóa đơn không cần quyền quản trị toàn hệ thống. Nếu dịch vụ gọi thay người dùng, hệ thống phải phân biệt danh tính của dịch vụ với người dùng mà nó đại diện và kiểm tra phạm vi đại diện đó.
+These principles also apply to **workload identity**: services, background jobs, or pipelines are subjects with their own permissions. A job that only reads invoices does not need system-wide administrative rights. If a service calls on behalf of a user, the system must distinguish the service's identity from the user it represents and check that delegation scope.
 
-Với quyền đặc biệt, có thể áp dụng cấp quyền có thời hạn, phê duyệt, xác thực tăng cường và lưu vết sử dụng theo mức rủi ro. Mục tiêu là giữ quyền ở mức cần thiết, trong thời gian cần thiết và trên đúng tài nguyên.
+For special permissions, time-bound grants, approvals, step-up authentication, and risk-appropriate usage trails can be applied. The objective is to keep permissions at the necessary level, for the necessary time, and on the right resources.
 
-## 8. Các lỗi dễ nhầm khi thiết kế
+## 8. Common design mistakes
 
-### Chỉ kiểm tra đăng nhập
+### Only checking login
 
-Một API yêu cầu phiên hợp lệ nhưng không kiểm tra quyền tài nguyên vẫn có thể cho người dùng đã đăng nhập xem dữ liệu của người khác. Xác thực thành công chỉ giải quyết câu hỏi về danh tính theo cơ chế đã dùng.
+An API requiring a valid session without checking resource permissions can still let a signed-in user view another person's data. Successful authentication only resolves the identity question under the mechanism used.
 
-### Có bộ quyết định nhưng thiếu điểm thực thi
+### Having a decision engine but missing enforcement points
 
-API thông thường gọi PDP, nhưng API xuất báo cáo, đường tải tệp hoặc tác vụ nền lại bỏ qua. Cần bao phủ mọi đường có thể chạm đến tài nguyên được bảo vệ, không chỉ màn hình chính.
+Normal APIs call the PDP, while export APIs, file download routes, or background jobs skip it. Every path capable of reaching protected resources must be covered, not just main screens.
 
-### Chỉ kiểm tra vai trò, bỏ qua đối tượng
+### Checking only role, ignoring object
 
-Quyền `editor` không mặc nhiên cho phép sửa mọi bản ghi. Khi người gọi đổi ID tài nguyên trong URL, máy chủ phải kiểm tra lại quyền trên đối tượng thực sự được yêu cầu. ID khó đoán có thể giảm khả năng dò tìm nhưng không thay thế kiểm soát truy cập.
+An `editor` permission does not default to allowing edits on every record. When the caller alters the resource ID in the URL, the server must re-check permissions on the actual requested object. Hard-to-guess IDs may reduce enumeration but do not replace access control.
 
-### Cấp quyền để xử lý tình huống bộ đánh giá bị lỗi
+### Granting access to handle evaluator errors
 
-Nếu không đọc được thuộc tính cần thiết hoặc không liên hệ được bộ đánh giá, cho qua sẽ biến sự cố thành đường vượt quyền. Với tài nguyên được bảo vệ, mặc định từ chối khi không thể xác nhận quyền; phản hồi có thể là lỗi dịch vụ thay vì kết luận người dùng chắc chắn không có quyền. Kế hoạch duy trì hoạt động phải được thiết kế rõ, tránh một nhánh “lỗi thì cho phép” tùy tiện.
+If required attributes cannot be read or the decision service is unreachable, failing open turns an outage into a permission bypass. For protected resources, default deny when permissions cannot be confirmed; the response may be a service error rather than concluding the user definitively lacks permissions. Continuity plans must be explicitly designed, avoiding an arbitrary "allow on error" branch.
 
-### Nhầm kiểm toán với ngăn chặn
+### Confusing auditing with prevention
 
-Log giúp phát hiện, điều tra và giải trình nhưng không tự ngăn dữ liệu bị đọc. Kiểm toán bổ trợ cho điểm thực thi; việc ghi lại một lần truy cập trái phép sau khi đã trả dữ liệu không biến yêu cầu đó thành an toàn.
+Logs aid detection, investigation, and accountability, but do not prevent data from being read on their own. Auditing complements enforcement points; logging an unauthorized access after already returning the data does not make that request safe.
 
-### Trả dữ liệu trước rồi mới lọc quyền
+### Returning data first and filtering permissions afterward
 
-Nếu dữ liệu đã được gửi đến client, lọc ở giao diện không còn bảo vệ tính bí mật. Với danh sách và tìm kiếm, phạm vi quyền cần được áp dụng phía máy chủ trước khi dữ liệu rời khỏi ranh giới được bảo vệ, kể cả đối với xuất dữ liệu và các kết quả tổng hợp cần giới hạn phạm vi.
+If data has already been sent to the client, filtering in the UI no longer protects confidentiality. For lists and searches, permission scopes must be applied server-side before data leaves the protected boundary, including for exports and aggregated results that require scope restrictions.
 
-## 9. Tự kiểm tra bằng các tình huống
+## 9. Scenario self-check
 
-| Tình huống | Vấn đề cần nhận diện |
+| Scenario | Issue to identify |
 |---|---|
-| Người dùng hoàn thành MFA nhưng bị từ chối duyệt hóa đơn | Không nhất thiết là lỗi: xác thực mạnh không tự cấp quyền duyệt |
-| PDP trả từ chối nhưng handler vẫn trả nội dung hóa đơn | Lỗi thực thi kiểm soát truy cập |
-| API có kiểm tra quyền nhưng chính sách cho mọi nhân viên đọc mọi tenant | Lỗi phạm vi chính sách authorization |
-| Người dùng chỉ được đọc nhưng gọi API xuất toàn bộ dữ liệu và thành công | Cần kiểm tra cả quyền xuất, phạm vi dữ liệu và đường thực thi của API xuất |
-| Quyền đã bị thu hồi nhưng token cũ còn được chấp nhận | Cần xem cơ chế kiểm tra quyền hiện tại và độ trễ thu hồi đã thiết kế |
-| Dịch vụ nhận ID hóa đơn từ client rồi dùng quyền quản trị để trả dữ liệu | Cần kiểm tra quyền của người gọi trên hóa đơn; quyền rộng của dịch vụ không tự chứng minh quyền của người dùng |
+| User completes MFA but is denied invoice approval | Not necessarily a bug: strong authentication does not grant approval permission |
+| PDP returns deny, yet handler still returns invoice contents | Access control enforcement failure |
+| API checks permissions, yet policy lets every employee read every tenant | Authorization policy scope error |
+| Read-only user calls full data export API and succeeds | Must check export permissions, data scope, and enforcement path of the export API |
+| Permissions were revoked, yet old tokens are still accepted | Must inspect current permission verification mechanism and designed revocation latency |
+| Service takes invoice ID from client and uses admin rights to return data | Must check caller's permissions on the invoice; broad service rights do not prove user rights |
 
-Khi đọc một thiết kế IAM, hãy lần theo một yêu cầu cụ thể: danh tính được thiết lập từ đâu, thuộc tính nào đáng tin, chính sách nào quyết định, thành phần nào thực thi và điều gì xảy ra khi quyền thay đổi. Cách lần theo này giúp xác định rõ hệ thống đang có quyết định quyền đúng và cơ chế bảo vệ đầy đủ hay mới chỉ có một trong hai.
+When reading an IAM design, trace a specific request: where identity is established, which attributes are trusted, which policy decides, which component enforces, and what happens when permissions change. This trace clarifies whether the system has both accurate permission decisions and complete protection mechanisms, or only one of the two.

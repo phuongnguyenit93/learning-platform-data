@@ -1,108 +1,108 @@
-# Algorithm agility
+# Algorithm Agility
 
-**Algorithm agility** là khả năng thay đổi thuật toán mật mã, kích thước khóa, tham số hoặc implementation khi yêu cầu bảo mật, tiêu chuẩn, nền tảng hay rủi ro thay đổi, mà hệ thống vẫn duy trì được dữ liệu, dịch vụ và khả năng tương tác trong một lộ trình có kiểm soát.
+**Algorithm agility** is the ability to change cryptographic algorithms, key sizes, parameters, or implementations when security requirements, standards, platforms, or risks evolve, while maintaining data accessibility, service continuity, and interoperability along a controlled path.
 
-Trong quản lý khóa, thuật toán hiếm khi tồn tại độc lập. Một hệ thống có thể đồng thời dùng AES để mã hóa dữ liệu, RSA hoặc ECDSA để ký, ECDH để thỏa thuận bí mật, HKDF để dẫn xuất khóa, PBKDF2 để xử lý mật khẩu và một provider JCA để thực thi. Khi một thuật toán hoặc provider cần thay thế, hệ thống phải biết khóa nào, dữ liệu nào, giao thức nào và thành phần nào đang phụ thuộc vào nó.
+In key management, algorithms rarely exist in isolation. A single system may concurrently use AES to encrypt data, RSA or ECDSA to sign, ECDH for secret agreement, HKDF for key derivation, PBKDF2 for passwords, and a JCA provider for execution. When an algorithm or provider requires replacement, the system must know which keys, datasets, protocols, and components depend on it.
 
-Algorithm agility vì vậy là năng lực kiến trúc và vận hành. Nó cần một danh mục mật mã có thể truy vấn, định danh thuật toán rõ ràng, chính sách cho phép, định dạng dữ liệu có phiên bản, cơ chế chuyển đổi, kiểm thử tương thích và quy trình ngừng hỗ trợ. Mục tiêu là có thể thay đổi có chủ đích khi cần, đồng thời ngăn hệ thống tự hạ xuống lựa chọn yếu hơn.
+Algorithm agility is therefore both an architectural and operational capability. It demands a queryable cryptographic inventory, unambiguous algorithm identifiers, allowlist policies, versioned data formats, transition mechanisms, compatibility tests, and retirement workflows. The goal is deliberate adaptability when needed while preventing the system from downgrading to weaker choices.
 
-## 1. Vì sao hệ thống cần algorithm agility?
+## 1. Why Do Systems Need Algorithm Agility?
 
-Một thuật toán được chấp nhận hôm nay có thể không còn phù hợp trong suốt thời gian dữ liệu cần được bảo vệ. Nguyên nhân có thể gồm:
+An algorithm accepted today may not remain viable throughout the entire lifetime data requires protection. Drivers include:
 
-- **Tiến bộ phân tích mật mã:** một thuật toán, mode hoặc cách triển khai xuất hiện điểm yếu mới.
-- **Năng lực tính toán thay đổi:** kích thước khóa hoặc tham số cũ không còn đáp ứng mức bảo vệ yêu cầu.
-- **Tiêu chuẩn và chính sách thay đổi:** tổ chức, ngành hoặc cơ quan quản lý cập nhật danh sách thuật toán được phép.
-- **Lỗ hổng trong implementation:** provider, thư viện, firmware hoặc HSM có lỗi cần thay phiên bản hoặc thay implementation.
-- **Yêu cầu tương thích:** hệ thống cần giao tiếp với đối tác, thiết bị hoặc nền tảng mới có bộ thuật toán khác.
-- **Thay đổi mô hình đe dọa:** dữ liệu cần bảo mật lâu dài có thể chịu rủi ro từ năng lực tính toán trong tương lai, bao gồm rủi ro liên quan đến máy tính lượng tử.
-- **Yêu cầu vận hành:** cần chuyển nhà cung cấp, thay HSM, thay provider hoặc triển khai thuật toán trên nền tảng mới.
+- **Cryptanalytic advances:** newly discovered weaknesses in an algorithm, mode, or implementation pattern.
+- **Changing compute capacity:** older key sizes or parameters no longer deliver the required protection margin.
+- **Evolving standards and policies:** organizations, industries, or regulators update permitted algorithm lists.
+- **Implementation vulnerabilities:** providers, libraries, firmware, or HSMs have bugs requiring patched versions or replacement implementations.
+- **Interoperability requirements:** systems must communicate with new partners, devices, or platforms running different algorithm suites.
+- **Shifting threat models:** data needing long-term secrecy faces future computing threats, including quantum computing risks.
+- **Operational demands:** switching vendors, replacing HSMs, changing providers, or deploying onto new platforms.
 
-Nếu thuật toán bị mã hóa cứng trong mã nguồn, định dạng dữ liệu, cấu hình và giao thức, việc thay đổi có thể cần sửa nhiều dịch vụ cùng lúc. Một hệ thống thiếu metadata cũng có thể không biết ciphertext cũ dùng thuật toán nào hoặc khóa nào để giải mã. Khi đó, tổ chức dễ trì hoãn nâng cấp hoặc phải thực hiện chuyển đổi khẩn cấp với rủi ro mất dữ liệu.
+When algorithms are hardcoded across source code, data formats, configs, and protocols, changes can require simultaneous edits across numerous services. Systems lacking metadata may not even know which algorithm or key encrypted historical ciphertexts. Under those conditions, teams delay upgrades or execute rushed emergency migrations risking data loss.
 
-## 2. Phân biệt algorithm agility, crypto agility và provider agility
+## 2. Distinguishing Algorithm Agility, Crypto Agility, and Provider Agility
 
-Các thuật ngữ này liên quan nhưng có phạm vi khác nhau:
+These concepts are related but span different scopes:
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Algorithm agility | Thay đổi thuật toán, mode, tham số hoặc kích thước khóa | Chuyển từ một cấu hình chữ ký cũ sang thuật toán chữ ký được chính sách mới cho phép |
-| Provider agility | Thay implementation hoặc nhà cung cấp dịch vụ mật mã | Chuyển từ provider phần mềm sang provider PKCS#11 kết nối HSM |
-| Key agility | Thay khóa, phiên bản khóa, loại khóa hoặc miền quản lý khóa | Tạo DEK mới, rewrap DEK bằng KEK mới hoặc thay cặp khóa ký |
-| Crypto agility | Năng lực rộng hơn, kết hợp thay thuật toán, khóa, provider, giao thức và định dạng dữ liệu | Chuyển đổi toàn bộ dịch vụ từ bộ thuật toán cũ sang bộ thuật toán mới theo lộ trình |
+| Algorithm agility | Changing algorithms, modes, parameters, or key sizes | Moving from a legacy signature config to a newly policy-approved signature algorithm |
+| Provider agility | Changing the cryptographic service implementation or vendor | Migrating from a software provider to an HSM-connected PKCS#11 provider |
+| Key agility | Changing keys, key versions, key types, or key management boundaries | Generating a new DEK, rewrapping a DEK under a new KEK, or rotating signing key pairs |
+| Crypto agility | Broader capability combining changes to algorithms, keys, providers, protocols, and data formats | Transitioning an entire service from an old cryptographic suite to a new suite under a roadmap |
 
-Algorithm agility là một phần của crypto agility. Thay provider không nhất thiết thay thuật toán; thay khóa cũng không nhất thiết thay thuật toán. Khi lập kế hoạch, cần chỉ rõ thay đổi thuộc lớp nào để không bỏ sót tác động.
+Algorithm agility is one pillar of crypto agility. Swapping providers does not necessarily change algorithms; rotating keys does not necessarily change algorithms. When planning changes, state clearly which layer changes so no dependencies are missed.
 
-## 3. Các nguyên tắc thiết kế
+## 3. Design Principles
 
-### 3.1. Tách chính sách khỏi mã nghiệp vụ
+### 3.1. Decouple Policy from Business Logic
 
-Mã nghiệp vụ không nên rải rác các tên transformation hoặc kích thước khóa ở nhiều vị trí. Nên tập trung cấu hình mật mã trong một thành phần có kiểm soát, chẳng hạn crypto policy service hoặc registry nội bộ. Thành phần này ánh xạ một mục đích nghiệp vụ sang bộ tham số được phê duyệt.
+Business logic should not scatter transformation names or key sizes across arbitrary files. Centralize cryptographic configuration inside a governed component, such as a crypto policy service or internal registry, mapping a business purpose to an approved parameter bundle.
 
-Ví dụ, nghiệp vụ có thể yêu cầu “mã hóa dữ liệu lưu trữ phiên bản hiện hành”; cấu hình chính sách xác định transformation, độ dài khóa, provider, tag length và định danh phiên bản. Ứng dụng chỉ nhận cấu hình đã được kiểm tra và không tự cho phép tên thuật toán tùy ý từ request bên ngoài.
+For instance, business code can request "current storage encryption profile"; policy configuration determines the transformation, key length, provider, tag length, and version identifier. Applications receive verified configurations and never permit arbitrary algorithm strings from external requests.
 
-### 3.2. Dùng allowlist và từ chối lựa chọn không hợp lệ
+### 3.2. Enforce Allowlists and Reject Invalid Selections
 
-Agility không có nghĩa là chấp nhận mọi thuật toán mà runtime hỗ trợ. Hệ thống cần allowlist theo mục đích, môi trường, loại dữ liệu và thời điểm. Ví dụ, thuật toán dùng cho chữ ký số có thể khác thuật toán dùng cho mã hóa dữ liệu; thuật toán còn được phép để xác minh chữ ký cũ có thể không được phép tạo chữ ký mới.
+Agility does not mean accepting every algorithm supported by the runtime. Systems require allowlists scoped by purpose, environment, data classification, and time. For example, digital signature algorithms differ from data encryption algorithms; an algorithm still permitted to verify legacy signatures may be forbidden for creating new signatures.
 
-Nếu lựa chọn hiện hành không khả dụng, ứng dụng phải báo lỗi hoặc chuyển sang một lựa chọn dự phòng đã được phê duyệt và có cùng mức bảo vệ. Không được tự động hạ key size, bỏ xác thực, đổi sang mode yếu hoặc chấp nhận thuật toán bị cấm chỉ để tiếp tục xử lý.
+If the active choice is unavailable, the application must raise an error or switch only to a pre-approved backup option offering equivalent protection. Never automatically drop key sizes, omit authentication, fall back to weak modes, or accept forbidden algorithms just to keep processing.
 
-### 3.3. Định danh thuật toán rõ ràng và có phiên bản
+### 3.3. Use Explicit, Versioned Algorithm Identifiers
 
-Không chỉ lưu một chuỗi mơ hồ như `AES` hoặc `RSA`. Cần lưu đủ thông tin để tái tạo đúng cách xử lý: thuật toán, mode, padding, kích thước khóa, tham số đặc thù, định dạng dữ liệu, provider nếu có ràng buộc và phiên bản chính sách.
+Never store ambiguous labels like `AES` or `RSA`. Persist enough detail to reproduce processing identically: algorithm, mode, padding, key size, specific parameters, data format, provider constraints if applicable, and policy version.
 
-Định danh nên ổn định và có namespace. Nếu dùng tên chuẩn, OID hoặc identifier của giao thức, cần quy định chính xác cách biểu diễn và ánh xạ đến implementation. Không dùng tên provider làm định danh thuật toán vì cùng thuật toán có thể được cung cấp bởi nhiều provider.
+Identifiers should be stable and namespaced. If using standard names, OIDs, or protocol identifiers, define exact representations and mappings to implementations. Never use a provider name as an algorithm identifier, as multiple providers can implement the same algorithm.
 
-### 3.4. Tương thích ngược có thời hạn
+### 3.4. Time-Bounded Backward Compatibility
 
-Hệ thống thường phải đọc dữ liệu cũ trong khi ghi dữ liệu mới bằng thuật toán mới. Cần có giai đoạn hỗ trợ cả hai định dạng, nhưng phải đặt thời hạn kết thúc và đo lường số dữ liệu còn tồn tại ở định dạng cũ. Nếu không có lộ trình ngừng hỗ trợ, tương thích ngược có thể biến thành việc duy trì thuật toán yếu vô thời hạn.
+Systems often must read legacy data while writing new records with updated algorithms. Maintain dual-format support for a transition period, but set firm retirement dates and track remaining legacy record counts. Without retirement schedules, backward compatibility turns into perpetual support for weak algorithms.
 
-### 3.5. Tách biệt khả năng đọc và khả năng ghi
+### 3.5. Separate Read and Write Capabilities
 
-Một thuật toán có thể còn cần thiết để giải mã hoặc xác minh dữ liệu cũ, nhưng không còn được phép dùng để mã hóa hoặc ký dữ liệu mới. Chính sách nên phân biệt:
+An algorithm may remain necessary to decrypt or verify historical data while being barred from encrypting or signing new data. Policies should distinguish:
 
-- `writeAllowed`: có được tạo dữ liệu mới bằng thuật toán này không?
-- `readAllowed`: có được đọc hoặc xác minh dữ liệu cũ bằng thuật toán này không?
-- `deprecatedAt`: thời điểm bắt đầu ngừng khuyến nghị.
-- `disableWriteAt`: thời điểm dừng tạo dữ liệu mới.
-- `disableReadAt`: thời điểm ngừng chấp nhận dữ liệu cũ, nếu có thể áp dụng.
+- `writeAllowed`: may new data be created with this algorithm?
+- `readAllowed`: may legacy data be read or verified with this algorithm?
+- `deprecatedAt`: timestamp when deprecation starts.
+- `disableWriteAt`: timestamp when creating new data stops.
+- `disableReadAt`: timestamp when accepting legacy data stops, where applicable.
 
-Việc tách hai quyền này giúp chuyển đổi theo từng giai đoạn mà không phải giữ khả năng tạo mới bằng thuật toán đã bị loại khỏi chính sách.
+Separating these permissions enables phased rollouts without keeping obsolete algorithms open for new writes.
 
-## 4. Xây dựng crypto inventory
+## 4. Building a Crypto Inventory
 
-Không thể thay đổi thứ mà tổ chức không biết đang sử dụng ở đâu. Crypto inventory là danh mục các thành phần mật mã đang tồn tại và các quan hệ phụ thuộc giữa chúng.
+You cannot change what you do not know exists. A crypto inventory catalogs active cryptographic assets and their dependency relationships.
 
-Danh mục nên ghi nhận tối thiểu:
+At minimum, record:
 
-| Nhóm thông tin | Trường dữ liệu gợi ý |
+| Information group | Suggested fields |
 |---|---|
-| Định danh | Crypto asset ID, hệ thống, dịch vụ, môi trường, chủ sở hữu |
-| Mục đích | Mã hóa lưu trữ, mã hóa truyền tải, ký số, xác thực, trao đổi khóa, dẫn xuất khóa |
-| Thuật toán | Tên chuẩn, mode, padding, curve, hash, KDF và tham số liên quan |
-| Khóa | Key ID, phiên bản, loại khóa, key size, ngày tạo, trạng thái, nơi lưu và exportability |
-| Implementation | JDK, provider, phiên bản thư viện, HSM model/firmware hoặc dịch vụ KMS |
-| Dữ liệu phụ thuộc | Bảng, bucket, file format, backup, chứng thư, token hoặc giao thức liên quan |
-| Vòng đời | Ngày triển khai, ngày hết hạn, trạng thái hỗ trợ, lịch chuyển đổi và ngày ngừng |
-| Rủi ro | Mức độ quan trọng, mức phơi lộ, thời gian cần bảo mật và ngoại lệ đã phê duyệt |
+| Identification | Crypto asset ID, system, service, environment, owner |
+| Purpose | Data-at-rest encryption, transport encryption, signing, authentication, key exchange, key derivation |
+| Algorithm | Standard name, mode, padding, curve, hash, KDF, and relevant parameters |
+| Keys | Key ID, version, key type, key size, creation date, status, storage location, and exportability |
+| Implementation | JDK, provider, library version, HSM model/firmware, or KMS service |
+| Dependent data | Tables, buckets, file formats, backups, certificates, tokens, or protocols |
+| Lifecycle | Deployment date, expiration, support status, transition schedule, and retirement date |
+| Risk | Criticality, exposure, required confidentiality lifetime, and approved exceptions |
 
-Inventory cần được cập nhật tự động khi có thể, kết hợp quét cấu hình, mã nguồn, manifest, keystore, KMS/HSM và log runtime. Quét mã nguồn đơn thuần không phát hiện được mọi khóa hoặc thuật toán được chọn động; kiểm kê thủ công cũng dễ lỗi thời. Cần đối chiếu nhiều nguồn và xác định người chịu trách nhiệm cho từng tài sản.
+Automate inventory updates wherever possible by scanning configs, source code, manifests, keystores, KMS/HSMs, and runtime logs. Source scanning alone misses dynamically chosen keys or algorithms; manual spreadsheets rapidly go stale. Cross-check multiple sources and assign clear owners to every asset.
 
-Không lưu giá trị khóa bí mật vào inventory. Chỉ lưu định danh, metadata và tham chiếu đến hệ thống quản lý khóa có kiểm soát truy cập.
+Never store secret key values inside an inventory. Store only identifiers, metadata, and references to access-controlled key management systems.
 
-## 5. Thiết kế định dạng dữ liệu có thể chuyển đổi
+## 5. Designing Migratable Data Formats
 
-Ciphertext cần mang theo hoặc liên kết với metadata đủ để biết cách giải mã. Metadata thường bao gồm:
+Ciphertexts must carry or link to metadata sufficient for decryption. Metadata typically includes:
 
-- `formatVersion`: phiên bản định dạng dữ liệu.
-- `algorithmId`: định danh thuật toán và cấu hình.
-- `keyId` và `keyVersion`: định danh khóa và phiên bản dùng để mã hóa hoặc bọc khóa.
-- `nonce` hoặc `iv`: tham số cần thiết của mode mã hóa.
-- `tag` hoặc thông tin xác thực: theo định dạng AEAD.
-- `kdfId`, `salt` và tham số cost nếu khóa được dẫn xuất từ mật khẩu.
-- `wrappedDek` hoặc tham chiếu đến DEK khi dùng envelope encryption.
+- `formatVersion`: data format version.
+- `algorithmId`: algorithm and configuration identifier.
+- `keyId` and `keyVersion`: identifier and version of the key used to encrypt or wrap.
+- `nonce` or `iv`: required encryption mode parameter.
+- `tag` or authentication details: per AEAD format.
+- `kdfId`, `salt`, and cost parameters if derived from a password.
+- `wrappedDek` or reference to the DEK in envelope encryption.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ```json
 {
@@ -117,87 +117,87 @@ Ví dụ metadata minh họa:
 }
 ```
 
-Các giá trị trên chỉ là ví dụ định dạng, không phải khóa hoặc dữ liệu sản xuất. Metadata điều khiển giải mã phải được xác thực. Với AEAD, có thể đưa header đã chuẩn hóa vào associated data (AAD) để phát hiện việc sửa `algorithmId`, `keyVersion` hoặc trường định dạng. Nếu metadata không được xác thực, kẻ tấn công có thể thay đổi cách hệ thống diễn giải dữ liệu hoặc tạo đường downgrade.
+Values above illustrate format structure only, not production keys or payloads. Metadata driving decryption must be authenticated. With AEAD, include canonicalized headers in associated data (AAD) to detect tampering with `algorithmId`, `keyVersion`, or format fields. Unauthenticated metadata lets attackers alter how the system interprets data or force downgrades.
 
-Parser phải kiểm tra phiên bản, thuật toán và tham số với allowlist trước khi cấp tài nguyên hoặc gọi provider. Không dùng trực tiếp `algorithmId` do người dùng gửi để gọi `Cipher.getInstance` mà không xác thực và kiểm tra chính sách.
+Parsers must validate version, algorithm, and parameters against an allowlist before allocating resources or invoking providers. Never pass an untrusted client-supplied `algorithmId` directly into `Cipher.getInstance` without authentication and policy validation.
 
-## 6. Quy trình chuyển đổi thuật toán
+## 6. Algorithm Transition Workflow
 
-Một cuộc chuyển đổi nên diễn ra theo các giai đoạn có thể quan sát và kiểm soát.
+A transition should execute in observable, controlled phases.
 
-1. **Khởi động đánh giá:** xác định lý do thay đổi, hạn cuối, dữ liệu và dịch vụ bị ảnh hưởng, tiêu chuẩn đích và yêu cầu tương thích.
-2. **Kiểm kê:** tìm tất cả nơi dùng thuật toán, khóa, provider, định dạng hoặc giao thức liên quan; phân loại dữ liệu theo mức độ quan trọng và thời gian cần bảo vệ.
-3. **Chọn đích:** phê duyệt thuật toán, tham số, provider, định dạng metadata và chính sách key management mới.
-4. **Chuẩn bị khả năng đọc:** triển khai parser và verifier hỗ trợ định dạng mới, đồng thời duy trì khả năng đọc dữ liệu cũ trong thời hạn chuyển đổi.
-5. **Chuyển sang ghi mới:** phát hành dữ liệu mới bằng thuật toán đích; ghi metadata rõ ràng và giám sát tỷ lệ thành công.
-6. **Di chuyển dữ liệu cũ:** re-encrypt, rewrap hoặc ký lại theo phương án phù hợp; xử lý theo batch có checkpoint, retry an toàn và đối chiếu số lượng.
-7. **Xác minh:** đọc thử dữ liệu sau chuyển đổi, đối chiếu hash/checksum hoặc kiểm tra nghiệp vụ, kiểm tra chữ ký và backup theo phạm vi.
-8. **Ngừng ghi cũ:** chặn tạo dữ liệu mới bằng thuật toán cũ; cảnh báo nếu còn thành phần cố sử dụng.
-9. **Đóng hỗ trợ cũ:** chỉ khi dữ liệu, bản sao, backup, đối tác và yêu cầu lưu giữ đã đáp ứng điều kiện; thu hồi khóa và provider cũ theo quy trình riêng.
-10. **Lưu bằng chứng:** lưu quyết định, phê duyệt, phiên bản policy, thống kê chuyển đổi, ngoại lệ và kết quả kiểm toán.
+1. **Initiate assessment:** define the driver for change, deadline, affected data and services, target standards, and compatibility needs.
+2. **Inventory:** locate every usage of the relevant algorithm, key, provider, format, or protocol; classify data by criticality and protection lifetime.
+3. **Select target:** approve the new algorithm, parameters, provider, metadata format, and key management policy.
+4. **Prepare reading capability:** deploy parsers and verifiers supporting the new format while retaining legacy read support for the transition window.
+5. **Switch new writes:** emit new data with the target algorithm; write unambiguous metadata and monitor success rates.
+6. **Migrate legacy data:** re-encrypt, rewrap, or re-sign as appropriate; run batched jobs with checkpoints, safe retries, and count reconciliation.
+7. **Verify:** sample-read converted records, check hashes/checksums or business invariants, validate signatures, and verify in-scope backups.
+8. **Disable legacy writes:** block new data creation under the old algorithm; alert if any component attempts to use it.
+9. **Retire legacy support:** only once data, replicas, backups, partners, and retention mandates are satisfied; decommission old keys and providers under separate procedures.
+10. **Archive evidence:** preserve decisions, approvals, policy versions, migration metrics, exceptions, and audit results.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện nhu cầu thay đổi] --> B[Kiểm kê thuật toán và phụ thuộc]
-    B --> C[Phê duyệt thuật toán đích và policy]
-    C --> D[Triển khai khả năng đọc định dạng mới]
-    D --> E[Chuyển sang ghi bằng thuật toán mới]
-    E --> F[Di chuyển dữ liệu và khóa cũ]
-    F --> G[Xác minh dữ liệu, backup và đối tác]
-    G --> H{Còn phụ thuộc thuật toán cũ?}
-    H -- Có --> I[Xử lý ngoại lệ và tiếp tục di chuyển]
+    A[Identify need for change] --> B[Inventory algorithms and dependencies]
+    B --> C[Approve target algorithm and policy]
+    C --> D[Deploy readers for new format]
+    D --> E[Switch writes to new algorithm]
+    E --> F[Migrate legacy data and keys]
+    F --> G[Verify data, backups, and partners]
+    G --> H{Legacy dependencies remain?}
+    H -- Yes --> I[Resolve exceptions and continue migration]
     I --> F
-    H -- Không --> J[Ngừng hỗ trợ ghi/đọc cũ theo policy]
-    J --> K[Thu hồi tài sản cũ và lưu bằng chứng]
+    H -- No --> J[Disable legacy writes/reads per policy]
+    J --> K[Retire old assets and store evidence]
 ```
 
-Không phải mọi tài sản đều cần cùng một kiểu chuyển đổi. Ciphertext thường cần giải mã rồi mã hóa lại; DEK được bọc có thể chỉ cần rewrap; chữ ký số có thể cần ký lại tài liệu hoặc giữ lại cơ chế xác minh lịch sử; chứng thư và giao thức mạng có thể cần triển khai song song theo thời hạn của đối tác.
+Not all assets migrate identically. Ciphertexts usually need decryption and re-encryption; wrapped DEKs may only need rewrapping; digital signatures may require re-signing or retaining historical verification flows; certificates and network protocols may require dual-stack windows aligned with partners.
 
-## 7. Chuyển đổi khóa và thuật toán trong envelope encryption
+## 7. Key and Algorithm Transitions in Envelope Encryption
 
-Envelope encryption giúp tách khóa dữ liệu (DEK) khỏi khóa bảo vệ khóa (KEK). Cách này tạo nhiều lựa chọn chuyển đổi:
+Envelope encryption separates Data Encryption Keys (DEKs) from Key Encryption Keys (KEKs). This unlocks distinct transition options:
 
-| Thay đổi | Thao tác thường cần |
+| Change | Typical action |
 |---|---|
-| Chỉ thay KEK | Rewrap DEK bằng KEK mới, xác minh bản ghi và backup, sau đó hủy bản bọc/KEK cũ theo chính sách |
-| Thay thuật toán bọc DEK | Unwrap DEK bằng cơ chế cũ rồi wrap bằng cơ chế mới; kiểm soát chặt thời gian DEK xuất hiện trong bộ nhớ |
-| Thay thuật toán mã hóa dữ liệu | Giải mã ciphertext cũ bằng DEK/cơ chế cũ rồi mã hóa lại bằng DEK hoặc thuật toán mới |
-| Thay cả DEK và KEK | Tạo DEK mới, mã hóa lại dữ liệu, bọc DEK mới bằng KEK hiện hành và xác minh toàn bộ bản sao |
+| Rotate KEK only | Rewrap DEKs with the new KEK, verify records and backups, then retire old wrapped blobs/KEKs per policy |
+| Change DEK wrapping algorithm | Unwrap DEK with legacy mechanism and wrap with new mechanism; tightly bound DEK exposure in memory |
+| Change data encryption algorithm | Decrypt legacy ciphertext with legacy DEK/mechanism and re-encrypt with new DEK or algorithm |
+| Replace both DEK and KEK | Generate new DEK, re-encrypt data, wrap new DEK with current KEK, and verify all copies |
 
-Rewrap chỉ thay lớp bảo vệ DEK; nó không thay đổi thuật toán đã dùng để mã hóa dữ liệu. Nếu thuật toán mã hóa dữ liệu đã yếu hoặc cần thay đổi mode, chỉ rewrap DEK là chưa đủ. Ngược lại, nếu chỉ KEK cần xoay vòng và thuật toán mã hóa dữ liệu vẫn phù hợp, rewrap có thể giảm chi phí chuyển đổi.
+Rewrapping updates only the DEK's protection envelope; it does not alter the algorithm used to encrypt payload data. If the payload encryption algorithm is weak or needs a mode change, rewrapping the DEK alone is insufficient. Conversely, if only the KEK needs rotation and the payload cipher remains compliant, rewrapping avoids costly bulk re-encryption.
 
-Trong mọi trường hợp, không hủy khóa cũ trước khi xác minh dữ liệu, backup, replica và đường khôi phục đã dùng được bằng khóa mới. Khi mục tiêu là crypto-erasure, cần kiểm kê toàn bộ bản sao của khóa cũ và xác nhận không còn đường giải mã khác.
+In all cases, never destroy old keys before verifying data, backups, replicas, and recovery paths work with the new keys. When aiming for crypto-erasure, inventory every copy of the old key and confirm no alternate decryption paths remain.
 
-## 8. Chuyển đổi chữ ký số và chứng thư
+## 8. Digital Signature and Certificate Transitions
 
-Chữ ký số có yêu cầu đặc biệt: dữ liệu đã ký có thể cần được xác minh trong nhiều năm sau khi thuật toán ký mới được triển khai. Ngừng tạo chữ ký bằng thuật toán cũ không có nghĩa có thể lập tức xóa khả năng xác minh chữ ký cũ.
+Digital signatures carry unique requirements: signed artifacts may need verification years after a new signing algorithm rolls out. Stopping new signature creation with an old algorithm does not mean you can immediately delete historical verification capabilities.
 
-Một lộ trình có thể gồm:
+A roadmap may include:
 
-- Dừng tạo chữ ký mới bằng thuật toán cũ tại mốc đã công bố.
-- Tạo chữ ký mới bằng thuật toán đích; nếu cần, tạo chữ ký kép trong giai đoạn chuyển tiếp theo giao thức được phê duyệt.
-- Giữ thông tin thuật toán, chứng thư, chuỗi chứng thực, thời điểm ký và dữ liệu kiểm tra trạng thái chứng thư theo yêu cầu lưu giữ.
-- Xác minh chữ ký cũ theo chính sách lịch sử và mô hình tin cậy đã xác định.
-- Xem xét ký lại hoặc đóng dấu thời gian lưu trữ khi có yêu cầu chứng minh tính toàn vẹn dài hạn.
-- Bảo toàn khóa và tài liệu cần thiết cho xác minh lịch sử trong phạm vi chính sách; xử lý private key cũ theo vòng đời riêng.
+- Stop issuing new signatures with the legacy algorithm at an announced cutoff.
+- Generate new signatures with the target algorithm; if required, apply dual signatures during transition under an approved protocol.
+- Retain algorithm metadata, certificates, certificate chains, signing timestamps, and revocation status data per retention rules.
+- Verify legacy signatures under a historical policy and defined trust model.
+- Consider archival re-signing or timestamping when long-term integrity proof is required.
+- Preserve keys and materials needed for historical verification within policy scope; manage legacy private keys under a dedicated lifecycle.
 
-Chữ ký kép hoặc nhiều thuật toán chỉ hữu ích khi giao thức xác định rõ cách xác minh và chống downgrade. Không tự động coi một tài liệu là hợp lệ nếu chỉ một trong các chữ ký không bị ràng buộc với cùng nội dung và ngữ cảnh.
+Dual signatures or multi-algorithm bundles work only when protocols specify exact verification rules and downgrade defenses. Never automatically accept a document as valid if one signature is unbound to the exact same content and context.
 
-## 9. Algorithm negotiation và chống downgrade
+## 9. Algorithm Negotiation and Anti-Downgrade
 
-Trong giao thức giữa nhiều bên, các bên có thể cần thương lượng bộ thuật toán. Quá trình thương lượng phải có quy tắc rõ ràng:
+In multi-party protocols, peers may need to negotiate an algorithm suite. Negotiation requires strict rules:
 
-- Danh sách thuật toán được phép phải được xác định bởi policy của từng bên.
-- Kết quả thương lượng phải được xác thực hoặc ràng buộc vào transcript của giao thức.
-- Hai bên phải thống nhất cách xử lý khi không có thuật toán giao nhau; lựa chọn an toàn thường là từ chối kết nối.
-- Không để kẻ trung gian xóa lựa chọn mạnh hơn rồi ép hai bên dùng thuật toán cũ.
-- Cần định nghĩa thời điểm và điều kiện loại bỏ thuật toán cũ để tránh khác biệt cấu hình giữa các node.
+- Allowed algorithm lists must be dictated by each party's policy.
+- Negotiation outcomes must be authenticated or bound to the protocol transcript.
+- Both sides must agree on failure handling when no intersection exists; the safe option is rejecting the connection.
+- Prevent intermediaries from stripping stronger options to force peers onto legacy algorithms.
+- Define cutoffs and conditions for dropping legacy algorithms to prevent config drift across nodes.
 
-Một danh sách ưu tiên do client gửi không phải là policy tin cậy. Server phải áp dụng allowlist của mình, xác thực transcript và từ chối các lựa chọn bị cấm. Khi thay đổi giao thức, cần kiểm thử tương thích với phiên bản cũ và bảo đảm lỗi thương lượng không dẫn đến fallback không an toàn.
+A preference list sent by a client is not a trusted policy. The server must enforce its allowlist, authenticate the transcript, and reject forbidden choices. When updating protocols, test compatibility against older versions and ensure negotiation errors never cause insecure fallbacks.
 
-## 10. Java: đưa lựa chọn thuật toán vào policy
+## 10. Java: Moving Algorithm Selection into Policy
 
-JCA cho phép lấy engine theo tên transformation. Để dễ thay đổi, ứng dụng có thể ánh xạ một profile đã được phê duyệt sang transformation và provider. Ví dụ dưới đây minh họa allowlist trong mã cấu hình; hệ thống thực tế có thể nạp cấu hình đã ký hoặc registry được kiểm soát.
+JCA retrieves engines by transformation name. To enable agility, applications can map an approved profile to a transformation and provider. The example below shows an allowlist in config code; production systems may load signed configurations or governed registries.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -230,70 +230,70 @@ final class CryptoPolicy {
 }
 ```
 
-Ví dụ minh họa việc chọn một profile có tên ổn định, ánh xạ đến transformation và nhận provider đã được khởi tạo, kiểm tra theo policy ở giai đoạn startup. Cách viết dùng `switch` cổ điển để tương thích với các phiên bản Java cũ hơn. Nó chưa bao gồm cấu hình nonce, tag, quản lý khóa, AAD hoặc kiểm tra phiên bản dữ liệu; các phần đó phải được thực hiện theo thiết kế mã hóa hoàn chỉnh. Không nhận `transformation` tùy ý từ client và không dùng `catch` để chuyển sang thuật toán yếu hơn khi provider bị thiếu.
+This snippet maps a stable profile name to a transformation using a startup-initialized and policy-checked provider. The classic `switch` syntax preserves compatibility with older Java versions. It omits nonce, tag, key management, AAD, and data version checks, which belong in a complete encryption design. Never accept arbitrary `transformation` strings from clients, and never use a `catch` block to switch to weaker algorithms when a provider is absent.
 
-Metadata dữ liệu nên lưu định danh profile hoặc thuật toán cụ thể cùng phiên bản, ví dụ `formatVersion=2` và `algorithmId=AES-256-GCM`. Khi đọc, parser xác thực metadata, tra cứu policy cho phép đọc định dạng đó, rồi mới khởi tạo engine. Tên profile trong ví dụ là tên nội bộ; cần quản lý mapping và vòng đời của nó như một phần của schema dữ liệu.
+Data metadata should persist the profile identifier or exact algorithm alongside a version, e.g., `formatVersion=2` and `algorithmId=AES-256-GCM`. On reads, the parser authenticates metadata, verifies read permission in policy, then instantiates the engine. Profile names here are internal; manage their mappings and lifecycles as part of the data schema.
 
-## 11. Kiểm thử algorithm agility
+## 11. Testing Algorithm Agility
 
-Một hệ thống chỉ được xem là có agility khi chứng minh được khả năng chuyển đổi, đọc dữ liệu cũ và từ chối lựa chọn không hợp lệ.
+A system is agile only when it proves it can transition, read legacy data, and reject invalid choices.
 
-Các nhóm kiểm thử cần có:
+Required test categories:
 
-1. **Kiểm thử thuật toán mới:** tạo khóa, mã hóa, giải mã, ký và xác minh theo profile mới bằng provider trên môi trường đích.
-2. **Kiểm thử tương thích:** đọc dữ liệu cũ, kiểm tra định dạng, metadata, alias, chứng thư và giao thức từ các phiên bản còn hỗ trợ.
-3. **Kiểm thử migration:** chạy thử batch chuyển đổi, checkpoint, retry, tính idempotent và xử lý lỗi giữa chừng.
-4. **Kiểm thử downgrade:** gửi metadata hoặc thông điệp đề nghị thuật toán bị cấm; xác nhận hệ thống từ chối và không tự chuyển sang lựa chọn yếu.
-5. **Kiểm thử rollback:** xác định có thể quay lại phiên bản ứng dụng trước hay không sau khi dữ liệu mới đã được ghi; không rollback bằng cách tái kích hoạt thuật toán bị cấm.
-6. **Kiểm thử hiệu năng:** đo CPU, bộ nhớ, độ trễ, throughput và tải HSM khi dùng thuật toán mới hoặc chạy song song hai thế hệ.
-7. **Kiểm thử khôi phục:** phục hồi backup trong môi trường sạch, xác minh provider và khóa cần thiết vẫn có thể đọc dữ liệu trong thời hạn cho phép.
-8. **Kiểm thử kiểm toán:** xác nhận log ghi profile, thuật toán, key version, provider và kết quả mà không ghi vật liệu khóa.
+1. **New algorithm tests:** generate keys, encrypt, decrypt, sign, and verify under the new profile with target environment providers.
+2. **Compatibility tests:** read legacy data, validating formats, metadata, aliases, certificates, and supported protocol versions.
+3. **Migration tests:** exercise batch conversion, checkpoints, retries, idempotency, and mid-run failure recovery.
+4. **Downgrade tests:** submit metadata or negotiation messages proposing forbidden algorithms; confirm rejection without weak fallbacks.
+5. **Rollback tests:** verify whether previous application builds can roll back safely after new data is written; never roll back by re-enabling forbidden algorithms.
+6. **Performance tests:** measure CPU, memory, latency, throughput, and HSM load under the new algorithm or dual-generation operation.
+7. **Recovery tests:** restore backups into a clean environment and confirm required providers and keys still read data within permitted windows.
+8. **Audit tests:** confirm logs capture profile, algorithm, key version, provider, and result without logging key material.
 
-Kiểm thử phải dùng dữ liệu giả lập hoặc bản sao được phê duyệt, không làm hủy khóa sản xuất hay thay đổi dữ liệu thật ngoài kế hoạch migration. Kết quả cần được lưu cùng phiên bản mã, policy, provider và môi trường để có thể tái hiện.
+Run tests against synthetic data or approved copies—never destroy production keys or mutate live data outside planned migrations. Save test results alongside code, policy, provider, and environment versions for reproducibility.
 
-## 12. Quản lý deprecation và ngoại lệ
+## 12. Managing Deprecation and Exceptions
 
-Quy trình ngừng hỗ trợ cần có người chịu trách nhiệm, mốc thời gian và tiêu chí hoàn tất. Một policy có thể định nghĩa các trạng thái:
+Retirement workflows need clear ownership, milestones, and completion criteria. Policies may define statuses such as:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `APPROVED` | Được phép tạo và đọc theo phạm vi chính sách |
-| `DEPRECATED` | Vẫn hoạt động nhưng không khuyến nghị cho dữ liệu mới; có kế hoạch thay thế |
-| `READ_ONLY` | Không được tạo dữ liệu mới; chỉ đọc/xác minh dữ liệu cũ trong phạm vi cho phép |
-| `BLOCKED` | Không được sử dụng; mọi yêu cầu phải bị từ chối |
-| `RETIRED` | Đã hoàn tất chuyển đổi và đóng hỗ trợ theo policy |
+| `APPROVED` | Permitted for both creation and reading per policy scope |
+| `DEPRECATED` | Functional but discouraged for new data; replacement planned |
+| `READ_ONLY` | Forbidden for new data; allowed only to read/verify legacy data within scope |
+| `BLOCKED` | Disallowed; every request must be rejected |
+| `RETIRED` | Transition complete and support closed per policy |
 
-Tên trạng thái là ví dụ nội bộ; điều quan trọng là ngữ nghĩa được định nghĩa rõ và được thực thi nhất quán. Ngoại lệ phải có chủ sở hữu, lý do, hệ thống bị ảnh hưởng, biện pháp giảm thiểu, ngày hết hạn và người phê duyệt. Không để ngoại lệ vô thời hạn hoặc dùng ngoại lệ để mở lại thuật toán bị cấm trên toàn hệ thống.
+Status names here are internal examples; what matters is well-defined semantics enforced consistently. Exceptions require an owner, justification, affected systems, compensating controls, expiration date, and approver. Never allow open-ended exceptions or use exceptions to re-enable forbidden algorithms system-wide.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Hardcode thuật toán ở nhiều module | Thay đổi khó đồng bộ và dễ bỏ sót | Tập trung profile và policy có phiên bản |
-| Chỉ lưu `AES` hoặc `RSA` | Không biết mode, padding, tham số hoặc phiên bản đã dùng | Lưu định danh thuật toán đầy đủ và metadata cần thiết |
-| Chấp nhận thuật toán do client tự chọn | Có thể bị ép dùng thuật toán yếu hoặc không được phép | Allowlist phía server và xác thực thương lượng |
-| Tương thích ngược không có hạn cuối | Thuật toán cũ tiếp tục được dùng vô thời hạn | Có mốc dừng ghi, dừng đọc và tiêu chí retire |
-| Chuyển KEK nhưng quên ciphertext | DEK được bọc lại nhưng dữ liệu vẫn dùng thuật toán cũ | Phân biệt rewrap với re-encrypt và lập kế hoạch theo từng lớp |
-| Hủy khóa cũ trước khi kiểm tra backup | Mất khả năng khôi phục dữ liệu | Xác minh backup/DR và mọi bản sao trước khi destroy |
-| Chuyển đổi dữ liệu không có checkpoint | Lỗi giữa chừng gây dữ liệu thiếu hoặc không nhất quán | Batch có checkpoint, retry idempotent và đối chiếu số lượng |
-| Chỉ kiểm thử đường đi mới | Dữ liệu cũ hoặc đối tác cũ có thể không còn tương thích | Kiểm thử cả đọc cũ, ghi mới, downgrade và khôi phục |
-| Fallback khi lỗi provider | Có thể làm suy yếu bảo vệ mà không ai nhận biết | Chỉ dùng fallback đã phê duyệt và ghi nhận rõ |
-| Không kiểm kê thuật toán đang chạy | Không biết đã chuyển đổi hết hay chưa | Kết hợp inventory, telemetry và báo cáo migration |
+| Hardcoding algorithms across modules | Changes are hard to synchronize and easy to miss | Centralize versioned profiles and policies |
+| Storing only `AES` or `RSA` | Missing mode, padding, parameters, or version used | Store complete algorithm identifiers and required metadata |
+| Accepting client-chosen algorithms | Attackers can force weak or disallowed algorithms | Server-side allowlists and authenticated negotiation |
+| Backward compatibility with no end date | Legacy algorithms persist indefinitely | Enforce write-disable, read-disable, and retirement dates |
+| Rotating KEKs while forgetting ciphertexts | DEKs are rewrapped while payload data stays on a weak cipher | Distinguish rewrap from re-encrypt and plan per layer |
+| Destroying old keys before checking backups | Data recovery fails permanently | Verify backups/DR and every copy prior to destruction |
+| Migrating data without checkpoints | Mid-run crashes leave partial or inconsistent records | Use checkpointed batches, idempotent retries, and count reconciliation |
+| Testing only new execution paths | Legacy data or legacy partners silently break | Test legacy reads, new writes, downgrades, and recovery |
+| Falling back on provider errors | Security degrades silently without visibility | Allow only approved fallbacks with explicit logging |
+| Failing to inventory running algorithms | No visibility into migration completion | Combine inventory, telemetry, and migration reporting |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-Trước khi đưa một hệ thống vào vận hành, hãy xác nhận:
+Before deploying a system to production, confirm:
 
-- [ ] Có inventory thuật toán, khóa, provider, giao thức và dữ liệu phụ thuộc.
-- [ ] Mỗi mục đích mật mã có profile và allowlist được phê duyệt.
-- [ ] Metadata dữ liệu chứa định danh thuật toán, key ID/version và tham số cần để đọc lại.
-- [ ] Metadata quan trọng được xác thực hoặc ràng buộc vào AAD/transcript.
-- [ ] Hệ thống tách quyền tạo mới khỏi quyền đọc/xác minh dữ liệu cũ.
-- [ ] Có quy trình chuyển đổi, checkpoint, retry, đối chiếu và rollback an toàn.
-- [ ] Có kế hoạch riêng cho ciphertext, wrapped DEK, chữ ký, chứng thư và giao thức.
-- [ ] Không có fallback hoặc negotiation làm giảm mức bảo vệ ngoài policy.
-- [ ] Có mốc deprecation, disable write, disable read và retire rõ ràng.
-- [ ] Đã kiểm thử tương thích, downgrade, hiệu năng, backup/DR và kiểm toán.
-- [ ] Ngoại lệ có người sở hữu, biện pháp giảm thiểu và ngày hết hạn.
+- [ ] An inventory exists covering algorithms, keys, providers, protocols, and dependent data.
+- [ ] Every cryptographic purpose has an approved profile and allowlist.
+- [ ] Data metadata records algorithm ID, key ID/version, and parameters needed for reading.
+- [ ] Critical metadata is authenticated or bound into AAD/transcripts.
+- [ ] Systems separate new creation permissions from legacy read/verify permissions.
+- [ ] Migration procedures cover checkpoints, retries, reconciliation, and safe rollbacks.
+- [ ] Separate transition plans exist for ciphertexts, wrapped DEKs, signatures, certificates, and protocols.
+- [ ] No fallback or negotiation can weaken protection outside policy.
+- [ ] Clear milestones exist for deprecation, write-disable, read-disable, and retirement.
+- [ ] Compatibility, downgrade, performance, backup/DR, and auditing have been tested.
+- [ ] Exceptions specify owners, compensating controls, and expiration dates.
 
-Algorithm agility giúp hệ thống tiếp tục bảo vệ dữ liệu khi thuật toán, provider, tiêu chuẩn hoặc mô hình đe dọa thay đổi. Năng lực này đến từ việc biết rõ tài sản mật mã, định danh và phiên bản hóa lựa chọn, kiểm soát việc đọc/ghi, di chuyển dữ liệu có kiểm chứng và ngừng hỗ trợ cũ theo lộ trình. Một hệ thống có agility phải chứng minh được rằng nó chuyển sang lựa chọn mới đúng cách và từ chối được lựa chọn đã bị loại bỏ.
+Algorithm agility enables systems to keep protecting data as algorithms, providers, standards, and threat models evolve. This capability stems from maintaining visibility over cryptographic assets, identifying and versioning choices, separating read/write controls, migrating data under verification, and retiring legacy algorithms on schedule. An agile system proves it can adopt new selections cleanly while reliably rejecting retired ones.

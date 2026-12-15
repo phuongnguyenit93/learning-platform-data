@@ -1,134 +1,134 @@
-# XSS và những giới hạn của từng phương án lưu trữ token
+# XSS and the Limitations of Each Token Storage Option
 
-## 1. XSS ảnh hưởng đến token như thế nào?
+## 1. How Does XSS Affect Tokens?
 
-Cross-Site Scripting (XSS) xảy ra khi kẻ tấn công khiến mã JavaScript không được tin cậy chạy trong origin của ứng dụng. Mã độc khi chạy cùng origin thường có quyền tương tự JavaScript hợp lệ của trang: đọc DOM, truy cập dữ liệu mà trang có thể đọc, gọi API cùng origin và tương tác với các API trình duyệt được cấp cho trang.
+Cross-Site Scripting (XSS) occurs when an attacker causes untrusted JavaScript code to execute within an application's origin. Malicious code running in the same origin typically shares the same privileges as legitimate page scripts: reading the DOM, accessing data readable by the page, calling same-origin APIs, and interacting with browser APIs granted to the page.
 
-Nếu access token hoặc refresh token được lưu ở nơi JavaScript truy cập được, XSS có thể đọc và gửi token ra ngoài. Nhưng ngay cả khi token được lưu trong cookie HttpOnly, XSS vẫn có thể thực hiện hành động dưới phiên hiện tại bằng cách gửi request từ trình duyệt. Vì vậy cần phân biệt hai rủi ro:
+If an access token or refresh token is stored somewhere accessible to JavaScript, XSS can read and exfiltrate the token. Yet even when tokens are stored in `HttpOnly` cookies, XSS can still perform actions under the active session by issuing requests from the browser. Therefore, two risks must be distinguished:
 
-- **Token exfiltration:** mã độc đọc được giá trị token rồi gửi tới máy chủ của kẻ tấn công. Kẻ tấn công có thể tiếp tục sử dụng token bên ngoài trình duyệt cho tới khi token hết hạn hoặc bị thu hồi.
-- **Authenticated action:** mã độc dùng chính trình duyệt của nạn nhân để gọi API bằng cookie/phiên hiện có. Dù không đọc được cookie HttpOnly, mã độc vẫn có thể gây ra hành động trái phép và đọc phản hồi mà JavaScript cùng origin được phép đọc.
+- **Token exfiltration:** malicious code reads the token value and sends it to the attacker's server. The attacker can continue using the token outside the browser until it expires or is revoked.
+- **Authenticated action:** malicious code uses the victim's own browser to call APIs via existing cookies/sessions. Even without reading an `HttpOnly` cookie, malicious code can trigger unauthorized actions and read responses accessible to same-origin JavaScript.
 
-JWT có chữ ký hợp lệ không ngăn việc đánh cắp hoặc phát lại token. Chữ ký chỉ giúp bên nhận xác minh tính toàn vẹn và nguồn gốc theo khóa tin cậy. Nếu kẻ tấn công lấy được bearer token, họ có thể sử dụng token đó trong phạm vi audience, scope và thời hạn mà token cho phép.
+A validly signed JWT does not prevent theft or replay. The signature only helps the recipient verify integrity and origin using a trusted key. If an attacker obtains a bearer token, they can use it within the audience, scope, and lifetime permitted by the token.
 
-Do đó, không có lựa chọn lưu trữ nào tự biến một ứng dụng dễ bị XSS thành ứng dụng an toàn. Cần kết hợp phòng chống XSS, lựa chọn kiến trúc phiên/token, giới hạn quyền và quản lý vòng đời credential.
+Consequently, no storage choice automatically turns an XSS-vulnerable application into a secure one. You must combine XSS prevention, session/token architecture selection, privilege restrictions, and credential lifecycle management.
 
-## 2. XSS có thể làm gì trong trình duyệt?
+## 2. What Can XSS Do in a Browser?
 
-Khi JavaScript độc hại chạy trong origin của ứng dụng, nó có thể:
+When malicious JavaScript executes inside an application's origin, it can:
 
-1. Đọc localStorage, sessionStorage, IndexedDB và dữ liệu JavaScript mà trang có thể truy cập.
-2. Đọc token được giữ trong biến toàn cục, closure hoặc state của ứng dụng nếu tìm được đường truy cập; kể cả khi không đọc được trực tiếp, nó có thể gọi chức năng dùng token.
-3. Gửi request cùng origin; trình duyệt tự đính kèm cookie phù hợp với request.
-4. Đọc response từ API cùng origin hoặc từ origin khác nếu chính sách CORS cho phép.
-5. Đọc dữ liệu DOM, form, nội dung hiển thị và những dữ liệu nhạy cảm khác mà trang đã tải.
-6. Thay đổi giao diện, tạo form giả, đánh cắp thông tin người dùng hoặc thao túng thao tác trước khi gửi.
-7. Duy trì hoạt động độc hại trong thời gian trang còn mở, hoặc cài persistence nếu ứng dụng cho phép các cơ chế lưu trữ/script phù hợp.
+1. Read `localStorage`, `sessionStorage`, `IndexedDB`, and JavaScript data accessible to the page.
+2. Read tokens stored in global variables, closures, or application state if an access path exists; even without direct reads, it can invoke token-using functionality.
+3. Send same-origin requests; the browser automatically attaches matching cookies.
+4. Read responses from same-origin APIs, or from other origins if CORS policy permits.
+5. Read DOM content, forms, displayed content, and other sensitive data already loaded by the page.
+6. Alter the UI, render fake forms, steal user credentials, or manipulate operations before submission.
+7. Maintain malicious activity while the page stays open, or establish persistence if the application allows suitable storage/script mechanisms.
 
-Một XSS có thể gây thiệt hại ngay cả khi token không thể bị trích xuất. Ví dụ, mã độc có thể gọi endpoint chuyển tiền bằng phiên hiện tại, thay đổi địa chỉ nhận hàng hoặc đọc dữ liệu cá nhân rồi gửi dữ liệu đó ra ngoài.
+XSS can cause damage even when tokens cannot be extracted. For instance, malicious code can invoke a funds-transfer endpoint under the active session, change a shipping address, or read personal data and exfiltrate it.
 
-### Stored, reflected và DOM-based XSS
+### Stored, Reflected, and DOM-Based XSS
 
-| Loại XSS | Cách xảy ra | Ví dụ |
+| XSS Type | How It Occurs | Example |
 | --- | --- | --- |
-| Stored XSS | Payload độc hại được lưu ở máy chủ hoặc kho dữ liệu rồi hiển thị cho người dùng | Bình luận chứa HTML/script không được xử lý an toàn |
-| Reflected XSS | Payload từ request được phản chiếu vào response mà không encode đúng ngữ cảnh | Giá trị query được chèn thẳng vào HTML |
-| DOM-based XSS | JavaScript phía client đưa dữ liệu không tin cậy vào DOM sink nguy hiểm | Lấy location/hash rồi gán vào innerHTML |
+| Stored XSS | Malicious payload is saved on the server or data store and later displayed to users | Comments containing unsafely handled HTML/script |
+| Reflected XSS | Payload from a request is reflected into the response without context-appropriate encoding | Query value inserted directly into HTML |
+| DOM-based XSS | Client-side JavaScript passes untrusted data into a dangerous DOM sink | Reading `location`/`hash` and assigning to `innerHTML` |
 
-Đối với token storage, cả ba loại đều có thể tạo cùng một kết quả: JavaScript chạy trong origin có thể truy cập dữ liệu và thực hiện request như ứng dụng.
+Regarding token storage, all three types can produce the same outcome: JavaScript running in the origin can access data and execute requests as the application.
 
-## 3. So sánh các phương án lưu trữ token
+## 3. Comparing Token Storage Options
 
-Không nên chỉ hỏi “token nằm ở đâu là an toàn nhất?”. Cần xét token có thể bị đọc bởi JavaScript không, trình duyệt có tự gửi nó theo request không, dữ liệu tồn tại bao lâu và ứng dụng có thể giới hạn quyền ra sao.
+Do not ask merely "where is the safest place for a token?" Consider whether JavaScript can read the token, whether the browser sends it automatically on requests, how long data persists, and how the application can restrict privileges.
 
-| Phương án | JavaScript cùng origin đọc trực tiếp? | Trình duyệt tự gửi theo request? | Giới hạn chính |
+| Option | Directly Readable by Same-Origin JavaScript? | Automatically Sent by Browser with Requests? | Key Limitations |
 | --- | --- | --- | --- |
-| localStorage | Có | Không | XSS có thể đọc và exfiltrate token; dữ liệu tồn tại qua lần mở trình duyệt |
-| sessionStorage | Có | Không | XSS có thể đọc token trong tab; phạm vi tồn tại ngắn hơn localStorage nhưng không tạo ranh giới chống XSS |
-| IndexedDB | Có, qua API bất đồng bộ | Không | XSS cùng origin có thể truy cập database; không phải kho bí mật |
-| JavaScript memory | Có thể truy cập hoặc sử dụng qua code của trang | Không | Giảm lưu trữ lâu dài, nhưng XSS đang chạy có thể dùng phiên hiện tại |
-| Cookie HttpOnly | Không đọc bằng document.cookie | Có, theo domain/path/SameSite và điều kiện cookie | Giảm đánh cắp trực tiếp; tăng yêu cầu phòng CSRF |
-| Backend-for-Frontend (BFF) | Browser không giữ access/refresh token của upstream | Browser gửi session cookie tới BFF | Giảm token exfiltration; XSS vẫn có thể gọi BFF dưới phiên người dùng |
-| Web Worker/Service Worker | Không đọc trực tiếp state riêng của worker nếu thiết kế cô lập đúng | Worker có thể thực hiện request theo quyền được cấp | Không phải ranh giới chống XSS tuyệt đối; script độc hại có thể gọi API worker mà ứng dụng phơi bày |
+| `localStorage` | Yes | No | XSS can read and exfiltrate tokens; data persists across browser restarts |
+| `sessionStorage` | Yes | No | XSS can read tokens in the tab; shorter lifetime than `localStorage` yet creates no XSS boundary |
+| `IndexedDB` | Yes, via async API | No | Same-origin XSS can query database; not a secret store |
+| JavaScript memory | Accessible or usable via page code | No | Reduces long-term storage, yet active XSS can use the current session |
+| `HttpOnly` Cookie | Not readable via `document.cookie` | Yes, per domain/path/SameSite and cookie rules | Reduces direct theft; increases CSRF protection requirements |
+| Backend-for-Frontend (BFF) | Browser does not hold upstream access/refresh tokens | Browser sends session cookie to BFF | Reduces token exfiltration; XSS can still call BFF under user session |
+| Web Worker/Service Worker | Private worker state not directly readable if properly isolated | Worker can issue requests under granted permissions | Not an absolute boundary against XSS; malicious scripts can call worker APIs exposed by the app |
 
 ### localStorage
 
-localStorage lưu dữ liệu theo origin và tồn tại qua các lần đóng/mở tab hoặc trình duyệt cho tới khi bị xóa. Nó thuận tiện cho SPA cần giữ trạng thái đăng nhập sau reload, nhưng mọi JavaScript chạy cùng origin đều có thể đọc dữ liệu.
+`localStorage` stores data per origin and persists across tab/browser close and reopen cycles until deleted. It is convenient for SPAs needing to preserve login state across reloads, yet all JavaScript running in the same origin can read the data.
 
-Nếu access token hoặc refresh token được lưu ở đây, XSS có thể đọc token và gửi ra ngoài. Refresh token thường có giá trị cao hơn vì có thể dùng để lấy access token mới; lưu refresh token dài hạn trong localStorage làm tăng hậu quả của XSS.
+If access tokens or refresh tokens are stored here, XSS can read and exfiltrate them. Refresh tokens typically carry higher value because they can mint new access tokens; storing long-lived refresh tokens in `localStorage` amplifies XSS impact.
 
-localStorage không tự gửi token theo request, nên không có cùng đặc tính CSRF tự động như cookie. Tuy nhiên, điều đó không bảo vệ khỏi XSS: script độc hại có thể đọc token rồi tự thêm Authorization header vào request, hoặc gọi API qua code ứng dụng.
+`localStorage` does not auto-send tokens with requests, so it lacks cookie-style automatic CSRF behavior. However, that provides no protection against XSS: malicious scripts can read the token and manually add an `Authorization` header, or invoke APIs via application code.
 
 ### sessionStorage
 
-sessionStorage thường gắn với một browsing context/tab và có vòng đời ngắn hơn localStorage. Đóng tab thường kết thúc phiên lưu trữ đó. Nhưng dữ liệu vẫn đọc được bởi JavaScript cùng origin, nên XSS trong tab có thể đánh cắp token hoặc dùng token để gọi API.
+`sessionStorage` is typically tied to a browsing context/tab and has a shorter lifetime than `localStorage`. Closing the tab usually ends that storage session. Yet data remains readable by same-origin JavaScript, so XSS inside the tab can steal the token or use it to call APIs.
 
-Việc token không tồn tại lâu sau khi đóng tab có thể giảm thời gian phơi nhiễm, nhưng không làm token an toàn trong thời gian trang đang hoạt động. sessionStorage không phải biện pháp phòng XSS.
+The fact that tokens do not linger after tab closure can reduce exposure duration, but it does not make tokens safe while the page is active. `sessionStorage` is not an XSS mitigation.
 
 ### IndexedDB
 
-IndexedDB là kho dữ liệu phía client hỗ trợ dữ liệu có cấu trúc và dung lượng lớn hơn Web Storage. Nó không phải secure storage. JavaScript cùng origin có thể mở database và đọc dữ liệu nếu biết schema hoặc tìm được object store.
+`IndexedDB` is a client-side database supporting structured data and larger capacities than Web Storage. It is not secure storage. Same-origin JavaScript can open the database and read data if it knows the schema or discovers object stores.
 
-Đưa token vào IndexedDB không ngăn XSS truy cập. Mã độc có thể enumerate database, gọi các API của ứng dụng để lấy dữ liệu hoặc chờ thao tác sử dụng token. IndexedDB phù hợp cho dữ liệu ứng dụng offline khi có kiểm soát, không phải nơi cất bearer credential để chống mã độc cùng origin.
+Putting tokens into `IndexedDB` does not block XSS access. Malicious code can enumerate databases, call application APIs to retrieve data, or wait for token usage. `IndexedDB` suits controlled offline application data, not storing bearer credentials against same-origin malicious code.
 
-### JavaScript memory
+### JavaScript Memory
 
-Giữ access token trong memory thay vì persistent storage giúp token biến mất khi trang/ứng dụng bị đóng hoặc reload, trừ khi token được lấy lại từ một cơ chế khác. Điều này giảm thời gian tồn tại của token trên thiết bị và tránh token nằm lâu trong localStorage/IndexedDB.
+Keeping access tokens in memory instead of persistent storage ensures tokens vanish when the page/app is closed or reloaded, unless re-acquired via another mechanism. This shortens token residency on the device and avoids leaving tokens in `localStorage`/`IndexedDB`.
 
-Tuy nhiên, memory không phải vùng bí mật chống XSS. Mã độc chạy trong cùng trang có thể gọi chức năng gửi request, hook API hoặc truy cập state nếu ứng dụng để lộ đường tham chiếu. Dù token được giữ trong closure, XSS vẫn có thể thao tác với ứng dụng trong thời gian phiên hoạt động.
+However, memory is not a secret zone against XSS. Malicious code executing in the same page can invoke request-sending functions, hook APIs, or access state if the app exposes reference paths. Even with tokens held inside closures, XSS can still drive the application while the session is active.
 
-Memory storage phù hợp hơn khi kết hợp access token ngắn hạn, Authorization Code + PKCE và một chiến lược refresh được thiết kế cẩn thận. Không nên cho rằng chỉ cần đưa token khỏi localStorage là đã giải quyết XSS.
+Memory storage works better when paired with short-lived access tokens, Authorization Code + PKCE, and a carefully designed refresh strategy. Do not assume merely moving tokens out of `localStorage` solves XSS.
 
-### Cookie HttpOnly
+### HttpOnly Cookies
 
-Cookie có thuộc tính HttpOnly không thể được JavaScript đọc bằng document.cookie. Khi kết hợp Secure và SameSite phù hợp, cookie có thể giảm nguy cơ token/session identifier bị exfiltrate trực tiếp và hạn chế một số request cross-site.
+Cookies with the `HttpOnly` attribute cannot be read by JavaScript via `document.cookie`. Combined with `Secure` and appropriate `SameSite`, cookies can reduce direct exfiltration of tokens/session identifiers and curb certain cross-site requests.
 
-Nhưng cookie được trình duyệt tự động gửi kèm request phù hợp. Nếu XSS chạy trong origin ứng dụng, nó vẫn có thể gửi request cùng origin bằng cookie phiên hiện tại. HttpOnly bảo vệ giá trị cookie khỏi việc đọc trực tiếp; nó không ngăn mã độc sử dụng phiên.
+Yet browsers send cookies automatically with matching requests. If XSS runs in the application origin, it can still dispatch same-origin requests using the active session cookie. `HttpOnly` protects the cookie value from direct reading; it does not prevent malicious code from using the session.
 
-Cookie-based authentication còn phải phòng CSRF vì trình duyệt tự đính kèm cookie. Cần chọn SameSite, CSRF token, kiểm tra Origin/Referer và các biện pháp phù hợp với kiến trúc.
+Cookie-based authentication must also defend against CSRF because browsers attach cookies automatically. Choose `SameSite`, CSRF tokens, `Origin`/`Referer` checks, and controls fitting the architecture.
 
 ### Backend-for-Frontend (BFF)
 
-Với BFF, browser giữ một session cookie (thường là opaque session identifier) còn access token/refresh token được lưu và sử dụng ở phía server. BFF gọi API downstream bằng access token tương ứng.
+With a BFF, the browser holds a session cookie (typically an opaque session identifier) while access/refresh tokens are stored and used server-side. The BFF calls downstream APIs using the corresponding access token.
 
-Lợi ích:
+Benefits:
 
-- JavaScript trong browser không có access token/refresh token của upstream để đọc trực tiếp.
-- Token OAuth không phải đi qua Web Storage hoặc DOM.
-- Server có thể quản lý refresh, rotation, revocation và token exchange tập trung.
-- Browser chỉ cần cookie phiên với thuộc tính bảo vệ phù hợp.
+- Browser JavaScript has no upstream access/refresh tokens to read directly.
+- OAuth tokens never pass through Web Storage or the DOM.
+- The server can centralize refresh, rotation, revocation, and token exchange.
+- The browser only needs a session cookie with proper protective attributes.
 
-Giới hạn:
+Limitations:
 
-- XSS vẫn có thể gửi request tới BFF bằng cookie HttpOnly đang hoạt động.
-- Nếu BFF cho phép thao tác nhạy cảm mà không kiểm tra CSRF/ủy quyền, mã độc có thể thực hiện thao tác đó.
-- BFF trở thành thành phần bảo mật quan trọng, cần quản lý session, CSRF, origin, rate limit và quyền downstream.
-- Session cookie bị đánh cắp qua các kênh khác vẫn có thể bị lạm dụng cho tới khi hết hạn hoặc bị thu hồi.
+- XSS can still send requests to the BFF using the active `HttpOnly` cookie.
+- If the BFF permits sensitive operations without CSRF/authorization checks, malicious code can execute them.
+- The BFF becomes a critical security component requiring session, CSRF, origin, rate-limit, and downstream authorization management.
+- A session cookie stolen via other channels can still be abused until expiration or revocation.
 
-BFF thường là lựa chọn mạnh khi muốn tránh để OAuth bearer token tồn tại trong JavaScript của browser, nhưng không thay thế việc phòng XSS.
+A BFF is often a strong choice when avoiding OAuth bearer tokens in browser JavaScript, though it does not replace XSS prevention.
 
-## 4. HttpOnly giảm được điều gì và không giảm được điều gì?
+## 4. What Does HttpOnly Mitigate and What Does It Not?
 
-HttpOnly là thuộc tính của cookie. Nó yêu cầu trình duyệt không cho script truy cập cookie qua các API như document.cookie. Đây là một biện pháp giảm khả năng đánh cắp giá trị cookie qua XSS.
+`HttpOnly` is a cookie attribute. It instructs the browser to block scripts from accessing the cookie through APIs such as `document.cookie`. It reduces the likelihood of stealing cookie values via XSS.
 
-Ví dụ cookie session:
+Example session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Secure: chỉ gửi cookie qua kết nối an toàn HTTPS, ngoại trừ các quy tắc đặc biệt của môi trường local được trình duyệt định nghĩa.
-- HttpOnly: không cho JavaScript đọc cookie qua document.cookie.
-- SameSite=Lax: hạn chế cookie được gửi trong một số ngữ cảnh cross-site; cần đánh giá luồng đăng nhập/redirect thực tế.
-- Prefix __Host-: yêu cầu Secure, Path=/ và không có thuộc tính Domain, giúp cookie bị giới hạn theo host.
+- `Secure`: sends the cookie only over secure HTTPS connections, subject to browser-defined special rules for local environments.
+- `HttpOnly`: blocks JavaScript from reading the cookie via `document.cookie`.
+- `SameSite=Lax`: restricts sending cookies in certain cross-site contexts; evaluate real login/redirect flows.
+- `__Host-` prefix: requires `Secure`, `Path=/`, and no `Domain` attribute, scoping the cookie to the host.
 
-Cookie nên có thời hạn phù hợp với vòng đời session. Không dùng Max-Age/Expires quá dài chỉ để tránh đăng nhập lại; cần có idle timeout, absolute lifetime và cơ chế thu hồi session phía server.
+Cookies should have lifetimes aligned with the session lifecycle. Do not set excessively long `Max-Age`/`Expires` values just to avoid re-login; enforce idle timeouts, absolute lifetimes, and server-side session revocation.
 
-### Kịch bản HttpOnly vẫn bị XSS lạm dụng
+### Scenario Where HttpOnly Is Still Abused by XSS
 
-Giả sử ứng dụng có cookie HttpOnly và endpoint:
+Suppose an application uses an `HttpOnly` cookie and has an endpoint:
 
 ~~~http
 POST /api/transfers HTTP/1.1
@@ -138,51 +138,51 @@ Content-Type: application/json
 {"to":"attacker-account","amount":1000}
 ~~~
 
-Nếu XSS chạy trên app.example, script không thể đọc giá trị cookie nhưng có thể gửi fetch tới /api/transfers. Trình duyệt tự gửi cookie phù hợp. Nếu endpoint không có kiểm soát CSRF và kiểm tra quyền nghiệp vụ, giao dịch có thể được thực hiện.
+If XSS executes on `app.example`, the script cannot read the cookie value, yet it can send a `fetch` to `/api/transfers`. The browser attaches the matching cookie automatically. If the endpoint lacks CSRF controls and business authorization checks, the transaction can succeed.
 
-HttpOnly vì vậy giúp giảm token theft, nhưng không ngăn authenticated action, data exfiltration từ response mà script có thể đọc, hoặc thao túng UI.
+`HttpOnly` therefore helps mitigate token theft, but does not prevent authenticated actions, data exfiltration from script-readable responses, or UI manipulation.
 
-## 5. Cookie và CSRF: đánh đổi cần xử lý
+## 5. Cookies and CSRF: Trade-offs to Address
 
-CSRF xảy ra khi trình duyệt của người dùng bị dụ gửi request tới một site mà họ đã đăng nhập, và cookie xác thực tự động được đính kèm. Vì cookie tự gửi, API dựa vào cookie cần biện pháp chống CSRF.
+CSRF happens when a user's browser is tricked into sending a request to a site where they are logged in, and the authentication cookie is attached automatically. Because cookies auto-send, cookie-based APIs need CSRF defenses.
 
 ### SameSite
 
-| Giá trị | Hành vi khái quát | Lưu ý |
+| Value | General Behavior | Notes |
 | --- | --- | --- |
-| Strict | Cookie chỉ được gửi trong ngữ cảnh same-site | Bảo vệ mạnh hơn với một số luồng cross-site, nhưng có thể ảnh hưởng điều hướng từ site ngoài và luồng đăng nhập |
-| Lax | Cookie được gửi trong phần lớn ngữ cảnh same-site và một số điều hướng top-level an toàn | Là lựa chọn cân bằng phổ biến; không thay thế toàn bộ CSRF defense |
-| None | Cho phép cookie trong ngữ cảnh cross-site nếu đáp ứng yêu cầu Secure của trình duyệt | Cần thiết cho một số kiến trúc cross-site, nhưng yêu cầu CSRF defense chặt hơn |
+| `Strict` | Cookie sent only in same-site contexts | Stronger protection on some cross-site flows, yet may affect navigation from external sites and login flows |
+| `Lax` | Cookie sent in most same-site contexts and certain safe top-level navigations | Common balanced default; does not replace full CSRF defenses |
+| `None` | Allows cookies in cross-site contexts if browser `Secure` requirements are met | Necessary for some cross-site architectures, yet demands stricter CSRF defenses |
 
-SameSite dựa trên khái niệm site của trình duyệt, không hoàn toàn giống origin. Hai subdomain khác nhau có thể được xem là same-site; do đó không nên coi SameSite là biện pháp duy nhất để bảo vệ ứng dụng nhiều subdomain.
+`SameSite` relies on the browser's concept of a site, which is not identical to origin. Two distinct subdomains may be considered same-site; therefore, do not rely on `SameSite` as the sole defense for multi-subdomain applications.
 
-### CSRF defense bổ sung
+### Additional CSRF Defenses
 
-Với cookie-authenticated state-changing request, cân nhắc kết hợp:
+For cookie-authenticated state-changing requests, consider combining:
 
-1. Synchronizer CSRF token hoặc signed double-submit token được ràng buộc với session.
-2. Kiểm tra Origin; dùng Referer như phương án bổ sung khi phù hợp.
-3. Fetch Metadata headers như Sec-Fetch-Site để từ chối request cross-site ngoài dự kiến.
-4. Yêu cầu custom header cho API và cấu hình CORS chính xác; không cho phép origin tùy ý kết hợp credentials.
-5. Không dùng GET cho thao tác thay đổi trạng thái.
-6. Kiểm tra quyền và xác nhận bổ sung cho giao dịch nhạy cảm.
+1. Synchronizer CSRF tokens or session-bound signed double-submit tokens.
+2. `Origin` verification; use `Referer` as a fallback signal where appropriate.
+3. Fetch Metadata headers such as `Sec-Fetch-Site` to reject unexpected cross-site requests.
+4. Requiring custom headers for APIs with exact CORS configuration; never combine arbitrary origins with credentials.
+5. Never using `GET` for state-changing actions.
+6. Authorization checks and additional confirmation for sensitive transactions.
 
-CORS không phải CSRF defense độc lập. CORS chủ yếu kiểm soát việc JavaScript ở origin khác có được đọc response hay không; một số request cross-site vẫn có thể được gửi mà không cần đọc response.
+CORS is not a standalone CSRF defense. CORS mainly controls whether JavaScript at another origin can read responses; some cross-site requests can still be sent without reading responses.
 
-CSRF token cũng không phải cách phòng XSS. Nếu XSS chạy cùng origin, nó có thể thường đọc token CSRF từ DOM hoặc gọi endpoint lấy token rồi sử dụng nó. Phòng chống XSS và CSRF cần được triển khai song song.
+CSRF tokens are not an XSS prevention mechanism either. If XSS runs in the same origin, it can often read the CSRF token from the DOM or call the token-issuing endpoint and use it. XSS prevention and CSRF protection must be implemented in parallel.
 
-## 6. BFF so với SPA giữ token trực tiếp
+## 6. BFF vs. SPA Holding Tokens Directly
 
-Hai kiến trúc thường gặp:
+Two common architectures:
 
 ~~~mermaid
 flowchart TD
-    subgraph SPA["SPA giữ token trong browser"]
+    subgraph SPA["SPA holding tokens in browser"]
       A["Browser JavaScript"] --> B["localStorage / memory"]
       B --> C["Access token"]
       C --> D["Resource API"]
     end
-    subgraph BFF["BFF giữ token phía server"]
+    subgraph BFF["BFF holding tokens server-side"]
       E["Browser"] --> F["HttpOnly session cookie"]
       F --> G["BFF server"]
       G --> H["Server-side token store"]
@@ -191,177 +191,177 @@ flowchart TD
     end
 ~~~
 
-| Tiêu chí | SPA giữ token trực tiếp | BFF |
+| Criterion | SPA Holding Tokens Directly | BFF |
 | --- | --- | --- |
-| Token OAuth có trong JavaScript | Thường có nếu browser gọi API trực tiếp | Không cần đưa token upstream xuống browser |
-| XSS đọc access token | Có thể nếu token ở Web Storage hoặc state có thể truy cập | Thường không đọc được token upstream |
-| XSS thực hiện hành động | Có thể gọi API bằng token | Có thể gọi BFF bằng session cookie |
-| CSRF | Bearer token trong Authorization header không tự gửi như cookie; vẫn cần đánh giá các endpoint khác | Cần CSRF defense cho cookie-authenticated request |
-| Refresh token | Rất nhạy cảm nếu lưu trong browser; cần rotation và bảo vệ chặt | BFF có thể giữ và refresh ở server |
-| Vận hành | Ít thành phần server hơn, nhưng browser chịu trách nhiệm quản lý token | Cần vận hành session store/BFF và bảo vệ server-side token |
+| OAuth tokens in JavaScript | Usually present if browser calls APIs directly | No need to send upstream tokens to browser |
+| XSS reads access token | Possible if token is in Web Storage or accessible state | Typically cannot read upstream tokens |
+| XSS performs actions | Can call APIs using token | Can call BFF using session cookie |
+| CSRF | Bearer token in `Authorization` header does not auto-send like cookies; still assess other endpoints | Requires CSRF defense for cookie-authenticated requests |
+| Refresh token | Very sensitive if stored in browser; requires rotation and tight protection | BFF can store and refresh on the server |
+| Operations | Fewer server components, but browser manages tokens | Must operate session store/BFF and protect server-side tokens |
 
-BFF làm giảm khả năng lấy token OAuth thô từ browser, nhưng nếu ứng dụng có XSS, mã độc vẫn có thể hành động bằng phiên của người dùng. Với thao tác rủi ro cao, cần kiểm tra quyền phía server, re-authentication/step-up và xác nhận giao dịch theo policy.
+A BFF lowers the risk of raw OAuth tokens being extracted from the browser, yet if the app has XSS, malicious code can still act under the user's session. For high-risk operations, enforce server-side authorization, re-authentication/step-up, and transaction confirmation per policy.
 
-## 7. Phòng chống XSS ở lớp ứng dụng
+## 7. Preventing XSS at the Application Layer
 
-Lựa chọn nơi lưu token chỉ là một phần. Phòng XSS phải xử lý nơi dữ liệu không tin cậy đi vào HTML, DOM, script, URL và CSS.
+Choosing where to store tokens is only part of the solution. XSS prevention must address where untrusted data enters HTML, DOM, scripts, URLs, and CSS.
 
-### Encode theo đúng ngữ cảnh
+### Context-Appropriate Encoding
 
-- Khi đưa dữ liệu vào HTML text, dùng HTML text encoding.
-- Khi đưa vào HTML attribute, dùng attribute encoding và tránh attribute nguy hiểm như event handler.
-- Khi đưa vào JavaScript, CSS hoặc URL context, dùng quy tắc encoding riêng và tránh nối chuỗi động.
-- Ưu tiên template/DOM API có auto-escaping.
-- Không dùng một hàm encode chung cho mọi ngữ cảnh.
+- When inserting data into HTML text, apply HTML text encoding.
+- When inserting into HTML attributes, apply attribute encoding and avoid dangerous attributes such as event handlers.
+- When inserting into JavaScript, CSS, or URL contexts, apply context-specific encoding rules and avoid dynamic string concatenation.
+- Prefer template/DOM APIs with auto-escaping.
+- Do not use a single generic encode function across all contexts.
 
-Input validation giúp kiểm tra dữ liệu theo schema, nhưng không thay thế output encoding. Dữ liệu hợp lệ về mặt nghiệp vụ vẫn có thể chứa ký tự cần encode khi hiển thị.
+Input validation checks data against a schema, yet does not replace output encoding. Business-valid data can still contain characters requiring encoding upon display.
 
-### Tránh DOM sink nguy hiểm
+### Avoid Dangerous DOM Sinks
 
-Không đưa dữ liệu không tin cậy trực tiếp vào:
+Never pass untrusted data directly into:
 
-- innerHTML, outerHTML hoặc document.write.
-- eval, Function hoặc API thực thi chuỗi như mã.
-- setTimeout/setInterval với chuỗi mã.
-- URL điều hướng hoặc resource mà không kiểm tra scheme/host.
-- Các thuộc tính event handler như onclick được tạo từ chuỗi.
+- `innerHTML`, `outerHTML`, or `document.write`.
+- `eval`, `Function`, or APIs that execute strings as code.
+- `setTimeout`/`setInterval` with string code arguments.
+- Navigation or resource URLs without validating scheme/host.
+- Event handler attributes like `onclick` constructed from strings.
 
-Ưu tiên textContent, createElement, setAttribute với tên thuộc tính đã kiểm soát và các API DOM an toàn. Nếu phải hiển thị HTML giàu định dạng do người dùng tạo, dùng sanitizer được duy trì tốt với allowlist phần tử/thuộc tính; không tự viết bộ lọc bằng regex.
+Prefer `textContent`, `createElement`, `setAttribute` with controlled attribute names, and safe DOM APIs. If rich user-supplied HTML must be rendered, use a well-maintained sanitizer with an element/attribute allowlist; never hand-roll regex filters.
 
-### Content Security Policy và Trusted Types
+### Content Security Policy and Trusted Types
 
-Content Security Policy (CSP) có thể giới hạn nguồn script, ưu tiên nonce/hash cho script được phép và giảm khả năng thực thi script inline tùy ý. CSP nên được triển khai theo từng giai đoạn: bắt đầu Report-Only, xử lý vi phạm hợp lệ, rồi chuyển sang enforce.
+Content Security Policy (CSP) can constrain script sources, prefer nonces/hashes for allowed scripts, and reduce arbitrary inline script execution. CSP should roll out in phases: start in Report-Only, resolve legitimate violations, then switch to enforce.
 
-Tránh phụ thuộc vào unsafe-inline hoặc unsafe-eval nếu không có lý do đặc biệt. Trusted Types có thể giúp kiểm soát dữ liệu đi vào các DOM injection sink bằng cách yêu cầu tạo giá trị qua policy đã định nghĩa.
+Avoid relying on `unsafe-inline` or `unsafe-eval` without compelling justification. Trusted Types can help govern data entering DOM injection sinks by requiring values to be created through defined policies.
 
-CSP và Trusted Types là lớp phòng thủ bổ sung. Chúng không bảo đảm ứng dụng không có XSS và không thay thế encode, sanitize, kiểm soát dependency hay review code.
+CSP and Trusted Types are supplementary defense layers. They do not guarantee an XSS-free application and do not replace encoding, sanitization, dependency controls, or code review.
 
-### Kiểm soát script bên thứ ba
+### Control Third-Party Scripts
 
-Script analytics, tag manager, quảng cáo, widget và dependency phía client chạy trong trang có thể có quyền đọc dữ liệu mà trang truy cập được. Giảm số lượng script bên thứ ba, pin phiên bản, dùng Subresource Integrity khi phù hợp, kiểm soát quyền cập nhật và giám sát thay đổi dependency.
+Analytics scripts, tag managers, ads, widgets, and client-side dependencies running on the page can read data accessible to the page. Minimize third-party scripts, pin versions, use Subresource Integrity where appropriate, control update permissions, and monitor dependency changes.
 
-Không đưa token vào global JavaScript object hoặc data attribute chỉ để nhiều script dễ truy cập. Giảm dữ liệu nhạy cảm có sẵn trong DOM và tránh đưa credential vào log, error report hoặc telemetry.
+Do not place tokens in global JavaScript objects or data attributes merely for easy access across scripts. Minimize sensitive data present in the DOM and avoid putting credentials in logs, error reports, or telemetry.
 
-## 8. Quản lý vòng đời token để giảm tác động XSS
+## 8. Token Lifecycle Management to Mitigate XSS Impact
 
-Ngay cả khi lựa chọn storage phù hợp, cần giảm giá trị và thời gian sử dụng của token:
+Even with proper storage choices, reduce token value and window of use:
 
-- Access token có thời hạn ngắn, audience hẹp và scope tối thiểu.
-- Refresh token cần được bảo vệ nghiêm ngặt; với public client, áp dụng refresh token rotation hoặc sender-constraining theo chính sách AS.
-- Phát hiện refresh token reuse và thu hồi token family/session khi có dấu hiệu compromise theo chính sách.
-- Có khả năng revoke session/token và vô hiệu hóa phiên ở server.
-- Không cấp quyền quản trị chỉ dựa trên một claim chưa được kiểm tra theo profile.
-- Yêu cầu step-up/re-authentication cho thao tác nhạy cảm.
-- Không ghi access token, refresh token, cookie session hoặc Authorization header vào log.
-- Không đặt token trong query string, URL fragment, analytics event hoặc browser history.
+- Short-lived access tokens, narrow audiences, and minimal scopes.
+- Refresh tokens must be tightly protected; for public clients, apply refresh token rotation or sender-constraining per AS policy.
+- Detect refresh token reuse and revoke the token family/session upon signs of compromise per policy.
+- Support session/token revocation and server-side session invalidation.
+- Never grant administrative privileges based solely on a claim unverified per profile.
+- Require step-up/re-authentication for sensitive operations.
+- Never log access tokens, refresh tokens, session cookies, or `Authorization` headers.
+- Never place tokens in query strings, URL fragments, analytics events, or browser history.
 
-### DPoP và sender-constrained token
+### DPoP and Sender-Constrained Tokens
 
-DPoP hoặc mTLS có thể giảm giá trị của token bị đánh cắp bằng cách ràng buộc token với khóa/chứng thư của client. Nhưng nếu XSS chạy trong browser, nó có thể cố gắng sử dụng chức năng ký proof mà ứng dụng cung cấp hoặc thực hiện request ngay trong trình duyệt.
+DPoP or mTLS can reduce the value of a stolen token by binding it to the client's key/certificate. However, if XSS runs in the browser, it may attempt to invoke proof-signing functions exposed by the app or execute requests directly within the browser.
 
-Khóa WebCrypto không extractable có thể làm khó việc xuất private key thô, nhưng không tự ngăn mã độc cùng origin gọi API ký nếu ứng dụng phơi bày chức năng đó. Sender constraint giúp giảm replay từ môi trường khác; nó không phải biện pháp chữa XSS.
+A non-extractable WebCrypto key makes exporting the raw private key harder, yet does not by itself prevent same-origin malicious code from calling signing APIs if exposed by the app. Sender constraints mitigate replay from another environment; they are not a cure for XSS.
 
-## 9. Các phương án lưu trữ theo từng bối cảnh
+## 9. Storage Options by Context
 
-### SPA gọi API trực tiếp
+### SPA Calling APIs Directly
 
-Nếu browser trực tiếp gọi resource server:
+If the browser calls resource servers directly:
 
-1. Ưu tiên Authorization Code Flow với PKCE cho public client.
-2. Giữ access token trong memory nếu có thể đáp ứng trải nghiệm và refresh strategy.
-3. Tránh lưu refresh token dài hạn trong localStorage hoặc sessionStorage.
-4. Nếu AS cấp refresh token cho public client, tuân thủ yêu cầu rotation hoặc sender-constraining và phát hiện reuse theo RFC 9700.
-5. Giới hạn access token theo audience, scope và thời hạn.
-6. Phòng XSS ở toàn bộ origin; không coi memory là ranh giới bảo mật.
+1. Prefer Authorization Code Flow with PKCE for public clients.
+2. Keep access tokens in memory if UX and refresh strategy allow.
+3. Avoid storing long-lived refresh tokens in `localStorage` or `sessionStorage`.
+4. If the AS issues refresh tokens to public clients, comply with rotation or sender-constraining and reuse detection per RFC 9700.
+5. Restrict access tokens by audience, scope, and lifetime.
+6. Defend against XSS across the entire origin; never treat memory as a security boundary.
 
-### Ứng dụng browser dùng cookie session
+### Browser Application Using Session Cookies
 
-Nếu server quản lý session:
+If the server manages sessions:
 
-1. Dùng cookie session với Secure, HttpOnly và SameSite phù hợp.
-2. Ưu tiên cookie host-only; cân nhắc prefix __Host- với Path=/ và không có Domain.
-3. Bảo vệ state-changing request bằng CSRF token và kiểm tra origin/Fetch Metadata.
-4. Xoay session identifier sau đăng nhập hoặc thay đổi đặc quyền.
-5. Đặt idle timeout, absolute lifetime và thu hồi session phía server.
-6. Vẫn phòng XSS vì mã độc có thể thao tác qua session cookie.
+1. Use session cookies with `Secure`, `HttpOnly`, and appropriate `SameSite`.
+2. Prefer host-only cookies; consider the `__Host-` prefix with `Path=/` and no `Domain`.
+3. Protect state-changing requests with CSRF tokens and origin/Fetch Metadata checks.
+4. Rotate session identifiers after login or privilege changes.
+5. Configure idle timeouts, absolute lifetimes, and server-side session revocation.
+6. Still prevent XSS because malicious code can act via the session cookie.
 
 ### BFF
 
-Nếu ứng dụng cần tránh đưa access/refresh token xuống browser:
+If the application must keep access/refresh tokens out of the browser:
 
-1. Giữ OAuth token ở server-side token store.
-2. Browser chỉ giữ session cookie bảo vệ bằng Secure, HttpOnly, SameSite.
-3. BFF kiểm tra CSRF, Origin, quyền, audience và scope trước khi gọi downstream.
-4. Không tạo endpoint proxy tùy ý cho browser truyền URL hoặc token đích.
-5. Giới hạn token theo resource và scope; refresh/revoke ở server.
-6. Xử lý XSS như nguy cơ thao tác trái phép dưới phiên, dù token thô không lộ.
+1. Store OAuth tokens in a server-side token store.
+2. Browser holds only a session cookie protected by `Secure`, `HttpOnly`, and `SameSite`.
+3. BFF validates CSRF, `Origin`, permissions, audience, and scopes before calling downstream.
+4. Never create an open proxy endpoint letting the browser pass arbitrary target URLs or tokens.
+5. Scope tokens to specific resources and scopes; refresh/revoke server-side.
+6. Treat XSS as an unauthorized-action risk under the session, even when raw tokens stay hidden.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi localStorage là nơi an toàn để giữ JWT | XSS có thể đọc và exfiltrate token | Dùng kiến trúc và storage theo threat model; giảm thời hạn và quyền |
-| Chuyển token sang sessionStorage rồi cho rằng đã hết XSS | XSS trong tab vẫn đọc được token | Hiểu sessionStorage chỉ giới hạn vòng đời/phạm vi, không chống XSS |
-| Cất token trong IndexedDB để “ẩn” khỏi JavaScript | Script cùng origin vẫn truy cập database | Không dùng IndexedDB như secure storage |
-| Giữ token trong memory rồi cho rằng closure bảo vệ tuyệt đối | XSS vẫn có thể gọi chức năng sử dụng token hoặc đọc state có thể truy cập | Giảm token exposure và phòng XSS; cân nhắc BFF |
-| Dùng HttpOnly nhưng không phòng CSRF | Cookie tự gửi theo request có thể bị lợi dụng | SameSite, CSRF token, Origin và Fetch Metadata |
-| Nghĩ HttpOnly chặn mọi tác động của XSS | XSS vẫn có thể gọi API và đọc response cùng origin | Phòng XSS và kiểm tra quyền phía server |
-| Dùng SameSite=None mà không có CSRF defense | Cookie được gửi trong ngữ cảnh cross-site | Bổ sung CSRF defense và cấu hình Secure |
-| Cho phép CORS mọi origin cùng credentials | Origin không tin cậy có thể đọc response nhạy cảm | Allowlist origin chính xác; không dùng wildcard với credentials |
-| Đặt access/refresh token trong URL | Token có thể lọt vào history, logs, referrer và telemetry | Truyền qua Authorization header hoặc cơ chế an toàn theo giao thức |
-| Cho rằng DPoP tự ngăn XSS | XSS có thể dùng chức năng ký/request trong browser | Xem DPoP là giảm replay; vẫn phải phòng XSS |
-| Chỉ encode input mà không encode output | Payload vẫn có thể trở thành script ở context khác | Encode theo đúng output context và sanitize HTML khi cần |
-| Dùng regex tự lọc HTML | Bỏ sót cú pháp và parser edge cases | Dùng sanitizer đã được duy trì với allowlist |
-| CSP có unsafe-inline/unsafe-eval rộng | Giảm hiệu quả hạn chế script injection | Dùng nonce/hash, report-only rồi enforce |
-| Để script bên thứ ba đọc token toàn cục | Rò rỉ credential qua dependency hoặc tag manager | Giảm script, cô lập, kiểm soát supply chain và không phơi token |
+| Treating `localStorage` as a safe place for JWTs | XSS can read and exfiltrate tokens | Choose architecture and storage per threat model; shorten lifetimes and scopes |
+| Moving tokens to `sessionStorage` and assuming XSS is solved | XSS in the tab can still read tokens | Understand `sessionStorage` only limits lifetime/scope, not XSS |
+| Hiding tokens in `IndexedDB` from JavaScript | Same-origin scripts can still access the database | Do not use `IndexedDB` as secure storage |
+| Keeping tokens in memory and assuming closures provide absolute protection | XSS can still call token-using functions or read accessible state | Minimize token exposure and prevent XSS; consider BFF |
+| Using `HttpOnly` without CSRF protection | Auto-sent cookies can be abused on requests | `SameSite`, CSRF tokens, `Origin`, and Fetch Metadata |
+| Thinking `HttpOnly` blocks all XSS impact | XSS can still call APIs and read same-origin responses | Prevent XSS and enforce server-side authorization |
+| Using `SameSite=None` without CSRF defenses | Cookies are sent in cross-site contexts | Add CSRF defenses and configure `Secure` |
+| Allowing CORS for all origins with credentials | Untrusted origins can read sensitive responses | Exact origin allowlist; never use wildcard with credentials |
+| Placing access/refresh tokens in URLs | Tokens can leak into history, logs, referrers, and telemetry | Transmit via `Authorization` header or protocol-safe mechanism |
+| Thinking DPoP prevents XSS by itself | XSS can use signing/request capabilities inside the browser | View DPoP as replay mitigation; XSS prevention remains mandatory |
+| Only encoding input without encoding output | Payloads can still become scripts in another context | Encode per exact output context and sanitize HTML when needed |
+| Using custom regex to filter HTML | Misses syntax and parser edge cases | Use a maintained allowlist-based sanitizer |
+| CSP with broad `unsafe-inline`/`unsafe-eval` | Reduces script injection containment | Use nonces/hashes, report-only then enforce |
+| Letting third-party scripts read global tokens | Credential leakage via dependencies or tag managers | Reduce scripts, isolate, control supply chain, and avoid exposing tokens |
 
-## 11. Bộ ca kiểm thử
+## 11. Test Case Suite
 
-Giả sử ứng dụng có access token và session cookie, API có thao tác đọc/ghi dữ liệu và một endpoint chuyển tiền.
+Suppose an application has access tokens and session cookies, and the API supports read/write operations plus a funds-transfer endpoint.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| XSS thử đọc localStorage có access token | Mô phỏng cho thấy token có thể bị đọc; đây là rủi ro cần loại bỏ hoặc giảm bằng kiến trúc |
-| XSS thử đọc sessionStorage/IndexedDB | Dữ liệu cùng origin có thể bị đọc; không coi các kho này là ranh giới bảo mật |
-| XSS chạy khi access token ở memory | Không giả định token an toàn; kiểm tra mã độc có thể gọi API qua code/state của ứng dụng |
-| XSS gọi API cùng origin khi cookie HttpOnly tồn tại | Request có thể mang cookie; server phải áp dụng quyền và kiểm soát hành động |
-| JavaScript đọc document.cookie với cookie HttpOnly | Không đọc được giá trị cookie HttpOnly |
-| Request thay đổi trạng thái từ site cross-site với SameSite=Lax | Kiểm tra hành vi trình duyệt thực tế và CSRF defense bổ sung |
-| Request cross-site với SameSite=None; Secure | Cookie có thể được gửi; CSRF defense phải chặn request không hợp lệ |
-| Request không có CSRF token hợp lệ | Từ chối thao tác thay đổi trạng thái |
-| Origin không nằm trong allowlist | Từ chối request theo policy |
-| CORS wildcard kết hợp credentials | Không cho phép cấu hình này; kiểm tra cấu hình bị từ chối |
-| Token xuất hiện trong query string hoặc log | Kiểm thử phải phát hiện và loại bỏ vị trí rò rỉ |
-| CSP nonce không hợp lệ cho script inline | Trình duyệt chặn script theo policy |
-| Payload người dùng được render bằng textContent | Hiển thị như văn bản, không thực thi HTML/script |
-| Rich HTML qua sanitizer allowlist | Chỉ phần tử/thuộc tính được phép còn lại |
-| Token downstream bị lộ nhưng đã hết hạn/thu hồi | Resource server từ chối token |
-| Access token có audience/scope không phù hợp | Resource server từ chối dù chữ ký hợp lệ |
-| DPoP token bị phát lại từ client không có khóa phù hợp | Proof-of-possession validation thất bại |
+| XSS attempts to read `localStorage` holding an access token | Simulation shows the token can be read; risk must be eliminated or mitigated architecturally |
+| XSS attempts to read `sessionStorage`/`IndexedDB` | Same-origin data can be read; do not treat these stores as security boundaries |
+| XSS runs while access token is in memory | Do not assume token safety; verify whether malicious code can call APIs via app code/state |
+| XSS calls same-origin API when `HttpOnly` cookie is present | Request can carry cookie; server must enforce permissions and action controls |
+| JavaScript reads `document.cookie` with `HttpOnly` cookie | Cannot read `HttpOnly` cookie value |
+| State-changing request from cross-site with `SameSite=Lax` | Verify actual browser behavior and supplementary CSRF defenses |
+| Cross-site request with `SameSite=None; Secure` | Cookie may be sent; CSRF defenses must block invalid requests |
+| Request missing valid CSRF token | Reject state-changing operation |
+| `Origin` outside allowlist | Reject request per policy |
+| CORS wildcard combined with credentials | Configuration disallowed; verify configuration is rejected |
+| Token appears in query string or logs | Tests must detect and eliminate leakage points |
+| Invalid CSP nonce for inline script | Browser blocks script per policy |
+| User payload rendered via `textContent` | Displayed as text, does not execute HTML/script |
+| Rich HTML passed through allowlist sanitizer | Only permitted elements/attributes remain |
+| Downstream token leaked but expired/revoked | Resource server rejects token |
+| Access token with mismatched audience/scope | Resource server rejects despite valid signature |
+| DPoP token replayed from client lacking matching key | Proof-of-possession validation fails |
 
-Kiểm thử XSS phải chạy trong môi trường kiểm thử được kiểm soát. Không dùng payload gây tác động tới tài khoản hoặc dữ liệu thật. Mục tiêu là xác nhận token không bị phơi bày, request trái phép bị chặn và không có quyền được cấp trước khi server kiểm tra đầy đủ.
+XSS testing must run inside controlled test environments. Never use payloads affecting real accounts or production data. The objective is to confirm tokens are not exposed, unauthorized requests are blocked, and no privileges are granted prior to full server-side verification.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- XSS cho phép mã độc chạy cùng origin; nó có thể đọc Web Storage và dùng phiên hiện tại để gọi API.
-- localStorage, sessionStorage và IndexedDB đều đọc được bởi JavaScript cùng origin; không phải secure storage chống XSS.
-- Memory giảm lưu trữ lâu dài nhưng không ngăn XSS hoạt động trong phiên đang mở.
-- HttpOnly ngăn JavaScript đọc trực tiếp cookie, nhưng browser vẫn tự gửi cookie; XSS có thể thực hiện authenticated action.
-- Cookie authentication cần CSRF defense. SameSite hữu ích nhưng không thay thế CSRF token, kiểm tra Origin và policy server.
-- BFF giữ access/refresh token phía server giúp giảm token exfiltration từ browser; XSS vẫn có thể gọi BFF dưới phiên hiện tại.
-- Phòng XSS bằng output encoding theo ngữ cảnh, DOM API an toàn, sanitizer phù hợp, CSP, Trusted Types và kiểm soát script bên thứ ba.
-- Access token ngắn hạn, scope/audience hẹp, refresh token rotation, sender constraint và khả năng revoke giúp giảm tác động khi credential bị lộ.
-- Không đặt token trong URL, browser history, log hoặc telemetry.
-- Không có lựa chọn lưu trữ nào thay thế việc phòng XSS và kiểm tra quyền ở server.
+- XSS allows malicious code to run in the same origin; it can read Web Storage and use the active session to call APIs.
+- `localStorage`, `sessionStorage`, and `IndexedDB` are all readable by same-origin JavaScript; none are secure storage against XSS.
+- Memory reduces long-term persistence but does not stop XSS from acting within an active session.
+- `HttpOnly` stops JavaScript from reading cookies directly, yet browsers still auto-send cookies; XSS can still perform authenticated actions.
+- Cookie authentication requires CSRF defenses. `SameSite` helps but does not replace CSRF tokens, `Origin` checks, and server policy.
+- A BFF holding access/refresh tokens server-side curbs browser token exfiltration; XSS can still invoke the BFF under the active session.
+- Prevent XSS using context-aware output encoding, safe DOM APIs, proper sanitizers, CSP, Trusted Types, and third-party script controls.
+- Short-lived access tokens, narrow scopes/audiences, refresh token rotation, sender constraints, and revocation shrink blast radius when credentials leak.
+- Never put tokens in URLs, browser history, logs, or telemetry.
+- No storage option replaces XSS prevention and server-side authorization checks.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): encode theo ngữ cảnh, sanitizer và các DOM sink.
-- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): giới hạn bảo mật của localStorage và sessionStorage.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie flags và quản lý vòng đời session.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): SameSite, CSRF token, Origin và Fetch Metadata.
-- [OWASP Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): triển khai CSP theo hướng defense in depth.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookie và thuộc tính quản lý cookie.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ OAuth token, refresh token rotation và sender-constrained token.
-- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients](https://www.rfc-editor.org/rfc/rfc7636): PKCE cho OAuth public clients.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): ràng buộc access token với khóa của client.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): context-aware encoding, sanitizers, and DOM sinks.
+- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): security limitations of `localStorage` and `sessionStorage`.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie flags and session lifecycle management.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html): `SameSite`, CSRF tokens, `Origin`, and Fetch Metadata.
+- [OWASP Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): implementing CSP for defense in depth.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookies and cookie management attributes.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting OAuth tokens, refresh token rotation, and sender-constrained tokens.
+- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients](https://www.rfc-editor.org/rfc/rfc7636): PKCE for OAuth public clients.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding access tokens to client keys.

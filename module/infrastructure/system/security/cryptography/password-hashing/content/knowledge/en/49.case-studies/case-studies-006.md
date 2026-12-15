@@ -1,97 +1,97 @@
-# Kịch bản credential stuffing
+# Credential Stuffing Scenario
 
-Credential stuffing là kiểu tấn công trong đó kẻ tấn công thử đăng nhập bằng các cặp tên tài khoản và mật khẩu đã bị lộ từ dịch vụ khác. Họ dựa vào thói quen tái sử dụng mật khẩu của người dùng để tìm tài khoản còn dùng cùng thông tin đăng nhập. Lưu lượng có thể đến từ nhiều địa chỉ IP, thiết bị và mạng khác nhau, khiến việc phát hiện chỉ dựa vào một nguồn IP hoặc một ngưỡng số lần thử đơn giản không đủ tin cậy.
+Credential stuffing is an attack in which adversaries attempt to log in using username-and-password pairs leaked from other services. They rely on users' habit of reusing passwords to locate accounts that still accept the same credentials. Traffic may originate from diverse IP addresses, devices, and networks, making detection based solely on a single IP source or a simple attempt threshold unreliable.
 
-Case study này mô phỏng một dịch vụ thương mại điện tử có chức năng đăng nhập bằng email và mật khẩu. Mục tiêu là nhận biết credential stuffing, hạn chế chiếm quyền tài khoản, bảo vệ người dùng và duy trì khả năng xác minh mật khẩu an toàn. Các số liệu, tên dịch vụ và mốc thời gian trong bài đều là dữ liệu giả định để học tập; chúng không đại diện cho một sự cố có thật.
+This case study models an e-commerce service with email-and-password login. The goal is to detect credential stuffing, limit account takeover, protect users, and preserve secure password verification. All figures, service names, and timelines here are hypothetical for learning purposes; they do not represent any real incident.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành tình huống, người học có thể:
+After completing this scenario, learners will be able to:
 
-- Phân biệt credential stuffing với brute force và password spraying.
-- Nhận diện tín hiệu bất thường ở cấp tài khoản, nguồn truy cập, thiết bị và phiên đăng nhập.
-- Kết hợp rate limit, kiểm tra rủi ro, MFA và kiểm soát phiên để giảm nguy cơ chiếm quyền.
-- Giải thích vai trò và giới hạn của password hashing khi mật khẩu bị tái sử dụng.
-- Ứng phó với sự cố mà không làm lộ thêm thông tin tài khoản hoặc gây khóa nhầm hàng loạt.
-- Đánh giá tác động, theo dõi phục hồi và rút ra thay đổi dài hạn có thể kiểm chứng.
+- Distinguish credential stuffing from brute force and password spraying.
+- Recognize anomalous signals across account, access source, device, and login session dimensions.
+- Combine rate limiting, risk checks, MFA, and session controls to reduce takeover risk.
+- Explain the role and limitations of password hashing when passwords are reused.
+- Respond to an incident without disclosing additional account information or causing mass false-positive lockouts.
+- Assess impact, monitor recovery, and derive verifiable long-term improvements.
 
-## Bối cảnh hệ thống giả định
+## Hypothetical System Context
 
-Dịch vụ giả định tên là Mây Market, có 1,2 triệu tài khoản khách hàng. Người dùng đăng nhập bằng email và mật khẩu; một số thao tác nhạy cảm yêu cầu MFA hoặc xác minh lại. Dịch vụ chạy nhiều vùng, có CDN/WAF, API gateway, authentication service, cơ sở dữ liệu tài khoản và hệ thống quản lý phiên.
+A hypothetical service named May Market has 1.2 million customer accounts. Users log in with email and password; certain sensitive actions require MFA or re-verification. The service runs across multiple regions with CDN/WAF, an API gateway, an authentication service, an account database, and a session management system.
 
-Luồng đăng nhập bình thường:
+Normal login flow:
 
-1. Trình duyệt hoặc ứng dụng gửi thông tin đăng nhập qua HTTPS.
-2. Edge kiểm tra giới hạn lưu lượng và tín hiệu rủi ro có sẵn.
-3. Authentication service chuẩn hóa định danh tài khoản theo quy tắc riêng, tra cứu verifier và trạng thái tài khoản.
-4. Dịch vụ xác minh mật khẩu bằng thuật toán và tham số gắn với verifier.
-5. Nếu xác minh thành công, chính sách MFA/risk engine quyết định có cần thêm bước xác minh.
-6. Dịch vụ phát hành session hoặc token; các sự kiện được ghi nhận bằng metadata đã loại bỏ bí mật.
+1. The browser or app submits credentials over HTTPS.
+2. Edge checks rate limits and available risk signals.
+3. The authentication service normalizes the account identifier per its policy and looks up the verifier and account status.
+4. The service verifies the password using the algorithm and parameters attached to the verifier.
+5. Upon successful verification, the MFA/risk engine policy decides whether additional verification is needed.
+6. The service issues a session or token; events are recorded with secret-redacted metadata.
 
-Verifier mật khẩu được lưu bằng password KDF chuyên dụng. Trong tình huống giả định, phần lớn tài khoản mới dùng Argon2id; một cohort tài khoản cũ vẫn dùng bcrypt. Mỗi verifier có salt riêng. Một số môi trường dùng pepper được bảo vệ trong KMS; thông tin trong log chỉ chứa mã phiên bản khóa, không chứa giá trị pepper.
+Password verifiers are stored using dedicated password KDFs. In this hypothetical scenario, most newer accounts use Argon2id; an older cohort still uses bcrypt. Each verifier has a unique salt. Some environments use a pepper protected in KMS; logs record only the key version identifier, never the pepper value.
 
-## Phân biệt các kiểu thử đăng nhập
+## Distinguishing Login Attack Patterns
 
-Các kiểu tấn công có thể cùng xuất hiện nhưng có đặc điểm khác nhau:
+Attack types can co-occur yet exhibit distinct traits:
 
-| Kiểu | Mẫu hành vi thường gặp | Mục tiêu |
+| Type | Typical Behavior Pattern | Objective |
 |---|---|---|
-| Brute force | Thử nhiều mật khẩu cho một tài khoản hoặc một nhóm tài khoản nhỏ | Tìm mật khẩu đúng bằng cách đoán |
-| Password spraying | Thử một số ít mật khẩu phổ biến trên nhiều tài khoản | Tránh ngưỡng khóa tài khoản theo số lần sai |
-| Credential stuffing | Thử các cặp username/password có khả năng đã bị lộ ở nơi khác trên nhiều tài khoản | Tận dụng mật khẩu người dùng tái sử dụng |
+| Brute force | Trying many passwords against one account or a small group of accounts | Find the right password by guessing |
+| Password spraying | Trying a few common passwords across many accounts | Evade per-account failed-attempt lockout thresholds |
+| Credential stuffing | Trying username/password pairs likely leaked elsewhere across many accounts | Exploit passwords reused by users |
 
-Credential stuffing thường có tỷ lệ thất bại cao nhưng vẫn có thể tạo ra một số lần đăng nhập thành công. Một lần đăng nhập thành công không chứng minh người dùng hợp lệ: thông tin có thể bị tái sử dụng, thiết bị có thể mới và vị trí có thể bất thường. Ngược lại, đăng nhập từ IP mới hoặc thiết bị mới cũng không tự động chứng minh có tấn công.
+Credential stuffing typically has a high failure rate while still yielding some successful logins. A single successful login does not prove the user is legitimate: credentials may be reused, the device may be new, and the location may be unusual. Conversely, logging in from a new IP or new device does not automatically prove an attack.
 
-## Tình huống sự cố
+## Incident Scenario
 
-Vào một buổi sáng trong tuần, đội vận hành phát hiện số lần đăng nhập thất bại tăng nhanh trong khi lưu lượng truy cập trang chủ gần như bình thường. Thử đăng nhập đến từ nhiều mạng và nhiều vùng địa lý. Hàng nghìn tài khoản khác nhau bị thử trong cùng khoảng thời gian; một tỷ lệ nhỏ có đăng nhập thành công, sau đó xuất hiện một số yêu cầu xem địa chỉ giao hàng và thay đổi thông tin liên hệ.
+On a weekday morning, operations notices failed login attempts climbing rapidly while homepage traffic remains nearly normal. Login attempts arrive from numerous networks and geographic regions. Thousands of distinct accounts are probed within the same window; a small percentage log in successfully, followed by requests to view shipping addresses and change contact details.
 
-Các tín hiệu ban đầu:
+Initial signals:
 
-| Chỉ số giả định | Baseline 7 ngày | Trong sự cố |
+| Hypothetical Metric | 7-Day Baseline | During Incident |
 |---|---:|---:|
-| Login attempts/phút | 1.800 | 18.500 |
-| Tỷ lệ thất bại | 4,5% | 91% |
-| Tài khoản duy nhất được thử mỗi 10 phút | 420 | 8.900 |
-| Tỷ lệ thành công | 95,5% | 9% |
-| MFA challenge trên login rủi ro | 2% | 27% |
-| Tài khoản có dấu hiệu truy cập bất thường | Ổn định | Tăng nhanh |
+| Login attempts/minute | 1,800 | 18,500 |
+| Failure rate | 4.5% | 91% |
+| Unique accounts probed per 10 minutes | 420 | 8,900 |
+| Success rate | 95.5% | 9% |
+| MFA challenges on risky logins | 2% | 27% |
+| Accounts showing anomalous access signs | Stable | Rising rapidly |
 
-Đây là ví dụ về dữ liệu tổng hợp, không phải ngưỡng phát hiện phổ quát. Một dịch vụ có mùa cao điểm, chiến dịch marketing hoặc thay đổi ứng dụng có thể có biến động hợp lệ. Phải so sánh với baseline theo giờ, ngày trong tuần, khu vực, nền tảng và cohort người dùng.
+These are example aggregate figures, not universal detection thresholds. A service experiencing peak season, a marketing campaign, or an app update can see legitimate fluctuations. Always compare against baselines segmented by hour, day of week, region, platform, and user cohort.
 
-Nhóm ứng phó tạm thời đặt giả thuyết có credential stuffing vì nhiều tài khoản bị thử với tỷ lệ thất bại cao, nguồn phân tán và một số lần thành công tiếp theo là hành vi nhạy cảm. Nhóm chưa kết luận chỉ từ một dấu hiệu; họ cần đối chiếu log xác thực, lịch sử phiên, MFA và tín hiệu người dùng.
+The response team forms a working hypothesis of credential stuffing because many accounts are targeted with a high failure rate, distributed sources, and subsequent sensitive actions after some successes. The team does not conclude from a single signal; they correlate authentication logs, session history, MFA events, and user signals.
 
-## Tín hiệu phát hiện và cách tương quan
+## Detection Signals and Correlation
 
-Phát hiện tốt cần kết hợp nhiều chiều. Một IP có thể phục vụ nhiều người dùng hợp lệ, và một kẻ tấn công có thể phân tán lưu lượng qua nhiều nguồn. Không nên dùng một chỉ số đơn lẻ làm điều kiện khóa tài khoản.
+Effective detection combines multiple dimensions. One IP may serve many legitimate users, and an attacker may distribute traffic across many sources. Never lock accounts based on a single metric alone.
 
-### Ở cấp tài khoản
+### At the Account Level
 
-Theo dõi:
+Monitor:
 
-- Số lần đăng nhập thất bại trong các cửa sổ thời gian khác nhau.
-- Số nguồn mạng, thiết bị hoặc user agent mới được quan sát.
-- Tỷ lệ thành công/thất bại theo lịch sử của tài khoản.
-- Các lần đăng nhập thành công bất thường ngay sau chuỗi thất bại.
-- Thay đổi email, số điện thoại, địa chỉ, phương thức thanh toán hoặc thông tin khôi phục sau đăng nhập rủi ro.
-- Yêu cầu reset mật khẩu, thêm MFA hoặc tắt MFA bất thường.
-- Nhiều phiên mới hoặc refresh token xuất hiện trong khoảng thời gian ngắn.
+- Failed login counts across multiple time windows.
+- Count of newly observed network sources, devices, or user agents.
+- Account-level success/failure ratio relative to history.
+- Unusual successful logins immediately following bursts of failures.
+- Changes to email, phone number, address, payment method, or recovery details after a risky login.
+- Unusual password reset requests, MFA additions, or MFA removals.
+- Multiple new sessions or refresh tokens appearing in a short period.
 
-Không đưa email hoặc username thô vào metric label. Dùng định danh giả danh hoặc khóa tổng hợp có kiểm soát truy cập; tránh hash username bằng thuật toán không có khóa vì dữ liệu định danh dễ bị dò ngược.
+Never put raw emails or usernames in metric labels. Use pseudonymous identifiers or access-controlled aggregate keys; avoid hashing usernames with an unkeyed algorithm since identifiers are easily reversed.
 
-### Ở cấp nguồn và mạng
+### At the Source and Network Level
 
-Theo dõi tốc độ thử đăng nhập, số tài khoản khác nhau được thử, tỷ lệ thất bại, độ phân tán theo ASN/khu vực và sự thay đổi so với baseline. Tín hiệu IP reputation có thể hỗ trợ quyết định, nhưng không nên là bằng chứng duy nhất. Mạng di động, NAT doanh nghiệp, VPN hợp pháp và proxy bảo mật có thể khiến nhiều người dùng chia sẻ cùng nguồn.
+Track login attempt rates, distinct accounts probed, failure ratios, distribution across ASNs/regions, and deviations from baseline. IP reputation signals can inform decisions, but should never be the sole evidence. Mobile networks, corporate NATs, legitimate VPNs, and privacy proxies cause many users to share sources.
 
-### Ở cấp thiết bị và phiên
+### At the Device and Session Level
 
-Có thể dùng tín hiệu thiết bị đã đăng ký, cookie bảo mật, app instance, thông tin phiên trước đó và mức độ ổn định của client. Các tín hiệu này cần được đánh giá về quyền riêng tư, độ chính xác và khả năng giả mạo. User agent hoặc fingerprint không phải danh tính đáng tin cậy.
+Registered device signals, secure cookies, app instances, prior session context, and client stability can be used. These signals must be evaluated for privacy, accuracy, and spoofability. User agents or fingerprints are not trustworthy identities.
 
-Sau khi đăng nhập thành công, kiểm tra hành vi tiếp theo: thay đổi thông tin khôi phục, thêm thiết bị, tạo API token, tải dữ liệu hàng loạt hoặc thao tác có rủi ro cao. Đừng chỉ quan sát request đăng nhập rồi bỏ qua những hành động xảy ra sau đó.
+After a successful login, inspect subsequent behavior: recovery detail changes, device additions, API token creation, bulk data exports, or high-risk operations. Never inspect only the login request while ignoring post-login actions.
 
-### Ví dụ sự kiện đã loại bỏ bí mật
+### Example Secret-Redacted Event
 
-Một sự kiện xác thực có thể lưu metadata theo schema thống nhất:
+An authentication event can record metadata under a unified schema:
 
 ```json
 {
@@ -110,132 +110,132 @@ Một sự kiện xác thực có thể lưu metadata theo schema thống nhất
 }
 ```
 
-Không ghi password, request body, verifier đầy đủ, salt, pepper, session token, refresh token hoặc reset token. Trường `reason_class` phải là danh mục an toàn, không chứa nội dung người dùng nhập. Nếu cần điều tra sâu, dùng hệ thống lưu bằng chứng có phân quyền và thời hạn phù hợp.
+Never log passwords, request bodies, full verifiers, salts, peppers, session tokens, refresh tokens, or reset tokens. The `reason_class` field must use a safe bounded taxonomy containing no user-supplied content. For deeper investigation, use an access-controlled evidence store with appropriate retention.
 
-## Phân tích sự cố theo dữ liệu giả định
+## Incident Analysis Using Hypothetical Data
 
-Trong 20 phút đầu, nhóm phân tích phát hiện 8.900 tài khoản duy nhất bị thử từ nhiều nguồn. Các nguồn riêng lẻ có lưu lượng thấp đến trung bình, nhưng tổng số tài khoản được thử trên toàn hệ thống cao bất thường. Một số tài khoản có login success từ thiết bị chưa từng thấy; ngay sau đó xuất hiện yêu cầu đổi thông tin liên hệ.
+Within the first 20 minutes, analysts observe 8,900 unique accounts probed across many sources. Individual sources show low-to-moderate volume, yet system-wide targeted account counts are abnormally high. Some accounts record successful logins from unseen devices, immediately followed by requests to update contact information.
 
-Nhóm kiểm tra các giả thuyết cạnh tranh:
+The team tests competing hypotheses:
 
-| Giả thuyết | Bằng chứng cần tìm | Cách diễn giải |
+| Hypothesis | Evidence to Check | Interpretation |
 |---|---|---|
-| Lỗi ứng dụng làm login thất bại | Phiên bản client mới, lỗi đồng loạt, cùng reason code | Nếu trùng thời điểm phát hành, cần loại trừ lỗi hệ thống trước khi quy kết tấn công. |
-| Chiến dịch thử nghiệm hợp lệ | Lịch marketing, traffic test, tài khoản thử đã phê duyệt | Xác nhận owner và dải tài khoản thử nghiệm; không loại trừ rộng khỏi giám sát. |
-| Brute force tập trung | Nhiều mật khẩu thử trên một tài khoản hoặc một nhóm nhỏ | Khác với việc thử nhiều cặp trên số lượng tài khoản lớn. |
-| Password spraying | Một số mật khẩu phổ biến được thử trên nhiều tài khoản | Cần kiểm tra mẫu theo danh mục bí mật nội bộ mà không ghi mật khẩu vào báo cáo. |
-| Credential stuffing | Nhiều cặp đăng nhập trên nhiều tài khoản, nguồn phân tán, có một số success và hành vi tiếp theo bất thường | Kết luận mạnh hơn khi nhiều tín hiệu độc lập cùng xuất hiện. |
+| Application bug causing login failures | New client release, uniform errors, identical reason codes | If aligned with a release timestamp, rule out system regressions before attributing an attack. |
+| Authorized test campaign | Marketing schedule, test traffic, approved test accounts | Confirm owner and test account range; do not broadly exempt from monitoring. |
+| Focused brute force | Many passwords tried against one account or a small set | Differs from testing many pairs across a huge set of accounts. |
+| Password spraying | A few common passwords tried across many accounts | Check patterns against internal secret categories without writing passwords into reports. |
+| Credential stuffing | Many credential pairs across many accounts, distributed sources, occasional successes, and anomalous post-login actions | Confidence rises when multiple independent signals align. |
 
-Sau khi loại trừ một đợt kiểm thử đã đăng ký và một lỗi client ở khu vực nhỏ, các mẫu còn lại phù hợp với credential stuffing. Nhóm mở incident mức nghiêm trọng cao theo quy trình nội bộ vì có bằng chứng một số tài khoản bị truy cập trái phép.
+After ruling out a registered test run and a minor regional client bug, remaining patterns match credential stuffing. The team opens a high-severity incident per internal procedure because evidence shows unauthorized access to some accounts.
 
-## Ứng phó theo giai đoạn
+## Phased Incident Response
 
-### 1. Xác nhận và thiết lập điều phối
+### 1. Confirm and Establish Coordination
 
-Incident commander xác định phạm vi ban đầu, người phụ trách kỹ thuật, bảo mật, hỗ trợ khách hàng và truyền thông. Ghi thời điểm phát hiện, nguồn cảnh báo, giả thuyết, mức độ tin cậy và các quyết định đã thực hiện.
+The incident commander defines initial scope and designates engineering, security, customer support, and communications leads. Record detection timestamp, alert source, hypotheses, confidence level, and decisions made.
 
-Giữ lại log cần thiết theo quy trình evidence preservation. Dùng bản sao có kiểm soát, quyền truy cập tối thiểu và audit trail. Không xuất danh sách password, hash đầy đủ hoặc token ra bảng tính để điều tra.
+Preserve required logs per evidence preservation procedures. Work on controlled copies with least-privilege access and audit trails. Never export password lists, full hashes, or tokens into spreadsheets for analysis.
 
-### 2. Giảm lưu lượng nguy hiểm
+### 2. Reduce Malicious Traffic
 
-Áp dụng kiểm soát nhiều lớp và điều chỉnh theo tín hiệu:
+Apply layered controls tuned to observed signals:
 
-- Giới hạn tốc độ theo tài khoản và nguồn, có cửa sổ ngắn và dài.
-- Kết hợp giới hạn toàn cục, theo vùng, theo thiết bị và theo nhóm rủi ro.
-- Tăng friction có chọn lọc, chẳng hạn CAPTCHA hoặc challenge bổ sung khi có tín hiệu rủi ro đáng tin cậy.
-- Dùng progressive delay hoặc tạm hoãn thử đăng nhập ở mức hợp lý.
-- Chặn nguồn có bằng chứng lạm dụng mạnh, nhưng tránh block rộng theo ASN hoặc quốc gia chỉ dựa trên tỷ lệ thất bại.
-- Giới hạn concurrency và admission control để KDF không làm cạn CPU/RAM.
-- Theo dõi false positive và cung cấp đường hỗ trợ cho người dùng bị ảnh hưởng.
+- Enforce rate limits by account and source with short and long windows.
+- Combine global, regional, device, and risk-tier limits.
+- Add selective friction such as CAPTCHAs or step-up challenges on credible risk signals.
+- Apply progressive delays or reasonable temporary login throttling.
+- Block sources with strong abuse evidence while avoiding broad ASN or country blocks based solely on failure rates.
+- Bound concurrency and enforce admission control so KDF work cannot exhaust CPU/RAM.
+- Monitor false positives and provide a support path for affected users.
 
-Tránh khóa cứng tài khoản chỉ vì nhiều lần đăng nhập thất bại. Kẻ tấn công có thể cố tình làm người dùng hợp lệ bị khóa. Nếu cần hạn chế tài khoản, dùng trạng thái tạm thời có thời hạn, xác minh bổ sung và cơ chế khôi phục rõ ràng.
+Avoid hard account lockouts triggered purely by failed logins. Attackers can intentionally lock out legitimate users. If an account needs restriction, use time-bound temporary limits, additional verification, and clear recovery paths.
 
-### 3. Bảo vệ các lần đăng nhập thành công có rủi ro
+### 3. Protect Risky Successful Logins
 
-Đánh giá login success theo risk score và tín hiệu sau đăng nhập. Có thể yêu cầu MFA step-up, xác minh lại trước thao tác nhạy cảm, hoặc tạm dừng một số hành động có nguy cơ cao. Đừng coi MFA là lý do để bỏ qua giám sát; MFA fatigue, phishing hoặc recovery yếu vẫn có thể bị khai thác.
+Evaluate successful logins using risk scores and post-login signals. Require MFA step-up, re-authentication before sensitive actions, or temporary holds on high-risk operations. Never treat MFA as an excuse to drop monitoring; MFA fatigue, phishing, or weak recovery flows can still be exploited.
 
-Nếu xác nhận tài khoản bị chiếm quyền:
+If account compromise is confirmed:
 
-- Thu hồi các phiên và refresh token có liên quan.
-- Tăng phiên bản bảo mật tài khoản hoặc credential version để vô hiệu hóa token cũ nếu kiến trúc hỗ trợ.
-- Yêu cầu xác minh lại trước khi thay đổi email, số điện thoại hoặc phương thức thanh toán.
-- Kiểm tra thiết bị mới, token mới và các thao tác sau login.
-- Bảo toàn lịch sử sự kiện để điều tra tác động.
+- Revoke associated sessions and refresh tokens.
+- Increment the account's security version or credential version to invalidate older tokens where architecture supports it.
+- Require re-verification before changing email, phone number, or payment methods.
+- Audit newly added devices, new tokens, and post-login actions.
+- Preserve event history for impact investigation.
 
-Thu hồi phải được xác nhận ở các vùng và dịch vụ sử dụng phiên. Chỉ xóa cookie trên trình duyệt không đảm bảo token đã bị vô hiệu hóa phía máy chủ.
+Revocation must be verified across all regions and session-consuming services. Clearing browser cookies alone does not ensure server-side token invalidation.
 
-### 4. Reset mật khẩu có mục tiêu
+### 4. Targeted Password Resets
 
-Không yêu cầu toàn bộ 1,2 triệu tài khoản reset chỉ vì có một đợt thử đăng nhập. Xác định cohort dựa trên bằng chứng: tài khoản có login success đáng ngờ, có hành vi hậu đăng nhập bất thường, có dấu hiệu lộ thông tin xác thực hoặc thuộc nhóm rủi ro được xác nhận.
+Do not force all 1.2 million accounts to reset simply because a login probe occurred. Scope cohorts using evidence: accounts with suspicious successful logins, anomalous post-login behavior, credential exposure indicators, or confirmed risk tiers.
 
-Luồng reset phải:
+The reset flow must:
 
-- Dùng token ngẫu nhiên có entropy cao, lưu dạng hash và chỉ sử dụng một lần.
-- Có thời hạn ngắn, ràng buộc với tài khoản và mục đích reset.
-- Không tiết lộ tài khoản có tồn tại hay không qua nội dung hoặc timing.
-- Không ghi token vào log, analytics hoặc URL referrer ngoài kiểm soát.
-- Thu hồi hoặc vô hiệu hóa token reset sau khi dùng, và xử lý các phiên hiện tại theo chính sách.
-- Thông báo cho người dùng qua kênh liên hệ đã xác minh; cảnh giác với thay đổi email vừa xảy ra trong phiên rủi ro.
+- Use high-entropy random tokens stored as hashes and usable only once.
+- Have a short lifetime bound to the specific account and reset purpose.
+- Avoid disclosing account existence via content or timing.
+- Never write tokens to logs, analytics, or uncontrolled referrer URLs.
+- Revoke or invalidate reset tokens after use and handle existing sessions per policy.
+- Notify users via verified contact channels; stay alert for recent email changes made during risky sessions.
 
-Nếu buộc phải reset diện rộng do bằng chứng compromise nghiêm trọng, cần lập kế hoạch capacity, hỗ trợ khách hàng, thông báo và xử lý tài khoản không hoạt động. Đừng thực hiện một đợt reset lớn mà không kiểm thử hệ thống gửi email, KDF, queue và recovery.
+If a broad reset is unavoidable due to severe compromise evidence, plan capacity, customer support, notifications, and inactive account handling. Never trigger a massive reset wave without load-testing email delivery, KDFs, queues, and recovery paths.
 
-## Password hashing đóng vai trò gì?
+## What Role Does Password Hashing Play?
 
-Credential stuffing khai thác mật khẩu người dùng đã tái sử dụng. Nếu cặp email/mật khẩu bị lộ từ một website khác, kẻ tấn công có thể thử trực tiếp trên Mây Market mà không cần lấy database verifier của Mây Market. Vì vậy, password hashing mạnh không ngăn được việc kẻ tấn công thử thông tin đăng nhập hợp lệ trên endpoint online.
+Credential stuffing exploits passwords users have reused elsewhere. If an email/password pair leaked from another website, an attacker can submit it directly to May Market without ever stealing May Market's verifier database. Therefore, strong password hashing cannot prevent attackers from testing valid credentials against the online endpoint.
 
-Password hashing vẫn rất quan trọng khi database verifier của chính dịch vụ bị truy cập trái phép. Salt riêng làm cho mỗi verifier khác nhau ngay cả khi người dùng chọn cùng mật khẩu; KDF có chi phí tính toán và/hoặc bộ nhớ làm tăng chi phí đoán ngoại tuyến; pepper được bảo vệ tách biệt có thể bổ sung lớp phòng thủ nếu database bị lộ nhưng khóa vẫn an toàn.
+Password hashing remains critical if the service's own verifier database is accessed without authorization. Unique salts make each verifier distinct even when users pick the same password; KDFs with computational and/or memory cost raise offline guessing expense; and a separately protected pepper can add defense-in-depth if the database leaks while the key remains safe.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Dùng password KDF chuyên dụng, ưu tiên Argon2id khi môi trường và thư viện hỗ trợ tốt; lựa chọn khác phải theo baseline đã phê duyệt.
-- Sinh salt ngẫu nhiên riêng cho từng verifier bằng CSPRNG.
-- Lưu metadata thuật toán và tham số theo định dạng có phiên bản, để có thể xác minh và nâng cấp.
-- Bảo vệ pepper riêng khỏi database nếu sử dụng; có kế hoạch key version, rotation và recovery.
-- Không lưu mật khẩu dạng rõ, không dùng mã hóa thuận nghịch để khôi phục mật khẩu và không ghi bí mật vào log.
-- Giới hạn kích thước và tham số verifier trước khi gọi KDF để tránh resource exhaustion.
-- Chỉ rehash sau khi xác minh mật khẩu thành công; không hash lại chuỗi verifier cũ để giả lập chuyển thuật toán.
-- Giữ chính sách xử lý đầu vào nhất quán, bao gồm UTF-8, Unicode và giới hạn mật khẩu dài.
+- Use a purpose-built password KDF, preferring Argon2id where environment and library support are strong; other choices must follow approved baselines.
+- Generate a unique random salt per verifier using a CSPRNG.
+- Store algorithm and parameter metadata in a versioned format to support verification and upgrades.
+- Protect any pepper separately from the database; maintain key versioning, rotation, and recovery plans.
+- Never store plaintext passwords, never use reversible encryption for password recovery, and never log secrets.
+- Bound verifier size and parameters before calling the KDF to prevent resource exhaustion.
+- Rehash only after successful password verification; never re-hash legacy verifier strings to simulate an algorithm switch.
+- Maintain consistent input handling across UTF-8, Unicode, and long-password limits.
 
-Không giảm tham số KDF chỉ để hấp thụ đợt tấn công. Nếu login endpoint quá tải, ưu tiên admission control, rate limit, queue có giới hạn, scale có kiểm soát và giảm lưu lượng nguy hiểm. Mọi thay đổi tham số phải qua đánh giá bảo mật và quy trình phê duyệt.
+Never lower KDF parameters simply to absorb an attack spike. If the login endpoint saturates, prioritize admission control, rate limiting, bounded queues, controlled scaling, and shedding malicious traffic. Any parameter change must undergo security review and formal approval.
 
-## Cách xử lý verifier khi có nhiều profile
+## Handling Verifiers Across Multiple Profiles
 
-Trong tình huống giả định, một số tài khoản vẫn dùng bcrypt. Authentication service phải xác minh theo metadata của từng verifier và chỉ tạo verifier mới theo profile hiện hành. Không được giả định mọi bản ghi trong database đều đã chuyển sang Argon2id.
+In this hypothetical scenario, some accounts still use bcrypt. The authentication service must verify according to each verifier's metadata and create new verifiers exclusively under the current profile. Never assume every record in the database has already moved to Argon2id.
 
-Sau khi đăng nhập thành công bằng bcrypt, dịch vụ có thể rehash bằng Argon2id nếu:
+After a successful bcrypt login, the service can rehash to Argon2id provided:
 
-1. Thư viện xác minh bcrypt và cách xử lý đầu vào của nó đã được kiểm tra.
-2. Mật khẩu được xác minh thành công.
-3. Verifier cũ thực sự cần nâng cấp theo policy.
-4. Hệ thống có đủ capacity để tạo verifier mới.
-5. Cập nhật được bảo vệ khỏi race với reset hoặc đổi mật khẩu.
+1. The bcrypt verification library and its input semantics have been audited.
+2. The password verified successfully.
+3. The old verifier genuinely requires an upgrade under policy.
+4. The system has sufficient capacity to compute the new verifier.
+5. The update is protected against races with resets or password changes.
 
-Nếu có cập nhật đồng thời, dùng compare-and-swap hoặc versioning để rehash không ghi đè thay đổi mới hơn. Theo dõi số verifier theo profile, tỷ lệ rehash thành công, conflict và số tài khoản legacy còn lại.
+Under concurrent updates, use compare-and-swap or versioning so rehashing cannot overwrite a newer change. Track verifier counts by profile, rehash success rate, conflicts, and remaining legacy accounts.
 
-Đối với bcrypt, kiểm tra giới hạn 72 byte và hành vi cụ thể của thư viện. Không âm thầm cắt mật khẩu dài. Khi chuyển sang thuật toán khác, cần đảm bảo người dùng có thể đăng nhập bằng đúng chuỗi mật khẩu họ đã chọn và dữ liệu lịch sử được xử lý theo chính sách đã định.
+For bcrypt, verify the 72-byte limit and specific library behavior. Never silently truncate long passwords. When migrating across algorithms, ensure users can log in with the exact password string they chose and handle historical edge cases per defined policy.
 
-## Theo dõi tác động và hiệu quả kiểm soát
+## Monitoring Impact and Control Effectiveness
 
-Dashboard sự cố nên tách tín hiệu bảo mật khỏi tình trạng sức khỏe dịch vụ. Những chỉ số hữu ích:
+Incident dashboards should separate security signals from service health. Useful metrics include:
 
-| Nhóm | Chỉ số | Cách sử dụng |
+| Category | Metrics | Usage |
 |---|---|---|
-| Lưu lượng xác thực | Login attempts, unique accounts, unique source groups | Nhận diện thay đổi quy mô và độ phân tán. |
-| Kết quả | Success rate, failure rate, MFA challenge, step-up success | Theo dõi thay đổi kết quả và hiệu quả challenge. |
-| Rủi ro | Suspicious success, new device, sensitive action after login | Tập trung vào tài khoản có khả năng bị chiếm quyền. |
-| Bảo vệ online | Rate-limit decisions, challenge rate, temporary restrictions | Xác định kiểm soát có đang kích hoạt và có gây false positive không. |
-| KDF/service health | Verify latency p50/p95/p99, CPU, RAM, queue wait, timeout | Bảo đảm KDF không làm dịch vụ mất ổn định. |
-| Phiên | Session revocation count, refresh rejection, token version mismatch | Xác nhận thu hồi phiên có hiệu lực. |
-| Khôi phục | Reset requests, completion, delivery failures, support contacts | Đo khả năng người dùng lấy lại quyền truy cập. |
-| Migration | Verifier profile counts, rehash success/failure/conflict | Theo dõi tình trạng thuật toán và cohort legacy. |
+| Authentication volume | Login attempts, unique accounts, unique source groups | Detect shifts in scale and distribution. |
+| Outcomes | Success rate, failure rate, MFA challenges, step-up success | Track outcome shifts and challenge effectiveness. |
+| Risk | Suspicious successes, new devices, sensitive post-login actions | Focus on potentially compromised accounts. |
+| Online protection | Rate-limit decisions, challenge rates, temporary restrictions | Confirm controls are firing and check for false positives. |
+| KDF/service health | Verify latency p50/p95/p99, CPU, RAM, queue wait, timeouts | Ensure KDF load does not destabilize the service. |
+| Sessions | Session revocation count, refresh rejections, token version mismatches | Verify session revocation takes effect. |
+| Recovery | Reset requests, completions, delivery failures, support contacts | Measure how well users regain access. |
+| Migration | Verifier profile counts, rehash success/failure/conflict | Monitor algorithm posture and legacy cohorts. |
 
-Định nghĩa rõ denominator. Ví dụ, tỷ lệ thất bại là số lần xác thực thất bại chia cho tổng lần thử trong cùng khoảng thời gian và cùng phạm vi; không chia số tài khoản thất bại cho số request nếu một tài khoản có nhiều lần thử. Tỷ lệ tài khoản bị ảnh hưởng phải dựa trên tập tài khoản duy nhất, không dựa trên số event.
+Define denominators explicitly. For example, failure rate is failed authentications divided by total attempts within the same window and scope; do not divide failed accounts by total requests when one account makes multiple attempts. Affected-account rates must be calculated over unique accounts rather than raw event counts.
 
-Không dùng account ID, email, IP hoặc device ID làm nhãn metric có cardinality cao. Có thể dùng log có phân quyền để điều tra chi tiết, còn metric tổng hợp nên có nhãn giới hạn như region, client_type, outcome và kdf_profile.
+Never put account IDs, emails, IPs, or device IDs into high-cardinality metric labels. Use access-controlled logs for detailed forensics, while aggregate metrics keep bounded labels such as region, `client_type`, `outcome`, and `kdf_profile`.
 
-## Ví dụ truy vấn phát hiện ở mức tổng hợp
+## Illustrative Aggregate Detection Query
 
-Đoạn SQL sau chỉ minh họa cách tổng hợp sự kiện đã được loại bỏ bí mật. Tên bảng và cột là giả định; cần điều chỉnh theo schema của hệ thống. Truy vấn không đọc password hay verifier.
+The following SQL illustrates aggregating secret-redacted events. Table and column names are hypothetical and must be adapted to your schema. The query never reads passwords or verifiers.
 
 ```sql
 SELECT
@@ -252,161 +252,160 @@ GROUP BY window_start
 ORDER BY window_start;
 ```
 
-Để phát hiện các lần thành công cần xem xét thêm, ghép sự kiện đăng nhập với tín hiệu thiết bị mới, MFA, thay đổi thông tin tài khoản và hành động nhạy cảm. Tránh tạo truy vấn xuất danh sách mật khẩu, hash hoặc token. Việc ghép dữ liệu định danh phải tuân theo quyền truy cập và mục đích điều tra.
+To flag successes needing closer review, correlate login events with new-device signals, MFA status, account detail changes, and sensitive operations. Avoid writing queries that export passwords, hashes, or tokens. Linking to identifying records must follow access controls and investigative authorization.
 
-## Ví dụ quy tắc quyết định rủi ro
+## Example Risk Decision Rules
 
-Một hệ thống có thể tính điểm rủi ro từ nhiều tín hiệu, nhưng không nên dùng một công thức minh họa làm ngưỡng production mà chưa hiệu chỉnh. Ví dụ các nhóm tín hiệu:
+A system may compute risk scores from multiple signals, but illustrative formulas must never serve as production thresholds without calibration. Example signal groups:
 
-- Tốc độ thử nhiều tài khoản từ một nhóm nguồn.
-- Tài khoản có chuỗi thất bại rồi thành công từ thiết bị mới.
-- Thành công theo sau bởi hành động nhạy cảm bất thường.
-- MFA bị bỏ qua, thất bại hoặc có thay đổi phương thức xác minh.
-- Nguồn có reputation xấu đã được kiểm chứng.
+- High rate of multiple accounts probed from a single source group.
+- Account showing a failure streak followed by success from a new device.
+- Success followed by unusual sensitive actions.
+- MFA bypassed, failed, or verification method altered.
+- Sources with verified malicious reputation.
 
-Kết quả có thể phân thành mức thấp, trung bình và cao. Mức thấp cho phép tiếp tục luồng bình thường nhưng vẫn ghi nhận; mức trung bình yêu cầu challenge hoặc step-up; mức cao có thể tạm dừng hành động nhạy cảm, yêu cầu xác minh mạnh hơn hoặc chuyển sang điều tra. Mỗi quyết định phải có giải thích, thời hạn và cơ chế khiếu nại/khôi phục phù hợp.
+Outcomes can map to low, medium, and high tiers. Low allows normal flow while logging; medium triggers a challenge or step-up; high can pause sensitive actions, demand stronger verification, or escalate for investigation. Every enforcement decision needs explainability, expiration, and an appeal/recovery mechanism.
 
-Không nên cộng điểm theo cách khiến một tín hiệu yếu như IP mới đủ để khóa tài khoản. Kiểm thử false positive trên người dùng đi du lịch, người dùng mạng di động, doanh nghiệp dùng NAT và khách hàng sử dụng VPN hợp pháp.
+Never sum scores in a way that lets a weak signal such as a new IP alone lock out an account. Test false-positive rates across traveling users, mobile carriers, enterprise NAT users, and legitimate VPN customers.
 
-## Kết quả sau khi áp dụng biện pháp
+## Post-Mitigation Results
 
-Trong ví dụ giả định, nhóm triển khai rate limit đa chiều, admission control cho KDF, challenge theo rủi ro và MFA step-up cho các phiên đáng ngờ. Họ cũng tạm dừng một số hành động nhạy cảm sau login rủi ro, thu hồi phiên của tài khoản đã xác nhận bị chiếm quyền và yêu cầu reset theo cohort.
+In this hypothetical example, the team deploys multi-dimensional rate limits, KDF admission control, risk-based challenges, and MFA step-up for suspicious sessions. They also pause sensitive actions after risky logins, revoke sessions on confirmed compromised accounts, and issue targeted cohort resets.
 
-| Chỉ số giả định | Trước ứng phó | Sau 2 giờ | Sau 24 giờ |
+| Hypothetical Metric | Before Response | After 2 Hours | After 24 Hours |
 |---|---:|---:|---:|
-| Login attempts/phút | 18.500 | 6.200 | 2.100 |
-| Tỷ lệ thất bại | 91% | 84% | 8% |
+| Login attempts/minute | 18,500 | 6,200 | 2,100 |
+| Failure rate | 91% | 84% | 8% |
 | KDF verify p95 | 240 ms | 260 ms | 190 ms |
 | Queue wait p95 | 310 ms | 85 ms | 25 ms |
-| Tài khoản bị xác nhận compromise | 34 | 34 | 34 |
-| Phiên đáng ngờ đã thu hồi | 0 | 29 | 34 |
-| Tài khoản thuộc cohort reset có mục tiêu | 0 | 34 | 34 |
+| Confirmed compromised accounts | 34 | 34 | 34 |
+| Suspicious sessions revoked | 0 | 29 | 34 |
+| Accounts in targeted reset cohort | 0 | 34 | 34 |
 
-Các số liệu trên chỉ minh họa cách trình bày tiến triển. Tỷ lệ thất bại giảm không tự động chứng minh sự cố đã chấm dứt; lưu lượng có thể chuyển nguồn hoặc giảm tạm thời. Cần tiếp tục theo dõi tài khoản bị ảnh hưởng, phiên, yêu cầu khôi phục và hành vi hậu đăng nhập trong thời gian tăng cường giám sát.
+These figures merely illustrate how to present progress. A declining failure rate does not automatically prove the incident is over; traffic may shift sources or pause temporarily. Continue monitoring affected accounts, sessions, recovery requests, and post-login behavior during heightened watch.
 
-## Khôi phục và kết thúc sự cố
+## Recovery and Incident Closure
 
-Chỉ kết thúc incident khi có đủ bằng chứng theo tiêu chí của tổ chức. Các điều kiện thường gồm:
+Close an incident only when criteria defined by the organization are met with evidence. Typical exit conditions include:
 
-- Lưu lượng bất thường đã giảm về gần baseline trong khoảng thời gian quan sát đủ dài.
-- Các nguồn và mẫu lạm dụng đã được kiểm soát, không có dấu hiệu chuyển sang đường đăng nhập khác.
-- Tài khoản bị xác nhận chiếm quyền đã được bảo vệ, phiên liên quan đã bị thu hồi và reset đã được hoàn tất hoặc có kế hoạch theo dõi.
-- Các hành động nhạy cảm sau đăng nhập đã được rà soát trong phạm vi có thể xác định.
-- Login SLO, KDF latency, queue và tài nguyên trở lại mức ổn định.
-- Hỗ trợ khách hàng có hướng dẫn xử lý tài khoản bị ảnh hưởng và khiếu nại false positive.
-- Bằng chứng, quyết định và action item đã được lưu với owner và deadline.
+- Anomalous traffic has returned near baseline for a sustained observation period.
+- Abuse sources and patterns are contained with no sign of rotation to alternative login paths.
+- Confirmed compromised accounts are secured, associated sessions revoked, and resets completed or tracked.
+- Sensitive post-login actions have been audited within identifiable scope.
+- Login SLOs, KDF latency, queues, and resource usage are back to steady state.
+- Customer support has playbooks for affected users and false-positive appeals.
+- Evidence, decisions, and action items are recorded with owners and deadlines.
 
-Sau khi giảm biện pháp khẩn cấp, giữ lại các kiểm soát phòng ngừa đã được phê duyệt. Không xóa log hoặc bằng chứng chỉ vì dashboard đã trở lại bình thường. Thực hiện post-incident review để xác định nguyên nhân gốc, điểm phát hiện chậm, kiểm soát thiếu và việc cần thay đổi.
+After relaxing emergency controls, retain approved preventive safeguards. Never purge logs or evidence simply because dashboards look normal again. Conduct a post-incident review to pinpoint root causes, detection lags, missing controls, and needed changes.
 
-## Phân tích nguyên nhân và bài học
+## Root Cause Analysis and Lessons
 
-Trong kịch bản giả định, nguyên nhân trực tiếp là người dùng tái sử dụng mật khẩu đã bị lộ từ một dịch vụ khác. Các yếu tố góp phần có thể gồm:
+In this hypothetical scenario, the immediate cause is users reusing passwords leaked from another service. Contributing factors may include:
 
-- Hệ thống trước đó dựa nhiều vào rate limit theo IP, trong khi lưu lượng tấn công phân tán.
-- Challenge chỉ kích hoạt sau nhiều lần thất bại trên cùng một tài khoản, không nhận diện tốt hành vi thử trên nhiều tài khoản.
-- Một số tài khoản chưa bật MFA.
-- Hệ thống chưa liên kết login success với hành động nhạy cảm sau đăng nhập.
-- Dashboard hiển thị số lần thử nhưng thiếu số tài khoản duy nhất và độ phân tán nguồn.
-- Quy trình thu hồi phiên chưa có kiểm tra xác nhận trên mọi vùng.
-- Tài khoản legacy và profile KDF chưa có inventory đầy đủ.
+- Prior reliance on IP-based rate limits while attack traffic was distributed.
+- Challenges triggering only after repeated failures on a single account, failing to catch multi-account probing.
+- Some accounts lacking MFA.
+- Lack of correlation between login successes and sensitive post-login actions.
+- Dashboards tracking attempt volume without unique account counts and source dispersion.
+- Session revocation lacking cross-region verification.
+- Incomplete inventory of legacy accounts and KDF profiles.
 
-Password hashing không phải nguyên nhân khiến credential stuffing xảy ra; nó bảo vệ verifier lưu trữ khi database bị lộ. Tuy nhiên, nếu hệ thống xác minh mật khẩu có lỗi xử lý đầu vào, lưu plaintext hoặc để lộ verifier, sự cố online có thể đi kèm rủi ro offline. Cần tách hai threat model và có biện pháp cho cả hai.
+Password hashing does not cause credential stuffing; it protects stored verifiers if the database leaks. However, if password verification has input-handling bugs, stores plaintext, or leaks verifiers, an online incident can compound into offline risk. Separate the two threat models and maintain defenses for both.
 
-Các cải tiến dài hạn có thể gồm MFA hoặc passkey cho thao tác nhạy cảm, phát hiện rủi ro đa chiều, kiểm soát session tập trung, reset an toàn, tăng cường bảo vệ tài khoản và quy trình kiểm thử định kỳ. Người dùng cũng cần được khuyến khích dùng mật khẩu duy nhất cho mỗi dịch vụ và password manager.
+Long-term improvements include MFA or passkeys for sensitive operations, multi-dimensional risk detection, centralized session control, secure password resets, strengthened account protections, and periodic testing. Users should also be encouraged to adopt unique passwords per service and password managers.
 
-## Kế hoạch hành động sau sự cố
+## Post-Incident Action Plan
 
-| Hành động | Owner gợi ý | Bằng chứng hoàn tất |
+| Action | Suggested Owner | Completion Evidence |
 |---|---|---|
-| Xây dựng dashboard theo tài khoản duy nhất và nguồn phân tán | Security engineering | Dashboard và định nghĩa metric được review |
-| Thêm rate limit đa chiều và admission control | Platform/SRE | Load test và cấu hình production đã xác nhận |
-| Bổ sung risk-based MFA cho thao tác nhạy cảm | Identity team | Test matrix và tỷ lệ step-up thành công |
-| Chuẩn hóa thu hồi phiên đa vùng | Authentication team | Kiểm thử refresh token/session invalidation |
-| Hoàn thiện reset flow và thông báo | Product/security | Kiểm thử token một lần, TTL, anti-enumeration |
-| Rà soát verifier legacy và profile KDF | Credential platform | Inventory theo profile và migration plan |
-| Kiểm tra log redaction | Security operations | Kiểm thử không có secret trong log/trace |
-| Diễn tập credential stuffing | Incident response | Biên bản diễn tập và action item đóng |
-| Hướng dẫn người dùng dùng mật khẩu duy nhất | Product/communications | Nội dung trợ giúp và kênh hỗ trợ |
+| Build dashboards tracking unique accounts and source dispersion | Security engineering | Reviewed dashboard and metric definitions |
+| Add multi-dimensional rate limits and admission control | Platform/SRE | Load test results and verified production config |
+| Add risk-based MFA for sensitive operations | Identity team | Test matrix and step-up completion rates |
+| Standardize cross-region session revocation | Authentication team | Refresh token/session invalidation tests |
+| Harden reset flow and notifications | Product/security | Tests for single-use tokens, TTL, anti-enumeration |
+| Inventory legacy verifiers and KDF profiles | Credential platform | Profile inventory and migration plan |
+| Audit log redaction | Security operations | Tests confirming zero secrets in logs/traces |
+| Run credential stuffing tabletop exercise | Incident response | Exercise notes and closed action items |
+| Educate users on unique passwords | Product/communications | Help center content and support guidance |
 
-Mỗi hành động cần có deadline, mức ưu tiên và người xác nhận. Không coi việc tạo ticket là hoàn tất; cần kiểm tra bằng chứng triển khai.
+Every action item requires a deadline, priority, and verifier. Creating a ticket is not completion; verify deployment evidence.
 
-## Ma trận kiểm thử phòng thủ
+## Defense Test Matrix
 
-Các kiểm thử nên chạy trong môi trường được phép, dùng tài khoản và mật khẩu giả. Không dùng danh sách credential bị lộ hoặc tài khoản khách hàng thật để mô phỏng.
+Tests must run in authorized environments using synthetic accounts and dummy passwords. Never use real leaked credential lists or real customer accounts in simulations.
 
-| ID | Tình huống kiểm thử | Kết quả mong đợi |
+| ID | Test Scenario | Expected Outcome |
 |---|---|---|
-| CS-01 | Nhiều lần đăng nhập sai cho một tài khoản thử nghiệm | Rate limit hoặc delay được áp dụng theo policy; không lộ tài khoản tồn tại. |
-| CS-02 | Thử đăng nhập trên nhiều tài khoản thử nghiệm từ một nguồn | Phát hiện tốc độ và số tài khoản bất thường; không phụ thuộc duy nhất vào lockout. |
-| CS-03 | Lưu lượng thử nghiệm phân tán qua các nguồn được kiểm soát | Tín hiệu tổng hợp toàn cục phát hiện bất thường dù mỗi nguồn dưới ngưỡng riêng. |
-| CS-04 | Người dùng hợp lệ đăng nhập từ mạng NAT dùng chung | Không khóa hàng loạt chỉ vì nhiều tài khoản chia sẻ IP. |
-| CS-05 | Người dùng hợp lệ đổi thiết bị hoặc đi du lịch | Risk engine có thể yêu cầu step-up nhưng có đường xác minh và khôi phục. |
-| CS-06 | Đăng nhập thành công từ thiết bị mới rồi yêu cầu đổi email | Hành động nhạy cảm yêu cầu xác minh bổ sung theo policy. |
-| CS-07 | Phiên bị đánh dấu compromise | Session và refresh token bị thu hồi ở mọi vùng liên quan. |
-| CS-08 | Tài khoản cần reset mật khẩu | Token reset một lần, hết hạn, được lưu dạng hash và không lộ qua log. |
-| CS-09 | Người dùng không tồn tại gửi login | Thông báo và hành vi không cho phép enumeration dễ dàng; chi phí xử lý được giới hạn. |
-| CS-10 | KDF verify tăng tải | Admission control, queue và timeout bảo vệ tài nguyên. |
-| CS-11 | Verifier Argon2id và bcrypt cùng tồn tại | Mỗi verifier được xác minh đúng profile; profile mới chỉ dùng để tạo verifier mới. |
-| CS-12 | Rehash đồng thời với password reset | Cơ chế version/CAS ngăn rehash cũ ghi đè verifier mới. |
-| CS-13 | Mật khẩu dài và Unicode | Đầu vào được xử lý nguyên vẹn theo policy; không cắt hoặc trim ngoài ý muốn. |
-| CS-14 | Log và trace trong login thất bại/thành công | Không có password, verifier đầy đủ, salt, pepper hoặc token. |
-| CS-15 | Challenge provider gián đoạn | Hành vi fallback được xác định, giới hạn rủi ro và có giám sát. |
-| CS-16 | KMS gián đoạn trong môi trường dùng pepper | Xác minh và phản ứng theo runbook; không log hoặc fallback bằng cách lộ pepper. |
-| CS-17 | Rollout rule mới gây false positive | Có thể điều chỉnh/dừng rollout, hỗ trợ người dùng và lưu quyết định. |
-| CS-18 | Tải giảm nhưng xuất hiện nguồn mới | Incident không tự đóng chỉ vì một nguồn hoặc một chỉ số giảm. |
+| CS-01 | Multiple failed logins on one test account | Rate limit or delay applied per policy; account existence not disclosed. |
+| CS-02 | Login attempts across many test accounts from one source | Anomalous rate and account count detected; does not rely solely on lockout. |
+| CS-03 | Test traffic distributed across controlled sources | Global aggregate signals detect anomaly even if each source is below threshold. |
+| CS-04 | Legitimate users logging in from shared NAT | No mass lockouts merely because multiple accounts share an IP. |
+| CS-05 | Legitimate user changes device or travels | Risk engine may request step-up while providing verification and recovery paths. |
+| CS-06 | Successful login from new device followed by email change | Sensitive action requires additional verification per policy. |
+| CS-07 | Session flagged as compromised | Sessions and refresh tokens revoked across all relevant regions. |
+| CS-08 | Account requiring password reset | Single-use, expiring, hashed reset token with zero leakage in logs. |
+| CS-09 | Nonexistent user submits login | Messaging and behavior prevent easy enumeration; processing cost bounded. |
+| CS-10 | KDF verify load spikes | Admission control, bounded queues, and timeouts protect resources. |
+| CS-11 | Argon2id and bcrypt verifiers co-exist | Each verifier checked under its profile; new verifiers use only the target profile. |
+| CS-12 | Rehash concurrent with password reset | Versioning/CAS prevents stale rehash from overwriting newer verifier. |
+| CS-13 | Long and Unicode passwords | Input processed intact per policy; no unintended truncation or trimming. |
+| CS-14 | Logs and traces on failed/successful logins | Zero passwords, full verifiers, salts, peppers, or tokens. |
+| CS-15 | Challenge provider outage | Fallback behavior defined, risk-bounded, and monitored. |
+| CS-16 | KMS outage in pepper-enabled environment | Verified and handled per runbook; never logs or falls back by exposing pepper. |
+| CS-17 | New rule rollout causes false positives | Rollout tunable/haltable, users supported, and decisions recorded. |
+| CS-18 | Load drops while new sources appear | Incident does not auto-close simply because one source or metric drops. |
 
-## Diễn tập tabletop
+## Tabletop Exercise
 
-Nhóm có thể diễn tập bằng các câu hỏi sau:
+The team can drill using these questions:
 
-1. Ai là incident commander khi tỷ lệ login failure tăng gấp nhiều lần?
-2. Dữ liệu nào đủ để phân biệt credential stuffing với lỗi client?
-3. Ai có quyền áp dụng rate limit khẩn cấp và trong thời gian bao lâu?
-4. Làm thế nào bảo vệ người dùng bị khóa nhầm?
-5. Điều kiện nào kích hoạt MFA step-up hoặc tạm dừng thao tác nhạy cảm?
-6. Làm sao xác nhận phiên đã bị thu hồi ở mọi vùng?
-7. Khi nào cần reset mật khẩu và xác định cohort ra sao?
-8. Nếu KDF latency tăng, kiểm soát nào được điều chỉnh trước?
-9. Bằng chứng nào được lưu và ai có quyền truy cập?
-10. Ai xác nhận incident đủ điều kiện đóng?
+1. Who serves as incident commander when login failure rates multiply?
+2. What data suffices to distinguish credential stuffing from a client bug?
+3. Who is authorized to enable emergency rate limits, and for how long?
+4. How are falsely blocked legitimate users protected?
+5. What conditions trigger MFA step-up or pause sensitive actions?
+6. How do we verify sessions have been revoked across every region?
+7. When are password resets required, and how is the cohort scoped?
+8. If KDF latency climbs, which controls are adjusted first?
+9. What evidence is preserved, and who has access to it?
+10. Who signs off that the incident meets closure criteria?
 
-Diễn tập cần tạo action item cụ thể. Nếu nhóm không biết lấy số liệu, ai phê duyệt hoặc làm sao xác nhận thu hồi phiên, đó là khoảng trống cần xử lý trước sự cố thật.
+Tabletop drills must yield concrete action items. If the team does not know where to fetch metrics, who approves actions, or how to verify session revocation, those are gaps to close before a real incident.
 
-## Checklist vận hành
+## Operational Checklist
 
-- [ ] Baseline login attempts, failure rate và unique accounts đã được xác định theo thời gian.
-- [ ] Có phát hiện đa chiều theo tài khoản, nguồn, thiết bị và hành vi sau login.
-- [ ] Rate limit và admission control không phụ thuộc duy nhất vào IP.
-- [ ] Lockout không dễ bị lợi dụng để từ chối dịch vụ cho người dùng.
-- [ ] MFA step-up bảo vệ tài khoản và thao tác nhạy cảm theo rủi ro.
-- [ ] Session và refresh token có cơ chế thu hồi được kiểm chứng.
-- [ ] Password reset dùng token an toàn, một lần, có TTL và anti-enumeration.
-- [ ] Password KDF dùng profile được phê duyệt, salt riêng và pepper được bảo vệ nếu có.
-- [ ] Verifier parser có allowlist và giới hạn tài nguyên.
-- [ ] Rehash chỉ diễn ra sau verify thành công và không ghi đè thay đổi đồng thời.
-- [ ] Log/metric không chứa password, hash đầy đủ, salt, pepper hoặc token.
-- [ ] Dashboard có KDF latency, CPU, RAM, queue và login SLO.
-- [ ] Có playbook, owner, incident commander và tiêu chí kết thúc.
-- [ ] Có ma trận kiểm thử và diễn tập dùng dữ liệu tổng hợp.
-- [ ] Các action item sau incident có owner, deadline và bằng chứng đóng.
+- [ ] Baselines established over time for login attempts, failure rates, and unique accounts.
+- [ ] Multi-dimensional detection active across account, source, device, and post-login behavior.
+- [ ] Rate limits and admission control do not rely solely on IP.
+- [ ] Lockouts cannot easily be abused to deny service to legitimate users.
+- [ ] Risk-based MFA step-up protects accounts and sensitive actions.
+- [ ] Session and refresh token revocation mechanisms verified.
+- [ ] Password resets use secure, single-use tokens with TTLs and anti-enumeration.
+- [ ] Password KDF uses an approved profile, unique salts, and protected pepper if configured.
+- [ ] Verifier parser enforces allowlists and resource bounds.
+- [ ] Rehashing runs only after successful verify and never overwrites concurrent changes.
+- [ ] Logs and metrics contain no passwords, full hashes, salts, peppers, or tokens.
+- [ ] Dashboards monitor KDF latency, CPU, RAM, queues, and login SLOs.
+- [ ] Playbooks, owners, incident commander roles, and closure criteria defined.
+- [ ] Test matrix and tabletop drills executed using synthetic data.
+- [ ] Post-incident action items carry owners, deadlines, and closure evidence.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Credential stuffing khác password spraying ở cách sử dụng thông tin đăng nhập như thế nào?
-2. Vì sao password hashing không ngăn kẻ tấn công thử cặp credential hợp lệ trên endpoint online?
-3. Password hashing giúp ích ra sao khi database verifier bị lộ?
-4. Vì sao chỉ rate limit theo IP không đủ?
-5. Những dấu hiệu nào sau login có thể cho thấy tài khoản đã bị chiếm quyền?
-6. Vì sao không nên khóa cứng tài khoản chỉ dựa trên số lần đăng nhập sai?
-7. Khi nào nên yêu cầu MFA step-up?
-8. Cần làm gì để xác nhận session và refresh token đã bị thu hồi?
-9. Vì sao chỉ reset nhóm tài khoản có bằng chứng rủi ro trong nhiều tình huống?
-10. Rehash-on-login cần điều kiện nào và xử lý race ra sao?
-11. Những trường nào không được ghi vào log xác thực?
-12. Vì sao cần theo dõi cả KDF latency lẫn queue wait?
-13. Làm thế nào phân biệt lưu lượng tấn công với chiến dịch kiểm thử hợp lệ?
-14. Điều kiện nào cho phép kết thúc incident?
-15. Những hành động dài hạn nào giảm nguy cơ tái diễn?
+1. How does credential stuffing differ from password spraying in how credentials are used?
+2. Why doesn't password hashing prevent attackers from testing valid credential pairs against the online endpoint?
+3. How does password hashing help when the verifier database is exposed?
+4. Why is IP-only rate limiting insufficient?
+5. What post-login indicators can signal an account takeover?
+6. Why should accounts not be hard-locked solely based on failed login attempts?
+7. When should MFA step-up be required?
+8. What must be done to confirm sessions and refresh tokens are revoked?
+9. Why limit forced resets to risk-evidenced cohorts in many situations?
+10. What conditions govern rehash-on-login, and how are race conditions handled?
+11. Which fields must never be written to authentication logs?
+12. Why monitor both KDF latency and queue wait time?
+13. How do you distinguish attack traffic from an authorized test campaign?
+14. What conditions permit closing an incident?
+15. What long-term measures reduce recurrence risk?
 
-Credential stuffing khai thác việc người dùng dùng lại mật khẩu giữa nhiều dịch vụ. Một hệ thống xác thực cần phát hiện hành vi trên nhiều chiều, bảo vệ lần đăng nhập thành công, kiểm soát phiên và hỗ trợ khôi phục an toàn. Password hashing với salt riêng, KDF có chi phí phù hợp và quy trình nâng cấp verifier bảo vệ dữ liệu xác thực lưu trữ; rate limit, MFA và phát hiện rủi ro bảo vệ endpoint online. Hai lớp kiểm soát phải được vận hành cùng nhau để giảm nguy cơ chiếm quyền và giữ trải nghiệm đăng nhập đáng tin cậy.
-
+Credential stuffing exploits users reusing passwords across multiple services. An authentication system must detect behavior across multiple dimensions, protect risky successful logins, control sessions, and provide secure recovery. Password hashing with unique salts, properly tuned KDF costs, and verifier upgrade processes protect stored credentials; rate limiting, MFA, and risk detection protect the online endpoint. Both layers must operate together to reduce takeover risk and maintain a reliable login experience.

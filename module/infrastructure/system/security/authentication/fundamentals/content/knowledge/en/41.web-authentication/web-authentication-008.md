@@ -1,59 +1,59 @@
-# Web authentication test (Kiểm thử xác thực web)
+# Web authentication test
 
-> **Chương:** Authentication trong web  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Web Authentication  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — covers identity authentication principles from credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity federation, and account recovery. Learners learn to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.  
 >
-> **Trọng tâm:** Xây dựng và thực hiện chiến lược kiểm thử xác thực cho ứng dụng web; xác minh các luồng đăng nhập, MFA, passkey, liên kết IdP, session, logout và recovery; kiểm tra các ranh giới tin cậy ở browser, server và API; đánh giá khả năng chống brute force, credential stuffing, phishing, CSRF, session fixation, replay và account enumeration.
+> **Focus:** Designing and executing an authentication testing strategy for web applications; verifying login, MFA, passkeys, IdP federation, sessions, logout, and recovery flows; testing trust boundaries across browser, server, and API; evaluating resilience against brute force, credential stuffing, phishing, CSRF, session fixation, replay, and account enumeration.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định phạm vi, tài sản, trust boundary và threat model của hệ thống xác thực web.
-2. Chuyển yêu cầu bảo mật thành test case có precondition, bước thực hiện, expected result và evidence.
-3. Kiểm thử đăng nhập bằng password, MFA, passkey/WebAuthn và identity federation.
-4. Kiểm tra session cookie, session rotation, timeout, logout và thu hồi phiên.
-5. Phát hiện lỗi CSRF, redirect validation, account enumeration, brute force và recovery bypass.
-6. Kiểm thử OIDC/SAML callback, state, nonce, PKCE, issuer, audience và signature validation.
-7. Xây dựng test tự động cho positive, negative, boundary, concurrency và failure scenarios.
-8. Đánh giá security telemetry, audit, privacy và khả năng điều tra sự cố.
-9. Tổ chức kiểm thử trong môi trường được phép, dùng tài khoản và dữ liệu giả, không thu thập secret thật của người dùng.
-10. Báo cáo rủi ro theo mức độ ảnh hưởng, khả năng khai thác và bằng chứng có thể tái hiện.
+1. Define the scope, assets, trust boundaries, and threat model of a web authentication system.
+2. Translate security requirements into test cases with preconditions, steps, expected results, and evidence.
+3. Test authentication across passwords, MFA, passkeys/WebAuthn, and identity federation.
+4. Verify session cookies, session rotation, timeouts, logout, and session revocation.
+5. Detect CSRF, redirect validation flaws, account enumeration, brute force weaknesses, and recovery bypasses.
+6. Test OIDC/SAML callbacks, `state`, `nonce`, PKCE, issuer, audience, and signature validation.
+7. Build automated tests for positive, negative, boundary, concurrency, and failure scenarios.
+8. Evaluate security telemetry, auditing, privacy, and incident investigation capabilities.
+9. Conduct testing in authorized environments using synthetic accounts and data without collecting real user secrets.
+10. Report risks by impact, exploitability, and reproducible evidence.
 
-## 1. Web authentication test là gì?
+## 1. What is web authentication testing?
 
-**Web authentication test (kiểm thử xác thực web)** là hoạt động xác minh rằng ứng dụng web nhận diện đúng người dùng, chấp nhận bằng chứng hợp lệ, từ chối bằng chứng không hợp lệ và quản lý trạng thái đăng nhập an toàn trong suốt vòng đời phiên.
+**Web authentication testing** is the practice of verifying that a web application accurately identifies users, accepts valid proof, rejects invalid proof, and securely manages login state throughout the session lifecycle.
 
-Kiểm thử không chỉ gửi username/password đúng hoặc sai. Một hệ thống có thể đăng nhập đúng trong trường hợp thông thường nhưng vẫn có lỗi ở các bước phụ như:
+Testing involves far more than submitting valid and invalid username/password pairs. A system may handle normal logins properly while failing in secondary flows such as:
 
-- Tạo tài khoản, kích hoạt tài khoản và xác minh email.
-- Đăng nhập từ browser hoặc thiết bị mới.
-- Thực hiện MFA hoặc step-up authentication.
-- Đăng ký, thay thế và xóa passkey.
-- Password reset và account recovery.
-- SSO qua OIDC hoặc SAML.
-- Session renewal, logout và revoke.
-- Xử lý request đồng thời, retry và lỗi mạng.
-- Thông báo đăng nhập và thay đổi authenticator.
+- Account creation, activation, and email verification.
+- Signing in from a new browser or device.
+- Completing MFA or step-up authentication.
+- Registering, replacing, and deleting passkeys.
+- Password resets and account recovery.
+- SSO via OIDC or SAML.
+- Session renewal, logout, and revocation.
+- Concurrent requests, retries, and network failures.
+- Login alerts and authenticator change notifications.
 
-Mục tiêu là chứng minh các quy tắc xác thực được thực thi nhất quán ở server và các thành phần liên quan. Một giao diện ẩn nút hoặc chuyển về trang login không phải bằng chứng rằng session đã bị vô hiệu hóa ở backend.
+The goal is to prove authentication rules are enforced consistently on the server and supporting components. A UI hiding a button or redirecting to the login page is not proof that the backend invalidated the session.
 
-### Authentication khác authorization
+### Authentication vs. authorization
 
-- **Authentication:** xác minh danh tính hoặc principal đang truy cập.
-- **Authorization:** quyết định principal được phép làm gì trên resource cụ thể.
-- **Session management:** duy trì và kết thúc trạng thái đã xác thực.
-- **Identity lifecycle:** quản lý credential, liên kết danh tính, recovery, suspension và deprovisioning.
+- **Authentication:** verifies the identity or accessing principal.
+- **Authorization:** decides what the principal is permitted to do on specific resources.
+- **Session management:** maintains and terminates authenticated state.
+- **Identity lifecycle:** manages credentials, identity linking, recovery, suspension, and deprovisioning.
 
-Web authentication test tập trung vào xác thực và session nhưng cần kiểm tra các điểm giao với authorization, vì một login thành công không được cấp quyền vượt quá policy.
+Web authentication tests focus on authentication and sessions, yet must check intersections with authorization because a successful login must never grant privileges beyond policy.
 
-## 2. Phạm vi, tài sản và trust boundary
+## 2. Scope, assets, and trust boundaries
 
-Trước khi kiểm thử, hãy lập bản đồ những thành phần tham gia vào authentication flow.
+Before testing, map every component participating in the authentication flow.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> B["Browser / thiết bị"]
+    U["User"] --> B["Browser / device"]
     B --> W["Web application / RP"]
     W --> I["Identity Provider"]
     W --> S["Session store"]
@@ -64,513 +64,513 @@ flowchart LR
     B -. "Cookie / token" .-> W
 ~~~
 
-### Tài sản cần bảo vệ
+### Assets to protect
 
-- Password hash, passkey public key và authenticator metadata.
-- MFA seed, recovery code và enrollment secret.
-- Session ID, refresh token, access token và authorization code.
-- OIDC state/nonce/PKCE verifier và SAML request/response.
-- Email/phone recovery channel.
-- Account identifier, tenant membership và authentication history.
-- Signing key, TLS certificate, IdP metadata và trust configuration.
-- Audit log và security event.
+- Password hashes, passkey public keys, and authenticator metadata.
+- MFA seeds, recovery codes, and enrollment secrets.
+- Session IDs, refresh tokens, access tokens, and authorization codes.
+- OIDC `state`/`nonce`/PKCE verifiers and SAML requests/responses.
+- Email/phone recovery channels.
+- Account identifiers, tenant memberships, and authentication history.
+- Signing keys, TLS certificates, IdP metadata, and trust configurations.
+- Audit logs and security events.
 
-### Trust boundary cần kiểm tra
+### Trust boundaries to verify
 
-- Browser không được coi là nguồn sự thật cho account status hoặc role.
-- Server chỉ tin session/token sau khi xác minh.
-- Callback chỉ tin issuer và endpoint đã đăng ký.
-- Email/SMS delivery là kênh bên ngoài; nội dung không phải bằng chứng xác thực độc lập.
-- Reverse proxy/gateway chỉ được tin header identity khi cấu hình và hop được xác thực.
-- Session store, key store và credential database là thành phần có quyền cao.
+- The browser must never be trusted as the source of truth for account status or roles.
+- The server trusts sessions/tokens only after verification.
+- Callbacks trust only registered issuers and endpoints.
+- Email/SMS delivery traverses external channels; possession of message contents is not standalone proof unless properly verified.
+- Reverse proxies/gateways have identity headers trusted only when hops and configurations are authenticated.
+- Session stores, key stores, and credential databases are high-privilege components.
 
-### Xác định scope
+### Defining scope
 
-Ghi rõ domain, subdomain, tenant, role, authentication method, browser/device, môi trường và endpoint nằm trong phạm vi. Không kiểm thử trên production hoặc tài khoản người dùng thật nếu chưa có phê duyệt và kế hoạch an toàn.
+Document domains, subdomains, tenants, roles, authentication methods, browsers/devices, environments, and endpoints in scope. Never test against production or real user accounts without explicit approval and a safety plan.
 
-## 3. Threat model và loại kiểm thử
+## 3. Threat model and test categories
 
-Một threat model hữu ích bắt đầu từ câu hỏi attacker có thể làm gì và thành phần nào đang tin dữ liệu nào.
+A useful threat model starts by asking what an attacker can control and which component trusts what data.
 
-| Threat | Mục tiêu | Nhóm kiểm thử |
+| Threat | Objective | Test category |
 | --- | --- | --- |
-| Password guessing | Đoán hoặc thử lại mật khẩu. | Rate limit, throttling, lockout và alert. |
-| Credential stuffing | Dùng credential bị lộ từ nơi khác. | Risk signals, MFA/passkey và detection. |
-| Phishing/AiTM | Lừa người dùng cung cấp credential hoặc phiên. | Origin binding, passkey, UX và session response. |
-| Account enumeration | Dò xem tài khoản có tồn tại hay không. | Response body, status, timing và recovery endpoint. |
-| Session fixation/theft | Ép hoặc chiếm session ID. | Session rotation, cookie attributes và revocation. |
-| CSRF | Dùng browser của nạn nhân gửi hành động ngoài ý muốn. | CSRF token, SameSite và Origin validation. |
-| OAuth/OIDC flow abuse | Giả mạo callback hoặc trộn transaction. | state, nonce, PKCE, issuer, audience và redirect URI. |
-| SAML response replay | Dùng lại assertion đã được chấp nhận. | Signature, InResponseTo, conditions và replay cache. |
-| Recovery abuse | Chiếm tài khoản qua reset hoặc helpdesk. | One-time token, identity proof và recovery policy. |
-| MFA downgrade | Chuyển sang phương thức yếu hơn. | Factor enrollment/removal và step-up policy. |
+| Password guessing | Guess or retry passwords. | Rate limiting, throttling, lockout, and alerting. |
+| Credential stuffing | Reuse breached credentials from elsewhere. | Risk signals, MFA/passkeys, and detection. |
+| Phishing/AiTM | Trick users into handing over credentials or sessions. | Origin binding, passkeys, UX, and session response. |
+| Account enumeration | Probe whether an account exists. | Response bodies, status codes, timing, and recovery endpoints. |
+| Session fixation/theft | Force or hijack a session ID. | Session rotation, cookie attributes, and revocation. |
+| CSRF | Use victim's browser to execute unintended actions. | CSRF tokens, `SameSite`, and `Origin` validation. |
+| OAuth/OIDC flow abuse | Forge callbacks or mix transactions. | `state`, `nonce`, PKCE, issuer, audience, and redirect URIs. |
+| SAML response replay | Reuse an already accepted assertion. | Signatures, `InResponseTo`, conditions, and replay caches. |
+| Recovery abuse | Take over accounts via reset or helpdesk. | Single-use tokens, identity proofing, and recovery policies. |
+| MFA downgrade | Shift to a weaker factor. | Factor enrollment/removal and step-up policies. |
 
-Không phải mọi test đều cần chạy trên mọi endpoint. Ưu tiên theo tài sản, độ nhạy cảm, mức assurance và hậu quả khi bị chiếm tài khoản.
+Not every test applies to every endpoint. Prioritize based on asset value, sensitivity, assurance level, and takeover impact.
 
-## 4. Thiết kế môi trường kiểm thử an toàn
+## 4. Designing a safe test environment
 
-Một môi trường tốt cho phép kiểm tra lỗi mà không ảnh hưởng người dùng thật.
+A well-designed environment detects flaws without impacting real users.
 
 ### Test fixtures
 
-Chuẩn bị các tài khoản giả đại diện cho:
+Provision synthetic accounts representing:
 
-- User active đã xác minh email.
-- User chưa kích hoạt.
-- User bị suspended hoặc disabled.
-- User có password nhưng chưa đăng ký MFA.
-- User có TOTP hoặc push test authenticator.
-- User có passkey test.
-- User có nhiều session và thiết bị.
-- User thuộc tenant khác.
-- Administrator với quyền giới hạn.
-- Client/IdP test dành cho federation.
+- Active user with verified email.
+- Unactivated user.
+- Suspended or disabled user.
+- User with a password but no MFA enrolled.
+- User with TOTP or test push authenticator.
+- User with a test passkey.
+- User holding multiple sessions and devices.
+- User belonging to another tenant.
+- Administrator with scoped privileges.
+- Test client/IdP for federation.
 
-Dùng email domain dành cho test, số điện thoại sandbox hoặc mailbox nội bộ đã phê duyệt. Không dùng OTP/recovery code thật của người dùng.
+Use dedicated test email domains, sandbox phone numbers, or approved internal mailboxes. Never use real user OTPs or recovery codes.
 
-### Dữ liệu và trạng thái
+### Data and state
 
-Mỗi test cần biết trạng thái ban đầu, chẳng hạn password đã đặt hay chưa, MFA có bật không, session nào đang tồn tại và tài khoản thuộc tenant nào. Sau test, phải khôi phục fixture về trạng thái dự kiến hoặc tạo dữ liệu mới có thể xóa.
+Each test needs known initial state—such as whether a password is set, MFA is enabled, which sessions exist, and tenant assignment. Afterward, restore fixtures to baseline or create disposable test records.
 
-### Kiểm soát môi trường
+### Environment controls
 
-- Dùng staging/local với IdP và email/SMS sandbox.
-- Bảo vệ test credentials và không đưa vào repository.
-- Tắt hoặc giới hạn gửi email/SMS ra ngoài.
-- Có test tenant và test signing keys riêng.
-- Đồng bộ đồng hồ để kiểm tra expiry và skew.
-- Giới hạn tải và concurrency theo sức chứa môi trường.
-- Ghi lại build, configuration và policy version.
+- Use staging/local environments with sandboxed IdPs and email/SMS sinks.
+- Protect test credentials and keep them out of source repositories.
+- Disable or restrict outbound email/SMS delivery.
+- Maintain separate test tenants and test signing keys.
+- Synchronize clocks to verify expiry and skew handling.
+- Cap load and concurrency to environment capacity.
+- Record build, configuration, and policy versions.
 
-## 5. Ma trận kiểm thử và bằng chứng
+## 5. Test matrix and evidence
 
-Một test case tốt có thể được thực hiện lại và kết quả được đánh giá khách quan.
+A solid test case is repeatable and produces objective outcomes.
 
-| Thành phần | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| Test ID | Định danh duy nhất, ổn định. |
-| Requirement | Yêu cầu hoặc policy được kiểm tra. |
-| Preconditions | Account state, browser, credential và session ban đầu. |
-| Steps | Request/action theo thứ tự. |
-| Expected result | Trạng thái và response được mong đợi. |
-| Actual result | Kết quả quan sát được. |
-| Evidence | Request ID, response đã redact, screenshot hoặc audit event. |
-| Severity | Tác động nếu test thất bại. |
-| Cleanup | Cách thu hồi session, reset fixture và xóa dữ liệu thử. |
+| Test ID | Unique, stable identifier. |
+| Requirement | Security requirement or policy under test. |
+| Preconditions | Initial account state, browser, credentials, and session. |
+| Steps | Ordered sequence of requests/actions. |
+| Expected result | Expected state and response. |
+| Actual result | Observed outcome. |
+| Evidence | Request ID, redacted response, screenshot, or audit event. |
+| Severity | Impact if the test fails. |
+| Cleanup | How sessions are revoked, fixtures reset, and test data purged. |
 
-### Positive và negative test
+### Positive and negative tests
 
-- **Positive:** bằng chứng hợp lệ, flow đúng, user đủ điều kiện.
-- **Negative:** credential sai, token giả, issuer sai, state thiếu hoặc account bị disabled.
-- **Boundary:** token sát expiry, clock skew, giới hạn số lần thử, cookie path/domain.
-- **Concurrency:** hai callback, hai reset request hoặc hai lần consume challenge cùng lúc.
-- **Failure:** IdP timeout, session store unavailable, email delay hoặc browser đóng giữa flow.
-- **Regression:** kiểm tra lỗi đã sửa không quay lại.
+- **Positive:** valid proof, legitimate flow, eligible user.
+- **Negative:** wrong credentials, forged tokens, wrong issuer, missing `state`, or disabled account.
+- **Boundary:** tokens near expiry, clock skew, retry thresholds, cookie path/domain edges.
+- **Concurrency:** two simultaneous callbacks, concurrent resets, or parallel challenge consumptions.
+- **Failure:** IdP timeout, session store outage, email delays, or closing browser mid-flow.
+- **Regression:** verifying fixed flaws do not reappear.
 
-Một test chỉ kiểm tra status 200 là chưa đủ. Cần xác minh session được tạo đúng, claim/identity được gán đúng và backend từ chối request sau khi session bị revoke.
+Checking only HTTP status `200` is insufficient. Verify the session was properly created, claims/identity were correctly bound, and the backend rejects requests once the session is revoked.
 
-## 6. Kiểm thử đăng nhập bằng password
+## 6. Testing password-based login
 
 ### Positive cases
 
-- Username và password đúng của account active.
-- Identifier theo các định dạng được hỗ trợ.
-- Password có Unicode, ký tự đặc biệt và độ dài biên.
-- Login sau khi account đã hoàn tất activation.
-- Login theo chính sách tenant và authentication method.
+- Valid username and password for an active account.
+- Identifiers in all supported formats.
+- Passwords with Unicode, special characters, and boundary lengths.
+- Login after completing account activation.
+- Login under tenant and authentication method policies.
 
 ### Negative cases
 
-- Password sai.
-- Username không tồn tại.
-- Account chưa kích hoạt.
-- Account suspended/disabled.
-- Password đã bị reset hoặc credential bị revoke.
-- Request thiếu field, field sai kiểu hoặc quá dài.
-- Encoding/normalization không nhất quán.
-- Login qua endpoint legacy không áp dụng policy mới.
+- Incorrect password.
+- Nonexistent username.
+- Unactivated account.
+- Suspended/disabled account.
+- Reset password or revoked credential.
+- Requests missing fields, wrong types, or oversized inputs.
+- Inconsistent encoding/normalization.
+- Login via legacy endpoints bypassing current policies.
 
-### Những điều phải xác minh
+### What must be verified
 
-- Không tạo authenticated session khi xác thực thất bại.
-- Response không tiết lộ quá nhiều trạng thái account.
-- Password không xuất hiện trong log, URL, analytics hoặc error report.
-- Không có SQL/stack trace hoặc thông tin nội bộ trong response.
-- Server áp dụng password hashing và policy đã công bố.
-- Authentication thành công tạo session mới hoặc xoay session ID.
-- Login không tự cấp role/tenant do client gửi lên.
+- No authenticated session created upon authentication failure.
+- Responses do not over-disclose account status.
+- Passwords never appear in logs, URLs, analytics, or error reports.
+- No SQL/stack traces or internal details leak in responses.
+- Server enforces published password hashing and policy rules.
+- Successful authentication creates a new session or rotates the session ID.
+- Login never grants client-supplied roles or tenants.
 
-Không đưa password thật vào test report hoặc screenshot. Chỉ dùng fixture secret và redact mọi request body có credential.
+Never include real passwords in test reports or screenshots. Use fixture secrets only and redact request bodies containing credentials.
 
-## 7. Kiểm thử account enumeration và response consistency
+## 7. Testing account enumeration and response consistency
 
-Account enumeration xảy ra khi attacker phân biệt được account tồn tại qua response, status, timing hoặc hành vi phụ.
+Account enumeration happens when attackers infer account existence from responses, status codes, timing, or side effects.
 
-### Các endpoint cần so sánh
+### Endpoints to compare
 
 - Login.
 - Forgot password.
 - Password reset request.
 - Resend activation.
 - Email/phone verification.
-- MFA enrollment hoặc recovery.
+- MFA enrollment or recovery.
 - Username lookup.
 
-### Cách kiểm tra
+### How to test
 
-Dùng một account test tồn tại và một identifier không tồn tại. Gửi request cùng cấu trúc, cùng trạng thái mạng và so sánh:
+Use one existing test account and one nonexistent identifier. Send identically structured requests under identical network conditions and compare:
 
-- HTTP status và response schema.
-- Message, error code và response length.
+- HTTP status and response schema.
+- Messages, error codes, and response lengths.
 - Redirect behavior.
-- Thời gian phản hồi qua nhiều lần đo.
-- Email/SMS side effect và cách UI thông báo.
-- Rate limit behavior.
+- Response timing across multiple samples.
+- Email/SMS side effects and UI messaging.
+- Rate-limiting behavior.
 
-Expected result là thông tin trả cho người chưa xác thực không tiết lộ rõ account có tồn tại hay không. Các luồng hỗ trợ sau khi người dùng chứng minh danh tính có thể cung cấp hướng dẫn chi tiết hơn.
+Expected result: unauthenticated responses do not reliably reveal whether an account exists. Support flows shown after proving identity may give more specific guidance.
 
-Timing không nhất thiết phải bằng tuyệt đối, nhưng không nên có chênh lệch ổn định, dễ khai thác để dò tài khoản.
+Timing does not have to be strictly identical down to nanoseconds, yet should avoid consistent, exploitable gaps revealing account presence.
 
-## 8. Kiểm thử MFA và step-up authentication
+## 8. Testing MFA and step-up authentication
 
-MFA test cần kiểm tra cả việc yêu cầu yếu tố thứ hai lẫn vòng đời của yếu tố đó.
+MFA tests must verify both the requirement of a second factor and that factor's lifecycle.
 
 ### TOTP/SMS/email OTP
 
-- OTP đúng trong time window được chấp nhận.
-- OTP sai hoặc hết hạn bị từ chối.
-- OTP đã dùng không được dùng lại nếu policy one-time yêu cầu.
-- Số lần nhập sai bị giới hạn.
-- OTP được ràng buộc với đúng account và transaction.
-- Không cho OTP của user A xác thực user B.
-- Gửi lại OTP không làm mã cũ còn hiệu lực ngoài policy.
-- Không ghi OTP vào log hoặc analytics.
+- Valid OTP within the accepted time window succeeds.
+- Invalid or expired OTP is rejected.
+- Used OTP cannot be replayed when single-use policy applies.
+- Failed attempt counts are capped.
+- OTP is bound to the exact account and transaction.
+- User A's OTP cannot authenticate User B.
+- Resending an OTP does not leave old codes valid beyond policy.
+- OTPs are never written to logs or analytics.
 
 ### Push approval
 
-- Push chỉ được tạo từ login transaction hợp lệ.
-- Người dùng có thể từ chối và báo cáo request không nhận biết.
-- Có rate limit chống MFA fatigue.
-- Number matching/context được kiểm tra nếu triển khai.
-- Push cũ hoặc transaction đã hết hạn không được phê duyệt thành công.
-- Không cấp session khi push bị từ chối hoặc timeout.
+- Pushes trigger only from valid login transactions.
+- Users can deny and report unrecognized prompts.
+- Rate limits mitigate MFA fatigue.
+- Number matching/context is validated if implemented.
+- Stale pushes or expired transactions cannot be approved.
+- No session is granted when a push is denied or times out.
 
 ### Step-up
 
-- Thao tác nhạy cảm yêu cầu xác thực mới theo policy.
-- Authentication context đủ mới và đủ assurance.
-- Step-up cho tenant hoặc transaction này không tự cấp quyền cho tenant/transaction khác.
-- Không bỏ qua step-up qua API phụ hoặc legacy route.
-- Thay đổi authenticator cần xác minh theo mức rủi ro phù hợp.
+- Sensitive actions demand fresh authentication per policy.
+- Authentication context meets recency and assurance rules.
+- Step-up for one tenant or transaction does not authorize another.
+- Step-up cannot be bypassed via secondary APIs or legacy routes.
+- Authenticator changes require verification commensurate with risk.
 
-## 9. Kiểm thử passkey và WebAuthn
+## 9. Testing passkeys and WebAuthn
 
-Passkey test phải xác minh cả registration và authentication ceremony.
+Passkey testing must cover both registration and authentication ceremonies.
 
 ### Registration
 
-- Challenge được server tạo ngẫu nhiên và có thời hạn.
-- Registration được gắn với đúng account/session đã xác minh.
-- RP ID và origin đúng.
-- Attestation được xử lý theo policy; không mặc định mọi attestation phải được tin như nhau.
-- Credential ID/public key được lưu đúng account.
-- Duplicate credential hoặc credential format sai được xử lý.
-- Người chưa xác thực không thể thêm passkey cho account khác.
-- Notification/audit được tạo khi authenticator mới được đăng ký.
+- Challenges are server-generated, random, and time-limited.
+- Registration binds to the verified account/session.
+- RP ID and origin are accurate.
+- Attestation is handled per policy; not all attestations are trusted identically by default.
+- Credential ID/public key are stored under the right account.
+- Duplicate credentials or malformed formats are handled properly.
+- Unauthenticated callers cannot register passkeys onto other accounts.
+- Notifications/audits trigger when new authenticators enroll.
 
 ### Authentication
 
-- Challenge hợp lệ, mới và chưa dùng.
-- Origin và RP ID hash khớp.
-- Credential thuộc đúng user hoặc discoverable credential được xử lý theo policy.
-- Chữ ký assertion hợp lệ.
-- User presence/user verification đáp ứng yêu cầu.
-- Challenge bị replay hoặc hết hạn bị từ chối.
-- Credential đã revoke không thể đăng nhập.
-- User handle và account mapping không bị tráo.
+- Challenge is valid, fresh, and unused.
+- Origin and RP ID hash match.
+- Credential belongs to the right user or discoverable credentials follow policy.
+- Assertion signature is valid.
+- User presence/user verification satisfy policy requirements.
+- Replayed or expired challenges are rejected.
+- Revoked credentials cannot sign in.
+- User handle and account mappings cannot be swapped.
 
 ### Recovery
 
-- Mất thiết bị không làm lộ secret hoặc cho phép bỏ qua mọi xác minh.
-- Xóa passkey cần xác thực đủ mạnh.
-- Đăng ký passkey mới có thể thu hồi session cũ theo policy.
-- Không coi signature counter bằng 0 là tự động chứng minh clone; diễn giải theo authenticator/profile.
+- Device loss neither leaks secrets nor bypasses all verification.
+- Deleting passkeys requires sufficiently strong authentication.
+- Registering a new passkey may revoke old sessions per policy.
+- A signature counter of `0` is not automatically treated as cloning; interpret per authenticator/profile.
 
-## 10. Kiểm thử session cookie và session lifecycle
+## 10. Testing session cookies and session lifecycle
 
-Sau khi login thành công, session là credential có thể bị đánh cắp hoặc tái sử dụng. Cần kiểm tra server và browser phối hợp đúng.
+After successful login, sessions are credentials vulnerable to theft or reuse. Verify browser and server coordination.
 
 ### Cookie attributes
 
-Kiểm tra cookie session có thuộc tính phù hợp:
+Verify session cookies carry appropriate attributes:
 
-- Secure: chỉ gửi qua HTTPS.
-- HttpOnly: JavaScript không đọc được cookie qua document.cookie.
-- SameSite: giảm một số request cross-site; chọn Lax/Strict/None theo flow.
-- Path/Domain: scope cookie tối thiểu.
-- Prefix __Host- hoặc __Secure- nếu thiết kế hỗ trợ và đáp ứng điều kiện tương ứng.
+- `Secure`: sent over HTTPS only.
+- `HttpOnly`: JavaScript cannot read via `document.cookie`.
+- `SameSite`: limits certain cross-site requests; `Lax`/`Strict`/`None` per flow.
+- `Path`/`Domain`: minimal cookie scope.
+- `__Host-` or `__Secure-` prefix if supported and conditions are met.
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~http
 Set-Cookie: __Host-session=TEST_SESSION_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Giá trị cookie trong test phải là giả. Không đưa session ID thật vào tài liệu, log hoặc báo cáo.
+Cookie values in tests must be synthetic. Never put real session IDs in documentation, logs, or reports.
 
 ### Session behavior
 
-- Session ID được rotate sau login và step-up phù hợp.
-- Session ID cũ không còn được chấp nhận sau rotation.
-- Session có idle timeout và absolute timeout.
-- Session bị revoke được từ chối ở backend.
-- Logout xóa cookie và vô hiệu hóa server-side session.
-- Account suspension hoặc password reset xử lý session theo policy.
-- Session không bị chia sẻ nhầm giữa tenant hoặc browser profile.
-- Session cookie không xuất hiện trong URL hoặc Referer.
+- Session IDs rotate after login and relevant step-up events.
+- Old session IDs are rejected after rotation.
+- Idle timeouts and absolute timeouts are enforced.
+- Revoked sessions are rejected by the backend.
+- Logout clears cookies and invalidates server-side sessions.
+- Account suspension or password resets handle sessions per policy.
+- Sessions never leak across tenants or browser profiles.
+- Session cookies never appear in URLs or `Referer` headers.
 
 ### Session fixation test
 
-Tạo anonymous session trước login, sau đó đăng nhập. Kiểm tra authenticated session ID khác anonymous ID và session cũ không thể dùng để truy cập chức năng đã xác thực.
+Create an anonymous session prior to login, then sign in. Verify the authenticated session ID differs from the anonymous ID and the old session cannot access authenticated endpoints.
 
-## 11. Kiểm thử CSRF, Origin và CORS
+## 11. Testing CSRF, Origin, and CORS
 
-CSRF lợi dụng browser tự gửi cookie/session trong request do website khác khởi tạo. CORS là cơ chế kiểm soát việc JavaScript đọc response cross-origin; CORS không tự thay thế CSRF protection.
+CSRF exploits browsers automatically sending cookies/sessions on requests initiated by other websites. CORS governs cross-origin JavaScript response reading; CORS never replaces CSRF protection.
 
-### Kiểm thử CSRF
+### Testing CSRF
 
-- Request thay đổi trạng thái dùng CSRF token hoặc cơ chế tương đương.
-- Token gắn với session/form và được xác minh server-side.
-- Token thiếu, sai hoặc hết hạn bị từ chối.
-- GET không thực hiện hành động thay đổi trạng thái nhạy cảm.
-- Origin/Referer validation được áp dụng theo policy.
-- SameSite cookie được cấu hình phù hợp nhưng không coi là lớp duy nhất.
-- OAuth/SAML callback tuân theo state/correlation protocol thay vì bỏ qua kiểm tra vì đó là callback.
+- State-changing requests enforce CSRF tokens or equivalent controls.
+- Tokens bind to sessions/forms and are validated server-side.
+- Missing, wrong, or expired tokens are rejected.
+- `GET` performs no sensitive state-changing actions.
+- `Origin`/`Referer` checks apply per policy.
+- `SameSite` cookies are properly configured without being treated as the lone safeguard.
+- OAuth/SAML callbacks follow `state`/correlation rules rather than skipping validation because they are callbacks.
 
-### Kiểm thử CORS
+### Testing CORS
 
-- Allowlist origin cụ thể, không phản chiếu mọi Origin tùy ý.
-- Không kết hợp wildcard origin với credentials.
-- Preflight chỉ cho phép method/header cần thiết.
-- Origin null hoặc origin không mong đợi được xử lý theo policy.
-- Không gửi access token hoặc dữ liệu nhạy cảm tới origin không tin cậy.
+- Specific origin allowlist; never reflect arbitrary `Origin` headers.
+- Never pair wildcard origins with credentials.
+- Preflights permit only required methods/headers.
+- `Origin: null` and unexpected origins follow strict policy.
+- Access tokens and sensitive data are not exposed to untrusted origins.
 
-Nếu browser không cho JavaScript đọc response thì request vẫn có thể được gửi. Vì vậy phải kiểm tra CSRF ở server, không chỉ nhìn lỗi CORS trên console.
+Even when the browser blocks JavaScript from reading the response, the request itself may have been sent. Verify CSRF enforcement on the server rather than relying only on CORS console errors.
 
-## 12. Kiểm thử redirect và login flow
+## 12. Testing redirects and login flows
 
-Redirect sai có thể làm rò authorization code/token hoặc đưa người dùng tới trang giả.
+Flawed redirects can leak authorization codes/tokens or send users to deceptive sites.
 
-- Chỉ chấp nhận redirect URI đã đăng ký hoặc allowlist chính xác.
-- Không cho phép open redirect qua tham số returnUrl/next.
-- Kiểm tra URL encoding và nested redirect.
-- Không đưa secret hoặc token vào query string.
-- Callback chỉ nhận response đúng flow và issuer.
-- Sau logout, post-logout redirect cũng phải được kiểm soát.
-- Không tự động đăng nhập lại sau khi logout nếu người dùng chưa khởi tạo flow mới.
-- Error page không hiển thị authorization code, state hoặc token.
+- Accept only registered redirect URIs or exact allowlists.
+- Disallow open redirects via `returnUrl`/`next` parameters.
+- Test URL encoding and nested redirects.
+- Never put secrets or tokens in query strings.
+- Callbacks accept only responses matching the active flow and issuer.
+- Post-logout redirects must also be restricted.
+- Do not auto-relogin after logout unless the user initiates a new flow.
+- Error pages must not render authorization codes, `state`, or tokens.
 
-Test cả redirect tương đối, tuyệt đối, protocol-relative, URL encoded và trường hợp nhiều lần decode theo behavior của framework. Mục tiêu là xác minh allowlist ở server, không tìm cách khai thác hệ thống ngoài phạm vi.
+Test relative, absolute, protocol-relative, URL-encoded, and multi-decoded redirects based on framework behavior. The objective is verifying server-side allowlists, not exploiting out-of-scope systems.
 
-## 13. Kiểm thử OIDC/OAuth web login
+## 13. Testing OIDC/OAuth web login
 
-OIDC web login cần kiểm tra transaction từ lúc RP khởi tạo đến callback và token validation.
+OIDC web login tests must cover transactions from RP initiation through callback and token verification.
 
 ### Authorization request
 
-- state ngẫu nhiên, có entropy, gắn với browser transaction.
-- nonce được dùng và lưu khi flow yêu cầu.
-- PKCE dùng S256 cho public client và theo policy cho client khác.
-- redirect_uri khớp đăng ký.
-- client_id và issuer thuộc cấu hình tin cậy.
-- response_type, response_mode và scope đúng flow.
+- `state` is random, high-entropy, and bound to the browser transaction.
+- `nonce` is sent and stored when required by the flow.
+- PKCE uses `S256` for public clients and per policy for others.
+- `redirect_uri` matches registration.
+- `client_id` and issuer belong to trusted configuration.
+- `response_type`, `response_mode`, and `scope` match the flow.
 
 ### Callback
 
-- state sai, thiếu hoặc đã dùng bị từ chối.
-- authorization code hết hạn hoặc đã đổi không được dùng lại.
-- code chỉ đổi bởi đúng client và redirect URI theo protocol.
-- PKCE verifier sai bị từ chối.
-- ID token kiểm tra chữ ký, issuer, audience, thời gian và nonce khi áp dụng.
-- Không chấp nhận token từ issuer ngoài allowlist.
-- Không dùng ID token thay access token để gọi API.
-- Callback lặp hoặc response không khớp transaction bị từ chối.
+- Invalid, missing, or already-used `state` is rejected.
+- Expired or already-exchanged authorization codes cannot be reused.
+- Codes can be exchanged only by the matching client and redirect URI per protocol.
+- Invalid PKCE verifiers are rejected.
+- ID tokens validate signature, issuer, audience, timestamps, and `nonce` where applicable.
+- Tokens from non-allowlisted issuers are rejected.
+- ID tokens cannot substitute for access tokens on API calls.
+- Duplicate callbacks or mismatched responses are rejected.
 
-### JWKS và key rotation
+### JWKS and key rotation
 
-- Key hợp lệ mới được chấp nhận sau refresh.
-- Unknown kid không gây request storm.
-- Token ký bằng key không tin cậy bị từ chối.
-- Không tải jku/x5u tùy ý từ token header.
-- Cache key và issuer metadata có TTL và refresh policy rõ.
+- Newly rotated valid keys are accepted after refresh.
+- Unknown `kid` values do not trigger request storms.
+- Tokens signed with untrusted keys are rejected.
+- Arbitrary `jku`/`x5u` URLs in token headers are never fetched.
+- Key caches and issuer metadata have explicit TTLs and refresh policies.
 
-### PKCE không thay thế state
+### PKCE does not replace state
 
-PKCE bảo vệ authorization code khỏi bị đổi bởi client không có verifier. State ràng buộc callback với browser transaction và giúp chống login CSRF. Hai cơ chế giải quyết các rủi ro khác nhau; không bỏ một cơ chế chỉ vì đã bật cơ chế còn lại.
+PKCE protects authorization codes from exchange by clients lacking the verifier. `state` binds callbacks to browser transactions and mitigates login CSRF. Both address distinct threats; never omit one just because the other is enabled.
 
-## 14. Kiểm thử SAML web SSO
+## 14. Testing SAML web SSO
 
-Với SAML, cần xác minh message và assertion theo metadata/contract của IdP và SP.
+For SAML, validate messages and assertions against IdP/SP metadata and contracts.
 
-- Chữ ký response/assertion hợp lệ theo policy.
-- Issuer đúng IdP được tin cậy.
-- AudienceRestriction đúng SP entity ID.
-- Destination/Recipient đúng endpoint.
-- Conditions và NotBefore/NotOnOrAfter hợp lệ.
-- InResponseTo khớp AuthnRequest đang chờ.
-- Assertion ID/Response ID chưa được sử dụng.
-- SubjectConfirmationData và bearer confirmation hợp lệ.
-- RelayState được ràng buộc và không trở thành open redirect.
-- XML parser an toàn; kiểm thử XXE và XML Signature Wrapping bằng fixture/lab.
-- Response sai chữ ký, sai audience, sai issuer hoặc replay đều bị từ chối.
+- Response/assertion signatures pass policy checks.
+- Issuer matches the trusted IdP.
+- `AudienceRestriction` matches the SP entity ID.
+- `Destination`/`Recipient` match exact endpoints.
+- `Conditions` and `NotBefore`/`NotOnOrAfter` are valid.
+- `InResponseTo` matches the pending `AuthnRequest`.
+- Assertion ID/Response ID has not been replayed.
+- `SubjectConfirmationData` and bearer confirmation pass checks.
+- `RelayState` is bound and cannot become an open redirect.
+- XML parser is hardened; test XXE and XML Signature Wrapping using lab fixtures.
+- Responses with wrong signatures, audiences, issuers, or replays are rejected.
 
-Không tự viết XML signature validation. Dùng thư viện SAML đã được kiểm chứng và kiểm tra cấu hình signature, canonicalization, parser hardening.
+Never implement custom XML signature validation. Use a vetted SAML library and inspect signature, canonicalization, and parser-hardening configurations.
 
-## 15. Kiểm thử password reset và account recovery
+## 15. Testing password reset and account recovery
 
-Recovery thường là đường thay thế khi người dùng không còn credential. Nếu recovery yếu hơn login, attacker có thể bỏ qua toàn bộ MFA/passkey.
+Recovery is the fallback path when users lose credentials. If recovery is weaker than login, attackers bypass MFA and passkeys completely.
 
 ### Password reset
 
-- Reset request không tiết lộ account tồn tại.
-- Token reset đủ entropy, TTL ngắn và one-time.
-- Token gắn với đúng account và purpose.
-- Token đã dùng, hết hạn hoặc bị revoke không được chấp nhận.
-- Token không xuất hiện trong referrer/log/analytics.
-- Reset không tự đăng nhập user nếu policy không cho phép.
-- Password mới tuân theo policy và được hash an toàn.
-- Session/refresh token cũ được xử lý theo policy.
-- Thông báo gửi qua recovery channel đã đăng ký trước.
+- Reset requests do not disclose account existence.
+- Reset tokens have high entropy, short TTLs, and single-use guarantees.
+- Tokens bind to the exact account and purpose.
+- Used, expired, or revoked tokens are rejected.
+- Tokens never leak via referrers, logs, or analytics.
+- Resets do not auto-sign users in unless policy explicitly permits it.
+- New passwords comply with policy and are hashed securely.
+- Existing sessions/refresh tokens are handled per policy.
+- Notifications go to pre-registered recovery channels.
 
 ### Account recovery
 
-- Identity proof phù hợp với mức rủi ro.
-- Không cho helpdesk yêu cầu password, OTP hoặc private key.
-- Recovery code one-time, có khả năng rotate/revoke.
-- Thay đổi email/phone cần kiểm tra và notification.
-- Recovery không tự gỡ suspension hoặc risk hold.
-- Mọi recovery event có audit và correlation ID.
-- Kênh recovery bị chiếm không được dùng để tự xác nhận chính nó.
+- Identity proofing matches risk level.
+- Helpdesk never asks for passwords, OTPs, or private keys.
+- Recovery codes are single-use and rotatable/revocable.
+- Email/phone updates trigger verification and alerts.
+- Recovery never clears suspensions or risk holds automatically.
+- All recovery events record audits and correlation IDs.
+- A compromised recovery channel cannot self-approve changes to itself.
 
-## 16. Kiểm thử rate limiting và chống lạm dụng đăng nhập
+## 16. Testing rate limiting and login abuse defenses
 
-Kiểm thử phải xác minh hệ thống chống automation nhưng không biến lockout thành công cụ DoS.
+Tests must verify anti-automation controls without turning lockouts into easy DoS vectors.
 
-### Các chiều cần quan sát
+### Dimensions to examine
 
-- Theo account/identifier.
-- Theo IP và trusted proxy-derived client address.
-- Theo ASN/network reputation nếu policy sử dụng.
-- Theo device/browser signal.
-- Theo tenant và endpoint.
-- Theo toàn hệ thống.
+- Account/identifier.
+- IP and trusted-proxy-derived client address.
+- ASN/network reputation if used by policy.
+- Device/browser signals.
+- Tenant and endpoint.
+- System-wide thresholds.
 
 ### Test cases
 
-- Nhiều lần nhập sai trên một account.
-- Một nguồn thử nhiều account.
-- Nhiều nguồn thử một account.
-- Shared NAT với nhiều user hợp lệ.
-- Login success sau nhiều failure.
-- OTP resend và verification attempts.
-- Password reset và recovery request flood.
-- Challenge timeout, retry và accessibility fallback.
+- Repeated wrong passwords against one account.
+- One source probing many accounts.
+- Multiple sources targeting one account.
+- Shared NAT serving multiple legitimate users.
+- Successful login after multiple failures.
+- OTP resends and verification retries.
+- Password reset and recovery request floods.
+- Challenge timeouts, retries, and accessibility fallbacks.
 
-Expected result cần phù hợp policy: rate limit/challenge/delay, audit và alert; không khóa dài hạn tài khoản chỉ vì một bên thứ ba gửi nhiều password sai. Không thực hiện load test trên production nếu chưa có kế hoạch và phê duyệt.
+Expected results must align with policy: throttling/challenges/delays, auditing, and alerts—without long-term lockouts caused solely by an outsider submitting wrong passwords. Never run load tests against production without explicit planning and approval.
 
-## 17. Kiểm thử logout, revoke và concurrent session
+## 17. Testing logout, revocation, and concurrent sessions
 
-Logout phải được kiểm tra ở server-side session store và các thành phần liên kết.
+Logout must be verified in server-side session stores and federated components.
 
-- Logout local làm session hiện tại mất hiệu lực.
-- Cookie cũ không dùng được sau logout.
-- Logout request có CSRF protection phù hợp.
-- Logout callback kiểm tra state/correlation.
-- RP-initiated logout dùng endpoint và redirect URI đã đăng ký.
-- Back-channel logout token được xác minh nếu có hỗ trợ.
-- Session trên thiết bị khác chỉ bị revoke theo phạm vi policy.
-- Refresh token bị revoke/rotate theo yêu cầu.
-- JWT access token cũ có thể còn hiệu lực tới exp nếu API không có trạng thái revoke; test phải xác minh behavior thực tế.
-- Logout lặp là idempotent.
-- Hai request đồng thời không tạo ra trạng thái session bất nhất.
-- Account suspension hoặc credential compromise kích hoạt session response phù hợp.
+- Local logout invalidates the current session.
+- Old cookies fail after logout.
+- Logout requests enforce appropriate CSRF protection.
+- Logout callbacks verify `state`/correlation.
+- RP-initiated logout uses registered endpoints and redirect URIs.
+- Back-channel logout tokens are verified if supported.
+- Sessions on other devices are revoked strictly per policy scope.
+- Refresh tokens are revoked/rotated as required.
+- Older JWT access tokens may remain valid until `exp` if APIs lack revocation checks; tests must verify actual behavior.
+- Repeated logouts are idempotent.
+- Concurrent requests do not leave inconsistent session state.
+- Account suspension or credential compromise triggers appropriate session actions.
 
-Không báo “đăng xuất mọi nơi thành công” nếu hệ thống chỉ xóa cookie ở browser hiện tại.
+Never report "signed out everywhere" if the system only cleared cookies in the current browser.
 
-## 18. Kiểm thử browser security và transport
+## 18. Testing browser security and transport
 
-Authentication phụ thuộc browser, TLS và cách ứng dụng xử lý origin.
+Authentication depends on browsers, TLS, and origin handling.
 
-### TLS và domain
+### TLS and domains
 
-- HTTPS được bắt buộc trên login, callback và authenticated pages.
-- HSTS được cấu hình phù hợp với domain/subdomain policy.
-- Certificate hợp lệ và hostname khớp.
-- Không có mixed content làm lộ dữ liệu xác thực.
-- Không chuyển credential qua HTTP.
-- Redirect từ HTTP sang HTTPS không làm lộ query chứa secret.
+- HTTPS is mandatory across login, callback, and authenticated pages.
+- HSTS matches domain/subdomain policy.
+- Certificates are valid and hostnames match.
+- No mixed content exposes authentication data.
+- Credentials never traverse HTTP.
+- HTTP-to-HTTPS redirects do not expose query strings holding secrets.
 
 ### Browser storage
 
-- Không lưu session bearer token dài hạn trong localStorage nếu kiến trúc có lựa chọn an toàn hơn.
-- Không để secret trong URL, DOM attribute hoặc analytics event.
-- Cookie HttpOnly được dùng cho session cookie phù hợp.
-- JavaScript không thể đọc HttpOnly cookie.
-- CSP và output encoding giảm nguy cơ XSS; XSS vẫn có thể thực hiện hành động trong origin dù không đọc được cookie.
-- Không lưu password/OTP/recovery code trong browser storage.
+- Avoid long-lived bearer session tokens in `localStorage` when safer options exist.
+- No secrets in URLs, DOM attributes, or analytics events.
+- `HttpOnly` enabled on appropriate session cookies.
+- JavaScript cannot read `HttpOnly` cookies.
+- CSP and output encoding reduce XSS risk; XSS can still act within the origin despite `HttpOnly`.
+- Passwords/OTPs/recovery codes never stored in browser storage.
 
-### Tab, navigation và browser state
+### Tabs, navigation, and browser state
 
-- Back button không làm trang authenticated cũ tiếp tục hoạt động nếu session đã revoke.
-- Browser đóng/mở lại tuân theo remember-me policy.
-- Tab cũ không giữ quyền sau logout hoặc suspension.
-- Nhiều tab không gây race khi refresh/rotate token.
-- Browser privacy settings không làm hệ thống bỏ qua state hoặc cookie security.
+- Back button does not let stale authenticated pages keep operating after session revocation.
+- Closing/reopening browsers honors remember-me policies.
+- Stale tabs retain no privileges after logout or suspension.
+- Multiple tabs do not trigger race conditions during token refresh/rotation.
+- Browser privacy settings do not cause systems to skip `state` or cookie security.
 
-## 19. Kiểm thử audit, logging và privacy
+## 19. Testing auditing, logging, and privacy
 
-Một authentication system cần đủ dữ liệu điều tra nhưng không ghi lại credential.
+An authentication system needs investigative data without recording raw credentials.
 
-### Event nên có
+### Recommended events
 
-- Login success/failure và phương thức xác thực.
-- MFA challenge/approval/denial.
-- Passkey registration/removal.
-- Password reset và recovery.
-- Session create/rotate/revoke/expire.
-- SSO callback success/failure.
-- Account lock/suspension và reinstatement.
-- Risk decision và step-up outcome.
-- Client/device context theo privacy policy.
+- Login successes/failures and authentication methods.
+- MFA challenges/approvals/denials.
+- Passkey registrations/removals.
+- Password resets and recoveries.
+- Session creations/rotations/revocations/expirations.
+- SSO callback successes/failures.
+- Account locks/suspensions and reinstatements.
+- Risk decisions and step-up outcomes.
+- Client/device context per privacy policy.
 
-### Không ghi
+### Do not log
 
-- Password hoặc password reset secret.
-- OTP, TOTP seed, recovery code.
-- Session cookie, bearer token hoặc refresh token nguyên vẹn.
-- Private key, client secret và authorization code.
-- Raw assertion nếu chứa dữ liệu cá nhân không cần thiết.
+- Passwords or password reset secrets.
+- OTPs, TOTP seeds, recovery codes.
+- Raw session cookies, bearer tokens, or refresh tokens.
+- Private keys, client secrets, or authorization codes.
+- Raw assertions containing unnecessary personal data.
 
-Dùng correlation ID, request ID, token identifier đã pseudonymize hoặc session reference đã bảo vệ. Hạn chế quyền truy cập log và đặt retention theo mục đích.
+Use correlation IDs, request IDs, pseudonymized token IDs, or protected session references. Restrict log access and enforce purpose-bound retention.
 
-### Kiểm tra tính nhất quán
+### Consistency checks
 
-Một login thất bại không được ghi thành success. Session revoke phải có event tương ứng. Timestamp phải có timezone/định dạng thống nhất. Log từ gateway, IdP và ứng dụng cần có correlation để điều tra nhưng không chia sẻ raw secrets.
+A failed login must never be logged as a success. Session revocation must emit a matching event. Timestamps must share consistent timezones/formats. Logs from gateways, IdPs, and applications must correlate for investigations without sharing raw secrets.
 
-## 20. Tự động hóa kiểm thử
+## 20. Test automation
 
-Nên kết hợp unit, integration, browser end-to-end và security regression test.
+Combine unit, integration, browser end-to-end, and security regression tests.
 
-| Cấp độ | Phạm vi | Ví dụ |
+| Level | Scope | Example |
 | --- | --- | --- |
-| Unit | Validator và policy logic. | Token expiry, issuer, audience, password rule. |
-| Integration | App với database, session store và IdP test. | Login, reset, token rotation, logout. |
-| Browser E2E | Hành vi thật của browser. | Cookie, redirect, MFA UI, passkey test fixture. |
-| Protocol conformance | OIDC/SAML/WebAuthn contract. | state, nonce, signature, RP ID và assertion validation. |
-| Abuse/security regression | Attack paths đã biết. | CSRF, replay, enumeration, session fixation. |
-| Resilience | Dependency failure và concurrency. | IdP timeout, cache outage, duplicate callback. |
+| Unit | Validators and policy logic. | Token expiry, issuer, audience, password rules. |
+| Integration | App with database, session store, and test IdP. | Login, reset, token rotation, logout. |
+| Browser E2E | Real browser behavior. | Cookies, redirects, MFA UI, test passkey fixtures. |
+| Protocol conformance | OIDC/SAML/WebAuthn contracts. | `state`, `nonce`, signatures, RP ID, and assertion checks. |
+| Abuse/security regression | Known attack paths. | CSRF, replay, enumeration, session fixation. |
+| Resilience | Dependency failures and concurrency. | IdP timeouts, cache outages, duplicate callbacks. |
 
-### Ví dụ Playwright với fixture test
+### Playwright example with test fixtures
 
 ~~~typescript
 import { test, expect } from "@playwright/test";
@@ -598,9 +598,9 @@ test("login success rotates the session", async ({ page, context }) => {
 });
 ~~~
 
-Ví dụ minh họa cần điều chỉnh selector, route và cookie policy theo ứng dụng. Fixture credential chỉ dành cho môi trường test. Không in cookie value ra test report; chỉ so sánh trong bộ nhớ rồi loại bỏ context sau test.
+Adapt selectors, routes, and cookie policies to your application. Fixture credentials are strictly for test environments. Never print cookie values into test reports; compare in memory and discard the context afterward.
 
-### Ví dụ kiểm thử logout
+### Logout test example
 
 ~~~typescript
 test("revoked session cannot access a protected page", async ({ page }) => {
@@ -616,146 +616,146 @@ test("revoked session cannot access a protected page", async ({ page }) => {
 });
 ~~~
 
-Kiểm tra redirect ở browser chưa đủ. Integration test cần gọi protected endpoint bằng session cũ và xác nhận server trả unauthenticated/denied sau khi revoke.
+Checking browser redirects alone is not enough. Integration tests must invoke protected endpoints with the old session and confirm the server returns unauthenticated/denied after revocation.
 
-## 21. Test matrix tổng hợp
+## 21. Comprehensive test matrix
 
-| Nhóm | Kịch bản đại diện | Expected result |
+| Category | Representative scenario | Expected result |
 | --- | --- | --- |
-| Password | Sai password hoặc account disabled. | Không tạo authenticated session. |
-| Enumeration | Account tồn tại và không tồn tại. | Response không tiết lộ trạng thái nhạy cảm. |
-| MFA | OTP sai, hết hạn hoặc đã dùng. | Từ chối và áp giới hạn thử. |
-| Passkey | Origin/RP ID/challenge sai. | Assertion bị từ chối. |
-| Session | Session fixation hoặc cookie cũ sau logout. | Session cũ không còn quyền. |
-| CSRF | Request thay đổi trạng thái thiếu token. | Server từ chối. |
-| CORS | Origin ngoài allowlist. | Không được cấp quyền đọc response có credentials. |
-| Redirect | returnUrl trỏ tới domain ngoài allowlist. | Không redirect tới đích không tin cậy. |
-| OIDC | state/nonce/PKCE/audience sai. | Callback/token bị từ chối. |
-| SAML | Signature, issuer, audience hoặc InResponseTo sai. | Assertion bị từ chối. |
-| Recovery | Reset token replay hoặc hết hạn. | Token không thể dùng lại. |
-| Rate limit | Login/recovery flood trong lab. | Throttle/challenge/alert theo policy. |
-| Logout | Session revoke và callback lặp. | Idempotent, không tạo session mới. |
-| Privacy | Scan log sau test. | Không có credential hoặc token nguyên vẹn. |
-| Resilience | IdP/session store timeout. | Fail policy rõ; không bypass xác thực. |
-| Concurrency | Hai callback hoặc hai lần consume challenge. | Chỉ một transaction hợp lệ được chấp nhận. |
+| Password | Wrong password or disabled account. | No authenticated session created. |
+| Enumeration | Existing vs. nonexistent account. | Responses reveal no sensitive state. |
+| MFA | Wrong, expired, or used OTP. | Rejected and attempt limits enforced. |
+| Passkeys | Wrong origin/RP ID/challenge. | Assertion rejected. |
+| Session | Session fixation or stale cookie post-logout. | Old session holds no access. |
+| CSRF | State-changing request missing token. | Server rejects. |
+| CORS | Origin outside allowlist. | Denied credentialed response reading. |
+| Redirect | `returnUrl` targeting non-allowlisted domain. | No redirect to untrusted target. |
+| OIDC | Invalid `state`/`nonce`/PKCE/audience. | Callback/token rejected. |
+| SAML | Wrong signature, issuer, audience, or `InResponseTo`. | Assertion rejected. |
+| Recovery | Replayed or expired reset token. | Token cannot be reused. |
+| Rate limit | Login/recovery flood in lab. | Throttled/challenged/alerted per policy. |
+| Logout | Session revocation and duplicate callbacks. | Idempotent; creates no new sessions. |
+| Privacy | Scan logs post-test. | No raw credentials or tokens present. |
+| Resilience | IdP/session store timeout. | Clear fail policy; no authentication bypass. |
+| Concurrency | Duplicate callbacks or parallel challenge consumption. | Only one valid transaction succeeds. |
 
-## 22. Ví dụ thực tế: Learning Platform
+## 22. Practical example: Learning Platform
 
-Learning Platform có Learning Portal, Staff Console và IdP của trường. Người học đăng nhập bằng password kết hợp passkey hoặc MFA; nhân viên dùng SSO.
+Learning Platform includes a Learning Portal, Staff Console, and school IdP. Learners sign in via password plus passkey or MFA; staff use SSO.
 
-### Kế hoạch kiểm thử
+### Test plan
 
-1. Tạo fixture learner active, learner suspended, staff và admin test.
-2. Xác minh login password đúng/sai và response consistency.
-3. Kiểm tra MFA challenge, passkey registration và authentication.
-4. Kiểm tra OIDC state, nonce, PKCE, issuer và audience.
-5. Xác minh session ID rotate sau login và bị revoke sau logout.
-6. Thử CSRF trên thay đổi email, thêm authenticator và cập nhật recovery.
-7. Kiểm tra tenant isolation sau login.
-8. Kiểm tra reset token one-time và recovery không vượt qua suspension.
-9. Gửi callback/OTP test đã dùng lần thứ hai để kiểm tra replay.
-10. Đối chiếu audit giữa IdP, Portal và session service.
+1. Create test fixtures for active learner, suspended learner, staff, and admin.
+2. Verify valid/invalid password logins and response consistency.
+3. Test MFA challenges, passkey registration, and authentication.
+4. Check OIDC `state`, `nonce`, PKCE, issuer, and audience.
+5. Verify session ID rotates after login and revokes on logout.
+6. Test CSRF on email updates, adding authenticators, and recovery updates.
+7. Verify tenant isolation post-login.
+8. Verify reset tokens are single-use and recovery does not bypass suspension.
+9. Replay already-used callbacks/OTPs to verify replay protection.
+10. Reconcile audits across IdP, Portal, and session service.
 
-### Ví dụ phát hiện lỗi
+### Example finding
 
-Test thấy người dùng logout ở Portal nhưng session cũ vẫn gọi được API profile. Đây là lỗi session revocation dù browser đã chuyển về trang login. Bằng chứng cần có request ID, trạng thái session trước/sau và response API khi dùng cookie test cũ.
+Testing reveals that after a user logs out of the Portal, the old session cookie can still call the profile API. This is a session revocation failure despite the browser redirecting to the login screen. Evidence must include the request ID, before/after session state, and API response using the old test cookie.
 
-Sau khi sửa, regression test phải xác minh session store đánh dấu revoked, mọi API node từ chối cookie cũ và logout lặp không tạo side effect sai.
+After fixing, regression tests must verify the session store marks it revoked, all API nodes reject the old cookie, and repeated logouts cause no unintended side effects.
 
-## 23. Đánh giá kết quả và severity
+## 23. Evaluating results and severity
 
-Một finding nên mô tả điều kiện, tác động và phạm vi khai thác.
+A finding should detail conditions, impact, and exploitable scope.
 
-| Mức | Ví dụ tác động |
+| Level | Impact examples |
 | --- | --- |
-| Critical | Bypass xác thực rộng, chiếm nhiều tài khoản đặc quyền hoặc lộ signing key/session store. |
-| High | Bypass MFA/recovery, takeover tài khoản quan trọng, token được chấp nhận sai audience trên API nhạy cảm. |
-| Medium | Session timeout/revoke không nhất quán, account enumeration có giá trị, CSRF trên thao tác có tác động đáng kể. |
-| Low | Thiếu audit field, thông báo lỗi chưa rõ hoặc cấu hình cookie chưa tối ưu nhưng có lớp bù. |
-| Informational | Cải thiện UX, test coverage hoặc telemetry chưa tạo lỗ hổng trực tiếp. |
+| Critical | Broad authentication bypass, takeover of multiple privileged accounts, or signing key/session store compromise. |
+| High | MFA/recovery bypass, takeover of critical accounts, tokens accepted with wrong audience on sensitive APIs. |
+| Medium | Inconsistent session timeouts/revocation, valuable account enumeration, CSRF on impactful actions. |
+| Low | Missing audit fields, unclear error messaging, or suboptimal cookie settings with compensating controls. |
+| Informational | UX, test coverage, or telemetry improvements without a direct vulnerability. |
 
-Severity cần dựa trên exploitability, quyền cần có, dữ liệu/tài sản bị ảnh hưởng, số lượng account và biện pháp bù. Không nâng mức chỉ vì tên kỹ thuật nghe nghiêm trọng; cũng không hạ mức nếu lỗi làm mất ranh giới xác thực.
+Severity should reflect exploitability, required privileges, affected data/assets, account blast radius, and compensating controls. Never inflate severity simply because technical terms sound severe; nor downgrade flaws that break authentication boundaries.
 
-### Cấu trúc báo cáo
+### Report structure
 
-- Title và test ID.
+- Title and test ID.
 - Affected endpoint/component.
-- Preconditions và account role.
-- Steps to reproduce trong môi trường được phép.
-- Expected vs actual behavior.
-- Evidence đã redact.
-- Impact và scope.
+- Preconditions and account role.
+- Steps to reproduce in an authorized environment.
+- Expected vs. actual behavior.
+- Redacted evidence.
+- Impact and scope.
 - Severity/rationale.
 - Recommendation.
-- Retest result và regression coverage.
+- Retest results and regression coverage.
 
-## 24. Checklist kiểm thử web authentication
+## 24. Web authentication testing checklist
 
-- [ ] Scope, domain, tenant, role và test accounts đã được xác định.
-- [ ] Có threat model và trust-boundary diagram.
-- [ ] Có test positive, negative, boundary, concurrency và failure.
-- [ ] Password login không tạo session khi credential sai.
-- [ ] Account enumeration được kiểm tra ở login, reset và activation.
-- [ ] MFA OTP/push có expiry, rate limit và replay behavior đúng.
-- [ ] Passkey/WebAuthn kiểm tra challenge, origin, RP ID và signature.
-- [ ] Session ID được rotate; cookie có Secure, HttpOnly, SameSite phù hợp.
-- [ ] Idle timeout, absolute timeout, logout và server-side revoke được kiểm tra.
-- [ ] CSRF được kiểm tra độc lập với CORS.
-- [ ] Redirect URI và return URL có allowlist.
-- [ ] OIDC state, nonce, PKCE, issuer, audience và JWKS được kiểm tra.
-- [ ] SAML signature, issuer, audience, destination, InResponseTo và replay được kiểm tra.
-- [ ] Password reset/recovery token one-time, đúng purpose và không bypass suspension.
-- [ ] Rate limit không tạo lockout DoS dễ khai thác.
-- [ ] Logout và callback lặp được xử lý idempotent.
-- [ ] Tenant isolation và role boundary được kiểm tra sau authentication.
-- [ ] Audit đủ dùng nhưng không lưu password, OTP, cookie hoặc token.
-- [ ] Có test IdP outage, session-store outage, clock skew và concurrent request.
-- [ ] Test report có evidence đã redact, severity, cleanup và retest.
+- [ ] Scope, domains, tenants, roles, and test accounts are defined.
+- [ ] Threat model and trust-boundary diagram exist.
+- [ ] Positive, negative, boundary, concurrency, and failure tests are covered.
+- [ ] Password login creates no session on invalid credentials.
+- [ ] Account enumeration is tested across login, reset, and activation.
+- [ ] MFA OTP/push behavior covers expiry, rate limits, and replay.
+- [ ] Passkeys/WebAuthn validate challenge, origin, RP ID, and signatures.
+- [ ] Session IDs rotate; cookies have `Secure`, `HttpOnly`, and appropriate `SameSite`.
+- [ ] Idle timeouts, absolute timeouts, logout, and server-side revocation are tested.
+- [ ] CSRF is tested independently of CORS.
+- [ ] Redirect URIs and return URLs enforce allowlists.
+- [ ] OIDC `state`, `nonce`, PKCE, issuer, audience, and JWKS are verified.
+- [ ] SAML signatures, issuers, audiences, destinations, `InResponseTo`, and replay are tested.
+- [ ] Password reset/recovery tokens are single-use, purpose-bound, and do not bypass suspension.
+- [ ] Rate limiting does not introduce easily abused lockout DoS.
+- [ ] Repeated logouts and callbacks behave idempotently.
+- [ ] Tenant isolation and role boundaries are tested post-authentication.
+- [ ] Audits are sufficient without logging passwords, OTPs, cookies, or tokens.
+- [ ] IdP outages, session-store outages, clock skew, and concurrency are tested.
+- [ ] Test reports include redacted evidence, severity, cleanup, and retests.
 
-## 25. Tự kiểm tra
+## 25. Self-check
 
-**Câu 1.** Web authentication test cần kiểm tra những gì ngoài password đúng/sai?
+**Question 1.** What must web authentication tests verify beyond valid/invalid passwords?
 
-**Đáp án:** MFA, passkey, SSO, session lifecycle, logout, recovery, CSRF, redirect, rate limit, audit, privacy và hành vi khi dependency lỗi.
+**Answer:** MFA, passkeys, SSO, session lifecycles, logout, recovery, CSRF, redirects, rate limits, auditing, privacy, and failure behavior when dependencies fail.
 
-**Câu 2.** Vì sao phải kiểm tra session ở server sau logout?
+**Question 2.** Why must sessions be checked server-side after logout?
 
-**Đáp án:** Browser có thể xóa cookie hoặc chuyển trang nhưng session ID cũ có thể vẫn được backend chấp nhận. Cần xác minh server-side revocation.
+**Answer:** Browsers might clear cookies or navigate away while the old session ID remains accepted by the backend. Server-side revocation must be verified.
 
-**Câu 3.** CORS có thay thế CSRF protection không?
+**Question 3.** Does CORS replace CSRF protection?
 
-**Đáp án:** Không. CORS chủ yếu kiểm soát JavaScript đọc response cross-origin; request vẫn có thể được gửi. Server cần CSRF token/origin controls phù hợp.
+**Answer:** No. CORS primarily governs cross-origin JavaScript response reading; requests can still be sent. Servers need proper CSRF token/origin controls.
 
-**Câu 4.** OIDC state và PKCE có giống nhau không?
+**Question 4.** Are OIDC `state` and PKCE identical?
 
-**Đáp án:** Không. State ràng buộc callback với browser transaction và chống login CSRF; PKCE ràng buộc authorization code với client giữ verifier.
+**Answer:** No. `state` binds callbacks to browser transactions and prevents login CSRF; PKCE binds authorization codes to clients holding the verifier.
 
-**Câu 5.** Một WebAuthn assertion cần kiểm tra những thuộc tính nào?
+**Question 5.** Which properties must a WebAuthn assertion verify?
 
-**Đáp án:** Challenge, origin, RP ID hash, credential, chữ ký và user presence/user verification theo policy; challenge phải chưa dùng và còn hiệu lực.
+**Answer:** Challenge, origin, RP ID hash, credential, signature, and user presence/verification per policy; the challenge must be unused and unexpired.
 
-**Câu 6.** Vì sao account enumeration cần test cả timing?
+**Question 6.** Why must account enumeration testing check timing?
 
-**Đáp án:** Response body có thể giống nhau nhưng thời gian xử lý ổn định khác biệt vẫn tiết lộ account tồn tại hoặc trạng thái account.
+**Answer:** Response bodies may match while stable differences in processing time still expose account existence or status.
 
-**Câu 7.** Password reset token cần đặc tính nào?
+**Question 7.** What properties should a password reset token have?
 
-**Đáp án:** Đủ entropy, thời hạn ngắn, one-time, gắn đúng account/purpose và không xuất hiện trong log/referrer; sau reset cần xử lý session theo policy.
+**Answer:** High entropy, short lifetime, single-use, bound to the exact account/purpose, and absent from logs/referrers; post-reset sessions must follow policy.
 
-**Câu 8.** Vì sao test MFA phải bao gồm recovery?
+**Question 8.** Why must MFA testing include recovery?
 
-**Đáp án:** Recovery là đường thay thế khi mất authenticator. Nếu recovery yếu hơn login, attacker có thể bypass MFA dù luồng MFA chính an toàn.
+**Answer:** Recovery is the fallback when authenticators are lost. If recovery is weaker than login, attackers bypass MFA even when the primary MFA flow is secure.
 
-**Câu 9.** Nếu IdP timeout, ứng dụng có nên tự bỏ qua xác thực để giữ availability không?
+**Question 9.** If an IdP times out, should the app bypass authentication to preserve availability?
 
-**Đáp án:** Không. Cần fail policy rõ theo mức rủi ro, có thể dùng session đã xác minh còn hiệu lực theo policy, nhưng không tự tạo authenticated session khi chưa có bằng chứng hợp lệ.
+**Answer:** No. Apply explicit risk-based fail policies—existing verified sessions may continue per policy, yet never mint new authenticated sessions without valid proof.
 
-**Câu 10.** Một test case tốt cần lưu những thông tin nào?
+**Question 10.** What information should a good test case record?
 
-**Đáp án:** Test ID, requirement, preconditions, steps, expected/actual result, evidence đã redact, severity và cleanup/retest.
+**Answer:** Test ID, requirement, preconditions, steps, expected/actual results, redacted evidence, severity, and cleanup/retest details.
 
-## Ghi nhớ
+## Key takeaways
 
-**Web authentication test** xác minh toàn bộ vòng đời xác thực trong browser và server: password, MFA, passkey, SSO, session, logout và recovery. Kiểm thử cần bao phủ trust boundary, CSRF, redirect, account enumeration, rate limit, token validation, replay, tenant isolation và xử lý khi IdP hoặc session store lỗi.
+**Web authentication testing** verifies the entire authentication lifecycle across browser and server: passwords, MFA, passkeys, SSO, sessions, logout, and recovery. Testing must cover trust boundaries, CSRF, redirects, account enumeration, rate limiting, token validation, replay, tenant isolation, and IdP/session store failure handling.
 
-Hãy dùng fixture account và môi trường được phép; kết hợp unit, integration, protocol và browser end-to-end test; lưu evidence đã redact và xác minh trạng thái ở backend. Đặc biệt, không coi giao diện chuyển về login là bằng chứng session đã bị revoke, không coi CORS thay thế CSRF và không để recovery trở thành đường bypass MFA. **Một luồng xác thực chỉ đáng tin khi cả bằng chứng, transaction, session và quy trình khôi phục đều được kiểm tra ở đúng ranh giới tin cậy.**
+Use fixture accounts in authorized environments; combine unit, integration, protocol, and browser end-to-end tests; capture redacted evidence; and verify backend state. Specifically, never mistake a UI redirect to login for proof of session revocation, never treat CORS as a substitute for CSRF defenses, and never let recovery become an MFA bypass. **An authentication flow is trustworthy only when proof, transactions, sessions, and recovery workflows are all verified at the right trust boundaries.**

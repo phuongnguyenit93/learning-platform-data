@@ -1,131 +1,131 @@
-# Audit sử dụng key
+# Key usage auditing
 
-## 1. Audit phải trả lời được câu hỏi nào?
+## 1. Which questions must key auditing answer?
 
-Audit sử dụng key là việc tạo, bảo vệ và khai thác bằng chứng về những thao tác dùng khóa mật mã và những thay đổi làm ảnh hưởng quyền sử dụng khóa.
+Key usage auditing is creating, protecting, and analyzing evidence of operations using cryptographic keys and changes affecting permissions to use those keys.
 
-Một audit trail hữu ích cần giúp trả lời:
+A useful audit trail helps answer:
 
-- Workload hoặc chủ thể nào đã yêu cầu thao tác?
-- Khóa hay phiên bản nào được yêu cầu và thực tế được sử dụng?
-- Thao tác là encrypt, decrypt, sign, verify, wrap, unwrap hay MAC?
-- Quyết định phân quyền là gì?
-- Key service đã thực hiện thành công, từ chối, thất bại hay chưa xác định kết quả?
-- Thao tác gắn với request hoặc mục đích nghiệp vụ nào?
-- Có dấu hiệu dùng sai phạm vi, dùng key cũ hoặc vượt ngân sách không?
-- Có khoảng trống nào trong bằng chứng cần được công bố?
+- Which workload or principal requested the operation?
+- Which key or version was requested and actually used?
+- Was the operation encrypt, decrypt, sign, verify, wrap, unwrap, or MAC?
+- What was the authorization decision?
+- Did the key service succeed, deny, fail, or leave the outcome indeterminate?
+- Which request or business purpose did the operation belong to?
+- Are there signs of out-of-scope use, legacy key usage, or budget exceedance?
+- Are there any evidence gaps requiring explicit disclosure?
 
-Mục tiêu không phải ghi mọi byte của request. Mục tiêu là đủ bằng chứng để kiểm tra chính sách, phát hiện bất thường và điều tra, đồng thời không biến log thành một kho bí mật mới.
+The goal is not logging every byte of every request. The goal is sufficient evidence to verify policies, detect anomalies, and investigate incidents without turning logs into a new secret store.
 
-### 1.1. Vì sao đây là yêu cầu bảo mật?
+### 1.1. Why is this a security requirement?
 
-Một key có thể được bảo vệ tốt khỏi export nhưng vẫn bị một workload có quyền decrypt lạm dụng.
+A key can be well protected against export yet still abused by a workload holding decrypt permissions.
 
-Nếu không có bằng chứng sử dụng:
+Without usage evidence:
 
-- Không biết dữ liệu nào có thể đã bị truy cập.
-- Không xác định được identity đang dùng key ngoài mục đích.
-- Không đánh giá được ảnh hưởng của một grant quá rộng.
-- Không kiểm chứng rotation hoặc revocation đã có hiệu lực.
-- Không phát hiện một đường gọi bỏ qua lớp kiểm soát ứng dụng.
+- You cannot tell which data may have been accessed.
+- You cannot identify which identity used keys out of purpose.
+- You cannot assess the impact of an overly broad grant.
+- You cannot verify rotation or revocation took effect.
+- You cannot detect call paths bypassing application control layers.
 
-Vì vậy, quản lý quyền và audit phải phối hợp. Audit không thay thế việc chặn thao tác trái phép, nhưng giúp chứng minh kiểm soát đã vận hành và xác định sự cố khi giả định tin cậy bị phá vỡ.
+Therefore, access control and auditing must work together. Auditing does not replace blocking unauthorized operations, yet proves controls operated and bounds incidents when trust assumptions break.
 
-### 1.2. Audit khác debug log
+### 1.2. Auditing differs from debug logs
 
-| Loại dữ liệu | Mục đích | Đặc tính cần ưu tiên |
+| Data type | Purpose | Properties to prioritize |
 |---|---|---|
-| Debug log | Chẩn đoán lỗi phát triển | Chi tiết phù hợp môi trường, tránh lộ bí mật |
-| Metric | Quan sát xu hướng | Tổng hợp, độ trễ và cardinality có kiểm soát |
-| Trace | Liên kết luồng xử lý | Correlation giữa các thành phần |
-| Audit event | Bằng chứng hành động và quyết định | Danh tính, kết quả, toàn vẹn, phạm vi và retention rõ |
+| Debug logs | Diagnose development errors | Environment-appropriate detail; avoid leaking secrets |
+| Metrics | Observe trends | Aggregated, bounded latency and cardinality |
+| Traces | Link processing flows | Cross-component correlation |
+| Audit events | Evidence of actions and decisions | Identity, outcome, integrity, scope, and clear retention |
 
-Một dòng “decrypt called” không có actor, key reference và kết quả không đủ làm audit event.
+A line reading "decrypt called" lacking actor, key reference, and outcome does not suffice as an audit event.
 
-Ngược lại, một audit event không nên chứa raw key hoặc plaintext chỉ để hỗ trợ debug.
+Conversely, an audit event must never contain raw keys or plaintext solely to assist debugging.
 
-## 2. Xác định phạm vi operation và nguồn bằng chứng
+## 2. Scope operations and evidence sources
 
-### 2.1. Sử dụng khóa và quản trị khóa
+### 2.1. Key usage vs. key administration
 
-Cần phân biệt hai nhóm:
+Distinguish two groups:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 |---|---|
-| Data-plane operation | Encrypt, decrypt, sign, verify, generate/verify MAC, wrap/unwrap |
-| Control-plane operation | Tạo/import key, đổi policy, cấp grant, đổi alias, disable, revoke, rotate, hủy |
+| Data-plane operations | Encrypt, decrypt, sign, verify, generate/verify MAC, wrap/unwrap |
+| Control-plane operations | Create/import key, edit policy, create grant, swap alias, disable, revoke, rotate, destroy |
 
-Một thay đổi grant có thể là nguyên nhân khiến hàng nghìn lần decrypt sau đó được phép. Vì vậy, điều tra sử dụng key cần liên kết cả hai nhóm.
+A grant change can be the root cause enabling thousands of subsequent decryptions. Investigating key usage therefore requires linking both groups.
 
-Không chỉ ghi thao tác thành công. Những lần bị từ chối hoặc lỗi có thể cho thấy thử dùng sai phạm vi, cấu hình sai hoặc một sự cố đang bắt đầu.
+Do not record only successful operations. Denials or errors can reveal out-of-scope probing, misconfigurations, or emerging incidents.
 
-### 2.2. Nguồn ứng dụng và nguồn key service
+### 2.2. Application sources and key service sources
 
-Một luồng có thể gồm:
+A flow may involve:
 
 ```text
-Request nghiệp vụ
-    → ứng dụng kiểm tra quyền
-    → gọi KMS/HSM hoặc primitive local
-    → sử dụng kết quả
-    → trả response
+Business request
+    → application checks authorization
+    → call KMS/HSM or local primitive
+    → consume result
+    → return response
 ```
 
-Có ít nhất ba góc nhìn:
+There are at least three vantage points:
 
-- Ứng dụng biết mục đích và đối tượng nghiệp vụ.
-- Key service biết API operation và identity gọi nó.
-- Hạ tầng audit biết thời điểm nhận, lưu và phân phối event.
+- The application knows business purpose and target objects.
+- The key service knows API operations and calling identities.
+- Audit infrastructure knows receipt, storage, and distribution timestamps.
 
-Không nguồn nào tự có toàn bộ ngữ cảnh.
+No single source possesses complete context on its own.
 
-Ví dụ, [AWS KMS tích hợp với CloudTrail](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html) để ghi nhận các API dùng và quản trị key. Cấu hình trail vẫn có thể loại trừ KMS events; một số trường nhạy cảm được bỏ khỏi log và phạm vi ghi nhận lỗi có điều kiện theo loại lời gọi.
+For example, [AWS KMS integrates with CloudTrail](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html) to record key usage and management APIs. Trail configs can still exclude KMS events; certain sensitive fields are omitted from logs, and error logging scope varies by invocation type.
 
-Hệ quả là không nên suy ra “đã có KMS” đồng nghĩa mọi audit cần thiết đã tự được lưu đúng nơi và đủ retention.
+Consequently, never infer that "having KMS" means all needed audits are automatically stored in the right place with sufficient retention.
 
-### 2.3. Operation ở provider không phải operation nghiệp vụ
+### 2.3. Provider operations are not business operations
 
-Một request nghiệp vụ có thể tạo:
+One business request may produce:
 
-- Không có KMS call vì dùng cache.
-- Một call unwrap rồi nhiều operation local.
-- Nhiều call do nhiều field hoặc chunk.
-- Nhiều attempt do retry.
-- Một call bị từ chối trước khi có thao tác mật mã.
-- Một call thành công nhưng nghiệp vụ sau đó thất bại.
+- Zero KMS calls due to caching.
+- One unwrap call followed by many local operations.
+- Multiple calls due to multiple fields or chunks.
+- Multiple attempts due to retries.
+- One call denied prior to cryptography.
+- One successful call followed by business failure afterward.
 
-Không dùng công thức “mỗi lượt đọc tài liệu tương ứng một Decrypt log” nếu kiến trúc không bảo đảm điều đó.
+Never apply "one document read equals one Decrypt log" unless the architecture guarantees that correspondence.
 
-Muốn audit từng lượt sử dụng dữ liệu ở ứng dụng, cần event tại lớp ứng dụng phù hợp, không chỉ đếm log KMS.
+To audit individual business data reads at the application, emit appropriate events at the application layer rather than merely counting KMS logs.
 
-### 2.4. Phân loại event theo hợp đồng nền tảng
+### 2.4. Classify events per platform contract
 
-Các dịch vụ có mô hình audit khác nhau. [Cloud KMS audit logging](https://docs.cloud.google.com/kms/docs/audit-logging) phân loại API theo permission type và nhóm audit, đồng thời có những operation dài tạo event bắt đầu và kết thúc.
+Services use different audit models. [Cloud KMS audit logging](https://docs.cloud.google.com/kms/docs/audit-logging) classifies APIs by permission type and audit category, while long-running operations emit start and completion events.
 
-Khi triển khai, phải đối chiếu đúng API, loại log, cấu hình thu thập và cấu trúc event. Không ánh xạ mọi mục từ nhà cung cấp vào một trường “key used” rồi làm mất trạng thái quan trọng.
+During implementation, verify exact APIs, log types, collection configs, and event schemas. Never map every provider entry into one generic "key used" field and strip away critical status details.
 
-## 3. Mô hình event: ai, làm gì, bằng khóa nào và kết quả ra sao?
+## 3. Event model: who, did what, with which key, and with what outcome?
 
-### 3.1. Trường dữ liệu cốt lõi
+### 3.1. Core fields
 
-Một schema ứng dụng có thể gồm:
+An application schema may include:
 
-| Nhóm | Trường minh họa |
+| Group | Illustrative fields |
 |---|---|
-| Định danh event | eventId, schemaVersion, eventType |
-| Thời gian | occurredAt, receivedAt |
-| Liên kết | operationId, requestId, providerRequestId |
-| Chủ thể | workloadIdentity, actorReference, delegatedSubject nếu đã xác minh |
-| Tài nguyên | keyReference, keyVersion nếu xác định được, environment |
-| Thao tác | operation, purpose |
-| Quyết định | policyDecision, policyVersion, reasonCode |
-| Kết quả | outcome, errorCategory |
-| Phạm vi dữ liệu | tenant/object reference đã được phân loại |
-| Nguồn | producer, region hoặc zone cần thiết |
+| Event identity | `eventId`, `schemaVersion`, `eventType` |
+| Timestamps | `occurredAt`, `receivedAt` |
+| Correlation | `operationId`, `requestId`, `providerRequestId` |
+| Principals | `workloadIdentity`, `actorReference`, verified `delegatedSubject` |
+| Resources | `keyReference`, `keyVersion` if determinable, `environment` |
+| Operation | `operation`, `purpose` |
+| Decision | `policyDecision`, `policyVersion`, `reasonCode` |
+| Outcome | `outcome`, `errorCategory` |
+| Data scope | Classified `tenant`/`object` reference |
+| Source | `producer`, `region` or `zone` as needed |
 
-Không phải mọi event đều có mọi trường. Schema cần quy định field bắt buộc, field không áp dụng và mức tin cậy của từng trường.
+Not every event carries every field. Schemas must specify required fields, non-applicable fields, and trust levels per field.
 
-### 3.2. Ví dụ event tổng hợp
+### 3.2. Synthetic event example
 
 ```json
 {
@@ -148,31 +148,31 @@ Không phải mọi event đều có mọi trường. Schema cần quy định f
 }
 ```
 
-Đây là ví dụ schema, không phải log thực tế của một nhà cung cấp.
+This is a schema illustration, not a real log from any provider.
 
-Tên và giá trị reference không cần chứa tên người, email, số hồ sơ hoặc nội dung tài liệu.
+Reference names and values need not include person names, emails, record numbers, or document contents.
 
-### 3.3. Danh tính phải có nguồn đáng tin
+### 3.3. Identities must come from trusted sources
 
-Nếu actorReference lấy nguyên từ JSON request, audit chỉ ghi lại một lời khai, không chứng minh ai đã thao tác.
+If `actorReference` is copied verbatim from request JSON, audits record only a claim rather than proving who acted.
 
-Cần phân biệt:
+Distinguish:
 
-- Workload thực sự xác thực với key service.
-- Người dùng đã xác thực gọi ứng dụng.
-- Chủ thể được ủy quyền.
-- Một account hoặc integration được ánh xạ theo policy.
-- Metadata do caller tự cung cấp chưa được xác minh.
+- The workload actually authenticating to the key service.
+- The authenticated end user calling the application.
+- Delegated principals.
+- Accounts or integrations mapped per policy.
+- Unverified caller-supplied metadata.
 
-Một role dùng chung ở KMS có thể không cho biết trực tiếp người dùng cuối. Correlation với ứng dụng cần giữ được nguồn và ranh giới tin cậy của dữ liệu.
+A shared KMS role may not directly identify end users. Application correlation must preserve data provenance and trust boundaries.
 
-### 3.4. Requested key và actual key
+### 3.4. Requested key vs. actual key
 
-Alias hoặc logical key có thể được resolve sang một version. Nếu nền tảng cung cấp actual version, audit nên giữ đủ thông tin để xác định phiên bản thực tế.
+An alias or logical key may resolve to a version. Where platforms expose the actual version, audits should retain enough info to identify the version actually used.
 
-Nếu nền tảng không công bố material version trong loại operation đó, phải ghi đúng giới hạn. Không tự ghi “latest” vào trường actualVersion rồi coi đó là sự thật lịch sử.
+Where platforms do not disclose material versions on that operation type, record that limit accurately. Never write `"latest"` into `actualVersion` and treat it as historical fact.
 
-Có thể giữ:
+You can store:
 
 ```text
 requestedReference
@@ -180,113 +180,113 @@ resolvedReference
 providerReportedReference
 ```
 
-theo schema phù hợp, thay vì trộn ba ý nghĩa vào một chuỗi.
+per schema rather than blending three meanings into one string.
 
-## 4. Phân biệt attempt, decision và kết quả thực thi
+## 4. Distinguish attempt, decision, and execution outcome
 
-### 4.1. Một event thành công cần nói rõ thành công ở đâu
+### 4.1. A success event must state where success occurred
 
-Những mốc khác nhau:
+Distinct milestones:
 
 ```text
-Yêu cầu được nhận
-    → quyền được cho phép
-    → key operation được gửi
-    → provider trả kết quả
-    → nghiệp vụ commit
-    → response được gửi
+Request received
+    → permission allowed
+    → key operation sent
+    → provider returns result
+    → business commit
+    → response sent
 ```
 
-policyDecision=ALLOW không có nghĩa key operation đã thành công.
+`policyDecision=ALLOW` does not mean the key operation succeeded.
 
-Một operation sign thành công cũng không có nghĩa chữ ký đã được phát hành cho client. Ngược lại, response bị mất không có nghĩa provider chưa tạo chữ ký.
+A successful `sign` operation likewise does not mean the signature reached the client. Conversely, a lost response does not mean the provider failed to create a signature.
 
-### 4.2. Những kết quả cần phân biệt
+### 4.2. Outcomes to separate
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| DENIED | Một điểm kiểm soát đã từ chối |
-| SUCCEEDED | Nguồn có thẩm quyền cho mốc đó xác nhận thành công |
-| FAILED | Có kết quả thất bại xác định cho mốc đó |
-| UNKNOWN | Chưa xác định được kết quả thực tế |
-| STARTED hoặc PENDING | Chưa có kết luận cuối |
+| DENIED | A control point rejected |
+| SUCCEEDED | Authoritative source for that milestone confirmed success |
+| FAILED | Definitive failure outcome for that milestone |
+| UNKNOWN | Actual outcome not yet determined |
+| STARTED or PENDING | No terminal conclusion yet |
 
-Không ghi timeout của client thành “provider không thực hiện”. Request có thể đã được xử lý trước khi kết nối bị gián đoạn.
+Never record a client timeout as "provider did not execute." The request may have executed before connectivity dropped.
 
-Nếu không có kết quả chắc chắn, UNKNOWN là thông tin quan trọng để đối chiếu và phục hồi.
+Lacking confirmation, `UNKNOWN` is vital information for reconciliation and recovery.
 
-### 4.3. Correlation không đồng nghĩa exactly once
+### 4.3. Correlation does not mean exactly-once
 
-Một operationId có thể liên kết nhiều attempt. Mỗi event hoặc attempt cần định danh phù hợp để deduplicate và tái dựng lịch sử.
+One `operationId` can link multiple attempts. Each event or attempt needs appropriate identifiers to deduplicate and reconstruct history.
 
-Hệ thống audit thường cần chịu được event lặp hoặc đến muộn. Điều cần bảo đảm là không mất ý nghĩa, không đếm trùng như một thao tác khác và không tự tuyên bố exactly-once nếu kiến trúc không cung cấp điều đó.
+Audit systems usually must tolerate duplicate or late events. What must hold is preserving meaning, avoiding double-counting as distinct operations, and never claiming exactly-once unless the architecture actually delivers it.
 
-### 4.4. Không dùng log ứng dụng như xác nhận của provider
+### 4.4. Never treat application logs as provider confirmation
 
-Một workload bị xâm nhập có thể phát event “không dùng key” hoặc “đã bị từ chối” trong khi vẫn gọi key service.
+A compromised workload can emit events claiming "key unused" or "denied" while still calling the key service.
 
-Bằng chứng từ một nguồn độc lập như provider giúp đối chiếu, trong phạm vi tin cậy của nguồn đó.
+Evidence from an independent source such as the provider helps cross-check, within that source's trust scope.
 
-Điều tra cần giữ nhãn nguồn. Một event do ứng dụng tạo không nên được trình bày như một bản ghi đã được provider xác nhận chỉ vì nó chứa providerRequestId do producer ghi.
+Investigations must preserve source labels. An application-emitted event must not be presented as a provider-confirmed record merely because it carries a producer-written `providerRequestId`.
 
-## 5. Những dữ liệu không được ghi
+## 5. Data that must never be logged
 
-### 5.1. Không đưa bí mật vào audit
+### 5.1. Never put secrets into audits
 
-Theo mặc định, không ghi:
+By default, never log:
 
-- Raw symmetric key.
-- Private key.
-- Plaintext data key.
-- Credential hoặc access token.
-- Plaintext nghiệp vụ.
-- Passphrase hoặc password.
-- Buffer bộ nhớ có thể chứa material.
-- Toàn bộ request/response mật mã.
-- Nội dung exception chưa được phân loại có thể chứa các dữ liệu trên.
+- Raw symmetric keys.
+- Private keys.
+- Plaintext data keys.
+- Credentials or access tokens.
+- Business plaintext.
+- Passphrases or passwords.
+- Memory buffers potentially holding material.
+- Full cryptographic requests/responses.
+- Unclassified exception text potentially carrying the items above.
 
-Ciphertext và authentication tag cũng cần được phân loại. Không mặc định chúng có thể lưu rộng rãi chỉ vì không phải plaintext.
+Ciphertexts and authentication tags also require classification. Never assume they are broadly loggable merely because they are not plaintext.
 
-### 5.2. Metadata có thể là dữ liệu nhạy cảm
+### 5.2. Metadata can be sensitive data
 
-Một key reference, tenantId, objectId hoặc purpose có thể tiết lộ quan hệ nghiệp vụ.
+A key reference, `tenantId`, `objectId`, or `purpose` can reveal business relationships.
 
-Cần quyết định:
+Decide:
 
-- Reference nào được ghi trực tiếp.
-- Ai được tra ngược opaque reference.
-- Những trường nào cần masking hoặc giảm chi tiết.
-- Có thể tổng hợp gì ở metric.
-- Những trường nào bị cấm ở nguồn.
+- Which references may be logged directly.
+- Who may reverse-lookup opaque references.
+- Which fields require masking or coarsening.
+- What can be aggregated into metrics.
+- Which fields are prohibited at the source.
 
-Hash một định danh ít entropy không tự làm nó ẩn danh. Bên biết tập giá trị có thể thử đối chiếu. Không dùng việc “đã hash” làm căn cứ duy nhất để hạ mức bảo vệ.
+Hashing a low-entropy identifier does not anonymize it. Anyone knowing the value space can brute-match. Never use "already hashed" as sole justification to lower protection.
 
-### 5.3. Encryption context không mặc định là bí mật
+### 5.3. Encryption context is not secret by default
 
-Một số dịch vụ cho phép truyền context vào operation. Context đó có thể xuất hiện trong log bên provider.
+Some services accept context on operations. That context can appear in provider-side logs.
 
-Ví dụ, [AWS KMS encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html) không được mã hóa và được ghi trong CloudTrail; tài liệu yêu cầu không đặt thông tin nhạy cảm trong đó.
+For example, [AWS KMS encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html) is unencrypted and logged in CloudTrail; docs require omitting sensitive information from it.
 
-Vì vậy, muốn audit dễ đối chiếu không có nghĩa được đưa email, số hồ sơ hoặc toàn bộ path nhạy cảm vào context.
+Therefore, wanting easier audit correlation does not permit putting emails, record numbers, or full sensitive paths into context.
 
-Nếu thông tin đã được gửi tới log provider, việc che nó ở collector phía sau không xóa bản ghi gốc. Tối thiểu hóa phải bắt đầu tại nơi tạo context.
+Once sent to provider logs, redacting downstream in collectors does not erase the original record. Minimization must start where context is constructed.
 
-### 5.4. Structured logging và giới hạn trường
+### 5.4. Structured logging and field bounds
 
-Dữ liệu không tin cậy có thể chứa ký tự điều khiển hoặc chuỗi rất dài. Audit serializer cần:
+Untrusted data can carry control characters or oversized strings. Audit serializers need:
 
-- Encoding có cấu trúc.
-- Giới hạn độ dài từng field.
-- Schema/version xác định.
-- Danh sách reason code hữu hạn.
-- Xử lý field không hợp lệ theo policy.
-- Không nối raw input vào một dòng log tùy tiện.
+- Structured encoding.
+- Per-field length limits.
+- Explicit schema/version.
+- Finite reason code lists.
+- Policy-driven invalid-field handling.
+- Never concatenating raw input arbitrarily into a log line.
 
-Không cho phép caller chọn eventType, outcome hoặc workloadIdentity để giả một sự kiện đáng tin.
+Never allow callers to specify `eventType`, `outcome`, or `workloadIdentity` to forge trusted events.
 
-## 6. Ví dụ Java: event không chứa material
+## 6. Java example: material-free event
 
-Ví dụ Java 17 trở lên sau mô tả một loại event có giới hạn. Nó không cài đặt log storage hoặc chứng minh nguồn dữ liệu đáng tin.
+The Java 17+ example below models a constrained event type. It neither implements log storage nor proves trustworthy data provenance.
 
 ```java
 import java.time.Instant;
@@ -368,94 +368,94 @@ public record KeyUseAuditEvent(
 }
 ```
 
-### 6.1. Những điểm của ví dụ
+### 6.1. Key points of the example
 
-- Không có field SecretKey, private key, plaintext hoặc raw request.
-- Operation, outcome và reason là giá trị hữu hạn.
-- Reference có giới hạn và không chứa ký tự điều khiển.
-- Event có định danh riêng và operationId để liên kết.
-- Thời gian là dữ liệu có cấu trúc, không phải một chuỗi tự do.
+- No `SecretKey`, private key, plaintext, or raw request fields.
+- Operation, outcome, and reason are finite enums.
+- References are length-bounded and reject control characters.
+- Events carry dedicated IDs and `operationId` for correlation.
+- Timestamps are structured data, not free-form strings.
 
-Schema thật có thể cần thêm stage, actor, version hoặc provider request ID. Quy tắc tổ hợp giữa stage/outcome/reason cũng cần được kiểm tra ở lớp producer hoặc validator tương ứng.
+Real schemas may add stage, actor, version, or provider request IDs. Valid combinations across stage/outcome/reason also require enforcement in producers or validators.
 
-### 6.2. Event hợp lệ về schema chưa phải bằng chứng hợp lệ
+### 6.2. Schema-valid events are not proof of validity
 
-Constructor không xác minh:
+The constructor does not verify:
 
-- Workload đã được xác thực.
-- Key reference nằm trong phạm vi.
-- Provider đã thực hiện operation.
-- Đồng hồ producer đúng.
-- Event được lưu bền vững.
-- Không có event bị bỏ trước khi tạo object.
+- Workload was authenticated.
+- Key reference sits within scope.
+- Provider actually ran the operation.
+- Producer clock is accurate.
+- Event persisted durably.
+- No events were dropped prior to instantiation.
 
-Những bảo đảm đó thuộc pipeline và nguồn có thẩm quyền.
+Those guarantees belong to the pipeline and authoritative sources.
 
-Không dùng record này để cho người dùng submit một outcome SUCCEEDED rồi nhập trực tiếp vào audit trail như sự kiện của hệ thống.
+Never use this record to accept a user-submitted `SUCCEEDED` outcome directly into the audit trail as a system event.
 
-### 6.3. Logger không nên tự gọi mật mã đệ quy
+### 6.3. Loggers should not invoke cryptography recursively
 
-Nếu logger cần dùng key service cho mọi event trong khi đang audit chính key service đó, có thể tạo vòng lặp hoặc phụ thuộc khó phục hồi.
+If a logger requires calling the key service on every event while auditing that very key service, unrecoverable loops or dependencies can arise.
 
-Thiết kế cần tách thao tác bảo vệ log, cơ chế credential và policy xử lý lỗi phù hợp. Không thêm encryption hoặc MAC vào logger một cách máy móc mà chưa xét dependency và khóa dùng để bảo vệ audit.
+Designs must separate log protection, credential mechanisms, and failure policies. Never tack encryption or MACs onto loggers mechanically without analyzing dependencies and keys protecting audits.
 
-## 7. Độ đầy đủ: ghi đủ không đồng nghĩa ghi được mọi thứ
+## 7. Completeness: logging sufficiently does not mean capturing everything
 
-### 7.1. Lập coverage matrix
+### 7.1. Build a coverage matrix
 
-Ví dụ:
+Example:
 
-| Tình huống | Nguồn audit cần có |
+| Scenario | Required audit source |
 |---|---|
-| Ứng dụng từ chối trước KMS | Application authorization event |
-| KMS từ chối operation | Provider event và correlation nếu có |
-| KMS thực hiện thành công | Provider result và application result theo phạm vi |
-| Primitive chạy bằng key local | Event tại ranh giới local được quản lý |
-| DEK cache dùng lại | Event ứng dụng hoặc metric theo hợp đồng, không kỳ vọng KMS call mới |
-| Đổi key policy/grant | Control-plane audit |
-| Đổi cấu hình audit | Audit cấu hình và cảnh báo từ nguồn phù hợp |
+| App denies before KMS | Application authorization event |
+| KMS denies operation | Provider event plus correlation if available |
+| KMS executes successfully | Provider outcome and application outcome per scope |
+| Primitive runs with local key | Event at managed local boundary |
+| Cached DEK reused | Application event or metric per contract; no new KMS call expected |
+| Key policy/grant changed | Control-plane audit |
+| Audit config changed | Configuration audit and alerts from appropriate source |
 
-Không nên có một ô “do bên khác ghi” mà không xác định ai, loại event và nơi lưu.
+Never leave a cell reading "logged by another party" without naming who, which event type, and where stored.
 
-### 7.2. Sampling cần được quyết định rõ
+### 7.2. Sampling requires explicit decisions
 
-Nếu yêu cầu là audit đầy đủ một operation nhạy cảm, sampling 1% không đáp ứng dù dashboard vẫn có dữ liệu.
+If requirements demand full auditing of a sensitive operation, 1% sampling fails even while dashboards show data.
 
-Có thể dùng sampling cho trace hoặc metric không yêu cầu bằng chứng từng operation. Nhưng audit event và dữ liệu tổng hợp cần được phân biệt.
+Sampling suits traces or metrics not requiring per-operation evidence. Yet audit events and aggregated telemetry must remain distinct.
 
-Nếu một loại operation chỉ được ghi ở mức tổng hợp theo quyết định rủi ro, phải công bố giới hạn điều tra. Không trình bày nó như full per-operation audit.
+If one operation class is recorded only in aggregate by risk decision, disclose investigative limits. Never present it as full per-operation auditing.
 
-### 7.3. Coverage của provider có điều kiện
+### 7.3. Provider coverage has conditions
 
-Cần xác minh:
+Verify:
 
-- Loại log được bật.
-- Account/project, vùng và key trong phạm vi.
-- Event selector và exclusion.
-- Sink hoặc routing.
-- Quyền ghi vào nơi lưu.
+- Enabled log types.
+- Accounts/projects, regions, and keys in scope.
+- Event selectors and exclusions.
+- Sinks or routing.
+- Write permissions to destinations.
 - Retention.
-- Những lỗi có thể không xuất hiện ở nguồn dự kiến.
-- Trạng thái migration schema của provider.
+- Errors that may not appear in expected sources.
+- Provider schema migration states.
 
-Một cấu hình log ở môi trường thử không chứng minh production có cùng coverage.
+A logging configuration in staging does not prove production shares identical coverage.
 
 ### 7.4. Reconciliation
 
-Có thể đối chiếu:
+Cross-check:
 
-- OperationId giữa ứng dụng và provider request ID.
-- Số attempt, kết quả và retry theo mốc.
-- Những event STARTED chưa có kết quả.
-- Workload/key có ở provider nhưng không có ngữ cảnh ứng dụng.
-- Event ứng dụng khai thành công nhưng không có bằng chứng mong đợi.
-- Thời gian không có dữ liệu vượt ngưỡng dự kiến.
+- `operationId` between application and provider request IDs.
+- Attempt counts, outcomes, and retries per milestone.
+- `STARTED` events lacking outcomes.
+- Workloads/keys at the provider lacking application context.
+- Application events claiming success without expected corroboration.
+- Silent gaps exceeding expected thresholds.
 
-Không đòi count bằng nhau khi kiến trúc có cache hoặc nhiều call cho một request. Reconciliation phải dựa trên mapping đã mô tả, không chỉ một phép trừ tổng số.
+Never demand 1:1 count equality when architectures use caching or multiple calls per request. Reconciliation must follow documented mappings rather than subtracting raw totals.
 
-## 8. Độ tin cậy và lỗi pipeline
+## 8. Pipeline reliability and failures
 
-### 8.1. Các bước có thể mất dữ liệu
+### 8.1. Stages that can lose data
 
 ```text
 Producer
@@ -464,65 +464,65 @@ Producer
     → collector
     → storage
     → index
-    → truy vấn/cảnh báo
+    → query/alert
 ```
 
-Một event có thể đã lưu nhưng chưa được index, hoặc đã gửi nhưng chưa được xác nhận lưu. Cần xác định “audit đã thành công” ở mốc nào.
+An event may be stored yet unindexed, or sent yet unacknowledged. Define which milestone counts as "audit succeeded."
 
-Log chỉ nằm trong RAM của process có thể mất khi crash. Log chỉ có ở console của container cũng cần cơ chế thu thập và lưu với bảo đảm phù hợp.
+Logs sitting solely in process RAM vanish on crash. Container stdout logs also require collection and durable storage with matching guarantees.
 
-### 8.2. Policy khi không ghi được audit
+### 8.2. Policy when audits cannot be written
 
-Có thể cần phân loại operation:
+Operations may require classification:
 
-| Loại | Ví dụ quyết định cần đánh giá |
+| Category | Example policy decision to evaluate |
 |---|---|
-| Thao tác quản trị rủi ro cao | Không tiếp tục khi chưa có bằng chứng tối thiểu bền vững theo policy |
-| Operation dữ liệu nhạy cảm | Buffer hữu hạn hoặc fail closed theo yêu cầu |
-| Luồng có provider audit độc lập | Xác định bằng chứng tối thiểu và thời gian đối chiếu |
-| Metric không phải audit bắt buộc | Có thể giảm chi tiết theo ngân sách |
+| High-risk admin operations | Do not proceed without minimal durable evidence per policy |
+| Sensitive data operations | Bounded buffer or fail closed per requirement |
+| Flows with independent provider audits | Define minimal evidence and reconciliation window |
+| Non-mandatory metrics | May drop detail within budget |
 
-Đây là những lựa chọn kiến trúc, không phải mặc định chung. Mỗi lựa chọn cần nói về mất dữ liệu tối đa, khả dụng và cách cảnh báo.
+These are architectural choices, not universal defaults. Each choice must address max data loss, availability, and alerting.
 
-Không fallback sang ghi raw request để tránh lỗi serializer.
+Never fall back to writing raw requests to bypass serializer errors.
 
-### 8.3. Không hứa transaction nguyên tử khi không có
+### 8.3. Do not promise atomic transactions where none exist
 
-Một luồng có thể:
+A flow may execute:
 
 ```text
-Ghi intent bền vững
-    → gọi sign ở provider
-    → ghi kết quả
-    → trả chữ ký
+Persist durable intent
+    → invoke sign at provider
+    → record outcome
+    → return signature
 ```
 
-Nếu provider đã ký nhưng ghi kết quả thất bại, thao tác mật mã có thể đã xảy ra dù response ứng dụng không thành công.
+If the provider signed yet recording the outcome failed, the cryptographic action may have occurred even though the application response failed.
 
-Cần giữ intent/operation ID, đánh dấu kết quả chưa xác định và đối chiếu theo cơ chế. Không ghi FAILED với ý nghĩa “không có chữ ký nào được tạo” nếu không có bằng chứng đó.
+Retain intent/operation IDs, flag outcomes indeterminate, and reconcile per mechanism. Never log `FAILED` implying "no signature created" without actual evidence.
 
-Cũng không retry một cách mù quáng rồi ghi lại như chỉ có một attempt.
+Likewise, never retry blindly and log as though only one attempt occurred.
 
-### 8.4. Buffer phải hữu hạn và được bảo vệ
+### 8.4. Buffers must be bounded and protected
 
-Một local spool có thể giúp chịu gián đoạn, nhưng cần:
+Local spools help survive outages, yet require:
 
-- Giới hạn dung lượng.
-- Giới hạn thời gian giữ.
-- Quyền truy cập.
-- Bảo vệ dữ liệu theo phân loại.
-- Quy tắc flush, ACK và retry.
+- Capacity limits.
+- Retention limits.
+- Access permissions.
+- Data protection per classification.
+- Flush, ACK, and retry rules.
 - Deduplication.
-- Hành vi khi đầy.
-- Cách xử lý khi host mất hoặc bị xâm nhập.
+- Full-buffer behavior.
+- Handling when hosts are lost or compromised.
 
-Một buffer không giới hạn có thể biến sự cố audit thành cạn đĩa. Một spool chứa metadata nhạy cảm cũng cần lifecycle riêng.
+Unbounded buffers turn audit outages into disk exhaustion. Spools holding sensitive metadata also need their own lifecycles.
 
-### 8.5. At-least-once và event đến muộn
+### 8.5. At-least-once delivery and late events
 
-Pipeline có thể giao lại event. Consumer cần xử lý event ID trùng mà không xóa nhầm những attempt thực sự khác.
+Pipelines can redeliver events. Consumers must handle duplicate event IDs without dropping genuinely distinct attempts.
 
-Không dùng cùng một ID cho mọi retry nếu cần phân biệt attempt. Có thể có:
+Never reuse one ID across retries when distinct attempts must be tracked. You may maintain:
 
 ```text
 businessOperationId
@@ -531,410 +531,410 @@ auditEventId
 providerRequestId
 ```
 
-theo mức chi tiết cần thiết.
+at the needed granularity.
 
-Các event muộn phải giữ occurredAt ban đầu và receivedAt do collector ghi. Không thay thời điểm xảy ra bằng thời điểm ingest rồi làm sai cửa sổ điều tra.
+Late events must preserve original `occurredAt` alongside collector-recorded `receivedAt`. Never overwrite occurrence times with ingestion times and distort investigation windows.
 
-## 9. Bảo vệ tính toàn vẹn và quyền audit
+## 9. Protecting audit integrity and access
 
-### 9.1. Tách người dùng key và người quản trị log
+### 9.1. Separate key users from log administrators
 
-Một workload có quyền decrypt không nên tự có quyền sửa hoặc xóa audit của nó.
+A workload holding decrypt rights should not automatically hold rights to edit or delete its own audits.
 
-Tương tự, quyền đổi key policy và quyền tắt audit cần được kiểm soát theo mô hình phân tách phù hợp.
+Similarly, key policy edit rights and audit-disable rights require governance under suitable separation models.
 
-Có thể tách:
+Roles can separate into:
 
-- Producer chỉ append.
-- Collector xác thực nguồn.
-- Storage owner quản lý retention.
-- Auditor có quyền đọc.
-- Người thay cấu hình có quy trình riêng.
-- Cơ chế giám sát thay đổi audit không phụ thuộc hoàn toàn vào chính producer.
+- Append-only producers.
+- Collectors authenticating sources.
+- Storage owners managing retention.
+- Read-only auditors.
+- Config managers under dedicated workflows.
+- Monitoring for audit changes independent of producers themselves.
 
-Không phải mọi đội phải dùng cùng một sơ đồ tổ chức. Nhưng một actor không nên có đường đơn giản vừa lạm dụng key vừa xóa toàn bộ bằng chứng ngoài kiểm soát.
+Not every team needs an identical org chart. Yet no single actor should have a trivial path to both abuse keys and erase all trails unchecked.
 
-### 9.2. Append-only và retention
+### 9.2. Append-only and retention
 
-Một kho append-only hoặc retention-locked có thể hạn chế sửa/xóa trong thời gian giữ.
+Append-only or retention-locked stores restrict edits/deletions within retention periods.
 
-Yêu cầu cần xác định:
+Requirements must specify:
 
-- Phạm vi object/event.
-- Ai có thể thay retention.
-- Cơ chế khóa và khả năng vượt quyền theo nền tảng.
-- Backup hoặc replica.
-- Thời gian giữ và cleanup.
-- Quy trình truy cập phục vụ điều tra.
+- Object/event scope.
+- Who may alter retention.
+- Lock mechanisms and platform override capabilities.
+- Backups or replicas.
+- Retention periods and cleanup.
+- Investigative access procedures.
 
-Không dùng từ “immutable” nếu quyền quản trị thông thường vẫn có thể thay dữ liệu theo cách không được ghi nhận.
+Never call storage "immutable" if routine admin accounts can alter records unlogged.
 
-### 9.3. Hash chain hoặc chữ ký có giới hạn
+### 9.3. Limits of hash chains or signatures
 
-Hash chain, MAC hoặc chữ ký có thể hỗ trợ phát hiện thay đổi khi cấu trúc, khóa và anchor được quản lý đúng.
+Hash chains, MACs, or signatures aid tamper detection when structures, keys, and anchors are managed properly.
 
-Nhưng chúng không tự chứng minh:
+Yet they do not prove:
 
-- Mọi operation đã tạo event.
-- Producer không bỏ sót sự kiện trước khi ký.
-- Timestamp nguồn đúng.
-- Không có đường dùng key ngoài pipeline.
-- Một kho bị xóa toàn bộ sẽ được phát hiện nếu không có anchor độc lập.
+- Every operation emitted an event.
+- Producers omitted nothing prior to signing.
+- Source timestamps are accurate.
+- No off-pipeline key usage occurred.
+- Entire store deletion would be noticed lacking an external anchor.
 
-Tính toàn vẹn của bằng chứng đã ghi khác với độ đầy đủ của những hành động cần ghi.
+Integrity of recorded evidence differs from completeness of actions requiring recording.
 
-### 9.4. Ví dụ xác minh log provider
+### 9.4. Provider log verification example
 
-[CloudTrail log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html) sử dụng digest và chữ ký để hỗ trợ phát hiện thay đổi/xóa sau khi log được chuyển tới nơi lưu.
+[CloudTrail log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html) uses digests and signatures to detect post-delivery tampering/deletion.
 
-Tài liệu cũng phân biệt việc bật cơ chế tạo digest với việc thực sự chạy validation. Vì vậy, yêu cầu cần có thao tác kiểm chứng và xử lý lỗi, không chỉ một checkbox cấu hình.
+Documentation also separates enabling digest generation from actually running validation. Requirements therefore need active verification tasks and error handling—not just a config checkbox.
 
-Bảo đảm đó có phạm vi; nó không thay coverage matrix của ứng dụng hoặc chứng minh operation local đã được provider quan sát.
+That guarantee is scoped; it neither replaces application coverage matrices nor proves local operations were observed by the provider.
 
-### 9.5. Bảo mật truy cập log
+### 9.5. Securing log access
 
-Người đọc audit có thể suy ra:
+Audit readers can infer:
 
-- Đối tượng nào được truy cập.
-- Lịch sử làm việc của một chủ thể.
-- Cấu trúc tenant.
-- Thời điểm xảy ra sự cố.
-- Mối quan hệ giữa key và dữ liệu.
+- Which objects were accessed.
+- A principal's activity history.
+- Tenant structure.
+- Incident timelines.
+- Key-to-data relationships.
 
-Cần phân quyền, ghi nhận truy cập, giới hạn export và quản lý bản sao điều tra. Audit trail không mặc định là dữ liệu công khai cho mọi thành viên kỹ thuật.
+Enforce authorization, access logging, export limits, and management of investigative copies. Audit trails are not public data for every technical staff member by default.
 
-## 10. Phân tích và cảnh báo có mục đích
+## 10. Purposeful analysis and alerting
 
-### 10.1. Những câu hỏi phát hiện thực tế
+### 10.1. Practical detection questions
 
-Có thể xây dựng phát hiện cho:
+Build detections for:
 
-- Decrypt tăng bất thường theo workload/key.
-- Identity mới dùng key nhạy cảm.
-- Operation ngoài purpose hoặc môi trường dự kiến.
-- Dùng version cũ sau hạn tạo mới.
-- Dùng key đã revoke sau cửa sổ hiệu lực.
-- Sign hoặc generate-MAC ngoài luồng nghiệp vụ đã biết.
-- Thay grant/policy rồi có lượng sử dụng khác thường.
-- Audit source hoặc sink đột ngột ngừng gửi.
-- Tác vụ hủy/disable ngoài lịch hoặc quy trình.
+- Unusual decrypt spikes per workload/key.
+- New identities using sensitive keys.
+- Operations outside expected purpose or environment.
+- Legacy versions used past creation cutoffs.
+- Revoked keys used past effective windows.
+- Sign or generate-MAC outside known business flows.
+- Grant/policy edits followed by unusual usage spikes.
+- Audit sources or sinks abruptly going silent.
+- Out-of-schedule or out-of-process disable/destroy tasks.
 
-Mỗi rule cần có phạm vi, owner và hành động phản hồi, không chỉ tạo một biểu đồ.
+Every rule needs scope, an owner, and response actions—not merely a dashboard chart.
 
-### 10.2. Bất thường chưa phải kết luận xâm nhập
+### 10.2. Anomalies are not proof of intrusion
 
-Spike có thể do migration, retry, khôi phục dữ liệu hoặc một lỗi ứng dụng.
+Spikes can stem from migrations, retries, data restores, or application bugs.
 
-Cảnh báo nên kèm:
+Alerts should include:
 
-- Key và workload liên quan.
-- Khoảng thời gian.
-- Baseline hoặc điều kiện so sánh.
-- OperationId/provider reference có thể tra.
-- Thay đổi policy gần đó.
-- Mức thiếu hoặc chậm của bằng chứng.
-- Runbook xử lý.
+- Involved keys and workloads.
+- Time window.
+- Baseline or comparison criteria.
+- Traceable `operationId`/provider references.
+- Nearby policy changes.
+- Evidence gaps or delays.
+- Response runbooks.
 
-Không tự kết luận mọi decrypt failure là giả mạo dữ liệu. Có thể là sai AAD, key version, profile hoặc dữ liệu bị hỏng.
+Never assume every decrypt failure indicates tampering. Causes may be mismatched AAD, key versions, profiles, or corrupted data.
 
-### 10.3. Độ trễ event và độ trễ phát hiện
+### 10.3. Event latency vs. detection latency
 
-Có thể phân biệt:
+Distinguish:
 
 ```text
-T_occurrence: operation xảy ra
-T_receive: collector nhận event
-T_index: có thể truy vấn
-T_alert: rule phát cảnh báo
+T_occurrence: operation occurs
+T_receive: collector receives event
+T_index: queryable
+T_alert: rule fires alert
 ```
 
-Một mục tiêu “cảnh báo trong 2 phút” phải nói tính từ mốc nào và áp dụng cho nguồn nào. Con số chỉ là ví dụ, không phải mặc định cho audit key.
+A target like "alert within 2 minutes" must state from which timestamp and for which sources. The number is illustrative, not a universal default for key audits.
 
-Không báo đạt chỉ vì rule chạy nhanh sau ingest, trong khi event mất nhiều giờ để đến collector.
+Never report compliance because rules run fast post-ingestion while events take hours to reach collectors.
 
-### 10.4. Audit những thay đổi làm mất audit
+### 10.4. Audit changes that blind auditing
 
-Cần theo dõi thay đổi:
+Monitor changes to:
 
-- Event selector hoặc exclusion.
-- Loại data-access log.
-- Sink/routing.
+- Event selectors or exclusions.
+- Data-access log types.
+- Sinks/routing.
 - Retention.
-- Quyền xóa hoặc đọc log.
-- Cấu hình signing/validation.
-- Quota và buffer.
-- Sampling ở lớp không được phép sampling.
+- Log delete or read permissions.
+- Signing/validation settings.
+- Quotas and buffers.
+- Sampling on non-samplable layers.
 
-Một sự kiện “audit disabled” cần được gửi hoặc lưu qua một đường có thể còn quan sát được theo thiết kế. Nếu chỉ ghi vào chính nguồn vừa bị tắt, hệ thống có thể mất tín hiệu cần nhất.
+An "audit disabled" event must route/save along a path still observable per design. Logging solely into the very source being disabled risks losing the critical signal.
 
-## 11. Chuyển quyết định thành yêu cầu bảo mật
+## 11. Translating decisions into security requirements
 
-### 11.1. Phát biểu mơ hồ
+### 11.1. Vague statement
 
-> Hệ thống phải log mọi lần sử dụng key.
+> The system must log every key usage.
 
-Câu này chưa nói “sử dụng” ở tầng nào, cache được xử lý ra sao, event nào bắt buộc và log được bảo vệ thế nào.
+This fails to specify which layer's "usage," how caches are handled, which events are mandatory, and how logs are protected.
 
-### 11.2. Yêu cầu về coverage
+### 11.2. Coverage requirement
 
-> Các operation mật mã được xác định trong phạm vi production phải có nguồn audit tương ứng. Những quyết định bị từ chối trước provider có application event; provider call được đối chiếu bằng reference khi có. Operation local và cache use không được mặc định suy ra từ KMS log.
+> Cryptographic operations within production scope must have corresponding audit sources. Denials prior to providers emit application events; provider calls correlate via references where available. Local operations and cache hits must never be assumed covered by KMS logs.
 
-### 11.3. Yêu cầu về schema
+### 11.3. Schema requirement
 
-> Event phải có định danh, nguồn, thời gian, chủ thể đã xác minh, key reference, operation, mốc xử lý và kết quả theo schema có version. Trạng thái UNKNOWN phải được giữ khi không xác định được kết quả; không chuyển timeout thành bằng chứng thao tác không xảy ra.
+> Events must carry identifier, source, timestamps, verified principal, key reference, operation, processing stage, and outcome per versioned schema. `UNKNOWN` states must be preserved when outcomes go unconfirmed; timeouts never convert into proof an operation did not occur.
 
-### 11.4. Yêu cầu về dữ liệu nhạy cảm
+### 11.4. Sensitive data requirement
 
-> Audit không chứa raw key, private key, plaintext data key, credential hoặc plaintext nghiệp vụ. Context và reference theo allowlist đã phân loại. Tối thiểu hóa dữ liệu được thực hiện tại producer trước khi gửi tới log provider hoặc collector.
+> Audits contain no raw keys, private keys, plaintext data keys, credentials, or business plaintext. Contexts and references follow classified allowlists. Data minimization runs at the producer before sending to providers or collectors.
 
-### 11.5. Yêu cầu về độ bền và lỗi
+### 11.5. Durability and failure requirement
 
-> Mỗi nhóm operation có policy khi pipeline không khả dụng, giới hạn buffer và điểm xác nhận lưu. Tác vụ không được tự bỏ audit bắt buộc hoặc ghi dữ liệu nhạy cảm để tiếp tục. Khoảng trống và kết quả chưa xác định phải được phát hiện, đối chiếu và công bố trong thời hạn đã định nghĩa.
+> Each operation group has a pipeline-unavailability policy, buffer limits, and durable-write confirmation point. Tasks must never skip mandatory audits or log sensitive data to continue. Gaps and indeterminate outcomes must be detected, reconciled, and disclosed within defined deadlines.
 
-### 11.6. Yêu cầu về toàn vẹn và quyền
+### 11.6. Integrity and permission requirement
 
-> Producer không có quyền sửa/xóa bằng chứng đã lưu ngoài phạm vi append. Retention và quyền quản trị audit được kiểm soát riêng. Cơ chế validation được thực thi và kiểm tra định kỳ; một cấu hình bật không tự là bằng chứng log đã được xác minh.
+> Producers lack rights to alter/delete stored evidence beyond appending. Retention and audit admin rights are governed separately. Validation mechanisms execute and run periodic checks; enabling a setting is not proof logs were verified.
 
-### 11.7. Mẫu truy vết
+### 11.7. Traceability template
 
 ```text
 ID: KEY-AUDIT-01
-Tài sản:
-    bằng chứng sử dụng key và quan hệ key/dữ liệu
-Phạm vi:
-    data-plane + thay đổi quyền liên quan
-Nguồn:
-    ứng dụng, provider, pipeline
+Assets:
+    key usage evidence and key/data relationships
+Scope:
+    data-plane + related permission changes
+Sources:
+    application, provider, pipeline
 Schema:
     actor + key reference + operation + stage + outcome
-Dữ liệu cấm:
-    material, credential và plaintext nhạy cảm
-Độ đầy đủ:
-    coverage matrix và reconciliation
-Độ bền:
-    điểm ACK, buffer và failure policy
-Toàn vẹn:
-    quyền append, retention và validation
-Bằng chứng:
-    sự kiện thử tổng hợp qua toàn pipeline
+Prohibited data:
+    material, credentials, and sensitive plaintext
+Completeness:
+    coverage matrix and reconciliation
+Durability:
+    ACK points, buffers, and failure policies
+Integrity:
+    append rights, retention, and validation
+Evidence:
+    synthetic test events across the entire pipeline
 ```
 
-## 12. Ma trận rủi ro và bằng chứng chấp nhận
+## 12. Risk matrix and acceptance evidence
 
-| Rủi ro | Kiểm soát | Bằng chứng |
+| Risk | Control | Evidence |
 |---|---|---|
-| Lạm dụng key không có ngữ cảnh | Schema và correlation | Xác định được workload, operation và mục đích |
-| Ứng dụng từ chối nhưng không có KMS call | Application decision event | Có bản ghi deny phù hợp |
-| Cache làm thiếu KMS event | Coverage riêng cho local use | Không báo KMS count là toàn bộ data access |
-| Log chứa bí mật | Allowlist tại nguồn | Dữ liệu tổng hợp nhạy cảm không xuất hiện trong pipeline |
-| Producer giả actor | Danh tính nguồn được xác minh | Metadata tự khai không ghi như sự thật |
-| Timeout bị coi là không thực hiện | Outcome UNKNOWN và đối chiếu | Không mất trạng thái cần điều tra |
-| Event lặp bị đếm như operation khác | Event/attempt ID rõ | Reconciliation giữ đúng ý nghĩa |
-| Pipeline đầy hoặc ngừng | Buffer hữu hạn và failure policy | Không âm thầm bỏ audit bắt buộc |
-| Actor xóa dấu vết | Phân quyền và lưu toàn vẹn | Thay đổi trái phép bị chặn hoặc phát hiện |
-| Bật digest nhưng không kiểm tra | Quy trình validation | Có kết quả kiểm tra thực tế |
-| Audit bị tắt ngoài policy | Theo dõi cấu hình | Thay đổi được phát hiện và xử lý |
-| Key revoked vẫn được dùng | Rule gắn policy time/version | Cảnh báo trong thời hạn được công bố |
+| Key abuse lacking context | Schema and correlation | Workload, operation, and purpose identifiable |
+| App denies without KMS call | Application decision event | Matching denial record exists |
+| Caching hides KMS events | Dedicated local-use coverage | KMS counts never reported as all data accesses |
+| Logs leak secrets | Source allowlists | Synthetic sensitive markers absent across pipeline |
+| Producer spoofs actor | Verified identity provenance | Self-asserted metadata never logged as fact |
+| Timeouts treated as non-execution | `UNKNOWN` outcomes and reconciliation | Investigative state preserved |
+| Duplicate events double-counted | Explicit event/attempt IDs | Reconciliation preserves accurate meaning |
+| Pipeline full or down | Bounded buffers and failure policies | Mandatory audits never dropped silently |
+| Actor erases trails | Separation of duties and integrity storage | Unauthorized edits blocked or detected |
+| Digests enabled yet unchecked | Validation workflow | Actual verification outcomes recorded |
+| Audit disabled out of policy | Config monitoring | Changes detected and handled |
+| Revoked key still used | Rules bound to policy time/version | Alerts fire within published deadline |
 
-## 13. Thiết kế kiểm chứng
+## 13. Verification design
 
-Những tình huống dưới đây là cơ sở cho việc kiểm thử khi triển khai, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios below serve as implementation testing baselines, not executed test results for a concrete system.
 
-### 13.1. Event tổng hợp qua toàn tuyến
+### 13.1. End-to-end synthetic events
 
-Dùng key và dữ liệu thử không nhạy cảm để thực hiện operation trong phạm vi được phép.
+Use non-sensitive test keys and data to execute operations within permitted scope.
 
-Theo dõi:
+Trace:
 
 ```text
-Request thử
+Test request
     → decision
     → provider/local operation
-    → result
+    → outcome
     → collector
     → storage
     → index
-    → truy vấn đối chiếu
+    → reconciliation query
 ```
 
-Kiểm tra các field quan trọng khớp ở từng mốc. Không chỉ xác nhận một dòng xuất hiện trên console.
+Verify critical fields match at every milestone. Never stop at seeing one console log line.
 
-### 13.2. Thành công, deny, lỗi và unknown
+### 13.2. Success, denial, failure, and unknown
 
-Cần bao phủ:
+Cover:
 
-- Operation hợp lệ.
-- Workload thiếu quyền.
-- Key không active hoặc bị revoke.
-- Xác thực tag/MAC thất bại nếu operation liên quan.
-- Provider không khả dụng.
-- Request timeout sau khi đã gửi.
-- Nghiệp vụ lỗi sau khi primitive thành công.
-- Retry và event đến muộn.
+- Valid operations.
+- Under-privileged workloads.
+- Inactive or revoked keys.
+- Tag/MAC verification failures where applicable.
+- Provider unavailability.
+- Requests timing out after dispatch.
+- Business failure after primitive success.
+- Retries and late-arriving events.
 
-Expected outcome phải theo nguồn và mốc tương ứng. Không bắt mọi hệ thống ghi cùng một event nếu provider không cung cấp, nhưng coverage gap cần được giải thích và có kiểm soát phù hợp.
+Expected outcomes must match exact sources and milestones. Never force every system to emit identical events if providers differ, yet explain coverage gaps and apply appropriate compensating controls.
 
-### 13.3. Kiểm tra không lộ dữ liệu
+### 13.3. Data leakage tests
 
-Đưa marker tổng hợp vào những trường không được phép ghi, rồi kiểm tra các nơi trong phạm vi:
+Inject synthetic markers into prohibited fields, then inspect in-scope locations:
 
-- Log ứng dụng.
-- Error handler.
-- Trace.
+- Application logs.
+- Error handlers.
+- Traces.
 - Provider context.
-- Local spool.
-- Collector dead-letter queue.
-- Index.
-- Bản export phục vụ điều tra.
+- Local spools.
+- Collector dead-letter queues.
+- Indices.
+- Investigative exports.
 
-Không dùng secret production để chứng minh cơ chế redaction. Cần quan sát cả đường lỗi, không chỉ đường thành công.
+Never use production secrets to verify redaction. Inspect error paths as well as happy paths.
 
-### 13.4. Lỗi pipeline và crash
+### 13.4. Pipeline failures and crashes
 
-Bao phủ:
+Cover:
 
-- Mất kết nối producer–collector.
-- Collector trả lỗi.
-- Spool đầy.
-- Process crash sau key operation nhưng trước result event.
-- ACK bị mất và event được gửi lại.
-- Storage có event nhưng index chưa có.
-- Schema mới chưa được consumer hỗ trợ.
-- Event không hợp lệ đi vào dead-letter path.
+- Disconnected producer–collector links.
+- Collector errors.
+- Full spools.
+- Process crashes after key operations before result events.
+- Lost ACKs causing event redelivery.
+- Events present in storage yet unindexed.
+- New schemas unsupported by consumers.
+- Malformed events entering dead-letter paths.
 
-Điều kiện đạt là hành vi đúng failure policy, không làm mất thông tin một cách âm thầm hoặc tạo kho raw data ngoài kiểm soát.
+Passing requires obeying failure policies without silently losing records or creating unmanaged raw-data stores.
 
-### 13.5. Toàn vẹn và quyền
+### 13.5. Integrity and permissions
 
-Trong môi trường thử, xác minh:
+In test environments, verify:
 
-- Producer không sửa/xóa event đã lưu.
-- Người chỉ có quyền dùng key không tự thay retention.
-- Người đọc audit không mặc định có quyền decrypt dữ liệu.
-- Thay đổi file/object log được cơ chế validation phát hiện theo khả năng.
-- Event bị thiếu được phát hiện qua cơ chế đối chiếu phù hợp.
-- Thao tác thay cấu hình audit có bằng chứng.
+- Producers cannot alter/delete stored events.
+- Principals holding key usage rights alone cannot change retention.
+- Audit readers do not automatically hold data decryption rights.
+- Log file/object tampering is detected by validation per capability.
+- Missing events are caught via reconciliation mechanisms.
+- Audit configuration changes produce evidence.
 
-Không đồng nhất bài thử integrity với chứng minh coverage hoàn chỉnh. Cần kiểm tra cả hai.
+Never equate integrity checks with complete coverage proof. Test both.
 
-### 13.6. Cache và operation local
+### 13.6. Caching and local operations
 
-Dùng cùng một luồng ứng dụng ở hai trạng thái:
+Run the same application flow in two states:
 
-1. Cache miss, có provider call.
-2. Cache hit hoặc local use, không có provider call mới.
+1. Cache miss, generating provider calls.
+2. Cache hit or local use, generating zero new provider calls.
 
-Kiểm tra coverage matrix có giải thích được cả hai. Nếu yêu cầu audit từng lượt sử dụng dữ liệu, phải có event tương ứng ở lớp được quản lý.
+Verify the coverage matrix explains both. If per-access data auditing is required, matching events must exist at managed layers.
 
-Nếu chỉ có metric tổng hợp cho local use, kết luận phải nêu đúng giới hạn; không xuất một báo cáo per-operation giả từ một counter.
+If only aggregate metrics exist for local use, conclusions must state that limit explicitly; never fabricate per-operation reports from counters.
 
-### 13.7. Cảnh báo và điều tra
+### 13.7. Alerting and investigation
 
-Tạo tình huống tổng hợp phù hợp để kiểm tra:
+Construct synthetic scenarios testing:
 
-- Dùng key ngoài workload dự kiến.
-- Operation trên version đã ngừng tạo mới.
-- Nguồn audit ngừng gửi.
-- Độ trễ ingest vượt ngưỡng.
-- Thay cấu hình exclusion.
-- Một operation STARTED không có kết luận.
-- Một provider call không có correlation mong đợi.
+- Key usage outside expected workloads.
+- Operations on retired versions past creation limits.
+- Audit sources going silent.
+- Ingestion latency breaching thresholds.
+- Exclusion config modifications.
+- `STARTED` operations lacking completion.
+- Provider calls missing expected correlation.
 
-Cần kiểm tra người nhận cảnh báo, nội dung đủ để xử lý và runbook có owner. Một rule chỉ tồn tại trong cấu hình chưa chứng minh đường phản hồi hoạt động.
+Verify recipients, actionable contents, and runbooks with owners. A rule sitting in configuration alone does not prove response paths work.
 
-## 14. Retention, phục hồi và quản lý thay đổi
+## 14. Retention, recovery, and change management
 
-### 14.1. Retention theo mục đích
+### 14.1. Retention by purpose
 
-Thời gian giữ cần phù hợp:
+Retention periods must match:
 
-- Thời gian phát hiện và điều tra sự cố.
-- Vòng đời dữ liệu/key.
-- Cam kết vận hành và yêu cầu tổ chức áp dụng.
-- Mức nhạy cảm của log.
-- Chi phí lưu và khả năng truy vấn.
-- Chính sách xóa sau khi hết mục đích.
+- Incident detection and investigation windows.
+- Data/key lifecycles.
+- Operational commitments and applicable organizational requirements.
+- Log sensitivity.
+- Storage costs and queryability.
+- Post-purpose deletion policies.
 
-Không giữ vô hạn mọi trường dữ liệu chỉ vì chúng thuộc audit. Ngược lại, không để index xóa sau vài ngày trong khi yêu cầu bằng chứng cần lâu hơn mà không có archive dùng được.
+Never retain all fields indefinitely solely because they belong to audits. Conversely, never let indices expire after days when evidence needs span far longer without usable archives.
 
-### 14.2. Phục hồi audit trail
+### 14.2. Audit trail recovery
 
-Backup cần giữ đủ:
+Backups must preserve:
 
-- Event gốc theo schema.
-- Metadata nguồn.
-- Cơ chế đối chiếu và dedup.
-- Digest/chữ ký/anchor nếu dùng.
-- Quyền và key cần để đọc log được mã hóa.
-- Công cụ hoặc quy tắc diễn giải version cũ.
+- Original events per schema.
+- Source metadata.
+- Reconciliation and dedup mechanisms.
+- Digests/signatures/anchors if used.
+- Permissions and keys needed to read encrypted logs.
+- Tools or rules interpreting legacy schemas.
 
-Một file archive không đọc lại được hoặc không còn bằng chứng integrity không đáp ứng mọi mục tiêu điều tra.
+An unreadable archive or one stripped of integrity evidence fails investigative goals.
 
-### 14.3. Version schema
+### 14.3. Schema versioning
 
-Khi provider hoặc ứng dụng đổi format, cần bảo vệ:
+When providers or applications alter formats, protect:
 
-- Trường cũ không bị đọc sai ý nghĩa.
-- Trường mới không bị bỏ âm thầm nếu là bắt buộc.
-- Cảnh báo vẫn chọn đúng operation/outcome.
-- Retention và index không làm mất schema version.
-- Query lịch sử hiểu được thay đổi.
+- Old fields from being misread semantically.
+- New required fields from being silently dropped.
+- Alerts still matching accurate operations/outcomes.
+- Retention and indexing preserving schema versions.
+- Historical queries handling format shifts.
 
-Không thay một mapping rồi áp dụng ngược cho toàn bộ dữ liệu mà không kiểm chứng nguồn và thời gian.
+Never change a mapping retroactively across all data without checking provenance and timestamps.
 
-### 14.4. Những thay đổi cần đánh giá lại
+### 14.4. Changes requiring re-evaluation
 
-- Bật cache DEK.
-- Chuyển operation từ KMS sang local.
-- Thay provider.
-- Đổi workload identity hoặc grant.
-- Thêm tenant/context.
-- Thêm vùng hoặc account.
-- Đổi sink, collector hoặc retention.
-- Thay schema, sampling hoặc event selector.
-- Bật một loại operation mật mã mới.
-- Đổi cơ chế bảo vệ log.
+- Enabling DEK caching.
+- Moving operations from KMS to local.
+- Changing providers.
+- Changing workload identities or grants.
+- Adding tenants/contexts.
+- Adding regions or accounts.
+- Changing sinks, collectors, or retention.
+- Changing schemas, sampling, or event selectors.
+- Enabling a new cryptographic operation type.
+- Changing log protection mechanisms.
 
-Những thay đổi đó có thể làm coverage sai dù API nghiệp vụ vẫn chạy bình thường.
+Such changes can break coverage even while business APIs keep running normally.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-### 15.1. Có KMS thì mặc định có full audit
+### 15.1. Assuming KMS implies full audits
 
-Cần kiểm tra loại event, cấu hình, routing, retention và local use. Provider chỉ quan sát trong phạm vi của nó.
+Verify event types, configuration, routing, retention, and local usage. Providers observe only within their own scope.
 
-### 15.2. Ghi plaintext để biết dữ liệu nào bị đọc
+### 15.2. Logging plaintext to know which data was read
 
-Có thể dùng reference đã phân loại và correlation phù hợp. Ghi dữ liệu thật vào log làm tạo thêm nơi lộ mà không nhất thiết tăng chất lượng bằng chứng.
+Use classified references and proper correlation instead. Logging real data creates extra exposure without improving evidence quality.
 
-### 15.3. Timeout được ghi là không có operation
+### 15.3. Recording timeouts as non-execution
 
-Một kết quả chưa xác định phải được giữ đúng. Cần đối chiếu, không suy ra trạng thái provider từ lỗi client.
+Indeterminate outcomes must stay preserved accurately. Reconcile rather than inferring provider state from client errors.
 
-### 15.4. Chỉ ghi success
+### 15.4. Logging only successes
 
-Deny, lỗi, thay policy và thay audit configuration đều có thể cần cho điều tra. Coverage phải theo rủi ro đã xác định.
+Denials, errors, policy edits, and audit config changes can all matter for investigations. Coverage must reflect identified risks.
 
-### 15.5. Dùng sampling rồi báo đủ mọi operation
+### 15.5. Sampling and reporting complete per-operation coverage
 
-Dữ liệu mẫu không thay bằng chứng từng thao tác. Nếu chỉ có tổng hợp, phải nêu rõ giới hạn.
+Sampled data never replaces per-operation evidence. Where only aggregates exist, disclose the limit explicitly.
 
-### 15.6. Log có chữ ký là đã hoàn toàn đầy đủ
+### 15.6. Signed logs mean complete logs
 
-Chữ ký hỗ trợ toàn vẹn của những gì đã ghi, không tự chứng minh không có event bị bỏ trước khi ghi.
+Signatures protect integrity of what was written, not against events dropped prior to writing.
 
-### 15.7. Một role vừa dùng key vừa xóa mọi log
+### 15.7. One role both uses keys and deletes all logs
 
-Đây là đường xóa dấu vết cần được giảm bằng phân quyền, lưu độc lập và quan sát thay đổi phù hợp.
+That trail-erasure path must be mitigated via authorization separation, independent storage, and change monitoring.
 
-### 15.8. Bật validation nhưng không chạy kiểm tra
+### 15.8. Enabling validation without running checks
 
-Cấu hình tạo digest hoặc retention không tự thay kết quả kiểm chứng. Phải có quy trình quan sát và xử lý sai lệch.
+Generating digests or retention configs does not replace actual verification results. Monitor and handle discrepancies actively.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key takeaways
 
-Audit sử dụng key là bằng chứng có cấu trúc về chủ thể, khóa, operation, quyết định và kết quả. Nó cần kết hợp ngữ cảnh ứng dụng với nguồn key service theo phạm vi thực tế.
+Key usage auditing provides structured evidence covering principals, keys, operations, decisions, and outcomes. It must combine application context with key service sources matching real boundaries.
 
-Yêu cầu đầy đủ phải nói rõ coverage, dữ liệu cấm ghi, điểm lưu bền vững, xử lý UNKNOWN, quyền truy cập, retention và validation. Cache hoặc operation local là những nơi dễ tạo khoảng trống nếu chỉ dựa vào KMS logs.
+Complete requirements specify coverage, prohibited fields, durable storage points, `UNKNOWN` handling, access permissions, retention, and validation. Caches and local operations easily create blind spots if relying solely on KMS logs.
 
-Bằng chứng chấp nhận cần đi qua toàn pipeline và bao phủ cả thành công, từ chối, lỗi, retry, mất kết nối và thay cấu hình. Một audit trail tốt giúp điều tra được mà không trở thành một kho key hoặc plaintext mới.
+Acceptance evidence must traverse the entire pipeline and cover successes, denials, failures, retries, disconnects, and config edits. A strong audit trail enables investigation without becoming another store of keys or plaintext.

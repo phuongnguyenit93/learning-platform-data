@@ -1,77 +1,77 @@
 # Dependency change monitoring
 
-## Mục tiêu
+## Objectives
 
-Trong một hệ thống đang phát triển, bề mặt tấn công thay đổi mỗi khi nhóm thêm, nâng cấp, gỡ bỏ hoặc thay thế một thành phần phụ thuộc. Một thư viện mới có thể kéo theo nhiều gói bắc cầu; một phiên bản cập nhật có thể thêm script cài đặt, quyền truy cập hoặc kết nối mạng; một dịch vụ SaaS mới có thể nhận dữ liệu nhạy cảm; một module hạ tầng mới có thể mở cổng hoặc tạo danh tính có quyền rộng. Nếu chỉ kiểm tra lỗ hổng tại một thời điểm, nhóm sẽ bỏ lỡ những thay đổi làm xuất hiện đường tấn công mới.
+In an evolving system, the attack surface changes whenever a team adds, upgrades, removes, or replaces a dependency. A new library may pull in numerous transitive packages; an updated version may introduce install scripts, access permissions, or network connections; a new SaaS service may receive sensitive data; a new infrastructure module may open ports or create broadly privileged identities. Point-in-time vulnerability checks alone miss changes that introduce new attack paths.
 
-Bài học này hướng dẫn xây dựng hoạt động theo dõi thay đổi dependency để phát hiện sớm thành phần mới, phiên bản mới, nguồn cung cấp mới, quan hệ phụ thuộc mới và thay đổi về cách thành phần được sử dụng. Kết quả cần giúp nhóm trả lời được: thành phần nào đã thay đổi, thay đổi xuất hiện ở đâu, ai chịu trách nhiệm, nó mở rộng bề mặt tấn công ra sao, bằng chứng nào xác nhận thay đổi và cần xử lý ở mức ưu tiên nào.
+This lesson guides the design of dependency change monitoring to detect new components, new versions, new supply sources, new dependency relationships, and changes in how components are used. The results should help teams answer: which component changed, where the change appeared, who is accountable, how it expands the attack surface, what evidence confirms the change, and what priority level applies.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định phạm vi dependency cần theo dõi trong mã nguồn, build, runtime, hạ tầng và dịch vụ bên ngoài.
-- Thu thập baseline có thể đối chiếu và phát hiện thay đổi trực tiếp lẫn bắc cầu.
-- Kết hợp dữ liệu phiên bản, nguồn gốc, lỗ hổng, khả năng tiếp cận và quyền thực thi để đánh giá rủi ro.
-- Thiết kế cảnh báo, cổng kiểm soát và quy trình xử lý thay đổi có thể kiểm toán.
-- Đo lường mức độ bao phủ, độ trễ phát hiện và chất lượng xử lý.
+- Define dependency monitoring scope across source code, builds, runtime, infrastructure, and external services.
+- Collect comparable baselines and detect both direct and transitive changes.
+- Combine version, provenance, vulnerability, reachability, and execution-privilege data to assess risk.
+- Design alerts, policy gates, and auditable change-handling workflows.
+- Measure coverage, detection latency, and remediation quality.
 
-## 1. Dependency là một phần của bề mặt tấn công
+## 1. Dependencies as part of the attack surface
 
-Dependency là thành phần hoặc dịch vụ mà ứng dụng dựa vào để biên dịch, kiểm thử, triển khai hoặc vận hành. Phạm vi không chỉ gồm thư viện được khai báo trực tiếp trong manifest. Nó còn gồm dependency bắc cầu, runtime package, base image, hệ điều hành trong image, compiler, build tool, plugin, CI action, module Infrastructure as Code, provider, extension, agent, API đối tác và dịch vụ được gọi qua mạng.
+A dependency is any component or service an application relies on to compile, test, deploy, or operate. Scope extends beyond libraries declared directly in manifests. It also includes transitive dependencies, runtime packages, base images, OS packages within images, compilers, build tools, plugins, CI actions, Infrastructure as Code modules, providers, extensions, agents, partner APIs, and services invoked over the network.
 
-Mỗi dependency tạo ra một hoặc nhiều quan hệ tin cậy. Mã của thành phần có thể chạy trong tiến trình ứng dụng, chạy trong pipeline, chạy khi cài đặt, hoặc được thực thi từ xa thông qua dịch vụ do bên thứ ba quản lý. Thành phần cũng có thể nhận dữ liệu, giữ bí mật, mở kết nối, tạo tài nguyên cloud hoặc tác động đến quá trình phát hành. Vì vậy, thay đổi dependency có thể làm thay đổi:
+Each dependency establishes one or more trust relationships. A component's code may execute inside the application process, execute within the pipeline, execute during installation, or run remotely through a third-party-managed service. A component may also receive data, hold secrets, open connections, provision cloud resources, or influence release pipelines. Thus, dependency changes can alter:
 
-| Khía cạnh | Ví dụ thay đổi | Tác động tiềm tàng |
+| Aspect | Example change | Potential impact |
 |---|---|---|
-| Danh tính thành phần | Thêm gói mới hoặc đổi nhà cung cấp | Tạo thêm một bên được tin cậy |
-| Phiên bản | Nâng cấp hoặc hạ cấp | Đưa vào mã mới, lỗi mới hoặc bản vá bảo mật |
-| Đồ thị phụ thuộc | Một gói kéo thêm gói bắc cầu | Mở rộng số thành phần và chuỗi cung ứng |
-| Nguồn phân phối | Đổi registry, repository hoặc URL tải | Thay đổi điểm cần xác minh tính toàn vẹn |
-| Hành vi cài đặt/build | Thêm lifecycle script, plugin hoặc action | Mã bên ngoài có thể chạy trong môi trường build |
-| Quyền và kết nối | Thêm quyền cloud, socket hoặc endpoint | Mở rộng khả năng truy cập và đường di chuyển ngang |
-| Dữ liệu và vận hành | Chuyển sang API hoặc SaaS mới | Tạo luồng dữ liệu và ranh giới tin cậy mới |
+| Component identity | Adding a new package or changing vendor | Introduces another trusted party |
+| Version | Upgrade or downgrade | Introduces new code, new bugs, or security patches |
+| Dependency graph | One package pulls in transitive packages | Expands component count and supply chain |
+| Distribution source | Changing registry, repository, or download URL | Alters integrity verification points |
+| Install/build behavior | Adding lifecycle scripts, plugins, or actions | External code can execute in build environments |
+| Permissions and connectivity | Adding cloud permissions, sockets, or endpoints | Expands access capabilities and lateral movement paths |
+| Data and operations | Switching to a new API or SaaS | Creates new data flows and trust boundaries |
 
-Theo dõi dependency vì thế phải gắn thay đổi với tài sản, môi trường, luồng dữ liệu và chủ sở hữu. Danh sách tên gói đơn thuần không đủ để xác định mức độ phơi lộ.
+Monitoring dependencies must therefore tie changes to assets, environments, data flows, and owners. A flat list of package names is insufficient to determine exposure.
 
-## 2. Xác định phạm vi và nguồn dữ liệu
+## 2. Defining scope and data sources
 
-Trước khi thiết lập cảnh báo, hãy xác định dependency nào thuộc phạm vi quản lý. Bắt đầu từ các hệ thống và đường phát hành quan trọng, sau đó mở rộng đến toàn bộ kho mã, image và môi trường vận hành. Mỗi loại thành phần có nguồn dữ liệu phù hợp:
+Before configuring alerts, determine which dependencies fall under management scope. Start with critical systems and release paths, then expand to all repositories, images, and runtime environments. Each component category has corresponding data sources:
 
-| Phạm vi | Nguồn quan sát nên thu thập |
+| Scope | Observation sources to collect |
 |---|---|
-| Mã nguồn ứng dụng | Manifest, lockfile, commit, pull request và cấu hình build |
-| Thành phần bắc cầu | Đồ thị phân giải dependency và SBOM tại thời điểm build |
-| Container và máy ảo | Image digest, package inventory, base image và danh sách bản vá |
-| Toolchain và CI/CD | Phiên bản runner, action, plugin, compiler, build tool và script |
-| Hạ tầng | Module IaC, provider, image tham chiếu, policy và thay đổi cấu hình |
-| Runtime | Package thực tế được nạp, process, module, agent và kết nối mạng |
-| Dịch vụ bên ngoài | Danh mục SaaS/API, nhà cung cấp, endpoint, loại dữ liệu và quyền tích hợp |
+| Application source code | Manifests, lockfiles, commits, pull requests, and build configs |
+| Transitive components | Dependency resolution graphs and build-time SBOMs |
+| Containers and VMs | Image digests, package inventories, base images, and patch lists |
+| Toolchains and CI/CD | Runner versions, actions, plugins, compilers, build tools, and scripts |
+| Infrastructure | IaC modules, providers, referenced images, policies, and config changes |
+| Runtime | Actually loaded packages, processes, modules, agents, and network connections |
+| External services | SaaS/API catalogs, vendors, endpoints, data types, and integration permissions |
 
-Không phải mọi hệ thống đều cung cấp đầy đủ tất cả dữ liệu. Ghi nhận rõ nguồn nào có thể quan sát, tần suất cập nhật, độ tin cậy và khoảng trống. Ví dụ, manifest thể hiện ý định khai báo nhưng không nhất thiết phản ánh chính xác thành phần đã được đóng gói; SBOM build phản ánh artifact tại thời điểm tạo nhưng không tự chứng minh thành phần vẫn đang chạy; inventory runtime có thể xác nhận việc sử dụng nhưng thường không cho biết lý do nghiệp vụ. Kết hợp các nguồn sẽ giảm điểm mù.
+Not every system provides complete data across all sources. Clearly document observable sources, update frequencies, reliability, and gaps. For example, manifests express declared intent rather than exact packaged components; build SBOMs reflect artifacts at creation time without proving they remain running; runtime inventories confirm usage yet often lack business rationale. Combining sources reduces blind spots.
 
-Mỗi bản ghi dependency nên có tối thiểu các trường sau:
+Each dependency record should include at least:
 
-- Định danh ổn định: tên chuẩn hóa, hệ sinh thái, namespace và phiên bản.
-- Nguồn gốc: registry/repository, URL hoặc nhà cung cấp, digest hay checksum khi có.
-- Quan hệ: dependency trực tiếp hay bắc cầu, thành phần cha và đường dẫn phụ thuộc.
-- Vị trí sử dụng: repository, service, artifact, môi trường và phiên bản triển khai.
-- Chủ sở hữu: nhóm chịu trách nhiệm, người phê duyệt và kênh xử lý.
-- Ngữ cảnh: chức năng, dữ liệu được xử lý, quyền, mức phơi lộ mạng và khả năng tiếp cận từ bên ngoài.
-- Bằng chứng: thời điểm thu thập, công cụ/phiên bản công cụ, commit hoặc digest artifact.
+- Stable identifier: normalized name, ecosystem, namespace, and version.
+- Provenance: registry/repository, URL or vendor, and digest or checksum where available.
+- Relationship: direct or transitive dependency, parent component, and dependency path.
+- Usage location: repository, service, artifact, environment, and deployed version.
+- Owner: accountable team, approver, and escalation channel.
+- Context: function, processed data, permissions, network exposure, and external reachability.
+- Evidence: collection timestamp, tool/tool version, commit, or artifact digest.
 
-Chuẩn hóa tên và phiên bản trước khi so sánh. Cùng một thành phần có thể xuất hiện dưới nhiều cách viết hoặc tọa độ gói khác nhau. Với hệ sinh thái có checksum, digest hoặc định danh phiên bản bất biến, hãy lưu chúng để phân biệt hai artifact có cùng nhãn phiên bản nhưng khác nội dung.
+Normalize names and versions prior to comparison. The same component may appear under varying spellings or package coordinates. For ecosystems with checksums, digests, or immutable version identifiers, store them to distinguish two artifacts sharing a version label with different contents.
 
-## 3. Thiết lập baseline và phát hiện thay đổi
+## 3. Establishing baselines and detecting changes
 
-Baseline là ảnh chụp có thể tái tạo về dependency tại một thời điểm xác định. Một baseline hữu ích phải gắn với commit, build, artifact hoặc môi trường cụ thể; ghi lại thời điểm; và lưu cả quan hệ phụ thuộc. Không chỉ lưu danh sách phẳng vì danh sách đó không cho biết gói nào được kéo vào bởi thành phần nào.
+A baseline is a reproducible snapshot of dependencies at a defined point in time. A useful baseline must tie to a specific commit, build, artifact, or environment; record the timestamp; and retain dependency relationships. Do not store only flat lists, as they hide which parent pulled in which transitive package.
 
-Quy trình theo dõi thường có bốn bước:
+The tracking workflow typically has four steps:
 
-1. **Thu thập:** phân tích manifest và lockfile, tạo SBOM, thu thập image inventory, cấu hình IaC và danh mục tích hợp bên ngoài.
-2. **Chuẩn hóa:** chuyển dữ liệu về định dạng thống nhất, loại bỏ bản ghi trùng, chuẩn hóa tọa độ gói và giữ lại nguồn bằng chứng.
-3. **Đối chiếu:** so sánh baseline trước với trạng thái mới theo từng artifact, môi trường và commit.
-4. **Phân loại:** gắn nhãn thêm mới, gỡ bỏ, nâng cấp, hạ cấp, đổi nguồn, đổi digest, đổi quan hệ bắc cầu hoặc thay đổi cách sử dụng.
+1. **Collect:** parse manifests and lockfiles, generate SBOMs, gather image inventories, IaC configs, and external integration catalogs.
+2. **Normalize:** convert data into a unified format, deduplicate records, standardize package coordinates, and preserve evidence sources.
+3. **Compare:** diff the prior baseline against the new state per artifact, environment, and commit.
+4. **Classify:** tag additions, removals, upgrades, downgrades, source changes, digest changes, transitive graph shifts, or usage changes.
 
-Một bản diff nên chỉ rõ thay đổi và đường dẫn tác động. Ví dụ:
+A diff should pinpoint changes and impact paths. Example:
 
 ```text
 Service: billing-api
@@ -84,148 +84,148 @@ UPGRADED   acme/json-parser 2.4.1 -> 2.6.0
 SOURCE     registry.internal -> registry.partner.example
 ```
 
-Thông tin này cho biết thay đổi không chỉ là một lần nâng cấp. Một dependency bắc cầu mới xuất hiện và nguồn phân phối cũng đổi. Nhóm cần xác minh lý do đổi registry, nguồn phát hành, chữ ký hoặc provenance, cũng như quyền mà các thành phần mới có thể sử dụng.
+This output shows the change is not just a simple upgrade. A new transitive dependency appeared and the distribution source changed. The team must verify the reason for the registry switch, publisher, signatures or provenance, and the permissions available to the new components.
 
-Theo dõi nên kết hợp sự kiện và lịch định kỳ. Sự kiện từ commit, pull request, build, deploy hoặc thay đổi cấu hình giúp phát hiện nhanh. Quét định kỳ giúp tìm drift khi có thay đổi ngoài pipeline, dependency được cài thủ công hoặc nguồn dữ liệu cập nhật muộn. Tần suất cần dựa trên mức quan trọng và tốc độ thay đổi của hệ thống; tài sản Internet-facing hoặc xử lý dữ liệu nhạy cảm thường cần chu kỳ ngắn hơn.
+Monitoring should combine event-driven and scheduled checks. Events from commits, pull requests, builds, deployments, or config changes enable rapid detection. Scheduled scans catch drift from out-of-pipeline changes, manually installed dependencies, or delayed data feeds. Cadence should match system criticality and rate of change; Internet-facing assets or those processing sensitive data typically need shorter cycles.
 
-## 4. Phát hiện những thay đổi có ý nghĩa bảo mật
+## 4. Detecting security-significant changes
 
-Không phải mọi thay đổi đều có rủi ro như nhau. Bộ theo dõi cần phát hiện tối thiểu các tình huống sau:
+Not all changes carry equal risk. Monitoring should detect at least these situations:
 
-- Thành phần mới chưa có chủ sở hữu, chưa được phê duyệt hoặc đến từ nguồn chưa tin cậy.
-- Dependency bắc cầu mới làm tăng đáng kể số gói, thêm thư viện ít được duy trì hoặc tạo đường phụ thuộc khó nhìn thấy.
-- Phiên bản có advisory bảo mật, dấu hiệu bị xâm nhập, hành vi bất thường hoặc bị nhà cung cấp thu hồi.
-- Gói đổi maintainer, namespace, registry, repository hoặc chữ ký phát hành.
-- Thành phần có script cài đặt/build mới, quyền truy cập mới hoặc yêu cầu kết nối mạng ngoài dự kiến.
-- Base image, runner, plugin hay CI action thay đổi và có thể thực thi mã trong môi trường chứa token hoặc bí mật.
-- Dịch vụ bên ngoài mới nhận dữ liệu hoặc được cấp quyền truy cập tài nguyên.
-- Dependency bị gỡ khỏi manifest nhưng vẫn còn trong artifact hoặc runtime, cho thấy drift hay quy trình triển khai không đồng bộ.
+- New components lacking an owner, approval, or originating from untrusted sources.
+- New transitive dependencies substantially increasing package counts, adding poorly maintained libraries, or creating opaque dependency paths.
+- Versions with security advisories, indicators of compromise, anomalous behavior, or vendor recalls.
+- Packages changing maintainers, namespaces, registries, repositories, or release signatures.
+- Components introducing new install/build scripts, new permissions, or unexpected network connection requirements.
+- Changes to base images, runners, plugins, or CI actions capable of executing code in environments holding tokens or secrets.
+- New external services receiving data or granted resource access permissions.
+- Dependencies removed from manifests yet persisting in artifacts or runtime, indicating drift or desynchronized deployment workflows.
 
-Để phát hiện, có thể kết hợp phân tích manifest/lockfile, SBOM diff, SCA, kiểm tra chữ ký và provenance, quét malware package, kiểm tra cấu hình quyền, phân tích kết nối runtime và đối chiếu danh mục nhà cung cấp. Công cụ phải ghi rõ loại bằng chứng và thời điểm đánh giá. Một kết quả “không phát hiện” chỉ có ý nghĩa trong phạm vi dữ liệu mà công cụ đã quan sát.
+Detection can combine manifest/lockfile analysis, SBOM diffs, SCA, signature and provenance verification, package malware scanning, permission config checks, runtime connection analysis, and vendor catalog reconciliation. Tools must record evidence types and assessment timestamps. A "nothing found" result is meaningful only within the scope observed by the tool.
 
-## 5. Đánh giá mức độ rủi ro theo ngữ cảnh
+## 5. Contextual risk assessment
 
-Xếp hạng chỉ theo điểm CVSS hoặc số lượng lỗ hổng có thể dẫn đến ưu tiên sai. Một dependency có lỗ hổng nghiêm trọng nhưng không được nạp trong đường chạy có thể ít khẩn cấp hơn một thành phần mới có thể thực thi script trong pipeline giữ thông tin xác thực phát hành. Ngược lại, không được xem một dependency không có CVE là an toàn tuyệt đối: nó vẫn có thể đến từ nguồn bị chiếm quyền, có hành vi độc hại hoặc mở thêm luồng dữ liệu.
+Ranking solely by CVSS scores or vulnerability counts can misprioritize work. A dependency with a critical vulnerability not loaded in an execution path may be less urgent than a new component executing scripts inside a pipeline holding release credentials. Conversely, a dependency with no known CVEs must not be treated as unconditionally safe: it may come from a hijacked source, exhibit malicious behavior, or open new data flows.
 
-Đánh giá mỗi thay đổi theo các chiều:
+Evaluate each change across dimensions:
 
-| Chiều đánh giá | Câu hỏi cần trả lời |
+| Assessment dimension | Questions to answer |
 |---|---|
-| Mức phơi lộ | Thành phần nằm trong dịch vụ Internet-facing, pipeline hay mạng nội bộ? |
-| Khả năng sử dụng | Mã bị ảnh hưởng có được nạp hoặc đường chức năng có thể tiếp cận không? |
-| Quyền thực thi | Thành phần chạy với quyền người dùng, quyền dịch vụ, quyền build hay quyền quản trị nào? |
-| Dữ liệu | Thành phần có thể đọc, sửa hoặc truyền dữ liệu nhạy cảm nào? |
-| Nguồn gốc | Nhà cung cấp, registry, chữ ký, provenance và digest có được xác minh không? |
-| Mức độ khai thác | Có advisory, exploit công khai, khai thác thực tế hoặc cảnh báo xâm nhập không? |
-| Phạm vi ảnh hưởng | Bao nhiêu service, artifact, môi trường và đường phát hành bị tác động? |
-| Khả năng khôi phục | Có phiên bản an toàn, bản vá, biện pháp giảm thiểu và đường rollback không? |
+| Exposure level | Is the component in an Internet-facing service, pipeline, or internal network? |
+| Reachability/usage | Is the affected code loaded or is the functional path reachable? |
+| Execution privilege | Does the component run with user, service, build, or administrative privileges? |
+| Data | Which sensitive data can the component read, modify, or transmit? |
+| Provenance | Are the vendor, registry, signatures, provenance, and digests verified? |
+| Exploitability | Are advisories, public exploits, active exploitation, or intrusion alerts present? |
+| Blast radius | How many services, artifacts, environments, and release paths are affected? |
+| Recoverability | Are safe versions, patches, mitigations, and rollback paths available? |
 
-Có thể dùng thang ưu tiên nội bộ như Critical, High, Medium và Low, nhưng phải định nghĩa tiêu chí rõ ràng. Ví dụ, thành phần mới chưa xác minh nguồn gốc và chạy trong pipeline có quyền phát hành cần được chặn hoặc cô lập để xác minh. Một bản cập nhật vá lỗi cho dependency đang dùng trong dịch vụ công khai có thể được ưu tiên triển khai nhanh sau kiểm thử. Một thay đổi tài liệu hoặc dependency phát triển không có mặt trong artifact runtime có thể xử lý theo lịch thông thường.
+Internal priority tiers such as Critical, High, Medium, and Low may be used, provided criteria are clearly defined. For example, a new unverified-provenance component executing in a release-privileged pipeline should be blocked or isolated for verification. A patch update for a dependency actively used in a public service may be prioritized for rapid rollout after testing. Documentation or dev-only dependency changes absent from runtime artifacts can follow normal schedules.
 
-Mọi quyết định giảm mức ưu tiên cần có lý do, bằng chứng, người phê duyệt và thời hạn xem xét lại. Khả năng không tiếp cận được mã dễ bị tổn thương chỉ là một yếu tố giảm rủi ro trong bối cảnh hiện tại; khi kiến trúc, cấu hình hoặc chức năng thay đổi, kết luận đó phải được đánh giá lại.
+Any decision to lower priority requires rationale, evidence, an approver, and a review deadline. Unreachability of vulnerable code reduces risk only within the current context; when architecture, configuration, or functionality changes, that conclusion must be re-evaluated.
 
-## 6. Thiết kế luồng giám sát và kiểm soát
+## 6. Designing monitoring and control flows
 
-Một kiến trúc giám sát có thể triển khai theo luồng sau:
+A monitoring architecture can be implemented along this flow:
 
 ```mermaid
 flowchart TD
-    A[Manifest, lockfile, IaC, image, runtime, SaaS] --> B[Thu thập và tạo SBOM]
-    B --> C[Chuẩn hóa và lưu baseline]
-    C --> D[So sánh thay đổi]
-    D --> E[Enrich: advisory, provenance, quyền, dữ liệu, exposure]
-    E --> F[Đánh giá rủi ro theo ngữ cảnh]
-    F --> G{Chính sách}
-    G -->|Chấp nhận| H[Ghi nhận và theo dõi]
-    G -->|Cần phê duyệt| I[Quy trình exception]
-    G -->|Chặn hoặc xử lý khẩn| J[Block build/deploy hoặc cô lập]
-    H --> K[Dashboard và audit trail]
+    A[Manifest, lockfile, IaC, image, runtime, SaaS] --> B[Collect and generate SBOM]
+    B --> C[Normalize and store baseline]
+    C --> D[Compare changes]
+    D --> E[Enrich: advisory, provenance, permissions, data, exposure]
+    E --> F[Contextual risk assessment]
+    F --> G{Policy}
+    G -->|Accept| H[Record and monitor]
+    G -->|Needs approval| I[Exception workflow]
+    G -->|Block or urgent action| J[Block build/deploy or isolate]
+    H --> K[Dashboard and audit trail]
     I --> K
-    J --> L[Khắc phục, xác minh, rollback khi cần]
+    J --> L[Remediate, verify, rollback if needed]
     L --> K
 ```
 
-Đặt kiểm tra ở nhiều điểm trong vòng đời:
+Place checks at multiple lifecycle stages:
 
-- **Khi thay đổi mã:** pull request hiển thị dependency diff, nguồn, advisory và tác động lên đồ thị phụ thuộc. Người đề xuất giải thích lý do thêm hoặc nâng cấp.
-- **Khi build:** tạo SBOM gắn với artifact digest; xác minh nguồn và chữ ký; kiểm tra policy trước khi xuất bản artifact.
-- **Trước deploy:** so sánh SBOM của artifact sắp triển khai với trạng thái được phê duyệt; đánh giá lại advisory và ngoại lệ còn hiệu lực.
-- **Khi runtime:** quan sát package thực tế, image drift, kết nối mới và thay đổi quyền. Gửi sự kiện về đúng chủ sở hữu dịch vụ.
-- **Theo lịch:** quét lại SBOM và inventory khi advisory mới xuất hiện, khi registry cập nhật hoặc khi danh mục nhà cung cấp thay đổi.
+- **At code change:** pull requests display dependency diffs, sources, advisories, and dependency graph impacts. Proposers explain why additions or upgrades are needed.
+- **At build:** generate SBOMs bound to artifact digests; verify sources and signatures; enforce policies before publishing artifacts.
+- **Before deploy:** compare the SBOM of the artifact being deployed against the approved state; re-evaluate advisories and active exceptions.
+- **At runtime:** observe actual packages, image drift, new connections, and permission changes. Route events to the right service owner.
+- **On schedule:** rescan SBOMs and inventories when new advisories emerge, registries update, or vendor catalogs change.
 
-Chính sách phải phân biệt môi trường và loại dependency. Ví dụ, có thể yêu cầu xác minh provenance bắt buộc với thành phần chạy trong pipeline phát hành, yêu cầu review bổ sung khi một gói có script cài đặt mới, hoặc chặn artifact chứa phiên bản đã bị thu hồi. Cổng kiểm soát cần có thông báo giải thích, chủ sở hữu xử lý và cách khắc phục để tránh việc nhóm tìm cách bỏ qua kiểm tra.
+Policies must distinguish environments and dependency types. For example, require mandatory provenance verification for components running in release pipelines, require extra review when a package adds new install scripts, or block artifacts containing recalled versions. Policy gates should provide clear explanatory messages, remediation owners, and fix guidance so teams do not try to bypass checks.
 
-## 7. Xử lý cảnh báo và quản lý ngoại lệ
+## 7. Alert handling and exception management
 
-Một cảnh báo hữu ích phải chứa đủ dữ liệu để người nhận hành động: dependency và phiên bản; thay đổi trước/sau; service và artifact bị ảnh hưởng; đường phụ thuộc; nguồn phân phối; bằng chứng phát hiện; mức rủi ro; chủ sở hữu; thời hạn xử lý; và liên kết đến advisory hoặc hồ sơ nội bộ liên quan.
+An actionable alert must provide sufficient context for recipients: dependency and version; before/after change; affected services and artifacts; dependency path; distribution source; detection evidence; risk level; owner; remediation deadline; and links to relevant advisories or internal records.
 
-Quy trình xử lý đề xuất:
+Recommended handling workflow:
 
-1. **Xác nhận:** kiểm tra cảnh báo có phản ánh artifact hoặc runtime thực tế không; xác định nguồn dữ liệu có bị thiếu hoặc trùng.
-2. **Khoanh phạm vi:** truy vấn mọi repository, image, service và môi trường có cùng thành phần hoặc digest.
-3. **Đánh giá:** kiểm tra khả năng tiếp cận, quyền, dữ liệu, mức phơi lộ, exploit và nguồn gốc.
-4. **Quyết định:** nâng cấp, thay thế, gỡ bỏ, khóa phiên bản, cô lập, chặn phát hành hoặc chấp nhận tạm thời có kiểm soát.
-5. **Xác minh:** build lại, tạo SBOM mới, kiểm tra artifact/runtime và xác nhận đường tấn công đã được loại bỏ hoặc giảm thiểu.
-6. **Đóng cảnh báo:** lưu bằng chứng, người thực hiện, thời điểm, commit/artifact mới và kết quả kiểm tra.
+1. **Confirm:** verify whether the alert reflects an actual artifact or runtime state; check for missing or duplicate source data.
+2. **Scope:** query all repositories, images, services, and environments sharing the same component or digest.
+3. **Assess:** examine reachability, permissions, data, exposure, exploits, and provenance.
+4. **Decide:** upgrade, replace, remove, pin version, isolate, block release, or grant controlled temporary acceptance.
+5. **Verify:** rebuild, generate a new SBOM, inspect artifacts/runtime, and confirm the attack path is eliminated or mitigated.
+6. **Close alert:** preserve evidence, actor, timestamp, new commit/artifact, and verification results.
 
-Nếu chưa thể khắc phục ngay, ngoại lệ phải ghi rõ phạm vi thành phần, service và môi trường; lý do; biện pháp bù; người có thẩm quyền phê duyệt; ngày hết hạn; và điều kiện thu hồi. Không dùng ngoại lệ chung cho mọi repository hoặc mọi phiên bản. Hệ thống nên tự nhắc trước ngày hết hạn và tự mở lại khi dependency, exposure hoặc advisory thay đổi.
+When immediate remediation is not possible, exceptions must document component, service, and environment scope; rationale; compensating controls; authorized approver; expiration date; and revocation conditions. Never issue blanket exceptions across all repositories or versions. Systems should send reminders before expiration and automatically reopen findings if dependencies, exposure, or advisories change.
 
-Khi nghi ngờ dependency bị xâm nhập, cần xử lý như một sự kiện chuỗi cung ứng: dừng phát hành artifact bị ảnh hưởng, xác định phiên bản và digest, truy tìm nơi đã cài hoặc thực thi, thu hồi bí mật có thể đã bị lộ, kiểm tra log build/runtime, thay thế thành phần bằng nguồn đáng tin cậy và bảo toàn bằng chứng. Chỉ gỡ gói khỏi manifest chưa đủ nếu artifact cũ vẫn đang chạy hoặc cache build còn chứa thành phần nguy hiểm.
+If dependency compromise is suspected, treat it as a supply chain incident: halt releases of affected artifacts, identify versions and digests, trace where it was installed or executed, revoke potentially exposed secrets, inspect build/runtime logs, replace the component from a trusted source, and preserve evidence. Simply removing the package from a manifest is insufficient if old artifacts are still running or build caches still hold the dangerous component.
 
-## 8. Ví dụ thực tế: thư viện mới kéo theo dependency bắc cầu
+## 8. Practical example: new library pulls in a transitive dependency
 
-Một nhóm cập nhật HTTP client để sửa lỗi timeout. Pull request thay đổi lockfile và thêm một gói retry chưa từng xuất hiện. Bộ giám sát tạo SBOM mới, so sánh với baseline và phát hiện:
+A team updates an HTTP client to fix a timeout bug. The pull request modifies the lockfile and adds a previously unseen retry package. Monitoring generates a new SBOM, compares it against the baseline, and detects:
 
-- HTTP client tăng phiên bản và có nguồn phân phối khác baseline.
-- Gói retry mới là dependency bắc cầu, có script cài đặt.
-- Gói retry yêu cầu kết nối đến một endpoint tải cấu hình.
-- Dịch vụ billing chạy trong môi trường có quyền truy cập thông tin xác thực của nhà cung cấp thanh toán.
+- The HTTP client bumped its version and switched distribution source from the baseline.
+- The new retry package is a transitive dependency containing an install script.
+- The retry package requires connecting to a configuration-fetching endpoint.
+- The billing service runs in an environment with access to payment provider credentials.
 
-Hệ thống không nên kết luận ngay rằng gói retry độc hại. Cảnh báo cần yêu cầu nhóm xác minh registry, checksum/digest, maintainer, mã script và lý do endpoint mới cần thiết. Người phụ trách kiểm tra đồ thị dependency, thử build trong môi trường cô lập với quyền tối thiểu, xác nhận kết nối thực tế và đánh giá khả năng gói truy cập bí mật. Nếu nguồn gốc không xác minh được, policy chặn artifact. Nếu thay đổi hợp lệ, nhóm ghi nhận nguồn, khóa phiên bản, xác minh provenance, cập nhật baseline và triển khai sau khi kiểm thử.
+The system should not immediately conclude the retry package is malicious. The alert should prompt the team to verify registry, checksum/digest, maintainer, script code, and why the new endpoint is needed. The assignee inspects the dependency graph, runs a test build in an isolated least-privilege environment, verifies actual connections, and assesses whether the package can access secrets. If provenance cannot be verified, policy blocks the artifact. If legitimate, the team records the source, pins the version, verifies provenance, updates the baseline, and deploys after testing.
 
-Ví dụ này cho thấy giá trị của việc kết hợp diff, ngữ cảnh quyền và luồng mạng. Chỉ quét CVE có thể không phát hiện được rủi ro mới vì thành phần chưa có advisory.
+This example demonstrates the value of combining diffs, permission context, and network flows. Pure CVE scanning might miss the new risk because the component has no advisory yet.
 
-## 9. Chỉ số và bằng chứng vận hành
+## 9. Operational metrics and evidence
 
-Theo dõi hiệu quả bằng các chỉ số có mẫu số rõ ràng:
+Track effectiveness with metrics that have clear denominators:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Độ bao phủ inventory | Tỷ lệ repository, artifact và service quan trọng có inventory cập nhật |
-| Độ bao phủ SBOM | Tỷ lệ artifact phát hành có SBOM gắn với digest |
-| Độ trễ phát hiện thay đổi | Thời gian từ khi dependency thay đổi đến khi hệ thống ghi nhận |
-| Độ trễ phân loại | Thời gian từ cảnh báo đến khi xác định chủ sở hữu và mức ưu tiên |
-| Thời gian khắc phục | Thời gian từ xác nhận rủi ro đến khi artifact/runtime an toàn được xác minh |
-| Tỷ lệ cảnh báo hữu ích | Tỷ lệ cảnh báo được xác nhận là cần hành động sau triage |
-| Ngoại lệ quá hạn | Số và tỷ lệ ngoại lệ hết hạn nhưng chưa đóng hoặc gia hạn hợp lệ |
-| Drift chưa giải thích | Số dependency/runtime component không khớp baseline đã phê duyệt |
+| Inventory coverage | Percentage of critical repositories, artifacts, and services with current inventories |
+| SBOM coverage | Percentage of released artifacts having an SBOM bound to a digest |
+| Change detection latency | Time from when a dependency changes to when the system records it |
+| Triage latency | Time from alert to owner assignment and prioritization |
+| Remediation time | Time from risk confirmation to verified safe artifact/runtime |
+| Actionable alert rate | Percentage of alerts confirmed as requiring action after triage |
+| Overdue exceptions | Count and percentage of expired exceptions not closed or validly renewed |
+| Unexplained drift | Number of dependencies/runtime components mismatched against approved baselines |
 
-Không tối ưu chỉ số bằng cách giảm số cảnh báo hoặc tăng tỷ lệ đóng ticket. Hãy kiểm tra mẫu cảnh báo bị đóng, cảnh báo bị bỏ qua và các thành phần không có chủ sở hữu để phát hiện điểm mù. Lưu bằng chứng baseline, SBOM, diff, kết quả kiểm tra provenance, quyết định phê duyệt, ticket khắc phục và kết quả xác minh để có thể tái dựng quyết định sau này.
+Do not game metrics by suppressing alert counts or inflating ticket closure rates. Sample closed alerts, dismissed alerts, and unowned components to uncover blind spots. Retain baselines, SBOMs, diffs, provenance verification results, approval decisions, remediation tickets, and verification outcomes so decisions can be reconstructed later.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-- **Chỉ theo dõi dependency trực tiếp:** bỏ sót gói bắc cầu, plugin và thành phần được đưa vào từ image hoặc pipeline. Cần theo dõi đồ thị và artifact thực tế.
-- **Chỉ quét khi tạo pull request:** không phát hiện advisory mới, thay đổi ngoài pipeline hoặc drift runtime. Cần kết hợp sự kiện với quét định kỳ.
-- **Dùng tên và phiên bản làm định danh duy nhất:** có thể nhầm artifact khác nội dung hoặc nguồn. Lưu hệ sinh thái, namespace, nguồn và digest khi có.
-- **Coi SBOM là bằng chứng runtime:** SBOM phản ánh artifact được tạo, không tự chứng minh artifact đang chạy. Đối chiếu với inventory triển khai và runtime.
-- **Đánh giá chỉ bằng CVE:** bỏ qua nguồn bị chiếm quyền, script cài đặt, quyền build và luồng dữ liệu mới. Kết hợp nhiều loại bằng chứng.
-- **Cảnh báo không có chủ sở hữu:** khiến phát hiện không chuyển thành hành động. Gắn dependency với service owner và quy trình trực ca.
-- **Ngoại lệ không hết hạn:** biến chấp nhận tạm thời thành cấu hình vĩnh viễn. Đặt ngày hết hạn và tự đánh giá lại khi ngữ cảnh đổi.
-- **Chỉ xóa khỏi manifest:** artifact cũ, cache hoặc instance đang chạy vẫn có thể chứa dependency. Xác minh toàn bộ đường triển khai.
+- **Monitoring only direct dependencies:** misses transitive packages, plugins, and components introduced via images or pipelines. Monitor full graphs and actual artifacts.
+- **Scanning only at pull requests:** misses new advisories, out-of-pipeline changes, and runtime drift. Combine event-driven and scheduled scans.
+- **Using name and version as the sole identifier:** can confuse artifacts with differing contents or sources. Store ecosystem, namespace, source, and digest where available.
+- **Treating SBOMs as runtime proof:** SBOMs reflect built artifacts, not necessarily what is running. Reconcile with deployment and runtime inventories.
+- **Assessing solely by CVEs:** ignores hijacked sources, install scripts, build privileges, and new data flows. Combine diverse evidence types.
+- **Alerts without owners:** prevents findings from driving action. Bind dependencies to service owners and on-call processes.
+- **Non-expiring exceptions:** turns temporary acceptance into permanent configuration. Set expiration dates and re-evaluate when context changes.
+- **Removing only from manifests:** old artifacts, caches, or running instances may still contain the dependency. Verify the entire deployment pipeline.
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-- [ ] Liệt kê repository, artifact, image, pipeline, IaC, runtime và dịch vụ bên ngoài thuộc phạm vi.
-- [ ] Gán chủ sở hữu cho service và dependency quan trọng.
-- [ ] Tạo baseline có phiên bản, nguồn, quan hệ phụ thuộc và bằng chứng thời điểm.
-- [ ] Tạo SBOM cho artifact và lưu cùng digest.
-- [ ] Thiết lập diff cho thêm, gỡ, nâng cấp, hạ cấp, đổi nguồn, đổi digest và thay đổi dependency bắc cầu.
-- [ ] Kết hợp advisory, provenance, chữ ký, quyền, exposure, dữ liệu và khả năng tiếp cận.
-- [ ] Đặt policy cho thành phần mới, nguồn chưa xác minh và phiên bản bị thu hồi.
-- [ ] Tích hợp kiểm tra ở pull request, build, deploy và runtime.
-- [ ] Thiết lập triage, SLA, ngoại lệ có thời hạn và quy trình xử lý nghi ngờ xâm nhập.
-- [ ] Kiểm tra drift định kỳ và đo độ bao phủ, độ trễ phát hiện, thời gian khắc phục.
+- [ ] List repositories, artifacts, images, pipelines, IaC, runtime, and external services in scope.
+- [ ] Assign owners to services and critical dependencies.
+- [ ] Establish baselines with versions, sources, dependency relationships, and timestamped evidence.
+- [ ] Generate SBOMs for artifacts and store alongside digests.
+- [ ] Set up diffs for additions, removals, upgrades, downgrades, source changes, digest changes, and transitive dependency shifts.
+- [ ] Combine advisories, provenance, signatures, permissions, exposure, data, and reachability.
+- [ ] Define policies for new components, unverified sources, and recalled versions.
+- [ ] Integrate checks across pull requests, builds, deployments, and runtime.
+- [ ] Establish triage, SLAs, expiring exceptions, and compromise response workflows.
+- [ ] Perform periodic drift checks and measure coverage, detection latency, and remediation time.
 
-## Kết luận
+## Conclusion
 
-Giám sát thay đổi dependency là hoạt động duy trì hiểu biết liên tục về những thành phần mà hệ thống tin cậy. Khi baseline gắn với artifact, thay đổi được đối chiếu theo đồ thị phụ thuộc, rủi ro được đánh giá theo quyền và luồng dữ liệu, còn cảnh báo được giao cho chủ sở hữu cụ thể, nhóm có thể phát hiện sớm đường tấn công mới và kiểm soát chúng trước khi đi vào vận hành. Chất lượng của hoạt động này phụ thuộc vào độ đầy đủ của inventory, tính xác thực của bằng chứng và việc xác minh kết quả sau khắc phục.
+Dependency change monitoring maintains continuous visibility into what systems trust. When baselines bind to artifacts, changes are diffed across dependency graphs, risk is assessed by permissions and data flows, and alerts route to concrete owners, teams can catch new attack paths early and control them before production. The quality of this practice depends on inventory completeness, evidence authenticity, and post-remediation verification.

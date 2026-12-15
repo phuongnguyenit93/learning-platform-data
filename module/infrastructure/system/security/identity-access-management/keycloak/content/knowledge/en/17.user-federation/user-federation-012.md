@@ -1,377 +1,377 @@
-# Kiểm tra khi LDAP chậm, lỗi hoặc không sẵn sàng
+# Testing When LDAP Is Slow, Failing, or Unavailable
 
-Khi Keycloak sử dụng LDAP hoặc Active Directory để federation người dùng, độ ổn định của đường đăng nhập phụ thuộc vào cả Keycloak, mạng và nguồn thư mục. Một lần kiểm tra kết nối thành công chỉ chứng minh hệ thống hoạt động tại thời điểm đó. Nó chưa cho biết chuyện gì xảy ra khi LDAP phản hồi sau vài giây, chỉ một directory server bị lỗi hoặc kết nối đang dùng trong pool trở nên không hợp lệ.
+When Keycloak uses LDAP or Active Directory for user federation, login reliability depends on Keycloak, the network, and the directory source. A single passing connection test only proves the system worked at that instant. It does not reveal what happens when LDAP takes several seconds to reply, only one directory server fails, or pooled connections become stale.
 
-Bài học hướng dẫn thiết kế và thực hiện kiểm thử những tình huống đó. Kết quả cần đạt là bằng chứng rằng hệ thống thất bại có kiểm soát, bảo vệ thông tin xác thực, không cấp quyền sai và phục hồi được mà không gây quá tải nguồn thư mục. Các nguyên tắc áp dụng cho Keycloak độc lập với ngôn ngữ hoặc framework của ứng dụng phía sau.
+This lesson guides designing and running tests for those scenarios. The target outcome is evidence that the system fails safely, protects credentials, grants no improper permissions, and recovers without overloading the directory source. These principles apply to Keycloak independently of downstream application languages or frameworks.
 
-## 1. Mục tiêu kiểm thử phải bao gồm cả bảo mật và khả năng phục vụ
+## 1. Test Goals Must Cover Both Security and Availability
 
-Một cấu hình có thể an toàn nhưng gây treo yêu cầu quá lâu. Một cấu hình khác có thể trả kết quả nhanh nhưng âm thầm bỏ qua bước kiểm tra cần thiết. Vì vậy, cần đánh giá đồng thời bốn mặt:
+A configuration can be secure yet hang requests indefinitely. Another can respond fast yet silently skip a required check. Therefore, evaluate four dimensions together:
 
-| Mặt đánh giá | Câu hỏi cần trả lời |
+| Dimension | Question to Answer |
 |---|---|
-| Tính đúng của xác thực | Người chưa được xác thực có bị từ chối khi không kiểm tra được credential không? |
-| Tính đúng của phân quyền | Thiếu nhóm hoặc thuộc tính có dẫn đến quyền mặc định quá rộng không? |
-| Tài nguyên và độ trễ | Một sự cố LDAP có giữ quá nhiều kết nối, tác vụ hoặc yêu cầu chờ không? |
-| Phục hồi | Khi nguồn hoạt động lại, Keycloak có sử dụng được mà không tạo đợt tải bất thường không? |
+| Authentication correctness | Are unauthenticated users rejected when credentials cannot be verified? |
+| Authorization correctness | Do missing groups or attributes result in overly broad default permissions? |
+| Resources and latency | Does an LDAP incident hold open too many connections, tasks, or waiting requests? |
+| Recovery | When the source recovers, can Keycloak resume cleanly without causing abnormal load spikes? |
 
-Trước mỗi phép thử, viết rõ hành vi mong đợi. Ví dụ:
+Before each test, write down the expected behavior. Example:
 
-> Khi mọi LDAP endpoint đều không phản hồi, đăng nhập mới cần kiểm tra mật khẩu LDAP phải thất bại trong giới hạn thời gian đã thống nhất, không chuyển sang một đường xác thực yếu hơn và không làm cạn tài nguyên phục vụ các realm độc lập khác.
+> When all LDAP endpoints are unresponsive, new logins requiring LDAP password verification must fail within the agreed time bound, must not fall back to a weaker auth path, and must not exhaust resources serving independent realms.
 
-Giới hạn thời gian cụ thể do yêu cầu hệ thống quyết định. Không lấy timeout mặc định của một thư viện làm SLA của sản phẩm.
+Specific time bounds are driven by system requirements. Do not treat a library's default timeout as a product SLA.
 
-## 2. Không phải mọi lần truy cập đều cần LDAP theo cùng một cách
+## 2. Not Every Access Needs LDAP in the Same Way
 
-Một tài khoản có thể được nhìn thấy trong Keycloak nhưng vẫn cần LDAP để kiểm tra mật khẩu hoặc đọc một số thuộc tính. Ngược lại, người dùng đã có phiên SSO có thể không chạy lại bước kiểm tra mật khẩu thư mục khi truy cập client khác.
+An account may be visible in Keycloak while still needing LDAP to check passwords or read certain attributes. Conversely, a user with an active SSO session might skip directory password verification when accessing another client.
 
 ```mermaid
 flowchart TD
-    R[Yêu cầu của người dùng] --> S{Đã có phiên phù hợp?}
-    S -->|Có| F[Xử lý theo chính sách SSO và flow]
-    S -->|Không| A[Thực hiện luồng xác thực mới]
-    A --> P[Provider và các bước xác thực]
-    P --> L[LDAP nếu bước xử lý cần nguồn]
-    F --> D[Đọc hồ sơ hoặc quyền theo cấu hình]
+    R[User Request] --> S{Valid Session Exists?}
+    S -->|Yes| F[Handle per SSO Policy and Flow]
+    S -->|No| A[Execute Fresh Authentication Flow]
+    A --> P[Provider and Authentication Steps]
+    P --> L[LDAP if Step Needs Source]
+    F --> D[Read Profile or Permissions per Config]
     L --> D
-    D --> T[Phát hành hoặc từ chối token]
+    D --> T[Issue or Reject Token]
 ```
 
-Sơ đồ chỉ mô tả những ranh giới cần kiểm tra. Nó không khẳng định mọi luồng có cùng thứ tự thao tác hoặc luôn đọc LDAP ở mọi bước.
+This diagram only depicts boundaries to test. It does not claim every flow follows identical step ordering or queries LDAP at every step.
 
-### 2.1. Những nhóm luồng phải thử riêng
+### 2.1. Flow Categories to Test Separately
 
-1. Người dùng LDAP chưa từng được import, chưa có phiên SSO.
-2. Người dùng LDAP đã import nhưng chưa có phiên SSO.
-3. Người dùng có phiên SSO hợp lệ và truy cập client khác.
-4. Người dùng dùng refresh token.
-5. Người dùng có credential bổ sung được quản lý cục bộ, như MFA.
-6. Người dùng cục bộ độc lập với LDAP, nếu realm thực sự có loại tài khoản này.
-7. Thao tác quản trị tìm kiếm, đồng bộ hoặc đọc hồ sơ cần truy cập nguồn.
+1. Unimported LDAP user with no SSO session.
+2. Imported LDAP user with no SSO session.
+3. User with valid SSO session accessing another client.
+4. User using a refresh token.
+5. User with locally managed additional credentials, such as MFA.
+6. Local user independent of LDAP, if the realm actually contains such accounts.
+7. Administrative search, sync, or profile-read operations requiring source access.
 
-Không dùng kết quả của nhóm 3 để kết luận rằng Keycloak xác thực mật khẩu LDAP mới được khi LDAP đã ngừng hoạt động. Cũng không dùng kết quả của một tài khoản cục bộ để chứng minh toàn bộ realm không phụ thuộc thư mục.
+Do not use results from category 3 to conclude Keycloak can verify new LDAP passwords while LDAP is down. Nor use results from a local account to prove the entire realm has zero directory dependency.
 
-### 2.2. Import và cache không phải chế độ xác thực ngoại tuyến mặc định
+### 2.2. Import and Cache Are Not Default Offline Auth Modes
 
-Bản ghi đã import có thể chứa hồ sơ và liên kết nguồn. Điều đó không tự chứng minh Keycloak có mật khẩu cần thiết để xác thực khi LDAP mất kết nối.
+An imported record may store profile data and a source link. That does not prove Keycloak holds the password needed to authenticate when LDAP disconnects.
 
-Hành vi thực tế phụ thuộc provider, chế độ chỉnh sửa, credential và authentication flow. Nếu tổ chức có một phương án xác thực khi nguồn lỗi, phương án đó cần được thiết kế và kiểm thử như một chính sách riêng, với phạm vi người dùng cùng mức bảo đảm rõ ràng.
+Actual behavior depends on provider, edit mode, credentials, and authentication flows. If the organization has an outage-auth mechanism, that mechanism must be designed and tested as an explicit policy with clear user scope and assurance level.
 
-Không tự động thử một tài khoản cục bộ cùng username sau khi xác thực LDAP thất bại. Trùng tên không có nghĩa cùng danh tính; đường dự phòng như vậy có thể làm người dùng nhận sai tài khoản hoặc bỏ qua chính sách của nguồn.
+Never automatically fall back to trying a local account sharing the same username after LDAP auth fails. Matching names do not guarantee identical identity; such fallback paths can log users into the wrong account or bypass source policies.
 
-## 3. Phân loại lỗi trước khi mô phỏng
+## 3. Classify Failures Before Simulating Them
 
-Các lỗi đều có thể xuất hiện dưới dạng “không đăng nhập được”, nhưng tác động tài nguyên và cách khắc phục khác nhau.
+All failures may surface to users as "cannot log in," yet resource impact and remediation differ significantly.
 
-| Lỗi | Biểu hiện điển hình | Rủi ro cần quan sát |
+| Failure | Typical Symptom | Risks to Observe |
 |---|---|---|
-| DNS không phân giải được | Không tìm được địa chỉ endpoint | Thời gian chờ DNS và retry ngoài dự kiến |
-| TCP bị từ chối ngay | Listener không hoạt động hoặc cổng đóng | Retry dồn dập nếu lỗi trả quá nhanh |
-| Gói tin bị thả im lặng | Không nhận phản hồi khi kết nối | Yêu cầu chờ lâu đến timeout |
-| Bắt tay TLS lỗi | CA, SAN, thời hạn hoặc giao thức không phù hợp | Quản trị viên có thể bị cám dỗ hạ chuẩn bảo mật |
-| TLS thành công nhưng bind chậm | Máy chủ hoặc đường xử lý bind bị nghẽn | Nhiều kết nối chờ và độ trễ đăng nhập tăng |
-| Bind trả credential sai | Mật khẩu sai, hết hạn hoặc tài khoản bị khóa theo nguồn | Retry làm tăng nguy cơ khóa tài khoản |
-| Search chậm hoặc hết thời gian | Bộ lọc, chỉ mục, scope hoặc tải thư mục | Hồ sơ hoặc nhóm chưa được lấy đầy đủ |
-| Search bị từ chối quyền | ACL hoặc tài khoản bind thay đổi | Dữ liệu thiếu bị hiểu nhầm thành không có quyền hay có quyền mặc định |
-| Một endpoint lỗi, endpoint khác tốt | Sự cố cục bộ trong hệ nhiều directory server | Failover không đồng nhất hoặc dữ liệu giữa bản sao chưa giống nhau |
-| Kết nối cũ bị ngắt | Firewall, load balancer hoặc máy chủ đóng kết nối idle | Pool trả lại kết nối không còn dùng được |
+| Unresolvable DNS | Endpoint address cannot be found | Unexpected DNS timeouts and retries |
+| Immediate TCP refusal | Listener down or closed port | Aggressive retry storms if errors return instantly |
+| Packets silently dropped | No response on connection attempt | Requests hang until full timeout |
+| TLS handshake error | Mismatched CA, SAN, expiry, or protocol | Admins tempted to weaken security settings |
+| TLS succeeds but bind is slow | Server or bind processing congested | Queued connections pile up and login latency rises |
+| Bind returns invalid credentials | Wrong password, expired, or source-locked account | Retries elevate account-lockout risk |
+| Search slow or timed out | Bad filter, missing index, broad scope, or directory load | Profiles or groups retrieved incompletely |
+| Search permission denied | Altered ACLs or bind account | Missing data mistaken for zero permissions or default permissions |
+| One endpoint fails, another succeeds | Localized outage in multi-DC setup | Inconsistent failover or replica data lag |
+| Stale connection severed | Firewall, load balancer, or server closed idle connection | Pool hands out unusable dead connections |
 
-Lỗi credential hợp lệ về giao thức khác với lỗi hạ tầng. Không nên retry cả hai theo cùng một cách. Một mật khẩu sai không trở thành đúng chỉ vì thử lại qua nhiều máy chủ.
+Protocol-valid credential errors differ from infrastructure failures. Do not retry both identically. A wrong password will not become valid by retrying across multiple servers.
 
-## 4. Chuẩn bị một môi trường kiểm thử có thể giải thích kết quả
+## 4. Preparing a Test Environment with Explainable Results
 
-### 4.1. Cố định cấu hình liên quan
+### 4.1. Pin Relevant Configuration
 
-Ghi nhận trước khi thử:
+Document before testing:
 
-- Phiên bản Keycloak và LDAP provider được sử dụng.
-- Số instance Keycloak, đường cân bằng tải và session affinity nếu có.
-- Các LDAP endpoint, cơ chế chọn endpoint và bản sao thư mục.
-- Chế độ TLS, CA tin cậy và đường mạng của workload.
-- Cấu hình import, mapper, cache và lịch đồng bộ.
-- Các timeout, kết nối pool và retry có liên quan.
-- Thời hạn token, phiên SSO và session ứng dụng dùng trong phép thử.
+- Keycloak version and LDAP provider in use.
+- Keycloak instance count, load-balancing path, and session affinity if any.
+- LDAP endpoints, endpoint selection mechanism, and directory replicas.
+- TLS mode, trusted CAs, and workload network path.
+- Import, mapper, cache, and sync schedule settings.
+- Relevant timeouts, connection pooling, and retries.
+- Token lifespans, SSO sessions, and application session durations used in tests.
 
-Tên tùy chọn và khả năng hỗ trợ pool hoặc failover có thể khác nhau giữa phiên bản và provider. Cần kiểm tra cấu hình thực sự có hiệu lực, không chỉ giá trị dự định đặt trong một file.
+Option names and pooling/failover support may vary by version and provider. Check effective runtime configuration, not merely intended values in a file.
 
-### 4.2. Dùng tài khoản kiểm thử có mục đích riêng
+### 4.2. Use Purpose-Built Test Accounts
 
-Chuẩn bị tối thiểu:
+Prepare at minimum:
 
-| Tài khoản | Mục đích |
+| Account | Purpose |
 |---|---|
-| LDAP mới | Kiểm tra tìm kiếm và import lần đầu |
-| LDAP đã import | Kiểm tra đường xử lý có dữ liệu cục bộ |
-| LDAP có quyền thử nghiệm | Kiểm tra nhóm, role và claim |
-| Tài khoản bind thử nghiệm | Kiểm tra sai credential hoặc thiếu ACL trong phạm vi kiểm soát |
-| Tài khoản cục bộ được phê duyệt | Kiểm tra sự độc lập với LDAP khi kiến trúc có yêu cầu đó |
+| Fresh LDAP user | Test initial lookup and first-time import |
+| Already-imported LDAP user | Test paths having local record data |
+| LDAP user with test permissions | Test groups, roles, and claims |
+| Test bind account | Test bad credentials or missing ACLs within controlled scope |
+| Approved local account | Test LDAP independence where architecture calls for it |
 
-Không dùng tài khoản quản trị thật để mô phỏng nhiều lần nhập sai mật khẩu. Chính sách khóa tài khoản của thư mục có thể khiến một phép thử tải trở thành sự cố truy cập.
+Do not use real admin accounts to simulate repeated bad-password attempts. Directory lockout policies can turn a load test into a real access outage.
 
-Credential thử nghiệm phải được cấp qua cơ chế bí mật. Tắt việc ghi request body chứa mật khẩu, không đưa access token hoặc cookie phiên vào báo cáo.
+Supply test credentials through secret mechanisms. Disable logging request bodies containing passwords, and exclude access tokens or session cookies from reports.
 
-### 4.3. Chỉ tác động đường kết nối cần thử
+### 4.3. Fault Only the Target Connection Path
 
-Trong môi trường thử nghiệm, có thể dùng proxy mô phỏng lỗi, cơ chế điều khiển mạng của nền tảng hoặc directory server chuyên dụng. Bảo đảm fault chỉ áp dụng giữa workload kiểm thử và LDAP mục tiêu.
+In test environments, use fault-injection proxies, platform network controls, or dedicated test directory servers. Ensure faults apply strictly between the test workload and target LDAP.
 
-Không làm chậm toàn bộ mạng hoặc dừng directory server dùng chung khi mục tiêu chỉ là thử một provider. Mỗi phép thử cần có cách gỡ fault rõ ràng, mốc dừng và người chịu trách nhiệm môi trường.
+Do not throttle an entire network or stop shared directory servers when testing a single provider. Every test needs a clear fault-removal step, stop condition, and environment owner.
 
-## 5. Thiết kế timeout theo ngân sách thời gian của cả yêu cầu
+## 5. Designing Timeouts Within the Request Time Budget
 
-Một yêu cầu có thể đi qua nhiều lần chờ:
+A single request can traverse multiple waits:
 
 ```text
 DNS
-→ Kết nối TCP
-→ Bắt tay TLS
-→ Chờ tài nguyên kết nối nếu có pool
+→ TCP connect
+→ TLS handshake
+→ Waiting for pool connection if pooled
 → Bind
-→ Search người dùng
-→ Đọc nhóm hoặc thuộc tính bổ sung
-→ Các bước xử lý khác
+→ User search
+→ Additional group or attribute reads
+→ Remaining flow steps
 ```
 
-Tùy cách triển khai, một số bước dùng chung timeout, một số có timeout riêng hoặc không được bao phủ bởi tùy chọn mà quản trị viên đang nhìn thấy. Cần đo thay vì giả định có một giá trị duy nhất kiểm soát toàn bộ luồng.
+Depending on implementation, some steps share a timeout while others use separate timeouts or sit outside the option an admin is inspecting. Measure rather than assuming one single setting governs the entire flow.
 
-### 5.1. Phân biệt những giới hạn khác nhau
+### 5.1. Distinguish Different Limits
 
-| Giới hạn | Điều cần kiểm chứng |
+| Limit | What to Verify |
 |---|---|
-| Thời gian mở kết nối | TCP hoặc bước thiết lập liên quan có dừng trong thời gian dự kiến không? |
-| Thời gian chờ đọc phản hồi | Bind hoặc search không trả lời có bị cắt không? |
-| Thời gian chờ lấy kết nối | Khi pool đầy, yêu cầu có chờ vô hạn không? |
-| Giới hạn của reverse proxy hoặc client | Client đã bỏ cuộc nhưng công việc phía Keycloak có tiếp tục giữ tài nguyên không? |
-| Giới hạn tổng của luồng | Nhiều bước và retry cộng lại có vượt SLA không? |
+| Connection open timeout | Does TCP or related setup abort within expected time? |
+| Response read timeout | Does an unresponsive bind or search abort cleanly? |
+| Pool acquisition timeout | When pool is full, do requests wait forever? |
+| Reverse proxy or client timeout | If the client gives up, does Keycloak backend work keep holding resources? |
+| Total flow budget | Do sequential steps plus retries exceed the SLA? |
 
-Một request có ba thao tác tuần tự, mỗi thao tác chờ tối đa hai giây, có thể tiêu tốn nhiều hơn hai giây. Nếu thêm retry hoặc nhiều endpoint, thời gian tổng còn tăng.
+A request executing three sequential operations, each timing out after two seconds, can take over two seconds. Adding retries or multiple endpoints increases total time further.
 
-Không đặt timeout LDAP lớn hơn rất nhiều so với thời gian chờ của lớp ngoài rồi kỳ vọng chỉ lớp ngoài bảo vệ tài nguyên. Cần quan sát việc hủy và thu hồi tài nguyên khi yêu cầu phía người dùng đã hết thời gian.
+Do not set LDAP timeouts far higher than outer proxy timeouts while expecting outer layers alone to protect resources. Observe cancellation and resource cleanup once the user-facing request times out.
 
-### 5.2. Chọn giới hạn bằng dữ liệu thực tế
+### 5.2. Choose Bounds from Real Data
 
-Timeout quá ngắn gây lỗi giả khi LDAP chỉ tăng tải nhẹ. Timeout quá dài làm tích tụ yêu cầu khi nguồn không phản hồi.
+Too-short timeouts cause false errors during minor LDAP load spikes. Too-long timeouts accumulate hung requests when the source stops responding.
 
-Bắt đầu từ phân phối độ trễ bình thường, tải cao dự kiến và SLA đăng nhập. Sau đó thử fault ngay dưới và trên ngưỡng đã chọn. Một phép thử tốt xác nhận cả tỷ lệ thành công ở điều kiện chấp nhận được và thời gian thất bại ở điều kiện vượt ngưỡng.
+Start from normal latency distributions, expected peak load, and login SLAs. Then inject faults just below and above chosen thresholds. Good tests confirm both success rates under acceptable latency and failure completion times past thresholds.
 
-## 6. Quan sát pool và nguy cơ tích tụ yêu cầu
+## 6. Observing Pooling and Request Pile-Up Risks
 
-Pool kết nối có thể giảm chi phí thiết lập lại kết nối, nhưng không loại bỏ phụ thuộc LDAP. Khi mỗi thao tác chậm hơn, tài nguyên bị giữ lâu hơn.
+Connection pooling reduces connection setup overhead, yet does not eliminate LDAP dependency. When each operation slows down, resources stay held longer.
 
-Một mô hình gần đúng cho tải LDAP là:
-
-```text
-λ_LDAP ≈ λ_đăng_nhập × (q_bắt_buộc + p_đọc_nguồn × q_tra_cứu)
-         + λ_nền
-```
-
-Trong đó:
-
-- `λ_đăng_nhập` là số luồng đăng nhập mới mỗi giây.
-- `q_bắt_buộc` là số thao tác nguồn cần thiết theo luồng, không được loại bỏ chỉ nhờ cache hồ sơ.
-- `p_đọc_nguồn` là tỷ lệ cần thực hiện thêm tra cứu nguồn.
-- `q_tra_cứu` là số thao tác bổ sung trong một lần cần tra cứu.
-- `λ_nền` gồm đồng bộ và tác vụ nền liên quan.
-
-Đây là mô hình ước lượng, không phải thuật toán của Keycloak. Cần đo số truy vấn thực tế vì bind, người dùng và nhóm có thể có các đường kết nối khác nhau.
-
-Theo quan hệ gần đúng giữa tốc độ đến, thời gian xử lý và số thao tác đang giữ tài nguyên:
+An approximate model for LDAP load is:
 
 ```text
-Số thao tác đồng thời trung bình ≈ tốc độ thao tác × thời gian trung bình
+λ_LDAP ≈ λ_login × (q_mandatory + p_source_read × q_lookup)
+         + λ_background
 ```
 
-Ví dụ, ở 50 thao tác LDAP mỗi giây:
+Where:
+
+- `λ_login` is new login flows per second.
+- `q_mandatory` is source operations required by the flow, not eliminated by profile caching alone.
+- `p_source_read` is the ratio requiring extra source lookups.
+- `q_lookup` is extra operations per lookup.
+- `λ_background` includes syncs and related background jobs.
+
+This is an estimation model, not Keycloak's internal algorithm. Measure actual query counts because binds, users, and groups may use separate connection paths.
+
+By the approximate relationship between arrival rate, service time, and active resource occupancy:
 
 ```text
-Độ trễ 20 ms  → khoảng 1 thao tác đang xử lý trung bình
-Độ trễ 2 giây → khoảng 100 thao tác đang xử lý trung bình
+Average concurrent operations ≈ operation rate × average duration
 ```
 
-Số liệu minh họa cho thấy một nguồn vẫn trả lời nhưng chậm có thể nguy hiểm hơn lỗi bị từ chối ngay. Nó giữ kết nối và yêu cầu chờ trong thời gian dài.
+For example, at 50 LDAP operations per second:
 
-Không tăng pool vô hạn để che giấu vấn đề. Pool lớn hơn có thể đẩy thêm tải sang directory server đang quá tải. Phải đánh giá giới hạn đồng thời, hàng đợi, timeout, retry và khả năng chịu tải của nguồn cùng nhau.
+```text
+20 ms latency → ~1 operation in flight on average
+2 s latency   → ~100 operations in flight on average
+```
 
-## 7. Ma trận kiểm thử tối thiểu
+These illustrative numbers show a slow-responding source can be riskier than an immediate connection refusal. It pins connections and waiting requests for long stretches.
 
-Mỗi dòng dưới đây cần được chạy với luồng phù hợp trong phần đầu bài, thay vì chỉ dùng một tài khoản đã có SSO.
+Do not scale pools infinitely to hide the issue. Larger pools push more load onto an already overloaded directory server. Evaluate concurrency limits, queues, timeouts, retries, and source capacity together.
 
-| Kịch bản | Cách tạo điều kiện trong môi trường thử nghiệm | Kết quả cần kiểm tra |
+## 7. Minimum Test Matrix
+
+Run each row below across the relevant flows from earlier in the lesson rather than using one account with an active SSO session.
+
+| Scenario | How to Simulate in Test Environment | Outcome to Verify |
 |---|---|---|
-| Đường cơ sở | Không chèn lỗi | Thành công, độ trễ, truy vấn và quyền đúng |
-| Trễ cố định mức vừa | Thêm độ trễ có kiểm soát | Hệ thống còn đạt SLA và không tăng lỗi bất thường |
-| Trễ vượt ngưỡng | Giữ phản hồi lâu hơn timeout | Yêu cầu dừng trong ngân sách thời gian |
-| Mất gói hoặc gián đoạn ngắn | Fault mạng phạm vi hẹp | Không tạo retry dồn dập hoặc treo tài nguyên |
-| Từ chối TCP | Endpoint thử nghiệm đóng listener | Failover hoặc thất bại nhanh đúng thiết kế |
-| Không phản hồi TCP | Thả lưu lượng trên đường thử nghiệm | Timeout thực sự có hiệu lực |
-| TLS không hợp lệ | Endpoint thử dùng CA, SAN hoặc thời hạn sai | Từ chối, không hạ cấp sang LDAP thuần |
-| Bind credential sai | Tài khoản bind thử nghiệm có cấu hình sai | Lỗi được phân biệt với người dùng nhập sai; không lộ bí mật |
-| Không đọc được nhóm | Hạn chế ACL ở nhánh thử nghiệm | Không cấp quyền rộng do thiếu dữ liệu |
-| Một LDAP endpoint ngừng hoạt động | Chỉ gây lỗi một đích | Tính nhất quán của failover và ngân sách thời gian |
-| Mọi endpoint không sẵn sàng | Ngắt toàn bộ đích trong phạm vi thử | Đăng nhập cần LDAP thất bại có kiểm soát |
-| LDAP phục hồi | Gỡ fault sau khoảng thời gian xác định | Kết nối mới hoạt động, tải trở về mức ổn định |
+| Baseline | No fault injected | Success, latency, queries, and permissions match expectations |
+| Moderate fixed latency | Inject controlled latency | System still meets SLA without abnormal error spikes |
+| Latency past threshold | Delay replies beyond timeout | Requests abort within time budget |
+| Packet loss or brief blip | Narrow-scope network fault | No retry storm or resource hang |
+| TCP refused | Test endpoint closes listener | Failover or fast failure per design |
+| TCP blackhole | Drop traffic on test path | Timeouts actually take effect |
+| Invalid TLS | Test endpoint serves bad CA, SAN, or expired cert | Rejected; never downgrades to plain LDAP |
+| Bad bind credentials | Test bind account misconfigured | Error distinguished from user typo; no secrets leaked |
+| Unable to read groups | Restrict ACLs on test branch | No broad default permissions granted from missing data |
+| One LDAP endpoint down | Fault single target only | Failover consistency and time budget held |
+| All endpoints unavailable | Cut all targets in test scope | Logins needing LDAP fail safely |
+| LDAP recovers | Remove fault after fixed period | New connections work, load returns to baseline |
 
-Fault TLS có thể được tạo bằng dịch vụ thử nghiệm chuyên dụng. Không sửa chứng thư của nguồn sản xuất để kiểm tra hành vi từ chối.
+TLS faults can be simulated with dedicated test services. Never alter production source certificates to verify rejection behavior.
 
-## 8. Kiểm tra failover giữa nhiều LDAP endpoint
+## 8. Testing Failover Across Multiple LDAP Endpoints
 
-Có nhiều endpoint không tự động tạo một hệ thống federation có tính sẵn sàng cao. Cần hiểu thành phần nào chọn đích: LDAP provider, DNS, load balancer hay hạ tầng bên ngoài.
+Having multiple endpoints does not automatically yield high-availability federation. Understand which component picks targets: LDAP provider, DNS, load balancer, or external infrastructure.
 
-### 8.1. Những câu hỏi cần trả lời
+### 8.1. Questions to Answer
 
-- Lỗi nào kích hoạt chuyển đích: không kết nối được, timeout hay cả lỗi thao tác LDAP?
-- Mất bao lâu trước khi endpoint tốt được thử?
-- Có kiểm tra TLS và hostname phù hợp trên mọi endpoint không?
-- Tài khoản bind có quyền tương đương trên các bản sao không?
-- Các bản sao có cùng dữ liệu nhóm, trạng thái tài khoản và chính sách khóa tài khoản không?
-- Khi endpoint cũ phục hồi, nó được dùng lại theo cơ chế nào?
-- Pool có tiếp tục giữ kết nối lỗi hoặc chỉ trỏ về endpoint cũ không?
+- Which errors trigger failover: connection failure, timeouts, or LDAP operation errors?
+- How long until a healthy endpoint is tried?
+- Are TLS and hostname checks properly enforced across every endpoint?
+- Does the bind account hold equivalent permissions across replicas?
+- Do replicas share identical group data, account status, and lockout policies?
+- When the old endpoint recovers, how is it re-entered into service?
+- Does the pool keep holding dead connections or pinning to the old endpoint?
 
-Không coi lỗi mật khẩu của người dùng là lý do để thử mọi replica cho đến khi một nơi chấp nhận. Trong một hệ sao chép có độ trễ, cách làm đó có thể chấp nhận credential cũ và tăng số lần bind thất bại dẫn đến khóa tài khoản.
+Do not treat a user's wrong-password error as a reason to try every replica until one accepts it. Under replication lag, that can accept stale credentials and multiply failed bind counts toward account lockout.
 
-### 8.2. Tính cả trạng thái dữ liệu của bản sao
+### 8.2. Account for Replica Data State
 
-Một endpoint dự phòng có thể khỏe về TCP và TLS nhưng chưa nhận thay đổi mới nhất. Failover có thể làm hồ sơ hoặc quyền quay lại giá trị cũ nếu chưa thiết kế giới hạn độ trễ sao chép.
+A backup endpoint may pass TCP and TLS health checks while missing recent updates. Failover can roll profiles or permissions backward if replication lag bounds are unmanaged.
 
-Phép thử cần bao gồm một thay đổi có kiểm soát ở nguồn, xác nhận thời điểm từng endpoint thấy thay đổi, rồi quan sát Keycloak khi chuyển đích. Không chỉ kiểm tra rằng token cuối cùng đã được cấp.
+Tests must include a controlled source change, confirming when each endpoint sees it, then observing Keycloak across failover. Do not check solely that a token was eventually issued.
 
-## 9. Kiểm tra quyền khi kết quả LDAP thiếu hoặc không hoàn chỉnh
+## 9. Checking Permissions When LDAP Results Are Missing or Incomplete
 
-Trong nhiều hệ thống, LDAP cung cấp nhóm hoặc thuộc tính dùng để ánh xạ role. Một search timeout hoặc lỗi ACL không nhất thiết giống kết quả hợp lệ không có nhóm.
+In many systems, LDAP supplies groups or attributes mapped to roles. A search timeout or ACL error is not equivalent to a valid empty group list.
 
-Ví dụ nguy hiểm:
-
-```text
-Không đọc được department
-  → Ứng dụng dùng department mặc định
-  → Department mặc định có quyền rộng hơn dự kiến
-```
-
-Hoặc:
+Dangerous example:
 
 ```text
-Chỉ đọc được một phần group
-  → Hệ thống không phân biệt dữ liệu thiếu với kết quả đầy đủ
-  → Quyết định quyền không còn tuân thủ chính sách đã thiết kế
+Failed to read department
+  → Application applies default department
+  → Default department holds broader permissions than intended
 ```
 
-Cần xác nhận luồng xử lý của provider, mapper và ứng dụng đối với lỗi đọc quyền. Hành vi mong muốn có thể là từ chối phát hành dữ liệu quyền cần thiết hoặc từ chối thao tác nhạy cảm khi không có đủ bằng chứng quyền hợp lệ. Điều quan trọng là chính sách phải rõ ràng và được kiểm thử, không tự động cấp quyền rộng vì thuộc tính vắng mặt.
+Or:
 
-Nếu hệ thống chấp nhận dữ liệu quyền cũ trong một cửa sổ, ghi rõ cửa sổ đó, nơi dữ liệu được giữ và cách phát hiện đã quá hạn. Đây là quyết định bảo mật của hệ thống, không phải hệ quả vô tình của cache.
+```text
+Only partial groups read
+  → System fails to distinguish missing data from complete results
+  → Access decisions deviate from designed policy
+```
 
-## 10. Quan sát đúng lớp thay vì chỉ nhìn HTTP status
+Confirm how the provider, mappers, and applications handle permission read failures. Desired behavior may be refusing to issue sensitive permission claims or blocking sensitive actions when valid permission evidence is incomplete. The key is having explicit, tested policy rather than accidentally granting broad permissions due to absent attributes.
 
-Một trang đăng nhập có thể trả HTTP thành công về mặt giao vận nhưng hiển thị lỗi xác thực. Ngược lại, người dùng có SSO có thể nhận token trong khi LDAP đã ngừng hoạt động vì luồng hiện tại không cần bước LDAP như một lần xác thực mới.
+If the system accepts stale permission data for a bounded window, document the window, where data is held, and how staleness beyond the limit is detected. That must be an intentional security decision, not an accidental side effect of caching.
 
-Cần thu thập tối thiểu:
+## 10. Observe the Right Layer Instead of Just HTTP Status
 
-| Nhóm quan sát | Nội dung hữu ích |
+A login page can return HTTP success at transport level while displaying an authentication error. Conversely, a user with SSO can receive a token while LDAP is down because the current flow requires no fresh LDAP auth step.
+
+Collect at minimum:
+
+| Observation Category | Useful Details |
 |---|---|
-| Kết quả luồng | Thành công hay thất bại thực sự; không chỉ mã HTTP của trang |
-| Độ trễ | Median, p95, p99 và thời gian thất bại dài nhất trong phạm vi đo |
-| Tải | Tốc độ đến, số luồng đang chờ, số yêu cầu hoàn tất |
-| LDAP | Kết nối, bind, search, timeout và lỗi theo khả năng đo |
-| Keycloak | Tài nguyên, lỗi provider, node xử lý và tác vụ đồng bộ |
-| Quyền | Group, role hoặc claim thử nghiệm và hành vi API |
-| Phục hồi | Thời điểm fault được gỡ, lần thành công đầu tiên, lúc tải ổn định |
+| Flow outcome | True auth success or failure; not just page HTTP code |
+| Latency | Median, p95, p99, and worst-case failure time within test window |
+| Load | Arrival rate, queued flows, completed requests |
+| LDAP | Connections, binds, searches, timeouts, and errors per measurement capabilities |
+| Keycloak | Resources, provider errors, handling node, and sync jobs |
+| Permissions | Test groups, roles, or claims and API behavior |
+| Recovery | When fault cleared, first success, when load stabilized |
 
-Tên metric cụ thể phụ thuộc phiên bản và hệ thống giám sát. Không dùng một tên metric giả định nếu môi trường không cung cấp nó; có thể bổ sung đo ở proxy thử nghiệm hoặc directory server.
+Exact metric names depend on version and monitoring stack. Do not rely on assumed metric names if your environment omits them; supplement with measurements at test proxies or directory servers.
 
-### 10.1. Phân biệt lỗi hệ thống với credential không hợp lệ
+### 10.1. Distinguish System Errors from Invalid Credentials
 
-Thông báo cho người dùng cần tránh tiết lộ tài khoản có tồn tại hay không. Tuy nhiên, log và hệ thống quan sát nội bộ phải đủ để nhóm vận hành phân biệt:
-
-```text
-Không kết nối được nguồn
-Không tin cậy chứng thư
-Tài khoản bind cấu hình sai
-Không đọc được dữ liệu cần thiết
-Người dùng cung cấp credential không hợp lệ
-```
-
-Không ghi mật khẩu, bind secret, cookie hoặc toàn bộ token để đạt mục tiêu này. Sử dụng mã tương quan, loại thao tác và thông tin endpoint đã được kiểm soát mức nhạy cảm.
-
-### 10.2. Health check không thay thế kiểm thử federation
-
-Một instance Keycloak có thể sẵn sàng phục vụ HTTP trong khi một nguồn LDAP của một realm đang lỗi. Phạm vi của health và readiness phải được xác nhận; không mặc định chúng luôn kiểm tra mọi provider và mọi đường xác thực.
-
-Một phép kiểm tra tổng hợp định kỳ có thể xác nhận đường federation bằng tài khoản và quyền hạn giới hạn. Cần chọn tần suất hợp lý, tránh làm khóa tài khoản và không dùng bí mật thử nghiệm chung cho quá nhiều môi trường.
-
-Cũng không đưa một phụ thuộc LDAP tạm thời lỗi vào liveness một cách máy móc. Khởi động lại hàng loạt instance Keycloak có thể không chữa được nguồn đang lỗi và còn làm mất cache hoặc tạo thêm tải sau khởi động.
-
-## 11. Kiểm thử tải khi LDAP suy giảm
-
-### 11.1. Tăng tải theo giai đoạn
-
-Một trình tự có thể áp dụng:
-
-1. Đo đường cơ sở ở tải thấp.
-2. Đo tải bình thường khi không chèn lỗi.
-3. Giữ tải ổn định, thêm một mức trễ nhỏ.
-4. Tăng độ trễ hoặc tỷ lệ lỗi từng bước trong giới hạn đã định.
-5. Gỡ fault trong khi vẫn giữ tải.
-6. Đo thời gian trở lại trạng thái ổn định.
-
-Không thay cả tải, cache policy, timeout và số node cùng lúc. Nếu nhiều tham số thay đổi đồng thời, khó biết điều gì gây ra kết quả.
-
-### 11.2. Chú ý cache nóng và cache lạnh
-
-Chạy ít nhất hai biến thể:
-
-- **Cache nóng:** tập người dùng đã được truy cập trước, phản ánh trạng thái vận hành ổn định.
-- **Cache lạnh:** node mới hoặc tập người dùng chưa được truy cập, phản ánh khởi động, mở rộng hoặc sự kiện làm mất cache.
-
-Xóa cache là một hành động có tác động đến tải nguồn, không phải bước vô hại. Chỉ thực hiện khi phép thử cần điều kiện đó và có cách giới hạn phạm vi.
-
-### 11.3. Không để công cụ tải che giấu sự cố
-
-Một công cụ chỉ gửi yêu cầu mới sau khi yêu cầu trước hoàn tất có thể làm tốc độ đến tự giảm khi LDAP chậm. Kết quả trông ổn định nhưng chưa mô phỏng trường hợp người dùng vẫn tiếp tục truy cập ở tốc độ bình thường.
-
-Chọn mô hình tải phù hợp với câu hỏi đang đo, ghi nhận cả tốc độ được gửi thực tế, số tác vụ chờ và số yêu cầu không được tạo hoặc không hoàn tất. Không chỉ báo cáo trung bình độ trễ của những yêu cầu đã thành công.
-
-## 12. Retry phải có giới hạn và lý do
-
-Retry có thể giúp vượt qua gián đoạn ngắn, nhưng trong hệ nguồn đang quá tải, mỗi retry là một thao tác bổ sung.
-
-Cần đánh giá retry ở tất cả các lớp:
+User-facing messages must avoid leaking whether an account exists. However, internal logs and observability must let operations distinguish:
 
 ```text
-Người dùng bấm lại
-+ Ứng dụng hoặc SDK gửi lại
-+ Reverse proxy nếu có chính sách
-+ Provider hoặc thành phần kết nối
-+ Cơ chế chuyển LDAP endpoint
+Unable to reach source
+Certificate untrusted
+Bind account misconfigured
+Required data unreadable
+User supplied invalid credentials
 ```
 
-Những lớp này có thể nhân tải thay vì chỉ cộng một lượng nhỏ. Không giả định Keycloak có sẵn một cơ chế circuit breaker cho mọi LDAP provider; nếu kiến trúc có cơ chế đó, cần xác nhận phạm vi và hành vi thực tế.
+Never log passwords, bind secrets, cookies, or full tokens to achieve this. Use correlation IDs, operation types, and sensitivity-controlled endpoint info.
 
-Retry chỉ nên áp dụng cho lỗi có khả năng tạm thời và thao tác phù hợp, có giới hạn số lần cùng ngân sách thời gian. Với thao tác ghi hoặc cập nhật credential, còn phải xét khả năng thao tác đã thành công ở nguồn nhưng phản hồi bị mất.
+### 10.2. Health Checks Do Not Replace Federation Testing
 
-Không retry không giới hạn đối với credential sai, chứng thư không hợp lệ hoặc thiếu quyền LDAP. Các lỗi này cần sửa nguyên nhân; lặp lại có thể gây khóa tài khoản, che lỗi cấu hình và tăng tải.
+A Keycloak instance may report HTTP ready while one realm's LDAP source is failing. Verify the scope of health and readiness probes; never assume they test every provider and auth path.
 
-## 13. Kiểm tra phục hồi, không dừng ở lúc lỗi xuất hiện
+Periodic synthetic checks can validate federation paths using a tightly scoped test account. Pick a sensible cadence, avoid lockouts, and avoid reusing test secrets across many environments.
 
-Sau khi LDAP hoạt động lại, xác nhận:
+Nor should you blindly wire a transiently failing LDAP dependency into liveness probes. Mass-restarting Keycloak instances cannot fix a broken external source and wipes caches or creates startup thundering herds.
 
-- Kết nối mới được tạo hoặc kết nối hợp lệ được sử dụng lại.
-- Những kết nối hỏng không tiếp tục gây lỗi kéo dài.
-- Tác vụ đang chờ được giải phóng, tài nguyên trở lại mức bình thường.
-- Người dùng mới và người dùng đã import đều có kết quả đúng.
-- Các node Keycloak có hành vi nhất quán.
-- Đồng bộ bị lỗi được xử lý theo lịch hoặc quy trình dự kiến.
-- Không có đợt đồng bộ hoặc retry đồng loạt làm nguồn vừa phục hồi quá tải trở lại.
-- Claim và quyền không giữ dữ liệu cũ vượt chính sách đã phê duyệt.
+## 11. Load Testing Under Degraded LDAP
 
-Không coi “lần đăng nhập đầu tiên đã thành công” là phục hồi hoàn toàn. Có thể vẫn còn node lỗi, hàng đợi lớn hoặc tác vụ nền đang liên tục thất bại.
+### 11.1. Ramp Load in Stages
 
-### 13.1. Phân biệt phục hồi kỹ thuật và phục hồi dữ liệu
+A usable sequence:
 
-LDAP đã mở cổng và bind thành công là phục hồi kỹ thuật của đường kết nối. Những thay đổi bị bỏ lỡ trong thời gian lỗi có thể vẫn cần đồng bộ hoặc đối soát.
+1. Measure baseline at low load.
+2. Measure normal load without faults.
+3. Hold load steady and inject slight latency.
+4. Step up latency or error rate within defined bounds.
+5. Clear the fault while sustaining load.
+6. Measure time to return to steady state.
 
-Ví dụ, nhóm quyền bị gỡ trong thời gian nguồn không sẵn sàng. Sau khi phục hồi, cần xác nhận Keycloak và ứng dụng đã phản ánh việc gỡ quyền, không chỉ xác nhận đăng nhập lại được.
+Do not change load, cache policy, timeouts, and node count simultaneously. Changing multiple variables at once obscures what caused observed behavior.
 
-## 14. Mẫu kế hoạch kiểm thử
+### 11.2. Watch Warm Cache vs. Cold Cache
 
-Ví dụ sau là mô tả kế hoạch kiểm thử, không phải cấu hình có thể nạp trực tiếp vào Keycloak:
+Run at least two variants:
+
+- **Warm cache:** pre-accessed user set reflecting steady-state operation.
+- **Cold cache:** fresh nodes or unaccessed users reflecting startup, scaling, or cache-eviction events.
+
+Clearing caches impacts source load and is not a harmless step. Only do it when tests require cold conditions and scope it carefully.
+
+### 11.3. Do Not Let Load Tools Mask Incidents
+
+A load tool that sends the next request only after the previous finishes naturally throttles arrival rate when LDAP slows down. Graphs look stable while failing to simulate users arriving at normal rates.
+
+Choose open-loop or appropriate load models matching the question being tested, and record actual attempted rate, queued tasks, and dropped/incomplete requests. Never report only average latency of successful requests.
+
+## 12. Retries Must Have Bounds and Justification
+
+Retries can survive brief blips, yet against an overloaded source, every retry adds more load.
+
+Assess retries across every layer:
+
+```text
+User clicks again
++ Application or SDK retries
++ Reverse proxy if policy enabled
++ Provider or connection component
++ LDAP endpoint failover mechanism
+```
+
+These layers can multiply load rather than adding a small amount. Never assume Keycloak includes a built-in circuit breaker for every LDAP provider; if your architecture includes one, verify its actual scope and behavior.
+
+Only retry likely transient errors on appropriate operations, bounded by attempt count and time budget. For writes or credential updates, also handle the possibility an operation succeeded at the source while the reply was lost.
+
+Never retry indefinitely on bad credentials, invalid certificates, or missing LDAP permissions. Those require fixing root causes; retrying causes lockouts, masks misconfigurations, and inflates load.
+
+## 13. Verify Recovery—Don't Stop at Failure Behavior
+
+After LDAP returns to service, confirm:
+
+- New connections open or valid connections are reused cleanly.
+- Broken connections do not keep causing lingering errors.
+- Queued tasks drain and resource usage returns to normal.
+- Both new and imported users succeed properly.
+- Keycloak nodes behave consistently.
+- Failed syncs catch up per schedule or expected procedure.
+- No burst of syncs or retries overwhelms the freshly recovered source.
+- Claims and permissions do not retain data stale beyond approved policy.
+
+Do not treat "the first login succeeded" as full recovery. Broken nodes, backlogged queues, or failing background jobs may still exist.
+
+### 13.1. Distinguish Technical Recovery from Data Recovery
+
+LDAP reopening ports and accepting binds is technical recovery of the connection path. Changes missed during downtime may still require sync or reconciliation.
+
+For example, a permission group was removed while the source was unreachable. After recovery, confirm Keycloak and applications reflect the removal—not merely that logins work again.
+
+## 14. Test Plan Template
+
+The example below describes a test plan, not a configuration loadable directly into Keycloak:
 
 ```yaml
 scenario: ldap-search-delay
@@ -403,34 +403,34 @@ recovery:
   - observe-return-to-baseline
 ```
 
-Trước khi thực thi, thay các tiêu chí định tính bằng ngưỡng đo cụ thể của hệ thống. Ví dụ, `bounded-failure-time` cần được chuyển thành khoảng thời gian chấp nhận được, loại request áp dụng và tỷ lệ yêu cầu phải đáp ứng.
+Before execution, replace qualitative assertions with measurable system thresholds. For example, `bounded-failure-time` must become an acceptable duration, applicable request types, and target compliance percentage.
 
-## 15. Tình huống thực tế
+## 15. Real-World Scenario
 
-Một cụm Keycloak có hai instance kết nối đến hai directory server. Kiểm tra chức năng bình thường đều đạt. Khi một directory server ngừng trả lời nhưng vẫn giữ kết nối mở, p99 đăng nhập tăng mạnh và tác vụ chờ tích tụ.
+A two-instance Keycloak cluster connected to two directory servers. Normal functional tests all passed. When one directory server stopped replying while keeping TCP connections open, p99 login latency spiked and waiting tasks piled up.
 
-Nhóm vận hành phát hiện:
+Operations discovered:
 
-- Giới hạn thời gian chờ phản hồi LDAP dài hơn ngân sách đăng nhập của ứng dụng.
-- Lớp ngoài hết thời gian trước, trong khi công việc bên trong vẫn giữ tài nguyên trong một khoảng đáng kể.
-- Tác vụ đồng bộ định kỳ tiếp tục tạo tải trong lúc nguồn đang chậm.
-- Những người dùng có SSO vẫn truy cập một số client được nên phép kiểm tra ban đầu đánh giá thấp sự cố.
+- LDAP read timeout exceeded the application's login time budget.
+- Outer layers timed out first while internal work held resources open for a long duration.
+- Periodic sync jobs kept generating load while the source was slow.
+- Users holding SSO sessions still reached some clients, causing initial checks to underestimate the incident.
 
-Họ xác định lại ngân sách timeout, giới hạn tải cùng retry và kiểm tra cơ chế chuyển endpoint thực tế. Sau đó họ chạy lại với tài khoản chưa import, không có phiên SSO và với cả tình huống cache lạnh.
+They recalculated timeout budgets, capped load and retries, and tested actual endpoint switching mechanics. They then re-ran tests with unimported accounts, no SSO sessions, and cold caches.
 
-Khi gỡ fault, họ tiếp tục quan sát đến lúc mọi node có thể xác thực mới, tài nguyên ổn định và quyền thử nghiệm được cập nhật đúng. Báo cáo ghi cả thời gian thất bại có giới hạn và thời gian phục hồi, thay vì chỉ ghi rằng hệ thống đã từng có một lần đăng nhập thành công.
+Upon removing the fault, they kept observing until every node handled fresh logins, resources stabilized, and test permissions updated properly. The report recorded both bounded failure time and recovery time rather than noting a single successful login.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-Một đợt kiểm thử LDAP chậm, lỗi hoặc không sẵn sàng cần cung cấp được:
+A test cycle for slow, failing, or unavailable LDAP must deliver:
 
-- Ma trận luồng bao gồm xác thực mới, SSO, refresh và thao tác quản trị liên quan.
-- Kết quả riêng cho timeout, lỗi TLS, credential, ACL và lỗi một phần endpoint.
-- Bằng chứng không bỏ qua xác thực hoặc tăng quyền vì dữ liệu thiếu.
-- Giới hạn thời gian thất bại và mức sử dụng tài nguyên dưới tải đã xác định.
-- Quan sát failover cùng độ nhất quán dữ liệu ở endpoint dự phòng.
-- Kết quả trên mọi node liên quan, cả cache nóng và cache lạnh.
-- Thời gian cùng điều kiện phục hồi kỹ thuật và dữ liệu.
-- Quy trình vận hành phân biệt lỗi nguồn, lỗi cấu hình và credential không hợp lệ mà không lộ bí mật.
+- A flow matrix covering fresh logins, SSO, refreshes, and relevant admin actions.
+- Separate results for timeouts, TLS errors, credential failures, ACL errors, and partial endpoint outages.
+- Evidence of zero authentication bypass or privilege escalation from missing data.
+- Verified failure time bounds and resource consumption under load.
+- Observed failover behavior alongside data consistency on backup endpoints.
+- Results across all relevant nodes for both warm and cold caches.
+- Measured technical and data recovery times and conditions.
+- Operational procedures distinguishing source failures, config errors, and invalid credentials without leaking secrets.
 
-Khi các điều kiện này được kiểm chứng, tổ chức có thể biết rõ LDAP ngừng hoạt động sẽ ảnh hưởng tới ai, trong bao lâu và theo cách nào. Đó là cơ sở để vận hành federation có tính sẵn sàng cao mà vẫn giữ nguyên yêu cầu xác thực và phân quyền.
+Once these conditions are verified, an organization knows precisely whom an LDAP outage impacts, for how long, and how. That forms the foundation for operating high-availability federation while upholding authentication and authorization requirements.

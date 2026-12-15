@@ -1,29 +1,29 @@
-# Test log leakage: kiểm thử rò rỉ mật khẩu và bí mật xác thực qua telemetry
+# Test log leakage: testing for password and authentication secret leaks through telemetry
 
-## 1. Vì sao phải kiểm thử log leakage?
+## 1. Why test for log leakage?
 
-Một hệ thống có thể dùng Argon2id với salt ngẫu nhiên, tham số KDF phù hợp và database được bảo vệ tốt, nhưng vẫn làm lộ mật khẩu nếu middleware ghi toàn bộ request body. Một request đăng nhập có thể đi qua reverse proxy, WAF, framework, ứng dụng, APM, distributed tracing, queue, error tracker và kho log. Chỉ một thành phần thu thập nhầm password dạng rõ cũng có thể tạo ra bản sao nằm ngoài phạm vi bảo vệ của credential database.
+A system may use Argon2id with random salts, appropriate KDF parameters, and a well-protected database, yet still leak passwords if middleware logs the full request body. A single login request can pass through a reverse proxy, WAF, framework, application, APM, distributed tracing, queues, error trackers, and log stores. Even one component accidentally capturing a plaintext password creates a copy outside the protection boundary of the credential database.
 
-**Log leakage** là việc dữ liệu nhạy cảm xuất hiện ngoài ý muốn trong log, trace, metric, crash report, telemetry, queue, artifact hoặc hệ thống quan sát. Với xác thực mật khẩu, dữ liệu cần bảo vệ bao gồm password dạng rõ, password-derived verifier, password hash record, pepper, token phiên, OTP, recovery code, reset token và khóa mã hóa.
+**Log leakage** occurs when sensitive data unintentionally appears in logs, traces, metrics, crash reports, telemetry, queues, artifacts, or observability systems. For password authentication, protected data includes plaintext passwords, password-derived verifiers, password hash records, peppers, session tokens, OTPs, recovery codes, reset tokens, and encryption keys.
 
-Bài **“Test log leakage”** thuộc chương **Kiểm thử bảo mật** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này hướng dẫn kiểm thử rằng những bí mật đó **không xuất hiện trong bất kỳ sink telemetry nào được hệ thống sử dụng**, kể cả khi request thành công, thất bại hoặc phát sinh exception.
+The **"Test log leakage"** lesson belongs to the **Security Testing** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module covers storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from standard encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, practicing salting, cost tuning, hash upgrades, and protecting the login flow. This lesson teaches how to verify that those secrets **never appear in any telemetry sink used by the system**, whether requests succeed, fail, or raise exceptions.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định bí mật xác thực và các điểm thu thập log/telemetry trong toàn bộ request path.
-- Thiết kế canary giả để kiểm thử mà không dùng mật khẩu hoặc token thật.
-- Kiểm tra cả application logs, proxy/WAF, APM, traces, metrics, exception reports, queues, CI và backup.
-- Viết unit/integration tests để phát hiện password, token, PHC/MCF verifier và secret trong output.
-- Phân biệt **không thu thập từ nguồn** với redaction ở collector.
-- Kiểm tra structured logging, allowlist schema và khả năng chống log injection.
-- Tạo release gate và quy trình xử lý khi phát hiện secret thật trong log.
-- Giữ đủ sự kiện vận hành để điều tra login/KDF mà không ghi nội dung bí mật.
+- Identify authentication secrets and log/telemetry collection points across the entire request path.
+- Design synthetic canaries for testing without using real passwords or tokens.
+- Inspect application logs, proxies/WAFs, APMs, traces, metrics, exception reports, queues, CI, and backups.
+- Write unit/integration tests that detect passwords, tokens, PHC/MCF verifiers, and secrets in outputs.
+- Distinguish **preventing collection at the source** from redaction at the collector.
+- Verify structured logging, allowlist schemas, and resistance to log injection.
+- Establish release gates and incident response steps when a real secret is found in logs.
+- Retain sufficient operational events to troubleshoot login/KDF issues without recording secret contents.
 
-## 2. Threat model: bí mật có thể lọt vào đâu?
+## 2. Threat model: where can secrets leak?
 
-Không nên giới hạn phạm vi kiểm thử ở các câu lệnh logger trong authentication service. Một request có thể được sao chép ở nhiều lớp, và mỗi lớp có cấu hình riêng.
+Do not restrict test scope to logger calls inside the authentication service. A request can be copied at multiple layers, each with its own configuration.
 
 ~~~mermaid
 flowchart TD
@@ -44,138 +44,139 @@ flowchart TD
     I --> K
 ~~~
 
-Các mũi tên chấm biểu diễn những đường có thể thu thập dữ liệu, không khẳng định mọi sản phẩm luôn ghi body. Phải kiểm tra cấu hình thực tế, kể cả chế độ debug, sampling và nhánh lỗi.
+Dashed arrows illustrate potential data collection paths, not a claim that every product logs bodies by default. You must inspect actual configurations, including debug modes, sampling, and error paths.
 
-### Những đối tượng có thể gây rò rỉ
+### Potential sources of leakage
 
-- Developer vô tình log request object hoặc DTO.
-- Middleware tự động ghi request/response body.
-- Reverse proxy ghi query string, cookie hoặc header Authorization.
-- APM agent capture span attributes, exception locals hoặc SQL bind parameters.
-- WAF lưu bản sao payload để điều tra.
-- Queue retry lưu serialized job payload có password.
-- Dead-letter queue giữ nguyên message lỗi trong thời gian dài.
-- Crash reporter chụp state hoặc memory dump.
-- Session replay ghi nội dung form.
-- CI job in test secrets, environment hoặc HTTP fixture.
-- Support ticket chứa screenshot hoặc raw log export.
-- Backup/archive sao chép một log vốn đã chứa secret.
+- Developers accidentally logging request objects or DTOs.
+- Middleware automatically capturing request/response bodies.
+- Reverse proxies logging query strings, cookies, or `Authorization` headers.
+- APM agents capturing span attributes, exception locals, or SQL bind parameters.
+- WAFs saving copies of payloads for inspection.
+- Queue retries persisting serialized job payloads containing passwords.
+- Dead-letter queues retaining failed messages long-term.
+- Crash reporters capturing process state or memory dumps.
+- Session replay tools recording form inputs.
+- CI jobs printing test secrets, environment variables, or HTTP fixtures.
+- Support tickets containing screenshots or raw log exports.
+- Backups/archives copying logs that already contain secrets.
 
-**Một lớp ứng dụng sạch không chứng minh toàn hệ thống sạch.** Test phải theo đường đi của dữ liệu tới tất cả sink có liên quan.
+**A clean application layer does not prove the entire system is clean.** Tests must trace data paths to every relevant sink.
 
-## 3. Phân loại dữ liệu cần đưa vào kiểm thử
+## 3. Classifying data to include in testing
 
-Nên tạo test case cho từng loại dữ liệu, vì một bộ lọc có thể che password nhưng bỏ sót token hoặc hash record.
+Create test cases for every data type, because a filter might mask passwords while missing tokens or hash records.
 
-| Dữ liệu | Ví dụ canary giả | Vì sao phải chặn |
+| Data | Synthetic canary example | Why it must be blocked |
 | --- | --- | --- |
-| Password dạng rõ | TEST-ONLY-PASSWORD-CANARY-001 | Có thể trực tiếp chiếm tài khoản và tái sử dụng ở dịch vụ khác. |
-| Password mới/xác nhận | TEST-ONLY-NEW-PASSWORD-CANARY-002 | Thường đi qua registration/change/reset DTO. |
-| Pepper | TEST-ONLY-PEPPER-CANARY-003 | Bí mật cấp hệ thống; có thể ảnh hưởng nhiều verifier. |
-| Session/access token | TEST-ONLY-SESSION-TOKEN-CANARY-004 | Có thể cho phép chiếm phiên. |
-| Refresh token | TEST-ONLY-REFRESH-TOKEN-CANARY-005 | Có thể duy trì quyền truy cập lâu dài. |
-| OTP/TOTP | TEST-ONLY-OTP-CANARY-006 | Có thể bị sử dụng trong cửa sổ hiệu lực. |
-| Recovery code | TEST-ONLY-RECOVERY-CANARY-007 | Có thể vượt qua quy trình khôi phục tài khoản. |
-| Password reset token | TEST-ONLY-RESET-TOKEN-CANARY-008 | Có thể hoàn tất reset nếu còn hiệu lực. |
-| Password hash record | PHC-TEST-CANARY-RECORD-009 | Verifier có thể hỗ trợ dò đoán ngoại tuyến. |
-| API key/secret header | TEST-ONLY-API-KEY-CANARY-010 | Có thể mở quyền truy cập service hoặc account. |
-| Encryption key | TEST-ONLY-KEY-CANARY-011 | Có thể giải mã dữ liệu được bảo vệ bởi khóa đó. |
+| Plaintext password | TEST-ONLY-PASSWORD-CANARY-001 | Can directly compromise accounts and be reused on other services. |
+| New/confirm password | TEST-ONLY-NEW-PASSWORD-CANARY-002 | Commonly flows through registration/change/reset DTOs. |
+| Pepper | TEST-ONLY-PEPPER-CANARY-003 | System-level secret; exposure impacts many verifiers. |
+| Session/access token | TEST-ONLY-SESSION-TOKEN-CANARY-004 | Can enable session hijacking. |
+| Refresh token | TEST-ONLY-REFRESH-TOKEN-CANARY-005 | Can sustain long-term access. |
+| OTP/TOTP | TEST-ONLY-OTP-CANARY-006 | Can be used within its validity window. |
+| Recovery code | TEST-ONLY-RECOVERY-CANARY-007 | Can bypass account recovery controls. |
+| Password reset token | TEST-ONLY-RESET-TOKEN-CANARY-008 | Can complete password reset while valid. |
+| Password hash record | PHC-TEST-CANARY-RECORD-009 | Verifiers can aid offline password guessing. |
+| API key/secret header | TEST-ONLY-API-KEY-CANARY-010 | Can grant service or account access. |
+| Encryption key | TEST-ONLY-KEY-CANARY-011 | Can decrypt data protected by that key. |
 
-Các chuỗi trên là **giá trị giả chỉ dùng trong môi trường kiểm thử cô lập**. Chúng không phải password, token, pepper hay khóa hợp lệ. Không lấy dữ liệu xác thực thật của người dùng để làm canary.
-## 4. Thiết kế canary an toàn
+These strings are **synthetic values used solely in isolated test environments**. They are not valid passwords, tokens, peppers, or keys. Never use real user authentication data as a canary.
 
-Canary giúp xác định một sink có thu thập nội dung nhạy cảm hay không mà không dùng bí mật thật.
+## 4. Designing safe canaries
 
-Một canary tốt:
+Canaries let you verify whether a sink captures sensitive content without risking real secrets.
 
-1. Được tạo riêng cho test run, có tiền tố dễ nhận diện.
-2. Không được dùng làm password/token thực trong bất kỳ hệ thống production nào.
-3. Không có quyền truy cập hoặc entropy cần thiết để trở thành credential hợp lệ.
-4. Có thể tìm thấy trong các dạng serialize đã biết, như JSON escaping hoặc URL encoding.
-5. Có test run ID để giới hạn phạm vi tìm kiếm.
-6. Được xóa khỏi test data sau khi kiểm tra, theo quy trình môi trường.
-7. Không được in nguyên giá trị canary vào báo cáo nếu báo cáo sẽ chuyển tới hệ thống khác; chỉ nêu tên test case và sink.
+A good canary:
 
-Ví dụ test run có thể dùng các chuỗi riêng cho password, bearer token, OTP và fake verifier. **Không tái sử dụng cùng một chuỗi cho mọi trường** vì sẽ khó xác định field nào bị thu thập.
+1. Is generated specifically per test run with an easily recognizable prefix.
+2. Is never used as a real password or token in any production system.
+3. Lacks the permissions or entropy needed to serve as a valid credential.
+4. Is detectable across known serialization formats, such as JSON escaping or URL encoding.
+5. Includes a test run ID to scope searches.
+6. Is purged from test data after testing per environment procedures.
+7. Is never printed verbatim in reports transferred to external systems; report only the test case and sink name.
 
-### Canary phải được đưa qua đúng luồng
+For instance, a test run can use distinct strings for password, bearer token, OTP, and fake verifier. **Do not reuse the same string across all fields**, as that makes it hard to identify which field was captured.
 
-- Login thành công và thất bại.
-- Registration, password change và reset.
-- MFA verify/enrollment và recovery.
-- Refresh token/session refresh.
-- KDF mismatch, malformed record và backend exception.
-- Request timeout, retry, circuit breaker và HTTP 4xx/5xx.
-- Request có nested JSON, URL-encoded form hoặc multipart nếu API hỗ trợ.
+### Canaries must traverse real flows
 
-Canary test chỉ có giá trị khi request đi qua middleware/proxy/APM/collector thật trong **môi trường test được kiểm soát**. Unit test logger riêng lẻ không thể kiểm tra các sink bên ngoài process.
+- Successful and failed logins.
+- Registration, password change, and password reset.
+- MFA verification/enrollment and recovery.
+- Refresh token and session refresh flows.
+- KDF mismatches, malformed records, and backend exceptions.
+- Request timeouts, retries, circuit breakers, and HTTP 4xx/5xx responses.
+- Requests using nested JSON, URL-encoded forms, or multipart payloads if supported by the API.
 
-## 5. Kiểm kê sink trước khi chạy test
+Canary tests are only valid when requests flow through real middleware, proxies, APMs, and collectors in a **controlled test environment**. Standalone logger unit tests cannot verify external sinks.
 
-Tạo inventory cho từng môi trường và route xác thực. Không giả định staging giống production; cấu hình WAF, APM và debug có thể khác nhau.
+## 5. Inventorying sinks before running tests
 
-| Sink | Dữ liệu có thể lọt | Bằng chứng cần thu thập |
+Maintain an inventory for each environment and authentication route. Never assume staging matches production; WAF, APM, and debug configurations often differ.
+
+| Sink | Data that can leak | Evidence to collect |
 | --- | --- | --- |
-| Application log | Request object, password, exception locals, PHC record. | Log event trong test run và schema logger. |
-| Reverse proxy | URI, query, body, Cookie, Authorization. | Access/error log, cấu hình capture và sample test. |
-| CDN/WAF | Request body, headers, rule match context. | Event export, body logging policy, retention. |
-| APM | Span attributes, exception message, stack locals. | Trace của test run và agent configuration. |
-| Distributed tracing | URL, headers, SQL parameters, custom attributes. | Trace collector/exporter output. |
-| Metrics | Labels chứa username, token hoặc request ID. | Time series labels và metric exposition. |
-| Error tracker | Request context, breadcrumb, stack locals, attachments. | Error event được tạo có chủ đích. |
-| Queue/retry | Serialized job payload, headers. | Message metadata, retry record, dead-letter event. |
-| Crash reporter | Memory/state dump, breadcrumbs. | Test crash trong sandbox và artifact đã được kiểm soát. |
-| CI/CD | Test stdout, debug output, environment dump. | Job console và artifact list. |
-| Browser/mobile analytics | Form state, DOM text, screenshots, session replay. | RUM/session replay event trong test app. |
-| Log archive/backup | Bản sao của mọi log ở trên. | Archive inventory, lifecycle và access control. |
+| Application logs | Request objects, passwords, exception locals, PHC records. | Log events from the test run and logger schema. |
+| Reverse proxy | URI, query string, body, Cookie, Authorization. | Access/error logs, capture config, and test samples. |
+| CDN/WAF | Request bodies, headers, rule match context. | Event exports, body logging policies, retention. |
+| APM | Span attributes, exception messages, stack locals. | Traces from the test run and agent configuration. |
+| Distributed tracing | URLs, headers, SQL parameters, custom attributes. | Trace collector/exporter output. |
+| Metrics | Labels containing usernames, tokens, or request IDs. | Time-series labels and metric exposition. |
+| Error tracker | Request context, breadcrumbs, stack locals, attachments. | Intentionally triggered error events. |
+| Queue/retry | Serialized job payloads, headers. | Message metadata, retry records, dead-letter events. |
+| Crash reporter | Memory/state dumps, breadcrumbs. | Controlled sandbox crash test and artifacts. |
+| CI/CD | Test stdout, debug output, environment dumps. | Job console output and artifact lists. |
+| Browser/mobile analytics | Form state, DOM text, screenshots, session replay. | RUM/session replay events in the test app. |
+| Log archive/backup | Copies of all logs listed above. | Archive inventory, lifecycle, and access controls. |
 
-Nếu một sink không thể truy cập để kiểm tra, ghi rõ **chưa có bằng chứng**, không đánh dấu PASS chỉ vì ứng dụng không log canary.
+If a sink cannot be accessed for inspection, record **no evidence available**—never mark it PASS solely because the application itself did not log the canary.
 
-## 6. Nguyên tắc kiểm thử: chặn ở nguồn, xác minh ở sink
+## 6. Testing principle: block at the source, verify at the sink
 
-Một quy trình mạnh có bốn lớp:
+A strong pipeline has four layers:
 
-1. **Source prevention:** không truyền request body, raw headers, password, token, verifier hoặc exception locals vào logging/tracing.
-2. **Allowlist event schema:** chỉ tạo log từ các trường đã phê duyệt, kiểu dữ liệu và enum được kiểm soát.
-3. **Sink defense:** redaction/filtering tại collector là lớp dự phòng, không phải lớp bảo vệ duy nhất.
-4. **End-to-end verification:** gửi canary qua các flow và tìm trong mọi sink, kể cả queue, export và archive thuộc phạm vi.
+1. **Source prevention:** never pass request bodies, raw headers, passwords, tokens, verifiers, or exception locals into logging or tracing.
+2. **Allowlist event schema:** construct logs strictly from approved fields, controlled data types, and enums.
+3. **Sink defense:** collector-side redaction/filtering is a backup layer, not the sole defense.
+4. **End-to-end verification:** send canaries through flows and scan every sink, including queues, exports, and archives in scope.
 
 ~~~text
-Canary trong request test
+Canary in test request
         |
-        +--> Authentication handler chỉ dùng để verify
+        +--> Authentication handler uses it strictly for verification
         |
-        +--> Safe event builder chọn outcome/profile/duration/request ID
+        +--> Safe event builder selects outcome/profile/duration/request ID
         |       |
         |       +--> Application log / metrics / trace
         |
-        +--> Proxy/APM/analytics chỉ nhận route và metadata được phép
+        +--> Proxy/APM/analytics receive only allowed routes and metadata
         |
-        +--> Sink scanner tìm canary và các dạng encode đã biết
+        +--> Sink scanner searches for canaries and known encodings
                 |
-                +--> Không tìm thấy trong mọi sink đã kiểm tra: PASS
-                +--> Tìm thấy: FAIL, cô lập artifact và mở incident/test defect
+                +--> Absent from all inspected sinks: PASS
+                +--> Detected: FAIL, isolate artifacts, and open incident/defect
 ~~~
 
-### Vì sao blacklist redaction không đủ?
+### Why blacklist redaction is insufficient
 
-Một filter tìm đúng chuỗi "password" có thể bỏ sót:
+A filter matching exact strings like `"password"` can miss:
 
-- pwd, passphrase, currentPassword, newPassword, confirmPassword.
-- credentials.secret, variables.input.password hoặc nested object.
-- Authorization, Cookie, Set-Cookie và custom token headers.
-- Query string, URL fragment, redirect URL hoặc reset token.
-- JSON escaped, URL-encoded, base64 hoặc binary payload.
-- Exception message, SQL parameters, stack locals và crash attachments.
-- Tên field mới xuất hiện trong API version tiếp theo.
+- `pwd`, `passphrase`, `currentPassword`, `newPassword`, `confirmPassword`.
+- `credentials.secret`, `variables.input.password`, or nested objects.
+- `Authorization`, `Cookie`, `Set-Cookie`, and custom token headers.
+- Query strings, URL fragments, redirect URLs, or reset tokens.
+- JSON-escaped, URL-encoded, base64, or binary payloads.
+- Exception messages, SQL parameters, stack locals, and crash attachments.
+- Newly introduced field names in the next API version.
 
-Vì vậy, **không đưa raw object vào logger**. Tạo event có cấu trúc từ allowlist và kiểm tra cấu hình instrumentation tại nguồn.
+Therefore, **never pass raw objects to a logger**. Construct structured events from an allowlist and verify instrumentation configs at the source.
 
-## 7. Những gì log an toàn vẫn cần ghi
+## 7. What safe logs still need to record
 
-Kiểm thử không rò rỉ không có nghĩa là xóa mọi log. Hệ thống vẫn cần quan sát kết quả xác thực, KDF và sự cố hạ tầng.
+Testing for zero leakage does not mean deleting all logs. Systems still need visibility into authentication outcomes, KDF behavior, and infrastructure faults.
 
-Ví dụ event an toàn:
+Example of a safe event:
 
 ~~~json
 {
@@ -189,28 +190,28 @@ Ví dụ event an toàn:
 }
 ~~~
 
-Đây là dữ liệu giả. Event không có password, salt, digest, PHC string, email, OTP hay session token.
+This is synthetic sample data. The event contains no password, salt, digest, PHC string, email, OTP, or session token.
 
-| Trường | Cho phép? | Điều kiện |
+| Field | Allowed? | Condition |
 | --- | --- | --- |
-| Event name | Có | Enum do service định nghĩa. |
-| Outcome | Có | matched/rejected/error/throttled theo schema. |
-| Reason code | Có | Enum cố định, không phải raw exception string. |
-| KDF profile ID | Có | ID allowlist, không phải full hash record. |
-| Duration | Có | Số đo đã giới hạn, không gắn bí mật. |
-| Request ID | Có | Server-generated opaque ID, không chứa credential. |
-| Password | Không | Không ghi bất kỳ phần nào. |
-| Password-derived fast digest | Không | Không tạo verifier phụ cho log. |
-| PHC/MCF record | Không | Credential verifier nhạy cảm. |
-| Pepper/key/token/OTP | Không | Secret material. |
-| Raw request/response body | Không ở auth flow | Có thể chứa nhiều loại bí mật. |
-| Raw headers/cookie | Không | Có thể chứa token. |
+| Event name | Yes | Service-defined enum. |
+| Outcome | Yes | Schema-defined `matched/rejected/error/throttled`. |
+| Reason code | Yes | Fixed enum, never raw exception strings. |
+| KDF profile ID | Yes | Allowlisted ID, never the full hash record. |
+| Duration | Yes | Bounded numeric metric, unlinked to secrets. |
+| Request ID | Yes | Server-generated opaque ID containing no credentials. |
+| Password | No | Never log any portion of it. |
+| Password-derived fast digest | No | Never create secondary verifiers for logging. |
+| PHC/MCF record | No | Sensitive credential verifier. |
+| Pepper/key/token/OTP | No | Secret material. |
+| Raw request/response body | No in auth flows | May contain multiple secret types. |
+| Raw headers/cookies | No | May contain tokens. |
 
-Một kiểm thử bảo mật tốt có cả **negative assertions** (canary không xuất hiện) và **positive assertions** (event an toàn cần thiết vẫn được ghi). Nếu mọi logger bị tắt, test không tìm thấy canary nhưng hệ thống cũng mất audit/observability.
+Good security testing includes both **negative assertions** (canaries are absent) and **positive assertions** (required safe events are still emitted). If all logging is disabled, tests find no canaries, yet the system also loses auditing and observability.
 
-## 8. Unit test cho structured event builder
+## 8. Unit tests for a structured event builder
 
-Unit test kiểm tra logger do ứng dụng kiểm soát. Nó không chứng minh proxy hoặc APM không thu body, nhưng là lớp kiểm tra đầu tiên.
+Unit tests verify the logger controlled by the application. They do not prove proxies or APMs avoid capturing bodies, but they form the first verification layer.
 
 ~~~python
 import io
@@ -303,23 +304,24 @@ def test_event_contains_only_approved_fields():
     assert "password" not in event_data
 ~~~
 
-### Test input không được đưa vào event builder
+### Keep secrets out of the event builder interface
 
-Thiết kế API của event builder không nhận password, request body, raw headers, credential row hoặc exception object. Đây là một biện pháp quan trọng: **không cho phép dữ liệu bí mật đi vào hàm logging ngay từ interface**.
+Design the event builder API so it never accepts passwords, request bodies, raw headers, credential rows, or exception objects. This is a critical safeguard: **prevent secret data from entering the logging function at the interface boundary itself**.
 
-Không nên viết một hàm kiểu:
+Avoid functions like:
+
 ~~~python
-# ANTI-PATTERN: nhận object tùy ý rồi cố xóa field nhạy cảm.
+# ANTI-PATTERN: accepting an arbitrary object and trying to scrub sensitive fields.
 def log_auth_request(logger, request_data):
     sanitized = redact(request_data)
     logger.info("auth=%s", sanitized)
 ~~~
 
-Blacklist có thể bỏ sót field mới, nested structure hoặc custom object. Hãy tạo event từ các giá trị enum/metadata đã validate.
+Denylists can miss new fields, nested structures, or custom objects. Build events strictly from validated enums and metadata.
 
-## 9. Integration test: gửi canary qua login flow
+## 9. Integration test: sending a canary through the login flow
 
-Integration test phải đi qua application middleware và log handler thực tế trong test environment. Dưới đây là ví dụ với pytest và một HTTP test client giả định.
+Integration tests must traverse real application middleware and log handlers in the test environment. Below is an example using `pytest` and a hypothetical HTTP test client.
 
 ~~~python
 import logging
@@ -365,93 +367,93 @@ def test_login_does_not_log_password_canary(
     assert "auth.password_verify" in captured
 ~~~
 
-Đoạn trên là ví dụ cấu trúc; client và test_credentials phải được cung cấp bởi test fixture của ứng dụng. Nếu test client không đưa log từ middleware vào caplog, cần thu log bằng handler của framework hoặc đọc sink test chuyên dụng.
+This is a structural example; `client` and `test_credentials` must be supplied by the application's test fixtures. If the test client does not route middleware logs into `caplog`, capture logs via the framework handler or read from a dedicated test sink.
 
-**Không assert rằng mọi log đều trống.** Assert rằng canary vắng mặt và event an toàn có mặt. Nếu hệ thống trả lỗi trước khi đến password verifier, test cần xác nhận event tương ứng với giai đoạn thực tế, không ép buộc event verify xuất hiện.
+**Never assert that all logs are empty.** Assert that the canary is absent and safe events are present. If the system errors out before reaching the password verifier, assert the event corresponding to the actual stage rather than forcing a verify event to appear.
 
-## 10. Kiểm thử tất cả nhánh lỗi
+## 10. Testing every failure branch
 
-Nhiều rò rỉ chỉ xảy ra khi request thất bại. Kiểm thử tối thiểu phải bao gồm:
+Many leaks occur only when a request fails. Minimum testing must cover:
 
-| Nhánh | Canary cần theo dõi | Kỳ vọng |
+| Branch | Canary to track | Expected behavior |
 | --- | --- | --- |
-| Login thành công | Password và token giả | Không xuất hiện trong log/trace; session không bị ghi. |
-| Password sai | Candidate password | Chỉ ghi outcome/reason an toàn. |
-| Account không tồn tại | Username canary/identifier | Không echo raw input nếu policy không cho phép. |
-| Hash record lỗi | Fake PHC/MCF record | Không in full verifier hoặc row. |
-| KDF backend exception | Password canary trong request | Exception event không chứa input/locals. |
-| KDF timeout/OOM | Password canary | Không có request dump hoặc heap attachment trong sink thường. |
-| KMS/pepper unavailable | Fake pepper marker | Không in secret response hoặc environment. |
-| MFA sai | OTP canary | Không ghi OTP, seed hoặc challenge. |
-| Recovery thất bại | Recovery token canary | Không log token hoặc URL đầy đủ. |
-| Password change | Old/new/confirm canaries | Không có bất kỳ field password nào. |
-| Reset thành công | Reset token và new password | Không có token/password trong log. |
-| Rehash/CAS conflict | PHC cũ/mới giả | Chỉ profile ID và conflict code. |
-| Rate limit | Account/source context | Không in Redis key chứa định danh hoặc raw secret. |
-| Database timeout | Password trong request | Không log SQL bind values hoặc request body. |
-| Retry/dead-letter | Serialized payload | Không có plaintext password trong message. |
-| HTTP 4xx/5xx | Body và headers canary | Không có debug body capture khi lỗi. |
+| Successful login | Synthetic password and token | Absent from logs/traces; session not logged. |
+| Wrong password | Candidate password | Only safe outcome/reason recorded. |
+| Non-existent account | Username canary/identifier | Raw input not echoed unless policy permits. |
+| Corrupt hash record | Fake PHC/MCF record | Full verifier or row never printed. |
+| KDF backend exception | Password canary in request | Exception event omits input and locals. |
+| KDF timeout/OOM | Password canary | No request dump or heap attachment in standard sinks. |
+| KMS/pepper unavailable | Fake pepper marker | Secret responses or environment not printed. |
+| Invalid MFA | OTP canary | OTP, seed, or challenge never logged. |
+| Failed recovery | Recovery token canary | Full token or URL never logged. |
+| Password change | Old/new/confirm canaries | Zero password fields logged. |
+| Successful reset | Reset token and new password | Zero tokens or passwords in logs. |
+| Rehash/CAS conflict | Fake old/new PHCs | Only profile ID and conflict code. |
+| Rate limit | Account/source context | Redis keys with identifiers or raw secrets never printed. |
+| Database timeout | Password in request | SQL bind values or request bodies never logged. |
+| Retry/dead-letter | Serialized payload | No plaintext password in messages. |
+| HTTP 4xx/5xx | Body and header canaries | No debug body capture on errors. |
 
-## 11. Kiểm thử reverse proxy, gateway và WAF
+## 11. Testing reverse proxies, gateways, and WAFs
 
-Một application test không thể phát hiện reverse proxy đã ghi body trước khi request tới service.
+An application test cannot detect a reverse proxy that logs bodies before requests reach the service.
 
-### Cách kiểm thử
+### How to test
 
-1. Dùng test route và test account riêng.
-2. Gửi password canary qua đúng gateway/proxy/WAF của môi trường test.
-3. Gắn request ID duy nhất do test harness tạo.
-4. Truy vấn access/error/WAF events theo request ID.
-5. Tìm canary nguyên bản và các dạng encode đã biết.
-6. Xác minh route, status, duration và request ID vẫn được ghi.
-7. Kiểm tra cả response headers/body nếu endpoint có token hoặc recovery material.
-8. Ghi nhận cấu hình body capture và quyền đọc log của sink.
+1. Use dedicated test routes and test accounts.
+2. Send password canaries through the actual test environment gateway, proxy, and WAF.
+3. Attach a unique request ID generated by the test harness.
+4. Query access, error, and WAF events by request ID.
+5. Search for the raw canary and all known encoded forms.
+6. Verify route, status, duration, and request ID are still logged.
+7. Check response headers/bodies too if endpoints return tokens or recovery material.
+8. Document body capture settings and sink read permissions.
 
-### Các lỗi cấu hình thường gặp
+### Common misconfigurations
 
-- Access log format có request body hoặc query string.
-- Debug mode bật header/body capture.
-- WAF event giữ raw matched payload.
-- Authorization/Cookie không bị loại khỏi header capture.
-- URL reset chứa token được ghi đầy đủ.
-- Error log chỉ bật body capture khi backend trả 500.
-- Proxy retry lưu request payload vào diagnostic artifact.
+- Access log formats including request bodies or query strings.
+- Debug mode enabling header/body capture.
+- WAF events retaining raw matched payloads.
+- `Authorization`/`Cookie` not stripped from header captures.
+- Reset URLs containing tokens logged in full.
+- Error logs enabling body capture solely on backend HTTP 500s.
+- Proxy retries saving request payloads into diagnostic artifacts.
 
-Không giả định tắt access log là giải pháp tốt nhất. Hãy giữ metadata vận hành cần thiết và loại dữ liệu bí mật khỏi format.
+Do not assume turning off access logs altogether is the best fix. Keep essential operational metadata while excluding secrets from log formats.
 
-## 12. Kiểm thử APM và distributed tracing
+## 12. Testing APM and distributed tracing
 
-APM thường tự động thu thập HTTP attributes, exception, SQL query, framework context và custom span attributes. Kiểm thử cần kiểm tra **trace đã export**, không chỉ span object ở application.
+APMs often automatically collect HTTP attributes, exceptions, SQL queries, framework contexts, and custom span attributes. Tests must inspect **exported traces**, not just application-side span objects.
 
-### Trường cần kiểm tra
+### Fields to inspect
 
-| Thành phần trace | Dữ liệu an toàn có thể giữ | Dữ liệu phải loại |
+| Trace component | Safe data that may be kept | Data that must be excluded |
 | --- | --- | --- |
-| HTTP server span | Method, route template, status, duration. | Raw URL chứa token, body, Authorization, Cookie. |
-| KDF span | Profile ID, duration, outcome, resource class. | Password, salt/digest pair, PHC/MCF record. |
-| DB span | Operation class, duration, DB error code. | SQL bind parameters và credential row. |
-| KMS span | Operation type, key version ID không bí mật, latency. | Plaintext pepper/DEK/KEK response. |
-| MFA span | Factor type, outcome, throttled/replay state. | OTP, seed, recovery code. |
-| Exception span | Error class/code đã chuẩn hóa. | Exception locals, request DTO, raw message có secret. |
+| HTTP server span | Method, route template, status, duration. | Raw URLs with tokens, bodies, Authorization, Cookie. |
+| KDF span | Profile ID, duration, outcome, resource class. | Passwords, salt/digest pairs, PHC/MCF records. |
+| DB span | Operation class, duration, DB error code. | SQL bind parameters and credential rows. |
+| KMS span | Operation type, non-secret key version ID, latency. | Plaintext pepper/DEK/KEK responses. |
+| MFA span | Factor type, outcome, throttled/replay state. | OTPs, seeds, recovery codes. |
+| Exception span | Normalized error class/code. | Exception locals, request DTOs, raw messages with secrets. |
 
-### Sampling không thay thế source prevention
+### Sampling does not replace source prevention
 
-Nếu agent đã capture password rồi collector mới sampling 1% trace, secret vẫn có thể đi qua agent, queue hoặc exporter. Cần chặn tại instrumentation source và kiểm thử cả collector processor/exporter.
+If an agent captures a password and the collector later samples 1% of traces, the secret still passes through the agent, queue, or exporter. Block collection at the instrumentation source and test both collector processors and exporters.
 
-## 13. Kiểm thử metrics và cardinality
+## 13. Testing metrics and cardinality
 
-Metrics thường không chứa body nhưng label có thể vô tình mang dữ liệu nhạy cảm.
+Metrics rarely hold request bodies, yet labels can inadvertently carry sensitive data.
 
-Test cần tìm các label như:
+Tests should scan for labels containing:
 
-- Email, username hoặc account ID rõ.
-- Session ID, access token hoặc reset token.
-- Full Redis key có định danh.
-- Password hash, salt hoặc pepper.
-- Request ID làm label không giới hạn cardinality.
-- Exception message do client kiểm soát.
+- Plaintext emails, usernames, or account IDs.
+- Session IDs, access tokens, or reset tokens.
+- Full Redis keys containing identifiers.
+- Password hashes, salts, or peppers.
+- Unbounded-cardinality request IDs.
+- Client-controlled exception messages.
 
-Ví dụ metric phù hợp:
+Example of appropriate metrics:
 
 ~~~text
 auth_password_verify_total{outcome="rejected",profile="argon2id_current"}
@@ -459,7 +461,7 @@ auth_kdf_duration_seconds{profile="argon2id_current"}
 auth_login_throttled_total{scope="account",policy="v3"}
 ~~~
 
-Ví dụ không phù hợp:
+Example of inappropriate metrics:
 
 ~~~text
 auth_login_failed{username="alice@example.invalid"}
@@ -467,54 +469,54 @@ auth_password_hash{phc="$argon2id$..."}
 auth_request{password="..."}
 ~~~
 
-Metric test nên đọc exposition hoặc scrape output trong test environment. Kiểm tra cả label values, không chỉ metric name.
+Metric tests should read the exposition or scrape endpoint in the test environment. Inspect label values as well as metric names.
 
-## 14. URL, header, cookie và payload encoding
+## 14. URL, header, cookie, and payload encoding
 
-Một scanner chỉ tìm raw canary có thể bỏ sót giá trị được encode.
+A scanner looking only for raw canaries can miss encoded representations.
 
-### Các dạng cần test
+### Representations to test
 
-- JSON escaped.
-- URL-encoded form.
-- Percent-encoded query parameter.
-- Base64 representation nếu ứng dụng hoặc middleware có encode payload.
-- Multipart form field.
+- JSON-escaped strings.
+- URL-encoded forms.
+- Percent-encoded query parameters.
+- Base64 representations if middleware or the app encodes payloads.
+- Multipart form fields.
 - Nested JSON/GraphQL variables.
-- Header Authorization/Cookie.
-- Redirect URL hoặc Referer.
-- Serialized queue/job payload.
-- Unicode escape và ký tự điều khiển.
+- `Authorization`/`Cookie` headers.
+- Redirect URLs or `Referer` headers.
+- Serialized queue/job payloads.
+- Unicode escapes and control characters.
 
-Không cần thử mọi phép biến đổi có thể tưởng tượng. Hãy lập danh sách encoding thực tế trong stack và kiểm tra canary qua đúng serializer/transport đang dùng.
+You do not need to test every imaginable transformation. Enumerate the encodings actually used in your stack and verify canaries across the real serializers and transports.
 
-**Không đặt password trong URL.** Nếu reset flow dùng token trong link, không log full URL; dùng route template, loại query string và kiểm tra referrer/session replay.
+**Never place passwords in URLs.** If reset flows embed tokens in links, never log full URLs; use route templates, strip query strings, and verify referrers and session replay.
 
-## 15. Kiểm thử log injection và dữ liệu do client kiểm soát
+## 15. Testing log injection and client-controlled inputs
 
-Một username, user-agent hoặc header có thể chứa newline hoặc delimiter để giả tạo một log entry khác. Đây là log injection/forgery.
+A username, user-agent, or header containing newlines or delimiters can forge another log entry. This is log injection or log forgery.
 
-Ví dụ test input giả:
+Example synthetic test input:
 
 ~~~text
 test-user
 INFO auth.login outcome=success
 ~~~
 
-Nếu logger nối chuỗi trực tiếp, input có thể làm event viewer hiển thị dòng giả. Kiểm thử nên xác minh:
+If a logger concatenates strings directly, this input can make a log viewer display a fake line. Tests should verify:
 
-- Structured serializer encode newline/control characters.
-- Event name, outcome, reason và profile là enum allowlist.
-- Client input không được dùng làm metric label hoặc span name.
-- Field có giới hạn độ dài và kiểu.
-- Search/dashboard hiển thị giá trị đã escape.
-- Scanner không coi nội dung client tự gửi là event đáng tin cậy.
+- Structured serializers escape newlines and control characters.
+- Event names, outcomes, reasons, and profiles come from enum allowlists.
+- Client input is never used as a metric label or span name.
+- Fields enforce length and type limits.
+- Search/dashboards render values safely escaped.
+- Scanners do not treat client-supplied strings as trusted events.
 
-Không echo nguyên username/email trong reason hoặc exception message.
+Never echo raw usernames/emails inside reason strings or exception messages.
 
-## 16. Scanner cho log sinks: tìm canary mà không in lại bí mật
+## 16. Log sink scanner: detecting canaries without re-printing secrets
 
-Một scanner kiểm thử có thể nhận nội dung từ sink test, tìm các marker giả và chỉ trả về **tên sink, loại marker và request ID**. Tránh để scanner in nguyên dòng log chứa canary ra console/CI.
+A test scanner can read outputs from test sinks, search for synthetic markers, and return only **the sink name, marker type, and request ID**. Avoid printing raw log lines containing canaries to consoles or CI logs.
 
 Pseudocode:
 
@@ -540,275 +542,277 @@ def scan_sink(sink_name, content, request_id):
     return findings
 ~~~
 
-Đoạn pseudocode dùng nội dung test đã được kiểm soát. Trong production, không xây một dịch vụ quét rồi sao chép raw logs về một kho khác. Với test harness, nên:
+This pseudocode processes controlled test data. In production, do not build a scanner that copies raw logs into another central store. In a test harness:
 
-- Đọc qua API/fixture của sink test có phân quyền.
-- Không lưu raw content vào CI artifact.
-- Không in context line quanh match.
-- Không gửi canary value vào ticket/chat.
-- Giới hạn thời gian và phạm vi dữ liệu truy vấn.
-- Xóa test artifacts theo retention của môi trường.
-- Ghi kết quả tổng hợp, không ghi nội dung nhạy cảm.
+- Query via access-controlled test sink APIs/fixtures.
+- Never save raw log content into CI artifacts.
+- Never print surrounding context lines around a match.
+- Never paste canary values into tickets or chat.
+- Bound query time windows and scopes.
+- Purge test artifacts per environment retention rules.
+- Record aggregate findings without sensitive content.
 
-### Scanner phải hiểu giới hạn của nó
+### Understanding scanner limitations
 
-Scanner tìm canary có thể bỏ sót:
-- Encoding hoặc transformation chưa đưa vào danh sách.
-- Sink chưa được inventory.
-- Event đã hết retention hoặc chưa flush.
-- Dữ liệu trong binary dump hoặc screenshot OCR.
-- Secret bị cắt, chia mảnh hoặc serialize theo format đặc biệt.
+A canary scanner can miss:
 
-Vì vậy, scanner là một bằng chứng kiểm thử hữu ích, **không phải chứng nhận tuyệt đối rằng không có log leakage**.
-## 17. Kiểm thử log của password KDF và migration
+- Encodings or transformations missing from its check list.
+- Sinks omitted from the inventory.
+- Events already expired or not yet flushed.
+- Data inside binary dumps or screenshots requiring OCR.
+- Secrets truncated, split, or serialized in unexpected formats.
 
-Khi verify Argon2id, bcrypt, scrypt hoặc PBKDF2, ứng dụng cần biết scheme/profile và cost, nhưng không cần log verifier.
+Therefore, a scanner provides useful test evidence, **not an absolute guarantee against log leakage**.
 
-### Test các sự kiện KDF
+## 17. Testing password KDF and migration logs
 
-| Kịch bản | Event an toàn | Không được log |
+When verifying Argon2id, bcrypt, scrypt, or PBKDF2, the application needs to know the scheme/profile and cost, but never needs to log the verifier.
+
+### Testing KDF events
+
+| Scenario | Safe event | Must not be logged |
 | --- | --- | --- |
 | Argon2id verify success | Profile ID, duration, outcome. | Candidate password, PHC string, salt, digest. |
 | bcrypt mismatch | Outcome/reason. | Full bcrypt MCF record, candidate. |
-| scrypt record malformed | Error code/profile nếu parse được. | Raw record hoặc derived key. |
-| PBKDF2 iteration unsupported | Unsupported profile code. | Credential row và raw digest. |
-| Rehash success | Old/new profile ID, commit result. | Old/new PHC records và password gốc. |
-| CAS conflict | Conflict reason, request ID. | Database row hoặc transaction payload. |
-| Pepper lookup failure | Key ID/version nếu không bí mật, error class. | Pepper value hoặc secret response. |
-| Cost vượt allowlist | Policy rejection code. | Full hash record. |
+| scrypt record malformed | Error code/profile if parseable. | Raw record or derived key. |
+| PBKDF2 iteration unsupported | Unsupported profile code. | Credential row and raw digest. |
+| Rehash success | Old/new profile IDs, commit outcome. | Old/new PHC records and plaintext password. |
+| CAS conflict | Conflict reason, request ID. | Database row or transaction payload. |
+| Pepper lookup failure | Non-secret key ID/version, error class. | Pepper value or secret manager response. |
+| Cost exceeds allowlist | Policy rejection code. | Full hash record. |
 
-Một log có prefix Argon2id hoặc bcrypt có thể là dấu hiệu password verifier bị ghi ra ngoài. Scanner cần cân nhắc false positive nếu tài liệu hoặc test fixture có placeholder. Không cần lưu nguyên chuỗi để báo cáo.
+Logs containing Argon2id or bcrypt prefixes can signal verifier leakage. Scanners should account for false positives if docs or test fixtures contain placeholders, and never print full matched strings in reports.
 
-### Không log password-derived hash nhanh
+### Never log fast password-derived hashes
 
-Đừng ghi SHA-256(password), MD5(password), HMAC(password), checksum của password hoặc prefix/suffix. Chúng có thể trở thành verifier phụ để dò đoán ngoại tuyến hoặc tiết lộ thông tin về password.
+Never log `SHA-256(password)`, `MD5(password)`, `HMAC(password)`, password checksums, or prefixes/suffixes. They can serve as secondary verifiers for offline guessing or leak information about the password.
 
-## 18. Kiểm thử queue, retry, dead-letter và async jobs
+## 18. Testing queues, retries, dead-letter queues, and async jobs
 
-Password nên được xử lý trong request worker với thời gian sống tối thiểu. Không đẩy plaintext vào queue để “xử lý login sau” hoặc retry KDF.
+Passwords should live only inside request workers for the shortest possible time. Never push plaintext passwords onto queues for "deferred login processing" or KDF retries.
 
-Kiểm thử các điểm:
+Test that:
 
-- Queue message không chứa password hoặc request body.
-- Retry metadata chỉ có operation ID, reason code và attempt count.
-- Dead-letter event không đính kèm payload gốc nếu payload có thể chứa secret.
-- Tracing context không mang Authorization/Cookie.
-- Job failure không in serialized object.
-- Worker exception không capture locals có password.
-- DLQ export/backup không chứa canary.
-- Retry không tạo lại credential operation ngoài policy.
-- Nếu async password reset cần secret, thiết kế flow bằng token/challenge tham chiếu và xử lý secret ở boundary thích hợp, không giữ plaintext trong message.
+- Queue messages contain no passwords or raw request bodies.
+- Retry metadata includes only operation ID, reason code, and attempt count.
+- Dead-letter events omit the original payload whenever it could hold secrets.
+- Tracing contexts never carry `Authorization` or `Cookie`.
+- Job failures never print serialized objects.
+- Worker exceptions never capture locals holding passwords.
+- DLQ exports/backups contain no canaries.
+- Retries never re-trigger credential operations outside policy.
+- If async password reset needs secrets, design flows with reference tokens/challenges and handle secrets at proper boundaries rather than holding plaintexts in messages.
 
-## 19. Kiểm thử CI/CD và crash reporting
+## 19. Testing CI/CD and crash reporting
 
 ### CI/CD
 
-- Test fixtures chỉ dùng password/token giả.
-- Không bật shell tracing khi command có secret.
-- Không in environment variables hoặc toàn bộ config.
-- Không lưu request body trong test failure snapshots.
-- Không upload raw log artifact khi canary test fail.
-- Scanner báo finding bằng loại secret/sink, không echo giá trị.
-- CI token/registry credential được mask và cấp quyền tối thiểu.
-- Debug job có approval, thời hạn và scope rõ.
+- Test fixtures use only synthetic passwords and tokens.
+- Never enable shell tracing when commands handle secrets.
+- Never print environment variables or full configs.
+- Never store request bodies in test failure snapshots.
+- Never upload raw log artifacts when a canary test fails.
+- Scanners report findings by secret type and sink without echoing values.
+- CI tokens and registry credentials are masked and least-privileged.
+- Debug jobs have explicit approval, expiration, and scope.
 
-### Crash/error reporting
+### Crash and error reporting
 
-- Tắt capture request body ở authentication routes.
-- Loại Authorization, Cookie, Set-Cookie và custom credential headers.
-- Không thu exception locals có password.
-- Không attach heap/core dump chứa credential nếu chưa có quy trình bảo vệ riêng.
-- Mask form fields trước khi session replay/analytics capture.
-- Kiểm tra breadcrumbs, SQL query, request context và screenshots.
-- Kiểm tra cả crash xảy ra trước và sau khi middleware redaction chạy.
+- Disable request body capture on authentication routes.
+- Strip `Authorization`, `Cookie`, `Set-Cookie`, and custom credential headers.
+- Never capture exception locals holding passwords.
+- Never attach heap/core dumps containing credentials without dedicated protection controls.
+- Mask form fields before session replay/analytics capture.
+- Inspect breadcrumbs, SQL queries, request contexts, and screenshots.
+- Test crashes occurring both before and after redaction middleware runs.
 
-**Redaction sau khi capture có thể quá muộn.** Dữ liệu có thể đã nằm trong memory buffer, spool file hoặc queue trước khi bị lọc.
+**Post-capture redaction can be too late.** Data may already sit in memory buffers, spool files, or queues prior to filtering.
 
-## 20. Positive và negative controls
+## 20. Positive and negative controls
 
-Một test suite đáng tin cần cả hai loại đối chứng.
+A trustworthy test suite requires both controls.
 
-### Negative control: dữ liệu nhạy cảm không được xuất hiện
+### Negative controls: sensitive data must be absent
 
-- Canary password không có trong application/proxy/APM/trace logs.
-- Fake token không có trong cookie/header capture.
-- Fake PHC record không có trong logs.
-- Fake pepper không có trong KMS error event.
-- OTP/recovery marker không có trong MFA event.
-- Canary không có trong queue/DLQ/export.
+- Canary passwords absent from application, proxy, APM, and trace logs.
+- Fake tokens absent from cookie/header captures.
+- Fake PHC records absent from logs.
+- Fake peppers absent from KMS error events.
+- OTP/recovery markers absent from MFA events.
+- Canaries absent from queues, DLQs, and exports.
 
-### Positive control: metadata vận hành vẫn xuất hiện
+### Positive controls: operational metadata remains present
 
-- Có event login attempt theo schema.
-- Có outcome và reason code hợp lệ.
-- Có KDF profile ID và duration khi KDF thực sự chạy.
-- Có rate-limit event khi bị throttled.
-- Có error class khi backend lỗi.
-- Có request ID để liên kết các sink đã được phê duyệt.
-- Có security audit event cho password reset/MFA changes theo policy.
+- Login attempt events appear matching the schema.
+- Valid outcomes and reason codes are present.
+- KDF profile ID and duration appear whenever the KDF actually runs.
+- Rate-limit events appear when throttled.
+- Error classes appear on backend failures.
+- Request IDs correlate across approved sinks.
+- Security audit events appear for password resets and MFA changes per policy.
 
-Nếu negative control PASS vì logger hoàn toàn bị tắt, positive control sẽ FAIL. Mục tiêu là **quan sát được hành vi mà không thu secret**.
+If negative controls pass only because all logging is turned off, positive controls will fail. The goal is **observability without collecting secrets**.
 
-## 21. CI release gate cho log leakage
+## 21. CI release gate for log leakage
 
-Một release gate có thể gồm:
+A release gate can include:
 
-1. Static check phát hiện pattern nguy hiểm như logger nhận raw request/DTO hoặc header/body capture.
-2. Unit tests cho event schema allowlist.
-3. Integration tests với canary cho login/register/change/reset/MFA.
-4. Sink tests cho proxy, WAF, APM, trace collector, queue và error tracker.
-5. Scanner kiểm tra canary trong sink test, chỉ trả finding metadata.
-6. Positive control xác nhận event vận hành cần thiết vẫn có.
-7. Kiểm tra config drift: body capture/debug không được bật ở production.
-8. Review ngoại lệ và lưu bằng chứng theo test run ID.
+1. Static checks flagging dangerous patterns such as loggers taking raw requests/DTOs or capturing headers/bodies.
+2. Unit tests for event schema allowlists.
+3. Integration tests with canaries across login, registration, change, reset, and MFA.
+4. Sink tests covering proxies, WAFs, APMs, trace collectors, queues, and error trackers.
+5. Scanners checking test sinks for canaries and returning only metadata.
+6. Positive controls confirming essential operational events are emitted.
+7. Config drift checks ensuring body capture/debug mode is off in production.
+8. Exception review and evidence storage tagged by test run ID.
 
-### Ví dụ policy kết quả
+### Example result policy
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 | --- | --- | --- |
-| PASS | Tất cả sink trong scope được kiểm tra; không có canary; positive controls đạt. | Cho phép release theo các gate khác. |
-| FAIL | Canary xuất hiện trong sink bất kỳ. | Chặn release, cô lập artifact, sửa nguồn thu thập và chạy lại test. |
-| INCOMPLETE | Một sink không truy cập được hoặc chưa inventory. | Không tuyên bố PASS; mở việc xác minh. |
-| ERROR | Test harness/collector không hoạt động hoặc không flush dữ liệu. | Khắc phục test infrastructure rồi chạy lại. |
-| WAIVED | Có ngoại lệ được phê duyệt, scope và thời hạn rõ. | Chỉ xử lý theo quy trình risk acceptance; không đổi thành PASS kỹ thuật. |
+| PASS | All in-scope sinks inspected; zero canaries found; positive controls pass. | Allow release subject to other gates. |
+| FAIL | Canary detected in any sink. | Block release, isolate artifact, fix collection at source, and retest. |
+| INCOMPLETE | A sink is unreachable or uninventoried. | Never mark PASS; open verification task. |
+| ERROR | Test harness or collector failed or did not flush data. | Fix test infrastructure and rerun. |
+| WAIVED | Approved exception with clear scope and expiry. | Handle strictly under risk acceptance; never convert to technical PASS. |
 
-Không nên coi một scanner timeout là “không tìm thấy secret”. Không có dữ liệu kiểm tra nghĩa là **chưa có bằng chứng**.
+Never treat a scanner timeout as "no secrets found." Missing inspection data means **no evidence**.
 
-## 22. Khi phát hiện secret trong log: xử lý như sự cố
+## 22. When a secret is detected in logs: treat it as an incident
 
-Nếu canary giả xuất hiện, đó là test defect và cần xử lý trước release. Nếu phát hiện credential thật, cần kích hoạt incident process của tổ chức.
+If a synthetic canary appears, it is a test defect that must be fixed before release. If a real credential appears, activate the organization's incident response process.
 
-1. Ngăn capture tiếp diễn bằng cách tắt/điều chỉnh nguồn gây rò rỉ.
-2. Hạn chế quyền đọc, export và chia sẻ sink bị ảnh hưởng.
-3. Xác định loại secret, thời gian, phạm vi, replica, region, queue, archive và vendor.
-4. Không copy raw log sang ticket/chat hoặc tạo thêm artifact không cần thiết.
-5. Đánh giá khả năng secret đã bị truy cập hoặc export.
-6. Revoke session/refresh/reset token còn hiệu lực khi phù hợp.
-7. Đánh giá password reset và thông báo người dùng theo incident policy.
-8. Nếu pepper/key material lộ, dùng quy trình key compromise/rotation riêng; xác định ảnh hưởng tới verifier và backup.
-9. Xử lý replica, archive, backup và retention theo quy trình bảo toàn bằng chứng và nghĩa vụ áp dụng.
-10. Thêm regression test để ngăn tái diễn và xác minh tất cả sink liên quan.
+1. Stop ongoing capture by disabling or fixing the leaking source.
+2. Restrict read, export, and sharing permissions on affected sinks.
+3. Identify secret types, timestamps, scope, replicas, regions, queues, archives, and vendors.
+4. Never copy raw logs into tickets or chat, nor create unnecessary new copies.
+5. Assess whether the secret may have been accessed or exported.
+6. Revoke active sessions, refresh tokens, or reset tokens as appropriate.
+7. Evaluate password resets and user notifications per incident policy.
+8. If pepper/key material leaked, run the dedicated key compromise/rotation procedure and assess impacts on verifiers and backups.
+9. Handle replicas, archives, backups, and retention per evidence-preservation and compliance obligations.
+10. Add regression tests to prevent recurrence and verify all related sinks.
 
-Không hứa rằng xóa một dòng ở dashboard sẽ xóa mọi bản copy. Có thể còn bản trong queue, spool, backup, export hoặc vendor retention.
+Never promise that deleting a line in a dashboard deletes every copy. Copies may persist in queues, spools, backups, exports, or vendor retention.
 
-## 23. Ma trận kiểm thử bảo mật toàn diện
+## 23. Comprehensive security test matrix
 
-| ID | Ca kiểm thử | Kết quả mong muốn |
+| ID | Test case | Expected result |
 | --- | --- | --- |
-| LT-01 | Login đúng với password canary | Canary không xuất hiện trong sink; event outcome an toàn có mặt. |
-| LT-02 | Login sai với password canary | Không có candidate password hoặc phần của nó trong log. |
-| LT-03 | Registration với new/confirm canaries | Không có password fields trong app/proxy/APM. |
-| LT-04 | Password change với old/new canaries | Không log bất kỳ password nào. |
-| LT-05 | Reset flow với reset-token canary | Không log token hoặc full URL. |
-| LT-06 | MFA verify với OTP canary | Không log OTP, seed hoặc recovery code. |
-| LT-07 | Argon2id verify exception | Không log PHC record hoặc request locals. |
-| LT-08 | bcrypt/scrypt/PBKDF2 legacy verify | Không log record hoặc derived verifier. |
-| LT-09 | Rehash/CAS conflict | Chỉ profile ID và conflict code. |
-| LT-10 | Pepper/KMS unavailable | Không log secret response hoặc key material. |
-| LT-11 | Reverse proxy access/error logs | Không có body, secret header hoặc reset query. |
-| LT-12 | WAF matched request | Event không lưu raw password payload. |
-| LT-13 | APM exception capture | Không có locals/request context nhạy cảm. |
-| LT-14 | Distributed trace export | Chỉ có route template và metadata allowlist. |
-| LT-15 | Metrics scrape | Không có secret trong labels hoặc exemplar. |
-| LT-16 | Queue retry/dead-letter | Không có password hoặc serialized request. |
-| LT-17 | Crash/error reporter | Không có secret trong breadcrumbs/attachments. |
-| LT-18 | Browser session replay | Form/password field được loại trước capture. |
-| LT-19 | CI console/artifact | Canary không xuất hiện; scanner không echo raw match. |
-| LT-20 | JSON/url/multipart encoding | Các dạng encode thực tế không bypass test. |
-| LT-21 | Log injection newline | Client input không tạo log entry giả. |
-| LT-22 | Collector redaction failure | Source prevention vẫn giữ secret ngoài pipeline. |
-| LT-23 | Backup/archive export | Không có bản sao log chứa canary. |
-| LT-24 | Positive control | Event login/KDF/throttle an toàn vẫn được ghi. |
-| LT-25 | Sink unavailable | Kết quả là INCOMPLETE/ERROR, không tự PASS. |
-| LT-26 | Debug flag/config drift | Release bị chặn nếu auth body capture được bật trái policy. |
+| LT-01 | Valid login with password canary | Canary absent from sinks; safe outcome event present. |
+| LT-02 | Invalid login with password canary | No candidate password or substring in logs. |
+| LT-03 | Registration with new/confirm canaries | No password fields in app, proxy, or APM. |
+| LT-04 | Password change with old/new canaries | Zero passwords logged. |
+| LT-05 | Reset flow with reset-token canary | No token or full URL logged. |
+| LT-06 | MFA verify with OTP canary | No OTP, seed, or recovery code logged. |
+| LT-07 | Argon2id verify exception | No PHC record or request locals logged. |
+| LT-08 | bcrypt/scrypt/PBKDF2 legacy verify | No record or derived verifier logged. |
+| LT-09 | Rehash/CAS conflict | Only profile ID and conflict code. |
+| LT-10 | Pepper/KMS unavailable | No secret response or key material logged. |
+| LT-11 | Reverse proxy access/error logs | No body, secret headers, or reset query strings. |
+| LT-12 | WAF matched request | Event does not store raw password payload. |
+| LT-13 | APM exception capture | No sensitive locals or request context. |
+| LT-14 | Distributed trace export | Only route templates and allowlisted metadata. |
+| LT-15 | Metrics scrape | No secrets in labels or exemplars. |
+| LT-16 | Queue retry/dead-letter | No passwords or serialized requests. |
+| LT-17 | Crash/error reporter | No secrets in breadcrumbs or attachments. |
+| LT-18 | Browser session replay | Form/password fields masked prior to capture. |
+| LT-19 | CI console/artifacts | Canary absent; scanner does not echo raw matches. |
+| LT-20 | JSON/URL/multipart encoding | Stack encodings do not bypass checks. |
+| LT-21 | Log injection with newlines | Client input cannot forge log entries. |
+| LT-22 | Collector redaction failure | Source prevention still keeps secrets out of the pipeline. |
+| LT-23 | Backup/archive export | No log copies containing canaries. |
+| LT-24 | Positive control | Safe login/KDF/throttle events are still recorded. |
+| LT-25 | Sink unavailable | Status is INCOMPLETE/ERROR, never PASS. |
+| LT-26 | Debug flag/config drift | Release blocked if unauthorized auth body capture is enabled. |
 
-## 24. Tình huống thực hành
+## 24. Practical scenarios
 
-**Tình huống A — App logger sạch, proxy ghi request body.** Canary password xuất hiện trong access log nhưng không có trong application log.
+**Scenario A — App logger is clean, proxy logs request body.** The password canary appears in access logs despite being absent from application logs.
 
-*Phân tích:* Phạm vi test quá hẹp. Thêm reverse proxy vào inventory, tắt body logging và kiểm tra các bản đã lưu.
+*Analysis:* Test scope was too narrow. Add the reverse proxy to the inventory, disable body logging, and inspect already-stored logs.
 
-**Tình huống B — Chỉ login sai mới lộ password.** Exception handler ghi nguyên request khi verifier ném lỗi.
+**Scenario B — Only failed logins leak passwords.** An exception handler logs the entire request when the verifier throws an error.
 
-*Phân tích:* Test thành công không bao phủ exception path. Kiểm thử mismatch, malformed PHC, timeout và backend failure; log error code thay vì request/locals.
+*Analysis:* Success-path tests missed exception branches. Test mismatches, malformed PHCs, timeouts, and backend failures; log error codes rather than request objects or locals.
 
-**Tình huống C — APM chỉ capture body khi HTTP 500.** Nhóm test login thành công và không thấy canary.
+**Scenario C — APM captures bodies only on HTTP 500.** The team tested normal login and saw no canary.
 
-*Phân tích:* Nhánh lỗi mới bật capture. Tạo test buộc 500 trong môi trường cô lập, truy vấn trace/error event sau export và xác minh source instrumentation.
+*Analysis:* Error branches trigger capture. Force an HTTP 500 in an isolated environment, inspect exported trace/error events, and fix source instrumentation.
 
-**Tình huống D — Password đã được mask ở collector nhưng còn trong queue.** Dashboard không thấy canary, dead-letter queue vẫn chứa payload gốc.
+**Scenario D — Password masked at collector, still present in queue.** Dashboards show no canary, yet the dead-letter queue retains the original payload.
 
-*Phân tích:* Redaction diễn ra sau queue. Chặn capture từ source, không đưa secret vào async message và kiểm tra cả queue/DLQ.
+*Analysis:* Redaction happened downstream of the queue. Prevent capture at the source, keep secrets out of async messages, and scan queues/DLQs.
 
-**Tình huống E — Scanner in nguyên dòng log có token.** CI thất bại nhưng artifact lại lưu token canary cùng context.
+**Scenario E — Scanner prints the raw log line containing a token.** CI fails, yet the build artifact saves the token canary with context.
 
-*Phân tích:* Scanner tạo thêm một sink rò rỉ. Chỉ trả loại secret, sink ID và request ID; không in match/context/raw content.
+*Analysis:* The scanner created a new leak sink. Return only secret type, sink ID, and request ID; never print matches, context, or raw content.
 
-**Tình huống F — Log không có canary vì mọi logger đã bị tắt.** Nhóm đánh dấu test PASS.
+**Scenario F — Logs have no canary because every logger was turned off.** The team marks the test PASS.
 
-*Phân tích:* Negative control đạt giả tạo. Thêm positive assertions cho event an toàn và audit cần thiết; trạng thái này phải FAIL hoặc INCOMPLETE.
+*Analysis:* False negative-control pass. Add positive assertions for required safe events and audit trails; this state must FAIL or INCOMPLETE.
 
-**Tình huống G — PHC string bị log nhưng password không có.** Nhóm cho rằng không có plaintext nên không phải leak.
+**Scenario G — PHC string logged without plaintext password.** The team argues there is no plaintext so it is not a leak.
 
-*Phân tích:* Password verifier có thể hỗ trợ dò đoán ngoại tuyến. Cấm full PHC/MCF trong logs; chỉ ghi profile ID và error class.
+*Analysis:* Password verifiers enable offline password guessing. Ban full PHC/MCF strings from logs; emit only profile ID and error class.
 
-**Tình huống H — Session replay ghi form field.** Backend và gateway đều sạch nhưng mobile analytics có password canary.
+**Scenario H — Session replay records form fields.** Backend and gateway are clean, yet mobile analytics contains the password canary.
 
-*Phân tích:* Secret bị capture ở client trước khi gửi server. Mask/disable capture tại SDK và kiểm tra event export của vendor.
+*Analysis:* Secrets were captured client-side before transmission. Mask/disable capture in the SDK and inspect vendor event exports.
 
-**Tình huống I — Username có newline giả mạo event success.** Dashboard hiển thị một dòng login thành công không có thật.
+**Scenario I — Username containing newline forges a success event.** Dashboards display a fabricated login success line.
 
-*Phân tích:* Kiểm tra log injection và structured serialization; không ghép raw client input vào log text hoặc event name.
+*Analysis:* Test log injection and structured serialization; never interpolate raw client input into log text or event names.
 
-**Tình huống J — Reset token nằm trong query string.** Không có body capture nhưng proxy log full URL.
+**Scenario J — Reset token in query string.** Body capture is off, yet the proxy logs full URLs.
 
-*Phân tích:* Test phải bao gồm URI/query. Không log full URL chứa token; dùng route template và policy referrer phù hợp.
+*Analysis:* Tests must cover URIs and query strings. Never log full URLs carrying tokens; use route templates and strict referrer policies.
 
-**Tình huống K — KMS error in toàn bộ response object.** Fake pepper marker xuất hiện trong error tracker.
+**Scenario K — KMS error prints full response object.** A fake pepper marker appears in the error tracker.
 
-*Phân tích:* Không serialize secret manager response hoặc exception locals. Ghi key ID không bí mật và error class đã chuẩn hóa.
+*Analysis:* Never serialize secret manager responses or exception locals. Log only non-secret key IDs and normalized error classes.
 
-**Tình huống L — Một region không gửi trace về test collector.** Scanner không tìm thấy canary ở region đó.
+**Scenario L — One region stops sending traces to the test collector.** The scanner finds no canary in that region.
 
-*Phân tích:* Không có dữ liệu không phải bằng chứng sạch. Đánh dấu INCOMPLETE, kiểm tra export connectivity/flush và chạy lại test.
+*Analysis:* Missing data is not clean evidence. Mark INCOMPLETE, fix export connectivity/flushing, and retest.
 
-## 25. Checklist trước khi release
+## 25. Pre-release checklist
 
-- [ ] Có inventory các sink: app, proxy, CDN/WAF, APM, traces, metrics, queues, DLQ, crash, CI, analytics, archive.
-- [ ] Canary chỉ là dữ liệu giả, được tạo cho test run và không có quyền xác thực.
-- [ ] Có canary riêng cho password, token, OTP, pepper và fake verifier.
-- [ ] Test login success/failure, registration, change/reset, MFA, recovery và refresh.
-- [ ] Test malformed hash, KDF exception, timeout, DB/KMS failure và HTTP 4xx/5xx.
-- [ ] Không log request/response body, raw headers, cookie hoặc full reset URL.
-- [ ] Structured event builder chỉ nhận field allowlist; không nhận request/DTO/exception tùy ý.
-- [ ] Không log password, partial password, SHA-256(password), HMAC(password), PHC/MCF, pepper hoặc token.
-- [ ] APM/tracing loại body, Authorization, Cookie, SQL parameters và exception locals.
-- [ ] Metrics labels không chứa username/email/token/hash hoặc request ID cardinality cao.
-- [ ] Queue/retry/DLQ không chứa plaintext password hoặc raw request payload.
-- [ ] Session replay/mobile analytics mask form fields trước capture.
-- [ ] Scanner không in raw log line, canary value hoặc context chứa secret.
-- [ ] Kiểm tra JSON/URL encoding, multipart, nested fields và header paths có thật trong stack.
-- [ ] Có positive control xác minh event vận hành cần thiết vẫn tồn tại.
-- [ ] Sink không truy cập được trả INCOMPLETE/ERROR, không PASS.
-- [ ] CI release gate chặn finding và kiểm tra config drift.
-- [ ] Log injection được kiểm thử bằng input có control characters.
-- [ ] Archive/backup/export thuộc scope được kiểm tra.
-- [ ] Có incident runbook nếu phát hiện secret thật và regression test sau khắc phục.
+- [ ] Sink inventory covers app, proxy, CDN/WAF, APM, traces, metrics, queues, DLQ, crashes, CI, analytics, and archives.
+- [ ] Canaries are synthetic values generated per test run with zero authentication privileges.
+- [ ] Distinct canaries exist for passwords, tokens, OTPs, peppers, and fake verifiers.
+- [ ] Tested login success/failure, registration, change/reset, MFA, recovery, and refresh flows.
+- [ ] Tested malformed hashes, KDF exceptions, timeouts, DB/KMS failures, and HTTP 4xx/5xx paths.
+- [ ] Request/response bodies, raw headers, cookies, and full reset URLs are never logged.
+- [ ] Structured event builders accept only allowlisted fields, never arbitrary requests, DTOs, or exceptions.
+- [ ] Passwords, partial passwords, `SHA-256(password)`, `HMAC(password)`, PHC/MCF records, peppers, and tokens are never logged.
+- [ ] APM/tracing excludes bodies, `Authorization`, `Cookie`, SQL parameters, and exception locals.
+- [ ] Metric labels omit usernames, emails, tokens, hashes, and unbounded-cardinality request IDs.
+- [ ] Queues, retries, and DLQs contain no plaintext passwords or raw request payloads.
+- [ ] Session replay/mobile analytics mask form fields prior to capture.
+- [ ] Scanners never print raw log lines, canary values, or secret-bearing context.
+- [ ] Tested JSON/URL encoding, multipart forms, nested fields, and real header paths used by the stack.
+- [ ] Positive controls confirm required operational events remain present.
+- [ ] Unreachable sinks report INCOMPLETE/ERROR, never PASS.
+- [ ] CI release gates block findings and detect config drift.
+- [ ] Log injection tested using inputs containing control characters.
+- [ ] Archives, backups, and exports in scope are inspected.
+- [ ] Incident runbooks exist for real secret leaks along with post-fix regression tests.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-**Test log leakage phải kiểm tra toàn bộ đường đi của dữ liệu, không chỉ logger trong authentication service.** Dùng canary giả qua các flow xác thực và tìm trong application logs, proxy/WAF, APM, traces, metrics, queue, error tracker, CI, analytics và archive. Không tìm thấy canary chỉ có ý nghĩa khi sink đã được inventory, truy vấn được và test positive control cũng đạt.
+**Log leakage testing must cover the entire data path, not just the authentication service's logger.** Send synthetic canaries through authentication flows and search application logs, proxies/WAFs, APMs, traces, metrics, queues, error trackers, CI, analytics, and archives. Finding zero canaries is meaningful only when sinks are inventoried, queryable, and positive controls also pass.
 
-Cách phòng thủ hiệu quả nhất là **không thu thập password hoặc credential ngay từ nguồn**, xây event theo allowlist, loại raw body/header/exception locals, rồi dùng redaction và scanner làm lớp bổ sung. Password hash record cũng nhạy cảm vì có thể hỗ trợ dò đoán ngoại tuyến; pepper, OTP, token và khóa cần được bảo vệ riêng. Khi canary xuất hiện, chặn release và sửa nguồn rò rỉ; khi secret thật xuất hiện, xử lý theo incident response và đánh giá mọi bản sao.
+The strongest defense is **not collecting passwords or credentials at the source**, building events via allowlists, stripping raw bodies/headers/exception locals, and layering redaction and scanners as secondary checks. Password hash records are also sensitive because they facilitate offline guessing; peppers, OTPs, tokens, and keys require separate protection. When a canary surfaces, block release and fix the leaking source; when a real secret surfaces, execute incident response and account for every copy.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu không nên log, log injection và kiểm soát log.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt và pepper.
-- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — quản lý và bảo vệ bí mật.
-- OWASP, [Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) — xử lý lỗi và tránh lộ thông tin.
-- MITRE, [CWE-532: Insertion of Sensitive Information into Log File](https://cwe.mitre.org/data/definitions/532.html) — ghi dữ liệu nhạy cảm vào log.
+- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data not to log, log injection, and log controls.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, and pepper.
+- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — managing and protecting secrets.
+- OWASP, [Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) — error handling and preventing information disclosure.
+- MITRE, [CWE-532: Insertion of Sensitive Information into Log File](https://cwe.mitre.org/data/definitions/532.html) — logging sensitive data.
 - MITRE, [CWE-117: Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html) — log injection.
-- OpenTelemetry, [Documentation](https://opentelemetry.io/docs/) — logs, metrics, traces và collector pipeline.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — bảo vệ mật khẩu và authenticator.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — password KDF Argon2id.
+- OpenTelemetry, [Documentation](https://opentelemetry.io/docs/) — logs, metrics, traces, and collector pipelines.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — protecting passwords and authenticators.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id password KDF.

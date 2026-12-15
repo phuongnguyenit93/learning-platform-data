@@ -1,108 +1,108 @@
-# Bộ nhớ đệm kết quả xác minh và ràng buộc thời hạn, thu hồi
+# Caching Verification Results and Expiration and Revocation Constraints
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Hiệu năng và vận hành. Bài viết trình bày cách thiết kế cache cho hệ thống xác minh JWT nói chung, độc lập với ngôn ngữ lập trình, nền tảng và framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Performance and Operations. This article presents cache design for JWT verification systems in general, independent of programming language, platform, and framework.
 
-## 1. Mục tiêu và bài toán cần giải quyết
+## 1. Objectives and Problems to Solve
 
-Xác minh JWT có thể tiêu tốn CPU cho parse, kiểm tra chữ ký, giải mã hoặc tra cứu khóa. Khi lưu lượng lớn, một token được gửi lặp lại có thể khiến hệ thống thực hiện cùng một số phép tính nhiều lần. Bộ nhớ đệm (cache) có thể giảm chi phí đó bằng cách lưu kết quả đã xác minh và tái sử dụng trong một khoảng thời gian có giới hạn.
+JWT verification can consume CPU for parsing, signature checking, decryption, or key lookup. Under high traffic, a repeatedly sent token can cause the system to repeat identical computations many times. Caching can reduce that cost by storing verified results and reusing them for a bounded period.
 
-Tuy nhiên, token có thời hạn, khóa có thể được xoay hoặc thu hồi, quyền có thể thay đổi và một token có thể bị thu hồi trước khi hết hạn. Nếu cache giữ kết quả chấp nhận quá lâu, hệ thống tiếp tục chấp nhận credential đã hết hạn, đã bị thu hồi hoặc được ký bằng khóa không còn đáng tin.
+However, tokens expire, keys can be rotated or revoked, permissions can change, and a token can be revoked prior to expiration. If a cache retains positive results too long, the system keeps accepting expired credentials, revoked credentials, or tokens signed by untrusted keys.
 
-Thiết kế cần đạt đồng thời các mục tiêu:
+The design must simultaneously achieve these goals:
 
-- giảm số lần thực hiện phép xác minh mật mã tốn kém;
-- giữ nguyên quy tắc issuer, audience, token profile và thuật toán;
-- không chấp nhận token sau thời điểm hiệu lực kết thúc;
-- giới hạn độ trễ áp dụng thu hồi theo một SLA có thể đo được;
-- phản ứng đúng khi khóa, policy hoặc cấu hình issuer thay đổi;
-- tránh cache poisoning, cross-tenant leakage và cache stampede;
-- duy trì hành vi an toàn khi cache hoặc kho trạng thái không sẵn sàng.
+- reduce the number of expensive cryptographic verifications;
+- preserve issuer, audience, token profile, and algorithm rules;
+- reject tokens after their validity window ends;
+- bound revocation enforcement delay within a measurable SLA;
+- respond properly when keys, policies, or issuer configurations change;
+- prevent cache poisoning, cross-tenant leakage, and cache stampedes;
+- maintain safe behavior when caches or state stores are unavailable.
 
-Cache chỉ là một tối ưu hóa của quá trình xác minh. Nó không được trở thành nguồn tin cậy độc lập và không được làm thay đổi semantics của token profile.
+Caching is strictly an optimization of verification. It must never become an independent source of truth and must never alter the semantics of the token profile.
 
-## 2. Phân biệt các lớp cache
+## 2. Distinguishing Cache Layers
 
-Không phải mọi dữ liệu liên quan JWT đều nên dùng chung một cache. Mỗi lớp có dữ liệu, khóa định danh, thời hạn và quy tắc vô hiệu hóa khác nhau.
+Not all JWT-related data should share one cache. Each layer has distinct data, identifier keys, lifetimes, and invalidation rules.
 
-| Lớp cache | Dữ liệu được lưu | Mục đích | Rủi ro chính |
+| Cache Layer | Stored Data | Purpose | Primary Risk |
 | --- | --- | --- | --- |
-| JWKS/key cache | JWK, certificate hoặc public key đã lấy từ nguồn tin cậy | Tránh tải key set liên tục | Dùng khóa đã bị loại bỏ hoặc cache nhầm issuer |
-| Signature verification cache | Kết quả chữ ký hợp lệ cùng thông tin khóa/thuật toán | Tránh tính lại chữ ký cho cùng token | Bỏ qua key revocation hoặc policy mới |
-| Full token validation cache | Kết quả xác minh profile và claims | Tránh lặp cả chuỗi validation | Chấp nhận token quá hạn hoặc đã bị thu hồi |
-| Revocation-state cache | Trạng thái revoked/not-revoked theo token hoặc grant | Giảm truy vấn kho thu hồi | Trạng thái not-revoked bị cũ |
-| Authorization decision cache | Quyết định allow/deny cho subject, action và resource | Giảm chi phí policy evaluation | Quyền hoặc trạng thái resource thay đổi |
-| Negative cache | Kết quả từ chối có thể tái sử dụng | Giảm xử lý lặp token sai hoặc unknown key | Bị lợi dụng để chiếm bộ nhớ hoặc gây từ chối nhầm |
+| JWKS/key cache | JWKs, certificates, or public keys from trusted sources | Avoid fetching key sets continuously | Using a removed key or caching under wrong issuer |
+| Signature verification cache | Valid signature result with key/algorithm info | Avoid recomputing signatures for the same token | Ignoring key revocation or new policy |
+| Full token validation cache | Profile and claims verification result | Avoid repeating the entire validation chain | Accepting expired or revoked tokens |
+| Revocation-state cache | Revoked/not-revoked status per token or grant | Reduce revocation-store queries | Stale `not-revoked` status |
+| Authorization decision cache | Allow/deny decision for subject, action, and resource | Reduce policy evaluation cost | Permissions or resource state changed |
+| Negative cache | Reusable rejection result | Reduce repeated processing of bad tokens or unknown keys | Abused to exhaust memory or cause false rejections |
 
-**JWKS cache không phải verification-result cache.** JWKS cache lưu public key; verification cache lưu kết quả một token cụ thể đã được xác minh bằng một khóa cụ thể. Một khóa có thể xác minh nhiều token, còn một token chỉ có một signing input và một chữ ký cụ thể.
+**JWKS cache is not verification-result cache.** A JWKS cache stores public keys; a verification cache stores the outcome of a specific token verified by a specific key. One key can verify many tokens, whereas one token has one specific signing input and signature.
 
-**Verification cache không phải authorization cache.** Token có thể hợp lệ về mật mã nhưng user đã bị khóa, quyền trên resource đã thay đổi hoặc policy hiện tại không còn cho phép hành động. Nên tách kết quả xác minh credential khỏi quyết định authorization.
+**Verification cache is not authorization cache.** A token may be cryptographically valid while the user has been locked, resource permissions changed, or current policy no longer allows the action. Credential verification results should be separated from authorization decisions.
 
-## 3. Những bất biến bảo mật cache phải giữ
+## 3. Security Invariants the Cache Must Uphold
 
-Trước khi chọn công nghệ hoặc TTL, định nghĩa các bất biến:
+Before choosing a technology or TTL, define these invariants:
 
-1. Cache hit chỉ được trả về cho đúng token, đúng issuer, đúng token profile và đúng ngữ cảnh xác minh.
-2. Một kết quả xác minh chỉ có giá trị với thuật toán, khóa và policy đã tạo ra kết quả đó.
-3. Không cache thành công nếu chữ ký, claims, audience hoặc profile chưa được kiểm tra đầy đủ theo tầng cache đang triển khai.
-4. Thời hạn cache không được kéo dài thời điểm token còn được chấp nhận.
-5. Trạng thái thu hồi phải được cập nhật trong giới hạn độ trễ đã cam kết.
-6. Khi key trust hoặc validation policy thay đổi, kết quả cache cũ phải bị vô hiệu hóa hoặc trở nên không thể tra cứu.
-7. Không dùng dữ liệu do token cung cấp làm namespace hoặc cache key có thể gây injection.
-8. Cache không sẵn sàng không được biến thành lý do chấp nhận token chưa xác minh.
-9. Không ghi raw token hoặc secret vào log, metric, trace hay tên cache key.
-10. Cache phải có giới hạn dung lượng, TTL và cơ chế chống request làm cạn tài nguyên.
+1. A cache hit is returned only for the exact token, exact issuer, exact token profile, and exact verification context.
+2. A verification result is valid only under the algorithm, key, and policy that produced it.
+3. Never cache success if signature, claims, audience, or profile have not been fully checked at the cache layer being implemented.
+4. Cache lifetime must never extend the window during which a token is accepted.
+5. Revocation state must refresh within the committed delay bound.
+6. When key trust or validation policy changes, stale cache results must be invalidated or become unlookupable.
+7. Never use token-supplied data directly as a namespace or cache key susceptible to injection.
+8. Cache unavailability must never become a reason to accept unverified tokens.
+9. Never record raw tokens or secrets in logs, metrics, traces, or cache key names.
+10. Caches must enforce capacity bounds, TTLs, and defenses against resource-exhaustion requests.
 
-Một cache hit phải có cùng kết quả bảo mật với việc chạy lại validator tại thời điểm hiện tại, trong phạm vi SLA về trạng thái động đã được định nghĩa.
+A cache hit must yield the exact same security outcome as re-running the validator at the current instant, within defined dynamic-state SLAs.
 
-## 4. Xác định chính xác thứ được cache
+## 4. Defining Exactly What Is Cached
 
-### 4.1. Cache kết quả chữ ký
+### 4.1. Caching Signature Results
 
-Lớp này chỉ ghi nhận rằng signing input và chữ ký của token đã được xác minh bằng một public key/secret cụ thể theo thuật toán cụ thể.
+This layer records only that the token's signing input and signature verified with a specific public key/secret under a specific algorithm.
 
-Khi cache hit, hệ thống vẫn phải thực hiện các kiểm tra còn lại như:
+On a cache hit, the system must still run remaining checks such as:
 
-- issuer và audience theo endpoint;
+- issuer and audience per endpoint;
 - token type/profile;
-- `exp`, `nbf`, `iat` và giới hạn tuổi token;
-- các claim bắt buộc và kiểu dữ liệu;
-- trạng thái thu hồi;
-- sender constraint hoặc request binding nếu profile yêu cầu;
-- authorization theo policy hiện tại.
+- `exp`, `nbf`, `iat`, and token age limits;
+- required claims and data types;
+- revocation status;
+- sender constraint or request binding if required by profile;
+- authorization under current policy.
 
-Lợi ích là giảm phép tính chữ ký, nhưng validator vẫn giữ trách nhiệm kiểm tra claims và trạng thái hiện thời.
+The benefit is skipping signature computation, while the validator remains responsible for checking claims and current state.
 
-### 4.2. Cache kết quả xác minh đầy đủ
+### 4.2. Caching Full Verification Results
 
-Lớp này có thể lưu một kết quả đã xác minh gồm claims đã chuẩn hóa, issuer, audience, profile, thuật toán, key thumbprint, thời điểm xác minh và deadline cache.
+This layer may store a verified outcome containing normalized claims, issuer, audience, profile, algorithm, key thumbprint, verification timestamp, and cache deadline.
 
-Cần bảo đảm các kiểm tra phụ thuộc thời gian hoặc trạng thái động được chạy lại khi cache hit, hoặc entry bị hết hạn/invalidate trước khi các điều kiện đó thay đổi.
+Ensure time-dependent or dynamic-state checks are re-evaluated on cache hits, or entries expire/invalidate before those conditions change.
 
-Ví dụ, nếu entry lưu kết quả `not_revoked`, TTL của entry phải nằm trong giới hạn độ mới của dữ liệu thu hồi. Nếu policy có thể thay đổi ngay lập tức, cache key cần chứa policy version hoặc hệ thống phải phát sự kiện invalidation.
+For instance, if an entry caches a `not_revoked` result, its TTL must fall within revocation data freshness bounds. If policy can change immediately, the cache key needs a policy version or the system must emit invalidation events.
 
-Với proof hoặc assertion có semantics dùng một lần, không cache trạng thái “đã chấp nhận” theo cách bỏ qua thao tác tiêu thụ. Ví dụ, DPoP proof có thể cần kiểm tra `jti` chống replay, nonce server và binding `htm`/`htu`/`ath` trên từng request. Có thể tái sử dụng kết quả tính chữ ký mật mã, nhưng mỗi lần dùng vẫn phải kiểm tra ngữ cảnh request và tiêu thụ trạng thái one-time. Cùng một proof được gửi lần thứ hai phải bị từ chối theo replay policy, kể cả khi chữ ký của nó đang có cache hit.
+For proofs or assertions with single-use semantics, never cache an "accepted" state in a way that skips consumption. For example, a DPoP proof may require per-request replay checking of `jti`, server nonce, and `htm`/`htu`/`ath` binding. Cryptographic signature computation may be reused, yet every use must still validate request context and consume one-time state. Sending the exact same proof a second time must be rejected per replay policy, even when its signature hits cache.
 
-### 4.3. Cache quyết định authorization
+### 4.3. Caching Authorization Decisions
 
-Quyết định allow/deny thường phụ thuộc nhiều hơn token: subject, client, tenant, resource, action, trạng thái tài khoản, quan hệ sở hữu và policy version.
+Allow/deny decisions usually depend on more than the token: subject, client, tenant, resource, action, account status, ownership relations, and policy version.
 
-Nếu cache authorization, key cần phản ánh đủ ngữ cảnh, ví dụ:
+If caching authorization, the key must reflect sufficient context, such as:
 
 - subject reference;
 - client/actor;
 - tenant;
-- resource ID hoặc resource version;
+- resource ID or resource version;
 - action;
 - policy version;
-- các thuộc tính môi trường ảnh hưởng quyết định.
+- environmental attributes affecting the decision.
 
-Không dùng một cache entry “user đã xác thực” để suy ra mọi hành động của user đều được phép. Xác thực token và cấp quyền là hai quyết định riêng.
+Never use a "user authenticated" cache entry to infer that every user action is permitted. Token authentication and permission authorization are two distinct decisions.
 
-## 5. Thiết kế cache key không làm lộ token
+## 5. Designing Cache Keys Without Leaking Tokens
 
-Không dùng raw JWT làm cache key hiển thị trong hệ thống cache phân tán. Cache key có thể xuất hiện trong dashboard, trace, dump, thống kê hoặc công cụ quản trị.
+Never use raw JWTs as visible cache keys in a distributed cache. Cache keys can appear in dashboards, traces, dumps, statistics, or admin tools.
 
-Một cách tạo fingerprint là HMAC trên đúng bytes của token:
+One way to build a fingerprint is HMAC over the exact bytes of the token:
 
 ~~~text
 tokenFingerprint = HMAC-SHA-256(
@@ -111,7 +111,7 @@ tokenFingerprint = HMAC-SHA-256(
 )
 ~~~
 
-Sau đó tạo cache key có namespace:
+Then construct a namespaced cache key:
 
 ~~~text
 cacheKey = (
@@ -125,173 +125,173 @@ cacheKey = (
 )
 ~~~
 
-Các thành phần này có vai trò:
+Roles of these components:
 
-- `issuerId`: ngăn dùng kết quả của issuer A cho issuer B;
-- `tokenProfileId`: tách access token, ID Token, assertion và proof;
-- `expectedAudience`: ngăn dùng kết quả đã xác minh cho resource khác;
-- `verifierPolicyVersion`: vô hiệu hóa entry khi allowlist hoặc quy tắc validation đổi;
-- `issuerConfigVersion`: gắn entry với phiên bản trust configuration/JWKS policy;
-- `tokenFingerprint`: định danh chính xác serialized token.
+- `issuerId`: prevents using Issuer A's results for Issuer B;
+- `tokenProfileId`: separates access tokens, ID Tokens, assertions, and proofs;
+- `expectedAudience`: prevents reusing results verified for a different resource;
+- `verifierPolicyVersion`: invalidates entries when allowlists or validation rules change;
+- `issuerConfigVersion`: binds entries to the trust configuration/JWKS policy version;
+- `tokenFingerprint`: uniquely identifies the serialized token.
 
-HMAC fingerprint key phải được quản lý như secret riêng, không tái sử dụng signing key hoặc encryption key. Khi xoay fingerprint key, cache namespace thay đổi hoặc cache được xóa có kiểm soát.
+The HMAC fingerprint key must be managed as a dedicated secret, never reusing signing or encryption keys. Rotating the fingerprint key changes the cache namespace or triggers controlled cache clearance.
 
-Không chỉ hash payload hoặc `jti` để đại diện token. Hai JWT có cùng claims nhưng chữ ký, header, issuer hoặc key khác nhau không nhất thiết có cùng semantics. Fingerprint của toàn bộ serialized token giúp phân biệt các bytes thực sự được xác minh.
+Never hash only the payload or `jti` to represent a token. Two JWTs with identical claims yet different signatures, headers, issuers, or keys do not necessarily share semantics. Fingerprinting the entire serialized token distinguishes the exact verified bytes.
 
-Không dùng `kid` một mình làm cache key. `kid` không đảm bảo duy nhất giữa issuer, có thể được tái sử dụng sau rotation và không định danh đầy đủ key material. Khi cần gắn cache với khóa, lưu thêm thumbprint hoặc key version đã xác minh.
+Never use `kid` alone as a cache key. `kid` is not guaranteed unique across issuers, may be reused after rotation, and does not fully identify key material. When binding caches to keys, store the verified public key thumbprint or key version.
 
-## 6. Ràng buộc TTL với thời hạn JWT
+## 6. Binding TTL to JWT Expiration
 
-### 6.1. Thời điểm chấp nhận cuối cùng
+### 6.1. Final Acceptance Timestamp
 
-Claim `exp` là thời điểm sau đó JWT không còn được chấp nhận. Nếu validator áp dụng clock-skew leeway, phải xác định rõ thời điểm kết thúc hiệu lực theo policy.
+The `exp` claim specifies the time after which a JWT is no longer accepted. If the validator applies clock-skew leeway, define the exact validity cutoff per policy.
 
-Gọi:
+Let:
 
-- `now`: thời điểm xác minh hiện tại;
-- `exp`: thời điểm hết hạn từ token;
-- `L`: clock-skew leeway được policy cho phép;
-- `Tmax`: TTL cache tối đa.
+- `now`: current verification timestamp;
+- `exp`: expiration timestamp from token;
+- `L`: clock-skew leeway permitted by policy;
+- `Tmax`: maximum cache TTL.
 
-Nếu policy cho phép leeway sau `exp`, deadline chấp nhận tối đa là:
+If policy allows leeway past `exp`, the maximum acceptance deadline is:
 
 \[
 D_{exp} = exp + L
 \]
 
-Thời hạn cache cơ bản:
+Baseline cache lifetime:
 
 \[
 TTL_{exp} = \max(0,\ \min(T_{max}, D_{exp} - now))
 \]
 
-Cách tính này bảo đảm cache entry không sống lâu hơn cửa sổ mà validator có thể chấp nhận token theo chính sách thời gian đã chọn.
+This ensures cache entries never outlive the window during which the validator accepts the token under the chosen time policy.
 
-Nếu hệ thống không áp dụng leeway, đặt `L = 0`. Không tự tăng leeway để bù cho đồng hồ không đồng bộ.
+If the system applies no leeway, set `L = 0`. Never arbitrarily increase leeway to compensate for unsynchronized clocks.
 
-### 6.2. Không cache token đã gần hết hạn quá lâu
+### 6.2. Do Not Cache Near-Expiry Tokens Too Long
 
-Ví dụ:
+Example:
 
-- thời gian hiện tại: 12:00:00;
+- current time: 12:00:00;
 - `exp`: 12:00:20;
 - leeway: 0;
-- TTL cache tối đa: 60 giây.
+- max cache TTL: 60 seconds.
 
-TTL thực tế không thể là 60 giây; nó chỉ còn 20 giây. Token phải bị từ chối từ thời điểm hết hạn, kể cả khi cache entry chưa được dọn vật lý.
+The effective TTL cannot be 60 seconds; only 20 seconds remain. The token must be rejected once expired, even if the cache entry has not yet been physically evicted.
 
-Một cách triển khai an toàn là đặt TTL của entry không vượt quá deadline chấp nhận. Một cách khác là cache lâu hơn nhưng **bắt buộc kiểm tra lại `exp` trên mọi cache hit**; cách thứ hai phức tạp hơn và không được bỏ qua bước kiểm tra thời gian.
+One safe implementation caps entry TTL at the acceptance deadline. Another caches longer while **mandating re-validation of `exp` on every cache hit**; the second approach is more complex and must never skip the time check.
 
-### 6.3. Ràng buộc với tuổi tối đa theo iat
+### 6.3. Binding to Maximum Age via iat
 
-Một số profile đặt giới hạn tuổi token/proof dựa trên `iat`, ngoài `exp`. Nếu token chỉ được chấp nhận trong tối đa `A` giây kể từ lúc phát hành, deadline tuổi tối đa là:
+Some profiles enforce a maximum token/proof age based on `iat`, in addition to `exp`. If a token is accepted for at most `A` seconds after issuance, the maximum age deadline is:
 
 \[
 D_{age} = iat + A + L
 \]
 
-Khi đó:
+Then:
 
 \[
 D_{token} = \min(exp + L,\ iat + A + L)
 \]
 
-Nếu profile yêu cầu `iat` và giới hạn tuổi, cache không được làm token tồn tại lâu hơn deadline này. Mỗi profile có thể có `A` khác nhau; không dùng một giới hạn chung cho mọi loại JWT.
+If the profile requires `iat` and a max age, caching must never allow the token to persist past this deadline. Profiles may differ in `A`; never use one global bound for all JWT types.
 
-### 6.4. TTL bằng không hoặc âm
+### 6.4. Zero or Negative TTL
 
-Nếu `exp` đã qua hoặc deadline tuổi tối đa đã qua, không tạo positive cache entry. Trả kết quả hết hạn theo validator.
+If `exp` or the max-age deadline has passed, create no positive cache entry. Return the expired result from the validator.
 
-Không làm tròn TTL lên một giây nếu điều đó khiến entry sống vượt deadline. Khi chuyển giây sang millisecond hoặc đơn vị TTL của cache, làm tròn theo hướng không kéo dài thời gian chấp nhận.
+Never round TTL up to the nearest second if doing so lets an entry survive past the deadline. When converting seconds to milliseconds or cache TTL units, round in the direction that never extends acceptance.
 
-## 7. Ràng buộc với nbf, iat và clock skew
+## 7. Constraints with nbf, iat, and Clock Skew
 
-`nbf` xác định thời điểm trước đó token chưa được chấp nhận. `iat` là thời điểm phát hành và có thể được dùng để giới hạn tuổi hoặc phát hiện token phát hành trong tương lai.
+`nbf` defines the time before which a token is not yet accepted. `iat` is issuance time and may be used to enforce max age or detect future-issued tokens.
 
-Khi cache kết quả:
+When caching results:
 
-- không tạo positive entry trước khi token thực sự đạt điều kiện `nbf`;
-- trên cache hit, kiểm tra lại thời gian hiện tại nếu entry có thể được dùng qua ranh giới `nbf`, `exp` hoặc max-age;
-- áp dụng cùng một leeway policy ở mọi node;
-- không chấp nhận `iat` nằm trong tương lai vượt ngưỡng;
-- không để một node có đồng hồ chậm chấp nhận token lâu hơn node khác ngoài policy.
+- never create a positive entry before the token satisfies `nbf`;
+- on cache hits, recheck current time if an entry could be used across `nbf`, `exp`, or max-age boundaries;
+- apply an identical leeway policy across all nodes;
+- reject `iat` too far in the future beyond threshold;
+- prevent a slow-clock node from accepting a token longer than other nodes outside policy.
 
-JWT NumericDate thường dựa trên thời gian UTC. Hệ thống cần đồng bộ thời gian giữa issuer, verifier và các node cache. Cache TTL nên dùng bộ đếm thời gian monotonic cho thời lượng trong tiến trình, còn kiểm tra claim vẫn dựa trên clock UTC đã đồng bộ.
+JWT `NumericDate` values are based on UTC time. Synchronize clocks across issuers, verifiers, and cache nodes. Cache TTLs should rely on monotonic timers for in-process durations, whereas claim checks rely on synchronized UTC clocks.
 
-Nếu thời gian hệ thống nhảy lùi hoặc nguồn clock lỗi, không dùng cache để che lỗi. Phát cảnh báo, áp dụng policy thời gian an toàn và tránh kéo dài deadline chấp nhận.
+If system time jumps backward or a clock source fails, never use caches to mask the error. Alert, enforce safe time policies, and avoid extending acceptance deadlines.
 
-## 8. Ràng buộc TTL với trạng thái thu hồi
+## 8. Binding TTL to Revocation Status
 
-JWT không tự có một cơ chế thu hồi tức thời. Một JWT đã ký có thể tiếp tục vượt qua kiểm tra chữ ký đến khi hết hạn, trừ khi hệ thống có thêm trạng thái hoặc cơ chế chặn.
+JWTs do not inherently provide immediate revocation. A signed JWT continues passing signature checks until expiration unless the system introduces state or blocking mechanisms.
 
-Các mô hình thường gặp:
+Common models:
 
-| Mô hình | Cách hoạt động | Đặc điểm |
+| Model | How It Works | Characteristics |
 | --- | --- | --- |
-| Short-lived token | Access token sống ngắn | Giới hạn cửa sổ tồn tại sau khi bị lộ/thu hồi |
-| Denylist theo `jti` | Ghi nhận token cụ thể đã bị thu hồi | Cần tra cứu và namespace theo issuer |
-| Denylist theo fingerprint | Ghi nhận fingerprint token bị thu hồi | Hữu ích khi token không có `jti` đáng tin cậy |
-| Grant/session version | So sánh version trong token với trạng thái hiện tại | Có thể thu hồi nhiều token cùng grant/session |
-| Introspection | Hỏi authorization server về trạng thái token | Có trạng thái tập trung nhưng phát sinh network dependency |
-| Signing key revocation | Ngừng tin một key hoặc key version | Ảnh hưởng tất cả token được ký bằng key đó |
-| Account/client disable | Kiểm tra trạng thái chủ thể hoặc client | Có thể yêu cầu truy vấn trạng thái động |
+| Short-lived token | Short-lived access tokens | Limits window of exposure after compromise/revocation |
+| Denylist by `jti` | Records specific revoked tokens | Requires lookup and issuer namespacing |
+| Denylist by fingerprint | Records revoked token fingerprints | Useful when tokens lack reliable `jti` |
+| Grant/session version | Compares token version against current state | Can revoke all tokens for a grant/session |
+| Introspection | Queries authorization server for token state | Centralized state, introduces network dependency |
+| Signing key revocation | Distrusts a key or key version | Affects all tokens signed with that key |
+| Account/client disable | Checks subject or client status | May require dynamic state lookup |
 
-Nếu hệ thống không kiểm tra denylist, introspection, grant version hoặc trạng thái khóa, không được tuyên bố rằng JWT có thể bị thu hồi tức thời. Trong trường hợp đó, giới hạn thực tế thường là thời hạn token và các biện pháp chặn ở tầng khác.
+If the system does not check denylists, introspection, grant versions, or key status, never claim JWTs can be revoked immediately. In that case, practical bounds are token lifetime and controls at other layers.
 
-## 9. Phân biệt cache trạng thái revoked và not-revoked
+## 9. Distinguishing Cached Revoked vs. Not-Revoked Status
 
-Hai kết quả có rủi ro khác nhau:
+The two outcomes carry different risks:
 
-**Đã thu hồi (revoked):** cache kết quả từ chối thường an toàn để giữ tới khi token hết hạn hoặc trạng thái được cập nhật lại. Nếu giữ lâu hơn cần thiết, tác động chủ yếu là từ chối một token đã được cấp lại hợp lệ do nhầm lẫn; do đó phải namespace và version chính xác.
+**Revoked:** caching a rejection is usually safe until token expiration or state renewal. Keeping it longer than necessary primarily risks falsely rejecting a validly reissued credential; therefore, namespace and version carefully.
 
-**Chưa thu hồi (not revoked):** đây là kết quả âm tính của truy vấn thu hồi. Nếu cache kết quả này quá lâu, token đã bị thu hồi có thể tiếp tục được chấp nhận.
+**Not revoked:** this is a negative revocation-query outcome. Caching it too long allows revoked tokens to remain accepted.
 
-Ví dụ, revocation store ghi token bị thu hồi lúc 12:00:00. Resource server vẫn giữ cache `not_revoked` đến 12:05:00. Nếu không có invalidation, hệ thống có thể chấp nhận token thêm gần 5 phút.
+For example, the revocation store marks a token revoked at 12:00:00. A resource server retains a `not_revoked` cache entry until 12:05:00. Without invalidation, the system may accept the token for nearly 5 extra minutes.
 
-Vì vậy, với kết quả `not_revoked`, đặt:
+Therefore, for `not_revoked` results, set:
 
 \[
 D_{revocation} = checkedAt + T_{revocationCacheMax}
 \]
 
-`T_revocationCacheMax` phải nhỏ hơn hoặc bằng độ trễ thu hồi tối đa mà hệ thống cam kết, sau khi tính cả propagation và invalidation delay.
+`T_revocationCacheMax` must be less than or equal to the committed maximum revocation delay, accounting for propagation and invalidation latency.
 
-Không cache lỗi truy vấn revocation store thành `not_revoked`. Timeout, connection failure hoặc response không hợp lệ là trạng thái **unknown**, không phải bằng chứng token chưa bị thu hồi.
+Never cache revocation-store query failures as `not_revoked`. Timeouts, connection failures, or invalid responses represent **unknown** status, not proof the token is unrevoked.
 
-## 10. Xác định thời hạn cache cuối cùng
+## 10. Determining the Final Cache Expiration
 
-Một positive cache entry chỉ nên tồn tại đến thời điểm sớm nhất trong các deadline có liên quan.
+A positive cache entry must persist only until the earliest relevant deadline.
 
-Ví dụ:
+For example:
 
-- `D_exp`: thời điểm hết cửa sổ chấp nhận của token;
-- `D_age`: thời điểm vượt max token age nếu profile có quy định;
-- `D_rev`: thời điểm kết quả not-revoked cần được làm mới;
-- `D_key`: thời điểm key/trust material phải được xem xét lại theo policy;
-- `D_policy`: thời điểm policy/configuration hiện tại hết hiệu lực;
-- `D_max`: giới hạn TTL vận hành.
+- `D_exp`: end of token acceptance window;
+- `D_age`: max token age cutoff if defined by profile;
+- `D_rev`: when `not-revoked` status must be refreshed;
+- `D_key`: when key/trust material must be re-evaluated per policy;
+- `D_policy`: when current policy/configuration expires;
+- `D_max`: operational maximum TTL cap.
 
-Deadline cuối:
+Final deadline:
 
 \[
 D_{cache} = \min(D_{exp}, D_{age}, D_{rev}, D_{key}, D_{policy}, D_{max})
 \]
 
-TTL còn lại:
+Remaining TTL:
 
 \[
 TTL = \max(0,\ D_{cache} - now)
 \]
 
-Chỉ đưa vào phép tính các deadline thực sự áp dụng. Nếu profile không có max-age, bỏ `D_age`. Nếu không có trạng thái thu hồi trực tuyến, đừng tự tạo `D_rev`; thay vào đó tài liệu hóa rằng khả năng thu hồi bị giới hạn bởi TTL token hoặc key policy.
+Include only deadlines that actually apply. If a profile has no max-age, omit `D_age`. If there is no online revocation check, do not fabricate `D_rev`; instead document that revocation is bounded by token TTL or key policy.
 
-Nếu cache hit vẫn kiểm tra lại một điều kiện, có thể không cần giới hạn entry bởi deadline của chính điều kiện đó; tuy nhiên không được bỏ qua các deadline trạng thái mà entry đang đại diện.
+If a cache hit re-evaluates a particular condition directly, the entry need not be bounded by that condition's deadline; however, never omit deadlines for state that the cache entry substitutes for.
 
-## 11. Thu hồi theo jti, fingerprint và grant
+## 11. Revocation by jti, Fingerprint, and Grant
 
-### 11.1. Denylist theo jti
+### 11.1. Denylist by jti
 
-Nếu token profile cung cấp `jti` và issuer bảo đảm tính duy nhất trong phạm vi thích hợp, có thể tạo revocation key:
+If the token profile provides `jti` and the issuer guarantees uniqueness within the appropriate scope, you can build a revocation key:
 
 ~~~text
 revocationKey = namespace(
@@ -301,232 +301,232 @@ revocationKey = namespace(
 )
 ~~~
 
-Không dùng `jti` đơn lẻ trên toàn hệ thống. Hai issuer có thể sinh cùng giá trị; cùng một issuer có thể có nhiều profile hoặc namespace khác nhau.
+Never use bare `jti` globally across the whole system. Two issuers can generate identical values; one issuer can have distinct profiles or namespaces.
 
-Denylist entry thường cần tồn tại tới hết cửa sổ token có thể được chấp nhận. Không xóa entry ngay tại `exp` nếu verifier còn áp dụng leeway. Nếu token bị thu hồi trước `exp`, entry phải được giữ đủ lâu để mọi verifier từ chối token đó.
+Denylist entries usually must survive until the end of the token's acceptance window. Do not purge the entry right at `exp` if verifiers apply leeway. When a token is revoked prior to `exp`, retain the entry long enough for every verifier to reject it.
 
-### 11.2. Denylist theo token fingerprint
+### 11.2. Denylist by Token Fingerprint
 
-Nếu token không có `jti`, hoặc `jti` không đủ tin cậy, có thể dùng HMAC fingerprint của serialized token. Cách này định danh đúng token bytes mà không lưu raw credential trong kho thu hồi.
+If tokens lack `jti`, or `jti` is untrusted, use an HMAC fingerprint of the serialized token. This identifies exact token bytes without storing raw credentials in the revocation store.
 
-Cần quản lý HMAC key version. Khi xoay key, hệ thống phải có chiến lược tra cứu tương thích cho entry cũ trong thời gian còn hiệu lực hoặc chủ động migrate/invalidate theo kế hoạch.
+Manage HMAC key versions. During key rotation, maintain compatible lookups for old entries while tokens remain valid, or proactively migrate/invalidate as planned.
 
-### 11.3. Grant hoặc session version
+### 11.3. Grant or Session Version
 
-Một token có thể mang claim như session/grant version. Resource server so sánh version đó với trạng thái hiện tại của grant/session.
+A token can carry a claim like session/grant version. Resource servers compare that version against current grant/session state.
 
-Khi revoke grant hoặc logout toàn bộ session, tăng version hoặc đánh dấu grant revoked. Các token mang version cũ bị từ chối.
+Upon grant revocation or full-session logout, increment the version or mark the grant revoked. Tokens bearing older versions are rejected.
 
-Cache kết quả version phải có TTL phù hợp với revocation SLA. Nếu cache version cũ 10 phút, việc tăng version ở authorization server chưa chắc có hiệu lực ngay tại resource server.
+Caches of version state must have TTLs matching the revocation SLA. If an old version stays cached for 10 minutes, incrementing the version at the authorization server will not take immediate effect at resource servers.
 
-## 12. Cache invalidation khi thu hồi
+## 12. Cache Invalidation on Revocation
 
-Có ba cách thường được kết hợp:
+Three approaches are commonly combined:
 
-**TTL ngắn:** bảo đảm trạng thái cũ tự hết hạn trong giới hạn đã chọn. Cách này đơn giản nhưng tạo độ trễ thu hồi tối đa gần bằng TTL.
+**Short TTL:** guarantees stale state expires naturally within the chosen bound. Simple, but creates maximum revocation delay close to TTL.
 
-**Push invalidation:** revocation service phát sự kiện khi token/grant/session bị thu hồi. Các node xóa entry liên quan. Cần xử lý mất kết nối, sự kiện trùng, sai thứ tự và node vừa khởi động.
+**Push invalidation:** the revocation service emits events when tokens/grants/sessions are revoked. Nodes purge matching entries. Must handle disconnects, duplicate events, out-of-order delivery, and newly started nodes.
 
-**Versioned namespace:** cache key chứa revocation epoch, grant version hoặc policy version. Khi version tăng, entry cũ không còn được tra cứu dù chưa bị xóa vật lý.
+**Versioned namespace:** cache keys include revocation epoch, grant version, or policy version. When versions increment, stale entries become unreachable even before physical eviction.
 
-Mô hình vận hành tốt thường dùng push invalidation để giảm độ trễ và TTL làm giới hạn an toàn khi event bị mất. Versioned namespace giúp tránh phải quét toàn bộ cache.
+A solid operational pattern uses push invalidation to cut latency alongside TTL as a safety ceiling if events drop. Versioned namespaces avoid scanning entire caches.
 
-Sự kiện invalidation nên có:
+Invalidation events should carry:
 
-- issuer và profile namespace;
-- token `jti` hoặc grant/session reference đã giả danh hóa;
-- version/sequence number;
-- thời điểm phát sinh;
+- issuer and profile namespace;
+- token `jti` or pseudonymized grant/session reference;
+- monotonic version/sequence number;
+- timestamp;
 - reason code;
-- phạm vi ảnh hưởng.
+- affected scope.
 
-Không đưa raw JWT vào sự kiện. Consumer phải xử lý idempotent và bỏ qua event cũ hơn version hiện tại.
+Never include raw JWTs in events. Consumers must process events idempotently and ignore events older than current version.
 
-## 13. Key rotation và thu hồi signing key
+## 13. Key Rotation and Signing Key Revocation
 
-Cache kết quả xác minh có thể giữ một token là hợp lệ ngay cả sau khi khóa ký bị loại khỏi JWKS. Đây là lý do phải ràng buộc entry với key identity và trust configuration.
+A verification-result cache can keep treating a token as valid even after the signing key disappears from JWKS. This is why entries must bind to key identity and trust configuration.
 
-Một entry nên lưu:
+An entry should retain:
 
 - issuer ID;
-- `kid` đã chọn;
-- key thumbprint hoặc key version;
-- thuật toán;
+- selected `kid`;
+- key thumbprint or key version;
+- algorithm;
 - JWKS/configuration version;
-- thời điểm key được xác minh;
-- deadline hoặc policy cho key trust.
+- key verification timestamp;
+- key trust deadline or policy.
 
-`kid` chỉ là nhãn chọn khóa, không đủ để nhận diện key material. Nếu cùng `kid` được tái sử dụng với khóa khác, cache cũ có thể gây nhầm lẫn. Hãy dùng thumbprint hoặc version của public key đã xác minh.
+`kid` is solely a selection label, insufficient to identify key material. If the same `kid` is reused for a different key, stale caches can cause confusion. Use the thumbprint or version of the verified public key.
 
-Khi rotation bình thường:
+During normal rotation:
 
-1. Issuer công bố key mới trong JWKS.
-2. Verifier tải key set và cập nhật version.
-3. Token mới được ký bằng key mới.
-4. Trong giai đoạn overlap, token dùng key cũ vẫn được chấp nhận theo policy.
-5. Khi key cũ bị loại và hết thời gian chuyển tiếp, invalidation hoặc version change làm cache entry cũ không còn hợp lệ.
+1. Issuer publishes the new key in JWKS.
+2. Verifier fetches the key set and updates version.
+3. New tokens are signed with the new key.
+4. During overlap, tokens using the old key remain accepted per policy.
+5. Once the old key is removed and the transition window ends, invalidation or version change renders old cache entries invalid.
 
-Khi key compromise:
+During key compromise:
 
-- đánh dấu key thumbprint/version bị thu hồi;
-- phát invalidation tới mọi node/region;
-- không chờ TTL JWKS thông thường nếu sự cố cần xử lý khẩn cấp;
-- từ chối token ký bằng key bị compromise;
-- kiểm tra các cache và downstream decision cache có liên quan;
-- theo dõi thời gian từ lúc phát lệnh revoke tới lần từ chối thực tế cuối cùng.
+- mark the key thumbprint/version revoked;
+- push invalidation across all nodes/regions;
+- do not wait for routine JWKS TTL when the incident demands urgent containment;
+- reject tokens signed by the compromised key;
+- inspect related caches and downstream decision caches;
+- track elapsed time from revocation issuance to the final actual acceptance/rejection.
 
-Nếu cache verification không thể bị invalidated khẩn cấp, TTL của nó chính là một phần của cửa sổ ảnh hưởng khi signing key bị lộ.
+If verification caches cannot be emergency-invalidated, their TTL directly extends the exposure window of a compromised signing key.
 
-## 14. Version hóa policy và cấu hình verifier
+## 14. Versioning Verifier Policy and Configuration
 
-Kết quả cache có thể trở nên sai khi policy đổi dù token và chữ ký không đổi.
+Cached outcomes become wrong when policies change, even if tokens and signatures stay identical.
 
-Các thay đổi có thể ảnh hưởng:
+Impacting changes include:
 
-- allowlist thuật toán;
-- issuer allowlist;
+- algorithm allowlists;
+- issuer allowlists;
 - expected audience;
-- token profile hoặc `typ`;
-- claim bắt buộc;
-- clock skew và max token age;
+- token profile or `typ`;
+- required claims;
+- clock skew and max token age;
 - key size/curve policy;
-- quy tắc sender constraint;
+- sender-constraint rules;
 - revocation policy;
-- tenant/resource mapping.
+- tenant/resource mappings.
 
-Gắn `verifierPolicyVersion` vào cache key. Khi policy thay đổi, tăng version hoặc tạo namespace mới. Không chỉ dựa vào việc đợi TTL cũ hết hạn nếu thay đổi là một yêu cầu bảo mật khẩn cấp.
+Include `verifierPolicyVersion` in the cache key. When policies change, bump the version or rotate namespaces. Do not rely purely on waiting out old TTLs if the change addresses an urgent security requirement.
 
-Cần có quy trình rollout version nhất quán giữa các node. Nếu một số node dùng version mới và số khác vẫn dùng version cũ, kết quả có thể khác nhau theo node. Theo dõi version đang chạy và có thể loại node chưa cập nhật khỏi traffic nhạy cảm.
+Maintain consistent version rollouts across nodes. If some nodes run the new version while others run the old one, decisions can diverge by node. Monitor active versions and consider draining un-updated nodes from sensitive traffic.
 
-## 15. Negative caching và bảo vệ khỏi cache poisoning
+## 15. Negative Caching and Cache Poisoning Protection
 
-### 15.1. Cache token không hợp lệ
+### 15.1. Caching Invalid Tokens
 
-Có thể cache một số kết quả từ chối xác định, ví dụ:
+Certain deterministic rejections may be cached, such as:
 
-- cấu trúc token sai;
-- chữ ký không hợp lệ;
-- thuật toán bị policy cấm;
-- `kid` không tồn tại sau lần refresh JWKS có kiểm soát;
-- token profile không được endpoint hỗ trợ.
+- malformed token structure;
+- invalid signature;
+- policy-disallowed algorithm;
+- nonexistent `kid` after a bounded JWKS refresh;
+- unsupported token profile for the endpoint.
 
-TTL nên ngắn và dung lượng phải giới hạn. Attacker có thể gửi vô số token ngẫu nhiên để làm đầy negative cache.
+TTLs must be short and capacity strictly bounded. Attackers can send endless random tokens to fill negative caches.
 
-Không cache một lỗi hạ tầng tạm thời như thể token chắc chắn không hợp lệ. Ví dụ JWKS endpoint timeout là `verification_dependency_unavailable`, không phải `invalid_signature`. Khi dependency hoạt động lại, validator phải có cơ hội thử lại.
+Never cache transient infrastructure failures as permanent token invalidity. For instance, a JWKS endpoint timeout is `verification_dependency_unavailable`, not `invalid_signature`. When dependencies recover, the validator must have a chance to retry.
 
-### 15.2. Cache unknown kid
+### 15.2. Caching Unknown kid
 
-Unknown `kid` có thể kích hoạt refresh JWKS. Nếu mỗi request với `kid` khác nhau đều gọi JWKS endpoint, attacker có thể gây refresh storm.
+An unknown `kid` can trigger a JWKS refresh. If every request with a distinct `kid` hits the JWKS endpoint, an attacker can trigger a refresh storm.
 
-Biện pháp:
+Mitigations:
 
-- single-flight refresh theo issuer;
-- rate limit số lần refresh;
-- negative cache unknown `kid` trong khoảng ngắn;
-- giới hạn số `kid` và độ dài header;
-- không fetch URL do token cung cấp;
-- sau khi JWKS refresh thành công, kiểm tra lại key;
-- nếu vẫn không có, từ chối token.
+- single-flight refresh per issuer;
+- rate-limit refreshes;
+- short negative caching for missing `kid`;
+- cap `kid` count and header length;
+- never fetch URLs provided by tokens;
+- recheck keys after a successful JWKS refresh;
+- if still absent, reject the token.
 
-Negative cache phải được invalidated khi JWKS version đổi, để key mới vừa được công bố không bị từ chối kéo dài.
+Negative caches must invalidate whenever the JWKS version changes, ensuring newly published keys are not rejected longer than needed.
 
-### 15.3. Không cache trạng thái unknown thành valid
+### 15.3. Never Cache Unknown Status as Valid
 
-Nếu revocation service, JWKS endpoint hoặc policy service không phản hồi, kết quả là unknown. Không chuyển unknown thành `not_revoked`, `trusted_key` hoặc `valid_token` chỉ để tăng availability.
+If the revocation service, JWKS endpoint, or policy service fails to respond, the state is unknown. Never coerce unknown to `not_revoked`, `trusted_key`, or `valid_token` merely to boost availability.
 
-Chính sách xử lý lỗi phải được quyết định theo rủi ro của endpoint. Với thao tác nhạy cảm, fail closed thường là lựa chọn cần thiết khi không thể xác minh trạng thái bắt buộc.
+Failure policies must match endpoint risk. For sensitive operations, failing closed is typically mandatory when required state cannot be confirmed.
 
-## 16. Cache phân tán, nhất quán và nhiều vùng
+## 16. Distributed Caching, Consistency, and Multi-Region
 
-Trong hệ thống nhiều node, cache local có thể khiến mỗi node có một trạng thái khác nhau. Ví dụ node A nhận sự kiện revoke và xóa entry, nhưng node B chưa nhận được sự kiện và vẫn trả cache hit.
+In multi-node deployments, local caches can diverge across nodes. For example, Node A receives a revoke event and evicts the entry, while Node B misses the event and continues returning a cache hit.
 
-Các câu hỏi phải trả lời:
+Questions to answer:
 
-- revocation state có consistency model nào?
-- invalidation event được retry và replay ra sao?
-- node mới khởi động lấy version hiện tại bằng cách nào?
-- cache local có được dùng khi distributed cache mất kết nối không?
-- multi-region có thể chấp nhận stale state tối đa bao lâu?
-- event cũ hoặc đến sai thứ tự có thể làm trạng thái quay lùi không?
+- What consistency model governs revocation state?
+- How are invalidation events retried and replayed?
+- How does a newly booted node learn the current version?
+- Can local caches operate when the distributed cache disconnects?
+- What maximum stale state can multi-region deployments tolerate?
+- Can stale or out-of-order events roll state backward?
 
-Dùng sequence/version đơn điệu để ngăn event cũ ghi đè trạng thái mới. Khi node mất kết nối quá thời hạn cho phép, nó phải làm mới trạng thái trước khi tiếp tục chấp nhận token ở endpoint yêu cầu thu hồi gần thời gian thực.
+Use monotonic sequence/version numbers so old events never overwrite newer state. When a node stays disconnected past its allowed window, it must resynchronize state before resuming token acceptance on endpoints requiring near-real-time revocation.
 
-Không coi eventual consistency là đủ cho mọi use case. Nếu nghiệp vụ yêu cầu thu hồi gần như tức thời, cần kho trạng thái có consistency phù hợp hoặc introspection trực tuyến; cache phải có cơ chế invalidation và giới hạn stale rõ ràng.
+Do not assume eventual consistency suffices for every use case. If the business requires near-instant revocation, use a state store with matching consistency or online introspection; caches must enforce clear invalidation and staleness limits.
 
-## 17. Cache outage và lựa chọn fail-open/fail-closed
+## 17. Cache Outages and Fail-Open / Fail-Closed Choices
 
-Phân biệt cache kết quả xác minh với kho trạng thái bảo mật:
+Distinguish verification-result caches from security state stores:
 
-| Thành phần lỗi | Cách xử lý có thể cân nhắc |
+| Failing Component | Considerations |
 | --- | --- |
-| Verification cache không sẵn sàng | Bỏ qua cache và xác minh mật mã trực tiếp bằng khóa tin cậy |
-| JWKS cache không sẵn sàng nhưng key set còn trong cache hợp lệ | Dùng stale key chỉ trong giới hạn policy được phê duyệt |
-| Không có khóa tin cậy và JWKS endpoint lỗi | Không thể xác minh chữ ký; từ chối hoặc trả lỗi dependency |
-| Revocation store lỗi | Không coi token là chưa thu hồi; fail closed với endpoint yêu cầu trạng thái này |
-| Invalidation bus lỗi | Giới hạn thời gian dùng cache stale; đồng bộ lại version trước khi tiếp tục |
-| Authorization cache lỗi | Tính lại policy nếu có đủ dữ liệu; không tự động allow |
-| Policy/configuration service lỗi | Dùng cấu hình đã version hóa trong thời hạn an toàn hoặc từ chối theo policy |
+| Verification cache unavailable | Bypass cache and verify cryptographically using trusted keys |
+| JWKS cache unavailable, valid key set still cached | Use stale keys strictly within approved policy limits |
+| No trusted key and JWKS endpoint failing | Cannot verify signature; reject or return dependency error |
+| Revocation store failing | Never assume unrevoked; fail closed on endpoints requiring this check |
+| Invalidation bus failing | Bound stale cache lifetime; resynchronize version before continuing |
+| Authorization cache failing | Re-evaluate policy if data suffices; never auto-allow |
+| Policy/config service failing | Use versioned config within safe lifetime or reject per policy |
 
-Verification cache chỉ bỏ qua phép tính đã có kết quả. Nếu cache miss và hệ thống có thể xác minh trực tiếp bằng key đã tin cậy, hãy làm như vậy.
+A verification cache only skips recomputing already-verified results. On cache misses when trusted keys are available, verify directly.
 
-Nếu cache là nơi duy nhất lưu revocation state hoặc grant version, cache outage có ý nghĩa bảo mật khác. Không áp dụng một quy tắc fail-open chung cho tất cả các loại cache.
+When a cache is the sole repository of revocation state or grant versions, cache outages carry different security implications. Never apply one blanket fail-open rule across all cache types.
 
-## 18. Dung lượng, eviction và chống cache stampede
+## 18. Capacity, Eviction, and Stampede Prevention
 
-Cache cần giới hạn:
+Caches must bound:
 
-- số entry tổng và theo issuer/tenant;
-- kích thước claims/metadata mỗi entry;
-- tổng bộ nhớ;
-- TTL tối đa;
-- số lần refresh JWKS đồng thời;
-- số request đang chờ cùng một key;
-- tốc độ tạo negative entry.
+- total entries and entries per issuer/tenant;
+- claim/metadata size per entry;
+- total memory footprint;
+- maximum TTL;
+- concurrent JWKS refreshes;
+- requests waiting on the same key;
+- rate of negative entry creation.
 
-Dùng LRU/LFU hoặc policy eviction phù hợp, nhưng eviction không được làm suy yếu kiểm tra. Khi entry bị eviction, hệ thống phải xác minh lại token hoặc truy vấn trạng thái cần thiết.
+Use LRU/LFU or suitable eviction policies, ensuring eviction never weakens validation. When an entry is evicted, re-verify the token or re-query required state.
 
-Để chống cache stampede:
+To prevent cache stampedes:
 
-- single-flight: nhiều request cùng token chỉ tạo một lần xác minh/refresh đồng thời;
-- request coalescing theo issuer hoặc key;
-- jitter giảm TTL theo hướng hết hạn sớm, không bao giờ kéo dài deadline;
-- giới hạn concurrency và timeout;
-- circuit breaker cho dependency bên ngoài;
-- stale-while-revalidate chỉ khi policy cho phép và không áp dụng cho trạng thái thu hồi nhạy cảm mà không có giới hạn stale.
+- single-flight: concurrent requests for the same token trigger one verification/refresh;
+- request coalescing per issuer or key;
+- jitter that shortens TTL toward earlier expiration, never extending deadlines;
+- bounded concurrency and timeouts;
+- circuit breakers for external dependencies;
+- `stale-while-revalidate` only when policy allows and never on sensitive revocation state without staleness bounds.
 
-Không dùng stale-while-revalidate để tiếp tục chấp nhận token đã bị revoke nếu SLA yêu cầu thu hồi tức thời.
+Never use `stale-while-revalidate` to keep accepting revoked tokens when the SLA requires prompt revocation.
 
-## 19. Quan sát hiệu năng và độ trễ thu hồi
+## 19. Observing Performance and Revocation Latency
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `jwt_verify_cache_hit_total` | Số cache hit cho kết quả xác minh |
-| `jwt_verify_cache_miss_total` | Số cache miss |
-| `jwt_verify_duration_seconds` | Thời gian xác minh khi miss |
-| `jwt_verify_cache_entry_ttl_seconds` | TTL còn lại hoặc bucket TTL |
-| `jwt_revocation_lookup_duration_seconds` | Chi phí kiểm tra trạng thái thu hồi |
-| `jwt_revocation_cache_hit_total` | Hit của revocation state cache |
-| `jwt_revocation_invalidation_delay_seconds` | Độ trễ từ revoke event tới invalidation |
-| `jwt_key_cache_version` | Phiên bản key set đang dùng |
-| `jwt_unknown_kid_refresh_total` | Số lần refresh do unknown key |
-| `jwt_cache_eviction_total` | Số entry bị eviction |
-| `jwt_cache_dependency_error_total` | Lỗi dependency của cache/store |
+| `jwt_verify_cache_hit_total` | Cache hits for verification results |
+| `jwt_verify_cache_miss_total` | Cache misses |
+| `jwt_verify_duration_seconds` | Verification duration on misses |
+| `jwt_verify_cache_entry_ttl_seconds` | Remaining TTL or TTL bucket |
+| `jwt_revocation_lookup_duration_seconds` | Cost of revocation state lookup |
+| `jwt_revocation_cache_hit_total` | Hits on revocation state cache |
+| `jwt_revocation_invalidation_delay_seconds` | Delay from revoke event to invalidation |
+| `jwt_key_cache_version` | Active key set version |
+| `jwt_unknown_kid_refresh_total` | Refreshes triggered by unknown keys |
+| `jwt_cache_eviction_total` | Evicted entries |
+| `jwt_cache_dependency_error_total` | Cache/store dependency errors |
 
-Không dùng raw token, token fingerprint, `jti`, email hoặc subject làm metric label. Dùng label có cardinality thấp như issuer alias, profile, algorithm, result class và region.
+Never use raw tokens, token fingerprints, `jti`, emails, or subjects as metric labels. Use low-cardinality labels like issuer alias, profile, algorithm, result class, and region.
 
-Đo độ trễ thu hồi đầu-cuối:
+Measure end-to-end revocation delay:
 
 \[
 RevocationDelay = t_{lastAcceptedAfterRevoke} - t_{revokeRequested}
 \]
 
-Mục tiêu là giá trị này không vượt SLA đã định. Theo dõi p50/p95/p99 và giá trị lớn nhất; trung bình có thể che giấu một node hoặc region bị stale lâu.
+The goal is keeping this value within the committed SLA. Track p50/p95/p99 and maximum; averages can hide one stale node or region.
 
-Cần phân biệt cache hit ratio cao với hệ thống an toàn. Hit ratio cao không có ý nghĩa nếu cache giữ kết quả chấp nhận quá lâu hoặc invalidation không hoạt động.
+Distinguish high cache hit ratios from a secure system. A high hit ratio means nothing if caches retain positive results too long or invalidation fails.
 
-## 20. Mã giả tạo và sử dụng positive validation cache
+## 20. Pseudocode for Creating and Using a Positive Validation Cache
 
 ~~~text
 function validateJwt(request, token):
@@ -583,171 +583,170 @@ function validateJwt(request, token):
     return verifiedClaims(claims)
 ~~~
 
-Đây là pseudocode minh họa. Các hàm thời gian, revocation, issuer selection và key trust phải tuân thủ đúng profile. Nếu cache hit không kiểm tra lại trạng thái thu hồi, entry phải có deadline được giới hạn theo độ mới tối đa của trạng thái `not_revoked` và phải được invalidated khi có sự kiện revoke.
+This is illustrative pseudocode. Time, revocation, issuer selection, and key trust functions must match the exact profile. If a cache hit skips re-checking revocation state, the entry's deadline must be bounded by `not_revoked` max freshness and must be invalidated on revoke events.
 
-Không trả `ACCEPT` chỉ vì entry tồn tại. Phải kiểm tra phiên bản policy, trust material và mọi điều kiện động mà entry không bảo đảm.
+Never return `ACCEPT` simply because an entry exists. Verify policy version, trust material, and any dynamic condition not guaranteed by the entry.
 
-## 21. Sơ đồ luồng xác minh có cache
+## 21. Cached Verification Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Parse giới hạn kích thước và chọn profile"]
-    B --> C["Chọn issuer từ trust configuration"]
-    C --> D["Tạo fingerprint HMAC và cache key"]
+    A["Receive JWT"] --> B["Bounded parse and select profile"]
+    B --> C["Select issuer from trust configuration"]
+    C --> D["Compute HMAC fingerprint and cache key"]
     D --> E{"Verification cache hit?"}
-    E -- "Có" --> F["Kiểm tra policy/key version và time claims"]
-    F --> G["Kiểm tra revocation freshness hoặc tra cứu lại"]
-    G --> H{"Mọi điều kiện còn hợp lệ?"}
-    H -- "Có" --> I["Trả verified claims"]
-    H -- "Không" --> J["Xóa entry và chạy validation đầy đủ"]
-    E -- "Không" --> J
-    J --> K["Lấy key từ JWKS tin cậy"]
-    K --> L["Verify chữ ký và token profile"]
-    L --> M["Kiểm tra revocation"]
-    M --> N{"Hợp lệ và chưa revoke?"}
-    N -- "Không" --> O["Từ chối"]
-    N -- "Có" --> P["Tính deadline cache tối đa"]
-    P --> Q["Lưu entry nếu TTL dương"]
+    E -- "Yes" --> F["Check policy/key version and time claims"]
+    F --> G["Check revocation freshness or re-query"]
+    G --> H{"All conditions still valid?"}
+    H -- "Yes" --> I["Return verified claims"]
+    H -- "No" --> J["Delete entry and run full validation"]
+    E -- "No" --> J
+    J --> K["Fetch key from trusted JWKS"]
+    K --> L["Verify signature and token profile"]
+    L --> M["Check revocation"]
+    M --> N{"Valid and not revoked?"}
+    N -- "No" --> O["Reject"]
+    N -- "Yes" --> P["Compute max cache deadline"]
+    P --> Q["Store entry if TTL is positive"]
     Q --> I
 ~~~
 
-Cache hit bỏ qua công việc đã được chứng minh còn hiệu lực; các kiểm tra phụ thuộc thời gian, trust version và trạng thái thu hồi vẫn phải được bảo đảm.
+Cache hits skip work already proven valid; time-dependent checks, trust versions, and revocation state must still be guaranteed.
 
-## 22. Ví dụ tính TTL và độ trễ thu hồi
+## 22. Example Calculation of TTL and Revocation Delay
 
-Giả sử:
+Suppose:
 
 - `now` = 10:00:00;
 - `exp` = 10:05:00;
-- clock skew leeway = 10 giây;
-- max verification cache TTL = 60 giây;
-- revocation status vừa được kiểm tra tại 10:00:00;
-- max age của kết quả `not_revoked` = 15 giây;
-- key trust và policy còn hiệu lực lâu hơn.
+- clock skew leeway = 10 seconds;
+- max verification cache TTL = 60 seconds;
+- revocation status was just checked at 10:00:00;
+- max age of `not_revoked` result = 15 seconds;
+- key trust and policy remain valid longer.
 
-Khi đó:
+Then:
 
-- deadline token theo policy = 10:05:10;
-- deadline cache tối đa = 10:01:00;
-- deadline revocation freshness = 10:00:15.
+- policy token deadline = 10:05:10;
+- max cache deadline = 10:01:00;
+- revocation freshness deadline = 10:00:15.
 
-Deadline cuối cùng là 10:00:15, vì đây là điều kiện hết hạn sớm nhất. TTL thực tế là 15 giây.
+The final deadline is 10:00:15, as it expires earliest. Effective TTL is 15 seconds.
 
-Nếu token bị thu hồi lúc 10:00:07 và invalidation event bị mất, cache `not_revoked` có thể vẫn được dùng tới 10:00:15. Độ trễ tối đa trong ví dụ là 8 giây kể từ lúc revoke. Nếu hệ thống cần độ trễ dưới 1 giây, TTL 15 giây không đáp ứng SLA; cần invalidation đáng tin cậy hơn hoặc kiểm tra trạng thái trực tuyến.
+If the token is revoked at 10:00:07 and the invalidation event drops, the `not_revoked` cache entry could still be served until 10:00:15. Maximum delay in this example is 8 seconds after revocation. If the system requires under 1-second delay, a 15-second TTL fails the SLA; more reliable invalidation or online state checks are needed.
 
-Ví dụ cho thấy TTL phải được suy ra từ yêu cầu thu hồi và thời hạn token, không chọn chỉ dựa trên hit ratio.
+This example demonstrates that TTL must derive from revocation requirements and token lifetime, not hit ratio alone.
 
-## 23. Kiểm thử cache và ràng buộc thời hạn/thu hồi
+## 23. Testing Caches and Expiration/Revocation Constraints
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Group | Test Case | Expected Result |
 | --- | --- | --- |
-| Positive cache | Token hợp lệ được xác minh lần đầu, request lặp lại | Cache hit, kết quả vẫn đúng profile |
-| Cache isolation | Cùng token gọi endpoint có audience khác | Không tái sử dụng entry sai audience |
-| Profile isolation | ID Token được gửi tới endpoint access token | Không dùng cache entry của ID Token |
-| One-time proof | DPoP proof giống hệt được gửi lần thứ hai khi signature cache hit | Replay bị từ chối; cache không bỏ qua `jti`/nonce consume |
-| Issuer isolation | Hai issuer có cùng `kid` | Không dùng chéo cache/key |
-| Policy version | Allowlist hoặc claim policy thay đổi | Entry version cũ không còn được dùng |
-| Expiry | Cache entry gần `exp` | TTL không vượt deadline chấp nhận |
-| Expiry boundary | Request tại/sau thời điểm hết hạn | Từ chối theo quy tắc thời gian |
-| Max age | `iat` vượt tuổi tối đa | Từ chối dù cache entry cũ còn tồn tại |
-| Nbf | Token chưa tới `nbf` | Không tạo positive entry |
-| Revocation | Token bị revoke khi cache `not_revoked` còn sống | Invalidation hoặc TTL buộc từ chối trong SLA |
-| Grant revoke | Grant version tăng | Token mang version cũ bị từ chối |
-| Key revoke | Key thumbprint bị thu hồi | Cache entry ký bằng key đó bị vô hiệu hóa |
-| Key rotation | Key cũ/mới trong overlap | Chấp nhận đúng giai đoạn policy |
-| Unknown kid | Nhiều request với `kid` lạ | Refresh JWKS có rate limit/single-flight |
-| Revocation outage | Kho thu hồi timeout | Không biến trạng thái unknown thành not-revoked |
-| Cache outage | Verification cache ngừng hoạt động | Xác minh trực tiếp nếu dependencies tin cậy còn sẵn sàng |
-| Distributed invalidation | Node A nhận revoke, node B bị mất event | B làm mới version trong giới hạn stale |
-| Out-of-order event | Event version cũ đến sau event mới | Không làm trạng thái quay lùi |
-| Cache poisoning | Token/context khác tạo cache key tương tự theo input | Namespace/fingerprint ngăn dùng chéo |
-| Capacity | Attacker gửi nhiều token ngẫu nhiên | Cache bounded, không cạn bộ nhớ |
-| Logging | Cache miss/hit và error | Không log raw token hoặc secret |
+| Positive cache | Valid token verified once, repeated request | Cache hit, outcome still complies with profile |
+| Cache isolation | Same token hits endpoint with different audience | Wrong-audience entry never reused |
+| Profile isolation | ID Token sent to access token endpoint | ID Token cache entry never reused |
+| One-time proof | Identical DPoP proof sent twice while signature cache hits | Replay rejected; cache does not skip `jti`/nonce consumption |
+| Issuer isolation | Two issuers share `kid` | Caches/keys never crossed |
+| Policy version | Allowlist or claim policy changes | Old-version entries never reused |
+| Expiry | Cache entry near `exp` | TTL never exceeds acceptance deadline |
+| Expiry boundary | Request at/after expiration | Rejected per time rules |
+| Max age | `iat` exceeds max age | Rejected even if stale cache entry remains |
+| Nbf | Token prior to `nbf` | No positive entry created |
+| Revocation | Token revoked while `not_revoked` cache is live | Invalidation or TTL enforces rejection within SLA |
+| Grant revoke | Grant version increments | Tokens with old version rejected |
+| Key revoke | Key thumbprint revoked | Cache entries signed by that key invalidated |
+| Key rotation | Old/new keys during overlap | Accepted accurately within policy window |
+| Unknown kid | Many requests with unknown `kid` | JWKS refresh rate-limited/single-flighted |
+| Revocation outage | Revocation store times out | Unknown never coerced to not-revoked |
+| Cache outage | Verification cache down | Verifies directly if trusted dependencies remain available |
+| Distributed invalidation | Node A gets revoke, Node B drops event | B refreshes version within stale bound |
+| Out-of-order event | Old version event arrives after new event | State never rolls backward |
+| Cache poisoning | Different token/context crafts similar cache key input | Namespace/fingerprint prevents cross-use |
+| Capacity | Attacker sends many random tokens | Cache bounded, no memory exhaustion |
+| Logging | Cache misses/hits and errors | No raw tokens or secrets logged |
 
-Nên kiểm thử với fixed clock và kho revocation giả lập có thể điều khiển thời điểm revoke, event delivery, timeout và replication lag. Kiểm thử nhiều node/region để đo độ trễ thực tế, không chỉ kiểm tra unit test của cache adapter.
+Test with fixed clocks and simulated revocation stores capable of controlling revoke timing, event delivery, timeouts, and replication lag. Test across multiple nodes/regions to measure actual delay rather than relying solely on adapter unit tests.
 
-## 24. Quy trình xử lý sự cố cache chấp nhận token đã revoke
+## 24. Incident Response When a Cache Accepts a Revoked Token
 
-Khi phát hiện token bị revoke nhưng vẫn được chấp nhận:
+When a revoked token is discovered still being accepted:
 
-1. Xác định thời điểm revoke được ghi nhận tại nguồn.
-2. Tìm node/region cuối cùng đã chấp nhận token sau thời điểm đó.
-3. Xác định cache layer gây stale: verification result, revocation state, JWKS hay authorization decision.
-4. Kiểm tra TTL entry, key namespace, policy version và invalidation event.
-5. Xóa hoặc tăng version namespace bị ảnh hưởng; không chỉ xóa một dashboard metric.
-6. Nếu signing key bị compromise, vô hiệu hóa key thumbprint và cache entry liên quan trên toàn hệ thống.
-7. Kiểm tra các side effect đã được thực hiện bằng token trong cửa sổ stale.
-8. Đo revocation delay đầu-cuối và so với SLA.
-9. Khắc phục event loss, stale replica, cache TTL hoặc failure policy.
-10. Thêm regression test cho đúng đường đi đã gây sự cố.
+1. Determine when revocation was recorded at the source.
+2. Identify the last node/region that accepted the token after that time.
+3. Identify which cache layer caused staleness: verification result, revocation state, JWKS, or authorization decision.
+4. Inspect entry TTLs, key namespaces, policy versions, and invalidation events.
+5. Flush or bump the affected namespace version; do not merely clear a dashboard metric.
+6. If a signing key was compromised, invalidate that key thumbprint and related cache entries system-wide.
+7. Audit side effects executed with the token during the stale window.
+8. Measure end-to-end revocation delay against the SLA.
+9. Remediate event loss, stale replicas, cache TTLs, or failure policies.
+10. Add a regression test for the exact failing path.
 
-Không chỉ tăng tần suất xóa cache mà không xác định nguyên nhân. Nếu key namespace hoặc issuer binding sai, xóa cache tạm thời không sửa được lỗi gốc.
+Do not simply increase cache flush frequency without finding root cause. If key namespacing or issuer binding is broken, temporary flushes will not fix the underlying bug.
 
-## 25. Những sai lầm thiết kế thường gặp
+## 25. Common Design Mistakes
 
-- Cache kết quả `valid=true` vô thời hạn.
-- Dùng TTL cố định dài hơn thời gian còn lại của token.
-- Không áp dụng max token age dựa trên `iat`.
-- Cache `not_revoked` quá lâu so với revocation SLA.
-- Coi timeout revocation store là trạng thái chưa thu hồi.
-- Không invalidate cache khi revoke grant hoặc signing key.
-- Chỉ dùng `kid` làm định danh khóa.
-- Dùng cùng cache entry cho issuer, audience hoặc profile khác nhau.
-- Gộp token validation và authorization decision.
-- Cho cache local từng node có trạng thái khác nhau không giới hạn.
-- Dùng stale-while-revalidate cho trạng thái thu hồi nhạy cảm.
-- Cache lỗi hạ tầng như lỗi token vĩnh viễn.
-- Để unknown `kid` gây JWKS refresh storm.
-- Không giới hạn negative cache và dung lượng tổng.
-- Dùng raw JWT làm cache key hoặc metric label.
-- Không version hóa policy/configuration.
-- Tin rằng JWT có thể revoke tức thời dù không có trạng thái thu hồi bổ sung.
+- Caching `valid=true` indefinitely.
+- Using a fixed TTL longer than remaining token lifetime.
+- Omitting max token age enforcement based on `iat`.
+- Caching `not_revoked` too long relative to the revocation SLA.
+- Treating revocation store timeouts as unrevoked status.
+- Failing to invalidate caches on grant or signing-key revocation.
+- Using `kid` alone as key identity.
+- Sharing cache entries across issuers, audiences, or profiles.
+- Conflating token validation with authorization decisions.
+- Allowing per-node local caches to diverge unboundedly.
+- Using `stale-while-revalidate` on sensitive revocation state.
+- Caching infrastructure outages as permanent token invalidity.
+- Allowing unknown `kid` to trigger JWKS refresh storms.
+- Leaving negative caches and total capacity unbounded.
+- Using raw JWTs as cache keys or metric labels.
+- Failing to version policies/configurations.
+- Assuming JWTs revoke immediately without supplementary revocation state.
 
-## 26. Checklist triển khai
+## 26. Implementation Checklist
 
-**Phạm vi cache:**
+**Cache scope:**
 
-- [ ] Tách JWKS cache, signature cache, full validation cache, revocation cache và authorization cache.
-- [ ] Xác định rõ kiểm tra nào được bỏ qua khi cache hit và kiểm tra nào phải chạy lại.
-- [ ] Cache key có issuer, profile, audience, policy/config version và token fingerprint.
-- [ ] Token fingerprint dùng HMAC key riêng; raw token không xuất hiện trong key/log/metric.
+- [ ] Separate JWKS cache, signature cache, full validation cache, revocation cache, and authorization cache.
+- [ ] Explicitly define which checks are skipped on cache hits and which must re-execute.
+- [ ] Cache keys include issuer, profile, audience, policy/config version, and token fingerprint.
+- [ ] Token fingerprint uses a dedicated HMAC key; raw tokens never appear in keys/logs/metrics.
 
-**Thời hạn:**
+**Expiration:**
 
-- [ ] TTL không vượt deadline `exp` cộng leeway được phép.
-- [ ] Có giới hạn max token age dựa trên `iat` khi profile yêu cầu.
-- [ ] `nbf`, `iat`, `exp` và clock skew được kiểm tra nhất quán.
-- [ ] TTL tính theo deadline sớm nhất, không làm tròn kéo dài hiệu lực.
-- [ ] Clock được đồng bộ giữa issuer, verifier và cache nodes.
+- [ ] TTL never exceeds `exp` deadline plus permitted leeway.
+- [ ] Max token age enforced via `iat` when required by profile.
+- [ ] `nbf`, `iat`, `exp`, and clock skew validated consistently.
+- [ ] TTL calculated from earliest deadline, never rounded up to extend validity.
+- [ ] Clocks synchronized across issuers, verifiers, and cache nodes.
 
-**Thu hồi và khóa:**
+**Revocation and keys:**
 
-- [ ] Có mô hình revoke rõ: `jti`, fingerprint, grant/session version, introspection hoặc key revoke.
-- [ ] Cache `not_revoked` bị giới hạn theo revocation SLA.
-- [ ] Không coi dependency error là `not_revoked`.
-- [ ] Có push invalidation, TTL fallback hoặc versioned namespace.
-- [ ] Key rotation/revocation làm cache entry cũ không còn hợp lệ.
-- [ ] Cache được namespace theo issuer và key thumbprint/version.
+- [ ] Explicit revocation model defined: `jti`, fingerprint, grant/session version, introspection, or key revocation.
+- [ ] `not_revoked` cache bounded within revocation SLA.
+- [ ] Dependency errors never treated as `not_revoked`.
+- [ ] Push invalidation, TTL fallback, or versioned namespaces implemented.
+- [ ] Key rotation/revocation invalidates stale cache entries.
+- [ ] Caches namespaced by issuer and key thumbprint/version.
 
-**Phân tán và vận hành:**
+**Distributed and operations:**
 
-- [ ] Có consistency/freshness policy cho nhiều node và region.
-- [ ] Có single-flight, rate limit và negative cache cho unknown `kid`.
-- [ ] Cache có giới hạn dung lượng và chống cache stampede.
-- [ ] Fail-open/fail-closed được định nghĩa riêng cho từng dependency.
-- [ ] Metric đo hit ratio và revocation delay mà không chứa credential.
-- [ ] Có test fixed clock, revoke event loss, out-of-order event và cache outage.
-- [ ] Có runbook xử lý token bị chấp nhận sau revoke.
+- [ ] Multi-node and multi-region consistency/freshness policies defined.
+- [ ] Single-flight, rate limiting, and negative caching implemented for unknown `kid`.
+- [ ] Cache capacity bounded and stampede protections active.
+- [ ] Fail-open/fail-closed behavior defined individually per dependency.
+- [ ] Metrics measure hit ratio and revocation delay without exposing credentials.
+- [ ] Tests cover fixed clocks, dropped revoke events, out-of-order events, and cache outages.
+- [ ] Runbook ready for handling tokens accepted after revocation.
 
-## 27. Tài liệu tham khảo
+## 27. Reference Documents
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims `exp`, `nbf`, `iat`, `iss`, `aud` và `jti`.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và quản lý khóa công khai.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT theo profile, issuer, audience và thuật toán.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token tại authorization server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): truy vấn trạng thái active của token.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token và các claim liên quan.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ vòng đời token và giảm rủi ro bảo mật OAuth.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims `exp`, `nbf`, `iat`, `iss`, `aud`, and `jti`.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and public key management.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification by profile, issuer, audience, and algorithm.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation at authorization servers.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying active token state.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token profile and related claims.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting token lifecycles and mitigating OAuth security risks.
 
-**Ghi nhớ:** Cache có thể giảm chi phí xác minh nhưng không được kéo dài quyền sử dụng token. Hãy namespace entry theo issuer, profile, audience, key và policy; giới hạn TTL bởi thời hạn token cùng độ mới của trạng thái thu hồi; invalidate khi grant, key hoặc policy thay đổi; và đo độ trễ từ lúc revoke tới lần chấp nhận cuối cùng. Cache hit chỉ là cách tái sử dụng kết quả đã xác minh trong giới hạn tin cậy đã định nghĩa.
-
+**Key takeaway:** Caching reduces verification cost but must never extend token usage rights. Namespace entries by issuer, profile, audience, key, and policy; bound TTLs by token expiration and revocation freshness; invalidate when grants, keys, or policies change; and measure end-to-end latency from revocation to final acceptance. A cache hit is solely a mechanism to reuse verified outcomes within defined trust limits.

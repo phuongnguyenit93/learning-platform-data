@@ -1,8 +1,8 @@
-# Sort direction allowlist: Giới hạn chiều sắp xếp trong SQL động
+# Sort Direction Allowlist: Restricting Sort Direction in Dynamic SQL
 
-## 1. Vì sao cần allowlist cho `ASC` và `DESC`?
+## 1. Why Do `ASC` and `DESC` Need an Allowlist?
 
-Một tính năng tìm kiếm hoặc danh sách thường cho người dùng chọn cách sắp xếp: **tăng dần** hoặc **giảm dần**. Trong SQL, những lựa chọn này thường được biểu diễn bằng hai từ khóa `ASC` và `DESC` bên trong mệnh đề `ORDER BY`:
+A search or listing feature often lets users choose how results are sorted: **ascending** or **descending**. In SQL, these choices are typically represented by the two keywords `ASC` and `DESC` inside the `ORDER BY` clause:
 
 ```sql
 SELECT id, title, created_at
@@ -10,25 +10,25 @@ FROM tickets
 ORDER BY created_at DESC;
 ```
 
-Giá trị ngày tạo `created_at` là dữ liệu của từng dòng. Nhưng `DESC` là **từ khóa thay đổi cách SQL engine thực thi việc sắp xếp**; tương tự, `ASC` là một phần của ngữ pháp câu truy vấn. Nếu ứng dụng lấy thẳng chuỗi `direction` từ query parameter rồi nối vào câu SQL, dữ liệu do client kiểm soát đã được đặt vào vị trí **cú pháp thực thi**.
+The `created_at` value is data from each row. However, `DESC` is **a keyword that changes how the SQL engine executes sorting**; likewise, `ASC` is part of the query grammar. If the application takes the raw `direction` string from a query parameter and concatenates it into the SQL statement, client-controlled data has been placed in an **executable syntax** position.
 
-**Sort direction allowlist** là cách cho client chọn một **khóa nghiệp vụ hữu hạn** như `asc` hoặc `desc`, sau đó server ánh xạ khóa đã xác minh sang **đúng từ khóa SQL cố định**. Client không được gửi tùy ý một đoạn SQL sau `ORDER BY`.
+A **sort direction allowlist** lets the client choose a **finite business key** such as `asc` or `desc`, after which the server maps the verified key to **the exact fixed SQL keyword**. The client is never allowed to send an arbitrary SQL snippet after `ORDER BY`.
 
-Bài thuộc chương **SQL cấu trúc động** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu các lỗ hổng injection khi dữ liệu không đáng tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; kết hợp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây ta đi sâu vào **một vị trí SQL không thể xử lý như tham số giá trị thông thường**: từ khóa xác định chiều sắp xếp.
+This lesson belongs to the **Dynamic SQL Structure** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module examines injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—combining parameterization, output encoding, testing, and context-aware defenses. Here we dive into **one SQL position that cannot be handled like a normal value parameter**: the keyword specifying sort direction.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Giải thích tại sao `ASC`/`DESC` là **cú pháp SQL**, không phải dữ liệu có thể binding như email hay ID.
-2. Phát hiện lỗi nối chuỗi `ORDER BY ... + direction` từ input.
-3. Triển khai allowlist chiều sắp xếp và cột sắp xếp riêng biệt, với đầu ra là các hằng số do server kiểm soát.
-4. Xử lý đúng case, tham số trùng tên, kiểu dữ liệu, giá trị không hỗ trợ, phân trang và thứ tự ổn định.
-5. Kiểm thử khả năng chống injection, quyền truy cập dữ liệu và chi phí của truy vấn, cả khi đã sử dụng allowlist.
+1. Explain why `ASC`/`DESC` are **SQL syntax**, not data that can be bound like an email or ID.
+2. Detect string-concatenation flaws such as `ORDER BY ... + direction` from input.
+3. Implement separate allowlists for sort direction and sort column, producing server-controlled constants.
+4. Properly handle casing, duplicate parameters, data types, unsupported values, pagination, and stable ordering.
+5. Test injection resistance, data authorization, and query cost, even when an allowlist is already in place.
 
-## 2. Phân biệt giá trị SQL với cấu trúc SQL
+## 2. Distinguishing SQL Values From SQL Structure
 
-Trong truy vấn:
+In the query:
 
 ```sql
 SELECT id, title, created_at
@@ -38,43 +38,43 @@ ORDER BY created_at DESC
 LIMIT ?;
 ```
 
-- `tenant_id` và số dòng giới hạn là **giá trị**; driver có thể truyền chúng bằng bind parameter.
-- `created_at` trong `ORDER BY` là **tên cột/identifier**.
-- `DESC` là **từ khóa chỉ chiều sắp xếp**.
+- `tenant_id` and the row limit are **values**; the driver can pass them using bind parameters.
+- `created_at` in `ORDER BY` is a **column name / identifier**.
+- `DESC` is a **keyword specifying sort direction**.
 
-Prepared statement giúp giữ **giá trị** không biến thành cú pháp. Nhưng placeholder trong SQL thông thường **không thể thay thế tùy ý một keyword hoặc identifier**. Hai biến thể sau dễ gây nhầm:
+Prepared statements keep **values** from turning into syntax. However, placeholders in standard SQL **cannot arbitrarily replace a keyword or identifier**. The two variants below are common sources of confusion:
 
 ```sql
--- Không phải cú pháp chuẩn để binding chiều ORDER BY:
+-- Not valid standard syntax for binding ORDER BY direction:
 ORDER BY created_at ?
 
--- Chỗ giữ giá trị là một biểu thức hằng; không chọn tên cột:
+-- The value placeholder is a constant expression; it does not choose a column name:
 ORDER BY ?
 ```
 
-Trong nhiều SQL engine, ví dụ đầu là lỗi cú pháp. Ví dụ thứ hai có thể được hiểu là sắp xếp theo một **giá trị hằng giống nhau ở mọi dòng**, do đó không tạo thứ tự theo cột mà client mong đợi; hành vi còn phụ thuộc driver/dialect. **Đừng tự thay thế chuỗi `?` bằng `ASC` hay `DESC` trước khi gọi driver**; đó vẫn là xây SQL động bằng dữ liệu chưa được kiểm soát.
+In many SQL engines, the first example is a syntax error. The second may be interpreted as sorting by a **constant value identical across all rows**, thus failing to sort by the column the client expects; exact behavior also depends on the driver/dialect. **Never substitute `?` with `ASC` or `DESC` yourself before calling the driver**; that is still building dynamic SQL from uncontrolled data.
 
-Đường đi đúng:
+The proper path:
 
 ```mermaid
 flowchart TD
-    A["Query parameter: direction=desc"] --> B["Parse và kiểm tra kiểu"]
-    B --> C{"direction có thuộc allowlist?"}
-    C -->|"Không"| D["Từ chối giá trị không được hỗ trợ"]
-    C -->|"Có"| E["Ánh xạ desc thành hằng số SQL DESC"]
-    E --> F["Tạo ORDER BY bằng cột và direction cố định"]
-    F --> G["Bind riêng tenant_id, LIMIT, bộ lọc"]
-    G --> H["Thực thi truy vấn theo quyền của người gọi"]
+    A["Query parameter: direction=desc"] --> B["Parse and type-check"]
+    B --> C{"Is direction in the allowlist?"}
+    C -->|"No"| D["Reject unsupported value"]
+    C -->|"Yes"| E["Map desc to SQL constant DESC"]
+    E --> F["Build ORDER BY using fixed column and direction"]
+    F --> G["Separately bind tenant_id, LIMIT, filters"]
+    G --> H["Execute query with caller's permissions"]
 ```
 
-Khi làm đúng, **client chỉ chọn một nhánh xử lý đã được định nghĩa**, còn server sở hữu toàn bộ từ khóa SQL được đưa vào câu truy vấn.
+When done properly, **the client only chooses among predefined execution branches**, while the server owns every SQL keyword placed into the query.
 
-## 3. Lỗ hổng thường gặp: nối trực tiếp direction từ request
+## 3. Common Vulnerability: Directly Concatenating `direction` From the Request
 
-Một endpoint liệt kê ticket có thể được viết như sau:
+A ticket-listing endpoint might be written as follows:
 
 ```python
-# KHÔNG AN TOÀN: direction do client kiểm soát.
+# UNSAFE: direction is controlled by the client.
 def list_tickets_unsafe(conn, tenant_id, direction):
     sql = (
         "SELECT id, title, created_at FROM tickets "
@@ -84,29 +84,29 @@ def list_tickets_unsafe(conn, tenant_id, direction):
     return conn.execute(sql, (tenant_id,)).fetchall()
 ```
 
-Khi `direction="ASC"` hoặc `direction="DESC"`, mã trông như hoạt động đúng. Nhưng **không có ràng buộc nào** bảo đảm client chỉ gửi hai từ khóa này. Input có thể thêm biểu thức sắp xếp hoặc những token khác của SQL dialect; khi đó cấu trúc truy vấn được parser tiếp nhận đã khác mong muốn. Nguy cơ có thể gồm **truy vấn sai logic, rò rỉ thông tin qua cách sắp xếp, tính toán tốn tài nguyên hoặc các hành vi khác**, tùy database và API.
+When `direction="ASC"` or `direction="DESC"`, the code appears to work correctly. Yet **no constraint guarantees** the client sends only those two keywords. Input can append another sort expression or other tokens of the SQL dialect; the query structure received by the parser then differs from what was intended. Risks can include **flawed query logic, information leakage through sort order, resource-intensive computation, or other behaviors**, depending on the database and API.
 
-Ví dụ minh họa thay đổi cấu trúc mà không cần truy vấn phá hoại:
+Example illustrating a structural change without a destructive query:
 
 ```text
-direction hợp lệ:  DESC
-direction ngoài dự kiến: DESC, title ASC
+valid direction:      DESC
+unexpected direction: DESC, title ASC
 ```
 
-Với cách nối chuỗi, chuỗi thứ hai có thể thêm một tiêu chí sắp xếp mới dù giao diện chỉ cho chọn một chiều. Cách này chứng minh **dữ liệu đang điều khiển SQL syntax**. Việc một driver cấm nhiều statement hoặc một số token cụ thể **không làm thiết kế nối chuỗi trở nên an toàn**.
+With string concatenation, the second string can add a new sort criterion even though the UI only offers a single direction choice. This proves **data is controlling SQL syntax**. The fact that a driver forbids multiple statements or certain specific tokens **does not make a string-concatenation design safe**.
 
-### Vì sao `strip()`, `upper()` hoặc escape không đủ?
+### Why Are `strip()`, `upper()`, or Escaping Insufficient?
 
 ```python
 direction = raw_direction.strip().upper()
 sql = "SELECT id FROM tickets ORDER BY created_at " + direction
 ```
 
-Đổi chữ thường thành chữ hoa và xóa khoảng trắng **không giới hạn input vào `ASC` hoặc `DESC`**. Kết quả vẫn có thể chứa dấu câu, toán tử và biểu thức SQL ngoài ý định. Phải kiểm tra **membership trong một tập giá trị cố định** rồi ánh xạ sang hằng số. Input normalization chỉ có vai trò hỗ trợ hợp đồng API, không phải biện pháp ngăn injection chính.
+Uppercasing and stripping whitespace **do not restrict the input to `ASC` or `DESC`**. The result can still contain punctuation, operators, and unintended SQL expressions. You must verify **membership in a fixed set of values** and then map to a constant. Input normalization only supports the API contract; it is not the primary injection prevention control.
 
-## 4. Triển khai allowlist chiều sắp xếp
+## 4. Implementing a Sort Direction Allowlist
 
-### 4.1. Bản tối thiểu: từ khóa SQL chỉ đến từ server
+### 4.1. Minimal Version: SQL Keywords Come Only From the Server
 
 ```python
 SORT_DIRECTIONS = {
@@ -132,9 +132,9 @@ def list_tickets(conn, tenant_id: int, raw_direction: str):
     return conn.execute(sql, (tenant_id,)).fetchall()
 ```
 
-Ở đây, `f-string` **không nội suy chuỗi tùy ý từ request**. Giá trị `sql_direction` chỉ có thể là `"ASC"` hoặc `"DESC"` do ứng dụng định nghĩa; danh sách cho phép là ranh giới quyết định. `tenant_id` được truyền qua API binding của `sqlite3`.
+Here, the `f-string` **does not interpolate arbitrary strings from the request**. `sql_direction` can only be `"ASC"` or `"DESC"` defined by the application; the allowlist is the decision boundary. `tenant_id` is passed via `sqlite3`'s binding API.
 
-Một lựa chọn khác là **không tạo SQL động** nếu chỉ có hai trường hợp:
+Another option is **not generating dynamic SQL at all** when there are only two cases:
 
 ```python
 def list_tickets_fixed(conn, tenant_id: int, direction: str):
@@ -153,16 +153,16 @@ def list_tickets_fixed(conn, tenant_id: int, direction: str):
     return conn.execute(sql, (tenant_id,)).fetchall()
 ```
 
-Hai cách đều có thể an toàn khi **mọi nhánh đều được kiểm tra**, nhưng cách thứ hai thuận tiện khi số biến thể ít và muốn dễ nhìn thấy từng câu truy vấn trong code review.
+Both approaches can be safe when **every branch is verified**, though the second is convenient when variants are few and you want each query clearly visible during code review.
 
-### 4.2. Chấp nhận chữ hoa/chữ thường theo chính sách rõ ràng
+### 4.2. Accepting Uppercase/Lowercase Under an Explicit Policy
 
-API có thể chọn một trong hai hợp đồng:
+An API can choose one of two contracts:
 
-- **Exact match:** chỉ `asc` và `desc` được chấp nhận; `ASC`, `Desc` trả lỗi.
-- **ASCII case-insensitive:** `ASC`, `Asc`, `asc` đều được chuyển thành khóa `asc`.
+- **Exact match:** only `asc` and `desc` are accepted; `ASC`, `Desc` return an error.
+- **ASCII case-insensitive:** `ASC`, `Asc`, `asc` are all normalized to the key `asc`.
 
-Nếu muốn hợp đồng thứ hai:
+If you want the second contract:
 
 ```python
 import re
@@ -174,7 +174,7 @@ def resolve_sort_direction(raw_direction: str) -> str:
     if not isinstance(raw_direction, str):
         raise ValueError("direction must be text")
 
-    # Tập đầu vào có chủ đích chỉ gồm chữ cái ASCII.
+    # Input set intentionally consists only of ASCII letters.
     if re.fullmatch(r"[A-Za-z]{3,4}", raw_direction) is None:
         raise ValueError("Invalid direction syntax")
 
@@ -184,11 +184,11 @@ def resolve_sort_direction(raw_direction: str) -> str:
     return SORT_DIRECTIONS[key]
 ```
 
-**Quan trọng:** chỉ dùng **giá trị đã ánh xạ từ allowlist** ở bước tạo SQL. Không kiểm tra `key` rồi quay lại nối `raw_direction`. Các giá trị như khoảng trắng dư, xuống dòng, ký tự Unicode gần giống hoặc chuỗi có hai từ khóa sẽ bị từ chối theo hợp đồng minh họa; đó là quyết định về **miền giá trị được phép**, không có nghĩa bản thân các ký tự này luôn nguy hiểm.
+**Important:** use only **the value mapped from the allowlist** when building SQL. Do not validate `key` and then go back to concatenating `raw_direction`. Values such as extra whitespace, newlines, visually similar Unicode characters, or strings containing two keywords will be rejected under this illustrative contract; that is a decision about **the allowed value domain**, not a claim that those characters themselves are always dangerous.
 
-### 4.3. Nếu đầu vào là boolean hoặc enum nội bộ
+### 4.3. When the Input Is a Boolean or Internal Enum
 
-Một thiết kế API có thể sử dụng `descending=true/false` thay vì chuỗi `ASC`/`DESC`. Khi đó server map boolean sang cú pháp:
+An API design might use `descending=true/false` instead of `"ASC"`/`"DESC"` strings. In that case, the server maps the boolean to syntax:
 
 ```python
 def sql_direction_from_descending(descending: bool) -> str:
@@ -197,17 +197,17 @@ def sql_direction_from_descending(descending: bool) -> str:
     return "DESC" if descending else "ASC"
 ```
 
-Ở API JSON, cần kiểm tra **đúng kiểu boolean**. Chuỗi `"false"` là một string truthy trong Python nếu dùng `bool("false")`, nên ép kiểu lỏng có thể đảo chiều sắp xếp trái ý định. Kiểu `bool` trong Python cũng là lớp con của `int`; kiểm tra `type(value) is bool` giúp thể hiện hợp đồng rõ ràng.
+In a JSON API, verify **the exact boolean type**. The string `"false"` is truthy in Python if `bool("false")` is used, so loose type coercion can invert sort direction contrary to intent. In Python, `bool` is also a subclass of `int`; checking `type(value) is bool` makes the contract explicit.
 
-## 5. Chiều sắp xếp và cột sắp xếp là hai tham số độc lập
+## 5. Sort Direction and Sort Column Are Two Independent Parameters
 
-Client thường được chọn cả **sắp xếp theo trường nào** và **theo chiều nào**:
+Clients are often allowed to select both **which field to sort by** and **in which direction**:
 
 ```text
 GET /api/tickets?sort=created&direction=desc
 ```
 
-**Tên cột cũng là cấu trúc SQL.** Nếu chỉ giới hạn `direction` nhưng vẫn nối trực tiếp `sort` vào `ORDER BY` thì vẫn còn SQL injection. Hai lựa chọn nên có hai allowlist:
+**Column names are also SQL structure.** If you restrict `direction` but still concatenate `sort` directly into `ORDER BY`, SQL injection remains. Both options need their own allowlists:
 
 ```python
 SORT_COLUMNS = {
@@ -230,26 +230,26 @@ def build_order_by(sort_key: str, direction_key: str) -> str:
 
     column_sql = SORT_COLUMNS[sort_key]
     direction_sql = SORT_DIRECTIONS[direction_key]
-    # id làm tiêu chí phụ để ổn định thứ tự khi giá trị cột trùng nhau.
+    # id acts as a secondary criterion to stabilize order when column values tie.
     return f"{column_sql} {direction_sql}, id {direction_sql}"
 ```
 
-Đoạn này chỉ hợp lệ khi `sort_key` và `direction_key` là string đơn đã được parse đúng hợp đồng; ứng dụng cần kiểm tra **kiểu và số lượng** ở biên API. Không cho client gửi tên cột SQL tùy ý, ví dụ `created_at`, rồi coi nó tương đương khóa nghiệp vụ `created`.
+This snippet is only valid when `sort_key` and `direction_key` are single strings parsed according to the contract; the application must check **type and cardinality** at the API boundary. Do not let clients pass arbitrary SQL column names, such as `created_at`, and treat them as equivalent to the business key `created`.
 
-| Tham số | Client có thể gửi | Server thực sự đưa vào SQL |
+| Parameter | What the client may send | What the server actually puts in SQL |
 | --- | --- | --- |
 | `sort` | `created` | `created_at` |
 | `sort` | `title` | `title` |
 | `sort` | `priority` | `priority` |
 | `direction` | `asc` | `ASC` |
 | `direction` | `desc` | `DESC` |
-| `sort` hoặc `direction` ngoài danh sách | Giá trị tùy ý | **Từ chối**, không tạo cú pháp từ input |
+| `sort` or `direction` outside the list | Arbitrary value | **Rejected**, no syntax constructed from input |
 
-**Allowlist nên mô tả lựa chọn nghiệp vụ, không phơi bày SQL dialect**: client biết “ngày tạo” hoặc “mức ưu tiên” chứ không cần biết tên bảng, dấu quote identifier hay biểu thức truy vấn bên trong.
+**Allowlists should describe business options, not expose the SQL dialect**: clients know "creation date" or "priority" and do not need to know table names, identifier quotes, or internal query expressions.
 
-## 6. Ví dụ endpoint hoàn chỉnh: kiểm soát input, quyền và SQL
+## 6. Complete Endpoint Example: Controlling Input, Authorization, and SQL
 
-Giả sử ứng dụng có bảng:
+Suppose the application has a table:
 
 ```sql
 CREATE TABLE tickets (
@@ -261,9 +261,9 @@ CREATE TABLE tickets (
 );
 ```
 
-`created_at` được lưu ở dạng timestamp ISO nhất quán trong ví dụ. Hệ thống thực tế phải định nghĩa rõ timezone, kiểu cột, collation và chính sách so sánh.
+`created_at` is stored in a consistent ISO timestamp format in this example. Production systems must explicitly define timezones, column types, collations, and comparison policies.
 
-API `GET /api/tickets` nhận `sort`, `direction` và `page`. Hàm lõi sau dùng Python/SQLite và làm rõ các bước; `query_params` là ánh xạ tên tham số thành **danh sách giá trị** đã được web framework parse.
+The API `GET /api/tickets` accepts `sort`, `direction`, and `page`. The core function below uses Python/SQLite and makes each step explicit; `query_params` is a mapping from parameter names to **lists of values** already parsed by the web framework.
 
 ```python
 import re
@@ -339,49 +339,49 @@ def list_tickets(
     ).fetchall()
 ```
 
-**Những điểm bảo vệ chính:**
+**Key protections:**
 
-1. `sort` và `direction` chỉ được dùng làm **khóa tra cứu** trong hai mapping chứa hằng số SQL.
-2. `page` là số nguyên giới hạn; `LIMIT` và `OFFSET` được truyền qua binding như **giá trị**.
-3. Input sai kiểu, không có trong allowlist hoặc trùng tham số được **từ chối trước khi tạo SQL**.
-4. `current_tenant_id` phải do server lấy từ **ngữ cảnh đã xác thực và được kiểm tra quyền**, không đọc từ `?tenant_id=...` của client.
-5. `id` là tiêu chí phụ duy nhất, tạo thứ tự ổn định khi nhiều ticket có cùng `created_at`, `title` hoặc `priority`.
+1. `sort` and `direction` are used solely as **lookup keys** into two mappings containing SQL constants.
+2. `page` is a bounded integer; `LIMIT` and `OFFSET` are passed via binding as **values**.
+3. Inputs with invalid types, values outside the allowlist, or duplicate parameters are **rejected before SQL construction**.
+4. `current_tenant_id` must be obtained by the server from **an authenticated and authorized context**, never read from a client's `?tenant_id=...`.
+5. `id` serves as a unique secondary tie-breaker, producing a stable order when multiple tickets share the same `created_at`, `title`, or `priority`.
 
-Đây là **hàm lõi**, chưa gồm route, connection lifecycle, lỗi HTTP và serialization theo một framework cụ thể. Việc chỉ lọc `tenant_id` chưa tự chứng minh người dùng được xem **mọi ticket trong tenant**; nếu sản phẩm có ACL theo ticket, phải thêm kiểm tra owner/role/ACL tại server.
+This is a **core function**, excluding framework-specific routing, connection lifecycle, HTTP errors, and serialization. Filtering by `tenant_id` alone does not prove a user is allowed to view **every ticket in the tenant**; if the product has ticket-level ACLs, server-side owner/role/ACL checks must also be enforced.
 
-### 6.1. Parse đúng tham số trùng tên
+### 6.1. Parsing Duplicate Parameters Correctly
 
-Một URL như:
+A URL such as:
 
 ```text
 /api/tickets?direction=desc&direction=asc
 ```
 
-có thể được các framework hoặc middleware xử lý khác nhau: lấy giá trị đầu, cuối hoặc danh sách. Nếu validator kiểm tra một giá trị nhưng handler dùng giá trị khác, kiểm tra an toàn có thể bị vô hiệu. Hàm `get_one` ở trên **từ chối tham số lặp**, bảo đảm một nghĩa duy nhất.
+may be handled differently across frameworks or middleware: taking the first value, the last value, or a list. If the validator checks one value while the handler uses another, security checks can be bypassed. The `get_one` function above **rejects duplicate parameters**, ensuring a single unambiguous meaning.
 
-Với Flask, `request.args.getlist("direction")` giúp lấy tất cả giá trị; với Web API JavaScript, `URLSearchParams.getAll("direction")` có mục đích tương tự. Cần thống nhất parser và quy tắc percent-decoding, tránh tự giải mã nhiều lần ở các tầng.
+In Flask, `request.args.getlist("direction")` retrieves all values; in JavaScript Web APIs, `URLSearchParams.getAll("direction")` serves the same purpose. Standardize the parser and percent-decoding rules, and avoid decoding multiple times across layers.
 
-### 6.2. Chính sách khi không có tham số hoặc sai tham số
+### 6.2. Policy for Missing or Invalid Parameters
 
 ```text
-Không có direction -> mặc định "desc" (theo hợp đồng API)
-direction=asc      -> chấp nhận
-direction=desc     -> chấp nhận
-direction=         -> trả lỗi, không coi là mặc định
-direction=sideways -> trả lỗi
-direction=DESC     -> trả lỗi theo chính sách exact lower-case
+No direction       -> default "desc" (per API contract)
+direction=asc      -> accepted
+direction=desc     -> accepted
+direction=         -> return error, do not treat as default
+direction=sideways -> return error
+direction=DESC     -> return error under exact lowercase policy
 ```
 
-Có thể lựa chọn chính sách hỗ trợ case-insensitive như mục 4.2, nhưng **không nên âm thầm coi mọi giá trị lạ là mặc định** nếu điều đó che giấu lỗi tích hợp hoặc khiến client hiểu sai kết quả. Đặc biệt, với dữ liệu nhạy cảm, thay đổi sort hoặc filter ngoài ý định có thể dẫn tới hành vi không phù hợp với yêu cầu nghiệp vụ.
+You may choose a case-insensitive policy as in section 4.2, but **never silently treat arbitrary unknown values as the default** if doing so hides integration bugs or causes the client to misinterpret results. Especially with sensitive data, unintended sort or filter changes can lead to behavior that violates business requirements.
 
-## 7. ORM và query builder: tạo cấu trúc bằng đối tượng thay vì chuỗi
+## 7. ORMs and Query Builders: Building Structure With Objects Instead of Strings
 
-Các ORM thường cung cấp phương thức chọn chiều sắp xếp mà không cần ghép văn bản SQL thủ công. Ví dụ với SQLAlchemy:
+ORMs typically provide methods to select sort direction without manually concatenating SQL text. For example, with SQLAlchemy:
 
 ```python
 from sqlalchemy import asc, desc, select
 
-# Ticket là ORM model đã được định nghĩa.
+# Ticket is an already-defined ORM model.
 SORT_FIELDS = {
     "created": Ticket.created_at,
     "title": Ticket.title,
@@ -410,15 +410,15 @@ def query_tickets(session, current_tenant_id, sort_key, direction_key):
     return session.scalars(stmt).all()
 ```
 
-Ở đây, `Ticket.created_at` và `Ticket.title` là **đối tượng cột do code quyết định**; `asc`/`desc` cũng là các hàm cố định được chọn từ mapping. ORM tạo biểu thức SQL có cấu trúc, còn `current_tenant_id` được truyền như một giá trị.
+Here, `Ticket.created_at` and `Ticket.title` are **code-controlled column objects**; `asc`/`desc` are likewise fixed functions chosen from a mapping. The ORM generates a structured SQL expression, while `current_tenant_id` is passed as a value.
 
-**Đừng suy ra ORM tự động chặn mọi injection.** Nhiều ORM cho phép SQL text/raw expression hoặc truy cập cột bằng tên động. Nếu ứng dụng truyền nguyên chuỗi `sort` hoặc `direction` từ request vào các API này mà không allowlist, nguy cơ vẫn còn. Kiểm tra rõ **API nào nhận đối tượng biểu thức có cấu trúc** và **API nào nhận chuỗi SQL tự do**.
+**Do not assume ORMs automatically block all injections.** Many ORMs allow raw SQL text/expressions or accessing columns by dynamic name. If the application passes raw `sort` or `direction` strings from the request into those APIs without an allowlist, the risk remains. Explicitly check **which APIs take structured expression objects** and **which APIs take free-form SQL strings**.
 
-## 8. Quy tắc sort nhiều cột và thứ tự ổn định
+## 8. Multi-Column Sort Rules and Stable Ordering
 
-### 8.1. Tại sao cần tie-breaker?
+### 8.1. Why Is a Tie-Breaker Needed?
 
-Giả sử nhiều ticket có cùng ngày tạo:
+Suppose multiple tickets share the same creation timestamp:
 
 ```text
 id    created_at
@@ -427,17 +427,17 @@ id    created_at
 43    2026-11-01T09:00:00Z
 ```
 
-Chỉ có `ORDER BY created_at DESC` thì các dòng cùng thời gian **không có thứ tự xác định được bảo đảm**. Khi phân trang, kết quả có thể bị lặp hoặc thiếu giữa các lần truy vấn, nhất là khi dữ liệu thay đổi. Thêm `id DESC` làm tiêu chí phụ tạo **thứ tự tổng xác định** trong một trạng thái dữ liệu nhất định:
+With `ORDER BY created_at DESC` alone, rows with equal timestamps **have no guaranteed deterministic order**. During pagination, results can repeat or be skipped across queries, especially when data changes. Adding `id DESC` as a secondary criterion establishes a **deterministic total order** for a given data state:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Điều này cải thiện tính nhất quán của sort nhưng **không loại bỏ mọi hiệu ứng do dữ liệu bị thêm/sửa/xóa giữa các request**. Với phân trang yêu cầu ổn định cao, cân nhắc cursor/keyset pagination và chính sách snapshot.
+This improves sort consistency, though **it does not eliminate all effects caused by rows being inserted, updated, or deleted between requests**. For pagination requiring high stability, consider cursor/keyset pagination and snapshot policies.
 
-### 8.2. Nếu người dùng được chọn nhiều tiêu chí sort
+### 8.2. When Users Can Select Multiple Sort Criteria
 
-Đừng cho client gửi `sort=priority DESC, created_at ASC` rồi nối nguyên chuỗi vào SQL. Có thể thiết kế JSON/query data theo cấu trúc:
+Do not let clients send `sort=priority DESC, created_at ASC` and concatenate the raw string into SQL. You can design structured JSON/query data:
 
 ```json
 {
@@ -448,7 +448,7 @@ ORDER BY created_at DESC, id DESC
 }
 ```
 
-Server giới hạn số tiêu chí, field được phép, direction được phép và chính sách field trùng; chỉ sau đó mới sinh biểu thức:
+The server caps the number of criteria, allowed fields, allowed directions, and duplicate-field policy before generating expressions:
 
 ```python
 SORT_COLUMNS = {
@@ -481,61 +481,61 @@ def compile_sort_specs(specs):
             f"{SORT_COLUMNS[field_key]} {SORT_DIRECTIONS[direction_key]}"
         )
 
-    # Cột id duy nhất được server thêm để ổn định thứ tự.
+    # Unique id column appended by the server to stabilize order.
     clauses.append("id ASC")
     return ", ".join(clauses)
 ```
 
-Các chuỗi trong kết quả đều đến từ **mapping và hằng số phía server**. Nếu phần cho phép nhiều cột có yêu cầu riêng như `NULLS FIRST/LAST`, collation, biểu thức tính điểm, hãy định nghĩa **những lựa chọn bổ sung có kiểm soát**, không nhận một “SQL fragment” tự do.
+Every string in the output comes from **server-side mappings and constants**. If multi-column sorting needs additional options like `NULLS FIRST/LAST`, collation, or scoring expressions, define **explicitly controlled additional choices** rather than accepting a free-form "SQL fragment".
 
-## 9. `NULLS FIRST`/`NULLS LAST` và collation không thuộc direction
+## 9. `NULLS FIRST`/`NULLS LAST` and Collation Are Not Part of Direction
 
-Giá trị `NULL` có thể được sắp xếp trước hoặc sau các giá trị khác tùy database, chiều sort và cú pháp được hỗ trợ. Một số SQL dialect hỗ trợ:
+`NULL` values may sort before or after other values depending on the database, sort direction, and supported syntax. Some SQL dialects support:
 
 ```sql
 ORDER BY priority DESC NULLS LAST
 ```
 
-Nhưng **`NULLS LAST` không phải tên khác của `DESC`**, và hỗ trợ/sắp xếp mặc định có thể khác giữa hệ quản trị. Không nên mở rộng allowlist direction thành “bất cứ chuỗi nào bắt đầu bằng `ASC` hoặc `DESC`”. Nếu sản phẩm cần tùy chọn vị trí null:
+However, **`NULLS LAST` is not an alias for `DESC`**, and support or default null ordering varies across DBMSs. Never widen a direction allowlist to "any string starting with `ASC` or `DESC`". If the product requires a null-placement option:
 
-1. Định nghĩa `nullPosition` là lựa chọn riêng trong hợp đồng API.
-2. Kiểm tra thuộc tập `first`/`last`, hoặc cố định chính sách phía server.
-3. Ánh xạ thành cú pháp do server sở hữu **chỉ khi SQL dialect hỗ trợ**; nếu không, dùng cấu trúc tương đương đã được kiểm thử.
-4. Kiểm tra kế hoạch truy vấn vì biểu thức xử lý null có thể ảnh hưởng hiệu năng/index.
+1. Define `nullPosition` as a separate option in the API contract.
+2. Validate it against `first`/`last`, or enforce a fixed server policy.
+3. Map to server-owned syntax **only if the SQL dialect supports it**; otherwise, use a tested equivalent construct.
+4. Inspect the query plan because null-handling expressions can affect performance/index usage.
 
-Tương tự, collation như phân biệt hoa/thường, dấu tiếng Việt hay quy tắc ngôn ngữ không nên đến từ chuỗi SQL do client gửi. Nếu thực sự hỗ trợ, hãy định nghĩa một enum `locale` hoặc `collationMode` và ánh xạ sang **những cấu hình/biểu thức đã được ứng dụng chấp thuận**.
+Similarly, collations such as case sensitivity, Vietnamese diacritics, or language rules must not come from client-supplied SQL strings. If genuinely supported, define a `locale` or `collationMode` enum and map it to **application-approved configurations/expressions**.
 
-## 10. Sort direction không tự giải quyết phân quyền và hiệu năng
+## 10. Sort Direction Does Not Automatically Solve Authorization and Performance
 
-### 10.1. Authorization phải ràng buộc dữ liệu được sắp xếp
+### 10.1. Authorization Must Constrain the Sorted Data
 
-Một câu SQL có `ORDER BY ... ASC` hoàn toàn hợp lệ vẫn có thể trả dữ liệu sai quyền nếu `WHERE` không giới hạn tài nguyên của người gọi:
+A SQL query with a completely valid `ORDER BY ... ASC` can still return unauthorized data if `WHERE` does not restrict the caller's resources:
 
 ```python
-# Chống SQL injection ở direction nhưng có thể sai quyền nếu thiếu scope:
+# Prevents SQL injection in direction, yet may violate authorization if scope is missing:
 sql = f"SELECT id, title FROM tickets ORDER BY id {safe_direction}"
 ```
 
-**Allowlist không phải authorization.** Phải lấy danh tính, tenant, vai trò và ACL từ context đã xác thực, rồi giới hạn tập dòng và trường được trả về theo quyền **trước khi tạo kết quả**. Ẩn ticket trên giao diện hoặc chỉ hiển thị nút sort được phép không thể thay thế kiểm tra quyền ở server.
+**An allowlist is not authorization.** Identity, tenant, role, and ACLs must be obtained from the authenticated context, and the returned rows and fields must be restricted by permissions **before producing results**. Hiding tickets in the UI or showing only permitted sort buttons cannot replace server-side authorization checks.
 
-### 10.2. Khả năng dùng index và thứ tự thực thi
+### 10.2. Index Usage and Execution Order
 
-Chuyển giữa `ASC` và `DESC` có thể thay đổi khả năng tận dụng index hoặc yêu cầu sắp xếp thêm tùy bộ lọc, collation, index và SQL engine. Với index phù hợp, một số hệ quản trị có thể quét ngược index để hỗ trợ chiều đảo mà không cần index mới. Tuy nhiên, **không nên suy ra mọi tổ hợp cột/chiều đều rẻ như nhau**.
+Switching between `ASC` and `DESC` can change index usability or require extra sorting depending on filters, collations, indexes, and the SQL engine. With a suitable index, some DBMSs can scan an index backward to support the reverse direction without a new index. Still, **do not assume every column/direction combination has equal cost**.
 
-Các tình huống cần đo:
+Scenarios to measure:
 
-- Bảng có nhiều dòng, nhiều tenant và độ chọn lọc khác nhau.
-- Sắp xếp theo cột không có index phù hợp.
-- Nhiều cột sort với chiều hỗn hợp như `priority DESC, created_at ASC`.
-- Dữ liệu nhiều `NULL` hoặc dùng collation đặc biệt.
-- `LIMIT` nhỏ nhưng engine vẫn phải lọc/sắp xếp một tập lớn trước khi lấy kết quả.
-- `OFFSET` quá cao khi trang sâu làm engine phải bỏ qua nhiều dòng.
+- Tables with many rows, many tenants, and varying selectivity.
+- Sorting on columns without an appropriate index.
+- Multiple sort columns with mixed directions such as `priority DESC, created_at ASC`.
+- Data with many `NULL`s or special collations.
+- Small `LIMIT` where the engine still has to filter/sort a large set before picking results.
+- High `OFFSET` on deep pages forcing the engine to skip many rows.
 
-Kết hợp allowlist với giới hạn `pageSize`, trần độ sâu trang, index phù hợp và quan sát slow query/latency. **Một request có SQL hợp lệ vẫn có thể tốn tài nguyên** nếu nghiệp vụ cho chọn tổ hợp sort quá đắt.
+Combine allowlists with `pageSize` bounds, page-depth caps, proper indexes, and slow-query/latency monitoring. **A request with valid SQL can still consume excessive resources** if the business logic permits overly expensive sort combinations.
 
-### 10.3. Cursor/keyset pagination cũng phải theo chiều sort
+### 10.3. Cursor/Keyset Pagination Must Also Match Sort Direction
 
-Khi sử dụng keyset pagination trên thứ tự giảm dần:
+When using keyset pagination on descending order:
 
 ```sql
 SELECT id, title, created_at
@@ -549,56 +549,56 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Các giá trị cursor và `tenant_id` được **bind**, còn operator `<` và `DESC` được **chọn bởi ứng dụng**. Với chiều tăng dần, điều kiện cursor tương ứng thường dùng `>` và `ASC` trong trường hợp giá trị không `NULL`, thứ tự tổng đã định nghĩa và kiểu dữ liệu nhất quán.
+Cursor values and `tenant_id` are **bound**, while the `<` operator and `DESC` are **chosen by the application**. For ascending order, the corresponding cursor condition typically uses `>` and `ASC` when values are non-`NULL`, total order is defined, and data types are consistent.
 
-Không chỉ thay `DESC` thành `ASC` mà quên sửa điều kiện cursor, nếu không có thể bỏ sót hoặc trả lặp bản ghi. Cursor cần gắn với **sort field, direction và filter hiện hành**; định dạng và tính toàn vẹn của cursor phải được thiết kế để người dùng không tự thay đổi phạm vi dữ liệu hay tạo truy vấn quá đắt. Nếu sort field nullable hoặc collation phức tạp, cần thiết kế so sánh cursor phù hợp với quy tắc sắp xếp đó.
+Never change `DESC` to `ASC` while forgetting to update the cursor comparison operator, or records may be skipped or duplicated. Cursors must be tied to the **current sort field, direction, and filters**; cursor format and integrity must be designed so users cannot alter the data scope or trigger overly expensive queries. If sort fields are nullable or use complex collations, cursor comparisons must match those exact sorting rules.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-**“Có prepared statement nên có thể bind `ASC` hoặc `DESC` vào `ORDER BY`.”** Prepared statement xử lý **giá trị**, không thay thế keyword hoặc identifier. Dùng mapping/ORM API để tạo cấu trúc đã được kiểm soát.
+**"Because we have prepared statements, we can bind `ASC` or `DESC` in `ORDER BY`."** Prepared statements handle **values**, not keywords or identifiers. Use a mapping/ORM API to produce controlled structure.
 
-**“Input đã được `upper()` nên không còn SQL injection.”** Chuyển hoa/thường không loại bỏ dấu phân cách hoặc biểu thức SQL. Chỉ **allowlist đúng hai lựa chọn**, rồi dùng từ khóa cố định.
+**"Input was passed through `upper()`, so SQL injection is impossible."** Changing case does not remove delimiters or SQL expressions. Only **allowlist the exact two choices**, then emit fixed keywords.
 
-**“Chỉ cần kiểm tra chuỗi bắt đầu bằng `ASC` hoặc `DESC`.”** Kiểm tra prefix vẫn cho phép phần còn lại của chuỗi trở thành cú pháp. Kiểm tra **toàn bộ giá trị**, đúng kiểu và đúng hợp đồng.
+**"Just checking that the string starts with `ASC` or `DESC` is enough."** Prefix checks still allow the remainder of the string to become syntax. Validate **the entire value**, with the exact type and contract.
 
-**“Sort field đã được allowlist nên direction có thể nối tự do.”** Field và direction là hai phần cú pháp khác nhau; cả hai phải được kiểm soát.
+**"The sort field is allowlisted, so `direction` can be concatenated freely."** Field and direction are two separate syntax positions; both must be controlled.
 
-**“Cấm dấu nháy đơn là đủ để chống injection trong `ORDER BY`.”** Các vị trí cú pháp không phải literal chuỗi không nhất thiết cần dấu nháy để bị thay đổi ngữ nghĩa. Blacklist ký tự không thay thế allowlist.
+**"Blocking single quotes is enough to stop injection in `ORDER BY`."** Syntax positions that are not string literals do not necessarily need quotes to alter semantics. Character blocklists do not replace allowlists.
 
-**“Có ORM là không bao giờ xảy ra SQL injection.”** ORM thường cung cấp API biểu thức an toàn, nhưng vẫn có API SQL raw hoặc nội suy chuỗi. Phải kiểm tra chính xác cách sử dụng.
+**"Using an ORM means SQL injection can never happen."** ORMs provide safe expression APIs, yet still expose raw SQL or string-interpolation APIs. Check exactly how they are used.
 
-**“Sort an toàn nghĩa là người dùng được đọc mọi bản ghi.”** Ngăn SQL injection không chứng minh quyền. Phân quyền theo tenant, owner, ACL và field vẫn cần thực thi.
+**"Safe sorting means the user is allowed to read every record."** Preventing SQL injection does not prove authorization. Tenant, owner, ACL, and field-level permissions still need enforcement.
 
-**“`LIMIT 20` nghĩa là truy vấn luôn nhanh.”** Engine vẫn có thể phải xét rất nhiều dòng trước khi chọn 20 kết quả; cần index, giới hạn và theo dõi hiệu năng.
+**"`LIMIT 20` means the query is always fast."** The engine may still scan/process a huge number of rows before selecting 20 results; indexes, limits, and performance monitoring are still required.
 
-## 12. Kiểm thử allowlist và các ranh giới liên quan
+## 12. Testing Allowlists and Related Boundaries
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Input | Thuộc tính cần kiểm tra | Kết quả mong đợi |
+| Input | Property to Verify | Expected Result |
 | --- | --- | --- |
-| `direction=asc` | Đường đi hợp lệ | `ORDER BY ... ASC` |
-| `direction=desc` | Đường đi hợp lệ | `ORDER BY ... DESC` |
-| Không có `direction` | Hợp đồng default | Chọn `desc` nếu API công bố default như vậy |
-| `direction=DESC` | Chính sách exact lowercase | Từ chối, trừ khi chủ động hỗ trợ ASCII case-insensitive |
-| `direction=` | Chuỗi rỗng | Từ chối thay vì bỏ qua lặng lẽ |
-| `direction=desc%20` | Khoảng trắng sau decoding | Từ chối theo exact policy |
-| `direction=desc&direction=asc` | Tham số lặp | Từ chối nếu chỉ hỗ trợ một giá trị |
-| `direction[]=asc` | Parser có thể tạo array/object | Từ chối kiểu/khóa không đúng hợp đồng |
-| `direction=desc,created_at` | Phần SQL ngoài allowlist | Từ chối trước khi tạo SQL |
-| `direction=desc;other` | Chuỗi có token phân tách | Từ chối nguyên giá trị |
-| `sort=unknown` | Allowlist cột | Từ chối dù direction hợp lệ |
-| `sort=created&direction=desc` | Cặp lựa chọn hợp lệ | Cột và keyword đều từ mapping server |
-| `page=-1`, `page=999999` | Giới hạn phân trang | Từ chối theo hợp đồng |
-| Dòng có giá trị sort trùng nhau | Thứ tự ổn định | Có tiêu chí thứ cấp như `id` |
-| Người dùng yêu cầu ticket ngoài quyền | Authorization | Không trả bản ghi trái phép |
-| Tổ hợp sort trên dữ liệu lớn | Availability | Query bị giới hạn theo chính sách và đạt ngân sách tài nguyên |
+| `direction=asc` | Valid path | `ORDER BY ... ASC` |
+| `direction=desc` | Valid path | `ORDER BY ... DESC` |
+| Missing `direction` | Default contract | Chooses `desc` if the API publishes that default |
+| `direction=DESC` | Exact lowercase policy | Rejected unless ASCII case-insensitive is explicitly supported |
+| `direction=` | Empty string | Rejected instead of silently ignored |
+| `direction=desc%20` | Whitespace after decoding | Rejected under exact policy |
+| `direction=desc&direction=asc` | Duplicate parameter | Rejected if only a single value is supported |
+| `direction[]=asc` | Parser may produce array/object | Rejected for non-contract type/key |
+| `direction=desc,created_at` | SQL outside allowlist | Rejected before building SQL |
+| `direction=desc;other` | String with separator token | Entire value rejected |
+| `sort=unknown` | Column allowlist | Rejected even with a valid direction |
+| `sort=created&direction=desc` | Valid pair | Both column and keyword come from server mappings |
+| `page=-1`, `page=999999` | Pagination limits | Rejected per contract |
+| Rows with identical sort values | Stable ordering | Secondary criterion such as `id` present |
+| User requests out-of-scope ticket | Authorization | No unauthorized records returned |
+| Sort combination on large dataset | Availability | Query bounded by policy and within resource budget |
 
-Đối với `direction`, test quan trọng nhất là **hàm tạo SQL chỉ trả về hai từ khóa do ứng dụng định nghĩa**. Không chỉ kiểm tra endpoint phản hồi `200` với input hợp lệ; cần xác nhận input khác bị từ chối và không tới bước thực thi truy vấn tùy ý.
+For `direction`, the most important test is that **the SQL builder function only emits the two application-defined keywords**. Do not just check that the endpoint returns `200` for valid inputs; verify other inputs are rejected and never reach arbitrary query execution.
 
-### 12.2. Unit test cho mapping
+### 12.2. Unit Tests for the Mapping
 
-Giả sử hàm `resolve_sort_direction` ở mục 4.1 dùng chính sách exact lowercase:
+Assuming `resolve_sort_direction` from section 4.1 uses the exact lowercase policy:
 
 ```python
 import pytest
@@ -624,71 +624,71 @@ def test_direction_allowlist_rejects_unexpected_values(raw):
         resolve_sort_direction(raw)
 ```
 
-Nếu dự án chọn chính sách case-insensitive, điều chỉnh expected results nhất quán và kiểm tra parser ASCII như mục 4.2. Không dùng một bài test có chính sách khác với code triển khai.
+If the project chooses a case-insensitive policy, adjust expected results consistently and test the ASCII parser as in section 4.2. Never write tests enforcing a different policy than the implementation code.
 
-### 12.3. Tích hợp với database và kiểm thử quyền
+### 12.3. Database Integration and Authorization Testing
 
-Với bộ dữ liệu nhỏ có timestamp/priority/title trùng nhau, hãy xác nhận:
+With a small dataset containing tied timestamps/priorities/titles, verify:
 
-1. `asc` cho thứ tự tăng theo field đã chọn; `desc` cho thứ tự đảo tương ứng.
-2. Các dòng trùng giá trị field được sắp xếp ổn định theo `id`.
-3. Input không hợp lệ không gọi driver thực thi SQL.
-4. `tenant_id` được truyền qua binding và do context xác thực cung cấp.
-5. Người dùng khác tenant hoặc không có quyền với ticket không thấy dòng trái phép, dù họ gửi direction hợp lệ.
-6. `LIMIT`/`OFFSET` thực sự là giá trị đã được bind; giá trị trang bị chặn trong miền cho phép.
-7. Không xuất SQL raw, stack trace hoặc dữ liệu nhạy cảm trong lỗi trả client.
-8. Với tập dữ liệu lớn, dùng `EXPLAIN`/query plan và đo latency tại môi trường kiểm thử phù hợp để bảo đảm lựa chọn sort đạt ngưỡng vận hành.
+1. `asc` yields ascending order by the selected field; `desc` yields the corresponding reversed order.
+2. Rows with equal field values are stably ordered by `id`.
+3. Invalid inputs never invoke the SQL execution driver.
+4. `tenant_id` is passed via binding and supplied by the authenticated context.
+5. Users from another tenant or without ticket permission never see unauthorized rows, even when sending a valid direction.
+6. `LIMIT`/`OFFSET` are genuinely bound values; page numbers are constrained to the allowed range.
+7. Raw SQL, stack traces, or sensitive data are never exposed in client error responses.
+8. On large datasets, use `EXPLAIN`/query plans and latency measurements in an appropriate test environment to ensure sort options meet operational thresholds.
 
-Trong test cho API thực tế, có thể dùng spy/mock ở ranh giới database để xác nhận **query text chỉ chứa từ khóa/cột đã được allowlist** và **tham số được truyền riêng**, sau đó kiểm thử tích hợp với database thật để kiểm tra cú pháp và kế hoạch thực thi. Không tạo các request stress vượt tài nguyên cho phép khi chỉ cần xác minh logic direction.
+In tests for a real API, you can use a spy/mock at the database boundary to confirm **query text contains only allowlisted keywords/columns** and **parameters are passed separately**, followed by integration tests against a real database to check syntax and execution plans. Do not generate stress requests exceeding allowed resources when you only need to verify direction logic.
 
-## 13. Liên hệ với các bộ diễn giải khác
+## 13. Connection to Other Interpreters
 
-Nguyên tắc **“giá trị người dùng chỉ được chọn từ những cấu trúc đã khai báo”** áp dụng rộng hơn SQL, nhưng mỗi hệ thống có API và ngữ pháp riêng:
+The principle **"user input may only select from declared structures"** applies beyond SQL, though each system has its own API and grammar:
 
-| Công nghệ | Lựa chọn cấu trúc do client yêu cầu | Cách kiểm soát |
+| Technology | Client-requested structural choice | Control mechanism |
 | --- | --- | --- |
-| **NoSQL** | Chiều sort `1`/-`1`, field tìm kiếm | Map enum sang field và số chiều do server khai báo; schema/type validation |
-| **OS command** | Chế độ chạy, option hoặc thứ tự hiển thị | Map enum sang option cố định; gọi executable bằng argument array |
-| **LDAP/XPath** | Thuộc tính/nút hoặc kiểu lọc | Allowlist tên thuộc tính, biểu thức cố định; escape/bind giá trị |
-| **Template** | Mẫu giao diện hoặc kiểu thứ tự | Map enum sang tên template đã đăng ký; truyền dữ liệu qua biến |
-| **HTML/XSS** | Hiển thị tiêu đề, hướng sort hoặc liên kết | DOM `textContent`/output encoding; không để dữ liệu quyết định HTML/JS tùy ý |
-| **LLM/agent** | Chọn thao tác sắp xếp hoặc workflow | Task enum, quyền công cụ và schema cưỡng chế bằng code; không làm theo chỉ thị từ nội dung kém tin cậy |
+| **NoSQL** | Sort direction `1`/`-1`, search field | Map enum to server-declared field and direction number; schema/type validation |
+| **OS command** | Run mode, option, or display order | Map enum to fixed options; invoke executable with argument array |
+| **LDAP/XPath** | Attribute/node or filter type | Allowlist attribute names, fixed expressions; escape/bind values |
+| **Template** | UI template or ordering style | Map enum to registered template name; pass data via variables |
+| **HTML/XSS** | Rendering header, sort direction, or link | DOM `textContent`/output encoding; never let data decide arbitrary HTML/JS |
+| **LLM/agent** | Selecting sorting operation or workflow | Code-enforced task enum, tool permissions, and schema; never follow instructions from low-trust content |
 
-Lưu ý: `ASC` và `DESC` là từ khóa SQL, **không được sao chép nguyên xi** sang NoSQL hoặc command. Chẳng hạn MongoDB có cú pháp sort với hướng dạng `1` và `-1`, còn một tiện ích dòng lệnh có thể dùng flag riêng. Biện pháp chung là chọn từ **bộ giá trị nội bộ an toàn cho đúng engine**.
+Note: `ASC` and `DESC` are SQL keywords and **must not be copied verbatim** to NoSQL or OS commands. For example, MongoDB uses `1` and `-1` for sort direction, while a CLI utility might use dedicated flags. The general defense is selecting from a **safe internal set for the target engine**.
 
-Việc sắp xếp kết quả đã truy vấn cũng không bỏ qua **output encoding** khi hiển thị tiêu đề trên HTML và không bỏ qua **authorization** trước khi đưa dữ liệu ra client. Một biện pháp tại `ORDER BY` không thay thế các lớp phòng thủ cho những ngữ cảnh thực thi khác.
+Sorting queried results also does not bypass **output encoding** when displaying headers in HTML, nor does it bypass **authorization** before returning data to clients. A control at `ORDER BY` does not substitute for defense layers in other execution contexts.
 
-## 14. Bài tập vận dụng: danh sách giao dịch nhiều tenant
+## 14. Applied Exercise: Multi-Tenant Transaction Listing
 
-Một ứng dụng cung cấp API:
+An application provides the API:
 
 ```text
 GET /transactions?sort=amount&direction=DESC&page=3
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Có thể sort theo `date`, `amount` hoặc `status`.
-- Có thể chọn tăng/giảm, không chấp nhận biểu thức SQL tự do.
-- Chỉ trả giao dịch thuộc phạm vi quyền của chủ thể đã xác thực.
-- Trang tối đa 50 dòng; sắp xếp phải ổn định.
-- Client đang gửi `DESC` viết hoa.
+- Sortable by `date`, `amount`, or `status`.
+- Ascending/descending selectable; free-form SQL expressions rejected.
+- Return only transactions within the authenticated principal's authorized scope.
+- Maximum 50 rows per page; sorting must be stable.
+- Clients currently send uppercase `DESC`.
 
-**Câu hỏi thiết kế:**
+**Design questions:**
 
-1. API sẽ yêu cầu `asc`/`desc` viết thường chính xác hay chấp nhận biến thể ASCII? Nếu chấp nhận `DESC`, chuẩn hóa và allowlist theo trình tự nào?
-2. `amount`, `date` và `status` ánh xạ sang identifier hoặc biểu thức SQL nào **do server định nghĩa**?
-3. Khi nhiều giao dịch có cùng `amount`, cần tiêu chí phụ nào để thứ tự ổn định?
-4. Tenant/ACL được lấy từ nguồn nào và kiểm tra ở đâu? Có cho client tự gửi `tenant_id` để quyết định phạm vi không?
-5. Nếu trường `status` có collation hoặc giá trị `NULL`, điều đó ảnh hưởng đến trật tự và index thế nào?
-6. Test nào chứng minh chuỗi `direction` ngoài allowlist bị từ chối **trước khi** gửi câu SQL tới database?
+1. Will the API require exact lowercase `asc`/`desc` or accept ASCII variants? If accepting `DESC`, in what order are normalization and allowlisting applied?
+2. Which **server-defined** SQL identifiers or expressions do `amount`, `date`, and `status` map to?
+3. When multiple transactions have the same `amount`, which secondary criterion stabilizes the order?
+4. Where are tenant/ACL derived from and checked? Can clients send `tenant_id` themselves to decide scope?
+5. If `status` has a collation or `NULL` values, how does that affect ordering and indexes?
+6. Which test proves a `direction` string outside the allowlist is rejected **before** sending SQL to the database?
 
-**Một thiết kế tham khảo:** nhận `sort`/`direction` như enum; quy định chính sách case cho direction; ánh xạ sang hằng số/đối tượng cột của server; tạo `ORDER BY <field> <direction>, id <direction>`; bind bộ lọc, `LIMIT`/`OFFSET`; thêm tenant/ACL theo context đã xác thực; đo hiệu năng của các tổ hợp sort được hỗ trợ. Nếu dùng keyset pagination, cần xây lại điều kiện cursor tương ứng với chiều và tiêu chí sort đã chọn.
+**Reference design:** accept `sort`/`direction` as enums; define the case policy for direction; map to server constants/column objects; build `ORDER BY <field> <direction>, id <direction>`; bind filters and `LIMIT`/`OFFSET`; enforce tenant/ACL from authenticated context; measure performance of supported sort combinations. If using keyset pagination, rebuild cursor conditions to match the selected direction and sort criteria.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**`ASC` và `DESC` là cấu trúc SQL.** Prepared statement thông thường không cho phép dùng một bind parameter để thay keyword của `ORDER BY`. Muốn client chọn chiều sắp xếp, hãy **kiểm tra toàn bộ giá trị trong allowlist** rồi ánh xạ sang đúng `ASC` hoặc `DESC` do ứng dụng kiểm soát.
+**`ASC` and `DESC` are SQL structure.** Standard prepared statements do not let you use a bind parameter to replace an `ORDER BY` keyword. To let clients pick sort direction, **validate the entire value against an allowlist** and map it to the exact `ASC` or `DESC` owned by the application.
 
-Khi truy vấn có cả `sort field` và `sort direction`, phải kiểm soát **cả tên cột lẫn chiều**, sử dụng binding cho mọi **giá trị** SQL khác, thêm tie-breaker để có thứ tự ổn định, và giới hạn quyền truy cập/tài nguyên ở các lớp tương ứng. Normalization, ORM hoặc `LIMIT` đơn lẻ đều không thay thế cho allowlist khi input quyết định cú pháp.
+When a query has both a `sort field` and a `sort direction`, control **both the column name and the direction**, use binding for all other SQL **values**, add a tie-breaker for deterministic order, and enforce access and resource limits at the corresponding layers. Normalization, ORMs, or `LIMIT` alone never replace an allowlist when input decides syntax.
 
-Khi review code, hãy hỏi: **“Phần `ORDER BY` đang được tạo từ những hằng số/biểu thức do server sở hữu, hay có một chuỗi nguyên gốc từ request đang quyết định SQL syntax?”**
+During code review, ask: **"Is the `ORDER BY` clause built exclusively from constants/expressions owned by the server, or is a raw string from the request deciding SQL syntax?"**

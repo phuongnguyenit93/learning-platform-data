@@ -1,123 +1,123 @@
 # API key lifecycle
 
-## 1. Vòng đời API key là một hợp đồng bảo mật
+## 1. An API key lifecycle is a security contract
 
-Một API key bị lộ vẫn có thể được sử dụng sau khi lập trình viên đã đổi biến môi trường, nếu gateway còn chấp nhận key cũ. Ngược lại, xóa key cũ trước khi mọi tiến trình sử dụng key mới có thể làm dừng một tích hợp đang phục vụ khách hàng. Vì vậy, yêu cầu “hệ thống hỗ trợ API key” chưa mô tả đủ hành vi bảo mật cần có.
+A leaked API key can still be used after a developer changes an environment variable if the gateway still accepts the old key. Conversely, deleting the old key before all processes switch to the new key can take down a customer-facing integration. Therefore, the requirement "the system supports API keys" does not sufficiently describe the required security behavior.
 
-**API key lifecycle** là tập hợp quy tắc quản lý một API key từ lúc yêu cầu cấp, tạo và bàn giao, qua sử dụng, giám sát và xoay vòng, đến hết hạn, đình chỉ, thu hồi và xử lý dữ liệu còn lại. Mỗi bước cần xác định chủ thể thực hiện, điều kiện chuyển trạng thái, thời hạn có hiệu lực và bằng chứng có thể kiểm chứng.
+**API key lifecycle** is the set of rules governing an API key from issuance request, generation, and delivery, through active usage, monitoring, and rotation, to expiration, suspension, revocation, and handling remaining data. Every step must specify the acting principal, state transition conditions, validity window, and verifiable evidence.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu của vòng đời này là biến những rủi ro như đánh cắp credential, quyền tồn đọng và gián đoạn tích hợp thành các điều kiện rõ ràng:
+In security requirements design, the goal of this lifecycle is to turn risks such as credential theft, lingering privileges, and integration outages into explicit conditions:
 
-- Một key được cấp cho đúng danh tính máy, đúng môi trường và đúng tập quyền.
-- Bên sử dụng nhận được bí mật qua kênh được kiểm soát.
-- Mọi request được xét theo trạng thái và quyền hiện hành của key.
-- Có thể thay key với thời gian chuyển tiếp hữu hạn.
-- Có thể chấm dứt quyền sử dụng trong thời gian đã cam kết.
-- Có đủ dấu vết để điều tra mà không làm lộ thêm credential.
+- A key is issued for the exact machine identity, environment, and permission set.
+- The consumer receives the secret over a controlled channel.
+- Every request is evaluated against the key's current state and permissions.
+- Keys can be rotated with a bounded transition window.
+- Usage rights can be terminated within a committed deadline.
+- Sufficient audit trails exist for investigation without leaking additional credentials.
 
-OWASP mô tả các giai đoạn tạo, xoay vòng, thu hồi và hết hạn trong vòng đời secret. Đây là nền tảng để đặt câu hỏi thiết kế; trạng thái chi tiết và các ngưỡng trong bài dưới đây là mô hình minh họa, không phải thời hạn bắt buộc do OWASP quy định. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#27-secret-lifecycle)
+OWASP describes creation, rotation, revocation, and expiration phases in the secret lifecycle. This provides a foundation for asking design questions; the detailed states and thresholds below are an illustrative model, not mandatory deadlines set by OWASP. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#27-secret-lifecycle)
 
-## 2. Xác định API key đại diện cho ai
+## 2. Identify who an API key represents
 
-Trong bài này, API key là một credential bí mật dạng opaque, được server phát hành cho một ứng dụng hoặc service account. Client đưa credential vào request; server tra cứu metadata để quyết định có chấp nhận hay không.
+In this lesson, an API key is an opaque secret credential issued by the server to an application or service account. The client attaches the credential to requests; the server looks up metadata to decide acceptance.
 
-Cần phân biệt ba thành phần:
+Three components must be distinguished:
 
-| Thành phần | Vai trò | Có được dùng như bí mật không? |
+| Component | Role | May it be used as a secret? |
 |---|---|---|
-| `key_id` | Định danh bản ghi credential, phục vụ tra cứu, quản trị và audit | Không; biết ID không được đủ để truy cập |
-| Secret ngẫu nhiên | Chứng minh client đang giữ credential | Có; người lấy được secret có thể giả danh client theo mô hình bearer |
-| Principal | Danh tính ứng dụng/service account mà key thuộc về | Là đối tượng được cấp quyền, không phải chuỗi key |
+| `key_id` | Credential record identifier used for lookup, management, and audits | No; knowing the ID must not suffice for access |
+| Random secret | Proves the client holds the credential | Yes; anyone obtaining the secret can impersonate the client under a bearer model |
+| Principal | Application/service account identity the key belongs to | The entity granted permissions, not the key string |
 
-Một API key không mặc nhiên xác định người dùng cuối đứng sau request. Nếu ứng dụng đối tác gọi API thay cho nhiều người, hệ thống cần cơ chế nhận diện và phân quyền người dùng riêng khi nghiệp vụ yêu cầu. Không được suy luận “đã xác thực key của ứng dụng” thành “được thao tác mọi dữ liệu của người dùng”.
+An API key does not inherently identify the end user behind a request. If a partner application calls the API on behalf of multiple users, the system needs separate user identification and authorization mechanisms when business logic requires it. Never infer "application key authenticated" means "allowed to operate on all users' data."
 
-API key cũng không phải public key trong mật mã bất đối xứng. Tên gọi “key” không nói lên việc credential có được công khai hay không. Một số nhà cung cấp có loại key dành cho ứng dụng công khai với giới hạn riêng; không nên áp dụng giả định của loại key đó cho một secret dùng để truy cập backend.
+An API key is also not a public key in asymmetric cryptography. The word "key" does not say whether the credential is public. Some providers offer keys meant for public applications with separate restrictions; assumptions for those keys must not be applied to a secret used for backend access.
 
-OWASP lưu ý không dựa riêng vào API key để bảo vệ tài nguyên nhạy cảm hoặc có giá trị cao. Với nghiệp vụ như phê duyệt thanh toán, thiết kế có thể cần danh tính workload mạnh hơn, mTLS, token ngắn hạn hoặc bước xác thực/phê duyệt bổ sung phù hợp. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#api-keys)
+OWASP notes not relying solely on API keys to protect sensitive or high-value resources. For operations like payment approval, designs may need stronger workload identities, mTLS, short-lived tokens, or appropriate additional authentication/approval steps. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#api-keys)
 
-## 3. Tình huống xuyên suốt: tích hợp đọc hóa đơn
+## 3. Running scenario: invoice-reading integration
 
-Giả sử một nền tảng cung cấp API hóa đơn cho hệ thống ERP của khách hàng. Ứng dụng ERP chỉ cần đọc hóa đơn của tenant đã đăng ký; không được sửa hóa đơn, xem tenant khác hoặc quản lý credential.
+Suppose a platform provides an invoice API for customers' ERP systems. The ERP application only needs to read invoices of its registered tenant; it must not modify invoices, view other tenants, or manage credentials.
 
-Các vai trò được tách như sau:
+Roles are separated as follows:
 
-- **Integration owner:** chịu trách nhiệm nghiệp vụ, liên hệ vận hành và quyết định tích hợp còn cần thiết hay không.
-- **Credential administrator:** cấp, giới hạn quyền và thu hồi key trong tenant được phép quản trị.
-- **ERP runtime:** sử dụng key để gọi API, không có quyền tự mở rộng scope hoặc cấp key quản trị.
-- **Security operator:** xử lý sự cố theo quyền ứng cứu đã được kiểm soát.
-- **Gateway và resource service:** thực thi xác thực, giới hạn truy cập và kiểm tra quyền trên tài nguyên.
+- **Integration owner:** holds business responsibility, operational contact, and decides whether the integration remains needed.
+- **Credential administrator:** issues, constrains permissions, and revokes keys within authorized tenants.
+- **ERP runtime:** uses the key to call APIs, with no authority to self-expand scopes or issue management keys.
+- **Security operator:** handles incidents under controlled response privileges.
+- **Gateway and resource service:** enforces authentication, access limits, and resource-level permission checks.
 
-Principal `erp-invoice-reader` thuộc tenant `tenant-a`, môi trường `production`, với scope `invoice:read`. Đó là phạm vi cần bảo vệ, không phải một chuỗi ký tự do client tự khai để server tin tưởng.
+Principal `erp-invoice-reader` belongs to tenant `tenant-a`, environment `production`, with scope `invoice:read`. That is the scope to protect, not a client-asserted string for the server to trust.
 
-Các giá trị sau được chọn riêng cho ví dụ nhằm làm cho yêu cầu đo được:
+The following values are chosen specifically for this example to make requirements measurable:
 
-| Tham số | Giá trị minh họa | Ý nghĩa cần thống nhất |
+| Parameter | Illustrative value | Meaning to align on |
 |---|---|---|
-| Tuổi thọ tối đa | 90 ngày | Thời điểm cấp quyết định `expires_at`; xoay key tạo credential mới |
-| Nhắc gia hạn | Trước hạn 7 ngày | Gửi đến owner và kênh vận hành được đăng ký |
-| Chuyển tiếp khi xoay bình thường | Tối đa 15 phút | Hai phiên bản có thể cùng hợp lệ trong khoảng này |
-| Hiệu lực thu hồi | Trong 15 giây sau khi commit thu hồi | Áp dụng cho quyết định xác thực mới ở mọi gateway phục vụ API |
-| Giới hạn lease chấp nhận từ cache | Tối đa 10 giây | Là một phần ngân sách thu hồi, không phải cơ chế duy nhất |
-| Số key dùng đồng thời cho một tích hợp | Tối đa 2 | Cho phép chuyển tiếp nhưng ngăn tích lũy key không kiểm soát |
+| Maximum lifetime | 90 days | Issuance time sets `expires_at`; rotating issues a new credential |
+| Renewal reminder | 7 days prior to expiry | Sent to registered owner and operational channels |
+| Transition window during routine rotation | At most 15 minutes | Both versions may be concurrently valid during this window |
+| Revocation enforcement | Within 15 seconds after revocation commit | Applies to new authentication decisions across all gateways serving the API |
+| Cache acceptance lease limit | At most 10 seconds | Part of the revocation budget, not the sole mechanism |
+| Max concurrent keys per integration | At most 2 | Permits transition while preventing uncontrolled key accumulation |
 
-Những số này cần được điều chỉnh theo tác động nghiệp vụ, kiến trúc phân tán và năng lực vận hành. Chọn “90 ngày” mà không có owner, cơ chế triển khai key mới hoặc cảnh báo trước hạn thường chỉ chuyển rủi ro bảo mật thành rủi ro gián đoạn.
+These numbers must be adjusted based on business impact, distributed architecture, and operational capacity. Picking "90 days" without an owner, new-key deployment mechanism, or expiry alerts often merely turns security risk into availability outage risk.
 
-## 4. Từ mối đe dọa đến yêu cầu
+## 4. From threats to requirements
 
-Trước khi chọn thư viện hoặc gateway, cần ghi rõ điều gì có thể sai và hệ thống phải ngăn hoặc phát hiện bằng cách nào.
+Before choosing a library or gateway, document what can go wrong and how the system must prevent or detect it.
 
-| Mối đe dọa | Hậu quả trong tình huống ERP | Yêu cầu cần có |
+| Threat | Consequence in the ERP scenario | Required control |
 |---|---|---|
-| Key bị commit vào repository | Người ngoài đọc được hóa đơn | Secret không nằm trong mã nguồn; có phát hiện lộ và quy trình thu hồi |
-| Một key dùng chung cho mọi khách hàng | Một sự cố ảnh hưởng nhiều tenant | Key gắn một tenant và một principal xác định |
-| Tích hợp đã ngừng nhưng key còn sống | Quyền truy cập tồn đọng | Đóng tích hợp kích hoạt thu hồi mọi key liên quan |
-| Xoay key tạo thêm quyền | Client đọc được dữ liệu ngoài mục đích ban đầu | Quyền key mới không tự rộng hơn key cũ và quyền hiện hành của principal |
-| Gateway giữ cache cũ | Key đã thu hồi tiếp tục được chấp nhận | Có giới hạn độ cũ và thời hạn thực thi thu hồi trên mọi điểm kiểm tra |
-| Log ghi toàn bộ credential | Hệ thống quan sát trở thành nguồn phát tán secret | Redact credential ở ứng dụng, proxy, trace và công cụ hỗ trợ |
-| Khôi phục snapshot cũ | Key từng bị thu hồi sống lại | Đối chiếu trạng thái thu hồi mới hơn trước khi mở lại lưu lượng |
-| Xoay đồng thời từ hai tiến trình | Vượt giới hạn số key hoặc mất thông tin key kế nhiệm | Kiểm soát phiên bản và giao dịch trên cùng tích hợp |
+| Key committed to repository | Outsiders read invoices | Secrets stay out of source code; leak detection and revocation workflow exist |
+| One shared key across all customers | One incident impacts multiple tenants | Keys bind to one specific tenant and one specific principal |
+| Integration stopped yet key stays live | Lingering access privileges | Closing an integration triggers revocation of all related keys |
+| Rotation grants extra permissions | Client reads data beyond original purpose | New key's permissions never exceed old key and principal's current rights |
+| Gateway holds stale cache | Revoked keys continue being accepted | Staleness limits and revocation enforcement deadlines across all checkpoints |
+| Logs record full credentials | Observability systems become secret-distribution channels | Redact credentials in apps, proxies, traces, and support tools |
+| Restoring an old snapshot | Previously revoked keys come back to life | Reconcile newer revocation state before reopening traffic |
+| Concurrent rotation from two processes | Exceeds key count limit or loses successor info | Concurrency versioning and transactions on the same integration |
 
-Một yêu cầu tốt không dừng ở “có hỗ trợ thu hồi”. Nó cần chỉ ra ai được thu hồi, mốc thời gian bắt đầu đo, điểm thực thi nào nằm trong phạm vi và bằng chứng nào chứng minh kết quả.
+A sound requirement does not stop at "supports revocation." It must state who may revoke, the measurement start milestone, which enforcement points are in scope, and what evidence proves the outcome.
 
-## 5. Mô hình trạng thái của credential
+## 5. Credential state model
 
-Không cần dùng cùng một state machine cho mọi sản phẩm. Tuy nhiên, phải thống nhất ý nghĩa của từng trạng thái trước khi viết code hoặc kịch bản nghiệm thu.
+Not every product needs the exact same state machine. However, the meaning of each state must be agreed upon before writing code or acceptance scenarios.
 
-Mô hình minh họa:
+Illustrative model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp thành công
-    ACTIVE --> DRAINING: Có key kế nhiệm, bắt đầu chuyển tiếp
-    ACTIVE --> SUSPENDED: Đình chỉ để điều tra
-    SUSPENDED --> ACTIVE: Được phê duyệt khôi phục, chưa hết hạn
-    ACTIVE --> REVOKED: Thu hồi
-    DRAINING --> REVOKED: Kết thúc chuyển tiếp hoặc thu hồi khẩn
-    SUSPENDED --> REVOKED: Xác nhận cần chấm dứt credential
-    ACTIVE --> EXPIRED: Đến expires_at
-    DRAINING --> EXPIRED: Đến expires_at
-    SUSPENDED --> EXPIRED: Đến expires_at
+    [*] --> ACTIVE: Issued successfully
+    ACTIVE --> DRAINING: Successor key exists, transition started
+    ACTIVE --> SUSPENDED: Suspended for investigation
+    SUSPENDED --> ACTIVE: Approved restoration, unexpired
+    ACTIVE --> REVOKED: Revoked
+    DRAINING --> REVOKED: Transition ended or emergency revocation
+    SUSPENDED --> REVOKED: Confirmed credential termination needed
+    ACTIVE --> EXPIRED: Reached expires_at
+    DRAINING --> EXPIRED: Reached expires_at
+    SUSPENDED --> EXPIRED: Reached expires_at
 ~~~
 
-| Trạng thái | Có chấp nhận request không? | Quy tắc chính |
+| State | Are requests accepted? | Key rule |
 |---|---|---|
-| `ACTIVE` | Có, nếu mọi điều kiện xác thực/phân quyền khác đạt | Không đồng nghĩa với toàn quyền |
-| `DRAINING` | Có, trước cả `retire_at` và `expires_at` | Chỉ dùng trong chuyển tiếp có giới hạn |
-| `SUSPENDED` | Không | Có thể phục hồi theo quy trình nếu chưa bị thu hồi/hết hạn |
-| `REVOKED` | Không | Trạng thái kết thúc; không bật lại cùng credential |
-| `EXPIRED` | Không | Tạo key mới thay vì kéo dài ngầm key cũ |
+| `ACTIVE` | Yes, if all other auth/authz conditions pass | Not synonymous with unrestricted privilege |
+| `DRAINING` | Yes, before both `retire_at` and `expires_at` | Used only during bounded transitions |
+| `SUSPENDED` | No | Recoverable via workflow if not yet revoked/expired |
+| `REVOKED` | No | Terminal state; never re-enable the same credential |
+| `EXPIRED` | No | Issue a new key rather than silently extending the old key |
 
-Đề nghị cấp key và phê duyệt có thể được lưu trong đối tượng yêu cầu cấp riêng. Không cần tạo một credential hoạt động trước khi hoàn thành các bước đó.
+Issuance requests and approvals can live in a separate issuance-request object. There is no need to create an active credential before those steps finish.
 
-Một key bị nghi đã lộ không nên được đưa vào nhánh “tạm đình chỉ rồi tự bật lại khi cảnh báo biến mất”. Hệ thống phải có chính sách xử lý mức độ nghi ngờ; nếu quyết định thu hồi thì credential cũ kết thúc vĩnh viễn. Việc phục hồi tích hợp dùng credential mới.
+A key suspected of compromise must not be placed into a "temporarily suspend then auto-reenable once alerts disappear" branch. The system must define suspicion-level handling policies; if revocation is decided, the old credential ends permanently. Restoring the integration uses a new credential.
 
-Xóa metadata sau thời gian lưu giữ là một bước quản lý dữ liệu, không phải trạng thái giúp key được chấp nhận trở lại.
+Purging metadata after retention periods is a data-management step, not a state allowing the key to be accepted again.
 
-## 6. Metadata tối thiểu để quản lý vòng đời
+## 6. Minimal metadata for lifecycle management
 
-Một bảng chỉ có `api_key` và `enabled` thường không đủ để quản lý quyền, xoay key và điều tra sự cố. Metadata nên cho phép trả lời: ai sở hữu key, key được cấp để làm gì, khi nào còn hiệu lực, ai đã thay đổi trạng thái và phiên bản nào là mới nhất.
+A table with only `api_key` and `enabled` is usually insufficient to manage permissions, rotate keys, and investigate incidents. Metadata should answer: who owns the key, what it was issued for, when it is valid, who changed state, and which version is latest.
 
-Ví dụ bản ghi phía phát hành, không chứa secret gốc:
+Example issuer-side record, containing no original secret:
 
 ~~~yaml
 key_id: key_7f0a
@@ -135,7 +135,7 @@ retire_at: null
 created_by: admin-42
 owner_contact_id: integration-owner-19
 verifier_algorithm: SHA-256
-verifier: "<digest dạng binary trong kho dữ liệu; không phải secret>"
+verifier: "<binary digest in data store; not the secret>"
 credential_version: 1
 replaced_by_key_id: null
 revoked_at: null
@@ -143,49 +143,49 @@ revoked_by: null
 revocation_reason: null
 ~~~
 
-Các ngày và ID trên chỉ là dữ liệu ví dụ.
+Dates and IDs above are example data only.
 
-`tenant_id` và `principal_id` phải được server xác lập từ ngữ cảnh quản trị đáng tin cậy. Một request ghi `tenant_id=tenant-b` không được làm admin của tenant A cấp key cho tenant B.
+`tenant_id` and `principal_id` must be established server-side from trusted administrative context. A request specifying `tenant_id=tenant-b` must never allow a tenant A admin to issue keys for tenant B.
 
-`last_used_at` có ích cho rà soát nhưng thường được cập nhật bất đồng bộ. Nó không phải bằng chứng tuyệt đối rằng một key không còn được sử dụng. Không đưa việc cập nhật trường này vào đường đi bắt buộc khiến mọi request phụ thuộc một lần ghi cơ sở dữ liệu.
+`last_used_at` is useful for audits yet typically updated asynchronously. It is not absolute proof a key is no longer used. Avoid putting updates to this field on the mandatory critical path forcing every request to depend on a database write.
 
-Mọi thay đổi trạng thái, scope hoặc giới hạn phải có phiên bản tăng đơn điệu. Phiên bản giúp consumer xử lý sự kiện trễ và sự kiện đến sai thứ tự mà không áp dụng ngược trạng thái cũ.
+Every state, scope, or limit change must have a monotonically increasing version. Versions let consumers handle delayed or out-of-order events without reverting to older state.
 
-## 7. Tạo key và lưu bằng chứng xác thực
+## 7. Key generation and storing verification material
 
-### 7.1. Định dạng có thể quản trị
+### 7.1. Manageable format
 
-Một định dạng có thể là:
+One possible format is:
 
 ~~~text
 ak_live_<key-id>.<random-secret>
 ~~~
 
-Prefix giúp nhận diện loại credential và hỗ trợ công cụ phát hiện secret. `key-id` giúp tra bản ghi mà không quét toàn bộ kho credential. Phần bí mật phải được sinh từ nguồn ngẫu nhiên mật mã; prefix và ID không được tính thay cho entropy của secret.
+The prefix helps identify credential type and assists secret-detection tools. `key-id` enables record lookup without scanning the entire credential store. The secret portion must come from cryptographic randomness; prefixes and IDs must never count toward the secret's entropy.
 
-Trong thiết kế minh họa, secret gồm 32 byte ngẫu nhiên, tức 256 bit đầu vào ngẫu nhiên. Base64 URL-safe không padding của 32 byte có 43 ký tự; việc mã hóa không làm tăng entropy.
+In this illustrative design, the secret comprises 32 random bytes—256 bits of random input. Unpadded URL-safe Base64 of 32 bytes is 43 characters; encoding adds zero entropy.
 
-Các yêu cầu cần ghi rõ:
+Requirements must clearly specify:
 
-- Key không được tạo từ timestamp, email, ID tăng dần hoặc hàm băm của dữ liệu có thể đoán.
-- Secret không do người dùng tự chọn theo quy tắc mật khẩu thông thường.
-- ID có ràng buộc duy nhất; nếu xảy ra trùng ID phải sinh lại an toàn.
-- Có giới hạn định dạng và độ dài trước khi xử lý credential từ request.
-- Prefix môi trường chỉ hỗ trợ nhận diện; server vẫn kiểm tra binding môi trường trong metadata.
+- Keys must never derive from timestamps, emails, sequential IDs, or hashes of predictable data.
+- Secrets are not user-chosen under ordinary password rules.
+- IDs enforce uniqueness constraints; on collision, regenerate safely.
+- Format and length limits apply before processing credentials from requests.
+- Environment prefixes assist identification only; the server still checks environment binding in metadata.
 
-### 7.2. Phân biệt nơi xác minh và nơi sử dụng secret
+### 7.2. Distinguish where secrets are verified versus used
 
-Bên phát hành API thường chỉ cần **xác minh** credential. Với secret ngẫu nhiên đủ mạnh, có thể lưu verifier một chiều thay vì lưu secret ở dạng khôi phục được.
+The API issuer typically only needs to **verify** credentials. With sufficiently strong random secrets, a one-way verifier can be stored instead of a recoverable secret.
 
-Bên ERP lại cần **sử dụng** secret để gửi request. Bên này phải lưu credential trong secret manager hoặc kho được bảo vệ phù hợp với quyền của workload. Không thể chỉ lưu hash rồi dùng hash thay cho credential gốc, trừ khi giao thức được thiết kế riêng như vậy; làm thế tùy tiện chỉ biến hash thành bearer secret mới.
+The ERP side needs to **use** the secret to send requests. It must store the credential in a secrets manager or protected store scoped to workload privileges. You cannot store only a hash and send the hash in place of the original credential unless the protocol is explicitly designed that way; doing so arbitrarily merely turns the hash into a new bearer secret.
 
-Nếu hệ thống chọn HMAC làm verifier, khóa HMAC cần được quản lý tách biệt với dữ liệu verifier và có kế hoạch thay phiên bản. Thay khóa HMAC không tự động tương đương với xoay API key của client. Cũng không được giả định có thể tính lại mọi HMAC cũ khi đã không còn secret gốc.
+If the system selects HMAC for verifiers, the HMAC key must be managed separately from verifier data and have a versioning plan. Rotating the HMAC key does not automatically equal rotating client API keys. Nor should you assume all old HMACs can be recomputed once original secrets are gone.
 
-Không áp dụng máy móc cơ chế hash mật khẩu chậm cho mọi request API. Mật khẩu do con người chọn và secret ngẫu nhiên entropy cao có mô hình đoán khác nhau. Quyết định lưu verifier vẫn cần đánh giá rủi ro thực tế và khả năng bảo vệ kho dữ liệu.
+Do not mechanically apply slow password hashing to every API request. Human-chosen passwords and high-entropy random secrets have different guessing models. Verifier storage decisions still require evaluating real risk and data-store protection capabilities.
 
-### 7.3. Ví dụ Java cho phần sinh và đối chiếu
+### 7.3. Java example for generation and matching
 
-Đoạn code sau chỉ minh họa cơ chế sinh secret ngẫu nhiên và tạo verifier SHA-256. Phần quản trị, giao dịch, trạng thái và phân quyền được mô tả riêng trong bài; gọi `matches` không đủ để cho phép một request.
+The code snippet below illustrates only random secret generation and SHA-256 verifier creation. Administration, transactions, state, and authorization are covered separately in this lesson; calling `matches` alone is insufficient to authorize a request.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -241,45 +241,45 @@ public final class ApiKeyMaterial {
 }
 ~~~
 
-Caller chỉ lưu verifier và metadata, rồi chuyển raw key vào luồng bàn giao một lần được bảo vệ. Không thêm `System.out.println(rawKey)` để chạy thử trên môi trường thật.
+Callers persist only the verifier and metadata, then hand the raw key into a protected one-time delivery flow. Never add `System.out.println(rawKey)` for testing in live environments.
 
-`SecureRandom` cung cấp bộ sinh ngẫu nhiên phù hợp mục đích mật mã; không seed thủ công bằng thời gian hiện tại. `MessageDigest` cung cấp SHA-256 và phương thức đối chiếu digest. [Java SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html), [Java MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html)
+`SecureRandom` provides a cryptographically suitable random generator; never seed it manually with the current time. `MessageDigest` provides SHA-256 and digest comparison methods. [Java SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html), [Java MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html)
 
-Việc xóa các mảng byte trong ví dụ chỉ giảm một số bản sao tạm. Các chuỗi Java và bản sao do thư viện tạo không được đảm bảo xóa khỏi bộ nhớ ngay lập tức. Yêu cầu bảo vệ secret không nên hứa “xóa sạch bộ nhớ” chỉ dựa vào `Arrays.fill`.
+Zeroing byte arrays in the example only reduces certain temporary copies. Java strings and library-created copies are not guaranteed wiped from memory immediately. Secret-protection requirements should not promise "complete memory erasure" based solely on `Arrays.fill`.
 
-## 8. Cấp và bàn giao key một lần
+## 8. One-time key issuance and handover
 
-Luồng cấp bình thường có thể gồm các bước:
+A normal issuance flow may include these steps:
 
-1. Người quản trị đăng nhập bằng cơ chế quản trị thích hợp và chọn đúng tích hợp.
-2. Server xác minh quyền cấp credential, tenant, môi trường, scope và giới hạn số key.
-3. Server sinh credential, lưu verifier và metadata trong giao dịch.
-4. Sau khi giao dịch thành công, server trả raw key một lần qua kênh TLS.
-5. Client chuyển raw key vào kho secret được cấp cho workload cần sử dụng.
-6. Các lần đọc thông tin sau chỉ trả ID, trạng thái, scope và thông tin quản trị được phép.
+1. An administrator logs in via an appropriate admin mechanism and selects the target integration.
+2. The server verifies issuance authority, tenant, environment, scope, and key-count limits.
+3. The server generates the credential and persists the verifier and metadata within a transaction.
+4. Once the transaction succeeds, the server returns the raw key once over TLS.
+5. The client moves the raw key into the secrets store provisioned for the consuming workload.
+6. Subsequent read calls return only IDs, status, scopes, and allowed management metadata.
 
-Response chứa raw key cần có chính sách không lưu cache phù hợp, chẳng hạn `Cache-Control: no-store`, đồng thời cấu hình để gateway, APM và hệ thống ghi response không ghi payload này. Không đưa secret vào email, ticket hỗ trợ, ảnh chụp màn hình dùng chung hoặc kết quả CI.
+Responses carrying raw keys need proper cache-prevention policies such as `Cache-Control: no-store`, alongside configuration preventing gateways, APMs, and response loggers from recording the payload. Never place secrets in emails, support tickets, shared screenshots, or CI output.
 
-“Hiển thị một lần” cũng phải áp dụng cho API quản trị, không chỉ giao diện. Nếu giao diện che key nhưng endpoint `GET /keys/{id}` vẫn trả toàn bộ secret thì yêu cầu chưa đạt.
+"Show once" must apply to management APIs as well, not just the UI. If the UI masks the key yet `GET /keys/{id}` still returns the full secret, the requirement fails.
 
-### Khi response bị mất
+### When the response is lost
 
-Có một khoảng lỗi quan trọng: server đã lưu key nhưng client không nhận được response. Nếu hệ thống chỉ lưu verifier, server không thể hiển thị lại raw key cũ.
+There is an important failure gap: the server saved the key, yet the client never received the response. If the system stores only verifiers, the server cannot re-display the old raw key.
 
-Contract cần chọn cách xử lý, ví dụ:
+The contract must choose handling rules, for example:
 
-- Retry với cùng idempotency key không tạo thêm credential không giới hạn.
-- Server trả thông tin rằng thao tác cấp đã được ghi nhận, nhưng không trả lại secret đã mất.
-- Người có quyền thu hồi credential chưa sử dụng được rồi cấp credential mới.
-- Kịch bản cấp lại vẫn chịu giới hạn số key và được ghi audit.
+- Retrying with the same idempotency key does not spawn unlimited extra credentials.
+- The server reports the issuance action was recorded without returning the lost secret.
+- An authorized actor revokes the unusable credential and issues a new credential.
+- Re-issuance scenarios remain subject to key-count limits and audit logging.
 
-Nếu sản phẩm cần phát lại secret trong một khoảng ngắn, phải thiết kế riêng kho payload mã hóa, kiểm soát truy cập, TTL và cơ chế xóa. Không được âm thầm lưu raw key trong bảng thông thường chỉ để làm retry dễ hơn.
+If the product must replay the secret within a short window, design a separate encrypted payload store, access controls, TTL, and deletion mechanism. Never silently store raw keys in an ordinary table just to make retries easier.
 
-Hai request cấp đồng thời phải kiểm tra giới hạn trong giao dịch hoặc cơ chế tương đương. Kiểm tra “đang có một key” ở ứng dụng rồi cùng chèn thêm hai key có thể phá vỡ chính sách tối đa hai key.
+Two concurrent issuance requests must enforce key limits within a transaction or equivalent mechanism. Checking "currently one key exists" in application code and then both inserting keys can violate a max-two-keys policy.
 
-## 9. Xác thực và phân quyền trong lúc sử dụng
+## 9. Authentication and authorization at usage time
 
-Một request chỉ được phép tiếp tục khi mọi điều kiện liên quan cùng đúng:
+A request may proceed only when all relevant conditions hold simultaneously:
 
 ~~~text
 allow =
@@ -297,142 +297,142 @@ allow =
     AND contextual_restrictions_pass
 ~~~
 
-Đây là mô hình logic, không bắt buộc mọi kiểm tra đều ở cùng một tiến trình. Kiến trúc phải chỉ rõ gateway kiểm tra gì, resource service kiểm tra gì và cách truyền danh tính nội bộ mà client không thể giả mạo.
+This is a logical model; not every check must run in the same process. Architecture must specify what the gateway verifies, what the resource service verifies, and how internal identity propagates so clients cannot spoof it.
 
-Ví dụ minh họa sử dụng header:
+Illustrative header usage example:
 
 ~~~http
 GET /v1/invoices/invoice-172 HTTP/1.1
 Host: api.example.invalid
-X-API-Key: <credential được lấy từ secret manager>
+X-API-Key: <credential retrieved from secret manager>
 ~~~
 
-`X-API-Key` ở đây là tên header do API ví dụ quy định. Không mặc định mọi nhà cung cấp dùng cùng tên hoặc cùng cơ chế.
+`X-API-Key` here is a header name defined by the example API. Do not assume every provider uses the same name or mechanism.
 
-Không đưa key vào URL hoặc query string vì URL thường đi qua nhiều lớp ghi nhận. Google cũng hướng dẫn tránh truyền API key qua query parameter, tách key theo ứng dụng và xóa key không còn cần thiết; các hướng dẫn này hỗ trợ việc thiết kế kênh truyền và giới hạn phạm vi credential. [Google Cloud: Best practices for managing API keys](https://docs.cloud.google.com/docs/authentication/api-keys-best-practices)
+Never pass keys in URLs or query strings because URLs commonly traverse multiple logging layers. Google likewise advises against passing API keys via query parameters, separating keys per application, and deleting unneeded keys; these guidelines support designing credential transport and scope limits. [Google Cloud: Best practices for managing API keys](https://docs.cloud.google.com/docs/authentication/api-keys-best-practices)
 
-Các chi tiết dễ bị bỏ sót:
+Details easily overlooked:
 
-- Quy định cách xử lý header lặp; không để proxy và backend chọn hai giá trị khác nhau.
-- Chỉ tin danh tính do gateway truyền khi request đến từ kênh nội bộ được xác thực và header từ phía client đã được xử lý.
-- Không cho phép key đọc hóa đơn của tenant A truy cập hóa đơn tenant B chỉ vì cùng có scope `invoice:read`.
-- Hạn chế IP chỉ có ý nghĩa khi nguồn IP được xác định từ proxy đáng tin cậy; không tin trực tiếp `X-Forwarded-For` do client gửi.
-- Đổi hoặc khóa principal phải ảnh hưởng các key liên quan theo thời hạn đã quy định.
-- Rate limit cần gắn cả principal/tenant khi cần; xoay sang key mới không được dùng để vượt quota tích hợp.
+- Define duplicate-header handling; never let proxies and backends pick two different values.
+- Trust gateway-forwarded identity only when requests arrive over an authenticated internal channel and client-supplied headers are sanitized.
+- Never allow tenant A's invoice-reading key to access tenant B's invoices simply because both share scope `invoice:read`.
+- IP restrictions have value only when client IP is derived from a trusted proxy; never trust client-sent `X-Forwarded-For` directly.
+- Modifying or locking a principal must affect associated keys within defined time bounds.
+- Rate limits must bind to principal/tenant where needed; rotating to a new key must not bypass integration quotas.
 
-API key hợp lệ chứng minh một điều kiện của quyền truy cập. Nó không thay thế kiểm tra quyền trên từng tài nguyên.
+A valid API key proves one condition of access. It does not replace per-resource permission checks.
 
-## 10. Hết hạn phải được thực thi trên đường request
+## 10. Expiration must be enforced on the request path
 
-Job chạy mỗi đêm để đổi trạng thái hết hạn có ích cho báo cáo, nhưng không đủ để thực thi `expires_at`. Nếu job chạy chậm, credential đã quá hạn vẫn phải bị từ chối.
+A nightly job flipping expired statuses is useful for reporting, yet insufficient to enforce `expires_at`. If the job runs late, overdue credentials must still be rejected.
 
-Trong mô hình này:
+In this model:
 
-- Khoảng hợp lệ có cận trên mở: khi `now == expires_at`, key không còn hợp lệ.
-- `DRAINING` cũng không vượt qua `expires_at`.
-- `retire_at` có thể kết thúc hiệu lực sớm hơn thời điểm hết hạn.
-- Gia hạn tích hợp không tự sửa thời hạn key hiện có; quy trình bình thường cấp key kế nhiệm.
-- Hệ thống đồng bộ thời gian và đưa sai lệch đồng hồ vào ngân sách thực thi.
+- The validity interval has an open upper bound: when `now == expires_at`, the key is no longer valid.
+- `DRAINING` also never extends past `expires_at`.
+- `retire_at` can terminate validity earlier than expiration.
+- Renewing an integration does not edit the current key's expiration; the normal flow issues a successor key.
+- Systems synchronize clocks and budget clock skew into enforcement bounds.
 
-Nếu lựa chọn cho phép độ lệch thời gian, phải ghi rõ độ lệch cho `not_before` và `expires_at`. Tự thêm vài phút “để tránh lỗi giờ” có thể kéo dài thời gian khai thác ngoài hợp đồng bảo mật.
+If choosing to allow clock skew, explicitly state tolerances for `not_before` and `expires_at`. Adding a few minutes "to prevent clock errors" can extend exploitation windows outside the security contract.
 
-Đến hạn mà ERP chưa triển khai key mới là một tình huống vận hành cần cảnh báo và xử lý. Không nên giải quyết bằng việc âm thầm bật key hết hạn trở lại.
+Reaching expiration before the ERP deploys a new key is an operational incident requiring alerts and remediation. It should not be solved by silently re-enabling the expired key.
 
-## 11. Xoay vòng bình thường: thay credential mà giữ đúng quyền
+## 11. Routine rotation: replacing credentials while preserving exact permissions
 
-Xoay vòng là cấp credential mới và kết thúc credential cũ theo một quy trình xác định. Chỉ đổi tên hiển thị hoặc cập nhật ngày hết hạn của cùng secret không đạt mục tiêu thay vật liệu bí mật.
+Rotation issues a new credential and terminates the old credential via a defined workflow. Merely renaming a display label or updating the expiration date on the same secret fails the goal of replacing secret material.
 
-Luồng chuyển tiếp cho ví dụ ERP:
+Transition workflow for the ERP example:
 
-1. Xác minh owner và quyền hiện hành của tích hợp.
-2. Tạo key B với secret mới; scope không tự rộng hơn key A.
-3. Gắn quan hệ A được thay bởi B; đánh dấu A là `DRAINING` với `retire_at` hữu hạn.
-4. Bàn giao B qua kênh được bảo vệ và cập nhật ERP.
-5. Kiểm tra các nhóm tiến trình đã dùng B, gồm worker nền, tác vụ lịch và instance ít lưu lượng.
-6. Kết thúc chấp nhận A không muộn hơn `retire_at` hoặc `expires_at`, tùy mốc đến trước.
-7. Ghi nhận kết quả và đóng tác vụ xoay vòng.
+1. Verify owner and current permissions of the integration.
+2. Create key B with a new secret; scope never automatically exceeds key A.
+3. Link A as replaced by B; mark A as `DRAINING` with a finite `retire_at`.
+4. Deliver B over a protected channel and update the ERP.
+5. Verify process groups are using B, including background workers, scheduled tasks, and low-traffic instances.
+6. End acceptance of A no later than `retire_at` or `expires_at`, whichever comes first.
+7. Record outcome and close the rotation task.
 
-Có thể dùng thời gian như sau:
+Timeline illustration:
 
 ~~~text
-T0              T0 + 5 phút                 T0 + 15 phút
-| Cấp B         | ERP đã chuyển phần lớn    | A kết thúc hiệu lực
-| A: DRAINING   | Kiểm tra instance còn sót | Chỉ B được chấp nhận
-| B: ACTIVE     | Không tự kéo dài A        | A: REVOKED hoặc EXPIRED
+T0              T0 + 5 minutes                 T0 + 15 minutes
+| Issue B       | ERP mostly switched          | A validity ends
+| A: DRAINING   | Check straggler instances    | Only B accepted
+| B: ACTIVE     | Do not auto-extend A         | A: REVOKED or EXPIRED
 ~~~
 
-Điểm cần kiểm soát là **thời hạn kết thúc A**, không chỉ thời điểm tạo B. Không được để A và B cùng hoạt động vô thời hạn vì “chưa thấy lỗi”.
+The critical control point is **when A stops working**, not merely when B is created. Never let A and B remain active indefinitely because "no errors appeared."
 
-Nếu A sắp hết hạn trong ba phút, cửa sổ chuyển tiếp không biến thành mười lăm phút sau hạn. Khi đó cần triển khai sớm hơn hoặc có quyết định xử lý vận hành riêng; không tự thay đổi nghĩa `expires_at`.
+If A is due to expire in three minutes, the transition window does not turn into fifteen minutes past expiry. Deploy earlier or take a separate operational decision; never silently alter the meaning of `expires_at`.
 
-### Kiểm soát rollback và xoay đồng thời
+### Rollback and concurrent rotation controls
 
-Rollback cấu hình ERP có thể dùng lại A chỉ khi A vẫn còn trong cửa sổ hợp lệ và chưa bị thu hồi. Khi A đã `REVOKED`, rollback phải dùng một credential mới phù hợp; không phục hồi cùng secret cũ.
+Rolling back ERP config may reuse A only if A remains within its valid window and unrevoked. Once A is `REVOKED`, rollback must use an appropriate new credential; never restore the same old secret.
 
-Nếu hai quản trị viên cùng yêu cầu xoay, server phải điều phối bằng khóa, kiểm tra version hoặc giao dịch có ràng buộc tương đương. Chỉ một kế hoạch chuyển tiếp hợp lệ được áp dụng cho cùng phiên bản hiện hành. Retry có idempotency không được sinh thêm cặp key ngoài chính sách.
+If two administrators concurrently request rotation, the server must coordinate via locks, version checks, or transactions with equivalent constraints. Only one valid transition plan applies to the current version. Idempotent retries must not spawn extra key pairs outside policy.
 
-Một key cũ được tạo từ principal hiện có nhưng principal vừa bị giảm quyền cũng không được trở thành nguồn để key mới giữ quyền đã bị loại bỏ. Quyền được cấp cho key mới phải nằm trong cả phạm vi đề nghị hợp lệ và quyền hiện hành được chính sách cho phép.
+An older key created from an existing principal whose permissions were recently reduced must not let the new key retain the removed permissions. Permissions granted to the new key must fall within both the valid requested scope and the principal's active policy permissions.
 
-## 12. Thu hồi: thời điểm ghi dữ liệu khác thời điểm chặn truy cập
+## 12. Revocation: data commit time differs from access-blocking time
 
-Thu hồi là yêu cầu chấm dứt khả năng sử dụng credential trước hạn hoặc kết thúc credential không còn cần thiết. Các tác nhân thường gồm owner yêu cầu, đóng tích hợp, vi phạm chính sách hoặc phản ứng sự cố.
+Revocation is the requirement to end credential usability early or terminate unneeded credentials. Common triggers include owner requests, closing integrations, policy violations, or incident response.
 
-Cần phân biệt:
+Distinguish:
 
-- **Mốc commit thu hồi:** trạng thái `REVOKED` được ghi bền vững ở nguồn có thẩm quyền.
-- **Mốc hiệu lực ở điểm kiểm tra:** gateway/resource service quyết định từ chối key.
-- **Mốc xác nhận thu hồi:** hệ thống có bằng chứng các điểm phục vụ đáp ứng cam kết.
+- **Revocation commit milestone:** `REVOKED` state is durably persisted at the authoritative source.
+- **Checkpoint effective milestone:** gateway/resource service decides to reject the key.
+- **Revocation confirmation milestone:** the system has evidence serving points meet the commitment.
 
-Một response thành công từ API quản trị không tự chứng minh rằng tất cả cache đã được vô hiệu hóa.
+A success response from the admin API does not prove all caches have been invalidated.
 
-### 12.1. Contract thời gian có thể kiểm chứng
+### 12.1. Verifiable timing contract
 
-Yêu cầu minh họa:
+Illustrative requirement:
 
-> Với key K bị thu hồi và commit tại thời điểm T, mọi quyết định xác thực mới tại gateway phục vụ API từ T + 15 giây trở đi phải từ chối K, kể cả khi một sự kiện vô hiệu hóa cache bị mất.
+> For a key K revoked and committed at time T, all new authentication decisions at gateways serving the API from T + 15 seconds onward must reject K, even if a cache-invalidation event is lost.
 
-Tiêu chí này đo quyết định xác thực mới. Một request đã được cho phép trước thời điểm đó có thể đang xử lý. Nghiệp vụ cần dừng cả tác vụ đang chạy hoặc tránh commit một giao dịch nhạy cảm sau thu hồi phải có yêu cầu kiểm tra lại ở ranh giới nghiệp vụ tương ứng.
+This criterion measures new authentication decisions. A request already authorized prior to that time may still be processing. Business logic needing to halt running tasks or prevent committing sensitive transactions post-revocation must add re-check requirements at corresponding business boundaries.
 
-Không nên hứa “thu hồi ngay lập tức” nếu hệ thống thực tế cho phép cache chấp nhận key thêm năm phút.
+Never promise "immediate revocation" if the real system lets caches accept keys for another five minutes.
 
-### 12.2. Thiết kế hỗ trợ contract
+### 12.2. Design supporting the contract
 
-Một phương án cho ví dụ:
+An approach for the example:
 
-- Trạng thái credential ở nguồn có thẩm quyền là dữ liệu quyết định.
-- Sự kiện thay đổi trạng thái được phát bền vững, chẳng hạn qua transactional outbox.
-- Gateway vô hiệu hóa cache theo `key_id` và chỉ áp dụng phiên bản mới hơn.
-- Bản ghi cache cho phép chấp nhận có lease tối đa 10 giây.
-- Gia hạn lease phải dựa vào dữ liệu đủ mới từ nguồn có thẩm quyền; không làm mới thời gian sống bằng cách đọc lại một snapshot cũ tùy ý.
-- Khi không xác minh được độ mới sau khi lease hết, gateway không tiếp tục chấp nhận key bằng cache cũ.
+- Credential state at the authoritative source is the deciding truth.
+- State-change events are emitted durably, such as via a transactional outbox.
+- Gateways invalidate caches by `key_id` and apply only newer versions.
+- Cache entries permitting acceptance have a maximum 10-second lease.
+- Lease renewal must rely on sufficiently fresh data from the authoritative source; never refresh TTL by re-reading an arbitrary stale snapshot.
+- When freshness cannot be verified after the lease expires, gateways stop accepting keys from stale caches.
 
-Mười giây lease chỉ là một phần thiết kế. Độ trễ replica, sai lệch đồng hồ, thời gian xử lý và các điểm xác thực ngoài gateway vẫn phải nằm trong ngân sách mười lăm giây đã chọn.
+A 10-second lease is only part of the design. Replica lag, clock skew, processing time, and non-gateway validation points must still fit inside the chosen 15-second budget.
 
-Chỉ có TTL mà không giới hạn độ cũ của nguồn nạp cache vẫn có thể thất bại: gateway hết TTL, đọc lại replica chưa cập nhật rồi tiếp tục chấp nhận key.
+Having a TTL without bounding the freshness of cache-fill sources can still fail: the gateway's TTL expires, it reads an un-updated replica, and keeps accepting the key.
 
-Một denylist có thể là thành phần bổ sung nhưng cũng cần kiểm soát độ mới và tính sẵn sàng. Đặt tên cơ chế là “denylist” không làm mất bài toán phân phối trạng thái.
+A denylist can serve as a supplemental component yet still requires freshness and availability controls. Naming a mechanism "denylist" does not eliminate the state-distribution problem.
 
-### 12.3. Thu hồi khẩn khác xoay bình thường
+### 12.3. Emergency revocation differs from routine rotation
 
-Khi xác nhận key A bị lộ, không mặc định dành cửa sổ chuyển tiếp mười lăm phút cho A. Quy trình sự cố thu hồi A theo cam kết khẩn cấp, sau đó khôi phục tích hợp bằng credential mới được cấp và bàn giao qua kênh còn đáng tin cậy.
+Once key A is confirmed leaked, never default to giving A a 15-minute transition window. Incident workflows revoke A under emergency commitments, then restore the integration with a newly issued credential delivered over a still-trusted channel.
 
-Nếu secret manager của ERP cũng bị xâm nhập, chỉ đưa B vào cùng kho chưa được xử lý có thể làm lộ tiếp B. Quy trình cần xác định lại vùng tin cậy trước khi cấp credential thay thế.
+If the ERP's secrets manager was also compromised, dropping B into the same un-remediated vault can immediately leak B too. Procedures must re-establish trust boundaries before issuing replacement credentials.
 
-## 13. API quản trị và audit
+## 13. Management APIs and audits
 
-Một giao diện quản trị có thể cung cấp các thao tác dưới đây. Đây là contract minh họa, không phải tên route bắt buộc.
+A management interface might offer the operations below. This is an illustrative contract, not mandatory route names.
 
-| Thao tác | Hành vi cần quy định |
+| Operation | Behavior to specify |
 |---|---|
-| `POST /integrations/{id}/keys` | Kiểm tra quyền, quota và scope; trả raw key chỉ ở response cấp thành công |
-| `GET /integrations/{id}/keys` | Trả metadata được phép; không trả secret hoặc verifier |
-| `POST /keys/{id}/rotate` | Tạo key kế nhiệm theo cùng giới hạn; kiểm soát retry và cạnh tranh |
-| `POST /keys/{id}/suspend` | Đình chỉ theo quyền và lý do; không tự phục hồi khi hết một bộ đếm tùy ý |
-| `POST /keys/{id}/revoke` | Thu hồi có audit; gọi lại không bật key và không tạo hiệu ứng cấp mới |
+| `POST /integrations/{id}/keys` | Check permissions, quotas, and scopes; return raw key only in successful issuance response |
+| `GET /integrations/{id}/keys` | Return allowed metadata; never return secrets or verifiers |
+| `POST /keys/{id}/rotate` | Create successor key under same limits; control retries and concurrency |
+| `POST /keys/{id}/suspend` | Suspend per authority and reason; never auto-restore when an arbitrary timer expires |
+| `POST /keys/{id}/revoke` | Revoke with audit; repeated calls neither re-enable the key nor mint new keys |
 
-Admin của tenant A không được quản trị key tenant B qua việc thay ID trên URL. Cần thống nhất chính sách response để tránh tiết lộ thông tin credential của tenant khác.
+An admin of tenant A must never manage tenant B keys by swapping IDs in URLs. Align response policies to avoid disclosing information about another tenant's credentials.
 
-Một audit event có thể chứa:
+An audit event might contain:
 
 ~~~json
 {
@@ -449,155 +449,155 @@ Một audit event có thể chứa:
 }
 ~~~
 
-Không ghi raw key, header chứa key, verifier hoặc response cấp secret vào event. Nhận diện credential bằng ID nội bộ được kiểm soát đủ để nối sự kiện mà không sao chép bí mật vào hệ thống log.
+Never log raw keys, key-bearing headers, verifiers, or secret-issuance responses in events. Identifying credentials by controlled internal IDs suffices to correlate events without copying secrets into logging systems.
 
-Yêu cầu audit cần bao gồm tạo, thay quyền, xoay, đình chỉ, phục hồi được phép, thu hồi và những hành vi quản trị bị từ chối. Ai được đọc audit và thời gian lưu cũng cần được xác định.
+Audit requirements must cover creation, permission changes, rotation, suspension, authorized restoration, revocation, and denied management actions. Who may read audits and retention durations must also be specified.
 
-Các chỉ số hữu ích gồm số key gần hết hạn, key không có owner, thời gian lan truyền thu hồi, tỷ lệ gọi bằng key hết hạn và tỷ lệ lưu lượng còn dùng key cũ trong chuyển tiếp. Tránh đưa credential hoặc ID có số lượng quá lớn vào nhãn metric không được kiểm soát.
+Useful metrics include keys nearing expiration, ownerless keys, revocation propagation latency, call rate using expired keys, and share of traffic still using old keys during transitions. Avoid putting credentials or high-cardinality IDs into uncontrolled metric labels.
 
-## 14. Backup, phục hồi và kết thúc lưu giữ
+## 14. Backups, recovery, and retention end
 
-Khôi phục kho credential từ bản backup cũ có thể khôi phục cả trạng thái `ACTIVE` của một key đã bị thu hồi. Đây là lỗi bảo mật dù quy trình phục hồi dữ liệu chạy thành công.
+Restoring a credential store from an old backup can restore the `ACTIVE` state of a previously revoked key. That is a security flaw even though the data-restore procedure ran cleanly.
 
-Yêu cầu phục hồi cần nêu rõ:
+Recovery requirements must state:
 
-1. Backup chứa verifier và metadata được bảo vệ tương xứng.
-2. Bản ghi thu hồi/sự kiện vòng đời được lưu bền vững theo cơ chế đáp ứng mục tiêu phục hồi.
-3. Trước khi mở API sau restore, hệ thống đối chiếu thay đổi mới hơn snapshot, đặc biệt các credential bị thu hồi.
-4. Cache cũ không được coi là nguồn chuẩn để tái tạo trạng thái.
-5. Nếu chưa xác định được trạng thái hiện hành, key không được tự động chấp nhận.
+1. Backups containing verifiers and metadata receive commensurate protection.
+2. Revocation records/lifecycle events are persisted durably using a mechanism meeting recovery objectives.
+3. Before reopening APIs post-restore, the system reconciles changes newer than the snapshot, especially revoked credentials.
+4. Stale caches are never treated as authoritative sources to reconstruct state.
+5. If current state cannot be determined, keys are not automatically accepted.
 
-Nếu không thể phục hồi đầy đủ lịch sử thu hồi, có thể cần một cơ chế khẩn cấp như vô hiệu hóa toàn bộ tập key bị ảnh hưởng và cấp lại. Quyết định này phải nằm trong kế hoạch phục hồi, kèm tác động tới tích hợp.
+If full revocation history cannot be recovered, an emergency control such as invalidating the entire affected key set and re-issuing may be needed. This decision belongs in the recovery plan alongside integration impact.
 
-Về lưu giữ, hệ thống có thể xóa verifier sau khi credential kết thúc và hết thời hạn cần thiết, trong khi giữ audit/tombstone tối thiểu theo chính sách. Cần tránh tái sử dụng ID khiến credential cũ bị nhầm là credential mới.
+Regarding retention, the system may purge verifiers after credentials end and required windows elapse, while retaining minimal audits/tombstones per policy. Avoid reusing IDs so old credentials cannot be confused with new ones.
 
-“Xóa key” ở hệ thống đang chạy không có nghĩa là mọi bản sao trong backup đã biến mất ngay. Chính sách phải nói rõ chu kỳ hết hạn backup và cơ chế kiểm soát truy cập trong thời gian còn lưu.
+"Deleting a key" in a live system does not mean every backup copy vanishes instantly. Policy must state backup expiration cycles and access controls during remaining retention.
 
-## 15. Bộ yêu cầu mẫu có thể đưa vào đặc tả
+## 15. Sample requirement set ready for specifications
 
-Các yêu cầu dưới đây dùng cho tình huống ERP và các ngưỡng đã chọn. Chúng là ví dụ cách diễn đạt, cần được xét lại theo phân loại dữ liệu và kiến trúc thật.
+The requirements below fit the ERP scenario and chosen thresholds. They illustrate phrasing and must be revisited against real data classification and architecture.
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 |---|---|---|
-| AK-LC-01 | Mỗi key gắn với một principal, tenant và môi trường do server xác lập | Thử cấp/call bằng binding ngoài phạm vi và xác nhận bị từ chối |
-| AK-LC-02 | Secret được tạo từ 32 byte ngẫu nhiên mật mã; ID công khai không được dùng thay secret | Đối chiếu cơ chế sinh và thử chỉ gửi ID |
-| AK-LC-03 | Kho xác minh không lưu raw key; API đọc metadata không trả secret/verifier | Kiểm tra dữ liệu lưu và response của API quản trị |
-| AK-LC-04 | Raw key chỉ được bàn giao ở thao tác cấp thành công qua kênh được bảo vệ | Kiểm tra response, cache policy và đường ghi log/trace |
-| AK-LC-05 | Mọi quyết định truy cập kiểm tra trạng thái, thời hạn và quyền trên tài nguyên | Các ca revoked, expired, sai scope và sai tenant đều bị từ chối |
-| AK-LC-06 | Xoay bình thường giới hạn chuyển tiếp tối đa 15 phút và không vượt hạn key cũ | Gọi cả key ở trước/sau các ranh giới thời gian |
-| AK-LC-07 | Thu hồi có hiệu lực trên quyết định xác thực mới trong 15 giây sau commit | Đo từng gateway, gồm tình huống mất sự kiện và cache cũ |
-| AK-LC-08 | Không chấp nhận key qua cache khi không còn bằng chứng đủ mới theo lease | Ngắt kết nối nguồn trạng thái và đo hành vi sau lease |
-| AK-LC-09 | Tối đa hai key sử dụng đồng thời cho một tích hợp, kể cả cấp/xoay cạnh tranh | Gửi các yêu cầu đồng thời và kiểm tra kết quả giao dịch |
-| AK-LC-10 | Key mới không tự nhận quyền vượt chính sách hiện hành của principal | Giảm quyền principal rồi thực hiện xoay |
-| AK-LC-11 | Thu hồi và thay đổi vòng đời có audit không chứa credential | Kiểm tra event theo actor, key ID, version và reason |
-| AK-LC-12 | Restore không tái kích hoạt credential đã bị thu hồi sau thời điểm snapshot | Phục hồi bản backup cũ trong môi trường kiểm chứng |
+| AK-LC-01 | Each key binds to a server-established principal, tenant, and environment | Attempt issuance/calls with out-of-scope bindings and confirm rejection |
+| AK-LC-02 | Secrets derive from 32 cryptographic random bytes; public IDs cannot substitute for secrets | Inspect generation mechanism and test sending only the ID |
+| AK-LC-03 | Verification store holds no raw keys; metadata read APIs return no secrets or verifiers | Inspect stored data and management API responses |
+| AK-LC-04 | Raw keys are delivered only in successful issuance responses over protected channels | Inspect responses, cache policies, and log/trace paths |
+| AK-LC-05 | Every access decision checks state, lifetime, and resource permissions | Revoked, expired, wrong-scope, and wrong-tenant cases are all rejected |
+| AK-LC-06 | Routine rotation bounds transitions to at most 15 minutes without exceeding old-key expiry | Call with both keys before/after time boundaries |
+| AK-LC-07 | Revocation takes effect on new auth decisions within 15 seconds post-commit | Measure per gateway, including lost-event and stale-cache scenarios |
+| AK-LC-08 | Keys are not accepted via cache without sufficiently fresh proof per lease | Disconnect state source and measure post-lease behavior |
+| AK-LC-09 | At most two concurrent keys per integration, including under concurrent issuance/rotation | Send simultaneous requests and verify transaction outcomes |
+| AK-LC-10 | New keys do not inherit permissions exceeding the principal's active policy | Reduce principal permissions then perform rotation |
+| AK-LC-11 | Revocations and lifecycle changes emit audits containing no credentials | Inspect events for actor, key ID, version, and reason |
+| AK-LC-12 | Restores never reactivate credentials revoked after the snapshot timestamp | Restore an old backup in a verification environment |
 
-Đối với yêu cầu có thời gian, cần ghi rõ nguồn mốc thời gian và cách đo. Ví dụ AK-LC-07 không nên chỉ dựa trên timestamp do client không đồng bộ tự gửi lên.
+For timed requirements, specify clock sources and measurement methods. For instance, AK-LC-07 must not rely on unsynchronized client-submitted timestamps.
 
-Các “bằng chứng nghiệm thu dự kiến” là phần của thiết kế yêu cầu. Chúng chưa phải kết luận hệ thống hay nội dung bài đã được kiểm thử.
+"Expected acceptance evidence" is part of requirement design. It does not constitute a system conclusion or imply the lesson's contents were tested against a live product.
 
-## 16. Những kịch bản ranh giới cần đặc tả
+## 16. Boundary scenarios to specify
 
-### 16.1. Đến đúng thời điểm hết hạn
+### 16.1. Reaching exact expiration time
 
-**Given:** key A còn trạng thái lưu là `ACTIVE`, nhưng `expires_at` đã đến.
+**Given:** key A still shows stored status `ACTIVE`, yet `expires_at` has arrived.
 
-**When:** gateway nhận request và thực hiện quyết định xác thực tại đúng thời điểm hết hạn.
+**When:** the gateway receives a request and makes an authentication decision at exact expiration time.
 
-**Then:** key A bị từ chối, dù job cập nhật trạng thái nền chưa chạy.
+**Then:** key A is rejected, even though the background status-update job has not yet run.
 
-Kịch bản này phân biệt thời gian hiệu lực với nhãn trạng thái phục vụ quản trị.
+This scenario separates effective validity time from administrative status labels.
 
-### 16.2. Chuyển tiếp bình thường
+### 16.2. Routine transition
 
-**Given:** A đang `DRAINING` và B đang `ACTIVE`, cả hai cùng thuộc một principal.
+**Given:** A is `DRAINING` and B is `ACTIVE`, both belonging to the same principal.
 
-**When:** ERP triển khai B, sau đó một instance cũ tiếp tục gửi A qua `retire_at`.
+**When:** ERP deploys B, then a stale instance keeps sending A past `retire_at`.
 
-**Then:** B vẫn hoạt động trong phạm vi quyền cho phép; A bị từ chối. Instance cũ tạo tín hiệu vận hành để owner xử lý, không kéo dài A tự động.
+**Then:** B continues working within permitted scope; A is rejected. The stale instance emits an operational signal for the owner to remediate rather than auto-extending A.
 
-### 16.3. Sự kiện thu hồi bị mất
+### 16.3. Lost revocation event
 
-**Given:** gateway G đang cache A hợp lệ và chưa nhận được event thu hồi.
+**Given:** gateway G caches A as valid and has not received the revocation event.
 
-**When:** A bị thu hồi ở nguồn có thẩm quyền và G không thể cập nhật trạng thái.
+**When:** A is revoked at the authoritative source and G cannot refresh state.
 
-**Then:** G chỉ chấp nhận trong giới hạn lease còn được phép; sau đó từ chối vì không thể chứng minh trạng thái đủ mới. Các quyết định từ T + 15 giây phải đáp ứng yêu cầu thu hồi.
+**Then:** G accepts only within the remaining permitted lease; afterward it rejects because sufficient freshness cannot be proven. Decisions from T + 15 seconds must satisfy revocation requirements.
 
-### 16.4. Quyền principal thay đổi
+### 16.4. Principal permissions change
 
-**Given:** key A từng có `invoice:read` và `invoice:export`, nhưng principal đã bị bỏ quyền export.
+**Given:** key A previously held `invoice:read` and `invoice:export`, yet the principal lost export permission.
 
-**When:** admin yêu cầu xoay A.
+**When:** an admin requests rotating A.
 
-**Then:** key B không được tự thừa hưởng quyền export đã bị loại bỏ. Key A cũng phải chịu hiệu lực giảm quyền theo contract của hệ thống.
+**Then:** key B must not automatically inherit the removed export permission. Key A must also be subject to the permission reduction per the system's contract.
 
-### 16.5. Cấp thành công nhưng mất response
+### 16.5. Successful issuance with lost response
 
-**Given:** server đã commit key B, client mất kết nối trước khi nhận secret.
+**Given:** the server committed key B, and the client lost connectivity before receiving the secret.
 
-**When:** client retry cùng yêu cầu cấp.
+**When:** the client retries the same issuance request.
 
-**Then:** không tạo thêm key ngoài chính sách và không hiển thị lại secret trái với contract một lần. Luồng thu hồi/cấp lại được thực hiện bởi chủ thể có quyền.
+**Then:** no extra keys are created out of policy and the secret is not re-displayed in violation of the one-time contract. Revoke/reissue flows execute via authorized actors.
 
-### 16.6. Khôi phục backup trước sự cố
+### 16.6. Restoring a pre-incident backup
 
-**Given:** snapshot ghi A là `ACTIVE`; sau snapshot, A bị thu hồi vì lộ.
+**Given:** a snapshot records A as `ACTIVE`; post-snapshot, A is revoked due to exposure.
 
-**When:** hệ thống phục hồi từ snapshot đó.
+**When:** the system restores from that snapshot.
 
-**Then:** API chưa mở lại cho A trước khi đối chiếu trạng thái mới hơn. A vẫn bị chặn sau phục hồi.
+**Then:** APIs do not reopen for A prior to reconciling newer state. A remains blocked post-restore.
 
-### 16.7. Principal hoặc tenant bị vô hiệu hóa
+### 16.7. Principal or tenant disabled
 
-**Given:** key còn secret đúng và chưa tới hạn.
+**Given:** the key holds the correct secret and is unexpired.
 
-**When:** principal hoặc tenant liên quan bị khóa theo chính sách.
+**When:** the associated principal or tenant is locked per policy.
 
-**Then:** key không tiếp tục được chấp nhận chỉ vì verifier vẫn khớp. Thời gian hiệu lực khóa cần được đặc tả giống các thay đổi quyền khác.
+**Then:** the key must not continue being accepted merely because the verifier still matches. Lock enforcement latency must be specified just like other permission changes.
 
-## 17. Ví dụ xử lý một sự cố
+## 17. Incident response example
 
-Một tác vụ CI vô tình đưa key A của ERP vào artifact có người ngoài truy cập được. Nhóm vận hành phát hiện và cần vừa giới hạn thiệt hại vừa khôi phục tích hợp.
+A CI job accidentally places ERP's key A into an externally accessible artifact. Operations discovers it and must both contain damage and restore the integration.
 
-Quy trình theo thiết kế:
+Workflow by design:
 
-1. Ghi nhận ID credential và phạm vi ảnh hưởng mà không sao chép raw key sang ticket.
-2. Thu hồi A qua kênh quản trị/ứng cứu được xác thực; lưu actor, lý do và mốc commit.
-3. Xác nhận các điểm xác thực đáp ứng thời hạn thu hồi; theo dõi request tiếp tục dùng A.
-4. Bảo vệ hoặc thay thế đường bàn giao secret và cấu hình CI gây lộ.
-5. Cấp B cho đúng principal/tenant với quyền tối thiểu hiện hành.
-6. Triển khai B vào kho secret của ERP; kiểm tra các tiến trình nền và tác vụ lịch liên quan.
-7. Điều tra hoạt động bằng A trong khoảng phơi lộ, xử lý tác động dữ liệu và thông báo theo quy trình của tổ chức.
-8. Đóng sự cố khi credential cũ đã bị chặn, credential mới sử dụng ổn định và nguyên nhân lộ được xử lý.
+1. Record credential ID and impact scope without copying raw keys into tickets.
+2. Revoke A via an authenticated admin/emergency channel; record actor, reason, and commit timestamp.
+3. Confirm authentication points meet revocation deadlines; monitor requests continuing to use A.
+4. Secure or replace the secret-delivery path and the leaking CI configuration.
+5. Issue B for the exact principal/tenant with current least privilege.
+6. Deploy B to ERP's secrets store; check background processes and scheduled jobs.
+7. Investigate activity using A during the exposure window, remediate data impacts, and notify per organizational procedure.
+8. Close the incident once the old credential is blocked, the new credential runs stably, and the leak root cause is resolved.
 
-Cấp B ở bước đầu nhưng để A còn hoạt động vì sợ gián đoạn không phải là thu hồi. Đồng thời, xóa artifact hay sửa commit không chứng minh rằng A chưa từng bị sao chép.
+Issuing B first while leaving A active out of fear of disruption is not revocation. Likewise, deleting an artifact or amending a commit does not prove A was never copied.
 
-## 18. Những cách viết yêu cầu dễ gây hiểu sai
+## 18. Misleading requirement phrasings
 
-| Cách viết thiếu rõ ràng | Vấn đề | Cách làm rõ |
+| Unclear phrasing | Problem | How to clarify |
 |---|---|---|
-| “API key được lưu an toàn” | Không biết ai giữ secret và ai chỉ cần verifier | Chỉ rõ dữ liệu lưu, kho lưu, chủ thể truy cập và đường bàn giao |
-| “Có nút revoke” | Không nói thời gian thực thi ở gateway | Định nghĩa mốc commit, thời hạn và phạm vi quyết định bị chặn |
-| “Key rotate mỗi 90 ngày” | Không có cửa sổ triển khai hoặc kết thúc key cũ | Thêm owner, cảnh báo, key kế nhiệm và `retire_at` |
-| “Key thuộc tenant hiện tại” | Client có thể tự khai tenant | Server xác lập binding và kiểm tra quyền trên tài nguyên |
-| “Đã hash thì không cần bảo vệ database” | Verifier, metadata và quyền ghi vẫn có giá trị bảo mật | Bảo vệ kho dữ liệu và ngăn sửa trái phép trạng thái/quyền |
-| “Hết TTL sẽ tự an toàn” | Cache có thể nạp lại từ nguồn cũ | Giới hạn cả lease và độ mới của nguồn trạng thái |
-| “Đã xóa key khỏi production” | Backup có thể làm key sống lại | Thêm yêu cầu phục hồi và duy trì bằng chứng thu hồi |
-| “Rollback về key cũ nếu lỗi” | Có thể bật lại credential đã bị thu hồi | Chỉ rollback khi key cũ vẫn hợp lệ; trường hợp khác cấp credential mới |
+| "API keys are stored securely" | Unclear who holds secrets and who needs only verifiers | Specify stored data, storage location, accessing principals, and delivery path |
+| "There is a revoke button" | Omits enforcement latency at gateways | Define commit point, deadline, and scope of blocked decisions |
+| "Keys rotate every 90 days" | No deployment window or old-key termination | Add owner, alerts, successor key, and `retire_at` |
+| "Key belongs to current tenant" | Clients could self-assert tenants | Server establishes bindings and checks resource permissions |
+| "Hashed so database needs no protection" | Verifiers, metadata, and write rights still carry security value | Protect data store and prevent unauthorized state/permission edits |
+| "Safe once TTL expires" | Caches might reload from stale sources | Bound both lease duration and state-source freshness |
+| "Key deleted from production" | Backups can resurrect the key | Add recovery requirements and retain revocation evidence |
+| "Roll back to old key on error" | Might re-enable a revoked credential | Roll back only while old key remains valid; otherwise issue a new credential |
 
-## 19. Bài tập áp dụng
+## 19. Applied exercise
 
-Hãy đặc tả vòng đời key cho một dịch vụ đối tác chỉ được tạo vận đơn, không được hủy vận đơn và không được quản lý credential.
+Specify the key lifecycle for a partner service allowed only to create shipments, forbidden from canceling shipments, and forbidden from managing credentials.
 
-Tài liệu cần trả lời được:
+The document must answer:
 
-1. Principal nào đứng sau key, tenant nào sở hữu và ai là owner?
-2. Secret được tạo, bàn giao và lưu ở từng bên như thế nào?
-3. Những trạng thái nào chấp nhận request, trong khoảng thời gian nào?
-4. Xoay bình thường và thu hồi do lộ credential khác nhau ở điểm nào?
-5. Khi gateway mất kết nối nguồn trạng thái, hệ thống chấp nhận rủi ro ra sao?
-6. Nếu restore snapshot trước một lần thu hồi, điều gì ngăn key cũ hoạt động lại?
-7. Từng yêu cầu sẽ được chứng minh bằng trường hợp và bằng chứng nào?
+1. Which principal stands behind the key, which tenant owns it, and who is the owner?
+2. How is the secret generated, delivered, and stored on each side?
+3. Which states accept requests, and during which timeframes?
+4. How do routine rotation and leak-driven revocation differ?
+5. When the gateway loses connection to the state source, how does the system accept risk?
+6. If restoring a snapshot prior to a revocation, what stops the old key from working again?
+7. Which test cases and evidence will prove each requirement?
 
-Một đặc tả hoàn chỉnh cho phép người xây dựng API, người vận hành và người nghiệm thu cùng xác định được thời điểm một credential được phép sử dụng và thời điểm nó phải bị từ chối. Đó là giá trị cốt lõi của việc thiết kế API key lifecycle trong yêu cầu bảo mật.
+A complete specification enables API builders, operators, and acceptance testers to agree on when a credential is permitted and when it must be rejected. That is the core value of designing the API key lifecycle within security requirements.

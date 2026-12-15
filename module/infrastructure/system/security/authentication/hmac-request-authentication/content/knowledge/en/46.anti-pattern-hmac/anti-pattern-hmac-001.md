@@ -1,31 +1,31 @@
-# Dùng secret chung mọi client: anti-pattern phá vỡ ranh giới danh tính HMAC
+# Using a Shared Secret Across All Clients: An Anti-Pattern That Breaks HMAC Identity Boundaries
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Bài **Dùng secret chung mọi client** thuộc chương **Anti-pattern HMAC** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module hướng dẫn xác thực HTTP request bằng **HMAC với shared secret**, sử dụng **canonical request** ràng buộc HTTP method, URI, header hoặc byte body theo hợp đồng ký. Người học còn phải xử lý timestamp/nonce chống replay, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication (xác thực)** với **authorization (phân quyền)**.
+The lesson **Using a Shared Secret Across All Clients** belongs to the **HMAC Anti-patterns** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. This module teaches how to authenticate HTTP requests using **HMAC with a shared secret**, utilizing a **canonical request** that binds the HTTP method, URI, headers, or body bytes according to a signing contract. Learners must also handle timestamp/nonce for replay protection, manage key rotation, test proxies/gateways, and distinguish **authentication** from **authorization**.
 
-Trong thuật ngữ HMAC, *shared secret* là khóa bí mật được chia sẻ giữa **bên ký và bên xác minh**. Điều đó **không có nghĩa** là nên phát cùng một secret cho tất cả đối tác, ứng dụng hoặc tenant. Nếu client A và client B đều biết một khóa K, một chữ ký đúng dưới K chỉ chứng minh người tạo chữ ký có khả năng dùng **K**; nó không cho biết người đó là **A hay B**.
+In HMAC terminology, a *shared secret* is a secret key shared between **the signer and the verifier**. That **does not mean** the same secret should be issued to all partners, applications, or tenants. If client A and client B both know a key K, a valid signature under K only proves that the signature creator has the ability to use **K**; it does not tell whether that actor is **A or B**.
 
-Đây là một anti-pattern về **thiết kế danh tính và cách ly miền tin cậy**. Nó không được khắc phục bằng việc chọn HMAC-SHA512 thay HMAC-SHA256, mã hóa kết nối bằng TLS, đổi tên header hoặc tăng độ dài secret, bởi vấn đề là **quá nhiều principal có cùng năng lực ký**.
+This is an anti-pattern of **identity design and trust domain isolation**. It is not fixed by choosing HMAC-SHA512 instead of HMAC-SHA256, encrypting the connection with TLS, renaming headers, or increasing secret length, because the problem is that **too many principals share the same signing capability**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện việc dùng một secret chung cho nhiều client/tenant khác với việc một credential được chia sẻ hợp lệ giữa signer và verifier.
-2. Chứng minh bằng request và code rằng một client nắm secret chung có thể ký hợp lệ dưới `clientId`/`keyId` của client khác.
-3. Phân tích hậu quả đối với authentication, authorization, audit, quota, nonce replay, incident response, key rotation và gateway re-sign.
-4. Thiết kế credential **riêng cho từng client và trust boundary**, gắn key ID với owner, tenant, audience, algorithm, canonical version và trạng thái.
-5. Dùng Java/JCA cùng test JUnit 5 để phát hiện cross-client impersonation và xác minh cách ly khóa.
-6. Lập kế hoạch chuyển đổi từ một secret global sang secret riêng **không tái kích hoạt khóa đã compromise**.
-7. Kiểm tra hệ thống vận hành đa node, đa region, proxy/gateway và kênh provisioning an toàn bằng ma trận test có positive/negative controls.
+1. Recognize that using a single shared secret for multiple clients/tenants is different from validly sharing one credential between a signer and a verifier.
+2. Prove via requests and code that a client holding a shared secret can validly sign under another client's `clientId`/`keyId`.
+3. Analyze the consequences for authentication, authorization, auditing, quotas, nonce replay, incident response, key rotation, and gateway re-signing.
+4. Design credentials **isolated per client and trust boundary**, binding a key ID to its owner, tenant, audience, algorithm, canonical version, and state.
+5. Use Java/JCA along with JUnit 5 tests to detect cross-client impersonation and verify key isolation.
+6. Plan a migration from a global secret to per-client secrets **without reactivating compromised keys**.
+7. Test systems operating across multiple nodes, multiple regions, proxies/gateways, and secure provisioning channels using a test matrix with positive/negative controls.
 
-## 2. Tình huống mở đầu: “HMAC đúng” nhưng client nào đã gửi?
+## 2. Opening Scenario: "Valid HMAC" — But Which Client Sent It?
 
-Giả sử API có hai đối tác:
+Suppose an API has two partners:
 
-- `partner-a` được xem đơn hàng của tenant A.
-- `partner-b` được xem đơn hàng của tenant B.
+- `partner-a` is allowed to view orders for tenant A.
+- `partner-b` is allowed to view orders for tenant B.
 
-Hệ thống cấp cả hai cùng một giá trị secret `GLOBAL_HMAC_KEY`. Client gửi:
+The system issues both the exact same secret value `GLOBAL_HMAC_KEY`. A client sends:
 
 ```http
 GET /api/tenants/tenant-b/orders/42 HTTP/1.1
@@ -37,33 +37,33 @@ X-Nonce: example-nonce-789
 X-Signature: <BASE64URL_HMAC_SIGNED_WITH_GLOBAL_KEY>
 ```
 
-Nếu `partner-a` biết `GLOBAL_HMAC_KEY`, họ hoàn toàn có thể tạo request trên và tính signature đúng. **HMAC verifier không phân biệt được** request này do signer của B hay signer của A tạo. Nếu ứng dụng lấy `X-Client-Id: partner-b` làm principal sau khi MAC dưới khóa global khớp, A có thể bị xác thực thành B. Sau đó authorization kiểm tra “principal B có được đọc tenant B không?” và trả lời **có**, vì principal đã bị xây dựng sai.
+If `partner-a` knows `GLOBAL_HMAC_KEY`, they can easily construct the request above and compute a valid signature. **The HMAC verifier cannot distinguish** whether this request was created by B's signer or A's signer. If the application takes `X-Client-Id: partner-b` as the principal after the MAC under the global key matches, A can be authenticated as B. Then authorization checks "is principal B allowed to read tenant B?" and answers **yes**, because the principal was constructed incorrectly.
 
 ```mermaid
 sequenceDiagram
-    participant A as Client A (biết global secret)
+    participant A as Client A (knows global secret)
     participant G as Gateway
     participant DB as Registry / tenant policy
     A->>G: X-Client-Id=B, HMAC(global secret)
-    G->>G: Verify MAC với global secret → PASS
-    G->>G: Tin X-Client-Id=B → principal B (SAI)
-    G->>DB: B có quyền với tenant B?
-    DB-->>G: Có
-    G-->>A: Trả dữ liệu B cho A
+    G->>G: Verify MAC with global secret → PASS
+    G->>G: Trust X-Client-Id=B → principal B (WRONG)
+    G->>DB: Does B have permission for tenant B?
+    DB-->>G: Yes
+    G-->>A: Return B's data to A
 ```
 
-Đây là một **mô hình tấn công giả định dùng để nhận diện lỗi**, không phải chỉ dẫn thao tác lên hệ thống của người khác. Khi thực hành, chỉ dùng key, tenant và endpoint trong môi trường test được phép.
+This is a **hypothetical attack model used to identify the flaw**, not instructions for operating against someone else's system. When practicing, only use keys, tenants, and endpoints in an authorized test environment.
 
-**Câu hỏi quan trọng:** “MAC đúng” có nghĩa là gì?
+**Key question:** What does "valid MAC" mean?
 
-- **Đúng:** request do một bên biết secret K ký, các trường được MAC bảo vệ không bị sửa sau khi ký.
-- **Không đúng:** request chắc chắn đến từ một principal cụ thể khi **nhiều principal khác nhau có cùng secret K**.
-- **Không đúng:** principal đó có quyền với mọi route/tenant; authorization còn phải thực hiện riêng.
-- **Không đúng:** request chưa từng được gửi trước đó; chống replay vẫn cần timestamp/nonce.
+- **True:** the request was signed by a party knowing secret K, and the MAC-protected fields were not modified after signing.
+- **False:** the request definitely came from a specific principal when **multiple different principals share the same secret K**.
+- **False:** that principal has permissions for every route/tenant; authorization still must be performed separately.
+- **False:** the request has never been sent before; replay protection still requires a timestamp/nonce.
 
-### 2.1. Vì sao ký thêm client ID vẫn chưa đủ?
+### 2.1. Why Signing the Client ID Is Still Not Enough
 
-Giả sử canonical request có cả client ID:
+Suppose the canonical request includes the client ID:
 
 ```text
 HMAC-V1
@@ -75,9 +75,9 @@ example-nonce-789
 <HEX_SHA256_EMPTY_BODY>
 ```
 
-Một bên biết global secret vẫn có thể chọn chuỗi `partner-b` rồi ký lại **toàn bộ canonical** một cách hợp lệ. Việc thêm client ID vào MAC **ngăn người ngoài không biết secret tự sửa claim**, nhưng **không ngăn thành viên đang sở hữu secret chung ký dưới danh tính của thành viên khác**.
+A party knowing the global secret can still choose the string `partner-b` and validly re-sign **the entire canonical string**. Adding the client ID into the MAC **prevents outsiders who do not know the secret from tampering with the claim**, but **does not prevent a member holding the shared secret from signing under another member's identity**.
 
-Thay đổi cần thiết là **ràng buộc một credential với một owner đáng tin**. Ví dụ:
+The required change is to **bind one credential to one trusted owner**. For example:
 
 ```text
 keyId=partner-a-k1 → secret KA → registry owner=partner-a
@@ -85,189 +85,189 @@ keyId=partner-b-k1 → secret KB → registry owner=partner-b
 KA != KB
 ```
 
-Verifier tra key ID, lấy secret, kiểm tra credential active và HMAC, rồi **suy client ID/tenant từ registry**, không từ lời khai độc lập trong request. Nếu A biết KA nhưng thử ký với `keyId=partner-b-k1`, server dùng KB để verify nên MAC không khớp.
+The verifier looks up the key ID, retrieves the secret, checks that the credential is active and verifies the HMAC, and then **derives the client ID/tenant from the registry**, not from an unverified assertion in the request. If A knows KA but tries to sign with `keyId=partner-b-k1`, the server uses KB to verify, so the MAC does not match.
 
-## 3. Định nghĩa chính xác anti-pattern
+## 3. Exact Definition of the Anti-Pattern
 
-### 3.1. Những thiết kế thường bị nhầm với nhau
+### 3.1. Designs Commonly Confused with Each Other
 
-| Thiết kế | Nhận định | Lý do |
+| Design | Assessment | Reason |
 |---|---|---|
-| Một client và một verifier biết cùng secret của credential đó | **Hợp lệ về mô hình HMAC**, còn phụ thuộc bảo mật toàn bộ hệ thống | Bản chất của symmetric MAC |
-| Nhiều replica gateway cùng truy cập secret của **một** client theo RBAC | Có thể hợp lệ | Replica đều xác minh cho đúng credential, không phải cấp secret cho nhiều client |
-| Mỗi client có key ID/secret độc lập trong registry | **Nên dùng** | Có thể revoke, audit, giới hạn quyền từng credential |
-| Tất cả client dùng một biến `HMAC_SECRET` | **Anti-pattern** | Mọi client có khả năng giả danh client khác nếu identity dựa vào key chung |
-| Mỗi client có key ID riêng nhưng secret bytes giống hệt nhau | **Vẫn là anti-pattern** | Key ID khác không bù được việc mọi bên biết cùng secret |
-| Cùng root secret được cấp cho client để họ tự dẫn xuất khóa | **Rất rủi ro** | Client có root có thể dẫn xuất khóa của client khác |
-| Root chỉ nằm trong KMS; mỗi client nhận derived key qua KDF đã review | Có thể thiết kế được, nhưng root compromise có blast radius lớn | Cần domain separation, key isolation, revocation và lifecycle riêng |
-| Gateway→backend dùng một secret nội bộ cho nhóm gateway được cấp quyền | Có thể chấp nhận trong cùng trust group đã định nghĩa | Không dùng key đó để xác thực trực tiếp nhiều client Internet |
-| mTLS phía client, một global HMAC key cho tất cả | Không tự khắc phục nếu HMAC được dùng làm danh tính client | Cần xác định mTLS identity đáng tin và binding với request |
-| Một secret khác nhau theo **môi trường** nhưng chung mọi tenant trong môi trường | Vẫn rủi ro cross-tenant | Tách prod/staging chưa giải quyết identity giữa các tenant |
+| One client and one verifier know the same secret for that credential | **Valid under the HMAC model**, still depends on overall system security | Inherent nature of symmetric MAC |
+| Multiple gateway replicas access **one** client's secret under RBAC | Can be valid | Replicas are verifying the same credential, not issuing the secret to multiple clients |
+| Each client has an independent key ID/secret in the registry | **Recommended** | Enables per-credential revocation, auditing, and permission scoping |
+| All clients use a single `HMAC_SECRET` variable | **Anti-pattern** | Every client can impersonate another if identity relies on the shared key |
+| Each client has its own key ID, but the secret bytes are identical | **Still an anti-pattern** | Distinct key IDs do not compensate for all parties knowing the same secret |
+| The same root secret is issued to clients so they derive keys themselves | **Very risky** | A client with the root can derive other clients' keys |
+| Root stays only in KMS; each client receives a derived key via a reviewed KDF | Can be designed securely, though root compromise has a large blast radius | Requires domain separation, key isolation, revocation, and separate lifecycles |
+| Gateway→backend uses one internal secret for an authorized gateway group | Acceptable within a defined trust group | Do not reuse that key to directly authenticate multiple Internet clients |
+| Client-side mTLS, one global HMAC key for everyone | Does not fix it automatically if HMAC is used as client identity | Requires identifying a trusted mTLS identity and binding it to the request |
+| One secret per **environment** but shared across all tenants in that environment | Still carries cross-tenant risk | Separating prod/staging does not solve identity isolation between tenants |
 
-Một khóa HMAC **chung trong một nhóm thực sự được định nghĩa là cùng một security principal** có thể là lựa chọn hệ thống có chủ đích, ví dụ một cluster gateway tự nhận diện như cùng một dịch vụ với backend. Khi đó API phải thể hiện principal ở **mức nhóm**, không giả định có thể phân biệt từng thành viên chỉ từ chữ ký HMAC. Nếu các thành viên cần quyền/audit/revocation riêng, phải dùng credential riêng.
+An HMAC key **shared within a group truly defined as a single security principal** can be an intentional system choice—for example, a gateway cluster identifying itself as the same service to the backend. In that case, the API must represent the principal at the **group level** and must not assume individual members can be distinguished from the HMAC signature alone. If members require separate permissions/auditing/revocation, separate credentials must be used.
 
-### 3.2. Các biến thể anti-pattern ngoài code
+### 3.2. Anti-Pattern Variants Outside Code
 
-- `application.yml` hoặc environment variable `HMAC_SECRET` được inject giống nhau vào mọi tenant-facing client.
-- Portal cấp key ID riêng cho từng đối tác nhưng backend tìm một `GLOBAL_SECRET` để verify.
-- Client SDK có một secret hard-code chung trong file config, mobile app hoặc thư viện tải xuống công khai.
-- Tất cả integration partners được gửi cùng một “API signing secret” qua email.
-- Dùng cùng secret cho production và staging, hoặc giữa client HMAC và gateway-to-backend HMAC.
-- Một service có quyền ký mọi request cho mọi client do secrets được nhúng trong code artifact, thay vì quản lý quyền qua vault.
-- Có bảng `client` với các dòng khác nhau nhưng cột `secret_hash`/`secret_value` đều phản ánh cùng key.
-- Một hàm `verifySignature(body, GLOBAL_SECRET)` được gọi cho mọi request rồi đọc `X-Tenant-Id` làm identity.
+- `application.yml` or an `HMAC_SECRET` environment variable injected identically into every tenant-facing client.
+- A portal issues distinct key IDs per partner, but the backend looks up a single `GLOBAL_SECRET` to verify.
+- A client SDK contains a hard-coded shared secret in a config file, mobile app, or publicly downloadable library.
+- All integration partners are sent the same "API signing secret" via email.
+- Using the same secret for production and staging, or between client HMAC and gateway-to-backend HMAC.
+- A service has permission to sign every request for every client because secrets are embedded in code artifacts instead of managed via a vault.
+- A `client` table has distinct rows, yet the `secret_hash`/`secret_value` column reflects the same key.
+- A function `verifySignature(body, GLOBAL_SECRET)` is called for every request, followed by reading `X-Tenant-Id` as the identity.
 
-**Đừng chỉ tìm chuỗi ký tự `GLOBAL_SECRET` trong code.** Thiết kế có thể dùng biến tên `DEFAULT_SIGNING_KEY` hoặc một secret được resolve ở runtime; cần kiểm tra **mapping credential→owner→secret thực tế** và provisioning flow.
+**Do not just search for the string `GLOBAL_SECRET` in code.** A design might use a variable named `DEFAULT_SIGNING_KEY` or a secret resolved at runtime; you must inspect the **actual credential→owner→secret mapping** and the provisioning flow.
 
-## 4. Hậu quả bảo mật: từ impersonation đến cross-tenant access
+## 4. Security Consequences: From Impersonation to Cross-Tenant Access
 
-### 4.1. Client impersonation và confused deputy
+### 4.1. Client Impersonation and Confused Deputy
 
-Hãy giả sử A có quyền `orders:read` với tenant A, B có quyền `orders:delete` với tenant B. Nếu gateway xác minh global HMAC rồi tin `X-Client-Id=B`:
+Suppose A has `orders:read` permission for tenant A, and B has `orders:delete` permission for tenant B. If the gateway verifies the global HMAC and then trusts `X-Client-Id=B`:
 
-1. A dựng canonical có `clientId=B`, method `DELETE`, tenant B và body tự chọn.
-2. A dùng global secret hợp lệ để ký.
-3. Gateway báo `authentication success` cho “B”.
-4. Authorization nhìn thấy principal B có quyền DELETE tại tenant B.
-5. Backend có thể xóa dữ liệu B.
+1. A builds a canonical request with `clientId=B`, method `DELETE`, tenant B, and an arbitrary body.
+2. A signs it using the valid global secret.
+3. The gateway reports `authentication success` for "B".
+4. Authorization sees principal B has DELETE permission on tenant B.
+5. The backend may delete B's data.
 
-Ở đây **authorization có thể đã chạy đúng logic trên một principal sai**. Không thể chỉ nói “có Spring Security authorizeHttpRequests là an toàn”: luồng tạo `Authentication` ban đầu đã đánh tráo danh tính.
+Here, **authorization may have executed its logic correctly on the wrong principal**. You cannot simply claim "having Spring Security authorizeHttpRequests makes it safe": the initial `Authentication` construction flow already swapped the identity.
 
-Nếu registry map `keyId` tới owner nhưng các key khác nhau lại chứa **cùng secret**, A có thể khai `keyId=B` và tính đúng MAC với secret chung. Cho nên phải xác minh tính **duy nhất của secret material giữa các miền trust độc lập**.
+If the registry maps `keyId` to an owner, yet different keys hold **the same secret**, A can claim `keyId=B` and compute a valid MAC with the shared secret. Therefore, you must verify the **uniqueness of secret material across independent trust domains**.
 
-### 4.2. Blast radius khi một client lộ secret
+### 4.2. Blast Radius When One Client Leaks a Secret
 
-| Thiết kế | Client A lộ secret | Kết quả |
+| Design | Client A leaks secret | Result |
 |---|---|---|
-| Global secret cho A, B, C | A lộ K | B và C cũng bị ảnh hưởng, phải coi K bị compromise cho mọi owner |
-| Secret riêng KA, KB, KC | A lộ KA | Có thể khoanh vào A nếu nguồn cấp phát/registry/KMS không cùng bị lộ |
-| Cùng root derivation key được gửi cho A, B | A lộ root | Có thể tính khóa của các client khác |
-| KMS giữ root, chỉ cấp KA cho A | A lộ KA | Chưa mặc nhiên lộ KB; vẫn cần điều tra KMS/provisioning |
-| Một key dùng chung ingress và internal gateway | Client lộ key | Có thể giả cả client hoặc gateway tùy các hop dùng lại secret thế nào |
+| Global secret for A, B, C | A leaks K | B and C are also affected; K must be treated as compromised for all owners |
+| Separate secrets KA, KB, KC | A leaks KA | Can be contained to A if the provisioning source/registry/KMS is not also compromised |
+| Same root derivation key sent to A, B | A leaks root | Can compute the keys of other clients |
+| KMS holds root, only issues KA to A | A leaks KA | Does not automatically leak KB; still requires investigating KMS/provisioning |
+| One key shared between ingress and internal gateway | Client leaks key | Can spoof both clients or the gateway depending on how hops reuse the secret |
 
-**Secret riêng không phải bảo đảm tuyệt đối**. Nếu toàn bộ vault, root KMS hay tài khoản quản trị bị compromise, blast radius vẫn có thể bao trùm nhiều key. Mục đích là loại bỏ sự phụ thuộc **không cần thiết** giữa các client và giúp thu hồi theo phạm vi thực tế.
+**Per-client secrets are not an absolute guarantee.** If the entire vault, root KMS, or admin account is compromised, the blast radius can still span many keys. The goal is to eliminate **unnecessary** dependencies between clients and enable scoping revocation to the actual impact.
 
-### 4.3. Không thể revoke một client độc lập
+### 4.3. Inability to Revoke One Client Independently
 
-Khi A và B đều dùng K, có hai lựa chọn tệ:
+When A and B both use K, there are two bad options:
 
-- **Không revoke K** để B còn hoạt động: A (hoặc attacker giữ K) vẫn có thể ký request.
-- **Revoke K** để chặn A: B và mọi client khác dùng K cũng bị gián đoạn.
+- **Do not revoke K** so B keeps working: A (or an attacker holding K) can still sign requests.
+- **Revoke K** to block A: B and all other clients using K are disrupted too.
 
-Nếu hệ thống chỉ “disable clientId=A” nhưng cho request khai `clientId=B` sử dụng K, A vẫn có thể ký dưới B. Disable dựa trên ID tự khai chỉ có ý nghĩa khi ID được **gắn chặt với một credential mà client khác không thể sử dụng**.
+If the system only "disables clientId=A" while allowing requests claiming `clientId=B` to use K, A can still sign as B. Disabling based on a self-asserted ID is only meaningful when that ID is **tightly bound to a credential that other clients cannot use**.
 
-Một cuộc rotation như vậy trở thành bài toán cập nhật hàng nghìn SDK cùng lúc, tăng nguy cơ rollout không đồng bộ, old-key overlap kéo dài và bypass từ một node cache cũ.
+Such a rotation turns into updating thousands of SDKs simultaneously, increasing the risk of unsynchronized rollouts, prolonged old-key overlap, and bypasses from a node with a stale cache.
 
-### 4.4. Audit và non-repudiation: giới hạn của symmetric HMAC
+### 4.4. Audit and Non-Repudiation: Limits of Symmetric HMAC
 
-HMAC **không tạo non-repudiation theo nghĩa chữ ký số bất đối xứng** vì bên xác minh cũng biết secret và có thể tạo MAC. Dùng secret chung nhiều client càng làm attribution yếu hơn:
+HMAC **does not provide non-repudiation in the asymmetric digital signature sense** because the verifier also knows the secret and can compute the MAC. Sharing a secret across multiple clients weakens attribution even further:
 
-- Log “`partner-b ký request`” không có bằng chứng mật mã đủ để phân biệt A với B.
-- Client A có thể phủ nhận request được gán cho A bởi nhiều bên biết key K.
-- IP, mTLS peer certificate, device identity hay secure logs có thể cung cấp **bằng chứng bổ sung**, nhưng phải thiết kế binding và trust model cụ thể.
-- Security events chỉ nên ghi mức bảo đảm thực sự có: “MAC verified using global credential K”, không gán principal cụ thể mà không có bằng chứng độc lập.
+- A log entry "`partner-b signed the request`" lacks sufficient cryptographic evidence to distinguish A from B.
+- Client A can repudiate a request attributed to A because multiple parties know key K.
+- IP addresses, mTLS peer certificates, device identities, or secure logs can provide **supplementary evidence**, but require an explicit binding and trust model.
+- Security events should only record the level of assurance actually achieved: "MAC verified using global credential K," without attributing a specific principal unless independent evidence exists.
 
-Nếu yêu cầu mỗi client có bằng chứng ký mạnh và verifier không được giả client, cần đánh giá **chữ ký bất đối xứng** (mỗi client giữ private key, server giữ public key) hoặc mTLS identity phù hợp, cùng contract ký HTTP riêng. Đây là quyết định kiến trúc, không đồng nghĩa HMAC luôn sai.
+If strong per-client signing proof is required such that the verifier cannot forge a client's signature, evaluate **asymmetric signatures** (each client holds a private key, the server holds the public key) or an appropriate mTLS identity with a dedicated HTTP signing contract. This is an architectural decision, not an indication that HMAC is always wrong.
 
-### 4.5. Tenant isolation và lỗi quyền trong gateway
+### 4.5. Tenant Isolation and Authorization Failures in the Gateway
 
-Một header như `X-Tenant-Id` hoặc `X-Verified-Client-Id` chỉ đáng tin nếu:
+A header like `X-Tenant-Id` or `X-Verified-Client-Id` is only trustworthy if:
 
-1. Nó được tạo hoặc xác nhận bởi **thành phần trusted** sau khi có bằng chứng định danh đúng.
-2. Nó được ràng buộc bởi MAC/signature nội bộ khi chuyển tới backend.
-3. Backend kiểm tra audience, method, route/resource và scope phù hợp.
+1. It is created or confirmed by a **trusted component** after valid identity proof.
+2. It is bound by an internal MAC/signature when forwarded to the backend.
+3. The backend checks audience, method, route/resource, and appropriate scopes.
 
-Nếu gateway chỉ kiểm tra global HMAC rồi chuyển `X-Verified-Client-Id=B`, backend có thể tin một lời khai sai nhưng đã được đóng dấu bởi gateway. Đây là một **confused deputy** qua trust boundary.
+If the gateway only checks a global HMAC and forwards `X-Verified-Client-Id=B`, the backend may trust a false claim stamped by the gateway. This is a **confused deputy** across a trust boundary.
 
-## 5. HMAC authentication không đồng nghĩa authorization
+## 5. HMAC Authentication Is Not Authorization
 
-Cần tách các quyết định:
+These decisions must be separated:
 
 ```mermaid
 flowchart TD
-    A["HTTP request có keyId, timestamp, nonce, signature"] --> B["Lookup credential theo keyId"]
-    B --> C{"Credential/secret/policy đáng tin?"}
-    C -- "Không" --> X["401 hoặc 5xx tùy nguyên nhân"]
-    C -- "Có" --> D["Canonicalize actual request + verify MAC"]
-    D --> E{"MAC đúng?"}
-    E -- "Không" --> F["401 auth failure"]
-    E -- "Có" --> G["Timestamp + atomic nonce claim"]
-    G --> H{"Freshness hợp lệ?"}
-    H -- "Không" --> F
-    H -- "Store không sẵn sàng" --> I["503/5xx fail-closed"]
-    H -- "Có" --> J["Principal từ credential registry"]
+    A["HTTP request with keyId, timestamp, nonce, signature"] --> B["Lookup credential by keyId"]
+    B --> C{"Credential/secret/policy trustworthy?"}
+    C -- "No" --> X["401 or 5xx depending on cause"]
+    C -- "Yes" --> D["Canonicalize actual request + verify MAC"]
+    D --> E{"MAC valid?"}
+    E -- "No" --> F["401 auth failure"]
+    E -- "Yes" --> G["Timestamp + atomic nonce claim"]
+    G --> H{"Freshness valid?"}
+    H -- "No" --> F
+    H -- "Store unavailable" --> I["503/5xx fail-closed"]
+    H -- "Yes" --> J["Principal from credential registry"]
     J --> K{"Scope/tenant/resource authorization"}
-    K -- "Không đủ quyền" --> L["403/404 theo policy"]
-    K -- "Đủ quyền" --> M["Business handler"]
+    K -- "Insufficient permissions" --> L["403/404 per policy"]
+    K -- "Authorized" --> M["Business handler"]
 ```
 
-**Không bao giờ lấy principal trực tiếp từ** `X-Client-Id`, `X-Tenant-Id` hoặc `X-Key-Id` do requester gửi trước khi HMAC và credential policy được xác minh. `keyId` chỉ giúp **tìm credential**, còn owner/tenant/scope phải đến từ registry đáng tin.
+**Never derive the principal directly from** `X-Client-Id`, `X-Tenant-Id`, or `X-Key-Id` sent by the requester before the HMAC and credential policy are verified. `keyId` only helps **locate the credential**, whereas owner/tenant/scope must come from the trusted registry.
 
-Ngay cả sau khi có per-client secret và MAC hợp lệ, client có thể thiếu quyền. Một request từ A với KA đúng nhưng truy cập resource B phải bị **403 Forbidden** hoặc 404 theo chính sách che resource. Đó là **authorization failure**, không phải lỗi HMAC.
+Even after implementing per-client secrets and validating the MAC, a client may lack permissions. A request from A with a valid KA accessing B's resource must result in **403 Forbidden** or 404 under a resource-hiding policy. That is an **authorization failure**, not an HMAC error.
 
-### 5.1. Vì sao rate limit theo key ID tự khai có thể bị lợi dụng?
+### 5.1. Why Rate Limiting by Self-Asserted Key ID Can Be Abused
 
-Nếu gateway rate limit request theo `X-Key-Id=B` **trước khi MAC pass**, attacker có thể gửi hàng nghìn request sai MAC khai key ID B khiến B bị throttled. Với global secret, ngay cả khi MAC pass, việc gán identity cho B vẫn không đáng tin vì nhiều client có key.
+If a gateway rate-limits requests by `X-Key-Id=B` **before the MAC passes**, an attacker can send thousands of requests with invalid MACs claiming key ID B, causing B to be throttled. With a global secret, even when the MAC passes, attributing the identity to B remains untrustworthy because multiple clients hold the key.
 
-Nên phân tầng:
+You should layer controls:
 
-- Trước xác thực: giới hạn dựa trên tín hiệu ingress/network và parser được harden, không coi claimed key ID là principal.
-- Sau MAC/freshness/credential policy: quota theo **verified client ID** từ registry.
-- Per-tenant resource authorization: quyền kiểm tra riêng, không dựa vào quota success.
+- Pre-authentication: limit based on ingress/network signals and a hardened parser, without treating a claimed key ID as a principal.
+- Post-MAC/freshness/credential policy: enforce quotas by **verified client ID** from the registry.
+- Per-tenant resource authorization: check permissions separately, not based on quota success.
 
-## 6. Anti-replay bị ảnh hưởng ra sao bởi secret chung?
+## 6. How Is Anti-Replay Affected by Shared Secrets?
 
-Một HMAC signature đúng vẫn có thể bị gửi lại. Protocol dùng timestamp + nonce để giới hạn việc phát lại request đã ký. Nhưng **nonce namespace** và attribution trở nên khó xử lý khi mọi client dùng global key.
+A valid HMAC signature can still be replayed. Protocols use a timestamp + nonce to restrict replaying signed requests. However, **nonce namespaces** and attribution become difficult to manage when all clients use a global key.
 
-### 6.1. Namespace dựa vào client ID chưa xác thực
+### 6.1. Namespaces Based on Unauthenticated Client IDs
 
-Một thiết kế sai:
+A flawed design:
 
 ```text
 nonce_key = "nonce:" + request.header("X-Client-Id") + ":" + nonce
 ```
 
-Nếu client A và B dùng chung K, A có thể tự khai B, ký request và chiếm nonce namespace của B. Nếu nonce được claim **trước** khi MAC được xác minh, bất kỳ attacker không biết K cũng có thể tiêu thụ nonce của một client khác.
+If clients A and B share K, A can claim to be B, sign a request, and occupy B's nonce namespace. If the nonce is claimed **before** the MAC is verified, any attacker who does not even know K can consume another client's nonces.
 
-Những lỗi liên quan:
+Related mistakes:
 
-| Cách tạo nonce key | Rủi ro |
+| How the nonce key is built | Risk |
 |---|---|
-| `nonce:<rawXClientId>:<nonce>` | ID chưa xác thực; dễ spoof/DoS và khó quy trách nhiệm |
-| `nonce:<globalKeyId>:<nonce>` | Các client độc lập chia cùng namespace, dễ collision ngoài ý muốn |
+| `nonce:<rawXClientId>:<nonce>` | Unverified ID; easy to spoof/DoS and hard to attribute |
+| `nonce:<globalKeyId>:<nonce>` | Independent clients share one namespace, risking unintended collisions |
 | `nonce:<localNode>:<nonce>` | Multi-node replay bypass |
-| `nonce:<credentialId>:<nonce>` với credential riêng | Phù hợp khi contract uniqueness theo từng credential |
-| `nonce:<verifiedClientId>:<audience>:<nonce>` | Phù hợp khi uniqueness xuyên nhiều credentials cùng client được yêu cầu |
-| `nonce:<tenantId>:<nonce>` quá rộng | Có thể collision giữa các client cùng tenant nếu không thiết kế trước |
+| `nonce:<credentialId>:<nonce>` with per-client credentials | Suitable when the uniqueness contract is per credential |
+| `nonce:<verifiedClientId>:<audience>:<nonce>` | Suitable when uniqueness is required across multiple credentials of the same client |
+| `nonce:<tenantId>:<nonce>` too broad | May collide between clients of the same tenant if not designed upfront |
 
-Với credential riêng, namespace theo **credentialId từ registry** hoặc verified client+audience theo contract. Claim phải là thao tác **nguyên tử** dùng chung mọi verifier cần chia sẻ chống replay.
+With per-client credentials, namespace by **credentialId from the registry** or verified client+audience per contract. Claiming must be an **atomic** operation shared across all verifiers that need to share replay protection.
 
-### 6.2. Atomic claim và TTL
+### 6.2. Atomic Claim and TTL
 
-Một Redis pattern:
+A Redis pattern:
 
 ```text
 SET hmac:nonce:<credentialId>:<nonceDigest> 1 NX EX 630
 ```
 
-Trong đó `NX` đảm bảo chỉ tạo khi key chưa tồn tại, `EX` đặt thời hạn giữ state, còn `nonceDigest` là biểu diễn đã giới hạn, có thể băm/định danh an toàn theo policy. Đây là ví dụ về **lệnh atomically claim nonce**; nếu dùng `GET` rồi `SET` sẽ có race.
+Here, `NX` ensures creation only when the key does not exist, `EX` sets state retention duration, and `nonceDigest` is a bounded representation, safely hashed/formatted per policy. This is an example of **atomically claiming a nonce**; doing `GET` then `SET` introduces a race condition.
 
-`630` giây chỉ là **tham số minh họa**: chọn TTL dựa trên cửa sổ timestamp, future/past clock skew và margin. Ví dụ nếu chấp nhận timestamp từ 300 giây trước tới 300 giây tương lai, nonce từng được claim ở biên sớm phải còn được nhớ cho đến hết biên muộn; TTL cần bao phủ **future allowance + past allowance + safety margin** theo contract.
+`630` seconds is only an **illustrative parameter**: choose the TTL based on the timestamp window, future/past clock skew, and safety margin. For example, if timestamps from 300 seconds in the past to 300 seconds in the future are accepted, a nonce claimed at the early edge must remain remembered until the late edge expires; the TTL must cover **future allowance + past allowance + safety margin** per contract.
 
-- MAC sai: không claim nonce.
-- Nonce đã có sau MAC hợp lệ: authentication fail `nonce_replay`.
-- Redis timeout/unknown result: **fail-closed 503/5xx**, không coi là nonce mới hoặc replay chắc chắn.
-- Key revoked: reject ngay theo credential state, bất kể nonce mới.
-- Operation có side effect: idempotency nghiệp vụ còn cần thiết ngay cả khi nonce luôn mới.
+- Invalid MAC: do not claim the nonce.
+- Nonce already exists after a valid MAC: authentication fails with `nonce_replay`.
+- Redis timeout/unknown result: **fail-closed 503/5xx**; do not treat it as definitely fresh or definitely a replay.
+- Revoked key: reject immediately based on credential state, regardless of a fresh nonce.
+- Operations with side effects: business idempotency is still necessary even when nonces are always fresh.
 
-**Secret riêng không thay thế chống replay**; hai cơ chế bảo vệ hai thuộc tính khác nhau: **ai được phép ký** và **một proof được chấp nhận bao nhiêu lần**.
+**Per-client secrets do not replace replay protection**; the two mechanisms protect different properties: **who is allowed to sign** and **how many times a proof is accepted**.
 
-## 7. Sai lầm cấu hình: key ID riêng nhưng secret vẫn trùng
+## 7. Configuration Mistake: Separate Key IDs, Same Secret
 
-Một cấu hình dễ đánh lừa reviewer:
+A configuration that easily fools reviewers:
 
 ```yaml
-# KHÔNG AN TOÀN: ví dụ minh họa, không dùng production.
+# UNSAFE: illustrative example, do not use in production.
 clients:
   partner-a:
     key-id: partner-a-k1
@@ -280,12 +280,12 @@ clients:
     secret-ref: vault/shared/global-hmac-secret
 ```
 
-Nhìn bên ngoài có ba key ID. Nhưng cả ba `secret-ref` trỏ cùng một secret. Partner A biết secret đã cấp cho mình, có thể tạo signature dưới key ID B; verifier lấy secret B nhưng thực chất cũng là K.
+On the surface, there are three key IDs. Yet all three `secret-ref` entries point to the exact same secret. Partner A knows the secret issued to them and can forge signatures under key ID B; the verifier fetches secret B, which is in fact also K.
 
-Thay bằng mapping có isolation:
+Replace this with an isolated mapping:
 
 ```yaml
-# MẪU THIẾT KẾ, không chứa plaintext secret.
+# DESIGN EXAMPLE, contains no plaintext secrets.
 credentials:
   partner-a-k1:
     credential-id: cred-a-1
@@ -307,28 +307,28 @@ credentials:
     audience: orders-api
 ```
 
-Đây là schema minh họa, không phải file cấu hình được Spring Security tự động nhận. Mục tiêu là cho mỗi `keyId` một credential riêng và **secret bytes độc lập**, đồng thời **principal/tenant** được suy ra từ metadata sau khi authentication thành công.
+This is an illustrative schema, not a configuration file automatically recognized by Spring Security. The goal is to give each `keyId` a distinct credential and **independent secret bytes**, while **principal/tenant** are derived from metadata after authentication succeeds.
 
-### 7.1. Ngăn vô tình cấp trùng secret
+### 7.1. Preventing Accidental Duplicate Secret Issuance
 
-Provisioning nên:
+Provisioning should:
 
-1. Sinh secret ngẫu nhiên độc lập với CSPRNG/KMS cho mỗi credential, entropy phù hợp (ví dụ ít nhất 256 bit cho HMAC-SHA256).
-2. Không clone secret từ template của một partner hoặc môi trường sang partner khác.
-3. Không dùng cùng seed/counter dự đoán được để sinh key.
-4. Ghi metadata owner/tenant/audience/algorithm/version/rotation state và audit provisioning.
-5. Có kiểm tra tự động phát hiện secretRef trỏ cùng đối tượng khi **khác owner/trust boundary**.
-6. Nếu cần phát hiện trùng **material** dù secretRefs khác nhau, thực hiện trong secret store hoặc workflow có quyền hạn và giới hạn; không xuất plaintext hay hash secret lên dashboard.
-7. Định nghĩa việc dùng chung key là **một exception chính thức** nếu thực sự có một principal nhóm, kèm owner/risk acceptance, không ngầm hợp thức hóa dùng chung toàn hệ thống.
+1. Generate an independent random secret using a CSPRNG/KMS for each credential with sufficient entropy (e.g., at least 256 bits for HMAC-SHA256).
+2. Never clone a secret from one partner's or environment's template to another partner.
+3. Never use the same predictable seed/counter to generate keys.
+4. Record owner/tenant/audience/algorithm/version/rotation state metadata and audit provisioning.
+5. Run automated checks to detect `secretRef` pointing to the same object across **different owners/trust boundaries**.
+6. If duplicate **material** detection is needed even when `secretRefs` differ, perform it inside the secret store or a privileged, restricted workflow; never expose plaintext or secret hashes on dashboards.
+7. Treat key sharing as a **formal exception** when a genuine group principal exists, complete with owner/risk acceptance, rather than implicitly normalizing system-wide sharing.
 
-Với secret entropy cao, một fingerprint an toàn phục vụ kiểm tra duplicate có thể được tính bằng cơ chế trong vault/HSM hoặc HMAC với **audit key riêng** được bảo vệ, chỉ xuất tín hiệu trùng/không trùng cho admin. Không cần đưa fingerprint vào telemetry công khai. Không tự lập một bảng chứa plaintext secrets hoặc mã băm của secret kém entropy rồi coi đó là biện pháp bảo vệ.
+For high-entropy secrets, a safe fingerprint for duplicate checking can be computed via mechanisms inside a vault/HSM or via HMAC with a protected **dedicated audit key**, outputting only a duplicate/non-duplicate signal to admins. Do not place fingerprints into public telemetry. Do not build your own table of plaintext secrets or hashes of low-entropy secrets and treat that as protection.
 
-## 8. Java 17: anti-pattern trong HMAC verifier
+## 8. Java 17: Anti-Pattern in an HMAC Verifier
 
-Một ví dụ cố ý **không an toàn**:
+An intentionally **insecure** example:
 
 ```java
-// ANTI-PATTERN — không sao chép vào production.
+// ANTI-PATTERN — do not copy into production.
 final class SharedSecretAuth {
     private static final byte[] GLOBAL_SECRET = loadOneSecretForAll();
 
@@ -339,29 +339,29 @@ final class SharedSecretAuth {
             throw new UnauthorizedException();
         }
 
-        // Nguy hiểm: clientId là claim tùy ý của bất cứ ai biết K.
+        // Dangerous: clientId is an arbitrary claim from anyone knowing K.
         return new AuthenticatedClient(req.header("X-Client-Id"));
     }
 }
 ```
 
-Nếu `X-Client-Id` có nằm trong canonical, vấn đề vẫn còn: **A biết K thì ký được client ID B**. Nếu key ID riêng nhưng `loadOneSecretForAll()` vẫn dùng K chung, vấn đề cũng không đổi.
+Even if `X-Client-Id` is included in the canonical string, the problem remains: **A knowing K can sign client ID B**. If key IDs are separate yet `loadOneSecretForAll()` still returns a shared K, the problem is unchanged.
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ```java
-// SAI: ai khai tenant nào sẽ được gán tenant đó sau MAC global.
+// WRONG: whoever claims any tenant gets assigned that tenant after global MAC.
 Authentication authentication = new UsernamePasswordAuthenticationToken(
         request.getHeader("X-Tenant-Id"),
         null,
         List.of(new SimpleGrantedAuthority("SCOPE_orders:delete")));
 ```
 
-Ở đây có **hai** lỗi: principal đến từ header chưa được ràng buộc với một owner riêng, và granted authorities bị hard-code không dựa vào registry/policy. Sửa HMAC mà vẫn gán scope quá rộng thì authorization vẫn sai.
+There are **two** flaws here: the principal comes from a header not bound to an isolated owner, and granted authorities are hard-coded rather than derived from the registry/policy. Fixing HMAC while still granting overly broad scopes leaves authorization broken.
 
-## 9. Thiết kế đúng: mỗi credential một secret, identity từ registry
+## 9. Proper Design: One Secret Per Credential, Identity from Registry
 
-### 9.1. Kiến trúc đề xuất
+### 9.1. Recommended Architecture
 
 ```mermaid
 flowchart LR
@@ -369,46 +369,46 @@ flowchart LR
     B["Client B (KB)"] -- "keyId B + HMAC(KB)" --> G
     G --> R["Credential registry / vault"]
     G --> N["Atomic nonce store"]
-    G -- "principal A/B sau authentication" --> P["Authorization policy"]
+    G -- "principal A/B after authentication" --> P["Authorization policy"]
     P --> H["Business handler"]
-    G -- "re-sign bằng gateway key KG" --> D["Backend HMAC verifier"]
+    G -- "re-sign with gateway key KG" --> D["Backend HMAC verifier"]
 ```
 
-Các invariant:
+Invariants:
 
-- **KA, KB và KG độc lập**; không cấp secret gateway cho client.
-- `keyId A` và `keyId B` chỉ định credential để lookup, không phải principal đã được chứng minh.
-- Registry lưu ownerClientId, tenantId, state, algorithm, canonical version, audience, scope policy và secret reference.
-- HMAC tính trên **actual method/raw URI/body bytes** theo hợp đồng tại điểm verify.
-- Timestamp + nonce được MAC bảo vệ và được kiểm tra/claim nguyên tử.
-- Chỉ sau khi toàn bộ authentication pass mới tạo principal.
-- Authorization kiểm tra đúng client/tenant/scope/resource; không tự cho toàn quyền vì đã xác thực.
-- Gateway ký lại request theo trust boundary khác với secret gateway riêng sau mọi rewrite; backend xác minh outbound request thực nhận.
+- **KA, KB, and KG are independent**; never issue the gateway secret to clients.
+- `keyId A` and `keyId B` specify the credential to look up, not a proven principal.
+- The registry stores `ownerClientId`, `tenantId`, `state`, `algorithm`, `canonicalVersion`, `audience`, `scope policy`, and `secret reference`.
+- HMAC is computed over the **actual method/raw URI/body bytes** per the contract at the verification point.
+- Timestamp + nonce are MAC-protected and checked/claimed atomically.
+- The principal is created only after all authentication checks pass.
+- Authorization checks the exact client/tenant/scope/resource; never grant full access simply because authentication succeeded.
+- The gateway re-signs requests across another trust boundary with its own gateway secret after any rewrites; the backend verifies the actual outbound request received.
 
-### 9.2. Credential metadata nên có
+### 9.2. Recommended Credential Metadata
 
-| Trường | Ví dụ | Vì sao cần? |
+| Field | Example | Why is it needed? |
 |---|---|---|
-| `credentialId` | `cred-b-17` | Định danh nội bộ bất biến, audit/nonce namespace |
-| `keyId` | `partner-b-k3` | Chọn credential trên wire; không được mặc nhiên tin như identity |
-| `ownerClientId` | `partner-b` | Principal owner tin cậy từ registry |
-| `tenantId` | `tenant-b` | Boundary dữ liệu và authorization |
-| `secretRef` | `vault/partner-b/cred-b-17` | Quản lý secret qua vault, không ghi key vào config |
-| `algorithm` | `HMAC-SHA256` | Cho phép thuật toán cố định theo credential |
-| `canonicalVersion` | `HMAC-REQ-1` | Tránh parser ambiguity khi upgrade protocol |
-| `audience` | `orders-api` | Chặn dùng cùng key sai service/hop |
+| `credentialId` | `cred-b-17` | Immutable internal identifier for audit/nonce namespaces |
+| `keyId` | `partner-b-k3` | Selects credential on the wire; must never be implicitly trusted as identity |
+| `ownerClientId` | `partner-b` | Trusted owner principal from registry |
+| `tenantId` | `tenant-b` | Data and authorization boundary |
+| `secretRef` | `vault/partner-b/cred-b-17` | Manages secrets via vault, avoiding keys in config |
+| `algorithm` | `HMAC-SHA256` | Enforces fixed algorithm per credential |
+| `canonicalVersion` | `HMAC-REQ-1` | Avoids parser ambiguity during protocol upgrades |
+| `audience` | `orders-api` | Blocks reusing the same key on the wrong service/hop |
 | `state` | `ACTIVE`, `SUSPENDED`, `REVOKED` | Revocation/rotation lifecycle |
-| `notBefore`, `expiresAt` | UTC instants | Giới hạn hiệu lực credential |
-| `policyRevision` | `105` | Quản lý cache freshness và cutover |
-| `scopes` | `orders:read` | Chỉ dùng để xây authorization policy, không do client tự khai |
+| `notBefore`, `expiresAt` | UTC instants | Bounds credential validity |
+| `policyRevision` | `105` | Manages cache freshness and cutover |
+| `scopes` | `orders:read` | Used exclusively to build authorization policy, never self-asserted by client |
 
-**Không bắt buộc mỗi HTTP request tạo TCP connection mới.** Keep-alive/HTTP/2 có thể reuse connection, nhưng mỗi request phải verify credential, HMAC, timestamp và nonce riêng; không cache `authenticated=true` theo socket.
+**It is not required to create a new TCP connection per HTTP request.** Keep-alive/HTTP/2 can reuse connections, but each request must verify credential, HMAC, timestamp, and nonce independently; never cache `authenticated=true` per socket.
 
-## 10. Ví dụ Java 17: kiểm tra MAC theo secret riêng
+## 10. Java 17 Example: Verifying MAC with Per-Client Secrets
 
-Đoạn mã dưới đây là **mô hình lõi tự chứa** để kiểm chứng việc ràng buộc client/key. Nó không thay thế Spring Security filter đầy đủ, không có network, không triển khai repository/vault, timestamp checking, nonce store hoặc authorization. Những bước đó được mô tả riêng trong pipeline ở mục sau.
+The code below is a **self-contained core model** to verify client/key binding. It does not replace a full Spring Security filter, has no networking, and does not implement repository/vault access, timestamp checking, a nonce store, or authorization. Those steps are described separately in the pipeline in the next section.
 
-### 10.1. Canonical request và credential
+### 10.1. Canonical Request and Credential
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -439,7 +439,7 @@ record MacVerifiedCredential(
         String credentialId,
         String ownerClientId,
         String tenantId) {
-    // Chỉ chứng minh MAC với credential; chưa phải authenticated principal.
+    // Only proves MAC with credential; not yet an authenticated principal.
 }
 
 final class HmacCredential {
@@ -474,12 +474,12 @@ final class HmacCredential {
 
     byte[] computeMac(byte[] canonicalBytes) {
         try {
-            // Tạo Mac mới theo request; Mac không thread-safe.
+            // Create a new Mac per request; Mac is not thread-safe.
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
             return mac.doFinal(canonicalBytes);
         } catch (GeneralSecurityException failure) {
-            // Production: đây là lỗi server/config, không phải bad MAC.
+            // Production: this is a server/config error, not a bad MAC.
             throw new IllegalStateException("HMAC provider unavailable",
                     failure);
         }
@@ -488,7 +488,7 @@ final class HmacCredential {
 
 interface HmacCredentialRepository {
     // Missing credential => Optional.empty().
-    // Registry outage phải ném exception riêng và được map thành 503/5xx.
+    // Registry outage must throw a dedicated exception mapped to 503/5xx.
     Optional<HmacCredential> findByKeyId(String keyId);
 }
 
@@ -550,11 +550,11 @@ final class HmacV1Canonical {
 }
 ```
 
-**Vì sao ví dụ dùng `class HmacCredential` thay vì `record` chứa secret?** Một `record` thường sinh `toString()`/accessor, dễ khiến key bị lộ khi log object hoặc trả reference mảng mutable. Class trên không cung cấp secret getter/toString; nó copy mảng đầu vào và chỉ cho tính MAC. Đây **chưa phải key management production**: JVM vẫn có key bytes trong heap, bản sao có thể tồn tại, còn secret retrieval/expiry/cache/zeroization cần thiết kế theo vault/KMS và quyền truy cập.
+**Why does the example use `class HmacCredential` instead of a `record` holding the secret?** A `record` typically generates `toString()` and accessors, making it easy to accidentally leak the key when logging objects or expose mutable array references. The class above provides no secret getter or `toString()`; it copies the input array and only allows computing MACs. This is **not yet production key management**: the JVM still holds key bytes on the heap, copies may exist, and secret retrieval/expiry/caching/zeroization must be designed around vault/KMS and access controls.
 
-Một hệ thống thực không nên giữ toàn bộ secret của mọi khách hàng thường trực trong RAM nếu không cần. Mỗi verifier chỉ được truy cập secret cần thiết theo quyền và chiến lược cache được duyệt, với freshness khi revoke.
+A real system should not keep every customer's secrets permanently in RAM if unnecessary. Each verifier should only access the secrets it needs according to permissions and an approved caching strategy, with freshness upon revocation.
 
-### 10.2. MAC verification không lấy principal từ header
+### 10.2. MAC Verification Without Reading Principal from Headers
 
 ```java
 final class IsolatedHmacMacVerifier {
@@ -566,8 +566,8 @@ final class IsolatedHmacMacVerifier {
 
     Optional<MacVerifiedCredential> verifyMac(
             SignedHttpRequest request) {
-        // Request ký metadata bao gồm keyId, method, raw URI, nonce, body.
-        // Source of principal = registry, không phải X-Client-Id.
+        // Request signs metadata including keyId, method, raw URI, nonce, body.
+        // Source of principal = registry, not X-Client-Id.
         Optional<HmacCredential> resolved =
                 repository.findByKeyId(request.keyId());
 
@@ -580,8 +580,8 @@ final class IsolatedHmacMacVerifier {
             return Optional.empty();
         }
 
-        // Giới hạn header/method/body/raw URI phải được áp dụng
-        // trước khi tới core theo HTTP contract.
+        // Header/method/body/raw URI limits must be enforced
+        // before reaching core per the HTTP contract.
         byte[] canonical;
         try {
             canonical = HmacV1Canonical.bytes(request);
@@ -601,7 +601,7 @@ final class IsolatedHmacMacVerifier {
             if (received.length != 32) {
                 return Optional.empty();
             }
-            // Contract này chỉ chấp nhận canonical Base64URL no padding.
+            // This contract only accepts canonical Base64URL without padding.
             if (!Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(received).equals(signature)) {
                 return Optional.empty();
@@ -623,41 +623,41 @@ final class IsolatedHmacMacVerifier {
 }
 ```
 
-**Giới hạn quan trọng của lớp này:**
+**Important limitations of this class:**
 
-- `verifyMac` chỉ kiểm tra **MAC và active flag trong fixture**. Kết quả `MacVerifiedCredential` **không phải** hoàn tất authentication: production còn phải kiểm tra credential audience/expiry, policy revision, timestamp window và atomic nonce claim trước khi tạo Spring Security `Authentication`.
-- Không để `Optional.empty()` che lỗi registry outage: repository cần ném exception hạ tầng riêng, handler phân loại thành **503/5xx fail-closed**.
-- Với threat model key-existence oracle, có thể bổ sung dummy-key work path cho unknown/revoked credential để giảm khác biệt timing; không cho dummy key tạo principal.
-- `MessageDigest.isEqual` dùng trên MAC thô để tránh comparator tự viết dừng sớm. Việc kiểm tra signature length/Base64 và lookup vẫn có thể tạo timing difference; cần kiểm thử timing riêng.
-- Thời gian kiểm tra policy/canonical không ràng buộc với `X-Client-Id` do client khai báo. **Không cần** nhận header client ID khi server có thể suy identity từ credential.
-- Nếu client chuyển thuật toán/canonical version, phải bind thuật toán và version theo credential/contract. Không đưa header `alg` chưa được kiểm soát vào `Mac.getInstance` và không thử nhiều thuật toán rồi chọn cái khớp.
-- `HmacV1Canonical` dùng canonical minh họa riêng; Spring không tự chuẩn hóa raw path/query/body giống hệt. Phải kiểm thử proxy rewrite, percent-encoding, duplicate signed headers và actual body bytes.
+- `verifyMac` only checks **the MAC and the active flag in the fixture**. A `MacVerifiedCredential` result **does not** complete authentication: production must also verify credential audience/expiry, policy revision, timestamp window, and atomic nonce claim before creating a Spring Security `Authentication`.
+- Do not let `Optional.empty()` mask registry outage errors: the repository should throw a dedicated infrastructure exception, mapped by the handler to **503/5xx fail-closed**.
+- Under a key-existence oracle threat model, a dummy-key work path can be added for unknown/revoked credentials to reduce timing differences; never allow the dummy key to produce a principal.
+- `MessageDigest.isEqual` is used on the raw MAC to avoid early-exit custom comparators. Signature length/Base64 checks and lookup can still introduce timing differences; dedicated timing testing is needed.
+- Policy/canonical verification time is not tied to client-asserted `X-Client-Id`. There is **no need** to accept a client ID header when the server can derive identity from the credential.
+- If clients migrate algorithms/canonical versions, algorithm and version must be bound to the credential/contract. Never pass an uncontrolled `alg` header into `Mac.getInstance` and never try multiple algorithms and pick whichever matches.
+- `HmacV1Canonical` uses an illustrative canonical form; Spring does not automatically normalize raw path/query/body identically. You must test proxy rewrites, percent-encoding, duplicate signed headers, and actual body bytes.
 
-### 10.3. Pipeline thực tế có nonce và authorization
+### 10.3. Practical Pipeline with Nonce and Authorization
 
 ```text
 HTTP parser / trust boundary
   → limit method/path/header/body size, reject ambiguous framing
-  → lấy keyId từ header để lookup credential
+  → read keyId from header to look up credential
   → registry OK? (timeout → 503)
   → credential state/audience/algorithm/version/policy revision
-  → canonical(method thật, raw URI, signed headers, body bytes)
-  → compute HMAC bằng secret của credential đã lookup
+  → canonical(actual method, raw URI, signed headers, body bytes)
+  → compute HMAC with looked-up credential secret
   → constant-time MAC comparison
   → signed timestamp in allowed window
-  → atomic claim nonce theo credential/verified owner (Redis SET NX TTL)
-  → tạo principal từ ownerClientId/tenantId/scopes của registry
+  → atomic claim nonce by credential/verified owner (Redis SET NX TTL)
+  → build principal from registry ownerClientId/tenantId/scopes
   → authorize(request.method, route, tenant, resource, scopes)
   → controller/business handler
 ```
 
-Không đặt bước “tạo principal từ `X-Client-Id`” vào pipeline. Nếu MAC sai, nonce chưa được claim. Nếu nonce claim fail vì Redis timeout, request không được đi tiếp. Với gateway re-sign, mỗi hop có credential/audience riêng.
+Never include a step "build principal from `X-Client-Id`" in the pipeline. If the MAC fails, the nonce is not claimed. If the nonce claim fails due to Redis timeout, the request must not proceed. For gateway re-signing, each hop has its own credential/audience.
 
-## 11. JUnit 5: chứng minh shared secret cho phép giả danh
+## 11. JUnit 5: Proving Shared Secrets Allow Impersonation
 
-### 11.1. Test fixture kiểm soát
+### 11.1. Controlled Test Fixture
 
-Trong các unit test, hai principal được mô phỏng trong bộ nhớ, **không gọi API thật**. Test cố ý cấp cùng một secret cho A và B để chứng minh anti-pattern, sau đó cấp secret độc lập để chứng minh tính cách ly.
+In these unit tests, two principals are simulated in memory, **without calling a real API**. The test intentionally assigns the same secret to A and B to demonstrate the anti-pattern, and then assigns independent secrets to prove isolation.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -725,17 +725,17 @@ class SharedSecretAntiPatternTest {
         IsolatedHmacMacVerifier verifier = new IsolatedHmacMacVerifier(
                 keyId -> Optional.ofNullable(registry.get(keyId)));
 
-        // A có GLOBAL và chọn keyId B trong canonical.
+        // A holds GLOBAL and chooses keyId B in the canonical request.
         SignedHttpRequest forged = signedBy(
                 unsignedForB(), credentialA);
 
         Optional<MacVerifiedCredential> result =
                 verifier.verifyMac(forged);
 
-        // Đây là assertion chứng minh hệ thống ĐÃ CÓ LỖ HỔNG:
+        // This assertion proves the system IS VULNERABLE:
         assertTrue(result.isPresent());
         assertEquals("partner-b", result.get().ownerClientId());
-        // Không phải chứng nhận an toàn! Test này chứng minh lỗi.
+        // Must not be treated as a safety certification! This test proves the flaw.
     }
 
     @Test
@@ -773,7 +773,7 @@ class SharedSecretAntiPatternTest {
 
         assertEquals("partner-b",
                 verifier.verifyMac(fromB).orElseThrow().ownerClientId());
-        // Sau đó mới cần timestamp/nonce và authorization riêng.
+        // Separate timestamp/nonce and authorization checks are still required afterward.
     }
 
     @Test
@@ -792,57 +792,57 @@ class SharedSecretAntiPatternTest {
 }
 ```
 
-**Giải thích test đầu tiên:** `assertTrue(result.isPresent())` cố ý chứng minh **lỗ hổng shared-secret** ở mô hình anti-pattern, không phải một acceptance test mong hệ thống production tiếp tục hành xử như vậy. Test cách ly ở case thứ hai và positive control case thứ ba mới phản ánh điều ta muốn bảo đảm sau migration.
+**Explanation of the first test:** `assertTrue(result.isPresent())` intentionally proves the **shared-secret flaw** in the anti-pattern model, not an acceptance test expecting production to behave that way. The isolation test in the second case and the positive control in the third case reflect what we want to guarantee after migration.
 
-Mỗi test dùng timestamp cố định vì chỉ đo **cryptographic MAC binding**; test end-to-end có timestamp/nonce validation phải dùng fake clock hoặc fresh timestamp/nonces. Test data ở trên là **test-only**, không dùng trong production và không commit secret thật.
+Each test uses a fixed timestamp because it only measures **cryptographic MAC binding**; end-to-end tests with timestamp/nonce validation must use a fake clock or fresh timestamps/nonces. The test data above is **test-only**; never use it in production and never commit real secrets.
 
-### 11.2. Một security regression test nên có cả hai phía
+### 11.2. A Security Regression Test Should Have Both Sides
 
 ```text
 GIVEN:
   - credential A active, secret KA
   - credential B active, secret KB, KA != KB
-  - B có quyền truy cập tenant B
+  - B has access permission to tenant B
 WHEN:
-  - A tự tạo canonical request với keyId B và tenant B
-  - A ký bằng KA
+  - A builds a canonical request with keyId B and tenant B
+  - A signs with KA
 THEN:
-  - server lookup B → tính expected HMAC với KB
+  - server looks up B → computes expected HMAC with KB
   - MAC mismatch → public 401
-  - authenticated principal B KHÔNG được tạo
-  - authorization/handler KHÔNG chạy
-  - nonce của request invalid-MAC KHÔNG bị claim
+  - authenticated principal B is NOT created
+  - authorization/handler does NOT run
+  - nonce of the invalid-MAC request is NOT claimed
 
 CONTROL:
-  - B ký request tương đương bằng KB, timestamp/nonce hợp lệ
-  - MAC pass, nonce claim thành công
-  - authorization quyết định quyền thực tế
+  - B signs an equivalent request with KB, valid timestamp/nonce
+  - MAC passes, nonce claim succeeds
+  - authorization decides actual permissions
 ```
 
-Nếu chỉ có negative test, verifier luôn trả false cũng có thể pass. Positive control bảo đảm verifier thực sự chấp nhận credential đúng. Nếu route chưa cho B xem tài nguyên, authorization trả 403/404 theo policy, **không** được coi là lỗi MAC.
+With only a negative test, a verifier that always returns false would still pass. The positive control ensures the verifier actually accepts valid credentials. If the route does not allow B to view the resource yet, authorization returns 403/404 per policy and must **not** be treated as a MAC error.
 
-## 12. Hậu quả vận hành: rotation, revocation, support và observability
+## 12. Operational Consequences: Rotation, Revocation, Support, and Observability
 
-### 12.1. Rotation một client thành rotation toàn hệ thống
+### 12.1. Rotating One Client Becomes System-Wide Rotation
 
-Khi global K bị lộ từ A, hành vi phù hợp là coi **tất cả client sử dụng K** chịu ảnh hưởng, không chỉ A. Việc phát new K global cho tất cả tiếp tục lặp lại anti-pattern và tạo khủng hoảng lần sau.
+When global K is leaked from A, the proper action is to treat **all clients using K** as affected, not only A. Issuing a new global K to everyone merely repeats the anti-pattern and sets up the next crisis.
 
-Kế hoạch ứng phó nên:
+The response plan should:
 
-1. Inventory tất cả client/key IDs/tenant/route/hop/region dùng K.
-2. Kiểm soát quyền đọc secret store và nguyên nhân lộ; nếu control plane đang bị chiếm, không phát key mới qua kênh đó.
-3. Chặn hoặc revoke K theo mức độ compromise; không giữ overlap đối với key đã bị lộ chỉ vì downtime.
-4. Cấp **mỗi client một secret mới độc lập** cùng key ID mới.
-5. Phân phối qua kênh xác thực/portal có RBAC, không gửi qua chat/email thường.
-6. Đo verified new traffic, negative old-key tests và applied policy revision trên mọi gateway/backend/DR.
-7. Loại bỏ global secret khỏi config, vault, CI, code, backup theo retention và quy trình chứng cứ.
-8. Kiểm tra mọi direct backend path hoặc route cũ còn accept K.
+1. Inventory all clients/key IDs/tenants/routes/hops/regions using K.
+2. Audit read access to the secret store and the root cause of the leak; if the control plane is compromised, do not issue new keys over that channel.
+3. Block or revoke K according to the severity of compromise; do not keep an overlap for a compromised key merely to avoid downtime.
+4. Issue **each client an independent new secret** along with a new key ID.
+5. Distribute via an authenticated channel/portal with RBAC; never send via regular chat/email.
+6. Measure verified new traffic, negative old-key tests, and applied policy revisions across all gateways/backends/DR.
+7. Remove the global secret from configs, vaults, CI, code, and backups in accordance with retention and evidence procedures.
+8. Check every direct backend path or legacy route that still accepts K.
 
-Nếu global secret **chưa bị compromise** và migration là planned improvement, có thể có giai đoạn overlap tạm thời có giới hạn, nhưng phải biết **toàn bộ group vẫn có quyền giả danh lẫn nhau trong overlap**. Không tuyên bố tenant isolation đã đạt trước khi global secret bị chặn hoàn toàn.
+If the global secret **has not been compromised** and migration is a planned improvement, a bounded temporary overlap period may be used, provided you recognize **the entire group can still impersonate one another during the overlap**. Never declare tenant isolation achieved until the global secret is completely blocked.
 
-### 12.2. Audit “đúng chữ ký” chưa đủ để đổ trách nhiệm
+### 12.2. Auditing "Valid Signature" Is Insufficient for Accountability
 
-Với global secret, một log:
+With a global secret, a log entry:
 
 ```json
 {
@@ -854,9 +854,9 @@ Với global secret, một log:
 }
 ```
 
-không chứng minh `partner-b` là actor. Nhãn `authResult=SUCCESS` có thể chỉ mang nghĩa **group credential** đã pass; nếu ghi `verifiedClientId=partner-b` dựa trên claim, event có độ tin cậy sai.
+does not prove `partner-b` was the actor. The label `authResult=SUCCESS` may only mean the **group credential** passed; if `verifiedClientId=partner-b` is logged based on the claim, the event carries false confidence.
 
-Sau migration, một event hữu ích hơn:
+After migration, a more useful event:
 
 ```json
 {
@@ -872,85 +872,85 @@ Sau migration, một event hữu ích hơn:
 }
 ```
 
-Vẫn không khẳng định con người nào ở phía B đã bấm nút; event chứng minh request gắn với **credential của B**, không phải non-repudiation. HMAC secret của B có thể bị lộ hoặc máy B bị xâm nhập. Việc attribution cần kết hợp audit log, device/network signal và investigation.
+This still does not prove which human at B pressed the button; the event proves the request was bound to **B's credential**, not non-repudiation. B's HMAC secret could have leaked or B's machine could be compromised. Attribution requires combining audit logs, device/network signals, and investigation.
 
-**Không log raw secret, expected MAC, raw signature, nonce hoặc canonical chứa PII**, kể cả khi cần điều tra. Có thể giữ request ID, credential ID, reason nội bộ hữu hạn và hop trong protected event store theo RBAC/retention.
+**Never log raw secrets, expected MACs, raw signatures, nonces, or canonical requests containing PII**, even during investigations. You may retain request ID, credential ID, bounded internal reasons, and hop in a protected event store under RBAC/retention.
 
-### 12.3. Quota và monitoring theo verified identity
+### 12.3. Quotas and Monitoring by Verified Identity
 
-Metrics thích hợp:
+Appropriate metrics:
 
-| Metric / event | Ý nghĩa |
+| Metric / event | Meaning |
 |---|---|
-| `hmac_auth_decisions_total{hop,outcome,reason}` | Theo dõi HMAC success/failure theo tập reason hữu hạn |
-| `hmac_credentials_active_total{algorithm,region}` | Inventory active credential đã loại trừ secret material |
-| `hmac_legacy_shared_key_usage_total` | Số request xác thực bằng group/global credential trong giai đoạn migration |
-| `hmac_new_isolated_key_usage_total` | Các request mới được xác thực với per-client credential |
-| `hmac_credential_revocations_total{reason}` | Kết quả revoke theo lý do nội bộ có giới hạn |
-| `hmac_nonce_claim_total{result,hop}` | Claimed/replay/error, không nhầm Redis failure |
-| `hmac_policy_revision_lag_seconds` | Độ trễ áp dụng revocation ở gateway/backend |
-| Protected security event store | Phân tích per-client và historical key mappings có RBAC |
+| `hmac_auth_decisions_total{hop,outcome,reason}` | Track HMAC success/failure by a bounded set of reasons |
+| `hmac_credentials_active_total{algorithm,region}` | Inventory of active credentials excluding secret material |
+| `hmac_legacy_shared_key_usage_total` | Requests authenticated with group/global credentials during migration |
+| `hmac_new_isolated_key_usage_total` | New requests authenticated with per-client credentials |
+| `hmac_credential_revocations_total{reason}` | Revocation outcomes by bounded internal reason |
+| `hmac_nonce_claim_total{result,hop}` | Claimed/replay/error, without confusing Redis failures |
+| `hmac_policy_revision_lag_seconds` | Delay in applying revocations across gateways/backends |
+| Protected security event store | Per-client analysis and historical key mappings with RBAC |
 
-**Không dùng key ID, client ID tùy ý, raw URI, signature, nonce, request ID làm Prometheus labels**. Nếu cần báo cáo từng đối tác, aggregate từ event store có kiểm soát; chỉ gán verifiedClientId sau khi có bằng chứng phù hợp.
+**Do not use key IDs, arbitrary client IDs, raw URIs, signatures, nonces, or request IDs as Prometheus labels.** If per-partner reporting is needed, aggregate from a controlled event store; assign `verifiedClientId` only after proper proof.
 
-## 13. Migration: từ global secret sang per-client credential
+## 13. Migration: From Global Secret to Per-Client Credentials
 
-### 13.1. Lộ trình ít bất ngờ
+### 13.1. Low-Surprise Roadmap
 
 ```mermaid
 flowchart LR
-    A["INVENTORY: tìm nơi dùng global K"] --> B["PREPARE: registry per-client, SDK, gateway"]
-    B --> C["ISSUE: KA/KB/KC độc lập, key IDs mới"]
+    A["INVENTORY: locate all global K usages"] --> B["PREPARE: per-client registry, SDK, gateway"]
+    B --> C["ISSUE: independent KA/KB/KC, new key IDs"]
     C --> D["CANARY: test new keys, authz/nonce/route"]
-    D --> E["CUTOVER: client migrate, chặn global K"]
+    D --> E["CUTOVER: clients migrate, block global K"]
     E --> F["VERIFY: all-region old denied, new accepted"]
-    F --> G["REMOVE: bỏ code legacy và secret K"]
+    F --> G["REMOVE: delete legacy code and secret K"]
 ```
 
-**Nếu K đang bị compromise**, thứ tự ưu tiên là containment: chặn old trước hoặc song song với cấp phát mới, chấp nhận gián đoạn có kiểm soát. Đừng vì muốn làm canary đẹp mà kéo dài khả năng sử dụng compromised K.
+**If K is compromised**, the top priority is containment: block the old key before or in parallel with issuing new ones, accepting controlled disruption. Do not prolong exposure of a compromised K just for a smooth canary.
 
-### 13.2. Mỗi giai đoạn cần quyết định rõ
+### 13.2. Every Phase Needs Clear Decisions
 
-| Giai đoạn | Việc làm | Chứng cứ hoàn tất |
+| Phase | Action | Completion evidence |
 |---|---|---|
-| Inventory | Liệt kê từng nơi biết/cấp K; owner, environment, route, gateway/backend, DR | Danh sách phạm vi có reviewer |
-| Prepare | Bổ sung credential registry và kiểm tra principal từ registry | Tests cross-client deny, positive control |
-| Issue | Sinh KA, KB, KC độc lập bằng CSPRNG/KMS | Secret refs khác, không plaintext trong log/CI |
-| Delivery | Gửi key qua portal/secret manager đã xác thực | Owner ACK + access audit |
-| Client cutover | Signer chọn đúng keyId+secret per-client ở mỗi attempt | Verified traffic bằng new keys |
-| Enforce | Tắt acceptance của global K trên mọi route/node | Old valid-MAC negative tests FAIL ở verifier |
-| Cleanup | Xóa config/key legacy sau retention, cập nhật backup/DR | Không có direct bypass hoặc stale cache |
-| Close | Theo dõi success/401/403/5xx, khép incident/migration | Approval + test matrix và audit evidence |
+| Inventory | List every place knowing/issuing K: owner, environment, route, gateway/backend, DR | Reviewed scope list |
+| Prepare | Add credential registry and derive principal from registry | Cross-client deny tests, positive control |
+| Issue | Generate independent KA, KB, KC via CSPRNG/KMS | Distinct secret refs, no plaintext in logs/CI |
+| Delivery | Deliver keys via authenticated portal/secret manager | Owner ACK + access audit |
+| Client cutover | Signer picks the right per-client keyId+secret on every attempt | Verified traffic using new keys |
+| Enforce | Disable acceptance of global K on all routes/nodes | Old valid-MAC negative tests FAIL at verifier |
+| Cleanup | Remove legacy configs/keys post-retention, update backups/DR | No direct bypasses or stale caches |
+| Close | Monitor success/401/403/5xx, close incident/migration | Approval + test matrix and audit evidence |
 
-**Đừng đo sự hoàn thành bằng số key mới đã tạo.** Một client có thể đã nhận secret mới nhưng cron job/region phụ vẫn ký global K. Cần dựa trên **verified new traffic**, owner xác nhận, quan sát đủ cửa sổ hoạt động và canary old-key rejection.
+**Do not measure completion by the number of new keys created.** A client may have received the new secret while a cron job or secondary region still signs with global K. Rely on **verified new traffic**, owner confirmation, sufficient observation window, and canary old-key rejection.
 
-### 13.3. “Dual key period” cần ranh giới an toàn
+### 13.3. A "Dual Key Period" Needs Safe Boundaries
 
-Trong chuyển đổi **không có compromise**, có thể để verifier nhận:
+During a **non-compromise** migration, the verifier may temporarily accept:
 
-- Global legacy K, chỉ cho một tập route/operation rất hạn chế và có deadline;
-- New KA/KB/KC theo owner, scope, tenant và audience riêng.
+- Legacy global K, strictly for a very limited set of routes/operations and with a hard deadline;
+- New KA/KB/KC per distinct owner, scope, tenant, and audience.
 
-Tuy nhiên, nếu legacy K còn được chấp nhận cho thao tác có thể tác động tới B, A vẫn có khả năng giả danh B bằng global K. Các biện pháp giảm rủi ro:
+However, if legacy K remains accepted for operations that can affect B, A can still impersonate B using global K. Risk-reduction measures:
 
-1. **Không cấp đặc quyền tenant mới cho credential legacy group**.
-2. Hạn chế legacy route vào operation ít nhạy cảm, không phân quyền dựa vào client ID tự khai.
-3. Coi global credential là **một group principal** không có phân biệt tenant; nếu business API cần tenant isolation, phải chặn legacy ngay ở route đó.
-4. Đặt deadline cụ thể; không có fallback từ new credential sang K.
-5. Tách traffic/metric legacy khỏi per-client, phát alert nếu còn old usage sau cutover.
-6. Không cấp old K cho client mới; onboarding luôn dùng credential riêng.
-7. Sau khi revoke K, không bật lại vì một SDK chưa migrate mà không có đánh giá Security.
+1. **Do not grant new tenant privileges to the legacy group credential.**
+2. Restrict legacy routes to low-sensitivity operations; never authorize based on self-asserted client IDs.
+3. Treat the global credential as **a single group principal** with no tenant distinction; if a business API requires tenant isolation, block legacy immediately on that route.
+4. Set a concrete deadline; allow no fallback from new credentials to K.
+5. Separate legacy traffic/metrics from per-client traffic; alert if old usage persists post-cutover.
+6. Never issue old K to new clients; onboarding always uses isolated credentials.
+7. After revoking K, do not re-enable it for an unmigrated SDK without Security review.
 
-### 13.4. Chuyển API từng bước nhưng không “tin claim”
+### 13.4. Migrating APIs Step-by-Step Without "Trusting Claims"
 
-Một lỗi hay gặp là:
+A common mistake:
 
 ```text
 If keyId startsWith("new-"): verify per-client
 Else: verify global secret and trust X-Client-Id
 ```
 
-Nhánh legacy vẫn cho giả danh và có thể là route bypass vĩnh viễn. Thay vì vậy:
+The legacy branch still allows impersonation and can become a permanent route bypass. Instead:
 
 ```text
 If keyId is a registered per-client credential:
@@ -964,38 +964,38 @@ Else:
     authentication failure
 ```
 
-Nếu legacy group vẫn cần gắn request tới một đối tác cụ thể, phải có **bằng chứng danh tính độc lập đáng tin** (ví dụ một mTLS identity được kiểm tra và bind với partner), không chỉ `X-Client-Id`. Đây là một phương án bắc cầu cần security review; không làm global HMAC tự biến thành per-client proof.
+If the legacy group still needs to attribute requests to a specific partner, there must be **independent trusted identity proof** (for instance, a verified mTLS identity bound to the partner), not `X-Client-Id` alone. This is a bridging measure requiring security review; it does not turn a global HMAC into per-client proof.
 
-## 14. Secret provisioning và vòng đời credential
+## 14. Secret Provisioning and Credential Lifecycle
 
-### 14.1. Tạo khóa độc lập
+### 14.1. Independent Key Generation
 
-Một luồng cấp credential đúng:
+A proper credential issuance flow:
 
 ```text
 Authenticated partner admin / approved service owner
-  → credential issuance request được authorize
-  → tạo keyId mới (public identifier)
-  → sinh secret mới bằng CSPRNG/KMS (không dựa vào clientId/time)
-  → ghi secret vào vault với access policy hẹp
-  → ghi metadata owner/tenant/algorithm/audience/expiry/state
-  → lưu audit: ai, lúc nào, vì sao, operationId
-  → secret delivery một lần hoặc retrieval qua portal an toàn
+  → authorized credential issuance request
+  → create new keyId (public identifier)
+  → generate new secret via CSPRNG/KMS (not derived from clientId/time)
+  → write secret to vault with narrow access policy
+  → write owner/tenant/algorithm/audience/expiry/state metadata
+  → record audit: who, when, why, operationId
+  → one-time secret delivery or retrieval via secure portal
   → client signer update + signed canary
 ```
 
-Không nên đưa secret qua query parameter, support ticket, regular chat, plain-text email hoặc một response API public. Đối tác không cần gửi secret lại để chứng minh đã cấu hình; họ có thể gửi một test request ký bằng secret của mình tới môi trường kiểm thử đã được cấp quyền.
+Secrets must not be sent via query parameters, support tickets, regular chat, plain-text email, or public API responses. Partners should not need to send their secret back to prove configuration; they can send a signed test request using their secret to an authorized test environment.
 
-### 14.2. Không dùng dữ liệu dự đoán được làm secret
+### 14.2. Never Use Predictable Data as a Secret
 
 ```java
-// SAI: các chuỗi dễ đoán không phải secret có entropy cao.
+// WRONG: predictable strings are not high-entropy secrets.
 String bad1 = "hmac-" + clientId;
 String bad2 = clientId + "-" + System.currentTimeMillis();
 String bad3 = "my-company-api-shared-secret";
 ```
 
-Mã tạo key test bằng Java 17:
+Java 17 test key generation code:
 
 ```java
 import java.security.SecureRandom;
@@ -1017,34 +1017,34 @@ final class KeyMaterialExample {
             if (Arrays.equals(keyA, keyB)) {
                 throw new AssertionError("Unexpected key collision");
             }
-            // Production: lưu an toàn vào vault theo các credential riêng.
-            // KHÔNG in bytes, Base64, key fingerprint ra log.
+            // Production: store securely in vault under separate credentials.
+            // NEVER print bytes, Base64, or key fingerprints to logs.
         } finally {
             Arrays.fill(keyA, (byte) 0);
             Arrays.fill(keyB, (byte) 0);
-            // JVM wipe là best effort, có thể tồn tại các bản sao khác.
+            // JVM wipe is best effort; other copies may still exist.
         }
     }
 }
 ```
 
-Mục đích minh họa **khóa độc lập**. Production nên dùng provisioning service/KMS đã có policy, không cho mọi service tùy ý tạo key rồi phát qua kênh thiếu kiểm soát.
+The purpose is to illustrate **independent keys**. Production should use a policy-governed provisioning service/KMS, rather than letting arbitrary services generate keys and distribute them over unverified channels.
 
-### 14.3. Rotation riêng và revocation freshness
+### 14.3. Independent Rotation and Revocation Freshness
 
-Với KA, KB, KC độc lập:
+With independent KA, KB, and KC:
 
-- Partner A có thể rotate KA → KA2 mà B/C vẫn hoạt động.
-- Key A bị lộ có thể revoke ngay mà không ép B/C cập nhật.
-- Credential A old/new chỉ overlap khi policy cho phép, không kéo dài nếu compromised.
-- Registry `ACTIVE/REVOKED` và revision/freshness phải được áp trên mọi verifier, kể cả DR.
-- Keep-alive/HTTP2 connection còn mở không được giữ “A authenticated” cho request mới sau revoke.
+- Partner A can rotate KA → KA2 while B/C continue operating.
+- A leaked key A can be revoked immediately without forcing B/C to update.
+- Credential A old/new overlap only when policy allows, never prolonged if compromised.
+- Registry `ACTIVE/REVOKED` state and revision/freshness must be enforced across all verifiers, including DR.
+- Open keep-alive/HTTP2 connections must not keep "A authenticated" for new requests after revocation.
 
-Nếu một gateway còn cache `ACTIVE` cho key revoked, đó là một vấn đề khác nhưng nghiêm trọng; tách khóa chỉ giảm blast radius, còn **revocation propagation** phải có SLO/consistency guarantee và negative tests.
+If a gateway still caches `ACTIVE` for a revoked key, that is a separate yet severe problem; isolating keys only reduces the blast radius, whereas **revocation propagation** must have SLO/consistency guarantees and negative tests.
 
-## 15. Gateway/proxy: một secret theo đúng trust boundary
+## 15. Gateway/Proxy: One Secret Per Trust Boundary
 
-Trong kiến trúc gateway:
+In a gateway architecture:
 
 ```mermaid
 sequenceDiagram
@@ -1057,101 +1057,101 @@ sequenceDiagram
     R-->>G: KA secret handle, owner=A, tenant=A
     G->>G: Verify MAC, timestamp, atomic nonce
     G->>G: Build trusted principal A
-    G->>G: Rewrite raw URI/body theo contract
+    G->>G: Rewrite raw URI/body per contract
     G->>B: HMAC(KG) + signed claim client A
     B->>B: Verify gateway key KG, audience, nonce
-    B->>B: Authorization cho verified A/tenant/resource
+    B->>B: Authorization for verified A/tenant/resource
     B-->>G: Response
     G-->>A: Response
 ```
 
-Ba nguyên tắc:
+Three principles:
 
-1. **KA không phải KG.** Không cấp gateway secret cho Internet clients và không dùng client secret ký lại request nội bộ.
-2. Nếu gateway thay method, raw path/query hoặc byte body, hãy verify chữ ký client **trước** transform và ký outbound **sau** khi transform theo hợp đồng backend; không giữ nguyên HMAC cũ trên bytes mới.
-3. Backend không tự tin header `X-Verified-Client` do Internet gửi; gateway phải xóa spoofed headers và tạo signed claims theo contract nội bộ.
+1. **KA is not KG.** Never issue the gateway secret to Internet clients and never use a client secret to re-sign internal requests.
+2. If the gateway alters the method, raw path/query, or body bytes, verify the client's signature **before** transforming and sign outbound **after** transforming per the backend contract; never retain the old HMAC over new bytes.
+3. The backend must not blindly trust `X-Verified-Client` headers sent from the Internet; the gateway must strip spoofed headers and generate signed claims per the internal contract.
 
-### 15.1. Một internal gateway key có được dùng chung không?
+### 15.1. Can an Internal Gateway Key Be Shared?
 
-Nếu nhiều gateway instances cùng tạo request **dưới một service identity được kiểm soát**, chúng có thể dùng một credential dịch vụ chung theo thiết kế đã review. Khi cần audit/revoke riêng từng instance hoặc giảm blast radius giữa workload, nên dùng **per-service/per-workload credential** riêng, không coi “gateway group” là lý do phát secret client toàn cục.
+If multiple gateway instances jointly make requests **under one controlled service identity**, they may share a service credential under a reviewed design. When per-instance auditing/revocation or reduced blast radius between workloads is required, use **per-service/per-workload credentials**; do not treat "gateway group" as a reason to issue a global client secret.
 
-Quan trọng là identity semantics: một internal key chia sẻ trong một trust group không thể phân biệt từng thành viên nhóm chỉ từ MAC; nếu ứng dụng cần phân biệt họ, hãy cấp key hoặc workload identity riêng.
+Identity semantics are crucial: an internal key shared across a trust group cannot distinguish individual group members from the MAC alone; if the application needs to distinguish them, issue separate keys or workload identities.
 
-### 15.2. Khi proxy thay header, có thể gặp algorithm confusion
+### 15.2. When Proxies Alter Headers, Algorithm Confusion Can Occur
 
-Một proxy có thể normalize header, đổi URL encoding, nén body hoặc có duplicate `X-Key-Id`. Verifier phải:
+A proxy may normalize headers, change URL encoding, compress bodies, or duplicate `X-Key-Id`. The verifier must:
 
-- Reject duplicate signing headers hoặc áp quy tắc đã chuẩn hóa rõ, được kiểm thử end-to-end.
-- Pin thuật toán và canonical version với credential registry, không dùng `X-Alg` tự khai như policy.
-- Ký actual method/URI/body tại **điểm verify**; nếu cần translate, gateway re-sign với key nội bộ.
-- Giới hạn header/body size và parse HTTP framing nhất quán để tránh request smuggling.
-- Đảm bảo client A không thể sửa key ID/tenant/audience qua một hop mà không cần MAC mới.
+- Reject duplicate signing headers or apply clearly standardized rules tested end-to-end.
+- Pin algorithm and canonical version in the credential registry; never use a self-asserted `X-Alg` as policy.
+- Sign the actual method/URI/body at the **verification point**; if translation is needed, the gateway re-signs with an internal key.
+- Enforce header/body size limits and parse HTTP framing consistently to prevent request smuggling.
+- Ensure client A cannot alter key ID/tenant/audience across a hop without a new MAC.
 
-Ký key ID vào canonical vẫn là biện pháp đúng, nhưng **không thay thế phân tách secret**.
+Signing the key ID into the canonical string remains good practice, but **does not replace secret separation**.
 
-## 16. Kiểm thử Spring Security ở request boundary
+## 16. Testing Spring Security at the Request Boundary
 
 ### 16.1. Spring MVC / Servlet
 
-Một `OncePerRequestFilter` tùy biến có thể:
+A custom `OncePerRequestFilter` can:
 
-1. Đọc header HMAC và canonical inputs với giới hạn.
-2. Lookup credential từ registry và kiểm tra policy.
-3. Verify MAC/body hash.
-4. Check timestamp + nonce atomic.
-5. Tạo `Authentication` với principal/scope từ registry.
-6. Cho request tiếp tục đến authorization.
+1. Read HMAC headers and canonical inputs within bounds.
+2. Look up the credential from the registry and check policy.
+3. Verify the MAC/body hash.
+4. Check timestamp + atomic nonce.
+5. Create `Authentication` with principal/scopes from the registry.
+6. Allow the request to proceed to authorization.
 
-Lưu ý: khi custom filter chạy trước `ExceptionTranslationFilter`, phải map authentication failures qua `AuthenticationEntryPoint` đúng cách; không ném unchecked exception rồi trả HTML 500. `SecurityContextHolder` là request/thread-scoped context theo cách tích hợp framework, không chứa principal global static hoặc connection-wide.
+Note: when a custom filter runs before `ExceptionTranslationFilter`, authentication failures must be properly mapped via `AuthenticationEntryPoint`; do not throw unchecked exceptions that return an HTML 500. `SecurityContextHolder` is a request/thread-scoped context integrated with the framework, not a static global or connection-wide principal holder.
 
 ### 16.2. Spring WebFlux
 
-Một `AuthenticationWebFilter` hoặc custom `WebFilter` dùng Reactor Context theo request, không cache principal theo Netty channel. Nếu body được ký, phải tính hash trên byte body thực nhận, giới hạn memory/backpressure và cấp lại body downstream phù hợp. Không dùng `block()` hoặc `subscribe()` thủ công trong filter; Redis/credential lookup cần reactive driver hoặc xử lý blocking I/O trên scheduler có giới hạn.
+An `AuthenticationWebFilter` or custom `WebFilter` uses per-request Reactor Context, never caching the principal per Netty channel. If the body is signed, hash the actual received body bytes, bound memory/backpressure, and replay the body downstream appropriately. Do not call `block()` or manually `subscribe()` inside the filter; Redis/credential lookups need reactive drivers or bounded-scheduler offloading for blocking I/O.
 
-### 16.3. MockMvc/WebTestClient end-to-end intent
+### 16.3. MockMvc/WebTestClient End-to-End Intent
 
 ```text
 GIVEN:
   - keyId A, secret KA, registry principal=A/tenant=A
   - keyId B, secret KB, registry principal=B/tenant=B
-  - scope của A chỉ cho tenant A
+  - A's scope only allows tenant A
 WHEN:
-  A ký một request với keyId B bằng KA (nonce fresh)
+  A signs a request with keyId B using KA (fresh nonce)
 THEN:
-  verifier lookup B, expected MAC theo KB
-  HTTP 401 chung, không tạo principal, không gọi backend
-  nonce chưa bị claim vì MAC sai
+  verifier looks up B, expected MAC under KB
+  generic HTTP 401, no principal created, backend not called
+  nonce not claimed because MAC is invalid
 
 WHEN:
-  A ký request với keyId A bằng KA, yêu cầu tenant B
+  A signs a request with keyId A using KA, requesting tenant B
 THEN:
   MAC/timestamp/nonce pass
-  principal=A được tạo từ registry
-  authorization 403/404 theo policy; không chạm dữ liệu B
+  principal=A created from registry
+  authorization 403/404 per policy; B's data untouched
 
 WHEN:
-  B ký request với keyId B bằng KB, yêu cầu tenant B
+  B signs a request with keyId B using KB, requesting tenant B
 THEN:
-  authentication pass; authorization theo quyền B
+  authentication passes; authorization follows B's permissions
 ```
 
-Nếu scenario đầu trả `405` do route không hỗ trợ method hoặc `401` do timestamp hết hạn, test **không chứng minh** isolation. Chọn route có verifier chạy, dùng fake clock hoặc timestamp mới và nonce chưa được dùng. Dùng spy/service recorder kiểm tra handler không được gọi và DB/outbox không đổi.
+If the first scenario returns `405` because the route does not support the method, or `401` due to an expired timestamp, the test **does not prove** isolation. Choose a route where the verifier runs, use a fake clock or fresh timestamp and an unused nonce. Use a spy/service recorder to verify the handler is not invoked and the DB/outbox remains unchanged.
 
-## 17. Error contract và hỗ trợ client
+## 17. Error Contract and Client Support
 
-Một error contract public có thể định nghĩa:
+A public error contract can define:
 
-| Trường hợp | HTTP | Ý nghĩa |
+| Case | HTTP | Meaning |
 |---|---:|---|
-| Unknown key, key revoked, MAC sai, key/algorithm mismatch | **401** | Không có authentication proof hợp lệ |
-| MAC đúng + timestamp sai hoặc nonce replay | **401** | Freshness không hợp lệ |
-| Principal đã xác thực nhưng thiếu quyền tenant/resource | **403** (hoặc 404 theo chính sách) | Authorization denied |
-| Credential registry/nonce store không sẵn sàng | **503/5xx** | Không thể xác minh; fail-closed |
-| Request body vượt giới hạn | **413** | Input limit |
-| Gateway/backend timeout | **502/504/503** theo nguyên nhân | Lỗi hạ tầng, không giả là invalid HMAC |
+| Unknown key, revoked key, wrong MAC, key/algorithm mismatch | **401** | No valid authentication proof |
+| Valid MAC + invalid timestamp or nonce replay | **401** | Invalid freshness |
+| Authenticated principal lacking tenant/resource permission | **403** (or 404 per policy) | Authorization denied |
+| Credential registry/nonce store unavailable | **503/5xx** | Unable to verify; fail-closed |
+| Request body exceeds limit | **413** | Input limit |
+| Gateway/backend timeout | **502/504/503** by cause | Infrastructure failure, not disguised as invalid HMAC |
 | Rate limit | **429** | Throttling |
 
-Ví dụ 401 thống nhất:
+Example unified 401:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1170,15 +1170,15 @@ X-Request-Id: req-test-7a2c
 }
 ```
 
-`HMAC` là authentication scheme **do API định nghĩa**, cần tài liệu hóa cho client. Public response không nên báo “partner-b key tồn tại, nhưng secret không khớp” vì tạo key-existence oracle. Nội bộ có thể ghi reason theo enum hữu hạn, nhưng phải không log secret, expected MAC hoặc raw body.
+`HMAC` is an **API-defined** authentication scheme that should be documented for clients. Public responses should not say "partner-b key exists, but secret does not match" as that creates a key-existence oracle. Internally, reasons can be logged using a bounded enum, while ensuring secrets, expected MACs, and raw bodies are never logged.
 
-**Không dùng HTTP 401 để báo lỗi Redis timeout**: nếu nonce không thể được kiểm tra, request phải bị chặn vì hạ tầng không sẵn sàng và client cần biết đó không phải lỗi secret của họ. Ngược lại, không cho client có MAC sai được retry vô hạn qua 5xx.
+**Do not use HTTP 401 to report Redis timeout errors**: if the nonce cannot be checked, the request must be blocked due to unavailable infrastructure, and clients need to know it is not their secret at fault. Conversely, do not allow clients with wrong MACs to retry endlessly via 5xx responses.
 
-## 18. Audit và telemetry: phát hiện anti-pattern trong thực tế
+## 18. Audit and Telemetry: Detecting the Anti-Pattern in Practice
 
-### 18.1. Kiểm kê an toàn
+### 18.1. Safe Inventory
 
-Một job offline được Security phê duyệt có thể kiểm kê:
+A Security-approved offline job can inventory:
 
 ```text
 For each HMAC credential in authoritative registry:
@@ -1194,16 +1194,16 @@ For each HMAC credential in authoritative registry:
   NEVER export plaintext secrets
 ```
 
-Nếu người vận hành chỉ có quyền đọc metadata, họ vẫn có thể kiểm tra `secretRef` trùng. Nếu các secret refs khác nhau nhưng trỏ đến cùng bytes, secret store hoặc audit workflow riêng có quyền mới nên xác minh, không tạo một dashboard hiển thị mã băm/fingerprint tự do.
+If operators only have metadata read permissions, they can still check for duplicate `secretRef` values. If distinct secret refs point to the same bytes, only the secret store or a dedicated privileged audit workflow should verify that—never build a dashboard displaying arbitrary hashes/fingerprints.
 
-### 18.2. SQL kiểm tra secretRef được tái sử dụng
+### 18.2. SQL Check for Reused `secretRef`
 
-Giả định registry có bảng `hmac_credential` với `credential_id`, `owner_client_id`, `secret_ref` và `state`:
+Assuming the registry has an `hmac_credential` table with `credential_id`, `owner_client_id`, `secret_ref`, and `state`:
 
 ```sql
--- Chỉ kiểm tra metadata; không đọc secret bytes.
--- Cần kết hợp lineage/aliases vì hai secretRef khác nhau vẫn có
--- thể dẫn tới cùng secret material.
+-- Checks metadata only; does not read secret bytes.
+-- Must be combined with lineage/aliases because two different secretRefs
+-- can still resolve to the same secret material.
 SELECT secret_ref,
        COUNT(DISTINCT owner_client_id) AS owner_count,
        COUNT(*) AS credential_count
@@ -1214,147 +1214,147 @@ HAVING COUNT(DISTINCT owner_client_id) > 1
 ORDER BY owner_count DESC;
 ```
 
-Đây là SQL minh họa, không phải schema production mặc định. Báo cáo kết quả phải bảo vệ quyền đọc secretRef và tenant ownership; nếu cùng principal group được phép có nhiều owner labels, cần security review thay vì tự động xóa.
+This is illustrative SQL, not a default production schema. Reports must protect read access to `secretRef` and tenant ownership; if a single group principal is allowed multiple owner labels, require a security review instead of deleting automatically.
 
-### 18.3. Kiểm soát thay đổi để lỗi không tái xuất hiện
+### 18.3. Change Controls to Prevent Regression
 
-- Code review bắt buộc cho mọi thay đổi credential provisioning/lookup logic.
-- Lint/policy-as-code phát hiện default global HMAC secret trên production endpoints; cấm inline secret trong config.
-- CI test với ít nhất hai client **có secret khác nhau**, cross-client negative assertions, revoked key và provider outage.
-- Kiểm tra manifest/helm/env templating không cấp cùng secretRef cho nhiều tenant.
-- Vault audit và IAM policy bảo đảm chỉ đúng provisioning service có quyền phát key, signer đọc secret của chính mình.
-- Canary trên gateway/backend/DR xác minh key A không authenticate thành B.
-- Migration dashboard có số requests còn dùng legacy group key và deadline revoke.
-- Drills định kỳ: lộ key A chỉ làm A bị ảnh hưởng, không buộc B/C đổi key.
+- Mandatory code review for any changes to credential provisioning/lookup logic.
+- Lint/policy-as-code detecting default global HMAC secrets on production endpoints; ban inline secrets in configs.
+- CI tests with at least two clients **having different secrets**, cross-client negative assertions, revoked keys, and provider outages.
+- Verify manifests/Helm/env templating do not inject the same `secretRef` across multiple tenants.
+- Vault audits and IAM policies ensuring only the proper provisioning service can issue keys, and signers only read their own secrets.
+- Canaries across gateway/backend/DR verifying key A cannot authenticate as B.
+- Migration dashboard tracking requests still using legacy group keys and the revocation deadline.
+- Periodic drills: leaking key A only affects A, without forcing B/C to change keys.
 
-## 19. Incident response khi phát hiện đã dùng một secret chung
+## 19. Incident Response When a Shared Secret Is Discovered
 
-Nếu một audit phát hiện 500 client dùng global K, **đừng xem việc không có alert là bằng chứng an toàn**. Ngay cả khi không có compromise đã biết, toàn bộ client đang có khả năng ký dưới identity của nhau nếu hệ thống trust client ID từ request.
+If an audit finds 500 clients using global K, **do not treat the absence of alerts as proof of safety**. Even without a known compromise, all clients currently have the capability to sign under one another's identities if the system trusts the request's client ID.
 
-### 19.1. Runbook đề xuất
+### 19.1. Recommended Runbook
 
-1. **Xác nhận mapping:** source of truth nào cấp K, bao nhiêu client/tenant/region/hop sử dụng, có client key ID riêng nhưng shared bytes hay không?
-2. **Đánh giá authorization paths:** những route nào gán principal từ header client/tenant, route nào có tác dụng phụ, có direct backend bypass không?
-3. **Đặt severity:** nếu có cross-tenant access ngay, cần containment sớm; nếu chưa có evidence abuse, vẫn mở remediation vì ranh giới danh tính đang sai.
-4. **Cô lập rủi ro:** tạm deny privileged tenant-scoped routes cho legacy K, hạn chế exposure và giám sát, hoặc revoke K nếu có compromise.
-5. **Khắc phục provisioning:** tạo secret độc lập từng credential từ nguồn CSPRNG/KMS tin cậy; tách key ingress và gateway.
-6. **Cấp key mới:** key ID, secretRef, owner/tenant/audience/scopes, expiry, version, policy revision; phân phối an toàn theo owner.
-7. **Triển khai verifier per-key:** không fallback global secret cho key IDs mới, identity từ registry, timestamps/nonces/authz vẫn giữ.
-8. **Canary:** mỗi owner có positive request, cross-client forged request fail, old K bị từ chối trên route yêu cầu isolation.
-9. **Cutover & revoke:** bảo đảm key K không còn được chấp nhận ở gateway/backend/DR/direct routes; kiểm tra cache freshness.
-10. **Postmortem:** tìm vì sao key chung tồn tại, có lộ secret/hành vi giả danh không, cập nhật threat model/CI/policy.
+1. **Confirm the mapping:** which source of truth issued K, how many clients/tenants/regions/hops use it, and are there distinct client key IDs sharing the same bytes?
+2. **Assess authorization paths:** which routes assign principals from client/tenant headers, which routes have side effects, and are there direct backend bypasses?
+3. **Set severity:** if immediate cross-tenant access exists, contain early; if there is no abuse evidence yet, still open remediation because the identity boundary is broken.
+4. **Isolate risk:** temporarily deny privileged tenant-scoped routes for legacy K, restrict exposure and monitor, or revoke K if compromised.
+5. **Fix provisioning:** generate independent secrets per credential from a trusted CSPRNG/KMS; separate ingress and gateway keys.
+6. **Issue new keys:** `key ID`, `secretRef`, `owner/tenant/audience/scopes`, `expiry`, `version`, `policy revision`; distribute securely per owner.
+7. **Deploy per-key verifier:** no global secret fallback for new key IDs; identity from registry; keep timestamps/nonces/authz.
+8. **Canary:** each owner has a positive request, cross-client forged requests fail, old K is rejected on routes requiring isolation.
+9. **Cutover & revoke:** ensure key K is no longer accepted at gateways/backends/DR/direct routes; verify cache freshness.
+10. **Postmortem:** find why the shared key existed, check for secret leaks/impersonation, update threat model/CI/policies.
 
-Nếu K bị compromise, **không nên chờ toàn bộ client nhận key mới rồi mới revoke K** nếu chờ đợi đó cho phép attacker tiếp tục truy cập; quyết định containment có thể cần chặn API và hỗ trợ recovery có kiểm soát.
+If K is compromised, **do not wait for all clients to receive new keys before revoking K** if waiting lets attackers retain access; containment may require blocking the API and supporting controlled recovery.
 
-### 19.2. Vì sao rollback về global secret nguy hiểm?
+### 19.2. Why Rolling Back to the Global Secret Is Dangerous
 
-Nếu một client chưa kịp migrate, bật lại global K cho họ đồng nghĩa **mọi client biết K có thể tiếp tục sử dụng nó**. Không có cách làm global K chỉ hợp lệ cho “một client chưa migrate” khi client ID không được gắn với yếu tố tin cậy độc lập.
+If one client fails to migrate in time, re-enabling global K for them means **every client knowing K can continue using it**. There is no way to make global K valid only for "the one unmigrated client" when client ID is not bound to an independent trusted factor.
 
-Một rollback an toàn hơn là:
-- Cấp lại credential độc lập cho client chưa chuyển.
-- Tạm dừng route/operation bị ảnh hưởng hoặc chuyển qua kênh authentication đã được review.
-- Xác thực partner bằng control plane, hỗ trợ họ cập nhật SDK signer.
-- Giữ policy deny global K và ghi rõ incident/business impact.
+A safer rollback:
+- Re-issue an independent credential for the unmigrated client.
+- Temporarily pause affected routes/operations or switch to a reviewed authentication channel.
+- Authenticate the partner via the control plane and assist them in updating their SDK signer.
+- Keep the policy denying global K and record the incident/business impact.
 
-Không coi điều kiện 5xx giảm hoặc support ticket đóng là đủ chứng minh bảo mật đã phục hồi.
+Never treat reduced 5xx rates or closed support tickets as sufficient proof that security has been restored.
 
-## 20. Ma trận kiểm thử chấp nhận
+## 20. Acceptance Test Matrix
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| S01 | A và B dùng cùng secret K, B key ID được A khai | Test anti-pattern **chứng minh** B có thể bị giả mạo |
-| S02 | A dùng KA để ký request với B key ID/tenant B | 401, không tạo principal B |
-| S03 | B dùng KB đúng request của B | MAC pass, freshness pass nếu hợp lệ |
-| S04 | A dùng KA đúng rồi truy cập tenant B | 403/404 theo policy, không lộ dữ liệu B |
-| S05 | A khai `X-Client-Id=B` nhưng ký bằng KA và keyId A | Principal vẫn là A; không tin claim B |
-| S06 | A khai keyId B nhưng chữ ký malformed | 401, không tiết lộ B tồn tại |
-| S07 | Key B revoked, MAC tính đúng bằng KB | 401, không tạo principal |
-| S08 | Key A revoked, key B active | A bị chặn, B tiếp tục hoạt động |
-| S09 | New key B được cấp nhưng secret bytes trùng KA | Provisioning policy FAIL |
-| S10 | Hai secretRefs khác nhau nhưng material trùng | Authorized duplicate check FAIL |
-| S11 | Global K còn active ở legacy direct route | Cutover FAIL |
-| S12 | Gateway cache global K active sau revoke | Freshness/negative test FAIL |
-| S13 | DR restart bằng snapshot giữ old key | Không accept old trước khi áp policy mới |
-| S14 | Nhiều request qua cùng HTTP/2 connection | Auth per request, không lẫn principal |
-| S15 | Timestamp quá cũ/tương lai với MAC hợp lệ | 401 freshness, không tạo principal |
-| S16 | Cùng nonce gửi lại qua hai gateway instances | Tối đa một atomic claim theo namespace |
+| S01 | A and B share secret K, B's key ID claimed by A | Anti-pattern test **proving** B can be impersonated |
+| S02 | A uses KA to sign a request with B's key ID/tenant B | 401, principal B not created |
+| S03 | B uses KB validly on B's request | MAC passes, freshness passes if valid |
+| S04 | A uses valid KA then accesses tenant B | 403/404 per policy, no B data leaked |
+| S05 | A claims `X-Client-Id=B` but signs with KA and keyId A | Principal remains A; claim B not trusted |
+| S06 | A claims keyId B with malformed signature | 401, does not leak B's existence |
+| S07 | Key B revoked, MAC validly computed with KB | 401, no principal created |
+| S08 | Key A revoked, key B active | A blocked, B continues operating |
+| S09 | New key B issued but secret bytes match KA | Provisioning policy FAILS |
+| S10 | Two different `secretRefs` yet material matches | Authorized duplicate check FAILS |
+| S11 | Global K still active on legacy direct route | Cutover FAILS |
+| S12 | Gateway caches global K active after revocation | Freshness/negative test FAILS |
+| S13 | DR restarts from snapshot holding old key | Does not accept old before applying new policy |
+| S14 | Multiple requests over the same HTTP/2 connection | Auth per request, no mixed principals |
+| S15 | Expired/future timestamp with valid MAC | 401 freshness, no principal created |
+| S16 | Same nonce replayed across two gateway instances | At most one atomic claim per namespace |
 | S17 | Redis nonce store timeout | 503/5xx, fail-closed |
-| S18 | Registry unavailable | 503/5xx, không coi là unknown key |
-| S19 | Gateway ký lại bằng KG, client ký KA | Backend verify KG theo đúng hop/audience |
-| S20 | Client dùng KA cố giả internal gateway KG | Internal MAC fail, không nhận signed claims |
-| S21 | Proxy thay raw URI/body sau ký | MAC fail đúng hop |
-| S22 | Client SDK retry cùng HMAC nonce | 401 replay; sửa signer per attempt |
-| S23 | Client retry với nonce mới và cùng business idempotency key | Không duplicate operation |
-| S24 | Ingress rate limit theo claimed key ID | Test phát hiện khả năng spoof/DoS |
-| S25 | HMAC đúng nhưng thiếu scope nghiệp vụ | 403/404, không gộp 401 |
-| S26 | Client A nhìn dashboard tenant B | 403/404, API filter theo verified identity |
-| S27 | Public error lộ secret hoặc expected MAC | Security test FAIL |
-| S28 | Old global key vẫn ký được sau deadline revoke | Migration FAIL |
-| S29 | New secret gửi qua kênh không xác thực | Provisioning compliance FAIL |
-| S30 | Multi-client app config inject cùng secretRef | Configuration policy FAIL |
-| S31 | Key rotation dùng cùng secret K cho key mới | Rotation security objective FAIL |
-| S32 | Algorithm header tự chọn hoặc fallback old | Reject theo per-credential algorithm policy |
+| S18 | Registry unavailable | 503/5xx, not treated as unknown key |
+| S19 | Gateway re-signs with KG, client signs with KA | Backend verifies KG for right hop/audience |
+| S20 | Client uses KA trying to spoof internal gateway KG | Internal MAC fails, signed claims rejected |
+| S21 | Proxy modifies raw URI/body after signing | MAC fails at the corresponding hop |
+| S22 | Client SDK retries same HMAC nonce | 401 replay; fix signer per attempt |
+| S23 | Client retries with new nonce and same business idempotency key | No duplicate operation |
+| S24 | Ingress rate limits by claimed key ID | Test detects spoof/DoS potential |
+| S25 | Valid HMAC but missing business scope | 403/404, not conflated with 401 |
+| S26 | Client A views tenant B dashboard | 403/404, API filters by verified identity |
+| S27 | Public error leaks secret or expected MAC | Security test FAILS |
+| S28 | Old global key still signs past revocation deadline | Migration FAILS |
+| S29 | New secret sent over unauthenticated channel | Provisioning compliance FAILS |
+| S30 | Multi-client app config injects same `secretRef` | Configuration policy FAILS |
+| S31 | Key rotation reuses same secret K for new key | Rotation security objective FAILS |
+| S32 | Self-selected algorithm header or fallback to old | Reject per credential algorithm policy |
 
-### 20.1. Những false positives cần loại trừ
+### 20.1. False Positives to Eliminate
 
-- Request A→B trả 401 vì **nonce đã dùng**, không chứng minh KA và KB độc lập.
-- Request A→B trả 404 trước khi filter, không chứng minh HMAC binding.
-- Request B valid trả 403 do thiếu quyền, không chứng minh MAC thất bại.
-- Request dùng global K có 401 do timestamp cũ, không chứng minh key K bị revoke.
-- Dashboard báo không có legacy traffic vì exporter lỗi; chưa chứng minh K đã bị vô hiệu hóa.
-- Test chỉ có một client, không thể phát hiện **cross-client impersonation**.
-- Test so `secretRef` khác nhau nhưng cả hai alias cùng secret bytes, chưa chứng minh key independence.
-- Test mock authentication principal sẵn, không đi qua HMAC verifier thật; chỉ kiểm tra authorization.
+- Request A→B returns 401 due to an **already-used nonce**, which does not prove KA and KB are independent.
+- Request A→B returns 404 before the filter, which does not prove HMAC binding.
+- Valid request B returns 403 due to missing permissions, which does not prove MAC failure.
+- Request using global K gets 401 due to stale timestamp, which does not prove K is revoked.
+- Dashboard shows zero legacy traffic because the exporter broke; does not prove K is disabled.
+- Test only has one client, which cannot detect **cross-client impersonation**.
+- Test compares distinct `secretRef` names while both alias the same secret bytes, failing to prove key independence.
+- Test mocks an already-authenticated principal, bypassing the real HMAC verifier; only tests authorization.
 
-Dùng fake clock hoặc timestamp trong cửa sổ, nonce mới chưa claim, đúng raw URI/body bytes, positive control và internal reason trong test environment. Nếu nhận 401 do lệnh Redis timeout thì đó phải được xem là lỗi mapping; không tính là PASS của test isolation.
+Use a fake clock or in-window timestamp, an unclaimed fresh nonce, exact raw URI/body bytes, positive controls, and internal reasons in the test environment. Receiving 401 due to a Redis timeout command must be treated as a mapping bug; do not count it as a PASS for isolation testing.
 
-## 21. Bài thực hành
+## 21. Hands-on Exercise
 
-Hệ thống giả định có ba đối tác:
+A hypothetical system has three partners:
 
-- `partner-a`: chỉ được xem đơn hàng tenant A.
-- `partner-b`: được xem và cập nhật đơn hàng tenant B.
-- `partner-c`: được tạo thanh toán tenant C.
+- `partner-a`: only allowed to view tenant A orders.
+- `partner-b`: allowed to view and update tenant B orders.
+- `partner-c`: allowed to create tenant C payments.
 
-Ban đầu cả ba dùng `GLOBAL_SECRET`; gateway Spring Security xác thực HMAC trên canonical gồm method, raw URI, key ID, timestamp, nonce và SHA-256 body, nhưng principal lấy từ `X-Client-Id`. Backend tin `X-Verified-Client-Id` do gateway chuyển tiếp. Redis dùng namespace nonce từ raw client ID. Khi security review, đội phát hiện secret của A được nhúng trong SDK và code của B/C cũng có cùng material.
+Initially all three use `GLOBAL_SECRET`; the Spring Security gateway validates HMAC over a canonical string with method, raw URI, key ID, timestamp, nonce, and SHA-256 body, but reads the principal from `X-Client-Id`. The backend trusts `X-Verified-Client-Id` forwarded by the gateway. Redis namespaces nonces using the raw client ID. During security review, the team discovers A's secret is embedded in an SDK and B/C's code holds the exact same material.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. **Threat model:** vẽ trust boundary client→gateway→backend; chỉ rõ nơi client ID bị tin nhầm và secret chung làm mất isolation.
-2. **Tái hiện có kiểm soát:** trong test harness, dùng secret đã cấp cho A để ký một request khai B; chứng minh global verifier pass và gán sai principal B.
-3. **Thiết kế credential registry:** key ID, client owner, tenant, audience, algorithm/canonical version, secretRef, state, expiry, policy revision.
-4. **Tạo khóa độc lập:** phát hành KA/KB/KC riêng bằng CSPRNG/KMS; bảo đảm secretRef và material không trùng giữa các owner.
-5. **Đổi verifier:** lookup theo key ID, tính MAC với secret của credential đó; principal từ registry, **không** từ `X-Client-Id`; xử lý unknown/revoked key chung 401.
-6. **Sửa anti-replay:** claim nonce sau MAC hợp lệ theo credential hoặc verified client+audience; Redis atomic SET NX với TTL đúng timestamp window.
-7. **Sửa authorization:** A ký đúng KA nhưng xin tenant B → 403; B ký đúng KB và đủ quyền → nghiệp vụ chạy.
-8. **Sửa gateway re-sign:** gateway tạo trusted claims từ registry và ký outbound bằng KG riêng; backend verify KG và kiểm tra tenant/resource.
-9. **Triển khai migration:** tắt quyền dùng global K trên các route yêu cầu tenant isolation; cấp key mới theo owner, audit và canary, không fallback.
-10. **Test revocation:** revoke KA, đảm bảo B/C không bị ảnh hưởng; thử một request mới có MAC đúng theo old K nhưng bị chặn trên mọi route/DR.
-11. **Test hạ tầng:** registry/Redis timeout phải fail-closed 503, không tạo principal; không dùng global secret làm fallback.
-12. **Review logging/metrics:** sửa những chỗ gắn client ID từ header chưa verified vào dashboard, không lộ raw secret hoặc signature.
-13. **Viết acceptance report:** S02, S03, S04, S08, S11, S15, S16, S17, S19, S28 được kiểm chứng và có evidence theo từng hop.
+1. **Threat model:** draw the client→gateway→backend trust boundary; pinpoint where client ID is falsely trusted and how the shared secret breaks isolation.
+2. **Controlled reproduction:** in a test harness, use the secret issued to A to sign a request claiming B; prove the global verifier passes and wrongly assigns principal B.
+3. **Design credential registry:** key ID, client owner, tenant, audience, algorithm/canonical version, `secretRef`, state, expiry, policy revision.
+4. **Generate independent keys:** issue separate KA/KB/KC via CSPRNG/KMS; ensure `secretRef` and material do not collide across owners.
+5. **Update verifier:** look up by key ID, compute MAC with that credential's secret; take principal from registry, **not** from `X-Client-Id`; handle unknown/revoked keys uniformly with 401.
+6. **Fix anti-replay:** claim nonce after valid MAC scoped by credential or verified client+audience; Redis atomic `SET NX` with TTL matching the timestamp window.
+7. **Fix authorization:** A validly signing with KA but requesting tenant B → 403; B validly signing with KB and sufficient permissions → business handler runs.
+8. **Fix gateway re-sign:** gateway constructs trusted claims from registry and signs outbound with its own KG; backend verifies KG and checks tenant/resource.
+9. **Execute migration:** disable global K on routes requiring tenant isolation; issue new keys per owner, audit and canary, with no fallback.
+10. **Test revocation:** revoke KA, ensuring B/C are unaffected; test a new request with a valid MAC under old K and confirm it is blocked across all routes/DR.
+11. **Test infrastructure:** registry/Redis timeout must fail-closed 503, creating no principal; never fall back to the global secret.
+12. **Review logging/metrics:** fix places attributing unverified client IDs from headers into dashboards; never expose raw secrets or signatures.
+13. **Write acceptance report:** S02, S03, S04, S08, S11, S15, S16, S17, S19, S28 verified with per-hop evidence.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao “HMAC dùng shared secret” **không** có nghĩa “mọi client dùng chung một secret”?
-2. Nếu canonical đã ký `X-Client-Id` nhưng secret là global K, A có thể ký dưới client ID B không? Vì sao?
-3. Key ID riêng có khắc phục được việc các key record chứa cùng bytes không?
-4. Vì sao authorization vẫn có thể bị bypass dù luật scope/tenant trong Spring Security là đúng?
-5. Lộ secret của A ảnh hưởng B/C thế nào trong thiết kế global và per-client?
-6. Vì sao không thể revoke A một cách độc lập bằng cách deny `X-Client-Id=A` khi mọi bên biết K?
-7. HMAC có cung cấp non-repudiation tương tự chữ ký số bất đối xứng không?
-8. Vì sao quota theo `X-Key-Id` trước MAC verification dễ bị lạm dụng?
-9. Một nonce namespace theo raw client ID gây rủi ro gì?
-10. Secret per-client có thay thế timestamp/nonce hoặc business idempotency không?
-11. Khi nào key gateway→backend được phép dùng chung giữa nhiều instances, và giới hạn identity là gì?
-12. Vì sao gateway phải ký lại sau rewrite và dùng secret nội bộ khác secret client?
-13. Trong migration, tại sao legacy group K chưa bị chặn nghĩa là cross-client risk vẫn tồn tại?
-14. Nếu global K đã bị lộ, có nên giữ old/new overlap để tránh downtime không?
-15. Vì sao cần negative test **A dùng KA giả B** và positive control **B dùng KB đúng**?
-16. Test trả 401 vì timestamp hết hạn có chứng minh cross-client isolation không?
-17. Khi registry unavailable, vì sao không được dùng global key làm fallback?
-18. Làm sao phát hiện trùng secret material khi secretRefs trỏ tới các alias khác nhau mà không xuất plaintext?
-19. Vì sao principal phải được tạo từ registry **sau** MAC/freshness, thay vì từ header tự khai?
-20. Nếu hệ thống có cùng một nhóm gateway thật sự là một principal, điều kiện nào khiến shared gateway key khác với global key cấp cho mọi client?
+1. Why does "HMAC uses a shared secret" **not** mean "all clients share one secret"?
+2. If the canonical string signs `X-Client-Id` but the secret is global K, can A sign under client ID B? Why?
+3. Do separate key IDs fix records that hold identical secret bytes?
+4. Why can authorization still be bypassed even if scope/tenant rules in Spring Security are correct?
+5. How does leaking A's secret affect B/C in a global vs. per-client design?
+6. Why can't you independently revoke A by denying `X-Client-Id=A` when everyone knows K?
+7. Does HMAC provide non-repudiation equivalent to asymmetric digital signatures?
+8. Why is rate-limiting by `X-Key-Id` before MAC verification easily abused?
+9. What risks does a nonce namespace based on raw client ID introduce?
+10. Do per-client secrets replace timestamp/nonce or business idempotency?
+11. When is a gateway→backend key allowed to be shared among instances, and what is its identity limitation?
+12. Why must the gateway re-sign after rewrites using an internal secret distinct from client secrets?
+13. During migration, why does an unblocked legacy group K mean cross-client risk still exists?
+14. If global K is compromised, should you keep an old/new overlap to avoid downtime?
+15. Why do you need both the negative test **A using KA spoofing B** and the positive control **B using KB validly**?
+16. Does a test returning 401 for an expired timestamp prove cross-client isolation?
+17. When the registry is unavailable, why must you not fall back to a global key?
+18. How can you detect duplicate secret material when `secretRefs` point to different aliases without exporting plaintext?
+19. Why must the principal be built from the registry **after** MAC/freshness, instead of from self-asserted headers?
+20. If a system has a gateway group that truly acts as a single principal, what condition distinguishes a shared gateway key from a global key issued to all clients?
 
-**Kết quả mong đợi:** người học nhận diện và loại bỏ anti-pattern **dùng secret chung mọi client** bằng cách cấp credential/secret độc lập theo client và trust boundary, xây principal từ registry tin cậy, ràng buộc HMAC vào canonical request, bảo vệ timestamp/nonce, thực hiện authorization riêng, giới hạn blast radius khi lộ khóa, hỗ trợ rotate/revoke độc lập, kiểm thử gateway/proxy và chứng minh **client A không thể tạo chữ ký được chấp nhận dưới credential của client B chỉ vì A biết khóa của chính mình**.
+**Expected outcome:** learners identify and eliminate the **shared secret across all clients** anti-pattern by issuing independent credentials/secrets per client and trust boundary, constructing principals from a trusted registry, binding HMAC to canonical requests, protecting timestamps/nonces, enforcing authorization separately, limiting blast radius upon key compromise, supporting independent rotation/revocation, testing gateways/proxies, and proving that **client A cannot produce an accepted signature under client B's credential merely because A knows its own key**.

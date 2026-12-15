@@ -1,112 +1,112 @@
-# Thực hiện vulnerability cycle: Dự án thực hành quản lý lỗ hổng từ phát hiện đến kiểm chứng đóng
+# Executing the Vulnerability Cycle: Hands-on Project Managing Vulnerabilities from Discovery to Verified Closure
 
-## Mục tiêu học tập và kết quả cần bàn giao
+## Learning Objectives and Deliverables
 
-Sau dự án, người học có thể:
+Upon completing this project, learners can:
 
-1. Thiết lập **vulnerability management cycle** phù hợp mục tiêu của mô-đun **SECURITY_SECURITY_ASSURANCE**: phát hiện điểm yếu, đánh giá rủi ro, đưa ra quyết định xử lý và xây dựng **bằng chứng** rằng security controls được duy trì trong phát triển và vận hành.
-2. Xác định scope, asset/identity/service inventory, owner, nguồn dữ liệu và phương pháp discovery; phát hiện những tài sản **không xuất hiện trong công cụ quét**.
-3. Chuẩn hóa kết quả quét, đối chiếu nguồn, **deduplicate**, phân loại **confirmed, potential, false positive, duplicate, not applicable** và ghi lại uncertainty.
-4. Ưu tiên xử lý theo **tác động nghiệp vụ, mức phơi nhiễm, khả năng khai thác, attack path, bằng chứng exploitation, compensating controls**, thay vì xếp hàng chỉ theo CVSS.
-5. Phân biệt **remediation, mitigation, risk acceptance, exception, avoidance** và escalation; lập kế hoạch có owner, deadline và điều kiện chấp nhận.
-6. Thực thi thay đổi có kiểm soát, xác minh **effective state**, an toàn chức năng, rollback/forward-fix, monitoring và khả năng điều tra.
-7. Retest bằng phương pháp phù hợp, xác nhận bằng chứng, xử lý **reopened finding**, và chỉ đóng khi criterion đạt trong đúng scope.
-8. Đo coverage, age, overdue, time-to-remediate, retest pass rate và risk exposure, kèm mẫu số và những giới hạn dữ liệu.
-9. Hoàn thiện **register, risk decisions, remediation tickets, evidence index và assurance report** có thể được một reviewer độc lập kiểm tra lại.
-10. Thiết kế lịch quét/đánh giá lại sau releases, vulnerability intelligence, asset onboarding, incidents và exceptions, biến bài lab thành **continuous vulnerability assurance**.
+1. Establish a **vulnerability management cycle** aligned with the **SECURITY_SECURITY_ASSURANCE** module: discovering weaknesses, assessing risk, making treatment decisions, and building **evidence** that security controls are maintained across development and operations.
+2. Define scope, asset/identity/service inventories, owners, data sources, and discovery methods; identify assets **invisible to scanning tools**.
+3. Normalize scan outputs, reconcile sources, **deduplicate**, classify **confirmed, potential, false positive, duplicate, not applicable**, and document uncertainty.
+4. Prioritize remediation by **business impact, exposure, exploitability, attack paths, exploitation evidence, and compensating controls**, rather than ranking by CVSS alone.
+5. Distinguish **remediation, mitigation, risk acceptance, exception, avoidance**, and escalation; build plans with owners, deadlines, and acceptance criteria.
+6. Execute controlled changes, verify **effective state**, functional safety, rollback/forward-fix, monitoring, and investigability.
+7. Retest via appropriate methods, verify evidence, handle **reopened findings**, and close only when criteria pass within exact scope.
+8. Measure coverage, age, overdue counts, time-to-remediate, retest pass rate, and risk exposure alongside denominators and data limitations.
+9. Complete a **register, risk decisions, remediation tickets, evidence index, and assurance report** inspectable by an independent reviewer.
+10. Design rescan/reassessment schedules triggered by releases, vulnerability intelligence, asset onboarding, incidents, and exceptions—turning the lab into **continuous vulnerability assurance**.
 
-**Đầu ra bắt buộc của dự án** là một bộ hồ sơ thực hành về vulnerability cycle, không phải một cuộc tấn công vào hệ thống thật. Bài cung cấp **dữ liệu mô phỏng** và các thao tác an toàn; các lệnh, API và kỹ thuật kiểm tra chỉ được dùng trong môi trường mà bạn sở hữu hoặc có **ủy quyền rõ ràng**.
+**Required project output** is a hands-on vulnerability cycle dossier, not an attack on real systems. The lesson supplies **simulated data** and safe operations; all commands, APIs, and verification techniques apply strictly in environments you own or have **explicit authorization** to test.
 
-> **Phạm vi nội dung:** Bài thuộc chương **Dự án thực hành** của dịch vụ **SECURITY_SECURITY_ASSURANCE**. Mục tiêu là đánh giá có bằng chứng rằng hệ thống đáp ứng yêu cầu bảo mật từ risk/controls tới testing, audit và khắc phục. Tên assets, findings, mã yêu cầu, số điểm và SLA dưới đây đều **giả định**; không được dùng như kết luận về CVE, phần mềm, tổ chức hoặc hệ thống có thật.
+> **Content scope:** This lesson belongs to the **Hands-on Project** chapter of the **SECURITY_SECURITY_ASSURANCE** service. The goal is evidence-based assessment that systems meet security requirements from risks/controls through testing, auditing, and remediation. Asset names, findings, requirement codes, scores, and SLAs below are **fictional** and must never be treated as conclusions about real CVEs, software, organizations, or live systems.
 
-## 1. Bài toán nghiệp vụ: vì sao cần một vulnerability cycle?
+## 1. Business Problem: Why Do We Need a Vulnerability Cycle?
 
-Một báo cáo scanner có thể chứa hàng trăm findings. Scanner phản ánh những gì công cụ quan sát được tại thời điểm quét, nhưng **không tự trả lời**:
+A scanner report may list hundreds of findings. Scanners reflect what a tool observed at scan time, yet **do not automatically answer**:
 
-- Tài sản nào **đáng ra phải có trong phạm vi** nhưng scanner không nhìn thấy?
-- Finding có thực sự áp dụng cho đúng phiên bản/build/đường sử dụng không?
-- Điểm yếu có thể bị khai thác qua **đường truy cập thực tế** nào?
-- Finding nào ảnh hưởng dữ liệu nhạy cảm hoặc khả năng kinh doanh Critical?
-- Patch có gây gián đoạn, mất logs, lỗi khóa mã hóa hoặc phá cơ chế phục hồi không?
-- Có controls bù trừ hiệu lực thật hay chỉ được liệt kê?
-- Ai chịu trách nhiệm xử lý, ưu tiên và chấp nhận residual risk?
-- Một ticket Done có đồng nghĩa lỗ hổng đã được **retest** và biến mất?
-- Lỗ hổng đã tồn tại bao lâu, có đoạn thời gian không quan sát được không?
-- Khi lỗ hổng tái xuất hiện sau release, hệ thống có mở lại finding đúng không?
+- Which assets **should be in scope** yet are invisible to the scanner?
+- Does the finding actually apply to the deployed version/build/usage path?
+- Through which **real access path** can the weakness be exploited?
+- Which findings affect sensitive data or Critical business capabilities?
+- Could patching cause outages, drop logs, break encryption keys, or impair recovery?
+- Are compensating controls genuinely effective or merely listed on paper?
+- Who is accountable for fixing, prioritizing, and accepting residual risk?
+- Does a Done ticket prove the vulnerability was **retested** and eliminated?
+- How long has the vulnerability existed, and were there blind observation windows?
+- When a vulnerability recurs after a release, does the system properly reopen the finding?
 
-**Vulnerability cycle** là quy trình lặp:
+The **vulnerability cycle** is an iterative loop:
 
 **Define scope → Discover → Normalize/validate → Triage/prioritize → Decide treatment → Remediate/mitigate → Verify/retest → Close/report → Monitor/reassess.**
 
-Không nên hiểu vulnerability cycle là “quét → xuất CSV → sửa vài dòng → đánh dấu xanh”. Một chương trình trưởng thành phải có **closed-loop assurance**: mọi quyết định đều liên kết tới nguồn, thời điểm, asset và acceptance criterion.
+Never view the vulnerability cycle as "scan → export CSV → patch a few lines → mark green". A mature program requires **closed-loop assurance**: every decision links back to source, timestamp, asset, and acceptance criteria.
 
-### 1.1. Những khái niệm cần phân biệt
+### 1.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Vulnerability** | Điểm yếu có thể ảnh hưởng an toàn nếu bị khai thác trong điều kiện phù hợp. | API authorization thiếu kiểm tra ownership. |
-| **Weakness** | Loại sai sót thiết kế/cấu hình/lập trình, có thể được mô tả bằng taxonomy khi phù hợp. | Phân quyền ở UI thay vì server. |
-| **Exposure** | Mức tiếp cận thực tế của attack path hoặc đối tượng. | Gateway công khai trên internet; DB chỉ trong mạng hạn chế. |
-| **Finding** | Một quan sát cần xác minh, gồm asset, condition, evidence và source. | Scanner cho biết một dependency có phiên bản đáng xem xét. |
-| **Confirmed finding** | Điểm yếu được xác minh bằng bằng chứng phù hợp, đúng phạm vi. | Effective route cho phép user A xem order tenant B trong test được phép. |
-| **False positive** | Có bằng chứng finding không đúng trong scope được đánh giá. | Vendor đã backport bản vá nhưng scanner chỉ so version string. |
-| **Duplicate** | Hai records mô tả cùng một điểm yếu trên cùng affected unit/condition. | Hai scanners cùng phát hiện một gói dễ bị ảnh hưởng. |
-| **Risk** | Hậu quả bất định của điểm yếu trong điều kiện nghiệp vụ, threats và controls. | Credential compromise có thể dẫn tới dữ liệu đơn hàng bị lộ. |
-| **Remediation** | Xử lý nguyên nhân/điều kiện làm điểm yếu không còn đạt criterion của finding. | Cập nhật dependency và xác minh version/runtime. |
-| **Mitigation** | Giảm khả năng/tác động khi chưa loại bỏ điểm yếu. | Hạn chế network, tắt feature, thêm monitoring. |
-| **Risk acceptance/exception** | Quyết định có thẩm quyền và điều kiện cho rủi ro còn lại, không biến FAIL thành PASS. | Chấp thuận tạm thời hệ thống legacy có biện pháp bù trừ. |
-| **Retest** | Kiểm chứng sau thay đổi đúng asset, version, behavior và acceptance criteria. | Test negative access và config kiểm tra không còn đường bypass. |
+| **Vulnerability** | Weakness that can impact security if exploited under suitable conditions. | API authorization lacks ownership checks. |
+| **Weakness** | Class of design/configuration/coding flaw, describable via taxonomy where appropriate. | Enforcing permissions in the UI rather than on the server. |
+| **Exposure** | Actual reachability of an attack path or target. | Public internet gateway vs DB inside restricted private network. |
+| **Finding** | Observation requiring verification, including asset, condition, evidence, and source. | Scanner flags a dependency version worth inspecting. |
+| **Confirmed finding** | Weakness verified by suitable, properly scoped evidence. | Effective route lets user A view tenant B orders in an authorized test. |
+| **False positive** | Evidence refutes the finding within evaluated scope. | Vendor backported the patch while the scanner checked only version strings. |
+| **Duplicate** | Two records describing the same weakness on the same affected unit/condition. | Two scanners detect the same vulnerable package. |
+| **Risk** | Uncertain consequence of a weakness given business context, threats, and controls. | Credential compromise could expose order data. |
+| **Remediation** | Fixing the root cause/condition so the weakness no longer meets finding criteria. | Upgrading dependency and verifying runtime version. |
+| **Mitigation** | Reducing likelihood/impact while the weakness remains. | Network restrictions, disabling features, adding monitoring. |
+| **Risk acceptance/exception** | Authorized, conditional decision on residual risk; does not turn FAIL into PASS. | Temporary approval for legacy system with compensating controls. |
+| **Retest** | Post-change verification across exact asset, version, behavior, and acceptance criteria. | Negative access test and config check confirming no bypass remains. |
 
-### 1.2. Vulnerability cycle và security assurance
+### 1.2. Vulnerability Cycle and Security Assurance
 
-Vulnerability management tạo quyết định và hành động. Security assurance đặt câu hỏi **“tại sao ta có thể tin rằng quyết định và hành động ấy đủ?”**
+Vulnerability management produces decisions and actions. Security assurance asks **"why can we trust those decisions and actions are sufficient?"**
 
-Một finding được “resolved” trên dashboard **không đủ** nếu asset đã biến mất khỏi scanner do agent lỗi. Một bản vá “applied” chưa đủ nếu ứng dụng vẫn dùng binary cũ sau rollout. Một service không còn thấy vulnerability có thể vì scanner mất quyền hoặc nguồn inventory thiếu.
+A finding marked "resolved" on a dashboard **is insufficient** if the asset disappeared from scanners due to a broken agent. An "applied" patch is insufficient if the app still runs an old binary after rollout. A service showing zero vulnerabilities may simply reflect lost scanner permissions or an incomplete inventory.
 
-**Cần chứng minh cả vulnerability status lẫn chất lượng của phép đo status ấy.**
+**You must prove both vulnerability status and the quality of the measurement behind that status.**
 
-## 2. Quy tắc an toàn và phạm vi lab
+## 2. Safety Rules and Lab Scope
 
-Dự án sử dụng các assets/findings hư cấu để thực hành **quy trình, mô hình dữ liệu, quyết định rủi ro và kiểm chứng**. Không yêu cầu tạo payload khai thác hoặc quét máy chủ bên ngoài.
+The project uses fictional assets/findings to practice **workflows, data models, risk decisions, and verification**. Creating exploit payloads or scanning external servers is unnecessary.
 
-### 2.1. Nguyên tắc thực hành
+### 2.1. Practice Rules
 
-- Chỉ thao tác trên **lab, sandbox hoặc hệ thống được ủy quyền bằng văn bản/quy trình nội bộ**.
-- Không dùng scanner gây quá tải đối với production mà chưa có approved change window.
-- Không thực hiện credential spraying, truy cập trái quyền, khai thác CVE thật hoặc xuất dữ liệu người dùng nhằm “xác nhận” finding.
-- Dùng **synthetic identities, synthetic records, test accounts** và xác minh cấu hình/package khi có thể.
-- Không đưa access tokens, credentials, PII hoặc chi tiết khai thác nhạy cảm vào tickets/evidence thông thường.
-- Nếu test có thể ảnh hưởng dịch vụ, xác định owner, stop conditions, monitoring và rollback trước.
-- Khi có dấu hiệu **compromise hiện tại**, ưu tiên incident response, preserve evidence và escalation, không tự tiếp tục thử nghiệm để tăng điểm lab.
+- Operate strictly on **labs, sandboxes, or systems authorized in writing/via internal policy**.
+- Do not run scanners that overload production without an approved change window.
+- Never perform credential spraying, unauthorized access, real CVE exploitation, or customer data exfiltration to "confirm" a finding.
+- Use **synthetic identities, synthetic records, test accounts**, and package/config verification wherever possible.
+- Never put access tokens, credentials, PII, or sensitive exploit details into ordinary tickets/evidence.
+- If a test could impact service, define owner, stop conditions, monitoring, and rollback beforehand.
+- Upon signs of **active compromise**, prioritize incident response, evidence preservation, and escalation—never keep probing to score lab points.
 
-### 2.2. Công cụ tối thiểu
+### 2.2. Minimum Tooling
 
-Có thể làm bài chỉ bằng **bảng tính hoặc một file Markdown** cùng dữ liệu ví dụ dưới đây. Trong hệ thống thật, các nguồn dữ liệu thường gồm:
+You can complete the project using just **spreadsheets or a Markdown file** with the sample data below. In real systems, data sources typically include:
 
-- CMDB/cloud/Kubernetes/identity inventory.
-- Vulnerability scanners với scope và run history.
-- SCA/SBOM, image/container scanner, IaC/cloud configuration checks.
-- Advisory/vendor fix status, threat intelligence và thông tin exploitation có nguồn xác minh.
-- Ticketing/change/release system và risk/exception register.
-- CI/CD, artifact digest, effective configuration, deployment runtime.
-- SIEM/source-health, EDR/agent status và security test results.
-- GRC/evidence index và reviewer signoff.
+- CMDB/cloud/Kubernetes/identity inventories.
+- Vulnerability scanners with scope and run history.
+- SCA/SBOM, image/container scanners, IaC/cloud config checks.
+- Advisories/vendor fix statuses, threat intelligence, and verified exploitation signals.
+- Ticketing/change/release systems and risk/exception registers.
+- CI/CD, artifact digests, effective configs, deployment runtimes.
+- SIEM/source health, EDR/agent statuses, and security test results.
+- GRC/evidence index and reviewer sign-off.
 
-**Công cụ nào có sẵn không quyết định ranh giới risk.** Cần chọn nguồn đáp ứng câu hỏi assurance trước khi chọn cách xuất báo cáo.
+**Available tools do not dictate risk boundaries.** Select sources that answer assurance questions before deciding how to export reports.
 
-## 3. Bối cảnh dự án mô phỏng: OrderBridge
+## 3. Simulated Project Context: OrderBridge
 
-Doanh nghiệp giả định **OrderBridge** cung cấp dịch vụ SaaS quản lý đơn hàng. Hệ thống có API, database, workers, CI/CD, logging, vault và ứng dụng báo cáo legacy.
+Fictional enterprise **OrderBridge** provides an order management SaaS platform. The system comprises APIs, a database, workers, CI/CD, logging, a vault, and a legacy reporting app.
 
-Các mục tiêu bảo mật:
+Security objectives:
 
-- **O-C:** Không cho truy cập trái phép dữ liệu khách hàng.
-- **O-I:** Bảo vệ tính toàn vẹn đơn hàng, quyền và bản ghi hệ thống.
-- **O-A:** Duy trì dịch vụ Critical và khả năng phục hồi.
-- **O-D:** Các sự kiện quan trọng được audit/detect và chuyển tới người xử lý.
-- **O-G:** Thay đổi, findings, exceptions và remediation có thể truy vết để quản trị.
+- **O-C:** Prevent unauthorized access to customer data.
+- **O-I:** Protect integrity of orders, permissions, and system records.
+- **O-A:** Maintain Critical services and recoverability.
+- **O-D:** Audit/detect critical events and route them to responders.
+- **O-G:** Keep changes, findings, exceptions, and remediation traceable for governance.
 
-### 3.1. Kiến trúc phạm vi
+### 3.1. Scoped Architecture
 
 ~~~mermaid
 flowchart LR
@@ -124,11 +124,11 @@ flowchart LR
     DEV["A10 Dev Web"] -. separate environment .-> GW
 ~~~
 
-Sơ đồ giúp xác định **các đường rủi ro và phụ thuộc**, không phải cấu hình mạng có thể deploy. Dòng chấm chỉ biểu thị liên quan phát triển, **không** ngụ ý dev có quyền truy cập production.
+The diagram helps identify **risk paths and dependencies**, not deployable network configs. Dotted lines denote development relationships, **not** implying dev has access to production.
 
-### 3.2. Authoritative asset inventory
+### 3.2. Authoritative Asset Inventory
 
-| Asset ID | Asset/service | Môi trường | Criticality | Owner | Exposure/data |
+| Asset ID | Asset/service | Environment | Criticality | Owner | Exposure/data |
 |---|---|---|---|---|---|
 | **A01** | edge-gateway | Production | Critical | Edge team | Public internet, auth gateway. |
 | **A02** | order-api | Production | Critical | Application team | Internal behind gateway, confidential order data. |
@@ -138,48 +138,48 @@ Sơ đồ giúp xác định **các đường rủi ro và phụ thuộc**, khô
 | **A06** | legacy-report | Production | High | Business apps | VPN-restricted, report access. |
 | **A07** | audit-collector | Production | Critical | Logging/SOC | Security events and detection dependencies. |
 | **A08** | ops-laptop-07 | Managed endpoint | Medium | Endpoint team | Administrator workstation. |
-| **A09** | backup-vault | Production recovery | Critical | DR/data team | Backup, KMS keys and recovery data. |
+| **A09** | backup-vault | Production recovery | Critical | DR/data team | Backups, KMS keys, and recovery data. |
 | **A10** | dev-web | Development | Low | Web team | Non-production sample data. |
 
-**Tổng inventory ví dụ: 10 assets.** Khác nhau về môi trường không có nghĩa dev bị loại hoàn toàn khỏi vulnerability program: A10 vẫn phải có control/triage theo policy tương ứng, dù có priority thấp hơn.
+**Example inventory total: 10 assets.** Differing environments do not exclude dev entirely from the vulnerability program: A10 still requires policy-aligned controls/triage, albeit at lower priority.
 
-### 3.3. Đầu ra cần nộp
+### 3.3. Required Outputs
 
-| Artifact | Mục tiêu | Điều kiện tối thiểu |
+| Artifact | Objective | Minimum criteria |
 |---|---|---|
-| **Scope & inventory register** | Chứng minh population và owners. | 10 assets, environment, criticality, source, unknowns. |
-| **Raw findings register** | Lưu đúng quan sát ban đầu. | 12 records, source/run/time, affected asset, fingerprint. |
-| **Normalized/triaged register** | Xác thực, dedup, loại false positive có bằng chứng. | Mỗi finding có status và rationale. |
-| **Risk priority register** | Quyết định thứ tự xử lý. | Business impact, exposure, exploit evidence, reachability, controls. |
-| **Treatment & approval records** | Chứng minh rủi ro được xử lý đúng thẩm quyền. | Owner, treatment, SLA, exceptions, monitoring. |
-| **Change/remediation plans** | Thực thi có kiểm soát. | Change IDs, implementation, rollback, acceptance. |
-| **Retest evidence** | Chứng minh gap được xử lý. | Before/after, effective state, test, source quality, reviewer. |
-| **Metrics & assurance report** | Đưa ra kết luận minh bạch. | Numerator/denominator, unknowns, open high risks, limitations. |
+| **Scope & inventory register** | Prove population and owners. | 10 assets, environment, criticality, source, unknowns. |
+| **Raw findings register** | Preserve exact initial observations. | 12 records, source/run/time, affected asset, fingerprint. |
+| **Normalized/triaged register** | Validate, dedup, rule out FPs with evidence. | Every finding has status and rationale. |
+| **Risk priority register** | Decide remediation order. | Business impact, exposure, exploit evidence, reachability, controls. |
+| **Treatment & approval records** | Prove risks handled under proper authority. | Owner, treatment, SLA, exceptions, monitoring. |
+| **Change/remediation plans** | Execute with control. | Change IDs, implementation, rollback, acceptance. |
+| **Retest evidence** | Prove gaps resolved. | Before/after, effective state, tests, source quality, reviewer. |
+| **Metrics & assurance report** | Deliver transparent conclusions. | Numerators/denominators, unknowns, open high risks, limitations. |
 
-Tất cả artifact có thể được thể hiện thành **các bảng và record trong chính tài liệu thực hành của người học**; không bắt buộc tạo hệ thống ticket thật.
+All artifacts can live as **tables and records inside the learner's own practice document**; setting up a real ticketing system is not required.
 
-## 4. Dữ liệu đầu vào: 12 raw findings
+## 4. Input Data: 12 Raw Findings
 
-Bảng sau là **dữ liệu hư cấu**, không mô tả CVE có thật. Các mức điểm trong đề chỉ để luyện triage, **không phải CVSS chính thức**.
+The table below is **fictional data** and does not describe real CVEs. Priority labels here are for triage practice, **not official CVSS scores**.
 
-| Raw ID | Asset | Nguồn giả định | Quan sát ban đầu | Scanner priority | Trạng thái cần xác minh |
+| Raw ID | Asset | Fictional source | Initial observation | Scanner priority | Status needing verification |
 |---|---|---|---|---|---|
-| **F01** | A01 | image-scan-01 | Thư viện xử lý request cần cập nhật trên public gateway. | Critical | Candidate. |
-| **F02** | A02 | app-test-02 | Route đọc order có dấu hiệu thiếu object-level authorization. | Critical | Candidate. |
-| **F03** | A03 | cloud-config-01 | Database ingress cho phép subnet rộng hơn thiết kế. | High | Candidate. |
-| **F04** | A04 | sca-01 | Transitive dependency nằm trong SBOM nhưng chưa rõ có được thực thi. | High | Candidate. |
-| **F05** | A05 | iam-review-01 | CI runner có token với quyền deploy/quản trị quá rộng. | Critical | Candidate. |
-| **F06** | A06 | tls-check-01 | Legacy portal cho phép giao thức TLS cũ trái baseline. | Medium | Candidate. |
-| **F07** | A07 | package-scan-01 | Audit collector sử dụng build cần cập nhật bảo mật. | High | Candidate. |
-| **F08** | A08 | package-scan-02 | Phiên bản package nhìn cũ nhưng có thể được vendor backport fix. | Medium | Candidate. |
-| **F09** | A09 | key-policy-01 | Backup vault role có thể dùng key rộng hơn mục đích. | High | Candidate. |
-| **F10** | A10 | dev-dep-scan | Thư viện dev-web cũ, dùng trong non-production. | Low | Candidate. |
-| **F11** | A01 | image-scan-02 | Cùng component/path và condition với F01. | Critical | Suspected duplicate. |
-| **F12** | A07 | config-scan-01 | Dịch vụ admin trong collector có thể có đường xác thực yếu. | High | Candidate. |
+| **F01** | A01 | image-scan-01 | Request-handling library needs update on public gateway. | Critical | Candidate. |
+| **F02** | A02 | app-test-02 | Order-read route shows signs of missing object-level authorization. | Critical | Candidate. |
+| **F03** | A03 | cloud-config-01 | Database ingress permits a wider subnet than designed. | High | Candidate. |
+| **F04** | A04 | sca-01 | Transitive dependency present in SBOM, execution unconfirmed. | High | Candidate. |
+| **F05** | A05 | iam-review-01 | CI runner token holds overly broad deploy/admin permissions. | Critical | Candidate. |
+| **F06** | A06 | tls-check-01 | Legacy portal allows deprecated TLS protocol violating baseline. | Medium | Candidate. |
+| **F07** | A07 | package-scan-01 | Audit collector uses a build needing security updates. | High | Candidate. |
+| **F08** | A08 | package-scan-02 | Package version looks outdated yet vendor may have backported fix. | Medium | Candidate. |
+| **F09** | A09 | key-policy-01 | Backup vault role can use keys more broadly than intended. | High | Candidate. |
+| **F10** | A10 | dev-dep-scan | Outdated dev-web library used in non-production. | Low | Candidate. |
+| **F11** | A01 | image-scan-02 | Same component/path and condition as F01. | Critical | Suspected duplicate. |
+| **F12** | A07 | config-scan-01 | Admin service in collector may have weak auth path. | High | Candidate. |
 
-Nguồn là tên pipeline minh họa. Một raw report thực cần **scan run ID, thời gian, target, scanner version, plugin/rule ID, proof, error/coverage status và evidence link**, không chỉ chứa bảng này.
+Sources are illustrative pipeline names. A real raw report needs **scan run ID, timestamp, target, scanner version, plugin/rule ID, proof, error/coverage status, and evidence links**, not just this table.
 
-### 4.1. Dạng CSV có thể sao chép để làm bài
+### 4.1. Copyable CSV Format for the Exercise
 
 ~~~csv
 finding_id,asset_id,source,kind,status
@@ -197,22 +197,22 @@ F11,A01,image-scan-02,dependency,CANDIDATE
 F12,A07,config-scan-01,admin-auth,CANDIDATE
 ~~~
 
-**Không đổi hoặc xóa raw records sau triage.** Giữ nguyên bản gốc, tạo normalized/assessment records có liên kết, để auditor biết một kết quả bị loại vì lý do nào.
+**Never modify or delete raw records after triage.** Preserve originals and link normalized/assessment records so auditors know why an item was excluded.
 
-### 4.2. Chuẩn hóa khóa định danh
+### 4.2. Normalizing Identifier Keys
 
-Một fingerprint cần đủ các yếu tố phù hợp với loại finding:
+A fingerprint needs elements suited to the finding type:
 
-- Canonical asset ID hoặc stable workload/image identity.
-- Package/component hoặc control/rule identifier.
-- Vulnerability/condition identifier khi có và đáng tin.
-- Package version/build, artifact digest hoặc configuration version.
+- Canonical asset ID or stable workload/image identity.
+- Package/component or control/rule identifier.
+- Vulnerability/condition identifier when available and reliable.
+- Package version/build, artifact digest, or configuration version.
 - Affected service/path/port/resource.
-- Exposure context và time window.
+- Exposure context and time window.
 
-Ví dụ hai scanners mô tả cùng thư viện trên cùng image digest A01, cùng đường sử dụng và cùng condition → **có thể dedup**. Nhưng cùng tên package trên **hai tài sản khác nhau** vẫn là hai affected units cần xử lý, dù nguồn sửa có thể là một codebase.
+For example, two scanners reporting the same library on the same A01 image digest, usage path, and condition → **can deduplicate**. Yet the same package on **two distinct assets** remains two separate affected units needing action, even if fixed in one shared codebase.
 
-## 5. Sơ đồ chu trình thực hiện
+## 5. Execution Cycle Diagram
 
 ~~~mermaid
 flowchart TD
@@ -231,73 +231,73 @@ flowchart TD
     S9 --> S1
 ~~~
 
-Quá trình **không phải tuyến tính một lần rồi kết thúc**. Mỗi asset mới, patch release, vulnerability advisory, incident, policy change hoặc exception expiry có thể đưa một finding trở lại bước triage hoặc tạo finding mới.
+The process is **not a one-shot linear run**. Every new asset, patch release, advisory, incident, policy change, or exception expiry can send a finding back to triage or spawn a new finding.
 
-## 6. Pha 0 — Governance, scope và điều kiện kết thúc
+## 6. Phase 0 — Governance, Scope, and Exit Criteria
 
-### 6.1. Xác định mục tiêu và chính sách
+### 6.1. Defining Objectives and Policy
 
-Với dự án này, ta giả định:
+For this project, assume:
 
-- Mọi asset trong 10-item inventory được theo dõi. Một finding có thể áp dụng khác nhau tùy environment.
-- Những điểm yếu có **confirmed unauthorized access**, critical exposure hoặc khả năng mất security monitoring có thể là **hard escalation**, không chỉ phụ thuộc điểm scanner.
-- Mọi findings có ID, owner, observed time và assessment status.
-- Không sửa SLA/hạ severity sau khi quá hạn chỉ để báo cáo đẹp.
-- Exceptions là **quyết định risk** có scope, thẩm quyền, thời hạn và controls bù trừ.
-- Findings chỉ **VERIFIED_CLOSED** sau retest thích hợp, không chỉ sau ticket Done.
-- Những phần không đủ inventory/telemetry/evidence giữ **UNKNOWN hoặc INCONCLUSIVE**, không tính PASS.
-- Kỳ đánh giá ví dụ được chốt tại **2026-11-28T00:00:00Z**; mọi thay đổi sau mốc cần version/time riêng.
+- Every asset in the 10-item inventory is tracked. A finding may apply differently by environment.
+- Weaknesses with **confirmed unauthorized access**, critical exposure, or potential loss of security monitoring can trigger **hard escalation**, independent of scanner score.
+- All findings carry an ID, owner, observed timestamp, and assessment status.
+- Never alter SLAs or downgrade severity after overdue merely to make reports look good.
+- Exceptions are **risk decisions** with scope, authority, finite expiry, and compensating controls.
+- Findings become **VERIFIED_CLOSED** only after appropriate retesting, never just on ticket Done.
+- Areas lacking inventory/telemetry/evidence remain **UNKNOWN or INCONCLUSIVE**, never PASS.
+- The example assessment period freezes at **2026-11-28T00:00:00Z**; changes after that point require separate versions/timestamps.
 
-### 6.2. Vai trò và trách nhiệm
+### 6.2. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm | Đầu ra |
+| Role | Responsibility | Output |
 |---|---|---|
-| **Asset/service owner** | Xác nhận asset, dependencies, business impact. | Inventory, exposure facts, remediation sponsorship. |
-| **Vulnerability analyst** | Intake, dedup, validation, contextual triage. | Normalized finding, risk rationale, uncertainty. |
-| **Security architect/AppSec** | Threat/risk analysis, compensating controls và test design. | Attack-path assessment, security acceptance. |
-| **Platform/engineering** | Sửa source/config/package, kiểm soát deployment/rollback. | Change record, effective state, functional tests. |
-| **SOC/incident response** | Đối chiếu exploitation signals, monitoring và incident triggers. | Event evidence, triage/case, containment khi cần. |
-| **Risk owner** | Quyết định risk acceptance trong thẩm quyền. | Signed risk decision, expiry, conditions. |
-| **Compliance/legal** | Xác định nghĩa vụ/giới hạn được phép miễn, khi có liên quan. | Applicability/obligation review. |
-| **Assurance reviewer** | Kiểm tra evidence, status, retest và closure criteria. | Verdict, limitations, findings. |
-| **Program owner/GRC** | Quy trình, metrics, SLA governance và evidence index. | Dashboard, exceptions register, report. |
+| **Asset/service owner** | Confirms assets, dependencies, business impact. | Inventory, exposure facts, remediation sponsorship. |
+| **Vulnerability analyst** | Intake, dedup, validation, contextual triage. | Normalized findings, risk rationale, uncertainty. |
+| **Security architect/AppSec** | Threat/risk analysis, compensating controls, and test design. | Attack-path assessments, security acceptance. |
+| **Platform/engineering** | Fixes source/config/packages, controls deployment/rollback. | Change records, effective state, functional tests. |
+| **SOC/incident response** | Correlates exploitation signals, monitoring, and incident triggers. | Event evidence, triage/cases, containment if needed. |
+| **Risk owner** | Approves risk acceptance within delegated authority. | Signed risk decisions, expiry, conditions. |
+| **Compliance/legal** | Clarifies external obligations/waiver limits where relevant. | Applicability/obligation reviews. |
+| **Assurance reviewer** | Checks evidence, statuses, retests, and closure criteria. | Verdicts, limitations, findings. |
+| **Program owner/GRC** | Processes, metrics, SLA governance, and evidence index. | Dashboards, exception registers, reports. |
 
-Có thể kiêm vai khi quy mô nhỏ, nhưng các quyết định trọng yếu cần xem **separation of duties**, độc lập người sửa và người xác minh theo chính sách.
+Roles may overlap on small teams, yet critical decisions require **separation of duties**, keeping fixers independent from verifiers per policy.
 
-### 6.3. Scope freeze không có nghĩa inventory cố định
+### 6.3. Scope Freeze Does Not Mean Static Inventory
 
-Tại mốc T0, ghi 10 assets. Nếu discovery tìm thêm A11 trong production:
+At T0, 10 assets are recorded. If discovery detects A11 in production:
 
-1. Ghi A11 như **newly discovered asset** với observed/first-seen times.
-2. Xác minh owner, criticality và applicability.
-3. Thêm A11 vào **đúng population** ở kỳ tiếp theo hoặc sửa snapshot có audit trail nếu trước đó bỏ sót.
-4. Không âm thầm giữ denominator cũ để không giảm coverage.
-5. Có finding nếu A11 đã hoạt động lâu mà không được kiểm soát theo policy.
+1. Record A11 as a **newly discovered asset** with observed/first-seen timestamps.
+2. Confirm owner, criticality, and applicability.
+3. Add A11 to the **proper population** in the next cycle or issue an audited snapshot revision if previously missed.
+4. Never silently keep the old denominator to avoid lowering coverage.
+5. Open a finding if A11 operated unmonitored in violation of policy.
 
-## 7. Pha 1 — Discovery và xác minh độ bao phủ của nguồn
+## 7. Phase 1 — Discovery and Verifying Source Coverage
 
-### 7.1. Các lớp nguồn nên có
+### 7.1. Recommended Source Layers
 
-| Nguồn | Có thể phát hiện | Điểm mù cần kiểm tra |
+| Source | Can detect | Blind spots to check |
 |---|---|---|
-| **Host/endpoint scanner** | Packages/configuration trên máy nó truy cập. | Assets không cài agent, offline, quyền không đủ. |
-| **Network-based scan** | Open services/config trên những mạng được phép. | Reachability khác nhau theo mạng, auth/ACL và firewall. |
-| **Image/container scan** | Vulnerable packages trong image. | Image không được deploy, backport, runtime context. |
-| **SCA/SBOM** | Dependencies trực tiếp/gián tiếp của build. | Package có trong SBOM nhưng code path không chạy, build khác. |
-| **SAST/app testing** | Potential weaknesses trong code/behavior. | False positives, không đủ environment/identity scopes. |
-| **Cloud/IaC posture** | Network/IAM/storage policy/config drift. | Effective state khác declared state, account/region thiếu. |
-| **Threat/advisory intake** | New affected products/conditions và patch guidance. | Version mapping, vendor fixes, false assertions. |
-| **Manual design review** | Architecture, trust boundary và business logic risks. | Không thể bao quát nếu thiếu domain knowledge. |
+| **Host/endpoint scanner** | Packages/configs on reachable hosts. | Agentless, offline, or under-privileged assets. |
+| **Network-based scan** | Open services/configs on permitted networks. | Network-dependent reachability, auth/ACLs, firewalls. |
+| **Image/container scan** | Vulnerable packages in images. | Undeployed images, backports, runtime context. |
+| **SCA/SBOM** | Direct/transitive build dependencies. | Packages in SBOM whose code paths never execute, build deltas. |
+| **SAST/app testing** | Potential code/behavioral weaknesses. | False positives, missing environment/identity scopes. |
+| **Cloud/IaC posture** | Network/IAM/storage policy/config drift. | Effective state vs declared state, missing accounts/regions. |
+| **Threat/advisory intake** | New affected products/conditions and patch guidance. | Version mapping, vendor fixes, inaccurate advisories. |
+| **Manual design review** | Architecture, trust boundary, and business-logic risks. | Incomplete without domain knowledge. |
 
-Một nguồn không có findings **không chứng minh không có điểm yếu**, nếu nguồn ấy không nhìn thấy population hoặc scan đã fail.
+A source reporting zero findings **does not prove zero weaknesses** if the source could not see the population or the scan failed.
 
-### 7.2. Chứng minh coverage của scanning
+### 7.2. Proving Scan Coverage
 
-Đặt:
+Let:
 
-- **A** = số assets trong authoritative inventory thuộc scope.
-- **S** = số assets có scan/assessment hợp lệ, còn tươi và đủ privilege/coverage theo contract.
-- **Q** = số assets chưa thể kết luận vì scan fail/missing coverage.
+- **A** = assets in authoritative inventory within scope.
+- **S** = assets with valid, fresh, adequately privileged/scoped scans or assessments per contract.
+- **Q** = assets inconclusive due to failed scans or missing coverage.
 
 \[
 \text{Verified assessment coverage}=\frac{|S|}{|A|}\times100\%
@@ -307,51 +307,51 @@ Một nguồn không có findings **không chứng minh không có điểm yếu
 \text{Unknown assessment coverage}=\frac{|Q|}{|A|}\times100\%
 \]
 
-Nếu trong 10 assets chỉ 8 đã được đánh giá hợp lệ, 2 không có report đáng tin, coverage là **8/10 = 80%** và unknown **2/10 = 20%**; không được báo “0 vulnerabilities trên 2 assets” hoặc tự loại chúng khỏi mẫu số.
+If only 8 of 10 assets have valid assessments and 2 lack reliable reports, coverage is **8/10 = 80%** and unknown is **2/10 = 20%**; never report "0 vulnerabilities on 2 assets" or drop them from the denominator.
 
-Nếu denominator = 0 sau kiểm tra applicability, metric là **N/A**, không tự tính 100%.
+If the denominator equals 0 after applicability checks, the metric is **N/A**, never 100%.
 
-### 7.3. Source health và điều kiện từ chối dữ liệu
+### 7.3. Source Health and Data Rejection Criteria
 
-Một assessment run phải lưu:
+An assessment run must record:
 
-- Scan run ID, scanner/plugin/ruleset version và account thực hiện.
-- Target list, target reachability, credential privileges và lỗi phát sinh.
+- Scan run ID, scanner/plugin/ruleset version, and executing account.
+- Target list, target reachability, credential privileges, and errors encountered.
 - Start/end/event timestamps, timezone, complete/incomplete status.
-- Tool outputs và evidence storage/provenance.
-- So sánh số assets/discovery trước sau, pagination và asset ID mapping.
-- Không gian nào không thể scan (regions, accounts, namespaces, private networks).
-- Acceptance/rejection of data source theo monitoring policy.
+- Tool outputs and evidence storage/provenance.
+- Before/after discovered asset counts, pagination, and asset ID mappings.
+- Unscannable spaces (regions, accounts, namespaces, private networks).
+- Acceptance/rejection of data sources per monitoring policy.
 
-**Một lần quét thành công 100% đối với 8/10 assets không thể thay thế bằng kết luận 100% asset coverage.**
+**A 100% successful scan against 8/10 assets cannot pass for 100% asset coverage.**
 
-## 8. Pha 2 — Chuẩn hóa, tương quan và deduplicate
+## 8. Phase 2 — Normalization, Correlation, and Deduplication
 
-### 8.1. Vì sao raw findings dễ đếm trùng?
+### 8.1. Why Do Raw Findings Double-Count Easily?
 
-Hai scanners có thể:
+Two scanners may:
 
-- Phát hiện cùng package condition nhưng dùng plugin IDs khác.
-- Dùng hostname, container name và instance ID khác nhau cho cùng asset.
-- Quét cùng image digest ở nhiều deploy instances.
-- Ghi lại cùng issue sau mỗi lần quét thành finding mới.
-- Trộn cảnh báo ở package tồn tại trong SBOM với điều kiện runtime đã được sửa.
+- Flag the same package condition under different plugin IDs.
+- Use differing hostnames, container names, and instance IDs for the same asset.
+- Scan the same image digest across multiple deployed instances.
+- Log the same issue on every recurring scan as a brand-new finding.
+- Conflate an SBOM package warning with a patched runtime condition.
 
-**Deduplicate không phải xóa records**, mà là lập quan hệ **raw finding → canonical finding**.
+**Deduplication does not delete records**; it establishes a **raw finding → canonical finding** link.
 
-### 8.2. Quy tắc thực hành
+### 8.2. Practice Rules
 
-1. Bảo toàn raw IDs và original timestamps.
-2. Mapping về canonical asset ID qua authoritative inventory.
-3. So sánh **type, package/build, config path, affected component, runtime environment và condition**.
-4. Nếu cùng root cause và cùng affected unit, có thể gắn **DUPLICATE_OF**.
-5. Nếu khác assets, giữ **affected-instance records** riêng dù chung một remediation change.
-6. Nếu chưa chắc, giữ **POTENTIAL_DUPLICATE** và reviewer quyết định.
-7. Liên kết các nguồn phát hiện khác nhau để tăng provenance, không đếm chúng như findings độc lập.
+1. Preserve raw IDs and original timestamps.
+2. Map to canonical asset IDs via authoritative inventory.
+3. Compare **type, package/build, config path, affected component, runtime environment, and condition**.
+4. If same root cause and same affected unit, link via **DUPLICATE_OF**.
+5. If distinct assets, keep separate **affected-instance records** even if remediated by one shared change.
+6. If unsure, mark **POTENTIAL_DUPLICATE** for reviewer decision.
+7. Link distinct detection sources to increase provenance without counting them as independent findings.
 
-Ví dụ **F11 → duplicate_of: F01** vì cùng image/build, same condition và asset A01. Nếu scanner B thực sự phát hiện một **đường runtime khác** chưa được kiểm tra, việc gộp phải được xem lại.
+For example, **F11 → duplicate_of: F01** because both share the same image/build, condition, and asset A01. If scanner B actually uncovered a **different runtime path** untested by F01, revisit the merge.
 
-### 8.3. Dữ liệu gợi ý
+### 8.3. Suggested Data Structure
 
 ~~~json
 {
@@ -366,158 +366,158 @@ Ví dụ **F11 → duplicate_of: F01** vì cùng image/build, same condition và
 }
 ~~~
 
-JSON chỉ là mẫu. Khi tạo record thật, không dùng reason dedup nếu chưa có image digest/proof tương ứng.
+This JSON is a sample only. In real records, never cite a dedup reason without matching image digests/proof.
 
-## 9. Pha 3 — Xác thực findings và phản biện kết quả scan
+## 9. Phase 3 — Validating Findings and Challenging Scan Results
 
-### 9.1. Tình trạng một finding
+### 9.1. Finding Statuses
 
-| Status | Điều kiện | Xử lý |
+| Status | Condition | Handling |
 |---|---|---|
-| **CONFIRMED** | Điều kiện phù hợp và có bằng chứng đủ về affected asset/build/path. | Risk triage và treatment. |
-| **PENDING_VALIDATION** | Có tín hiệu nhưng thiếu version/reachability/condition/evidence. | Yêu cầu dữ liệu, giữ trong queue, không tự đóng. |
-| **FALSE_POSITIVE** | Bằng chứng đáng tin phủ định finding trong phạm vi được xét. | Lưu rationale, reviewer và source; monitor nếu điều kiện đổi. |
-| **DUPLICATE** | Trùng canonical finding đã xác định. | Liên kết parent, giữ provenance và affected instances. |
-| **NOT_APPLICABLE** | Có căn cứ loại khỏi phạm vi do điều kiện kỹ thuật/yêu cầu cụ thể. | Ghi scope/rationale và trigger xem lại. |
-| **CONFIRMED_NOT_REACHABLE** | Weakness có thể tồn tại nhưng chưa thấy attack path trong threat model. | Không tự thành FP; đánh giá residual risk và changes. |
-| **NEEDS_SECURITY_REVIEW** | Có business logic, legal/privacy hay attack-path ambiguity. | Escalate SME phù hợp. |
+| **CONFIRMED** | Condition holds with sufficient evidence on affected asset/build/path. | Risk triage and treatment. |
+| **PENDING_VALIDATION** | Signal exists yet lacks version/reachability/condition/evidence. | Request data, keep in queue, never auto-close. |
+| **FALSE_POSITIVE** | Credible evidence refutes finding within evaluated scope. | Record rationale, reviewer, and source; monitor if conditions change. |
+| **DUPLICATE** | Duplicates an established canonical finding. | Link parent, preserve provenance and affected instances. |
+| **NOT_APPLICABLE** | Substantiated exclusion due to specific technical/requirement conditions. | Document scope/rationale and review triggers. |
+| **CONFIRMED_NOT_REACHABLE** | Weakness may exist yet no attack path found in threat model. | Do not flip to FP; evaluate residual risk and changes. |
+| **NEEDS_SECURITY_REVIEW** | Involves business logic, legal/privacy, or attack-path ambiguity. | Escalate to appropriate SME. |
 
-**“Chưa thấy đường khai thác” không đồng nghĩa package đã được vá**. Nếu package vulnerable nhưng đường sử dụng chưa reachable trong phạm vi, có thể giảm priority theo evidence, nhưng không nên tự gán FALSE_POSITIVE.
+**"No attack path observed" does not mean the package is patched.** If a package is vulnerable yet the code path is unreachable within scope, you may lower priority with evidence, but should not blindly mark FALSE_POSITIVE.
 
-### 9.2. Các cách xác minh an toàn
+### 9.2. Safe Verification Methods
 
-- Kiểm tra **effective package version, build release và vendor advisory**.
-- Xem manifest/SBOM/image digest so với runtime đã deploy.
-- Đánh giá feature/route có được enable và exposure thực tế.
-- So khớp cloud/IAM **effective permissions**, không chỉ manifest.
-- Kiểm tra config, network policy và authorized reachability theo scope.
-- Dùng test accounts và dữ liệu giả để kiểm tra business logic authorization.
-- Xác thực vendor backport hoặc patch provenance cho versions nhìn cũ.
-- Đối chiếu scanners độc lập và evidence từ control plane.
+- Inspect **effective package versions, build releases, and vendor advisories**.
+- Match manifests/SBOMs/image digests against deployed runtimes.
+- Check whether affected features/routes are enabled and actually exposed.
+- Inspect cloud/IAM **effective permissions**, not just manifests.
+- Verify configs, network policies, and authorized reachability within scope.
+- Use test accounts and synthetic data to test business-logic authorization.
+- Verify vendor backports or patch provenance for seemingly outdated versions.
+- Correlate independent scanners and control-plane evidence.
 
-Không bắt buộc thực hiện khai thác thực tế để xác nhận mọi finding. Với môi trường Critical, **proof về affected build/config và threat applicability** có thể đủ để mở remediation; các test behavior phải có authorization và kế hoạch an toàn.
+Live exploitation is not mandatory to confirm every finding. In Critical environments, **proof of affected build/config and threat applicability** suffices to open remediation; behavioral tests require authorization and safety plans.
 
-### 9.3. Hai trường hợp quan trọng trong bộ dữ liệu
+### 9.3. Two Important Cases in the Dataset
 
-**F08 (A08):** Scanner dựa trên upstream version string nên báo package lỗi, nhưng vendor có thể backport bản vá vào downstream build. Cần vendor fix record/changelog, package build ID và effective deployed package. Chỉ khi các bằng chứng này khớp mới phân loại FALSE_POSITIVE cho criterion cụ thể.
+**F08 (A08):** Scanner flags an upstream version string as outdated, yet the vendor may backport security fixes into downstream builds. Check vendor fix records/changelogs, package build IDs, and effective deployed packages. Only when these align can it be classified FALSE_POSITIVE for that specific criterion.
 
-**F04 (A04):** SBOM chứa transitive dependency, chưa đủ kết luận code path đang chạy. Cần xác định version/build, đường sử dụng, reachability và vendor fix. Không có bằng chứng chạy không tự làm finding biến mất; để **PENDING_VALIDATION** và review theo risk.
+**F04 (A04):** SBOM lists a transitive dependency without proving the code path executes. Check version/build, usage path, reachability, and vendor fixes. Lack of runtime proof does not make the finding vanish; keep **PENDING_VALIDATION** and review by risk.
 
-### 9.4. Điều kiện thực hành của dự án
+### 9.4. Project Exercise Baseline
 
-Sau khi xem dữ liệu giả và evidence được cung cấp trong bài, ta dùng kết luận mẫu:
+After reviewing the fictional data and provided evidence, use these sample validation conclusions:
 
-| Raw finding | Kết luận kiểm chứng | Căn cứ giả định |
+| Raw finding | Validation verdict | Fictional basis |
 |---|---|---|
-| F01, F02, F03, F05, F06, F07, F09, F10 | **CONFIRMED** | Artifact/config/behavior evidence phù hợp cho tám findings. |
-| F04, F12 | **PENDING_VALIDATION** | Chưa đủ reachability/auth/config evidence. |
-| F08 | **FALSE_POSITIVE** | Vendor backport và installed build đã được xác minh. |
-| F11 | **DUPLICATE_OF F01** | Cùng affected artifact và condition. |
+| F01, F02, F03, F05, F06, F07, F09, F10 | **CONFIRMED** | Artifact/config/behavioral evidence substantiates these eight findings. |
+| F04, F12 | **PENDING_VALIDATION** | Insufficient reachability/auth/config evidence. |
+| F08 | **FALSE_POSITIVE** | Vendor backport and installed build verified. |
+| F11 | **DUPLICATE_OF F01** | Same affected artifact and condition. |
 
-Như vậy **12 raw records** được phân loại: **8 confirmed + 2 pending + 1 false positive + 1 duplicate**.
+Thus, **12 raw records** break down into: **8 confirmed + 2 pending + 1 false positive + 1 duplicate**.
 
-Không được biến 12 raw findings thành “12 confirmed vulnerabilities”. Ngược lại, **không xem F04/F12 là an toàn** vì chúng chưa được kết luận.
+Never turn 12 raw findings into "12 confirmed vulnerabilities". Conversely, **never treat F04/F12 as safe** just because they are unconfirmed.
 
-## 10. Pha 4 — Đánh giá rủi ro theo bối cảnh
+## 10. Phase 4 — Contextual Risk Assessment
 
-### 10.1. Vì sao không thể xếp bằng severity từ scanner?
+### 10.1. Why Can't We Rank Solely by Scanner Severity?
 
-Điểm đánh giá kỹ thuật như CVSS có thể mô tả mức độ nghiêm trọng của **điểm yếu trong bộ giả định nhất định**, nhưng quyết định remediation còn phụ thuộc:
+Technical metrics like CVSS describe a **weakness's severity under standardized assumptions**, whereas remediation priority also depends on:
 
-- Asset criticality và business process.
-- Dữ liệu nhạy cảm, integrity và availability impact.
-- Public/internal exposure và trust boundary.
-- Exploitability/reachability trong deployment cụ thể.
-- Bằng chứng exploitation từ nguồn phù hợp; tính cấp thiết của tình hình.
-- Effective compensating controls, cùng độ tin cậy của tests.
-- Privilege needed, khả năng lateral movement.
-- Shared dependencies và blast radius.
-- Existing incident, customer impact và regulatory/contractual triggers.
-- Ability to patch/rollback, release timing và downtime risk.
+- Asset criticality and business processes.
+- Sensitive data, integrity, and availability impact.
+- Public/internal exposure and trust boundaries.
+- Exploitability/reachability in the specific deployment.
+- Exploitation evidence from credible sources; urgency of the threat landscape.
+- Effective compensating controls and test confidence.
+- Required privileges and lateral movement potential.
+- Shared dependencies and blast radius.
+- Active incidents, customer impact, and regulatory/contractual triggers.
+- Patch/rollback feasibility, release timing, and downtime risk.
 
-Một issue trên **CI runner có quyền deploy production** có thể được ưu tiên cao dù không public internet. Một vulnerability trong dependency ở dev có thể cần triage nhưng không nên tự xếp bằng API public Critical.
+An issue on a **CI runner with production deploy rights** may rank high even without public internet exposure. A vulnerability in a dev dependency needs triage yet should not equal a public Critical API flaw.
 
-### 10.2. Triage matrix
+### 10.2. Triage Matrix
 
-| Yếu tố | Câu hỏi | Evidence mẫu |
+| Factor | Question | Sample evidence |
 |---|---|---|
-| **Impact** | Tổn thất cụ thể với C/I/A/contract là gì? | BIA, data classification, transaction integrity. |
-| **Exposure** | Ai có thể tiếp cận đường lỗi, qua network/identity nào? | Route map, firewall effective config, ingress logs. |
-| **Exploit conditions** | Phiên bản, feature và preconditions có đúng không? | Vendor advisory, SBOM/runtime, test method. |
-| **Threat activity** | Có cảnh báo khai thác đang diễn ra/ưu tiên thời gian không? | Threat intelligence có timestamp và source. |
-| **Control effectiveness** | Segmentation, deny policy, detection/response có test chưa? | Effective state và positive/negative tests. |
-| **Uncertainty** | Điều gì chưa xác định và có thể làm priority tăng? | Missing asset data, scan limits, event/source gaps. |
-| **Remediation feasibility** | Fix/mitigate thay đổi nghiệp vụ và rollback ra sao? | Change plan, integration tests, backup/DR. |
+| **Impact** | What is the specific C/I/A/contract loss? | BIA, data classification, transaction integrity. |
+| **Exposure** | Who can reach the flaw, via which network/identity? | Route maps, effective firewall configs, ingress logs. |
+| **Exploit conditions** | Do versions, features, and preconditions hold? | Vendor advisories, SBOM/runtime, test methods. |
+| **Threat activity** | Are there active exploitation signals/time-sensitive alerts? | Timestamped, sourced threat intelligence. |
+| **Control effectiveness** | Are segmentation, deny policies, detection/response tested? | Effective state and positive/negative tests. |
+| **Uncertainty** | What is unknown that could raise priority? | Missing asset data, scan limits, event/source gaps. |
+| **Remediation feasibility** | How do fixes/mitigations affect operations and rollback? | Change plans, integration tests, backup/DR. |
 
-### 10.3. Priority rules giả định
+### 10.3. Fictional Priority Rules
 
-Trong lab dùng bốn mức **không phải chuẩn chung**:
+The lab uses four tiers **that are not a universal standard**:
 
-| Priority | Điều kiện minh họa | Treatment horizon minh họa |
+| Priority | Illustrative criteria | Illustrative treatment horizon |
 |---|---|---|
-| **P0 – Urgent** | Confirmed critical risk, active exploit signal hoặc unauthorized access route. | Contain/escalate ngay; mốc triage/containment 24 giờ trong ví dụ, remediation theo quyết định khẩn. |
-| **P1 – High** | High-impact asset/exposure hoặc privilege path với rủi ro đáng kể. | Kế hoạch xử lý, mục tiêu 7 ngày theo policy giả định. |
-| **P2 – Medium** | Exposure/impact giới hạn, có controls và evidence phù hợp. | Mục tiêu 30 ngày theo policy giả định. |
-| **P3 – Low** | Non-production/low-impact condition đã xác minh. | Mục tiêu 90 ngày theo policy giả định. |
+| **P0 – Urgent** | Confirmed critical risk, active exploit signal, or unauthorized access path. | Contain/escalate immediately; example 24h triage/containment target, urgent remediation decisions. |
+| **P1 – High** | High-impact asset/exposure or privilege path carrying significant risk. | Remediation plan, fictional policy target 7 days. |
+| **P2 – Medium** | Bounded exposure/impact with suitable controls and evidence. | Fictional policy target 30 days. |
+| **P3 – Low** | Verified non-production/low-impact condition. | Fictional policy target 90 days. |
 
-Nếu tồn tại **nghĩa vụ bắt buộc, incident hoặc exploit đang diễn ra**, việc quyết định phải theo governance thực tế; không dựa máy móc vào các mốc trong bảng.
+Where **mandatory obligations, incidents, or active exploits** exist, decisions follow actual governance—not mechanical table deadlines.
 
-### 10.4. Kết quả triage mẫu cho tám findings confirmed
+### 10.4. Sample Triage Results for the Eight Confirmed Findings
 
-| Finding | Tác động và phơi nhiễm | Priority ví dụ | Cần làm ngay |
+| Finding | Impact and exposure | Example priority | Immediate action |
 |---|---|---|---|
-| **F01** A01 | Internet gateway, dependency lỗi trên đường xử lý request; ảnh hưởng Critical. | **P0** | Giảm exposure, đánh giá containment, patch/change. |
-| **F02** A02 | API có confirmed cross-tenant access trong test synthetic. | **P0** | Chặn route/giới hạn tính năng, điều tra tác động và sửa authz. |
-| **F03** A03 | Database private nhưng ingress rộng hơn approved network. | **P1** | Thu hẹp effective network rule và kiểm tra dependencies. |
-| **F05** A05 | CI credential có quyền production quá rộng. | **P0** | Restrict/revoke credential theo runbook, điều tra access. |
-| **F06** A06 | Legacy TLS trong VPN-restricted report portal. | **P2** | Lên kế hoạch nâng cấp, kiểm tra compatibility, kiểm soát bù trừ. |
-| **F07** A07 | Security logging dependency chứa lỗi cần cập nhật, patch có thể ảnh hưởng detection. | **P1** | Patch có canary/source-health và detection regression. |
-| **F09** A09 | Backup key permissions quá rộng, dữ liệu recovery Critical. | **P1** | Least privilege với kiểm chứng restore/decrypt. |
-| **F10** A10 | Dev dependency cũ, data mẫu, chưa thấy đường production. | **P3** | Upgrade theo development lifecycle; monitor phạm vi đổi. |
+| **F01** A01 | Internet gateway, vulnerable request-path dependency; Critical impact. | **P0** | Reduce exposure, evaluate containment, patch/change. |
+| **F02** A02 | API has confirmed cross-tenant access in synthetic test. | **P0** | Block route/restrict feature, investigate impact, and fix authz. |
+| **F03** A03 | Private database yet ingress wider than approved network. | **P1** | Narrow effective network rules and check dependencies. |
+| **F05** A05 | CI credentials hold excessive production rights. | **P0** | Restrict/revoke credentials per runbook, audit access. |
+| **F06** A06 | Legacy TLS inside VPN-restricted reporting portal. | **P2** | Plan upgrade, check compatibility, verify compensating controls. |
+| **F07** A07 | Security logging dependency needs update; patching could disrupt detection. | **P1** | Patch with canary/source-health and detection regression checks. |
+| **F09** A09 | Backup key permissions too broad; Critical recovery data. | **P1** | Least privilege with restore/decrypt verification. |
+| **F10** A10 | Old dev dependency, sample data, no production path seen. | **P3** | Upgrade within dev lifecycle; monitor scope changes. |
 
-**P0 không đồng nghĩa đã có xâm nhập thật.** F02 có behavior bị từ chối sai/cho phép sai trong test được phép, cần điều tra xem dữ liệu thật có bị ảnh hưởng. Một nghi vấn incident được xử lý qua IR riêng, không tự khẳng định compromise.
+**P0 does not mean a real breach occurred.** F02 exhibited improper allow/deny behavior in an authorized test; investigate whether real data was touched. Any suspected incident routes through separate IR, rather than presuming compromise.
 
-### 10.5. Không “chấm điểm để hợp thức hóa”
+### 10.5. Never "Score Just to Rubber-Stamp"
 
-Một công thức điểm tổng có thể giúp sắp xếp backlog nhưng chỉ đáng dùng khi:
+A composite scoring formula helps sort backlogs only when:
 
-1. Các thang đo, trọng số và ngưỡng được công bố và phê duyệt trước.
-2. Các yếu tố có bằng chứng và xử lý unknown.
-3. Không biến score thành **xác suất breach**.
-4. Có hard escalation cho data exposure, exploit/active incident và mandatory obligations.
-5. Người review có thể thay priority khi có rationale/authority đúng.
-6. Chỉ số được xem lại khi scope, threats hoặc controls thay đổi.
+1. Scales, weights, and thresholds are published and pre-approved.
+2. Factors rest on evidence and explicitly handle unknowns.
+3. Scores are never misrepresented as **breach probability**.
+4. Hard escalations exist for data exposure, active exploits/incidents, and mandatory obligations.
+5. Reviewers can override priority with proper rationale/authority.
+6. Metrics are revisited when scope, threats, or controls change.
 
-Trong lab, **priority matrix định tính** ở trên đủ để quyết định; không cần tạo điểm số giả chính xác.
+In the lab, the **qualitative priority matrix** above suffices; avoid inventing pseudo-precise scores.
 
-## 11. Pha 5 — Quyết định treatment và lập remediation plan
+## 11. Phase 5 — Treatment Decisions and Remediation Planning
 
-### 11.1. Các lựa chọn xử lý
+### 11.1. Treatment Options
 
-| Treatment | Mục tiêu | Ví dụ | Cần evidence gì? |
+| Treatment | Objective | Example | Required evidence |
 |---|---|---|---|
-| **Remediate** | Loại bỏ/khắc phục điểm yếu theo criterion. | Nâng package, sửa authorization, thu hẹp IAM. | Version/effective state + behavioral retest. |
-| **Mitigate** | Giảm exposure/impact nhưng điểm yếu còn. | Tắt route, network isolation, WAF/IPS phù hợp. | Effective policy, positive/negative tests, monitoring. |
-| **Avoid** | Ngừng một hoạt động có rủi ro. | Tắt dịch vụ legacy không còn cần. | Shutdown/decommission evidence và dependency check. |
-| **Accept residual risk** | Chấp nhận phần rủi ro trong thẩm quyền. | Đưa exception có hạn cho TLS legacy theo điều kiện. | Risk assessment, DoA, expiry, compensating tests. |
-| **Transfer/share** | Phân bổ trách nhiệm tác động theo cơ chế phù hợp. | Hợp đồng/bảo hiểm dịch vụ. | Contract, owner, scope; không thay remediation hoặc nghĩa vụ còn lại. |
+| **Remediate** | Eliminate/fix the weakness per criteria. | Upgrade package, fix authorization, narrow IAM. | Version/effective state + behavioral retest. |
+| **Mitigate** | Reduce exposure/impact while weakness persists. | Disable route, network isolation, appropriate WAF/IPS. | Effective policy, positive/negative tests, monitoring. |
+| **Avoid** | Discontinue a risky activity. | Shut down unneeded legacy service. | Shutdown/decommission evidence and dependency checks. |
+| **Accept residual risk** | Accept remaining risk within authority. | Time-bound exception for legacy TLS with conditions. | Risk assessment, DoA, expiry, compensating tests. |
+| **Transfer/share** | Allocate impact responsibility via proper mechanisms. | Service contracts/insurance. | Contract, owner, scope; never replaces remediation or retained obligations. |
 
-**Mitigation không phải Remediation**. Một firewall rule làm giảm exposure của A01 nhưng image vulnerable vẫn còn thì finding không tự chuyển VERIFIED_CLOSED.
+**Mitigation is not Remediation.** A firewall rule shielding A01 while the vulnerable image stays deployed does not flip the finding to VERIFIED_CLOSED.
 
-### 11.2. Trường thông tin tối thiểu trong ticket
+### 11.2. Minimum Ticket Fields
 
 - Finding ID, affected asset, environment, criticality, owner.
-- Required condition, actual finding, risk scenario và evidence.
-- Date first observed, date confirmed, risk tier và policy/SLA clock.
-- Fix target/mitigation path, dependency và impact analysis.
-- Change/release ID, implementer, approver và risk owner.
-- Acceptance criteria có thể test, reviewer và due date.
+- Required condition, actual finding, risk scenario, and evidence.
+- Date first observed, date confirmed, risk tier, and policy/SLA clock.
+- Fix target/mitigation path, dependencies, and impact analysis.
+- Change/release ID, implementer, approver, and risk owner.
+- Testable acceptance criteria, reviewer, and due date.
 - Compensating controls, monitoring, incident triggers.
-- Rollback/forward-fix plan và data/secret/key considerations.
-- Residual risk, exception ID nếu có, review/expiry.
-- Retest result, actual date, source/version và evidence index.
+- Rollback/forward-fix plan and data/secret/key considerations.
+- Residual risk, exception ID if any, review/expiry.
+- Retest result, actual date, source/version, and evidence index.
 
-### 11.3. Ticket YAML minh họa
+### 11.3. Illustrative YAML Ticket
 
 ~~~yaml
 remediation:
@@ -556,34 +556,34 @@ remediation:
     status: "NOT_RUN"
 ~~~
 
-Mẫu này **không chứa token** và không tự thực hiện thay đổi. Khi triển khai thật cần xác định kế hoạch đã được duyệt và ai có thẩm quyền truy cập hệ thống.
+This sample **contains no tokens** and executes no changes. Real deployments must confirm an approved plan and proper system access authority.
 
-## 12. Phê duyệt ngoại lệ không phải đóng lỗ hổng
+## 12. Exception Approval Does Not Close a Vulnerability
 
-### 12.1. Cách xử lý F06 (legacy TLS)
+### 12.1. Handling F06 (Legacy TLS)
 
-Giả định portal A06 chỉ có thể nâng TLS sau khi nâng application server. Một requestor xin thêm **14 ngày** để chuẩn bị nâng cấp.
+Suppose portal A06 can upgrade TLS only after an application server upgrade. A requester asks for **14 days** to prepare the upgrade.
 
-Risk owner phải xem:
+The risk owner must verify:
 
-1. Baseline nguồn nào yêu cầu protocol tương ứng?
-2. Portal chỉ qua VPN? Có đường direct/alternate bypass?
-3. Có dữ liệu Confidential hoặc người dùng bên thứ ba liên quan?
-4. Liệu controls bù trừ (network, allowlist, monitoring) **đã test**?
-5. Có nghĩa vụ hợp đồng/pháp lý không thể tự miễn?
-6. Risk residual có nằm trong thẩm quyền và appetite?
-7. Có remediation plan, owner, expiry, triggers để revoke?
-8. Liệu hoạt động tiếp tục sau expiry sẽ xử lý thế nào?
+1. Which baseline source mandates the protocol?
+2. Is the portal VPN-only? Are there direct/alternate bypass paths?
+3. Are Confidential data or external third-party users involved?
+4. Have compensating controls (network, allowlist, monitoring) **been tested**?
+5. Are there non-waivable contractual/legal obligations?
+6. Does residual risk sit within delegated authority and appetite?
+7. Is there a remediation plan, owner, expiry, and revocation triggers?
+8. How will operation past expiry be handled?
 
-**Nếu được chấp thuận theo governance giả định**, F06 vẫn là **CONFIRMED_OPEN_WITH_APPROVED_EXCEPTION**, không trở thành VERIFIED_CLOSED. Ghi separate fields:
+**If approved under fictional governance**, F06 remains **CONFIRMED_OPEN_WITH_APPROVED_EXCEPTION**, not VERIFIED_CLOSED. Maintain separate fields:
 
-- **Finding/control status:** OPEN / condition chưa đạt.
-- **Risk decision status:** APPROVED_CONDITIONAL hoặc ACTIVE_APPROVED với hiệu lực.
-- **Expiry:** timestamp có timezone.
-- **Monitoring:** host/network/crypto config, threat signals, review cadence.
-- **Exit criteria:** TLS updated và tests/compatibility đạt.
+- **Finding/control status:** OPEN / condition unmet.
+- **Risk decision status:** APPROVED_CONDITIONAL or ACTIVE_APPROVED with validity bounds.
+- **Expiry:** timestamp with timezone.
+- **Monitoring:** host/network/crypto configs, threat signals, review cadence.
+- **Exit criteria:** TLS updated and tests/compatibility pass.
 
-### 12.2. Mẫu quyết định
+### 12.2. Decision Template
 
 ~~~yaml
 exception:
@@ -605,90 +605,90 @@ exception:
     rationale: null
     approved_at_utc: null
     expires_at_utc: null
-  remediation: "Upgrade server and retest TLS config by agreed deadline"
+  remediation: "Upgrade server and enforce approved TLS profile"
   revocation_triggers:
     - "Exposure changes or bypass detected"
     - "Control failure, incident or expiry"
 ~~~
 
-**PENDING_APPROVAL là chưa được chấp thuận.** Không tự gán ACTIVE cho template này. Trong phần kết quả dự án, có thể giả định đã được risk owner đúng thẩm quyền duyệt sau khi toàn bộ conditions được xác minh, nhưng đó phải là **một decision version mới**, không sửa lịch sử template rồi xóa bước review.
+**PENDING_APPROVAL means unapproved.** Never mark this template ACTIVE on your own. In project results, you may simulate approval by an authorized risk owner once conditions are verified, yet it must be recorded as **a new decision version**, never by overwriting the template and erasing review steps.
 
-## 13. Pha 6 — Triển khai remediation qua change/release assurance
+## 13. Phase 6 — Executing Remediation via Change/Release Assurance
 
-### 13.1. Vì sao sửa vulnerability cũng có thể tạo risk mới?
+### 13.1. Why Can Fixing a Vulnerability Create New Risks?
 
-- Nâng thư viện có thể gây lỗi parsing, backward compatibility.
-- Thu hẹp IAM có thể làm CI/CD không còn triển khai được.
-- Thay ingress DB có thể làm monitoring/backup không truy cập được.
-- Patch logging collector có thể đổi schema và tắt detection.
-- Rotate/revoke key có thể khiến backups cũ không thể decrypt.
-- Fix authz có thể chặn workflow hợp lệ nếu rule quá rộng.
-- Nâng TLS có thể làm clients cũ mất kết nối.
+- Upgrading a library can break parsing or backward compatibility.
+- Narrowing IAM can break CI/CD deployments.
+- Changing DB ingress can block monitoring or backups.
+- Patching a logging collector can alter schemas and break detection.
+- Rotating/revoking keys can make old backups unreadable.
+- Fixing authz can block legitimate workflows if rules are too strict.
+- Upgrading TLS can disconnect older legitimate clients.
 
-Vì vậy remediation cần có **pre-change impact analysis, approval, rollout plan, monitoring, rollback hoặc forward-fix và post-change verification**.
+Therefore remediation requires **pre-change impact analysis, approval, rollout plan, monitoring, rollback or forward-fix, and post-change verification**.
 
-### 13.2. Checklist trước thay đổi
+### 13.2. Pre-Change Checklist
 
-1. Xác định **effective vulnerable state** và phạm vi affected instances.
-2. Ghi expected state và source fix advisory/digest/version.
-3. Kiểm tra baseline: logs, service SLIs, auth tests, backups và dependencies.
-4. Chuẩn bị artifact bất biến hoặc commit được review.
-5. Rà soát thay đổi IAM, data flow, privacy, contract và recovery.
-6. Có positive/negative/failure tests tương ứng với finding.
-7. Chọn canary/batch và điều kiện stop/rollback.
-8. Có on-call, owner và phương án incident escalation.
-9. Chốt provenance/evidence contract và thử khả năng đọc source logs.
-10. Không để remediation ticket tự đóng khi CI job trả SUCCESS.
+1. Confirm **effective vulnerable state** and scope of affected instances.
+2. Document expected state and fix advisory/digest/version source.
+3. Capture baselines: logs, service SLIs, auth tests, backups, and dependencies.
+4. Prepare immutable artifacts or reviewed commits.
+5. Review changes to IAM, data flows, privacy, contracts, and recovery.
+6. Define positive/negative/failure tests matching the finding.
+7. Choose canary/batching and stop/rollback conditions.
+8. Assign on-call, owners, and incident escalation paths.
+9. Lock provenance/evidence contracts and verify source log readability.
+10. Never auto-close remediation tickets merely when CI jobs return SUCCESS.
 
-### 13.3. Trường hợp F07: patch logging collector
+### 13.3. Case F07: Patching the Logging Collector
 
-Một bản vá trên A07 có thể giải quyết vulnerability nhưng làm mất critical audit events. Bắt buộc test:
+A patch on A07 might resolve the vulnerability while dropping critical audit events. Mandatory tests:
 
-- Package version và process thực đã nạp build mới.
-- Agent/collector vẫn healthy và có least-privilege permissions.
-- Nguồn logs từ A01/A02 và các nguồn Critical khác đủ theo inventory.
+- Package version and running process actually loaded the new build.
+- Agent/collector stays healthy with least-privilege permissions.
+- Log sources from A01/A02 and other Critical assets match inventory.
 - Raw event → normalized fields → detection rule → alert/case.
-- Không có backlog, drop, duplicate vượt điều kiện.
-- Source-health cảnh báo khi collector hoặc parser lỗi.
-- Có fallback/rollback plan không làm mất dữ liệu lịch sử.
+- No unacceptable backlog, drops, or duplicates.
+- Source-health alerts trigger if collector or parser errors.
+- Fallback/rollback plan preserves historical data.
 
-**Finding F07 chỉ đóng sau khi xác minh cả vulnerability fixed và khả năng detection/assurance quan trọng không suy giảm.**
+**Finding F07 closes only after verifying both vulnerability remediation and intact critical detection/assurance capabilities.**
 
-## 14. Pha 7 — Retest và kiểm chứng hiệu lực thực tế
+## 14. Phase 7 — Retesting and Verifying Effective State
 
-### 14.1. Retest không đồng nghĩa quét lại một lần
+### 14.1. Retesting Is Not Just Running One Rescan
 
-Một scanner trở về “không thấy” có thể do:
+A scanner returning "not found" can happen because:
 
-- Credential bị thu hồi hoặc scan target không reachable.
-- Package được cập nhật nhưng process chưa restart.
-- Container image mới trong registry nhưng pods vẫn chạy digest cũ.
-- Network route thay khiến scanner không vào được, vulnerability còn.
-- Rule plugin bị disable hoặc scanner khác tiêu chí.
-- Asset bị đổi hostname/ID nên không còn match.
-- Dữ liệu test không đi đúng authz/data path.
-- Source monitoring lỗi làm control gap bị ẩn.
+- Credentials were revoked or the target became unreachable.
+- Package updated yet the running process never restarted.
+- New container image pushed to registry yet pods still run the old digest.
+- Network route changed blocking the scanner while the flaw persists.
+- Rule plugins were disabled or scanner criteria changed.
+- Asset hostname/ID changed so records stopped matching.
+- Test data bypassed the actual authz/data path.
+- Monitoring broke, hiding the control gap.
 
-Phải phân biệt **“condition fixed”** và **“not observed because assessment coverage insufficient”**.
+Distinguish **"condition fixed"** from **"not observed due to insufficient assessment coverage"**.
 
-### 14.2. Retest contract
+### 14.2. Retest Contract
 
-Một retest record phải có:
+A retest record must contain:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| **Finding ID / version** | Canonical finding, asset, path và rule/criterion. |
-| **Before state** | Vấn đề đã xác minh, source/timestamp. |
-| **Expected state** | Phiên bản/config/behavior sau fix. |
-| **Scope** | Tất cả affected assets, pods, accounts, regions và trust boundaries. |
-| **Methods** | Effective package/config check, authorized positive/negative tests, scan. |
-| **Evidence quality** | Tool/run/version, permissions, source health, sampling, time. |
-| **Function/regression checks** | Các luồng hợp lệ và phụ thuộc quan trọng vẫn hoạt động. |
-| **Result** | PASS/FAIL/INCONCLUSIVE/PARTIAL và giới hạn. |
-| **Reviewer** | Người có thẩm quyền và review timestamp. |
-| **Finding transition** | VERIFIED_CLOSED, OPEN, PENDING_RETEST, REOPENED tùy kết quả. |
+| **Finding ID / version** | Canonical finding, asset, path, and rule/criterion. |
+| **Before state** | Verified condition, source/timestamp. |
+| **Expected state** | Post-fix version/config/behavior. |
+| **Scope** | All affected assets, pods, accounts, regions, and trust boundaries. |
+| **Methods** | Effective package/config checks, authorized positive/negative tests, scans. |
+| **Evidence quality** | Tool/run/version, permissions, source health, sampling, timestamps. |
+| **Function/regression checks** | Legitimate flows and critical dependencies still work. |
+| **Result** | PASS/FAIL/INCONCLUSIVE/PARTIAL and limitations. |
+| **Reviewer** | Authorized person and review timestamp. |
+| **Finding transition** | VERIFIED_CLOSED, OPEN, PENDING_RETEST, REOPENED per outcome. |
 
-### 14.3. Mẫu retest F05
+### 14.3. Sample Retest for F05
 
 ~~~yaml
 retest:
@@ -715,43 +715,43 @@ retest:
   finding_transition: "VERIFIED_CLOSED"
 ~~~
 
-Mẫu này chỉ dùng **giá trị status giả định**. Trong hệ thống thật, các evidence refs phải trỏ tới records tồn tại, còn hiệu lực, đúng scope; nếu không, verdict là INCONCLUSIVE.
+This sample uses **fictional status values**. In real systems, evidence refs must point to active, valid, properly scoped records; otherwise verdict is INCONCLUSIVE.
 
-### 14.4. Quy tắc đóng, mở lại và exception
+### 14.4. Closure, Reopen, and Exception Rules
 
-- **VERIFIED_CLOSED:** root condition không còn trong scope, test phù hợp đạt, evidence đủ, reviewer xác nhận.
-- **OPEN:** finding confirmed còn tồn tại, kể cả khi đã có mitigation hoặc exception.
-- **PENDING_RETEST:** fix đã deploy nhưng evidence kiểm chứng chưa có/không đủ.
-- **REOPENED:** control/vulnerability xuất hiện lại hoặc retest cho thấy fail sau closure, cần lịch sử rõ.
-- **FALSE_POSITIVE_CLOSED:** chỉ khi có proof phủ định finding theo scope, không phải vì deadline.
-- **DUPLICATE_LINKED:** không tự tính thành fixed finding; parent/affected instance vẫn được theo dõi.
+- **VERIFIED_CLOSED:** root condition absent in scope, appropriate tests pass, sufficient evidence, reviewer confirms.
+- **OPEN:** confirmed finding persists, even with mitigations or exceptions.
+- **PENDING_RETEST:** fix deployed yet verification evidence is missing/insufficient.
+- **REOPENED:** control/vulnerability reappears or retest fails post-closure; preserve clear history.
+- **FALSE_POSITIVE_CLOSED:** only with refuting proof within scope, never due to deadlines.
+- **DUPLICATE_LINKED:** never counted as a fixed finding; parent/affected instances remain tracked.
 
-Một finding có thể bị đánh giá sai ban đầu; reclassification cần **reason và immutable history**, không xóa kết quả cũ khỏi evidence trail.
+An initial finding classification may be revised; reclassification requires **rationale and immutable history**, never deleting prior evidence trails.
 
-## 15. Pha 8 — Xác nhận kết quả và báo cáo theo thời gian
+## 15. Phase 8 — Confirming Outcomes and Reporting Over Time
 
-### 15.1. Ví dụ trạng thái kết thúc vòng đầu
+### 15.1. Example End-of-Cycle-1 State
 
-Giả sử sau một vòng xử lý, nhóm đã:
+Suppose after one remediation cycle, the team has:
 
-- Retest đạt **F02**, **F05** và **F07**.
-- **F01** được giảm exposure bằng network constraint nhưng package chưa vá.
-- **F03** và **F09** vẫn đang lên kế hoạch khắc phục.
-- **F06** có decision chấp thuận rủi ro có hạn sau review hợp lệ, condition vẫn tồn tại.
-- **F10** đang chờ nâng dependency dev.
-- **F04** và **F12** chưa đủ bằng chứng validation.
-- **F08** có proof false positive và **F11** được gắn duplicate_of F01.
+- Retested and passed **F02**, **F05**, and **F07**.
+- Reduced exposure on **F01** via network constraints while the package remains unpatched.
+- **F03** and **F09** still in remediation planning.
+- **F06** holds a valid time-bound risk acceptance after review; the condition remains.
+- **F10** awaits dev dependency upgrade.
+- **F04** and **F12** still lack validation evidence.
+- **F08** has false-positive proof and **F11** is linked `duplicate_of F01`.
 
-Bảng trạng thái:
+Status table:
 
-| Finding | Validation | Treatment/closure | Bằng chứng cần hiển thị |
+| Finding | Validation | Treatment/closure | Evidence to display |
 |---|---|---|---|
-| F01 | CONFIRMED | OPEN, mitigation đang áp dụng. | Vulnerable build còn, effective network restriction, patch plan. |
+| F01 | CONFIRMED | OPEN, mitigation active. | Vulnerable build persists, effective network restriction, patch plan. |
 | F02 | CONFIRMED | **VERIFIED_CLOSED**. | Authz negative tests, route coverage, release digest. |
-| F03 | CONFIRMED | OPEN. | Network effective policy và planned change. |
+| F03 | CONFIRMED | OPEN. | Effective network policy and planned change. |
 | F04 | PENDING_VALIDATION | OPEN_TRIAGE. | SBOM/runtime reachability pending. |
-| F05 | CONFIRMED | **VERIFIED_CLOSED**. | Least privilege effective state, revoke and tests. |
-| F06 | CONFIRMED | OPEN_WITH_EXCEPTION. | DoA decision, expiry, VPN/monitoring test, plan. |
+| F05 | CONFIRMED | **VERIFIED_CLOSED**. | Least-privilege effective state, revocation, and tests. |
+| F06 | CONFIRMED | OPEN_WITH_EXCEPTION. | DoA decision, expiry, VPN/monitoring tests, plan. |
 | F07 | CONFIRMED | **VERIFIED_CLOSED**. | Patch/runtime, log canary/detection tests. |
 | F08 | FALSE_POSITIVE | CLOSED_AS_FP. | Vendor patch provenance, package build. |
 | F09 | CONFIRMED | OPEN. | KMS grants, restore dependency plan. |
@@ -759,124 +759,124 @@ Bảng trạng thái:
 | F11 | DUPLICATE | LINKED_TO_F01. | Parent ID, dedup rationale. |
 | F12 | PENDING_VALIDATION | OPEN_TRIAGE. | Admin path and effective auth evidence missing. |
 
-### 15.2. Tính metrics của vòng đầu
+### 15.2. Computing First-Cycle Metrics
 
-Từ **8 findings confirmed**, có **3 verified closed**:
+Out of **8 confirmed findings**, **3 are verified closed**:
 
 \[
 \text{Verified remediation closure rate}
 =\frac{3}{8}\times100\% = 37.5\%
 \]
 
-Có **5/8 = 62,5% confirmed vẫn open**, gồm F01, F03, F06, F09 và F10. F06 có ngoại lệ không biến nó thành closed.
+**5/8 = 62.5% confirmed remain open**, comprising F01, F03, F06, F09, and F10. F06 holding an exception does not make it closed.
 
-**12 raw records** không phải mẫu số của remediation closure: 1 duplicate, 1 false positive và 2 pending validation có semantics khác.
+**12 raw records** is not the remediation closure denominator: 1 duplicate, 1 false positive, and 2 pending validation have different semantics.
 
-Chương trình vẫn phải báo **2 pending validation** riêng; nếu chỉ báo “đã đóng 3 trong 8” mà không nói 2 unknowns, kết luận có thể bị hiểu sai.
+The program must still report **2 pending validation** separately; reporting only "closed 3 of 8" without mentioning 2 unknowns misleads readers.
 
-### 15.3. Trạng thái xử lý không thay thế risk trend
+### 15.3. Remediation Status Does Not Replace Risk Trend
 
-Việc F02 được fix tốt hơn F10 chưa fix có thể giảm risk nghiêm trọng ngay cả khi tỷ lệ đóng còn thấp. Ngược lại, một dashboard có 90% tickets closed nhưng còn F01 trên internet gateway phải hiển thị **critical residual exposure**.
+Fixing F02 outweighs leaving F10 unfixed and can slash critical risk even while closure rates look low. Conversely, a dashboard showing 90% closed tickets while F01 sits exposed on the internet gateway must flag **critical residual exposure**.
 
-Một báo cáo hiệu quả nên nêu:
+An effective report highlights:
 
-- Critical/high open findings và attack-path impacts.
+- Critical/high open findings and attack-path impacts.
 - Confirmed vs pending vs false positives/duplicates.
-- Exposure đã giảm bằng biện pháp nào, có evidence và expiry không.
-- Findings đã được retest và những nơi unknown.
-- SLA/overdue tính theo ngày và theo risk.
-- Quyết định risk owner cần thực hiện, chủ sở hữu và hành động tiếp theo.
+- How exposure was reduced, with evidence and expiry.
+- Retested findings versus unknown areas.
+- SLA/overdue status by days and by risk.
+- Decisions needed from risk owners, accountable owners, and next actions.
 
-## 16. SLA, tuổi finding và cách báo cáo những mốc chưa đạt
+## 16. SLAs, Finding Age, and Reporting Missed Milestones
 
-### 16.1. Cần định nghĩa nhiều mốc thời gian khác nhau
+### 16.1. Define Multiple Distinct Timestamps
 
-Một finding có thể có:
+A finding can track:
 
-- **first_seen_at:** thời điểm nguồn đầu tiên quan sát điều kiện, có thể khác thời điểm bắt đầu tồn tại thực tế.
-- **detected_at:** thời điểm vulnerability program nhận dữ liệu.
-- **validated_at:** thời điểm được xác minh thành confirmed.
-- **triaged_at:** thời điểm priority/risk được quyết định.
-- **assigned_at:** thời điểm owner nhận công việc.
-- **containment_at:** thời điểm giảm exposure khi rủi ro cần xử lý ngay.
-- **fix_deployed_at:** thời điểm thay đổi được áp vào hệ thống.
-- **retest_at:** thời điểm reviewer xác minh effective state và criterion.
-- **verified_closed_at:** thời điểm finding được đóng có bằng chứng.
-- **exception_approved_at / expires_at:** mốc quyết định chấp nhận residual risk.
+- **first_seen_at:** when a source first observed the condition, potentially later than actual introduction.
+- **detected_at:** when the vulnerability program ingested the data.
+- **validated_at:** when confirmed.
+- **triaged_at:** when priority/risk was decided.
+- **assigned_at:** when the owner accepted the task.
+- **containment_at:** when exposure was reduced for urgent risks.
+- **fix_deployed_at:** when the change hit the system.
+- **retest_at:** when the reviewer verified effective state and criteria.
+- **verified_closed_at:** when closed with supporting evidence.
+- **exception_approved_at / expires_at:** residual-risk acceptance window.
 
-**SLA clock** phải có nguồn policy và trạng thái được định nghĩa: bắt đầu từ first_seen, validated hay risk-accepted time? Có tạm dừng khi chờ vendor, không có maintenance window hay không? Ai có quyền thay đổi priority/deadline?
+**SLA clocks** need a defined policy source and start trigger: first_seen, validated, or risk-accepted time? Does the clock pause awaiting vendors or maintenance windows? Who may alter priority/deadlines?
 
-Không có một quy tắc thời gian chung cho mọi tổ chức. Trong lab, chọn **confirmed_at** làm mốc giả định của SLA remediation, nhưng vẫn ghi **first_seen_at** để đánh giá thời gian phơi nhiễm trước triage. Với P0, mục tiêu containment được xử lý riêng và nhanh hơn thời hạn full remediation.
+No single timing rule fits every organization. In this lab, use **confirmed_at** as the fictional remediation SLA start, while keeping **first_seen_at** to track pre-triage exposure duration. For P0, containment targets run separately and faster than full remediation deadlines.
 
-### 16.2. Ví dụ tính deadline
+### 16.2. Deadline Calculation Example
 
-Giả sử một P1 được xác nhận lúc **2026-11-28T00:00:00Z**, policy nội bộ giả định cho **7 ngày** để khắc phục:
+Suppose a P1 is confirmed at **2026-11-28T00:00:00Z** under a fictional internal policy allowing **7 days** to remediate:
 
-- Deadline P1: **2026-12-05T00:00:00Z**.
-- Deadline P2 nếu 30 ngày: **2026-12-28T00:00:00Z**.
-- Deadline P3 nếu 90 ngày: **2027-02-26T00:00:00Z**.
-- Với P0, mục tiêu containment **24 giờ** từ cùng mốc: **2026-11-29T00:00:00Z**, nhưng không suy rằng mọi fix hoàn chỉnh đều phải xong đúng thời điểm này nếu policy chia các loại mốc.
+- P1 deadline: **2026-12-05T00:00:00Z**.
+- P2 deadline if 30 days: **2026-12-28T00:00:00Z**.
+- P3 deadline if 90 days: **2027-02-26T00:00:00Z**.
+- For P0, a **24-hour** containment target from the same start gives **2026-11-29T00:00:00Z**, without implying full remediation must finish then if policy separates milestones.
 
-Giả sử F05 hoàn tất retest ngày **2026-11-29T07:00:00Z**. Nếu deadline được đặt cho **full remediation 24 giờ**, retest này quá 7 giờ, trừ khi chính sách có điều kiện khác; nếu đó chỉ là deadline **containment**, phải kiểm tra thời điểm kiểm soát tạm được thực thi, **không dùng retest time để suy ra containment**.
+Suppose F05 finishes retesting on **2026-11-29T07:00:00Z**. If the deadline was **24 hours for full remediation**, this retest is 7 hours late unless policy grants exceptions; if the deadline was **containment** only, check when temporary controls took effect—**never infer containment time from retest time**.
 
-### 16.3. Các loại overdue và aging
+### 16.3. Overdue and Aging Metrics
 
-| Chỉ số | Công thức ý nghĩa | Lưu ý |
+| Metric | Semantic formula | Notes |
 |---|---|---|
-| **Finding age** | Từ mốc bắt đầu đã công bố tới thời điểm báo cáo/verified close. | Một issue có thể tồn tại trước khi được quan sát. |
-| **Time to triage** | validated_at - detected_at. | Không tính các finding chưa có validated_at như 0. |
-| **Time to containment** | containment_at - confirmed_at, theo chính sách. | Containment không có nghĩa issue đã fixed. |
-| **Time to verified remediation** | verified_closed_at - mốc quy định. | Dùng timestamp của retest/approval, không ticket Done. |
-| **Overdue count** | Số confirmed open vượt deadline hợp lệ. | Ngoại lệ không tự xóa finding; vẫn báo risk aging. |
-| **High-risk exposure duration** | Khoảng rủi ro còn ảnh hưởng theo các observation/evidence windows. | Không biết thời điểm bắt đầu thì ghi uncertainty. |
+| **Finding age** | From published start timestamp to report/verified close. | Issues may predate initial observation. |
+| **Time to triage** | validated_at - detected_at. | Never count findings lacking validated_at as 0. |
+| **Time to containment** | containment_at - confirmed_at, per policy. | Containment does not mean fixed. |
+| **Time to verified remediation** | verified_closed_at - policy start trigger. | Use retest/approval timestamps, not ticket Done. |
+| **Overdue count** | Confirmed open findings past valid deadlines. | Exceptions do not delete findings; continue tracking risk aging. |
+| **High-risk exposure duration** | Window risk remained active per observations/evidence. | Record uncertainty if true start time is unknown. |
 
-### 16.4. Thay priority không phải xóa lịch sử
+### 16.4. Changing Priority Must Not Erase History
 
-Nếu F03 từ P1 được đánh giá lại thành P2 sau khi kiểm chứng effective network isolation:
+If F03 is re-evaluated from P1 to P2 after verifying effective network isolation:
 
-1. Lưu **old priority, new priority, changed_at, reviewer và rationale**.
-2. Đính kèm test của controls bù trừ.
-3. Xem policy có cho phép chỉnh SLA từ mốc mới không.
-4. Báo cáo số ngày issue đã ở trạng thái P1 trước thay đổi.
-5. Nếu controls mất hiệu lực, trigger re-triage ngay.
+1. Store **old priority, new priority, changed_at, reviewer, and rationale**.
+2. Attach tests of the compensating controls.
+3. Check whether policy permits resetting the SLA clock from the new timestamp.
+4. Report how many days the issue spent at P1 prior to the change.
+5. If compensating controls degrade, trigger immediate re-triage.
 
-Không chỉnh sửa trường first_seen/confirmed_time hoặc priority history để làm mất overdue cũ.
+Never alter `first_seen/confirmed_time` or priority history to hide past overdue status.
 
-## 17. Evidence-first: chứng minh từng bước của vulnerability cycle
+## 17. Evidence-First: Proving Every Step of the Vulnerability Cycle
 
-### 17.1. Evidence không phải chỉ là ảnh scanner
+### 17.1. Evidence Is More Than a Scanner Screenshot
 
-Một hồ sơ tốt cho finding F05 có thể gồm:
+A strong dossier for finding F05 includes:
 
-| Claim | Phương pháp | Evidence phù hợp |
+| Claim | Method | Suitable evidence |
 |---|---|---|
-| **Finding existed** | Xem effective IAM permissions của runner. | IAM export có version, principal ID, timestamp, query. |
-| **Risk đáng ưu tiên** | Đánh giá deployment scope, business criticality, credential paths. | CI/CD architecture, risk assessment và inventory. |
-| **Treatment authorized** | Xác minh change/request và người phê duyệt. | CR, approver/DoA record, risk decision. |
-| **Fix deployed** | Xem effective permission của principal đang thực sự được dùng. | Runtime IAM policy/trust, deployment identity mapping. |
-| **Control works** | Test hành vi cần quyền và hành vi ngoài quyền. | Positive/negative tests, audit trail, no side effects. |
-| **Old credential revoked** | Kiểm tra trạng thái/lifecycle theo cơ chế được ủy quyền. | Revocation event, credential ID metadata, denied auth test. |
-| **Detection retained** | Tạo sự kiện có kiểm soát và theo dõi đến case nếu yêu cầu. | Raw audit, rule version, case delivery timestamps. |
-| **Closure valid** | Independent reviewer kết luận theo criterion. | Retest result, reviewer decision và evidence index. |
+| **Finding existed** | Inspect runner's effective IAM permissions. | Versioned IAM export, principal ID, timestamp, query. |
+| **Risk warranted priority** | Assess deployment scope, criticality, credential paths. | CI/CD architecture, risk assessment, and inventory. |
+| **Treatment authorized** | Verify change/request and approvers. | CR, approver/DoA record, risk decision. |
+| **Fix deployed** | Inspect effective permissions of the active principal. | Runtime IAM policy/trust, deployment identity mapping. |
+| **Control works** | Test authorized and unauthorized actions. | Positive/negative tests, audit trail, no side effects. |
+| **Old credential revoked** | Check lifecycle/status via authorized mechanism. | Revocation event, credential metadata, denied auth test. |
+| **Detection retained** | Emit controlled event and trace to case if required. | Raw audit, rule version, case delivery timestamps. |
+| **Closure valid** | Independent reviewer concludes against criteria. | Retest result, reviewer decision, and evidence index. |
 
-**Một bản vá hoặc policy mới chỉ chứng minh một phần treatment**. Muốn bảo đảm closure, cần actual state và behavior, source health, đúng phạm vi, các assumptions/limitations.
+**A patch or new policy proves only part of treatment.** Valid closure requires actual state and behavior, source health, accurate scope, and documented assumptions/limitations.
 
-### 17.2. Chuỗi Claim–Argument–Evidence
+### 17.2. Claim–Argument–Evidence Chain
 
 ~~~mermaid
 flowchart TD
-    G0["G0: Vulnerability cycle quản lý đúng các findings ưu tiên trong scope"]
+    G0["G0: Vulnerability cycle properly manages prioritized findings in scope"]
     S["Strategy: population + correctness + risk + treatment + verified closure"]
-    G1["G1: Asset and finding population có thể đối chiếu"]
-    G2["G2: Validation/priority phản ánh evidence và risk"]
-    G3["G3: Treatment decisions có owner/approval/deadline"]
-    G4["G4: Changes/controls đạt tiêu chí và không gây regression trọng yếu"]
-    G5["G5: Closure/reopen có retest & history đáng tin"]
+    G1["G1: Asset and finding population reconcilable"]
+    G2["G2: Validation/priority reflect evidence and risk"]
+    G3["G3: Treatment decisions have owners/approvals/deadlines"]
+    G4["G4: Changes/controls meet criteria without major regression"]
+    G5["G5: Closure/reopen have trustworthy retests & history"]
     E1["Inventory reconciliation + source/scan health"]
-    E2["Raw scans, advisory, runtime proof, risk assessment"]
+    E2["Raw scans, advisories, runtime proof, risk assessments"]
     E3["Tickets, exceptions, change approvals"]
     E4["Effective state, positive/negative/recovery tests"]
-    E5["Retest evidence, reviewer, state transition audit"]
+    E5["Retest evidence, reviewers, state transition audits"]
     G0 --> S
     S --> G1
     S --> G2
@@ -890,44 +890,44 @@ flowchart TD
     G5 --> E5
 ~~~
 
-**Warrant:** Khi population và nguồn có độ tin cậy phù hợp, findings được phân loại chính xác, risk quyết định treatment đúng thẩm quyền, fixes được thực thi an toàn và kiểm tra lại có bằng chứng, tổ chức có cơ sở khẳng định vulnerability cycle **được thực hiện có kiểm soát trong phạm vi đã xác định**.
+**Warrant:** When population and sources have suitable reliability, findings are accurately validated, risks drive authorized treatment decisions, fixes execute safely, and retests provide evidence, the organization can assert the vulnerability cycle **is operating under control within defined scope**.
 
-Kết luận ấy **không chứng minh không còn lỗ hổng chưa phát hiện** hoặc hệ thống an toàn tuyệt đối.
+That conclusion **does not prove zero undiscovered vulnerabilities** or absolute system security.
 
-### 17.3. Defeaters: điều có thể khiến claim bị bác bỏ
+### 17.3. Defeaters: Conditions That Can Refute the Claim
 
-- Scanner bỏ một account/region hoặc không có quyền đọc packages.
-- Asset ID trùng khiến việc dedup gộp hai tài sản khác nhau.
-- Vendor advisory không áp dụng với build đã patch/backport.
-- “Unreachable” chỉ đúng từ mạng scanner, còn đường khác vẫn mở.
-- Fix hiện diện trong image registry nhưng runtime chưa nạp.
-- Negative authz test đi qua UI thay vì endpoint API trực tiếp cần bảo vệ.
-- Security logging mất event khi patch collector.
-- Approved exception hết hạn nhưng dashboard vẫn coi risk accepted.
-- Retest trên staging không giống production trong khi claim là production.
-- Ticket được đóng tự động khi scanner không có response.
-- Một incident mới thay đổi exploitability nhưng risk priority không được cập nhật.
+- Scanner skipped an account/region or lacked package-read rights.
+- Duplicate asset IDs caused dedup to merge two distinct assets.
+- Vendor advisory did not apply to a patched/backported build.
+- "Unreachable" held only from the scanner's network while another path stayed open.
+- Fix sits in the image registry while runtime hasn't reloaded it.
+- Negative authz test hit the UI instead of the direct API endpoint requiring protection.
+- Security logging dropped events when the collector was patched.
+- Approved exception expired while dashboards still showed risk accepted.
+- Retest ran on staging differing from production while claiming production.
+- Ticket auto-closed when a scanner timed out without response.
+- A new incident changed exploitability without updating risk priority.
 
-**Assurance càng mạnh khi chủ động thử tìm những defeaters quan trọng**, không chỉ gom bằng chứng ủng hộ kết luận mong muốn.
+**Assurance grows stronger when actively hunting these defeaters**, rather than collecting only evidence supporting the desired conclusion.
 
-## 18. Evidence index và bảo toàn lịch sử
+## 18. Evidence Index and Preserving History
 
-### 18.1. Evidence metadata contract
+### 18.1. Evidence Metadata Contract
 
-Mỗi evidence record cần có:
+Every evidence record should include:
 
 - **Evidence ID**, finding ID, asset/control/requirement ID.
 - **Source type:** scanner, cloud API, SBOM, CI artifact, log, ticket, test.
-- **Collection method, tool version, rule/query ID** và permissions được sử dụng.
-- **Observed_at, collected_at, reviewed_at** với timezone nhất quán.
-- **Population và scope:** region, cluster, workload, image digest, principal.
-- **Expected vs actual** và test run ID khi là behavioral evidence.
-- **Coverage/source-health**, lỗi, sampling, pagination và unknowns.
-- **Provenance/integrity**, transformation và khả năng truy vết về raw record.
-- **Access classification/retention**, redaction và người được xem.
-- **Linked decision, finding status, reviewer, exceptions/retest**.
+- **Collection method, tool version, rule/query ID**, and permissions used.
+- **Observed_at, collected_at, reviewed_at** with consistent timezone.
+- **Population and scope:** region, cluster, workload, image digest, principal.
+- **Expected vs actual** and test run ID for behavioral evidence.
+- **Coverage/source health**, errors, sampling, pagination, and unknowns.
+- **Provenance/integrity**, transformations, and traceability back to raw records.
+- **Access classification/retention**, redaction, and authorized viewers.
+- **Linked decisions, finding statuses, reviewers, exceptions/retests**.
 
-### 18.2. Cấu trúc evidence package giả định
+### 18.2. Fictional Evidence Package Structure
 
 ~~~text
 vulnerability-cycle/2026-11-orderbridge/
@@ -960,125 +960,125 @@ vulnerability-cycle/2026-11-orderbridge/
     reviewer-signoff.md
 ~~~
 
-Đây là **cấu trúc tham khảo**, không phải yêu cầu tạo các tệp mới trong bài học. Evidence có thể được giữ tại hệ thống GRC/ticket/SIEM và nối bằng links an toàn. **Không copy credentials hoặc raw PII vào repository để làm minh chứng.**
+This is a **reference structure**, not a requirement to create new files in this lesson. Evidence may live in GRC/ticket/SIEM tools connected via secure links. **Never copy credentials or raw PII into repositories as proof.**
 
-### 18.3. Khi nào evidence cũ không còn hiệu lực?
+### 18.3. When Does Old Evidence Become Invalid?
 
-- Artifact, dependency hoặc runtime version thay.
-- Asset chuyển network exposure, region, tenant hoặc business criticality.
-- Scanner rule hoặc vendor advisory thay applicability.
-- IAM trust/roles/service principal bị đổi.
-- Monitoring source/parser bị thay và không còn khả năng đọc lịch sử.
-- Mitigation như firewall/allowlist bị tắt hoặc drift.
-- Exception hết hạn.
-- Risk scenario có exploitation/incident signal mới.
+- Artifact, dependency, or runtime version changes.
+- Asset changes network exposure, region, tenant, or business criticality.
+- Scanner rules or vendor advisories alter applicability.
+- IAM trusts/roles/service principals change.
+- Monitoring sources/parsers change and lose historical queryability.
+- Mitigations like firewalls/allowlists are disabled or drift.
+- Exceptions expire.
+- Risk scenarios gain new exploitation/incident signals.
 
-**Thời hạn validity phải theo control và tốc độ thay đổi**, không thể đặt tất cả finding evidence chung một hạn tùy ý.
+**Validity duration must depend on the control and rate of change**, never applying one arbitrary expiry across all finding evidence.
 
-## 19. Những finding khó: xử lý đúng thay vì ép thành PASS/FAIL
+## 19. Tough Findings: Handle Accurately Rather Than Forcing PASS/FAIL
 
-### 19.1. Transitive dependency có trong SBOM nhưng chưa reachable (F04)
+### 19.1. Transitive Dependency in SBOM Not Yet Reachable (F04)
 
-Bài tập yêu cầu:
+The exercise requires:
 
-1. Xác định artifact digest và dependency tree.
-2. Xem affected version range theo advisory đáng tin.
-3. Đối chiếu build/runtime được triển khai, không chỉ lockfile dev.
-4. Xem feature/function bị ảnh hưởng có được enable và gọi không.
-5. Xem các controls làm giảm attack path và nguồn evidence.
-6. Quyết định confirmed/potential/not applicable theo quy tắc.
-7. Nếu còn uncertainty có tác động lớn, giữ **PENDING_VALIDATION** và deadline/owner.
-8. Nếu patch an toàn và khả thi, có thể chọn remediation sớm ngay khi validation chưa hoàn tất; vẫn ghi rõ lý do.
+1. Identify artifact digest and dependency tree.
+2. Check affected version range against credible advisories.
+3. Reconcile against the deployed build/runtime, not just dev lockfiles.
+4. Check whether the affected feature/function is enabled and invoked.
+5. Inspect controls narrowing attack paths and evidence sources.
+6. Decide confirmed/potential/not applicable per rules.
+7. If high-impact uncertainty remains, keep **PENDING_VALIDATION** with deadline/owner.
+8. If patching is safe and feasible, you may remediate proactively even before validation finishes; record rationale clearly.
 
-**Không thể suy từ “không có đường reachable thấy được” sang “không có vulnerability”** nếu kiểm tra chưa đủ hoặc không có instrumentation phù hợp.
+**Never jump from "no visible reachable path" to "no vulnerability"** if inspection was shallow or lacks proper instrumentation.
 
-### 19.2. Vendor backport (F08)
+### 19.2. Vendor Backport (F08)
 
-Một upstream version string có thể nằm trong danh sách vulnerable nhưng downstream vendor đã áp security fix mà không đổi major/minor version theo cách scanner dự kiến.
+An upstream version string may appear on a vulnerable list while the downstream vendor applied security fixes without bumping major/minor versions the way scanners expect.
 
-Để kết luận false positive:
+To conclude false positive:
 
-- Vendor documentation xác nhận fix cho **exact package/build**.
-- Installed package identity/build thực khớp.
-- Runtime đang sử dụng build đó.
-- Ngữ cảnh affected code/feature phù hợp với fix.
-- Reviewer lưu cả raw scan và rationale.
-- Có trigger đánh giá lại khi image/package/base OS đổi.
+- Vendor documentation confirms the fix for the **exact package/build**.
+- Actual installed package identity/build matches.
+- Runtime uses that exact build.
+- Affected code/feature context aligns with the fix.
+- Reviewer archives both raw scan and rationale.
+- Reassessment triggers exist when images/packages/base OS change.
 
-Nếu thiếu một trong các bằng chứng trọng yếu, status có thể là **PENDING_VALIDATION**, không phải FP chỉ vì người vận hành nói “đã vá rồi”.
+If a key piece of evidence is missing, keep **PENDING_VALIDATION**, not FP merely because an operator says "already patched".
 
-### 19.3. Network mitigation có thể bị bypass (F01/F03)
+### 19.3. Network Mitigation Can Be Bypassed (F01/F03)
 
-Giảm exposure bằng network rule đòi:
+Reducing exposure with network rules demands:
 
-- Effective policy, không chỉ planned change.
-- Source/destination scope và precedence.
-- Đường alternate như proxy, service mesh, peering, admin routes.
-- Authorized allow/deny tests với test fixtures phù hợp.
-- Monitoring khi rule drift và alert logic.
-- Ảnh hưởng tới chức năng/backup/logging của service.
+- Effective policy, not just planned changes.
+- Source/destination scope and rule precedence.
+- Alternate paths like proxies, service meshes, peering, admin routes.
+- Authorized allow/deny tests using proper fixtures.
+- Drift monitoring and alert logic.
+- Impact checks on service functionality/backups/logging.
 
-**Network isolation không đồng nghĩa library đã được patch**, và các kết quả “không reachable từ scanner” không chứng minh tất cả attack paths đều bị chặn.
+**Network isolation does not mean the library is patched**, and "unreachable from scanner" does not prove every attack path is blocked.
 
-### 19.4. Backup/KMS permissions (F09)
+### 19.4. Backup/KMS Permissions (F09)
 
-Nếu cần thu hẹp key permissions:
+When narrowing key permissions:
 
-- Kiểm tra principals có quyền decrypt/wrap/key administration.
-- Phân biệt production, recovery và emergency roles.
-- Review lịch sử dùng key khi có cơ sở điều tra.
-- Lập phương án rollback/forward-fix có tính đến encrypted backups cũ.
-- Kiểm tra **effective permission deny** đối với principal ngoài scope.
-- Thực hiện authorized restore/decrypt test trong môi trường an toàn.
-- Bảo đảm source audit/KMS logs và DR runbook còn hoạt động.
-- Chỉ close finding khi least privilege và recovery objectives được chứng minh.
+- Inspect principals holding decrypt/wrap/key administration rights.
+- Separate production, recovery, and emergency roles.
+- Review key usage history where investigative grounds exist.
+- Build rollback/forward-fix plans accounting for old encrypted backups.
+- Verify **effective permission denies** for out-of-scope principals.
+- Run authorized restore/decrypt tests in a safe environment.
+- Ensure audit/KMS logs and DR runbooks stay operational.
+- Close the finding only once both least privilege and recovery objectives are proven.
 
-**Fix IAM nhưng làm mất khả năng restore** có thể tạo risk nghiêm trọng hơn finding cũ.
+**Fixing IAM while breaking restore capability** can create a worse risk than the original finding.
 
-### 19.5. Application authorization bug (F02)
+### 19.5. Application Authorization Bug (F02)
 
-Nếu một test synthetic chứng minh route trả dữ liệu tenant khác:
+When a synthetic test proves a route returns another tenant's data:
 
-1. Chặn hoặc giới hạn path theo thẩm quyền nếu có khả năng ảnh hưởng thật.
-2. Điều tra **scope của các routes và data classes**, không dừng ở một test ID.
-3. Cân nhắc IR khi có dấu hiệu access trái phép thực tế.
-4. Sửa server-side object-level authorization với behavior deny đúng.
-5. Chạy positive test cho người có quyền và negative test cho cross-tenant.
-6. Kiểm tra export, batch, filter, cache hoặc alternate endpoints liên quan.
-7. Xác minh audit có actor, target, resource, outcome.
-8. Ghi limitation: test scope, identities, tenant fixtures và thời kỳ.
-9. Retest sau deploy trên đúng release/region/route và có reviewer.
-10. Đóng finding riêng; giữ incident/finding history nếu có hậu quả trước fix.
+1. Block or restrict the path under proper authority if real exposure is plausible.
+2. Investigate the **scope of related routes and data classes**; do not stop at one test ID.
+3. Consider IR if signs of real unauthorized access exist.
+4. Fix server-side object-level authorization with proper deny behavior.
+5. Run positive tests for authorized users and negative cross-tenant tests.
+6. Check exports, batches, filters, caches, or related alternate endpoints.
+7. Verify audits log actor, target, resource, and outcome.
+8. Record limitations: test scope, identities, tenant fixtures, and periods.
+9. Retest post-deploy across exact release/region/routes with a reviewer.
+10. Close finding separately; retain incident/finding history if pre-fix impact existed.
 
-Không dùng test trái phép trên dữ liệu người dùng thật để tạo minh chứng.
+Never run unauthorized tests on real customer data to generate proof.
 
-## 20. Bộ test phát hiện lỗi của chính workflow vulnerability cycle
+## 20. Test Suite Detecting Bugs in the Vulnerability Cycle Workflow Itself
 
-Chất lượng quy trình cần **negative tests**, giống như controls kỹ thuật.
+Process quality needs **negative tests**, just like technical controls.
 
-| Test ID | Lỗi cố ý đưa vào dữ liệu lab | Kết quả mong đợi |
+| Test ID | Intentional flaw injected into lab data | Expected outcome |
 |---|---|---|
-| **WF-01** | Bỏ A09 khỏi target list nhưng giữ trong authoritative inventory. | Assessment coverage giảm, không báo “0 findings” cho A09. |
-| **WF-02** | Nhập F11 như finding độc lập dù trùng F01. | Dedup phát hiện hoặc reviewer tạo linkage. |
-| **WF-03** | Đánh dấu F08 là FP mà không có vendor/build evidence. | Không cho verified FP closure. |
-| **WF-04** | Đánh dấu F04 false positive chỉ vì chưa thấy reachable path. | Yêu cầu validation/risk review, giữ uncertainty. |
-| **WF-05** | Chuyển F05 sang CLOSED sau khi change ticket Done nhưng test chưa chạy. | Workflow chặn, giữ PENDING_RETEST. |
-| **WF-06** | F06 exception đã hết hạn nhưng finding được tính closed. | Không tính closure; tạo alert/escalation. |
-| **WF-07** | Scanner mất quyền truy cập A01 và không thấy vulnerability. | Assessment status INCONCLUSIVE, không tự close F01. |
-| **WF-08** | Fix F07 xong nhưng log canary không tới SIEM. | Không cấp acceptance, tạo/regress finding. |
-| **WF-09** | F02 được fix trong region A nhưng region B còn route lỗi. | Không close global finding; ghi affected instance còn OPEN. |
-| **WF-10** | Reopen F03 sau policy drift nhưng ghi đè ngày closure cũ. | Giữ transition history và ngày reopen. |
-| **WF-11** | Risk analyst không có quyền chấp nhận P0 tự approve exception. | Chặn escalation sai quyền, kiểm tra DoA. |
-| **WF-12** | Priority thay nhưng SLA report không giữ version lịch sử. | Data-quality finding, yêu cầu audit trail. |
-| **WF-13** | Quét lại chỉ vào A01/A02 vì các tài sản còn lại offline. | Scope metrics hiển thị coverage thiếu, không suy hệ thống sạch. |
-| **WF-14** | Dòng từ scanner có asset ID không khớp inventory. | UNKNOWN_ID queue, không tự drop. |
-| **WF-15** | Một asset đã decommission nhưng vẫn đang có traffic. | Kiểm tra decommission evidence, chưa tự N/A. |
+| **WF-01** | Drop A09 from target list while keeping it in authoritative inventory. | Assessment coverage drops; never report "0 findings" for A09. |
+| **WF-02** | Ingest F11 as an independent finding despite matching F01. | Dedup catches it or reviewer creates linkage. |
+| **WF-03** | Mark F08 FP without vendor/build evidence. | Block verified FP closure. |
+| **WF-04** | Mark F04 false positive solely because no reachable path was seen. | Require validation/risk review; preserve uncertainty. |
+| **WF-05** | Flip F05 to CLOSED after change ticket Done without running tests. | Workflow blocks; stays PENDING_RETEST. |
+| **WF-06** | F06 exception expired yet finding counts as closed. | Do not count closed; trigger alert/escalation. |
+| **WF-07** | Scanner loses access to A01 and sees zero vulnerabilities. | Assessment status INCONCLUSIVE; never auto-close F01. |
+| **WF-08** | F07 fixed yet log canary never reaches SIEM. | Deny acceptance; open/regress finding. |
+| **WF-09** | F02 fixed in region A while region B keeps flawed route. | Do not close global finding; keep affected instance OPEN. |
+| **WF-10** | Reopen F03 after policy drift yet overwrite old closure date. | Preserve transition history and reopen date. |
+| **WF-11** | Risk analyst lacking P0 authority self-approves exception. | Block unauthorized approval; enforce DoA. |
+| **WF-12** | Priority changes without preserving SLA history versions. | Data-quality finding requiring audit trail. |
+| **WF-13** | Rescan hits only A01/A02 because other assets are offline. | Scope metrics show coverage gap; do not declare system clean. |
+| **WF-14** | Scanner row has asset ID absent from inventory. | Route to UNKNOWN_ID queue; never silently drop. |
+| **WF-15** | Asset marked decommissioned yet still receives traffic. | Verify decommission evidence; do not auto-mark N/A. |
 
-Các test trên **chỉ thay đổi dữ liệu/fixtures trong lab**. Không cố ý tắt monitoring, cấp quyền trái policy hoặc tạo lỗ hổng trong production.
+These tests **mutate lab data/fixtures only**. Never intentionally disable monitoring, grant unauthorized privileges, or create vulnerabilities in production.
 
-## 21. Mini-lab xử lý dữ liệu và tính KPI bằng Python
+## 21. Python Mini-Lab for Data Processing and KPI Calculation
 
-Đoạn mã dưới đây là **ví dụ tự chứa, chỉ phân tích dữ liệu cố định trong bộ nhớ**, không quét mạng, không kết nối dịch vụ và không ghi file. Người học có thể sao chép vào môi trường Python phù hợp nếu muốn kiểm tra các phép tính.
+The snippet below is a **self-contained example analyzing fixed in-memory data only**—no network scans, service connections, or file writes. Learners may copy it into a suitable Python environment to verify calculations.
 
 ~~~python
 from collections import Counter
@@ -1144,74 +1144,74 @@ print(f"Verified closure rate: {rate:.1f}%")
 # Verified closure rate: 37.5%
 ~~~
 
-### 21.1. Giới hạn của đoạn mã
+### 21.1. Limitations of the Code
 
-Mã trên **không** xác minh rằng các trạng thái được khai báo là đúng. Nó chỉ tính một metric từ **dữ liệu giả định đã được triage**.
+The code **does not** verify whether declared statuses are accurate. It simply computes metrics from **fictional already-triaged data**.
 
-Một hệ thống thật phải kiểm tra:
+A real system must verify:
 
-- Mỗi row có valid asset/canonical IDs, không bị đếm trùng.
-- Kết luận FP, closure và exception có evidence và reviewer.
-- Các thời điểm phù hợp với deadline.
-- Phân biệt affected instances và canonical finding.
-- Populations/scan coverage của các assets chưa có findings.
-- Một status “VERIFIED_CLOSED” có thực sự có retest result đúng scope.
-- Các record thay đổi qua các snapshot và audit history.
+- Every row has valid asset/canonical IDs without double-counting.
+- FP, closure, and exception conclusions have evidence and reviewers.
+- Timestamps align with deadlines.
+- Affected instances are distinguished from canonical findings.
+- Populations/scan coverage for assets reporting zero findings.
+- Whether `VERIFIED_CLOSED` genuinely has a properly scoped retest result.
+- Record mutations across snapshots and audit history.
 
-**Việc tính đúng phép chia không chứng minh dữ liệu đầu vào đáng tin.**
+**Correct division does not prove input data is trustworthy.**
 
-### 21.2. Mở rộng bài tập
+### 21.2. Exercise Extensions
 
-Hãy thêm vào bộ dữ liệu:
+Add to the dataset:
 
-- \`priority\`, \`first_seen_at\`, \`confirmed_at\`, \`due_at\`.
-- \`exception_id\`, \`exception_expires_at\`, \`retest_id\`.
-- \`source_health\`, \`asset_criticality\` và \`owner\`.
+- `priority`, `first_seen_at`, `confirmed_at`, `due_at`.
+- `exception_id`, `exception_expires_at`, `retest_id`.
+- `source_health`, `asset_criticality`, and `owner`.
 
-Sau đó tính:
+Then compute:
 
 1. Confirmed open P0/P1 counts.
-2. Overdue open theo SLA source đã chọn.
-3. Count của findings không có owner.
-4. Percent verified closed trong **nhóm Critical assets**.
-5. Exception expired count.
-6. Findings có \`VERIFIED_CLOSED\` nhưng thiếu \`retest_id\` — một data-quality failure.
+2. Overdue open items per chosen SLA source.
+3. Count of unowned findings.
+4. Verified closed percentage within **Critical assets**.
+5. Expired exception count.
+6. Findings marked `VERIFIED_CLOSED` yet missing `retest_id` — a data-quality failure.
 
-**Không tự gán missing timestamp = ngày hiện tại**: cần trạng thái UNKNOWN để tránh gian lận độ tuổi.
+**Never substitute missing timestamps with today's date**: mark UNKNOWN to prevent age falsification.
 
-## 22. Báo cáo executive và dashboard thực hành
+## 22. Executive Reporting and Hands-On Dashboards
 
-### 22.1. Phân tầng thông tin
+### 22.1. Tiered Information
 
-**Lãnh đạo/risk owner** cần:
+**Leadership/risk owners** need:
 
-- Số confirmed P0/P1 còn OPEN theo business service/criticality.
-- Những quyết định phải phê duyệt: dừng tính năng, tài nguyên sửa, risk acceptance.
-- Thời gian phơi nhiễm và mitigation có tác dụng/đã test.
-- Scan/evidence coverage và unknowns.
-- Tình trạng remediation, deadline và sự cố liên quan.
+- Confirmed open P0/P1 counts by business service/criticality.
+- Decisions requiring approval: halting features, fix resources, risk acceptances.
+- Exposure duration and active/tested mitigations.
+- Scan/evidence coverage and unknowns.
+- Remediation progress, deadlines, and related incidents.
 
-**Engineering/SRE** cần:
+**Engineering/SRE** need:
 
 - Asset/version/image, finding, fix source, dependencies.
 - Change owner, rollout plan, test IDs, rollback.
-- Những phần failed/stale, priority và cảnh báo source-health.
-- Work queues và acceptance criteria để đóng.
+- Failed/stale items, priority, and source-health alerts.
+- Work queues and closure acceptance criteria.
 
-**Auditor/assurance reviewer** cần:
+**Auditors/assurance reviewers** need:
 
-- Policy, phạm vi, scan source và inventory reconciliation.
-- Raw findings, canonical/dedup, validation rationale và evidence.
+- Policies, scope, scan sources, and inventory reconciliation.
+- Raw findings, canonical/dedup records, validation rationale, and evidence.
 - Risk treatment decisions, approval authority/exception history.
-- Effective state, retest, reviewer và status transitions.
-- Known limitations, gaps, unresolved findings và source quality.
+- Effective state, retests, reviewers, and status transitions.
+- Known limitations, gaps, unresolved findings, and source quality.
 
-### 22.2. Dashboard mẫu
+### 22.2. Sample Dashboard
 
 ~~~text
 ORDERBRIDGE — VULNERABILITY CYCLE — TRAINING DATA
 Scope baseline T0: 2026-11-28T00:00:00Z
-Treatment reporting T1 (giả định): 2026-11-30T00:00:00Z
+Treatment reporting T1 (fictional): 2026-11-30T00:00:00Z
 Population: 10 inventoried assets (scope and freshness to verify)
 Raw findings: 12
 
@@ -1242,369 +1242,369 @@ ACTION PRIORITIES
   F10: owner=web-team; dev dependency update
 ~~~
 
-**Trạng thái trên là kịch bản giả định sau một vòng treatment**. T0 là mốc scope/triage, còn T1 là thời điểm kết quả minh họa sau các retest. Khi báo cáo thật, mọi record VERIFIED_CLOSED phải có retest được xác minh **không muộn hơn T1**; nếu thiếu ngày hoặc evidence, giữ PENDING_RETEST/INCONCLUSIVE và không tính closed. Không dùng snapshot T0 để suy ra một fix diễn ra trước T0.
+**The states above are a fictional scenario after one treatment cycle.** T0 is the scope/triage baseline, while T1 illustrates results after retests. In real reporting, every VERIFIED_CLOSED record must have a retest verified **no later than T1**; if dates or evidence are missing, keep PENDING_RETEST/INCONCLUSIVE and do not count closed. Never use a T0 snapshot to claim a fix happened before T0.
 
-### 22.3. Mẫu executive narrative
+### 22.3. Sample Executive Narrative
 
-> Trong vòng xử lý mô phỏng, 12 raw findings đã được chuẩn hóa thành 8 confirmed, 2 pending validation, 1 false positive và 1 duplicate. Ba trong tám confirmed có retest đủ bằng chứng để đóng; năm vẫn mở, gồm một điểm yếu ưu tiên khẩn tại public gateway hiện mới có mitigation. Một ngoại lệ legacy TLS được quản lý riêng về risk nhưng không tính là remediation. Hai findings chưa đủ validation evidence cần owner và thời hạn xác minh. Không có căn cứ để suy ra toàn bộ 10 assets “sạch vulnerability” vì population/scan quality và các attack paths ngoài kiểm tra còn có giới hạn. Ưu tiên là hoàn tất fix gateway, thu hẹp network/key permissions, theo dõi exception và đánh giá lại evidence sau các changes.
+> In the simulated cycle, 12 raw findings normalized into 8 confirmed, 2 pending validation, 1 false positive, and 1 duplicate. Three of eight confirmed findings have retests with sufficient evidence to close; five remain open, including an urgent priority weakness on the public gateway currently under mitigation only. One legacy TLS exception is governed separately for risk and does not count as remediation. Two findings lacking validation evidence need owners and verification deadlines. There is no basis to conclude all 10 assets are "free of vulnerabilities" given remaining limits in population/scan quality and untested attack paths. Priorities are completing the gateway fix, narrowing network/key permissions, tracking the exception, and re-evaluating evidence post-change.
 
-Một báo cáo tốt **nêu trách nhiệm và quyết định tiếp theo**, không chỉ tỷ lệ đã đóng.
+A good report **states accountability and next decisions**, not just closure percentages.
 
-## 23. Kết nối vulnerability cycle với các security controls
+## 23. Connecting the Vulnerability Cycle to Security Controls
 
-### 23.1. Control map trong dự án
+### 23.1. Project Control Map
 
-| Control ID minh họa | Mục tiêu | Điểm liên quan | Evidence |
+| Illustrative control ID | Objective | Touchpoints | Evidence |
 |---|---|---|---|
-| **VM-INV-01** | Assets và exposure trong scope được phát hiện và gán owner. | Pha 0–1; A01–A10. | Authoritative inventory, source reconciliation. |
-| **VM-DISC-02** | Scanning/advisory intake hợp lệ và có source health. | Pha 1; F01–F12. | Scan run metadata, scanner errors, coverage. |
-| **VM-TRI-03** | Findings được validate/dedup, không xóa FP/unknown vô căn cứ. | Pha 2–4. | Canonical records, vendor/build proof, reviews. |
-| **VM-RISK-04** | Priorities xét business impact, exposure và controls. | F01–F10. | Contextual risk matrix, approval. |
-| **VM-TREAT-05** | Treatment có owner, deadline, governance và exceptions đúng quyền. | F01/F03/F06/F09. | Tickets, DoA, effective mitigation tests. |
-| **VM-RETEST-06** | Closure phải có effective-state/behavioral retest. | F02/F05/F07. | Tests, deployment identity, signoff. |
-| **VM-MON-07** | Findings tái xuất hiện/drift được phát hiện đúng lúc. | Mọi affected units. | Recurring checks, change-triggered assessments. |
-| **VM-REPORT-08** | Báo cáo có mẫu số/giới hạn và critical open exposures. | Toàn chương trình. | Dashboard, evidence index, management decision. |
+| **VM-INV-01** | In-scope assets and exposures discovered and assigned owners. | Phases 0–1; A01–A10. | Authoritative inventory, source reconciliation. |
+| **VM-DISC-02** | Valid scanning/advisory intake with source health. | Phase 1; F01–F12. | Scan run metadata, scanner errors, coverage. |
+| **VM-TRI-03** | Findings validated/deduped without baseless FP/unknown drops. | Phases 2–4. | Canonical records, vendor/build proof, reviews. |
+| **VM-RISK-04** | Priorities weigh business impact, exposure, and controls. | F01–F10. | Contextual risk matrix, approvals. |
+| **VM-TREAT-05** | Treatments have owners, deadlines, governance, and authorized exceptions. | F01/F03/F06/F09. | Tickets, DoA, effective mitigation tests. |
+| **VM-RETEST-06** | Closure requires effective-state/behavioral retests. | F02/F05/F07. | Tests, deployment identities, sign-offs. |
+| **VM-MON-07** | Recurring findings/drift detected timely. | All affected units. | Recurring checks, change-triggered assessments. |
+| **VM-REPORT-08** | Reports preserve denominators/limits and critical open exposures. | Program-wide. | Dashboards, evidence index, management decisions. |
 
-### 23.2. Phân biệt control effectiveness
+### 23.2. Distinguishing Control Effectiveness
 
-- **VM-DISC-02 được thiết kế:** có quy trình và tool.
-- **VM-DISC-02 triển khai:** tool quét một tập assets.
-- **VM-DISC-02 vận hành hiệu quả:** tool có scan coverage đủ, intake đúng giờ, phát hiện/triage findings, missing-source alerts và không bỏ lỗ hổng quan trọng trong kỳ được xét.
+- **VM-DISC-02 designed:** procedures and tools exist.
+- **VM-DISC-02 implemented:** tool scans a set of assets.
+- **VM-DISC-02 operating effectively:** tool achieves sufficient scan coverage, timely intake, detects/triages findings, emits missing-source alerts, and misses no critical weaknesses during the period.
 
-Không nên gọi vulnerability program “effective” chỉ vì scanner tạo báo cáo hằng ngày.
+Never call a vulnerability program "effective" just because scanners generate daily reports.
 
-### 23.3. Tối thiểu một assurance finding ngoài vulnerability
+### 23.3. At Least One Assurance Finding Beyond Vulnerabilities
 
-Bên cạnh vulnerabilities đã tìm thấy, có thể xuất hiện các **assurance process findings**:
+Alongside discovered vulnerabilities, **assurance process findings** may surface:
 
-- Không có owner cho A09.
-- Scanner bỏ account mới.
-- Audit pipeline không lưu trạng thái trích xuất.
-- Exception phê duyệt thiếu quyền.
-- Retest metadata không chỉ đúng release artifact.
-- SLA dashboard chỉ tính records chưa dedup.
-- Source health bị mất nhưng hệ thống tự đóng finding.
+- Missing owner for A09.
+- Scanner skips a new account.
+- Audit pipeline drops extraction statuses.
+- Exception approved without proper authority.
+- Retest metadata points to the wrong release artifact.
+- SLA dashboard counts un-deduped records.
+- Source health fails yet the system auto-closes findings.
 
-Các thiếu sót này ảnh hưởng tới **độ tin cậy của cả vulnerability cycle**, dù không phải CVE riêng.
+These gaps undermine the **trustworthiness of the entire vulnerability cycle**, even though they aren't individual CVEs.
 
-## 24. Chu kỳ lặp: làm sao để finding không tái xuất hiện?
+## 24. Iterative Cycle: How to Prevent Findings from Recurring
 
-### 24.1. Các triggers bắt buộc đánh giá lại
+### 24.1. Mandatory Reassessment Triggers
 
-1. **New assets/accounts/regions:** onboarding và inventory reconciliation.
-2. **New software version/dependency:** SBOM/image/artifact assessment.
-3. **New vulnerability advisory hoặc exploitation signal:** đối chiếu affected population.
-4. **Critical patch/release:** xác nhận fix, kiểm tra regressions.
-5. **IAM/network/key/config changes:** đánh giá risk và drift.
-6. **Incident/near miss:** tìm các affected assets và attack paths tương tự.
-7. **Exception expiry/revocation:** rủi ro có còn được chấp nhận hợp lệ?
-8. **Vendor/integration change:** thay attack surface, data flows hoặc trách nhiệm.
-9. **Scanner/source health failure:** đánh dấu unknown, mở data-quality finding.
-10. **Decommission/transfer of service:** xác nhận asset thật sự không còn hoạt động, không xóa khỏi scope chỉ vì tool không thấy.
+1. **New assets/accounts/regions:** onboarding and inventory reconciliation.
+2. **New software versions/dependencies:** SBOM/image/artifact assessment.
+3. **New vulnerability advisories or exploitation signals:** cross-check affected population.
+4. **Critical patches/releases:** confirm fixes, check regressions.
+5. **IAM/network/key/config changes:** assess risk and drift.
+6. **Incidents/near misses:** hunt similar affected assets and attack paths.
+7. **Exception expiry/revocation:** is the risk still validly accepted?
+8. **Vendor/integration changes:** shifts attack surfaces, data flows, or responsibilities.
+9. **Scanner/source health failures:** mark unknown, open data-quality finding.
+10. **Service decommission/transfer:** confirm asset truly stopped operating; never drop from scope just because a tool stops seeing it.
 
-### 24.2. Schedule theo rủi ro
+### 24.2. Risk-Based Cadence
 
-Một chương trình có thể kết hợp:
+A program may combine:
 
 - **Continuous/event-driven:** vulnerability intelligence, new images, code/IaC releases, new IAM grants.
 - **Frequent automated:** inventory reconciliation, scanner health, critical exposure/asset changes.
-- **Periodic manual/independent:** risk context review, exception audit, closure sampling, recovery testing.
-- **Post-incident:** rà soát design/monitoring và requirements liên quan.
+- **Periodic manual/independent:** risk context reviews, exception audits, closure sampling, recovery tests.
+- **Post-incident:** review related design/monitoring and requirements.
 
-Tần suất phải theo **policy, criticality, tốc độ thay đổi và nguồn điều kiện**; không có một lịch universal áp cho mọi hệ thống.
+Cadence must follow **policy, criticality, rate of change, and source conditions**; there is no universal schedule fitting every system.
 
-### 24.3. Avoid “audit-only vulnerability management”
+### 24.3. Avoid "Audit-Only Vulnerability Management"
 
-Anti-pattern phổ biến:
+Common anti-patterns:
 
-- Quét dồn trước audit rồi bỏ phần còn lại của năm.
-- Dùng scanner console làm toàn bộ inventory.
-- Đóng findings khi scanner không còn thấy asset.
-- Tính exception là fix.
-- Đếm duplicate findings để khoe nhiều issues đã xử lý.
-- Không bao giờ retest trên production effective state.
-- Bỏ qua vulnerability của shared CI/CD hoặc backup keys.
-- Không ghi trạng thái khẩn cấp khi có exploitation/incident signals.
-- Không dùng historical age và source gaps trong báo cáo.
+- Cramming scans right before an audit and ignoring the rest of the year.
+- Using the scanner console as the entire asset inventory.
+- Closing findings when scanners stop seeing an asset.
+- Counting exceptions as fixes.
+- Counting duplicate findings to boast higher remediation numbers.
+- Never retesting production effective state.
+- Ignoring vulnerabilities in shared CI/CD or backup keys.
+- Failing to escalate when exploitation/incident signals appear.
+- Omitting historical age and source gaps from reports.
 
-**Vulnerability cycle chỉ khép kín khi có bước tái đánh giá phù hợp rủi ro sau khi remediation và môi trường tiếp tục thay đổi.**
+**The vulnerability cycle closes only when risk-appropriate reassessment follows remediation and ongoing environmental changes.**
 
-## 25. Kế hoạch thực hành theo sáu mốc
+## 25. Six-Milestone Hands-On Execution Plan
 
-Để làm bài theo nhóm hoặc tự học, chia thành sáu milestone. Mỗi milestone có thể được hoàn thành trên dữ liệu giả trong chính tài liệu làm bài, không cần hệ thống production thật.
+For teams or self-study, divide work into six milestones. Every milestone can be completed on fictional data inside your submission document without real production systems.
 
-### Milestone A — Scope và khám phá
+### Milestone A — Scope and Discovery
 
-**Đầu vào:** kiến trúc OrderBridge, 10 assets, nguồn quét giả.
+**Inputs:** OrderBridge architecture, 10 assets, fictional scan sources.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Xác định business/security objectives.
-- Gán criticality, owner, exposure/data class cho A01–A10.
-- Lập scanner/source coverage contract.
-- Xác định assets có nguy cơ không được phát hiện và phương pháp đối chiếu.
-- Chọn các fields tối thiểu của raw evidence.
+- Define business/security objectives.
+- Assign criticality, owner, exposure/data class to A01–A10.
+- Draft scanner/source coverage contract.
+- Identify assets at risk of going unseen and reconciliation methods.
+- Select minimum raw evidence fields.
 
-**Bàn giao:** scope register, inventory matrix và source-health test plan.
+**Deliverables:** scope register, inventory matrix, and source-health test plan.
 
-**Acceptance:** không có “asset không owner” mà vẫn được coi verified scope; denominator rõ.
+**Acceptance:** no "unowned asset" counted as verified scope; clear denominator.
 
-### Milestone B — Normalize và validate
+### Milestone B — Normalize and Validate
 
-**Đầu vào:** F01–F12.
+**Inputs:** F01–F12.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Giữ nguyên raw records.
-- Tạo canonical keys/duplicates.
-- Xác minh F08 vendor backport; F11 duplicate.
-- Phân biệt F04/F12 chưa đủ evidence.
-- Viết rationale và validation evidence cho từng finding.
+- Preserve raw records intact.
+- Construct canonical keys/duplicates.
+- Verify F08 vendor backport; F11 duplicate.
+- Separate F04/F12 lacking evidence.
+- Document rationale and validation evidence per finding.
 
-**Bàn giao:** normalized finding register và validation decisions.
+**Deliverables:** normalized finding register and validation decisions.
 
-**Acceptance:** đúng **8 confirmed, 2 pending, 1 FP, 1 duplicate**, có rationale và không tự xóa record.
+**Acceptance:** exact **8 confirmed, 2 pending, 1 FP, 1 duplicate**, with rationale and no deleted records.
 
-### Milestone C — Risk và treatment
+### Milestone C — Risk and Treatment
 
-**Đầu vào:** tám confirmed + business context.
+**Inputs:** eight confirmed + business context.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Đánh giá priority P0–P3 có source/rationale.
-- Phân tích ảnh hưởng của F01/F02/F05/F09.
-- Thiết kế remediation/mitigation cho mỗi finding.
-- Tạo một exception request cho F06 nhưng không tự kích hoạt khi thiếu approvals.
-- Xác định owners, SLA clock và hard escalation.
+- Assess priorities P0–P3 with sources/rationale.
+- Analyze impacts of F01/F02/F05/F09.
+- Design remediation/mitigation per finding.
+- Create an exception request for F06 without self-activating lacking approvals.
+- Define owners, SLA clocks, and hard escalations.
 
-**Bàn giao:** risk-priority register, treatment plan, exception template.
+**Deliverables:** risk-priority register, treatment plan, exception template.
 
-**Acceptance:** critical/open exposures được ưu tiên; exception không được tính closed.
+**Acceptance:** critical/open exposures prioritized; exceptions never counted closed.
 
-### Milestone D — Change và retest
+### Milestone D — Change and Retest
 
-**Đầu vào:** dự định fix F02/F05/F07.
+**Inputs:** planned fixes for F02/F05/F07.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết change plan và blast-radius/rollback analysis.
-- Thiết kế positive/negative/security tests cho ba fixes.
-- Mô phỏng effective-state evidence và source-health.
-- Phân loại kết quả PASS/FAIL/INCONCLUSIVE.
-- Đưa vào một failure fixture như F07 patch làm mất detection rồi yêu cầu rollback/fix.
+- Write change plans and blast-radius/rollback analyses.
+- Design positive/negative/security tests for all three fixes.
+- Simulate effective-state evidence and source health.
+- Classify results PASS/FAIL/INCONCLUSIVE.
+- Inject one failure fixture—such as an F07 patch dropping detection—requiring rollback/fix.
 
-**Bàn giao:** change records, test matrix, retest evidence và reviewer decisions.
+**Deliverables:** change records, test matrix, retest evidence, and reviewer decisions.
 
-**Acceptance:** chỉ F02/F05/F07 được VERIFIED_CLOSED khi evidence đủ.
+**Acceptance:** only F02/F05/F07 reach VERIFIED_CLOSED once evidence is sufficient.
 
-### Milestone E — Metrics và audit
+### Milestone E — Metrics and Audit
 
-**Đầu vào:** kết quả sau treatment.
+**Inputs:** post-treatment outcomes.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Tính confirmed, duplicate, FP, pending và closure rate.
-- Tách trạng thái scan coverage và vulnerability coverage.
-- Đánh giá time-to-triage, age/SLA theo giả định.
-- Viết 1 trang executive report, 1 trang technical handoff.
-- Chỉ ra ít nhất ba limitations/defeaters.
+- Compute confirmed, duplicate, FP, pending, and closure rates.
+- Separate scan coverage from vulnerability coverage.
+- Evaluate time-to-triage and age/SLA under assumptions.
+- Write a 1-page executive report and 1-page technical handoff.
+- Identify at least three limitations/defeaters.
 
-**Bàn giao:** metrics, assurance argument, evidence index.
+**Deliverables:** metrics, assurance argument, evidence index.
 
-**Acceptance:** phép tính 3/8 = 37,5%, còn 5 confirmed open và 2 pending được giải thích.
+**Acceptance:** 3/8 = 37.5% calculation, 5 confirmed open and 2 pending explained.
 
-### Milestone F — Lặp chu kỳ với thay đổi mới
+### Milestone F — Cycling with New Changes
 
-**Đầu vào:** thêm asset A11 trong inventory, F02 tái xuất hiện sau một change dù đã verified closed ở vòng trước, exception F06 gần hết hạn.
+**Inputs:** add asset A11 to inventory, F02 recurs after a change despite prior verified closure, F06 exception nears expiry.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Giữ nguyên lịch sử T0, cập nhật population theo mốc T1.
-- Tạo reassessment/reopen records cho F02, không ghi đè old closure.
-- Trigger exception renewal/risk review cho F06.
-- Xác định regression/security tests tự động và manual review tiếp theo.
+- Preserve T0 history, update population at T1.
+- Create reassessment/reopen records for F02 without overwriting prior closure.
+- Trigger exception renewal/risk review for F06.
+- Define automated regression/security tests and follow-up manual reviews.
 
-**Bàn giao:** updated risk/register, change-triggered assessment, next-cycle plan.
+**Deliverables:** updated risk/register, change-triggered assessment, next-cycle plan.
 
-**Acceptance:** denominator được version, không có approved exception vô thời hạn, không xóa finding history.
+**Acceptance:** versioned denominator, no perpetual approved exceptions, no erased finding history.
 
-## 26. Rubric chấm bài (100 điểm)
+## 26. Grading Rubric (100 Points)
 
-| Hạng mục | Điểm tối đa | Tiêu chí |
+| Category | Max points | Criteria |
 |---|---:|---|
-| **Scope, inventory và source health** | 15 | Scope rõ, owner/criticality và độ bao phủ nguồn có thể đối chiếu. |
-| **Normalize, dedup, traceability** | 15 | Raw history giữ nguyên, IDs/fingerprint hợp lý, F11 không bị đếm trùng. |
-| **Validation và false-positive quality** | 15 | F08 có vendor/build evidence, F04/F12 giữ pending đúng lý do. |
-| **Contextual risk priority** | 15 | Không chỉ dựa scanner severity, có exposure/impact/unknown. |
-| **Treatment, exception và change governance** | 15 | Actions, owner, SLA, DoA, mitigation vs fix, rollback. |
-| **Retest, closure và evidence** | 15 | Effective state, authorized tests, source health, reviewer, no premature close. |
-| **Metrics, report và continuous cycle** | 10 | Denominator đúng, critical gaps/limitations, triggers và bàn giao. |
-| **Tổng** | **100** | Đánh giá cả kỹ năng phân tích và tính minh bạch của bằng chứng. |
+| **Scope, inventory, and source health** | 15 | Clear scope, reconcilable owners/criticality and source coverage. |
+| **Normalize, dedup, traceability** | 15 | Raw history preserved, sound IDs/fingerprints, F11 not double-counted. |
+| **Validation and false-positive quality** | 15 | F08 has vendor/build evidence, F04/F12 kept pending with sound reasons. |
+| **Contextual risk priority** | 15 | Beyond scanner severity; includes exposure/impact/unknowns. |
+| **Treatment, exceptions, and change governance** | 15 | Actions, owners, SLAs, DoA, mitigation vs fix, rollback. |
+| **Retest, closure, and evidence** | 15 | Effective state, authorized tests, source health, reviewers, no premature close. |
+| **Metrics, reporting, and continuous cycle** | 10 | Accurate denominators, critical gaps/limitations, triggers, and handoff. |
+| **Total** | **100** | Evaluates both analytical skill and evidence transparency. |
 
-### 26.1. Điều kiện không đạt dù nhiều tài liệu
+### 26.1. Failing Conditions Regardless of Volume
 
-Bài nộp cần được sửa trước khi coi hoàn thành nếu:
+Submissions require revision before completion if they:
 
-- Không có authoritative inventory và denominator.
-- Xem pending findings là false positive mà không có evidence.
-- Tính F11 duplicate thành một confirmed finding riêng.
-- Cho F06 exception là verified closure.
-- Đóng F02/F05/F07 không có retest method/source.
-- Báo hệ thống “an toàn 100%” từ 3/8 closure.
-- Không có owner cho confirmed Critical finding.
-- Dùng một test có nguy cơ gây hại ngoài lab/authorization.
+- Lack an authoritative inventory and denominator.
+- Mark pending findings as false positives without evidence.
+- Count duplicate F11 as a separate confirmed finding.
+- Count F06's exception as verified closure.
+- Close F02/F05/F07 without retest methods/sources.
+- Report the system "100% secure" from 3/8 closure.
+- Leave a confirmed Critical finding unowned.
+- Run potentially harmful tests outside authorized labs.
 
-**Rubric đo năng lực bảo đảm dựa trên chứng cứ**, không thưởng cho việc tô xanh kết luận thiếu căn cứ.
+**The rubric measures evidence-based assurance capability**, not rewarding coloring unproven conclusions green.
 
-## 27. Đáp án tham khảo và những điều có thể khác hợp lý
+## 27. Reference Answers and Reasonable Variations
 
-### 27.1. Đáp án định lượng
+### 27.1. Quantitative Answers
 
-- **10 assets** trong authoritative inventory giả định.
-- **12 raw findings**, trong đó **F11 trùng F01**.
+- **10 assets** in the fictional authoritative inventory.
+- **12 raw findings**, of which **F11 duplicates F01**.
 - **8 confirmed:** F01, F02, F03, F05, F06, F07, F09, F10.
 - **2 pending:** F04, F12.
-- **1 FP:** F08, nếu vendor backport đã xác minh đầy đủ.
+- **1 FP:** F08, assuming vendor backport is fully verified.
 - **1 duplicate:** F11.
 - **3 verified closed:** F02, F05, F07.
 - **5 confirmed open:** F01, F03, F06, F09, F10.
-- **1 open with exception:** F06, giả sử approval hợp lệ về authority/time/conditions.
-- **Verified remediation closure:** 3/8 = **37,5%**.
-- **Confirmed still open:** 5/8 = **62,5%**.
-- **Pending validation:** 2/12 raw records, phải báo riêng thay vì gộp fixed.
+- **1 open with exception:** F06, assuming valid authority/time/conditions approval.
+- **Verified remediation closure:** 3/8 = **37.5%**.
+- **Confirmed still open:** 5/8 = **62.5%**.
+- **Pending validation:** 2/12 raw records, reported separately rather than folded into fixed.
 
-### 27.2. Đáp án ưu tiên
+### 27.2. Priority Answers
 
 - **P0:** F01, F02, F05.
 - **P1:** F03, F07, F09.
 - **P2:** F06.
 - **P3:** F10.
 
-Một học viên có thể đề xuất thứ tự khác nếu bổ sung **evidence hợp lý** về attack-path reachability, incident signals, data obligations hoặc compensating controls. **Không được tùy tiện hạ một confirmed unauthorized data access** chỉ vì patch khó triển khai.
+Learners may propose another ordering if backed by **sound evidence** on attack-path reachability, incident signals, data obligations, or compensating controls. **Never arbitrarily downgrade confirmed unauthorized data access** merely because patching is hard.
 
-### 27.3. Đáp án về trạng thái
+### 27.3. Status Answers
 
-- F01: mitigation có thể giảm exposure, finding vẫn **OPEN** tới khi fix/retest.
-- F02: verified closed phải có coverage của routes, negative tests và backend results.
-- F03: patch network cần effective-state connectivity tests và tránh làm hỏng dependencies.
-- F04: pending tới khi có runtime/reachability evidence hoặc quyết định được hỗ trợ.
-- F05: verify scoped IAM, old credential revoke, positive/negative permissions và audit.
-- F06: exception có hạn và conditions, không phải control PASS.
-- F07: verify cả package fix và event-to-case security telemetry.
-- F08: FP phải có proof exact backported build/version.
-- F09: effective key permission và restore/decrypt regression tests.
+- F01: mitigation may curb exposure; finding remains **OPEN** until fixed/retested.
+- F02: verified closed requires route coverage, negative tests, and backend verification.
+- F03: network patch requires effective-state connectivity tests without breaking dependencies.
+- F04: pending until runtime/reachability evidence or substantiated decision exists.
+- F05: verify scoped IAM, old credential revocation, positive/negative permissions, and audit.
+- F06: exception has finite expiry and conditions; not control PASS.
+- F07: verify both package fix and event-to-case security telemetry.
+- F08: FP requires proof of exact backported build/version.
+- F09: effective key permissions and restore/decrypt regression tests.
 - F10: dev dependency still subject to normal remediation process.
-- F11: duplicate liên kết F01, raw record vẫn lưu.
-- F12: pending, không tự kết luận admin auth an toàn.
+- F11: duplicate linked to F01; raw record retained.
+- F12: pending; do not assume admin auth is safe.
 
-### 27.4. Một quyết định khó vẫn có thể hợp lệ
+### 27.4. A Hard Decision Can Still Be Valid
 
-Ví dụ F09 là production backup key policy. Nhóm sửa quyền ngay có thể làm mất decrypt của các backup cũ. Một phương án phù hợp có thể là:
+Consider F09 on the production backup key policy. Restricting rights immediately could break decryption of old backups. A sound plan may be:
 
-1. Chặn thêm quyền mới và kiểm soát hoạt động bất thường.
-2. Xây least-privilege policy trên principals đã inventory.
-3. Thử restore/decrypt an toàn theo dữ liệu mô phỏng hoặc exercise được phép.
-4. Áp policy có staged rollout/rollback.
-5. Retest quyền bị cấm và data recovery.
-6. Chỉ đóng finding khi cả **least privilege** lẫn **recovery** đạt.
+1. Block adding new broad rights and monitor unusual activity.
+2. Build least-privilege policies across inventoried principals.
+3. Safely test restore/decrypt on simulated data or authorized drills.
+4. Apply policy with staged rollout/rollback.
+5. Retest denied privileges and data recovery.
+6. Close the finding only once both **least privilege** and **recovery** succeed.
 
-Điểm quan trọng là **quyết định theo mục tiêu bảo mật tổng thể**, không phải giảm số lượng findings bằng mọi giá.
+The key is **deciding around overall security objectives**, not slashing finding counts at any cost.
 
-## 28. Checklist tự kiểm tra trước khi nộp
+## 28. Self-Check Submission Checklist
 
-### 28.1. Phạm vi và discovery
+### 28.1. Scope and Discovery
 
-- [ ] Có mục tiêu bảo mật, dữ liệu và hệ thống trong scope.
-- [ ] 10 assets có canonical IDs, owner, criticality và environment.
-- [ ] Có nguồn inventory độc lập với các scanners.
-- [ ] Scan run metadata, source health và unscanned assets được ghi.
-- [ ] Các sources có limitation được nêu rõ, không coi silence là không có vulnerability.
+- [ ] Security objectives, data, and systems in scope defined.
+- [ ] 10 assets have canonical IDs, owners, criticality, and environments.
+- [ ] Inventory source is independent of scanners.
+- [ ] Scan run metadata, source health, and unscanned assets recorded.
+- [ ] Source limitations stated; silence never treated as zero vulnerabilities.
 
-### 28.2. Validation và risk
+### 28.2. Validation and Risk
 
-- [ ] 12 raw records còn nguyên liên kết nguồn.
-- [ ] F11 duplicate_of F01 với rationale.
-- [ ] F08 false positive có vendor build evidence.
-- [ ] F04/F12 pending không bị xóa khỏi queue.
-- [ ] Risk priority dựa exposure, impact, attack path, controls và uncertainty.
-- [ ] Critical findings có owner và hard escalation.
-- [ ] Không gọi CVSS/scanner severity là xác suất breach.
+- [ ] All 12 raw records retain source links.
+- [ ] F11 marked `duplicate_of` F01 with rationale.
+- [ ] F08 false positive backed by vendor build evidence.
+- [ ] F04/F12 pending items not dropped from queue.
+- [ ] Risk priorities weigh exposure, impact, attack paths, controls, and uncertainty.
+- [ ] Critical findings have owners and hard escalations.
+- [ ] CVSS/scanner severity never called breach probability.
 
-### 28.3. Treatment và governance
+### 28.3. Treatment and Governance
 
-- [ ] Remediation/mitigation/risk acceptance được phân biệt.
-- [ ] Có change ID, effective scope, acceptance criteria và rollback/forward-fix.
-- [ ] F06 exception yêu cầu đúng approval, expiry, owner và controls bù trừ.
-- [ ] Risk decision không xóa finding hoặc báo compliance PASS.
-- [ ] Có incident escalation khi phát hiện dấu hiệu exploitation hay data exposure.
-- [ ] Đã xem dependencies logging, IAM, DR và data integrity trước patch.
+- [ ] Remediation/mitigation/risk acceptance clearly separated.
+- [ ] Change IDs, effective scope, acceptance criteria, and rollback/forward-fix exist.
+- [ ] F06 exception demands proper approval, expiry, owner, and compensating controls.
+- [ ] Risk decisions never erase findings or report compliance PASS.
+- [ ] Incident escalation exists when exploitation or data exposure signals appear.
+- [ ] Logging, IAM, DR, and data integrity dependencies checked pre-patch.
 
-### 28.4. Retest và assurance
+### 28.4. Retest and Assurance
 
-- [ ] F02/F05/F07 có retest trên đúng version, affected unit và criterion.
-- [ ] Positive/negative tests đã được lên kế hoạch đúng thẩm quyền.
-- [ ] Scanner “không thấy” nhưng source failed không được tính fixed.
-- [ ] Evidence có provenance, UTC timestamps, query/tool/test IDs.
-- [ ] Có reviewer signoff và history của finding transitions.
-- [ ] Finding chỉ đóng khi security regression không còn trong scope đã xét.
-- [ ] Các limitations và untested paths được công bố.
+- [ ] F02/F05/F07 retested against exact versions, affected units, and criteria.
+- [ ] Positive/negative tests planned under proper authority.
+- [ ] Scanner "not seen" after losing access is never counted fixed.
+- [ ] Evidence carries provenance, UTC timestamps, query/tool/test IDs.
+- [ ] Reviewer sign-off and finding transition history exist.
+- [ ] Findings close only when no security regression remains in scope.
+- [ ] Limitations and untested paths explicitly disclosed.
 
-### 28.5. Reporting và lặp chu kỳ
+### 28.5. Reporting and Cycling
 
-- [ ] 8 confirmed, 2 pending, 1 FP và 1 duplicate được phân loại đúng.
-- [ ] Closure 3/8 = 37,5% và confirmed open 5/8 = 62,5%.
-- [ ] Có Critical open exposures và người chịu trách nhiệm trong executive report.
-- [ ] Tách assessment coverage khỏi remediation closure rate.
-- [ ] SLA/age có nguồn và thời gian nhất quán.
-- [ ] KPI không coi exception là fixed.
-- [ ] Có định nghĩa triggers cho new asset, release, advisory, incident và expiry.
-- [ ] Có danh sách hành động cho vòng tiếp theo và evidence cần tạo.
+- [ ] 8 confirmed, 2 pending, 1 FP, and 1 duplicate properly classified.
+- [ ] Closure 3/8 = 37.5% and confirmed open 5/8 = 62.5%.
+- [ ] Critical open exposures and accountable owners highlighted in executive report.
+- [ ] Assessment coverage separated from remediation closure rate.
+- [ ] SLAs/ages have consistent sources and clocks.
+- [ ] KPIs never treat exceptions as fixed.
+- [ ] Triggers defined for new assets, releases, advisories, incidents, and expiries.
+- [ ] Next-cycle action list and required new evidence specified.
 
-## 29. Câu hỏi tự đánh giá
+## 29. Self-Assessment Questions
 
-1. Vulnerability cycle khác gì việc chạy vulnerability scanner hằng tháng?
-2. Vì sao phải xác định authoritative asset inventory trước khi dùng scanner reports?
-3. Một scanner không trả findings cho A09 có thể có những nguyên nhân nào?
-4. Phân biệt raw finding, canonical finding và affected instance record.
-5. Vì sao F11 nên liên kết F01 mà không bị xóa khỏi raw history?
-6. Khi nào một downstream package version trông cũ vẫn có thể không còn affected?
-7. F04 trong SBOM nhưng chưa xác nhận runtime reachability nên có trạng thái gì?
-8. Vì sao “chưa thấy đường khai thác” khác “đã vá vulnerability”?
-9. CVSS/scanner score giúp ích ở đâu và thiếu những yếu tố contextual risk nào?
-10. Vì sao credential của CI runner có thể rất rủi ro dù endpoint không public?
-11. Khi nào cần chuyển finding sang incident response?
-12. Remediation và mitigation khác nhau thế nào trong trường hợp F01?
-13. Risk owner có thể biến control FAIL thành PASS bằng cách ký exception không?
-14. Một ngoại lệ cần những trường và conditions nào để có thể audit?
-15. Vì sao làm rõ rollback plan quan trọng khi sửa F09?
-16. Patch logging collector F07 cần retest những khả năng nào ngoài package version?
-17. “Ticket Done” khác “VERIFIED_CLOSED” ở điểm nào?
-18. Vì sao scanner không thấy issue sau khi mất quyền truy cập là INCONCLUSIVE?
-19. Làm sao phân biệt first_seen_at với confirmed_at và thời điểm vulnerability thật sự bắt đầu?
-20. Nếu 8 confirmed, 3 verified closed, 2 pending, 1 FP và 1 duplicate, phải báo metrics thế nào?
-21. Tại sao một chương trình có closure rate cao vẫn có thể có Critical residual risk?
-22. Cần bằng chứng gì để đóng một finding authorization cross-tenant?
-23. Source-health của detection/EDR ảnh hưởng ra sao đến assurance verdict?
-24. Hãy viết một risk-to-control-to-evidence graph cho F05 hoặc F09.
-25. Vì sao cần test negative behavior cho chính workflow quản lý findings?
-26. Khi một asset mới phát sinh sau T0, làm sao bảo toàn khả năng so sánh giữa các kỳ?
-27. Khi nào phải mở lại một finding và cần giữ những dấu vết lịch sử gì?
-28. Vì sao một exception hết hạn là trigger quan trọng dù code không thay?
-29. Tạo một executive summary 6 câu nêu rõ gap, unknown, owner và hành động.
-30. Hãy chọn một finding bất kỳ và viết đầy đủ hồ sơ từ raw observation tới retest và closure.
+1. How does a vulnerability cycle differ from running a monthly vulnerability scanner?
+2. Why establish an authoritative asset inventory before consuming scanner reports?
+3. What reasons could explain a scanner returning zero findings for A09?
+4. Distinguish raw finding, canonical finding, and affected-instance record.
+5. Why should F11 link to F01 rather than being deleted from raw history?
+6. When can an outdated-looking downstream package version actually be unaffected?
+7. What status fits F04 when present in SBOM without confirmed runtime reachability?
+8. Why does "no exploit path observed" differ from "vulnerability patched"?
+9. Where do CVSS/scanner scores help, and what contextual risk factors do they miss?
+10. Why can a CI runner's credential carry extreme risk even without a public endpoint?
+11. When must a finding transition to incident response?
+12. How do remediation and mitigation differ in F01's case?
+13. Can a risk owner turn a control FAIL into PASS by signing an exception?
+14. Which fields and conditions make an exception auditable?
+15. Why is a clear rollback plan vital when fixing F09?
+16. Beyond package version, what capabilities must be retested after patching logging collector F07?
+17. How does "Ticket Done" differ from "VERIFIED_CLOSED"?
+18. Why is a scanner showing zero issues after losing permissions INCONCLUSIVE?
+19. How do `first_seen_at`, `confirmed_at`, and actual vulnerability introduction time differ?
+20. Given 8 confirmed, 3 verified closed, 2 pending, 1 FP, and 1 duplicate, how should metrics be reported?
+21. Why can a program with a high closure rate still carry Critical residual risk?
+22. What evidence is required to close a cross-tenant authorization finding?
+23. How does detection/EDR source health affect assurance verdicts?
+24. Draw a risk-to-control-to-evidence graph for F05 or F09.
+25. Why run negative tests against the finding-management workflow itself?
+26. When a new asset appears after T0, how do you preserve cross-period comparability?
+27. When must a finding reopen, and what historical trails must remain?
+28. Why is an expired exception a major trigger even if code hasn't changed?
+29. Write a 6-sentence executive summary highlighting gaps, unknowns, owners, and actions.
+30. Pick any finding and write its complete dossier from raw observation through retest and closure.
 
-## 30. Tổng kết: một vulnerability cycle tốt tạo ra quyết định được chứng minh
+## 30. Summary: A Strong Vulnerability Cycle Yields Proven Decisions
 
-Bài thực hành đã đi qua toàn bộ vòng:
+This exercise walked through the complete loop:
 
-1. **Xác định scope và những gì phải được nhìn thấy.**
-2. **Thu phát hiện từ các nguồn có kiểm soát chất lượng.**
-3. **Giữ raw evidence, chuẩn hóa và phản biện false positives/duplicates.**
-4. **Đánh giá rủi ro từ impact, exposure, attack path và control effectiveness.**
-5. **Chọn treatment đúng thẩm quyền, có deadline và monitoring.**
-6. **Sửa hoặc giảm rủi ro bằng change/release có rollback và business safety.**
-7. **Retest effective state và behavior trước khi closure.**
-8. **Báo cáo critical gaps, unknowns, SLA và residual risk trung thực.**
-9. **Theo dõi new assets, vulnerability intelligence, incidents và drift để lặp vòng tiếp theo.**
+1. **Define scope and everything that must be visible.**
+2. **Collect findings from quality-controlled sources.**
+3. **Preserve raw evidence, normalize, and challenge false positives/duplicates.**
+4. **Assess risk from impact, exposure, attack paths, and control effectiveness.**
+5. **Select authorized treatments with deadlines and monitoring.**
+6. **Fix or reduce risk through change/release controls with rollback and business safety.**
+7. **Retest effective state and behavior prior to closure.**
+8. **Report critical gaps, unknowns, SLAs, and residual risk honestly.**
+9. **Track new assets, vulnerability intelligence, incidents, and drift for the next cycle.**
 
-**Điểm cốt lõi:** **Thực hiện vulnerability cycle không có nghĩa “quét được bao nhiêu lỗ hổng và đóng bao nhiêu ticket”.** Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của chu trình nằm ở việc biết **tài sản nào cần bảo vệ, phát hiện nào có thật, rủi ro nào ưu tiên, xử lý nào đã được chứng minh hiệu lực và giới hạn bằng chứng nào còn tồn tại**. Chỉ khi từng bước có owner, criterion, source provenance, thẩm quyền, remediation và retest, kết luận về security assurance mới có thể kiểm toán, cải thiện liên tục và hỗ trợ quyết định trong vận hành thật.
+**Core takeaway:** **Executing the vulnerability cycle does not mean "how many bugs were scanned and how many tickets were closed."** In **SECURITY_SECURITY_ASSURANCE**, the cycle's value lies in knowing **which assets need protection, which findings are real, which risks take priority, which fixes have proven effectiveness, and which evidence limitations remain**. Only when every step has an owner, criterion, source provenance, authority, remediation, and retest can security assurance conclusions be audited, continuously improved, and relied upon in real operations.

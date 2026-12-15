@@ -1,61 +1,61 @@
 # File preview
 
-File preview là chức năng cho phép người dùng xem nội dung tệp ngay trong ứng dụng hoặc trình duyệt mà không cần tải tệp về và mở bằng ứng dụng riêng. Hệ thống thường nhận tệp, lưu trữ, nhận dạng định dạng, phân tích hoặc chuyển đổi nội dung, tạo thumbnail hay bản xem trước, rồi cung cấp kết quả cho người dùng. Các định dạng phổ biến gồm ảnh, PDF, văn bản, tài liệu Office, SVG, video, audio và archive.
+File preview is functionality that lets users view file contents directly inside an application or browser without downloading the file and opening it in a separate application. Systems typically receive files, store them, identify formats, parse or convert content, generate thumbnails or previews, and deliver the results to users. Common formats include images, PDFs, text, Office documents, SVG, video, audio, and archives.
 
-Trong quản lý file và resource attack surface, preview là một pipeline xử lý dữ liệu không tin cậy. Tệp có thể chứa nội dung chủ động, tham chiếu tài nguyên bên ngoài, cấu trúc phức tạp, metadata nhạy cảm hoặc dữ liệu được thiết kế để khai thác parser/converter. Một file preview an toàn cần bảo vệ cả lúc nhận tệp, xử lý ở server, lưu kết quả, phân quyền truy cập và hiển thị trên browser. Chỉ kiểm tra phần mở rộng hoặc quét malware không đủ để bảo đảm pipeline an toàn.
+In managing the file and resource attack surface, preview is an untrusted data processing pipeline. Files may contain active content, external resource references, complex structures, sensitive metadata, or data crafted to exploit parsers/converters. A secure file preview must protect file ingestion, server-side processing, result storage, access authorization, and browser rendering. Checking file extensions or running malware scans alone is not enough to secure the pipeline.
 
-Mục tiêu là kiểm kê mọi điểm nhận và xem trước tệp, nhận dạng định dạng thực tế, giới hạn tài nguyên, cô lập parser/converter, kiểm soát truy cập đến tệp gốc và bản preview, cách ly nội dung chủ động, ngăn truy cập mạng ngoài ý muốn và theo dõi vòng đời của file. Inventory cần liên kết endpoint, loại file, parser/version, worker, storage, quyền truy cập, chính sách browser, owner và bằng chứng kiểm thử.
+The goal is to inventory all file intake and preview points, identify actual formats, limit resources, isolate parsers/converters, control access to original files and preview artifacts, isolate active content, prevent unintended network access, and track file lifecycles. The inventory must link endpoints, file types, parser/versions, workers, storage, access permissions, browser policies, owners, and test evidence.
 
-## 1. File preview là gì?
+## 1. What is file preview?
 
-File preview là cách tạo hoặc phân phối một biểu diễn có thể xem được của tệp. Preview có thể là chính file gốc được trình duyệt hiển thị, thumbnail ảnh, trang PDF, ảnh raster hóa từ tài liệu, đoạn văn bản trích xuất hoặc một bản chuyển đổi sang định dạng khác.
+File preview is a way of generating or distributing a viewable representation of a file. A preview may be the original file displayed by the browser, an image thumbnail, PDF pages, rasterized document images, extracted text snippets, or a conversion to another format.
 
-Một luồng preview điển hình:
+A typical preview flow:
 
-1. Người dùng hoặc hệ thống tích hợp gửi tệp.
-2. API kiểm tra quyền, kích thước và giới hạn upload.
-3. Hệ thống lưu file gốc vào vùng lưu trữ phù hợp.
-4. Bộ nhận dạng xác định định dạng và loại nội dung thực tế.
-5. Worker phân tích, quét, trích xuất metadata hoặc chuyển đổi tệp.
-6. Hệ thống tạo thumbnail hoặc preview artifact.
-7. Artifact được lưu và liên kết với file gốc, owner, tenant và policy.
-8. Người dùng yêu cầu xem trước; server kiểm tra quyền rồi trả nội dung với header và origin phù hợp.
+1. A user or integrated system submits a file.
+2. The API checks permissions, size, and upload limits.
+3. The system stores the original file in appropriate storage.
+4. An identifier determines the actual format and content type.
+5. A worker analyzes, scans, extracts metadata, or converts the file.
+6. The system generates thumbnails or preview artifacts.
+7. Artifacts are stored and linked to the original file, owner, tenant, and policy.
+8. A user requests a preview; the server checks permissions and returns content with appropriate headers and origin.
 
-Không phải preview nào cũng cần chuyển đổi. Ảnh JPEG có thể được phục vụ trực tiếp nếu đã được xác minh và chính sách cho phép; PDF có thể được hiển thị bằng browser viewer; tài liệu Office có thể cần chuyển thành PDF hoặc ảnh. Mỗi cách có rủi ro khác nhau và cần được ghi nhận riêng.
+Not every preview requires conversion. A JPEG image can be served directly if verified and allowed by policy; PDFs can be displayed by a browser viewer; Office documents may need conversion to PDF or images. Each approach carries different risks and must be documented separately.
 
-## 2. File preview nằm ở đâu trong attack surface?
+## 2. Where does file preview sit in the attack surface?
 
-Preview có thể được kích hoạt từ nhiều giao diện và dịch vụ:
+Previews can be triggered from many interfaces and services:
 
-| Điểm | Ví dụ | Rủi ro cần xem xét |
+| Point | Examples | Risks to Consider |
 |---|---|---|
-| Upload endpoint | Avatar, hợp đồng, hóa đơn, tài liệu hỗ trợ | File giả định dạng, payload lớn, upload trái quyền |
-| Preview endpoint | Xem PDF, ảnh, tài liệu | Browser xử lý active content, thiếu authorization |
-| Thumbnail worker | Tạo ảnh thu nhỏ | Parser vulnerability, decompression/resource exhaustion |
+| Upload endpoint | Avatars, contracts, invoices, support docs | Spoofed formats, large payloads, unauthorized uploads |
+| Preview endpoint | Viewing PDFs, images, documents | Browser handling of active content, missing authorization |
+| Thumbnail worker | Generating small preview images | Parser vulnerabilities, decompression/resource exhaustion |
 | Document converter | Office-to-PDF, HTML-to-PDF | Macro/content handling, SSRF, command execution |
-| OCR/text extractor | Trích văn bản và metadata | Parser lỗi, dữ liệu nhạy cảm, tài nguyên quá tải |
-| Archive viewer | Xem danh sách ZIP hoặc nội dung bên trong | Path traversal, archive bomb, nested archive |
-| Video/audio preview | Tạo poster, waveform, transcode | Codec/parser vulnerability, CPU/GPU exhaustion |
-| Browser-side viewer | PDF.js hoặc viewer tùy chỉnh | DOM XSS, script/content isolation, worker integrity |
-| Share link | Liên kết xem file cho người khác | Token leakage, quyền chia sẻ quá rộng, cache |
-| Admin/support console | Nhân viên xem file người dùng gửi | Stored active content trong ngữ cảnh đặc quyền |
-| Import pipeline | Tệp đính kèm được đưa vào workflow | Worker hoặc downstream service chưa được bảo vệ |
+| OCR/text extractor | Extracting text and metadata | Parser bugs, sensitive data, resource overload |
+| Archive viewer | Viewing ZIP listings or inner contents | Path traversal, archive bombs, nested archives |
+| Video/audio preview | Generating posters, waveforms, transcoding | Codec/parser vulnerabilities, CPU/GPU exhaustion |
+| Browser-side viewer | PDF.js or custom viewers | DOM XSS, script/content isolation, worker integrity |
+| Share links | Links to view files for others | Token leakage, overly broad sharing rights, caching |
+| Admin/support console | Staff viewing user-submitted files | Stored active content in privileged contexts |
+| Import pipeline | Attachments ingested into workflows | Unprotected workers or downstream services |
 
-Một file có thể đi qua nhiều preview engine. Ví dụ, người dùng upload DOCX; worker giải nén ZIP; parser đọc XML; converter tạo PDF; thumbnail service raster hóa từng trang; browser viewer hiển thị PDF. Mỗi bước có dependency, quyền và giới hạn riêng.
+A single file may pass through multiple preview engines. For example, a user uploads a DOCX; a worker extracts the ZIP; a parser reads XML; a converter creates a PDF; a thumbnail service rasterizes pages; and a browser viewer displays the PDF. Each step has its own dependencies, permissions, and limits.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-File do người dùng hoặc đối tác gửi cần được xem là không tin cậy, kể cả khi extension hợp lệ, đến từ tài khoản đã đăng nhập hoặc đã được lưu trong database. Tệp có thể được tạo bởi phần mềm lỗi thời, bị sửa đổi, chứa dữ liệu nhúng hoặc cố tình khai thác parser.
+Files submitted by users or partners must be treated as untrusted, even with valid extensions, authenticated accounts, or prior database storage. Files may be produced by outdated software, modified, contain embedded data, or intentionally target parsers.
 
-Các ranh giới quan trọng:
+Key boundaries:
 
-- **Client đến upload service:** client kiểm soát byte, tên file, MIME type khai báo và metadata.
-- **Upload service đến storage:** cần ngăn ghi đè, path manipulation và truy cập chéo tenant.
-- **Storage đến worker:** worker nhận dữ liệu không tin cậy, cần quyền tối thiểu và cách ly.
-- **Parser đến filesystem/network:** parser có thể đọc hoặc ghi tài nguyên nếu quyền tiến trình cho phép.
-- **Converter đến downstream service:** nội dung có thể tạo request, gọi helper hoặc kích hoạt xử lý khác.
-- **Preview service đến browser:** browser có thể diễn giải HTML, SVG, PDF, media hoặc script-capable content.
-- **Preview cache/CDN đến người dùng:** cache có thể làm lộ file nếu key hoặc policy không phân biệt người dùng/tenant.
+- **Client to upload service:** the client controls bytes, filenames, declared MIME types, and metadata.
+- **Upload service to storage:** must prevent overwrites, path manipulation, and cross-tenant access.
+- **Storage to worker:** workers receive untrusted data and require least privilege and isolation.
+- **Parser to filesystem/network:** parsers may read or write resources if process privileges permit.
+- **Converter to downstream services:** content may generate requests, invoke helpers, or trigger other processing.
+- **Preview service to browser:** browsers may interpret HTML, SVG, PDF, media, or script-capable content.
+- **Preview cache/CDN to users:** caches may leak files if keys or policies fail to distinguish users/tenants.
 
 ```mermaid
 flowchart TD
@@ -72,95 +72,95 @@ flowchart TD
     P -.-> N[Restricted network and filesystem]
 ```
 
-Không chạy parser hoặc converter trong tiến trình web có quyền rộng chỉ vì việc preview cần phản hồi nhanh. Có thể dùng queue và worker riêng để giới hạn CPU, memory, filesystem, network và thời gian xử lý.
+Do not run parsers or converters inside broadly privileged web processes just because previews need fast responses. Use queues and dedicated workers to constrain CPU, memory, filesystem, network, and processing time.
 
-## 4. Nhận dạng định dạng tệp
+## 4. File format identification
 
-Không nên tin riêng phần mở rộng, tên file hoặc MIME type do client gửi. Các giá trị này có thể bị giả mạo hoặc không khớp nội dung thực tế.
+Do not rely solely on client-supplied extensions, filenames, or MIME types. These values can be spoofed or mismatch actual content.
 
-Nên kết hợp:
+Combine:
 
-- Extension do người dùng cung cấp để hỗ trợ hiển thị, không dùng làm bằng chứng tin cậy.
-- MIME type khai báo trong request như một tín hiệu ban đầu.
-- File signature/magic bytes để nhận dạng định dạng phổ biến.
-- Parser/decoder phù hợp để xác minh cấu trúc và khả năng đọc.
-- Policy ứng dụng xác định định dạng nào được phép preview.
+- User-supplied extensions for display support, not as trusted proof.
+- Request-declared MIME types as an initial signal.
+- File signatures/magic bytes to identify common formats.
+- Appropriate parsers/decoders to verify structure and readability.
+- Application policy specifying which formats are allowed for preview.
 
-File signature cũng không phải bằng chứng tuyệt đối. Một file có thể là polyglot, chứa nhiều định dạng hợp lệ hoặc có cấu trúc phức tạp khiến các công cụ nhận dạng khác nhau. Một số định dạng như TXT không có magic bytes đặc trưng; SVG và XML có thể bắt đầu bằng nhiều kiểu encoding; Office thường là ZIP container chứa nhiều file thành phần.
+File signatures are not absolute proof either. A file can be a polyglot containing multiple valid formats or have complex structures causing tools to identify it differently. Formats like TXT lack distinctive magic bytes; SVG and XML may start with various encodings; Office files are typically ZIP containers holding multiple component files.
 
-Quy tắc nên áp dụng:
+Rules to apply:
 
-- Dùng allowlist định dạng theo chức năng cần thiết.
-- Từ chối hoặc cách ly định dạng không xác định.
-- So sánh extension, MIME và nội dung thực tế; ghi nhận mismatch.
-- Không đổi tên file để biến định dạng nguy hiểm thành định dạng an toàn.
-- Chọn parser theo định dạng đã xác minh, không theo tên file đơn thuần.
-- Giới hạn số lần thử parser khác nhau để tránh parser confusion.
-- Xác định rõ xử lý file polyglot, archive và định dạng có nội dung nhúng.
+- Use a format allowlist tailored to functional requirements.
+- Reject or quarantine unidentified formats.
+- Compare extension, MIME, and actual content; log mismatches.
+- Never rename a file to turn a dangerous format into a safe one.
+- Select parsers based on verified format, not filename alone.
+- Limit retries across different parsers to avoid parser confusion.
+- Clearly define handling for polyglots, archives, and formats with embedded content.
 
-## 5. Tên file, đường dẫn và lưu trữ
+## 5. Filenames, paths, and storage
 
-Tên file do client cung cấp là dữ liệu không tin cậy. Tên có thể chứa ký tự điều khiển, dấu phân cách đường dẫn, tên trùng, Unicode gây nhầm lẫn hoặc chuỗi quá dài.
+Client-supplied filenames are untrusted data. Names may contain control characters, path separators, collisions, confusing Unicode, or excessive lengths.
 
-Nguyên tắc lưu trữ:
+Storage principles:
 
-- Tạo object key hoặc storage ID ngẫu nhiên ở server; không dùng tên file làm đường dẫn vật lý.
-- Lưu tên gốc riêng như metadata đã chuẩn hóa và encode khi hiển thị.
-- Không ghép trực tiếp tên file vào filesystem path.
-- Chuẩn hóa Unicode và xử lý ký tự điều khiển theo policy.
-- Không cho phép upload ghi đè file của người khác hoặc object đã tồn tại.
-- Phân tách original, quarantine, working directory và preview artifact.
-- Dùng quyền filesystem tối thiểu; thư mục làm việc không được thực thi nội dung tải lên.
-- Thiết lập retention và dọn file tạm theo vòng đời.
-- Mã hóa storage khi cần và kiểm soát quyền truy cập theo tenant/object.
+- Generate random server-side object keys or storage IDs; never use filenames as physical paths.
+- Store original names separately as normalized metadata and encode on display.
+- Never concatenate filenames directly into filesystem paths.
+- Normalize Unicode and handle control characters per policy.
+- Prevent uploads from overwriting other users' files or existing objects.
+- Separate original, quarantine, working directory, and preview artifact storage.
+- Apply least-privilege filesystem permissions; working directories must not execute uploaded content.
+- Establish retention and clean up temporary files across their lifecycle.
+- Encrypt storage where needed and enforce tenant/object access control.
 
-Không trả đường dẫn vật lý hoặc bucket key nội bộ trong response. API nên dùng opaque file ID và kiểm tra quyền trên từng yêu cầu.
+Do not expose physical paths or internal bucket keys in responses. APIs should use opaque file IDs and verify permissions on every request.
 
-## 6. Upload limit và kiểm soát tài nguyên
+## 6. Upload limits and resource controls
 
-Giới hạn kích thước upload là lớp đầu tiên, nhưng preview có thể tiêu thụ tài nguyên lớn hơn nhiều so với file gốc. Một ảnh độ phân giải cực lớn, PDF có hàng nghìn trang, video dài hoặc archive có tỷ lệ nén cao có thể tạo tải lớn.
+Upload size limits are only the first layer, as previews can consume far more resources than the original file. Extremely high-resolution images, thousand-page PDFs, long videos, or high-ratio compressed archives can create heavy loads.
 
-Các giới hạn cần xác định:
+Limits to define:
 
-- Kích thước request và file gốc tối đa.
-- Số lượng file trong một request hoặc một batch.
-- Kích thước sau giải nén và tổng số entry của archive.
-- Số trang, frame, layer, track hoặc đối tượng nhúng.
-- Chiều rộng, chiều cao và tổng pixel ảnh.
-- Thời lượng video/audio, bitrate và độ phân giải.
-- Thời gian parse, convert, OCR và scan.
-- CPU, memory, disk, file descriptor và số process.
-- Số tác vụ đồng thời trên mỗi user, tenant và worker pool.
-- Kích thước preview artifact và tổng dung lượng lưu trữ.
+- Maximum request and original file size.
+- Number of files per request or batch.
+- Decompressed size and total archive entry count.
+- Number of pages, frames, layers, tracks, or embedded objects.
+- Image width, height, and total pixel count.
+- Video/audio duration, bitrate, and resolution.
+- Time limits for parsing, conversion, OCR, and scanning.
+- CPU, memory, disk, file descriptors, and process count.
+- Concurrent task count per user, tenant, and worker pool.
+- Preview artifact size and total storage capacity.
 
-Áp dụng giới hạn ở API, storage, queue và worker. Một worker cần có timeout, memory limit, disk quota và concurrency cap; không chỉ dựa vào timeout của HTTP request. Khi vượt giới hạn, hủy tác vụ an toàn, dọn file tạm và ghi nhận lý do.
+Enforce limits at the API, storage, queue, and worker layers. A worker needs timeouts, memory limits, disk quotas, and concurrency caps; do not rely solely on HTTP request timeouts. When limits are exceeded, abort safely, clean up temporary files, and record the reason.
 
-## 7. Active content trong HTML và SVG
+## 7. Active content in HTML and SVG
 
-HTML và SVG có thể chứa nội dung chủ động hoặc tham chiếu tài nguyên. Nếu browser mở file tải lên trên cùng origin với ứng dụng, nội dung có thể tương tác với cookie, storage hoặc các quyền theo origin tùy cấu hình.
+HTML and SVG can contain active content or resource references. If a browser opens an uploaded file on the same origin as the application, the content may interact with cookies, storage, or origin-scoped permissions depending on configuration.
 
 ### HTML preview
 
-Không phục vụ HTML không tin cậy như trang cùng origin của ứng dụng. Một trang HTML upload có thể chứa script, form, iframe, link, resource reference hoặc nội dung giả mạo giao diện. Nếu cần preview, hãy dùng môi trường cách ly riêng, không gửi cookie ứng dụng, áp dụng sandbox và CSP hạn chế. Nếu không có nhu cầu tương tác, chuyển thành ảnh/PDF an toàn hơn hoặc phục vụ dưới dạng attachment.
+Do not serve untrusted HTML as a same-origin application page. Uploaded HTML pages can contain scripts, forms, iframes, links, resource references, or UI-spoofing content. If preview is needed, use a dedicated isolated environment without sending application cookies, and apply strict sandboxing and CSP. If interactivity is unnecessary, converting to images/PDF is safer, or serve as an attachment.
 
 ### SVG preview
 
-SVG là XML nhưng có thể chứa script, event handler, external reference, embedded content và các tính năng khác tùy cách browser sử dụng. Tắt XXE trong server parser không tự làm SVG an toàn khi browser render.
+SVG is XML and can contain scripts, event handlers, external references, embedded content, and other features depending on how the browser renders it. Disabling XXE in server parsers does not make SVGs safe when rendered by a browser.
 
-Biện pháp:
+Measures:
 
-- Xử lý SVG như nội dung active, không như ảnh raster thông thường.
-- Nếu chỉ cần hình ảnh, rasterize trong worker cô lập và phục vụ bản raster.
-- Nếu cần giữ SVG, dùng sanitizer chuyên dụng, allowlist phần tử/thuộc tính và loại bỏ script, event handler, foreign content hoặc external reference không cần thiết.
-- Không chèn SVG không tin cậy inline vào DOM của ứng dụng.
-- Phục vụ từ origin cách ly và không có cookie ứng dụng.
-- Giới hạn kích thước, số node, độ sâu và thời gian xử lý.
+- Treat SVG as active content, not as ordinary raster images.
+- If only visual imagery is needed, rasterize in an isolated worker and serve the raster version.
+- If SVG must be preserved, use a dedicated sanitizer with an element/attribute allowlist and strip scripts, event handlers, foreign content, and unnecessary external references.
+- Never inline untrusted SVGs directly into the application DOM.
+- Serve from an isolated origin without application cookies.
+- Limit size, node count, depth, and processing time.
 
 ### Browser isolation
 
-Một iframe sandbox có thể giảm quyền của nội dung nhúng. Chỉ bật các quyền thật sự cần; tránh kết hợp các quyền làm nội dung không tin cậy có thể chạy script và giữ cùng origin với ứng dụng. Cấu hình chính xác cần dựa trên browser support và chức năng preview.
+A sandboxed iframe can reduce embedded content privileges. Enable only truly necessary permissions; avoid combining flags that allow untrusted content to run scripts while remaining same-origin with the application. Exact configurations should rely on browser support and preview functionality.
 
-Ví dụ khung preview bị sandbox:
+Example sandboxed preview frame:
 
 ```html
 <iframe
@@ -171,23 +171,23 @@ Ví dụ khung preview bị sandbox:
 </iframe>
 ```
 
-Đây là minh họa nguyên tắc cách ly. Nếu preview cần JavaScript, hãy đánh giá riêng quyền cần cấp, dùng origin tách biệt và không chia sẻ credential với ứng dụng chính.
+This illustrates the isolation principle. If the preview requires JavaScript, separately evaluate the required permissions, use a separate origin, and do not share credentials with the main application.
 
-## 8. Content-Type, Content-Disposition và browser handling
+## 8. Content-Type, Content-Disposition, and browser handling
 
-Preview endpoint cần trả header phù hợp với định dạng đã xác minh. Không sao chép MIME type từ client vào response mà không kiểm tra.
+Preview endpoints must return headers matching the verified format. Never copy client-declared MIME types into responses without validation.
 
-Các header cần xem xét:
+Headers to consider:
 
-| Header | Vai trò | Lưu ý |
+| Header | Role | Notes |
 |---|---|---|
-| Content-Type | Cho browser biết kiểu nội dung | Chọn từ kết quả nhận dạng server-side |
-| Content-Disposition | Chọn inline hoặc attachment và tên tải xuống | Chỉ dùng inline cho loại file đã được phê duyệt |
-| X-Content-Type-Options | Ngăn một số hành vi MIME sniffing | Dùng nosniff cho response phù hợp |
-| Content-Security-Policy | Giới hạn khả năng của document | Cấu hình theo loại preview và origin |
-| Cache-Control | Kiểm soát lưu cache | Tránh public cache nội dung riêng tư |
-| Referrer-Policy | Giới hạn referrer được gửi đi | Tránh rò rỉ URL có token hoặc định danh |
-| Cross-Origin-Resource-Policy | Giới hạn cách tài nguyên được tải cross-origin | Chọn policy phù hợp viewer và kiến trúc |
+| `Content-Type` | Informs the browser of content type | Select from server-side identification results |
+| `Content-Disposition` | Chooses `inline` or `attachment` and download name | Use `inline` only for approved file types |
+| `X-Content-Type-Options` | Prevents certain MIME sniffing behaviors | Use `nosniff` for appropriate responses |
+| `Content-Security-Policy` | Restricts document capabilities | Configure per preview type and origin |
+| `Cache-Control` | Controls caching | Avoid public caching of private content |
+| `Referrer-Policy` | Limits referrer transmission | Prevent leaking URLs containing tokens or IDs |
+| `Cross-Origin-Resource-Policy` | Limits how resources are loaded cross-origin | Select policy matching viewer and architecture |
 
 ```http
 Content-Type: application/pdf
@@ -197,272 +197,272 @@ Cache-Control: private, no-store
 Referrer-Policy: no-referrer
 ```
 
-Header ví dụ cần được điều chỉnh theo loại file, viewer và yêu cầu cache. Không dùng một bộ header cố định cho mọi định dạng. Với nội dung active hoặc không được tin cậy, cân nhắc attachment hoặc origin cách ly thay vì inline trên ứng dụng chính.
+Example headers must be tuned to file type, viewer, and caching requirements. Do not apply a single fixed header set to every format. For active or untrusted content, consider `attachment` or an isolated origin instead of `inline` on the main application.
 
 ## 9. PDF preview
 
-PDF thường được xem là tài liệu tĩnh nhưng có thể chứa link, form, embedded file, metadata, object stream và một số tính năng chủ động tùy phiên bản, reader và policy. Parser PDF cũng là phần mềm xử lý định dạng phức tạp, có thể có lỗ hổng.
+PDFs are often viewed as static documents, yet they can contain links, forms, embedded files, metadata, object streams, and active features depending on version, reader, and policy. PDF parsers are also complex format handlers prone to vulnerabilities.
 
-Rà soát:
+Review:
 
-- PDF có được phục vụ trực tiếp hay chuyển thành ảnh/PDF chuẩn hóa?
-- Browser viewer hoặc server-side converter dùng phiên bản nào?
-- Có xử lý JavaScript, launch action, embedded file, external link hoặc form không?
-- Có tải tài nguyên ngoài khi render không?
-- Có giới hạn trang, kích thước, object, thời gian và memory không?
-- Metadata có thể chứa tên người tạo, đường dẫn, email hoặc thông tin nội bộ không?
-- Preview có làm lộ nội dung ẩn, layer, comment hoặc attachment không?
-- Link trong PDF có được mở theo policy và cảnh báo phù hợp không?
+- Is the PDF served directly or converted to images/normalized PDF?
+- Which version of the browser viewer or server-side converter is used?
+- Are JavaScript, launch actions, embedded files, external links, or forms handled?
+- Are external resources fetched during rendering?
+- Are page count, size, object count, time, and memory bounded?
+- Could metadata contain creator names, paths, emails, or internal info?
+- Could previews expose hidden content, layers, comments, or attachments?
+- Are links inside PDFs opened per policy with appropriate warnings?
 
-Với nhu cầu chỉ xem nội dung, rasterize từng trang hoặc tạo bản PDF đã làm sạch trong môi trường cô lập có thể giảm một số rủi ro, nhưng cũng có thể làm mất accessibility, text search, form hoặc tính năng nghiệp vụ. Cần cân bằng yêu cầu sản phẩm với mô hình đe dọa và giữ file gốc trong vùng lưu trữ có kiểm soát.
+For view-only use cases, rasterizing pages or creating a sanitized PDF in an isolated environment can reduce some risks, though it may drop accessibility, text search, forms, or business features. Balance product requirements with the threat model and keep original files in controlled storage.
 
-## 10. Office documents và định dạng dựa trên ZIP/XML
+## 10. Office documents and ZIP/XML-based formats
 
-DOCX, XLSX và PPTX thường là các container ZIP chứa nhiều thành phần XML, media, relationship và metadata. Một converter có thể giải nén và phân tích nhiều file con trước khi tạo preview.
+DOCX, XLSX, and PPTX are typically ZIP containers holding multiple XML components, media, relationships, and metadata. Converters may extract and parse numerous sub-files before producing a preview.
 
-Rủi ro cần xem xét:
+Risks to evaluate:
 
-- Archive entry path và tên file có thể gây path traversal khi giải nén.
-- Archive bomb có thể mở rộng thành dung lượng rất lớn.
-- Tài liệu có thể chứa macro hoặc embedded object tùy định dạng.
-- External relationship có thể tham chiếu tài nguyên bên ngoài.
-- Parser XML, image, font và media bên trong có thể có lỗ hổng riêng.
-- Converter có thể tải tài nguyên hoặc gọi helper với quyền rộng.
-- Nội dung ẩn, comment, tracked changes hoặc metadata có thể xuất hiện trong preview.
+- Archive entry paths and filenames causing path traversal during extraction.
+- Archive bombs expanding to enormous sizes.
+- Documents containing macros or embedded objects depending on format.
+- External relationships referencing external resources.
+- Inner XML, image, font, and media parsers having individual vulnerabilities.
+- Converters fetching resources or invoking helpers with broad privileges.
+- Hidden content, comments, tracked changes, or metadata appearing in previews.
 
-Không thực thi macro để tạo preview. Tắt hoặc loại bỏ active content theo policy; không cho converter truy cập mạng ngoài ý muốn; giới hạn archive entries, tổng kích thước sau giải nén và nested archives. Dùng converter được duy trì, chạy trong sandbox và xóa working directory sau khi hoàn tất.
+Never execute macros to generate previews. Disable or strip active content per policy; block unintended network access from converters; limit archive entries, total decompressed size, and nested archives. Use maintained converters running in sandboxes and delete working directories upon completion.
 
-## 11. Ảnh, metadata và định dạng media
+## 11. Images, metadata, and media formats
 
-Ảnh không phải lúc nào cũng vô hại. Parser ảnh xử lý header, profile màu, metadata, frame, thumbnail và cấu trúc nén. File có thể gây lỗi parser, tiêu thụ bộ nhớ lớn hoặc chứa metadata nhạy cảm.
+Images are not always harmless. Image parsers process headers, color profiles, metadata, frames, thumbnails, and compression structures. Files can trigger parser bugs, consume excessive memory, or hold sensitive metadata.
 
-Rà soát:
+Review:
 
-- Decoder/library và version được sử dụng.
-- Giới hạn pixel, chiều rộng, chiều cao, frame và số layer.
-- Metadata EXIF/XMP/IPTC có được giữ hay loại bỏ.
-- Ảnh động hoặc định dạng nhiều frame có được xử lý theo policy không.
-- File được decode rồi encode lại hay phục vụ nguyên bản.
-- Thumbnail có được tạo trong worker cô lập không?
-- Có kiểm soát profile màu, embedded thumbnail và dữ liệu bất thường không?
+- Decoder/library and version used.
+- Pixel, width, height, frame, and layer limits.
+- Whether EXIF/XMP/IPTC metadata is retained or stripped.
+- Whether animated images or multi-frame formats are handled per policy.
+- Whether files are decoded and re-encoded or served verbatim.
+- Whether thumbnails are generated in isolated workers.
+- Controls on color profiles, embedded thumbnails, and anomalous data.
 
-Metadata có thể tiết lộ GPS, thiết bị, tên tác giả hoặc phần mềm nội bộ. Nếu không cần cho sản phẩm, loại bỏ metadata khỏi bản preview hoặc bản chia sẻ. Việc re-encode ảnh có thể loại bỏ một số nội dung thừa nhưng không thay thế cập nhật decoder và giới hạn tài nguyên.
+Metadata can reveal GPS coordinates, devices, author names, or internal software. Unless required by the product, strip metadata from previews and shared copies. Re-encoding images can remove some extraneous content, but does not replace keeping decoders updated and enforcing resource limits.
 
-Video/audio cần giới hạn thời lượng, codec, resolution, bitrate, số stream và thời gian transcode. Media converter thường dùng nhiều thư viện native; chạy trong worker riêng với quyền tối thiểu.
+Video/audio must limit duration, codecs, resolution, bitrate, stream count, and transcoding time. Media converters often use many native libraries; run them in dedicated workers with least privilege.
 
-## 12. Archive preview và giải nén an toàn
+## 12. Archive preview and safe extraction
 
-Archive viewer cho phép liệt kê hoặc xem nội dung bên trong ZIP, TAR và định dạng tương tự. Rủi ro không chỉ nằm ở file gốc mà còn ở tên entry, đường dẫn, symlink, nested archive và tổng dung lượng sau giải nén.
+Archive viewers allow listing or viewing contents inside ZIP, TAR, and similar formats. Risks lie not only in the original file but also in entry names, paths, symlinks, nested archives, and total decompressed size.
 
-Các kiểm soát:
+Controls:
 
-- Chuẩn hóa entry path và từ chối đường dẫn tuyệt đối, traversal segment hoặc path thoát khỏi thư mục đích.
-- Không theo symlink ra ngoài working directory.
-- Giới hạn số entry, độ sâu thư mục, kích thước từng entry và tổng kích thước sau giải nén.
-- Giới hạn tỷ lệ nén, thời gian giải nén và số archive lồng nhau.
-- Không ghi đè file đã tồn tại hoặc file của job khác.
-- Dùng thư mục tạm riêng cho mỗi job với quyền tối thiểu.
-- Không thực thi file sau khi giải nén.
-- Xóa nội dung tạm kể cả khi job thất bại hoặc bị hủy.
-- Kiểm tra nội dung file con theo policy trước khi cho preview.
+- Normalize entry paths and reject absolute paths, traversal segments, or paths escaping the destination directory.
+- Do not follow symlinks outside the working directory.
+- Limit entry count, directory depth, individual entry size, and total decompressed size.
+- Limit compression ratio, extraction time, and nested archive depth.
+- Do not overwrite existing files or files from other jobs.
+- Use a dedicated temporary directory per job with least privilege.
+- Do not execute extracted files.
+- Delete temporary contents even when jobs fail or are canceled.
+- Validate child file contents per policy before allowing preview.
 
-Không chỉ kiểm tra chuỗi traversal; cần xử lý chuẩn hóa đường dẫn, separator khác nhau, encoding và symlink theo nền tảng. Nếu chỉ cần hiển thị danh sách, có thể đọc metadata archive mà không giải nén toàn bộ nội dung.
+Do not check only for traversal strings; handle path normalization, varying separators, encodings, and platform-specific symlinks. If only listing entries is needed, read archive metadata without extracting full contents.
 
-## 13. Remote URL preview và SSRF
+## 13. Remote URL preview and SSRF
 
-Một số sản phẩm cho phép người dùng nhập URL để tạo preview trang web, ảnh hoặc tài liệu từ xa. Đây là một attack surface riêng vì server trở thành bên gửi request đến địa chỉ do người dùng chọn.
+Some products let users enter a URL to generate previews of remote web pages, images, or documents. This forms a distinct attack surface because the server makes requests to user-chosen addresses.
 
-Rủi ro:
+Risks:
 
-- Truy cập địa chỉ loopback, private network hoặc dịch vụ quản trị.
-- Truy cập endpoint metadata của cloud nếu network policy cho phép.
-- DNS rebinding hoặc redirect đến địa chỉ không được phép.
-- Tải file quá lớn, phản hồi chậm hoặc nội dung vô hạn.
-- Gửi credential của hệ thống hoặc cookie nội bộ đến host ngoài.
-- Bị dùng làm proxy hoặc tạo lưu lượng đến dịch vụ khác.
+- Accessing loopback addresses, private networks, or administrative services.
+- Accessing cloud metadata endpoints if network policies permit.
+- DNS rebinding or redirects to disallowed addresses.
+- Downloading oversized files, slow responses, or infinite streams.
+- Sending system credentials or internal cookies to external hosts.
+- Abuse as a proxy or traffic generator toward other services.
 
-Nếu có URL preview:
+If URL preview exists:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS; từ chối scheme không hỗ trợ.
-- Phân giải DNS và kiểm tra mọi địa chỉ IP trước khi kết nối.
-- Chặn loopback, private, link-local, multicast và dải địa chỉ đặc biệt theo policy.
-- Kiểm tra lại đích sau redirect; giới hạn số redirect và không theo redirect đến vùng cấm.
-- Bảo vệ chống DNS rebinding bằng cách ràng buộc kết quả DNS đã xác minh với kết nối thực tế.
-- Không gửi cookie, Authorization header hoặc credential nội bộ.
-- Giới hạn timeout, response size, content type và số request.
-- Chạy fetcher trong network zone riêng với egress allowlist.
-- Không dùng parser/converter có thể tự tải URL trong cùng môi trường có quyền rộng.
+- Allow only required schemes, typically HTTPS; reject unsupported schemes.
+- Resolve DNS and validate all IP addresses before connecting.
+- Block loopback, private, link-local, multicast, and special-purpose ranges per policy.
+- Re-verify destinations after redirects; limit redirect counts and block redirects into prohibited zones.
+- Defend against DNS rebinding by pinning verified DNS results to the actual connection.
+- Never send cookies, `Authorization` headers, or internal credentials.
+- Limit timeouts, response sizes, content types, and request counts.
+- Run fetchers in a separate network zone with an egress allowlist.
+- Never run parsers/converters that can fetch URLs autonomously inside broadly privileged environments.
 
-URL validation ở tầng ứng dụng không thay thế network egress policy. Nếu chức năng không thật sự cần tải từ URL tùy ý, dùng danh sách host được phê duyệt hoặc tắt chức năng này.
+Application-layer URL validation does not replace network egress policies. If arbitrary URL fetching is not genuinely needed, use an approved host list or disable the feature.
 
-## 14. Parser và converter chạy trong sandbox
+## 14. Running parsers and converters in a sandbox
 
-Parser, decoder, OCR và converter thường là dependency phức tạp, có thể chứa lỗi memory safety hoặc xử lý định dạng. Chạy chúng trong tiến trình web chính làm tăng hậu quả nếu có lỗi.
+Parsers, decoders, OCR, and converters are typically complex dependencies that may contain memory safety or format-handling bugs. Running them in the main web process increases the blast radius of a flaw.
 
-Thiết kế worker an toàn:
+Secure worker design:
 
-- Chạy dưới user không đặc quyền, không có quyền quản trị.
-- Không mount source code, secret store hoặc thư mục dữ liệu nhạy cảm không cần thiết.
-- Chỉ cấp quyền đọc file input và ghi vào thư mục output riêng.
-- Dùng filesystem tạm, read-only root filesystem khi khả thi và disk quota.
-- Hạn chế network egress; mặc định không cần truy cập Internet.
-- Giới hạn CPU, memory, process, file descriptor và thời gian.
-- Tách worker theo loại file hoặc parser có rủi ro khác nhau.
-- Dùng container/VM hoặc sandbox phù hợp với threat model; cập nhật runtime và kernel.
-- Giao tiếp với worker qua message có schema và kích thước giới hạn.
-- Không cho phép converter nhận command hoặc path tùy ý từ người dùng.
-- Xóa tài nguyên tạm và hủy process con khi job timeout.
+- Run under an unprivileged user without admin rights.
+- Do not mount source code, secret stores, or unnecessary sensitive data directories.
+- Grant read access only to input files and write access only to a dedicated output directory.
+- Use ephemeral filesystems, read-only root filesystems where feasible, and disk quotas.
+- Restrict network egress; disallow Internet access by default.
+- Limit CPU, memory, processes, file descriptors, and execution time.
+- Separate workers by file type or parser risk profile.
+- Use containers/VMs or sandboxes aligned with the threat model; keep runtimes and kernels updated.
+- Communicate with workers via messages with strict schemas and size limits.
+- Never allow converters to accept arbitrary user-supplied commands or paths.
+- Clean up temporary resources and terminate child processes upon job timeout.
 
-Sandbox giảm tác động nếu parser bị khai thác nhưng không làm parser trở nên an toàn. Cần cập nhật dependency, cấu hình parser, kiểm tra output và theo dõi hành vi worker.
+Sandboxing reduces impact if a parser is exploited, but does not make the parser safe. Combine updated dependencies, parser hardening, output verification, and worker behavior monitoring.
 
-## 15. Malware scanning và Content Disarm and Reconstruction
+## 15. Malware scanning and Content Disarm and Reconstruction
 
-Malware scanner có thể giúp phát hiện file độc hại đã biết hoặc mẫu đáng ngờ. Content Disarm and Reconstruction (CDR) tạo một bản tài liệu mới bằng cách giữ lại nội dung được phép và loại bỏ thành phần chủ động hoặc không cần thiết.
+Malware scanners help detect known malicious files or suspicious patterns. Content Disarm and Reconstruction (CDR) builds a new document retaining permitted content while removing active or unnecessary elements.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Scanner không phát hiện được mọi biến thể hoặc lỗ hổng parser.
-- Kết quả clean không chứng minh file hoàn toàn an toàn.
-- Scanner cũng là parser và cần được cập nhật, giới hạn tài nguyên, cô lập.
-- CDR có thể làm mất macro, form, chữ ký, comment hoặc tính năng nghiệp vụ.
-- File gốc và bản đã xử lý cần được phân biệt rõ.
-- Người dùng cần biết preview được tạo từ bản gốc hay bản đã làm sạch.
-- Kết quả scan, engine version, timestamp và policy cần được ghi nhận.
-- File bị nghi ngờ nên ở trạng thái quarantine cho đến khi policy cho phép tiếp tục.
+- Scanners do not catch every variant or parser vulnerability.
+- A `clean` verdict does not prove a file is completely safe.
+- Scanners are themselves parsers and must be updated, resource-limited, and isolated.
+- CDR may strip macros, forms, signatures, comments, or business features.
+- Originals and processed copies must be clearly distinguished.
+- Users should know whether a preview comes from the original or a sanitized version.
+- Scan results, engine versions, timestamps, and policies must be recorded.
+- Suspected files should remain in quarantine until policy permits progression.
 
-Không tự động chuyển file từ quarantine sang public storage chỉ vì scanner trả về clean. Quyết định cần kết hợp định dạng, nguồn, policy, kết quả parser và quyền truy cập.
+Never automatically move files from quarantine to public storage simply because a scanner returns `clean`. Decisions must combine format, source, policy, parser outcomes, and access permissions.
 
-## 16. Authorization cho file gốc và preview artifact
+## 16. Authorization for original files and preview artifacts
 
-Preview artifact có thể chứa cùng dữ liệu nhạy cảm như file gốc. Không nên coi thumbnail hoặc bản chuyển đổi là dữ liệu công khai chỉ vì nó không phải file gốc.
+Preview artifacts can hold the same sensitive data as the original file. Never treat thumbnails or converted files as public data just because they are not the original.
 
-Kiểm soát:
+Controls:
 
-- Kiểm tra quyền ở mỗi lần tải file và mỗi lần xem preview.
-- Kiểm tra quyền theo object, owner, tenant, project hoặc hồ sơ nghiệp vụ.
-- Không dựa vào ID khó đoán làm biện pháp authorization.
-- Áp dụng cùng hoặc policy rõ ràng cho original, thumbnail, extracted text và converted document.
-- Kiểm tra quyền khi tạo share link và khi link được sử dụng.
-- Token chia sẻ cần scope, thời hạn, khả năng revoke và không xuất hiện trong log/referrer.
-- Xác định quyền của admin/support và ghi audit khi truy cập file nhạy cảm.
-- Không để endpoint thumbnail hoặc static bucket bypass quyền của preview API.
+- Check permissions on every file download and every preview view.
+- Check permissions by object, owner, tenant, project, or business record.
+- Do not rely on hard-to-guess IDs as authorization.
+- Enforce identical or explicitly defined policies across originals, thumbnails, extracted text, and converted documents.
+- Check permissions when creating share links and when links are used.
+- Share tokens need scope, expiration, revocation capability, and must not leak in logs/referrers.
+- Define admin/support permissions and audit access to sensitive files.
+- Ensure thumbnail endpoints or static buckets cannot bypass preview API permissions.
 
-Nếu file được chia sẻ cho đối tác, cần xác định thời hạn, phạm vi, quyền download/preview, khả năng forward link và quy trình thu hồi. Signed URL chỉ là cơ chế cấp quyền có thời hạn; cần giới hạn object, method và TTL phù hợp.
+If files are shared with partners, define expiration, scope, download/preview rights, link-forwarding implications, and revocation procedures. Signed URLs are merely time-bound capability mechanisms; restrict object, method, and TTL appropriately.
 
-## 17. Cache, CDN và phân tách tenant
+## 17. Caching, CDNs, and tenant separation
 
-Preview artifact có thể được cache để giảm chi phí chuyển đổi. Nếu cache key hoặc quyền không được thiết kế đúng, một người dùng có thể xem file của tenant khác.
+Preview artifacts may be cached to reduce conversion costs. If cache keys or permissions are misdesigned, one user could view another tenant's files.
 
-Rà soát:
+Review:
 
-- Cache key có gắn với file ID và phiên bản artifact không?
-- Cache có phân biệt tenant hoặc quyền truy cập khi nội dung riêng tư không?
-- Signed URL hết hạn có bị cache hoặc tái sử dụng vượt TTL không?
-- CDN có cache response chứa cookie hoặc dữ liệu nhạy cảm không?
-- Thumbnail URL có thể truy cập trực tiếp mà không qua authorization không?
-- Khi file bị revoke hoặc xóa, preview cache có được invalidation không?
-- Preview mới có thể bị nhầm với artifact cũ sau khi file thay đổi không?
-- Cache có lưu response lỗi hoặc nội dung một phần không?
+- Are cache keys bound to file ID and artifact version?
+- Does the cache distinguish tenants or access rights for private content?
+- Can expired signed URLs be cached or reused past their TTL?
+- Does the CDN cache responses containing cookies or sensitive data?
+- Can thumbnail URLs be accessed directly without authorization?
+- When a file is revoked or deleted, are preview caches invalidated?
+- Can a new preview be confused with an old artifact after file modification?
+- Do caches store error responses or partial content?
 
-Với dữ liệu riêng tư, chọn private hoặc no-store theo yêu cầu. Nếu cần cache phân phối, dùng cơ chế token hóa hoặc authorization ở edge có scope rõ ràng và quy trình purge khi quyền thay đổi. Không dùng public cache cho file chỉ vì URL chứa ID ngẫu nhiên.
+For private data, choose `private` or `no-store` as required. If distributed caching is needed, use tokenized mechanisms or clearly scoped edge authorization with purge workflows on permission changes. Never publicly cache private files simply because URLs contain random IDs.
 
-## 18. Preview endpoint và response policy
+## 18. Preview endpoints and response policies
 
-Preview API nên tách trách nhiệm giữa yêu cầu tạo preview và yêu cầu đọc artifact đã sẵn sàng. Cách này giúp tránh request browser đồng thời kích hoạt parser tốn tài nguyên.
+Preview APIs should separate responsibilities between requesting preview generation and reading ready artifacts. This prevents concurrent browser requests from triggering expensive parsers.
 
-Một mô hình:
+One model:
 
-- POST /files nhận file, kiểm tra quyền và tạo file record.
-- POST /files/{id}/preview-jobs yêu cầu tạo preview nếu policy cho phép.
-- GET /files/{id}/preview-status trả trạng thái xử lý.
-- GET /files/{id}/preview trả artifact sau khi kiểm tra quyền.
-- DELETE /files/{id} hoặc workflow retention xóa file và artifact theo policy.
+- `POST /files` receives the file, checks permissions, and creates a file record.
+- `POST /files/{id}/preview-jobs` requests preview generation if policy permits.
+- `GET /files/{id}/preview-status` returns processing status.
+- `GET /files/{id}/preview` returns the artifact after checking permissions.
+- `DELETE /files/{id}` or a retention workflow deletes files and artifacts per policy.
 
-Response cần:
+Responses should:
 
-- Chọn Content-Type từ định dạng artifact đã xác minh.
-- Chọn inline hay attachment theo loại nội dung và trust level.
-- Đặt X-Content-Type-Options: nosniff khi phù hợp.
-- Dùng CSP hoặc sandbox cho document preview.
-- Dùng cache policy phù hợp với mức riêng tư.
-- Không lộ filesystem path, bucket key, worker error hoặc metadata nhạy cảm.
-- Dùng filename đã chuẩn hóa và header encoding an toàn.
-- Hạn chế response range/request count nếu file hoặc viewer cần hỗ trợ range.
+- Choose `Content-Type` from the verified artifact format.
+- Choose `inline` or `attachment` based on content type and trust level.
+- Set `X-Content-Type-Options: nosniff` where appropriate.
+- Apply CSP or sandboxing for document previews.
+- Apply cache policies appropriate to privacy level.
+- Avoid exposing filesystem paths, bucket keys, worker errors, or sensitive metadata.
+- Use normalized filenames and safe header encoding.
+- Limit range requests/response counts if files or viewers require range support.
 
-Không để endpoint preview chấp nhận arbitrary file path hoặc arbitrary converter option từ client. API chỉ nên nhận opaque file ID và các lựa chọn preview đã được allowlist.
+Do not let preview endpoints accept arbitrary file paths or arbitrary converter options from clients. APIs should only accept opaque file IDs and allowlisted preview options.
 
-## 19. Storage, temporary file và cleanup
+## 19. Storage, temporary files, and cleanup
 
-Preview pipeline thường tạo nhiều bản sao: original, extracted content, normalized file, thumbnail, OCR output và cache. Mỗi bản sao có thể làm tăng rủi ro rò rỉ dữ liệu.
+Preview pipelines often create multiple copies: original, extracted content, normalized files, thumbnails, OCR output, and caches. Each copy increases data leakage exposure.
 
-Nguyên tắc:
+Principles:
 
-- Phân tách bucket/container theo môi trường và mức tin cậy.
-- Quarantine file mới trước khi xử lý hoặc chia sẻ theo policy.
-- Dùng object key không dựa vào tên file người dùng.
-- Bảo vệ storage bằng IAM policy tối thiểu và encryption phù hợp.
-- Mỗi job có thư mục tạm riêng, không dùng chung path dễ đoán.
-- Dọn file tạm khi thành công, thất bại, timeout hoặc hủy.
-- Có lifecycle rule cho original, preview và extracted data.
-- Khi xóa hoặc thu hồi file, xử lý cả thumbnail, OCR text, cache, replica và share link.
-- Không ghi nội dung file vào log, crash dump hoặc telemetry không kiểm soát.
-- Theo dõi dung lượng và phát hiện file mồ côi.
+- Separate buckets/containers by environment and trust level.
+- Quarantine new files before processing or sharing per policy.
+- Use object keys independent of user filenames.
+- Protect storage with least-privilege IAM policies and appropriate encryption.
+- Give each job a separate temporary directory; never share predictable paths.
+- Clean up temporary files on success, failure, timeout, or cancellation.
+- Apply lifecycle rules to originals, previews, and extracted data.
+- When deleting or revoking a file, handle thumbnails, OCR text, caches, replicas, and share links.
+- Never log file contents into logs, crash dumps, or uncontrolled telemetry.
+- Monitor storage usage and detect orphaned files.
 
-Nếu cần giữ file gốc theo yêu cầu pháp lý hoặc nghiệp vụ, hãy phân biệt retention của original và preview artifact. Bản preview có thể cần thời hạn ngắn hơn hoặc phải được xóa cùng file gốc.
+If originals must be retained for legal or business requirements, distinguish retention periods for originals versus preview artifacts. Previews may need shorter lifetimes or mandatory deletion alongside the original.
 
-## 20. Logging, audit và monitoring
+## 20. Logging, auditing, and monitoring
 
-Log cần cho biết ai tải lên, ai xem preview, worker nào xử lý và kết quả ra sao mà không lưu nội dung tệp hoặc secret.
+Logs must show who uploaded, who viewed previews, which worker processed them, and the results without storing file contents or secrets.
 
-Sự kiện nên ghi:
+Events to log:
 
-- Upload accepted/rejected, file ID, owner/tenant và detected type.
-- Mismatch giữa extension, MIME và file signature.
-- Scan started/completed/quarantined và engine/version.
-- Preview job created, started, completed, failed hoặc timed out.
-- Parser/converter name/version và resource usage.
-- Preview accessed, denied, downloaded, shared hoặc revoked.
-- URL fetch bị chặn, redirect bị từ chối hoặc egress policy violation.
-- File/artifact deleted, expired hoặc cleanup failed.
-- Thay đổi policy, allowlist và worker configuration.
+- Upload accepted/rejected, file ID, owner/tenant, and detected type.
+- Mismatches between extension, MIME, and file signature.
+- Scan started/completed/quarantined and engine/version.
+- Preview job created, started, completed, failed, or timed out.
+- Parser/converter name/version and resource usage.
+- Preview accessed, denied, downloaded, shared, or revoked.
+- Blocked URL fetches, rejected redirects, or egress policy violations.
+- File/artifact deleted, expired, or cleanup failed.
+- Policy, allowlist, and worker configuration changes.
 
-Không ghi raw file bytes, token, signed URL đầy đủ, nội dung tài liệu hoặc dữ liệu cá nhân không cần thiết. Dùng file ID, job ID, correlation ID và metadata đã chuẩn hóa.
+Never log raw file bytes, tokens, full signed URLs, document contents, or unnecessary personal data. Use file IDs, job IDs, correlation IDs, and sanitized metadata.
 
-Các tín hiệu bất thường:
+Anomaly signals:
 
-- Tỷ lệ file type mismatch tăng đột biến.
-- Một user hoặc tenant tạo quá nhiều preview job.
-- Worker thường xuyên timeout, crash hoặc dùng memory cao.
-- Parser tạo outbound connection không mong muốn.
-- Nhiều request preview bị từ chối hoặc enumeration file ID.
-- Artifact được truy cập từ tenant không khớp.
-- Cache hit cho nội dung đã revoke.
-- Quarantine backlog hoặc cleanup failure tăng.
+- Sudden spikes in file type mismatch rates.
+- A user or tenant spawning excessive preview jobs.
+- Frequent worker timeouts, crashes, or high memory consumption.
+- Parsers initiating unexpected outbound connections.
+- Frequent denied preview requests or file ID enumeration.
+- Artifacts accessed from mismatched tenants.
+- Cache hits for revoked content.
+- Growing quarantine backlogs or cleanup failures.
 
-Kết hợp telemetry upload, worker, storage, preview API và network để điều tra đường đi của file.
+Correlate upload, worker, storage, preview API, and network telemetry to trace file paths.
 
-## 21. Thiết kế inventory cho file preview
+## 21. Designing a file preview inventory
 
-Inventory nên mô tả từng pipeline theo định dạng và thành phần xử lý. Một endpoint có thể hỗ trợ nhiều loại file nhưng dùng parser khác nhau; cần ghi chi tiết đủ để biết loại nào được xử lý theo policy nào.
+The inventory should describe each pipeline by format and processing component. A single endpoint may support multiple file types using different parsers; document sufficient detail to know which type is processed under which policy.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field Group | Suggested Fields | Purpose |
 |---|---|---|
-| Định danh | Preview flow ID, application ID, endpoint ID | Liên kết với tài sản và điểm vào |
-| Source | User, partner, internal service, URL fetch | Xác định trust level |
-| File policy | Allowed types, max size, detection method | Kiểm soát đầu vào |
-| Parser | Library, version, decoder, scanner | Xác định dependency |
-| Conversion | Tool, version, options, output format | Theo dõi pipeline |
-| Isolation | Worker identity, sandbox, filesystem, egress | Giới hạn tác động |
-| Resource limits | CPU, memory, disk, timeout, pages/pixels | Chống resource exhaustion |
-| Storage | Original, quarantine, temp, artifact locations | Quản lý dữ liệu |
-| Browser policy | Content-Type, disposition, CSP, origin, sandbox | Bảo vệ người xem |
-| Authorization | Owner, tenant, share policy, artifact access | Ngăn truy cập chéo |
-| Cache | Cache key, TTL, invalidation | Tránh rò rỉ dữ liệu |
-| Ownership | Business, application, platform owner | Giao trách nhiệm |
-| Evidence | Test date, config source, observed_at | Truy vết và độ mới |
-| Lifecycle | Active, deprecated, retired, exception | Quản lý thay đổi |
+| Identification | Preview flow ID, application ID, endpoint ID | Link to assets and entry points |
+| Source | User, partner, internal service, URL fetch | Determine trust level |
+| File policy | Allowed types, max size, detection method | Control inputs |
+| Parser | Library, version, decoder, scanner | Identify dependencies |
+| Conversion | Tool, version, options, output format | Track pipeline |
+| Isolation | Worker identity, sandbox, filesystem, egress | Limit blast radius |
+| Resource limits | CPU, memory, disk, timeout, pages/pixels | Prevent resource exhaustion |
+| Storage | Original, quarantine, temp, artifact locations | Manage data |
+| Browser policy | `Content-Type`, disposition, CSP, origin, sandbox | Protect viewers |
+| Authorization | Owner, tenant, share policy, artifact access | Prevent cross-tenant access |
+| Cache | Cache key, TTL, invalidation | Prevent data leakage |
+| Ownership | Business, application, platform owner | Assign accountability |
+| Evidence | Test date, config source, `observed_at` | Traceability and freshness |
+| Lifecycle | `active`, `deprecated`, `retired`, `exception` | Manage changes |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 preview_flow_id: customer-document-preview
@@ -499,176 +499,176 @@ owner: customer-platform
 lifecycle_status: active
 ```
 
-Các giá trị chỉ minh họa và cần điều chỉnh theo yêu cầu sản phẩm. Không lưu file bytes, signed URL, credential hoặc dữ liệu cá nhân vào inventory.
+Values are illustrative and must be adapted to product requirements. Do not store file bytes, signed URLs, credentials, or personal data in the inventory.
 
-## 22. Kiểm thử file preview có phạm vi
+## 22. Scoped file preview testing
 
-Kiểm thử cần giới hạn ứng dụng, endpoint, định dạng, parser, worker và môi trường. Dùng fixture được chuẩn bị cho kiểm thử, không sử dụng tài liệu thật của khách hàng hoặc file có thể gây tác động đến hệ thống ngoài phạm vi.
+Testing must be bounded by application, endpoint, format, parser, worker, and environment. Use fixtures prepared for testing; never use real customer documents or files that could impact out-of-scope systems.
 
-Kế hoạch nên ghi:
+The plan should document:
 
-- Ứng dụng, tenant, upload/preview endpoint và worker trong phạm vi.
-- Các định dạng được phép và loại trừ.
-- Tài khoản, role và file fixture thử nghiệm.
-- Giới hạn kích thước, số lượng file, thời gian và concurrency.
-- Parser/converter version và sandbox configuration.
-- Storage, cache, CDN và browser origin cần kiểm tra.
-- Egress, filesystem và các tài sản không được truy cập.
-- Người liên hệ, điều kiện dừng và cách dọn dữ liệu thử nghiệm.
+- In-scope applications, tenants, upload/preview endpoints, and workers.
+- Permitted and excluded formats.
+- Test accounts, roles, and fixture files.
+- Limits on size, file count, duration, and concurrency.
+- Parser/converter versions and sandbox configurations.
+- In-scope storage, caches, CDNs, and browser origins.
+- Out-of-scope egress, filesystems, and assets.
+- Points of contact, stop conditions, and test data cleanup.
 
-Các bước xác minh:
+Verification steps:
 
-1. Kiểm tra upload authorization, size limit và file type detection.
-2. So sánh extension, MIME khai báo và signature thực tế bằng fixture an toàn.
-3. Xác minh định dạng không được hỗ trợ bị từ chối hoặc cách ly.
-4. Kiểm tra parser/converter chạy trong worker với quyền và giới hạn đúng.
-5. Dùng fixture archive để kiểm tra path normalization và extraction limits.
-6. Xác minh SVG/HTML active content không được phục vụ cùng origin ứng dụng.
-7. Kiểm tra PDF/Office/media preview theo policy và phiên bản parser.
-8. Xác minh worker không có egress hoặc filesystem access ngoài yêu cầu.
-9. Kiểm tra quyền trên file gốc, thumbnail, extracted text và preview artifact.
-10. Kiểm tra header, CSP, disposition, cache và referrer policy.
-11. Xác minh revoke/delete làm mất quyền truy cập đến mọi artifact.
-12. Đối chiếu log và cleanup sau job thành công, lỗi và timeout.
+1. Test upload authorization, size limits, and file type detection.
+2. Compare extension, declared MIME, and actual signature using safe fixtures.
+3. Verify unsupported formats are rejected or quarantined.
+4. Verify parsers/converters run in workers with proper permissions and limits.
+5. Use archive fixtures to test path normalization and extraction limits.
+6. Verify SVG/HTML active content is not served same-origin with the application.
+7. Test PDF/Office/media previews against policy and parser versions.
+8. Verify workers have no unintended egress or filesystem access.
+9. Check permissions on original files, thumbnails, extracted text, and preview artifacts.
+10. Verify headers, CSP, disposition, cache, and referrer policies.
+11. Verify revocation/deletion removes access to all artifacts.
+12. Cross-check logs and cleanup after job success, failure, and timeout.
 
-Không dùng archive bomb, file exploit, macro độc hại hoặc SSRF target thật ngoài lab được phê duyệt. Với kiểm tra URL fetch, dùng canary host và mạng mô phỏng do nhóm kiểm thử kiểm soát. Khi worker crash hoặc có outbound request bất thường, dừng phép thử và chuyển cho owner.
+Do not use real archive bombs, exploit files, malicious macros, or real SSRF targets outside approved labs. For URL fetch testing, use canary hosts and simulated networks controlled by the test team. If a worker crashes or makes unexpected outbound requests, stop testing and escalate to the owner.
 
-## 23. Khắc phục và ứng phó khi phát hiện rủi ro
+## 23. Remediation and response when risks are detected
 
-Khi phát hiện file preview có thể thực thi nội dung, truy cập tài nguyên ngoài ý muốn hoặc làm lộ file, cần xác định phạm vi từ upload đến browser.
+When a file preview is found capable of executing content, accessing unintended resources, or leaking files, scope the issue from upload through browser rendering.
 
-Quy trình xử lý:
+Response steps:
 
-1. Xác định file ID, owner/tenant, endpoint, parser/converter và thời điểm xử lý.
-2. Cách ly file hoặc tắt preview cho loại định dạng bị ảnh hưởng theo quy trình.
-3. Bảo toàn metadata và log cần thiết; không sao chép payload nhạy cảm ra nơi không kiểm soát.
-4. Xác định worker có thể truy cập filesystem, network, secret hoặc service nào.
-5. Kiểm tra outbound connection, process, file access, storage và preview access bất thường.
-6. Thu hồi share link hoặc artifact nếu có nguy cơ truy cập trái phép.
-7. Cập nhật parser/converter hoặc áp dụng cấu hình hạn chế; triển khai sandbox và resource limits.
-8. Xử lý preview artifact và cache đã tạo từ file bị ảnh hưởng.
-9. Đánh giá dữ liệu có thể bị đọc, gửi đi hoặc lộ qua browser.
-10. Kiểm thử lại và cập nhật inventory, owner, exception và bằng chứng.
+1. Identify file ID, owner/tenant, endpoint, parser/converter, and processing time.
+2. Quarantine the file or disable previews for the affected format per procedure.
+3. Preserve necessary metadata and logs; do not copy sensitive payloads to uncontrolled locations.
+4. Determine which filesystems, networks, secrets, or services the worker could access.
+5. Inspect for abnormal outbound connections, processes, file access, storage, and preview access.
+6. Revoke share links or artifacts if unauthorized access is possible.
+7. Update the parser/converter or apply restrictive configurations; deploy sandboxing and resource limits.
+8. Handle preview artifacts and caches generated from affected files.
+9. Assess what data could have been read, exfiltrated, or exposed via browsers.
+10. Retest and update inventory, owners, exceptions, and evidence.
 
-Nếu parser dùng chung cho nhiều ứng dụng, cần xác định mọi luồng có thể bị ảnh hưởng. Không chỉ vá một endpoint trong khi worker hoặc converter dùng chung vẫn còn cấu hình yếu.
+If a parser is shared across multiple applications, identify every potentially affected flow. Never patch only one endpoint while a shared worker or converter retains weak configurations.
 
-## 24. Tích hợp kiểm soát vào SDLC và vận hành
+## 24. Integrating controls into SDLC and operations
 
-File preview phụ thuộc nhiều thư viện native, codec, parser và converter. Quản lý an toàn cần bao gồm dependency, cấu hình worker và quy trình triển khai.
+File preview relies on many native libraries, codecs, parsers, and converters. Secure management must encompass dependencies, worker configurations, and deployment pipelines.
 
-Các biện pháp:
+Measures:
 
-- Duy trì inventory parser, image library, PDF renderer, Office converter, OCR và media codec.
-- Theo dõi advisory, bản vá và vòng đời hỗ trợ của dependency.
-- Dùng allowlist định dạng theo chức năng, không mở tất cả loại file mặc định.
-- Review thay đổi file type, preview mode, converter option và worker permission.
-- Đưa size/depth/time limits vào cấu hình được version hóa.
-- Kiểm tra sandbox, egress và filesystem policy trong deployment pipeline.
-- Dùng fixture regression cho file signature mismatch, archive, SVG, PDF và Office.
-- Tách preview worker khỏi request-serving process.
-- Kiểm soát quyền CMS/share link và object-level authorization.
-- Đưa cache invalidation và artifact cleanup vào lifecycle workflow.
-- Ghi nhận parser/converter version cùng build hoặc image version đã triển khai.
+- Maintain an inventory of parsers, image libraries, PDF renderers, Office converters, OCR tools, and media codecs.
+- Monitor advisories, patches, and support lifecycles for dependencies.
+- Use format allowlists by function rather than enabling all formats by default.
+- Review changes to file types, preview modes, converter options, and worker permissions.
+- Keep size/depth/time limits in version-controlled configuration.
+- Validate sandbox, egress, and filesystem policies in deployment pipelines.
+- Maintain regression fixtures for signature mismatches, archives, SVGs, PDFs, and Office files.
+- Separate preview workers from request-serving processes.
+- Control CMS/share link permissions and object-level authorization.
+- Include cache invalidation and artifact cleanup in lifecycle workflows.
+- Record parser/converter versions alongside deployed build or image versions.
 
-Không chỉ dựa vào dependency scanner; một thư viện có thể không có CVE nhưng vẫn được cấu hình nguy hiểm hoặc chạy với quyền quá rộng. Cần kết hợp version, configuration, runtime isolation và kiểm thử.
+Do not rely solely on dependency scanners; a library may have no known CVE yet still be configured dangerously or run with overly broad privileges. Combine version tracking, configuration management, runtime isolation, and testing.
 
-## 25. Ưu tiên rủi ro và chỉ số quản lý
+## 25. Risk prioritization and management metrics
 
-Ưu tiên dựa trên nguồn file, khả năng parser truy cập tài nguyên, loại nội dung được browser diễn giải, quyền worker và mức nhạy cảm của file.
+Prioritize based on file source, parser ability to access resources, browser-interpretable content types, worker privileges, and file sensitivity.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 |---|---|
-| Source trust | File đến từ public user, partner hay hệ thống nội bộ? |
-| Format | Có active content, archive, macro, embedded object hoặc parser phức tạp không? |
-| Parser exposure | Parser/converter có lỗ hổng, version cũ hoặc cấu hình yếu không? |
-| Worker privilege | Worker có filesystem, network, secret hoặc quyền cloud nào? |
-| Resource limits | Có giới hạn file, pages, pixels, archive expansion, time và concurrency không? |
-| Browser context | Nội dung có được mở cùng origin hoặc với quyền script không? |
-| Authorization | Original và mọi artifact có kiểm tra object/tenant không? |
-| Storage/cache | Artifact, cache và share link có thể tồn tại sau revoke/delete không? |
-| Data sensitivity | File có chứa dữ liệu cá nhân, tài chính hoặc thông tin mật không? |
-| Confidence | Parser behavior và network/filesystem access đã được xác minh runtime chưa? |
+| Source trust | Do files come from public users, partners, or internal systems? |
+| Format | Is there active content, archives, macros, embedded objects, or complex parsers? |
+| Parser exposure | Do parsers/converters have vulnerabilities, outdated versions, or weak configs? |
+| Worker privilege | What filesystem, network, secret, or cloud permissions does the worker hold? |
+| Resource limits | Are file, page, pixel, archive expansion, time, and concurrency limits enforced? |
+| Browser context | Is content opened same-origin or with script permissions? |
+| Authorization | Do originals and all artifacts enforce object/tenant checks? |
+| Storage/cache | Can artifacts, caches, and share links persist after revocation/deletion? |
+| Data sensitivity | Do files contain personal, financial, or confidential information? |
+| Confidence | Have parser behavior and network/filesystem access been runtime-verified? |
 
-Các trường hợp thường cần ưu tiên cao:
+High-priority scenarios typically include:
 
-- HTML/SVG không tin cậy được phục vụ cùng origin ứng dụng.
-- Parser/converter xử lý file public với quyền filesystem hoặc network rộng.
-- URL preview cho phép truy cập địa chỉ nội bộ hoặc theo redirect không giới hạn.
-- Archive extraction không giới hạn path, entry hoặc kích thước sau giải nén.
-- Preview artifact có thể truy cập mà không kiểm tra quyền của file gốc.
-- PDF/Office converter lỗi thời hoặc không được cô lập.
-- File bị revoke nhưng thumbnail/CDN cache vẫn truy cập được.
+- Untrusted HTML/SVG served same-origin with the application.
+- Parsers/converters processing public files with broad filesystem or network privileges.
+- URL previews allowing access to internal addresses or unrestricted redirects.
+- Unbounded archive extraction lacking path, entry, or decompressed size limits.
+- Preview artifacts accessible without checking permissions on the original file.
+- Outdated or unisolated PDF/Office converters.
+- Revoked files remaining accessible via thumbnails or CDN caches.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ preview flow có parser/version được kiểm kê | Đo độ bao phủ inventory |
-| Tỷ lệ worker chạy trong sandbox theo baseline | Đo mức cô lập |
-| Số định dạng được phép nhưng chưa có policy rõ | Phát hiện khoảng trống kiểm soát |
-| Tỷ lệ file type mismatch được cách ly | Đo hiệu quả kiểm soát đầu vào |
-| Số worker outbound request ngoài allowlist | Phát hiện SSRF hoặc cấu hình sai |
-| Tỷ lệ artifact có authorization theo object/tenant | Đo kiểm soát truy cập |
-| Tỷ lệ file revoke/delete được purge khỏi cache | Đo chất lượng lifecycle |
-| Số job timeout/crash và resource-limit violation | Theo dõi ổn định và lạm dụng |
-| Thời gian xử lý finding parser nghiêm trọng | Đo hiệu quả remediation |
+| Percentage of preview flows with inventoried parser/version | Measures inventory coverage |
+| Percentage of workers running in baseline-compliant sandboxes | Measures isolation level |
+| Count of permitted formats lacking clear policies | Identifies control gaps |
+| Rate of file type mismatches quarantined | Measures input control effectiveness |
+| Count of worker outbound requests outside allowlist | Detects SSRF or misconfiguration |
+| Percentage of artifacts enforcing object/tenant authorization | Measures access control |
+| Percentage of revoked/deleted files purged from caches | Measures lifecycle quality |
+| Count of job timeouts/crashes and resource-limit violations | Tracks stability and abuse |
+| Time to remediate critical parser findings | Measures remediation effectiveness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá an toàn chỉ bằng tỷ lệ file được antivirus đánh dấu clean; cần xét toàn bộ pipeline và cách browser sử dụng artifact.
+Each metric needs a defined scope, denominator, data source, and cadence. Do not measure security solely by the percentage of files marked `clean` by antivirus; evaluate the entire pipeline and how browsers consume artifacts.
 
-## 26. Ví dụ thực hành: preview tài liệu đối tác
+## 26. Practical example: partner document preview
 
-Một portal cho phép đối tác tải DOCX và PDF lên hồ sơ giao dịch. Hệ thống tạo PDF preview và thumbnail để nhân viên xem trong dashboard. Khi rà soát, nhóm phát hiện upload API chỉ kiểm tra extension, converter chạy trong container có outbound network, và thumbnail URL có thể truy cập trực tiếp mà không kiểm tra tenant.
+A portal lets partners upload DOCX and PDF files to transaction records. The system generates PDF previews and thumbnails for staff to view in a dashboard. Upon review, the team discovers the upload API checks only file extensions, the converter runs in a container with outbound network access, and thumbnail URLs are directly accessible without tenant checks.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation Approach |
 |---|---|---|
-| Chỉ kiểm tra extension | File giả định dạng có thể đến parser không phù hợp | Kết hợp MIME, signature và parser validation |
-| Converter có egress rộng | Tài liệu có thể kích hoạt truy cập mạng ngoài dự kiến | Chặn egress, dùng allowlist nếu thật sự cần |
-| Worker dùng chung thư mục tạm | Job có thể đọc/ghi dữ liệu của job khác | Thư mục riêng, identity riêng và cleanup |
-| Thumbnail URL không kiểm tra tenant | Rò rỉ dữ liệu qua artifact | Authorization theo object/tenant ở mọi lần đọc |
-| Không có giới hạn trang | File lớn gây tiêu thụ tài nguyên | Giới hạn page count, time, memory và concurrency |
+| Checking extensions only | Spoofed formats can reach unsuitable parsers | Combine MIME, signature, and parser validation |
+| Converter with broad egress | Documents can trigger unintended network access | Block egress; use allowlist only if truly needed |
+| Workers sharing temp directories | Jobs can read/write another job's data | Dedicated directories, dedicated identities, and cleanup |
+| Thumbnail URLs skipping tenant checks | Data leakage via artifacts | Object/tenant authorization on every read |
+| No page limits | Large files cause resource exhaustion | Limit page count, time, memory, and concurrency |
 
-Nhóm chuyển file mới vào quarantine, nhận dạng định dạng ở server, dùng worker riêng với egress bị chặn, giới hạn tài nguyên và tạo artifact trong private storage. Preview API kiểm tra quyền trên file gốc và tenant trước khi trả thumbnail hoặc PDF. Nhóm kiểm thử bằng fixture giả lập, xác minh cache bị purge khi file bị thu hồi và cập nhật inventory parser, converter, storage, owner cùng policy.
+The team moves new files into quarantine, performs format identification server-side, uses dedicated workers with blocked egress, enforces resource limits, and stores artifacts in private storage. The preview API checks permissions on the original file and tenant before returning thumbnails or PDFs. They test using synthetic fixtures, verify caches purge upon revocation, and update the inventory with parsers, converters, storage, owners, and policies.
 
-Ví dụ cho thấy preview artifact có cùng mức nhạy cảm với tài liệu nguồn. Bảo vệ upload nhưng để thumbnail public hoặc converter có quyền mạng rộng vẫn tạo ra đường tấn công đáng kể.
+This example shows that preview artifacts carry the same sensitivity as source documents. Securing uploads while leaving thumbnails public or converters with broad network privileges still leaves significant attack paths.
 
-## 27. Sai lầm thường gặp
+## 27. Common mistakes
 
-- **Tin extension hoặc MIME type do client gửi:** bỏ qua định dạng thực tế và file giả dạng.
-- **Coi magic bytes là đủ:** bỏ qua polyglot và cấu trúc parser phức tạp.
-- **Chạy converter trong web process:** tăng tác động khi parser bị lỗi hoặc bị khai thác.
-- **Cho worker truy cập Internet mặc định:** tạo đường SSRF và tải tài nguyên ngoài ý muốn.
-- **Phục vụ HTML/SVG cùng origin:** đưa active content không tin cậy vào vùng tin cậy của ứng dụng.
-- **Chỉ quét antivirus:** bỏ qua lỗ hổng parser, cấu hình và nội dung chưa biết.
-- **Chỉ giới hạn kích thước upload:** bỏ qua archive expansion, pixel count, pages và CPU.
-- **Giải nén trực tiếp vào thư mục chung:** tạo nguy cơ path traversal và ghi đè file.
-- **Không kiểm tra quyền thumbnail:** làm lộ dữ liệu qua artifact hoặc CDN.
-- **Dùng public cache cho file riêng tư:** gây rò rỉ chéo user/tenant.
-- **Không dọn file tạm:** tích tụ dữ liệu nhạy cảm và tăng dung lượng.
-- **Không xóa preview khi file bị revoke:** artifact tiếp tục truy cập được sau khi quyền thay đổi.
-- **Tin rằng PDF hoặc Office chỉ là tài liệu tĩnh:** bỏ qua active feature, embedded object và parser risk.
+- **Trusting client-supplied extensions or MIME types:** ignores actual format and disguised files.
+- **Assuming magic bytes are sufficient:** misses polyglots and complex parser structures.
+- **Running converters in web processes:** increases blast radius if a parser fails or is exploited.
+- **Allowing workers default Internet access:** creates SSRF paths and unintended resource fetching.
+- **Serving HTML/SVG same-origin:** brings untrusted active content into the application's trust zone.
+- **Relying solely on antivirus scanning:** misses parser vulnerabilities, misconfigurations, and unknown threats.
+- **Limiting upload size only:** ignores archive expansion, pixel counts, pages, and CPU.
+- **Extracting directly into shared directories:** introduces path traversal and file overwrite risks.
+- **Skipping permission checks on thumbnails:** leaks data through artifacts or CDNs.
+- **Using public caches for private files:** causes cross-user/tenant leaks.
+- **Failing to clean up temporary files:** accumulates sensitive data and consumes disk space.
+- **Failing to delete previews on file revocation:** artifacts remain accessible after permissions change.
+- **Believing PDFs or Office files are purely static documents:** ignores active features, embedded objects, and parser risks.
 
-## 28. Checklist quản lý file preview
+## 28. File preview management checklist
 
-- [ ] Đã kiểm kê upload, preview, thumbnail, converter, OCR, archive và media pipeline.
-- [ ] File type được xác minh ở server bằng nhiều tín hiệu; extension/MIME client không được tin tuyệt đối.
-- [ ] Định dạng được phép nằm trong allowlist theo nhu cầu.
-- [ ] File mới được cách ly trước khi xử lý hoặc chia sẻ theo policy.
-- [ ] Parser/converter và version được kiểm kê, cập nhật và theo dõi advisory.
-- [ ] Worker chạy với user không đặc quyền, filesystem riêng và network egress hạn chế.
-- [ ] Có giới hạn file size, pages, pixels, archive expansion, time, memory và concurrency.
-- [ ] HTML/SVG active content không được phục vụ cùng origin ứng dụng nếu chưa được cách ly.
-- [ ] PDF/Office/media được xử lý theo policy và không thực thi macro hoặc nội dung chủ động ngoài yêu cầu.
-- [ ] Archive extraction chống path traversal, symlink escape và archive bomb.
-- [ ] Remote URL preview có DNS/IP validation, redirect control, timeout và egress policy.
-- [ ] Original, thumbnail, extracted text và converted artifact có authorization theo object/tenant.
-- [ ] Content-Type, Content-Disposition, nosniff, CSP và cache policy phù hợp.
-- [ ] Share link có scope, TTL, revoke và không rò rỉ qua log/referrer.
-- [ ] Storage, temp files, cache và artifact có lifecycle/cleanup rõ ràng.
-- [ ] Malware scan/CDR được xem là lớp bổ sung, không phải bằng chứng tuyệt đối an toàn.
-- [ ] Log chỉ lưu metadata cần thiết, không lưu raw file hoặc secret.
-- [ ] Kiểm thử có scope, fixture, giới hạn tài nguyên và điều kiện dừng.
-- [ ] Dependency, worker config và file type policy được review trong SDLC.
-- [ ] Xóa/revoke file đồng thời xử lý preview, cache, replica và share link.
-- [ ] Inventory có owner, evidence, ngày review và trạng thái vòng đời.
+- [ ] Upload, preview, thumbnail, converter, OCR, archive, and media pipelines inventoried.
+- [ ] File types verified server-side using multiple signals; client extension/MIME not trusted blindly.
+- [ ] Permitted formats strictly allowlisted per requirement.
+- [ ] New files isolated before processing or sharing per policy.
+- [ ] Parsers/converters and versions inventoried, updated, and tracked for advisories.
+- [ ] Workers run as unprivileged users with isolated filesystems and restricted network egress.
+- [ ] Limits enforced on file size, pages, pixels, archive expansion, time, memory, and concurrency.
+- [ ] Active HTML/SVG content not served same-origin with the application unless isolated.
+- [ ] PDF/Office/media processed per policy without executing unintended macros or active content.
+- [ ] Archive extraction defends against path traversal, symlink escape, and archive bombs.
+- [ ] Remote URL previews enforce DNS/IP validation, redirect controls, timeouts, and egress policies.
+- [ ] Originals, thumbnails, extracted text, and converted artifacts enforce object/tenant authorization.
+- [ ] Appropriate `Content-Type`, `Content-Disposition`, `nosniff`, CSP, and cache policies applied.
+- [ ] Share links have scope, TTL, revocation, and do not leak via logs/referrers.
+- [ ] Storage, temporary files, caches, and artifacts have clear lifecycle/cleanup.
+- [ ] Malware scanning/CDR treated as supplementary layers, not absolute proof of safety.
+- [ ] Logs store only necessary metadata, never raw files or secrets.
+- [ ] Testing includes scope, fixtures, resource limits, and stop conditions.
+- [ ] Dependencies, worker configs, and file type policies reviewed in the SDLC.
+- [ ] Deleting/revoking files simultaneously handles previews, caches, replicas, and share links.
+- [ ] Inventory tracks owners, evidence, review dates, and lifecycle status.
 
-File preview là pipeline biến dữ liệu không tin cậy thành nội dung có thể được parser, converter và browser diễn giải. Khi định dạng được xác minh, worker được cô lập, tài nguyên bị giới hạn, artifact có authorization riêng và nội dung active được cách ly khỏi origin ứng dụng, tổ chức có thể cung cấp trải nghiệm xem trước mà vẫn kiểm soát được rủi ro trên toàn bộ file và resource surface.
+File preview is a pipeline turning untrusted data into content interpretable by parsers, converters, and browsers. When formats are verified, workers are isolated, resources are bounded, artifacts enforce independent authorization, and active content is isolated from the application origin, organizations can deliver preview experiences while controlling risks across the entire file and resource surface.

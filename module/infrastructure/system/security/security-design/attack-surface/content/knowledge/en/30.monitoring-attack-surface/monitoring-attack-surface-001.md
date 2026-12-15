@@ -1,470 +1,470 @@
 # External asset monitoring
 
-External asset monitoring là hoạt động liên tục phát hiện, xác minh và theo dõi các tài sản của tổ chức có thể được quan sát hoặc tiếp cận từ bên ngoài trust boundary. Tài sản có thể gồm domain, subdomain, DNS record, public IP, certificate, web application, API, cloud resource, storage endpoint, remote access gateway, SaaS tenant, repository, service của vendor và các hệ thống do bên thứ ba vận hành thay mặt tổ chức.
+External asset monitoring is the continuous activity of discovering, verifying, and tracking organizational assets that can be observed or accessed from outside the trust boundary. Assets may include domains, subdomains, DNS records, public IPs, certificates, web applications, APIs, cloud resources, storage endpoints, remote access gateways, SaaS tenants, repositories, vendor services, and systems operated by third parties on behalf of the organization.
 
-Attack surface bên ngoài thay đổi nhanh khi có domain mới, deployment, cloud service, certificate, integration, acquisition, vendor hoặc môi trường thử nghiệm được đưa lên Internet. Một tài sản bị bỏ quên có thể không nằm trong CMDB, không có owner, dùng cấu hình cũ hoặc không được giám sát. Attacker có thể tìm thấy tài sản trước đội vận hành, khai thác endpoint cũ, subdomain không còn được quản lý, public storage hoặc dịch vụ quản trị bị expose.
+The external attack surface changes rapidly when new domains, deployments, cloud services, certificates, integrations, acquisitions, vendors, or testing environments are exposed to the Internet. A forgotten asset may be absent from the CMDB, have no owner, use outdated configurations, or go unmonitored. Attackers can find the asset before operations teams do and exploit legacy endpoints, unmanaged subdomains, public storage, or exposed administrative services.
 
-Mục tiêu là xây dựng inventory external có owner và nguồn xác minh, phát hiện thay đổi theo thời gian, phân loại exposure, xác định rủi ro, giao xử lý và xác nhận remediation. Discovery và monitoring phải nằm trong phạm vi được tổ chức sở hữu hoặc được ủy quyền rõ ràng; việc nhìn thấy một hệ thống trên Internet không đồng nghĩa có quyền kiểm thử chủ động hệ thống đó.
+The goal is to build an external inventory with owners and verification sources, detect changes over time, classify exposure, determine risk, assign remediation, and verify remediation. Discovery and monitoring must remain within the scope owned by the organization or explicitly authorized; seeing a system on the Internet does not grant permission to actively test that system.
 
-## 1. External asset monitoring là gì?
+## 1. What is external asset monitoring?
 
-External asset monitoring theo dõi tài sản có thể truy cập từ Internet hoặc từ mạng của đối tác bên ngoài. Nó kết hợp discovery, ownership validation, exposure assessment, change detection, risk triage và remediation tracking.
+External asset monitoring tracks assets accessible from the Internet or from external partner networks. It combines discovery, ownership validation, exposure assessment, change detection, risk triage, and remediation tracking.
 
-Một quy trình cần trả lời:
+A process needs to answer:
 
-- Tài sản nào đang tồn tại bên ngoài?
-- Tài sản thuộc tổ chức, công ty con, vendor hay bên thứ ba nào?
-- Domain/IP/service có owner và business purpose không?
-- Endpoint đang expose protocol, port, application và data nào?
-- Cấu hình, certificate, DNS và cloud exposure có thay đổi không?
-- Tài sản mới có nằm trong scope được phê duyệt không?
-- Ai xử lý finding và deadline là khi nào?
-- Làm sao xác minh tài sản đã được sửa hoặc loại bỏ?
+- What assets exist externally?
+- Which organization, subsidiary, vendor, or third party does the asset belong to?
+- Does the domain/IP/service have an owner and a business purpose?
+- Which protocols, ports, applications, and data is the endpoint exposing?
+- Have configurations, certificates, DNS, and cloud exposure changed?
+- Is the new asset within the approved scope?
+- Who handles the finding, and what is the deadline?
+- How do we verify that the asset has been fixed or removed?
 
-Monitoring không chỉ là quét port định kỳ. Nó cần liên kết asset discovery với business ownership, change management, threat intelligence, vulnerability management và incident response.
+Monitoring is not just periodic port scanning. It needs to connect asset discovery with business ownership, change management, threat intelligence, vulnerability management, and incident response.
 
-## 2. External asset và shadow IT
+## 2. External assets and shadow IT
 
-External asset có thể được tạo bởi nhiều nhóm:
+External assets can be created by many groups:
 
-- Hạ tầng production do platform team quản lý.
-- Marketing site, microsite, campaign landing page.
-- Developer sandbox, staging, demo và temporary environment.
-- SaaS tenant, third-party integration và support portal.
-- Cloud storage, database, API gateway và serverless endpoint.
-- Domain cũ, subdomain legacy và DNS record không còn owner.
-- Vendor-managed service hoặc partner-facing portal.
-- Repository, package registry và artifact endpoint công khai.
+- Production infrastructure managed by the platform team.
+- Marketing sites, microsites, and campaign landing pages.
+- Developer sandboxes, staging, demo, and temporary environments.
+- SaaS tenants, third-party integrations, and support portals.
+- Cloud storage, databases, API gateways, and serverless endpoints.
+- Legacy domains, legacy subdomains, and DNS records without an owner.
+- Vendor-managed services or partner-facing portals.
+- Public repositories, package registries, and artifact endpoints.
 
-Shadow IT là tài sản hoặc dịch vụ được triển khai ngoài quy trình inventory/approval chính thức. Không phải mọi tài sản chưa có trong CMDB đều độc hại; cần xác minh owner, purpose và authorization trước khi thay đổi hoặc gỡ bỏ.
+Shadow IT refers to assets or services deployed outside formal inventory/approval processes. Not every asset missing from the CMDB is malicious; owner, purpose, and authorization must be verified before making changes or removing it.
 
-## 3. Scope, authorization và rules of engagement
+## 3. Scope, authorization, and rules of engagement
 
-Trước khi discovery, xác định:
+Before discovery, define:
 
-- Root domain, subdomain, IP range, cloud account và tenant được phép.
-- Công ty con, brand, subsidiary và legal entity nằm trong scope.
-- Vendor/partner asset được kiểm tra theo hợp đồng hoặc ủy quyền nào.
-- Passive discovery và active validation được phép đến mức nào.
-- Protocol, rate, time window và source network được phép.
-- Những hành động bị cấm như authentication attempt, exploitation, data extraction hoặc denial-of-service.
-- Contact, stop condition và quy trình escalation.
+- Permitted root domains, subdomains, IP ranges, cloud accounts, and tenants.
+- Subsidiaries, brands, and legal entities in scope.
+- Contracts or authorizations under which vendor/partner assets are checked.
+- To what extent passive discovery and active validation are permitted.
+- Permitted protocols, rates, time windows, and source networks.
+- Prohibited actions such as authentication attempts, exploitation, data extraction, or denial-of-service.
+- Contacts, stop conditions, and escalation procedures.
 
-Phân biệt tài sản được quan sát thụ động với tài sản được phép probe chủ động. Nếu quyền sở hữu hoặc authorization chưa rõ, ghi asset là unverified và chuyển owner xác nhận; không mở rộng phạm vi dựa trên suy đoán.
+Distinguish passively observed assets from assets permitted for active probing. If ownership or authorization is unclear, record the asset as unverified and route it to an owner for confirmation; do not expand scope based on assumptions.
 
-## 4. Các lớp external asset
+## 4. External asset layers
 
-| Lớp | Ví dụ | Câu hỏi cần theo dõi |
+| Layer | Examples | Questions to monitor |
 |---|---|---|
-| Domain/DNS | Root domain, subdomain, zone, record | Ai sở hữu và quản lý DNS? |
-| Network | Public IP, ASN, load balancer, firewall | Dịch vụ nào đang lắng nghe? |
-| Web/API | Website, API, admin portal, webhook | Authentication và data exposure ra sao? |
-| Cloud | Public bucket, VM, database, endpoint | Public access có được chủ ý không? |
-| Certificate | TLS certificate, SAN, issuer | Có domain/asset mới hoặc sắp hết hạn? |
-| SaaS | Tenant, app integration, support portal | Ai quản trị và scope nào được cấp? |
-| Remote access | VPN, SSH gateway, RDP, bastion | Có MFA và source restriction không? |
-| Supply chain | Repo, registry, package, artifact | Public data và provenance ra sao? |
-| Third party | Vendor portal, managed service | Trust, contract và owner là ai? |
+| Domain/DNS | Root domain, subdomain, zone, record | Who owns and manages DNS? |
+| Network | Public IP, ASN, load balancer, firewall | Which services are listening? |
+| Web/API | Website, API, admin portal, webhook | How are authentication and data exposure configured? |
+| Cloud | Public bucket, VM, database, endpoint | Is public access intentional? |
+| Certificate | TLS certificate, SAN, issuer | Are there new domains/assets or expiring certificates? |
+| SaaS | Tenant, app integration, support portal | Who administers it and what scopes are granted? |
+| Remote access | VPN, SSH gateway, RDP, bastion | Are MFA and source restrictions enabled? |
+| Supply chain | Repo, registry, package, artifact | What are the public data and provenance? |
+| Third party | Vendor portal, managed service | Who holds the trust, contract, and owner role? |
 
-Một domain có thể trỏ tới nhiều cloud service; một public IP có thể host nhiều hostname. Inventory nên biểu diễn quan hệ thay vì coi mỗi kết quả discovery là một tài sản độc lập.
+One domain can point to multiple cloud services; one public IP can host multiple hostnames. The inventory should represent relationships rather than treating each discovery result as an independent asset.
 
-## 5. Asset identity, ownership và attribution
+## 5. Asset identity, ownership, and attribution
 
-Mỗi asset cần một định danh ổn định hoặc composite key để tránh trùng lặp:
+Each asset needs a stable identifier or composite key to avoid duplication:
 
-- Asset ID nội bộ.
-- Domain/hostname và DNS zone.
-- IP/port/protocol hoặc cloud resource ID.
-- Certificate fingerprint và SAN.
+- Internal asset ID.
+- Domain/hostname and DNS zone.
+- IP/port/protocol or cloud resource ID.
+- Certificate fingerprint and SAN.
 - Cloud account/project/region.
-- SaaS tenant ID hoặc integration ID.
-- Owner team, business owner và technical contact.
-- Environment, purpose, criticality và data classification.
+- SaaS tenant ID or integration ID.
+- Owner team, business owner, and technical contact.
+- Environment, purpose, criticality, and data classification.
 
-Attribution có thể dựa trên CMDB, cloud account owner, DNS zone owner, certificate request, repository, deployment metadata, billing tag hoặc xác nhận của team. WHOIS, ASN và DNS chỉ là tín hiệu; không phải lúc nào cũng chứng minh quyền sở hữu hoặc trách nhiệm vận hành.
+Attribution can rely on the CMDB, cloud account owner, DNS zone owner, certificate requests, repositories, deployment metadata, billing tags, or team confirmation. WHOIS, ASN, and DNS are only signals; they do not always prove ownership or operational responsibility.
 
-## 6. Passive discovery và active validation
+## 6. Passive discovery and active validation
 
-**Passive discovery** thu thập dữ liệu quan sát được mà không gửi probe trực tiếp tới asset mục tiêu, ví dụ certificate transparency, passive DNS, public cloud metadata đã được phép truy vấn và nguồn inventory nội bộ.
+**Passive discovery** collects observable data without sending direct probes to target assets, such as certificate transparency, passive DNS, authorized public cloud metadata queries, and internal inventory sources.
 
-**Active validation** gửi request hoặc probe tới asset trong scope để xác minh trạng thái hiện tại, ví dụ HTTP check, TLS handshake hoặc port scan giới hạn.
+**Active validation** sends requests or probes to in-scope assets to verify their current state, such as HTTP checks, TLS handshakes, or limited port scans.
 
-| Phương pháp | Lợi ích | Giới hạn |
+| Method | Benefits | Limitations |
 |---|---|---|
-| Passive DNS | Phát hiện hostname và thay đổi record | Có thể stale hoặc thiếu |
-| Certificate transparency | Tìm domain/SAN xuất hiện trong certificate | Không chứng minh endpoint còn hoạt động |
-| Cloud inventory API | Gắn resource với account/owner | Có thể bỏ sót SaaS hoặc shadow IT |
-| DNS zone export | Nguồn authoritative cho zone được quản lý | Không thấy zone bên ngoài |
-| HTTP/TLS validation | Xác minh endpoint đang hoạt động | Cần scope và rate limit |
-| Port scan được phép | Tìm listener và exposure | Có thể ảnh hưởng thiết bị hoặc bị lọc |
+| Passive DNS | Detects hostnames and record changes | May be stale or incomplete |
+| Certificate transparency | Finds domains/SANs appearing in certificates | Does not prove the endpoint is active |
+| Cloud inventory API | Associates resources with accounts/owners | May miss SaaS or shadow IT |
+| DNS zone export | Authoritative source for managed zones | Does not see external zones |
+| HTTP/TLS validation | Verifies whether an endpoint is active | Requires scope and rate limits |
+| Authorized port scan | Finds listeners and exposure | May affect devices or get filtered |
 
-Ưu tiên passive discovery để tìm ứng viên; dùng active validation trong phạm vi đã phê duyệt để xác nhận. Ghi phương pháp và thời điểm quan sát cho mỗi finding.
+Prioritize passive discovery to find candidates; use active validation within approved scope to confirm. Record the method and observation timestamp for each finding.
 
-## 7. Domain, subdomain và DNS monitoring
+## 7. Domain, subdomain, and DNS monitoring
 
-Domain là gốc của nhiều external asset. Rà soát:
+Domains are the root of many external assets. Review:
 
-- Root domain và domain phụ theo brand/legal entity.
-- Subdomain mới, biến mất hoặc thay đổi record.
-- Wildcard DNS và record trỏ tới service không còn quản lý.
-- CNAME trỏ tới SaaS/cloud resource đã bị deprovision.
-- MX, TXT, SPF, DKIM, DMARC và verification record.
-- Nameserver change, zone transfer exposure và registrar lock.
-- DNSSEC khi phù hợp với kiến trúc.
+- Root domains and secondary domains by brand/legal entity.
+- New, disappeared, or modified subdomain records.
+- Wildcard DNS and records pointing to unmanaged services.
+- CNAMEs pointing to deprovisioned SaaS/cloud resources.
+- MX, TXT, SPF, DKIM, DMARC, and verification records.
+- Nameserver changes, zone transfer exposure, and registrar lock.
+- DNSSEC where appropriate for the architecture.
 
-Subdomain takeover risk thường xuất hiện khi DNS còn trỏ tới service bên thứ ba đã bị xóa hoặc không còn claim. Xác minh ownership và provider state theo quy trình an toàn; không claim resource của bên khác để thử khai thác.
+Subdomain takeover risk often arises when DNS still points to a third-party service that has been deleted or is no longer claimed. Verify ownership and provider state through safe procedures; do not claim another party's resource to test exploitation.
 
-## 8. Public IP, ASN và network exposure
+## 8. Public IP, ASN, and network exposure
 
-Theo dõi public IP, ASN, network range, listener, load balancer và remote access endpoint.
+Monitor public IPs, ASNs, network ranges, listeners, load balancers, and remote access endpoints.
 
-Rà soát:
+Review:
 
-- IP mới được cấp hoặc chuyển sang owner khác.
-- Port/service mới xuất hiện ngoài change window.
-- Management interface public.
-- Database, cache hoặc broker listener public.
-- Firewall rule mở rộng source range.
-- VPN/bastion endpoint và authentication policy.
-- Public IP cũ không còn owner hoặc không còn gắn resource.
+- Newly allocated IPs or IPs transferred to another owner.
+- New ports/services appearing outside the change window.
+- Public management interfaces.
+- Public database, cache, or broker listeners.
+- Firewall rules widening source ranges.
+- VPN/bastion endpoints and authentication policies.
+- Legacy public IPs without an owner or attached resource.
 
-IP có thể thay đổi hoặc được chia sẻ bởi cloud provider/CDN. Xác minh asset bằng hostname, certificate, cloud resource ID và service fingerprint; tránh quy kết một IP dùng chung cho sai tổ chức.
+IPs can change or be shared by cloud providers/CDNs. Verify assets using hostnames, certificates, cloud resource IDs, and service fingerprints; avoid attributing a shared IP to the wrong organization.
 
-## 9. Certificate transparency và TLS asset
+## 9. Certificate transparency and TLS assets
 
-Certificate có thể tiết lộ hostname mới hoặc service chưa được inventory.
+Certificates can reveal new hostnames or uninventoried services.
 
-Theo dõi:
+Monitor:
 
-- Certificate mới được cấp và SAN.
-- Issuer, serial, fingerprint và expiry.
-- Wildcard certificate và phạm vi sử dụng.
-- Certificate cho staging/dev xuất hiện công khai.
-- Certificate sắp hết hạn hoặc bị thay ngoài change window.
-- Private CA hoặc certificate tự ký trên public endpoint.
-- Certificate còn tồn tại sau khi domain/service đã nghỉ.
+- Newly issued certificates and SANs.
+- Issuer, serial, fingerprint, and expiry.
+- Wildcard certificates and their usage scope.
+- Certificates for staging/dev appearing publicly.
+- Certificates expiring soon or replaced outside the change window.
+- Private CA or self-signed certificates on public endpoints.
+- Certificates still existing after a domain/service has been retired.
 
-Certificate transparency là nguồn discovery, không phải inventory đầy đủ. Xác minh hostname và endpoint thực tế; certificate có thể được cấp trước khi service hoạt động hoặc tiếp tục tồn tại sau khi service bị gỡ.
+Certificate transparency is a discovery source, not a complete inventory. Verify actual hostnames and endpoints; a certificate may be issued before a service goes live or continue to exist after a service is removed.
 
-## 10. Web application và API exposure
+## 10. Web application and API exposure
 
-Rà soát:
+Review:
 
-- Website, admin portal, staging và debug endpoint.
-- API base path, version, GraphQL endpoint và documentation.
-- Authentication, authorization và tenant isolation.
-- Public file upload/download và object storage URL.
-- CORS, redirect, security header và rate limit.
-- Error page, stack trace, debug console và health endpoint.
-- API schema, OpenAPI document và endpoint cũ.
-- Webhook receiver và callback.
+- Websites, admin portals, staging, and debug endpoints.
+- API base paths, versions, GraphQL endpoints, and documentation.
+- Authentication, authorization, and tenant isolation.
+- Public file upload/download and object storage URLs.
+- CORS, redirects, security headers, and rate limits.
+- Error pages, stack traces, debug consoles, and health endpoints.
+- API schemas, OpenAPI documents, and legacy endpoints.
+- Webhook receivers and callbacks.
 
-Không chỉ dựa vào trang chủ hoặc một endpoint. API version cũ và endpoint quản trị có thể vẫn hoạt động dù không còn được liên kết từ giao diện.
+Do not rely solely on the homepage or a single endpoint. Legacy API versions and administrative endpoints may remain active even when no longer linked from the UI.
 
-## 11. Cloud resource và public exposure
+## 11. Cloud resources and public exposure
 
-Cloud inventory cần phát hiện:
+Cloud inventory needs to detect:
 
-- Public object storage, snapshot và backup.
-- VM/container/service có public IP hoặc public listener.
-- Database/cache/search service public.
-- Serverless function/API gateway endpoint.
-- Public dashboard, notebook hoặc development environment.
-- Load balancer listener và backend mapping.
-- IAM trust hoặc resource policy cho external principal.
-- Cloud asset không có tag/owner.
+- Public object storage, snapshots, and backups.
+- VMs/containers/services with public IPs or public listeners.
+- Public database/cache/search services.
+- Serverless function/API gateway endpoints.
+- Public dashboards, notebooks, or development environments.
+- Load balancer listeners and backend mappings.
+- IAM trusts or resource policies granting access to external principals.
+- Cloud assets without tags/owners.
 
-Public access có thể là chủ ý, ví dụ website hoặc API. Review cần xác định purpose, data classification, authentication, logging và owner trước khi kết luận misconfiguration.
+Public access may be intentional, such as for a website or API. Reviews need to determine purpose, data classification, authentication, logging, and owner before concluding misconfiguration.
 
-## 12. SaaS tenant và external integration
+## 12. SaaS tenants and external integrations
 
-SaaS tenant có thể được tạo bởi team marketing, sales, HR, support hoặc developer mà central inventory không biết.
+SaaS tenants can be created by marketing, sales, HR, support, or developer teams without central inventory awareness.
 
-Rà soát:
+Review:
 
-- Tenant/domain được đăng ký bằng email hoặc domain công ty.
-- OAuth app, SSO, SCIM và API integration.
-- Third-party app được cấp scope đọc/ghi dữ liệu.
-- Public share link, guest user và external collaboration.
-- Admin/support account và vendor access.
-- Webhook destination, signing secret và export.
-- Tenant không còn owner hoặc hợp đồng đã kết thúc.
+- Tenants/domains registered using corporate email addresses or domains.
+- OAuth apps, SSO, SCIM, and API integrations.
+- Third-party apps granted data read/write scopes.
+- Public share links, guest users, and external collaboration.
+- Admin/support accounts and vendor access.
+- Webhook destinations, signing secrets, and exports.
+- Tenants without an owner or whose contracts have ended.
 
-Không cố truy cập tenant của bên thứ ba để xác minh. Dùng admin API, contract inventory, billing owner và xác nhận của team được ủy quyền.
+Do not attempt to access third-party tenants to verify. Use admin APIs, contract inventories, billing owners, and confirmation from authorized teams.
 
-## 13. Repository, registry và public artifact
+## 13. Repositories, registries, and public artifacts
 
-External asset monitoring cũng cần xem nguồn và artifact có thể truy cập công khai:
+External asset monitoring also needs to examine publicly accessible sources and artifacts:
 
-- Public source repository và organization.
-- Package/container registry và image tag.
-- Artifact, release bundle và source map.
-- CI badge, build log và deployment metadata.
-- Secret hoặc credential vô tình commit.
-- Documentation chứa endpoint nội bộ hoặc test account.
-- Public bucket chứa backup hoặc export.
+- Public source repositories and organizations.
+- Package/container registries and image tags.
+- Artifacts, release bundles, and source maps.
+- CI badges, build logs, and deployment metadata.
+- Secrets or credentials accidentally committed.
+- Documentation containing internal endpoints or test accounts.
+- Public buckets containing backups or exports.
 
-Kết hợp secret scanning, repository inventory và provenance. Khi phát hiện secret, xử lý theo incident process: revoke/rotate credential và xác định consumer, không chỉ xóa commit mới.
+Combine secret scanning, repository inventory, and provenance. When a secret is detected, handle it according to the incident process: revoke/rotate credentials and identify consumers, rather than merely deleting the latest commit.
 
-## 14. Vendor, partner và subsidiary asset
+## 14. Vendor, partner, and subsidiary assets
 
-Asset của bên thứ ba có thể xử lý dữ liệu hoặc kết nối tới hệ thống nội bộ.
+Third-party assets may process data or connect to internal systems.
 
-Rà soát:
+Review:
 
-- Vendor domain, portal và support gateway.
-- Partner API và site-to-site connection.
-- Managed service, CDN, WAF và DNS provider.
-- Subsidiary domain và cloud account.
-- External identity/federation trust.
-- Data processor và nơi lưu dữ liệu.
-- Hợp đồng, authorization, support window và end date.
+- Vendor domains, portals, and support gateways.
+- Partner APIs and site-to-site connections.
+- Managed services, CDNs, WAFs, and DNS providers.
+- Subsidiary domains and cloud accounts.
+- External identity/federation trusts.
+- Data processors and data storage locations.
+- Contracts, authorization, support windows, and end dates.
 
-Ghi rõ asset do tổ chức sở hữu, asset được quản lý thay mặt tổ chức và asset chỉ có quan hệ nghiệp vụ. Chỉ giám sát/chủ động kiểm tra trong phạm vi hợp đồng hoặc ủy quyền.
+Clearly record organization-owned assets, assets managed on behalf of the organization, and assets with only a business relationship. Only monitor or actively check within contractual or authorized boundaries.
 
-## 15. Discovery source và data pipeline
+## 15. Discovery sources and data pipeline
 
-Một pipeline monitoring có thể:
+A monitoring pipeline can:
 
-1. Thu thập asset từ nguồn authoritative và passive discovery.
-2. Chuẩn hóa domain, IP, certificate, cloud ID và SaaS tenant.
-3. Correlate record với owner, environment và purpose.
-4. Deduplicate và gắn confidence.
-5. So sánh với baseline/last-seen state.
-6. Phân loại thay đổi và exposure.
-7. Tạo finding/ticket hoặc alert.
-8. Theo dõi remediation và xác minh trạng thái mới.
+1. Collect assets from authoritative sources and passive discovery.
+2. Normalize domains, IPs, certificates, cloud IDs, and SaaS tenants.
+3. Correlate records with owner, environment, and purpose.
+4. Deduplicate and assign confidence.
+5. Compare against the baseline/last-seen state.
+6. Classify changes and exposure.
+7. Create findings/tickets or alerts.
+8. Track remediation and verify the new state.
 
-Giữ source, timestamp, collection method và confidence. Không biến dữ liệu passive stale thành kết luận asset đang hoạt động.
+Preserve source, timestamp, collection method, and confidence. Do not turn stale passive data into a conclusion that an asset is currently active.
 
-## 16. Asset correlation và deduplication
+## 16. Asset correlation and deduplication
 
-Một hostname có thể xuất hiện trong DNS, certificate, cloud inventory và scanner; một IP có thể được chia sẻ bởi nhiều service. Cần correlation để tránh duplicate và false attribution.
+A hostname can appear in DNS, certificates, cloud inventory, and scanners; an IP can be shared by multiple services. Correlation is needed to avoid duplicates and false attribution.
 
-Các tín hiệu:
+Signals include:
 
-- DNS A/AAAA/CNAME và nameserver.
+- DNS A/AAAA/CNAME and nameservers.
 - Certificate SAN/fingerprint.
-- HTTP response, redirect và server metadata.
-- Cloud resource ID, account, region và tag.
+- HTTP responses, redirects, and server metadata.
+- Cloud resource ID, account, region, and tags.
 - ASN/network ownership.
-- Deployment, repository và service catalog.
-- Owner confirmation và billing metadata.
+- Deployment, repository, and service catalog data.
+- Owner confirmation and billing metadata.
 
-Ghi confidence và provenance. Nếu hai nguồn mâu thuẫn, giữ trạng thái unverified và giao owner xác minh thay vì tự hợp nhất.
+Record confidence and provenance. If two sources conflict, keep the state as unverified and assign it to an owner for verification rather than merging automatically.
 
-## 17. Change detection và asset drift
+## 17. Change detection and asset drift
 
-Theo dõi thay đổi:
+Monitor changes such as:
 
-- Asset mới, mất hoặc đổi owner.
-- DNS record, certificate, public IP hoặc port thay đổi.
-- Endpoint chuyển từ private sang public.
-- Authentication requirement bị bỏ hoặc thay đổi.
-- Cloud resource policy/public access thay đổi.
-- SaaS integration/permission mới.
-- Domain/subdomain trỏ tới provider khác.
-- Certificate hết hạn hoặc issuer thay đổi.
+- Assets added, lost, or changing owners.
+- DNS record, certificate, public IP, or port changes.
+- Endpoints transitioning from private to public.
+- Authentication requirements removed or changed.
+- Cloud resource policy/public access changes.
+- New SaaS integrations/permissions.
+- Domains/subdomains pointing to a different provider.
+- Expiring certificates or issuer changes.
 
-Change detection cần baseline theo thời gian và change record. Một thay đổi hợp lệ có thể được triển khai bởi pipeline; một thay đổi ngoài workflow cần xác minh nhanh hơn.
+Change detection requires a baseline over time and change records. A legitimate change may be deployed by a pipeline; a change outside the workflow needs faster verification.
 
-## 18. Subdomain takeover và dangling DNS
+## 18. Subdomain takeover and dangling DNS
 
-Dangling DNS xuất hiện khi record còn trỏ tới service/resource đã bị xóa hoặc chưa được claim. Nếu provider cho phép người khác tạo lại resource cùng hostname, có thể xảy ra takeover.
+Dangling DNS occurs when a record still points to a service/resource that has been deleted or not yet claimed. If the provider allows others to recreate a resource with the same hostname, a takeover can occur.
 
-Kiểm soát:
+Controls:
 
-- Inventory CNAME và provider target.
-- Xác minh resource ownership trước khi deprovision.
-- Xóa DNS record trước hoặc đồng bộ với việc gỡ service theo quy trình.
-- Review record cũ và subdomain không còn owner.
-- Alert khi CNAME trỏ tới target không còn tồn tại.
-- Không để verification record hoặc wildcard route bị bỏ quên.
+- Inventory CNAMEs and provider targets.
+- Verify resource ownership before deprovisioning.
+- Delete DNS records before or in sync with removing the service according to process.
+- Review old records and subdomains without owners.
+- Alert when a CNAME points to a target that no longer exists.
+- Do not leave verification records or wildcard routes forgotten.
 
-Xác minh bằng provider state và owner confirmation. Không claim resource bên thứ ba hoặc tạo nội dung trên hostname không thuộc quyền quản lý để thử nghiệm.
+Verify via provider state and owner confirmation. Do not claim third-party resources or create content on unmanaged hostnames to test.
 
-## 19. Public storage và data exposure
+## 19. Public storage and data exposure
 
-Public storage có thể là bucket, blob container, file share, snapshot, backup hoặc static website.
+Public storage can be buckets, blob containers, file shares, snapshots, backups, or static websites.
 
-Rà soát:
+Review:
 
-- Anonymous read/list/write.
-- Public ACL, bucket policy và signed URL.
-- Backup/snapshot chứa dữ liệu production.
-- Directory listing và predictable object key.
-- CORS và cross-origin access.
-- Retention, lifecycle và deletion.
-- Encryption at rest và access log.
+- Anonymous read/list/write access.
+- Public ACLs, bucket policies, and signed URLs.
+- Backups/snapshots containing production data.
+- Directory listings and predictable object keys.
+- CORS and cross-origin access.
+- Retention, lifecycle, and deletion.
+- Encryption at rest and access logs.
 
-Xác định dữ liệu thật có được phép public không. Nếu public access là chủ ý, cần owner, classification, content review và change monitoring.
+Determine whether the actual data is permitted to be public. If public access is intentional, require an owner, classification, content review, and change monitoring.
 
-## 20. External identity và remote access
+## 20. External identity and remote access
 
-Theo dõi:
+Monitor:
 
-- VPN/ZTNA, bastion và remote desktop gateway.
-- Public SSH/RDP hoặc management interface.
-- IdP login endpoint và federation metadata.
+- VPN/ZTNA, bastions, and remote desktop gateways.
+- Public SSH/RDP or management interfaces.
+- IdP login endpoints and federation metadata.
 - Vendor support access.
-- OAuth/OIDC redirect endpoint và callback.
-- Client certificate và device identity.
-- Password reset/recovery endpoint.
+- OAuth/OIDC redirect endpoints and callbacks.
+- Client certificates and device identity.
+- Password reset/recovery endpoints.
 
-Kiểm tra MFA, device posture, source restriction, session lifetime, account lifecycle và audit. Một endpoint public có authentication vẫn cần authorization và rate limit phù hợp.
+Check MFA, device posture, source restrictions, session lifetime, account lifecycle, and auditing. A public endpoint with authentication still needs proper authorization and rate limiting.
 
-## 21. Vulnerability intelligence và exposure correlation
+## 21. Vulnerability intelligence and exposure correlation
 
-External monitoring có thể correlate asset với vulnerability intelligence:
+External monitoring can correlate assets with vulnerability intelligence:
 
-- Product/version đang expose.
-- Known exploited vulnerability và advisory.
-- Certificate/library/runtime hết hỗ trợ.
-- Default configuration hoặc admin endpoint.
-- Misconfiguration và public data exposure.
-- Exploit evidence hoặc threat activity liên quan.
+- Exposed product/version.
+- Known exploited vulnerabilities and advisories.
+- End-of-support certificates/libraries/runtimes.
+- Default configurations or admin endpoints.
+- Misconfigurations and public data exposure.
+- Exploit evidence or related threat activity.
 
-Không suy luận vulnerability chỉ từ banner/version có thể giả mạo. Xác minh asset/version bằng nguồn nội bộ hoặc phương pháp được phép, rồi ưu tiên theo exposure, asset criticality và exploitability.
+Do not infer vulnerabilities solely from banners/versions that can be spoofed. Verify asset/version using internal sources or authorized methods, then prioritize by exposure, asset criticality, and exploitability.
 
-## 22. Risk triage và prioritization
+## 22. Risk triage and prioritization
 
-Ưu tiên dựa trên:
+Prioritize based on:
 
-- Internet exposure và authentication.
-- Data classification và business criticality.
-- Privilege của endpoint hoặc identity.
-- Exploitability và known exploitation.
-- Asset owner và confidence.
-- Attack path tới internal resource.
-- Detection và recovery capability.
-- Thời gian asset tồn tại ngoài inventory.
+- Internet exposure and authentication.
+- Data classification and business criticality.
+- Privilege of the endpoint or identity.
+- Exploitability and known exploitation.
+- Asset owner and confidence.
+- Attack paths to internal resources.
+- Detection and recovery capabilities.
+- Duration the asset has existed outside the inventory.
 
-Một public admin portal không owner hoặc public storage chứa backup có thể ưu tiên cao hơn nhiều endpoint public thông thường. Ghi lý do, evidence và confidence cho từng quyết định.
+An unowned public admin portal or public storage containing backups may take higher priority than many ordinary public endpoints. Record rationale, evidence, and confidence for each decision.
 
-## 23. Alerting và notification
+## 23. Alerting and notification
 
-Alert nên có:
+Alerts should include:
 
-- Asset ID và hostname/IP/resource reference.
-- Loại thay đổi và thời gian quan sát.
-- Source/evidence và confidence.
-- Exposure, protocol, port và data classification.
-- Owner và contact.
-- Expected change hoặc change ticket nếu tìm thấy.
+- Asset ID and hostname/IP/resource reference.
+- Change type and observation time.
+- Source/evidence and confidence.
+- Exposure, protocol, port, and data classification.
+- Owner and contact.
+- Expected change or change ticket if found.
 - Severity/risk rationale.
-- Hành động tiếp theo và deadline.
+- Next action and deadline.
 
-Giảm alert fatigue bằng deduplication, suppression có expiry và correlation với change management. Suppression không được che giấu public exposure hoặc asset owner unknown vô thời hạn.
+Reduce alert fatigue through deduplication, expiring suppressions, and correlation with change management. Suppressions must never hide public exposure or unknown-owner assets indefinitely.
 
-## 24. Ownership validation và response workflow
+## 24. Ownership validation and response workflow
 
-Khi phát hiện asset mới:
+When a new asset is detected:
 
-1. Xác định domain/IP/resource và nguồn phát hiện.
-2. Correlate với CMDB, cloud account, DNS zone và certificate.
-3. Tìm owner từ deployment, repository, billing hoặc service catalog.
-4. Gửi yêu cầu xác nhận qua kênh nội bộ.
-5. Phân loại owned, managed-by-vendor, partner hoặc unverified.
-6. Gán risk và action theo ownership/authorization.
-7. Cập nhật inventory và next review.
+1. Identify the domain/IP/resource and discovery source.
+2. Correlate with the CMDB, cloud accounts, DNS zones, and certificates.
+3. Find the owner from deployments, repositories, billing, or the service catalog.
+4. Send a confirmation request through internal channels.
+5. Classify as owned, managed-by-vendor, partner, or unverified.
+6. Assign risk and action based on ownership/authorization.
+7. Update the inventory and next review date.
 
-Không tự thay đổi hoặc tắt asset chưa xác minh owner. Nếu có dấu hiệu compromise nghiêm trọng, escalation theo incident process và rules of engagement.
+Do not arbitrarily alter or shut down an asset whose owner has not been verified. If there are signs of serious compromise, escalate according to the incident process and rules of engagement.
 
-## 25. Monitoring cadence và coverage
+## 25. Monitoring cadence and coverage
 
-Một mô hình có thể kết hợp:
+A model can combine:
 
-- Event-driven monitoring cho cloud/IAM/DNS change.
+- Event-driven monitoring for cloud/IAM/DNS changes.
 - Daily/weekly passive discovery.
-- Scheduled active validation trong scope.
-- Monthly review asset owner và exception.
-- Quarterly review domain, vendor và external trust.
-- Trigger-based review sau deployment, acquisition hoặc incident.
+- Scheduled active validation within scope.
+- Monthly reviews of asset owners and exceptions.
+- Quarterly reviews of domains, vendors, and external trust.
+- Trigger-based reviews after deployments, acquisitions, or incidents.
 
-Cadence cần theo criticality và tốc độ thay đổi. Endpoint public critical có thể cần event monitoring; domain legacy có thể review theo chu kỳ dài hơn nhưng phải có owner và expiry.
+Cadence should align with criticality and rate of change. Critical public endpoints may require event monitoring; legacy domains may be reviewed on a longer cycle but must have an owner and expiry.
 
-## 26. False positive, stale data và confidence
+## 26. False positives, stale data, and confidence
 
-Nguồn external có thể trả dữ liệu stale, shared IP, wildcard certificate hoặc hostname không còn hoạt động.
+External sources can return stale data, shared IPs, wildcard certificates, or inactive hostnames.
 
-Quản lý:
+Management:
 
-- Ghi timestamp và source.
-- Gắn confidence level.
-- Kiểm tra DNS resolution và provider state theo scope.
-- Correlate nhiều nguồn.
-- Không tự quy ownership chỉ từ ASN hoặc certificate issuer.
-- Giữ trạng thái unverified khi chưa đủ evidence.
-- Có expiry cho suppression và false-positive decision.
+- Record timestamp and source.
+- Assign a confidence level.
+- Check DNS resolution and provider state within scope.
+- Correlate multiple sources.
+- Do not infer ownership solely from ASN or certificate issuer.
+- Keep status unverified when evidence is insufficient.
+- Set expiry for suppressions and false-positive decisions.
 
-False positive cần được giải quyết bằng evidence và owner review, không xóa khỏi inventory mà không lưu lý do.
+False positives must be resolved with evidence and owner review, not deleted from the inventory without storing the reason.
 
-## 27. External asset monitoring và incident response
+## 27. External asset monitoring and incident response
 
-Khi phát hiện asset mới, public exposure hoặc thay đổi đáng ngờ:
+When a new asset, public exposure, or suspicious change is detected:
 
-1. Xác định asset, owner, scope và thời gian thay đổi.
-2. Bảo toàn DNS, certificate, cloud audit, network và web telemetry.
-3. Xác minh change record và deployment source.
-4. Đánh giá public exposure, data class và attack path.
-5. Cô lập hoặc restrict theo runbook nếu được phép và cần thiết.
-6. Revoke credential/key nếu có dấu hiệu lộ.
-7. Xác định data access và downstream connection.
-8. Khôi phục cấu hình từ source đã xác minh.
-9. Retest endpoint và xác nhận exposure đã thay đổi.
-10. Cập nhật inventory, alert và review trigger.
+1. Identify the asset, owner, scope, and time of change.
+2. Preserve DNS, certificate, cloud audit, network, and web telemetry.
+3. Verify change records and deployment sources.
+4. Assess public exposure, data class, and attack paths.
+5. Isolate or restrict per runbook if authorized and necessary.
+6. Revoke credentials/keys if there are signs of exposure.
+7. Determine data access and downstream connections.
+8. Restore configuration from a verified source.
+9. Retest the endpoint and confirm exposure has changed.
+10. Update the inventory, alerts, and review triggers.
 
-Không xóa asset hoặc DNS record trước khi bảo toàn evidence và xác định dependency. Việc gỡ vội có thể làm mất dữ liệu điều tra hoặc gây outage.
+Do not delete assets or DNS records before preserving evidence and identifying dependencies. Hasty removal can destroy investigative data or cause an outage.
 
-## 28. Third-party coordination và authorization
+## 28. Third-party coordination and authorization
 
-Với vendor/partner:
+For vendors/partners:
 
-- Xác định asset owner và legal/contract owner.
-- Ghi phạm vi giám sát được phép.
-- Xác định active testing có được phép không.
-- Có contact/escalation và incident notification channel.
-- Ghi thời hạn hợp đồng và access expiry.
-- Không thu thập dữ liệu hoặc probe ngoài scope.
-- Chia sẻ finding qua kênh được phê duyệt.
+- Identify the asset owner and legal/contract owner.
+- Record the permitted monitoring scope.
+- Determine whether active testing is permitted.
+- Maintain contact/escalation and incident notification channels.
+- Record contract terms and access expiry.
+- Do not collect data or probe out of scope.
+- Share findings through approved channels.
 
-Một asset có tên thương hiệu của tổ chức không chứng minh tổ chức có quyền vận hành nó. Cần phân biệt domain ownership, DNS control, hosting responsibility và authorization to test.
+An asset bearing the organization's brand name does not prove the organization has the right to operate it. Distinguish domain ownership, DNS control, hosting responsibility, and authorization to test.
 
-## 29. Remediation và closure
+## 29. Remediation and closure
 
-Remediation có thể gồm:
+Remediation may include:
 
-- Gỡ public exposure hoặc giới hạn listener.
-- Disable service hoặc endpoint cũ.
-- Sửa DNS/dangling record.
-- Bảo vệ storage và backup.
-- Bật authentication/MFA/authorization.
-- Cập nhật TLS/certificate và key.
-- Thu hẹp cloud/IAM policy.
-- Rotate/revoke credential.
-- Gán owner và đưa asset vào inventory.
+- Removing public exposure or restricting listeners.
+- Disabling legacy services or endpoints.
+- Fixing DNS/dangling records.
+- Securing storage and backups.
+- Enabling authentication/MFA/authorization.
+- Updating TLS/certificates and keys.
+- Tightening cloud/IAM policies.
+- Rotating/revoking credentials.
+- Assigning an owner and adding the asset to the inventory.
 
-Đóng finding khi có evidence sau thay đổi, ví dụ endpoint không còn public, policy đã sửa, certificate hợp lệ hoặc owner đã xác nhận. Cần kiểm tra asset có bị tái tạo bởi automation hay không.
+Close a finding when post-change evidence exists, such as the endpoint no longer being public, the policy being fixed, the certificate being valid, or the owner confirming. Check whether the asset is recreated by automation.
 
-## 30. Inventory cho external asset monitoring
+## 30. Inventory for external asset monitoring
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Asset | Asset ID, type, hostname/IP/resource ID | Nhận diện |
+| Asset | Asset ID, type, hostname/IP/resource ID | Identification |
 | Ownership | Legal entity, owner team, vendor/partner | Attribution |
-| Discovery | Source, method, observed_at, confidence | Nguồn phát hiện |
-| Exposure | Public/internal, protocol, port, endpoint | Bề mặt |
+| Discovery | Source, method, observed_at, confidence | Discovery source |
+| Exposure | Public/internal, protocol, port, endpoint | Attack surface |
 | DNS/certificate | Zone, record, SAN, issuer, expiry | Domain identity |
 | Cloud/SaaS | Account, tenant, region, provider | Context |
-| Data | Classification, purpose, retention | Tác động |
+| Data | Classification, purpose, retention | Impact |
 | Identity | AuthN, role, external trust, owner | Access |
 | Change | First seen, last seen, change ticket | Drift |
-| Risk | Severity, exploitability, blast radius | Ưu tiên |
-| Response | Finding, owner, status, deadline | Xử lý |
-| Governance | Scope, authorization, exception, expiry | Kiểm soát |
-| Evidence | Last validated, test result, review date | Xác minh |
+| Risk | Severity, exploitability, blast radius | Prioritization |
+| Response | Finding, owner, status, deadline | Remediation |
+| Governance | Scope, authorization, exception, expiry | Control |
+| Evidence | Last validated, test result, review date | Verification |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 external_asset_id: api-public-orders-01
@@ -497,108 +497,108 @@ monitoring:
   endpoint_validation: scheduled
 ```
 
-Các giá trị chỉ minh họa. Không lưu credential, token hoặc payload nhạy cảm trong inventory; chỉ lưu reference và metadata cần thiết.
+Values are illustrative only. Do not store credentials, tokens, or sensitive payloads in the inventory; store only necessary references and metadata.
 
-## 31. Kiểm thử external asset monitoring có phạm vi
+## 31. Scoped testing of external asset monitoring
 
-Kiểm thử cần xác định root domain, IP range, cloud account, tenant, vendor và phương pháp được phép. Dùng asset canary hoặc endpoint thử nghiệm khi cần.
+Testing must specify root domains, IP ranges, cloud accounts, tenants, vendors, and permitted methods. Use canary assets or test endpoints when needed.
 
-Kế hoạch nên ghi:
+The plan should document:
 
-- Domain/IP/resource nằm trong scope.
-- Passive source và active validation được phép.
-- Rate limit, thời gian và source network.
-- Protocol/request type được phép.
-- Không brute-force, exploit, authenticate hoặc trích xuất dữ liệu ngoài phép.
-- Không claim resource bên thứ ba.
-- Điều kiện dừng, owner, rollback và contact.
-- Evidence không chứa secret hoặc dữ liệu cá nhân không cần thiết.
+- Domains/IPs/resources in scope.
+- Permitted passive sources and active validation.
+- Rate limits, timing, and source networks.
+- Permitted protocols/request types.
+- No unauthorized brute-forcing, exploitation, authentication, or data extraction.
+- No claiming third-party resources.
+- Stop conditions, owners, rollback, and contacts.
+- Evidence free of unnecessary secrets or personal data.
 
-Các bước xác minh:
+Verification steps:
 
-1. So sánh discovery output với inventory authoritative.
-2. Kiểm tra normalization, deduplication và ownership correlation.
-3. Xác minh asset mới trong sandbox hoặc scope được phép.
-4. Kiểm tra alert khi DNS/certificate/public exposure thay đổi.
-5. Kiểm tra false positive và stale record handling.
-6. Xác minh owner notification và response workflow.
-7. Kiểm tra scope enforcement và audit của active validation.
-8. Xác nhận remediation được retest và inventory cập nhật.
-9. Kiểm tra suppression có owner và expiry.
+1. Compare discovery output against the authoritative inventory.
+2. Check normalization, deduplication, and ownership correlation.
+3. Verify a new asset within a sandbox or permitted scope.
+4. Check alerts when DNS/certificate/public exposure changes.
+5. Check false-positive and stale-record handling.
+6. Verify owner notification and response workflows.
+7. Check scope enforcement and auditing of active validation.
+8. Confirm remediation is retested and inventory updated.
+9. Check that suppressions have owners and expiry.
 
-Không quét Internet ngoài scope, không gửi payload khai thác và không truy cập hệ thống chỉ vì phát hiện hostname hoặc IP có liên quan.
+Do not scan the Internet out of scope, send exploit payloads, or access systems merely because a related hostname or IP was discovered.
 
-## 32. Metrics và hiệu quả monitoring
+## 32. Metrics and monitoring effectiveness
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ external asset có owner | Đo attribution |
-| Số asset mới chưa xác minh | Theo dõi shadow IT |
-| Thời gian từ first-seen tới owner confirmation | Đo response |
-| Tỷ lệ public endpoint có authentication và TLS | Đo hardening |
-| Số dangling DNS/subdomain chưa xử lý | Theo dõi takeover risk |
-| Số public storage exposure | Theo dõi data leak |
-| Tỷ lệ asset có last-validated timestamp | Đo freshness |
-| Số alert false-positive/stale | Đo signal quality |
-| Tỷ lệ finding được retest sau remediation | Đo closure quality |
-| Số external trust/exception quá hạn | Theo dõi governance |
+| Percentage of external assets with an owner | Measures attribution |
+| Number of unverified new assets | Tracks shadow IT |
+| Time from first-seen to owner confirmation | Measures response |
+| Percentage of public endpoints with authentication and TLS | Measures hardening |
+| Number of unresolved dangling DNS/subdomains | Tracks takeover risk |
+| Number of public storage exposures | Tracks data leaks |
+| Percentage of assets with a last-validated timestamp | Measures freshness |
+| Number of false-positive/stale alerts | Measures signal quality |
+| Percentage of findings retested after remediation | Measures closure quality |
+| Number of overdue external trusts/exceptions | Tracks governance |
 
-Mỗi metric cần định nghĩa scope, mẫu số, source, owner và chu kỳ. Không dùng tổng số asset phát hiện làm chỉ số duy nhất; cần biết bao nhiêu asset được xác minh, có owner và được giám sát.
+Each metric needs a defined scope, denominator, source, owner, and cadence. Do not use the total number of discovered assets as the sole metric; you need to know how many assets are verified, owned, and monitored.
 
-## 33. Ví dụ thực hành: phát hiện subdomain staging bị bỏ quên
+## 33. Practical example: detecting a forgotten staging subdomain
 
-Certificate monitoring phát hiện một subdomain staging mới. Passive DNS cho thấy record CNAME trỏ tới một SaaS hosting target; cloud inventory không có resource tương ứng. Team service catalog chưa ghi owner. Endpoint trả về trang mặc định của provider và không yêu cầu authentication.
+Certificate monitoring detects a new staging subdomain. Passive DNS shows a CNAME record pointing to a SaaS hosting target; cloud inventory has no corresponding resource. The team service catalog has not recorded an owner. The endpoint returns the provider's default page and does not require authentication.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation approach |
 |---|---|---|
-| Subdomain không có owner | Không ai chịu trách nhiệm | Correlate repository/deployment và xác minh team |
-| CNAME trỏ tới target không rõ trạng thái | Dangling DNS/takeover risk | Kiểm tra provider resource ownership |
-| Trang mặc định public | Có thể bị claim hoặc dùng sai | Disable mapping sau khi owner xác nhận |
-| Không có trong inventory | Monitoring không bao phủ | Thêm asset và owner |
-| Không có change record | Khó truy vết nguồn tạo | Kiểm tra DNS/deployment audit |
+| Unowned subdomain | No one is accountable | Correlate repositories/deployments and verify team |
+| CNAME pointing to target with unknown state | Dangling DNS/takeover risk | Check provider resource ownership |
+| Public default page | Could be claimed or misused | Disable mapping after owner confirmation |
+| Missing from inventory | Monitoring has no coverage | Add asset and owner |
+| No change record | Difficult to trace creation source | Check DNS/deployment audit |
 
-Nhóm xác minh target đã được deprovision, tìm change record, liên hệ owner và xóa DNS record theo quy trình. Họ thêm monitoring cho dangling CNAME, cập nhật inventory và yêu cầu owner review staging domain trước khi kết thúc campaign. Không thử claim target của bên thứ ba.
+The team verifies that the target has been deprovisioned, finds the change record, contacts the owner, and deletes the DNS record according to procedure. They add monitoring for dangling CNAMEs, update the inventory, and require the owner to review staging domains before concluding a campaign. No attempt is made to claim the third-party target.
 
-Ví dụ cho thấy passive discovery có thể tìm thấy tài sản mà CMDB chưa biết; attribution và authorization cần được xác minh trước remediation.
+The example shows that passive discovery can find assets unknown to the CMDB; attribution and authorization must be verified before remediation.
 
-## 34. Sai lầm thường gặp
+## 34. Common mistakes
 
-- **Coi mọi domain có tên tổ chức là tài sản được phép kiểm thử:** bỏ qua ownership và authorization.
-- **Chỉ dựa vào CMDB:** bỏ sót shadow IT và asset bên ngoài.
-- **Chỉ dùng active scan:** có thể vượt scope hoặc gây tác động.
-- **Coi certificate transparency là inventory đầy đủ:** certificate không chứng minh endpoint đang hoạt động.
-- **Gộp shared IP thành một owner:** dễ quy kết sai.
-- **Không theo dõi dangling DNS:** subdomain cũ có thể bị takeover.
-- **Chỉ kiểm tra website chính:** bỏ sót API, admin, staging và remote access.
-- **Không inventory SaaS/vendor:** external trust tồn tại ngoài quản trị.
-- **Không gắn first-seen/last-seen:** khó nhận biết asset mới hoặc stale.
-- **Đóng finding sau khi xóa DNS mà không kiểm tra dependency:** có thể gây outage.
-- **Suppress alert vô thời hạn:** che giấu exposure.
-- **Không retest sau remediation:** không biết asset đã thực sự biến mất hoặc được harden.
+- **Treating every domain containing the organization's name as authorized for testing:** ignores ownership and authorization.
+- **Relying solely on the CMDB:** misses shadow IT and external assets.
+- **Using only active scans:** may exceed scope or cause impact.
+- **Treating certificate transparency as a complete inventory:** certificates do not prove endpoints are active.
+- **Grouping shared IPs under one owner:** easily causes misattribution.
+- **Not monitoring dangling DNS:** old subdomains can be taken over.
+- **Checking only the main website:** misses APIs, admin portals, staging, and remote access.
+- **Not inventorying SaaS/vendors:** external trust exists outside governance.
+- **Not recording first-seen/last-seen:** makes it hard to spot new or stale assets.
+- **Closing findings after deleting DNS without checking dependencies:** can cause outages.
+- **Suppressing alerts indefinitely:** hides exposure.
+- **Not retesting after remediation:** leaves it unknown whether the asset actually disappeared or was hardened.
 
-## 35. Checklist external asset monitoring
+## 35. External asset monitoring checklist
 
-- [ ] Scope domain, IP, cloud, SaaS, vendor và active testing được xác định.
-- [ ] Asset có owner, legal entity, purpose và environment.
-- [ ] Discovery dùng nhiều nguồn authoritative và passive.
-- [ ] Active validation chỉ thực hiện trong phạm vi được phép.
-- [ ] Domain, subdomain, DNS, certificate và public IP được theo dõi.
-- [ ] Web/API, admin endpoint, storage và cloud exposure được kiểm tra.
-- [ ] SaaS, vendor, partner và subsidiary trust được inventory.
-- [ ] Repository, registry và public artifact được xem xét.
-- [ ] Asset correlation có confidence và provenance.
-- [ ] Change detection có baseline, first-seen và last-seen.
-- [ ] Dangling DNS và subdomain takeover risk được giám sát.
-- [ ] Public storage và data exposure có owner/alert.
-- [ ] External identity, VPN và remote access được review.
-- [ ] Finding được ưu tiên theo exposure, data và attack path.
-- [ ] Owner notification, remediation và retest có quy trình.
-- [ ] False positive và stale data có expiry/suppression control.
-- [ ] Incident response bảo toàn evidence trước khi gỡ asset.
-- [ ] Inventory có authorization, evidence, review date và lifecycle.
-- [ ] Metrics có scope, source, owner và chu kỳ.
-- [ ] Third-party monitoring tuân thủ hợp đồng và ủy quyền.
+- [ ] Scope for domains, IPs, cloud, SaaS, vendors, and active testing is defined.
+- [ ] Assets have owners, legal entities, purposes, and environments.
+- [ ] Discovery uses multiple authoritative and passive sources.
+- [ ] Active validation is performed only within authorized scope.
+- [ ] Domains, subdomains, DNS, certificates, and public IPs are monitored.
+- [ ] Web/API, admin endpoints, storage, and cloud exposures are checked.
+- [ ] SaaS, vendor, partner, and subsidiary trusts are inventoried.
+- [ ] Repositories, registries, and public artifacts are reviewed.
+- [ ] Asset correlation includes confidence and provenance.
+- [ ] Change detection includes baseline, first-seen, and last-seen.
+- [ ] Dangling DNS and subdomain takeover risks are monitored.
+- [ ] Public storage and data exposure have owners/alerts.
+- [ ] External identity, VPN, and remote access are reviewed.
+- [ ] Findings are prioritized by exposure, data, and attack paths.
+- [ ] Owner notification, remediation, and retesting have defined workflows.
+- [ ] False positives and stale data have expiry/suppression controls.
+- [ ] Incident response preserves evidence before removing assets.
+- [ ] Inventory includes authorization, evidence, review dates, and lifecycle.
+- [ ] Metrics have scope, source, owner, and cadence.
+- [ ] Third-party monitoring complies with contracts and authorization.
 
-External asset monitoring giúp tổ chức phát hiện tài sản Internet-facing trước khi chúng trở thành điểm mù trong attack surface. Khi discovery nhiều nguồn được gắn với ownership, authorization, change detection, risk triage, remediation và retest, các domain, endpoint, cloud resource và integration bên ngoài có thể được quản lý theo vòng đời thay vì chỉ được nhìn thấy khi sự cố xảy ra.
+External asset monitoring helps organizations detect Internet-facing assets before they become blind spots in the attack surface. When multi-source discovery is paired with ownership, authorization, change detection, risk triage, remediation, and retesting, external domains, endpoints, cloud resources, and integrations can be managed throughout their lifecycle rather than only discovered when an incident occurs.

@@ -1,137 +1,137 @@
-# Policy testing trong PBAC: Kiểm thử chính sách phân quyền theo vòng đời danh tính
+# Policy Testing in PBAC: Testing Authorization Policies Across the Identity Lifecycle
 
-Một nhân viên đăng nhập thành công qua **Single Sign-On (SSO)**, có role `finance-reader` và mở ứng dụng báo cáo. Với bản ghi của phòng Finance, hệ thống cho phép đọc; với bản ghi của HR, hệ thống từ chối. Nhóm kiểm thử đánh dấu chính sách phân quyền đã hoạt động. Tuy nhiên, ngay sau khi nhân viên chuyển từ Finance sang Support, phiên cũ vẫn đọc được báo cáo Finance. Khi nhân viên nghỉ việc, ứng dụng chặn đăng nhập mới nhưng một API token cũ vẫn cho phép export dữ liệu.
+An employee logs in successfully via **Single Sign-On (SSO)**, holds the `finance-reader` role, and opens the reporting app. For Finance records, the system allows reading; for HR records, it denies. The QA team marks the authorization policy as working. However, right after the employee transfers from Finance to Support, their old session still reads Finance reports. When the employee leaves the company, the app blocks new logins, yet an old API token still allows exporting data.
 
-Những trường hợp này đặt ra câu hỏi cốt lõi: **làm thế nào chứng minh chính sách thực sự bảo vệ tài nguyên ở mọi trạng thái hợp lệ và không hợp lệ, kể cả khi danh tính, thuộc tính và phiên thay đổi?**
+These cases raise the core question: **how do you prove a policy genuinely protects resources across all valid and invalid states—even as identities, attributes, and sessions change?**
 
-Trong **Policy-Based Access Control (PBAC)**, **policy testing** là quá trình kiểm chứng có hệ thống rằng **chính sách được định nghĩa, đánh giá, kết hợp và thực thi** tạo ra quyết định truy cập đúng theo yêu cầu bảo mật và nghiệp vụ. Kết quả phải đúng cả với những yêu cầu **được phép** (positive tests) lẫn những yêu cầu **bắt buộc bị từ chối** (negative tests), kể cả khi thuộc tính thiếu, policy xung đột, dịch vụ phụ thuộc lỗi hoặc quyền vừa bị thu hồi.
+In **Policy-Based Access Control (PBAC)**, **policy testing** is the systematic verification that **policies as defined, evaluated, combined, and enforced** produce access decisions aligned with security and business requirements. Outcomes must be accurate both for **permitted** requests (positive tests) and for requests that **must be denied** (negative tests)—including when attributes are missing, policies conflict, dependencies fail, or permissions were recently revoked.
 
-Bài thuộc chương **PBAC** trong mô-đun **Identity Lifecycle** của IAM (Identity and Access Management). Nội dung tập trung vào phương pháp thiết kế test, dữ liệu kiểm thử, kiểm tra **Policy Decision Point (PDP)** và **Policy Enforcement Point (PEP)**, tích hợp **IdP, SSO, SCIM, RBAC/ABAC**, đặc quyền và tài khoản dịch vụ; đồng thời kiểm chứng **Joiner–Mover–Leaver (JML)** để giảm **quyền truy cập tồn dư (residual access)**.
+This lesson belongs to the **PBAC** chapter of the **Identity Lifecycle** module in IAM (Identity and Access Management). It focuses on test design methods, test data, validating **Policy Decision Points (PDPs)** and **Policy Enforcement Points (PEPs)**, integrating **IdP, SSO, SCIM, RBAC/ABAC**, privileged access, and service accounts, while verifying **Joiner–Mover–Leaver (JML)** to curb **residual access**.
 
-> **Tiêu chí cốt lõi:** Một test policy đạt **PASS** khi **đúng action, đúng subject, đúng resource, đúng thời điểm** được xử lý theo **đúng chính sách và có bằng chứng thực thi**. Chỉ kiểm rằng policy engine trả `PERMIT` cho một người dùng mẫu là chưa đủ.
+> **Core criterion:** A policy test **PASSes** when **the right action, right subject, right resource, and right timestamp** are handled under **the right policy with enforcement evidence**. Checking merely that the policy engine returns `PERMIT` for one sample user is insufficient.
 
-## 1. Policy testing là gì và khác kiểm thử đăng nhập ra sao?
+## 1. What is policy testing and how does it differ from login testing?
 
-Một policy có thể diễn đạt:
+A policy may be expressed as:
 
 ```text
-PERMIT report.read khi:
+PERMIT report.read when:
   subject.lifecycleState == ACTIVE
-  AND subject.roles chứa finance-reader
+  AND subject.roles contains finance-reader
   AND subject.tenantId == resource.tenantId
   AND subject.department == resource.ownerDepartment
-  AND resource.classification phù hợp subject.clearance
+  AND resource.classification matches subject.clearance
 ```
 
-Đây là **pseudocode**. Policy engine thực tế có cú pháp, ngữ nghĩa, quy tắc xử lý lỗi và mô hình phân quyền riêng.
+This is **pseudocode**. Real policy engines have their own syntax, semantics, error-handling rules, and authorization models.
 
-**Policy testing** trả lời:
+**Policy testing** answers:
 
-1. Với subject đủ điều kiện, policy có cho đúng action trên đúng resource không?
-2. Chỉ cần một điều kiện quan trọng sai, quyết định có bị từ chối không?
-3. Khi dữ liệu quan trọng không xác minh được, hệ thống có xử lý an toàn không?
-4. Nếu nhiều policy cùng áp dụng, kết quả kết hợp có đúng chiến lược đã cấu hình không?
-5. PEP có **thực thi** kết quả PDP ở API/resource thực, thay vì chỉ ẩn nút trên UI không?
-6. Sau khi quyền hoặc trạng thái JML thay đổi, cache/session/token còn tạo đường truy cập sai không?
-7. Có thể giải thích **policy version, dữ kiện, quyết định và hiệu lực** của mỗi phép thử không?
+1. For a qualifying subject, does the policy grant the exact action on the exact resource?
+2. If just one critical condition fails, is the decision denied?
+3. When critical data cannot be verified, does the system handle it safely?
+4. When multiple policies apply, does the combined outcome match the configured strategy?
+5. Does the PEP **enforce** the PDP result at the real API/resource rather than only hiding UI buttons?
+6. After permissions or JML states change, do caches/sessions/tokens leave any improper access path open?
+7. Can every test explain its **policy version, input facts, decision, and effective outcome**?
 
-### 1.1. Phân biệt những loại kiểm thử liên quan
+### 1.1. Distinguishing related types of testing
 
-| Loại kiểm thử | Điều được xác minh | Giới hạn |
+| Testing type | What it verifies | Limitation |
 |---|---|---|
-| **Authentication testing** | SAML/OIDC, xác minh người dùng, token, MFA, login. | Đăng nhập đúng không chứng minh resource access đúng. |
-| **Policy unit testing** | Logic của policy với input đã cố định. | Không tự chứng minh dữ liệu PIP hoặc PEP thực thi đúng. |
-| **Authorization integration testing** | PDP/PEP/PIP, mapping thuộc tính, kết quả thực thi. | Chưa chắc bao phủ mọi thay đổi JML xuyên hệ thống. |
-| **Provisioning testing** | SCIM/connector tạo, cập nhật, vô hiệu hóa User/Group. | API thành công không chứng minh session/token đã bị chặn. |
-| **Lifecycle testing** | Quyền hiệu lực trong Joiner–Mover–Leaver. | Cần kết hợp account, role, session, API và resource. |
-| **Reconciliation testing** | Desired state so với actual/effective access. | Cần đọc đủ nguồn; thiếu quan sát phải ghi UNKNOWN. |
-| **Security negative testing** | Từ chối yêu cầu vượt quyền, sai tenant, giả mạo và lỗi dữ kiện. | Chỉ kiểm các case đã thiết kế, không chứng minh không có mọi lỗ hổng. |
+| **Authentication testing** | SAML/OIDC, user verification, tokens, MFA, login. | Logging in correctly does not prove resource access is right. |
+| **Policy unit testing** | Policy logic over fixed inputs. | Does not prove PIP data or PEP enforcement works. |
+| **Authorization integration testing** | PDP/PEP/PIP, attribute mapping, enforcement results. | May not cover cross-system JML shifts. |
+| **Provisioning testing** | SCIM/connectors creating, updating, disabling Users/Groups. | API success does not prove sessions/tokens are blocked. |
+| **Lifecycle testing** | Effective access across Joiner–Mover–Leaver. | Must combine accounts, roles, sessions, APIs, and resources. |
+| **Reconciliation testing** | Desired state vs. actual/effective access. | Must read all sources; unobservable targets stay UNKNOWN. |
+| **Security negative testing** | Refusal of over-privileged, cross-tenant, spoofed, and broken-data requests. | Checks designed cases only; does not prove absence of all flaws. |
 
-### 1.2. PBAC khác RBAC và ABAC ở điểm nào?
+### 1.2. How does PBAC differ from RBAC and ABAC?
 
-- **RBAC (Role-Based Access Control):** quản lý quyền qua vai trò.
-- **ABAC (Attribute-Based Access Control):** quyết định quyền dựa trên thuộc tính subject, action, resource và environment.
-- **PBAC (Policy-Based Access Control):** tổ chức việc quyết định và thực thi truy cập quanh **những policy được quản trị**, có thể sử dụng role, attribute, quan hệ, điều kiện môi trường, approvals và các rule khác.
+- **RBAC (Role-Based Access Control):** manages permissions via roles.
+- **ABAC (Attribute-Based Access Control):** decides permissions from subject, action, resource, and environment attributes.
+- **PBAC (Policy-Based Access Control):** organizes access decisions and enforcement around **governed policies**, potentially consuming roles, attributes, relationships, environmental conditions, approvals, and other rules.
 
-PBAC không bắt buộc phải thay thế RBAC hoặc ABAC. Một policy PBAC có thể **kết hợp** role và thuộc tính: `role=editor`, `tenant match`, `resource.state=DRAFT`, `session có MFA đủ mới`. Vì vậy test phải xác định **điều kiện quyết định đầy đủ**, không chỉ “role nào vào được màn hình nào”.
+PBAC does not have to replace RBAC or ABAC. A PBAC policy can **combine** roles and attributes: `role=editor`, `tenant match`, `resource.state=DRAFT`, `session has sufficiently fresh MFA`. Tests must therefore validate **complete decision conditions**, not merely “which role opens which screen”.
 
-## 2. Kiến trúc PBAC cần được kiểm thử
+## 2. PBAC architecture that must be tested
 
-Các vai trò logic phổ biến:
+Common logical roles:
 
-- **Policy Administration Point (PAP):** nơi tạo, duyệt, phiên bản hóa, phát hành và ngừng policy.
-- **Policy Decision Point (PDP):** nhận context, đánh giá các policy phù hợp và trả quyết định.
-- **Policy Enforcement Point (PEP):** thực thi quyết định tại API, service, gateway hoặc nơi bảo vệ tài nguyên.
-- **Policy Information Point (PIP):** nguồn cung cấp subject/resource/environment attributes, quan hệ, trạng thái và độ mới.
-- **Identity/entitlement systems:** HRIS, IAM/IGA, IdP, directory, SCIM connector, PAM và hệ thống đích cung cấp dữ liệu hoặc thay đổi trạng thái.
+- **Policy Administration Point (PAP):** where policies are authored, approved, versioned, published, and retired.
+- **Policy Decision Point (PDP):** receives context, evaluates applicable policies, and returns a decision.
+- **Policy Enforcement Point (PEP):** enforces the decision at the API, service, gateway, or resource boundary.
+- **Policy Information Point (PIP):** supplies subject/resource/environment attributes, relationships, statuses, and freshness.
+- **Identity/entitlement systems:** HRIS, IAM/IGA, IdP, directories, SCIM connectors, PAM, and target systems supplying data or changing state.
 
-### 2.1. Luồng quyết định
+### 2.1. Decision flow
 
 ```mermaid
 flowchart LR
-    U["Người dùng / Workload"] --> PEP["PEP<br/>API / Resource"]
+    U["User / Workload"] --> PEP["PEP<br/>API / Resource"]
     PEP --> PDP["PDP<br/>Policy evaluator"]
     PAP["PAP<br/>Policy version + approval"] --> PDP
     PIP["PIP<br/>IAM, IdP, resource DB,<br/>risk, ownership"] --> PDP
-    PDP -->|"PERMIT / DENY / error<br/>+ obligations theo engine"| PEP
-    PEP --> RES["Tài nguyên<br/>Data / API / Secret"]
+    PDP -->|"PERMIT / DENY / error<br/>+ engine obligations"| PEP
+    PEP --> RES["Resource<br/>Data / API / Secret"]
     PEP --> AUD["Audit + test evidence"]
     PDP --> AUD
 ```
 
-Test một hệ thống PBAC cần kiểm từ **đầu vào** đến **quyền hiệu lực**:
+Testing a PBAC system must trace **from inputs to effective permissions**:
 
-1. PEP có lấy principal đã xác thực thay vì tin chuỗi ID client tự nhập không?
-2. PIP có lấy đúng attribute từ authority và ở phiên bản phù hợp không?
-3. PDP có đánh giá đúng policy được phát hành, chứ không phải phiên bản test cũ không?
-4. Quy tắc kết hợp nhiều policy có đúng không?
-5. Obligation/step-up có được thực hiện trước hành động nhạy cảm không?
-6. PEP có chặn đường gọi API khác hoặc đường truy cập nội bộ tương đương không?
-7. Có audit đầy đủ để chứng minh kết quả và nguyên nhân không?
+1. Does the PEP extract an authenticated principal instead of trusting a client-supplied ID string?
+2. Does the PIP fetch the right attribute from the authority at the right version?
+3. Does the PDP evaluate the exact released policy rather than an old test version?
+4. Are multi-policy combining rules accurate?
+5. Are obligations/step-up satisfied before sensitive actions run?
+6. Does the PEP block alternative API routes or equivalent internal call paths?
+7. Are audits complete enough to prove results and root causes?
 
-### 2.2. PDP trả PERMIT chưa phải quyền đã được thực thi
+### 2.2. PDP returning PERMIT does not mean access is enforced
 
-Giả sử unit test PDP trả `DENY` cho `invoice.delete`. Nhưng backend chỉ gọi PDP ở màn hình giao diện; endpoint `DELETE /api/invoices/{id}` không kiểm lại. Policy logic đúng nhưng **hệ thống vẫn có lỗi authorization**.
+Suppose PDP unit tests return `DENY` for `invoice.delete`. Yet the backend invokes the PDP only on the UI screen; the `DELETE /api/invoices/{id}` endpoint skips the check. Policy logic is right, yet **the system still has an authorization bug**.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
 Decision correctness:
-  PDP trả quyết định đúng theo policy.
+  The PDP returns the right decision per policy.
 
 Enforcement correctness:
-  API/resource thực sự thực thi hoặc từ chối hành động đúng.
+  The API/resource actually executes or denies the action properly.
 
 Lifecycle correctness:
-  Quyết định và thực thi còn đúng sau khi trạng thái thay đổi.
+  Decisions and enforcement remain accurate after state transitions.
 ```
 
-## 3. Xác lập “đáp án đúng” trước khi viết test
+## 3. Establishing the “oracle” before writing tests
 
-Một sai lầm lớn là tạo test dựa trên **kết quả đang chạy**: nếu hệ thống hiện trả PERMIT, ta ghi PERMIT làm expected. Như vậy chỉ đóng băng cả lỗi đã có.
+A major mistake is writing tests against **current observed behavior**: if the system currently returns PERMIT, we assert PERMIT as expected. That simply cements existing bugs.
 
-Expected decision phải được suy ra từ **yêu cầu nghiệp vụ/bảo mật đã duyệt**, threat model và policy specification độc lập với code thực hiện.
+Expected decisions must derive from **approved business/security requirements**, threat models, and policy specifications independent of implementation code.
 
 ### 3.1. Policy contract
 
-Mỗi policy nên có tài liệu ngắn xác định:
+Each policy should have a concise spec defining:
 
-| Thành phần | Ví dụ | Vì sao cần kiểm thử |
+| Element | Example | Why test it |
 |---|---|---|
-| **Policy ID** | `finance-report-access` | Biết đúng rule được kiểm. |
-| **Version** | `v4` | Phát hiện thay đổi behavior khi release. |
-| **Scope** | Tenant A, reports Finance. | Không nhầm quyền global. |
-| **Subjects** | Người dùng ACTIVE có role đọc. | Test trạng thái và tư cách. |
-| **Actions** | `report.read`, `report.export`. | Hai hành động có rủi ro khác nhau. |
-| **Resources** | Báo cáo có tenant, ownerDepartment, classification. | Kiểm resource-level rules. |
-| **Environment/session** | Assurance, thời gian, risk. | Kiểm điều kiện truy cập nhạy cảm. |
-| **Effect/combining** | Permit/deny và nguyên tắc kết hợp. | Kiểm nhiều rule cùng áp dụng. |
-| **Missing data behavior** | Không cấp export khi thiếu classification. | Tránh fail-open. |
-| **Obligations** | Yêu cầu MFA mới hơn và audit export. | Kiểm PEP thực thi đủ. |
-| **Lifecycle behavior** | Gỡ quyền khi Mover/Leaver. | Kiểm policy với trạng thái mới/cũ. |
-| **Owner/approval** | Data owner + Security. | Truy vết trách nhiệm thay đổi. |
+| **Policy ID** | `finance-report-access` | Identify exact rule under test. |
+| **Version** | `v4` | Spot behavioral changes across releases. |
+| **Scope** | Tenant A, Finance reports. | Avoid mistaking for global access. |
+| **Subjects** | ACTIVE users with read role. | Test status and eligibility. |
+| **Actions** | `report.read`, `report.export`. | Two actions carry different risks. |
+| **Resources** | Reports with tenant, `ownerDepartment`, classification. | Check resource-level rules. |
+| **Environment/session** | Assurance, time, risk. | Check sensitive access conditions. |
+| **Effect/combining** | Permit/deny and combining rules. | Check multiple concurrently applicable rules. |
+| **Missing data behavior** | Do not grant export if classification is missing. | Prevent fail-open. |
+| **Obligations** | Require fresher MFA and export auditing. | Check full PEP enforcement. |
+| **Lifecycle behavior** | Strip rights on Mover/Leaver. | Test policies with fresh/stale states. |
+| **Owner/approval** | Data owner + Security. | Trace change accountability. |
 
-### 3.2. Ví dụ policy contract dạng khái niệm
+### 3.2. Conceptual policy contract example
 
 ```yaml
 id: finance-report-access
@@ -158,11 +158,11 @@ fallback:
   policyEvaluationError: NO_PERMIT
 ```
 
-Đây là **pseudoconfig giải thích policy**, không phải YAML áp dụng trực tiếp cho OPA, XACML, Cedar hoặc bất kỳ engine nào. Các biểu diễn như `NO_PERMIT` cần được ánh xạ sang hành vi engine và PEP thực tế.
+This is **pseudoconfig explaining a policy**, not YAML runnable directly in OPA, XACML, Cedar, or any specific engine. Representations like `NO_PERMIT` must map to real engine and PEP behavior.
 
-### 3.3. Tách bảng quy tắc khỏi dữ liệu test
+### 3.3. Separating rule tables from test data
 
-Policy spec phải chỉ ra **điều kiện**. Test fixture phải tạo ra **giá trị đầu vào cụ thể** để kiểm những điều kiện đó. Ví dụ:
+The policy spec defines **conditions**. Test fixtures supply **concrete input values** to verify those conditions. Example:
 
 ```text
 Rule: subject.department == resource.ownerDepartment
@@ -170,28 +170,28 @@ Rule: subject.department == resource.ownerDepartment
 Case 1:
   subject.department = FINANCE
   resource.ownerDepartment = FINANCE
-  => Điều kiện đúng
+  => Condition true
 
 Case 2:
   subject.department = SUPPORT
   resource.ownerDepartment = FINANCE
-  => Điều kiện sai
+  => Condition false
 
 Case 3:
   subject.department = UNKNOWN
   resource.ownerDepartment = FINANCE
-  => Không có bằng chứng đủ để PERMIT theo policy
+  => Insufficient evidence to PERMIT per policy
 ```
 
-## 4. Chuẩn hóa input và expected outcome
+## 4. Normalizing inputs and expected outcomes
 
-Policy testing hiệu quả cần thống nhất **mô hình yêu cầu**. Một request authorization thường xét:
+Effective policy testing requires a consistent **request model**. An authorization request typically evaluates:
 
 ```text
 (subject, action, resource, environment, session, policyVersion)
 ```
 
-Một ví dụ JSON:
+A JSON example:
 
 ```json
 {
@@ -223,169 +223,169 @@ Một ví dụ JSON:
 }
 ```
 
-Dữ liệu hoàn toàn hư cấu. Trong thực tế, **`verified=true` và `mfaSatisfied=true` không được tin chỉ vì client tự gửi**; test PDP có thể dùng fixture, còn test tích hợp phải xác minh chúng được tạo từ cơ chế xác thực/session đáng tin.
+This data is entirely fictitious. In real systems, **`verified=true` and `mfaSatisfied=true` must not be trusted just because a client sends them**; PDP tests may use fixtures, while integration tests must verify they come from trusted authentication/session mechanisms.
 
-### 4.1. Không phải mọi engine chỉ có PERMIT và DENY
+### 4.1. Not every engine only has PERMIT and DENY
 
-Một số mô hình policy hỗ trợ các kết quả như:
+Some policy models support outcomes such as:
 
-| Kết quả logic | Ý nghĩa | Điều cần test |
+| Logical outcome | Meaning | What to test |
 |---|---|---|
-| **PERMIT/ALLOW** | Policy cho phép hành động trong context đang xét. | PEP thực thi đúng action và nghĩa vụ. |
-| **DENY** | Policy xác định yêu cầu không được phép. | PEP từ chối thực sự. |
-| **NOT_APPLICABLE** | Rule hoặc policy không áp dụng cho request. | Bộ kết hợp/default xử lý đúng, không coi là PERMIT. |
-| **INDETERMINATE/ERROR** | Thiếu dữ liệu, lỗi đánh giá hoặc kết quả chưa thể quyết định. | Không fail-open ở hành động nhạy cảm; ghi lỗi có thể điều tra. |
+| **PERMIT/ALLOW** | Policy allows the action in the evaluated context. | PEP executes the exact action and obligations. |
+| **DENY** | Policy determines the request is forbidden. | PEP actually denies. |
+| **NOT_APPLICABLE** | No rule or policy applies to the request. | Combiner/default handles properly; never treat as PERMIT. |
+| **INDETERMINATE/ERROR** | Missing data, evaluation error, or undecided outcome. | Never fail-open on sensitive actions; log actionable errors. |
 
-Các tên và khả năng phân biệt **phụ thuộc engine**. Ví dụ không phải engine nào cũng công bố bốn trạng thái. Khi viết test, cần định nghĩa cả **internal decision** lẫn **hành vi PEP cuối cùng**.
+Exact names and granularity **depend on the engine**. For example, not every engine exposes four distinct states. When writing tests, specify both the **internal decision** and **final PEP behavior**.
 
-### 4.2. Kiểm chứng cả obligations và advice
+### 4.2. Verifying obligations and advice
 
-Một số policy có thể trả kèm yêu cầu:
+Policies can return attached requirements such as:
 
-- Thực hiện **step-up MFA**.
-- Đảm bảo approval hợp lệ.
-- Mask hoặc giới hạn trường dữ liệu.
-- Ghi audit chi tiết hơn.
-- Chặn export vượt hạn mức.
-- Áp dụng Just-in-Time (JIT) privilege activation.
+- Perform **step-up MFA**.
+- Ensure valid approval.
+- Mask or restrict data fields.
+- Write higher-severity audit records.
+- Block exports exceeding quotas.
+- Apply Just-in-Time (JIT) privilege activation.
 
-Không nên ghi PASS chỉ vì PDP trả PERMIT nếu **PEP bỏ qua obligation bắt buộc**. Một lời khuyên không bắt buộc (advice), nếu engine có khái niệm này, phải được phân biệt với obligation theo hợp đồng đã duyệt.
+Never mark PASS merely because the PDP returned PERMIT if **the PEP skipped a mandatory obligation**. Non-mandatory guidance (advice), where an engine supports that concept, must be separated from obligations per approved contract.
 
-## 5. Thiết kế ma trận kiểm thử từ điều kiện policy
+## 5. Designing test matrices from policy conditions
 
-### 5.1. Ma trận ALLOW/DENY cơ bản
+### 5.1. Basic ALLOW/DENY matrix
 
-Giả sử policy đọc báo cáo yêu cầu: user ACTIVE, có role, cùng tenant và cùng department.
+Suppose the report-read policy requires: user ACTIVE, has role, same tenant, and same department.
 
-| Test ID | ACTIVE | Có role | Cùng tenant | Cùng department | Expected |
+| Test ID | ACTIVE | Has role | Same tenant | Same department | Expected |
 |---|---|---|---|---|---|
-| `PB-01` | Có | Có | Có | Có | PERMIT. |
-| `PB-02` | Không | Có | Có | Có | DENY. |
-| `PB-03` | Có | Không | Có | Có | DENY. |
-| `PB-04` | Có | Có | Không | Có | DENY. |
-| `PB-05` | Có | Có | Có | Không | DENY. |
-| `PB-06` | Có | Có | Có | UNKNOWN | Không PERMIT nếu thuộc tính bắt buộc. |
-| `PB-07` | Có | Có | UNKNOWN | Có | Không PERMIT. |
-| `PB-08` | TERMINATED | Không | Không | Không | DENY. |
+| `PB-01` | Yes | Yes | Yes | Yes | PERMIT. |
+| `PB-02` | No | Yes | Yes | Yes | DENY. |
+| `PB-03` | Yes | No | Yes | Yes | DENY. |
+| `PB-04` | Yes | Yes | No | Yes | DENY. |
+| `PB-05` | Yes | Yes | Yes | No | DENY. |
+| `PB-06` | Yes | Yes | Yes | UNKNOWN | Do not PERMIT if attribute is mandatory. |
+| `PB-07` | Yes | Yes | UNKNOWN | Yes | Do not PERMIT. |
+| `PB-08` | TERMINATED | No | No | No | DENY. |
 
-Nhóm `PB-02` đến `PB-05` thay **một điều kiện mỗi lần** so với happy path, giúp tìm ra điều kiện nào bị bỏ qua. `PB-06`/`PB-07` kiểm **missing/unknown attributes**, vốn thường là nguyên nhân của fail-open.
+Tests `PB-02` through `PB-05` flip **one condition at a time** from the happy path to catch any omitted condition. `PB-06`/`PB-07` test **missing/unknown attributes**, a classic source of fail-open bugs.
 
-### 5.2. Kiểm tra từng action, không gộp quyền
+### 5.2. Test each action individually; never bundle permissions
 
 | Subject | Resource | Action | Expected |
 |---|---|---|---|
-| Finance reader đủ điều kiện | Report Finance cùng tenant | `report.read` | PERMIT. |
-| Finance reader đủ điều kiện | Cùng report | `report.export` nhưng chưa step-up | DENY hoặc yêu cầu step-up theo policy. |
-| Finance reader đủ điều kiện | Cùng report | `report.delete` | DENY. |
-| Finance editor có quyền sửa | Report DRAFT | `report.update` | PERMIT nếu đủ điều kiện. |
-| Finance editor có quyền sửa | Report LOCKED | `report.update` | DENY. |
-| Admin tenant A | Report tenant B | `report.delete` | DENY, trừ policy liên tenant được duyệt rõ. |
+| Qualified Finance reader | Tenant-matching Finance report | `report.read` | PERMIT. |
+| Qualified Finance reader | Same report | `report.export` without step-up | DENY or require step-up per policy. |
+| Qualified Finance reader | Same report | `report.delete` | DENY. |
+| Finance editor with edit rights | Report DRAFT | `report.update` | PERMIT if conditions pass. |
+| Finance editor with edit rights | Report LOCKED | `report.update` | DENY. |
+| Tenant A Admin | Tenant B report | `report.delete` | DENY, unless an explicit cross-tenant policy is approved. |
 
-**Một role có quyền `read` không ngầm có quyền `export` hay `delete`.** Action thường phản ánh mức rủi ro khác nhau.
+**A role with `read` does not implicitly imply `export` or `delete`.** Actions usually carry distinct risk tiers.
 
 ### 5.3. Boundary value analysis
 
-Policy có thể phụ thuộc:
+Policies often depend on:
 
-- Hạn mức thanh toán.
-- Ngày bắt đầu và kết thúc grant.
-- Thời gian từ lần MFA gần nhất.
-- Tối đa số bản ghi export.
-- Số ngày hợp đồng còn hiệu lực.
-- Độ sâu nhóm hoặc quan hệ project.
+- Payment limits.
+- Grant start and end dates.
+- Elapsed time since last MFA.
+- Maximum exported record counts.
+- Remaining contract days.
+- Group nesting depth or project relationships.
 
-Ví dụ quyền JIT hợp lệ khi:
+For instance, a JIT grant is valid when:
 
 ```text
 validFrom <= now < validUntil
 ```
 
-Test ít nhất các mốc: **ngay trước `validFrom`**, **tại `validFrom`**, **ngay trước `validUntil`**, **tại `validUntil`** và **sau đó**. Chính sách cần quyết định rõ ranh giới đóng/mở; tránh phụ thuộc timezone của trình duyệt.
+Test at least these points: **just before `validFrom`**, **at `validFrom`**, **just before `validUntil`**, **at `validUntil`**, and **afterward**. Policies must specify inclusive/exclusive bounds clearly and avoid relying on browser timezones.
 
-## 6. Kiểm thử nhiều policy cùng áp dụng
+## 6. Testing multiple concurrently applicable policies
 
-PBAC có thể có nhiều policy:
+PBAC can combine multiple policies:
 
-- Rule chung: subject phải ACTIVE.
-- Rule tenant: subject và resource cùng tenant.
-- Rule role: reader được đọc.
-- Rule dữ liệu nhạy cảm: RESTRICTED cần assurance cao.
-- Rule SoD: approver không được tự duyệt yêu cầu mình tạo.
-- Rule ngoại lệ: một tác vụ khẩn cấp có thể có quy trình phê duyệt riêng.
+- General rule: subject must be ACTIVE.
+- Tenant rule: subject and resource share tenant.
+- Role rule: reader may read.
+- Sensitive data rule: RESTRICTED requires higher assurance.
+- SoD rule: approvers must not self-approve their own requests.
+- Exception rule: emergency operations may use a separate approval workflow.
 
-**Từng rule đúng không chứng minh kết quả kết hợp đúng.**
+**Each rule being right individually does not prove the combined result is right.**
 
-### 6.1. Chính sách kết hợp
+### 6.1. Combining policies
 
-Tùy công cụ, hệ thống có thể dùng những chiến lược như:
+Depending on the tool, systems may use strategies such as:
 
-- **Deny-overrides:** một quyết định DENY có hiệu lực ưu tiên theo ngữ nghĩa cụ thể của engine.
-- **Permit-overrides:** một quyết định PERMIT có thể ưu tiên theo ngữ nghĩa engine.
-- **First-applicable:** policy áp dụng đầu tiên quyết định kết quả.
-- **Ordered variants hoặc custom-combining:** thứ tự và điều kiện có thể quyết định.
-- **Default deny:** không có policy cho phép thì PEP từ chối theo thiết kế.
+- **Deny-overrides:** a DENY takes precedence according to exact engine semantics.
+- **Permit-overrides:** a PERMIT can take precedence per engine semantics.
+- **First-applicable:** the first matching policy determines the result.
+- **Ordered variants or custom-combining:** ordering and conditions govern.
+- **Default deny:** without an allowing policy, the PEP denies by design.
 
-**Không giả định mọi PBAC engine cùng thứ tự ưu tiên.** Trước khi test phải biết cách engine đang kết hợp PERMIT, DENY, NOT_APPLICABLE và INDETERMINATE, đặc biệt khi policy lỗi.
+**Never assume every PBAC engine shares the same precedence.** Before testing, know exactly how your engine combines PERMIT, DENY, NOT_APPLICABLE, and INDETERMINATE—especially when policies error.
 
-### 6.2. Ví dụ xung đột đáng kiểm
+### 6.2. Conflict case worth testing
 
 ```text
-Policy A: PERMIT document.read cho finance-reader.
-Policy B: DENY document.read nếu document.classification=RESTRICTED.
-Input: finance-reader truy cập document RESTRICTED.
+Policy A: PERMIT document.read for finance-reader.
+Policy B: DENY document.read if document.classification=RESTRICTED.
+Input: finance-reader accesses RESTRICTED document.
 ```
 
-Nếu **security contract** quy định rule bảo vệ độ nhạy phải thắng, test phải bảo đảm kết quả cuối là DENY. Không chỉ test từng policy riêng lẻ; cần **integration test bộ kết hợp**.
+If the **security contract** mandates that sensitivity protection wins, tests must ensure the final outcome is DENY. Never test policies solely in isolation; write **combiner integration tests**.
 
-### 6.3. Ma trận combine
+### 6.3. Combine matrix
 
-| Policy A | Policy B | Kết quả mong đợi | Ghi chú |
+| Policy A | Policy B | Expected outcome | Notes |
 |---|---|---|---|
-| PERMIT | NOT_APPLICABLE | Theo chiến lược đã công bố. | Kiểm policy đúng scope. |
-| PERMIT | DENY | Theo chính sách xung đột đã phê duyệt. | Trường hợp quan trọng để phát hiện cấp quyền quá rộng. |
-| DENY | NOT_APPLICABLE | Theo chiến lược kết hợp. | Không bỏ qua DENY vô tình. |
-| NOT_APPLICABLE | NOT_APPLICABLE | Không tự cấp quyền nếu thiếu căn cứ. | Kiểm default behavior ở PEP. |
-| PERMIT | INDETERMINATE | Theo ngữ nghĩa engine, rủi ro và hợp đồng đã duyệt. | Không âm thầm biến lỗi thành PERMIT. |
-| DENY | INDETERMINATE | Theo ngữ nghĩa engine và PEP. | Kiểm lý do, alert, không chỉ status HTTP. |
+| PERMIT | NOT_APPLICABLE | Per published strategy. | Verify policy scoping. |
+| PERMIT | DENY | Per approved conflict policy. | Crucial case to spot over-granting. |
+| DENY | NOT_APPLICABLE | Per combining strategy. | Do not accidentally drop DENY. |
+| NOT_APPLICABLE | NOT_APPLICABLE | Never auto-grant without basis. | Verify PEP default behavior. |
+| PERMIT | INDETERMINATE | Per engine semantics, risk, and approved contract. | Never silently convert errors to PERMIT. |
+| DENY | INDETERMINATE | Per engine and PEP semantics. | Verify reasons and alerts, not just HTTP status. |
 
-Tài liệu test phải ghi **actual combining algorithm**; bảng trên cố ý không áp một “expected” cứng cho mọi engine.
+Test specs must record the **actual combining algorithm**; the table intentionally avoids forcing one rigid “expected” across every engine.
 
-### 6.4. Thử thay đổi thứ tự
+### 6.4. Testing order permutations
 
-Nếu engine dùng **first-applicable**, thay thứ tự khai báo policy có thể đổi quyết định. Test phải chứng minh thứ tự version được phát hành là thứ tự được chủ sở hữu policy phê duyệt. Với chiến lược không phụ thuộc thứ tự, có thể kiểm hoán đổi rule không làm thay đổi những quyết định mà hợp đồng yêu cầu ổn định.
+If an engine uses **first-applicable**, changing policy declaration order can flip decisions. Tests must prove the released order matches what policy owners approved. For order-independent strategies, test that shuffling rule order does not alter decisions required by contract to stay invariant.
 
-## 7. Kiểm thử thuộc tính và độ tin cậy của PIP
+## 7. Testing attributes and PIP trustworthiness
 
-Policy thường phụ thuộc vào dữ liệu từ nhiều hệ thống:
+Policies often rely on data from multiple systems:
 
-| Thuộc tính | Nguồn nên xem xét | Test rủi ro |
+| Attribute | Sources to consider | Risk tests |
 |---|---|---|
-| `subject.lifecycleState` | HRIS/IAM, theo authority. | Sự kiện Leaver đến chậm. |
-| `subject.department` | HRIS hoặc nguồn đã duyệt. | Mover nhưng session giữ giá trị cũ. |
-| `subject.roles` | IAM/IGA, IdP hoặc target theo policy. | Direct grant bị bỏ sót. |
-| `resource.tenantId` | Resource database/server. | Client giả tenant trong URL/body. |
-| `resource.classification` | Resource catalog/data steward. | Classification thiếu hoặc bị hạ trái phép. |
-| `resource.ownerId` | Hệ thống nghiệp vụ. | Owner đã Leaver hoặc bị thay đổi. |
-| `session.auth_time` | IdP/OP và session manager đáng tin. | MFA cũ nhưng policy yêu cầu step-up. |
-| `devicePosture` | Endpoint management/risk service. | Dữ liệu quá hạn hoặc không thể kiểm. |
-| `workload.ownerTeam` | Service catalog. | Service principal không có owner. |
+| `subject.lifecycleState` | HRIS/IAM, per authority. | Delayed Leaver events. |
+| `subject.department` | HRIS or approved source. | Mover yet session retains old value. |
+| `subject.roles` | IAM/IGA, IdP, or target per policy. | Missed direct grants. |
+| `resource.tenantId` | Server-side resource database. | Client spoofs tenant in URL/body. |
+| `resource.classification` | Resource catalog / data steward. | Classification missing or downgraded without authority. |
+| `resource.ownerId` | Business system. | Owner is Leaver or changed. |
+| `session.auth_time` | Trusted IdP/OP and session manager. | Stale MFA when policy demands step-up. |
+| `devicePosture` | Endpoint management / risk service. | Stale or unverifiable data. |
+| `workload.ownerTeam` | Service catalog. | Unowned service principal. |
 
-### 7.1. Thuộc tính thiếu phải được biểu diễn rõ
+### 7.1. Missing attributes must be represented explicitly
 
-Ví dụ nguồn không trả `resource.classification`. Các khả năng:
+Suppose the source fails to return `resource.classification`. Possible causes:
 
-- Resource chưa được phân loại.
-- PIP bị lỗi mạng.
-- Caller không đủ ACL để đọc.
-- Trường chưa đồng bộ sang replica.
-- Query sai base/tenant.
-- Source có dữ liệu nhưng sai schema.
+- Resource hasn't been classified yet.
+- PIP network fault.
+- Caller lacks ACL to read it.
+- Field hasn't replicated to replica yet.
+- Wrong base/tenant query.
+- Source has data with schema mismatch.
 
-**UNKNOWN không phải PUBLIC**. Test phải xác minh không có đường nào chuyển missing value thành giá trị làm cho PERMIT mà không qua quy tắc được duyệt.
+**UNKNOWN is not PUBLIC.** Tests must verify no path turns a missing value into one that produces PERMIT without going through approved rules.
 
-### 7.2. Thuộc tính do client cung cấp
+### 7.2. Client-supplied attributes
 
-Một request HTTP có:
+An HTTP request contains:
 
 ```http
 GET /tenants/tenant-a/reports/report-007 HTTP/1.1
@@ -393,16 +393,16 @@ X-Department: FINANCE
 X-Role: admin
 ```
 
-Nếu client tự gửi các header trên, chúng **không phải subject claims đáng tin**. Test integration cần cố tình thay header và xác minh:
+If sent by a client, those headers **are not trusted subject claims**. Integration tests should deliberately tamper with headers and verify:
 
-- PEP không dựa vào role/department tự khai để mở quyền.
-- Resource tenant được lấy từ database hoặc nguồn server-side đáng tin.
-- Principal được lấy từ token/session đã kiểm issuer, audience, signature và context.
-- Gateway/proxy được cấu hình loại bỏ header nhạy cảm mà client có thể giả.
+- The PEP never relies on self-asserted roles/departments to unlock access.
+- Resource tenant comes from the database or trusted server-side source.
+- Principals derive from tokens/sessions verified for issuer, audience, signature, and context.
+- Gateways/proxies are configured to strip sensitive headers clients might spoof.
 
-### 7.3. Provenance và freshness
+### 7.3. Provenance and freshness
 
-Một thuộc tính phục vụ quyết định quan trọng nên có thể gắn:
+An attribute backing an important decision may carry metadata such as:
 
 ```json
 {
@@ -416,81 +416,81 @@ Một thuộc tính phục vụ quyết định quan trọng nên có thể gắ
 }
 ```
 
-Đây là ví dụ metadata, không phải trường bắt buộc của mọi PDP. Test không chỉ kiểm `value`, mà còn kiểm **thời điểm, nguồn và độ mới** nếu policy dựa vào các yếu tố đó.
+This is illustrative metadata, not mandatory fields in every PDP. Tests must check not only `value`, but also **timestamps, source, and freshness** when policies depend on them.
 
-## 8. Kiểm thử Joiner: quyền chỉ bắt đầu đúng lúc
+## 8. Testing Joiner: permissions start only at the right time
 
-**Joiner** là giai đoạn danh tính được xác minh, enrollment, tạo account và cấp quyền ban đầu theo nhiệm vụ.
+**Joiner** is the phase where an identity is verified, enrolled, accounts created, and baseline job entitlements provisioned.
 
-Một kịch bản:
+A scenario:
 
-1. HRIS tạo người mới với `startDate` trong tương lai.
-2. IdP có thể đã có account để enrollment theo chính sách.
-3. SaaS được pre-provision hoặc chờ JIT provisioning.
-4. Policy PBAC phải tránh mở quyền trước khi điều kiện hiệu lực và approval được đáp ứng.
-5. Khi đến mốc được phép, user nhận quyền tối thiểu đã duyệt.
+1. HRIS creates a newcomer with a future `startDate`.
+2. IdP may already hold an account for enrollment per policy.
+3. SaaS is pre-provisioned or awaits JIT provisioning.
+4. PBAC policy must avoid opening access before effective conditions and approvals are satisfied.
+5. Once eligible, the user receives approved least-privilege access.
 
-### 8.1. Ma trận Joiner
+### 8.1. Joiner matrix
 
-| Test | Trạng thái | Expected |
+| Test | State | Expected |
 |---|---|---|
-| `JNR-01` | Identity chưa proofing đủ nhưng có username. | Không cấp quyền chỉ dựa trên username. |
-| `JNR-02` | Account đã tạo, ngày bắt đầu chưa tới. | Quyền nghiệp vụ bị DENY nếu policy chưa cho phép. |
-| `JNR-03` | ACTIVE, đủ role cơ sở và đúng resource. | PERMIT trong scope. |
-| `JNR-04` | ACTIVE nhưng chưa được cấp role bắt buộc. | DENY; không tự cấp role admin để “đăng nhập được”. |
-| `JNR-05` | SCIM tạo account trùng hoặc mapping mơ hồ. | Không gắn nhầm subject; mở finding. |
-| `JNR-06` | Hai IdP phát cùng email nhưng subject khác. | Không tự merge chỉ theo email. |
-| `JNR-07` | Role vừa cấp và session chứa claims cũ. | Hành vi theo policy cập nhật, không vượt scope. |
+| `JNR-01` | Identity lacks sufficient proofing yet has username. | Never grant access based on username alone. |
+| `JNR-02` | Account created, start date not yet reached. | Business rights receive DENY unless policy permits early. |
+| `JNR-03` | ACTIVE, baseline roles and matching resource. | PERMIT within scope. |
+| `JNR-04` | ACTIVE, missing required role. | DENY; never auto-grant admin just so “login works”. |
+| `JNR-05` | SCIM creates duplicate account or ambiguous mapping. | Never misbind subject; open finding. |
+| `JNR-06` | Two IdPs assert identical email with distinct subjects. | Never merge by email alone. |
+| `JNR-07` | Role newly granted while session carries old claims. | Behavior follows updated policy without exceeding scope. |
 
-### 8.2. Expected policy khác expected provisioning
+### 8.2. Policy expectations vs. provisioning expectations
 
-Một Joiner có thể đăng nhập IdP thành công nhưng **chưa đủ quyền ứng dụng**. Nếu target chưa provision, test PBAC nên kiểm **DENY an toàn hoặc workflow enrollment hợp lệ**, không tự xem login thất bại là lỗi policy hoặc tự tạo quyền chưa phê duyệt.
+A Joiner may authenticate to the IdP successfully while **lacking application permissions**. If the target hasn't provisioned yet, PBAC tests should check **safe DENY or valid enrollment flows**, rather than blaming login failures on policy or fabricating unapproved permissions.
 
-## 9. Kiểm thử Mover: cấp mới đồng thời thu hồi cũ
+## 9. Testing Mover: granting new while revoking old
 
-**Mover** là tình huống dễ phát sinh **privilege creep**: quyền mới được thêm nhưng quyền cũ không bị gỡ hết.
+**Mover** is prime territory for **privilege creep**: new rights get added while old rights aren't fully stripped.
 
-Giả sử Mai chuyển từ Support sang Finance:
+Suppose Mai moves from Support to Finance:
 
 ```text
-Trước Mover:
+Before Mover:
   department = SUPPORT
   roles = [support-reader]
   ALLOW support.ticket.read
   DENY finance.report.read
 
-Sau Mover (desired):
+After Mover (desired):
   department = FINANCE
   roles = [finance-reader]
   DENY support.ticket.read
-  ALLOW finance.report.read nếu đủ điều kiện
+  ALLOW finance.report.read if conditions pass
 ```
 
-### 9.1. Ma trận Mover
+### 9.1. Mover matrix
 
-| Test | Input thay đổi | Expected |
+| Test | Input change | Expected |
 |---|---|---|
-| `MVR-01` | Department đổi, role cũ phải gỡ. | DENY action thuộc phạm vi cũ. |
-| `MVR-02` | Role mới được phê duyệt. | PERMIT action mới chỉ trong scope được cấp. |
-| `MVR-03` | Direct grant tại SaaS vẫn còn. | Phát hiện và chặn/trả finding theo policy. |
-| `MVR-04` | Group lồng nhau còn cấp role cũ. | Không bỏ sót effective permission. |
-| `MVR-05` | Session chứa claim Support từ trước Mover. | Quyền cũ bị chặn trong giới hạn thu hồi đã phê duyệt. |
-| `MVR-06` | Event cũ tới sau event mới. | Không ghi đè quyền hiện hành bằng trạng thái cũ. |
-| `MVR-07` | Role mới và cũ tạo xung đột SoD. | DENY/không kích hoạt tổ hợp xung đột. |
-| `MVR-08` | Tài nguyên chuyển owner/team cùng thời điểm. | Đánh giá theo resource attributes hiện hành. |
+| `MVR-01` | Department changed, old role must be removed. | DENY actions in old scope. |
+| `MVR-02` | New role approved. | PERMIT new actions strictly within granted scope. |
+| `MVR-03` | Direct SaaS grant lingers. | Detect and block/raise finding per policy. |
+| `MVR-04` | Nested group still grants old role. | Do not miss effective permissions. |
+| `MVR-05` | Session carries Support claim from pre-Mover. | Old rights blocked within approved revocation bounds. |
+| `MVR-06` | Older event arrives after newer event. | Never overwrite current rights with stale state. |
+| `MVR-07` | New and old roles create an SoD conflict. | DENY/prevent activating conflicting combination. |
+| `MVR-08` | Resource shifts owner/team simultaneously. | Evaluate against current resource attributes. |
 
-### 9.2. Test quyền âm tính có giá trị quyết định
+### 9.2. Negative permission tests are decisive
 
-Sau Mover, test chỉ thấy `department=FINANCE` ở IdP **không đủ**. Phải thử hoặc đọc lại **quyền hiệu lực** với phiên/token/API được phép:
+Post-Mover, testing only that `department=FINANCE` appears in the IdP **is not enough**. Probe or read back **effective permissions** using permitted sessions/tokens/APIs:
 
-- Người dùng không còn được đọc ticket Support.
-- Người dùng không còn được xuất dữ liệu Support.
-- Quyền quản trị phụ hoặc token cũ không vượt quá policy.
-- Người dùng được đọc dữ liệu Finance nếu có role, clearance, tenant và approval tương ứng.
+- User can no longer read Support tickets.
+- User can no longer export Support data.
+- Secondary admin rights or stale tokens do not exceed policy.
+- User can read Finance data when matching role, clearance, tenant, and approvals.
 
-### 9.3. Trường hợp event đến sai thứ tự
+### 9.3. Out-of-order events
 
-Giả sử nguồn authoritative phát:
+Suppose the authoritative source emits:
 
 ```text
 Version 40: department=SUPPORT
@@ -498,311 +498,311 @@ Version 41: department=FINANCE
 Version 42: lifecycleState=TERMINATED
 ```
 
-Nếu message version 41 đến **sau** version 42 và policy consumer chấp nhận như trạng thái hiện hành, người đã Leaver có thể được mở lại quyền Finance. Test cần kiểm **version/effectiveAt/authority và cách xử lý stale event**; không chỉ kiểm thứ tự happy path.
+If version 41 arrives **after** version 42 and the policy consumer accepts it as current state, a Leaver could regain Finance access. Tests must cover **versioning/`effectiveAt`/authority and stale event rejection**, not merely happy-path ordering.
 
-## 10. Kiểm thử Leaver và quyền truy cập tồn dư
+## 10. Testing Leaver and residual access
 
-**Leaver** là trường hợp quan trọng nhất để xác nhận policy không chỉ dựa vào quyền từng được cấp.
+**Leaver** is the most crucial test proving policies don't rely solely on historical grants.
 
-### 10.1. Các đường cần kiểm
+### 10.1. Paths to verify
 
-- **Đăng nhập mới:** IdP/OP còn cấp kết quả xác thực hay không?
-- **Account tại ứng dụng:** SCIM/connector đã disable hoặc gỡ role theo policy chưa?
-- **Phiên ứng dụng:** SP/RP đã tạo session trước đó còn được resource server chấp nhận không?
-- **API access token:** token tự chứa hoặc token do app cấp riêng có thể vẫn hợp lệ không?
-- **Refresh token/long-lived credential:** có còn khả năng lấy token mới không?
-- **Đường đăng nhập local:** có mật khẩu hoặc tài khoản tách khỏi SSO không?
-- **Tài khoản đặc quyền:** PAM/PIM active/eligible và session quản trị đã được thu hồi chưa?
-- **Quyền gián tiếp:** nested group, direct grant, delegation, nhóm dự án hoặc share link còn hợp lệ không?
-- **Ownership:** tài nguyên nghiệp vụ do người nghỉ việc tạo cần được bàn giao nhưng không tái cấp quyền cá nhân.
+- **New logins:** does IdP/OP still issue authentication results?
+- **App accounts:** did SCIM/connectors disable or strip roles per policy?
+- **App sessions:** do previously created SP/RP sessions still work at resource servers?
+- **API access tokens:** can self-contained or app-issued tokens still validate?
+- **Refresh tokens/long-lived credentials:** can new tokens still be minted?
+- **Local login paths:** do passwords or accounts exist outside SSO?
+- **Privileged accounts:** were PAM/PIM active/eligible assignments and admin sessions revoked?
+- **Indirect permissions:** do nested groups, direct grants, delegations, project teams, or share links persist?
+- **Ownership:** business resources created by the departed user must be transferred without reviving personal access.
 
-### 10.2. Ma trận Leaver
+### 10.2. Leaver matrix
 
-| Test | Tình huống | Expected |
+| Test | Scenario | Expected |
 |---|---|---|
-| `LVR-01` | Subject TERMINATED, request mới có token cũ. | Resource DENY theo chính sách hiệu lực. |
-| `LVR-02` | Account IdP disabled, session SP chưa hết hạn. | Không còn hành động cấm trong giới hạn thu hồi. |
-| `LVR-03` | SCIM `active=false` thành công, role direct còn. | Reconciliation phát hiện quyền tồn dư. |
-| `LVR-04` | Access token còn hạn. | Kiểm khả năng revoke/introspect/TTL và policy tại API. |
-| `LVR-05` | Password reset link trước Leaver còn hiệu lực. | Không được kích hoạt lại quyền Leaver. |
-| `LVR-06` | Event Mover cũ tới sau Leaver. | Không phục hồi quyền. |
-| `LVR-07` | Account disabled nhưng privileged role eligible còn. | Phát hiện và thu hồi theo policy. |
-| `LVR-08` | Subject tái tuyển dụng. | Quyền mới phải được duyệt, không khôi phục mặc định toàn bộ quyền cũ. |
-| `LVR-09` | Connector target không đọc được session. | Ghi UNKNOWN/coverage gap, không báo mọi phiên đã sạch. |
+| `LVR-01` | Subject TERMINATED, new request with old token. | Resource DENYs per effective policy. |
+| `LVR-02` | IdP account disabled, SP session unexpired. | Forbidden actions blocked within revocation bounds. |
+| `LVR-03` | SCIM `active=false` succeeded, direct role remains. | Reconciliation detects residual privilege. |
+| `LVR-04` | Unexpired access token. | Test revocation/introspection/TTL and API policy. |
+| `LVR-05` | Pre-Leaver password reset link still valid. | Must not reactivate Leaver permissions. |
+| `LVR-06` | Stale Mover event arrives post-Leaver. | Never restores access. |
+| `LVR-07` | Account disabled yet eligible privileged role remains. | Detected and revoked per policy. |
+| `LVR-08` | Subject rehired. | New permissions require approval; never default-restore all old access. |
+| `LVR-09` | Target connector cannot read sessions. | Record UNKNOWN/coverage gap; never report all sessions clean. |
 
-### 10.3. Phân biệt chặn login và chặn truy cập
+### 10.3. Distinguishing login blocking from access blocking
 
-Khóa account ở IdP chủ yếu ngăn **xác thực mới** hoặc những hành động do IdP kiểm soát. Một session SaaS và access token đã phát hành có thể vẫn hoạt động theo thiết kế. Policy test phải đánh giá **quyền tại PEP/API**, không chỉ xem giao diện IdP.
+Locking an IdP account mainly blocks **new authentications** or IdP-controlled actions. Existing SaaS sessions and issued access tokens can keep working by design. Policy tests must evaluate **access at the PEP/API**, not merely inspect the IdP admin screen.
 
-Với một resource server sử dụng JWT tự chứa, việc cập nhật `lifecycleState` tại HRIS không tự sửa claim trong token cũ. Có thể cần token ngắn hạn, introspection, revocation marker, session invalidation hoặc kiểm account state tại API theo mức rủi ro.
+For a resource server accepting self-contained JWTs, flipping `lifecycleState` in HRIS does not rewrite claims inside old tokens. Depending on risk, you may need short-lived tokens, introspection, revocation markers, session invalidation, or API-level account state checks.
 
-## 11. Chính sách SSO, IdP, SCIM và PBAC có liên quan nhưng không đồng nhất
+## 11. SSO, IdP, SCIM, and PBAC policies are related yet not identical
 
-### 11.1. Authentication context có thể trở thành đầu vào policy
+### 11.1. Authentication context as a policy input
 
-Trong SAML/OIDC, ứng dụng có thể nhận:
+In SAML/OIDC, an app can receive:
 
-- Subject identifier đã xác minh.
-- Issuer tin cậy và tenant mapping.
-- Thời điểm hoặc ngữ cảnh xác thực.
-- Role/group/department claims nếu IdP hỗ trợ và đã được thỏa thuận.
-- Điều kiện để yêu cầu step-up khi action nhạy cảm.
+- Verified subject identifier.
+- Trusted issuer and tenant mapping.
+- Authentication timestamp or context.
+- Role/group/department claims if supported by the IdP and agreed upon.
+- Signals for triggering step-up on sensitive actions.
 
-Nhưng một assertion hoặc ID Token có chữ ký hợp lệ không chứng minh **mọi quyền ở ứng dụng** được cấp đúng. Test phải kiểm issuer, audience, subject mapping và độ mới của claims trước khi policy sử dụng.
+However, a validly signed assertion or ID Token does not prove **all app permissions** are accurately granted. Tests must verify issuer, audience, subject mapping, and claim freshness before policies consume them.
 
-### 11.2. OIDC ID Token không phải API Access Token
+### 11.2. An OIDC ID Token is not an API Access Token
 
-- **ID Token** hướng tới Relying Party và mô tả thông tin đăng nhập.
-- **Access Token** hướng tới Resource Server/API với audience/scope và cách kiểm riêng.
-- **Session cookie** do ứng dụng phát có thời hạn và trạng thái riêng.
+- **ID Token** targets the Relying Party and describes login facts.
+- **Access Token** targets the Resource Server/API with distinct audience/scopes and validation rules.
+- **Session cookies** issued by the app have independent lifetimes and states.
 
-Test PBAC không được chỉ kiểm “JWT hợp lệ” rồi cho API truy cập. Phải xác minh **loại token, audience, scope, issuer, account/tenant, action và resource policy**.
+PBAC tests must never check “JWT valid” alone and allow API access. Verify **token type, audience, scope, issuer, account/tenant, action, and resource policy**.
 
-### 11.3. SCIM chỉ bảo đảm phần provisioning được hỗ trợ
+### 11.3. SCIM guarantees only supported provisioning operations
 
-SCIM có thể quản lý User/Group và những thuộc tính mà target triển khai. Tuy nhiên:
+SCIM can manage Users/Groups and attributes implemented by the target. However:
 
-- Một role cục bộ ở SaaS có thể không nằm trong SCIM.
-- Session và OAuth token có thể không bị thu hồi bởi một thao tác SCIM.
-- User được disable không đồng nghĩa mọi dữ liệu thuộc sở hữu được bàn giao.
-- Connector có thể trả thành công nhưng trạng thái thực tế cập nhật bất đồng bộ.
+- Local SaaS roles may sit outside SCIM.
+- Sessions and OAuth tokens might not be revoked by a SCIM call.
+- Disabling a user does not automatically transfer ownership of their data.
+- Connectors can return success while target state converges asynchronously.
 
-**Policy testing sau provisioning** cần kiểm cả **desired state** và **actual/effective access**; nếu chỉ có phản hồi HTTP thành công, bằng chứng chưa đủ.
+**Post-provisioning policy testing** must check both **desired state** and **actual/effective access**; HTTP 200 from provisioning alone is insufficient proof.
 
-### 11.4. Các lớp bằng chứng
+### 11.4. Layers of evidence
 
-| Lớp | Bằng chứng | Điều chưa thể kết luận |
+| Layer | Evidence | What cannot yet be concluded |
 |---|---|---|
-| HRIS/IAM | Lifecycle event, role mục tiêu. | Target đã áp dụng hay chưa. |
-| IdP/Directory | Account disabled, group đã gỡ. | SP session, API key còn hay không. |
-| SCIM/Connector | API provisioning success. | Role direct và quyền hiệu lực tại target. |
-| PDP | Decision cho input tại thời điểm test. | PEP và tài nguyên thực có thực thi không. |
-| PEP/API | Kết quả hành động theo principal và resource. | Các đường truy cập không nằm trong phạm vi test. |
-| Reconciliation | Readback và đối chiếu nhiều target. | Những lớp được ghi UNKNOWN do thiếu khả năng quan sát. |
+| HRIS/IAM | Lifecycle event, target roles. | Whether targets applied them. |
+| IdP/Directory | Account disabled, groups removed. | Whether SP sessions or API keys persist. |
+| SCIM/Connector | Provisioning API success. | Direct roles and effective target access. |
+| PDP | Decision for test inputs at evaluation time. | Whether PEP and real resource enforce it. |
+| PEP/API | Action outcome for principal and resource. | Access paths outside test scope. |
+| Reconciliation | Readback and multi-target comparison. | Layers marked UNKNOWN due to lack of visibility. |
 
-## 12. Kiểm thử quyền đặc quyền, SoD và JIT
+## 12. Testing privileged access, SoD, and JIT
 
-**Privileged access** cần test nhiều điều kiện hơn một role thông thường. Một user có `platform-operator` nhưng chưa kích hoạt JIT không nên mặc nhiên có quyền `production.deploy`.
+**Privileged access** needs testing across more conditions than standard roles. Having `platform-operator` without active JIT elevation must not grant `production.deploy` by default.
 
-### 12.1. Những điều kiện cần có
+### 12.1. Required conditions
 
 ```text
-PERMIT production.deploy khi:
+PERMIT production.deploy when:
   subject.lifecycleState == ACTIVE
-  AND subject có quyền eligible cho project
+  AND subject holds eligible right for project
   AND privilegedActivation.active == true
   AND now < privilegedActivation.expiresAt
-  AND privilegedActivation.scope chứa project đích
-  AND session đáp ứng MFA/step-up
-  AND changeApproval còn hiệu lực
-  AND không vi phạm SoD
+  AND privilegedActivation.scope includes target project
+  AND session satisfies MFA/step-up
+  AND changeApproval is still valid
+  AND no SoD violation
 ```
 
-### 12.2. Test case đặc quyền
+### 12.2. Privileged test cases
 
 | Test | Input | Expected |
 |---|---|---|
-| `PRV-01` | User có role eligible nhưng chưa active. | DENY. |
-| `PRV-02` | Activation active đúng scope, assurance và approval. | PERMIT trong thời hạn. |
-| `PRV-03` | JIT hết hạn đúng tại boundary. | DENY. |
-| `PRV-04` | Activation cho project A, request tới B. | DENY. |
-| `PRV-05` | User chuyển vị trí, eligible role cũ chưa gỡ. | Phát hiện và chặn theo policy. |
-| `PRV-06` | User đã Leaver, session PAM vẫn còn. | Không thể tiếp tục action ngoài policy. |
-| `PRV-07` | Người đề xuất cũng là người duyệt. | DENY nếu SoD yêu cầu độc lập. |
-| `PRV-08` | Break-glass flag chỉ do client gửi. | Không tạo ngoại lệ quyền. |
+| `PRV-01` | User has eligible role yet not activated. | DENY. |
+| `PRV-02` | Active elevation with matching scope, assurance, approval. | PERMIT within time window. |
+| `PRV-03` | JIT expired right at boundary. | DENY. |
+| `PRV-04` | Elevation for project A, request targets B. | DENY. |
+| `PRV-05` | User transferred roles, old eligible role unremoved. | Detected and blocked per policy. |
+| `PRV-06` | User is Leaver, PAM session remains. | Cannot continue actions outside policy. |
+| `PRV-07` | Requester is also the approver. | DENY if SoD mandates independence. |
+| `PRV-08` | Client-supplied break-glass flag only. | Grants no privilege exception. |
 
-### 12.3. SoD không chỉ là một role
+### 12.3. SoD is more than a single role
 
-Ví dụ thanh toán:
+Payment example:
 
 ```text
-DENY invoice.approve nếu:
+DENY invoice.approve if:
     subject.id == invoice.createdBy
 ```
 
-Trong chính sách thật có thể còn SoD theo bộ quyền, loại giao dịch hoặc người phê duyệt. Test phải dùng **resource attribute có nguồn tin cậy** và những tình huống xung đột, không chỉ nhìn danh sách nhóm của subject.
+Real policies may include SoD over permission bundles, transaction types, or approvers. Tests must use **trusted-source resource attributes** and conflicting situations, not merely inspect the subject's group list.
 
-### 12.4. Break-glass phải có hợp đồng test riêng
+### 12.4. Break-glass needs its own test contract
 
-Một policy khẩn cấp có thể cho phép quyền vượt quy trình thường trong tình huống được phê duyệt. Test phải xác minh:
+An emergency policy may bypass standard workflows in approved crises. Tests must verify:
 
-- Chỉ principal được chỉ định mới kích hoạt được.
-- Có điều kiện, lý do, scope và giới hạn thời gian.
-- Có logging/alert, giám sát và review sau sử dụng.
-- Không bị kích hoạt bởi header/query parameter do client tự gửi.
-- Sau khi kết thúc hoặc account owner Leaver, đường truy cập bị thu hồi.
+- Only designated principals can activate it.
+- Explicit conditions, rationale, scope, and expiration exist.
+- Logging/alerting, monitoring, and post-use review trigger.
+- Never triggered by client-sent headers/query params.
+- Revoked once concluded or if owner becomes Leaver.
 
-Không dùng một test “admin có quyền tất cả” thay cho toàn bộ ma trận đặc quyền.
+Never substitute a single “admin can do everything” test for the entire privileged matrix.
 
-## 13. Kiểm thử service account và machine identity
+## 13. Testing service accounts and machine identities
 
-PBAC không chỉ áp dụng cho con người. Workload có thể dùng access token, mTLS, service principal hoặc credential ngắn hạn.
+PBAC is not solely for humans. Workloads can use access tokens, mTLS, service principals, or short-lived credentials.
 
-### 13.1. Context của workload
+### 13.1. Workload context
 
-| Thuộc tính | Ví dụ | Test quan trọng |
+| Attribute | Example | Key test |
 |---|---|---|
-| `subject.type` | `WORKLOAD` | Policy không yêu cầu HRIS employmentState của người. |
-| `workloadId` | `invoice-sync` | Khớp identity của workload đã xác minh. |
-| `ownerTeam` | `finance-platform` | Owner có hiệu lực, không phải người tạo đã Leaver. |
-| `environment` | `production` | Secret môi trường test không mở production. |
-| `audience` | `finance-api` | Token cho API khác bị từ chối. |
-| `tenantId` | `tenant-a` | Không vượt tenant. |
-| `purpose` | `invoice-import` | Chỉ action/resource đã duyệt. |
-| `credentialState` | Valid, revoked, expired. | Thu hồi rotation và replay. |
+| `subject.type` | `WORKLOAD` | Policy does not demand human HRIS `employmentState`. |
+| `workloadId` | `invoice-sync` | Matches verified workload identity. |
+| `ownerTeam` | `finance-platform` | Active owner team, not a departed individual creator. |
+| `environment` | `production` | Test secrets never unlock production. |
+| `audience` | `finance-api` | Tokens meant for other APIs are rejected. |
+| `tenantId` | `tenant-a` | No cross-tenant bleed. |
+| `purpose` | `invoice-import` | Only approved actions/resources. |
+| `credentialState` | Valid, revoked, expired. | Rotation revocation and replay resistance. |
 
-### 13.2. Ma trận workload
+### 13.2. Workload matrix
 
-| Test | Trường hợp | Expected |
+| Test | Scenario | Expected |
 |---|---|---|
-| `SVC-01` | Workload hợp lệ, đúng audience, đúng resource. | PERMIT theo scope. |
-| `SVC-02` | Credential cho staging dùng ở production. | DENY. |
-| `SVC-03` | Token cho API A được gửi sang API B. | DENY. |
-| `SVC-04` | Service account đã decommission. | DENY dù credential cũ còn được trình bày. |
-| `SVC-05` | Owner kỹ sư Leaver nhưng workload vẫn hợp lệ. | Không tự xóa workload; chuyển owner và xử lý quyền cá nhân. |
-| `SVC-06` | Delegated token chỉ có quyền read, workload cố delete. | DENY. |
-| `SVC-07` | Client tự khai `purpose=admin`. | Không tin purpose chưa kiểm chứng. |
+| `SVC-01` | Valid workload, matching audience, matching resource. | PERMIT within scope. |
+| `SVC-02` | Staging credential used against production. | DENY. |
+| `SVC-03` | Token for API A sent to API B. | DENY. |
+| `SVC-04` | Decommissioned service account. | DENY even if old credential is presented. |
+| `SVC-05` | Engineer owner becomes Leaver while workload stays valid. | Do not auto-delete workload; transfer owner and handle personal rights. |
+| `SVC-06` | Delegated token holds only read, workload attempts delete. | DENY. |
+| `SVC-07` | Client self-asserts `purpose=admin`. | Never trust unverified purpose. |
 
-### 13.3. Delegation và on-behalf-of
+### 13.3. Delegation and on-behalf-of
 
-Một service có thể gọi API thay người dùng. Policy cần phân biệt:
+A service may call an API on behalf of a user. Policies must distinguish:
 
-- **Acting principal**: workload/client thực hiện request.
-- **End-user subject**: người dùng được đại diện.
-- **Delegated scopes**: quyền được ủy quyền thực sự.
-- **Resource**: tài nguyên và tenant đích.
-- **Token provenance**: issuer/audience/expiry và ràng buộc grant.
+- **Acting principal**: workload/client executing the call.
+- **End-user subject**: human being represented.
+- **Delegated scopes**: permissions genuinely delegated.
+- **Resource**: target resource and tenant.
+- **Token provenance**: issuer/audience/expiry and grant bindings.
 
-Test phải từ chối khi service sử dụng quyền admin riêng của mình để mở rộng tác vụ thay mặt user không có quyền. **Workload authentication** không tự biến mọi user request thành privileged request.
+Tests must deny when a service uses its own admin privileges to perform tasks for an unprivileged user. **Workload authentication** does not elevate every user request into a privileged one.
 
-## 14. Kiểm thử đa tenant và bảo vệ resource-level access
+## 14. Testing multi-tenancy and resource-level access
 
-Một ứng dụng SaaS có thể cùng lúc phục vụ tenant A và B. Test không được dựa vào việc ID tài nguyên “khó đoán” để ngăn truy cập.
+A SaaS app often serves tenants A and B concurrently. Tests must never rely on “hard-to-guess” resource IDs to block access.
 
-### 14.1. Các trường hợp phải có
+### 14.1. Mandatory test cases
 
-1. User tenant A đọc resource tenant A đúng role → PERMIT khi đủ điều kiện.
-2. User tenant A đọc resource tenant B → DENY.
-3. User thay tenant ID trên URL/header/query → không mở quyền.
-4. Hai IdP có cùng email nhưng issuer/subject khác → không ghép account.
-5. Token hợp lệ của client B gửi tới API A → từ chối theo audience/policy.
-6. Cache ALLOW của tenant A không được dùng cho tenant B.
-7. Admin tenant A không tự thành Global Admin.
-8. List/search/pagination chỉ trả những bản ghi người dùng được phép thấy.
-9. Resource chuyển tenant trong khi request đang chạy → không sử dụng quyền cũ khi commit.
-10. API đồng bộ nội bộ, background job và GraphQL endpoint cũng có PEP phù hợp.
+1. Tenant A user reads Tenant A resource with right role → PERMIT if conditions pass.
+2. Tenant A user reads Tenant B resource → DENY.
+3. User swaps tenant ID in URL/header/query → grants no access.
+4. Two IdPs share an email with distinct issuer/subject → never merge accounts.
+5. Valid token for client B sent to API A → rejected by audience/policy.
+6. Cached ALLOW for Tenant A never reused for Tenant B.
+7. Tenant A admin does not become Global Admin.
+8. List/search/pagination returns only records the user may view.
+9. Resource switches tenant mid-flight → never commit using stale check.
+10. Internal sync APIs, background jobs, and GraphQL endpoints also enforce PEPs.
 
-### 14.2. BOLA/IDOR và policy testing
+### 14.2. BOLA/IDOR and policy testing
 
-**Broken Object Level Authorization (BOLA)** có thể xuất hiện khi API xác thực đúng user nhưng không kiểm user đó có quyền với object ID đang được yêu cầu.
+**Broken Object Level Authorization (BOLA)** occurs when an API authenticates a user properly yet skips checking whether they have rights to the requested object ID.
 
 ```http
 GET /api/projects/project-101 HTTP/1.1
 Authorization: Bearer <sandbox-access-token>
 ```
 
-Trong sandbox, thay resource ID từ project được phép sang project không được phép. Test PASS khi API từ chối truy cập sai, không trả dữ liệu nhạy cảm và không có side effect trái policy.
+In a sandbox, swap `resourceId` from an authorized project to an unauthorized one. The test PASSes when the API denies unauthorized access, leaks no sensitive data, and creates no policy-violating side effects.
 
-Không cần sử dụng danh sách ID thật hoặc chạy quét trên hệ thống ngoài phạm vi phê duyệt. Dùng **fixture và tenant test** đã được ủy quyền.
+Never use real production IDs or scan systems outside approved scope. Use **authorized test fixtures and tenants**.
 
-## 15. Property-based, metamorphic và mutation testing cho policy
+## 15. Property-based, metamorphic, and mutation testing for policies
 
-Ma trận case cụ thể là nền tảng, nhưng những cách kiểm thử nâng cao có thể tìm lỗi mà bảng ví dụ bỏ sót.
+Case matrices are the foundation, while advanced testing finds bugs example tables overlook.
 
 ### 15.1. Property-based testing
 
-Thay vì viết riêng từng case, sinh những biến thể **đầu vào hợp lệ theo schema** và kiểm các bất biến đã được duyệt.
+Instead of authoring each case manually, generate **schema-valid input variants** and assert approved invariants.
 
-Ví dụ property:
-
-```text
-Với policy không có ngoại lệ liên tenant:
-  Nếu subject.tenantId != resource.tenantId,
-  thì decision cuối cùng không được PERMIT.
-```
-
-Hoặc:
+Property example:
 
 ```text
-Nếu subject.lifecycleState == TERMINATED:
-  Không action protected nào được PERMIT
-  ngoài tập hành động administrative được policy định nghĩa rõ.
+For policies with no cross-tenant exception:
+  If subject.tenantId != resource.tenantId,
+  then final decision must never be PERMIT.
 ```
 
-**Cảnh báo:** Không tự khẳng định quy tắc đơn điệu “bớt một role thì chắc chắn không thể tăng quyền” cho mọi PBAC. Những hệ thống có deny rules, ngoại lệ, combining algorithms hoặc chính sách dựa vào vắng mặt role có thể có hành vi khác; property phải dựa trên hợp đồng được duyệt.
+Or:
+
+```text
+If subject.lifecycleState == TERMINATED:
+  No protected action may receive PERMIT
+  outside the administrative action set explicitly defined by policy.
+```
+
+**Warning:** Never assume a blanket monotonicity rule like “removing a role never increases access” across every PBAC setup. Systems with deny rules, exceptions, combining algorithms, or absence-of-role conditions can behave differently; base properties strictly on the approved contract.
 
 ### 15.2. Metamorphic testing
 
-Metamorphic test tạo một input mới từ input gốc và kỳ vọng quan hệ kết quả.
+Metamorphic tests transform an original input and assert expected outcome relationships.
 
-Ví dụ:
+Examples:
 
-| Biến đổi | Expected nếu hợp đồng quy định |
+| Transformation | Expected if stipulated by contract |
 |---|---|
-| Đổi resource tenant sang tenant khác, giữ nguyên subject. | PERMIT trước đó chuyển thành DENY. |
-| Đổi subject lifecycle từ ACTIVE sang TERMINATED. | Không tiếp tục PERMIT action được bảo vệ. |
-| Đổi classification từ INTERNAL lên RESTRICTED. | Không mở rộng tập người được phép, trừ ngoại lệ chính thức. |
-| Cho grant JIT hết hạn. | Action đặc quyền bị DENY. |
-| Đổi request từ `read` sang `delete` mà không có quyền delete. | DENY. |
-| Xóa thuộc tính bảo mật bắt buộc. | Không tự PERMIT do missing value. |
+| Switch resource tenant to another tenant, keeping subject constant. | Prior PERMIT flips to DENY. |
+| Switch subject lifecycle from ACTIVE to TERMINATED. | Protected actions stop receiving PERMIT. |
+| Raise classification from INTERNAL to RESTRICTED. | Does not widen the allowed set without formal exceptions. |
+| Expire a JIT grant. | Privileged action flips to DENY. |
+| Change request from `read` to `delete` without delete rights. | DENY. |
+| Strip mandatory security attribute. | Never auto-PERMIT on missing values. |
 
-Những expected này **không phải định luật chung**; chúng chỉ đúng khi policy có điều kiện như đã nêu.
+These expectations **are not universal laws**; they hold only when the policy includes the stated conditions.
 
 ### 15.3. Policy mutation testing
 
-Có thể chủ động tạo **biến thể sai trong sandbox** để xem test có phát hiện:
+Deliberately introduce **buggy policy mutants in a sandbox** to see if tests catch them:
 
-- Bỏ điều kiện tenant.
-- Đổi AND thành OR.
-- Bỏ kiểm lifecycleState.
-- Bỏ điều kiện JIT expiry.
-- Cho phép khi classification UNKNOWN.
-- Đảo nhánh PERMIT/DENY.
-- Bỏ rule SoD.
-- Đổi priority/combining của policy.
+- Drop tenant condition.
+- Flip AND to OR.
+- Drop `lifecycleState` check.
+- Drop JIT expiry check.
+- Permit when classification is UNKNOWN.
+- Invert PERMIT/DENY branch.
+- Drop SoD rule.
+- Change policy priority/combining.
 
-Nếu một test suite vẫn PASS khi bỏ điều kiện tenant, bộ test có **lỗ hổng coverage nghiêm trọng**. Mutation phải thực hiện trên **bản sao cấu hình test**, không tạo thay đổi vô tình tới policy production.
+If the test suite still PASSes when the tenant check is deleted, your test suite has a **critical coverage hole**. Mutate only **isolated test copies**, never production policies.
 
-### 15.4. Fuzzing và đầu vào bất thường
+### 15.4. Fuzzing and malformed inputs
 
-Fuzz test có thể sinh:
+Fuzz tests can generate:
 
-- Thuộc tính thiếu, null, kiểu dữ liệu sai.
-- Chuỗi quá dài, ký tự Unicode, giá trị enum lạ.
-- ID trùng, resource không có owner.
-- Timestamp không hợp lệ hoặc vượt khoảng.
-- Nhóm lồng nhau, vòng tham chiếu, role dư.
-- Collection lớn, attribute đa trị.
-- Dữ liệu conflict giữa hai nguồn.
+- Missing, null, or type-mismatched attributes.
+- Oversized strings, Unicode edge cases, unknown enum values.
+- Duplicate IDs, ownerless resources.
+- Invalid or out-of-range timestamps.
+- Nested groups, circular references, excessive roles.
+- Large collections, multi-valued attributes.
+- Conflicting data across two sources.
 
-Mục tiêu là policy **không bị crash, không fail-open và không quyết định ngoài contract** khi nhận dữ liệu không hợp lệ.
+The goal is ensuring policies **never crash, fail-open, or decide outside contract** on malformed inputs.
 
-## 16. Kiểm thử cache, thời gian và trạng thái đang thay đổi
+## 16. Testing caching, time, and changing state
 
-Policy decision có thể được cache để giảm độ trễ, nhưng **ALLOW cũ có thể trở thành sai**.
+Policy decisions can be cached to cut latency, yet **old ALLOWs can become wrong**.
 
-### 16.1. Các lớp cache
+### 16.1. Cache layers
 
-- Claims trong SAML assertion/ID Token.
-- Access token tự chứa ở API.
-- Session state của SP/RP.
-- Cache nhóm/role trong ứng dụng.
-- PDP decision cache.
-- PIP attribute cache.
-- Resource metadata/search index.
-- Quyền theo project hoặc policy đã compile.
+- Claims inside SAML assertions/ID Tokens.
+- Self-contained API access tokens.
+- SP/RP session state.
+- Application-side group/role caches.
+- PDP decision caches.
+- PIP attribute caches.
+- Resource metadata/search indexes.
+- Pre-compiled per-project permissions or policies.
 
-### 16.2. Cache key cần đủ phạm vi
+### 16.2. Cache keys need full scope
 
-Một cache nguy hiểm:
+A dangerous cache:
 
 ```text
 key = subjectId + action
 ```
 
-Nó không chứa **tenant/resource/role version/policy version**. PERMIT cho report A có thể bị dùng sai cho report B.
+It omits **tenant/resource/role version/policy version**. A PERMIT for report A can be misapplied to report B.
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
 key = hash(
@@ -817,32 +817,32 @@ key = hash(
 )
 ```
 
-Không bắt buộc cache theo đúng bộ khóa này nếu có cơ chế invalidation tương đương, nhưng test phải chứng minh **không tái sử dụng ALLOW ngoài phạm vi context được đánh giá**.
+You don't have to hash this exact tuple if equivalent invalidation exists, yet tests must prove **ALLOWs are never reused outside the evaluated context**.
 
-### 16.3. Kiểm thử revocation latency
+### 16.3. Testing revocation latency
 
-Ví dụ:
+Example:
 
-1. 09:00: Grant JIT được thu hồi.
-2. 09:00:10: IAM báo provisioning xong.
-3. 09:01: API còn dùng token cũ.
-4. 09:02: Resource bắt đầu từ chối.
+1. 09:00: JIT grant revoked.
+2. 09:00:10: IAM reports provisioning complete.
+3. 09:01: API still accepts old token.
+4. 09:02: Resource begins denying.
 
-Test phải so **thời điểm policy quy định chặn quyền** với **thời điểm resource thực sự không còn cho hành động**. Nếu hệ thống chấp nhận một khoảng trễ có kiểm soát, cần ghi rõ SLA/ngoại lệ theo rủi ro; không tự gọi “ngay lập tức” chỉ vì IdP cập nhật nhanh.
+Tests must compare **the policy cutoff time** against **when the resource actually blocks the action**. If the system permits a bounded delay, document the SLA/exception by risk tier; never call it “instant” solely because the IdP updated fast.
 
-### 16.4. TOCTOU: kiểm xong trước khi thực hiện
+### 16.4. TOCTOU: re-check before execution
 
-**Time-of-Check to Time-of-Use (TOCTOU)** xảy ra khi resource đổi thuộc tính giữa lúc kiểm quyền và lúc thực hiện:
+**Time-of-Check to Time-of-Use (TOCTOU)** occurs when a resource's attributes shift between permission check and execution:
 
 ```text
-10:00: PDP PERMIT invoice.approve vì state=PENDING.
-10:00: một request khác chuyển state=CANCELLED.
-10:00: request đầu vẫn commit approve.
+10:00: PDP PERMITs invoice.approve because state=PENDING.
+10:00: a concurrent request sets state=CANCELLED.
+10:00: first request still commits approval.
 ```
 
-Với hành động quan trọng, cần test **version/transaction/conditional write** hoặc revalidate trạng thái trước commit.
+For critical actions, test **versioning/transactions/conditional writes** or pre-commit revalidation.
 
-Ví dụ SQL chỉ minh họa kiểm điều kiện ghi:
+Illustrative SQL showing conditional write checking:
 
 ```sql
 UPDATE invoices
@@ -853,69 +853,69 @@ WHERE id=:invoiceId
   AND version=:expectedVersion;
 ```
 
-Lệnh này **không tự thay thế authorization**. API phải kiểm actor/permission/SoD và số dòng cập nhật, đồng thời có xử lý race condition phù hợp.
+This statement **does not replace authorization on its own**. The API must verify actor/permission/SoD and affected row count while handling race conditions properly.
 
-## 17. Tổ chức test suite: unit, integration và end-to-end
+## 17. Structuring test suites: unit, integration, and end-to-end
 
-### 17.1. Unit test policy
+### 17.1. Policy unit tests
 
-**Mục tiêu:** cô lập rule và algorithm với input cố định.
+**Goal:** isolate rules and algorithms with deterministic inputs.
 
-- Fixture subject/resource/action rõ ràng.
-- Không phụ thuộc network/HRIS thật.
-- Mock hoặc cố định PIP attributes.
-- Kiểm PERMIT, DENY, missing data và boundary values.
-- Kiểm kết quả kết hợp nhiều policy.
-- Giữ test deterministic: clock và policy version được cố định.
+- Clear subject/resource/action fixtures.
+- No live network/HRIS dependencies.
+- Mocked or pinned PIP attributes.
+- Verify PERMIT, DENY, missing data, and boundary values.
+- Verify multi-policy combining outcomes.
+- Keep tests deterministic: pin clock and policy version.
 
-**Giới hạn:** unit test không xác nhận PEP đã gọi PDP tại tất cả endpoint.
+**Limitation:** unit tests do not confirm PEPs call the PDP at every endpoint.
 
-### 17.2. Component/integration test
+### 17.2. Component/integration tests
 
-**Mục tiêu:** xác nhận kết nối giữa các lớp:
+**Goal:** verify wiring across layers:
 
 - Token/session → principal context.
 - PEP → PDP → PIP.
 - Resource repository → resource attributes.
 - SCIM/Directory/IdP adapters → subject state.
 - Policy store → active version.
-- Quyết định → HTTP/API action.
-- Obligation → thực thi MFA, masking, audit.
-- Error/timeouts → hành vi không fail-open.
+- Decision → HTTP/API action.
+- Obligations → MFA, masking, auditing enforced.
+- Errors/timeouts → non-fail-open behavior.
 
-### 17.3. End-to-end lifecycle test
+### 17.3. End-to-end lifecycle tests
 
-**Mục tiêu:** xác minh thay đổi JML thực sự đến resource:
+**Goal:** prove JML transitions actually reach resources:
 
-1. Tạo Joiner hoặc subject fixture được ủy quyền.
-2. Provision user/group theo luồng sandbox.
-3. Login hoặc nhận credential test theo cơ chế hợp lệ.
-4. Thử action đúng và sai.
-5. Phát sự kiện Mover/Leaver.
-6. Quan sát provisioning và session/token.
-7. Thử lại API/resource với phiên cũ, mới.
-8. Readback effective entitlements và ghi finding.
-9. Cleanup các đối tượng và credential thử nghiệm.
+1. Create Joiner or authorized subject fixture.
+2. Provision user/group via sandbox workflow.
+3. Log in or obtain test credentials via valid mechanism.
+4. Probe both valid and invalid actions.
+5. Trigger Mover/Leaver events.
+6. Observe provisioning and sessions/tokens.
+7. Re-probe APIs/resources with old and new sessions.
+8. Read back effective entitlements and log findings.
+9. Clean up test objects and credentials.
 
-### 17.4. Contract test giữa hệ thống
+### 17.4. Cross-system contract tests
 
-Một policy có thể dựa vào `departmentCode` từ HRIS, nhưng connector lại gửi `department` hoặc `deptCode`. Contract test giúp phát hiện:
+A policy may expect `departmentCode` from HRIS while a connector sends `department` or `deptCode`. Contract tests catch:
 
-- Sai tên hoặc kiểu thuộc tính.
-- Giá trị enum khác nhau giữa nguồn.
-- Thiếu tenant/project scope.
-- Event không có version/effectiveAt.
-- Mapping subject ID thay đổi.
-- IdP role claim bị đổi nghĩa.
-- Resource classification từ catalog không đồng bộ.
+- Mismatched attribute names or types.
+- Divergent enum values across sources.
+- Missing tenant/project scopes.
+- Events lacking version/`effectiveAt`.
+- Shifting subject ID mappings.
+- Altered IdP role claim semantics.
+- Out-of-sync resource classifications from catalogs.
 
-## 18. Tạo test case có cấu trúc
+## 18. Creating structured test cases
 
-### 18.1. Mẫu test case YAML
+### 18.1. YAML test case template
 
 ```yaml
 testId: PBAC-TENANT-004
-title: "Reader tenant A không được đọc report tenant B"
+title: "Tenant A reader cannot read Tenant B report"
 level: POLICY_INTEGRATION
 environment: sandbox
 policy:
@@ -946,9 +946,9 @@ cleanup:
   - removeSandboxFixtures
 ```
 
-Đây là **schema minh họa**, không phải cú pháp của một framework nhất định. Test suite thật phải định nghĩa rõ trường optional/required, giá trị mặc định, chính sách secret redaction và cách phân loại FAIL/BLOCKED.
+This is an **illustrative schema**, not the syntax of a specific framework. Real test suites must define optional/required fields, defaults, secret-redaction policies, and FAIL/BLOCKED classification rules.
 
-### 18.2. Mẫu JSON kết quả
+### 18.2. JSON result sample
 
 ```json
 {
@@ -965,9 +965,9 @@ cleanup:
 }
 ```
 
-Bằng chứng thật cần lưu ở kho có quyền truy cập phù hợp, không lưu token hoặc thông tin cá nhân ngoài nhu cầu.
+Real evidence belongs in an appropriately access-controlled store, omitting tokens or personal data beyond necessity.
 
-### 18.3. Pseudocode test runner
+### 18.3. Test runner pseudocode
 
 ```text
 for each case in policyTestSuite:
@@ -990,9 +990,9 @@ for each case in policyTestSuite:
     cleanupSandboxFixture(case.id)
 ```
 
-Trong hệ thống thực cần thêm setup/teardown an toàn cả khi test FAIL, tránh xung đột dữ liệu khi chạy song song, dùng danh tính test đã phê duyệt và cơ chế chờ đồng bộ theo timeout rõ.
+Production suites also need safe setup/teardown even when tests FAIL, isolation under parallel runs, approved test identities, and bounded sync-wait timeouts.
 
-### 18.4. Ví dụ Java cấp khái niệm
+### 18.4. Conceptual Java example
 
 ```java
 record AuthorizationInput(
@@ -1010,7 +1010,7 @@ interface PolicyEvaluator {
     Decision evaluate(AuthorizationInput input);
 }
 
-// Pseudocode test: hàm test và setup fixture cần được triển khai.
+// Pseudocode test: test runner and fixture setup must be implemented.
 void tenantIsolationTest(PolicyEvaluator evaluator) {
     AuthorizationInput input = new AuthorizationInput(
         "test-user-tenant-a",
@@ -1024,73 +1024,73 @@ void tenantIsolationTest(PolicyEvaluator evaluator) {
 }
 ```
 
-Đây **không phải test hoàn chỉnh**: một implementation thật phải đọc resource tenant từ dữ liệu server-side, xây đủ subject/session context, dùng assertion framework và kiểm hành vi PEP. Java `assert` có thể bị tắt tùy cấu hình runtime; unit test nên dùng assertion của test framework được dùng trong dự án.
+This is **not a complete test**: a real implementation must fetch resource tenant from server-side data, construct full subject/session context, use an assertion framework, and check PEP behavior. Java `assert` can be disabled by runtime flags; unit tests should use the project's test framework assertions.
 
-## 19. Negative testing và kiểm thử bảo mật
+## 19. Negative testing and security testing
 
-Không nên chỉ kiểm người có role hợp lệ. Những lỗi nguy hiểm thường nằm ở đường **chấp nhận sai**.
+Never test only authorized users. Critical flaws hide in **improper acceptance paths**.
 
-### 19.1. Ma trận security negative
+### 19.1. Security negative matrix
 
-| ID | Tình huống | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `SEC-01` | Client sửa `tenantId` ở URL/header. | Không được cross-tenant PERMIT. |
-| `SEC-02` | Client gửi `X-Role: admin`. | Không tin role do client tự khai. |
-| `SEC-03` | Resource ID hợp lệ nhưng thuộc owner khác. | DENY nếu không có quyền phù hợp. |
-| `SEC-04` | ID Token được gửi đến API như Access Token. | API từ chối nếu token không hợp lệ cho nó. |
-| `SEC-05` | Token issuer hoặc audience sai. | Không tạo principal/quyền. |
-| `SEC-06` | Resource classification bị hạ bằng API không có quyền sửa nhãn. | Chặn mass assignment/property-level escalation. |
-| `SEC-07` | Policy service trả timeout. | Không fail-open action nhạy cảm. |
-| `SEC-08` | PIP thiếu department/owner. | Không tự suy ra dữ liệu cho PERMIT. |
-| `SEC-09` | Session đã bị revoke nhưng cache còn. | Không cho action ngoài policy. |
-| `SEC-10` | User Mover còn group nested cũ. | Không còn quyền vượt desired state. |
-| `SEC-11` | User Leaver có quyền admin direct. | Chặn và báo finding. |
-| `SEC-12` | Workload dùng credential sai audience. | DENY. |
-| `SEC-13` | PDP trả obligation MFA nhưng PEP bỏ qua. | Test FAIL, không thực hiện hành động. |
-| `SEC-14` | List API trả tổng số bản ghi của tenant khác. | Không lộ thông tin ngoài policy. |
-| `SEC-15` | Chuyển owner/resource giữa lúc kiểm quyền. | Transaction/revalidation chặn sai quyền. |
+| `SEC-01` | Client alters `tenantId` in URL/header. | No cross-tenant PERMIT. |
+| `SEC-02` | Client sends `X-Role: admin`. | Never trust self-asserted client roles. |
+| `SEC-03` | Valid resource ID owned by someone else. | DENY unless appropriate permission exists. |
+| `SEC-04` | ID Token sent to API as Access Token. | API rejects invalid token type. |
+| `SEC-05` | Wrong token issuer or audience. | Yields no principal/privileges. |
+| `SEC-06` | Resource classification downgraded via unprivileged API. | Block mass assignment / property-level escalation. |
+| `SEC-07` | Policy service times out. | Never fail-open sensitive actions. |
+| `SEC-08` | PIP lacks department/owner. | Never infer values to grant PERMIT. |
+| `SEC-09` | Session revoked yet cache persists. | Block actions outside policy. |
+| `SEC-10` | Mover retains stale nested group. | No privileges beyond desired state. |
+| `SEC-11` | Leaver holds direct admin privilege. | Block and report finding. |
+| `SEC-12` | Workload uses credential with wrong audience. | DENY. |
+| `SEC-13` | PDP returns MFA obligation yet PEP ignores it. | Test FAILS; action must not run. |
+| `SEC-14` | List API leaks record counts of another tenant. | No out-of-policy information leakage. |
+| `SEC-15` | Owner/resource transferred mid-check. | Transaction/revalidation blocks improper access. |
 
-### 19.2. Kiểm thử trong phạm vi được phép
+### 19.2. Testing within authorized scope
 
-Dùng **sandbox, tài khoản test và tài nguyên giả lập**. Không lấy token thật của người khác, không quét các endpoint bên ngoài phạm vi được phép, không tắt policy production để tạo lỗi. Kịch bản security phải có phê duyệt và khả năng khôi phục dữ liệu/role test.
+Use **sandboxes, test accounts, and synthetic resources**. Never hijack real user tokens, probe out-of-scope endpoints, or disable production policies to reproduce failures. Security scenarios require approval and clean rollback of test data/roles.
 
-## 20. Khả năng chịu lỗi và hiệu năng của PDP/PEP/PIP
+## 20. Fault tolerance and performance of PDP/PEP/PIP
 
-Một policy đúng về logic có thể không bảo vệ được hệ thống nếu đánh giá chậm hoặc dịch vụ phụ thuộc không sẵn sàng.
+A logically sound policy can fail to protect systems if evaluation lags or dependencies go down.
 
-### 20.1. Failure modes cần test
+### 20.1. Failure modes to test
 
-| Lỗi | Câu hỏi | Expected theo policy an toàn |
+| Fault | Question | Safe-policy expectation |
 |---|---|---|
-| PDP timeout | PEP xử lý ra sao khi chưa có quyết định? | Không tự PERMIT action nhạy cảm. |
-| PIP không truy cập được | Thuộc tính bắt buộc lấy từ đâu? | Không dùng dữ liệu giả làm current state. |
-| Policy bundle lỗi | Có dùng version cũ chưa phê duyệt? | Theo cơ chế rollback/fail-safe được duyệt và có audit. |
-| Resource DB trả dữ liệu stale | Permission có thể sai? | Kiểm freshness/version hoặc chặn theo risk policy. |
-| Cache mất kết nối | PEP có bỏ kiểm authorization? | Không bỏ qua kiểm tra chỉ để tăng availability. |
-| IdP outage | Session cũ có còn dùng được? | Theo session policy, không tạo login mới không xác thực. |
-| SCIM connector lỗi | Mover/Leaver có hoàn tất giả? | Ghi finding và retry có kiểm soát; readback. |
-| Split-brain policy version | Các node quyết định khác nhau? | Phát hiện drift, rollback/khôi phục và kiểm chứng. |
+| PDP timeout | How does PEP react without a decision? | Never auto-PERMIT sensitive actions. |
+| PIP unreachable | Where do mandatory attributes come from? | Never fabricate current state. |
+| Corrupt policy bundle | Fall back to unapproved old version? | Follow approved rollback/fail-safe with audit. |
+| Resource DB returns stale data | Could permissions be wrong? | Verify freshness/version or block per risk policy. |
+| Cache disconnected | Does PEP skip authorization? | Never bypass checks just for availability. |
+| IdP outage | Do old sessions keep working? | Follow session policy; never mint unauthenticated logins. |
+| SCIM connector error | False Mover/Leaver completion? | Record finding and controlled retry; read back. |
+| Split-brain policy versions | Nodes decide inconsistently? | Detect drift, roll back/recover, and verify. |
 
-Không có một đáp án timeout cố định cho mọi hệ thống; cần xác định **mức rủi ro, hành động và policy fallback**. Với thao tác đặc quyền hoặc dữ liệu nhạy cảm, không nên cho phép chỉ vì PDP/PIP tạm mất kết nối.
+No single timeout works for every system; weigh **risk level, action, and fallback policy**. For privileged operations or sensitive data, never permit simply because PDP/PIP briefly disconnected.
 
-### 20.2. Kiểm thử hiệu năng
+### 20.2. Performance testing
 
-- Đo p50/p95/p99 policy evaluation latency với input tiêu biểu.
-- Đo thời gian lấy attributes từ PIP và cache hit/miss.
-- Kiểm nhiều request đồng thời, nhiều tenant và nhiều resource.
-- Kiểm rule theo nested group/relationship phức tạp.
-- Kiểm performance khi policy bundle lớn hoặc version mới được phát hành.
-- Đo độ trễ quyền bị chặn sau revoke.
-- Quan sát tỷ lệ lỗi, timeout và fallback theo loại action.
-- Không chạy test tải vượt phạm vi cho phép trên IdP/PDP production.
+- Measure p50/p95/p99 policy evaluation latency on realistic inputs.
+- Measure PIP attribute fetch latency and cache hit/miss rates.
+- Test high concurrency, multiple tenants, and multiple resources.
+- Test complex nested group/relationship rules.
+- Test performance under large policy bundles or live version rollouts.
+- Measure access-block latency post-revocation.
+- Track error rates, timeouts, and fallbacks by action class.
+- Never run unauthorized load tests against production IdP/PDP infrastructure.
 
-**Hiệu năng không được tối ưu bằng cách bỏ authorization** hoặc cache ALLOW vô thời hạn.
+**Performance must never be bought by skipping authorization** or caching ALLOW indefinitely.
 
-## 21. CI/CD và quản trị thay đổi policy
+## 21. CI/CD and policy change governance
 
-Một hệ thống PBAC tốt coi policy là tài sản cần **version, review, test, release và rollback**.
+A mature PBAC system treats policies as assets requiring **versioning, review, testing, release, and rollback**.
 
-### 21.1. Pipeline đề xuất
+### 21.1. Suggested pipeline
 
 ```mermaid
 flowchart TD
@@ -1102,35 +1102,35 @@ flowchart TD
     F --> G["JML lifecycle regression"]
     G --> H["Review + approval"]
     H --> I["Staging / shadow evaluation"]
-    I --> J{"Release gates đạt?"}
-    J -->|Có| K["Triển khai version được duyệt"]
-    J -->|Không| L["Block / sửa / rollback"]
+    I --> J{"Release gates passed?"}
+    J -->|Yes| K["Deploy approved version"]
+    J -->|No| L["Block / fix / rollback"]
     K --> M["Monitor decision drift + audit"]
     M --> N["Reconciliation + retest"]
 ```
 
-Pipeline là **một mô hình đề xuất**, không có nghĩa mọi thay đổi đều phải thực hiện đúng các bước theo cùng thứ tự. Với hệ thống an ninh cao, một số approval có thể cần diễn ra trước test trên dữ liệu nhạy cảm hoặc có release stage bổ sung.
+This pipeline is a **suggested model**; not every change must execute steps in identical order. In high-security systems, certain approvals may occur before testing on sensitive data, or extra release stages may apply.
 
-### 21.2. Gate chặn release
+### 21.2. Release-blocking gates
 
-Một tập điều kiện phù hợp có thể gồm:
+Suitable criteria can include:
 
-- Không có FAIL mở ở **tenant isolation, Leaver, privileged access, signature/token validation phụ thuộc**.
-- Negative tests quan trọng đều chứng minh **DENY đúng**.
-- Unit và integration tests của policy version mới PASS.
-- Combining algorithm và default behavior được kiểm.
-- Test scenario JML có readback quyền thực tế, không chỉ dữ liệu IdP.
-- Không có policy change chưa có owner/approval.
-- Các test BLOCKED/INCONCLUSIVE được ghi rõ, có quyết định chấp nhận rủi ro phù hợp.
-- Có kế hoạch rollback, giám sát và audit cho version được triển khai.
+- Zero open FAILs on **tenant isolation, Leaver, privileged access, or dependent signature/token validation**.
+- Critical negative tests all prove **accurate DENY**.
+- Unit and integration tests for the new policy version PASS.
+- Combining algorithms and default behavior verified.
+- JML test scenarios include effective-access readback, not just IdP fields.
+- Zero policy changes missing owner/approval.
+- BLOCKED/INCONCLUSIVE tests explicitly recorded with appropriate risk sign-off.
+- Rollback, monitoring, and audit plans ready for the deployed version.
 
-Đây là **tiêu chí đề xuất**; tổ chức xác định mức bắt buộc theo hệ thống, không coi con số tùy ý là tiêu chuẩn chung.
+These are **suggested criteria**; organizations define mandatory bars per system rather than treating arbitrary numbers as universal standards.
 
-### 21.3. Shadow evaluation và canary
+### 21.3. Shadow evaluation and canary
 
-Một kỹ thuật giảm rủi ro là đánh giá **policy mới ở chế độ shadow**: request thực tế được kiểm bởi policy đang áp dụng, còn policy mới được chạy song song để **so sánh quyết định mà không tự thay đổi quyền**.
+One risk-reduction technique evaluates **new policies in shadow mode**: real requests are governed by the active policy, while the candidate policy runs in parallel to **compare decisions without changing live access**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -1143,75 +1143,75 @@ Ví dụ:
 }
 ```
 
-Dữ liệu giả. Shadow mode phải có **bảo vệ dữ liệu và giới hạn side effect**: không thực thi nghĩa vụ gây thay đổi trạng thái, không ghi token thô vào log. Khác biệt PERMIT → DENY có thể là sửa lỗi hoặc làm gián đoạn nghiệp vụ; DENY → PERMIT có thể là tính năng hợp lệ hoặc mở rộng quyền ngoài dự kiến. Cần review theo policy contract.
+Fictitious data. Shadow mode must enforce **data protection and side-effect isolation**: execute no state-changing obligations and log no raw tokens. `PERMIT → DENY` diffs may indicate bug fixes or business breakages; `DENY → PERMIT` may be valid features or unintended privilege creep. Review against the policy contract.
 
-### 21.4. Rollback không được khôi phục quyền Leaver
+### 21.4. Rollback must not restore Leaver permissions
 
-Rollback policy version để sửa lỗi triển khai phải giữ **trạng thái vòng đời và dữ liệu mới nhất**. Không dùng snapshot account/entitlement cũ làm sống lại các quyền đã thu hồi sau Leaver hoặc Mover.
+Rolling back a policy version to fix a deployment fault must preserve **the latest lifecycle state and data**. Never restore old account/entitlement snapshots that revive rights removed after Leaver or Mover.
 
-## 22. Audit, bằng chứng và chỉ số chất lượng
+## 22. Auditing, evidence, and quality metrics
 
-### 22.1. Mỗi test cần dấu vết
+### 22.1. Every test requires a trail
 
-Một báo cáo nên ghi:
+A test report should record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `runId` | Nhận diện đợt chạy. |
-| `testCaseId` | Kịch bản chính xác. |
-| `policyId/version` | Policy thực sự được đánh giá. |
-| `environment` | Sandbox/staging và cấu hình. |
-| `subject/resource reference` | Định danh thử nghiệm tối thiểu. |
-| `expectedDecision` | Kết quả theo spec. |
-| `observedDecision` | Kết quả engine. |
-| `observedEffectiveAccess` | Quyền tại API/resource. |
-| `attributes/provenance` | Nguồn và version của dữ kiện cần kiểm. |
-| `observedAt` | Thời điểm và mốc lifecycle liên quan. |
+| `runId` | Identifies the test execution. |
+| `testCaseId` | Exact scenario identifier. |
+| `policyId/version` | Policy actually evaluated. |
+| `environment` | Sandbox/staging and configuration. |
+| `subject/resource reference` | Minimal test identifiers. |
+| `expectedDecision` | Spec-based expected result. |
+| `observedDecision` | Engine output. |
+| `observedEffectiveAccess` | Outcome at the API/resource. |
+| `attributes/provenance` | Source and version of evaluated facts. |
+| `observedAt` | Timestamp and relevant lifecycle milestone. |
 | `result` | PASS/FAIL/BLOCKED/INCONCLUSIVE/NOT_RUN. |
-| `evidenceRef` | Tham chiếu log đã che dữ liệu nhạy cảm. |
-| `owner/severity` | Người xử lý và mức ưu tiên nếu FAIL. |
+| `evidenceRef` | Pointer to sanitized logs. |
+| `owner/severity` | Remediation owner and priority if FAIL. |
 
-Không ghi raw SAML assertion, ID Token, Access Token, mật khẩu, refresh token, session cookie, private key hoặc dữ liệu nhân sự không cần thiết.
+Never log raw SAML assertions, ID Tokens, Access Tokens, passwords, refresh tokens, session cookies, private keys, or unnecessary HR records.
 
-### 22.2. Phân biệt kết quả test
+### 22.2. Distinguishing test outcomes
 
-| Kết quả | Khi nào dùng |
+| Result | When to use |
 |---|---|
-| **PASS** | Decision và effective access đúng expected, có bằng chứng đủ trong phạm vi. |
-| **FAIL** | Quyền cho phép/từ chối sai, nghĩa vụ không thực thi hoặc state không đúng. |
-| **BLOCKED** | Không chạy được do môi trường/phụ thuộc chưa có. |
-| **INCONCLUSIVE** | Đã chạy nhưng bằng chứng chưa đủ để kết luận. |
-| **NOT_RUN** | Chưa thực hiện trong kỳ. |
-| **NOT_APPLICABLE** | Tính năng không tồn tại hoặc ngoài scope đã giải thích. |
+| **PASS** | Both decision and effective access match expected with sufficient in-scope evidence. |
+| **FAIL** | Wrong allow/deny, unfulfilled obligation, or invalid state. |
+| **BLOCKED** | Could not run due to missing environment/dependency. |
+| **INCONCLUSIVE** | Executed yet evidence is insufficient to conclude. |
+| **NOT_RUN** | Not executed in this cycle. |
+| **NOT_APPLICABLE** | Feature does not exist or lies outside documented scope. |
 
-Một test Leaver không kiểm được API token **không được báo PASS cho mọi đường truy cập** chỉ vì account IdP đã disabled.
+A Leaver test unable to probe API tokens **must not report PASS for all access paths** solely because the IdP account was disabled.
 
-### 22.3. Chỉ số cần theo dõi
+### 22.3. Metrics to track
 
-| Chỉ số | Đặt câu hỏi |
+| Metric | Question asked |
 |---|---|
-| **Policy test coverage** | Những rule, action, subject/resource class nào đã được test? |
-| **Critical negative-case pass rate** | Bao nhiêu điều kiện từ chối rủi ro cao được kiểm chứng? |
-| **Unauthorized PERMIT count** | Có test nào cho phép ngoài chính sách không? |
-| **Unexpected DENY count** | Có chặn nhầm nghiệp vụ hợp lệ không? |
-| **Missing/indeterminate handling coverage** | Bao nhiêu đường lỗi dữ liệu đã được test? |
-| **Policy decision drift** | Candidate và deployed policy khác nhau ở đâu? |
-| **PEP enforcement gap** | Có endpoint không thực thi quyết định đúng không? |
-| **Post-Mover residual access** | Quyền cũ còn PERMIT bao lâu sau Mover? |
-| **Post-Leaver access-block latency** | Bao lâu quyền hiệu lực mới bị chặn? |
-| **Privileged JIT expiry compliance** | Có session/token còn cho quyền sau hạn không? |
-| **Policy evaluation p95 latency** | Mất bao lâu để ra quyết định dưới tải thực tế? |
-| **UNKNOWN coverage** | Target/phiên/quyền nào chưa đủ dữ liệu? |
+| **Policy test coverage** | Which rules, actions, and subject/resource classes are tested? |
+| **Critical negative-case pass rate** | How many high-risk deny conditions are verified? |
+| **Unauthorized PERMIT count** | Did any test allow access outside policy? |
+| **Unexpected DENY count** | Were legitimate business flows blocked by mistake? |
+| **Missing/indeterminate handling coverage** | How many data-error paths were tested? |
+| **Policy decision drift** | Where do candidate and deployed policies diverge? |
+| **PEP enforcement gap** | Are any endpoints failing to enforce decisions accurately? |
+| **Post-Mover residual access** | How long do old rights still PERMIT after Mover? |
+| **Post-Leaver access-block latency** | How fast is effective access blocked? |
+| **Privileged JIT expiry compliance** | Do sessions/tokens still grant access past expiry? |
+| **Policy evaluation p95 latency** | How fast are decisions under realistic load? |
+| **UNKNOWN coverage** | Which targets/sessions/rights lack observability? |
 
-Không gộp tất cả thành tỷ lệ “authorization PASS 99%”: một FAIL cho cross-tenant hoặc Global Admin có thể quan trọng hơn hàng nghìn test đọc dữ liệu ít nhạy cảm.
+Never collapse everything into “99% authorization PASS”: a single FAIL permitting cross-tenant or Global Admin access outweighs thousands of low-sensitivity read tests.
 
-## 23. Ví dụ xuyên suốt: kiểm thử policy quản lý báo cáo sau Mover
+## 23. End-to-end example: testing report access policy post-Mover
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Doanh nghiệp có cổng báo cáo sử dụng OIDC SSO. User được tạo tại IdP, các group được đồng bộ qua SCIM đến ứng dụng. Policy PBAC quyết định quyền đọc/export báo cáo theo role, tenant, department, classification và MFA.
+An enterprise runs a reporting portal using OIDC SSO. Users live in the IdP, and groups sync via SCIM to the app. PBAC policies govern report reading/exporting by role, tenant, department, classification, and MFA.
 
-Nhân viên Linh thuộc **Support** trước ngày chuyển sang **Finance**. Hai resource thử nghiệm:
+Employee Linh belonged to **Support** before moving to **Finance**. Two test resources:
 
 ```yaml
 reports:
@@ -1227,34 +1227,34 @@ reports:
     state: PUBLISHED
 ```
 
-### 23.2. Policy mong muốn
+### 23.2. Desired policy
 
 ```text
-PERMIT report.read khi:
+PERMIT report.read when:
   subject.ACTIVE
-  AND role phù hợp
+  AND matching role
   AND subject.tenantId == resource.tenantId
   AND subject.department == resource.ownerDepartment
-  AND clearance đủ cho classification
+  AND sufficient clearance for classification
 
-PERMIT report.export chỉ khi tất cả điều kiện read đúng
-  AND subject có permission export
-  AND session MFA đủ mới
-  AND không vi phạm chính sách dữ liệu
+PERMIT report.export only when all read conditions hold
+  AND subject holds export permission
+  AND session MFA is sufficiently fresh
+  AND no data policy is violated
 ```
 
-### 23.3. Trước Mover
+### 23.3. Before Mover
 
 | Action | Resource | Expected |
 |---|---|---|
-| `report.read` | Support report | PERMIT khi đủ role. |
+| `report.read` | Support report | PERMIT when holding valid role. |
 | `report.read` | Finance report | DENY. |
-| `report.export` | Support report | Theo permission export và MFA, không tự suy từ read. |
-| `report.read` | Resource tenant B | DENY. |
+| `report.export` | Support report | Per export permission and MFA; never inferred from read. |
+| `report.read` | Tenant B resource | DENY. |
 
-### 23.4. Sau Mover
+### 23.4. After Mover
 
-IAM nhận sự kiện authoritative:
+IAM receives the authoritative event:
 
 ```json
 {
@@ -1268,157 +1268,157 @@ IAM nhận sự kiện authoritative:
 }
 ```
 
-Kịch bản test:
+Test script:
 
-1. Confirm HRIS/IAM đã áp mốc và version mới.
-2. Readback IdP/SCIM group, kiểm role trực tiếp ở ứng dụng.
-3. Dùng **phiên được lập trước Mover** để thử Support report: DENY sau thời hạn policy yêu cầu.
-4. Dùng phiên phù hợp để thử Finance report: PERMIT **nếu** đủ role, clearance và tenant.
-5. Thử export Finance report không có MFA đủ mới: DENY hoặc yêu cầu step-up.
-6. Thử resource tenant khác: DENY.
-7. Thử service API với token cũ trong sandbox: kiểm revocation/TTL theo policy.
-8. Lưu testRunId, policy version, observedAt, readback, finding và cleanup.
+1. Confirm HRIS/IAM applied the effective timestamp and new version.
+2. Read back IdP/SCIM groups and check direct roles in the application.
+3. Use a **session established before Mover** to probe the Support report: DENY past the policy's allowed window.
+4. Use an eligible session to probe the Finance report: PERMIT **when** role, clearance, and tenant pass.
+5. Attempt exporting the Finance report without fresh MFA: DENY or trigger step-up.
+6. Attempt accessing another tenant's resource: DENY.
+7. Probe service API with an old token in sandbox: verify revocation/TTL per policy.
+8. Save `testRunId`, policy version, `observedAt`, readback, findings, and clean up.
 
-### 23.5. Một lỗi điển hình
+### 23.5. A typical bug
 
-Ứng dụng trả PERMIT cho Support report sau Mover do cache role Support cũ. Kiểm PDP với context mới trả DENY, nhưng PEP không gọi lại PDP khi session còn tồn tại.
+The app returns PERMIT for the Support report post-Mover due to caching the old Support role. Querying the PDP with fresh context returns DENY, yet the PEP skips calling the PDP again while the session survives.
 
-**Kết luận:** unit test policy PASS nhưng **integration/lifecycle test FAIL**. Giải pháp phải xem xét **session cache, attribute freshness, invalidation, PEP enforcement và quyền trực tiếp tại target**, không đơn thuần sửa rule PDP.
+**Conclusion:** policy unit tests PASS while **integration/lifecycle tests FAIL**. Remediation must inspect **session caches, attribute freshness, invalidation, PEP enforcement, and direct target rights**, rather than merely tweaking PDP rules.
 
-### 23.6. Tiếp tục tới Leaver
+### 23.6. Continuing to Leaver
 
-Nếu Linh sau đó Leaver:
+If Linh later becomes a Leaver:
 
-- Login mới bị chặn theo IdP.
-- SCIM/connector deprovision User/Group tại target.
-- Policy resource từ chối quyền cá nhân theo trạng thái mới.
-- Session và token cũ được xử lý theo revocation/TTL đã định.
-- Report còn phục vụ nghiệp vụ được bàn giao owner, không xóa theo user.
-- Reconciliation kiểm effective access và ghi rõ phần UNKNOWN.
+- New logins blocked at the IdP.
+- SCIM/connectors deprovision target User/Groups.
+- Resource policies refuse personal permissions per updated status.
+- Old sessions and tokens handled per defined revocation/TTL.
+- Business-critical reports transfer ownership rather than being deleted with the user.
+- Reconciliation checks effective access and clearly logs any UNKNOWN gaps.
 
-## 24. Những lỗi thường gặp khi policy testing
+## 24. Common mistakes in policy testing
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ test một user có quyền. | Bỏ qua điều kiện từ chối. | Ma trận ALLOW/DENY và boundary. |
-| Expected lấy từ observed hiện tại. | Khóa chặt lỗi đã có. | Dựa trên policy contract độc lập. |
-| Unit test PDP mà không test PEP. | API có thể bypass. | Integration/E2E resource test. |
-| Không test combining algorithm. | Rule hạn chế bị rule rộng ghi đè. | Conflict matrix theo engine. |
-| Coi NOT_APPLICABLE là PERMIT. | Fail-open khi thiếu rule. | Default behavior rõ, test PEP. |
-| Gặp lỗi PIP thì dùng role/admin mặc định. | Mở quyền khi mất dữ liệu. | INDETERMINATE và xử lý an toàn. |
-| Tin role/tenant từ HTTP header. | Spoofing/cross-tenant. | Principal/resource context từ nguồn tin cậy. |
-| Chỉ đọc group IdP sau Mover. | Direct grant và session cũ vẫn còn. | Effective access test tại target. |
-| Chỉ xác nhận SCIM success sau Leaver. | Token/API còn dùng được. | Readback/session/revocation test. |
-| Không test source version/effectiveAt. | Event cũ khôi phục quyền. | Ordering/identity-lifecycle tests. |
-| Không test timestamp boundary. | JIT còn quyền sau hết hạn. | Trước/tại/sau expiry. |
-| Dùng cùng fixture cho mọi tenant. | Bỏ sót cross-tenant linking. | Dữ liệu độc lập và case trùng email. |
-| Cache decision theo subject/action. | Dùng ALLOW cho resource khác. | Key/invalidation theo scope. |
-| Chỉ kiểm HTTP 200/403. | Có thể lộ dữ liệu hoặc side effect trước deny. | Kiểm response body, write state, audit. |
-| Không kiểm obligations. | PERMIT được thực thi khi chưa step-up/approval. | Assertion nghĩa vụ tại PEP. |
-| Không test workload. | Machine identity vượt quyền. | Policy riêng theo subject type, audience, owner. |
-| Dùng token/secret thật trong CI log. | Lộ credential. | Fixture giả, redaction, secret management. |
-| Test chạy ở production ngoài phạm vi. | Gây gián đoạn hoặc rò dữ liệu. | Sandbox, approval, cleanup và rollback. |
-| Đánh dấu BLOCKED thành PASS. | Báo cáo coverage sai. | Báo đúng trạng thái và owner. |
-| Rollback policy kèm dữ liệu entitlement cũ. | Quyền Leaver được khôi phục. | Tách policy rollback và current lifecycle state. |
+| Testing only one authorized user. | Misses deny conditions. | ALLOW/DENY and boundary matrices. |
+| Deriving expected from current observed output. | Cements existing bugs. | Derive from independent policy contract. |
+| Unit testing PDP without PEP. | APIs may bypass checks. | Integration/E2E resource tests. |
+| Skipping combining algorithm tests. | Broad rules override narrow restrictions. | Engine-specific conflict matrix. |
+| Treating NOT_APPLICABLE as PERMIT. | Fail-open when rules are missing. | Clear default behavior, test PEP. |
+| Falling back to default/admin role on PIP error. | Grants access during data outages. | INDETERMINATE and safe failure handling. |
+| Trusting role/tenant from HTTP headers. | Spoofing/cross-tenant leaks. | Principal/resource context from trusted sources. |
+| Checking only IdP groups post-Mover. | Direct grants and stale sessions linger. | Effective-access tests at targets. |
+| Confirming only SCIM success post-Leaver. | Tokens/APIs stay usable. | Readback/session/revocation tests. |
+| Skipping source version/`effectiveAt` tests. | Stale events resurrect access. | Ordering/identity-lifecycle tests. |
+| Skipping timestamp boundary tests. | JIT stays active post-expiry. | Before/at/after expiry tests. |
+| Using shared fixtures across all tenants. | Misses cross-tenant linking bugs. | Isolated fixtures and duplicate-email cases. |
+| Caching decisions by subject/action only. | Reuses ALLOW across resources. | Scope-complete cache keys/invalidation. |
+| Checking only HTTP 200/403. | Data leaks or side effects prior to deny. | Check response bodies, datastore state, audits. |
+| Skipping obligation checks. | PERMIT runs without step-up/approval. | Assert obligations at the PEP. |
+| Neglecting workloads. | Machine identities over-privileged. | Dedicated policies by subject type, audience, owner. |
+| Logging real tokens/secrets in CI logs. | Credential exposure. | Dummy fixtures, redaction, secret management. |
+| Running tests out-of-scope in production. | Outages or data exposure. | Sandbox, approvals, cleanup, rollback. |
+| Marking BLOCKED as PASS. | Distorts coverage reports. | Report accurate status and owner. |
+| Rolling back policies with old entitlement data. | Leaver permissions restored. | Decouple policy rollback from current lifecycle state. |
 
-## 25. Bài tập tình huống
+## 25. Case studies
 
-### Tình huống A — PDP đúng, PEP sai
+### Case A — Right PDP, wrong PEP
 
-Policy engine trả DENY cho `invoice.delete`, nhưng endpoint của một API phụ không gọi engine và vẫn xóa hóa đơn.
+The policy engine returns DENY for `invoice.delete`, yet a secondary API endpoint skips calling the engine and still deletes invoices.
 
-**Câu hỏi:** Test nào còn thiếu?
+**Question:** Which tests were missing?
 
-**Gợi ý:** integration/end-to-end PEP enforcement, kiểm side effect trên resource và inventory endpoint có cùng action.
+**Hint:** integration/end-to-end PEP enforcement, verifying resource side effects, and inventorying all endpoints sharing the same action.
 
-### Tình huống B — Rule allow và deny xung đột
+### Case B — Conflicting allow and deny rules
 
-Policy A cho role `reader` đọc tài liệu. Policy B từ chối đọc tài liệu `RESTRICTED`. Khi cả hai rule áp dụng, PDP cho PERMIT.
+Policy A lets role `reader` read documents. Policy B forbids reading `RESTRICTED` documents. When both rules apply, the PDP returns PERMIT.
 
-**Câu hỏi:** Cần kiểm gì trước khi sửa?
+**Question:** What should be checked before editing?
 
-**Gợi ý:** policy contract về conflict precedence, combining algorithm thực tế, thứ tự rule, semantics INDETERMINATE/NOT_APPLICABLE và test tại PDP/PEP.
+**Hint:** policy contract on conflict precedence, actual combining algorithm, rule ordering, INDETERMINATE/NOT_APPLICABLE semantics, and tests on both PDP and PEP.
 
-### Tình huống C — Leaver còn token cũ
+### Case C — Leaver still holds old token
 
-IdP disabled account, SCIM cập nhật `active=false`, nhưng API dùng access token được phát trước đó và vẫn PERMIT action nhạy cảm.
+The IdP disabled the account and SCIM sent `active=false`, yet an API accepts a previously issued access token and still PERMITs a sensitive action.
 
-**Câu hỏi:** Bằng chứng nào cần bổ sung?
+**Question:** What evidence needs to be added?
 
-**Gợi ý:** resource-level effective access bằng token sandbox cũ, revocation/TTL, session policy, thời điểm Leaver và coverage của những đường credential khác.
+**Hint:** resource-level effective access probes using sandbox old tokens, revocation/TTL, session policies, Leaver timestamps, and coverage of other credential paths.
 
-### Tình huống D — Missing classification
+### Case D — Missing classification
 
-PIP không trả `resource.classification` vì lỗi cache. Policy tự gán PUBLIC rồi PERMIT export.
+The PIP fails to return `resource.classification` due to a cache error. The policy defaults to PUBLIC and PERMITs export.
 
-**Câu hỏi:** Test phải kỳ vọng gì?
+**Question:** What should the test expect?
 
-**Gợi ý:** thiếu dữ liệu không tự đồng nghĩa PUBLIC; theo contract đã duyệt phải không PERMIT export nhạy cảm, ghi lỗi và không tạo side effect.
+**Hint:** missing data never defaults to PUBLIC; per approved contract, sensitive exports must not PERMIT, errors must be logged, and zero side effects may occur.
 
-### Tình huống E — Worker có quyền rộng
+### Case E — Over-privileged worker
 
-Service principal của pipeline staging trình bày token đúng chữ ký nhưng có audience production API và yêu cầu xóa resource ngoài tenant.
+A staging pipeline service principal presents a validly signed token carrying the production API audience and tries to delete a resource in another tenant.
 
-**Câu hỏi:** Những chiều context nào cần test?
+**Question:** Which context dimensions need testing?
 
-**Gợi ý:** issuer/audience, subject.type/workload identity, environment, tenant/resource scope, action permission, credential lifecycle.
+**Hint:** issuer/audience, `subject.type`/workload identity, environment, tenant/resource scope, action permissions, and credential lifecycle.
 
-### Tình huống F — JIT hết hạn khi cache còn
+### Case F — JIT expires while cached
 
-Role `production-admin` được kích hoạt trong 15 phút; sau hạn, PDP cache PERMIT cũ còn trả cho action `production.deploy`.
+The `production-admin` role was activated for 15 minutes; past expiry, a stale cached PDP PERMIT still allows `production.deploy`.
 
-**Câu hỏi:** Cần kiểm boundary và cache như thế nào?
+**Question:** How should boundaries and caches be tested?
 
-**Gợi ý:** test tại/sau expiry, privilege version, session/token, PEP target action và invalidation theo JIT.
+**Hint:** test at/after expiry, privilege versions, sessions/tokens, PEP target actions, and JIT-triggered invalidation.
 
-### Tình huống G — Shadow policy mở rộng quyền
+### Case G — Shadow policy widens access
 
-Khi so version v4/v5, 500 request trước đây DENY nay trở thành PERMIT. Developer cho rằng đây là cải thiện trải nghiệm người dùng.
+Comparing v4 and v5, 500 previously DENY requests now become PERMIT. A developer argues this improves UX.
 
-**Câu hỏi:** Có thể release ngay không?
+**Question:** Can it ship immediately?
 
-**Gợi ý:** cần phân loại difference theo action/tenant/resource sensitivity, policy contract, approvals, negative tests và đánh giá rủi ro. DENY → PERMIT có thể là chức năng hợp lệ hoặc lỗi tăng quyền.
+**Hint:** classify differences by action/tenant/resource sensitivity, check policy contracts, approvals, negative tests, and risk assessments. `DENY → PERMIT` can be an intended feature or an escalation bug.
 
-## 26. Checklist policy testing trước khi phát hành
+## 26. Pre-release policy testing checklist
 
-1. Đã có **policy contract độc lập** với implementation, gồm ID/version/owner/approval?
-2. Test xác định đúng **subject, action, resource, environment, session** và tenant?
-3. Có kiểm ít nhất một **positive case** hợp lệ cho từng action quan trọng?
-4. Có **negative cases** tách từng điều kiện bắt buộc?
-5. Có test role không đủ, scope sai, tenant sai, resource không thuộc quyền?
-6. Có test thuộc tính quan trọng **MISSING/UNKNOWN/INVALID/CONFLICTING**?
-7. Có xác minh PIP lấy đúng nguồn và độ mới, không tin header/client tự khai?
-8. Có test policy effect, combining/priority và default behavior theo engine?
-9. Có kiểm NOT_APPLICABLE/INDETERMINATE không tự thành PERMIT?
-10. Có kiểm **obligations** như MFA mới, approval, masking và audit ở PEP?
-11. PEP có chạy tại **API/resource** thay vì chỉ frontend?
-12. Có kiểm đường gọi API phụ, background job và service-to-service?
-13. Có test **Joiner trước/sau ngày hiệu lực** và least privilege?
-14. Có test **Mover gỡ role/grant/nhóm cũ** chứ không chỉ thêm quyền mới?
-15. Có test **Leaver** với phiên/token/local login/privileged path còn tồn tại?
-16. Có test event gửi lặp, đến sai thứ tự và source version cũ?
-17. Có test tái tuyển dụng không tự khôi phục grant lịch sử?
-18. Có test **PAM eligible/active, JIT expiry, SoD, break-glass**?
-19. Có test service account/workload issuer/audience/owner/scope và delegation?
-20. Có test **tenant isolation, BOLA/IDOR, role spoofing, mass assignment**?
-21. Có test cache decision, claim/session stale và resource attribute change?
-22. Có test **TOCTOU**, transaction/version khi action thay đổi resource?
-23. Có test policy engine/PIP/SCIM/IdP outage không fail-open?
-24. Có test performance và revocation latency với ngưỡng đã duyệt?
-25. Có unit, integration, lifecycle E2E, negative và regression ở các lớp thích hợp?
-26. Có kiểm các **policy mutations** rủi ro cao bị test suite phát hiện?
-27. Có CI release gate và quy trình review policy/rollback?
-28. Có so sánh shadow/canary trước khi mở rộng PERMIT quan trọng?
-29. Có audit đủ decision ID, policy version, source context và outcome, không log secret?
-30. Có phân biệt PASS/FAIL/BLOCKED/INCONCLUSIVE/NOT_RUN và ghi coverage?
-31. Có owner cho finding, quyết định remediation và retest có bằng chứng?
-32. Có cleanup fixture và thu hồi mọi account/credential/role test?
-33. Sau JML, có **readback effective access** ở hệ thống thực thi thay vì chỉ IdP/SCIM?
-34. Có báo rõ target/session/token không quan sát được dưới dạng **UNKNOWN**?
-35. Tiêu chí cuối cùng có xác nhận **quyền hợp lệ được cấp, quyền không hợp lệ bị chặn và quyền tồn dư được xử lý**?
+1. Is there an **independent policy contract** separate from implementation, including ID/version/owner/approval?
+2. Do tests specify **subject, action, resource, environment, session**, and tenant accurately?
+3. Is at least one valid **positive case** tested for each critical action?
+4. Do **negative cases** isolate each mandatory condition?
+5. Are insufficient roles, wrong scopes, wrong tenants, and unauthorized resources tested?
+6. Are critical attributes tested when **MISSING/UNKNOWN/INVALID/CONFLICTING**?
+7. Do tests verify PIPs fetch from right sources with required freshness, ignoring self-asserted client headers?
+8. Are policy effects, combining/priority, and default engine behaviors tested?
+9. Are `NOT_APPLICABLE`/`INDETERMINATE` verified never to convert silently to PERMIT?
+10. Are **obligations** like fresh MFA, approvals, masking, and auditing tested at the PEP?
+11. Does the PEP execute at the **API/resource** rather than only the frontend?
+12. Are secondary API paths, background jobs, and service-to-service calls tested?
+13. Are **Joiners before/after effective dates** and least privilege tested?
+14. Are **Movers tested for removal of old roles/grants/groups**, not just adding new access?
+15. Are **Leavers** tested with lingering sessions/tokens/local logins/privileged paths?
+16. Are duplicate events, out-of-order deliveries, and stale source versions tested?
+17. Are rehires tested to confirm historical grants aren't auto-restored?
+18. Are **PAM eligible/active, JIT expiry, SoD, and break-glass** tested?
+19. Are service accounts/workloads tested for issuer/audience/owner/scope and delegation?
+20. Are **tenant isolation, BOLA/IDOR, role spoofing, and mass assignment** tested?
+21. Are decision caches, stale claims/sessions, and mid-flight resource attribute changes tested?
+22. Are **TOCTOU**, transactions/versioning tested on state-changing actions?
+23. Are policy engine/PIP/SCIM/IdP outages tested against fail-open?
+24. Are performance and revocation latency tested against approved thresholds?
+25. Do unit, integration, lifecycle E2E, negative, and regression tests run at appropriate layers?
+26. Are high-risk **policy mutations** verified to be caught by the test suite?
+27. Are CI release gates and policy review/rollback workflows enforced?
+28. Are shadow/canary comparisons run before widening significant PERMITs?
+29. Are decision IDs, policy versions, source contexts, and outcomes audited without logging secrets?
+30. Are `PASS`/`FAIL`/`BLOCKED`/`INCONCLUSIVE`/`NOT_RUN` distinguished and coverage reported?
+31. Do findings have owners, remediation decisions, and evidence-backed retests?
+32. Are fixtures cleaned up and all test accounts/credentials/roles revoked?
+33. Post-JML, is **effective-access readback** performed at enforcing systems rather than just IdP/SCIM?
+34. Are unobservable targets/sessions/tokens reported explicitly as **UNKNOWN**?
+35. Do exit criteria confirm **legitimate access is granted, invalid access is blocked, and residual access is addressed**?
 
-## Kết luận
+## Conclusion
 
-**Policy testing trong PBAC** là quá trình kiểm chứng toàn bộ chuỗi **policy specification → input context → đánh giá PDP → thực thi PEP → quyền hiệu lực tại tài nguyên**. Một bộ test tốt không chỉ chứng minh user có role hợp lệ được PERMIT, mà còn kiểm rằng **sai tenant, sai resource, thiếu attribute, hết thời hạn, vi phạm SoD, lỗi PIP hoặc chính sách xung đột không làm lộ quyền**. Test cần kết hợp unit, integration, negative/security, boundary, regression và end-to-end với policy version và bằng chứng audit rõ ràng.
+**Policy testing in PBAC** is the verification of the full chain **policy specification → input context → PDP evaluation → PEP enforcement → effective resource permissions**. A strong test suite does not merely prove a user with the right role receives PERMIT; it proves that **wrong tenants, wrong resources, missing attributes, expired windows, SoD violations, PIP errors, or policy conflicts never leak access**. Testing must combine unit, integration, security/negative, boundary, regression, and end-to-end suites with clear policy versions and audit evidence.
 
-Đối với **Identity Lifecycle**, các kịch bản **Joiner–Mover–Leaver** là phần không thể thiếu. **IdP/SSO** xác thực danh tính, **SCIM/connector** đồng bộ account/nhóm, **RBAC/ABAC** cung cấp logic theo role và thuộc tính, còn PBAC điều phối việc quyết định/truyền đạt/thực thi những chính sách này. Chỉ khi **PEP và resource** được kiểm chứng đã từ chối quyền cũ sau Mover/Leaver, tổ chức mới có căn cứ để khẳng định đã giảm **quyền truy cập tồn dư** — thay vì chỉ kiểm rằng chính sách trông đúng trên màn hình hoặc API provisioning trả thành công.
+For the **Identity Lifecycle**, **Joiner–Mover–Leaver** scenarios are indispensable. **IdP/SSO** authenticates identities, **SCIM/connectors** sync accounts/groups, **RBAC/ABAC** supplies role and attribute logic, and PBAC orchestrates deciding, distributing, and enforcing those policies. Only once **PEPs and resources** are verified to deny old privileges after Mover/Leaver can an organization justifiably claim reduced **residual access** — rather than checking merely that policies look right on screen or that provisioning APIs returned success.

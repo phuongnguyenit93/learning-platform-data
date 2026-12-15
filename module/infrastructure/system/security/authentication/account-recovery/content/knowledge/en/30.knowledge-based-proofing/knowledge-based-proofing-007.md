@@ -1,158 +1,158 @@
-# Knowledge proofing deprecation — Ngừng sử dụng hỏi đáp cá nhân để khôi phục tài khoản
+# Knowledge proofing deprecation — Phasing Out Personal Q&A for Account Recovery
 
-Một dịch vụ cũ cho phép người dùng trả lời tên trường học, địa chỉ trước đây hoặc chi tiết hóa đơn để đặt lại mật khẩu và gỡ MFA. Khi dịch vụ bổ sung passkey hay mã recovery, đường hỏi đáp cũ có thể vẫn tồn tại trong ứng dụng di động, API hoặc quy trình hỗ trợ. Kẻ tấn công chỉ cần tìm được một đường còn chấp nhận câu trả lời để tiếp tục vượt qua các phương tiện bảo vệ mới.
+A legacy service allows users to answer school name, former address, or invoice details to reset passwords and remove MFA. When the service adds passkeys or recovery codes, the old Q&A path may still exist in mobile apps, APIs, or support workflows. An attacker only needs to find one path still accepting answers to continue bypassing the newer protections.
 
-**Knowledge proofing deprecation** là quá trình có kiểm soát để ngừng sử dụng bằng chứng hỏi đáp cá nhân, chuyển người dùng sang phương án phù hợp và loại bỏ khả năng cấp quyền còn sót lại. Công việc bao gồm chính sách, backend, hồ sơ đang xử lý, công cụ hỗ trợ, dữ liệu lưu trữ và trải nghiệm người dùng.
+**Knowledge proofing deprecation** is the controlled process of stopping reliance on personal Q&A evidence, migrating users to appropriate options, and eliminating remaining privilege-granting paths. The work spans policy, backend, in-flight cases, support tools, stored data, and user experience.
 
-## 1. Phân biệt ngừng khuyến nghị, ngừng chấp nhận và xóa bỏ
+## 1. Distinguishing deprecation, disabling authorization, retirement, and deletion
 
-Trong vòng đời phần mềm, một chức năng có thể được đánh dấu deprecated nhưng vẫn chạy. Đối với recovery, trạng thái đó chưa đủ nếu chức năng vẫn có thể cấp quyền kiểm soát tài khoản.
+In the software lifecycle, a feature can be marked deprecated while still running. For recovery, that state is insufficient if the feature can still grant account control.
 
-| Khái niệm | Ý nghĩa trong bài | Điều chưa được bảo đảm |
+| Concept | Meaning in this lesson | What is not yet guaranteed |
 | --- | --- | --- |
-| Deprecate | Công bố ngừng sử dụng, dừng triển khai mới và xác định lộ trình chuyển đổi | Đường cấp quyền cũ đã bị chặn |
-| Disable authorization | Kết quả hỏi đáp không còn đáp ứng yêu cầu cấp quyền recovery | Mã nguồn, tích hợp và dữ liệu cũ đã được dọn hết |
-| Retire | Gỡ khỏi các luồng sử dụng, ngắt tích hợp và chấm dứt hỗ trợ phương pháp | Mọi bản sao dữ liệu đã hết thời hạn lưu |
-| Delete data | Xóa dữ liệu không còn mục đích lưu theo chính sách đã xác định | Người dùng đã có phương án recovery mới phù hợp |
+| Deprecate | Announce phase-out, stop new rollouts, and define a migration roadmap | Old privilege-granting paths have been blocked |
+| Disable authorization | Q&A results no longer satisfy requirements to grant recovery authority | Legacy code, integrations, and old data have been cleaned up |
+| Retire | Remove from user flows, disconnect integrations, and end method support | All data copies have passed retention periods |
+| Delete data | Delete data with no remaining retention purpose per defined policy | Users already have appropriate new recovery options |
 
-Ví dụ, ẩn mục “câu hỏi bảo mật” khỏi trang cài đặt chỉ thay đổi giao diện. Nếu endpoint cũ vẫn nhận câu trả lời rồi phát hành reset token, cơ chế chưa được ngừng chấp nhận.
+For example, hiding the "security questions" item from settings only changes the UI. If the legacy endpoint still accepts answers and issues reset tokens, authorization has not been disabled.
 
-Phạm vi bài này là KBA/KBV dựa trên tri thức về đời tư hoặc lịch sử của người dùng. Việc ngừng cơ chế đó không có nghĩa xóa mật khẩu, mã recovery ngẫu nhiên hay mọi thuộc tính hồ sơ đang có mục đích sử dụng hợp lệ.
+The scope of this lesson is KBA/KBV based on knowledge about a user's personal life or history. Retiring that mechanism does not mean deleting passwords, random recovery codes, or profile attributes that still serve a legitimate business purpose.
 
-## 2. Vì sao cần chuyển khỏi cơ chế hỏi đáp
+## 2. Why Q&A mechanisms must be phased out
 
-Câu trả lời cá nhân thường có các giới hạn khó khắc phục bằng thay đổi giao diện:
+Personal answers have inherent limits that UI changes cannot fix:
 
-- Có thể được biết bởi người thân, đồng nghiệp hoặc người dùng chung dịch vụ.
-- Có thể xuất hiện trong dữ liệu rò rỉ, thư điện tử và hồ sơ đã bị xâm nhập.
-- Có thể có ít khả năng trả lời, dù câu hỏi nghe rất riêng tư.
-- Khó thay đổi khi bị lộ: người dùng không thể thay quê quán như thay một mã recovery.
-- Có thể được dùng lại giữa nhiều dịch vụ.
-- Có thể bị người dùng thật nhớ sai hoặc ghi khác sau nhiều năm.
+- Can be known by relatives, colleagues, or shared-service users.
+- Can appear in data breaches, emails, and compromised records.
+- Can have low entropy, even when the question sounds very private.
+- Hard to rotate once exposed: users cannot change their hometown like rotating a recovery code.
+- Can be reused across multiple services.
+- Can be misremembered or written differently by legitimate users years later.
 
-Hỏi thêm nhiều câu không tự tạo các yếu tố xác thực độc lập. Hỏi một chi tiết mới từ hóa đơn cũng không độc lập với hộp thư nếu kẻ tấn công đã đọc được chính hóa đơn ấy.
+Asking more questions does not create independent authentication factors. Asking a new detail from an invoice is also not independent of the mailbox if the attacker already read that invoice.
 
-NIST SP 800-63-4 không coi KBA dựa trên câu trả lời được giả định chỉ người dùng biết là một bí mật chấp nhận được cho digital authentication trong phạm vi hướng dẫn. [NIST SP 800-63-4, Authenticators](https://pages.nist.gov/800-63-4/sp800-63.html#authenticators)
+NIST SP 800-63-4 does not consider KBA based on answers assumed known only to the user an acceptable secret for digital authentication within its guidance scope. [NIST SP 800-63-4, Authenticators](https://pages.nist.gov/800-63-4/sp800-63.html#authenticators)
 
-Đối với identity verification, NIST SP 800-63A-4 không cho phép dùng KBV hoặc KBA. Khi tham chiếu tài liệu cũ, cần kiểm tra phiên bản thay vì mang điều kiện của phiên bản trước sang phiên bản hiện hành. Đây là yêu cầu của bộ hướng dẫn, không phải tuyên bố mọi dịch vụ đều chịu cùng một nghĩa vụ pháp lý. [NIST SP 800-63A-4, Identity Verification Methods](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
+For identity verification, NIST SP 800-63A-4 does not allow KBV or KBA. When referencing older documents, check the edition instead of carrying conditions from a prior version into the current one. This is a requirement of the guideline, not a claim that all services face identical legal obligations. [NIST SP 800-63A-4, Identity Verification Methods](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
 
-OWASP ghi rõ hướng dẫn chọn câu hỏi bảo mật phục vụ mục đích legacy. Các ví dụ “câu hỏi tốt hơn” trong tài liệu đó không nên được diễn giải thành lý do để triển khai một hệ thống KBA mới. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html)
+OWASP explicitly notes its guidance on choosing security questions serves legacy purposes. Examples of "better questions" in that document should not be interpreted as a reason to deploy a new KBA system. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html)
 
-## 3. Kiểm kê tất cả nơi bằng chứng cũ có thể cấp quyền
+## 3. Inventorying everywhere legacy evidence can grant authority
 
-Lộ trình chuyển đổi cần bắt đầu từ tác động của kết quả hỏi đáp. Đừng chỉ tìm bảng lưu câu hỏi hoặc trang thiết lập tài khoản.
+A migration roadmap must start from the impact of Q&A outcomes. Do not just look for the table storing questions or the account settings page.
 
-| Bề mặt | Ví dụ cần nhận diện | Quyền có thể bị ảnh hưởng |
+| Surface | Examples to identify | Privileges that could be affected |
 | --- | --- | --- |
-| Web và ứng dụng di động | Màn hình quên mật khẩu, mất điện thoại, không còn passkey | Reset mật khẩu, mở nhánh đăng ký yếu tố mới |
-| API cũ | Endpoint nhận câu trả lời, SDK cũ, route còn được gateway chuyển tiếp | Phát hành recovery token dù giao diện đã bị gỡ |
-| Bộ quyết định recovery | Quy tắc cộng điểm hoặc cờ `verified` từ KBA | Bù cho bằng chứng bắt buộc đang thiếu |
-| Hỗ trợ thủ công | Kịch bản cuộc gọi và nút duyệt hồ sơ | Đổi email, gỡ MFA hoặc đặt lại phương tiện recovery |
-| Nhà cung cấp bên ngoài | Challenge, callback và kết quả lưu đệm | Ghi nhận một kết quả cũ thành bằng chứng hợp lệ |
-| Xử lý bất đồng bộ | Job chờ, retry, sự kiện trong hàng đợi | Hoàn thành một hồ sơ sau thời điểm ngừng chấp nhận |
-| Token và session | Reset token đã cấp, phiên hạn chế hoặc phiên đăng nhập từ recovery | Tiếp tục sử dụng quyền bắt nguồn từ phương pháp đã loại bỏ |
-| Quy trình dự phòng | Fallback khi nhà cung cấp hoặc phương pháp mới gặp lỗi | Tự bật lại KBA trong lúc vận hành gặp sự cố |
+| Web and mobile apps | Forgot password, lost phone, no passkey screens | Password reset, opening new-factor enrollment branch |
+| Legacy APIs | Answer-submission endpoints, old SDKs, routes still forwarded by gateways | Issuing recovery tokens despite UI removal |
+| Recovery decision engine | Point-summing rules or `verified` flags from KBA | Compensating for missing mandatory evidence |
+| Manual support | Call scripts and case-approval buttons | Changing email, removing MFA, or resetting recovery methods |
+| External providers | Challenges, callbacks, and cached results | Recording a stale outcome as valid evidence |
+| Asynchronous processing | Pending jobs, retries, queued events | Completing a case after the cutoff time |
+| Tokens and sessions | Issued reset tokens, restricted sessions, or recovery login sessions | Continuing to exercise authority derived from a retired method |
+| Fallback workflows | Fallback when providers or new methods fail | Automatically re-enabling KBA during operational incidents |
 
-Mỗi đường nên có người chịu trách nhiệm, nơi kiểm tra chính sách và hành động cuối cùng có thể thực hiện. Một câu hỏi quan trọng là: “Nếu người yêu cầu trả lời đúng, thành phần nào được phép thay đổi tài khoản?”
+Every path should have an owner, policy enforcement point, and final executable action. A crucial question is: "If the requester answers right, which component is permitted to modify the account?"
 
-Lưu ý những tên trường chung như `identityVerified`, `supportApproved` hoặc `riskPassed`. Nếu chúng có thể nhận giá trị từ nhiều nguồn, cần xác định nguồn thật trước khi coi một hồ sơ đã đáp ứng yêu cầu recovery.
+Watch out for generic field names like `identityVerified`, `supportApproved`, or `riskPassed`. If they can receive values from multiple sources, determine the true source before treating a case as meeting recovery requirements.
 
-## 4. Chọn phương án thay thế trước khi chuyển người dùng
+## 4. Choosing replacement options before migrating users
 
-Không có một phương án thay thế duy nhất phù hợp với mọi tài khoản. Mức rủi ro, phương tiện đã đăng ký, danh tính đã được xác minh trước đây và tình huống mất quyền truy cập đều ảnh hưởng đến quyết định.
+No single replacement fits every account. Risk level, registered authenticators, prior verified identity, and loss scenarios all affect the decision.
 
-| Tình trạng | Hướng chuyển đổi có thể xem xét | Giới hạn cần giữ |
+| Situation | Migration direction to consider | Limits to preserve |
 | --- | --- | --- |
-| Người dùng còn phương tiện xác thực đủ điều kiện | Yêu cầu xác thực phù hợp để thiết lập thêm phương tiện hoặc mã recovery | Một session đang mở chưa mặc nhiên đủ cho thao tác nhạy cảm |
-| Người dùng có mã recovery đã cấp trước | Dùng quy trình kiểm tra mã theo chính sách của tài khoản | Không chỉ hỏi người dùng có nhớ rằng từng nhận mã hay không |
-| Có recovery contact đã được thiết lập | Dùng cơ chế đã xác định cho loại contact đó | Không chấp nhận một địa chỉ mới do người yêu cầu tùy ý cung cấp |
-| Tài khoản đã được identity-proofed | Xem xét chứng minh lại danh tính và đối chiếu liên kết có từ trước | Giấy tờ có tên giống nhau không tự chứng minh sở hữu tài khoản |
-| Người dùng chưa còn phương án đủ điều kiện | Chuyển quy trình hỗ trợ hoặc ngoại lệ có bằng chứng và phạm vi rõ ràng | Không dùng câu hỏi cá nhân làm đường đi thay thế mặc định |
+| User still has an eligible authenticator | Require appropriate authentication to set up extra factors or recovery codes | An open session is not automatically enough for sensitive actions |
+| User has pre-issued recovery codes | Use code-verification workflow per account policy | Do not merely ask whether the user remembers receiving a code |
+| Established recovery contact exists | Use defined mechanism for that contact type | Do not accept an arbitrary new address supplied by the requester |
+| Account has been identity-proofed | Consider repeated identity proofing and matching prior binding | An ID with a matching name does not itself prove account ownership |
+| User has no eligible option remaining | Route to support or an exception workflow with clear evidence and scope | Do not use personal questions as the default fallback path |
 
-NIST SP 800-63B-4 mô tả các nhóm recovery như mã lưu trước, mã được cấp, recovery contact và repeated identity proofing. Điều kiện sử dụng phụ thuộc tài khoản và mức đảm bảo; chúng không phải các lựa chọn luôn thay thế được cho nhau. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B-4 describes recovery categories such as pre-stored codes, issued codes, recovery contacts, and repeated identity proofing. Eligibility depends on account and assurance level; they are not always interchangeable options. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Một rủi ro chuyển đổi đặc biệt là cho phép người chỉ vượt qua KBA đăng ký ngay một passkey mới. Khi đó, bí mật mới có thể được liên kết với chính kẻ tấn công. Từ thời điểm ấy, dịch vụ nhìn thấy một phương tiện mật mã hợp lệ nhưng chủ thể được cấp phương tiện ban đầu đã sai.
+A particular migration risk is letting someone who only passed KBA immediately register a new passkey. The new secret could then be bound to the attacker. From that point on, the service sees a valid cryptographic factor while the party initially issued the factor was wrong.
 
-Vì vậy, **thiết lập phương án thay thế phải được bảo vệ bằng bằng chứng độc lập, đủ điều kiện**. Không dùng cơ chế đang loại bỏ để phê duyệt việc thay thế chính nó.
+Therefore, **setting up replacement options must be protected by independent, eligible evidence**. Do not use the mechanism being retired to approve its own replacement.
 
-## 5. Lộ trình chuyển đổi có các trạng thái rõ ràng
+## 5. A migration roadmap with explicit states
 
-Mô hình dưới đây là ví dụ thiết kế, không phải tên trạng thái bắt buộc của một tiêu chuẩn:
+The model below is a design example, not mandatory state names from a standard:
 
 ```mermaid
 flowchart TD
-    A[Nhận diện các đường KBA và KBV đang có] --> B[Dừng đăng ký mới]
-    B --> C[Chặn kết quả hỏi đáp ở nơi cấp quyền]
-    C --> D[Chuyển người dùng sang phương án đủ điều kiện]
-    D --> E[Gỡ API tích hợp và quy trình cũ]
-    E --> F[Xóa dữ liệu theo chính sách lưu giữ]
-    F --> G[Ngăn phương pháp bị bật lại]
+    A[Identify existing KBA and KBV paths] --> B[Stop new enrollment]
+    B --> C[Block Q&A results at authorization points]
+    C --> D[Migrate users to eligible options]
+    D --> E[Remove legacy APIs, integrations, and workflows]
+    E --> F[Delete data per retention policy]
+    F --> G[Prevent the method from being re-enabled]
 ```
 
-Các bước có thể triển khai đan xen. Nếu đã xác định đường KBA đang cho phép reset mật khẩu hoặc gỡ MFA một cách không đủ bảo đảm, không chờ tỷ lệ chuyển đổi người dùng đạt một con số đẹp mới chặn đường cấp quyền đó.
+Steps can be rolled out concurrently. Once a KBA path is confirmed to allow password resets or MFA removal with insufficient assurance, do not wait for user migration percentages to hit an attractive target before blocking that privilege-granting path.
 
-### 5.1. Dừng tạo nghĩa vụ mới
+### 5.1. Stop creating new obligations
 
-Dừng yêu cầu người dùng mới đăng ký câu hỏi bảo mật. Ngừng hiển thị chúng như một cách tăng bảo vệ tài khoản. Dừng tạo mới challenge bên nhà cung cấp cho những mục đích đã được loại khỏi chính sách.
+Stop asking new users to enroll security questions. Stop presenting them as a way to strengthen account protection. Stop creating new provider challenges for purposes removed from policy.
 
-Người dùng đang đăng nhập có thể được hướng dẫn thiết lập thêm phương án recovery. Việc thiết lập phải yêu cầu xác thực phù hợp với thao tác, xử lý nguy cơ session bị chiếm và thông báo thay đổi qua kênh đã thiết lập theo chính sách.
+Signed-in users can be guided to set up additional recovery options. Setup must require authentication suited to the action, address session-compromise risk, and notify via established channels per policy.
 
-Không yêu cầu nhập lại câu trả lời cũ để “xác nhận xóa câu hỏi”. Nếu người dùng đã hoàn thành một bước xác thực đủ điều kiện, câu hỏi cũ không cần được phục hồi vai trò kiểm soát chỉ để hoàn tất chuyển đổi.
+Do not require re-entering old answers to "confirm deleting questions". Once a user has completed an eligible authentication step, old questions do not need their control role revived just to finish migrating.
 
-### 5.2. Chặn ở ranh giới cấp quyền
+### 5.2. Block at authorization boundaries
 
-Backend phải loại KBA/KBV khỏi các loại bằng chứng được chấp nhận cho thao tác recovery đã xác định. Giao diện và API trả về hướng dẫn chuyển đổi, nhưng ràng buộc cuối cùng phải nằm ở nơi phát hành hoặc sử dụng quyền nhạy cảm.
+The backend must remove KBA/KBV from accepted evidence types for defined recovery operations. UIs and APIs return migration guidance, yet the final constraint must live where sensitive authority is issued or consumed.
 
-Không chấp nhận các cách đi vòng như:
+Do not allow workarounds such as:
 
-- Điểm KBA cao làm giảm yêu cầu đối với bằng chứng khác.
-- Nhân viên hỗ trợ chọn “đã xác minh” sau khi hỏi đúng bộ câu hỏi cũ.
-- Ứng dụng di động dùng endpoint phiên bản trước để hoàn tất recovery.
-- Nhà cung cấp trả về `PASS` và callback tự kích hoạt đăng ký passkey.
-- Một nhánh timeout hoặc fallback trả về trạng thái cho phép mặc định.
+- High KBA scores lowering requirements for other evidence.
+- Support agents selecting "verified" after asking the old question set.
+- Mobile apps calling a previous-version endpoint to complete recovery.
+- A provider returning `PASS` and a callback automatically triggering passkey enrollment.
+- A timeout or fallback branch returning a default allow state.
 
-### 5.3. Chuyển đổi theo nhóm mà không giữ đường yếu
+### 5.3. Migrate by cohorts without keeping weak paths
 
-Có thể triển khai hướng dẫn, giao diện và hỗ trợ theo từng nhóm người dùng để kiểm soát tải. Tuy nhiên, việc chia nhóm không nên duy trì khả năng cấp quyền bằng KBA cho nhóm chưa chuyển đổi.
+Guidance, UIs, and support can roll out by user cohort to manage load. However, cohorting should not preserve KBA authorization capability for unmigrated cohorts.
 
-Nhóm chưa có phương án phù hợp cần được chuyển tới nhánh hỗ trợ đã thiết kế. Họ có thể phải chờ hoặc bổ sung bằng chứng; đây là điều cần được giải thích rõ, không được giải quyết bằng một ngoại lệ hỏi đáp không có giới hạn.
+Cohorts without suitable options yet must route to the designed support branch. They may have to wait or supply additional evidence; this should be clearly explained rather than solved with an unbounded Q&A exception.
 
-## 6. Phiên bản chính sách và hồ sơ đang xử lý
+## 6. Policy versions and in-flight cases
 
-Một thay đổi chính sách không chỉ ảnh hưởng yêu cầu tạo sau thời điểm triển khai. Hồ sơ, callback và token được tạo trước đó có thể vẫn còn hoạt động.
+A policy change does not affect only requests created after deployment. Prior cases, callbacks, and tokens may still be active.
 
-Mỗi hồ sơ recovery nên ghi nhận phương pháp, nguồn bằng chứng, thời điểm và phiên bản chính sách đã áp dụng. Những thông tin này cho phép dịch vụ đánh giá lại hồ sơ khi phương pháp bị loại bỏ.
+Each recovery case should record the method, evidence source, timestamp, and applied policy version. These details let the service re-evaluate cases when a method is retired.
 
-| Đối tượng đang tồn tại | Cách xử lý trong thiết kế minh họa |
+| Existing artifact | Handling in the illustrative design |
 | --- | --- |
-| Challenge hỏi đáp chưa trả lời | Đóng challenge và hướng tới phương pháp còn được hỗ trợ |
-| Challenge đã trả lời nhưng chưa cấp quyền | Không dùng kết quả đó để đáp ứng yêu cầu recovery mới |
-| Callback trả về muộn | Xác thực nguồn để xử lý an toàn, nhưng không cấp quyền từ phương pháp đã tắt |
-| Token chưa dùng, chỉ dựa trên KBA | Hủy hoặc từ chối khi tiêu thụ; yêu cầu phương pháp đủ điều kiện |
-| Hồ sơ có cả KBA và bằng chứng khác | Đánh giá bằng chứng còn lại theo chính sách, không kết luận cả hồ sơ tự động hợp lệ hoặc vô hiệu |
-| Kết quả cũ chỉ có cờ `verified` | Không suy đoán nguồn; bổ sung căn cứ trước thao tác nhạy cảm |
-| Session đã được cấp qua recovery yếu | Xử lý theo nguồn gốc session và đánh giá rủi ro, kể cả khả năng đã bị chiếm |
+| Unanswered Q&A challenge | Close challenge and guide toward still-supported methods |
+| Answered challenge before authorization | Do not use that outcome to satisfy new recovery requirements |
+| Late-arriving callback | Authenticate source for safe handling, but grant no authority from disabled method |
+| Unused token based solely on KBA | Revoke or reject at consumption; require eligible method |
+| Case holding both KBA and other evidence | Evaluate remaining evidence under policy; do not assume the whole case is automatically valid or invalid |
+| Legacy result with only a `verified` flag | Do not guess the source; require additional grounding before sensitive actions |
+| Session issued via weak recovery | Handle by session origin and risk assessment, including potential compromise |
 
-Không cần hủy mọi token hoặc đăng xuất mọi người dùng chỉ vì tên phiên bản chính sách thay đổi. Phạm vi tác động cần dựa vào phương pháp, nguồn bằng chứng và rủi ro thật. Ngược lại, không được coi session do KBA tạo ra trước đây là đủ mạnh để tự phê duyệt chuyển đổi sang phương tiện mới.
+It is unnecessary to revoke every token or log out every user merely because a policy version name changed. Impact scope should follow method, evidence provenance, and actual risk. Conversely, sessions previously created via KBA must not be treated as strong enough to self-approve migration to new authenticators.
 
-Nếu một thay đổi tài khoản đã hoàn tất trước khi chặn phương pháp, không thể giải quyết chỉ bằng việc hủy token chưa dùng. Khi có dấu hiệu chiếm đoạt, cần xử lý sự cố, các phương tiện đã đăng ký và session liên quan theo quy trình thích hợp.
+If an account change already completed before blocking the method, revoking unused tokens cannot undo it. Where takeover indicators exist, handle the incident, registered authenticators, and related sessions through appropriate procedures.
 
-### 6.1. Tránh tranh chấp tại thời điểm chuyển chính sách
+### 6.1. Avoiding race conditions at policy cutover
 
-Ví dụ:
+For example:
 
-1. Một job KBA đang xử lý theo chính sách cũ.
-2. Dịch vụ ngừng chấp nhận KBA để gỡ MFA.
-3. Job cũ trả về thành công.
-4. Nếu worker chỉ nhìn kết quả thành công, nó có thể cấp token sau thời điểm ngừng chấp nhận.
+1. A KBA job is processing under the old policy.
+2. The service stops accepting KBA to remove MFA.
+3. The old job returns success.
+4. If the worker checks only the success result, it may issue a token after the cutoff time.
 
-Để tránh tình huống này, thành phần cấp quyền phải kiểm tra lại phương pháp theo chính sách hiệu lực tại thời điểm cấp. Thành phần tiêu thụ quyền cũng cần có khả năng từ chối quyền đã bị thu hồi hoặc không còn đủ điều kiện.
+To prevent this, the authorization component must re-check the method against the policy in effect at grant time. The grant-consuming component must also be able to reject revoked or no-longer-eligible authority.
 
-Việc kiểm tra và ghi thay đổi nhạy cảm cần có ràng buộc giao dịch hoặc cơ chế kiểm soát đồng thời tương đương. Chỉ kiểm tra một cờ từ lâu trong cache rồi tiếp tục ghi tài khoản có thể để lại khoảng trống khi chính sách vừa thay đổi.
+Checking and writing sensitive changes require transaction bounds or equivalent concurrency controls. Reading a stale cached flag and proceeding to modify the account can leave a gap right when policy changes.
 
-### 6.2. Ví dụ chính sách ngừng chấp nhận
+### 6.2. Example authorization-disabling policy
 
-Khối JSON sau là cấu hình minh họa do server quản lý, không phải payload được phép nhận từ client:
+The JSON block below is server-managed illustrative configuration, not a payload accepted from clients:
 
 ```json
 {
@@ -170,120 +170,120 @@ Khối JSON sau là cấu hình minh họa do server quản lý, không phải p
 }
 ```
 
-Không nên chỉ tắt `allowNewChallenge` rồi để `acceptLateResultForAuthorization` tiếp tục hoạt động. Những challenge đã tạo vẫn có thể trở thành đường cấp quyền. Tương tự, cấu hình đúng chưa đủ nếu một service cũ không đọc cấu hình hoặc có quyền sửa tài khoản trực tiếp.
+Do not turn off `allowNewChallenge` alone while leaving `acceptLateResultForAuthorization` active. Already-created challenges can still become authorization paths. Likewise, correct config is insufficient if a legacy service ignores it or holds direct account-modification rights.
 
-## 7. Chuyển đổi người dùng và quy trình hỗ trợ
+## 7. Migrating users and support workflows
 
-Thông báo cần mô tả thay đổi, hành động có thể làm và đường hỗ trợ hợp lệ. Không đưa câu trả lời cũ vào email để “nhắc người dùng thông tin đã đăng ký”.
+Notices should describe the change, actionable steps, and valid support paths. Never include old answers in emails to "remind users of registered information".
 
-Ví dụ thông báo trong tài khoản sau khi đã đăng nhập:
+Example in-account notice after signing in:
 
-> Dịch vụ đã ngừng dùng câu hỏi bảo mật để khôi phục tài khoản. Hãy thiết lập phương án khôi phục được hỗ trợ trong phần Bảo mật. Việc thiết lập có thể yêu cầu xác thực lại. Nếu đã mất phương tiện đăng nhập, hãy dùng quy trình Khôi phục tài khoản của dịch vụ.
+> The service no longer uses security questions for account recovery. Please set up a supported recovery option in Security settings. Setup may require re-authentication. If you have lost access to your sign-in methods, use the service's Account Recovery workflow.
 
-Đây là lời nhắn mẫu của bài, không phải thông báo đã gửi cho người dùng thực tế.
+This is a sample message for the lesson, not a notice sent to real users.
 
-Những điểm cần giữ trong trải nghiệm chuyển đổi:
+Points to maintain in the migration experience:
 
-- Chỉ rõ phương án nào phù hợp với tình trạng tài khoản hiện tại.
-- Phân biệt người còn đăng nhập được với người đã mất toàn bộ phương tiện.
-- Không yêu cầu gửi mật khẩu, OTP hoặc câu trả lời cũ cho nhân viên hỗ trợ.
-- Cung cấp hướng dẫn dễ tiếp cận khi người dùng không thể dùng một thiết bị hoặc kênh nhất định.
-- Tránh thông báo trước xác minh làm lộ tài khoản có tồn tại hay đang cấu hình phương án nào.
+- Clearly indicate which options fit the current account state.
+- Distinguish users who can still sign in from those who have lost all factors.
+- Never ask users to send passwords, OTPs, or old answers to support agents.
+- Provide accessible instructions when users cannot use a specific device or channel.
+- Avoid pre-verification notices that reveal whether an account exists or which options it has configured.
 
-Kịch bản hỗ trợ cũng phải thay đổi. Một nhân viên không được thay câu hỏi có sẵn bằng các câu hỏi tự nghĩ ra như nơi làm việc hoặc tên người thân rồi duyệt hồ sơ theo cảm tính.
+Support scripts must also change. Agents must not replace preset questions with improvised ones like workplace or relatives' names and approve cases by gut feel.
 
-Nếu có quy trình ngoại lệ, nêu rõ loại bằng chứng, phạm vi thao tác, người có thẩm quyền và cách lưu vết. “Khách hàng rất gấp” không phải một phương pháp recovery mới.
+If exception workflows exist, specify evidence types, action scope, authorized personnel, and audit logging. "The customer is in a hurry" is not a new recovery method.
 
-## 8. Ngắt tích hợp và xử lý dữ liệu câu trả lời
+## 8. Disconnecting integrations and handling answer data
 
-Ngừng sử dụng bằng chứng không đồng nghĩa cần giữ lại dữ liệu vô thời hạn. Câu trả lời có thể tiếp tục gây hại nếu bị lộ, vì người dùng có thể đã sử dụng cùng dữ liệu ở nơi khác.
+Stopping use of evidence does not mean keeping data indefinitely. Answers can continue causing harm if leaked, because users may have reused the same data elsewhere.
 
-### 8.1. Xác định những gì phải dọn
+### 8.1. Identifying what must be cleaned up
 
-Danh mục dữ liệu cần xem xét gồm:
+Data categories to review include:
 
-- Câu hỏi, câu trả lời, biến thể chuẩn hóa và gợi ý trả lời.
-- Hash, salt và dữ liệu so sánh phục vụ cơ chế cũ.
-- Challenge đang mở, kết quả cache và token chỉ phục vụ KBA.
-- Nội dung trong ticket, bản ghi trao đổi hoặc tệp xuất dữ liệu.
-- Bản sao lưu, bản sao phân tích và dữ liệu do nhà cung cấp giữ.
+- Questions, answers, normalized variants, and answer hints.
+- Hashes, salts, and comparison data serving the legacy mechanism.
+- Open challenges, cached outcomes, and KBA-only tokens.
+- Content in tickets, conversation transcripts, or data exports.
+- Backups, analytics copies, and data held by providers.
 
-Hash không tự làm dữ liệu trở thành vô hại. Một đáp án có miền giá trị nhỏ vẫn có thể bị thử đoán nếu kẻ tấn công lấy được hash. Không cần giải mã hay khôi phục câu trả lời để xóa chúng khỏi nơi lưu đã hết mục đích.
+Hashing does not automatically render data harmless. Answers with small value domains can still be guessed if an attacker obtains hashes. There is no need to decrypt or recover answers in order to delete them from stores whose purpose has ended.
 
-Việc bỏ KBA không mặc định yêu cầu xóa ngày sinh hoặc địa chỉ khỏi mọi hệ thống nếu các thuộc tính đó còn một mục đích nghiệp vụ hợp lệ khác. Phải phân biệt dữ liệu dùng cho cơ chế hỏi đáp với thuộc tính hồ sơ đang có chính sách riêng.
+Removing KBA does not automatically require deleting date of birth or address from all systems if those attributes still serve another valid business purpose. Data used for Q&A mechanisms must be distinguished from profile attributes governed by separate policies.
 
-### 8.2. Giữ bằng chứng vận hành tối thiểu
+### 8.2. Retaining minimal operational evidence
 
-Có thể cần lưu rằng một tài khoản đã được chuyển đổi, thời điểm ngừng chấp nhận, phương pháp đã loại bỏ và mã lý do. Thông thường không cần giữ nguyên đáp án để chứng minh sự kiện chuyển đổi.
+It may be necessary to retain that an account was migrated, cutoff timestamp, removed method, and reason code. Typically, verbatim answers do not need to be kept to prove the migration event.
 
-Nếu một hồ sơ có yêu cầu giữ dữ liệu được xác định riêng, giới hạn dữ liệu, người được truy cập và thời hạn tương ứng. Ngoại lệ lưu giữ không được biến thành ngoại lệ tiếp tục dùng đáp án để cấp quyền.
+If a record has a separately defined retention requirement, scope the data, authorized viewers, and duration accordingly. Retention exceptions must not turn into exceptions to keep using answers for authorization.
 
-Với backup chưa thể sửa riêng từng bản ghi, cần lịch hết hạn và cơ chế áp dụng lại trạng thái xóa khi phục hồi. Một lần khôi phục cơ sở dữ liệu cũ không được làm sống lại câu hỏi, endpoint hoặc quyền recovery đã loại bỏ.
+For backups that cannot be edited per record, set expiration schedules and re-apply deletion state upon restoration. Restoring an old database backup must not resurrect retired questions, endpoints, or recovery privileges.
 
-### 8.3. Kết thúc tích hợp nhà cung cấp
+### 8.3. Terminating provider integrations
 
-Dừng tạo challenge mới, thu hồi quyền tích hợp không còn cần và xác định việc xóa dữ liệu ở bên nhận. Trong giai đoạn đóng kết nối, callback muộn cần được xử lý có giới hạn và không ghi toàn bộ câu trả lời vào log lỗi.
+Stop creating new challenges, revoke unneeded integration credentials, and confirm data deletion at the receiving party. During connection shutdown, handle late callbacks within bounds and avoid logging full answers on errors.
 
-Không giữ nhà cung cấp như fallback âm thầm khi phương pháp mới bị lỗi. Nếu dịch vụ thay thế không khả dụng, chuyển sang phương án dự phòng đã được chấp nhận hoặc thông báo chưa thể hoàn tất; không tự bật lại đường yếu.
+Do not keep the provider as a silent fallback when a new method fails. If the replacement service is unavailable, switch to an accepted backup option or inform users the request cannot be completed yet; never re-enable the weak route automatically.
 
-## 9. Đo lường để phát hiện đường cấp quyền còn sót
+## 9. Measuring to detect leftover privilege-granting paths
 
-Tỷ lệ người dùng xóa câu hỏi khỏi hồ sơ không chứng minh KBA đã mất quyền cấp recovery. Cần có tín hiệu ở nơi phát hành quyền, nơi tiêu thụ quyền và các đường hỗ trợ.
+The rate of users removing questions from profiles does not prove KBA lost recovery-granting power. Signals are needed at authority issuance, authority consumption, and support paths.
 
-| Chỉ số hoặc bằng chứng | Điều cần hiểu đúng |
+| Metric or evidence | What to interpret accurately |
 | --- | --- |
-| Số recovery grant có nguồn KBA/KBV sau thời điểm ngừng chấp nhận | Phải không còn trong phạm vi đã cấm; một trường hợp phát sinh cần được điều tra |
-| Yêu cầu tới endpoint cũ | Có thể vẫn đến từ client cũ hoặc người dò API; cần biết chúng không còn cấp quyền |
-| Callback hoặc job KBA bị từ chối | Cho thấy lưu lượng cũ còn tồn tại, không nên đồng nghĩa mọi request là tấn công |
-| Người dùng có phương án recovery đủ điều kiện | Phân biệt có cấu hình với phương án còn khả dụng và đúng yêu cầu |
-| Hồ sơ cần hỗ trợ sau chuyển đổi | Dùng để cải thiện hướng dẫn và năng lực hỗ trợ, không để tự hạ yêu cầu bằng chứng |
-| Dữ liệu KBA còn trong các kho | Theo dõi phạm vi lưu giữ thực tế, kể cả bên cung cấp và backup |
+| Count of recovery grants with KBA/KBV provenance after cutoff | Must no longer occur in prohibited scope; any occurrence requires investigation |
+| Requests to legacy endpoints | May still come from old clients or API scanners; confirm they no longer grant authority |
+| Rejected KBA callbacks or jobs | Shows legacy traffic remains; does not mean every request is an attack |
+| Users with eligible recovery options | Distinguish configured options from still-usable, policy-compliant options |
+| Cases needing support after migration | Use to improve guidance and support capacity, not to relax evidence requirements |
+| KBA data remaining in stores | Track actual retention footprint, including providers and backups |
 
-Không đưa đáp án hoặc nội dung câu hỏi vào nhãn metric. Chỉ cần mã phương pháp, phiên bản chính sách, loại client và kết quả được thiết kế không làm lộ dữ liệu cá nhân.
+Do not put answers or question contents into metric labels. Method codes, policy versions, client types, and non-PII outcomes suffice.
 
-Nếu hệ thống không ghi nguồn của quyền recovery, số đếm bằng không có thể chỉ phản ánh thiếu khả năng quan sát. Khi đó cần giải quyết khoảng trống về nguồn gốc thay vì tuyên bố đã hoàn tất.
+If the system does not record provenance of recovery authority, a zero count may merely reflect a lack of observability. Fix the provenance gap rather than declaring completion.
 
-## 10. Tình huống minh họa quá trình ngừng sử dụng
+## 10. Illustrative scenario of the phase-out process
 
-Giả sử một dịch vụ có ba đường dùng KBA: web quên mật khẩu, API di động cũ và công cụ hỗ trợ. Đây là tình huống hư cấu để phân tích thiết kế.
+Suppose a service has three KBA paths: web forgot-password, legacy mobile API, and support tools. This is a fictional scenario for design analysis.
 
-### Giai đoạn đầu: giao diện mới nhưng quyền cũ còn tồn tại
+### Initial phase: new UI while legacy authority remains
 
-Web đã bỏ màn hình câu hỏi và khuyến khích tạo passkey. API di động vẫn cấp reset token khi câu trả lời đúng. Nhân viên hỗ trợ cũng có nút gỡ MFA sau cuộc gọi.
+Web removed the question screen and encourages creating passkeys. The mobile API still issues reset tokens on right answers. Support agents also have an MFA-removal button after a phone call.
 
-Dịch vụ chưa ngừng chấp nhận KBA. Người dùng có passkey vẫn có thể bị chiếm tài khoản qua nhánh recovery cũ.
+The service has not disabled KBA authorization. Users with passkeys can still suffer account takeover through the old recovery branch.
 
-### Giai đoạn chặn cấp quyền
+### Authorization-blocking phase
 
-Bộ cấp quyền ngừng nhận KBA làm bằng chứng. Endpoint cũ không còn phát hành token; công cụ hỗ trợ không thể dùng kết quả hỏi đáp để gỡ MFA. Các token chưa dùng chỉ dựa trên KBA được hủy hoặc bị chặn khi tiêu thụ.
+The authorization component stops accepting KBA as evidence. Legacy endpoints no longer issue tokens; support tools cannot use Q&A results to remove MFA. Unused KBA-only tokens are canceled or rejected on consumption.
 
-Một callback thành công đến muộn chỉ được xử lý theo chính sách đóng tích hợp. Nó không làm hồ sơ chuyển sang trạng thái được phép cấp quyền.
+A late-arriving successful callback is handled solely under integration-shutdown policy. It does not move the case into an authorized state.
 
-### Giai đoạn chuyển người dùng
+### User-migration phase
 
-Người còn phương tiện đủ điều kiện được hướng dẫn xác thực lại để thiết lập phương án recovery. Người đã mất quyền truy cập chuyển tới phương pháp được hỗ trợ hoặc quy trình ngoại lệ có căn cứ.
+Users with remaining eligible authenticators are guided to re-authenticate and set up recovery options. Users who lost access are routed to supported methods or justified exception workflows.
 
-Không cho phép người vượt qua câu hỏi cũ tự đăng ký passkey ngay. Nếu làm vậy, quá trình chuyển đổi sẽ đóng gói một lần phê duyệt yếu thành một phương tiện mới có vẻ đáng tin cậy.
+Users passing old questions are not allowed to enroll a passkey directly. Doing so would package a weak approval into a seemingly trustworthy new credential.
 
-### Giai đoạn kết thúc
+### Completion phase
 
-Dịch vụ gỡ route và tích hợp không còn dùng, cập nhật tài liệu hỗ trợ, hoàn tất xử lý dữ liệu theo chính sách và giữ ràng buộc để phiên bản phần mềm cũ không bật lại phương pháp.
+The service removes unused routes and integrations, updates support docs, completes policy-based data cleanup, and enforces constraints so older software versions cannot re-enable the method.
 
-Tỷ lệ hoàn tất recovery có thể thay đổi trong giai đoạn chuyển đổi. Nhóm vận hành cần tìm nguyên nhân như hướng dẫn khó hiểu, thiếu phương án hoặc tải hỗ trợ tăng; không dùng việc giảm tỷ lệ làm lý do tự động phục hồi KBA.
+Recovery completion rates may shift during migration. Operations teams should investigate causes such as confusing guidance, missing options, or higher support load—never using a dip in completion rate as grounds to automatically restore KBA.
 
-## 11. Điều kiện chốt và nguyên tắc rollback
+## 11. Exit criteria and rollback principles
 
-Một kế hoạch ngừng sử dụng có thể được xem là hoàn tất trong phạm vi đã xác định khi:
+A deprecation plan can be considered complete within its defined scope when:
 
-1. Không còn đăng ký mới hoặc challenge mới cho mục đích đã loại bỏ.
-2. Kết quả KBA/KBV không thể cấp quyền, bù bằng chứng thiếu hoặc đi qua nhánh hỗ trợ để thay đổi tài khoản.
-3. Hồ sơ, token, callback và session chịu ảnh hưởng đã được xử lý theo nguồn gốc và rủi ro.
-4. Người dùng có hướng dẫn và phương án xử lý phù hợp với tình trạng tài khoản.
-5. Tích hợp, quyền truy cập và dữ liệu cũ đã được dọn hoặc có phạm vi lưu giữ được xác định.
-6. Việc phục hồi backup, rollback phần mềm hoặc sự cố nhà cung cấp không tự bật lại phương pháp.
+1. No new enrollments or new challenges occur for the retired purpose.
+2. KBA/KBV results cannot grant authority, compensate for missing evidence, or bypass through support to alter accounts.
+3. Affected cases, tokens, callbacks, and sessions have been handled according to provenance and risk.
+4. Users have guidance and handling options suited to their account state.
+5. Legacy integrations, access permissions, and data have been cleaned up or given defined retention bounds.
+6. Backup restores, software rollbacks, or provider outages do not automatically re-enable the method.
 
-Rollback có thể sửa một giao diện gây nhầm lẫn, mở rộng hỗ trợ hoặc khắc phục lỗi của phương pháp mới. Nó không nên khôi phục khả năng cấp quyền bằng KBA chỉ để đưa tỷ lệ thành công về mức cũ.
+A rollback may fix a confusing UI, expand support capacity, or repair bugs in a new method. It should not restore KBA authorization capability just to bring success rates back to prior levels.
 
-Nếu một phiên bản ứng dụng cũ được triển khai lại, ràng buộc ngừng chấp nhận cần vẫn được thực thi ở tầng kiểm soát quyền. Cấu hình bảo vệ đó phải có quyền quản lý và theo dõi thay đổi phù hợp; không chỉ tồn tại như một cờ tạm trên frontend.
+If an older application build is redeployed, authorization-disabling constraints must still be enforced at the access-control layer. That protective configuration must have proper governance and change auditing—not exist solely as a temporary frontend flag.
 
-Ngừng knowledge proofing thành công nghĩa là mọi quyền khôi phục đều dựa trên phương pháp còn được chấp nhận và có nguồn gốc rõ ràng. Việc bỏ màn hình câu hỏi chỉ là một phần của kết quả đó.
+Successfully retiring knowledge proofing means all recovery authority rests on still-accepted methods with clear provenance. Removing the question screen is only one part of that outcome.

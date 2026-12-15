@@ -1,121 +1,121 @@
-# Event handler authorization — Phân quyền cho bộ xử lý message và event
+# Event handler authorization — Authorization for message and event handlers
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định truy cập dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Bài **Event handler authorization** thuộc chương **Message và event** giải thích cách bảo vệ hệ thống khi công việc được thực thi bất đồng bộ qua message broker, queue, event stream, webhook nội bộ và background worker.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions are based on **subject, action, resource, and context**. The **Event handler authorization** lesson in the **Messaging and events** chapter explains how to protect a system when work is executed asynchronously across message brokers, queues, event streams, internal webhooks, and background workers.
 
-Trong ứng dụng đồng bộ, một HTTP request thường đi qua middleware/controller trước khi cập nhật dữ liệu. Với kiến trúc event-driven, producer có thể phát message rồi kết thúc request; consumer xử lý sau đó bằng một service account hoặc workload identity. Nếu consumer tin mọi trường trong payload như `actorId`, `tenantId`, `isAdmin` hoặc `authorized=true`, một producer bị xâm phạm hay message giả có thể khiến worker thực hiện hành động ngoài quyền.
+In synchronous applications, an HTTP request typically passes through middleware/controllers before updating data. In event-driven architectures, a producer may emit a message and finish the request; a consumer processes it later using a service account or workload identity. If the consumer trusts every field in the payload such as `actorId`, `tenantId`, `isAdmin`, or `authorized=true`, a compromised producer or forged message can cause the worker to perform unauthorized actions.
 
-Ví dụ: Bob gửi yêu cầu duyệt hóa đơn `invoice_a7` trong `org_a`. API đưa một command vào queue; worker nhận command vài giây sau. Trong thời gian đó, role của Bob có thể bị thu hồi, hóa đơn có thể đã bị hủy hoặc command có thể được phát lại. Worker cần xác minh **ai yêu cầu, service nào đang thực thi, action nào được phép, tài nguyên/tenant thật, trạng thái hiện tại và bằng chứng nguồn gốc message** trước khi gây side effect.
+For example: Bob submits a request to approve invoice `invoice_a7` in `org_a`. The API puts a command onto a queue; the worker picks up the command a few seconds later. During that time, Bob's role may have been revoked, the invoice may have been cancelled, or the command may be replayed. The worker needs to verify **who requested it, which service is executing, which action is permitted, the real resource/tenant, the current state, and proof of message provenance** before causing any side effect.
 
-> **Nguyên tắc cốt lõi:** Message broker giao nhận dữ liệu; nó không tự cấp quyền nghiệp vụ. Consumer phải xác thực workload/producer, xác minh provenance và schema, ràng buộc tenant/resource, rồi áp dụng policy phù hợp **trước side effect**. Với command yêu cầu một hành động mới, kiểm tra quyền tại thời điểm thực thi. Với domain event ghi nhận một hành động đã commit, xác minh bằng chứng của quyết định tại thời điểm phát sinh và kiểm tra quyền của consumer đối với việc phản ứng tiếp theo.
+> **Core principle:** A message broker delivers data; it does not grant business authorization on its own. Consumers must authenticate the workload/producer, verify provenance and schema, bind tenant/resource, and then apply the appropriate policy **before any side effect**. For a command requesting a new action, check authorization at execution time. For a domain event recording an already-committed action, verify evidence of the decision at emission time and check the consumer's authorization for subsequent reactions.
 
-Bài này dùng SaaS nhiều tenant với workflow hóa đơn, queue và domain events. Mã TypeScript/SQL là ví dụ kiến trúc để học; interface và hạ tầng cần được hiện thực theo hệ thống thực tế.
+This lesson uses a multi-tenant SaaS with an invoice workflow, queues, and domain events. The TypeScript/SQL code consists of architectural examples for learning; interfaces and infrastructure must be implemented according to the actual system.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **command**, **domain event**, notification và message nội bộ.
-2. Phân biệt identity của producer, workload/consumer, principal gốc và actor được đại diện.
-3. Thiết kế quyền riêng cho publish, subscribe/consume, đọc resource và thực thi business action.
-4. Xác minh event envelope, issuer, tenant, aggregate, correlation, causation, schema và trạng thái commit.
-5. Không tin các claim do producer hoặc client tự điền nếu chưa được xác thực và ràng buộc với nguồn đáng tin.
-6. Quyết định khi nào phải **reauthorize theo policy hiện hành**, khi nào dùng bằng chứng authorization tại thời điểm event được commit.
-7. Áp dụng RBAC/ABAC/object-level/tenant policy, service capability, outbox/inbox, idempotency, replay protection và transactional guard.
-8. Bảo vệ retry, dead-letter queue, event replay, saga, worker và cache invalidation.
-9. Viết kiểm thử cho message giả, sai tenant, quyền bị thu hồi, duplicate, out-of-order và side effect trái quyền.
+1. Distinguish **commands**, **domain events**, notifications, and internal messages.
+2. Distinguish producer identity, workload/consumer identity, original principal, and represented actor.
+3. Design separate permissions for publishing, subscribing/consuming, reading resources, and executing business actions.
+4. Verify event envelopes, issuers, tenants, aggregates, correlation, causation, schemas, and commit status.
+5. Avoid trusting self-declared claims from producers or clients unless authenticated and bound to a trusted source.
+6. Decide when to **reauthorize under current policy** and when to use authorization evidence from the time the event was committed.
+7. Apply RBAC/ABAC/object-level/tenant policies, service capabilities, outbox/inbox, idempotency, replay protection, and transactional guards.
+8. Protect retries, dead-letter queues, event replays, sagas, workers, and cache invalidation.
+9. Write tests for forged messages, wrong tenants, revoked permissions, duplicates, out-of-order delivery, and unauthorized side effects.
 
-## 2. Command và domain event không giống nhau
+## 2. Commands and domain events are not the same
 
-Phân biệt hai dạng message là bước đầu để chọn đúng thời điểm authorization.
+Distinguishing these two message types is the first step in choosing the right authorization timing.
 
-| Loại | Ý nghĩa | Ví dụ | Điều consumer cần kiểm tra |
+| Type | Meaning | Example | What the consumer must check |
 | --- | --- | --- | --- |
-| **Command** | Yêu cầu một hành động chưa thực hiện | `ApproveInvoiceCommand` | Caller/authority, action, resource, tenant, context và trạng thái hiện tại |
-| **Domain event** | Sự kiện mô tả điều đã xảy ra/đã commit | `InvoiceApproved` | Provenance, commit evidence, event-time authorization và quyền của consumer để xử lý |
-| **Notification** | Thông báo hoặc tín hiệu hướng tới người nhận | `InvoiceReadyForReview` | Nguồn gửi, audience/recipient và quyền xem nội dung được gửi |
-| **Integration event** | Sự kiện công bố cho hệ thống khác | `InvoiceApprovedV1` | Contract, data minimization, publisher identity, consumer scope và version |
+| **Command** | Requests an action not yet performed | `ApproveInvoiceCommand` | Caller/authority, action, resource, tenant, context, and current state |
+| **Domain event** | Event describing something that already happened/committed | `InvoiceApproved` | Provenance, commit evidence, event-time authorization, and consumer permission to process |
+| **Notification** | Notification or signal directed to a recipient | `InvoiceReadyForReview` | Sender source, audience/recipient, and permission to view the sent content |
+| **Integration event** | Event published for other systems | `InvoiceApprovedV1` | Contract, data minimization, publisher identity, consumer scope, and version |
 
-### Command: consumer đang thực hiện một hành động
+### Command: the consumer is executing an action
 
 ```text
-Bob -> API: "Hãy duyệt invoice_a7"
+Bob -> API: "Approve invoice_a7"
 API -> Queue: ApproveInvoiceCommand
-Worker -> DB: chuyển invoice từ submitted sang approved
+Worker -> DB: transition invoice from submitted to approved
 ```
 
-Command có thể được phát khi Bob còn role, nhưng đến lúc worker xử lý thì Bob đã mất role hoặc invoice đã đổi trạng thái. Nếu chính sách yêu cầu quyền phải còn hiệu lực **lúc hành động được thực hiện**, worker cần đánh giá lại authority và business state trước commit. Việc API từng trả `202 Accepted` không tự chứng minh command sẽ được phép thực thi về sau.
+A command may be emitted while Bob still holds the role, but by the time the worker processes it, Bob has lost the role or the invoice has changed state. If policy requires authorization to remain valid **when the action is executed**, the worker must re-evaluate authority and business state before committing. The fact that the API previously returned `202 Accepted` does not by itself prove the command will be permitted to execute later.
 
-### Domain event: consumer đang phản ứng với một sự thật đã commit
+### Domain event: the consumer is reacting to a committed fact
 
 ```text
 Bob -> API: request approve
-API/PEP -> PDP: kiểm invoice:approve
+API/PEP -> PDP: check invoice:approve
 Transaction: invoice APPROVED + outbox InvoiceApproved
 Outbox publisher -> Broker: InvoiceApproved
-Consumer -> Email service: gửi thông báo theo policy
+Consumer -> Email service: send notification per policy
 ```
 
-`InvoiceApproved` là bằng chứng một giao dịch đã được commit theo quy trình nguồn. Consumer email **không nên tự quyết định lại rằng Bob có thể approve hay không vào thời điểm gửi email**, vì role của Bob có thể bị thu hồi sau khi giao dịch hợp lệ đã commit. Thay vào đó, consumer xác minh event là thật, đã commit, có authority evidence phù hợp, rồi kiểm tra **service có được phép gửi loại thông báo này và người nhận có được biết nội dung hay không**.
+`InvoiceApproved` is evidence that a transaction was committed through the source workflow. The email consumer **should not re-decide whether Bob can approve at the time of sending the email**, because Bob's role might have been revoked after the valid transaction committed. Instead, the consumer verifies that the event is genuine, committed, and backed by appropriate authority evidence, and then checks **whether the service is permitted to send this notification type and whether the recipient is authorized to know its contents**.
 
-Nếu consumer định tạo một side effect nghiệp vụ mới, ví dụ cấp quyền truy cập tài liệu cho người nhận hoặc xuất toàn bộ hóa đơn, đó là **action mới** và phải có authorization tương ứng. Không suy quyền mới từ việc event cũ đã hợp lệ.
+If the consumer intends to create a new business side effect—such as granting document access to the recipient or exporting the entire invoice—that is a **new action** and requires corresponding authorization. Do not infer new permissions just because the old event was valid.
 
-### Quy tắc chọn thời điểm
+### Rules for choosing timing
 
-| Câu hỏi | Command | Domain event đã commit |
+| Question | Command | Committed domain event |
 | --- | --- | --- |
-| Có yêu cầu action mới không? | Có | Không; event mô tả action đã xảy ra |
-| Kiểm quyền gốc khi nào? | Tại consumer/commit theo policy | Producer/PEP tại thời điểm business commit |
-| Consumer cần authority riêng? | Có, cho workload và action thực thi | Có, cho việc đọc/ghi/gửi/side effect mà consumer thực hiện |
-| Revoke sau khi enqueue có thể chặn không? | Có, nếu policy yêu cầu current authorization | Không tự đảo ngược event đã commit; nhưng có thể chặn hành động tiếp theo |
-| Payload là nguồn sự thật duy nhất? | Không | Không; cần provenance/commit evidence đáng tin |
+| Does it request a new action? | Yes | No; the event describes an action that already happened |
+| When is original permission checked? | At consumer/commit per policy | Producer/PEP at business commit time |
+| Does the consumer need its own authority? | Yes, for the workload and executed action | Yes, for the read/write/send/side effect the consumer performs |
+| Can revocation after enqueue block it? | Yes, if policy requires current authorization | Does not retroactively undo a committed event; can block subsequent actions |
+| Is the payload the sole source of truth? | No | No; trusted provenance/commit evidence is required |
 
-## 3. Những identity khác nhau trong event flow
+## 3. Distinct identities in an event flow
 
-Không gom mọi danh tính thành một trường `userId`:
+Do not collapse all identities into a single `userId` field:
 
-| Identity | Câu hỏi | Ví dụ |
+| Identity | Question | Example |
 | --- | --- | --- |
-| **Producer workload** | Service nào publish message? | `invoice-api` |
-| **Authenticated principal** | Ai đã đăng nhập/gửi yêu cầu gốc? | `user_bob` |
-| **Effective actor** | Hành động được thực hiện thay ai? | `human_bob` hoặc delegate hợp lệ |
-| **Consumer workload** | Service nào đang nhận và xử lý? | `invoice-worker` |
-| **Service principal** | Consumer được cấp những capability nào? | `invoice.approval-worker` |
-| **Tenant** | Dữ liệu nghiệp vụ thuộc tổ chức nào? | `org_a` |
-| **Resource/aggregate** | Đối tượng nào đang được tác động? | `invoice_a7` |
+| **Producer workload** | Which service published the message? | `invoice-api` |
+| **Authenticated principal** | Who logged in/sent the original request? | `user_bob` |
+| **Effective actor** | On whose behalf is the action performed? | `human_bob` or valid delegate |
+| **Consumer workload** | Which service is receiving and processing? | `invoice-worker` |
+| **Service principal** | What capabilities is the consumer granted? | `invoice.approval-worker` |
+| **Tenant** | Which organization owns the business data? | `org_a` |
+| **Resource/aggregate** | Which object is being acted upon? | `invoice_a7` |
 
-Ví dụ một worker có credential kỹ thuật để ghi bảng invoice. Credential đó **không có nghĩa worker được phép duyệt mọi invoice trong mọi tenant**. Nó chỉ cho phép kết nối DB ở mức hạ tầng; business authorization vẫn phải giới hạn action, tenant, resource và actor.
+For example, a worker has technical credentials to write to the invoice table. That credential **does not mean the worker is allowed to approve every invoice in every tenant**. It only allows infrastructure-level DB connectivity; business authorization must still constrain action, tenant, resource, and actor.
 
-### Workload identity phải được xác minh
+### Workload identity must be verified
 
-Consumer nên xác thực bằng cơ chế workload identity phù hợp như mTLS/service certificate, SPIFFE identity, cloud workload identity hoặc credential ngắn hạn do nền tảng cấp. Không tin `producerName` trong JSON để quyết định service nào đã gửi.
+Consumers should authenticate using an appropriate workload identity mechanism such as mTLS/service certificates, SPIFFE identities, cloud workload identities, or short-lived platform-issued credentials. Do not trust `producerName` in JSON to decide which service sent the message.
 
-Tương tự, principal gốc phải đến từ context xác thực/authorization được producer ghi nhận và bảo vệ. Trường `actorId` tự khai trong message không phải bằng chứng danh tính. Nếu có on-behalf-of hoặc delegation, cần giữ **cả workload thực thi lẫn principal được đại diện** và chain chứng minh delegation.
+Similarly, the original principal must come from the authentication/authorization context recorded and protected by the producer. A self-declared `actorId` field in the message is not proof of identity. If on-behalf-of or delegation is used, preserve **both the executing workload and the represented principal** along with the chain proving delegation.
 
-## 4. Bốn lớp quyền trong kiến trúc message
+## 4. Four authorization layers in messaging architectures
 
-Một message flow có ít nhất bốn câu hỏi độc lập:
+A message flow has at least four independent questions:
 
-1. **Publish authorization:** Producer có quyền phát event/command type này vào topic/stream này không?
-2. **Consume authorization:** Workload này có được subscribe/consume topic hoặc consumer group này không?
-3. **Business authorization:** Actor/command có được phép thực hiện action trên resource/tenant cụ thể không?
-4. **Downstream authorization:** Consumer có được đọc field, gửi notification, ghi DB, gọi API hoặc tạo artifact tiếp theo không?
+1. **Publish authorization:** Is the producer permitted to emit this event/command type to this topic/stream?
+2. **Consume authorization:** Is this workload allowed to subscribe/consume this topic or consumer group?
+3. **Business authorization:** Is the actor/command permitted to perform the action on the specific resource/tenant?
+4. **Downstream authorization:** Is the consumer allowed to read fields, send notifications, write to DB, call APIs, or create subsequent artifacts?
 
-| Lớp | Ví dụ kiểm soát | Không chứng minh điều gì? |
+| Layer | Control example | What does it NOT prove? |
 | --- | --- | --- |
-| Broker/topic ACL | `invoice-api` được publish `invoice.commands` | Bob có quyền approve invoice_a7 không |
-| Consumer group ACL | `invoice-worker` được consume command topic | Worker được phép mọi action trên payload không |
-| Domain PEP/PDP | Bob được `invoice:approve` tại `org_a` | Consumer email được gửi privateNotes cho ai |
-| Downstream PEP | Notification service được gửi template và field được phép | Recipient có quyền tải file hoặc đọc toàn bộ invoice |
+| Broker/topic ACL | `invoice-api` can publish to `invoice.commands` | Whether Bob is allowed to approve `invoice_a7` |
+| Consumer group ACL | `invoice-worker` can consume the command topic | Whether the worker is allowed any action in the payload |
+| Domain PEP/PDP | Bob is permitted `invoice:approve` in `org_a` | Who the email consumer may send `privateNotes` to |
+| Downstream PEP | Notification service may send approved template and fields | Whether the recipient has permission to download files or read the full invoice |
 
-**Broker ACL là cần thiết nhưng không đủ.** Broker thường biết workload/topic/group; nó không tự hiểu owner, role tenant, SoD, hạn mức, classification hay relationship giữa user và invoice.
+**Broker ACLs are necessary but insufficient.** Brokers typically understand workloads/topics/groups; they do not inherently understand owners, tenant roles, SoD, limits, classifications, or relationships between users and invoices.
 
-## 5. Ví dụ xuyên suốt: duyệt hóa đơn bất đồng bộ
+## 5. Running example: asynchronous invoice approval
 
-SaaS có:
+The SaaS has:
 
 ```text
 Tenant org_a:
-  Bob: finance_approver, hạn mức 50 triệu VND
+  Bob: finance_approver, limit 50 million VND
   Alice: invoice creator
   Invoice invoice_a7:
     status = submitted
@@ -128,21 +128,21 @@ Tenant org_b:
     status = submitted
 ```
 
-Chính sách minh họa:
+Illustrative policy:
 
-- `invoice:approve` chỉ dành cho approver trong đúng tenant của invoice.
-- Người duyệt không được là creator (maker–checker).
-- Hạn mức và MFA phải hợp lệ.
-- Invoice phải đang `submitted` và chưa bị hủy/duyệt.
-- Worker được phép xử lý `ApproveInvoiceCommand` trong scope đã cấu hình; service capability không tự mở tenant khác.
-- Sau khi commit, event `InvoiceApproved` chỉ mang dữ liệu cần cho consumer.
-- Consumer email được gửi thông báo tới recipient đã xác minh, nhưng không tự cấp quyền đọc content.
+- `invoice:approve` is only for approvers in the invoice's exact tenant.
+- The approver must not be the creator (maker–checker).
+- Approval limits and MFA must be valid.
+- The invoice must be `submitted` and not cancelled/approved.
+- The worker is allowed to handle `ApproveInvoiceCommand` within its configured scope; service capabilities never open other tenants automatically.
+- After commit, the `InvoiceApproved` event carries only data needed by consumers.
+- The email consumer may send notifications to verified recipients, but does not grant content read permissions automatically.
 
-Nếu Lan@org_b gửi command cho `invoice_a7`, worker không được lấy role approver của tenant B để cho phép. Nếu Bob gửi command hợp lệ nhưng sau đó bị revoke, quyết định xử lý phụ thuộc policy command đã công bố: ví dụ bài chọn **reauthorize tại lúc commit**.
+If Lan@org_b sends a command for `invoice_a7`, the worker must not use her tenant B approver role to permit it. If Bob sends a valid command but is later revoked, handling depends on the published command policy: for example, this lesson chooses **reauthorization at commit time**.
 
-## 6. Message envelope: provenance, scope và correlation
+## 6. Message envelope: provenance, scope, and correlation
 
-Một envelope chuẩn hóa có thể chứa:
+A standardized envelope might contain:
 
 ```json
 {
@@ -184,93 +184,93 @@ Một envelope chuẩn hóa có thể chứa:
 }
 ```
 
-Đây là **envelope minh họa**, không phải chuẩn chung. Trường `authorization` chỉ là bằng chứng nếu được phát hành trong một boundary tin cậy và được bảo vệ toàn vẹn; một producer không đáng tin có thể tự ghi `effect=Permit`. Consumer phải xác minh provenance/attestation hoặc tra cứu decision record/outbox đáng tin, đồng thời kiểm business state theo semantics event.
+This is an **illustrative envelope**, not a universal standard. The `authorization` field is only evidence if issued within a trust boundary and integrity-protected; an untrusted producer could write `effect=Permit` itself. Consumers must verify provenance/attestation or look up trusted decision records/outbox entries, while also checking business state according to event semantics.
 
-### Các trường quan trọng
+### Key fields
 
-| Field | Mục đích | Kiểm tra |
+| Field | Purpose | Checks |
 | --- | --- | --- |
-| `eventId` | Định danh duy nhất, dedupe | Unique trong phạm vi hệ thống phát hành |
-| `messageType/schemaVersion` | Chọn contract/handler | Allowlist type/version, runtime validation |
-| `producer.workloadId` | Attribution service | Lấy từ transport identity hoặc attestation |
-| `tenantId` | Scope nghiệp vụ | Đối chiếu aggregate/resource thật |
-| `aggregate.id/version` | Đối tượng và thứ tự thay đổi | Kiểm tenant, version, duplicate/stale |
-| `actor` | Người yêu cầu/được đại diện | Xác minh từ auth context/decision record |
-| `action` | Action gốc hoặc action được yêu cầu | Map tới policy action rõ ràng |
-| `authorization` | Decision/policy tại thời điểm gốc | Xác minh nguồn, version, resource, tenant, outcome |
-| `correlationId/causationId` | Truy vết request/chain | Không dùng thay authorization |
-| `occurredAt/publishedAt` | Thời điểm nghiệp vụ và publish | Không tin clock client; bảo toàn provenance |
+| `eventId` | Unique identifier, deduplication | Unique within the issuing system scope |
+| `messageType/schemaVersion` | Select contract/handler | Allowlist type/version, runtime validation |
+| `producer.workloadId` | Service attribution | Derived from transport identity or attestation |
+| `tenantId` | Business scope | Cross-check against actual aggregate/resource |
+| `aggregate.id/version` | Target object and change ordering | Check tenant, version, duplicate/stale |
+| `actor` | Requester/represented principal | Verify from auth context/decision record |
+| `action` | Original or requested action | Map to an explicit policy action |
+| `authorization` | Decision/policy at origin time | Verify source, version, resource, tenant, outcome |
+| `correlationId/causationId` | Request/chain tracing | Never use as a substitute for authorization |
+| `occurredAt/publishedAt` | Business and publish timestamps | Do not trust client clocks; preserve provenance |
 
-**Không đưa access token, cookie, mật khẩu, CSRF token, private key hoặc credential vào message.** Token sống lâu trong queue, log, retry và DLQ dễ bị lộ; truyền danh tính/decision reference tối thiểu và để consumer xác minh qua cơ chế tin cậy.
+**Never put access tokens, cookies, passwords, CSRF tokens, private keys, or credentials into messages.** Long-lived tokens in queues, logs, retries, and DLQs are easily exposed; pass minimal identity/decision references and let consumers verify via trusted mechanisms.
 
-## 7. Payload không tự trở thành dữ liệu đáng tin
+## 7. Payloads do not become trusted data automatically
 
-Ngay cả khi broker chỉ nhận workload đã xác thực, các field nghiệp vụ vẫn cần validate:
+Even when the broker only accepts authenticated workloads, business fields still require validation:
 
-- `tenantId` phải khớp tenant của aggregate/resource trong DB hoặc event store.
-- `aggregate.id` phải tồn tại trong tenant được xác minh và đúng loại resource.
-- `actorId` phải khớp actor trong decision/command provenance.
-- `amountVnd` không được dùng để thay amount authoritative trong DB khi policy yêu cầu giá trị hiện tại.
-- `status` trong command không được caller dùng để buộc server chuyển trạng thái.
-- `schemaVersion` phải được validate; field lạ hoặc type không hỗ trợ không được silently diễn giải theo quyền cao hơn.
-- Text, URL, HTML, filename và metadata vẫn là input không đáng tin cho SQL, template, log và notification.
+- `tenantId` must match the aggregate/resource tenant in the DB or event store.
+- `aggregate.id` must exist in the verified tenant and have the expected resource type.
+- `actorId` must match the actor in the verified decision/command provenance.
+- `amountVnd` must not replace the authoritative DB amount when policy requires the current value.
+- `status` in a command must not be used by the caller to force a state transition on the server.
+- `schemaVersion` must be validated; unknown fields or unsupported types must never be silently interpreted with elevated privileges.
+- Text, URLs, HTML, filenames, and metadata remain untrusted input for SQL, templates, logs, and notifications.
 
-**Message đã ký không có nghĩa mọi nội dung đều hợp lệ về nghiệp vụ.** Chữ ký/provenance chứng minh nguồn và tính toàn vẹn theo mô hình khóa; schema validation, resource lookup và policy vẫn cần thiết.
+**A signed message does not mean all contents are valid business-wise.** Signatures/provenance prove origin and integrity under the key model; schema validation, resource lookup, and policy checks are still necessary.
 
-## 8. Xác minh producer, broker và consumer
+## 8. Verifying producer, broker, and consumer
 
-Một luồng bảo vệ có thể chia:
+A defense flow can be divided as follows:
 
 ```mermaid
 flowchart TD
   A["Producer workload"] --> B["Broker authentication"]
-  B --> C{"Producer được publish type/topic?"}
-  C -->|Không| X["Reject publish + audit"]
-  C -->|Có| D["Broker ACL / topic"]
+  B --> C{"Is producer allowed to publish type/topic?"}
+  C -->|No| X["Reject publish + audit"]
+  C -->|Yes| D["Broker ACL / topic"]
   D --> E["Consumer workload authentication"]
-  E --> F{"Được consume topic/group?"}
-  F -->|Không| Y["Không giao/không xử lý"]
-  F -->|Có| G["Verify envelope + schema + provenance"]
-  G --> H{"Message hợp lệ và đúng tenant/resource?"}
-  H -->|Không| Z["Reject/quarantine/DLQ theo policy"]
-  H -->|Có| I["Business PEP/PDP theo command/event semantics"]
+  E --> F{"Allowed to consume topic/group?"}
+  F -->|No| Y["Do not deliver/process"]
+  F -->|Yes| G["Verify envelope + schema + provenance"]
+  G --> H{"Message valid and correct tenant/resource?"}
+  H -->|No| Z["Reject/quarantine/DLQ per policy"]
+  H -->|Yes| I["Business PEP/PDP per command/event semantics"]
   I --> J{"Permit/valid event?"}
-  J -->|Không| K["Không side effect; audit"]
-  J -->|Có| L["Transaction/inbox/idempotency"]
+  J -->|No| K["No side effect; audit"]
+  J -->|Yes| L["Transaction/inbox/idempotency"]
   L --> M["Business outcome + outbox"]
 ```
 
-### Cần kiểm soát ở broker
+### Controls needed at the broker
 
-- Authentication của producer và consumer bằng workload identity.
-- ACL publish theo topic/namespace và message type khi broker hỗ trợ.
-- ACL subscribe/consume theo consumer group.
-- Phân quyền quản trị topic, retention, replay, purge và DLQ riêng.
-- TLS/mTLS, mã hóa khi lưu nếu yêu cầu, secret rotation và network boundary.
-- Rate/size quota, schema registry permissions và audit thay đổi ACL.
+- Producer and consumer authentication via workload identity.
+- Publish ACLs by topic/namespace and message type when supported by the broker.
+- Subscribe/consume ACLs by consumer group.
+- Separate administrative permissions for topics, retention, replay, purge, and DLQs.
+- TLS/mTLS, encryption at rest if required, secret rotation, and network boundaries.
+- Rate/size quotas, schema registry permissions, and auditing of ACL changes.
 
-### Cần kiểm soát ở ứng dụng
+### Controls needed in the application
 
-- Kiểm message type/schema/version và provenance.
-- Kiểm tenant/resource/action và nguồn authorization.
-- Kiểm idempotency, state transition, version và side effect.
-- Áp field-level/data minimization khi consumer đọc hoặc phát dữ liệu tiếp.
-- Audit business decision/outcome và xử lý poison message an toàn.
+- Verify message type/schema/version and provenance.
+- Verify tenant/resource/action and authorization source.
+- Check idempotency, state transitions, versions, and side effects.
+- Apply field-level controls/data minimization when consumers read or re-emit data.
+- Audit business decisions/outcomes and handle poison messages safely.
 
-## 9. PEP/PDP/PIP trong consumer
+## 9. PEP/PDP/PIP in consumers
 
-Consumer handler là một **điểm thực thi chính sách**. Tùy kiến trúc:
+A consumer handler is a **policy enforcement point**. Depending on the architecture:
 
-- **PEP:** handler/service command, nơi dừng xử lý khi không đủ quyền.
-- **PDP:** authorization service hoặc policy module đánh giá action.
-- **PIP:** identity, membership, resource, tenant, owner, ACL, trạng thái và context.
-- **PAP:** policy và version được quản lý tập trung.
-- **Broker ACL:** lớp bảo vệ transport độc lập với business PDP.
+- **PEP:** handler/command service, where execution stops when permissions are insufficient.
+- **PDP:** authorization service or policy module evaluating the action.
+- **PIP:** identity, membership, resource, tenant, owner, ACL, state, and context.
+- **PAP:** centrally managed policies and versions.
+- **Broker ACL:** transport protection layer independent of the business PDP.
 
-Không để code consumer làm kiểu:
+Do not write consumer code like this:
 
 ```ts
-// PHẢN MẪU: tin payload tự nhận đã được phép.
+// ANTI-PATTERN: trusting a self-declared authorized flag in the payload.
 async function handleMessage(message: any) {
   if (message.authorized === true) {
     await invoices.approve(message.invoiceId);
@@ -278,64 +278,64 @@ async function handleMessage(message: any) {
 }
 ```
 
-Một boolean do producer/client gửi không chứng minh actor, tenant, resource, policy version hoặc commit outcome. Thay vào đó, handler phải dùng verified workload context, provenance và nguồn dữ liệu có thẩm quyền.
+A boolean sent by a producer/client does not prove actor, tenant, resource, policy version, or commit outcome. Instead, handlers must use verified workload context, provenance, and authoritative data sources.
 
-## 10. Quyết định cho command tại thời điểm thực thi
+## 10. Decisions for commands at execution time
 
-Với command, consumer cần xác minh:
+For commands, consumers must verify:
 
-1. Message đến từ producer được phép gửi command type.
-2. Principal gốc đã xác thực và có thể truy vết.
-3. Actor/delegation chain hợp lệ, chưa bị revoke theo policy.
-4. Tenant/resource thật khớp command.
-5. Action mapping chính xác, không lấy từ một chuỗi tùy ý trong payload.
-6. Permission hiện hành, role/ACL/ABAC, SoD và explicit deny.
-7. Business state/version cho phép transition.
-8. Consumer workload có capability thực hiện operation trong scope.
-9. Mọi guard còn đúng tại commit.
+1. The message comes from a producer permitted to send that command type.
+2. The original principal is authenticated and traceable.
+3. The actor/delegation chain is valid and unrevoked per policy.
+4. The actual tenant/resource matches the command.
+5. Action mapping is exact, not taken from an arbitrary string in the payload.
+6. Current permissions, roles/ACL/ABAC, SoD, and explicit denies.
+7. Business state/version allows the transition.
+8. The consumer workload has capability to execute the operation within scope.
+9. All guards remain true at commit.
 
-### Policy-time semantics cần được công bố
+### Policy-time semantics must be published
 
-Một số command có thể được chấp nhận theo **authority snapshot tại lúc enqueue** nếu nghiệp vụ cần bảo toàn quyết định ban đầu. Nhưng đó phải là thiết kế rõ:
+Some commands may be accepted under an **authority snapshot at enqueue time** if the business needs to preserve the initial decision. However, that must be an explicit design:
 
-- Producer phát hành attestation bất biến gắn với command ID, actor, action, resource, tenant, policy version, expiry và decision.
-- Consumer xác minh attestation, issuer và scope; không tin JSON tự khai.
-- Chính sách nêu rõ revoke sau enqueue có chặn command hay không.
-- Các điều kiện bắt buộc tại commit (ví dụ state, tenant, SoD hoặc fraud hold) vẫn được kiểm.
-- Capability không được mở rộng sang resource/action khác và có thời hạn/khả năng thu hồi phù hợp.
+- The producer issues an immutable attestation bound to command ID, actor, action, resource, tenant, policy version, expiry, and decision.
+- The consumer verifies the attestation, issuer, and scope; do not trust self-declared JSON.
+- Policy explicitly states whether post-enqueue revocation blocks the command or not.
+- Mandatory commit-time conditions (e.g., state, tenant, SoD, or fraud holds) are still checked.
+- Capabilities must not expand to other resources/actions and must have appropriate expiration/revocation controls.
 
-Bài này chọn **reauthorize current authority tại lúc commit** cho command duyệt hóa đơn. Vì vậy role bị thu hồi trước khi worker commit thì command không được thực hiện. Một hệ thống chọn snapshot semantics phải giải thích và test chính sách khác; không để hành vi tùy ý theo từng worker.
+This lesson chooses **reauthorizing current authority at commit time** for the invoice approval command. Therefore, if a role is revoked before the worker commits, the command is not executed. Systems choosing snapshot semantics must explain and test the different policy; never leave behavior arbitrary per worker.
 
-## 11. Domain event: kiểm chứng quyết định đã xảy ra
+## 11. Domain events: verifying a decision already occurred
 
-Với domain event, producer thường phát event **sau business commit**. Consumer cần:
+For domain events, producers typically emit events **after business commit**. Consumers must:
 
-- Xác thực producer/event stream được phép phát event type đó.
-- Xác minh event được tạo từ transaction đã commit (ví dụ outbox cùng transaction hoặc event store authoritative).
-- Kiểm tra tenant, aggregate ID/version, event ID và provenance.
-- Xác minh authorization attestation/decision record tại thời điểm action gốc nếu policy yêu cầu audit.
-- Không diễn giải event thành command mới vượt quá semantics của nó.
-- Kiểm tra consumer có được phép đọc field và thực hiện side effect của riêng nó hay không.
+- Authenticate that the producer/event stream is permitted to emit that event type.
+- Verify the event was created from a committed transaction (e.g., transactional outbox or authoritative event store).
+- Check tenant, aggregate ID/version, event ID, and provenance.
+- Verify authorization attestation/decision record at the time of the original action if policy requires it for audit.
+- Never interpret an event as a new command beyond its semantics.
+- Check whether the consumer is permitted to read fields and perform its own side effects.
 
-### Không reauthorize quá khứ một cách máy móc
+### Do not mechanically reauthorize the past
 
-Giả sử Bob đã duyệt invoice hợp lệ lúc 08:30; role của Bob bị thu hồi lúc 08:35; event được giao cho reporting consumer lúc 08:36. Consumer không nên từ chối ghi nhận **sự kiện đã commit** chỉ vì Bob không còn role ở 08:36. Nếu làm vậy, hệ thống sẽ làm sai lịch sử nghiệp vụ.
+Suppose Bob validly approved an invoice at 08:30; Bob's role is revoked at 08:35; the event is delivered to the reporting consumer at 08:36. The consumer should not reject recording the **committed event** just because Bob no longer has the role at 08:36. Doing so would corrupt business history.
 
-Tuy nhiên, nếu consumer định gửi toàn bộ invoice và private notes cho một email recipient, phải kiểm tra quyền/consent/audience **hiện hành** đối với thông tin gửi ra. Bằng chứng Bob được phép approve không cấp cho recipient quyền đọc dữ liệu.
+However, if the consumer intends to send the entire invoice and private notes to an email recipient, **current** permission/consent/audience rules must be checked for the outgoing information. Proof that Bob was allowed to approve does not grant the recipient permission to read the data.
 
-### Ba trạng thái phải tách
+### Three states that must be separated
 
-| Trạng thái | Ý nghĩa | Hành vi |
+| State | Meaning | Behavior |
 | --- | --- | --- |
-| `COMMAND_AUTHORIZED_AND_COMMITTED` | Command đã được phép và business transaction commit | Phát domain event/outbox |
-| `EVENT_PROVENANCE_VALID` | Event hợp lệ, có bằng chứng commit | Consumer có thể xử lý theo quyền riêng của mình |
-| `CONSUMER_ACTION_DENIED` | Consumer không có quyền thực hiện downstream action | Không gửi/ghi/xuất; giữ event theo policy retry/DLQ |
+| `COMMAND_AUTHORIZED_AND_COMMITTED` | Command was authorized and the business transaction committed | Emit domain event/outbox |
+| `EVENT_PROVENANCE_VALID` | Event is valid with commit evidence | Consumer may process according to its own permissions |
+| `CONSUMER_ACTION_DENIED` | Consumer lacks permission for the downstream action | Do not send/write/export; handle event per retry/DLQ policy |
 
-Một event provenance hợp lệ không tự biến mọi downstream operation thành được phép.
+Valid event provenance does not automatically make every downstream operation permitted.
 
-## 12. Ví dụ command handler bằng TypeScript
+## 12. TypeScript command handler example
 
-Mô hình rút gọn:
+Simplified model:
 
 ```ts
 type ApproveInvoiceCommand = {
@@ -370,12 +370,12 @@ type CommandDecision =
 const MAX_APPROVAL_VND = 50000000n;
 ```
 
-Các kiểu trên mô tả contract đã parse; broker message đầu vào vẫn là `unknown` và phải validate runtime trước khi ép kiểu. `actorPrincipalId` trong command phải được đối chiếu với provenance/decision record đã xác minh, không tự tin vì có trong JSON.
+These types describe parsed contracts; incoming broker messages remain `unknown` and must undergo runtime validation before casting. `actorPrincipalId` in the command must be cross-checked against verified provenance/decision records, never trusted merely because it appears in JSON.
 
-### Handler minh họa
+### Illustrative handler
 
 ```ts
-// Pseudocode: dependencies là interface ứng dụng, không phải thư viện sẵn có.
+// Pseudocode: dependencies are application interfaces, not ready-made libraries.
 async function handleApproveInvoiceCommand(
   rawMessage: unknown,
   workload: WorkloadIdentity
@@ -464,19 +464,19 @@ async function handleApproveInvoiceCommand(
 }
 ```
 
-Đây là **pseudocode kiến trúc**. Những interface `parseApproveInvoiceCommand`, `commandProvenance`, `authorization`, `tx.approveInvoiceWithGuards`, `brokerPolicy` và audit cần được hiện thực. Các điểm bắt buộc:
+This is **architectural pseudocode**. Interfaces such as `parseApproveInvoiceCommand`, `commandProvenance`, `authorization`, `tx.approveInvoiceWithGuards`, `brokerPolicy`, and auditing must be implemented. Mandatory points:
 
-- Không lấy `tenantId` từ command làm bằng chứng; phải đối chiếu invoice/aggregate thật.
-- Không cho payload đổi action thành một action worker có đặc quyền cao hơn.
-- Worker workload cần capability riêng cho đúng command topic và business operation.
-- Authorization current-time được đánh giá theo policy của bài; commit guard phải bảo vệ role/revision/state/SoD thay đổi đồng thời.
-- DB state và outbox phải commit nguyên tử; nếu rollback thì không phát `InvoiceApproved`.
-- Command bị từ chối không được ghi side effect nghiệp vụ, nhưng cần audit/quarantine phù hợp.
-- Lỗi PIP/PDP không được chuyển thành `Permit`; retry chỉ theo error classification, không retry vô hạn hoặc bỏ qua policy.
+- Do not treat `tenantId` from the command as proof; cross-check against the actual invoice/aggregate.
+- Do not let the payload switch the action to a higher-privileged worker action.
+- The worker workload needs its own capability for the exact command topic and business operation.
+- Current-time authorization is evaluated per the lesson's policy; commit guards must protect against concurrent changes to roles/revisions/state/SoD.
+- DB state and outbox must commit atomically; if rolled back, do not emit `InvoiceApproved`.
+- Rejected commands must record no business side effects, but require appropriate auditing/quarantine.
+- PIP/PDP errors must not turn into `Permit`; retry only per error classification, without infinite retries or bypassing policy.
 
-## 13. Ví dụ domain event consumer
+## 13. Domain event consumer example
 
-Consumer thông báo có nhiệm vụ gửi **một thông báo tối thiểu** khi invoice đã được duyệt. Nó không thực hiện lại việc approve.
+The notification consumer is responsible for sending **a minimal notification** once an invoice has been approved. It does not re-execute the approval itself.
 
 ```ts
 type InvoiceApprovedEvent = {
@@ -534,7 +534,7 @@ async function handleInvoiceApprovedNotification(
     notificationType: "approval-complete"
   });
 
-  // Chỉ gửi nội dung tối thiểu; không đính kèm invoice/private notes.
+  // Send minimal content only; do not attach invoice or private notes.
   for (const recipient of recipients) {
     await recipientPolicy.requirePermit({
       recipientId: recipient.id,
@@ -551,39 +551,39 @@ async function handleInvoiceApprovedNotification(
 }
 ```
 
-Đây là pseudocode. `eventVerifier` cần xác minh outbox/event-store record có thẩm quyền, đối chiếu **actor, action, tenant, aggregate, version và decision ID** với bản ghi gốc, không chỉ đọc một field `committed=true` do message tự khai. `producerWorkload: "invoice-api"` là allowlist cấu hình; implementation phải ràng buộc nó với provenance của outbox hoặc publisher identity/attestation đã xác minh, không coi literal trong code là bằng chứng từ broker. `recipientPolicy` phải lấy audience từ nguồn tin cậy; không nhận danh sách email bất kỳ từ payload. Nếu notification chứa amount, vendor, line items hoặc link download, từng field/recipient cần policy tương ứng.
+This is pseudocode. `eventVerifier` must verify the authoritative outbox/event-store record, cross-checking **actor, action, tenant, aggregate, version, and decision ID** against the source record rather than merely reading a self-declared `committed=true` field in the message. `producerWorkload: "invoice-api"` is a configuration allowlist; the implementation must bind it to outbox provenance or verified publisher identity/attestation, rather than treating a string literal in code as proof from the broker. `recipientPolicy` must derive the audience from a trusted source; never accept arbitrary email lists from the payload. If a notification includes amounts, vendor details, line items, or download links, each field/recipient requires corresponding policy checks.
 
-**Không re-check Bob có còn role approve ở thời điểm consumer gửi email** chỉ để quyết định event lịch sử có hợp lệ không. Nhưng service notifier và recipient vẫn phải có quyền hiện hành đối với downstream action/data. Đây là ranh giới quan trọng giữa event-time authorization và consumer-time authorization.
+**Do not re-check whether Bob still holds the approval role at the time the consumer sends email** merely to decide if the historical event is valid. However, the notifier service and recipients must still have current permission for downstream actions/data. This is the crucial boundary between event-time authorization and consumer-time authorization.
 
-## 14. Tenant isolation trong topic, partition và handler
+## 14. Tenant isolation in topics, partitions, and handlers
 
-Một topic `invoice.events` có thể chứa event từ nhiều tenant. Partition key `tenantId` hỗ trợ ordering/scale nhưng **không phải authorization**.
+A topic `invoice.events` may contain events from multiple tenants. A partition key `tenantId` supports ordering/scaling but **is not authorization**.
 
-### Những điều cần bảo đảm
+### Guarantees to enforce
 
-- Producer chỉ phát event cho tenant/resource mà nó có authority.
-- Envelope tenant khớp aggregate tenant được xác minh; không lấy tenant header tùy ý.
-- Consumer query dữ liệu bằng cặp `(tenantId, aggregateId)` hoặc khóa duy nhất đã xác minh.
-- Broker/topic ACL giới hạn workload được publish/consume; business PEP vẫn kiểm tenant/action.
-- Event filter theo tenant ở broker chỉ là tối ưu, không thay consumer-side verification.
-- Không ghi dữ liệu tenant B vào cache/key/index dùng chung cho tenant A.
-- Nếu dùng topic riêng theo tenant, việc đoán tên topic không được cấp quyền; ACL và workload scope vẫn bắt buộc.
-- DLQ, replay tool, schema registry và console quản trị cũng cần phân quyền tenant/role phù hợp.
+- Producers only emit events for tenants/resources over which they have authority.
+- Envelope tenant matches the verified aggregate tenant; do not accept arbitrary tenant headers.
+- Consumers query data using the verified `(tenantId, aggregateId)` pair or verified unique key.
+- Broker/topic ACLs restrict which workloads may publish/consume; business PEPs still verify tenant/action.
+- Broker-side tenant event filtering is only an optimization, never a replacement for consumer-side verification.
+- Never write tenant B data into a shared cache/key/index under tenant A.
+- If using per-tenant topics, guessing a topic name must not grant permission; ACLs and workload scopes remain mandatory.
+- DLQs, replay tools, schema registries, and admin consoles also require appropriate tenant/role authorization.
 
-### Anti-pattern: tenant từ message body
+### Anti-pattern: tenant from the message body
 
 ```ts
-// SAI: message tự nhận org_a nên worker query theo org_a.
+// WRONG: the message self-declares org_a so the worker queries org_a.
 const invoice = await db.invoices.findById(
   message.tenantId, message.invoiceId
 );
 ```
 
-Đây vẫn sai nếu message không được xác thực và ràng buộc với command/event hợp lệ. **Verified tenant** cần đến từ authenticated producer/attestation và được đối chiếu với resource store. Nếu mismatch, reject/quarantine và audit; không tự chuyển sang tenant khác để “tìm cho được”.
+This remains wrong if the message is unauthenticated and unbound to a valid command/event. **Verified tenant** must come from an authenticated producer/attestation and be cross-checked against the resource store. On mismatch, reject/quarantine and audit; never fall back to searching other tenants "until found".
 
-## 15. Event type và action mapping phải allowlist
+## 15. Event types and action mappings must be allowlisted
 
-Không cho producer chỉ định handler hay method tùy ý:
+Never let producers specify arbitrary handlers or methods:
 
 ```json
 {
@@ -593,7 +593,7 @@ Không cho producer chỉ định handler hay method tùy ý:
 }
 ```
 
-Consumer phải map **message type đã đăng ký** tới handler cố định:
+Consumers must map **registered message types** to fixed handlers:
 
 ```ts
 const handlers = {
@@ -603,11 +603,11 @@ const handlers = {
 } as const;
 ```
 
-Runtime parser phải reject type không hỗ trợ, version không hỗ trợ và payload sai schema. Không dùng `eval`, dynamic import từ payload, tên class tự do hoặc reflection để gọi một service method theo chuỗi không được allowlist.
+Runtime parsers must reject unsupported types, unsupported versions, and invalid schemas. Never use `eval`, dynamic imports from payloads, arbitrary class names, or reflection to invoke service methods from non-allowlisted strings.
 
-### Event type permission
+### Event type permissions
 
-Một workload được consume `InvoiceApproved` không có nghĩa nó được consume `PayrollChanged`. Định nghĩa quyền theo:
+A workload allowed to consume `InvoiceApproved` is not automatically allowed to consume `PayrollChanged`. Define permissions by:
 
 ```text
 service identity
@@ -617,11 +617,11 @@ service identity
   + permitted consumer operation
 ```
 
-Nếu một topic chứa nhiều loại event, consumer phải kiểm message type **trước** deserialize sâu hoặc dispatch. Broker schema registry ACL có thể giới hạn schema publication; handler vẫn phải kiểm type/version.
+If a topic carries multiple event types, consumers must check the message type **before** deep deserialization or dispatch. Broker schema registry ACLs can restrict schema publication; handlers must still verify type/version.
 
-## 16. Data minimization: message không phải bản sao database
+## 16. Data minimization: messages are not database replicas
 
-Một payload quá rộng:
+An overly broad payload:
 
 ```json
 {
@@ -638,41 +638,41 @@ Một payload quá rộng:
 }
 ```
 
-Queue có retention, replication, replay, consumer logs và DLQ. Payload càng rộng thì phạm vi rò rỉ càng lớn.
+Queues have retention, replication, replay, consumer logs, and DLQs. The broader the payload, the wider the blast radius of exposure.
 
-### Nên gửi gì?
+### What should be sent?
 
-- ID event và aggregate/resource.
-- Tenant đã được xác minh và version.
-- Action/event type cùng schema version.
-- Actor reference và decision reference nếu cần audit.
-- Correlation/causation ID.
-- Các snapshot field **tối thiểu** mà consumer thực sự cần và được phép sử dụng.
+- Event and aggregate/resource IDs.
+- Verified tenant and version.
+- Action/event type along with schema version.
+- Actor reference and decision reference if needed for audit.
+- Correlation/causation IDs.
+- **Minimal** snapshot fields that the consumer genuinely needs and is authorized to use.
 
-### Khi nào dùng snapshot, khi nào load lại resource?
+### When to use a snapshot vs. reloading the resource?
 
-| Nhu cầu | Cách phù hợp | Rủi ro cần quản lý |
+| Need | Appropriate approach | Risks to manage |
 | --- | --- | --- |
-| Gửi thông báo “invoice đã duyệt” | ID + status/event facts tối thiểu | Recipient authorization và nội dung email |
-| Báo cáo tại thời điểm event | Snapshot field đã được phê duyệt | Integrity, data classification, retention |
-| Thực hiện command approve | Load current resource/state và reauthorize | TOCTOU, consistency |
-| Rebuild projection | Trusted event history có schema/provenance | Replay, tenant scope, version |
-| Tạo export | Load authorized fields tại thời điểm export hoặc capability được giới hạn | Current permission, output/download policy |
+| Send "invoice approved" notification | ID + minimal status/event facts | Recipient authorization and email contents |
+| Point-in-time reporting at event time | Approved snapshot fields | Integrity, data classification, retention |
+| Execute approve command | Load current resource/state and reauthorize | TOCTOU, consistency |
+| Rebuild projection | Trusted event history with schema/provenance | Replay, tenant scope, version |
+| Generate export | Load authorized fields at export time or bounded capability | Current permission, output/download policy |
 
-**Không load lại dữ liệu bằng quyền service account rộng rồi serialize tất cả.** Consumer phải có field projection và action scope riêng.
+**Do not reload data using broad service account privileges and serialize everything.** Consumers must have dedicated field projections and action scopes.
 
-## 17. Outbox pattern: phát event sau commit
+## 17. Outbox pattern: emitting events after commit
 
-Một lỗi phổ biến là publish event trước khi DB commit:
+A common bug is publishing an event before the DB transaction commits:
 
 ```text
-1. Worker publish InvoiceApproved.
-2. DB transaction rollback.
-3. Consumer gửi email "Invoice đã duyệt".
-4. DB vẫn submitted.
+1. Worker publishes InvoiceApproved.
+2. DB transaction rolls back.
+3. Consumer sends "Invoice approved" email.
+4. DB still shows submitted.
 ```
 
-Đây là event sai về business outcome. **Transactional outbox** giải quyết bằng cách ghi trạng thái nghiệp vụ và event record trong cùng transaction:
+This is a false event about the business outcome. The **transactional outbox** solves this by writing business state and the event record in the same transaction:
 
 ```mermaid
 flowchart TD
@@ -686,22 +686,22 @@ flowchart TD
   G --> H["Authorized consumers"]
 ```
 
-Nếu transaction rollback, cả business update và outbox record đều rollback. Publisher đọc outbox và gửi lại khi lỗi; vì broker có thể nhận duplicate, consumer vẫn phải idempotent.
+If the transaction rolls back, both the business update and outbox record roll back together. The publisher reads the outbox and retries on failure; because the broker may receive duplicates, consumers must still be idempotent.
 
-### Outbox không tự bảo vệ quyền
+### Outbox does not enforce permissions on its own
 
-- PEP/PDP vẫn phải kiểm trước command commit.
-- Outbox publisher workload chỉ được publish đúng event/topic scope.
-- Outbox record phải được tạo bởi trusted domain transaction, không cho client ghi trực tiếp.
-- Event envelope phải gắn tenant/resource/version/decision evidence.
-- Publisher không được biến một row do tenant khác tạo thành event có issuer tùy ý.
-- Quyền đọc/retention/purge của bảng outbox cũng cần giới hạn.
+- PEP/PDP must still evaluate before command commit.
+- The outbox publisher workload may only publish within its authorized event/topic scope.
+- Outbox records must be created by trusted domain transactions, never written directly by clients.
+- Event envelopes must attach tenant/resource/version/decision evidence.
+- Publishers must never turn a row created by one tenant into an event with an arbitrary issuer.
+- Read/retention/purge permissions on the outbox table also need restriction.
 
-## 18. Inbox, idempotency và chống xử lý lặp
+## 18. Inbox, idempotency, and duplicate suppression
 
-Message broker thường cung cấp delivery semantics như at-least-once; cùng một event có thể tới nhiều lần. Không giả định handler chỉ chạy một lần.
+Message brokers commonly provide at-least-once delivery semantics; the same event may arrive multiple times. Never assume a handler runs only once.
 
-Một inbox:
+An inbox table:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -714,7 +714,7 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-Ví dụ xử lý:
+Processing example:
 
 ```ts
 async function processOnce(
@@ -733,70 +733,70 @@ async function processOnce(
 }
 ```
 
-`processOnce` phải chạy trong transaction thích hợp **cùng với business side effect**. Nếu đánh dấu processed trước khi gửi/ghi nhưng side effect thất bại, event có thể bị mất. Nếu side effect commit mà inbox không commit, event có thể bị xử lý lặp. Với side effect external (email/payment/API), cần idempotency key phía đích hoặc transactional workflow/reconciliation; inbox đơn lẻ không tạo exactly-once end-to-end.
+`processOnce` must run inside the appropriate transaction **alongside the business side effect**. If marked processed before sending/writing and the side effect fails, the event may be lost. If the side effect commits while the inbox insert fails to commit, the event may be processed twice. For external side effects (email/payment/APIs), downstream idempotency keys or transactional workflows/reconciliation are required; a standalone inbox does not provide end-to-end exactly-once semantics.
 
-### Idempotency không thay authorization
+### Idempotency does not replace authorization
 
-Một event đã xử lý thành công cho Bob không có nghĩa event tương tự từ Alice hoặc tenant khác được phép. Inbox key phải gắn consumer/event identity; business authorization vẫn được kiểm ở đúng boundary.
+An event processed successfully for Bob does not mean a similar event from Alice or another tenant is permitted. Inbox keys must bind consumer/event identity; business authorization is still checked at the proper boundary.
 
-## 19. Replay, ordering và stale event
+## 19. Replay, ordering, and stale events
 
-Replay hữu ích để phục hồi projection, nhưng cũng có thể:
+Replay is useful for rebuilding projections, but can also:
 
-- Tạo lại payment/email/export.
-- Dùng policy cũ hoặc actor đã bị revoke.
-- Đưa dữ liệu tenant khác vào projection.
-- Ghi đè trạng thái mới bằng event cũ.
-- Tái kích hoạt một command nguy hiểm.
+- Re-create payments/emails/exports.
+- Use stale policies or revoked actors.
+- Inject another tenant's data into a projection.
+- Overwrite newer state with an older event.
+- Re-trigger a dangerous command.
 
-### Phân biệt replay domain event và replay command
+### Distinguishing domain event replay from command replay
 
-| Loại replay | Cách xử lý |
+| Replay type | Handling |
 | --- | --- |
-| Rebuild projection từ event đã commit | Xác minh nguồn event, tenant, sequence/version; side effect nên thuần/idempotent |
-| Gửi lại notification | Idempotency theo event/recipient; kiểm recipient và policy nội dung |
-| Replay command chưa thực hiện | Xác minh command provenance, expiry, current authority và current resource state |
-| Re-run admin action | Cần authorization mới cho operator, scope và reason; không replay như service thường |
-| Redrive DLQ | Kiểm loại message, tenant, age, consumer version và policy trước khi chạy lại |
+| Rebuild projection from committed events | Verify event origin, tenant, sequence/version; side effects should be pure/idempotent |
+| Resend notification | Idempotency per event/recipient; check recipient and content policy |
+| Replay unexecuted command | Verify command provenance, expiry, current authority, and current resource state |
+| Re-run admin action | Requires fresh authorization for operator, scope, and reason; do not replay like a normal service |
+| Redrive DLQ | Check message type, tenant, age, consumer version, and policy before re-running |
 
 ### Ordering
 
-Dùng `aggregateVersion` hoặc sequence có thẩm quyền để phát hiện event cũ/nhảy version. Partition key có thể hỗ trợ ordering trong một partition nhưng không bảo đảm thứ tự toàn hệ thống hay quyền tenant. Handler phải định nghĩa:
+Use `aggregateVersion` or an authoritative sequence to detect stale/gapped events. Partition keys can assist ordering within one partition but do not guarantee global ordering or tenant permissions. Handlers must define:
 
-- Event version nhỏ hơn trạng thái đã xử lý: ignore/audit theo contract.
-- Version kế tiếp: xử lý nếu hợp lệ.
-- Version bị nhảy: buffer/retry/reconcile thay vì tự suy state.
-- Cùng version nhưng event ID khác: phát hiện conflict hoặc producer bug.
+- Event version lower than processed state: ignore/audit per contract.
+- Next expected version: process if valid.
+- Version gap: buffer/retry/reconcile instead of guessing state.
+- Same version with different event ID: detect conflict or producer bug.
 
-## 20. Retry và dead-letter queue (DLQ)
+## 20. Retries and dead-letter queues (DLQ)
 
-Không phải lỗi nào cũng được retry như nhau:
+Not every error should be retried the same way:
 
-| Lỗi | Xử lý gợi ý |
+| Error | Recommended handling |
 | --- | --- |
-| Temporary broker/DB outage | Retry có backoff, giới hạn và jitter |
-| PIP/PDP unavailable | Không side effect; retry theo SLA và policy |
-| Permanent authorization Deny | Không retry vô hạn; audit/quarantine theo quy trình |
-| Invalid signature/provenance | Reject/quarantine, điều tra nguồn gửi |
-| Schema không hỗ trợ | DLQ/version migration; không bỏ validate |
-| Resource đã đổi state | Conflict/business outcome; không tự lặp hành động cũ |
+| Temporary broker/DB outage | Retry with backoff, cap, and jitter |
+| PIP/PDP unavailable | No side effect; retry per SLA and policy |
+| Permanent authorization Deny | Do not retry infinitely; audit/quarantine per procedure |
+| Invalid signature/provenance | Reject/quarantine, investigate sender |
+| Unsupported schema | DLQ/version migration; never skip validation |
+| Resource state changed | Conflict/business outcome; do not repeat old action blindly |
 | Duplicate event | Idempotent no-op |
-| Stale/out-of-order event | Buffer, ignore hoặc reconcile theo aggregate version |
+| Stale/out-of-order event | Buffer, ignore, or reconcile per aggregate version |
 
-### DLQ là nơi chứa dữ liệu nhạy cảm
+### DLQs hold sensitive data
 
-- Chỉ workload/operator được ủy quyền mới đọc/redrive DLQ.
-- Giới hạn tenant và event type; không cấp quyền xem mọi payload cho mọi support operator.
-- Retention, encryption, masking và audit cho truy cập DLQ.
-- Redrive phải giữ nguyên event ID/provenance, hoặc có metadata redrive mới được liên kết rõ.
-- Không sửa payload bằng tay để biến Deny thành Permit.
-- Khi redrive command, reauthorize theo policy; khi redrive domain event, xác minh commit provenance và consumer action.
+- Only authorized workloads/operators may read/redrive the DLQ.
+- Restrict by tenant and event type; do not let every support operator view all payloads.
+- Apply retention, encryption, masking, and auditing to DLQ access.
+- Redrives must preserve original event ID/provenance, or carry explicitly linked new redrive metadata.
+- Never manually edit payloads to turn Deny into Permit.
+- When redriving commands, reauthorize per policy; when redriving domain events, verify commit provenance and consumer action.
 
-**Không chuyển mọi authorization Deny vào retry vô hạn.** Nó có thể gây queue storm và lặp lại một hành động vốn không được phép.
+**Never route every authorization Deny into infinite retries.** Doing so can trigger queue storms and repeatedly attempt unauthorized actions.
 
-## 21. Delegation và on-behalf-of trong event
+## 21. Delegation and on-behalf-of in events
 
-Một service có thể thực hiện thay principal gốc. Khi đó cần mô tả chain:
+A service may act on behalf of an original principal. When doing so, represent the chain:
 
 ```text
 Human Alice
@@ -806,57 +806,57 @@ Human Alice
   -> downstream payment-service
 ```
 
-Mỗi hop cần chứng minh:
+Each hop must prove:
 
-- Workload caller đã xác thực.
-- Principal gốc và effective actor được bind đúng.
-- Action/resource/tenant/audience nằm trong scope delegation.
-- Token/capability không bị dùng lại cho action khác hoặc tenant khác.
-- Expiry/revocation và policy semantics được áp dụng theo loại message.
-- Consumer không lấy quyền kỹ thuật rộng của mình để làm việc ngoài scope actor/delegation.
+- The calling workload is authenticated.
+- Original principal and effective actor are properly bound.
+- Action/resource/tenant/audience are within delegation scope.
+- Tokens/capabilities cannot be reused for another action or tenant.
+- Expiry/revocation and policy semantics are applied per message type.
+- Consumers do not abuse broad technical permissions to act outside actor/delegation scope.
 
-### Không gán mọi event cho system account
+### Do not attribute every event to a system account
 
-Nếu mọi event chỉ ghi `actor=system`, audit không thể truy vết ai đã yêu cầu hành động. Nếu mọi event chỉ ghi `actor=Alice`, lại không thấy workload nào đã thực sự xử lý. Nên giữ cả **principal/effective actor**, **producer workload** và **consumer workload**, cùng decision/correlation references cần thiết.
+If every event only records `actor=system`, audits cannot trace who requested the action. If every event only records `actor=Alice`, it becomes unclear which workload actually processed it. Preserve **principal/effective actor**, **producer workload**, and **consumer workload**, along with necessary decision/correlation references.
 
 ### Nested delegation
 
-Nếu principal gốc ủy quyền qua nhiều cấp, event nên tham chiếu grant chain hoặc attestation đã được xác minh. Không chỉ ghi `delegatedBy` một tên người rồi coi đó là bằng chứng. Consumer phải xác minh grant chain còn hiệu lực khi policy yêu cầu; không ghép action/resource từ các grant khác đường.
+If the original principal delegates across multiple hops, events should reference a verified grant chain or attestation. Do not simply record `delegatedBy` as a person's name and treat that as proof. Consumers must verify that the grant chain remains valid when policy requires it; never combine actions/resources across different grant paths.
 
-## 22. Confused deputy trong worker
+## 22. Confused deputy in workers
 
-Một report worker có credential kỹ thuật đọc mọi tenant. Carol@org_a gửi event yêu cầu xuất invoice ở `org_b`. Worker chỉ kiểm workload credential và chạy query bằng quyền service account.
+A report worker holds technical credentials to read all tenants. Carol@org_a sends an event requesting an invoice export in `org_b`. The worker checks only its workload credential and executes the query with service account privileges.
 
 ```text
 Carol -> command queue: export invoice_b9@org_b
 Worker identity: report-service (technical access across tenants)
 Handler: trust workload only
-Result: export data org_b for unauthorized caller
+Result: export org_b data for unauthorized caller
 ```
 
-Đây là **confused deputy**: service dùng đặc quyền của mình để thực hiện yêu cầu không nằm trong quyền nghiệp vụ của caller.
+This is a **confused deputy**: the service uses its privileges to execute a request outside the caller's business authorization.
 
-Cách xử lý:
+Mitigation:
 
-1. Xác thực workload, đồng thời xác minh actor gốc/command provenance.
-2. Map action cố định như `invoice:export`.
-3. Xác minh tenant/resource thật và current permission/capability.
-4. Giới hạn query/DTO theo tenant/field.
-5. Kiểm quyền của recipient/download consumer.
-6. Audit cả caller, workload và resource; không dùng service admin làm actor duy nhất.
+1. Authenticate the workload while also verifying the original actor/command provenance.
+2. Map a fixed action such as `invoice:export`.
+3. Verify the real tenant/resource and current permission/capability.
+4. Scope queries/DTOs by tenant/field.
+5. Check permissions of the recipient/download consumer.
+6. Audit caller, workload, and resource; never use a service admin as the sole actor.
 
-## 23. Consumer có quyền đọc event không đồng nghĩa được đọc database tùy ý
+## 23. Permission to read an event does not grant arbitrary database reads
 
-Một consumer `invoice-reporting` được consume event `InvoiceApproved` với các field `invoiceId` và `status`. Nó không tự được đọc:
+An `invoice-reporting` consumer is permitted to consume `InvoiceApproved` events with `invoiceId` and `status` fields. It is not automatically permitted to read:
 
-- Vendor bank account.
+- Vendor bank accounts.
 - Private notes.
 - Employee personal data.
-- ACL/grant history.
+- ACL/grant histories.
 - Attachment bytes.
-- Các invoice khác cùng tenant.
+- Other invoices in the same tenant.
 
-Consumer cần capability riêng, ví dụ:
+The consumer needs its own capability, for example:
 
 ```text
 service:invoice-reporting
@@ -867,37 +867,37 @@ service:invoice-reporting
   forbidden: privateNotes, bankAccount, cross-tenant scan
 ```
 
-Đây là minh họa least privilege. Nếu projection cần field khác, phải có approval/policy rõ, không mở toàn bộ DB role vì tiện code.
+This illustrates least privilege. If the projection needs another field, it must go through explicit approval/policy rather than opening up a full DB role for coding convenience.
 
-### Subscription filtering không phải authorization cuối
+### Subscription filtering is not final authorization
 
-Broker filter theo tenant/type giúp giảm message không cần thiết, nhưng handler vẫn phải kiểm:
+Broker filtering by tenant/type reduces unnecessary messages, but handlers must still verify:
 
-- Message thực sự thuộc topic/type được phép.
-- Tenant/resource hợp lệ.
-- Consumer có quyền dùng từng field/side effect.
-- Message không bị forged/replayed theo đường không hợp lệ.
+- The message genuinely belongs to a permitted topic/type.
+- Tenant/resource are valid.
+- The consumer is permitted to use each field/side effect.
+- The message was not forged/replayed via an invalid path.
 
-Không cho payload có `tenantId` tùy ý điều khiển partition/subscription để truy cập dữ liệu tenant khác.
+Never allow arbitrary `tenantId` values in payloads to drive partition/subscription routing to access another tenant's data.
 
-## 24. Webhook và message từ hệ thống ngoài
+## 24. Webhooks and messages from external systems
 
-Webhook bên ngoài có cùng bài toán nhưng boundary khác:
+External webhooks present the same problem across a different boundary:
 
-- Xác minh chữ ký theo secret/key của đúng sender và rotation policy.
-- Kiểm timestamp/nonce hoặc delivery ID để chống replay theo contract.
-- Allowlist event type và schema/version.
-- Không tin `X-User-Id`, `tenantId`, `role` hoặc `authorized` trong payload.
-- Ràng buộc sender tới integration/tenant/resource đã đăng ký.
-- Tách authentication webhook khỏi business authorization.
-- Xác minh callback URL/SSRF và không tự gọi URL trong payload nếu không có policy.
-- Giới hạn retry/idempotency và audit.
+- Verify signatures using the correct sender's secret/key and rotation policy.
+- Check timestamps/nonces or delivery IDs to prevent replay per contract.
+- Allowlist event types and schemas/versions.
+- Do not trust `X-User-Id`, `tenantId`, `role`, or `authorized` inside payloads.
+- Bind the sender to registered integrations/tenants/resources.
+- Separate webhook authentication from business authorization.
+- Validate callback URLs/SSRF protections and never automatically call URLs in payloads without policy.
+- Enforce retry limits/idempotency and auditing.
 
-Một webhook chữ ký hợp lệ chỉ chứng minh payload đến từ integration giữ khóa phù hợp; nó không tự cấp cho integration quyền thực hiện mọi action trên tenant.
+A webhook with a valid signature only proves the payload came from the integration holding the matching key; it does not automatically grant that integration permission to perform arbitrary actions on a tenant.
 
-## 25. Saga và compensation cũng cần authorization
+## 25. Sagas and compensation also require authorization
 
-Một saga có thể gồm:
+A saga might consist of:
 
 ```text
 InvoiceApproved
@@ -906,7 +906,7 @@ InvoiceApproved
   -> PaymentSettled
 ```
 
-Nếu bước sau thất bại, saga có thể phát compensation:
+If a later step fails, the saga may emit compensations:
 
 ```text
 PaymentFailed
@@ -914,19 +914,19 @@ PaymentFailed
   -> MarkInvoicePaymentFailed
 ```
 
-Compensation là một action mới, cần:
+Compensation is a new action, requiring:
 
-- Saga/workflow identity và event causation đáng tin.
-- Service capability đúng action/tenant/resource.
-- State transition hợp lệ, idempotency và version guard.
-- Không cho một message giả mạo yêu cầu hoàn tiền hoặc xóa dữ liệu chỉ vì tên event giống compensation.
-- Audit original action, failure, compensation decision và outcome.
+- Trusted saga/workflow identity and event causation.
+- Service capability matching action/tenant/resource.
+- Valid state transitions, idempotency, and version guards.
+- Prevention of forged messages triggering refunds or data deletion simply by mimicking a compensation event name.
+- Auditing of the original action, failure, compensation decision, and outcome.
 
-**“Compensate” không phải bypass authorization.** Chỉ workflow/service được cấp quyền mới thực hiện compensation đã định nghĩa; operator can thiệp thủ công cần quy trình và authority riêng.
+**"Compensate" is not an authorization bypass.** Only authorized workflows/services may perform defined compensations; manual operator intervention requires a separate procedure and authority.
 
-## 26. Cache invalidation và event-driven permission changes
+## 26. Cache invalidation and event-driven permission changes
 
-Một hệ thống có thể phát:
+A system may emit:
 
 ```text
 MembershipRevoked
@@ -935,24 +935,24 @@ TenantSuspended
 PolicyVersionChanged
 ```
 
-Consumer dùng event để invalidation cache/index:
+Consumers using events to invalidate caches/indexes must:
 
-- Xác minh event nguồn gốc và tenant/resource.
-- Chỉ invalidation cache/projection mà workload được phép quản lý.
-- Không dùng event revoke giả để xóa dữ liệu tenant khác hoặc làm gián đoạn dịch vụ.
-- Nếu event đến trễ/mất, có reconciliation/version check; đừng xem event stream là nguồn hoàn hảo duy nhất.
-- Cache authorization cần revision/expiry; event invalidation là hỗ trợ, không thay thế kiểm tra hiện hành ở PEP.
+- Verify event origin and tenant/resource.
+- Only invalidate caches/projections that the workload is permitted to manage.
+- Prevent forged revocation events from wiping another tenant's data or disrupting service.
+- Use reconciliation/version checks if events arrive late or are lost; never treat the event stream as an infallible sole source.
+- Equip authorization caches with revisions/expirations; event invalidation is an assist, not a replacement for current checks at the PEP.
 
-Nếu quyền bị revoke nhưng invalidation consumer lag, API nhạy cảm vẫn phải kiểm quyền theo consistency contract; không được dựa duy nhất vào cache đã stale.
+If permissions are revoked while the invalidation consumer lags, sensitive APIs must still enforce permissions per their consistency contract; never rely solely on stale caches.
 
-## 27. Audit: decision, message delivery và business outcome
+## 27. Auditing: decisions, message delivery, and business outcomes
 
-Một event-driven audit cần tách các giai đoạn:
+An event-driven audit must separate stages:
 
-| Giai đoạn | Ví dụ audit |
+| Stage | Audit example |
 | --- | --- |
 | Publish attempt | Producer/workload, topic, message type, tenant scope |
-| Publish accepted/rejected | Broker result và ACL |
+| Publish accepted/rejected | Broker result and ACL |
 | Consume/delivery | Consumer group/workload, event ID, attempt |
 | Provenance validation | Issuer, signature/attestation, schema, tenant, aggregate |
 | Authorization decision | Subject, action, resource, context, policy version, Permit/Deny/Indeterminate |
@@ -960,7 +960,7 @@ Một event-driven audit cần tách các giai đoạn:
 | Downstream action | Consumer capability, recipient/resource, data category, result |
 | Retry/DLQ/replay | Operator/workload, reason, original event ID, redrive identity |
 
-### Ví dụ audit decision
+### Audit decision example
 
 ```json
 {
@@ -981,49 +981,49 @@ Một event-driven audit cần tách các giai đoạn:
 }
 ```
 
-Đây là dữ liệu minh họa. Không ghi credential/token/private key hoặc toàn bộ payload nhạy cảm. `COMMITTED` chỉ được ghi sau khi transaction thật sự commit; PDP `Permit` nhưng transaction rollback phải có outcome khác.
+This is illustrative data. Do not log credentials/tokens/private keys or entire sensitive payloads. `COMMITTED` must only be logged after the transaction actually commits; a PDP `Permit` followed by a transaction rollback must record a different outcome.
 
-### Bằng chứng không được để actor vi phạm tự sửa
+### Prevent offending actors from altering evidence
 
-Audit store, inbox, outbox và DLQ cần quyền đọc/ghi riêng. Worker xử lý nghiệp vụ không nên có quyền sửa/xóa lịch sử quyết định của chính nó. Có thể dùng append-only/WORM, tamper-evident digest hoặc lưu độc lập tùy yêu cầu; hash trong cùng DB mà cùng admin sửa được không tự bảo đảm bất biến.
+Audit stores, inboxes, outboxes, and DLQs require separate read/write permissions. Business workers should not have permission to edit or delete their own decision history. Append-only/WORM storage, tamper-evident digests, or isolated storage can be used depending on requirements; a hash stored in the same DB editable by the same admin does not guarantee immutability by itself.
 
-## 28. Bảo vệ secret, PII và payload trong log
+## 28. Protecting secrets, PII, and payloads in logs
 
-Không log nguyên message khi:
+Do not log raw messages when:
 
-- Payload chứa email, phone, bank account, access token, session, private notes.
-- Message có attachment/base64 hoặc nội dung document.
-- DLQ chứa dữ liệu cá nhân/tài chính.
-- Error serializer in toàn bộ object khi schema invalid.
+- Payloads contain email addresses, phone numbers, bank accounts, access tokens, sessions, or private notes.
+- Messages contain base64 attachments or document contents.
+- DLQs contain personal/financial data.
+- Error serializers print full objects on schema validation failures.
 
-Nên ghi event ID, schema, producer/consumer identity, tenant/resource reference tối thiểu, policy/decision reference và mã lỗi. Nếu điều tra cần nội dung, lưu payload ở kho có phân quyền, encryption, retention và audit riêng.
+Log event IDs, schemas, producer/consumer identities, minimal tenant/resource references, policy/decision references, and error codes. If investigations require message contents, store payloads in an encrypted, access-controlled repository with separate retention and audit controls.
 
-**Thông báo lỗi cho producer/consumer** không nên lộ ACL hoặc thông tin tenant khác. Lý do chi tiết thuộc audit nội bộ.
+**Error messages returned to producers/consumers** must not leak ACLs or other tenants' information. Detailed reasons belong in internal audits.
 
-## 29. Ma trận lỗi và phản ứng
+## 29. Error and response matrix
 
-| Trường hợp | Phản ứng gợi ý | Side effect |
+| Case | Recommended response | Side effect |
 | --- | --- | --- |
-| Workload không xác thực | Reject, security audit | Không |
-| Producer không có publish ACL | Broker từ chối | Không |
-| Consumer không có subscribe/consume ACL | Không giao hoặc reject | Không |
-| Signature/provenance sai | Quarantine/DLQ và alert | Không |
-| Schema/type/version không hỗ trợ | Reject/DLQ theo migration policy | Không |
-| Tenant/resource mismatch | Reject/quarantine | Không |
-| Command bị Deny | Permanent reject/audit | Không |
-| PDP/PIP unavailable | Retry có giới hạn hoặc hold | Không |
-| Domain event không có commit evidence | Không xử lý side effect | Không |
-| Consumer thiếu capability downstream | Deny/quarantine theo contract | Không |
-| Duplicate event | Idempotent no-op | Không lặp |
-| Stale/out-of-order event | Buffer/ignore/reconcile | Không áp state sai |
-| DB conflict | Retry có điều kiện hoặc dead-letter | Không commit một phần |
-| Email/provider outage | Retry idempotent | Không gửi trùng |
-| DLQ redrive không được phép | Reject và audit | Không |
+| Unauthenticated workload | Reject, security audit | None |
+| Producer lacks publish ACL | Broker rejects | None |
+| Consumer lacks subscribe/consume ACL | Do not deliver or reject | None |
+| Invalid signature/provenance | Quarantine/DLQ and alert | None |
+| Unsupported schema/type/version | Reject/DLQ per migration policy | None |
+| Tenant/resource mismatch | Reject/quarantine | None |
+| Command denied | Permanent reject/audit | None |
+| PDP/PIP unavailable | Bounded retry or hold | None |
+| Domain event lacks commit evidence | Do not process side effect | None |
+| Consumer lacks downstream capability | Deny/quarantine per contract | None |
+| Duplicate event | Idempotent no-op | No duplicate |
+| Stale/out-of-order event | Buffer/ignore/reconcile | No wrong state applied |
+| DB conflict | Conditional retry or dead-letter | No partial commit |
+| Email/provider outage | Idempotent retry | No duplicate send |
+| Unauthorized DLQ redrive | Reject and audit | None |
 
-Không dùng một catch-all:
+Never use a catch-all:
 
 ```ts
-// PHẢN MẪU: lỗi authorization cũng bị bỏ qua để tiếp tục.
+// ANTI-PATTERN: authorization errors are swallowed and execution continues.
 try {
   await authorize(message);
 } catch {
@@ -1032,11 +1032,11 @@ try {
 await performSideEffect(message);
 ```
 
-**Fail closed:** lỗi khi xác minh authority/provenance không được biến thành cho phép. Tuy nhiên, cần phân biệt lỗi tạm thời để retry với Deny vĩnh viễn để tránh retry storm.
+**Fail closed:** errors when verifying authority/provenance must never turn into permission. However, distinguish transient errors to retry from permanent Denies to avoid retry storms.
 
-## 30. TypeScript: inbox và business commit cùng transaction
+## 30. TypeScript: inbox and business commit in the same transaction
 
-Một mẫu khái niệm:
+A conceptual pattern:
 
 ```ts
 async function handleDomainEvent(raw: unknown, workload: Workload) {
@@ -1079,164 +1079,164 @@ async function handleDomainEvent(raw: unknown, workload: Workload) {
 }
 ```
 
-Đây là pseudocode. Nếu broker ACL hoặc service policy gọi mạng ngoài transaction, không giữ DB transaction quá lâu; có thể thực hiện check trước, rồi recheck revision/guard trong transaction. Quan trọng là không ghi inbox thành processed khi side effect chưa commit. Với side effect external, cần outbox/idempotency/reconciliation phù hợp.
+This is pseudocode. If broker ACLs or service policies make external network calls outside the transaction, avoid holding DB transactions open for long; checks can run beforehand, followed by revision/guard rechecks inside the transaction. Crucially, never mark the inbox as processed when side effects have not committed. For external side effects, apply appropriate outbox/idempotency/reconciliation patterns.
 
-## 31. Ma trận kiểm thử Event handler authorization
+## 31. Event handler authorization test matrix
 
-Kiểm thử trên broker/test environment và dữ liệu giả lập được phép. Mỗi test cần xác minh cả **ack/retry/DLQ**, database, outbox/inbox, side effect và audit.
+Test in permitted broker/test environments with synthetic data. Every test must verify **ack/retry/DLQ**, database state, outbox/inbox, side effects, and audits.
 
-| # | Kịch bản | Kỳ vọng |
+| # | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | Producer hợp lệ publish command type được phép | Broker accept |
-| 2 | Producer không có publish ACL | Reject, không có event xử lý |
-| 3 | Workload giả mạo tên producer trong payload | Không qua identity verification |
-| 4 | Consumer không có consume ACL | Không được consume topic/group |
-| 5 | Consumer có broker ACL nhưng thiếu business capability | Không side effect |
-| 6 | Command actor Bob có quyền lúc xử lý | Có thể commit nếu state/context đủ |
-| 7 | Bob bị revoke sau enqueue, trước commit | Deny theo current-time policy của bài |
-| 8 | Actor ID trong payload khác provenance | Reject/quarantine |
-| 9 | Tenant trong message khác tenant aggregate | Reject, không query/ghi tenant sai |
-| 10 | Resource ID tồn tại ở tenant khác | Không chuyển scope để tìm resource |
-| 11 | Command action bị sửa từ approve sang delete | Reject/schema/action mapping fail |
-| 12 | Payload gửi `authorized=true` | Bỏ qua claim, vẫn đánh giá policy |
-| 13 | Amount trong payload khác DB | Dùng nguồn authoritative theo policy |
-| 14 | Invoice đã cancelled | Không commit approve |
-| 15 | Creator tự approve | SoD Deny |
-| 16 | Hạn mức reviewer không đủ | ABAC Deny |
-| 17 | MFA/assurance không còn hợp lệ | Deny theo policy |
-| 18 | PDP/PIP timeout | Indeterminate; không side effect |
-| 19 | Domain event có outbox commit hợp lệ | Consumer xử lý theo capability riêng |
-| 20 | Domain event giả khai `committed=true` | Không tin, provenance fail |
-| 21 | Role actor bị revoke sau event commit | Không viết lại lịch sử; consumer vẫn check downstream authority |
-| 22 | Consumer gửi private notes cho recipient không được xem | Deny/không gửi |
-| 23 | Consumer workload không được gửi notification type | Deny |
-| 24 | Recipient list do payload tự gửi | Không tin; load audience từ nguồn tin cậy |
-| 25 | Event chứa access token/session cookie | Schema reject/redact; không log secret |
-| 26 | Event schema version không hỗ trợ | Reject/DLQ theo migration policy |
-| 27 | Event thiếu eventId/correlation/aggregate version bắt buộc | Invalid message |
-| 28 | Tenant B event lọt vào consumer A | Không ghi projection/cache A |
-| 29 | Duplicate eventId | Inbox dedupe; side effect không lặp |
-| 30 | Same event delivered đồng thời hai consumer instance | Một commit theo idempotency guard |
-| 31 | Event cũ có aggregateVersion thấp hơn | Không ghi đè state mới |
-| 32 | Aggregate version nhảy | Buffer/reconcile, không tự đoán |
-| 33 | Outbox transaction rollback | Không publish domain event |
-| 34 | Publish thành công nhưng publisher chưa đánh dấu sent | Retry không gây business duplicate |
-| 35 | Consumer crash sau side effect trước ack | Idempotency/outbox bảo vệ duplicate |
-| 36 | Consumer crash sau inbox insert trước projection commit | Inbox và projection rollback cùng transaction |
-| 37 | External email timeout | Retry có idempotency/provider key |
-| 38 | Authorization Deny bị retry vô hạn | Không retry storm; permanent handling |
-| 39 | DLQ operator không có scope tenant | Không đọc/redrive payload |
-| 40 | DLQ redrive command sau revoke | Reauthorize, không dùng decision cũ |
-| 41 | Replay domain event để rebuild projection | Verify provenance/version; side effect idempotent |
-| 42 | Replay command cũ | Check expiry/current authority/resource state |
-| 43 | Saga compensation event giả | Không gọi compensation |
-| 44 | Service account rộng xử lý request tenant khác | Confused deputy test phải fail |
-| 45 | Webhook signature sai hoặc replay | Reject/quarantine |
-| 46 | Consumer dùng payload URL để gọi outbound | SSRF/allowlist protection |
-| 47 | Permission-revoked event giả làm flush cache tenant khác | Reject theo producer/tenant scope |
-| 48 | Event hợp lệ nhưng consumer thiếu field permission | Chỉ dùng field được phép |
-| 49 | Audit ghi Permit nhưng DB rollback | Outcome không được là COMMITTED |
-| 50 | Audit/outbox lỗi ở action bắt buộc | Theo policy fail closed/reconcile |
-| 51 | Handler nhận message type lạ để dynamic dispatch | Reject, không gọi method tùy ý |
-| 52 | Event payload có HTML/script độc hại trong notification | Output encode/sanitize đúng context |
-| 53 | Consumer group dùng chung giữa tenant | Business tenant isolation vẫn enforce |
-| 54 | Broker topic filter bỏ sót tenant | Consumer tự kiểm scope |
-| 55 | DLQ chứa PII/secret | Encryption, masking, retention, access audit |
-| 56 | Notification event hợp lệ nhưng recipient đã mất quyền xem nội dung | Không gửi nội dung/đường link ngoài quyền |
+| 1 | Valid producer publishes permitted command type | Broker accepts |
+| 2 | Producer lacks publish ACL | Reject, no event processed |
+| 3 | Workload spoofs producer name in payload | Fails identity verification |
+| 4 | Consumer lacks consume ACL | Cannot consume topic/group |
+| 5 | Consumer has broker ACL but lacks business capability | No side effect |
+| 6 | Command actor Bob holds permission at processing time | Can commit if state/context suffice |
+| 7 | Bob is revoked after enqueue, before commit | Denied per lesson's current-time policy |
+| 8 | Actor ID in payload differs from provenance | Reject/quarantine |
+| 9 | Tenant in message differs from aggregate tenant | Reject, do not query/write wrong tenant |
+| 10 | Resource ID exists in another tenant | Do not switch scope to find resource |
+| 11 | Command action altered from approve to delete | Reject/schema/action mapping fails |
+| 12 | Payload sends `authorized=true` | Ignore claim, still evaluate policy |
+| 13 | Amount in payload differs from DB | Use authoritative source per policy |
+| 14 | Invoice already cancelled | Do not commit approval |
+| 15 | Creator self-approves | SoD Deny |
+| 16 | Reviewer limit insufficient | ABAC Deny |
+| 17 | MFA/assurance no longer valid | Denied per policy |
+| 18 | PDP/PIP timeout | Indeterminate; no side effect |
+| 19 | Domain event has valid outbox commit | Consumer processes per its own capability |
+| 20 | Forged domain event claims `committed=true` | Untrusted, provenance fails |
+| 21 | Actor role revoked after event commit | Do not rewrite history; consumer still checks downstream authority |
+| 22 | Consumer sends private notes to unauthorized recipient | Deny/do not send |
+| 23 | Consumer workload not permitted to send notification type | Deny |
+| 24 | Recipient list supplied by payload | Untrusted; load audience from trusted source |
+| 25 | Event contains access token/session cookie | Schema reject/redact; do not log secrets |
+| 26 | Unsupported event schema version | Reject/DLQ per migration policy |
+| 27 | Event missing required eventId/correlation/aggregate version | Invalid message |
+| 28 | Tenant B event reaches consumer A | Do not write to projection/cache A |
+| 29 | Duplicate eventId | Inbox deduplicates; side effect does not repeat |
+| 30 | Same event delivered concurrently to two consumer instances | Single commit via idempotency guard |
+| 31 | Stale event with lower aggregateVersion | Do not overwrite newer state |
+| 32 | Aggregate version gap | Buffer/reconcile, do not guess |
+| 33 | Outbox transaction rolls back | Do not publish domain event |
+| 34 | Publish succeeds but publisher not yet marked sent | Retry causes no business duplicate |
+| 35 | Consumer crashes after side effect before ack | Idempotency/outbox protects against duplicate |
+| 36 | Consumer crashes after inbox insert before projection commit | Inbox and projection roll back together |
+| 37 | External email timeout | Retry with idempotency/provider key |
+| 38 | Authorization Deny retried infinitely | No retry storm; permanent handling |
+| 39 | DLQ operator lacks tenant scope | Cannot read/redrive payload |
+| 40 | DLQ redrive of command after revocation | Reauthorize, do not reuse old decision |
+| 41 | Replay domain event to rebuild projection | Verify provenance/version; idempotent side effects |
+| 42 | Replay old command | Check expiry/current authority/resource state |
+| 43 | Forged saga compensation event | Do not invoke compensation |
+| 44 | Broad service account processes another tenant's request | Confused deputy test must fail |
+| 45 | Invalid or replayed webhook signature | Reject/quarantine |
+| 46 | Consumer uses payload URL for outbound call | SSRF/allowlist protection |
+| 47 | Forged permission-revoked event attempts to flush another tenant's cache | Reject per producer/tenant scope |
+| 48 | Valid event but consumer lacks field permission | Use permitted fields only |
+| 49 | Audit records Permit while DB rolls back | Outcome must not be COMMITTED |
+| 50 | Audit/outbox failure on mandatory action | Fail closed/reconcile per policy |
+| 51 | Handler receives unknown message type for dynamic dispatch | Reject, do not call arbitrary method |
+| 52 | Event payload contains malicious HTML/script in notification | Output encode/sanitize for context |
+| 53 | Consumer group shared across tenants | Business tenant isolation still enforced |
+| 54 | Broker topic filter misses tenant | Consumer verifies scope itself |
+| 55 | DLQ contains PII/secrets | Encryption, masking, retention, access audit |
+| 56 | Valid notification event but recipient lost view access | Do not send restricted content/links |
 
-### Kiểm thử side effect sau Deny
+### Testing side effects after Deny
 
-Trước và sau message bị từ chối, kiểm tra:
+Before and after a rejected message, verify:
 
-- Invoice/status/version không đổi.
-- Không có outbox domain event thành công.
-- Không gửi payment, email, webhook hoặc file export trái quyền.
-- Không tạo grant/ACL/job mới.
-- Inbox không đánh dấu processed theo cách làm mất message nếu policy yêu cầu retry.
-- Audit ghi decision/outcome đúng, không ghi nhầm `COMMITTED`.
+- Invoice/status/version remain unchanged.
+- No successful outbox domain event is created.
+- No unauthorized payment, email, webhook, or file export is sent.
+- No new grant/ACL/job is created.
+- The inbox is not marked processed in a way that drops the message if policy requires retry.
+- Audits record the decision/outcome accurately and never falsely log `COMMITTED`.
 
-## 32. Bài tập tình huống có lời giải
+## 32. Scenario exercises with solutions
 
-### Tình huống A — Broker ACL đúng nhưng user không có quyền
+### Scenario A — Valid broker ACL but unauthorized user
 
-`invoice-api` được publish `invoice.commands` và `invoice-worker` được consume. Bob là viewer, gửi `ApproveInvoiceCommand`. Worker chỉ kiểm broker ACL rồi duyệt.
+`invoice-api` is permitted to publish to `invoice.commands` and `invoice-worker` is permitted to consume it. Bob is a viewer and sends `ApproveInvoiceCommand`. The worker checks only the broker ACL and approves.
 
-**Đáp án:** Sai. Broker ACL xác minh workload/topic, không chứng minh Bob có `invoice:approve`. Consumer phải xác minh command provenance, actor, tenant, resource, SoD, hạn mức, trạng thái và current authorization theo policy.
+**Answer:** Wrong. Broker ACLs verify workload/topic permissions, not that Bob has `invoice:approve`. The consumer must verify command provenance, actor, tenant, resource, SoD, limits, state, and current authorization per policy.
 
-### Tình huống B — Role bị thu hồi sau enqueue
+### Scenario B — Role revoked after enqueue
 
-Bob được phép khi tạo command lúc 08:00, role bị thu hồi lúc 08:01, worker xử lý lúc 08:02. Bài này chọn semantics nào?
+Bob was permitted when creating the command at 08:00, his role was revoked at 08:01, and the worker processed it at 08:02. Which semantics does this lesson choose?
 
-**Đáp án:** Reauthorize tại thời điểm commit. Worker từ chối command vì current authority không còn Permit. Nếu hệ thống chọn snapshot authorization tại enqueue, cần capability/attestation bất biến và policy revoke được công bố rõ; không dùng payload boolean.
+**Answer:** Reauthorize at commit time. The worker rejects the command because current authority is no longer Permit. If a system chooses snapshot authorization at enqueue time, immutable capabilities/attestations and explicit revocation policies are required; never rely on payload booleans.
 
-### Tình huống C — Event hợp lệ nhưng actor đã rời công ty
+### Scenario C — Valid event but actor left the company
 
-Bob duyệt hợp lệ lúc 08:00; event được commit và outbox ghi cùng transaction. Bob bị disable lúc 08:05; reporting consumer nhận event lúc 08:06. Có nên bỏ event lịch sử không?
+Bob validly approved at 08:00; the event committed and the outbox entry was written in the same transaction. Bob was disabled at 08:05; the reporting consumer received the event at 08:06. Should the historical event be dropped?
 
-**Đáp án:** Không chỉ vì Bob hiện đã disable. Consumer xác minh event đã commit hợp lệ tại thời điểm gốc và thực hiện projection trong scope của mình. Nếu downstream action là gửi private content hoặc cấp quyền mới, kiểm current recipient/service policy riêng.
+**Answer:** Not solely because Bob is now disabled. The consumer verifies that the event committed validly at origin time and updates projections within its own scope. If the downstream action sends private content or grants new access, evaluate current recipient/service policies separately.
 
-### Tình huống D — Payload khai tenant khác
+### Scenario D — Payload declares a different tenant
 
-Event ký bởi producer hợp lệ nhưng `tenantId=org_b` trong payload, còn aggregate thực tế thuộc org_a. Consumer nên làm gì?
+An event signed by a valid producer has `tenantId=org_b` in its payload, while the actual aggregate belongs to `org_a`. What should the consumer do?
 
-**Đáp án:** Reject/quarantine và audit mismatch. Chữ ký xác minh nguồn/payload integrity không chứng minh producer có authority trên aggregate B hoặc A; cần ràng buộc tenant/resource theo nguồn dữ liệu có thẩm quyền.
+**Answer:** Reject/quarantine and audit the mismatch. A signature verifies origin/payload integrity, not that the producer had authority over aggregate B or A; tenant/resource must be bound using authoritative data sources.
 
-### Tình huống E — Domain event giả committed
+### Scenario E — Forged committed domain event
 
-Producer gửi `InvoiceApproved` với field `committed=true` nhưng không có transaction/outbox/event-store record. Có được gửi email?
+A producer sends `InvoiceApproved` with `committed=true`, but there is no transaction/outbox/event-store record. May the email be sent?
 
-**Đáp án:** Không. Field do message khai không đủ. Event verifier phải xác minh bằng chứng commit từ outbox/event store hoặc attestation tin cậy; không có thì không side effect.
+**Answer:** No. Self-declared message fields are insufficient. The event verifier must confirm commit evidence from the outbox/event store or trusted attestation; without it, perform no side effects.
 
-### Tình huống F — Duplicate delivery
+### Scenario F — Duplicate delivery
 
-Broker giao cùng event hai lần, notifier gửi hai email. Cần gì?
+The broker delivers the same event twice and the notifier sends two emails. What is needed?
 
-**Đáp án:** Inbox/idempotency key theo consumer + event ID + recipient hoặc provider idempotency. Ghi inbox và business outcome nhất quán; external provider cần hỗ trợ idempotency hoặc reconciliation.
+**Answer:** An inbox/idempotency key scoped by consumer + event ID + recipient, or provider-side idempotency. Record the inbox entry and business outcome consistently; external providers must support idempotency or reconciliation.
 
-### Tình huống G — Worker có quyền rộng
+### Scenario G — Over-privileged worker
 
-`report-worker` có DB credential đọc mọi tenant. Command của Carol@org_a yêu cầu xuất invoice B. Worker chỉ kiểm workload active.
+`report-worker` has DB credentials to read all tenants. A command from Carol@org_a requests exporting an invoice in tenant B. The worker only checks that its workload is active.
 
-**Đáp án:** Confused deputy. Cần xác minh actor/command, action `invoice:export`, tenant/resource thật, delegation/capability, field scope và download policy; workload credential không thay business authority.
+**Answer:** Confused deputy. Verify actor/command, the `invoice:export` action, the real tenant/resource, delegation/capabilities, field scope, and download policy; workload credentials do not replace business authority.
 
-### Tình huống H — DLQ redrive
+### Scenario H — DLQ redrive
 
-Một command bị Deny được đưa vào DLQ. Operator admin muốn redrive sau một tuần, khi actor đã bị revoke. Có thể dùng decision lúc đầu?
+A denied command is placed in the DLQ. An admin operator wants to redrive it one week later, after the actor has been revoked. Can the original decision be reused?
 
-**Đáp án:** Theo semantics của bài, command phải reauthorize current authority tại lúc thực thi. Operator cũng cần quyền redrive trong đúng tenant/scope và lý do audit. Không sửa payload để biến Deny thành Permit.
+**Answer:** Under this lesson's semantics, the command must reauthorize current authority at execution time. The operator also needs redrive permission in the exact tenant/scope plus an audited reason. Never edit payloads to turn Deny into Permit.
 
-### Tình huống I — Saga compensation
+### Scenario I — Saga compensation
 
-Payment service nhận event giả `PaymentFailed` và tự phát lệnh hoàn tiền. Vì đây là compensation nên có được bỏ kiểm quyền không?
+The payment service receives a forged `PaymentFailed` event and triggers a refund automatically. Because this is compensation, can authorization checks be skipped?
 
-**Đáp án:** Không. Compensation là action mới, cần event provenance, saga causation, tenant/resource, state/version và service capability đúng. Event giả không được kích hoạt hoàn tiền.
+**Answer:** No. Compensation is a new action requiring event provenance, saga causation, tenant/resource checks, state/version guards, and proper service capabilities. Forged events must never trigger refunds.
 
-## 33. Checklist triển khai Event handler authorization
+## 33. Event handler authorization implementation checklist
 
-- [ ] Phân biệt command, domain event, notification và integration event trong contract?
-- [ ] Producer và consumer workload được authenticate bằng identity tin cậy?
-- [ ] Broker ACL tách publish, subscribe/consume, admin, replay và DLQ?
-- [ ] Business PEP vẫn kiểm action/resource/tenant/context ngoài broker ACL?
-- [ ] Actor gốc/effective actor và workload identity được lưu riêng, provenance xác minh?
-- [ ] Tenant/resource/aggregate/version được đối chiếu với nguồn dữ liệu có thẩm quyền?
-- [ ] Event envelope có event ID, type/schema, producer, actor/decision reference, causation/correlation?
-- [ ] Không tin `authorized`, `isAdmin`, `tenantId` hoặc `committed` tự khai trong payload?
-- [ ] Command được reauthorize tại thời điểm commit hoặc dùng snapshot capability có semantics được định nghĩa rõ?
-- [ ] Domain event đã commit được xác minh bằng outbox/event-store/attestation đáng tin?
-- [ ] Consumer có quyền riêng cho downstream read/write/send/export; recipient được kiểm tra?
-- [ ] Payload tối thiểu, không truyền token/cookie/secret hoặc toàn bộ raw entity?
-- [ ] Outbox ghi cùng transaction với business state?
-- [ ] Inbox/idempotency xử lý duplicate, crash và side effect external?
-- [ ] Ordering/version/replay/stale event được định nghĩa?
-- [ ] Retry phân biệt temporary failure, Deny, invalid provenance và conflict?
-- [ ] DLQ/replay/redrive có scope tenant, operator identity, retention và audit?
-- [ ] Saga compensation và cache invalidation có authorization riêng?
-- [ ] Audit tách decision, delivery và committed outcome?
-- [ ] Negative tests xác minh không DB mutation, outbox, email, payment, job hoặc export khi Deny?
-- [ ] Consumer/producer/service account được cấp least privilege và không trở thành confused deputy?
+- [ ] Distinguished commands, domain events, notifications, and integration events in contracts?
+- [ ] Producer and consumer workloads authenticated with trusted identities?
+- [ ] Broker ACLs separate publish, subscribe/consume, admin, replay, and DLQ?
+- [ ] Business PEP still checks action/resource/tenant/context beyond broker ACLs?
+- [ ] Original/effective actor and workload identities stored separately with verified provenance?
+- [ ] Tenant/resource/aggregate/version cross-checked against authoritative data sources?
+- [ ] Event envelopes include event ID, type/schema, producer, actor/decision references, and causation/correlation?
+- [ ] Never trust self-declared `authorized`, `isAdmin`, `tenantId`, or `committed` in payloads?
+- [ ] Commands reauthorized at commit time or backed by snapshot capabilities with explicitly defined semantics?
+- [ ] Committed domain events verified via trusted outbox/event-store/attestation?
+- [ ] Consumers have separate permissions for downstream read/write/send/export; recipients verified?
+- [ ] Minimal payloads with no tokens/cookies/secrets or full raw entities?
+- [ ] Outbox written in the same transaction as business state?
+- [ ] Inbox/idempotency handles duplicates, crashes, and external side effects?
+- [ ] Ordering/version/replay/stale event rules defined?
+- [ ] Retries distinguish temporary failures, Denies, invalid provenance, and conflicts?
+- [ ] DLQ/replay/redrive enforces tenant scope, operator identity, retention, and auditing?
+- [ ] Saga compensation and cache invalidation enforce separate authorization?
+- [ ] Audits separate decision, delivery, and committed outcome?
+- [ ] Negative tests verify zero DB mutations, outbox entries, emails, payments, jobs, or exports on Deny?
+- [ ] Consumers/producers/service accounts granted least privilege and prevented from becoming confused deputies?
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Event handler authorization** yêu cầu bảo vệ cả đường message lẫn hành động nghiệp vụ sau khi message được giao. Broker ACL xác định workload nào được publish/consume topic; **business authorization** vẫn phải xét principal/actor, action, resource, tenant và context. Với **command**, consumer đang thực hiện một action mới nên cần kiểm authority theo semantics tại thời điểm thực thi/commit. Với **domain event đã commit**, consumer xác minh provenance và quyết định tại thời điểm gốc, rồi kiểm quyền riêng cho downstream operation mà nó thực hiện.
+**Event handler authorization** requires protecting both the messaging channel and the business actions taken after delivery. Broker ACLs determine which workloads may publish/consume topics; **business authorization** must still evaluate principal/actor, action, resource, tenant, and context. For **commands**, the consumer is executing a new action and must verify authority according to execution/commit-time semantics. For **committed domain events**, consumers verify provenance and the origin-time decision, and then check their own permissions for the downstream operations they perform.
 
-Kết hợp **workload identity, verified event envelope, tenant binding, PEP/PDP/PIP, outbox/inbox, idempotency, replay/DLQ controls, transaction guard, data minimization, audit và test không-side-effect** sẽ giảm nguy cơ message giả, confused deputy, cross-tenant access và xử lý lặp. Đây là cách áp dụng **least privilege**, **deny by default** và **fail closed** cho hệ thống bất đồng bộ.
+Combining **workload identity, verified event envelopes, tenant binding, PEP/PDP/PIP, outbox/inbox, idempotency, replay/DLQ controls, transaction guards, data minimization, auditing, and no-side-effect testing** reduces the risks of forged messages, confused deputies, cross-tenant access, and duplicate processing. This is how **least privilege**, **deny by default**, and **fail closed** are applied to asynchronous systems.

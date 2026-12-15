@@ -1,129 +1,129 @@
-# Bật MFA hoặc passkey cùng đường khôi phục an toàn
+# Enabling MFA or Passkeys with Secure Recovery Paths
 
-Bật một bước OTP hoặc một nút đăng nhập bằng passkey chưa đủ để bảo vệ tài khoản. Hệ thống còn phải kiểm soát lần đăng ký đầu tiên, việc thêm hoặc xóa credential, đường đăng nhập thay thế và quy trình khi người dùng mất thiết bị. Nếu đường khôi phục chỉ cần một email hoặc một cuộc gọi không được xác minh, mức bảo vệ thực tế có thể thấp hơn nhiều so với màn hình đăng nhập chính.
+Enabling an OTP step or adding a passkey login button is not sufficient to protect accounts. The system must also control initial enrollment, adding or removing credentials, alternative sign-in paths, and the process when a user loses a device. If the recovery path requires only an email or an unverified support call, actual security may be far weaker than the primary login screen suggests.
 
-Bài thực hành này thuộc chương **Thực hành tổng hợp** của nền tảng quản lý danh tính Keycloak. Bạn xây dựng một trong hai lộ trình: **mật khẩu kết hợp TOTP và recovery code**, hoặc **passkey với thiết bị dự phòng và quy trình khôi phục được kiểm soát**. Nội dung áp dụng cho mọi nền tảng ứng dụng, không phụ thuộc ngôn ngữ hoặc framework.
+This hands-on lab belongs to the **Hands-On Projects** chapter of the Keycloak identity management platform. You will build one of two tracks: **password combined with TOTP and recovery codes**, or **passkeys with a backup device and controlled recovery process**. The concepts apply across all application platforms regardless of language or framework.
 
-## 1. Phạm vi và sản phẩm cần hoàn thành
+## 1. Scope and Deliverables
 
-Sử dụng một realm thử nghiệm `auth-recovery-lab`, một ứng dụng OIDC `portal-lab` và dữ liệu tổng hợp. Có tài khoản quản trị ở phạm vi quản lý độc lập để sửa realm thử nghiệm nếu flow mới chặn toàn bộ tài khoản; không thử lần đầu trên tài khoản quản trị duy nhất.
+Use a test realm `auth-recovery-lab`, an OIDC application `portal-lab`, and synthetic data. Maintain an administrator account in an independent management scope to fix the test realm if a new flow locks out all accounts; never test first on your sole admin account.
 
-Sau bài thực hành, bạn cần bàn giao:
+After completing the lab, deliver:
 
-1. Chính sách nêu rõ phương thức đăng nhập được chấp nhận và đường khôi phục tương ứng.
-2. Một authentication flow được đặt tên, có sơ đồ và các nhánh từ chối rõ ràng.
-3. Tài khoản đã đăng ký credential, credential dự phòng và nơi giữ bí mật khôi phục an toàn.
-4. Kết quả kiểm thử thành công, thất bại, mất thiết bị, dùng lại mã và đăng ký lại.
-5. Runbook xác minh người yêu cầu khôi phục, xử lý phiên và ghi nhận bằng chứng.
+1. A policy stating accepted login methods and corresponding recovery paths.
+2. A named authentication flow with a diagram and explicit deny branches.
+3. Accounts enrolled with primary credentials, backup credentials, and secure storage for recovery secrets.
+4. Test results for success, failure, lost device, code reuse, and re-enrollment.
+5. A runbook for verifying recovery requesters, handling sessions, and recording evidence.
 
-Lộ trình A là bài chính vì thể hiện đầy đủ việc chọn phương thức thứ hai và recovery code. Lộ trình B là lựa chọn thay thế sử dụng passkey. Không trộn hai flow một cách ngẫu nhiên; mỗi cấu hình cần có chính sách và bộ kiểm thử riêng.
+Track A is the primary lab because it demonstrates selecting a second factor and recovery codes end-to-end. Track B is an alternative track using passkeys. Do not mix flows haphazardly; each configuration must have its own policy and test suite.
 
-## 2. Chọn chính sách trước khi chỉnh flow
+## 2. Selecting Policy Before Editing Flows
 
-### 2.1. Những phương thức này bảo vệ khác nhau
+### 2.1. These Methods Provide Different Protections
 
-| Phương thức | Cách sử dụng trong bài | Điểm cần hiểu |
+| Method | Usage in Lab | Key Consideration |
 | --- | --- | --- |
-| Mật khẩu + TOTP | Đăng nhập bình thường ở lộ trình A | TOTP không tự chống được việc bị lừa nhập mã vào trang giả |
-| Mật khẩu + recovery code | Dự phòng khi mất thiết bị TOTP | Mã là bí mật có thể bị sao chép, cần giữ và giới hạn sử dụng |
-| Passkey có User Verification | Đăng nhập ở lộ trình B | Cần cấu hình RP và xác minh người dùng đúng; không đồng nhất một lần chạm với xác minh người dùng |
-| Passkey thứ hai | Dự phòng ở lộ trình B | Cần xem hai credential có cùng phụ thuộc vào một thiết bị hoặc tài khoản đồng bộ không |
-| Khôi phục có hỗ trợ | Khi mất mọi phương thức tự phục vụ | Phải chứng minh quyền sở hữu tài khoản trước khi thay credential |
+| Password + TOTP | Normal login in Track A | TOTP alone does not prevent phishing a code on a fake site |
+| Password + recovery code | Backup when TOTP device is lost | Codes are copyable secrets that must be stored securely and limited in use |
+| Passkey with User Verification | Login in Track B | Requires proper RP config and UV; do not equate a single touch with user verification |
+| Second passkey | Backup in Track B | Evaluate whether two credentials depend on the same device or synced account |
+| Assisted recovery | When all self-service methods are lost | Must prove account ownership before replacing credentials |
 
-TOTP dùng một bí mật chung và yếu tố thời gian để tạo mã. Đồng hồ và cửa sổ chấp nhận ảnh hưởng tới tính khả dụng và khả năng bị lợi dụng; không tăng cửa sổ tùy tiện để chữa lỗi thiết bị lệch giờ. Nguyên lý được mô tả trong [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html).
+TOTP uses a shared secret and time factor to generate codes. Clock drift and acceptance windows affect both availability and abuse potential; never widen the window arbitrarily to work around a clock-drifted device. The algorithm is specified in [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html).
 
-Passkey dùng credential khóa công khai được ràng buộc với relying party. **User Presence** thường thể hiện sự tương tác của người dùng, còn **User Verification** yêu cầu thiết bị xác minh người dùng, chẳng hạn PIN cục bộ hoặc sinh trắc học. Cơ chế và các khái niệm này được định nghĩa trong [WebAuthn](https://www.w3.org/TR/webauthn-3/).
+Passkeys use public-key credentials bound to a relying party. **User Presence** typically indicates user interaction, whereas **User Verification** requires the device to verify the user, such as via local PIN or biometrics. These mechanisms and concepts are defined in [WebAuthn](https://www.w3.org/TR/webauthn-3/).
 
-Không kết luận mọi passkey tự động đáp ứng mọi mức bảo đảm của tổ chức. Cần xét cách đăng ký, yêu cầu xác minh, loại thiết bị, khả năng đồng bộ và đường khôi phục. Bài chọn User Verification bắt buộc cho lộ trình passkey.
+Do not assume every passkey automatically meets every organizational assurance level. You must evaluate enrollment flow, verification requirements, device types, sync capabilities, and recovery paths. This lab requires User Verification for the passkey track.
 
-### 2.2. Bất biến an toàn của bài
+### 2.2. Security Invariants of the Lab
 
-- Tài khoản thuộc phạm vi bảo vệ không vào được ứng dụng chỉ bằng mật khẩu.
-- Người chưa có credential không được âm thầm bỏ qua bước bảo vệ để vào ứng dụng.
-- Recovery code không được dùng như một mã độc lập để bỏ qua toàn bộ bước đăng nhập ở lộ trình A.
-- Mã đã sử dụng hoặc bộ mã đã bị thay thế không tạo được một lần khôi phục mới.
-- Không thể thêm credential của kẻ tấn công chỉ từ một phiên yếu hoặc một yêu cầu hỗ trợ chưa được xác minh.
-- Sau mất thiết bị, credential bị mất được xử lý và việc đăng nhập mới được kiểm chứng.
-- Báo cáo kiểm thử không chứa bí mật TOTP, QR đăng ký, mã khôi phục hoặc token thật.
+- Protected accounts cannot enter the application with password alone.
+- Unenrolled users must never silently skip the protection step to enter the application.
+- Recovery codes must not act as standalone codes bypassing the entire login flow in Track A.
+- Consumed codes or replaced code sets cannot produce a new recovery login.
+- An attacker cannot add their own credential from a weak session or an unverified support request.
+- Following device loss, the lost credential is handled and fresh login is verified.
+- Test reports never contain TOTP secrets, enrollment QR codes, recovery codes, or real tokens.
 
-Các bất biến này cần được kiểm tra ở cả luồng đăng nhập và quản lý credential. Authentication flow không tự bảo đảm toàn bộ chính sách của Account Console, reset credentials hoặc quy trình hỗ trợ.
+These invariants must be checked across both login and credential management flows. An authentication flow does not by itself guarantee every policy of Account Console, reset credentials, or support processes.
 
-## 3. Chuẩn bị môi trường trước khi đăng ký credential
+## 3. Preparing the Environment Before Credential Enrollment
 
-### 3.1. Xác định phiên bản và khả năng thực tế
+### 3.1. Identifying Actual Version and Capabilities
 
-Ghi lại phiên bản Keycloak, trạng thái tính năng passkeys/recovery codes, tên required action có sẵn và các loại authenticator trong giao diện. Mặc định và vị trí tùy chọn có thể thay đổi giữa các bản phát hành. Đối chiếu [danh sách tính năng Keycloak](https://www.keycloak.org/server/features) với đúng phiên bản bạn triển khai trước khi bật hoặc build lại hệ thống.
+Record the Keycloak version, passkeys/recovery codes feature status, available required action names, and authenticator types in the UI. Defaults and option locations can vary across releases. Check the [Keycloak features list](https://www.keycloak.org/server/features) for your exact deployment version before enabling features or rebuilding.
 
-Không đưa một tính năng chưa phù hợp với chính sách vận hành vào môi trường thật chỉ để hoàn thành bài. Nếu bản đang dùng thiếu recovery code, chọn đường khôi phục có hỗ trợ hoặc dùng phiên bản thử nghiệm phù hợp; ghi rõ giới hạn trong bài làm.
+Do not push an operationally unsuitable feature into production just to complete a task. If your running version lacks recovery codes, choose a supported recovery path or use an appropriate test release, and clearly document the limitation in your write-up.
 
-### 3.2. Dùng địa chỉ truy cập ổn định
+### 3.2. Using a Stable Access Address
 
-Với passkey, dùng hostname HTTPS ổn định, ví dụ:
+For passkeys, use a stable HTTPS hostname, for example:
 
 ```text
 https://sso.example.test
 ```
 
-Tên miền ví dụ cần được thay bằng tên thử nghiệm có DNS và chứng thư phù hợp của bạn. Không dùng chứng thư lỗi rồi yêu cầu người học bỏ qua cảnh báo. Các ngoại lệ dành cho môi trường localhost không thay thế một thiết kế HTTPS khi triển khai thật.
+Replace the example domain with your own test domain having proper DNS and certificates. Never use broken certificates and ask learners to click past warnings. Localhost exceptions do not replace proper HTTPS design in real deployments.
 
-Ghi rõ RP ID dự kiến, chẳng hạn `sso.example.test`. RP ID là tên miền, không phải URL có scheme, port hoặc đường dẫn. Việc thay hostname hoặc RP ID sau khi đăng ký cần kế hoạch kiểm tra khả năng tiếp tục dùng credential và phương án chuyển đổi.
+Document the intended RP ID, such as `sso.example.test`. An RP ID is a domain name, not a URL with scheme, port, or path. Changing hostnames or RP IDs after enrollment requires testing continued credential usability and planning migration.
 
-### 3.3. Chuẩn bị tài khoản và phương tiện
+### 3.3. Preparing Accounts and Devices
 
-| Tài khoản | Mục đích |
+| Account | Purpose |
 | --- | --- |
-| `mfa-user` | Có mật khẩu, sẽ đăng ký TOTP và recovery code |
-| `not-enrolled` | Có mật khẩu nhưng chưa có yếu tố thứ hai; dùng kiểm thử từ chối |
-| `passkey-user` | Có hai passkey trong lộ trình B |
-| `recovery-subject` | Dùng diễn tập quy trình mất mọi phương thức |
+| `mfa-user` | Has password; will enroll TOTP and recovery codes |
+| `not-enrolled` | Has password without second factor; used for negative denial testing |
+| `passkey-user` | Has two passkeys in Track B |
+| `recovery-subject` | Used to rehearse losing all methods |
 
-Chuẩn bị ứng dụng TOTP, trình duyệt và thiết bị WebAuthn nếu chọn passkey. Dùng một hồ sơ trình duyệt riêng cho thử nghiệm để nhận biết rõ phiên SSO. Không chia sẻ cùng một bí mật TOTP giữa các tài khoản.
+Prepare a TOTP app, browser, and WebAuthn authenticators if choosing passkeys. Use a separate browser profile for testing to keep SSO sessions distinct. Never share the same TOTP secret across accounts.
 
-Mọi phương thức khôi phục cần được chuẩn bị **trước** khi giả lập mất thiết bị. Không xóa credential cuối cùng rồi mới bắt đầu tìm cách đăng nhập lại.
+All recovery methods must be prepared **before** simulating device loss. Never delete the last credential first and only then figure out how to log back in.
 
-## 4. Đăng ký ban đầu là một phần của ranh giới tin cậy
+## 4. Initial Enrollment Is Part of the Trust Boundary
 
-Một người đang giữ mật khẩu bị đánh cắp không được trở thành chủ sở hữu hợp lệ chỉ vì họ là người đầu tiên quét QR hoặc đăng ký passkey. Trong bài, tài khoản thử nghiệm và thông tin bootstrap được cấp trực tiếp trong môi trường kiểm soát; không sử dụng tài khoản đã có dữ liệu thật.
+Someone holding a stolen password must not become the legitimate owner simply by being the first to scan a QR code or register a passkey. In this lab, test accounts and bootstrap credentials are provisioned directly in a controlled environment; do not use accounts holding real data.
 
-Trước khi bật flow bắt buộc cho cả realm:
+Before enabling the mandatory flow realm-wide:
 
-1. Bật required action cần dùng trong Authentication → Required Actions.
-2. Gán hành động đăng ký cho tài khoản thử nghiệm đã được xác nhận.
-3. Cho tài khoản hoàn tất đăng ký trong giai đoạn bootstrap có kiểm soát.
-4. Kiểm tra credential đã có và phương án dự phòng đã được lưu.
-5. Kết thúc các phiên bootstrap rồi mới chuyển sang flow bảo vệ và chạy nghiệm thu.
+1. Enable needed required actions in Authentication → Required Actions.
+2. Assign the registration actions to verified test accounts.
+3. Have accounts complete enrollment during a controlled bootstrap phase.
+4. Verify enrolled credentials and confirm backup methods are stored.
+5. Terminate bootstrap sessions before switching to the enforcing flow and running acceptance tests.
 
-Lộ trình A dùng **Configure OTP** và **Recovery Authentication Codes** nếu có. Lộ trình B dùng **WebAuthn Register Passwordless**. Việc một required action ở trạng thái Enabled chỉ cho biết nó khả dụng; nó chưa chứng minh mọi người dùng đã đăng ký hoặc flow đã thực thi yêu cầu đó.
+Track A uses **Configure OTP** and **Recovery Authentication Codes** if available. Track B uses **WebAuthn Register Passwordless**. A required action being Enabled merely indicates availability; it does not prove every user has enrolled or that the flow enforces the requirement.
 
-Với người dùng mới sau khi chính sách có hiệu lực, thiết kế riêng bước onboarding được xác minh. Tài khoản chưa đăng ký phải ở trạng thái không vào được ứng dụng nhạy cảm cho tới khi hoàn tất. Không mở một đường đăng nhập yếu chung cho mọi người chỉ để giải quyết onboarding.
+For new users joining after the policy takes effect, design an explicit verified onboarding step. Unenrolled accounts must remain unable to access sensitive applications until enrollment completes. Never leave a weak shared login path open for everyone just to handle onboarding.
 
-## 5. Lộ trình A: TOTP cùng recovery code
+## 5. Track A: TOTP with Recovery Codes
 
-### 5.1. Cấu hình OTP policy
+### 5.1. Configuring the OTP Policy
 
-Trong Authentication → Policies → OTP Policy, chọn TOTP và ghi lại các thông số đã áp dụng. Một cấu hình thử nghiệm phổ biến có sáu chữ số và chu kỳ 30 giây; lựa chọn thuật toán phải tương thích với ứng dụng TOTP được dùng. Đây là cấu hình của bài, không phải một cam kết rằng mọi ứng dụng đều hỗ trợ mọi lựa chọn.
+Under Authentication → Policies → OTP Policy, select TOTP and record applied parameters. A common test configuration uses six digits and a 30-second period; algorithm selection must be compatible with your TOTP app. This is a lab configuration, not a guarantee that every app supports every option.
 
-Giữ cửa sổ chấp nhận ở mức cần thiết, đồng bộ thời gian máy chủ và điện thoại. Khi đăng nhập thất bại, kiểm tra đồng hồ, tài khoản và credential trước khi thay chính sách toàn realm.
+Keep the acceptance window minimal and synchronize server and phone clocks. When login fails, check clocks, accounts, and credentials before altering realm-wide policies.
 
-Dùng required action Configure OTP để đăng ký cho `mfa-user`. Quét QR tại máy cá nhân được kiểm soát, nhập mã xác nhận và đặt nhãn credential đủ để người dùng phân biệt thiết bị.
+Use the Configure OTP required action to enroll `mfa-user`. Scan the QR code on a controlled personal device, enter the verification code, and set a credential label clear enough for users to distinguish devices.
 
-Không đưa QR hoặc chuỗi bí mật vào ảnh chụp bàn giao. QR đăng ký chứa dữ liệu có thể tạo lại bộ sinh mã; giữ được ảnh QR có thể có tác dụng tương tự giữ thiết bị TOTP đã sao chép bí mật.
+Never include QR codes or secret strings in deliverable screenshots. Enrollment QR codes contain data that can recreate the generator; possessing the QR image is equivalent to possessing a cloned TOTP device.
 
-### 5.2. Tạo bộ recovery code
+### 5.2. Generating the Recovery Code Set
 
-Bật required action Recovery Authentication Codes theo khả năng của phiên bản, rồi cho `mfa-user` tạo mã trong giai đoạn đăng ký được kiểm soát.
+Enable the Recovery Authentication Codes required action as supported by your version, and have `mfa-user` generate codes during the controlled enrollment phase.
 
-Keycloak dùng các recovery code một lần theo thứ tự yêu cầu của hệ thống và có authenticator **Recovery Authentication Code Form** để dùng như phương thức thứ hai. Người dùng cần lưu bộ mã an toàn trước khi kết thúc đăng ký. Cách hoạt động được mô tả trong [tài liệu recovery code của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/recovery-codes.adoc).
+Keycloak consumes single-use recovery codes in the system-requested order and provides the **Recovery Authentication Code Form** authenticator as a second-factor alternative. Users must store the code set safely before finishing registration. Operation is described in the [Keycloak recovery codes documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/recovery-codes.adoc).
 
-Với bài thực hành, chọn một nơi giữ mã không mất cùng điện thoại TOTP, chẳng hạn bản in trong nơi lưu trữ được kiểm soát hoặc kho bí mật cá nhân phù hợp. Không gửi bộ mã qua chat hỗ trợ, không đặt trong issue và không chụp ảnh vào một thư mục chia sẻ.
+For this lab, choose storage that will not be lost alongside the TOTP phone, such as a printout kept in controlled physical storage or an appropriate personal secret vault. Never paste codes into support chat, place them in issue trackers, or save screenshots to shared folders.
 
-Nếu mật khẩu, TOTP và toàn bộ recovery code đều phụ thuộc cùng một tài khoản đồng bộ, việc mất hoặc bị chiếm tài khoản đó có thể ảnh hưởng cả ba. Đánh giá phụ thuộc chung thay vì chỉ đếm số credential.
+If password, TOTP, and all recovery codes all depend on the same synced cloud account, losing or compromising that account can compromise all three. Evaluate shared dependencies rather than merely counting credentials.
 
-### 5.3. Tạo flow bắt buộc, có nhánh từ chối
+### 5.3. Building an Enforcing Flow with a Deny Branch
 
-Sao chép Browser flow thành `lab-mfa-browser`. Bài yêu cầu một lần xác thực tương tác mới cho mỗi ca nghiệm thu, nên loại bỏ hoặc vô hiệu các đường ở flow thử nghiệm có thể hoàn tất bằng Cookie, Kerberos hoặc IdP bên ngoài. Không sửa flow gốc của một realm thật.
+Duplicate the Browser flow as `lab-mfa-browser`. The lab requires a fresh interactive authentication per acceptance test, so remove or disable branches in the test flow that could satisfy login via Cookie, Kerberos, or external IdPs. Never edit the default flow of a production realm directly.
 
-Ở nhánh forms, giữ Username Password Form bắt buộc rồi cấu hình hai subflow như sau:
+In the forms branch, keep Username Password Form required and configure two subflows as follows:
 
 ```text
 lab-mfa-browser
@@ -140,81 +140,81 @@ lab-mfa-browser
         └── Deny Access                            REQUIRED
 ```
 
-Sơ đồ tập trung vào nhánh tương tác; khi dựng bản sao, kiểm tra requirement của cả các flow cha để không có nhánh khác hoàn tất trước nó. Tên flow trong condition phải tham chiếu đúng subflow đã tạo.
+The diagram focuses on the interactive branch; when building the copy, check requirements of parent flows so no other branch completes ahead of it. The flow name in the condition must match the exact subflow created.
 
-Trong lộ trình này, không bật passkey trên biểu mẫu mật khẩu và không giữ condition bỏ qua yếu tố thứ hai khi đã dùng passkey. Mục tiêu A là mật khẩu cộng TOTP hoặc recovery code. Để thử passkey, dùng lộ trình B riêng.
+In this track, do not enable passkeys on the password form and do not keep a condition skipping the second factor when a passkey was used. Track A's goal is password plus TOTP or recovery code. To test passkeys, use Track B separately.
 
-Điểm dễ sai là chỉ dùng Condition - User Configured: nếu người dùng chưa có phương thức thứ hai, subflow có thể bị bỏ qua. Nhánh Deny Access phía sau chặn tình huống đó. Mẫu điều kiện và từ chối khi chưa thực hiện 2FA có trong [tài liệu conditional flow của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/conditions.adoc).
+A common mistake is using only Condition - User Configured: if a user lacks a second factor, the subflow is skipped. The trailing Deny Access branch blocks that situation. Conditional patterns and denying unenrolled 2FA are documented in [Keycloak conditional flows documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/conditions.adoc).
 
-Không đánh dấu OTP Form là Required rồi đặt recovery code cạnh nó dưới dạng Alternative và kỳ vọng người dùng được chọn. Requirement quyết định cấu trúc thực thi; thay một nhãn có thể biến “một trong hai phương thức” thành “phải làm OTP” hoặc thành một nhánh bị bỏ qua.
+Do not mark OTP Form as Required and place recovery code beside it as Alternative expecting users to choose freely. Requirements define execution structure; changing one label can turn "either method" into "must complete OTP" or into a skipped branch.
 
-Nếu phiên bản không có condition dùng trong sơ đồ, không giả định flow rút gọn vẫn tương đương. Chọn mẫu bắt buộc phù hợp với phiên bản và chứng minh ca `not-enrolled` bị chặn; ghi rõ khác biệt cấu hình.
+If your version lacks the condition shown in the diagram, do not assume a simplified flow is equivalent. Choose an enforcement pattern supported by your version, prove `not-enrolled` is blocked, and document configuration differences.
 
-### 5.4. Áp dụng flow sau khi đăng ký xong
+### 5.4. Applying the Flow After Enrollment
 
-Trong Authentication → Bindings, chọn Browser Flow tương ứng cho realm thử nghiệm, hoặc dùng flow override của client nếu phạm vi bài được giới hạn ở client. Nếu dùng override, lập danh sách client khác vẫn có thể đăng nhập và quản lý credential; không coi bảo vệ một client là bảo vệ toàn realm.
+In Authentication → Bindings, set Browser Flow for the test realm, or use a client flow override if the lab scope is limited to one client. If using an override, list all other clients that can still sign in and manage credentials; protecting one client does not protect the realm.
 
-Đối với bài đầy đủ, các đường tương tác được phép quản lý credential cũng phải chịu chính sách phù hợp. Kiểm tra các override hiện có, Account Console, reset credentials và IdP liên kết. Giữ quyền quản lý realm thử nghiệm từ phạm vi quản trị độc lập để có thể khôi phục cấu hình khi cần.
+For a complete lab, interactive paths permitted to manage credentials must also enforce equivalent policy. Check existing overrides, Account Console, reset credentials, and federated IdPs. Retain access to the test realm from an independent administrative scope so you can recover configuration if needed.
 
-Chấm dứt phiên từ giai đoạn bootstrap. Đăng nhập mới bằng `mfa-user` phải yêu cầu mật khẩu và một phương thức thứ hai. `not-enrolled` phải bị chặn trước khi ứng dụng nhận được phiên đăng nhập hợp lệ.
+Terminate all bootstrap sessions. Fresh logins as `mfa-user` must require a password and a second factor. `not-enrolled` must be blocked before the application receives a valid login session.
 
-## 6. Diễn tập mất điện thoại ở lộ trình A
+## 6. Rehearsing Phone Loss in Track A
 
-Không xóa credential TOTP ngay từ đầu. Giả lập điện thoại không sử dụng được trong khi credential vẫn tồn tại ở Keycloak.
+Do not delete the TOTP credential right away. Simulate the phone being unavailable while the credential still exists in Keycloak.
 
-1. Mở giao dịch đăng nhập mới và nhập mật khẩu đúng.
-2. Ở bước thứ hai, chọn phương thức khác nếu giao diện đang hiển thị TOTP.
-3. Chọn recovery code và nhập đúng mã mà Keycloak đang yêu cầu.
-4. Xác nhận đăng nhập hoàn tất; chỉ lưu kết quả, không lưu giá trị mã.
-5. Kết thúc phiên, bắt đầu giao dịch mới và thử lại chính mã vừa sử dụng.
-6. Xác nhận mã đó không tạo được lần đăng nhập thành công thứ hai.
+1. Start a fresh login transaction and enter the valid password.
+2. At the second step, select another method if the screen shows TOTP.
+3. Choose recovery code and enter the exact code Keycloak prompts for.
+4. Confirm login completes; record only the outcome, not the code value.
+5. End the session, start a new transaction, and retry the exact code just used.
+6. Confirm that the code cannot produce a second successful login.
 
-Sau khi vào tài khoản bằng đường dự phòng đã hợp lệ:
+After entering the account via the valid backup path:
 
-- Đăng ký thiết bị hoặc bí mật TOTP thay thế theo quy trình quản lý credential được bảo vệ.
-- Kiểm chứng thiết bị mới hoạt động trước khi loại bỏ credential không còn dùng được, trừ khi credential cũ phải bị vô hiệu ngay vì nghi lộ.
-- Xóa hoặc vô hiệu credential của thiết bị mất theo khả năng hệ thống.
-- Tạo lại recovery code nếu chính sách yêu cầu và kiểm tra bộ cũ không tiếp tục dùng được.
-- Xử lý phiên và thông báo cho chủ tài khoản theo mức độ nghi ngờ mất quyền kiểm soát.
+- Enroll a replacement TOTP device or secret through a protected credential management flow.
+- Verify the new device works before removing the unusable credential, unless the old credential must be invalidated immediately due to suspected compromise.
+- Delete or disable the lost device's credential per system capabilities.
+- Regenerate recovery codes if policy requires and verify the old set no longer works.
+- Handle active sessions and notify the account owner based on suspected loss of control.
 
-Mất thiết bị và nghi bị đánh cắp thiết bị là hai ngữ cảnh khác nhau. Khi có khả năng credential bị lộ, ưu tiên khống chế truy cập; có thể phải chấp nhận khóa tài khoản tạm thời trong khi xác minh và đăng ký lại.
+A lost device and a suspected stolen device are different contexts. When credential compromise is possible, prioritize access containment; temporary account locking during verification and re-enrollment may be warranted.
 
-Không để một người chỉ biết mật khẩu tự chuyển sang “đăng ký OTP mới” mà chưa hoàn tất recovery code hoặc xác minh hỗ trợ. Đường đó sẽ làm mất giá trị của yếu tố thứ hai.
+Never allow someone knowing only a password to jump straight to "register a new OTP" without first completing a recovery code or support verification. That path destroys the value of the second factor.
 
-## 7. Lộ trình B: passkey và phương thức dự phòng
+## 7. Track B: Passkeys and Backup Methods
 
-### 7.1. Chọn dạng passkey và yêu cầu thiết bị
+### 7.1. Choosing Passkey Type and Device Requirements
 
-Lộ trình B sử dụng credential WebAuthn passwordless có User Verification bắt buộc. Chuẩn bị ít nhất hai phương tiện có thể sử dụng độc lập, ví dụ một passkey trên thiết bị chính và một khóa bảo mật tương thích được giữ riêng.
+Track B uses WebAuthn passwordless credentials with User Verification required. Prepare at least two independently usable authenticators, such as a passkey on a primary device and a separate compatible security key.
 
-Hai thiết bị hiển thị cùng passkey đồng bộ không nhất thiết là hai credential độc lập ở phía Keycloak. Chúng có thể phụ thuộc cùng tài khoản đồng bộ hoặc cùng credential. Với tài khoản nhạy cảm, cần thiết kế mức độc lập theo chính sách của tổ chức.
+Two devices displaying the same synced passkey are not necessarily two independent credentials on Keycloak's side. They may depend on the same sync account or same credential. For sensitive accounts, design independence according to organizational policy.
 
-Trong WebAuthn Passwordless Policy, ghi rõ:
+In WebAuthn Passwordless Policy, explicitly configure:
 
-| Tùy chọn | Lựa chọn của bài |
+| Option | Lab Choice |
 | --- | --- |
-| Relying Party ID | Tên miền ổn định đã xác định |
+| Relying Party ID | Defined stable domain name |
 | User Verification Requirement | Required |
-| Discoverable Credential | Required cho bài passkey có khả năng khám phá credential |
-| Signature Algorithms | Tập thuật toán được thiết bị mục tiêu và phiên bản hỗ trợ |
-| Authenticator Attachment | Chọn theo nhu cầu; không ép platform nếu cần cả khóa rời |
-| Attestation | Chính sách thử nghiệm đã quyết định; không coi dữ liệu tùy ý là bằng chứng thiết bị được tin cậy |
+| Discoverable Credential | Required for discoverable passkey lab |
+| Signature Algorithms | Algorithms supported by target devices and release |
+| Authenticator Attachment | Select per need; do not force platform if roaming keys are also needed |
+| Attestation | Decided test policy; do not treat arbitrary data as trusted device proof |
 
-Không mở rộng RP ID hoặc giảm yêu cầu xác minh chỉ để làm một thiết bị không tương thích hoạt động. Kiểm tra khả năng thiết bị và trình duyệt bằng tài khoản thử nghiệm trước khi áp dụng rộng.
+Do not broaden the RP ID or relax verification requirements just to make an incompatible device work. Test device and browser capabilities with test accounts before wider rollout.
 
-### 7.2. Đăng ký hai credential passwordless
+### 7.2. Enrolling Two Passwordless Credentials
 
-Bật required action WebAuthn Register Passwordless, rồi cho `passkey-user` đăng ký trong giai đoạn bootstrap đã xác minh. Đặt nhãn phân biệt credential chính và dự phòng.
+Enable required action WebAuthn Register Passwordless, then have `passkey-user` enroll during verified bootstrap. Assign distinct labels for primary and backup credentials.
 
-Thử riêng từng credential bằng giao dịch mới. Đăng ký thành công trên thiết bị thứ hai chưa đủ; cần chứng minh người dùng có thể đăng nhập bằng nó khi thiết bị chính không có mặt.
+Test each credential individually in a fresh transaction. Successful registration on a second device is insufficient; prove the user can sign in with it when the primary device is absent.
 
-Keycloak cung cấp đăng ký và đăng nhập passkey thông qua các biến thể WebAuthn passwordless; các bản hỗ trợ giao diện passkey tích hợp còn có tùy chọn hiển thị phù hợp với trình duyệt. Tham khảo [tài liệu passkey của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/passkeys.adoc).
+Keycloak provides passkey registration and login via WebAuthn passwordless variants; releases with integrated passkey UI also offer browser-aligned presentation options. See [Keycloak passkeys documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/authentication/passkeys.adoc).
 
-Không nhầm WebAuthn Register dùng cho phương thức thứ hai với WebAuthn Register Passwordless của lộ trình này. Credential phải phù hợp với authenticator và policy đang dùng.
+Do not confuse WebAuthn Register (for second-factor use) with WebAuthn Register Passwordless used in this track. Credentials must match the active authenticator and policy.
 
-### 7.3. Dựng flow passwordless rõ ràng cho bài
+### 7.3. Building an Explicit Passwordless Flow
 
-Để tránh nhầm giữa giao diện “có nút passkey” và chính sách bắt buộc, bài B dùng một flow thử nghiệm chỉ có các execution tương tác cần thiết:
+To avoid confusing "UI shows a passkey button" with an enforced policy, Track B uses a test flow containing only the required interactive executions:
 
 ```text
 lab-passkey-browser
@@ -222,152 +222,152 @@ lab-passkey-browser
 └── WebAuthn Passwordless Authenticator             REQUIRED
 ```
 
-Đây là biến thể nhận diện người dùng bằng username trước rồi xác thực bằng passkey. Không có bước Password Form và không có nhánh recovery code đứng độc lập ngang hàng với toàn bộ flow. Không thêm Cookie hoặc IdP vào bài trước khi kiểm chứng chúng không làm thay đổi bảo đảm mong muốn.
+This is the username-first variant followed by passkey authentication. There is no Password Form step and no standalone recovery code branch parallel to the whole flow. Do not add Cookie or IdP executions into the lab before verifying they do not undermine the intended guarantees.
 
-Áp dụng flow này sau khi đã đăng ký credential và chuẩn bị đường quản trị độc lập. Mật khẩu đúng nhưng không có passkey không được hoàn tất đăng nhập vào ứng dụng theo chính sách B.
+Apply this flow after enrolling credentials and securing an independent admin path. A valid password without a passkey must fail to complete login under Policy B.
 
-Nếu sử dụng giao diện passkey tích hợp trong Browser flow thay vì flow tối giản trên, đánh giá từng đường fallback. Keycloak có thể bỏ qua subflow 2FA sau một lần đăng nhập bằng passkey tùy cấu hình. Cần quyết định rõ passkey đáp ứng chính sách ở đâu, thay vì nhìn số lần xuất hiện biểu mẫu để kết luận đủ hay thiếu yếu tố.
+If using the built-in passkey UI inside the standard Browser flow instead of the minimal flow above, evaluate every fallback branch. Keycloak may skip a 2FA subflow after a passkey login depending on configuration. Decide explicitly where passkeys satisfy policy rather than judging factor sufficiency by counting how many forms appear.
 
-Tùy chọn gợi ý hoặc tự mở hộp thoại passkey chủ yếu ảnh hưởng trải nghiệm. Một hộp thoại tự xuất hiện không chứng minh người dùng không thể đi theo đường mật khẩu yếu khác.
+Autofill or conditional UI passkey prompts primarily affect UX. An auto-appearing prompt does not prove users cannot take another weak password route.
 
-### 7.4. Khôi phục khi mất passkey chính
+### 7.4. Recovering from Losing the Primary Passkey
 
-Đăng nhập bằng credential dự phòng, kiểm tra lại danh tính và đăng ký credential thay thế theo quy trình đã bảo vệ. Sau đó xóa credential bị mất tại Keycloak và xác minh credential đó không thể tạo phiên đăng nhập mới.
+Sign in with the backup credential, re-verify identity, and register a replacement credential via the protected workflow. Then delete the lost credential in Keycloak and verify that it cannot create a new login session.
 
-Xóa credential phía Keycloak không nhất thiết xóa bản sao hiển thị trên thiết bị hoặc nhà cung cấp đồng bộ. Người dùng có thể còn nhìn thấy một mục passkey cũ nhưng hệ thống phải từ chối nó. Ngược lại, chỉ xóa passkey khỏi một thiết bị chưa chứng minh Keycloak đã vô hiệu credential tương ứng.
+Deleting a credential in Keycloak does not automatically remove its local entry on a device or sync provider. A user may still see an old passkey listed, yet the system must reject it. Conversely, deleting a passkey from one device does not prove Keycloak invalidated the corresponding server-side credential.
 
-Nếu mất mọi passkey, chuyển sang khôi phục có hỗ trợ. Không tự thêm một nút “gửi email để bỏ qua passkey” vào cùng flow. Nếu sản phẩm chấp nhận mật khẩu cộng recovery code làm fallback, đó là một chính sách có mức bảo vệ khác và phải được công bố, kiểm thử và giới hạn phù hợp; không gọi toàn bộ hệ thống là chỉ có đường chống phishing.
+If all passkeys are lost, fall back to assisted recovery. Never insert a "send email to bypass passkey" button into the same flow. If a product permits password plus recovery code as fallback, that is a policy with a different assurance level and must be disclosed, tested, and bounded appropriately; never label the entire system as strictly phishing-resistant.
 
-## 8. Bảo vệ thao tác thêm, xóa và thay credential
+## 8. Protecting Credential Addition, Deletion, and Replacement
 
-Credential mới quyết định ai có thể đăng nhập trong tương lai. Vì vậy, thao tác quản lý credential cần được bảo vệ tương xứng với đăng nhập:
+New credentials determine who can sign in in the future. Therefore, credential management operations must be protected commensurately with login:
 
-- Yêu cầu xác thực lại gần thời điểm thao tác bằng phương thức được chấp nhận.
-- Không cho phép một phiên yếu từ bootstrap hoặc phiên cũ không đủ bảo đảm tự thêm credential mạnh của kẻ khác.
-- Không âm thầm xóa phương thức cuối cùng mà không có quy trình chuyển trạng thái rõ ràng.
-- Thông báo thay đổi qua kênh đã đăng ký và lưu sự kiện quản trị hoặc người dùng cần thiết.
-- Kiểm tra Account Console, required actions được ứng dụng gọi và đường Admin API liên quan.
+- Require recent re-authentication using an accepted method before the change.
+- Never allow a weak bootstrap session or stale low-assurance session to enroll a strong credential on someone else's behalf.
+- Never silently delete the last factor without a defined state transition workflow.
+- Notify changes via registered channels and log required admin or user events.
+- Audit Account Console, application-invoked required actions, and relevant Admin API paths.
 
-Cần xác minh khả năng thực thi ở phiên bản triển khai. Nếu cấu hình dựng sẵn chưa ràng buộc đủ chính sách, phải bổ sung kiểm soát ở cổng quản lý tài khoản hoặc quy trình được thiết kế riêng; không đánh dấu đạt chỉ vì flow đăng nhập chính đã mạnh.
+Verify enforcement in your deployed release. If built-in configuration does not enforce sufficient policy, add controls in the account management portal or a custom workflow; never mark compliant solely because the primary login flow is strong.
 
-Trong bài, tạo riêng một ca có phiên trước khi bật MFA, rồi thử dùng phiên đó thêm passkey hoặc thay OTP. Nếu phiên vẫn được chấp nhận mà không có xác minh cần thiết, ghi nhận khoảng trống và xử lý trước khi coi chính sách hoàn tất.
+In the lab, deliberately create a test case with a session established before MFA was enabled, then attempt to use that session to add a passkey or replace OTP. If the session succeeds without the required verification, log the gap and resolve it before considering the policy complete.
 
-Việc tắt liên kết “forgot password” trong theme không vô hiệu endpoint phía máy chủ. Với realm thử nghiệm chưa thiết kế reset credentials an toàn, tắt khả năng đó ở cấu hình phù hợp. Khi bật lại, phải kiểm thử toàn bộ flow reset, đặc biệt các execution có thể xóa OTP hoặc thay credential chỉ dựa trên email.
+Hiding a "forgot password" link in a theme does not disable the backend endpoint. In a test realm without a secure credential reset design, disable reset credentials appropriately. When enabling it, test the entire reset flow, especially executions capable of removing OTP or replacing credentials solely via email.
 
-## 9. Khôi phục có hỗ trợ khi mất mọi phương thức
+## 9. Assisted Recovery When All Factors Are Lost
 
-### 9.1. Không đồng nhất liên hệ được với sở hữu tài khoản
+### 9.1. Do Not Equate Reachability with Account Ownership
 
-Một người biết email, số điện thoại, tên công ty hoặc thông tin hồ sơ có thể chưa phải chủ tài khoản. Các thông tin dễ tra cứu không đủ để cho phép xóa MFA.
+Someone knowing an email address, phone number, company name, or profile details may not be the account owner. Easily looked-up details are insufficient to authorize removing MFA.
 
-Tùy loại tài khoản, thiết kế một quy trình xác minh phù hợp: kênh đã xác thực độc lập, hồ sơ cấp tài khoản đã được kiểm tra, người chịu trách nhiệm trong tổ chức hoặc quy trình trực tiếp được phê duyệt. Tài khoản quản trị và tài khoản có quyền nhạy cảm cần tiêu chí chặt hơn tài khoản học tập thông thường.
+Depending on account type, design an appropriate verification process: independently authenticated channel, vetted onboarding record, organizational approver, or approved in-person workflow. Admin and high-privilege accounts require stricter criteria than ordinary learning accounts.
 
-Không yêu cầu người dùng đọc recovery code hoặc OTP cho nhân viên hỗ trợ. Nếu người dùng còn mã hợp lệ, họ phải nhập trực tiếp tại giao diện xác thực đáng tin cậy.
+Never ask users to read recovery codes or OTPs aloud to support staff. If a user still holds a valid code, they must enter it directly into a trusted authentication UI.
 
-### 9.2. Runbook mẫu
+### 9.2. Sample Runbook
 
 ```text
-1. Tạo yêu cầu khôi phục có mã theo dõi.
-2. Xác định loại tài khoản, quyền nhạy cảm và tín hiệu nghi bị chiếm quyền.
-3. Xác minh người yêu cầu bằng quy trình độc lập đã được chấp nhận.
-4. Nếu chưa đủ bằng chứng: giữ trạng thái chặn và chuyển cấp xử lý.
-5. Nếu nghi bị chiếm quyền: thực hiện biện pháp khống chế phù hợp.
-6. Phê duyệt thao tác thay credential trong phạm vi đã xác minh.
-7. Cấp đường đăng ký lại có giới hạn mục đích và thời gian.
-8. Người dùng đăng ký credential mới và phương thức dự phòng.
-9. Vô hiệu credential cũ cần loại bỏ; xử lý phiên và bí mật liên quan.
-10. Kiểm thử đăng nhập mới, xác nhận phương thức cũ không dùng được.
-11. Thông báo chủ tài khoản, lưu bằng chứng đã che và đóng yêu cầu.
+1. Create a recovery ticket with a tracking ID.
+2. Identify account tier, sensitive privileges, and indicators of compromise.
+3. Verify the requester using an approved independent process.
+4. If evidence is insufficient: maintain blocked state and escalate.
+5. If compromise is suspected: execute appropriate containment steps.
+6. Approve credential replacement within the verified scope.
+7. Issue a purpose-bound, time-limited re-enrollment path.
+8. User registers new credential and backup method.
+9. Invalidate old credentials targeted for removal; handle sessions and related secrets.
+10. Test fresh login; confirm old factors no longer work.
+11. Notify account owner, store redacted evidence, and close the ticket.
 ```
 
-“Cấp đường đăng ký lại” không có nghĩa mở đăng nhập bằng mật khẩu cho toàn realm. Nếu dùng liên kết hành động, giới hạn người nhận, mục đích, thời gian tồn tại và cách phân phối theo khả năng nền tảng; xác minh đường đó không trở thành một phiên truy cập nghiệp vụ ngoài ý muốn.
+"Issue a re-enrollment path" does not mean opening password-only login for the whole realm. If using action links, scope recipient, purpose, lifespan, and delivery mechanism to platform capabilities; verify that the path does not inadvertently yield an unauthorized business session.
 
-Một số yêu cầu cần người phê duyệt độc lập hoặc thời gian chờ theo chính sách tổ chức. Keycloak không tự hoàn thành việc xác minh con người trong quy trình hỗ trợ chỉ vì quản trị viên có nút xóa credential.
+Some requests require an independent approver or waiting period per organizational policy. Keycloak does not complete human identity verification in support workflows merely because an administrator has a delete-credential button.
 
-### 9.3. Quyền của nhân viên hỗ trợ
+### 9.3. Support Staff Permissions
 
-Cấp quyền quản trị tối thiểu cần thiết để thực hiện phần việc được phép. Không cấp toàn quyền realm cho mọi người xử lý yêu cầu khôi phục.
+Grant support staff the minimum administrative permissions required for their authorized tasks. Never grant full realm admin rights to everyone handling recovery tickets.
 
-Ghi nhận ai xác minh, ai phê duyệt, ai thực hiện, credential nào bị loại bỏ và kết quả kiểm tra. Nhật ký không chứa bí mật mới hoặc toàn bộ mã khôi phục. Với tài khoản đặc quyền, tách việc xác minh và việc thực hiện nếu chính sách yêu cầu.
+Log who verified, who approved, who executed, which credentials were removed, and test outcomes. Logs must never contain new secrets or full recovery codes. For privileged accounts, separate verification from execution if policy requires.
 
-## 10. Xử lý phiên và token sau thay credential
+## 10. Handling Sessions and Tokens After Credential Changes
 
-Xóa OTP hoặc passkey thường không đồng nghĩa mọi phiên ứng dụng đã chấm dứt ngay. Phân biệt:
+Deleting an OTP or passkey usually does not terminate all active application sessions immediately. Distinguish:
 
-| Đối tượng | Việc cần kiểm chứng |
+| Object | What to Verify |
 | --- | --- |
-| Phiên SSO Keycloak | Có bị chấm dứt theo thao tác đã chọn không? |
-| Phiên ở ứng dụng | Ứng dụng nhận và xử lý logout hoặc tín hiệu phù hợp ra sao? |
-| Refresh token | Có tiếp tục đổi lấy token mới được không? |
-| Access token đã phát hành | API xác minh cục bộ còn chấp nhận tới thời điểm nào? |
-| Phiên offline nếu có | Có được xử lý riêng theo phạm vi sự cố không? |
+| Keycloak SSO session | Was it terminated according to the chosen action? |
+| Application session | How does the app receive and process logout or revocation signals? |
+| Refresh token | Can it still exchange for fresh tokens? |
+| Already-issued access token | Until what timestamp do locally verifying APIs still accept it? |
+| Offline sessions if present | Are they handled separately per incident scope? |
 
-Với nghi ngờ chiếm tài khoản, lập kế hoạch xử lý từng loại. API chỉ xác minh JWT cục bộ có thể tiếp tục chấp nhận access token chưa hết hạn nếu không có cơ chế bổ sung. Không viết trong runbook rằng “xóa passkey là thu hồi mọi truy cập tức thì” khi chưa đo được hành vi thực tế.
+For suspected account takeover, plan handling for each category. APIs performing only local JWT verification may continue accepting unexpired access tokens absent additional mechanisms. Never state in a runbook that "deleting a passkey revokes all access immediately" without measuring actual behavior.
 
-Trong bài, kiểm tra ít nhất một phiên trước thay đổi, một lần refresh và một giao dịch đăng nhập mới sau thay đổi. Ghi rõ điều gì bị chặn ngay và điều gì còn chịu giới hạn thời gian của thiết kế token.
+In this lab, test at least one pre-change session, one refresh attempt, and one fresh login after the change. Record what is blocked immediately and what remains governed by token lifetime design.
 
-## 11. Ma trận kiểm thử bắt buộc
+## 11. Mandatory Test Matrix
 
-Dùng giao dịch tương tác mới cho các ca kiểm tra credential. Đảm bảo phiên SSO trước đó không làm ca thử vượt qua mà không sử dụng phương thức bạn muốn kiểm tra.
+Use fresh interactive transactions for credential test cases. Ensure prior SSO sessions do not allow a test case to pass without exercising the factor under test.
 
-| Mã | Tình huống | Kết quả bắt buộc |
+| ID | Scenario | Required Result |
 | --- | --- | --- |
-| A01 | Mật khẩu đúng + TOTP đúng | Đăng nhập thành công ở lộ trình A |
-| A02 | Mật khẩu đúng + TOTP sai | Không hoàn tất đăng nhập |
-| A03 | Chỉ mật khẩu đúng, không hoàn tất bước hai | Không vào ứng dụng |
-| A04 | `not-enrolled` chỉ có mật khẩu | Bị chặn khỏi ứng dụng bảo vệ |
-| A05 | Mật khẩu đúng + recovery code hợp lệ | Đăng nhập được theo đường dự phòng A |
-| A06 | Dùng lại recovery code đã tiêu thụ trong giao dịch mới | Bị từ chối |
-| A07 | Chỉ có recovery code, thiếu mật khẩu hợp lệ | Không hoàn tất đăng nhập A |
-| A08 | Tạo bộ mã mới, thử bộ cũ | Bộ cũ không được dùng để khôi phục |
-| A09 | Đăng ký TOTP mới và loại bỏ credential cũ | Credential mới dùng được; credential cũ không tạo đăng nhập mới |
-| B01 | Passkey chính với xác minh người dùng đúng | Đăng nhập thành công B |
-| B02 | Passkey dự phòng khi thiết bị chính vắng mặt | Đăng nhập thành công B |
-| B03 | Chỉ mật khẩu đúng trong flow passkey của bài | Không hoàn tất đăng nhập |
-| B04 | Hủy hoặc không hoàn thành xác minh trên thiết bị | Không hoàn tất đăng nhập |
-| B05 | Credential passkey đã bị xóa ở Keycloak | Không tạo được đăng nhập mới |
-| R01 | Yêu cầu hỗ trợ chưa đủ bằng chứng | Không xóa hoặc thay credential |
-| R02 | Phiên yếu hoặc cũ muốn thêm credential | Không vượt qua yêu cầu xác minh đã đặt |
-| R03 | Reset mật khẩu qua đường được bật | Không tự bỏ yêu cầu yếu tố bảo vệ còn lại |
-| R04 | Nhiều yêu cầu sai theo phạm vi thử nghiệm | Có kiểm soát tốc độ và tín hiệu giám sát theo chính sách |
-| R05 | Sau khôi phục hoàn tất | Đăng nhập mới đúng, credential cũ bị xử lý và phiên được kiểm tra |
+| A01 | Valid password + valid TOTP | Login succeeds in Track A |
+| A02 | Valid password + wrong TOTP | Login does not complete |
+| A03 | Valid password only, second step incomplete | Cannot enter application |
+| A04 | `not-enrolled` with password only | Blocked from protected application |
+| A05 | Valid password + valid recovery code | Login succeeds via Track A backup path |
+| A06 | Reuse already-consumed recovery code in new transaction | Rejected |
+| A07 | Recovery code only, missing valid password | Login does not complete in Track A |
+| A08 | Regenerate code set, test old set | Old set cannot recover account |
+| A09 | Enroll new TOTP and remove old credential | New credential works; old credential cannot create new login |
+| B01 | Primary passkey with valid User Verification | Login succeeds in Track B |
+| B02 | Backup passkey when primary device is absent | Login succeeds in Track B |
+| B03 | Valid password only in lab passkey flow | Login does not complete |
+| B04 | Cancel or fail verification on device | Login does not complete |
+| B05 | Passkey credential deleted in Keycloak | Cannot create new login |
+| R01 | Support request with insufficient proof | Credential is neither deleted nor replaced |
+| R02 | Weak or stale session attempts to add credential | Fails required verification check |
+| R03 | Password reset via enabled path | Does not automatically drop remaining protective factors |
+| R04 | Multiple invalid attempts within test scope | Rate limiting and monitoring signals behave per policy |
+| R05 | After recovery completes | Fresh login works, old credential handled, and sessions checked |
 
-A08 là tiêu chí nghiệm thu quan trọng của đường tạo lại mã. Nếu phiên bản hoặc cách cấu hình chưa đạt, không phát hành quy trình cho người dùng; điều chỉnh hoặc chọn phương án khôi phục khác.
+A08 is a critical acceptance criterion for code regeneration. If your release or setup fails this check, do not roll out the workflow to users; adjust or choose a different recovery strategy.
 
-A09 phải phân biệt credential nếu thiết bị cũ và mới vô tình dùng chung bí mật được sao chép. Trong trường hợp đó, việc đổi điện thoại không tạo bí mật mới và chưa đáp ứng mục tiêu loại bỏ bản sao cũ.
+A09 must distinguish credentials if old and new devices accidentally share a cloned secret. In that case, switching phones creates no new secret and fails to invalidate the old copy.
 
-Với R04, kiểm tra khả năng giới hạn của brute force detection và lớp proxy thực tế. Không mặc định một cơ chế duy nhất bao phủ mọi kiểu xác thực và endpoint. Tránh dùng tài khoản thật hoặc tạo tải làm ảnh hưởng người khác.
+For R04, verify the limits of brute force detection and actual proxy layers. Do not assume a single setting covers every authentication type and endpoint. Avoid using real accounts or generating load that affects others.
 
-## 12. Thu thập bằng chứng và đánh giá kết quả
+## 12. Collecting Evidence and Evaluating Results
 
-Lưu một bảng kết quả gồm mã ca, tài khoản giả danh hóa, phiên bản, flow được áp dụng, thời gian chạy, kết quả và tham chiếu log đã che. Có thể chụp sơ đồ flow hoặc nhãn credential, nhưng che QR, code, cookie và thông tin thiết bị không cần thiết.
+Maintain a results table listing test ID, pseudonymized account, version, active flow, timestamp, result, and redacted log references. You may screenshot flow trees or credential labels, but redact QR codes, OTP codes, cookies, and unnecessary device identifiers.
 
-Phân biệt ba loại bằng chứng:
+Distinguish three categories of evidence:
 
-- **Cấu hình:** chứng minh intended flow, policy và required action được bật đúng.
-- **Hành vi:** chứng minh giao dịch thành công hoặc bị từ chối ở đúng bước.
-- **Tác động:** chứng minh ứng dụng không cấp quyền hoặc phiên ngoài chính sách, và credential cũ không tạo được đăng nhập mới.
+- **Configuration:** proves intended flows, policies, and required actions are properly enabled.
+- **Behavior:** proves transactions succeed or fail at the intended step.
+- **Impact:** proves applications grant no out-of-policy sessions or permissions, and old credentials cannot create new logins.
 
-Một ảnh màn hình “OTP đã bật” chỉ là bằng chứng cấu hình. Một ca đăng nhập thành công chưa chứng minh các đường bỏ qua đã bị chặn. Bộ bài làm phải có cả ca âm và ca khôi phục.
+A screenshot showing "OTP enabled" is solely configuration evidence. A successful login does not prove bypass paths are blocked. Your submission must include both negative cases and recovery cases.
 
-Nếu có IdP liên kết, ứng dụng khác, flow override hoặc thiết bị không nằm trong phạm vi kiểm thử, ghi rõ giới hạn. Không suy rộng kết quả của `portal-lab` thành toàn bộ tổ chức.
+If federated IdPs, other applications, flow overrides, or devices lie outside the test scope, document those boundaries explicitly. Do not extrapolate `portal-lab` results to the entire organization.
 
-## 13. Lỗi thường gặp và cách sửa đúng hướng
+## 13. Common Mistakes and Proper Fixes
 
-| Lỗi | Tác động | Hướng xử lý |
+| Mistake | Impact | Proper Resolution |
 | --- | --- | --- |
-| Chỉ bật Configure OTP required action | Người dùng có thể chưa đăng ký hoặc chưa bị flow yêu cầu | Kiểm tra cả onboarding và flow áp dụng |
-| Chỉ giữ Conditional 2FA | Người chưa có credential có thể bỏ qua bước hai | Thêm nhánh bắt buộc hoặc từ chối theo chính sách, kiểm thử A04 |
-| Đặt Required và Alternative sai cấp | Phương thức dự phòng không chạy hoặc đường yếu hoàn tất trước | Vẽ lại cây flow và kiểm tra từng execution |
-| Cho email reset xóa luôn yếu tố thứ hai | Email trở thành đường hạ mức bảo vệ | Tách reset mật khẩu khỏi phục hồi credential và xác minh riêng |
-| Lưu recovery code cùng thiết bị duy nhất | Mất thiết bị làm mất luôn đường dự phòng | Chọn nơi lưu có phụ thuộc độc lập |
-| Nhầm chạm khóa với User Verification | Cấu hình không đạt yêu cầu đã công bố | Đặt policy UV và kiểm chứng hành vi thiết bị |
-| Dùng hai bản sao passkey đồng bộ làm mọi dự phòng | Cùng lỗi tài khoản đồng bộ ảnh hưởng cả hai | Đánh giá miền lỗi và chuẩn bị phương tiện phù hợp |
-| Chỉ xóa credential, bỏ quên phiên | Người đã có phiên có thể còn truy cập | Xử lý và đo hành vi từng loại phiên/token |
-| Tin hỗ trợ chỉ vì biết email và tên | Kẻ giả mạo có thể thay MFA | Dùng quy trình xác minh độc lập, phân quyền và kiểm toán |
+| Enabling only the Configure OTP required action | Users may remain unenrolled or unchallenged by the flow | Verify both onboarding and enforced flow |
+| Keeping only Conditional 2FA | Unenrolled users can skip the second step | Add mandatory or deny branch per policy; test A04 |
+| Misplacing Required and Alternative levels | Backup methods fail to trigger or weak paths complete early | Redraw flow tree and inspect each execution |
+| Letting email reset wipe second factors | Email becomes a downgrade attack path | Separate password reset from credential recovery with independent verification |
+| Storing recovery codes on the sole MFA device | Device loss destroys the backup path simultaneously | Choose storage with independent failure domains |
+| Confusing device touch with User Verification | Configuration fails stated assurance policy | Set UV policy and verify device behavior |
+| Using two synced passkey copies as full redundancy | Sync account failure disables both | Assess failure domains and prepare diverse authenticators |
+| Deleting credentials while forgetting sessions | Existing sessions may retain access | Handle and measure behavior for each session/token type |
+| Trusting support requests based on email and name | Impersonators can swap MFA | Enforce independent verification, least privilege, and auditing |
 
-## 14. Điều kiện hoàn tất bài thực hành
+## 14. Lab Completion Criteria
 
-Bài đạt yêu cầu khi một lộ trình được triển khai nhất quán và chứng minh được toàn bộ chuỗi: **đăng ký có kiểm soát → đăng nhập đúng phương thức → không có đường bỏ qua → khôi phục được xác minh → thay credential an toàn → xử lý phiên → kiểm thử lại**.
+The lab meets its objective when one track is implemented consistently and the entire chain is proven: **controlled enrollment → compliant login → no bypass paths → verified recovery → safe credential replacement → session handling → re-verification**.
 
-Trong báo cáo cuối, nêu rõ bạn chọn TOTP hay passkey, những đường dự phòng được chấp nhận, trường hợp phải chuyển hỗ trợ và giới hạn kiểm thử. Nếu vẫn tồn tại đường mật khẩu đơn, đường email đơn hoặc phiên yếu có thể thêm credential, hãy ghi đó là phần chưa đạt thay vì kết luận hệ thống đã có MFA hoặc passkey an toàn.
+In your final report, state clearly whether you chose TOTP or passkeys, which backup paths are accepted, which scenarios escalate to support, and test limitations. If any password-only path, email-only path, or weak session capable of enrolling credentials remains, report it as an unmet requirement rather than claiming the system has secure MFA or passkeys.

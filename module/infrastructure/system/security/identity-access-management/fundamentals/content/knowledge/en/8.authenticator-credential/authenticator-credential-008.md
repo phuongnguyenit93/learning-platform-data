@@ -1,196 +1,196 @@
-# Security key
+# Security Key
 
-## 1. Security key trong hệ thống IAM
+## 1. Security Keys in an IAM System
 
-**Security key**, hay khóa bảo mật, thường là một thiết bị xác thực bên ngoài mà người dùng mang theo và kết nối với máy tính hoặc điện thoại để đăng nhập. Trong bài này, trọng tâm là khóa hỗ trợ FIDO/WebAuthn, dùng credential khóa công khai để chứng minh quyền kiểm soát authenticator.
+A **security key** is typically an external authentication device that a user carries and connects to a computer or phone to log in. In this article, the focus is on keys supporting FIDO/WebAuthn, which use public-key credentials to prove control over the authenticator.
 
-Người dùng có thể cắm khóa qua USB hoặc tương tác qua NFC, tùy thiết bị và nền tảng. Đường kết nối chỉ là phương tiện giao tiếp; điều tạo ra bằng chứng xác thực là giao thức và credential được sử dụng.
+Users may plug in a key via USB or interact via NFC, depending on the device and platform. The connection interface is merely the transport medium; what produces authentication evidence is the protocol and credential being used.
 
-Ví dụ, cổng quản trị Harbor yêu cầu người dùng sử dụng khóa đã đăng ký khi đăng nhập. Việc cắm một thiết bị USB bất kỳ không đủ: Harbor phải kiểm chứng một phản hồi mật mã bằng public key đã gắn với đúng tài khoản.
+For example, the Harbor admin portal requires users to use a registered key at login. Plugging in an arbitrary USB device is not enough: Harbor must verify a cryptographic response using the public key bound to the right account.
 
-Khóa bảo mật không phải ổ đĩa chứa một file “mật khẩu chung”. Trong luồng FIDO được thiết kế đúng, private key dùng để tạo bằng chứng xác thực được quản lý bởi authenticator; dịch vụ lưu public key và dữ liệu liên kết cần thiết để kiểm chứng.
+A security key is not a flash drive holding a "shared password" file. In a properly designed FIDO flow, the private key used to generate authentication evidence is managed by the authenticator; the service stores the public key and binding data needed for verification.
 
-## 2. Thiết bị, credential và tài khoản là các đối tượng khác nhau
+## 2. Device, Credential, and Account Are Distinct Objects
 
-| Đối tượng | Ý nghĩa trong ví dụ Harbor |
+| Object | Meaning in the Harbor Example |
 |---|---|
-| Security key vật lý | Thiết bị mà người dùng kết nối hoặc chạm để sử dụng |
-| Authenticator | Thành phần thực hiện thao tác xác thực và quản lý khóa |
-| Credential của một dịch vụ | Dữ liệu khóa và định danh được thiết lập cho phạm vi dịch vụ đó |
-| Credential ID | Định danh để dịch vụ tìm bản ghi credential phù hợp |
-| Public key | Dữ liệu để server kiểm tra chữ ký |
-| Private key | Dữ liệu bí mật mà authenticator sử dụng để tạo bằng chứng |
-| Tài khoản | Danh tính nội bộ mà credential đã được liên kết |
-| Relying Party, viết tắt RP | Dịch vụ dựa vào kết quả xác thực |
+| Physical security key | The device the user connects or touches to use |
+| Authenticator | The component performing authentication operations and managing keys |
+| Credential for a service | Key material and identifier established for that service's scope |
+| Credential ID | Identifier helping the service locate the matching credential record |
+| Public key | Data allowing the server to verify signatures |
+| Private key | Secret data used by the authenticator to create evidence |
+| Account | Internal identity to which the credential has been bound |
+| Relying Party, abbreviated RP | Service relying on the authentication result |
 
-Một security key có thể phục vụ nhiều tài khoản hoặc nhiều dịch vụ theo khả năng của nó. Điều đó không có nghĩa mọi website nhận cùng một public key hoặc cùng một định danh người dùng toàn cầu.
+One security key can serve many accounts or many services depending on its capacity. That does not mean every website receives the same public key or the same global user identifier.
 
-Ngược lại, một tài khoản nên có khả năng đăng ký nhiều credential được phép, chẳng hạn từ khóa chính và khóa dự phòng. Khóa dự phòng cần được đăng ký với tài khoản; không phải cứ cùng hãng hoặc cùng hình dáng là thay được khóa đã mất.
+Conversely, an account should be able to register multiple permitted credentials, such as from a primary key and a backup key. A backup key must be registered to the account; having the same manufacturer or form factor does not make it a drop-in replacement for a lost key.
 
-Credential ID không phải bằng chứng sở hữu. Biết một ID chỉ giúp định vị bản ghi; người đăng nhập vẫn cần tạo phản hồi mật mã hợp lệ cho yêu cầu hiện tại.
+A Credential ID is not proof of possession. Knowing an ID only locates a record; the person logging in still needs to produce a valid cryptographic response for the current request.
 
-## 3. FIDO, WebAuthn, passkey và những chế độ khác
+## 3. FIDO, WebAuthn, Passkeys, and Other Modes
 
-### 3.1. Vai trò của WebAuthn và giao tiếp với khóa
+### 3.1. Role of WebAuthn and Key Communication
 
-Ở mức khái niệm, website sử dụng WebAuthn thông qua client như trình duyệt; client phối hợp với authenticator để tạo hoặc sử dụng public-key credential. Với khóa bên ngoài, giao tiếp client–authenticator có thể sử dụng các giao thức FIDO như CTAP.
+Conceptually, a website uses WebAuthn through a client such as a browser; the client coordinates with the authenticator to create or use a public-key credential. With external keys, client–authenticator communication can use FIDO protocols such as CTAP.
 
-Không nên viết ứng dụng web bằng cách trực tiếp đọc private key từ thiết bị. Tích hợp đúng nằm ở API và thư viện của giao thức, cùng phần kiểm chứng phía server.
+Do not write web applications that directly read private keys off the device. Proper integration sits at the protocol APIs and libraries, plus server-side verification.
 
-Một thiết bị bán dưới tên “security key” có thể hỗ trợ nhiều chế độ. Cần xem cơ chế mà ứng dụng thực sự dùng:
+A device sold as a "security key" may support multiple modes. Check which mechanism the application actually uses:
 
-| Chế độ | Bằng chứng cần được đánh giá |
+| Mode | Evidence to Evaluate |
 |---|---|
-| FIDO/WebAuthn | Public-key credential và phản hồi của ceremony WebAuthn |
-| Thiết bị xuất một chuỗi OTP | Mã dùng một lần theo giao thức OTP tương ứng |
-| Smart card hoặc PIV | Chứng thư, khóa và giao thức được triển khai |
-| Khóa dùng cho SSH | Bằng chứng theo giao thức SSH và policy của máy chủ |
+| FIDO/WebAuthn | Public-key credential and WebAuthn ceremony response |
+| Device outputting an OTP string | One-time code under the corresponding OTP protocol |
+| Smart card or PIV | Certificate, keys, and implemented protocol |
+| Key used for SSH | Evidence under SSH protocol and server policy |
 
-Một sản phẩm có hỗ trợ FIDO không làm mọi chế độ của nó tự có đặc tính FIDO. Đặc biệt, một chuỗi OTP được thiết bị gõ ra không tự được ràng buộc với website theo cách của WebAuthn.
+A product supporting FIDO does not give all of its modes FIDO properties. In particular, an OTP string typed out by a device is not bound to the website the way WebAuthn is.
 
-### 3.2. Security key có phải passkey không?
+### 3.2. Is a Security Key a Passkey?
 
-Passkey là credential FIDO cho đăng nhập không dùng mật khẩu. Passkey có thể được đồng bộ giữa thiết bị hoặc gắn với một thiết bị; security key là một nơi có thể quản lý passkey gắn với thiết bị. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/).
+A passkey is a FIDO credential for passwordless login. Passkeys can be synced across devices or bound to a single device; a security key is one place where a device-bound passkey can be managed. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/).
 
-Vì vậy, cần phân biệt thiết bị vật lý với credential nằm trên thiết bị. Không phải mọi authenticator đều là khóa USB, và không phải mọi cách đăng nhập bằng security key đều được cấu hình như một luồng passkey không cần username.
+Therefore, distinguish the physical device from the credential residing on the device. Not every authenticator is a USB key, and not every security-key login is configured as a username-less passkey flow.
 
-Khi chọn phương án cho hệ thống, hãy mô tả rõ yêu cầu về khả năng đồng bộ, khôi phục và bảo vệ khóa. Chỉ dùng từ “passkey” hoặc “hardware” chưa đủ để diễn đạt các yêu cầu đó.
+When choosing an approach for a system, state requirements clearly regarding syncability, recovery, and key protection. Simply writing "passkey" or "hardware" is not enough to express those requirements.
 
-## 4. Cơ chế đăng ký và sử dụng
+## 4. Registration and Usage Mechanisms
 
-### 4.1. Đăng ký là gắn một credential vào đúng tài khoản
+### 4.1. Registration Binds a Credential to the Right Account
 
-Trước khi dùng khóa để đăng nhập, Harbor phải thiết lập mối liên kết tin cậy giữa tài khoản và credential mới. Đây là một thao tác nhạy cảm: nếu attacker thêm được khóa của họ vào tài khoản nạn nhân, những lần xác minh chữ ký sau vẫn có thể thành công.
+Before using a key to log in, Harbor must establish a trusted binding between the account and the new credential. This is a sensitive operation: if an attacker can add their key to a victim's account, subsequent signature verifications will still succeed.
 
-Luồng khái niệm:
+Conceptual flow:
 
-1. Người dùng đi qua điều kiện cho phép thêm authenticator của Harbor.
-2. Server tạo yêu cầu đăng ký, có challenge và context phù hợp.
-3. Client mời người dùng sử dụng security key.
-4. Authenticator tạo credential cho phạm vi RP theo yêu cầu được hỗ trợ.
-5. Server kiểm chứng kết quả bằng thư viện WebAuthn và policy đã chọn.
-6. Server lưu public key cùng quan hệ sở hữu sau khi toàn bộ điều kiện đạt.
+1. The user satisfies Harbor's conditions permitting adding an authenticator.
+2. The server generates a registration request with an appropriate challenge and context.
+3. The client prompts the user to use the security key.
+4. The authenticator creates a credential for the RP scope per supported parameters.
+5. The server verifies the result using a WebAuthn library and chosen policy.
+6. The server stores the public key and ownership relationship after all conditions pass.
 
-Challenge giúp liên kết kết quả với một yêu cầu do server tạo. Trong Harbor, challenge được sinh ngẫu nhiên, có hạn dùng và gắn với tài khoản, tenant, phiên thao tác cùng mục đích đăng ký.
+The challenge ties the result to a server-generated request. In Harbor, challenges are randomly generated, time-limited, and bound to the account, tenant, operation session, and registration purpose.
 
-Server không nhận một `accountId` tùy ý từ client rồi gắn credential mới vào tài khoản đó. Đối tượng được thay đổi phải đến từ context đã được cấp quyền.
+The server must not accept an arbitrary `accountId` from the client and attach the new credential to that account. The target being modified must come from an authorized context.
 
-### 4.2. Đăng nhập là trả lời một yêu cầu mới
+### 4.2. Login Answers a Fresh Request
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Client hoặc trình duyệt
-    participant K as Security key
-    participant S as Dịch vụ xác thực
-    U->>B: Bắt đầu đăng nhập
-    B->>S: Xin yêu cầu xác thực
-    S-->>B: Challenge và policy của RP
-    B->>K: Yêu cầu sử dụng credential phù hợp
-    K->>U: Yêu cầu tương tác hoặc xác minh cục bộ
-    U->>K: Chạm, nhập PIN hoặc sinh trắc học theo khả năng
+    participant U as User
+    participant B as Client or Browser
+    participant K as Security Key
+    participant S as Authentication Service
+    U->>B: Start login
+    B->>S: Request authentication options
+    S-->>B: Challenge and RP policy
+    B->>K: Request use of matching credential
+    K->>U: Prompt for interaction or local verification
+    U->>K: Touch, enter PIN, or biometric per capability
     K-->>B: Assertion
-    B->>S: Gửi assertion
-    S->>S: Kiểm chứng và áp dụng policy tài khoản
-    S-->>B: Kết quả đăng nhập
+    B->>S: Submit assertion
+    S->>S: Verify and apply account policy
+    S-->>B: Login outcome
 ```
 
-Trong đăng nhập, server kiểm chứng assertion bằng public key đã đăng ký, thay vì hỏi người dùng gửi một bí mật cố định để server so sánh.
+At login, the server verifies an assertion using the registered public key rather than asking the user to send a static secret for comparison.
 
-WebAuthn quy định kiểm tra challenge, origin, RP ID, các cờ cần thiết và chữ ký trong quá trình xác minh. Sử dụng thư viện thực hiện đầy đủ ceremony, không chỉ gọi một hàm kiểm tra chữ ký trên dữ liệu tự ghép. [W3C WebAuthn Level 2 — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion).
+WebAuthn specifies checking the challenge, origin, RP ID, required flags, and signature during verification. Use a library that executes the full ceremony rather than calling a single signature check over hand-assembled data. [W3C WebAuthn Level 2 — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion).
 
-Một assertion được chụp lại không phải credential dùng chung cho các lần đăng nhập. Harbor chỉ chấp nhận nó trong context challenge đang còn hiệu lực và chưa được tiêu thụ.
+A captured assertion is not a reusable credential across logins. Harbor accepts it only within a valid, unconsumed challenge context.
 
-## 5. Chạm khóa khác với xác minh người dùng
+## 5. Touching a Key Differs from User Verification
 
-Hai khái niệm quan trọng là:
+Two key concepts are:
 
-- **User presence, UP:** có tương tác thể hiện người dùng hiện diện, chẳng hạn chạm khóa.
-- **User verification, UV:** authenticator kiểm tra yếu tố cục bộ, chẳng hạn PIN hoặc sinh trắc học.
+- **User presence (UP):** an interaction showing a user is present, such as touching the key.
+- **User verification (UV):** the authenticator checks a local factor, such as a PIN or biometric.
 
-Chạm đơn thuần không chứng minh đã kiểm tra PIN hoặc vân tay. RP cần kiểm tra cờ UV khi policy yêu cầu; đặt `userVerification: "preferred"` không tương đương bắt buộc UV. [W3C WebAuthn Level 2 — User Verification](https://www.w3.org/TR/webauthn-2/#user-verification).
+A simple touch does not prove a PIN or fingerprint was checked. The RP must check the UV flag when policy requires it; setting `userVerification: "preferred"` is not equivalent to requiring UV. [W3C WebAuthn Level 2 — User Verification](https://www.w3.org/TR/webauthn-2/#user-verification).
 
-Xét các cấu hình:
+Consider these configurations:
 
-| Cấu hình | Điều cần kết luận |
+| Configuration | What to Conclude |
 |---|---|
-| Mật khẩu và khóa chỉ yêu cầu chạm | Có thể kết hợp knowledge với possession nếu hai cơ chế được kiểm chứng đúng |
-| Chỉ có khóa và thao tác chạm | Không tự có thêm một yếu tố từ việc chạm |
-| Khóa sử dụng PIN cục bộ và server bắt buộc UV | Có thể dùng multi-factor authenticator theo khả năng và hợp đồng đã xác minh |
-| Khóa chỉ hỗ trợ chạm nhưng route yêu cầu UV | Phải từ chối hoặc hướng dẫn dùng authenticator đáp ứng policy |
+| Password and touch-only key | Can combine knowledge and possession if both mechanisms are properly verified |
+| Key and touch interaction only | Does not automatically add another factor from the touch |
+| Key using local PIN and server enforcing UV | Can use a multi-factor authenticator per capability and verified contract |
+| Touch-only key on a route requiring UV | Must reject or guide the user to an authenticator meeting policy |
 
-PIN cục bộ được dùng để kích hoạt authenticator, không phải mật khẩu mà ứng dụng Harbor cần thu thập vào một form riêng. Giao diện hướng dẫn phải giúp người dùng phân biệt lời nhắc của nền tảng với yêu cầu nhập bí mật vào một website giả.
+A local PIN is used to activate the authenticator, not a password Harbor should collect in a separate web form. UI guidance must help users tell platform prompts apart from requests to type secrets into a fake website.
 
-Sinh trắc học cục bộ không có nghĩa website đã nhận ảnh vân tay. Nó cũng không tự chứng minh danh tính pháp lý. Nếu nhiều người cùng biết PIN hoặc cùng được phép mở authenticator, việc quy hành động cho một con người riêng biệt còn phụ thuộc cách quản lý thiết bị.
+Local biometrics do not mean the website received a fingerprint image. Nor do they by themselves prove legal identity. If multiple people know the PIN or are enrolled to unlock the authenticator, attributing an action to a distinct human still depends on device management.
 
-Một lần UV thành công cũng không mặc nhiên chứng minh người dùng đã đọc và đồng ý từng chi tiết của một giao dịch tài chính. Xác thực đăng nhập và phê duyệt nội dung giao dịch cần được thiết kế theo yêu cầu riêng.
+A single successful UV also does not automatically prove the user read and approved every detail of a financial transaction. Login authentication and transaction-content approval must be designed per their own requirements.
 
-## 6. Vì sao có thể chống phishing tốt hơn OTP?
+## 6. Why Can It Resist Phishing Better Than OTP?
 
-### 6.1. Bằng chứng gắn với bên nhận
+### 6.1. Evidence Bound to the Recipient
 
-Với mật khẩu hoặc OTP nhập trên trang giả, attacker có thể thu và chuyển tiếp dữ liệu sang trang thật. Một credential WebAuthn được sử dụng trong phạm vi RP và client kiểm soát tương tác với origin tương ứng.
+With passwords or OTPs typed on a fake site, an attacker can capture and relay the data to the real site. A WebAuthn credential is scoped to an RP, and the client mediates interaction against the corresponding origin.
 
-NIST mô tả WebAuthn là ví dụ của cơ chế chống phishing bằng **verifier name binding**: bằng chứng xác thực được ràng buộc mật mã với định danh bên kiểm chứng. [NIST SP 800-63B-4 — Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
+NIST describes WebAuthn as an example of phishing resistance via **verifier name binding**: authentication evidence is cryptographically bound to the verifier's identity. [NIST SP 800-63B-4 — Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
 
-Trong ví dụ Harbor, người dùng truy cập `login.harbor.example`. Một website nhìn giống nhưng nằm ở `harbor-login.attacker.example` không trở thành cùng RP chỉ vì sao chép logo và màu sắc.
+In the Harbor example, users visit `login.harbor.example`. A look-alike website at `harbor-login.attacker.example` does not become the same RP merely by copying logos and colors.
 
-Thiết kế phải giữ đúng quan hệ giữa domain, RP ID và origin. Một danh sách origin được mở rộng tùy tiện sẽ làm ranh giới tin cậy rộng hơn ý định ban đầu.
+The design must preserve the relationship among domain, RP ID, and origin. Arbitrarily expanding an allowed-origins list widens the trust boundary beyond intent.
 
-### 6.2. Những rủi ro vẫn còn
+### 6.2. Remaining Risks
 
-Security key không giải quyết mọi đường chiếm tài khoản:
+Security keys do not close every account-takeover path:
 
-| Rủi ro | Vì sao vẫn cần kiểm soát riêng |
+| Risk | Why Separate Controls Remain Necessary |
 |---|---|
-| Mất khóa vật lý | Người khác có thể tiếp cận authenticator; mức bảo vệ phụ thuộc policy và khả năng khóa |
-| Endpoint bị kiểm soát | Attacker có thể thao tác qua môi trường hợp lệ hoặc lấy phiên sau đăng nhập |
-| Lỗ hổng tại origin hợp lệ | Mã độc trong ứng dụng có thể tác động tới luồng của chính ứng dụng |
-| Cookie phiên bị lấy cắp | Một phiên đã được cấp có thể bị dùng lại theo khả năng bảo vệ phiên |
-| Thêm khóa trái phép | Credential attacker có thể được gắn đúng về mặt kỹ thuật nhưng sai về quyền sở hữu |
-| Recovery yếu | Đường dự phòng có thể bỏ qua lợi ích của security key |
-| Phân quyền sai | Người dùng xác thực đúng vẫn có thể truy cập tài nguyên ngoài quyền |
+| Physical key loss | Others could reach the authenticator; protection depends on policy and key capability |
+| Compromised endpoint | Attackers can act inside a valid environment or steal post-login sessions |
+| Vulnerability on the legitimate origin | Malicious code in the app can affect flows on that origin |
+| Stolen session cookie | An issued session can be reused within its session protections |
+| Unauthorized key addition | An attacker's credential could be technically valid yet wrongfully bound |
+| Weak recovery | A fallback path can bypass the security key's benefits |
+| Misconfigured authorization | Properly authenticated users could still access out-of-scope resources |
 
-Khả năng chống phishing của một luồng FIDO không được suy rộng sang toàn bộ hệ thống nếu hệ thống cho phép chuyển sang một đường đăng nhập yếu hơn mà không có kiểm soát phù hợp.
+Phishing resistance of a FIDO flow must not be generalized to the whole system if the system permits falling back to a weaker login path without appropriate controls.
 
-## 7. Attestation và mức tin cậy vào phần cứng
+## 7. Attestation and Hardware Trust Levels
 
-### 7.1. Cần biết điều gì về thiết bị?
+### 7.1. What Do You Need to Know About the Device?
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-1. Credential hiện tại có tạo được bằng chứng xác thực hợp lệ không?
-2. Credential có được tạo và bảo vệ bởi loại authenticator đáp ứng yêu cầu tổ chức không?
+1. Can the current credential generate valid authentication evidence?
+2. Was the credential created and protected by an authenticator type meeting organizational requirements?
 
-Một public key đăng ký thành công không tự trả lời toàn bộ câu hỏi thứ hai. Nếu doanh nghiệp yêu cầu thiết bị thuộc tập mẫu đã phê duyệt hoặc một mức bảo vệ phần cứng cụ thể, cần policy và bằng chứng thích hợp.
+A successfully registered public key does not by itself fully answer the second question. If an enterprise requires devices from an approved model set or a specific hardware protection level, appropriate policy and evidence are required.
 
-Attestation có thể phục vụ việc đánh giá nguồn gốc hoặc loại authenticator khi được hỗ trợ và kiểm chứng đúng. Không coi chuỗi mô tả thiết bị do client gửi là chứng nhận phần cứng.
+Attestation can help evaluate the provenance or model of an authenticator when supported and properly verified. Do not treat a client-sent device description string as hardware certification.
 
-Harbor có thể chọn policy không yêu cầu attestation cho người dùng thông thường, nhưng dùng một policy khác cho nhóm quản trị rủi ro cao. Nếu không có bằng chứng cần thiết, hệ thống không được tự gắn nhãn “khóa đã được chứng nhận” chỉ vì trình duyệt hiển thị biểu tượng USB.
+Harbor may choose a policy without requiring attestation for regular users, while applying a stricter policy for high-risk administrative groups. Without the necessary evidence, the system must not label a key "certified" simply because the browser showed a USB icon.
 
-### 7.2. Không nhầm các định danh
+### 7.2. Do Not Confuse Identifiers
 
-Credential ID dùng để định vị credential. AAGUID có thể giúp nhận biết loại authenticator, nhưng không phải định danh người dùng hay một số serial duy nhất của mọi khóa.
+Credential IDs locate credentials. An AAGUID can help identify the authenticator model, but it is neither a user identifier nor a unique serial number for every key.
 
-Tên do người dùng đặt như “Khóa ở nhà” chỉ là nhãn quản lý. Nó không có giá trị chứng minh thiết bị đang được dùng là khóa dự phòng, khóa được công ty cấp hay một mẫu phần cứng cụ thể.
+User-chosen names like "Home key" are management labels only. They carry no proof that the device in use is a backup key, a company-issued key, or a specific hardware model.
 
-Nếu dựa vào metadata hoặc attestation, người vận hành phải xác định nguồn tin cậy, cách cập nhật và cách xử lý khi một loại authenticator bị cảnh báo. Đây là một phần của policy vòng đời, không phải một lần kiểm tra rồi bỏ mặc.
+If relying on metadata or attestation, operators must define trust sources, update processes, and how to respond when an authenticator model receives an advisory. This is part of lifecycle policy, not a one-time check to forget.
 
-## 8. Credential discoverable và trải nghiệm đăng nhập
+## 8. Discoverable Credentials and Login Experience
 
-Một số luồng yêu cầu người dùng khai username trước để server chọn credential được phép. Các luồng khác cho phép authenticator hỗ trợ tìm credential thích hợp trong quá trình đăng nhập, thường được gọi là sử dụng discoverable credential.
+Some flows require the user to enter a username first so the server can select allowed credentials. Other flows let the authenticator help locate matching credentials during login, often called using discoverable credentials.
 
-Khả năng tìm credential không thay thế quyền sở hữu tài khoản phía server. Harbor vẫn phải ánh xạ kết quả tới đúng bản ghi tài khoản và kiểm tra trạng thái của tài khoản đó.
+Credential discovery does not replace server-side account ownership checks. Harbor must still map the result to the right account record and check that account's state.
 
-Cũng không nên suy ra khóa hỗ trợ mọi loại đăng nhập chỉ từ việc nó hoạt động như yếu tố thứ hai ở một website. Khả năng discoverable credential, UV, số credential lưu được và giao tiếp với nền tảng là các đặc tính cần đánh giá riêng.
+Nor should you assume a key supports every login mode simply because it works as a second factor on one website. Discoverable credential support, UV, credential storage capacity, and platform communication are properties that must be evaluated individually.
 
-Một lỗi UX có thể làm người dùng tưởng khóa hỏng trong khi thực tế họ đang chọn sai phương thức, dùng một nền tảng không đáp ứng luồng hiện tại hoặc đã hết thời gian thao tác. Thông báo nên hướng dẫn bước tiếp theo mà không tự nới policy.
+Poor UX can make users think a key is broken when in fact they chose the wrong method, used an incompatible platform for the current flow, or timed out. Messages should guide the next step without silently relaxing policy.
 
-## 9. Thiết kế minh họa cho Harbor
+## 9. Illustrative Design for Harbor
 
-### 9.1. Phạm vi và cấu hình
+### 9.1. Scope and Configuration
 
-Harbor dùng một dịch vụ danh tính chung:
+Harbor uses a shared identity service:
 
 ```yaml
 relyingParty:
@@ -203,11 +203,11 @@ adminAuthentication:
   allowPasswordOnlyFallback: false
 ```
 
-Đây là cấu hình khái niệm do bài học chọn, không phải schema của một thư viện hoặc một yêu cầu thời hạn chung của WebAuthn.
+This is a conceptual configuration chosen for the lesson, not a specific library schema or universal WebAuthn timeout requirement.
 
-Các tenant dùng chung dịch vụ danh tính nên không thể dựa riêng vào RP ID để tách tenant. Server phải giữ quan hệ tenant, tài khoản và credential trong dữ liệu và context của yêu cầu.
+Tenants share the identity service and therefore cannot rely solely on RP ID for tenant isolation. The server must maintain tenant, account, and credential relationships in data and request context.
 
-Bản ghi tối thiểu của Harbor có thể gồm:
+Harbor's minimal record might include:
 
 ```text
 RegisteredCredential
@@ -222,21 +222,21 @@ RegisteredCredential
   metadata_required_by_validation_library
 ```
 
-Server không lấy `account_id` hoặc `tenant_id` từ response client làm kết luận sở hữu. Nó đối chiếu với bản ghi đã được thiết lập.
+The server does not take `account_id` or `tenant_id` from a client response as proof of ownership. It checks against established records.
 
-### 9.2. Đăng ký khóa mới
+### 9.2. Registering a New Key
 
-Harbor chỉ cho thêm khóa khi có context cho phép thao tác quản lý authenticator. Đối với tài khoản đã có MFA, một cookie phiên đang mở không tự đủ để đăng ký thêm khóa của bất kỳ ai.
+Harbor permits adding a key only within a context authorized for authenticator management. For an account that already has MFA, an open session cookie is not automatically enough to register anyone's new key.
 
-Quy trình có thể là xác thực lại bằng phương thức hiện có theo policy, hoặc dùng quy trình onboarding hay recovery đã được phê duyệt. Việc cấp quyền đăng ký khóa đầu tiên phải được mô tả riêng; không giả vờ rằng tài khoản chưa có authenticator đã đi qua kiểm tra bằng authenticator đó.
+The process may require reauthentication with an existing method per policy, or an approved onboarding or recovery flow. Permission to register the first key must be described separately; do not pretend an account without an authenticator already passed a check using that authenticator.
 
-Sau khi kiểm chứng đăng ký, Harbor lưu credential và phát thông báo về thay đổi. Nếu policy cần kiểm tra sử dụng ngay, hệ thống có thể yêu cầu một lần xác thực riêng bằng credential mới trước khi hoàn tất quy trình của ứng dụng.
+After verifying registration, Harbor stores the credential and emits a change notification. If policy requires immediate usage testing, the system can require a separate authentication with the new credential before completing the application workflow.
 
-Các bước cuối phải kiểm tra lại trạng thái tài khoản và context. Nếu tài khoản vừa bị vô hiệu hóa, một response đăng ký còn đúng về mặt mật mã không được dùng để kích hoạt quyền truy cập.
+Final steps must re-check account state and context. If the account was just disabled, a cryptographically valid registration response must not be used to activate access.
 
-### 9.3. Kiểm chứng đăng nhập
+### 9.3. Login Verification
 
-Pseudocode sau thể hiện ranh giới trách nhiệm, không phải API triển khai sẵn:
+The following pseudocode shows responsibility boundaries, not a ready-to-use implementation API:
 
 ```text
 authenticate(assertion, flowReference):
@@ -265,82 +265,82 @@ authenticate(assertion, flowReference):
     create session with the assurance context actually established
 ```
 
-Trong triển khai thực tế, thư viện còn cần các metadata và kiểm tra đầy đủ của profile sử dụng. Không hiểu chữ ký đúng là điều kiện thay thế các bước còn lại.
+In a real implementation, the library also needs full metadata and profile checks. Never treat a valid signature as a substitute for the remaining steps.
 
-Nếu có dữ liệu counter, hãy xử lý theo đặc tính authenticator và thư viện. Không giả định mọi credential đều có counter luôn tăng, hoặc một giá trị counter đơn lẻ đủ chứng minh khóa đã bị sao chép. Các request đồng thời và policy xử lý bất thường cũng cần được xét.
+If signature counter data exists, handle it according to authenticator behavior and library guidance. Do not assume every credential has a strictly increasing counter, or that a single counter value proves a key was cloned. Concurrent requests and anomaly policies must also be considered.
 
-Phiên được cấp phải phản ánh bằng chứng đã thiết lập. Một principal có session hợp lệ vẫn cần được kiểm tra vai trò, tenant và quyền đối với từng tài nguyên.
+The issued session must reflect the evidence actually established. A principal with a valid session still requires role, tenant, and per-resource permission checks.
 
-## 10. Vòng đời: dự phòng, mất khóa và thu hồi
+## 10. Lifecycle: Backup, Key Loss, and Revocation
 
-### 10.1. Chuẩn bị trước khi mất quyền truy cập
+### 10.1. Preparing Before Losing Access
 
-Khóa dự phòng hữu ích khi đã được đăng ký và được bảo quản theo cách giảm khả năng mất cùng khóa chính. Để hai khóa trên cùng một móc rồi làm mất cả móc không giải quyết tốt rủi ro mất thiết bị.
+A backup key is useful when already registered and stored in a way that reduces the chance of losing it along with the primary key. Putting both keys on the same keyring and losing the whole ring does not solve device loss well.
 
-Mỗi khóa tạo credential phù hợp của nó; không cần sao chép private key của khóa chính sang khóa dự phòng. Hệ thống cần giao diện để người dùng nhận biết những credential đang được phép và thời điểm sử dụng gần đây ở mức phù hợp.
+Each key generates its own credential; there is no need to copy the primary key's private key to the backup key. The system needs a UI letting users see authorized credentials and recent usage times at an appropriate level of detail.
 
-### 10.2. Khi một khóa bị mất
+### 10.2. When a Key Is Lost
 
-Quy trình mẫu của Harbor:
+Harbor's sample process:
 
-1. Xác định những credential liên quan tới khóa bị báo mất trong phạm vi dịch vụ.
-2. Xác thực người yêu cầu bằng phương thức còn hợp lệ hoặc recovery đúng policy.
-3. Vô hiệu credential của khóa bị mất.
-4. Đăng ký phương thức thay thế nếu được phép.
-5. Xử lý các phiên, token và dấu hiệu sự cố theo policy riêng.
-6. Thông báo và lưu dấu vết thay đổi.
+1. Identify credentials associated with the reported-lost key within the service's scope.
+2. Authenticate the requester via another valid method or policy-compliant recovery.
+3. Disable the lost key's credential.
+4. Register a replacement method if permitted.
+5. Handle sessions, tokens, and incident signals under dedicated policy.
+6. Notify and retain an audit trail of changes.
 
-Khóa được dùng tại nhiều dịch vụ có thể cần được xử lý riêng ở từng nơi. Vô hiệu credential ở Harbor không tự xóa credential ở một dịch vụ khác.
+A key used across multiple services may require separate handling at each service. Disabling a credential in Harbor does not automatically remove credentials at another service.
 
-Server không cần sở hữu private key để thu hồi quyền sử dụng credential. Nó chặn credential trong quá trình kiểm chứng. Nếu có cache trạng thái, cần công bố và kiểm soát độ trễ áp dụng lệnh vô hiệu trên mọi node.
+The server does not need to hold the private key to revoke credential usage. It blocks the credential during verification. If status caching exists, publish and control propagation latency across all nodes.
 
-### 10.3. Khi không còn authenticator nào
+### 10.3. When No Authenticator Remains
 
-Recovery phải được thiết kế trước. OWASP nhấn mạnh việc mất yếu tố và thay đổi MFA là các tình huống quan trọng cần xử lý có kiểm soát. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+Recovery must be planned upfront. OWASP highlights lost factors and MFA changes as critical scenarios needing controlled handling. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-Không biến ticket hỗ trợ thành nút “bỏ MFA” chỉ dựa vào tên hoặc email do người yêu cầu đọc. Một tài khoản có yêu cầu bảo vệ cao cần đường recovery tương ứng.
+Do not turn support tickets into an "MFA bypass" button based merely on a caller reading a name or email. High-protection accounts require matching recovery paths.
 
-Nếu khóa bị reset hoặc dữ liệu credential trên khóa bị xóa, public key lưu ở server không tạo lại private key đã mất. Khả năng reset, xóa hoặc quản lý credential phụ thuộc thiết bị và công cụ; không có một thao tác phục hồi giống nhau cho mọi security key.
+If a key is reset or credential data on it is wiped, the server's stored public key cannot recreate the lost private key. Resetting, deleting, or managing credentials depends on the device and tooling; there is no single uniform recovery action across all security keys.
 
-Thu hồi credential cũng không tự kết thúc mọi phiên đã tạo trước đó. Hai tác động này cần được liên kết bằng policy và cơ chế thực thi rõ ràng.
+Revoking a credential also does not automatically end previously created sessions. Those two effects must be linked by explicit policy and enforcement mechanisms.
 
-## 11. Kiểm tra một tích hợp security key
+## 11. Testing a Security Key Integration
 
-Ma trận dưới đây là gợi ý thiết kế kiểm thử cho Harbor:
+The matrix below suggests test design cases for Harbor:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 |---|---|
-| Khóa đã đăng ký, response hợp lệ và đúng policy | Tạo phiên cho đúng tài khoản |
-| Credential ID đúng nhưng phản hồi không có chữ ký hợp lệ | Không tạo phiên |
-| Assertion từ challenge cũ hoặc đã dùng | Không vượt kiểm tra context |
-| Challenge đúng nhưng của một luồng hoặc tài khoản khác | Không chuyển kết quả xác thực giữa các context |
-| Origin không nằm trong danh sách cho phép | Bị từ chối |
-| RP ID không phù hợp | Bị từ chối |
-| Có UP nhưng không có UV ở route yêu cầu UV | Không hạ yêu cầu để đăng nhập |
-| Credential đã bị vô hiệu trên một node khác | Bị chặn theo giới hạn lan truyền đã công bố |
-| Tài khoản bị khóa giữa lúc tạo challenge và hoàn tất | Không tạo phiên mới |
-| Khóa không đáp ứng khả năng mà luồng yêu cầu | Hướng dẫn phương thức phù hợp, giữ nguyên policy |
-| Recovery không có đủ bằng chứng | Không tự cho phép đăng ký khóa thay thế |
-| Phiên có sẵn sau khi thu hồi credential | Hành vi khớp chính sách thu hồi phiên riêng |
+| Registered key, valid response, policy satisfied | Creates session for the right account |
+| Valid Credential ID but response lacks valid signature | Does not create session |
+| Assertion from an old or already-used challenge | Fails context check |
+| Valid challenge belonging to another flow or account | Does not transfer authentication across contexts |
+| Origin not in allowed list | Rejected |
+| Mismatched RP ID | Rejected |
+| UP present but UV absent on a route requiring UV | Does not downgrade requirement to allow login |
+| Credential disabled on another node | Blocked within published propagation limits |
+| Account locked between challenge creation and completion | Does not create a new session |
+| Key lacks capability required by flow | Guides to suitable method, keeps policy intact |
+| Recovery lacks sufficient evidence | Does not permit registering a replacement key |
+| Pre-existing session after credential revocation | Behavior matches dedicated session revocation policy |
 
-Dùng trường hợp thành công làm đối chứng. Nếu mọi response đều thất bại vì cấu hình RP ID sai, chưa thể kết luận các kiểm tra tấn công đã hoạt động đúng.
+Use a passing case as a control. If every response fails because RP ID is misconfigured, you cannot yet conclude the attack tests are working properly.
 
-Các kiểm thử logic có thể dùng authenticator thử nghiệm. Khả năng hoạt động với USB, NFC, PIN, trình duyệt và thiết bị thật cần một đợt kiểm tra tích hợp phù hợp với môi trường triển khai.
+Logic tests can use test authenticators. Compatibility with USB, NFC, PINs, browsers, and physical devices requires integration testing suited to the deployment environment.
 
-Dữ liệu log nên ghi mã tương quan, kết quả và phiên bản policy cần cho điều tra. Không ghi PIN, toàn bộ response nhạy cảm hoặc dữ liệu cá nhân không cần thiết để thuận tiện gỡ lỗi.
+Logs should record correlation IDs, outcomes, and policy versions needed for investigation. Do not log PINs, full sensitive responses, or unnecessary personal data for debugging convenience.
 
-## 12. Những hiểu lầm cần tránh
+## 12. Misconceptions to Avoid
 
-**“Cứ cắm khóa vào là chứng minh được chủ tài khoản.”** Không. Server phải kiểm chứng bằng chứng từ credential đã liên kết đúng; policy có thể yêu cầu thêm UV.
+**"Just plugging in a key proves the account owner."** No. The server must verify evidence from a properly bound credential; policy may also require UV.
 
-**“Chạm khóa nghĩa là đã xác minh vân tay.”** Không. Chạm có thể chỉ thể hiện user presence.
+**"Touching a key means a fingerprint was verified."** No. A touch may indicate only user presence.
 
-**“Khóa bảo mật luôn làm mọi đường đăng nhập chống phishing.”** Không. Cần xem giao thức đang dùng, cấu hình bên kiểm chứng và các đường fallback, recovery.
+**"Security keys always make every login path phishing-resistant."** No. Check the protocol in use, verifier configuration, and fallback or recovery paths.
 
-**“Public key bị lộ thì attacker đăng nhập được.”** Public key được dùng để kiểm chứng, không thay thế private key. Tuy vậy, cơ sở dữ liệu bị sửa để gắn public key của attacker là một rủi ro khác cần bảo vệ.
+**"If the public key leaks, an attacker can log in."** The public key is used for verification, not in place of the private key. However, altering the database to bind an attacker's public key is a separate risk to guard against.
 
-**“Khóa vật lý bị mất thì không còn cách thu hồi.”** Server có thể vô hiệu credential mà không cần cầm lại thiết bị.
+**"If a physical key is lost, there is no way to revoke it."** The server can disable the credential without holding the physical device.
 
-**“Đã dùng security key thì bỏ kiểm tra quyền.”** Xác thực mạnh hơn không thay authorization. Người dùng vẫn chỉ được thực hiện hành động trong phạm vi được cấp.
+**"Since a security key was used, skip permission checks."** Stronger authentication does not replace authorization. Users may still perform only actions within their granted scope.
 
-Security key có giá trị khi toàn bộ vòng đời credential được quản lý đúng: gắn khóa với đúng tài khoản, kiểm chứng đúng ceremony, thực thi yêu cầu của từng luồng và xử lý mất khóa bằng một đường recovery có kiểm soát.
+A security key delivers value when the entire credential lifecycle is managed properly: binding keys to the right accounts, verifying the ceremony correctly, enforcing per-flow requirements, and handling key loss through a controlled recovery path.

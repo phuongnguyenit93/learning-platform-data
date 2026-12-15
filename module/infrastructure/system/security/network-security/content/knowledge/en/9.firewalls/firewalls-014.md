@@ -1,186 +1,186 @@
-# High Availability Firewall: thiết kế, chuyển đổi dự phòng và kiểm chứng an toàn
+# High Availability Firewall: design, failover, and security verification
 
-## 1. High Availability Firewall là gì?
+## 1. What is a High Availability Firewall?
 
-**High Availability (HA) firewall** là cách bố trí và vận hành hai hoặc nhiều firewall để **duy trì khả năng cung cấp dịch vụ mạng khi một thành phần gặp sự cố**. HA thường kết hợp phần cứng/instance dự phòng, cơ chế phát hiện lỗi, chuyển đổi vai trò hoặc đường đi, đồng bộ cấu hình và trong nhiều kiến trúc có cả **đồng bộ trạng thái phiên (session/state synchronization)**.
+A **High Availability (HA) firewall** is a deployment and operational model using two or more firewalls to **maintain network service continuity when one component fails**. HA typically combines redundant hardware/instances, fault detection, role or path failover, configuration synchronization, and—in many architectures—**session/state synchronization**.
 
-Ví dụ: Doanh nghiệp có ứng dụng thanh toán Production nằm sau firewall. Nếu chỉ dùng một firewall và thiết bị đó bị lỗi nguồn, các kết nối từ Internet vào ứng dụng có thể ngừng hoạt động. Với cụm HA được thiết kế đúng, một firewall khác có thể tiếp quản đường truyền và chính sách, giảm thời gian gián đoạn.
+For example, an enterprise runs a production payment application behind a firewall. If it relies on a single firewall and that unit loses power, Internet-to-application connectivity can go down completely. With a properly engineered HA cluster, a peer firewall takes over traffic forwarding and policy enforcement, minimizing downtime.
 
-Trong module **SECURITY_NETWORK_SECURITY**, HA firewall liên quan đến nhiều lớp phòng vệ: phân đoạn mạng, firewall policy, VPN, IDS/IPS, xác thực kết nối, giám sát xâm nhập, DNS, môi trường cloud và xây dựng kiến trúc mạng an toàn. Thiết kế tốt phải giữ **đúng quyết định ALLOW/DENY và ranh giới tin cậy** sau khi chuyển đổi, chứ không chỉ bảo đảm gói tin vẫn đi qua một thiết bị nào đó.
+In the **SECURITY_NETWORK_SECURITY** module, HA firewalls intersect multiple defensive layers: network segmentation, firewall policies, VPNs, IDS/IPS, connection authentication, intrusion monitoring, DNS, cloud environments, and secure network architecture. A sound design must preserve **exact ALLOW/DENY verdicts and trust boundaries** after failover—not merely keep packets moving through some device.
 
-Một cụm HA **không tự động** bảo vệ trước lỗi cấu hình chung, rule cho phép quá rộng, lộ khóa quản trị, mất toàn bộ trung tâm dữ liệu, tấn công vào ứng dụng hoặc sự cố upstream chung.
+An HA cluster **does not automatically** protect against shared misconfigurations, overly broad allow rules, leaked admin keys, full data center outages, application-layer attacks, or shared upstream outages.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt HA **active/passive**, **active/active** với các mô hình dự phòng kết nối và cân bằng tải.
-2. Giải thích vai trò của heartbeat, health check, leader election, configuration sync và session sync.
-3. Dự đoán tác động của failover đến TCP, NAT, VPN, routing và chính sách bảo mật.
-4. Nhận diện **split-brain**, các điểm lỗi chung và nguy cơ định tuyến bất đối xứng.
-5. Thiết kế sơ đồ HA theo zone, ISP, LAN, cloud và nhu cầu dịch vụ.
-6. Xây dựng ma trận kiểm thử và quy trình vận hành HA an toàn.
+1. Distinguish **active/passive** and **active/active** HA from link redundancy and load balancing.
+2. Explain the roles of heartbeats, health checks, leader election, configuration sync, and session sync.
+3. Predict failover impacts on TCP, NAT, VPNs, routing, and security policies.
+4. Identify **split-brain**, shared single points of failure, and asymmetric routing risks.
+5. Design HA topologies across zones, ISPs, LANs, cloud, and service requirements.
+6. Build an HA test matrix and safe operational procedures.
 
-## 2. Phân biệt HA, dự phòng, cân bằng tải và DR
+## 2. Distinguishing HA, redundancy, load balancing, and DR
 
-| Khái niệm | Mục tiêu chính | Ví dụ | Giới hạn |
-| --- | --- | --- | --- |
-| **High Availability** | Duy trì dịch vụ khi một thành phần bị lỗi | Hai firewall chạy thành cụm có failover | Không đồng nghĩa chống mọi sự cố hay không gián đoạn tuyệt đối |
-| **Redundancy** | Có thành phần/đường dự phòng | Hai nguồn điện, hai switch, hai đường WAN | Có dự phòng nhưng chuyển sang đường mới vẫn có thể chậm hoặc thất bại |
-| **Load balancing** | Phân phối lưu lượng lên nhiều thành phần | Bộ phân tải chia kết nối vào nhiều firewall | Không tự bảo đảm state, policy và đường trả về nhất quán |
-| **Fault tolerance** | Tiếp tục phục vụ khi có lỗi trong phạm vi thiết kế | Cluster có dự phòng nhiều lớp, bảo toàn phiên | Mức chịu lỗi phụ thuộc kiến trúc và khả năng đồng bộ |
-| **Disaster Recovery (DR)** | Phục hồi sau sự cố quy mô lớn | Chuyển dịch vụ sang site/region khác | Có thể có RTO/RPO dài hơn HA trong một site |
-| **Business Continuity** | Duy trì các quy trình nghiệp vụ quan trọng | Phương án nhân sự, vận hành, mạng, ứng dụng và dữ liệu | Rộng hơn phạm vi firewall hoặc một giải pháp hạ tầng |
+| Concept | Primary objective | Example | Limitations |
+|---|---|---|---|
+| **High Availability** | Maintain service when a component fails | Two firewalls clustered with failover | Does not prevent all outages or guarantee zero interruption |
+| **Redundancy** | Spare components/paths exist | Dual power feeds, dual switches, dual WAN links | Having spares does not ensure fast or clean cutover |
+| **Load balancing** | Distribute traffic across multiple nodes | Balancer spreading flows across firewalls | Does not automatically preserve consistent state, policy, or return paths |
+| **Fault tolerance** | Continue operating seamlessly through bounded faults | Multi-layer cluster preserving active sessions | Fault tolerance depends on architecture and sync limits |
+| **Disaster Recovery (DR)** | Recover after large-scale outages | Failing services over to another site/region | Typically carries longer RTO/RPO than intra-site HA |
+| **Business Continuity** | Sustain critical business processes | People, operations, network, app, and data plans | Broader than firewalls or a single infrastructure layer |
 
-HA có thể cải thiện **availability** nhưng phải đo bằng kết quả đầu cuối: ví dụ người dùng truy cập API thành công, VPN được tái kết nối theo mục tiêu, hệ thống ghi nhận giao dịch đúng và chính sách truy cập không bị nới lỏng.
+HA can improve **availability**, yet must be measured by end-to-end outcomes: users calling APIs successfully, VPNs reconnecting within targets, transactions recording cleanly, and access policies remaining unrelaxed.
 
-### 2.1. RTO và RPO có ý nghĩa gì với firewall?
+### 2.1. What do RTO and RPO mean for firewalls?
 
-- **Recovery Time Objective (RTO):** Mức thời gian gián đoạn tối đa được chấp nhận cho dịch vụ. Với firewall, cần phân biệt **thời gian failover của thiết bị** và **thời gian ứng dụng phục hồi**; hai giá trị có thể khác xa nhau.
-- **Recovery Point Objective (RPO):** Mức dữ liệu trạng thái có thể mất. Với dịch vụ dữ liệu, đây thường là khái niệm ở tầng ứng dụng/DB; với firewall, có thể dùng tương tự để bàn về **session state**, NAT mappings, bộ đếm, hoặc cấu hình chưa được đồng bộ, nhưng không coi firewall HA là giải pháp sao lưu dữ liệu ứng dụng.
-- **SLO/SLI:** Mục tiêu và chỉ số đo thực tế như tỷ lệ request thành công, tỉ lệ phiên bị ngắt khi failover hoặc khoảng thời gian mất kết nối từ phía người dùng.
+- **Recovery Time Objective (RTO):** maximum acceptable service interruption duration. For firewalls, distinguish **appliance failover time** from **application recovery time**; the two can differ widely.
+- **Recovery Point Objective (RPO):** acceptable loss of state/data. For data services this usually concerns app/DB data; for firewalls it analogously applies to **session state**, NAT mappings, counters, or unsynced config changes—though firewall HA is never a substitute for application backups.
+- **SLO/SLI:** service targets and observed metrics such as request success rate, percentage of sessions dropped on failover, or user-visible outage duration.
 
-Ví dụ mục tiêu nội bộ: “Khi một node firewall lỗi, ít nhất 99% request HTTPS thử nghiệm vẫn thành công trong cửa sổ đo; các kết nối quản trị từ mạng không được phép tiếp tục bị từ chối.” Con số chỉ mang tính **minh họa**; các ngưỡng phải do yêu cầu nghiệp vụ và thử nghiệm thực tế quyết định.
+Example internal target: "When one firewall node fails, at least 99% of test HTTPS requests succeed within the measurement window; admin connections from unauthorized networks remain denied." Numbers here are **illustrative**; real thresholds come from business requirements and live testing.
 
-## 3. Hai mô hình phổ biến: Active/Passive và Active/Active
+## 3. Two common models: Active/Passive and Active/Active
 
 ### 3.1. Active/Passive (A/P)
 
-Trong thiết kế A/P điển hình, **node active** xử lý lưu lượng của các đường/zone đã được giao, còn **node passive/standby** sẵn sàng tiếp quản khi phát hiện lỗi hoặc khi quản trị viên chủ động chuyển vai trò.
+In a typical A/P design, the **active node** forwards traffic for assigned paths/zones, while the **passive/standby node** stands ready to take over upon fault detection or planned administrative switchover.
 
 ~~~mermaid
 flowchart TB
     I["Internet / WAN"] --> U["Upstream switches / routers"]
     U --> A["FW-A: ACTIVE"]
-    U -. "Đường standby" .-> B["FW-B: PASSIVE"]
-    A <-->|"Heartbeat + cấu hình + state (theo thiết kế)"| B
+    U -. "Standby path" .-> B["FW-B: PASSIVE"]
+    A <-->|"Heartbeat + config + state (per design)"| B
     A --> D["DMZ / Application / LAN"]
-    B -. "Tiếp quản khi failover" .-> D
+    B -. "Takes over on failover" .-> D
 ~~~
 
-**Ưu điểm:** Dễ hiểu hơn, một thiết bị xử lý các phiên bình thường, giảm nguy cơ mất cân đối state giữa nhiều node và thường đơn giản hóa phân tích lưu lượng.
+**Advantages:** simpler to reason about; one unit handles normal sessions, lowering multi-node state skew and simplifying traffic analysis.
 
-**Hạn chế:** Năng lực node dự phòng có thể không được dùng để xử lý lưu lượng bình thường; toàn bộ tải sau failover phải nằm trong **năng lực thực tế của node còn lại**. Trên một số nền tảng, thiết bị passive vẫn có các chức năng giám sát, kiểm tra đồng bộ hoặc xử lý một phần lưu lượng điều khiển.
+**Limitations:** standby capacity sits idle during normal operation; post-failover load must fit within **the surviving node's real capacity**. On some platforms, the passive unit still handles monitoring, sync checks, or limited control traffic.
 
 ### 3.2. Active/Active (A/A)
 
-Trong A/A, nhiều node có thể **đồng thời xử lý lưu lượng**, chẳng hạn chia theo virtual firewall, partition, policy domain, flow owner hoặc cơ chế điều phối của nhà sản xuất. Không phải mọi cặp firewall đều hỗ trợ A/A, và cách chia tải khác nhau đáng kể giữa các sản phẩm.
+In A/A, multiple nodes **simultaneously process traffic**, e.g., partitioned by virtual firewall, policy domain, flow owner, or vendor-specific orchestration. Not every firewall pair supports A/A, and load-sharing mechanics vary sharply across products.
 
 ~~~mermaid
 flowchart TB
     I["WAN / LAN traffic"] --> L["Routing / load distribution"]
-    L --> A["FW-A: xử lý một tập phiên"]
-    L --> B["FW-B: xử lý một tập phiên"]
-    A <-->|"State/ownership sync nếu được hỗ trợ"| B
+    L --> A["FW-A: handles a subset of sessions"]
+    L --> B["FW-B: handles a subset of sessions"]
+    A <-->|"State/ownership sync if supported"| B
     A --> S["Protected services"]
     B --> S
 ~~~
 
-**Ưu điểm:** Có thể tận dụng nhiều node, phân phối tải và mở rộng trong những nền tảng được thiết kế hỗ trợ.
+**Advantages:** utilizes multiple nodes, distributes load, and scales on platforms engineered for it.
 
-**Thách thức:** Phải hiểu **node sở hữu phiên**, định tuyến đối xứng, đồng bộ NAT/security state, cơ chế cân bằng tải và tải tăng lên trên node còn sống sau khi mất một thành phần. Hai thiết bị “đang chạy” không chứng minh mọi luồng đã được bảo vệ hoặc load balancing đúng.
+**Challenges:** you must understand **session ownership**, symmetric routing, NAT/security state sync, load balancing, and load spikes on surviving nodes after losing a member. Two nodes "running" never proves every flow is protected or balanced properly.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison table
 
-| Tiêu chí | Active/Passive | Active/Active |
-| --- | --- | --- |
-| Node xử lý lưu lượng thường ngày | Thường một active cho nhóm dịch vụ tương ứng | Hai hoặc nhiều node cùng xử lý những tập lưu lượng |
-| Thiết kế failover | Standby tiếp quản tài nguyên/đường đi | Phân phối lại phiên/route và có thể chuyển ownership |
-| Đồng bộ state | Thường cần để giữ phiên, nhưng có giới hạn | Phức tạp hơn tùy ownership và cơ chế cluster |
-| Năng lực dự phòng | Cần node standby chịu được tải khi active lỗi | Cần tổng năng lực còn lại chịu được tải sau khi mất node |
-| Vận hành | Thường đơn giản hơn | Cần kiểm soát bất đối xứng, routing và phân phối tải |
-| Khi nên cân nhắc | Mục tiêu sẵn sàng rõ ràng, cấu trúc policy thống nhất | Sản phẩm hỗ trợ thực sự và nhu cầu chia tải/đa vùng chính đáng |
+| Criterion | Active/Passive | Active/Active |
+|---|---|---|
+| Everyday forwarding node | Usually one active per service group | Two or more nodes forward traffic subsets |
+| Failover mechanics | Standby assumes resources/paths | Redistributes sessions/routes and may transfer ownership |
+| State synchronization | Usually needed to keep sessions, with limits | More complex depending on ownership and clustering |
+| Spare capacity | Standby must handle full active load on failure | Remaining capacity must absorb full load post-loss |
+| Operations | Usually simpler | Requires tight control of asymmetry, routing, and balancing |
+| When to consider | Clear availability targets, unified policy layout | Product truly supports it and justified multi-zone/load need |
 
-**Không nhầm A/A với HA có hai đường ISP.** Hai uplink có thể cùng hoạt động trong khi chỉ một firewall active; tương tự, hai firewall active có thể cùng phụ thuộc một router hoặc ISP, khiến mất mạng khi upstream đó gặp lỗi.
+**Do not confuse A/A with HA having two ISPs.** Two uplinks can both be active while only one firewall is active; conversely, two active firewalls may share one router or ISP, causing an outage if that upstream fails.
 
-## 4. Các thành phần kỹ thuật của một cụm HA
+## 4. Technical building blocks of an HA cluster
 
-### 4.1. Heartbeat và health detection
+### 4.1. Heartbeat and health detection
 
-Các node cần phương thức biết node kia còn hoạt động hay không. **Heartbeat** là tín hiệu giữa các thành viên trong cụm; **health monitoring** còn có thể kiểm tra interface, gateway, process, route, dataplane, nguồn điện hoặc một dịch vụ kiểm tra ở xa.
+Nodes need a way to tell whether their peer is healthy. **Heartbeat** carries liveness signals between cluster members; **health monitoring** can also inspect interfaces, gateways, processes, routes, dataplanes, power supplies, or remote probes.
 
-| Tín hiệu | Điều có thể phát hiện | Điều không tự chứng minh |
-| --- | --- | --- |
-| Heartbeat giữa node | Khả năng liên lạc giữa các node | Internet thực sự đến được ứng dụng |
-| Interface link status | Link vật lý còn UP/DOWN | Đường upstream ngoài link có hoạt động không |
-| Gateway/route tracking | Khả năng tới next hop hoặc tuyến trọng yếu | Ứng dụng cụ thể có hoạt động không |
-| Dataplane/process health | Thành phần xử lý gói có phản hồi | Toàn bộ policy hoặc IPS engine đều đúng |
-| Synthetic transaction | Kết nối/HTTP request tới mục tiêu kiểm thử | Các path khác ngoài giao dịch mẫu đều khỏe |
+| Signal | What it detects | What it does not prove alone |
+|---|---|---|
+| Inter-node heartbeat | Reachability between cluster peers | That the Internet actually reaches the app |
+| Interface link status | Physical link UP/DOWN | That upstream paths beyond the link work |
+| Gateway/route tracking | Reachability of next hop or critical prefix | That a specific application works |
+| Dataplane/process health | Packet-processing daemons respond | That every policy or IPS engine is right |
+| Synthetic transaction | Connection/HTTP probe to test target | That paths outside the probe are healthy |
 
-Một **link UP** có thể không mang dữ liệu hiệu quả vì lỗi định tuyến, ACL, MTU hoặc upstream. Ngược lại, failover chỉ dựa trên một probe bên ngoài dễ gây **chuyển qua chuyển lại (flapping)** khi đích kiểm tra tạm thời không phản hồi.
+An **UP link** can still fail to pass traffic due to routing, ACL, MTU, or upstream bugs. Conversely, triggering failover solely on one external probe can cause **flapping** if the target drops replies transiently.
 
-### 4.2. Election, role và priority
+### 4.2. Election, roles, and priority
 
-Một cụm cần cơ chế chọn node hoặc phân công ownership khi khởi động, bảo trì và có lỗi. Có nền tảng dùng **priority/preemption**, có nền tảng dùng **quorum** hoặc thuật toán điều phối riêng.
+A cluster needs rules to pick active ownership at boot, maintenance, and failure. Some use **priority/preemption**, others use **quorum** or proprietary coordinators.
 
-- **Preemption** cho phép node ưu tiên cao lấy lại vai trò sau khi hồi phục, nếu được bật.
-- **Non-preempt** có thể tránh một lần chuyển đổi không cần thiết khi node cũ trở lại.
-- **Hold-down timer / dampening** có thể hạn chế failover liên tục.
+- **Preemption** lets a higher-priority node reclaim the active role after recovery, if enabled.
+- **Non-preempt** avoids an extra switchover disruption when the repaired unit returns.
+- **Hold-down timers / dampening** curb rapid back-and-forth failovers.
 
-Không có lựa chọn “bật preempt luôn tốt”: quyết định phải xét rủi ro gián đoạn phiên, độ ổn định link và bảo trì định kỳ.
+"Always enable preempt" is not universally right: weigh session disruption risks, link stability, and maintenance practices.
 
 ### 4.3. Configuration synchronization
 
-Cụm cần thống nhất các dữ liệu phù hợp như **firewall rules, objects, NAT, routing/zone mapping, VPN settings và cấu hình dịch vụ bảo mật**, trong phạm vi hỗ trợ. Một số tham số **gắn với từng node** như management IP, serial, interface ID hoặc priority có thể chủ đích khác nhau.
+Clusters must synchronize applicable settings such as **firewall rules, objects, NAT, routing/zone mappings, VPN settings, and security profiles**, within product limits. Per-node values such as management IPs, serial numbers, interface IDs, or priorities may differ intentionally.
 
-**Cấu hình được sync thành công chưa chắc an toàn:** Nếu rule Prod bị mở rộng sai và được tự động đồng bộ, cả active và standby cùng thực thi lỗi. Vì thế HA phải đi kèm **quản trị thay đổi, review policy, quyền triển khai, bản sao cấu hình và kiểm thử**.
+**Successful config sync does not guarantee safety:** if a production rule is mistakenly widened and auto-synced, both active and standby enforce the mistake. HA must pair with **change management, policy reviews, RBAC, config backups, and testing**.
 
 ### 4.4. Session/state synchronization
 
-Firewall stateful theo dõi trạng thái phiên để quyết định gói trả về có hợp lệ không. Để duy trì phiên sau failover, node dự phòng có thể cần nhận:
+Stateful firewalls track session state to validate return packets. To preserve sessions across failover, the standby node may need:
 
-- Bảng kết nối, IP/port nguồn–đích, protocol, timeout.
-- NAT/PAT translation và ánh xạ public IP/port.
-- Session ownership, sequence/window metadata liên quan đến xử lý TCP (theo sản phẩm).
-- Một số trạng thái của VPN, kiểm tra nội dung, authentication hoặc IPsec Security Association **nếu thiết bị hỗ trợ**.
+- Connection table, source–destination IPs/ports, protocol, timeouts.
+- NAT/PAT translations and public IP/port bindings.
+- Session ownership and TCP sequence/window metadata (product dependent).
+- Certain VPN, content inspection, authentication, or IPsec Security Association states **if supported by the appliance**.
 
-**Không đồng nghĩa mọi phiên đều giữ nguyên.** Stateful failover thường giảm số phiên phải thiết lập lại, nhưng TCP/UDP, NAT, TLS decryption, proxy, IPS, SIP/ALG, VPN, clientless SSL VPN và ứng dụng phụ thuộc trạng thái có mức độ giữ phiên khác nhau. Phải tra đúng khả năng phiên bản sản phẩm và **đo thực tế**.
+**This never guarantees every session survives intact.** Stateful failover reduces reconnects, yet TCP/UDP, NAT, TLS decryption, proxies, IPS, SIP/ALG, VPNs, clientless SSL VPNs, and stateful apps vary widely in survivability. Check exact product version docs and **measure empirically**.
 
 ### 4.5. Management plane
 
-Đường quản trị giúp xem trạng thái cluster, đẩy cấu hình, lấy log, cập nhật phần mềm và khôi phục. Nên tách **quyền quản trị**, mạng quản trị và tài khoản định danh khỏi đường dữ liệu thông thường. Nếu dùng nền tảng điều phối trung tâm, đây cũng là một **trust boundary** cần bảo vệ và giám sát.
+Management paths inspect cluster status, push configs, ship logs, patch software, and recover devices. Separate **admin permissions**, management networks, and admin accounts from regular data-plane paths. Any central orchestrator is itself a **trust boundary** requiring hardening and monitoring.
 
-## 5. HA link: heartbeat, đồng bộ và nguy cơ split-brain
+## 5. HA links: heartbeats, sync, and split-brain risk
 
-### 5.1. Không phụ thuộc duy nhất vào một đường HA
+### 5.1. Never depend on a single HA path
 
-Một thiết kế có thể dùng **đường heartbeat riêng** và **đường state/config sync riêng**, hoặc cơ chế HA multiplexed tùy nền tảng. Mục tiêu là có đường liên lạc đáng tin, dung lượng phù hợp và không bị một sự cố mạng thông thường làm hai node hiểu nhầm rằng node còn lại đã chết.
+Designs may use **dedicated heartbeat links** and **dedicated state/config sync links**, or multiplexed HA links depending on platform. The goal is reliable, properly sized peer communication so one routine link glitch never tricks both nodes into thinking the other died.
 
-Điểm cần xem xét:
+Design checks:
 
-- Kết nối trực tiếp hoặc qua switch HA chuyên dụng theo hướng dẫn của nhà sản xuất.
-- Dự phòng HA link nếu nền tảng hỗ trợ; tránh hai cáp cùng phụ thuộc một điểm lỗi không nhận ra.
-- Bảo vệ traffic HA sync (vùng mạng riêng, ACL, cơ chế xác thực/mã hóa nếu sản phẩm hỗ trợ), vì dữ liệu trạng thái và cấu hình có thể nhạy cảm.
-- Giám sát packet loss, latency, backlog của session sync và trạng thái link.
-- Đảm bảo đủ băng thông khi có nhiều phiên/ngày hoặc bật tính năng sync bổ sung.
+- Direct connections or dedicated HA switches per vendor guidance.
+- Redundant HA links where supported; avoid two cables sharing an unrecognized single point of failure.
+- Protect HA sync traffic (isolated VLAN/subnet, ACLs, authentication/encryption if supported), since state and config data are sensitive.
+- Monitor packet loss, latency, session-sync backlogs, and link status.
+- Size bandwidth for peak daily session rates plus extra sync features.
 
-### 5.2. Split-brain là gì?
+### 5.2. What is split-brain?
 
-**Split-brain** xảy ra khi nhiều node **cùng tin rằng mình phải giữ vai trò active/owner của cùng một tài nguyên**, thường do mất liên lạc giữa các node trong khi những đường khác vẫn hoạt động.
+**Split-brain** occurs when multiple nodes **simultaneously believe they own the active role for the same resource**, typically when peer communication fails while other links remain up.
 
 ~~~text
-Trạng thái bình thường:
+Normal state:
   FW-A: ACTIVE     <--- heartbeat --->     FW-B: STANDBY
                      sync state/config
 
-Mất liên lạc HA (ví dụ một link lỗi):
-  FW-A: ACTIVE     -X- heartbeat -X-      FW-B: không thấy FW-A
+HA link loss (e.g., single link fault):
+  FW-A: ACTIVE     -X- heartbeat -X-      FW-B: cannot see FW-A
                                                |
-                             Nếu cơ chế election/fencing lỗi:
-                             FW-B cũng có thể trở thành ACTIVE
+                             If election/fencing fails:
+                             FW-B also becomes ACTIVE
 
-Hậu quả tiềm ẩn:
-  Trùng ownership VIP/VMAC, ARP/MAC flapping, routing không nhất quán,
-  phiên rơi rớt, policy/state lệch và lưu lượng đi sai đường.
+Potential consequences:
+  Duplicate VIP/VMAC ownership, ARP/MAC flapping, inconsistent routing,
+  dropped sessions, diverging policy/state, and misrouted traffic.
 ~~~
 
-**Cách phòng ngừa:** Dùng cơ chế **quorum/witness/fencing/peer isolation** phù hợp sản phẩm, phát hiện đa đường và logic election đã được kiểm chứng. Trong cụm hai node, một số nền tảng có quy tắc xác định cụ thể node nào tiếp tục hoạt động khi heartbeat mất. Không tự suy diễn mọi hệ thống dùng “majority vote” hoặc có thể thêm witness.
+**Prevention:** use product-appropriate **quorum/witness/fencing/peer isolation**, multi-path detection, and verified election logic. In two-node clusters, some platforms define deterministic tie-breaking when heartbeats drop. Never assume every platform uses "majority vote" or supports an external witness.
 
-**Nguy cơ vận hành:** Không tự ý rút HA link trên firewall Production để thử “split-brain” nếu chưa có quy trình, phạm vi, khả năng khôi phục và cửa sổ thay đổi được phê duyệt.
+**Operational hazard:** never yank HA links on a live production firewall just to test "split-brain" without an approved procedure, scope, recovery plan, and change window.
 
-## 6. Chuyển đổi dự phòng thực sự xảy ra như thế nào?
+## 6. How failover actually happens
 
-Mô hình A/P minh họa:
+Illustrative A/P sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -189,118 +189,118 @@ sequenceDiagram
     participant R as Routers/Switches
     participant C as Client
     A->>B: Heartbeat + state/config sync
-    C->>A: Kết nối ứng dụng bình thường
-    A--xB: Heartbeat ngừng vì sự cố A
-    B->>B: Kiểm tra health/election
-    B->>R: Nhận vai trò active và cập nhật đường đi
-    Note over B,R: GARP/ND, route update, VIP/VMAC hoặc cơ chế khác
-    C->>B: Packet/phiên tiếp theo (nếu route hội tụ)
-    B->>B: Tra state đã sync hoặc tạo phiên mới
+    C->>A: Normal application connections
+    A--xB: Heartbeats stop due to A failure
+    B->>B: Run health/election checks
+    B->>R: Assume active role and update paths
+    Note over B,R: GARP/ND, route updates, VIP/VMAC, or other mechanism
+    C->>B: Next packets/sessions (once routing converges)
+    B->>B: Match synced state or establish new session
 ~~~
 
-Để failover có tác dụng, cần **tất cả** các khâu:
+For failover to succeed, **every** stage must work:
 
-1. **Phát hiện sự cố** trong thời gian phù hợp.
-2. **Chọn đúng node tiếp quản**, tránh active đồng thời không mong muốn.
-3. **Chuyển tiếp được traffic**: VIP, ARP/ND, MAC hoặc routing hội tụ.
-4. **Áp dụng cùng mục tiêu chính sách**: zone, rule, NAT, bảo mật và logging không mở quyền ngoài dự kiến.
-5. **Khôi phục state hoặc cho tái thiết lập phiên** theo đặc điểm giao thức.
-6. **Ứng dụng/client phục hồi**: retransmission, reconnect, retry/idempotency nếu cần.
+1. **Fault detection** within target time.
+2. **Clean takeover selection** without simultaneous duplicate actives.
+3. **Traffic redirection:** VIP, ARP/ND, MAC, or routing convergence.
+4. **Consistent policy enforcement:** zones, rules, NAT, threat profiles, and logging without accidental openings.
+5. **State recovery or clean re-establishment** per protocol traits.
+6. **Client/app recovery:** retransmissions, reconnects, retries/idempotency where needed.
 
-Nếu node đổi role trong vài giây nhưng bảng định tuyến hội tụ chậm hoặc client VPN phải xác thực lại, trải nghiệm đầu cuối có thể gián đoạn lâu hơn thời gian role change được quảng bá.
+Even if role election takes only seconds, slow routing convergence or VPN re-authentication can prolong user-facing outage far beyond the role-switch timestamp.
 
-### 6.1. Phân biệt loại sự cố
+### 6.1. Distinguishing failure types
 
-| Sự cố | Node active có thể quan sát gì? | Điều kiện để HA bảo vệ |
-| --- | --- | --- |
-| Hỏng nguồn hoặc crash active | Heartbeat/process mất | Standby khỏe, phát hiện đúng lỗi, đường tới standby thông suốt |
-| Mất một uplink của active | Interface down; heartbeat có thể vẫn UP | Theo dõi uplink/route và có đường WAN thay thế |
-| ISP upstream mất kết nối ngoài gateway | Interface vẫn UP, probe tới xa thất bại | Có ISP/route khác; health check đủ chính xác |
-| Mất switch chung của cả hai firewall | Cả hai có thể mất đường đi | Cần switch/đường kết nối dự phòng, tránh điểm lỗi chung |
-| Mất HA/sync link nhưng data path còn khỏe | Peer không nhìn thấy nhau | Election/quorum/fencing tránh split-brain |
-| Policy sai được sync sang cả hai node | Cả hai cùng có thể ALLOW/DENY sai | HA không khắc phục; cần rollback và review policy |
-| Phiên IPS/TLS proxy không thể đồng bộ | Data path hồi phục nhưng phiên cụ thể reset | Ứng dụng tự kết nối lại, thiết kế/protocol hỗ trợ |
-| Mất toàn bộ site/region | Toàn bộ cluster tại site bị ảnh hưởng | Cần DR hoặc multi-site/multi-region theo thiết kế riêng |
+| Failure | What might the active node observe? | Conditions for HA to protect |
+|---|---|---|
+| Power loss or active crash | Heartbeat/processes vanish | Healthy standby, accurate detection, clear path to standby |
+| Active loses one uplink | Interface down; heartbeat may stay UP | Uplink/route tracking and alternate WAN path |
+| Upstream ISP fails beyond gateway | Interface stays UP; remote probes fail | Alternate ISP/route; accurate health probes |
+| Shared switch for both firewalls fails | Both lose forwarding paths | Redundant switches/links eliminating shared SPOFs |
+| HA/sync link fails while dataplane lives | Peers lose sight of each other | Election/quorum/fencing preventing split-brain |
+| Bad policy synced to both nodes | Both enforce wrong ALLOW/DENY | HA cannot save this; requires rollback and policy review |
+| Unsyncable IPS/TLS proxy sessions | Datapath recovers yet specific sessions reset | Client reconnects and supportive app/protocol design |
+| Whole site/region outage | Entire local cluster impacted | Requires separate DR or multi-site/multi-region design |
 
-## 7. Routing, NAT và địa chỉ IP khi failover
+## 7. Routing, NAT, and IP addressing during failover
 
-### 7.1. Layer 2: floating IP, virtual MAC và ARP/ND
+### 7.1. Layer 2: floating IPs, virtual MACs, and ARP/ND
 
-Một số cụm A/P dùng **virtual IP (VIP)** hoặc **virtual MAC (VMAC)** để node active đại diện cho gateway hoặc địa chỉ dịch vụ. Sau failover, node mới có thể phát **gratuitous ARP (GARP)** trên IPv4, **Neighbor Advertisement** trên IPv6 hoặc thông điệp tương ứng để cập nhật bảng láng giềng.
+Some A/P clusters use **virtual IPs (VIPs)** or **virtual MACs (VMACs)** so the active unit owns gateway/service addresses. After failover, the new active unit sends **gratuitous ARP (GARP)** on IPv4, **Neighbor Advertisement** on IPv6, or equivalent updates to refresh neighbor tables.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Cả hai node có kết nối đến **đúng các VLAN/zone**; port trunk cho phép VLAN cần thiết.
-- Switch/host upstream chấp nhận MAC movement và cập nhật ARP/ND đúng thời gian.
-- Không có bảo vệ giả MAC/ARP làm chặn các frame cần thiết của cơ chế HA; đồng thời không vô hiệu hóa bảo vệ LAN trên diện rộng.
-- MTU, VLAN tagging và đường đi dự phòng thống nhất.
-- Có phương án khi GARP/ND bị chặn, bảng neighbor cũ chưa hết hạn hoặc upstream không hỗ trợ virtual MAC.
+- Both nodes connect to the **exact same VLANs/zones**, with trunk ports permitting all required VLANs.
+- Upstream switches/hosts accept MAC moves and refresh ARP/ND promptly.
+- Anti-spoofing MAC/ARP guards do not block legitimate HA frames—without disabling LAN protections broadly.
+- MTU, VLAN tagging, and redundant paths match on both nodes.
+- Have a fallback if GARP/ND is ignored, stale neighbor entries linger, or upstream rejects virtual MACs.
 
-**VRRP** là giao thức dự phòng default gateway ở L3 với địa chỉ ảo; nó có thể là một phần thiết kế, nhưng **VRRP đơn lẻ không đồng bộ firewall session, NAT hay policy**. Không gọi hai router dùng VRRP là “stateful firewall HA” nếu không có các khả năng đó.
+**VRRP** provides L3 default-gateway redundancy via virtual IPs; it can be part of a design, yet **VRRP alone does not sync firewall sessions, NAT, or policies**. Never call two VRRP routers "stateful firewall HA" without those capabilities.
 
-### 7.2. Layer 3: dynamic routing và route convergence
+### 7.2. Layer 3: dynamic routing and route convergence
 
-Trong thiết kế không dựa vào chuyển VIP trên cùng VLAN, cụm hoặc các firewall độc lập có thể công bố tuyến bằng **BGP/OSPF** hoặc dùng static route có tracking, ECMP hoặc load balancer điều phối.
+Where designs avoid floating VIPs on one VLAN, clusters or independent firewalls advertise prefixes via **BGP/OSPF** or use tracked static routes, ECMP, or load balancers.
 
-- **Routing convergence:** Thời gian các router/người gửi cập nhật lựa chọn đường đi sau lỗi.
-- **Route advertisement/withdrawal:** Một node mất khả năng forward không nên tiếp tục quảng bá đường hợp lệ như thể dịch vụ vẫn khỏe.
-- **BFD:** Có thể giúp phát hiện lỗi nhanh hơn trong mô hình routing phù hợp, nhưng phải cân nhắc timer và tải hệ thống.
-- **ECMP và hashing:** Phải bảo đảm lưu lượng hai chiều của phiên đến được thiết bị có state hoặc có cơ chế chia sẻ state phù hợp.
-- **VRF/zone/routing domain:** Rule có thể đánh giá khác sau khi traffic được chuyển qua interface hoặc zone khác.
+- **Routing convergence:** time for routers/senders to update paths after a fault.
+- **Route advertisement/withdrawal:** a crippled node must stop advertising healthy routes.
+- **BFD:** accelerates failure detection in suitable routing designs, balancing timer aggressiveness against CPU/stability.
+- **ECMP and hashing:** ensure bidirectional packets of a session hit the stateful owner or share state cleanly.
+- **VRF/zone/routing domain:** rules may evaluate differently if failover moves traffic onto another interface or zone.
 
-L3 HA đòi hỏi kiểm chứng cả **chiều đi và chiều về**. Nếu gói đi qua FW-A nhưng gói trả về qua FW-B không có trạng thái phiên cần thiết, stateful firewall có thể loại gói hợp lệ. Một số nền tảng hỗ trợ xử lý asymmetry trong phạm vi nhất định; không mặc định tính năng luôn bật hoặc an toàn như thiết kế đối xứng.
+L3 HA must be verified in **both forward and return directions**. If outbound packets cross FW-A and replies return via FW-B lacking state, a stateful firewall may drop legitimate packets. Some platforms offer limited asymmetry handling; never assume it is enabled by default or as safe as symmetric design.
 
-### 7.3. NAT/PAT và egress public IP
+### 7.3. NAT/PAT and public egress IPs
 
-NAT có thể biến một địa chỉ nội bộ thành địa chỉ công khai và port mới. Nếu sau failover **public egress IP thay đổi**, phiên TCP đến dịch vụ ngoài thường bị mất và ứng dụng có thể cần reconnect. Nếu giữ cùng egress IP nhưng không sync **NAT mapping**, phiên cũng có thể reset.
+NAT rewrites internal addresses to public IPs and ports. If **public egress IPs change** after failover, external TCP sessions typically break and apps must reconnect. Even with the same egress IP, missing **NAT mapping sync** can reset sessions.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước failover:
+Before failover:
   Client 10.20.0.10:50500  -> FW-A NAT 198.51.100.10:40001
-                            -> Dịch vụ Internet 203.0.113.20:443
+                            -> Internet service 203.0.113.20:443
 
-Sau failover mong muốn:
-  FW-B tiếp quản đúng egress IP, đường đi và mapping phù hợp
-  để có khả năng tiếp tục phiên (nếu state/protocol được hỗ trợ).
+Desired post-failover:
+  FW-B assumes the exact egress IP, path, and mapping
+  to continue the session (if state/protocol is supported).
 
-Nếu FW-B sử dụng 198.51.100.11 hoặc port mapping khác:
-  Kết nối cũ thường không thể tiếp tục liền mạch;
-  client phải tạo kết nối mới theo khả năng ứng dụng.
+If FW-B uses 198.51.100.11 or a different port mapping:
+  Old connections typically cannot continue seamlessly;
+  clients must open new connections per app capability.
 ~~~
 
-Các IP **198.51.100.0/24** và **203.0.113.0/24** là dải tài liệu TEST-NET, không phải địa chỉ của hệ thống thật.
+Addresses `198.51.100.0/24` and `203.0.113.0/24` are TEST-NET documentation ranges, not real production endpoints.
 
-## 8. VPN, IDS/IPS, TLS và dịch vụ bảo mật khi HA
+## 8. VPN, IDS/IPS, TLS, and security services under HA
 
-Firewall ngày nay không chỉ lọc IP/port. Có thể còn đóng vai trò **VPN gateway, IPS, TLS inspection proxy, DNS security gateway hoặc điểm thực thi xác thực người dùng**. Mỗi chức năng có yêu cầu HA riêng:
+Modern firewalls do more than filter IPs/ports—they act as **VPN gateways, IPS engines, TLS inspection proxies, DNS security gateways, or user-auth enforcers**. Each function carries distinct HA requirements:
 
-| Chức năng | Trạng thái/điểm phụ thuộc | Cần kiểm chứng khi failover |
-| --- | --- | --- |
-| **IPsec site-to-site** | IKE SA, CHILD SA, khóa, anti-replay window, peer address, route | Tunnel có được giữ hoặc tái thương lượng? Traffic selector và đường return có đúng? |
-| **Remote-access VPN/SSL VPN** | Client session, certificate, MFA, IP pool, user identity | Client có phải reconnect/reauth? IP được cấp và quyền sau reconnect còn đúng? |
-| **IDS/IPS inline** | Signature version, policy, engine, flow reassembly/state | Engine mới có được áp chính sách tương đương? Phiên đang kiểm tra có bị reset? |
-| **TLS inspection/proxy** | TLS keys, handshake, certificate, proxy session | Có giữ được kết nối hay cần bắt tay lại? Private keys được bảo vệ? |
-| **User/group identity policy** | User-to-IP mapping, identity source, session TTL | Sau failover quyền theo người dùng có được áp dụng đúng? |
-| **DNS security/resolver** | Cache, policy, DNS upstream, logging | Truy vấn DNS có thất bại hoặc thay đổi policy? Có đường bypass ngoài ý muốn? |
-| **Application control/URL filter** | Dynamic signatures, cloud lookup, cache, license | Phiên mới có thực thi đúng profile, policy và feed? |
-| **Logging/telemetry** | Node identity, timestamps, correlation ID, log queue | Có khoảng trống log, trùng log hoặc mất mapping phiên không? |
+| Function | Stateful/dependent state | What to verify on failover |
+|---|---|---|
+| **Site-to-site IPsec** | IKE SA, CHILD SA, keys, anti-replay windows, peer IPs, routes | Does tunnel survive or renegotiate? Are selectors and return paths right? |
+| **Remote-access / SSL VPN** | Client sessions, certs, MFA, IP pools, user identities | Must clients reconnect/reauth? Are assigned IPs and rights intact? |
+| **Inline IDS/IPS** | Signature versions, policies, engines, stream reassembly | Does the new engine enforce identical profiles? Do inspected flows reset? |
+| **TLS inspection/proxy** | TLS keys, handshakes, certificates, proxy sessions | Do connections survive or re-handshake? Are private keys protected? |
+| **User/group identity policy** | User-to-IP mappings, identity sources, session TTLs | Are identity-based permissions preserved post-failover? |
+| **DNS security/resolver** | Caches, policies, upstream DNS, logging | Do DNS queries fail or shift policy? Are bypass paths opened? |
+| **App control / URL filter** | Dynamic signatures, cloud lookups, caches, licenses | Do new sessions enforce matching profiles, policies, and feeds? |
+| **Logging/telemetry** | Node identity, timestamps, correlation IDs, log queues | Are there log gaps, duplicates, or lost session attribution? |
 
-**Lưu ý bảo mật:** Không “giải quyết HA” bằng cách làm IPS chuyển sang chế độ bỏ qua kiểm tra, tắt xác thực VPN, bật allow-any-any hoặc tự động **fail-open** trên đường vào vùng nhạy cảm. Nếu cần hỗ trợ fail-open cho một dịch vụ bắt buộc, phải nêu rõ điều kiện, rủi ro, thời gian, giám sát và quyết định đã được phê duyệt.
+**Security reminder:** never "solve HA" by putting IPS in bypass mode, disabling VPN auth, turning on allow-any-any, or defaulting to **fail-open** into sensitive zones. If fail-open is ever justified for a critical path, document conditions, risks, duration, monitoring, and formal sign-off.
 
-### 8.1. Fail-open và fail-closed
+### 8.1. Fail-open vs. fail-closed
 
-- **Fail-closed:** Khi không thể đánh giá chính sách, lưu lượng bị từ chối. Giảm nguy cơ vượt ranh giới nhưng có thể làm gián đoạn nghiệp vụ.
-- **Fail-open:** Lưu lượng có thể tiếp tục được chuyển ngay cả khi một lớp kiểm soát không hoạt động. Giúp duy trì dịch vụ trong một số kiến trúc nhưng có thể tạo **cửa sổ không được kiểm tra**.
+- **Fail-closed:** when policy cannot be evaluated, traffic is denied. Protects boundaries at the risk of service interruption.
+- **Fail-open:** traffic continues passing even when a control layer fails. Preserves availability in certain designs while creating an **uninspected window**.
 
-Hai thuật ngữ phải được hiểu theo **đúng lớp và đúng cơ chế**. Một thiết bị bypass ở lớp vật lý, IPS engine fail-open và cluster firewall HA có hành vi khác nhau. Với hệ thống chứa dữ liệu nhạy cảm, thiết kế cần ưu tiên **tính đúng đắn của chính sách** và tách biệt rõ các rủi ro nghiệp vụ.
+Interpret both terms by **exact layer and mechanism**. Physical bypass relays, IPS fail-open engines, and HA firewall clusters behave differently. For sensitive data environments, prioritize **policy integrity** and clear isolation of operational risks.
 
-## 9. Thiết kế HA không có điểm lỗi đơn lẻ
+## 9. Designing HA with no single point of failure
 
-Có **hai firewall** không đủ nếu cả hai dùng chung một nguồn điện, một switch, một router, một ISP hoặc một đường sync duy nhất.
+Having **two firewalls** is pointless if both share one power feed, one switch, one router, one ISP, or one sync cable.
 
-### 9.1. Sơ đồ tham chiếu
+### 9.1. Reference diagram
 
 ~~~mermaid
 flowchart TB
@@ -310,7 +310,7 @@ flowchart TB
     U1 --> B["Firewall B"]
     U2 --> A
     U2 --> B
-    A <-->|"HA heartbeat/state (redundant theo hỗ trợ)"| B
+    A <-->|"HA heartbeat/state (redundant where supported)"| B
     A --> D1["Inside switch 1"]
     A --> D2["Inside switch 2"]
     B --> D1
@@ -319,26 +319,26 @@ flowchart TB
     D2 --> P
 ~~~
 
-Đây là **sơ đồ khái niệm**. Trong triển khai thật, loại link, số port, LAG/MLAG, peer routing, VLAN, STP, cluster mode và kết nối đến switch phải tuân theo thiết kế được nhà sản xuất hỗ trợ. Không phải mọi firewall HA đều cắm đồng thời hai switch theo cách bất kỳ.
+This is a **conceptual diagram**. In production, link types, port counts, LAG/MLAG, peer routing, VLANs, STP, cluster modes, and switch cabling must follow vendor-supported designs. Not every HA pair supports arbitrary dual-switch topologies.
 
-### 9.2. Kiểm tra failure domain
+### 9.2. Auditing failure domains
 
-| Failure domain | Rủi ro nếu dùng chung | Biện pháp thiết kế |
-| --- | --- | --- |
-| Nguồn điện/PDU | Mất điện một nhánh làm tắt cả cụm | Nguồn, UPS/PDU và đường điện độc lập |
-| Upstream/inside switch | Mất switch chặn traffic của cả hai firewall | Switch đôi, kết nối dự phòng và kiểm chứng topology |
-| WAN/ISP | Cả cụm mất Internet dù firewall khỏe | Đường/nhà cung cấp dự phòng, route failover |
-| HA link | Split-brain hoặc thiếu state sync | Đường HA dự phòng/cơ chế quorum/fencing phù hợp |
-| Management/control plane | Không khôi phục hoặc quản lý được khi lỗi | Quản trị out-of-band, backup cấu hình và quyền riêng |
-| Nền tảng phần mềm | Lỗi chung trên cả hai node cùng phiên bản | Quy trình nâng cấp được hỗ trợ, rollback, kiểm thử |
-| Policy/IaC | Rule sai được áp cho mọi node | Review, mô phỏng, kiểm thử DENY/ALLOW và version control |
-| Datacenter/AZ/region | Sự cố diện rộng đánh sập cả cụm | Thiết kế DR/multi-AZ/multi-region khi yêu cầu |
+| Failure domain | Risk if shared | Design mitigation |
+|---|---|---|
+| Power/PDU | Loss of one feed kills whole cluster | Independent power feeds, UPS/PDUs, and circuits |
+| Upstream/inside switches | Switch loss blocks both firewalls | Paired switches, redundant links, verified topology |
+| WAN/ISP | Entire cluster loses Internet despite healthy firewalls | Redundant circuits/ISPs, route failover |
+| HA link | Split-brain or lost state sync | Redundant HA links / proper quorum/fencing |
+| Management/control plane | Unable to manage or recover during faults | Out-of-band management, config backups, dedicated auth |
+| Software platform | Identical bug crashes both units on same version | Supported upgrade workflows, rollback, testing |
+| Policy/IaC | Bad rule pushed to all nodes | Reviews, simulation, DENY/ALLOW tests, version control |
+| Data center / AZ / region | Wide outage downs entire cluster | Multi-AZ / multi-region DR where required |
 
-## 10. HA firewall trong cloud và môi trường hybrid
+## 10. HA firewalls in cloud and hybrid environments
 
-Trong cloud, nhiều thành phần mạng do nhà cung cấp quản lý. HA có thể dựa trên **nhiều instance firewall**, **Gateway Load Balancer**, **route table failover**, **transit gateway**, **load balancer/target group** hoặc dịch vụ firewall managed. Cách thực thi phụ thuộc kiến trúc và nhà cung cấp; không thể sao chép nguyên mô hình floating MAC/GARP của LAN vào mọi VPC/VNet.
+In the cloud, providers manage much of the underlying fabric. HA may rely on **multiple firewall instances**, **Gateway Load Balancers**, **route-table failover**, **transit gateways**, **load balancers/target groups**, or managed cloud firewall services. Implementation depends on architecture and provider; you cannot copy LAN floating-MAC/GARP patterns directly into every VPC/VNet.
 
-### 10.1. Thiết kế multi-AZ
+### 10.1. Multi-AZ design
 
 ~~~mermaid
 flowchart LR
@@ -349,63 +349,63 @@ flowchart LR
     B --> DST
 ~~~
 
-Khi một Availability Zone hoặc node lỗi, hệ thống cần **đưa luồng mới đến nơi còn khỏe** và xử lý traffic hiện hữu theo khả năng state/flow affinity của giải pháp.
+When an Availability Zone or node fails, the system must **steer new flows to healthy capacity** and handle existing flows within the solution's state/flow-affinity capabilities.
 
-Cần xác minh:
+Verify:
 
-- Route table của **từng subnet/AZ**; route không nhất thiết tự thay đổi theo trạng thái VM.
-- **Flow affinity/symmetry** trong các dịch vụ cân bằng tải mạng: hai chiều của cùng phiên phải đến firewall có state phù hợp.
-- Health check phản ánh **khả năng kiểm tra và forward traffic**, không chỉ VM còn chạy.
-- NAT/public IP, DNS, VPN endpoint, identity và logging sau khi thay node.
-- Các thành phần đi kèm như gateway, endpoint, service insertion, security group và quyền tự động sửa route.
-- Quyền IAM của automation failover, giới hạn thay đổi và audit trail.
+- Route tables on **every subnet/AZ**; routes do not automatically update when a VM dies.
+- **Flow affinity/symmetry** in network load balancers: both directions of a session must reach the stateful firewall holding its entry.
+- Health checks test **real inspection and forwarding health**, not merely whether the VM is powered on.
+- NAT/public IPs, DNS, VPN endpoints, identity, and logging after node replacement.
+- Supporting pieces: gateways, endpoints, service insertion, security groups, and route-mutation permissions.
+- IAM permissions for failover automation, change guardrails, and audit trails.
 
-### 10.2. Multi-region là một bài toán rộng hơn
+### 10.2. Multi-region is a broader challenge
 
-Cluster hai node trong cùng một AZ/site không bảo vệ trước sự cố toàn vùng. Thiết kế multi-region có thể cần:
+A two-node cluster inside one AZ/site does not survive regional outages. Multi-region designs may require:
 
-- DNS/Global Load Balancer và health check theo ứng dụng.
-- Đường routing/BGP/VPN mới và chính sách cùng ý định ở region dự phòng.
-- Cơ chế đồng bộ cấu hình, secrets và quyền truy cập phù hợp.
-- DR cho ứng dụng và dữ liệu, gồm DB replication, backup/restore và kiểm thử RTO/RPO.
+- DNS / Global Load Balancing with application-level health checks.
+- Alternate BGP/VPN/routing paths and equivalent policies in the backup region.
+- Synchronized configurations, secrets, and access controls.
+- Application and data DR, including DB replication, backups/restores, and RTO/RPO drills.
 
-**Firewall tiếp quản đường đi không đồng nghĩa database và dịch vụ ứng dụng đã sẵn sàng ở site dự phòng.**
+**A firewall failing over a network path does not mean databases and apps are ready at the backup site.**
 
-### 10.3. Hybrid network
+### 10.3. Hybrid networks
 
-Khi kết nối on-prem ↔ cloud qua **IPsec VPN/leased circuit/SD-WAN**, phải xem **đường hầm, địa chỉ tunnel endpoint, BGP neighbor, MTU, route priority và firewall policy ở cả hai đầu**. Mất một firewall có thể buộc đường VPN tái thương lượng hoặc chọn site khác; ứng dụng vẫn có thể chịu gián đoạn.
+When linking on-prem ↔ cloud via **IPsec VPN, leased circuits, or SD-WAN**, inspect **tunnels, tunnel endpoint IPs, BGP neighbors, MTU, route priorities, and firewall policies on both ends**. Losing one firewall can force VPN renegotiation or site failover, still briefly disrupting applications.
 
-## 11. Những yêu cầu an ninh phải giữ qua failover
+## 11. Security invariants to preserve across failover
 
-Mô hình hóa mối đe dọa giúp chỉ ra rằng một thiết kế HA có thể **sẵn sàng nhưng thiếu an toàn**.
+Threat modeling reveals how an HA design can be **available yet insecure**.
 
-| Threat scenario | Điều kiện xảy ra | Tác động | Kiểm soát đề xuất |
-| --- | --- | --- | --- |
-| **Split-brain / duplicate active** | Mất heartbeat, election/fencing không bảo đảm | IP/MAC flapping, state lệch, traffic bị rơi hoặc sai đường | HA link dự phòng, quorum/fencing, lab kiểm thử logic election |
-| **Policy drift giữa node** | Thay đổi không đồng bộ, object/firmware lệch | Failover mở hoặc chặn sai dịch vụ | Versioned config, sync health, kiểm thử quyết định policy |
-| **Cấu hình sai được đồng bộ** | Thay rule rộng từ hệ thống quản lý | Cả hai node cùng có lỗ hổng | Phê duyệt, lint/policy-as-code, review và rollback |
-| **HA link bị truy cập trái phép** | Sync/management mở vào mạng không tin cậy | Lộ cấu hình/state, thay đổi hoạt động cụm tùy năng lực tấn công | Cô lập, xác thực, mã hóa, ACL và giám sát |
-| **Node standby lâu không được cập nhật** | Chỉ active được kiểm tra định kỳ | Failover chạy firmware/signature lỗi thời hoặc thiếu license | Patch/signature, licensing, hardware health check cả hai node |
-| **Asymmetric route** | ECMP hoặc NAT đưa chiều về qua node khác | Kết nối ngắt hoặc bị drop vì không có state | Flow affinity, route kiểm soát, session sync nếu hỗ trợ |
-| **Fail-open ngoài dự kiến** | IPS/proxy/bypass chuyển qua chế độ bỏ kiểm tra khi lỗi | Lưu lượng độc hại được đi qua | Chính sách fail mode được duyệt và thử nghiệm |
-| **HA failover bị lạm dụng** | Tác nhân có quyền điều khiển node/health signal | Đảo role lặp, gián đoạn hoặc vượt policy | Phân quyền admin, MFA, audit, giới hạn automation |
-| **Rớt log khi chuyển node** | Buffer/collector/clock không đồng nhất | Mất bằng chứng điều tra | Đồng bộ thời gian, forward log đến collector, correlation |
+| Threat scenario | Precondition | Impact | Recommended control |
+|---|---|---|---|
+| **Split-brain / duplicate active** | Heartbeat loss, weak election/fencing | IP/MAC flapping, state skew, dropped or misrouted traffic | Redundant HA links, quorum/fencing, lab-tested election logic |
+| **Policy drift between nodes** | Unsynced edits, mismatched objects/firmware | Failover opens or blocks wrong services | Versioned config, sync health alerts, policy verdict testing |
+| **Bad config synced everywhere** | Broad rule pushed from central manager | Both nodes share the exposure | Approvals, linting/policy-as-code, peer review, rollback |
+| **Unauthorized HA link access** | Sync/management exposed to untrusted nets | Config/state leaks or cluster tampering | Isolation, auth, encryption, ACLs, monitoring |
+| **Standby node left unpatched** | Only active inspected regularly | Failover runs stale firmware/signatures or missing licenses | Patch/signature parity, licensing, health checks on both nodes |
+| **Asymmetric routing** | ECMP or NAT steers replies to peer | Sessions drop for missing state | Flow affinity, controlled routes, session sync if supported |
+| **Unintended fail-open** | IPS/proxy/bypass skips checks on fault | Malicious traffic passes unchecked | Approved and tested fail modes |
+| **Abuse of HA failover** | Actor manipulates nodes/health probes | Repeated role flips, outages, or policy bypass | Admin RBAC, MFA, auditing, automation limits |
+| **Log loss during switchover** | Unsynced buffers/collectors/clocks | Lost forensic evidence | Time sync, external collector shipping, correlation |
 
-### 11.1. Ranh giới giữa availability và security
+### 11.1. The boundary between availability and security
 
-HA phải giữ các điều kiện:
+HA must uphold these invariants:
 
-1. Chỉ luồng **được phép trước sự cố** mới tiếp tục được phép, trừ thay đổi đã phê duyệt.
-2. Các luồng cần từ chối, đặc biệt **Dev → Prod DB**, **Internet → Management** và **VPN user ngoài quyền → subnet nhạy cảm**, vẫn bị từ chối sau failover.
-3. Xác thực quản trị, mTLS, chứng chỉ VPN, IPS signatures và security profiles vẫn có hiệu lực trên node tiếp quản.
-4. Sự kiện failover, policy sync và hành động của người vận hành được ghi nhận có dấu thời gian tin cậy.
+1. Only flows **permitted before the fault** continue to be permitted, absent approved changes.
+2. Prohibited flows—especially **Dev → Prod DB**, **Internet → Management**, and **unauthorized VPN users → sensitive subnets**—stay denied post-failover.
+3. Admin auth, mTLS, VPN certificates, IPS signatures, and security profiles remain active on the takeover node.
+4. Failover events, policy sync status, and operator actions are logged with trustworthy timestamps.
 
-## 12. Ví dụ cấu hình tư duy: yêu cầu HA trước khi chọn vendor
+## 12. Conceptual configuration: defining HA needs before vendor selection
 
-Tài liệu yêu cầu nên mô tả hành vi cần thiết thay vì bắt đầu từ lệnh CLI của một hãng.
+Requirements documents should specify needed behavior rather than starting from one vendor's CLI.
 
 ~~~yaml
-# Ví dụ mô tả THIẾT KẾ, không phải cấu hình thực thi của sản phẩm nào.
+# DESIGN description example, not runnable config for any product.
 environment: production
 service: internet-egress-and-api-ingress
 topology:
@@ -441,104 +441,104 @@ operations:
   expected_disruption: measured-not-assumed
 ~~~
 
-Để đưa thành cấu hình thật, cần đối chiếu từng trường với **tính năng được hỗ trợ**, license, phần cứng, phiên bản firmware, cách xử lý routing/NAT và giới hạn sync state của nền tảng đã chọn.
+To turn this into live configuration, map every field against **supported features**, licenses, hardware, firmware versions, routing/NAT mechanics, and state-sync limits of your chosen platform.
 
-## 13. Quy trình triển khai an toàn
+## 13. Safe deployment workflow
 
-### Bước 1. Thu thập yêu cầu và điểm lỗi
+### Step 1. Gather requirements and failure domains
 
-Liệt kê ứng dụng, phân loại dữ liệu, số kết nối đồng thời, throughput thực khi bật IPS/TLS inspection, VPN tunnels, mức gián đoạn chấp nhận được và các đường WAN/LAN. Vẽ sơ đồ **failure domains**: nguồn, switch, ISP, site, account cloud, route, bộ điều khiển và đường quản trị.
+Inventory applications, data classifications, concurrent connections, real throughput with IPS/TLS inspection active, VPN tunnels, acceptable interruption, and WAN/LAN circuits. Map **failure domains**: power, switches, ISPs, sites, cloud accounts, routes, controllers, and management paths.
 
-### Bước 2. Chọn mô hình HA và kiểm tra tương thích
+### Step 2. Choose HA model and verify compatibility
 
-Xác minh thiết bị/VM, version, license, port mapping, HA feature, state sync, NAT, VPN, IPS, HA-over-WAN và ràng buộc topology. Không giả định hai thiết bị cùng hãng nhưng khác phiên bản luôn có thể cùng cluster.
+Verify appliances/VMs, versions, licenses, port mappings, HA features, state sync, NAT, VPN, IPS, HA-over-WAN, and topology constraints. Never assume two appliances from the same vendor on different software versions can cluster cleanly.
 
-### Bước 3. Thiết kế routing/zone/identity
+### Step 3. Design routing, zones, and identity
 
-Xác định **traffic path của cả chiều đi/về**, vùng Internet/DMZ/App/DB/Management/VPN, các địa chỉ VIP, route và NAT sẽ di chuyển ra sao. Vẽ cả tình huống khi node A active lẫn node B active.
+Trace **forward and return traffic paths** across Internet/DMZ/App/DB/Management/VPN zones, including how VIPs, routes, and NAT migrate. Diagram both Node A active and Node B active.
 
-### Bước 4. Bảo vệ HA/control plane
+### Step 4. Harden HA and control planes
 
-Thiết lập HA link và mạng quản trị, account, MFA, RBAC, logging, đồng bộ thời gian, sao lưu cấu hình. Hạn chế việc node mới tự kích hoạt hoặc đổi cấu hình khi điều kiện election chưa xác thực.
+Configure HA links and management networks, accounts, MFA, RBAC, logging, time sync, and config backups. Prevent newly joined nodes from seizing active ownership or altering configs before election validation.
 
-### Bước 5. Đồng bộ chính sách và kiểm thử tĩnh
+### Step 5. Synchronize policies and run static checks
 
-Đối chiếu zone, ACL, NAT, service object, VPN selectors, certificate, identity mapping, IPS profiles, signatures và license. Kiểm tra **rule order/shadowing** hoặc quyền allow quá rộng; so sánh kết quả policy trên cả node.
+Audit zones, ACLs, NAT, service objects, VPN selectors, certificates, identity mappings, IPS profiles, signatures, and licenses. Check for **rule ordering/shadowing** or overly broad allows; verify policy parity across nodes.
 
-### Bước 6. Kiểm thử chức năng trong lab/staging
+### Step 6. Run functional tests in lab/staging
 
-Chạy các phép thử ở mục 14 với các tình huống lỗi được mô phỏng trong môi trường được phép. Đo **thời điểm phát hiện lỗi, đổi role, hội tụ đường đi, kết nối ứng dụng hồi phục**.
+Execute Section 14 tests with simulated faults in an authorized environment. Measure **fault detection, role switchover, path convergence, and application recovery times**.
 
-### Bước 7. Triển khai theo quy trình có rollback
+### Step 7. Deploy under change control with rollback
 
-Lưu backup cấu hình và phiên bản firmware được phê duyệt, phân công owner/giám sát, có cửa sổ thay đổi và phương án chuyển về trạng thái trước. Khi bắt đầu vận hành, theo dõi sát **dropped sessions, VPN reconnects, NAT errors, latency và security policy hits**.
+Back up configs and approved firmware versions, assign owners/monitors, schedule a change window, and stage rollback steps. During initial operation, watch **dropped sessions, VPN reconnects, NAT errors, latency, and security policy hits**.
 
-### Bước 8. Diễn tập định kỳ và nâng cấp rolling
+### Step 8. Conduct periodic drills and rolling upgrades
 
-Khi nhà sản xuất hỗ trợ, có thể nâng cấp từng node theo **trình tự được khuyến nghị**, chuyển vai trò và xác minh. **Rolling upgrade không mặc nhiên zero downtime**; các thay đổi session format, firmware, signature, routing và state sync có thể khiến một số phiên bị ngắt.
+Where vendor-supported, upgrade nodes sequentially per **recommended order**, switch roles, and verify. **Rolling upgrades are not automatically zero-downtime**; changes to session formats, firmware, signatures, routing, and state sync can still drop some connections.
 
-## 14. Ma trận kiểm thử HA firewall
+## 14. HA firewall testing matrix
 
-**Nguyên tắc:** Mọi thử nghiệm ngắt nguồn, ngắt link hay ép failover đều phải được thực hiện trong **môi trường lab/staging hoặc cửa sổ thay đổi đã được phê duyệt**. Không thử phá hủy đường mạng Production tùy tiện.
+**Principle:** every power-cut, link-pull, or forced-failover test belongs in a **lab/staging environment or approved change window**. Never disrupt live production links casually.
 
-| Test ID | Tình huống | Kết quả kỳ vọng | Bằng chứng cần ghi |
-| --- | --- | --- | --- |
-| HA-01 | Hoạt động bình thường | Chỉ đúng node/partition được chỉ định xử lý; node dự phòng khỏe | Role, heartbeat, config/state sync |
-| HA-02 | Failover chủ động theo quy trình | Node mới nhận vai trò đúng và đường dữ liệu hồi phục | Timestamp role, ARP/ND/route, request success |
-| HA-03 | Mất node active (lab) | Node còn sống tiếp quản trong mức mục tiêu đã định | Health/election log, thời gian mất traffic |
-| HA-04 | Mất một uplink của active | Failover hoặc đổi tuyến theo chính sách health | Link/route status, next hop, flow test |
-| HA-05 | Mất upstream ISP, link vật lý vẫn UP | Điều hướng qua ISP dự phòng nếu được thiết kế | Probe, route withdrawal, public reachability |
-| HA-06 | HA heartbeat link lỗi (lab) | Không có hai node cùng nhận sai ownership | Role/quorum/fencing log, VIP/MAC ownership |
-| HA-07 | TCP/HTTPS tải liên tục khi failover | Tỉ lệ request lỗi/khả năng reconnect đạt SLO | Client success rate, reconnect count, p95 latency |
-| HA-08 | NAT/PAT flow đang hoạt động | State/egress IP/mapping đúng khả năng thiết bị | Flow/NAT table, IP public, app traces |
-| HA-09 | IPsec/remote VPN đang kết nối | Tunnel/phiên khôi phục theo mục tiêu, chính sách quyền không sai | IKE/VPN state, client reconnect/reauth |
-| HA-10 | Luồng **được phép** qua nhiều zone | Tiếp tục đúng policy trên node mới | Rule ID, allow log, application health |
-| HA-11 | Luồng **bị từ chối** vào zone quản trị/DB | Vẫn **DENY** trước và sau failover | Deny log/rule hit, không có session thành công |
-| HA-12 | IPS/TLS inspection được bật | Profile hoạt động theo thiết kế, không bypass bất ngờ | Security engine state, log/test mẫu được phép |
-| HA-13 | Node cũ hồi phục | Không gây flapping/preempt ngoài kế hoạch | Role history, session loss, timers |
-| HA-14 | Tính năng đồng bộ cấu hình bị gián đoạn | Cảnh báo và không áp dụng policy sai khi đổi node | Config checksum/diff, sync health |
-| HA-15 | Log collector/NTP bị gián đoạn | Hệ thống phát hiện thiếu telemetry và phục hồi đúng | Collector backlog, clock drift, audit gaps |
+| Test ID | Scenario | Expected outcome | Evidence to record |
+|---|---|---|---|
+| HA-01 | Normal operation | Only designated node/partition forwards; peer is healthy | Role, heartbeat, config/state sync |
+| HA-02 | Planned manual failover | New node assumes role cleanly; datapath recovers | Role timestamps, ARP/ND/routes, request success |
+| HA-03 | Active node loss (lab) | Surviving node takes over within target window | Health/election logs, traffic gap duration |
+| HA-04 | Single active uplink loss | Failover or reroute per health policy | Link/route status, next hop, flow test |
+| HA-05 | Upstream ISP fails while physical link stays UP | Reroutes over backup ISP if designed | Probe status, route withdrawal, public reachability |
+| HA-06 | HA heartbeat link fault (lab) | Two nodes never falsely claim duplicate ownership | Role/quorum/fencing logs, VIP/MAC ownership |
+| HA-07 | Continuous TCP/HTTPS load during failover | Request error rate / reconnect behavior meets SLO | Client success rate, reconnect count, p95 latency |
+| HA-08 | Active NAT/PAT flows | State/egress IP/mappings match device capability | Flow/NAT tables, public IP, app traces |
+| HA-09 | Connected IPsec/remote VPN | Tunnels/sessions recover per target; authz stays intact | IKE/VPN state, client reconnect/reauth |
+| HA-10 | **Permitted** multi-zone flow | Continues matching policy on new node | Rule ID, allow logs, app health |
+| HA-11 | **Denied** flow to management/DB | Remains **DENY** before and after failover | Deny logs/rule hits, zero successful sessions |
+| HA-12 | IPS/TLS inspection active | Profiles stay enforced with no unexpected bypass | Security engine state, allowed sample tests/logs |
+| HA-13 | Failed node recovers | Does not cause flapping or unplanned preemption | Role history, session loss, timers |
+| HA-14 | Config sync interrupted | Alerts raised; stale policy not enforced on switchover | Config checksums/diffs, sync health |
+| HA-15 | Log collector/NTP disrupted | System detects missing telemetry and recovers cleanly | Collector backlog, clock drift, audit gaps |
 
-Không chỉ kiểm tra **ping**. ICMP còn thông nhưng DNS, TCP, TLS, HTTP, VPN hoặc kết nối DB có thể không hoạt động. Ngược lại, ping bị chặn đúng policy không chứng minh HA thất bại.
+Never rely solely on **ping**. ICMP can pass while DNS, TCP, TLS, HTTP, VPN, or DB sessions fail. Conversely, policy-blocked ping does not prove HA failed.
 
-### 14.1. Đo gián đoạn đầu cuối
+### 14.1. Measuring end-to-end disruption
 
-Ghi ít nhất bốn mốc thời gian:
+Record at least four timestamps:
 
 ~~~text
-t0 = thời điểm sự cố bắt đầu
-t1 = HA phát hiện lỗi và bầu node tiếp quản
-t2 = routing/ARP/ND hội tụ, có thể forward packet
-t3 = giao dịch ứng dụng đầu tiên thành công trở lại
+t0 = fault onset
+t1 = HA detects fault and elects takeover node
+t2 = routing/ARP/ND converges, packets can forward
+t3 = first application transaction succeeds again
 
-Thời gian phát hiện      = t1 - t0
-Thời gian hội tụ         = t2 - t1
-Thời gian hồi phục app   = t3 - t0
+Detection time   = t1 - t0
+Convergence time = t2 - t1
+App recovery     = t3 - t0
 ~~~
 
-**t3 - t0 là giá trị quan trọng đối với người dùng**, nhưng cần ghi rõ cách định nghĩa giao dịch thành công, tần suất probe, timeout và cơ chế retry. Khi một phần request thành công trước khi toàn bộ hệ thống ổn định, nên đo thêm **mất gói/phiên, lỗi HTTP, latency và thời điểm phục hồi ổn định**.
+**t3 - t0 is what users actually experience**, though you must document how successful transactions, probe frequency, timeouts, and retries are defined. When some requests succeed before full stability returns, also measure **packet/session loss, HTTP errors, latency, and time to steady state**.
 
-### 14.2. Công cụ quan sát
+### 14.2. Observation tools
 
-Tùy sản phẩm, sử dụng giao diện/CLI **chỉ đọc** để quan sát:
+Depending on platform, use **read-only** UI/CLI views to check:
 
-- Cluster role, peer connectivity, HA election reason, last failover time.
-- Config synchronization status và chênh lệch phiên bản policy.
-- Session count, sync queue/backlog, NAT mapping, VPN SA.
-- Interface/route/BGP/OSPF/BFD status, ARP/ND và MAC table.
+- Cluster role, peer connectivity, HA election reason, last failover timestamp.
+- Config sync status and policy version drift.
+- Session count, sync queue/backlog, NAT mappings, VPN SAs.
+- Interface/route/BGP/OSPF/BFD status, ARP/ND, and MAC tables.
 - Firewall rule hits, denied flows, IPS events, TLS/VPN errors.
-- Synthetic monitor nhìn từ **ngoài** và **trong** vùng bảo vệ.
+- Synthetic monitors observing from **outside** and **inside** protected zones.
 
-Đối với các lệnh thật phải tra hướng dẫn theo hãng và firmware; một chuỗi lệnh “show ha” chung không thể áp dụng chính xác cho mọi firewall.
+For live CLI syntax, consult vendor and firmware docs; no generic `show ha` command works across every firewall.
 
-## 15. Thực hành tại máy cục bộ: phân tích log failover mô phỏng
+## 15. Local practice: analyzing simulated failover logs
 
-Ví dụ Python dưới đây **chỉ xử lý sự kiện giả lập**, không truy cập firewall, không tạo gói tin và không thực hiện chuyển đổi role. Nó giúp thực hành đo khoảng thời gian từ sự cố đến khi API phục hồi.
+The Python snippet below **processes synthetic events only**—it does not touch firewalls, generate packets, or trigger failovers. It demonstrates measuring elapsed time from fault onset to API recovery.
 
 ~~~python
 from datetime import datetime, timezone
 
-# Mốc thời gian giả lập: UTC, định dạng ISO 8601.
+# Simulated timestamps: UTC, ISO 8601 format.
 events = [
     {"time": "2026-01-10T09:00:00.000Z", "event": "failure_started"},
     {"time": "2026-01-10T09:00:01.100Z", "event": "standby_elected"},
@@ -568,7 +568,7 @@ print(f"Path convergence:  {converge.total_seconds():.1f}s")
 print(f"App recovery:      {recover.total_seconds():.1f}s")
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Detection/election: 1.1s
@@ -576,149 +576,149 @@ Path convergence:  1.3s
 App recovery:      3.0s
 ~~~
 
-**Giới hạn:** Thời gian trong bài lab được đặt sẵn để minh họa. Trong môi trường thực, cần thu dữ liệu từ **client hoặc synthetic monitor** và thiết bị theo nguồn đồng hồ đã đồng bộ; log từ hai node có thể lệch thời gian. Giá trị failover phải đo qua nhiều lần với nhiều kiểu traffic và tải khác nhau, đồng thời ghi percentile và số session mất, không chỉ lấy một lần đo “đẹp”.
+**Limitations:** timings here are preset for illustration. In real tests, collect data from **clients or synthetic monitors** and devices with synchronized clocks; two nodes' logs can skew. Measure failover across multiple runs, traffic types, and loads, recording percentiles and dropped sessions rather than cherry-picking one "clean" run.
 
-### Bài tập mở rộng
+### Extension exercises
 
-1. Thêm sự kiện **vpn_reconnected** sau **api_healthy**; tính thời gian hồi phục riêng của VPN.
-2. Thêm một sự cố có **path_converged** nhanh nhưng **api_healthy** muộn; thảo luận nguyên nhân ở client, NAT, TLS, DB hoặc ứng dụng.
-3. Tạo ba lần failover giả lập; tính median và giá trị lớn nhất của thời gian phục hồi ứng dụng.
-4. Định nghĩa hai nhóm test: **ALLOW hợp lệ** và **DENY bắt buộc**, rồi giải thích vì sao phải kiểm tra cả hai sau failover.
+1. Add a **`vpn_reconnected`** event after **`api_healthy`**; compute VPN-specific recovery time.
+2. Add a fault where **`path_converged`** is fast yet **`api_healthy`** lags; discuss client, NAT, TLS, DB, or application causes.
+3. Simulate three failovers; compute median and maximum application recovery times.
+4. Define two test groups—**valid ALLOW** and **mandatory DENY**—and explain why both must run after failover.
 
-## 16. Case study: HA vẫn gián đoạn vì đường đi bất đối xứng
+## 16. Case study: HA still drops connections due to asymmetric routing
 
-**Bối cảnh giả định:** Doanh nghiệp dùng hai firewall FW-A/FW-B ở hai vị trí khác nhau trong trung tâm dữ liệu. Kết nối Internet đi qua hai router chạy ECMP. Ứng dụng Web đặt sau firewall; thiết bị đã bật session sync ở mức hỗ trợ. Khi FW-A bị lỗi, FW-B chuyển sang xử lý luồng mới nhưng một phần kết nối TCP liên tục reset.
+**Hypothetical scenario:** An enterprise runs two firewalls FW-A and FW-B in separate racks/locations of a data center. Internet connectivity passes through two ECMP routers. Web apps sit behind the firewalls with supported session sync enabled. When FW-A fails, FW-B takes new flows, yet a subset of TCP connections repeatedly resets.
 
 ~~~text
                     Router 1 ---- FW-A ----+
-Client Internet ----                     +---- App server
+Internet client ----                       +---- App server
                     Router 2 ---- FW-B ----+
 
-Nguyên nhân đang nghi ngờ:
-  Traffic chiều đi sau failover chọn FW-B.
-  Traffic trả về có lúc vẫn đi qua đường/route gắn với FW-A,
-  hoặc mapping/session trên FW-B không đủ để duy trì phiên cũ.
+Suspected causes:
+  Post-failover outbound traffic selects FW-B.
+  Return traffic sometimes still routes toward FW-A's path,
+  or mappings/sessions on FW-B are insufficient for existing flows.
 ~~~
 
-### 16.1. Phân tích theo các lớp
+### 16.1. Layered analysis
 
-| Lớp | Câu hỏi | Bằng chứng |
-| --- | --- | --- |
-| **Health/election** | FW-B có thực sự trở thành owner hợp lệ của luồng? | Role/election logs |
-| **Routing** | Route/ECMP hash ở cả hai chiều đã cập nhật chưa? | BGP/OSPF/route table, flow path |
-| **NAT** | Public IP/port của phiên được giữ hay thay đổi? | NAT translation state |
-| **Session** | FW-B có state của phiên đang diễn ra? | Session table, sync metrics |
-| **Policy** | Rule và security profile nào áp dụng trên FW-B? | Policy logs/config sync |
-| **Ứng dụng** | Client có reconnect hoặc retry an toàn không? | HTTP/TCP errors, application traces |
+| Layer | Question | Evidence |
+|---|---|---|
+| **Health/election** | Did FW-B cleanly assume flow ownership? | Role/election logs |
+| **Routing** | Did routes/ECMP hashes update in both directions? | BGP/OSPF/route tables, flow paths |
+| **NAT** | Were public session IPs/ports preserved or changed? | NAT translation state |
+| **Session** | Does FW-B hold active session state? | Session table, sync metrics |
+| **Policy** | Which rules and profiles run on FW-B? | Policy logs / config sync |
+| **Application** | Do clients reconnect or retry safely? | HTTP/TCP errors, app traces |
 
-### 16.2. Hướng khắc phục
+### 16.2. Remediation direction
 
-1. Kiểm tra thiết kế **return path** và đặc tính ECMP; áp dụng cơ chế đảm bảo symmetry/flow ownership được hãng hỗ trợ.
-2. Điều chỉnh routing và health tracking để route bị lỗi bị withdraw theo đúng điều kiện, tránh tiếp tục đẩy traffic vào node không khỏe.
-3. Xác minh NAT và session sync cho kiểu traffic cụ thể; đánh dấu các phiên **không thể giữ** để ứng dụng chủ động reconnect khi cần.
-4. Thực hiện failover test bằng HTTP/TLS và giao dịch thực tế trong lab, không kết luận dựa vào duy nhất ping.
-5. Đặt cảnh báo cho session drops, routing convergence, IPsec renegotiation và tỷ lệ HTTP errors trong cửa sổ failover.
+1. Audit **return-path** design and ECMP hashing; enforce vendor-supported symmetry/flow ownership mechanisms.
+2. Tune routing and health tracking so failed paths withdraw promptly instead of steering traffic toward unhealthy nodes.
+3. Verify NAT and session sync for the exact traffic types; flag **unsyncable** sessions so apps reconnect cleanly.
+4. Test failover with live HTTP/TLS transactions in lab rather than relying solely on ping.
+5. Alert on session drops, route convergence, IPsec renegotiations, and HTTP error rates during failover windows.
 
-**Bài học:** Hai firewall hoạt động tốt và có heartbeat đầy đủ vẫn có thể không đạt mục tiêu HA nếu **routing, NAT, session ownership và ứng dụng** không thống nhất khi node tiếp quản.
+**Lesson:** two healthy firewalls with working heartbeats can still fail HA goals if **routing, NAT, session ownership, and applications** fall out of alignment during takeover.
 
-## 17. Giám sát và bảo trì lâu dài
+## 17. Long-term monitoring and maintenance
 
-### 17.1. Các tín hiệu quan trọng
+### 17.1. Key signals
 
-| Tín hiệu | Lý do cần theo dõi |
-| --- | --- |
-| Role/election history, số lần failover | Phát hiện flapping hoặc thay đổi ngoài lịch |
-| HA heartbeat loss/latency, state sync backlog | Cảnh báo node dự phòng không sẵn sàng tiếp quản |
-| Config checksum, firmware/signature version | Tìm policy drift và sự khác nhau giữa node |
-| CPU, memory, session table, throughput, SSL/IPS load | Kiểm tra node còn sống có đủ headroom sau failover |
-| Uplink status, BGP/OSPF/BFD peer, route health | Phát hiện lỗi đường đi ngoài phạm vi heartbeat |
-| GARP/ND, MAC flapping hoặc VIP ownership | Phát hiện vấn đề hội tụ L2 hoặc split-brain |
-| NAT allocation/translation errors | Tìm lỗi duy trì/thiết lập phiên sau chuyển đổi |
-| VPN SA/tunnel availability, reconnect rate | Đo ảnh hưởng lên người dùng/tunnel từ xa |
-| Synthetic transaction success, p95/p99 latency | Đo trải nghiệm đầu cuối, không chỉ health của firewall |
-| Deny/allow logs và IPS events trước/sau failover | Kiểm tra tính đúng đắn của chính sách bảo mật |
-| Audit log của quản trị và thay đổi cấu hình | Điều tra nguyên nhân và người thực hiện thay đổi |
+| Signal | Why monitor it |
+|---|---|
+| Role/election history, failover count | Detect flapping or unscheduled role switches |
+| HA heartbeat loss/latency, state sync backlog | Warn before standby becomes unready to take over |
+| Config checksums, firmware/signature versions | Catch policy drift and node mismatches |
+| CPU, memory, session table, throughput, SSL/IPS load | Ensure surviving node has sufficient post-failover headroom |
+| Uplink status, BGP/OSPF/BFD peers, route health | Spot path faults outside heartbeat scope |
+| GARP/ND, MAC flapping, or VIP ownership | Detect L2 convergence bugs or split-brain |
+| NAT allocation/translation errors | Spot session setup/preservation failures post-switchover |
+| VPN SA/tunnel availability, reconnect rate | Measure impact on remote users and tunnels |
+| Synthetic transaction success, p95/p99 latency | Measure end-to-end experience, not just appliance health |
+| Allow/deny logs and IPS events pre-/post-failover | Verify security policy parity |
+| Admin audit and config change logs | Trace causes and actors behind changes |
 
-### 17.2. Chuẩn bị năng lực N+1 và độ tin cậy
+### 17.2. Planning N+1 capacity and reliability
 
-Nếu cụm có hai node cùng chạy bình thường và mỗi node đang sử dụng **75% năng lực xử lý đo tại tải có bật IPS**, việc mất một node có thể khiến node còn lại bị quá tải khi phải gánh toàn bộ traffic. Đừng cộng đơn giản throughput quảng cáo của thiết bị rồi cho rằng vẫn có đủ năng lực khi mất node.
+If two active nodes each run at **75% capacity measured with IPS enabled**, losing one node overloads the survivor trying to carry all traffic. Never sum raw datasheet throughput figures and assume one unit can absorb everything on failure.
 
-Thiết kế phải xác minh **throughput khi bật security features, số concurrent connections, new sessions per second, VPN tunnel count và burst capacity** trong trạng thái suy giảm, có dự phòng tăng trưởng.
+Verify **throughput with security profiles enabled, concurrent connections, new sessions per second, VPN tunnels, and burst headroom** in degraded mode, leaving room for growth.
 
-Một cách diễn đạt SLO:
+Sample SLO phrasing:
 
 ~~~text
-Trong bài diễn tập được phê duyệt:
-- Node còn lại không vượt ngưỡng năng lực đã được kiểm chứng.
-- Không có thay đổi quyền truy cập ngoài danh mục ALLOW đã duyệt.
-- Mỗi lớp dịch vụ có mức gián đoạn và tỷ lệ phục hồi đo riêng.
-- Những phiên không hỗ trợ stateful failover có phương án reconnect.
-- Không mất khả năng ghi log/điều tra quá mức được phép.
+During an approved failover drill:
+- The surviving node stays within verified capacity limits.
+- Access privileges never expand beyond the approved ALLOW matrix.
+- Each service tier meets its measured interruption and recovery targets.
+- Sessions lacking stateful failover support recover via planned reconnect.
+- Logging and forensic visibility remain within acceptable loss bounds.
 ~~~
 
-### 17.3. Runbook tối thiểu
+### 17.3. Minimum runbook
 
-Runbook vận hành cần trả lời: ai có quyền chuyển vai trò, trạng thái khỏe trông như thế nào, bước nào xác minh peer và sync, khi nào **không** được failback, dấu hiệu split-brain, cách kiểm tra routing/NAT/VPN/IPS, tiêu chí rollback và cách liên hệ owner ứng dụng. Mọi thao tác phá kết nối thực tế cần theo quy trình thay đổi và kịch bản dự phòng đã được duyệt.
+An operational runbook must answer: who is authorized to trigger switchover, what healthy state looks like, how to check peers and sync, when **not** to fail back, signs of split-brain, how to inspect routing/NAT/VPN/IPS, rollback criteria, and how to escalate to app owners. Any disruptive test must follow approved change and contingency procedures.
 
-## 18. Những hiểu nhầm thường gặp
+## 18. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
-| --- | --- |
-| “Có hai firewall là HA hoàn chỉnh.” | Còn phải dự phòng nguồn, switch, đường WAN, route, HA link và quản trị. |
-| “Failover vài giây nghĩa là ứng dụng chỉ ngắt vài giây.” | Router, NAT, VPN, client và ứng dụng có thể hồi phục lâu hơn. |
-| “Active/Active luôn nhanh và an toàn hơn.” | Cần cơ chế ownership, state và symmetry; vận hành có thể phức tạp hơn. |
-| “VRRP tự đồng bộ phiên firewall.” | VRRP dự phòng gateway; stateful firewall sync là chức năng khác. |
-| “Config sync chứng minh mọi rule đều đúng.” | Rule sai có thể được đồng bộ sang tất cả các node. |
-| “Heartbeat UP nghĩa là hệ thống truy cập Internet bình thường.” | Uplink, route và ứng dụng có thể lỗi dù peer link khỏe. |
-| “Session sync chắc chắn giữ mọi TCP/VPN/TLS phiên.” | Phụ thuộc loại phiên, phiên bản sản phẩm và khả năng đồng bộ. |
-| “Một ISP dự phòng sẽ bảo vệ khi toàn bộ site mất điện.” | Sự cố hạ tầng/site đòi hỏi DR và dự phòng failure domain khác. |
-| “Fail-open luôn tốt vì dịch vụ không ngắt.” | Có thể tạo đường vượt kiểm tra bảo mật; phải đánh giá rủi ro. |
-| “Khi failover không cần kiểm tra các rule DENY.” | Node dự phòng có thể có drift và biến đổi đường đi; DENY là thuộc tính cần kiểm chứng. |
-| “Cloud tự động HA khi chạy hai VM firewall.” | Route, health, state, traffic symmetry và quyền automation phải được thiết kế. |
-| “Không thấy packet loss nghĩa là đạt HA.” | Phải đo thêm giao dịch ứng dụng, IPS/VPN, bảo mật và telemetry. |
+| Misconception | Accurate understanding |
+|---|---|
+| "Two firewalls equal complete HA." | Power, switches, WAN links, routing, HA links, and management also need redundancy. |
+| "A few-second failover means only a few-second app outage." | Routers, NAT, VPNs, clients, and apps can take longer to recover. |
+| "Active/Active is always faster and safer." | Requires ownership, state, and symmetry controls; operations can be trickier. |
+| "VRRP automatically syncs firewall sessions." | VRRP backs up gateways; stateful firewall sync is separate. |
+| "Config sync proves all rules are right." | Bad rules happily replicate across every node. |
+| "Heartbeat UP means Internet access is healthy." | Uplinks, routes, and apps can fail while peer links stay up. |
+| "Session sync preserves every TCP/VPN/TLS session." | Depends on session type, product version, and sync capabilities. |
+| "A backup ISP protects against a full site power outage." | Site-wide faults require DR and separate failure domains. |
+| "Fail-open is always better because service stays up." | Can bypass security checks; risks must be explicitly evaluated. |
+| "Failover tests don't need DENY checks." | Standby nodes can drift or alter paths; DENY must be verified. |
+| "Running two cloud firewall VMs automatically gives HA." | Routes, health checks, state, traffic symmetry, and automation permissions must be designed. |
+| "Zero packet loss means HA works." | Also measure app transactions, IPS/VPN, security parity, and telemetry. |
 
-## 19. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 19. Self-check questions and design exercise
 
-1. **HA firewall khác dự phòng hai nguồn điện như thế nào?** Hai nguồn chỉ giảm một kiểu lỗi vật lý; HA cần phát hiện lỗi, chuyển traffic và duy trì ý định policy trên node còn lại.
-2. **Khi nào Active/Passive phù hợp hơn Active/Active?** Khi cần thiết kế đơn giản, node standby đủ năng lực gánh tải, và không có nhu cầu/khả năng chia flow phức tạp.
-3. **Heartbeat link lỗi có nhất thiết phải failover không?** Không. Cần dựa vào thiết kế election/quorum/fencing và tình trạng dataplane; tự chuyển cả hai active có thể gây split-brain.
-4. **Vì sao failover TCP có thể rớt dù VIP được giữ nguyên?** State của phiên/NAT/inspection có thể không được đồng bộ hoặc route/neighbor cache chưa hội tụ.
-5. **Có thể dùng VRRP thay cho session synchronization không?** Không. Chúng giải quyết các lớp vấn đề khác nhau.
-6. **Làm sao bảo đảm chính sách DENY vẫn đúng?** Kiểm tra đồng bộ policy/zone, cấu hình thực thi, và thử các luồng đáng lẽ bị chặn trước/sau failover.
-7. **Vì sao phải kiểm tra đường trả về khi có hai firewall hoặc ECMP?** Stateful firewall có thể loại packet đến node không sở hữu state của phiên.
-8. **Một cụm HA cùng phụ thuộc một switch có rủi ro gì?** Switch trở thành điểm lỗi đơn lẻ khiến cả hai node không thể chuyển tiếp traffic.
-9. **IPsec VPN có nhất thiết giữ kết nối sau failover không?** Không. Khả năng chuyển state hoặc tái thương lượng SA phụ thuộc sản phẩm và thiết kế tunnel.
-10. **Sự khác nhau giữa t2 và t3 trong phép đo failover là gì?** t2 cho biết đường dữ liệu đã hội tụ; t3 cho biết giao dịch ứng dụng mới thành công trở lại.
+1. **How does firewall HA differ from dual power supplies?** Dual power mitigates one physical fault; HA detects faults, shifts traffic, and preserves policy intent on the survivor.
+2. **When is Active/Passive preferable to Active/Active?** When simplicity is desired, the standby handles full load, and complex flow-splitting is unnecessary or unsupported.
+3. **Does a heartbeat link fault always require failover?** No. Rely on election/quorum/fencing and dataplane checks; forcing both active causes split-brain.
+4. **Why can TCP sessions drop on failover even when the VIP stays unchanged?** Session/NAT/inspection state may be unsynced, or routes/neighbor caches have not converged.
+5. **Can VRRP replace session synchronization?** No. They solve different layers.
+6. **How do you guarantee DENY policies stay intact?** Verify policy/zone sync, active enforcement, and test prohibited flows pre- and post-failover.
+7. **Why check return paths with dual firewalls or ECMP?** Stateful firewalls may drop packets hitting a node without session state.
+8. **What risk arises if an HA cluster shares one switch?** That switch becomes a single point of failure blocking both units.
+9. **Do IPsec VPNs always stay connected after failover?** No. State transfer or SA renegotiation depends on product and tunnel design.
+10. **What distinguishes `t2` from `t3` in failover measurement?** `t2` marks datapath convergence; `t3` marks restored application transaction success.
 
-### Bài tập tình huống
+### Case study exercise
 
-Một công ty có hai firewall, hai ISP, một switch nội bộ duy nhất, một HA link duy nhất và API Production nằm sau cụm. Đội vận hành thông báo “HA hoạt động” vì có thể tắt FW-A trong lab và FW-B chuyển role. Tuy nhiên, khách hàng vẫn ghi nhận lỗi HTTPS kéo dài và khi switch nội bộ lỗi thì toàn hệ thống mất kết nối.
+A company has two firewalls, two ISPs, one internal switch, one HA link, and a production API behind the cluster. Operations claims "HA works" because shutting down FW-A in the lab switches FW-B to active. Yet customers still suffer prolonged HTTPS outages, and an internal switch fault kills the whole system.
 
-Hãy thiết kế phương án:
+Design an improved plan:
 
-1. Vẽ các **failure domain** và chỉ ra ít nhất **ba điểm lỗi/điểm chưa kiểm chứng**.
-2. Đề xuất mô hình kết nối và quản trị để giảm phụ thuộc switch, HA link và ISP.
-3. Chỉ ra những state cần quan sát đối với **TLS/HTTPS, NAT, VPN và IPS**.
-4. Xây dựng **ít nhất tám test**, có cả ALLOW, DENY, failover, split-brain prevention, đường trả về và hội tụ ứng dụng.
-5. Đề xuất ba SLI để đo trải nghiệm ứng dụng và nêu yêu cầu rollback khi failover liên tục.
-6. Giải thích vì sao thiết kế HA trong một site không tự thay thế multi-site DR.
+1. Map **failure domains** and identify at least **three single points of failure or untested gaps**.
+2. Propose cabling and management changes reducing switch, HA-link, and ISP dependencies.
+3. Identify state needing observation for **TLS/HTTPS, NAT, VPN, and IPS**.
+4. Build **at least eight tests** covering ALLOW, DENY, failover, split-brain prevention, return paths, and app convergence.
+5. Propose three SLIs measuring app experience and rollback criteria during flapping failovers.
+6. Explain why single-site HA does not replace multi-site DR.
 
-## 20. Checklist review HA firewall
+## 20. HA firewall review checklist
 
-- [ ] Đã phân biệt rõ mục tiêu HA, SLO, RTO ứng dụng và nhu cầu DR?
-- [ ] Đã chọn mô hình active/passive hoặc active/active được sản phẩm hỗ trợ?
-- [ ] Đã xem xét khả năng node còn lại chịu toàn tải khi mất node?
-- [ ] Đã kiểm tra nguồn, uplink, inside switch, ISP, HA link và site như các failure domain?
-- [ ] Heartbeat, health probes và cơ chế election/quorum/fencing có được kiểm chứng?
-- [ ] Cấu hình HA và session/NAT state sync có theo dõi lỗi, độ trễ và giới hạn?
-- [ ] Có kiểm thử chính sách ALLOW **và** DENY trên node còn lại?
-- [ ] Đã kiểm tra VIP/VMAC/GARP/ND hoặc routing/BGP/ECMP/VRF theo kiến trúc?
-- [ ] Đã đánh giá luồng đi và về, symmetry, NAT/egress IP và trạng thái phiên?
-- [ ] Đã kiểm tra IPsec VPN, remote VPN, IPS, TLS inspection, DNS và authentication?
-- [ ] Mạng HA và quản trị được phân quyền, cách ly và giám sát?
-- [ ] Cloud/hybrid routing và failover automation có quyền tối thiểu và audit?
-- [ ] Đã có ma trận kiểm thử, thông số đo đầu cuối và kết quả diễn tập?
-- [ ] Đã chuẩn bị runbook, backup cấu hình, quy trình nâng cấp và rollback?
-- [ ] Đã theo dõi drift cấu hình, split-brain, link flapping và sự cố gián đoạn phiên?
+- [ ] Clearly separated HA goals, SLOs, application RTO, and DR requirements?
+- [ ] Selected a vendor-supported active/passive or active/active model?
+- [ ] Verified surviving-node capacity to handle full load after node loss?
+- [ ] Audited power, uplinks, inside switches, ISPs, HA links, and sites as failure domains?
+- [ ] Verified heartbeats, health probes, and election/quorum/fencing mechanics?
+- [ ] Monitored config sync and session/NAT state sync for errors, lag, and limits?
+- [ ] Tested ALLOW **and** DENY policies on the surviving node?
+- [ ] Verified VIP/VMAC/GARP/ND or routing/BGP/ECMP/VRF per architecture?
+- [ ] Assessed forward and return flows, symmetry, NAT/egress IPs, and session state?
+- [ ] Checked IPsec VPN, remote VPN, IPS, TLS inspection, DNS, and authentication?
+- [ ] Isolated, authorized, and monitored HA and management networks?
+- [ ] Scoped cloud/hybrid routing and failover automation with least privilege and auditing?
+- [ ] Documented test matrices, end-to-end metrics, and drill outcomes?
+- [ ] Prepared runbooks, config backups, upgrade steps, and rollback plans?
+- [ ] Monitored config drift, split-brain, link flapping, and session drops?
 
-**Kết luận:** HA firewall là **một kiến trúc bảo đảm đường dữ liệu và chính sách tiếp tục hoạt động khi thành phần gặp lỗi**, không chỉ là việc thêm thiết bị dự phòng. Muốn đạt mục tiêu thực tế phải phối hợp **heartbeat, election, state sync, routing/NAT, security policy, năng lực tải, ứng dụng và kiểm thử đầu cuối**. Chất lượng của thiết kế thể hiện qua cả hai kết quả: **dịch vụ hợp lệ hồi phục theo mục tiêu** và **những luồng không có quyền vẫn bị chặn sau failover**.
+**Conclusion:** HA firewalls are **an architecture ensuring datapaths and security policies keep operating when components fail**, not merely adding spare hardware. Achieving real reliability requires coordinating **heartbeats, elections, state sync, routing/NAT, security policies, capacity headroom, applications, and end-to-end tests**. Design quality shows in both outcomes: **valid services recover within targets** and **unauthorized flows remain blocked after failover**.

@@ -1,22 +1,22 @@
-# Giới hạn worker
+# Worker Limits
 
-**Giới hạn worker** là cách kiểm soát số phép xác minh hoặc tạo password hash được phép chạy đồng thời, số request được chờ, lượng CPU/RAM dành cho KDF và cách hệ thống phản ứng khi năng lực đã đầy. Trong dịch vụ xác thực, một lần gọi **Argon2id, bcrypt, scrypt hoặc PBKDF2** có thể tiêu tốn đáng kể tài nguyên. Nếu mỗi request tự tạo một thread/task rồi gọi KDF không giới hạn, một đợt login hợp lệ hoặc một cuộc tấn công có thể làm cạn RAM, chiếm CPU, tăng độ trễ toàn hệ thống và khiến người dùng không thể đăng nhập.
+**Worker limits** are how you control the number of password verification or hash generation operations allowed to run concurrently, the number of requests allowed to wait, the CPU/RAM allocated to KDFs, and how the system responds when capacity is full. In an authentication service, a single call to **Argon2id, bcrypt, scrypt, or PBKDF2** can consume significant resources. If every request spawns its own thread/task and invokes a KDF unboundedly, a legitimate login surge or an attack can exhaust RAM, saturate CPU, spike system-wide latency, and block users from logging in.
 
-Bài thuộc chương **Khả năng mở rộng** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module hướng dẫn lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing một chiều với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, dùng salt riêng, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Trong phạm vi này, **worker** là một đơn vị thực thi có thể nhận một tác vụ KDF; nó có thể là thread, process, task trong pool hoặc slot được cấp phát bởi một dịch vụ chuyên trách. Tên gọi không quan trọng bằng việc có **giới hạn tài nguyên thực thi được**.
+This lesson belongs to the **Scalability** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module teaches storing and verifying passwords securely against offline guessing threats, distinguishing one-way password hashing from general encryption, comparing Argon2id/bcrypt/scrypt/PBKDF2, using per-password salts, tuning computational cost, upgrading hashes, and protecting the login flow. In this context, a **worker** is an execution unit that can take on a KDF task; it may be a thread, process, pooled task, or slot granted by a dedicated service. The label matters less than having **enforceable resource bounds**.
 
-> **Nguyên tắc:** KDF phải chạy trong một ngân sách CPU/RAM có giới hạn; hàng đợi phải hữu hạn; admission control phải xảy ra **trước KDF**; và khi quá tải, hệ thống phải từ chối hoặc trì hoãn có kiểm soát. Không tạo worker cho từng request, không để queue tăng vô hạn và không tự hạ cost password hash để cứu một node đang quá tải.
+> **Principle:** KDFs must run within a bounded CPU/RAM budget; queues must be finite; admission control must happen **before KDF**; and under overload, the system must reject or defer in a controlled way. Never spawn a worker per request, never let queues grow unboundedly, and never automatically lower password hash cost to save an overloaded node.
 
-## 1. Vì sao password KDF cần giới hạn worker?
+## 1. Why Do Password KDFs Need Worker Limits?
 
-Một login request có thể kích hoạt:
+A login request can trigger:
 
-1. Đọc password record và kiểm tra metadata;
-2. Áp dụng đúng text profile/encoding;
-3. Chạy KDF để xác minh candidate;
-4. Có thể tạo hash mới nếu rehash sau login;
-5. Kiểm tra MFA/session và ghi trạng thái.
+1. Reading the password record and checking metadata;
+2. Applying the proper text profile/encoding;
+3. Running the KDF to verify the candidate;
+4. Optionally generating a new hash for rehash-on-login;
+5. Checking MFA/sessions and persisting state.
 
-Trong đó, KDF thường là bước tiêu tốn CPU/RAM nhất. Một attacker không cần biết mật khẩu đúng: họ có thể gửi nhiều password sai để ép server chạy KDF liên tục. Nếu hệ thống nhận vô hạn request và không giới hạn worker, CPU và RAM bị tiêu thụ cho các phép tính không tạo giá trị cho người dùng.
+Of these, the KDF is typically the most CPU/RAM-intensive step. An attacker does not need the right password: they can send many wrong passwords to force the server to run KDFs continuously. If the system accepts infinite requests without bounding workers, CPU and RAM are spent on computations that yield zero value for legitimate users.
 
 ```mermaid
 flowchart TD
@@ -29,97 +29,97 @@ flowchart TD
     F --> H["MFA / session policy"]
 ```
 
-### Những hậu quả khi không giới hạn
+### Consequences of Having No Limits
 
-| Vấn đề | Diễn biến | Tác động |
+| Issue | Progression | Impact |
 | --- | --- | --- |
-| RAM exhaustion | Nhiều Argon2id/scrypt cùng cấp phát memory | OOM kill, restart loop, ảnh hưởng request khác |
-| CPU saturation | Nhiều bcrypt/PBKDF2 hoặc KDF song song | Login p95/p99 tăng, API khác chậm |
-| Queue growth | Request đến nhanh hơn worker xử lý | Bộ nhớ queue tăng, timeout hàng loạt |
-| Thread explosion | Mỗi request tạo thread mới | Scheduler/context switch và memory overhead |
-| Retry storm | Client retry khi timeout/503 | Tải tăng thêm đúng lúc hệ thống yếu |
-| Cross-tenant starvation | Một tenant chiếm hết KDF slots | Người dùng khác không thể đăng nhập |
-| Autoscaling amplification | Traffic xấu khiến cluster scale out | Chi phí tăng và mở rộng bề mặt tấn công |
+| RAM exhaustion | Many Argon2id/scrypt operations allocate memory together | OOM kills, restart loops, impacts other requests |
+| CPU saturation | Many bcrypt/PBKDF2 or parallel KDF operations | Login p95/p99 spikes, other APIs slow down |
+| Queue growth | Requests arrive faster than workers finish | Queue memory grows, widespread timeouts |
+| Thread explosion | Each request creates a new thread | Scheduler/context-switch and memory overhead |
+| Retry storm | Clients retry on timeouts/503s | Load surges right when the system is weakest |
+| Cross-tenant starvation | One tenant occupies all KDF slots | Other users cannot log in |
+| Autoscaling amplification | Bad traffic triggers cluster scale-out | Costs rise and attack surface widens |
 
-**Password KDF cố ý đắt** để làm offline guessing tốn kém. Đặc tính này cũng khiến server cần kiểm soát số phép tính đang chạy. Mục tiêu là chọn cost đủ mạnh cho password storage và đặt **concurrency phù hợp với năng lực thật**.
+**Password KDFs are intentionally expensive** to make offline guessing costly. That same property requires the server to bound concurrent computations. The goal is picking a cost strong enough for password storage while setting **concurrency matched to real capacity**.
 
-## 2. Worker là gì trong luồng xác thực?
+## 2. What Is a Worker in the Authentication Flow?
 
-Worker có thể được triển khai theo nhiều cách:
+Workers can be implemented in several ways:
 
-- **Thread pool:** một số thread cố định lấy tác vụ từ queue.
-- **Process pool:** một số process riêng, có thể cô lập runtime/memory tốt hơn tùy nền tảng.
-- **Async semaphore:** giới hạn số coroutine được phép bước vào đoạn KDF đồng thời; KDF đồng bộ vẫn cần thread/process executor phù hợp để không block event loop.
-- **Dedicated KDF service:** auth service gửi yêu cầu tới một dịch vụ riêng có admission control và ngân sách tài nguyên độc lập.
-- **Container/pod worker:** số process/slot trong mỗi replica được cấu hình theo CPU/RAM limit.
+- **Thread pool:** a fixed number of threads pulling tasks from a queue.
+- **Process pool:** separate processes that can isolate runtime/memory better depending on platform.
+- **Async semaphore:** bounds how many coroutines may enter the KDF section simultaneously; synchronous KDFs still require an appropriate thread/process executor to avoid blocking the event loop.
+- **Dedicated KDF service:** the auth service sends requests to a separate service with independent admission control and resource budgets.
+- **Container/pod workers:** processes/slots inside each replica configured per CPU/RAM limits.
 
-Một worker đang chạy KDF có thể được coi là **một slot đang bận**. Một request đang chờ slot không phải worker đang chạy. Hệ thống cần giới hạn riêng:
+A worker currently executing a KDF can be thought of as **a busy slot**. A request waiting for a slot is not an active worker. The system must bound separately:
 
-1. Số KDF đang chạy đồng thời;
-2. Số request được xếp hàng;
-3. Thời gian tối đa chờ trong queue;
-4. Tổng thời gian request được phép tồn tại;
-5. Số request đến từ một nguồn/tài khoản/tenant.
+1. Concurrent executing KDFs;
+2. Queued requests;
+3. Maximum time spent waiting in the queue;
+4. Total request lifetime;
+5. Request volume from a given source/account/tenant.
 
-### Đừng nhầm số thread với số KDF slot
+### Do Not Confuse Thread Count With KDF Slots
 
-Nếu thread pool có 32 thread nhưng semaphore chỉ cho 4 KDF chạy, tối đa 4 phép KDF đồng thời qua đường đó. Ngược lại, có 4 worker process nhưng mỗi worker tự tạo thêm nhiều thread/parallel KDF, số luồng thực thi có thể lớn hơn dự kiến.
+If a thread pool has 32 threads but a semaphore allows only 4 KDFs to run, at most 4 KDFs execute concurrently through that gate. Conversely, if 4 worker processes each spawn multiple internal threads/parallel KDF lanes, actual execution threads can exceed expectations.
 
-**Một giới hạn chỉ có hiệu lực nếu tất cả đường gọi KDF đều đi qua nó.** Nếu login route dùng semaphore nhưng password reset, signup, change-password, MFA recovery hoặc background rehash gọi KDF trực tiếp, tổng tải vẫn có thể vượt ngân sách.
+**A limit is only effective if every KDF call path goes through it.** If the login route uses a semaphore while password reset, signup, change-password, MFA recovery, or background rehash call the KDF directly, total load can still breach the budget.
 
-## 3. Chi phí của từng thuật toán ảnh hưởng worker ra sao?
+## 3. How Each Algorithm's Cost Affects Workers
 
-Các thuật toán có đặc tính tài nguyên khác nhau. Không thể chọn cùng một số worker cho mọi KDF chỉ vì mỗi request được gọi là “một lần verify”.
+Algorithms have different resource profiles. You cannot pick the same worker count for every KDF merely because each request is called "one verify."
 
-| KDF | Tài nguyên chính | Tham số quan trọng | Ý nghĩa với worker pool |
+| KDF | Primary Resource | Key Parameters | Implications for Worker Pool |
 | --- | --- | --- | --- |
-| **Argon2id** | RAM và CPU; memory-hard | memory cost (KiB), time cost, parallelism | Mỗi tác vụ có thể chiếm hàng chục MiB hoặc hơn; concurrency bị giới hạn bởi RAM trước |
-| **scrypt** | RAM và CPU; memory-hard | N, r, p, dkLen | Bộ nhớ phụ thuộc N/r; cần guard metadata và tổng RAM |
-| **bcrypt** | CPU | cost/rounds, prefix, input handling | Không memory-hard tương tự Argon2id; cost cao làm worker bận lâu hơn |
-| **PBKDF2-HMAC** | CPU | PRF, iterations, dkLen | Iterations cao kéo dài thời gian CPU; nhiều request đồng thời làm bão hòa core |
+| **Argon2id** | RAM and CPU; memory-hard | memory cost (KiB), time cost, parallelism | Each task can occupy tens of MiB or more; concurrency is RAM-bound first |
+| **scrypt** | RAM and CPU; memory-hard | N, r, p, dkLen | Memory depends on N/r; guard metadata and total RAM |
+| **bcrypt** | CPU | cost/rounds, prefix, input handling | Not memory-hard like Argon2id; high cost keeps workers busy longer |
+| **PBKDF2-HMAC** | CPU | PRF, iterations, dkLen | High iterations prolong CPU time; high concurrency saturates cores |
 
-### Ước lượng sơ bộ Argon2id
+### Rough Argon2id Estimate
 
-Nếu memory cost của Argon2id là `65536 KiB`, giá trị đó tương đương khoảng **64 MiB cho một phép KDF** theo đơn vị memory cost của thư viện. Với 8 phép chạy đồng thời:
+If Argon2id memory cost is `65536 KiB`, that equals roughly **64 MiB per KDF operation** in library memory cost units. With 8 concurrent operations:
 
 \[
 8 \times 64\ \mathrm{MiB} = 512\ \mathrm{MiB}.
 \]
 
-Đây chỉ là vùng memory chính được yêu cầu bởi KDF; **chưa** tính heap, runtime, thread stack, HTTP buffers, DB pool, allocator overhead, các tác vụ nền và hệ điều hành. Vì vậy, pod có giới hạn RAM 1 GiB không nên mặc định cho phép 8 phép Argon2id cùng lúc.
+This is only the primary memory region requested by the KDF; it **excludes** heap, runtime, thread stacks, HTTP buffers, DB pools, allocator overhead, background tasks, and the OS. Therefore, a pod with a 1 GiB RAM limit should not blindly permit 8 concurrent Argon2id operations.
 
-### Ước lượng sơ bộ scrypt
+### Rough scrypt Estimate
 
-Một công thức thường dùng để ước lượng vùng bộ nhớ chính của scrypt là:
+A common formula to estimate scrypt's primary memory region is:
 
 \[
 M \approx 128 \times N \times r\ \text{bytes}.
 \]
 
-Ví dụ `N=2^{15}, r=8`:
+For example, `N=2^{15}, r=8`:
 
 \[
 128 \times 32768 \times 8 = 33{,}554{,}432\ \text{bytes}
 \approx 32\ \mathrm{MiB}.
 \]
 
-Con số này là ước lượng cho phần memory chính, chưa gồm overhead và các chi tiết triển khai. `p` có thể làm tăng tổng công việc và ảnh hưởng tài nguyên theo cách thư viện triển khai. Cần kiểm tra API cụ thể và đặt giới hạn memory.
+This figure estimates the main memory block, excluding overhead and implementation details. `p` can increase total work and affect resources depending on library implementation. Check the specific API and enforce memory limits.
 
-### bcrypt và PBKDF2
+### bcrypt and PBKDF2
 
-Với bcrypt, cost tăng làm thời gian CPU tăng mạnh (thường xấp xỉ theo cấp số nhân với cost). Với PBKDF2, iterations tăng gần tuyến tính lượng HMAC cần tính. Cả hai có thể làm CPU bận lâu hơn khi concurrency cao. Không được suy ra “bcrypt không dùng RAM nên số worker là vô hạn” — mỗi thread/process vẫn có overhead và CPU vẫn hữu hạn.
+With bcrypt, raising cost increases CPU time sharply (roughly exponentially with cost). With PBKDF2, raising iterations scales HMAC computations roughly linearly. Both can tie up CPU longer at high concurrency. Never conclude "bcrypt uses little RAM so worker count is infinite"—every thread/process still carries overhead and CPU remains finite.
 
-**Các ví dụ số chỉ minh họa cách tính ngân sách**, không phải cấu hình mặc định production. Cost cần được benchmark trên phần cứng và môi trường triển khai thực tế.
+**Numerical examples only illustrate budgeting math**, not default production settings. Costs must be benchmarked on real hardware and deployment environments.
 
-### Salt không phải worker ID
+### Salts Are Not Worker IDs
 
-Khi **tạo password hash mới**, thư viện hoặc ứng dụng phải sinh salt riêng bằng **CSPRNG** (cryptographically secure pseudorandom number generator), theo độ dài và format của KDF. Không tạo salt từ worker ID, pod name, timestamp, username hoặc một biến môi trường dùng chung. Khi verify, dùng salt đã lưu trong encoded record; không sinh salt mới để kiểm tra password. Hai worker cùng tạo hash cho cùng một password thường phải tạo hai salt khác nhau và hai encoded hash khác nhau — đó là hành vi đúng, không phải config drift.
+When **creating a new password hash**, the library or application must generate a unique salt using a **CSPRNG** (cryptographically secure pseudorandom number generator), matching the KDF's length and format. Never derive salts from worker ID, pod name, timestamp, username, or a shared environment variable. When verifying, use the salt stored in the encoded record; never generate a fresh salt to check a password. Two workers hashing the same password must normally produce two different salts and two different encoded hashes—that is correct behavior, not config drift.
 
-## 4. Tính ngân sách RAM trước khi chọn concurrency
+## 4. Calculate RAM Budgets Before Choosing Concurrency
 
-Với KDF memory-hard, đặt giới hạn worker từ ngân sách RAM là bước quan trọng.
+For memory-hard KDFs, deriving worker limits from RAM budgets is critical.
 
-Một công thức bảo thủ để lập kế hoạch:
+A conservative planning formula:
 
 \[
 C_{\text{RAM}} =
@@ -129,40 +129,40 @@ C_{\text{RAM}} =
 \right\rfloor
 \]
 
-Trong đó:
+Where:
 
-- `R_pod`: memory limit thực tế của container/pod;
-- `R_base`: mức dùng RAM nền khi chưa chạy KDF cao điểm;
-- `R_reserve`: khoảng dự phòng cho spike, allocator, runtime và các tiến trình khác;
-- `M_KDF`: ngân sách RAM ước lượng cho một phép KDF;
-- `C_RAM`: số phép KDF đồng thời tối đa theo RAM.
+- `R_pod`: actual memory limit of the container/pod;
+- `R_base`: baseline RAM usage at high load without KDFs running;
+- `R_reserve`: buffer for spikes, allocator, runtime, and other processes;
+- `M_KDF`: estimated RAM budget for one KDF operation;
+- `C_RAM`: maximum concurrent KDF operations by RAM.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Giá trị giả định |
+| Component | Assumed Value |
 | --- | ---: |
 | Pod memory limit | 1024 MiB |
-| Runtime + app + DB pool khi tải cao | 280 MiB |
-| Reserve cho spike/overhead | 168 MiB |
+| Runtime + app + DB pool under high load | 280 MiB |
+| Reserve for spikes/overhead | 168 MiB |
 | Argon2id memory cost | 64 MiB |
-| RAM còn dành cho KDF | 576 MiB |
-| Giới hạn theo RAM lý thuyết | 9 phép |
+| Remaining RAM for KDF | 576 MiB |
+| Theoretical RAM-derived limit | 9 operations |
 
-Không nhất thiết cấu hình 9 slot. Có thể chọn 6 hoặc ít hơn để có khoảng an toàn và đo thực tế. Nếu allocator hoặc thư viện có peak memory cao hơn giả định, số slot thực tế phải giảm.
+You do not have to configure 9 slots. Choosing 6 or fewer provides a safety margin and lets you measure actual behavior. If the allocator or library shows higher peak memory than assumed, lower actual slots.
 
-### Dùng ngân sách tổng thay vì chỉ nhìn KDF
+### Budget Totals Instead of Looking Only at KDF
 
-Container còn phải xử lý HTTP, TLS, serialization, database connections, logging và các tác vụ nền. Một worker KDF có thể giữ input/output và stack trong lúc memory-hard allocation đang hoạt động. **Không cấp toàn bộ RAM còn lại cho KDF**.
+Containers also handle HTTP, TLS, serialization, database connections, logging, and background tasks. A KDF worker holds input/output and stack while memory-hard allocations are active. **Never allocate all remaining RAM to KDFs.**
 
-### Không tính RAM bằng cách lấy memory limit chia đều một cách máy móc
+### Never Mechanically Divide Memory Limits
 
-Memory cost trong PHC hoặc record là metadata do record cũ lưu. Nếu record có cost lớn hơn current policy, verifier vẫn cần kiểm tra guard và xử lý theo profile được cho phép. Không để record bất thường buộc cấp phát vượt giới hạn chỉ vì phép chia cho ra một số worker hợp lệ.
+Memory cost in a PHC or record is metadata stored by older records. If a record has a higher cost than current policy, the verifier must still check guards and process according to allowed profiles. Never let anomalous records force allocations past limits just because division yielded a valid worker count.
 
-## 5. Tính ngân sách CPU và parallelism
+## 5. Calculating CPU Budgets and Parallelism
 
-RAM không phải giới hạn duy nhất. bcrypt và PBKDF2 chủ yếu tiêu thụ CPU; Argon2id và scrypt cũng cần CPU đáng kể. Một dịch vụ có thể đủ RAM cho 20 tác vụ nhưng chỉ có CPU để xử lý 5 tác vụ mà vẫn giữ latency hợp lý.
+RAM is not the only limit. bcrypt and PBKDF2 primarily consume CPU; Argon2id and scrypt also require substantial CPU. A service may have enough RAM for 20 tasks yet only enough CPU to serve 5 tasks within acceptable latency.
 
-Một cách ước lượng sơ bộ:
+A rough estimate:
 
 \[
 C_{\text{CPU}} \le
@@ -170,93 +170,93 @@ C_{\text{CPU}} \le
 {K_{\text{CPU per job}}}
 \]
 
-Trong đó:
+Where:
 
-- `N_core` là số core CPU có thể sử dụng theo cgroup/container limit;
-- `U_budget` là phần CPU dành cho KDF sau khi chừa ngân sách cho HTTP/runtime/DB;
-- `K_CPU per job` là mức CPU trung bình một KDF chiếm trong thời gian chạy, đo trên đúng cấu hình thư viện.
+- `N_core` is usable CPU cores per cgroup/container limit;
+- `U_budget` is the CPU fraction reserved for KDF after leaving budget for HTTP/runtime/DB;
+- `K_CPU per job` is average CPU consumed by one KDF while running, measured under the exact library configuration.
 
-Đây là **mô hình lập kế hoạch**, không phải công thức chính xác cho mọi scheduler. CPU có thể được chia theo thời gian, một KDF có thể dùng nhiều thread, và latency chịu ảnh hưởng bởi memory bandwidth/cache contention.
+This is a **planning model**, not an exact formula for every scheduler. CPUs time-slice, a single KDF can use multiple threads, and latency is impacted by memory bandwidth and cache contention.
 
-### Argon2id parallelism không phải số worker của ứng dụng
+### Argon2id Parallelism Is Not Application Worker Count
 
-Tham số `p` trong Argon2id điều khiển mức parallelism bên trong một phép KDF. Nó **khác** với số phép KDF ứng dụng cho chạy đồng thời.
+Argon2id's `p` parameter controls parallelism inside a single KDF operation. It is **different** from the number of KDF operations the application runs concurrently.
 
-Ví dụ:
+Example:
 
 ```text
 Application KDF slots = 4
 Argon2id parallelism p = 2
 
-Tối đa 4 phép verify đồng thời.
-Mỗi phép có thể sử dụng tối đa 2 lane/worker nội bộ tùy implementation.
-Tổng runnable execution có thể lớn hơn 4.
+At most 4 concurrent verify operations.
+Each operation may use up to 2 internal lanes/workers depending on implementation.
+Total runnable execution threads can exceed 4.
 ```
 
-Không nhân máy móc `4 × 2 = 8 CPU cores` trong mọi trường hợp, nhưng cần tính đến nội bộ parallelism khi benchmark. Nếu mỗi KDF tự tạo thread pool và app cũng tạo thread pool lớn, oversubscription có thể làm CPU context switch tăng và latency xấu đi.
+Do not mechanically multiply `4 × 2 = 8 CPU cores` in every case, yet account for internal parallelism when benchmarking. If each KDF spawns an internal thread pool while the app also runs a large thread pool, oversubscription can increase CPU context switching and degrade latency.
 
-### Cân bằng RAM, CPU và latency
+### Balancing RAM, CPU, and Latency
 
-Giới hạn concurrency nên thỏa đồng thời:
+Concurrency limits should satisfy all constraints simultaneously:
 
 \[
 C_{\text{KDF}} \le \min(C_{\text{RAM}}, C_{\text{CPU}}, C_{\text{operational}})
 \]
 
-`C_operational` là giới hạn vận hành theo SLO, khả năng chịu tải, số worker thực tế và phần headroom dành cho các endpoint khác. Giá trị cuối cùng nên được xác định bằng **benchmark và load test**, không chỉ từ công thức.
+`C_operational` is the operational cap based on SLOs, load tolerance, actual workers, and headroom for other endpoints. Determine the final value via **benchmarking and load testing**, not formulas alone.
 
-## 6. Queue phải hữu hạn
+## 6. Queues Must Be Finite
 
-Khi mọi KDF slot đều bận, request mới có thể chờ trong queue. Queue hữu hạn giúp hệ thống có **điểm dừng rõ ràng**.
+When all KDF slots are busy, new requests may wait in a queue. A finite queue gives the system a **clear stopping point**.
 
-| Thiết kế | Hành vi | Hậu quả |
+| Design | Behavior | Consequence |
 | --- | --- | --- |
-| Queue vô hạn | Nhận mọi request, chờ tới lượt | Memory tăng, request hết hạn trước khi chạy, retry storm |
-| Queue hữu hạn + timeout | Chỉ nhận số request chờ đã định | Từ chối sớm khi quá tải, bảo vệ worker |
-| Không queue, try-acquire | Chỉ chạy nếu có slot ngay | Latency dễ dự đoán, cần client retry hợp lý |
-| Queue lớn nhưng không có deadline | Request cũ vẫn chạy sau khi client bỏ cuộc | KDF tiêu tốn tài nguyên vô ích |
+| Unbounded queue | Accepts every request, waits its turn | Memory grows, requests expire before running, retry storms |
+| Finite queue + timeout | Accepts only a bounded waiting count | Fails fast under overload, protects workers |
+| No queue, try-acquire | Runs only if a slot is free immediately | Predictable latency; requires sensible client retries |
+| Large queue with no deadline | Old requests still run after clients give up | KDF wastes resources needlessly |
 
-**Queue length là một phần của ngân sách**, không chỉ là một tham số hiệu năng. Mỗi item có thể giữ request context, identifier, connection state, callback và buffer. Queue lớn cũng kéo dài thời gian chờ trước khi KDF bắt đầu.
+**Queue length is part of the budget**, not merely a performance knob. Each queued item can hold request context, identifiers, connection state, callbacks, and buffers. Large queues also stretch wait times before KDF starts.
 
-### Công thức thời gian chờ đơn giản
+### Simple Wait-Time Formula
 
-Nếu có `C` worker và mỗi KDF trung bình mất `T` giây, throughput lý thuyết gần đúng là:
+With `C` workers and each KDF averaging `T` seconds, approximate theoretical throughput is:
 
 \[
 \lambda_{\text{service}} \approx \frac{C}{T}
 \]
 
-Nếu 4 worker, mỗi KDF mất 0,4 giây:
+With 4 workers and each KDF taking 0.4 seconds:
 
 \[
 \lambda_{\text{service}} \approx \frac{4}{0.4}=10
-\text{ phép/giây}.
+\text{ ops/second}.
 \]
 
-Đây là ước lượng lý tưởng khi tác vụ độc lập và không có contention; thực tế throughput có thể thấp hơn khi RAM bandwidth/CPU bị tranh chấp. Nếu request đến đều 20 phép/giây, queue sẽ tăng dần vì arrival rate lớn hơn service rate.
+This is an ideal estimate assuming independent tasks and zero contention; actual throughput can be lower when memory bandwidth or CPU is contended. If requests arrive steadily at 20 ops/second, the queue grows continuously because arrival rate exceeds service rate.
 
-### Queue không thay thế admission control
+### Queues Do Not Replace Admission Control
 
-Nếu queue chứa 1000 request nhưng mỗi KDF slot chỉ xử lý 10 phép/giây, request cuối có thể chờ gần 100 giây. Nhiều request login đã hết deadline vẫn được thực thi sau đó. **Từ chối sớm** thường tốt hơn nhận quá nhiều việc mà không thể hoàn thành trong thời gian hữu ích.
+If a queue holds 1,000 requests while KDF slots only process 10 ops/second, the last request waits nearly 100 seconds. Many login requests whose deadlines already expired will still execute afterward. **Rejecting early** is usually far better than accepting excessive work that cannot finish in time.
 
-## 7. Admission control trước KDF
+## 7. Pre-KDF Admission Control
 
-Admission control quyết định một request có được phép tiêu thụ KDF resource hay không. Nó nên chạy sau những kiểm tra rẻ, trước khi gọi KDF nặng.
+Admission control decides whether a request is allowed to consume KDF resources. It should run after cheap checks, before invoking heavy KDFs.
 
-### Thứ tự xử lý tham khảo
+### Reference Processing Order
 
-1. Giới hạn body size, parse request và validate định dạng cơ bản;
-2. Kiểm tra rate limit theo nguồn/identifier/tenant theo policy;
-3. Tìm credential record và kiểm tra account state theo consistency contract;
-4. Validate scheme, salt, tag, cost, text profile và record size;
-5. Kiểm tra deadline/request cancellation;
-6. Cấp KDF slot hoặc queue slot có giới hạn;
-7. Chạy đúng một verifier;
-8. Trả kết quả hoặc xử lý rehash theo ngân sách riêng.
+1. Bound body size, parse request, and validate basic format;
+2. Check rate limits by source/identifier/tenant per policy;
+3. Look up credential record and verify account state per consistency contract;
+4. Validate scheme, salt, tag, cost, text profile, and record size;
+5. Check deadline/request cancellation;
+6. Grant a KDF slot or bounded queue slot;
+7. Execute the single verifier;
+8. Return result or handle rehash within a separate budget.
 
-**Không chạy KDF trước khi kiểm tra cost metadata.** Một record Argon2id có `m` cực lớn, scrypt có `N/r` bất thường hoặc PBKDF2 có iterations khổng lồ có thể tạo DoS chỉ bằng một request.
+**Never run KDF before checking cost metadata.** An Argon2id record with huge `m`, scrypt with abnormal `N/r`, or PBKDF2 with massive iterations can cause a DoS from a single request.
 
-### Sơ đồ admission control
+### Admission Control Diagram
 
 ```mermaid
 flowchart TD
@@ -274,23 +274,23 @@ flowchart TD
     H --> L["Verify result"]
 ```
 
-### Admission control phải dùng cùng một đường cho mọi endpoint
+### Admission Control Must Cover Every Endpoint on the Same Path
 
-Các route có thể vô tình bỏ qua limiter:
+Routes that can accidentally bypass limiters:
 
-- Login bằng password;
-- Signup/đăng ký tài khoản;
-- Change password;
-- Password reset hoàn tất;
-- Rehash sau login;
-- Admin reset credential;
-- Import/migration hoặc background batch.
+- Password login;
+- Signup/account registration;
+- Password change;
+- Password reset completion;
+- Post-login rehash;
+- Admin credential reset;
+- Import/migration or background batches.
 
-**Tổng tải KDF là tổng của mọi route**, không phải chỉ endpoint login. Tất cả phải qua resource budget chung hoặc pool được phân bổ có chủ ý.
+**Total KDF load is the sum across all routes**, not just the login endpoint. All must pass through a shared resource budget or intentionally partitioned pools.
 
-## 8. Pseudocode bounded worker pool
+## 8. Bounded Worker Pool Pseudocode
 
-Ví dụ dưới đây minh họa **giới hạn số tác vụ KDF và queue**. Đây là pseudocode theo phong cách Python async; cách dùng thread/process executor cần điều chỉnh theo thư viện và runtime.
+The example below illustrates **bounding KDF tasks and queueing**. It is Python async-style pseudocode; thread/process executor usage must be adapted to your library and runtime.
 
 ```python
 import asyncio
@@ -309,7 +309,7 @@ class BoundedKdfGate:
         self.lock = asyncio.Lock()
 
     async def run(self, operation, *, wait_timeout: float):
-        # Chỉ minh họa giới hạn số request đang chờ admission.
+        # Illustrates bounding requests waiting for admission.
         async with self.lock:
             if self.slots.locked() and self.waiting >= self.max_waiting:
                 raise KdfBusy()
@@ -328,19 +328,19 @@ class BoundedKdfGate:
                 self.waiting -= 1
 
         try:
-            # operation phải chạy trong executor/process pool phù hợp.
+            # operation must execute inside an appropriate executor/process pool.
             return await operation()
         finally:
             if acquired:
                 self.slots.release()
 ```
 
-**Giới hạn của pseudocode:** đây là minh họa cho semaphore và bounded waiting counter, không phải queue implementation production. `asyncio.Semaphore.locked()` không phải phép atomic try-acquire; giữa bước kiểm tra và acquire có thể có race, và các task chờ semaphore vẫn được tạo trong event loop. Trong production nên dùng **bounded queue + worker cố định** hoặc primitive try-acquire/admission có tính nguyên tử; không tạo task vô hạn rồi mới đợi semaphore.
+**Limitations of the pseudocode:** this illustrates a semaphore and bounded waiting counter, not a production queue implementation. `asyncio.Semaphore.locked()` is not an atomic try-acquire; races can occur between checking and acquiring, and tasks awaiting the semaphore are still created in the event loop. In production, use a **bounded queue + fixed workers** or an atomic try-acquire/admission primitive; never spawn unbounded tasks just to wait on a semaphore.
 
-### Mẫu worker queue cố định
+### Fixed Worker Queue Pattern
 
 ```python
-# PSEUDOCODE: queue có maxsize và số worker cố định.
+# PSEUDOCODE: queue with maxsize and fixed workers.
 queue = asyncio.Queue(maxsize=MAX_WAITING)
 
 
@@ -369,289 +369,289 @@ async def kdf_worker():
             queue.task_done()
 ```
 
-Các hàm `monotonic`, `wait_for_job_result`, `run_in_dedicated_executor` và `job` là abstraction giả định. Cần đảm bảo exception không bị nuốt thành login success, job result không chứa plaintext trong log và worker có shutdown/drain policy.
+`monotonic`, `wait_for_job_result`, `run_in_dedicated_executor`, and `job` are hypothetical abstractions. Ensure exceptions are never swallowed into login success, job results never place plaintext into logs, and workers have a shutdown/drain policy.
 
-### Không block event loop
+### Never Block the Event Loop
 
-Nếu gọi KDF đồng bộ trực tiếp trong async request handler, event loop có thể bị block trong lúc tính toán. Điều này làm cả health check, cancellation, network I/O và request nhẹ bị chậm. Chuyển KDF sang **thread/process executor được giới hạn** hoặc dịch vụ riêng, và giới hạn cả số công việc gửi vào executor.
+Calling a synchronous KDF directly inside an async request handler can block the entire event loop during computation. This stalls health checks, cancellations, network I/O, and lightweight requests. Offload KDFs to a **bounded thread/process executor** or a dedicated service, and bound how many jobs are submitted to the executor.
 
-## 9. Thread pool, process pool và KDF service
+## 9. Thread Pools, Process Pools, and KDF Services
 
-| Mô hình | Ưu điểm | Rủi ro/điểm cần đo |
+| Model | Pros | Risks / Things to Measure |
 | --- | --- | --- |
-| Thread pool cố định | Ít overhead khởi tạo, tích hợp thư viện native thuận tiện | Thread stack, GIL/runtime semantics, native thread nội bộ, memory sharing |
-| Process pool cố định | Cô lập process, có thể giới hạn tài nguyên theo process | IPC, copy dữ liệu, worker restart, tổng RAM mỗi process |
-| Dedicated KDF worker deployment | Scale và đặt cgroup riêng, tách tải khỏi API | Network hop, bảo vệ request, queue và service-to-service auth |
-| KDF managed service | Tách quản trị capacity/policy | Phụ thuộc vendor, latency, dữ liệu nhạy cảm đi qua boundary khác |
+| Fixed thread pool | Low spawn overhead, smooth native library integration | Thread stacks, GIL/runtime semantics, internal native threads, shared memory, thread safety |
+| Fixed process pool | Process isolation, per-process resource caps | IPC, data copying, worker restarts, per-process RAM baseline |
+| Dedicated KDF worker deployment | Independent scaling and cgroups, isolates load from API | Network hop, protecting requests, queues, and service-to-service auth |
+| Managed KDF service | Offloads capacity/policy management | Vendor dependency, latency, sensitive data crossing another boundary |
 
-Không có một mô hình tốt nhất cho mọi ngôn ngữ. Cần xem **thư viện KDF có native code hay không, thread safety, cancellation semantics, memory allocation và cách runtime quản lý worker**.
+There is no single best model for every language. Check **whether the KDF library uses native code, thread safety, cancellation semantics, memory allocation, and how the runtime schedules workers**.
 
-### Cẩn thận nested parallelism
+### Beware of Nested Parallelism
 
-Một app có 8 worker process, mỗi process cho 4 KDF đồng thời, mỗi Argon2id có `p=2`. Có thể có nhiều luồng runnable và vùng memory hơn cách nhìn “8 process” ban đầu. Cần benchmark trên container có cgroup CPU/RAM limit tương tự production.
+An app with 8 worker processes, each allowing 4 concurrent KDFs, where each Argon2id uses `p=2`, can produce far more runnable threads and memory regions than "8 processes" suggests at first glance. Benchmark inside a container with production-like cgroup CPU/RAM limits.
 
-### Tách KDF khỏi các worker khác
+### Isolate KDFs From Other Workers
 
-Không dùng chung một thread pool không giới hạn cho:
+Never share a single unbounded thread pool for:
 
-- KDF memory-hard;
-- Gửi email reset;
-- HTTP outbound;
+- Memory-hard KDFs;
+- Sending reset emails;
+- Outbound HTTP;
 - Thumbnail/image processing;
-- Database query;
+- Database queries;
 - Telemetry export.
 
-Nếu KDF chiếm hết pool chung, những việc nhẹ như health check hoặc phát thông báo có thể bị starvation. Dùng pool riêng hoặc quota riêng và đặt priority hợp lý.
+If KDFs fill a shared pool, lightweight jobs like health checks or notifications can starve. Use dedicated pools or quotas and assign sensible priorities.
 
-## 10. Backpressure và phản hồi khi quá tải
+## 10. Backpressure and Responses Under Overload
 
-Khi không còn KDF slot hoặc queue đã đầy, service cần phản hồi rõ để client biết không nên retry liên tục.
+When no KDF slots remain or the queue is full, the service must respond clearly so clients know not to retry continuously.
 
-| Tình huống | Phản hồi có thể dùng | Ý nghĩa |
+| Situation | Possible Response | Meaning |
 | --- | --- | --- |
-| Rate limit theo account/IP bị vượt | HTTP 429 | Hạn mức request vượt policy |
-| KDF pool/queue đầy tạm thời | HTTP 503 + `Retry-After` phù hợp | Service đang quá tải |
-| Credential record sai/không hỗ trợ | Phản hồi xác thực chung hoặc recovery path | Không tiết lộ thuật toán/account state |
-| KDF internal error/OOM guard | Lỗi dịch vụ phù hợp, không cấp session | Lỗi kỹ thuật, fail closed |
-| Request deadline hết trước khi được nhận | 503/429 theo API contract | Không chạy job đã hết hữu ích |
+| Per-account/IP rate limit exceeded | HTTP 429 | Request rate exceeds policy |
+| KDF pool/queue temporarily full | HTTP 503 + appropriate `Retry-After` | Service is overloaded |
+| Invalid/unsupported credential record | Generic auth failure or recovery path | Does not leak algorithm/account state |
+| KDF internal error/OOM guard | Appropriate service error, no session issued | Technical error, fail closed |
+| Request deadline expired before admission | 503/429 per API contract | Avoids running jobs past usefulness |
 
-**Không trả lỗi quá chi tiết** như “account này có Argon2id m=262144 nên server hết RAM” hoặc “username không tồn tại”. Thông tin nội bộ có thể ghi reason class; phản hồi bên ngoài cần hạn chế account enumeration.
+**Never return overly detailed errors** such as "this account has Argon2id m=262144 so the server ran out of RAM" or "username does not exist." Internal telemetry may record reason classes; external responses must curb account enumeration.
 
-### Retry phải có giới hạn
+### Retries Must Be Bounded
 
-- Dùng `Retry-After` nếu phù hợp;
-- Client dùng exponential backoff và jitter;
-- Không retry password sai;
-- Không tự gửi nhiều request song song cho cùng một lần login;
-- Idempotency key chỉ dùng cho tác vụ có semantics idempotent; không biến login/refresh token thành request có thể replay tùy tiện.
+- Include `Retry-After` where appropriate;
+- Clients use exponential backoff and jitter;
+- Never retry wrong passwords;
+- Never automatically fire parallel requests for the same login attempt;
+- Use idempotency keys only for operations with idempotent semantics; never make login/refresh tokens replayable at will.
 
-Một client retry nhanh hơn tốc độ server xử lý sẽ làm hàng đợi tăng và kéo dài outage. **Backpressure cần truyền từ KDF pool ra gateway/client**, không chỉ nằm trong worker.
+A client retrying faster than the server drains will grow queues and prolong outages. **Backpressure must propagate from the KDF pool out to gateways/clients**, not stay trapped inside workers.
 
-## 11. Fairness: một tenant không được chiếm hết KDF slots
+## 11. Fairness: One Tenant Must Not Monopolize All KDF Slots
 
-Nếu mọi tenant dùng chung queue FIFO, một khách hàng có lượng request lớn có thể chiếm gần hết slot/queue. Đối với dịch vụ multi-tenant, cần cân nhắc quota và fairness.
+If every tenant shares one FIFO queue, one high-volume customer can take nearly every slot/queue spot. For multi-tenant services, evaluate quotas and fairness.
 
-### Các chiều phân bổ
+### Allocation Dimensions
 
-- Theo tenant/customer;
-- Theo account identifier;
-- Theo source IP/network hoặc risk bucket;
-- Theo loại tác vụ: login, reset, signup, admin action, rehash;
-- Theo mức ưu tiên/SLO.
+- By tenant/customer;
+- By account identifier;
+- By source IP/network or risk bucket;
+- By task type: login, reset, signup, admin action, rehash;
+- By priority/SLO tier.
 
-Không nên dùng một khóa đơn giản duy nhất. Rate limit theo IP có thể bị NAT/shared network ảnh hưởng; theo username có thể bị attacker làm cạn quota của nạn nhân; theo tenant cần bảo đảm không ảnh hưởng tenant khác.
+Do not rely on a single simple key. IP rate limits suffer from NAT/shared networks; username limits let attackers drain a victim's quota; tenant limits must prevent cross-tenant impact.
 
-### Queue theo lớp ưu tiên
+### Priority Queue Classes
 
-Một thiết kế có thể tách:
+A design can separate:
 
-| Class | Ví dụ | Policy |
+| Class | Example | Policy |
 | --- | --- | --- |
-| Interactive authentication | Login, password step trước MFA | Latency SLO rõ, quota công bằng |
-| Credential recovery | Hoàn tất password reset sau xác minh | Được bảo vệ để tránh starvation, vẫn rate limit |
-| New credential creation | Signup/change password | Có thể dùng pool/quota phù hợp |
-| Opportunistic rehash | Nâng hash sau login thành công | Có thể bỏ qua hoặc trì hoãn khi quá tải |
-| Bulk migration | Công việc nội bộ có kiểm soát | Chạy nền, quota thấp, giới hạn batch |
+| Interactive authentication | Login, password step before MFA | Clear latency SLO, fair quotas |
+| Credential recovery | Completing password reset after verification | Protected against starvation, still rate-limited |
+| New credential creation | Signup/password change | Can use dedicated pool/quota |
+| Opportunistic rehash | Upgrading hash after valid login | Skippable or deferrable under overload |
+| Bulk migration | Controlled internal tasks | Background execution, low quota, batch caps |
 
-**Không cho bulk rehash cạnh tranh ngang bằng với login tương tác** trong giờ cao điểm. Rehash là cải tiến lưu trữ; nếu không đủ slot, có thể giữ hash cũ hợp lệ và nâng vào lần login sau, theo policy.
+**Never let bulk rehash compete equally with interactive logins** during peak hours. Rehash is a storage upgrade; if slots are tight, keep the valid old hash and upgrade on a future login per policy.
 
-### Công bằng không được làm yếu xác thực
+### Fairness Must Not Weaken Authentication
 
-Nếu một tenant dùng record cost cao hơn, không tự chuyển nó sang cost thấp chỉ để đạt quota giống tenant khác. Fairness điều tiết **lượt chạy và tài nguyên**, không thay đổi mức bảo vệ mật khẩu.
+If one tenant has records with higher cost, never silently switch them to a lower cost just to match another tenant's quota. Fairness regulates **execution turns and resources**, not password protection strength.
 
-## 12. Timeout và cancellation: request hết hạn không có nghĩa KDF đã dừng
+## 12. Timeouts and Cancellation: An Expired Request Does Not Mean the KDF Stopped
 
-Một lỗi dễ gặp là dùng timeout HTTP rồi nghĩ phép KDF cũng đã bị dừng. Trong nhiều thư viện native, khi KDF đã bắt đầu, hủy coroutine hoặc ngắt kết nối client **không chắc dừng được phép tính đang chạy**.
+A common mistake is configuring an HTTP timeout and assuming the KDF stops as well. In many native libraries, once a KDF starts, cancelling the coroutine or closing the client connection **does not reliably stop the running computation**.
 
-Ví dụ:
+Example:
 
 ```text
-Client gửi login
-  -> KDF worker bắt đầu Argon2id
-  -> Client timeout sau 2 giây và đóng kết nối
-  -> Server hủy HTTP task
-  -> Native KDF vẫn chạy tới khi hoàn tất
+Client sends login
+  -> KDF worker starts Argon2id
+  -> Client times out after 2s and closes connection
+  -> Server cancels HTTP task
+  -> Native KDF keeps running to completion
 ```
 
-Nếu mỗi client timeout rồi retry, server có thể tiếp tục chạy phép KDF của request cũ và thêm phép mới. Đây là **work amplification**.
+If every client times out and retries, the server continues running the old request's KDF alongside the new one. This is **work amplification**.
 
-### Ba loại thời gian cần phân biệt
+### Three Timeouts to Distinguish
 
-| Deadline | Ý nghĩa | Khi hết hạn |
+| Deadline | Meaning | On Expiration |
 | --- | --- | --- |
-| Admission wait timeout | Thời gian chờ slot/queue | Không nhận KDF job mới |
-| Request deadline | Thời gian toàn request được phép tồn tại | Không cấp session nếu request không còn hợp lệ |
-| KDF execution duration | Thời gian phép KDF thực tế chạy | Có thể không ngắt được native computation giữa chừng |
+| Admission wait timeout | Time waiting for a slot/queue | Do not admit new KDF job |
+| Request deadline | Total allowed request lifetime | Do not issue session if request is no longer valid |
+| KDF execution duration | Actual time KDF runs | Native computation may not be interruptible mid-flight |
 
-### Cách xử lý
+### How to Handle It
 
-- Trước khi đưa vào queue, kiểm tra deadline còn đủ thời gian;
-- Nếu job chưa bắt đầu và client hủy, đánh dấu canceled và loại khỏi queue;
-- Nếu KDF đã bắt đầu, giữ slot tới khi phép tính thực sự kết thúc hoặc process được dừng theo cơ chế an toàn;
-- Khi KDF hoàn tất nhưng request đã hủy, bỏ kết quả và không tạo session;
-- Không giải phóng semaphore ngay khi HTTP coroutine bị cancel nếu native KDF vẫn chạy, vì sẽ làm số KDF thực tế vượt giới hạn;
-- Đặt timeout dựa trên benchmark p95/p99 và queue budget, không chọn tùy tiện quá ngắn.
+- Before enqueueing, verify enough time remains in the deadline;
+- If the job has not started and the client cancels, mark cancelled and remove from queue;
+- Once KDF starts, hold the slot until computation actually ends or the process stops safely;
+- If KDF finishes after the request was cancelled, discard the result and create no session;
+- Never release the semaphore immediately when the HTTP coroutine cancels if native KDF is still running, or actual KDFs will exceed the limit;
+- Base timeouts on p95/p99 benchmarks and queue budgets rather than picking arbitrarily short values.
 
-**Không gửi password candidate vào job queue bền vững hoặc log.** Queue trong bộ nhớ nên giữ dữ liệu tối thiểu, có TTL/deadline và không serialize plaintext ra disk. Nếu dùng dedicated service, kênh truyền cần TLS/mTLS và payload không được lưu lại ngoài thời gian xử lý cần thiết.
+**Never write candidate passwords into durable job queues or logs.** In-memory queues should hold minimal data with TTL/deadlines and never serialize plaintext to disk. If using a dedicated service, channels need TLS/mTLS and payloads must not persist past active processing.
 
-## 13. Autoscaling: tăng replica làm tăng tổng số KDF slot
+## 13. Autoscaling: Adding Replicas Increases Total KDF Slots
 
-Một pod có 4 KDF slots không có nghĩa toàn hệ thống chỉ có 4. Nếu autoscaler tạo 10 pod, tổng số phép KDF có thể chạy đồng thời gần 40 (chưa kể các pool nội bộ).
+One pod having 4 KDF slots does not mean the whole system has 4. If the autoscaler scales to 10 pods, total concurrent KDFs approach 40 (excluding internal pools).
 
 \[
 C_{\text{cluster}} \approx
 N_{\text{replica}} \times C_{\text{per replica}}
 \]
 
-Ví dụ:
+Example:
 
-| Số pod | KDF slots/pod | Tổng slot gần đúng |
+| Pods | KDF Slots/Pod | Approximate Total Slots |
 | ---: | ---: | ---: |
 | 2 | 4 | 8 |
 | 5 | 4 | 20 |
 | 10 | 4 | 40 |
 | 20 | 4 | 80 |
 
-Autoscaling có thể giúp xử lý login burst hợp lệ, nhưng nếu traffic là bot, hệ thống có thể **tự tăng chi phí hạ tầng để phục vụ thêm KDF request xấu**. Mỗi pod vẫn cần giới hạn local; toàn cluster cần quota/rate control phù hợp.
+Autoscaling helps handle legitimate login bursts, but if traffic is bot-driven, the system can **inflate infrastructure spend just to serve more bad KDF requests**. Each pod still needs local caps; the cluster needs proper quotas/rate controls.
 
-### Local bound và global bound
+### Local Bounds vs. Global Bounds
 
-| Cơ chế | Bảo vệ điều gì? | Hạn chế |
+| Mechanism | What It Protects | Limitations |
 | --- | --- | --- |
-| KDF slots per pod | Không để một pod vượt RAM/CPU local | Tổng concurrency tăng theo replica count |
-| Rate limit phân tán | Hạn chế lượt thử theo account/IP/tenant trên toàn dịch vụ | Không trực tiếp đo RAM từng KDF |
-| Global admission quota | Giới hạn tổng công việc được nhận | Cần service/quota store đáng tin cậy, xử lý partition |
-| Autoscaling max replicas | Giới hạn tổng capacity/chi phí | Không ngăn một pod bị flood hoặc queue local đầy |
-| Gateway concurrency limit | Chặn request trước auth service | Phải áp dụng trên mọi entry point |
+| KDF slots per pod | Prevents one pod from breaching local RAM/CPU | Total concurrency scales with replica count |
+| Distributed rate limit | Curbs attempts by account/IP/tenant service-wide | Does not directly measure per-KDF RAM |
+| Global admission quota | Caps total admitted work | Requires reliable quota store and partition handling |
+| Autoscaling max replicas | Caps total capacity/cost | Does not stop a single pod from flooding or filling local queues |
+| Gateway concurrency limit | Blocks requests before auth service | Must cover all entry points |
 
-### Không nên dựa vào distributed semaphore duy nhất
+### Do Not Rely Solely on a Distributed Semaphore
 
-Một global semaphore dựa trên Redis/lease có thể gặp vấn đề:
+A Redis/lease-based global semaphore can suffer issues:
 
-- Node mất kết nối nhưng KDF vẫn chạy, lease hết hạn và slot được cấp lại;
-- Consumer crash không giải phóng slot;
-- TTL/clock/renewal sai gây over-admission hoặc slot bị kẹt;
-- Redis failover làm trạng thái slot không rõ;
-- Một lease đại diện cho nhiều phép KDF nếu app không giữ đúng vòng đời.
+- Node loses connectivity while KDF keeps running; lease expires and slot is re-issued;
+- Consumer crashes without releasing slot;
+- Misconfigured TTL/clock/renewal causes over-admission or stuck slots;
+- Redis failover leaves slot state ambiguous;
+- One lease covers multiple KDFs if app lifecycle tracking is flawed.
 
-Nếu dùng global admission, nó cần token/lease có semantics rõ và local hard cap vẫn phải tồn tại. **Local memory/CPU safety không được phụ thuộc hoàn toàn vào một distributed lock**.
+If using global admission, give tokens/leases clear semantics and keep local hard caps. **Local memory/CPU safety must never depend solely on a distributed lock.**
 
-### Autoscaling theo queue cần có giới hạn
+### Queue-Based Autoscaling Needs Guardrails
 
-Queue depth tăng có thể là tín hiệu scale out, nhưng nên kết hợp:
+Growing queue depth can signal scale-out, but combine it with:
 
-- Request rate đã qua rate limit;
-- KDF service time và CPU/RAM;
-- Tỷ lệ queue timeout/rejection;
-- Số replica tối đa và ngân sách cloud;
-- Dấu hiệu traffic bất thường;
-- Khả năng scale database/session store/KMS theo cùng tải.
+- Rate-limit-passed request rate;
+- KDF service time and CPU/RAM;
+- Queue timeout/rejection rates;
+- Maximum replica count and cloud budget;
+- Anomalous traffic indicators;
+- Ability of database/session store/KMS to scale alongside.
 
-Không scale vô hạn chỉ vì queue tăng. Khi đạt max replicas, backpressure phải hoạt động.
+Never scale indefinitely just because the queue grows. At max replicas, backpressure must take over.
 
-## 14. Rate limiting khác với worker limiting
+## 14. Rate Limiting vs. Worker Limiting
 
-Hai lớp bổ trợ nhau nhưng không thay thế nhau.
+These two layers complement rather than replace each other.
 
-| Rate limiting | Worker limiting |
+| Rate Limiting | Worker Limiting |
 | --- | --- |
-| Giới hạn số request trong khoảng thời gian | Giới hạn số KDF đang chạy tại một thời điểm |
-| Bảo vệ theo IP, account, tenant, device/risk | Bảo vệ CPU/RAM và latency của service |
-| Giảm brute force/password spraying online | Ngăn request được chấp nhận tiêu thụ quá nhiều tài nguyên cùng lúc |
-| Thường đặt ở gateway/auth layer | Đặt ngay trước KDF executor/worker |
-| Có thể dùng token bucket/sliding window | Dùng bounded queue/semaphore/worker pool |
+| Caps request count over a time window | Caps KDFs executing at a given instant |
+| Protects by IP, account, tenant, device/risk | Protects service CPU/RAM and latency |
+| Mitigates online brute force / password spraying | Stops admitted requests from exhausting resources simultaneously |
+| Usually placed at gateway/auth layer | Placed right before KDF executor/worker |
+| May use token buckets/sliding windows | Uses bounded queues/semaphores/worker pools |
 
-Một attacker có thể phân tán request qua nhiều IP để né limiter per-IP nhưng vẫn làm đầy KDF pool. Ngược lại, một số lượng request hợp lệ dồn cùng lúc có thể làm đầy worker pool dù không vượt rate limit theo phút.
+An attacker can spread requests across many IPs to bypass per-IP limiters yet still fill the KDF pool. Conversely, legitimate requests arriving in a tight burst can fill the worker pool without violating per-minute rate limits.
 
-### Thứ tự nên áp dụng
+### Recommended Ordering
 
 1. Gateway: request size, connection limits, global abuse controls;
-2. Auth service: rate limit theo account/IP/tenant và risk signal;
-3. Credential layer: validate record/cost;
+2. Auth service: rate limits by account/IP/tenant and risk signals;
+3. Credential layer: record/cost validation;
 4. KDF admission: bounded slots/queue;
 5. KDF execution;
 6. Session/MFA policy.
 
-**Không chỉ rate limit sau khi KDF hoàn tất.** Khi đó tài nguyên đắt đã bị tiêu thụ.
+**Never rate limit only after KDF completes.** By then, the expensive resources have already been spent.
 
-### Unknown account và dummy KDF
+### Unknown Accounts and Dummy KDF
 
-Một số hệ thống chạy dummy KDF khi username không tồn tại để giảm timing difference. Dummy KDF cũng tiêu tốn worker slot và CPU/RAM. Vì vậy:
+Some systems run a dummy KDF when a username does not exist to narrow timing differences. Dummy KDFs still consume worker slots and CPU/RAM. Therefore:
 
-- Dummy verifier phải dùng pool/admission/rate limit như verifier thật;
-- Không chạy nhiều dummy KDF hoặc thử mọi scheme;
-- Chọn cost phù hợp và đo tác động dưới traffic không tồn tại account;
-- Không để attacker gửi identifier ngẫu nhiên làm server thực hiện KDF vô hạn;
-- Phản hồi bên ngoài nên hạn chế account enumeration, nhưng không đánh đổi worker budget.
+- Dummy verifiers must share the same pool/admission/rate limits as real verifiers;
+- Never run multiple dummy KDFs or test every scheme;
+- Pick an appropriate cost and measure impact under non-existent-account traffic;
+- Prevent attackers from sending random identifiers to force infinite KDF work;
+- External responses should curb account enumeration without trading away worker budgets.
 
-## 15. Record cost phải được kiểm tra trước khi cấp worker
+## 15. Record Costs Must Be Validated Before Assigning a Worker
 
-KDF parameters thường nằm trong encoded hash hoặc metadata record. Verifier cần kiểm tra **trước khi đưa job vào pool**.
+KDF parameters normally live inside encoded hashes or metadata records. The verifier must validate them **before placing jobs into the pool**.
 
-| KDF | Kiểm tra trước KDF |
+| KDF | Pre-KDF Checks |
 | --- | --- |
-| Argon2id | PHC scheme/version, `m/t/p`, độ dài salt/tag, record length, giới hạn RAM và thời gian |
-| bcrypt | Prefix/variant hợp lệ, cost trong dải, encoded hash length, input byte behavior (72-byte legacy) |
-| scrypt | `N/r/p/dkLen` đúng kiểu và trong allowlist, salt/tag size, ước lượng memory, maxmem |
-| PBKDF2 | PRF allowlist, iterations min/max, dkLen, salt/tag size và encoding |
+| Argon2id | PHC scheme/version, `m/t/p`, salt/tag lengths, record length, RAM and time bounds |
+| bcrypt | Valid prefix/variant, cost in range, encoded hash length, input byte behavior (72-byte legacy) |
+| scrypt | `N/r/p/dkLen` valid types and on allowlist, salt/tag size, memory estimate, maxmem |
+| PBKDF2 | PRF allowlist, min/max iterations, dkLen, salt/tag size, and encoding |
 
-**Không chấp nhận cost từ request client.** Client chỉ gửi password candidate; scheme/cost/profile phải đến từ password record do server quản lý và được validate. Record trong database vẫn cần guard vì import lỗi, corruption hoặc attacker có quyền sửa DB có thể thay metadata.
+**Never accept cost from the client request.** Clients send only the candidate password; scheme/cost/profile must come from server-managed, validated password records. Database records still need guards because bad imports, corruption, or DB-tampering attackers could alter metadata.
 
-### Không để parser tự cấp phát trước khi guard
+### Do Not Let Parsers Allocate Before Guarding
 
-Một số thư viện parse PHC/encoded string trong hàm verify và có thể cấp phát tài nguyên dựa trên metadata. Nếu cần chặn cost vượt trần trước KDF, hãy dùng parser/adapter có kiểm soát hoặc API cho phép inspect metadata trước. Kiểm tra version thư viện và semantics thực tế; đừng giả định mọi verifier đều validate cost theo policy của ứng dụng.
+Some libraries parse PHC/encoded strings inside their verify function and may allocate resources from metadata. To block out-of-bounds costs before KDF, use a controlled parser/adapter or an API that inspects metadata first. Check library version and actual semantics; never assume every verifier enforces application cost policies.
 
-### Phân biệt mismatch và technical error
+### Distinguishing Mismatches From Technical Errors
 
-- **Mismatch:** password candidate không khớp record hợp lệ; áp dụng failed-attempt/risk policy.
-- **Invalid record:** schema/prefix/cost/salt/tag không hợp lệ; fail closed, audit reason class.
-- **Resource limit:** record vượt trần KDF được phê duyệt; không chạy và không fallback sang thuật toán nhanh.
-- **Infrastructure error:** worker pool, KMS hoặc thư viện gặp lỗi; không cấp session, xử lý availability riêng.
+- **Mismatch:** candidate password did not match a valid record; apply failed-attempt/risk policy.
+- **Invalid record:** invalid schema/prefix/cost/salt/tag; fail closed, audit reason class.
+- **Resource limit:** record exceeds approved KDF ceiling; do not run and never fall back to fast algorithms.
+- **Infrastructure error:** worker pool, KMS, or library error; never issue session, handle availability separately.
 
-Không bắt exception chung rồi coi như password sai và thử KDF khác. Một lỗi kỹ thuật không phải tín hiệu để chạy thêm thuật toán.
+Never catch a generic exception, treat it as a wrong password, and try another KDF. A technical error is not a signal to run more algorithms.
 
-## 16. Rehash và batch migration phải có ngân sách riêng
+## 16. Rehash and Batch Migration Need Separate Budgets
 
-Sau khi xác minh password đúng, hệ thống có thể nâng record legacy sang current policy. Nhưng rehash tạo thêm một phép KDF:
+After verifying a valid password, the system may upgrade a legacy record to the current policy. Yet rehashing adds another KDF operation:
 
 ```text
 Login request:
   verify old hash (1 KDF)
   if match and needs upgrade:
       create current hash (1 KDF)
-  => có thể tốn 2 KDF trong một login
+  => can cost 2 KDFs in one login
 ```
 
-Nếu mọi login thành công đều rehash ngay, một đợt traffic lớn có thể gần gấp đôi số phép KDF. Cần tính cả **verify + create** vào worker budget.
+If every successful login rehashes immediately, a large traffic wave can nearly double KDF operations. Account for **verify + create** in worker budgets.
 
-### Cách phân bổ
+### Allocation Approach
 
-- Dùng cùng admission budget nhưng có quota theo loại KDF operation;
-- Ưu tiên verify tương tác để không chặn đăng nhập;
-- Rehash opportunistic có thể bỏ qua khi pool bận và thực hiện ở lần login sau;
-- Batch migration chỉ chạy với tốc độ thấp, có pause/resume và giới hạn số tác vụ;
-- Không lưu password plaintext để chạy batch rehash về sau;
-- Không hash encoded hash cũ thay cho password candidate.
+- Share the admission budget while enforcing quotas by KDF operation type;
+- Prioritize interactive verifies so logins are not blocked;
+- Opportunistic rehashes can be skipped when the pool is busy and done on a subsequent login;
+- Batch migrations run at low rate, with pause/resume and task caps;
+- Never store plaintext passwords to run batch rehashes later;
+- Never hash an old encoded hash in place of the candidate password.
 
-### Ví dụ quyết định
+### Decision Examples
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Pool còn nhiều slot, password vừa verify đúng, record legacy hợp lệ | Có thể rehash ngay |
-| Pool gần đầy, login đang ở ngưỡng SLO | Hoãn rehash, vẫn tiếp tục MFA/session theo policy |
-| Record bcrypt legacy có ngữ nghĩa 72-byte mơ hồ | Không rehash mù; có thể yêu cầu password mới |
-| Record cost vượt guard | Fail closed/recovery, không chạy KDF vượt trần |
-| Bulk migration ngoài giờ | Chạy pool nền riêng, quota thấp, có stop switch |
+| Pool has spare slots, password just verified, valid legacy record | May rehash immediately |
+| Pool nearly full, login near SLO threshold | Defer rehash; continue MFA/session per policy |
+| Legacy bcrypt record with ambiguous 72-byte semantics | Do not rehash blindly; may require a new password |
+| Record cost exceeds guard | Fail closed/recovery; never run KDF past ceiling |
+| Off-peak bulk migration | Dedicated background pool, low quota, stop switch |
 
-### CAS vẫn cần khi worker rehash
+### CAS Remains Required When Workers Rehash
 
-Rehash có thể đua với password reset/change. Sau khi tạo hash mới, cập nhật bằng compare-and-swap theo record version/hash cũ. Nếu CAS conflict, bỏ output mới; không ghi đè password reset và không retry vô hạn.
+Rehash can race with password resets/changes. After generating the new hash, update via compare-and-swap against the old record version/hash. On CAS conflict, discard the new output; never overwrite a password reset and never retry infinitely.
 
-## 17. Cấu hình worker và khởi động an toàn
+## 17. Worker Configuration and Safe Startup
 
-Worker limits nên được quản lý như cấu hình bảo mật/vận hành có version, không phải con số tùy tiện ở từng pod.
+Worker limits should be managed as versioned security/operational configuration, not arbitrary per-pod numbers.
 
-Ví dụ YAML khái niệm:
+Conceptual YAML example:
 
 ```yaml
 password_kdf:
@@ -680,222 +680,222 @@ password_kdf:
     rehash_max_inflight: 1
 ```
 
-**Các con số chỉ minh họa**, không phải khuyến nghị production chung. Cần benchmark trên CPU/RAM limit thực tế và đánh giá các record legacy. Không nên áp dụng cùng `max_inflight` cho mọi capacity class nếu phần cứng khác nhau; nhưng mọi class phải đáp ứng cùng policy bảo mật về scheme/cost được phép tạo.
+**Numbers are illustrative only**, not universal production recommendations. Benchmark under real CPU/RAM limits and review legacy records. Do not force identical `max_inflight` across hardware classes with different capacities; however, all classes must enforce the same security policy for allowed hash creation schemes/costs.
 
-### Startup validation
+### Startup Validation
 
-Khi service khởi động, kiểm tra:
+On service startup, check:
 
-1. Worker count, queue size và timeout là số nguyên dương trong dải được duyệt;
-2. Tổng RAM ước lượng cho KDF slots còn headroom;
-3. CPU limit đủ cho parallelism đã chọn;
-4. Executor/worker pool được tạo hữu hạn, không tạo theo từng request;
-5. Tất cả verifier profile đang được hỗ trợ và guard cost đã cấu hình;
-6. Background rehash có quota riêng;
-7. Readiness chỉ bật khi pool, dependency và policy snapshot hợp lệ.
+1. Worker count, queue size, and timeouts are positive integers within approved ranges;
+2. Estimated total RAM for KDF slots leaves headroom;
+3. CPU limit suffices for chosen parallelism;
+4. Executor/worker pool is instantiated finitely, never per request;
+5. All supported verifier profiles and cost guards are configured;
+6. Background rehash has its own quota;
+7. Readiness turns true only once pools, dependencies, and policy snapshots are valid.
 
-Nếu config thiếu hoặc vượt giới hạn, fail startup/readiness theo policy thay vì âm thầm đặt worker count rất lớn hoặc bỏ giới hạn.
+If config is missing or out of bounds, fail startup/readiness per policy rather than silently setting a huge worker count or dropping limits.
 
-## 18. Graceful shutdown và deploy nhiều replica
+## 18. Graceful Shutdown and Multi-Replica Deploys
 
-Khi pod bị terminate trong rolling deployment, KDF job đang chạy có thể chưa hoàn tất. Cần shutdown có kiểm soát:
+When a pod is terminated during a rolling deployment, running KDF jobs may not yet be finished. Shut down cleanly:
 
-1. Ngừng nhận job mới;
-2. Đánh dấu readiness false để load balancer không gửi thêm request;
-3. Loại job đã hết deadline/chưa bắt đầu theo policy;
-4. Drain worker đang chạy trong khoảng grace period;
-5. Không cấp session cho request đã canceled hoặc không còn hợp lệ;
-6. Nếu process buộc phải dừng, xử lý job chưa hoàn tất như failure, client retry có backoff;
-7. Không ghi password candidate/job payload vào disk để phục hồi queue.
+1. Stop accepting new jobs;
+2. Set readiness to false so load balancers stop sending requests;
+3. Drop expired/unstarted jobs per policy;
+4. Drain active workers within the grace period;
+5. Never issue sessions for cancelled or invalidated requests;
+6. If forced to stop, treat unfinished jobs as failures and let clients retry with backoff;
+7. Never write candidate passwords/job payloads to disk to recover queues.
 
-### Đừng để rolling deploy nhân đôi worker vượt ngân sách
+### Do Not Let Rolling Deploys Double Workers Past Budget
 
-Trong lúc deploy, Kubernetes có thể chạy pod mới trước khi pod cũ kết thúc. Nếu cả hai đều có KDF slots đầy đủ, tổng concurrency tạm thời có thể vượt dự kiến. Tính đến:
+During deployment, Kubernetes may spin up new pods before old pods terminate. If both carry full KDF slots, total concurrency can temporarily overshoot targets. Account for:
 
-- `maxSurge` và `maxUnavailable`;
-- số replica tối đa khi autoscale;
-- pod terminating nhưng vẫn drain KDF;
-- CPU/RAM quota của node;
-- shared database, Redis và KMS capacity.
+- `maxSurge` and `maxUnavailable`;
+- max replicas under autoscaling;
+- terminating pods still draining KDFs;
+- node CPU/RAM quotas;
+- shared database, Redis, and KMS capacity.
 
-Nếu cluster có ngân sách KDF tổng, cần tính **peak deployment capacity**, không chỉ desired replica count.
+If the cluster has an aggregate KDF budget, size for **peak deployment capacity**, not just desired replica count.
 
-### Policy rollout không được hạ cost
+### Policy Rollouts Must Never Lower Cost
 
-Worker count có thể thay đổi theo capacity; password creation cost phải theo current policy đã phê duyệt. Khi deploy node cũ và mới cùng tồn tại, node cũ không được rehash record mới xuống cost thấp hơn. Dùng transition allowlist, policy version và CAS.
+Worker count can vary with capacity; password creation cost must follow the current approved policy. When old and new nodes coexist during a deploy, old nodes must never rehash newer records down to lower cost. Use transition allowlists, policy versions, and CAS.
 
-## 19. Benchmark và chọn số worker thực tế
+## 19. Benchmarking and Selecting Practical Worker Counts
 
-Không chọn worker count chỉ từ laptop developer. KDF performance phụ thuộc CPU model, RAM bandwidth, cgroup, container runtime, thư viện native, parallelism và các workload khác.
+Never choose worker counts solely from a developer laptop. KDF performance depends on CPU model, RAM bandwidth, cgroups, container runtime, native libraries, parallelism, and competing workloads.
 
-### Benchmark tối thiểu
+### Minimum Benchmark
 
-Đo từng scheme/profile được hỗ trợ:
+Measure every supported scheme/profile:
 
-- Thời gian verify đúng và sai;
-- Thời gian hash mới;
-- CPU time và utilization;
-- RSS/peak memory của process/container;
-- Throughput khi 1, 2, 4, 8… phép KDF đồng thời;
+- Right and wrong verify duration;
+- New hash duration;
+- CPU time and utilization;
+- Process/container RSS/peak memory;
+- Throughput at 1, 2, 4, 8... concurrent KDFs;
 - p50/p95/p99 latency;
-- Queue wait và timeout/rejection;
-- OOM, throttling và context switching;
-- Tác động lên endpoint nhẹ, health check, DB pool và MFA.
+- Queue wait and timeouts/rejections;
+- OOMs, throttling, and context switching;
+- Impact on lightweight endpoints, health checks, DB pools, and MFA.
 
-### Ví dụ bảng kết quả minh họa
+### Illustrative Sample Results Table
 
-| KDF / concurrency | p50 verify | p95 verify | Peak RAM | CPU utilization |
+| KDF / Concurrency | p50 Verify | p95 Verify | Peak RAM | CPU Utilization |
 | --- | ---: | ---: | ---: | ---: |
 | Argon2id, 1 | 180 ms | 210 ms | 90 MiB | 25% |
 | Argon2id, 2 | 190 ms | 250 ms | 165 MiB | 48% |
 | Argon2id, 4 | 230 ms | 410 ms | 315 MiB | 88% |
 | Argon2id, 8 | 470 ms | 900 ms | 610 MiB | 100% |
 
-Các con số trên **hoàn toàn giả định để minh họa xu hướng**, không đại diện phần cứng hay khuyến nghị cost. Khi concurrency tăng, throughput có thể tăng tới điểm bão hòa rồi latency p95/p99 xấu đi nhanh. Chọn điểm có headroom, không chọn điểm peak throughput nếu nó làm service không còn khả năng chịu burst.
+These figures are **completely hypothetical to illustrate trends**, not hardware measurements or cost recommendations. As concurrency rises, throughput can climb until saturation, after which p95/p99 latency degrades rapidly. Pick a point with headroom, not the peak-throughput point if it leaves the service unable to absorb bursts.
 
-### Test dưới tải hỗn hợp
+### Test Under Mixed Load
 
-Đừng chỉ benchmark KDF trong process trống. Chạy cùng lúc:
+Do not benchmark KDFs in an empty process. Run simultaneously:
 
-- HTTP request parsing và TLS;
-- DB lookup/session writes;
-- Rate limiter;
-- MFA challenge;
+- HTTP request parsing and TLS;
+- DB lookups/session writes;
+- Rate limiters;
+- MFA challenges;
 - Logging/metrics;
 - Signup/reset/rehash;
-- Health check và background task.
+- Health checks and background tasks.
 
-Đảm bảo KDF không làm cạn worker pool chung và không ảnh hưởng khả năng quản trị/health của service.
+Ensure KDFs do not exhaust shared worker pools or impair service health/management.
 
-## 20. Metrics và cảnh báo worker pool
+## 20. Worker Pool Metrics and Alerts
 
-Các metric cần phân biệt **tác vụ đang chạy, đang chờ, bị từ chối và đã hoàn tất**.
+Metrics must distinguish **running, waiting, rejected, and completed tasks**.
 
-| Metric minh họa | Ý nghĩa | Cảnh báo |
+| Illustrative Metric | Meaning | Alert Condition |
 | --- | --- | --- |
-| `kdf_inflight{scheme,operation}` | Số phép KDF đang chạy | Gần trần liên tục |
-| `kdf_queue_depth{class}` | Số job chờ | Tăng liên tục/đạt max |
-| `kdf_queue_wait_seconds` | Thời gian chờ admission | p95/p99 vượt budget |
-| `kdf_duration_seconds{scheme,operation}` | Thời gian KDF | Tăng đột biến theo release/cost |
-| `kdf_rejected_total{reason}` | Request bị từ chối trước KDF | Spike có thể là flood hoặc capacity thiếu |
-| `kdf_timeout_total{stage}` | Timeout ở admission/request/execution | Phân biệt stage |
-| `kdf_worker_restart_total` | Worker/process restart | Crash/OOM/native error |
-| `kdf_memory_bytes{instance}` | RSS/peak memory | Tiến gần container limit |
-| `kdf_cpu_throttled_seconds` | CPU throttling | Latency tăng do quota |
-| `kdf_rehash_skipped_total{reason}` | Rehash bị hoãn | Backlog migration tăng |
-| `kdf_policy_reject_total{scheme,reason}` | Record cost/format không được phép | Import/corruption/attack |
+| `kdf_inflight{scheme,operation}` | Running KDF operations | Continuously near ceiling |
+| `kdf_queue_depth{class}` | Waiting jobs | Rising steadily / hitting max |
+| `kdf_queue_wait_seconds` | Time waiting for admission | p95/p99 exceeds budget |
+| `kdf_duration_seconds{scheme,operation}` | KDF duration | Spikes after release/cost change |
+| `kdf_rejected_total{reason}` | Requests rejected before KDF | Spike may indicate flood or insufficient capacity |
+| `kdf_timeout_total{stage}` | Timeouts at admission/request/execution | Distinguish stages |
+| `kdf_worker_restart_total` | Worker/process restarts | Crashes/OOMs/native errors |
+| `kdf_memory_bytes{instance}` | RSS/peak memory | Approaching container limit |
+| `kdf_cpu_throttled_seconds` | CPU throttling | Latency rising due to quota |
+| `kdf_rehash_skipped_total{reason}` | Deferred rehashes | Migration backlog growing |
+| `kdf_policy_reject_total{scheme,reason}` | Disallowed record cost/format | Bad import/corruption/attack |
 
-### Không gắn dữ liệu nhạy cảm vào metric label
+### Never Attach Sensitive Data to Metric Labels
 
-Không dùng password, username, email, session ID, raw hash, salt, pepper hoặc token làm label. Cardinality tăng và dữ liệu nhạy cảm có thể tồn tại lâu trong monitoring. Dùng scheme, operation, release, region, capacity class và reason class.
+Never use passwords, usernames, emails, session IDs, raw hashes, salts, peppers, or tokens as labels. Cardinality explodes and sensitive data can linger in monitoring systems. Use scheme, operation, release, region, capacity class, and reason class.
 
-### Alert nên dẫn đến hành động
+### Alerts Should Drive Concrete Actions
 
-- Queue full/rejection tăng: kiểm tra traffic, rate limiter, capacity và autoscaling max;
-- RSS gần limit: giảm KDF concurrency có kiểm soát, kiểm tra memory estimate/record cost;
-- CPU throttling tăng: xem cgroup limit, parallelism và contention;
-- KDF latency tăng sau release: so thư viện, cost policy, node class;
-- Background rehash cạnh tranh login: giảm hoặc pause batch;
-- Worker restart/OOM: giữ fail closed, kiểm tra crash/allocator;
-- Một scheme có duration bất thường: kiểm tra cost metadata và phân bố record.
+- Queue full/rejections rising: check traffic, rate limiter, capacity, and autoscaling max;
+- RSS near limit: lower KDF concurrency safely, inspect memory estimates/record costs;
+- CPU throttling rising: check cgroup limits, parallelism, and contention;
+- KDF latency rising post-release: compare libraries, cost policy, node class;
+- Background rehash competing with logins: throttle or pause batching;
+- Worker restarts/OOMs: keep fail-closed, investigate crashes/allocators;
+- One scheme showing anomalous duration: check cost metadata and record distribution.
 
-## 21. Tình huống thực hành: login burst làm pod OOM
+## 21. Practical Scenario: Login Burst OOMs a Pod
 
-**Bối cảnh giả định:** auth service chạy trong pod memory limit 1 GiB, Argon2id dùng memory cost 64 MiB. Đội phát triển đặt thread pool 32 worker vì máy có nhiều CPU; queue mặc định không giới hạn. Mỗi request login tạo một task và đợi semaphore nhưng task vẫn giữ request context. Gateway timeout sau 2 giây, client retry tự động.
+**Hypothetical scenario:** an auth service runs in pods with a 1 GiB memory limit; Argon2id uses 64 MiB memory cost. Developers set a 32-worker thread pool because the host has many CPUs; the default queue is unbounded. Every login request spawns a task and waits on a semaphore while still holding request context. The gateway times out after 2 seconds and clients auto-retry.
 
-Khi bot gửi login burst:
+When a bot sends a login burst:
 
-1. 32 phép Argon2id bắt đầu và chiếm phần lớn RAM;
-2. Hàng trăm task khác chờ semaphore, giữ memory/connection;
-3. Gateway timeout và client retry, tạo thêm request;
-4. Pod OOM kill, Kubernetes restart;
-5. Các pod còn lại nhận thêm traffic, cũng quá tải;
-6. Autoscaler tăng replica, chi phí tăng nhưng database/Redis/KMS cũng chịu tải;
-7. Một số health check bị starvation, cluster khó phục hồi.
+1. 32 Argon2id operations start and consume most RAM;
+2. Hundreds of other tasks wait on the semaphore, holding memory/connections;
+3. Gateway times out and clients retry, generating more requests;
+4. Pod gets OOM-killed and Kubernetes restarts it;
+5. Surviving pods take extra traffic and overload too;
+6. Autoscaler adds replicas, inflating costs while loading database/Redis/KMS;
+7. Some health checks starve, making cluster recovery difficult.
 
-### Phân tích
+### Analysis
 
-| Dấu hiệu | Nguyên nhân |
+| Symptom | Root Cause |
 | --- | --- |
-| OOM dù mỗi KDF chỉ dùng 64 MiB | 32 phép cùng chạy cộng overhead và app baseline |
-| Task chờ quá nhiều | Semaphore không đi kèm bounded queue |
-| KDF tiếp tục sau client timeout | Native computation không bị hủy cùng HTTP task |
-| Retry làm tải tăng | Không có backoff/jitter và response overload rõ |
-| Autoscaling làm tổng slot tăng | Không có global admission/replica ceiling |
-| Health check bị chậm | Dùng chung executor/pool hoặc CPU/RAM bị chiếm |
+| OOM despite each KDF using only 64 MiB | 32 concurrent runs plus overhead and app baseline |
+| Too many waiting tasks | Semaphore lacked a bounded queue |
+| KDF continues after client timeout | Native computation is not cancelled with the HTTP task |
+| Retries amplify load | No backoff/jitter or clear overload response |
+| Autoscaling multiplies total slots | No global admission / replica ceiling |
+| Health checks slow down | Shared executor/pool or CPU/RAM exhaustion |
 
-### Kế hoạch khắc phục
+### Remediation Plan
 
-**Bước 1 — Đặt local hard cap:** tính ngân sách RAM/CPU, giảm KDF slots/pod theo benchmark; giữ headroom cho runtime và traffic khác.
+**Step 1 — Enforce local hard caps:** calculate RAM/CPU budgets, lower KDF slots/pod per benchmark; leave headroom for runtime and other traffic.
 
-**Bước 2 — Bounded queue:** dùng worker cố định, queue có maxsize, deadline; reject sớm khi đầy thay vì tạo task vô hạn.
+**Step 2 — Bounded queue:** use fixed workers, a queue with maxsize and deadline; reject early when full instead of spawning unbounded tasks.
 
-**Bước 3 — Admission trước KDF:** request size, rate limit, record cost guard và deadline được kiểm tra trước khi chiếm slot.
+**Step 3 — Pre-KDF admission:** check request size, rate limits, record cost guards, and deadlines before claiming a slot.
 
-**Bước 4 — Backpressure:** trả 429/503 phù hợp, `Retry-After`, client exponential backoff/jitter; không retry login sai hoặc gửi song song.
+**Step 4 — Backpressure:** return appropriate 429/503, `Retry-After`, client exponential backoff/jitter; never retry wrong logins or send parallel retries.
 
-**Bước 5 — Tách workload:** rehash/batch migration có quota nền riêng, có thể pause khi interactive login tăng.
+**Step 5 — Isolate workloads:** give rehash/batch migration a separate background quota pauseable when interactive logins surge.
 
-**Bước 6 — Giới hạn autoscaling:** đặt max replicas/global budget, theo dõi tổng slot và dependency capacity.
+**Step 6 — Bound autoscaling:** set max replicas/global budget; monitor total slots and dependency capacity.
 
-**Bước 7 — Kiểm thử cancellation/shutdown:** xác nhận slot chỉ được giải phóng khi KDF thực sự kết thúc; request canceled không tạo session.
+**Step 7 — Test cancellation/shutdown:** verify slots release only when KDF actually finishes; cancelled requests issue no sessions.
 
-### Câu hỏi thảo luận
+### Discussion Questions
 
-1. Vì sao 32 thread không đồng nghĩa pod có đủ RAM cho 32 Argon2id?
-2. Queue không giới hạn gây tác động gì ngay cả khi semaphore đã giới hạn KDF đang chạy?
-3. Vì sao client timeout không chứng minh native KDF đã dừng?
-4. Autoscaling từ 2 lên 10 pod làm tổng số KDF slots thay đổi thế nào?
-5. Rehash nên được ưu tiên ngang login tương tác không? Vì sao?
-6. Những metric nào giúp phân biệt memory exhaustion, CPU saturation và queue overload?
+1. Why does having 32 threads not mean a pod has enough RAM for 32 Argon2id operations?
+2. What impact does an unbounded queue have even when a semaphore already limits running KDFs?
+3. Why doesn't a client timeout prove a native KDF stopped?
+4. How does autoscaling from 2 to 10 pods change total KDF slots?
+5. Should rehashes receive the same priority as interactive logins? Why or why not?
+6. Which metrics distinguish memory exhaustion, CPU saturation, and queue overload?
 
-## 22. Checklist và câu hỏi tự kiểm tra
+## 22. Checklist and Self-Check Questions
 
-### Checklist giới hạn worker
+### Worker Limits Checklist
 
-- [ ] Mọi đường gọi Argon2id/bcrypt/scrypt/PBKDF2 đều đi qua **bounded KDF admission**?
-- [ ] Số KDF inflight có giới hạn theo **RAM, CPU, parallelism và SLO**?
-- [ ] Có tính peak memory cho Argon2id/scrypt cùng runtime/allocator/HTTP/DB overhead?
-- [ ] Argon2id `p` được tính riêng với số KDF worker ứng dụng?
-- [ ] Thread/process/executor là pool hữu hạn, không tạo theo từng request?
-- [ ] Async handler không chạy KDF đồng bộ trực tiếp trên event loop?
-- [ ] Queue có `maxsize`, deadline và admission timeout?
-- [ ] Request đã hết hạn/canceled trước khi chạy được loại khỏi queue?
-- [ ] Nếu native KDF không thể hủy, slot vẫn được giữ tới khi phép tính thực sự kết thúc?
-- [ ] Rate limit theo IP/account/tenant chạy trước KDF và worker limit vẫn bảo vệ tài nguyên?
-- [ ] Record scheme/cost/size được validate trước khi gọi verifier?
-- [ ] Unknown/invalid scheme hoặc cost vượt trần fail closed, không fallback sang hash nhanh?
-- [ ] Queue/worker fairness ngăn một tenant hoặc batch rehash chiếm toàn bộ capacity?
-- [ ] Rehash verify + create được tính thành hai phép KDF và có quota riêng?
-- [ ] Background migration có thể pause/throttle và không lưu plaintext để batch rehash?
-- [ ] Local slots, global quota, autoscaling max replicas và peak rollout capacity đã được tính?
-- [ ] Client nhận 429/503 phù hợp và dùng retry backoff/jitter có giới hạn?
-- [ ] Worker shutdown drain có kiểm soát, không cấp session cho job canceled?
-- [ ] Benchmark có p50/p95/p99, CPU/RAM, concurrency, queue wait, OOM/throttling?
-- [ ] Metrics không chứa password, username, raw hash, salt, pepper hoặc token?
-- [ ] Có test load hỗn hợp, flood, queue full, KMS/Redis/DB outage, cancellation và rolling deploy?
+- [ ] Do all Argon2id/bcrypt/scrypt/PBKDF2 call paths pass through **bounded KDF admission**?
+- [ ] Are in-flight KDFs bounded by **RAM, CPU, parallelism, and SLO**?
+- [ ] Is peak memory calculated for Argon2id/scrypt alongside runtime/allocator/HTTP/DB overhead?
+- [ ] Is Argon2id `p` accounted for separately from application KDF worker count?
+- [ ] Are thread/process/executor pools finite, never spawned per request?
+- [ ] Are async handlers prevented from running synchronous KDFs directly on the event loop?
+- [ ] Does the queue enforce `maxsize`, deadline, and admission timeout?
+- [ ] Are requests that expired/cancelled before execution removed from the queue?
+- [ ] If native KDF cannot be cancelled, is the slot held until computation truly finishes?
+- [ ] Do per-IP/account/tenant rate limits run before KDF while worker limits still protect resources?
+- [ ] Are record scheme/cost/size validated before invoking the verifier?
+- [ ] Do unknown/invalid schemes or out-of-bounds costs fail closed without falling back to fast hashes?
+- [ ] Do queue/worker fairness controls stop one tenant or batch rehash from monopolizing capacity?
+- [ ] Are rehash verify + create counted as two KDFs with their own quota?
+- [ ] Can background migration be paused/throttled without storing plaintext for batch rehash?
+- [ ] Are local slots, global quotas, autoscaling max replicas, and peak rollout capacity calculated?
+- [ ] Do clients receive proper 429/503 responses and use bounded retry backoff/jitter?
+- [ ] Does worker shutdown drain cleanly without issuing sessions for cancelled jobs?
+- [ ] Do benchmarks capture p50/p95/p99, CPU/RAM, concurrency, queue wait, and OOM/throttling?
+- [ ] Do metrics exclude passwords, usernames, raw hashes, salts, peppers, and tokens?
+- [ ] Are mixed load, floods, full queues, KMS/Redis/DB outages, cancellation, and rolling deploys tested?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao password KDF cần worker limit ngay cả khi rate limiting đã được bật?
-2. Argon2id và scrypt tạo áp lực RAM như thế nào khi concurrency tăng?
-3. Tham số Argon2id `p` khác số worker ứng dụng ở điểm nào?
-4. Công thức ước lượng số KDF worker theo RAM cần chừa những phần nào?
-5. Vì sao queue vô hạn vẫn gây sự cố dù số KDF inflight đã giới hạn?
-6. Khi arrival rate lớn hơn service rate, queue thay đổi ra sao?
-7. Admission control nên chạy trước hay sau KDF? Vì sao?
-8. Vì sao không nên tạo task vô hạn rồi để tất cả chờ semaphore?
-9. Thread pool và process pool có đánh đổi gì về memory/IPC/cô lập?
-10. Khi client timeout, tại sao KDF native có thể vẫn tiếp tục chạy?
-11. Nếu giải phóng slot khi coroutine bị cancel nhưng native KDF chưa dừng, giới hạn worker còn đúng không?
-12. Autoscaling tăng replica count làm tổng KDF concurrency thay đổi thế nào?
-13. Worker limit per-pod và rate limit toàn cluster bảo vệ những mục tiêu khác nhau nào?
-14. Vì sao một tenant có thể làm tenant khác starvation trong queue FIFO?
-15. Có nên cho bulk rehash chạy cùng ưu tiên với login tương tác?
-16. Vì sao rehash sau login có thể cần hai phép KDF?
-17. Cost metadata của Argon2id/scrypt/PBKDF2 cần validate ở bước nào?
-18. Tại sao không được giảm cost password hash khi pod quá tải?
-19. Những metric nào báo hiệu queue overload thay vì CPU saturation?
-20. Khi queue đầy, vì sao 503/429 có backpressure tốt hơn nhận vô hạn request?
+1. Why do password KDFs need worker limits even when rate limiting is enabled?
+2. How do Argon2id and scrypt create RAM pressure as concurrency rises?
+3. How does Argon2id `p` differ from application worker count?
+4. What components must be subtracted in the RAM-based KDF worker estimation formula?
+5. Why can an unbounded queue still cause outages when in-flight KDFs are already bounded?
+6. When arrival rate exceeds service rate, how does the queue behave?
+7. Should admission control run before or after KDF? Why?
+8. Why shouldn't you spawn unbounded tasks and let them all wait on a semaphore?
+9. What are the memory/IPC/isolation trade-offs between thread pools and process pools?
+10. When a client times out, why might a native KDF continue running?
+11. If a slot is released when the coroutine cancels while the native KDF has not stopped, does the worker limit still hold?
+12. How does autoscaling replica counts change total KDF concurrency?
+13. What different goals do per-pod worker limits and cluster-wide rate limits protect?
+14. Why can one tenant starve another in a FIFO queue?
+15. Should bulk rehash run at the same priority as interactive logins?
+16. Why can rehash on login require two KDF operations?
+17. At what step must Argon2id/scrypt/PBKDF2 cost metadata be validated?
+18. Why must password hash cost never be lowered when a pod is overloaded?
+19. Which metrics indicate queue overload rather than CPU saturation?
+20. When a queue is full, why is 503/429 with backpressure better than accepting infinite requests?
 
-**Ghi nhớ:** worker limit là một phần của bảo vệ password hashing. **Argon2id/scrypt** cần ngân sách RAM và CPU; **bcrypt/PBKDF2** vẫn có thể bão hòa CPU khi nhiều phép chạy đồng thời. Dùng worker/executor hữu hạn, queue hữu hạn, admission control trước KDF, deadline và backpressure; tính cả verify, rehash, signup/reset, batch job và mọi replica/autoscale. Khi quá tải, từ chối có kiểm soát hoặc trì hoãn rehash — **không hạ cost hoặc fallback sang hash nhanh**. Benchmark trên môi trường thật, theo dõi p95/p99/RAM/CPU/queue và kiểm thử cancellation, shutdown, fairness, flood và multi-region để giữ dịch vụ xác thực an toàn và sẵn sàng.
+**Key takeaway:** worker limits are part of password hashing protection. **Argon2id/scrypt** require RAM and CPU budgets; **bcrypt/PBKDF2** can still saturate CPU under high concurrency. Use finite workers/executors, finite queues, pre-KDF admission control, deadlines, and backpressure; account for verifies, rehashes, signups/resets, batch jobs, and all replicas/autoscaling. Under overload, reject cleanly or defer rehash—**never lower cost or fall back to fast hashes**. Benchmark on real environments, monitor p95/p99/RAM/CPU/queues, and test cancellation, shutdown, fairness, floods, and multi-region failover to keep authentication secure and available.

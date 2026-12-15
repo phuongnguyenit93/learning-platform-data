@@ -1,32 +1,32 @@
-# Giới hạn của constant-time trong xác minh mật khẩu
+# Limits of constant-time in password verification
 
-## 1. Vấn đề: một phép so sánh an toàn không làm toàn bộ đăng nhập an toàn
+## 1. Problem: a safe comparison does not make the entire login safe
 
-Trong chương **Timing và constant-time**, bài **“Giới hạn của constant-time”** trả lời câu hỏi thực tế: **Nếu hệ thống đã dùng phép so sánh digest có thời gian không phụ thuộc nội dung bí mật, liệu luồng đăng nhập đã hết rủi ro tấn công qua thời gian chưa?**
+In the **Timing and constant-time** chapter, the lesson **“Limits of constant-time”** answers a practical question: **If a system already uses a digest comparison whose timing does not depend on secret content, is the login flow completely free of timing-attack risks?**
 
-**Chưa.** Một hàm so sánh *timing-safe* chỉ giảm rò rỉ trong **phạm vi hoạt động mà hàm đó thực hiện**. Từ lúc request đến máy chủ cho đến khi cấp phiên còn rất nhiều bước: tìm tài khoản, kiểm tra trạng thái, đọc hash, parse metadata, dẫn xuất khóa bằng password KDF, xử lý exception, kiểm tra MFA/rủi ro, truy cập DB, gọi dịch vụ bên ngoài và gửi phản hồi. Những bước này có thể có độ trễ khác nhau vì **dữ liệu hoặc trạng thái cần bảo vệ**, dù câu lệnh so sánh digest cuối cùng đã dùng đúng API.
+**Not yet.** A *timing-safe* comparison function only reduces leaks within the **scope of the operation that function performs**. From the moment a request reaches the server until a session is issued, there are many steps: looking up the account, checking status, reading the hash, parsing metadata, deriving keys with a password KDF, handling exceptions, checking MFA/risk, querying the DB, calling external services, and sending the response. These steps can have differing latencies based on **data or state that needs protection**, even when the final digest comparison uses the right API.
 
-Nội dung nằm trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**: lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt và PBKDF2**, sử dụng salt, hiệu chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Constant-time là **một lớp kiểm soát rò rỉ**, không thay thế các thành phần đó.
+This content belongs to the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module: storing and verifying passwords securely against offline guessing risks, distinguishing password hashing from general-purpose encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, using salts, tuning computational cost, upgrading hashes, and protecting the login flow. Constant-time is **one leak-control layer**, not a replacement for those components.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác ý nghĩa và phạm vi của một phép so sánh *constant-time*.
-2. Nhận biết khác biệt giữa rò rỉ ở phép so sánh digest và rò rỉ của **toàn API xác thực**.
-3. Dùng đúng API `hmac.compare_digest` hoặc verifier của thư viện password hashing, không tự viết so sánh nhạy cảm.
-4. Phân tích nhánh **tài khoản tồn tại/không tồn tại**, hash có cost khác nhau, trạng thái MFA, lỗi parse và timeout.
-5. Thiết kế kiểm soát tài nguyên KDF, chống *user enumeration* và xử lý lỗi không lộ bí mật.
-6. Lập kế hoạch kiểm thử timing leakage một cách có phương pháp, không coi một lần benchmark là chứng minh tuyệt đối.
+1. Explain accurately the meaning and scope of a *constant-time* comparison.
+2. Recognize the difference between leaks in digest comparison and leaks across the **entire authentication API**.
+3. Properly use `hmac.compare_digest` or password hashing library verifiers, without hand-writing sensitive comparisons.
+4. Analyze **existing vs. non-existent account** branches, hashes with differing costs, MFA states, parse errors, and timeouts.
+5. Design KDF resource controls, *user enumeration* defenses, and secret-free error handling.
+6. Plan timing-leakage testing methodically, without treating a single benchmark as absolute proof.
 
-## 2. Constant-time thật sự có nghĩa gì?
+## 2. What does constant-time actually mean?
 
-### 2.1. Mục tiêu là không để thông tin bí mật điều khiển hành vi quan sát được
+### 2.1. The goal is preventing secrets from steering observable behavior
 
-Trong lập trình mật mã, một thuật toán hoặc thao tác được gọi là **constant-time** theo mô hình bảo mật nhất định khi luồng điều khiển và cách truy cập dữ liệu liên quan không tiết lộ những giá trị được xem là bí mật. Với phép so sánh hai chuỗi byte **cùng độ dài cố định**, mục tiêu là tránh dừng ngay tại byte đầu tiên khác nhau.
+In cryptographic programming, an algorithm or operation is called **constant-time** under a specific security model when its control flow and data access patterns do not expose values considered secret. For comparing two byte sequences of **the same fixed length**, the goal is to avoid stopping right at the first differing byte.
 
-Đoạn mã dưới đây có mô hình **dừng sớm**:
+The code below has an **early-exit** pattern:
 
 ```python
-# MÃ GIẢ SAI CHO VIỆC SO SÁNH DỮ LIỆU BÍ MẬT
+# WRONG PSEUDOCODE FOR COMPARING SECRET DATA
 def early_exit_equal(a: bytes, b: bytes) -> bool:
     if len(a) != len(b):
         return False
@@ -36,9 +36,9 @@ def early_exit_equal(a: bytes, b: bytes) -> bool:
     return True
 ```
 
-Nếu byte đầu khác nhau, chỉ một vòng lặp được thực hiện; nếu chỉ byte cuối khác nhau, số vòng lặp nhiều hơn. Sự khác biệt về công việc có thể làm lộ vị trí khác biệt qua các phép đo thời gian trong những bối cảnh có đủ độ nhạy và số lần quan sát.
+If the first byte differs, only one loop iteration runs; if only the last byte differs, more iterations run. That difference in work can expose the mismatch position through timing measurements in contexts with enough sensitivity and observation counts.
 
-Sử dụng một hàm so sánh chuyên dụng:
+Using a dedicated comparison function:
 
 ```python
 import hmac
@@ -51,88 +51,88 @@ assert hmac.compare_digest(left, same)
 assert not hmac.compare_digest(left, other)
 ```
 
-**Phạm vi cam kết:** `compare_digest` giảm rủi ro rò rỉ thời gian do **nội dung của hai byte string trong thao tác so sánh**, không bảo đảm mọi bước trước và sau nó có thời gian hoặc đường thực thi giống nhau.
+**Scope of guarantee:** `compare_digest` reduces the risk of timing leaks caused by the **content of two byte strings during comparison**; it does not ensure every step before and after it takes identical time or follows identical execution paths.
 
-### 2.2. “Constant” không nhất thiết là đúng một số nano-giây
+### 2.2. “Constant” does not necessarily mean an exact number of nanoseconds
 
-Thời gian thực thi có thể dao động do:
+Execution time can fluctuate due to:
 
-- Lập lịch CPU, thay đổi tần số và tranh chấp tài nguyên.
-- Cache và băng thông bộ nhớ.
-- Garbage collector hoặc trình thông dịch.
-- Ảo hóa, container quota và hệ điều hành.
-- Độ trễ DB, network, proxy và dịch vụ khác.
+- CPU scheduling, frequency scaling, and resource contention.
+- Caches and memory bandwidth.
+- Garbage collectors or interpreters.
+- Virtualization, container quotas, and the operating system.
+- DB, network, proxy, and external service latencies.
 
-Vì thế, mục tiêu bảo mật không phải tuyên bố **mọi request chạy chính xác 180 ms**, mà là hạn chế mức độ **các giá trị bí mật ảnh hưởng có hệ thống đến hành vi quan sát được**, theo mô hình tấn công phù hợp.
+Therefore, the security goal is not claiming **every request runs in exactly 180 ms**, but limiting how **secret values systematically affect observable behavior**, under an appropriate attack model.
 
-Không được lấy chữ “constant-time” của một hàm để khẳng định một hệ thống tuyệt đối miễn nhiễm side-channel ở mọi vi kiến trúc hoặc môi trường triển khai.
+Never take the label “constant-time” on one function to claim a system is completely immune to side channels across every microarchitecture or deployment environment.
 
-### 2.3. Những tham số nào được phép ảnh hưởng thời gian?
+### 2.3. Which parameters are allowed to affect timing?
 
-Cần xác định **điều gì là bí mật** trong mô hình đe dọa. Ví dụ:
+Identify **what is secret** in the threat model. For example:
 
-| Giá trị hoặc thuộc tính | Có nhất thiết phải che bằng constant-time không? | Lưu ý |
+| Value or property | Must it be hidden via constant-time? | Notes |
 |---|---|---|
-| Nội dung digest cần so khớp | Nên tránh nhánh dừng sớm theo byte digest bí mật | Dùng thư viện/primitive phù hợp |
-| Nội dung của khóa HMAC/token bí mật | Đặc biệt cần so sánh và xử lý side-channel cẩn trọng | Không dùng toán tử/loop tự viết có rò rỉ |
-| Độ dài của hai buffer ở API compare | Nhiều API vẫn cần kiểm tra kiểu và độ dài | Không tự suy rằng độ dài cũng được che |
-| Số vòng PBKDF2 hoặc cost bcrypt trong stored hash | Thường là metadata công khai của record, nhưng có thể tiết lộ trạng thái/tuổi credential | Không làm lộ thông tin tài khoản theo đường timing |
-| Tài khoản có tồn tại hay không | Có thể là dữ liệu cần bảo vệ khỏi người chưa xác thực | Xem xét enumeration qua thông báo và timing |
-| Mật khẩu ứng viên vừa được người gửi request cung cấp | Bên gửi đã biết nội dung mình gửi | Vẫn phải bảo vệ trong log, bộ nhớ và các kênh khác |
+| Digest content to match | Should avoid early-exit branches on secret digest bytes | Use appropriate library/primitive |
+| Content of secret HMAC key/token | Especially requires careful comparison and side-channel handling | Do not use leaking operators/custom loops |
+| Length of two buffers in a compare API | Many APIs still require type and length checks | Do not assume length is also hidden |
+| PBKDF2 iteration count or bcrypt cost in stored hash | Usually public metadata of the record, yet can disclose credential status/age | Avoid leaking account details via timing |
+| Whether an account exists | May be data to protect from unauthenticated callers | Address enumeration via messages and timing |
+| Candidate password just supplied by request sender | Sender already knows what they sent | Still protect in logs, memory, and other channels |
 
-Một hệ thống phải xác định rõ **bí mật cần bảo vệ** và **bề mặt quan sát của đối thủ** trước khi chọn biện pháp. Không phải mọi phép xử lý đều cần “bằng thời gian”, nhưng các nhánh theo trạng thái tài khoản có thể tạo thông tin phụ không mong muốn.
+A system must clearly define **the secrets to protect** and **the adversary's observation surface** before choosing controls. Not every operation needs “equal time”, though branches tied to account status can create unwanted side-channel signals.
 
-## 3. Hai tầng rò rỉ khác nhau
+## 3. Two distinct layers of leakage
 
-Có thể chia bề mặt timing thành hai tầng.
+The timing surface can be divided into two layers.
 
-**Tầng A — thao tác mật mã cục bộ:** phép so sánh digest, xử lý MAC, thuật toán xác minh một giá trị bí mật hoặc đường chạy bên trong thư viện. Ở đây, một primitive constant-time đúng loại có tác dụng trực tiếp.
+**Layer A — local cryptographic operations:** digest comparison, MAC processing, verification algorithms for a secret value, or internal library paths. Here, an appropriate constant-time primitive has direct effect.
 
-**Tầng B — quy trình ứng dụng:** đọc DB, tìm tài khoản, chọn hash/KDF, kiểm tra quota, khóa tài khoản, MFA, log, phát hành cookie, gọi API ngoài, ném exception và trả HTTP. Một hàm so sánh timing-safe **không tự che được** chênh lệch do các bước này.
+**Layer B — application workflow:** reading the DB, finding an account, selecting hash/KDF, checking quotas, account locks, MFA, logging, issuing cookies, calling external APIs, throwing exceptions, and returning HTTP. A timing-safe comparison function **cannot mask** differences from these steps.
 
 ```mermaid
 flowchart TD
     A["HTTP login request"]
     B["Anti-abuse / validate input"]
     C["Lookup user + credential"]
-    D{"Có tài khoản?"}
-    E["Không có record hoặc dùng dummy hash"]
-    F["Có stored hash thật"]
-    G["Đọc scheme/cost, kiểm tra giới hạn"]
+    D{"Account exists?"}
+    E["No record or use dummy hash"]
+    F["Has real stored hash"]
+    G["Read scheme/cost, check bounds"]
     H["Password KDF / verify"]
-    I["So sánh digest timing-safe"]
-    J["MFA, trạng thái tài khoản, session"]
+    I["Timing-safe digest comparison"]
+    J["MFA, account status, session"]
     K["HTTP response"]
     A --> B --> C --> D
-    D -- "Không" --> E --> G
-    D -- "Có" --> F --> G
+    D -- "No" --> E --> G
+    D -- "Yes" --> F --> G
     G --> H --> I --> J --> K
 ```
 
-Sơ đồ cố ý đặt phép so sánh ở gần cuối. **Ngay cả khi I hoàn toàn constant-time, các bước C, D, G, H, J và K vẫn có thể khác nhau.**
+The diagram deliberately places comparison near the end. **Even if I is completely constant-time, steps C, D, G, H, J, and K can still differ.**
 
-Với nhiều thư viện Argon2id/bcrypt, việc dẫn xuất và so sánh digest được gói trong một API `verify`, không có hai bước mà ứng dụng cần tự tách như sơ đồ khái niệm. Khi thiết kế thực tế, **ưu tiên API verify chính thức**.
+In many Argon2id/bcrypt libraries, digest derivation and comparison are bundled into one `verify` API, without two steps that the application separates manually as in the conceptual diagram. In practical design, **prefer the official verify API**.
 
-## 4. Giới hạn số 1: dữ liệu có độ dài hoặc kiểu khác nhau
+## 4. Limit #1: data of differing lengths or types
 
-### 4.1. Hàm timing-safe vẫn có thể tiết lộ độ dài
+### 4.1. Timing-safe functions can still leak length
 
-Ví dụ với Python, `hmac.compare_digest` được thiết kế để giảm khác biệt thời gian phụ thuộc **nội dung**, nhưng tài liệu của nó không hứa che mọi khác biệt liên quan **độ dài hoặc kiểu** của đối số.
+For Python, `hmac.compare_digest` is designed to reduce **content**-dependent timing differences, yet its documentation does not promise to hide every difference related to argument **length or type**.
 
-Điều này có nghĩa:
+This means:
 
-- Phải dùng hai giá trị thuộc loại dữ liệu tương thích, ưu tiên **bytes** đối với digest.
-- Nên dùng các digest có **độ dài cố định** và đã được kiểm tra.
-- Nếu stored digest bị thiếu hoặc sai định dạng, không gọi API như thể đó là digest hợp lệ.
-- Không diễn giải việc kiểm tra độ dài trước compare là một phép so sánh constant-time của toàn bộ request.
+- Use two values of compatible data types, preferring **bytes** for digests.
+- Use digests of **fixed, validated length**.
+- If a stored digest is missing or malformed, do not invoke the API as if it were a valid digest.
+- Do not interpret checking length before compare as making the entire request constant-time.
 
-Ví dụ ở tầng primitive:
+Primitive-layer example:
 
 ```python
 import hmac
 
 def equal_fixed_digest(actual: bytes, expected: bytes) -> bool:
-    # Giả định scheme có digest 32 byte cố định.
+    # Assumes a scheme with a fixed 32-byte digest.
     if not isinstance(actual, bytes) or not isinstance(expected, bytes):
         return False
     if len(actual) != 32 or len(expected) != 32:
@@ -141,13 +141,13 @@ def equal_fixed_digest(actual: bytes, expected: bytes) -> bool:
     return hmac.compare_digest(actual, expected)
 ```
 
-Đây là cách kiểm tra **kiểu và độ dài** trước khi so sánh digest. Nó **không** che thời gian khác biệt nếu record sai định dạng; lỗi record cần được xử lý an toàn ở tầng ứng dụng.
+This checks **type and length** before comparing digests. It **does not** hide timing differences if the record is malformed; record errors must be handled safely at the application layer.
 
-### 4.2. Node.js: timingSafeEqual cũng yêu cầu đầu vào phù hợp
+### 4.2. Node.js: timingSafeEqual also requires matching inputs
 
-Ở Node.js, `crypto.timingSafeEqual(a, b)` có API cho phép so sánh hai buffer/typed-array tương thích, và yêu cầu hai đầu vào có **cùng độ dài byte**. Hàm có thể ném lỗi nếu độ dài khác. Cần xử lý điều kiện đó trước và không để một exception trở thành đường phản hồi tiết lộ dữ liệu.
+In Node.js, `crypto.timingSafeEqual(a, b)` compares two compatible buffers/typed arrays and requires both inputs to have the **same byte length**. It can throw an error if lengths differ. Handle that condition upfront and prevent exceptions from becoming an information-leaking response path.
 
-Ví dụ minh họa cho **digest 32 byte**, không phải một luồng login hoàn chỉnh:
+Example for a **32-byte digest**, not a complete login flow:
 
 ```javascript
 const { timingSafeEqual } = require("node:crypto");
@@ -163,39 +163,39 @@ function equalDigest32(actual, expected) {
 }
 ```
 
-**Không tự tạo “miếng đệm” để làm hai chuỗi mật khẩu thô dài bằng nhau** rồi gọi timingSafeEqual: điều đó không thay thế password KDF và có thể biến đổi ngữ nghĩa mật khẩu. Việc cố giấu chiều dài bằng cách tự viết adapter còn có thể tạo side-channel khác.
+**Do not invent “padding” to make two raw password strings equal length** before calling timingSafeEqual: that does not replace a password KDF and can alter password semantics. Trying to hide length with a custom adapter can also introduce other side channels.
 
-### 4.3. Constant-time không đảm bảo chuỗi và Unicode được xử lý nhất quán
+### 4.3. Constant-time does not guarantee consistent string and Unicode handling
 
-Nếu nơi tạo hash dùng UTF-8 nhưng đường verify âm thầm `trim()`, chuẩn hóa Unicode hoặc dùng encoding khác, digest sẽ thay đổi hoặc hai mật khẩu khác nhau trở nên tương đương. So sánh cuối cùng timing-safe **không sửa được sai lầm xử lý đầu vào**.
+If hash creation uses UTF-8 while verification silently runs `trim()`, Unicode normalization, or another encoding, digests change or distinct passwords collide. Final timing-safe comparison **cannot fix input-handling mistakes**.
 
-- Xác định rõ chính sách encoding trước khi KDF.
-- Không tự bỏ dấu cách, viết thường hoặc chuẩn hóa Unicode nếu scheme tạo hash ban đầu không làm vậy.
-- Khi đổi quy tắc, giữ metadata/version và kiểm thử hash legacy.
-- Với bcrypt, lưu ý nhiều triển khai chỉ xử lý tối đa **72 byte** đầu vào hoặc từ chối vượt ngưỡng; constant-time compare không khôi phục suffix từng bị bỏ qua.
+- Define an explicit encoding policy before the KDF.
+- Do not strip whitespace, lowercase, or normalize Unicode unless the original hashing scheme did so.
+- When changing rules, track metadata/versions and test legacy hashes.
+- For bcrypt, note many implementations process at most **72 bytes** of input or reject longer ones; constant-time compare cannot recover suffixes that were ignored.
 
-## 5. Giới hạn số 2: thời gian tìm tài khoản khác nhau
+## 5. Limit #2: differing account lookup times
 
-Giả sử ứng dụng có logic đơn giản sau:
+Suppose an application uses this simple logic:
 
 ```text
-# MÃ GIẢ CÓ NGUY CƠ LIỆT KÊ TÀI KHOẢN
+# PSEUDOCODE WITH ACCOUNT ENUMERATION RISK
 record = database.find_user(identifier)
 if record is None:
-    return "Sai thông tin đăng nhập"
+    return "Invalid login credentials"
 
 matches = password_library.verify(record.hash, candidate_password)
 if not matches:
-    return "Sai thông tin đăng nhập"
+    return "Invalid login credentials"
 ```
 
-Dù **hai nhánh trả cùng một thông báo**, đường “tài khoản không tồn tại” bỏ qua KDF. Nếu KDF mất hàng chục hoặc hàng trăm mili-giây, đối thủ có thể nhận thấy một chênh lệch có hệ thống khi đo nhiều lần.
+Even though **both branches return the same message**, the “account does not exist” path skips the KDF. If the KDF takes tens or hundreds of milliseconds, an adversary can observe a systematic discrepancy across repeated measurements.
 
-Đây là một dạng **user enumeration qua timing**. Nó không nhất thiết tiết lộ mật khẩu, nhưng có thể tiết lộ tài khoản tồn tại, được đăng ký từ trước hoặc đang dùng scheme hash khác.
+This is a form of **user enumeration via timing**. It does not necessarily expose passwords, yet can expose whether an account exists, was registered earlier, or uses a different hash scheme.
 
-### 5.1. Dummy hash là một biện pháp có điều kiện
+### 5.1. Dummy hash is a conditional mitigation
 
-Một lựa chọn triển khai là giữ một **dummy password hash hợp lệ, tạo sẵn** theo thuật toán/cost được chính sách phê duyệt. Khi tài khoản không tồn tại, ứng dụng thực hiện một phép verify với dummy hash để giảm khác biệt về công việc.
+One implementation choice is keeping a **valid, pre-generated dummy password hash** under an approved algorithm/cost. When an account does not exist, the application verifies against the dummy hash to narrow the work gap.
 
 ```text
 record = credential_store.lookup(normalized_identifier)
@@ -213,130 +213,130 @@ if not record exists or not matches:
 continue_risk_checks_and_required_factors()
 ```
 
-**Điều không nên làm:** gọi `hash(candidate_password)` để tạo dummy hash mới cho từng request. Việc này vừa có thể tốn thêm chi phí, vừa sinh salt mới vô ích và không trực tiếp tái tạo đường verify mong muốn.
+**What not to do:** call `hash(candidate_password)` to generate a new dummy hash per request. That both adds extra cost, wastes new salts, and does not directly mirror the desired verification path.
 
-**Nhưng dummy hash không biến toàn bộ API thành constant-time:**
+**However, a dummy hash does not make the entire API constant-time:**
 
-- Tra cứu DB có thể khác giữa hit/miss, cache hit/cache miss và trường hợp hệ thống lỗi.
-- Tài khoản thật có thể chứa hash bcrypt cũ, PBKDF2 cost thấp hoặc Argon2id cost khác dummy.
-- Một số trạng thái như account locked, password expired, reset required, MFA enrolled và user disabled có thể tạo nhánh khác.
-- Dummy hash tiêu tốn **RAM/CPU thật**, nên phải nằm trong giới hạn KDF để chống DoS.
-- Nếu phải hỗ trợ nhiều scheme legacy, không có một dummy hash duy nhất chắc chắn khớp mọi profile thời gian.
+- DB lookups can differ between hits/misses, cache hits/cache misses, and error conditions.
+- Real accounts might hold legacy bcrypt hashes, low-cost PBKDF2, or Argon2id at a different cost than the dummy.
+- States such as account locked, password expired, reset required, MFA enrolled, and user disabled can create divergent branches.
+- Dummy hashes consume **real RAM/CPU**, so they must sit within KDF bounds to prevent DoS.
+- When supporting multiple legacy schemes, no single dummy hash matches every timing profile.
 
-Do đó đây chỉ là **biện pháp giảm tín hiệu**, cần kết hợp thông báo lỗi thống nhất, chống lạm dụng, xử lý account policy và thử nghiệm đo thực tế.
+Hence this is strictly a **signal-reduction measure** that must be combined with uniform error messages, anti-abuse controls, account policy handling, and empirical testing.
 
-### 5.2. Cần tránh nhầm mục tiêu
+### 5.2. Avoid confusing the objective
 
-Không nên để nỗ lực cân bằng timing làm người dùng hợp lệ mất khả năng đăng nhập hoặc khiến API bỏ qua giới hạn tài nguyên. Nếu dịch vụ đang quá tải, phản hồi giảm tải có kiểm soát an toàn hơn là cố chạy KDF không giới hạn để “đủ đều thời gian”.
+Do not let efforts to equalize timing lock out legitimate users or cause the API to bypass resource limits. If a service is overloaded, controlled load-shedding responses are safer than running unbounded KDFs just to “keep timing even”.
 
-Mục tiêu là giảm khả năng suy ra các **bí mật hoặc trạng thái nhạy cảm từ khác biệt quan sát**, không phải cố làm mọi kết quả kinh doanh có cùng thời gian ở bất cứ giá nào.
+The goal is reducing the ability to infer **secrets or sensitive state from observable differences**, not forcing every business outcome to take identical time at all costs.
 
-## 6. Giới hạn số 3: password KDF và các profile chi phí khác nhau
+## 6. Limit #3: password KDFs and varying cost profiles
 
-### 6.1. Constant-time compare không thay thế password KDF
+### 6.1. Constant-time compare does not replace a password KDF
 
-So sánh digest timing-safe chỉ ảnh hưởng **bước đối chiếu cuối**. Nó không làm một bản ghi `SHA256(salt || password)` trở nên khó đoán ngoại tuyến, và không thay thế Argon2id, bcrypt, scrypt hoặc PBKDF2 với chi phí phù hợp.
+Timing-safe digest comparison affects only the **final matching step**. It does not make a `SHA256(salt || password)` record hard to guess offline, and cannot replace Argon2id, bcrypt, scrypt, or PBKDF2 with appropriate costs.
 
-| Thuật toán | Vai trò khi xác minh | Giới hạn liên quan timing |
+| Algorithm | Role during verification | Timing-related limits |
 |---|---|---|
-| **Argon2id** | Password KDF memory-hard; verifier đọc variant/version/memory/time/parallelism và salt | Timing của toàn thao tác còn phụ thuộc cost, phần cứng, tài nguyên và đường lỗi; không suy ra toàn HTTP constant-time |
-| **bcrypt** | Password KDF chủ yếu tăng chi phí CPU; verifier đọc cost và salt | Cost khác nhau ảnh hưởng thời gian; phải kiểm tra hành vi byte đầu vào, phiên bản và legacy |
-| **scrypt** | Password KDF memory-hard với N/r/p | Memory/CPU và concurrency có thể ảnh hưởng mạnh; metadata phải bị giới hạn trước KDF |
-| **PBKDF2** | Dẫn xuất bằng PRF/HMAC theo iterations, salt | Số vòng lặp khác nhau tạo chênh lệch thời gian; khi tự so digest dùng primitive phù hợp |
+| **Argon2id** | Memory-hard password KDF; verifier parses variant/version/memory/time/parallelism and salt | Overall timing still depends on cost, hardware, resources, and error paths; does not imply full HTTP constant-time |
+| **bcrypt** | Primarily CPU-costly password KDF; verifier reads cost and salt | Differing costs affect timing; verify input byte behavior, version, and legacy handling |
+| **scrypt** | Memory-hard password KDF with N/r/p | Memory/CPU and concurrency strongly affect it; metadata must be bounded before KDF |
+| **PBKDF2** | Derives via PRF/HMAC with iterations and salt | Differing iteration counts cause timing gaps; when comparing digests manually, use an appropriate primitive |
 
-Argon2id được thiết kế có cân nhắc khả năng kháng nhiều loại tấn công kênh kề, nhưng **không có nghĩa mọi library binding, parser và luồng xác thực Argon2id đều constant-time dưới mọi môi trường**. Việc đánh giá timing side-channel cần xét thuật toán, implementation và hệ thống vận hành.
+Argon2id was designed with resistance to various side-channel attacks in mind, yet **that does not mean every Argon2id library binding, parser, and auth flow is constant-time in every environment**. Timing side-channel evaluation must examine the algorithm, implementation, and runtime system.
 
-### 6.2. Cùng chức năng, khác tham số, khác độ trễ
+### 6.2. Same function, different parameters, different latency
 
-Ví dụ giả định một kho lưu đồng thời:
+Hypothetical store holding concurrent cohorts:
 
-| Nhóm tài khoản | Stored hash | Tham số minh họa | Dự kiến ảnh hưởng |
+| Account cohort | Stored hash | Illustrative parameters | Expected impact |
 |---|---|---|---|
-| A | bcrypt legacy | cost thấp hơn | Verify có thể nhanh hơn |
-| B | bcrypt hiện hành | cost cao hơn | Verify có thể chậm hơn |
-| C | Argon2id | memory/time được nâng | Chi phí và biến động theo RAM/CPU khác |
-| D | PBKDF2 | iterations cũ | Thời gian khác profile mới |
+| A | Legacy bcrypt | Lower cost | Verify may be faster |
+| B | Current bcrypt | Higher cost | Verify may be slower |
+| C | Argon2id | Upgraded memory/time | Cost and RAM/CPU variance differ |
+| D | PBKDF2 | Legacy iterations | Timing differs from new profile |
 
-Các số cost không thể được so trực tiếp giữa thuật toán. **Độ trễ khác nhau theo account** có thể trở thành tín hiệu về **tuổi bản ghi, scheme hoặc trạng thái di trú**, ngay cả khi mọi digest đều được so bằng một primitive timing-safe.
+Cost numbers cannot be compared directly across algorithms. **Per-account latency differences** can become a signal of **record age, scheme, or migration state**, even when every digest is compared with a timing-safe primitive.
 
-Tuy nhiên, không được “cân bằng thời gian” bằng cách **verify hash cũ với cost mới**. Mỗi bản ghi phải được xác minh theo **đúng scheme, salt và cost đã tạo ra nó**. Sau khi xác minh thành công mới có thể tạo hash mới với tham số hiện hành và salt mới.
+Nevertheless, never “balance timing” by **verifying an old hash with a new cost**. Each record must be verified with the **exact scheme, salt, and cost that created it**. Only after successful verification can a new hash be created with current parameters and a new salt.
 
-### 6.3. Có thể cố gắng đồng bộ mọi cost không?
+### 6.3. Can we try to synchronize all costs?
 
-Có thể cân nhắc biện pháp giảm chênh lệch giữa các đường đi, nhưng chúng có đánh đổi:
+Measures to narrow path discrepancies can be considered, though they carry trade-offs:
 
-- Thêm dummy công việc hoặc delay cố định có thể tăng tải, bị bot lợi dụng và không loại hết chênh lệch.
-- Chuẩn hóa tất cả hash mới theo một scheme/cost là định hướng dài hạn tốt cho vận hành, **không xóa các bản ghi legacy ngay lập tức**.
-- Nâng cấp hash khi login thành công có thể giảm phân tán profile qua thời gian, nhưng bản thân thao tác rehash tạo thêm tải và đôi khi có chênh lệch phản hồi.
-- Nếu policy cần che một trạng thái tài khoản, phải thiết kế **toàn bộ luồng** và đánh giá rủi ro thực tế, không chỉ thay một phép so sánh.
+- Adding dummy work or fixed delays can raise load, be abused by bots, and still leave residual differences.
+- Standardizing all new hashes on one scheme/cost is a sound long-term operational direction, **without immediately erasing legacy records**.
+- Upgrading hashes upon successful login reduces profile dispersion over time, though rehashing itself adds load and can introduce response differences.
+- If policy demands hiding an account state, design the **entire flow** and assess real risk rather than swapping a single comparison.
 
-Không cố chạy nhiều KDF khác nhau vô điều kiện cho mọi request chỉ để ép độ trễ “như nhau”; cách này có thể làm tăng bề mặt DoS và không tạo bảo đảm constant-time.
+Never unconditionally run multiple different KDFs on every request just to force latencies “to match”; that widens the DoS surface without creating a constant-time guarantee.
 
-## 7. Giới hạn số 4: metadata, lỗi và nhánh xử lý ngoài compare
+## 7. Limit #4: metadata, errors, and non-compare branches
 
-### 7.1. Parse hash và các trường chi phí
+### 7.1. Parsing hashes and cost fields
 
-Một hash Argon2id tự mô tả có thể có dạng:
+A self-describing Argon2id hash can look like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<digest-encoded>
 ```
 
-Đây là **mẫu cú pháp**, không phải hash hợp lệ vì `<...>` là placeholder. Bản ghi lưu thường chứa thuật toán, phiên bản, work factor, salt và digest. Khi verifier đọc metadata, các trường thiếu/sai định dạng hoặc tham số cực lớn có thể kích hoạt nhánh lỗi khác một lần verify bình thường.
+This is a **syntax template**, not a valid hash because `<...>` are placeholders. Stored records typically contain algorithm, version, work factor, salt, and digest. When the verifier parses metadata, missing/malformed fields or extreme parameters can trigger an error branch distinct from normal verification.
 
-**Không bỏ validation để cố làm đều thời gian.** Kiểm tra schema và giới hạn tài nguyên *trước* khi chạy KDF là biện pháp cần thiết để tránh DoS.
+**Do not skip validation to equalize timing.** Checking schemas and resource bounds *before* running the KDF is essential to prevent DoS.
 
-Một hệ thống có thể trả cùng thông báo thất bại cho client, nhưng vẫn cần phân biệt nội bộ:
+A system may return the same failure message to clients while still distinguishing internally:
 
-- Mật khẩu không khớp với một hash hợp lệ.
-- Hash hỏng, sai version, cost không được hỗ trợ.
-- Worker pool hết slot, thiếu RAM, timeout hoặc KDF bị lỗi.
-- Tài khoản đang bị khóa hoặc chưa đáp ứng chính sách khác.
+- Password mismatch against a valid hash.
+- Corrupted hash, wrong version, unsupported cost.
+- Worker pool exhausted, out of RAM, timeout, or KDF failure.
+- Account locked or failing another policy.
 
-Sự khác biệt này cần được ghi bằng telemetry an toàn, không đưa password, hash nguyên vẹn hoặc token vào log.
+These differences should be recorded via safe telemetry, never putting passwords, intact hashes, or tokens into logs.
 
-### 7.2. Kết quả “mật khẩu đúng” chưa phải được cấp phiên
+### 7.2. A “correct password” does not equal session issuance
 
-Sau verify còn các bước như account eligible, MFA, đăng nhập rủi ro cao, thiết bị mới, yêu cầu đổi mật khẩu, consent hoặc phát hành phiên. Một số nhánh chỉ được phép chạy cho tài khoản hợp lệ; trong trường hợp này không phải lúc nào cũng hợp lý để mô phỏng tất cả các bước cho request sai mật khẩu.
+After verification come steps like account eligibility, MFA, high-risk login checks, new device checks, required password change, consent, or session issuance. Certain branches may only run for valid accounts; in such cases, simulating every step for wrong-password requests is not always reasonable.
 
-Phải bảo vệ thông tin cần bảo mật theo ngữ cảnh. Ví dụ, ở giao diện đăng nhập công khai nên tránh thông báo cho người không được phép rằng “tài khoản X có MFA” hoặc “X bị khóa” nếu đó là thông tin không cần tiết lộ. Nhưng không được bỏ MFA để tạo đường chạy đều hơn.
+Protect sensitive information in context. For example, public login screens should avoid telling unauthorized callers “account X has MFA” or “X is locked” if that info should stay private. Still, never drop MFA to make execution paths more uniform.
 
-### 7.3. Timing leak ở token và MAC khác password hash
+### 7.3. Timing leaks in tokens and MACs differ from password hashes
 
-Khi xác minh một **HMAC hoặc token bí mật**, so sánh dừng sớm với MAC kỳ vọng có thể trực tiếp tạo kênh xác minh từng byte dưới một số mô hình truy cập. Vì vậy, dùng các primitive timing-safe là nguyên tắc đặc biệt quan trọng.
+When verifying a **secret HMAC or token**, an early-exit comparison against the expected MAC can directly create a byte-by-byte verification oracle under certain access models. Using timing-safe primitives is therefore critical.
 
-Với **password hash có KDF chậm**, phần so sánh digest có thể là một phần rất nhỏ của tổng thời gian. Điều đó **không cho phép dùng so sánh dừng sớm** vì thiết kế đúng cần có các thành phần an toàn, nhưng giúp hiểu vì sao nguy cơ có thể khác nhau giữa API verify password, API HMAC và endpoint reset-token.
+With **slow-KDF password hashes**, digest comparison may be a tiny fraction of total time. That **does not permit using early-exit comparison**—sound design requires safe components—but helps explain why risks differ across password verify APIs, HMAC APIs, and reset-token endpoints.
 
-Không dùng hàm so sánh digest của password hash để thay cho việc **xác thực chữ ký MAC, quản lý khóa, kiểm tra hạn dùng hoặc chống replay** ở các hệ thống token.
+Do not use a password-hash digest comparison function in place of **MAC signature validation, key management, expiration checks, or replay protection** in token systems.
 
-## 8. Giới hạn số 5: DB, cache, hệ điều hành và hạ tầng mạng
+## 8. Limit #5: DB, caching, OS, and network infrastructure
 
-Ngay cả khi code không có nhánh rõ ràng theo giá trị bí mật, phép đo thời gian end-to-end vẫn có thể bị ảnh hưởng:
+Even when code has no explicit secret-dependent branches, end-to-end timing measurements can still be affected by:
 
-| Nguồn khác biệt | Ví dụ | Bài học |
+| Source of difference | Example | Lesson |
 |---|---|---|
-| **DB lookup** | User có tồn tại, index khác nhau, dữ liệu chưa nằm trong cache | Thử đường account hit/miss ở nhiều điều kiện |
-| **Caching** | Credential hoặc policy đã được cache, hay phải đọc từ DB | Một hệ thống có thể lộ tín hiệu do cache dù compare an toàn |
-| **CPU scheduler** | Process bị preempt trong khi chạy KDF | Độ trễ không đồng nhất là bình thường; phải dùng thống kê |
-| **Memory contention** | Argon2id/scrypt nhiều phép cùng cấp phát RAM | Timing KDF phụ thuộc tải, số worker và memory limit |
-| **GC và cấp phát** | Runtime pause hoặc cấp phát đối tượng khác nhau | Chỉ số heap không bao quát mọi thư viện native |
-| **Network/proxy** | RTT, TLS, retry, load balancer, cold start | Đo từ xa nhiễu hơn, nhưng nhiễu không bảo đảm an toàn |
-| **Logging/telemetry** | Một nhánh gửi sự kiện hoặc truy vấn bổ sung | Cần xem cả đường ghi/đẩy telemetry |
-| **Error handling** | Exception, stack trace, phản hồi HTTP khác status/size | Có thể tạo kênh phụ ngoài thời gian |
+| **DB lookup** | User exists, different indexes, cold data not cached | Test account hit/miss paths under varied conditions |
+| **Caching** | Credential or policy already cached vs. fetched from DB | A system can leak cache signals even with safe comparison |
+| **CPU scheduler** | Process preempted while running KDF | Non-uniform latency is normal; use statistics |
+| **Memory contention** | Multiple Argon2id/scrypt jobs allocating RAM simultaneously | KDF timing depends on load, worker count, and memory limits |
+| **GC and allocation** | Runtime pauses or differing object allocations | Heap metrics do not capture native libraries |
+| **Network/proxy** | RTT, TLS, retries, load balancer, cold starts | Remote measurements are noisier, yet noise does not ensure safety |
+| **Logging/telemetry** | One branch emits events or extra queries | Inspect telemetry write/flush paths too |
+| **Error handling** | Exceptions, stack traces, differing HTTP status/size | Can create non-timing side channels |
 
-**Phân biệt ba nhận định:**
+**Distinguish three statements:**
 
-- “Có dao động thời gian” **không chứng minh** một side-channel có thể khai thác.
-- “Thời gian giữa hai nhóm có chênh lệch ổn định trong kiểm thử” là **tín hiệu cần điều tra**, nhưng chưa tự chứng minh có thể suy ra bí mật trong điều kiện đối thủ thật.
-- “Mạng có nhiều nhiễu” **không chứng minh** tấn công timing từ xa là bất khả thi; đối thủ có thể thu nhiều mẫu hoặc đứng trong mạng gần hơn.
+- “Timing fluctuates” **does not prove** an exploitable side channel.
+- “Timing between two groups differs steadily in testing” is a **signal requiring investigation**, though not yet proof that secrets can be inferred under real adversary conditions.
+- “The network has lots of noise” **does not prove** remote timing attacks are impossible; an adversary may gather many samples or sit closer on the network.
 
-Kết quả đánh giá phải gắn với threat model, vị trí quan sát, quyền truy cập và năng lực lấy mẫu của đối thủ.
+Assessment conclusions must tie to the threat model, observation vantage point, access rights, and sampling capacity of the adversary.
 
-## 9. Ví dụ Python: recompute đúng và compare digest có phạm vi
+## 9. Python example: proper recomputation and scoped digest compare
 
-Để minh họa cơ chế mà không phải tự cài đặt password hashing production, ví dụ sau dùng **PBKDF2-HMAC-SHA-256** của thư viện chuẩn. Nó chỉ trình bày hàm tạo và verify một record theo một profile cố định.
+To illustrate the mechanics without building a production password-hashing system from scratch, the example below uses standard-library **PBKDF2-HMAC-SHA-256**. It demonstrates only functions to create and verify one record under a fixed profile.
 
-Khi tạo hash, salt được sinh riêng. Khi verify, chương trình **dùng lại salt và iterations đã lưu**, tính lại digest và so bằng `hmac.compare_digest`. Việc giới hạn schema, chiều dài và cost giúp không dùng các tham số không đáng tin để tiêu thụ CPU vô hạn.
+When creating a hash, a unique salt is generated. When verifying, the program **reuses the stored salt and iterations**, recomputes the digest, and compares via `hmac.compare_digest`. Bounding schema, length, and cost prevents untrusted parameters from consuming unbounded CPU.
 
 ```python
 import base64
@@ -345,7 +345,7 @@ import hashlib
 import hmac
 import secrets
 
-# Cấu hình để minh họa API, KHÔNG phải benchmark/chính sách production.
+# API illustration configuration, NOT a production benchmark/policy.
 ITERATIONS = 240_000
 SALT_SIZE = 16
 DIGEST_SIZE = 32
@@ -354,7 +354,7 @@ MAX_PASSWORD_BYTES = 2048
 def password_bytes(value: str) -> bytes:
     raw = value.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
-        raise ValueError("Password input quá dài")
+        raise ValueError("Password input too long")
     return raw
 
 def b64encode(raw: bytes) -> str:
@@ -362,14 +362,14 @@ def b64encode(raw: bytes) -> str:
 
 def b64decode_fixed(value: str, expected_size: int) -> bytes:
     if not isinstance(value, str) or len(value) > 128:
-        raise ValueError("Encoding không hợp lệ")
+        raise ValueError("Invalid encoding")
     raw = base64.b64decode(value, validate=True)
     if len(raw) != expected_size:
-        raise ValueError("Độ dài dữ liệu không hợp lệ")
+        raise ValueError("Invalid data length")
     return raw
 
 def create_hash(password: str) -> dict:
-    salt = secrets.token_bytes(SALT_SIZE)  # Salt MỚI tại lúc tạo.
+    salt = secrets.token_bytes(SALT_SIZE)  # NEW salt at creation time.
     digest = hashlib.pbkdf2_hmac(
         "sha256", password_bytes(password), salt,
         ITERATIONS, dklen=DIGEST_SIZE,
@@ -392,7 +392,7 @@ def verify_hash(candidate: str, record: dict) -> bool:
             return False
         if type(record.get("iterations")) is not int:
             return False
-        # Ở production: dùng allowlist profile có kiểm soát cho legacy.
+        # In production: use a controlled profile allowlist for legacy.
         if record["iterations"] != ITERATIONS:
             return False
 
@@ -411,27 +411,27 @@ assert verify_hash("vi-du-mat-khau-khong-su-dung-that", record)
 assert not verify_hash("mat-khau-sai", record)
 ```
 
-### 9.1. Code đã giảm rò rỉ gì?
+### 9.1. What leaks did the code reduce?
 
-- So sánh **digest 32 byte** bằng primitive chuyên dụng, thay vì vòng lặp dừng sớm.
-- Hai digest được chuẩn hóa về byte và kiểm tra kích thước.
-- Không lấy số vòng lặp tùy ý từ một record rồi gọi KDF ngay.
-- Salt chỉ được sinh khi tạo hash; bước verify dùng **salt đã lưu**.
+- Compares the **32-byte digest** with a dedicated primitive instead of an early-exit loop.
+- Normalizes both digests to bytes and verifies size.
+- Does not pull arbitrary iteration counts from a record and immediately invoke the KDF.
+- Salt is generated only on hash creation; verification uses the **stored salt**.
 
-### 9.2. Code chưa bảo đảm điều gì?
+### 9.2. What does the code NOT guarantee?
 
-- Không che thời gian của **parse schema** khi record bị lỗi.
-- Không che khác biệt giữa **user tồn tại và không tồn tại** vì không có bước DB lookup và dummy verifier.
-- Không hạn chế số request đồng thời, rate limiting, timeout, MFA hoặc cấp phiên.
-- Không bảo đảm PBKDF2 với số iterations minh họa đáp ứng tiêu chuẩn của tổ chức.
-- Không chứng minh hoạt động toàn hàm Python được biên dịch/thực thi constant-time ở mọi môi trường.
-- Không phân loại lỗi kỹ thuật cho telemetry thực tế; chỉ trả `False` để minh họa fail-closed.
+- Does not hide **schema-parsing** duration on malformed records.
+- Does not hide differences between **existing and non-existent users**, as there is no DB lookup or dummy verifier.
+- Does not enforce concurrency caps, rate limiting, timeouts, MFA, or session issuance.
+- Does not guarantee PBKDF2 at the illustrative iteration count meets organizational standards.
+- Does not prove the entire Python function compiles/executes constant-time in every environment.
+- Does not classify technical errors for real telemetry; simply returns `False` to illustrate fail-closed behavior.
 
-Với sản phẩm thực tế, **ưu tiên password-hashing framework có cơ chế lưu/verify đã được kiểm thử**. Khi dùng Argon2id/bcrypt/scrypt/PBKDF2, đừng tự viết parser, HMAC compare hoặc định dạng record mới nếu thư viện đã có chức năng phù hợp.
+For real products, **prefer a password-hashing framework with vetted storage/verify mechanisms**. When using Argon2id/bcrypt/scrypt/PBKDF2, avoid writing custom parsers, HMAC compares, or new record formats if a library already provides suitable capabilities.
 
-## 10. Ví dụ với Argon2id: dùng verifier của thư viện
+## 10. Argon2id example: using the library's verifier
 
-Argon2id có thể được lưu theo chuỗi PHC tự mô tả. Thư viện `argon2-cffi` cung cấp verifier đọc salt/parameters từ hash đã lưu. Ví dụ:
+Argon2id can be stored as a self-describing PHC string. The `argon2-cffi` library provides a verifier that reads salt/parameters from the stored hash. Example:
 
 ```python
 from argon2 import PasswordHasher
@@ -450,208 +450,208 @@ try:
 except VerifyMismatchError:
     matches = False
 except (InvalidHashError, VerificationError):
-    # Lỗi dữ liệu/KDF: cần ghi nhận nội bộ, không cấp phiên.
+    # Data/KDF error: log internally, never issue a session.
     matches = False
 
 assert matches
 ```
 
-Hàm `verify` giúp tránh phải tự dùng `hash(password)` với salt mới rồi so chuỗi, hoặc tự ghép salt/digest. **Nhưng không được diễn giải API verify là bảo đảm cho toàn luồng login:** kiểm tra metadata bị thay, giới hạn số KDF chạy đồng thời, account lookup, rate limiting và MFA vẫn thuộc trách nhiệm thiết kế ứng dụng.
+`verify` avoids manually calling `hash(password)` with a new salt and comparing strings, or assembling salt/digest yourself. **Still, do not treat the verify API as a guarantee for the entire login flow:** checking tampered metadata, bounding concurrent KDF runs, account lookups, rate limiting, and MFA remain application-design responsibilities.
 
-Đặc biệt, chuỗi hash tự mô tả có thể chứa cost cao; một bản ghi lỗi hoặc bị can thiệp không được phép khiến server cấp phát RAM vô hạn. Cần xác định profile/giới hạn được phép và cách xử lý legacy ở tầng quản lý credential.
+In particular, self-describing hash strings can hold high costs; a corrupted or tampered record must never make the server allocate unbounded RAM. Define allowed profiles/bounds and legacy handling at the credential-management layer.
 
-## 11. Có nên thêm sleep hoặc random delay để “chống timing”?
+## 11. Should you add sleep or random delay to “fight timing”?
 
-Một cách chữa cháy phổ biến là:
+A common band-aid is:
 
 ```text
-# Ý tưởng thiếu bảo đảm — KHÔNG thay cho kiểm soát timing
+# Unbacked idea — NOT a replacement for timing controls
 if login_failed:
     sleep(random_delay())
 return generic_failure()
 ```
 
-Thêm độ trễ ngẫu nhiên có thể làm số đo của một yêu cầu nhiễu hơn, **nhưng không chứng minh loại bỏ chênh lệch có hệ thống**. Nếu nhóm A luôn nhanh hơn nhóm B trước khi thêm jitter, đối thủ có nhiều mẫu có thể vẫn phân biệt được phân bố thời gian. Jitter cũng tăng thời gian chờ, chiếm connection/worker hoặc gây các tác dụng phụ khác.
+Adding random delay can make single-request measurements noisier, **but does not prove systematic discrepancies are gone**. If group A is consistently faster than group B before jitter, an adversary with many samples can still separate the timing distributions. Jitter also increases wait times, ties up connections/workers, and introduces other side effects.
 
-**Delay cố định tới một mốc thời gian** cũng có giới hạn:
+**Fixed delay up to a deadline** also has limits:
 
-- Khi backend bị tải cao hơn mốc, thời gian vẫn phân biệt.
-- Những nhánh có chi phí thực khác nhau có thể tiêu thụ CPU/RAM khác nhau và vẫn gây side-channel ở nơi khác.
-- Chờ cố định không sửa việc **trả HTTP status, body, header hoặc cookie khác nhau**.
-- Bot có thể tận dụng lượng công việc bị kéo dài để tăng áp lực tài nguyên.
+- When backend load exceeds the deadline, timings still diverge.
+- Branches with different real work still consume different CPU/RAM and can create side channels elsewhere.
+- Fixed waiting does not fix **differing HTTP statuses, bodies, headers, or cookies**.
+- Bots can exploit prolonged work to increase resource pressure.
 
-Nếu sử dụng delay như một biện pháp bổ trợ cho UX hoặc giảm tín hiệu, phải đánh giá tác động chống DoS, kiểm thử thống kê và **không quảng bá đó là bằng chứng constant-time**. Biện pháp căn bản vẫn là kiến trúc xác thực và các primitive đúng.
+If delay is used as an auxiliary control for UX or signal damping, assess DoS impact, run statistical tests, and **never advertise it as proof of constant-time**. The fundamental controls remain sound auth architecture and proper primitives.
 
-## 12. Cách kiểm thử và diễn giải timing leakage
+## 12. How to test and interpret timing leakage
 
-Kiểm thử timing là công việc **thống kê và phân tích nguyên nhân**, không phải một khẳng định đơn giản từ vài phép đo.
+Timing testing is **statistical and root-cause analysis**, not a simple claim from a few measurements.
 
-### 12.1. Đặt giả thuyết về bí mật và đối thủ
+### 12.1. Formulate hypotheses about secrets and adversaries
 
-Ví dụ có thể kiểm tra:
+Examples to test:
 
-- Đối thủ chưa xác thực phân biệt được **identifier tồn tại hay không** bằng thời gian phản hồi không?
-- Có phân biệt được **hash legacy và hash mới** từ bên ngoài không, và thông tin đó có nhạy cảm theo threat model không?
-- Có đường lỗi parse hash làm phản hồi khác biệt quá rõ khi dữ liệu bị lỗi không?
-- Có hàm tự viết dùng so sánh dừng sớm với **MAC/token bí mật** không?
+- Can an unauthenticated adversary tell **whether an identifier exists** from response time?
+- Can **legacy hashes and new hashes** be distinguished externally, and is that information sensitive under the threat model?
+- Does a hash-parse error path produce overly distinct responses on malformed data?
+- Does any custom function use early-exit comparison on **secret MACs/tokens**?
 
-Cần xác định **đối thủ đo từ internet, trong mạng nội bộ hay cùng host**, được thử bao nhiêu request, bị rate limiting thế nào và có biết nhãn của các tài khoản thử nghiệm hay không.
+Specify whether the **adversary measures from the Internet, internal network, or same host**, how many requests they can send, how rate limits apply, and whether they know labels of test accounts.
 
-### 12.2. Môi trường thử có kiểm soát
+### 12.2. Controlled test environment
 
-Sử dụng **tài khoản và mật khẩu giả lập** trong môi trường được cấp phép. Đánh giá cả:
+Use **synthetic accounts and passwords** in an authorized environment. Evaluate:
 
-1. Tài khoản tồn tại với password sai.
-2. Tài khoản không tồn tại.
-3. Tài khoản có hash legacy và hash hiện hành.
-4. Hash hợp lệ và record lỗi (trong môi trường kiểm thử).
-5. Các trạng thái bị khóa, yêu cầu reset, MFA cần hoàn tất.
-6. Hệ thống không tải, tải bình thường và tải cao.
-7. Cache nóng/lạnh, nhiều instance và tình huống DB có độ trễ.
+1. Existing account with wrong password.
+2. Non-existent account.
+3. Accounts with legacy hashes and current hashes.
+4. Valid hashes and malformed records (in test environment).
+5. Locked states, reset required, pending MFA.
+6. Idle load, normal load, and high load.
+7. Hot/cold caches, multiple instances, and DB latency scenarios.
 
-Kiểm tra nội bộ thời gian **KDF, tra cứu DB, queue wait, xử lý policy** để tìm nguyên nhân, đồng thời đo từ phía client để đánh giá tín hiệu có thể quan sát từ xa.
+Inspect internal durations of **KDF, DB lookup, queue wait, policy checks** to pinpoint causes, while measuring client-side to assess remotely observable signals.
 
-### 12.3. Không dùng giá trị trung bình duy nhất
+### 12.3. Do not rely on a single average
 
-Thu thập đủ mẫu trong điều kiện tương đương, phân bố xen kẽ các nhóm để hạn chế thiên lệch do warm-up, và so sánh **phân bố** thời gian (median, tail, độ dao động, khoảng tin cậy hoặc phương pháp thống kê thích hợp). Chênh lệch 1–2 mẫu chưa nói lên điều gì. Ngược lại, cùng một phản hồi có body giống hệt vẫn có thể có timing khác biệt.
+Collect enough samples under comparable conditions, interleaving groups to limit warm-up bias, and compare timing **distributions** (median, tails, dispersion, confidence intervals, or suitable statistical tests). Differences across 1–2 samples say nothing. Conversely, responses with identical bodies can still exhibit differing timing.
 
-**Không có con số cố định** như “chênh dưới 5 ms thì an toàn”. Ngưỡng liên quan đến mức nhiễu, số lần đo đối thủ có thể thu, vị trí quan sát và giá trị thông tin bị lộ.
+**There is no fixed threshold** like “under 5 ms difference is safe”. Thresholds depend on noise levels, sample counts an adversary can collect, vantage point, and sensitivity of the leaked information.
 
-### 12.4. Phân biệt kiểm chứng cục bộ và hệ thống
+### 12.4. Distinguish local and system-level verification
 
-- **Primitive constant-time:** có thể được đánh giá bằng tài liệu, mã nguồn đã kiểm toán, phân tích ở mức triển khai và các công cụ chuyên dụng phù hợp.
-- **Luồng HTTP:** cần đo từ bên ngoài và trace nội bộ; quan sát được sự khác biệt chưa chắc là side-channel khai thác được.
-- **Không phát hiện khác biệt trong thử nghiệm:** chỉ nói rằng **thử nghiệm đó không phát hiện** một tín hiệu theo điều kiện đặt ra; không chứng minh hệ thống không có timing side-channel ở mọi môi trường.
+- **Constant-time primitives:** can be evaluated via documentation, audited source code, implementation-level analysis, and appropriate specialized tools.
+- **HTTP flows:** require external measurement and internal tracing; observing a difference does not automatically mean an exploitable side channel.
+- **No difference detected in tests:** means only that **the test did not detect** a signal under its stated conditions; it does not prove the system has zero timing side channels across all environments.
 
-Đặc biệt với Python/JavaScript, không dùng một vòng lặp viết ở cấp ngôn ngữ để tự tuyên bố constant-time. Các trình thông dịch/JIT, runtime và compiler có thể thay đổi hành vi; nên ưu tiên primitive của thư viện mật mã đáng tin.
+Especially in Python/JavaScript, never use a language-level loop to claim constant-time. Interpreters/JITs, runtimes, and compilers can alter behavior; prefer primitives from trusted cryptographic libraries.
 
-## 13. Vận hành an toàn khi giảm timing leakage
+## 13. Operating safely while reducing timing leakage
 
-Nếu cố đồng bộ mọi nhánh bằng cách chạy password KDF cho cả các request không hợp lệ, server có thể bị bot làm cạn tài nguyên. Thiết kế phải tính **hai phía của rủi ro**: rò rỉ thông tin qua timing và từ chối dịch vụ do tính toán đắt tiền.
+Trying to synchronize every branch by running a password KDF even on invalid requests can let bots exhaust server resources. Designs must balance **both sides of the risk**: timing-based info leakage and denial of service from expensive computation.
 
 ```mermaid
 flowchart TD
-    A["Nhận request"]
-    B["Giới hạn input và anti-abuse sớm"]
-    C{"Đủ điều kiện xử lý?"}
-    D["Từ chối/challenge an toàn"]
-    E["Lấy permit của KDF pool"]
-    F{"Còn slot?"}
-    G["Backpressure kiểm soát"]
-    H["Đọc record hoặc dummy"]
-    I["Verify theo scheme/cost đã được duyệt"]
-    J["Phân loại mismatch / lỗi kỹ thuật nội bộ"]
-    K["MFA/risk/account policy khi thích hợp"]
-    L["Phản hồi không lộ bí mật"]
+    A["Receive request"]
+    B["Early input bounds and anti-abuse"]
+    C{"Eligible to process?"}
+    D["Safe reject/challenge"]
+    E["Acquire KDF pool permit"]
+    F{"Slot available?"}
+    G["Controlled backpressure"]
+    H["Read record or dummy"]
+    I["Verify per approved scheme/cost"]
+    J["Classify mismatch / internal technical error"]
+    K["MFA/risk/account policy as appropriate"]
+    L["Secret-free response"]
     A --> B --> C
-    C -- "Không" --> D
-    C -- "Có" --> E --> F
-    F -- "Không" --> G
-    F -- "Có" --> H --> I --> J --> K --> L
+    C -- "No" --> D
+    C -- "Yes" --> E --> F
+    F -- "No" --> G
+    F -- "Yes" --> H --> I --> J --> K --> L
 ```
 
-Trong thực tế, một số kiểm tra schema hoặc account lookup có thể cần thực hiện trước khi lấy slot; sơ đồ thể hiện **các thành phần kiến trúc**, không ấn định mọi thứ tự cho mọi hệ thống.
+In practice, certain schema checks or account lookups may run before acquiring a slot; the diagram depicts **architectural components**, not a rigid sequence for every system.
 
-### 13.1. Hạn chế công việc KDF đồng thời
+### 13.1. Bounding concurrent KDF work
 
-- Với **Argon2id/scrypt**, ngân sách RAM mỗi phép cần được nhân với số phép thực sự chạy cùng lúc; đo cả overhead.
-- Với **bcrypt/PBKDF2**, CPU/độ trễ và khả năng phục vụ dưới tải thường là giới hạn chính.
-- KDF pool cần có **giới hạn đồng thời, queue hữu hạn và timeout/backpressure**.
-- Nếu HTTP request bị hủy nhưng phép KDF native vẫn chạy, permit **không được trả sớm**.
-- Dummy hash, đăng ký, đổi mật khẩu và rehash cũng tiêu thụ ngân sách.
+- For **Argon2id/scrypt**, multiply per-op RAM budget by true concurrency; include overhead.
+- For **bcrypt/PBKDF2**, CPU/latency and throughput under load are typically the main bounds.
+- KDF pools need **concurrency caps, bounded queues, and timeouts/backpressure**.
+- If an HTTP request cancels while native KDF work is still running, the permit **must not be released early**.
+- Dummy hashes, registrations, password changes, and rehashes also consume budget.
 
-Không hạ cost của password KDF hoặc chuyển sang SHA-256 thuần chỉ vì muốn việc “cân bằng thời gian” rẻ hơn. Khi đổi cost, cần benchmark bảo mật và khả năng phục vụ.
+Never lower password KDF cost or drop to plain SHA-256 just to make “timing equalization” cheaper. When changing cost, benchmark both security and capacity.
 
-### 13.2. Bảo vệ các đường recovery và MFA
+### 13.2. Protecting recovery and MFA paths
 
-- Không để kết quả “tài khoản không tồn tại” lộ thông qua quá trình **quên mật khẩu** hoặc gửi mã MFA.
-- Tránh phản hồi quá cụ thể ở màn hình công khai; nhưng vẫn cung cấp UX rõ ràng trong những ngữ cảnh đã xác thực.
-- Token reset phải có entropy, thời hạn, phạm vi sử dụng và cơ chế xác minh an toàn. Constant-time compare **không thay thế** quản lý token.
-- MFA/passkey giảm nguy cơ khi mật khẩu bị đoán hoặc lộ; constant-time không thể chặn người đã biết đúng mật khẩu đăng nhập mà không có lớp xác thực bổ sung.
+- Do not expose “account does not exist” via **forgot-password** flows or MFA code dispatch.
+- Avoid overly specific messages on public screens, while keeping UX clear in authenticated contexts.
+- Reset tokens must have strong entropy, expiration, scoped usage, and safe verification. Constant-time compare **does not replace** token lifecycle management.
+- MFA/passkeys reduce risk when passwords are guessed or leaked; constant-time cannot block someone who already knows the right password without an extra authentication factor.
 
-## 14. Tình huống thực hành: cùng thông báo nhưng khác thời gian
+## 14. Practical scenario: same message, different timing
 
-Một ứng dụng sử dụng Argon2id cho tài khoản mới và bcrypt cho tài khoản cũ. Khi nhập sai mật khẩu, API luôn trả:
+An application uses Argon2id for new accounts and bcrypt for legacy accounts. On wrong passwords, the API always returns:
 
 ```json
-{"error":"Thông tin đăng nhập không hợp lệ"}
+{"error":"Invalid login credentials"}
 ```
 
-Đội phát triển tin rằng API an toàn trước timing attack vì trong nhánh password hash có dùng so sánh digest timing-safe.
+The engineering team believes the API is safe from timing attacks because the password-hash branch uses a timing-safe digest comparison.
 
-Nhóm kiểm thử (với tài khoản giả lập trong môi trường được cấp phép) thấy:
+A test team (with synthetic accounts in an authorized environment) observes:
 
-| Nhánh | Công việc thực hiện | Rủi ro cần xem xét |
+| Branch | Work performed | Risks to review |
 |---|---|---|
-| Identifier không có trong DB | DB lookup rồi trả lỗi | Có thể lộ sự tồn tại tài khoản |
-| Identifier có bcrypt legacy | DB lookup, bcrypt verify | Độ trễ có thể khác Argon2id |
-| Identifier có Argon2id | DB lookup, memory-hard verify | Độ trễ phụ thuộc m/t/p và tải RAM |
-| Identifier có hash hỏng | Parse thất bại rồi trả lỗi | Có thể có đường lỗi ngắn và lỗi vận hành |
-| Identifier đúng mật khẩu nhưng cần MFA | Thực hiện thêm policy và challenge | Cần tránh lộ trạng thái trước khi được phép |
+| Identifier not in DB | DB lookup then return error | Can expose account existence |
+| Identifier has legacy bcrypt | DB lookup, bcrypt verify | Latency may differ from Argon2id |
+| Identifier has Argon2id | DB lookup, memory-hard verify | Latency depends on m/t/p and RAM load |
+| Identifier has corrupted hash | Parse fails then return error | May have short error path and ops fault |
+| Identifier right password, needs MFA | Runs extra policy and challenge | Avoid exposing state prematurely |
 
-**Nhận định:** So sánh digest an toàn ở một chỗ **không xử lý được** khác biệt đường đi này. Tuy nhiên, không được chỉ từ một bảng thời gian giả định mà kết luận có thể suy ra mật khẩu. Cần đặt threat model, đánh giá tài khoản tồn tại có phải bí mật cần che, lấy mẫu và kiểm tra khả năng phân biệt từ bên ngoài.
+**Assessment:** Safe digest comparison in one spot **cannot resolve** these path differences. Still, one cannot conclude passwords can be inferred from a synthetic timing table alone. Establish a threat model, assess whether account existence is a secret to hide, gather samples, and test external distinguishability.
 
-**Giải pháp theo thứ tự hợp lý:**
+**Logical remediation sequence:**
 
-1. Giữ verifier chuẩn cho từng scheme và cost gốc, không tự chuyển sang cost khác khi verify.
-2. Thống nhất phản hồi thất bại công khai, rà soát HTTP status/header/body và các nhánh login.
-3. Đánh giá dùng dummy hash ở đường tài khoản không tồn tại, có giới hạn KDF pool.
-4. Khoanh vùng các profile legacy; rehash từ mật khẩu được xác minh hợp lệ với **salt mới** để dần giảm phân tán cost.
-5. Với hash hỏng, fail-closed, ghi telemetry nội bộ và cung cấp khôi phục an toàn khi cần; không bỏ qua validation.
-6. Đo end-to-end dưới các mức tải, không dùng một lần benchmark ở máy cá nhân để cam kết timing-safe.
-7. Duy trì rate limiting, MFA/passkey, giới hạn CPU/RAM và giám sát login.
+1. Keep proper verifiers for each original scheme and cost; never swap to another cost during verify.
+2. Unify public failure responses; audit HTTP status/headers/body and login branches.
+3. Evaluate using a dummy hash on the missing-account path with a bounded KDF pool.
+4. Isolate legacy profiles; rehash from verified valid passwords with a **new salt** to gradually reduce cost dispersion.
+5. For corrupted hashes, fail closed, emit internal telemetry, and provide safe recovery where needed; never skip validation.
+6. Measure end-to-end across load levels; never use a single laptop benchmark to promise timing-safety.
+7. Maintain rate limiting, MFA/passkeys, CPU/RAM bounds, and login monitoring.
 
-**Không nên làm:** thêm một `sleep(random())` rồi kết luận rằng API trở thành constant-time, hoặc bắt mọi request vô điều kiện thực hiện nhiều KDF khiến máy chủ dễ bị DoS.
+**What not to do:** add a `sleep(random())` and conclude the API is constant-time, or force every request to unconditionally run multiple KDFs and invite DoS.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “Dùng `compare_digest` thì toàn bộ login constant-time” | Chỉ thao tác compare được giảm rò rỉ nội dung theo phạm vi API |
-| “Dùng cùng một thông báo lỗi thì không thể enumerate user” | Thời gian, HTTP status, header và nhánh phụ vẫn có thể khác |
-| “Digest cùng loại mà độ dài khác cũng hoàn toàn constant-time” | Kiểm tra kiểu/độ dài có thể bị quan sát; cần validation và thiết kế threat model |
-| “Network jitter khiến mọi timing attack từ xa vô dụng” | Nhiễu làm khó đo nhưng không chứng minh an toàn |
-| “Chỉ cần sleep vài mili-giây để che timing” | Delay không loại chênh lệch có hệ thống và có thể tăng tải |
-| “Password hash mạnh thì không cần timing-safe compare” | KDF và primitive so sánh bảo vệ những khâu khác nhau |
-| “Timing-safe compare thay Argon2id/scrypt/bcrypt/PBKDF2 được” | Một phép so digest không tăng chi phí dò đoán ngoại tuyến |
-| “Dummy hash luôn làm mọi tài khoản có thời gian giống nhau” | DB, legacy cost, MFA, cache và tài nguyên vẫn khác |
-| “Constant-time cũng che được chi phí cost lưu trong hash” | Metadata/cost có thể ảnh hưởng thời gian và trạng thái tài khoản |
-| “Chạy mọi KDF cho mọi request là phương án chắc chắn nhất” | Dễ gây DoS; không nhất thiết xóa các khác biệt còn lại |
-| “Thử nghiệm không thấy chênh lệch nghĩa là không có side-channel” | Chỉ là không phát hiện trong điều kiện thử nghiệm |
-| “bcrypt/Argon2id `verify` bảo đảm toàn HTTP endpoint an toàn” | Thư viện không kiểm soát DB, MFA, session, proxy và phản hồi ứng dụng |
+| “Using `compare_digest` makes the whole login constant-time” | Only the compare operation limits content leaks within API scope |
+| “Using one error message prevents user enumeration” | Timing, HTTP status, headers, and side branches can still differ |
+| “Same-type digests of differing lengths are completely constant-time” | Type/length checks can be observable; require validation and threat modeling |
+| “Network jitter renders all remote timing attacks useless” | Noise makes measurement harder, not proven safe |
+| “Just sleep a few milliseconds to hide timing” | Delays do not remove systematic differences and can raise load |
+| “Strong password hashes need no timing-safe compare” | KDF and comparison primitives protect different stages |
+| “Timing-safe compare can replace Argon2id/scrypt/bcrypt/PBKDF2” | A digest comparison does not increase offline guessing cost |
+| “Dummy hash always gives every account identical timing” | DB, legacy costs, MFA, caches, and resources still differ |
+| “Constant-time also hides the cost stored inside a hash” | Metadata/cost can affect execution time and reveal account state |
+| “Running every KDF on every request is the safest option” | Easy DoS vector; does not necessarily erase remaining differences |
+| “Tests finding no difference mean no side channel exists” | Means only not detected under test conditions |
+| “bcrypt/Argon2id `verify` makes the entire HTTP endpoint safe” | Libraries do not control DB, MFA, sessions, proxies, or app responses |
 
-## 16. Checklist và câu hỏi tự kiểm tra
+## 16. Checklist and self-check questions
 
 **Checklist:**
 
-- [ ] Đã xác định rõ **bí mật cần che** và đối thủ đo được những gì ở endpoint đăng nhập.
-- [ ] Không tự viết so sánh digest/MAC bằng vòng lặp dừng sớm; dùng primitive hoặc API verify chuẩn.
-- [ ] Với digest tự quản lý, kiểm tra kiểu và độ dài cố định trước khi so sánh phù hợp.
-- [ ] Không nhầm việc dùng `compare_digest` với tuyên bố **toàn bộ login constant-time**.
-- [ ] Kiểm tra nhánh tài khoản tồn tại/không tồn tại, DB lookup và user enumeration.
-- [ ] Nếu dùng dummy hash, có đo chi phí và giới hạn đồng thời; không tạo hash dummy mới cho mỗi lần login.
-- [ ] Hash được verify theo **salt, thuật toán và cost đã lưu**, có kiểm tra metadata và policy legacy.
-- [ ] Đã rà soát Unicode, encoding, giới hạn bcrypt 72 byte và thay đổi scheme.
-- [ ] Không biến lỗi hash hỏng, cost cao, hết RAM hoặc timeout thành đăng nhập thành công.
-- [ ] Có rate limiting nhiều chiều, KDF worker pool, bounded queue và backpressure.
-- [ ] Giữ MFA/passkey, bảo vệ recovery/session, kiểm soát phản hồi lỗi công khai.
-- [ ] Kiểm thử timing trên dữ liệu giả lập ở cả mức hàm và HTTP, có nhiều mẫu và threat model.
-- [ ] Theo dõi chênh lệch timing, tài nguyên và lỗi theo thống kê an toàn; không log mật khẩu/hash đầy đủ.
-- [ ] Có lộ trình rehash scheme/cost cũ bằng salt mới sau xác minh hợp lệ.
+- [ ] Clearly defined **secrets to hide** and what an adversary can measure on the login endpoint.
+- [ ] Never hand-wrote digest/MAC comparisons with early-exit loops; used standard primitives or verify APIs.
+- [ ] For self-managed digests, validated type and fixed length before appropriate comparison.
+- [ ] Did not confuse using `compare_digest` with claiming **end-to-end constant-time login**.
+- [ ] Audited existing vs. non-existent account branches, DB lookups, and user enumeration.
+- [ ] If using a dummy hash, measured cost and capped concurrency; never generated a new dummy hash per login.
+- [ ] Hashes verified with **stored salt, algorithm, and cost**, validating metadata and legacy policy.
+- [ ] Audited Unicode, encoding, bcrypt's 72-byte limit, and scheme transitions.
+- [ ] Never turned corrupted-hash errors, extreme costs, OOM, or timeouts into login success.
+- [ ] Deployed multi-dimensional rate limiting, KDF worker pools, bounded queues, and backpressure.
+- [ ] Enforced MFA/passkeys, protected recovery/session flows, and controlled public error responses.
+- [ ] Tested timing on synthetic data at both function and HTTP layers with sufficient samples and a threat model.
+- [ ] Monitored timing disparities, resources, and errors via safe statistics; never logged passwords or full hashes.
+- [ ] Established a path to rehash legacy schemes/costs with new salts upon valid verification.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Constant-time comparison có mục tiêu ngăn kiểu rò rỉ nào từ phép so sánh dữ liệu bí mật?
-2. Vì sao `hmac.compare_digest` không bảo đảm một API đăng nhập hoạt động constant-time từ đầu đến cuối?
-3. Nếu một endpoint trả cùng thông báo sai mật khẩu nhưng bỏ qua KDF cho tài khoản không tồn tại, có thể lộ điều gì?
-4. Vì sao một dummy hash không thể che hết khác biệt giữa bcrypt cost cũ và Argon2id memory-hard?
-5. `timingSafeEqual` trong Node.js xử lý thế nào khi buffer có độ dài khác nhau, và ứng dụng cần làm gì?
-6. Tại sao không nên sử dụng các vòng lặp Python/JavaScript tự viết rồi tuyên bố constant-time?
-7. Vì sao thêm random delay không phải bằng chứng loại bỏ timing side-channel?
-8. Nếu cost của hash lưu trong DB lớn bất thường, vì sao phải validate trước KDF dù điều đó làm nhánh lỗi nhanh hơn?
-9. Khác biệt giữa việc dùng salt **cũ khi verify** và salt **mới khi rehash** là gì?
-10. Nên đánh giá một chênh lệch timing ở mạng internet bằng những dữ liệu và giả định nào?
-11. Vì sao constant-time compare không tăng độ an toàn trước offline password cracking khi dùng SHA-256 thuần?
-12. Vì sao cần bảo vệ cả password reset, MFA, session và chống DoS khi đã dùng verifier chuẩn?
+1. What class of leaks does constant-time comparison aim to prevent when comparing secret data?
+2. Why does `hmac.compare_digest` not guarantee an authentication API runs in constant time end to end?
+3. If an endpoint returns the same wrong-password message yet skips the KDF for missing accounts, what can leak?
+4. Why can a single dummy hash not mask all differences between legacy bcrypt and memory-hard Argon2id?
+5. How does Node.js `timingSafeEqual` behave when buffers have differing lengths, and what must the application do?
+6. Why should you not write custom Python/JavaScript loops and declare them constant-time?
+7. Why is adding random delay not proof that a timing side channel has been eliminated?
+8. If a DB hash declares an abnormally large cost, why must it be validated before the KDF even though that makes the error branch faster?
+9. What is the difference between reusing the **old salt on verify** and generating a **new salt on rehash**?
+10. What data and assumptions are needed to evaluate a timing discrepancy over the Internet?
+11. Why does constant-time compare not improve security against offline password cracking when using plain SHA-256?
+12. Why must password resets, MFA, sessions, and anti-DoS still be protected even when using a standard verifier?
 
-**Ghi nhớ:** *Constant-time* không phải thuộc tính tự lan từ một hàm sang cả hệ thống. Phép so sánh digest timing-safe có vai trò quan trọng, đặc biệt khi đối chiếu dữ liệu bí mật, nhưng **không che các nhánh lookup, parsing, cost KDF, MFA, DB, cache hoặc network**. Hãy dùng thư viện password hashing chuyên dụng với salt/cost phù hợp, chọn verifier đúng, phân tích timing theo threat model và kiểm thử nhiều tầng; đồng thời kiểm soát tài nguyên, ngăn liệt kê tài khoản, bảo vệ phiên và có kế hoạch nâng cấp hash an toàn.
+**Takeaway:** *Constant-time* is not a property that automatically propagates from one function to an entire system. Timing-safe digest comparison plays a vital role, especially when checking secret data, yet **it does not mask lookup, parsing, KDF cost, MFA, DB, cache, or network branches**. Use dedicated password-hashing libraries with proper salts/costs, choose the right verifier, analyze timing against a threat model, and test across layers; simultaneously bound resources, curb account enumeration, protect sessions, and plan safe hash upgrades.

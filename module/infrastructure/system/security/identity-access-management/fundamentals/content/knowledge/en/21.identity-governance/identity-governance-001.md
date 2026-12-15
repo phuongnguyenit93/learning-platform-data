@@ -1,171 +1,171 @@
-# Identity governance là gì?
+# What is Identity Governance?
 
-## 1. Từ đăng nhập thành công đến quyền truy cập có căn cứ
+## 1. From successful login to justified access
 
-Một người dùng đăng nhập bằng MFA thành công chỉ chứng minh rằng người đó đã vượt qua cơ chế xác thực được yêu cầu. Điều này chưa trả lời được vì sao họ có quyền xem dữ liệu lương, ai đã duyệt quyền đó, quyền còn cần thiết hay không và khi nào phải thu hồi.
+A user successfully logging in with MFA only proves that the person passed the required authentication mechanism. It does not answer why they have permission to view payroll data, who approved that permission, whether the permission is still needed, or when it must be revoked.
 
-**Identity governance**, hay quản trị danh tính và quyền truy cập, là tập hợp chính sách, trách nhiệm, quy trình và thông tin dùng để quyết định, giám sát và giải trình việc cấp, duy trì, thay đổi và thu hồi quyền của các danh tính.
+**Identity governance** is the set of policies, responsibilities, processes, and information used to decide, monitor, and account for granting, maintaining, changing, and revoking the permissions of identities.
 
-Trong phạm vi IAM, quản trị danh tính tập trung vào những câu hỏi:
+Within the scope of IAM, identity governance focuses on these questions:
 
-- Ai đang có quyền truy cập tài nguyên nào?
-- Quyền đó phục vụ nhiệm vụ hoặc mục đích gì?
-- Ai có thẩm quyền quyết định và chịu trách nhiệm về quyền đó?
-- Quyền có phù hợp với chính sách, mức rủi ro và nguyên tắc ít quyền nhất không?
-- Khi nhiệm vụ hoặc trạng thái danh tính thay đổi, quyền cần được điều chỉnh thế nào?
-- Có bằng chứng nào cho thấy quyết định đã được thực thi và còn hiệu lực?
+- Who currently has access to which resources?
+- What task or purpose does that permission serve?
+- Who has the authority to decide and be accountable for that permission?
+- Does the permission align with policy, risk level, and the principle of least privilege?
+- When tasks or identity status change, how should permissions be adjusted?
+- What evidence shows that the decision was executed and remains valid?
 
-Đối tượng có thể là nhân viên, nhà thầu, đối tác, khách hàng hoặc danh tính phi con người như tài khoản dịch vụ và workload. Phạm vi cụ thể phụ thuộc mô hình của tổ chức; các loại danh tính không nhất thiết dùng chung một quy trình phê duyệt.
+Subjects can be employees, contractors, partners, customers, or non-human identities such as service accounts and workloads. The specific scope depends on the organization's model; different identity types do not necessarily share the same approval workflow.
 
-Identity governance không phải một giao thức đăng nhập và cũng không chỉ là một sản phẩm phần mềm. Công cụ có thể tự động hóa việc thu thập quyền, phê duyệt và đối soát, nhưng tổ chức vẫn phải xác định ai được quyết định điều gì và dựa trên tiêu chí nào.
+Identity governance is not a login protocol, nor is it merely a software product. Tools can automate entitlement collection, approvals, and reconciliation, but the organization must still define who decides what and based on which criteria.
 
-## 2. Vấn đề mà identity governance giải quyết
+## 2. Problems that identity governance solves
 
-### 2.1. Quyền tích lũy theo thời gian
+### 2.1. Accumulated permissions over time
 
-Khi một nhân viên chuyển dự án, quyền mới có thể được cấp nhanh trong khi quyền cũ không được thu hồi. Sau nhiều lần thay đổi nhiệm vụ, người đó có một tập quyền lớn hơn nhu cầu hiện tại. Hiện tượng này thường được gọi là tích lũy quyền hoặc *privilege creep*.
+When an employee switches projects, new permissions may be granted quickly while old permissions are not revoked. After multiple task changes, that person accumulates a larger set of permissions than their current needs require. This phenomenon is commonly called permission accumulation or *privilege creep*.
 
-Một tài khoản vẫn hoạt động bình thường và chưa từng bị xâm phạm vẫn có thể mang quá nhiều quyền. Vì vậy, an toàn danh tính không chỉ là ngăn người lạ đăng nhập mà còn là kiểm soát quyền của những danh tính hợp lệ.
+An account that still operates normally and has never been compromised can still carry excessive permissions. Therefore, identity security is not only about preventing strangers from logging in, but also about controlling the permissions of legitimate identities.
 
-### 2.2. Không rõ ai sở hữu quyết định
+### 2.2. Unclear ownership of decisions
 
-Nhóm vận hành có thể biết cách thêm người dùng vào một nhóm nhưng không biết người đó có được phép duyệt thanh toán hay không. Quản lý trực tiếp biết nhiệm vụ của nhân viên nhưng có thể không hiểu ý nghĩa kỹ thuật của nhóm `FIN-AP-APPROVER`.
+The operations team may know how to add a user to a group, but not know whether that person is allowed to approve payments. A direct manager knows an employee's tasks, but may not understand the technical meaning of the group `FIN-AP-APPROVER`.
 
-Identity governance nối các góc nhìn này: quyền kỹ thuật cần có mô tả nghiệp vụ, người sở hữu và quy tắc phê duyệt rõ ràng. Người thực thi thao tác không mặc nhiên là người có quyền quyết định nghiệp vụ.
+Identity governance bridges these perspectives: technical permissions need clear business descriptions, owners, and approval rules. The person executing an operation is not automatically the person with authority to make business decisions.
 
-### 2.3. Có báo cáo nhưng thiếu căn cứ
+### 2.3. Reports exist without justification
 
-Danh sách tài khoản cho biết ai tồn tại trong ứng dụng. Danh sách nhóm cho biết một phần quyền kỹ thuật. Nhưng nếu không có ánh xạ và lịch sử quyết định, tổ chức vẫn khó giải thích vì sao một người có quyền tại một thời điểm cụ thể.
+An account list shows who exists in an application. A group list shows part of the technical permissions. However, without mappings and decision history, an organization still struggles to explain why a person had access at a specific point in time.
 
-Quản trị danh tính hướng tới việc nối được danh tính, tài khoản, quyền, lý do, người quyết định, thời hạn và kết quả thực thi thành một chuỗi có thể kiểm tra.
+Identity governance aims to connect the identity, account, permission, justification, decision-maker, validity period, and execution outcome into an auditable chain.
 
-## 3. Vị trí trong bức tranh IAM
+## 3. Place in the IAM landscape
 
-IAM là phạm vi rộng, bao gồm quản lý danh tính, xác thực, cấp quyền, phiên, liên kết danh tính và vòng đời truy cập. Identity governance bổ sung góc nhìn chính sách, trách nhiệm và giám sát cho các cơ chế đó.
+IAM is a broad domain encompassing identity management, authentication, authorization, sessions, identity federation, and access lifecycle. Identity governance adds policy, accountability, and oversight to those mechanisms.
 
-| Thành phần hoặc hoạt động | Câu hỏi chính | Quan hệ với identity governance |
+| Component or activity | Primary question | Relationship to identity governance |
 |---|---|---|
-| Xác thực, MFA | Ai đang cố truy cập và có đáp ứng yêu cầu xác thực không? | Cung cấp cơ chế nhận diện; không tự chứng minh quyền có lý do nghiệp vụ |
-| Phân quyền bằng RBAC, ABAC hoặc chính sách khác | Yêu cầu này có được phép thực hiện không? | Thực thi các quy tắc; governance quản lý căn cứ, trách nhiệm và việc rà soát những quy tắc, vai trò, thuộc tính đó |
-| SSO, liên kết danh tính | Làm thế nào sử dụng quan hệ tin cậy để đăng nhập vào nhiều ứng dụng? | Giúp kết nối truy cập; các quyền trong ứng dụng vẫn cần được quản trị |
-| Provisioning và deprovisioning | Làm thế nào tạo, cập nhật hoặc thu hồi tài khoản và quyền ở đích? | Thực thi các quyết định vòng đời và cung cấp kết quả để đối soát |
-| Quản lý truy cập đặc quyền | Làm thế nào kiểm soát việc sử dụng quyền có tác động cao? | Nhận chính sách, chủ sở hữu, điều kiện phê duyệt và thời hạn; bổ sung kiểm soát cho truy cập nhạy cảm |
-| Nhật ký và giám sát | Điều gì đã xảy ra, ở đâu và khi nào? | Cung cấp bằng chứng cho việc xem xét, điều tra và giải trình |
+| Authentication, MFA | Who is attempting to access, and do they meet authentication requirements? | Provides identification mechanisms; does not by itself prove permissions have business justification |
+| Authorization via RBAC, ABAC, or other policies | Is this request allowed to be performed? | Enforces rules; governance manages justification, accountability, and the review of those rules, roles, and attributes |
+| SSO, identity federation | How are trust relationships used to sign in to multiple applications? | Connects access; permissions within applications still require governance |
+| Provisioning and deprovisioning | How are accounts and permissions created, updated, or revoked at the target? | Executes lifecycle decisions and provides results for reconciliation |
+| Privileged access management | How is the use of high-impact permissions controlled? | Receives policies, owners, approval conditions, and validity periods; adds controls for sensitive access |
+| Logging and monitoring | What happened, where, and when? | Provides evidence for reviews, investigations, and accountability |
 
-Thuật ngữ **Identity Governance and Administration**, viết tắt **IGA**, nhấn mạnh việc kết hợp quản trị với quản trị vận hành danh tính và quyền. Ranh giới tính năng của từng giải pháp có thể khác nhau; không nên dùng tên gọi sản phẩm để thay thế việc xác định năng lực và trách nhiệm thực tế.
+The term **Identity Governance and Administration**, abbreviated **IGA**, emphasizes combining governance with the operational administration of identities and permissions. Feature boundaries vary across solutions; product names should not replace defining actual capabilities and responsibilities.
 
-Một hệ thống xác thực mạnh vẫn có thể có governance yếu nếu quyền được cấp tùy ý. Ngược lại, một quy trình phê duyệt chặt chẽ chưa đủ bảo vệ dữ liệu nếu ứng dụng không thực thi đúng quyền đã quyết định.
+A system with strong authentication can still have weak governance if permissions are granted arbitrarily. Conversely, a strict approval workflow is not enough to protect data if the application does not properly enforce the decided permissions.
 
-## 4. Những đối tượng cần hiểu rõ
+## 4. Core entities to understand
 
-### 4.1. Danh tính và tài khoản
+### 4.1. Identities and accounts
 
-**Danh tính** biểu diễn chủ thể trong một phạm vi quản lý. **Tài khoản** là biểu diễn mà chủ thể sử dụng tại một hệ thống cụ thể. Một nhân viên có thể gắn với tài khoản SSO, tài khoản quản trị riêng và tài khoản tại nhiều ứng dụng.
+An **identity** represents a subject within a management scope. An **account** is the representation that the subject uses on a specific system. An employee may be associated with an SSO account, a separate administrative account, and accounts across multiple applications.
 
-Không nên đồng nhất địa chỉ email với định danh ổn định trong mọi hệ thống. Email có thể đổi hoặc được cấp lại. Governance cần ánh xạ đủ tin cậy để biết tài khoản nào thuộc chủ thể nào, trong tenant nào và theo quan hệ nào.
+An email address should not be treated as a stable identifier across every system. Emails can change or be reassigned. Governance needs sufficiently reliable mapping to know which account belongs to which subject, in which tenant, and under which relationship.
 
-Tài khoản không xác định được chủ sở hữu là một khoảng trống cần xử lý. Với tài khoản dịch vụ, chủ sở hữu thường là nhóm hoặc người chịu trách nhiệm cho ứng dụng, kèm mục đích sử dụng và vòng đời tương ứng.
+An account without an identified owner is a gap that must be addressed. For service accounts, the owner is typically the team or person accountable for the application, along with its purpose and corresponding lifecycle.
 
-### 4.2. Quyền kỹ thuật và quyền có ý nghĩa nghiệp vụ
+### 4.2. Technical permissions and business-meaningful permissions
 
-Một *entitlement* là đơn vị quyền mà hệ thống có thể quản lý, chẳng hạn membership của nhóm, application role hoặc một quyền trực tiếp. Đơn vị này cần được diễn giải thành khả năng cụ thể mà người ra quyết định hiểu được.
+An *entitlement* is a unit of access that a system can manage, such as group membership, an application role, or a direct permission. This unit needs to be translated into concrete capabilities that decision-makers can understand.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Đối tượng | Biểu diễn kỹ thuật | Ý nghĩa cần trình bày cho người duyệt |
+| Entity | Technical representation | Meaning to present to approvers |
 |---|---|---|
-| Nhân viên Minh | `subject-1042` | Nhân viên phụ trách đối soát chi phí của nhóm A |
-| Tài khoản ứng dụng | `expense:user-803` | Tài khoản của Minh trong ứng dụng chi phí |
-| Quyền | `expense.report.read` | Xem báo cáo chi phí trong phạm vi được cấp |
-| Vai trò | `expense-reviewer` | Tập quyền phục vụ công việc rà soát chi phí theo định nghĩa vai trò |
-| Ràng buộc | `department = A` | Chỉ truy cập dữ liệu thuộc phạm vi bộ phận A theo chính sách |
+| Employee Minh | `subject-1042` | Employee responsible for expense reconciliation for team A |
+| Application account | `expense:user-803` | Minh's account in the expense application |
+| Permission | `expense.report.read` | View expense reports within the granted scope |
+| Role | `expense-reviewer` | Set of permissions for reviewing expenses according to the role definition |
+| Constraint | `department = A` | Access only data belonging to department A per policy |
 
-Một vai trò có tên dễ hiểu chưa chắc có nội dung phù hợp. Nếu vai trò bao gồm cả quyền duyệt thanh toán ngoài nhu cầu của người nhận, việc phê duyệt vai trò vẫn tạo ra quyền dư thừa.
+A role with an understandable name does not guarantee appropriate contents. If a role also includes payment approval permissions beyond the recipient's needs, approving the role still creates excessive permissions.
 
-### 4.3. Quyền hiệu lực có thể đến từ nhiều đường
+### 4.3. Effective permissions can come from multiple paths
 
-Quyền của một chủ thể có thể đến từ nhóm lồng nhau, vai trò, thuộc tính, cấp trực tiếp hoặc quan hệ kế thừa trên tài nguyên. Bỏ một membership chưa chắc loại bỏ quyền nếu vẫn còn đường cấp khác.
+A subject's permissions can come from nested groups, roles, attributes, direct assignments, or inheritance relationships on resources. Removing one membership does not necessarily remove the permission if another grant path remains.
 
-Governance cần phân biệt:
+Governance needs to distinguish:
 
-- **Quyền được yêu cầu:** chủ thể hoặc người đại diện muốn nhận gì.
-- **Quyền được phê duyệt:** quyết định cho phép cấp gì, theo điều kiện nào.
-- **Quyền thực tế:** những gì được quan sát tại hệ thống đích.
-- **Quyền hiệu lực:** khả năng truy cập hình thành khi áp dụng các chính sách và quan hệ liên quan tại một thời điểm, trong một ngữ cảnh.
+- **Requested access:** what the subject or requester wants to receive.
+- **Approved access:** the decision specifying what is allowed to be granted, and under what conditions.
+- **Actual (observed) access:** what is observed on the target system.
+- **Effective access:** the resulting access capability formed when applying relevant policies and relationships at a given time and in a given context.
 
-Các tập thông tin này có liên quan nhưng không luôn giống nhau. Sai lệch có thể xuất phát từ connector lỗi, cấp quyền ngoài quy trình hoặc cách tổng hợp quyền tại đích.
+These datasets are related but not always identical. Discrepancies can arise from faulty connectors, out-of-band provisioning, or how permissions are aggregated at the target.
 
-## 5. Vòng đời quản trị quyền
+## 5. The access governance lifecycle
 
-Identity governance là hoạt động liên tục. Phê duyệt lúc đầu chỉ là một phần của vòng đời.
+Identity governance is a continuous activity. Initial approval is only one part of the lifecycle.
 
 ```mermaid
 flowchart TD
-    A[Nhu cầu công việc hoặc thay đổi danh tính] --> B[Đánh giá chính sách và rủi ro]
-    B --> C[Phê duyệt hoặc từ chối]
-    C --> D[Thực thi quyết định tại hệ thống đích]
-    D --> E[Xác nhận và đối soát quyền thực tế]
-    E --> F[Rà soát nhu cầu và điều kiện duy trì]
-    F --> G[Giữ lại, điều chỉnh hoặc thu hồi]
+    A[Business need or identity change] --> B[Policy and risk evaluation]
+    B --> C[Approve or deny]
+    C --> D[Execute decision on target system]
+    D --> E[Confirm and reconcile actual access]
+    E --> F[Review ongoing need and retention conditions]
+    F --> G[Retain, adjust, or revoke]
     G --> D
 ```
 
-### 5.1. Xác định nhu cầu và chính sách
+### 5.1. Identifying needs and policies
 
-Quyền có thể được phát sinh từ yêu cầu riêng hoặc được cấp theo chính sách cho một nhóm đối tượng phù hợp. Ví dụ, nhân viên của một bộ phận được cấp quyền dùng công cụ cộng tác cơ bản khi quan hệ lao động có hiệu lực.
+Permissions can originate from an individual request or be granted by policy to an eligible group. For example, employees in a department are granted access to basic collaboration tools when their employment relationship takes effect.
 
-Tự động cấp không có nghĩa là không cần quản trị. Chính sách tự động vẫn phải có người sở hữu, dữ liệu đầu vào đáng tin cậy, phạm vi và điều kiện thu hồi.
+Automated provisioning does not mean governance is unnecessary. Automated policies must still have an owner, trustworthy input data, a defined scope, and revocation conditions.
 
-### 5.2. Đánh giá và quyết định
+### 5.2. Evaluation and decision
 
-Quyết định có thể xét nhiệm vụ hiện tại, độ nhạy cảm của dữ liệu, phạm vi tài nguyên, thời hạn và những quyền khác mà chủ thể đã có. Với quyền có rủi ro cao, tổ chức có thể yêu cầu các bên có thẩm quyền khác nhau cùng xem xét.
+Decisions may consider current tasks, data sensitivity, resource scope, validity period, and other permissions the subject already holds. For high-risk permissions, an organization may require multiple authorized parties to review together.
 
-Một kiểm soát thường gặp là **separation of duties**, hay phân tách nhiệm vụ. Chẳng hạn, tổ chức có thể quy định người tạo một lệnh chi không được tự duyệt chính lệnh chi đó. Đây có thể là kiểm soát theo hành động hoặc theo tổ hợp quyền; cách áp dụng phải thể hiện đúng quy tắc nghiệp vụ.
+A common control is **separation of duties**. For example, an organization may specify that the person who creates a payment order cannot approve that same payment order. This can be a control on actions or on permission combinations; the implementation must accurately reflect the business rule.
 
-Phê duyệt không phải một nút bấm hình thức. Người duyệt cần hiểu quyền được cấp, lý do cần quyền và điều kiện mà mình đang chấp nhận.
+Approval is not a rubber-stamp button. Approvers need to understand the permission being granted, the reason it is needed, and the conditions they are accepting.
 
-### 5.3. Thực thi và đối soát
+### 5.3. Execution and reconciliation
 
-Sau phê duyệt, hệ thống provisioning hoặc nhóm vận hành cấp quyền tại đích. Governance phải theo dõi kết quả thay vì coi trạng thái “đã duyệt” là bằng chứng “đã cấp đúng”.
+After approval, the provisioning system or operations team grants the permission on the target. Governance must track the result rather than treating an "approved" status as proof of "properly provisioned".
 
-Tương tự, một yêu cầu thu hồi chưa hoàn tất chỉ vì đã tạo ticket. Cần xác nhận trạng thái tại đích và xử lý lỗi, kể cả khi lỗi nằm ngoài công cụ governance.
+Similarly, a revocation request is not complete merely because a ticket was created. The state at the target must be verified and errors handled, even when the failure occurs outside the governance tool.
 
-### 5.4. Rà soát và thu hồi
+### 5.4. Review and revocation
 
-Quyền cần được đánh giá lại khi chủ thể chuyển việc, dự án kết thúc, hợp đồng hết hạn hoặc xuất hiện sự kiện rủi ro. Rà soát định kỳ bổ sung khả năng phát hiện những quyền không còn phù hợp nhưng chưa được điều chỉnh theo sự kiện.
+Permissions must be re-evaluated when a subject changes jobs, a project ends, a contract expires, or a risk event occurs. Periodic reviews add the ability to detect permissions that are no longer appropriate but were not adjusted by event-driven flows.
 
-Một đợt rà soát quyền thường yêu cầu người có trách nhiệm quyết định giữ, đổi hoặc bỏ quyền dựa trên thông tin hiện hành. Việc hoàn thành đợt rà soát phải bao gồm theo dõi các quyết định cần thực thi, không chỉ đếm số câu trả lời đã nhận.
+An access review campaign typically requires accountable reviewers to decide to retain, modify, or remove permissions based on current information. Completing a review must include tracking the decisions that require execution, not merely counting responses received.
 
-## 6. Ai chịu trách nhiệm?
+## 6. Who is accountable?
 
-Không có một bộ phận duy nhất tự quyết định đúng mọi loại quyền. Cần xác định trách nhiệm theo phạm vi tài nguyên và nghiệp vụ.
+No single department can independently make the right decision for every type of permission. Accountability must be defined by resource and business scope.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 |---|---|
-| Chủ sở hữu ứng dụng hoặc dữ liệu | Giải thích quyền, xác định rủi ro và tiêu chí cho phép truy cập trong phạm vi sở hữu |
-| Quản lý hoặc người phụ trách công việc | Xác nhận nhu cầu và quan hệ của người được cấp quyền với nhiệm vụ |
-| Nhóm IAM hoặc quản trị nền tảng | Quản lý ánh xạ, tích hợp và cơ chế thực thi, theo dõi lỗi đồng bộ |
-| Nhóm an toàn thông tin | Xây dựng hoặc phối hợp xây dựng chính sách kiểm soát, theo dõi rủi ro và ngoại lệ |
-| Người rà soát quyền | Đánh giá quyền được giao rà soát với thông tin và thẩm quyền phù hợp |
-| Bên kiểm tra độc lập | Xem xét thiết kế và bằng chứng vận hành của các kiểm soát trong phạm vi được giao |
+| Application or data owner | Explain permissions, determine risk, and define access criteria within owned scope |
+| Manager or work supervisor | Confirm business need and the recipient's relationship to the task |
+| IAM or platform administration team | Manage mappings, integrations, and enforcement mechanisms; monitor sync errors |
+| Information security team | Establish or co-develop control policies; monitor risks and exceptions |
+| Access reviewer | Evaluate assigned permissions with appropriate information and authority |
+| Independent auditor / assessor | Examine design and operational evidence of controls within assigned scope |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng trách nhiệm vẫn cần được nêu rõ. Những tổ hợp có nguy cơ tự đề nghị, tự duyệt và tự thực thi quyền nhạy cảm cần được xem xét theo chính sách phân tách nhiệm vụ.
+One person may hold multiple roles in a small organization, but responsibilities must still be clearly stated. Combinations that risk self-requesting, self-approving, and self-executing sensitive permissions must be evaluated under separation of duties policy.
 
-Nguồn dữ liệu có thẩm quyền cũng phải được xác định theo từng thuộc tính. Hệ thống nhân sự có thể quyết định trạng thái nhân viên, trong khi chủ dự án quyết định thời hạn tham gia dự án. Không nên mặc định một nguồn duy nhất đúng cho mọi danh tính và mọi loại thông tin.
+Authoritative data sources must also be defined per attribute. The HR system may determine employee status, while a project owner determines project participation dates. A single source should not be assumed authoritative for every identity and every type of information.
 
-## 7. Ví dụ: quyền tạm thời để rà soát chi phí
+## 7. Example: temporary access for expense review
 
-Minh làm việc ở bộ phận A và cần xem báo cáo chi phí để đối soát một dự án trong hai tuần. Yêu cầu chỉ bao gồm xem báo cáo của dự án đó, không bao gồm sửa chứng từ hoặc duyệt thanh toán.
+Minh works in department A and needs to view expense reports to reconcile a project for two weeks. The request includes only viewing reports for that project, not editing vouchers or approving payments.
 
-Một luồng governance có thể diễn ra như sau:
+A governance flow may proceed as follows:
 
-1. Minh chọn quyền có mô tả rõ, nêu mục đích, dự án và thời hạn. Hệ thống xác định đúng danh tính cùng tài khoản đích.
-2. Chính sách kiểm tra phạm vi quyền và các điều kiện bắt buộc. Người quản lý xác nhận nhu cầu; chủ sở hữu dữ liệu quyết định quyền theo thẩm quyền được tổ chức quy định.
-3. Sau phê duyệt, connector cấp quyền xem đúng phạm vi. Hệ thống ghi nhận việc thực thi và đối chiếu quyền thực tế ở ứng dụng.
-4. Nếu Minh chuyển khỏi dự án trước ngày hết hạn, thay đổi này kích hoạt đánh giá và thu hồi sớm theo chính sách. Nếu không có thay đổi, quyền hết hiệu lực theo thời hạn đã duyệt.
-5. Kết quả thu hồi được xác minh. Bằng chứng cho biết ai đã quyết định, phạm vi nào đã cấp, khi nào quyền có hiệu lực và khi nào quyền được bỏ.
+1. Minh selects a permission with a clear description, stating the purpose, project, and duration. The system identifies the correct identity and target account.
+2. Policy checks the permission scope and mandatory prerequisites. The manager confirms the business need; the data owner decides on the permission according to organizationally defined authority.
+3. After approval, the connector grants read access with the exact scope. The system records execution and reconciles actual permissions in the application.
+4. If Minh leaves the project before the expiration date, this change triggers evaluation and early revocation per policy. If there is no change, the permission expires according to the approved validity period.
+5. The revocation outcome is verified. Evidence shows who decided, what scope was granted, when the permission took effect, and when it was removed.
 
-Một bản ghi minh họa có thể chứa:
+An illustrative record might contain:
 
 ```yaml
 requestId: req-2048
@@ -173,55 +173,55 @@ subjectId: subject-1042
 targetAccountId: expense-user-803
 entitlement: expense.report.read
 scope: project-example
-businessReason: Đối soát chi phí dự án
+businessReason: Project expense reconciliation
 approvalDecision: APPROVED
 grantResult: CONFIRMED
-validity: Hai tuần theo quyết định đã duyệt
+validity: Two weeks per approved decision
 revocationResult: NOT_YET_DUE
 ```
 
-Đây là ví dụ dữ liệu để hiểu mô hình, không phải schema chuẩn của một giao thức. Trong triển khai thực tế, cần thời điểm có hiệu lực và hết hạn rõ ràng, định danh người quyết định, dấu thời gian cùng lịch sử thay đổi. Trạng thái phê duyệt và trạng thái thực thi phải được lưu sao cho không làm mất các diễn biến trước đó.
+This is a data example to illustrate the model, not a standard schema for any protocol. In a real implementation, explicit effective and expiration timestamps, decision-maker identifiers, timestamps, and change history are required. Approval state and execution state must be stored so previous events are not overwritten or lost.
 
-Nếu Minh đăng nhập bằng MFA nhưng được cấp nhầm quyền quản trị toàn ứng dụng, xác thực có thể vẫn hoạt động đúng trong khi governance và việc thực thi phạm vi quyền đã thất bại.
+If Minh logs in with MFA but is mistakenly granted application-wide administrative permissions, authentication may still work properly while governance and permission scope enforcement have failed.
 
-## 8. Bằng chứng cần đủ để tái hiện quyết định
+## 8. Evidence must be sufficient to reconstruct decisions
 
-Một ảnh chụp danh sách quyền hiện tại không luôn trả lời được câu hỏi ai có quyền tại thời điểm xảy ra một sự việc trong quá khứ. Muốn giải trình, cần nối được lịch sử danh tính, quyết định và kết quả thực thi theo thời gian.
+A snapshot of the current entitlement list does not always answer who had access at the time a past event occurred. For accountability, identity history, decisions, and execution outcomes must be linked over time.
 
-Những thông tin hữu ích gồm:
+Useful information includes:
 
-- Định danh chủ thể, tài khoản, tenant và tài nguyên trong phạm vi liên quan.
-- Quyền, phạm vi, nguồn cấp và thời hạn đã quyết định.
-- Lý do nghiệp vụ, người hoặc chính sách ra quyết định và các điều kiện kèm theo.
-- Thời điểm yêu cầu, phê duyệt, áp dụng và xác minh.
-- Các thay đổi, lần rà soát, ngoại lệ và quyết định thu hồi sau đó.
-- Sai lệch giữa trạng thái mong muốn và trạng thái đích, cùng cách xử lý.
+- Identifiers of the subject, account, tenant, and resources within relevant scope.
+- Decided permission, scope, grant source, and validity period.
+- Business justification, decision-maker or policy, and attached conditions.
+- Timestamps for request, approval, application, and verification.
+- Subsequent changes, reviews, exceptions, and revocation decisions.
+- Discrepancies between desired state and target state, along with remediation.
 
-Nhật ký không nên chứa mật khẩu, token hoặc bí mật của credential. Quyền đọc và sửa bằng chứng cũng cần được kiểm soát để người thực hiện thay đổi không thể tùy ý sửa lịch sử nhằm che giấu thao tác.
+Logs should not contain passwords, tokens, or credential secrets. Permissions to read and modify evidence must also be controlled so those performing changes cannot arbitrarily alter history to conceal actions.
 
-Việc có bằng chứng hỗ trợ kiểm tra và giải trình; nó không tự động chứng minh mọi chính sách đều đúng hoặc mọi yêu cầu bên ngoài đều đã được đáp ứng. Trước hết phải xác định kiểm soát nào cần chứng minh và bằng chứng nào thực sự liên quan tới kiểm soát đó.
+Having evidence supports inspection and accountability; it does not automatically prove every policy is correct or every external requirement has been met. First, one must identify which control needs to be proven and which evidence is genuinely relevant to that control.
 
-## 9. Ngoại lệ cũng cần được quản trị
+## 9. Exceptions must also be governed
 
-Một nhu cầu đặc biệt có thể chưa phù hợp với vai trò hoặc quy tắc thông thường. Nếu tổ chức chấp nhận ngoại lệ, cần ghi rõ người có thẩm quyền chấp nhận, lý do, phạm vi, rủi ro, biện pháp kiểm soát bổ sung và thời điểm xem xét lại hoặc hết hạn.
+A special need may not fit standard roles or rules. If an organization accepts an exception, it must record the authorized approver, justification, scope, risk, compensating controls, and review or expiration date.
 
-Ngoại lệ không nên trở thành quyền vĩnh viễn chỉ vì chưa có ai quay lại kiểm tra. Đối với truy cập khẩn cấp, quy trình có thể khác quy trình thông thường nhưng vẫn cần giới hạn, theo dõi và xem xét sau khi sử dụng theo chính sách đã định.
+Exceptions must not become permanent permissions merely because no one came back to check. For emergency access, the workflow may differ from normal processes, but it still requires limits, monitoring, and post-use review under defined policy.
 
-Tài khoản dịch vụ cũng không phải ngoại lệ mặc định. Nếu không có người đăng nhập tương tác để phê duyệt mỗi lần, vẫn cần chủ sở hữu, mục đích, phạm vi quyền và tín hiệu vòng đời để biết khi nào phải thay đổi hoặc thu hồi.
+Service accounts are also not exceptions by default. Even without an interactive human login to approve each time, they still require an owner, purpose, permission scope, and lifecycle signals to know when changes or revocations are needed.
 
-## 10. Đánh giá hiệu quả và tránh các nhầm lẫn phổ biến
+## 10. Measuring effectiveness and avoiding common misconceptions
 
-Một chương trình governance có giá trị khi quyền thực tế phù hợp hơn với nhu cầu và sai lệch được phát hiện, xử lý có trách nhiệm. Số lượng yêu cầu phê duyệt tự nó không phản ánh kết quả đó.
+A governance program provides value when actual permissions better match needs and discrepancies are detected and addressed responsibly. The volume of approval requests alone does not reflect that outcome.
 
-Các chỉ số có thể theo dõi gồm tỷ lệ quyền có chủ sở hữu và mô tả rõ, số tài khoản chưa ánh xạ được, quyền quá hạn chưa thu hồi, độ trễ thực thi quyết định thu hồi, sai lệch tìm thấy khi đối soát và số quyết định rà soát còn chờ thực thi. Cần định nghĩa phạm vi và cách đo trước khi so sánh các số liệu.
+Trackable metrics include the percentage of permissions with clear owners and descriptions, unmapped accounts, overdue unrevoked permissions, revocation execution latency, discrepancies found during reconciliation, and pending review decisions awaiting execution. Scope and measurement definitions must be established before comparing metrics.
 
-| Nhầm lẫn | Cách hiểu phù hợp hơn |
+| Misconception | Better perspective |
 |---|---|
-| Có SSO và MFA là đã quản trị quyền đầy đủ | SSO và MFA giải quyết các phần của truy cập; căn cứ nghiệp vụ và vòng đời quyền vẫn cần được quản lý |
-| Đã duyệt là đã cấp đúng | Cần xác nhận việc thực thi và phạm vi quyền thực tế tại đích |
-| Có RBAC thì không cần rà soát | Vai trò, membership và nội dung vai trò đều có thể trở nên không còn phù hợp |
-| Chỉ cần chụp danh sách quyền vào kỳ kiểm tra | Cần theo dõi thay đổi và bằng chứng theo thời gian, không chỉ trạng thái tại một thời điểm |
-| Quyền do quản trị viên cấp trực tiếp nằm ngoài governance | Đó là một nguồn cấp cần được quan sát, đối soát và xử lý theo chính sách |
-| Identity governance chỉ dành cho con người | Danh tính dịch vụ và workload cũng có quyền, chủ sở hữu và vòng đời cần được quản trị |
+| Having SSO and MFA means access is fully governed | SSO and MFA address parts of access; business justification and permission lifecycle still require management |
+| Approved means properly provisioned | Execution and actual permission scope at the target must be verified |
+| Having RBAC removes the need for reviews | Roles, memberships, and role contents can all become inappropriate over time |
+| Only taking a permission snapshot at audit time is enough | Changes and evidence must be tracked over time, not just state at a single point |
+| Permissions granted directly by administrators fall outside governance | That is a grant source that must be observed, reconciled, and handled per policy |
+| Identity governance is only for humans | Service identities and workloads also have permissions, owners, and lifecycles requiring governance |
 
-Identity governance gắn quyền kỹ thuật với mục đích, thẩm quyền quyết định và trách nhiệm theo thời gian. Một quyền được quản trị tốt phải có thể giải thích vì sao tồn tại, xác minh đang được thực thi trong phạm vi nào và điều chỉnh hoặc thu hồi khi căn cứ cấp quyền không còn đúng.
+Identity governance binds technical permissions to purpose, decision authority, and accountability over time. Well-governed access must be explainable as to why it exists, verifiable in the scope it is enforced, and adjusted or revoked when the basis for granting it no longer holds.

@@ -1,95 +1,95 @@
-# Application asset
+# Application Asset
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể xác định tài sản của một ứng dụng, phân biệt các nhóm tài sản cần quản lý, xây dựng hồ sơ kiểm kê có chủ sở hữu, phân loại theo giá trị và mức độ phơi lộ, đồng thời duy trì mối liên hệ giữa tài sản, dữ liệu, danh tính, dịch vụ phụ thuộc và điểm vào. Bạn sẽ biết cách tìm tài sản từ nhiều nguồn, xử lý tài sản chưa rõ chủ sở hữu và ưu tiên bảo vệ những thành phần có ảnh hưởng lớn đến hoạt động của ứng dụng.
+After this lesson, you will be able to identify the assets of an application, distinguish the asset categories that need management, build inventory records with clear ownership, classify assets by value and exposure, and maintain links between assets, data, identities, dependent services, and entry points. You will learn how to discover assets from multiple sources, handle assets with unknown owners, and prioritize protecting components that have a major impact on application operations.
 
-## 1. Application asset là gì?
+## 1. What is an application asset?
 
-**Application asset** là bất kỳ thành phần, tài nguyên, dữ liệu hoặc năng lực nào được ứng dụng sử dụng, tạo ra, xử lý hay phụ thuộc vào, và nếu bị truy cập, thay đổi, gián đoạn hoặc lạm dụng có thể ảnh hưởng đến tính bảo mật hoặc hoạt động của ứng dụng.
+An **application asset** is any component, resource, data, or capability that an application uses, generates, processes, or depends on, and whose unauthorized access, modification, disruption, or misuse could affect the security or operation of the application.
 
-Tài sản ứng dụng không chỉ là mã nguồn hay máy chủ đang chạy chương trình. Một ứng dụng hiện đại có thể phụ thuộc vào API, danh tính, cơ sở dữ liệu, dịch vụ cloud, hàng đợi, kho tệp, pipeline triển khai, thư viện bên thứ ba và nhà cung cấp. Những thành phần này đều có thể tạo điểm vào hoặc mở đường đến dữ liệu và chức năng quan trọng.
+Application assets are not limited to source code or the servers running the program. A modern application may depend on APIs, identities, databases, cloud services, queues, file stores, deployment pipelines, third-party libraries, and vendors. All of these components can create entry points or open paths to critical data and functionality.
 
-Ví dụ về các nhóm tài sản:
+Examples of asset categories:
 
-- **Thành phần ứng dụng:** website, ứng dụng di động, backend, microservice, worker, serverless function, thư viện nội bộ và giao diện quản trị.
-- **API và giao diện tích hợp:** endpoint công khai, API nội bộ, webhook, API gateway, OAuth client, kết nối đối tác và giao diện quản trị.
-- **Dữ liệu:** dữ liệu khách hàng, hồ sơ giao dịch, tệp tải lên, dữ liệu phân tích, bản sao lưu, log và dữ liệu cấu hình.
-- **Danh tính và bí mật:** tài khoản người dùng, tài khoản quản trị, service account, workload identity, token, khóa API, chứng thư và secret.
-- **Hạ tầng chạy ứng dụng:** máy ảo, container, Kubernetes cluster, database service, object storage, DNS, load balancer, network rule và môi trường cloud.
-- **Chuỗi cung ứng và triển khai:** repository, dependency, container image, artifact registry, build runner, pipeline CI/CD, hệ thống ký mã và cấu hình IaC.
-- **Dịch vụ và nhà cung cấp:** dịch vụ thanh toán, gửi email, xác thực, phân tích, lưu trữ hoặc hỗ trợ vận hành mà ứng dụng phụ thuộc.
+- **Application components:** websites, mobile apps, backends, microservices, workers, serverless functions, internal libraries, and administrative interfaces.
+- **APIs and integration interfaces:** public endpoints, internal APIs, webhooks, API gateways, OAuth clients, partner connections, and admin interfaces.
+- **Data:** customer data, transaction records, uploaded files, analytics data, backups, logs, and configuration data.
+- **Identities and secrets:** user accounts, admin accounts, service accounts, workload identities, tokens, API keys, certificates, and secrets.
+- **Application runtime infrastructure:** virtual machines, containers, Kubernetes clusters, database services, object storage, DNS, load balancers, network rules, and cloud environments.
+- **Supply chain and deployment:** repositories, dependencies, container images, artifact registries, build runners, CI/CD pipelines, code-signing systems, and IaC configurations.
+- **Services and vendors:** payment, email delivery, authentication, analytics, storage, or operational support services that the application depends on.
 
-Một thành phần có thể vừa là tài sản độc lập vừa là một phần của tài sản lớn hơn. Chẳng hạn, một API có thể được xem là tài sản vì nó cung cấp chức năng và xử lý dữ liệu; đồng thời nó cũng là một điểm vào của ứng dụng. Một service account là tài sản danh tính và là điều kiện để workload truy cập database hoặc dịch vụ cloud.
+A component can be both a standalone asset and part of a larger asset. For example, an API can be treated as an asset because it provides functionality and processes data; at the same time, it is an entry point of the application. A service account is an identity asset and a prerequisite for a workload to access a database or cloud service.
 
-Khi kiểm kê, hãy nhìn tài sản theo vai trò và tác động của nó. Một thư viện có thể không chạy như một dịch vụ riêng nhưng vẫn có ảnh hưởng lớn nếu được đóng gói vào mọi bản phát hành. Một pipeline CI/CD không phục vụ người dùng trực tiếp nhưng có thể thay đổi mã chạy trên production, vì vậy nó có mức độ quan trọng cao.
+When inventorying, view each asset by its role and impact. A library may not run as a separate service yet still carry major impact if bundled into every release. A CI/CD pipeline does not serve end users directly but can alter code running in production, making its criticality high.
 
-## 2. Vì sao phải kiểm kê và gán chủ sở hữu?
+## 2. Why inventory and assign ownership?
 
-Không thể bảo vệ có hệ thống những thành phần mà tổ chức không biết mình đang sử dụng. Kiểm kê tài sản giúp trả lời ứng dụng gồm những gì, nằm ở đâu, ai chịu trách nhiệm, dữ liệu nào được xử lý, kết nối đến đâu và điều gì sẽ xảy ra nếu một thành phần bị xâm nhập hoặc ngừng hoạt động.
+You cannot systematically protect components that the organization does not know it is using. Asset inventory answers what the application consists of, where components live, who is accountable, what data is processed, what connects where, and what happens if a component is compromised or goes down.
 
-Một danh mục tài sản có chất lượng hỗ trợ nhiều hoạt động bảo mật:
+A high-quality asset catalog supports multiple security activities:
 
-- **Xác định bề mặt tấn công:** tìm các tài sản có thể tiếp cận từ Internet, đối tác, mạng nội bộ hoặc danh tính workload.
-- **Ưu tiên xử lý lỗ hổng:** biết thành phần bị ảnh hưởng có đang hoạt động, xử lý dữ liệu nhạy cảm hay có quyền đến tài sản quan trọng không.
-- **Kiểm soát quyền:** tìm tài khoản, token, khóa và dịch vụ có quyền rộng hoặc không còn người chịu trách nhiệm.
-- **Đánh giá thay đổi:** biết một API mới, bucket mới hoặc dependency mới tác động đến ứng dụng và đường dữ liệu nào.
-- **Phản ứng sự cố:** xác định chủ sở hữu, phụ thuộc, môi trường và tài sản cần cô lập, thu hồi credential hoặc khôi phục.
-- **Quản lý vòng đời:** loại bỏ tài nguyên không còn dùng, tránh để lại endpoint, tài khoản, DNS, bản sao dữ liệu hoặc secret mồ côi.
+- **Mapping the attack surface:** finding assets reachable from the Internet, partners, internal networks, or workload identities.
+- **Prioritizing vulnerability remediation:** knowing whether an affected component is active, processes sensitive data, or holds access to critical assets.
+- **Controlling permissions:** finding accounts, tokens, keys, and services with broad permissions or no accountable owner.
+- **Assessing changes:** understanding how a new API, new bucket, or new dependency affects the application and data paths.
+- **Incident response:** identifying owners, dependencies, environments, and assets that must be isolated, have credentials revoked, or be recovered.
+- **Lifecycle management:** decommissioning unused resources to avoid leaving orphaned endpoints, accounts, DNS records, data copies, or secrets.
 
-Nếu không có chủ sở hữu, phát hiện bảo mật có thể không được xử lý, quyền có thể tồn tại vô thời hạn và tài nguyên không còn cần thiết có thể tiếp tục bị phơi lộ. Gán chủ sở hữu giúp một người hoặc một nhóm có trách nhiệm xác nhận thông tin, quyết định cách xử lý và duy trì kiểm soát trong suốt vòng đời tài sản.
+Without an owner, security findings may go unaddressed, permissions may persist indefinitely, and unneeded resources may remain exposed. Assigning an owner makes a specific person or team accountable for verifying information, deciding remediation, and maintaining controls throughout the asset lifecycle.
 
-## 3. Phân biệt các vai trò sở hữu
+## 3. Distinguishing ownership roles
 
-Trong một tổ chức, một tài sản có thể liên quan đến nhiều vai trò. Không nên gom tất cả trách nhiệm vào một nhãn “owner” mà không giải thích người đó phải làm gì.
+Within an organization, a single asset can involve several roles. Do not lump all responsibilities under one "owner" label without explaining what that person must do.
 
-| Vai trò | Trách nhiệm chính | Ví dụ |
+| Role | Primary responsibility | Example |
 |---|---|---|
-| Chủ sở hữu nghiệp vụ (*business owner*) | Chịu trách nhiệm về mục đích, giá trị, mức độ quan trọng và tác động kinh doanh | Chủ sản phẩm thanh toán |
-| Chủ sở hữu kỹ thuật/dịch vụ (*technical or service owner*) | Duy trì vận hành, cấu hình, cập nhật, xử lý lỗi và kiểm soát kỹ thuật | Nhóm vận hành Orders API |
-| Chủ sở hữu dữ liệu (*data owner*) | Xác định phân loại, mục đích sử dụng, quyền truy cập và yêu cầu lưu giữ dữ liệu | Người phụ trách dữ liệu khách hàng |
-| Người quản lý/vận hành tài sản (*custodian/operator*) | Thực hiện các thao tác vận hành theo chính sách và hướng dẫn của chủ sở hữu | Nhóm cloud platform quản lý database |
-| Nhóm bảo mật (*security*) | Đưa ra tiêu chuẩn, tư vấn rủi ro, rà soát kiểm soát và hỗ trợ xử lý sự cố | Security engineering |
+| Business owner | Accountable for purpose, value, criticality, and business impact | Payments product owner |
+| Technical or service owner | Maintains operations, configuration, updates, bug fixes, and technical controls | Orders API operations team |
+| Data owner | Defines classification, intended use, access permissions, and data retention requirements | Customer data lead |
+| Custodian/operator | Performs operational tasks according to policies and owner guidance | Cloud platform team managing the database |
+| Security team | Sets standards, advises on risks, reviews controls, and supports incident response | Security engineering |
 
-Với tài sản nhỏ, một người có thể đảm nhiệm nhiều vai trò. Với tài sản quan trọng, nên tách người quyết định mục đích và quyền sử dụng dữ liệu khỏi người trực tiếp vận hành hạ tầng khi phù hợp. Dù tổ chức dùng mô hình nào, mỗi tài sản cần có một đầu mối chịu trách nhiệm cuối cùng và một nhóm kỹ thuật có thể xử lý vấn đề.
+For small assets, one person may hold multiple roles. For critical assets, separate those who decide data usage purpose and access rights from those who directly operate the infrastructure where appropriate. Regardless of the model used, each asset needs one ultimately accountable point of contact and a technical team capable of resolving issues.
 
-Chủ sở hữu không nhất thiết là người có quyền quản trị hệ thống. Người chịu trách nhiệm có thể phân công thao tác cho nhóm vận hành, nhưng vẫn cần xác nhận rằng tài sản có mục đích rõ ràng, mức phân loại phù hợp, quyền truy cập hợp lệ và kế hoạch vòng đời.
+An owner does not necessarily have system administrator privileges. The accountable party can delegate operational tasks to an operations team, yet must still confirm that the asset has a clear purpose, appropriate classification, valid access permissions, and a lifecycle plan.
 
-### 3.1. Trách nhiệm tối thiểu của chủ sở hữu
+### 3.1. Minimum responsibilities of an owner
 
-Chủ sở hữu tài sản cần:
+An asset owner needs to:
 
-1. Xác nhận tài sản tồn tại, phục vụ ứng dụng hoặc mục đích nào và đang ở môi trường nào.
-2. Xác định mức độ quan trọng, loại dữ liệu và hậu quả nếu tài sản bị lộ, sửa đổi hoặc gián đoạn.
-3. Duy trì danh sách người dùng, danh tính dịch vụ và quyền truy cập phù hợp.
-4. Xác nhận các kết nối, phụ thuộc và điểm phơi lộ cần thiết.
-5. Theo dõi lỗ hổng, cấu hình sai, bản vá và phát hiện bảo mật liên quan.
-6. Rà soát tài sản định kỳ và khi có thay đổi lớn.
-7. Phê duyệt hoặc phối hợp thu hồi, chuyển giao và ngừng sử dụng tài sản.
+1. Confirm that the asset exists, which application or purpose it serves, and which environment it is in.
+2. Determine criticality, data types, and consequences if the asset is exposed, modified, or disrupted.
+3. Maintain an appropriate list of users, service identities, and access permissions.
+4. Confirm necessary connections, dependencies, and exposure points.
+5. Track related vulnerabilities, misconfigurations, patches, and security findings.
+6. Review the asset periodically and upon major changes.
+7. Approve or coordinate revocation, handover, and decommissioning of the asset.
 
-Nếu chủ sở hữu rời nhóm hoặc thay đổi nhiệm vụ, trách nhiệm phải được chuyển giao. Tài sản không nên tiếp tục mang tên một cá nhân không còn khả năng xử lý hoặc phê duyệt.
+If an owner leaves the team or changes duties, responsibility must be handed over. An asset should not remain listed under an individual who can no longer act on or approve changes for it.
 
-## 4. Hồ sơ kiểm kê tài sản cần có gì?
+## 4. What should an application asset inventory record contain?
 
-Hồ sơ cần đủ thông tin để nhận diện, định vị, liên hệ người chịu trách nhiệm và đánh giá rủi ro. Không phải mọi tài sản đều cần mọi trường dữ liệu, nhưng các trường quan trọng phải có quy ước thống nhất.
+A record needs enough information to identify, locate, contact the accountable party, and assess risk. Not every asset needs every data field, but key fields must follow consistent conventions.
 
-| Trường thông tin | Mục đích |
+| Information field | Purpose |
 |---|---|
-| Asset ID | Định danh ổn định để tham chiếu tài sản qua các hệ thống và lần thay đổi |
-| Tên và loại tài sản | Nhận diện thành phần, ví dụ Orders API, database hoặc CI pipeline |
-| Ứng dụng/dịch vụ liên quan | Biết tài sản phục vụ sản phẩm hoặc chức năng nào |
-| Môi trường và vị trí | Phân biệt development, staging, production; tài khoản, project, region hoặc cluster |
-| Trạng thái vòng đời | Đang dùng, đang triển khai, tạm dừng, cần loại bỏ hoặc đã ngừng |
-| Chủ sở hữu | Đầu mối nghiệp vụ, kỹ thuật và dữ liệu khi phù hợp |
-| Phân loại dữ liệu | Xác định loại dữ liệu được lưu trữ hoặc xử lý |
-| Mức độ quan trọng | Mô tả tác động nếu tài sản mất bí mật, toàn vẹn hoặc sẵn sàng |
-| Khả năng tiếp cận | Internet, đối tác, nội bộ, private hoặc chỉ workload cụ thể |
-| Danh tính và quyền | Tài khoản, role, service account hoặc nhóm có thể truy cập |
-| Phụ thuộc và kết nối | Dịch vụ gọi đến, dịch vụ gọi nó, dữ liệu trao đổi và nhà cung cấp liên quan |
-| Kiểm soát chính | Xác thực, phân quyền, mã hóa, sao lưu, giám sát và quy trình vận hành |
-| Nguồn và thời điểm xác minh | Hệ thống phát hiện, người xác nhận và ngày kiểm tra gần nhất |
+| Asset ID | Stable identifier to reference the asset across systems and changes |
+| Name and asset type | Identify the component, e.g., Orders API, database, or CI pipeline |
+| Associated application/service | Know which product or function the asset supports |
+| Environment and location | Distinguish development, staging, production; account, project, region, or cluster |
+| Lifecycle status | Active, deploying, suspended, deprecated, or retired |
+| Owners | Business, technical, and data contacts where applicable |
+| Data classification | Identify the type of data stored or processed |
+| Criticality | Describe impact if confidentiality, integrity, or availability is lost |
+| Reachability | Internet, partner, internal, private, or specific workloads only |
+| Identities and permissions | Accounts, roles, service accounts, or groups that can access it |
+| Dependencies and connections | Calling services, called services, exchanged data, and related vendors |
+| Key controls | Authentication, authorization, encryption, backups, monitoring, and operational procedures |
+| Verification source and timestamp | Discovery system, confirming party, and latest check date |
 
-Ví dụ một bản ghi minh họa:
+Example illustrative record:
 
 ```yaml
 asset_id: APP-PROD-API-014
@@ -116,80 +116,80 @@ controls:
 last_verified: 2026-11-01
 ```
 
-Đây là dữ liệu giả lập để minh họa cấu trúc. Không lưu secret, token, mật khẩu hoặc khóa riêng trong hồ sơ tài sản. Chỉ ghi tên tham chiếu đến hệ thống quản lý secret và nhóm có quyền sử dụng.
+This is simulated data to illustrate the structure. Do not store secrets, tokens, passwords, or private keys in asset records. Only record reference names to the secrets management system and the groups authorized to use them.
 
-### 4.1. Định danh ổn định và dữ liệu chính xác
+### 4.1. Stable identifiers and accurate data
 
-Tên hiển thị có thể thay đổi, nhưng Asset ID nên ổn định để kết nối phát hiện lỗ hổng, thay đổi cấu hình, sự cố và lịch sử chuyển giao. Nếu tài nguyên cloud bị tạo lại, cần có quy tắc xác định đó là cùng một tài sản logic hay một tài sản mới. Không nên dùng riêng địa chỉ IP hoặc hostname làm định danh vì chúng có thể thay đổi hoặc được tái sử dụng.
+Display names can change, but Asset IDs should remain stable to link vulnerability findings, configuration changes, incidents, and handover history. If a cloud resource is recreated, rules are needed to determine whether it is the same logical asset or a new one. Do not use IP addresses or hostnames alone as identifiers because they can change or be reused.
 
-Hãy chuẩn hóa tên môi trường, loại tài sản, chủ sở hữu, mức phân loại và trạng thái vòng đời. Dữ liệu không nhất quán như `prod`, `production`, `prd` hoặc nhiều cách viết tên nhóm sẽ làm khó việc lọc, tổng hợp và tự động hóa.
+Standardize environment names, asset types, owners, classification levels, and lifecycle states. Inconsistent data such as `prod`, `production`, `prd`, or multiple spellings of a team name hinders filtering, aggregation, and automation.
 
-## 5. Phân loại tài sản theo giá trị và rủi ro
+## 5. Classifying assets by value and risk
 
-Phân loại giúp xác định mức bảo vệ cần thiết. Có thể dùng nhiều chiều đánh giá thay vì chỉ một nhãn “critical”.
+Classification helps determine the required level of protection. Multiple evaluation dimensions can be used instead of a single "critical" label.
 
-### 5.1. Mức độ quan trọng đối với hoạt động
+### 5.1. Operational criticality
 
-Đánh giá hậu quả nếu tài sản:
+Evaluate consequences if the asset suffers:
 
-- **Mất tính bí mật:** dữ liệu hoặc thông tin cấu hình bị lộ.
-- **Mất tính toàn vẹn:** dữ liệu, giao dịch, mã hoặc cấu hình bị thay đổi trái phép.
-- **Mất tính sẵn sàng:** ứng dụng hoặc chức năng kinh doanh không thể hoạt động.
+- **Loss of confidentiality:** data or configuration information is exposed.
+- **Loss of integrity:** data, transactions, code, or configuration is modified without authorization.
+- **Loss of availability:** the application or business function cannot operate.
 
-Một database giao dịch có thể quan trọng ở cả ba thuộc tính. Một bản sao dữ liệu công khai có thể ít nhạy cảm về bí mật nhưng vẫn quan trọng nếu cần để khôi phục hệ thống. Một pipeline triển khai có thể không chứa dữ liệu khách hàng nhưng có ảnh hưởng rất cao đến tính toàn vẹn của production.
+A transactional database may be critical across all three attributes. A copy of public data may be low in confidentiality sensitivity yet still critical if needed to recover a system. A deployment pipeline may contain no customer data yet carry very high impact on production integrity.
 
-### 5.2. Phân loại dữ liệu
+### 5.2. Data classification
 
-Tổ chức nên có quy tắc phân loại dữ liệu rõ ràng, ví dụ công khai, nội bộ, mật và hạn chế. Tên cấp độ có thể khác nhau giữa các tổ chức; điều cần thiết là mỗi cấp phải gắn với yêu cầu xử lý cụ thể như ai được truy cập, có được chia sẻ ra ngoài không, cần mã hóa ở đâu, lưu bao lâu và log được phép chứa trường nào.
+Organizations should have clear data classification rules, such as public, internal, confidential, and restricted. Level names may vary between organizations; what matters is that each level ties to concrete handling requirements such as who may access it, whether it can be shared externally, where encryption is required, how long it is retained, and which fields are allowed in logs.
 
-Một tài sản có thể xử lý nhiều loại dữ liệu. Khi đó, cần xác định loại nhạy cảm nhất và xem xét liệu có thể tách luồng, tách kho hoặc giảm trường dữ liệu để áp dụng kiểm soát chính xác hơn.
+One asset may process multiple types of data. In that case, determine the most sensitive type and consider whether flows or stores can be separated, or fields minimized, to apply controls more precisely.
 
-### 5.3. Mức phơi lộ và quyền
+### 5.3. Exposure and permissions
 
-Mức phơi lộ cho biết tài sản có thể được tiếp cận từ đâu: Internet, đối tác, mạng nội bộ, tài khoản quản trị hay chỉ từ workload cụ thể. Quyền cho biết một danh tính hoặc thành phần có thể làm gì khi truy cập được tài sản.
+Exposure indicates where an asset can be reached from: the Internet, partners, internal networks, administrative accounts, or specific workloads only. Permissions indicate what an identity or component can do once it accesses the asset.
 
-Tài sản có endpoint công khai không tự động có rủi ro cao nhất; cần xem xác thực, phân quyền, điểm yếu và dữ liệu phía sau. Một service account không có endpoint công khai vẫn có thể rất quan trọng nếu nó có quyền quản trị rộng hoặc đọc được nhiều kho dữ liệu.
+An asset with a public endpoint does not automatically carry the highest risk; authentication, authorization, weaknesses, and underlying data must be examined. A service account without a public endpoint can still be highly critical if it holds broad administrative permissions or can read many data stores.
 
-### 5.4. Phụ thuộc và khả năng phục hồi
+### 5.4. Dependencies and resilience
 
-Đánh giá tài sản trong bối cảnh phụ thuộc. Một dịch vụ nhỏ có thể là điểm lỗi duy nhất của quy trình thanh toán. Một identity provider hoặc DNS service có thể ảnh hưởng đến nhiều ứng dụng. Cần ghi nhận khả năng sao lưu, phục hồi, chuyển vùng, thay thế nhà cung cấp và thời gian gián đoạn chấp nhận được.
+Evaluate assets in their dependency context. A small service can be a single point of failure for the payment flow. An identity provider or DNS service can affect many applications. Record backup, recovery, regional failover, vendor replacement capabilities, and acceptable downtime.
 
-Để ưu tiên, hãy kết hợp giá trị kinh doanh, độ nhạy cảm dữ liệu, mức phơi lộ, quyền, điểm yếu đã biết, khả năng lan rộng và khả năng phát hiện. Không nên dùng một điểm số duy nhất mà không lưu lại lý do và giả định đằng sau đánh giá.
+To prioritize, combine business value, data sensitivity, exposure, permissions, known weaknesses, blast radius, and detectability. Avoid relying on a single score without recording the rationale and assumptions behind the rating.
 
-## 6. Khám phá tài sản từ nhiều nguồn
+## 6. Discovering assets from multiple sources
 
-Không có một công cụ nào luôn biết đầy đủ mọi tài sản. Danh mục tốt thường được tạo bằng cách đối chiếu nhiều nguồn có mục đích khác nhau.
+No single tool always knows every asset. A good catalog is typically built by reconciling multiple sources with different purposes.
 
-| Nguồn phát hiện | Tài sản có thể tìm thấy | Giới hạn cần lưu ý |
+| Discovery source | Assets it can find | Limitations to note |
 |---|---|---|
-| Repository và cấu hình mã nguồn | Service, API, dependency, IaC, pipeline và cấu hình triển khai | Có thể chứa mã cũ hoặc cấu hình chưa được triển khai |
-| Cloud inventory và API quản trị cloud | VM, container, database, bucket, role, network, serverless và tài nguyên cloud | Có thể thiếu tài nguyên SaaS hoặc tài sản ngoài tài khoản được quản lý |
-| DNS, certificate và API gateway | Hostname, endpoint, chứng thư, API và điểm tiếp cận | Có thể còn bản ghi cũ hoặc không cho biết đầy đủ chủ sở hữu |
-| CMDB và service catalog | Tài sản đã đăng ký, dịch vụ và nhóm phụ trách | Có thể không theo kịp tài nguyên động hoặc thay đổi nhanh |
-| Container registry và SBOM | Image, package, dependency và quan hệ thành phần | Cần đối chiếu image với workload thực sự đang chạy |
-| Identity provider và IAM | Người dùng, nhóm, role, service account và quan hệ quyền | Không tự cho biết đầy đủ mục đích nghiệp vụ của từng quyền |
-| Log và hệ thống quan sát | Dịch vụ đang hoạt động, kết nối, lưu lượng và danh tính được sử dụng | Phản ánh hoạt động đã quan sát trong một khoảng thời gian |
-| Hợp đồng và danh mục nhà cung cấp | Dịch vụ bên thứ ba và trách nhiệm liên quan | Cần xác minh tích hợp thực tế và dữ liệu đang được chia sẻ |
+| Repositories and source config | Services, APIs, dependencies, IaC, pipelines, and deployment config | May contain legacy code or undeployed configuration |
+| Cloud inventory and cloud management APIs | VMs, containers, databases, buckets, roles, networks, serverless, and cloud resources | May miss SaaS resources or assets outside managed accounts |
+| DNS, certificates, and API gateways | Hostnames, endpoints, certificates, APIs, and entry points | May contain stale records or omit full owner details |
+| CMDB and service catalogs | Registered assets, services, and responsible teams | May lag behind dynamic resources or rapid changes |
+| Container registries and SBOMs | Images, packages, dependencies, and component relationships | Images must be reconciled against actually running workloads |
+| Identity providers and IAM | Users, groups, roles, service accounts, and permission relationships | Does not automatically explain the business purpose of each permission |
+| Logs and observability systems | Active services, connections, traffic, and identities in use | Reflects activity observed only within a given time window |
+| Contracts and vendor catalogs | Third-party services and associated responsibilities | Actual integrations and shared data still need verification |
 
-Quy trình khám phá nên kết hợp dữ liệu khai báo như IaC và service catalog với dữ liệu quan sát từ cloud, DNS, gateway và log. Khi có chênh lệch, cần xác minh nguyên nhân: tài nguyên được tạo ngoài quy trình, dữ liệu danh mục cũ, tài nguyên tạm thời hay một hệ thống chưa được quản lý.
+The discovery process should combine declarative data such as IaC and service catalogs with observed data from the cloud, DNS, gateways, and logs. When discrepancies appear, verify the cause: out-of-band resource provisioning, stale catalog data, ephemeral resources, or an unmanaged system.
 
-Với tài sản động như container, function và môi trường tạm, không nhất thiết phải duy trì một bản ghi thủ công cho mọi instance tồn tại vài phút. Có thể quản lý theo workload, service, template triển khai hoặc nhóm tài nguyên, nhưng vẫn phải truy vết được instance đang chạy đến chủ sở hữu và chính sách áp dụng.
+For dynamic assets such as containers, functions, and ephemeral environments, you do not necessarily need a manual record for every instance lasting a few minutes. They can be managed by workload, service, deployment template, or resource group, provided running instances remain traceable to an owner and applicable policies.
 
-## 7. Quản lý phụ thuộc và quan hệ giữa tài sản
+## 7. Managing dependencies and relationships between assets
 
-Danh sách phẳng cho biết tài sản tồn tại, nhưng không cho biết chúng liên hệ với nhau ra sao. Để hiểu bề mặt tấn công và tác động sự cố, hãy lập bản đồ quan hệ giữa các tài sản.
+A flat list shows that assets exist, but not how they relate to each other. To understand the attack surface and incident impact, map relationships between assets.
 
-Các quan hệ thường gặp:
+Common relationships include:
 
-- Một frontend gọi nhiều API backend.
-- Một API đọc hoặc ghi vào database và object storage.
-- Một workload sử dụng service account để gọi dịch vụ cloud.
-- Một dịch vụ nhận sự kiện từ webhook rồi đưa vào hàng đợi.
-- Một pipeline lấy dependency, tạo image và triển khai workload.
-- Một ứng dụng gửi dữ liệu đến nhà cung cấp phân tích hoặc thanh toán.
-- Một identity provider cấp danh tính cho nhiều dịch vụ.
+- A frontend calls multiple backend APIs.
+- An API reads from or writes to databases and object storage.
+- A workload uses a service account to call cloud services.
+- A service receives events from a webhook and pushes them to a queue.
+- A pipeline pulls dependencies, builds an image, and deploys a workload.
+- An application sends data to an analytics or payment provider.
+- An identity provider issues identities for multiple services.
 
-Sơ đồ phụ thuộc giúp tìm điểm tập trung rủi ro. Nếu nhiều dịch vụ dùng chung một secret hoặc một role có quyền rộng, sự cố ở một thành phần có thể ảnh hưởng đến nhiều tài sản. Nếu một nhà cung cấp quan trọng bị gián đoạn, nhiều chức năng của ứng dụng có thể cùng bị ảnh hưởng.
+Dependency diagrams help identify risk concentration points. If many services share one secret or one broadly scoped role, an incident in one component can impact many assets. If a critical vendor goes down, multiple application functions may be affected simultaneously.
 
 ```mermaid
 flowchart TD
@@ -203,125 +203,125 @@ flowchart TD
     V[External analytics provider] <-->|Data integration| API
 ```
 
-Mỗi mũi tên cần có ý nghĩa rõ: gọi API, đọc dữ liệu, phát hành artifact, cấp token hay gửi dữ liệu ra ngoài. Ghi nhận giao thức, danh tính và loại dữ liệu trên các luồng quan trọng. Sơ đồ cần đủ chi tiết để phân tích quyền và đường tấn công, nhưng tránh biến thành bản vẽ mọi kết nối kỹ thuật không có giá trị đánh giá.
+Each arrow should have a clear meaning: calling an API, reading data, publishing an artifact, issuing a token, or sending data externally. Record protocols, identities, and data types on critical flows. Diagrams should be detailed enough to analyze permissions and attack paths without becoming drawings of every trivial technical connection.
 
-### 7.1. Xác định tài sản trọng yếu và điểm tập trung
+### 7.1. Identifying critical assets and concentration points
 
-Hãy tìm những tài sản mà nhiều thành phần phụ thuộc vào, tài sản có quyền rộng hoặc tài sản có thể làm thay đổi nhiều thành phần khác. Ví dụ gồm identity provider, secret manager, artifact registry, pipeline triển khai, DNS, API gateway và kho dữ liệu dùng chung.
+Look for assets that many components depend on, assets with broad permissions, or assets capable of altering many other components. Examples include identity providers, secrets managers, artifact registries, deployment pipelines, DNS, API gateways, and shared data stores.
 
-Một điểm tập trung không nhất thiết là điểm yếu. Nó trở thành rủi ro đáng chú ý khi quyền truy cập quá rộng, thiếu dự phòng, thiếu giám sát hoặc không có phương án phục hồi. Ưu tiên rà soát cả quyền quản trị lẫn các luồng phụ thuộc đến những tài sản này.
+A concentration point is not automatically a weakness. It becomes a notable risk when access permissions are overly broad, redundancy is missing, monitoring is lacking, or there is no recovery plan. Prioritize reviewing both administrative permissions and dependency flows into these assets.
 
-## 8. Vòng đời quản lý tài sản
+## 8. Asset management lifecycle
 
-Quản lý tài sản là một quy trình liên tục. Một tài sản cần được phát hiện, xác nhận, phân loại, gán chủ sở hữu, bảo vệ, theo dõi thay đổi và ngừng sử dụng có kiểm soát.
+Asset management is a continuous process. An asset must be discovered, confirmed, classified, assigned an owner, protected, monitored for changes, and retired in a controlled manner.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện hoặc yêu cầu tạo tài sản] --> B[Đăng ký và định danh]
-    B --> C[Xác nhận chủ sở hữu và mục đích]
-    C --> D[Phân loại dữ liệu, mức quan trọng, mức phơi lộ]
-    D --> E[Áp dụng kiểm soát và ghi nhận phụ thuộc]
-    E --> F[Giám sát, rà soát và cập nhật]
-    F -->|Thay đổi| B
-    F -->|Ngừng sử dụng| G[Thu hồi quyền và kết nối]
-    G --> H[Xử lý dữ liệu, secret, DNS và bản sao]
-    H --> I[Đóng hồ sơ và lưu bằng chứng]
+    A[Asset discovery or creation request] --> B[Register and assign identifier]
+    B --> C[Confirm owner and purpose]
+    C --> D[Classify data, criticality, and exposure]
+    D --> E[Apply controls and record dependencies]
+    E --> F[Monitor, review, and update]
+    F -->|Change| B
+    F -->|Decommission| G[Revoke permissions and connections]
+    G --> H[Handle data, secrets, DNS, and copies]
+    H --> I[Close record and store evidence]
 ```
 
-### 8.1. Trước khi đưa tài sản vào sử dụng
+### 8.1. Before putting an asset into use
 
-Khi yêu cầu tạo ứng dụng, API, database, bucket hoặc workload mới, cần xác định mục đích, chủ sở hữu, môi trường, dữ liệu dự kiến, mức phơi lộ, danh tính sử dụng và các phụ thuộc. Áp dụng tiêu chuẩn đặt tên, tag và cấu hình bảo mật ngay từ đầu. Tài sản quan trọng nên có bước rà soát quyền và luồng dữ liệu trước khi phát hành.
+When requesting a new application, API, database, bucket, or workload, define its purpose, owner, environment, expected data, exposure level, identities used, and dependencies. Apply naming standards, tags, and baseline security configurations from the start. Critical assets should undergo a permission and data-flow review before release.
 
-### 8.2. Trong khi vận hành
+### 8.2. During operations
 
-Đồng bộ tài sản từ nguồn phát hiện, cập nhật khi đổi chủ sở hữu hoặc kiến trúc, rà soát quyền và kiểm soát, theo dõi lỗ hổng và cấu hình sai. Ghi nhận ngày xác minh gần nhất và trạng thái của thông tin. Với tài sản quan trọng, nên có chu kỳ rà soát rõ ràng và rà soát bổ sung khi có thay đổi lớn hoặc sự cố.
+Sync assets from discovery sources, update records when owners or architectures change, review permissions and controls, and track vulnerabilities and misconfigurations. Record the last verification date and information status. Critical assets should have a clear review cadence plus additional reviews upon major changes or incidents.
 
-### 8.3. Khi ngừng sử dụng
+### 8.3. Upon decommissioning
 
-Ngừng một ứng dụng không chỉ là tắt máy chủ. Cần xác định và xử lý các phần liên quan:
+Retiring an application is not just turning off a server. Identify and handle related parts:
 
-- Thu hồi tài khoản, role, token, khóa API, chứng thư và quyền của nhà cung cấp.
-- Gỡ endpoint, DNS, route, firewall rule, webhook và tích hợp không còn cần thiết.
-- Xử lý dữ liệu theo chính sách lưu giữ, xóa, lưu trữ hoặc chuyển giao.
-- Kiểm tra bản sao lưu, cache, log, bản xuất và dữ liệu thử nghiệm.
-- Gỡ dependency, image, artifact và pipeline cũ nếu không còn được sử dụng.
-- Cập nhật service catalog, sơ đồ phụ thuộc và hồ sơ chủ sở hữu.
+- Revoke accounts, roles, tokens, API keys, certificates, and vendor permissions.
+- Remove unneeded endpoints, DNS records, routes, firewall rules, webhooks, and integrations.
+- Handle data according to retention, deletion, archival, or transfer policies.
+- Check backups, caches, logs, exports, and test data.
+- Remove legacy dependencies, images, artifacts, and pipelines if no longer used.
+- Update the service catalog, dependency diagrams, and ownership records.
 
-Trước khi xóa tài nguyên, cần xác minh không còn dịch vụ hoặc quy trình nào phụ thuộc vào nó. Việc loại bỏ phải có bằng chứng và người chịu trách nhiệm để tránh gián đoạn ngoài dự kiến.
+Before deleting resources, verify that no remaining services or processes depend on them. Removal must have evidence and an accountable party to avoid unexpected disruptions.
 
-## 9. Xử lý tài sản không rõ chủ sở hữu
+## 9. Handling assets with unknown owners
 
-Tài sản không có owner, thiếu thông tin hoặc không xuất hiện trong danh mục chính thức là dấu hiệu cần điều tra. Không nên tự động coi tài sản đó là vô dụng hoặc xóa ngay, vì nó có thể đang phục vụ một quy trình nghiệp vụ chưa được ghi nhận.
+An asset with no owner, missing information, or absent from the official catalog is a sign requiring investigation. Do not automatically assume it is useless or delete it immediately, as it may serve an undocumented business process.
 
-Một quy trình xử lý thực tế:
+A practical handling workflow:
 
-1. Ghi nhận tài sản, nguồn phát hiện, vị trí, trạng thái hoạt động và khả năng tiếp cận.
-2. Tra cứu tag, repository, cấu hình triển khai, log, DNS, chứng thư và quan hệ phụ thuộc để tìm nhóm liên quan.
-3. Liên hệ nhóm nền tảng hoặc nhóm ứng dụng có khả năng chịu trách nhiệm để xác minh mục đích.
-4. Đánh giá rủi ro tạm thời theo dữ liệu, quyền, mức phơi lộ và khả năng ảnh hưởng.
-5. Gán owner hoặc lập kế hoạch chuyển giao; nếu không có nhu cầu hợp lệ, lên lịch ngừng sử dụng có kiểm soát.
-6. Theo dõi đến khi tài sản được xác nhận, bảo vệ hoặc loại bỏ và hồ sơ được cập nhật.
+1. Record the asset, discovery source, location, active status, and reachability.
+2. Check tags, repositories, deployment configs, logs, DNS, certificates, and dependencies to locate the related team.
+3. Contact the platform team or likely application team to verify its purpose.
+4. Conduct an interim risk assessment based on data, permissions, exposure, and potential impact.
+5. Assign an owner or plan a handover; if there is no valid need, schedule controlled decommissioning.
+6. Track until the asset is confirmed, protected, or removed and the record is updated.
 
-Trong thời gian chờ xác minh, có thể áp dụng biện pháp giảm rủi ro phù hợp như hạn chế nguồn truy cập, thu hẹp quyền, giám sát tăng cường hoặc tạm ngừng chức năng nếu đã đánh giá được tác động. Quyết định phải dựa trên mức độ rủi ro và thẩm quyền vận hành của tổ chức.
+While awaiting verification, apply appropriate risk-reduction measures such as restricting access sources, narrowing permissions, increasing monitoring, or temporarily suspending functionality once impact is assessed. Decisions must align with risk level and the organization's operational authority.
 
-## 10. Ví dụ: kiểm kê tài sản của ứng dụng thương mại điện tử
+## 10. Example: inventorying assets of an e-commerce application
 
-Giả sử ứng dụng có website, Orders API, dịch vụ thanh toán, database đơn hàng, kho hóa đơn, identity provider và pipeline CI/CD. Một phần danh mục có thể được trình bày như sau:
+Suppose an application has a website, Orders API, payment service, orders database, invoice storage, identity provider, and CI/CD pipeline. Part of the catalog can be presented as follows:
 
-| Tài sản | Loại | Chủ sở hữu kỹ thuật | Dữ liệu/quyền chính | Phơi lộ | Ưu tiên rà soát |
+| Asset | Type | Technical owner | Key data/permissions | Exposure | Review priority |
 |---|---|---|---|---|---|
-| Web frontend | Ứng dụng | Web team | Phiên người dùng, dữ liệu hiển thị | Internet | Cao nếu xử lý phiên hoặc dữ liệu nhạy cảm |
-| Orders API | API/service | Orders team | Đơn hàng, thông tin khách hàng | Qua API gateway | Cao do xử lý dữ liệu khách hàng |
-| Orders database | Dữ liệu | Data platform | Hồ sơ đơn hàng và giao dịch | Private network | Cao do giá trị dữ liệu và tác động toàn vẹn |
-| Payment integration | Tích hợp | Payments team | Mã tham chiếu giao dịch, webhook | Kết nối đối tác | Cao do ảnh hưởng trạng thái thanh toán |
-| Invoice storage | Object storage | Cloud platform | Tệp hóa đơn | Private hoặc signed URL | Cao nếu chứa dữ liệu cá nhân |
-| Identity provider | Dịch vụ danh tính | Identity team | Danh tính và token | Dùng chung nhiều dịch vụ | Cao do phạm vi ảnh hưởng rộng |
-| CI/CD pipeline | Chuỗi cung ứng | Developer platform | Quyền build và deploy | Tài khoản nhà phát triển/runner | Cao do có thể thay đổi production |
+| Web frontend | Application | Web team | User sessions, display data | Internet | High if handling sessions or sensitive data |
+| Orders API | API/service | Orders team | Orders, customer info | Via API gateway | High due to customer data processing |
+| Orders database | Data | Data platform | Order and transaction records | Private network | High due to data value and integrity impact |
+| Payment integration | Integration | Payments team | Transaction references, webhooks | Partner connection | High due to payment state impact |
+| Invoice storage | Object storage | Cloud platform | Invoice files | Private or signed URL | High if containing personal data |
+| Identity provider | Identity service | Identity team | Identities and tokens | Shared across many services | High due to broad blast radius |
+| CI/CD pipeline | Supply chain | Developer platform | Build and deploy permissions | Developer/runner accounts | High due to ability to modify production |
 
-Từ danh mục này, nhóm có thể thấy Orders API phụ thuộc vào database, payment integration và identity provider. Pipeline có thể phát hành mã lên API; do đó quyền sửa pipeline và quyền deploy cũng thuộc phạm vi bảo vệ của ứng dụng. Nếu chỉ kiểm kê frontend và database, nhóm sẽ bỏ sót những đường có thể tác động đến production.
+From this catalog, the team sees that Orders API depends on the database, payment integration, and identity provider. The pipeline can release code to the API; therefore, pipeline edit rights and deploy permissions also fall within the application's protection scope. Inventorying only the frontend and database would miss paths that can impact production.
 
-Khi một lỗ hổng được phát hiện trong thư viện dùng bởi Orders API, Asset ID và hồ sơ phụ thuộc giúp xác định phiên bản triển khai, môi trường bị ảnh hưởng, owner xử lý và tài sản dữ liệu có thể bị tác động. Khi identity provider gặp sự cố, sơ đồ phụ thuộc giúp tìm những dịch vụ cần đánh giá hoặc chuyển sang phương án vận hành dự phòng.
+When a vulnerability is discovered in a library used by Orders API, Asset IDs and dependency records help identify deployed versions, affected environments, the remediating owner, and potentially impacted data assets. When the identity provider suffers an incident, dependency diagrams help locate services that need assessment or failover.
 
-## 11. Duy trì chất lượng danh mục tài sản
+## 11. Maintaining asset catalog quality
 
-Danh mục cần được kiểm tra về độ đầy đủ, chính xác, mới và khả năng truy vết. Một số chỉ số có thể theo dõi:
+The catalog must be checked for completeness, accuracy, freshness, and traceability. Metrics to track include:
 
-- Tỷ lệ tài sản đang hoạt động có Asset ID và owner hợp lệ.
-- Tỷ lệ tài sản quan trọng có phân loại dữ liệu, mức độ quan trọng và mức phơi lộ.
-- Số tài sản phát hiện từ cloud hoặc DNS nhưng chưa có trong service catalog.
-- Số tài sản không có owner hoặc có owner đã rời nhóm.
-- Tỷ lệ tài sản quan trọng được xác minh trong chu kỳ quy định.
-- Số quyền, secret, endpoint và tích hợp còn tồn tại sau khi tài sản ngừng sử dụng.
-- Thời gian trung bình từ khi phát hiện tài sản mới đến khi được đăng ký và gán owner.
+- Percentage of active assets with a valid Asset ID and owner.
+- Percentage of critical assets with data classification, criticality, and exposure recorded.
+- Number of assets discovered from cloud or DNS not yet in the service catalog.
+- Number of assets without an owner or with an owner who has left the team.
+- Percentage of critical assets verified within the required cycle.
+- Number of permissions, secrets, endpoints, and integrations remaining after asset retirement.
+- Average time from discovering a new asset to registering it and assigning an owner.
 
-Chỉ số cần có định nghĩa rõ ràng. Ví dụ, “owner hợp lệ” cần xác định là nhóm đang hoạt động hay cá nhân cụ thể; “tài sản đã xác minh” cần có bằng chứng và thời điểm. Không nên tối ưu tỷ lệ bằng cách loại tài sản khó quản lý khỏi danh mục.
+Metrics need clear definitions. For example, "valid owner" should specify an active team or specific individual; "verified asset" requires evidence and a timestamp. Do not optimize percentages by excluding hard-to-manage assets from the catalog.
 
-Có thể tự động hóa việc thu thập, đối chiếu và cảnh báo bằng tag bắt buộc trong IaC, đồng bộ cloud inventory, phát hiện endpoint mới, quét dependency và kiểm tra quyền. Tự động hóa giúp giảm thao tác thủ công, nhưng vẫn cần chủ sở hữu xác nhận mục đích nghiệp vụ, mức quan trọng và quyết định vòng đời.
+Collection, reconciliation, and alerting can be automated via mandatory tags in IaC, cloud inventory sync, new endpoint detection, dependency scanning, and permission checks. Automation reduces manual effort, yet owners must still confirm business purpose, criticality, and lifecycle decisions.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-- **Chỉ kiểm kê máy chủ:** bỏ qua API, danh tính, dữ liệu, pipeline, dependency, SaaS và tích hợp.
-- **Coi tag là bằng chứng ownership:** tag có thể sai hoặc cũ. Cần xác minh nhóm chịu trách nhiệm và khả năng tiếp nhận công việc.
-- **Chỉ gán owner cho ứng dụng tổng thể:** từng dịch vụ, kho dữ liệu, tài khoản và pipeline có thể thuộc các nhóm khác nhau.
-- **Không ghi phụ thuộc:** khó đánh giá đường tấn công, tác động lan rộng và phạm vi sự cố.
-- **Chỉ ghi tài sản tĩnh:** bỏ qua container, function, workload ngắn hạn và tài nguyên được tạo tự động.
-- **Lưu secret trong hồ sơ:** biến danh mục thành một kho thông tin xác thực có giá trị cao. Chỉ lưu tham chiếu đến secret manager.
-- **Không cập nhật khi thay đổi:** owner, quyền, endpoint và dữ liệu có thể đã khác so với hồ sơ.
-- **Tắt tài sản mà không xử lý phần còn lại:** DNS, token, bản sao dữ liệu, webhook và quyền của nhà cung cấp vẫn có thể tồn tại.
+- **Inventorying only servers:** overlooking APIs, identities, data, pipelines, dependencies, SaaS, and integrations.
+- **Treating tags as proof of ownership:** tags can be wrong or stale. Verify the accountable team and their capacity to intake work.
+- **Assigning an owner only to the overall application:** individual services, data stores, accounts, and pipelines may belong to different teams.
+- **Omitting dependencies:** makes it hard to evaluate attack paths, blast radius, and incident scope.
+- **Recording only static assets:** missing containers, functions, short-lived workloads, and auto-created resources.
+- **Storing secrets in records:** turns the catalog into a high-value credential store. Store only references to the secrets manager.
+- **Failing to update on change:** owners, permissions, endpoints, and data may have diverged from the record.
+- **Shutting down an asset without cleaning up remnants:** DNS records, tokens, data copies, webhooks, and vendor permissions may remain active.
 
-## 13. Checklist kiểm kê application asset
+## 13. Application asset inventory checklist
 
-- [ ] Đã liệt kê ứng dụng, API, dịch vụ, dữ liệu, danh tính, hạ tầng và thành phần chuỗi cung ứng chưa?
-- [ ] Mỗi tài sản có định danh ổn định, loại, môi trường và trạng thái vòng đời chưa?
-- [ ] Đã gán chủ sở hữu nghiệp vụ, kỹ thuật và dữ liệu phù hợp chưa?
-- [ ] Đã ghi mức độ quan trọng, phân loại dữ liệu và hậu quả nếu tài sản bị xâm phạm chưa?
-- [ ] Đã xác định điểm tiếp cận, danh tính, quyền và các kết nối chính chưa?
-- [ ] Đã ghi phụ thuộc đến dịch vụ nội bộ, cloud và nhà cung cấp bên ngoài chưa?
-- [ ] Đã đối chiếu danh mục với repository, cloud inventory, DNS, IAM, registry và log chưa?
-- [ ] Đã có quy trình xử lý tài sản chưa rõ owner hoặc không còn sử dụng chưa?
-- [ ] Đã rà soát tài sản khi phát hành, thay đổi kiến trúc và thay đổi chủ sở hữu chưa?
-- [ ] Đã có bằng chứng và thời điểm xác minh gần nhất cho tài sản quan trọng chưa?
+- [ ] Have applications, APIs, services, data, identities, infrastructure, and supply chain components been listed?
+- [ ] Does each asset have a stable identifier, type, environment, and lifecycle status?
+- [ ] Have appropriate business, technical, and data owners been assigned?
+- [ ] Have criticality, data classification, and compromise consequences been recorded?
+- [ ] Have entry points, identities, permissions, and key connections been identified?
+- [ ] Have dependencies on internal services, cloud resources, and external vendors been recorded?
+- [ ] Has the catalog been reconciled with repositories, cloud inventory, DNS, IAM, registries, and logs?
+- [ ] Is there a process to handle assets with unknown owners or no longer in use?
+- [ ] Are assets reviewed upon release, architectural changes, and ownership transfers?
+- [ ] Are evidence and latest verification timestamps recorded for critical assets?
 
-## Kết luận
+## Conclusion
 
-Application asset bao gồm mọi thành phần, dữ liệu, danh tính, hạ tầng và phụ thuộc có thể ảnh hưởng đến bảo mật hoặc hoạt động của ứng dụng. Khi kiểm kê đầy đủ, gán chủ sở hữu rõ ràng, phân loại theo giá trị và mức phơi lộ, đồng thời duy trì quan hệ phụ thuộc và vòng đời, đội ngũ có thể xác định bề mặt tấn công chính xác hơn, xử lý rủi ro đúng trách nhiệm và tránh để lại tài sản mồ côi sau thay đổi hoặc ngừng sử dụng.
+Application assets encompass every component, data element, identity, infrastructure resource, and dependency that can affect an application's security or operation. By inventorying thoroughly, assigning clear ownership, classifying by value and exposure, and maintaining dependency and lifecycle records, teams can define the attack surface more accurately, address risks with clear accountability, and avoid leaving orphaned assets after changes or decommissioning.

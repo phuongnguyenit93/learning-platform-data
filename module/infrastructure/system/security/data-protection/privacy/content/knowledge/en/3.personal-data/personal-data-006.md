@@ -1,195 +1,195 @@
-# Dữ liệu suy diễn và hồ sơ hành vi
+# Inferred Data and Behavioral Profiles
 
-Trong chương **Dữ liệu cá nhân** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, chúng ta đã quen với những dữ liệu được người dùng cung cấp trực tiếp, như tên hoặc email. Tuy nhiên, hệ thống số còn ghi nhận sự kiện tương tác, tính toán đặc trưng và đưa ra dự đoán về từng người. Những kết quả này tạo thành **dữ liệu suy diễn (inferred data)** và **hồ sơ hành vi (behavioral profile)** — những loại thông tin có thể tác động mạnh đến quyền riêng tư ngay cả khi người dùng chưa bao giờ tự khai báo chúng.
+In the **Personal Data** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, we are familiar with data provided directly by users, such as name or email. However, digital systems also record interaction events, compute features, and generate predictions about each person. These outputs form **inferred data** and **behavioral profiles** — categories of information that can strongly impact privacy even when the user never self-declared them.
 
-Bài học đặt hai khái niệm này trong **toàn bộ vòng đời dữ liệu cá nhân**: xác định mục đích xử lý, giảm thu thập, thông báo minh bạch, bảo vệ và quản lý chia sẻ, lưu giữ và xóa dữ liệu, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư. Tư tưởng xuyên suốt là **Privacy by Design**: xem xét những dữ liệu hệ thống *tạo ra về một người* ngay từ khi thiết kế, không chỉ những trường người đó nhập vào biểu mẫu.
+This lesson situates both concepts across the **entire personal data lifecycle**: defining processing purposes, minimizing collection, providing transparent notice, protecting and governing sharing, retaining and deleting data, fulfilling data subject rights, and conducting privacy impact assessments. The overarching idea is **Privacy by Design**: accounting for data the system *generates about a person* right from design time, not merely fields that person types into a form.
 
-> **Thông điệp chính:** Một dự đoán về cá nhân có thể không chính xác, nhưng vẫn có thể là dữ liệu cá nhân và gây ảnh hưởng thật nếu được gắn với một người có thể nhận diện hoặc dùng để đưa ra quyết định về người đó.
+> **Key message:** A prediction about an individual might be inaccurate, yet can still be personal data and cause real harm if tied to an identifiable person or used to make decisions about them.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt dữ liệu do cá nhân cung cấp, dữ liệu quan sát, dữ liệu tính toán, dữ liệu suy diễn và hồ sơ hành vi.
-2. Giải thích khi nào điểm số, nhãn phân nhóm hoặc dự đoán trở thành dữ liệu cá nhân và vì sao dữ liệu suy diễn vẫn cần được quản trị.
-3. Nhận diện rủi ro khi phân tích hành vi: sai lệch, suy luận thông tin nhạy cảm, tái sử dụng ngoài mục đích, theo dõi quá mức và quyết định thiếu minh bạch.
-4. Thiết kế một luồng xử lý tuân theo nguyên tắc tối thiểu hóa, giới hạn mục đích, giải thích được, quản lý chia sẻ, lưu giữ và xóa.
-5. Đề xuất biện pháp bảo vệ và câu hỏi đánh giá tác động quyền riêng tư cho tính năng sử dụng điểm số hoặc hồ sơ cá nhân.
+1. Distinguish user-provided data, observed data, derived/computed data, inferred data, and behavioral profiles.
+2. Explain when scores, segment labels, or predictions become personal data and why inferred data still requires governance.
+3. Identify risks in behavioral analytics: bias, inferring sensitive information, out-of-purpose reuse, excessive monitoring, and opaque decisions.
+4. Design a processing flow adhering to minimization, purpose limitation, explainability, sharing governance, retention, and deletion.
+5. Propose safeguards and privacy impact assessment questions for features using individual scores or profiles.
 
-## 2. Khái niệm: Từ sự kiện đến kết luận về một người
+## 2. Concepts: From Events to Conclusions About a Person
 
-### 2.1. Phân biệt năm nhóm dữ liệu
+### 2.1. Distinguishing five data categories
 
-| Nhóm | Bản chất | Ví dụ trong nền tảng học tập | Lưu ý |
+| Category | Nature | Example in a Learning Platform | Note |
 | --- | --- | --- | --- |
-| **Dữ liệu cung cấp trực tiếp** (provided data) | Người dùng chủ động gửi hoặc khai báo. | Email đăng ký, tên hiển thị, lựa chọn thông báo. | Mục đích thu thập vẫn cần rõ ràng. |
-| **Dữ liệu quan sát** (observed data) | Hệ thống ghi nhận qua hoạt động hoặc tương tác. | Thời điểm đăng nhập, bài đã mở, thời lượng một phiên. | Người dùng có thể không nhận ra mức độ quan sát. |
-| **Dữ liệu tính toán/phái sinh** (derived data) | Kết quả xử lý từ dữ liệu sẵn có theo quy tắc hoặc phép tính. | Số bài hoàn thành, tỷ lệ hoàn thành khóa học, số ngày hoạt động. | Không phải kết quả tính toán nào cũng là suy luận về tính cách hoặc tương lai. |
-| **Dữ liệu suy diễn** (inferred data) | Nhận định, dự báo hoặc ước lượng thuộc tính về người dựa trên bằng chứng; thường có mức bất định. | “Có khả năng bỏ dở khóa học”, “ưa thích bài giảng dạng video”. | Là nhận định của hệ thống, không mặc nhiên là sự thật. |
-| **Hồ sơ hành vi** (behavioral profile) | Tập hợp có cấu trúc các đặc trưng, mẫu hành vi và/hoặc dự đoán liên quan đến một cá nhân theo thời gian. | Hồ sơ gồm nhịp học, chủ đề quan tâm, thời điểm hoạt động, nhóm cần hỗ trợ. | Có thể kết hợp nhiều nguồn; hồ sơ vẫn là dữ liệu cá nhân nếu gắn với người có thể nhận diện. |
+| **Provided data** | User proactively submits or declares. | Registration email, display name, notification preferences. | Collection purpose must still be clear. |
+| **Observed data** | System records through activity or interaction. | Login timestamp, lesson opened, session duration. | Users may not realize the depth of observation. |
+| **Derived/computed data** | Processing output from existing data via rules or calculations. | Lessons completed, course completion rate, active days. | Not every computed result is an inference about personality or future behavior. |
+| **Inferred data** | Assessment, forecast, or attribute estimation about a person based on evidence; usually carries uncertainty. | “Likely to drop out”, “prefers video lectures”. | Is a system's assessment, not inherently fact. |
+| **Behavioral profile** | Structured collection of features, behavioral patterns, and/or predictions related to an individual over time. | Profile of study rhythm, topics of interest, active hours, support-needed tier. | Can combine multiple sources; profile remains personal data if tied to an identifiable person. |
 
-Trong thực tế, ranh giới giữa “phái sinh” và “suy diễn” không phải lúc nào cũng tuyệt đối. Chẳng hạn, **tỷ lệ hoàn thành = bài đã hoàn thành / tổng số bài** là phép tính xác định; nhưng dùng tỷ lệ đó để gán nhãn **“thiếu động lực”** là một bước suy diễn. Việc gán nhãn tạo thêm giả định về con người và có thể sai.
+In practice, the boundary between “derived” and “inferred” is not always absolute. For instance, **completion rate = completed lessons / total lessons** is a deterministic calculation; yet using that rate to assign the label **“unmotivated”** is an inference step. Labeling adds assumptions about a human being and may be wrong.
 
-**Hồ sơ hành vi** có thể chỉ gồm dữ liệu quan sát và chỉ số tính toán, hoặc có cả dự đoán từ mô hình. Nó mô tả cách một hệ thống *tổ chức và khai thác thông tin về hành vi của người*; không đồng nghĩa với một “hồ sơ” do người dùng chủ động điền.
+A **behavioral profile** may consist solely of observed data and computed metrics, or also include model predictions. It describes how a system *organizes and exploits information about a person's behavior*; it is not synonymous with a “profile” actively filled out by a user.
 
-### 2.2. Một sơ đồ hình thành suy diễn
-
-~~~mermaid
-flowchart TD
-    A["Sự kiện: mở bài, hoàn thành, đăng nhập"] --> B["Dữ liệu quan sát có gắn mã người học"]
-    B --> C["Đặc trưng: số buổi học, tiến độ, khoảng nghỉ"]
-    C --> D["Quy tắc hoặc mô hình dự đoán"]
-    D --> E["Kết quả suy diễn: khả năng ngừng học"]
-    E --> F["Hồ sơ hành vi cập nhật theo thời gian"]
-    F --> G["Hành động: gợi ý hỗ trợ hoặc ưu tiên can thiệp"]
-    G -. "Phản hồi và dữ liệu mới" .-> B
-~~~
-
-Sơ đồ cho thấy **suy diễn là một bước xử lý mới**, có mục đích, đầu vào, kết quả, người nhận và rủi ro riêng. Không thể mặc định rằng quyền sử dụng sự kiện đăng nhập cho an toàn tài khoản cũng bao gồm quyền dùng toàn bộ lịch sử đăng nhập để xếp hạng từng người theo mức độ “chăm chỉ”.
-
-### 2.3. Dữ liệu suy diễn có phải dữ liệu cá nhân không?
-
-Điểm quyết định không phải dữ liệu được khai báo hay tạo bởi thuật toán, mà là **nó có liên quan đến một cá nhân đã được nhận diện hoặc có thể nhận diện hay không**, theo khung pháp lý áp dụng.
-
-- Nhãn “nguy cơ bỏ học: cao” gắn với tài khoản người học cụ thể có thể là **dữ liệu cá nhân**, dù nhãn chỉ là dự đoán.
-- Mã người dùng nội bộ, mã thiết bị hoặc định danh bút danh (pseudonym) vẫn có thể liên kết lại với một người; **bút danh hóa không tự biến dữ liệu thành ẩn danh**.
-- Một thống kê “30% người tham gia khóa A có nguy cơ bỏ dở” có thể là dữ liệu tổng hợp. Tuy vậy, nhóm quá nhỏ hoặc có khả năng truy ngược từng cá nhân vẫn có rủi ro tái nhận diện.
-- Dự đoán về sức khỏe, hoàn cảnh cá nhân, niềm tin hoặc các thuộc tính nhạy cảm khác cần được xem xét cẩn trọng theo ngữ cảnh và quy định áp dụng, kể cả khi hệ thống chỉ suy ra gián tiếp qua hành vi.
-
-**Một nhãn sai vẫn cần bảo vệ.** Nếu ai đó bị xếp sai vào nhóm “không đáng tin cậy” và nhãn đó ảnh hưởng đến cách đối xử, tác động đến người ấy vẫn có thật. Cần quản lý cả nguồn dữ liệu, độ tin cậy và quy trình sửa sai.
-
-## 3. Hồ sơ hành vi được tạo ra bằng những kỹ thuật nào?
-
-Một nền tảng có thể xây hồ sơ bằng quy tắc đơn giản hoặc mô hình học máy; bản thân tên kỹ thuật không quyết định việc xử lý có phù hợp với quyền riêng tư hay không.
-
-| Kỹ thuật | Ví dụ đầu ra | Rủi ro cần lưu ý |
-| --- | --- | --- |
-| **Thống kê hoạt động** | Số phiên học mỗi tuần; khung giờ hoạt động phổ biến. | Dữ liệu có thể bị sử dụng để giám sát cá nhân quá mức. |
-| **Phân nhóm theo quy tắc** | “Học đều”, “Mới quay lại”, “Đang tạm ngưng”. | Ngưỡng tùy ý có thể phân loại sai người có hoàn cảnh khác nhau. |
-| **Phân cụm** (clustering) | Nhóm người có mẫu tương tác tương tự. | Nhóm có thể trở thành nhãn mang định kiến nếu diễn giải sai. |
-| **Dự đoán xác suất** | Điểm khả năng người học cần hỗ trợ tuần tới. | Sai số, thay đổi theo thời gian, và quyết định dựa vào điểm số không chắc chắn. |
-| **Hệ thống gợi ý** | Danh sách bài tiếp theo phù hợp với hành vi trước đó. | Tạo “vòng lặp lọc”: càng đề xuất một loại nội dung, dữ liệu càng củng cố sở thích do hệ thống suy đoán. |
-| **Kết hợp nhiều nguồn** | Hồ sơ hợp nhất học tập, hỗ trợ khách hàng và tương tác tiếp thị. | Mở rộng phạm vi quan sát, tái nhận diện và sử dụng vượt mục đích ban đầu. |
-
-Có ba khía cạnh phải ghi nhận cho mỗi kết quả suy diễn:
-
-1. **Căn cứ tạo ra:** sự kiện/nguồn dữ liệu nào, khoảng thời gian nào, phép tính hoặc phiên bản mô hình nào.
-2. **Độ chắc chắn và giới hạn:** điểm xác suất có ý nghĩa gì; dùng được cho nhóm người và tình huống nào; dữ liệu cũ hay thiếu ảnh hưởng ra sao.
-3. **Mục đích sử dụng:** ai nhìn thấy, hành động nào được kích hoạt, kết quả có ảnh hưởng đáng kể đến cá nhân hay chỉ dùng để đề xuất có thể bỏ qua.
-
-Ví dụ: mô hình cho ra **0,72** về khả năng bỏ dở khóa học. Con số đó chỉ nên được hiểu trong định nghĩa cụ thể của mô hình, thời điểm đo và cách kiểm định; **không phải khẳng định người đó có 72% “thiếu trách nhiệm”**, cũng không chứng minh nguyên nhân hành vi.
-
-## 4. Rủi ro quyền riêng tư đặc trưng
-
-### 4.1. Thu thập và theo dõi vượt mức cần thiết
-
-Nền tảng có thể thu hàng trăm sự kiện như di chuột, cuộn trang, thời điểm dừng video hoặc hoạt động vào đêm khuya vì “có thể hữu ích sau này”. Thu thập càng sâu thì khả năng dựng chân dung chi tiết càng lớn, kéo theo chi phí bảo vệ, quản lý truy cập và xóa.
-
-**Hướng xử lý:** bắt đầu từ quyết định sản phẩm cần hỗ trợ; chọn tín hiệu ít xâm lấn nhất có thể chứng minh cần thiết. Nếu chỉ cần biết người học đã hoàn thành bài, không mặc định cần lưu toàn bộ chuyển động chuột.
-
-### 4.2. Suy luận thuộc tính nhạy cảm bằng chỉ báo thay thế
-
-Thời gian trực tuyến, vùng địa lý, sở thích nội dung hoặc mô hình chi tiêu có thể tương quan với một số hoàn cảnh riêng tư. Việc loại bỏ trường “thông tin nhạy cảm” khỏi biểu mẫu **không bảo đảm** mô hình sẽ không suy ra đặc điểm tương tự từ dữ liệu khác.
-
-**Hướng xử lý:** đánh giá đầu vào, đích dự đoán, đặc trưng đại diện (proxy), mục đích và hậu quả; tránh suy đoán những thuộc tính nhạy cảm không cần thiết; giới hạn chia sẻ và quyền sử dụng kết quả.
-
-### 4.3. Nhãn không chính xác, lỗi thời và diễn giải quá mức
-
-Một người ít truy cập khóa học có thể do mất mạng, lịch làm việc, vấn đề thiết bị hoặc đã học ở nơi khác. Hệ thống chỉ biết “ít sự kiện”, nhưng người vận hành có thể đọc nhãn “không quan tâm” như một sự thật.
-
-**Hướng xử lý:** dùng tên nhãn trung tính và phù hợp với chứng cứ (“ít hoạt động trong 14 ngày” thay vì “lười”), kèm thời điểm, nguồn, giới hạn và khả năng điều chỉnh; kiểm định chất lượng thường xuyên.
-
-### 4.4. Phân biệt đối xử và vòng lặp phản hồi
-
-Nếu hồ sơ được dùng để tự động giảm cơ hội tiếp cận khóa học, tín dụng, tuyển dụng hoặc quyền lợi, sai lệch trong dữ liệu có thể gây bất lợi không công bằng. Dữ liệu lịch sử có thể phản ánh chênh lệch cơ hội; quyết định từ mô hình lại tiếp tục tạo dữ liệu củng cố chênh lệch đó.
-
-**Hướng xử lý:** xem xét mức ảnh hưởng của quyết định; đánh giá hiệu suất và tác động trên các nhóm phù hợp khi được phép và an toàn; có cách xem xét lại quyết định, giám sát con người và phương án khắc phục.
-
-### 4.5. Sử dụng thứ cấp và chia sẻ thiếu minh bạch
-
-Hồ sơ được tạo để gợi ý học tập có thể bị tái sử dụng cho tiếp thị, chấm điểm nhân viên hoặc bán cho đối tác. Một luồng chia sẻ được bảo vệ bằng TLS vẫn có thể sai về **mục đích, cơ sở xử lý hoặc quyền của cá nhân**.
-
-**Hướng xử lý:** quản trị dữ liệu theo mục đích được phê duyệt; đánh giá riêng các mục đích mới, người nhận, điều kiện chia sẻ, thông báo và quyền lựa chọn phù hợp. Không tự suy “thu thập hợp lệ” thành “mọi suy diễn và chia sẻ đều hợp lệ”.
-
-### 4.6. Khả năng tái nhận diện và tồn tại của kết quả
-
-Ngay cả khi xóa sự kiện ban đầu, hệ thống có thể vẫn lưu điểm dự đoán, nhãn phân nhóm, bộ nhớ đệm, chỉ mục tìm kiếm, bản xuất, báo cáo hoặc phản hồi gửi đối tác. Kết quả tổng hợp theo nhóm quá nhỏ cũng có thể làm lộ đặc điểm của một người.
-
-**Hướng xử lý:** lập bản đồ dòng dữ liệu từ nguồn đến **đặc trưng → suy diễn → hồ sơ → nơi tiêu thụ → bản sao**. Kế hoạch lưu giữ và xóa phải bao phủ cả dữ liệu gốc lẫn các kết quả còn liên kết với cá nhân.
-
-## 5. Quy tắc Privacy by Design cho dữ liệu suy diễn
-
-Hãy diễn đạt yêu cầu thiết kế dưới dạng câu hỏi có thể kiểm chứng.
-
-| Nguyên tắc | Câu hỏi kiểm tra | Biện pháp thiết kế |
-| --- | --- | --- |
-| **Mục đích xác định** | Dự đoán giúp giải quyết nhu cầu thực tế nào? | Ghi mục đích cụ thể cho từng loại suy diễn và hành động; xem xét lại trước mục đích mới. |
-| **Tối thiểu hóa** | Có thể đạt cùng ích lợi với ít tín hiệu, ngắn thời gian hơn không? | Chọn tập đặc trưng nhỏ; loại sự kiện không cần; dùng tổng hợp phù hợp thay vì sự kiện chi tiết. |
-| **Minh bạch** | Người liên quan có biết hệ thống đang phân nhóm/dự đoán và hệ quả chính không? | Thông báo rõ loại dữ liệu, mục đích, nhóm người nhận, cách sử dụng và quyền áp dụng; giải thích dễ hiểu. |
-| **Cơ sở xử lý và lựa chọn phù hợp** | Cơ sở nào áp dụng cho thu thập, tạo suy diễn và sử dụng kết quả? | Đánh giá từng hoạt động; thực hiện quyền lựa chọn hoặc rút lại khi phù hợp. |
-| **Chất lượng, chính xác** | Kết quả có đủ tin cậy trong ngữ cảnh sử dụng không? | Đo sai số, kiểm tra độ mới, tránh tên nhãn quy kết; thiết kế quy trình đính chính/khiếu nại. |
-| **Giới hạn truy cập và chia sẻ** | Ai cần thấy điểm, nhãn hoặc dữ liệu đầu vào? | Phân quyền theo vai trò, kiểm tra phía máy chủ, giới hạn trường, bảo vệ bản xuất và hợp đồng với bên xử lý. |
-| **Lưu giữ có hạn** | Kết quả còn hữu ích bao lâu? | Đặt lịch giữ riêng cho sự kiện, đặc trưng, điểm dự đoán và hồ sơ; tự hết hạn hoặc tái tính khi cần. |
-| **Thực hiện quyền** | Người dùng yêu cầu xem, sửa hoặc xóa thì những hệ thống nào phải xử lý? | Dùng bản đồ nguồn gốc và nơi lưu; truyền yêu cầu; kiểm tra ngoại lệ, kết quả và phản hồi. |
-| **Trách nhiệm giải trình** | Ai chịu trách nhiệm kết luận và tác động đến người dùng? | Chủ sở hữu mục đích, phiên bản mô hình, nhật ký quyết định phù hợp và đánh giá tác động định kỳ. |
-
-**Không có một lựa chọn pháp lý áp dụng cho mọi trường hợp.** Cơ sở xử lý, phạm vi thông báo, quyền phản đối/không tham gia và giới hạn quyết định tự động phụ thuộc luật áp dụng và bối cảnh sử dụng. Sự đồng ý không phải lúc nào cũng là cơ sở duy nhất; ngược lại, có nút “đồng ý” không mặc nhiên hợp thức hóa một mục đích không cần thiết hoặc thiếu minh bạch.
-
-## 6. Ví dụ xuyên suốt: “Gợi ý hỗ trợ người học có nguy cơ bỏ dở”
-
-### 6.1. Xác định mục đích trước khi tạo hồ sơ
-
-Một nhóm muốn gửi lời mời hỗ trợ khi người học giảm hoạt động. Đầu ra dự kiến là **một gợi ý hỗ trợ có thể bỏ qua**, không phải phán xét năng lực hay chặn quyền học.
-
-**Mục đích:** phát hiện những trường hợp có thể cần trợ giúp để đưa ra hướng dẫn hoặc tài nguyên học tập phù hợp.
-
-**Phạm vi dữ liệu cân nhắc:** số bài hoàn thành, ngày hoạt động gần nhất, người học có yêu cầu trợ giúp hay không. Nhóm phải chứng minh từng tín hiệu cần thiết; có thể không cần vị trí chính xác, danh bạ, lịch sử truy cập ngoài nền tảng hoặc theo dõi từng thao tác chuột.
-
-**Điều không nên suy luận:** “ít hoạt động” không chứng minh một người “lười”, “kém năng lực” hay gặp một vấn đề sức khỏe cụ thể.
-
-### 6.2. So sánh hai cách triển khai
-
-| Quyết định | Cách triển khai nhiều rủi ro | Cách triển khai chú trọng quyền riêng tư |
-| --- | --- | --- |
-| Thu thập | Giữ toàn bộ sự kiện vi mô vô thời hạn. | Chọn tín hiệu tối thiểu và lịch giữ phù hợp mục đích. |
-| Kết quả | Nhãn “học viên kém” được hiển thị rộng rãi. | Tín hiệu trung tính “có thể cần hỗ trợ”, kèm ngày tạo và giới hạn. |
-| Hành động | Tự động khóa cơ hội học nâng cao. | Đề xuất tài nguyên hoặc hỏi người học có muốn nhận trợ giúp không. |
-| Quyền truy cập | Mọi nhân viên đều xem điểm chi tiết. | Chỉ nhóm có nhiệm vụ được xem trường dữ liệu tối thiểu. |
-| Minh bạch | Không thông báo về việc lập hồ sơ. | Giải thích việc sử dụng tín hiệu và ảnh hưởng ở mức người học dễ hiểu. |
-| Chia sẻ | Xuất điểm dự đoán cho bên tiếp thị. | Chia sẻ chỉ khi mục đích, cơ sở và người nhận đã được đánh giá, quản lý. |
-| Lưu giữ | Điểm cũ còn mãi trong hệ thống phân tích. | Hết hạn điểm dự đoán, tính lại theo điều kiện hoặc xóa khi đủ điều kiện. |
-| Sửa sai | Người học không thể phản hồi kết luận. | Có kênh giải thích, bổ sung bối cảnh và xem xét kết quả khi phù hợp. |
-
-### 6.3. Thiết kế luồng dữ liệu có điểm kiểm soát
+### 2.2. Diagram of how inferences form
 
 ~~~mermaid
 flowchart TD
-    P["Mục đích hỗ trợ học tập được xác định"] --> Q["Chọn dữ liệu cần thiết và đánh giá rủi ro"]
-    Q --> A["Thu thập sự kiện phù hợp"]
-    A --> B["Tính đặc trưng tối thiểu"]
-    B --> C["Tạo tín hiệu cần hỗ trợ"]
-    C --> D["Chỉ người được phép sử dụng"]
-    D --> E["Gợi ý hỗ trợ có thể bỏ qua"]
-    E --> F["Theo dõi hiệu quả, sai lệch và phản hồi"]
-    F --> G["Rà soát mục đích / hết hạn / xóa"]
-    G --> H["Xóa hoặc ngừng xử lý kết quả theo quy tắc"]
-    A -. "Nguồn gốc" .-> I["Danh mục luồng dữ liệu"]
-    B -. "Nguồn gốc" .-> I
-    C -. "Nguồn gốc" .-> I
-    D -. "Mục đích và nơi nhận" .-> I
-    I -. "Hỗ trợ yêu cầu dữ liệu cá nhân" .-> H
+    A["Events: lesson opened, completed, login"] --> B["Observed data tagged with learner ID"]
+    B --> C["Features: study sessions, progress, gaps"]
+    C --> D["Rules or predictive model"]
+    D --> E["Inferred output: likelihood of stopping study"]
+    E --> F["Behavioral profile updated over time"]
+    F --> G["Action: suggest support or prioritize intervention"]
+    G -. "Feedback and new data" .-> B
 ~~~
 
-Luồng này kết hợp **bảo mật thông tin** với **quyền riêng tư**: dữ liệu được bảo vệ trong lưu trữ và truyền nhận, tính toàn vẹn được kiểm tra khi tính đặc trưng, hệ thống có cách phục hồi nếu xảy ra sự cố; đồng thời người dùng được thông báo phù hợp, mục đích được giới hạn, quyền tiếp cận hồ sơ được quản lý và thời hạn lưu giữ được áp dụng.
+The diagram shows **inference is a new processing step**, with its own purpose, inputs, outputs, recipients, and risks. One cannot assume that permission to use login events for account security also grants permission to use full login history to rank each person by “diligence”.
 
-### 6.4. Mẫu đặc tả dữ liệu để thảo luận thiết kế
+### 2.3. Is inferred data personal data?
 
-Mẫu YAML sau **chỉ minh họa cách ghi nhận quyết định thiết kế**, không tự xác nhận rằng hoạt động xử lý hợp pháp hoặc các giá trị là mức thời hạn phù hợp:
+The deciding factor is not whether data was declared or generated by an algorithm, but **whether it relates to an identified or identifiable individual**, under the applicable legal framework.
+
+- A label “dropout risk: high” tied to a specific learner account can be **personal data**, even though the label is merely a prediction.
+- Internal user IDs, device IDs, or pseudonyms can still link back to a person; **pseudonymization does not automatically turn data into anonymous data**.
+- A statistic “30% of Course A participants are at risk of dropping out” can be aggregated data. However, overly small groups or the ability to trace back individuals still carry re-identification risk.
+- Predictions about health, personal circumstances, beliefs, or other sensitive attributes require careful scrutiny under context and applicable rules, even when the system only infers indirectly from behavior.
+
+**An inaccurate label still needs protection.** If someone is wrongly placed in an “unreliable” group and that label affects how they are treated, the impact on that person is real. Data sources, reliability, and correction workflows must all be governed.
+
+## 3. Which Techniques Create Behavioral Profiles?
+
+A platform may build profiles with simple rules or machine learning models; the technique's name alone does not determine whether processing respects privacy.
+
+| Technique | Example Output | Risks to Watch |
+| --- | --- | --- |
+| **Activity statistics** | Study sessions per week; popular active hours. | Data can be used for excessive individual surveillance. |
+| **Rule-based segmentation** | “Consistent learner”, “Returning”, “Paused”. | Arbitrary thresholds can misclassify people in different circumstances. |
+| **Clustering** | Groups of users with similar interaction patterns. | Clusters can become biased labels if misinterpreted. |
+| **Probabilistic prediction** | Score for likelihood a learner needs support next week. | Error rates, drift over time, and decisions resting on uncertain scores. |
+| **Recommender systems** | Next-lesson list tailored to prior behavior. | Creates a “filter bubble”: the more one content type is recommended, the more data reinforces the system's guessed preference. |
+| **Multi-source fusion** | Unified profile combining learning, support, and marketing interactions. | Expands observation scope, re-identification, and out-of-purpose use. |
+
+Three aspects should be recorded for every inferred output:
+
+1. **Basis of creation:** which events/data sources, time window, calculation, or model version.
+2. **Certainty and limits:** what the probability score means; which populations and situations it applies to; how stale or missing data affects it.
+3. **Intended use:** who sees it, what actions are triggered, whether outputs significantly impact individuals or only offer ignorable suggestions.
+
+Example: a model outputs **0.72** for dropout probability. That number must only be interpreted within the model's specific definition, measurement timestamp, and validation; **it is not a statement that the person is 72% “irresponsible”**, nor does it prove causation.
+
+## 4. Characteristic Privacy Risks
+
+### 4.1. Excessive collection and monitoring
+
+Platforms may capture hundreds of events like mouse moves, page scrolls, video pauses, or late-night activity because “it might be useful later”. Deeper collection builds a finer portrait, bringing higher costs for protection, access governance, and deletion.
+
+**Mitigation:** start from the product decision needing support; select the least intrusive signals provably necessary. If knowing a learner completed a lesson suffices, do not store full mouse movements by default.
+
+### 4.2. Inferring sensitive attributes via proxies
+
+Online hours, geographic region, content preferences, or spending patterns can correlate with private circumstances. Omitting “sensitive info” fields from forms **does not guarantee** a model will not infer similar traits from other data.
+
+**Mitigation:** review inputs, prediction targets, proxy features, purpose, and consequences; avoid inferring unneeded sensitive attributes; restrict sharing and usage permissions on outputs.
+
+### 4.3. Inaccurate, stale labels and over-interpretation
+
+Someone accessing a course infrequently might face internet outages, work shifts, device issues, or study offline elsewhere. The system only knows “few events”, yet operators might read a “disengaged” label as fact.
+
+**Mitigation:** use neutral, evidence-aligned label names (“low activity in 14 days” instead of “lazy”), paired with timestamp, source, limits, and correction capability; audit quality regularly.
+
+### 4.4. Discrimination and feedback loops
+
+If profiles are used to automatically curtail access to courses, credit, hiring, or benefits, biases in data can cause unfair disadvantage. Historical data can reflect unequal opportunity; model-driven decisions then generate new data reinforcing that disparity.
+
+**Mitigation:** evaluate decision impact severity; assess performance and impact across relevant groups where permitted and safe; provide decision review, human oversight, and redress options.
+
+### 4.5. Secondary use and opaque sharing
+
+Profiles built for study recommendations may be repurposed for marketing, employee scoring, or sold to partners. A sharing pipeline secured with TLS can still violate **purpose, processing basis, or individual rights**.
+
+**Mitigation:** govern data by approved purposes; independently assess new purposes, recipients, sharing terms, notices, and appropriate choices. Never extrapolate “valid collection” into “all inferences and sharing are valid”.
+
+### 4.6. Re-identification potential and persistence of outputs
+
+Even after deleting raw events, a system may still retain prediction scores, cluster labels, caches, search indexes, exports, reports, or feedback sent to partners. Aggregates over tiny groups can also reveal an individual's traits.
+
+**Mitigation:** map data lineage from source to **features → inferences → profiles → consumers → copies**. Retention and deletion plans must cover both raw data and outputs still linkable to individuals.
+
+## 5. Privacy by Design Rules for Inferred Data
+
+Express design requirements as verifiable questions.
+
+| Principle | Verification Question | Design Measure |
+| --- | --- | --- |
+| **Specified purpose** | What real need does the prediction solve? | Document specific purpose for each inference type and action; re-review before new purposes. |
+| **Minimization** | Can the same benefit be achieved with fewer signals and shorter retention? | Select minimal feature sets; drop unneeded events; use suitable aggregation instead of granular events. |
+| **Transparency** | Do individuals know the system segments/predicts and its main consequences? | Clearly state data types, purposes, recipient groups, usage, and applicable rights; explain plainly. |
+| **Processing basis & valid choice** | What basis applies to collection, inference generation, and output use? | Assess each activity; honor choices or withdrawal where applicable. |
+| **Quality & accuracy** | Are outputs reliable enough for the usage context? | Measure error, check freshness, avoid accusatory labels; design correction/appeal workflows. |
+| **Access & sharing limits** | Who needs to see scores, labels, or input data? | Role-based access, server-side checks, field limits, protect exports and processor contracts. |
+| **Limited retention** | How long do outputs stay useful? | Set separate retention schedules for events, features, prediction scores, and profiles; auto-expire or recompute as needed. |
+| **Exercising rights** | If a user requests access, correction, or deletion, which systems must act? | Use lineage and storage maps; propagate requests; check exceptions, outcomes, and responses. |
+| **Accountability** | Who is responsible for conclusions and user impacts? | Purpose owner, model versioning, appropriate decision logs, and periodic impact assessments. |
+
+**No single legal choice fits every scenario.** Processing basis, notice scope, right to object/opt out, and automated decision limits depend on applicable law and usage context. Consent is not always the sole basis; conversely, having an “agree” button does not automatically legitimize an unnecessary or opaque purpose.
+
+## 6. End-to-End Example: “Suggesting Support for At-Risk Learners”
+
+### 6.1. Define purpose before building profiles
+
+A team wants to send support invitations when a learner's activity drops. The intended output is **a dismissible support suggestion**, not a judgment of capability or blocking study access.
+
+**Purpose:** detect cases potentially needing assistance to offer suitable study guidance or resources.
+
+**Data scope considered:** completed lesson count, most recent active date, whether the learner requested help. The team must justify every needed signal; precise location, contacts, off-platform browsing history, or every mouse move are likely unnecessary.
+
+**What not to infer:** “low activity” does not prove someone is “lazy”, “low-ability”, or experiencing a specific health condition.
+
+### 6.2. Comparing two implementations
+
+| Decision | High-Risk Implementation | Privacy-Focused Implementation |
+| --- | --- | --- |
+| Collection | Keep all micro-events indefinitely. | Select minimal signals and retention schedules aligned with purpose. |
+| Output | Label “poor learner” displayed broadly. | Neutral signal “may need support”, with timestamp and limits. |
+| Action | Automatically lock advanced courses. | Suggest resources or ask if the learner wants help. |
+| Access rights | Every employee sees detailed scores. | Only assigned staff view minimal fields. |
+| Transparency | No notice about profiling. | Explain signal usage and impact at a learner-friendly level. |
+| Sharing | Export prediction scores to marketing. | Share only when purpose, basis, and recipients are assessed and governed. |
+| Retention | Old scores stay forever in analytics. | Expire prediction scores, recompute conditionally, or delete when eligible. |
+| Correction | Learner cannot contest conclusions. | Provide channel to explain, add context, and review outputs where appropriate. |
+
+### 6.3. Designing a data flow with control points
+
+~~~mermaid
+flowchart TD
+    P["Learning support purpose defined"] --> Q["Select needed data and assess risk"]
+    Q --> A["Collect appropriate events"]
+    A --> B["Compute minimal features"]
+    B --> C["Generate support-needed signal"]
+    C --> D["Authorized users only"]
+    D --> E["Dismissible support suggestion"]
+    E --> F["Monitor effectiveness, bias, and feedback"]
+    F --> G["Purpose review / expiration / deletion"]
+    G --> H["Delete or stop processing outputs per rules"]
+    A -. "Lineage" .-> I["Data flow catalog"]
+    B -. "Lineage" .-> I
+    C -. "Lineage" .-> I
+    D -. "Purpose and recipients" .-> I
+    I -. "Support personal data requests" .-> H
+~~~
+
+This flow combines **information security** with **privacy**: data is protected in storage and transit, integrity is checked during feature computation, and the system can recover from incidents; simultaneously, users are appropriately notified, purposes are bounded, profile access is governed, and retention limits are enforced.
+
+### 6.4. Sample data specification for design discussions
+
+The YAML sample below **only illustrates how to document design decisions**; it does not self-certify that processing is lawful or that placeholder terms are appropriate retention durations:
 
 ~~~yaml
 data_product: learning_support_signal
 data_subject: learner
-purpose: de_xuat_ho_tro_hoc_tap
+purpose: suggest_learning_support
 source_categories:
   - completion_events
   - recent_activity_summary
@@ -198,7 +198,7 @@ derived_features:
   - active_days_in_recent_window
 inference:
   name: potential_support_need
-  interpretation: "Tin hieu can xem xet ho tro, khong phai ket luan ve con nguoi"
+  interpretation: "Signal to consider offering support, not a conclusion about the person"
   confidence_required: true
   generated_at_required: true
   model_or_rule_version_required: true
@@ -224,183 +224,183 @@ impact_assessment:
   review_before_material_purpose_change: true
 ~~~
 
-Một bản đặc tả dùng trong sản xuất phải bổ sung quyết định cụ thể về **chủ sở hữu, cơ sở xử lý, thời hạn lưu, nơi xử lý, người nhận, kịch bản quyền của chủ thể dữ liệu, biện pháp an toàn và kết quả đánh giá rủi ro**. Các giá trị đó cần được phê duyệt theo ngữ cảnh; không được lấy mặc định từ ví dụ minh họa.
+A production specification must add concrete decisions on **owner, processing basis, retention period, processing location, recipients, data subject rights scenarios, safeguards, and risk assessment outcomes**. Those values must be approved in context and never copied blindly from illustrative samples.
 
-### 6.5. Phân biệt “đặc trưng” và “phán đoán”
+### 6.5. Distinguishing “features” and “judgments”
 
-Giả sử dữ liệu ghi nhận:
+Suppose recorded data shows:
 
 ~~~text
-Người học: U-1042
-Số ngày hoạt động trong 14 ngày: 2
-Số bài hoàn thành trong 14 ngày: 1
-Lần tương tác cuối: 5 ngày trước
+Learner: U-1042
+Active days in 14 days: 2
+Lessons completed in 14 days: 1
+Last interaction: 5 days ago
 
-Đặc trưng tính toán:
+Computed features:
   active_days_14d = 2
   completed_lessons_14d = 1
 
-Suy diễn từ quy tắc/mô hình:
-  support_signal = "nen_hoi_nhu_cau_ho_tro"
-  evaluated_at = <thời điểm đánh giá>
-  confidence = <mức tin cậy được định nghĩa và kiểm định>
+Inference from rule/model:
+  support_signal = "should_ask_support_need"
+  evaluated_at = <evaluation timestamp>
+  confidence = <defined and validated confidence level>
 
-Hành động:
-  Hiển thị gợi ý: "Bạn có muốn nhận hỗ trợ để tiếp tục khóa học không?"
+Action:
+  Display prompt: "Would you like support to continue the course?"
 ~~~
 
-Dữ liệu đầu vào mô tả sự kiện; nhãn đầu ra là một **đề xuất vận hành**. Không nên biến nó thành chẩn đoán về động lực, trí tuệ hay khả năng của người học. Mã U-1042 vẫn liên kết với một cá nhân trong hệ thống, nên bộ dữ liệu này cần được quản lý như dữ liệu có thể nhận diện.
+Input data describes events; the output label is an **operational suggestion**. It should not be turned into a diagnosis of the learner's motivation, intelligence, or ability. ID U-1042 remains linked to an individual in the system, so this dataset must be governed as identifiable data.
 
-## 7. Minh bạch và quyền của chủ thể dữ liệu
+## 7. Transparency and Data Subject Rights
 
-Để một thông báo về lập hồ sơ thực sự hữu ích, người dùng cần hiểu được **hoạt động chính và hậu quả**, không cần phải hiểu mọi phép toán bên trong mô hình.
+For a profiling notice to be genuinely useful, users need to understand **the main activity and consequences**, without needing to grasp every internal model equation.
 
-Một đoạn thông báo dễ hiểu có thể viết:
+An understandable notice snippet might read:
 
-> “Chúng tôi sử dụng tiến độ hoàn thành và mức độ hoạt động gần đây để gợi ý tài liệu hoặc đề nghị hỗ trợ học tập khi bạn có thể cần. Gợi ý này chỉ nhằm hỗ trợ bạn, không tự động quyết định việc được tiếp tục tham gia khóa học. Bạn có thể xem thông tin về việc xử lý dữ liệu và liên hệ qua kênh hỗ trợ để hỏi về kết quả liên quan đến mình.”
+> “We use your completion progress and recent activity level to suggest materials or offer study support when you might need it. These suggestions are solely to assist you and do not automatically decide your eligibility to continue the course. You can view information on data processing and contact us through support channels to ask about outputs concerning you.”
 
-Đây là **mẫu diễn đạt**, chỉ dùng sau khi đối chiếu với cơ chế thực tế và các yêu cầu thông báo theo luật áp dụng. Nếu hệ thống có quyết định tự động ảnh hưởng đáng kể, chia sẻ bên thứ ba hoặc sử dụng mục đích khác, thông báo và cơ chế quyền cần phản ánh đúng các hoạt động đó.
+This is a **wording template**, usable only after verifying against actual mechanisms and notice requirements under applicable law. If the system makes automated decisions with significant impact, shares with third parties, or uses other purposes, notices and rights mechanisms must accurately reflect those activities.
 
-Các quyền có thể phát sinh tùy pháp luật và hoàn cảnh, chẳng hạn:
+Rights that may arise depending on law and context include:
 
-- **Được biết và tiếp cận:** tìm hiểu loại thông tin đang được dùng, mục đích xử lý, kết quả suy diễn hoặc hồ sơ liên quan trong phạm vi quyền áp dụng.
-- **Đính chính:** sửa dữ liệu nguồn sai và xem xét tác động của việc sửa đến đặc trưng, nhãn, điểm hoặc quyết định đã tạo.
-- **Xóa/hạn chế xử lý:** xem xét dữ liệu nguồn, kết quả suy diễn, hồ sơ, bản sao và hệ thống liên quan theo điều kiện và ngoại lệ hợp lệ.
-- **Phản đối, rút lại lựa chọn hoặc không tham gia:** áp dụng khi có cơ chế và căn cứ pháp lý tương ứng; thay đổi cần được triển khai xuống các hệ thống sử dụng kết quả.
-- **Yêu cầu giải thích hoặc xem xét lại:** đặc biệt đáng quan tâm khi kết quả lập hồ sơ tham gia vào quyết định tự động có tác động đáng kể; mức quyền cụ thể tùy khung áp dụng.
+- **Information and access:** learning which info is used, processing purpose, inferred outputs, or related profiles within applicable rights scope.
+- **Rectification:** fixing inaccurate source data and assessing the correction's effect on generated features, labels, scores, or decisions.
+- **Erasure/restriction of processing:** reviewing source data, inferred outputs, profiles, copies, and linked systems subject to valid conditions and exceptions.
+- **Objection, withdrawal of choice, or opt-out:** applicable with corresponding mechanisms and legal bases; changes must propagate down to systems consuming outputs.
+- **Requesting explanation or review:** especially pertinent when profiling outputs feed automated decisions with significant effect; exact scope depends on applicable frameworks.
 
-Cần tránh hai cực đoan: **không thể mặc định mọi yêu cầu đều được chấp thuận vô điều kiện**, nhưng cũng không thể lấy lý do “điểm do thuật toán tạo” để phớt lờ quyền của người liên quan. Tổ chức cần có quy trình tiếp nhận, xác minh cân xứng, phân loại yêu cầu, xử lý ngoại lệ, thông báo kết quả và ghi nhận việc thực thi.
+Avoid two extremes: **one cannot assume every request is granted unconditionally**, yet neither can one cite “algorithm-generated scores” as an excuse to ignore individual rights. Organizations need workflows for intake, proportionate verification, request triage, handling exceptions, communicating results, and logging execution.
 
-### Khi sửa dữ liệu nguồn, phải làm gì với suy diễn?
+### When source data is corrected, what happens to inferences?
 
-Ví dụ người học chứng minh rằng các buổi đã tham gia ngoại tuyến chưa được đồng bộ. Hệ thống không nên chỉ sửa cột “số bài hoàn thành” rồi tiếp tục dùng điểm “nguy cơ bỏ học” tính từ dữ liệu cũ.
+Suppose a learner proves offline sessions were not synced. The system should not just fix the “lessons completed” column and keep using a “dropout risk” score computed from stale data.
 
-Một quy trình có thể là:
+A possible workflow:
 
-1. Xác minh yêu cầu và phạm vi quyền áp dụng.
-2. Xác định những trường nguồn được chỉnh và các đặc trưng phụ thuộc.
-3. Đánh dấu kết quả suy diễn đã lỗi thời; tính lại nếu mục đích xử lý vẫn hợp lệ.
-4. Cập nhật hồ sơ, màn hình hoặc các quyết định phụ thuộc; xem xét nơi đã chia sẻ khi có nghĩa vụ hoặc cơ sở thích hợp.
-5. Ghi nhận thay đổi ở mức đủ để chứng minh thực hiện và bảo vệ hệ thống, đồng thời giới hạn nội dung và thời hạn của nhật ký.
+1. Verify the request and applicable rights scope.
+2. Identify corrected source fields and dependent features.
+3. Mark stale inferred outputs as outdated; recompute if the processing purpose remains valid.
+4. Update profiles, UIs, or dependent decisions; check recipients where obligations or appropriate grounds apply.
+5. Record the change sufficiently to prove execution and secure the system, while limiting log content and retention.
 
-Không phải mọi nhãn đều có một “giá trị đúng” để sửa trực tiếp. Khi đó, việc **đính chính dữ liệu nguồn, đính kèm phản hồi, hạn chế dùng kết quả không chắc chắn hoặc xem xét lại quyết định** có thể là cơ chế phù hợp hơn.
+Not every label has a “correct value” to edit directly. In such cases, **correcting source data, attaching user feedback, restricting use of uncertain outputs, or reviewing the decision** may be more appropriate mechanisms.
 
-## 8. Lưu giữ, xóa và quản lý vòng đời của hồ sơ
+## 8. Retention, Deletion, and Profile Lifecycle Management
 
-Hồ sơ hành vi thường có nhiều lớp và bản sao. Để thực thi quyền và chính sách lưu giữ, phải biết **ở đâu còn dấu vết của người đó**.
+Behavioral profiles often span multiple layers and copies. To enforce rights and retention policies, you must know **where traces of that person still exist**.
 
-| Lớp dữ liệu | Ví dụ | Vấn đề khi lưu giữ/xóa |
+| Data Layer | Example | Retention/Deletion Issue |
 | --- | --- | --- |
-| **Sự kiện gốc** | Bản ghi người học mở bài. | Có thể lưu trong kho sự kiện hoặc log khác với cơ sở dữ liệu chính. |
-| **Đặc trưng tính toán** | Số ngày hoạt động trong một khoảng. | Có thể được lưu tại kho đặc trưng hoặc bảng phân tích riêng. |
-| **Suy diễn** | Điểm khả năng cần hỗ trợ. | Có thể đã lỗi thời nhưng vẫn được dùng như thông tin hiện tại. |
-| **Hồ sơ tổng hợp** | Phân nhóm hành vi theo tháng. | Có thể liên kết nhiều thuộc tính và nhiều nguồn. |
-| **Hệ thống sử dụng** | Hộp thư gợi ý, công cụ hỗ trợ, bảng điều khiển. | Kết quả có thể bị sao chép hoặc gửi sang dịch vụ khác. |
-| **Bản xuất, cache, chỉ mục, sao lưu** | CSV báo cáo, bộ nhớ đệm, bản sao phục hồi. | Xóa bản ghi chính chưa bảo đảm các bản sao đã được xử lý. |
-| **Dữ liệu phục vụ mô hình** | Bộ dữ liệu huấn luyện hoặc kiểm định. | Cần xem xét nguy cơ dữ liệu cá nhân tồn tại trong tập dữ liệu và ảnh hưởng của yêu cầu xóa đối với hệ thống đã huấn luyện. |
+| **Raw events** | Record of learner opening a lesson. | May sit in an event store or logs separate from primary DB. |
+| **Computed features** | Active days in an interval. | May sit in a feature store or separate analytics table. |
+| **Inferences** | Support-need likelihood score. | May be stale yet still used as current information. |
+| **Aggregated profile** | Monthly behavioral segmentation. | May link multiple attributes and multiple sources. |
+| **Consuming systems** | Suggestion inbox, support tools, dashboards. | Outputs may be copied or pushed to other services. |
+| **Exports, caches, indexes, backups** | Report CSVs, caches, recovery copies. | Deleting primary record does not ensure copies are handled. |
+| **Model data** | Training or validation datasets. | Must consider personal data persisting in datasets and effects of deletion requests on trained systems. |
 
-**Thời hạn giữ phải gắn với mục đích và giá trị sử dụng**, không đơn giản là “để đến khi hết dung lượng”. Đặc trưng trong 14 ngày có thể hết giá trị khi cửa sổ đo đã dịch chuyển; nhưng thời hạn cụ thể cho từng lớp phải theo lịch đã được phê duyệt.
+**Retention periods must tie to purpose and utility**, not simply “keep until storage fills up”. A 14-day feature may lose value once the measurement window shifts; exact durations for each layer must follow an approved schedule.
 
-Với yêu cầu xóa hợp lệ, tổ chức cần xác định phạm vi ở nguồn, đặc trưng, kết quả, hồ sơ, đối tác và bản sao; đánh giá ngoại lệ về lưu giữ theo luật áp dụng; hoàn thành hoặc lên lịch xử lý theo cơ chế có thể kiểm tra. Khi **khôi phục từ bản sao lưu**, các trạng thái xóa/hạn chế xử lý đã áp dụng trước sự cố cần được tái thực thi theo kiến trúc và quy trình phục hồi.
+For valid deletion requests, the organization must scope source data, features, outputs, profiles, partners, and copies; assess statutory retention exceptions; execute or schedule handling via auditable mechanisms. Upon **restoring from backups**, deletion/restriction states applied prior to the incident must be re-enforced per architecture and recovery procedures.
 
-Đối với hệ thống học máy, **xóa một hàng dữ liệu nguồn không tự động loại bỏ mọi ảnh hưởng khỏi mô hình đã huấn luyện**. Cần đánh giá kiến trúc, mức độ nhạy cảm, khả năng truy xuất hoặc ghi nhớ dữ liệu, biện pháp giảm thiểu và nghĩa vụ áp dụng. Những lựa chọn như huấn luyện lại, loại bỏ mẫu khỏi các lần huấn luyện tiếp theo hoặc kỹ thuật loại ảnh hưởng khỏi mô hình chỉ nên được cam kết khi có thể kiểm chứng.
+For machine learning systems, **deleting a source row does not automatically erase all influence from a trained model**. Architecture, sensitivity, memorization or extraction risks, mitigations, and applicable obligations must be evaluated. Options like retraining, excluding samples from future runs, or unlearning techniques should only be promised when verifiable.
 
-## 9. Đánh giá tác động quyền riêng tư (PIA/DPIA)
+## 9. Privacy Impact Assessments (PIA/DPIA)
 
-Lập hồ sơ có thể thay đổi đáng kể rủi ro ngay cả khi dữ liệu nguồn vốn đã được lưu từ trước. **Đánh giá tác động quyền riêng tư** nên được đưa vào giai đoạn thiết kế và rà soát lại khi đổi mục đích, bổ sung nguồn, thay mô hình hoặc bắt đầu dùng suy diễn để đưa ra quyết định mới.
+Profiling can substantially alter risk even when source data was already stored beforehand. A **Privacy Impact Assessment** should enter at design time and be revisited when changing purposes, adding sources, swapping models, or starting to use inferences for new decisions.
 
-Một bộ câu hỏi thực hành:
+A practical set of questions:
 
-1. **Mục đích và sự cần thiết:** lý do tạo nhãn/điểm là gì? Có giải pháp ít xâm lấn hơn không?
-2. **Dữ liệu và nguồn gốc:** thu thập từ đâu, người dùng được thông báo thế nào, dữ liệu cũ hay chưa đầy đủ đến mức nào?
-3. **Khả năng nhận diện:** có định danh trực tiếp, bút danh hoặc cách ghép lại nhiều nguồn để nhận diện không?
-4. **Thông tin nhạy cảm:** có suy ra thuộc tính nhạy cảm hoặc dùng các biến đại diện không?
-5. **Hệ quả quyết định:** điểm số chỉ gợi ý nội dung hay tác động đến quyền lợi, cơ hội, giá cả, đánh giá con người?
-6. **Độ tin cậy và công bằng:** sai số nào chấp nhận được? Chất lượng có khác nhau giữa các nhóm hoàn cảnh không? Có cách phản hồi và khắc phục không?
-7. **Minh bạch và quyền:** người liên quan hiểu gì; có thể thực hiện quyền phù hợp qua kênh nào; hệ thống đáp ứng ra sao?
-8. **Truy cập và chia sẻ:** nhân viên/đối tác nào thấy kết quả và được phép sử dụng cho hành động nào?
-9. **Lưu giữ và xóa:** mỗi lớp dữ liệu còn bao lâu; có xử lý được hệ thống phụ trợ, sao lưu, dữ liệu huấn luyện không?
-10. **Trách nhiệm và giám sát:** ai quyết định chấp nhận rủi ro; có theo dõi thay đổi của mô hình và sự cố sau triển khai không?
+1. **Purpose and necessity:** why generate the label/score? Are there less intrusive solutions?
+2. **Data and provenance:** where collected, how users were notified, how stale or incomplete is the data?
+3. **Identifiability:** are there direct identifiers, pseudonyms, or ways to join multiple sources to identify?
+4. **Sensitive info:** are sensitive attributes inferred or proxy variables used?
+5. **Decision consequences:** does the score merely suggest content, or affect benefits, opportunities, pricing, or human evaluation?
+6. **Reliability and fairness:** what error rate is tolerable? Does quality vary across demographic/situational groups? Is there redress?
+7. **Transparency and rights:** what do individuals understand; via which channels can they exercise applicable rights; how does the system respond?
+8. **Access and sharing:** which staff/partners see outputs and which actions are permitted?
+9. **Retention and deletion:** how long does each layer persist; can auxiliary stores, backups, and training data be handled?
+10. **Accountability and oversight:** who accepts residual risk; are model drift and post-launch incidents monitored?
 
-Kết quả đánh giá cần ghi rõ **mức ảnh hưởng đến cá nhân, khả năng xảy ra, biện pháp giảm thiểu, rủi ro còn lại, người phụ trách và quyết định xử lý**. Trường hợp cần PIA/DPIA theo pháp luật phải áp dụng quy trình và ngưỡng tương ứng; danh sách câu hỏi ở đây chỉ là khung học tập.
+Assessment results must state **impact on individuals, likelihood, mitigations, residual risk, accountable owner, and processing decision**. Where PIA/DPIA is legally mandated, follow corresponding procedures and thresholds; this question list is a learning framework.
 
-### Chỉ số theo dõi thiết kế và vận hành
+### Design and operations tracking metrics
 
-Có thể dùng những chỉ số phù hợp mục đích:
+Purpose-aligned metrics can be used:
 
-- Tỷ lệ đặc trưng đã xác định được mục đích và lịch giữ.
-- Tỷ lệ hồ sơ còn hạn và được gắn thời điểm/phiên bản tạo.
-- Tần suất kiểm định sai số dự đoán, sai lệch theo nhóm có cơ sở đánh giá và tình trạng trôi dữ liệu.
-- Số lần truy cập hoặc xuất hồ sơ ngoài phạm vi được cho phép.
-- Tỷ lệ yêu cầu đính chính/xóa hợp lệ được xử lý tới các hệ thống liên quan.
-- Số mục đích mới hoặc người nhận mới đã được đánh giá trước khi sử dụng.
+- Percentage of features with documented purpose and retention schedule.
+- Percentage of profiles within retention limits and tagged with generation timestamp/version.
+- Frequency of auditing prediction error, group disparity where legally/safely assessable, and data drift.
+- Count of out-of-scope profile accesses or exports.
+- Percentage of valid correction/deletion requests propagated to linked systems.
+- Number of new purposes or recipients assessed prior to use.
 
-Khi đo lường, nên dùng thống kê tổng hợp và hạn chế tạo thêm bản ghi hành vi chi tiết chỉ để theo dõi chỉ số.
+When measuring, use aggregated statistics and avoid creating extra granular behavioral records just to track metrics.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Thuật toán tạo ra điểm số nên điểm đó không thuộc dữ liệu cá nhân.” | Nếu điểm liên quan đến người được nhận diện hoặc có thể nhận diện, nó vẫn có thể là dữ liệu cá nhân. |
-| “Dự đoán không phải sự thật nên không cần quản lý.” | Dự đoán có thể sai nhưng vẫn ảnh hưởng hành động hoặc quyết định đối với cá nhân. |
-| “Ẩn tên là đã ẩn danh.” | Định danh bút danh hoặc khả năng liên kết nhiều tập dữ liệu vẫn có thể nhận diện lại người. |
-| “Dữ liệu đã có sẵn nên có thể suy diễn cho bất kỳ mục đích mới nào.” | Mục đích tạo và sử dụng kết quả cần được đánh giá riêng, cùng cơ sở và thông báo phù hợp. |
-| “Chỉ cần giữ dữ liệu thô 30 ngày, hồ sơ giữ vô thời hạn cũng được.” | Hồ sơ và điểm suy diễn cần thời hạn lưu giữ riêng, dựa trên mục đích và nghĩa vụ áp dụng. |
-| “Mô hình chính xác 90% nên quyết định về mọi người đều công bằng.” | Độ chính xác tổng thể không bảo đảm phù hợp với từng tình huống hoặc các nhóm chịu tác động. |
-| “Đã xóa hồ sơ trong cơ sở dữ liệu chính là xong.” | Có thể vẫn còn ở kho đặc trưng, chỉ mục, công cụ khác, bản xuất, sao lưu và dữ liệu huấn luyện. |
-| “Thông báo dài và nhiều thuật ngữ là đủ minh bạch.” | Thông báo phải giúp người đọc hiểu được hoạt động và hệ quả chính trong bối cảnh sử dụng. |
+| “An algorithm generated the score, so it isn't personal data.” | If the score relates to an identified or identifiable person, it can still be personal data. |
+| “Predictions aren't facts so they need no governance.” | Predictions can be wrong yet still affect actions or decisions toward individuals. |
+| “Hiding names makes it anonymous.” | Pseudonyms or multi-dataset linkability can still re-identify people. |
+| “We already have the data so we can infer for any new purpose.” | Generating and using outputs require separate assessment, with proper basis and notice. |
+| “Keeping raw data for 30 days means profiles can be kept forever.” | Profiles and inferred scores need their own retention limits based on purpose and obligations. |
+| “The model is 90% accurate so decisions about everyone are fair.” | Aggregate accuracy does not guarantee suitability for individual cases or impacted groups. |
+| “Deleting the profile in the primary DB finishes the job.” | Data may remain in feature stores, indexes, other tools, exports, backups, and training data. |
+| “Long notices full of jargon provide enough transparency.” | Notices must help readers understand main activities and consequences in usage context. |
 
-## 11. Tình huống luyện tập
+## 11. Practice Scenarios
 
-### Tình huống A — Suy diễn vượt mục đích
+### Scenario A — Inference beyond purpose
 
-Một ứng dụng học tập lưu thời điểm mở bài để hiển thị tiến độ. Một bộ phận khác muốn dùng lịch sử này để xếp hạng “mức độ tận tâm” và gửi bảng xếp hạng cho quản lý của người học.
+A learning app stores lesson-open timestamps to show progress. Another department wants to use this history to rank “dedication levels” and send leaderboards to learners' managers.
 
-**Câu hỏi:** Những quyết định nào cần được xem xét lại trước khi triển khai?
+**Question:** Which decisions require re-evaluation before deployment?
 
-**Gợi ý:** Mục đích mới khác với hiển thị tiến độ; nhãn “tận tâm” có thể suy diễn vượt quá bằng chứng; chia sẻ cho người quản lý làm thay đổi người nhận và tác động tới cá nhân. Cần xem xét sự cần thiết, căn cứ xử lý, tính minh bạch, mức ảnh hưởng, quyền liên quan, chất lượng suy diễn và giải pháp ít xâm lấn hơn.
+**Hint:** The new purpose differs from progress display; the “dedication” label may infer beyond evidence; sharing with managers changes recipients and individual impact. Necessity, processing basis, transparency, impact severity, related rights, inference quality, and less intrusive options must be reviewed.
 
-### Tình huống B — Xóa dữ liệu nguồn nhưng còn điểm số
+### Scenario B — Source data deleted but scores remain
 
-Một học viên có yêu cầu xóa hợp lệ và hồ sơ chính đã được xử lý. Hệ thống gợi ý vẫn lưu nhóm “dễ bỏ học” và tiếp tục sử dụng nhãn này.
+A learner submits a valid deletion request and the primary profile is processed. The recommender system still retains a “likely to drop out” segment and keeps using that label.
 
-**Câu hỏi:** Lỗ hổng quy trình nằm ở đâu?
+**Question:** Where is the process gap?
 
-**Gợi ý:** Việc quản lý vòng đời dữ liệu chưa bao phủ **kết quả suy diễn và hệ thống sử dụng**. Cần danh mục nguồn gốc, nơi nhận, lịch giữ và quy trình truyền yêu cầu theo phạm vi áp dụng, bao gồm xử lý khôi phục từ bản sao lưu.
+**Hint:** Data lifecycle management did not cover **inferred outputs and consuming systems**. A catalog of provenance, destinations, retention schedules, and request propagation workflows within applicable scope—including backup restore handling—is needed.
 
-### Tình huống C — Dự đoán sai ảnh hưởng cơ hội
+### Scenario C — Wrong prediction harms opportunity
 
-Hệ thống dùng số buổi truy cập để dự đoán khả năng theo kịp khóa học và tự động không cho một nhóm người đăng ký lớp nâng cao. Một người thuộc nhóm bị chặn vì thường học ngoại tuyến.
+A system uses session counts to predict course readiness and automatically blocks a group from enrolling in advanced classes. One blocked person typically studies offline.
 
-**Câu hỏi:** Vì sao đây là rủi ro vượt quá độ chính xác thông thường của mô hình?
+**Question:** Why is this a risk beyond standard model accuracy?
 
-**Gợi ý:** Hệ thống tạo **quyết định có hậu quả đối với cá nhân** từ đặc trưng không phản ánh đủ thực tế. Cần đánh giá tính cần thiết và tương xứng của quyết định tự động, chất lượng dữ liệu, công bằng, khả năng giải thích, cơ chế xem xét lại và lựa chọn ít tác động hơn.
+**Hint:** The system makes **consequential decisions about individuals** from features that fail to capture reality. Necessity and proportionality of automated decisions, data quality, fairness, explainability, review mechanisms, and lower-impact alternatives must be evaluated.
 
-### Tình huống D — Hồ sơ “ẩn danh” theo nhóm nhỏ
+### Scenario D — “Anonymous” small-group profile
 
-Một báo cáo chỉ hiển thị thống kê nhóm gồm ba người trong một lớp học rất nhỏ; đồng nghiệp biết rõ lịch làm việc của từng người và đoán được ai thuộc nhóm “học đêm”.
+A report shows only group stats of three people in a tiny class; colleagues know each person's work schedule and deduce who belongs to the “night studier” group.
 
-**Câu hỏi:** Vì sao bỏ tên khỏi báo cáo chưa chắc đủ?
+**Question:** Why is dropping names from the report insufficient?
 
-**Gợi ý:** Kết hợp thống kê nhóm nhỏ với thông tin sẵn có có thể dẫn tới **tái nhận diện hoặc tiết lộ thuộc tính**. Cần đánh giá cỡ nhóm, dữ liệu phụ trợ, ngưỡng công bố, cách tổng hợp và rủi ro còn lại.
+**Hint:** Combining small-group statistics with available knowledge can cause **re-identification or attribute disclosure**. Group size, auxiliary data, publication thresholds, aggregation methods, and residual risk must be evaluated.
 
-## 12. Danh sách kiểm tra cho nhóm phát triển
+## 12. Checklist for Engineering Teams
 
-Trước khi phát hành tính năng có suy diễn hoặc hồ sơ hành vi, nhóm nên xác nhận:
+Before releasing a feature with inferences or behavioral profiles, the team should confirm:
 
-- [ ] Mục đích lập hồ sơ và hành động dự kiến đã được mô tả cụ thể, có chủ sở hữu.
-- [ ] Các trường đầu vào và đặc trưng có lý do cần thiết; thu thập tối thiểu và hợp mục đích.
-- [ ] Đã đánh giá việc tạo suy diễn, sử dụng kết quả và chia sẻ theo cơ sở xử lý áp dụng.
-- [ ] Thông báo cho người liên quan phản ánh đúng loại dữ liệu, mục đích, việc lập hồ sơ và hệ quả quan trọng.
-- [ ] Tên nhãn và cách dùng điểm số không biến suy đoán thành khẳng định về tính cách hoặc năng lực.
-- [ ] Đã kiểm tra chất lượng, độ mới, sai số, khả năng gây bất lợi và cách xem xét lại khi cần.
-- [ ] Truy cập, API, bản xuất và đối tác được giới hạn đúng vai trò và mục đích.
-- [ ] Có tài liệu dòng dữ liệu từ sự kiện đến đặc trưng, suy diễn, hồ sơ và nơi tiêu thụ.
-- [ ] Thời hạn lưu giữ và cách xóa/đính chính bao phủ cả kết quả suy diễn, bản sao và trường hợp khôi phục.
-- [ ] Đã thực hiện đánh giá tác động phù hợp và giao người chịu trách nhiệm kiểm tra sau triển khai.
+- [ ] Profiling purpose and intended actions are specifically documented with an accountable owner.
+- [ ] Input fields and features have justified necessity; collection is minimal and purpose-aligned.
+- [ ] Inference generation, output usage, and sharing have been assessed under applicable processing bases.
+- [ ] Notices accurately reflect data types, purposes, profiling, and significant consequences.
+- [ ] Label names and score usages do not turn guesses into assertions of character or capability.
+- [ ] Quality, freshness, bias, potential disadvantage, and review mechanisms have been checked.
+- [ ] Access, APIs, exports, and partners are restricted strictly by role and purpose.
+- [ ] Data flow documentation spans events through features, inferences, profiles, and consumers.
+- [ ] Retention limits and deletion/correction mechanisms cover inferred outputs, copies, and backup restores.
+- [ ] Appropriate impact assessments have been performed with assigned post-deployment review accountability.
 
-## Tổng kết kiến thức
+## Summary
 
-**Dữ liệu suy diễn** là kết quả nhận định hoặc dự đoán về một người từ các tín hiệu có sẵn; **hồ sơ hành vi** là tập hợp có cấu trúc các quan sát, đặc trưng và suy diễn mô tả mẫu hành vi của người đó. Chúng có thể là dữ liệu cá nhân khi liên quan đến một người được nhận diện hoặc có thể nhận diện, cho dù chúng được tạo tự động hoặc có độ chính xác chưa chắc chắn.
+**Inferred data** is an assessment or prediction about a person derived from available signals; a **behavioral profile** is a structured set of observations, features, and inferences describing that person's behavioral patterns. They can be personal data when relating to an identified or identifiable person, even if automatically generated or uncertain in accuracy.
 
-Áp dụng **Privacy by Design** có nghĩa là quản trị cả phần dữ liệu mà hệ thống *thu thập* lẫn phần hệ thống *tự tạo*: dùng đúng mục đích, ít dữ liệu cần thiết, minh bạch, hạn chế chia sẻ, kiểm tra chất lượng, bảo đảm quyền phù hợp của chủ thể dữ liệu, lưu giữ có hạn và đánh giá tác động trước các hoạt động có rủi ro. Đây là nền tảng để tạo ra các tính năng cá nhân hóa hữu ích mà vẫn tôn trọng quyền riêng tư trong suốt vòng đời dữ liệu.
+Applying **Privacy by Design** means governing both the data a system *collects* and what the system *creates*: purpose-bound use, minimal necessary data, transparency, restricted sharing, quality checks, upholding appropriate data subject rights, limited retention, and impact assessment before high-risk activities. This is the foundation for building useful personalization features while respecting privacy across the data lifecycle.

@@ -1,112 +1,112 @@
-# Secure configuration: Thiết lập cấu hình an toàn và chứng minh hệ thống đang tuân thủ
+# Secure configuration: Establishing secure configurations and proving system compliance
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **secure configuration** là gì, vì sao cấu hình an toàn cần được kiểm chứng liên tục trong chương trình **security assurance**.
-- Xây dựng **security configuration baseline** theo rủi ro, loại hệ thống và môi trường; phân biệt trạng thái mong muốn với trạng thái đang chạy.
-- Áp dụng các nguyên tắc hardening như *least privilege*, *least functionality*, *deny by default*, cấu hình bảo vệ dữ liệu, quản lý secrets và ghi nhật ký.
-- Thiết kế quy trình kiểm soát thay đổi, kiểm thử cấu hình, phát hiện **configuration drift** và quản lý ngoại lệ có thời hạn.
-- Tạo chuỗi bằng chứng từ yêu cầu bảo mật đến chính sách cấu hình, kết quả kiểm tra và hành động khắc phục.
+- Explain what **secure configuration** is and why secure configuration must be continuously verified within a **security assurance** program.
+- Build a **security configuration baseline** based on risk, system type, and environment; distinguish desired state from running state.
+- Apply hardening principles such as *least privilege*, *least functionality*, *deny by default*, data protection configuration, secrets management, and logging.
+- Design processes for change control, configuration testing, detecting **configuration drift**, and managing time-bound exceptions.
+- Build an evidence chain from security requirements to configuration policies, check results, and remediation actions.
 
-## 2. Secure configuration là gì?
+## 2. What is secure configuration?
 
-**Secure configuration** là việc lựa chọn, thiết lập, duy trì và kiểm chứng các giá trị cấu hình sao cho một thành phần chỉ cung cấp những chức năng cần thiết, thực thi quyền hạn phù hợp và đáp ứng các yêu cầu bảo mật đã xác định. Đối tượng có thể là hệ điều hành, cơ sở dữ liệu, API gateway, máy chủ web, danh tính dịch vụ, hạ tầng cloud, container, Kubernetes hoặc ứng dụng.
+**Secure configuration** is the selection, establishment, maintenance, and verification of configuration values so that a component provides only the required functionality, enforces appropriate privileges, and meets defined security requirements. Targets may include operating systems, databases, API gateways, web servers, service identities, cloud infrastructure, containers, Kubernetes, or applications.
 
-Ví dụ, một dịch vụ API cần truy cập cơ sở dữ liệu để đọc thông tin đơn hàng. Cấu hình an toàn có thể yêu cầu:
+For example, an API service needs database access to read order information. Secure configuration may require:
 
-- Tài khoản cơ sở dữ liệu chỉ có quyền trên bảng và thao tác cần dùng.
-- Kết nối đến cơ sở dữ liệu được mã hóa và xác thực danh tính máy chủ.
-- Cổng quản trị và cơ sở dữ liệu không mở trực tiếp ra Internet.
-- Secrets được cấp qua cơ chế quản lý bí mật; không ghi vào image, file cấu hình trong Git hoặc log.
-- Audit log ghi lại các thay đổi cấu hình có tác động đến bảo mật.
+- The database account only has permissions on the required tables and operations.
+- Connections to the database are encrypted and verify the server identity.
+- Administrative and database ports are not exposed directly to the Internet.
+- Secrets are provisioned via a secrets management mechanism; they are not written into images, configuration files in Git, or logs.
+- Audit logs record configuration changes that have a security impact.
 
-Điểm khác biệt của **configuration assurance** là câu hỏi tiếp theo: **Có bằng chứng đáng tin cậy nào cho thấy các cấu hình ấy đã được triển khai, vẫn có hiệu lực và tiếp tục phù hợp với rủi ro hiện tại?**
+The distinguishing feature of **configuration assurance** is the follow-up question: **What reliable evidence shows that those configurations have been deployed, remain effective, and continue to match the current risk?**
 
-Một tài liệu chuẩn cấu hình chỉ mô tả *ý định*. Manifest trong Git hoặc template IaC thể hiện *cấu hình mong muốn*. Kết quả kiểm tra trên tài nguyên thực tế mới giúp khẳng định *cấu hình hiệu lực tại thời điểm đo*. Ba lớp này có thể khác nhau do thao tác thủ công, lỗi triển khai, thay đổi của nhà cung cấp hoặc thành phần tự sửa cấu hình.
+A configuration standard document only describes *intent*. Manifests in Git or IaC templates express *desired configuration*. Only check results on actual resources help confirm the *effective configuration at the time of measurement*. These three layers can diverge due to manual changes, deployment errors, provider updates, or a component modifying its own configuration.
 
-### Phân biệt các khái niệm
+### Distinguishing key concepts
 
-| Khái niệm | Ý nghĩa | Đầu ra thường gặp |
+| Concept | Meaning | Common output |
 |---|---|---|
-| **Secure defaults** | Giá trị mặc định hạn chế quyền và bề mặt tấn công | Không mở cổng quản trị; tắt tính năng debug |
-| **Hardening** | Loại bỏ tính năng, quyền và cấu hình không cần thiết | Vô hiệu dịch vụ thừa; bỏ Linux capabilities |
-| **Configuration baseline** | Bộ cấu hình tối thiểu được phê duyệt cho loại tài sản và môi trường cụ thể | Phiên bản baseline, rule ID, giá trị yêu cầu |
-| **Configuration compliance** | Mức độ cấu hình thực tế thỏa các quy tắc được áp dụng | Kết quả PASS/FAIL, phạm vi và ngoại lệ |
-| **Configuration drift** | Sai khác giữa trạng thái đang chạy và trạng thái đã phê duyệt | Bản ghi sai khác, nguyên nhân, lịch sử sửa |
-| **Configuration assurance** | Hoạt động thu thập và đánh giá bằng chứng để tạo sự tin cậy vào trạng thái cấu hình | Kết luận có điều kiện, bằng chứng, tồn đọng |
+| **Secure defaults** | Default values that restrict privileges and attack surface | Management ports closed; debug features disabled |
+| **Hardening** | Removing unnecessary features, permissions, and settings | Unneeded services disabled; Linux capabilities dropped |
+| **Configuration baseline** | Minimum approved configuration set for a specific asset class and environment | Baseline version, rule ID, required values |
+| **Configuration compliance** | Degree to which actual configuration satisfies applicable rules | PASS/FAIL results, scope, and exceptions |
+| **Configuration drift** | Discrepancy between running state and approved state | Discrepancy record, root cause, remediation history |
+| **Configuration assurance** | Collecting and evaluating evidence to establish confidence in configuration state | Qualified conclusion, evidence, open gaps |
 
-**Lưu ý:** Một hệ thống “đạt 100% rule” vẫn có thể không an toàn nếu baseline thiếu yêu cầu, phép kiểm không bao phủ runtime hoặc người đánh giá không hiểu mô hình đe dọa.
+**Note:** A system that "passes 100% of rules" can still be insecure if the baseline misses requirements, checks do not cover runtime, or evaluators do not understand the threat model.
 
-## 3. Từ rủi ro đến baseline cấu hình
+## 3. From risk to configuration baseline
 
-Baseline không nên là bản sao nguyên xi từ một checklist chung. Cần xác định đối tượng, rủi ro và ràng buộc vận hành trước khi đặt các giá trị cụ thể.
+A baseline should not be a verbatim copy of a generic checklist. Targets, risks, and operational constraints must be identified before setting specific values.
 
-### 3.1. Xác định phạm vi và nguồn chuẩn
+### 3.1. Defining scope and reference sources
 
-1. **Kiểm kê tài sản:** thành phần, chủ sở hữu, phiên bản, môi trường, vị trí triển khai, dữ liệu được xử lý và kết nối phụ thuộc.
-2. **Phân loại rủi ro:** mức nhạy cảm dữ liệu, khả năng lộ Internet, quyền của thành phần và hậu quả nếu bị xâm nhập.
-3. **Xác định yêu cầu:** yêu cầu từ threat model, chính sách nội bộ, hợp đồng, quy định áp dụng và quyết định chấp nhận rủi ro.
-4. **Lựa chọn nguồn tham chiếu:** tài liệu hardening của nhà cung cấp, **CIS Benchmarks** tương ứng sản phẩm/phiên bản và các nhóm kiểm soát của **NIST SP 800-53** như CM-2 (baseline configuration), CM-3 (configuration change control), CM-6 (configuration settings), CM-7 (least functionality). Chỉ áp dụng những mục phù hợp hệ thống.
-5. **Định nghĩa quy tắc kiểm chứng:** với mỗi yêu cầu, xác định giá trị mong muốn, cách đo thực tế, ngưỡng đạt, độ ưu tiên, chủ sở hữu, phiên bản và lý do ngoại lệ (nếu có).
+1. **Asset inventory:** components, owners, versions, environments, deployment locations, processed data, and dependent connections.
+2. **Risk classification:** data sensitivity, Internet exposure potential, component privileges, and impact if compromised.
+3. **Requirement identification:** requirements from threat models, internal policies, contracts, applicable regulations, and risk acceptance decisions.
+4. **Reference source selection:** vendor hardening guides, **CIS Benchmarks** matching the product/version, and **NIST SP 800-53** control families such as CM-2 (baseline configuration), CM-3 (configuration change control), CM-6 (configuration settings), and CM-7 (least functionality). Apply only items appropriate to the system.
+5. **Verification rule definition:** for each requirement, define expected value, actual measurement method, pass threshold, priority, owner, version, and exception rationale (if any).
 
-Một baseline hữu ích phải trả lời được: *đang áp dụng cho tài sản nào, tại phiên bản nào, bằng tiêu chí nào, ai phê duyệt, ai chịu trách nhiệm và kiểm chứng khi nào?*
+A useful baseline must answer: *which assets it applies to, at which version, by which criteria, who approved it, who owns it, and when it is verified?*
 
-### 3.2. Các nhóm kiểm soát thường gặp
+### 3.2. Common control domains
 
-| Bề mặt cấu hình | Cấu hình cần xem xét | Nguy cơ khi cấu hình sai | Cách thu thập bằng chứng |
+| Configuration surface | Settings to review | Risk of misconfiguration | How to collect evidence |
 |---|---|---|---|
-| Hệ điều hành/host | Dịch vụ khởi động, tài khoản đặc quyền, SSH/RDP, tường lửa, cập nhật | Xâm nhập qua dịch vụ thừa, leo thang quyền | Snapshot cấu hình, agent kiểm tra, kiểm kê phiên bản |
-| Network/cloud | Inbound/outbound rules, public endpoint, phân đoạn mạng, quản trị từ xa | Lộ tài nguyên, lateral movement | Truy vấn cấu hình cloud API, ruleset thực tế, thử kết nối có kiểm soát |
-| Identity/IAM | Vai trò, quyền API, service account, xác thực mạnh, token lifetime | Lạm dụng quyền, chiếm quyền quản trị | Phân tích effective permissions, audit IAM |
-| Web/API | TLS, CORS, security headers, debug mode, giới hạn request | Rò rỉ dữ liệu, tấn công từ trình duyệt hoặc lạm dụng API | Kiểm tra response, TLS handshake, runtime config |
-| Database/storage | Network exposure, encryption, audit, tài khoản kỹ thuật, backup | Rò rỉ hoặc sửa dữ liệu, mất khả năng phục hồi | Metadata tài nguyên, quyền hiệu lực, thử restore |
-| Container/Kubernetes | Image, quyền container, seccomp, service account, admission policy | Container escape, truy cập API không cần thiết | Kiểm manifest, chính sách admission, truy vấn pod đang chạy |
-| Secrets và logging | Nguồn cấp secrets, rotation, phân quyền xem log, retention | Lộ thông tin xác thực, thiếu điều tra sự cố | Secret metadata, access policy, log thay đổi và bằng chứng kiểm thử |
+| OS / host | Startup services, privileged accounts, SSH/RDP, firewall, updates | Compromise via unnecessary services, privilege escalation | Configuration snapshots, inspection agents, version inventory |
+| Network / cloud | Inbound/outbound rules, public endpoints, network segmentation, remote management | Resource exposure, lateral movement | Cloud API config queries, effective rulesets, controlled connectivity tests |
+| Identity / IAM | Roles, API permissions, service accounts, strong authentication, token lifetime | Privilege abuse, administrative takeover | Effective permissions analysis, IAM audit |
+| Web / API | TLS, CORS, security headers, debug mode, request limits | Data leakage, browser-based attacks, or API abuse | Response checks, TLS handshake, runtime config |
+| Database / storage | Network exposure, encryption, audit, technical accounts, backups | Data leakage or tampering, loss of recoverability | Resource metadata, effective privileges, restore tests |
+| Container / Kubernetes | Images, container privileges, seccomp, service accounts, admission policy | Container escape, unnecessary API access | Manifest inspection, admission policies, running pod queries |
+| Secrets and logging | Secret sources, rotation, log read permissions, retention | Credential exposure, inability to investigate incidents | Secret metadata, access policies, change logs, and test evidence |
 
-Không phải mọi quy tắc đều áp dụng như nhau: ví dụ, một batch job không cần inbound traffic, trong khi public API cần một endpoint được kiểm soát. Việc đóng toàn bộ lưu lượng có thể gây gián đoạn nếu bỏ qua luồng phụ thuộc hợp lệ.
+Not every rule applies identically: for example, a batch job does not need inbound traffic, whereas a public API needs a controlled endpoint. Blocking all traffic can cause outages if legitimate dependency flows are overlooked.
 
-### 3.3. Ví dụ chuyển rủi ro thành tiêu chí nghiệm thu
+### 3.3. Example: translating risk into acceptance criteria
 
-Giả sử dịch vụ `payments-api` chạy trên Kubernetes và xử lý dữ liệu thanh toán qua một API:
+Suppose the `payments-api` service runs on Kubernetes and processes payment data through an API:
 
-| Rủi ro / yêu cầu | Quy tắc baseline | Cách kiểm chứng | Mức xử lý |
+| Risk / requirement | Baseline rule | Verification method | Enforcement level |
 |---|---|---|---|
-Ứng dụng bị khai thác rồi lấy quyền cao hơn | Container không được tăng quyền, không chạy bằng root nếu không có lý do được duyệt | Policy scan manifest **và** kiểm tra pod đang chạy | Chặn phát hành khi vi phạm |
-Lộ thông tin xác thực | Không lưu secrets trong image/Git/log; quyền truy cập secrets theo nhu cầu | Secret scanning, kiểm quyền, thử quy trình rotation | Chặn phát hành nếu lộ secret |
-Kẻ tấn công di chuyển ngang | Chỉ cho phép những luồng cần thiết qua NetworkPolicy/firewall | Xét cấu hình hiệu lực và thử luồng được phép/bị chặn | Chặn phát hành đối với tuyến trọng yếu |
-Thay đổi cấu hình ngoài quy trình | Mọi thay đổi sản xuất có chủ sở hữu và dấu vết phê duyệt | So trạng thái thực với Git/IaC, audit log | Cảnh báo và xử lý theo SLA |
+| Application is exploited and escalates privileges | Container must not escalate privileges or run as root without an approved justification | Manifest policy scan **and** running pod inspection | Block release on violation |
+| Credential exposure | Do not store secrets in images/Git/logs; secret access follows need-to-know | Secret scanning, permission checks, rotation procedure tests | Block release if secret exposed |
+| Attacker lateral movement | Allow only required flows via NetworkPolicy/firewall | Review effective configuration and test allowed/blocked flows | Block release for critical paths |
+| Out-of-process configuration changes | Every production change has an owner and approval trail | Compare actual state against Git/IaC, audit logs | Alert and remediate within SLA |
 
-Mức xử lý phải dựa trên hậu quả, khả năng khai thác và biện pháp bù trừ; không chỉ dựa vào số lượng rule thất bại.
+Enforcement levels must be based on impact, exploitability, and compensating controls, not merely the count of failed rules.
 
-## 4. Nguyên tắc thiết kế secure configuration
+## 4. Design principles for secure configuration
 
-### 4.1. Giảm bề mặt tấn công
+### 4.1. Attack surface reduction
 
-- **Deny by default:** từ chối kết nối, hành động hoặc danh tính chưa được cho phép rõ ràng. Mở ngoại lệ theo luồng nghiệp vụ cụ thể.
-- **Least privilege:** tài khoản người dùng, workload và automation có đúng những quyền cần thiết trong thời gian cần thiết.
-- **Least functionality:** tắt các giao thức cũ, endpoint debug, tài khoản mẫu và dịch vụ không còn dùng.
-- **Separation of duties:** người sửa cấu hình nhạy cảm và người phê duyệt/đánh giá có vai trò rõ ràng.
-- **Secure by default:** tạo môi trường mới từ mẫu đã được harden; tránh phụ thuộc vào thao tác nhớ làm sau triển khai.
+- **Deny by default:** deny connections, actions, or identities that are not explicitly permitted. Open exceptions for specific business flows.
+- **Least privilege:** user accounts, workloads, and automation have only the permissions needed for the time needed.
+- **Least functionality:** disable legacy protocols, debug endpoints, sample accounts, and unused services.
+- **Separation of duties:** those who modify sensitive configurations and those who approve/review them have distinct roles.
+- **Secure by default:** provision new environments from hardened templates; avoid relying on manual steps remembered post-deployment.
 
-### 4.2. Bảo vệ thông tin và khả năng quan sát
+### 4.2. Information protection and observability
 
-- Yêu cầu TLS phù hợp cho đường truyền nhạy cảm và xác minh danh tính peer; chỉ đánh dấu “bật TLS” là chưa đủ nếu chấp nhận certificate không hợp lệ.
-- Mã hóa dữ liệu lưu trữ và kiểm soát quyền truy cập khóa; bảo vệ backup tương ứng với mức nhạy cảm của dữ liệu gốc.
-- Quản lý bí mật bằng hệ thống chuyên dụng khi phù hợp, tránh hardcode; có quy trình thu hồi và xoay vòng khi rò rỉ.
-- Cấu hình log ghi sự kiện truy cập, thay đổi quyền, thay đổi cấu hình và lỗi bảo mật cần điều tra, đồng thời **không ghi token, mật khẩu hoặc dữ liệu nhạy cảm** một cách không cần thiết.
-- Phân biệt chế độ `development`, `staging` và `production`. Production thường cần cấu hình chặt hơn như tắt debug, bảo vệ dữ liệu thật, logging có kiểm soát và phê duyệt thay đổi.
+- Require appropriate TLS for sensitive transport paths and verify peer identity; simply marking "TLS enabled" is insufficient if invalid certificates are accepted.
+- Encrypt data at rest and control key access; protect backups commensurately with the sensitivity of the original data.
+- Manage secrets using a dedicated system where appropriate, avoiding hardcoding; maintain revocation and rotation procedures for leaks.
+- Configure logs to capture access events, permission changes, configuration changes, and security errors needing investigation, while **not logging tokens, passwords, or sensitive data** unnecessarily.
+- Distinguish `development`, `staging`, and `production` modes. Production typically requires stricter settings such as disabling debug, protecting real data, controlled logging, and change approvals.
 
-### 4.3. Tính tái lập và tính kiểm chứng
+### 4.3. Reproducibility and verifiability
 
-Đưa cấu hình vào hệ thống có phiên bản (Configuration as Code / Infrastructure as Code), áp dụng peer review, policy-as-code và cơ chế triển khai có thể lặp lại. Với những giá trị không thể đưa vào Git, quản lý **tham chiếu** hoặc **metadata** của secret, không commit secret gốc.
+Place configurations under version control (Configuration as Code / Infrastructure as Code), apply peer review, policy-as-code, and repeatable deployment mechanisms. For values that cannot be stored in Git, manage secret **references** or **metadata**, never commit raw secrets.
 
-Mỗi rule nên có ID ổn định, mô tả, nguồn lý do, điều kiện áp dụng và phép kiểm. Cấu hình đã được duyệt phải gắn với mã commit, phiên bản artifact, environment và thời điểm triển khai để truy vết.
+Each rule should have a stable ID, description, source rationale, applicability conditions, and check method. Approved configurations must be tied to commit IDs, artifact versions, environments, and deployment timestamps for traceability.
 
-## 5. Ví dụ thực hành: Hardening một Deployment Kubernetes
+## 5. Practical example: Hardening a Kubernetes Deployment
 
-Xét một Deployment đơn giản của `payments-api`. Ví dụ sau tập trung vào một số kiểm soát ở mức workload; **digest image là giá trị minh họa** và phải thay bằng digest của image thật trước khi chạy:
+Consider a simple Deployment of `payments-api`. The following example focuses on several workload-level controls; **the image digest is an illustrative value** and must be replaced with the real image digest before running:
 
 ```yaml
 apiVersion: apps/v1
@@ -156,31 +156,31 @@ spec:
             sizeLimit: 64Mi
 ```
 
-**Giải thích lựa chọn:**
+**Explanation of choices:**
 
-- `runAsNonRoot` và `runAsUser` hạn chế việc chạy bằng root; image và quyền file bên trong phải tương thích với UID này.
-- `allowPrivilegeEscalation: false`, loại bỏ Linux capabilities và `seccompProfile: RuntimeDefault` thu hẹp các đặc quyền của tiến trình. Không có biện pháp đơn lẻ nào bảo đảm cô lập hoàn toàn.
-- `readOnlyRootFilesystem: true` hạn chế ghi vào filesystem của image; ứng dụng cần vùng ghi tạm được cấp cụ thể, như volume gắn tại `/tmp`. Giới hạn dung lượng và dọn dẹp phải phù hợp nhu cầu thực tế.
-- `automountServiceAccountToken: false` tránh tự động gắn token Kubernetes API khi ứng dụng không cần gọi API này.
-- Image cố định bằng digest làm giảm rủi ro tag bị đổi ngầm; cần kết hợp kiểm chứng nguồn image và quét lỗ hổng.
-- `resources` đặt mức sử dụng tài nguyên dự kiến nhằm giảm tác động quá tải cục bộ; đây không phải thay thế cho rate limiting, quota cấp namespace hoặc chính sách chống DoS.
+- `runAsNonRoot` and `runAsUser` prevent running as root; the image and internal file permissions must be compatible with this UID.
+- `allowPrivilegeEscalation: false`, dropping Linux capabilities, and `seccompProfile: RuntimeDefault` narrow process privileges. No single measure guarantees complete isolation.
+- `readOnlyRootFilesystem: true` restricts writes to the image filesystem; the application needs explicitly provided temporary write areas, such as a volume mounted at `/tmp`. Size limits and cleanup must fit actual needs.
+- `automountServiceAccountToken: false` avoids automatically mounting a Kubernetes API token when the application does not need to call that API.
+- Pinning the image by digest reduces the risk of silent tag mutation; it must be combined with image provenance verification and vulnerability scanning.
+- `resources` sets expected resource usage to mitigate local exhaustion impacts; this does not replace rate limiting, namespace quotas, or DoS protections.
 
-Ví dụ **chưa** thể hiện toàn bộ baseline sản xuất: cần thêm NetworkPolicy cho traffic, quy tắc RBAC/service account phù hợp, chính sách TLS ở ingress/mesh, secret management, logging và kiểm tra image. Nếu workload thực sự phải dùng token API Kubernetes thì không nên vô hiệu token một cách máy móc; cần service account có quyền tối thiểu và cơ chế cấp token phù hợp.
+This example does **not** represent the entire production baseline: it still requires NetworkPolicies for traffic, appropriate RBAC/service account rules, TLS policies at ingress/mesh, secret management, logging, and image verification. If a workload genuinely needs to use a Kubernetes API token, the token should not be disabled mechanically; instead, use a least-privilege service account and an appropriate token issuance mechanism.
 
-### 5.1. Kiểm tra trước triển khai
+### 5.1. Pre-deployment checks
 
-Trong pipeline CI, có thể tiến hành các bước kiểm tra độc lập:
+In a CI pipeline, independent check steps can be executed:
 
 ```text
-1. Lint/kiểm schema YAML và Kubernetes API version tương ứng cluster.
-2. Kiểm policy: cấm privilege escalation, root không được phê duyệt,
-   image không cố định phiên bản, secret hardcode, quyền quá rộng...
-3. Quét image và dependency; xác minh provenance/signature nếu có yêu cầu.
-4. Thử nghiệm triển khai vào môi trường kiểm thử và kiểm tra hành vi.
-5. Ghi lại kết quả, commit SHA, digest image, phiên bản policy và người phê duyệt.
+1. Lint/validate YAML schema and Kubernetes API version matching the cluster.
+2. Policy checks: forbid privilege escalation, unapproved root,
+   unpinned image tags, hardcoded secrets, overly broad permissions...
+3. Scan images and dependencies; verify provenance/signatures if required.
+4. Test deployment in a staging/test environment and verify behavior.
+5. Record results, commit SHA, image digest, policy version, and approver.
 ```
 
-Ví dụ một policy nhỏ với **Conftest / Rego v1** từ chối container không đặt rõ `allowPrivilegeEscalation: false`:
+Example of a small policy using **Conftest / Rego v1** that rejects containers that do not explicitly set `allowPrivilegeEscalation: false`:
 
 ```rego
 package main
@@ -191,175 +191,175 @@ deny contains msg if {
     some container in input.spec.template.spec.containers
     settings := object.get(container, "securityContext", {})
     object.get(settings, "allowPrivilegeEscalation", null) != false
-    msg := sprintf("Container %q phải tắt privilege escalation", [container.name])
+    msg := sprintf("Container %q must disable privilege escalation", [container.name])
 }
 ```
 
-Lưu policy thành `policy/deployment.rego` và manifest thành `deployment.yaml` trong dự án thực hành, rồi chạy:
+Save the policy as `policy/deployment.rego` and the manifest as `deployment.yaml` in a practice project, then run:
 
 ```bash
 conftest test deployment.yaml --policy policy/
 ```
 
-Rule này cố ý chỉ chứng minh **một điều kiện**. Baseline đầy đủ phải có các rule khác, kiểm thử policy bằng cả trường hợp đạt/không đạt và kiểm soát ngoại lệ được phê duyệt. Kết quả Conftest trên file YAML chưa chứng minh rằng cluster đang chạy đúng các giá trị đó.
+This rule intentionally demonstrates **one condition**. A complete baseline must include other rules, test policies with both passing and failing cases, and control approved exceptions. A Conftest pass on a YAML file does not yet prove that the cluster is running those exact values.
 
-### 5.2. Kiểm chứng cấu hình thực tế
+### 5.2. Verifying actual configuration
 
-Sau triển khai có kiểm soát, thu thập cấu hình hiệu lực và kết quả kiểm tra trên workload thực:
+After a controlled deployment, collect effective configuration and check results on the actual workload:
 
 ```bash
 kubectl -n production get deployment payments-api -o yaml
 kubectl -n production get pods -l app=payments-api -o yaml
 ```
 
-Đối chiếu trường cấu hình liên quan từ Deployment và Pod với baseline đã phê duyệt; kiểm tra thêm admission policy, kết nối mạng và effective permissions. Hạn chế lưu nguyên bản đối tượng có chứa thông tin nhạy cảm trong kho bằng chứng. Việc kiểm chứng có thể phải chạy bằng tài khoản chỉ đọc có phạm vi thích hợp.
+Compare relevant configuration fields from the Deployment and Pods against the approved baseline; also check admission policies, network connectivity, and effective permissions. Avoid storing raw objects containing sensitive information in the evidence repository. Verification may need to run under a suitably scoped read-only account.
 
-Để kết luận workload đang tuân thủ, cần xem **các pod hiện có và trạng thái thực tế**; chỉ nhìn vào file khai báo hoặc Deployment có thể bỏ sót những pod cũ còn chạy trong quá trình rolling update.
+To conclude that a workload is compliant, you must inspect **existing pods and actual runtime state**; looking only at declarative files or the Deployment can miss older pods still running during a rolling update.
 
-## 6. Vòng đời kiểm soát cấu hình
+## 6. Configuration control lifecycle
 
 ```text
-Yêu cầu & threat model
+Requirements & threat model
           ↓
-Baseline được phê duyệt và có phiên bản
+Approved, versioned baseline
           ↓
-Mẫu cấu hình / IaC / Policy-as-code
+Config templates / IaC / Policy-as-code
           ↓
-Code review → Kiểm thử tĩnh → Thử nghiệm
+Code review → Static checks → Testing
           ↓
-Triển khai có ghi nhận thay đổi
+Tracked deployment with change record
           ↓
-Kiểm tra trạng thái thực + phát hiện drift
+Actual state inspection + drift detection
           ↓
-Sửa sai lệch / xử lý ngoại lệ / cập nhật baseline
+Remediate drift / handle exceptions / update baseline
           ↺
 ```
 
-### Giai đoạn thiết kế
+### Design phase
 
-Kỹ sư nền tảng và security xác định baseline ứng với các lớp tài sản. Quy tắc phải có điều kiện áp dụng rõ ràng, chẳng hạn “mọi database production chứa dữ liệu nhạy cảm phải không có public access” thay vì “mọi database phải nằm trong cùng một subnet”.
+Platform and security engineers define baselines for asset classes. Rules must have clear applicability conditions, such as "every production database containing sensitive data must have no public access" rather than "every database must reside in the same subnet."
 
-### Giai đoạn thay đổi và triển khai
+### Change and deployment phase
 
-Mọi thay đổi có ảnh hưởng bảo mật phải có người yêu cầu, bản ghi đánh giá tác động, cơ chế phê duyệt phù hợp, liên kết với commit và phương án khôi phục. Pipeline thực thi các kiểm tra tự động trước khi cho phép phát hành. Các thay đổi khẩn cấp có thể đi theo quy trình rút gọn được định nghĩa sẵn nhưng vẫn cần truy vết và đánh giá hậu kiểm.
+Every security-relevant change must have a requester, impact assessment record, appropriate approval mechanism, link to a commit, and rollback plan. Pipelines enforce automated checks before allowing release. Emergency changes may follow a predefined expedited process but still require traceability and post-implementation review.
 
-### Giai đoạn vận hành
+### Operations phase
 
-Định kỳ thu thập trạng thái thực qua API, agent, truy vấn hệ thống và kiểm thử có kiểm soát; so với baseline *đang áp dụng cho chính phiên bản tài sản đó*. Phát hiện drift cần phân biệt:
+Periodically collect actual state via APIs, agents, system queries, and controlled tests; compare against the baseline *applicable to that specific asset version*. Drift detection must distinguish:
 
-- **Drift không được phép:** người vận hành mở một cổng trên production ngoài IaC, tăng quyền IAM hoặc tắt logging.
-- **Drift có chủ đích:** thay đổi khẩn cấp được phê duyệt, phải cập nhật nguồn cấu hình, bằng chứng và thời hạn.
-- **Khác biệt hợp lệ:** giá trị runtime do orchestrator sinh ra như pod IP hoặc số replica tự điều chỉnh trong giới hạn. Không nên lấy mọi sai khác văn bản làm vi phạm bảo mật.
+- **Unauthorized drift:** an operator opens a port on production outside IaC, escalates IAM permissions, or disables logging.
+- **Intentional drift:** an approved emergency change, which must update the configuration source, evidence, and expiration deadline.
+- **Legitimate variance:** runtime values generated by the orchestrator such as pod IPs or auto-adjusted replica counts within limits. Not every textual difference should be treated as a security violation.
 
-Khi phát hiện sai lệch có tác động, tiến hành xác minh, đánh giá ưu tiên, khôi phục cấu hình an toàn hoặc thực hiện biện pháp bù trừ, rồi kiểm tra lại trạng thái thực. Tự động sửa cấu hình chỉ phù hợp với những trường hợp đã đánh giá tác động và có biện pháp tránh gián đoạn dịch vụ.
+When impactful drift is detected, verify, prioritize, restore the secure configuration or apply compensating controls, and then re-verify actual state. Automated remediation is only appropriate for cases whose impact has been assessed and that include safeguards against service disruption.
 
-## 7. Configuration assurance: Tổ chức bằng chứng
+## 7. Configuration assurance: Organizing evidence
 
-Hoạt động assurance nên được thiết kế theo chuỗi:
+Assurance activities should be structured along the chain:
 
-**Yêu cầu bảo mật → Rủi ro → Control → Giá trị cấu hình → Phép kiểm → Bằng chứng → Kết luận → Hành động.**
+**Security requirement → Risk → Control → Configuration value → Check → Evidence → Conclusion → Action.**
 
-Ví dụ cấu trúc một bản ghi kiểm tra:
+Example structure of a check record:
 
 ```yaml
 asset: payments-api
 environment: production
 baseline_id: K8S-WORKLOAD-2026-01
 control_id: CFG-K8S-003
-requirement: "Container không được tăng quyền"
+requirement: "Container must not escalate privileges"
 expected: "allowPrivilegeEscalation = false"
 observed: false
 result: PASS
 checked_at: "2026-11-28T03:00:00Z"
 source: "Kubernetes API - Pod runtime configuration"
-artifact_digest: "sha256:<hash-bang-chung>"
+artifact_digest: "sha256:<evidence-hash>"
 owner: platform-security
 ```
 
-Đây là **dạng bản ghi minh họa**, không phải kết quả kiểm tra thực tế. Trong hệ thống thực, cần lưu thêm định danh đối tượng duy nhất, phiên bản bộ rule/công cụ và đường dẫn đến bằng chứng được kiểm soát truy cập. Thời gian phải thể hiện chính xác thời điểm quan sát; kết quả `PASS` chỉ áp dụng cho đối tượng và thời điểm được đo.
+This is an **illustrative record format**, not an actual check result. In a real system, also store a unique object identifier, rule set/tool version, and access-controlled path to the evidence. Timestamps must accurately reflect the observation time; a `PASS` result applies only to the measured target and timestamp.
 
-### Đánh giá độ tin cậy của bằng chứng
+### Assessing evidence reliability
 
-| Câu hỏi | Tiêu chí cần đạt |
+| Question | Criteria to meet |
 |---|---|
-| **Đúng đối tượng?** | Có asset ID, namespace/account, môi trường, phiên bản/instance |
-| **Đúng tiêu chí?** | Rule ID và baseline version được phê duyệt, điều kiện áp dụng rõ ràng |
-| **Đúng thời điểm?** | Timestamp và chu kỳ kiểm tra thích hợp với tốc độ thay đổi |
-| **Đúng nguồn?** | Nguồn dữ liệu phản ánh cấu hình thực hoặc trạng thái hiệu lực, không chỉ bản thiết kế |
-| **Có thể lặp lại?** | Lưu phiên bản công cụ, tham số/phạm vi quét và phương pháp kiểm tra |
-| **Có thể tin cậy?** | Quyền ghi/sửa bằng chứng bị giới hạn, có log và checksum/chữ ký khi cần |
-| **Có xử lý kết quả?** | FAIL có người nhận, deadline, bằng chứng khắc phục và kiểm tra lại |
+| **Right target?** | Includes asset ID, namespace/account, environment, version/instance |
+| **Right criteria?** | Approved rule ID and baseline version, clear applicability conditions |
+| **Right time?** | Timestamp and check frequency commensurate with rate of change |
+| **Right source?** | Data source reflects actual configuration or effective state, not just design docs |
+| **Repeatable?** | Stores tool version, scan parameters/scope, and check methodology |
+| **Trustworthy?** | Write/modify permissions on evidence are restricted, with logs and checksums/signatures as needed |
+| **Actioned?** | FAIL has an assignee, deadline, remediation evidence, and re-verification |
 
-Trường hợp kiểm tra không chạy được, mất quyền truy cập, công cụ lỗi hoặc tài sản chưa được quét phải được ghi là **UNKNOWN / NOT ASSESSED**. Không gộp các trường hợp này thành PASS.
+When a check fails to run, loses access permissions, encounters a tool error, or an asset has not been scanned, it must be recorded as **UNKNOWN / NOT ASSESSED**. Never collapse these cases into PASS.
 
-### Ba kiểu kết quả cần phân biệt
+### Three distinct compliance perspectives
 
-1. **Design compliance:** template, IaC, policy đã mô tả cấu hình đúng.
-2. **Deployment compliance:** artifact đã triển khai tương ứng phiên bản được duyệt.
-3. **Runtime compliance:** thành phần đang chạy và chính sách hiệu lực đáp ứng baseline khi kiểm tra.
+1. **Design compliance:** templates, IaC, and policies describe the right configuration.
+2. **Deployment compliance:** the deployed artifact corresponds to the approved version.
+3. **Runtime compliance:** running components and effective policies satisfy the baseline when inspected.
 
-Assurance vững hơn khi cả ba được liên kết bằng ID của thay đổi, artifact, đối tượng triển khai và bằng chứng runtime.
+Assurance is stronger when all three are linked by change ID, artifact, deployment target, and runtime evidence.
 
-## 8. Ngoại lệ, sai lệch và rủi ro còn lại
+## 8. Exceptions, deviations, and residual risk
 
-Một quy tắc baseline có thể xung đột với yêu cầu vận hành hợp lệ. Ví dụ, phần mềm cũ cần ghi vào một thư mục mặc định của image, khiến `readOnlyRootFilesystem` chưa áp dụng ngay được. Không nên âm thầm bỏ rule hoặc ghi “đạt” cho trường hợp này.
+A baseline rule may conflict with a legitimate operational requirement. For example, legacy software may need to write to a default directory inside the image, preventing `readOnlyRootFilesystem` from being applied immediately. Do not silently drop the rule or mark it "passing" in this case.
 
-Một **ngoại lệ có quản trị** thường cần: tài sản và rule liên quan, lý do kỹ thuật, đánh giá rủi ro, biện pháp bù trừ, người chịu trách nhiệm, người chấp nhận rủi ro có thẩm quyền, thời điểm hết hạn và kế hoạch xử lý. Đến hạn phải đánh giá lại hoặc đóng ngoại lệ.
+A **governed exception** typically requires: affected asset and rule, technical justification, risk assessment, compensating controls, accountable owner, authorized risk acceptor, expiration date, and remediation plan. Upon expiration, it must be re-evaluated or closed.
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 |---|---|
 | Asset / rule | `legacy-batch` / `CFG-K8S-004` |
-| Lý do | Ứng dụng bắt buộc ghi vào filesystem |
-| Rủi ro | Tăng khả năng thay đổi file khi tiến trình bị chiếm quyền |
-| Bù trừ | Giới hạn mạng, bỏ capabilities, chỉ cấp quyền ghi tại thư mục cần dùng |
-| Hướng khắc phục | Chuyển vùng ghi sang volume riêng, kiểm thử image mới |
-| Quyết định | Phê duyệt tạm thời, có chủ sở hữu và ngày hết hạn |
+| Reason | Application must write to the filesystem |
+| Risk | Increased ability to modify files if the process is compromised |
+| Compensating controls | Network restrictions, dropped capabilities, write permission granted only to the required directory |
+| Remediation path | Move writes to a dedicated volume, test updated image |
+| Decision | Temporary approval with owner and expiration date |
 
-Ngoại lệ hết hạn, thiếu người phê duyệt hoặc không còn biện pháp bù trừ phù hợp phải quay lại hàng đợi xử lý rủi ro. Cần phân biệt **chấp nhận rủi ro** với **xác nhận cấu hình đã an toàn**: hai kết luận này không đồng nghĩa.
+Expired exceptions, those lacking an approver, or those whose compensating controls are no longer adequate must return to the risk remediation queue. Distinguish **risk acceptance** from **confirming the configuration is secure**: these two conclusions are not synonymous.
 
-## 9. Đo lường hiệu quả và những sai lầm thường gặp
+## 9. Measuring effectiveness and common pitfalls
 
-Đo lường cần phản ánh cả **độ bao phủ** lẫn **kết quả**. Các chỉ số có thể gồm:
+Metrics must reflect both **coverage** and **outcomes**. Candidate metrics include:
 
-| Chỉ số | Cách diễn giải đúng |
+| Metric | Correct interpretation |
 |---|---|
-| Baseline coverage | Tỷ lệ tài sản trong phạm vi có baseline phù hợp, có phiên bản |
-| Assessment coverage | Tỷ lệ tài sản phải kiểm tra đã được kiểm tra thành công trong chu kỳ |
-| Compliance rate | Tỷ lệ rule **áp dụng và đã được kiểm tra** đạt yêu cầu; báo kèm số rule không đánh giá được và ngoại lệ |
-| Drift detection latency | Khoảng thời gian từ khi phát sinh sai lệch đến lúc được phát hiện |
-| Remediation time | Thời gian từ phát hiện đến xác minh sửa xong, phân theo mức rủi ro |
-| Exception aging | Số ngoại lệ còn mở, quá hạn và mức độ ảnh hưởng |
+| Baseline coverage | Share of in-scope assets that have an appropriate, versioned baseline |
+| Assessment coverage | Share of assets requiring checks that were successfully checked within the cycle |
+| Compliance rate | Share of **applicable and checked** rules that pass; report unassessed rules and exceptions alongside |
+| Drift detection latency | Time elapsed from when drift occurs to when it is detected |
+| Remediation time | Time from detection to verified fix, segmented by risk severity |
+| Exception aging | Count of open and overdue exceptions and their impact level |
 
-Ví dụ: 90/100 rule đã kiểm tra đạt, 10 rule chưa được đánh giá; không thể kết luận tuân thủ 90% toàn hệ thống nếu còn nhiều tài sản chưa quét. Mẫu số, phạm vi và thời điểm phải được công khai trong báo cáo.
+Example: 90/100 checked rules pass, 10 rules were not evaluated; you cannot conclude 90% system-wide compliance if many assets remain unscanned. Denominators, scope, and timestamps must be disclosed in reports.
 
-Những lỗi thường gây đánh giá sai:
+Common mistakes that distort evaluations:
 
-- **Chỉ quét cấu hình tại build time:** drift xuất hiện sau triển khai không được phát hiện.
-- **Áp dụng benchmark máy móc:** loại trừ sai hoặc hardening gây đứt luồng nghiệp vụ; cần đánh giá điều kiện áp dụng và kiểm thử hồi quy.
-- **Chỉ dựa vào màn hình dashboard:** không lưu rule version, dữ liệu nguồn hoặc bằng chứng đủ để tái lập kết luận.
-- **Bỏ qua quyền hiệu lực:** vai trò IAM trông có vẻ tối thiểu nhưng quyền kế thừa, resource policy hoặc nhóm khác khiến truy cập thực tế rộng hơn.
-- **Cấu hình log quá rộng:** vô tình thu thập token và dữ liệu nhạy cảm hoặc làm tăng khả năng truy cập trái phép.
-- **Bỏ qua tài sản mới và tài sản ngừng hoạt động:** số liệu tuân thủ bị đẹp giả do phạm vi kiểm kê sai.
-- **Tự sửa mọi sai lệch:** automation khôi phục trạng thái vô tình phá hỏng một thay đổi khẩn cấp hợp lệ hoặc gây outage.
+- **Scanning configuration only at build time:** drift introduced post-deployment goes undetected.
+- **Applying benchmarks mechanically:** misapplying exclusions or hardening that breaks business flows; evaluate applicability and run regression tests.
+- **Relying solely on dashboard screens:** failing to retain rule versions, source data, or sufficient evidence to reproduce conclusions.
+- **Ignoring effective permissions:** an IAM role appears minimal, yet inherited permissions, resource policies, or group memberships make effective access broader.
+- **Overly verbose logging configurations:** inadvertently capturing tokens and sensitive data or increasing unauthorized access exposure.
+- **Omitting new and decommissioned assets:** compliance metrics appear artificially inflated due to an inaccurate inventory scope.
+- **Auto-remediating every deviation:** automation restoring state accidentally breaks a valid emergency change or causes an outage.
 
-## 10. Bài tập vận dụng
+## 10. Practice exercise
 
-**Tình huống:** Một nhóm vận hành API trên cloud phát hiện ba việc: cổng quản trị được mở tạm cho tất cả IP, Deployment production đang dùng tag image `latest` và dịch vụ ghi token vào debug log.
+**Scenario:** A cloud API operations team discovers three issues: an administrative port was temporarily opened to all IPs, a production Deployment is using the `latest` image tag, and the service is writing tokens into debug logs.
 
-Hãy lập bảng gồm **rủi ro, rule baseline, phương thức kiểm tra trước triển khai, bằng chứng runtime, mức ưu tiên, phương án xử lý và người chịu trách nhiệm** cho từng vấn đề.
+Create a table listing **risk, baseline rule, pre-deployment check method, runtime evidence, priority, remediation plan, and owner** for each issue.
 
-**Gợi ý tự đánh giá:**
+**Self-assessment guidance:**
 
-1. Cổng quản trị có rule chặn truy cập không phù hợp và kiểm tra hiệu lực firewall/security group; ưu tiên thu hẹp ngay phạm vi truy cập, điều tra thời gian đã mở.
-2. Tag `latest` được thay bằng digest đã kiểm chứng; kiểm tra image thực đang chạy và bảo vệ pipeline khỏi artifact chưa phê duyệt.
-3. Token trong log được coi là có khả năng lộ thông tin xác thực: ngừng ghi, hạn chế quyền đọc log, thu hồi/xoay vòng token có thể đã lộ, kiểm tra phạm vi ảnh hưởng và tạo test chống tái diễn.
+1. The admin port requires a rule blocking improper access and verification of effective firewall/security group rules; prioritize narrowing access scope immediately and investigating how long it was open.
+2. The `latest` tag must be replaced with a verified digest; inspect the actual running image and protect the pipeline against unapproved artifacts.
+3. Tokens in logs must be treated as potential credential exposure: stop logging them, restrict log read access, revoke/rotate potentially exposed tokens, assess blast radius, and add regression tests.
 
-Một lời giải đạt yêu cầu phải có cả **kiểm soát phòng ngừa** và **bằng chứng sau triển khai**, có người xử lý và tiêu chí đóng phát hiện. Không được coi việc sửa manifest là bằng chứng duy nhất rằng sự cố đã được khắc phục trên môi trường production.
+A complete solution must include both **preventive controls** and **post-deployment evidence**, an assigned owner, and finding closure criteria. Editing a manifest alone must never be treated as sole proof that a production issue has been resolved.
 
-## 11. Ghi nhớ cốt lõi
+## 11. Core takeaways
 
-Secure configuration là sự kết hợp của **baseline phù hợp rủi ro**, **cấu hình được quản lý như mã**, **kiểm tra ở nhiều giai đoạn** và **bằng chứng runtime còn hiệu lực**. Trong dịch vụ `SECURITY_SECURITY_ASSURANCE`, nội dung này gắn trực tiếp với mục tiêu xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, security controls đến kiểm thử, audit và khắc phục phát hiện.
+Secure configuration is the combination of a **risk-aligned baseline**, **configuration managed as code**, **multi-stage checks**, and **valid runtime evidence**. Within the `SECURITY_SECURITY_ASSURANCE` service, this topic directly supports building evidence-based assessments proving that systems meet security objectives—from risk analysis and security controls to testing, auditing, and finding remediation.
 
-Một kết luận assurance hữu ích phải nói rõ **đã đánh giá tài sản nào, theo baseline nào, vào thời điểm nào, kết quả ra sao và rủi ro còn lại là gì**. Nhờ vậy, cấu hình an toàn trở thành hoạt động liên tục của cả phát triển lẫn vận hành, thay vì một đợt hardening duy nhất lúc cài đặt.
+A useful assurance conclusion must clearly state **which assets were evaluated, against which baseline, at what time, with what results, and what residual risk remains**. In doing so, secure configuration becomes an ongoing practice across both development and operations rather than a one-time hardening effort at installation.

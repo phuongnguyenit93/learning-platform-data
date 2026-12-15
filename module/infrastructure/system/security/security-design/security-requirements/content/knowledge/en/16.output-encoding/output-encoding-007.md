@@ -1,29 +1,29 @@
 # JSON encoding
 
-## 1. Vì sao JSON encoding là một yêu cầu bảo mật?
+## 1. Why is JSON encoding a security requirement?
 
-Một API trả về JSON thường phải đưa dữ liệu do người dùng kiểm soát vào phản hồi: tên hiển thị, nội dung bình luận, tên sản phẩm, thông báo lỗi hoặc giá trị tìm kiếm. Những giá trị đó có thể chứa dấu nháy kép, dấu gạch chéo ngược, ký tự xuống dòng và cả chuỗi trông giống cú pháp JSON hoặc HTML.
+An API returning JSON often must include user-controlled data in responses: display names, comment bodies, product names, error messages, or search values. Those values can contain double quotes, backslashes, newline characters, and strings resembling JSON or HTML syntax.
 
-Yêu cầu bảo mật không phải là cấm mọi ký tự đặc biệt. Yêu cầu đúng là dữ liệu phải tiếp tục được hiểu là **dữ liệu**, không được trở thành một phần cấu trúc tài liệu hoặc mã thực thi ngoài ý muốn.
+The security requirement is not to prohibit all special characters. The right requirement is that data must continue to be interpreted as **data**, never becoming part of document structure or unintended executable code.
 
-Trong module yêu cầu bảo mật, JSON encoding cần được đặc tả bằng ba câu hỏi:
+In the security requirements module, JSON encoding should be specified through three questions:
 
-1. Dữ liệu được đưa vào ngữ cảnh nào: một phản hồi HTTP JSON độc lập hay JSON nằm trong một tài liệu HTML?
-2. Thành phần nào chịu trách nhiệm biến đối tượng thành JSON và bảo toàn kiểu dữ liệu?
-3. Có bằng chứng nào cho thấy các giá trị khó xử lý vẫn giữ nguyên ý nghĩa sau khi bên nhận phân tích cú pháp?
+1. Which context is data placed into: a standalone HTTP JSON response or JSON embedded inside an HTML document?
+2. Which component is responsible for converting objects into JSON and preserving data types?
+3. What evidence shows difficult values retain their original meaning after the receiver parses them?
 
-Một yêu cầu như “escape dữ liệu để chống injection” quá mơ hồ. Đặc tả tốt phải nêu được điểm xuất dữ liệu, cách tạo JSON, kiểu nội dung phản hồi, hành vi khi lỗi và các trường hợp nghiệm thu.
+A requirement like "escape data to prevent injection" is too vague. A good specification states output points, how JSON is produced, response content type, error behavior, and acceptance test cases.
 
-## 2. Phân biệt tài liệu JSON, chuỗi JSON và chuỗi trong chương trình
+## 2. Distinguish JSON documents, JSON strings, and program strings
 
-Xét đối tượng nghiệp vụ có hai thuộc tính:
+Consider a business object with two properties:
 
 ```text
 displayName = An "Blue"
 department  = Security
 ```
 
-Một tài liệu JSON biểu diễn đối tượng đó có thể là:
+A JSON document representing that object may be:
 
 ```json
 {
@@ -32,120 +32,120 @@ Một tài liệu JSON biểu diễn đối tượng đó có thể là:
 }
 ```
 
-Dấu `\"` thuộc cú pháp JSON. Sau khi parser đọc tài liệu, giá trị của `displayName` vẫn là `An "Blue"`, không phải một chuỗi chứa thêm dấu gạch chéo ngược trước mỗi dấu nháy.
+The `\"` belongs to JSON syntax. After the parser reads the document, `displayName`'s value is still `An "Blue"`, not a string containing an extra backslash before each quote.
 
-Ba lớp biểu diễn thường bị nhầm lẫn:
+Three representation layers are often confused:
 
-| Lớp | Vai trò | Câu hỏi cần kiểm tra |
+| Layer | Role | Question to verify |
 | --- | --- | --- |
-| Đối tượng hoặc giá trị nghiệp vụ | Chứa dữ liệu và kiểu mà ứng dụng muốn truyền | Trường này là chuỗi, số, boolean, danh sách hay đối tượng? |
-| Văn bản JSON | Biểu diễn dữ liệu theo cú pháp JSON | Parser có đọc đúng cấu trúc và giá trị mong muốn không? |
-| Literal trong Java, JavaScript hoặc ngôn ngữ khác | Cách viết dữ liệu ngay trong mã nguồn | Những dấu escape nào chỉ phục vụ cú pháp của ngôn ngữ đang viết? |
+| Business object or value | Holds the data and types the application intends to transmit | Is this field a string, number, boolean, list, or object? |
+| JSON text | Represents data according to JSON syntax | Does the parser read the expected structure and values? |
+| Literal in Java, JavaScript, or another language | How data is written directly in source code | Which escapes exist solely for the syntax of the language being written? |
 
-Ví dụ, một đoạn JSON xuất hiện trong Java có thể cần nhiều dấu `\` hơn khi hiển thị dưới dạng mã nguồn. Không được đếm số dấu gạch chéo ngược trên màn hình rồi kết luận phản hồi HTTP đã bị encode hai lần. Phải xác định đang quan sát literal trong source code, chuỗi trong debugger, nội dung log hay byte thực sự được gửi qua mạng.
+For example, a JSON snippet appearing inside Java may require more `\` characters when displayed as source code. Do not count backslashes on screen and conclude the HTTP response was double-encoded. Determine whether you are looking at a source literal, a debugger string, log content, or actual bytes sent over the wire.
 
-### Encoding ký tự và escaping không phải một việc
+### Character encoding and escaping are not the same task
 
-Trong bài này, JSON encoding bao gồm việc tuần tự hóa giá trị thành JSON và xuất thành byte đúng hợp đồng. Cần tách hai thao tác:
+In this lesson, JSON encoding covers serializing values into JSON and emitting bytes per contract. Separate two operations:
 
-- **Escaping trong JSON:** biểu diễn dấu nháy, dấu gạch chéo ngược và ký tự điều khiển bên trong một JSON string.
-- **Encoding ký tự:** chuyển văn bản thành byte, thông thường là UTF-8 khi trao đổi JSON giữa các hệ thống.
+- **Escaping in JSON:** representing quotes, backslashes, and control characters inside a JSON string.
+- **Character encoding:** converting text to bytes, normally UTF-8 when exchanging JSON across systems.
 
-Một serializer tạo đúng JSON nhưng sau đó ứng dụng chuyển chuỗi thành byte bằng bảng mã không phù hợp vẫn có thể làm sai tên tiếng Việt. Ngược lại, UTF-8 không giúp đoạn JSON được nối bằng chuỗi thủ công trở nên an toàn.
+A serializer producing valid JSON can still corrupt Vietnamese names if the application subsequently converts the string to bytes using an unsuitable charset. Conversely, UTF-8 does not make manually concatenated JSON strings safe.
 
-## 3. Đe dọa chính: dữ liệu làm thay đổi cấu trúc JSON
+## 3. Primary threat: data alters JSON structure
 
-Đoạn Java sau xây dựng phản hồi bằng cách nối chuỗi:
+The Java snippet below builds a response via string concatenation:
 
 ```java
 String body = "{\"displayName\":\"" + displayName + "\"}";
 ```
 
-Nếu `displayName` chỉ là `Lan`, kết quả trông có vẻ đúng. Nhưng nếu giá trị đầu vào là:
+If `displayName` is simply `Lan`, the result looks fine. But if the input value is:
 
 ```text
 An","role":"admin
 ```
 
-thì tài liệu được tạo thành:
+the resulting document becomes:
 
 ```json
 {"displayName":"An","role":"admin"}
 ```
 
-Dữ liệu ban đầu đã trở thành hai thuộc tính. Vấn đề ở đây là sự mất toàn vẹn cấu trúc: người viết chương trình muốn tạo một trường, nhưng kết quả lại có thêm trường khác.
+The original data became two properties. The issue here is loss of structural integrity: the programmer intended to create one field, yet the output contains an additional field.
 
-Việc xuất hiện `role` trong phản hồi chưa tự động làm tài khoản có quyền quản trị. Tác động phụ thuộc thành phần tiêu thụ phản hồi và cách nó sử dụng trường đó. Phân quyền vẫn phải được thực thi ở phía có thẩm quyền. Tuy nhiên, không được dùng điều này để bỏ qua lỗi tạo JSON: dữ liệu đã vượt khỏi ranh giới mà nó được phép chiếm giữ.
+The appearance of `role` in the response does not automatically grant an account admin privileges. Actual impact depends on the consuming component and how it uses that field. Authorization must still be enforced by an authoritative side. However, do not use that to excuse faulty JSON generation: data broke out of the boundary it was permitted to occupy.
 
-Khi serializer nhận một đối tượng chỉ có thuộc tính `displayName`, kết quả phù hợp là:
+When a serializer receives an object with only the `displayName` property, the proper output is:
 
 ```json
 {"displayName":"An\",\"role\":\"admin"}
 ```
 
-Sau khi parse, đối tượng vẫn chỉ có một thuộc tính. Toàn bộ chuỗi `An","role":"admin` nằm trong giá trị của thuộc tính ấy.
+After parsing, the object still has only one property. The entire string `An","role":"admin` resides inside that property's value.
 
-Từ đe dọa này có thể rút ra một yêu cầu kiểm chứng được:
+From this threat, a verifiable requirement can be drawn:
 
-> Mọi giá trị không đáng tin cậy trong phản hồi JSON phải được đưa vào mô hình dữ liệu rồi tuần tự hóa bằng serializer được phê duyệt; chúng không được dùng để ghép trực tiếp cú pháp tài liệu JSON.
+> Every untrusted value in a JSON response must be placed into a data model and serialized by an approved serializer; values must never be concatenated directly into JSON document syntax.
 
-Phạm vi của yêu cầu bao gồm cả tên thuộc tính động, chuỗi trong mảng, nội dung thông báo lỗi và giá trị nằm sâu trong đối tượng lồng nhau.
+The requirement's scope includes dynamic property names, strings inside arrays, error message content, and values nested deep inside objects.
 
-## 4. Các quy tắc escaping cần hiểu
+## 4. Escaping rules to understand
 
-JSON string được bao bởi dấu nháy kép. Một số ký tự phải được biểu diễn bằng escape để không phá vỡ ranh giới chuỗi hoặc tạo ký tự điều khiển không hợp lệ trong văn bản JSON.
+JSON strings are enclosed in double quotes. Certain characters must be escaped so they do not break string boundaries or create invalid control characters in JSON text.
 
-| Giá trị bên trong chuỗi | Một cách biểu diễn trong JSON string | Ý nghĩa sau parse |
+| Character inside string | A representation in JSON string | Meaning after parse |
 | --- | --- | --- |
-| Dấu nháy kép `"` | `\"` | Một dấu nháy kép |
-| Dấu gạch chéo ngược `\` | `\\` | Một dấu gạch chéo ngược |
-| Xuống dòng LF | `\n` | Ký tự xuống dòng |
-| Carriage return CR | `\r` | Ký tự CR |
-| Tab | `\t` | Ký tự tab |
-| Backspace | `\b` | Ký tự backspace |
-| Form feed | `\f` | Ký tự form feed |
-| Ký tự điều khiển khác thuộc U+0000–U+001F | Chẳng hạn `\u0000` | Ký tự tương ứng nếu hợp đồng dữ liệu cho phép |
+| Double quote `"` | `\"` | A single double quote |
+| Backslash `\` | `\\` | A single backslash |
+| Newline LF | `\n` | Newline character |
+| Carriage return CR | `\r` | CR character |
+| Tab | `\t` | Tab character |
+| Backspace | `\b` | Backspace character |
+| Form feed | `\f` | Form feed character |
+| Other control characters in U+0000–U+001F | E.g., `\u0000` | Corresponding character if permitted by data contract |
 
-Không nên tự cài đặt các quy tắc này bằng một chuỗi lệnh `replace`. Việc chỉ thay `"` mà quên `\`, xử lý sai thứ tự hoặc bỏ sót ký tự điều khiển rất dễ tạo ra lỗi.
+Do not implement these rules manually with a chain of `replace` calls. Replacing only `"` while forgetting `\`, handling order incorrectly, or missing control characters easily introduces bugs.
 
-Một số điểm cần phân biệt:
+Points to distinguish:
 
-- Dấu `/` có thể xuất hiện trực tiếp hoặc được biểu diễn bằng `\/`; không phải serializer nào cũng chọn cùng một cách.
-- Dấu nháy đơn không phải ký tự đóng JSON string. Chỉ escape dấu nháy đơn không giải quyết được JSON injection.
-- Ký tự tiếng Việt và nhiều ký tự Unicode có thể được giữ nguyên trong UTF-8 hoặc dùng escape Unicode phù hợp. Không cần biến mọi ký tự thành `\uXXXX` để JSON an toàn.
-- Hai văn bản JSON khác nhau về khoảng trắng hoặc cách escape có thể biểu diễn cùng một dữ liệu. Bài kiểm tra thông thường nên so sánh giá trị sau parse, không buộc một cách trình bày nếu giao thức không yêu cầu byte cố định.
+- `/` may appear directly or as `\/`; not all serializers pick the same form.
+- Single quotes do not close JSON strings. Escaping only single quotes does not address JSON injection.
+- Vietnamese and many Unicode characters can remain raw in UTF-8 or use appropriate Unicode escapes. Turning every character into `\uXXXX` is unnecessary for safe JSON.
+- Two JSON texts differing in whitespace or escaping style can represent the same data. Normal tests should compare post-parse values rather than enforcing one presentation form unless the protocol requires fixed bytes.
 
-Escaping bảo đảm cú pháp, không quyết định dữ liệu có hợp lệ về nghiệp vụ hay không. Ví dụ, một tên người dùng chứa ký tự NUL có thể được serializer biểu diễn đúng nhưng vẫn bị quy tắc dữ liệu từ chối. Hai điều kiện này cần được đặc tả riêng.
+Escaping ensures syntax, not whether data is valid for business rules. For instance, a username containing a NUL character may be validly represented by a serializer yet still rejected by data rules. These two conditions must be specified separately.
 
-## 5. Thiết kế ranh giới tuần tự hóa
+## 5. Designing serialization boundaries
 
-Luồng xử lý mong muốn của một API thông thường là:
+The desired processing flow for a typical API is:
 
 ```text
-Dữ liệu nhận vào
-    → kiểm tra kiểu, kích thước và quy tắc nghiệp vụ
-    → tạo DTO hoặc cấu trúc dữ liệu đầu ra được phép
-    → serializer JSON
-    → byte UTF-8 và header HTTP phù hợp
-    → parser JSON của bên nhận
-    → sử dụng giá trị theo đúng ngữ cảnh tiếp theo
+Incoming data
+    → validate type, size, and business rules
+    → construct DTO or permitted output data structure
+    → JSON serializer
+    → UTF-8 bytes and appropriate HTTP headers
+    → receiver's JSON parser
+    → use values per subsequent target context
 ```
 
-Mỗi bước có một trách nhiệm cụ thể:
+Each step has a concrete responsibility:
 
-1. Kiểm tra đầu vào giúp xác định giá trị được chấp nhận. Nó không thay thế escaping khi xuất dữ liệu.
-2. DTO đầu ra xác định những thuộc tính được phép công khai. Serializer không tự biết trường nào là bí mật.
-3. Serializer giữ dữ liệu bên trong cấu trúc JSON. Nó không cấp quyền truy cập và không tự tạo HTML an toàn.
-4. Lớp HTTP công bố kiểu biểu diễn và chuyển văn bản thành byte nhất quán.
-5. Bên nhận parse JSON rồi tiếp tục áp dụng quy tắc của nơi sử dụng cuối cùng.
+1. Input validation determines accepted values. It does not replace escaping during output.
+2. Output DTOs define which properties may be disclosed. Serializers do not automatically know which fields are secrets.
+3. Serializers keep data inside JSON structure. They do not grant access permissions or automatically produce safe HTML.
+4. The HTTP layer declares the representation type and converts text to bytes consistently.
+5. The receiver parses JSON and then applies rules for the final usage site.
 
-Tại mỗi ranh giới, cần xác định thành phần sở hữu việc chuyển đổi. Nếu controller trả đối tượng cho framework thì framework có thể là nơi tuần tự hóa. Nếu một client SDK nhận `String` đã là tài liệu JSON, SDK phải có hợp đồng khác với phương thức nhận một đối tượng cần serialize.
+At each boundary, identify which component owns the conversion. If a controller returns an object to the framework, the framework may own serialization. If a client SDK accepts a `String` that is already a JSON document, the SDK must have a different contract than a method accepting an object to serialize.
 
-Tên biến như `data`, `body` hoặc `result` thường không thể hiện được sự khác nhau này. Những tên như `profileDto`, `jsonDocument` và `jsonBytes` giúp giảm nhầm lẫn giữa các lớp biểu diễn.
+Variable names like `data`, `body`, or `result` often obscure this distinction. Names such as `profileDto`, `jsonDocument`, and `jsonBytes` help reduce confusion between representation layers.
 
-## 6. Ví dụ Java: tạo cấu trúc trước, serialize sau
+## 6. Java example: build structure first, serialize afterward
 
-Ví dụ dưới đây dùng Jackson để minh họa cơ chế. Phiên bản thư viện và cấu hình thực tế phải theo chính sách dependency của dự án; điểm chính là không nối dữ liệu vào cú pháp JSON.
+The example below uses Jackson to illustrate the mechanism. Actual library versions and configuration must follow project dependency policy; the key point is not concatenating data into JSON syntax.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -172,68 +172,68 @@ public final class ProfileJsonWriter {
 }
 ```
 
-Ở đây:
+Here:
 
-- `displayName` luôn được đưa vào vị trí giá trị chuỗi, hoặc `null` nếu hợp đồng cho phép và đầu vào là `null`.
-- `active` là boolean, không phải chuỗi `"true"` hoặc `"false"`.
-- Tên các thuộc tính do ứng dụng xác định.
-- Serializer chịu trách nhiệm biểu diễn các ký tự đặc biệt.
+- `displayName` is always placed in a string value position, or `null` if the contract permits and input is `null`.
+- `active` is a boolean, not the string `"true"` or `"false"`.
+- Property names are controlled by the application.
+- The serializer handles representing special characters.
 
-Với giá trị đầu vào có dấu nháy và ký tự xuống dòng, parser bên nhận phải khôi phục đúng giá trị đó. Không được xóa những ký tự hợp lệ chỉ để tránh phải xử lý cú pháp JSON.
+For input values containing quotes and newlines, the receiver's parser must recover those exact values. Never strip valid characters solely to avoid handling JSON syntax.
 
-### Trả đối tượng hay trả JSON string?
+### Returning an object vs. returning a JSON string?
 
-Trong một framework tự serialize đối tượng trả về, cách thông thường là trả DTO hoặc cấu trúc dữ liệu. Không nên gọi serializer trước rồi vô tình để framework serialize tiếp chuỗi kết quả.
+In a framework that automatically serializes returned objects, the normal approach is returning a DTO or data structure. Do not invoke the serializer manually and accidentally let the framework serialize the resulting string a second time.
 
-Hai hợp đồng sau khác nhau:
+These two contracts differ:
 
 ```text
 writeObject(profileDto)
-    Đầu vào là đối tượng; lớp HTTP sẽ serialize.
+    Input is an object; the HTTP layer will serialize it.
 
 writeJsonDocument(jsonDocument)
-    Đầu vào đã là văn bản JSON; lớp HTTP gửi nguyên văn theo hợp đồng đó.
+    Input is already JSON text; the HTTP layer sends it verbatim under that contract.
 ```
 
-Đây là tên minh họa trách nhiệm, không phải tên API bắt buộc của một framework. Khi triển khai, cần kiểm tra bộ chuyển đổi phản hồi thực tế thay vì suy luận chỉ từ kiểu trả về là `String`.
+These are responsibility-illustrating names, not mandatory API names of any framework. During implementation, inspect the actual response converter rather than inferring behavior solely from a `String` return type.
 
-### Không chèn “raw JSON” từ người dùng
+### Do not insert user-supplied "raw JSON"
 
-Các thư viện có thể cung cấp chức năng ghi giá trị JSON thô, custom serializer hoặc annotation để bỏ qua escaping. Những tính năng đó làm thay đổi giả định an toàn của luồng trên.
+Libraries may offer raw JSON writing features, custom serializers, or annotations to bypass escaping. Those features alter the safety assumptions of the flow above.
 
-Một trường do người dùng gửi như sau không được tự động coi là cấu trúc tin cậy:
+A user-sent field like the following must not automatically be treated as trusted structure:
 
 ```text
 {"approved":true,"limit":999999}
 ```
 
-Nếu hợp đồng xác định đó là ghi chú văn bản, nó phải được serialize như một chuỗi. Nếu hợp đồng thực sự cho phép một đối tượng JSON, ứng dụng cần parse, kiểm tra kiểu và schema, giới hạn các thuộc tính được phép rồi serialize lại cấu trúc đã chấp nhận. Không dùng chức năng ghi raw chỉ để tránh những dấu `\` xuất hiện trong kết quả.
+If the contract defines it as a text note, it must be serialized as a string. If the contract genuinely allows a JSON object, the application must parse it, validate types and schema, restrict allowed properties, and re-serialize the accepted structure. Do not use raw-write features just to avoid `\` characters appearing in the output.
 
-## 7. Double encoding: JSON đúng cú pháp nhưng sai hợp đồng
+## 7. Double encoding: syntactically valid JSON that breaks the contract
 
-Giả sử API được đặc tả trả về đối tượng:
+Suppose an API is specified to return an object:
 
 ```json
 {"displayName":"Lan"}
 ```
 
-Ứng dụng serialize đối tượng thành chuỗi, rồi serialize chuỗi đó một lần nữa. Phản hồi có thể trở thành:
+The application serializes the object into a string, then serializes that string again. The response can become:
 
 ```json
 "{\"displayName\":\"Lan\"}"
 ```
 
-Phản hồi thứ hai vẫn là JSON hợp lệ. Tuy nhiên, phần tử gốc là một chuỗi, không phải đối tượng.
+The second response is still valid JSON. However, its root element is a string, not an object.
 
-Một tiêu chí nghiệm thu chỉ kiểm tra “parser không báo lỗi” sẽ bỏ sót vấn đề. Cần kiểm tra cả kiểu phần tử gốc và cấu trúc mong đợi. Với API hồ sơ, một lần parse phải thu được đối tượng có trường `displayName`; client không cần parse thêm một lần nữa để lấy đối tượng đó.
+An acceptance criterion checking only "the parser threw no error" will miss this issue. Check both root element type and expected structure. For the profile API, a single parse must yield an object with a `displayName` field; the client should not need to parse a second time to obtain that object.
 
-Không sửa lỗi bằng cách tùy tiện gọi `replace` để bỏ dấu `\`, hoặc bằng cách bắt client parse lặp cho đến khi “ra đúng dữ liệu”. Những cách đó có thể làm hỏng các dấu gạch chéo ngược vốn là dữ liệu thật.
+Do not fix this by arbitrarily calling `replace` to strip `\`, or by making the client parse in a loop until "the right data comes out." Those workarounds can corrupt backslashes that are genuine data.
 
-JSON nằm trong một trường chuỗi có thể là chủ ý của một giao thức đặc biệt, chẳng hạn trường lưu biểu thức dưới dạng văn bản. Khi đó schema phải nói rõ và việc parse lớp thứ hai phải có mục đích cụ thể. Không áp dụng trường hợp này như quy ước ngầm cho toàn bộ API.
+JSON inside a string field can be intentional in a specialized protocol, such as a field storing an expression as text. In that case, the schema must state so explicitly and the second-layer parse must have a specific purpose. Never apply this as an implicit convention across the entire API.
 
-## 8. JSON trong HTTP response
+## 8. JSON in HTTP responses
 
-Đối với một endpoint JSON độc lập, hợp đồng tối thiểu nên bao gồm:
+For a standalone JSON endpoint, the minimum contract should include:
 
 ```http
 HTTP/1.1 200 OK
@@ -243,49 +243,49 @@ X-Content-Type-Options: nosniff
 {"displayName":"Lan","active":true}
 ```
 
-Các byte của body được xuất bằng UTF-8 và không thêm BOM. Thông tin về UTF-8 phải phản ánh cách ứng dụng thực sự tạo byte, không chỉ là một giả định dựa trên cấu hình máy phát triển.
+Body bytes are emitted in UTF-8 without a BOM. The UTF-8 claim must reflect how the application actually generates bytes, not merely an assumption based on development machine configuration.
 
-`Content-Type` giúp bên nhận hiểu body là JSON. `nosniff` là biện pháp bổ sung để hạn chế việc trình duyệt suy đoán kiểu nội dung trong những ngữ cảnh áp dụng; nó không thay thế serializer, CSP hoặc cách sử dụng dữ liệu an toàn ở client.
+`Content-Type` tells the receiver the body is JSON. `nosniff` is a supplementary control to restrict browser content-type sniffing in applicable contexts; it does not replace serializers, CSP, or safe client-side data handling.
 
-Các nhánh lỗi cũng thuộc phạm vi yêu cầu. Nếu một endpoint thành công trả JSON nhưng khi lỗi lại nối đầu vào vào một trang HTML, đường lỗi đã đi sang một ngữ cảnh khác. Cần đặc tả media type, schema lỗi và cách mã hóa cho chính nhánh đó.
+Error branches are also within scope. If a success endpoint returns JSON yet on error concatenates input into an HTML page, the error path entered a different context. Specify media type, error schema, and encoding for that branch as well.
 
-Một hệ thống có thể dùng media type JSON chuyên biệt cho lỗi, chẳng hạn `application/problem+json`. Khi sử dụng, phải tuân theo hợp đồng lỗi đã chọn thay vì giả định mọi phản hồi đều có cùng cấu trúc với nhánh thành công.
+A system may use a JSON media type specialized for errors, such as `application/problem+json`. When used, follow the chosen error contract rather than assuming all responses share the success branch structure.
 
-### Không dùng JSONP như cách đọc JSON thông thường
+### Do not use JSONP as normal JSON retrieval
 
-JSONP tạo một lời gọi JavaScript bao quanh dữ liệu; đó không còn là một tài liệu JSON thuần. Một endpoint trả JSON không nên tự thêm callback theo tham số yêu cầu. Nếu một hệ thống cũ thực sự cần cơ chế này, nó phải có thiết kế riêng cho ngữ cảnh JavaScript và quyền truy cập dữ liệu.
+JSONP creates a JavaScript call wrapping the data; it is no longer a pure JSON document. A JSON-returning endpoint should not prepend a callback from a request parameter. If a legacy system truly requires this mechanism, it needs a dedicated design for the JavaScript context and data access permissions.
 
-CORS, xác thực, phân quyền, chính sách cache và bảo vệ CSRF của những thao tác thay đổi trạng thái vẫn là các yêu cầu độc lập. Tạo JSON đúng không chứng minh rằng một tài nguyên đã được bảo vệ khỏi đọc hoặc gọi trái phép.
+CORS, authentication, authorization, caching policy, and CSRF protection for state-changing operations remain independent requirements. Producing valid JSON does not prove a resource is protected from unauthorized reading or invocation.
 
-## 9. JSON hợp lệ chưa đủ an toàn khi đặt trong HTML
+## 9. Valid JSON is not safe enough when placed in HTML
 
-Xét giá trị:
+Consider the value:
 
 ```text
-</script><p>Thông báo không thuộc trang gốc</p>
+</script><p>Notice not from original page</p>
 ```
 
-Giá trị này có thể nằm trong một JSON string hợp lệ. Khi được tải như phản hồi `application/json` rồi parse bằng JSON parser, nó vẫn là dữ liệu.
+This value can reside inside a valid JSON string. When loaded as an `application/json` response and parsed by a JSON parser, it remains data.
 
-Nhưng nếu tài liệu JSON được chèn trực tiếp vào phần tử `<script>` của một trang HTML, trình phân tích HTML có thể nhận ra chuỗi đóng `</script>` trước khi một JSON parser có cơ hội xử lý nội dung. Điều này cũng cần được xem xét với khối dữ liệu có `type="application/json"`: thuộc tính type không làm bộ phân tích HTML bỏ qua ranh giới kết thúc phần tử.
+However, if the JSON document is inserted directly into a `<script>` element of an HTML page, the HTML parser can recognize the closing `</script>` sequence before a JSON parser ever gets a chance to process the content. This also applies to data blocks with `type="application/json"`: the type attribute does not make the HTML parser ignore element end boundaries.
 
-Do đó, yêu cầu “đã dùng JSON serializer nên có thể chèn vào mọi vị trí” là sai. JSON serializer giải quyết cú pháp JSON; nơi chứa JSON có thể có bộ phân tích cú pháp khác hoạt động trước.
+Therefore, the claim "since a JSON serializer was used, it can be inserted anywhere" is false. A JSON serializer handles JSON syntax; the container holding JSON may have another parser acting first.
 
-| Nơi đưa dữ liệu vào | Cơ chế cần áp dụng |
+| Where data is placed | Mechanism to apply |
 | --- | --- |
-| Body HTTP JSON độc lập | Serialize JSON và xuất byte theo hợp đồng HTTP |
-| Khối dữ liệu JSON trong phần tử `script` của HTML | Serialize JSON, sau đó dùng cơ chế xuất an toàn cho khối dữ liệu HTML này |
-| Thuộc tính HTML chứa văn bản JSON | Serialize JSON, rồi mã hóa thuộc tính HTML và bao thuộc tính bằng dấu nháy đúng cách |
-| Một đoạn mã JavaScript thực thi | Thiết kế riêng theo ngữ cảnh JavaScript; tránh tự nội suy dữ liệu vào source code |
-| Văn bản hiển thị sau khi parse JSON | Gán vào điểm nhận văn bản như `textContent` |
+| Standalone HTTP JSON body | Serialize JSON and emit bytes per HTTP contract |
+| JSON data block inside HTML `script` element | Serialize JSON, then use an output mechanism safe for this HTML data block |
+| HTML attribute containing JSON text | Serialize JSON, then HTML-attribute-encode and quote the attribute properly |
+| Executable JavaScript snippet | Design specifically for JavaScript context; avoid interpolating data into source code |
+| Text displayed after parsing JSON | Assign to a text sink such as `textContent` |
 
-Đặc biệt, dấu `\"` không bảo vệ ranh giới thuộc tính HTML. HTML không coi dấu gạch chéo ngược là ký tự escape dấu nháy theo cách JSON thực hiện.
+In particular, `\"` does not protect HTML attribute boundaries. HTML does not treat backslashes as quote escape characters the way JSON does.
 
-### Một cách xử lý khối dữ liệu HTML được kiểm soát
+### One way to handle controlled HTML data blocks
 
-Với trường hợp cụ thể là JSON được đặt trong nội dung một phần tử `script` dành cho dữ liệu, cơ chế xuất có thể thay ký tự `<` thực trong tài liệu đã serialize thành escape JSON `\u003c`. Khi parse, giá trị dữ liệu được khôi phục, nhưng trong nguồn HTML không còn ký tự `<` đó để bắt đầu chuỗi đóng phần tử từ dữ liệu.
+For the specific case of JSON placed inside the content of a data `script` element, the output mechanism can replace literal `<` characters in the serialized document with the JSON escape `\u003c`. Upon parsing, the data value is restored, while no literal `<` remains in the HTML source to start an element-closing sequence from data.
 
-Ví dụ minh họa một hàm dành riêng cho ngữ cảnh này:
+Example illustrating a function dedicated to this context:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -310,17 +310,17 @@ public final class HtmlJsonDataWriter {
 }
 ```
 
-Ở ví dụ này, escaping `<` giải quyết khả năng tạo chuỗi đóng phần tử từ dữ liệu. Việc biểu diễn thêm `>` và `&` theo cách nhất quán là lựa chọn của hàm xuất. Hàm nhận đối tượng, serialize trước, rồi chuyển đổi các ký tự thực trong văn bản JSON; nó không phải một bộ thay thế serializer.
+In this example, escaping `<` addresses the ability to form an element-closing sequence from data. Consistently representing `>` and `&` as well is a choice of the writer. The function accepts an object, serializes first, and then converts literal characters in the JSON text; it is not a serializer replacement.
 
-Hàm trên chỉ minh họa ngữ cảnh khối dữ liệu đã nêu. Không lấy kết quả ấy rồi mặc định chèn an toàn vào thuộc tính HTML, URL, event handler hoặc một chuỗi JavaScript. Trong một template engine, nên sử dụng helper có hợp đồng rõ ràng cho JSON trong HTML và kiểm tra tương tác với cơ chế auto-escape của engine.
+This function illustrates only the stated data-block context. Do not take its output and assume it inserts safely into HTML attributes, URLs, event handlers, or JavaScript strings. In a template engine, use a helper with an explicit contract for JSON in HTML and check interaction with the engine's auto-escape mechanism.
 
-HTML entity encoding cũng không thể được áp dụng máy móc vào nội dung script data. Trong ngữ cảnh đó, biến `"` thành `&quot;` có thể làm JSON không còn được parse như dự định. Điều cần kiểm tra là toàn bộ chuỗi parser thực sự của trang, không phải việc kết quả “có vẻ đã escape”.
+HTML entity encoding also cannot be mechanically applied to script data content. In that context, turning `"` into `&quot;` can prevent JSON from parsing as intended. What must be verified is the page's actual parser chain, not whether the output "looks escaped."
 
-## 10. Sau khi parse JSON, dữ liệu vẫn chưa trở thành đáng tin cậy
+## 10. After parsing JSON, data has still not become trusted
 
-Client đọc JSON an toàn nhưng sau đó đưa giá trị vào `innerHTML` thì lại tạo một điểm diễn giải HTML mới.
+A client reading JSON safely yet passing the value into `innerHTML` creates a new HTML interpretation point.
 
-Ví dụ với API trả về `displayName` dạng chuỗi:
+Example with an API returning `displayName` as a string:
 
 ```javascript
 async function showProfile(targetElement) {
@@ -329,32 +329,32 @@ async function showProfile(targetElement) {
   });
 
   if (!response.ok) {
-    throw new Error("Không tải được hồ sơ");
+    throw new Error("Could not load profile");
   }
 
   const profile = await response.json();
 
   if (typeof profile.displayName !== "string") {
-    throw new Error("Phản hồi không đúng hợp đồng");
+    throw new Error("Response violates contract");
   }
 
   targetElement.textContent = profile.displayName;
 }
 ```
 
-`response.json()` phân tích dữ liệu JSON. `textContent` đưa giá trị vào ngữ cảnh văn bản. Hai thao tác này có trách nhiệm khác nhau và đều cần đúng.
+`response.json()` parses JSON data. `textContent` places the value into a text context. These two operations carry different responsibilities and both must be right.
 
-Không dùng `eval` để đọc JSON. Nếu ứng dụng thực sự cho phép một trường chứa HTML có định dạng, trường đó cần hợp đồng riêng về nội dung được phép và cơ chế xử lý HTML; không suy rộng từ trường văn bản thông thường.
+Do not use `eval` to read JSON. If the application truly allows a field to contain formatted HTML, that field requires a separate contract for permitted content and HTML handling; do not generalize from ordinary text fields.
 
-Tương tự, một chuỗi lấy từ JSON rồi dùng làm URL vẫn cần chính sách URL. Một đối tượng parse từ JSON không được tự động gộp vào cấu hình tin cậy hoặc dùng như một quyết định phân quyền chỉ vì quá trình parse thành công.
+Similarly, a string extracted from JSON and used as a URL still needs a URL policy. An object parsed from JSON must not be automatically merged into trusted configuration or used as an authorization decision merely because parsing succeeded.
 
-## 11. Bảo toàn kiểu và giá trị là một phần của yêu cầu
+## 11. Type and value preservation is part of the requirement
 
-An toàn không chỉ là tránh lỗi cú pháp. Một tài liệu JSON có thể parse thành công nhưng mang dữ liệu sai nghĩa.
+Safety is not merely avoiding syntax errors. A JSON document can parse cleanly yet carry incorrect semantic data.
 
-### 11.1. Boolean, null, trường thiếu và chuỗi rỗng
+### 11.1. Booleans, null, missing fields, and empty strings
 
-Các giá trị sau không tương đương:
+The following values are not equivalent:
 
 ```json
 {"active":false}
@@ -364,21 +364,21 @@ Các giá trị sau không tương đương:
 {"active":"false"}
 ```
 
-Trong nhiều ngôn ngữ, một chuỗi không rỗng có thể được xem là truthy nếu code tiêu thụ không kiểm tra kiểu. Vì vậy, API phải công bố `active` là boolean và không tự đổi nó thành chuỗi.
+In many languages, a non-empty string evaluates as truthy if consuming code skips type checks. Therefore, the API must declare `active` as boolean and never convert it into a string.
 
-Tương tự, cần phân biệt:
+Similarly, distinguish:
 
-- Thuộc tính không xuất hiện: giá trị không được cung cấp, không thuộc biểu diễn này hoặc không được phép công khai, tùy hợp đồng.
-- Thuộc tính có giá trị `null`: biểu diễn một trạng thái null đã được định nghĩa.
-- Thuộc tính có giá trị `""`: một chuỗi tồn tại nhưng rỗng.
+- Omitted property: value not provided, absent from this representation, or not authorized for disclosure, depending on contract.
+- Property with value `null`: represents an explicitly defined null state.
+- Property with value `""`: an existing but empty string.
 
-Không để cấu hình bỏ trường null hoặc serializer tùy biến âm thầm thay đổi ý nghĩa của API mà không có quyết định schema.
+Do not let null-omission settings or custom serializers silently change API semantics without a schema decision.
 
-### 11.2. Số lớn và độ chính xác
+### 11.2. Large numbers and precision
 
-JSON có cú pháp số, nhưng khả năng biểu diễn chính xác phụ thuộc parser và kiểu số của bên nhận. Một mã định danh số nguyên lớn có thể mất chính xác khi đi vào kiểu `Number` thông thường của JavaScript.
+JSON has numeric syntax, but exact representation depends on the receiver's parser and numeric type. A large integer identifier can lose precision when read into JavaScript's standard `Number` type.
 
-Ví dụ, nếu hợp đồng đã chọn mã định danh là chuỗi, hãy giữ nó là chuỗi:
+For instance, if the contract chooses identifiers to be strings, keep them as strings:
 
 ```json
 {
@@ -388,145 +388,145 @@ Ví dụ, nếu hợp đồng đã chọn mã định danh là chuỗi, hãy gi�
 }
 ```
 
-Đây là ví dụ về một hợp đồng chọn chuỗi để bảo toàn mã định danh và giá trị thập phân. Không phải mọi API đều phải biểu diễn tiền bằng chuỗi; lựa chọn phải phù hợp với schema, đơn vị và kiểu số của các bên tham gia. Quan trọng là không để một phép chuyển đổi ngầm làm thay đổi số tiền hoặc tham chiếu giao dịch.
+This is an example of a contract choosing strings to preserve identifiers and decimal values. Not every API must represent money as strings; choices must match schema, units, and participants' numeric types. What matters is not letting an implicit conversion alter monetary amounts or transaction references.
 
-Các giá trị như `NaN` và vô cực không phải JSON number hợp lệ. Ứng dụng phải có chính sách rõ: từ chối dữ liệu không hợp lệ hoặc chuyển sang một biểu diễn khác đã được schema quy định. Không dựa vào hành vi mặc định khác nhau giữa các thư viện.
+Values like `NaN` and infinity are not valid JSON numbers. The application must have an explicit policy: reject invalid data or convert to another schema-defined representation. Do not rely on differing library defaults.
 
-### 11.3. Tên thuộc tính và thuộc tính trùng
+### 11.3. Property names and duplicate properties
 
-Đầu ra nên có tên thuộc tính duy nhất trong mỗi object. Nếu một tài liệu có hai khóa giống nhau, các parser hoặc lớp ánh xạ có thể diễn giải khác nhau, làm phát sinh bất nhất giữa kiểm tra và sử dụng.
+Output should have unique property names within each object. If a document contains duplicate keys, parsers or mapping layers may interpret them differently, creating discrepancies between validation and usage.
 
-Khi dữ liệu nghiệp vụ là tập các cặp tên–giá trị do người dùng đặt, cần cân nhắc mô hình rõ ràng, chẳng hạn một danh sách các mục, thay vì trộn tên do người dùng kiểm soát với các trường quản trị của đối tượng.
+When business data is a set of user-defined name–value pairs, consider an explicit model such as a list of entries instead of mixing user-controlled keys with administrative object fields.
 
-Serializer hỗ trợ tạo đúng cú pháp cho tên thuộc tính động; nó không quyết định một tên thuộc tính có được phép chi phối hành vi của ứng dụng hay không.
+A serializer helps produce valid syntax for dynamic property names; it does not decide whether a property name is permitted to govern application behavior.
 
-## 12. Unicode và UTF-8
+## 12. Unicode and UTF-8
 
-Các ví dụ chỉ gồm ký tự ASCII thường bỏ sót lỗi thực tế. Bộ trường hợp nghiệm thu nên có tên tiếng Việt, ký tự ngoài BMP như emoji, dấu kết hợp và ký tự điều khiển mà hợp đồng cho phép.
+ASCII-only examples often miss real bugs. Acceptance suites should include Vietnamese names, non-BMP characters such as emojis, combining marks, and control characters permitted by the contract.
 
-Những yêu cầu cần xác định gồm:
+Requirements to specify include:
 
-1. Đường truyền JSON sử dụng UTF-8 nhất quán từ writer đến response body.
-2. Giá trị được khôi phục sau parse bằng giá trị đã được chấp nhận trước khi serialize.
-3. Việc chuẩn hóa Unicode, nếu có, xảy ra ở một bước có chủ đích và được mô tả; lớp xuất JSON không tự thay đổi chuỗi vì lý do thẩm mỹ.
-4. Dữ liệu có đơn vị UTF-16 surrogate lẻ hoặc chuỗi Unicode không phù hợp hợp đồng được xử lý theo chính sách rõ ràng, thay vì trông chờ mọi bên nhận xử lý giống nhau.
+1. The JSON pipeline uses UTF-8 consistently from writer to response body.
+2. Values recovered after parsing equal the values accepted prior to serialization.
+3. Unicode normalization, if any, occurs at an intentional, documented step; the JSON output layer does not alter strings for cosmetic reasons.
+4. Data containing lone UTF-16 surrogates or Unicode sequences violating the contract is handled under an explicit policy rather than expecting all receivers to behave identically.
 
-Một Java `String` có thể chứa dữ liệu UTF-16 không tạo thành chuỗi Unicode hoàn chỉnh. Việc serializer vẫn xuất được một escape không bảo đảm mọi consumer sẽ chấp nhận và khôi phục giá trị theo cùng cách. Với dữ liệu cần khả năng tương tác cao, hợp đồng nên yêu cầu chuỗi Unicode hợp lệ và xác định hành vi khi đầu vào vi phạm.
+A Java `String` can hold UTF-16 data that does not form a valid Unicode sequence. That a serializer still emits an escape does not ensure every consumer accepts and restores the value identically. For high-interoperability data, contracts should require valid Unicode strings and define behavior on invalid input.
 
-Không tự thay ký tự lạ bằng `?` mà vẫn báo thành công nếu điều đó làm sai tên, mã giao dịch hoặc giá trị được dùng để đối chiếu. Nếu chính sách cho phép thay thế ký tự trong một trường hiển thị, hành vi ấy phải được xác định và kiểm tra riêng.
+Do not replace unfamiliar characters with `?` while still reporting success if doing so alters names, transaction codes, or matching values. If policy permits character replacement in a display field, that behavior must be separately specified and tested.
 
-## 13. Hành vi khi serialization thất bại
+## 13. Behavior when serialization fails
 
-Serialization có thể lỗi do đối tượng không hỗ trợ, custom serializer gặp lỗi, dữ liệu vượt giới hạn hoặc một trường không thỏa hợp đồng. Cần đặc tả hành vi thay vì chỉ ghi “bắt exception”.
+Serialization can fail due to unsupported types, failing custom serializers, out-of-bounds data, or contract-violating fields. Specify behavior rather than writing "catch exception."
 
-Với endpoint phản hồi một tài liệu JSON thông thường, thiết kế nên bảo đảm:
+For endpoints returning ordinary JSON documents, design should ensure:
 
-- Không báo thành công với body rỗng hoặc tài liệu bị cắt giữa chừng.
-- Không trả stack trace, đường dẫn máy chủ, secret hoặc toàn bộ đối tượng nội bộ để giải thích lỗi serialization.
-- Sử dụng mã HTTP và schema lỗi đã công bố khi response chưa được commit.
-- Ghi nhận lỗi theo cơ chế quan sát của hệ thống với dữ liệu được phép ghi.
-- Xác định riêng trường hợp response đã bắt đầu được gửi và không thể thay thế bằng một tài liệu lỗi hoàn chỉnh.
+- Never report success with an empty body or a truncated document.
+- Never return stack traces, server paths, secrets, or entire internal objects to explain a serialization error.
+- Use published HTTP status codes and error schemas when the response has not yet been committed.
+- Record errors via the system's observability mechanism using permitted data.
+- Separately define the case where the response has already started streaming and cannot be replaced by a complete error document.
 
-Đối với phản hồi vừa phải về kích thước, việc tạo body hoàn chỉnh trước khi commit response giúp xử lý lỗi dễ hơn. Với dữ liệu streaming, cần một giao thức và chính sách lỗi phù hợp; không giả định có thể sửa lại status code hoặc ghép thêm một object lỗi vào cuối JSON đã gửi dở.
+For moderately sized responses, building the full body before committing the response simplifies error handling. For large streaming data, design an appropriate protocol and error policy; do not assume you can revise the status code or append an error object to the end of half-sent JSON.
 
-Các định dạng như NDJSON có ranh giới bản ghi khác với một JSON array thông thường. Nếu dùng, phải đặc tả định dạng và media type tương ứng; không gọi chung mọi chuỗi nhiều object nối tiếp là một tài liệu JSON hợp lệ.
+Formats like NDJSON have different record boundaries than a standard JSON array. If used, specify that format and corresponding media type; do not loosely call any sequence of concatenated objects a valid JSON document.
 
-Giới hạn kích thước, số phần tử và độ sâu cần xuất phát từ rủi ro cùng khả năng của các bên nhận. Không có một con số mặc định phù hợp cho mọi hệ thống. Các giới hạn ấy hỗ trợ khả năng chịu tải và tính tương tác, còn serializer vẫn chịu trách nhiệm tạo đúng cú pháp trong phạm vi đã chấp nhận.
+Size, element count, and depth limits should derive from risk and receivers' capabilities. There is no single default number fitting every system. Those limits support availability and interoperability, while the serializer remains responsible for valid syntax within accepted bounds.
 
-## 14. Mẫu đặc tả yêu cầu bảo mật
+## 14. Sample security requirements specification
 
-Ví dụ dưới đây áp dụng cho API hồ sơ trả đối tượng JSON và một trang có khối dữ liệu JSON được nhúng. Dự án có thể điều chỉnh định danh, nhưng mỗi yêu cầu phải có điểm kiểm tra cụ thể.
+The example below applies to a profile API returning JSON objects and a page with an embedded JSON data block. Projects may adjust identifiers, but each requirement must have a concrete verification point.
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| JSON-01 | Mọi phản hồi JSON chứa giá trị không đáng tin cậy được tạo từ DTO hoặc cấu trúc dữ liệu bằng serializer được phê duyệt | Kiểm tra đường tạo body và trường hợp đầu vào có dấu nháy, gạch chéo ngược, ký tự điều khiển |
-| JSON-02 | Dữ liệu không được nối trực tiếp vào cú pháp object, array, tên thuộc tính hoặc giá trị JSON | Đường tạo phản hồi không dùng phép ghép chuỗi để dựng cú pháp từ đầu vào; cấu trúc sau parse không thay đổi theo dữ liệu thử |
-| JSON-03 | Phản hồi độc lập có media type đúng hợp đồng và byte UTF-8 không BOM | Đối chiếu header cùng byte body thực tế ở nhánh thành công và nhánh lỗi |
-| JSON-04 | Một lần parse phản hồi hồ sơ phải thu được object đúng schema | Kiểm tra kiểu phần tử gốc, thuộc tính và kiểu của từng trường; không cần parse chuỗi lồng thêm lần nữa |
-| JSON-05 | Bộ giá trị đã chấp nhận được bảo toàn qua serialize–parse | So sánh giá trị chuỗi, boolean, null và số theo hợp đồng, gồm tiếng Việt và ký tự ngoài BMP |
-| JSON-06 | Đầu ra không có tên thuộc tính trùng trong một object và không chứa trường nội bộ ngoài schema | Đối chiếu cấu trúc phản hồi với schema đầu ra và danh sách trường được phép công khai |
-| JSON-07 | Chức năng ghi raw JSON không nhận trực tiếp nội dung không đáng tin cậy | Kiểm tra custom serializer và điểm ghi raw; đầu vào dạng văn bản vẫn được truyền như chuỗi |
-| JSON-08 | JSON được nhúng vào HTML phải đi qua cơ chế xuất đúng vị trí nhúng | Chuỗi chứa `</script>` không kết thúc khối dữ liệu từ bên trong; parse vẫn khôi phục nguyên giá trị |
-| JSON-09 | Client dùng JSON parser và đưa trường văn bản vào điểm nhận văn bản | Kiểm tra quá trình nhận dữ liệu; nội dung giống HTML không tạo phần tử mới khi hiển thị như văn bản |
-| JSON-10 | Serialization thất bại có hành vi lỗi xác định và không lộ dữ liệu nội bộ | Gây lỗi có kiểm soát, xác nhận mã phản hồi, schema lỗi và dữ liệu quan sát được |
+| JSON-01 | All JSON responses containing untrusted values are built from DTOs or data structures using an approved serializer | Inspection of body generation paths and inputs with quotes, backslashes, control characters |
+| JSON-02 | Data is never concatenated directly into JSON object, array, property name, or value syntax | Response paths use no string concatenation to build syntax from input; post-parse structure never shifts with test data |
+| JSON-03 | Standalone responses have the contracted media type and UTF-8 bytes without BOM | Compare headers and actual body bytes on success and error branches |
+| JSON-04 | A single parse of the profile response yields a schema-compliant object | Check root element type, properties, and per-field types; no extra nested string parse required |
+| JSON-05 | Accepted value sets are preserved across serialize–parse | Compare strings, booleans, nulls, and numbers per contract, including Vietnamese and non-BMP characters |
+| JSON-06 | Output contains no duplicate property names in an object and no internal fields outside schema | Cross-check response structure against output schema and public field allowlist |
+| JSON-07 | Raw JSON writing features never directly accept untrusted content | Inspect custom serializers and raw write sites; text inputs still transmit as strings |
+| JSON-08 | JSON embedded in HTML passes through an output mechanism matching the embed position | Strings containing `</script>` do not terminate data block from within; parse restores exact value |
+| JSON-09 | Client uses a JSON parser and places text fields into text sinks | Inspect data consumption flow; HTML-like content creates no new elements when displayed as text |
+| JSON-10 | Serialization failure has deterministic error behavior and leaks no internal data | Trigger controlled failure, verify response code, error schema, and observable data |
 
-Ví dụ tiêu chí chấp nhận theo tình huống:
+Example scenario-based acceptance criterion:
 
 ```text
 Given:
-  API hồ sơ định nghĩa displayName là string và active là boolean.
-  Giá trị displayName đã được chấp nhận là: An","role":"admin
+  The profile API defines displayName as string and active as boolean.
+  The accepted displayName value is: An","role":"admin
 
 When:
-  API tạo phản hồi thành công.
+  The API produces a successful response.
 
 Then:
-  Body là một tài liệu JSON theo media type đã công bố.
-  Một lần parse trả về object đúng schema.
-  displayName bằng nguyên giá trị đầu vào đã được chấp nhận.
-  Không có thuộc tính role phát sinh từ chuỗi displayName.
-  active giữ kiểu boolean.
+  The body is a JSON document with the published media type.
+  A single parse returns a schema-compliant object.
+  displayName equals the exact accepted input value.
+  No role property is spawned from the displayName string.
+  active retains boolean type.
 ```
 
-Tiêu chí này liên kết rõ một đe dọa với hành vi cần bảo vệ. Nó không phụ thuộc serializer chọn giữ nguyên Unicode hay xuất escape Unicode, miễn là hợp đồng về dữ liệu và ngữ cảnh vẫn được đáp ứng.
+This criterion clearly links a threat to the behavior to protect. It does not depend on whether the serializer preserves raw Unicode or outputs Unicode escapes, provided data and context contracts are met.
 
-## 15. Bộ trường hợp kiểm chứng nên thiết kế
+## 15. Verification test suite to design
 
-Các trường hợp dưới đây là đầu vào cho việc nghiệm thu yêu cầu, không phải một bộ lọc chặn chuỗi cố định. Hệ thống không cần cấm các giá trị này trong mọi trường; nó cần bảo toàn cấu trúc và áp dụng quy tắc nghiệp vụ tương ứng.
+The cases below are inputs for requirement acceptance, not a fixed string-blocking filter. The system need not prohibit these values across every field; it must preserve structure and apply corresponding business rules.
 
-| Nhóm | Giá trị hoặc tình huống | Điều cần quan sát |
+| Group | Value or scenario | What to observe |
 | --- | --- | --- |
-| Dấu phân cách | Chuỗi có `"`, `\`, `{`, `}`, `[`, `]`, `,`, `:` | Các ký tự vẫn thuộc giá trị chuỗi; không thêm trường hoặc phần tử |
-| Chèn thuộc tính | `An","role":"admin` | Đối tượng sau parse không có trường mới do chuỗi tạo ra |
-| Ký tự điều khiển | LF, CR, tab và NUL nếu trường cho phép | JSON hợp lệ và giá trị sau parse đúng hợp đồng |
-| Unicode | `Nguyễn Ánh`, emoji và chuỗi có dấu kết hợp | Không mất ký tự, không biến thành mojibake hoặc tự chuẩn hóa |
-| Ranh giới HTML | Chuỗi có `</script>` và nội dung giống thẻ | Kiểm tra riêng API JSON và vị trí nhúng HTML; không coi chúng là một ngữ cảnh |
-| Kiểu dữ liệu | `false`, `"false"`, `null`, `""`, trường bị thiếu | Schema phân biệt đúng kiểu và ý nghĩa |
-| Số và định danh | Mã giao dịch lớn, số thập phân cần bảo toàn | Không mất độ chính xác hoặc đổi kiểu ngoài hợp đồng |
-| Double encoding | Object bị serialize thành chuỗi rồi serialize tiếp | Một lần parse thu được đúng kiểu gốc của schema |
-| Cấu trúc lồng nhau | Chuỗi nguy cơ nằm trong mảng hoặc object sâu | Serializer bảo vệ mọi mức, không chỉ trường ở ngoài cùng |
-| Đường lỗi | Thông báo lỗi chứa đầu vào hoặc serialization thất bại | Không ghép cú pháp thủ công, không lộ thông tin nội bộ |
-| Giới hạn | Giá trị sát giới hạn và vượt giới hạn đã công bố | Hành vi ổn định, không trả thành công với body hỏng |
+| Delimiters | Strings with `"`, `\`, `{`, `}`, `[`, `]`, `,`, `:` | Characters remain inside string value; no added fields or elements |
+| Property injection | `An","role":"admin` | Post-parse object has no new field created by string |
+| Control characters | LF, CR, tab, and NUL if permitted by field | Valid JSON and post-parse value matches contract |
+| Unicode | `Nguyễn Ánh`, emojis, and combining marks | No character loss, mojibake, or unintended normalization |
+| HTML boundary | Strings with `</script>` and tag-like content | Test JSON API and HTML embed location separately; do not treat as one context |
+| Data types | `false`, `"false"`, `null`, `""`, missing field | Schema accurately distinguishes types and meanings |
+| Numbers and IDs | Large transaction IDs, decimals needing precision | No precision loss or out-of-contract type change |
+| Double encoding | Object serialized to string then serialized again | Single parse yields original schema root type |
+| Nested structures | Challenging strings inside arrays or deep objects | Serializer protects every level, not just top-level fields |
+| Error paths | Error messages containing input or serialization failure | No manual syntax concatenation, no internal info leak |
+| Limits | Values at and exceeding published limits | Stable behavior, never returning success with broken body |
 
-Nên quan sát phản hồi ở mức HTTP thực tế và cả giá trị sau parse. Chỉ nhìn một đoạn log có thể dẫn tới kết luận sai vì log viewer thường hiển thị escape thêm một lớp. Ngược lại, một giao diện hiển thị dữ liệu trông đúng cũng chưa chứng minh body có kiểu hoặc cấu trúc chính xác.
+Observe responses at the actual HTTP level as well as post-parse values. Looking only at a log snippet can mislead because log viewers often display an extra escape layer. Conversely, a UI displaying data seemingly accurately does not prove the body has the right types or structure.
 
-Với trường hợp nhúng HTML, cần kiểm tra trang đã render trong ngữ cảnh trình duyệt: ranh giới khối dữ liệu, DOM tạo ra và giá trị parse được. Kiểm tra cú pháp JSON riêng lẻ không đủ để kết luận ranh giới HTML an toàn.
+For HTML embedding, inspect the rendered page in a browser context: data block boundaries, resulting DOM, and parsed values. Standalone JSON syntax checks are insufficient to conclude the HTML boundary is safe.
 
-## 16. Những cách xử lý dễ tạo cảm giác an toàn giả
+## 16. Approaches that easily create a false sense of security
 
-### Chỉ xóa dấu nháy kép
+### Stripping only double quotes
 
-Xóa dấu nháy làm thay đổi dữ liệu hợp lệ và vẫn không mô tả đầy đủ các quy tắc JSON. Serializer tồn tại để xử lý cú pháp một cách nhất quán; validation quyết định ký tự nào hợp lệ về nghiệp vụ.
+Removing quotes alters valid data and still fails to capture complete JSON rules. Serializers exist to handle syntax consistently; validation decides which characters are business-valid.
 
-### HTML encode mọi giá trị trước khi serialize
+### HTML-encoding every value before serialization
 
-Với một API JSON độc lập, giá trị `A&B` không cần biến thành `A&amp;B` để trở thành JSON an toàn. Làm vậy có thể khiến client nhận sai nội dung. Khi JSON được đặt trong HTML, phải xử lý đúng vị trí xuất cuối cùng thay vì lưu sẵn HTML entities vào dữ liệu nghiệp vụ.
+For a standalone JSON API, `A&B` does not need to become `A&amp;B` to be safe JSON. Doing so causes clients to receive wrong content. When JSON is placed in HTML, handle the final output position properly rather than pre-storing HTML entities in business data.
 
-### URL encode hoặc Base64 để thay JSON escaping
+### URL-encoding or Base64 instead of JSON escaping
 
-Hai cơ chế này có mục đích riêng. Dùng chúng tùy tiện làm thay đổi hợp đồng dữ liệu, còn lớp JSON chứa kết quả vẫn cần được serialize đúng. Base64 không phải mã hóa bảo mật, cũng không giải quyết việc nội dung được decode rồi đưa vào điểm diễn giải nguy hiểm.
+Those two mechanisms have their own purposes. Using them arbitrarily alters data contracts, while the enclosing JSON still needs proper serialization. Base64 is not security encryption, nor does it solve decoded content entering dangerous sinks.
 
-### Bỏ dấu gạch chéo ngược trước khi trả về
+### Stripping backslashes before returning
 
-Dấu `\` có thể là thành phần cần thiết của cú pháp JSON hoặc dữ liệu thật. Xóa chúng sau serialization có thể biến một phản hồi đúng thành phản hồi hỏng hoặc mở lại ranh giới chuỗi.
+`\` can be a required part of JSON syntax or genuine data. Stripping them after serialization can turn a valid response into a malformed one or reopen string boundaries.
 
-### Cho rằng JSON serializer tự loại bỏ secret
+### Assuming JSON serializers strip secrets automatically
 
-Một serializer có thể serialize hoàn toàn chính xác một trường chứa token, mật khẩu hoặc thông tin nội bộ. Yêu cầu giảm thiểu dữ liệu đầu ra và phân quyền truy cập phải được thể hiện ở mô hình phản hồi cùng logic có thẩm quyền.
+A serializer will faithfully serialize fields containing tokens, passwords, or internal information. Output data minimization and access control requirements must be expressed in response models and authoritative logic.
 
-### Cho rằng dữ liệu đã parse thì có thể dùng ở mọi nơi
+### Assuming parsed data can be used everywhere
 
-Sau parse, giá trị vẫn có thể đi vào HTML, URL, lệnh hệ điều hành, truy vấn hoặc cấu hình. Mỗi nơi dùng có quy tắc riêng. JSON encoding chỉ bảo vệ ranh giới JSON trong chuỗi xử lý đó.
+After parsing, values can still flow into HTML, URLs, OS commands, queries, or configurations. Each usage site has its own rules. JSON encoding only protects the JSON boundary in that processing chain.
 
-## 17. Áp dụng vào thiết kế hệ thống
+## 17. Applying to system design
 
-Khi phân tích một endpoint, hãy bắt đầu bằng trường dữ liệu và nơi nó sẽ được sử dụng. Ví dụ, `displayName` được nhập từ trang hồ sơ, lưu trong cơ sở dữ liệu, trả qua API JSON rồi hiển thị trên trang quản trị. Yêu cầu cần theo được giá trị qua cả đường đi:
+When analyzing an endpoint, start with data fields and where they will be used. For example, `displayName` is entered on a profile page, stored in a database, returned via a JSON API, and displayed on an admin page. Requirements must trace the value across the entire path:
 
-- Trường được kiểm tra theo quy tắc tên hiển thị khi chấp nhận dữ liệu.
-- DTO phản hồi chỉ chứa những thông tin được phép công khai.
-- Serializer giữ nguyên tên trong một JSON string.
-- Lớp HTTP xuất UTF-8 theo media type đã công bố.
-- Client parse phản hồi một lần và hiển thị tên như văn bản.
-- Nếu có trang render phía máy chủ nhúng cùng dữ liệu vào HTML, đường nhúng có cơ chế xuất riêng cho ngữ cảnh đó.
+- The field is checked against display name rules upon data acceptance.
+- The response DTO contains only information permitted for disclosure.
+- The serializer keeps the name inside a JSON string.
+- The HTTP layer outputs UTF-8 with the published media type.
+- The client parses the response once and displays the name as text.
+- If a server-rendered page embeds the same data into HTML, that embedding path has a dedicated output mechanism for its context.
 
-Từ đường đi cụ thể này, nhóm có thể xác định nơi thực thi, người chịu trách nhiệm và bằng chứng nghiệm thu cho từng yêu cầu. Kết quả cần đạt là dữ liệu hợp lệ giữ nguyên ý nghĩa, cấu trúc JSON do ứng dụng kiểm soát và mọi bước chuyển sang ngữ cảnh khác đều được thiết kế rõ ràng.
+From this concrete path, the team can identify enforcement points, accountable owners, and acceptance evidence for each requirement. The desired outcome is that valid data preserves its meaning, JSON structure remains application-controlled, and every transition to another context is explicitly designed.

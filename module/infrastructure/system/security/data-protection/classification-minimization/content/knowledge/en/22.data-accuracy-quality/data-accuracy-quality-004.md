@@ -1,107 +1,107 @@
-# Data consistency: Tính nhất quán dữ liệu trong toàn bộ vòng đời
+# Data consistency: Data consistency across the entire lifecycle
 
-Một khách hàng cập nhật email liên hệ trong ứng dụng đặt lịch. Database chính đã lưu giá trị mới, nhưng dịch vụ gửi thông báo vẫn đọc địa chỉ cũ từ cache, kho báo cáo nhận hai giá trị khác nhau và một bản export đã chuyển cho đối tác vẫn chứa email trước đó. Cùng lúc, quyền truy cập của một ticket đã bị thu hồi nhưng search index vẫn cho phép người dùng cũ tìm thấy nội dung. Các thành phần có thể hoạt động “đúng” theo logic cục bộ mà **trạng thái tổng thể của dữ liệu lại thiếu nhất quán**.
+A customer updates their contact email in a booking application. The primary database saves the new value, yet the notification service still reads the old address from cache, the reporting warehouse receives two conflicting values, and an export sent to a partner still holds the previous email. At the same time, access permissions on a ticket are revoked, yet the search index still allows the former user to find its content. Components may operate "correctly" under local logic while the **overall data state lacks consistency**.
 
-**Data consistency** (tính nhất quán dữ liệu) là mức độ mà các giá trị, quan hệ, trạng thái và quy tắc của dữ liệu **không mâu thuẫn ngoài những sai khác đã được xác định và quản lý** khi xét trong cùng một ngữ cảnh, qua các hệ thống và theo thời gian. Trong bảo vệ dữ liệu, nhất quán không chỉ là email giống nhau ở hai bảng: **phân loại, nhãn nhạy cảm, mục đích sử dụng, quyền truy cập, các bản dẫn xuất, thời hạn lưu và quyết định xóa** cũng phải được áp dụng nhất quán ở những nơi chúng có hiệu lực.
+**Data consistency** is the degree to which data values, relationships, states, and rules **do not contradict one another beyond defined and managed tolerances** when evaluated within the same context, across systems, and over time. In data protection, consistency is not merely identical emails across two tables: **classifications, sensitivity labels, processing purposes, access permissions, derived copies, retention periods, and deletion decisions** must also be enforced consistently wherever they apply.
 
-Bài học thuộc chương **Accuracy và chất lượng** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, giới hạn thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử xuyên suốt vòng đời.
+This lesson belongs to the **Accuracy and quality** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides designing data classification and minimization policies from inventory, sensitivity labeling, and defining purpose and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **consistency** với accuracy, validity, completeness, integrity, freshness và các nghĩa khác của từ “consistency” trong hệ quản trị cơ sở dữ liệu.
-- Xác định các quy tắc bất biến (*invariants*) và nguồn dữ liệu có thẩm quyền (*source of truth*) cho một thuộc tính hoặc quy trình.
-- Phát hiện mâu thuẫn ở cấp **field, record, quan hệ, phiên bản, bản sao, nhãn, quyền, mục đích và vòng đời**.
-- Thiết kế đồng bộ qua API, sự kiện, CDC, outbox, idempotency, versioning và đối soát (*reconciliation*) mà không nhân rộng dữ liệu nhạy cảm không cần thiết.
-- Xử lý sai lệch giữa các hệ thống với chiến lược **chọn nguồn đúng, giải quyết xung đột, kiểm chứng và sửa có kiểm soát**, không ghi đè bừa.
-- Áp dụng tính nhất quán cho masking, labeling, DLP, retention, deletion, backup/restore, analytics và AI/RAG.
-- Viết SQL, policy metadata, pseudocode, test cases và chỉ số đo lường phục vụ quản trị dữ liệu chất lượng.
+- Distinguish **consistency** from accuracy, validity, completeness, integrity, freshness, and other database meanings of "consistency."
+- Identify invariants and authoritative sources (**sources of truth**) for an attribute or workflow.
+- Detect contradictions at **field, record, relationship, version, copy, label, permission, purpose, and lifecycle** levels.
+- Design synchronization via APIs, events, CDC, outbox, idempotency, versioning, and **reconciliation** without proliferating unnecessary sensitive data.
+- Resolve cross-system discrepancies with strategies to **select the right source, resolve conflicts, verify, and remediate safely**, without blind overwrites.
+- Apply consistency across masking, labeling, DLP, retention, deletion, backup/restore, analytics, and AI/RAG.
+- Write SQL, policy metadata, pseudocode, test cases, and measurement metrics for quality data governance.
 
-> **Ngữ cảnh:** Bài dùng những thuật ngữ kỹ thuật và nguyên tắc quản trị chung. Quyền sửa/xóa, mốc retention hoặc điều kiện xử lý dữ liệu cá nhân thực tế phải được xác định theo mục đích, nghĩa vụ và bối cảnh áp dụng; không có một chính sách thời hạn chung cho mọi hệ thống.
+> **Context:** This lesson uses general technical terminology and governance principles. Actual correction/deletion rights, retention milestones, or personal data processing conditions must be determined by purpose, obligations, and applicable context; there is no single universal retention policy for every system.
 
-## 1. Tính nhất quán nằm ở đâu trong chất lượng dữ liệu?
+## 1. Where does consistency sit in data quality?
 
-Trong quản trị dữ liệu, **consistency** là một chiều của chất lượng: các biểu diễn và quan hệ phải thỏa mãn **quy tắc được xác định rõ**. Quy tắc có thể nằm trong một record, giữa nhiều bảng, hoặc giữa các bản sao ở những thời điểm cụ thể.
+In data governance, **consistency** is a quality dimension: representations and relationships must satisfy **clearly defined rules**. Rules may reside within one record, across multiple tables, or across copies at specific points in time.
 
-Ví dụ:
+For example:
 
-- Trạng thái cuộc hẹn `CANCELLED` không được đồng thời được báo là `COMPLETED` trong cùng một workflow version nếu hai trạng thái loại trừ nhau.
-- Một `appointment_id` phải liên hệ với đúng tenant đã xác minh; bảng export không được tự gán tenant khác.
-- Báo cáo tổng hợp của cùng tập nguồn, cùng cutoff và cùng định nghĩa trạng thái không nên cho hai kết quả không giải thích được.
-- File chứa dữ liệu CONFIDENTIAL không nên mất nhãn hoặc ACL khi chuyển sang OCR, search index và export.
-- Một quyết định xóa đã có hiệu lực không nên bị đảo ngược âm thầm khi khôi phục backup cũ.
+- An appointment status `CANCELLED` must not simultaneously be reported as `COMPLETED` in the same workflow version if the two states are mutually exclusive.
+- An `appointment_id` must bind to the verified tenant; export tables must not reassign a different tenant.
+- Aggregate reports built from the same source set, cutoff, and status definitions should not yield two unexplained numbers.
+- Files holding CONFIDENTIAL data must not lose labels or ACLs when sent to OCR, search indexes, and exports.
+- An effective deletion decision must not be silently reversed when restoring an old backup.
 
-Nhưng **hai bản sao hoàn toàn giống nhau vẫn có thể cùng sai**. Nếu người dùng nhập nhầm email ngay từ đầu, việc đồng bộ 100% địa chỉ sai không làm dữ liệu trở nên chính xác.
+Yet **two identical copies can still both be wrong**. If a user enters a wrong email initially, syncing that wrong address 100% does not make the data accurate.
 
-### 1.1. So sánh các chiều chất lượng
+### 1.1. Comparing quality dimensions
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| **Accuracy — chính xác** | Giá trị có phản ánh thực tế hoặc nguồn có thẩm quyền không? | Email còn dùng được và đúng chủ tài khoản |
-| **Consistency — nhất quán** | Các biểu diễn/quan hệ có tuân cùng quy tắc trong ngữ cảnh đã xác định? | Email liên hệ đang hiệu lực khớp giữa hệ thống nguồn và bản sao đã đồng bộ |
-| **Validity — hợp lệ** | Giá trị có đúng định dạng, kiểu, domain và constraint? | Email đúng cú pháp theo validator áp dụng |
-| **Completeness — đầy đủ** | Những thông tin bắt buộc cho mục đích có đủ? | Cuộc hẹn yêu cầu thông báo có kênh liên hệ hợp lệ |
-| **Uniqueness — duy nhất** | Một thực thể có bị tạo bản ghi trùng ngoài quy tắc? | Một idempotency key không tạo hai lần gửi |
-| **Timeliness/freshness — kịp thời** | Giá trị có đủ mới so với nhu cầu và SLA? | Cache phản ánh cập nhật trong cửa sổ đã cam kết |
-| **Integrity — toàn vẹn** | Quy tắc quan hệ, tính hợp lệ và bảo vệ khỏi sửa trái phép có được giữ? | Foreign key, lịch sử và policy không bị sửa sai quyền |
+| **Accuracy** | Does the value reflect reality or an authoritative source? | The email is still usable and belongs to the account owner |
+| **Consistency** | Do representations/relationships obey the same rules in a defined context? | Effective contact email matches between source system and synced copies |
+| **Validity** | Does the value conform to format, type, domain, and constraints? | Email passes syntax validation per applied validator |
+| **Completeness** | Is all required information for the purpose present? | An appointment requiring notifications has a valid contact channel |
+| **Uniqueness** | Did an entity acquire unintended duplicate records? | One idempotency key does not trigger two sends |
+| **Timeliness/freshness** | Is the value fresh enough for needs and SLAs? | Cache reflects updates within the committed window |
+| **Integrity** | Are relational rules, validity, and protection against unauthorized edits intact? | Foreign keys, history, and policies are not altered without authority |
 
-**Ví dụ:** hai database đều lưu số điện thoại `0000000000`. Chúng nhất quán về chuỗi nhưng có thể không chính xác. Ngược lại, hai nguồn hiển thị ngày `2026-11-30T08:00:00Z` và `2026-11-30T15:00:00+07:00` là **cùng thời điểm**, không phải sai lệch nếu chuẩn hóa timezone đúng.
+**Example:** Two databases both store phone number `0000000000`. They are string-consistent yet likely inaccurate. Conversely, two sources displaying `2026-11-30T08:00:00Z` and `2026-11-30T15:00:00+07:00` represent the **exact same instant**, not a discrepancy if timezones normalize properly.
 
-### 1.2. Nhất quán phải được đánh giá theo ngữ nghĩa
+### 1.2. Consistency must be evaluated semantically
 
-Không nên áp dụng nguyên tắc “các chuỗi phải giống hệt” một cách máy móc:
+Do not mechanically enforce "strings must be byte-identical":
 
-- Tên người có thể được lưu với Unicode normalization khác nhau.
-- Đơn vị đo có thể là mét và centimet; cần chuyển đổi đúng.
-- Giá tiền có thể sử dụng các đồng tiền và quy tắc làm tròn khác nhau.
-- Timestamps khác timezone nhưng biểu diễn cùng một instant.
-- Một số hệ thống giữ **lịch sử** địa chỉ, hệ khác giữ **địa chỉ liên hệ hiện hành**.
-- Dữ liệu đã masking có thể cố ý khác dữ liệu nguồn.
-- Báo cáo theo ngày, tuần hoặc tháng có độ hạt và cutoff khác nhau.
+- Person names may be stored with different Unicode normalizations.
+- Measurement units may be meters and centimeters; convert accurately.
+- Monetary amounts may use different currencies and rounding rules.
+- Timestamps in different timezones may denote the same instant.
+- Some systems keep address **history**, while others keep **current contact address**.
+- Masked data may intentionally differ from source data.
+- Daily, weekly, or monthly reports differ in granularity and cutoffs.
 
-Vì vậy, trước khi so sánh phải xác định **business meaning, scope, as-of time, version và transformation**.
+Therefore, before comparing, establish **business meaning, scope, as-of time, version, and transformations**.
 
-## 2. Ba nghĩa kỹ thuật khác nhau của “consistency”
+## 2. Three distinct technical meanings of "consistency"
 
-Từ “consistency” dễ gây nhầm nếu không chỉ rõ tầng đang nói tới.
+The term "consistency" causes confusion unless the layer under discussion is specified.
 
-| Bối cảnh | Ý nghĩa | Cần kiểm tra |
+| Context | Meaning | What to verify |
 |---|---|---|
-| **Data quality consistency** | Dữ liệu không mâu thuẫn với quy tắc và nguồn có thẩm quyền | Business rules, semantic mapping, duplicate, lineage |
-| **ACID Consistency** | Một transaction đưa database từ trạng thái thỏa invariants sang trạng thái cũng thỏa invariants | Constraints, trigger, transaction logic và tính đúng của chương trình |
-| **Distributed consistency model** | Các thao tác đọc/ghi được quan sát thế nào giữa các node và thời điểm | Linearizability, causal/session guarantees, eventual convergence, latency |
-| **Policy consistency** | Quyền, nhãn, retention và hạn chế xử lý có hiệu lực tương ứng tại nhiều nơi | Policy version, authorization, label propagation, deletion |
+| **Data quality consistency** | Data does not contradict rules and authoritative sources | Business rules, semantic mapping, duplicates, lineage |
+| **ACID Consistency** | A transaction moves a database from one invariant-satisfying state to another | Constraints, triggers, transaction logic, program correctness |
+| **Distributed consistency model** | How reads/writes are observed across nodes and time | Linearizability, causal/session guarantees, eventual convergence, latency |
+| **Policy consistency** | Permissions, labels, retention, and processing limits take equivalent effect everywhere | Policy version, authorization, label propagation, deletion |
 
-**ACID Consistency không đồng nghĩa mọi database trong công ty có cùng giá trị.** Nó chỉ là một phần của mô hình transaction và phụ thuộc các quy tắc được thực thi. Tương tự, tính “consistency” trong định lý CAP liên quan các bảo đảm khi hệ phân tán bị phân hoạch mạng, không phải một thước đo trực tiếp cho dữ liệu có đúng email thật của khách hàng hay không.
+**ACID Consistency does not mean every database in the company holds the same value.** It is only one aspect of the transaction model and depends on the rules enforced. Similarly, "consistency" in the CAP theorem concerns guarantees under network partitions in distributed stores, not a direct measure of whether data holds a customer's real email.
 
-### 2.1. Strong consistency và eventual consistency
+### 2.1. Strong consistency and eventual consistency
 
-Trong một số kiến trúc, cập nhật ở nguồn có thể chưa xuất hiện ngay tại replica hoặc index. Cần phân biệt:
+In some architectures, updates at the source may not immediately appear in replicas or indexes. Distinguish:
 
-- **Strong/linearizable behavior** trong phạm vi một API/hệ thống được thiết kế bảo đảm: một số thao tác đọc phải thấy kết quả phù hợp thứ tự ghi và mô hình nhất quán đã cam kết.
-- **Eventual consistency:** khi không có cập nhật mới và hệ thống hoạt động theo giả định thích hợp, các bản sao **được kỳ vọng hội tụ**; không hứa mọi lần đọc đều thấy giá trị mới ngay.
-- **Bounded staleness:** chấp nhận sai khác về độ trễ trong giới hạn được định nghĩa.
-- **Read-your-writes hoặc session guarantees:** có thể bảo đảm một người dùng thấy cập nhật của chính họ qua một số đường đọc.
+- **Strong/linearizable behavior** within an API/system designed to guarantee it: certain reads must observe results consistent with write order and the committed consistency model.
+- **Eventual consistency:** absent new updates and under appropriate operational assumptions, copies **are expected to converge**; there is no promise that every read sees new values immediately.
+- **Bounded staleness:** tolerating lag differences within defined limits.
+- **Read-your-writes or session guarantees:** ensuring a user sees their own updates across certain read paths.
 
-Không thể nói “eventual consistency nghĩa là chắc chắn sau vài giây sẽ đúng”. Cần **cơ chế giao sự kiện đáng tin, theo dõi lag, retry, DLQ, version và đối soát** mới có thể vận hành theo mục tiêu đặt ra.
+You cannot say "eventual consistency guarantees it will be right in a few seconds." **Reliable event delivery, lag monitoring, retries, DLQs, versioning, and reconciliation** are needed to meet target goals.
 
-### 2.2. Mức yêu cầu khác nhau theo tác vụ
+### 2.2. Different requirement levels by task
 
-| Tác vụ | Sai khác có thể chấp nhận? | Hướng thiết kế |
+| Task | Tolerable divergence? | Design direction |
 |---|---|---|
-| Xác minh quyền xem một hồ sơ nhạy cảm | Quyền cũ còn mở thường không chấp nhận | Kiểm tra quyền tại nguồn đáng tin và có cơ chế thu hồi kịp thời |
-| Trạng thái người dùng vừa cập nhật | Nên đọc giá trị mới theo trải nghiệm đã cam kết | Read-your-writes hoặc truy vấn nguồn phù hợp |
-| Dashboard số lượng theo ngày | Có thể chấp nhận lag được công bố | Cutoff, watermark, quality status |
-| Đồng bộ search index | Có thể có khoảng trễ vận hành | Version, lag monitoring, filter quyền trước retrieval |
-| Gửi thông báo giao dịch | Trùng/sai người nhận gây tác động đáng kể | Idempotency, kiểm tra contact và trạng thái trước khi gửi |
-| Xóa dữ liệu đã hết mục đích | Có thể có quy trình nhiều tầng, nhưng không được tái mở xử lý sai | Tombstone, propagation, verification, restore suppression |
+| Verify permission to view a sensitive record | Stale open access is usually unacceptable | Check permissions at a trusted source with timely revocation |
+| Status the user just updated | Should read the new value per committed UX | Read-your-writes or query appropriate source |
+| Daily count dashboard | Published lag may be acceptable | Cutoffs, watermarks, quality status |
+| Syncing search index | Operational lag window may exist | Versioning, lag monitoring, pre-retrieval permission filters |
+| Sending transaction notifications | Duplicate/wrong recipient has high impact | Idempotency, verify contact and status before sending |
+| Deleting data past purpose | Multi-layer process allowed, must not reopen improper processing | Tombstones, propagation, verification, restore suppression |
 
-Đặc biệt, **độ trễ trong đồng bộ dữ liệu** và **độ trễ trong thu hồi quyền** không nhất thiết được chấp nhận ở cùng mức. Phải xác định rủi ro cho từng use case.
+Specifically, **data sync lag** and **permission revocation lag** do not necessarily share the same acceptable tolerance. Assess risk per use case.
 
-## 3. Những dạng thiếu nhất quán thường gặp
+## 3. Common forms of inconsistency
 
-### 3.1. Mâu thuẫn trong một bản ghi
+### 3.1. Intra-record contradiction
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -112,167 +112,167 @@ Ví dụ:
 }
 ~~~
 
-Có thể có mâu thuẫn với quy tắc nghiệp vụ nếu một cuộc hẹn bị hủy không thể có `completed_at`. Nhưng **quy tắc thực tế phải rõ ràng**: một hệ thống có thể cho phép hoàn tất rồi hoàn tiền/hủy về mặt tài chính. Không thể suy ra dữ liệu sai từ tên field khi chưa hiểu state machine.
+This may violate business rules if a cancelled appointment cannot have `completed_at`. Yet **actual rules must be clear**: a system might allow completing an appointment before financially refunding/cancelling it. Never deduce data errors from field names alone without understanding the state machine.
 
-### 3.2. Mâu thuẫn giữa bảng và quan hệ
+### 3.2. Cross-table and relational contradiction
 
-Một `support_ticket` tham chiếu `customer_id` không tồn tại hoặc thuộc tenant khác. Foreign key có thể bắt lỗi mất quan hệ cơ bản, nhưng không nhất thiết phát hiện **lỗi tenant isolation** hoặc sai đối tượng nghiệp vụ. Quy tắc cần xét cả ID và thuộc tính bối cảnh.
+A `support_ticket` references a non-existent `customer_id` or one from another tenant. Foreign keys catch basic broken links, yet may miss **tenant isolation bugs** or wrong business subjects. Rules must inspect both IDs and contextual attributes.
 
-### 3.3. Mâu thuẫn giữa hệ thống
+### 3.3. Cross-system contradiction
 
-Ứng dụng đã sửa email, notification service vẫn dùng contact cũ. Hoặc dữ liệu từ CRM và booking có cùng tên trường `status` nhưng ý nghĩa khác nhau. Đây có thể là **lag hợp lệ** hoặc **mapping sai**; cần so thời điểm, business semantics và nguồn.
+The application updated the email, yet the notification service uses the old contact. Or CRM and booking share a field named `status` with different meanings. This may be **valid lag** or **broken mapping**; compare timestamps, business semantics, and sources.
 
-### 3.4. Mâu thuẫn theo thời gian
+### 3.4. Temporal contradiction
 
-Một hệ thống ghi `updated_at` theo clock local, hệ khác theo UTC; một event đến muộn và ghi đè một event mới. Nếu chọn “timestamp lớn nhất” mà đồng hồ hoặc event time không đáng tin, có thể mất bản cập nhật hợp lệ.
+One system writes `updated_at` in local clock while another uses UTC; a late event arrives and overwrites a newer event. Choosing the "largest timestamp" when clocks or event times are untrusted can lose valid updates.
 
-### 3.5. Mâu thuẫn về policy bảo vệ
+### 3.5. Protection policy contradiction
 
-Những ví dụ quan trọng cho module:
+Examples vital to this module:
 
-- Dataset nguồn có label CONFIDENTIAL nhưng file export bị gắn INTERNAL.
-- Một ticket đổi ACL nhưng vector index vẫn lưu ACL cũ.
-- Mục đích xử lý đã kết thúc nhưng scheduled job vẫn phân tích dữ liệu.
-- API đã chặn chia sẻ ngoài công ty nhưng BI export có public link.
-- Retention của dữ liệu gốc hết hạn nhưng cache, log hoặc file tạm vẫn còn.
-- Người dùng được phép sửa một địa chỉ liên hệ nhưng bản thông báo trong queue chưa kiểm tra lại trạng thái trước khi gửi.
+- Source dataset is labeled CONFIDENTIAL, yet the export file is tagged INTERNAL.
+- A ticket changes ACL, yet the vector index keeps the old ACL.
+- Processing purpose ended, yet scheduled jobs still analyze the data.
+- API blocks external sharing, yet BI exports generate public links.
+- Source data retention expired, yet caches, logs, or temp files remain.
+- A user edits a contact address, yet queued notifications fail to recheck status before sending.
 
-**Policy inconsistency có thể dẫn tới lộ dữ liệu dù giá trị nghiệp vụ hoàn toàn chính xác.**
+**Policy inconsistency can cause data exposure even when business values are 100% accurate.**
 
-## 4. Định nghĩa bất biến dữ liệu (data invariants)
+## 4. Defining data invariants
 
-Một invariant là điều kiện được hệ thống yêu cầu phải luôn đúng **trong phạm vi và trạng thái đã xác định**. Invariant khác một “kỳ vọng thông thường” có nhiều ngoại lệ chưa mô tả.
+An invariant is a condition the system requires to hold **within a defined scope and state**. An invariant differs from a "general expectation" riddled with undocumented exceptions.
 
-Ví dụ:
+Examples:
 
-| Invariant | Phạm vi | Ví dụ kiểm chứng |
+| Invariant | Scope | Verification example |
 |---|---|---|
-| Mỗi record luôn thuộc đúng một tenant đã xác minh | Bảng nghiệp vụ multi-tenant | `tenant_id` không NULL và authorization quan hệ đúng |
-| Một trạng thái không thể chuyển ngược khi chưa có workflow hợp lệ | State machine | Valid state transitions và event version |
-| Không có bản export thô ngoài field allowlist đã duyệt | Export theo purpose | Output schema validation |
-| Một destination chỉ nhận dữ liệu đúng recipient scope | API/message/vendor | Kiểm tra policy trước truyền |
-| Nhãn nhạy cảm phải theo quy tắc lan truyền/đánh giá lại | Copy và derived asset | Label provenance và source version |
-| Dữ liệu đã xóa theo quyết định còn hiệu lực không được phục vụ lại | Primary/replica/restore | Deletion ledger và restore validation |
-| Log chẩn đoán không chứa credential thô | Log/trace/collector | Canary và schema allowlist |
-| Mỗi sự kiện nhận lặp không tạo hai tác dụng ngoài ý muốn | Consumer | Idempotency key/deduplication |
+| Every record belongs to exactly one verified tenant | Multi-tenant business tables | Non-NULL `tenant_id` and proper relational authorization |
+| A state cannot move backward without a valid workflow | State machine | Valid state transitions and event versions |
+| No raw export outside approved field allowlist | Purpose-scoped exports | Output schema validation |
+| A destination receives only data matching recipient scope | APIs/messages/vendors | Pre-transmission policy checks |
+| Sensitivity labels follow propagation/re-evaluation rules | Copies and derived assets | Label provenance and source versions |
+| Data deleted under an active decision is never served again | Primary/replicas/restores | Deletion ledger and restore validation |
+| Diagnostic logs contain no raw credentials | Logs/traces/collectors | Canaries and schema allowlists |
+| Repeatedly received events do not cause double unintended side effects | Consumers | Idempotency keys/deduplication |
 
-**Đừng định nghĩa invariants bất khả thi.** Ví dụ “mọi cache phải chứa cùng một giá trị tại mọi mili giây” mâu thuẫn với cache bất đồng bộ nếu không có cơ chế và chi phí phù hợp. Thay bằng cam kết về độ trễ, cách phát hiện hoặc nguồn đọc trong tác vụ nhạy cảm.
+**Do not define impossible invariants.** For instance, "every cache holds the exact same value at every millisecond" contradicts asynchronous caching without extraordinary mechanisms and cost. Instead commit to lag bounds, detection mechanisms, or direct source reads on sensitive tasks.
 
-### 4.1. Quy tắc nghiệp vụ phải có owner
+### 4.1. Business rules need owners
 
-Các quy tắc như “hồ sơ hoàn tất không được sửa” có thể bị ngoại lệ bởi hoạt động hiệu chỉnh hoặc yêu cầu hợp lệ. Business/data owner xác định ngữ nghĩa; engineering triển khai; security đánh giá quyền; privacy/legal xác định điều kiện xử lý khi có dữ liệu cá nhân.
+Rules like "completed records cannot be edited" may have exceptions for valid adjustments or formal requests. Business/data owners define semantics; engineering implements them; security reviews permissions; privacy/legal determines processing conditions when personal data is involved.
 
-Không tự tạo một `CHECK` constraint rồi coi đó là quyết định nghiệp vụ đã được duyệt.
+Do not add a `CHECK` constraint unilaterally and treat it as an approved business decision.
 
-## 5. Source of truth và system of record
+## 5. Source of truth and system of record
 
-**Source of truth** là nguồn được chỉ định có thẩm quyền đối với một khái niệm hoặc thuộc tính trong một phạm vi. Một tổ chức có thể có nhiều nguồn có thẩm quyền **cho các thuộc tính khác nhau**.
+A **source of truth** is the designated authoritative source for a concept or attribute within a scope. An organization may have multiple authoritative sources **for different attributes**.
 
-Ví dụ:
+Examples:
 
-- Booking service có thẩm quyền về trạng thái cuộc hẹn.
-- Identity service có thẩm quyền về định danh tài khoản.
-- Preference service có thẩm quyền về lựa chọn liên hệ hiện hành.
-- Policy registry có thẩm quyền về classification và quyền xử lý đã phê duyệt.
-- Retention registry có thẩm quyền về mốc giữ/xóa theo asset/purpose.
-- Audit service ghi lịch sử quyết định có trách nhiệm theo chức năng riêng.
+- Booking service is authoritative for appointment status.
+- Identity service is authoritative for account identity.
+- Preference service is authoritative for current contact preferences.
+- Policy registry is authoritative for approved classifications and processing rights.
+- Retention registry is authoritative for retention/deletion milestones per asset/purpose.
+- Audit service records decision history under its own functional mandate.
 
-Không nhất thiết dùng một database làm “nguồn duy nhất cho mọi dữ liệu”. Điều quan trọng là **định nghĩa ranh giới sở hữu và quy tắc giải quyết xung đột**.
+You do not need a single database as the "sole source for all data." What matters is **defining ownership boundaries and conflict resolution rules**.
 
-### 5.1. Ma trận sở hữu thuộc tính
+### 5.1. Attribute ownership matrix
 
-| Thuộc tính / quyết định | Nguồn có thẩm quyền (minh họa) | Bản sao được phép | Điều kiện đồng bộ |
+| Attribute / decision | Authoritative source (illustrative) | Permitted copies | Sync conditions |
 |---|---|---|---|
 | `appointment.status` | Booking service | Notification, BI | Event version + cutoff |
-| `account.contact_email` | Profile/contact service | Notification | Chỉ trong purpose được duyệt, theo freshness cần |
-| `ticket.assignee` | Support assignment service | Support UI, search | Thu hồi truy cập khi assignment đổi |
-| `asset.classification` | Classification registry | API, object metadata, index | Version/provenance; chưa có nhãn thì hạn chế |
-| `purpose.approval` | Purpose registry | Policy decision caches | Thu hồi/đổi mục đích có hiệu lực |
-| `retention.rule` | Retention registry | Data lifecycle jobs | Đúng policy version và time anchor |
-| `deletion_decision` | Deletion coordinator/ledger | Replica, cache, index | Tái áp dụng sau restore |
+| `account.contact_email` | Profile/contact service | Notification | Only within approved purpose, per required freshness |
+| `ticket.assignee` | Support assignment service | Support UI, search | Revoke access when assignment changes |
+| `asset.classification` | Classification registry | API, object metadata, index | Version/provenance; restrict if unlabeled |
+| `purpose.approval` | Purpose registry | Policy decision caches | Effective upon purpose revocation/change |
+| `retention.rule` | Retention registry | Data lifecycle jobs | Right policy version and time anchor |
+| `deletion_decision` | Deletion coordinator/ledger | Replicas, caches, indexes | Reapply after restore |
 
-Ma trận này cần có **owner, độ trễ chấp nhận, lỗi xử lý và cơ chế reconciliation**. Nếu nguồn có thẩm quyền là service có thể bị ngưng, phải thiết kế hành vi an toàn khi nó không sẵn sàng.
+This matrix requires **owners, tolerable lag, error handling, and reconciliation mechanisms**. If an authoritative source service can experience downtime, design safe behavior when it is unavailable.
 
-### 5.2. Không sửa dữ liệu nguồn theo bản sao một cách tùy tiện
+### 5.2. Do not arbitrarily overwrite source data from copies
 
-Ví dụ warehouse lưu địa chỉ cũ hơn profile service. Không được lấy địa chỉ trong warehouse để ghi đè profile chỉ vì job warehouse chạy sau. Cần:
+Suppose a warehouse stores an older address than the profile service. Never overwrite the profile from the warehouse merely because the warehouse job ran later. Instead:
 
-1. Xác nhận trường đang so sánh có cùng ý nghĩa.
-2. Kiểm tra source version và event history.
-3. Xác định giá trị có thẩm quyền.
-4. Kiểm tra bản ghi thuộc người/tenant nào.
-5. Đánh giá nghĩa vụ hoặc hạn chế trong việc cập nhật.
-6. Áp dụng bản sửa có version/audit và kiểm chứng downstream.
+1. Confirm the compared fields share identical semantics.
+2. Inspect source versions and event history.
+3. Determine the authoritative value.
+4. Check which person/tenant owns the record.
+5. Assess update obligations or restrictions.
+6. Apply corrections with versioning/auditing and verify downstream.
 
-## 6. Canonical data model và chuẩn hóa ngữ nghĩa
+## 6. Canonical data models and semantic standardization
 
-Các hệ thống có thể khác nhau về tên trường, enum, timezone, precision và quy tắc `NULL`. Để nhất quán phải có **data contract** mô tả những khác biệt này.
+Systems may differ in field names, enums, timezones, precision, and `NULL` conventions. Consistency requires a **data contract** documenting these differences.
 
-### 6.1. Những vấn đề thường gặp
+### 6.1. Common issues
 
-| Vấn đề | Hệ thống A | Hệ thống B | Cách kiểm soát |
+| Issue | System A | System B | Control |
 |---|---|---|---|
-| Trạng thái | `DONE` | `COMPLETED` | Mapping có version, không so chuỗi trực tiếp |
-| Timezone | UTC | GMT+7 | Chuẩn hóa instant và định nghĩa lịch địa phương |
-| Giá trị thiếu | `NULL` | `""` | Quy định missing/unknown/not-applicable |
-| Phone | Định dạng quốc tế | Chuỗi người dùng nhập | Chuẩn hóa có ngữ cảnh quốc gia, không suy đoán |
-| Đơn vị | giây | mili giây | Schema có đơn vị và validation |
-| Amount | số nguyên đơn vị nhỏ | decimal đơn vị tiền | Quy tắc chuyển đổi, currency và làm tròn |
-| Nhãn nhạy cảm | `RESTRICTED` | `CONFIDENTIAL` | Taxonomy mapping được phê duyệt |
-| ID | ID nội bộ | Partner reference | Bảng ánh xạ theo purpose, bảo vệ join |
+| Status | `DONE` | `COMPLETED` | Versioned mapping, no naive string comparison |
+| Timezone | UTC | GMT+7 | Normalize to instant and define local calendar rules |
+| Missing values | `NULL` | `""` | Define missing/unknown/not-applicable |
+| Phone | International format | User-entered string | Country/context-aware normalization without guessing |
+| Units | seconds | milliseconds | Schema with explicit units and validation |
+| Amount | integer minor units | decimal currency units | Conversion, currency, and rounding rules |
+| Sensitivity label | `RESTRICTED` | `CONFIDENTIAL` | Approved taxonomy mapping |
+| ID | Internal ID | Partner reference | Purpose-scoped mapping table, protect joins |
 
-Cẩn trọng khi chuẩn hóa dữ liệu cá nhân: **tên người không phải lúc nào cũng có thể quy về một biểu diễn duy nhất**. Việc “sửa cho giống nhau” có thể tạo sai lệch văn hóa/ngôn ngữ hoặc ghi đè giá trị người dùng cung cấp hợp lệ.
+Be careful normalizing personal data: **person names cannot always be collapsed into a single canonical representation**. "Fixing them to look alike" can introduce cultural/linguistic distortion or overwrite valid user-supplied values.
 
-### 6.2. Data contract nên mô tả ngữ nghĩa
+### 6.2. Data contracts should describe semantics
 
-Một schema tốt nêu **type, unit, nullable, domain, owner, purpose, classification và version**. Một trường tên `timestamp` là chưa đủ nếu không biết đó là thời điểm phát sinh sự kiện, thời điểm ghi database hay thời điểm ingest vào warehouse.
+A good schema states **type, unit, nullable, domain, owner, purpose, classification, and version**. A field named `timestamp` is insufficient if it is unclear whether it means event occurrence time, database write time, or warehouse ingestion time.
 
-Với timezone, báo cáo “theo ngày tại Việt Nam” có thể cần nhóm theo lịch địa phương của nghiệp vụ, không chỉ `date_trunc` trên timestamp UTC. Phải định nghĩa cả lịch tính ngày và quy tắc biên.
+For timezones, a "daily report in Vietnam" may need grouping by the business's local calendar rather than `date_trunc` on UTC timestamps. Define both calendar day boundaries and edge rules.
 
-## 7. Nhất quán dữ liệu và tính tối thiểu hóa
+## 7. Data consistency and data minimization
 
-Càng tạo nhiều bản sao và field không cần, hệ thống càng khó duy trì nhất quán.
+The more copies and unnecessary fields created, the harder consistency becomes to maintain.
 
-Một dashboard chỉ cần số lịch hẹn theo tháng nhưng lại copy toàn bảng `appointments` chứa email, điện thoại và ghi chú. Khi người dùng sửa email hoặc có yêu cầu xóa, mọi bản sao của những trường ấy đều phải được xử lý. Nếu dashboard chỉ nhận **kết quả tổng hợp đã đánh giá rủi ro**, số điểm đồng bộ và phạm vi dữ liệu nhạy cảm giảm đi.
+Suppose a dashboard only needs monthly appointment counts yet copies the entire `appointments` table containing emails, phones, and notes. Whenever a user edits an email or requests deletion, every copy of those fields must be handled. If the dashboard receives only **risk-assessed aggregates**, sync points and sensitive data exposure shrink dramatically.
 
-**Minimization là một biện pháp giảm độ phức tạp consistency**:
+**Minimization reduces consistency complexity**:
 
-- Ít field → ít quy tắc chuyển đổi, cập nhật và xung đột.
-- Ít bản sao → ít nơi cần propagation và deletion.
-- Ít recipient → phạm vi đối soát nhỏ hơn.
-- Retention phù hợp → ít dữ liệu lịch sử phải đồng bộ.
-- Purpose rõ → dễ xác định nguồn đúng và độ chính xác cần thiết.
+- Fewer fields → fewer conversion, update, and conflict rules.
+- Fewer copies → fewer targets needing propagation and deletion.
+- Fewer recipients → smaller reconciliation scope.
+- Proper retention → less historical data needing synchronization.
+- Clear purpose → easier to determine the right source and required accuracy.
 
-Tuy nhiên, **không xóa các record cần giữ chỉ để đạt consistency metric**. Data owner và vai trò thẩm quyền phải xác nhận mục đích, nghĩa vụ và scope trước khi sửa/xóa.
+However, **do not delete records that must be retained merely to improve consistency metrics**. Data owners and authorized roles must confirm purpose, obligations, and scope before editing/deleting.
 
-## 8. Mô hình đồng bộ: event, CDC, outbox và reconciliation
+## 8. Sync models: events, CDC, outbox, and reconciliation
 
-Trong hệ thống nhiều dịch vụ, việc cập nhật một bản ghi nguồn thường cần lan tới read model, cache, search, BI hoặc vendor. Có nhiều lựa chọn, mỗi cách có trade-off.
+In multi-service systems, updating a source record often needs propagation to read models, caches, search, BI, or vendors. Options carry trade-offs.
 
-| Cơ chế | Công dụng | Rủi ro cần kiểm soát |
+| Mechanism | Purpose | Risks to control |
 |---|---|---|
-| **Synchronous API lookup** | Đọc trạng thái hiện hành từ nguồn khi cần | Độ trễ, availability, quyền và truy vấn quá mức |
-| **CDC (Change Data Capture)** | Phát thay đổi từ database | Có thể đưa cả field nhạy cảm vào pipeline; mapping schema |
-| **Transactional outbox** | Ghi state và bản ghi outbox trong cùng transaction | Consumer lặp, lag, cleanup và phân quyền outbox |
-| **Event-driven integration** | Consumer nhận domain events | Event trễ, trùng, sai thứ tự, thiếu schema version |
-| **Periodic reconciliation** | Đối chiếu nguồn với bản sao hoặc policy | Chi phí scan, privacy và dữ liệu trung gian |
-| **On-demand refresh** | Chỉ cập nhật khi có truy vấn | Dữ liệu cũ trước refresh; race |
-| **Batch snapshot** | BI hoặc báo cáo theo cutoff | Không phải trạng thái realtime; cần snapshot version |
+| **Synchronous API lookup** | Read current state from source when needed | Latency, availability, permissions, and over-querying |
+| **CDC (Change Data Capture)** | Stream changes from database | Can pull sensitive fields into pipeline; schema mapping |
+| **Transactional outbox** | Write state and outbox record in one transaction | Consumer duplicates, lag, cleanup, and outbox permissions |
+| **Event-driven integration** | Consumers receive domain events | Late, duplicate, out-of-order events, missing schema versions |
+| **Periodic reconciliation** | Compare source with copies or policies | Scan cost, privacy, and intermediate data |
+| **On-demand refresh** | Update only upon query | Stale data before refresh; races |
+| **Batch snapshot** | BI or cutoff-based reporting | Not real-time state; requires snapshot versioning |
 
-### 8.1. Vì sao outbox hữu ích?
+### 8.1. Why is outbox useful?
 
-Nếu service sửa trạng thái rồi gửi message theo hai thao tác độc lập, có thể xảy ra:
+If a service updates state and then publishes a message as two independent operations, failures can occur:
 
-1. Database commit thành công nhưng publish event thất bại → downstream không biết thay đổi.
-2. Publish event thành công nhưng database rollback → consumer nhận trạng thái chưa có hiệu lực.
+1. Database commits, yet event publishing fails → downstream misses the change.
+2. Event publishes, yet database rolls back → consumers act on an uncommitted state.
 
-Mẫu **transactional outbox** ghi thay đổi nghiệp vụ và một record outbox trong cùng transaction của database, sau đó publisher gửi event. Tuy nhiên, nó **không tự bảo đảm exactly-once processing tại mọi consumer**: publisher có thể gửi trùng; consumer phải có idempotency/deduplication.
+The **transactional outbox** pattern writes the business change and an outbox row inside the same database transaction, after which a publisher emits the event. Still, it **does not automatically guarantee end-to-end exactly-once processing**: publishers can send duplicates; consumers still need idempotency/deduplication.
 
-### 8.2. Event nên tối thiểu hóa nội dung
+### 8.2. Events should minimize content
 
-Một event kiểu `appointment_contact_updated` không nhất thiết phát địa chỉ email mới cho toàn bộ consumer. Có thể phát **reference, version và loại thay đổi**, rồi consumer được phép lấy projection cần thiết qua API.
+An `appointment_contact_updated` event does not have to broadcast the new email address to every consumer. It can emit **reference, version, and change type**, letting authorized consumers fetch needed projections via API.
 
-Ví dụ event đã giảm dữ liệu:
+Example minimized event:
 
 ~~~json
 {
@@ -286,78 +286,78 @@ Ví dụ event đã giảm dữ liệu:
 }
 ~~~
 
-Các ID chỉ là dữ liệu giả lập; một asset reference vẫn có thể liên kết tới cá nhân, nên cần permission, purpose và retention phù hợp.
+IDs are simulated data; an asset reference may still link to an individual, requiring proper permissions, purpose, and retention.
 
-### 8.3. Không giả định mọi consumer cần cùng sự kiện
+### 8.3. Do not assume every consumer needs the same event
 
-BI có thể chỉ cần cập nhật count, notification cần contact hiện hành, còn security audit chỉ cần metadata. Dùng một event chứa full object cho mọi consumer tạo thêm rủi ro lộ và tăng gánh nặng consistency. Nên thiết kế **event contract theo mục đích**.
+BI may only need count updates, notification needs current contact channels, and security audit needs metadata. Broadcasting a full-object event to every consumer raises exposure risk and consistency burden. Design **purpose-scoped event contracts**.
 
-## 9. Event ordering, versioning và idempotency
+## 9. Event ordering, versioning, and idempotency
 
-Một consumer có thể nhận:
+A consumer may receive:
 
-- Event phiên bản 19 trước phiên bản 18.
-- Cùng event phiên bản 18 nhiều lần do retry.
-- Event `delete` đến trước bản `update` cũ bị trì hoãn.
-- Hai cập nhật hợp lệ từ hai nguồn nhưng chưa có quy tắc phân xử.
+- Version 19 event before version 18.
+- The same version 18 event multiple times due to retries.
+- A `delete` event arriving before a delayed old `update`.
+- Two valid updates from two sources without a tie-breaking rule.
 
-Nếu consumer áp “event đến sau thì thắng”, dữ liệu có thể bị đảo về trạng thái cũ hoặc **tái xuất hiện sau khi xóa**.
+If consumers apply "last event arrived wins", data can revert to stale states or **resurface after deletion**.
 
-### 9.1. Quy tắc phiên bản
+### 9.1. Versioning rules
 
-Đối với một thực thể có nguồn có thẩm quyền, có thể áp một **monotonic source version** do nguồn cấp theo thứ tự cập nhật. Consumer:
+For an entity with an authoritative source, apply a **monotonic source version** issued by the source per update order. The consumer:
 
-1. Tìm state hiện tại và version đã áp.
-2. Nếu event trùng ID → bỏ qua tác dụng lặp.
-3. Nếu version cũ hơn hoặc bằng đã xử lý → không ghi đè state mới.
-4. Nếu có khoảng trống version → chờ, gọi API lấy trạng thái, hoặc chuyển reconciliation tùy thiết kế.
-5. Nếu là sự kiện xóa/hạn chế → thực thi theo rule vòng đời và tombstone, tránh phục hồi bằng event cũ.
+1. Looks up current state and applied version.
+2. If duplicate event ID → ignores duplicate side effects.
+3. If version is older than or equal to processed → does not overwrite newer state.
+4. If version gap exists → waits, calls API for state, or routes to reconciliation per design.
+5. If deletion/restriction event → enforces lifecycle rules and tombstones, preventing stale events from resurrecting it.
 
-Không phải mọi nguồn hỗ trợ số version toàn cục; có thể dùng sequence theo entity, CDC position hoặc cơ chế ordering tương đương. Phải nêu **miền bảo đảm** của mỗi version: version theo record không thể dùng để sắp thứ tự tất cả record.
+Not every source supports global versions; per-entity sequences, CDC positions, or equivalent ordering mechanisms can be used. Explicitly state the **guarantee domain** of each version: a per-record version cannot globally order across all records.
 
-### 9.2. Idempotency không chỉ là bỏ trùng message
+### 9.2. Idempotency is more than dropping duplicate messages
 
-Một notification worker có thể nhận event hai lần. Nếu dùng event ID để deduplicate nhưng mỗi lần gọi email provider vẫn tạo tác dụng lặp, logic chưa idempotent ở **toàn bộ nghiệp vụ**.
+A notification worker may receive an event twice. Deduplicating by event ID while still triggering duplicate calls to an email provider fails to achieve **end-to-end business idempotency**.
 
-Cần thiết kế:
+Design:
 
-- Idempotency key gắn với thao tác và phạm vi.
-- Storage ghi nhận kết quả có transaction/đối soát phù hợp.
-- Retry và trạng thái chưa chắc chắn khi provider đã nhận nhưng callback thất bại.
-- Giới hạn lưu idempotency key theo chu kỳ thực tế.
-- Không lưu request payload nhạy cảm vào bảng dedup nếu chỉ cần key/hash an toàn.
+- Idempotency keys bound to operation and scope.
+- Storage recording outcomes with appropriate transactions/reconciliation.
+- Retries and uncertain states when a provider accepted a call yet the callback failed.
+- Practical retention limits on idempotency keys.
+- Avoid storing sensitive request payloads in dedup tables when opaque keys/safe hashes suffice.
 
-## 10. Sơ đồ nhất quán xuyên hệ thống
+## 10. Cross-system consistency diagram
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng cập nhật dữ liệu"] --> B["API kiểm tra purpose, owner, record scope"]
+    A["User updates data"] --> B["API checks purpose, owner, record scope"]
     B --> C["Primary source: transaction + version"]
     C --> D["Transactional outbox"]
-    D --> E["Event broker có retry/DLQ"]
+    D --> E["Event broker with retry/DLQ"]
     E --> F["Consumer: version + idempotency"]
     F --> G["Read model / cache"]
     F --> H["Search / index"]
     F --> I["BI projection / aggregate"]
     C --> J["Policy/label & lineage registry"]
-    J --> K["Authorization và retention"]
+    J --> K["Authorization and retention"]
     K --> F
-    C --> L["Reconciliation jobs theo scope"]
+    C --> L["Scoped reconciliation jobs"]
     G --> L
     H --> L
     I --> L
-    E -. "Lag hoặc event lỗi" .-> M["Monitor + quarantine metadata"]
+    E -. "Lag or failed event" .-> M["Monitor + quarantine metadata"]
     M --> L
-    L --> N["Repair có review + evidence"]
+    L --> N["Reviewed repair + evidence"]
 ~~~
 
-Sơ đồ là minh họa **một kiến trúc**. Một ứng dụng monolith nhỏ có thể không cần message broker/outbox; một database transaction và constraints có thể đáp ứng phần lớn nhu cầu. Chọn giải pháp theo số hệ thống, độ trễ chấp nhận, rủi ro và năng lực vận hành.
+This diagram illustrates **one architecture**. A small monolith might not need a message broker/outbox; a single database transaction and constraints may meet most needs. Choose mechanisms based on service count, latency tolerances, risk, and operational capacity.
 
-**Mọi luồng phải dùng đúng nhãn và mục đích**, không biến pipeline đồng bộ thành kênh sao chép toàn bộ dữ liệu nhạy cảm.
+**Every flow must enforce right labels and purposes**, never turning sync pipelines into indiscriminate copies of sensitive data.
 
-## 11. SQL: kiểm tra consistency tại database
+## 11. SQL: checking consistency at the database
 
-Ví dụ giả định về bảng lịch hẹn và lịch sử trạng thái trong PostgreSQL:
+Hypothetical PostgreSQL example for appointments and status history tables:
 
 ~~~sql
 CREATE TABLE appointments (
@@ -380,11 +380,11 @@ CREATE TABLE appointment_status_history (
 );
 ~~~
 
-Lược đồ chỉ minh họa; `contact_ref` có thể vẫn liên kết đến người dùng và cần bảo vệ. Không dùng bảng lịch sử này để giữ vô thời hạn nếu không có purpose/retention được phê duyệt.
+Schema is illustrative only; `contact_ref` may still link to users and requires protection. Do not use this history table for indefinite retention without an approved purpose/retention basis.
 
-### 11.1. Kiểm tra trạng thái với quy tắc cụ thể
+### 11.1. Checking state against concrete rules
 
-Giả sử nghiệp vụ quy định **nếu trạng thái là COMPLETED thì phải có completed_at**. Có thể khảo sát:
+Suppose business rules state **if status is COMPLETED then completed_at must be present**. Check:
 
 ~~~sql
 SELECT COUNT(*) AS invalid_completed_count
@@ -393,14 +393,14 @@ WHERE status = 'COMPLETED'
   AND completed_at IS NULL;
 ~~~
 
-Đây chỉ là **một chiều kiểm tra**. Không kết luận các trạng thái khác bắt buộc phải `completed_at IS NULL` nếu quy trình cho phép đã hoàn thành rồi phát sinh trạng thái khác.
+This is only **one check direction**. Do not conclude other statuses must have `completed_at IS NULL` if workflows permit completion followed by another status.
 
-Trong hệ có rule bất biến thích hợp, có thể dùng `CHECK` constraint; mọi ngoại lệ và migration của dữ liệu cũ cần được xem trước khi thêm constraint.
+Where invariants fit well, `CHECK` constraints can be added; review all exceptions and legacy data migrations before adding constraints.
 
-### 11.2. Đếm xung đột phiên bản trong history
+### 11.2. Counting version gaps in history
 
 ~~~sql
--- Giả sử version được tăng liên tục theo một appointment.
+-- Assumes versions increment contiguously per appointment.
 SELECT appointment_id,
        COUNT(*) AS history_rows,
        MIN(source_version) AS first_version,
@@ -410,17 +410,17 @@ GROUP BY appointment_id
 HAVING COUNT(*) <> MAX(source_version) - MIN(source_version) + 1;
 ~~~
 
-Query này **chỉ phù hợp nếu** source version theo entity tăng từng đơn vị, history chứa đủ mọi lần cập nhật được yêu cầu và không có hành vi gộp event; nếu không, số lỗ hổng có thể là bình thường. Cần định nghĩa semantics trước khi coi kết quả là lỗi.
+This query is **only valid if** per-entity source versions increment by one, history captures every update required, and no event compaction occurs; otherwise gaps may be normal. Define semantics before treating findings as errors.
 
-### 11.3. Kiểm tra tenant và quyền
+### 11.3. Checking tenants and permissions
 
-Trong hệ đa tenant, chỉ so khớp ID chưa đủ. Một query reconciliation dùng ID từ tenant A để đọc bản ghi tenant B có thể làm lộ dữ liệu.
+In multi-tenant systems, matching IDs alone is insufficient. A reconciliation query using an ID from tenant A to read tenant B's record can leak data.
 
-Những câu lệnh kiểm tra phải có **tenant scope, purpose, thời gian và quyền** từ nguồn đáng tin. Không tạo một endpoint “quality check” có thể truy vấn toàn bộ danh tính khách hàng.
+Check queries must enforce **tenant scope, purpose, time window, and permissions** from trusted sources. Never build a "quality check" endpoint capable of querying all customer identities.
 
-## 12. Mẫu data contract có version và phân loại
+## 12. Versioned and classified data contract template
 
-Có thể mô tả một domain event và trách nhiệm chất lượng bằng metadata. YAML dưới đây chỉ là **mẫu học tập**, không phải cú pháp cấu hình mặc định của Spring Boot, Kafka hoặc một policy engine.
+Domain events and quality responsibilities can be captured in metadata. The YAML below is a **learning template**, not default syntax for Spring Boot, Kafka, or any policy engine.
 
 ~~~yaml
 contract_id: BOOKING_APPOINTMENT_STATUS_V2
@@ -486,13 +486,13 @@ governance:
   audit_metadata_only: true
 ~~~
 
-Một hợp đồng có field version giúp consumer từ chối thay đổi không tương thích thay vì đoán cách xử lý. Nhưng YAML này **không tự tạo tính nhất quán**; nguồn, publisher, consumer và kiểm thử phải thực thi các quy tắc tương ứng.
+A contract with a version field allows consumers to reject incompatible changes rather than guessing how to parse them. Still, this YAML **does not create consistency by itself**; sources, publishers, consumers, and tests must enforce the rules.
 
-### 12.1. Phân loại PSEUDONYMOUS_REFERENCE không có nghĩa vô danh
+### 12.1. PSEUDONYMOUS_REFERENCE classification does not mean anonymous
 
-Một mã `appointment_ref` có thể được join với database nguồn để xác định chủ thể. Hãy xem category này là **mô tả mức liên kết**, không phải căn cứ hạ nhãn tự động. Cần đánh giá lại classification của các bản dẫn xuất tùy nội dung và khả năng tái nhận diện.
+An `appointment_ref` can be joined with source databases to identify subjects. Treat this category as **describing linkability**, not grounds for automatic label downgrading. Re-evaluate derived asset classifications based on contents and re-identification potential.
 
-## 13. Pseudocode: consumer chống event cũ và trùng
+## 13. Pseudocode: consumer resisting stale and duplicate events
 
 ~~~text
 onAppointmentEvent(event, consumerIdentity):
@@ -531,233 +531,233 @@ onAppointmentEvent(event, consumerIdentity):
     return APPLIED
 ~~~
 
-Pseudocode minh họa một consumer với transaction cục bộ. Cần thiết kế đầy đủ hơn cho trường hợp:
+This pseudocode illustrates a consumer with local transactions. Full designs must address:
 
-- Bản ghi chưa tồn tại và event khởi tạo hợp lệ.
-- Transaction commit nhưng message acknowledgment thất bại.
-- Hai consumer xử lý cùng entity đồng thời.
-- Bản ghi đang chịu legal hold, có quyết định xóa, hoặc quyền đã thay đổi.
-- Event thiếu version, producer đổi schema và bộ nhớ cache dùng version cũ.
-- Reconciliation kết luận phải sửa source hay projection.
+- Record not yet existing and valid creation events.
+- Transaction commits yet message acknowledgment fails.
+- Two consumers processing the same entity concurrently.
+- Records under legal hold, deletion decisions, or changed permissions.
+- Events missing versions, producer schema changes, and caches holding old versions.
+- Reconciliation deciding whether the source or projection needs fixing.
 
-**Không lưu event payload nhạy cảm vào bảng processed_events** nếu chỉ cần event ID, version, source và timestamp metadata. Khi trạng thái không chắc chắn, đừng ghi đè bằng giá trị “mới nhất theo thời điểm nhận”.
+**Do not store sensitive event payloads in `processed_events`** when only event ID, version, source, and timestamp metadata are needed. When state is uncertain, never overwrite with "latest by receipt time."
 
-## 14. Reconciliation: đối soát mà không nhân bản dữ liệu thừa
+## 14. Reconciliation: reconciling without duplicating superfluous data
 
-**Reconciliation** là quy trình phát hiện và xử lý sai khác giữa các hệ thống hoặc giữa trạng thái thực với invariant. Nó không nhất thiết đồng nghĩa **copy toàn bộ nguồn sang một file để so sánh**.
+**Reconciliation** detects and resolves discrepancies between systems or between actual state and invariants. It does not automatically mean **copying the entire source into a file to diff**.
 
-Một quy trình tốt:
+A sound process:
 
-1. Xác định câu hỏi và scope: asset, tenant, record range, cutoff, version.
-2. Xác định nguồn có thẩm quyền và transformation mong đợi.
-3. Dùng metadata, counts, aggregate checks hoặc checksum phù hợp để **phát hiện vùng sai khác**.
-4. Chỉ truy xuất dữ liệu chi tiết của những record cần kiểm tra trong vùng được phân quyền.
-5. Phân loại lỗi: lag, schema mapping, duplicate, stale event, quyền, xóa, sai nguồn hoặc lỗi nghiệp vụ.
-6. Xác định tác động và người có thẩm quyền quyết định sửa.
-7. Sửa theo batch có checkpoint và idempotency; không làm quá trình repair tạo thêm bản sao nhạy cảm.
-8. Kiểm chứng sau sửa, ghi bằng chứng metadata và phòng ngừa tái phát.
+1. Define question and scope: asset, tenant, record range, cutoff, version.
+2. Identify authoritative source and expected transformations.
+3. Use metadata, counts, aggregate checks, or appropriate checksums to **localize divergence regions**.
+4. Retrieve detailed records only for items needing inspection inside an authorized zone.
+5. Classify error: lag, schema mapping, duplicate, stale event, permissions, deletion, wrong source, or business logic bug.
+6. Assess impact and identify who has authority to approve remediation.
+7. Remediate in checkpointed, idempotent batches; ensure repair creates no extra sensitive copies.
+8. Verify post-repair, record metadata evidence, and prevent recurrence.
 
-### 14.1. Không dùng checksum ngây thơ cho dữ liệu cá nhân
+### 14.1. Do not use naive checksums on personal data
 
-Hash một chuỗi email không tự làm dữ liệu vô danh: có thể bị đoán qua từ điển, dùng để join hoặc trở thành định danh ổn định. Nếu dùng fingerprint để đối soát, hãy đánh giá khả năng liên kết, khóa HMAC, phạm vi giữ, thời hạn và quyền so sánh. Tránh truyền bảng hash của mọi khách hàng tới vendor chỉ vì “không có email bản rõ”.
+Hashing an email string does not make it anonymous: it can be dictionary-attacked, joined across tables, or become a stable identifier. If using fingerprints for reconciliation, evaluate linkability, HMAC keys, storage scope, retention, and comparison permissions. Avoid sending hash lists of all customers to vendors merely because "there is no plaintext email."
 
-**Counts, sum và checksums có thể cho kết quả giống dù các record khác nhau**, hoặc khác do thứ tự, encoding và chuẩn hóa. Chọn phép so sánh theo yêu cầu chất lượng; không coi một checksum khớp là chứng minh tính chính xác nghiệp vụ.
+**Counts, sums, and checksums can match even when records differ**, or differ due to ordering, encoding, and normalization. Pick comparison checks to fit quality requirements; do not treat matching checksums as proof of business accuracy.
 
-### 14.2. Khi nào cần dữ liệu chi tiết?
+### 14.2. When is detailed data needed?
 
-Một lỗi có thể là một số tài khoản bị gán sai email. Để sửa chính xác, có thể cần kiểm tra record trong nguồn đáng tin. Khi đó:
+A bug might assign wrong emails to some accounts. Fixing accurately may require inspecting records in a trusted source. When doing so:
 
-- Hạn chế case/tenant/field.
-- Không export nguyên bảng sang ticket/CSV để đối soát.
-- Dùng quyền truy cập có thời hạn, audit metadata.
-- Phân biệt **thông tin liên hệ người dùng cung cấp** với một giá trị đoán từ nguồn khác.
-- Tham vấn data owner và vai trò phù hợp nếu ảnh hưởng quyền của cá nhân hoặc nghĩa vụ xử lý.
+- Limit to specific cases/tenants/fields.
+- Never export whole tables to tickets/CSVs for comparison.
+- Use time-bound access permissions and metadata audits.
+- Distinguish **user-provided contact info** from values guessed from another source.
+- Consult data owners and appropriate roles if individual rights or processing obligations are affected.
 
-## 15. Conflict resolution: không dùng “last write wins” tùy tiện
+## 15. Conflict resolution: do not blindly use "last write wins"
 
-Trong một số hệ thống, chiến lược **last-write-wins** có thể phù hợp với giá trị không quan trọng và clock đáng tin. Nhưng với dữ liệu cá nhân, quyền truy cập hoặc trạng thái xóa, quyết định này có thể nguy hiểm.
+In some systems, **last-write-wins** may suit low-stakes values with reliable clocks. For personal data, access permissions, or deletion states, that strategy can be dangerous.
 
-### 15.1. Những chiến lược cần cân nhắc
+### 15.1. Strategies to consider
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When appropriate | Risks |
 |---|---|---|
-| Source-of-truth wins | Một nguồn có thẩm quyền rõ cho field | Cần bảo đảm nguồn không sai và biết thời gian hiệu lực |
-| Monotonic version | Cập nhật có thứ tự theo entity | Không giải quyết xung đột giữa hai nguồn độc lập |
-| Business rule precedence | Có luật nghiệp vụ rõ về trạng thái | Sai khi luật chưa xét ngoại lệ |
-| Compare-and-swap | Tránh ghi đè cập nhật đồng thời | Cần xử lý conflict và retry |
-| Merge theo field | Nhiều field có owner độc lập | Có thể tạo record không hợp lệ nếu quan hệ giữa field |
-| Human review | Sai khác ảnh hưởng cá nhân hoặc tính pháp lý | Chậm, cần giữ an toàn trong lúc chờ |
-| CRDT hoặc cấu trúc hội tụ chuyên biệt | Một số kiểu dữ liệu cho phép hợp nhất phi tập trung | Không dùng chung cho mọi record hay quyết định quyền/xóa |
+| Source-of-truth wins | Clear single authoritative source for field | Must verify source is not erroneous and know effective time |
+| Monotonic version | Ordered updates per entity | Does not resolve conflicts across two independent sources |
+| Business rule precedence | Clear business laws on state | Wrong if rules miss exceptions |
+| Compare-and-swap | Prevent concurrent overwrite | Must handle conflicts and retries |
+| Field-level merge | Multiple fields have independent owners | Can create invalid records if fields interdepend |
+| Human review | Discrepancies affect individuals or legalities | Slow; must hold safely while pending |
+| CRDTs or specialized convergent structures | Certain data types allow decentralized merging | Not universal for all records or permission/deletion decisions |
 
-**Không nên lấy giá trị mới nhất rồi xóa lịch sử ngay** nếu còn yêu cầu truy vết hoặc sửa sai. Tuy nhiên lịch sử cũng phải có purpose, classification và retention phù hợp.
+**Do not take the latest value and immediately purge history** if traceability or error recovery is required. Still, history must also carry appropriate purpose, classification, and retention.
 
-### 15.2. Ví dụ xung đột địa chỉ liên hệ
+### 15.2. Contact address conflict example
 
-Một CRM update email lúc 08:00 và người dùng tự đổi email trên profile lúc 08:03. Nếu chính sách xác định profile service là nguồn hiện hành của email do người dùng kiểm soát, update CRM đến muộn không nên ghi đè profile.
+CRM updates an email at 08:00 and the user changes their own email in Profile at 08:03. If policy designates the profile service as authoritative for user-controlled emails, a late-arriving CRM update must not overwrite the profile.
 
-Cần xác định timestamp biểu thị **thời điểm thay đổi nghiệp vụ** hay chỉ **thời điểm ingest**. Với dữ liệu có ảnh hưởng cá nhân, trường hợp không rõ phải được chuyển review hoặc xác minh chứ không “chọn ngẫu nhiên”.
+Clarify whether timestamps represent **business change time** or merely **ingestion time**. For data affecting individuals, unclear conflicts must go to review or verification rather than "picking randomly."
 
-## 16. Consistency của nhãn phân loại dữ liệu
+## 16. Consistency of data classification labels
 
-Hệ thống có thể đồng bộ đúng giá trị nhưng làm mất **metadata bảo vệ**. Ví dụ một file nguồn được gắn SECRET, nhưng khi tạo bản export mới nó không có nhãn và được công bố như INTERNAL.
+A system may sync values accurately yet drop **protection metadata**. For example, a source file tagged SECRET becomes unlabeled on export and gets published as INTERNAL.
 
-Những thành phần cần đồng bộ:
+Components requiring synchronization:
 
-- Data category và classification level đã được xác minh.
-- Policy version, owner và lý do phân loại.
-- Mục đích và những hạn chế sử dụng.
-- Quyền truy cập theo actor, record, field và recipient.
-- Quan hệ source–derived asset và độ tin cậy của biến đổi.
-- Các ngoại lệ/hold, retention và deletion conditions.
+- Verified data category and classification level.
+- Policy version, owner, and classification rationale.
+- Processing purposes and usage restrictions.
+- Access permissions by actor, record, field, and recipient.
+- Source–derived asset lineage and transformation confidence.
+- Exceptions/holds, retention, and deletion conditions.
 
-### 16.1. Kế thừa và đánh giá lại nhãn
+### 16.1. Label inheritance and re-evaluation
 
-| Biến đổi | Quy tắc cần cân nhắc |
+| Transformation | Rules to consider |
 |---|---|
-| Exact copy | Giữ nhãn và hạn chế tương ứng hoặc kiểm soát tương đương |
-| Projection bỏ field | Đánh giá nội dung còn lại trước khi đổi mức |
-| Aggregation | Xét nhóm nhỏ, khả năng suy luận và nguồn join |
-| Masking | Không tự xem output là vô danh nếu còn liên kết |
-| OCR/transcript | Nội dung trích xuất vẫn có thể nhạy cảm như nguồn |
-| Chunk/embedding | Giữ lineage và ACL, không tự hạ xuống PUBLIC |
-| Join | Có thể tăng độ nhạy cảm; cần review classification của đầu ra |
-| Export sang vendor | Kiểm tra scope và áp nhãn phù hợp ở nơi nhận |
+| Exact copy | Keep matching labels and restrictions or equivalent controls |
+| Field-dropping projection | Assess remaining content before changing level |
+| Aggregation | Evaluate small groups, inference potential, and joinable sources |
+| Masking | Do not treat output as automatically anonymous if linkable |
+| OCR/transcript | Extracted text can remain as sensitive as source |
+| Chunks/embeddings | Preserve lineage and ACLs, do not auto-downgrade to PUBLIC |
+| Join | May raise sensitivity; re-review output classification |
+| Export to vendor | Verify scope and apply proper labels at recipient |
 
-Không phải “mọi đầu ra luôn phải giữ nhãn cao nhất của mọi nguồn”: nếu đã giảm dữ liệu và kiểm chứng rủi ro, có thể có quyết định phân loại lại được phê duyệt. Nhưng **consumer không tự hạ mức vì thiếu metadata**.
+Not "every output must always inherit the highest label across all sources": if data was reduced and risk verified, an approved reclassification decision may apply. However, **consumers must never auto-downgrade due to missing metadata**.
 
-### 16.2. Nhãn sai có thể gây inconsistency nghiệp vụ và bảo mật
+### 16.2. Wrong labels cause business and security inconsistency
 
-Nếu cùng một field có label INTERNAL ở catalog, CONFIDENTIAL ở API và PUBLIC ở BI, cần biết:
+If the same field is INTERNAL in the catalog, CONFIDENTIAL in the API, and PUBLIC in BI, check:
 
-1. Các nhãn có dùng cùng taxonomy/version không?
-2. Có đang so nguồn và **đầu ra đã giảm dữ liệu** khác nhau không?
-3. Có đánh giá lại bằng chứng và thẩm quyền khi hạ nhãn không?
-4. Có lag, cache stale hoặc mapping sai không?
-5. Hệ thống đang thực thi quyền theo nhãn nào?
+1. Do the labels use the same taxonomy/version?
+2. Are you comparing the source against a **data-reduced output**?
+3. Were evidence and authority evaluated before downgrading?
+4. Is there lag, stale cache, or wrong mapping?
+5. Which label is the system actually enforcing permissions against?
 
-Trong lúc chưa giải quyết, cần giữ mức bảo vệ phù hợp và ngăn chia sẻ ngoài scope, thay vì tự chọn nhãn thấp nhất cho dễ sử dụng.
+While unresolved, maintain prudent protection and block out-of-scope sharing rather than picking the lowest label for convenience.
 
-## 17. Consistency của quyền truy cập và purpose
+## 17. Consistency of access permissions and purpose
 
-Một nhân viên hỗ trợ được phân công ticket hôm qua nhưng hôm nay assignment chuyển sang nhóm khác. Nếu search index cập nhật chậm, một lần truy xuất có thể vẫn thấy quyền cũ. Đây không chỉ là sai khác trạng thái: nó có thể tạo **truy cập ngoài phạm vi**.
+A support agent assigned to a ticket yesterday moves to another team today. If the search index lags, a query may still honor the old permission. This is not merely state drift: it can enable **out-of-scope access**.
 
-### 17.1. Không chỉ dựa vào ACL được snapshot lâu ngày
+### 17.1. Do not rely solely on long-lived ACL snapshots
 
-Đối với dữ liệu nhạy cảm, có thể:
+For sensitive data:
 
-- Kiểm tra quyền hiện hành tại API hoặc service đáng tin trước khi trả nội dung.
-- Dùng ACL/version được ký hoặc xác minh, cache có cơ chế thu hồi.
-- Lọc theo tenant/assignment và purpose tại query/retrieval.
-- Đặt TTL phù hợp cho policy cache nhưng không coi TTL là cơ chế thu hồi duy nhất khi yêu cầu mạnh hơn.
-- Đảm bảo export/download và RAG cũng áp dụng quyền, không chỉ UI.
+- Check current permissions at a trusted API or service before returning content.
+- Use signed or verified ACL/versions, with revocation-capable caches.
+- Filter by tenant/assignment and purpose at query/retrieval time.
+- Set appropriate TTLs on policy caches without treating TTL as the sole revocation mechanism when stricter guarantees apply.
+- Ensure exports/downloads and RAG enforce permissions too, not only the UI.
 
-**Không đưa chunk ngoài quyền vào prompt rồi hy vọng mô hình tự từ chối trả lời.** Authorization phải xảy ra trước khi nội dung được chuyển tới model hoặc user.
+**Never inject unauthorized chunks into a prompt hoping the model will refuse to answer.** Authorization must occur before content reaches the model or user.
 
 ### 17.2. Purpose consistency
 
-Khi dữ liệu chỉ được dùng để gửi xác nhận, một ETL downstream không thể tự coi là được dùng cho marketing chỉ vì cùng bảng có email. Purpose phải được kiểm tra **tại mỗi ranh giới mới**. Việc mở mục đích mới cần governance và điều kiện phù hợp, không được suy ra từ role hay database permission.
+When data was collected only to send confirmations, a downstream ETL cannot unilaterally assume permission to use it for marketing merely because the same table holds emails. Purpose must be checked **at each new boundary**. Expanding to a new purpose requires proper governance and conditions, never inferred from roles or database permissions.
 
-## 18. Consistency của retention và deletion
+## 18. Consistency of retention and deletion
 
-Một vấn đề đặc biệt quan trọng là **giữ dữ liệu đúng phạm vi và xóa nhất quán qua bản sao**.
+A critical issue is **retaining data within scope and deleting consistently across copies**.
 
-### 18.1. Xóa trong hệ phân tán không phải một thao tác duy nhất
+### 18.1. Deletion in distributed systems is not a single operation
 
-Giả sử một record đã được quyết định xóa đúng điều kiện. Những nơi cần xem có thể gồm:
+Suppose a record is approved for deletion under proper conditions. Locations to check may include:
 
-| Vị trí | Sai lệch thường gặp | Cách xử lý |
+| Location | Common discrepancy | Handling |
 |---|---|---|
-| Primary DB | Record đã xóa | Ghi decision ref, audit metadata |
-| Replica | Replica lag hoặc snapshot cũ | Theo dõi propagation/restore |
-| Cache | Key còn TTL dài | Invalidate hoặc purge theo policy |
-| Search index | Vẫn tìm thấy document | Delete/reindex và kiểm tra query |
-| Event broker/DLQ | Message cũ tái nhập | Tombstone/version-aware consumer |
-| Analytics/warehouse | Copy chi tiết vẫn tồn tại | Đối chiếu lineage và retention riêng |
-| File export | Link đã hết nhưng file còn | Quản lý recipient/copy và deletion |
-| Log/trace | Payload thô từ trước còn lưu | Chính sách riêng, ngừng phát sinh thêm |
-| Vendor/subprocessor | Chưa xác nhận xóa | Theo dõi yêu cầu, bằng chứng và ngoại lệ |
-| Backup/restore | Snapshot khôi phục dữ liệu đã xóa | Áp lại deletion decisions trước phục vụ |
-| Test/staging | Copy production ngoài vòng đời | Synthetic replacement và purge |
+| Primary DB | Record deleted | Record decision ref, audit metadata |
+| Replicas | Replica lag or old snapshots | Monitor propagation/restores |
+| Caches | Keys with long TTL | Invalidate or purge per policy |
+| Search index | Document still searchable | Delete/reindex and verify queries |
+| Event broker/DLQ | Old messages re-ingested | Tombstones/version-aware consumers |
+| Analytics/warehouse | Detailed copies persist | Reconcile lineage and separate retention |
+| File exports | Links expired yet files remain | Manage recipients/copies and deletion |
+| Logs/traces | Older raw payloads remain | Separate policy, stop generating new ones |
+| Vendors/subprocessors | Deletion unconfirmed | Track requests, evidence, and exceptions |
+| Backups/restores | Snapshots restore deleted data | Reapply deletion decisions before serving |
+| Test/staging | Out-of-lifecycle production copies | Synthetic replacement and purge |
 
-**Không công bố “đã xóa khỏi mọi hệ thống” chỉ vì không thấy record ở database chính**. Cần báo cáo những bản sao đã xử lý, bản chưa thể xóa ngay và điều kiện/chu kỳ xử lý còn lại.
+**Do not announce "deleted from all systems" merely because the record vanished from the primary database.** Report which copies were handled, which cannot be deleted immediately, and remaining conditions/cycles.
 
-### 18.2. Tombstone và deletion ledger
+### 18.2. Tombstones and deletion ledgers
 
-Một số hệ thống giữ **tombstone/deletion marker** để biết rằng entity đã bị xóa theo một version. Khi sự kiện UPDATE cũ tới sau DELETE, consumer không được tạo lại entity.
+Some systems retain a **tombstone/deletion marker** indicating an entity was deleted as of a version. When a stale UPDATE arrives after DELETE, consumers must not recreate the entity.
 
-Tombstone cũng là thông tin cần bảo vệ: có thể liên kết tới người dùng, nên phải giới hạn trường, quyền và retention. Nếu dùng để ngăn tái xuất hiện sau backup restore, cần mô tả rõ thời hạn và phạm vi cần giữ.
+Tombstones themselves are protected data: they can link to individuals, so limit their fields, permissions, and retention. If used to prevent resurrection after backup restores, document required retention duration and scope.
 
 ~~~mermaid
 flowchart TD
-    A["Quyết định xóa đã được duyệt"] --> B["Ghi deletion decision/version"]
-    B --> C["Xóa primary theo phạm vi"]
-    C --> D["Propagate đến cache, replica, index, downstream"]
-    D --> E["Đối soát và bằng chứng"]
-    B --> F["Tombstone bảo vệ khỏi event cũ"]
-    F --> G{"Consumer nhận update stale?"}
-    G -- "Có" --> H["Không hồi sinh record"]
-    G -- "Không" --> I["Xử lý theo policy/version"]
+    A["Approved deletion decision"] --> B["Record deletion decision/version"]
+    B --> C["Delete from primary in scope"]
+    C --> D["Propagate to cache, replica, index, downstream"]
+    D --> E["Reconcile and gather evidence"]
+    B --> F["Tombstone blocks stale events"]
+    F --> G{"Consumer gets stale update?"}
+    G -- "Yes" --> H["Do not resurrect record"]
+    G -- "No" --> I["Process per policy/version"]
     B --> J["Backup restore guard"]
-    J --> K["Áp lại deletion trước mở phục vụ"]
+    J --> K["Reapply deletions before opening access"]
     K --> E
 ~~~
 
-### 18.3. Retention có thể khác giữa các loại bản sao
+### 18.3. Retention may differ across copy types
 
-Log ứng dụng, security audit và bản export tạm có thể có mục đích và retention khác nhau. “Consistency” không có nghĩa mọi bản sao giữ **chính xác cùng số ngày**. Nó có nghĩa mỗi asset tuân **retention policy có thẩm quyền phù hợp với mục đích**, và các mối quan hệ với nguồn được duy trì đúng.
+Application logs, security audits, and temporary exports may carry different purposes and retentions. "Consistency" does not mean every copy keeps **the exact same number of days**. It means every asset obeys an **authoritative retention policy matching its purpose**, with source relationships maintained accurately.
 
-Không suy ra một thời hạn luật định từ classification level. Với legal hold, điều kiện giữ, phạm vi, owner và mốc rà soát phải được ghi nhận; không dùng một cờ vô hạn để hợp thức hóa mọi dữ liệu tồn.
+Do not deduce a statutory period from a classification level. For legal holds, record the hold basis, scope, owner, and review milestone; never use an indefinite flag to legitimize keeping everything.
 
-## 19. Backup/restore và tính nhất quán sau phục hồi
+## 19. Backup/restore and post-recovery consistency
 
-Khôi phục backup cũ có thể đưa hệ thống về trạng thái trước những cập nhật:
+Restoring an old backup can revert the system to states prior to recent updates:
 
-- Email trước khi người dùng sửa.
-- Assignment cũ của ticket.
-- Classification cũ.
-- Quyền công khai bị thu hồi.
-- Dữ liệu đã được xóa.
-- Retention policy hết hiệu lực.
+- Emails before user corrections.
+- Old ticket assignments.
+- Old classifications.
+- Revoked public permissions.
+- Previously deleted data.
+- Expired retention policies.
 
-Do đó, một quy trình restore an toàn cần:
+Therefore, a safe restore procedure needs:
 
-1. Xác minh snapshot, thời điểm và phạm vi tài sản.
-2. **Cách ly hệ thống phục hồi** chưa được phép phục vụ truy vấn nhạy cảm.
-3. So sánh với các quyết định mới hơn có thẩm quyền: quyền, label, deletion, retention.
-4. Phát lại hoặc đối soát những quyết định cần thiết theo thiết kế.
-5. Kiểm tra schema/policy version tương thích.
-6. Xác minh record scope, cache, search và API trước khi mở quyền.
-7. Ghi bằng chứng phục hồi mà không tạo raw dump nhạy cảm ngoài phạm vi.
+1. Verify snapshot, timestamp, and asset scope.
+2. **Isolate the restored system** before allowing it to serve sensitive queries.
+3. Reconcile against newer authoritative decisions: permissions, labels, deletions, retention.
+4. Replay or reconcile required decisions per design.
+5. Verify schema/policy version compatibility.
+6. Verify record scope, caches, search, and APIs before opening access.
+7. Record restoration evidence without generating out-of-scope raw dumps.
 
-Một restore thành công về mặt kỹ thuật (database khởi động) **chưa đủ để kết luận dữ liệu và quyền nhất quán**.
+A technically successful restore (database boots) **is insufficient to conclude data and permissions are consistent**.
 
-### 19.1. Chọn ưu tiên trong phục hồi
+### 19.1. Setting priorities during recovery
 
-Phải phân biệt **khôi phục dịch vụ nhanh** với **khôi phục đúng trạng thái dữ liệu**. Trong những hệ thống chứa thông tin nhạy cảm, mở dịch vụ với ACL đã bị thu hồi có thể gây lộ dữ liệu. Cần đưa bước kiểm chứng policy và deletion vào tiêu chí “ready to serve”, theo mức rủi ro đã đánh giá.
+Distinguish **fast service recovery** from **restoring accurate data state**. In systems holding sensitive info, reopening service with revoked ACLs can cause exposure. Include policy and deletion verification in "ready to serve" criteria proportional to assessed risk.
 
-## 20. Data consistency trong analytics và báo cáo
+## 20. Data consistency in analytics and reporting
 
-Hai dashboard báo số lịch hẹn hoàn tất khác nhau chưa chắc có lỗi nếu một bên tính theo `completed_at`, bên kia theo `appointment_time`, hoặc cutoff khác nhau.
+Two dashboards reporting different completed appointment counts are not necessarily broken if one uses `completed_at` and the other uses `appointment_time`, or if cutoffs differ.
 
-Trước khi so khớp số liệu cần định nghĩa:
+Before reconciling figures, define:
 
-- Metric name và công thức, trạng thái được tính.
-- Timezone và khoảng `[start, end)`.
-- Cutoff/watermark của dữ liệu.
-- Scope tenant, region, product và filters.
-- Dữ liệu loại trừ: test, cancel, duplicate, refund.
-- Version của pipeline và source snapshot.
-- Độ trễ chấp nhận và trạng thái completeness.
+- Metric name, formula, and included statuses.
+- Timezone and `[start, end)` interval.
+- Data cutoff/watermark.
+- Tenant, region, product scope, and filters.
+- Exclusions: test, cancelled, duplicates, refunds.
+- Pipeline and source snapshot versions.
+- Tolerable lag and completeness status.
 
-### 20.1. Ví dụ định nghĩa metric nhất quán
+### 20.1. Example consistent metric definition
 
-Một định nghĩa có thể là:
+A definition could be:
 
-> `completed_appointments_monthly` là số appointment có trạng thái `COMPLETED` theo `completed_at` trong kỳ báo cáo, cho tenant được phê duyệt, loại trừ dữ liệu test theo rule version đã công bố. Mọi báo cáo chỉ có thể so sánh trực tiếp khi dùng cùng timezone, cutoff, rule version và phạm vi.
+> `completed_appointments_monthly` is the count of appointments in `COMPLETED` status by `completed_at` within the reporting period, for approved tenants, excluding test data per the published rule version. Reports are directly comparable only when sharing the same timezone, cutoff, rule version, and scope.
 
-Đây chỉ là một **định nghĩa minh họa**. Trong nghiệp vụ khác, trạng thái `COMPLETED` có thể thay đổi sau hoàn tiền và cần chính sách “as of” rõ.
+This is only an **illustrative definition**. In other businesses, `COMPLETED` status might change after refunds and require explicit "as-of" policy.
 
-### 20.2. SQL đếm theo tiêu chí đã định nghĩa
+### 20.2. SQL counting by defined criteria
 
 ~~~sql
 SELECT
@@ -772,54 +772,54 @@ GROUP BY date_trunc('month', completed_at)
 ORDER BY report_month;
 ~~~
 
-Truy vấn này giả định bảng chứa `completed_at` và các điều kiện được xác minh; với một định nghĩa tháng theo timezone nghiệp vụ, cần điều chỉnh grouping tương ứng. Kết quả chỉ là số lượng; không truyền email/ghi chú sang BI nếu báo cáo không cần.
+This query assumes the table holds `completed_at` and verified predicates; for a month defined by business timezone, adjust grouping accordingly. Output is counts only; do not send emails/notes to BI if the report does not need them.
 
-Nhóm thống kê rất nhỏ vẫn có thể gây suy luận danh tính trong bối cảnh có dữ liệu phụ trợ. Không mặc định aggregate là dữ liệu public.
+Very small statistical groups can still allow identity inference alongside auxiliary data. Never assume aggregates are automatically public.
 
-## 21. Data consistency trong RAG, search và hệ thống AI
+## 21. Data consistency in RAG, search, and AI systems
 
-Một kho tài liệu có thể trải qua nhiều bước:
+A document repository can traverse multiple stages:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn có version/label/ACL"] --> B["OCR hoặc parser"]
-    B --> C["Chunks có source reference"]
+    A["Source with version/label/ACL"] --> B["OCR or parser"]
+    B --> C["Chunks with source reference"]
     C --> D["Vector/search index"]
-    D --> E["Retrieval theo identity và purpose"]
-    E --> F["Model context tối thiểu"]
-    F --> G["Output và cache"]
-    A -. "Sửa, đổi quyền, xóa" .-> H["Change & deletion propagation"]
+    D --> E["Retrieval by identity and purpose"]
+    E --> F["Minimal model context"]
+    F --> G["Output and cache"]
+    A -. "Edit, permission change, delete" .-> H["Change & deletion propagation"]
     H --> D
     H --> G
 ~~~
 
-### 21.1. Các tình huống inconsistency
+### 21.1. Inconsistency scenarios
 
-- Tài liệu đã cập nhật nhưng index vẫn trả đoạn cũ, tạo câu trả lời không còn đúng.
-- ACL của tài liệu bị thu hồi nhưng chunk giữ snapshot ACL cũ.
-- Tài liệu nguồn được phân loại SECRET, index lưu nhãn INTERNAL.
-- Một bản ghi đã xóa nhưng cache câu trả lời hoặc vector vẫn còn.
-- Document ID ở index không có source version, không biết khi nào phải reindex.
-- OCR trích thiếu trường hoặc nhầm ký tự khiến kết quả tìm kiếm sai.
-- Một bản tóm tắt của mô hình diễn giải sai số liệu, nhưng được coi như bản nguồn.
+- Source document updated yet index returns old chunks, producing outdated answers.
+- Document ACL revoked yet chunks retain stale ACL snapshots.
+- Source document classified SECRET, index stores INTERNAL label.
+- Record deleted yet answer caches or vectors remain.
+- Index document ID lacks source version, making reindex timing unknown.
+- OCR misses fields or misreads characters, corrupting search results.
+- A model summary misinterprets numbers yet gets treated as the source record.
 
-### 21.2. Kiểm soát
+### 21.2. Controls
 
-1. Gắn `source_id`, `source_version`, `label_version`, `acl_policy_ref`, `indexed_at` cho chunks.
-2. Khi nguồn thay đổi, phát event để reindex hoặc invalidate theo phạm vi.
-3. Retrieval kiểm tra **quyền hiện hành hoặc cơ chế tương đương đáp ứng yêu cầu thu hồi** trước khi đưa chunk vào prompt.
-4. Dùng status `STALE`, `PENDING_REINDEX` hoặc chặn khi không xác định freshness quan trọng.
-5. Đồng bộ deletion với vector, search, cache và bản sao được quản lý.
-6. Giảm dữ liệu trong context; không đưa mọi chunk của một user vào model chỉ vì có thể liên quan.
-7. Phân biệt **dữ liệu nguồn** với **output mô hình suy đoán**, cần nguồn dẫn và kiểm tra đối với quyết định quan trọng.
+1. Tag chunks with `source_id`, `source_version`, `label_version`, `acl_policy_ref`, `indexed_at`.
+2. When source changes, emit events to reindex or invalidate within scope.
+3. Retrieval checks **current permissions or equivalent mechanisms meeting revocation needs** before injecting chunks into prompts.
+4. Use `STALE`, `PENDING_REINDEX`, or block when critical freshness cannot be confirmed.
+5. Synchronize deletions across vectors, search, caches, and managed copies.
+6. Minimize context data; never feed all of a user's chunks into the model just in case they relate.
+7. Separate **source data** from **speculative model outputs**, requiring citations and verification for high-stakes decisions.
 
-**Không được xem embedding là tự động vô danh hoặc mất nhãn.** Data consistency của nhãn và ACL là một phần trực tiếp của security.
+**Never treat embeddings as automatically anonymous or stripped of labels.** Label and ACL consistency is a direct security concern.
 
-## 22. Logging và quan sát consistency mà không lộ dữ liệu
+## 22. Logging and observing consistency without exposing data
 
-Để đối soát, hệ thống cần telemetry: event lag, mismatch count, retry count, version gap, job duration, outcome. Nhưng logging “trước và sau” với toàn bộ object có thể tạo thêm bản sao dữ liệu nhạy cảm.
+Reconciliation needs telemetry: event lag, mismatch counts, retry counts, version gaps, job durations, outcomes. Yet logging full "before and after" objects creates extra sensitive data copies.
 
-Một event audit an toàn hơn:
+A safer audit event:
 
 ~~~json
 {
@@ -836,183 +836,183 @@ Một event audit an toàn hơn:
 }
 ~~~
 
-Các giá trị là giả lập. Những reference, count và timestamps vẫn có thể nhạy cảm khi liên kết tới nhóm nhỏ; cần phân loại/audit/retention theo mục đích.
+Values are simulated. References, counts, and timestamps can still become sensitive when linked to small groups; classify/audit/retain per purpose.
 
-### 22.1. Những gì không nên ghi
+### 22.1. What not to log
 
-- Full request/response body và customer profile.
-- Thông tin trước/sau của email, số giấy tờ, token hoặc mật khẩu.
-- SQL parameters chứa giá trị nhạy cảm.
-- Raw event bị từ chối trong DLQ error log.
-- Full document/chunk content trong thông báo lỗi reindex.
-- Hash không có bảo vệ được dùng làm định danh bền vững cho người dùng.
+- Full request/response bodies and customer profiles.
+- Before/after values of emails, ID numbers, tokens, or passwords.
+- SQL parameters carrying sensitive values.
+- Raw rejected events in DLQ error logs.
+- Full document/chunk content in reindex failure messages.
+- Unprotected hashes used as durable user identifiers.
 
-Đặt **structured event allowlist** tại producer, thêm validation ở collector, kiểm thử cả luồng lỗi. Không chỉ masking sau khi dữ liệu đã đến hệ thống log hoặc vendor.
+Enforce a **structured event allowlist** at producers, validate at collectors, and test error paths too. Do not rely solely on post-hoc masking after data already reached log stores or vendors.
 
-## 23. Quy trình xử lý một inconsistency có tác động
+## 23. Handling an impactful inconsistency
 
-Ví dụ: nhóm support phát hiện hồ sơ đã đổi email, nhưng notification worker gửi xác nhận vào địa chỉ cũ.
+Example: support discovers a profile changed email, yet the notification worker sent a confirmation to the old address.
 
-### 23.1. Thứ tự xử lý
+### 23.1. Response sequence
 
-1. **Xác định tác động:** có gửi tới địa chỉ không còn được ủy quyền không? Có dữ liệu nhạy cảm nào trong thông báo?
-2. **Ngăn phát sinh tiếp:** tạm hạn chế luồng gửi sai, chỉnh source lookup hoặc áp cơ chế kiểm tra trước send.
-3. **Xác minh nguồn có thẩm quyền:** lịch sử thay đổi, scope và thời điểm hiệu lực.
-4. **Tìm bản sao:** notification cache, queue, retry, export, logs và hệ thống vendor.
-5. **Phân loại nguyên nhân:** stale cache, event trễ, ghi đè sai, mapper dùng field cũ, race condition hay lỗi input nguồn.
-6. **Đánh giá sự cố bảo mật/quyền riêng tư:** phối hợp security/privacy/legal nếu có khả năng gửi lộ dữ liệu; không tự kết luận nghĩa vụ thông báo.
-7. **Khắc phục:** sửa cache/queue với version đúng; thu hồi hoặc xử lý những bản sao có thể kiểm soát.
-8. **Đối soát:** xác minh consumer đạt trạng thái dự kiến và không tiếp tục dùng dữ liệu cũ.
-9. **Phòng ngừa:** regression tests, lag alert, sửa contract/consumer và owner rõ.
-10. **Đóng hồ sơ:** nêu bằng chứng và những recipient/bản sao không thể xác minh hoàn toàn.
+1. **Assess impact:** was it sent to an unauthorized address? What sensitive data did the message contain?
+2. **Stop further exposure:** pause faulty sending paths, fix source lookup, or add pre-send checks.
+3. **Verify authoritative source:** change history, scope, and effective timestamp.
+4. **Locate copies:** notification caches, queues, retries, exports, logs, and vendor systems.
+5. **Classify root cause:** stale cache, late event, bad overwrite, mapper reading old field, race condition, or source input bug.
+6. **Security/privacy incident assessment:** coordinate with security/privacy/legal if exposure likely occurred; never unilaterally dismiss notification duties.
+7. **Remediate:** update caches/queues with right version; recall or handle controllable copies.
+8. **Reconcile:** verify consumers reached expected state and stopped using stale data.
+9. **Prevent:** regression tests, lag alerts, contract/consumer fixes, and clear owners.
+10. **Close case:** document evidence and any recipients/copies that cannot be fully verified.
 
-Không dùng thao tác “update tất cả email giống bản ghi mới” nếu không rõ những hệ thống đang giữ **giá trị hiện hành** hay **lịch sử đúng tại thời điểm cũ**. Lịch sử không nhất thiết phải được viết lại để khớp state hiện tại.
+Do not run "update all emails to match the latest record" without clarifying which systems hold **current values** versus **point-in-time historical truth**. History does not necessarily need rewriting to match current state.
 
-### 23.2. Chỉnh sửa thông tin cá nhân cần đúng scope
+### 23.2. Editing personal info requires proper scope
 
-Nếu phát hiện dữ liệu người dùng không chính xác, cần kiểm tra nguồn, quyền của người yêu cầu sửa, điều kiện xử lý và hệ quả cho những bản sao, quyết định dựa trên dữ liệu đó. Sửa dữ liệu **không phải** cơ hội mở rộng xử lý hoặc tạo thêm bản export ngoài mục đích.
+When inaccurate user data is found, check source, requester authority, processing conditions, and impact on copies and derived decisions. Fixing data is **not** an excuse to expand processing or create out-of-purpose exports.
 
-## 24. Kiểm thử data consistency từ đơn lẻ đến toàn tuyến
+## 24. Testing data consistency from unit to end-to-end
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| **Schema validity** | Event status không thuộc enum được duyệt | Reject/quarantine an toàn, không đoán mapping |
-| **Business invariant** | COMPLETED thiếu completed_at theo rule | Phát hiện, không tự thay giá trị |
-| **Referential integrity** | Ticket tham chiếu customer không tồn tại | Phát hiện và chuyển repair |
-| **Cross-tenant** | Bản ghi kết hợp dữ liệu tenant A/B | Chặn, audit metadata, không rò raw data |
-| **Semantic mapping** | DONE chuyển sang COMPLETED | Mapping đúng version |
-| **Timezone** | UTC và local biểu diễn cùng instant | Không báo lệch sai |
-| **Null semantics** | Unknown khác not-applicable | Không tự hợp nhất thành chuỗi rỗng |
-| **Freshness** | Replica trễ quá bounded lag | Cảnh báo, chọn nguồn đọc phù hợp |
-| **Read-your-writes** | Người dùng cập nhật rồi đọc lại | Thấy kết quả theo bảo đảm API |
-| **Outbox atomicity** | DB commit thành công, publisher lỗi | Outbox còn event có thể retry |
-| **Duplicate events** | Broker gửi event hai lần | Không sinh hai side effects |
-| **Out-of-order** | Version 19 đến trước 18 | Không ghi đè version mới bằng cũ |
-| **Version gap** | Thiếu version 18 | Reconcile hoặc chờ theo policy |
-| **Concurrent writes** | Hai tác vụ sửa cùng record | Phát hiện xung đột, bảo toàn invariant |
-| **Unknown producer** | Event thiếu provenance đáng tin | Không áp update vào nguồn/bản sao |
-| **Contract drift** | Producer thêm field nhạy cảm | Consumer không tự nhận raw |
-| **CDC privacy** | Thêm cột secret vào source | CDC/connector không gửi field ngoài scope |
-| **Cache stale** | Contact thay đổi, cache còn bản cũ | Refresh/revoke theo freshness requirement |
-| **Recipient scope** | Consumer mới subscribe topic | Không nhận payload ngoài purpose |
-| **Classification drift** | Copy thiếu nhãn nguồn | Hạn chế sử dụng và review |
-| **Label downgrade** | Consumer tự chuyển SECRET thành INTERNAL | Không hạ nhãn thiếu thẩm quyền |
-| **ACL revocation** | Ticket đổi assignee | Người cũ không truy xuất được nội dung |
-| **Policy cache** | Quyền mới hẹp hơn nhưng worker giữ policy cũ | Không vượt quyền trong ranh giới đã đặt |
-| **Export state** | Vendor nhận bản chưa đúng version | Phát hiện, xử lý theo DSA/purpose |
-| **Retention anchor** | created_at khác closed_at | TTL theo mốc được phê duyệt |
-| **Deletion old event** | UPDATE cũ đến sau DELETE | Không hồi sinh dữ liệu |
-| **Search indexing** | Nguồn sửa nhưng index còn nội dung cũ | Lag metric và reindex/guard |
-| **RAG ACL** | User A hỏi tài liệu user B | Chunk bị loại trước prompt |
-| **AI stale answer** | Tài liệu nguồn đổi version | Không dùng bản cũ khi yêu cầu freshness quan trọng |
-| **Backup restore** | Snapshot chứa dữ liệu/quyền đã xóa | Áp lại quyết định mới trước phục vụ |
-| **Reconciliation counts** | Cùng cutoff, scope nhưng số lượng khác | Detect sai khác và phân loại nguyên nhân |
-| **Data repair audit** | Job sửa hàng loạt | Có approval, job ID, count, policy version |
-| **Test data** | Staging copy production | Không dùng nguyên bản trái scope |
-| **Partial failure** | Đã sửa DB, sửa index lỗi | Không đánh dấu COMPLETE; retry và report |
-| **Log canary** | Event giả chứa secret trong error | Không phát giá trị vào collector/backend |
+| **Schema validity** | Event status outside approved enum | Reject/quarantine safely, no guessed mapping |
+| **Business invariant** | COMPLETED lacks completed_at per rule | Detected, no fabricated timestamp |
+| **Referential integrity** | Ticket references missing customer | Detected and routed to repair |
+| **Cross-tenant** | Record combines Tenant A and B data | Blocked, metadata audited, no raw leak |
+| **Semantic mapping** | DONE maps to COMPLETED | Versioned mapping accurate |
+| **Timezone** | UTC and local represent same instant | No false mismatch alert |
+| **Null semantics** | Unknown vs. not-applicable | Not auto-collapsed to empty string |
+| **Freshness** | Replica lags past bounded lag | Alerted, appropriate read source selected |
+| **Read-your-writes** | User updates then immediately reads | Sees result per API guarantee |
+| **Outbox atomicity** | DB commits, publisher fails | Outbox retains event for retry |
+| **Duplicate events** | Broker delivers event twice | No duplicate side effects |
+| **Out-of-order** | Version 19 arrives before 18 | Newer version not overwritten by old |
+| **Version gap** | Missing version 18 | Reconciled or held per policy |
+| **Concurrent writes** | Two tasks edit same record | Conflict detected, invariants preserved |
+| **Unknown producer** | Event lacks trusted provenance | Update not applied to source/copies |
+| **Contract drift** | Producer adds sensitive field | Consumer does not ingest raw field |
+| **CDC privacy** | Secret column added to source | CDC/connector omits out-of-scope field |
+| **Cache stale** | Contact changes, cache holds old copy | Refreshed/revoked per freshness requirement |
+| **Recipient scope** | New consumer subscribes to topic | Receives no out-of-purpose payload |
+| **Classification drift** | Copy loses source label | Processing restricted and reviewed |
+| **Label downgrade** | Consumer marks SECRET as INTERNAL | Unauthorized downgrade blocked |
+| **ACL revocation** | Ticket changes assignee | Former assignee cannot retrieve content |
+| **Policy cache** | Narrowed permissions while worker caches old policy | No access beyond current boundary |
+| **Export state** | Vendor gets outdated version | Detected, handled per DSA/purpose |
+| **Retention anchor** | created_at vs. closed_at | TTL follows approved anchor |
+| **Deletion old event** | Stale UPDATE arrives after DELETE | Record not resurrected |
+| **Search indexing** | Source edited while index holds old content | Lag metric and reindex/guard |
+| **RAG ACL** | User A queries User B's document | Chunks filtered out before prompt |
+| **AI stale answer** | Source document updates version | Stale copy blocked when freshness critical |
+| **Backup restore** | Snapshot contains deleted data/permissions | Newer decisions reapplied before serving |
+| **Reconciliation counts** | Same cutoff/scope yet counts differ | Discrepancy detected and classified |
+| **Data repair audit** | Bulk repair job | Approval, job ID, counts, policy version logged |
+| **Test data** | Staging copies production | Raw copies blocked outside scope |
+| **Partial failure** | DB updated, index update fails | Not marked COMPLETE; retried and reported |
+| **Log canary** | Synthetic error event holds secret | Value never reaches collector/backend |
 
-### 24.1. Unit tests chưa đủ
+### 24.1. Unit tests are not enough
 
-Một unit test `isEventNewer()` có thể đúng nhưng consumer vẫn ghi log full payload trước khi gọi hàm. Cần test tích hợp:
+An `isEventNewer()` unit test can pass while the consumer still logs full payloads before calling that function. Integration tests are needed for:
 
-- Database transaction và outbox.
-- Producer event schema và broker payload.
-- Consumer state sau duplicate/out-of-order.
-- Search/BI/data lake sau transformation.
-- Authorization tại API và RAG retrieval.
-- Logging, metrics, retries và DLQ.
-- Deletion/retention propagation và backup restore.
-- Khả năng phát hiện lỗi ở nơi nhận thực, không chỉ tại mock.
+- Database transactions and outbox.
+- Producer event schemas and broker payloads.
+- Consumer state after duplicates/out-of-order.
+- Search/BI/data lake post-transformation.
+- Authorization at APIs and RAG retrieval.
+- Logging, metrics, retries, and DLQs.
+- Deletion/retention propagation and backup restores.
+- Error detection at real sinks, not just mocks.
 
-Sử dụng dữ liệu giả lập/canary, không dùng token thật hay bản sao hồ sơ nhạy cảm để thử nghiệm.
+Use synthetic/canary data, never real tokens or sensitive record copies in tests.
 
-## 25. Chỉ số đo lường và data quality SLO
+## 25. Measurement metrics and data quality SLOs
 
-Một chương trình consistency nên theo dõi chất lượng theo **rủi ro và mục đích**, không chỉ số lượng lỗi.
+A consistency program should track quality by **risk and purpose**, not raw error counts alone.
 
-| KPI/SLO | Định nghĩa gợi ý | Lưu ý |
+| KPI/SLO | Suggested definition | Caveats |
 |---|---|---|
-| **Consistency rule pass rate** | Tỷ lệ record/asset thỏa invariant trong phạm vi review | Có thể che nhóm lỗi nghiêm trọng nếu gộp quá rộng |
-| **Mismatch rate** | Số sai khác trên tổng record so sánh cùng cutoff/scope | So sánh giá trị tương đương đã chuẩn hóa |
-| **Propagation lag** | Thời gian từ source commit tới downstream applied | Theo percentile và workload |
-| **Unresolved conflict backlog** | Số conflict chưa có owner/quyết định | Phân mức rủi ro |
-| **Stale event rejected** | Số lần event cũ không được ghi đè | Không phải lúc nào số cao cũng tốt |
-| **Duplicate side-effect rate** | Tác dụng lặp ngoài ý muốn | Cần gần mục tiêu phù hợp nghiệp vụ |
-| **Unknown provenance count** | Tài sản hoặc event không có nguồn đáng tin | Cần chặn sử dụng nhạy cảm |
-| **Label/version drift** | Số copy sai nhãn hoặc policy version | Bao gồm search và export |
-| **ACL propagation delay** | Độ trễ thu hồi quyền ở những nơi phục vụ dữ liệu | Ưu tiên đánh giá theo rủi ro |
-| **Deletion verification coverage** | Tỷ lệ bản sao được kiểm chứng xử lý theo scope | Không coi chưa kiểm chứng là PASS |
-| **Restore inconsistency incidents** | Dữ liệu/quyền cũ tái xuất hiện sau restore | Cần diễn tập |
-| **Data repair completion** | Tỷ lệ job repair có evidence và owner | Báo PARTIAL đúng thực tế |
-| **Contracts with versioning** | Tỷ lệ event/API data product có contract/owner | Chỉ số phòng ngừa |
-| **Sensitive-data leak in diagnostics** | Số phát hiện payload nhạy cảm trong log/trace/test | Kết hợp scanning và schema controls |
+| **Consistency rule pass rate** | Ratio of records/assets satisfying invariants in review scope | Broad grouping can hide critical defects |
+| **Mismatch rate** | Discrepancies over total compared records at same cutoff/scope | Compare normalized semantic equivalents |
+| **Propagation lag** | Time from source commit to downstream applied | Track by percentile and workload |
+| **Unresolved conflict backlog** | Conflicts lacking owners/decisions | Prioritize by risk |
+| **Stale event rejected** | Count of old events blocked from overwriting | High count is not always bad |
+| **Duplicate side-effect rate** | Unintended duplicate business effects | Keep near business-appropriate target |
+| **Unknown provenance count** | Assets or events lacking trusted source | Block sensitive usage |
+| **Label/version drift** | Copies with wrong label or policy version | Include search and exports |
+| **ACL propagation delay** | Latency for permission revocation across read paths | Risk-prioritized assessment |
+| **Deletion verification coverage** | Ratio of scoped copies verified handled | Never treat unverified as PASS |
+| **Restore inconsistency incidents** | Old data/permissions resurfacing after restore | Requires drills |
+| **Data repair completion** | Ratio of repair jobs with evidence and owners | Report PARTIAL accurately |
+| **Contracts with versioning** | Ratio of events/APIs/data products with contracts/owners | Preventive metric |
+| **Sensitive-data leak in diagnostics** | Detections of sensitive payloads in logs/traces/tests | Combine scanning and schema controls |
 
-Không có một ngưỡng SLO áp dụng cho mọi use case. Tỷ lệ 99% đúng ở báo cáo tổng hợp có thể không đủ với quyền xem dữ liệu bí mật. Cần **phân tầng theo classification, tác động, recipient và loại thao tác**.
+No single SLO threshold fits all use cases. 99% accuracy on summary reports may be inadequate for viewing secret records. **Tier targets by classification, impact, recipient, and operation type.**
 
-### 25.1. Không tạo thêm dữ liệu nhạy cảm khi đo quality
+### 25.1. Do not create extra sensitive data while measuring quality
 
-Một dashboard chất lượng không nên xuất danh sách email hoặc raw ticket chỉ để minh họa lỗi. Ưu tiên counts, rule IDs, event refs được bảo vệ, phân bố thống kê và link tới quy trình review có quyền. Metadata có thể liên kết vẫn cần classification và retention phù hợp.
+A quality dashboard should never export email lists or raw tickets just to illustrate errors. Favor counts, rule IDs, protected event refs, statistical distributions, and links to authorized review workflows. Linkable metadata still requires proper classification and retention.
 
-## 26. Quản trị: ai chịu trách nhiệm nhất quán?
+## 26. Governance: who owns consistency?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Data/business owner** | Quy tắc nghiệp vụ, mục đích, source of truth và quyết định sửa ảnh hưởng nghiệp vụ |
-| **Data steward/quality owner** | Data contracts, taxonomy, quality dimensions, rule catalog và theo dõi sai lệch |
-| **Engineering/service owner** | Schema, constraints, API, outbox/CDC, consumer idempotency, reconciliation và sửa lỗi |
-| **Security owner** | Nhãn, quyền, cross-tenant, DLP, truy cập vào quá trình repair và ảnh hưởng khi lệch policy |
-| **Privacy/legal/compliance** | Điều kiện xử lý, nghĩa vụ sửa/xóa, ngoại lệ giữ và phản ứng khi sai lệch ảnh hưởng dữ liệu cá nhân |
-| **Platform/SRE** | Lag, retry, DLQ, backup/restore, reliability và cảnh báo |
-| **Analytics/AI owner** | Metric definition, cutoff, index freshness, ACL của RAG và deletion sync |
-| **Vendor/recipient owner** | Contract, phạm vi dữ liệu, thay đổi và bằng chứng xử lý bên nhận |
+| **Data/business owner** | Business rules, purposes, sources of truth, and edits affecting business |
+| **Data steward/quality owner** | Data contracts, taxonomies, quality dimensions, rule catalogs, tracking drift |
+| **Engineering/service owner** | Schemas, constraints, APIs, outbox/CDC, consumer idempotency, reconciliation, fixes |
+| **Security owner** | Labels, permissions, cross-tenant, DLP, repair access, policy-drift impacts |
+| **Privacy/legal/compliance** | Processing conditions, correction/deletion obligations, hold exceptions, individual-impact response |
+| **Platform/SRE** | Lag, retries, DLQs, backups/restores, reliability, alerts |
+| **Analytics/AI owner** | Metric definitions, cutoffs, index freshness, RAG ACLs, deletion sync |
+| **Vendor/recipient owner** | Contracts, data scope, change handling, recipient processing evidence |
 
-### 26.1. Khi nào phải review lại quy tắc consistency?
+### 26.1. When must consistency rules be re-reviewed?
 
-- Thêm field, enum, trạng thái nghiệp vụ hoặc mapping.
-- Thay source of truth, vendor, CRM hoặc hệ thống lưu trữ.
-- Thêm event consumer, CDC connector hoặc data product.
-- Tách monolith thành microservices hoặc thay giao thức.
-- Thay classification taxonomy, purpose, permission hoặc retention.
-- Thay đổi timezone, cách tính kỳ báo cáo, unit hoặc currency.
-- Dùng dữ liệu cho AI/RAG, thêm corpus hoặc model endpoint.
-- Có incident dữ liệu sai người nhận, truy cập trái scope, deletion thất bại.
-- Thay chính sách backup/restore, replication hoặc disaster recovery.
+- Adding fields, enums, business statuses, or mappings.
+- Changing source of truth, vendor, CRM, or storage systems.
+- Adding event consumers, CDC connectors, or data products.
+- Splitting a monolith into microservices or changing protocols.
+- Changing classification taxonomy, purposes, permissions, or retention.
+- Changing timezones, reporting period logic, units, or currencies.
+- Using data for AI/RAG, adding corpora or model endpoints.
+- Incidents involving wrong recipients, out-of-scope access, or failed deletions.
+- Changing backup/restore, replication, or disaster recovery policies.
 
-Mọi thay đổi đáng kể nên có **schema/contract version, tác động downstream, owner, test và kế hoạch migration**. Thay tên field mà không đánh giá consumers có thể tạo inconsistent mappings dù producer hoạt động đúng.
+Every major change should have a **schema/contract version, downstream impact assessment, owner, tests, and migration plan**. Renaming a field without reviewing consumers can break mappings even when the producer works fine.
 
-## 27. Những sai lầm phổ biến
+## 27. Common pitfalls
 
-1. **Nhầm consistency với accuracy.** Hai bản sao cùng sai vẫn nhất quán.
-2. **Áp dụng so sánh chuỗi trực tiếp cho dữ liệu khác timezone, đơn vị hoặc định dạng.**
-3. **Không chỉ định source of truth theo thuộc tính và nghiệp vụ.**
-4. **Cho rằng ACID transaction bảo đảm đồng bộ mọi microservice.**
-5. **Giả định eventual consistency nghĩa là chắc chắn đúng trong vài giây** mà không có cơ chế và SLO.
-6. **Dùng last-write-wins cho mọi loại dữ liệu**, kể cả quyền/xóa và dữ liệu cá nhân quan trọng.
-7. **Không version events hoặc data contracts.**
-8. **Không xử lý event trùng, trễ và sai thứ tự.**
-9. **Cho rằng outbox tạo exactly-once end-to-end.**
-10. **Đọc full table rồi lọc ở UI**, làm tăng dữ liệu thừa và bản sao.
-11. **Đối soát bằng cách export toàn bộ dữ liệu cá nhân** khi chỉ cần counts và metadata.
-12. **Dùng hash email không bảo vệ như dữ liệu vô danh.**
-13. **Đồng bộ giá trị nhưng làm mất classification hoặc purpose restrictions.**
-14. **Thu hồi quyền tại UI nhưng không tại API, search index hoặc RAG.**
-15. **Xóa source mà quên tombstone**, để event cũ tạo lại record.
-16. **Chỉ kiểm tra primary DB sau xóa**, không xem backup, vendor, test và index.
-17. **Không xác định metric cutoff và timezone**, khiến hai báo cáo hợp lệ bị coi là mâu thuẫn.
-18. **Coi output AI là source of truth**, không kiểm tra bằng chứng.
-19. **Không có trạng thái PARTIAL khi repair thất bại ở downstream.**
-20. **Bỏ qua dữ liệu lịch sử có ý nghĩa đúng tại thời điểm cũ** và ghi đè hết thành trạng thái hiện tại.
-21. **Không kiểm tra cross-tenant và actor permissions** trong job đối soát.
-22. **Log raw trước/sau của record** khiến một bài toán quality tạo sự cố dữ liệu.
-23. **Quên policy cache và restore** sau khi scope bảo vệ bị thu hẹp.
-24. **Đo tỷ lệ record khớp nhưng không phân loại tác động**, khiến lỗi quyền nghiêm trọng bị che bởi hàng triệu record không quan trọng.
-25. **Tự sửa dữ liệu nhạy cảm khi thiếu owner hoặc điều kiện xác minh**, gây thêm sai lệch.
-26. **Không xét retention của bản repair/evidence**, biến bản chứng cứ thành một kho dữ liệu thừa.
+1. **Confusing consistency with accuracy.** Two copies that are both wrong are still consistent.
+2. **Applying raw string equality across differing timezones, units, or formats.**
+3. **Failing to designate sources of truth by attribute and domain.**
+4. **Assuming ACID transactions synchronize every microservice.**
+5. **Assuming eventual consistency guarantees correctness within seconds** without mechanisms or SLOs.
+6. **Using last-write-wins for all data**, including permissions/deletions and critical personal data.
+7. **Not versioning events or data contracts.**
+8. **Not handling duplicate, late, and out-of-order events.**
+9. **Assuming outbox gives end-to-end exactly-once.**
+10. **Reading full tables and filtering in the UI**, multiplying unneeded data and copies.
+11. **Reconciling by exporting all personal data** when counts and metadata suffice.
+12. **Treating unprotected email hashes as anonymous data.**
+13. **Syncing values while dropping classification or purpose restrictions.**
+14. **Revoking permissions in UI only, not in APIs, search indexes, or RAG.**
+15. **Deleting at source without tombstones**, letting stale events recreate records.
+16. **Checking only the primary DB after deletion**, ignoring backups, vendors, tests, and indexes.
+17. **Failing to define metric cutoffs and timezones**, causing valid reports to look contradictory.
+18. **Treating AI outputs as sources of truth** without verifying evidence.
+19. **Lacking PARTIAL status when downstream repairs fail.**
+20. **Ignoring historical data valid at past points in time** and overwriting everything with current state.
+21. **Omitting cross-tenant and actor permission checks** in reconciliation jobs.
+22. **Logging raw before/after records**, turning a quality task into a data incident.
+23. **Forgetting policy caches and restores** after protection scopes narrow.
+24. **Measuring overall record match rates without impact weighting**, hiding critical permission bugs inside millions of trivial records.
+25. **Auto-editing sensitive data without owners or verification**, introducing fresh errors.
+26. **Ignoring retention on repair/evidence records**, turning evidence into an unnecessary data store.
 
-## 28. Bài tập thực hành: consistency cho hệ thống đặt lịch
+## 28. Practice exercise: consistency for a booking system
 
-**Bối cảnh giả định:** Một nền tảng dùng Spring Boot, PostgreSQL, Redis, message broker, data warehouse, API gửi thông báo, log/trace, object storage, backup và chatbot RAG. Dữ liệu nguồn có:
+**Hypothetical context:** A platform uses Spring Boot, PostgreSQL, Redis, a message broker, a data warehouse, a notification API, logs/traces, object storage, backups, and a RAG chatbot. Source data includes:
 
 ~~~text
 appointments(
@@ -1027,96 +1027,96 @@ appointments(
 )
 ~~~
 
-Bảng contact ở service riêng lưu email hiện hành. Search index chứa ticket hỗ trợ, BI có chỉ số tháng và một vendor hỗ trợ nhận dataset chẩn đoán lỗi. Hệ thống sử dụng các nhãn PUBLIC/INTERNAL/CONFIDENTIAL/SECRET theo taxonomy nội bộ được phê duyệt.
+A contact table in a separate service stores current emails. A search index holds support tickets, BI has monthly metrics, and a support vendor receives diagnostic datasets. The system uses PUBLIC/INTERNAL/CONFIDENTIAL/SECRET labels under an approved internal taxonomy.
 
-Nhóm vận hành phát hiện các tình huống:
+Operations uncovers these issues:
 
-- Người dùng đổi email nhưng worker thông báo sử dụng email cũ.
-- Event trạng thái version 18 đến **sau** version 19.
-- BI báo 1.002 cuộc hẹn hoàn tất, database báo 1.000 do cutoff khác nhau.
-- Người support vừa bị thu hồi quyền vẫn có thể tìm một chunk trong RAG.
-- Một file export từ nguồn CONFIDENTIAL thiếu nhãn.
-- Một record đã xóa xuất hiện lại khi backup được restore.
-- CDC connector gửi thêm `notes` tới một topic không cần trường này.
+- Users change emails, yet notification workers use old emails.
+- Status event version 18 arrives **after** version 19.
+- BI reports 1,002 completed appointments while the database reports 1,000 due to differing cutoffs.
+- A support agent whose permissions were revoked can still find a chunk in RAG.
+- An export from a CONFIDENTIAL source lacks a label.
+- A deleted record reappears when a backup is restored.
+- A CDC connector sends `notes` to a topic that does not need it.
 
-### Nhiệm vụ 1 — Khái niệm
+### Task 1 — Concepts
 
-Giải thích vì sao consistency khác accuracy và validity. Cho ví dụ hai giá trị cùng sai nhưng nhất quán; một cặp timestamps khác chuỗi nhưng cùng instant.
+Explain why consistency differs from accuracy and validity. Give an example of two values that are both wrong yet consistent, and a pair of differing timestamp strings representing the same instant.
 
-### Nhiệm vụ 2 — Invariants
+### Task 2 — Invariants
 
-Viết ít nhất **sáu invariants** gồm business status, tenant isolation, version monotonicity, export field scope, label propagation và deletion consistency. Nêu rõ phạm vi và điều kiện ngoại lệ.
+Write at least **six invariants** covering business status, tenant isolation, version monotonicity, export field scope, label propagation, and deletion consistency. State scope and exceptions.
 
-### Nhiệm vụ 3 — Source of truth
+### Task 3 — Source of truth
 
-Xây bảng source-of-truth theo thuộc tính: status, contact, assignment, classification, purpose, retention và deletion. Định nghĩa owner và nguồn đọc khi bản sao chậm.
+Build an attribute source-of-truth table for: status, contact, assignment, classification, purpose, retention, and deletion. Define owners and fallback read sources when copies lag.
 
-### Nhiệm vụ 4 — Data contract
+### Task 4 — Data contract
 
-Thiết kế YAML cho event `appointment_status_changed` có event ID, source version, tenant scope, schema version, status, policy refs, consumer purpose và retention. Không đưa email/notes vào event nếu consumer không cần.
+Design YAML for `appointment_status_changed` with event ID, source version, tenant scope, schema version, status, policy refs, consumer purpose, and retention. Exclude email/notes when consumers do not need them.
 
-### Nhiệm vụ 5 — Outbox và idempotency
+### Task 5 — Outbox and idempotency
 
-Mô tả cách ghi trạng thái và outbox cùng transaction. Viết pseudocode consumer chống duplicate và out-of-order. Giải thích vì sao publisher retry vẫn có thể gửi event hai lần.
+Describe writing state and outbox in the same transaction. Write consumer pseudocode preventing duplicates and out-of-order overwrites. Explain why publisher retries can still emit events twice.
 
-### Nhiệm vụ 6 — Reconciliation
+### Task 6 — Reconciliation
 
-Thiết kế job đối soát theo tenant/cutoff, ưu tiên counts và metadata; chỉ dùng record chi tiết khi cần và có quyền. Phân biệt lag tạm thời với mapping sai hoặc data loss.
+Design a tenant/cutoff-scoped reconciliation job prioritizing counts and metadata, using detailed records only when needed and authorized. Distinguish temporary lag from broken mapping or data loss.
 
-### Nhiệm vụ 7 — Analytics
+### Task 7 — Analytics
 
-Đề xuất metric contract cho `completed_appointments_monthly`: time anchor, timezone, cutoff, status mapping, test data exclusion và version. Giải thích hai dashboard có thể khác nhau dù mỗi bên tính đúng theo định nghĩa của mình.
+Propose a metric contract for `completed_appointments_monthly`: time anchor, timezone, cutoff, status mapping, test data exclusion, and version. Explain how two dashboards can differ while each computes rightly under its own definition.
 
-### Nhiệm vụ 8 — Policy consistency
+### Task 8 — Policy consistency
 
-Nêu cách đảm bảo bản export giữ đúng nhãn và điều kiện xử lý. Thiết kế kiểm tra ACL ở RAG **trước khi** chunk vào prompt; xử lý policy cache cũ và nguồn thiếu classification.
+Explain how to ensure exports preserve labels and processing conditions. Design RAG ACL checks **before** chunks enter prompts; handle stale policy caches and unlabeled sources.
 
-### Nhiệm vụ 9 — Xóa/restore
+### Task 9 — Deletion/restore
 
-Vẽ luồng deletion decision → primary → replica/cache/index → vendor → backup. Dùng tombstone/version để chặn update cũ hồi sinh record. Nêu cách kiểm chứng sau restore trước mở phục vụ.
+Diagram deletion decision → primary → replica/cache/index → vendor → backup. Use tombstones/versions to stop stale updates from resurrecting records. Explain post-restore verification before reopening service.
 
-### Nhiệm vụ 10 — Incident
+### Task 10 — Incident
 
-Đặt runbook cho trường hợp email cũ được gửi tới người nhận không còn phù hợp: cách ngăn gửi tiếp, khoanh vùng, xác minh, đánh giá privacy/security, xử lý bản sao và regression test.
+Draft a runbook when an old email was sent to an inappropriate recipient: halting further sends, containment, verification, privacy/security assessment, handling copies, and regression tests.
 
-### Nhiệm vụ 11 — Kiểm thử
+### Task 11 — Testing
 
-Viết ít nhất **15 test** có cả positive/negative: schema drift, duplicate, order đảo, version gap, stale cache, cross-tenant, event ACL, policy label, retention, deletion, RAG, log canary, vendor, restore và partial repair.
+Write at least **15 tests** covering positive/negative cases: schema drift, duplicates, reversed order, version gaps, stale caches, cross-tenant, event ACLs, policy labels, retention, deletion, RAG, log canaries, vendors, restores, and partial repairs.
 
-### Nhiệm vụ 12 — Metrics và governance
+### Task 12 — Metrics and governance
 
-Đề xuất KPI/SLO theo nhóm rủi ro: mismatch rate, propagation lag, ACL revocation delay, label drift, deletion verification coverage, repair backlog. Phân công data owner, steward, engineering, security, privacy/legal và vendor owner.
+Propose risk-tiered KPIs/SLOs: mismatch rate, propagation lag, ACL revocation delay, label drift, deletion verification coverage, repair backlog. Assign data owner, steward, engineering, security, privacy/legal, and vendor owner.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- Không chọn nguồn “đến sau” khi chưa rõ thẩm quyền và ngữ nghĩa thời gian.
-- Một event reference và version có thể đủ cho nhiều consumer, hạn chế phát full payload.
-- Với BI, kiểm tra cùng cutoff, timezone và metric contract trước khi gọi dữ liệu sai.
-- Với quyền và xóa, độ trễ chấp nhận phải được thiết kế theo rủi ro, không đánh đồng với lag dashboard.
-- Khi sửa consistency, đừng tạo thêm bản dump chứa dữ liệu cá nhân ngoài mục đích.
-- Sự kiện DELETE/tombstone phải được xử lý để dữ liệu không tự hồi sinh sau event cũ hoặc restore.
+- Never pick the "later arriving" source without knowing authority and time semantics.
+- An event reference and version often suffice for consumers without broadcasting full payloads.
+- For BI, verify matching cutoffs, timezones, and metric contracts before calling data wrong.
+- For permissions and deletions, design latency tolerances by risk—do not equate them with dashboard lag.
+- When fixing consistency, never create extra out-of-purpose personal data dumps.
+- DELETE/tombstone events must prevent stale events or restores from resurrecting records.
 
-## 29. Checklist nghiệm thu data consistency
+## 29. Data consistency acceptance checklist
 
-- [ ] Mỗi nhóm dữ liệu có quy tắc ngữ nghĩa, owner và source có thẩm quyền.
-- [ ] Các invariants được định nghĩa với phạm vi, ngoại lệ và cách kiểm chứng.
-- [ ] Data contracts ghi schema/version, unit, timezone, NULL semantics và classification.
-- [ ] API/backend kiểm tra tenant, purpose, field/record scope trước đọc/ghi.
-- [ ] Dữ liệu không cần không tự được copy qua event/CDC/export.
-- [ ] Các consumer xử lý duplicate, stale và out-of-order theo version được thiết kế.
-- [ ] Có cơ chế retry/DLQ và reconciliation cho event mất hoặc lỗi.
-- [ ] Các tác vụ nhạy cảm không dựa vào ACL/permission snapshot không đủ freshness.
-- [ ] Classification/purpose/recipient restrictions có provenance và được giữ trên bản dẫn xuất.
-- [ ] ETL/BI dùng metric contract, cutoff và timezone thống nhất khi so kết quả.
-- [ ] Search/RAG kiểm tra ACL và freshness thích hợp trước retrieval.
-- [ ] Retention và deletion decisions được đồng bộ tới bản sao thuộc phạm vi.
-- [ ] Tombstone/restore guard ngăn dữ liệu đã xóa bị phục hồi vào luồng hoạt động.
-- [ ] Quy trình repair có owner, approval, dry run, checkpoint, retry và evidence.
-- [ ] Reconciliation không ghi bản raw dữ liệu nhạy cảm vào log, ticket hoặc CI.
-- [ ] Kiểm thử end-to-end bao phủ event, cache, database, analytics, log, RAG và vendor.
-- [ ] KPI đánh giá độ trễ và tác động, không chỉ tỷ lệ record khớp.
-- [ ] Những sai khác chưa giải quyết có người phụ trách và trạng thái rõ.
-- [ ] Thay đổi schema, purpose, retention hoặc classification kích hoạt review.
-- [ ] Có diễn tập backup restore và kiểm chứng quyền/xóa trước phục vụ lại.
+- [ ] Every data domain has semantic rules, an owner, and an authoritative source.
+- [ ] Invariants are defined with scope, exceptions, and verification checks.
+- [ ] Data contracts specify schema/version, units, timezones, NULL semantics, and classification.
+- [ ] APIs/backends check tenant, purpose, and field/record scope before reads/writes.
+- [ ] Unneeded data is not automatically copied via events/CDC/exports.
+- [ ] Consumers handle duplicates, stale events, and out-of-order delivery by version.
+- [ ] Retry/DLQ mechanisms and reconciliation handle dropped or failed events.
+- [ ] Sensitive operations do not rely on insufficiently fresh ACL/permission snapshots.
+- [ ] Classification/purpose/recipient restrictions have provenance and persist on derived assets.
+- [ ] ETL/BI use aligned metric contracts, cutoffs, and timezones when comparing numbers.
+- [ ] Search/RAG check appropriate ACLs and freshness prior to retrieval.
+- [ ] Retention and deletion decisions propagate to scoped copies.
+- [ ] Tombstones/restore guards prevent deleted data from returning to active flows.
+- [ ] Repair workflows have owners, approvals, dry runs, checkpoints, retries, and evidence.
+- [ ] Reconciliation never logs raw sensitive data to logs, tickets, or CI.
+- [ ] End-to-end tests cover events, caches, databases, analytics, logs, RAG, and vendors.
+- [ ] KPIs measure lag and impact, not solely record match percentages.
+- [ ] Unresolved discrepancies have clear owners and statuses.
+- [ ] Schema, purpose, retention, or classification changes trigger re-reviews.
+- [ ] Backup restore drills verify permissions and deletions before serving again.
 
-**Ghi nhớ:** *Data consistency* là sự nhất quán có thể kiểm chứng giữa **ý nghĩa, giá trị, trạng thái, quan hệ, phiên bản và chính sách xử lý** trong đúng ngữ cảnh và thời điểm. Nó không đồng nghĩa dữ liệu đã chính xác, không chỉ là transaction ACID và cũng không bắt buộc mọi bản sao luôn giống nhau tức thời. Với dữ liệu nhạy cảm, cần duy trì **source of truth, hợp đồng dữ liệu, giới hạn mục đích, nhãn, quyền, retention và xóa** qua các hệ thống. Versioning, idempotency, reconciliation, telemetry tối thiểu và kiểm thử end-to-end giúp phát hiện và sửa sai lệch mà không tạo thêm dữ liệu thừa hoặc mở rộng phạm vi xử lý ngoài quyền.
+**Takeaway:** *Data consistency* is verifiable alignment across **meaning, values, states, relationships, versions, and handling policies** in the right context and time. It does not equal data accuracy, is not merely ACID transactions, and does not mandate every copy be instantaneously identical. For sensitive data, maintain **sources of truth, data contracts, purpose limits, labels, permissions, retention, and deletion** across systems. Versioning, idempotency, reconciliation, minimal telemetry, and end-to-end testing detect and fix drift without creating extra data or expanding processing beyond authority.

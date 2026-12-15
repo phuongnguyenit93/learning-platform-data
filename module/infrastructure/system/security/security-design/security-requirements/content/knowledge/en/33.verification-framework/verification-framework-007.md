@@ -1,268 +1,268 @@
-# Yêu cầu session management — Đặc tả và kiểm chứng vòng đời phiên
+# Session Management Requirements — Specifying and Verifying Session Lifecycles
 
-## 1. Session management cần bảo vệ điều gì?
+## 1. What Does Session Management Need to Protect?
 
-**Session management** là cơ chế liên kết các lần tương tác với một ngữ cảnh đã được xác thực, duy trì ngữ cảnh đó trong thời hạn được phép và làm mất hiệu lực khi điều kiện an toàn không còn đáp ứng.
+**Session management** is the mechanism that binds interactions to an authenticated context, maintains that context within allowed limits, and invalidates it when security conditions are no longer met.
 
-Một lần đăng nhập thành công không giải quyết toàn bộ vòng đời. Hệ thống vẫn cần biết request sau thuộc phiên nào, phiên còn hiệu lực không, chủ thể còn được phép hoạt động không, quyền hiện hành là gì và phiên đã bị logout/thu hồi ở nơi khác chưa.
+One successful login does not solve the whole lifecycle. The system still needs to know which session a subsequent request belongs to, whether the session remains valid, whether the principal is still permitted to act, what current permissions apply, and whether the session was logged out or revoked elsewhere.
 
-Trong chương **Verification framework**, thuộc module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, mục tiêu là chuyển “phiên phải an toàn” thành yêu cầu có phạm vi, điểm thực thi, ngưỡng đo, hành vi lỗi và bằng chứng kiểm thử. Bài liên kết xác thực, phân quyền, dữ liệu, logging và phục hồi với một vòng đời phiên có thể kiểm chứng.
+In the **Verification framework** chapter, under module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, the objective is to turn "sessions must be secure" into requirements with scope, enforcement points, measurable thresholds, failure behaviors, and test evidence. This lesson links authentication, authorization, data, logging, and recovery to a verifiable session lifecycle.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Xác định loại phiên, credential và ranh giới tin cậy của từng client/kênh.
-- Đặc tả tạo, đổi ID, sử dụng, timeout, step-up, logout và thu hồi.
-- Phân biệt cookie hết hạn với phiên phía server mất hiệu lực.
-- Kiểm tra race, nhiều replica, cache, kết nối dài và trạng thái sau restore.
-- Tạo ma trận yêu cầu–thiết kế–test–bằng chứng thay vì chỉ kiểm tra vài cookie flag.
+- Identify session types, credentials, and trust boundaries for each client/channel.
+- Specify creation, ID rotation, usage, timeouts, step-up, logout, and revocation.
+- Distinguish cookie expiration from server-side session invalidation.
+- Test races, multiple replicas, caches, long-lived connections, and post-restore states.
+- Build a requirements–design–test–evidence matrix instead of checking only a few cookie flags.
 
-Tên header, schema và ngưỡng trong bài là profile minh họa, không phải mặc định áp dụng cho mọi sản phẩm hay tuyên bố tuân thủ một tiêu chuẩn cụ thể. Nếu ánh xạ sang framework bên ngoài, cần chốt phiên bản, phạm vi và từng control với bằng chứng tương ứng.
+Header names, schemas, and thresholds in this lesson are illustrative profiles, not defaults for every product or claims of compliance with a specific standard. When mapping to an external framework, lock version, scope, and each control with corresponding evidence.
 
-## 2. Các khái niệm và profile cần phân biệt
+## 2. Concepts and Profiles to Distinguish
 
-| Khái niệm | Ý nghĩa | Điều không tự suy ra |
+| Concept | Meaning | What Cannot Be Inferred Automatically |
 | --- | --- | --- |
-| Session ID | Giá trị giúp bên nhận tìm hoặc xác minh ngữ cảnh phiên | Có ID đúng thì mọi thao tác nghiệp vụ đều được phép |
-| Opaque session | ID không tự mang quyền có thể đọc từ client; trạng thái được quản lý ở server | Dữ liệu phía server tự an toàn nếu mọi replica/cache không kiểm tra thu hồi |
-| Access token | Credential được chấp nhận để truy cập một tài nguyên/phạm vi | Xóa cookie hoặc thu hồi refresh token làm mọi access token mất hiệu lực ngay |
-| Refresh token | Credential xin cấp tiếp access token theo hợp đồng | Được phép dùng như phiên quản trị không thời hạn |
-| Authentication context | Chủ thể, cách/mức xác thực và thời điểm có bằng chứng | Field do client tự khai là bằng chứng đã xác thực mạnh |
-| Step-up/reauthentication | Xác minh bổ sung cho thao tác cần bảo đảm cao hơn hoặc mới hơn | Tự động khởi động lại mọi timeout hoặc tăng mọi quyền |
-| Session revocation | Quyết định làm mất quyền sử dụng phiên trong phạm vi xác định | Tác dụng đã được chấp nhận trước đó tự hoàn tác |
-| Session cookie | Cookie dùng chuyên chở credential hoặc tham chiếu phiên | Đóng browser chắc chắn đã xóa phiên server hoặc mọi bản sao token |
+| Session ID | Value enabling the receiver to look up or verify session context | Having the right ID means all business operations are permitted |
+| Opaque session | ID carrying no client-readable permissions; state is managed server-side | Server-side data is automatically safe if replicas/caches skip revocation checks |
+| Access token | Credential accepted to access a resource/scope | Deleting cookies or revoking refresh tokens invalidates all access tokens immediately |
+| Refresh token | Credential requesting further access tokens per contract | Allowed to act as an unbounded admin session |
+| Authentication context | Subject, auth method/level, and evidence timestamp | Client-asserted fields prove strong authentication |
+| Step-up/reauthentication | Additional verification for operations needing higher or fresher assurance | Automatically resets all timeouts or elevates all privileges |
+| Session revocation | Decision removing rights to use a session within a defined scope | Previously accepted side effects automatically roll back |
+| Session cookie | Cookie transporting a credential or session reference | Closing the browser guarantees server sessions or all token copies are deleted |
 
-Profile chính của bài là web application dùng opaque session ID qua cookie, với trạng thái authoritative ở server. Mobile/API client, SSO và token tự chứa có thể cần profile riêng; không áp cookie flag như một cơ chế bảo vệ cho một bearer token gửi theo cách khác.
+The primary profile in this lesson is a web application using opaque session IDs via cookies, with authoritative server-side state. Mobile/API clients, SSO, and self-contained tokens may require separate profiles; never apply cookie flags as a protection mechanism for a bearer token sent another way.
 
-Xác thực phiên và phân quyền nghiệp vụ là hai bước liên quan nhưng khác nhau. Phiên hợp lệ chỉ cung cấp chủ thể/context được tin cậy. API vẫn phải kiểm tra tenant, object, operation và trạng thái nghiệp vụ hiện hành.
+Session verification and business authorization are two related yet distinct steps. A valid session supplies only a trusted subject/context. APIs must still check tenant, object, operation, and current business state.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-### 3.1. Tài sản và giả định
+### 3.1. Assets and Assumptions
 
-Tài sản gồm session credential, ngữ cảnh xác thực, dữ liệu tài khoản/tenant, quyền tạo tác dụng nghiệp vụ, trạng thái thu hồi và bằng chứng audit.
+Assets include session credentials, authentication context, account/tenant data, permissions to cause business side effects, revocation state, and audit evidence.
 
-Giả định tác nhân có thể gửi request tùy ý, chọn một ID trước đăng nhập, giữ lại token từng bị lộ, phát lại request, truy cập một tài khoản quyền thấp hoặc khai thác đầu vào/script không được kiểm soát. Lỗi đồng hồ, cache, replication và restore cũng có thể làm phiên cũ hoạt động trở lại.
+Assume actors can send arbitrary requests, choose an ID pre-login, retain previously exposed tokens, replay requests, access a low-privilege account, or exploit uncontrolled inputs/scripts. Clock, cache, replication, and restore failures can also bring old sessions back into operation.
 
-Một session ID hợp lệ thường là bearer credential: ai có nó có thể sử dụng quyền mà cơ chế phiên cho phép trong những điều kiện tương ứng. Không giả định ID khó đoán là đủ nếu nó bị lộ qua URL, log, script hoặc thiết bị bị chiếm.
+A valid session ID is typically a bearer credential: whoever holds it can exercise the privileges allowed by the session mechanism under corresponding conditions. Never assume an unguessable ID suffices if it leaks via URLs, logs, scripts, or compromised devices.
 
 ```text
 Browser/client
-  [dữ liệu và timestamp tự khai chưa đáng tin]
+  [untrusted self-asserted data and timestamps]
            |
-           | kênh truyền được bảo vệ + credential theo profile
+           | protected transport + profile-compliant credential
            v
-Ingress / ứng dụng / session middleware
-  [cookie/header parse, lookup, thời gian và auth context]
-           |
-           v
-Session store + account/security state có thẩm quyền
-  [ACTIVE/REVOKED, expiry, epoch, quyền hiện hành]
+Ingress / application / session middleware
+  [cookie/header parse, lookup, time, and auth context]
            |
            v
-Authorization tại API / object / tenant / operation
+Authoritative session store + account/security state
+  [ACTIVE/REVOKED, expiry, epoch, current permissions]
            |
            v
-Tác dụng nghiệp vụ + audit
+Authorization at API / object / tenant / operation
+           |
+           v
+Business side effects + audit
 ```
 
-Kết nối dài, worker xử lý sau và gateway cũng phải có ranh giới thực thi rõ. Kiểm tra phiên lúc thiết lập kết nối không tự bảo đảm mọi message gửi sau đó vẫn được phép.
+Long-lived connections, downstream workers, and gateways also need clear enforcement boundaries. Checking a session at connection establishment does not guarantee subsequent messages remain permitted.
 
-### 3.2. Kịch bản đe dọa
+### 3.2. Threat Scenarios
 
-| Risk ID | Kịch bản | Hậu quả | Hướng yêu cầu |
+| Risk ID | Scenario | Consequence | Requirement Direction |
 | --- | --- | --- | --- |
-| SER-01 | Session ID có thể đoán hoặc suy ra từ user/time | Chiếm phiên không cần biết credential đăng nhập | CSPRNG, entropy và không dùng định danh dự đoán được |
-| SER-02 | Attacker chọn ID trước login, host giữ nguyên sau login | Session fixation | Tạo ID mới và vô hiệu hóa binding cũ khi xác thực/đổi quyền |
-| SER-03 | Token xuất hiện trong URL, log hoặc kênh không được bảo vệ | Lộ bearer credential và replay | Chuyên chở đúng profile, cookie/kênh an toàn, logging tối thiểu |
-| SER-04 | Client sửa expiry/last activity hoặc heartbeat tự giữ phiên | Phiên tồn tại ngoài giới hạn dự kiến | Thời gian server và idle/absolute độc lập |
-| SER-05 | Logout chỉ xóa cookie, token cũ còn hợp lệ | Sử dụng lại phiên sau logout | Invalidate server và kiểm tra ở mọi điểm thực thi |
-| SER-06 | Replica/cache giữ state ACTIVE sau revoke | Tiếp tục có authorization mới | Ngân sách propagation/cache và test xuyên replica |
-| SER-07 | Phiên giữ quyền cũ sau khóa tài khoản/đổi quyền | Đọc/ghi ngoài quyền hiện hành | Account state/epoch và authorization hiện hành |
-| SER-08 | Cookie được gửi theo request không do người dùng chủ động | CSRF với tác dụng dưới danh tính nạn nhân | Cơ chế CSRF và kiểm tra nguồn/request phù hợp |
-| SER-09 | XSS đọc token hoặc dùng browser gửi request có cookie | Chiếm phiên hoặc hành động trong phiên | Hạn chế đọc credential và kiểm soát XSS/đầu vào/sink độc lập |
-| SER-10 | Step-up tự khai hoặc proof quá cũ | Thao tác nhạy cảm thiếu xác thực cần thiết | Auth context/độ mới có nguồn và ràng buộc thao tác |
-| SER-11 | Refresh/retry hoặc login đồng thời tạo state không nhất quán | Phát hành quyền lặp, vượt quota hoặc làm sống token cũ | Atomic state transition và hợp đồng concurrent/replay |
-| SER-12 | WebSocket/stream tiếp tục sau khi phiên hết hạn | Duy trì dữ liệu/tác dụng quá hạn | Kiểm tra message hoặc đóng kết nối trong ngân sách |
-| SER-13 | Restore mang lại phiên/epoch trước thu hồi | Quyền cũ hoạt động trở lại | Khôi phục state thu hồi đúng hoặc buộc xác thực lại |
-| SER-14 | Tin IP/User-Agent như danh tính phiên | Khóa nhầm người dùng hoặc bỏ lọt attacker cùng mạng | Tín hiệu rủi ro bổ sung, không thay credential/context |
+| SER-01 | Session ID guessable or derivable from user/time | Session hijack without knowing login credentials | CSPRNG, entropy, and no predictable identifiers |
+| SER-02 | Attacker picks ID pre-login; host keeps it post-login | Session fixation | Issue new ID and invalidate old binding on auth/privilege change |
+| SER-03 | Token appears in URL, logs, or unprotected channel | Bearer credential leak and replay | Transport per profile, secure cookies/channels, minimal logging |
+| SER-04 | Client modifies expiry/last activity or heartbeat keeps session alive | Session persists past expected bounds | Server time and independent idle/absolute lifetimes |
+| SER-05 | Logout only clears cookie; old token stays valid | Session reuse after logout | Server-side invalidation and checks at all enforcement points |
+| SER-06 | Replica/cache keeps ACTIVE state after revoke | Continued new authorizations | Propagation/cache budget and cross-replica testing |
+| SER-07 | Session keeps old privileges after account lock/role change | Out-of-policy reads/writes | Account state/epoch and current authorization |
+| SER-08 | Cookie sent on requests not initiated intentionally by user | CSRF causing effects under victim identity | CSRF mechanism and appropriate origin/request checks |
+| SER-09 | XSS reads token or uses browser to send cookie-bearing requests | Hijacking or in-session actions | Restrict credential reads and independent XSS/input/sink controls |
+| SER-10 | Self-asserted step-up or stale proof | Sensitive operation lacks required authentication | Sourced auth context/freshness and operation binding |
+| SER-11 | Concurrent refresh/retry or login creates inconsistent state | Duplicate privilege issuance, quota bypass, or reviving old tokens | Atomic state transitions and concurrency/replay contract |
+| SER-12 | WebSocket/stream continues after session expires | Data/effects continue past bounds | Message checks or connection closure within budget |
+| SER-13 | Restore brings back pre-revocation sessions/epochs | Old privileges resume working | Restore revocation state properly or force reauthentication |
+| SER-14 | Trusting IP/User-Agent as session identity | Locks out legitimate users or misses attacker on shared network | Supplementary risk signal, not credential/context replacement |
 
-### 3.3. Bất biến bảo mật
+### 3.3. Security Invariants
 
-1. Chỉ credential do hệ thống cấp trong đúng profile được gắn với ngữ cảnh phiên hợp lệ.
-2. Đăng nhập/đổi đặc quyền không giữ lại quyền sử dụng một ID đã bị fixation theo hợp đồng.
-3. Không có authorization mới từ phiên quá hạn, bị thu hồi hoặc tài khoản không còn được phép, sau giới hạn hiệu lực đã công bố.
-4. Hoạt động không được phép và tín hiệu do client tự khai không tự kéo dài tuổi phiên.
-5. Phiên hợp lệ không thay quyền object/tenant hay bằng chứng step-up còn mới.
-6. Lỗi hạ tầng và restore không tự chuyển phiên chưa xác minh thành ACTIVE.
+1. Only system-issued credentials within the proper profile bind to a valid session context.
+2. Login/privilege transitions do not preserve usability of a fixated ID per contract.
+3. No new authorizations occur from expired, revoked, or no-longer-permitted account sessions past published validity bounds.
+4. Unauthorized activity and client-asserted signals do not extend session lifetime.
+5. A valid session does not substitute for object/tenant authorization or fresh step-up proof.
+6. Infrastructure failures and restores do not turn unverified sessions into ACTIVE.
 
-## 4. Hồ sơ yêu cầu cho từng loại phiên
+## 4. Requirement Profile per Session Type
 
-| Nhóm | Nội dung cần chốt |
+| Category | Details to Lock Down |
 | --- | --- |
-| Client/kênh | Browser, mobile, API, SSO, gateway, WebSocket; profile nào dùng credential nào |
-| Tạo phiên | Điều kiện auth thành công, nguồn ID, dữ liệu anonymous được di chuyển nếu có |
-| Chuyên chở | Cookie/header phù hợp, origin/host/path, bảo vệ đường truyền và kênh bị cấm |
-| State | Authoritative store, lookup, auth time, last activity, absolute/idle deadline và epoch |
-| Quyền | Subject, tenant, auth strength, operation cần step-up và nguồn quyền hiện hành |
-| Hết hiệu lực | Logout một phiên/tất cả phiên, khóa tài khoản, credential reset, đổi quyền và revoke |
-| Phân tán | Replica/cache/gateway, kết nối dài, độ mới state và ngân sách chặn authorization mới |
-| Concurrency | Login, rotate, refresh, activity và logout cạnh tranh; giới hạn phiên đồng thời |
-| Dữ liệu/audit | Secret lưu ở đâu, metadata nào được log, quyền xem/quản lý phiên |
-| Phục hồi | Session store lỗi, nguồn thời gian lỗi, restore, policy revision và điều kiện mở lại |
+| Client/channel | Browser, mobile, API, SSO, gateway, WebSocket; which profile uses which credential |
+| Session creation | Successful auth preconditions, ID source, migrated anonymous data if any |
+| Transport | Appropriate cookie/header, origin/host/path, transit protection, and prohibited channels |
+| State | Authoritative store, lookup, auth time, last activity, absolute/idle deadlines, and epoch |
+| Permissions | Subject, tenant, auth strength, operations needing step-up, and current permission source |
+| Invalidation | Single-session/all-session logout, account lock, credential reset, role change, and revoke |
+| Distribution | Replicas/caches/gateways, long-lived connections, state freshness, and new-auth blocking budget |
+| Concurrency | Competing login, rotate, refresh, activity, and logout; concurrent session limits |
+| Data/audit | Where secrets live, logged metadata, session viewing/management permissions |
+| Recovery | Session store faults, time-source faults, restore, policy revision, and reopening conditions |
 
-Thư viện/framework có session middleware không tự giải quyết những quyết định này. Cần kiểm tra cấu hình và hành vi có hiệu lực, kể cả khi gateway và ứng dụng cùng tham gia xác minh.
+Having a library/framework with session middleware does not resolve these decisions automatically. Inspect effective configuration and behavior, including when both gateway and application participate in verification.
 
-## 5. Profile thời gian và vòng đời minh họa
+## 5. Illustrative Time and Lifecycle Profile
 
-### 5.1. Các ngưỡng của ví dụ
+### 5.1. Example Thresholds
 
-| Thuộc tính | Giá trị minh họa | Điều kiện áp dụng |
+| Attribute | Illustrative Value | Applicability Conditions |
 | --- | --- | --- |
-| Session ID | 32 byte ngẫu nhiên từ CSPRNG, biểu diễn base64url không padding | ID opaque do server cấp, không chứa user/role/tenant có thể tự khai |
-| Idle timeout | 20 phút | Từ hoạt động hợp lệ thuộc loại được server xác định là gia hạn idle |
-| Absolute lifetime | 8 giờ | Từ auth time/anchor của phiên; traffic hoặc rotate ID không tự reset |
-| Step-up freshness | 5 phút | Cho operation nhạy cảm theo proof được xác minh, đồng thời phiên vẫn phải hợp lệ |
-| Revocation bound | Không quá 30 giây từ commit revoke tới chặn authorization mới ở mọi điểm trong phạm vi | Phải tính cache, replica, gateway và kênh kết nối dài |
-| Cache quyết định allow | Tối đa 5 giây và chỉ khi bằng chứng còn đủ tin cậy | Không làm fallback ACTIVE vô hạn khi store không đọc được |
-| Phiên đồng thời | Tối đa 5 phiên ACTIVE cho một tài khoản theo phạm vi đã chốt | Kiểm tra/cấp slot nguyên tử xuyên các replica |
+| Session ID | 32 random bytes from CSPRNG, unpadded base64url encoding | Server-issued opaque ID, containing no client-assertable user/role/tenant |
+| Idle timeout | 20 minutes | From valid activity of a type server-classified as extending idle |
+| Absolute lifetime | 8 hours | From session auth time/anchor; traffic or ID rotation does not reset it |
+| Step-up freshness | 5 minutes | For sensitive operations per verified proof, while session remains valid |
+| Revocation bound | At most 30 seconds from revoke commit to blocking new authorizations at all in-scope points | Must account for caches, replicas, gateways, and long-lived channels |
+| Allow-decision cache | Max 5 seconds and only when evidence remains sufficiently trustworthy | Never fall back to infinite ACTIVE when store is unreadable |
+| Concurrent sessions | Max 5 ACTIVE sessions per account within locked scope | Atomic slot checking/allocation across replicas |
 
-Các giá trị là quyết định rủi ro của ví dụ, cần được chủ dịch vụ phê duyệt. Sản phẩm có thể cần profile khác; thay ngưỡng phải kiểm tra lại test biên và khả năng thu hồi.
+Values are example risk decisions requiring service owner approval. Products may need different profiles; changing thresholds requires re-checking boundary tests and revocation bounds.
 
-### 5.2. Idle và absolute không thay thế nhau
+### 5.2. Idle and Absolute Do Not Replace Each Other
 
-Ký hiệu:
+Notation:
 
 ```text
-auth_at          = mốc xác thực/anchor phiên do server tạo
-last_activity_at = hoạt động hợp lệ cuối được server công nhận
-now              = thời điểm đáng tin tại điểm quyết định
+auth_at          = server-recorded authentication/session anchor timestamp
+last_activity_at = last valid server-recognized activity
+now              = trustworthy timestamp at decision point
 
-absolute_due = auth_at + 8 giờ
-idle_due     = last_activity_at + 20 phút
+absolute_due = auth_at + 8 hours
+idle_due     = last_activity_at + 20 minutes
 
-Chỉ đạt điều kiện thời gian khi:
+Time condition holds only when:
     now < absolute_due
-    và now < idle_due
+    and now < idle_due
 ```
 
-Tại đúng một trong hai deadline, phiên không còn đạt điều kiện thời gian của profile này. Không làm tròn hoặc cắt phần lẻ để nhận thêm thời gian ngoài chủ đích.
+At exactly either deadline, the session no longer meets this profile's time conditions. Never round or truncate fractions to grant unintended extra time.
 
-Request bị từ chối, ping/heartbeat hoặc một field `interactive=true` do client tự gửi không tự gia hạn idle. Server cần định nghĩa loại hoạt động nào được tính và cập nhật có kiểm soát. Một attacker có token hợp lệ vẫn có thể tạo hoạt động được phép; idle timeout không ngăn mọi trường hợp sử dụng token bị lộ, nên vẫn cần absolute lifetime và thu hồi.
+Rejected requests, pings/heartbeats, or a client-sent `interactive=true` field do not extend idle time. The server must define which activities count and update them under control. An attacker holding a valid token can still generate allowed activity; idle timeout does not prevent all stolen-token usage, so absolute lifetime and revocation remain necessary.
 
-Rotate ID chỉ thay credential/binding theo hợp đồng, không tự biến `auth_at` thành bây giờ. Nếu policy cho phép bắt đầu vòng đời mới sau full reauthentication, cần chứng cứ xác thực mới và quyết định rõ; step-up cho một operation không mặc nhiên làm mới mọi clock.
+Rotating an ID changes only the credential/binding per contract, not `auth_at` to now. If policy allows starting a new lifecycle after full reauthentication, fresh authentication proof and an explicit decision are needed; step-up for one operation does not default to resetting every clock.
 
-### 5.3. Vòng đời ở server
+### 5.3. Server-Side Lifecycle
 
 ```text
-Chưa có phiên xác thực
-  → xác thực thành công + tạo binding/ID mới
+No authenticated session
+  → successful auth + new binding/ID creation
   → ACTIVE
-       ├→ hoạt động hợp lệ: cập nhật idle có giới hạn
-       ├→ step-up/đổi quyền: transition + rotation theo policy
-       ├→ idle hoặc absolute hết hạn: không được authorize mới
+       ├→ valid activity: bounded idle update
+       ├→ step-up/privilege change: transition + rotation per policy
+       ├→ idle or absolute expiry: no new authorizations allowed
        ├→ logout/revoke/account event: REVOKED
-       └→ state không đủ tin cậy: chặn theo policy, không suy thành ACTIVE
+       └→ insufficiently trusted state: block per policy, never infer ACTIVE
 ```
 
-Xóa một row quá hạn để dọn dữ liệu và từ chối sử dụng phiên quá hạn là hai việc khác nhau. Không chờ job cleanup chạy mới coi deadline có hiệu lực. Bằng chứng thu hồi/epoch cần được giữ đủ cho mọi credential hoặc bản sao state còn có thể xuất hiện theo hợp đồng.
+Deleting an expired row for cleanup and denying use of an expired session are two different things. Never wait for cleanup jobs before enforcing deadlines. Revocation/epoch evidence must be retained long enough for any credentials or state copies that may still surface per contract.
 
-## 6. Bộ yêu cầu có thể kiểm chứng
+## 6. Verifiable Requirement Set
 
-| ID | Yêu cầu | Owner | Bằng chứng đạt |
+| ID | Requirement | Owner | Passing Evidence |
 | --- | --- | --- | --- |
-| SMR-01 | Mỗi client/kênh phải có profile phiên, credential, nguồn state/time, auth context, lifecycle và điểm thực thi được phê duyệt. | Kiến trúc/IAM | Danh mục browser/API/gateway/kết nối dài và hợp đồng profile đầy đủ, không bỏ kênh phụ |
-| SMR-02 | ID opaque phải do server cấp từ CSPRNG; profile ví dụ dùng 32 byte ngẫu nhiên, không suy từ user/time/counter. Không tự tạo phiên theo ID do client chọn. | Ứng dụng/IAM | Kiểm tra nguồn sinh/biểu diễn và xử lý unknown ID; lấy mẫu ID không được dùng như bằng chứng duy nhất về entropy |
-| SMR-03 | Credential chỉ đi qua kênh/profile được phép. Cookie ví dụ có Secure, HttpOnly, SameSite phù hợp, host/path đúng; không truyền ID trong URL hoặc log. | Ứng dụng/browser | Kiểm tra response/request qua đúng browser/proxy và các kênh log/trace; không có credential trên đường bị cấm |
-| SMR-04 | Sau login và transition đặc quyền theo policy, phải tạo binding/ID mới, vô hiệu binding cũ phù hợp và không giữ fixation. | IAM/ứng dụng | ID được đặt trước login không trở thành phiên xác thực; token cũ không dùng được sau transition có hiệu lực |
-| SMR-05 | Idle 20 phút và absolute 8 giờ phải được server thực thi độc lập; tại deadline từ chối. Chỉ hoạt động hợp lệ được duyệt mới gia hạn idle, không reset absolute vì traffic/rotation. | Ứng dụng/nền tảng | Test ngay trong/đúng/ngay ngoài cả hai biên, ping, request bị từ chối và cập nhật activity cạnh tranh |
-| SMR-06 | Logout/revoke phải vô hiệu phía server và chặn authorization mới trên mọi replica/gateway trong 30 giây từ commit theo profile. Cache allow tối đa 5 giây không được gia hạn mù khi state không đủ mới. | IAM/nền tảng | Replay token cũ ở mọi điểm sau cutoff; đối chiếu revoke commit, cache/state và quyết định thực tế |
-| SMR-07 | Phiên hợp lệ vẫn phải qua account state, quyền hiện hành, tenant/object và điều kiện nghiệp vụ; không tin role/tenant client tự khai. | Ứng dụng/IAM | Tài khoản khóa, role cũ, đổi tenant/object và API ngoài quyền đều không tạo tác dụng trái phép |
-| SMR-08 | Operation cần step-up phải kiểm chứng mức/phương thức và proof còn mới theo policy; ví dụ freshness dưới 5 phút, phiên vẫn hợp lệ và proof ràng buộc đúng chủ thể/context. | IAM/chủ ứng dụng | Proof giả, sai user/context, tương lai/quá cũ hoặc phiên hết hạn không cho operation đi qua |
-| SMR-09 | Với browser cookie, request tạo tác dụng phải có chống CSRF/kiểm tra nguồn phù hợp; cookie flag không thay kiểm soát CSRF hoặc XSS. | Ứng dụng/browser | Test request cross-site, nguồn không được phép, thiếu/sai token/context và XSS-related sinks theo phạm vi |
-| SMR-10 | Credential phải được bảo vệ khi lưu/truy cập; profile opaque có thể lưu digest lookup thay raw ID, metadata chỉ được sửa bởi dịch vụ có quyền. Không công bố bearer qua audit/quản lý phiên. | IAM/dữ liệu | Kiểm tra store, backup, API danh sách phiên, log/debug; không thấy raw ID/secret ở nơi bị cấm |
-| SMR-11 | Giới hạn 5 phiên ACTIVE/tài khoản trong ví dụ phải có phạm vi và xử lý nguyên tử; khi vượt, policy nêu từ chối hay thu hồi phiên nào. | IAM/nền tảng | Login đồng thời qua nhiều replica không vượt quota; danh sách/quản lý phiên không lộ session credential |
-| SMR-12 | Nếu hỗ trợ refresh, remember-me hoặc SSO, phải đặc tả lifetime, rotation/replay, phạm vi logout/revoke và phụ thuộc bên ngoài. Không tuyên bố stateless token bị revoke tức thì chỉ vì cookie bị xóa. | IAM/tích hợp | Token cũ, refresh đồng thời/replay và logout local/upstream được kiểm tra đúng hợp đồng |
-| SMR-13 | WebSocket/stream/kênh dài phải kiểm tra quyền tiếp tục hoặc đóng trong bound đã duyệt khi expiry/revoke; heartbeat không tự kéo dài phiên. | Nền tảng/ứng dụng | Kết nối mở trước logout không tiếp tục đọc/ghi trái policy sau cutoff; kiểm tra message và quyền hiện hành |
-| SMR-14 | Khóa tài khoản, reset credential/MFA hoặc thay quyền phải có quy tắc thu hồi/epoch/rotation rõ cho các phiên liên quan. | IAM/chủ tài khoản | Phiên/role snapshot cũ không hoạt động ngoài chính sách; cấp phiên mới cần proof xác thực phù hợp |
-| SMR-15 | State/time/configuration không đủ tin cậy phải đi luồng lỗi, không fallback authenticated/ACTIVE hoặc dựa vô hạn vào cache. | Nền tảng/IAM | Tiêm store lỗi, stale cache, thời gian sai và record không hợp lệ; không tạo authorization thiếu bằng chứng |
-| SMR-16 | Audit/metric phải phân biệt create/rotate/expire/revoke/deny/step-up, gắn reference an toàn và policy revision, không log credential hoặc dữ liệu nhạy cảm dư thừa. | Vận hành/bảo mật | Truy vết được lifecycle và latency revoke; log không có cookie/token/CSRF secret có thể dùng lại |
-| SMR-17 | Yêu cầu phiên phải được kiểm chứng trên mọi điểm thực thi trong phạm vi, có test dương/âm, race và topology triển khai. | QA/kiến trúc | Bằng chứng API/browser/proxy/replica/kênh dài, không chỉ cấu hình middleware hoặc unit test |
-| SMR-18 | Restore phải bảo toàn tính đúng của revocation/epoch/time; nếu không chứng minh được, không phục hồi ACTIVE một cách mù quáng và có luồng yêu cầu xác thực lại. | Vận hành/IAM | Snapshot trước logout/reset không làm phiên cũ sống lại; ứng dụng phục hồi với policy hiện hành |
+| SMR-01 | Every client/channel must have an approved session profile, credential, state/time source, auth context, lifecycle, and enforcement points. | Architecture/IAM | Complete browser/API/gateway/long-connection inventory and profile contracts without omitting side channels |
+| SMR-02 | Opaque IDs must be server-issued from CSPRNG; example profile uses 32 random bytes, never derived from user/time/counter. Never auto-create sessions from client-chosen IDs. | App/IAM | Generation/representation inspection and unknown-ID handling; sampling IDs is not sole proof of entropy |
+| SMR-03 | Credentials travel only over permitted channels/profiles. Example cookie uses Secure, HttpOnly, suitable SameSite, exact host/path; never transmit IDs in URLs or logs. | App/browser | Inspect requests/responses via actual browser/proxy and log/trace channels; zero credentials on prohibited paths |
+| SMR-04 | Upon login and policy-defined privilege transitions, issue new binding/ID, appropriately invalidate old binding, and prevent fixation. | IAM/app | Pre-login ID never becomes an authenticated session; old token fails after transition takes effect |
+| SMR-05 | 20-minute idle and 8-hour absolute lifetimes must be enforced server-side independently; deny at deadline. Only approved valid activities extend idle; traffic/rotation never resets absolute. | App/platform | Tests just inside/at/just past both boundaries, pings, denied requests, and concurrent activity updates |
+| SMR-06 | Logout/revoke must invalidate server-side and block new authorizations across all replicas/gateways within 30s of commit per profile. Max-5s allow cache must never extend blindly when state is stale. | IAM/platform | Replay old token at all points post-cutoff; reconcile revoke commit, cache/state, and actual decisions |
+| SMR-07 | Valid sessions must still pass account state, current permissions, tenant/object checks, and business conditions; never trust client-asserted roles/tenants. | App/IAM | Locked accounts, stale roles, swapped tenants/objects, and out-of-scope APIs produce no unauthorized effects |
+| SMR-08 | Operations needing step-up must verify auth level/method and fresh proof per policy; e.g., freshness under 5 minutes, session still valid, proof bound to exact subject/context. | IAM/app owner | Forged, wrong-user/context, future/stale proofs, or expired sessions fail sensitive ops |
+| SMR-09 | For browser cookies, state-changing requests need suitable CSRF/origin defenses; cookie flags do not replace CSRF or XSS controls. | App/browser | Test cross-site requests, disallowed origins, missing/invalid tokens/context, and in-scope XSS-related sinks |
+| SMR-10 | Credentials must be protected at rest/in access; opaque profiles may store lookup digests instead of raw IDs; metadata modifiable only by authorized services. Never expose bearers via audit/session management. | IAM/data | Inspect store, backups, session-list APIs, logs/debug; zero raw IDs/secrets in prohibited places |
+| SMR-11 | Example cap of 5 ACTIVE sessions/account must have clear scope and atomic handling; on overflow, policy specifies rejection or which session is revoked. | IAM/platform | Concurrent logins across replicas do not exceed cap; session listing/management never leaks session credentials |
+| SMR-12 | If supporting refresh, remember-me, or SSO, specify lifetime, rotation/replay, logout/revoke scope, and external dependencies. Never claim stateless tokens are instantly revoked just because cookies were cleared. | IAM/integration | Old tokens, concurrent/replayed refreshes, and local/upstream logout match contract |
+| SMR-13 | WebSockets/streams/long connections must re-check continuation permissions or close within approved bounds upon expiry/revoke; heartbeats do not auto-extend sessions. | Platform/app | Connections opened before logout cannot keep reading/writing past cutoff; checks messages and current rights |
+| SMR-14 | Account lock, credential/MFA reset, or permission changes must define clear revocation/epoch/rotation rules for affected sessions. | IAM/account owner | Old sessions/role snapshots fail out of policy; issuing new sessions requires suitable auth proof |
+| SMR-15 | Insufficiently trusted state/time/config must take the error path, never falling back to authenticated/ACTIVE or relying indefinitely on cache. | Platform/IAM | Inject store faults, stale caches, skewed clocks, and invalid records; zero authorizations without evidence |
+| SMR-16 | Audits/metrics must distinguish create/rotate/expire/revoke/deny/step-up, attach safe references and policy revision, and avoid logging credentials or excess sensitive data. | Ops/security | Lifecycle and revoke latency traceable; logs contain no reusable cookies/tokens/CSRF secrets |
+| SMR-17 | Session requirements must be verified across all in-scope enforcement points with positive/negative, race, and deployment-topology tests. | QA/architecture | API/browser/proxy/replica/long-connection evidence, not just middleware config or unit tests |
+| SMR-18 | Restores must preserve accuracy of revocation/epoch/time; if unproven, do not blindly restore ACTIVE and provide a reauthentication flow. | Ops/IAM | Pre-logout/reset snapshots do not revive old sessions; application recovers under current policy |
 
-### 6.1. Mẫu đặc tả chi tiết cho timeout
+### 6.1. Detailed Specification Template for Timeouts
 
 ```text
 ID: SMR-05
-Mục tiêu: không nhận authorization mới từ phiên ngoài tuổi được phép
-Phạm vi: web opaque session của profile minh họa
-Nguồn thời gian: server/nguồn state đủ tin cậy theo thiết kế
-Anchor: auth_at gắn với proof xác thực, không lấy từ client
-Hoạt động: last_activity_at chỉ do server cập nhật cho loại request được phép
-Điều kiện thời gian:
-  now < auth_at + 8 giờ
-  now < last_activity_at + 20 phút
-Không đạt:
-  - Không tạo authorization mới bằng phiên đó
-  - Thực hiện luồng xác thực lại/lỗi theo profile
-  - Audit reason phân loại, không ghi session credential
-Rotation thường lệ: không tự thay auth_at
-Proof: test biên, record/epoch, quyết định và tác dụng thực tế
-Owner: IAM, ứng dụng và nền tảng
+Objective: accept no new authorizations from sessions outside allowed age
+Scope: web opaque session of the illustrative profile
+Time source: authoritative server/state source per design
+Anchor: auth_at bound to authentication proof, never client-supplied
+Activity: last_activity_at updated solely by server for permitted request types
+Time conditions:
+  now < auth_at + 8 hours
+  now < last_activity_at + 20 minutes
+On failure:
+  - Do not grant new authorizations using that session
+  - Execute reauthentication/error flow per profile
+  - Audit categorized reason without logging session credentials
+Routine rotation: does not automatically alter auth_at
+Proof: boundary tests, records/epochs, decisions, and actual side effects
+Owners: IAM, application, and platform
 ```
 
-Đây là điều kiện thời gian, chưa đủ để chứng minh phiên hợp lệ: state, account, thu hồi, auth strength và authorization vẫn phải được kiểm tra.
+These are time conditions alone, insufficient to prove session validity: state, account, revocation, auth strength, and authorization must still be checked.
 
-## 7. Tạo phiên, rotation và chuyên chở credential
+## 7. Session Creation, Rotation, and Credential Transport
 
-### 7.1. Login không giữ fixation
+### 7.1. Login Without Fixation
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-1. Kiểm tra request và cơ chế chống tấn công phù hợp luồng xác thực.
-2. Xác minh credential/proof theo policy, kể cả bước bổ sung nếu bắt buộc.
-3. Lấy account state/epoch có thẩm quyền; xác nhận còn được cấp phiên.
-4. Sinh session ID mới, không dùng ID do request tự chọn.
-5. Trong transition nhất quán:
-     - kiểm tra quota và tạo state của phiên mới;
-     - ràng buộc subject, auth context, auth_at, activity và policy;
-     - vô hiệu binding cũ thuộc luồng transition theo hợp đồng.
-6. Chỉ sau khi state bền vững đủ điều kiện, trả credential mới qua profile.
-7. Audit bằng reference an toàn; không ghi raw session ID.
+1. Validate request and anti-abuse controls suited to authentication flows.
+2. Verify credential/proof per policy, including mandatory extra steps.
+3. Fetch authoritative account state/epoch; confirm eligible for session issuance.
+4. Generate new session ID; never use a request-chosen ID.
+5. In a consistent transition:
+     - check quota and create new session state;
+     - bind subject, auth context, auth_at, activity, and policy;
+     - invalidate old bindings belonging to the transition flow per contract.
+6. Only after durable state qualifies, return new credential per profile.
+7. Audit using a safe reference; never log raw session IDs.
 ```
 
-Nếu cần chuyển giỏ hàng hoặc dữ liệu anonymous sang phiên đã đăng nhập, chỉ chuyển dữ liệu được phép và kiểm tra lại ownership. Không sao chép role, chủ thể hoặc proof xác thực do ngữ cảnh anonymous tự khai.
+If migrating a shopping cart or anonymous data to a logged-in session, transfer only permitted data and re-check ownership. Never copy roles, subjects, or authentication proofs asserted by the anonymous context.
 
-Rotation phải có quy tắc cho request đang chạy và ID cũ. Không công bố đã đổi ID an toàn khi ID cũ vẫn có thể authorize ngoài transition/grace policy đã duyệt. Với chuyển đặc quyền, profile ví dụ không cho một ID biết trước tiếp tục dùng như phiên mới được nâng quyền.
+Rotation needs rules for in-flight requests and old IDs. Never claim safe ID rotation while old IDs can still authorize beyond approved transition/grace policy. On privilege transitions, the example profile forbids pre-known IDs from continuing as newly elevated sessions.
 
-### 7.2. Cookie minh họa
+### 7.2. Illustrative Cookie
 
 ```http
 Set-Cookie: __Host-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Trong profile, cookie không có Domain, có Path=/ và chỉ chuyên chở qua HTTPS. Prefix `__Host-` có thể bổ sung ràng buộc ở client hỗ trợ quy tắc prefix; không dùng sự hỗ trợ prefix như bằng chứng duy nhất thay cho kiểm tra server/host/origin.
+In this profile, the cookie omits `Domain`, sets `Path=/`, and travels solely over HTTPS. The `__Host-` prefix adds client-side constraints on compliant browsers; never use prefix support as sole evidence replacing server/host/origin checks.
 
-Secure hạn chế chuyên chở cookie theo điều kiện kênh của client; HttpOnly hạn chế truy cập qua API script thông thường. HttpOnly không ngăn một script XSS đang chạy trong origin sử dụng browser để tạo request có cookie. Cần kiểm soát XSS và quyền tại API riêng.
+`Secure` restricts cookie transport per client channel rules; `HttpOnly` restricts access via standard script APIs. `HttpOnly` does not stop an XSS script running in-origin from using the browser to issue cookie-bearing requests. Separate XSS and API authorization controls remain necessary.
 
-SameSite cần phù hợp các luồng điều hướng, SSO và tích hợp thực tế. Lax trong ví dụ không thay chống CSRF; đặc biệt không dùng GET thông thường để tạo tác dụng nghiệp vụ. Nếu phải dùng profile cross-site khác, cần kiểm thử cookie, nguồn, credentialed request và bảo vệ CSRF theo đúng hợp đồng. CORS cũng không thay xác thực/phân quyền hay cơ chế CSRF.
+`SameSite` must fit real navigation, SSO, and integration flows. `Lax` in this example does not replace CSRF protection; specifically never use plain GET requests to trigger business side effects. If another cross-site profile is required, test cookies, origins, credentialed requests, and CSRF protections per exact contract. CORS also does not replace authentication/authorization or CSRF mechanisms.
 
-Cookie Path không phải ranh giới phân quyền giữa mọi ứng dụng cùng origin. Session cookie không được phát tán sang host/path/profile không cần thiết. Header cache như no-store cho response nhạy cảm cần được kiểm tra qua đường triển khai, không được coi là cách thu hồi mọi bản sao credential từng bị lộ.
+Cookie `Path` is not an authorization boundary across apps sharing an origin. Session cookies must not leak to unnecessary hosts/paths/profiles. Cache headers like `no-store` on sensitive responses must be verified along deployment paths and never treated as revoking leaked credential copies.
 
-Không có Max-Age trong ví dụ không có nghĩa phiên server tồn tại tới lúc browser đóng. Browser có thể giữ/khôi phục trạng thái theo hành vi của nó; server vẫn phải áp idle/absolute deadline độc lập.
+Omitting `Max-Age` in this example does not mean server sessions last until browser close. Browsers may retain/restore state per their own behavior; the server must still enforce idle/absolute deadlines independently.
 
-### 7.3. Parse và xử lý request
+### 7.3. Request Parsing and Handling
 
-Session middleware cần quy định cách nhận đúng cookie/header của profile, giới hạn kích thước và xử lý giá trị trùng/xung đột. Nếu cùng tên session cookie có nhiều giá trị qua proxy/framework, không tùy ý chọn first/last để tạo hai cách hiểu khác nhau. Phải test cách các lớp parse/ghép cookie thực sự hoạt động.
+Session middleware must define how the exact profile cookie/header is parsed, size limits, and handling of duplicate/conflicting values. If proxies/frameworks encounter multiple cookies with the same name, never arbitrarily pick first/last creating divergent interpretations. Test how parsing/merging layers actually behave.
 
-ID sai dạng hoặc không có trong store không được dùng làm khóa để tự tạo phiên xác thực. Không chấp nhận thêm một query parameter session ID như fallback khi cookie không có.
+Malformed IDs or IDs absent from the store must never act as keys to auto-create authenticated sessions. Never accept a fallback query-parameter session ID when cookies are missing.
 
-Một request có thể bị từ chối vì credential không hợp lệ, phiên hết hạn, thiếu quyền hoặc không thể kiểm tra state. Hành vi response cần rõ theo client/profile; không trả thành công với ngữ cảnh guest rồi vẫn chạy tác dụng yêu cầu tài khoản. Lý do nội bộ phải đủ phân loại nhưng không lộ secret hoặc chi tiết tài khoản ngoài policy.
+A request may be denied for invalid credentials, expired sessions, missing permissions, or unavailable state. Response behavior must be clear per client/profile; never return success under a guest context while executing account-required effects. Internal reasons should be categorized without leaking secrets or out-of-policy account details.
 
-## 8. Ví dụ Java cho ID opaque và điều kiện phiên
+## 8. Java Example for Opaque IDs and Session Conditions
 
-Ví dụ JDK 17 dùng 32 byte từ SecureRandom, base64url và digest lookup cho profile opaque. Nó không phải một session framework hoàn chỉnh.
+This JDK 17 example uses 32 bytes from `SecureRandom`, base64url, and lookup digests for an opaque profile. It is not a complete session framework.
 
 ```java
 import java.security.MessageDigest;
@@ -332,258 +332,258 @@ public final class SessionRequirementExample {
 }
 ```
 
-32 byte ngẫu nhiên tương ứng không gian giá trị 256 bit trước khi mã hóa; chuỗi base64url không padding trong profile có 43 ký tự. Mã hóa không tạo thêm entropy. Kiểm tra canonical bảo đảm không có nhiều cách biểu diễn được nhận cho cùng bytes trong hợp đồng ví dụ.
+32 random bytes correspond to a 256-bit value space before encoding; the unpadded base64url string in the profile is 43 characters. Encoding adds no entropy. Canonical checking ensures multiple encodings cannot be accepted for the same bytes under the example contract.
 
-Digest lookup không được coi là password hashing: đầu vào ở đây là credential ngẫu nhiên entropy cao do server cấp, không phải mật khẩu người dùng. Digest không thay bảo vệ store, quyền sửa metadata hoặc chống lộ raw ID. Không dùng digest như một token thay thế được API chấp nhận trực tiếp.
+Lookup digests must not be equated with password hashing: the input here is a high-entropy random server-issued credential, not a user password. Digests do not replace store protection, metadata write permissions, or preventing raw ID leaks. Never accept the digest itself as a substitute token via APIs.
 
-`hasActiveSession` giả định record, account state/epoch và now đến từ nguồn đủ tin cậy. Nó không tự đọc store, kiểm tra độ mới cache, set cookie, xử lý CSRF, authorization tenant/object, step-up hoặc logout. Kết quả true chưa cho phép mọi operation.
+`hasActiveSession` assumes the record, account state/epoch, and `now` come from sufficiently trusted sources. It does not read the store, check cache freshness, set cookies, handle CSRF, authorize tenants/objects, check step-up, or handle logout. Returning `true` does not authorize every operation.
 
-Khi persist phiên, cần ràng buộc duy nhất và transition đúng trước khi phát cookie. Lỗi CSPRNG/mật mã/store phải đi luồng lỗi; không fallback sang counter, timestamp hoặc một ID mặc định. Unit test helper này không chứng minh framework/proxy thực sự áp cookie và revoke đúng.
+When persisting sessions, enforce uniqueness constraints and valid transitions before issuing cookies. CSPRNG/crypto/store failures must take error paths; never fall back to counters, timestamps, or a default ID. Unit testing this helper does not prove frameworks/proxies actually apply cookies and revocations properly.
 
-## 9. Timeout, activity và step-up trong hệ thống phân tán
+## 9. Timeouts, Activity, and Step-Up in Distributed Systems
 
-### 9.1. Cập nhật activity không làm sống lại phiên
+### 9.1. Activity Updates Must Not Revive Sessions
 
-`last_activity_at` phải do server tạo ở điểm hoạt động được chấp nhận theo policy, không lấy từ request header/client clock. Cập nhật cần kiểm tra state/epoch và điều kiện thời gian tương ứng; không ghi lại ACTIVE chỉ vì một request cũ hoàn tất sau logout.
+`last_activity_at` must be server-generated at policy-accepted activity points, never taken from request headers/client clocks. Updates must check state/epoch and corresponding time conditions; never overwrite back to ACTIVE simply because an old request completed post-logout.
 
-Với request cạnh tranh, tránh để bản cập nhật trễ ghi đè activity mới hơn thành thời điểm cũ. Cần cơ chế nguyên tử/kiểm tra version phù hợp, đồng thời không cho một touch với thời gian cũ gia hạn một phiên đã hết hạn tại điểm cập nhật. Deadline phải được thực thi ở điểm quyết định, không phụ thuộc thứ tự job cleanup.
+Under concurrent requests, prevent delayed updates from overwriting newer activity with older timestamps. Use atomic mechanisms/version checks while preventing stale-timestamp touches from extending sessions already expired at update time. Deadlines must be enforced at decision points regardless of cleanup job ordering.
 
-Đồng hồ đơn điệu hữu ích để đo timeout/độ trễ nội bộ, nhưng không lấy giá trị đơn điệu của máy A so trực tiếp với Instant hoặc giá trị máy B. Cần nguồn thời gian/state có hợp đồng cho các replica. Khi chất lượng thời gian không đủ, không tự sửa auth_at/last_activity_at thành bây giờ để hết lỗi.
+Monotonic clocks are useful for measuring internal timeouts/latencies, yet never compare machine A's monotonic value directly against `Instant` or machine B's value. Replicas need a contracted time/state source. When time quality is insufficient, never reset `auth_at`/`last_activity_at` to now just to clear errors.
 
-### 9.2. Step-up không phải một field do client gửi
+### 9.2. Step-Up Is Not a Client-Sent Field
 
-Ví dụ operation thay credential hoặc quản lý quyền cần proof bổ sung có độ mới dưới 5 phút. Host phải xác minh chủ thể, phương thức/mức xác thực theo policy, thời điểm và context của proof. Một boolean `mfa=true` trong body hoặc một timestamp do client nhập không có thẩm quyền này.
+For instance, operations changing credentials or managing privileges require supplemental proof fresher than 5 minutes. The host must verify subject, policy-mandated auth method/level, timestamp, and proof context. A boolean `mfa=true` in the body or client-supplied timestamp lacks authority.
 
-Tại đúng `verified_step_up_at + 5 phút`, profile ví dụ yêu cầu step-up mới. Phiên đã quá hạn/bị thu hồi không được sử dụng chỉ vì có một proof còn mới. Quyền nghiệp vụ vẫn phải đủ và proof không được áp cho subject/context khác.
+At exactly `verified_step_up_at + 5 minutes`, the example profile requires fresh step-up. Expired/revoked sessions must not be used simply because a proof is fresh. Business permissions must still hold and proofs must not transfer across subjects/contexts.
 
-Nếu transition thay auth strength hoặc đặc quyền yêu cầu đổi ID, phải liên kết proof, phiên mới và vô hiệu binding cũ theo SMR-04. Không tự reset absolute lifetime chỉ bằng một touch hoặc thay đổi cookie name.
+If transitions changing auth strength or privileges require ID rotation, link the proof, new session, and old binding invalidation per `SMR-04`. Never auto-reset absolute lifetime via a touch or cookie rename.
 
-### 9.3. IP/User-Agent và quota phiên
+### 9.3. IP/User-Agent and Session Quotas
 
-IP, User-Agent hay thông tin thiết bị là tín hiệu rủi ro/quan sát, không phải credential. Người dùng có thể đổi mạng và nhiều người có thể dùng chung địa chỉ; attacker cũng có thể dùng thông tin tương tự. Nếu policy dùng các tín hiệu đó để yêu cầu step-up hoặc chặn, cần quy tắc và test, không coi chúng là danh tính tuyệt đối.
+IP, User-Agent, or device info are risk/observability signals, not credentials. Users change networks and multiple people share addresses; attackers can also mimic similar metadata. If policy uses those signals to trigger step-up or blocks, specify rules and tests rather than treating them as absolute identity.
 
-Với giới hạn 5 phiên ACTIVE/tài khoản, profile có thể từ chối tạo phiên thứ sáu và cho người dùng quản lý phiên qua luồng đã xác thực. Kiểm tra số lượng và cấp slot phải nhất quán xuyên replica, có xử lý phiên đã hết hạn/thu hồi. Trang danh sách dùng public management reference riêng theo policy, không trả raw session ID.
+With a cap of 5 ACTIVE sessions/account, the profile may deny creating a sixth session and let users manage sessions through an authenticated flow. Counting and slot allocation must stay consistent across replicas, accounting for expired/revoked sessions. Session listing pages use distinct public management references per policy without returning raw session IDs.
 
-## 10. Logout, thu hồi và sự kiện tài khoản
+## 10. Logout, Revocation, and Account Events
 
-### 10.1. Xóa cookie và vô hiệu state là hai phần
+### 10.1. Clearing Cookies and Invalidating State Are Two Parts
 
-Logout của phiên web cần có transition phía server theo hợp đồng, rồi yêu cầu client bỏ credential tương ứng. Cookie xóa phải dùng đúng name/path/domain scope của cookie cần xóa; với profile minh họa không có Domain:
+Web session logout requires a server-side transition per contract, then instructing the client to drop the credential. Deletion cookies must match exact name/path/domain scope of the target cookie; in the illustrative profile without `Domain`:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 Cache-Control: no-store
 ```
 
-Header trên không làm bản sao token đã bị lộ biến mất. Bên nhận vẫn phải từ chối replay bằng state thu hồi/epoch/expiry. Không trả nghĩa “đã logout hoàn toàn theo hợp đồng” nếu bước invalidate bắt buộc chưa bền vững mà chỉ xóa cookie ở browser.
+That header does not erase leaked token copies. Receivers must still reject replays via revocation state/epoch/expiry. Never report "fully logged out per contract" if mandatory server invalidation failed to persist and only browser cookies were cleared.
 
-Logout/đổi tài khoản và endpoint quản lý phiên cần bảo vệ request theo profile, gồm chống CSRF khi dùng cookie. Không dùng một URL GET thông thường để tạo tác dụng logout hoặc thu hồi tùy ý mà chưa có hợp đồng an toàn rõ.
+Logout/account-switching and session management endpoints must protect requests per profile, including CSRF defenses when using cookies. Never use plain GET URLs to trigger arbitrary logout or revocation effects without an explicit safety contract.
 
-Phân biệt logout một phiên, tất cả phiên của tài khoản và logout ở hệ thống định danh bên ngoài. Tài khoản người dùng phải được cấp đúng quyền để xem/thu hồi các phiên của mình; không nhận một management reference bất kỳ rồi bỏ kiểm tra ownership.
+Distinguish single-session logout, all-session logout, and logout at external identity systems. User accounts must receive proper permissions to view/revoke their own sessions; never accept arbitrary management references while skipping ownership checks.
 
-### 10.2. Ngân sách thu hồi xuyên các điểm thực thi
+### 10.2. Revocation Budget Across Enforcement Points
 
 ```text
-T0 = thời điểm revoke được commit ở nguồn state có thẩm quyền
-T0 + 30 giây = hạn cuối chặn authorization mới trong phạm vi profile
+T0 = timestamp when revoke commits at authoritative state source
+T0 + 30 seconds = deadline blocking new authorizations within profile scope
 ```
 
-Cần kiểm tra app replica, gateway, cache, các API và kênh dài. Thời điểm request đến hoặc timestamp client gửi không được dùng để vượt cutoff khi authorization thực sự chỉ diễn ra sau đó.
+Check app replicas, gateways, caches, APIs, and long-lived channels. Request arrival time or client timestamps must not bypass the cutoff when authorization actually occurs afterward.
 
-Giới hạn cache allow 5 giây trong ví dụ phải được thực thi cùng nguồn/time evidence đủ tin cậy. Khi cache hết độ mới và store không đọc được, không gia hạn allow vô hạn. Nếu dùng sự kiện đẩy, vẫn cần quy tắc cho message mất/trễ và replica tách mạng; nhận được event tại một instance không chứng minh mọi nơi đã thu hồi.
+The example 5-second allow-cache cap must be enforced with trustworthy source/time evidence. When cache goes stale and the store is unreadable, never extend allow indefinitely. If using push events, specify rules for lost/delayed messages and partitioned replicas; event receipt at one instance does not prove revocation everywhere.
 
-Một request đã được authorize trước điểm chặn có thể đã tạo tác dụng. Revoke không tự rollback khoản ghi, message hoặc cuộc gọi ngoài đã được chấp nhận. Đối với operation yêu cầu không commit sau sự kiện thu hồi, cần kiểm tra/serialization với epoch/state tại ranh giới tác dụng bằng thiết kế nhất quán phù hợp, không chỉ check cookie ở đầu request.
+Requests authorized prior to cutoff may have already caused side effects. Revoke does not auto-roll back accepted writes, messages, or external calls. For operations prohibiting commit after revocation events, check/serialize against epoch/state at the effect boundary using appropriate consistent design rather than checking cookies only at request start.
 
-Worker xử lý sau không được tin một field `authenticated=true` do bên ngoài gửi. Phải có bằng chứng tiếp nhận và chính sách quyền tại thời điểm nghiệp vụ yêu cầu; một session từng hợp lệ không cấp quyền thực hiện tác vụ mãi mãi.
+Downstream workers must not trust an externally sent `authenticated=true` field. Require intake evidence and current permission policy at the business execution moment; a previously valid session never grants eternal execution rights.
 
-### 10.3. Khóa tài khoản, reset credential và thay quyền
+### 10.3. Account Lock, Credential Reset, and Permission Changes
 
-Profile phải quy định sự kiện nào làm revoke một số hay tất cả phiên. Ví dụ khóa tài khoản hoặc reset credential/MFA có thể tăng account security epoch và yêu cầu xác thực lại cho phạm vi liên quan. Phiên mang epoch cũ không được tiếp tục chỉ vì row của nó còn ACTIVE.
+Profiles must state which events revoke some or all sessions. For example, locking an account or resetting credentials/MFA can bump the account security epoch and require reauthentication within affected scope. Sessions carrying old epochs must not continue merely because their row stays ACTIVE.
 
-Khi gỡ role hoặc chuyển quyền tenant, không giữ snapshot role cũ vô thời hạn trong phiên. Có thể kiểm tra quyền hiện hành hoặc invalidation/epoch theo hợp đồng; phải chứng minh bound thực tế. Cấp thêm quyền/đổi auth strength cần kiểm tra proof và rotation khi policy yêu cầu, không tin role mới do client tự gửi.
+When removing roles or changing tenant permissions, never retain stale role snapshots indefinitely inside sessions. Check current permissions or enforce invalidation/epoch per contract; prove actual bounds. Elevating privileges or changing auth strength requires checking proofs and rotating IDs when policy mandates, never trusting client-sent roles.
 
-Nếu quy trình recovery cho phép tạo phiên mới, phải dựa trên proof mới phù hợp và state tài khoản hiện hành. Không lấy một phiên trước reset rồi tự đánh dấu đã reauthenticate mà không có chứng cứ.
+If recovery allows creating new sessions, rely on fresh valid proofs and current account state. Never take a pre-reset session and mark it reauthenticated without evidence.
 
-### 10.4. Kết nối dài
+### 10.4. Long-Lived Connections
 
-Với WebSocket/stream, cần quyết định kiểm tra mỗi message, kiểm tra định kỳ và/hoặc cưỡng chế đóng khi expiry/revoke. Cách nào cũng phải đạt bound đã công bố cho việc tiếp tục đọc/ghi dữ liệu theo quyền.
+For WebSockets/streams, decide between per-message checks, periodic checks, and/or forced disconnect upon expiry/revoke. Whichever approach is chosen must meet published bounds on continuing permissioned reads/writes.
 
-Handshake hợp lệ lúc mở kết nối không cho phép mọi message sau đó. Test phải giữ kết nối mở qua idle/absolute deadline và logout, thử gửi/nhận dữ liệu sau cutoff. Ping/heartbeat không tự đổi activity theo profile; quyền subscription theo tenant/object vẫn phải còn hợp lệ.
+A valid handshake at connection open does not permit all subsequent messages. Tests must hold connections open across idle/absolute deadlines and logout, attempting sends/receives past cutoff. Pings/heartbeats do not auto-update profile activity; tenant/object subscription rights must still hold.
 
-## 11. Refresh token, remember-me và SSO
+## 11. Refresh Tokens, Remember-Me, and SSO
 
-### 11.1. Token tự chứa và thu hồi
+### 11.1. Self-Contained Tokens and Revocation
 
-Một access token tự chứa có thể được receiver xác minh mà không đọc session store ở mọi request. Chữ ký đúng và token chưa hết hạn không tự chứng minh local logout hoặc account revoke đã được áp dụng tại receiver đó.
+A self-contained access token can be verified by receivers without querying the session store on every request. Valid signatures and unexpired claims do not prove local logout or account revocation took effect at that receiver.
 
-Nếu access token còn hạn 15 phút và receiver không có cơ chế biết revoke sớm, không thể chỉ xóa cookie hoặc refresh token rồi cam kết mọi authorization dừng trong 30 giây. Muốn có bound đó, cần cơ chế kiểm tra state/epoch/introspection phù hợp, thời hạn token đáp ứng bound hoặc một thiết kế khác có kiểm chứng. Không công bố một bảo đảm mà receiver không thể thực thi.
+If an access token remains valid for 15 minutes and the receiver has no way to detect early revocation, clearing cookies or refresh tokens cannot fulfill a promise that all authorizations halt within 30 seconds. Achieving that bound requires state/epoch/introspection checks, token lifetimes fitting the bound, or another verified design. Never publish a guarantee receivers cannot enforce.
 
-Mỗi loại credential cần có issuer/subject/audience/phạm vi, thời hạn, nguồn kiểm chứng và quy tắc thu hồi tương ứng. Không coi access token, refresh token và opaque session cookie là các chuỗi có thể thay thế cho nhau ở mọi endpoint.
+Each credential type needs matching issuer/subject/audience/scope, lifetime, verification source, and revocation rules. Do not treat access tokens, refresh tokens, and opaque session cookies as interchangeable strings across endpoints.
 
-### 11.2. Refresh rotation và replay
+### 11.2. Refresh Rotation and Replay
 
-Nếu có refresh token, cần định nghĩa dùng một lần/rotation, token family, trạng thái token đã dùng, thời hạn, concurrency và phản ứng khi replay. Việc kiểm tra và cấp token kế tiếp cần chuyển trạng thái nguyên tử để hai request không tự tạo hai nhánh quyền ngoài hợp đồng.
+If supporting refresh tokens, define single-use/rotation, token families, spent-token states, lifetimes, concurrency, and replay response. Verification and issuing the next token need atomic state transitions so two requests do not spawn divergent privilege branches out of contract.
 
-Client có thể gửi refresh đồng thời hợp lệ; policy phải nêu cách client/server phối hợp và cách phân biệt retry với sử dụng lại đáng ngờ theo bằng chứng có thể thu được. Không âm thầm cấp thêm credential vô hạn cho mọi lần dùng token cũ. Nếu thiết kế thu hồi family khi phát hiện reuse, cần test cả tình huống tấn công lẫn concurrency/retry hợp lệ và tác động tới người dùng.
+Clients may legitimately send concurrent refresh requests; policy must define client/server coordination and how to distinguish retries from suspicious reuse using observable evidence. Never silently issue unlimited new credentials on repeated use of old tokens. If revoking a family upon detecting reuse, test both attack scenarios and legitimate concurrency/retries plus user impact.
 
-Refresh/retry không được tự vượt lifetime tổng hoặc điều kiện reauthentication của profile. Không để refresh thành đường bỏ qua MFA/step-up hoặc làm account đã khóa hoạt động lại.
+Refresh/retry must not bypass overall lifetime or reauthentication conditions of the profile. Never let refresh bypass MFA/step-up or reactivate locked accounts.
 
-### 11.3. Remember-me và đăng xuất liên kết
+### 11.3. Remember-Me and Federated Logout
 
-Remember-me là profile dài hạn cần được quản lý riêng với một session ngắn hạn. Cần ràng buộc tài khoản/thiết bị theo thiết kế, quyền sử dụng, storage, rotation, expiry và thu hồi. Khôi phục ngữ cảnh nhờ credential dài hạn không tự chứng minh người dùng vừa thực hiện xác thực mạnh đủ mới cho thao tác nhạy cảm.
+Remember-me is a long-lived profile needing separate governance from short-lived sessions. Define account/device bindings per design, usage permissions, storage, rotation, expiry, and revocation. Restoring context via long-lived credentials does not prove the user recently performed strong authentication fresh enough for sensitive operations.
 
-Với SSO, phải nêu local logout tác động tới phiên ứng dụng nào, phiên tại identity provider và ứng dụng khác ra sao. Có thể còn một upstream session cho phép đăng nhập lại mà không nhập credential; không tuyên bố đã kết thúc tất cả phiên ngoài phạm vi đã kiểm chứng.
+For SSO, state how local logout affects which application sessions, identity provider sessions, and other applications. An upstream session may remain allowing silent re-login; never claim all sessions ended outside verified scope.
 
-Callback/redirect xác thực cần được đặc tả theo giao thức tích hợp và context được kiểm chứng, gồm chống giả mạo/replay phù hợp. Không bỏ cơ chế CSRF/context của mọi endpoint chỉ để một luồng SSO hoạt động. Các profile không hỗ trợ refresh/remember-me/SSO phải ghi rõ không áp dụng có căn cứ, không để phần chưa đánh giá được hiểu là đã đạt.
+Auth callbacks/redirects must be specified per integration protocol with verified context, including forgery/replay defenses. Never strip CSRF/context checks from all endpoints just to make one SSO flow work. Profiles omitting refresh/remember-me/SSO must explicitly record justified not-applicable status rather than leaving unevaluated areas looking passed.
 
-## 12. Audit, lỗi phụ thuộc và phục hồi
+## 12. Audit, Dependency Failures, and Recovery
 
-### 12.1. Bằng chứng quan sát an toàn
+### 12.1. Safe Observability Evidence
 
-Audit hữu ích gồm create, rotation, expiry reason, logout/revoke scope, account epoch change, step-up và deny. Liên kết bằng session management reference hoặc tham chiếu an toàn có kiểm soát, không ghi raw cookie/access/refresh/CSRF token vào log.
+Useful audits include creation, rotation, expiry reason, logout/revoke scope, account epoch change, step-up, and deny. Link via session management reference or controlled safe reference, never logging raw cookies/access/refresh/CSRF tokens.
 
-Có thể ghi subject/tenant reference theo quyền, instance, auth context đã xác minh, policy revision, decision time, cache/state age và reason code. Không dùng fingerprint/IP như bằng chứng duy nhất của cùng một người; cũng không thu thập dư thông tin thiết bị chỉ để làm log trông đầy đủ.
+Record permissioned subject/tenant references, instance, verified auth context, policy revision, decision timestamp, cache/state age, and reason codes. Never use fingerprints/IPs as sole proof of the same person; nor over-collect device details just to make logs look thorough.
 
-Metric cần phân biệt timeout, invalid/revoked, thiếu quyền, state unavailable và step-up required. Với revoke bound, lưu mốc commit cùng quyết định thực tế ở các điểm thực thi để đo, không chỉ thời gian event đến một queue. Giới hạn cardinality và dữ liệu nhạy cảm trong nhãn metric.
+Metrics should distinguish timeouts, invalid/revoked, missing permissions, state unavailable, and step-up required. For revoke bounds, record commit timestamps alongside actual enforcement decisions at execution points rather than only queue arrival times. Bound cardinality and sensitive data in metric labels.
 
-### 12.2. Hành vi khi store/time không đủ tin cậy
+### 12.2. Behavior When Store/Time Is Insufficiently Trusted
 
-Khi không có state hợp lệ hoặc cache đã quá tuổi cho phép, request cần phiên không được chuyển sang authenticated dựa trên cookie có vẻ đúng dạng. Profile có thể trả lỗi tạm thời hoặc yêu cầu xác thực lại theo tình huống; không giả vờ đã xác minh để tiếp tục tác dụng nhạy cảm.
+When valid state is unavailable or caches exceed permitted age, requests needing sessions must not become authenticated based on well-formed cookies alone. Profiles may return temporary errors or require reauthentication per context; never pretend verification succeeded to proceed with sensitive effects.
 
-Cần quan sát lỗi store, đồng hồ và propagation. Đồng bộ thời gian đang chạy hay lưu timestamp ở UTC không tự chứng minh giờ đúng. Nếu không đủ căn cứ, không thay auth_at/expiry bằng bây giờ hoặc tăng timeout để làm hết lỗi.
+Monitor store failures, clocks, and propagation. Having NTP running or storing UTC timestamps does not prove clocks are accurate. When grounds are insufficient, never overwrite `auth_at`/expiry to now or inflate timeouts to silence errors.
 
-### 12.3. Restore không làm sống lại phiên
+### 12.3. Restores Must Not Revive Sessions
 
-Snapshot trước logout/reset có thể chứa row ACTIVE và epoch cũ. Restore cần kiểm tra nguồn trạng thái thu hồi/epoch, phiên bản policy và thời gian. Không mở lưu lượng bảo vệ khi chưa chứng minh được state phục hồi không trái quyết định đã có hiệu lực.
+Snapshots taken before logout/reset may hold ACTIVE rows and old epochs. Restores must inspect authoritative revocation/epoch sources, policy revisions, and timestamps. Never open protected traffic before proving restored state does not contradict active decisions.
 
-Một phương án khi không bảo toàn được bằng chứng thu hồi là không chấp nhận các phiên từ snapshot và buộc xác thực lại theo một thế hệ state/namespace hợp lệ mới. Cơ chế cụ thể phải ngăn ID/epoch cũ vô tình khớp lại, không chỉ đổi nhãn trên dashboard.
+One approach when revocation evidence cannot be preserved is rejecting all snapshot sessions and forcing reauthentication under a fresh state generation/namespace. Concrete mechanisms must prevent old IDs/epochs from accidentally colliding or matching again, not merely relabeling dashboards.
 
-Khôi phục ứng dụng, session store và account/security state cần có quy trình phối hợp. Việc browser vẫn giữ cookie không buộc server phải chấp nhận lại phiên cũ; luồng phục hồi phải giải thích và xử lý xác thực lại phù hợp với sản phẩm.
+Restoring application, session store, and account/security state needs coordinated procedures. A browser still holding cookies does not compel the server to accept old sessions; recovery flows must explain and handle reauthentication appropriately for the product.
 
-## 13. Thiết kế kiểm chứng theo verification framework
+## 13. Verification Design Under the Verification Framework
 
-### 13.1. Tách các loại bằng chứng
+### 13.1. Separating Evidence Types
 
-| Lớp kiểm chứng | Câu hỏi | Bằng chứng điển hình |
+| Verification Layer | Question | Typical Evidence |
 | --- | --- | --- |
-| Review thiết kế/profile | Anchor, state, điểm thực thi và bound có khả thi không? | Hồ sơ lifecycle, trust boundary, quy tắc cache/revoke/SSO và threat model |
-| Review code/config | Nguồn ID, lookup, rotation, timeout và quyền có được triển khai đúng không? | Luồng sinh/persist/validate, config có hiệu lực, điều kiện cập nhật state |
-| Unit/component | Phép tính/transition có đúng biên và dữ liệu lỗi không? | Clock kiểm soát, record ACTIVE/REVOKED, epoch, canonical ID và callback outcome |
-| Tích hợp API/store | Broker/middleware và DB/cache áp điều kiện thực không? | Replay, race, store outage, quota login và kiểm tra tác dụng ở DB/API |
-| Browser/proxy | Cookie, origin, cache và CSRF có hiệu lực trên đường thực tế không? | Request/response đã che credential, browser behavior, redirect/callback theo profile |
-| Phân tán/phục hồi | Mọi replica/kênh dài và restore có giữ bound không? | Timeline revoke, test phân vùng/cache cũ và snapshot trước sự kiện |
+| Design/profile review | Are anchors, state, enforcement points, and bounds feasible? | Lifecycle profile, trust boundaries, cache/revoke/SSO rules, and threat model |
+| Code/config review | Are ID generation, lookup, rotation, timeouts, and permissions implemented right? | Issuance/persist/validation flows, effective configs, state update conditions |
+| Unit/component | Do calculations/transitions handle boundaries and malformed data? | Controlled clocks, ACTIVE/REVOKED records, epochs, canonical IDs, callback outcomes |
+| API/store integration | Do middleware/brokers and DB/cache enforce real rules? | Replay, races, store outages, login quotas, DB/API side-effect checks |
+| Browser/proxy | Do cookies, origins, caches, and CSRF hold on real paths? | Credential-redacted requests/responses, browser behavior, redirects/callbacks per profile |
+| Distributed/recovery | Do all replicas/long channels and restores keep bounds? | Revoke timelines, partition/stale-cache tests, pre-event snapshots |
 
-Một checkbox cấu hình không đủ để kết luận control đạt. Một test âm tính bị chặn do lỗi khác cũng chưa chứng minh điều kiện mục tiêu hoạt động; cần fixture chỉ thay biến đang kiểm tra và test dương tính cùng profile.
+A configuration checkbox does not prove control compliance. A negative test blocked by an unrelated error also fails to prove the target condition works; use fixtures changing only the tested variable alongside positive control tests in the same profile.
 
-Mỗi kết quả nên gắn requirement ID, profile/policy revision, endpoint/kênh, artifact/configuration, môi trường thử, điều kiện trước/sau và evidence reference. Trạng thái chưa kiểm tra, không hỗ trợ hoặc không áp dụng phải có ý nghĩa riêng, không tự chuyển thành PASS.
+Each result should bind requirement ID, profile/policy revision, endpoint/channel, artifact/configuration, test environment, pre/post conditions, and evidence reference. Untested, unsupported, or not-applicable states need distinct meanings, never auto-converting to PASS.
 
-### 13.2. Ví dụ thời gian cho fixture
+### 13.2. Timing Examples for Fixtures
 
-Giả sử auth_at = 08:00:00 và last_activity_at = 09:10:00 cùng ngày trong một nguồn thời gian kiểm soát. Absolute due là 16:00:00, idle due là 09:30:00. Nếu không có hoạt động được tính mới, tại 09:30:00 phải từ chối dù còn rất lâu mới tới absolute due.
+Suppose `auth_at = 08:00:00` and `last_activity_at = 09:10:00` on the same day in a controlled time source. Absolute due is `16:00:00`; idle due is `09:30:00`. Without newly counted activity, `09:30:00` must reject even though absolute due is far off.
 
-Trong fixture khác, traffic hợp lệ cập nhật activity tới 15:59:00. Idle due có thể là 16:19:00 nhưng absolute due vẫn 16:00:00. Tại 16:00:00 phải từ chối, không chọn deadline muộn hơn của hai điều kiện.
+In another fixture, valid traffic updates activity to `15:59:00`. Idle due would be `16:19:00`, yet absolute due remains `16:00:00`. At `16:00:00`, deny rather than picking the later deadline.
 
-Nếu revoke được commit tại T0, fixture phải thử token cũ trên từng replica và kênh dài trước/sau T0 + 30 giây. Mốc này đo authorization mới theo hợp đồng, không tự chứng minh tác dụng đã được chấp nhận trước đó đã bị hoàn tác.
+If revoke commits at `T0`, fixtures must probe the old token across every replica and long connection before/after `T0 + 30 seconds`. That milestone measures new authorizations per contract, without claiming previously accepted effects rolled back.
 
-## 14. Ma trận kiểm thử nghiệm thu
+## 14. Acceptance Test Matrix
 
-Dùng tài khoản/tenant, session và proof tổng hợp. Không đưa credential production vào báo cáo. Khi cần replay credential thử, chỉ dùng trong môi trường kiểm soát và che/hủy dữ liệu theo policy sau kiểm thử.
+Use synthetic accounts/tenants, sessions, and proofs. Never put production credentials in reports. When replaying test credentials, run only inside controlled environments and redact/purge data per policy afterward.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test Condition | Expected Result | Traceability |
 | --- | --- | --- | --- |
-| T-SMR-01 | Login hợp lệ, state/policy/store sẵn sàng, request trong thời gian và quyền được phép | Cấp ID mới đúng profile, persist đúng binding, thao tác hợp lệ thành công và audit không lộ token | SMR-01, 02, 03, 17 |
-| T-SMR-02 | Client chọn ID trước login, gửi ID đúng dạng nhưng không do server cấp hoặc thêm session ID trong query | Không tự tạo phiên xác thực theo input; login không giữ fixation; fallback query không được dùng | SMR-02, 04 |
-| T-SMR-03 | Login/step-up/transition quyền yêu cầu rotation; giữ token cũ và tạo request cạnh tranh | Binding mới đúng chủ thể/proof; ID cũ không authorize ngoài hợp đồng và không sống lại do activity trễ | SMR-04, 08, 14 |
-| T-SMR-04 | Kiểm tra cookie qua browser/proxy, host/path, HTTPS, duplicate cookie, response cache và URL/log | Flags/scope đúng profile; parse không nhập nhằng; credential không xuất hiện ở kênh bị cấm | SMR-03, 09, 10 |
-| T-SMR-05 | Phiên không có hoạt động gia hạn; thử ngay trước, đúng và ngay sau idle 20 phút | Chỉ thời điểm trước deadline đạt; đúng/sau bị từ chối dù row chưa bị cleanup | SMR-05 |
-| T-SMR-06 | Liên tục có hoạt động hợp lệ; thử ngay trước/đúng/sau absolute 8 giờ, rotate ID không full reauth | Traffic/rotation không kéo dài absolute; deadline đúng biên có hiệu lực | SMR-04, 05 |
-| T-SMR-07 | Ping, request bị từ chối, client clock giả; activity updates đảo thứ tự và touch sau revoke | Chỉ loại hoạt động được phép gia hạn; không ghi lùi activity hoặc làm state/phiên hết hạn sống lại | SMR-05, 06, 15 |
-| T-SMR-08 | Logout/revoke commit, replay token cũ ở mọi app/gateway với cache còn bản ACTIVE | Chậm nhất T0 + 30 giây không có authorization mới trái phạm vi; cookie xóa không phải bằng chứng duy nhất | SMR-06, 16 |
-| T-SMR-09 | Khóa account, reset credential/MFA, gỡ role; giữ session hợp lệ rồi đổi tenant/object | Epoch/account state và quyền hiện hành có hiệu lực theo policy; session không tự cho quyền object/tenant khác | SMR-07, 14 |
-| T-SMR-10 | Step-up giả/sai subject, còn thiếu phương thức, tương lai, đúng/sau 5 phút hoặc phiên đã hết hạn | Không cho operation nhạy cảm đi qua; proof đúng mới được dùng trong context và không tự reset mọi clock | SMR-08 |
-| T-SMR-11 | Cross-site state-changing request, thiếu/sai CSRF context, Origin không được phép và luồng SSO hợp lệ | Request trái hợp đồng bị chặn; luồng hợp lệ vẫn hoạt động; SameSite/CORS/HttpOnly không bị dùng làm thay thế mọi kiểm soát | SMR-03, 09, 12 |
-| T-SMR-12 | Kiểm tra session store/backup, log/debug, API danh sách và quản lý phiên, người dùng khác account | Không có raw bearer/CSRF secret ở nơi bị cấm; ownership và reference quản lý đúng phạm vi | SMR-10, 11, 16 |
-| T-SMR-13 | Nhiều login đồng thời qua nhiều replica khi đã gần 5 phiên ACTIVE | Quy tắc slot/phạm vi/deny phiên thứ sáu của profile có hiệu lực nguyên tử; không vượt cap do race | SMR-11 |
-| T-SMR-14 | Với profile hỗ trợ: refresh đồng thời/replay, remember-me, access token còn hạn và local/upstream logout | Hành vi đúng rotation/family/lifetime/revoke scope; không công bố bound 30 giây nếu receiver không thực thi được | SMR-12 |
-| T-SMR-15 | Giữ WebSocket/stream qua idle/absolute/revoke và gửi/nhận message sau cutoff | Không tiếp tục dữ liệu/tác dụng trái policy; đóng hoặc kiểm tra quyền đạt bound, heartbeat không làm mới phiên | SMR-05, 06, 13 |
-| T-SMR-16 | Store mất kết nối, cache quá 5 giây, state/time record sai hoặc config thiếu | Không fallback authenticated/ACTIVE; lỗi có reason/quan sát, không sửa timestamp để kéo dài phiên | SMR-15, 16 |
-| T-SMR-17 | Restore snapshot trước logout/reset; browser còn giữ cookie và account epoch đã thay | Phiên cũ không sống lại; chỉ mở lưu lượng khi bằng chứng state đủ hoặc buộc full reauth theo policy | SMR-14, 18 |
-| T-SMR-18 | Kiểm tra mọi endpoint/kênh được kiểm kê, gồm API phụ, gateway và callback; thay middleware/config | Cùng bất biến được thực thi trong phạm vi; N/A/untested không bị đếm thành đạt | SMR-01, 17 |
-| T-SMR-19 | Request authorize trước logout rồi xử lý chậm; lượt khác chỉ authorize sau cutoff hoặc ghi activity sau revoke | Phân biệt tác dụng đã nhận với authorization mới; không tái kích hoạt phiên hoặc nhận mới bằng timestamp client | SMR-05, 06, 07 |
-| T-SMR-20 | Policy/timeout đổi, triển khai nhiều replica và restore; kiểm tra audit reason cùng artifact/config revision | Quy tắc áp dụng/transition rõ, test biên được chạy lại và bằng chứng đủ tái dựng quyết định không lộ credential | SMR-15, 16, 17, 18 |
+| T-SMR-01 | Valid login, store/policy/state ready, request within time and permissions | New profile-compliant ID issued, binding persisted, valid op succeeds, audit leaks no token | SMR-01, 02, 03, 17 |
+| T-SMR-02 | Client sets ID pre-login, sends well-formed unissued ID, or passes session ID in query | No session auto-created from input; login prevents fixation; query fallback unused | SMR-02, 04 |
+| T-SMR-03 | Login/step-up/privilege transition requires rotation; keep old token and send concurrent requests | New binding matches subject/proof; old ID cannot authorize out of contract or revive via delayed activity | SMR-04, 08, 14 |
+| T-SMR-04 | Inspect cookies via browser/proxy, host/path, HTTPS, duplicate cookies, response caches, and URLs/logs | Flags/scope match profile; unambiguous parsing; zero credentials in prohibited channels | SMR-03, 09, 10 |
+| T-SMR-05 | Session without extending activity; probe just before, at, and just after 20-min idle | Only pre-deadline succeeds; at/after rejected even before row cleanup | SMR-05 |
+| T-SMR-06 | Continuous valid activity; probe before/at/after 8-hr absolute, rotate ID without full reauth | Traffic/rotation do not extend absolute; exact boundary deadline enforces | SMR-04, 05 |
+| T-SMR-07 | Pings, rejected requests, fake client clock; out-of-order activity updates and post-revoke touches | Only allowed activity extends; no backward activity overwrites or reviving expired/revoked sessions | SMR-05, 06, 15 |
+| T-SMR-08 | Commit logout/revoke, replay old token across all apps/gateways with cached ACTIVE | By T0 + 30s, zero out-of-scope new authorizations; cookie deletion not sole proof | SMR-06, 16 |
+| T-SMR-09 | Lock account, reset credential/MFA, remove role; keep valid session then switch tenant/object | Epoch/account state and current permissions apply per policy; session alone grants no other tenant/object access | SMR-07, 14 |
+| T-SMR-10 | Forged/wrong-subject step-up, missing factor, future timestamp, at/after 5 min, or expired session | Sensitive ops blocked; only valid proof works in context and never resets all clocks | SMR-08 |
+| T-SMR-11 | Cross-site state-changing request, missing/wrong CSRF context, disallowed Origin, valid SSO flow | Out-of-contract requests blocked; valid flows work; SameSite/CORS/HttpOnly never replace all defenses | SMR-03, 09, 12 |
+| T-SMR-12 | Inspect session store/backups, logs/debug, session-list/management APIs, other-account user | Zero raw bearer/CSRF secrets in prohibited locations; ownership and management refs scoped properly | SMR-10, 11, 16 |
+| T-SMR-13 | Concurrent logins across replicas near 5 ACTIVE session cap | Profile slot/scope/6th-session-deny rules hold atomically; no cap overflow from races | SMR-11 |
+| T-SMR-14 | For supported profiles: concurrent/replayed refresh, remember-me, unexpired access tokens, local/upstream logout | Matches rotation/family/lifetime/revoke scope; never claim 30s bound if receivers cannot enforce it | SMR-12 |
+| T-SMR-15 | Hold WebSocket/stream open across idle/absolute/revoke and send/receive messages post-cutoff | No out-of-policy data/effects; closes or checks rights within bound; heartbeats do not refresh session | SMR-05, 06, 13 |
+| T-SMR-16 | Store disconnected, cache older than 5s, invalid state/time records, or missing config | Never falls back to authenticated/ACTIVE; errors carry reason/telemetry; timestamps never doctored | SMR-15, 16 |
+| T-SMR-17 | Restore pre-logout/reset snapshot; browser holds cookie while account epoch bumped | Old sessions do not revive; traffic opens only with sufficient state proof or forces full reauth per policy | SMR-14, 18 |
+| T-SMR-18 | Check all inventoried endpoints/channels including side APIs, gateways, callbacks; modify middleware/config | Same invariants enforced in scope; N/A/untested never counted as passing | SMR-01, 17 |
+| T-SMR-19 | Request authorized before logout processes slowly; another attempts auth post-cutoff or writes activity post-revoke | Distinguishes accepted effects from new authorizations; never reactivates session or accepts client timestamps | SMR-05, 06, 07 |
+| T-SMR-20 | Policy/timeouts change, multi-replica deploy and restore; inspect audit reasons and artifact/config revisions | Effective/transition rules clear, boundary tests rerun, evidence suffices to reconstruct decisions without credential leaks | SMR-15, 16, 17, 18 |
 
-### 14.1. Acceptance criteria theo Given–When–Then
+### 14.1. Given–When–Then Acceptance Criteria
 
-**AC-01 — Chống fixation và trường hợp hợp lệ.** Given một ID do client đặt trước login và một tài khoản thử hợp lệ. When xác thực thành công. Then hệ thống cấp ID mới, persist binding đúng chủ thể/auth context và không dùng ID cũ như phiên xác thực mới. Request hợp lệ trong profile/quyền/thời gian phải thành công; hệ thống chặn mọi request không được coi là đạt.
+**AC-01 — Fixation prevention and valid baseline.** Given a client-set pre-login ID and a valid test account. When authentication succeeds. Then the system issues a new ID, persists binding to exact subject/auth context, and rejects using the old ID as the new authenticated session. Valid requests within profile/permissions/time must succeed; blocking all requests is never considered a pass.
 
-**AC-02 — Timeout độc lập và đúng biên.** Given profile idle 20 phút, absolute 8 giờ và nguồn thời gian kiểm soát. When không có hoạt động được phép gia hạn tới idle due. Then tại đúng due bị từ chối. When traffic hợp lệ giữ idle mới nhưng tới absolute due. Then vẫn bị từ chối; rotate ID/ping/client clock không tự cấp thêm lifetime.
+**AC-02 — Independent and exact-boundary timeouts.** Given a 20-minute idle, 8-hour absolute profile, and controlled time source. When no allowed extending activity occurs until idle due. Then at exact due it is rejected. When valid traffic keeps idle fresh up to absolute due. Then it is still rejected; ID rotation/pings/client clocks never grant extra lifetime.
 
-**AC-03 — Logout/revoke thực sự có hiệu lực.** Given token cũ còn được giữ và nhiều app/gateway replica đang có cache. When revoke được commit tại T0. Then chậm nhất T0 + 30 giây không điểm thực thi nào trong phạm vi tạo authorization mới từ phiên bị thu hồi. Bằng chứng gồm state/epoch/cache age, decision time và tác dụng, không chỉ header xóa cookie.
+**AC-03 — Logout/revoke actually takes effect.** Given an old token still held and multiple app/gateway replicas holding caches. When revoke commits at `T0`. Then by `T0 + 30 seconds` no enforcement point in scope grants new authorizations from the revoked session. Evidence includes state/epoch/cache age, decision time, and side effects, not just cookie-clearing headers.
 
-**AC-04 — Phiên hợp lệ không thay quyền/step-up/CSRF.** Given session ACTIVE trong thời gian. When user gọi object/tenant ngoài quyền, thiếu step-up còn mới hoặc gửi request tạo tác dụng thiếu CSRF context bắt buộc. Then không có tác dụng bị cấm. Chỉ proof/context do nguồn được xác minh mới được dùng; field client tự khai không nâng auth strength hay tenant.
+**AC-04 — Valid sessions do not replace permissions/step-up/CSRF.** Given an active session within valid time. When a user accesses out-of-permission objects/tenants, lacks fresh step-up, or submits state-changing requests missing mandatory CSRF context. Then prohibited effects do not occur. Only verified-source proofs/contexts are used; client-asserted fields never raise auth strength or tenant.
 
-**AC-05 — Race và kênh dài giữ bất biến.** Given request/activity update cạnh tranh với revoke và một kết nối đã mở. When phiên mất hiệu lực. Then update trễ không làm ACTIVE trở lại, message/authorization sau cutoff không được phép; tác dụng đã được chấp nhận trước đó được xử lý/đối soát theo hợp đồng riêng, không tuyên bố tự rollback.
+**AC-05 — Races and long channels uphold invariants.** Given activity updates competing with revoke and an already-open connection. When the session loses validity. Then delayed updates do not restore ACTIVE, post-cutoff messages/authorizations fail; previously accepted effects are handled/reconciled under a separate contract without claiming auto-rollback.
 
-**AC-06 — Lỗi và restore không phục hồi quyền cũ.** Given store/time không đủ tin cậy hoặc snapshot trước quyết định thu hồi. When ứng dụng phục hồi. Then không dùng cache quá tuổi/row ACTIVE cũ để cho qua; xác minh lại state hiện hành hoặc yêu cầu full reauth theo policy. Audit liên kết đúng profile/revision và không ghi credential có thể dùng lại.
+**AC-06 — Failures and restores do not restore old privileges.** Given untrusted store/time or a snapshot prior to revocation. When the application recovers. Then stale caches/old ACTIVE rows are never used to allow access; current state is re-verified or full reauth is required per policy. Audits link exact profile/revision and log zero reusable credentials.
 
-### 14.2. Bằng chứng cần lưu
+### 14.2. Evidence to Retain
 
-Lưu profile/policy revision, endpoint/kênh và topology, artifact/config có hiệu lực, trạng thái phiên/account/epoch đã che dữ liệu, fixture time/proof, request/response được lọc, kết quả quyền/tác dụng và timeline revoke/restore.
+Store profile/policy revision, endpoints/channels and topology, effective artifact/config, redacted session/account/epoch states, time/proof fixtures, filtered requests/responses, permission/side-effect outcomes, and revoke/restore timelines.
 
-Với cookie, cần kiểm tra browser thực tế và đường proxy chứ không chỉ một unit test tạo chuỗi header. Với expiry/step-up cần kiểm soát thời gian thay vì ngủ nhiều giờ. Với revoke cần thử mọi điểm quyết định đã cam kết, cache cũ và kết nối dài. Với race cần quan sát state sau cùng và tác dụng thực tế, không chỉ response đầu tiên.
+For cookies, test real browsers and proxy paths rather than just a unit test building header strings. For expiry/step-up, control time instead of sleeping for hours. For revocations, probe all committed decision points, stale caches, and long connections. For races, inspect final state and actual effects rather than just the first response.
 
-## 15. Truy vết và bài tập áp dụng
+## 15. Traceability and Applied Exercise
 
 ```text
-Mục tiêu giữ đúng danh tính/quyền trong thời hạn được phép
-  → SER-xx: đoán/lộ/fixation, timeout sai, revoke trễ, stale role, CSRF, restore sai
-  → SMR-xx: profile + lifecycle + ngưỡng + owner + hành vi lỗi
+Objective of maintaining valid identity/permissions within allowed duration
+  → SER-xx: guessable/leaked/fixated IDs, bad timeouts, late revokes, stale roles, CSRF, bad restores
+  → SMR-xx: profile + lifecycle + thresholds + owners + failure behavior
   → Session middleware/store + account epoch + authorization + browser/proxy
-  → T-SMR-xx và AC-xx
-  → Audit, thu hồi, quản lý phiên và kiểm tra sau phục hồi
+  → T-SMR-xx and AC-xx
+  → Audit, revocation, session management, and post-recovery checks
 ```
 
-| Mục tiêu | Yêu cầu | Kiểm chứng tiêu biểu |
+| Objective | Requirements | Typical Verification |
 | --- | --- | --- |
-| Đúng ID, binding và kênh chuyên chở | SMR-01, 02, 03, 04 | T-SMR-01, 02, 03, 04; AC-01 |
-| Tuổi phiên và activity không bị kéo dài trái policy | SMR-05, 15 | T-SMR-05, 06, 07, 16; AC-02 |
-| Revoke/account state có hiệu lực xuyên topology | SMR-06, 13, 14 | T-SMR-08, 09, 15, 19; AC-03, 05 |
-| Quyền, proof và request context độc lập phiên | SMR-07, 08, 09 | T-SMR-09, 10, 11; AC-04 |
-| Quản lý credential/profile mở rộng an toàn | SMR-10, 11, 12 | T-SMR-12, 13, 14 |
-| Quan sát, coverage và restore có bằng chứng | SMR-16, 17, 18 | T-SMR-16, 17, 18, 20; AC-06 |
+| Valid IDs, binding, and transport channels | SMR-01, 02, 03, 04 | T-SMR-01, 02, 03, 04; AC-01 |
+| Session age and activity cannot be extended out of policy | SMR-05, 15 | T-SMR-05, 06, 07, 16; AC-02 |
+| Revocation/account state effective across topology | SMR-06, 13, 14 | T-SMR-08, 09, 15, 19; AC-03, 05 |
+| Permissions, proofs, and request context decoupled from session | SMR-07, 08, 09 | T-SMR-09, 10, 11; AC-04 |
+| Safe management of extended credentials/profiles | SMR-10, 11, 12 | T-SMR-12, 13, 14 |
+| Observability, coverage, and evidenced restores | SMR-16, 17, 18 | T-SMR-16, 17, 18, 20; AC-06 |
 
-Những lỗi đặc tả thường gặp:
+Common specification mistakes:
 
-- “ID khó đoán nên phiên an toàn”: chưa xét lộ token, fixation, timeout và revoke.
-- “Có HttpOnly là hết XSS”: script trong origin vẫn có thể tạo request theo quyền người dùng.
-- “Xóa cookie là logout mọi nơi”: chưa vô hiệu state, access token hoặc upstream session.
-- “Có traffic là kéo dài phiên”: có thể bỏ mất absolute lifetime và cho heartbeat giữ phiên.
-- “JWT có chữ ký nên biết đã revoke”: chữ ký không tự mang trạng thái thu hồi mới nhất.
-- “Session ACTIVE nên được truy cập tenant client gửi”: thiếu authorization hiện hành.
-- “Restore row ACTIVE là khôi phục đăng nhập”: có thể làm sống quyết định đã bị thu hồi.
-- “Framework mặc định xử lý hết”: cần kiểm tra cấu hình, topology và bằng chứng thực tế.
+- "Unguessable ID means session is secure": ignores token leaks, fixation, timeouts, and revocation.
+- "HttpOnly stops all XSS": scripts in-origin can still issue requests using the user's privileges.
+- "Deleting cookie logs out everywhere": fails to invalidate server state, access tokens, or upstream sessions.
+- "Traffic extends session": may drop absolute lifetime and let heartbeats keep sessions alive.
+- "Signed JWT knows it was revoked": signatures do not automatically carry latest revocation status.
+- "ACTIVE session permits accessing client-sent tenant": lacks current authorization.
+- "Restoring ACTIVE rows restores logins": can resurrect previously revoked decisions.
+- "Framework defaults handle everything": configuration, topology, and actual evidence still need checking.
 
-Một ứng dụng giữ nguyên session ID trước/sau login, chỉ đặt idle timeout trong JavaScript và kéo dài nó bằng ping. Logout chỉ xóa cookie; API gateway cache quyền 15 phút. WebSocket chỉ kiểm tra handshake. Khi reset password, account epoch không đổi. Restore session store lấy lại các row ACTIVE của hôm trước.
+An application keeps the same session ID pre/post login, sets idle timeout only in JavaScript, and extends it via pings. Logout only deletes cookies; the API gateway caches permissions for 15 minutes. WebSockets check only the handshake. Upon password reset, account epoch does not change. Restoring the session store brings back ACTIVE rows from the previous day.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Nêu ít nhất sáu kịch bản rủi ro, tài sản và bất biến bị ảnh hưởng.
-2. Thiết kế profile browser/API, state/time authority và các điểm thực thi.
-3. Viết sáu yêu cầu có ID, owner, ngưỡng, hành vi khi không đạt và bằng chứng.
-4. Đặc tả login rotation, idle/absolute, step-up và activity update cạnh tranh.
-5. Thiết kế logout/revoke bound xuyên replica/gateway/kết nối dài và giải thích giới hạn tác dụng đã được chấp nhận.
-6. Nêu test CSRF, quyền tenant/object, cookie, concurrency, state outage và restore.
-7. Nếu dùng refresh/remember-me/SSO, chỉ rõ credential nào còn hiệu lực sau từng loại logout và điều kiện xác thực lại.
+1. List at least six risk scenarios, affected assets, and broken invariants.
+2. Design browser/API profiles, state/time authority, and enforcement points.
+3. Write six requirements with IDs, owners, thresholds, failure behaviors, and evidence.
+4. Specify login rotation, idle/absolute, step-up, and concurrent activity updates.
+5. Design logout/revoke bounds across replicas/gateways/long connections and explain accepted side-effect limits.
+6. Define tests for CSRF, tenant/object permissions, cookies, concurrency, state outages, and restore.
+7. If using refresh/remember-me/SSO, specify which credentials remain valid after each logout type and reauthentication conditions.
 
-Trước khi chấp nhận đặc tả, kiểm tra:
+Before accepting the specification, check:
 
-- Profile/client/kênh, state/time authority và owner đã rõ chưa?
-- ID, binding/rotation và chuyên chở credential có được kiểm chứng không?
-- Idle/absolute/step-up có anchor, biên và hoạt động được phép rõ không?
-- Logout/revoke/account event có scope, bound, cache policy và test xuyên topology không?
-- Phiên có tách khỏi quyền tenant/object, CSRF và bằng chứng xác thực bổ sung không?
-- Refresh/SSO/remember-me/kênh dài có hợp đồng hoặc N/A có căn cứ không?
-- Race, quota, lỗi store/time và restore có giữ bất biến không?
-- Audit và quản lý phiên có đủ proof mà không lộ bearer credential không?
+- Are profiles/clients/channels, state/time authority, and owners clear?
+- Are IDs, binding/rotation, and credential transport verified?
+- Do idle/absolute/step-up have clear anchors, boundaries, and permitted activities?
+- Do logout/revoke/account events have scope, bounds, cache policies, and cross-topology tests?
+- Are sessions decoupled from tenant/object permissions, CSRF, and supplemental auth proofs?
+- Do refresh/SSO/remember-me/long channels have contracts or justified N/A?
+- Do races, quotas, store/time faults, and restores preserve invariants?
+- Do audits and session management provide sufficient proof without leaking bearer credentials?
 
-Yêu cầu session management đạt mục tiêu khi mọi điểm dùng ngữ cảnh phiên đều kiểm tra đúng điều kiện hiện hành và có bằng chứng về cách quyền được tạo, giới hạn rồi chấm dứt trong cả vận hành bình thường lẫn sự cố.
+Session management requirements meet their goal when every point consuming session context checks exact current conditions and has evidence showing how access is created, bounded, and terminated in both normal operations and incidents.

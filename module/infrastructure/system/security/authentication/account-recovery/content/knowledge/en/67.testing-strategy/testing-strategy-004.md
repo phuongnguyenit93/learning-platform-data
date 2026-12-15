@@ -1,197 +1,197 @@
-# Recovery browser tests — Kiểm thử luồng khôi phục tài khoản trên trình duyệt
+# Recovery browser tests
 
-## 1. Mục tiêu của kiểm thử trình duyệt trong account recovery
+## 1. Purpose of browser testing in account recovery
 
-Một luồng khôi phục tài khoản có thể vượt qua kiểm thử API nhưng vẫn thất bại khi người dùng mở thư trên thiết bị khác, quay lại tab cũ hoặc tiếp tục sau khi mạng gián đoạn. Trình duyệt giữ cookie, lịch sử điều hướng, bộ nhớ ứng dụng và trạng thái biểu mẫu; các thành phần này quyết định người dùng thực sự đi qua ranh giới xác thực như thế nào.
+An account recovery flow can pass API tests and still fail when a user opens an email on a different device, returns to an old tab, or resumes after a network interruption. Browsers hold cookies, navigation history, application storage, and form state; these components determine how users actually cross authentication boundaries.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, recovery browser tests kiểm tra hành trình khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Đích kiểm tra là khả năng lấy lại quyền truy cập theo chính sách, đồng thời ngăn một bằng chứng khôi phục bị sử dụng để chiếm đoạt tài khoản.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, recovery browser tests verify recovery journeys for lost passwords, MFA, passkeys, or authentication devices. The test goal is the ability to regain access according to policy while preventing recovery evidence from being used to take over an account.
 
-Bài học tập trung vào cách xây dựng kịch bản, cô lập trình duyệt, chuẩn bị dữ liệu, thiết kế assertion và vận hành bộ kiểm thử. Ví dụ Java dùng Playwright để minh họa; đường dẫn, test ID và giao diện fixture là hợp đồng của ứng dụng mẫu, cần được ánh xạ sang ứng dụng đang kiểm thử.
+This lesson focuses on building scenarios, isolating browsers, preparing data, designing assertions, and operating the test suite. Java examples use Playwright for illustration; routes, test IDs, and fixture interfaces represent the sample application's contract and must be mapped to the application under test.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển chính sách recovery thành những hành trình trình duyệt có kết quả quan sát được.
-- Phân biệt bằng chứng từ giao diện với bằng chứng từ máy chủ.
-- Kiểm tra token hết hạn, dùng lại liên kết, nhiều tab, nhiều thiết bị và session cũ.
-- Chọn điểm giả lập phù hợp mà vẫn giữ được giá trị của kiểm thử đầu cuối.
-- Thu thập bằng chứng lỗi mà không làm lộ token, cookie hoặc mật khẩu trong hệ thống CI.
+- Translate recovery policies into browser journeys with observable outcomes.
+- Distinguish UI evidence from server-side evidence.
+- Test expired tokens, link reuse, multiple tabs, multiple devices, and old sessions.
+- Choose appropriate mock points while preserving end-to-end test value.
+- Collect failure evidence without exposing tokens, cookies, or passwords in CI systems.
 
-Một mốc tham chiếu cho nhánh quên mật khẩu là thông báo yêu cầu nhất quán, token có thời hạn và chỉ dùng một lần, cùng bước đăng nhập thông thường sau khi đổi mật khẩu. Các nguyên tắc này được trình bày trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Các kịch bản bên dưới chuyển chúng thành hợp đồng kiểm thử cụ thể và bổ sung các tình huống riêng của trình duyệt.
+A reference baseline for the forgot-password branch includes consistent request notices, time-limited single-use tokens, and normal login after password change. These principles are presented in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). The scenarios below turn them into concrete test contracts and add browser-specific cases.
 
-## 2. Chọn đúng ranh giới kiểm thử
+## 2. Choosing the right test boundary
 
-### 2.1. Trình duyệt chứng minh được điều gì?
+### 2.1. What can a browser test prove?
 
-Một browser test có thể xác nhận rằng người dùng đi qua màn hình đúng, trình duyệt gửi yêu cầu phù hợp, server trả kết quả theo hợp đồng và tài nguyên được bảo vệ chỉ truy cập được trong trạng thái cho phép. Nó cũng phát hiện các lỗi mà API client đơn giản khó biểu diễn: cookie không được gửi sau chuyển hướng từ thư, tab cũ giữ giao diện đã hết hiệu lực, nút submit bị kích hoạt hai lần hoặc trang được khôi phục từ lịch sử.
+A browser test can confirm that the user navigates through the right screens, the browser sends the proper requests, the server returns contract-compliant outcomes, and protected resources are accessible only in permitted states. It also catches bugs that simple API clients struggle to express: cookies missing after redirecting from email, stale tabs retaining expired UI, double-triggered submit buttons, or pages restored from history.
 
-Tuy vậy, một lần chạy thành công không chứng minh token có đủ entropy, phép cập nhật trong database là nguyên tử, hay mọi session ở mọi vùng triển khai đều đã bị vô hiệu hóa. Những thuộc tính này cần kiểm thử chuyên biệt ở lớp tương ứng. Browser suite nên gọi đúng tên bằng chứng mà nó thu được.
+However, a single passing run does not prove tokens have sufficient entropy, database updates are atomic, or every session in every deployment region has been invalidated. Those properties require specialized tests at their corresponding layers. A browser suite should accurately name the evidence it collects.
 
-| Lớp kiểm thử | Câu hỏi phù hợp | Điều browser test bổ sung |
+| Test layer | Appropriate question | What browser tests add |
 | --- | --- | --- |
-| Unit/domain | Token nào được phép dùng, trạng thái nào cho phép chuyển tiếp? | Người dùng gặp đúng màn hình và hành động được ánh xạ đúng |
-| API/integration | Server kiểm tra purpose, account, tenant, thời hạn và quyền hạn ra sao? | Cookie, điều hướng và form thực tế có đưa người dùng qua đúng nhánh? |
-| Concurrency | Hai yêu cầu đồng thời có thể cùng hoàn tất một recovery không? | Hai tab hoặc hai context hiển thị kết quả sau cạnh tranh như thế nào? |
-| Delivery integration | Nội dung thông điệp, nơi nhận và trạng thái gửi có đúng không? | Liên kết người dùng nhận có mở được hành trình hoàn chỉnh? |
-| Browser end-to-end | Người dùng thực hiện các bước thật với backend thật có thành công đúng chính sách không? | Toàn bộ trải nghiệm và các ranh giới xác thực ở phía trình duyệt |
+| Unit/domain | Which tokens are allowed, which states allow transitions? | Whether users see the right screens and actions map properly |
+| API/integration | How does the server check purpose, account, tenant, lifetime, and permissions? | Whether cookies, navigation, and real forms steer users through the right branch |
+| Concurrency | Can two concurrent requests both complete one recovery? | How two tabs or two contexts display outcomes after contention |
+| Delivery integration | Are message contents, recipients, and delivery states correct? | Whether the link the user receives opens a complete journey |
+| Browser end-to-end | Do real user steps against a real backend succeed per policy? | Full user experience and browser-side authentication boundaries |
 
-Ví dụ, thấy nút “Hoàn tất” bị disable chỉ chứng minh một trạng thái UI. Để kết luận máy chủ từ chối token hết hạn, test phải quan sát một yêu cầu đến backend với token đã hết hạn và kiểm tra không có thay đổi credential. Nếu UI chặn hoàn toàn yêu cầu đó, phần khẳng định về server phải nằm trong API/integration test bổ sung.
+For example, seeing a disabled "Complete" button only proves a UI state. To conclude the server rejects expired tokens, the test must observe a request reaching the backend with an expired token and confirm no credential change occurred. If the UI completely blocks that request, server verification assertions must reside in supplementary API/integration tests.
 
-### 2.2. Giữ lõi bảo mật thật, kiểm soát các phụ thuộc ngoài
+### 2.2. Keep the security core real, control external dependencies
 
-Đối với nhóm end-to-end bảo mật, nên sử dụng backend thực cho phát hành, xác minh và tiêu thụ token; việc đổi credential và kiểm tra session cũng đi qua logic thật. Các dịch vụ gửi thư, SMS hoặc xác minh danh tính bên ngoài có thể dùng sandbox hay adapter kiểm thử được kiểm soát.
+For security end-to-end suites, use a real backend for issuing, verifying, and consuming tokens; credential changes and session checks should also traverse real logic. External email, SMS, or identity verification services can use sandboxes or controlled test adapters.
 
-Một test dùng `route.fulfill()` để giả lập “recovery thành công” chỉ có thể kiểm tra cách frontend hiển thị phản hồi đó. Nó không xác nhận backend đã cập nhật mật khẩu. Tách rõ ca kiểm tra UI khi mất mạng với ca kiểm tra recovery thật để tên test phản ánh đúng phạm vi.
+A test using `route.fulfill()` to mock "recovery succeeded" can only test how the frontend displays that response. It does not confirm the backend updated the password. Keep UI offline-error tests separate from real recovery tests so test names reflect their exact scope.
 
-Không cần mọi lần chạy đều đi qua nhà cung cấp thật. Có thể duy trì một nhóm nhỏ kiểm thử tích hợp nhà cung cấp trong môi trường được phép, trong khi bộ hồi quy thường xuyên sử dụng hộp thư hoặc SMS sink chuyên dụng cho test.
+Not every run needs to traverse real external providers. You can maintain a small provider integration suite in an authorized environment, while regular regression runs use dedicated test mailboxes or SMS sinks.
 
-## 3. Viết hợp đồng hành vi trước khi viết thao tác click
+## 3. Write a behavioral contract before writing click actions
 
-Trước mỗi kịch bản, ghi rõ trạng thái ban đầu, hành động, kết quả công khai và tác động được phép. Tránh các mô tả như “trang chạy bình thường” vì chúng không xác định được lỗi nào phải làm test thất bại.
+Before each scenario, specify initial state, actions, public outcomes, and permitted side effects. Avoid descriptions like "page works normally" because they fail to define which bugs should fail the test.
 
-Ví dụ hợp đồng cho một ứng dụng mẫu:
+Example contract for a sample application:
 
 ```text
-Nhánh: Khôi phục mật khẩu cho tài khoản chỉ dùng mật khẩu
-Trạng thái đầu: tài khoản hoạt động; chưa có recovery đang hoàn tất
-Yêu cầu: gửi email khôi phục qua giao diện công khai
-Phản hồi công khai: thông báo tiếp nhận chung
-Mở liên kết: hiển thị form; chưa thay credential
-Hoàn tất hợp lệ: đổi mật khẩu đúng một lần
-Quyền sau hoàn tất: yêu cầu đăng nhập bình thường
-Liên kết đã hoàn tất: không thể đổi mật khẩu thêm lần nữa
-Session cũ: xử lý theo chính sách đã khai báo cho nhánh này
+Branch: Password recovery for a password-only account
+Initial state: active account; no recovery currently completing
+Request: submit recovery email through public UI
+Public response: generic acceptance message
+Open link: display form; credentials not yet changed
+Valid completion: change password exactly once
+Post-completion permissions: require normal login
+Completed link: cannot change password a second time
+Old sessions: handled per declared policy for this branch
 ```
 
-Đây là một chính sách ví dụ, không phải cấu hình suy đoán của một hệ thống có sẵn. Ứng dụng khác có thể cho người dùng chọn thu hồi session trong nhánh rủi ro thấp, trong khi nhánh nghi bị chiếm đoạt áp dụng thu hồi bắt buộc. Test phải thể hiện lựa chọn đó ngay trong tên hoặc dữ liệu đầu vào.
+This is an illustrative policy, not an assumed configuration of an existing system. Another application might let users choose session revocation in a low-risk branch while enforcing mandatory revocation in a suspected-compromise branch. Tests must reflect that choice directly in their names or inputs.
 
-### 3.1. Mô hình trạng thái cho một recovery attempt
+### 3.1. State model for a recovery attempt
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Requested: Gui yeu cau
-    Requested --> ProofPending: Tiep nhan luong
-    ProofPending --> Ready: Xac minh du bang chung
-    Ready --> Completed: Commit thay doi hop le
-    ProofPending --> Expired: Het han
-    Ready --> Expired: Het han truoc commit
-    ProofPending --> Cancelled: Huy luong
-    Ready --> Cancelled: Huy luong
-    Completed --> Completed: Replay bi tu choi
-    Expired --> Expired: Submit bi tu choi
-    Cancelled --> Cancelled: Submit bi tu choi
+    [*] --> Requested: Submit request
+    Requested --> ProofPending: Accept flow
+    ProofPending --> Ready: Verify sufficient evidence
+    Ready --> Completed: Commit valid change
+    ProofPending --> Expired: Expired
+    Ready --> Expired: Expired before commit
+    ProofPending --> Cancelled: Cancel flow
+    Ready --> Cancelled: Cancel flow
+    Completed --> Completed: Replay rejected
+    Expired --> Expired: Submit rejected
+    Cancelled --> Cancelled: Submit rejected
 ```
 
-Sơ đồ mô tả trạng thái nghiệp vụ phía server. Frontend có thể gộp nhiều trạng thái thành cùng thông báo công khai để giảm lộ thông tin. Test vẫn phân biệt trạng thái bên trong bằng một kênh quan sát kiểm thử chỉ đọc đã được cho phép.
+The diagram depicts server-side business states. The frontend may collapse multiple states into the same public message to reduce information leakage. Tests still distinguish internal states via an authorized read-only test observation channel.
 
-Nếu có thời gian chờ, thêm trạng thái `DelayPending` trước `Ready`. Nếu cần duyệt thủ công, thêm trạng thái tương ứng và fixture tạo quyết định phê duyệt. Không bỏ qua trạng thái chờ chỉ vì đó là bước làm test chạy lâu.
+If there is a waiting period, add a `DelayPending` state before `Ready`. If manual approval is required, add the corresponding state and a fixture creating the approval decision. Never skip a waiting state just because it makes tests run longer.
 
-### 3.2. Quyền của recovery session phải được mô tả riêng
+### 3.2. Recovery session permissions must be described separately
 
-Một cookie dùng để tiếp tục recovery không mặc nhiên là session đăng nhập đầy đủ. Hợp đồng cần chỉ rõ nó được đọc trạng thái nào, được gửi hành động nào và hết hiệu lực khi nào.
+A cookie used to continue recovery is not automatically a full login session. The contract must specify which states it may read, which actions it may submit, and when it expires.
 
-Test một tài nguyên chỉ dành cho người dùng đã đăng nhập bằng chính cookie jar của context recovery. Kết quả mong đợi có thể là `401`, hoặc mã từ chối khác được đặc tả cho ứng dụng. Chỉ kiểm tra URL đang ở trang login sẽ bỏ sót trường hợp API vẫn trả dữ liệu riêng tư.
+Test a resource intended only for logged-in users using the recovery context's cookie jar. The expected outcome might be `401` or another rejection code specified for the application. Checking only that the URL is on the login page misses cases where the API still returns private data.
 
-## 4. Thiết kế môi trường kiểm thử có thể lặp lại
+## 4. Designing a repeatable test environment
 
-### 4.1. Cô lập trình duyệt và dữ liệu server là hai việc khác nhau
+### 4.1. Browser isolation and server data isolation are two separate things
 
-Một browser context sạch giúp tách cookie và storage giữa các vai trò. Playwright hỗ trợ tạo nhiều context trong cùng một browser; khi tích hợp một test runner Java tùy chỉnh, cần chủ động tạo và đóng context theo vòng đời test. Xem [Playwright Java: Isolation](https://playwright.dev/java/docs/browser-contexts).
+A clean browser context separates cookies and storage across roles. Playwright supports creating multiple contexts within one browser; when integrating a custom Java test runner, actively create and close contexts aligned with the test lifecycle. See [Playwright Java: Isolation](https://playwright.dev/java/docs/browser-contexts).
 
-Context mới không tạo tài khoản mới, không xóa token trên server và không đặt lại bộ đếm rate limit. Vì vậy, mỗi test cần namespace dữ liệu riêng, gồm tài khoản, tenant, thư nhận, recovery attempt và các bộ đếm liên quan.
+A new context does not create a new account, clear server-side tokens, or reset rate-limit counters. Therefore, each test needs its own data namespace, including account, tenant, received mail, recovery attempt, and related counters.
 
-| Thành phần | Đơn vị cô lập đề xuất | Lỗi thường gặp nếu dùng chung |
+| Component | Recommended isolation unit | Common bug when shared |
 | --- | --- | --- |
-| Browser context | Một vai trò hoặc một thiết bị trong một test | Session từ test trước làm bỏ qua bước đăng nhập |
-| Tài khoản | Một test, trừ ca cố ý dùng chung | Mật khẩu bị test khác đổi giữa chừng |
-| Recovery attempt | Một hành trình cụ thể | Lấy nhầm liên kết đã bị dùng |
-| Hộp thư/SMS sink | Run ID và địa chỉ nhận riêng | Đọc thông điệp của worker khác |
-| Đồng hồ backend | Test instance hoặc namespace được hỗ trợ | Ca hết hạn làm hỏng tất cả ca đang chạy |
-| Rate-limit state | Đúng khóa và phạm vi của ca kiểm thử | Các worker vô tình khóa nhau |
+| Browser context | One role or one device in one test | Session from previous test bypasses login step |
+| Account | One test, unless intentionally shared | Password modified mid-test by another test |
+| Recovery attempt | One specific journey | Grabbing a link that was already consumed |
+| Mailbox/SMS sink | Dedicated run ID and recipient address | Reading another worker's message |
+| Backend clock | Dedicated test instance or supported namespace | Expiry test breaks all running tests |
+| Rate-limit state | Exact key and scope of test case | Workers inadvertently lock each other out |
 
-Đối với test “hai thiết bị”, tạo hai context. Hai tab trong cùng context phù hợp cho kịch bản chia sẻ cookie; chúng không mô phỏng hai thiết bị độc lập. Nếu kiểm tra chính sách theo IP, hai context trong cùng máy chạy thường vẫn có cùng IP, nên cần hạ tầng mạng kiểm thử tương ứng.
+For "two devices" tests, create two contexts. Two tabs in the same context suit cookie-sharing scenarios; they do not simulate two independent devices. If testing IP-based policies, two contexts on the same runner machine still share an IP, so corresponding network test infrastructure is needed.
 
-### 4.2. Fixture là đường chuẩn bị dữ liệu, không phải lối tắt qua kiểm soát
+### 4.2. Fixtures are for data setup, not bypassing controls
 
-Fixture có thể tạo tài khoản kiểm thử, đọc thông điệp trong mail sink, đặt thời gian kiểm thử hoặc lấy snapshot chỉ đọc. Hành động cần được chứng minh — chẳng hạn gửi yêu cầu và hoàn tất recovery — vẫn đi qua UI cùng backend thật.
+Fixtures can create test accounts, read messages in a mail sink, set test time, or fetch read-only snapshots. The actions under proof—such as submitting a request and completing recovery—must still go through the UI and real backend.
 
-Không xây endpoint công khai nhận `skipVerification=true`. Một test control plane hợp lệ cần tách quyền truy cập, giới hạn môi trường, ràng buộc namespace và không có khả năng thao tác tài khoản thật ngoài phạm vi được cấp.
+Never build a public endpoint accepting `skipVerification=true`. A valid test control plane must isolate access permissions, restrict environments, enforce namespace bindings, and have no ability to manipulate real accounts outside its granted scope.
 
-Cleanup phải chạy cả khi test thất bại. Dọn đúng tài khoản và thông điệp thuộc namespace của test; không reset toàn bộ database hoặc rate limiter của môi trường dùng chung. Nếu cleanup lỗi, báo lỗi riêng để người vận hành thấy dữ liệu tồn dư.
+Cleanup must run even when tests fail. Clean up only accounts and messages belonging to the test's namespace; never reset the entire database or rate limiter in a shared environment. If cleanup fails, report it separately so operators see residual data.
 
-### 4.3. Lấy đúng thông điệp cho đúng yêu cầu
+### 4.3. Fetching the exact message for the exact request
 
-Không chọn “email mới nhất trong toàn hộp thư”. Dùng bộ lọc kết hợp run ID, recipient, purpose và thời điểm phát sinh yêu cầu; nếu hệ thống có correlation ID nội bộ, fixture có thể dùng nó để đối chiếu. Không vì tiện kiểm thử mà đưa account ID hoặc token vào response công khai.
+Never pick "the latest email in the entire mailbox". Use filters combining run ID, recipient, purpose, and request timestamp; if the system has an internal correlation ID, the fixture can use it for matching. Never put account IDs or tokens into public responses just for testing convenience.
 
-Mail sink nên hỗ trợ chờ có giới hạn theo điều kiện. Khi hết thời gian, thông báo “không nhận được thông điệp cho attempt X” với mã đã làm sạch; không in toàn bộ nội dung email ra log.
+The mail sink should support bounded conditional waiting. On timeout, report "no message received for attempt X" with sanitized IDs; never print entire email contents to logs.
 
-Trước khi điều hướng, kiểm tra scheme, origin và path của liên kết theo allowlist kiểm thử. Đây vừa là assertion cho template email, vừa tránh để runner đi theo một liên kết sai môi trường. Không chỉ so sánh chuỗi bằng `startsWith`, vì chuỗi có tiền tố giống hostname hợp lệ chưa bảo đảm cùng origin.
+Before navigating, validate the link's scheme, origin, and path against a test allowlist. This serves both as an email template assertion and prevents the runner from following a link to the wrong environment. Never rely solely on string `startsWith`, because matching a valid hostname prefix does not guarantee the same origin.
 
-## 5. Ma trận kịch bản ưu tiên
+## 5. Priority scenario matrix
 
-Mỗi dòng trong ma trận cần có cả kết quả trình duyệt và điều kiện về server. Mã dưới đây là tên ca gợi ý để truy vết, không phải ID bài học hay metadata cần thêm vào YAML.
+Each row in the matrix needs both browser-side outcomes and server-side conditions. The IDs below are suggested case names for traceability, not lesson IDs or metadata to add to YAML.
 
-| Mã | Kịch bản | Bằng chứng từ trình duyệt | Bằng chứng hoặc giới hạn phía server |
+| ID | Scenario | Browser evidence | Server evidence or constraint |
 | --- | --- | --- | --- |
-| RB-01 | Yêu cầu cho email tồn tại và không tồn tại | Thông báo, cấu trúc phản hồi công khai nhất quán | Không thay credential khi mới yêu cầu |
-| RB-02 | Liên kết hợp lệ, hoàn tất một lần | Form mở được; hiển thị kết quả; đăng nhập mới thành công | Credential đúng account thay đổi đúng một lần |
-| RB-03 | Token hết hạn trước submit | Nhận kết quả hết hạn; có đường bắt đầu lại | Từ chối commit, credential giữ nguyên |
-| RB-04 | Mở lại liên kết đã dùng trong context mới | Thông báo không thể tiếp tục | Không có lần đổi credential thứ hai |
-| RB-05 | Hai tab cùng mở một attempt | Tab còn lại xử lý trạng thái cũ hợp lý | Chỉ một commit theo hợp đồng |
-| RB-06 | Chỉ mở link, chưa xác nhận | Không xuất hiện kết quả hoàn tất | Chưa đổi credential, chưa hoàn tất nghiệp vụ |
-| RB-07 | Refresh, Back, Forward sau hoàn tất | Không thực hiện lại thay đổi từ trang cũ | Yêu cầu lặp không tạo tác động mới |
-| RB-08 | Ngắt mạng hoặc mất response khi submit | Có cách xác định kết quả và tiếp tục an toàn | Không tự suy ra request chưa được xử lý |
-| RB-09 | Liên kết sai account, purpose hoặc tenant | Bị từ chối theo thông báo an toàn | Không cập nhật tài khoản ngoài phạm vi |
-| RB-10 | Context recovery gọi tài nguyên riêng tư | UI không mở quyền đầy đủ | API được bảo vệ vẫn từ chối |
-| RB-11 | Session cũ sau recovery rủi ro cao | Tab cũ bị yêu cầu xác thực khi gọi server | Session/refresh token cũ bị xử lý đúng chính sách |
-| RB-12 | Mất MFA hoặc passkey | Đi qua nhánh bằng chứng và đăng ký lại phù hợp | Không hạ yêu cầu xác minh vì chọn fallback |
-| RB-13 | Cooldown hoặc giới hạn yêu cầu | Nút và thông báo phản ánh trạng thái thật | Mở context mới không vượt kiểm soát theo account |
-| RB-14 | Điều hướng từ email trên thiết bị khác | Không lặp chuyển hướng hoặc mất tiến trình vô cớ | Bằng chứng được ràng buộc theo thiết kế đã công bố |
-| RB-15 | Recovery bị hủy khi tab đang mở | Tab cũ nhận trạng thái không thể tiếp tục | Không commit sau khi cancellation có hiệu lực |
+| RB-01 | Request for existing and non-existing email | Consistent message and public response structure | No credential change upon initial request |
+| RB-02 | Valid link, single completion | Form opens; outcome shown; new login succeeds | Target account credential changes exactly once |
+| RB-03 | Token expires before submit | Expired outcome shown; restart path available | Commit rejected; credentials unchanged |
+| RB-04 | Reopen used link in new context | Message indicating unable to proceed | No second credential change |
+| RB-05 | Two tabs open the same attempt | Second tab handles stale state sensibly | Only one commit per contract |
+| RB-06 | Open link only, do not confirm | No completion outcome displayed | Credentials unchanged, business flow incomplete |
+| RB-07 | Refresh, Back, Forward after completion | Old page does not re-execute change | Repeated requests create no new effect |
+| RB-08 | Network drop or lost response on submit | Way to determine outcome and continue safely | Do not assume request went unprocessed |
+| RB-09 | Link for wrong account, purpose, or tenant | Rejected with safe message | Out-of-scope accounts untouched |
+| RB-10 | Recovery context calls private resource | UI does not unlock full permissions | Protected API still rejects |
+| RB-11 | Old session after high-risk recovery | Old tab prompted to authenticate when calling server | Old session/refresh token handled per policy |
+| RB-12 | Lost MFA or passkey | Traverses appropriate evidence and re-enrollment branch | Verification requirements not lowered via fallback |
+| RB-13 | Cooldown or request rate limit | Buttons and notices reflect real state | New context does not bypass account-level control |
+| RB-14 | Navigate from email on a different device | No redirect loops or unjustified progress loss | Evidence bound per published design |
+| RB-15 | Recovery cancelled while tab is open | Old tab receives unable-to-continue state | No commit after cancellation takes effect |
 
-Không cần nhân toàn bộ ma trận với mọi browser ngay từ đầu. Ưu tiên nhóm cốt lõi trên các engine được hỗ trợ, rồi bổ sung các ca liên quan điều hướng, cookie, lịch sử và thiết bị theo rủi ro thực tế.
+You do not need to multiply the entire matrix across every browser right away. Prioritize the core set on supported engines, then add navigation, cookie, history, and device cases according to actual risk.
 
-## 6. Assertion cần có kết quả độc lập
+## 6. Assertions require independent outcomes
 
-Một test mạnh thường có ba điểm kiểm tra: người dùng thấy gì, server chấp nhận hay từ chối gì, và trạng thái nghiệp vụ thay đổi ra sao. Các điểm này phải đủ độc lập để tránh tình huống UI và response cùng báo thành công dù dữ liệu không được cập nhật.
+A strong test typically has three checkpoints: what the user sees, what the server accepts or rejects, and how business state changes. These points must be independent enough to avoid situations where UI and response both report success even though data was never updated.
 
-### 6.1. Kết quả tích cực
+### 6.1. Positive outcomes
 
-Sau khi đổi mật khẩu thành công, dùng context sạch đăng nhập bằng mật khẩu mới. Với tài khoản chỉ có mật khẩu trong ứng dụng mẫu, mật khẩu cũ phải bị từ chối. Nếu tài khoản còn MFA, đăng nhập bằng mật khẩu mới có thể dừng ở challenge tiếp theo; lúc đó cần xác nhận challenge đúng thay vì đòi dashboard xuất hiện.
+After a successful password change, use a clean context to log in with the new password. For a password-only account in the sample application, the old password must be rejected. If the account still has MFA, logging in with the new password may stop at the next challenge; in that case, verify the right challenge rather than demanding the dashboard appear.
 
-Snapshot kiểm thử có thể trả `credentialRevision` hoặc số lần chuyển trạng thái, nhưng không nên trả password hash, token plaintext hay dữ liệu nhận dạng không cần thiết. Đối chiếu revision cho biết có cập nhật; đăng nhập qua đường công khai cho biết credential mới thực sự dùng được.
+Test snapshots can return `credentialRevision` or state transition counts, but should not return password hashes, plaintext tokens, or unnecessary identifying data. Comparing revisions shows an update happened; logging in via the public path proves the new credential actually works.
 
-### 6.2. Kết quả phủ định
+### 6.2. Negative outcomes
 
-Với token không hợp lệ, kiểm tra kết quả từ chối và credential revision không đổi. Không kết luận “an toàn” chỉ vì hộp thoại lỗi xuất hiện: backend có thể đã đổi mật khẩu nhưng frontend xử lý lỗi parse response.
+For invalid tokens, verify the rejection outcome and that the credential revision did not change. Never conclude "secure" just because an error dialog appeared: the backend could have changed the password while the frontend hit a response parsing error.
 
-Với tác động bất đồng bộ, snapshot phải là phép đọc có tính nhất quán phù hợp hoặc một phép chờ điều kiện có deadline. Đọc ngay một replica chậm và thấy dữ liệu cũ không chứng minh không có thay đổi. Khi đặc tả có thời gian lan truyền, ghi rõ thời hạn mà test phải quan sát được trạng thái cuối.
+For asynchronous effects, snapshots must use an appropriately consistent read or a bounded conditional wait. Immediately reading a lagging replica and seeing stale data does not prove no change occurred. When the specification defines a propagation window, state the deadline within which tests must observe the final state.
 
-### 6.3. Đồng bộ bằng điều kiện có ý nghĩa
+### 6.3. Synchronizing on meaningful conditions
 
-Chờ một response cụ thể quanh thao tác submit, rồi chờ trạng thái UI mong đợi. Lọc response bằng method và endpoint; trong trang có nhiều request, đừng dùng điều kiện chung như “response bất kỳ có mã 200”. API chờ sự kiện được mô tả trong [Playwright Java: Network](https://playwright.dev/java/docs/network).
+Wait for a specific response around the submit action, then wait for the expected UI state. Filter responses by method and endpoint; on pages with multiple requests, do not use generic conditions like "any response with status 200". Event-waiting APIs are documented in [Playwright Java: Network](https://playwright.dev/java/docs/network).
 
-Assertion cho phần tử nên dùng locator ổn định và cơ chế chờ tự động. [Playwright Java: Assertions](https://playwright.dev/java/docs/test-assertions) mô tả các assertion thử lại điều kiện trong thời gian giới hạn. Điều này không thay thế việc xác định đúng điều kiện hoàn tất nghiệp vụ.
+Element assertions should use stable locators and auto-retrying mechanisms. [Playwright Java: Assertions](https://playwright.dev/java/docs/test-assertions) describes assertions that retry conditions within a bounded timeout. This does not replace defining the right business completion condition.
 
-Tránh `Thread.sleep(5000)` để đợi thư hoặc đổi trang. Một độ trễ cố định làm ca nhanh chạy chậm, nhưng vẫn có thể quá ngắn khi CI quá tải. Cũng không nên chờ “network idle” như bằng chứng duy nhất nếu ứng dụng có telemetry hoặc kết nối nền.
+Avoid `Thread.sleep(5000)` to wait for emails or page transitions. Fixed delays slow down fast cases while still being too short when CI is overloaded. Nor should you wait for "network idle" as sole proof if the application has telemetry or background connections.
 
-## 7. Ví dụ Java: kiểm thử đổi mật khẩu và token hết hạn
+## 7. Java example: testing password change and token expiration
 
-### 7.1. Hợp đồng của ứng dụng mẫu
+### 7.1. Sample application contract
 
-Ví dụ dùng JUnit Jupiter và Playwright Java. Bộ kiểm thử là một lớp abstract để dự án cung cấp adapter fixture cùng base URL. Nó không giả định repository đã có endpoint hoặc lớp triển khai tương ứng.
+This example uses JUnit Jupiter and Playwright Java. The test suite is an abstract class so the project supplies a fixture adapter and base URL. It does not assume the repository already contains corresponding endpoints or implementation classes.
 
-Hợp đồng UI của ví dụ:
+Example UI contract:
 
-- `/account-recovery` có các test ID `recovery-email`, `recovery-request-submit`, `recovery-request-status`.
-- Liên kết từ mail sink mở form có `new-password`, `confirm-password`, `recovery-complete-submit`.
-- Submit form gửi `POST /api/account-recovery/complete`; thành công trả `200`, hết hạn trả `410`.
-- Kết quả lần lượt hiển thị `recovery-complete` hoặc `recovery-unavailable`.
-- `/login` có `login-email`, `login-password`, `login-submit`, `login-success`, `login-error`.
-- `GET /api/private-marker` trả `401` cho context chưa có session đăng nhập đầy đủ.
+- `/account-recovery` has test IDs `recovery-email`, `recovery-request-submit`, `recovery-request-status`.
+- The link from the mail sink opens a form with `new-password`, `confirm-password`, `recovery-complete-submit`.
+- Submitting the form sends `POST /api/account-recovery/complete`; success returns `200`, expired returns `410`.
+- Outcomes display `recovery-complete` or `recovery-unavailable` respectively.
+- `/login` has `login-email`, `login-password`, `login-submit`, `login-success`, `login-error`.
+- `GET /api/private-marker` returns `401` for contexts without a full login session.
 
-Mã `410`, tên test ID và revision tăng một là lựa chọn của ứng dụng mẫu. Với hệ thống trả cùng một mã cho nhiều loại token không hợp lệ, adapter và assertion cần theo hợp đồng đó; không thêm chi tiết lỗi công khai chỉ để test dễ phân biệt.
+The `410` status code, test ID names, and increment-by-one revision are choices of the sample application. For systems returning the same code across multiple invalid token types, adapters and assertions must follow that contract; never add public error details solely so tests can distinguish them easily.
 
-### 7.2. Lớp kiểm thử và ranh giới fixture
+### 7.2. Test class and fixture boundary
 
 ```java
 import com.microsoft.playwright.Browser;
@@ -237,10 +237,10 @@ abstract class RecoveryBrowserContractTest {
         void close();
     }
 
-    // URL không có dấu / ở cuối, dùng HTTPS trong môi trường kiểm thử.
+    // URL without trailing slash, using HTTPS in the test environment.
     protected abstract String baseUrl();
 
-    // Mỗi lần gọi tạo namespace riêng; không trả fixture singleton dùng chung.
+    // Each call creates an isolated namespace; do not return a shared singleton fixture.
     protected abstract RecoveryFixture openFixture();
 
     private Playwright playwright;
@@ -278,7 +278,7 @@ abstract class RecoveryBrowserContractTest {
         page.getByTestId("recovery-email").fill(account.email());
         page.getByTestId("recovery-request-submit").click();
         assertThat(page.getByTestId("recovery-request-status"))
-                .hasText("Nếu thông tin phù hợp, hướng dẫn sẽ được gửi.");
+                .hasText("If the information matches, instructions will be sent.");
 
         return fixture.awaitMessageFor(account, Duration.ofSeconds(10));
     }
@@ -339,7 +339,7 @@ abstract class RecoveryBrowserContractTest {
         assertEquals(before + 1, fixture.credentialRevision(account),
                 "Expected one credential update");
 
-        // APIRequestContext này dùng cookie jar của context recovery.
+        // This APIRequestContext uses the recovery context's cookie jar.
         var privateResponse = recoveryPage.context().request()
                 .get(baseUrl() + "/api/private-marker");
         try {
@@ -372,8 +372,8 @@ abstract class RecoveryBrowserContractTest {
         openRecovery(recoveryPage, ticket);
         assertThat(recoveryPage.getByTestId("new-password")).isVisible();
 
-        // Điều khiển clock của backend thuộc riêng test này.
-        // Không chỉnh đồng hồ hệ điều hành hoặc đồng hồ mọi worker.
+        // Control the backend clock scoped specifically to this test.
+        // Do not alter the OS clock or the clock for all workers.
         fixture.advanceServerClockPastExpiry(ticket);
 
         Response result = complete(recoveryPage, fixture.newPassword());
@@ -388,155 +388,155 @@ abstract class RecoveryBrowserContractTest {
 }
 ```
 
-Để dùng lớp này, dự án cần một subclass cụ thể cung cấp `baseUrl()` và `openFixture()`, các dependency JUnit/Playwright, browser runtime và ứng dụng mẫu đúng hợp đồng. Đoạn mã không tự cài môi trường, không triển khai fixture và chưa đại diện cho một bộ test có thể chạy nguyên trạng trên mọi repository.
+To use this class, projects need a concrete subclass providing `baseUrl()` and `openFixture()`, JUnit/Playwright dependencies, a browser runtime, and a sample application matching the contract. The code snippet does not set up the environment itself, implement the fixture, or represent a test suite runnable out of the box on any repository.
 
-Adapter fixture phải bảo đảm `newPassword()` tạo giá trị hợp lệ và khác mật khẩu ban đầu; `credentialRevision()` đọc trạng thái đã commit theo hợp đồng nhất quán; `awaitMessageFor()` chọn đúng thông điệp trong namespace hiện tại. Không in đối tượng chứa secret trong `toString()` hoặc thông báo assertion.
+The fixture adapter must ensure `newPassword()` produces a valid value distinct from the initial password; `credentialRevision()` reads committed state under a consistent contract; and `awaitMessageFor()` selects the right message within the current namespace. Never print objects containing secrets in `toString()` or assertion messages.
 
-Ca replay ở đây kiểm tra mở lại link sau hoàn tất. Nó chưa chứng minh request commit cũ, nếu được gửi lại trực tiếp, luôn bị từ chối. Bổ sung API test phát lại request theo đúng cơ chế proof/grant của hệ thống, hoặc ca browser có hai form đã mở trước commit nếu muốn kiểm tra hành vi giao diện đó.
+The replay case here checks reopening the link after completion. It does not prove that an old commit request, if replayed directly, is always rejected. Supplement this with API tests replaying the request per the system's proof/grant mechanism, or a browser case with two forms opened before commit if you want to test that UI behavior.
 
-Ca hết hạn cố ý mở form trước khi chuyển clock backend. Nó giả định trang mẫu không tự đóng form ngay khi server clock thay đổi. Nếu ứng dụng chủ động cập nhật trạng thái và ngăn submit, hãy giữ assertion UI tương ứng, rồi kiểm tra server bằng ca API riêng; không sửa production UI để ép browser test gửi request.
+The expiration case intentionally opens the form before advancing the backend clock. It assumes the sample page does not automatically close the form immediately when the server clock changes. If the application proactively updates state and prevents submission, keep the corresponding UI assertion and test the server via a separate API case; never alter production UI to force a browser test to send a request.
 
-## 8. Hết hạn, cooldown và thời gian chờ
+## 8. Expiration, cooldown, and waiting periods
 
-Trong recovery có ít nhất ba nguồn thời gian: clock backend để quyết định hiệu lực, clock JavaScript để hiển thị countdown, và thời gian của hệ thống gửi thông điệp. Dịch một nguồn không có nghĩa hai nguồn còn lại cũng thay đổi.
+Recovery involves at least three time sources: the backend clock deciding validity, the JavaScript clock displaying countdowns, and the messaging system's clock. Shifting one source does not mean the other two also change.
 
-Playwright cung cấp clock cho môi trường trang, tác động đến các API thời gian phía trình duyệt; tài liệu mô tả phạm vi này tại [Playwright Java: Clock](https://playwright.dev/java/docs/clock). Nó không tự dịch `java.time.Clock` trong service đang chạy trên server.
+Playwright provides a clock for the page environment, affecting browser-side time APIs; documentation describes this scope at [Playwright Java: Clock](https://playwright.dev/java/docs/clock). It does not automatically shift `java.time.Clock` inside a running server service.
 
-Chia các phép thử thời gian thành các mục đích rõ ràng:
+Split time tests into clear objectives:
 
-1. **Backend expiry:** phát hành token, dịch clock backend trong phạm vi test qua hạn, gửi yêu cầu và xác nhận server từ chối.
-2. **Countdown UI:** kiểm soát clock trang và xác nhận thông báo hoặc nút đổi trạng thái theo dữ liệu thời hạn.
-3. **Sai lệch client/server:** giữ countdown client còn hiệu lực nhưng làm backend hết hạn; UI phải xử lý phản hồi mới đúng.
-4. **Cooldown:** xác nhận khi client mở lại trang hoặc tạo context mới, server vẫn áp dụng giới hạn thuộc đúng account/attempt.
-5. **Delay có quyền hủy:** trong lúc chờ, người dùng hủy qua kênh được phép; form cũ không thể hoàn tất sau đó.
+1. **Backend expiry:** issue token, advance test-scoped backend clock past expiry, submit request, and confirm server rejection.
+2. **Countdown UI:** control the page clock and confirm notices or buttons change state per expiration data.
+3. **Client/server skew:** keep client countdown valid while expiring the backend; UI must handle the new response properly.
+4. **Cooldown:** confirm that when the client reopens the page or creates a new context, the server still enforces limits for the right account/attempt.
+5. **Cancellable delay:** during the wait, user cancels through an allowed channel; the old form cannot complete afterward.
 
-Chọn các điểm biên theo độ chính xác mà hệ thống hỗ trợ. Ví dụ, nếu đặc tả là `now < expiresAt` thì test integration kiểm tra trước hạn, đúng hạn và sau hạn. Browser test có thể lấy thời điểm đủ cách xa biên để kiểm tra hành trình ổn định, thay vì phụ thuộc độ trễ mạng vài mili giây.
+Pick boundary points matching the precision the system supports. For instance, if the specification is `now < expiresAt`, integration tests check before deadline, at deadline, and after deadline. Browser tests can choose timestamps far enough from the boundary to test a stable journey instead of relying on a few milliseconds of network latency.
 
-Nếu dùng Redis TTL thực nhưng clock Java được giả lập, token store vẫn có thể hết hạn theo đồng hồ khác. Thiết kế fixture phải nêu rõ thành phần nào được điều khiển; dùng instance riêng hoặc cơ chế expiry test tương ứng để tránh một ca có hai khái niệm “hết hạn” mâu thuẫn.
+If real Redis TTLs are used while the Java clock is mocked, the token store can still expire under a different clock. Fixture design must specify which components are controlled; use dedicated instances or matching test expiry mechanisms to avoid one test having two conflicting concepts of "expired".
 
-## 9. Nhiều tab, nhiều thiết bị và liên kết mở sớm
+## 9. Multiple tabs, multiple devices, and prematurely opened links
 
-### 9.1. Hai form hợp lệ cùng tồn tại
+### 9.1. Two valid forms coexisting
 
-Mở cùng một attempt vào hai tab trước khi hoàn tất. Tab thứ nhất đổi credential thành công; tab thứ hai vẫn có thể giữ form trong DOM. Khi người dùng submit ở tab thứ hai, server phải đưa ra kết quả theo quy tắc dùng một lần, và UI phải hướng dẫn bắt đầu lại hoặc kiểm tra trạng thái.
+Open the same attempt in two tabs before completion. The first tab succeeds in changing credentials; the second tab may still hold the form in its DOM. When the user submits in the second tab, the server must return an outcome per the single-use rule, and the UI must guide the user to start over or check status.
 
-Tạo biến thể hai context nếu muốn tách cookie. Một số hệ thống đổi bearer token thành recovery grant ràng buộc context ngay khi mở link. Khi đó lần mở thứ hai có thể bị từ chối từ đầu. Đây là hành vi cần được đặc tả, không nên mặc định mọi thiết kế đều cho phép hai form mở cùng lúc.
+Create a two-context variant if you want to separate cookies. Some systems exchange a bearer token for a context-bound recovery grant as soon as the link is opened. In that case, the second open may be rejected upfront. This behavior must be specified rather than assuming every design allows two forms open simultaneously.
 
-Nếu mục tiêu là kiểm tra race, hai lần `click()` tuần tự không tạo bằng chứng cạnh tranh thực sự. Sử dụng kiểm thử concurrency ở backend với điểm đồng bộ rõ ràng; browser test chỉ bổ sung trải nghiệm của hai bên sau khi một bên thắng. Với Playwright Java, tránh dùng nhiều thread thao tác chung các đối tượng Playwright không có cơ chế điều phối phù hợp; tách runner khi cần song song.
+If the goal is to test races, two sequential `click()` calls do not create real contention evidence. Use backend concurrency tests with clear synchronization points; browser tests only supplement the experience of both sides after one wins. With Playwright Java, avoid multiple threads manipulating shared Playwright objects without proper coordination; separate runners when parallelism is needed.
 
-### 9.2. Mở lại trên thiết bị khác
+### 9.2. Reopening on a different device
 
-Luồng thực tế thường là gửi yêu cầu trên máy tính nhưng mở thư trên điện thoại. Test cần ghi nhận thiết kế có cho chuyển thiết bị hay yêu cầu một bước liên kết bổ sung. Nếu có browser binding, thông báo phải giải thích cách tiếp tục thay vì tạo vòng lặp không có lối ra.
+A common real-world flow is submitting a request on a desktop computer and opening the email on a phone. Tests must document whether the design allows cross-device handoff or requires an additional linking step. If browser binding exists, messages must explain how to proceed rather than creating a dead-end loop.
 
-Không dùng storage state của thiết bị đầu cho context thứ hai trừ khi kịch bản cố ý kiểm tra cùng session. Làm vậy sẽ vô tình xóa ranh giới mà test đang muốn kiểm tra.
+Do not reuse the first device's storage state for the second context unless the scenario intentionally tests the same session. Doing so would accidentally erase the very boundary the test aims to check.
 
-### 9.3. Link scanner, refresh và lịch sử
+### 9.3. Link scanners, refreshes, and history
 
-Đối với hành động thay credential, việc một công cụ quét liên kết mở URL bằng GET chưa nên tự hoàn tất nghiệp vụ. Test có thể mô phỏng một lần mở link trước người dùng, rồi quan sát xem người dùng còn cách hợp lệ để tiếp tục hay nhận liên kết mới không.
+For credential-changing actions, an automated link scanner opening a URL via GET must not automatically complete the business operation. Tests can simulate a link open prior to the user, then observe whether the user still has a valid way to continue or receives a new link.
 
-Phân biệt việc hoàn tất recovery với việc đổi token thành grant giới hạn. Hệ thống có thể thực hiện trao đổi token khi điều hướng để giảm việc lưu secret trên URL; test phải kiểm tra rõ tác động và khả năng phục hồi khi scanner hoặc sai thiết bị là bên mở trước.
+Distinguish completing recovery from exchanging a token for a restricted grant. The system might perform a token exchange on navigation to reduce keeping secrets in URLs; tests must explicitly check the impact and recoverability when a scanner or wrong device opens it first.
 
-Sau thành công, thực hiện refresh, Back và Forward. Trang cũ có thể được khôi phục từ bộ nhớ trình duyệt và còn hiển thị dữ liệu trước đó. Kết quả quan trọng là không xảy ra commit mới và mọi yêu cầu tiếp theo vẫn được kiểm tra quyền hiện tại. Một lần back-navigation không bảo đảm browser engine đã sử dụng back-forward cache; chỉ kết luận về cơ chế cache cụ thể khi test có bằng chứng nó đã được dùng.
+After success, test refresh, Back, and Forward. An old page may be restored from browser memory and still display prior data. The key outcome is that no new commit occurs and all subsequent requests still undergo current authorization checks. A single back-navigation does not guarantee the browser engine used the back-forward cache; only draw conclusions about specific caching mechanisms when the test has evidence it was used.
 
-## 10. Session sau recovery
+## 10. Post-recovery sessions
 
-Để kiểm tra thu hồi session, tạo ít nhất hai context trước sự kiện recovery: context A giữ session đã đăng nhập, context B thực hiện khôi phục. Sau khi B hoàn tất, A phải thực hiện một hành động có gọi tài nguyên riêng tư thật. Không chỉ xem dashboard cũ còn trên màn hình hay không.
+To test session revocation, create at least two contexts before the recovery event: context A holds a logged-in session, context B performs recovery. After B completes, A must perform an action calling a real private resource. Do not merely check whether the old dashboard is still visible on screen.
 
-Đối với nhánh chính sách thu hồi bắt buộc, có thể dùng chuỗi kiểm tra sau:
+For a mandatory-revocation policy branch, you can use the following check sequence:
 
 ```text
-Given A đã đăng nhập và đọc được một marker riêng tư của tài khoản test
-And B mở recovery của chính tài khoản đó bằng context độc lập
-When B hoàn tất recovery thuộc nhánh phải thu hồi session
-Then A gọi lại tài nguyên riêng tư và bị từ chối trong thời hạn quy định
-And refresh credential cũ, nếu có, không tạo session mới trái chính sách
-And B chỉ nhận quyền tiếp theo đúng trạng thái xác minh hiện tại
+Given A is logged in and can read a private marker of the test account
+And B opens recovery for that same account in an independent context
+When B completes recovery belonging to a branch requiring session revocation
+Then A calls the private resource again and is rejected within the specified window
+And old refresh credentials, if any, do not mint new sessions violating policy
+And B receives only subsequent permissions matching current verification state
 ```
 
-Đổi cookie ở context B không tự chứng minh context A đã mất quyền. Ngược lại, cookie của A còn tồn tại cũng không chứng minh session còn hiệu lực: server có thể đã thu hồi nó. Phải quan sát kết quả xác thực từ server.
+Changing cookies in context B does not by itself prove context A lost access. Conversely, A's cookie still existing does not prove the session remains valid: the server may have revoked it. You must observe authentication results from the server.
 
-Nếu ứng dụng dùng access token tự chứa có cửa sổ hiệu lực còn lại, viết rõ thời hạn thu hồi và cơ chế kiểm tra tài nguyên nhạy cảm. Không áp một assertion “mọi request lập tức 401” cho kiến trúc không có cam kết đó; nếu rủi ro của recovery yêu cầu thu hồi nhanh hơn, đây là vấn đề thiết kế cần được phát hiện, không phải lý do tăng timeout tùy ý. Những cơ chế hết hạn và vô hiệu hóa session được phân tích trong [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+If the application uses self-contained access tokens with a remaining validity window, state the revocation window and sensitive-resource check mechanism explicitly. Do not apply an "every request immediately returns 401" assertion to an architecture without that guarantee; if recovery risk requires faster revocation, that is a design issue to uncover, not a reason to raise timeouts arbitrarily. Session expiration and invalidation mechanisms are analyzed in [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-## 11. Mở rộng sang MFA, passkey và mất thiết bị
+## 11. Extending to MFA, passkeys, and lost devices
 
-Đổi mật khẩu không đồng nghĩa đã khôi phục MFA hay passkey. Browser suite cần có fixture mô tả phương thức xác thực ban đầu và nhánh recovery được phép. Không tạo tài khoản chỉ có mật khẩu rồi dùng kết quả đó để kết luận nhánh mất MFA cũng an toàn.
+Changing a password is not equivalent to recovering MFA or passkeys. Browser suites need fixtures describing initial authentication methods and permitted recovery branches. Never create a password-only account and use that result to conclude the lost-MFA branch is also secure.
 
-| Tình trạng | Điều cần mô phỏng | Điều cần xác nhận |
+| Situation | What to simulate | What to confirm |
 | --- | --- | --- |
-| Quên mật khẩu, còn MFA | Có yếu tố MFA đang hoạt động | Mật khẩu mới không tự bỏ qua challenge bắt buộc |
-| Mất TOTP, còn recovery code | Mã dự phòng còn hiệu lực | Một mã chỉ dùng theo quy tắc đã định; đăng ký yếu tố mới đúng quyền |
-| Mất passkey duy nhất | Không có credential phù hợp trên authenticator test | Có hướng recovery được phê duyệt; hủy thao tác không tạo đăng nhập |
-| Mất một thiết bị, còn thiết bị khác | Hai context và bằng chứng của thiết bị còn lại | Xác nhận đúng giao dịch, không mở quyền cho attempt khác |
-| Nghi bị chiếm đoạt | Session cũ và phương thức bị đánh dấu compromise | Phương thức nguy hiểm cùng session cũ bị xử lý theo chính sách |
+| Forgot password, still has MFA | Active MFA factor present | New password does not automatically bypass mandatory challenge |
+| Lost TOTP, still has recovery code | Valid backup code | One code is usable only per defined rule; registering new factor requires proper authority |
+| Lost sole passkey | No matching credential on test authenticator | Approved recovery path exists; cancelling does not create a login |
+| Lost one device, still has another | Two contexts and evidence from remaining device | Confirms the right transaction; does not unlock another attempt |
+| Suspected compromise | Old session and method flagged compromised | At-risk methods and old sessions handled per policy |
 
-Việc đặt lại MFA là một nhánh nhạy cảm riêng. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) nêu các lựa chọn recovery và lưu ý đối với việc thay yếu tố xác thực. Browser tests cần xác nhận luồng triển khai thực tế yêu cầu đúng bằng chứng cho nhánh đã chọn.
+Resetting MFA is a distinct sensitive branch. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) outlines recovery options and considerations for replacing authentication factors. Browser tests must confirm the actual implementation requires the right evidence for the chosen branch.
 
-Với WebAuthn/passkey, virtual authenticator có ích để kiểm tra đường tích hợp mà công cụ hỗ trợ. Tuy nhiên, nó không thay thế mọi hành vi của hệ điều hành, đồng bộ passkey, thiết bị vật lý hay xác nhận người dùng. Chỉ chạy ma trận đó trên engine và cơ chế automation thực sự hỗ trợ; bổ sung kiểm tra thiết bị thật cho trải nghiệm không thể mô phỏng đáng tin cậy.
+For WebAuthn/passkeys, virtual authenticators are helpful for testing integration paths supported by the tool. However, they do not replace all OS behaviors, passkey syncing, physical devices, or user verification. Run that matrix only on engines and automation mechanisms that actually support it; add real-device testing for experiences that cannot be reliably simulated.
 
-Không giả lập WebAuthn thành công rồi gọi ca đó là kiểm thử mật mã đầu cuối. Có thể dùng mock để kiểm tra màn hình khi người dùng hủy hoặc khi trình duyệt không hỗ trợ, nhưng phải đặt tên đúng phạm vi của ca kiểm tra.
+Never mock WebAuthn success and call that an end-to-end cryptographic test. You can use mocks to test screens when the user cancels or when the browser lacks support, but name the test's scope accurately.
 
-## 12. Chống lạm dụng và tránh lộ tài khoản
+## 12. Anti-abuse and avoiding account enumeration
 
-Với yêu cầu recovery công khai, so sánh email tồn tại và không tồn tại về thông báo, status code, cấu trúc JSON, redirect và các chi tiết mà trình duyệt có thể quan sát. Một trang hiển thị cùng câu chữ nhưng response trả `userExists: true` vẫn làm lộ thông tin.
+For public recovery requests, compare existing and non-existing emails across messages, status codes, JSON structures, redirects, and browser-observable details. A page displaying identical text while the response returns `userExists: true` still leaks information.
 
-Các phản hồi được so sánh phải có cùng điều kiện đầu vào, như trạng thái rate limit và locale. Không so một tài khoản vừa bị giới hạn với một địa chỉ mới rồi kết luận khác biệt đó luôn là account enumeration.
+Compared responses must share identical input conditions, such as rate-limit state and locale. Never compare a just-rate-limited account against a fresh address and conclude the difference is always account enumeration.
 
-Đo thời gian một cặp request trên CI không chứng minh chống suy đoán theo timing. Giữ browser test để phát hiện phân nhánh rõ ràng; nếu cần đánh giá timing, dùng kế hoạch đo chuyên biệt với nhiều mẫu, kiểm soát môi trường và tiêu chí phân tích phù hợp.
+Timing a single pair of requests in CI does not prove timing-enumeration resistance. Keep browser tests to catch obvious branching; if timing evaluation is needed, use a dedicated measurement plan with many samples, controlled environments, and proper statistical criteria.
 
-Đối với rate limit, tạo một cấu hình kiểm thử có ngưỡng nhỏ nhưng giữ cùng logic xử lý. Gửi số yêu cầu có giới hạn, xác nhận trạng thái cooldown và thử lại bằng context sạch. Tài khoản và bộ đếm test phải tách biệt; không dùng lưu lượng lớn hay tài khoản thật để chứng minh kiểm soát này.
+For rate limits, create a test configuration with small thresholds while keeping the same handling logic. Send a bounded number of requests, verify cooldown state, and retry with a clean context. Test accounts and counters must be isolated; never use high traffic or real accounts to prove this control.
 
-Ca CAPTCHA cần dùng chế độ sandbox của nhà cung cấp hoặc adapter kiểm thử được phép. Việc xử lý thử thách thật bằng thủ thuật tự động không phải mục tiêu của hồi quy recovery; giá trị cần kiểm tra là ứng dụng yêu cầu bằng chứng đúng lúc và backend từ chối khi thiếu hoặc sai bằng chứng.
+CAPTCHA tests should use the provider's sandbox mode or an authorized test adapter. Solving real challenges through automated tricks is not the goal of recovery regression; the value to test is that the application prompts for evidence at the right time and the backend rejects when evidence is missing or wrong.
 
-## 13. Gián đoạn mạng và kết quả không xác định
+## 13. Network interruptions and undetermined outcomes
 
-Cần phân biệt hai tình huống thường cùng hiện thành “Lỗi kết nối”:
+Distinguish two situations that often surface identically as "Connection error":
 
-- Yêu cầu chưa tới server: chưa có cơ sở cho rằng credential đã thay đổi.
-- Server đã commit nhưng response không tới trình duyệt: credential có thể đã đổi, token có thể đã hết quyền sử dụng.
+- The request never reached the server: there is no basis to assume credentials changed.
+- The server committed, but the response never reached the browser: credentials may have changed, and the token may already be spent.
 
-Chỉ chặn request ở browser trước khi gửi sẽ mô phỏng tình huống đầu. Để mô phỏng tình huống thứ hai đáng tin cậy, cần proxy hoặc fault hook trong môi trường kiểm thử có điểm dừng sau commit và trước response. Không lấy một timeout bất kỳ làm bằng chứng rằng request đã commit.
+Blocking the request in the browser before sending only simulates the first case. To reliably simulate the second, you need a proxy or fault hook in the test environment with a breakpoint after commit and before response. Never treat an arbitrary timeout as proof that a request committed.
 
-Hành vi UI khi chưa biết kết quả nên đưa người dùng đến bước xác định trạng thái hợp lệ, chẳng hạn thử đăng nhập thông thường hoặc tiếp tục qua cơ chế kiểm tra được thiết kế. Tránh tự động cấp lại toàn bộ quyền hay lặp tác động nhạy cảm vì frontend đoán thao tác trước chưa thành công.
+UI behavior when the outcome is unknown should guide users to a valid status-determination step, such as attempting normal login or continuing via a designed verification mechanism. Avoid automatically re-granting full permissions or repeating sensitive effects because the frontend guessed the prior operation failed.
 
-Nếu hệ thống dùng idempotency key, test cần giữ key cho lần gửi lại cùng hành động và kiểm tra cùng kết quả nghiệp vụ. Idempotency không biến token thành dùng nhiều lần, và không cho phép thay payload để đổi sang mật khẩu khác trong cùng giao dịch. Với thiết kế không có key, kiểm tra quy tắc dùng một lần và hướng dẫn phục hồi kết quả theo hợp đồng hiện có.
+If the system uses idempotency keys, tests should preserve the key when resending the same action and verify the same business outcome. Idempotency does not turn a token into multi-use, and does not allow altering the payload to switch to a different password within the same transaction. For designs without keys, test single-use rules and outcome recovery guidance per existing contracts.
 
-## 14. URL, điều hướng và dữ liệu nhạy cảm
+## 14. URLs, navigation, and sensitive data
 
-Recovery token có thể xuất hiện trong địa chỉ điều hướng ban đầu, form, response hoặc recovery grant. Browser test cần kiểm tra điểm mà ứng dụng dự kiến loại bỏ secret khỏi URL, cùng cách trang xử lý liên kết ra ngoài và các request tài nguyên bên thứ ba.
+Recovery tokens may appear in initial navigation URLs, forms, responses, or recovery grants. Browser tests must verify where the application intends to strip secrets from URLs, as well as how pages handle outbound links and third-party resource requests.
 
-Không kiểm tra `Referrer-Policy` chỉ bằng việc nhìn tên header. Nếu muốn xác nhận secret không đi đến bên nhận khác, dùng một receiver thuộc môi trường kiểm thử và quan sát request nó nhận. Phân biệt kết quả của cùng origin, khác origin và các loại điều hướng theo chính sách ứng dụng.
+Do not verify `Referrer-Policy` merely by inspecting the header name. To confirm secrets do not reach another recipient, use a test-environment receiver and observe the requests it receives. Distinguish same-origin, cross-origin, and navigation types per application policy.
 
-`HttpOnly` ngăn JavaScript của trang đọc cookie, nhưng công cụ automation hoặc trace vẫn có thể thấy dữ liệu liên quan. Browser suite nên kiểm tra cookie bảo mật qua API của context mà không đưa giá trị vào log. Chỉ khẳng định về `Secure` và HTTPS khi môi trường thực sự dùng HTTPS; cấu hình localhost phục vụ phát triển có thể không phản ánh chính sách triển khai.
+`HttpOnly` prevents page JavaScript from reading cookies, but automation tools or traces can still see related data. Browser suites should inspect secure cookies via the context API without writing values to logs. Assert on `Secure` and HTTPS only when the environment genuinely uses HTTPS; local development configurations may not reflect deployment policy.
 
-Các trang recovery còn có thể đưa dữ liệu vào analytics, error reporting hoặc session replay. Khi quan sát network, chỉ giữ endpoint, loại sự kiện và kết quả đã làm sạch. Chặn hoặc sandbox dịch vụ ngoài trong CI theo cấu hình môi trường để tránh gửi dữ liệu kiểm thử ra ngoài ngoài ý muốn; không giả lập các endpoint lõi mà test đang cần chứng minh.
+Recovery pages can also send data to analytics, error reporting, or session replay tools. When observing network traffic, retain only sanitized endpoints, event types, and outcomes. Block or sandbox external services in CI per environment configuration to avoid sending test data outside unintentionally; never mock the core endpoints the test needs to prove.
 
-## 15. Khả năng sử dụng và khác biệt trình duyệt
+## 15. Usability and cross-browser differences
 
-Recovery diễn ra khi người dùng đã mất một phương thức truy cập, nên một UI khó thao tác có thể đẩy họ vào hỗ trợ thủ công hoặc lặp yêu cầu nhiều lần. Các ca trình duyệt nên kiểm tra nhập và xác nhận mật khẩu bằng bàn phím, focus sau validation, nhãn trường, thông báo lỗi và cách bắt đầu lại khi token không còn dùng được.
+Recovery happens when users have already lost an access method, so a difficult UI can push them into manual support or repeated requests. Browser cases should check keyboard entry and confirmation of passwords, post-validation focus, field labels, error messages, and how to restart when a token is no longer usable.
 
-Kiểm tra cả trường hợp password manager điền dữ liệu, mở liên kết qua ứng dụng email, viewport nhỏ và locale được hỗ trợ. Không vô tình tắt paste trong bài test rồi coi đó là chính sách bắt buộc; hành vi nhập liệu cần theo thiết kế sản phẩm và hỗ trợ công cụ trợ giúp.
+Also test password manager autofill, opening links from email apps, small viewports, and supported locales. Never accidentally disable paste in tests and treat it as a mandatory policy; input behavior must follow product design and assistive tool support.
 
-Accessibility automation phát hiện được một phần lỗi cấu trúc. Nó không thay thế đánh giá bằng bàn phím hoặc screen reader cho các thông báo thay đổi động và các bước xác minh quan trọng.
+Accessibility automation catches a subset of structural issues. It does not replace keyboard or screen-reader evaluation for dynamic status announcements and critical verification steps.
 
-Chọn ma trận browser từ phạm vi hỗ trợ của sản phẩm. Một nhóm hợp lý có thể là các hành trình cốt lõi trên Chromium, Firefox và WebKit, sau đó kiểm tra thiết bị thật cho hành vi đặc thù. Engine WebKit chạy bằng automation không đồng nghĩa đã bao phủ toàn bộ hành vi của Safari trên mọi phiên bản iOS.
+Select the browser matrix from the product's supported scope. A reasonable set might be core journeys on Chromium, Firefox, and WebKit, followed by real-device checks for platform-specific behavior. Automated WebKit does not equal full coverage of Safari behavior across all iOS versions.
 
-## 16. Vận hành trong CI và đọc kết quả
+## 16. Running in CI and interpreting results
 
-### 16.1. Chia bộ kiểm thử theo mục đích
+### 16.1. Splitting the suite by purpose
 
-Nhóm chạy khi có thay đổi nên nhỏ, xác định và nhắm vào các ranh giới quan trọng: recovery hợp lệ, token không còn hiệu lực, context recovery không có quyền đăng nhập và session theo chính sách của nhánh. Nhóm mở rộng có thể bao gồm nhiều browser, thiết bị, lỗi nhà cung cấp, lịch sử điều hướng và fault injection.
+The change-triggered group should be small, deterministic, and targeted at critical boundaries: valid recovery, invalid/expired tokens, recovery context lacking login permissions, and branch-specific session handling. Extended groups can cover multiple browsers, devices, provider failures, navigation history, and fault injection.
 
-Ghi lại build ứng dụng, cấu hình chính sách, browser engine, locale, loại fixture và seed không nhạy cảm nếu có dùng. Những thông tin này giúp tái hiện lỗi mà không cần lưu token hoặc nội dung thông điệp.
+Record application build, policy configuration, browser engine, locale, fixture type, and any non-sensitive seeds used. This metadata helps reproduce failures without storing tokens or message contents.
 
-Khi chạy song song, mỗi worker phải có dữ liệu cùng vùng clock độc lập. Nếu một tài nguyên thật buộc phải dùng chung, áp dụng cơ chế điều phối rõ ràng hoặc tách nhóm test tuần tự, thay vì tăng retry để che va chạm dữ liệu.
+When running in parallel, each worker must have isolated data and clock scope. If a real resource must be shared, apply explicit coordination or separate into a sequential group instead of increasing retries to mask data collisions.
 
-### 16.2. Bằng chứng lỗi phải được kiểm soát trước khi ghi
+### 16.2. Failure evidence must be controlled before capture
 
-Screenshot, video, trace, HAR, console và URL trong lỗi assertion có thể chứa secret. Chọn chính sách thu thập trước khi chạy: tắt một số artifact trên bước nhạy cảm, thu chỉ dữ liệu đã làm sạch hoặc giới hạn quyền truy cập và thời gian giữ khi cần artifact thô để điều tra.
+Screenshots, videos, traces, HAR files, console logs, and URLs in assertion errors can contain secrets. Define capture policy before running: disable certain artifacts on sensitive steps, capture only sanitized data, or restrict access and retention when raw artifacts are needed for investigation.
 
-Che một ô mật khẩu trong ảnh không làm sạch token trên thanh địa chỉ, request body, cookie hoặc snapshot DOM. Cũng không nên chỉ thay token sau khi file đã được gửi lên dịch vụ lưu artifact. Việc giảm dữ liệu phải xảy ra trước hoặc tại điểm thu thập phù hợp.
+Masking a password field in a screenshot does not sanitize tokens in the address bar, request bodies, cookies, or DOM snapshots. Nor should you wait to redact tokens after files are uploaded to an artifact store. Data minimization must happen before or at the appropriate capture point.
 
-Một bản ghi kết quả an toàn có thể mang dạng:
+A safe result record can look like this:
 
 ```text
 scenario=RB-03
@@ -548,35 +548,35 @@ credentialRevisionChanged=false
 correlation=sanitized-test-reference
 ```
 
-Không đưa recovery URL, mật khẩu, OTP, authorization header hoặc cookie value vào bản ghi này. Nếu test không chứng minh được server đã xử lý yêu cầu, `observed` phải phản ánh tình trạng thiếu bằng chứng, không ghi một kết luận bảo mật suy đoán.
+Do not put recovery URLs, passwords, OTPs, authorization headers, or cookie values into this record. If the test failed to prove the server processed the request, `observed` must reflect the lack of evidence rather than recording a speculative security conclusion.
 
-### 16.3. Đọc lỗi theo ranh giới đã hỏng
+### 16.3. Diagnosing failures by broken boundary
 
-| Dấu hiệu | Hướng kiểm tra đầu tiên |
+| Symptom | First place to check |
 | --- | --- |
-| Không có thông điệp trong sink | Hàng đợi, adapter gửi, bộ lọc recipient/attempt, deadline |
-| Link không đúng origin | Template, cấu hình public URL, môi trường sinh thông điệp |
-| Form mở nhưng commit bị từ chối | Purpose, expiry, binding, token đã bị dùng, CSRF |
-| UI báo thành công nhưng đăng nhập mới thất bại | Credential commit, chính sách tiếp theo, frontend xử lý response |
-| Chỉ lỗi khi chạy song song | Tài khoản, mailbox, clock hoặc rate-limit state dùng chung |
-| Tab cũ vẫn gọi được API riêng tư trái hợp đồng | Cơ chế thu hồi và thời gian lan truyền session |
-| Test chỉ thành công sau retry | Race, chờ sai điều kiện, dữ liệu không cô lập hoặc lỗi thật |
+| No message in sink | Queue, delivery adapter, recipient/attempt filter, deadline |
+| Link has wrong origin | Template, public URL config, message generation environment |
+| Form opens but commit rejected | Purpose, expiry, binding, token already used, CSRF |
+| UI reports success but new login fails | Credential commit, subsequent policy, frontend response handling |
+| Fails only in parallel runs | Shared account, mailbox, clock, or rate-limit state |
+| Old tab still calls private API against contract | Session revocation mechanism and propagation window |
+| Test passes only after retry | Race condition, waiting on wrong condition, unisolated data, or real bug |
 
-Retry có thể giúp nhận diện tính không ổn định của hạ tầng, nhưng một lần retry thành công không xóa bằng chứng lần trước đã có hai commit hoặc một session truy cập trái chính sách. Giữ và phân loại lần thất bại đầu; không cho nhóm ca kiểm tra ranh giới bảo mật được thông qua chỉ nhờ thử lại.
+Retries can help identify infrastructure instability, but a passing retry does not erase prior evidence of two commits or an unauthorized session access. Keep and triage the first failure; never let security-boundary test suites pass solely via retries.
 
-## 17. Bài tập áp dụng
+## 17. Practical exercise
 
-Chọn một ứng dụng thử nghiệm có nhánh quên mật khẩu và nhánh mất MFA. Viết hợp đồng hành vi riêng cho mỗi nhánh, trong đó ghi rõ bằng chứng cần có, quyền của recovery session và chính sách session sau hoàn tất.
+Choose a test application with a forgot-password branch and a lost-MFA branch. Write a separate behavioral contract for each branch specifying required evidence, recovery session permissions, and post-completion session policy.
 
-Từ hợp đồng đó, xây dựng các ca sau:
+From those contracts, build the following cases:
 
-1. Recovery mật khẩu hợp lệ và đăng nhập lại qua context sạch.
-2. Token hết hạn khi form vẫn đang mở, đối chiếu UI với kết quả server.
-3. Hai tab mở trước khi một tab hoàn tất, kiểm tra lần submit còn lại.
-4. Session cũ gọi tài nguyên riêng tư sau recovery thuộc nhánh thu hồi bắt buộc.
-5. Nhánh mất MFA không đi vào đăng nhập đầy đủ khi mới hoàn thành bằng chứng của nhánh mật khẩu.
-6. Server đã commit nhưng response bị mất; người dùng có cách xác định kết quả theo thiết kế.
+1. Valid password recovery and re-login via a clean context.
+2. Token expires while the form remains open, comparing UI against server outcome.
+3. Two tabs opened before one tab completes, checking the remaining submission.
+4. Old session calls a private resource after recovery in a mandatory-revocation branch.
+5. Lost-MFA branch does not enter full login when only password-branch evidence is completed.
+6. Server committed but response was lost; user has a designed way to determine outcome.
 
-Với mỗi ca, ghi rõ phần nào dùng backend thật, phần nào dùng sandbox, điều kiện chờ nào được sử dụng và artifact nào được phép lưu. Đánh dấu riêng những thuộc tính phải được bổ sung bằng API, concurrency hoặc kiểm tra thiết bị thật.
+For each case, specify what uses a real backend, what uses a sandbox, which wait conditions are used, and which artifacts are allowed to be stored. Separately mark properties that must be supplemented by API, concurrency, or real-device tests.
 
-Tiêu chí hoàn thành là mỗi ca có trạng thái đầu xác định, namespace riêng, hành động qua trình duyệt, kết quả quan sát được và cleanup đúng phạm vi. Khi một assertion thất bại, người đọc phải xác định được ranh giới nào chưa đạt và bằng chứng nào đang thiếu, thay vì chỉ nhận được thông báo “khôi phục tài khoản thất bại”.
+Completion criteria require every case to have a defined initial state, dedicated namespace, browser actions, observable outcomes, and properly scoped cleanup. When an assertion fails, readers must be able to pinpoint which boundary failed and what evidence is missing, rather than merely seeing "account recovery failed".

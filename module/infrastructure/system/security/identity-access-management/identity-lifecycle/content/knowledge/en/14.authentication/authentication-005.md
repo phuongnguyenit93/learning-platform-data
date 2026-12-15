@@ -1,123 +1,123 @@
-# Authentication flow trong IAM: từ yêu cầu đăng nhập đến phiên truy cập hợp lệ
+# Authentication Flow in IAM: From Login Request to Valid Access Session
 
-**Authentication flow (luồng xác thực)** là chuỗi bước giúp một hệ thống quyết định **chủ thể đang truy cập có chứng minh được danh tính hoặc quyền kiểm soát phương thức xác thực được tin cậy hay không**. Trong hệ thống doanh nghiệp, luồng này thường đi từ trình duyệt hoặc ứng dụng đến **Identity Provider (IdP)**, đi qua cơ chế mật khẩu, passkey, MFA hoặc liên kết xác thực (**Single Sign-On – SSO**), rồi trở lại ứng dụng với một kết quả xác thực có thể kiểm chứng.
+An **authentication flow** is the sequence of steps enabling a system to decide **whether an accessing subject proves their identity or control over a trusted authentication method**. In enterprise systems, this flow typically travels from a browser or application to an **Identity Provider (IdP)**, passes through password, passkey, MFA, or federated authentication (**Single Sign-On – SSO**), and returns to the application with verifiable authentication results.
 
-Đối với mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, xác thực không tồn tại độc lập: quyền đăng nhập phải dựa trên một **danh tính và tài khoản hợp lệ trong vòng đời Joiner–Mover–Leaver (JML)**. Khi người dùng mới vào tổ chức, IAM phải xác minh, tạo tài khoản và đăng ký phương thức xác thực. Khi chuyển vai trò, hệ thống có thể cần đánh giá lại rủi ro, thuộc tính và quyền. Khi rời tổ chức, việc vô hiệu hóa account phải kết hợp xử lý **phiên, token, ứng dụng và quyền truy cập tồn dư**.
+For the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, authentication does not exist in isolation: login eligibility must rest on a **valid identity and account within the Joiner–Mover–Leaver (JML) lifecycle**. When new users join, IAM must verify them, create accounts, and enroll authenticators. When roles change, systems may need to re-evaluate risk, attributes, and permissions. When users leave, disabling accounts must be paired with handling **sessions, tokens, applications, and residual access**.
 
-**Điểm cốt lõi:** **Đăng nhập thành công không có nghĩa người dùng được phép thực hiện mọi hành động**. Authentication trả lời “ai đang xác thực?”, còn authorization (**RBAC/ABAC**) trả lời “chủ thể đó được làm gì với tài nguyên nào, trong điều kiện nào?”.
+**Core takeaway:** **Successful login does not mean the user is allowed to perform every action.** Authentication answers "who is authenticating?", while authorization (**RBAC/ABAC**) answers "what may that subject do with which resource, under what conditions?".
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả từng bước của authentication flow từ yêu cầu truy cập, xác thực tại IdP, xác thực bổ sung đến thiết lập phiên ứng dụng.
-2. Phân biệt **identity proofing**, **account provisioning**, **authentication**, **federation/SSO**, **authorization** và **session management**.
-3. Hiểu luồng **OpenID Connect (OIDC) Authorization Code + PKCE**, vai trò của `state`, `nonce`, authorization code, ID token và access token.
-4. Nhận diện những khác biệt cơ bản giữa luồng OIDC, SAML và tài khoản đăng nhập cục bộ.
-5. Giải thích khi nào cần MFA, step-up authentication, passkey và quy trình khôi phục tài khoản.
-6. Phân tích rủi ro ở các bước chuyển hướng, kiểm chứng token, quản lý phiên và xử lý lỗi xác thực.
-7. Liên hệ kết quả đăng nhập với **IdP, SSO, SCIM, RBAC/ABAC**, tài khoản dịch vụ, kiểm toán và biến cố **Joiner–Mover–Leaver**.
+1. Describe each step of an authentication flow from access request, IdP authentication, and step-up verification to establishing an application session.
+2. Distinguish **identity proofing**, **account provisioning**, **authentication**, **federation/SSO**, **authorization**, and **session management**.
+3. Understand the **OpenID Connect (OIDC) Authorization Code + PKCE** flow, and the roles of `state`, `nonce`, authorization codes, ID tokens, and access tokens.
+4. Recognize fundamental differences between OIDC, SAML, and local login account flows.
+5. Explain when MFA, step-up authentication, passkeys, and account recovery workflows are needed.
+6. Analyze risks across redirects, token validation, session management, and authentication error handling.
+7. Connect login outcomes to **IdP, SSO, SCIM, RBAC/ABAC**, service accounts, auditing, and **Joiner–Mover–Leaver** events.
 
-## 2. Các khái niệm cần phân biệt trước khi đọc một luồng
+## 2. Concepts to Distinguish Before Reading a Flow
 
-| Khái niệm | Câu hỏi nó giải quyết | Ví dụ |
+| Concept | Question It Resolves | Example |
 |---|---|---|
-| **Identity proofing** | Có cơ sở gì để tin người đăng ký là đúng cá nhân? | Đối chiếu bằng chứng danh tính với người tham gia onboarding |
-| **Identity / account** | Hệ thống quản lý chủ thể và tài khoản nào? | `personId=P-2048` ánh xạ tới `idpUserId=U-88` |
-| **Provisioning** | Tài khoản và nhóm đã được tạo/cập nhật tại đích chưa? | SCIM tạo user trong CRM |
-| **Authentication** | Lần này chủ thể chứng minh quyền kiểm soát phương thức đăng nhập ra sao? | Người dùng hoàn tất xác thực bằng passkey |
-| **Federation / SSO** | Ứng dụng tin cậy kết quả xác thực từ IdP như thế nào? | Ứng dụng dùng OIDC, không tự nhận mật khẩu |
-| **Authorization** | Có được xem hoặc sửa dữ liệu cụ thể không? | `finance.read.region_south` theo RBAC/ABAC |
-| **Session management** | Trạng thái đăng nhập được duy trì, giới hạn và chấm dứt thế nào? | Cookie phiên ứng dụng hoặc token có thời hạn |
-| **Deprovisioning** | Quyền và đường đăng nhập phải được thu hồi khi nào? | Account bị disable; các phiên/token liên quan được xử lý |
+| **Identity proofing** | What basis exists to trust the registrant is the right individual? | Matching identity evidence against an onboarding participant |
+| **Identity / account** | Which subject and account does the system manage? | `personId=P-2048` maps to `idpUserId=U-88` |
+| **Provisioning** | Have accounts and groups been created/updated at the target? | SCIM creates user in CRM |
+| **Authentication** | How did the subject prove control over login methods this time? | User completes authentication via passkey |
+| **Federation / SSO** | How does the application trust authentication results from the IdP? | App uses OIDC, never directly collects passwords |
+| **Authorization** | Is viewing or editing specific data permitted? | `finance.read.region_south` per RBAC/ABAC |
+| **Session management** | How is login state maintained, bounded, and terminated? | App session cookie or time-limited token |
+| **Deprovisioning** | When must permissions and login paths be revoked? | Account disabled; related sessions/tokens handled |
 
-Một người có thể **vượt qua authentication** nhưng vẫn không có account ở ứng dụng do provisioning chưa hoàn tất. Người khác có account hoạt động nhưng **bị từ chối authentication** vì cần MFA hoặc tài khoản bị khóa. Một người thứ ba đăng nhập được nhưng **bị từ chối authorization** vì vai trò không cho xem báo cáo.
+One person may **pass authentication** yet lack an application account because provisioning is incomplete. Another has an active account yet **fails authentication** due to MFA requirements or account lock. A third logs in yet **fails authorization** because their role prohibits viewing reports.
 
-### 2.1. Ai tham gia một authentication flow?
+### 2.1. Who participates in an authentication flow?
 
-Trong luồng đăng nhập web qua OIDC, thường có:
+In a web login flow via OIDC, participants typically include:
 
-- **End user / subject:** Người muốn sử dụng tài nguyên.
-- **User agent (browser):** Trình duyệt nhận chuyển hướng và lưu cookie phù hợp; nó không phải nơi đáng tin để giữ bí mật của máy chủ.
-- **Relying Party (RP) / client:** Ứng dụng yêu cầu IdP xác thực người dùng và kiểm chứng kết quả.
-- **Identity Provider (IdP) / OpenID Provider (OP):** Hệ thống thực hiện xác thực, chính sách MFA và phát hành kết quả xác thực.
-- **API / Resource Server:** Thành phần bảo vệ dữ liệu/chức năng và kiểm tra access token cùng quyền nghiệp vụ.
-- **IAM / IGA:** Hệ thống quản lý danh tính, vòng đời account, nhóm, entitlement và trạng thái JML; không nhất thiết nằm trực tiếp trên mọi request đăng nhập.
+- **End user / subject:** the party wanting to use resources.
+- **User agent (browser):** handles redirects and stores appropriate cookies; it is not a trusted place to keep server secrets.
+- **Relying Party (RP) / client:** application asking the IdP to authenticate the user and validating the result.
+- **Identity Provider (IdP) / OpenID Provider (OP):** system executing authentication, MFA policies, and issuing authentication results.
+- **API / Resource Server:** component protecting data/functionality and checking access tokens alongside business permissions.
+- **IAM / IGA:** system managing identities, account lifecycles, groups, entitlements, and JML state; not necessarily inline on every login request.
 
-Sự phân chia này có thể thay đổi giữa các nền tảng. Điều quan trọng là **mỗi bên biết mình có thể tin cậy thông tin nào và phải tự kiểm chứng điều gì**.
+This division may vary across platforms. What matters is that **each party knows which data it can trust and what it must independently verify**.
 
-## 3. Một authentication flow điển hình
+## 3. A Typical Authentication Flow
 
-Người dùng mở ứng dụng khi chưa có phiên hợp lệ. Ứng dụng phát hiện cần đăng nhập, gửi yêu cầu tới IdP và chờ kết quả qua giao thức tin cậy.
+A user opens an application without a valid session. The application detects login is required, sends a request to the IdP, and awaits results over a trusted protocol.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant A as Ứng dụng / RP
+    actor U as User
+    participant B as Browser
+    participant A as App / RP
     participant I as IdP / OP
-    participant R as API / tài nguyên
+    participant R as API / resource
 
-    U->>B: Mở ứng dụng
-    B->>A: Yêu cầu tài nguyên
-    A-->>B: Redirect tới IdP (state, nonce, PKCE)
+    U->>B: Open application
+    B->>A: Request resource
+    A-->>B: Redirect to IdP (state, nonce, PKCE)
     B->>I: Authorization request
-    I->>U: Yêu cầu xác thực khi cần
-    U->>I: Chứng minh danh tính (passkey/MFA...)
-    I-->>B: Redirect về callback kèm code + state
-    B->>A: Gửi code + state tới callback
-    A->>A: Kiểm tra state và giao dịch đã khởi tạo
-    A->>I: Đổi code lấy token qua kênh bảo vệ + PKCE
-    I-->>A: ID token và các token liên quan
-    A->>A: Kiểm chứng token, liên kết subject với account
-    A-->>B: Tạo phiên ứng dụng có bảo vệ
-    B->>A: Yêu cầu chức năng
-    A->>R: Request kèm token phù hợp nếu cần
-    R->>R: Kiểm tra token và authorization
-    R-->>A: Dữ liệu/chức năng được phép hoặc từ chối
-    A-->>B: Kết quả phù hợp chính sách
+    I->>U: Prompt authentication when needed
+    U->>I: Prove identity (passkey/MFA...)
+    I-->>B: Redirect to callback with code + state
+    B->>A: Send code + state to callback
+    A->>A: Verify state and initiated transaction
+    A->>I: Exchange code for tokens via protected channel + PKCE
+    I-->>A: ID token and related tokens
+    A->>A: Validate tokens, link subject to account
+    A-->>B: Create protected app session
+    B->>A: Request functionality
+    A->>R: Request with appropriate token if needed
+    R->>R: Verify token and authorization
+    R-->>A: Permitted data/function or denial
+    A-->>B: Policy-compliant result
 ~~~
 
-Sơ đồ là luồng **web server / backend-for-frontend** minh họa. Ứng dụng mobile hoặc public client có cách giữ token và ranh giới tin cậy riêng; phải theo hướng dẫn chính thức của nền tảng và thư viện tương ứng.
+The diagram illustrates a **web server / backend-for-frontend** flow. Mobile apps or public clients have distinct token storage and trust boundaries; follow official platform and library guidance.
 
-### 3.1. Chuỗi logic tối thiểu
+### 3.1. Minimal logical sequence
 
-1. **Phát sinh nhu cầu xác thực:** Ứng dụng phát hiện chưa có phiên hợp lệ.
-2. **Khởi tạo giao dịch:** Ứng dụng sinh dữ liệu liên kết yêu cầu/response và cơ chế bảo vệ luồng.
-3. **Chuyển đến IdP:** Trình duyệt đi tới endpoint xác thực được cấu hình tin cậy.
-4. **Xác thực người dùng:** IdP kiểm tra authenticator, tình trạng account và chính sách.
-5. **MFA / step-up nếu cần:** IdP áp dụng kiểm soát tăng cường theo rủi ro và hành động.
-6. **Trả kết quả có thể kiểm chứng:** Ứng dụng nhận authorization code hoặc phản hồi theo giao thức.
-7. **Kiểm chứng giao thức và danh tính:** Ứng dụng kiểm tra nguồn phát hành, đối tượng, thời hạn và liên kết với request.
-8. **Thiết lập phiên ứng dụng:** Ứng dụng gắn phiên với subject được xác nhận.
-9. **Ủy quyền từng hành động:** Hệ thống bảo vệ API/dữ liệu kiểm tra quyền còn hợp lệ.
-10. **Duy trì và kết thúc:** Phiên, token, logout, timeout và biến cố JML được xử lý theo chính sách.
+1. **Authentication need arises:** application detects no valid session exists.
+2. **Initiate transaction:** application generates request/response correlation data and flow-protection mechanisms.
+3. **Redirect to IdP:** browser navigates to the configured trusted authentication endpoint.
+4. **Authenticate user:** IdP checks authenticators, account status, and policy.
+5. **MFA / step-up if needed:** IdP applies strengthened controls based on risk and action.
+6. **Return verifiable result:** application receives an authorization code or protocol response.
+7. **Verify protocol and identity:** application validates issuer, audience, expiration, and request binding.
+8. **Establish app session:** application binds session to the confirmed subject.
+9. **Authorize every action:** API/data protection systems verify still-valid permissions.
+10. **Maintain and terminate:** sessions, tokens, logout, timeouts, and JML events are handled per policy.
 
-Không được bỏ qua bước 7 rồi tin trực tiếp các tham số trên URL hoặc nội dung token chưa được kiểm chứng.
+Never skip step 7 and directly trust URL parameters or unverified token payloads.
 
-## 4. Luồng OIDC Authorization Code với PKCE
+## 4. OIDC Authorization Code Flow with PKCE
 
-**OpenID Connect (OIDC)** là lớp định danh xây trên OAuth 2.0. Trong đăng nhập web liên kết, **Authorization Code flow có PKCE** là một mẫu quan trọng: trình duyệt nhận một **authorization code ngắn hạn, dùng một lần**, còn việc đổi code lấy token được thực hiện theo yêu cầu của client và khả năng bảo vệ thích hợp.
+**OpenID Connect (OIDC)** is an identity layer built on OAuth 2.0. In federated web logins, the **Authorization Code flow with PKCE** is an essential pattern: the browser receives a **short-lived, single-use authorization code**, while code-to-token exchange occurs per client requirements and appropriate protections.
 
-**OAuth 2.0 tự nó là khung cấp quyền truy cập cho client, không đồng nghĩa một giao thức đăng nhập người dùng.** Với bài toán “ứng dụng xác thực người dùng là ai”, OIDC bổ sung **ID token** và quy tắc kiểm chứng danh tính.
+**OAuth 2.0 by itself is a client authorization framework, not automatically a user login protocol.** For the problem of "an application verifying who the user is," OIDC adds the **ID token** and identity verification rules.
 
-### 4.1. Khởi tạo authorization request
+### 4.1. Initiating the authorization request
 
-Ứng dụng tạo các giá trị giao dịch:
+The application creates transaction values:
 
-| Giá trị | Vai trò |
+| Value | Role |
 |---|---|
-| `client_id` | Định danh client đã đăng ký với IdP |
-| `redirect_uri` | Endpoint callback được đăng ký và kiểm soát |
-| `response_type=code` | Yêu cầu authorization code |
-| `scope=openid` | Thể hiện một yêu cầu OIDC; có thể kèm các scope được phép |
-| `state` | Liên kết response với giao dịch đã khởi tạo, giúp chống CSRF/mix-up theo thiết kế |
-| `nonce` | Giá trị liên kết ID token với giao dịch xác thực OIDC khi được sử dụng |
-| `code_challenge` | Giá trị dẫn xuất từ verifier bí mật của giao dịch để bảo vệ quá trình đổi code |
-| `code_challenge_method=S256` | Chỉ phương pháp biến đổi PKCE bằng SHA-256 |
+| `client_id` | Client identifier registered with the IdP |
+| `redirect_uri` | Registered and controlled callback endpoint |
+| `response_type=code` | Requests an authorization code |
+| `scope=openid` | Indicates an OIDC request; may include permitted scopes |
+| `state` | Binds response to initiated transaction, helping defend against CSRF/mix-up by design |
+| `nonce` | Value binding the ID token to the OIDC authentication transaction when used |
+| `code_challenge` | Value derived from the transaction's secret verifier to protect code exchange |
+| `code_challenge_method=S256` | Specifies SHA-256 PKCE transformation |
 
-Một yêu cầu minh họa; các chuỗi đã rút gọn và **không phải giá trị bảo mật để sử dụng nguyên xi**:
+An illustrative request; strings are shortened and **are not secure values for literal reuse**:
 
 ~~~http
 GET /authorize?response_type=code
@@ -130,35 +130,35 @@ GET /authorize?response_type=code
     &code_challenge_method=S256
 ~~~
 
-Trong HTTP thực tế, các tham số GET được mã hóa trên **một URL hợp lệ**; ví dụ xuống dòng để dễ đọc.
+In real HTTP, GET parameters are encoded on a **single valid URL**; line breaks are used here for readability.
 
-Ứng dụng phải tạo `state`, `nonce` và `code_verifier` **đủ ngẫu nhiên, riêng cho từng giao dịch**, lưu chúng trong ngữ cảnh có bảo vệ phù hợp, không dùng giá trị cố định như trong tài liệu này. `redirect_uri` cần được kiểm soát bằng đăng ký chính xác; không nhận một địa chỉ trả về tùy ý từ đầu vào người dùng.
+Applications must generate **sufficiently random, per-transaction** `state`, `nonce`, and `code_verifier`, storing them in an appropriately protected context rather than using fixed strings as in this document. `redirect_uri` must be controlled via exact registration; never accept an arbitrary return URL from user input.
 
-### 4.2. Xác thực tại IdP
+### 4.2. Authentication at the IdP
 
-IdP có thể đã có phiên hợp lệ, nên **không nhất thiết yêu cầu người dùng nhập lại thông tin**. Nếu chưa có phiên hoặc chính sách yêu cầu, IdP tiến hành xác thực bằng phương thức được cho phép:
+The IdP may already hold a valid session, so it **does not necessarily prompt the user to re-enter credentials**. If no session exists or policy requires, the IdP authenticates using an allowed method:
 
-- Mật khẩu kết hợp MFA trong môi trường còn sử dụng mật khẩu.
-- Passkey/FIDO2/WebAuthn với cơ chế dựa trên mật mã khóa công khai.
-- Khóa bảo mật vật lý hoặc phương thức xác thực mạnh khác.
-- Xác thực bổ sung khi tài nguyên/hành động đòi hỏi mức bảo đảm cao hơn.
+- Password combined with MFA in environments still using passwords.
+- Passkey/FIDO2/WebAuthn with public-key cryptography.
+- Hardware security keys or other strong authentication methods.
+- Additional authentication when resources/actions demand higher assurance.
 
-IdP cũng cần xem trạng thái tài khoản và những tín hiệu chính sách hiện hành: disabled, locked, risk, device, network, phương thức xác thực đã đăng ký và điều kiện thời điểm. **Tài khoản được tạo trong Joiner nhưng chưa đến ngày hiệu lực** không nên được mở quyền truy cập công việc chỉ vì hồ sơ đã tồn tại.
+The IdP must also inspect account state and active policy signals: disabled, locked, risk, device, network, enrolled authenticators, and timing conditions. **An account created during Joiner before its effective date** should not open work resource access merely because the record exists.
 
-### 4.3. Trả authorization code về ứng dụng
+### 4.3. Returning the authorization code to the application
 
-Sau khi xử lý, IdP chuyển trình duyệt về callback đã đăng ký, thường kèm **`code` và `state`**. Ứng dụng phải xác minh `state` với giao dịch đang chờ, kiểm tra lỗi và chỉ tiếp tục khi có đủ điều kiện.
+After processing, the IdP redirects the browser to the registered callback, typically with **`code` and `state`**. The application must verify `state` against the pending transaction, check for errors, and proceed only when all conditions are met.
 
-Authorization code:
+An authorization code:
 
-- Là kết quả trung gian có thời hạn ngắn.
-- Được ràng buộc với client/redirect và giao dịch theo quy tắc giao thức.
-- Không phải access token hay ID token.
-- Phải được đổi theo quy trình bảo vệ thích hợp, không lưu làm token phiên lâu dài.
+- Is a short-lived intermediate result.
+- Is bound to client/redirect and transaction per protocol rules.
+- Is neither an access token nor an ID token.
+- Must be exchanged through a suitably protected workflow, never stored as a long-lived session token.
 
-### 4.4. Đổi code lấy token
+### 4.4. Exchanging the code for tokens
 
-Ứng dụng gửi yêu cầu tới token endpoint qua kết nối được bảo vệ, sử dụng `code_verifier` khớp `code_challenge` đã gửi. Confidential client còn phải thực hiện client authentication theo cấu hình và đặc tả áp dụng; public client không giữ được client secret như máy chủ.
+The application calls the token endpoint over a protected connection, supplying the `code_verifier` matching the sent `code_challenge`. Confidential clients must also perform client authentication per configuration and applicable specs; public clients cannot keep client secrets secure like a server.
 
 ~~~http
 POST /token
@@ -171,20 +171,20 @@ grant_type=authorization_code
 &code_verifier=ORIGINAL_PRIVATE_VERIFIER
 ~~~
 
-Đây là **hình dạng yêu cầu minh họa**, không bao gồm cơ chế client authentication, transport security hay các yêu cầu triển khai đầy đủ. Ứng dụng nên sử dụng **thư viện OIDC/OAuth đã được kiểm chứng** thay vì tự viết phần mật mã và xử lý token.
+This is an **illustrative request shape**, omitting client authentication, transport security, and full implementation details. Applications should use **vetted OIDC/OAuth libraries** rather than hand-rolling cryptography and token handling.
 
-### 4.5. Kiểm chứng ID token trước khi tạo phiên
+### 4.5. Validating the ID token before creating a session
 
-ID token là bằng chứng giao thức về sự kiện xác thực và các claim liên quan. Ứng dụng cần kiểm chứng theo OIDC và cấu hình IdP:
+The ID token is protocol evidence of the authentication event and associated claims. The application must validate per OIDC and IdP configuration:
 
-- Chữ ký/token validation theo khóa và thuật toán đã cho phép; không tự tin vào khai báo thuật toán do token cung cấp.
-- `iss` – issuer phải là nhà phát hành tin cậy đã cấu hình.
-- `aud` – audience phải chứa client phù hợp; xét `azp` khi đặc tả yêu cầu.
-- `exp`, `iat` và các giới hạn thời gian liên quan theo chính sách.
-- `nonce` – khớp giá trị giao dịch nếu yêu cầu và đã được sử dụng.
-- Các thông tin về mức/độ mới xác thực như `auth_time`, `acr`, `amr` **khi chính sách thực sự cần và IdP có hỗ trợ, với ngữ nghĩa đã thống nhất**.
+- Signature/token validation using allowed keys and algorithms; never blindly trust the algorithm header asserted by the token.
+- `iss` – issuer must match the configured trusted issuer.
+- `aud` – audience must contain the appropriate client; inspect `azp` when the spec requires.
+- `exp`, `iat`, and related time bounds per policy.
+- `nonce` – matches the transaction value if required and used.
+- Authentication strength/recency claims such as `auth_time`, `acr`, `amr` **when policy genuinely requires them and the IdP supports them with agreed semantics**.
 
-Một payload đã giải mã có thể trông như sau:
+A decoded payload might look like this:
 
 ~~~json
 {
@@ -198,31 +198,31 @@ Một payload đã giải mã có thể trông như sau:
 }
 ~~~
 
-Đây **chỉ là payload minh họa**, không có chữ ký và **không thể dùng để đăng nhập**. Bản JSON nhìn giống token hợp lệ chưa chứng minh điều gì nếu chưa kiểm chứng giao thức.
+This is **an illustrative payload only**, unsigned and **cannot be used to log in**. JSON resembling a valid token proves nothing without protocol verification.
 
-**Định danh subject:** Thường dùng cặp **`(iss, sub)`** để ánh xạ người dùng trong OIDC. Không coi email, họ tên hoặc ảnh đại diện là khóa định danh bất biến; các thuộc tính này có thể đổi, không duy nhất hoặc chưa được xác minh theo cách ứng dụng mong đợi.
+**Subject identification:** Typically use the **`(iss, sub)` pair** to map users in OIDC. Never treat email, full name, or avatar as immutable identifier keys; such attributes can change, lack uniqueness, or remain unverified in ways the application expects.
 
-### 4.6. Access token dùng cho API, không thay thế ID token
+### 4.6. Access tokens are for APIs, not a replacement for ID tokens
 
-| Loại | Được dùng để | Không được mặc định dùng để |
+| Type | Used For | Should Not Be Defaulted For |
 |---|---|---|
-| **Authorization code** | Đổi token trong một giao dịch được bảo vệ | Truy cập API trực tiếp |
-| **ID token** | RP kiểm chứng thông tin sự kiện xác thực và subject | Làm bearer token gọi API chỉ vì có `sub` |
-| **Access token** | Truy cập resource server theo audience/scope/quy tắc | Chứng minh đầy đủ danh tính người dùng trước mọi ứng dụng |
-| **Refresh token** | Xin token mới khi client có quyền và chính sách cho phép | Giữ phiên vô thời hạn hoặc chia sẻ cho nhiều ứng dụng |
-| **Session cookie** | Duy trì phiên của một ứng dụng | Quyền vượt qua kiểm tra authorization hiện hành |
+| **Authorization code** | Exchanging for tokens in a protected transaction | Calling APIs directly |
+| **ID token** | RP validating authentication event details and subject | Acting as a bearer token calling APIs merely because it contains `sub` |
+| **Access token** | Accessing resource servers per audience/scope/rules | Fully proving user identity to every application |
+| **Refresh token** | Requesting fresh tokens when client is authorized and policy permits | Maintaining indefinite sessions or sharing across multiple apps |
+| **Session cookie** | Maintaining one application's session | Bypassing current authorization checks |
 
-API phải xác thực access token **đúng loại, đúng issuer, đúng audience, còn hiệu lực** và áp chính sách authorization ở endpoint/tài nguyên. Access token có thể là JWT hoặc token opaque tùy kiến trúc; không suy đoán mọi token đều có thể giải mã tại client.
+APIs must validate access tokens for **correct type, correct issuer, correct audience, and active validity**, and enforce authorization policies at the endpoint/resource. Access tokens may be JWTs or opaque tokens depending on architecture; do not assume every token is client-decodable.
 
-## 5. Authentication, SSO và quyền ứng dụng là các tầng riêng
+## 5. Authentication, SSO, and Application Permissions Are Separate Layers
 
-Giả sử Minh đã đăng nhập thành công tại IdP. Ứng dụng CRM có thể gặp ba tình huống:
+Suppose Minh successfully logs in at the IdP. The CRM application may encounter three scenarios:
 
-1. **Đã có account và đủ quyền:** CRM ánh xạ subject tới account, xác nhận role/phạm vi và cho phép hành động.
-2. **Chưa có account CRM:** IdP xác thực thành công nhưng SCIM/API chưa tạo user, hoặc JIT provisioning không được phép/không thành công. Đây là lỗi **provisioning hoặc account mapping**, không phải lỗi mật khẩu.
-3. **Có account nhưng thiếu quyền:** CRM nhận diện Minh đúng nhưng không cho mở dữ liệu vùng khác. Đây là quyết định **authorization** theo RBAC/ABAC.
+1. **Account exists and has sufficient permissions:** CRM maps subject to account, confirms role/scope, and allows action.
+2. **No CRM account yet:** IdP authenticated successfully, yet SCIM/API has not created the user, or JIT provisioning is disallowed/failed. This is a **provisioning or account mapping** error, not a password error.
+3. **Account exists but lacks permissions:** CRM identifies Minh properly yet denies opening data from another region. This is an **authorization** decision under RBAC/ABAC.
 
-Do đó:
+Therefore:
 
 ~~~text
 Identity proofing -> Identity / account
@@ -237,216 +237,216 @@ Identity proofing -> Identity / account
                     App session
                            |
                            v
-              Authorization tại API
+              Authorization at API
                RBAC + ABAC + policy
                            |
                            v
-                  Hành động hợp lệ
+                  Authorized action
 ~~~
 
-Cần giữ **thông báo trạng thái riêng** cho các lỗi khác nhau. Nếu người dùng đã qua SSO nhưng CRM chưa có account, không nên yêu cầu họ đổi mật khẩu như biện pháp mặc định.
+Maintain **distinct status messages** for different failures. If a user passed SSO yet lacks a CRM account, do not prompt them to change their password as a default remedy.
 
-## 6. Các phương thức xác thực và vai trò của MFA
+## 6. Authentication Methods and the Role of MFA
 
-**Authenticator** là yếu tố/phương thức giúp người dùng chứng minh quyền kiểm soát danh tính đã được gắn với tài khoản. **Multi-Factor Authentication (MFA)** sử dụng nhiều yếu tố thuộc các nhóm độc lập theo tiêu chí bảo đảm đã áp dụng; việc nhập hai lần cùng một mật khẩu không phải MFA.
+An **authenticator** is the factor/method enabling a user to prove control over the identity bound to an account. **Multi-Factor Authentication (MFA)** uses multiple factors from independent groups per applied assurance criteria; entering the same password twice is not MFA.
 
-| Nhóm yếu tố | Ví dụ | Rủi ro/giới hạn |
+| Factor Group | Example | Risks/Limits |
 |---|---|---|
-| **Something you know** | Mật khẩu, PIN trong ngữ cảnh phù hợp | Dễ bị lừa đảo, tái sử dụng hoặc lộ |
-| **Something you have** | Khóa bảo mật, thiết bị giữ khóa mật mã, ứng dụng xác thực | Có thể mất hoặc bị chiếm thiết bị; mức chống phishing khác nhau |
-| **Something you are** | Sinh trắc dùng để mở khóa authenticator phù hợp | Sai số, quyền riêng tư; thường không phải credential gửi trực tiếp tới máy chủ |
+| **Something you know** | Password, PIN in appropriate context | Vulnerable to phishing, reuse, or leaks |
+| **Something you have** | Security key, cryptographic key device, authenticator app | Device can be lost or hijacked; phishing resistance varies |
+| **Something you are** | Biometrics used to unlock appropriate authenticator | Error rates, privacy; usually not a credential sent directly to server |
 
-Một passkey dùng **WebAuthn/FIDO2** có thể kết hợp khóa riêng trên thiết bị với xác minh người dùng tại thiết bị (PIN/sinh trắc theo cơ chế authenticator), và hỗ trợ xác thực chống lừa đảo nhờ ràng buộc với nguồn gốc (*origin*). Cần đánh giá loại passkey, bảo vệ thiết bị và chính sách đồng bộ/khôi phục; không mặc định mọi phương thức trên thị trường có cùng mức bảo đảm.
+A passkey using **WebAuthn/FIDO2** can combine a device-held private key with on-device user verification (PIN/biometric per authenticator mechanism), supporting phishing-resistant authentication through **origin** binding. Evaluate passkey type, device protection, and sync/recovery policies; do not assume every market method shares identical assurance.
 
-### 6.1. MFA và chống phishing
+### 6.1. MFA and phishing resistance
 
-Không phải mọi hình thức MFA chống phishing như nhau:
+Not all forms of MFA resist phishing equally:
 
-- **Passkey/FIDO2/WebAuthn** có đặc tính ràng buộc với origin và thử thách mật mã, thường giúp giảm nguy cơ nhập mã vào trang giả.
-- **TOTP** là mã dùng một lần theo thời gian, có thể vẫn bị lừa người dùng nhập vào trang giả hoặc relay.
-- **SMS OTP** có rủi ro liên quan chuyển số, SIM-swap, chiếm kênh và phishing; mức phù hợp tùy yêu cầu.
-- **Push notification** có thể bị tấn công bằng gửi liên tục hoặc lừa người dùng xác nhận; những cơ chế ràng buộc/ngữ cảnh xác nhận có thể giảm rủi ro tùy triển khai.
+- **Passkey/FIDO2/WebAuthn** carries origin-binding and cryptographic challenge properties, typically reducing risks of entering codes on fake pages.
+- **TOTP** is a time-based one-time code that users can still be tricked into typing on spoofed pages or relayed.
+- **SMS OTP** carries risks around number porting, SIM-swap, channel hijacking, and phishing; suitability depends on requirements.
+- **Push notifications** can be attacked via repeated flooding or tricking users into confirming; context-binding/confirmation mechanisms reduce risk depending on implementation.
 
-**Chọn phương thức theo mức bảo đảm và rủi ro**, không chỉ theo số lần người dùng phải thao tác. Cần xem xét khả năng tiếp cận, thiết bị, quy trình mất authenticator và trách nhiệm hỗ trợ.
+**Choose methods by assurance level and risk**, not merely by how many times users must interact. Consider accessibility, hardware, lost-authenticator workflows, and support responsibilities.
 
-### 6.2. Khi nào yêu cầu step-up?
+### 6.2. When to require step-up?
 
-**Step-up authentication** yêu cầu bằng chứng xác thực bổ sung hoặc mới hơn trước khi làm hành động nhạy cảm. Ví dụ:
+**Step-up authentication** demands extra or fresher authentication evidence before performing sensitive actions. Examples:
 
-- Đăng nhập từ thiết bị chưa được quản lý hoặc ngữ cảnh rủi ro cao.
-- Truy cập dữ liệu tài chính đặc biệt nhạy cảm.
-- Thay đổi authenticator, thông tin khôi phục hoặc mật khẩu.
-- Cấp/thu hồi đặc quyền, tạo credential dài hạn.
-- Thực hiện thao tác production hoặc phê duyệt nghiệp vụ rủi ro cao.
+- Logging in from an unmanaged device or high-risk context.
+- Accessing particularly sensitive financial data.
+- Changing authenticators, recovery details, or passwords.
+- Granting/revoking privileges, creating long-lived credentials.
+- Executing production operations or approving high-risk business workflows.
 
-Step-up **không tự cấp quyền**. Người dùng phải vừa đáp ứng yêu cầu xác thực tăng cường, vừa **có entitlement hợp lệ** cho hành động đó.
+Step-up **does not self-grant permissions**. The user must both meet strengthened authentication requirements **and hold valid entitlements** for that action.
 
-## 7. Session management sau khi đăng nhập
+## 7. Session Management After Login
 
-Sau khi hoàn thành authentication, ứng dụng thường tạo một **local session** gắn với subject, trạng thái xác thực và ngữ cảnh phù hợp. Session có thể tồn tại độc lập với cookie đăng nhập của IdP.
+After completing authentication, applications typically create a **local session** bound to the subject, authentication state, and relevant context. That session may exist independently of the IdP's login cookie.
 
-### 7.1. Cookie phiên cho ứng dụng web
+### 7.1. Session cookies for web applications
 
-Với ứng dụng web, cách phổ biến là dùng cookie phiên do máy chủ quản lý. Những thuộc tính bảo vệ cần xem xét:
+For web apps, a common approach is server-managed session cookies. Protective attributes to consider:
 
-- `Secure`: Cookie chỉ được gửi qua kết nối bảo vệ phù hợp.
-- `HttpOnly`: Hạn chế mã JavaScript truy cập cookie; không thay thế chống XSS.
-- `SameSite`: Hỗ trợ giảm một số nguy cơ cross-site request; vẫn cần bảo vệ CSRF khi áp dụng.
-- Giới hạn `Path`/`Domain`, thời hạn và phạm vi cookie hợp lý.
-- Tái tạo/luân chuyển session identifier khi chuyển từ chưa xác thực sang đã xác thực để giảm rủi ro **session fixation**.
-- Hủy phiên phía server khi logout/thu hồi, nếu kiến trúc hỗ trợ.
+- `Secure`: cookie transmitted only over suitably protected connections.
+- `HttpOnly`: restricts JavaScript access to cookies; does not replace XSS defenses.
+- `SameSite`: helps mitigate certain cross-site request risks; CSRF protections are still needed where applicable.
+- Reasonable `Path`/`Domain`, expiration, and cookie scope bounds.
+- Regenerate/rotate session identifiers when transitioning from unauthenticated to authenticated to reduce **session fixation** risk.
+- Invalidate server-side sessions upon logout/revocation, if architecture supports.
 
-Không nên dùng `localStorage` như lựa chọn mặc định để lưu các token nhạy cảm của ứng dụng web nếu kiến trúc có giải pháp bảo vệ tốt hơn. Thiết kế lưu token phải xét XSS, CSRF, hệ điều hành và mô hình client.
+Avoid `localStorage` as a default choice for storing sensitive web app tokens if architecture offers safer mechanisms. Token storage design must evaluate XSS, CSRF, OS, and client models.
 
-### 7.2. Timeout và độ mới của xác thực
+### 7.2. Timeouts and authentication recency
 
-Chính sách có thể quy định:
+Policies may specify:
 
-- **Idle timeout:** Phiên hết hiệu lực khi không hoạt động đủ lâu.
-- **Absolute timeout:** Phiên hết hiệu lực sau một khoảng thời gian tối đa kể cả đang hoạt động.
-- **Reauthentication:** Yêu cầu xác thực lại khi đã quá lâu hoặc trước hành động nhạy cảm.
-- **Session concurrency và device policy:** Quản lý các phiên song song hoặc thiết bị theo rủi ro.
+- **Idle timeout:** session expires after sufficient inactivity.
+- **Absolute timeout:** session expires after a maximum duration regardless of activity.
+- **Reauthentication:** requires re-authenticating if too stale or before sensitive actions.
+- **Session concurrency and device policy:** govern concurrent sessions or devices by risk.
 
-Không có một ngưỡng timeout duy nhất cho mọi tổ chức. Cần cân bằng tính nhạy cảm tài nguyên, rủi ro thiết bị dùng chung, khả năng phục hồi và trải nghiệm người dùng.
+No single timeout threshold fits every organization. Balance resource sensitivity, shared-device risk, recoverability, and user experience.
 
-### 7.3. Logout không phải lúc nào cũng thu hồi toàn bộ
+### 7.3. Logout does not always revoke everything
 
-Người dùng bấm logout ở một ứng dụng có thể chỉ xóa **phiên của ứng dụng đó**, trong khi phiên tại IdP và ứng dụng khác vẫn tồn tại. Một số giao thức hỗ trợ luồng logout liên kết nhưng khả năng, phạm vi và tính tức thời tùy nền tảng.
+A user clicking logout in one app may only clear **that application's session**, while sessions at the IdP and other apps persist. Some protocols support federated logout flows, though capability, scope, and immediacy vary by platform.
 
-Khi Leaver, **“logout một lần” không thể được dùng thay thế quá trình thu hồi quyền**. Phải xét tài khoản, phiên, refresh token, access token còn sống, personal token và API key liên quan.
+At Leaver, **"single logout" cannot substitute for privilege revocation**. Address accounts, sessions, refresh tokens, live access tokens, personal tokens, and related API keys.
 
-## 8. SAML authentication flow: điểm khác với OIDC
+## 8. SAML Authentication Flow: Differences from OIDC
 
-Không phải ứng dụng doanh nghiệp nào cũng hỗ trợ OIDC. **SAML 2.0** phổ biến trong một số hệ thống SSO và dùng các thông điệp/assertion XML theo profile được cấu hình.
+Not every enterprise app supports OIDC. **SAML 2.0** is common in some SSO ecosystems and uses XML messages/assertions per configured profiles.
 
-Một luồng **SP-initiated SAML** khái niệm:
+Conceptual **SP-initiated SAML** flow:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant SP as Service Provider (ứng dụng)
+    actor U as User
+    participant B as Browser
+    participant SP as Service Provider (app)
     participant IDP as SAML IdP
 
-    U->>B: Mở ứng dụng
-    B->>SP: Yêu cầu tài nguyên
-    SP-->>B: Chuyển hướng với AuthnRequest
-    B->>IDP: Gửi yêu cầu xác thực
-    IDP->>U: Xác thực / MFA nếu cần
+    U->>B: Open application
+    B->>SP: Request resource
+    SP-->>B: Redirect with AuthnRequest
+    B->>IDP: Send authentication request
+    IDP->>U: Authenticate / MFA if needed
     IDP-->>B: SAML Response
-    B->>SP: Gửi Response đến ACS
-    SP->>SP: Kiểm tra chữ ký, issuer, condition,\nrecipient, audience, request correlation
-    SP-->>B: Thiết lập local session nếu hợp lệ
+    B->>SP: Submit Response to ACS
+    SP->>SP: Verify signature, issuer, conditions,\nrecipient, audience, request correlation
+    SP-->>B: Establish local session if valid
 ~~~
 
-Ở SAML, **Service Provider (SP)** không nên tin assertion chỉ vì XML có tên người dùng hợp lý. Cần kiểm chứng chữ ký và vị trí phần tử được ký theo thư viện an toàn, issuer, audience, recipient/destination, thời gian `NotBefore`/`NotOnOrAfter`, `InResponseTo` khi áp dụng, khả năng chống replay và cách ánh xạ subject phù hợp.
+In SAML, the **Service Provider (SP)** must never trust an assertion solely because XML contains a plausible username. It must verify signatures and signed element placement via safe libraries, issuer, audience, recipient/destination, `NotBefore`/`NotOnOrAfter` timestamps, `InResponseTo` where applicable, replay protection, and proper subject mapping.
 
-So sánh ngắn:
+Brief comparison:
 
-| Nội dung | OIDC | SAML |
+| Aspect | OIDC | SAML |
 |---|---|---|
-| Mục tiêu tiêu biểu | Đăng nhập dựa trên giao thức web hiện đại; gắn với OAuth 2.0 | SSO doanh nghiệp qua assertion |
-| Thông điệp định danh | ID token và claim theo quy tắc OIDC | SAML assertion trong Response |
-| Đường callback | Redirect URI của client | Assertion Consumer Service (ACS) của SP |
-| Kiểm tra quan trọng | `iss`, `aud`, chữ ký, thời gian, `nonce` khi áp dụng, trạng thái giao dịch | Chữ ký, issuer, audience, recipient, thời gian, correlation và replay |
-| Phiên ứng dụng | Ứng dụng tự quản lý | SP tự quản lý |
-| Tạo account ứng dụng | SCIM/API hoặc JIT nếu được hỗ trợ | SCIM/API hoặc JIT nếu được hỗ trợ |
+| Typical focus | Modern web protocol login; paired with OAuth 2.0 | Enterprise SSO via assertions |
+| Identity message | ID token and claims per OIDC rules | SAML assertion inside Response |
+| Callback endpoint | Client Redirect URI | SP Assertion Consumer Service (ACS) |
+| Key validations | `iss`, `aud`, signature, timestamps, `nonce` where applicable, transaction state | Signature, issuer, audience, recipient, timestamps, correlation, and replay |
+| Application session | Managed by application | Managed by SP |
+| App account creation | SCIM/API or JIT if supported | SCIM/API or JIT if supported |
 
-**Cả OIDC và SAML đều không tự giải quyết toàn bộ provisioning, deprovisioning hoặc authorization.** Chọn giao thức phải dựa vào hệ thống tích hợp và chính sách, sử dụng thư viện đã được kiểm chứng.
+**Neither OIDC nor SAML alone solves all provisioning, deprovisioning, or authorization.** Protocol selection must align with integrated systems and policy, using vetted libraries.
 
-## 9. Conditional access và quyết định xác thực theo ngữ cảnh
+## 9. Conditional Access and Contextual Authentication Decisions
 
-Một IdP có thể yêu cầu MFA bổ sung hoặc chặn đăng nhập dựa trên:
+An IdP can require extra MFA or block login based on:
 
-- Trạng thái tài khoản từ nguồn IAM/HR.
-- Thiết bị được quản lý hoặc mức tin cậy thiết bị.
-- Phương thức xác thực sẵn có và mức bảo đảm cần đạt.
-- Dấu hiệu hoạt động bất thường: tốc độ đăng nhập, thay đổi phiên, rủi ro credential.
-- Địa chỉ IP, mạng và thông tin địa lý suy luận được.
-- Độ nhạy của ứng dụng và hành động.
-- Chính sách thời gian hoặc mức đặc quyền của vai trò.
+- Account status from IAM/HR sources.
+- Managed device status or device trust level.
+- Available authentication methods and required assurance level.
+- Anomalous activity signals: login velocity, session changes, credential risk.
+- IP address, network, and inferred geolocation info.
+- Sensitivity of the application and action.
+- Time policies or role privilege levels.
 
-**Địa điểm làm việc chính thức** (do HR hoặc quy trình công việc xác nhận) khác **vị trí suy ra từ IP của phiên**. VPN, proxy và sai số định vị có thể tạo tín hiệu sai. Không nên tự sửa `workLocation` hay quyền dữ liệu khu vực chỉ vì người dùng đang kết nối từ mạng khác.
+**Official work location** (confirmed by HR or work processes) differs from **location inferred from session IP**. VPNs, proxies, and geolocation inaccuracies can generate false signals. Never auto-modify `workLocation` or regional data permissions merely because a user connects from another network.
 
-Một luồng đơn giản:
+Simplified flow:
 
 ~~~mermaid
 flowchart TD
-    A["Authentication request"] --> B{"Account/engagement<br/>còn hợp lệ?"}
-    B -->|Không| X["Từ chối và ghi vết"]
-    B -->|Có| C["Đánh giá phương thức và<br/>chính sách ngữ cảnh"]
-    C --> D{"Đã đáp ứng yêu cầu<br/>xác thực?"}
-    D -->|Chưa| E["Yêu cầu MFA / step-up<br/>hoặc phương án phù hợp"]
-    E --> F{"Thành công?"}
-    F -->|Không| X
-    F -->|Có| G["Kết quả authentication hợp lệ"]
-    D -->|Có| G
-    G --> H["Ứng dụng kiểm chứng kết quả"]
-    H --> I["Kiểm tra authorization<br/>RBAC/ABAC tại tài nguyên"]
-    I --> J{"Có quyền?"}
-    J -->|Có| K["Cho phép trong phạm vi"]
-    J -->|Không| Y["Từ chối hành động"]
+    A["Authentication request"] --> B{"Account/engagement<br/>still valid?"}
+    B -->|No| X["Deny and audit"]
+    B -->|Yes| C["Evaluate method and<br/>contextual policy"]
+    C --> D{"Authentication requirements<br/>satisfied?"}
+    D -->|Not yet| E["Prompt MFA / step-up<br/>or compliant option"]
+    E --> F{"Succeeded?"}
+    F -->|No| X
+    F -->|Yes| G["Valid authentication outcome"]
+    D -->|Yes| G
+    G --> H["Application validates outcome"]
+    H --> I["Check RBAC/ABAC authorization<br/>at resource"]
+    I --> J{"Permitted?"}
+    J -->|Yes| K["Allow within scope"]
+    J -->|No| Y["Deny action"]
 ~~~
 
-Đừng xem phép thử rủi ro hoặc MFA là sự thay thế cho kiểm tra **role, thuộc tính, phân tách nhiệm vụ và trạng thái JML** ở ứng dụng.
+Do not treat risk checks or MFA as substitutes for checking **roles, attributes, separation of duties, and JML status** in the application.
 
-## 10. Authentication flow trong Joiner–Mover–Leaver
+## 10. Authentication Flow in Joiner–Mover–Leaver
 
-### 10.1. Joiner: tạo account và đăng ký phương thức xác thực
+### 10.1. Joiner: creating accounts and enrolling authentication methods
 
-Quy trình một nhân viên mới có thể gồm:
+A new hire's flow may include:
 
-1. HR hoặc nguồn có thẩm quyền phát biến cố Joiner đã được phê duyệt.
-2. IAM xác nhận danh tính đã được proofing theo chính sách, liên kết identity ổn định.
-3. Account được tạo trong IdP, gắn trạng thái và mốc hiệu lực đúng.
-4. Người dùng kích hoạt account qua kênh được bảo vệ, đăng ký passkey/khóa bảo mật hoặc MFA phù hợp.
-5. Ứng dụng nhận account/nhóm qua SCIM/API hoặc cơ chế tích hợp khác.
-6. Tại mốc hiệu lực, người dùng thực hiện authentication flow.
-7. Ứng dụng kiểm chứng token/assertion và áp authorization theo quyền đã được phê duyệt.
+1. HR or authoritative source emits an approved Joiner event.
+2. IAM confirms identity proofing per policy, binding a stable identity.
+3. Account is created in the IdP with proper status and effective milestone.
+4. User activates account via a protected channel, enrolling a passkey/security key or suitable MFA.
+5. Applications receive account/groups via SCIM/API or other integration mechanisms.
+6. At the effective milestone, the user runs the authentication flow.
+7. Applications validate tokens/assertions and enforce authorization per approved entitlements.
 
-Nếu tạo account trước ngày bắt đầu, hệ thống có thể cho phép một số thao tác kích hoạt theo chính sách, nhưng **không được vô tình mở quyền vào tài nguyên công việc trước thời điểm hợp lệ**.
+If pre-creating accounts before start date, systems may permit limited onboarding tasks per policy, yet **must never inadvertently open work resource access before the valid timestamp**.
 
-### 10.2. Mover: vai trò thay đổi dù subject không đổi
+### 10.2. Mover: roles change even though subject stays the same
 
-Ví dụ, một người chuyển từ Sales sang Finance. `sub` tại IdP có thể giữ nguyên, nên người dùng **vẫn xác thực thành công** với cùng authenticator. Điều đó không có nghĩa mọi quyền Sales cũ được tiếp tục sử dụng.
+For example, someone moves from Sales to Finance. `sub` at the IdP may stay unchanged, so the user **continues authenticating successfully** with the same authenticator. That does not mean old Sales permissions should remain usable.
 
-IAM cần cập nhật nhóm/thuộc tính và quyền hiệu dụng; ứng dụng kiểm tra quyền ở các request tiếp theo. Cần đánh giá **token/phiên có claim cũ, cache role, quyền trực tiếp và thời gian cập nhật**, nhất là khi bỏ quyền nhạy cảm.
+IAM must update groups/attributes and effective permissions; applications check permissions on subsequent requests. Evaluate **tokens/sessions with stale claims, role caches, direct grants, and update latency**, especially when removing sensitive permissions.
 
-Nếu vai trò mới có quyền đặc biệt, tổ chức có thể yêu cầu step-up hoặc enrollment phương thức mạnh hơn, nhưng quyền phải vẫn được cấp/kiểm tra riêng theo chính sách.
+If the new role carries special privileges, the organization may require step-up or enrolling stronger methods, yet permissions must still be granted/checked separately per policy.
 
-### 10.3. Leaver: dừng cả đăng nhập mới và truy cập còn tồn tại
+### 10.3. Leaver: stopping both new logins and residual access
 
-Khi một người rời tổ chức hoặc hợp đồng hết hiệu lực, thường phải:
+When someone leaves or a contract expires, typically one must:
 
-- Đánh dấu không còn điều kiện hợp lệ tại nguồn và hệ thống IAM.
-- Vô hiệu hóa hoặc giới hạn account tại IdP theo chính sách.
-- Thu hồi entitlement tại ứng dụng đích thông qua SCIM/API và quy trình thay thế.
-- Xử lý phiên IdP, phiên ứng dụng, refresh token, personal token, API key và credential liên quan theo khả năng kỹ thuật.
-- Đối soát **khả năng truy cập thực tế** ở các đích bắt buộc, thay vì chỉ nhìn trạng thái `disabled`.
-- Ghi bằng chứng thời điểm và kết quả, theo dõi trường hợp lỗi đồng bộ hoặc quyền truy cập tồn dư.
+- Mark no longer eligible at the source and IAM system.
+- Disable or restrict the account at the IdP per policy.
+- Revoke entitlements at target apps via SCIM/APIs and fallback processes.
+- Handle IdP sessions, app sessions, refresh tokens, personal tokens, API keys, and related credentials within technical capabilities.
+- Reconcile **actual access capability** at mandatory targets, rather than only looking at `disabled` status.
+- Record timestamped evidence and outcomes, tracking sync failures or residual access.
 
-**Đặc biệt:** Nếu access token tự chứa đã được phát hành và API chấp nhận nó đến lúc hết hạn mà không kiểm tra trạng thái mới, việc disable IdP hoặc thu hồi refresh token **có thể chưa vô hiệu hóa token đó ngay**. Chính sách cần định nghĩa giới hạn thời gian và biện pháp chặn phù hợp.
+**Specifically:** If self-contained access tokens have been issued and APIs accept them until expiry without checking fresh status, disabling the IdP or revoking refresh tokens **may not immediately invalidate those tokens**. Policy must define time limits and suitable blocking measures.
 
-### 10.4. Rejoiner và khôi phục account
+### 10.4. Rejoiner and account restoration
 
-Một người quay lại tổ chức có thể còn identity và account cũ. IAM cần xác nhận **đúng chủ thể, quan hệ mới, trạng thái authenticator, recovery và entitlement** trước khi kích hoạt lại. Không được khôi phục vô điều kiện tất cả role, session hoặc token đã có trước lúc Leaver.
+A returning individual may still have an old identity and account. IAM must confirm **the right subject, new relationship, authenticator status, recovery, and entitlements** before re-enabling. Never unconditionally restore all roles, sessions, or tokens held prior to Leaver.
 
-## 11. Authentication cho service account và workload
+## 11. Authentication for Service Accounts and Workloads
 
-**Tài khoản dịch vụ (service account) và workload identity** không phải con người đăng nhập qua trình duyệt. Vì vậy, không nên buộc một tác vụ không tương tác sử dụng MFA push hay chia sẻ mật khẩu nhân viên.
+**Service accounts and workload identities** are not humans logging in via browsers. Therefore, never force non-interactive jobs to use push MFA or share employee passwords.
 
-Các mô hình có thể gặp:
+Common models include:
 
-| Mô hình | Ví dụ | Lưu ý IAM |
+| Model | Example | IAM Notes |
 |---|---|---|
-| **Workload identity / federation** | Job cloud lấy danh tính dựa trên môi trường chạy và quan hệ tin cậy | Xác thực workload, kiểm tra issuer/audience và phạm vi |
-| **OAuth 2.0 Client Credentials** | Dịch vụ backend lấy access token để gọi API | Đây là ủy quyền client, không phải đăng nhập người dùng |
-| **Mutual TLS / certificate** | Dịch vụ chứng minh quyền sở hữu khóa riêng | Quản lý vòng đời chứng thư, chủ sở hữu và revocation |
-| **Managed identity của nền tảng** | Workload dùng identity do cloud quản lý | Tránh secret tĩnh nếu nền tảng cho phép |
-| **API key/secret tĩnh** | Tích hợp legacy dùng khóa để gọi API | Có owner, giới hạn quyền, rotation và giám sát |
+| **Workload identity / federation** | Cloud job obtains identity from runtime environment and trust relationship | Authenticate workload, verify issuer/audience and scope |
+| **OAuth 2.0 Client Credentials** | Backend service gets access token to call an API | Client authorization, not user login |
+| **Mutual TLS / certificate** | Service proves possession of private key | Manage cert lifecycle, ownership, and revocation |
+| **Platform managed identity** | Workload uses cloud-managed identity | Avoid static secrets where platform allows |
+| **Static API key/secret** | Legacy integration uses a key to call API | Track owner, scope permissions, rotate, and monitor |
 
-Ví dụ **client credentials**, diễn giải khái niệm:
+Conceptual **client credentials** illustration:
 
 ~~~mermaid
 sequenceDiagram
@@ -455,76 +455,76 @@ sequenceDiagram
     participant T as Authorization Server
     participant A as API
 
-    W->>T: Xác thực client, yêu cầu token theo grant được phép
-    T->>T: Kiểm tra danh tính client, chính sách và phạm vi
-    T-->>W: Access token cho audience/scope phù hợp
-    W->>A: Gọi API với access token
-    A->>A: Kiểm chứng token và policy của workload
-    A-->>W: Phản hồi được phép hoặc từ chối
+    W->>T: Authenticate client, request token per allowed grant
+    T->>T: Verify client identity, policy, and scope
+    T-->>W: Access token for matching audience/scope
+    W->>A: Call API with access token
+    A->>A: Validate token and workload policy
+    A-->>W: Permitted response or denial
 ~~~
 
-Không dùng kết quả này để khẳng định một **người cụ thể đã đăng nhập**. Mọi service account cần **workload ID, service owner, phạm vi quyền, thời hạn credential và quy trình thu hồi**. Khi người vận hành rời tổ chức, cần xem xét khả năng họ đã tiếp cận secret, chuyển quyền quản trị và xoay vòng/thu hồi credential theo rủi ro, nhưng **không xóa bừa account máy đang phục vụ production**.
+Never use this result to assert a **specific human logged in**. Every service account needs a **workload ID, service owner, permission scope, credential lifetime, and revocation workflow**. When an operator leaves, assess whether they accessed secrets, transfer administration rights, and rotate/revoke credentials per risk, without **recklessly deleting machine accounts serving production**.
 
-## 12. Các lỗi thường gặp trong authentication flow
+## 12. Common Failures in Authentication Flows
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Inspect |
 |---|---|---|
-| Người dùng bị chuyển qua lại IdP và app liên tục | Cấu hình callback/cookie, session, clock, issuer hoặc policy lỗi | Giao dịch redirect, cookie, log IdP/RP, không tiết lộ token |
-| `invalid_state` tại callback | Giao dịch bị mất, cookie phiên không nhất quán hoặc dấu hiệu CSRF | Liên kết request–response, scope cookie, xử lý nhiều tab |
-| `invalid_grant` khi đổi code | Code hết hạn/đã dùng, verifier sai, redirect/client không khớp | Kiểm tra cấu hình PKCE, transaction và token request |
-| Đăng nhập IdP được nhưng app báo chưa có user | Provisioning/SCIM hoặc account mapping lỗi | Kiểm tra user đích, `(iss,sub)` và trạng thái đồng bộ |
-| ID token bị từ chối | Sai issuer/audience, chữ ký, thời gian hoặc nonce | Kiểm tra trust/configuration, không tắt validation |
-| Người dùng bị hỏi MFA nhiều lần | Chính sách session, browser cookie, thay đổi ngữ cảnh | Phân tích nguyên nhân, không bỏ MFA vô điều kiện |
-| Người dùng không còn thiết bị MFA | Mất authenticator | Luồng khôi phục có xác minh lại, thay credential cũ |
-| Đăng nhập thành công nhưng API trả 403 | Thiếu entitlement hoặc điều kiện ABAC | Kiểm tra role, scope, tài nguyên và chính sách API |
-| User chuyển bộ phận vẫn xem được dữ liệu cũ | Token/claim cache, nhóm cũ hoặc grant trực tiếp | Đối soát quyền hiệu dụng và session/token |
-| User nghỉ việc vẫn dùng được API token | Token độc lập hoặc không bị chặn theo trạng thái mới | Revocation/status check, hạn token, kiểm chứng API |
-| Service account thất bại sau đổi secret | Workload chưa nhận credential mới | Rotation plan, config, health check |
-| SAML assertion bị từ chối | Audience, recipient, signature, clock hoặc correlation | Kiểm chứng profile, metadata và log an toàn |
+| User loops endlessly between IdP and app | Misconfigured callback/cookie, session, clock, issuer, or policy | Redirect transaction, cookies, IdP/RP logs without exposing tokens |
+| `invalid_state` at callback | Lost transaction, inconsistent session cookie, or CSRF indicator | Request–response binding, cookie scope, multi-tab handling |
+| `invalid_grant` on code exchange | Code expired/used, wrong verifier, mismatched redirect/client | Check PKCE config, transaction, and token request |
+| IdP login succeeds yet app reports missing user | Provisioning/SCIM or account mapping failure | Inspect target user, `(iss,sub)`, and sync state |
+| ID token rejected | Wrong issuer/audience, signature, timestamps, or nonce | Check trust/config; never disable validation |
+| User prompted for MFA repeatedly | Session policy, browser cookies, shifting context | Analyze root cause; never blindly remove MFA |
+| User lacks MFA device | Lost authenticator | Re-verified recovery flow, replace old credential |
+| Login succeeds yet API returns 403 | Missing entitlement or ABAC condition | Check role, scope, resource, and API policy |
+| Transferred user still sees old data | Token/claim cache, old groups, or direct grants | Reconcile effective permissions and sessions/tokens |
+| Departed user still uses API token | Independent token or unchecked status | Revocation/status check, token expiry, API verification |
+| Service account fails after secret change | Workload lacks new credential | Rotation plan, config, health check |
+| SAML assertion rejected | Audience, recipient, signature, clock, or correlation | Verify profile, metadata, and safe logs |
 
-**Phân biệt lỗi 401 và 403 theo thiết kế ứng dụng:** 401 thường biểu thị yêu cầu cần authentication/credentials hợp lệ; 403 thường thể hiện yêu cầu đã được hiểu nhưng không được phép. Không phải hệ thống nào cũng dùng thông báo hoàn toàn giống nhau, nên hãy kiểm tra trạng thái giao thức và log tương ứng.
+**Distinguishing 401 and 403 by application design:** 401 typically indicates the request lacks valid authentication/credentials; 403 typically indicates the request was understood yet forbidden. Not every system uses identical messages, so inspect protocol states and corresponding logs.
 
-### 12.1. Thông báo lỗi không tiết lộ dữ liệu không cần thiết
+### 12.1. Error messages that avoid leaking unnecessary data
 
-Trên bề mặt công khai, không nên trả về thông báo giúp phân biệt **email có tồn tại trong tổ chức** hoặc tiết lộ cấu trúc chính sách nội bộ. Với người đã xác thực và được phép xem, ứng dụng có thể cho biết **quyền đang chờ phê duyệt, account chưa provisioning hoặc cần liên hệ hỗ trợ** ở mức chi tiết phù hợp.
+On public surfaces, avoid returning messages that reveal **whether an email exists in the organization** or expose internal policy structures. For authenticated users permitted to see context, apps can indicate **pending approval, unprovisioned account, or contacting support** at an appropriate detail level.
 
-Không ghi mật khẩu, token nguyên văn, mã OTP hoặc bí mật client trong log. Đối với lỗi kỹ thuật, dùng **correlation ID**, loại lỗi, bước xử lý và thông tin không nhạy cảm để hỗ trợ truy vết.
+Never log passwords, raw tokens, OTP codes, or client secrets. For technical errors, use a **correlation ID**, error category, processing step, and non-sensitive context for tracing.
 
-## 13. Các mối đe dọa và kiểm soát theo từng bước
+## 13. Threats and Controls by Step
 
-| Bước/đối tượng | Mối đe dọa | Kiểm soát thiết kế |
+| Step/Object | Threat | Design Controls |
 |---|---|---|
-| Trang đăng nhập | Phishing, giả IdP, credential stuffing | IdP tin cậy, passkey/FIDO2 khi phù hợp, bảo vệ đăng nhập/rate limiting |
-| Khởi tạo giao dịch | CSRF, login mix-up, open redirect | `state`, ràng buộc request, redirect URI đã đăng ký, issuer validation |
-| Authorization code | Bị đánh cắp hoặc chèn code | PKCE, code ngắn hạn/dùng một lần, kiểm tra client/redirect |
-| ID token | Token giả, sai issuer/audience, replay | Kiểm chữ ký, `iss`/`aud`/`exp`/`nonce` và kiểm tra giao thức |
-| API access token | Dùng token sai audience hoặc quá hạn | Kiểm token đúng loại, audience, hiệu lực, scope và authorization |
-| Session cookie | Session fixation, XSS, CSRF, đánh cắp session | Secure/HttpOnly/SameSite, session rotation, CSRF protection, CSP/XSS controls |
-| MFA | OTP phishing, push fatigue, SIM swap | Chọn authenticator mạnh, confirmation context, bảo vệ recovery |
-| Account recovery | Kẻ tấn công chiếm quy trình reset | Xác minh người yêu cầu, nhật ký và kiểm tra biến cố nhạy cảm |
-| Provisioning | Đăng nhập được nhưng user đích cấp sai role | SCIM/API readback, mapping và least privilege |
-| Leaver | Phiên/token còn sống hoặc tài khoản local chưa thu hồi | Deprovision đa hệ thống, revocation, đối soát quyền hiệu dụng |
-| Workload | Secret dài hạn bị lấy từ code/log | Workload identity, secret manager, scope nhỏ, rotation và audit |
+| Login page | Phishing, fake IdP, credential stuffing | Trusted IdP, passkey/FIDO2 where suitable, login defense/rate limiting |
+| Transaction initiation | CSRF, login mix-up, open redirect | `state`, request binding, registered redirect URIs, issuer validation |
+| Authorization code | Stolen or injected code | PKCE, short-lived/single-use code, client/redirect checks |
+| ID token | Forged token, wrong issuer/audience, replay | Verify signature, `iss`/`aud`/`exp`/`nonce`, and protocol checks |
+| API access token | Wrong-audience or expired token usage | Verify token type, audience, validity, scope, and authorization |
+| Session cookie | Session fixation, XSS, CSRF, session theft | Secure/HttpOnly/SameSite, session rotation, CSRF defense, CSP/XSS controls |
+| MFA | OTP phishing, push fatigue, SIM swap | Strong authenticators, confirmation context, protected recovery |
+| Account recovery | Attacker hijacks reset flow | Verify requester, audit logs, and inspect sensitive events |
+| Provisioning | Login works yet target user gets wrong role | SCIM/API readback, mapping, and least privilege |
+| Leaver | Live sessions/tokens or unrevoked local accounts | Multi-system deprovisioning, revocation, effective-access reconciliation |
+| Workload | Long-lived secrets stolen from code/logs | Workload identity, secrets manager, narrow scopes, rotation, and auditing |
 
-Không phải mọi rủi ro đều được chặn bởi một biện pháp duy nhất. Ví dụ **PKCE bảo vệ trao đổi authorization code**, nhưng **không thay thế kiểm tra ID token hay chống XSS** trong ứng dụng.
+No single control stops every risk. For instance, **PKCE protects authorization code exchange**, yet **does not replace ID token validation or XSS protection** inside the application.
 
-### 13.1. Chống replay và token misuse
+### 13.1. Preventing replay and token misuse
 
-Authorization code chỉ dành cho một giao dịch và có thời hạn ngắn. ID token và access token phải được xử lý theo loại, audience và kênh phù hợp. Với token có thể bị đánh cắp, kiểm soát bổ sung như thời hạn hợp lý, revocation/status checks hoặc proof-of-possession khi được nền tảng hỗ trợ có thể giúp giảm rủi ro.
+Authorization codes are single-transaction and short-lived. ID tokens and access tokens must be handled according to type, audience, and channel. For stealable tokens, extra controls such as reasonable lifetimes, revocation/status checks, or proof-of-possession where platform-supported help reduce risk.
 
-Không đưa token vào URL, log hoặc công cụ phân tích nếu không có lý do được kiểm soát. Không hiển thị token đầy đủ cho người dùng cuối khi lỗi xác thực.
+Never put tokens in URLs, logs, or analytics tools without controlled justification. Never display full tokens to end users on authentication errors.
 
-### 13.2. Đừng bỏ qua quyền ở resource server
+### 13.2. Do not skip permissions at the resource server
 
-Một API nhận access token hợp lệ **vẫn phải quyết định request cụ thể có được phép**. Ví dụ, scope `reports.read` có thể là một điều kiện nhưng chưa đủ để xem **báo cáo của vùng khác**. API phải dùng RBAC/ABAC và nguồn dữ liệu đáng tin cậy để kiểm tra phạm vi thực tế.
+An API receiving a valid access token **still must decide whether the specific request is allowed**. For example, a `reports.read` scope may be one condition yet insufficient to view **another region's reports**. The API must use RBAC/ABAC and trusted data sources to verify effective scope.
 
-## 14. Minh họa xử lý callback an toàn bằng mã giả
+## 14. Illustrating Safe Callback Handling in Pseudocode
 
-Ví dụ dưới đây **không phải thư viện xác thực hoàn chỉnh**. Các hàm giả định đại diện cho các thành phần đã được kiểm chứng; mục đích là chỉ ra **thứ tự kiểm soát**, không khuyến khích tự viết mật mã.
+The example below **is not a complete authentication library**. Placeholder functions represent vetted components; the goal is showing **control ordering**, not encouraging custom cryptography.
 
 ~~~python
 def oidc_callback(request, transaction_store, oidc_client, iam):
-    # Giao dịch phải được khởi tạo và lưu an toàn từ trước.
+    # Transaction must have been initiated and securely stored beforehand.
     tx = transaction_store.get_for_current_browser_session()
 
     if tx is None or tx.is_expired:
@@ -545,14 +545,14 @@ def oidc_callback(request, transaction_store, oidc_client, iam):
         code_verifier=tx.code_verifier
     )
 
-    # validate_id_token thực hiện đầy đủ kiểm chứng OIDC:
-    # chữ ký, issuer, audience, thời gian, nonce và điều kiện liên quan.
+    # validate_id_token performs full OIDC validation:
+    # signature, issuer, audience, timestamps, nonce, and related conditions.
     claims = oidc_client.validate_id_token(
         tokens.id_token,
         expected_nonce=tx.nonce
     )
 
-    # Không ánh xạ account chỉ bằng email hoặc display name.
+    # Never map accounts solely by email or display name.
     user = iam.find_identity_by_issuer_and_subject(
         issuer=claims.iss,
         subject=claims.sub
@@ -567,132 +567,132 @@ def oidc_callback(request, transaction_store, oidc_client, iam):
     return redirect_to_internal_allowed_destination(session)
 ~~~
 
-Những kiểm tra còn thiếu trong ví dụ thực tế có thể bao gồm **xác thực client, xác minh luồng và anti-mix-up, an toàn endpoint discovery/redirect, transaction storage, giới hạn thời gian, xử lý ngoại lệ, cookie/CSRF, đăng nhập nhiều tab và chính sách mức xác thực**. Thư viện chuẩn đã kiểm tra nên chịu trách nhiệm các quy tắc giao thức phức tạp.
+Checks omitted in this simplified example may include **client authentication, flow verification and anti-mix-up, endpoint discovery/redirect safety, transaction storage, timeouts, exception handling, cookies/CSRF, multi-tab logins, and authentication assurance policies**. Vetted standard libraries should handle complex protocol rules.
 
-**Điểm đáng chú ý:** `find_identity_by_issuer_and_subject` giúp liên kết đúng subject, còn `is_login_allowed_now` thể hiện trạng thái IAM/JML. Hai bước này khác với việc **kiểm tra entitlement cho từng thao tác tại API** sau khi phiên được tạo.
+**Notable point:** `find_identity_by_issuer_and_subject` links the right subject, while `is_login_allowed_now` reflects IAM/JML state. Both differ from **checking entitlements for each operation at the API** after the session is created.
 
-## 15. Kịch bản thực hành: nhân viên chuyển bộ phận nhưng giữ phiên cũ
+## 15. Practice Scenario: Employee Transfers Departments While Keeping an Old Session
 
-**Bối cảnh:** Thu đang làm Sales, có quyền xem dữ liệu khách hàng miền Bắc. Ngày 01/10, Thu chuyển sang Finance. HR đã cập nhật vai trò, IdP đã đổi nhóm. Thu vẫn đang mở một tab báo cáo từ tuần trước và có access token còn thời hạn.
+**Context:** Thu works in Sales, permitted to view Northern region customer data. On Oct 01, Thu transfers to Finance. HR updated her role and the IdP updated her groups. Thu still has a report tab open from last week and holds an unexpired access token.
 
-### Nếu hệ thống chỉ kiểm tra khi login
+### If the system only checks at login
 
-Thu có thể tiếp tục nhìn dữ liệu Sales cũ cho đến khi phiên/token hết hạn, nếu ứng dụng chỉ tin claim đã cấp ở lần đăng nhập cũ. Tình huống này tạo ra **quyền tồn dư sau Mover**, dù sự kiện HR và nhóm IdP đã đúng.
+Thu can continue viewing old Sales data until the session/token expires if the app trusts only claims issued at the earlier login. This creates **post-Mover residual access**, even though HR events and IdP groups are accurate.
 
-### Thiết kế phù hợp
+### Sound design
 
-1. IAM tính lại quyền theo vai trò Finance và thu hồi quyền Sales không còn hợp lệ.
-2. IdP/SCIM/API đồng bộ nhóm và account tới ứng dụng; lỗi được theo dõi.
-3. Ứng dụng/API áp chính sách authorization hiện hành với mỗi hành động cần bảo vệ; có cách làm mới hoặc vô hiệu hóa cache entitlement theo giới hạn rủi ro.
-4. Với quyền nhạy cảm, tổ chức có thể yêu cầu session refresh/revocation hoặc kiểm tra trạng thái tài khoản, không mặc định đợi token tự hết hạn nếu quá giới hạn chính sách.
-5. Thu chỉ được xem dữ liệu Finance theo nhiệm vụ, không được giữ quyền Sales do phiên cũ.
-6. Hệ thống ghi log biến cố Mover, quyền thêm/thu hồi và bằng chứng đối soát tại ứng dụng.
+1. IAM recalculates permissions for the Finance role and revokes now-invalid Sales access.
+2. IdP/SCIM/APIs sync groups and accounts to applications; errors are tracked.
+3. Applications/APIs enforce current authorization policy on every protected action; include mechanisms to refresh or invalidate entitlement caches within risk bounds.
+4. For sensitive permissions, the organization may require session refresh/revocation or account status checks rather than waiting for tokens to expire if beyond policy limits.
+5. Thu can view Finance data per her role, without retaining Sales access via stale sessions.
+6. Systems log the Mover event, granted/revoked permissions, and reconciliation evidence at the application.
 
-**Bài học:** Authentication flow có thể vẫn hợp lệ cho một chủ thể, trong khi **authorization đã thay đổi**. Đừng gắn mọi quyền vào một lần xác thực rồi coi đó là quyền vĩnh viễn.
+**Lesson:** The authentication flow may remain valid for a subject while **authorization has changed**. Never bind all permissions to one authentication event and treat them as permanent.
 
-## 16. Kịch bản thực hành: Leaver với phiên và token tồn dư
+## 16. Practice Scenario: Leaver with Residual Sessions and Tokens
 
-**Bối cảnh:** Bình, nhà thầu của dự án A, kết thúc hợp đồng lúc 18:00. IAM disable IdP đúng giờ. Tuy nhiên, Bình còn một phiên ứng dụng quản lý mã nguồn và một personal access token truy cập API.
+**Context:** Binh, a contractor on Project A, finishes his contract at 18:00. IAM disables the IdP on schedule. However, Binh retains an active session in the source-code app and a personal access token accessing APIs.
 
-Một kế hoạch xử lý hợp lệ cần:
+A sound remediation plan requires:
 
-1. Xác nhận sự kiện Leaver đến từ nguồn hợp đồng/sponsor có thẩm quyền, đúng identity và mốc hiệu lực.
-2. Xác định mọi account đích, nhóm/role và direct grants liên quan đến engagement A.
-3. Vô hiệu hóa account/thu hồi entitlement qua IdP, SCIM/API và hệ thống không tích hợp trực tiếp.
-4. Xử lý local session và personal access token theo khả năng hệ thống; xác định **thời gian token còn sống** và giới hạn rủi ro.
-5. Kiểm tra quyền ở repository và API, không chỉ xem trường `active=false` trong IdP.
-6. Đối soát readback, ghi kết quả/ngoại lệ và chỉ đóng Leaver khi các tiêu chí bắt buộc đã đạt.
+1. Confirm the Leaver event originates from the authoritative contract/sponsor source, with right identity and effective timestamp.
+2. Identify all target accounts, groups/roles, and direct grants tied to engagement A.
+3. Disable accounts/revoke entitlements via IdP, SCIM/APIs, and non-directly-integrated systems.
+4. Handle local sessions and personal access tokens per system capability; determine **remaining token lifetimes** and risk limits.
+5. Check permissions at repositories and APIs, rather than inspecting only `active=false` in the IdP.
+6. Perform readback reconciliation, record results/exceptions, and close Leaver only once mandatory criteria pass.
 
-Nếu Bình còn engagement B hợp lệ, IAM phải xác định **quyền nào thuộc A, quyền nào thuộc B**. Không tự xóa mọi quyền B chỉ vì kết thúc dự án A; cũng không giữ quyền A vì account tổng thể vẫn hoạt động.
+If Binh retains another valid engagement B, IAM must determine **which permissions belong to A and which to B**. Never blindly delete B's access just because Project A ended; nor keep A's access because the overall account stays active.
 
-## 17. Khả năng quan sát và kiểm toán authentication flow
+## 17. Observability and Auditing of Authentication Flows
 
-Một sự kiện đăng nhập nên hỗ trợ điều tra, vận hành và chứng minh chính sách đã được thực thi, nhưng **không làm lộ bí mật**.
+A login event should support investigations, operations, and proof of policy enforcement, yet **never expose secrets**.
 
-| Nhóm thông tin | Ví dụ nên lưu | Không nên lưu |
+| Data Category | Examples to Retain | Avoid Storing |
 |---|---|---|
-| **Giao dịch** | Correlation ID, thời điểm, client ID, kết quả | Authorization code, access token nguyên văn |
-| **Chủ thể** | ID nội bộ, issuer/subject được quản lý phù hợp | Dữ liệu giấy tờ thô nếu không cần |
-| **Phương thức** | Loại xác thực hoặc mức bảo đảm theo chính sách | OTP, PIN, mật khẩu, khóa bí mật |
-| **Chính sách** | Quyết định MFA/step-up, lý do ở mức phù hợp | Chi tiết nhạy cảm làm lộ logic phòng vệ |
-| **Phiên** | Session ID tham chiếu đã bảo vệ/hash và trạng thái | Cookie phiên sử dụng được |
-| **Ứng dụng** | Thành công/thất bại, mapping và lỗi provisioning | Client secret, refresh token nguyên văn |
-| **JML** | Account active/disabled, biến cố liên quan, mốc hiệu lực | Sao chép toàn bộ hồ sơ HR |
-| **Authorization** | Tài nguyên/hành động, quyết định cho phép/từ chối, policy version | Dữ liệu nghiệp vụ nhạy cảm không cần cho log |
+| **Transaction** | Correlation ID, timestamp, client ID, outcome | Raw authorization codes, access tokens |
+| **Subject** | Internal ID, properly managed issuer/subject | Raw identity documents if unneeded |
+| **Method** | Authentication type or assurance level per policy | OTPs, PINs, passwords, secret keys |
+| **Policy** | MFA/step-up decision, reason at appropriate granularity | Sensitive details exposing defense logic |
+| **Session** | Protected/hashed reference session ID and state | Usable session cookies |
+| **Application** | Success/failure, mapping and provisioning errors | Client secrets, raw refresh tokens |
+| **JML** | Account active/disabled, related events, effective date | Copies of full HR records |
+| **Authorization** | Resource/action, allow/deny decision, policy version | Sensitive business data unneeded in logs |
 
-### 17.1. Các chỉ số gợi ý
+### 17.1. Suggested metrics
 
-- **Authentication success rate:** Tỷ lệ yêu cầu hợp lệ được hoàn thành; phân tích theo phương thức, ứng dụng và nguyên nhân thất bại.
-- **MFA/step-up completion rate:** Tỷ lệ người dùng hoàn thành kiểm soát theo chính sách mà không phải bỏ qua yếu tố bắt buộc.
-- **Time to authenticate:** Đo thời gian trải nghiệm, nhưng tách độ trễ IdP, ứng dụng, mạng và người dùng.
-- **Account-provisioning mismatch:** Đăng nhập IdP thành công nhưng ứng dụng không có account hoặc mapping.
-- **Session/revocation lag:** Thời gian từ biến cố thu hồi đến khi phiên/token không còn cho phép truy cập theo phạm vi.
-- **Failed or risky authentication:** Phân tích tín hiệu đáng ngờ và sai báo động, tránh đánh giá theo số sự kiện thô.
-- **JML authentication exceptions:** Joiner chưa đủ điều kiện nhưng được đăng nhập, Mover còn role cũ, Leaver có đường truy cập tồn dư.
+- **Authentication success rate:** percentage of valid requests completed; segmented by method, app, and failure reason.
+- **MFA/step-up completion rate:** percentage of users completing policy controls without bypassing mandatory factors.
+- **Time to authenticate:** measures experience latency, separating IdP, app, network, and user delays.
+- **Account-provisioning mismatch:** IdP login succeeded yet application lacks account or mapping.
+- **Session/revocation lag:** time from revocation event until sessions/tokens cease allowing access within scope.
+- **Failed or risky authentication:** analyze suspicious signals and false alarms rather than evaluating raw event counts.
+- **JML authentication exceptions:** ineligible Joiners logging in, Movers holding old roles, Leavers retaining residual paths.
 
-Không đặt một **SLA hoặc mức MFA chung** cho mọi ứng dụng mà không xét rủi ro và chính sách. Các chỉ số về trải nghiệm phải được đọc cùng các chỉ số **quyền thực tế, kiểm toán và thu hồi**.
+Never set a single **SLA or MFA bar** across all applications without evaluating risk and policy. Experience metrics must be read alongside **effective-permission, audit, and revocation** metrics.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Câu 1 — OIDC xác thực thành công nhưng API trả 403
+### Question 1 — OIDC authentication succeeds yet API returns 403
 
-Người dùng hoàn thành passkey, ứng dụng kiểm chứng ID token hợp lệ, nhưng API báo cáo trả 403.
+A user completes passkey login and the app validates a valid ID token, yet the reports API returns 403.
 
-**Vì sao?** Đăng nhập chứng minh phiên thuộc một subject, nhưng API cần kiểm tra **access token dành cho API và quyền nghiệp vụ** theo RBAC/ABAC. Có thể user chưa được cấp role/phạm vi dữ liệu; không tự coi 403 là lỗi passkey.
+**Why?** Login proves the session belongs to a subject, yet the API must check an **API-scoped access token and business permissions** per RBAC/ABAC. The user may lack the role/data scope; do not automatically assume 403 is a passkey failure.
 
-### Câu 2 — Nhận code mà không kiểm tra `state`
+### Question 2 — Receiving code without checking `state`
 
-Một ứng dụng nhận callback chứa authorization code và lập tức đổi token, không kiểm tra giao dịch đã khởi tạo.
+An app receives a callback with an authorization code and immediately exchanges it for tokens without checking the initiated transaction.
 
-**Rủi ro gì?** Có thể phá vỡ liên kết request–response, tạo nguy cơ CSRF/login injection hoặc mix-up tùy cấu hình. Cần xử lý `state` và các biện pháp ràng buộc giao dịch/giao thức theo thư viện đã kiểm chứng.
+**What is the risk?** It breaks request–response binding, introducing CSRF/login injection or mix-up risks depending on configuration. Must handle `state` and transaction/protocol binding measures via vetted libraries.
 
-### Câu 3 — Thay `aud` cho đúng “bằng cách bỏ kiểm tra”
+### Question 3 — Making `aud` pass "by disabling validation"
 
-ID token do một IdP phát cho `client-A`, nhưng ứng dụng `client-B` từ chối vì audience không đúng. Người vận hành đề nghị tắt validation.
+An ID token issued by an IdP for `client-A` is rejected by `client-B` due to wrong audience. An operator proposes turning off validation.
 
-**Có nên không?** Không. Audience xác định client nhận token; bỏ kiểm tra có thể tạo token substitution. Cần sửa cấu hình client/giao thức và tái kiểm tra, không hạ cấp an toàn.
+**Should you?** No. Audience identifies the intended token recipient; disabling checks enables token substitution. Fix client/protocol configuration and retest rather than downgrading security.
 
-### Câu 4 — User chuyển vai trò vẫn giữ quyền cũ
+### Question 4 — User changes role yet keeps old permissions
 
-HR và IdP đã cập nhật vai trò, nhưng người dùng mở tab cũ vẫn xem dữ liệu trước đây.
+HR and IdP updated the role, yet the user refreshes an old tab and still sees previous data.
 
-**Cần kiểm tra gì?** Quyền hiệu dụng ứng dụng, cache nhóm/claim, access token và session, direct grants, cách API áp RBAC/ABAC và giới hạn thu hồi đã định.
+**What to check?** Effective app permissions, group/claim caches, access tokens and sessions, direct grants, how the API enforces RBAC/ABAC, and defined revocation limits.
 
-### Câu 5 — Disable IdP là đủ khi Leaver?
+### Question 5 — Is disabling the IdP enough on Leaver?
 
-Nhân viên đã disabled ở IdP, nhưng app có local session và personal token chưa hết hạn.
+An employee is disabled at the IdP, yet an app retains an unexpired local session and personal token.
 
-**Kết luận?** Chưa đủ. Cần kiểm tra khả năng truy cập và xử lý các đường phiên/token/credential nằm trong phạm vi Leaver, readback ở ứng dụng.
+**Conclusion?** Insufficient. Must check accessibility and address sessions/tokens/credentials in Leaver scope, performing readback at the application.
 
-### Câu 6 — Backend job có nên đăng nhập bằng tài khoản người dùng?
+### Question 6 — Should backend jobs log in using human user accounts?
 
-Một job đêm cần gọi API nhưng đội vận hành muốn lưu mật khẩu nhân viên vào cấu hình.
+A nightly job needs to call an API, so the ops team wants to put an employee password into configuration.
 
-**Lựa chọn phù hợp hơn?** Dùng danh tính workload/service account với owner rõ ràng và cơ chế máy đến máy như client credentials, managed/workload identity hoặc cơ chế nền tảng; bảo vệ và giới hạn quyền, không chia sẻ password người dùng.
+**Better choice?** Use a workload identity/service account with a clear owner and machine-to-machine mechanisms such as client credentials, managed/workload identity, or platform primitives; protect and restrict access rather than sharing human passwords.
 
-### Câu 7 — Passkey có thay thế hoàn toàn authorization không?
+### Question 7 — Do passkeys replace authorization completely?
 
-Một người dùng đăng nhập bằng passkey có xác thực mạnh. Họ có được xem tất cả bảng dữ liệu không?
+A user logs in with a strong-authentication passkey. May they view every data table?
 
-**Kết luận?** Không. Mức xác thực mạnh hỗ trợ tin vào người đang đăng nhập; **quyền dữ liệu vẫn do RBAC/ABAC, điều kiện và trạng thái JML quyết định**.
+**Conclusion?** No. Strong authentication builds trust in who logged in; **data access permissions remain governed by RBAC/ABAC, conditions, and JML state**.
 
-## 19. Checklist thiết kế và kiểm tra authentication flow
+## 19. Authentication Flow Design and Review Checklist
 
-- [ ] **Nguồn danh tính:** Identity đã được xác minh đủ mức cần thiết và liên kết đúng account?
-- [ ] **Trạng thái JML:** Account/engagement còn hiệu lực; Joiner chưa đến hạn hoặc Leaver không được mở truy cập trái chính sách?
-- [ ] **Giao thức:** OIDC/SAML được cấu hình đúng trust boundary, issuer, client, redirect/ACS, thuật toán và thư viện phù hợp?
-- [ ] **Luồng giao dịch:** `state`, `nonce`, PKCE và correlation được xử lý khi áp dụng; code không bị dùng làm token phiên?
-- [ ] **Kiểm chứng kết quả:** Chữ ký, issuer, audience, thời gian, request correlation và quy tắc token/assertion được kiểm tra?
-- [ ] **Subject mapping:** Dùng định danh ổn định (ví dụ `iss` + `sub`), không tự liên kết chỉ theo email?
-- [ ] **MFA:** Chính sách chọn phương thức đúng mức rủi ro; có khả năng step-up và khôi phục an toàn?
-- [ ] **Session:** Cookie/phiên được bảo vệ; timeout, logout, reauthentication, session fixation và CSRF được xét?
-- [ ] **API:** Resource server kiểm tra access token đúng đối tượng rồi thực thi RBAC/ABAC cho từng hành động?
-- [ ] **Provisioning:** IdP đăng nhập được nhưng account/nhóm ứng dụng chưa có thì báo đúng lỗi; SCIM/API có readback?
-- [ ] **Mover:** Quyền/claim cũ, cache và phiên có được xử lý khi vai trò, dự án hoặc site thay đổi?
-- [ ] **Leaver:** Các đường đăng nhập, phiên, token và credential liên quan được chặn/thu hồi theo phạm vi và giới hạn thời gian?
-- [ ] **Service account:** Workload không dùng mật khẩu người; có owner, identity riêng, quyền tối thiểu và vòng đời credential?
-- [ ] **Kiểm toán:** Có correlation ID, quyết định, thời điểm, phương thức và log an toàn nhưng không chứa secret?
-- [ ] **Trải nghiệm:** Người dùng biết bước tiếp theo khi MFA thất bại, account chưa được cấp hoặc quyền ứng dụng bị từ chối?
-- [ ] **Bằng chứng cuối:** Kết quả đăng nhập và quyền truy cập thực tế đã được kiểm chứng ở những hệ thống cần thiết?
+- [ ] **Identity source:** Has the identity been sufficiently verified and bound to the right account?
+- [ ] **JML status:** Is the account/engagement active; are early Joiners or Leavers blocked from unauthorized access?
+- [ ] **Protocol:** Are OIDC/SAML configured with accurate trust boundaries, issuers, clients, redirects/ACS, algorithms, and vetted libraries?
+- [ ] **Transaction flow:** Are `state`, `nonce`, PKCE, and correlation handled where applicable; are codes never misused as session tokens?
+- [ ] **Result verification:** Are signature, issuer, audience, timestamps, request correlation, and token/assertion rules validated?
+- [ ] **Subject mapping:** Are stable identifiers used (e.g., `iss` + `sub`), rather than binding solely by email?
+- [ ] **MFA:** Do policies match methods to risk; are step-up and secure recovery supported?
+- [ ] **Sessions:** Are cookies/sessions protected; are timeouts, logout, reauthentication, session fixation, and CSRF addressed?
+- [ ] **APIs:** Do resource servers validate audience-appropriate access tokens and enforce RBAC/ABAC per action?
+- [ ] **Provisioning:** When IdP login works yet app accounts/groups are missing, are accurate errors reported; do SCIM/APIs perform readback?
+- [ ] **Mover:** Are stale permissions/claims, caches, and sessions handled when roles, projects, or sites change?
+- [ ] **Leaver:** Are login paths, sessions, tokens, and related credentials blocked/revoked within scope and time bounds?
+- [ ] **Service accounts:** Do workloads avoid human passwords; do they have owners, dedicated identities, least privilege, and credential lifecycles?
+- [ ] **Auditing:** Are correlation IDs, decisions, timestamps, methods, and safe logs captured without secrets?
+- [ ] **Experience:** Do users know next steps when MFA fails, accounts are unprovisioned, or app access is denied?
+- [ ] **Final evidence:** Have actual login outcomes and effective access been verified at required systems?
 
-**Ghi nhớ:** **Authentication flow** là quá trình chứng minh quyền kiểm soát danh tính trong một lần đăng nhập và tạo cơ sở tin cậy cho phiên ứng dụng. Một luồng IAM đáng tin cậy phải **kiểm chứng thông điệp OIDC/SAML, áp chính sách xác thực phù hợp, bảo vệ phiên/token và liên kết đúng identity–account**. Đồng thời, hệ thống phải tiếp tục kiểm tra **authorization theo RBAC/ABAC** và phản ứng với biến cố **Joiner–Mover–Leaver**, để tài khoản hợp lệ truy cập đúng nhiệm vụ và quyền cũ không kéo dài sau khi vai trò hoặc quan hệ làm việc kết thúc.
+**Remember:** An **authentication flow** is the process of proving control over an identity during a login event and establishing a trusted basis for an application session. A reliable IAM flow must **validate OIDC/SAML messages, enforce appropriate authentication policies, protect sessions/tokens, and bind the right identity–account pair**. Simultaneously, systems must continue checking **RBAC/ABAC authorization** and responding to **Joiner–Mover–Leaver** events, so valid accounts access only authorized duties and stale privileges do not persist after roles or employment relationships end.

@@ -1,64 +1,64 @@
-# Đánh giá policy — Điểm ra quyết định trong request lifecycle
+# Policy Evaluation — The Decision Point in the Request Lifecycle
 
-> **Chương:** Request lifecycle  
+> **Chapter:** Request lifecycle  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Chuyển một yêu cầu đã được xác thực thành **quyết định phân quyền cuối cùng** bằng cách đánh giá chính sách trên đúng chủ thể, hành động, tài nguyên và ngữ cảnh; từ đó cho phép hoặc chặn tại server.
+> **Focus:** Turning an authenticated request into a **final authorization decision** by evaluating policy against the right subject, action, resource, and context; and using it to allow or block on the server.
 
-Trong một ứng dụng quản lý tài liệu, người dùng `u17` gửi `PATCH /tenants/t1/documents/doc42` để sửa tiêu đề. Middleware đã xác thực được danh tính `u17`. Nhưng **đăng nhập thành công không đủ**: server còn phải xác định `u17` được phép *sửa tài liệu này* hay không, tại *tenant này*, theo *chính sách đang có hiệu lực* và *trạng thái tài liệu hiện tại*.
+In a document-management application, user `u17` sends `PATCH /tenants/t1/documents/doc42` to update the title. Middleware has already authenticated identity `u17`. Yet **successful login is not enough**: the server must still decide whether `u17` is allowed to *edit this document*, in *this tenant*, under *the active policy* and *current document state*.
 
-**Đánh giá policy (policy evaluation)** là bước chuyển thông tin của yêu cầu thành một kết luận như `PERMIT` hoặc `DENY`. Nó nằm giữa **thu thập dữ kiện tin cậy** và **thực thi hành động**. Nếu bước này dùng sai loại action, sai tenant, dữ kiện từ client giả mạo hoặc xử lý lỗi theo kiểu “không có DENY thì ALLOW”, toàn bộ cơ chế authorization có thể bị vượt qua.
+**Policy evaluation** is the step of converting request facts into a conclusion such as `PERMIT` or `DENY`. It sits between **trusted fact collection** and **action execution**. If this step uses the wrong action type, wrong tenant, spoofed client facts, or treats errors as "no DENY means ALLOW," the entire authorization mechanism can be bypassed.
 
-Bài học này đi sâu vào **bước đánh giá policy trong vòng đời của một request**, kết hợp mô hình subject – action – resource – context với RBAC, ABAC, phân quyền đối tượng và tenant, rồi nối kết quả sang thực thi, kiểm toán và kiểm thử.
+This lesson examines the **policy evaluation step within a request's lifecycle**, connecting the subject – action – resource – context model with RBAC, ABAC, object- and tenant-level permissions, and bridging decisions to enforcement, auditing, and testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chỉ ra vị trí policy evaluation và trách nhiệm của **PEP, PDP, PIP, PAP** trong luồng request.
-- Chuẩn bị một **authorization request** chuẩn hóa: danh tính đã xác thực, action do server xác định, tài nguyên đã resolve và ngữ cảnh tin cậy.
-- Viết điều kiện `PERMIT`/`DENY` kết hợp role, owner, trạng thái tài nguyên, ACL hoặc điều kiện tenant.
-- Hiểu cách xử lý `NOT_APPLICABLE`, `INDETERMINATE`, quy tắc xung đột, **policy combining** và deny by default.
-- Thực thi quyết định an toàn ở server, bảo vệ dữ liệu khi ghi và chống quyết định cũ bị dùng sai lúc trạng thái đổi.
-- Thiết kế test chứng minh chính sách đúng **và** điểm thực thi thực sự tôn trọng quyết định đó.
+- Identify where policy evaluation fits and the responsibilities of **PEP, PDP, PIP, and PAP** in the request flow.
+- Prepare a normalized **authorization request**: verified identity, server-determined action, resolved resource, and trusted context.
+- Write `PERMIT`/`DENY` conditions combining roles, ownership, resource state, ACLs, or tenant conditions.
+- Understand how to handle `NOT_APPLICABLE`, `INDETERMINATE`, conflict rules, **policy combining**, and deny by default.
+- Enforce decisions safely on the server, guard data at write time, and prevent stale decisions from being misused when state changes.
+- Design tests proving both that the policy is right **and** that the enforcement point honors that decision.
 
-## 1. Đánh giá policy diễn ra ở bước nào của request?
+## 1. Where Does Policy Evaluation Happen in a Request?
 
-Một luồng API điển hình:
+A typical API flow:
 
 ~~~mermaid
 flowchart TD
-    A[Client gọi API] --> B[Router và xác thực subject]
-    B --> C[PEP xác định action và resource ID]
-    C --> D[Validate ID, resolve scope và tenant]
-    D --> E[PIP tải attributes tin cậy]
-    F[PAP quản lý policy và version] --> G[PDP đánh giá policy]
+    A[Client calls API] --> B[Router and subject authentication]
+    B --> C[PEP identifies action and resource ID]
+    C --> D[Validate ID, resolve scope and tenant]
+    D --> E[PIP loads trusted attributes]
+    F[PAP manages policies and versions] --> G[PDP evaluates policy]
     E --> G
     G --> H{Final decision}
-    H -- PERMIT --> I[PEP kiểm tra nghĩa vụ và thực thi]
-    H -- DENY hoặc không đánh giá được --> J[PEP chặn]
-    I --> K[DB/service thao tác có bảo vệ]
-    J --> L[Response và audit]
+    H -- PERMIT --> I[PEP checks obligations and executes]
+    H -- DENY or unevaluable --> J[PEP blocks]
+    I --> K[Guarded DB/service operation]
+    J --> L[Response and audit]
     K --> L
 ~~~
 
-Các trách nhiệm được phân định như sau:
+Responsibilities are divided as follows:
 
-| Thành phần | Trách nhiệm trong một request | Không được nhầm với |
+| Component | Responsibility within a request | Must not be confused with |
 |---|---|---|
-| **Authentication** | Kiểm chứng phiên/token và danh tính chủ thể | Quyền trên tài liệu cụ thể |
-| **PEP — Policy Enforcement Point** | Chặn tại endpoint/service; yêu cầu quyết định, thực thi `PERMIT` hoặc từ chối | Chỉ ẩn nút trên frontend |
-| **PIP — Policy Information Point** | Cung cấp role, membership, owner, trạng thái, tenant, các quan hệ đáng tin cậy | Nguồn tự khai chưa kiểm chứng từ client |
-| **PDP — Policy Decision Point** | Đánh giá các quy tắc dựa trên yêu cầu và thuộc tính | Thao tác sửa/xóa thực tế |
-| **PAP — Policy Administration Point** | Quản lý định nghĩa, phiên bản và phê duyệt chính sách | Quyết định ad hoc do request body chỉ định |
-| **Data layer** | Truy vấn đúng scope và bảo vệ điều kiện lúc sử dụng | Giả định rằng quyền đã kiểm một lần sẽ luôn đúng |
+| **Authentication** | Verify session/token and subject identity | Permissions on a specific document |
+| **PEP — Policy Enforcement Point** | Intercept at endpoint/service; request decision, enforce `PERMIT` or deny | Merely hiding a button in the frontend |
+| **PIP — Policy Information Point** | Supply roles, memberships, owner, state, tenant, and trusted relationships | Unverified self-asserted client claims |
+| **PDP — Policy Decision Point** | Evaluate rules against the request and attributes | Actual modification/deletion operations |
+| **PAP — Policy Administration Point** | Manage policy definitions, versions, and approvals | Ad hoc decisions dictated by request body |
+| **Data layer** | Query within exact scope and guard conditions at time of use | Assuming a permission checked once stays valid forever |
 
-PEP/PDP/PIP/PAP là **vai trò logic**, không bắt buộc triển khai thành bốn dịch vụ. Một backend nhỏ có thể dùng một hàm `decide(...)` và repository dữ liệu; hệ thống lớn có thể gọi một policy service riêng. Dù triển khai ra sao, kết quả đánh giá chỉ có ý nghĩa khi được **thực thi đúng ở mọi đường truy cập**.
+PEP/PDP/PIP/PAP are **logical roles**, not necessarily four separate microservices. A small backend may use a `decide(...)` function and data repositories; a large system may call a dedicated policy service. Either way, evaluation results only matter when **enforced properly across all access paths**.
 
-### Authentication và authorization ở hai bước khác nhau
+### Authentication and Authorization Belong to Two Separate Steps
 
-Một access token hợp lệ trả lời “ai đang gọi?”, chưa trả lời “người đó có được sửa `doc42` không?”. Hơn nữa, role trong token có thể đã lỗi thời sau khi người dùng bị thu hồi membership. Policy evaluation cần những thuộc tính thích hợp với **yêu cầu cụ thể và độ mới dữ liệu được chấp nhận**.
+A valid access token answers "who is calling?", not "may that person edit `doc42`?". Moreover, roles embedded in a token may be stale after a user's membership is revoked. Policy evaluation requires attributes suited to **the specific request and acceptable data freshness**.
 
-## 2. Chuẩn hóa authorization request trước khi đánh giá
+## 2. Normalizing the Authorization Request Before Evaluation
 
-Đầu vào của PDP nên có một hợp đồng rõ ràng:
+The PDP's input should follow an explicit contract:
 
 ~~~json
 {
@@ -80,31 +80,31 @@ Một access token hợp lệ trả lời “ai đang gọi?”, chưa trả l�
 }
 ~~~
 
-Các trường trong ví dụ có **nguồn tin cậy khác nhau**:
+Fields in this example have **different trust origins**:
 
-| Dữ liệu | Nguồn đáng tin | Cách dễ bị dùng sai |
+| Data | Trusted source | Common misuse |
 |---|---|---|
-| `subject.id` | Middleware xác thực phiên/token đã kiểm chứng | Lấy `userId` từ body |
-| `action` | Route/service ánh xạ thành thao tác nghiệp vụ | Cho client tự khai quyền muốn được cấp |
-| `requestedTenantId` | Giá trị route đã kiểm định, **chỉ là tenant được yêu cầu** | Coi tenant route là tenant thực của tài liệu |
-| `membershipRole` và `membershipActive` | DB/dịch vụ membership theo subject và tenant | Tin `role=admin` trong JSON client |
-| `resource.ownerId`, `status`, `locked` | Bản ghi tài nguyên phía server | Tin thuộc tính client gửi để xin quyền |
-| `resource.tenantId` | Dữ liệu gốc về tài nguyên | Tự ghép từ URL mà không đối chiếu |
-| `policyVersion` | Cấu hình/chính sách đã triển khai | Client tự chỉ định phiên bản có lợi |
+| `subject.id` | Verified session/token authentication middleware | Taking `userId` from body |
+| `action` | Route/service mapped to business operation | Letting client declare desired permission |
+| `requestedTenantId` | Validated route value, **only the requested tenant** | Treating route tenant as document's real tenant |
+| `membershipRole` and `membershipActive` | Membership DB/service by subject and tenant | Trusting `role=admin` in client JSON |
+| `resource.ownerId`, `status`, `locked` | Server-side resource record | Trusting client-supplied attributes for access |
+| `resource.tenantId` | Authoritative resource record | Copying from URL without cross-checking |
+| `policyVersion` | Deployed policy configuration | Letting client pick a favorable version |
 
-**Trước khi đánh giá policy**, cần bảo đảm:
+**Before evaluating policy**, ensure:
 
-1. Đã xác thực hoặc có quy tắc truy cập công khai **tường minh** cho trường hợp không đăng nhập.
-2. Đã xác định **action nghiệp vụ thực**, ví dụ `document.updateTitle` chứ không chỉ “HTTP PATCH”.
-3. Đã parse/chuẩn hóa đúng định danh resource, tránh alias, đường dẫn hoặc ID cùng tên ở hai tenant bị diễn giải khác nhau.
-4. Đã truy vấn resource và membership đúng scope; dữ kiện policy không dựa trên thông tin tự khai.
-5. Đã xử lý thuộc tính thiếu, dữ liệu mâu thuẫn hoặc nguồn PIP không khả dụng theo hợp đồng an toàn.
+1. The caller is authenticated, or an **explicit** public-access rule covers unauthenticated access.
+2. The **real business action** is identified—e.g., `document.updateTitle`, not just "HTTP PATCH".
+3. Resource identifiers are parsed/normalized to prevent aliases, paths, or colliding IDs across tenants from being misinterpreted.
+4. Resource and membership are queried within proper scope; policy facts never rely on self-asserted info.
+5. Missing attributes, conflicting data, or unavailable PIP sources are handled under a fail-safe contract.
 
-**Resource identifier không phải bằng chứng quyền.** Biết `doc42` hay đoán được UUID chỉ giúp chỉ định đối tượng muốn thao tác; server vẫn phải kiểm tra quyền trên đối tượng đó.
+**A resource identifier is not proof of permission.** Knowing `doc42` or guessing a UUID only designates the target object; the server still must check permissions on that object.
 
-## 3. Tình huống xuyên suốt: tài liệu của hai tenant
+## 3. Running Scenario: Documents Across Two Tenants
 
-Giả sử nền tảng có dữ liệu:
+Suppose the platform holds this data:
 
 ~~~text
 Tenant t1:
@@ -122,32 +122,32 @@ doc44: tenant=t2, owner=u20, visibility=team,    status=draft, locked=false
 doc45: tenant=t1, owner=u17, visibility=team,    status=draft, locked=true
 ~~~
 
-**Chính sách minh họa**:
+**Illustrative policy**:
 
-- Người gọi phải có tài khoản hoạt động và membership hợp lệ tại **tenant của resource**.
-- Với `document.read`: thành viên được đọc tài liệu `team`; tài liệu `private` chỉ owner hoặc admin cùng tenant được đọc.
-- Với `document.updateTitle`: admin t1/t2 được đổi tiêu đề tài liệu chưa khóa trong tenant; editor chỉ được đổi tiêu đề tài liệu mình sở hữu, `status=draft`, chưa khóa.
-- Với `document.delete`: chỉ admin của tenant được xóa tài liệu chưa khóa.
-- Nếu không có quy tắc cấp quyền rõ ràng hoặc không xác định được điều kiện bắt buộc: **không cho phép**.
+- The caller must have an active account and valid membership in the **resource's tenant**.
+- For `document.read`: members may read `team` documents; `private` documents may be read only by the owner or an admin in the same tenant.
+- For `document.updateTitle`: t1/t2 admins may update titles of unlocked documents in their tenant; editors may update titles only on documents they own, with `status=draft`, unlocked.
+- For `document.delete`: only the tenant's admin may delete unlocked documents.
+- If no explicit granting rule applies or required conditions cannot be determined: **disallow**.
 
-| Yêu cầu | Decision | Lý do |
+| Request | Decision | Reason |
 |---|---|---|
-| `u17` đọc `doc42` tại t1 | `PERMIT` | Đúng tenant, tài liệu team |
-| `u17` sửa tiêu đề `doc42` | `PERMIT` | Editor là owner, draft, chưa khóa |
-| `u17` sửa tiêu đề `doc43` | `DENY` | Editor không phải owner |
-| `u18` đọc `doc43` | `PERMIT` | Owner của tài liệu private |
-| `u17` sửa tiêu đề `doc45` | `DENY` | Tài liệu đã khóa |
-| `u19` sửa tiêu đề `doc42` | `PERMIT` | Admin t1, tài liệu chưa khóa |
-| `u19` đọc `doc44` | `DENY` | Admin t1 không thuộc t2 |
-| `u17` đọc `doc44` | `PERMIT` | Có viewer membership ở t2, tài liệu team |
-| `u17` sửa tiêu đề `doc44` | `DENY` | Tại t2 là viewer |
-| `u17` xóa `doc42` | `DENY` | Editor không có quyền delete |
+| `u17` reads `doc42` in t1 | `PERMIT` | Right tenant, team document |
+| `u17` updates title of `doc42` | `PERMIT` | Editor is owner, draft, unlocked |
+| `u17` updates title of `doc43` | `DENY` | Editor is not owner |
+| `u18` reads `doc43` | `PERMIT` | Owner of private document |
+| `u17` updates title of `doc45` | `DENY` | Document is locked |
+| `u19` updates title of `doc42` | `PERMIT` | Admin of t1, document unlocked |
+| `u19` reads `doc44` | `DENY` | Admin of t1 does not belong to t2 |
+| `u17` reads `doc44` | `PERMIT` | Holds viewer membership in t2, team document |
+| `u17` updates title of `doc44` | `DENY` | Only viewer in t2 |
+| `u17` deletes `doc42` | `DENY` | Editor lacks delete permission |
 
-**Điểm mấu chốt:** Policy evaluation phải dùng đúng **role@tenant** và đúng **resource attributes**. Không được tra “role cao nhất của user” rồi áp cho mọi tenant, hay kiểm tra role trước mà quên owner của đối tượng cụ thể.
+**Key point:** Policy evaluation must use the exact **role@tenant** and exact **resource attributes**. Never look up "the user's highest role" across all tenants, or check role upfront while forgetting ownership on the specific object.
 
-## 4. Từ policy rule đến decision cuối cùng
+## 4. From Policy Rules to a Final Decision
 
-Một rule có thể biểu đạt:
+A rule might be expressed as:
 
 ~~~text
 Rule R1:
@@ -162,7 +162,7 @@ Rule R1:
   Effect: PERMIT
 ~~~
 
-Một quy tắc khác:
+Another rule:
 
 ~~~text
 Rule R2:
@@ -171,74 +171,74 @@ Rule R2:
   Effect: DENY
 ~~~
 
-Với tài liệu đã khóa, một policy cho admin có thể trả `PERMIT` trong khi R2 trả `DENY`. Hệ thống cần có **thuật toán kết hợp chính sách** để tính **decision cuối cùng**. **Một rule trả PERMIT chưa đồng nghĩa PEP được cho phép thực thi.**
+For a locked document, an admin policy might yield `PERMIT` while R2 yields `DENY`. The system needs a **policy-combining algorithm** to compute the **final decision**. **A single rule returning PERMIT does not automatically authorize the PEP to execute.**
 
-Các trạng thái thường gặp:
+Common evaluation states:
 
-| Trạng thái đánh giá | Ý nghĩa | Cách PEP cần hiểu |
+| Evaluation state | Meaning | How the PEP should interpret it |
 |---|---|---|
-| `PERMIT` / `ALLOW` | Quy tắc hoặc policy cho phép | Chỉ thực thi khi đó là quyết định **cuối cùng**, có đủ điều kiện |
-| `DENY` | Quy tắc từ chối áp dụng | Chặn nếu quyết định cuối là DENY |
-| `NOT_APPLICABLE` | Quy tắc không áp dụng cho request | Tiếp tục kết hợp nếu còn rule; không tự coi là ALLOW |
-| `INDETERMINATE` | Không thể đánh giá đầy đủ do lỗi/thiếu dữ kiện | Không thực thi nếu không có kết quả cuối cùng đáng tin cậy |
+| `PERMIT` / `ALLOW` | Rule or policy allows | Execute only when it is the **final** decision and conditions are met |
+| `DENY` | Explicit denial rule applies | Block when final decision is DENY |
+| `NOT_APPLICABLE` | Rule does not apply to request | Continue combining if other rules exist; never treat as ALLOW by default |
+| `INDETERMINATE` | Unable to evaluate cleanly due to error/missing facts | Do not execute without a trustworthy final allow result |
 
-Một số engine chỉ trả nhị phân `ALLOW`/`DENY` ở giao diện ứng dụng; khi đó `NOT_APPLICABLE` và `INDETERMINATE` có thể được ánh xạ thành không cho phép. Với engine dùng thuật toán combining phức tạp, cần xác định rõ cách xử lý trạng thái trung gian và lỗi; không tự giả định mọi engine đều giống nhau.
+Some engines expose only binary `ALLOW`/`DENY` at the application interface; in that case `NOT_APPLICABLE` and `INDETERMINATE` are mapped to disallow. In engines with complex combining algorithms, explicitly define how intermediate states and errors behave; never assume all engines behave identically.
 
-## 5. Kết hợp nhiều rule: xung đột Permit và Deny
+## 5. Combining Multiple Rules: Permit vs. Deny Conflicts
 
-Các thuật toán kết hợp phổ biến:
+Common combining algorithms:
 
-| Thuật toán | Nguyên tắc | Điểm cần cảnh giác |
+| Algorithm | Principle | Watch out for |
 |---|---|---|
-| **Deny-overrides** | Một kết quả từ chối có hiệu lực được ưu tiên theo đặc tả của engine | Phù hợp điều kiện chặn cứng nếu phạm vi/target đúng |
-| **Permit-overrides** | Một kết quả cấp quyền có thể được ưu tiên | Không dùng bừa khi có ràng buộc tenant hoặc lock bắt buộc |
-| **First-applicable** | Lấy kết quả từ rule phù hợp đầu tiên | Thứ tự policy là một phần của bảo mật |
-| **Only-one-applicable** | Phát hiện trường hợp nhiều rule cùng phù hợp | Cần xử lý rõ ràng kết quả xung đột |
+| **Deny-overrides** | An effective denial takes precedence per engine spec | Good for hard guardrails if target/scope is accurate |
+| **Permit-overrides** | An allow result can take precedence | Dangerous when tenant isolation or lock rules are mandatory |
+| **First-applicable** | Adopts result of first matching rule | Policy ordering becomes security-critical |
+| **Only-one-applicable** | Detects multiple matching rules | Requires explicit conflict handling |
 
-**Ví dụ sai:** policy A cho mọi admin sửa tài liệu, policy B chặn sửa tài liệu bị khóa; sử dụng permit-overrides không có điều kiện có thể cho admin sửa tài liệu đã khóa.
+**Wrong example:** policy A lets any admin edit documents, policy B denies editing locked documents; using permit-overrides unconditionally could let an admin edit a locked document.
 
-**Thiết kế an toàn cho ví dụ trong bài:**
+**Safe design for this lesson's example:**
 
 ~~~text
 Hard constraints:
   account active
   AND membership active
   AND membership.tenantId = resource.tenantId
-  AND resource.locked = false (với update/delete)
+  AND resource.locked = false (for update/delete)
 
 Business grants:
-  admin được update trong tenant
-  OR editor được update draft do mình sở hữu
+  admin can update within tenant
+  OR editor can update owned draft
 
-Final PERMIT = hard constraints AND (ít nhất một grant hợp lệ)
+Final PERMIT = hard constraints AND (at least one valid grant)
 ~~~
 
-Quy tắc bắt buộc nên được mô hình hóa để **không có nhánh ALLOW nào vượt qua** chúng. Khi chính sách có xung đột, test cần xác minh đúng thuật toán kết hợp, không chỉ từng rule riêng lẻ.
+Mandatory constraints should be modeled so that **no ALLOW branch can bypass them**. When policies have conflicts, tests must verify the combining algorithm itself, not just individual rules in isolation.
 
-### Thứ tự rule không được là điều “tình cờ”
+### Rule Ordering Must Never Be Accidental
 
-Nếu engine dùng `first-applicable`, đặt “admin được phép” trước “locked bị từ chối” có thể tạo kết quả khác khi đảo thứ tự. Hãy coi thứ tự là một phần của policy, có review và test hồi quy. Với điều kiện bảo vệ bắt buộc, có thể đánh giá chúng độc lập **trước** mọi rule cấp quyền để dễ kiểm chứng.
+If an engine uses `first-applicable`, placing "admin allowed" before "locked denied" changes outcomes if reordered. Treat rule order as part of the security policy, subject to code review and regression tests. Mandatory guard conditions can be evaluated independently **before** any granting rule for easier verification.
 
-## 6. Kết hợp RBAC, ABAC, ACL và quan hệ trong một lần đánh giá
+## 6. Combining RBAC, ABAC, ACLs, and Relationships in One Evaluation
 
-Một quyết định thực tế thường cần nhiều nguồn quyền:
+A real-world decision often draws from multiple permission sources:
 
-| Cơ chế | Dữ kiện cần có | Ví dụ đóng góp |
+| Mechanism | Required facts | Example contribution |
 |---|---|---|
-| **RBAC** | Role của subject trong đúng tenant | `editor` có khả năng sửa bản nháp |
-| **ABAC** | Thuộc tính subject/resource/context | `locked=false`, `status=draft` |
-| **Object-level** | Owner, nhóm chia sẻ hoặc cấp quyền trên một ID | Editor chỉ sửa tài liệu mình sở hữu |
-| **ACL** | Grant gắn đúng resource/action/tenant | Người dùng có `document.read` trên `doc43` |
-| **ReBAC** | Quan hệ user–nhóm–project–document | Thành viên nhóm được chia sẻ tài liệu |
-| **Tenant isolation** | Tenant thực của resource và membership | Không lấy role tenant A để quyết định quyền ở tenant B |
+| **RBAC** | Subject's role in exact tenant | `editor` has capability to edit drafts |
+| **ABAC** | Subject/resource/context attributes | `locked=false`, `status=draft` |
+| **Object-level** | Owner, share group, or grant on one ID | Editor edits only documents they own |
+| **ACL** | Grant bound to exact resource/action/tenant | User has `document.read` on `doc43` |
+| **ReBAC** | User–group–project–document relationships | Group member granted access to document |
+| **Tenant isolation** | Real tenant of resource and membership | Never apply tenant A role in tenant B |
 
-Một ACL `read` trên tài liệu không tự cho quyền `update`. Một quan hệ owner cũng không mặc nhiên bỏ qua việc tài khoản bị đình chỉ hoặc tài liệu đã khóa.
+A `read` ACL on a document does not grant `update`. Ownership does not override a suspended account or a locked document.
 
-**Hãy định nghĩa chính sách kết hợp rõ ràng.** Ví dụ, cho phép đọc nếu cùng tenant và `visibility=team` **hoặc** có ACL `read` hợp lệ; tuy nhiên mọi nhánh vẫn phải qua điều kiện chủ thể hợp lệ và ranh giới tenant. Nếu sản phẩm cần chia sẻ ngoài tenant, đó phải là chức năng và policy tường minh, không phải một đường đi vòng qua điều kiện tenant.
+**Define combined policies explicitly.** For example, allow reading if same tenant and `visibility=team` **or** a valid `read` ACL exists; still require every branch to pass valid-subject checks and tenant boundaries. If the product needs cross-tenant sharing, that must be an explicit feature and policy, never an accidental bypass around tenant checks.
 
-## 7. Ví dụ TypeScript: policy evaluation thuần, mặc định từ chối
+## 7. TypeScript Example: Pure Policy Evaluation, Deny by Default
 
-Đây là policy mẫu của mục 3. Việc kiểm tra định dạng/nguồn gốc thuộc tính diễn ra **trước** khi gọi hàm; dữ liệu từ client không được truyền vào như bằng chứng quyền.
+This implements the sample policy from Section 3. Format and provenance checks happen **before** calling the function; client data is never passed as permission proof.
 
 ~~~ts
 type Role = "viewer" | "editor" | "admin";
@@ -288,7 +288,7 @@ const deny = (reasonCode: string): Decision => ({
 function evaluateDocumentPolicy(input: AuthzInput): Decision {
   const { subject, action, resource: doc, membership: m } = input;
 
-  // Các điều kiện bắt buộc đứng trước mọi nhánh PERMIT.
+  // Hard constraints precede every PERMIT branch.
   if (subject.suspended) return deny("ACCOUNT_SUSPENDED");
   if (!m?.active || m.userId !== subject.id) {
     return deny("NO_MEMBERSHIP");
@@ -305,7 +305,7 @@ function evaluateDocumentPolicy(input: AuthzInput): Decision {
     return deny("PRIVATE_DOCUMENT");
   }
 
-  // Chặn mọi thao tác ghi lên tài liệu đã khóa/archived.
+  // Block all write actions on locked or archived documents.
   if (doc.locked || doc.status === "archived") {
     return deny("RESOURCE_NOT_WRITABLE");
   }
@@ -326,23 +326,23 @@ function evaluateDocumentPolicy(input: AuthzInput): Decision {
       : deny("DELETE_NOT_GRANTED");
   }
 
-  // Phòng vệ khi runtime nhận action ngoài type/registry.
+  // Defensive fallback if runtime supplies an unknown action outside type/registry.
   return deny("UNKNOWN_ACTION");
 }
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Không có `PERMIT` “mặc định”; action không nhận diện được trả `DENY`.
-2. Membership và tenant phải khớp **cả actor lẫn resource** trước khi xét role.
-3. Cùng role có thể khác quyết định theo `ownerId`, `visibility`, `status` và `locked`.
-4. Quyền `read`, `updateTitle`, `delete` là các action độc lập, không suy quyền lẫn nhau.
-5. `policyVersion` và `reasonCode` giúp giải thích/audit kết quả.
-6. TypeScript không bảo đảm dữ liệu runtime từ database hoặc dịch vụ ngoài hợp lệ; adapter/PIP cần kiểm chứng schema và enum trước khi đánh giá.
+1. No "default `PERMIT`"; unrecognized actions return `DENY`.
+2. Membership and tenant must match **both actor and resource** before evaluating roles.
+3. The same role yields different decisions based on `ownerId`, `visibility`, `status`, and `locked`.
+4. `read`, `updateTitle`, and `delete` are independent actions—one never implies another.
+5. `policyVersion` and `reasonCode` support explainability and auditing.
+6. TypeScript does not validate runtime data from databases or external services; adapters/PIPs must verify schemas and enums prior to evaluation.
 
-Mã minh họa này cố tình không chứa query database để hàm quyết định có thể **unit test độc lập**. Cần kiểm thử integration để chắc chắn dữ liệu đến hàm là dữ liệu server đáng tin và quyết định được thực thi.
+This sample intentionally omits database queries so the decision function can be **unit tested in isolation**. Integration tests are still required to prove the function receives trusted server data and its decision is enforced.
 
-### Thử hai quyết định trên cùng chủ thể
+### Testing Two Decisions on the Same Subject
 
 ~~~ts
 const user = { id: "u17", suspended: false };
@@ -376,9 +376,9 @@ expect(evaluateDocumentPolicy({
 }).effect).toBe("DENY");
 ~~~
 
-## 8. PIP lấy thuộc tính thế nào để policy đánh giá chính xác?
+## 8. How Does the PIP Fetch Attributes for Accurate Evaluation?
 
-Thông tin về subject, tenant và resource có thể nằm ở nhiều nơi:
+Information about subject, tenant, and resource may live in multiple places:
 
 ~~~text
 Authentication: subject.id = u17
@@ -387,19 +387,19 @@ Document DB   : doc42, tenant=t1, owner=u17, locked=false
 Policy store  : documents.v4
 ~~~
 
-Cần xác định **nguồn thẩm quyền** cho từng thuộc tính. `role` tự khai trong body hoặc `locked=false` từ client không thể dùng để cấp quyền. Khi PIP trả dữ liệu thiếu hoặc mâu thuẫn, PDP không được đoán giá trị thuận lợi.
+Establish the **authoritative source** for each attribute. Self-asserted `role` in the body or `locked=false` from the client cannot grant permissions. When the PIP returns missing or conflicting data, the PDP must never guess a permissive value.
 
-Ví dụ tra membership theo đúng tenant:
+Example querying membership scoped to exact tenant:
 
 ~~~sql
--- $1: subject ID từ phiên đã xác thực
--- $2: tenant ID từ route đã kiểm định
+-- $1: subject ID from verified session
+-- $2: tenant ID from validated route
 SELECT user_id, tenant_id, role, active
 FROM memberships
 WHERE user_id = $1 AND tenant_id = $2;
 ~~~
 
-Ví dụ tra resource đã giới hạn tenant:
+Example querying tenant-scoped resource:
 
 ~~~sql
 -- $1: document ID, $2: tenant ID
@@ -408,27 +408,27 @@ FROM documents
 WHERE id = $1 AND tenant_id = $2;
 ~~~
 
-Nếu `documentId` chỉ duy nhất **trong từng tenant**, khóa định danh đầy đủ là `(tenantId, documentId)`. Không chỉ tra `id=42` rồi hy vọng lấy đúng đối tượng. Các truy vấn nên có tham số thay vì nối SQL từ dữ liệu client.
+If `documentId` is unique only **within each tenant**, the full key is `(tenantId, documentId)`. Never look up `id=42` alone and hope for the right object. Queries must use parameterized bindings rather than concatenating SQL from client input.
 
-### Độ mới và tính nhất quán của thuộc tính
+### Attribute Freshness and Consistency
 
-- Membership có thể bị thu hồi sau khi token được phát hành.
-- Owner và lock của tài liệu có thể thay đổi giữa hai request.
-- PIP lấy role từ cache nhưng resource từ DB mới có thể tạo một bộ thuộc tính không đồng thời.
-- Một PDP ở node khác có thể đang dùng policy version cũ.
+- Membership can be revoked after a token was issued.
+- Document ownership and lock state can change between two requests.
+- Reading roles from cache while reading the resource from a live DB can produce an inconsistent attribute snapshot.
+- Another PDP node might still be running an older policy version.
 
-Độ mới dữ kiện phải phù hợp mức nhạy cảm. Với update/delete/export, thường cần kiểm tra đủ gần thời điểm thực thi; với yêu cầu thu hồi tức thì, phải xác định chiến lược consistency, cache invalidation hoặc locking. **Không chuyển lỗi PIP thành một `ALLOW` để giữ hệ thống “luôn hoạt động”.**
+Fact freshness must match sensitivity. For update/delete/export, check sufficiently close to execution time; for immediate revocation requirements, choose an appropriate consistency, cache-invalidation, or locking strategy. **Never convert a PIP failure into `ALLOW` just to keep the system "always available."**
 
-## 9. Tách policy evaluation khỏi enforcement ở endpoint
+## 9. Separating Policy Evaluation from Endpoint Enforcement
 
-Endpoint `PATCH /tenants/:tenantId/documents/:documentId/title` thường có các bước:
+The endpoint `PATCH /tenants/:tenantId/documents/:documentId/title` typically follows these steps:
 
 ~~~ts
 async function updateTitle(request: Request) {
   const actor = request.authenticatedUser;
   if (!actor) return http(401);
 
-  // Các giá trị từ URL chỉ là yêu cầu, cần parse và kiểm chứng.
+  // URL values are only requests; parse and verify them.
   const tenantId = parseTenantId(request.params.tenantId);
   const documentId = parseDocumentId(request.params.documentId);
   if (!tenantId || !documentId) return http(400);
@@ -450,7 +450,7 @@ async function updateTitle(request: Request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Chỉ nhận field thuộc action updateTitle.
+  // Accept only the field belonging to updateTitle.
   const title = validateTitle(request.body.title);
 
   const updated = await documents.updateTitleIfAuthorized({
@@ -461,34 +461,34 @@ async function updateTitle(request: Request) {
 }
 ~~~
 
-Đây là giả mã kiến trúc; `Request`, `http`, `parse...` và repository không phải API thư viện cụ thể. Để vận hành thực tế, cần định nghĩa schema/validation runtime, các loại lỗi và transaction phù hợp.
+This is architectural pseudocode; `Request`, `http`, `parse...`, and repositories are not a specific library API. Production deployments need runtime schema validation, explicit error types, and proper transactions.
 
-### Không dùng kết quả policy cho action khác
+### Do Not Reuse a Policy Result for Another Action
 
-Một `PERMIT` cho `document.read` **không** cho phép gọi `document.updateTitle`. Một `PERMIT` cho `doc42` **không** cho phép sửa `doc43`. Một `PERMIT` của role `admin@t1` **không** cho phép thao tác tài liệu `t2`.
+A `PERMIT` for `document.read` does **not** allow `document.updateTitle`. A `PERMIT` for `doc42` does **not** allow editing `doc43`. A `PERMIT` for `admin@t1` does **not** allow touching `t2` documents.
 
-Nếu endpoint dùng middleware chỉ kiểm tra “đã đăng nhập” hoặc “có quyền write” mà không xác định action và resource, việc đánh giá policy chưa đầy đủ.
+If an endpoint uses middleware checking only "logged in" or "has write permission" without specifying action and resource, policy evaluation is incomplete.
 
-## 10. TOCTOU: đánh giá đúng nhưng thực thi sau khi quyền đã đổi
+## 10. TOCTOU: Evaluated Correctly, Executed After Permissions Changed
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: PDP đánh giá u17 được phép sửa doc42 -> PERMIT.
-T1: Workflow khóa doc42 hoặc membership u17 bị thu hồi.
-T2: API gửi UPDATE nhưng không kiểm tra lại các điều kiện.
-T3: Bản ghi bị sửa dù thời điểm thực thi không còn hợp lệ.
+T0: PDP evaluates u17 allowed to edit doc42 -> PERMIT.
+T1: Workflow locks doc42 or u17's membership is revoked.
+T2: API issues UPDATE without re-checking conditions.
+T3: Record is modified even though execution-time conditions no longer hold.
 ~~~
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**. Cần bảo vệ các điều kiện dễ thay đổi **ngay lúc ghi**, qua truy vấn có điều kiện, transaction hoặc cơ chế tương đương.
+This is a **time-of-check to time-of-use (TOCTOU)** flaw. Protect volatile conditions **right at write time** via conditional queries, transactions, or equivalent mechanisms.
 
-Một ví dụ PostgreSQL theo chính sách mục 3:
+PostgreSQL example matching Section 3's policy:
 
 ~~~sql
--- $1: title hợp lệ
+-- $1: valid title
 -- $2: document ID
 -- $3: tenant ID
--- $4: actor ID từ phiên xác thực
+-- $4: actor ID from verified session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -515,13 +515,13 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Nếu không có hàng nào được cập nhật, API phải coi thao tác chưa thành công. Chỉ ra `PERMIT` tại T0 không chứng minh đã sửa thành công ở T2. Trong hệ thống có nhiều giao dịch đồng thời và yêu cầu thu hồi quyền ngay lập tức, cần chọn isolation/locking/cơ chế đồng bộ phù hợp; một truy vấn có điều kiện không tự bảo đảm mọi thuộc tính tại các bảng khác không đổi sau snapshot giao dịch.
+If no row is updated, the API must treat the operation as unsuccessful. A `PERMIT` at T0 does not prove a successful update at T2. In systems with concurrent transactions and immediate revocation needs, select suitable isolation/locking/synchronization mechanisms; a single conditional query does not by itself guarantee attributes in other tables did not change after a transaction snapshot.
 
-**Phải thống nhất policy và điều kiện tại data layer.** Nếu PDP cho admin sửa tài liệu không thuộc sở hữu, câu SQL không được đòi admin cũng phải là owner. Nếu policy chặn tài liệu locked, SQL không được bỏ điều kiện `locked=false`.
+**Policy and data-layer conditions must agree.** If the PDP lets admins edit unowned documents, the SQL must not require admins to be owners. If policy blocks locked documents, the SQL must not omit `locked=false`.
 
-## 11. Kết quả đánh giá có thể kèm nghĩa vụ bắt buộc
+## 11. Evaluation Results May Include Mandatory Obligations
 
-Một policy có thể cho phép **có điều kiện thực thi**. Ví dụ:
+A policy may grant access **subject to execution conditions**. Example:
 
 ~~~json
 {
@@ -534,68 +534,68 @@ Một policy có thể cho phép **có điều kiện thực thi**. Ví dụ:
 }
 ~~~
 
-Kết quả này cho phép trả **dữ liệu đã che trường**, không cho phép trả toàn bộ bản ghi. Nếu PEP không thể thực hiện nghĩa vụ `MASK_FIELDS`, phải thất bại an toàn. **Obligation** khác với **advice**: advice là gợi ý, không phải ràng buộc bảo mật bắt buộc.
+This result permits returning **masked data**, not the raw record. If the PEP cannot fulfill `MASK_FIELDS`, it must fail safely. **Obligations** differ from **advice**: advice is optional guidance, not a mandatory security constraint.
 
-Một số hệ thống thay nghĩa vụ masking bằng action/permission theo trường như `employee.readProfile` và `employee.readSalary`. Dù mô hình nào, **policy evaluation và enforcement phải thống nhất** về dữ liệu được phép trả.
+Some systems replace masking obligations with field-level actions/permissions like `employee.readProfile` and `employee.readSalary`. Regardless of model, **policy evaluation and enforcement must agree** on which data may be returned.
 
-Với write action, obligation có thể gồm yêu cầu audit bền vững hoặc phê duyệt bổ sung; chính sách phải định nghĩa rõ thời điểm kiểm tra và phản ứng khi cơ chế thực thi obligation không sẵn sàng.
+For write actions, obligations might include durable auditing or extra approval; policies must clearly define when checks occur and how to react if the obligation mechanism is unavailable.
 
-## 12. Xử lý lỗi và không có policy: fail closed
+## 12. Handling Errors and Missing Policy: Fail Closed
 
-Các tình huống đánh giá cần được phân loại:
+Evaluation scenarios should be classified:
 
-| Tình huống | Policy state | Hành vi tại PEP |
+| Scenario | Policy state | PEP behavior |
 |---|---|---|
-| User chưa xác thực | Chưa có authorization request hợp lệ | Từ chối trước hoặc tại PEP |
-| Role không có action được yêu cầu | Không có rule cấp quyền | DENY |
-| Action chưa đăng ký | Unknown action | DENY hoặc lỗi đầu vào an toàn |
-| Membership không có | Không đủ quyền theo scope | DENY/không tiết lộ tài nguyên |
-| PIP timeout hoặc schema dữ liệu sai | Không đánh giá tin cậy được | Không thực thi |
-| Policy store không có version cần dùng | Lỗi cấu hình hoặc unavailable | Không tự ALLOW |
-| Hai rule xung đột | Cần combining algorithm | Áp dụng thuật toán đã định nghĩa |
-| Có rule cấp quyền nhưng resource khác tenant | Vi phạm hard constraint | DENY |
+| User unauthenticated | No valid authorization request | Reject before or at PEP |
+| Role lacks requested action | No granting rule | DENY |
+| Unregistered action | Unknown action | DENY or safe input error |
+| No membership | Insufficient scoped permissions | DENY/conceal resource |
+| PIP timeout or schema mismatch | Cannot evaluate reliably | Do not execute |
+| Policy store missing required version | Configuration or availability error | Never auto-ALLOW |
+| Two rules conflict | Needs combining algorithm | Apply defined algorithm |
+| Granting rule matches, but resource in different tenant | Hard constraint violation | DENY |
 
-**Fail closed** có nghĩa **không có quyết định `PERMIT` đáng tin thì không thực hiện hành động được bảo vệ**. Không nhất thiết mọi lỗi đều trả `403`: có thể trả `503` khi policy service unavailable, nhưng thao tác vẫn phải bị chặn.
+**Fail closed** means **without a trustworthy `PERMIT` decision, do not execute the protected action**. Not every error must return `403`: you may return `503` when the policy service is unavailable, yet the operation must still be blocked.
 
-Đối với API trả `404` để tránh lộ sự tồn tại của tài liệu ngoài scope, hãy áp dụng quy tắc nhất quán giữa endpoint. Đừng để thông điệp lỗi “tài liệu có tồn tại nhưng bạn không có quyền” vô tình tiết lộ dữ liệu tenant khác.
+For APIs returning `404` to hide out-of-scope document existence, apply rules consistently across endpoints. Never let an error message like "document exists but you lack permission" leak cross-tenant information.
 
-Nếu hệ thống hỗ trợ nội dung công khai, quyền công khai phải là **policy tường minh**, không phải fallback khi middleware, PDP hoặc PIP lỗi.
+If the system supports public content, public access must be an **explicit policy**, never a fallback when middleware, PDP, or PIP fails.
 
-## 13. Đánh giá policy trong batch, list, search và job nền
+## 13. Policy Evaluation in Batch, List, Search, and Background Jobs
 
-Một request có thể động đến **nhiều resource**:
+One request may touch **multiple resources**:
 
 ~~~text
 POST /documents/export
 resourceIds = [doc42, doc43, doc44]
 ~~~
 
-Không thể đánh giá quyền trên `doc42` rồi suy ra cả ba đều được xuất. Có hai hướng theo hợp đồng:
+You cannot evaluate `doc42` and conclude all three may be exported. Two contract-driven approaches:
 
-1. **All-or-nothing:** mọi resource cần đạt điều kiện; nếu có một đối tượng trái quyền, từ chối toàn bộ.
-2. **Filtered result:** chỉ trả tài nguyên người gọi được phép xuất; tuyệt đối không để lộ dữ liệu/metadata của những đối tượng bị loại.
+1. **All-or-nothing:** all resources must satisfy conditions; if one is unauthorized, reject the entire request.
+2. **Filtered result:** return only resources the caller is allowed to export; never leak data or metadata of excluded items.
 
-Với **list và search**, điều kiện quyền phải được áp dụng trong/ trước truy vấn phân trang, count và facet; không truy vấn hết rồi hiển thị metadata của bản ghi không được đọc.
+For **list and search**, permission predicates must be applied in/before pagination, counts, and facets; never fetch everything and leak metadata of unreadable records.
 
-Với **GraphQL**, một request HTTP `POST` có thể chứa nhiều resolver/field khác nhau. Cần thực thi policy đúng **hành động và dữ liệu** của mỗi trường hoặc đối tượng nhạy cảm, không chỉ kiểm quyền chung cho `/graphql`.
+For **GraphQL**, a single HTTP `POST` may invoke many resolvers/fields. Enforce policies for the exact **action and data** of each sensitive field or object, not just a coarse check on `/graphql`.
 
-Với **job bất đồng bộ**, việc `ALLOW` tạo job không mặc nhiên là quyền thực thi mãi về sau. Cần định nghĩa rõ actor, scope, action, thời điểm tái đánh giá, cách thu hồi, và phân quyền tải kết quả job.
+For **asynchronous jobs**, an `ALLOW` to create a job is not an eternal permission to run it later. Clearly define actor, scope, action, re-evaluation timing, revocation behavior, and permission to download job outputs.
 
-### Cache quyết định phải giữ đúng phạm vi
+### Decision Caches Must Preserve Exact Scope
 
-Khóa cache dạng:
+A cache key like:
 
 ~~~text
 userId + ":document.read"
 ~~~
 
-không phân biệt tài liệu, tenant hoặc trạng thái resource. Một `ALLOW` trên `doc42` có thể bị dùng nhầm cho `doc43`.
+fails to distinguish documents, tenants, or resource states. An `ALLOW` on `doc42` could be mistakenly reused for `doc43`.
 
-Nếu cache decision, khóa và invalidation phải phản ánh **subject, action, resource, tenant, policy version và các thuộc tính ảnh hưởng kết quả**. Với thao tác nhạy cảm, có thể ưu tiên đánh giá lại gần thời điểm thực thi. Cache thuộc tính PIP cũng cần chiến lược độ mới và thu hồi; không được áp role cũ vô thời hạn.
+If caching decisions, keys and invalidation must reflect **subject, action, resource, tenant, policy version, and decision-affecting attributes**. For sensitive operations, prefer re-evaluating close to execution time. PIP attribute caches likewise need freshness and revocation strategies; stale roles must not persist indefinitely.
 
-## 14. Audit: policy nào cho phép hoặc từ chối request?
+## 14. Audit: Which Policy Allowed or Denied the Request?
 
-Để điều tra và kiểm thử, nên phân biệt **decision** với **enforcement result**:
+For forensics and testing, distinguish the **decision** from the **enforcement result**:
 
 ~~~json
 {
@@ -614,7 +614,7 @@ Nếu cache decision, khóa và invalidation phải phản ánh **subject, actio
 }
 ~~~
 
-Và khi PDP `PERMIT` nhưng DB không cập nhật do trạng thái thay đổi:
+And when the PDP returned `PERMIT` yet the DB did not update because state changed:
 
 ~~~json
 {
@@ -627,40 +627,40 @@ Và khi PDP `PERMIT` nhưng DB không cập nhật do trạng thái thay đổi:
 }
 ~~~
 
-Một `PERMIT` **không chứng minh hành động đã hoàn tất**; một `DENY` **không tự chứng minh PEP đã chặn đúng** nếu endpoint bỏ qua quyết định. Khi cần, ghi policy version, nguồn thuộc tính hoặc revision để giải thích tại sao cùng một yêu cầu có kết quả khác sau rollout hoặc thu hồi quyền.
+A `PERMIT` **does not prove an action completed**; a `DENY` **does not itself prove the PEP blocked properly** if the endpoint ignored the decision. Where needed, record policy version, attribute sources, or revisions to explain why identical requests yielded different results after a rollout or permission revocation.
 
-Audit log phải được bảo vệ: không ghi token, cookie, nội dung tài liệu hoặc giá trị bí mật; phân quyền người đọc log và quản lý retention phù hợp. Request ID và evaluation ID có thể giúp ghép trace qua PIP/PDP/PEP, nhưng không nên để chuỗi chưa kiểm chứng từ client chèn trực tiếp vào log.
+Audit logs must be protected: never record tokens, cookies, document contents, or secrets; enforce read access controls and retention policies. Request IDs and evaluation IDs help correlate traces across PIP/PDP/PEP, but never allow unverified client strings to be injected directly into logs.
 
-## 15. Kiểm thử policy evaluation từ unit đến integration
+## 15. Testing Policy Evaluation from Unit to Integration
 
-Một policy “có vẻ đúng” chưa đủ. Hãy kiểm thử **trường hợp tích cực và tiêu cực**:
+A policy that "looks right" is not enough. Test **both positive and negative cases**:
 
-| Ca kiểm thử | Decision mong đợi | Điều cần xác minh ở hệ thống |
+| Test case | Expected decision | System behavior to verify |
 |---|---|---|
-| Editor t1 sửa `doc42` mình sở hữu, draft, chưa khóa | `PERMIT` | DB chỉ cập nhật đúng title, đúng tenant |
-| Editor t1 sửa `doc43` của đồng nghiệp | `DENY` | Không thay đổi tài liệu |
-| Editor t1 sửa `doc45` đang khóa | `DENY` | Điều kiện chặn được thực thi |
-| Admin t1 đọc `doc44` thuộc t2 | `DENY` | Không có dữ liệu t2 trong response |
-| Viewer t2 sửa `doc44` | `DENY` | Không suy quyền từ read sang update |
-| Viewer t2 đọc `doc44` có visibility team | `PERMIT` | Chỉ trả dữ liệu được phép |
-| Action không đăng ký | Không `PERMIT` | Route/service không dùng default allow |
-| Role/owner/locked do client tự khai | Không làm tăng quyền | Dữ liệu tin cậy được dùng |
-| PIP thiếu membership hoặc timeout | Không `PERMIT` | PEP thất bại an toàn |
-| Policy phiên bản mới cấm thao tác cũ | Theo policy mới | Kết quả và audit ghi đúng version |
-| Một rule PERMIT và một rule DENY do tài liệu khóa | `DENY` theo thuật toán ví dụ | Combining xử lý đúng xung đột |
-| `PERMIT` rồi khóa tài liệu ngay trước DB update | Không ghi trái phép | TOCTOU guard hoạt động |
-| Batch chứa ID ngoài tenant | Không rò dữ liệu | Từng đối tượng được kiểm quyền |
-| List/search trả count và snippet | Chỉ dữ liệu hợp quyền | Truy vấn lọc trước phân trang và tổng hợp |
-| Cache còn membership cũ | Theo chính sách thu hồi | Không duy trì quyền quá thời hạn |
-| `PERMIT` kèm obligation masking | Chỉ trả dữ liệu đã che | Không lộ trường raw khi masking thất bại |
+| Editor t1 updates owned draft unlocked `doc42` | `PERMIT` | DB updates only title, in right tenant |
+| Editor t1 updates colleague's `doc43` | `DENY` | Document unchanged |
+| Editor t1 updates locked `doc45` | `DENY` | Blocking rule enforced |
+| Admin t1 reads `doc44` in t2 | `DENY` | No t2 data in response |
+| Viewer t2 updates `doc44` | `DENY` | Read permission never implies update |
+| Viewer t2 reads team-visible `doc44` | `PERMIT` | Only allowed data returned |
+| Unregistered action | No `PERMIT` | Route/service does not default-allow |
+| Client self-asserts role/owner/locked | Does not increase privilege | Trusted server data used |
+| PIP missing membership or timeout | No `PERMIT` | PEP fails safely |
+| New policy version forbids old operation | Per new policy | Outcome and audit record exact version |
+| One PERMIT rule and one DENY rule for locked doc | `DENY` per sample algorithm | Combining resolves conflict properly |
+| `PERMIT`, then doc locked right before DB update | No unauthorized write | TOCTOU guard holds |
+| Batch includes out-of-tenant ID | No data leaked | Each object checked |
+| List/search returns counts and snippets | Only authorized data | Query filters before pagination and aggregation |
+| Cache holds stale membership | Per revocation policy | Permission not retained past contract |
+| `PERMIT` with masking obligation | Only masked data returned | Raw fields never leaked if masking fails |
 
-**Unit test PDP:** dùng các bộ dữ liệu cố định để khẳng định `evaluateDocumentPolicy(...)` trả đúng theo role, owner, tenant, lock và action.
+**PDP unit tests:** use fixed datasets to confirm `evaluateDocumentPolicy(...)` evaluates roles, owners, tenants, locks, and actions accurately.
 
-**Integration test PEP/API:** đăng nhập bằng các tài khoản khác nhau, thay resource ID trong URL, gửi body giả `ownerId`, thay tenant ID, kiểm tra status/body và số hàng DB thay đổi. Test phải chứng minh **action trái quyền không được thực hiện**, chứ không chỉ xem mã HTTP.
+**PEP/API integration tests:** authenticate as different accounts, swap resource IDs in URLs, send spoofed `ownerId` bodies, swap tenant IDs, and verify both status/body and DB row mutations. Tests must prove **unauthorized actions do not happen**, not just check HTTP status codes.
 
-**Policy conflict test:** tạo đồng thời điều kiện cho phép theo role và từ chối theo lock, xác minh thứ tự/thuật toán kết hợp cho ra kết quả mong đợi.
+**Policy conflict tests:** simultaneously satisfy a role-based allow condition and a lock-based deny condition, verifying the combining order/algorithm yields the expected outcome.
 
-### Test tối thiểu bằng TypeScript/Jest
+### Minimal TypeScript/Jest Tests
 
 ~~~ts
 const user = { id: "u17", suspended: false };
@@ -694,15 +694,15 @@ expect(evaluateDocumentPolicy({
 }).effect).toBe("DENY");
 ~~~
 
-Những test trên chỉ kiểm **hàm quyết định**. Cần test riêng để chứng minh repository được gọi theo tenant, PEP không bỏ qua result, và dữ liệu không bị thay đổi khi bị từ chối.
+These tests exercise only the **decision function**. Separate tests must prove the repository queries by tenant, the PEP never ignores results, and data stays unchanged when denied.
 
-## 16. Bài tập: tự đi qua bước đánh giá policy
+## 16. Exercise: Walk Through Policy Evaluation Yourself
 
-Cho hệ thống theo chính sách mục 3:
+Given a system under Section 3's policy:
 
 ~~~text
-u17: editor tại t1, viewer tại t2
-u19: admin tại t1
+u17: editor in t1, viewer in t2
+u19: admin in t1
 
 doc42: t1, owner=u17, team, draft, unlocked
 doc43: t1, owner=u18, private, draft, unlocked
@@ -710,47 +710,47 @@ doc44: t2, owner=u20, team, draft, unlocked
 doc45: t1, owner=u17, team, draft, locked
 ~~~
 
-Hãy xác định:
+Determine:
 
-1. `u17` gửi `PATCH` đổi tiêu đề `doc42`. Những thuộc tính nào PDP cần để ra quyết định?
-2. `u17` gửi `PATCH` đổi tiêu đề `doc43`, nhưng body ghi `ownerId=u17`. Kết quả là gì?
-3. `u19` là admin t1 và muốn xóa `doc44` ở t2. Kết quả là gì?
-4. `u17` là viewer t2; có được đọc `doc44` không?
-5. `u17` được `PERMIT` sửa `doc42`; trước khi ghi, tài liệu bị khóa. Phải xử lý ra sao?
-6. Policy theo role cấp editor quyền update, policy khác chặn tài liệu khóa; kết hợp dùng deny-overrides. Kết quả cho `doc45`?
-7. PIP timeout khi đang tìm membership; có thể cho tiếp vì token của user hợp lệ không?
-8. API danh sách trả tổng số tài liệu toàn tenant, sau đó chỉ lọc bản ghi chi tiết theo quyền. Vấn đề là gì?
-9. PDP `PERMIT` đọc tài liệu nhưng kèm obligation phải che trường cá nhân; PEP chưa có chức năng che. Có được trả bản gốc?
-10. Export ba tài liệu, trong đó một tài liệu thuộc tenant người khác. Có thể dựa vào `ALLOW` trên tài liệu đầu tiên để export cả ba không?
+1. `u17` sends `PATCH` to update `doc42`'s title. Which attributes does the PDP need to decide?
+2. `u17` sends `PATCH` to update `doc43`'s title, with `ownerId=u17` in the body. What is the result?
+3. `u19` is admin of t1 and tries to delete `doc44` in t2. What is the result?
+4. `u17` is viewer in t2; may `u17` read `doc44`?
+5. `u17` receives `PERMIT` to edit `doc42`; before writing, the document is locked. How must this be handled?
+6. A role policy allows editors to update, while another blocks locked documents; combining uses deny-overrides. What is the outcome for `doc45`?
+7. PIP times out fetching membership; can execution proceed because the user's token is valid?
+8. A list API returns the total document count across the whole tenant, then filters detail records by permission. What is the flaw?
+9. The PDP returns `PERMIT` to read a document with an obligation to mask personal fields; the PEP hasn't implemented masking yet. May the original be returned?
+10. Exporting three documents, one belonging to someone else's tenant. Can an `ALLOW` on the first document justify exporting all three?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Danh tính và trạng thái tài khoản; membership `editor@t1`; action `document.updateTitle`; tenant của `doc42`; owner, status và locked của tài liệu; policy version/ngữ cảnh liên quan.
-2. **`DENY`**. Owner thật từ server là `u18`; body tự khai không được dùng cấp quyền.
-3. **`DENY`**. Admin t1 không tự có quyền tại t2.
-4. **`PERMIT`** theo chính sách mẫu: viewer hợp lệ trong t2 được đọc tài liệu team.
-5. Data layer phải ngăn cập nhật bằng điều kiện ghi hoặc cơ chế đồng bộ phù hợp; decision cũ không cho phép ghi trái trạng thái hiện hành.
-6. **`DENY`** vì locked là điều kiện chặn bắt buộc.
-7. **Không.** Thiếu dữ liệu tin cậy thì không thể cấp quyền; xử lý lỗi an toàn.
-8. Count cũng có thể làm lộ thông tin; nên tính trên tập dữ liệu được phép xem hoặc theo chính sách thống kê riêng.
-9. **Không.** Obligation bắt buộc chưa thực thi thì không được trả trường nhạy cảm.
-10. **Không.** Phải đánh giá từng đối tượng hoặc áp dụng một truy vấn có điều kiện phân quyền tương đương; xác định all-or-nothing hay filtered result rõ ràng.
+1. Identity and account status; membership `editor@t1`; action `document.updateTitle`; `doc42`'s tenant; owner, status, and lock state of the document; policy version/relevant context.
+2. **`DENY`**. The real server-side owner is `u18`; self-asserted body fields cannot grant access.
+3. **`DENY`**. Admin of t1 holds no implicit privileges in t2.
+4. **`PERMIT`** under the sample policy: an active viewer in t2 may read team documents.
+5. The data layer must prevent the update via write guards or appropriate synchronization; a stale decision cannot authorize writing against current state.
+6. **`DENY`** because locked is a mandatory blocking condition.
+7. **No.** Without trusted facts, access cannot be granted; handle the failure safely.
+8. Counts can leak information too; compute totals over the authorized dataset or follow an explicit statistical disclosure policy.
+9. **No.** Unfulfilled mandatory obligations prohibit returning sensitive fields.
+10. **No.** Evaluate each object or apply an equivalent authorized query predicate; explicitly define all-or-nothing vs. filtered results.
 
-## 17. Checklist đánh giá policy trong mỗi request
+## 17. Policy Evaluation Checklist Per Request
 
-- [ ] Subject được xác thực hoặc thuộc quy tắc công khai tường minh, không nhận danh tính tự khai.
-- [ ] Action nghiệp vụ được xác định từ route/service, không suy chung từ HTTP method.
-- [ ] Resource ID đã parse/chuẩn hóa và được resolve đúng loại, tenant, quan hệ cha/con.
-- [ ] PIP cung cấp role, owner, trạng thái, ACL/quan hệ từ nguồn tin cậy với độ mới phù hợp.
-- [ ] Hard constraints như account, tenant, lock và trạng thái được áp dụng trước mọi nhánh cấp quyền.
-- [ ] PDP kết hợp rule nhất quán, xử lý `NOT_APPLICABLE` và `INDETERMINATE` an toàn.
-- [ ] Policy không áp dụng, action lạ hoặc nguồn dữ liệu lỗi **không** biến thành ALLOW.
-- [ ] PEP chỉ thực thi khi có `PERMIT` cuối cùng cho đúng subject, action, resource và context.
-- [ ] Obligations bắt buộc được thực hiện trước khi đưa dữ liệu/thao tác ra ngoài.
-- [ ] Với write, có bảo vệ điều kiện tại DB/giao dịch để hạn chế TOCTOU.
-- [ ] List/search/export/batch/GraphQL/job nền đều được xét quyền trên đúng phạm vi.
-- [ ] Cache thuộc tính/quyết định có tenant/action/resource/policy scope và cơ chế thu hồi.
-- [ ] Audit phân biệt decision và enforcement outcome, không ghi token hoặc dữ liệu nhạy cảm.
-- [ ] Đã kiểm thử role khác nhau, owner khác nhau, hai tenant, lỗi policy, rule conflict và đường bypass.
+- [ ] Subject is authenticated or covered by an explicit public rule, never accepting self-asserted identity.
+- [ ] Business action is derived from route/service, not broadly inferred from HTTP method.
+- [ ] Resource ID is parsed/normalized and resolved with exact type, tenant, and parent/child relationships.
+- [ ] PIP supplies roles, owner, state, ACLs/relationships from trusted sources with suitable freshness.
+- [ ] Hard constraints like account, tenant, lock, and state are enforced before all grant branches.
+- [ ] PDP combines rules consistently and handles `NOT_APPLICABLE` and `INDETERMINATE` safely.
+- [ ] Non-applicable policy, unknown action, or data-source errors **never** turn into ALLOW.
+- [ ] PEP executes only upon a final `PERMIT` for the exact subject, action, resource, and context.
+- [ ] Mandatory obligations are fulfilled before releasing data or side effects.
+- [ ] Write operations enforce DB/transaction-level guards to mitigate TOCTOU.
+- [ ] List/search/export/batch/GraphQL/background jobs evaluate permissions over exact scopes.
+- [ ] Attribute/decision caches preserve tenant/action/resource/policy scope and revocation rules.
+- [ ] Audits distinguish decision from enforcement outcome, logging neither tokens nor sensitive data.
+- [ ] Tests cover varying roles, different owners, multiple tenants, policy failures, rule conflicts, and bypass paths.
 
-**Điểm ghi nhớ:** **Đánh giá policy là bước quyết định “ai được làm gì trên đối tượng nào, trong điều kiện nào” của request lifecycle.** Nó chỉ an toàn khi có đầu vào đáng tin, cách kết hợp policy rõ ràng, mặc định từ chối nếu không đủ căn cứ và PEP thực thi đúng kết quả trên server — kể cả khi dữ liệu thay đổi sau thời điểm đánh giá.
+**Key takeaway:** **Policy evaluation is the step in the request lifecycle that decides "who may do what on which object, under what conditions."** It is secure only with trusted inputs, explicit policy combining, default-deny when evidence is lacking, and server-side PEP enforcement—even if data changes after evaluation time.

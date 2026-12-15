@@ -1,260 +1,260 @@
-# Tách cloud control plane
+# Separating the cloud control plane
 
-## 1. Vì sao quyền quản trị cloud cần một ranh giới riêng?
+## 1. Why do cloud administrative privileges need a separate boundary?
 
-Cloud control plane là tập khả năng dùng để tạo, thay đổi và quản trị tài nguyên cùng các quan hệ truy cập trong môi trường cloud. Một người hoặc workload có thể tác động tới nhiều hệ thống bằng API mà không cần đăng nhập trực tiếp vào máy chủ.
+The cloud control plane is the set of capabilities used to create, modify, and administer resources and access relationships in a cloud environment. A person or workload can impact multiple systems via APIs without needing to log directly into a server.
 
-Trong PAM, cần bảo vệ không chỉ mật khẩu root hay phiên SSH/RDP, mà cả khả năng sửa IAM, thay trust, gắn danh tính vào compute, đổi cấu hình triển khai, sửa mạng, quản lý khóa hoặc thay đường ghi bằng chứng.
+In PAM, it is necessary to protect not only root passwords or SSH/RDP sessions, but also the ability to modify IAM, alter trusts, attach identities to compute, change deployment configurations, modify networking, manage keys, or alter evidence logging paths.
 
-Ví dụ, một người không có quyền trực tiếp đọc database vẫn có thể tạo một đường tiếp cận nếu được phép chạy mã dưới danh tính có quyền đọc, khôi phục bản sao dữ liệu sang tài nguyên khác hoặc tự cấp role mạnh. Những khả năng gián tiếp này quyết định mức nhạy cảm thực tế.
+For example, someone without direct permission to read a database can still create an access path if allowed to run code under an identity with read rights, restore a data copy to another resource, or grant themselves a strong role. These indirect capabilities determine actual sensitivity.
 
-Tách cloud control plane là tổ chức danh tính, thiết bị, thẩm quyền, scope và đường thực thi để một chủ thể ở vùng có mức bảo vệ thấp hơn không dễ điều khiển các khả năng quản trị có tác động lớn hơn.
+Separating the cloud control plane means organizing identities, devices, authority, scope, and execution paths so that a principal in a less protected zone cannot easily control administrative capabilities with higher impact.
 
-Mục tiêu không phải chỉ tạo một subscription hoặc account mới rồi đặt tên “management”. Ranh giới phải được thực thi ở những điểm có thể thay đổi quyền và tài nguyên.
+The goal is not merely creating a new subscription or account and naming it “management”. Boundaries must be enforced at the points capable of modifying permissions and resources.
 
-Bài học thuộc chương Tiering, kết hợp phân tầng truy cập với least privilege, JIT/JEA, vault, credential ngắn hạn, giám sát và bằng chứng. Các sơ đồ, role và workflow dưới đây là mô hình tham khảo, không phải cấu hình có thể áp dụng nguyên trạng cho mọi cloud.
+This lesson belongs to the Tiering chapter, combining access tiering with least privilege, JIT/JEA, vaults, short-lived credentials, monitoring, and evidence. The diagrams, roles, and workflows below are reference models, not configurations applicable verbatim to every cloud.
 
-## 2. Thống nhất ý nghĩa của control plane trước khi phân tầng
+## 2. Aligning on the meaning of control plane before tiering
 
-Các tài liệu có thể dùng thuật ngữ “control plane” ở các phạm vi khác nhau:
+Documentation may use the term “control plane” across different scopes:
 
-| Phạm vi | Ý nghĩa |
+| Scope | Meaning |
 |---|---|
-| API của dịch vụ cloud | Các thao tác quản lý tài nguyên thay vì sử dụng dữ liệu của tài nguyên |
-| Kiến trúc truy cập doanh nghiệp | Hệ thống kiểm soát danh tính và quyền ở phạm vi rộng |
-| Hạ tầng nội bộ nhà cung cấp | Thành phần vận hành nền tảng do nhà cung cấp quản lý |
+| Cloud service API | Operations that manage resources rather than consuming data inside resources |
+| Enterprise access architecture | Broad-scope identity and access control systems |
+| Provider internal infrastructure | Platform-operating components managed by the provider |
 
-Trong bài, trọng tâm là **những khả năng quản trị mà khách hàng có thể sử dụng hoặc cấu hình**, gồm quản trị danh tính/quyền và quản trị tài nguyên cloud. Không giả định tổ chức có quyền quản trị hạ tầng nội bộ của nhà cung cấp.
+In this lesson, the focus is on **administrative capabilities that customers can use or configure**, including identity/permission administration and cloud resource administration. It does not assume the organization holds administrative rights over the provider's internal infrastructure.
 
-Microsoft Azure phân biệt control plane dùng để quản lý tài nguyên với data plane dùng khả năng mà tài nguyên cung cấp, chẳng hạn tạo storage account khác với đọc/ghi dữ liệu bên trong. [Microsoft — Control plane and data plane](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/control-plane-and-data-plane)
+Microsoft Azure distinguishes the control plane used to manage resources from the data plane used to consume capabilities provided by a resource—for example, creating a storage account differs from reading/writing data inside it. [Microsoft — Control plane and data plane](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/control-plane-and-data-plane)
 
-Ở mô hình truy cập doanh nghiệp của Microsoft, control plane tập trung vào kiểm soát truy cập/danh tính, management plane hỗ trợ quản trị hạ tầng và data/workload plane chứa ứng dụng cùng dữ liệu. [Microsoft — Enterprise access model](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)
+In Microsoft's enterprise access model, the control plane focuses on access/identity control, the management plane supports infrastructure administration, and the data/workload plane houses applications and data. [Microsoft — Enterprise access model](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)
 
-Hai cách dùng không mâu thuẫn, nhưng cần ghi rõ khi thiết kế. Một API được nhà cung cấp xếp vào control plane có thể thuộc nhiệm vụ vận hành một workload cụ thể; một hệ thống danh tính có thể kiểm soát nhiều cloud cùng lúc.
+The two usages do not conflict, yet must be stated clearly during design. An API classified as control plane by a provider may belong to operating a specific workload; an identity system may govern multiple clouds simultaneously.
 
-### Cách gọi thống nhất trong bài
+### Consistent terminology in this lesson
 
-- **Quản trị danh tính/quyền:** issuer, federation, role assignment, chính sách truy cập và khả năng cấp quyền.
-- **Quản trị tài nguyên cloud:** compute, network, deployment và cấu hình dịch vụ.
-- **Vận hành workload/data:** tác vụ bên trong ứng dụng, hệ điều hành, database hoặc dữ liệu.
+- **Identity/permission administration:** issuers, federation, role assignments, access policies, and privilege-granting capabilities.
+- **Cloud resource administration:** compute, network, deployment, and service configuration.
+- **Workload/data operations:** tasks inside applications, operating systems, databases, or data.
 
-Mức bảo vệ được chọn theo tác động thật của từng khả năng, không chỉ theo nhãn của API.
+Protection levels are chosen by the real impact of each capability, not merely by the API label.
 
-## 3. Nhìn đường kiểm soát thay vì chỉ nhìn đường đăng nhập
+## 3. Looking at control paths instead of only sign-in paths
 
-Một khả năng quản trị có thể ảnh hưởng dữ liệu theo nhiều đường:
+An administrative capability can affect data through multiple paths:
 
 ```mermaid
 flowchart TD
-    I[Quản trị danh tính và trust] --> R[Role, grant và danh tính được sử dụng]
-    R --> C[API quản trị cloud]
-    C --> W[Compute và cấu hình workload]
-    C --> N[Mạng và endpoint]
-    C --> B[Backup, snapshot và restore]
-    W --> D[Dữ liệu và secret của ứng dụng]
+    I[Identity and trust administration] --> R[Roles, grants, and identities used]
+    R --> C[Cloud administrative APIs]
+    C --> W[Compute and workload configuration]
+    C --> N[Networking and endpoints]
+    C --> B[Backup, snapshot, and restore]
+    W --> D[Application data and secrets]
     N --> D
     B --> D
-    P[Pipeline / công cụ quản lý] --> C
-    K[Vault và quyền quản lý key] --> R
-    L[Quản trị bằng chứng] --> A[Audit và khả năng điều tra]
+    P[Pipeline / management tools] --> C
+    K[Vault and key management permissions] --> R
+    L[Evidence administration] --> A[Audit and investigative capability]
 ```
 
-Sơ đồ mô tả quan hệ cần đánh giá, không khẳng định mọi permission trong mỗi nhóm đều cho toàn bộ khả năng phía sau.
+The diagram describes relationships to evaluate; it does not assert every permission in each group grants all downstream capabilities.
 
-| Khả năng | Câu hỏi về tác động gián tiếp |
+| Capability | Indirect impact question |
 |---|---|
-| Sửa role assignment | Có thể cấp cho mình hoặc người khác quyền mạnh hơn không? |
-| Sửa federation/mapping | Có thể làm một workload khác được nhận diện thành principal được tin cậy không? |
-| Gắn hoặc sử dụng service identity | Có thể chạy mã bằng danh tính có quyền trên dữ liệu không? |
-| Sửa deployment/script | Mã mới có thể lấy secret hoặc gọi API bằng identity của runtime không? |
-| Quản lý snapshot/restore | Có thể tạo một bản dữ liệu tại nơi ít được bảo vệ hơn không? |
-| Quản lý key hoặc key policy | Có thể mở quyền dùng key hoặc làm dữ liệu không còn truy cập được không? |
-| Sửa logging/export | Có thể làm mất dấu vết hoặc thay nơi lưu bằng chứng không? |
+| Modify role assignment | Can it grant oneself or others stronger permissions? |
+| Modify federation/mapping | Can it make another workload recognized as a trusted principal? |
+| Attach or use service identity | Can it execute code using an identity with permissions over data? |
+| Modify deployment/script | Can new code retrieve secrets or call APIs using the runtime's identity? |
+| Manage snapshot/restore | Can it create a data copy in a less protected location? |
+| Manage keys or key policies | Can it open key usage permissions or render data inaccessible? |
+| Modify logging/export | Can it erase trails or alter where evidence is stored? |
 
-Không thể đánh giá an toàn chỉ bằng việc một role thiếu permission “read database”. Cần xét cả khả năng tạo ra một chủ thể, bản sao hoặc đường gọi có quyền đó.
+Safety cannot be evaluated solely by checking that a role lacks a “read database” permission. The ability to create a principal, replica, or call path holding that permission must also be examined.
 
-## 4. Các ranh giới cần tách đồng thời
+## 4. Boundaries that must be separated simultaneously
 
-Một thiết kế có thể xem ít nhất năm ranh giới:
+A design can examine at least five boundaries:
 
-| Ranh giới | Mục tiêu |
+| Boundary | Goal |
 |---|---|
-| Danh tính | Không dùng cùng credential/phiên cho công việc thường và quản trị mạnh |
-| Nguồn truy cập | Không đưa quyền mạnh vào endpoint có mức bảo vệ thấp hơn |
-| Scope tài nguyên | Không để một nhiệm vụ cục bộ mở rộng sang toàn môi trường |
-| Thẩm quyền thay đổi | Không cho người dùng tự sửa điều kiện cấp quyền của mình |
-| Đường thực thi và bằng chứng | Kiểm soát cả API, automation và đường khẩn cấp |
+| Identity | Do not use the same credentials/sessions for regular work and strong administration |
+| Access source | Do not bring strong privileges onto endpoints with lower protection |
+| Resource scope | Do not allow a local duty to expand across the entire environment |
+| Change authority | Do not allow users to alter their own grant conditions |
+| Execution path and evidence | Control APIs, automation, and emergency paths alike |
 
-Tách chỉ một ranh giới có thể chưa đủ. Ví dụ, account production riêng nhưng cùng một pipeline development có quyền triển khai mã và dùng identity mạnh thì đường kiểm soát vẫn nối qua pipeline đó.
+Separating only one boundary may be insufficient. For example, separate production accounts still leave a control path open if a development pipeline has permission to deploy code and use strong identities.
 
-Tương tự, tài khoản cloud admin riêng nhưng đăng nhập từ browser profile cá nhân trên máy thường vẫn đưa phiên mạnh vào môi trường nguồn không đạt yêu cầu.
+Similarly, a separate cloud admin account logged in from a personal browser profile on a regular machine still brings a strong session into a non-compliant source environment.
 
-### Tiering không phải chỉ đánh số máy
+### Tiering is not just numbering machines
 
-Không nhất thiết mọi cloud phải sao chép một hệ thống tier đánh số cố định. Cần xây nhóm bảo vệ theo phạm vi ảnh hưởng và các quan hệ kiểm soát.
+Every cloud does not have to copy a fixed numbered tier system. Protection groups must be built around blast radius and control relationships.
 
-Một quản trị viên chỉ thay cấu hình một dịch vụ lab khác với người sửa trust áp dụng cho toàn tenant. Nhưng một công cụ quản lý nhiều workload, hệ thống vault hoặc pipeline trung tâm có thể cần được bảo vệ theo khả năng điều khiển của nó, dù tên máy không gợi ý “identity server”.
+An administrator changing only a lab service's configuration differs from someone editing tenant-wide trust. Yet a tool managing multiple workloads, a vault system, or a central pipeline may require protection commensurate with its control capability, even if its machine name does not suggest “identity server”.
 
-## 5. Tách danh tính con người và điều kiện kích hoạt
+## 5. Separating human identities and activation conditions
 
-### 5.1. Tài khoản theo trách nhiệm
+### 5.1. Accounts by responsibility
 
-Một người có thể có những danh tính phục vụ các mục đích khác nhau:
+One person can hold identities serving different purposes:
 
-| Danh tính minh họa | Công việc |
+| Illustrative identity | Work |
 |---|---|
-| an.work | Email, cộng tác và công việc thông thường |
-| an.cloud-maint | Tác vụ quản trị tài nguyên trong scope được giao |
-| an.access-governance | Thao tác quản trị quan hệ quyền khi được ủy quyền |
+| `an.work` | Email, collaboration, and routine work |
+| `an.cloud-maint` | Resource administration tasks within assigned scope |
+| `an.access-governance` | Access-relationship governance operations when delegated |
 
-Đây là ví dụ tổ chức, không yêu cầu mọi người phải có đúng ba tài khoản. Số lượng và cách tách phụ thuộc mô hình danh tính, khả năng nền tảng và mức tác động.
+This is an organizational example and does not require everyone to have exactly three accounts. The number and separation approach depend on identity model, platform capability, and impact level.
 
-Cần giữ quan hệ với cùng một con người cho kiểm toán và quy tắc tự duyệt. Tách account không cho phép một người dùng account này gửi request rồi account kia duyệt như hai người độc lập.
+Links to the same human must be preserved for auditing and self-approval rules. Separating accounts must not allow one person to submit a request with one account and approve it with another as two independent individuals.
 
-### 5.2. Quyền mạnh không nên luôn active chỉ vì được giao nhiệm vụ
+### 5.2. Strong privileges should not always be active merely because a duty is assigned
 
-PAM có thể quản lý eligibility và activation có hạn cho những tác vụ nhạy cảm. Quyết định nên gắn với actor, scope, role/profile, mục đích và thời hạn.
+PAM can manage eligibility and time-bound activation for sensitive tasks. Decisions should bind to actor, scope, role/profile, purpose, and duration.
 
-Một người đủ điều kiện quản trị cloud không mặc nhiên được nhận mọi role ở mọi account/project. Kích hoạt role cũng không tự cấp quyền sửa policy đã quyết định role đó.
+Someone eligible for cloud administration does not automatically receive every role in every account/project. Activating a role also does not inherently grant permission to alter the policy that governs that role.
 
-MFA, độ mới xác thực, thiết bị quản trị và approval cần được áp dụng theo mức tác động. Chúng bổ sung cho giới hạn permission, không thay thế permission.
+MFA, authentication freshness, administrative device, and approval must be applied per impact level. They complement permission limits rather than replacing permissions.
 
-### 5.3. Recovery và hỗ trợ danh tính nằm trong ranh giới đặc quyền
+### 5.3. Recovery and identity support lie within the privileged boundary
 
-Nếu helpdesk thông thường có thể reset MFA hoặc thêm authenticator cho tài khoản kiểm soát toàn môi trường, chức năng hỗ trợ đó trở thành đường tới tầng quản trị mạnh.
+If regular helpdesk can reset MFA or add authenticators for an account controlling the entire environment, that support function becomes a path to the strong administrative layer.
 
-Cần xác định ai được khôi phục những danh tính này, dùng bằng chứng nào, có cần phân tách trách nhiệm không và phiên/quyền cũ bị xử lý ra sao. Không chỉ bảo vệ luồng đăng nhập chính rồi bỏ qua recovery.
+It is necessary to define who can recover these identities, with what evidence, whether separation of duties is needed, and how old sessions/permissions are handled. Do not protect only the primary sign-in flow while overlooking recovery.
 
-## 6. Tách scope cloud và kiểm soát thừa kế
+## 6. Separating cloud scope and controlling inheritance
 
-### 6.1. Account, subscription, project và tenant có ngữ nghĩa khác nhau
+### 6.1. Account, subscription, project, and tenant have different semantics
 
-Các đơn vị tổ chức tài nguyên giúp phân chia ownership, policy, billing và quyền. Nhưng chúng không có cùng ngữ nghĩa ở mọi nhà cung cấp.
+Resource organization units help divide ownership, policy, billing, and permissions. Yet they do not share identical semantics across all providers.
 
-Google Cloud dùng hierarchy organization–folder–project, trong đó quyền và policy có thể được áp dụng từ các cấp cha. [Google Cloud — Resource hierarchy](https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy)
+Google Cloud uses an organization–folder–project hierarchy, in which permissions and policies can be inherited from parent levels. [Google Cloud — Resource hierarchy](https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy)
 
-Suy luận thiết kế là phải kiểm tra quyền thừa kế từ trên xuống. Một project đã tách khỏi workload khác vẫn có thể chịu cùng một assignment hoặc principal mạnh ở cấp cha.
+The design implication is that top-down inherited permissions must be inspected. A project separated from other workloads may still be subject to the same strong principal or assignment at a parent level.
 
-Không coi một resource group, folder hoặc nhãn môi trường là ranh giới an toàn độc lập nếu quyền ở cấp cao hơn vẫn cho phép thay đổi mọi thành phần bên trong.
+Do not treat a resource group, folder, or environment label as an independent security boundary if higher-level permissions still permit modifying everything inside.
 
-### 6.2. Dùng guardrail đúng ý nghĩa
+### 6.2. Using guardrails in their true sense
 
-Một guardrail có thể giới hạn điều gì được phép xảy ra, nhưng không nhất thiết tự cấp quyền thực hiện tác vụ.
+A guardrail can restrict what is allowed to happen, yet does not necessarily grant permission to perform tasks by itself.
 
-Ví dụ, AWS SCP giới hạn phạm vi quyền khả dụng và không tự cấp IAM permission; SCP cũng không áp dụng cho user/role trong management account như với member account. [AWS Organizations — Service control policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
+For instance, AWS SCPs restrict available permission boundaries and do not themselves grant IAM permissions; SCPs also do not apply to users/roles in the management account the way they do to member accounts. [AWS Organizations — Service control policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
 
-Không nên giả định rằng đặt tất cả vào một organization policy sẽ bảo vệ mọi principal và mọi đường gọi. Cần kiểm tra phạm vi áp dụng, trường hợp ngoại lệ và quyền có thể sửa chính guardrail đó.
+One should not assume that placing everything under an organization policy protects every principal and call path. Applicability scope, exceptions, and permissions capable of altering the guardrail itself must be inspected.
 
-### 6.3. Tách production và non-production theo quan hệ tin cậy
+### 6.3. Separating production and non-production by trust relationships
 
-Một mô hình có thể dùng scope, identity, pipeline và kho credential khác nhau cho production và môi trường thử nghiệm.
+A model can use separate scopes, identities, pipelines, and credential stores for production and test environments.
 
-Điều cần tránh là cho actor trong môi trường thấp hơn tự thay phần cấu hình hoặc secret quyết định đường vào production. Ví dụ:
+What must be avoided is letting an actor in a lower environment alter configurations or secrets that govern paths into production. For example:
 
-- Pipeline lab có thể nhận role triển khai production qua trust quá rộng.
-- Người vận hành non-production có thể sửa repository/script được workflow production tin cậy.
-- Workload thử nghiệm dùng cùng identity có quyền đọc vault production.
-- Nhóm support chung có thể sửa policy hoặc recovery của tài khoản quản trị cấp cao.
+- A lab pipeline can assume a production deployment role via overly broad trust.
+- Non-production operators can edit repositories/scripts trusted by production workflows.
+- Test workloads use the same identity holding read rights to the production vault.
+- Shared support teams can edit policies or recovery settings of high-level administrative accounts.
 
-Tách tài nguyên cần đi cùng việc cắt hoặc quản trị những quan hệ này.
+Resource separation must be accompanied by severing or governing these relationships.
 
-## 7. Tách máy nguồn, công cụ và phiên quản trị
+## 7. Separating source machines, tools, and administrative sessions
 
-### 7.1. Không đưa credential hoặc phiên mạnh xuống vùng ít được bảo vệ
+### 7.1. Do not bring strong credentials or sessions down to less protected zones
 
-Người quản trị danh tính/quyền cần dùng nguồn đáp ứng mức bảo vệ tương xứng. Không nên đăng nhập account mạnh trên máy ứng dụng hoặc jump host thuộc quyền quản trị của một nhóm có mức kiểm soát thấp hơn chỉ để tiện xử lý.
+Identity/permission administrators must use sources meeting commensurate protection levels. Do not log into strong accounts on application machines or jump hosts administered by a team with lower control levels merely for convenience.
 
-Một quản trị viên có thể quản lý workload bằng API hoặc automation mà không cần mở một phiên mang credential mạnh trực tiếp trong workload đó. Phải chọn đường thực thi phù hợp với tác vụ.
+An administrator can manage workloads via APIs or automation without opening a session carrying strong credentials directly inside that workload. An execution path suited to the task must be chosen.
 
-### 7.2. Cloud console, CLI và shell là các đường cùng cần quản trị
+### 7.2. Cloud console, CLI, and shell are all paths requiring governance
 
-Chặn RDP/SSH không ngăn một người dùng cloud API để thay cấu hình. Một browser console hoặc cloud shell cũng có thể tạo khả năng quản trị đáng kể.
+Blocking RDP/SSH does not stop someone from using cloud APIs to alter configurations. A browser console or cloud shell can also confer significant administrative capabilities.
 
-Cần biết nơi lưu token, identity được client chọn, độ mới xác thực và những nguồn credential mà SDK/CLI có thể dùng. Không để công cụ âm thầm rơi về access key dài hạn hoặc profile khác khi luồng chính lỗi.
+It is necessary to know where tokens are stored, which identity the client selects, authentication freshness, and which credential sources SDK/CLI tools can use. Do not allow tools to silently fall back to long-lived access keys or another profile when the primary flow fails.
 
-Cùng một PAW có thể cần tách ngữ cảnh theo mức tác động nếu kiến trúc hỗ trợ và được đánh giá. Nhưng chỉ dùng hai tab hoặc hai tên profile không tự chứng minh đã có ranh giới phù hợp.
+A single PAW may need context separation by impact level if the architecture supports and evaluates it. Yet simply using two tabs or two profile names does not prove an adequate boundary exists.
 
-### 7.3. Output từ workload vẫn là dữ liệu cần thận trọng xử lý
+### 7.3. Output from workloads remains data requiring careful handling
 
-Log, script hoặc file lấy từ một workload có thể chịu quyền sửa của bên khác. Không nên tải và chạy chúng trên máy quản trị mạnh như một bước mặc định.
+Logs, scripts, or files retrieved from a workload may be subject to modification by other parties. Do not download and execute them on a strongly privileged administrative machine as a default step.
 
-Một đường hỗ trợ phải chỉ rõ công cụ nào xử lý dữ liệu và có làm chạy mã hay không. Trách nhiệm quản trị một workload không biến mọi nội dung của workload thành nguồn tin cậy cho control plane.
+A support path must state explicitly which tools process the data and whether they trigger code execution. Responsibility for administering a workload does not turn every artifact from that workload into a trusted input for the control plane.
 
-## 8. Thiết kế role theo tác vụ và khả năng tăng quyền
+## 8. Designing roles around tasks and escalation capabilities
 
-### 8.1. Tách các nhóm khả năng
+### 8.1. Separating capability groups
 
-Một ma trận ý định có thể như sau:
+An intent matrix might look like:
 
-| Trách nhiệm | Khả năng được xem xét | Khả năng cần tách hoặc ủy quyền riêng |
+| Responsibility | Capabilities considered | Capabilities to separate or delegate separately |
 |---|---|---|
-| Người dùng dữ liệu | Sử dụng chức năng ứng dụng theo scope | Sửa hạ tầng, IAM hoặc trust |
-| Vận hành workload | Chẩn đoán, tác vụ ứng dụng/OS được giao | Tự gán role cloud mạnh |
-| Bảo trì tài nguyên | Tác vụ cloud cụ thể trong scope | Sửa federation, cấp mọi service identity |
-| Quản trị quyền | Quản lý một tập assignment theo policy | Tự sửa toàn bộ giới hạn của chính mình |
-| Quản trị pipeline mạnh | Quản lý đường triển khai có tác động tương ứng | Cho mọi developer sửa mã thực thi production |
-| Người kiểm tra bằng chứng | Đọc tập audit được giao | Sửa/xóa bằng chứng hoặc thực hiện thay đổi tài nguyên |
+| Data user | Use application functions within scope | Modify infrastructure, IAM, or trusts |
+| Workload operations | Diagnostics, assigned application/OS tasks | Self-assign strong cloud roles |
+| Resource maintenance | Specific cloud tasks within scope | Modify federation, issue arbitrary service identities |
+| Access governance | Manage a set of assignments per policy | Modify all of one's own boundaries |
+| Strong pipeline administration | Manage deployment paths with corresponding impact | Let all developers modify production-executed code |
+| Evidence reviewer | Read assigned audit sets | Modify/delete evidence or make resource changes |
 
-Các tập này có thể chồng lấn theo tổ chức, nhưng phần chồng lấn cần được xét tác động. Tên role “Contributor”, “Operator” hoặc “Viewer” không đủ để hiểu quyền thật nếu chưa xem định nghĩa.
+These sets may overlap by organization, yet overlaps require impact assessment. Role names like “Contributor”, “Operator”, or “Viewer” are insufficient to understand real permissions without inspecting definitions.
 
-### 8.2. Hạn chế quyền ủy quyền và dùng danh tính khác
+### 8.2. Restricting delegation and using other identities
 
-Cần xem các khả năng gắn identity vào compute, cho workload sử dụng role, tạo key, impersonation hoặc đổi trust. Một người có thể không tự assume một role, nhưng có thể triển khai mã vào nơi role đó được sử dụng.
+Examine capabilities to attach identities to compute, allow workloads to use roles, create keys, impersonate, or modify trusts. Someone might not assume a role directly, yet could deploy code into the place where that role is used.
 
-Vì vậy, quyền triển khai và quyền sử dụng identity cần được đánh giá cùng nhau. Không nên gắn identity mạnh vào một workload mà nhóm ít được bảo vệ hơn có thể thay image hoặc tham số chạy tùy ý.
+Therefore, deployment permissions and identity-usage permissions must be evaluated together. Do not attach a strong identity to a workload where less protected groups can arbitrarily alter the image or runtime parameters.
 
-### 8.3. API ghi cấu hình có thể rộng hơn một tác vụ
+### 8.3. Configuration-writing APIs can be broader than one task
 
-Một permission cập nhật tài nguyên có thể cho sửa nhiều thuộc tính, không chỉ tham số mà công việc cần. Không phải nền tảng nào cũng hỗ trợ giới hạn quyền đến từng field theo ý muốn.
+A resource-update permission may allow modifying many attributes, not just the parameter needed for the job. Not every platform supports field-level permission constraints as desired.
 
-Nếu cần tác vụ rất hẹp, có thể dùng workflow/broker thực thi đã được bảo vệ, với template và tham số được kiểm tra phía máy chủ. Người gọi chỉ được yêu cầu tác vụ đó, không được sửa mã hoặc gửi template tùy ý để dùng quyền backend.
+If a very narrow task is needed, a protected execution workflow/broker can be used, with templates and parameters validated server-side. Callers may only request that task, without modifying code or submitting arbitrary templates to exercise backend permissions.
 
-Cơ chế này chỉ hữu ích khi điểm thực thi thực sự hạn chế được tác vụ và không có đường gọi trực tiếp bằng cùng quyền rộng.
+This mechanism is useful only when the enforcement point genuinely constrains the task and no direct call path exists using those same broad permissions.
 
-## 9. Automation là một phần của control plane
+## 9. Automation is part of the control plane
 
-### 9.1. Tách danh tính workload khỏi người dùng
+### 9.1. Separating workload identities from human users
 
-Pipeline hoặc job cần danh tính riêng, có owner và scope phù hợp. Không nhúng credential cá nhân của cloud admin để tự động hóa.
+Pipelines or jobs need separate identities with appropriate owners and scopes. Do not embed personal credentials of cloud admins for automation.
 
-Credential ngắn hạn hoặc federation giúp giảm phân phối secret dài hạn, nhưng trust phải giới hạn đúng nguồn workload, môi trường và mục đích. Một token được ký hợp lệ từ issuer chung chưa chắc thuộc pipeline được phép triển khai production.
+Short-lived credentials or federation reduce long-lived secret distribution, yet trusts must constrain the exact workload source, environment, and purpose. A validly signed token from a shared issuer does not guarantee it belongs to a pipeline authorized for production deployment.
 
-Nếu công việc cần approval, bằng chứng cần giữ quan hệ giữa người/hệ thống khởi tạo, quyết định, run và danh tính automation thực hiện.
+If work requires approval, evidence must preserve relationships among the initiating human/system, decision, run, and executing automation identity.
 
-### 9.2. Người sửa pipeline có thể sửa hành vi đặc quyền
+### 9.2. Whoever modifies the pipeline can modify privileged behavior
 
-Cần kiểm soát repository, workflow definition, runner, artifact, template, plugin và cấu hình provider. Nếu một người có thể thay một đoạn script được chạy dưới identity quản trị mạnh, họ có thể tác động tới khả năng của identity đó.
+Repositories, workflow definitions, runners, artifacts, templates, plugins, and provider configurations must be controlled. If someone can alter a script snippet executed under a strong administrative identity, they can influence that identity's capabilities.
 
-Một approval triển khai không nên chỉ xem tên job nếu nội dung thực thi có thể thay sau khi duyệt. Quyết định cần gắn với version hoặc artifact đã xác định theo thiết kế.
+A deployment approval should not check only the job name if execution content can change after approval. Decisions should bind to specific versions or artifacts as designed.
 
-### 9.3. Tách task runner theo phạm vi
+### 9.3. Separating task runners by scope
 
-Một runner dùng chung cho mọi môi trường có thể làm trộn credential, cache và quyền. Có thể cần tách theo mức nhạy cảm, dùng runtime có vòng đời phù hợp và giới hạn đường lấy credential.
+A runner shared across all environments can mix credentials, caches, and permissions. Separation by sensitivity level, runtimes with appropriate lifecycles, and restricted credential-retrieval paths may be required.
 
-Không nên giải quyết bằng cách chỉ đổi tên biến `PROD_TOKEN`. Cần ranh giới người được sửa, nơi thực thi, nguồn credential và policy ở cloud đích.
+Do not solve this merely by renaming the variable `PROD_TOKEN`. Boundaries are needed on who can edit, where execution runs, credential sources, and policies on the target cloud.
 
-## 10. Ví dụ: điều chỉnh capacity bằng workflow cố định
+## 10. Example: adjusting capacity using a fixed workflow
 
-### 10.1. Nhu cầu
+### 10.1. Need
 
-Nhóm vận hành thanh toán cần điều chỉnh capacity của một tập compute production. Họ không cần sửa IAM, thay service identity, chạy script tùy ý hay đọc secret.
+The payments operations team needs to adjust capacity for a production compute set. They do not need to edit IAM, change service identities, run arbitrary scripts, or read secrets.
 
-Tổ chức chọn một workflow bảo trì đã được bảo vệ. Workflow chỉ nhận những tham số được cho phép và thực thi trên tập tài nguyên được máy chủ phân giải. Template và mã thực thi không nằm trong quyền sửa của người đề nghị tác vụ.
+The organization chooses a protected maintenance workflow. The workflow accepts only permitted parameters and executes on server-resolved resource sets. Templates and execution code lie outside the task requester's edit permissions.
 
-### 10.2. Các bên và giới hạn
+### 10.2. Parties and limits
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Kỹ sư vận hành | Gửi yêu cầu tác vụ trong scope |
-| Chủ sở hữu tài nguyên | Xem xét nhu cầu và tác động thay đổi |
-| Policy/PAM | Kiểm tra danh tính, nguồn, quyền, grant và điều kiện |
-| Workflow được bảo vệ | Xác minh tham số và gọi API bằng identity riêng |
-| Identity automation | Chỉ có tập quyền cần cho cơ chế được chọn |
-| Kho bằng chứng | Giữ request, quyết định, run và cloud event liên quan |
+| Operations engineer | Submit task request within scope |
+| Resource owner | Review need and change impact |
+| Policy/PAM | Verify identity, source, permissions, grant, and conditions |
+| Protected workflow | Validate parameters and call APIs using separate identity |
+| Automation identity | Holds only the permission set needed for the chosen mechanism |
+| Evidence store | Retain request, decision, run, and related cloud events |
 
-Nếu provider không cho giới hạn quyền backend đủ hẹp, phần quyền còn rộng phải được thừa nhận và bảo vệ bằng ranh giới workflow tương xứng. Không tuyên bố một field trong YAML đã tạo giới hạn ở IAM khi nền tảng không hỗ trợ.
+If the provider does not allow sufficiently narrow backend permissions, the remaining broad privilege must be acknowledged and protected by a commensurate workflow boundary. Do not claim a field in YAML created an IAM limit when the platform does not support it.
 
-### 10.3. Ý định quyền minh họa
+### 10.3. Illustrative permission intent
 
 ```yaml
 access_profile_ref: payments-capacity-maintenance-v3
@@ -282,152 +282,152 @@ evidence:
   link_request_decision_run_cloud_events: true
 ```
 
-Đây là dữ liệu giả mô tả thiết kế. Tên hành động không phải permission chuẩn của một provider và các field không tự thực thi. Cần ánh xạ tới khả năng thật của IAM, PAM và workflow.
+This is synthetic data describing design intent. Action names are not standard provider permissions and fields are not self-enforcing. They must be mapped to real IAM, PAM, and workflow capabilities.
 
-### 10.4. Diễn biến
+### 10.4. Flow
 
-1. Kỹ sư gửi request cho tập compute đã được kiểm kê cùng mức capacity đề nghị.
-2. Hệ thống kiểm tra scope, giới hạn tham số và căn cứ thay đổi.
-3. Quyết định được gắn với request revision và workflow revision phù hợp.
-4. Khi kích hoạt, PAM kiểm tra lại actor, nguồn quản trị, grant và trạng thái hiện hành.
-5. Workflow nhận một tác vụ cụ thể; người gọi không được thay identity hoặc target ngoài phạm vi.
-6. Automation dùng credential phù hợp với thời hạn và quyền đã thiết kế.
-7. Cloud API thực hiện hoặc từ chối thao tác; kết quả được ghi cùng run reference.
-8. Hệ thống đối soát trạng thái tài nguyên, quyền có hạn và bằng chứng.
+1. Engineer submits a request for an inventoried compute set with proposed capacity level.
+2. System checks scope, parameter bounds, and change justification.
+3. Decision is bound to the appropriate request revision and workflow revision.
+4. At activation, PAM re-verifies actor, administrative source, grant, and current status.
+5. Workflow receives a specific task; caller cannot alter identity or target out of scope.
+6. Automation uses appropriate credentials with designed lifetime and permissions.
+7. Cloud API executes or denies the operation; outcome is recorded with run reference.
+8. System reconciles resource state, time-limited permissions, and evidence.
 
-Một quyết định chấp thuận không chứng minh thay đổi đã thành công. Một cloud API trả thành công cũng có thể cần đối soát tác vụ bất đồng bộ tới trạng thái cuối cùng.
+An approval decision does not prove a change succeeded. A cloud API returning success may also require reconciling asynchronous jobs through to final state.
 
-### 10.5. Những điều không được suy ra
+### 10.5. What must not be inferred
 
-- Có quyền gửi tác vụ không có nghĩa được gọi mọi API bằng identity backend.
-- Được phép điều chỉnh capacity không có nghĩa được đổi image hoặc service identity.
-- Hoàn thành MFA không cấp thêm scope.
-- Workflow tên production không chứng minh mã thực thi đã được bảo vệ.
-- Hết grant không tự hoàn tác capacity đã thay đổi.
-- Credential hết hạn không tự kết thúc mọi tác vụ đã khởi chạy.
+- Having permission to submit a task does not mean being able to call arbitrary APIs with the backend identity.
+- Being allowed to adjust capacity does not mean being allowed to change images or service identities.
+- Completing MFA grants no extra scope.
+- A workflow named `production` does not prove execution code is protected.
+- Grant expiration does not automatically roll back changed capacity.
+- Credential expiration does not automatically terminate already launched tasks.
 
-## 11. Vault, key management, backup và logging có thể nối các tầng
+## 11. Vaults, key management, backups, and logging can bridge tiers
 
-### 11.1. Vault là điểm cấp khả năng truy cập
+### 11.1. Vaults are access-granting points
 
-Một vault giữ credential cho nhiều môi trường cần được phân tách quyền sử dụng, đọc giá trị, rotation và quản trị policy. Người có quyền sửa policy vault có thể ảnh hưởng tới ai nhận credential.
+A vault holding credentials for multiple environments requires separated usage rights, value-read rights, rotation, and policy administration. Whoever can edit vault policies can influence who receives credentials.
 
-Không nên để workload ít nhạy cảm hơn có quyền sửa hoặc lấy credential điều khiển toàn môi trường. Phân tách namespace/path chỉ có ý nghĩa khi quyền và cơ chế quản trị thực sự giữ ranh giới đó.
+Less sensitive workloads should not have rights to edit or retrieve credentials controlling an entire environment. Separating namespaces/paths is meaningful only when permissions and governance genuinely enforce that boundary.
 
-### 11.2. Key management có thể ảnh hưởng cả bí mật lẫn tính sẵn sàng
+### 11.2. Key management can affect both confidentiality and availability
 
-Quản trị key, quản trị key policy và quyền dùng key có thể là những khả năng khác nhau. Cần xét ai có thể tự cấp quyền dùng, thay điều kiện hoặc làm dữ liệu không còn truy cập được.
+Key administration, key policy administration, and key usage permissions can be distinct capabilities. Examine who can self-grant usage rights, alter conditions, or render data inaccessible.
 
-Không mặc định tên role “Key Administrator” nghĩa là không có đường tới dữ liệu; cũng không mặc định mọi người quản trị key đều trực tiếp đọc được plaintext. Phải kiểm tra quyền và khả năng thay đổi thật.
+Do not assume a role named “Key Administrator” means there is no path to data; nor assume every key administrator can directly read plaintext. Real permissions and modification capabilities must be inspected.
 
-### 11.3. Backup và restore là đường tới bản sao dữ liệu
+### 11.3. Backup and restore are paths to data copies
 
-Quyền tạo, copy, export hoặc restore snapshot có thể tạo bản dữ liệu ngoài môi trường ban đầu. Vì vậy, tách data-plane read không đủ nếu đường backup vẫn mở rộng không kiểm soát.
+Permissions to create, copy, export, or restore snapshots can create data copies outside the original environment. Therefore, separating data-plane reads is insufficient if backup paths remain broadly open.
 
-Cần xem nơi nhận, encryption/key, identity thực thi, khả năng sửa policy và bằng chứng. Đặc biệt, tài khoản vận hành backup trung tâm có thể có phạm vi tác động lớn hơn một workload đơn lẻ.
+Examine destination, encryption/keys, executing identity, policy-modification capability, and evidence. In particular, central backup operational accounts may carry a larger impact scope than a single workload.
 
-### 11.4. Bằng chứng cần được bảo vệ khỏi người tạo sự kiện
+### 11.4. Evidence must be protected from the event creator
 
-Người có quyền thay đổi tài nguyên không nên mặc nhiên có quyền xóa mọi audit về thay đổi đó. Có thể cần scope lưu riêng, quyền ghi/đọc/xóa tách biệt và cơ chế bảo vệ theo khả năng nền tảng.
+Those with permissions to alter resources should not inherently hold permissions to delete all audit trails of those changes. Separate storage scopes, split write/read/delete permissions, and protection mechanisms matching platform capabilities may be required.
 
-Tuy nhiên, một kho log “ở account khác” chưa đủ nếu cùng principal mạnh vẫn quản trị cả hai hoặc có thể sửa đường chuyển log. Cần đánh giá quan hệ kiểm soát đầy đủ.
+However, a log repository “in another account” is insufficient if the same strong principal administers both or can alter the log-forwarding pipeline. Full control relationships must be evaluated.
 
-## 12. Mạng hỗ trợ ranh giới nhưng không thay IAM
+## 12. Networking supports boundaries but does not replace IAM
 
-Cloud API có thể được tiếp cận qua nhiều endpoint và kênh. Việc chặn một đường SSH không thay quyền gọi API quản trị.
+Cloud APIs can be reached through multiple endpoints and channels. Blocking an SSH path does not alter permissions to call administrative APIs.
 
-Một thiết kế có thể dùng private endpoint, egress được quản lý hoặc điều kiện network phù hợp cho một số dịch vụ. Cần xác nhận dịch vụ, kiểu gọi và context mà nền tảng hỗ trợ.
+A design may use private endpoints, managed egress, or appropriate network conditions for certain services. Supported services, call types, and contexts on the platform must be confirmed.
 
-Không nên coi source IP của broker là danh tính người dùng gốc. Nếu backend thay mặt actor gọi API, cần giữ subject, grant, task và scope trong quan hệ đã được xác minh.
+A broker's source IP should not be treated as the original human user identity. If a backend calls APIs on behalf of an actor, subject, grant, task, and scope must remain in verified linkage.
 
-Location/network condition cũng không thay thế quản trị trust hoặc role. Một principal đã vào đúng mạng vẫn chỉ được dùng quyền đúng phạm vi. Ngược lại, policy mạng quá rộng có thể cho phép đường trực tiếp bỏ qua điểm PAM dự kiến.
+Location/network conditions likewise do not replace trust or role governance. A principal inside the right network may still use only in-scope permissions. Conversely, overly broad network policies can enable direct paths bypassing the intended PAM point.
 
-## 13. Thu hồi, sự cố và đường khẩn cấp
+## 13. Revocation, incidents, and emergency paths
 
-### 13.1. Phân biệt quyền được cấp và credential đã phát
+### 13.1. Distinguishing granted permissions from issued credentials
 
-Thu hồi eligibility hoặc trust có thể ngăn cấp mới nhưng chưa có cùng tác động với credential đã phát, phiên console, tác vụ cloud bất đồng bộ hoặc kết nối đích.
+Revoking eligibility or trust can block new grants yet may not have the same effect on issued credentials, console sessions, asynchronous cloud tasks, or target connections.
 
-Cần xác định theo từng loại:
+Clarify per object type:
 
-| Đối tượng | Câu hỏi khi thu hồi |
+| Object | Question upon revocation |
 |---|---|
-| Assignment/grant | Có chặn activation và hành động mới chưa? |
-| Credential tạm | Có cơ chế làm mất quyền sớm hay phải chờ hạn/điểm thực thi khác? |
-| Console/CLI session | Trạng thái xác thực và quyền được đánh giá lại thế nào? |
-| Automation run | Có thể dừng đúng tác vụ không, tác động đã xảy ra là gì? |
-| Secret đã đọc | Cần rotation hay xử lý consumer nào? |
-| Resource đã thay đổi | Có cần khôi phục cấu hình theo quyết định riêng không? |
+| Assignment/grant | Are activation and new actions blocked? |
+| Temporary credential | Is there an early-invalidation mechanism or must it wait for expiry/another enforcement point? |
+| Console/CLI session | How are authentication state and permissions re-evaluated? |
+| Automation run | Can the exact task be stopped, and what impacts already occurred? |
+| Read secret | Which rotations or consumer actions are needed? |
+| Modified resource | Is configuration restoration required under a separate decision? |
 
-Không báo “đã thu hồi toàn bộ” chỉ vì một hệ thống đã gửi lệnh. Giữ kết quả xác nhận, thất bại và phần chưa biết để đối soát.
+Do not report “fully revoked” simply because one system sent a command. Retain confirmed results, failures, and unknowns for reconciliation.
 
-### 13.2. Ứng phó phải xét đường tăng quyền
+### 13.2. Response must account for escalation paths
 
-Khi một workload bị xâm nhập, cần xem identity của nó, quyền tới vault, khả năng tác động pipeline, trust và các tài nguyên quản trị khác. Không chỉ dừng container rồi bỏ qua credential có thể đã được lấy.
+When a workload is compromised, inspect its identity, vault permissions, pipeline impact capability, trusts, and other administrative resources. Do not just stop the container while ignoring credentials that may have been exfiltrated.
 
-Khi một tài khoản control plane bị nghi bị chiếm, cần bảo vệ bằng chứng và xác định thay đổi quyền, identity, key, logging và tài nguyên trong phạm vi nghi vấn. Đổi password đơn lẻ có thể chưa xử lý hết authenticator, phiên hoặc trust đã bị thay.
+When a control plane account is suspected compromised, preserve evidence and identify changes to permissions, identities, keys, logging, and resources within the suspect scope. A single password change may fail to address altered authenticators, sessions, or trusts.
 
-### 13.3. Break-glass cần độc lập đủ để phục hồi
+### 13.3. Break-glass must be independent enough for recovery
 
-Nếu IdP hoặc đường PAM chính lỗi, đường khẩn cấp phải được chuẩn bị trước với danh tính, quyền, cách bảo quản credential, người kích hoạt và bằng chứng.
+If the IdP or primary PAM path fails, an emergency path must be prepared in advance with identities, permissions, credential safekeeping, authorized activators, and evidence.
 
-Không cần biến mọi ngoại lệ thành một quyền toàn cục không có hạn. Phạm vi nên đủ cho mục đích phục hồi; sau sử dụng cần đối soát thay đổi, xử lý credential và đóng quyền tạm.
+Every exception need not become an unbounded global privilege. Scope should suffice for recovery purposes; post-use, reconcile changes, process credentials, and close temporary access.
 
-Quy trình cũng phải tính tới việc người quản trị cloud không còn truy cập được kho credential khẩn cấp vì chính sự cố đang xử lý. Chuẩn bị phụ thuộc là một phần của tách control plane, không chỉ là bài toán tài khoản dự phòng.
+Procedures must also account for cloud administrators losing access to the emergency credential store due to the very incident being handled. Dependency planning is part of separating the control plane, not merely a backup-account exercise.
 
-## 14. Kiểm tra ranh giới và đo kết quả
+## 14. Testing boundaries and measuring outcomes
 
-### 14.1. Kiểm kê theo đồ thị khả năng kiểm soát
+### 14.1. Inventory via control-capability graph
 
-Với mỗi chủ thể, công cụ và dịch vụ, hỏi:
+For each principal, tool, and service, ask:
 
-- Có thể cấp hoặc thay quyền của ai?
-- Có thể sửa mã chạy dưới identity nào?
-- Có thể gắn identity mạnh vào tài nguyên nào?
-- Có thể lấy secret/key hoặc tạo bản sao dữ liệu nào?
-- Có thể sửa logging, backup hoặc policy ở đâu?
-- Ai quản trị chính thiết bị, pipeline và kho bằng chứng đó?
+- Whose permissions can it grant or alter?
+- Under which identity can it modify executed code?
+- To which resources can it attach strong identities?
+- Which secrets/keys can it retrieve or which data copies can it create?
+- Where can it modify logging, backups, or policies?
+- Who administers that very device, pipeline, and evidence store?
 
-Một đường không được ghi trong danh sách role vẫn có thể xuất hiện qua automation, recovery hoặc quyền quản trị hạ tầng.
+A path absent from a role list can still emerge via automation, recovery, or infrastructure administration permissions.
 
-### 14.2. Bằng chứng phải nối người, quyết định và API
+### 14.2. Evidence must link human, decision, and API
 
-Chuỗi cần liên kết:
+The chain must correlate:
 
 ```text
-Người/hệ thống khởi tạo + nguồn quản trị
-    -> Request và phạm vi
-    -> Quyết định/activation có hạn
-    -> Identity hoặc workflow thực hiện
-    -> Cloud API và tài nguyên đích
-    -> Kết quả thay đổi
-    -> Thu hồi/hết hạn và đối soát
+Initiating human/system + administrative source
+    -> Request and scope
+    -> Time-bound decision/activation
+    -> Executing identity or workflow
+    -> Cloud API and target resource
+    -> Change outcome
+    -> Revocation/expiry and reconciliation
 ```
 
-Không mặc định session recording bao phủ mọi cloud API. Browser recording, broker transcript và audit API có khả năng quan sát khác nhau; cần biết nguồn nào chứng minh bước nào.
+Do not assume session recording covers every cloud API. Browser recording, broker transcripts, and API audits have different observability coverage; know which source proves which step.
 
-Log cũng không nên chứa access key, token hay secret nhận từ vault. Dùng principal, request, grant và run reference để nối bằng chứng theo dữ liệu thực tế.
+Logs should also not contain access keys, tokens, or secrets retrieved from vaults. Use principal, request, grant, and run references to link evidence against actual data.
 
-### 14.3. Những lỗi thường gặp
+### 14.3. Common mistakes
 
-| Lỗi | Vì sao ranh giới còn hở? | Điều chỉnh |
+| Mistake | Why is the boundary still open? | Adjustment |
 |---|---|---|
-| Chỉ tách account/project | Cùng principal hoặc pipeline vẫn kiểm soát cả hai | Xét identity, trust và thừa kế |
-| Role không đọc data nên coi là an toàn | Có thể tạo đường đọc gián tiếp | Xét deployment, identity, key và snapshot |
-| Chỉ quản lý SSH/RDP | API cloud vẫn có thể thay mọi tài nguyên | Bao phủ console, CLI và automation |
-| Mọi admin dùng một endpoint chung | Credential/phiên mạnh đi vào vùng thấp hơn | Tách nguồn và ngữ cảnh theo mức tác động |
-| Pipeline production do nhóm thấp hơn sửa tùy ý | Có thể đổi mã chạy dưới quyền mạnh | Bảo vệ definition, artifact và runner |
-| Guardrail được coi là permission | Nhầm giới hạn với cấp quyền | Kiểm tra mô hình đánh giá provider |
-| Token ngắn hạn nên role có thể rất rộng | Tác động vẫn lớn khi token còn hiệu lực | Least privilege và scope thực tế |
-| Xóa grant là chấm dứt mọi hoạt động | Credential và tác vụ có vòng đời khác | Xác nhận từng lớp |
-| Log ở nơi khác nên không thể bị xóa | Cùng bên có thể quản trị cả hai | Tách thẩm quyền và bảo vệ đường audit |
+| Separating only accounts/projects | Same principal or pipeline still controls both | Examine identities, trusts, and inheritance |
+| Role cannot read data so deemed safe | Can create an indirect read path | Examine deployment, identities, keys, and snapshots |
+| Managing only SSH/RDP | Cloud APIs can still alter all resources | Cover console, CLI, and automation |
+| All admins use one shared endpoint | Strong credentials/sessions enter lower zones | Separate sources and contexts by impact level |
+| Production pipeline freely edited by lower group | Can alter code running under strong privileges | Protect definitions, artifacts, and runners |
+| Guardrails treated as permissions | Confuses restrictions with granting access | Check provider evaluation model |
+| Short-lived tokens so roles can be very broad | Impact remains large while token is valid | Least privilege and real scope |
+| Deleting grant ends all activity | Credentials and tasks have separate lifecycles | Confirm per layer |
+| Logs live elsewhere so cannot be deleted | Same party can administer both | Separate authority and protect audit paths |
 
-### 14.4. Thực hành trên môi trường lab
+### 14.4. Lab exercise
 
-Chọn một môi trường cloud lab không có dữ liệu production. Mô hình hóa ba trách nhiệm: vận hành workload, thực hiện một tác vụ quản trị tài nguyên và quản trị quyền.
+Choose a cloud lab environment with no production data. Model three responsibilities: operating a workload, performing a resource administration task, and governing permissions.
 
-Lập bảng identity, scope, công cụ nguồn, pipeline, vault/key và kho bằng chứng. Vẽ các quan hệ “có thể sửa”, “có thể cấp quyền”, “có thể chạy mã dưới identity” để tìm đường đi từ workload lên những khả năng mạnh hơn.
+Tabulate identities, scopes, source tools, pipelines, vaults/keys, and evidence stores. Draw “can modify”, “can grant permissions”, and “can execute code under identity” relationships to find paths from workload to stronger capabilities.
 
-Thiết kế một workflow có tác vụ hẹp, quyền có hạn và tham số được kiểm tra. Kiểm tra rằng người vận hành không thể thay target, identity, template hoặc scope ngoài quyết định; một run cũ hoặc grant hết hạn cũng không tạo cửa sổ quyền mới.
+Design a workflow with a narrow task, time-bound permissions, and validated parameters. Verify that operators cannot alter target, identity, template, or scope outside the decision; an old run or expired grant likewise creates no new permission window.
 
-Cuối cùng, mô tả cách thu hồi identity của một run đang hoạt động và đối soát tác động đã xảy ra. Đầu ra cần chứng minh ranh giới kiểm soát thực sự tồn tại qua danh tính, thiết bị, scope và automation, thay vì chỉ có những tài nguyên được đặt ở các folder khác nhau.
+Finally, describe how to revoke the identity of an active run and reconcile impacts that occurred. The output must prove control boundaries genuinely exist across identities, devices, scopes, and automation, rather than merely placing resources in different folders.

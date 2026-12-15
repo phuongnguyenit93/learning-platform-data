@@ -1,171 +1,171 @@
 # Tenant identifier
 
-## 1. Tenant identifier xác định phạm vi nào?
+## 1. What scope does a tenant identifier identify?
 
-Trong hệ thống nhiều tenant, một tenant thường đại diện cho một tổ chức, khách hàng hoặc không gian làm việc có phạm vi quản trị và dữ liệu riêng. **Tenant identifier**, thường gọi là `tenant_id`, là định danh để hệ thống tham chiếu nhất quán đến phạm vi đó.
+In a multi-tenant system, a tenant typically represents an organization, customer, or workspace with its own administrative and data scope. A **tenant identifier**, commonly called `tenant_id`, is the identifier used by the system to consistently reference that scope.
 
-Ví dụ, nền tảng quản lý dự án phục vụ hai công ty:
+For example, a project management platform serves two companies:
 
-| Đối tượng | Công ty Sao Mai | Công ty Đại Dương |
+| Attribute | Sao Mai Company | Dai Duong Company |
 | --- | --- | --- |
-| Tên hiển thị | Sao Mai | Đại Dương |
+| Display name | Sao Mai | Dai Duong |
 | Tenant identifier | `tnt_7c91a2` | `tnt_b03f84` |
-| URL thuận tiện cho người dùng | `/workspaces/sao-mai` | `/workspaces/dai-duong` |
-| Một thành viên dùng chung | Người dùng Lan | Người dùng Lan |
-| Vai trò của Lan | Quản trị viên | Người xem |
+| User-friendly URL | `/workspaces/sao-mai` | `/workspaces/dai-duong` |
+| Shared member | User Lan | User Lan |
+| Lan's role | Administrator | Viewer |
 
-Các mã trong bài chỉ dùng để minh họa, không phải khuyến nghị về độ dài hay thuật toán sinh mã.
+The IDs in this lesson are for illustration only, not recommendations on length or generation algorithms.
 
-Lan vẫn là một người dùng, nhưng có hai quan hệ thành viên và hai bộ quyền khác nhau. Khi Lan gửi yêu cầu xóa dự án, hệ thống cần biết đồng thời:
+Lan is still one user, yet has two memberships and two different permission sets. When Lan submits a request to delete a project, the system must simultaneously know:
 
-- Ai đang thực hiện yêu cầu?
-- Yêu cầu đang áp dụng cho tenant nào?
-- Người đó có quyền xóa dự án trong tenant ấy không?
-- Dự án đích có thuộc đúng tenant ấy không?
+- Who is making the request?
+- Which tenant does the request apply to?
+- Does that person have permission to delete projects in that tenant?
+- Does the target project belong to that exact tenant?
 
-Tenant identifier trả lời câu hỏi thứ hai và hỗ trợ kiểm tra câu hỏi thứ tư. Bản thân mã tenant không chứng minh danh tính hoặc quyền hạn.
+The tenant identifier answers the second question and supports checking the fourth. By itself, a tenant ID proves neither identity nor authority.
 
-Một nguyên tắc cần giữ xuyên suốt:
+A principle to uphold throughout:
 
-> Biết mã tenant không có nghĩa là được truy cập tenant. Tenant identifier là dữ liệu định danh, không phải credential hay bằng chứng cấp quyền.
+> Knowing a tenant ID does not mean having access to that tenant. A tenant identifier is identification metadata, not a credential or proof of authorization.
 
-## 2. Phân biệt tenant với người dùng, ứng dụng và tài nguyên
+## 2. Distinguishing tenants from users, applications, and resources
 
-Những đối tượng sau có thể liên quan với nhau nhưng không thay thế nhau:
+The following entities may relate to one another, but they are not interchangeable:
 
-| Định danh | Đại diện cho | Không tự chứng minh |
+| Identifier | Represents | Does not prove on its own |
 | --- | --- | --- |
-| `tenant_id` | Phạm vi khách hàng hoặc tổ chức trong ứng dụng | Người gọi là thành viên tenant |
-| `user_id` hoặc định danh principal nội bộ | Một danh tính người dùng | Quyền của người đó trong mọi tenant |
-| `client_id` | Ứng dụng khách trong một hệ thống OAuth/OIDC | Tenant đích của mọi yêu cầu |
-| `project_id`, `document_id` | Một tài nguyên nghiệp vụ | Người gọi được truy cập tenant chứa tài nguyên |
-| Domain email | Một thuộc tính của địa chỉ email | Tư cách thành viên hoặc quyền quản trị tenant |
-| Mã tổ chức từ IdP | Tổ chức hoặc phạm vi do IdP định nghĩa | Quan hệ một-một với tenant nghiệp vụ nội bộ |
+| `tenant_id` | Customer or organization scope within the application | That the caller is a member of the tenant |
+| `user_id` or internal principal ID | A user identity | That user's permissions in every tenant |
+| `client_id` | A client application in an OAuth/OIDC system | The target tenant of every request |
+| `project_id`, `document_id` | A business resource | That the caller may access the tenant containing the resource |
+| Email domain | An attribute of an email address | Tenant membership or administrative authority |
+| Organization ID from IdP | An organization or scope defined by the IdP | A one-to-one relationship with an internal business tenant |
 
-Một tenant có thể sử dụng nhiều kết nối IdP. Ngược lại, cùng một nhà cung cấp danh tính có thể xác thực người thuộc nhiều tenant trong ứng dụng.
+One tenant may use multiple IdP connections. Conversely, the same identity provider may authenticate users belonging to multiple tenants in the application.
 
-Không nên mặc định `tenant_id` của nhà cung cấp, tên realm, mã subscription và tenant nghiệp vụ của ứng dụng đều có cùng ý nghĩa. Nếu cần liên kết, hãy lưu ánh xạ rõ ràng giữa định danh ngoài và định danh tenant nội bộ.
+Do not assume that a provider's `tenant_id`, a realm name, a subscription ID, and the application's business tenant share the same meaning. When linking is needed, store an explicit mapping between the external identifier and the internal tenant identifier.
 
-Ví dụ:
+For example:
 
 ```text
-Tenant nội bộ: tnt_7c91a2
-  ├─ Kết nối SSO nhân viên: connection_workforce_01
-  ├─ Kết nối SSO đối tác:   connection_partner_02
-  └─ Tài khoản cục bộ dự phòng được quản trị riêng
+Internal tenant: tnt_7c91a2
+  ├─ Workforce SSO connection: connection_workforce_01
+  ├─ Partner SSO connection:   connection_partner_02
+  └─ Managed fallback local accounts
 ```
 
-Trong liên kết danh tính OIDC, cặp `issuer + subject` giúp phân biệt danh tính từ các nguồn phát hành. Quan hệ giữa danh tính đó và tenant vẫn cần được ứng dụng xác lập, thay vì suy ra chỉ từ email trùng nhau.
+In OIDC identity federation, the `issuer + subject` pair distinguishes identities across issuing sources. The relationship between that identity and a tenant must still be established by the application rather than inferred solely from a matching email.
 
-## 3. Thiết kế một tenant identifier ổn định
+## 3. Designing a stable tenant identifier
 
-### 3.1. Tách khóa nội bộ khỏi tên hiển thị và slug
+### 3.1. Decouple internal keys from display names and slugs
 
-Tên công ty có thể đổi. Slug trên URL có thể đổi vì thương hiệu, trùng tên hoặc yêu cầu sản phẩm. Tenant identifier nên duy trì ổn định để quyền truy cập, dữ liệu và lịch sử kiểm toán tiếp tục tham chiếu đúng đối tượng.
+Company names can change. URL slugs can change for branding, naming collisions, or product requirements. The tenant identifier should remain stable so that access permissions, data, and audit history continue referencing the same entity.
 
 ```text
 id:           tnt_7c91a2
-display_name: Công ty Sao Mai
+display_name: Sao Mai Company
 slug:         sao-mai
 status:       ACTIVE
 ```
 
-Nếu công ty đổi tên thành Sao Mai Group, chỉ cần thay tên hiển thị và slug theo quy trình của ứng dụng. Không cần đổi mọi khóa ngoại hay viết lại toàn bộ quyền của tenant.
+If the company renames itself to Sao Mai Group, only the display name and slug need updating through the application workflow. There is no need to update every foreign key or rewrite all tenant permissions.
 
-Đường dẫn có thể dùng slug để dễ đọc, nhưng phía máy chủ phải ánh xạ slug thành tenant identifier chuẩn trước khi kiểm tra quyền hoặc truy cập dữ liệu.
+Paths may use slugs for readability, but the server must resolve the slug to the canonical tenant identifier before checking permissions or accessing data.
 
-### 3.2. Các thuộc tính nên có
+### 3.2. Recommended properties
 
-Một hợp đồng định danh tenant cần nêu rõ:
+A tenant identifier contract should clearly specify:
 
-- **Duy nhất trong phạm vi sử dụng:** không có hai tenant khác nhau cùng một khóa trong registry mà các dịch vụ đang dùng.
-- **Ổn định:** đổi tên, thay domain hay thay IdP không tự làm đổi khóa.
-- **Có định dạng xác định:** kiểu dữ liệu, độ dài, ký tự hợp lệ và quy tắc phân biệt chữ hoa/chữ thường phải nhất quán.
-- **Không chứa ý nghĩa nhạy cảm:** tránh nhúng tên cá nhân, email hoặc thông tin kinh doanh vào khóa.
-- **Được cấp phát có kiểm soát:** thao tác tạo tenant phải kiểm tra tính duy nhất và lưu thành công trước khi cấp quyền sử dụng.
-- **Có vòng đời rõ ràng:** phân biệt tenant hoạt động, tạm khóa, đang xóa và đã xóa.
+- **Unique within its usage scope:** no two distinct tenants share the same key in the registry used by services.
+- **Immutable/stable:** renaming, changing domains, or switching IdPs does not automatically alter the key.
+- **Deterministic format:** data type, length, allowed characters, and case-sensitivity rules must be consistent.
+- **Opaque/non-sensitive:** avoid embedding personal names, emails, or business details into the key.
+- **Controlled allocation:** tenant creation must enforce uniqueness and persist successfully before granting usage rights.
+- **Explicit lifecycle:** distinguish active, suspended, deleting, and deleted tenants.
 
-Có thể dùng UUID hoặc một cơ chế sinh mã phù hợp với kiến trúc. Dù thuật toán có xác suất va chạm rất thấp, ràng buộc duy nhất trong nơi lưu registry vẫn là lớp bảo vệ cần thiết.
+A UUID or an ID-generation scheme suited to the architecture may be used. Even when an algorithm has a very low collision probability, a uniqueness constraint in the registry store remains a necessary safeguard.
 
-Mã khó đoán giúp giảm khả năng liệt kê trực tiếp, nhưng không thay thế kiểm tra quyền. Một UUID hợp lệ bị lộ trong URL hoặc log vẫn không được biến thành vé truy cập.
+Hard-to-guess IDs reduce direct enumeration, but they do not replace permission checks. A valid UUID leaked in a URL or log must never turn into an access pass.
 
-Nên tránh tái sử dụng mã của tenant đã xóa cho một tenant mới. Token cũ, sự kiện cũ hoặc dữ liệu lưu trữ còn tham chiếu mã ấy có thể bị diễn giải nhầm thành tenant mới.
+Avoid reusing a deleted tenant's ID for a new tenant. Stale tokens, old events, or archived data referencing that ID could be misinterpreted as belonging to the new tenant.
 
-### 3.3. Xác định phạm vi duy nhất giữa các môi trường
+### 3.3. Defining uniqueness scope across environments
 
-Nếu tenant identifier chỉ duy nhất trong từng môi trường, các hệ thống tổng hợp phải mang thêm ngữ cảnh môi trường.
+If a tenant identifier is only unique within a single environment, aggregation systems must also carry the environment context.
 
 ```text
 (production, tnt_7c91a2)
 (staging,    tnt_7c91a2)
 ```
 
-Không được dùng một khóa chỉ duy nhất cục bộ như thể đó là khóa toàn cục khi hợp nhất log, dữ liệu phân tích hoặc sự kiện giữa nhiều deployment. Cũng không để một tenant chưa được nhận diện tự động rơi vào tenant mặc định trong môi trường vận hành.
+Never treat a locally unique key as globally unique when merging logs, analytics, or events across multiple deployments. Also never let an unrecognized tenant automatically fall back to a default tenant in an operational environment.
 
-## 4. Tenant được yêu cầu và tenant đã được xác minh
+## 4. Requested tenant vs. verified tenant
 
-Ứng dụng thường nhận thông tin tenant từ nhiều vị trí:
+Applications often receive tenant information from multiple places:
 
-| Nguồn | Ví dụ | Cách hiểu ban đầu |
+| Source | Example | Initial interpretation |
 | --- | --- | --- |
-| Hostname | `sao-mai.example.com` | Gợi ý tenant mà người dùng muốn mở |
-| Đường dẫn | `/tenants/tnt_7c91a2/projects` | Tenant đích được client yêu cầu |
-| Header | `X-Tenant-ID: tnt_7c91a2` | Dữ liệu do bên gửi header cung cấp |
-| Body hoặc query | `tenantId=tnt_7c91a2` | Tham số đầu vào cần kiểm tra |
-| Phiên phía máy chủ | Tenant đang chọn trong phiên | Ngữ cảnh đã lưu, có thể cần kiểm tra lại |
-| Access token đã được chấp nhận | Claim tenant theo hợp đồng ứng dụng | Khẳng định của bên phát hành đã được xác thực, vẫn cần diễn giải và cấp quyền |
+| Hostname | `sao-mai.example.com` | Hint of the tenant the user wishes to open |
+| Path | `/tenants/tnt_7c91a2/projects` | Target tenant requested by the client |
+| Header | `X-Tenant-ID: tnt_7c91a2` | Data provided by the header sender |
+| Body or query | `tenantId=tnt_7c91a2` | Input parameter requiring validation |
+| Server-side session | Currently selected tenant in session | Stored context that may need re-validation |
+| Accepted access token | Tenant claim per application contract | Authenticated issuer assertion, still requiring interpretation and authorization |
 
-Điểm khác biệt quan trọng là **nguồn gốc và độ tin cậy**, không phải tên field. Một header có tên `X-Verified-Tenant` do client gửi vẫn chưa được xác minh.
+The critical distinction is **provenance and trust**, not field name. A header named `X-Verified-Tenant` sent by a client is still unverified.
 
-Có thể tách hai khái niệm trong thiết kế:
+Two concepts can be separated in design:
 
 ```text
 RequestedTenant
-  Tenant mà bên gọi muốn thao tác.
+  The tenant the caller wants to operate in.
 
 AuthorizedTenantContext
-  Tenant mà máy chủ đã xác định là phù hợp
-  với principal, trạng thái tenant và chính sách truy cập.
+  The tenant the server has confirmed is valid
+  for the principal, tenant state, and access policy.
 ```
 
-Chỉ ngữ cảnh thứ hai mới được đưa vào các thao tác nghiệp vụ yêu cầu quyền tenant.
+Only the second context may be passed into business operations requiring tenant authorization.
 
-### 4.1. Chuỗi xử lý cho một yêu cầu
+### 4.1. Processing sequence for a request
 
-Một luồng thông thường có các bước:
+A typical flow includes these steps:
 
-1. Xác thực credential hoặc phiên để có principal đáng tin cậy.
-2. Đọc và chuẩn hóa tenant đích từ vị trí mà API đã quy định.
-3. Tra registry để xác định tenant tồn tại và trạng thái cho phép thao tác.
-4. Kiểm tra principal có quan hệ truy cập hợp lệ với tenant đó.
-5. Tạo tenant context cho đúng yêu cầu.
-6. Kiểm tra quyền đối với hành động và tài nguyên trong tenant.
-7. Truy cập dữ liệu đã được giới hạn bởi tenant context.
+1. Authenticate the credential or session to obtain a trusted principal.
+2. Read and normalize the target tenant from the API-designated location.
+3. Look up the registry to confirm the tenant exists and its state permits operations.
+4. Verify the principal has a valid access relationship with that tenant.
+5. Build a tenant context for that exact request.
+6. Authorize the action and resource within the tenant.
+7. Access data restricted by the tenant context.
 
-Các quan hệ ở bước 4 có thể là membership của người dùng, quyền được giao cho workload hoặc một cơ chế hỗ trợ đặc biệt đã được quản trị. Không nên ép mọi principal thành người dùng có membership thông thường.
+The relationships in step 4 may be user membership, a workload grant, or a governed special support mechanism. Do not force every principal into being a user with standard membership.
 
-Đối với các endpoint chưa có principal, như trang đăng nhập hoặc trang giới thiệu workspace công khai, tenant từ URL có thể phục vụ định tuyến hoặc chọn giao diện. Việc tìm được tenant ở giai đoạn này không được cấp quyền truy cập dữ liệu riêng của tenant.
+For unauthenticated endpoints, such as a login page or public workspace landing page, a tenant from the URL may be used for routing or UI branding. Resolving the tenant at that stage must not grant access to private tenant data.
 
-### 4.2. Không âm thầm xử lý các nguồn mâu thuẫn
+### 4.2. Never silently reconcile conflicting sources
 
-Giả sử:
+Suppose:
 
 ```text
-Đường dẫn: /tenants/tnt_7c91a2/projects
-Token bị ràng buộc với tenant: tnt_b03f84
+Path: /tenants/tnt_7c91a2/projects
+Token bound to tenant: tnt_b03f84
 ```
 
-Nếu token chỉ có hiệu lực cho một tenant, máy chủ phải từ chối yêu cầu mâu thuẫn này. Không lấy tenant ở token để ghi dữ liệu nhưng lấy tenant ở URL để tạo cache key hoặc ghi audit.
+If a token is valid only for a single tenant, the server must reject this conflicting request. Do not take the token's tenant to write data while taking the URL's tenant to form cache keys or write audit logs.
 
-Nếu sản phẩm dùng token danh tính chung và tra membership theo từng yêu cầu, tenant trong đường dẫn có thể chọn phạm vi thao tác. Đây là một hợp đồng khác và phải được thiết kế rõ ràng.
+If the product uses a general identity token and looks up membership per request, the path tenant may select the operational scope. That is a different contract and must be designed explicitly.
 
-Hãy chọn một quy tắc nhất quán, thay vì để từng controller tự quyết định ưu tiên path, token hoặc header.
+Choose one consistent rule instead of letting each controller decide precedence among path, token, or header.
 
-## 5. Tenant identifier trong token và phiên đăng nhập
+## 5. Tenant identifiers in tokens and login sessions
 
-### 5.1. Claim tenant không tự trở thành quyền truy cập
+### 5.1. A tenant claim does not automatically grant access
 
-Ví dụ payload của một access token do ứng dụng quy định:
+Example payload of an application-defined access token:
 
 ```json
 {
@@ -178,39 +178,39 @@ Ví dụ payload của một access token do ứng dụng quy định:
 }
 ```
 
-`tenant_id` trong ví dụ là claim theo hợp đồng của hệ thống; không phải mọi access token đều có claim này hoặc dùng cùng tên và ý nghĩa.
+`tenant_id` in this example follows an application contract; not every access token contains this claim or uses the same name and semantics.
 
-API cần chấp nhận đúng loại access token và thực hiện validation theo cơ chế đã thống nhất, chẳng hạn xác minh chữ ký và thuật toán được cho phép đối với JWT, issuer, audience, thời hạn cùng các điều kiện liên quan. Chỉ giải mã payload là chưa đủ. Không dùng ID token như một access token của API.
+APIs must accept only the proper access token type and perform validation per the agreed mechanism, such as verifying the signature and allowed algorithms for JWTs, issuer, audience, expiration, and related constraints. Decoding the payload alone is insufficient. Do not use an ID token as an API access token.
 
-Sau khi token hợp lệ, máy chủ vẫn phải kiểm tra:
+After the token passes validation, the server must still verify:
 
-- Bên phát hành có được tin cậy để khẳng định tenant này không?
-- Tenant trong token có khớp tenant đích của yêu cầu không?
-- Tenant có đang được phép hoạt động không?
-- Scope, vai trò hoặc policy có cho phép hành động cụ thể không?
-- Tài nguyên có thực sự thuộc tenant đó không?
-- Quyền trong token có còn phù hợp với cơ chế thu hồi và độ trễ quyền mà hệ thống chấp nhận không?
+- Is the issuer trusted to assert this tenant?
+- Does the tenant in the token match the request's target tenant?
+- Is the tenant currently permitted to operate?
+- Do scopes, roles, or policies permit the specific action?
+- Does the resource actually belong to that tenant?
+- Are the permissions in the token still valid with respect to revocation mechanisms and acceptable staleness?
 
-Một token có chữ ký hợp lệ nhưng dành cho API khác không được trở thành nguồn tenant context hợp lệ cho API hiện tại.
+A validly signed token intended for a different API must never become a valid source of tenant context for the current API.
 
-### 5.2. Hai mô hình chọn tenant thường gặp
+### 5.2. Two common tenant-selection models
 
-| Mô hình | Cách hoạt động | Điểm cần xử lý |
+| Model | How it works | Considerations |
 | --- | --- | --- |
-| Phiên hoặc token gắn với một tenant | Người dùng chọn tenant, máy chủ tạo ngữ cảnh hoặc cấp token cho tenant đó | Chuyển tenant cần xác minh lại; token cũ không đổi ý nghĩa |
-| Danh tính chung, chọn tenant theo yêu cầu | API nhận tenant đích và kiểm tra quyền truy cập tenant cho từng yêu cầu | Mọi đường vào phải dùng cùng cơ chế xác lập tenant context |
+| Session or token bound to one tenant | User selects a tenant; server creates context or issues a token for that tenant | Switching tenants requires re-verification; old tokens do not change meaning |
+| Shared identity, per-request tenant selection | API receives target tenant and checks tenant access on each request | Every entry point must use the same tenant-context establishment mechanism |
 
-Với người dùng thuộc nhiều tenant, không nên mặc định đưa mọi quyền của mọi tenant vào một tập vai trò không có phạm vi. Ví dụ `ADMIN` ở tenant A không được hiểu thành `ADMIN` ở tenant B.
+For multi-tenant users, avoid dumping all permissions across all tenants into an unscoped role set. For instance, `ADMIN` in tenant A must never be interpreted as `ADMIN` in tenant B.
 
-Nếu lưu tenant đang chọn trong phiên phía máy chủ, cần đặc biệt chú ý nhiều tab trình duyệt. Tab A có thể đang mở tenant A trong khi tab B chuyển phiên sang tenant B. Endpoint thay đổi dữ liệu nên kiểm tra tenant đích cụ thể và tính nhất quán với ngữ cảnh phiên, để thao tác từ tab cũ không âm thầm ghi vào tenant khác.
+If the active tenant is stored in a server-side session, pay special attention to multiple browser tabs. Tab A may have tenant A open while Tab B switches the session to tenant B. State-changing endpoints should verify the explicit target tenant and consistency with session context so actions from the older tab do not silently write to another tenant.
 
-Khi membership bị thu hồi hoặc tenant bị khóa, thiết kế phải quy định quyền mất hiệu lực khi nào. Token còn hạn hoặc cache membership cũ có thể làm quyền tiếp tục tồn tại trong một khoảng thời gian nếu không có cơ chế kiểm tra hoặc vô hiệu hóa tương ứng.
+When membership is revoked or a tenant is suspended, the design must define when permissions cease to apply. Unexpired tokens or stale membership caches can allow permissions to linger unless corresponding validation or invalidation mechanisms exist.
 
-## 6. Gắn tenant vào mô hình quyền và truy cập dữ liệu
+## 6. Binding the tenant into permission and data-access models
 
-### 6.1. Membership là quan hệ có phạm vi tenant
+### 6.1. Membership is a tenant-scoped relationship
 
-Một mô hình tối giản có thể là:
+A minimal model might look like:
 
 ```text
 Tenant(id, status, ...)
@@ -220,26 +220,26 @@ RoleAssignment(tenant_id, user_id, role_id, ...)
 Project(tenant_id, id, name, ...)
 ```
 
-Tùy hệ thống, role definition có thể dùng chung hoặc do từng tenant tạo. Tuy vậy, một role assignment cấp cho người dùng trong tenant nào phải có phạm vi rõ ràng.
+Depending on the system, role definitions may be shared or tenant-created. Even so, a role assignment granted to a user must have an explicit tenant scope.
 
-Ví dụ với Lan:
+Example with Lan:
 
 ```text
 (tnt_7c91a2, user_lan, ADMIN)
 (tnt_b03f84, user_lan, VIEWER)
 ```
 
-Không gom thành:
+Do not flatten this into:
 
 ```text
 user_lan -> [ADMIN, VIEWER]
 ```
 
-Dạng thứ hai đánh mất thông tin tenant và có thể làm lan quyền quản trị sang phạm vi khác.
+The second form strips away tenant context and can spread administrative privileges into other scopes.
 
-### 6.2. Truy vấn tài nguyên phải ràng buộc tenant
+### 6.2. Resource queries must bind the tenant
 
-Ví dụ truy vấn dùng tham số:
+Example parameterized query:
 
 ```sql
 SELECT id, name
@@ -248,25 +248,25 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :project_id;
 ```
 
-`:authorized_tenant_id` phải lấy từ tenant context do máy chủ xác lập, không lấy nguyên giá trị tùy ý trong body.
+`:authorized_tenant_id` must come from the server-established tenant context, never raw from an arbitrary body field.
 
-Truy vấn trên ngăn việc tìm một dự án thuộc tenant khác trong phạm vi truy vấn này, nhưng chưa tự chứng minh quyền đọc dự án. Quyền theo vai trò, chủ sở hữu hoặc policy vẫn phải được kiểm tra.
+The query above prevents retrieving a project from another tenant in this query scope, but it does not by itself prove permission to read the project. Role, ownership, or policy checks must still run.
 
-Các thao tác `UPDATE`, `DELETE`, đếm bản ghi, export và tìm kiếm cũng phải giữ cùng ràng buộc. Chỉ bảo vệ màn hình danh sách mà bỏ qua endpoint tải file hoặc endpoint cập nhật là chưa đủ.
+`UPDATE`, `DELETE`, count queries, exports, and searches must preserve the same constraint. Protecting only a list view while omitting a file download or update endpoint is insufficient.
 
-Khi tạo tài nguyên:
+When creating a resource:
 
 ```text
 project.tenant_id = authorizedTenantContext.tenantId
 ```
 
-Nếu API cho phép client truyền `tenant_id` trong body, hãy quy định rõ cách kiểm tra với tenant đích. Không dùng cơ chế tự động bind mọi field của body để ghi đè tenant đã được máy chủ xác lập.
+If an API allows the client to pass `tenant_id` in the body, explicitly define how it is validated against the target tenant. Never use mass-assignment/auto-binding of all body fields to overwrite the server-established tenant.
 
-### 6.3. Bảo vệ quan hệ giữa các tài nguyên
+### 6.3. Protecting relationships between resources
 
-Giả sử task tham chiếu project. Chỉ kiểm tra task có tenant đúng chưa đủ nếu `project_id` lại trỏ sang project của tenant khác.
+Suppose a task references a project. Checking that the task has the right tenant is insufficient if `project_id` points to a project in another tenant.
 
-Một thiết kế quan hệ có thể dùng:
+A relational design can use:
 
 ```text
 Project:
@@ -277,13 +277,13 @@ Task:
     REFERENCES Project (tenant_id, id)
 ```
 
-Cú pháp triển khai phụ thuộc cơ sở dữ liệu và cấu trúc khóa thực tế. Ý nghĩa cần giữ là task và project được ràng buộc về cùng tenant, thay vì chỉ trông chờ mọi đoạn code đều nhớ kiểm tra.
+Exact implementation syntax depends on the database and key structure. The invariant to preserve is that the task and project are constrained to the same tenant rather than relying solely on every code path remembering to check.
 
-Các cơ chế bổ sung như phân vùng lưu trữ, schema riêng hoặc row-level security có thể tăng khả năng cô lập. Chúng cần cấu hình và kiểm thử theo kiến trúc thực tế; việc có một cột `tenant_id` không tự tạo ra tenant isolation.
+Additional mechanisms such as storage partitioning, separate schemas, or row-level security can strengthen isolation. They must be configured and tested for the actual architecture; having a `tenant_id` column does not create tenant isolation on its own.
 
-## 7. Ví dụ luồng xử lý ở tầng ứng dụng
+## 7. Application-layer processing example
 
-Pseudocode theo phong cách Java:
+Java-style pseudocode:
 
 ```java
 record AuthorizedTenantContext(
@@ -315,41 +315,41 @@ ProjectView readProject(
 }
 ```
 
-Đây là ví dụ kiến trúc, không phải mã hoàn chỉnh để chạy trực tiếp. Các hàm `requireContext` và `authorization.require` đại diện cho kiểm tra bắt buộc của hệ thống.
+This is an architectural illustration, not runnable production code. `requireContext` and `authorization.require` represent mandatory system checks.
 
-Các điểm cần quan sát:
+Key points to observe:
 
-1. Tenant đầu vào được parse theo định dạng quy định.
-2. Principal đến từ cơ chế xác thực.
-3. Quyền truy cập tenant được kiểm tra trước khi truy vấn dữ liệu nghiệp vụ.
-4. Repository nhận tenant đã được xác lập cùng project ID.
-5. Quyền đọc được kiểm tra trước khi trả dữ liệu.
+1. The input tenant is parsed according to the defined format.
+2. The principal comes from the authentication layer.
+3. Tenant access is verified before querying business data.
+4. The repository receives the established tenant alongside the project ID.
+5. Read permission is verified before returning data.
 
-API cần có chính sách nhất quán khi tài nguyên không tồn tại hoặc người gọi không được phép biết nó tồn tại. Có hệ thống trả `404` để hạn chế tiết lộ sự tồn tại, có hệ thống sử dụng `403` theo hợp đồng sản phẩm. Dù chọn cách nào, không được trả nội dung của tenant khác hoặc ghi thông tin nhạy cảm vào thông báo lỗi.
+APIs need a consistent policy for when a resource does not exist or the caller is not permitted to know it exists. Some systems return `404` to limit existence disclosure, while others return `403` per product contract. Whichever is chosen, never return another tenant's content or leak sensitive details in error messages.
 
-Tenant context nên được truyền tường minh hoặc qua cơ chế request context có vòng đời được kiểm soát. Nếu dùng thread-local, phải dọn sau yêu cầu và xử lý đúng việc chuyển luồng, executor hoặc reactive context; không giả định tác vụ bất đồng bộ tự nhận được ngữ cảnh an toàn.
+Tenant context should be passed explicitly or via a lifecycle-managed request context. If thread-locals are used, they must be cleared after the request and properly handled across thread switches, executors, or reactive contexts; never assume asynchronous tasks inherit context safely on their own.
 
-## 8. Duy trì tenant context ngoài HTTP request
+## 8. Maintaining tenant context outside HTTP requests
 
-### 8.1. Cache
+### 8.1. Caches
 
-Một khóa cache chỉ có project ID có thể làm hai tenant dùng chung kết quả khi ID chỉ duy nhất trong tenant.
+A cache key containing only the project ID can cause two tenants to share results when IDs are unique only within a tenant.
 
 ```text
-Không đủ trong mô hình ID cục bộ:
+Insufficient in a locally-scoped ID model:
   project:42
 
-Có phạm vi tenant:
+Tenant-scoped:
   tenant:tnt_7c91a2:project:42
 ```
 
-Ngay cả khi project ID duy nhất toàn hệ thống, việc đặt tenant vào cache key vẫn có thể giúp thể hiện và quản lý phạm vi. Tuy nhiên, cache key chứa tenant không thay thế kiểm tra quyền trước khi trả giá trị.
+Even when project IDs are globally unique, including the tenant in the cache key helps express and manage scope. However, a tenant-scoped cache key does not replace authorization checks before returning cached values.
 
-Đối với cache quyền, thường phải xét cả tenant, principal và những thông tin ảnh hưởng đến policy. Khi membership hoặc policy đổi, phải có cơ chế hết hạn hoặc vô hiệu hóa phù hợp.
+For permission caches, keys typically must account for the tenant, principal, and policy-affecting attributes. When memberships or policies change, appropriate expiration or invalidation mechanisms must exist.
 
-### 8.2. Tác vụ nền và hàng đợi
+### 8.2. Background tasks and queues
 
-Một job cần mang tenant đích rõ ràng:
+A job must explicitly carry its target tenant:
 
 ```json
 {
@@ -360,29 +360,29 @@ Một job cần mang tenant đích rõ ràng:
 }
 ```
 
-Payload này chỉ mô tả dữ liệu nghiệp vụ, chưa đủ để chứng minh job hợp lệ. Consumer cần dựa vào danh tính producer, quyền gửi thông điệp và hợp đồng xử lý để tin cậy nguồn job.
+This payload only describes business data; it does not prove the job is authorized. Consumers must rely on producer identity, message-publishing permissions, and processing contracts to trust the job source.
 
-Khi thực thi, cần xác định ai là chủ thể có quyền:
+At execution time, determine who holds authority:
 
-- Job chạy thay mặt người dùng theo quyền còn hiệu lực tại thời điểm thực thi.
-- Job chạy bằng workload identity đã được cấp quyền cho tenant.
-- Job chạy theo một cơ chế ủy quyền có thời hạn và phạm vi cụ thể.
+- The job runs on behalf of the user using permissions valid at execution time.
+- The job runs using a workload identity authorized for the tenant.
+- The job runs under a bounded, time-limited delegation mechanism.
 
-Đây là lựa chọn nghiệp vụ và bảo mật phải được công bố trong thiết kế. Không coi `requested_by` do bên gửi tự khai là bằng chứng ủy quyền.
+This is a business and security choice that must be documented in the design. Never treat a self-declared `requested_by` field as proof of authorization.
 
-Consumer phải thiết lập tenant context cho mỗi job và dọn sau khi xử lý, kể cả khi job thất bại hoặc retry. Tránh giữ tenant của job trước trong tiến trình xử lý job kế tiếp.
+Consumers must set the tenant context for each job and clear it afterward, even on failure or retry. Avoid retaining the previous job's tenant in a worker processing the next job.
 
-### 8.3. File, tìm kiếm và liên lạc giữa dịch vụ
+### 8.3. Files, search, and inter-service communication
 
-Object storage, chỉ mục tìm kiếm, đường dẫn export và kênh thông báo cũng cần ràng buộc tenant. Một object key như `tenants/{tenant_id}/exports/{file_id}` hỗ trợ tổ chức lưu trữ, nhưng quyền tải file vẫn phải được xác minh trước khi cấp link hoặc trả dữ liệu.
+Object storage, search indexes, export paths, and notification channels also require tenant binding. An object key like `tenants/{tenant_id}/exports/{file_id}` aids storage organization, yet download permission must still be verified before issuing links or serving data.
 
-Khi truyền tenant context giữa các dịch vụ, dịch vụ nhận phải xác thực bên gọi và nguồn ngữ cảnh theo mô hình tin cậy. Nếu gateway gắn header nội bộ, nó cần loại bỏ giá trị do client giả mạo; các dịch vụ phía sau cũng phải được bảo vệ khỏi đường truy cập bỏ qua gateway.
+When passing tenant context across services, the receiving service must authenticate the caller and verify context provenance per the trust model. If a gateway attaches an internal header, it must strip client-spoofed values; downstream services must also be protected against paths bypassing the gateway.
 
-Không để một dịch vụ có quyền rộng thực hiện yêu cầu cho tenant tùy ý chỉ vì caller gửi được `tenant_id`. Đây là tình huống dịch vụ có đặc quyền bị lợi dụng để thao tác ngoài phạm vi mà caller được phép.
+Never let a broadly privileged service act on an arbitrary tenant simply because the caller supplied a `tenant_id`. That is the confused deputy problem where a privileged service is exploited to act outside the caller's authorized scope.
 
-## 9. Tenant identifier trong kiểm toán và vận hành
+## 9. Tenant identifiers in auditing and operations
 
-Audit cần ghi lại cả chủ thể và phạm vi thao tác:
+Audit logs must record both the actor and operational scope:
 
 ```text
 actor_id=user_lan
@@ -393,33 +393,33 @@ decision=DENY
 request_id=req_8f12
 ```
 
-Đối với hỗ trợ khách hàng hoặc quản trị nền tảng, cần phân biệt:
+For customer support or platform administration, distinguish:
 
-- Danh tính nhân viên thực hiện thao tác.
-- Tenant khách hàng bị tác động.
-- Cơ chế cấp quyền đặc biệt và phạm vi được cấp.
-- Danh tính được đại diện, nếu có.
-- Lý do, thời hạn và kết quả thao tác khi cơ chế đó yêu cầu.
+- The identity of the staff member performing the action.
+- The affected customer tenant.
+- The special grant mechanism and granted scope.
+- The impersonated identity, if any.
+- Reason, time limit, and operation outcome when required by that mechanism.
 
-Không biến tài khoản hỗ trợ thành thành viên quản trị của mọi tenant chỉ để bỏ qua việc mô hình hóa quyền đặc biệt. Cũng không tạo một mã tenant giả như `ALL` rồi cho mọi tầng hiểu đó là quyền truy cập toàn cục.
+Do not turn support accounts into administrators of every tenant just to avoid modeling privileged access. Also do not invent a fake tenant ID like `ALL` and let every layer interpret it as global access.
 
-Tenant identifier thường xuất hiện trên URL và log nên không được coi là secret. Dù vậy, nó vẫn là metadata có thể liên kết hoạt động với khách hàng; quyền xem log và khả năng tìm kiếm chéo tenant cần được quản trị. Không ghi token hoặc credential vào log để phục vụ việc tra tenant.
+Tenant identifiers routinely appear in URLs and logs and are therefore not secrets. Even so, they remain metadata linking activity to customers; log viewing permissions and cross-tenant search capabilities must be governed. Never log tokens or credentials just to trace tenants.
 
-## 10. Các tình huống cần kiểm tra
+## 10. Scenarios to test
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Thành viên tenant A thay path thành tenant B | Không truy cập được B nếu chưa có quyền tương ứng |
-| Quản trị viên A đồng thời là người xem B | Quyền quản trị A không được áp dụng ở B |
-| Token bị ràng buộc với A nhưng request chỉ đến B | Bị từ chối theo hợp đồng token và API |
-| Body tạo project chứa tenant khác tenant context | Bị từ chối hoặc xử lý theo quy tắc rõ ràng; không ghi sang tenant kia |
-| Project ID của B xuất hiện trong request thuộc A | Không trả hoặc sửa project của B |
-| Task thuộc A tham chiếu project thuộc B | Bị chặn bởi kiểm tra nghiệp vụ và ràng buộc dữ liệu phù hợp |
-| Hai tab đang dùng hai tenant khác nhau | Thao tác từ tab cũ không âm thầm chuyển tenant đích |
-| Membership bị thu hồi nhưng token còn hạn | Hành vi đúng với cơ chế thu hồi và độ trễ quyền đã quy định |
-| Job A chạy lỗi rồi consumer nhận job B | Job B không thừa hưởng tenant context của A |
-| Client tự thêm header tenant nội bộ | Không được coi là ngữ cảnh đã xác minh |
-| Tenant bị khóa hoặc xóa | Thao tác bị chặn theo vòng đời tenant; mã không được gán nhầm cho tenant mới |
-| Cache hoặc endpoint export được dùng chéo tenant | Không rò dữ liệu hoặc quyền giữa các tenant |
+| Member of tenant A changes path to tenant B | Cannot access B without corresponding authorization |
+| Admin of A who is also a viewer of B | Administrative permissions in A do not apply in B |
+| Token bound to A sent to a request targeting B | Rejected per token and API contract |
+| Create-project body specifies a different tenant than context | Rejected or handled per explicit rule; never writes to the other tenant |
+| Project ID belonging to B appears in a request scoped to A | Does not return or modify B's project |
+| Task in A references a project in B | Blocked by business validation and appropriate data constraints |
+| Two tabs actively using two different tenants | Actions from the old tab do not silently switch target tenant |
+| Membership revoked while token remains unexpired | Behavior matches defined revocation mechanism and staleness window |
+| Job A fails and consumer picks up Job B | Job B does not inherit A's tenant context |
+| Client injects an internal tenant header | Never treated as verified context |
+| Tenant is suspended or deleted | Operations blocked per lifecycle; ID is never mistakenly assigned to a new tenant |
+| Cache or export endpoint used across tenants | No data or permission leakage between tenants |
 
-Các tình huống này giúp nhận ra ranh giới trách nhiệm của tenant identifier: mã tenant phải đi cùng principal, chính sách cấp quyền và ràng buộc tài nguyên. Khi ba phần được nối nhất quán qua toàn bộ luồng xử lý, tenant identifier mới thực sự hỗ trợ cô lập quyền và dữ liệu trong hệ thống IAM nhiều tenant.
+These scenarios highlight the responsibility boundaries of a tenant identifier: the tenant ID must work together with the principal, authorization policy, and resource constraints. Only when all three parts are wired consistently throughout the entire flow does a tenant identifier truly support permission and data isolation in a multi-tenant IAM system.

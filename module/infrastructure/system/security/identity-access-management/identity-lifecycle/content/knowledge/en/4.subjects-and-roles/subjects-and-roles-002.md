@@ -1,76 +1,76 @@
-# User trong IAM: danh tính người dùng, tài khoản và quyền truy cập
+# User in IAM: User Identity, Accounts, and Access Permissions
 
-> **Chương: Chủ thể và vai trò.** Trong Identity and Access Management (IAM), **User** là đối tượng người dùng mà hệ thống nhận biết và quản lý để phục vụ xác thực, cấp quyền, theo dõi hoạt động và xử lý vòng đời truy cập. Bài này tập trung vào mô hình User trong hệ thống quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**; cách User liên hệ với IdP, SSO, SCIM, RBAC/ABAC và với các tài khoản ở ứng dụng đích.
+> **Chapter: Subjects and Roles.** In Identity and Access Management (IAM), a **User** is a user object that a system recognizes and manages for authentication, authorization, activity tracking, and access lifecycle handling. This lesson focuses on the User model in an identity lifecycle management system following **Joiner–Mover–Leaver (JML)**; how a User relates to IdP, SSO, SCIM, RBAC/ABAC, and accounts in target applications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **User** trong IAM, phân biệt người thật, danh tính, tài khoản, chủ thể truy cập và vai trò.
-2. Nhận biết các thuộc tính thiết yếu và trạng thái của một đối tượng User; sử dụng mã định danh ổn định khi liên kết nhiều hệ thống.
-3. Mô tả hành trình của User trong **Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản đến thay đổi quyền và chấm dứt truy cập.
-4. Phân biệt việc xác thực bằng IdP/SSO với việc cấp phát User bằng SCIM và việc phân quyền tại ứng dụng.
-5. Áp dụng RBAC/ABAC và nguyên tắc quyền tối thiểu để hạn chế truy cập tồn dư, đồng thời kiểm toán được thay đổi của User.
+1. Explain **User** in IAM and distinguish between a real person, an identity, an account, an access subject, and a role.
+2. Identify the essential attributes and states of a User object; use stable identifiers when linking across multiple systems.
+3. Describe the User journey in **Joiner–Mover–Leaver**, from verification and account creation to permission changes and access termination.
+4. Distinguish authentication via IdP/SSO from User provisioning via SCIM and authorization inside an application.
+5. Apply RBAC/ABAC and the principle of least privilege to limit residual access, while keeping User changes auditable.
 
-## 1. User là gì?
+## 1. What Is a User?
 
-Trong ngữ cảnh quản lý danh tính, **User** thường là biểu diễn của một người sử dụng hệ thống: nhân viên, nhà thầu, đối tác, khách hàng hoặc quản trị viên. Tùy sản phẩm, thuật ngữ User có thể chỉ **bản ghi danh tính** ở IdP, **tài khoản ứng dụng** hoặc một loại **principal** mà cơ chế truy cập nhận biết.
+In the context of identity management, a **User** is typically a representation of a person using the system: an employee, contractor, partner, customer, or administrator. Depending on the product, the term User may refer to an **identity record** in an IdP, an **application account**, or a type of **principal** recognized by an access mechanism.
 
-Vì thuật ngữ này thay đổi giữa sản phẩm, khi thiết kế IAM cần hỏi rõ: **User ở hệ thống nào, đại diện cho ai, ai là nguồn dữ liệu có thẩm quyền và User đó có thể thực hiện thao tác gì?**
+Because this terminology varies across products, when designing IAM you must clearly ask: **Which system does the User belong to, who does it represent, who is the authoritative data source, and what operations can that User perform?**
 
-Ví dụ, nhân viên Mai có thể tồn tại đồng thời dưới những dạng sau:
+For example, employee Mai may exist simultaneously in the following forms:
 
-- Hồ sơ nhân sự trong HR, chứa mã nhân viên, bộ phận, thời điểm bắt đầu và ngày kết thúc hợp đồng.
-- Một danh tính User trong **Identity Provider (IdP)**, có thông tin đăng nhập và các thuộc tính dùng để xác thực.
-- Một User trong CRM, được liên kết với danh tính ở IdP nhưng có quyền trên khách hàng và ticket riêng.
-- Một tài khoản trong công cụ quản lý mã nguồn, có quyền theo dự án và nhóm phát triển.
+- An employee profile in HR containing employee ID, department, start date, and contract end date.
+- A User identity in the **Identity Provider (IdP)** with login credentials and attributes used for authentication.
+- A User in the CRM linked to the IdP identity, but with specific permissions on customers and tickets.
+- An account in the source code management tool with permissions by project and development team.
 
-Đây không nhất thiết là bốn con người hay bốn danh tính nghiệp vụ khác nhau. Chúng có thể là **các bản ghi/tài khoản khác nhau cùng biểu diễn một người**. Nhiệm vụ của IAM là liên kết đúng các biểu diễn ấy, duy trì trạng thái chính xác và ngăn quyền cũ tồn tại ngoài mục đích.
+These are not necessarily four different people or four different business identities. They can be **different records/accounts representing the same person**. IAM's job is to link those representations accurately, maintain accurate state, and prevent old permissions from persisting beyond their intended purpose.
 
-### User khác những khái niệm liên quan thế nào?
+### How Does User Differ from Related Concepts?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Person / human** | Con người ngoài đời thực; có thể chưa có tài khoản hệ thống. | Mai được tuyển dụng nhưng chưa được cấp tài khoản. |
-| **Identity** | Tập định danh và thuộc tính đại diện cho thực thể trong phạm vi tin cậy. | Danh tính nhân viên với mã HR và bộ phận. |
-| **User** | Đối tượng người dùng được một hệ thống quản lý hoặc cung cấp truy cập. | User của Mai trong IdP hoặc CRM. |
-| **Account** | Bản ghi đăng nhập/sử dụng tại một hệ thống cụ thể. | Tài khoản CRM, email, Git của Mai. |
-| **Principal / subject** | Thực thể mà hệ thống bảo mật nhận diện khi kiểm tra truy cập. | Subject lấy từ token đã được xác minh. |
-| **Credential** | Bằng chứng giúp xác thực chủ thể. | Passkey, mật khẩu, khóa hoặc chứng chỉ. |
-| **Role** | Nhóm quyền gắn với nhiệm vụ hoặc trách nhiệm. | SupportAgent, BillingViewer. |
-| **Permission / entitlement** | Khả năng thực hiện một thao tác hoặc quyền được gán. | Đọc ticket, quản lý nhóm, xem hóa đơn. |
-| **Session / token** | Trạng thái hoặc bằng chứng xác thực/ủy quyền có thời hạn. | Phiên đăng nhập SSO, access token của API. |
+| **Person / human** | A real-world human being; may not yet have any system account. | Mai has been hired but has not yet been provisioned an account. |
+| **Identity** | A set of identifiers and attributes representing an entity within a trust boundary. | Employee identity with HR code and department. |
+| **User** | A user object managed or granted access by a system. | Mai's User in the IdP or CRM. |
+| **Account** | A login or usage record in a specific system. | Mai's CRM, email, or Git account. |
+| **Principal / subject** | The entity recognized by the security system during access checks. | Subject extracted from a verified token. |
+| **Credential** | Evidence used to authenticate a subject. | Passkey, password, key, or certificate. |
+| **Role** | A group of permissions tied to a duty or responsibility. | SupportAgent, BillingViewer. |
+| **Permission / entitlement** | The ability to perform an operation or an assigned right. | Read ticket, manage group, view invoice. |
+| **Session / token** | Time-bound authentication or authorization state/evidence. | SSO login session, API access token. |
 
-**Một User không đồng nghĩa với một Role.** User là đối tượng có thể được gán vai trò; role là một cách tổ chức quyền. Cũng không nên đồng nhất User với thông tin xác thực: đổi mật khẩu không tạo ra con người mới; xóa tài khoản ở CRM không có nghĩa hồ sơ nhân viên trong HR phải bị xóa.
+**A User is not synonymous with a Role.** A User is an object that can be assigned roles; a role is a way of organizing permissions. Nor should a User be conflated with credentials: changing a password does not create a new person; deleting a CRM account does not mean the employee profile in HR must be deleted.
 
-## 2. Mô hình hóa User và các thuộc tính
+## 2. Modeling Users and Attributes
 
-Một mô hình User phục vụ IAM thường cần những nhóm thông tin sau:
+A User model for IAM typically requires the following attribute groups:
 
-| Nhóm thuộc tính | Ví dụ | Mục đích |
+| Attribute Group | Example | Purpose |
 | --- | --- | --- |
-| **Định danh nội bộ** | userId, subjectId | Tham chiếu ổn định tới bản ghi trong một hệ thống. |
-| **Liên kết nguồn** | employeeId, externalId, issuer + subject | Liên kết đúng người giữa HR, IdP và ứng dụng; hỗ trợ đối soát. |
-| **Tên/nhãn hiển thị** | displayName, preferredName | Hiển thị cho người dùng và người quản trị; có thể thay đổi. |
-| **Thông tin liên hệ** | email, phone | Gửi thông báo hoặc phục vụ nghiệp vụ; không mặc nhiên là khóa định danh bất biến. |
-| **Thông tin tổ chức** | department, jobTitle, manager, contractType | Tính tập quyền phù hợp với vai trò và chính sách. |
-| **Trạng thái vòng đời** | pending, active, suspended, terminated | Xác định có nên tạo, duy trì hoặc thu hồi truy cập. |
-| **Thông tin kiểm soát** | owner, approvedRoles, accessEndAt | Chỉ ra ai chịu trách nhiệm, quyền nào được phê duyệt, hiệu lực đến lúc nào. |
-| **Bằng chứng vận hành** | createdAt, updatedAt, lastReconciledAt | Hỗ trợ truy vết, kiểm toán và phát hiện đồng bộ lỗi. |
+| **Internal identifier** | userId, subjectId | Stable reference to a record within a system. |
+| **Source linkage** | employeeId, externalId, issuer + subject | Link the right person across HR, IdP, and applications; support reconciliation. |
+| **Display name / label** | displayName, preferredName | Display to users and administrators; may change over time. |
+| **Contact details** | email, phone | Send notifications or support business workflows; not automatically an immutable identifier key. |
+| **Organizational info** | department, jobTitle, manager, contractType | Compute permissions aligned with roles and policies. |
+| **Lifecycle state** | pending, active, suspended, terminated | Determine whether access should be created, maintained, or revoked. |
+| **Control metadata** | owner, approvedRoles, accessEndAt | Indicate who is accountable, which roles are approved, and until when they are valid. |
+| **Operational evidence** | createdAt, updatedAt, lastReconciledAt | Support traceability, auditing, and detecting synchronization failures. |
 
-Đây là **mô hình khái niệm**, không phải một schema bắt buộc của mọi IdP. Thực tế, các thuộc tính có thể được tách giữa hệ thống nhân sự, IdP, dịch vụ quản trị quyền và ứng dụng; một số trường có thể không tồn tại hoặc mang tên khác nhau.
+This is a **conceptual model**, not a mandatory schema for every IdP. In practice, attributes may be split across the HR system, IdP, entitlement governance service, and applications; some fields may not exist or may have different names.
 
-### Phân biệt mã định danh ổn định với thuộc tính dễ thay đổi
+### Distinguishing Stable Identifiers from Mutable Attributes
 
-Nguyên tắc quan trọng: **không liên kết danh tính chỉ bằng tên hoặc email**.
+Key principle: **do not link identities using only name or email**.
 
-Ví dụ, Mai đổi họ sau khi kết hôn, chuyển phòng ban hoặc doanh nghiệp đổi tên miền email. Nếu hệ thống liên kết User bằng email, thay đổi này có thể tạo tài khoản trùng, mất quyền cần thiết, liên kết nhầm người hoặc giữ lại tài khoản cũ. Nên sử dụng một khóa định danh ổn định do nguồn có thẩm quyền cấp, kết hợp bản đồ ánh xạ tài khoản của các hệ thống.
+For example, Mai changes her surname after marriage, transfers departments, or the company changes its email domain. If systems link Users by email, this change can create duplicate accounts, break necessary access, link the wrong person, or leave old accounts behind. Use a stable identifier key issued by an authoritative source, combined with an account mapping table across systems.
 
-Khi có nhiều tổ chức (multi-tenant), cùng một chuỗi định danh có thể xuất hiện ở những tenant khác nhau. Hệ thống cần xét **namespace/tenant và bên phát hành (issuer)** cùng với định danh thay vì giả định một username là duy nhất toàn cầu.
+In multi-tenant environments, the same identifier string may appear in different tenants. Systems must consider **namespace/tenant and issuer** alongside the identifier rather than assuming a username is globally unique.
 
-### Ví dụ mô hình User ở lớp nghiệp vụ
+### Example Business-Layer User Model
 
-Ví dụ JSON dưới đây **chỉ minh họa mô hình nội bộ**, không phải payload SCIM hay OIDC chuẩn:
+The JSON example below **only illustrates an internal model**, not a standard SCIM or OIDC payload:
 
 ~~~json
 {
@@ -102,40 +102,40 @@ Ví dụ JSON dưới đây **chỉ minh họa mô hình nội bộ**, không ph
 }
 ~~~
 
-Trong ví dụ này, **identityId** nhận diện danh tính nội bộ, **source.personId** là khóa từ HR, còn **localUserId** là mã ở từng hệ thống đích. Việc gom tài khoản theo identityId giúp IAM biết phải tác động đến những tài khoản nào khi User đổi vai trò hoặc nghỉ việc.
+In this example, **identityId** identifies the internal identity, **source.personId** is the key from HR, and **localUserId** is the ID in each target system. Grouping accounts under identityId helps IAM know which accounts must be updated when a User changes roles or leaves.
 
-## 3. User và vai trò trong một yêu cầu truy cập
+## 3. Users and Roles in an Access Request
 
-Một ứng dụng thông thường phải xử lý hai vấn đề độc lập:
+A typical application must handle two independent concerns:
 
-1. **Authentication (xác thực):** Chứng minh rằng yêu cầu đến từ User hoặc principal hợp lệ. IdP có thể cung cấp thông tin xác thực qua SSO/OIDC/SAML.
-2. **Authorization (phân quyền):** Quyết định User đó có thể thực hiện **hành động nào trên tài nguyên nào trong điều kiện nào**. Cơ chế này thường nằm ở ứng dụng, API gateway và/hoặc dịch vụ chính sách.
+1. **Authentication:** Proving that the request comes from a valid User or principal. The IdP can provide authentication information via SSO/OIDC/SAML.
+2. **Authorization:** Deciding **which action on which resource under which conditions** that User may perform. This mechanism usually resides in the application, API gateway, and/or policy service.
 
-Một cách mô hình hóa quyết định:
+One way to model the decision:
 
-**Cho phép truy cập = User hợp lệ + hành động được cấp + tài nguyên đúng phạm vi + điều kiện chính sách được đáp ứng.**
+**Allow access = Valid User + granted action + resource within scope + policy conditions satisfied.**
 
-### RBAC: quyền theo vai trò
+### RBAC: Role-Based Access
 
-**Role-Based Access Control (RBAC)** gán vai trò cho User, và vai trò chứa những quyền cần cho công việc:
+**Role-Based Access Control (RBAC)** assigns roles to Users, and roles contain the permissions required for the job:
 
-| User / loại nhiệm vụ | Role minh họa | Hành động được cấp | Giới hạn |
+| User / Task Type | Illustrative Role | Granted Actions | Constraints |
 | --- | --- | --- | --- |
-| Nhân viên chăm sóc khách hàng | SupportAgent | Đọc và cập nhật ticket | Ticket thuộc tenant/nhóm được phân công |
-| Trưởng nhóm hỗ trợ | SupportLead | Phân công ticket, xem báo cáo nhóm | Trong phạm vi nhóm được quản lý |
-| Nhân viên kế toán | InvoiceReader | Xem hóa đơn | Đơn vị, kỳ và dữ liệu được cấp |
-| Người kiểm toán | AccessAuditor | Đọc lịch sử cấp/thu hồi quyền | Không mặc nhiên được sửa chính sách IAM |
+| Customer support staff | SupportAgent | Read and update tickets | Tickets belonging to assigned tenant/team |
+| Support team lead | SupportLead | Assign tickets, view team reports | Within the managed team scope |
+| Accounting staff | InvoiceReader | View invoices | Granted business unit, period, and dataset |
+| Auditor | AccessAuditor | Read grant/revocation history | Not automatically allowed to modify IAM policies |
 
-Trong thực tế, một User có thể có nhiều vai trò. Điều quan trọng là tập quyền kết hợp vẫn thỏa **least privilege**, **phân tách nhiệm vụ (Separation of Duties)** và các giới hạn dữ liệu.
+In practice, a User may hold multiple roles. What matters is that the combined permission set still satisfies **least privilege**, **Separation of Duties (SoD)**, and data boundaries.
 
-### ABAC: quyền theo thuộc tính và ngữ cảnh
+### ABAC: Attribute- and Context-Based Access
 
-**Attribute-Based Access Control (ABAC)** xét thêm thuộc tính của User, tài nguyên và môi trường, ví dụ department, tenantId, trạng thái hợp đồng, mức xác thực hoặc phân loại dữ liệu.
+**Attribute-Based Access Control (ABAC)** also evaluates attributes of the User, resource, and environment, such as department, tenantId, contract status, authentication level, or data classification.
 
-Quy tắc minh họa sau không phải ngôn ngữ chính sách của sản phẩm cụ thể:
+The following illustrative rule is not a specific product's policy language:
 
 ~~~text
-ALLOW "ticket.update" KHI
+ALLOW "ticket.update" IF
     user.active = true
     AND user.roles contains "SupportAgent"
     AND user.tenantId = ticket.tenantId
@@ -144,90 +144,90 @@ ALLOW "ticket.update" KHI
 ELSE DENY
 ~~~
 
-RBAC trả lời “User được trao loại chức năng nào?”, còn ABAC giúp trả lời “User được sử dụng chức năng đó **trên đối tượng nào, khi nào, trong điều kiện gì**?”. Hai mô hình có thể kết hợp.
+RBAC answers "What kind of functionality is the User granted?", while ABAC helps answer "**On which object, when, and under what conditions** may the User use that functionality?". The two models can be combined.
 
-> **Cảnh báo triển khai:** Token hợp lệ hoặc quyền theo role chưa đủ để truy cập dữ liệu của một tenant cụ thể. Ứng dụng phải kiểm tra quyền ở phía máy chủ cho từng hành động nhạy cảm, tránh lỗi truy cập ngang đối tượng như xem hoặc sửa dữ liệu của User khác.
+> **Implementation warning:** A valid token or role-based permission is not enough to access a specific tenant's data. Applications must enforce server-side authorization checks for each sensitive action to prevent horizontal object access bugs such as viewing or modifying another User's data.
 
-## 4. Vòng đời User theo Joiner–Mover–Leaver
+## 4. User Lifecycle under Joiner–Mover–Leaver
 
-IAM quản lý User như một đối tượng **có trạng thái và có sự kiện chuyển trạng thái**, gắn với quan hệ lao động, hợp đồng, quyền truy cập và tình trạng của các tài khoản liên kết.
+IAM manages a User as an object **with states and state-transition events**, tied to employment relationships, contracts, access permissions, and the status of linked accounts.
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn có thẩm quyền<br/>HR / quản lý đối tác"] --> E{"Sự kiện của User"}
-    E --> J["Joiner<br/>Xác minh, liên kết danh tính, tạo tài khoản"]
-    E --> M["Mover<br/>Tính lại quyền khi đổi vai trò/phạm vi"]
-    E --> L["Leaver<br/>Thu hồi khi hết nhu cầu truy cập"]
-    J --> D["Tập quyền mong muốn<br/>Role + Attribute + Phê duyệt"]
+    S["Authoritative source<br/>HR / partner management"] --> E{"User event"}
+    E --> J["Joiner<br/>Verify, link identity, create account"]
+    E --> M["Mover<br/>Recompute access on role/scope change"]
+    E --> L["Leaver<br/>Revoke when access need ends"]
+    J --> D["Desired permission set<br/>Role + Attribute + Approval"]
     M --> D
-    L --> O["Không còn quyền theo chính sách"]
-    D --> P["IdP / SCIM / connector / ứng dụng"]
+    L --> O["No permissions remaining per policy"]
+    D --> P["IdP / SCIM / connector / application"]
     O --> P
-    P --> R["Đối soát tài khoản, nhóm, quyền,<br/>phiên và credential thực tế"]
-    R --> A["Kiểm toán, cảnh báo sai lệch, xử lý lỗi"]
+    P --> R["Reconcile actual accounts, groups,<br/>permissions, sessions, and credentials"]
+    R --> A["Audit, alert on drift, handle errors"]
 ~~~
 
-### Joiner: khi một người trở thành User của hệ thống
+### Joiner: When a Person Becomes a System User
 
-Giả sử Mai đã được tuyển vào bộ phận hỗ trợ khách hàng:
+Suppose Mai has been hired into the customer support department:
 
-1. **Xác minh và duyệt danh tính:** HR hoặc nguồn được ủy quyền xác nhận hồ sơ, ngày bắt đầu, mã nhân sự và bộ phận.
-2. **Đối sánh danh tính:** IAM kiểm tra Mai đã có hồ sơ từ hợp đồng trước hay chưa, tránh tạo hai User cho cùng một người.
-3. **Tạo User ở IdP:** Cấp định danh, thiết lập phương thức xác thực và MFA theo chính sách.
-4. **Tính quyền ban đầu:** Gán vai trò nền cần thiết và ghi nhận những quyền nhạy cảm phải xin phê duyệt riêng.
-5. **Provisioning:** Tạo User trong CRM hoặc ứng dụng khác qua SCIM/API/connector nếu có.
-6. **Đối soát:** Xác minh tài khoản và quyền thực tế đã sẵn sàng đúng thời điểm, đúng người, đúng phạm vi.
+1. **Verify and approve identity:** HR or an authorized source confirms the profile, start date, employee ID, and department.
+2. **Identity matching:** IAM checks whether Mai already has a profile from a prior contract to avoid creating two Users for the same person.
+3. **Create User in IdP:** Issue identifier, configure authentication method and MFA per policy.
+4. **Compute initial access:** Assign baseline roles needed and record sensitive permissions that require separate approval.
+5. **Provisioning:** Create the User in CRM or other applications via SCIM/API/connector if available.
+6. **Reconciliation:** Verify that the actual account and permissions are ready at the right time, for the right person, and within the right scope.
 
-### Mover: khi User vẫn là người đó nhưng quyền cần thay đổi
+### Mover: When the User Is the Same Person but Permissions Must Change
 
-Mai chuyển từ hỗ trợ khách hàng sang kế toán. **Danh tính và mã nguồn HR vẫn liên kết với cùng một người**, nhưng tập quyền cần được tính lại:
+Mai transfers from customer support to accounting. **The identity and HR source ID remain linked to the same person**, but the permission set must be recomputed:
 
-- Thu hồi SupportAgent và các nhóm/quyền hỗ trợ không còn hợp lệ.
-- Giữ quyền chung được phép tiếp tục sử dụng.
-- Cấp InvoiceReader sau quy trình phê duyệt cần thiết.
-- Cập nhật department, manager, tenant/phạm vi và các thuộc tính ảnh hưởng đến ABAC.
-- Kiểm tra credential, token, phiên và quyền cục bộ còn duy trì truy cập cũ.
+- Revoke SupportAgent and support groups/permissions that are no longer valid.
+- Retain general permissions allowed to continue.
+- Grant InvoiceReader after the required approval workflow.
+- Update department, manager, tenant/scope, and attributes affecting ABAC.
+- Check credentials, tokens, sessions, and local permissions that still retain old access.
 
-Đây là nơi dễ xuất hiện **privilege accumulation**: hệ thống chỉ cộng vai trò kế toán mà không xóa vai trò hỗ trợ. Cần so sánh **quyền mong muốn** với **quyền thực tế** để đảm bảo việc chuyển vai trò hoàn tất.
+This is where **privilege accumulation** easily occurs: the system only adds the accounting role without removing the support role. **Desired permissions** must be compared against **actual permissions** to ensure the role transfer is complete.
 
-### Leaver: khi User không còn được truy cập
+### Leaver: When the User Should No Longer Have Access
 
-Khi Mai nghỉ việc hoặc hợp đồng hết hiệu lực:
+When Mai leaves the company or her contract expires:
 
-1. Tiếp nhận sự kiện và thời điểm hiệu lực từ nguồn có thẩm quyền.
-2. Vô hiệu hóa hoặc thu hồi khả năng xác thực theo quy trình; xử lý phiên/token còn hiệu lực khi hệ thống hỗ trợ.
-3. Gỡ các vai trò, nhóm và quyền đã cấp ở IdP và hệ thống đích.
-4. Vô hiệu hóa tài khoản, credential cục bộ, API key hoặc kênh truy cập trực tiếp có liên quan.
-5. Xác minh tại các ứng dụng thực tế; xử lý lỗi đồng bộ và lưu bằng chứng.
-6. Lưu giữ dữ liệu kiểm toán hoặc dữ liệu nghiệp vụ theo chính sách; không xóa dấu vết chỉ vì User đã rời tổ chức.
+1. Receive the event and effective time from the authoritative source.
+2. Disable or revoke authentication capability per workflow; handle active sessions/tokens when supported by the system.
+3. Remove assigned roles, groups, and permissions in the IdP and target systems.
+4. Disable related accounts, local credentials, API keys, or direct access channels.
+5. Verify at actual applications; handle synchronization errors and store evidence.
+6. Retain audit data or business records per policy; do not delete audit trails simply because the User left the organization.
 
-**Vô hiệu hóa User tại IdP chưa mặc nhiên chấm dứt mọi truy cập.** Một token đã phát hành còn hạn, tài khoản cục bộ hoặc khóa API có thể vẫn được ứng dụng đích chấp nhận. Vòng đời User chỉ được quản lý tốt khi những đường truy cập này được nhận diện và xử lý theo khả năng kỹ thuật, có thời hạn và trạng thái kiểm chứng.
+**Disabling a User in the IdP does not automatically terminate all access.** An already issued token that has not expired, a local account, or an API key may still be accepted by the target application. The User lifecycle is only well managed when these access paths are identified and handled according to technical capability, with timelines and verified status.
 
-### Trạng thái User không đồng nhất giữa các hệ thống
+### User Status Is Not Uniform Across Systems
 
-Một tổ chức có thể dùng các trạng thái như **PENDING, ACTIVE, SUSPENDED, TERMINATED** trong quy trình nội bộ. Tuy nhiên:
+An organization may use states such as **PENDING, ACTIVE, SUSPENDED, TERMINATED** in internal workflows. However:
 
-- Trạng thái nhân sự **ACTIVE** không chứng minh tài khoản CRM đã được tạo.
-- Trạng thái tài khoản IdP **DISABLED** không chứng minh mọi phiên truy cập ở ứng dụng đã hết hiệu lực.
-- Trường **active** trong bản ghi SCIM phản ánh trạng thái của tài khoản theo cách ứng dụng đích triển khai; không nên đồng nhất nó với việc xóa hoàn toàn User hoặc thu hồi tất cả phiên/token.
-- Việc **xóa** User vật lý khỏi một hệ thống có thể khác với **vô hiệu hóa** hoặc **ngừng cấp quyền**; lựa chọn còn phụ thuộc yêu cầu lưu trữ, khôi phục và kiểm toán.
+- HR status **ACTIVE** does not prove a CRM account has been created.
+- IdP account status **DISABLED** does not prove all application access sessions have expired.
+- The **active** field in a SCIM record reflects the account's status according to how the target application implements it; do not equate it with completely deleting the User or revoking all sessions/tokens.
+- Physically **deleting** a User from a system can differ from **disabling** or **deprovisioning** access; the choice also depends on retention, recovery, and audit requirements.
 
-## 5. User giữa IdP, SSO và SCIM
+## 5. User Between IdP, SSO, and SCIM
 
-Để hiểu rõ đường đi của User, hãy tách **đăng nhập**, **cấp phát tài khoản** và **thực thi quyền**.
+To clearly understand a User's path, separate **sign-in**, **account provisioning**, and **permission enforcement**.
 
-| Thành phần | Xử lý gì đối với User? | Không nên suy ra |
+| Component | What It Handles for the User | What Should Not Be Assumed |
 | --- | --- | --- |
-| **Identity Provider (IdP)** | Lưu hoặc liên kết danh tính, xác thực User, cấp bằng chứng đăng nhập. | Mọi quyền nghiệp vụ của User đều nằm tại IdP. |
-| **SSO (Single Sign-On)** | Cho phép User truy cập nhiều ứng dụng liên kết sau quy trình xác thực thích hợp. | Mọi ứng dụng tự tạo tài khoản hoặc tự thu hồi quyền khi User đổi trạng thái. |
-| **OIDC / SAML** | Trao đổi thông tin xác thực/định danh giữa các bên tin cậy theo giao thức. | Một ID token hoặc assertion tự động cấp quyền đọc mọi dữ liệu. |
-| **SCIM** | Chuẩn API quản lý người dùng và nhóm ở ứng dụng đích: tạo, đọc, cập nhật, vô hiệu hóa tùy khả năng hỗ trợ. | Thực hiện SSO hoặc buộc mọi phiên hiện có hết hạn. |
-| **RBAC / ABAC** | Đánh giá User có quyền gì với tài nguyên và điều kiện cụ thể. | Chỉ cần User đã đăng nhập là mọi API được phép chạy. |
-| **Audit / IGA** | Theo dõi yêu cầu, phê duyệt, cấp, thay đổi và rà soát quyền. | Có bản ghi “đã gửi lệnh” tức là hệ thống đích đã hoàn tất thay đổi. |
+| **Identity Provider (IdP)** | Stores or links identity, authenticates the User, issues login evidence. | That all business permissions of the User live in the IdP. |
+| **SSO (Single Sign-On)** | Allows the User to access multiple connected applications after an appropriate authentication flow. | That every application automatically creates accounts or revokes permissions when User status changes. |
+| **OIDC / SAML** | Exchanges authentication/identity information between trusting parties per protocol. | That an ID token or assertion automatically grants permission to read all data. |
+| **SCIM** | Standard API for managing users and groups in target applications: create, read, update, disable as supported. | That it performs SSO or forces all existing sessions to expire. |
+| **RBAC / ABAC** | Evaluates what permissions the User has on specific resources and conditions. | That merely having the User logged in allows every API to execute. |
+| **Audit / IGA** | Tracks requests, approvals, grants, changes, and access reviews. | That a "command sent" record means the target system has completed the change. |
 
-### User resource trong SCIM
+### User Resource in SCIM
 
-**SCIM (System for Cross-domain Identity Management)** cung cấp mô hình tài nguyên User và Group cùng cơ chế API cho provisioning. Ví dụ đơn giản sau mô phỏng một số thuộc tính thường thấy của **SCIM User**:
+**SCIM (System for Cross-domain Identity Management)** provides a User and Group resource model along with an API mechanism for provisioning. The simple example below illustrates several common attributes of a **SCIM User**:
 
 ~~~json
 {
@@ -248,148 +248,148 @@ Một tổ chức có thể dùng các trạng thái như **PENDING, ACTIVE, SUS
 }
 ~~~
 
-Một số điểm cần phân biệt:
+Several points to distinguish:
 
-- **id** là định danh của tài nguyên do SCIM service provider quản lý, thường dùng trong các thao tác với tài nguyên đích.
-- **externalId** là giá trị do bên provision cung cấp để liên kết với nguồn bên ngoài; phải quản lý ánh xạ nhất quán.
-- **userName** dùng để định danh User trong ngữ cảnh service provider, không mặc nhiên là mã nhân viên hoặc mã bất biến trong mọi hệ thống.
-- **active** biểu thị trạng thái kích hoạt của User tại service provider; cách ảnh hưởng tới đăng nhập, tài khoản và session cần xác minh với sản phẩm đích.
-- **groups**, **roles** hay các thuộc tính khác có thể có cơ chế quản lý khác nhau theo khả năng và schema mở rộng của từng service provider; không nên giả định mọi ứng dụng hỗ trợ cùng một mô hình quyền.
+- **id** is the resource identifier managed by the SCIM service provider, typically used in operations on the target resource.
+- **externalId** is the value supplied by the provisioning party to link to an external source; mappings must be managed consistently.
+- **userName** is used to identify the User in the service provider's context, not automatically an employee ID or immutable ID across all systems.
+- **active** indicates the activation status of the User at the service provider; how it affects login, account state, and sessions must be verified with the target product.
+- **groups**, **roles**, or other attributes may have different management mechanisms depending on the capabilities and schema extensions of each service provider; do not assume every application supports the same permission model.
 
-SCIM giúp truyền thay đổi đến ứng dụng, nhưng quy trình IAM vẫn phải kiểm tra việc ánh xạ đúng User, quyền ở đích và kết quả thực tế.
+SCIM helps propagate changes to applications, but the IAM workflow must still verify accurate User mapping, target permissions, and actual outcomes.
 
-### Ví dụ dòng truy cập của một User
+### Example Access Flow of a User
 
 ~~~mermaid
 sequenceDiagram
     actor User as Mai
-    participant HR as HR / nguồn danh tính
+    participant HR as HR / Identity Source
     participant IAM as IAM / Provisioning
     participant IdP as IdP
     participant CRM as CRM
-    HR->>IAM: Sự kiện Joiner/đổi trạng thái
-    IAM->>IdP: Tạo hoặc cập nhật danh tính User
-    IAM->>CRM: SCIM/API tạo hoặc cập nhật tài khoản
-    CRM-->>IAM: Trạng thái xử lý provisioning
-    User->>CRM: Mở ứng dụng
-    CRM->>IdP: Chuyển hướng/ủy thác xác thực
-    IdP-->>CRM: Thông tin xác thực hợp lệ
-    CRM->>CRM: Kiểm tra role, tenant, tài nguyên
-    CRM-->>User: Cho phép hoặc từ chối
+    HR->>IAM: Joiner / status change event
+    IAM->>IdP: Create or update User identity
+    IAM->>CRM: SCIM/API create or update account
+    CRM-->>IAM: Provisioning status
+    User->>CRM: Open application
+    CRM->>IdP: Redirect / delegate authentication
+    IdP-->>CRM: Valid authentication information
+    CRM->>CRM: Check role, tenant, resource
+    CRM-->>User: Allow or deny
 ~~~
 
-*Sơ đồ giản lược: luồng thực tế còn có các bước giao thức, kiểm tra chữ ký và xác thực token, cookie/phiên, consent hoặc phân quyền phụ thuộc kiến trúc. Không dùng sơ đồ này thay cho đặc tả OIDC/SAML/SCIM.*
+*Simplified diagram: real flows also include protocol steps, signature verification and token validation, cookies/sessions, consent, or architecture-dependent authorization. Do not use this diagram in place of the OIDC/SAML/SCIM specifications.*
 
-## 6. Các loại User và ranh giới với danh tính máy
+## 6. Types of Users and Boundaries with Machine Identities
 
-Không phải mọi User có cùng phương thức quản lý:
+Not all Users share the same management method:
 
-| Đối tượng | Đặc điểm | Điểm cần quản trị |
+| Entity | Characteristics | Governance Points |
 | --- | --- | --- |
-| **Employee user** | Nhân viên có vòng đời từ HR. | Mã nhân sự, ngày hiệu lực, Mover và Leaver. |
-| **Contractor / partner user** | Nhà thầu/đối tác thường có ngày kết thúc, đơn vị bảo trợ. | Owner bảo trợ, ngày hết hạn, kiểm tra gia hạn. |
-| **Customer user** | Người sử dụng sản phẩm/dịch vụ của doanh nghiệp. | Đăng ký, xác minh, đồng ý, tự phục hồi và khóa tài khoản. |
-| **Privileged administrator user** | User có quyền vận hành hoặc thay đổi cấu hình nhạy cảm. | MFA phù hợp, PAM/JIT, kiểm toán phiên, SoD. |
-| **Emergency / break-glass user** | Tài khoản dùng theo quy trình khẩn cấp. | Bảo vệ đặc biệt, giới hạn người được sử dụng, ghi nhận và rà soát sau sự cố. |
-| **Service account / workload identity** | Danh tính máy chạy job, API hoặc workload. | Owner kỹ thuật, quyền tối thiểu, credential ngắn hạn, vòng đời theo dịch vụ. |
+| **Employee user** | Employee whose lifecycle originates from HR. | Employee ID, effective date, Mover and Leaver. |
+| **Contractor / partner user** | Contractor/partner typically with an end date and sponsoring unit. | Sponsoring owner, expiration date, renewal check. |
+| **Customer user** | Consumer of the enterprise's products/services. | Registration, verification, consent, self-recovery, and account lock. |
+| **Privileged administrator user** | User with operational rights or rights to alter sensitive configurations. | Appropriate MFA, PAM/JIT, session auditing, SoD. |
+| **Emergency / break-glass user** | Account used under emergency procedures. | Special protection, restricted eligible users, logging, and post-incident review. |
+| **Service account / workload identity** | Machine identity running jobs, APIs, or workloads. | Technical owner, least privilege, short-lived credentials, service-based lifecycle. |
 
-**Service account có thể được một sản phẩm biểu diễn bằng đối tượng “User”**, nhưng cần phân biệt mục đích sử dụng. Tài khoản dịch vụ không nên phụ thuộc vào nhân viên đăng nhập tương tác, không nên dùng chung mật khẩu dài hạn và không được bỏ qua thu hồi chỉ vì không có HR event trực tiếp. Cần liên kết với owner và vòng đời của ứng dụng/workload.
+**A service account may be represented by a product as a "User" object**, but its intended use must be distinguished. Service accounts should not depend on an employee's interactive login, should not share long-lived passwords, and must not skip revocation merely because there is no direct HR event. They must be linked to an owner and the application/workload lifecycle.
 
-Đối với tài khoản quản trị, một người có thể có tài khoản thường và tài khoản đặc quyền riêng theo chính sách. Cần liên kết hai tài khoản với cùng một người chịu trách nhiệm, đồng thời giới hạn nơi, thời gian và nhiệm vụ mà tài khoản đặc quyền được dùng.
+For administrative accounts, one person may have a standard account and a separate privileged account per policy. Both accounts must be linked to the same accountable person, while restricting where, when, and for which tasks the privileged account may be used.
 
-## 7. Những rủi ro đặc thù khi quản lý User
+## 7. Specific Risks in User Management
 
-### 7.1. Liên kết nhầm người hoặc tạo tài khoản trùng
+### 7.1. Mislinking People or Creating Duplicate Accounts
 
-Hai người trùng tên, email được tái sử dụng hoặc thay đổi tên miền có thể khiến việc đối sánh sai. Biện pháp là dùng khóa định danh ổn định, xét nguồn và tenant, kiểm tra xung đột và có quy trình xử lý trước khi nối hai tài khoản.
+Two people with the same name, reused email addresses, or domain changes can cause incorrect matching. Countermeasures include using stable identifier keys, checking source and tenant, detecting conflicts, and having a workflow before merging two accounts.
 
-### 7.2. User đã đổi vai trò nhưng quyền cũ vẫn còn
+### 7.2. User Changed Roles but Old Permissions Remain
 
-Nguồn nhân sự đã cập nhật nhưng một ứng dụng chưa xóa vai trò cũ, nhóm được lồng vào nhau hoặc quyền địa phương vẫn còn. Cần tính lại tập quyền mong muốn, kiểm tra cả quyền kế thừa, xử lý sai lệch và lưu bằng chứng thu hồi.
+HR has updated, yet an application has not removed old roles, nested groups remain, or local permissions persist. Recompute the desired permission set, inspect inherited permissions, remediate discrepancies, and retain revocation evidence.
 
-### 7.3. User bị vô hiệu hóa nhưng vẫn có phiên hoặc credential
+### 7.3. User Disabled but Active Sessions or Credentials Remain
 
-Phiên, token còn hạn, API key hoặc tài khoản cục bộ không tự biến mất khi IdP đổi trạng thái. Thiết kế phải xét thời hạn token, chấm dứt phiên nếu hỗ trợ, khóa credential và kiểm tra kết quả tại hệ thống đích.
+Sessions, unexpired tokens, API keys, or local accounts do not automatically disappear when the IdP changes state. Design must account for token lifetimes, terminate sessions where supported, lock credentials, and verify results at the target system.
 
-### 7.4. Tài khoản mồ côi và tài khoản không rõ owner
+### 7.4. Orphaned Accounts and Accounts Without an Owner
 
-User không còn quan hệ hợp lệ nhưng tài khoản vẫn hoạt động; hoặc có tài khoản đặc quyền không biết thuộc người nào. Cần định kỳ đối soát User với nguồn HR/đối tác và kiểm kê các tài khoản ngoài luồng, kèm owner cho từng ngoại lệ.
+A User no longer has a valid relationship yet the account remains active; or a privileged account has no known owner. Periodically reconcile Users with HR/partner sources and inventory out-of-band accounts, assigning an owner for every exception.
 
-### 7.5. Thiếu giới hạn tenant hoặc đối tượng trong API
+### 7.5. Missing Tenant or Object Boundaries in APIs
 
-User có thể sở hữu role hợp lệ ở tenant A nhưng thử truy cập mã định danh đối tượng của tenant B. Nếu API chỉ xét role mà bỏ qua sở hữu/tenant, quyền bị mở rộng ngoài ý định. Mỗi thao tác nhạy cảm phải kiểm tra cả thuộc tính tài nguyên, phạm vi và chính sách.
+A User may hold a valid role in tenant A yet try to access an object identifier belonging to tenant B. If the API only checks the role and ignores ownership/tenant, access is unintentionally expanded. Every sensitive operation must check resource attributes, scope, and policy.
 
-### 7.6. Tài khoản được tái kích hoạt không đúng cách
+### 7.6. Improper Account Reactivation
 
-Người nghỉ việc rồi được tuyển lại có thể mang định danh nguồn mới hoặc quay lại định danh cũ tùy quy trình tổ chức. Không nên tự nối hai hồ sơ chỉ dựa vào email; cũng không nên khôi phục tất cả quyền trước đây nếu không được phê duyệt. Rehire phải có bước xác minh liên kết danh tính và **cấp lại quyền theo vai trò hiện tại**.
+A person who left and is rehired may carry a new source identifier or return to an old identifier depending on organizational procedures. Do not automatically link two profiles based solely on email; nor should all prior permissions be restored without approval. Rehire requires an identity-linking verification step and **re-granting permissions according to the current role**.
 
-## 8. Kiểm toán và quản trị User
+## 8. User Auditing and Governance
 
-Mỗi sự kiện quan trọng của User nên có bằng chứng đủ trả lời:
+Every significant User event should have sufficient evidence to answer:
 
-- **Ai** là chủ thể và mã định danh liên kết ở từng hệ thống?
-- **Ai hoặc hệ thống nào** đã yêu cầu thay đổi, trên cơ sở sự kiện nào?
-- **Ai phê duyệt**, quyền nào được cấp/thu hồi, phạm vi và thời hạn là gì?
-- **Khi nào** sự kiện có hiệu lực, yêu cầu được gửi và đích thực sự áp dụng?
-- **Tại hệ thống nào** thay đổi thành công, thất bại hay đang chờ đối soát?
-- **Quyền còn lại** có phù hợp với công việc và chính sách hiện tại không?
+- **Who** is the subject and what are the linked identifiers in each system?
+- **Who or which system** requested the change, and based on which event?
+- **Who approved** it, which permissions were granted/revoked, and what are the scope and duration?
+- **When** did the event take effect, when was the request sent, and when did the target actually apply it?
+- **In which systems** did the change succeed, fail, or remain pending reconciliation?
+- **Do remaining permissions** match current job duties and policy?
 
-Ví dụ bảng nhật ký khái niệm:
+Conceptual audit log table example:
 
-| Thời điểm | User | Sự kiện | Thay đổi mong muốn | Kết quả cần xác minh |
+| Timestamp | User | Event | Desired Change | Outcome to Verify |
 | --- | --- | --- | --- | --- |
-| 08:00 | EMP-1025 | JOINER | Cấp SupportAgent cho Mai. | IdP + CRM đã tạo đúng User và vai trò. |
-| 09:15 | EMP-1025 | MOVER | Gỡ SupportAgent, cấp InvoiceReader. | Quyền CRM cũ đã mất; quyền tài chính mới đúng phạm vi. |
-| 17:00 | EMP-1025 | LEAVER | Ngừng quyền truy cập và phiên liên quan. | Tất cả tài khoản/credential/phiên trong phạm vi đã xử lý hoặc được báo lỗi. |
+| 08:00 | EMP-1025 | JOINER | Grant SupportAgent to Mai. | IdP + CRM created correct User and role. |
+| 09:15 | EMP-1025 | MOVER | Remove SupportAgent, grant InvoiceReader. | Old CRM access gone; new finance access properly scoped. |
+| 17:00 | EMP-1025 | LEAVER | Terminate access and related sessions. | All accounts/credentials/sessions in scope processed or flagged with errors. |
 
-**Kiểm toán phải bảo vệ dữ liệu cá nhân và thông tin bí mật.** Log cần đủ mã tham chiếu để truy vết nhưng không chứa mật khẩu, private key, access token nguyên vẹn hoặc dữ liệu nhạy cảm không cần thiết. Chính sách lưu giữ hồ sơ User có thể khác chính sách duy trì quyền đăng nhập.
+**Auditing must protect personal data and secrets.** Logs need sufficient reference IDs for traceability, but must not contain passwords, private keys, intact access tokens, or unnecessary sensitive data. User profile retention policies may differ from login permission retention policies.
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-1. Thời gian từ sự kiện Joiner đến lúc tài khoản cần thiết được cấp và xác minh.
-2. Thời gian từ Mover đến lúc quyền cũ không còn hiệu lực tại các hệ thống liên quan.
-3. Thời gian từ Leaver đến lúc tất cả đường truy cập thuộc phạm vi đã thu hồi.
-4. Số tài khoản mồ côi, User trùng, quyền không owner và ngoại lệ quá hạn.
-5. Tỷ lệ sai lệch giữa **desired state** và **observed state** của từng tài khoản đích.
+1. Time from a Joiner event until required accounts are provisioned and verified.
+2. Time from a Mover event until old permissions lose effect across relevant systems.
+3. Time from a Leaver event until all in-scope access paths are revoked.
+4. Number of orphaned accounts, duplicate Users, unowned permissions, and overdue exceptions.
+5. Discrepancy rate between **desired state** and **observed state** of each target account.
 
-## 9. Ví dụ tổng hợp: một User, nhiều tài khoản
+## 9. Integrated Example: One User, Multiple Accounts
 
-Giả sử tổ chức có HR, IdP, CRM, công cụ quản lý mã nguồn và ứng dụng tài chính. Nhân viên **Mai** chuyển từ đội hỗ trợ sang đội tài chính.
+Suppose an organization has HR, an IdP, a CRM, a source code management tool, and a finance application. Employee **Mai** transfers from the support team to the finance team.
 
-**Trước khi chuyển:** HR ghi Mai thuộc đội hỗ trợ; IdP có User tương ứng, gắn nhóm SupportAgent; CRM còn tài khoản đang hoạt động; ứng dụng tài chính chưa cấp quyền.
+**Before transfer:** HR lists Mai in the support team; IdP has the corresponding User attached to the SupportAgent group; CRM has an active account; the finance application has not yet granted access.
 
-**Tại thời điểm chuyển:** HR phát sự kiện Mover, quy trình IAM cập nhật department, đánh giá phê duyệt vai trò InvoiceReader, gỡ SupportAgent, cập nhật nhóm và tài khoản đích qua connector.
+**At transfer time:** HR emits a Mover event; the IAM workflow updates department, evaluates approval for the InvoiceReader role, removes SupportAgent, and updates target groups and accounts via connectors.
 
-**Rủi ro:** CRM đồng bộ thành công nhưng một phiên cũ vẫn còn hiệu lực, hoặc connector ứng dụng tài chính thất bại. IAM không nên gắn nhãn toàn bộ quy trình thành công chỉ vì cập nhật HR và IdP đã hoàn thành.
+**Risk:** CRM syncs successfully, yet an old session remains valid, or the finance application connector fails. IAM must not mark the entire workflow as successful merely because HR and IdP updates completed.
 
-**Tiêu chí đạt:** Quyền mong muốn được phê duyệt; quyền cũ không còn sử dụng được ngoài ngoại lệ được phê duyệt; các tài khoản ứng dụng ở trạng thái chính xác; phiên/credential được xử lý theo chính sách và khả năng kỹ thuật; sai lệch có cảnh báo và người phụ trách; nhật ký đủ truy vết.
+**Success criteria:** Desired permissions are approved; old permissions can no longer be used outside approved exceptions; application accounts are in the correct state; sessions/credentials are handled per policy and technical capability; discrepancies trigger alerts with an assignee; logs provide full traceability.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Tại sao không nên coi email là định danh bất biến của User?
+**Question 1.** Why shouldn't email be treated as an immutable identifier for a User?
 
-*Gợi ý:* Email có thể đổi hoặc được tái sử dụng. Cần liên kết bằng định danh ổn định từ nguồn tin cậy và đối chiếu thêm namespace/issuer/tenant khi thích hợp.
+*Hint:* Email can change or be reused. Link using a stable identifier from a trusted source and also reconcile namespace/issuer/tenant where appropriate.
 
-**Câu 2.** Người dùng đăng nhập thành công qua SSO. Điều này có chứng minh họ được xem tất cả dữ liệu trong CRM không?
+**Question 2.** A user logs in successfully via SSO. Does this prove they may view all data in the CRM?
 
-*Gợi ý:* Không. Xác thực chỉ chứng minh chủ thể theo cơ chế tin cậy. CRM còn phải xét quyền, tenant, tài nguyên, hành động và điều kiện thực thi.
+*Hint:* No. Authentication only proves the subject under a trusted mechanism. The CRM must still check permissions, tenant, resource, action, and enforcement conditions.
 
-**Câu 3.** Khi nhân viên chuyển bộ phận, vì sao không chỉ thêm role mới vào User?
+**Question 3.** When an employee transfers departments, why shouldn't you simply add the new role to the User?
 
-*Gợi ý:* Làm vậy gây tích lũy đặc quyền. Cần tính lại quyền mong muốn, gỡ quyền cũ không còn hợp lệ, cấp quyền mới theo phê duyệt và đối soát ở đích.
+*Hint:* Doing so causes privilege accumulation. Recompute desired permissions, remove old permissions that are no longer valid, grant new permissions upon approval, and reconcile at the target.
 
-**Câu 4.** Một SCIM User có active=false. Có thể kết luận mọi token và phiên tại ứng dụng đích đã bị hủy ngay không?
+**Question 4.** A SCIM User has active=false. Can you conclude that all tokens and sessions in the target application have been immediately invalidated?
 
-*Gợi ý:* Không mặc định. Cần xác minh cách ứng dụng triển khai SCIM, quản lý session/token, tài khoản cục bộ và credential khác.
+*Hint:* Not by default. Verify how the application implements SCIM, manages sessions/tokens, local accounts, and other credentials.
 
-**Câu 5.** Tài khoản chạy job theo lịch có được gọi là User không?
+**Question 5.** Is an account running scheduled jobs called a User?
 
-*Gợi ý:* Một số sản phẩm biểu diễn service account bằng đối tượng User. Tuy nhiên, IAM phải nhận diện đây là danh tính máy, gắn owner, áp quyền tối thiểu và quản lý vòng đời theo dịch vụ thay vì chỉ theo sự kiện nhân sự.
+*Hint:* Some products represent a service account as a User object. However, IAM must recognize it as a machine identity, assign an owner, apply least privilege, and manage its lifecycle according to the service rather than solely through HR events.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **User** là đối tượng người dùng trong một hệ thống; cần phân biệt với con người, danh tính nghiệp vụ, tài khoản từng ứng dụng, principal và vai trò.
-- Một người có thể có nhiều User/account ở các hệ thống khác nhau. **Định danh ổn định và ánh xạ chính xác** giúp IAM tránh tạo trùng hoặc thu hồi nhầm.
-- **IdP/SSO** giải quyết phần lớn bài toán xác thực liên thông; **SCIM/connector** giúp tạo, cập nhật và vô hiệu hóa tài khoản; **RBAC/ABAC** kiểm soát quyền trên tài nguyên.
-- **Joiner** tạo quyền vừa đủ; **Mover** thay đổi và thu hồi quyền cũ; **Leaver** chấm dứt truy cập bằng hành động và kiểm chứng ở các hệ thống đích.
-- Quản lý User hiệu quả đòi hỏi **nguồn có thẩm quyền, quyền tối thiểu, đối soát trạng thái thực tế, kiểm toán và quản lý ngoại lệ**, đặc biệt khi User thay đổi vai trò hoặc rời tổ chức.
+- A **User** is a user object in a system; it must be distinguished from a person, business identity, per-application account, principal, and role.
+- One person can have multiple Users/accounts across different systems. **Stable identifiers and accurate mapping** help IAM avoid duplicates or erroneous revocations.
+- **IdP/SSO** addresses most federated authentication challenges; **SCIM/connectors** help create, update, and disable accounts; **RBAC/ABAC** controls permissions on resources.
+- **Joiner** grants just enough access; **Mover** updates and revokes old access; **Leaver** terminates access through action and verification across target systems.
+- Effective User management requires **an authoritative source, least privilege, actual-state reconciliation, auditing, and exception management**, especially when a User changes roles or leaves the organization.

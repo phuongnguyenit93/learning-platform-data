@@ -1,12 +1,12 @@
-# Client compromise — ứng phó sự cố client bị xâm nhập trong xác thực HMAC
+# Client compromise — Responding to a compromised client in HMAC authentication
 
-## 1. Bối cảnh: vì sao client bị xâm nhập là sự cố nghiêm trọng?
+## 1. Context: why is client compromise a critical incident?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client sử dụng **shared secret** để tạo chữ ký HMAC cho HTTP request. Server xác minh chữ ký trên **canonical request** theo hợp đồng: phương thức HTTP, URI/path/query, một số header, timestamp, nonce và/hoặc body digest. Khi chữ ký hợp lệ, server biết bên gửi **có khả năng sử dụng secret của credential tương ứng** và các thành phần được ký không bị sửa đổi.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client uses a **shared secret** to generate an HMAC signature for an HTTP request. The server verifies the signature over the **canonical request** per the contract: HTTP method, URI/path/query, selected headers, timestamp, nonce, and/or body digest. When the signature is valid, the server knows the sender **has the ability to use the corresponding credential's secret** and that the signed components were not altered.
 
-Đảm bảo này có một giới hạn rất quan trọng: **HMAC không chứng minh rằng máy client vẫn an toàn**. Nếu kẻ tấn công kiểm soát máy client, đánh cắp shared secret hoặc chiếm quyền chạy tiến trình ký, họ có thể tạo **request mới có chữ ký hợp lệ**. Timestamp và nonce có thể ngăn phát lại nguyên vẹn request cũ, nhưng không ngăn đối tượng đang sở hữu secret tạo timestamp mới, nonce mới và HMAC mới.
+This guarantee has a crucial limitation: **HMAC does not prove that the client machine is still safe**. If an attacker controls the client machine, steals the shared secret, or hijacks the signing process, they can generate **new requests with valid signatures**. Timestamps and nonces can prevent replaying an old request verbatim, but they cannot prevent someone possessing the secret from creating a fresh timestamp, fresh nonce, and fresh HMAC.
 
-Ví dụ: hệ thống đối tác `merchant-a` gọi API chuyển tiền. Kẻ tấn công truy cập được vào container của merchant, đọc secret từ biến môi trường, rồi gửi:
+For example: partner system `merchant-a` calls a transfer API. An attacker gains access to the merchant's container, reads the secret from environment variables, and sends:
 
 ~~~http
 POST /v1/transfers HTTP/1.1
@@ -18,140 +18,140 @@ X-HMAC-Signature: <valid-HMAC-for-request>
 {"toAccount":"attacker-account","amount":900000}
 ~~~
 
-Nếu payload, timestamp, nonce và canonical request đều tuân thủ hợp đồng ký, chữ ký HMAC vẫn có thể chính xác. **Đây không phải lỗi của thuật toán HMAC; đây là sự cố tin cậy credential và môi trường client.**
+If the payload, timestamp, nonce, and canonical request all follow the signing contract, the HMAC signature can still be valid. **This is not a flaw in the HMAC algorithm; this is a compromise of credential trust and the client environment.**
 
-**Client compromise** trong chương **Incident response** là quy trình phát hiện, giới hạn ảnh hưởng, điều tra, khôi phục và ngăn tái diễn khi có căn cứ rằng client, môi trường thực thi, khóa bí mật hoặc quyền dùng khóa đã bị xâm nhập.
+**Client compromise** in the **Incident response** chapter is the process of detecting, containing impact, investigating, recovering, and preventing recurrence when there is basis to believe the client, runtime environment, secret key, or key-usage rights have been compromised.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **secret bị lộ**, **host/client bị chiếm quyền**, **request bị phát lại** và **lỗi canonicalization/proxy**.
-- Xác định phạm vi ảnh hưởng theo `clientId`, `keyId`, tenant, principal, quyền API và khoảng thời gian.
-- Thực hiện **revoke/suspend credential**, chặn quyền gọi API trên nhiều instance và xác nhận hiệu lực.
-- Xây dựng kế hoạch **key rotation** an toàn, tránh phát secret mới vào môi trường client còn bị kiểm soát.
-- Bảo toàn chứng cứ, rà soát các request HMAC đã chấp nhận và hành động nghiệp vụ phát sinh.
-- Viết test fail-closed, kiểm thử gateway và kiểm tra sự khác biệt giữa **xác thực** với **phân quyền**.
+- Distinguish **exposed secret**, **compromised host/client**, **replayed request**, and **canonicalization/proxy errors**.
+- Scope blast radius by `clientId`, `keyId`, tenant, principal, API permissions, and time window.
+- Execute **credential revocation/suspension**, block API calls across multiple instances, and verify enforcement.
+- Build a safe **key rotation** plan, avoiding issuing a new secret into a client environment that is still controlled by an attacker.
+- Preserve evidence, review accepted HMAC requests, and audit resulting business actions.
+- Write fail-closed tests, test gateways, and verify the distinction between **authentication** and **authorization**.
 
-> **Nguyên tắc cốt lõi:** Khi secret hoặc khả năng ký bị chiếm quyền, không có phép kiểm tra HMAC nào tự phân biệt được request hợp lệ do chủ sở hữu gửi và request được kẻ tấn công ký bằng cùng secret. Cần quyết định cô lập/thu hồi theo **danh tính credential và client**, sau đó điều tra log và hành vi nghiệp vụ.
+> **Core principle:** When a secret or signing capability is compromised, no HMAC check can by itself distinguish a legitimate request sent by the owner from a request signed by an attacker using the same secret. Isolation/revocation decisions must be made based on **credential and client identity**, followed by investigating logs and business behavior.
 
-## 2. Định nghĩa sự cố và phạm vi tác động
+## 2. Incident definition and impact scope
 
-Không phải mọi cảnh báo "signature invalid" đều là bằng chứng client bị xâm nhập. Phân loại ban đầu giúp chọn biện pháp tương xứng, nhưng **không nên chờ đủ bằng chứng tuyệt đối mới cô lập khi nguy cơ hiện tại cao**.
+Not every "signature invalid" alert is evidence of client compromise. Initial classification helps pick proportional measures, but **do not wait for absolute proof before isolating when current risk is high**.
 
-| Hiện tượng | Khả năng liên quan | Điều cần xác minh |
+| Phenomenon | Related possibilities | What to verify |
 |---|---|---|
-| Nhiều request HMAC **hợp lệ** từ vị trí bất thường, endpoint nhạy cảm | Secret bị lộ hoặc tiến trình client bị điều khiển | `keyId`, client, thời điểm, hành động và bằng chứng máy client |
-| Secret xuất hiện trong repo, log, artifact CI hoặc hệ thống thứ ba | Rò rỉ bí mật | Ai có thể truy cập, secret còn hoạt động không, thời điểm phơi lộ |
-| Host/container của client bị chiếm quyền | Attacker có thể đọc secret **hoặc sử dụng signer** mà không biết secret thô | Scope quyền trên host, thời gian tồn tại, nguồn credential |
-| Request hợp lệ được gửi lại **cùng nonce** | Replay/bug retry client | Nonce store, TTL, timestamp, chính sách idempotency |
-| Chữ ký lỗi tăng sau deploy gateway | Canonicalization bị thay đổi | Method, path, query, header/body đã ký trước/sau proxy |
-| Nhiều request có timestamp quá cũ/tương lai | Lệch clock hoặc replay attempt | NTP, thời điểm server, cách parse epoch |
-| Một client truy cập tài nguyên tenant khác dù HMAC đúng | Authorization issue hoặc credential lạm dụng | Principal, quyền đối với resource, lịch sử thao tác |
+| Many **valid** HMAC requests from unusual locations, sensitive endpoints | Secret leaked or client process controlled | `keyId`, client, timing, actions, and client machine evidence |
+| Secret appears in repo, logs, CI artifacts, or third-party systems | Secret exposure | Who had access, whether secret is still active, exposure time |
+| Client host/container compromised | Attacker may read secret **or use the signer** without knowing raw secret | Host permission scope, dwell time, credential sources |
+| Valid request resent with **same nonce** | Replay/client retry bug | Nonce store, TTL, timestamp, idempotency policy |
+| Signature errors spike after gateway deploy | Canonicalization changed | Signed method, path, query, headers/body before/after proxy |
+| Many requests with overly old/future timestamps | Clock skew or replay attempt | NTP, server time, epoch parsing |
+| One client accesses another tenant's resources despite valid HMAC | Authorization issue or credential misuse | Principal, resource permissions, action history |
 
-### 2.1. Phân biệt các tình huống đánh mất niềm tin
+### 2.1. Distinguishing loss-of-trust scenarios
 
-1. **Secret exposure:** Chuỗi secret có khả năng đã bị sao chép, ví dụ bị đẩy vào source control. Không thể chứng minh "chưa ai dùng" chỉ bằng việc không thấy log đáng ngờ. Giả định secret **có thể bị lạm dụng**, quyết định thu hồi theo mức độ nhạy cảm.
-2. **Client runtime compromise:** Máy/ứng dụng có khả năng đang bị điều khiển. Đổi secret ngay trên host đó có thể khiến secret mới bị lấy tiếp. Phải khôi phục môi trường đáng tin trước khi cấp lại credential.
-3. **Signer compromise:** Attacker có quyền gọi dịch vụ ký, HSM/KMS operation hoặc sidecar signer. Secret có thể chưa bị xuất ra nhưng attacker vẫn có thể tạo chữ ký đúng. Cần thu hồi quyền dùng signer và credential liên quan.
-4. **Replay only:** Attacker chỉ có request cũ đã ký. Timestamp giới hạn cửa sổ; nonce được đăng ký atomic có thể chặn dùng lại. Nếu không có bằng chứng secret bị lộ, phạm vi xử lý có thể khác.
-5. **Protocol mismatch:** Các lớp client, gateway và server ký/canonical hóa URI, query, header hoặc body khác nhau. Chữ ký không khớp có thể là lỗi tương thích, không đủ để kết luận xâm nhập.
+1. **Secret exposure:** The secret string may have been copied, e.g., pushed to source control. You cannot prove "no one used it" simply by seeing no suspicious logs. Assume the secret **may be abused**, and decide revocation based on sensitivity.
+2. **Client runtime compromise:** The machine/application may currently be under attacker control. Rotating the secret directly on that host may cause the new secret to be stolen as well. Restore a trusted environment before re-issuing credentials.
+3. **Signer compromise:** An attacker can call the signing service, HSM/KMS operation, or sidecar signer. The secret may not have been exfiltrated, yet the attacker can still produce valid signatures. Revoke signer access and related credentials.
+4. **Replay only:** The attacker only possesses an old signed request. Timestamps bound the window; atomically registered nonces can block reuse. If there is no evidence of secret exposure, handling scope may differ.
+5. **Protocol mismatch:** Client, gateway, and server layers sign/canonicalize URI, query, headers, or body differently. Signature mismatch may be a compatibility bug and is insufficient to conclude compromise.
 
-### 2.2. Những câu hỏi phải trả lời
+### 2.2. Questions that must be answered
 
-- Ai là **principal** đằng sau `keyId`? Có dùng chung secret cho nhiều client, tenant, môi trường hay service không?
-- Credential có quyền gọi endpoint nào? Có quyền ghi, chuyển tiền, xóa dữ liệu hay tạo token phụ không?
-- Credential còn hoạt động, đang rotation hay đã bị thu hồi? Có key cũ còn nằm trong thời gian overlap?
-- Secret được cấp qua kênh nào và lưu ở đâu? Server nhận diện client qua `keyId`, certificate hay metadata nào?
-- Có request lạ nào được **chấp nhận**, và hành động nghiệp vụ nào đã **thực thi thành công**? Hai tập sự kiện này khác nhau: xác thực qua HMAC không đồng nghĩa giao dịch đã commit.
-- Có bao nhiêu gateway, vùng triển khai, bản sao cache và hàng đợi xử lý bất đồng bộ phải được cập nhật khi cô lập?
+- Who is the **principal** behind `keyId`? Is the secret shared across multiple clients, tenants, environments, or services?
+- Which endpoints can the credential call? Does it have permissions to write, transfer funds, delete data, or mint secondary tokens?
+- Is the credential active, mid-rotation, or revoked? Is an old key still within an overlap period?
+- Through which channel was the secret issued and where is it stored? How does the server identify the client—via `keyId`, certificate, or metadata?
+- Were any unusual requests **accepted**, and which business actions **executed successfully**? These two event sets differ: passing HMAC auth does not mean a transaction committed.
+- How many gateways, deployment regions, cache replicas, and asynchronous processing queues must be updated during isolation?
 
-## 3. Chuỗi hành động ứng phó: nhận diện → cô lập → điều tra → khôi phục
+## 3. Incident response action sequence: detect → contain → investigate → recover
 
-Quy trình có thể được vận hành theo playbook sau. Mốc thời gian là **mục tiêu vận hành do tổ chức đặt**, không phải SLA chung cho mọi hệ thống; với quyền nhạy cảm, ưu tiên cô lập càng sớm càng tốt theo quy trình trực sự cố.
+The workflow can be operated using the following playbook. Timelines are **operational targets set by the organization**, not a universal SLA for all systems; for sensitive permissions, prioritize isolating as early as possible per incident on-call procedures.
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo / báo cáo client compromise"] --> B["Xác nhận keyId, clientId, phạm vi, mức độ"]
-    B --> C["Cô lập: disable client / revoke credential"]
-    C --> D["Xác minh chặn tại mọi gateway và instance"]
-    D --> E["Bảo toàn chứng cứ và truy vấn hoạt động"]
-    E --> F["Rà soát giao dịch, quyền và mức độ ảnh hưởng"]
-    F --> G["Khôi phục môi trường client đáng tin"]
-    G --> H["Cấp credential mới qua kênh an toàn"]
-    H --> I["Kiểm thử HMAC, nonce, timestamp, authorization"]
-    I --> J["Khôi phục theo dõi chặt, hậu kiểm và cải tiến"]
+    A["Client compromise alert / report"] --> B["Confirm keyId, clientId, scope, severity"]
+    B --> C["Containment: disable client / revoke credential"]
+    C --> D["Verify block at all gateways and instances"]
+    D --> E["Preserve evidence and query activity"]
+    E --> F["Review transactions, permissions, and blast radius"]
+    F --> G["Restore trusted client environment"]
+    G --> H["Issue new credential via secure channel"]
+    H --> I["Test HMAC, nonce, timestamp, authorization"]
+    I --> J["Recover with close monitoring, postmortem, and improvements"]
 ~~~
 
-### Giai đoạn A — nhận diện và kích hoạt xử lý
+### Phase A — detection and response activation
 
-Nguồn tín hiệu có thể gồm báo cáo từ đối tác, cảnh báo từ secret scanner, đăng nhập đáng ngờ vào kho bí mật, egress bất thường của client, HMAC thành công từ dải IP chưa từng thấy, đột biến số giao dịch hoặc thay đổi pattern hành vi. Không dùng duy nhất IP để khẳng định tấn công: NAT, proxy, roaming và cloud egress có thể tạo false positive.
+Signal sources may include partner reports, secret scanner alerts, suspicious logins to the secret store, unusual client egress, valid HMACs from unseen IP ranges, transaction spikes, or behavioral pattern shifts. Do not use IP alone to assert an attack: NAT, proxies, roaming, and cloud egress can produce false positives.
 
-Khi tiếp nhận, lập **incident ID**, ghi thời điểm phát hiện bằng UTC, người trực nhận, độ tin cậy ban đầu, các `clientId/keyId` nghi vấn, scope API và mức độ rủi ro nghiệp vụ. Chỉ lưu **tham chiếu bí mật**, tuyệt đối không paste giá trị secret vào ticket, chat hay email.
+Upon intake, create an **incident ID**, record UTC detection time, on-call owner, initial confidence, suspected `clientId/keyId` values, API scope, and business risk level. Store only **secret references**, and never paste secret values into tickets, chat, or email.
 
-### Giai đoạn B — cô lập ngay nguồn ký đáng ngờ
+### Phase B — immediately isolate suspected signing sources
 
-Thứ tự hành động theo rủi ro:
+Action order by risk:
 
-1. **Chặn `clientId` hoặc principal** trên API nếu có nguy cơ nhiều credential của cùng client bị ảnh hưởng. Chặn ở tầng identity/auth policy giúp bao phủ cả key cũ và key mới đang active.
-2. **Chuyển credential nghi vấn sang `SUSPENDED` hoặc `REVOKED`** trong kho quản lý có thẩm quyền. `SUSPENDED` có thể dùng để tạm dừng theo quy trình; `REVOKED` là quyết định thu hồi và không tự kích hoạt lại.
-3. **Phát tán thay đổi đến mọi verifier, gateway, vùng/cluster và cache**. Nếu cache credential có TTL, đừng chỉ đợi TTL hết; cần cơ chế push invalidation, version/fencing hoặc tra cứu trạng thái online cho endpoint quan trọng. Nếu không xác minh được trạng thái mới, chính sách phản hồi phải **fail closed**.
-4. **Chặn các kênh ký liên quan**: quyền gọi signer, token IAM của client, secret manager access, API gateway credential khác cùng môi trường nếu bị ảnh hưởng.
-5. **Đóng băng hoặc đưa vào hàng đợi xử lý có kiểm soát** các thao tác nguy hiểm còn đang chạy. Kiểm tra queue, retry scheduler, long-running job và webhook đã lên lịch; chỉ thu hồi credential có thể chưa chặn được việc commit của request đã qua bước auth.
-6. **Xác nhận cô lập bằng request kiểm thử âm tính** từ từng tuyến kết nối, không dựa riêng vào trạng thái hiển thị trên control plane.
+1. **Block `clientId` or principal** on the API if multiple credentials of the same client may be affected. Blocking at the identity/auth policy layer covers both old and new active keys.
+2. **Transition suspected credentials to `SUSPENDED` or `REVOKED`** in the authoritative store. `SUSPENDED` can temporarily pause per procedure; `REVOKED` is a revocation decision and cannot be automatically re-enabled.
+3. **Propagate changes to all verifiers, gateways, regions/clusters, and caches**. If credential caches have TTLs, do not merely wait for TTL expiry; use push invalidation, versioning/fencing, or online status checks for critical endpoints. If fresh status cannot be verified, the response policy must **fail closed**.
+4. **Block related signing channels**: signer invocation rights, client IAM tokens, secret manager access, and other API gateway credentials in the same environment if affected.
+5. **Freeze or place into controlled review queues** high-risk operations still in flight. Check queues, retry schedulers, long-running jobs, and scheduled webhooks; revoking credentials alone may not stop commits for requests that already passed auth.
+6. **Confirm isolation with negative probe requests** across every connection path, rather than relying solely on control-plane status displays.
 
-Nếu client còn thiết bị/instance sạch và có key tách biệt, có thể giữ các credential độc lập sau khi **đánh giá bằng chứng**. Không mặc định thu hồi toàn bộ tenant nếu scope đã xác định hẹp; nhưng khi không chứng minh được ranh giới, cần cô lập rộng hơn.
+If the client still has clean devices/instances with separate keys, independent credentials may remain active after **evaluating evidence**. Do not default to revoking an entire tenant if scope is proven narrow; however, when boundaries cannot be proven, isolate more broadly.
 
-> **Cẩn trọng với độ trễ:** Server có thể lấy trạng thái credential ở đầu request, sau đó mất vài giây để thực hiện chuyển tiền. Nếu thu hồi diễn ra sau bước authenticate, request đang xử lý có thể vẫn commit. Với thao tác nghiêm trọng, cần cơ chế kiểm tra trạng thái quyền/incident hold tại **điểm commit** hoặc cơ chế fencing/transaction gate; chỉ kiểm tra tại auth filter không bảo đảm dừng mọi thao tác đang bay.
+> **Beware of latency races:** The server may read credential state at the start of a request, then take several seconds to execute a transfer. If revocation occurs after the authentication step, the in-flight request may still commit. For critical operations, enforce permission/incident-hold rechecks at the **commit point** or use fencing/transaction gates; checking only at the auth filter does not guarantee stopping in-flight operations.
 
-### Giai đoạn C — bảo toàn chứng cứ và đánh giá tổn thất
+### Phase C — evidence preservation and damage assessment
 
-Cô lập và điều tra phải phối hợp để không làm mất chứng cứ. Ghi lại thông tin có thể xác minh:
+Isolation and investigation must be coordinated so evidence is not destroyed. Record verifiable information:
 
-| Nhóm chứng cứ | Ví dụ | Lưu ý |
+| Evidence group | Examples | Notes |
 |---|---|---|
-| Quản lý credential | `keyId`, clientId, thuật toán, trạng thái, thời điểm cấp/rotation/revocation, operator | Không xuất secret thô |
-| Gateway/API ingress | Request ID, dấu thời gian, nguồn mạng ở mức cho phép, route, status, lý do auth nội bộ | Áp dụng retention và kiểm soát truy cập |
-| Xác minh HMAC | Kết quả signature/timestamp/nonce, policy version, keyId, canonicalization version | Không log chữ ký đầy đủ, body hoặc canonical bytes nhạy cảm |
-| Hành động nghiệp vụ | Transfer ID, order ID, principal, resource owner, kết quả commit, idempotency key | Dùng nguồn giao dịch làm bằng chứng về tác động |
-| Secret access | Audit cấp/đọc secret, IAM role, lần rotate, KMS/signer invocation | Bảo vệ log truy cập |
-| Client runtime | Container image, deployment event, host audit, process metadata, mạng outbound | Thu thập qua kênh điều tra an toàn |
-| Hàng đợi/bất đồng bộ | Message ID, retry count, thời điểm enqueue/dequeue, worker identity | Đánh giá thao tác đã qua auth nhưng xử lý muộn |
-| Quản trị và khắc phục | Ai disable/revoke, lúc nào, trạng thái propagation, kết quả probe | Lưu changelog theo incident ID |
+| Credential management | `keyId`, clientId, algorithm, state, issuance/rotation/revocation times, operator | Do not export raw secrets |
+| Gateway/API ingress | Request ID, timestamps, allowed network source, route, status, internal auth reason | Apply retention and access controls |
+| HMAC verification | Signature/timestamp/nonce outcomes, policy version, keyId, canonicalization version | Do not log full signatures, bodies, or sensitive canonical bytes |
+| Business actions | Transfer ID, order ID, principal, resource owner, commit result, idempotency key | Use transaction sources as proof of impact |
+| Secret access | Secret issue/read audits, IAM roles, rotations, KMS/signer invocations | Protect access logs |
+| Client runtime | Container image, deployment events, host audits, process metadata, outbound network | Collect via secure investigative channel |
+| Queues/async | Message ID, retry count, enqueue/dequeue timestamps, worker identity | Assess operations that passed auth but executed later |
+| Governance and remediation | Who disabled/revoked, when, propagation status, probe results | Keep changelog by incident ID |
 
-**Lưu ý về nonce:** Nonce store thường có TTL chỉ đủ bao phủ cửa sổ replay; nó không phải hệ thống audit đầy đủ. Việc nonce không còn trong Redis **không chứng minh request chưa từng được nhận**. Dùng request log, trace và transaction ledger có retention phù hợp để điều tra lịch sử.
+**Note on nonces:** Nonce stores typically have TTLs just long enough to cover the replay window; they are not complete audit systems. A nonce no longer existing in Redis **does not prove a request was never received**. Use request logs, traces, and transaction ledgers with appropriate retention for historical investigation.
 
-**Lưu ý về chữ ký:** Một chữ ký hợp lệ chỉ xác nhận rằng signer biết secret trong thời điểm tạo request. Nếu secret bị sao chép, không thể suy ra request do client thật gửi. Thông tin địa chỉ mạng, user agent và hành vi chỉ là tín hiệu hỗ trợ, không thay thế bằng chứng quyền sở hữu key.
+**Note on signatures:** A valid signature only confirms the signer knew the secret when creating the request. If the secret was copied, you cannot deduce the request was sent by the real client. Network addresses, user agents, and behavioral patterns are supporting signals, not replacements for proof of key possession.
 
-### Giai đoạn D — khắc phục nguyên nhân gốc
+### Phase D — root cause remediation
 
-Một số nguyên nhân thường gặp:
+Common root causes:
 
-- Secret nằm trong source control, artifact build, log, error report hoặc bản sao lưu được phân quyền quá rộng.
-- Secret lưu thành plaintext ở client có môi trường không an toàn; file permission yếu, dependency bị chiếm quyền hoặc host bị xâm nhập.
-- Một secret dùng chung giữa nhiều dịch vụ/môi trường khiến blast radius lớn.
-- HMAC signer được gọi từ tiến trình hoặc tài khoản IAM có phạm vi rộng hơn cần thiết.
-- Rotation key nhưng credential cũ không bị thu hồi, các verifier có cache trạng thái lỗi thời.
-- Kiểm tra signature đúng nhưng **authorization** sai: principal được phép truy cập tài nguyên của tenant khác.
+- Secret stored in source control, build artifacts, logs, error reports, or overly permissive backups.
+- Secret stored in plaintext on an insecure client environment; weak file permissions, compromised dependency, or compromised host.
+- One secret shared across multiple services/environments, enlarging the blast radius.
+- HMAC signer called from a process or IAM account with broader scope than needed.
+- Keys rotated without revoking old credentials, or verifiers holding stale state caches.
+- Valid signature check but broken **authorization**: principal allowed to access another tenant's resources.
 
-Tùy nguyên nhân, biện pháp phục hồi có thể gồm rebuild client từ image/artifact đã xác minh, vá lỗ hổng, xóa persistence trái phép, thay đổi IAM và secret store policy, giới hạn egress, tách credential theo môi trường, kiểm tra dependency, thiết lập scanner và rà soát các bản sao log chứa bí mật.
+Depending on the cause, remediation may include rebuilding the client from verified images/artifacts, patching vulnerabilities, removing unauthorized persistence, changing IAM and secret store policies, restricting egress, separating credentials per environment, auditing dependencies, enabling scanners, and scrubbing secret-containing log copies.
 
-**Không cấp shared secret mới cho máy client vẫn có dấu hiệu bị điều khiển.** Nếu cần cấp khẩn cấp, dùng một môi trường khởi tạo độc lập, danh tính nhận key đã xác minh và kênh phân phối có kiểm soát; ghi rõ rủi ro còn lại cùng người phê duyệt ngoại lệ.
+**Do not issue a new shared secret to a client machine that still shows signs of compromise.** If emergency issuance is necessary, use an isolated clean bootstrap environment, verified recipient identity, and controlled distribution channel; document residual risk and the exception approver.
 
-### Giai đoạn E — khôi phục và theo dõi tăng cường
+### Phase E — recovery and heightened monitoring
 
-Khi môi trường client đã đáng tin trở lại:
+Once the client environment is trustworthy again:
 
-1. Sinh **secret mới** bằng CSPRNG hoặc hệ thống quản lý khóa phù hợp; dùng **`keyId` mới**. Không chỉ đổi tên `keyId` rồi giữ secret cũ.
-2. Gắn policy rõ ràng cho credential: `clientId`, thuật toán HMAC cho phép, scope, trạng thái, thời gian cấp và kế hoạch thu hồi.
-3. Phân phối secret qua kênh bảo mật đến client đã được xác minh; không đưa secret vào ticket hoặc log.
-4. Test request HMAC với canonical method, URI, header/body, timestamp, nonce qua **gateway thực**. Xác nhận request hợp lệ được nhận và request ký bằng key cũ bị từ chối.
-5. Test một request **timestamp hết hạn**, một request **nonce lặp**, một request **sửa body/query**, một request **không đủ quyền**. Khôi phục credential không đồng nghĩa vô hiệu các kiểm soát khác.
-6. Mở lại từng luồng nghiệp vụ cần thiết và theo dõi chặt tần suất request, hành vi nhạy cảm, lỗi auth và dấu hiệu lạm dụng.
+1. Generate a **new secret** using a CSPRNG or suitable key management system; use a **new `keyId`**. Do not just rename `keyId` and keep the old secret.
+2. Attach clear policy to the credential: `clientId`, allowed HMAC algorithm, scope, status, issuance time, and retirement plan.
+3. Distribute the secret over a secure channel to the verified client; never put secrets into tickets or logs.
+4. Test HMAC requests with canonical method, URI, headers/body, timestamp, and nonce through the **real gateway**. Confirm valid requests succeed and requests signed with the old key are rejected.
+5. Test an **expired timestamp** request, a **duplicate nonce** request, a **tampered body/query** request, and an **insufficient permission** request. Restoring credentials must not disable other controls.
+6. Reopen required business flows incrementally and closely monitor request rates, sensitive behaviors, auth errors, and signs of abuse.
 
-Trong sự cố đã xác nhận **secret bị lộ**, không dùng giai đoạn overlap chấp nhận cả key cũ và key mới như một cuộc rotation thông thường, trừ trường hợp ngoại lệ được đánh giá rủi ro và kiểm soát cụ thể. Để key cũ hoạt động trong overlap cho phép attacker tiếp tục ký request hợp lệ.
+In a confirmed **secret exposure** incident, do not use an overlap window accepting both old and new keys as in normal rotation, unless under a risk-assessed, specifically controlled exception. Keeping the old key active during overlap allows an attacker to continue signing valid requests.
 
-## 4. Thiết kế credential lifecycle phục vụ incident response
+## 4. Designing credential lifecycle for incident response
 
-Một sơ đồ trạng thái rõ ràng giúp lập trình và vận hành nhất quán:
+A clear state diagram keeps implementation and operations consistent:
 
 ~~~mermaid
 stateDiagram-v2
@@ -164,23 +164,23 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-Trong trường hợp **REVOKED**, không cho phép kích hoạt lại cùng secret/keyId. Sau phục hồi, cấp một credential mới. Trạng thái `SUSPENDED` nên đi cùng client-level block nếu chưa xác định key nào bị lộ, vì một client có thể có nhiều key đang active.
+In the **REVOKED** state, re-activating the same secret/keyId must not be permitted. After recovery, issue a new credential. The `SUSPENDED` state should be paired with a client-level block if which key was exposed has not yet been determined, since one client may have multiple active keys.
 
-| Hành động | Ý nghĩa | Điểm cần kiểm tra |
+| Action | Meaning | What to verify |
 |---|---|---|
-| `suspendCredential(keyId)` | Tạm ngừng xác thực với một key | Tất cả verifier từ chối key này |
-| `blockClient(clientId)` | Chặn mọi credential thuộc một client | Các key cũ/mới và mọi thuật toán đều bị chặn |
-| `revokeCredential(keyId)` | Thu hồi không thể tái kích hoạt | Key không được chấp nhận sau propagation |
-| `provisionNewCredential(clientId)` | Cấp secret mới cho client sạch | Kênh cấp an toàn, scope ít quyền, thuật toán policy |
-| `unblockClient(clientId)` | Mở lại sau khi xác nhận phục hồi | Chỉ credential mới/được cho phép hoạt động |
-| `invalidateAuthCache(version)` | Đồng bộ tình trạng trên các node | Không có node giữ credential bị thu hồi |
-| `holdSensitiveOperations(clientId)` | Dừng side effect nghiệp vụ | Không còn giao dịch đáng ngờ đang xử lý |
+| `suspendCredential(keyId)` | Temporarily pause authentication for one key | All verifiers reject this key |
+| `blockClient(clientId)` | Block all credentials belonging to one client | Old/new keys and all algorithms are blocked |
+| `revokeCredential(keyId)` | Irreversible revocation | Key is not accepted after propagation |
+| `provisionNewCredential(clientId)` | Issue new secret for clean client | Secure delivery channel, least-privilege scope, algorithm policy |
+| `unblockClient(clientId)` | Re-enable after verified recovery | Only new/permitted credentials operate |
+| `invalidateAuthCache(version)` | Synchronize state across nodes | No node holds revoked credentials |
+| `holdSensitiveOperations(clientId)` | Pause business side effects | No suspicious in-flight transactions remain processing |
 
-**Điểm nguy hiểm khi scale:** cache credential chạy trên nhiều ứng dụng hoặc vùng có thể giữ `ACTIVE` sau khi record nguồn đã thành `REVOKED`. Với endpoint quan trọng, giải pháp có thể dùng denylist phân tán tra cứu theo request, sự kiện invalidation có xác nhận, cache có policy version được xác minh hoặc một authorization gate tập trung. Cần đo **độ trễ thu hồi thực tế** từ thời điểm thao tác điều hành đến lúc mọi đường dữ liệu từ chối request.
+**Danger at scale:** credential caches across multiple applications or regions may keep `ACTIVE` after the source record becomes `REVOKED`. For critical endpoints, solutions may use a distributed per-request denylist, acknowledged invalidation events, caches with verified policy versions, or a centralized authorization gate. Measure the **actual revocation latency** from the operational action until every data plane path rejects requests.
 
-## 5. Mẫu Java 17: chặn credential trước khi xác thực
+## 5. Java 17 pattern: blocking credentials before verification
 
-Đoạn code sau minh họa *policy gate*, tách khỏi thuật toán tính HMAC. Nó cho thấy cách kiểm tra tình trạng credential và toàn client trước khi verifier làm việc. Đây **không** phải implementation hoàn chỉnh của toàn bộ HTTP HMAC authentication.
+The following snippet illustrates a *policy gate*, separate from HMAC computation. It shows how to check credential and client-wide status before the verifier runs. This is **not** a complete implementation of full HTTP HMAC authentication.
 
 **`CredentialIncidentGate.java`**
 
@@ -208,8 +208,8 @@ public final class CredentialIncidentGate {
     }
 
     public interface PolicyStore {
-        // Bản production phải cung cấp dữ liệu trạng thái tin cậy,
-        // nhất quán với yêu cầu propagation của hệ thống.
+        // Production implementation must provide reliable state
+        // consistent with the system's propagation requirements.
         Optional<CredentialSnapshot> findByKeyId(String keyId);
         boolean isClientBlocked(String clientId);
     }
@@ -253,13 +253,13 @@ public final class CredentialIncidentGate {
 }
 ~~~
 
-**Cách tích hợp:** Tại HTTP verifier, lấy `keyId` từ header đã kiểm tra cú pháp/duplicate; gọi `CredentialIncidentGate.check(keyId)`; chỉ khi gate cho phép mới lấy secret từ kho bí mật và xác minh HMAC, timestamp, nonce. Sau khi xác thực, ánh xạ credential sang principal và tiếp tục authorization. Nếu read policy store lỗi hoặc timeout, phải **từ chối/đặt on-hold**, không mặc định coi client là ACTIVE.
+**How to integrate:** In the HTTP verifier, extract `keyId` from syntax/duplicate-validated headers; call `CredentialIncidentGate.check(keyId)`; only when the gate allows should you fetch the secret from the secret store and verify HMAC, timestamp, and nonce. After authentication, map the credential to a principal and proceed to authorization. If reading the policy store fails or times out, **deny/place on hold**—never default to treating the client as ACTIVE.
 
-Lưu ý: mã mẫu không ném exception khi `PolicyStore` bị lỗi. Trong ứng dụng thật, tầng gọi phải chuyển lỗi phụ thuộc này sang **fail closed**; không biến lỗi thành `ALLOW_TO_VERIFY_HMAC`. Đừng đưa thông tin `keyId` có tồn tại hay không ra công khai: các kết quả `DENY_*` là phân loại **nội bộ**, phản hồi API nên tuân thủ một chính sách lỗi nhất quán.
+Note: the sample code does not throw an exception when `PolicyStore` fails. In a real application, the caller layer must map dependency failures to **fail closed**; do not turn errors into `ALLOW_TO_VERIFY_HMAC`. Do not expose whether a `keyId` exists publicly: `DENY_*` results are **internal** classifications, and API responses should follow a consistent error policy.
 
-Với hệ thống phân tán, hai lời gọi `findByKeyId` và `isClientBlocked` có thể quan sát trạng thái ở các phiên bản khác nhau. Đối với quyền có rủi ro cao, cần snapshot policy nhất quán, epoch/version và kiểm tra lại tại điểm commit, hoặc thực hiện một truy vấn gate tập trung để giảm race condition. Đoạn code trên thể hiện **điểm chặn cần có**, không tự giải quyết mọi race condition.
+In distributed systems, the two calls `findByKeyId` and `isClientBlocked` may observe states at different versions. For high-risk permissions, use a consistent policy snapshot, epoch/version with recheck at commit time, or execute a single centralized gate query to reduce race conditions. The snippet above illustrates the **necessary enforcement gate**, not a complete solution to all race conditions.
 
-### Kiểm thử policy gate bằng JUnit 5
+### Testing the policy gate with JUnit 5
 
 **`CredentialIncidentGateTest.java`**
 
@@ -360,77 +360,77 @@ class CredentialIncidentGateTest {
 }
 ~~~
 
-Các test ở đây chứng minh logic **trên fake store cục bộ**. Chúng **không** chứng minh cache đa vùng đã invalidated hoặc request đang xử lý đã dừng. Phải bổ sung integration test kiểm tra propagation, concurrency và điểm commit.
+These tests prove logic **against a local fake store**. They do **not** prove multi-region caches are invalidated or in-flight requests have stopped. Add integration tests verifying propagation, concurrency, and commit-point checks.
 
-## 6. Kiểm chứng hiệu lực cô lập trên API thật
+## 6. Verifying isolation effectiveness on the live API
 
-Khi xử lý sự cố, chỉ nhìn thấy `status = REVOKED` trong database là chưa đủ. Cần xác nhận cả **control plane** (cập nhật policy) và **data plane** (mọi đường gọi API) đồng thuận.
+During an incident, seeing `status = REVOKED` in the database is not enough. You must confirm both the **control plane** (policy update) and the **data plane** (every API path) agree.
 
-| Test | Cách tạo request | Kỳ vọng |
+| Test | How to construct request | Expected outcome |
 |---|---|---|
-| IR-01 | Request ký đúng bằng `keyId` bị revoke, timestamp mới, nonce mới | Từ chối xác thực |
-| IR-02 | Request ký đúng bằng key khác của **cùng client đang blocked** | Từ chối xác thực |
-| IR-03 | Request hợp lệ từ client khác không bị ảnh hưởng | Hoạt động theo policy thông thường |
-| IR-04 | Request đã verify HMAC ngay trước lúc revoke, chuẩn bị thực hiện side effect | Bị dừng tại operation/commit gate nếu policy yêu cầu |
-| IR-05 | Request đi qua gateway/node/region khác nhau sau revoke | Tất cả từ chối credential bị ảnh hưởng |
-| IR-06 | Key cũ thuộc giai đoạn rotation overlap, vừa bị revoke do compromise | Không còn được nhận |
-| IR-07 | Key mới trên client đã khôi phục, timestamp/nonce hợp lệ | Xác thực thành công, sau đó kiểm tra authorization |
-| IR-08 | Key mới với nonce đã dùng hoặc timestamp quá hạn | Từ chối do replay/freshness |
-| IR-09 | Key mới với method, URI/query hoặc body bị sửa sau khi ký | Từ chối do HMAC không khớp |
-| IR-10 | Key mới HMAC đúng nhưng principal không được phép truy cập tài nguyên khác tenant | Từ chối ở authorization |
+| IR-01 | Request validly signed with revoked `keyId`, fresh timestamp, fresh nonce | Authentication rejected |
+| IR-02 | Request validly signed with another key of the **same blocked client** | Authentication rejected |
+| IR-03 | Valid request from an unaffected client | Operates per normal policy |
+| IR-04 | Request verified HMAC right before revocation, about to execute side effect | Stopped at operation/commit gate if policy requires |
+| IR-05 | Requests routed through different gateways/nodes/regions after revocation | All reject affected credentials |
+| IR-06 | Old key in rotation overlap period, just revoked due to compromise | No longer accepted |
+| IR-07 | New key on recovered client, valid timestamp/nonce | Authentication succeeds, followed by authorization check |
+| IR-08 | New key with reused nonce or expired timestamp | Rejected due to replay/freshness |
+| IR-09 | New key with method, URI/query, or body modified after signing | Rejected due to HMAC mismatch |
+| IR-10 | New key valid HMAC but principal not allowed to access other tenant's resource | Rejected at authorization |
 
-**Cẩn trọng khi kiểm thử trên production:** dùng endpoint kiểm tra không gây side effect hoặc fixture nghiệp vụ được ủy quyền, tránh phát sinh giao dịch thật. Với IR-04 nên dùng môi trường staging có barrier/fault injection để tái hiện race giữa revoke và commit. Ghi incident ID, request ID và kết quả probe, không lưu secret hay signature đầy đủ.
+**Caution when testing in production:** use non-mutating check endpoints or authorized test fixtures to avoid creating real transactions. For IR-04, use a staging environment with barriers/fault injection to reproduce the race between revocation and commit. Record incident ID, request ID, and probe result without storing secrets or full signatures.
 
-### 6.1. Tương tác với timestamp, nonce và canonicalization
+### 6.1. Interaction with timestamp, nonce, and canonicalization
 
-Trường hợp "key đã revoke nhưng request vẫn được nhận" phải được thử bằng **request ký đúng** trên key cũ với timestamp và nonce mới. Nếu chỉ tái phát nguyên request cũ, server có thể từ chối vì nonce lặp hoặc timestamp hết hạn; test đó **không chứng minh** thu hồi key đã có hiệu lực.
+The case "key revoked yet request still accepted" must be tested with a **validly signed request** on the old key with a fresh timestamp and nonce. If you simply replay an old request, the server might reject it for duplicate nonce or expired timestamp; that test **does not prove** key revocation took effect.
 
-Tương tự, nếu thay đổi URL, header hoặc body sau khi ký, lỗi HMAC có thể che giấu lỗi revocation. Mỗi test cần kiểm soát biến độc lập để biết kết quả từ chối xuất phát từ **policy gate**, **signature**, **freshness** hay **authorization**.
+Similarly, if URL, headers, or body are altered after signing, an HMAC error can mask a revocation bug. Each test should isolate variables so you know whether rejection came from the **policy gate**, **signature**, **freshness**, or **authorization**.
 
-Khi đi qua proxy, cần test cả request-target nguyên bản, quy tắc query/path normalization và header casing. Gateway có thể rewrite URI hoặc làm khác thứ tự query, gây lỗi chữ ký nhưng không liên quan client compromise. Chẩn đoán theo mã nội bộ, không suy diễn mọi `401` là "key revoked".
+When traversing a proxy, test the raw request-target, query/path normalization rules, and header casing. A gateway may rewrite URIs or reorder queries, causing signature failures unrelated to client compromise. Diagnose via internal reason codes; do not assume every `401` means "key revoked".
 
-### 6.2. Tương tác với key rotation
+### 6.2. Interaction with key rotation
 
-Một khách hàng có thể đồng thời có `key-old` và `key-new` theo kế hoạch rotation. Khi nghi ngờ secret cũ bị lộ:
+A customer may simultaneously have `key-old` and `key-new` under a rotation plan. When the old secret is suspected compromised:
 
-- Thu hồi `key-old`, xác minh nó không còn được chấp nhận ở mọi verifier.
-- Đánh giá môi trường cấp key mới: nếu client runtime còn bị chiếm quyền, cả `key-new` cũng có thể đang lộ.
-- Không tự động dùng fallback sang key khác nếu chữ ký không khớp. Mỗi `keyId` phải trỏ tới credential/secret/algorithm được quản lý server-side.
-- Nếu thay đổi thuật toán HMAC, policy allowlist và algorithm binding theo key phải được kiểm tra song song với trạng thái revoke.
-- Nếu nhiều service dùng chung secret, lập danh sách phụ thuộc và thu hồi/rotate trên **mọi điểm sử dụng** tương ứng.
+- Revoke `key-old` and verify it is no longer accepted at any verifier.
+- Assess the environment where the new key was provisioned: if the client runtime is still compromised, `key-new` may also be exposed.
+- Do not automatically fall back to another key on signature mismatch. Each `keyId` must map to a server-managed credential/secret/algorithm.
+- If changing the HMAC algorithm, policy allowlists and per-key algorithm bindings must be checked alongside revocation state.
+- If multiple services share a secret, compile the dependency list and revoke/rotate at **every usage point**.
 
-## 7. Thiết kế monitoring và tiêu chí đánh giá sự cố
+## 7. Designing monitoring and incident evaluation criteria
 
-### 7.1. Metrics hữu ích
+### 7.1. Useful metrics
 
-| Metric hoặc sự kiện | Ý nghĩa |
+| Metric or event | Meaning |
 |---|---|
-| `hmac_auth_attempts_total{result,reason}` | Xu hướng pass/reject, phân loại lỗi nội bộ |
-| `hmac_revoked_key_attempts_total` | Sau revoke có còn request dùng credential cũ không |
-| `client_blocked_attempts_total` | Đường truy cập tiếp tục dùng client bị chặn |
-| `credential_revocation_propagation_seconds` | Độ trễ giữa revoke và mọi đường dữ liệu áp dụng |
-| `hmac_nonce_replay_total` | Request trùng nonce, có thể là replay hoặc retry lỗi |
-| `hmac_timestamp_out_of_window_total` | Lệch đồng hồ hoặc replay attempt |
-| `sensitive_actions_total{client,action,result}` | Hành vi nghiệp vụ quan trọng để rà soát |
-| `credential_secret_access_events` | Hoạt động truy cập/quản trị secret bất thường |
+| `hmac_auth_attempts_total{result,reason}` | Pass/reject trends, internal failure breakdown |
+| `hmac_revoked_key_attempts_total` | Whether requests using old credentials still arrive after revocation |
+| `client_blocked_attempts_total` | Traffic paths continuing to use a blocked client |
+| `credential_revocation_propagation_seconds` | Latency between revocation and enforcement across all data paths |
+| `hmac_nonce_replay_total` | Duplicate-nonce requests, possibly replay or buggy retries |
+| `hmac_timestamp_out_of_window_total` | Clock skew or replay attempts |
+| `sensitive_actions_total{client,action,result}` | Critical business actions for review |
+| `credential_secret_access_events` | Unusual secret access or administration activity |
 
-**Không đưa raw secret, full signature, nonce hoặc `keyId` dạng cardinality quá cao vào metric labels.** Dùng nhãn tập hợp có kiểm soát và đặt chi tiết cần điều tra vào hệ thống audit bảo mật với quyền truy cập giới hạn. Những hệ thống giao dịch nhạy cảm nên bảo đảm log/audit có time synchronization và retention đủ dài.
+**Do not put raw secrets, full signatures, nonces, or high-cardinality `keyId` values into metric labels.** Use bounded aggregate labels and place investigative details in an access-restricted security audit system. Sensitive transaction systems should ensure logs/audits have time synchronization and sufficient retention.
 
-### 7.2. Tín hiệu đã cô lập thành công
+### 7.2. Signals of successful containment
 
-Một incident có thể coi là **đã được kiểm soát ở lớp xác thực** khi:
+An incident can be considered **contained at the authentication layer** when:
 
-1. Mọi gateway/instance xác nhận đang dùng policy mới.
-2. Probe bằng credential bị revoke (signature đúng, timestamp/nonce mới) đều bị từ chối.
-3. Không có luồng nghiệp vụ nhạy cảm nào tiếp tục commit dưới principal bị block, theo tiêu chí nhất quán của hệ thống.
-4. Các job/queue/retry liên quan đã bị kiểm soát.
-5. Hoạt động audit đủ để đánh giá sự kiện trước và sau thời điểm cô lập.
+1. Every gateway/instance confirms it is running the new policy.
+2. Probes using the revoked credential (valid signature, fresh timestamp/nonce) are all rejected.
+3. No sensitive business flows continue committing under the blocked principal, per the system's consistency criteria.
+4. Related jobs/queues/retries are under control.
+5. Audit activity is sufficient to evaluate events before and after containment time.
 
-Điều này **không đồng nghĩa** sự cố đã kết thúc. Vẫn cần xác định tác động lên dữ liệu, giao dịch, đối tác và nguyên nhân gốc; đồng thời theo quy trình pháp lý/vận hành áp dụng nếu có yêu cầu thông báo.
+This **does not mean** the incident is over. You still need to determine impact on data, transactions, partners, and root cause; and follow applicable legal/operational processes if notification is required.
 
-### 7.3. Tình huống bàn giao ca trực
+### 7.3. Shift handoff example
 
-Ví dụ bản tóm tắt sự cố không chứa bí mật:
+Example non-secret incident summary:
 
 ~~~text
 Incident: IR-HMAC-2026-017
@@ -446,53 +446,53 @@ Open items: client endpoint rebuild; ledger reconciliation; new key issuance
 Evidence references: secure audit case IDs only
 ~~~
 
-Các số liệu trên **hoàn toàn minh họa**. Trong thực tế phải rút số liệu từ monitoring, audit và transaction ledger, lưu dấu nguồn và xác định đâu là nhận định chưa được xác minh.
+These figures are **purely illustrative**. In practice, pull figures from monitoring, audits, and transaction ledgers, record sources, and distinguish unverified assessments.
 
-## 8. Bài tập thực hành: diễn tập client compromise
+## 8. Practice exercise: client compromise drill
 
-**Bối cảnh:** API sử dụng HMAC-SHA256. `client-a` có key `a-old` và `a-new` đang active trong quá trình rotation; `client-b` dùng `b-key`. Cảnh báo phát hiện secret của `a-old` trong artifact CI public. `client-a` có quyền tạo thanh toán, `client-b` chỉ đọc đơn hàng.
+**Scenario:** An API uses HMAC-SHA256. `client-a` has keys `a-old` and `a-new` active during rotation; `client-b` uses `b-key`. An alert discovers `a-old`'s secret inside a public CI artifact. `client-a` has payment-creation permissions; `client-b` can only read orders.
 
-### Nhiệm vụ 1 — xác định phạm vi
+### Task 1 — determine scope
 
-Lập sơ đồ từ `keyId` đến `clientId`, principal, tenant, endpoint, thuật toán, môi trường và nơi cấp secret. Trả lời liệu `a-new` có bị ảnh hưởng không, dựa trên dữ liệu về nơi lưu/triển khai chứ không đoán.
+Map `keyId` to `clientId`, principal, tenant, endpoints, algorithm, environment, and secret storage locations. Answer whether `a-new` is affected based on evidence of where it is stored/deployed rather than guessing.
 
-### Nhiệm vụ 2 — cô lập
+### Task 2 — isolate
 
-Chặn `client-a` nếu chưa xác định phạm vi rò rỉ, revoke `a-old` và xác minh trên gateway/service. Kiểm tra rằng `client-b` vẫn thực hiện được request theo quyền của mình. Không cấp thêm secret cho container của `client-a` khi chưa làm sạch.
+Block `client-a` if leak scope is not yet bounded, revoke `a-old`, and verify across gateways/services. Verify `client-b` can still send requests within its permissions. Do not issue another secret to `client-a`'s container before cleaning it.
 
-### Nhiệm vụ 3 — kiểm thử với HMAC thật
+### Task 3 — test with real HMAC
 
-Viết integration test gửi những request sau:
+Write integration tests sending these requests:
 
-1. `a-old` + HMAC đúng + timestamp hiện tại + nonce duy nhất → **401/deny authentication**.
-2. `a-new` + HMAC đúng nhưng `client-a` đang blocked → **deny authentication**.
-3. `b-key` + HMAC đúng + nonce duy nhất + endpoint đọc được phép → **pass authentication; authorized action**.
-4. `b-key` + HMAC đúng nhưng gọi API thanh toán không được cấp quyền → **pass authentication; deny authorization**.
-5. `a-old` + request cũ/nonce lặp → bị từ chối, nhưng **không dùng kết quả này** để chứng minh revoke đã hoạt động.
+1. `a-old` + valid HMAC + current timestamp + unique nonce → **401/deny authentication**.
+2. `a-new` + valid HMAC while `client-a` is blocked → **deny authentication**.
+3. `b-key` + valid HMAC + unique nonce + allowed read endpoint → **pass authentication; authorized action**.
+4. `b-key` + valid HMAC calling unauthorized payment API → **pass authentication; deny authorization**.
+5. `a-old` + old request/duplicate nonce → rejected, but **do not use this result** to prove revocation works.
 
-Sau khi client được rebuild, cấp `a-recovered` qua kênh an toàn, xác nhận positive path cho key mới và negative path cho key cũ. Đo độ trễ propagation từ thời điểm revoke đến khi tất cả node từ chối.
+After rebuilding the client, issue `a-recovered` via a secure channel, confirm the positive path for the new key and negative path for the old key. Measure propagation latency from revocation until all nodes reject.
 
-### Nhiệm vụ 4 — rà soát tác động
+### Task 4 — impact review
 
-Xây dựng truy vấn (trên tập audit đã được phân quyền) để lấy request đã xác thực dưới `a-old` trong khoảng từ **thời điểm có khả năng bị lộ sớm nhất** đến khi cô lập thành công. Ghép request ID với transaction ID và ledger, phân loại: rejected, accepted nhưng không commit, committed, pending hoặc cần xác minh thêm. Chỉ kết luận tác động từ nguồn dữ liệu nghiệp vụ đáng tin.
+Build queries (against authorized audit sets) to retrieve requests authenticated under `a-old` from the **earliest possible exposure time** until containment succeeded. Join request IDs with transaction IDs and ledgers, classifying: rejected, accepted without commit, committed, pending, or needing further verification. Conclude impact only from reliable business data sources.
 
-### Nhiệm vụ 5 — hậu kiểm
+### Task 5 — postmortem
 
-Ghi lại nguyên nhân, phạm vi, thời gian phát hiện/cô lập, độ trễ propagation, các chốt kiểm soát thiếu, kế hoạch loại bỏ secret khỏi CI artifact, quy trình rotation mới và chủ sở hữu từng action item. Lặp lại diễn tập với tình huống **signer bị chiếm quyền nhưng secret không bị xuất ra** để bảo đảm playbook không phụ thuộc vào chứng cứ "secret đã lộ".
+Document root cause, scope, detection/containment times, propagation latency, missing controls, plan to scrub secrets from CI artifacts, new rotation workflow, and owners for each action item. Repeat the drill with **signer hijacked without raw secret exfiltration** to ensure the playbook does not depend on "secret exposed" evidence.
 
-## 9. Checklist runbook khi đóng sự cố
+## 9. Incident closure runbook checklist
 
-- [ ] Có incident ID, timeline UTC, owner và mô tả mức độ tin cậy của bằng chứng.
-- [ ] Đã xác định phạm vi `clientId`, `keyId`, tenant, quyền API, môi trường và key đang rotation.
-- [ ] Credential nghi vấn đã suspend/revoke; client-level block đã áp dụng nếu cần.
-- [ ] Đã xác minh **mọi instance/gateway/region** từ chối request có HMAC đúng nhưng key bị thu hồi.
-- [ ] Các giao dịch đang xử lý, job bất đồng bộ, retry và idempotency workflow đã được kiểm soát.
-- [ ] Đã bảo toàn audit/log/transaction evidence cần thiết mà không sao chép secret thô.
-- [ ] Đã đánh giá request được chấp nhận, hành động đã commit và tác động lên tài nguyên/tenant.
-- [ ] Đã xử lý nguyên nhân gốc và khôi phục môi trường client đủ tin cậy.
-- [ ] Key mới được cấp qua kênh an toàn với scope ít quyền; key cũ không thể tái kích hoạt.
-- [ ] Đã kiểm thử canonical request, chữ ký, timestamp, nonce, key rotation và gateway.
-- [ ] Authorization được kiểm thử độc lập sau authentication.
-- [ ] Có theo dõi sau khôi phục, hậu kiểm và action item có owner/hạn xử lý.
+- [ ] Incident ID, UTC timeline, owner, and evidence confidence description exist.
+- [ ] Scope of `clientId`, `keyId`, tenant, API permissions, environment, and rotating keys is determined.
+- [ ] Suspected credentials suspended/revoked; client-level block applied if needed.
+- [ ] Verified that **every instance/gateway/region** rejects requests with valid HMAC but revoked key.
+- [ ] In-flight transactions, async jobs, retries, and idempotency workflows are controlled.
+- [ ] Necessary audit/log/transaction evidence preserved without copying raw secrets.
+- [ ] Accepted requests, committed actions, and resource/tenant impact evaluated.
+- [ ] Root cause remediated and trustworthy client environment restored.
+- [ ] New key issued via secure channel with least-privilege scope; old key cannot be reactivated.
+- [ ] Canonical request, signature, timestamp, nonce, key rotation, and gateway tested.
+- [ ] Authorization tested independently after authentication.
+- [ ] Post-recovery monitoring, postmortem, and action items with owners/deadlines in place.
 
-**Ghi nhớ:** Trong mô hình HMAC, sự an toàn của **shared secret và môi trường sử dụng nó** quan trọng ngang với thuật toán ký. Khi client bị xâm nhập, chữ ký hợp lệ không còn đủ để tin tưởng hành động. Năng lực ứng phó được thể hiện qua việc **thu hồi có hiệu lực, xác minh toàn tuyến, điều tra tác động thực tế và chỉ cấp lại credential cho môi trường đã phục hồi**.
+**Remember:** In the HMAC model, the security of the **shared secret and the environment using it** is as critical as the signing algorithm. When a client is compromised, a valid signature is no longer enough to trust an action. Response capability is demonstrated through **effective revocation, full-path verification, real-impact investigation, and re-issuing credentials only to a recovered environment**.

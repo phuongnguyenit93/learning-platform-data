@@ -1,86 +1,86 @@
-# PAM vault với KMS
+# PAM vault with KMS
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong một hệ thống Privileged Access Management (PAM), vault giữ những bí mật có thể mở đường tới tài khoản quản trị, cơ sở dữ liệu và hạ tầng quan trọng. Khi vault dùng Key Management Service (KMS), câu hỏi cần giải quyết là: **ai được sử dụng khóa bảo vệ vault, trong hoàn cảnh nào, và làm sao khôi phục dịch vụ mà vẫn giữ được kiểm soát truy cập đặc quyền?**
+In a Privileged Access Management (PAM) system, the vault holds secrets that can open paths to administrative accounts, databases, and critical infrastructure. When the vault uses a Key Management Service (KMS), the question to solve is: **who is permitted to use the keys protecting the vault, under what circumstances, and how can the service be recovered while preserving privileged access controls?**
 
-Bài học thuộc chương **Secrets integration**, tập trung vào quan hệ giữa PAM vault và dịch vụ quản lý khóa. Sau bài này, người học có thể:
+This lesson belongs to the **Secrets integration** chapter and focuses on the relationship between a PAM vault and a key management service. After this lesson, learners can:
 
-- Phân biệt credential của tài khoản đích, khóa mã hóa dữ liệu và khóa bảo vệ khóa.
-- Giải thích mô hình envelope encryption và giới hạn của việc bảo vệ bằng KMS.
-- Phân tách quyền quản trị vault, quyền sử dụng khóa và quyền quản trị KMS.
-- Thiết kế đường khởi động vault không phụ thuộc vào chính secret đang bị khóa bên trong.
-- Lập kế hoạch xoay khóa, phục hồi và thu thập bằng chứng kiểm toán.
+- Distinguish target account credentials, data encryption keys, and key encryption keys.
+- Explain the envelope encryption model and the limits of KMS-based protection.
+- Separate vault administration permissions, key usage permissions, and KMS administration permissions.
+- Design a vault startup path that does not depend on the very secrets locked inside.
+- Plan key rotation, recovery, and audit evidence collection.
 
-Các ví dụ AWS KMS và HashiCorp Vault minh họa một cách triển khai cụ thể. HashiCorp Vault có thể cung cấp thành phần quản lý secret trong kiến trúc PAM, nhưng cấu hình auto-unseal của sản phẩm này không tự cung cấp toàn bộ các chức năng PAM như phê duyệt JIT, giới hạn lệnh JEA hay ghi hình phiên quản trị.
+The AWS KMS and HashiCorp Vault examples illustrate one concrete implementation. HashiCorp Vault can provide the secret management component in a PAM architecture, but its auto-unseal configuration does not by itself deliver all PAM capabilities such as JIT approval, JEA command restriction, or administrative session recording.
 
-## 2. Ba loại tài sản thường bị nhầm lẫn
+## 2. Three commonly confused asset types
 
-Giả sử PAM quản lý tài khoản `db-maintenance` dùng để bảo trì cơ sở dữ liệu. Có ít nhất ba lớp tài sản khác nhau:
+Suppose PAM manages the `db-maintenance` account used for database maintenance. There are at least three distinct asset layers:
 
-| Tài sản | Ví dụ | Mục đích | Hệ quả khi bị lộ hoặc mất |
+| Asset | Example | Purpose | Consequence of exposure or loss |
 | --- | --- | --- | --- |
-| Credential của tài khoản đích | Mật khẩu của `db-maintenance` | Đăng nhập vào hệ thống đích | Có thể bị dùng ngoài PAM nếu hệ thống đích vẫn chấp nhận |
-| Data Encryption Key, viết tắt DEK | Khóa dùng để mã hóa bản ghi trong vault | Bảo vệ dữ liệu vault | Dữ liệu thuộc phạm vi khóa có thể bị giải mã khi có ciphertext tương ứng |
-| Key Encryption Key, viết tắt KEK | Khóa KMS dùng để bảo vệ DEK hoặc khóa cấp cao của vault | Bảo vệ khóa khác | Mất khả năng dùng khóa có thể khiến vault không mở được dữ liệu cần thiết |
+| Target account credential | Password of `db-maintenance` | Log in to the target system | Can be used outside PAM if the target system still accepts it |
+| Data Encryption Key, abbreviated DEK | Key used to encrypt records in the vault | Protect vault data | Data within the key's scope can be decrypted given the corresponding ciphertext |
+| Key Encryption Key, abbreviated KEK | KMS key used to protect DEKs or a higher-level vault key | Protect other keys | Loss of key usability can prevent the vault from opening required data |
 
-Một sản phẩm có thể có nhiều tầng khóa nội bộ hơn bảng trên. Không được suy ra rằng mọi PAM vault đều dùng một DEK cho mỗi secret, hoặc mọi lần đọc secret đều gọi KMS. Phải kiểm tra sơ đồ khóa của đúng sản phẩm và đúng chế độ triển khai.
+A product may have more internal key tiers than shown above. Do not infer that every PAM vault uses one DEK per secret, or that every secret read calls KMS. You must inspect the key hierarchy of the specific product and deployment mode.
 
-Sự khác biệt này dẫn tới ba nghiệp vụ độc lập:
+This distinction leads to three independent operations:
 
-1. **Rotate credential:** thay mật khẩu, API token hoặc khóa SSH mà hệ thống đích chấp nhận.
-2. **Rotate DEK:** thay khóa mã hóa dữ liệu theo cơ chế của vault.
-3. **Rotate hoặc thay KEK:** thay vật liệu khóa trong KMS hoặc chuyển sang tài nguyên khóa khác.
+1. **Rotate credential:** change the password, API token, or SSH key accepted by the target system.
+2. **Rotate DEK:** change the data encryption key according to the vault's mechanism.
+3. **Rotate or replace KEK:** change key material in KMS or migrate to another key resource.
 
-Ví dụ, đổi KEK không làm mật khẩu `db-maintenance` đổi theo. Nếu mật khẩu đã bị lấy cắp, phải thay credential ở hệ thống đích và xử lý phiên hoặc token còn hiệu lực.
+For example, changing the KEK does not change the password of `db-maintenance`. If the password was stolen, you must change the credential on the target system and handle active sessions or tokens.
 
-## 3. Vault và KMS chịu trách nhiệm gì?
+## 3. What are the vault and KMS responsible for?
 
-### 3.1. Vai trò của PAM vault
+### 3.1. Role of the PAM vault
 
-Trong kiến trúc của bài học, PAM vault chịu trách nhiệm về dữ liệu và nghiệp vụ truy cập đặc quyền:
+In this lesson's architecture, the PAM vault is responsible for data and privileged access workflows:
 
-- Lưu, phân loại và gắn owner cho secret.
-- Xác thực người dùng, workload hoặc thành phần broker.
-- Kiểm tra quyền đọc, sử dụng, cấp phát hoặc cập nhật secret.
-- Liên kết yêu cầu với ticket, mục đích, khoảng thời gian và phê duyệt.
-- Phối hợp với connector để xoay credential ở hệ thống đích.
-- Cung cấp bằng chứng về yêu cầu truy cập và kết quả xử lý.
+- Storing, classifying, and assigning owners to secrets.
+- Authenticating users, workloads, or broker components.
+- Checking permissions to read, use, provision, or update secrets.
+- Linking requests to tickets, purposes, time windows, and approvals.
+- Coordinating with connectors to rotate credentials on target systems.
+- Providing evidence of access requests and processing outcomes.
 
-Tùy sản phẩm, một số chức năng nằm ở control plane hoặc session broker thay vì tiến trình vault. Cần ghi đúng nơi thực thi kiểm soát để tránh chỉ kiểm tra giao diện mà bỏ sót API trực tiếp.
+Depending on the product, some functions reside in the control plane or session broker rather than the vault process. Document accurately where controls are enforced to avoid testing only the UI while overlooking direct APIs.
 
-### 3.2. Vai trò của KMS
+### 3.2. Role of KMS
 
-KMS cung cấp tài nguyên khóa và các phép toán mật mã được cấp quyền. Với kiến trúc phù hợp, vault không cần lưu KEK dưới dạng plaintext trong cùng cơ sở dữ liệu chứa secret.
+KMS provides key resources and authorized cryptographic operations. With an appropriate architecture, the vault does not need to store the KEK in plaintext inside the same database holding secrets.
 
-Ví dụ, AWS KMS hỗ trợ customer managed key để khách hàng kiểm soát chính sách và vòng đời khóa. Việc chọn loại khóa phải dựa vào quyền quản lý, yêu cầu kiểm toán và khả năng tích hợp, thay vì chỉ nhìn tên gọi “KMS”. [Nguồn: AWS KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html).
+For example, AWS KMS supports customer managed keys so customers control key policies and key lifecycles. Choosing a key type should be based on administrative control, audit requirements, and integration capabilities, rather than merely looking at the label "KMS". [Source: AWS KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html).
 
-KMS không thay thế chính sách nghiệp vụ của PAM. KMS có thể thấy rằng một runtime role yêu cầu giải mã, nhưng không nhất thiết biết người dùng cuối đã được phê duyệt bảo trì máy chủ nào. PAM phải giữ thông tin đó và liên kết nó với hành vi sử dụng credential.
+KMS does not replace PAM business policy. KMS may see that a runtime role requests decryption, but it does not necessarily know which end user was approved to maintain which server. PAM must retain that information and link it to credential usage behavior.
 
-### 3.3. Ranh giới bảo vệ
+### 3.3. Protection boundaries
 
-Một bản sao cơ sở dữ liệu vault bị lấy cắp là tình huống khác với một tiến trình vault đang chạy bị chiếm quyền. KMS có thể tạo thêm rào cản cho việc giải mã bản sao dữ liệu, trong khi tiến trình đang chạy có thể đã có khóa hoặc secret trong bộ nhớ.
+A stolen copy of the vault database is a different scenario from a compromised running vault process. KMS can add a barrier against decrypting a copied dataset, whereas a running process may already hold keys or secrets in memory.
 
-Vì vậy, đánh giá tích hợp phải xét đồng thời:
+Therefore, an integration evaluation must examine simultaneously:
 
-- Bảo vệ dữ liệu lưu trữ và bản sao lưu.
-- Bảo vệ runtime identity có quyền dùng KMS.
-- Giảm quyền trên host, container và công cụ quan sát tiến trình vault.
-- Kiểm soát đường API, broker và connector đưa secret tới hệ thống đích.
+- Protection of data at rest and backups.
+- Protection of the runtime identity authorized to use KMS.
+- Least privilege on the host, container, and tools inspecting the vault process.
+- Control over API paths, brokers, and connectors delivering secrets to target systems.
 
-## 4. Envelope encryption: mã hóa dữ liệu bằng khóa được bảo vệ
+## 4. Envelope encryption: encrypting data with protected keys
 
-Một mô hình khái niệm thường gặp là:
+A common conceptual model is:
 
 ```text
-C_data = Encrypt(DEK, secret, metadata_đã_xác_thực)
-C_key  = Wrap(KEK_trong_KMS, DEK)
+C_data = Encrypt(DEK, secret, authenticated_metadata)
+C_key  = Wrap(KEK_in_KMS, DEK)
 
-Vault lưu: C_data + C_key + metadata cần để giải mã
-Vault không lưu: DEK plaintext như một thuộc tính thông thường của bản ghi
+Vault stores: C_data + C_key + metadata required for decryption
+Vault does not store: plaintext DEK as an ordinary record attribute
 ```
 
-Khi dùng AWS KMS `GenerateDataKey`, bên gọi có thể nhận một bản DEK plaintext và một bản DEK đã được mã hóa bởi KMS key. Ứng dụng dùng bản plaintext để mã hóa dữ liệu rồi loại bỏ nó khỏi bộ nhớ theo khả năng của môi trường chạy; bản mã hóa được giữ cùng dữ liệu. [Nguồn: GenerateDataKey](https://docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html).
+When using AWS KMS `GenerateDataKey`, the caller can receive a plaintext DEK and an encrypted DEK wrapped by the KMS key. The application uses the plaintext copy to encrypt data and then removes it from memory within the capabilities of the runtime environment; the encrypted copy is stored alongside the data. [Source: GenerateDataKey](https://docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html).
 
 ```mermaid
 sequenceDiagram
@@ -88,112 +88,112 @@ sequenceDiagram
     participant V as Vault runtime
     participant S as Encrypted storage
     participant K as KMS
-    P->>V: Yêu cầu đã xác thực và được cấp quyền
-    V->>S: Đọc ciphertext và khóa đã được bọc
-    S-->>V: Dữ liệu mã hóa và metadata
-    V->>K: Yêu cầu mở khóa theo runtime identity
-    K-->>V: Khóa đã mở nếu được phép
-    V->>V: Giải mã trong phạm vi xử lý cần thiết
-    V-->>P: Kết quả theo chính sách PAM
+    P->>V: Authenticated and authorized request
+    V->>S: Read ciphertext and wrapped key
+    S-->>V: Encrypted data and metadata
+    V->>K: Request unwrap under runtime identity
+    K-->>V: Unwrapped key if permitted
+    V->>V: Decrypt within required processing scope
+    V-->>P: Result per PAM policy
 ```
 
-Sơ đồ diễn tả một mẫu xử lý để hiểu trách nhiệm. Trong triển khai thực, vault có thể mở một khóa cấp cao lúc khởi động, sử dụng keyring nội bộ hoặc cache khóa. Không dùng sơ đồ này để kết luận số lần gọi KMS cho mỗi lần checkout.
+The diagram illustrates a processing pattern to clarify responsibilities. In real deployments, a vault may unwrap a higher-tier key at startup, use an internal keyring, or cache keys. Do not use this diagram to conclude the exact number of KMS calls per checkout.
 
-### 4.1. Những gì phải đi cùng ciphertext
+### 4.1. What must accompany ciphertext
 
-Đội thiết kế cần xác định rõ metadata nào là bắt buộc để đọc lại dữ liệu:
+The design team must clearly specify what metadata is mandatory to read data back:
 
-- Định danh khóa hoặc phiên bản khóa theo định dạng của sản phẩm.
-- Định dạng envelope và thuật toán được hỗ trợ.
-- Nonce, authentication tag và dữ liệu xác thực bổ sung nếu cơ chế mã hóa yêu cầu.
-- Thông tin về tenant, môi trường hoặc phạm vi bản ghi mà thiết kế dùng để ràng buộc dữ liệu.
+- Key identifier or key version in the product's format.
+- Envelope format and supported algorithm.
+- Nonce, authentication tag, and additional authenticated data if required by the encryption mechanism.
+- Tenant, environment, or record scope information used by the design to bind data.
 
-Metadata không nhất thiết là bí mật, nhưng vẫn phải được quản lý tính toàn vẹn. Làm mất metadata có thể khiến bản sao lưu còn nguyên byte nhưng không còn giải mã được.
+Metadata is not necessarily secret, yet its integrity must still be managed. Losing metadata can render a byte-intact backup undecryptable.
 
-Không tự xây dựng giao thức mã hóa cho PAM chỉ dựa trên công thức minh họa. Trong triển khai, dùng cơ chế được sản phẩm hỗ trợ và tài liệu hóa cách backup, restore, nâng cấp định dạng.
+Do not invent a custom cryptographic protocol for PAM based solely on illustrative formulas. In deployment, use mechanisms supported by the product and document backup, restore, and format upgrade procedures.
 
-## 5. Phân biệt hai cách tích hợp với KMS
+## 5. Distinguishing two ways to integrate with KMS
 
-### 5.1. KMS bảo vệ khóa dùng khi mở vault
+### 5.1. KMS protects the key used to unseal the vault
 
-Trong cách này, KMS giúp mở lớp khóa cần thiết để vault hoạt động. Sau khi mở, vault có thể phục vụ một số nghiệp vụ bằng khóa đã có trong bộ nhớ, tùy sản phẩm.
+In this approach, KMS helps unwrap the key tier needed for the vault to operate. Once unsealed, the vault may serve various operations using keys already in memory, depending on the product.
 
-Ví dụ, HashiCorp Vault hỗ trợ AWS KMS auto-unseal. Cấu hình `seal "awskms"` xác định cơ chế seal; quyền mà tài liệu connector liệt kê gồm `kms:Encrypt`, `kms:Decrypt`, `kms:DescribeKey`. Cơ chế seal wrapping của Vault Enterprise còn có phụ thuộc KMS trong vận hành. [Nguồn: AWS KMS seal configuration](https://developer.hashicorp.com/vault/docs/configuration/seal/awskms).
+For example, HashiCorp Vault supports AWS KMS auto-unseal. The `seal "awskms"` stanza configures the seal mechanism; permissions listed by the connector documentation include `kms:Encrypt`, `kms:Decrypt`, and `kms:DescribeKey`. Vault Enterprise's seal wrapping mechanism also carries operational KMS dependencies. [Source: AWS KMS seal configuration](https://developer.hashicorp.com/vault/docs/configuration/seal/awskms).
 
-Điểm cần đo khi thử nghiệm là tác động của mất KMS tới từng trạng thái: node đang chạy, node mới khởi động, node chuyển vai trò và cụm phục hồi từ snapshot. Những trạng thái này có thể cho kết quả khác nhau.
+What must be measured during testing is the impact of losing KMS across each state: running nodes, newly starting nodes, nodes transitioning roles, and clusters restoring from snapshots. These states can yield different outcomes.
 
-### 5.2. KMS tham gia xử lý dữ liệu hoặc khóa trong runtime
+### 5.2. KMS participates in runtime data or key processing
 
-Một số tích hợp dùng KMS để bọc hoặc mở các khóa theo bản ghi, nhóm dữ liệu hoặc thao tác. Độ trễ, hạn mức và lỗi của KMS khi đó có thể xuất hiện trực tiếp trên đường xử lý yêu cầu.
+Some integrations use KMS to wrap or unwrap keys per record, data group, or operation. KMS latency, quotas, and errors can then appear directly on the request processing path.
 
-Khi khảo sát một PAM vault, cần lấy câu trả lời cụ thể cho các câu hỏi:
+When evaluating a PAM vault, obtain concrete answers to these questions:
 
-| Câu hỏi | Vì sao phải biết? |
+| Question | Why you must know |
 | --- | --- |
-| KMS bảo vệ đối tượng khóa nào? | Xác định phạm vi dữ liệu phụ thuộc vào khóa |
-| Khi nào vault gọi KMS? | Ước lượng tải và tác động của gián đoạn |
-| Có cache không, trong bao lâu? | Đánh giá độ trễ và thời gian quyền bị thu hồi phát huy tác dụng |
-| Metadata khóa được lưu ở đâu? | Đảm bảo restore không thiếu thông tin |
-| Có hỗ trợ đổi KMS key không? | Xây dựng kế hoạch thay khóa và rollback |
-| Những bản backup cũ cần khóa nào? | Tránh xóa khóa còn cần cho phục hồi |
+| Which key object does KMS protect? | Determines the scope of data dependent on the key |
+| When does the vault call KMS? | Estimates load and outage impact |
+| Is there caching, and for how long? | Evaluates latency and how quickly revoked access takes effect |
+| Where is key metadata stored? | Ensures restores do not lack required information |
+| Is changing the KMS key supported? | Builds a key replacement and rollback plan |
+| Which keys do older backups require? | Avoids deleting keys still needed for recovery |
 
-Không suy luận câu trả lời từ một tùy chọn giao diện mang tên “customer key” hoặc “auto-unseal”.
+Do not infer answers from a UI option labeled "customer key" or "auto-unseal."
 
-## 6. Thiết kế identity để tránh phụ thuộc vòng tròn
+## 6. Designing identity to avoid circular dependencies
 
-Một lỗi thiết kế dễ gặp:
+A common design mistake:
 
 ```text
-Vault cần credential để gọi KMS
+Vault needs credentials to call KMS
         ↓
-Credential đó chỉ được lưu trong vault đang sealed
+That credential is stored only inside the sealed vault
         ↓
-Không có cách mở vault để lấy credential
+No way to open the vault to retrieve the credential
 ```
 
-Đường khởi động nên dựa vào một identity do nền tảng cấp và kiểm soát độc lập với dữ liệu đang bị khóa. Trong mô hình AWS, đó có thể là role gắn với workload hoặc máy chủ, miễn connector và môi trường triển khai hỗ trợ cách lấy credential tương ứng.
+The startup path should rely on a platform-provided identity controlled independently of the locked data. In an AWS model, this can be a role attached to the workload or host, provided the connector and deployment environment support the corresponding credential retrieval mechanism.
 
-Thiết kế đề xuất cho hệ thống giả định:
+Recommended design for a hypothetical system:
 
-1. Runtime identity của vault chỉ có quyền mật mã cần thiết trên khóa của đúng môi trường.
-2. Trust policy giới hạn nguồn có thể nhận identity đó.
-3. Người vận hành phải đi qua quy trình JIT để thay cấu hình runtime hoặc triển khai mã mới lên vault.
-4. Đường cấp identity tiếp tục hoạt động khi vault chưa mở.
-5. Hoạt động assume role hoặc cấp identity có log và có owner.
+1. The vault's runtime identity has only the required cryptographic permissions on the key for the exact environment.
+2. Trust policies restrict which sources can assume that identity.
+3. Operators must go through a JIT process to change runtime configuration or deploy new code to the vault.
+4. The identity issuance path continues functioning while the vault is sealed.
+5. Role assumption or identity issuance is logged and has an owner.
 
-Thời hạn ngắn của credential không tự giải quyết việc trust policy quá rộng. Nếu workload ngoài phạm vi có thể nhận cùng role, nó có thể tiếp tục lấy phiên mới.
+Short credential lifetimes alone do not fix an overly broad trust policy. If an out-of-scope workload can assume the same role, it can keep obtaining fresh sessions.
 
-### 6.1. Không để CI/CD trở thành đường vòng vào vault
+### 6.1. Do not let CI/CD become a backdoor into the vault
 
-Pipeline triển khai thường có quyền thay image, cấu hình hoặc service account của vault. Dù pipeline không có `kms:Decrypt`, quyền triển khai mã chạy dưới runtime role vẫn có thể trở thành quyền sử dụng khóa một cách gián tiếp.
+Deployment pipelines typically have permissions to replace the vault's image, configuration, or service account. Even if the pipeline lacks `kms:Decrypt`, permission to deploy code running under the runtime role can become indirect permission to use the key.
 
-Vì vậy, trong mô hình đe dọa cần coi các quyền sau là đặc quyền liên quan tới vault:
+Therefore, the threat model must treat the following permissions as vault-related privileges:
 
-- Sửa image hoặc binary chạy trên node vault.
-- Gắn, đổi hoặc giả mạo runtime identity.
-- Thay trust policy của role.
-- Đọc bộ nhớ, tạo core dump hoặc gắn debugger vào tiến trình.
-- Sửa cấu hình audit hoặc chuyển hướng nơi nhận log.
+- Modifying images or binaries running on vault nodes.
+- Attaching, changing, or spoofing the runtime identity.
+- Altering the role's trust policy.
+- Reading memory, generating core dumps, or attaching a debugger to the process.
+- Modifying audit configuration or redirecting log destinations.
 
-Đây là lý do phân quyền KMS phải đi cùng kiểm soát quản trị hạ tầng và chuỗi triển khai.
+This is why KMS authorization must be paired with infrastructure governance and deployment pipeline controls.
 
-## 7. Least privilege và phân tách nhiệm vụ
+## 7. Least privilege and separation of duties
 
-### 7.1. Ma trận trách nhiệm đề xuất
+### 7.1. Recommended responsibility matrix
 
-| Vai trò | Quyền cần có trong thiết kế | Quyền cần tách hoặc kiểm soát chặt |
+| Role | Permissions needed in design | Permissions to separate or tightly control |
 | --- | --- | --- |
-| Vault runtime | Dùng đúng khóa cho cơ chế tích hợp đã chọn | Đổi key policy, xóa khóa, tạo quyền dùng khóa tùy ý |
-| Quản trị PAM | Quản lý chính sách và quy trình PAM theo phạm vi | Tự cấp quyền KMS hoặc tự sửa runtime role |
-| Quản trị khóa | Quản lý vòng đời khóa theo change được duyệt | Dùng khóa để giải mã dữ liệu nghiệp vụ ngoài quy trình |
-| Quản trị nền tảng | Duy trì node, mạng, identity của workload | Truy cập tùy ý vào bộ nhớ hoặc thay mã vault |
-| Kiểm toán | Đọc metadata, lịch sử change và log được phân quyền | Đọc plaintext secret hoặc thực hiện phép giải mã |
+| Vault runtime | Use only the assigned key for the chosen integration mechanism | Modify key policy, delete keys, grant arbitrary key usage |
+| PAM admin | Manage PAM policies and workflows within scope | Self-grant KMS permissions or directly edit runtime role |
+| Key admin | Manage key lifecycle per approved change | Use keys to decrypt business data outside procedure |
+| Platform admin | Maintain nodes, network, and workload identity | Arbitrary memory access or modifying vault code |
+| Auditor | Read metadata, change history, and authorized logs | Read plaintext secrets or perform decryption operations |
 
-Ma trận là mục tiêu thiết kế, không phải đảm bảo tự có chỉ vì đã tạo nhiều role. Ví dụ, người được sửa key policy có thể tự cấp quyền sử dụng khóa nếu không có lớp kiểm soát khác. Cần kiểm tra quyền hiệu lực, khả năng tự nâng quyền và các đường gián tiếp qua quản trị identity.
+The matrix is a design target, not a guarantee automatically achieved merely by creating multiple roles. For example, someone allowed to edit a key policy can grant themselves key usage permissions if no other control layer exists. You must inspect effective permissions, self-escalation paths, and indirect paths through identity administration.
 
-### 7.2. Ví dụ identity policy cho connector auto-unseal
+### 7.2. Example identity policy for an auto-unseal connector
 
-Đoạn JSON sau minh họa quyền của runtime role cho connector AWS KMS đã nêu. Account, region và key ARN đều là giá trị ví dụ; phải thay bằng tài nguyên lab được phê duyệt.
+The following JSON illustrates runtime role permissions for the AWS KMS connector mentioned above. Account, region, and key ARN are example values; replace them with approved lab resources.
 
 ```json
 {
@@ -213,15 +213,15 @@ Ma trận là mục tiêu thiết kế, không phải đảm bảo tự có ch�
 }
 ```
 
-Đây là một identity policy, chưa phải toàn bộ cấu hình cấp quyền. AWS KMS dùng key policy làm cơ chế kiểm soát nền tảng; việc IAM policy có cấp được quyền hay không còn phụ thuộc key policy và các điều kiện áp dụng. Explicit deny và các lớp kiểm soát tổ chức cũng cần được xét trong đánh giá quyền hiệu lực. [Nguồn: Key policies in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html).
+This is an identity policy, not the entire authorization configuration. AWS KMS uses key policies as the primary control mechanism; whether an IAM policy grants access also depends on the key policy and applicable conditions. Explicit denies and organizational control layers must also be evaluated when assessing effective permissions. [Source: Key policies in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html).
 
-Không bổ sung `kms:*` để “cho chạy trước”. Nếu một thao tác bị từ chối, xác định thao tác API, principal, key ARN và lớp policy gây lỗi. Connector auto-unseal này cũng không cần được cấp `GenerateDataKey` chỉ vì bài học có giải thích envelope encryption.
+Do not add `kms:*` "to get it working first." If an operation is denied, identify the API action, principal, key ARN, and policy layer causing the failure. Nor does this auto-unseal connector need `GenerateDataKey` merely because this lesson explained envelope encryption.
 
-### 7.3. Ràng buộc ngữ cảnh khi tích hợp hỗ trợ
+### 7.3. Context constraints when supported by integration
 
-AWS KMS encryption context là tập cặp khóa–giá trị không bí mật, được ràng buộc với ciphertext; giải mã cần dùng đúng context. Context có thể xuất hiện trong CloudTrail, nên không đưa mật khẩu, token hoặc dữ liệu nhạy cảm vào đó. [Nguồn: Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html).
+An AWS KMS encryption context is a set of non-secret key-value pairs bound to ciphertext; decryption requires the exact same context. The context can appear in CloudTrail, so do not put passwords, tokens, or sensitive data into it. [Source: Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html).
 
-Ví dụ context khái niệm cho một connector có hỗ trợ:
+Conceptual context example for a supporting connector:
 
 ```json
 {
@@ -231,11 +231,11 @@ Ví dụ context khái niệm cho một connector có hỗ trợ:
 }
 ```
 
-Context không thay thế xác thực: một caller có thể tự gửi chuỗi `environment=training` nếu policy và thiết kế không ràng buộc caller đúng cách. Cũng không được tự thêm điều kiện encryption context vào policy của một connector chưa được xác nhận có gửi context đó; kết quả có thể là vault mất khả năng mở khóa.
+Context does not replace authentication: a caller can send the string `environment=training` itself if policy and design do not constrain the caller properly. Nor should you blindly add encryption context conditions to a policy for a connector not verified to send that context; the result may render the vault unable to unseal.
 
-## 8. Ví dụ cấu hình HashiCorp Vault với AWS KMS
+## 8. Example HashiCorp Vault configuration with AWS KMS
 
-Đây là đoạn cấu hình **chỉ cho phần seal** trong lab, không phải cấu hình hoàn chỉnh để triển khai một cụm vault:
+This configuration snippet covers **only the seal stanza** in a lab, not a complete configuration to deploy a vault cluster:
 
 ```hcl
 seal "awskms" {
@@ -244,13 +244,13 @@ seal "awskms" {
 }
 ```
 
-Cấu hình không nhúng static access key. Trong tình huống lab, tiến trình nhận credential của runtime role qua cơ chế nền tảng và credential provider mà connector hỗ trợ. Các thông số của `seal` cần đối chiếu với phiên bản sản phẩm đang cài. [Nguồn: Tham số và xác thực của awskms seal](https://developer.hashicorp.com/vault/docs/configuration/seal/awskms).
+The configuration does not embed static access keys. In the lab scenario, the process obtains runtime role credentials through the platform mechanism and credential provider supported by the connector. `seal` parameters must be checked against the installed product version. [Source: awskms seal parameters and authentication](https://developer.hashicorp.com/vault/docs/configuration/seal/awskms).
 
-Những thành phần vẫn phải có trong một triển khai đầy đủ gồm storage, TLS listener, cấu hình cluster, mạng, audit, giám sát và quy trình initialization. Auto-unseal không thay thế các thành phần đó.
+Components still required in a full deployment include storage, TLS listeners, cluster configuration, networking, auditing, monitoring, and initialization procedures. Auto-unseal does not replace those components.
 
-### 8.1. Kiểm tra identity và metadata trước khi mở vault
+### 8.1. Verifying identity and metadata before starting the vault
 
-Các lệnh dưới đây chỉ minh họa kiểm tra metadata. Chạy dưới đúng identity của môi trường lab; không cần tạo hoặc hiển thị secret để thực hiện bước này.
+The commands below illustrate metadata inspection only. Run them under the exact lab environment identity; no secrets need to be created or displayed to perform this step.
 
 ```bash
 aws sts get-caller-identity
@@ -261,211 +261,211 @@ aws kms describe-key \
   --query 'KeyMetadata.{Arn:Arn,State:KeyState,Usage:KeyUsage,Spec:KeySpec}'
 ```
 
-Cần xác nhận:
+Verify that:
 
-- Principal thực tế đúng runtime identity dự kiến, không phải tài khoản quản trị đang đăng nhập trên máy cá nhân.
-- Account và region đúng với khóa đã cấu hình.
-- Loại khóa, trạng thái và mục đích sử dụng phù hợp connector.
-- Đường DNS, TLS và endpoint policy cho phép kết nối cần thiết.
+- The actual principal matches the intended runtime identity, not an administrator account logged in on a personal workstation.
+- Account and region match the configured key.
+- Key type, state, and usage match the connector.
+- DNS, TLS, and endpoint policies permit required connectivity.
 
-`DescribeKey` thành công chỉ chứng minh quyền và đường truy cập cho thao tác đó. Nó không chứng minh `Decrypt` hoặc toàn bộ quá trình unseal sẽ thành công. Kiểm thử chức năng phải thực hiện bằng luồng được sản phẩm hỗ trợ và dữ liệu lab.
+`DescribeKey` succeeding proves permissions and connectivity only for that operation. It does not prove `Decrypt` or the full unseal flow will succeed. Functional testing must use product-supported flows and lab data.
 
-### 8.2. Trường hợp vault đã có dữ liệu
+### 8.2. When the vault already contains data
 
-Thêm hoặc thay đoạn `seal` vào một cụm hiện hữu có thể là thay đổi cơ chế seal, cần quy trình migration tương ứng. Không coi đây là một chỉnh sửa cấu hình thông thường rồi khởi động lại cả cụm.
+Adding or changing a `seal` stanza on an existing cluster can constitute a seal migration, requiring a corresponding migration procedure. Do not treat it as an ordinary configuration edit followed by restarting the whole cluster.
 
-Hồ sơ change nên có phiên bản sản phẩm, cơ chế seal hiện tại, cơ chế đích, bản backup trước đổi, quyền dùng khóa cũ và mới, thứ tự thao tác, điều kiện dừng và cách phục hồi. Nếu không có quy trình được hỗ trợ cho trường hợp cụ thể, chưa triển khai thay đổi đó lên dữ liệu thật.
+The change record should include product version, current seal mechanism, target mechanism, pre-change backup, permissions on old and new keys, operation order, stop conditions, and recovery procedures. If no supported procedure exists for the specific case, do not apply that change to real data.
 
-## 9. Xoay khóa mà không làm mất dữ liệu
+## 9. Rotating keys without losing data
 
-### 9.1. Phân biệt các thao tác
+### 9.1. Distinguishing operations
 
-| Thao tác | Thay đổi chính | Không được mặc định suy ra |
+| Operation | Primary change | Do not automatically infer |
 | --- | --- | --- |
-| Xoay vật liệu của một KMS key | Vật liệu mật mã mới dưới tài nguyên khóa hiện hữu | Mọi ciphertext cũ đã được ghi lại |
-| Chuyển sang KMS key khác | Tài nguyên khóa bảo vệ thay đổi | Dữ liệu và backup cũ không còn cần khóa trước |
-| Rewrap | Lớp bọc khóa được đổi theo cơ chế hỗ trợ | Plaintext secret đã thay hoặc DEK đã thay |
-| Rotate DEK | Khóa mã hóa dữ liệu được đổi | Mọi dữ liệu lịch sử đều đã được mã hóa lại ngay |
-| Rotate credential | Credential của tài khoản đích được thay | Phiên đăng nhập hoặc token đã cấp đều bị chấm dứt |
+| Rotate key material of a KMS key | New cryptographic material under the existing key resource | All old ciphertext has been rewritten |
+| Migrate to another KMS key | The protecting key resource changes | Old data and backups no longer need the previous key |
+| Rewrap | Key wrapping layer is changed per supported mechanism | Plaintext secrets changed or DEKs changed |
+| Rotate DEK | Data encryption key is changed | All historical data was immediately re-encrypted |
+| Rotate credential | Target account credential is changed | Issued login sessions or tokens have been terminated |
 
-Với AWS KMS, xoay vật liệu khóa không tự xoay data key và không tự mã hóa lại dữ liệu. KMS vẫn chọn vật liệu phù hợp để giải mã ciphertext cũ thuộc tài nguyên khóa đó. [Nguồn: Rotate AWS KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html).
+With AWS KMS, rotating key material does not automatically rotate data keys and does not automatically re-encrypt data. KMS continues selecting the appropriate material to decrypt old ciphertext belonging to that key resource. [Source: Rotate AWS KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html).
 
-### 9.2. Quy trình chuyển sang khóa mới đề xuất
+### 9.2. Recommended procedure to migrate to a new key
 
-Ví dụ này là khung lập kế hoạch, không thay thế quy trình migration của sản phẩm:
+This example is a planning framework and does not replace product migration procedures:
 
-1. **Kiểm kê phụ thuộc:** xác định dữ liệu hiện hành, snapshot, bản sao DR và cấu hình còn tham chiếu khóa cũ.
-2. **Chuẩn bị khóa mới:** owner rõ ràng; runtime có quyền cần thiết; quản trị vòng đời đi qua change control.
-3. **Thử phục hồi trên lab:** dùng dữ liệu giả lập để kiểm tra cả trạng thái trước và sau chuyển đổi.
-4. **Đặt điều kiện dừng:** tỷ lệ lỗi mở khóa, lỗi đọc secret cũ, lỗi ghi secret mới hoặc node không tham gia được cụm.
-5. **Thực hiện theo tài liệu sản phẩm:** không tự sửa key ID trong storage hoặc chỉnh ciphertext bằng công cụ riêng.
-6. **Xác minh phạm vi:** đọc được dữ liệu cũ, ghi và đọc dữ liệu mới, khởi động được node thử nghiệm, phục hồi được backup thuộc các mốc cần giữ.
-7. **Giữ khả năng dùng khóa cũ:** cho tới khi có bằng chứng toàn bộ phụ thuộc cần duy trì đã được xử lý.
-8. **Đóng change:** lưu kết quả, người thực hiện, phê duyệt và các ngoại lệ còn tồn tại.
+1. **Inventory dependencies:** identify active data, snapshots, DR replicas, and configurations still referencing the old key.
+2. **Prepare the new key:** clear owner; runtime has required permissions; lifecycle management goes through change control.
+3. **Test recovery in lab:** use dummy data to test both pre- and post-migration states.
+4. **Set stop conditions:** unwrap error rate, failure reading old secrets, failure writing new secrets, or nodes failing to join the cluster.
+5. **Execute per product documentation:** do not manually edit key IDs in storage or modify ciphertext with custom tools.
+6. **Verify scope:** old data readable, new data writable and readable, test node starts up, and backups across required retention points restore properly.
+7. **Retain usability of the old key:** until there is evidence all dependencies requiring maintenance have been handled.
+8. **Close change:** record results, executor, approvals, and remaining exceptions.
 
-AWS KMS có API `ReEncrypt` cho ciphertext tương thích với KMS; API này không phải công cụ chung để sửa định dạng storage của mọi vault. Chỉ dùng nó trong luồng được connector hoặc nhà cung cấp hỗ trợ. [Nguồn: ReEncrypt](https://docs.aws.amazon.com/kms/latest/APIReference/API_ReEncrypt.html).
+AWS KMS provides the `ReEncrypt` API for KMS-compatible ciphertext; this API is not a generic tool to rewrite arbitrary vault storage formats. Use it only in flows supported by the connector or vendor. [Source: ReEncrypt](https://docs.aws.amazon.com/kms/latest/APIReference/API_ReEncrypt.html).
 
-### 9.3. Vì sao đổi alias chưa đủ?
+### 9.3. Why changing an alias is not enough
 
-Alias là tên tham chiếu, không phải bằng chứng rằng mọi dữ liệu cũ đã được chuyển sang khóa mới. Một hệ thống có thể dùng alias cho ghi mới nhưng vẫn cần khóa cũ để đọc dữ liệu trước đó.
+An alias is a reference name, not evidence that all old data has migrated to a new key. A system may use the alias for new writes while still needing the old key to read prior data.
 
-Vì vậy, tiêu chí hoàn thành phải dựa trên khả năng đọc và phục hồi dữ liệu thuộc phạm vi yêu cầu. Chỉ chụp ảnh alias đang trỏ tới khóa mới không đáp ứng tiêu chí đó.
+Therefore, completion criteria must be based on the ability to read and restore data within the required scope. Merely taking a screenshot showing the alias pointing to the new key does not satisfy that criterion.
 
-## 10. Tính sẵn sàng và khôi phục sau thảm họa
+## 10. Availability and disaster recovery
 
-### 10.1. Nhiều node vault không loại bỏ phụ thuộc KMS
+### 10.1. Multiple vault nodes do not eliminate KMS dependency
 
-Ba node vault cùng phụ thuộc một đường identity, một endpoint hoặc một khóa bị vô hiệu hóa vẫn có thể chịu lỗi chung. Đánh giá khả dụng phải bao gồm chuỗi phụ thuộc:
+Three vault nodes sharing a single identity path, a single endpoint, or a disabled key can still suffer a common-mode failure. Availability assessments must cover the dependency chain:
 
 ```text
 Vault node
-  → Cấp identity cho workload
+  → Workload identity issuance
   → DNS / network / TLS / endpoint policy
-  → KMS và quyền dùng đúng khóa
+  → KMS and permission to use the right key
   → Storage / key metadata
-  → Khả năng mở và phục vụ vault
+  → Ability to unseal and serve vault requests
 ```
 
-Thử nghiệm nên tách các tình huống: mất một node, mất đường tới KMS, runtime identity hết hiệu lực, thay policy sai và phục hồi ở môi trường DR. Không dùng kết quả “cụm vẫn trả health check” để suy ra mọi chức năng đã hoạt động.
+Testing should separate scenarios: losing one node, losing the path to KMS, runtime identity expiration, misconfigured policy changes, and restoring in a DR environment. Do not use "cluster still passes health checks" to infer all functions remain operational.
 
-### 10.2. Backup cần cả dữ liệu lẫn khả năng dùng khóa
+### 10.2. Backups require both data and key usability
 
-Một gói phục hồi thực tế cần xác định:
+A realistic recovery package must identify:
 
-- Snapshot hoặc backup của đúng thời điểm và đúng cụm.
-- Cấu hình và metadata cần để nhận diện khóa.
-- Identity có thể được cấp tại nơi phục hồi.
-- Quyền dùng các khóa mà backup còn phụ thuộc.
-- Kết nối tới dịch vụ khóa, storage và các dependency liên quan.
-- Quy trình khôi phục, chủ sở hữu và người có quyền phê duyệt.
+- Snapshots or backups of the exact point in time and exact cluster.
+- Configuration and metadata needed to identify keys.
+- Identity issuable at the recovery site.
+- Permissions to use the keys that backups still depend on.
+- Connectivity to the key service, storage, and related dependencies.
+- Recovery procedure, owners, and authorized approvers.
 
-Với HashiCorp Vault auto-unseal, recovery key shares không thay thế khả năng giải mã của cơ chế seal. Nếu khóa KMS cần thiết bị mất vĩnh viễn, giữ recovery shares và snapshot cũng không đủ để khôi phục cụm theo cơ chế đó. [Nguồn: Seal/Unseal và recovery keys](https://developer.hashicorp.com/vault/docs/concepts/seal).
+With HashiCorp Vault auto-unseal, recovery key shares do not replace the decryption capability of the seal mechanism. If the required KMS key is permanently lost, holding recovery shares and snapshots is still insufficient to restore the cluster under that mechanism. [Source: Seal/Unseal and recovery keys](https://developer.hashicorp.com/vault/docs/concepts/seal).
 
-Từ giới hạn trên, thiết kế đề xuất là tách lưu trữ backup, quản trị khóa và quyền xóa khóa; đồng thời diễn tập phục hồi có kiểm chứng. Không hứa khả năng DR chỉ vì dữ liệu đã được sao chép sang một region khác.
+Given this limitation, the recommended design separates backup storage, key administration, and key deletion permissions, coupled with verified recovery drills. Do not promise DR capability merely because data has been replicated to another region.
 
-### 10.3. Không dùng xóa khóa làm thao tác thu hồi thông thường
+### 10.3. Do not use key deletion as a routine revocation action
 
-AWS KMS cho phép đặt lịch xóa customer managed key với thời gian chờ. Khóa ở trạng thái chờ xóa không dùng được cho phép toán mật mã; sau khi xóa, việc mất khóa có thể làm dữ liệu phụ thuộc không phục hồi được. [Nguồn: Delete an AWS KMS key](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
+AWS KMS allows scheduling deletion of a customer managed key with a waiting period. A key pending deletion cannot be used for cryptographic operations; once deleted, loss of the key can render dependent data unrecoverable. [Source: Delete an AWS KMS key](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
 
-Trong PAM, thu hồi một người dùng nên bắt đầu ở identity, policy, phiên và credential thuộc phạm vi sự cố. Tác động lên khóa bảo vệ toàn vault là quyết định khác, cần hiểu phạm vi gián đoạn và phụ thuộc backup.
+In PAM, revoking a user should start with identities, policies, sessions, and credentials within the incident scope. Affecting the key protecting the entire vault is a different decision, requiring understanding of disruption scope and backup dependencies.
 
-## 11. Xử lý sự cố theo đúng lớp kiểm soát
+## 11. Troubleshooting by control layer
 
-| Biểu hiện | Hướng kiểm tra | Điều cần tránh |
+| Symptom | Direction to inspect | What to avoid |
 | --- | --- | --- |
-| Node mới không auto-unseal | Principal, key ARN, trạng thái khóa, quyền KMS và đường kết nối | Khởi động lại toàn bộ các node còn phục vụ được |
-| `AccessDenied` khi gọi KMS | Identity thực tế, key policy, IAM policy, deny và grant liên quan | Mở toàn bộ `kms:*` trên mọi khóa |
-| Timeout hoặc throttling | Endpoint, DNS, tải gọi, retry và giới hạn đang áp dụng | Retry không giới hạn gây tăng tải dây chuyền |
-| Chỉ dữ liệu cũ không đọc được | Khóa cũ, metadata và kết quả migration | Xóa khóa cũ vì đã đổi alias |
-| Credential đã checkout vẫn dùng được sau khi thu hồi quyền vault | Trạng thái credential, phiên và chính sách ở hệ thống đích | Cho rằng chặn KMS sẽ thu hồi secret đã phát ra |
-| Restore có storage nhưng vault không mở | Seal dependency, identity DR, metadata và khóa mà backup cần | Khởi tạo cụm mới để thay thế dữ liệu phục hồi một cách tùy tiện |
+| New node fails to auto-unseal | Principal, key ARN, key state, KMS permissions, and network path | Restarting all remaining healthy nodes |
+| `AccessDenied` calling KMS | Effective identity, key policy, IAM policy, denies, and related grants | Opening `kms:*` across all keys |
+| Timeouts or throttling | Endpoint, DNS, call load, retries, and applied limits | Unbounded retries causing cascading load |
+| Only old data unreadable | Old keys, metadata, and migration results | Deleting old keys just because the alias changed |
+| Checked-out credential still works after revoking vault access | Credential state, sessions, and policies on the target system | Assuming blocking KMS revokes already-issued secrets |
+| Storage restored but vault fails to unseal | Seal dependencies, DR identity, metadata, and keys required by backup | Arbitrarily initializing a new cluster to replace recovered data |
 
-### 11.1. Ví dụ sự cố runtime role bị lạm dụng
+### 11.1. Example incident: abused runtime role
 
-Giả sử điều tra phát hiện một workload ngoài vault có thể assume runtime role. Phạm vi ứng phó đề xuất gồm:
+Suppose an investigation discovers a workload outside the vault can assume the runtime role. Recommended response scope includes:
 
-1. Xác định đường trust bị lạm dụng và ngăn việc nhận thêm identity trái phép.
-2. Thu thập log sử dụng role, thay đổi policy và phép toán KMS trong khoảng nghi vấn.
-3. Kiểm tra workload đó có đọc được storage, backup, bộ nhớ hay API vault không.
-4. Xác định secret nào có khả năng bị lộ và thay credential ở hệ thống đích theo mức ưu tiên.
-5. Xem xét thu hồi phiên và token còn tồn tại bằng cơ chế của hệ thống liên quan.
-6. Khôi phục quyền runtime hợp lệ và kiểm thử trước khi tái đưa dịch vụ vào đầy đủ.
+1. Identify the abused trust path and prevent further unauthorized identity assumption.
+2. Collect role usage logs, policy changes, and KMS operations during the suspected window.
+3. Check whether that workload could read storage, backups, memory, or vault APIs.
+4. Identify potentially exposed secrets and rotate target credentials by priority.
+5. Consider revoking existing sessions and tokens via mechanisms of the relevant systems.
+6. Restore valid runtime permissions and test before returning the service to full operation.
 
-Không phải mọi lời gọi KMS đáng ngờ đều chứng minh secret đã bị lấy. Ngược lại, không có lời gọi mới cũng chưa chứng minh an toàn nếu attacker đã có dữ liệu plaintext hoặc khóa cache trước đó. Kết luận phải dựa trên chuỗi bằng chứng.
+Not every suspicious KMS call proves a secret was exfiltrated. Conversely, the absence of new calls does not prove safety if an attacker already obtained plaintext data or cached keys earlier. Conclusions must rely on the chain of evidence.
 
-## 12. Audit: liên kết quyền truy cập với phép toán mật mã
+## 12. Audit: linking access permissions with cryptographic operations
 
-Thiết kế bằng chứng nên trả lời được ba nhóm câu hỏi:
+The evidence design should answer three sets of questions:
 
-1. **PAM:** ai yêu cầu quyền, được duyệt phạm vi nào, trong bao lâu, bằng ticket nào?
-2. **Vault:** identity nào đọc hoặc sử dụng secret nào, qua đường nào, kết quả gì?
-3. **KMS và hạ tầng:** principal nào dùng khóa nào, thay policy nào, từ deployment nào?
+1. **PAM:** who requested access, for what approved scope, for how long, under which ticket?
+2. **Vault:** which identity read or used which secret, via which path, with what outcome?
+3. **KMS and infrastructure:** which principal used which key, changed which policy, from which deployment?
 
-AWS KMS tích hợp CloudTrail để ghi các hoạt động quản trị và mật mã. Cần kiểm tra cấu hình lưu log vì một trail có thể loại trừ sự kiện KMS; một số trường nhạy cảm như plaintext và kết quả mật mã không được ghi vào event. [Nguồn: Logging AWS KMS API calls with AWS CloudTrail](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html).
+AWS KMS integrates with CloudTrail to log administrative and cryptographic operations. Check log retention settings because a trail can exclude KMS events; sensitive fields such as plaintext and cryptographic outputs are not logged in events. [Source: Logging AWS KMS API calls with AWS CloudTrail](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html).
 
-### 12.1. Mẫu liên kết bằng chứng
+### 12.1. Evidence correlation template
 
 ```text
-Change hoặc ticket: CHG-TRAINING-104
-Yêu cầu PAM: req-7f2a
+Change or ticket: CHG-TRAINING-104
+PAM request: req-7f2a
 Secret reference: pam/training/db-maintenance
-Vault node hoặc cluster: vault-training-a
+Vault node or cluster: vault-training-a
 Runtime role: pam-vault-training-runtime
-KMS key ARN: khóa training được phê duyệt
-Khoảng thời gian: từ bắt đầu đến kết thúc thao tác, theo UTC
-Kết quả: được phép / từ chối / lỗi dependency
+KMS key ARN: approved training key
+Time window: operation start to end, in UTC
+Result: allowed / denied / dependency failure
 ```
 
-Các giá trị trên chỉ là metadata minh họa. Không lưu plaintext credential, DEK hoặc recovery shares vào ticket để chứng minh thao tác đã thành công.
+The values above are illustrative metadata only. Do not store plaintext credentials, DEKs, or recovery shares in tickets to prove an operation succeeded.
 
-Việc đối chiếu không nhất thiết theo tỷ lệ một-một: một lần unseal có thể phục vụ nhiều lần đọc secret. Cần ghi rõ mô hình tích hợp và khoảng thời gian liên quan để tránh gán một KMS event cho người dùng cuối chỉ dựa trên thời điểm gần nhau.
+Correlation is not necessarily one-to-one: a single unseal can serve many secret reads. Document the integration model and relevant time windows to avoid attributing a KMS event to an end user based solely on close timestamps.
 
-### 12.2. Tín hiệu vận hành đề xuất
+### 12.2. Recommended operational signals
 
-- Tăng đột biến lỗi KMS theo principal, key ARN và mã lỗi.
-- Thay key policy, trust policy, grant hoặc alias ngoài cửa sổ change.
-- Khóa bị disable hoặc lên lịch xóa.
-- Node không mở được sau rollout.
-- Tăng độ trễ cấp secret khi đường xử lý có phụ thuộc KMS.
-- Backup hoặc diễn tập restore không đạt mục tiêu thời gian phục hồi.
-- Audit pipeline bị gián đoạn hoặc thay cấu hình lưu sự kiện.
+- Spikes in KMS errors by principal, key ARN, and error code.
+- Changes to key policies, trust policies, grants, or aliases outside change windows.
+- Keys disabled or scheduled for deletion.
+- Nodes failing to unseal after rollout.
+- Increased secret issuance latency when processing paths depend on KMS.
+- Backups or restore drills failing recovery time objectives.
+- Audit pipeline interruptions or changes to event logging configuration.
 
-Ngưỡng phải được xây từ baseline của từng môi trường. Tỷ lệ gọi KMS cao có thể là dấu hiệu workload khởi động lại liên tục, thay vì nhiều người đang đọc secret.
+Thresholds must be built from each environment's baseline. High KMS call rates may indicate a workload restarting repeatedly, rather than many humans reading secrets.
 
-## 13. Bài thực hành thiết kế và kiểm chứng trong lab
+## 13. Design and verification lab exercise
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một nhóm vận hành cần bảo vệ vault chứa credential bảo trì của các máy chủ lab. Nhóm muốn dùng một KMS key riêng cho môi trường training, runtime identity ngắn hạn và phê duyệt JIT cho mọi thay đổi quản trị khóa.
+An operations team needs to protect a vault containing maintenance credentials for lab servers. The team wants a dedicated KMS key for the training environment, a short-lived runtime identity, and JIT approval for all key administration changes.
 
-Dữ liệu thực hành là secret giả, không đăng nhập được vào hạ tầng thật. Các thao tác gây gián đoạn chỉ thực hiện trên cụm lab có thể phục hồi. Bài thực hành không yêu cầu hiển thị secret hoặc tạo tài khoản quản trị trên hệ thống production.
+Practice data consists of dummy secrets that cannot log in to real infrastructure. Disruptive actions are performed only on a recoverable lab cluster. The lab does not require displaying secrets or creating admin accounts on production systems.
 
-### 13.2. Các bước
+### 13.2. Steps
 
-1. Vẽ ranh giới giữa PAM policy, vault, storage, runtime identity, KMS và hệ thống đích.
-2. Chọn cơ chế tích hợp và ghi rõ khóa KMS bảo vệ đối tượng nào.
-3. Lập ma trận quyền của runtime, quản trị PAM, quản trị khóa, nền tảng và kiểm toán.
-4. Xác nhận đường cấp identity hoạt động khi vault chưa mở.
-5. Kiểm tra key metadata và quyền hiệu lực theo cấu hình connector.
-6. Mở vault theo quy trình lab; ghi và đọc một secret giả qua policy cho phép.
-7. Chạy yêu cầu từ một identity không thuộc phạm vi; xác nhận bị từ chối ở lớp dự kiến.
-8. Thử khởi động lại một node lab theo quy trình sản phẩm; xác nhận cơ chế mở khóa và khả năng phục vụ.
-9. Mô phỏng mất đường KMS trên phạm vi đã cô lập; ghi tác động lên node đang chạy và node mới mở.
-10. Khôi phục kết nối và xác minh phục hồi mà không mở rộng quyền runtime.
-11. Thực hiện diễn tập restore từ bản backup được chọn và kiểm chứng dữ liệu giả còn đọc được.
-12. Lưu bằng chứng đã loại bỏ secret và đóng quyền JIT sau bài thực hành.
+1. Draw boundaries among PAM policy, vault, storage, runtime identity, KMS, and target systems.
+2. Select the integration mechanism and specify which objects the KMS key protects.
+3. Create a permission matrix for runtime, PAM admin, key admin, platform, and audit roles.
+4. Confirm the identity issuance path works while the vault is sealed.
+5. Check key metadata and effective permissions per connector configuration.
+6. Unseal the vault per lab procedure; write and read a dummy secret via an allowed policy.
+7. Send a request from an out-of-scope identity; confirm rejection at the expected layer.
+8. Restart a lab node per product procedure; verify the unseal mechanism and service availability.
+9. Simulate losing the KMS path in an isolated scope; record impacts on running nodes and newly started nodes.
+10. Restore connectivity and verify recovery without expanding runtime permissions.
+11. Perform a restore drill from a selected backup and verify dummy data remains readable.
+12. Save evidence with secrets removed and close JIT access after the lab.
 
-### 13.3. Tiêu chí nghiệm thu
+### 13.3. Acceptance criteria
 
-| Tiêu chí | Bằng chứng cần thu |
+| Criterion | Evidence to collect |
 | --- | --- |
-| Runtime dùng đúng khóa | Metadata khóa và principal thực tế |
-| Identity ngoài phạm vi bị từ chối | Kết quả phép thử âm và log tương ứng |
-| Không có phụ thuộc vòng tròn | Sơ đồ bootstrap và kết quả khởi động |
-| Thay đổi có thể kiểm toán | Change, phê duyệt, log và người thực hiện |
-| Hiểu tác động khi mất KMS | Bảng quan sát theo trạng thái node và nghiệp vụ |
-| Backup thực sự phục hồi được | Mốc backup, dependency cần thiết và kết quả đọc dữ liệu giả |
-| Credential không bị đưa vào bằng chứng | Kiểm tra artifact thực hành chỉ chứa metadata cần thiết |
+| Runtime uses the right key | Key metadata and actual principal |
+| Out-of-scope identity denied | Negative test results and corresponding logs |
+| No circular dependency | Bootstrap diagram and startup results |
+| Auditable changes | Change record, approvals, logs, and executor |
+| Understand KMS loss impact | Observation table across node states and workflows |
+| Backup genuinely restorable | Backup timestamp, required dependencies, and dummy data read results |
+| Credentials excluded from evidence | Verify lab artifacts contain only necessary metadata |
 
-Không đánh dấu đạt chỉ vì cấu hình chứa đúng key ARN. Kết quả cần chứng minh cả đường hợp lệ lẫn các đường phải bị từ chối.
+Do not mark as passing simply because configuration contains the right key ARN. Results must prove both valid paths and paths that must be denied.
 
-## 14. Tình huống phân tích: có backup nhưng không mở được vault
+## 14. Analysis scenario: having a backup but failing to open the vault
 
-Một nhóm đã chuyển vault từ khóa A sang khóa B. Dữ liệu mới hoạt động bình thường nên họ kết luận khóa A không còn cần thiết. Sáu tháng sau, cần phục hồi snapshot được tạo trước khi chuyển đổi, nhưng khóa A không còn sử dụng được.
+A team migrated a vault from key A to key B. New data functioned normally, so they concluded key A was no longer needed. Six months later, they needed to restore a snapshot created before the migration, but key A was no longer usable.
 
-Phân tích theo từng lớp:
+Layer-by-layer analysis:
 
-- **Dữ liệu:** snapshot cũ có thể vẫn mang khóa hoặc metadata phụ thuộc A.
-- **Identity:** runtime ở nơi phục hồi có thể chỉ được phép dùng B.
-- **Vòng đời khóa:** việc giữ B không tự phục hồi được chức năng của A.
-- **Bằng chứng:** đọc thành công dữ liệu mới sau change chỉ xác minh một phần phạm vi.
+- **Data:** the old snapshot may still carry keys or metadata dependent on A.
+- **Identity:** runtime at the restore location may only be permitted to use B.
+- **Key lifecycle:** keeping B does not restore the function of A.
+- **Evidence:** successfully reading new data after the change only verified part of the scope.
 
-Biện pháp thiết kế rút ra là theo dõi phụ thuộc khóa của các thế hệ backup và đưa restore lịch sử vào tiêu chí hoàn thành migration. Nếu cần chấm dứt phụ thuộc A, phải có quy trình xử lý những bản backup đó được sản phẩm hỗ trợ, hoặc thay đổi phạm vi lưu giữ theo quyết định đã được phê duyệt. Không giả định có thể chỉnh key ID trong snapshot để biến nó thành dữ liệu được bảo vệ bởi B.
+The design lesson is to track key dependencies across backup generations and include historical restore in migration completion criteria. If dependency on A must end, there must be a product-supported process to handle those backups, or retention scope must be altered under an approved decision. Do not assume you can edit a key ID inside a snapshot to turn it into data protected by B.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- PAM kiểm soát việc sử dụng quyền đặc biệt; vault quản lý secret; KMS bảo vệ khóa và thực hiện phép toán được cấp quyền.
-- Bảo vệ bằng KMS cần đi cùng kiểm soát runtime identity, quyền triển khai và quyền quản trị nền tảng.
-- Xoay credential, xoay DEK và xoay KEK là những thao tác có mục tiêu khác nhau.
-- Thu hồi quyền dùng KMS không tự xóa secret đã phát ra, khóa trong bộ nhớ hoặc phiên đang tồn tại ở hệ thống đích.
-- Tích hợp chỉ hoàn chỉnh khi đã kiểm chứng quyền tối thiểu, đường bootstrap, xử lý mất dependency, phục hồi backup và bằng chứng kiểm toán.
+- PAM controls the use of special privileges; the vault manages secrets; KMS protects keys and performs authorized cryptographic operations.
+- KMS protection must be paired with controls on runtime identity, deployment permissions, and platform administration.
+- Rotating credentials, rotating DEKs, and rotating KEKs are operations with different objectives.
+- Revoking KMS access permissions does not automatically delete issued secrets, keys in memory, or active sessions on target systems.
+- Integration is complete only after verifying least privilege, bootstrap paths, dependency-loss handling, backup recovery, and audit evidence.

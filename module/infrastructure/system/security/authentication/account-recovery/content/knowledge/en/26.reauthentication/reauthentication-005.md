@@ -1,75 +1,75 @@
 # Reauthentication retry
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong chương **Reauthentication** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài này trình bày cách cho phép người dùng **thử xác thực lại có kiểm soát** khi họ nhập sai bằng chứng, gặp gián đoạn kỹ thuật hoặc không còn sử dụng được một phương thức xác thực.
+In the **Reauthentication** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson presents how to let users perform **controlled reauthentication retries** when they enter wrong evidence, encounter technical disruptions, or can no longer use an authentication method.
 
-Phạm vi module là thiết kế khôi phục tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, kết hợp đánh giá rủi ro, token dùng một lần, xác minh danh tính, chống lạm dụng và kiểm soát session. Retry là một điểm nối quan trọng: quá dễ thử lại tạo điều kiện chiếm đoạt tài khoản; khóa quá rộng lại biến cơ chế bảo vệ thành công cụ gây từ chối dịch vụ cho chủ tài khoản.
+The module scope covers designing account recovery when losing a password, MFA, passkey, or authentication device, combining risk evaluation, single-use tokens, identity verification, abuse prevention, and session control. Retries are a critical junction: making retries too easy facilitates account takeover; locking too broadly turns protection into a denial-of-service tool against the account owner.
 
-Ví dụ xuyên suốt: một người dùng đang đăng nhập muốn thay MFA sau khi mất điện thoại. Session hiện tại cho phép xem thông tin cơ bản, nhưng thao tác thay MFA yêu cầu bằng chứng xác thực mới từ phương thức còn hợp lệ. Người dùng có thể nhập nhầm mã dự phòng, hủy hộp thoại passkey hoặc gặp lỗi mạng sau khi gửi bằng chứng. Các tình huống ấy cần cách xử lý khác nhau.
+Running example: a signed-in user wants to replace MFA after losing their phone. The current session allows viewing basic information, yet replacing MFA requires fresh authentication evidence from a still-valid method. The user might mistype a backup code, cancel a passkey prompt, or hit a network error after submitting evidence. Each situation needs different handling.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân loại lỗi để quyết định có thử lại, chờ, đổi phương thức hay đi vào khôi phục tài khoản.
-- Thiết kế ngân sách thử, cooldown và trạng thái challenge phía server.
-- Xử lý request trùng, replay và cạnh tranh giữa nhiều request.
-- Bảo đảm retry không tự nâng quyền session hoặc làm yếu yêu cầu xác thực.
+- Classify errors to decide whether to retry, wait, switch methods, or enter account recovery.
+- Design server-side retry budgets, cooldowns, and challenge states.
+- Handle duplicate requests, replays, and races across concurrent requests.
+- Ensure retries do not self-elevate session permissions or weaken authentication requirements.
 
-**Reauthentication** là xác thực lại trong một ngữ cảnh đã có danh tính hoặc session được xác lập. **Account recovery** là quy trình khôi phục khả năng truy cập khi các cách xác thực cần thiết không còn dùng được. Việc người dùng bấm “Tôi mất thiết bị” chỉ bắt đầu một quy trình khác; nó chưa chứng minh danh tính.
+**Reauthentication** is authenticating again within an established identity or session context. **Account recovery** is the workflow for restoring access when required authentication methods can no longer be used. Clicking "I lost my device" only starts another workflow; it does not yet prove identity.
 
-## 2. Hai loại retry cần phân biệt
+## 2. Two types of retry to distinguish
 
-### 2.1. Thử một bằng chứng xác thực mới
+### 2.1. Trying new authentication evidence
 
-Người dùng nhập lại mật khẩu, nhập một OTP khác hoặc thực hiện một lần xác thực passkey mới. Đây là một cơ hội xác minh mới. Server phải áp dụng chính sách nhận request và ngân sách thử trước khi cho phép xử lý bằng chứng.
+The user re-enters a password, enters a different OTP, or performs a new passkey authentication. This is a new verification opportunity. The server must enforce request admission policy and attempt budgets before processing the evidence.
 
-Chỉ kết quả xác minh đáng tin cậy từ verifier mới quyết định một lần xác thực có thành công hoặc thất bại. Thông báo do trình duyệt gửi lên như `userCancelled=true` không đủ để server phân loại một request chứa bằng chứng sai thành “không tính lượt”.
+Only a trusted verification outcome from the verifier determines whether an authentication attempt succeeded or failed. Browser-sent notices such as `userCancelled=true` are insufficient for the server to classify a request containing bad evidence as "not counted".
 
-### 2.2. Gửi lại cùng một request vì chưa nhận được kết quả
+### 2.2. Resending the same request because the outcome was not received
 
-Client gửi bằng chứng, server xử lý xong nhưng kết nối bị ngắt trước khi phản hồi tới trình duyệt. Client chưa biết kết quả nên gửi lại **cùng định danh request và cùng nội dung**.
+The client sends evidence, the server finishes processing, yet the connection drops before the response reaches the browser. The client does not know the outcome, so it resends **with the same request identifier and same payload**.
 
-Đây là vấn đề idempotency: hệ thống cần trả lại kết quả đã ghi nhận, thay vì xác minh và trừ thêm lượt. Đồng thời, nó không được chấp nhận bằng chứng đã dùng cho một thao tác mới.
+This is an idempotency problem: the system should return the recorded outcome rather than re-verifying and deducting another attempt. At the same time, it must not accept already-used evidence for a new operation.
 
-| Tình huống | Bản chất | Hướng xử lý |
+| Situation | Nature | Handling direction |
 | --- | --- | --- |
-| Nhập mật khẩu khác sau khi nhập sai | Lần thử xác thực mới | Kiểm tra ngân sách rồi xác minh |
-| Gửi lại cùng request sau timeout mạng | Truy vấn hoặc tiếp tục cùng lần xử lý | Tra kết quả theo định danh, không tính hai lần |
-| Xin challenge mới sau khi challenge hết hạn | Bắt đầu một ceremony mới | Giữ các giới hạn có phạm vi rộng hơn challenge |
-| Bấm gửi lại mã qua kênh nhận | Yêu cầu phát hành hoặc phân phối mã | Áp dụng giới hạn gửi riêng |
-| Hủy hộp thoại passkey, chưa gửi assertion | Tương tác phía client chưa hoàn tất | Có thể cho mở lại có kiểm soát |
-| Dùng lại một OTP đã tiêu thụ bằng request mới | Replay | Từ chối; không coi là request trùng hợp lệ |
+| Entering a different password after a mistake | New authentication attempt | Check budget then verify |
+| Resending the same request after network timeout | Querying or resuming the same processing run | Look up outcome by identifier; do not double-count |
+| Requesting a new challenge after challenge expiration | Starting a new ceremony | Preserve limits broader in scope than the challenge |
+| Clicking resend code via delivery channel | Requesting code issuance or delivery | Apply separate send limits |
+| Cancelling passkey dialog before sending assertion | Incomplete client-side interaction | May allow controlled reopening |
+| Reusing an already-consumed OTP in a new request | Replay | Reject; do not treat as a valid duplicate request |
 
-Không cài vòng lặp tự gửi lại mật khẩu hoặc OTP mỗi khi gặp lỗi. Sau lỗi mạng, ưu tiên đọc trạng thái request hoặc dùng lại đúng khóa idempotency. Một bằng chứng mới cần định danh request mới.
+Do not implement an automatic loop that resends passwords or OTPs on every error. After a network error, prefer reading request status or reusing the exact idempotency key. New evidence needs a new request identifier.
 
-## 3. Những điều phải luôn đúng
+## 3. Invariants that must always hold
 
-Trong thiết kế minh họa của bài, các bất biến sau được áp dụng xuyên suốt:
+In this lesson's illustrative design, the following invariants apply throughout:
 
-1. **Thất bại không cấp quyền.** Sai mã, timeout, hủy thao tác và lỗi hạ tầng đều không làm tăng mức bảo đảm của session.
-2. **Server giữ trạng thái quyết định.** Đồng hồ đếm ngược hoặc nút bị vô hiệu hóa trên giao diện chỉ hỗ trợ trải nghiệm.
-3. **Không được cấp thêm ngân sách bằng cách đổi vỏ ngữ cảnh.** Đổi tab, session, challenge, IP hoặc chuyển phương thức không xóa giới hạn tương ứng trên tài khoản.
-4. **Bằng chứng được ràng buộc với đúng ngữ cảnh.** Thành công phải thuộc đúng tài khoản, mục đích và lần thực hiện còn hiệu lực.
-5. **Một kết quả chỉ được chốt một lần.** Request trùng không tạo thêm thất bại; bằng chứng thành công không tạo nhiều quyền thực hiện thao tác.
-6. **Bất định không biến thành thành công.** Khi không đọc được trạng thái quyết định hoặc chưa biết verifier đã hoàn tất hay chưa, giữ thao tác nhạy cảm ở trạng thái chưa được phép.
-7. **Hết khả năng xác thực thì chuyển quy trình.** Retry không tự biến thành quyền bỏ qua MFA hoặc quyền đăng ký yếu tố mới.
+1. **Failures grant no permissions.** Wrong codes, timeouts, cancellations, and infrastructure errors never raise session assurance.
+2. **The server holds authoritative state.** Countdown timers or disabled buttons in the UI only assist UX.
+3. **No extra budget is granted by changing context wrappers.** Switching tabs, sessions, challenges, IPs, or methods does not clear the corresponding account limits.
+4. **Evidence is bound to the exact context.** Success must belong to the right account, purpose, and still-valid execution run.
+5. **One outcome is finalized only once.** Duplicate requests do not create extra failures; successful evidence does not mint multiple execution permissions.
+6. **Uncertainty does not become success.** When decision state cannot be read or it is unknown whether the verifier completed, keep the sensitive action unauthorized.
+7. **When authentication options are exhausted, switch workflows.** Retries never turn into permission to skip MFA or enroll a new factor.
 
-Ví dụ: đạt giới hạn thử mã dự phòng không được dẫn đến một nút “Bỏ qua xác minh”. Hệ thống có thể đưa người dùng sang quy trình khôi phục với bằng chứng độc lập, thời gian chờ và kiểm soát phù hợp.
+For example: reaching the backup-code attempt limit must not lead to a "Skip verification" button. The system can route the user to a recovery workflow with independent evidence, wait periods, and appropriate controls.
 
-## 4. Mô hình dữ liệu tối thiểu
+## 4. Minimal data model
 
-Nên tách **ý định thực hiện thao tác**, **lần xác thực lại**, **challenge** và **request xác minh**.
+Separate **operation intent**, **reauthentication attempt**, **challenge**, and **verification request**.
 
-| Thành phần | Thông tin tiêu biểu | Vai trò |
+| Component | Typical fields | Role |
 | --- | --- | --- |
-| Operation intent | Tài khoản, loại thao tác, tham số quan trọng, thời hạn | Xác định người dùng đang xin quyền làm gì |
-| Reauthentication attempt | Attempt ID, intent ID, ngữ cảnh session, mức bảo đảm cần đạt, trạng thái | Quản lý một tiến trình xác thực lại |
-| Challenge | Challenge ID, phương thức, giá trị hoặc tham chiếu bảo mật, phiên bản, hạn dùng | Ràng buộc bằng chứng với một ceremony |
-| Verification request | Request ID, dấu kiểm nội dung, trạng thái đang xử lý hoặc kết quả | Hỗ trợ idempotency |
-| Retry budget | Phạm vi, số thất bại, số request đang xác minh, mốc mở lại | Kiểm soát số cơ hội thử |
-| Reauthentication grant | Grant ID, tài khoản, session, intent, mức bảo đảm, thời hạn, trạng thái dùng | Cho phép thực hiện đúng thao tác đã xác thực |
+| Operation intent | Account, operation type, key parameters, expiration | Defines what authority the user is requesting |
+| Reauthentication attempt | Attempt ID, intent ID, session context, required assurance level, state | Manages one reauthentication run |
+| Challenge | Challenge ID, method, security value or reference, version, expiration | Binds evidence to one ceremony |
+| Verification request | Request ID, payload checksum, in-progress state or outcome | Supports idempotency |
+| Retry budget | Scope, failure count, in-flight verifications, reopen timestamp | Controls trial opportunities |
+| Reauthentication grant | Grant ID, account, session, intent, assurance level, expiration, usage state | Permits executing the exact authenticated operation |
 
-Một attempt có thể chứa:
+An attempt may contain:
 
 ```text
 attemptId
@@ -87,222 +87,222 @@ authStateVersion
 riskPolicyVersion
 ```
 
-`logicalSessionId` là định danh nội bộ của session, không phải bản sao cookie bí mật. Nếu cookie được xoay sau thành công, server vẫn có thể xác định quan hệ giữa session trước và sau khi xoay.
+`logicalSessionId` is an internal session identifier, not a copy of the secret cookie. If the cookie is rotated after success, the server can still trace the relationship between pre-rotation and post-rotation sessions.
 
-`authStateVersion` thay đổi khi có sự kiện làm kết quả cũ không còn đáng tin, chẳng hạn thu hồi phương thức, khôi phục tài khoản hoặc vô hiệu hóa session. Tên và cách triển khai trường này tùy hệ thống; điều quan trọng là kết quả đang xử lý phải được đối chiếu lại trước khi chốt.
+`authStateVersion` changes whenever an event renders prior results untrustworthy, such as method revocation, account recovery, or session invalidation. Field names and implementations vary by system; what matters is rechecking in-flight results before finalizing.
 
-Với thao tác thay MFA, intent nên ràng buộc loại thay đổi và dữ liệu đích cần thiết. Nếu người dùng đổi từ “thêm thiết bị” sang “xóa mọi phương thức cũ”, server phải đánh giá lại yêu cầu. Một kết quả xác thực cho thao tác nhẹ hơn không tự cấp quyền cho thao tác có tác động lớn hơn.
+For MFA replacement, intent should bind change type and required target data. If the user switches from "add device" to "remove all old methods", the server must re-evaluate requirements. An authentication result for a lighter operation does not automatically authorize a higher-impact operation.
 
-## 5. Vòng đời và trạng thái
+## 5. Lifecycle and states
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Tạo attempt hợp lệ
-    PENDING --> VERIFYING: Giữ chỗ trong ngân sách
-    VERIFYING --> SUCCEEDED: Bằng chứng hợp lệ và ngữ cảnh còn hiệu lực
-    VERIFYING --> COOLDOWN: Bằng chứng sai, còn quyền thử
-    VERIFYING --> EXHAUSTED: Hết ngân sách của attempt
-    VERIFYING --> PENDING: Lỗi kỹ thuật đã được xác định an toàn
-    COOLDOWN --> PENDING: Đủ thời gian và còn ngân sách rộng hơn
-    PENDING --> EXPIRED: Hết hạn
-    COOLDOWN --> EXPIRED: Hết hạn
-    VERIFYING --> EXPIRED: Hết hạn trước khi chốt kết quả
-    PENDING --> CANCELLED: Người dùng hủy hoặc ngữ cảnh bị thu hồi
-    COOLDOWN --> CANCELLED: Người dùng hủy hoặc ngữ cảnh bị thu hồi
-    VERIFYING --> CANCELLED: Session hoặc ngữ cảnh bị thu hồi
+    [*] --> PENDING: Create valid attempt
+    PENDING --> VERIFYING: Reserve slot in budget
+    VERIFYING --> SUCCEEDED: Valid evidence and context still active
+    VERIFYING --> COOLDOWN: Wrong evidence, attempts remaining
+    VERIFYING --> EXHAUSTED: Attempt budget depleted
+    VERIFYING --> PENDING: Technical error safely identified
+    COOLDOWN --> PENDING: Wait elapsed and broader budgets remain
+    PENDING --> EXPIRED: Expired
+    COOLDOWN --> EXPIRED: Expired
+    VERIFYING --> EXPIRED: Expired before finalizing result
+    PENDING --> CANCELLED: User cancelled or context revoked
+    COOLDOWN --> CANCELLED: User cancelled or context revoked
+    VERIFYING --> CANCELLED: Session or context revoked
     SUCCEEDED --> [*]
     EXHAUSTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-Sơ đồ mô tả một attempt cho phép một request xác minh đang hoạt động tại một thời điểm. Một hệ thống cho phép song song cần giữ chỗ ngân sách cho từng request và ngăn nhiều kết quả cùng chốt thành công.
+The diagram depicts an attempt allowing one active verification request at a time. A system allowing concurrency must reserve budget per request and prevent multiple results from finalizing success together.
 
-- `COOLDOWN` chỉ là thời gian chờ. Hết thời gian chờ vẫn phải kiểm tra các giới hạn khác.
-- `EXHAUSTED` đóng attempt hiện tại. Attempt mới không xóa bộ đếm liên quan đến tài khoản hoặc authenticator.
-- `EXPIRED` là trạng thái kết thúc. Không kéo dài challenge chỉ vì người dùng bấm thử lại.
-- `CANCELLED` không xóa lịch sử thất bại hoặc dấu hiệu lạm dụng.
-- `SUCCEEDED` ghi nhận kết quả xác thực. Quyền thay MFA còn phải được kiểm tra và tiêu thụ ở endpoint thực hiện thao tác.
+- `COOLDOWN` is only a waiting period. After it ends, other limits must still be checked.
+- `EXHAUSTED` closes the current attempt. A new attempt does not clear account- or authenticator-level counters.
+- `EXPIRED` is a terminal state. Never extend a challenge just because the user clicked retry.
+- `CANCELLED` does not erase failure history or abuse signals.
+- `SUCCEEDED` records the authentication outcome. Authority to change MFA must still be checked and consumed at the action execution endpoint.
 
-Đối với request đang xác minh, mọi kết quả đến muộn phải bị chặn nếu attempt đã hết hạn, bị hủy hoặc có phiên bản ngữ cảnh không còn khớp.
+For in-flight verification requests, any late-arriving result must be blocked if the attempt expired, was cancelled, or has a mismatched context version.
 
-## 6. Ngân sách thử nhiều lớp
+## 6. Multi-layered retry budgets
 
-### 6.1. Vì sao một bộ đếm trên challenge chưa đủ?
+### 6.1. Why a counter on the challenge alone is not enough
 
-Giả sử mỗi challenge cho phép năm lần nhập mã. Nếu tạo challenge mới luôn nhận năm lượt mới, kẻ tấn công có thể đổi challenge liên tục để vượt giới hạn.
+Suppose each challenge allows five code entries. If creating a new challenge always grants five fresh tries, an attacker can cycle challenges continuously to bypass the limit.
 
-Tương tự, giới hạn theo IP bị né khi dùng nhiều IP; giới hạn theo session bị né khi mở nhiều session; giới hạn riêng từng phương thức có thể bị khai thác bằng cách thử lần lượt mọi phương thức.
+Similarly, IP limits are bypassed via multiple IPs; session limits are bypassed by opening multiple sessions; per-method limits can be exploited by trying each method in turn.
 
-Một mô hình thực tế cần phối hợp các phạm vi:
+A practical model must coordinate scopes:
 
-- **Challenge hoặc attempt:** giới hạn vòng tương tác hiện tại.
-- **Tài khoản và authenticator:** giới hạn thử cùng một yếu tố qua nhiều challenge và session.
-- **Tài khoản và nhóm thao tác nhạy cảm:** giới hạn tổng hợp khi chuyển phương thức hoặc tạo intent khác.
-- **Nguồn gửi:** IP, dải mạng, thiết bị hoặc dấu hiệu tự động hóa để giảm lưu lượng tấn công.
-- **Dịch vụ:** giới hạn công suất xác minh và chi phí gửi thông báo.
+- **Challenge or attempt:** limits the current interaction round.
+- **Account and authenticator:** limits guessing the same factor across multiple challenges and sessions.
+- **Account and sensitive operation group:** aggregate limits when switching methods or creating new intents.
+- **Source:** IP, network range, device, or automation signals to reduce attack traffic.
+- **Service:** limits verification capacity and notification delivery cost.
 
-Chỉ cho tiếp tục khi **tất cả** giới hạn liên quan còn cho phép. Không cộng các ngân sách thành một tổng số lượt được cấp.
+Proceed only when **all** relevant limits still permit it. Never sum budgets into a combined total of allowed tries.
 
-### 6.2. Cấu hình minh họa
+### 6.2. Illustrative configuration
 
-Bảng sau là một cấu hình giả định để giải thích cơ chế, cần điều chỉnh theo mô hình đe dọa và dữ liệu sử dụng. Các con số không phải ngưỡng áp dụng chung.
+The following table is a hypothetical configuration to explain the mechanism and must be tuned to threat models and usage data. Numbers are not universal thresholds.
 
-| Phạm vi | Chính sách minh họa | Khi chạm ngưỡng |
+| Scope | Illustrative policy | When threshold reached |
 | --- | --- | --- |
-| Một attempt nhập mã | Tối đa 5 kết quả sai | Đóng attempt |
-| Một tài khoản và authenticator | Tối đa 10 lần sai trong cửa sổ trượt 15 phút | Tạm ngừng xác minh yếu tố đó |
-| Một tài khoản và nhóm thao tác thay yếu tố | Tối đa 10 lần sai trong cửa sổ trượt 15 phút, gộp các phương thức | Chặn thử thêm cho nhóm thao tác |
-| Một tài khoản và authenticator | Chặn ở 30 thất bại liên tiếp | Vô hiệu hóa authenticator và yêu cầu quy trình khôi phục hoặc gắn lại phù hợp |
-| Một attempt gửi mã | Ít nhất 60 giây giữa hai lần gửi; thêm hạn mức theo tài khoản | Không phát sinh lần gửi mới |
-| Một attempt | Hạn tuyệt đối 5 phút | Bắt đầu lại ceremony nếu còn được phép |
-| Một grant cho thao tác | Có hiệu lực 2 phút và dùng một lần | Xác thực lại nếu chưa thực hiện |
+| Single code-entry attempt | Maximum 5 failed results | Close attempt |
+| Single account and authenticator | Maximum 10 failures in a 15-minute sliding window | Temporarily pause verifying that factor |
+| Single account and factor-change action group | Maximum 10 failures in a 15-minute sliding window, across methods | Block further tries for the action group |
+| Single account and authenticator | Block at 30 consecutive failures | Disable authenticator and require appropriate recovery or rebinding workflow |
+| Single code-delivery attempt | At least 60 seconds between sends; plus per-account quota | Do not generate new send |
+| Single attempt | 5-minute absolute lifetime | Restart ceremony if still permitted |
+| Single operation grant | Valid for 2 minutes and single-use | Reauthenticate if not yet executed |
 
-Cửa sổ trượt có thể hết hiệu lực theo thời gian. Bộ đếm **thất bại liên tiếp** có ngữ nghĩa khác: hết cooldown hoặc hết cửa sổ 15 phút không tự xóa nó. Khi authenticator đã bị vô hiệu hóa, tạo attempt mới cũng không làm nó hoạt động trở lại.
+Sliding windows can expire over time. A **consecutive failures** counter has different semantics: cooldown expiration or a 15-minute window expiration does not clear it automatically. Once an authenticator is disabled, creating a new attempt does not re-enable it.
 
-Trong phạm vi NIST SP 800-63B-4, mục 3.2.2 đặt trần mặc định 100 lần sai liên tiếp cho một authenticator trên một tài khoản khi cơ chế giới hạn này áp dụng; có thể đặt thấp hơn. Đây là giới hạn trên, không phải số lượt nên cấp cho mọi OTP. Mục 3.1.3.2 cũng quy định phát hành bí mật out-of-band mới không được đặt lại số thất bại. [Nguồn: NIST — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling).
+Within NIST SP 800-63B-4, section 3.2.2 sets a default ceiling of 100 consecutive failed attempts per authenticator on an account when this rate-limiting mechanism applies; it may be set lower. That is an upper bound, not the number of tries to grant for every OTP. Section 3.1.3.2 also specifies that issuing a new out-of-band secret must not reset the failure count. [Source: NIST — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling).
 
-Giới hạn PIN mở khóa authenticator cục bộ là một cơ chế riêng, do authenticator hoặc nền tảng thực thi. Không dùng bộ đếm retry trên server để suy ra người dùng còn bao nhiêu lần nhập PIN trên thiết bị.
+Local authenticator unlock PIN limits are a separate mechanism enforced by the authenticator or platform. Do not use server-side retry counters to infer how many device PIN tries the user has left.
 
-### 6.3. Khi nào được đặt lại bộ đếm?
+### 6.3. When may counters be reset?
 
-Đặt lại có chọn lọc sau thành công đủ mức bảo đảm đối với **chính authenticator đã được chứng minh**, theo chính sách áp dụng. Không dùng một thành công yếu hơn để xóa thất bại của phương thức mạnh hơn. Đây cũng là điểm được NIST đề cập tại mục 3.2.2. [Nguồn: NIST — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling).
+Reset selectively after a success at sufficient assurance for **the exact proven authenticator**, per applicable policy. Never use a weaker success to clear failures on a stronger method. This is also noted by NIST in section 3.2.2. [Source: NIST — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling).
 
-Trong mô hình minh họa, không xóa cửa sổ tổng hợp chống lạm dụng và dữ liệu phát hiện tấn công chỉ vì một lần xác thực thành công. Nếu không, kẻ đã biết một phương thức yếu có thể liên tục dùng nó để “rửa” lịch sử thử các phương thức khác.
+In this illustrative model, do not clear aggregate anti-abuse windows and attack-detection data just because of one successful authentication. Otherwise, someone who knows a weak method could repeatedly use it to "wash" attempt history on other methods.
 
-Không đặt lại ngân sách khi:
+Do not reset budgets when:
 
-- Reload trang, mở tab mới, xóa cookie hoặc đổi IP.
-- Tạo attempt, challenge hoặc intent mới.
-- Gửi lại mã, đổi ngôn ngữ hoặc chuyển kênh hỗ trợ.
-- Tự khai báo đã hủy hộp thoại hoặc tự khai báo lỗi mạng.
+- Reloading the page, opening a new tab, clearing cookies, or changing IP.
+- Creating a new attempt, challenge, or intent.
+- Resending a code, changing language, or switching support channels.
+- Client self-reports cancelling a dialog or self-reports a network error.
 
-## 7. Cooldown và backoff phía server
+## 7. Server-side cooldown and backoff
 
-Backoff làm tăng thời gian chờ giữa những lần thử sai. Một công thức minh họa:
+Backoff increases waiting time between failed attempts. An illustrative formula:
 
 ```text
-delay(n) = min(60 giây, 2 giây × 2^(n - 1))
+delay(n) = min(60 seconds, 2 seconds × 2^(n - 1))
 nextAllowedAt = serverNow + delay(n)
 ```
 
-Với `n` là số thất bại trong attempt, bốn lần sai đầu có thể tạo thời gian chờ 2, 4, 8 và 16 giây. Trong cấu hình năm lần sai, lần thứ năm đóng attempt thay vì hứa hẹn một lượt mới sau cooldown.
+With `n` as the number of failures in the attempt, the first four failures produce delays of 2, 4, 8, and 16 seconds. In a five-failure configuration, the fifth failure closes the attempt rather than promising another try after cooldown.
 
-Khi nhiều chính sách cùng áp dụng, thời điểm sớm nhất được thử lại là mốc muộn nhất của các hạn tạm chặn; nếu đã bị vô hiệu hóa thì không có mốc thử lại tự động.
+When multiple policies apply together, the earliest retry time is the latest of all temporary block deadlines; if already disabled, there is no automatic retry time.
 
-Server cần:
+The server must:
 
-- Dùng thời gian đáng tin cậy của hệ thống; không nhận `nextAllowedAt` từ client.
-- Kiểm tra lại thời hạn và ngân sách ở mỗi request.
-- Trả `Retry-After` phù hợp khi dùng HTTP 429.
-- Không tự ngủ một thread ứng dụng trong suốt thời gian cooldown.
-- Không kéo dài cooldown chỉ vì nhận nhiều bản sao của cùng request đã xử lý.
-- Giới hạn lưu lượng từ đầu để request bị chặn không tiếp tục gây tốn tài nguyên.
+- Use trusted system time; never accept `nextAllowedAt` from the client.
+- Recheck lifetimes and budgets on every request.
+- Return an appropriate `Retry-After` when using HTTP 429.
+- Never sleep an application thread for the duration of the cooldown.
+- Never extend cooldown merely because duplicate copies of an already-processed request arrive.
+- Rate-limit traffic early so blocked requests stop consuming resources.
 
-Client hiển thị thời gian chờ từ kết quả server. Nếu thêm jitter cho lịch gửi lại khi hạ tầng phục hồi, jitter chỉ trì hoãn thêm; nó không được làm request đến trước thời điểm server cho phép.
+The client displays wait times from server responses. If adding jitter to retry scheduling during infrastructure recovery, jitter only delays further; it must never cause requests to arrive before the server-permitted timestamp.
 
-Không tự mở lại hộp thoại passkey hoặc gửi push liên tục khi cooldown kết thúc. Một hành động xác thực cần chủ ý rõ ràng của người dùng.
+Do not automatically reopen the passkey dialog or continuously send pushes when cooldown ends. An authentication action requires explicit user intent.
 
-## 8. Phân loại lỗi theo phương thức
+## 8. Error classification by method
 
-| Kết quả quan sát | Xử lý bộ đếm xác thực | Hành vi phù hợp |
+| Observed outcome | Authentication counter handling | Appropriate behavior |
 | --- | --- | --- |
-| Verifier xác định mật khẩu hoặc mã không hợp lệ | Ghi nhận thất bại một lần | Cho thử lại nếu còn ngân sách |
-| Challenge hết hạn hoặc không còn là phiên bản hiện hành | Không coi là một lần đoán trên challenge còn sống; vẫn chịu chống lạm dụng request | Bắt đầu lại ceremony |
-| OTP đã được tiêu thụ | Không xác minh thành công lần nữa; ghi nhận replay theo chính sách | Tra request cũ hoặc dùng bằng chứng mới |
-| Trình duyệt không trả assertion | Không tự ghi một lần sai mật mã ở server | Hướng dẫn thao tác lại có giới hạn |
-| Verifier hoặc kho trạng thái không khả dụng | Không gán thành “người dùng nhập sai” | Giữ thao tác bị chặn, trả lỗi tạm thời |
-| Request xác minh bị mất phản hồi | Chưa kết luận lần thử mới | Đọc trạng thái hoặc gửi lại cùng định danh |
-| Người dùng báo mất mọi phương thức đáp ứng yêu cầu | Không tiếp tục vòng retry vô ích | Chuyển sang quy trình khôi phục |
+| Verifier determines password or code invalid | Record one failure | Allow retry if budget remains |
+| Challenge expired or no longer current version | Do not count as a guess against a live challenge; still subject to request abuse limits | Restart ceremony |
+| OTP already consumed | Do not verify successfully again; record replay per policy | Look up prior request or use fresh evidence |
+| Browser returns no assertion | Do not automatically record a server-side cryptographic failure | Guide limited retry |
+| Verifier or state store unavailable | Do not classify as "user entered wrong value" | Keep operation blocked, return temporary error |
+| Verification request lost its response | Do not conclude a new try | Read status or resend with same identifier |
+| User reports losing all compliant methods | Do not continue futile retry loop | Transition to recovery workflow |
 
-Không cung cấp toàn bộ phân loại nội bộ trong thông báo công khai. Server có thể biết một mã là sai, cũ hay đã dùng, nhưng giao diện có thể dùng thông báo chung “Không thể xác minh bằng mã này”.
+Do not expose the entire internal classification in public messages. The server may know whether a code was wrong, stale, or already used, while the UI can show a generic message such as "Could not verify with this code".
 
-### 8.1. Mật khẩu
+### 8.1. Password
 
-Phân biệt kiểm tra định dạng request với xác minh mật khẩu. Request thiếu trường hoặc quá kích thước bị loại sớm và chịu hạn mức lưu lượng riêng. Nếu server thực sự so khớp một ứng viên mật khẩu và nhận kết quả sai, nó phải ghi nhận cơ hội thử đó.
+Distinguish request format validation from password verification. Requests missing fields or exceeding size bounds are rejected early and governed by separate traffic limits. When the server actually matches a candidate password and gets a wrong result, it must record that attempt.
 
-Không lưu mật khẩu trong log, hàng đợi retry hoặc dữ liệu idempotency. Không giữ mật khẩu để trình duyệt tự gửi lại định kỳ.
+Never store passwords in logs, retry queues, or idempotency records. Never retain passwords for the browser to auto-resend periodically.
 
-### 8.2. OTP và mã dự phòng
+### 8.2. OTP and backup codes
 
-Một mã đã xác minh thành công phải được đánh dấu đã dùng bằng thao tác nguyên tử. Với TOTP, chống replay phải có phạm vi bao phủ các challenge và session có thể dùng cùng authenticator; chỉ đánh dấu “challenge đã dùng” là chưa đủ.
+A successfully verified code must be marked used via an atomic operation. For TOTP, replay prevention must cover all challenges and sessions that can use the same authenticator; marking only "challenge used" is insufficient.
 
-Không liên tục mở rộng cửa sổ chấp nhận TOTP để làm retry dễ thành công hơn. Trường hợp lệch giờ cần hướng dẫn xử lý riêng và vẫn chịu giới hạn thử.
+Do not continually widen the TOTP acceptance window to make retries succeed more easily. Clock-skew cases need separate guidance and remain subject to attempt limits.
 
-Với mã được gửi qua kênh nhận, cấu hình minh họa chọn chính sách mã mới làm mã trước mất hiệu lực. Cập nhật phiên bản và việc phát hành phải nhất quán; request gửi trùng không được tạo hai mã mới. Lỗi nhà cung cấp nhận gửi chưa đồng nghĩa người dùng đã nhận được mã.
+For codes sent over a delivery channel, the illustrative configuration adopts a policy where a new code invalidates the previous code. Version updates and issuance must be consistent; duplicate send requests must not mint two new codes. A delivery provider failure does not guarantee the user failed to receive the code.
 
-Mã dự phòng được tiêu thụ từng mã. Không đánh dấu toàn bộ bộ mã là đã dùng vì nhập sai một mã. Việc người dùng sở hữu mã dự phòng có đủ để thực hiện thao tác đích hay không là quyết định của chính sách khôi phục hoặc xác thực, không phải của nút retry.
+Backup codes are consumed one code at a time. Do not mark the entire set used because one code was mistyped. Whether possessing a backup code suffices for the target operation is a recovery or authentication policy decision, not a retry button's decision.
 
-### 8.3. Passkey và WebAuthn
+### 8.3. Passkey and WebAuthn
 
-WebAuthn có thể trả `NotAllowedError` ở nhiều nhánh như không tìm được credential phù hợp hoặc không nhận được sự đồng ý. Không nên suy luận duy nhất rằng người dùng đã nhập sai PIN. Khi có assertion, server vẫn phải kiểm tra challenge, origin, RP ID, chữ ký và yêu cầu user verification của ceremony. [Nguồn: W3C WebAuthn — Authentication Assertion Verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+WebAuthn can return `NotAllowedError` along multiple paths such as finding no matching credential or receiving no user consent. Do not uniquely infer that the user entered a wrong PIN. When an assertion exists, the server must still check challenge, origin, RP ID, signature, and ceremony user verification requirements. [Source: W3C WebAuthn — Authentication Assertion Verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Trong thiết kế này, lần mở hộp thoại mới sau khi ceremony kết thúc dùng challenge mới và vô hiệu hóa challenge đã thay thế. Quy tắc đó không cho phép đặt lại ngân sách tài khoản.
+In this design, reopening the dialog after a ceremony ends uses a new challenge and invalidates the superseded challenge. That rule does not permit resetting account budgets.
 
-Nếu chỉ gửi lại cùng request đang chưa rõ kết quả, client dùng định danh cũ để tra kết quả; không phát sinh ceremony khác một cách ngầm định. Người dùng có thể chọn passkey khác đã đăng ký nếu phương thức đó đáp ứng chính sách. Đăng ký passkey mới là một thao tác nhạy cảm riêng.
+When simply resending the same request whose outcome is still unknown, the client uses the old identifier to look up the outcome; do not implicitly spawn a new ceremony. The user may pick another registered passkey if that method satisfies policy. Registering a new passkey is a separate sensitive operation.
 
-### 8.4. Push và các kênh gửi mã
+### 8.4. Push and code delivery channels
 
-Retry gửi push cần hạn mức riêng để ngăn làm phiền hoặc ép người dùng chấp thuận do mệt mỏi. Phản hồi “Không phải tôi” phải đi vào đánh giá rủi ro, thay vì tự động gửi tiếp.
+Push send retries require separate limits to prevent harassment or approval fatigue. A "This wasn't me" response must enter risk evaluation rather than automatically sending more prompts.
 
-Email hoặc số điện thoại do người đang xin khôi phục vừa nhập không tự trở thành kênh đáng tin. Khả năng nhận một mã cũng không tự chứng minh mức bảo đảm mà thao tác thay MFA yêu cầu.
+An email or phone number just entered by someone requesting recovery does not automatically become a trusted channel. Ability to receive a code also does not prove the assurance level required by an MFA-replacement operation.
 
-Khi mật khẩu đúng nhưng yếu tố thứ hai thất bại, có thể người dùng mất thiết bị, cũng có thể mật khẩu đã bị lộ. OWASP khuyến nghị cung cấp phương thức phù hợp khác và có cơ chế thông báo; khôi phục MFA phải tránh trở thành đường vượt MFA. [Nguồn: OWASP — Failed Login Attempts và Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#failed-login-attempts).
+When the password is right yet the second factor fails, the user may have lost their device or the password may be compromised. OWASP recommends providing another suitable method and notification mechanisms; MFA recovery must avoid becoming an MFA bypass. [Source: OWASP — Failed Login Attempts and Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#failed-login-attempts).
 
-## 9. Idempotency và chống replay
+## 9. Idempotency and replay prevention
 
-Hai cơ chế này phục vụ hai mục tiêu khác nhau:
+These two mechanisms serve two different goals:
 
-- **Idempotency:** cùng một request hợp lệ chỉ tạo một kết quả logic.
-- **Chống replay:** bằng chứng đã dùng hoặc không còn đúng ngữ cảnh không cấp thêm quyền.
+- **Idempotency:** the same valid request produces only one logical outcome.
+- **Anti-replay:** previously used or out-of-context evidence grants no additional permission.
 
-Một bản ghi idempotency có thể được tra theo:
+An idempotency record can be keyed by:
 
 ```text
 accountId + logicalSessionId + attemptId + requestId
 ```
 
-Server lưu dấu kiểm nội dung đã chuẩn hóa. Nếu nội dung có mật khẩu hoặc mã ít entropy, không lưu một hash không khóa để làm dấu kiểm vì nó tạo điều kiện đoán offline. Có thể dùng HMAC với khóa riêng do server quản lý, kết hợp không ghi lại dữ liệu nhạy cảm và thời hạn lưu ngắn.
+The server stores a canonicalized payload checksum. If the payload contains a password or low-entropy code, do not store an unkeyed hash as the checksum because it enables offline guessing. Use an HMAC with a server-managed private key, avoid retaining sensitive data, and use short retention lifetimes.
 
-Quy tắc xử lý:
+Processing rules:
 
-1. Cùng khóa và cùng nội dung: trả kết quả cũ hoặc trạng thái đang xử lý.
-2. Cùng khóa nhưng nội dung khác: từ chối xung đột.
-3. Khóa mới: được xem là request mới và phải qua admission control.
-4. Kết quả cũ chỉ được trả cho đúng ngữ cảnh có quyền truy cập.
-5. Session đã bị thu hồi hoặc grant đã hết hiệu lực không được sống lại nhờ bản ghi kết quả cũ.
+1. Same key and same payload: return the old outcome or in-progress status.
+2. Same key but different payload: reject with conflict.
+3. New key: treat as a new request subject to admission control.
+4. Prior outcomes are returned only to the exact context authorized to access them.
+5. Revoked sessions or expired grants must not be revived via old outcome records.
 
-Sau thành công, endpoint trạng thái nên trả thông tin như `CONFIRMED` và tình trạng thực hiện intent. Nếu cần phân phối lại một tham chiếu grant, nó chỉ được trỏ tới **cùng grant** còn hiệu lực và còn dùng được trong ngữ cảnh hiện tại; không tạo grant mới.
+After success, the status endpoint should return info like `CONFIRMED` and intent execution status. If redistributing a grant reference is needed, it may point only to **the same grant** while still valid and usable in the current context; never mint a new grant.
 
-Một ví dụ nguy hiểm là miễn trừ giới hạn cho mọi request có cùng `requestId` nhưng không kiểm tra nội dung. Kẻ tấn công có thể giữ ID cố định và thay mã đoán hàng nghìn lần.
+A dangerous bug is exempting every request sharing `requestId` from limits without checking the payload. An attacker could keep a fixed ID and swap guessed codes thousands of times.
 
-Bản ghi idempotency cũng cần giới hạn kích thước, số lượng và thời gian lưu. Không tạo bản ghi bền vững vô hạn cho request vô danh hoặc attempt không thuộc quyền truy cập của người gọi.
+Idempotency records also need size, count, and retention bounds. Never create unbounded persistent records for anonymous requests or attempts outside the caller's access rights.
 
-## 10. Xử lý nguyên tử và cạnh tranh
+## 10. Atomic handling and concurrency
 
-### 10.1. Lỗi “đọc rồi mới tăng”
+### 10.1. The "read-then-increment" bug
 
-Một cách triển khai sai:
+An incorrect implementation:
 
 ```text
-Nếu failures < limit:
-    xác minh bằng chứng
-    nếu sai thì failures = failures + 1
+If failures < limit:
+    verify evidence
+    if wrong then failures = failures + 1
 ```
 
-Khi bộ đếm đang là 4 và giới hạn là 5, mười request song song có thể cùng đọc được 4 rồi đều được xác minh. Dù số cuối cùng là 5 hay 14, hệ thống đã cho thêm nhiều cơ hội thử.
+When the counter is 4 and the limit is 5, ten parallel requests can all read 4 and all undergo verification. Whether the final count is 5 or 14, the system granted many extra guesses.
 
-Cần giữ chỗ ngân sách **trước khi** thực hiện xác minh:
+Budget slots must be reserved **before** performing verification:
 
 ```text
 confirmedFailures + inFlightReservations < applicableLimit
 ```
 
-Biểu thức phải đúng cho mọi phạm vi áp dụng. Với giới hạn tốc độ request và giới hạn gửi mã, mỗi request được nhận có thể tiêu thụ ngân sách riêng dù sau đó không trở thành thất bại xác thực.
+The expression must hold across all applicable scopes. For request rate limits and send limits, every admitted request can consume its own budget even if it does not subsequently become an authentication failure.
 
-### 10.2. Luồng xử lý minh họa
+### 10.2. Illustrative processing flow
 
-Đoạn dưới là mã giả phong cách Java, mô tả hợp đồng giữa các thành phần. Nó không phải lớp triển khai hoàn chỉnh.
+The snippet below is Java-style pseudocode describing contracts between components. It is not a complete implementation class.
 
 ```java
 Outcome verify(ReauthRequest request, Session session) {
@@ -340,26 +340,26 @@ Outcome verify(ReauthRequest request, Session session) {
 }
 ```
 
-`beginAtomically` phải thực hiện nhất quán việc kiểm tra quyền sở hữu, trạng thái, thời hạn, cooldown, các ngân sách, khóa idempotency và tạo reservation. Không tạo hai reservation cho hai bản sao của cùng request.
+`beginAtomically` must consistently check ownership, state, lifetime, cooldown, all budgets, idempotency key, and create the reservation. Never create two reservations for two copies of the same request.
 
-`finishAtomically` phải:
+`finishAtomically` must:
 
-- Chỉ chốt một reservation một lần.
-- Kiểm tra reservation còn hiệu lực, đúng phiên bản challenge và ngữ cảnh.
-- Kiểm tra lại session, trạng thái authenticator, chính sách rủi ro và hạn tuyệt đối.
-- Khi sai: chuyển một reservation thành một thất bại, cập nhật cooldown hoặc đóng attempt.
-- Khi đúng: tiêu thụ bằng chứng dùng một lần theo phạm vi phù hợp, hoàn tất attempt và ghi nhận cùng một grant.
-- Lưu kết quả idempotency nhất quán với các thay đổi quyết định.
+- Finalize a reservation only once.
+- Check that the reservation is still valid, matching challenge version and context.
+- Recheck session, authenticator status, risk policy, and absolute expiration.
+- On failure: convert one reservation into one failure, update cooldown or close attempt.
+- On success: consume single-use evidence in the appropriate scope, complete the attempt, and record a single grant.
+- Save the idempotency result consistently with decision mutations.
 
-Không giữ transaction cơ sở dữ liệu hoặc khóa phân tán trong suốt cuộc gọi đến nhà cung cấp bên ngoài. Reservation có lease và fencing token giúp chặn một worker cũ chốt kết quả sau khi quyền xử lý đã chuyển sang worker khác.
+Do not hold a database transaction or distributed lock across calls to external providers. Reservations with leases and fencing tokens prevent a stale worker from finalizing results after processing ownership moved to another worker.
 
-Khi worker chết, không vội hoàn lại mọi reservation như thể chắc chắn chưa xác minh. Cần xác định kết quả theo request ID của verifier, hoặc áp dụng cách xử lý bảo thủ. Một reservation đã hết lease không được quyền chốt thành công muộn. Nếu không chắc một cơ hội thử đã được dùng hay chưa, hệ thống có thể tạm giữ nó trong ngân sách để tránh mở thêm cơ hội vô hạn.
+When a worker crashes, do not hastily refund every reservation as if verification certainly never ran. Determine the outcome via the verifier's request ID, or apply conservative handling. An expired-lease reservation must not finalize success late. When uncertain whether an attempt was spent, the system can keep it held in the budget to avoid opening unlimited guesses.
 
-Các thay đổi ở nhiều kho dữ liệu cần có chiến lược phối hợp rõ ràng. Nếu chưa bảo đảm nguyên tử giữa tiêu thụ mã và tạo grant, giữ trạng thái chưa hoàn tất có thể đối soát; không trả thành công trước khi trạng thái có thẩm quyền đã được ghi nhận.
+Changes across multiple data stores require a clear coordination strategy. When atomicity between code consumption and grant creation is not yet guaranteed, keep a reconcilable incomplete state; never return success before authoritative state is recorded.
 
-## 11. Hợp đồng API và thông báo
+## 11. API contracts and messaging
 
-Ví dụ các endpoint nội bộ của một ứng dụng:
+Example internal endpoints of an application:
 
 ```text
 POST /security/reauthentication/attempts
@@ -369,9 +369,9 @@ GET  /security/reauthentication/attempts/{attemptId}/requests/{requestId}
 POST /security/authenticator-changes/{intentId}/confirm
 ```
 
-Đây là cách đặt tên minh họa. Mỗi endpoint đều cần kiểm soát truy cập, CSRF theo cơ chế session, kiểm tra nguồn yêu cầu phù hợp và không đưa secret vào URL.
+These are illustrative names. Every endpoint requires access control, session-appropriate CSRF protection, request-origin checks, and keeping secrets out of URLs.
 
-Một response tạm chặn:
+A temporary throttle response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -381,129 +381,129 @@ Content-Type: application/json
 
 {
   "code": "REAUTH_RETRY_LATER",
-  "message": "Bạn cần chờ trước khi thử lại.",
+  "message": "Please wait before trying again.",
   "retryAfterSeconds": 16,
   "canUseAnotherMethod": true
 }
 ```
 
-`canUseAnotherMethod` chỉ được trả sau khi người gọi đã có quyền xem ngữ cảnh, và chỉ khi phương thức khác còn được chính sách cho phép. Giới hạn gộp trên tài khoản có thể làm giá trị này là `false`.
+`canUseAnotherMethod` should be returned only after the caller is authorized to view the context, and only when another method remains policy-permitted. Aggregate account limits may set this value to `false`.
 
-| Kết quả | HTTP minh họa | Thông báo hướng người dùng |
+| Outcome | Illustrative HTTP | User-facing message |
 | --- | --- | --- |
-| Xác minh đã chốt thành công | 200 | Đã xác minh, tiếp tục thao tác được yêu cầu |
-| Bằng chứng không chấp nhận được | 400 | Không thể xác minh bằng thông tin này |
-| Ngữ cảnh đã bị thay thế | 409 | Yêu cầu này không còn hiệu lực, hãy bắt đầu lại |
-| Đang bị giới hạn | 429 | Cần chờ trước khi thử lại |
-| Session kết thúc | 401 | Cần đăng nhập hoặc bắt đầu quy trình phù hợp |
-| Không thể xác minh do dịch vụ tạm lỗi | 503 | Hiện chưa thể xác minh, hãy thử lại sau |
+| Verification finalized successfully | 200 | Verified, continue the requested operation |
+| Unacceptable evidence | 400 | Could not verify with this information |
+| Context superseded | 409 | This request is no longer valid, please start again |
+| Currently rate-limited | 429 | Please wait before trying again |
+| Session ended | 401 | Need to sign in or start an appropriate workflow |
+| Unable to verify due to temporary service outage | 503 | Unable to verify right now, please try again later |
 
-Mã HTTP không thay thế kiểm tra bảo mật. Không để endpoint trạng thái trở thành nơi dò tài khoản, dò phương thức đã đăng ký hoặc đọc trạng thái của người khác.
+HTTP status codes do not replace security checks. Do not let status endpoints become oracles to enumerate accounts, probe registered methods, or read another user's state.
 
-Ở bước yêu cầu khôi phục chưa xác lập được quyền truy cập, OWASP khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại, chống gửi quá mức, và dùng token có hạn, dùng một lần. Không khóa tài khoản chỉ vì có người gửi yêu cầu đặt lại mật khẩu. [Nguồn: OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+At unauthenticated recovery request steps, OWASP recommends consistent responses for existing and non-existing accounts, anti-abuse limits on sending, and expiring single-use tokens. Never lock an account just because someone submitted a password reset request. [Source: OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-## 12. Retry và kiểm soát session
+## 12. Retries and session control
 
-Trong lúc retry, server giữ nguyên việc **chưa cấp quyền cho thao tác nhạy cảm**. Chính sách có thể cho session còn hiệu lực tiếp tục xem dữ liệu cơ bản, hoặc yêu cầu chấm dứt session khi có dấu hiệu chiếm đoạt.
+During retries, the server maintains **not granting permission for the sensitive operation**. Policy may let a valid session continue viewing basic data, or demand ending the session upon takeover indicators.
 
-Không cập nhật `lastSuccessfulAuthenticationAt` sau một request thất bại. Việc mở challenge hoặc bấm thử lại không được kéo dài vô hạn tuổi xác thực cần thiết cho thao tác.
+Do not update `lastSuccessfulAuthenticationAt` after a failed request. Opening a challenge or clicking retry must not indefinitely extend the authentication age required for an operation.
 
-NIST phân biệt timeout tổng thể và timeout không hoạt động: session phải kết thúc khi timeout tương ứng hết hạn; xác thực lại thành công có thể đặt lại cả hai. Không coi một lần retry thất bại là sự kiện xác thực thành công. [Nguồn: NIST — Session Management, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b/session/#reauthentication).
+NIST distinguishes overall timeout and inactivity timeout: a session must terminate when the corresponding timeout expires; successful reauthentication can reset both. Never treat a failed retry as a successful authentication event. [Source: NIST — Session Management, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b/session/#reauthentication).
 
-Sau thành công trong thiết kế minh họa:
+After success in the illustrative design:
 
-1. Ghi nhận thời điểm, phương thức và mức bảo đảm thực sự đạt được.
-2. Xoay định danh session khi có thay đổi trạng thái bảo mật hoặc nâng quyền theo chính sách session.
-3. Cấp grant có thời hạn ngắn, giới hạn đúng intent và session.
-4. Khi thực hiện thao tác, kiểm tra lại quyền, rủi ro, phiên bản trạng thái xác thực và hiệu lực grant.
-5. Tiêu thụ grant cùng việc ghi nhận thay đổi trong một transaction hoặc quy trình bảo đảm tương đương.
-6. Áp dụng việc thu hồi session, token hoặc yếu tố cũ theo chính sách của sự kiện khôi phục hay thay đổi.
+1. Record timestamp, method, and actually achieved assurance level.
+2. Rotate session identifier on security-state changes or privilege elevation per session policy.
+3. Issue a short-lived grant restricted to the exact intent and session.
+4. When executing the operation, recheck permissions, risk, authentication state version, and grant validity.
+5. Consume the grant together with recording the change in a transaction or equivalent consistency flow.
+6. Apply revocation of old sessions, tokens, or factors per policy for the recovery or change event.
 
-Định danh operation cũng cần idempotency: gửi lại yêu cầu thay MFA sau khi mất phản hồi phải trả cùng kết quả, không thực hiện thay đổi thêm lần nữa.
+Operation identifiers also need idempotency: resending the MFA change confirmation after a lost response must return the same outcome without applying the change a second time.
 
-Không đánh đồng “đã xác thực lại” với “đã khôi phục xong”. Nếu người dùng đã mất yếu tố cần thiết, quy trình khôi phục phải xác lập bằng chứng phù hợp trước khi gắn phương thức mới. Một email nhận được hoặc câu trả lời của nhân viên hỗ trợ không tự biến session thành session có mức bảo đảm cao.
+Do not equate "reauthenticated" with "recovery finished". If the user lost required factors, the recovery workflow must establish appropriate evidence before binding a new method. Receiving an email or a support agent's reply does not automatically turn a session into a high-assurance session.
 
-## 13. Ví dụ diễn tiến
+## 13. Progression example
 
-Giả sử tài khoản có một phương thức còn đáp ứng chính sách để xác thực lại trước khi thay MFA. Attempt hết hạn sau năm phút, cho tối đa năm kết quả sai và chịu các giới hạn gộp đã mô tả.
+Suppose an account has one method still satisfying policy to reauthenticate before replacing MFA. Attempts expire after five minutes, allow up to five failed results, and obey the aggregate limits described earlier.
 
-| Bước | Sự kiện | Kết quả phía server |
+| Step | Event | Server-side outcome |
 | --- | --- | --- |
-| 1 | Tạo intent thay MFA và attempt A | Chưa cấp quyền thay MFA |
-| 2 | Gửi request R1 với mã sai | Một thất bại, cooldown hai giây |
-| 3 | Client mất phản hồi và gửi lại R1 cùng nội dung | Trả cùng kết quả, không tăng thất bại |
-| 4 | Gửi R2 trong cooldown | Từ chối trước xác minh, chịu hạn mức lưu lượng |
-| 5 | Hết cooldown, gửi R3 với mã sai | Hai thất bại, cooldown bốn giây |
-| 6 | Hết cooldown, gửi R4 với mã hợp lệ | Tiêu thụ mã và chốt một grant G |
-| 7 | Mất phản hồi sau khi R4 đã commit | Endpoint trạng thái cho biết cùng kết quả đã chốt |
-| 8 | Gửi operation O1 để xác nhận thay MFA bằng G | Kiểm tra lại ngữ cảnh, tiêu thụ G và ghi nhận thay đổi |
-| 9 | Gửi lại O1 do chưa nhận phản hồi | Trả cùng kết quả operation |
-| 10 | Dùng mã đã tiêu thụ cho request hoặc operation mới | Không cấp thêm quyền |
+| 1 | Create MFA-change intent and attempt A | MFA-change permission not granted yet |
+| 2 | Send request R1 with wrong code | One failure, two-second cooldown |
+| 3 | Client loses response and resends R1 with same payload | Returns same outcome, does not increment failures |
+| 4 | Send R2 during cooldown | Rejected before verification, subject to traffic rate limits |
+| 5 | Cooldown ends, send R3 with wrong code | Two failures, four-second cooldown |
+| 6 | Cooldown ends, send R4 with valid code | Consumes code and finalizes one grant G |
+| 7 | Response lost after R4 committed | Status endpoint reports the same finalized outcome |
+| 8 | Send operation O1 to confirm MFA change with G | Rechecks context, consumes G, and records change |
+| 9 | Resend O1 because response was missed | Returns same operation outcome |
+| 10 | Reuse consumed code in a new request or operation | Grants no additional permission |
 
-Ở một nhánh khác, người dùng nhập sai năm lần và attempt A bị đóng. Sau đó họ tạo attempt B. Bộ đếm riêng B có thể bắt đầu từ không, nhưng bộ đếm tài khoản, authenticator và cửa sổ tổng hợp vẫn giữ lịch sử liên quan.
+In another branch, the user fails five times and attempt A closes. They then create attempt B. B's own counter may start at zero, yet account, authenticator, and aggregate window counters retain relevant history.
 
-Nếu tổng số thất bại tiếp tục chạm ngưỡng vô hiệu hóa authenticator, người dùng cần phương thức còn hợp lệ khác hoặc quy trình khôi phục. Không có quy tắc “đợi một phút rồi coi thiết bị đã xác thực”.
+If total failures continue to hit the authenticator-disable threshold, the user needs another valid method or a recovery workflow. There is no "wait one minute and consider the device verified" rule.
 
-Nếu mọi phương thức đủ điều kiện đều đã mất, giao diện cần cung cấp lối vào khôi phục phù hợp. Không ép người dùng tiếp tục nhập mã trên thiết bị họ không còn sở hữu.
+If all eligible methods are lost, the UI must provide an appropriate recovery entry point. Never force users to keep entering codes from a device they no longer own.
 
-## 14. Chống lạm dụng và quan sát vận hành
+## 14. Abuse prevention and operational observability
 
-Retry có thể bị khai thác để đoán mã, gây khóa tài khoản, gửi SMS hàng loạt, làm phiền bằng push hoặc tiêu hao công suất xác minh mật khẩu.
+Retries can be exploited for code guessing, causing account lockouts, bulk SMS sending, push bombing, or exhausting password-hashing capacity.
 
-Các lớp giới hạn nên có mục tiêu riêng:
+Limit layers should have distinct goals:
 
-- Bộ đếm thất bại bảo vệ bí mật xác thực.
-- Hạn mức request và giới hạn xác minh đang chạy bảo vệ tài nguyên.
-- Hạn mức resend bảo vệ kênh liên lạc và chi phí.
-- Giới hạn tổng hợp bảo vệ khỏi đổi phương thức, session hoặc IP để né chính sách.
-- Đánh giá rủi ro quyết định khi nào cần chặn rộng hơn, thông báo hoặc chuyển quy trình.
+- Failure counters protect authentication secrets.
+- Request limits and in-flight verification caps protect resources.
+- Resend limits protect communication channels and costs.
+- Aggregate limits prevent switching methods, sessions, or IPs to evade policy.
+- Risk evaluation decides when broader blocking, notification, or workflow escalation is needed.
 
-Không tự khóa vĩnh viễn toàn bộ tài khoản từ một vài request chưa xác lập danh tính. Việc vô hiệu hóa authenticator khi chạm ngưỡng cần có quy trình phục hồi rõ ràng, trong khi chống lạm dụng ở biên giúp giảm khả năng kẻ tấn công cố ý đẩy chủ tài khoản vào tình trạng đó.
+Do not permanently lock an entire account from a few unauthenticated requests. Disabling an authenticator at threshold requires a clear recovery workflow, while edge anti-abuse controls reduce an attacker's ability to intentionally push the owner into that state.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Điều cần theo dõi |
+| Metric | What to watch |
 | --- | --- |
-| Tỷ lệ thành công sau retry theo phương thức | Phát hiện luồng gây khó hoặc phương thức gặp lỗi |
-| Tỷ lệ lỗi kỹ thuật so với bằng chứng sai | Tránh quy trách nhiệm lỗi hạ tầng cho người dùng |
-| Số attempt trên một tài khoản | Phát hiện né giới hạn hoặc UX khiến người dùng khởi động lại liên tục |
-| Tỷ lệ resend và chi phí gửi | Phát hiện lạm dụng kênh liên lạc |
-| Số request bị chặn trước xác minh | Đánh giá tải tấn công và hiệu quả admission control |
-| Reservation treo hoặc chốt muộn bị từ chối | Phát hiện sự cố đồng bộ |
-| Tỷ lệ chuyển sang khôi phục và hoàn tất | Đánh giá người dùng có lối thoát khả dụng |
+| Post-retry success rate by method | Detect high-friction flows or failing methods |
+| Technical error rate vs wrong evidence | Avoid blaming users for infrastructure outages |
+| Attempts per account | Detect limit evasion or UX causing repeated restarts |
+| Resend rate and delivery cost | Detect communication channel abuse |
+| Requests blocked pre-verification | Assess attack load and admission control effectiveness |
+| Stuck reservations or late commits rejected | Detect synchronization incidents |
+| Recovery transition and completion rate | Evaluate whether users have a viable escape path |
 
-Không gắn account ID vào nhãn metric có số lượng giá trị quá lớn. Audit log được kiểm soát truy cập có thể chứa định danh nội bộ, request ID, loại sự kiện, nguyên nhân nội bộ và phiên bản chính sách.
+Do not attach high-cardinality account IDs as metric labels. Access-controlled audit logs can store internal identifiers, request IDs, event types, internal reasons, and policy versions.
 
-Không ghi mật khẩu, OTP, mã dự phòng, session cookie hoặc toàn bộ assertion vào log thông thường. Thông báo bảo mật cần hạn mức và cơ chế gộp để bản thân cảnh báo không trở thành công cụ gây phiền.
+Never write passwords, OTPs, backup codes, session cookies, or full assertions into ordinary logs. Security notifications need rate limits and aggregation so alerts themselves do not become harassment tools.
 
-Khi kho trạng thái hoặc cơ chế giới hạn phân tán bị lỗi, không âm thầm chuyển sang bộ đếm RAM của từng instance để tiếp tục cho phép thao tác nhạy cảm. Hệ thống chỉ có thể tiếp tục nếu có chế độ dự phòng vẫn giữ được các bất biến đã xác định; nếu không, trả lỗi tạm thời và bảo toàn trạng thái chưa được cấp quyền.
+When the state store or distributed rate limiter fails, never silently fall back to per-instance in-memory counters to continue permitting sensitive operations. Systems may continue only if a fallback mode preserves defined invariants; otherwise, return a temporary error and preserve unauthorized state.
 
-## 15. Những sai lầm thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Proper design |
 | --- | --- | --- |
-| Chỉ giới hạn ở giao diện | Gọi API trực tiếp để thử không giới hạn | Kiểm tra mọi request ở server |
-| Tạo challenge mới là xóa số lần sai | Có ngân sách đoán mới liên tục | Giữ giới hạn trên tài khoản và authenticator |
-| Chỉ giới hạn theo IP | Né bằng nguồn phân tán, ảnh hưởng người dùng dùng chung mạng | Phối hợp nhiều phạm vi |
-| Trừ thêm lượt cho request gửi trùng | Người dùng hết lượt do mạng kém | Idempotency với dấu kiểm nội dung |
-| Miễn mọi request có cùng request ID | Một ID dùng cho vô số mã đoán | Ràng buộc khóa với cùng nội dung |
-| Lỗi nhà cung cấp cũng tính là nhập sai | Gây khóa do sự cố hạ tầng | Tách lỗi kỹ thuật và quản lý reservation |
-| Hết cooldown là mở lại authenticator đã vô hiệu hóa | Vượt ngưỡng thất bại liên tiếp | Phân biệt chặn tạm và vô hiệu hóa |
-| Tự giảm yêu cầu sau nhiều thất bại | Retry trở thành đường vượt MFA | Dùng phương thức đủ điều kiện hoặc khôi phục độc lập |
-| Nhận mọi mã cũ sau resend | Tăng tập bằng chứng còn được chấp nhận | Chính sách phiên bản và hạn dùng rõ ràng |
-| Cập nhật thời điểm xác thực khi bắt đầu retry | Giữ quyền nhạy cảm vô hạn mà chưa xác thực | Chỉ cập nhật sau thành công đã chốt |
-| Chốt thành công sau khi session bị thu hồi | Cấp quyền từ kết quả đã lỗi thời | Kiểm tra phiên bản và trạng thái khi commit |
-| Tạo grant mới khi đọc lại kết quả cũ | Một bằng chứng tạo nhiều lần cấp quyền | Trả cùng kết quả và cùng grant hợp lệ |
+| Rate-limiting only in the UI | Direct API calls allow unlimited guessing | Check every request on the server |
+| Clearing failure counts on new challenge | Continuously grants fresh guessing budgets | Retain limits at account and authenticator levels |
+| Rate-limiting solely by IP | Bypassed via distributed sources; affects shared networks | Coordinate multiple scopes |
+| Deducting extra tries for duplicate requests | Users lose tries due to poor networks | Idempotency with payload checksum |
+| Exempting all requests sharing request ID | One ID used for countless guessed codes | Bind key to identical payload |
+| Counting provider errors as wrong input | Causes lockouts from infrastructure issues | Separate technical errors and manage reservations |
+| Re-enabling disabled authenticator after cooldown | Bypasses consecutive-failure threshold | Distinguish temporary throttling from disabling |
+| Auto-lowering requirements after many failures | Retries become an MFA bypass path | Use eligible methods or independent recovery |
+| Accepting all old codes after resend | Expands valid evidence surface | Clear versioning and expiration policies |
+| Updating auth timestamp when starting retry | Holds sensitive rights indefinitely unverified | Update only after finalized success |
+| Finalizing success after session revocation | Grants permissions from stale results | Check versions and state at commit |
+| Minting a new grant when reading old outcomes | One proof yields multiple grants | Return the same outcome and same valid grant |
 
-Reauthentication retry được thiết kế tốt cho phép người dùng sửa sai và vượt qua gián đoạn kỹ thuật, đồng thời giữ nguyên yêu cầu chứng minh danh tính. Quyền thực hiện thao tác chỉ xuất hiện sau một kết quả xác thực thành công đã được chốt nhất quán, còn hiệu lực và đúng phạm vi.
+Well-designed reauthentication retries let users correct mistakes and overcome technical disruptions while preserving identity-proof requirements. Authority to perform an operation emerges only from a consistently finalized, still-valid, properly scoped authentication success.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): tham chiếu mục 3.1.3.2 và 3.2.2 về bí mật out-of-band và giới hạn thử.
-- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): tham chiếu mục 5.2 về xác thực lại và timeout.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bối cảnh xác thực lại cho sự kiện rủi ro và thao tác nhạy cảm.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thất bại yếu tố thứ hai và quy trình đặt lại MFA.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): phản hồi không làm lộ tài khoản và kiểm soát yêu cầu khôi phục.
-- [W3C — Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): xử lý ceremony và xác minh authentication assertion.
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): references sections 3.1.3.2 and 3.2.2 on out-of-band secrets and retry limits.
+- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): references section 5.2 on reauthentication and timeouts.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication context for risk events and sensitive actions.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): second-factor failures and MFA reset workflows.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): non-enumerating responses and recovery request controls.
+- [W3C — Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): ceremony handling and authentication assertion verification.
 
-Các trạng thái, endpoint, reservation, công thức backoff và ngưỡng số trong bài là thiết kế minh họa. Việc áp dụng tiêu chuẩn cần đối chiếu đầy đủ loại authenticator, mức bảo đảm và bối cảnh triển khai.
+States, endpoints, reservations, backoff formulas, and numeric thresholds in this lesson are illustrative designs. Applying standards requires cross-checking the exact authenticator type, assurance level, and deployment context.

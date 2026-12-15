@@ -1,83 +1,83 @@
-# Giới hạn kích thước và phân tích cú pháp an toàn
+# Size Limits and Safe Parsing
 
-## 1. Vì sao đây là bước bảo mật, không chỉ là xử lý chuỗi?
+## 1. Why Is This a Security Step, Not Just String Handling?
 
-Trong hệ thống sử dụng **JSON Web Token (JWT)**, token đi từ trình duyệt, ứng dụng khách hoặc một dịch vụ khác vào vùng xử lý đáng tin cậy. Trước khi chữ ký được xác minh hoặc nội dung mã hóa được kiểm tra, toàn bộ chuỗi JWT là **dữ liệu do bên ngoài cung cấp**. Kẻ tấn công có thể điều khiển độ dài, số thành phần, nội dung Base64URL, JSON, JOSE header và những giá trị được dùng để tìm khóa.
+In systems using **JSON Web Tokens (JWT)**, tokens travel from a browser, client application, or another service into a trusted processing boundary. Before the signature is verified or the encrypted content is checked, the entire JWT string is **externally supplied data**. An attacker can control the length, number of segments, Base64URL content, JSON, JOSE header, and values used for key lookup.
 
-Hai nhóm rủi ro xuất hiện ngay tại bước tiếp nhận:
+Two risk categories emerge right at ingestion:
 
-1. **Cạn tài nguyên (denial of service):** token quá dài, JSON quá sâu, mảng quá lớn, giải nén dữ liệu phình to, chuỗi JWT lồng nhiều lớp hoặc các yêu cầu tra khóa lặp lại làm tiêu tốn CPU, bộ nhớ, mạng và thời gian xử lý.
-2. **Phân tích mơ hồ:** decoder quá dễ dãi, tên thuộc tính JSON trùng nhau, kiểu dữ liệu sai, chuẩn hóa chuỗi không nhất quán hoặc cách hiểu JOSE header khác nhau có thể khiến thành phần A chấp nhận dữ liệu mà thành phần B hiểu theo nghĩa khác.
+1. **Resource exhaustion (denial of service):** overly long tokens, deeply nested JSON, massive arrays, expanding decompressed data, multi-layered nested JWTs, or repeated key lookup requests consume CPU, memory, network, and processing time.
+2. **Ambiguous parsing:** overly permissive decoders, duplicate JSON property names, wrong data types, inconsistent string normalization, or differing interpretations of JOSE headers can cause component A to accept data that component B interprets differently.
 
-Mục tiêu của bài thuộc chương **Xác minh token** là thiết kế một lớp đầu vào JWT có **giới hạn tài nguyên rõ ràng**, **cú pháp được xử lý nghiêm ngặt**, **kết quả có thể dự đoán** và **khả năng từ chối an toàn**. Nội dung áp dụng cho JWT nói chung, độc lập với ngôn ngữ lập trình, framework hay sản phẩm xác thực.
+The goal of this lesson in the **Token Verification** chapter is to design a JWT input layer with **clear resource bounds**, **strict syntax handling**, **predictable outcomes**, and **safe rejection capabilities**. The content applies to JWTs in general, independent of programming language, framework, or authentication product.
 
-> **Nguyên tắc xuyên suốt:** Parse thành công chỉ chứng minh dữ liệu có thể được đọc theo một định dạng; nó **không** chứng minh chữ ký đúng, issuer đáng tin cậy, token còn hiệu lực hoặc người gọi có quyền truy cập.
+> **Core principle:** Successful parsing only proves the data can be read in a given format; it does **not** prove the signature is valid, the issuer is trusted, the token is still active, or the caller has access permission.
 
-## 2. Hiểu chính xác cấu trúc cần tiếp nhận
+## 2. Understanding the Exact Structure to Ingest
 
-JWT dựa trên bộ chuẩn JOSE. Hai dạng Compact Serialization thường gặp:
+JWTs are based on the JOSE suite of standards. Two common Compact Serialization forms:
 
-| Dạng | Cấu trúc | Điều cần chú ý |
+| Form | Structure | Key points |
 | --- | --- | --- |
-| **JWS Compact** – nội dung được ký | `protected-header.payload.signature` | Thông thường có **3 thành phần** phân tách bằng dấu chấm; header và payload của JWT được mã hóa Base64URL |
-| **JWE Compact** – nội dung được mã hóa | `protected-header.encrypted-key.iv.ciphertext.tag` | Có **5 thành phần**; phải giải mã và xác thực bảo vệ mã hóa trước khi đọc plaintext |
+| **JWS Compact** – signed content | `protected-header.payload.signature` | Typically has **3 parts** separated by dots; the JWT header and payload are Base64URL-encoded |
+| **JWE Compact** – encrypted content | `protected-header.encrypted-key.iv.ciphertext.tag` | Has **5 parts**; must decrypt and authenticate cryptographic protection before reading plaintext |
 
-Trong đó:
+Where:
 
-- **Protected header** là JSON được bảo vệ bởi cơ chế mật mã tương ứng, nhưng vẫn phải được **đọc sơ bộ như dữ liệu chưa tin cậy** để chọn cách xác minh.
-- **Payload** của JWS chứa JWT Claims Set, hoặc là nội dung lồng bên trong theo hợp đồng đã chọn.
-- **Chữ ký (signature)** hay **authentication tag** là bằng chứng mật mã cần kiểm tra; việc chuỗi có đủ ba hoặc năm phần không nói lên tính đúng đắn của bằng chứng này.
-- **Nested JWT** có thể chứa một đối tượng JOSE khác ở bên trong; mỗi lớp phát sinh thêm chi phí và phải chịu giới hạn độc lập lẫn tổng thể.
+- **Protected header** is JSON protected by the corresponding cryptographic mechanism, yet still must be **preliminarily read as untrusted data** to determine how to verify.
+- **Payload** of a JWS contains the JWT Claims Set, or inner nested content per the selected contract.
+- **Signature** or **authentication tag** is the cryptographic proof to check; having three or five parts does not speak to the correctness of that proof.
+- **Nested JWT** may contain another JOSE object inside; each layer incurs additional cost and must be subject to both per-layer and overall limits.
 
-Việc phân loại theo số phần chỉ là một bước **kiểm tra cú pháp rẻ và sớm**. Không dùng một bộ phân tích JWS ba phần để xử lý JWE năm phần; cũng không cố sửa token sai định dạng rồi tiếp tục.
+Classifying by part count is only an **early, cheap syntax check**. Do not use a three-part JWS parser to handle a five-part JWE; nor should you attempt to repair malformed tokens and continue.
 
-Với JWT tuân thủ RFC 7519, không cho phép biến thể JWS **unencoded payload** sử dụng `b64=false`: RFC 7797 cấm dùng tùy chọn đó với JWT. Đối với môi trường chỉ chấp nhận JWT Compact, các dạng JOSE JSON Serialization ngoài hợp đồng phải bị từ chối ngay.
+For RFC 7519-compliant JWTs, the JWS **unencoded payload** variant using `b64=false` is disallowed: RFC 7797 forbids using that option with JWTs. For environments accepting only JWT Compact, out-of-contract JOSE JSON Serialization forms must be rejected immediately.
 
-## 3. Xác định ranh giới tin cậy và luồng kiểm tra
+## 3. Defining Trust Boundaries and the Inspection Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận dữ liệu từ request"] --> B{"Nguồn token hợp lệ, không mơ hồ?"}
-    B -- "Không" --> X["Từ chối an toàn"]
-    B -- "Có" --> C{"Độ dài chuỗi và số phần nằm trong giới hạn?"}
-    C -- "Không" --> X
-    C -- "Có" --> D["Giải mã Base64URL có hạn mức"]
-    D --> E{"JOSE header là JSON hợp lệ, không mơ hồ?"}
-    E -- "Không" --> X
-    E -- "Có" --> F{"Header và loại token được chính sách cho phép?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Xác minh chữ ký hoặc giải mã có xác thực"]
-    G --> H{"Bằng chứng mật mã hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Giải mã/parse claims hoặc nội dung lồng, có giới hạn"]
-    I --> J{"Cấu trúc, kiểu dữ liệu, dung lượng và độ sâu hợp lệ?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Kiểm tra issuer, audience, thời gian và hợp đồng token"]
-    K --> L{"Chính sách xác minh đạt?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Trả về claims/ngữ cảnh token đã xác minh"]
+    A["Receive data from request"] --> B{"Token source valid and unambiguous?"}
+    B -- "No" --> X["Reject safely"]
+    B -- "Yes" --> C{"String length and part count within limits?"}
+    C -- "No" --> X
+    C -- "Yes" --> D["Bounded Base64URL decode"]
+    D --> E{"JOSE header is valid, unambiguous JSON?"}
+    E -- "No" --> X
+    E -- "Yes" --> F{"Header and token type allowed by policy?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Verify signature or authenticated decrypt"]
+    G --> H{"Cryptographic proof valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Bounded decode/parse of claims or nested content"]
+    I --> J{"Structure, data types, size, and depth valid?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Check issuer, audience, time, and token contract"]
+    K --> L{"Validation policy passed?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Return verified claims/token context"]
 ~~~
 
-Luồng này mô tả các chặng logic. Một thư viện có thể đọc trước một số trường để thực hiện mật mã, nhưng **không thành phần nào được dùng claims chưa xác minh để cấp danh tính hay quyền**. Đối với JWE, việc kiểm tra kích thước plaintext, giải nén và parse claims chỉ thực hiện sau khi bảo vệ mã hóa được xác thực thành công. Đối với JWS, giữ nguyên các octet đã ký để kiểm tra chữ ký; không tái tạo JSON rồi dùng chuỗi tái tạo làm đầu vào kiểm tra mật mã.
+This flow describes the logical stages. A library may pre-read certain fields to perform cryptography, but **no component may use unverified claims to grant identity or permissions**. For JWE, plaintext size checks, decompression, and claims parsing occur only after cryptographic protection is successfully authenticated. For JWS, preserve the original signed octets for signature verification; do not reconstruct JSON and feed the reconstructed string into cryptographic verification.
 
-## 4. Thiết lập ngân sách kích thước nhiều lớp
+## 4. Establishing Multi-Layer Size Budgets
 
-Không nên chỉ đặt một giới hạn cho toàn bộ header HTTP. Sau khi giải mã Base64URL, giải mã JWE hoặc giải nén, kích thước và chi phí xử lý có thể thay đổi. Cần quản lý **nhiều ngân sách** cùng lúc.
+Do not rely solely on a single limit for the entire HTTP header. After Base64URL decoding, JWE decryption, or decompression, sizes and processing costs can change. **Multiple budgets** must be managed concurrently.
 
-| Lớp kiểm soát | Đối tượng phải giới hạn | Tác dụng |
+| Control layer | Target to bound | Effect |
 | --- | --- | --- |
-| Đầu vào mạng | Kích thước header, cookie, request và số trường mang token | Ngăn yêu cầu quá lớn trước khi vào bộ xác minh |
-| Chuỗi JWT thô | Tổng số byte/ký tự, số thành phần, độ dài mỗi thành phần | Chặn token bất thường trước khi cấp phát bộ nhớ giải mã |
-| JOSE header | Byte sau Base64URL, độ sâu JSON, số trường và độ dài các giá trị | Hạn chế thao túng thuật toán, khóa và quá tải parser |
-| Payload JWS hoặc plaintext JWE | Kích thước dữ liệu sau giải mã/giải mật mã | Ngăn xử lý claims hoặc dữ liệu lồng quá lớn |
-| Dữ liệu giải nén | Byte đầu ra, tỷ lệ mở rộng, CPU/thời gian | Chống **decompression bomb** nếu profile cho phép nén |
-| Cấu trúc JSON | Độ sâu, số khóa, độ dài chuỗi, số phần tử mảng, độ lớn số | Chống lồng sâu, cạn bộ nhớ và sai khác kiểu dữ liệu |
-| JWT lồng nhau | Số lớp, tổng lượng dữ liệu, thời gian xử lý tích lũy | Ngăn xử lý đệ quy vô hạn hoặc quá nhiều lớp |
-| Xác minh và tra khóa | Số phép thử khóa, số lần làm mới JWKS, thời gian và đồng thời | Chặn tiêu thụ CPU, mạng hoặc kho khóa quá mức |
+| Network input | Header, cookie, request size, and number of token-carrying fields | Stops oversized requests before entering the verifier |
+| Raw JWT string | Total bytes/characters, number of parts, length of each part | Blocks abnormal tokens before allocating decode buffers |
+| JOSE header | Bytes after Base64URL decode, JSON depth, field count, and value lengths | Restricts manipulation of algorithms, keys, and parser overload |
+| JWS payload or JWE plaintext | Data size after decoding/decryption | Prevents processing oversized claims or nested data |
+| Decompressed data | Output bytes, expansion ratio, CPU/time | Prevents **decompression bombs** if the profile allows compression |
+| JSON structure | Depth, property count, string length, array element count, number magnitude | Prevents deep nesting, memory exhaustion, and type discrepancies |
+| Nested JWT | Layer count, total data volume, cumulative processing time | Prevents infinite recursion or excessive layering |
+| Verification and key lookup | Number of key attempts, JWKS refresh count, time, and concurrency | Blocks excessive CPU, network, or key-store consumption |
 
-### 4.1. Ví dụ một ngân sách triển khai
+### 4.1. Example Deployment Budget
 
-Các giá trị dưới đây **chỉ để minh họa cách cấu hình**, không phải giới hạn do chuẩn JWT bắt buộc. Cần đo theo kích thước token thực tế, yêu cầu tương thích và khả năng hạ tầng.
+The values below **only illustrate how to configure limits**, not mandatory limits imposed by the JWT specification. They must be tuned to actual token sizes, compatibility requirements, and infrastructure capacity.
 
 ~~~yaml
 validationInputBudget:
@@ -93,84 +93,84 @@ validationInputBudget:
   maxTrustedKeyCandidatesPerToken: 3
 ~~~
 
-Đây là ví dụ chính sách riêng của ứng dụng, **không phải tên tham số chuẩn**. Token thực tế có thể cần hạn mức nhỏ hơn hoặc lớn hơn. Chẳng hạn, access token cho một API đơn giản thường có thể giữ rất ngắn, trong khi JWE hoặc token có chứng cứ kèm theo có thể cần dung lượng lớn hơn. Nếu nới hạn mức, phải đo tác động lên gateway, proxy, bộ nhớ, tốc độ kiểm tra chữ ký và tình huống bị tấn công.
+This is an application-specific policy example, **not standard parameter names**. Real tokens may require smaller or larger limits. For example, an access token for a simple API can usually be kept very short, while a JWE or a token carrying embedded evidence may need larger capacity. If relaxing limits, measure the impact on gateways, proxies, memory, signature verification rate, and attack scenarios.
 
-Một số quy tắc triển khai:
+Implementation rules:
 
-1. **Từ chối trước khi cấp phát:** kiểm tra độ dài đầu vào trước thao tác `split`, Base64URL decode, parse JSON, giải mã hay kiểm tra chữ ký tốn kém.
-2. **Giới hạn theo byte:** không chỉ dựa trên số ký tự Unicode vì các loại chuỗi có thể chiếm số byte khác nhau. Đối với JWT Compact, các thành phần bắt buộc phải tuân thủ bảng ký tự Base64URL; octet ngoài định dạng phải bị từ chối.
-3. **Giới hạn từng đoạn:** một chuỗi có tổng độ dài hợp lệ vẫn có thể chứa protected header quá lớn hoặc payload bất thường.
-4. **Giới hạn trước và sau biến đổi:** dữ liệu Base64URL có thể giải mã thành byte; plaintext sau giải mã và đặc biệt sau giải nén phải được kiểm tra lại bằng giới hạn riêng.
-5. **Thống nhất các tầng:** reverse proxy, API gateway và dịch vụ xác minh cần có các giới hạn tương thích. Một tầng chấp nhận kích thước quá lớn có thể đã tiêu tốn nhiều tài nguyên trước khi tầng sau từ chối.
+1. **Reject before allocating:** check input length before `split`, Base64URL decoding, JSON parsing, decryption, or costly signature verification.
+2. **Bound by bytes:** do not rely solely on Unicode character counts because different strings occupy different numbers of bytes. For JWT Compact, segments must strictly follow the Base64URL alphabet; out-of-format octets must be rejected.
+3. **Bound each segment:** a string with a valid total length can still contain an oversized protected header or an abnormal payload.
+4. **Bound before and after transformations:** Base64URL data decodes to bytes; plaintext after decryption and especially after decompression must be re-checked against dedicated limits.
+5. **Align across layers:** reverse proxies, API gateways, and verification services must have compatible limits. One layer accepting an oversized input may expend substantial resources before a downstream layer rejects it.
 
-Ngoài độ dài, cần kiểm soát **số yêu cầu đồng thời, timeout, tải khóa, số lần thử khóa và công việc mật mã trên mỗi request**. Ví dụ, token có `kid` lạ không được kích hoạt một đợt tải JWKS không giới hạn cho từng yêu cầu.
+In addition to length, control **concurrent requests, timeouts, key fetches, key attempt counts, and cryptographic work per request**. For example, a token with an unknown `kid` must not trigger an unbounded JWKS fetch per request.
 
-### 4.2. Giới hạn kích thước là một hợp đồng có ngoại lệ được kiểm soát
+### 4.2. Size Limits Are a Contract with Controlled Exceptions
 
-Hạn mức quá nhỏ có thể chặn token hợp lệ sau khi bên phát hành bổ sung claims; hạn mức quá lớn mở rộng bề mặt DoS. Cách thiết kế bền vững là:
+Limits that are too small can block legitimate tokens after an issuer adds claims; limits that are too large expand the DoS surface. A sustainable design approach is:
 
-- Đo phân bố kích thước token hợp lệ tại các điểm tích hợp.
-- Ưu tiên phát hành token tối giản, tránh nhúng dữ liệu hồ sơ hoặc danh sách quyền quá dài nếu không cần thiết.
-- Cấu hình hạn mức theo **loại token và endpoint**, không dùng một ngưỡng rất lớn cho tất cả.
-- Xác định ai được đổi hạn mức, cách kiểm thử tương thích và cách theo dõi số lần bị từ chối vì vượt giới hạn.
+- Measure valid token size distributions at integration points.
+- Prefer issuing minimal tokens, avoiding embedding profile data or overly long permission lists unless necessary.
+- Configure limits by **token type and endpoint**, rather than applying one huge threshold everywhere.
+- Define who may change limits, how compatibility is tested, and how limit-exceeded rejections are monitored.
 
-Không tự động **cắt ngắn (truncate)** một JWT quá dài để cố phân tích. Cắt bớt byte sẽ thay đổi thông điệp và có thể gây hành vi mơ hồ; đầu vào vượt chính sách phải bị từ chối nguyên vẹn.
+Never automatically **truncate** an oversized JWT to attempt parsing. Truncating bytes alters the message and can cause ambiguous behavior; inputs exceeding policy must be rejected intact.
 
-## 5. Tiếp nhận token từ HTTP hoặc kênh truyền khác một cách nghiêm ngặt
+## 5. Strictly Ingesting Tokens from HTTP or Other Transport Channels
 
-Một hệ thống có thể nhận JWT qua `Authorization: Bearer <token>`, cookie hoặc kênh đã định nghĩa. Bước trích xuất phải có quy tắc độc lập với việc parse JWT:
+A system may receive JWTs via `Authorization: Bearer <token>`, cookies, or a defined channel. The extraction step must have rules independent of JWT parsing:
 
-- **Chỉ nhận đúng vị trí đã cấu hình.** Không âm thầm lấy token từ URL, body hoặc cookie khi endpoint chỉ hỗ trợ Authorization header.
-- **Chặn đầu vào mơ hồ.** Nhiều `Authorization` header, nhiều bearer value, cookie trùng tên hay token đồng thời nằm ở hai nguồn phải có chính sách xử lý rõ ràng; lựa chọn an toàn thường là từ chối.
-- **Phân tích đúng cú pháp cơ chế mang token.** Không tìm chuỗi `Bearer` tùy tiện giữa header rồi cắt phần phía sau; kiểm tra tên scheme, dấu phân cách, khoảng trắng, ký tự điều khiển và chuỗi rỗng theo hợp đồng HTTP.
-- **Không tự sửa dữ liệu đáng ngờ.** Không bỏ ký tự lạ, tự ghép các đoạn bị tách, bỏ qua dấu xuống dòng hoặc tự giải mã nhiều lần để token “có vẻ hợp lệ”.
-- **Dùng kênh vận chuyển an toàn.** TLS giúp bảo vệ bearer token; không đưa token vào URL vì dễ bị lưu trong lịch sử, log, referrer hoặc hệ thống giám sát.
+- **Accept only from configured locations.** Do not silently extract tokens from URLs, bodies, or cookies when an endpoint only supports the Authorization header.
+- **Block ambiguous inputs.** Multiple `Authorization` headers, multiple bearer values, duplicate cookie names, or tokens simultaneously present in two sources must have clear handling rules; the safe choice is usually to reject.
+- **Parse the token-bearing syntax accurately.** Do not search for `Bearer` arbitrarily inside a header and slice whatever follows; validate the scheme name, delimiter, whitespace, control characters, and empty strings per the HTTP contract.
+- **Do not auto-repair suspicious data.** Do not strip unexpected characters, join split segments, ignore line breaks, or repeatedly decode to make a token "look valid."
+- **Use a secure transport channel.** TLS helps protect bearer tokens; do not put tokens in URLs because they easily end up in history, logs, referrers, or monitoring systems.
 
-Ví dụ đầu vào đáng từ chối trước khi đến JOSE parser:
+Example input that should be rejected before reaching the JOSE parser:
 
 ~~~http
 Authorization: Bearer token-A
 Authorization: Bearer token-B
 ~~~
 
-Nếu hai tầng hạ tầng xử lý header trùng nhau khác nhau (một tầng lấy giá trị đầu, tầng khác lấy giá trị cuối), hệ thống có thể đưa ra quyết định trái ngược. Một chính sách trích xuất nhất quán giúp tránh trường hợp này.
+If two infrastructure layers handle duplicate headers differently (one takes the first value, the other takes the last), the system can reach conflicting decisions. A consistent extraction policy prevents this.
 
-## 6. Kiểm tra Compact Serialization và Base64URL
+## 6. Validating Compact Serialization and Base64URL
 
-Sau khi đã có **một** chuỗi JWT và đã qua giới hạn tổng thể, tiến hành kiểm tra dạng biểu diễn.
+Once **one** JWT string is obtained and passes overall size limits, validate its representation.
 
-### 6.1. Số thành phần và ký tự
+### 6.1. Part Count and Characters
 
-Với JWS Compact, phải có đúng **3** thành phần; với JWE Compact là **5** thành phần. Số dấu chấm phải tương ứng với dạng đã cho phép. Những thành phần bắt buộc không được rỗng. Một số thành phần JWE như `encrypted-key` có thể rỗng theo thuật toán quản lý khóa cụ thể, nên không được áp dụng luật “mọi phần đều khác rỗng” cho toàn bộ JWE.
+For JWS Compact, there must be exactly **3** parts; for JWE Compact, **5** parts. The number of dots must correspond to the permitted form. Mandatory parts must be non-empty. Some JWE parts such as `encrypted-key` can be empty depending on the specific key management algorithm, so a blanket "all parts non-empty" rule must not be applied to all JWEs.
 
-Đối với các thành phần được mã hóa Base64URL:
+For Base64URL-encoded parts:
 
-- Chỉ chấp nhận bảng ký tự tương ứng với Base64URL và quy tắc mã hóa của JOSE; không tùy tiện nhận `+`, `/`, dấu cách, xuống dòng hoặc các biến thể Base64 khác.
-- Từ chối padding `=` nếu profile sử dụng dạng JOSE Base64URL không padding.
-- Kiểm tra độ dài bất hợp lệ, ví dụ độ dài Base64URL có phần dư **1 khi chia cho 4** là không thể giải mã đúng.
-- Sử dụng decoder **nghiêm ngặt**, không im lặng bỏ qua ký tự lạ; khi cần bảo đảm biểu diễn chuẩn tắc, có thể kiểm tra encode ngược dữ liệu đã giải mã để phát hiện cách biểu diễn không chuẩn.
-- Giữ nguyên chuỗi gốc và đúng các octet đã được ký. Không giải mã rồi encode lại protected header/payload để tạo signing input mới khi xác minh JWS.
+- Accept only the alphabet corresponding to Base64URL and JOSE encoding rules; do not arbitrarily accept `+`, `/`, spaces, newlines, or other Base64 variants.
+- Reject `=` padding if the profile uses unpadded JOSE Base64URL.
+- Check for invalid lengths—for example, a Base64URL string whose length has remainder **1 modulo 4** cannot be validly decoded.
+- Use a **strict** decoder that does not silently skip invalid characters; when canonical representation guarantees are needed, re-encode decoded bytes to detect non-canonical representations.
+- Preserve the original string and exact signed octets. Do not decode and re-encode the protected header/payload to construct a new signing input when verifying JWS.
 
-Số phần hợp lệ và Base64URL hợp lệ **chưa đủ** để chấp nhận JWT. Đây chỉ là điều kiện cần để parser làm việc an toàn.
+A valid part count and valid Base64URL are **not sufficient** to accept a JWT. They are only necessary conditions for the parser to operate safely.
 
-### 6.2. Giới hạn từng thành phần trước khi giải mã
+### 6.2. Bounding Each Segment Before Decoding
 
-Vì Base64URL làm tăng độ dài biểu diễn, nên cần tính hoặc ước lượng kích thước đầu ra trước khi cấp phát buffer. Khi thành phần mã hóa đã quá dài, từ chối trước khi giải mã; sau khi giải mã vẫn kiểm tra byte thật để áp dụng giới hạn nội dung.
+Because Base64URL increases representation length, compute or estimate output size before allocating buffers. When an encoded segment is already too long, reject before decoding; after decoding, still check actual byte length against content limits.
 
-Đối với JWE, phải xem xét riêng kích thước `encrypted-key`, `iv`, `ciphertext` và `tag` theo thuật toán đã cho phép. Không đánh giá ciphertext như JSON, và không cố đọc claims từ một chuỗi ciphertext chưa được giải mã có xác thực.
+For JWE, evaluate the sizes of `encrypted-key`, `iv`, `ciphertext`, and `tag` individually per allowed algorithm. Do not evaluate ciphertext as JSON, and do not attempt to read claims from an unauthenticated ciphertext string.
 
-## 7. Phân tích JOSE header an toàn
+## 7. Safe JOSE Header Parsing
 
-JOSE header là điểm quyết định cách xác minh token, nhưng các trường trong header vẫn **chưa đáng tin cậy cho tới khi cơ chế mật mã thành công**. Parser cần kiểm tra:
+The JOSE header determines how the token is verified, yet fields in the header remain **untrusted until the cryptographic mechanism succeeds**. The parser must check:
 
-1. Protected header giải mã thành **JSON object hợp lệ**, dùng UTF-8 hợp lệ; không phải mảng, số hoặc chuỗi JSON.
-2. Không có tên thuộc tính trùng nhau. Ví dụ hai khóa `alg` có thể khiến parser thứ nhất chọn giá trị đầu, parser thứ hai chọn giá trị cuối.
-3. Mỗi trường có đúng kiểu: `alg`, `kid`, `typ`, `cty` thường là chuỗi; `crit` là mảng tên trường theo quy tắc JOSE. Giới hạn độ dài chuỗi và số phần tử.
-4. Từ chối tham số `crit` không được hiểu hoặc không được phép. Các tham số quan trọng phải được xử lý theo đúng đặc tả, không chỉ lưu để hiển thị.
-5. `alg` nằm trong danh sách thuật toán **đã định nghĩa sẵn** cho endpoint và issuer; không cho token tự quyết định chính sách.
-6. `kid` chỉ dùng để tra trong **bộ khóa tin cậy đã được gắn với issuer**; giới hạn độ dài và không biến `kid` thành đường dẫn, truy vấn hoặc URL chưa được kiểm soát.
+1. The protected header decodes to a **valid JSON object** using valid UTF-8; not an array, number, or JSON string.
+2. No duplicate property names. For instance, two `alg` keys could cause a first parser to pick the first value and a second parser to pick the last.
+3. Each field has the right type: `alg`, `kid`, `typ`, and `cty` are typically strings; `crit` is an array of field names per JOSE rules. Bound string lengths and element counts.
+4. Reject unrecognized or disallowed `crit` parameters. Critical parameters must be processed according to specification, not merely stored for display.
+5. `alg` is in the **predefined** algorithm list for the endpoint and issuer; do not let the token dictate policy.
+6. `kid` is used only to look up in the **trusted key set bound to the issuer**; bound its length and do not turn `kid` into an uncontrolled file path, query, or URL.
 
-Ví dụ header nguy hiểm vì trùng thuộc tính:
+Example of a dangerous header due to duplicate properties:
 
 ~~~json
 {
@@ -180,28 +180,28 @@ Ví dụ header nguy hiểm vì trùng thuộc tính:
 }
 ~~~
 
-Ngay cả khi một thư viện JSON cho phép trùng khóa, ứng dụng vẫn nên **từ chối** để tránh khác biệt xử lý giữa các thành phần. Với trường `alg: none`, một API yêu cầu JWT có chữ ký phải từ chối theo chính sách. Không chấp nhận chuyển từ xác minh bất đối xứng sang HMAC chỉ vì `alg` khai báo thuật toán khác.
+Even if a JSON library allows duplicate keys, the application should **reject** them to avoid processing discrepancies across components. With `alg: none`, an API requiring signed JWTs must reject it by policy. Do not allow switching from asymmetric verification to HMAC simply because `alg` declares a different algorithm.
 
-Các trường có thể dẫn tới truy cập tài nguyên bên ngoài như `jku` hoặc `x5u` không được khiến bộ xác minh tự động tải URL nằm trong token. Nếu một profile thực sự dùng chúng, phải có nguồn tin cậy, danh sách cho phép, kiểm soát mạng, giới hạn kích thước phản hồi và cache riêng. Tương tự, khóa `jwk` được nhúng trong header không tự trở thành khóa đáng tin cậy.
+Fields that can lead to external resource access such as `jku` or `x5u` must not cause the verifier to automatically fetch a URL in the token. If a profile genuinely uses them, there must be a trusted source, allowlist, network controls, response size limits, and dedicated caching. Likewise, a `jwk` key embedded in the header does not automatically become a trusted key.
 
-Trường `typ` (loại token) và `cty` (loại nội dung lồng) cũng phải được ràng buộc với profile thực tế. Khi hệ thống quy định endpoint chỉ nhận JWT access token, không thể bỏ qua khác biệt giữa access token và ID token.
+The `typ` (token type) and `cty` (nested content type) fields must also be bound to the actual profile. When the system specifies that an endpoint only accepts JWT access tokens, the distinction between access tokens and ID tokens cannot be ignored.
 
-## 8. Parse JSON Claims Set mà không tạo cách hiểu mâu thuẫn
+## 8. Parsing the JSON Claims Set Without Ambiguous Interpretation
 
-Đối với **JWS**, thư viện xác minh chữ ký trên nội dung JWS gốc; sau khi chữ ký hợp lệ mới sử dụng claims làm đầu vào tin cậy. Đối với **JWE**, phải giải mã và xác thực trước khi parse plaintext, sau đó xử lý token lồng nếu hợp đồng yêu cầu.
+For **JWS**, the library verifies the signature over the original JWS content; only after the signature is valid are claims used as trusted input. For **JWE**, decryption and authentication must occur before parsing plaintext, followed by nested token handling if required by the contract.
 
-### 8.1. Cấu trúc và kiểu dữ liệu
+### 8.1. Structure and Data Types
 
-JWT Claims Set phải là **JSON object**. Cần áp dụng parser JSON có hạn mức tài nguyên và chính sách rõ ràng:
+The JWT Claims Set must be a **JSON object**. Apply a JSON parser with resource limits and explicit policy:
 
-- Từ chối JSON không hợp lệ: thiếu dấu đóng, ký tự điều khiển sai, escape không hợp lệ, dữ liệu thừa sau object hoặc UTF-8 không hợp lệ.
-- Từ chối tên thuộc tính trùng; không dựa vào quy tắc “lấy khóa đầu” hay “lấy khóa cuối”.
-- Giới hạn độ sâu của object/array, số thuộc tính trong object, số phần tử mảng và kích thước mỗi chuỗi.
-- Không tự chuyển mọi chuỗi thành số, boolean hay ngược lại. Claim phải được kiểm tra đúng kiểu theo chuẩn và profile.
-- Từ chối giá trị số không hữu hạn hoặc không biểu diễn được an toàn trong kiểu dữ liệu đã chọn, và phát hiện tràn số khi tính toán thời gian.
-- Không âm thầm cắt bớt chuỗi hay mảng quá dài rồi coi kết quả là claim gốc.
+- Reject invalid JSON: missing closing delimiters, invalid control characters, invalid escapes, trailing data after the object, or invalid UTF-8.
+- Reject duplicate property names; do not rely on "first key wins" or "last key wins" rules.
+- Bound object/array depth, property count per object, array element count, and string sizes.
+- Do not automatically coerce strings to numbers, booleans, or vice versa. Claims must be type-checked against the standard and profile.
+- Reject non-finite numbers or numbers not safely representable in the chosen data type, and detect overflow during time calculations.
+- Do not silently truncate oversized strings or arrays and treat the result as the original claim.
 
-Ví dụ sai kiểu:
+Example of wrong types:
 
 ~~~json
 {
@@ -212,48 +212,48 @@ Ví dụ sai kiểu:
 }
 ~~~
 
-Theo hợp đồng JWT thông thường, `aud` phải là **chuỗi hoặc mảng các chuỗi**, `exp` là **JSON number** theo NumericDate và `sub` là **chuỗi**. Parser có thể đọc được JSON trên, nhưng bộ xác minh phải từ chối vì kiểu dữ liệu không phù hợp. NumericDate là số giây tính từ mốc Unix và **có thể chứa phần lẻ**, không được mặc định coi đó là mili giây hoặc tự chuyển chuỗi sang số.
+Under a standard JWT contract, `aud` must be a **string or array of strings**, `exp` a **JSON number** per NumericDate, and `sub` a **string**. A parser might read the JSON above, but the verifier must reject it due to invalid data types. NumericDate is seconds since the Unix epoch and **may include a fractional part**; it must not be assumed to be milliseconds or coerced from a string.
 
-### 8.2. Đồng nhất cách hiểu giữa các dịch vụ
+### 8.2. Consistent Interpretation Across Services
 
-Các thành phần cùng xử lý một JWT cần thống nhất về:
+Components processing the same JWT must agree on:
 
-- Bộ giải mã UTF-8 và quy tắc từ chối byte sai.
-- Cách phát hiện khóa JSON trùng và cấu trúc quá sâu.
-- Cách xử lý tên claim và giá trị chuỗi: tránh chuẩn hóa Unicode, thay đổi chữ hoa/chữ thường, thêm hoặc bỏ dấu `/` trong URL theo suy đoán.
-- Cách kiểm tra `iss`, `aud`, `sub`, `exp`, `nbf`, `iat` và những claims riêng của profile.
-- Cách biểu diễn số lớn, số thực, số âm và giới hạn của đồng hồ.
+- UTF-8 decoder and rules for rejecting invalid bytes.
+- Detection of duplicate JSON keys and overly deep structures.
+- Handling of claim names and string values: avoid speculative Unicode normalization, case folding, or adding/stripping `/` in URLs.
+- Validation rules for `iss`, `aud`, `sub`, `exp`, `nbf`, `iat`, and profile-specific claims.
+- Representation of large numbers, floating-point numbers, negative numbers, and clock limits.
 
-Một JWT có thể được **parse** hợp lệ nhưng vẫn bị **từ chối** vì sai issuer, audience, thời điểm hoặc mục đích sử dụng. Kiểm tra cú pháp, xác minh mật mã và kiểm tra claims là những bước liên tiếp có nhiệm vụ khác nhau.
+A JWT can be **parsed** validly yet still be **rejected** for having the wrong issuer, audience, timestamp, or intended purpose. Syntax checking, cryptographic verification, and claims validation are sequential steps with distinct responsibilities.
 
-## 9. Những điểm đặc biệt của JWE, dữ liệu nén và JWT lồng nhau
+## 9. Specifics of JWE, Compressed Data, and Nested JWTs
 
-### 9.1. Không xử lý plaintext trước khi xác thực bảo vệ mã hóa
+### 9.1. Do Not Process Plaintext Before Authenticating Encryption Protection
 
-Một JWE có thể dùng cơ chế mã hóa có xác thực để bảo vệ nội dung. Bên nhận phải kiểm tra thuật toán và khóa được phép, xác thực thành công cơ chế bảo vệ mật mã rồi mới sử dụng plaintext. Tùy hợp đồng, plaintext có thể là Claims Set hoặc một JWS/JWE lồng bên trong; mã hóa thành công **không tự động chứng minh issuer** nếu nhiều bên có thể tạo ciphertext hợp lệ.
+A JWE may use authenticated encryption to protect content. The recipient must verify the allowed algorithm and key, successfully authenticate the cryptographic protection, and only then use the plaintext. Depending on the contract, plaintext may be a Claims Set or a nested JWS/JWE; successful encryption **does not automatically prove the issuer** if multiple parties can produce valid ciphertext.
 
-Đối với input JWE lớn, đặt giới hạn cho ciphertext và các phần phụ trợ **trước** phép giải mã; sau đó đặt giới hạn cho plaintext **trước** khi parse hoặc xử lý lớp lồng.
+For large JWE inputs, enforce bounds on ciphertext and auxiliary parts **before** decryption; then enforce bounds on plaintext **before** parsing or processing nested layers.
 
-### 9.2. Tránh decompression bomb
+### 9.2. Preventing Decompression Bombs
 
-JOSE có tham số `zip` dành cho một số trường hợp JWE. Dữ liệu nén nhỏ có thể phình rất lớn sau giải nén. Chính sách an toàn là **không bật giải nén nếu không cần thiết**.
+JOSE defines a `zip` parameter for certain JWE cases. Small compressed data can expand enormously after decompression. The safe policy is **not to enable decompression unless necessary**.
 
-Nếu tích hợp bắt buộc cho phép nén:
+If an integration requires enabling compression:
 
-1. Chỉ chấp nhận giá trị `zip` được profile cho phép và chỉ xử lý khi phần header đã được bảo vệ, kiểm tra đúng quy trình JOSE.
-2. Đặt **giới hạn byte đầu ra của bộ giải nén**; dừng ngay khi vượt, không chờ giải nén toàn bộ rồi mới đo.
-3. Đặt ngân sách CPU/thời gian và có thể giới hạn tỷ lệ mở rộng; giới hạn theo byte đầu ra là điều kiện quan trọng nhất.
-4. Sau giải nén, áp dụng lại giới hạn kích thước, độ sâu JSON và các giới hạn xử lý lớp lồng.
+1. Accept only `zip` values allowed by the profile, and process only after the header is protected and checked per JOSE rules.
+2. Enforce a **decompressor output byte limit**; abort immediately when exceeded rather than decompressing everything first and measuring afterward.
+3. Enforce CPU/time budgets and optionally expansion-ratio limits; bounding output bytes is the most critical condition.
+4. After decompression, re-apply size limits, JSON depth limits, and nested-layer processing limits.
 
-### 9.3. Giới hạn mức lồng
+### 9.3. Limiting Nesting Depth
 
-Ví dụ một JWT được ký có thể được mã hóa thành JWE; sau khi giải mã, bên nhận phải xác minh JWS bên trong theo đúng chính sách. Không cho nội dung tự khai báo `cty: JWT` kích hoạt xử lý đệ quy vô hạn.
+For example, a signed JWT can be encrypted into a JWE; after decryption, the recipient must verify the inner JWS according to policy. Do not let self-declared `cty: JWT` content trigger unbounded recursive processing.
 
-Thiết kế nên có giới hạn **số lớp JOSE tối đa**, **tổng số byte xử lý qua các lớp** và **ngân sách thời gian**. Mỗi lớp phải được kiểm tra riêng về loại serialization, thuật toán, khóa, cú pháp và bằng chứng mật mã. Khi vượt giới hạn, từ chối toàn bộ token.
+The design should enforce limits on **maximum JOSE layers**, **total bytes processed across layers**, and **time budget**. Each layer must be individually checked for serialization type, algorithm, key, syntax, and cryptographic proof. When a limit is exceeded, reject the entire token.
 
-## 10. Mã giả cho bộ tiếp nhận và phân tích cú pháp
+## 10. Pseudocode for Ingestion and Parsing
 
-Đoạn mã sau mô tả **các bước logic** bằng ngôn ngữ trung lập. Các hàm Base64URL, JSON, JWS/JWE phải đến từ thư viện tiêu chuẩn được duy trì và được cấu hình để xử lý nghiêm ngặt.
+The following code illustrates **logical steps** in a language-neutral manner. Base64URL, JSON, and JWS/JWE functions must come from maintained standard libraries configured for strict handling.
 
 ~~~text
 function acceptJwtFromRequest(request, endpointPolicy):
@@ -309,82 +309,82 @@ function acceptJwtFromRequest(request, endpointPolicy):
     return ValidatedTokenContext(verifiedClaims, endpointPolicy.id)
 ~~~
 
-Trong mã giả, `strictParseClaimsOrNestedJwt` phải áp dụng **ngân sách lồng, độ sâu và kích thước**; khi là nested JWT, nó tiếp tục xác minh lớp bên trong trước khi trả về claims. Với JWE, logic `authenticatedJweDecryptBounded` bao gồm các kiểm tra mật mã bắt buộc theo thuật toán. Với JWS, `verifyJwsWithOriginalSigningInput` không được xác minh bằng JSON đã serialize lại.
+In the pseudocode, `strictParseClaimsOrNestedJwt` must apply **nesting, depth, and size budgets**; when dealing with a nested JWT, it continues verifying the inner layer before returning claims. For JWE, `authenticatedJweDecryptBounded` includes mandatory cryptographic checks per the algorithm. For JWS, `verifyJwsWithOriginalSigningInput` must not verify against re-serialized JSON.
 
-Đây là lớp nhận token và kiểm tra hợp đồng, **không phải toàn bộ cơ chế phân quyền**. Khi có `ValidatedTokenContext`, ứng dụng vẫn phải quyết định người gọi có được thực hiện hành động trên tài nguyên cụ thể hay không.
+This is the token ingestion and contract-checking layer, **not the entire authorization mechanism**. Once `ValidatedTokenContext` is obtained, the application must still decide whether the caller is permitted to perform the action on the specific resource.
 
-## 11. Các tình huống thực tế cần phân biệt
+## 11. Real-World Scenarios to Distinguish
 
-Giả sử API chỉ chấp nhận JWS Compact với một issuer và tập thuật toán cố định, có hạn mức 16 KiB cho toàn token, 2 KiB cho protected header và 12 KiB cho claims sau giải mã.
+Suppose an API accepts only JWS Compact with a fixed issuer and algorithm set, with limits of 16 KiB for the full token, 2 KiB for the protected header, and 12 KiB for decoded claims.
 
-| Tình huống | Hành vi mong đợi | Vì sao |
+| Scenario | Expected behavior | Why |
 | --- | --- | --- |
-| Token dài 200 KiB | Từ chối **trước khi giải mã** | Vượt giới hạn chuỗi thô |
-| Token có 4 thành phần, trong khi endpoint chỉ nhận JWS Compact | Từ chối | Sai số thành phần của dạng được phép |
-| Một thành phần chứa ký tự `+`, dấu xuống dòng hoặc Base64URL không hợp lệ | Từ chối | Không thuộc biểu diễn JWT Compact được chấp nhận |
-| Header JSON có hai trường `alg` | Từ chối | Cách hiểu thuật toán có thể mơ hồ |
-| Header có `kid` dài hàng nghìn ký tự hoặc chỉ đến URL ngoài | Từ chối hoặc bỏ qua khả năng truy vấn ngoài theo chính sách | Ngăn làm quá tải parser, tra khóa hoặc mạng |
-| Chữ ký hợp lệ nhưng payload chứa mảng 100.000 phần tử | Từ chối theo giới hạn claims | Chữ ký đúng không loại bỏ rủi ro cạn tài nguyên |
-| `exp` là chuỗi `"1893456000"` | Từ chối | Sai kiểu NumericDate |
-| JWE nén có ciphertext nhỏ nhưng giải nén thành hàng trăm MB | Dừng tại giới hạn byte giải nén | Chống decompression bomb |
-| JWE lồng nhiều lớp vượt chính sách | Từ chối | Vượt số lớp và ngân sách xử lý |
-| Token hợp lệ về cấu trúc nhưng chữ ký không đúng | Từ chối | Parse hợp lệ không có nghĩa là được xác minh |
-| Token qua kiểm tra cú pháp và mật mã nhưng sai `aud` | Từ chối | Không dành cho API này |
+| 200 KiB token | Reject **before decoding** | Exceeds raw string limit |
+| Token with 4 parts while endpoint accepts only JWS Compact | Reject | Wrong part count for permitted format |
+| A segment contains `+`, newline, or invalid Base64URL | Reject | Not part of accepted JWT Compact representation |
+| Header JSON has two `alg` fields | Reject | Algorithm interpretation can be ambiguous |
+| Header has a `kid` thousands of characters long or pointing to an external URL | Reject or ignore external lookup capability per policy | Prevents overloading parser, key lookup, or network |
+| Valid signature, but payload contains a 100,000-element array | Reject under claims limits | Valid signature does not eliminate resource exhaustion risk |
+| `exp` is string `"1893456000"` | Reject | Wrong NumericDate type |
+| Compressed JWE has small ciphertext but decompresses to hundreds of MB | Abort at decompressed byte limit | Prevents decompression bomb |
+| JWE nested beyond policy layer count | Reject | Exceeds layer limit and processing budget |
+| Structurally valid token with invalid signature | Reject | Valid parsing does not mean verified |
+| Token passes syntax and cryptography checks but has wrong `aud` | Reject | Not intended for this API |
 
-Nếu token được nhận qua một gateway và chuyển tiếp sang dịch vụ khác, cần bảo đảm cả hai có cách hiểu thống nhất về chuỗi JWT gốc, giới hạn kích thước và chính sách từ chối. Không nên để một thành phần âm thầm chỉnh sửa/chuẩn hóa token trước khi chuyển cho thành phần khác.
+If a token is received through a gateway and forwarded to another service, ensure both share consistent understandings of the raw JWT string, size limits, and rejection policies. Do not allow one component to silently alter/normalize the token before passing it to another component.
 
-## 12. Kiểm thử và quan sát an toàn trong vận hành
+## 12. Testing and Safe Observability in Operations
 
-### 12.1. Ma trận kiểm thử bắt buộc
+### 12.1. Mandatory Test Matrix
 
-| Nhóm | Ca kiểm thử điển hình |
+| Category | Typical test cases |
 | --- | --- |
-| Ranh giới kích thước | 0 byte, đúng bằng hạn mức, vượt 1 byte, chuỗi rất dài, header nhỏ nhưng claims quá lớn, dữ liệu sau giải nén vượt hạn |
-| Trích xuất nguồn | Thiếu token, hai Authorization header, nhiều cookie cùng tên, token nằm ở nguồn không được phép, ký tự điều khiển |
-| Compact/Base64URL | Thiếu/thừa dấu chấm, thành phần không hợp lệ, padding không được phép, ký tự ngoài bảng chữ cái, độ dài Base64URL bất hợp lệ |
-| JSON | JSON rỗng/sai root, thuộc tính trùng, JSON quá sâu, mảng lớn, chuỗi dài, UTF-8 sai, escape sai, dữ liệu thừa |
-| JOSE header | `alg` sai kiểu, `alg: none`, thuật toán khác allowlist, `kid` quá dài, `crit` không hiểu, nguồn khóa không tin cậy |
-| Claims | `aud` sai kiểu, `exp` là chuỗi, số quá lớn gây tràn, `iss` khác chính sách, `nbf` ở tương lai |
-| JWE/nested | Ciphertext hỏng, authentication tag sai, JWE có tham số không hỗ trợ, giải nén phình lớn, vượt độ sâu lồng |
-| Tải và kháng DoS | Nhiều token lỗi đồng thời, nhiều `kid` lạ, JWKS chậm, timeout, bộ nhớ và CPU đạt ngưỡng kiểm soát |
+| Size boundaries | 0 bytes, exact limit, 1 byte over limit, very long string, small header with oversized claims, decompressed data exceeding limit |
+| Source extraction | Missing token, two Authorization headers, multiple cookies with same name, token in disallowed source, control characters |
+| Compact/Base64URL | Missing/extra dots, invalid segments, disallowed padding, out-of-alphabet characters, invalid Base64URL length |
+| JSON | Empty/non-object root JSON, duplicate properties, overly deep JSON, huge arrays, long strings, invalid UTF-8, invalid escapes, trailing data |
+| JOSE header | Mistyped `alg`, `alg: none`, out-of-allowlist algorithm, oversized `kid`, unrecognized `crit`, untrusted key source |
+| Claims | Mistyped `aud`, string `exp`, overflowing numbers, out-of-policy `iss`, future `nbf` |
+| JWE/nested | Corrupted ciphertext, invalid authentication tag, JWE with unsupported parameters, huge decompression expansion, exceeded nesting depth |
+| Load and DoS resistance | Many concurrent malformed tokens, many unknown `kid`s, slow JWKS, timeouts, memory and CPU staying within controlled thresholds |
 
-Nên dùng **fuzz testing** cho bộ đọc Base64URL/JSON/JOSE và thử nghiệm khác biệt parser khi hệ thống dùng nhiều ngôn ngữ/thư viện. Bài kiểm thử phải xác nhận không có trường hợp lỗi cú pháp bị chuyển thành “token hợp lệ” hoặc gây ứng dụng dừng đột ngột. Với giới hạn thời gian, kiểm thử nên đo thời gian và số tài nguyên tiêu thụ trong điều kiện có tải.
+Use **fuzz testing** on Base64URL/JSON/JOSE readers and test for parser discrepancies when the system uses multiple languages/libraries. Tests must confirm that syntax errors never turn into "valid tokens" or crash the application. For time limits, tests should measure time and resource consumption under load.
 
-### 12.2. Lỗi, log và chỉ số giám sát
+### 12.2. Errors, Logging, and Monitoring Metrics
 
-Khi đầu vào sai, trả về lỗi theo giao thức API, thường là lỗi xác thực khi JWT không hợp lệ; với header quá lớn, một tầng HTTP có thể chặn yêu cầu sớm bằng lỗi phù hợp của tầng đó. Bên nhận **không cần tiết lộ** token sai ở byte nào, đang dùng khóa nào hoặc thuật toán chi tiết trong phản hồi công khai.
+When input is invalid, return errors per the API protocol—typically an authentication error when the JWT is invalid; for oversized headers, an HTTP layer may block the request early with an error appropriate to that layer. The recipient **need not disclose** which byte failed, which key is used, or detailed algorithm info in public responses.
 
-Thay vì ghi nguyên JWT, hệ thống có thể ghi các dữ kiện ít nhạy cảm như:
+Instead of logging the raw JWT, the system can log less sensitive facts such as:
 
-- Mã nguyên nhân: `TOKEN_TOO_LARGE`, `INVALID_BASE64URL`, `INVALID_JOSE_HEADER`, `DUPLICATE_JSON_MEMBER`, `UNSUPPORTED_ALGORITHM`, `INVALID_SIGNATURE`, `CLAIMS_TOO_LARGE`.
-- Độ dài token hoặc nhóm độ dài, số lần vượt ngưỡng, số yêu cầu bị từ chối, thời gian parse/xác minh và số lần làm mới khóa.
-- ID request và ngữ cảnh dịch vụ được phép đưa vào log theo chính sách bảo vệ dữ liệu.
+- Reason codes: `TOKEN_TOO_LARGE`, `INVALID_BASE64URL`, `INVALID_JOSE_HEADER`, `DUPLICATE_JSON_MEMBER`, `UNSUPPORTED_ALGORITHM`, `INVALID_SIGNATURE`, `CLAIMS_TOO_LARGE`.
+- Token length or length buckets, threshold-exceeded counts, rejected request counts, parse/verification duration, and key refresh counts.
+- Request ID and service context permitted in logs per data protection policy.
 
-Không ghi access token, cookie, header Authorization đầy đủ, private key, secret hoặc những claims nhạy cảm. Những giá trị từ token **chưa xác minh** phải được coi là dữ liệu không đáng tin cậy ngay cả trong log để tránh log injection hoặc dữ liệu giả mạo gây hiểu lầm.
+Do not log access tokens, cookies, full Authorization headers, private keys, secrets, or sensitive claims. Values from an **unverified** token must be treated as untrusted data even in logs to prevent log injection or misleading forged data.
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-Trước khi đưa bộ xác minh JWT vào vận hành, xác nhận:
+Before deploying a JWT verifier to production, confirm:
 
-1. [ ] Điểm tiếp nhận chỉ đọc token từ nguồn đã cho phép và từ chối trường hợp trùng hoặc mơ hồ.
-2. [ ] Có giới hạn **tổng byte JWT**, **độ dài từng thành phần** và **byte sau giải mã**.
-3. [ ] Định dạng JWS/JWE được lựa chọn theo chính sách; parser không tự suy đoán rồi sửa đầu vào sai.
-4. [ ] Base64URL được giải mã nghiêm ngặt, không bỏ qua ký tự lạ hoặc tự chuẩn hóa nội dung đã ký.
-5. [ ] JOSE header và claims được parse với giới hạn JSON, từ chối trường trùng và sai kiểu.
-6. [ ] Thuật toán và nguồn khóa được ràng buộc trước; `kid`, `jku`, `x5u` không tự mở rộng vùng tin cậy.
-7. [ ] JWE, giải nén và JWT lồng nhau có giới hạn riêng, giới hạn tổng và trình tự xác thực mật mã đúng.
-8. [ ] Chữ ký/bảo vệ mật mã, issuer, audience, thời gian và loại token được xác minh đầy đủ trước khi chấp nhận claims.
-9. [ ] Bộ xác minh từ chối an toàn khi gặp lỗi định dạng, lỗi tài nguyên, lỗi khóa, lỗi mạng hoặc timeout.
-10. [ ] Có kiểm thử ranh giới, fuzzing, theo dõi tài nguyên và log không tiết lộ dữ liệu nhạy cảm.
+1. [ ] The ingestion point reads tokens only from permitted sources and rejects duplicate or ambiguous cases.
+2. [ ] Limits exist for **total JWT bytes**, **individual segment lengths**, and **decoded bytes**.
+3. [ ] JWS/JWE formats are selected by policy; the parser does not guess and repair invalid inputs.
+4. [ ] Base64URL is decoded strictly without skipping invalid characters or normalizing signed content.
+5. [ ] JOSE header and claims are parsed with JSON limits, rejecting duplicate fields and wrong types.
+6. [ ] Algorithms and key sources are pre-bound; `kid`, `jku`, and `x5u` do not expand the trust boundary.
+7. [ ] JWE, decompression, and nested JWTs have per-layer limits, total limits, and correct cryptographic verification ordering.
+8. [ ] Signature/cryptographic protection, issuer, audience, time, and token type are fully verified before accepting claims.
+9. [ ] The verifier fails closed safely on format errors, resource limits, key errors, network errors, or timeouts.
+10. [ ] Boundary testing, fuzzing, resource monitoring, and non-sensitive logging are in place.
 
-## 14. Tài liệu tiêu chuẩn để đối chiếu
+## 14. Reference Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT, JWT Claims Set và quy tắc claims chuẩn.
-- **RFC 7515 — JSON Web Signature (JWS):** Compact Serialization, protected header và quy tắc xác minh chữ ký.
-- **RFC 7516 — JSON Web Encryption (JWE):** Compact Serialization, mã hóa, giải mã và tham số `zip`.
-- **RFC 7517 — JSON Web Key (JWK):** biểu diễn và lựa chọn khóa phù hợp.
-- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** quy tắc liên quan đến `b64`, bao gồm giới hạn dùng với JWT.
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** định dạng, kiểu dữ liệu, khả năng tương tác và các vấn đề JSON mơ hồ.
-- **RFC 8725 — JSON Web Token Best Current Practices:** thực hành bảo mật JWT, thuật toán, nguồn khóa, issuer/audience và phân biệt loại token.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure, JWT Claims Set, and standard claim rules.
+- **RFC 7515 — JSON Web Signature (JWS):** Compact Serialization, protected header, and signature verification rules.
+- **RFC 7516 — JSON Web Encryption (JWE):** Compact Serialization, encryption, decryption, and `zip` parameter.
+- **RFC 7517 — JSON Web Key (JWK):** representation and selection of appropriate keys.
+- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** rules regarding `b64`, including restrictions on use with JWTs.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** format, data types, interoperability, and ambiguous JSON issues.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT security practices, algorithms, key sources, issuer/audience, and token type differentiation.
 
-**Thông điệp cốt lõi:** Không một lớp kiểm tra riêng lẻ nào đủ để tin JWT. **Giới hạn kích thước bảo vệ tài nguyên; parser nghiêm ngặt bảo vệ sự nhất quán; xác minh mật mã và hợp đồng claims mới tạo ra kết quả tin cậy.**
+**Key takeaway:** No single check layer is enough to trust a JWT. **Size limits protect resources; strict parsers protect consistency; cryptographic verification and the claims contract produce a trusted result.**

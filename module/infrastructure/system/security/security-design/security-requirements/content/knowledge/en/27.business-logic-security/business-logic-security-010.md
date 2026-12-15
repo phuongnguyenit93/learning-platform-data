@@ -1,259 +1,259 @@
 # Limit bypass
 
-## 1. Limit bypass trong bảo mật logic nghiệp vụ
+## 1. Limit Bypass in Business Logic Security
 
-**Limit bypass** là tình huống hệ thống có một hạn mức theo chính sách, nhưng người dùng hoặc một luồng xử lý có thể vượt mức đó do kiểm soát không đầy đủ, không nhất quán hoặc không đúng đối tượng.
+**Limit bypass** is a situation where a system enforces a policy limit, yet a user or processing flow can exceed that limit due to incomplete, inconsistent, or mis-scoped controls.
 
-Ví dụ: mỗi học viên chỉ được kích hoạt gói học thử một lần trong một chiến dịch, nhưng API di động và API web dùng hai bộ đếm riêng. Người dùng thực hiện một lần qua mỗi API và nhận hai quyền lợi, dù từng API đều báo đang áp dụng giới hạn.
+For example, each learner may activate a trial package only once per campaign, yet the mobile API and web API maintain two separate counters. A user executes once via each API and receives two entitlements, even though each API reports enforcing the limit.
 
-Trong chương **Business logic security**, điều cần bảo vệ là **ý nghĩa của hạn mức trên toàn bộ nghiệp vụ**. Giới hạn số HTTP request chỉ là một phần có thể hỗ trợ.
+In the **Business logic security** chapter, what must be protected is **the business meaning of the limit across the entire workflow**. Limiting HTTP request counts is only one supporting piece.
 
-Một lần vượt hạn mức có thể làm sai quyền lợi, chiếm chỗ của người khác hoặc tạo chi phí, ngay cả khi hệ thống không quá tải. OWASP API6:2023 mô tả rủi ro khi các luồng nghiệp vụ nhạy cảm được truy cập quá mức mà không có hạn chế phù hợp. [Nguồn: OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+A single limit breach can skew entitlements, occupy others' spots, or incur costs, even when the system is not overloaded. OWASP API6:2023 describes risks when sensitive business flows are accessed excessively without appropriate restrictions. [Source: OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định đúng đối tượng, đơn vị và chu kỳ của hạn mức.
-- Nhận diện đường đi thay thế, thao tác đồng thời và lỗi vòng đời có thể làm vượt mức.
-- Đặc tả giữ chỗ, tiêu thụ, hoàn trả và ngoại lệ.
-- Liên kết yêu cầu với ràng buộc kiến trúc, logging và kiểm thử có thể nghiệm thu.
+- Identify the exact subject, unit, and period of a limit.
+- Recognize alternate paths, concurrent operations, and lifecycle flaws that enable exceeding limits.
+- Specify reservations, consumption, refunds, and exceptions.
+- Link requirements to architectural constraints, logging, and acceptable tests.
 
-**Các con số dưới đây là ví dụ để học cách viết yêu cầu, không phải giá trị mặc định cho mọi sản phẩm.**
+**Numbers below are examples for learning requirement specification, not default values for every product.**
 
-## 2. Tình huống xuyên suốt: gói học thử và đặt chỗ
+## 2. Running Scenario: Trial Package and Session Booking
 
-Một nền tảng đào tạo đa tenant mở chiến dịch trải nghiệm. Tenant là một tổ chức sử dụng nền tảng; chiến dịch, học viên và buổi học thuộc phạm vi tổ chức tương ứng.
+A multi-tenant training platform launches a trial campaign. A tenant is an organization using the platform; campaigns, learners, and sessions belong to the respective organization scope.
 
-### 2.1. Hai nhóm chính sách độc lập
+### 2.1. Two Independent Policy Groups
 
-**Chính sách A — Kích hoạt gói học thử:**
+**Policy A — Trial Package Activation:**
 
-- Mỗi hồ sơ học viên đủ điều kiện được kích hoạt tối đa một lần trong một chiến dịch.
-- Một chiến dịch có tối đa 1.000 lượt kích hoạt.
-- Kích hoạt thành công không được hoàn lại chỉ bằng thao tác hủy tài khoản hoặc đổi API key.
+- Each eligible learner profile may activate at most once per campaign.
+- One campaign has at most 1,000 activations.
+- Successful activation cannot be refunded merely by deleting an account or rotating an API key.
 
-**Chính sách B — Đặt chỗ buổi thực hành:**
+**Policy B — Practice Session Booking:**
 
-- Mỗi hồ sơ học viên được phân bổ tối đa hai lượt đặt chỗ trong một ngày theo múi giờ Asia/Ho_Chi_Minh.
-- Mỗi buổi học có tối đa 30 chỗ được giữ hoặc đã xác nhận còn hiệu lực.
-- Mỗi reservation có hạn 120 giây trước khi xác nhận.
-- Lượt được ghi vào ngày server tạo reservation. Xác nhận sau nửa đêm vẫn dùng ngày đã giữ ban đầu.
-- Hủy hoặc hết hạn trước xác nhận có thể trả lượt đang giữ. Sau xác nhận, không hoàn hạn mức ngày, dù có thể trả lại chỗ vật lý theo quy tắc hủy buổi học.
+- Each learner profile is allocated at most two bookings per day in the `Asia/Ho_Chi_Minh` time zone.
+- Each session has at most 30 active held or confirmed spots.
+- Each reservation expires 120 seconds before confirmation.
+- Usage is attributed to the server day when the reservation was created. Confirming after midnight still counts toward the originally reserved day.
+- Cancelling or expiring prior to confirmation can return the held quota. After confirmation, daily quota is not refunded, even if the physical seat returns per session cancellation rules.
 
-Hai chính sách kiểm soát những tài nguyên nghiệp vụ khác nhau. Kích hoạt một gói không đồng nghĩa được đặt chỗ không giới hạn. Ngược lại, có hạn mức ngày không thay thế được điều kiện một lần trong chiến dịch.
+The two policies govern different business resources. Activating a package does not mean unlimited bookings. Conversely, having a daily quota does not replace the once-per-campaign rule.
 
-### 2.2. Điều cần tránh
+### 2.2. Outcomes to Prevent
 
-Các yêu cầu phải ngăn những kết quả như:
+Requirements must prevent outcomes such as:
 
-- Một học viên nhận gói nhiều lần qua nhiều kênh.
-- Hai request cùng lấy lượt cuối của chiến dịch.
-- Một batch chứa nhiều thao tác nhưng chỉ bị tính một lượt.
-- Hủy lặp làm bộ đếm tăng thêm hoặc giảm xuống âm.
-- Worker cấp quyền thành công nhưng dịch vụ hoàn quota vì phản hồi bị mất.
-- Đổi múi giờ hoặc phiên bản chính sách làm xuất hiện một ngân sách mới ngoài ý định.
-- Dùng tenant hoặc learner ID do client tự khai báo để chọn bộ đếm có lợi.
+- One learner receiving the package multiple times across multiple channels.
+- Two requests both claiming the campaign's final slot.
+- A batch containing multiple operations being counted as only one use.
+- Repeated cancellations incrementing counters further or driving them negative.
+- Worker succeeds in granting entitlement, yet quota service refunds quota due to a lost response.
+- Switching time zones or policy versions unintentionally creates a fresh budget.
+- Using client-declared tenant or learner IDs to pick a favorable counter.
 
-Những tình huống này cần được chuyển thành bất biến và tiêu chí kiểm thử, thay vì chỉ yêu cầu “không cho lách giới hạn”.
+These scenarios must be translated into invariants and test criteria rather than merely requiring "prevent limit bypass."
 
-## 3. Phân biệt các kiểu giới hạn
+## 3. Distinguishing Limit Types
 
-| Loại | Đại lượng kiểm soát | Ví dụ |
+| Type | Controlled Quantity | Example |
 | --- | --- | --- |
-| Rate limit | Tốc độ trong một khoảng thời gian | Số request tạo reservation mỗi phút |
-| Quota tích lũy | Tổng lượng theo kỳ | Hai lượt đặt chỗ mỗi ngày phân bổ |
-| Giới hạn đồng thời | Số hoạt động có hiệu lực cùng lúc | Số reservation đang giữ |
-| Giới hạn một lần | Một quyền lợi chỉ được cấp một lần trong phạm vi | Một gói học thử mỗi học viên mỗi chiến dịch |
-| Giới hạn tổng nghiệp vụ | Tổng tài nguyên có thể phân phối | 1.000 lượt kích hoạt của chiến dịch |
-| Giới hạn tài nguyên kỹ thuật | CPU, RAM, kết nối, byte hoặc số worker | Bộ nhớ tối đa của tác vụ |
-| Quy tắc trạng thái | Chuyển trạng thái nào còn được phép | Không xác nhận reservation đã hết hạn |
+| Rate limit | Rate within a time window | Number of reservation-creation requests per minute |
+| Cumulative quota | Total volume per period | Two bookings per allocation day |
+| Concurrency limit | Active items simultaneously | Number of active held reservations |
+| Once-only limit | Benefit granted at most once in scope | One trial package per learner per campaign |
+| Aggregate business limit | Total distributable resource | 1,000 campaign activations |
+| Technical resource limit | CPU, RAM, connections, bytes, or workers | Maximum memory per job |
+| State rules | Which transitions remain permitted | Do not confirm expired reservations |
 
-Rate limit có thể làm chậm một luồng lạm dụng nhưng không chứng minh quota được thực thi. Một người vẫn có thể dùng nhiều request nhỏ trong thời gian dài để vượt tổng hạn mức.
+Rate limits can slow an abuse flow but do not prove quota enforcement. Someone can still send many small requests over a long time to exceed an aggregate limit.
 
-Một request đơn lẻ cũng có thể chứa batch nhiều thao tác. Vì vậy, số request và số đơn vị quyền lợi không được mặc định là một.
+A single request can also contain a batch of multiple operations. Thus, request count and entitlement unit count must never be assumed to be one.
 
-CWE-799 mô tả việc kiểm soát số lượng hoặc tần suất tương tác không phù hợp. CWE-837 tập trung vào trường hợp một hành động phải là duy nhất nhưng không được thực thi đúng. Đây là các khái niệm hữu ích khi phân loại nguyên nhân, không phải nhãn chung cho mọi lỗi hạn mức. [CWE-799](https://cwe.mitre.org/data/definitions/799.html), [CWE-837](https://cwe.mitre.org/data/definitions/837.html).
+CWE-799 describes improper restriction of interaction count or frequency. CWE-837 focuses on cases where an action must be unique but is not properly enforced. These are useful concepts for categorizing root causes, not generic labels for all limit flaws. [CWE-799](https://cwe.mitre.org/data/definitions/799.html), [CWE-837](https://cwe.mitre.org/data/definitions/837.html).
 
-## 4. Đặc tả hạn mức bằng các thành phần rõ ràng
+## 4. Specifying Limits with Clear Components
 
-Một yêu cầu cần trả lời đủ các câu hỏi sau:
+A requirement must answer all of the following questions:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Đối tượng | Tài khoản, hồ sơ học viên, tenant, chiến dịch hay người thực tế? |
-| Hành động | Kích hoạt, tạo reservation, xác nhận hay tham dự? |
-| Đơn vị | Request, lượt, số chỗ, tín chỉ hay đơn vị dung lượng? |
-| Phạm vi | Một API, mọi kênh, một node hay toàn cụm? |
-| Chu kỳ | Ngày lịch, cửa sổ trượt, toàn chiến dịch hay suốt vòng đời? |
-| Thời điểm ghi nhận | Lúc tiếp nhận, giữ chỗ, xác nhận hay hoàn thành? |
-| Điều kiện hoàn | Trạng thái nào được trả lại và trả tối đa bao nhiêu? |
-| Ngoại lệ | Ai được cấp thêm, trong thời gian nào, có trần nào? |
-| Khi lỗi | Mất bộ đếm hoặc kết quả chưa rõ thì hệ thống làm gì? |
-| Bằng chứng | Số đo và trạng thái nào chứng minh không vượt? |
+| Subject | Account, learner profile, tenant, campaign, or real person? |
+| Action | Activation, reservation creation, confirmation, or attendance? |
+| Unit | Request, attempt, seat, credit, or capacity unit? |
+| Scope | Single API, all channels, single node, or whole cluster? |
+| Period | Calendar day, sliding window, whole campaign, or lifetime? |
+| Posting time | At intake, reservation, confirmation, or completion? |
+| Refund conditions | Which states return quota, and at most how much? |
+| Exceptions | Who may grant extra quota, for how long, with what ceiling? |
+| On failure | If counters are lost or outcomes unclear, what does the system do? |
+| Evidence | Which metrics and states prove no limit was exceeded? |
 
-### 4.1. Chọn đúng đối tượng
+### 4.1. Choosing the Right Subject
 
-“Một tài khoản một lần” khác “một người một lần”. Nếu sản phẩm chỉ xác minh tài khoản mà cho phép một người tạo nhiều tài khoản, không được tuyên bố đã bảo đảm giới hạn theo người thực tế.
+"Once per account" differs from "once per person." If a product verifies only accounts and allows one person to create multiple accounts, do not claim limits are enforced per real person.
 
-Trong ví dụ, chính sách áp dụng cho **hồ sơ học viên được server quản lý**. Nhiều cách đăng nhập hoặc API key liên kết cùng hồ sơ phải dùng chung hạn mức.
+In the example, policy applies to the **server-managed learner profile**. Multiple login methods or API keys linked to the same profile must share the same limit.
 
-Nếu nghiệp vụ cần giới hạn theo người thực tế, tổ chức phải xác định cơ chế nhận diện phù hợp, sai số, quyền riêng tư và quy trình xử lý khi nhận diện nhầm. Không tự coi IP hoặc thiết bị là định danh duy nhất của một người.
+If business rules require per-real-person limits, the organization must define suitable identification mechanisms, error rates, privacy, and false-positive handling. Never assume IP addresses or devices uniquely identify a person.
 
-### 4.2. Chọn đúng đơn vị
+### 4.2. Choosing the Right Unit
 
-Nếu một batch đặt ba buổi học, cần tính ba đơn vị đặt chỗ theo chính sách, không phải một request.
+If a batch books three sessions, count three booking units per policy, not one request.
 
-Số lượng phải là số nguyên dương trong phạm vi cho phép; từ chối số âm, số không nếu không có nghĩa hợp lệ, số quá lớn và kiểu dữ liệu không được hỗ trợ. Phép cộng hoặc nhân để tính chi phí phải được kiểm tra tràn số.
+Quantities must be positive integers within permitted bounds; reject negative numbers, zero if meaningless, oversized numbers, and unsupported types. Additions or multiplications computing cost must check for overflow.
 
-Nếu nghiệp vụ dùng điểm hoặc giá trị chia nhỏ, phải quy định đơn vị nhỏ nhất, kiểu số chính xác và cách làm tròn tại đâu. Làm tròn riêng từng phần có thể khác làm tròn tổng; chia nhỏ giao dịch không được làm tổng quyền lợi vượt chính sách.
+If business rules use points or fractional values, specify the smallest unit, exact numeric type, and where rounding occurs. Rounding individual parts may differ from rounding totals; splitting transactions must not push total benefits past policy.
 
-### 4.3. Chọn đúng chu kỳ
+### 4.3. Choosing the Right Period
 
-Ví dụ hạn mức ngày dùng khoảng:
+Example daily limit uses the interval:
 
 ```text
 [start_of_day, start_of_next_day)
-Múi giờ chính sách: Asia/Ho_Chi_Minh
-Nguồn thời gian: server có thẩm quyền
+Policy time zone: Asia/Ho_Chi_Minh
+Time source: authoritative server
 ```
 
-Thời điểm đúng đầu ngày mới thuộc kỳ mới. Client không được đổi kỳ bằng timestamp, múi giờ thiết bị hoặc header tùy ý.
+The exact start of the new day belongs to the new period. Clients must not shift periods via timestamps, device time zones, or arbitrary headers.
 
-Trong chính sách B, kỳ được gắn lúc giữ lượt. Điều này cho phép một reservation của ngày trước được xác nhận sau nửa đêm trong thời hạn 120 giây. Cùng ngày xác nhận có thể có thêm reservation thuộc kỳ mới mà không vi phạm chính sách đã nêu.
+In Policy B, the period binds at reservation creation. This permits a prior-day reservation to be confirmed after midnight within its 120-second limit. On that same confirmation day, additional reservations belonging to the new period can occur without violating the stated policy.
 
-Nếu mục tiêu thật sự là “không quá hai lần xác nhận trong một ngày”, phải thiết kế đếm theo ngày xác nhận. Hai định nghĩa không thể dùng thay thế nhau.
+If the true intent is "at most two confirmations in one day," design counting by confirmation day. The two definitions are not interchangeable.
 
-## 5. Mô hình bất biến cho quota
+## 5. Invariant Model for Quotas
 
-Với mỗi khóa hạn mức k, đặt:
+For each limit key `k`, define:
 
 ```text
-C_k = số đơn vị đã tiêu thụ theo chính sách
-R_k = số đơn vị đang được giữ
-L_k = hạn mức cơ sở
-A_k = phần cấp thêm đã được phê duyệt, còn hiệu lực
+C_k = consumed units per policy
+R_k = currently held units
+L_k = base limit
+A_k = approved, currently valid additional allocation
 
 0 <= C_k
 0 <= R_k
 C_k + R_k <= L_k + A_k
 ```
 
-Một thao tác mới có chi phí q chỉ được giữ ngân sách khi:
+A new operation costing `q` may reserve budget only when:
 
 ```text
 q > 0
 C_k + R_k + q <= L_k + A_k
 ```
 
-Phải kiểm tra mọi khóa liên quan. Một reservation vừa dùng ngân sách ngày của học viên, vừa chiếm một chỗ của buổi học. Còn hạn mức cá nhân không có nghĩa buổi học vẫn còn chỗ.
+Check all relevant keys. One reservation consumes both the learner's daily budget and one seat in the session. Having personal quota remaining does not mean the session still has seats.
 
-### 5.1. Giữ, tiêu thụ và trả
+### 5.1. Reserve, Consume, and Return
 
-- Tạo reservation: tăng phần đang giữ.
-- Xác nhận: chuyển phần đã giữ sang tiêu thụ; không tính thêm lần thứ hai.
-- Hết hạn trước xác nhận: trả đúng phần đã giữ nếu reservation chưa tạo tác động.
-- Hủy trước xác nhận: tương tự, theo quy tắc được phép.
-- Hủy sau xác nhận: trong ví dụ không giảm quota ngày đã tiêu thụ; có thể giải phóng chỗ buổi học theo chính sách riêng.
+- Create reservation: increment held portion.
+- Confirm: move held portion to consumed; do not count a second time.
+- Expire before confirmation: return exact held portion if reservation created no effect.
+- Cancel before confirmation: similarly, per permitted rules.
+- Cancel after confirmation: in the example, does not decrement consumed daily quota; may release physical session seat per separate policy.
 
-Không dùng cùng một bộ đếm để biểu diễn cả “lượt trong ngày đã dùng” và “số chỗ hiện đang chiếm”. Hai tài nguyên có quy tắc hoàn khác nhau.
+Never use the same counter to represent both "daily attempts used" and "seats currently occupied." The two resources have different refund rules.
 
-### 5.2. Bất biến cho quyền lợi một lần
+### 5.2. Invariant for Once-Only Benefits
 
-Đối với gói học thử:
+For the trial package:
 
 ```text
-Số lần kích hoạt có hiệu lực
-cho (tenant, campaign, learner) <= 1
+Effective activations
+for (tenant, campaign, learner) <= 1
 ```
 
-Bộ đếm chiến dịch bảo vệ trần 1.000. Ràng buộc duy nhất theo học viên bảo vệ một lần mỗi người học. Cần cả hai; chỉ một trong hai không chứng minh được chính sách còn lại.
+The campaign counter protects the 1,000 ceiling. The per-learner unique constraint protects once per learner. Both are required; either alone fails to prove the other policy.
 
-Việc đổi idempotency key không tạo quyền nhận thêm. Xóa dữ liệu đăng nhập cũng không tự làm quyền lợi đã nhận trở thành chưa nhận.
+Changing idempotency keys does not grant extra eligibility. Deleting login credentials also does not turn an already-claimed benefit back into unclaimed.
 
-## 6. Những đường có thể làm vượt hạn mức
+## 6. Paths That Can Bypass Limits
 
-### 6.1. Chỉ kiểm tra trên giao diện
+### 6.1. Validating Only in the UI
 
-Nút bấm bị khóa hoặc thông báo “đã hết lượt” không ngăn API được gọi trực tiếp. Hạn mức phải được thực thi ở server trước khi tạo tác động.
+Disabled buttons or "limit reached" messages do not stop direct API calls. Limits must be enforced server-side before creating effects.
 
-Client không được tự gửi các trường có thẩm quyền như remainingQuota, premiumTier hoặc bypassLimit để quyết định quyền nhận lợi ích.
+Clients must not send authoritative fields such as `remainingQuota`, `premiumTier`, or `bypassLimit` to decide benefit eligibility.
 
-### 6.2. Nhiều kênh và phiên bản API
+### 6.2. Multiple Channels and API Versions
 
-Web, mobile, import, webhook, worker và công cụ quản trị có thể thực hiện cùng hành động bằng nhiều đường. Nếu mỗi đường có logic riêng, một đường thiếu kiểm tra sẽ làm mất hiệu lực chính sách chung.
+Web, mobile, imports, webhooks, workers, and admin tools can execute the same action via multiple paths. If each path has separate logic, one unchecked path undermines the shared policy.
 
-Cần ánh xạ mọi entry point tới cùng hành động nghiệp vụ và cùng ngân sách. Phiên bản API cũ không được duy trì một cơ chế đếm yếu hơn cho cùng quyền lợi.
+Map every entry point to the same business action and shared budget. Legacy API versions must not retain weaker counting mechanisms for the same entitlement.
 
-### 6.3. Danh tính và biểu diễn không thống nhất
+### 6.3. Inconsistent Identities and Representations
 
-Một người học có thể đăng nhập bằng nhiều phương thức nhưng vẫn là cùng hồ sơ. Ngược lại, hai người chung một IP không nên bị coi là cùng danh tính chỉ vì tiện cho bộ đếm.
+A learner may log in via multiple methods yet remain the same profile. Conversely, two users sharing an IP must not be treated as the same identity merely for counter convenience.
 
-ID nghiệp vụ cần được chuẩn hóa theo quy tắc đã công bố trước khi tạo khóa đếm. Đối với mã ưu đãi không phân biệt hoa thường, mọi điểm xử lý phải quy về cùng ID chiến dịch. Đối với token hoặc khóa phân biệt từng byte, không tự đổi hoa thường.
+Business IDs must be canonicalized per published rules prior to constructing counter keys. For case-insensitive promo codes, all processing points must normalize to the same campaign ID. For byte-sensitive tokens or keys, do not alter case.
 
-Không áp dụng quy tắc bỏ dấu chấm hoặc hậu tố email của một nhà cung cấp cho mọi email. Chuẩn hóa quá mức có thể gộp nhầm người dùng; chuẩn hóa thiếu có thể chia một đối tượng thành nhiều bộ đếm.
+Do not apply one email provider's dot-ignoring or plus-suffix rules to all emails. Over-normalization can falsely merge users; under-normalization can split one subject across multiple counters.
 
-### 6.4. Đồng thời và kiểm tra trước khi ghi
+### 6.4. Concurrency and Check-Before-Write
 
-Hai request có thể cùng đọc remaining = 1, cùng được chấp nhận rồi cùng ghi giảm. Dù bộ đếm cuối hiển thị không âm, hai quyền lợi có thể đã được tạo.
+Two requests can both read `remaining = 1`, both get accepted, and both decrement. Even if the final counter displays non-negative, two entitlements may have been created.
 
-Bảo vệ phải gắn kiểm tra với giữ hoặc tiêu thụ bằng transaction, cập nhật có điều kiện hoặc cơ chế có bất biến tương đương. Sau khi tạo lợi ích rồi mới tăng bộ đếm không đủ.
+Protection must bind checking with reserving or consuming via transactions, conditional updates, or mechanisms with equivalent invariants. Incrementing a counter after creating the benefit is insufficient.
 
-### 6.5. Batch và nhiều thao tác con
+### 6.5. Batches and Multiple Sub-Operations
 
-Một HTTP request có thể chứa nhiều phần tử hoặc nhiều lời gọi con. Cần tính tổng chi phí nghiệp vụ sau khi kiểm tra dữ liệu.
+One HTTP request can carry multiple items or sub-calls. Compute total business cost after input validation.
 
-Chính sách phải nói rõ batch là toàn bộ cùng thành công hay trả kết quả từng phần. Nếu thành công từng phần, mỗi phần cần quyết định quota riêng; không được trả thành công cho nhiều phần hơn số đã giữ ngân sách.
+Policy must specify whether a batch is all-or-nothing or returns partial results. If partial success is allowed, each item needs its own quota decision; never return success for more items than budget was reserved for.
 
-### 6.6. Hủy, hoàn và đảo trạng thái
+### 6.6. Cancellations, Refunds, and State Reversals
 
-Nếu mỗi lần hủy đều cộng lại một lượt mà không kiểm tra phần đã giữ còn tồn tại, gửi hủy lặp có thể làm tăng quota.
+If every cancellation adds one attempt back without checking whether the held item still exists, repeated cancellation requests can inflate quota.
 
-Nếu sau xác nhận hệ thống đã cấp quyền nhưng callback lỗi dẫn đến hoàn lượt, người dùng có thể vừa giữ lợi ích vừa có quota để nhận thêm.
+If post-confirmation entitlement succeeded yet a callback error triggers quota refund, the user can keep the benefit while regaining quota to claim more.
 
-Việc trả ngân sách phải gắn với một reservation hoặc khoản tiêu thụ cụ thể và chỉ xảy ra theo chuyển trạng thái hợp lệ. Đối soát phải dựa vào tác động đã xảy ra, không chỉ vào HTTP status.
+Returning budget must bind to a specific reservation or consumption record and occur only on valid state transitions. Reconciliation must rely on actual occurred effects, not HTTP status alone.
 
-### 6.7. Chính sách, gói dịch vụ và ngoại lệ
+### 6.7. Policies, Plans, and Exceptions
 
-Không đưa policy_version vào khóa ngân sách theo cách khiến mỗi lần cập nhật cấu hình tạo một số dư mới cho cùng kỳ. Phiên bản nên giúp truy vết quyết định; việc reset chỉ xảy ra khi chính sách thật sự cho phép.
+Do not include `policy_version` in budget keys in a way that every configuration update creates a fresh balance for the same period. Versions should aid decision traceability; resets occur only when policy truly permits.
 
-Nâng hoặc hạ gói cần quy tắc với phần đã dùng, không mặc định đếm lại từ đầu. Khi hạn mức giảm thấp hơn lượng đã tiêu thụ, hệ thống có thể dừng cấp thêm theo chính sách, thay vì làm mất dấu lượng đã dùng.
+Upgrading or downgrading plans needs rules for already-used portions, rather than resetting to zero. When limits drop below consumed amounts, the system can stop granting more per policy rather than losing track of prior usage.
 
-Một ngoại lệ quản trị hợp lệ khác với bypass trái chính sách. Ngoại lệ phải có phạm vi, giá trị, thời hạn và người chịu trách nhiệm, không phải cờ vô hạn tồn tại mãi.
+A valid administrative exception differs from an unauthorized policy bypass. Exceptions need scope, value, expiration, and an accountable owner, rather than permanent infinite flags.
 
-### 6.8. Lỗi, failover và restore
+### 6.8. Failures, Failover, and Restore
 
-Nếu mất kho quota mà mọi API đều cho qua để “giữ trải nghiệm”, sự cố hạ tầng trở thành đường vượt giới hạn.
+If losing the quota store causes every API to fail open to "preserve experience," infrastructure outages become limit-bypass paths.
 
-Restore một bản sao cũ có thể làm mất lượt đã tiêu thụ trong khi quyền lợi bên ngoài vẫn còn. Cần khôi phục hoặc đối soát sổ ghi nhận với tác động thực tế trước khi cấp mới.
+Restoring an old backup can erase consumed attempts while external benefits remain. Reconcile ledgers against actual effects before issuing anew.
 
-Bộ đếm gần đúng dùng cho thống kê không tự đáp ứng trần cứng. Nếu cho phép vượt tạm thời, phải công bố mức vượt tối đa và cơ sở chấp nhận, thay vì gọi đó là giới hạn tuyệt đối.
+Approximate counters used for analytics do not satisfy hard ceilings. If temporary overruns are allowed, publish the maximum overrun and acceptance basis rather than calling it an absolute limit.
 
-## 7. Thiết kế điểm thực thi chung
+## 7. Designing Shared Enforcement Points
 
-### 7.1. Khóa và dữ liệu có thẩm quyền
+### 7.1. Authoritative Keys and Data
 
-Ví dụ các khóa nghiệp vụ:
+Example business keys:
 
 ```text
-Kích hoạt một lần:
+Once-only activation:
 (tenant_id, campaign_id, learner_id)
 
-Tổng chiến dịch:
+Campaign total:
 (tenant_id, campaign_id, ACTIVATION_TOTAL)
 
-Hạn mức ngày:
+Daily limit:
 (tenant_id, learner_id, policy_day, TRIAL_BOOKING)
 
-Sức chứa buổi:
+Session capacity:
 (tenant_id, session_id, SESSION_CAPACITY)
 ```
 
-Tenant và learner lấy từ ngữ cảnh đã xác thực hoặc quan hệ được server kiểm tra quyền. Campaign và session phải thuộc đúng tenant; không chọn bộ đếm chỉ dựa vào ID client đưa lên.
+Tenant and learner come from authenticated context or server-verified permission links. Campaigns and sessions must belong to the exact tenant; never pick counters solely from client-supplied IDs.
 
-Một API key mới liên kết cùng learner vẫn dùng các khóa tương ứng. Đổi replica hoặc vùng triển khai không tạo ngân sách riêng ngoài chính sách.
+A new API key linked to the same learner still maps to the corresponding keys. Switching replicas or deployment regions creates no separate budget outside policy.
 
-### 7.2. Transaction tại ranh giới tạo lợi ích
+### 7.2. Transaction at Benefit-Creation Boundary
 
-Logic khái niệm cho đặt chỗ:
+Conceptual logic for booking:
 
 ```text
 authenticate_and_authorize()
@@ -278,212 +278,212 @@ commit_transaction()
 return_reservation()
 ```
 
-Đây là mô tả yêu cầu bất biến, không phải mã triển khai trực tiếp. Cần có thứ tự khóa, xử lý deadlock, rollback và quyền tra cứu kết quả phù hợp.
+This states invariant requirements, not runnable code. Lock ordering, deadlock handling, rollbacks, and result lookup permissions are required.
 
-Nếu một bước thất bại, không được để lại một reservation có lợi ích nhưng không bị tính quota, hoặc giữ quota mồ côi không thể phục hồi.
+If any step fails, never leave a reservation granting benefits without consuming quota, or an unrecoverable orphaned quota hold.
 
-### 7.3. Giữ chỗ không được tự biến mất chỉ vì TTL
+### 7.3. Holds Must Not Vanish Merely Because of TTL
 
-TTL hoặc thời hạn 120 giây là quy tắc nghiệp vụ. Việc xóa vật lý có thể diễn ra sau. Tại xác nhận, server phải kiểm tra reservation còn hạn và còn ở trạng thái cho phép.
+TTL or the 120-second deadline is a business rule. Physical deletion may occur later. At confirmation, the server must verify the reservation is unexpired and in an allowed state.
 
-Worker dọn hết hạn và request xác nhận có thể tranh chấp. Chỉ một chuyển trạng thái được có hiệu lực:
+Expiration cleanup workers and confirmation requests can race. Only one state transition may take effect:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RESERVED
-    RESERVED --> CONFIRMED: Xác nhận hợp lệ và còn hạn
-    RESERVED --> CANCELED: Hủy trước xác nhận
-    RESERVED --> EXPIRED: Hết hạn
-    CONFIRMED --> ATTENDED: Đã sử dụng chỗ
-    CONFIRMED --> CANCELED_AFTER_CONFIRM: Hủy theo chính sách
+    RESERVED --> CONFIRMED: Valid and unexpired confirmation
+    RESERVED --> CANCELED: Cancel before confirmation
+    RESERVED --> EXPIRED: Expired
+    CONFIRMED --> ATTENDED: Seat used
+    CONFIRMED --> CANCELED_AFTER_CONFIRM: Cancel per policy
     CANCELED --> [*]
     EXPIRED --> [*]
     ATTENDED --> [*]
     CANCELED_AFTER_CONFIRM --> [*]
 ```
 
-Nếu reservation đã CONFIRMED, tác vụ dọn đến muộn không được trả quota ngày như thể reservation chưa dùng. Nếu đã EXPIRED, request xác nhận đến muộn không được cấp chỗ.
+If a reservation is already `CONFIRMED`, a late cleanup job must not refund daily quota as if unused. If already `EXPIRED`, a late confirmation request must not allocate the seat.
 
-### 7.4. Qua nhiều dịch vụ
+### 7.4. Across Multiple Services
 
-Khi cấp quyền lợi nằm ở một dịch vụ khác, cần một giao thức giữ và tiêu thụ có khả năng phục hồi. Có thể dùng outbox để lưu ý định cùng trạng thái cục bộ, rồi chuyển tiếp bằng operation ID ổn định.
+When benefit issuance resides in another service, a recoverable reserve-and-consume protocol is needed. Outboxes can persist intent with local state, then forward using stable operation IDs.
 
-Bên nhận phải chống trùng tác động hoặc có khả năng tra cứu, đối soát. Không hoàn ngân sách chỉ vì timeout nếu chưa biết dịch vụ kia đã cấp lợi ích hay chưa.
+Receivers must deduplicate effects or support lookup and reconciliation. Never refund budget merely on timeout if it is unknown whether the other service granted the benefit.
 
-Nếu dùng phân bổ ngân sách trước cho nhiều vùng, tổng phần được cấp phải không vượt trần và mỗi phần chỉ có một nơi có thẩm quyền tiêu thụ tại một thời điểm. Failover không được cấp lại cùng phần ngân sách trong khi nơi cũ còn có thể sử dụng.
+If pre-allocating budget across multiple regions, the sum of allocated portions must not exceed the ceiling and each portion must have one authoritative consumer at a time. Failover must not re-grant the same budget portion while the old site can still use it.
 
-## 8. Bộ yêu cầu mẫu có thể nghiệm thu
+## 8. Sample Acceptable Requirements Set
 
-### LB-001 — Danh mục hạn mức và phạm vi
+### LB-001 — Limit Catalog and Scope
 
-Mọi luồng tạo quyền lợi phải có mã chính sách, đối tượng, hành động, đơn vị, chu kỳ, thời điểm ghi nhận và quy tắc hoàn. Chính sách áp dụng trên toàn cụm qua mọi kênh thực thi cùng nghiệp vụ.
+Every benefit-generating flow must have a policy ID, subject, action, unit, period, posting time, and refund rule. Policies apply cluster-wide across all channels executing the same business flow.
 
-Các nhóm sản phẩm và kỹ thuật phải duy trì danh sách API, worker, import và công cụ quản trị liên quan. Thêm entry point mới không được mặc định tạo một quota riêng.
+Product and engineering teams must maintain a list of related APIs, workers, imports, and admin tools. Adding a new entry point must not implicitly create a separate quota.
 
-### LB-002 — Danh tính và điều kiện đủ
+### LB-002 — Identity and Eligibility
 
-Giới hạn theo học viên dùng learner ID do server quản lý trong tenant đã xác thực. Đổi phiên đăng nhập, API key, thiết bị hoặc kênh gọi không làm thay đổi learner được tính.
+Per-learner limits use server-managed learner IDs within the authenticated tenant. Changing login sessions, API keys, devices, or channels does not alter the counted learner.
 
-Server kiểm tra điều kiện đủ và gói hiện tại từ nguồn có thẩm quyền. Không tin trường phân hạng hoặc số dư do client gửi.
+The server checks eligibility and active plans from authoritative sources. Never trust client-sent tier or balance fields.
 
-Hệ thống chỉ cam kết theo hồ sơ học viên đã xác định. Nếu chưa có cơ chế liên kết nhiều hồ sơ của cùng một người, rủi ro đó phải được ghi nhận, không báo đã đạt giới hạn theo người thực tế.
+The system commits only per identified learner profile. If no mechanism exists to link multiple profiles of one real person, document that risk rather than claiming real-person limits are met.
 
-### LB-003 — Kích hoạt một lần và trần chiến dịch
+### LB-003 — Once-Only Activation and Campaign Ceiling
 
-Mỗi bộ tenant, campaign và learner chỉ có tối đa một lần kích hoạt có hiệu lực. Tổng lượt kích hoạt của campaign không vượt 1.000.
+Each `(tenant, campaign, learner)` tuple has at most one effective activation. Total campaign activations must not exceed 1,000.
 
-Kiểm tra trần chiến dịch, ràng buộc duy nhất theo học viên và tạo quyền lợi phải được phối hợp nguyên tử hoặc bằng giao thức tương đương. Đổi idempotency key hoặc API không cho phép kích hoạt thêm.
+Campaign ceiling check, per-learner unique constraint, and benefit creation must coordinate atomically or via an equivalent protocol. Changing idempotency keys or APIs must not allow extra activations.
 
-Hủy tài khoản, đổi thông tin đăng nhập hoặc dọn cache không reset trạng thái đã nhận của cùng learner. Trường hợp hợp nhất hoặc xóa hồ sơ cần quy tắc dữ liệu và đối soát riêng.
+Deleting accounts, rotating credentials, or clearing caches does not reset claimed status for the same learner. Profile merges or deletions need separate data and reconciliation rules.
 
-### LB-004 — Hạn mức ngày và xác định kỳ
+### LB-004 — Daily Limits and Period Determination
 
-Mỗi learner có tối đa hai đơn vị đang giữ hoặc đã tiêu thụ trong ngày phân bổ theo Asia/Ho_Chi_Minh. Kỳ do server xác định khi tạo reservation và không đổi khi xác nhận, retry hoặc chuyển worker.
+Each learner has at most two held or consumed units per allocation day in `Asia/Ho_Chi_Minh`. The server determines the period at reservation creation and keeps it unchanged across confirmation, retries, or worker hops.
 
-Ngày dùng khoảng đầu ngày bao gồm, đầu ngày kế tiếp không bao gồm. Client không được điều khiển kỳ bằng timestamp hoặc timezone.
+Days use half-open intervals: start of day inclusive, start of next day exclusive. Clients must not manipulate periods via timestamps or time zones.
 
-Cùng ngày xác nhận có thể có reservation của hai ngày phân bổ khác nhau trong giới hạn đã quy định; hồ sơ kiểm thử phải phản ánh đúng ngữ nghĩa này.
+On the same confirmation day, reservations from two different allocation days may exist within defined limits; test profiles must reflect these exact semantics.
 
-### LB-005 — Số lượng và batch
+### LB-005 — Quantities and Batches
 
-Mỗi phần tử đặt một chỗ cho một buổi học và tính một đơn vị. Batch tối đa mười phần tử sau kiểm tra schema; tổng chi phí bằng tổng số thao tác thực sự sẽ được tạo.
+Each item books one seat for one session and counts as one unit. Batches allow at most ten items after schema validation; total cost equals total operations actually created.
 
-Trong ví dụ này, batch là toàn bộ cùng thành công hoặc toàn bộ bị từ chối. Nếu learner chỉ còn một đơn vị nhưng batch yêu cầu hai đơn vị, không tạo reservation nào và không giữ quota mồ côi.
+In this example, batches are all-or-nothing. If a learner has only one unit left and a batch requests two units, zero reservations are created and zero orphaned quota is held.
 
-Từ chối phần tử trùng cùng learner và session trong cùng batch hoặc trùng với reservation đang có hiệu lực theo chính sách. Số lượng ngoài miền, tràn số hoặc dữ liệu mơ hồ bị từ chối trước cấp quyền lợi.
+Reject duplicate `(learner, session)` items within the same batch or conflicting with active reservations per policy. Out-of-range quantities, overflows, or ambiguous data are rejected before granting benefits.
 
-### LB-006 — Giữ, xác nhận và hoàn
+### LB-006 — Holding, Confirming, and Returning
 
-Reservation còn hạn khi thời gian server tại điểm quyết định nhỏ hơn expiresAt. Đúng expiresAt hoặc muộn hơn thì không xác nhận được.
+Reservations are unexpired when server time at the decision point is strictly less than `expiresAt`. At or after `expiresAt`, confirmation is disallowed.
 
-Giữ ngân sách ngày và chỗ buổi học khi tạo reservation; xác nhận chuyển phần đang giữ sang tiêu thụ mà không tính thêm. Hủy hoặc hết hạn trước xác nhận trả tối đa đúng phần còn đang giữ.
+Hold daily budget and session seat upon creating reservation; confirmation transitions held to consumed without double-charging. Cancelling or expiring before confirmation returns at most the exact still-held portion.
 
-Sau xác nhận, quota ngày không được hoàn trong chính sách ví dụ. Nếu hủy hợp lệ trước thời điểm buổi học bắt đầu, chỗ vật lý có thể được giải phóng đúng một lần; không giải phóng chỗ đã ATTENDED. Quyền truy cập nội dung buổi học nếu có phải được thu hồi hoặc xử lý theo cùng quyết định hủy.
+After confirmation, daily quota is not refunded in the example policy. If validly cancelled prior to session start, the physical seat may be released once; never release `ATTENDED` seats. Session content access, if any, must be revoked or handled with the same cancellation decision.
 
-Lặp yêu cầu hủy, worker dọn đến muộn hoặc callback trùng không làm số dư tăng ngoài mức cho phép.
+Repeated cancel requests, late cleanup jobs, or duplicate callbacks must not inflate balances beyond permitted bounds.
 
-### LB-007 — Đồng thời và idempotency
+### LB-007 — Concurrency and Idempotency
 
-Thao tác kiểm tra và cấp đơn vị phải bảo vệ bất biến trước tranh chấp giữa mọi replica.
+Check-and-allocate unit operations must preserve invariants under contention across all replicas.
 
-Khi campaign chỉ còn một lượt, 100 request hợp lệ đồng thời qua ít nhất ba replica chỉ được tạo thêm tối đa một kích hoạt. Khi một learner chỉ còn một đơn vị ngày, 100 request cho nhiều buổi khác nhau chỉ được giữ thêm tối đa một đơn vị.
+When a campaign has one activation left, 100 concurrent valid requests across at least three replicas produce at most one new activation. When a learner has one daily unit left, 100 requests across different sessions hold at most one additional unit.
 
-Cùng idempotency key và nội dung trong phạm vi đã định nghĩa phải trả kết quả trước đó, không tính lại. Cùng khóa nhưng nội dung khác trả lỗi xung đột theo hợp đồng. Quyền xem kết quả vẫn được kiểm tra.
+Same idempotency key and payload within defined scope must return the prior outcome without recounting. Same key with different payload returns a conflict error per contract. Result-viewing permissions are still checked.
 
-Khóa mới không cho vượt bất biến nghiệp vụ. Số lần tác động thực tế, ledger và số dư phải được đối chiếu sau phép thử.
+New keys must not bypass business invariants. Actual effect counts, ledgers, and balances must be reconciled after tests.
 
-### LB-008 — Sự cố và phục hồi
+### LB-008 — Outages and Recovery
 
-Khi không xác minh được số dư đáng tin cậy, ngừng cấp quyền lợi mới cần dùng ngân sách đó. Không coi lỗi đọc hoặc không tìm thấy do timeout là số dư đầy.
+When balances cannot be reliably verified, halt granting new benefits requiring that budget. Never treat read errors or timeout-induced misses as full balances.
 
-Lỗi sau commit trước phản hồi phải có đường tra cứu kết quả hoặc retry an toàn. Lỗi giữa dịch vụ cấp quyền lợi và dịch vụ quota phải giữ trạng thái chưa rõ để đối soát, không tự hoàn rồi cho nhận tiếp.
+Failures after commit before response must support result lookup or safe retries. Failures between benefit-granting and quota services must hold undetermined states for reconciliation rather than auto-refunding to allow further claims.
 
-Sau restart, failover và restore, bất biến một lần và trần tổng phải còn hiệu lực. Nếu nguồn trạng thái bị lùi so với tác động thực tế, thực hiện đối soát hoặc cách ly đường cấp mới trước khi tiếp tục.
+After restarts, failovers, and restores, once-only invariants and aggregate ceilings must hold. If state stores lag behind actual effects, reconcile or isolate new issuance paths before resuming.
 
-### LB-009 — Ngoại lệ và thay đổi chính sách
+### LB-009 — Exceptions and Policy Changes
 
-Quyền cấp thêm hạn mức phải tách khỏi quyền sử dụng thông thường. Mỗi ngoại lệ có người phê duyệt, lý do, phạm vi, giá trị, thời hạn và audit.
+Authority to grant extra limits must be separate from normal usage permissions. Each exception needs an approver, rationale, scope, value, expiration, and audit.
 
-Thay phiên bản cấu hình không tự tạo kỳ mới hoặc xóa phần đã dùng. Khi đổi gói, áp dụng quy tắc đã công bố cho phần đã tiêu thụ và reservation đang tồn tại.
+Changing configuration versions must not create a fresh period or erase used portions. On plan switches, apply published rules to consumed amounts and existing reservations.
 
-Một ngoại lệ không được làm vượt trần vật lý như 30 chỗ nếu chưa có thay đổi sức chứa đã được phê duyệt riêng. Hết hạn ngoại lệ phải có hành vi rõ với phần đã dùng và phần còn giữ, thay vì tự tạo số dư âm hoặc cấp thêm vô hạn.
+An exception must not breach physical ceilings such as 30 seats without separately approved capacity changes. Exception expiration must define clear behavior for used and held amounts rather than creating negative balances or infinite grants.
 
-### LB-010 — Phản hồi và quan sát
+### LB-010 — Responses and Observability
 
-API dùng mã lỗi ổn định cho không đủ điều kiện, hết quota, hết chỗ, reservation hết hạn, xung đột nội dung và kho quyết định không khả dụng. Cách ánh xạ HTTP được công bố; lỗi nghiệp vụ không được đồng nhất với mọi kiểu quá tải kỹ thuật.
+APIs use stable error codes for ineligibility, quota exhausted, session full, reservation expired, content conflict, and unavailable decision stores. HTTP mappings must be published; business errors must not be conflated with all technical overloads.
 
-Chỉ trả remainingQuota hoặc thời điểm cấp lại khi có quyền xem và có cơ sở tính đáng tin cậy. Không lộ số dư hoặc danh tính tenant khác. Nếu số dư hiển thị là gần đúng, giao diện phải không coi đó là quyết định cấp cuối.
+Return `remainingQuota` or reset times only when authorized to view and backed by reliable data. Never leak balances or identities of other tenants. If displayed balances are approximate, UIs must not treat them as final grant decisions.
 
-Log và audit ghi mã chính sách, phiên bản, operation ID, bucket, đơn vị yêu cầu, phần giữ hoặc tiêu thụ và lý do quyết định theo chính sách dữ liệu. Không ghi token hoặc toàn bộ dữ liệu nhạy cảm.
+Logs and audits record policy ID, version, operation ID, bucket, requested units, held/consumed portions, and decision reason per data policy. Never log tokens or full sensitive data.
 
-## 9. Kiến trúc tham chiếu và số đo
+## 9. Reference Architecture and Metrics
 
 ```mermaid
 flowchart TD
-    A[Web, mobile, import, worker] --> B[Xác thực và phân quyền]
-    B --> C[Chuẩn hóa danh tính và dữ liệu nghiệp vụ]
-    C --> D[Tính đơn vị và kỳ từ nguồn server]
-    D --> E[Điểm quyết định chung và trạng thái có thẩm quyền]
-    E -->|Không còn ngân sách| X[Từ chối có lý do]
-    E -->|Đã giữ ngân sách| R[Reservation hoặc quyền lợi bền vững]
-    R --> F[Xác nhận và tiêu thụ nguyên tử]
-    R --> G[Hủy hoặc hết hạn có điều kiện]
-    F --> O[Outbox nếu chuyển tiếp]
-    O --> H[Bên nhận chống trùng và đối soát]
-    E -.-> M[Metric và audit]
+    A[Web, mobile, import, worker] --> B[Authentication and authorization]
+    B --> C[Normalize identity and business data]
+    C --> D[Compute units and period from server source]
+    D --> E[Shared decision point and authoritative state]
+    E -->|No budget remaining| X[Reject with reason]
+    E -->|Budget reserved| R[Durable reservation or benefit]
+    R --> F[Atomic confirmation and consumption]
+    R --> G[Conditional cancel or expire]
+    F --> O[Outbox if forwarding]
+    O --> H[Receiver deduplicates and reconciles]
+    E -.-> M[Metrics and audit]
     F -.-> M
     G -.-> M
 ```
 
-Gateway có thể áp rate limit để bảo vệ hệ thống tiếp nhận, nhưng điểm quyết định nghiệp vụ phải hiểu đối tượng và đơn vị thực sự. Worker không được tự tạo quyền lợi từ một message chưa có ngân sách hoặc trạng thái hợp lệ.
+Gateways may apply rate limits to protect ingestion, yet business decision points must understand real subjects and units. Workers must not create benefits from messages lacking valid budget or state.
 
-Các số đo cần có:
+Metrics needed:
 
-| Nhóm | Thông tin |
+| Group | Information |
 | --- | --- |
-| Quyết định | Chấp nhận, từ chối và lý do theo chính sách |
-| Ngân sách | Đã dùng, đang giữ, được cấp thêm, hoàn và điều chỉnh |
-| Vòng đời | Reservation quá hạn, bị hủy, xác nhận hoặc chưa rõ |
-| Nhất quán | Chênh lệch ledger, số dư và quyền lợi thực tế |
-| Đường đi | Quyết định theo loại entry point và phiên bản API |
-| Sự cố | Lỗi đọc quota, tranh chấp, đối soát và failover |
-| Ngoại lệ | Số ngoại lệ đang hiệu lực, hết hạn và mức sử dụng |
+| Decisions | Accepts, rejects, and reasons per policy |
+| Budgets | Used, held, extra grants, returns, and adjustments |
+| Lifecycle | Expired, cancelled, confirmed, or unclear reservations |
+| Consistency | Ledger, balance, and actual benefit discrepancies |
+| Paths | Decisions by entry point type and API version |
+| Incidents | Quota read failures, contention, reconciliation, and failover |
+| Exceptions | Active exceptions, expired exceptions, and usage levels |
 
-Không dùng learner ID hoặc operation ID tùy ý làm nhãn metric có số lượng giá trị không giới hạn. Metric nên tổng hợp theo chiều hữu hạn; chi tiết điều tra nằm trong log được phân quyền và có thời hạn lưu.
+Never use arbitrary learner IDs or operation IDs as unbounded metric labels. Aggregate metrics across finite dimensions; investigation details belong in access-controlled logs with defined retention.
 
-Log từ chối cũng cần ngân sách để không biến kiểm soát hạn mức thành nguồn cạn tài nguyên. Số đếm tổng cần còn phản ánh tải; audit bắt buộc không bị mất âm thầm do lấy mẫu log chẩn đoán.
+Rejection logs also need budgets so limit controls do not become resource exhaustion vectors. Total counts should still reflect load; mandatory audits must not silently drop due to diagnostic log sampling.
 
-## 10. Ma trận kiểm thử chống vượt hạn mức
+## 10. Limit Bypass Test Matrix
 
-Kiểm thử cần được thực hiện trên hệ thống và dữ liệu được phép. Mục tiêu là chứng minh bất biến và hành vi biên của yêu cầu, không chỉ xem API có trả lỗi hay không.
+Testing must run on authorized systems and data. The goal is to prove invariants and boundary behaviors of requirements, not merely whether APIs return errors.
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
+| ID | Requirement | Scenario | Outcome to Prove |
 | --- | --- | --- | --- |
-| T-01 | LB-003, LB-004 | Ngay dưới, đúng và vượt hạn mức một đơn vị | Đúng quyết định; không có tác động vượt trần |
-| T-02 | LB-001, LB-003 | Cùng learner qua web, mobile, API cũ, import và worker | Cùng một phạm vi ngân sách và quyền lợi |
-| T-03 | LB-002 | Đổi API key hoặc phương thức đăng nhập của cùng hồ sơ | Không nhận ngân sách mới |
-| T-04 | LB-002 | Tenant ID hoặc learner ID không thuộc quyền hiện tại | Từ chối trước khi đọc hoặc dùng ngân sách ngoài phạm vi |
-| T-05 | LB-005 | Batch hai phần tử khi chỉ còn một đơn vị; phần tử trùng | Không tạo kết quả một phần ngoài hợp đồng, không rò quota |
-| T-06 | LB-005 | Số âm, số không, số quá lớn, kiểu sai, tổng có nguy cơ tràn | Từ chối trước cấp lợi ích |
-| T-07 | LB-007 | 100 request đồng thời tranh lượt cuối qua nhiều replica | Tối đa một tác động mới; số dư và ledger khớp |
-| T-08 | LB-004 | Trước và sau nửa đêm; đổi timezone client; xác nhận qua ngày | Tính đúng kỳ server và quy tắc ngày phân bổ |
-| T-09 | LB-006 | Hủy lặp, dọn hết hạn lặp, xác nhận tranh với hết hạn | Chỉ một chuyển trạng thái; hoàn đúng tối đa phần còn giữ |
-| T-10 | LB-006 | Xác nhận rồi hủy; quyền lợi đã được dùng | Không hoàn quota ngày; chỗ và quyền liên quan xử lý đúng chính sách |
-| T-11 | LB-007, LB-008 | Mất phản hồi sau commit; retry cùng hoặc khác khóa | Không cấp trùng; khóa mới vẫn chịu bất biến |
-| T-12 | LB-008 | Kho quota lỗi, phân vùng mạng, restart và restore cũ | Không cho qua khi chưa biết số dư; đối soát trước cấp mới |
-| T-13 | LB-009 | Đổi gói, đổi policy version và ngoại lệ hết hạn | Không reset ngoài chính sách; không vượt trần vật lý |
-| T-14 | LB-003 | Hủy hoặc liên kết lại tài khoản trong khi quyền lợi còn tồn tại | Không hồi sinh quyền kích hoạt của cùng learner |
-| T-15 | LB-010 | Nhiều từ chối, log chứa định danh hoặc đầu vào tùy ý | Không lộ dữ liệu; metric và log có ngân sách |
+| T-01 | LB-003, LB-004 | Just below, at, and one unit above limit | Exact decisions; zero effects beyond ceiling |
+| T-02 | LB-001, LB-003 | Same learner via web, mobile, legacy API, import, and worker | Shared budget and entitlement scope |
+| T-03 | LB-002 | Rotate API key or switch login method for same profile | Receives no new budget |
+| T-04 | LB-002 | Tenant ID or learner ID outside current permissions | Rejected prior to reading or using out-of-scope budget |
+| T-05 | LB-005 | Two-item batch with only one unit left; duplicate items | No partial outcomes outside contract, no quota leaks |
+| T-06 | LB-005 | Negative, zero, oversized numbers, wrong types, overflow-risk sums | Rejected before granting benefits |
+| T-07 | LB-007 | 100 concurrent requests racing for final slot across replicas | At most one new effect; balances and ledger match |
+| T-08 | LB-004 | Before and after midnight; spoof client timezone; confirm across day | Correct server period and allocation day rules |
+| T-09 | LB-006 | Repeated cancel, repeated expiry cleanup, confirm racing expire | Only one transition; returns at most remaining held amount |
+| T-10 | LB-006 | Confirm then cancel; benefit already used | No daily quota refund; seat and access handled per policy |
+| T-11 | LB-007, LB-008 | Lost response after commit; retry same or different key | No duplicate grant; new key still obeys invariants |
+| T-12 | LB-008 | Quota store outage, network partition, restart, and stale restore | Fails closed when balance unknown; reconciles before new grants |
+| T-13 | LB-009 | Plan change, policy version change, and exception expiration | No unpermitted resets; physical ceilings respected |
+| T-14 | LB-003 | Delete or re-link account while entitlement exists | Does not resurrect activation right for same learner |
+| T-15 | LB-010 | High rejections, logs with arbitrary IDs or inputs | No data leaks; metrics and logs remain bounded |
 
-Cần kiểm tra ở nơi tác động được tạo: số quyền lợi, reservation, chỗ được xác nhận, lệnh gửi bên ngoài và phần ngân sách còn lại. Hai request bị báo khác nhau nhưng cùng tạo lợi ích vẫn là lỗi.
+Inspect where effects occur: benefit counts, reservations, confirmed seats, external commands, and remaining budgets. Two requests returning different messages yet both granting benefits is still a failure.
 
-Hồ sơ bằng chứng nên gồm phiên bản chính sách, topology, trạng thái trước sau, tải đồng thời, thời điểm, lỗi được tiêm, bản ghi ledger và kết quả đối soát. Không loại bỏ những request bị timeout khỏi phân tích chỉ vì client không thấy thành công.
+Evidence dossiers should include policy versions, topology, before/after state, concurrent load, timestamps, injected faults, ledger records, and reconciliation outputs. Never exclude timed-out requests from analysis merely because clients saw no success.
 
-## 11. Những đặc tả dễ gây hiểu nhầm
+## 11. Specifications Prone to Misinterpretation
 
-| Cách ghi thiếu | Vấn đề | Cách làm rõ |
+| Incomplete Statement | Problem | How to Clarify |
 | --- | --- | --- |
-| “Mỗi người hai lần” | Không biết người, tài khoản hay hồ sơ; không biết kỳ | Định nghĩa đối tượng, đơn vị và kỳ |
-| “Giới hạn ở frontend” | API và worker có thể bỏ qua | Thực thi tại server và ranh giới tác động |
-| “Mỗi API có bộ đếm riêng” | Cùng quyền lợi được nhận qua nhiều đường | Khóa nghiệp vụ chung cho mọi entry point |
-| “Một request tính một lượt” | Batch chứa nhiều thao tác | Tính chi phí nghiệp vụ từng phần và tổng |
-| “Còn lượt thì xử lý rồi cập nhật” | Tranh chấp đọc trước ghi sau | Kiểm tra và giữ ngân sách nguyên tử |
-| “Lỗi thì hoàn quota” | Tác động có thể đã commit | Phân biệt chưa xảy ra, đã xảy ra và chưa rõ |
-| “Hủy luôn cộng một lượt” | Hủy lặp có thể tạo số dư | Hoàn có điều kiện theo reservation cụ thể |
-| “Cache không có thì coi như chưa dùng” | Dọn hoặc restart reset giới hạn | Nguồn bền vững và đối soát |
-| “Cập nhật policy thì dùng key mới” | Tạo ngân sách mới ngoài ý định | Tách phiên bản truy vết khỏi định danh kỳ |
-| “Chặn IP là chặn một người” | NAT và nhiều tài khoản làm sai phạm vi | Định danh phù hợp và ghi nhận giới hạn nhận diện |
+| "Twice per person" | Unclear whether person, account, or profile; unclear period | Define subject, unit, and period |
+| "Limit on frontend" | APIs and workers can bypass | Enforce on server and effect boundaries |
+| "Each API has its own counter" | Same benefit claimed across paths | Shared business key across all entry points |
+| "One request counts as one" | Batches contain multiple operations | Compute per-item and total business cost |
+| "If quota remains, process then update" | Read-before-write contention | Atomic budget check and hold |
+| "On error, refund quota" | Effect may have committed | Distinguish unoccurred, occurred, and unclear |
+| "Cancel always adds one back" | Repeated cancels can mint balance | Conditional return tied to specific reservation |
+| "Cache miss means unused" | Eviction or restarts reset limits | Durable source and reconciliation |
+| "New policy version uses new key" | Unintentionally creates fresh budget | Separate audit version from period ID |
+| "Blocking IP blocks one person" | NAT and multi-account skew scope | Appropriate ID and documented identification limits |
 
-## 12. Đưa yêu cầu vào vòng đời phát triển
+## 12. Integrating Requirements into the Development Lifecycle
 
-Ở bước phân tích, chủ sở hữu nghiệp vụ xác định quyền lợi cần bảo vệ, phạm vi đối tượng và quy tắc hoàn. Nhóm bảo mật bổ sung các tình huống nhiều kênh, danh tính thay đổi, chia nhỏ thao tác, đồng thời và lỗi giữa các bước.
+During analysis, business owners define protected benefits, subject scopes, and refund rules. Security adds multi-channel scenarios, changing identities, splitting operations, concurrency, and mid-step failures.
 
-Ở bước thiết kế, lập danh sách entry point và đồ thị tác động. Chọn nguồn trạng thái có thẩm quyền, bất biến, quy tắc transaction hoặc đối soát, cùng hành vi khi mất kết nối. Tách quota khỏi số đo gần đúng dùng cho giao diện.
+During design, inventory entry points and effect graphs. Pick authoritative state stores, invariants, transaction or reconciliation rules, and disconnect behaviors. Separate hard quotas from approximate UI metrics.
 
-Ở bước triển khai, dùng cấu hình có phiên bản và quyền thay đổi phù hợp. Bảo vệ bộ đếm, ledger, dữ liệu nhận diện và ngoại lệ. API mới, worker mới hoặc cơ chế retry mới phải đi qua cùng chính sách.
+During implementation, use versioned configs and appropriate edit permissions. Protect counters, ledgers, identity data, and exceptions. New APIs, workers, or retry mechanisms must go through the same policy.
 
-Ở bước kiểm thử, nối mỗi yêu cầu với trường hợp biên, tranh chấp, đổi chu kỳ và phục hồi. Kiểm tra cả người dùng hợp lệ bị chặn nhầm, đặc biệt khi chuẩn hóa định danh hoặc áp tín hiệu chống lạm dụng.
+During testing, connect each requirement to boundaries, races, period rollovers, and recovery. Test false positives on legitimate users too, especially when normalizing IDs or applying anti-abuse signals.
 
-Ở bước vận hành, theo dõi chênh lệch giữa số dư và tác động thực tế, ngoại lệ tồn tại lâu, reservation chưa rõ và đường đi có tỷ lệ từ chối bất thường. Điều chỉnh hạn mức qua đúng thẩm quyền; không bỏ kiểm tra âm thầm khi có sự cố.
+During operations, monitor discrepancies between balances and actual effects, long-lived exceptions, unclear reservations, and paths with anomalous rejection rates. Adjust limits via proper authority; never silently drop checks during incidents.
 
-Một yêu cầu chống limit bypass đầy đủ cần nối được **quyền lợi và rủi ro → đối tượng → đơn vị và kỳ → mọi đường thực thi → giữ, tiêu thụ, hoàn nguyên tử → ngoại lệ có kiểm soát → bằng chứng bất biến sau lỗi và phục hồi**. Nhờ đó, hạn mức được thực thi theo ý nghĩa nghiệp vụ trên toàn hệ thống.
+A complete anti-limit-bypass requirement connects **benefit and risk → subject → unit and period → all execution paths → atomic hold, consume, and return → controlled exceptions → invariant evidence after faults and recovery**. Thereby, limits are enforced according to business meaning across the entire system.

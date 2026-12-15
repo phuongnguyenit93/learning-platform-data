@@ -1,86 +1,86 @@
-# Thiết kế client scope, mapper và audience theo hợp đồng
+# Designing Client Scopes, Mappers, and Audiences by Contract
 
-Một hệ thống đăng nhập thành công vẫn có thể phát hành token chứa quá nhiều quyền, thiếu audience hoặc mang claim mà API diễn giải khác với đội quản trị danh tính. Trong bài thực hành này, bạn thiết kế nội dung token từ hợp đồng giữa bên phát hành, ứng dụng gọi và API nhận token; sau đó cấu hình Keycloak và kiểm chứng cả các trường hợp phải từ chối.
+A system where login succeeds can still issue tokens containing excessive permissions, missing audiences, or claims that the API interprets differently from the identity administration team. In this hands-on lab, you design token contents from a contract agreed upon by the issuer, the calling application, and the receiving API; you then configure Keycloak and verify both valid tokens and cases that must be rejected.
 
-Bài học thuộc chương **Thực hành tổng hợp** của nền tảng quản lý danh tính Keycloak. Các bước tập trung vào OIDC, độc lập với ngôn ngữ và framework của ứng dụng. Bạn có thể áp dụng cho frontend, backend, thiết bị di động hoặc API được bảo vệ bằng thư viện giao thức phù hợp.
+This lesson belongs to the **Hands-On Projects** chapter of the Keycloak identity management platform. The steps focus on OIDC and are independent of application language and framework. You can apply them to frontends, backends, mobile devices, or APIs protected by appropriate protocol libraries.
 
-## 1. Bài toán thực hành và kết quả cần đạt
+## 1. Lab Problem Statement and Expected Outcomes
 
-Nền tảng học tập có ba thành phần:
+The learning platform has three primary components (plus an out-of-scope billing API):
 
-| Thành phần | Định danh trong bài | Trách nhiệm |
+| Component | Identifier in Lab | Responsibility |
 | --- | --- | --- |
-| Keycloak realm | `learning-lab` | Xác thực và phát hành token theo cấu hình |
-| Ứng dụng người dùng | `portal-web` | Đăng nhập bằng Authorization Code với PKCE; gọi API học tập |
-| API học tập | `learning-api` | Đọc khóa học, cập nhật khóa học và kiểm tra tenant |
-| API thanh toán | `billing-api` | Quản lý nghiệp vụ thanh toán, ngoài phạm vi token của bài |
+| Keycloak realm | `learning-lab` | Authenticate and issue tokens per configuration |
+| User application | `portal-web` | Sign in using Authorization Code with PKCE; call the learning API |
+| Learning API | `learning-api` | Read courses, update courses, and enforce tenant checks |
+| Billing API | `billing-api` | Manage billing operations, outside the token scope of this lab |
 
-`portal-web` cần yêu cầu quyền đọc hoặc ghi đối với `learning-api`. Một số người dùng đồng thời có role ở `billing-api`, nhưng token phục vụ luồng học tập không được vô tình mở rộng sang API thanh toán.
+`portal-web` needs to request read or write permissions for `learning-api`. Some users also hold roles in `billing-api`, but tokens issued for learning flows must never accidentally expand to the billing API.
 
-Kết quả cần có sau bài thực hành:
+Expected outcomes after completing the lab:
 
-1. Một hợp đồng token có tên claim, kiểu dữ liệu, nguồn, bên sử dụng và cách xử lý khi thiếu hoặc sai.
-2. Hai client scope tùy chọn cho quyền đọc và ghi; một scope mặc định cho ngữ cảnh được quản lý.
-3. Mapper role, mapper thuộc tính và mapper audience tạo đúng nội dung dự kiến.
-4. API xác minh token, audience, scope, role và tenant theo hợp đồng.
-5. Bộ bằng chứng cho thấy token đúng được chấp nhận và token ngoài hợp đồng bị từ chối.
+1. A token contract specifying claim names, data types, sources, consumers, and handling when missing or malformed.
+2. Two optional client scopes for read and write permissions; one default scope for managed context.
+3. Role, attribute, and audience mappers producing the exact expected payload.
+4. An API that verifies the token, audience, scope, role, and tenant per the contract.
+5. Evidence demonstrating that compliant tokens are accepted and out-of-contract tokens are rejected.
 
-Chỉ thực hiện trong realm thử nghiệm và dùng dữ liệu tổng hợp. Các thao tác dưới đây là hướng dẫn dựng bài, không có nghĩa các thay đổi đã được áp dụng vào một hệ thống đang chạy.
+Perform this only in a test realm using synthetic data. The steps below are instructions for building the lab, not an indication that changes have been applied to a running system.
 
-## 2. Phân biệt các khái niệm trước khi cấu hình
+## 2. Distinguishing Concepts Before Configuring
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| Client | Ứng dụng hoặc thành phần nào được đăng ký trong Keycloak? | `portal-web`, `learning-api` |
-| Client scope | Gói mapper và role scope mapping nào áp dụng cho một client? | `learning-api.read` |
-| Tham số OAuth `scope` | Client yêu cầu phạm vi nào cho giao dịch này? | `openid learning-api.read` |
-| Role | Danh tính có quyền được gán nào? | Client role `course-read` |
-| Role scope mapping | Những role nào được phép đi vào token của client hoặc scope? | Chỉ cho phép role đọc khi yêu cầu scope đọc |
-| Protocol mapper | Dữ liệu hoặc cấu hình nào được biểu diễn thành claim? | Thuộc tính `tenant_id` thành claim chuỗi |
-| Audience `aud` | Token được dành cho bên nhận nào? | `learning-api` |
-| Claim `azp` | Trong ngữ cảnh token Keycloak này, client nào đã nhận token? | `portal-web` |
+| Client | Which application or component is registered in Keycloak? | `portal-web`, `learning-api` |
+| Client scope | Which bundle of mappers and role scope mappings applies to a client? | `learning-api.read` |
+| OAuth `scope` parameter | Which scope is the client requesting for this transaction? | `openid learning-api.read` |
+| Role | Which assigned permissions does an identity hold? | Client role `course-read` |
+| Role scope mapping | Which roles are permitted to enter a client's or scope's token? | Allow only read roles when read scope is requested |
+| Protocol mapper | Which data or setting is represented as a claim? | Attribute `tenant_id` mapped as a string claim |
+| Audience `aud` | Which recipient is this token intended for? | `learning-api` |
+| `azp` claim | In this Keycloak token context, which client received the token? | `portal-web` |
 
-Client scope là cấu hình, không phải tài khoản và không phải một quyền được cấp trực tiếp cho người dùng. Việc client gửi chuỗi `learning-api.write` không được xem là bằng chứng người dùng có quyền ghi.
+A client scope is a configuration object, not an account and not a permission granted directly to a user. The fact that a client sends the string `learning-api.write` must never be treated as proof that the user holds write permission.
 
-Tương tự, audience xác định bên nhận token nhưng không tự cho phép mọi thao tác tại bên nhận đó. API còn phải kiểm tra quyền và tài nguyên. Một token có `aud=learning-api` nhưng thiếu role ghi phải bị từ chối khi cập nhật khóa học.
+Similarly, an audience identifies the intended recipient of a token but does not automatically authorize every operation at that recipient. The API must still verify permissions and resource ownership. A token with `aud=learning-api` that lacks the write role must be rejected when updating a course.
 
-Không dùng `azp` thay thế kiểm tra `aud`. Nếu API có chính sách chỉ chấp nhận một số ứng dụng gọi, có thể kiểm tra thêm client gọi theo hợp đồng; kiểm tra đó bổ sung cho audience.
+Do not use `azp` as a substitute for checking `aud`. If the API has a policy accepting only specific calling applications, it may additionally check the authorized party per the contract; that check complements the audience check.
 
-## 3. Viết hợp đồng trước khi mở Admin Console
+## 3. Writing the Contract Before Opening the Admin Console
 
-### 3.1. Quy tắc truy cập của bài
+### 3.1. Access Rules for the Lab
 
-Bài thực hành sử dụng các quy tắc rõ ràng:
+This lab uses explicit rules:
 
-- Đọc khóa học yêu cầu audience `learning-api`, scope `learning-api.read` và client role `course-read`.
-- Ghi khóa học yêu cầu audience `learning-api`, scope `learning-api.write` và client role `course-write`.
-- Cả hai thao tác chỉ áp dụng cho tài nguyên thuộc tenant của danh tính theo chính sách của bài.
-- Role thanh toán không xuất hiện trong token dùng cho hai phạm vi này.
-- ID token phục vụ phiên đăng nhập của `portal-web`; API nhận access token.
+- Reading a course requires audience `learning-api`, scope `learning-api.read`, and client role `course-read`.
+- Writing a course requires audience `learning-api`, scope `learning-api.write`, and client role `course-write`.
+- Both operations apply only to resources belonging to the identity's tenant under the lab policy.
+- Billing roles must not appear in tokens issued for these two scopes.
+- The ID token serves `portal-web`'s login session; the API receives the access token.
 
-Tách scope và role ở đây là quyết định thiết kế: scope giới hạn phạm vi giao dịch mà client yêu cầu, còn role biểu diễn quyền của danh tính trong phạm vi đó. Không phải mọi hệ thống đều bắt buộc kiểm tra cả hai, nhưng nếu chọn mô hình này thì cả bên phát hành lẫn API phải thực hiện nhất quán.
+Separating scopes and roles here is a design decision: scopes constrain the transaction scope requested by the client, while roles represent the identity's permissions within that scope. Not every system requires checking both, but if this model is chosen, both the issuer and the API must enforce it consistently.
 
-### 3.2. Bảng hợp đồng access token
+### 3.2. Access Token Contract Table
 
-| Trường | Kiểu hoặc giá trị | Nguồn đáng tin cậy | Quy tắc tại `learning-api` |
+| Field | Type or Value | Trusted Source | Rule at `learning-api` |
 | --- | --- | --- | --- |
-| `iss` | URL issuer chính xác của `learning-lab` | Cấu hình realm và hostname | Phải khớp issuer được cấu hình ở API |
-| `sub` | Chuỗi định danh chủ thể | Bên phát hành | Bắt buộc; dùng cùng issuer để định danh |
-| `aud` | Chuỗi hoặc mảng chuỗi chứa `learning-api` | Audience mapper | Thiếu hoặc không chứa API thì từ chối |
-| `azp` | `portal-web` trong luồng đang thử | Keycloak | Có thể kiểm tra thêm theo danh sách client được phép |
-| `scope` | Chuỗi các giá trị ngăn cách bằng dấu cách | Scope thực sự được cấp | Kiểm tra phần tử đầy đủ, không tìm chuỗi con |
-| `resource_access.learning-api.roles` | Mảng chuỗi | Role được phép đưa vào token | Bắt buộc có role tương ứng với thao tác |
-| `tenant_id` | Một chuỗi tenant đã chuẩn hóa | Thuộc tính do quản trị cấp | Thiếu, sai kiểu hoặc không khớp tài nguyên thì từ chối |
-| `token_contract` | Chuỗi `learning-v1` | Mapper giá trị cố định | Dùng để kiểm tra tương thích, không dùng như quyền |
-| `exp`, `iat` và `nbf` nếu có | Giá trị thời gian theo hồ sơ token sử dụng | Bên phát hành | Thư viện xác minh áp dụng quy tắc thời gian và độ lệch đồng hồ cho phép |
+| `iss` | Exact issuer URL of `learning-lab` | Realm and hostname configuration | Must match the issuer configured at the API |
+| `sub` | Subject identifier string | Issuer | Required; used with issuer for identity |
+| `aud` | String or array of strings containing `learning-api` | Audience mapper | Reject if missing or does not contain the API |
+| `azp` | `portal-web` in the tested flow | Keycloak | May additionally check against an allowed client list |
+| `scope` | Space-delimited string of values | Actually granted scopes | Check exact token elements, never substring matching |
+| `resource_access.learning-api.roles` | Array of strings | Roles permitted in token | Must contain the role matching the operation |
+| `tenant_id` | Normalized single tenant string | Admin-managed attribute | Reject if missing, wrong type, or mismatched with resource |
+| `token_contract` | String `learning-v1` | Hardcoded claim mapper | Used for compatibility verification, not as a permission |
+| `exp`, `iat`, and `nbf` if present | Timestamps per token profile | Issuer | Verification library enforces time rules and allowed clock skew |
 
-API không chọn khóa, issuer hoặc danh sách thuật toán chỉ dựa vào dữ liệu chưa được tin cậy trong token. Cấu hình nguồn khóa và bộ quy tắc xác minh nằm ở phía API. Đọc được payload không có nghĩa chữ ký và token đã hợp lệ.
+The API never chooses keys, issuers, or allowed algorithms solely from untrusted data inside the token. Key sources and verification rules are configured on the API side. Being able to decode a payload does not mean the signature and token are valid.
 
-ID token có hợp đồng khác: nó phục vụ client xác thực người dùng và có audience của client đó. Không đưa ID token vào API để thay access token. Sự phân biệt về ID token được mô tả trong [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+The ID token has a different contract: it serves client authentication of the user and carries that client's audience. Never send an ID token to an API in place of an access token. The distinction for ID tokens is described in [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-### 3.3. Mô tả chính sách ở dạng dữ liệu
+### 3.3. Expressing Policy as Data
 
-Đoạn YAML sau là **tài liệu thiết kế**, không phải định dạng import realm của Keycloak:
+The following YAML is a **design specification**, not a Keycloak realm import format:
 
 ```yaml
 contract: learning-v1
@@ -103,64 +103,64 @@ constraints:
   id_token_accepted_by_api: false
 ```
 
-Tên scope, role và claim là một phần của giao diện tích hợp. Thay đổi chúng cần được đánh giá tương tự thay đổi API, thay vì coi là chi tiết chỉ nằm trong Admin Console.
+Scope, role, and claim names are part of the integration interface. Changing them should be reviewed like an API change rather than treated as an Admin Console detail.
 
-## 4. Chuẩn bị môi trường và dữ liệu
+## 4. Preparing the Environment and Test Data
 
-Ghi lại phiên bản Keycloak, cách cấu hình hostname, phiên bản thư viện OIDC ở client và bộ xác minh token ở API. Tên màn hình hoặc một số tùy chọn có thể khác giữa các phiên bản; mục tiêu là đạt cấu hình hiệu lực trong các bảng của bài.
+Record the Keycloak version, hostname configuration, client OIDC library version, and API token verifier version. Screen names or certain options may differ across versions; the goal is to achieve the effective configuration shown in the lab tables.
 
-Tạo realm riêng `learning-lab`. Không sửa các client scope dùng chung của một realm thật để tiện thử nghiệm.
+Create a dedicated realm `learning-lab`. Do not modify shared client scopes in a real realm for convenience during testing.
 
-### 4.1. Tạo client và role
+### 4.1. Creating Clients and Roles
 
-Tạo client OIDC `portal-web` theo kiểu ứng dụng của bạn. Với ứng dụng chạy trong trình duyệt, đây là public client: bật Authorization Code, yêu cầu PKCE S256 và không nhúng client secret vào mã trình duyệt. Đăng ký chính xác callback URL và web origin dùng trong môi trường thử nghiệm. Với ứng dụng có backend giữ được bí mật, cấu hình client authentication theo thiết kế của backend.
+Create OIDC client `portal-web` according to your application type. For browser-based applications, this is a public client: enable Authorization Code, require PKCE S256, and do not embed a client secret in browser code. Register exact callback URLs and web origins used in the test environment. For applications with a backend capable of keeping secrets, configure client authentication according to the backend design.
 
-Bài không cần Direct Access Grants, Implicit Flow hoặc service account ở `portal-web`; để các khả năng không sử dụng ở trạng thái tắt. Hướng dẫn bảo vệ luồng chuyển hướng và giới hạn quyền access token có trong [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html#section-2).
+This lab does not need Direct Access Grants, Implicit Flow, or a service account on `portal-web`; leave unused capabilities disabled. Guidance on protecting redirect flows and constraining access token privileges is covered in [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html#section-2).
 
-Tạo client `learning-api` đại diện cho resource server và hai client role:
+Create client `learning-api` representing the resource server and two client roles:
 
 - `course-read`.
 - `course-write`.
 
-Tạo client `billing-api` cùng role `invoice-read` để kiểm tra khả năng loại bỏ quyền ngoài phạm vi. Hai client API này không cần bật luồng đăng nhập tương tác chỉ để có client ID làm audience và nơi chứa client role. Nếu API còn có nhiệm vụ gọi dịch vụ khác bằng danh tính máy, thiết kế client hoặc khả năng đó riêng.
+Create client `billing-api` with role `invoice-read` to verify exclusion of out-of-scope privileges. These two API clients do not need interactive login flows enabled merely to serve as audience IDs and hold client roles. If an API also needs to call other services using a machine identity, design that client or capability separately.
 
-### 4.2. Tạo tài khoản thử nghiệm
+### 4.2. Creating Test Accounts
 
-| Người dùng | `tenant_id` | Role ở `learning-api` | Role ở `billing-api` |
+| User | `tenant_id` | Roles in `learning-api` | Roles in `billing-api` |
 | --- | --- | --- | --- |
-| `learner-a` | `tenant-a` | `course-read` | Không có |
+| `learner-a` | `tenant-a` | `course-read` | None |
 | `editor-a` | `tenant-a` | `course-read`, `course-write` | `invoice-read` |
-| `viewer-b` | `tenant-b` | `course-read` | Không có |
-| `no-learning-role` | `tenant-a` | Không có | `invoice-read` |
+| `viewer-b` | `tenant-b` | `course-read` | None |
+| `no-learning-role` | `tenant-a` | None | `invoice-read` |
 
-Trong bài, gán role trực tiếp để dễ kiểm chứng. Khi thay bằng group hoặc composite role, phải kiểm tra quyền hiệu lực sau khi mở rộng quan hệ kế thừa, không chỉ xem danh sách gán trực tiếp.
+In this lab, assign roles directly for straightforward verification. When substituting groups or composite roles, check effective permissions after expanding inheritance rather than inspecting direct assignments alone.
 
-Cấu hình `tenant_id` là thuộc tính được quản trị trong User Profile hoặc nguồn danh tính đã kiểm soát. Người dùng cuối không được tự sửa thuộc tính dùng để ra quyết định cách ly tenant qua đăng ký, cập nhật hồ sơ hoặc đường API khác. Nếu không bảo đảm được nguồn dữ liệu này, chưa sử dụng claim đó làm căn cứ phân quyền.
+Configure `tenant_id` as an administrator-managed attribute in User Profile or a controlled identity source. End users must not be able to edit attributes used for tenant isolation via registration, profile updates, or other API paths. If you cannot guarantee the integrity of that source data, do not use that claim as an authorization basis yet.
 
-## 5. Lập kế hoạch client scope và mapper
+## 5. Planning Client Scopes and Mappers
 
-Bài chọn audience tường minh để hợp đồng không phụ thuộc việc tự suy ra audience từ role. Đồng thời, bài giới hạn mapper role ở đúng `learning-api`.
+The lab chooses an explicit audience so the contract does not depend on inferring audience from roles. At the same time, the lab restricts the role mapper strictly to `learning-api`.
 
-| Client scope hoặc vị trí | Loại liên kết với `portal-web` | Nội dung |
+| Client Scope or Location | Assignment Type on `portal-web` | Contents |
 | --- | --- | --- |
-| `learning-context` | Default | `tenant_id` và `token_contract` trong access token |
+| `learning-context` | Default | `tenant_id` and `token_contract` in access token |
 | `learning-api.read` | Optional | Audience `learning-api`; role scope mapping `course-read` |
 | `learning-api.write` | Optional | Audience `learning-api`; role scope mapping `course-write` |
-| Dedicated scope của `portal-web` | Gắn trực tiếp với client | Mapper client role chỉ cho `learning-api`; giới hạn role hiệu lực |
+| Dedicated scope of `portal-web` | Bound directly to client | Client role mapper only for `learning-api`; restrict effective roles |
 
-Default scope áp dụng theo cấu hình dù client không ghi tên nó trong tham số `scope`. Optional scope cần được yêu cầu. Tùy chọn **Include in token scope** điều khiển việc xuất hiện tên scope trong claim `scope`; tắt nó không đồng nghĩa tắt mapper. Các quy tắc liên kết được mô tả trong [tài liệu client scope của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/con-client-scopes.adoc).
+Default scopes apply per configuration even if the client omits them in the `scope` parameter. Optional scopes must be explicitly requested. The **Include in token scope** option controls whether the scope name appears in the `scope` claim; turning it off does not disable its mappers. Assignment rules are described in the [Keycloak client scopes documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/con-client-scopes.adoc).
 
-Vì `learning-context` chỉ là gói claim ngữ cảnh, bài để Include in token scope ở trạng thái tắt. Với `learning-api.read` và `learning-api.write`, bật tùy chọn này để API có thể kiểm tra tên scope trong access token.
+Because `learning-context` is strictly a context claim bundle, the lab leaves Include in token scope off. For `learning-api.read` and `learning-api.write`, enable this option so the API can verify scope names in the access token.
 
-Lưu ý: optional có nghĩa là chỉ áp dụng khi được yêu cầu và đủ điều kiện, không có nghĩa ứng dụng hoặc người dùng được tự cấp quyền. Trong Keycloak, khi scope có role scope mapping, việc áp dụng còn phụ thuộc giao giữa role của người dùng và role của scope. Ở bài này, người không có role học tập không được nhận scope học tập tương ứng.
+Note: optional means applied only when requested and eligible, not that applications or users can self-grant permissions. In Keycloak, when a scope has role scope mappings, applying it also depends on the intersection between user roles and scope roles. In this lab, a user without learning roles must not receive the corresponding learning scope.
 
-## 6. Cấu hình scope ngữ cảnh
+## 6. Configuring the Context Scope
 
-Trong **Client scopes**, tạo scope OIDC `learning-context` rồi thêm hai mapper.
+Under **Client scopes**, create OIDC scope `learning-context` and add two mappers.
 
-### 6.1. Mapper tenant
+### 6.1. Tenant Mapper
 
-| Tùy chọn | Giá trị của bài |
+| Option | Lab Value |
 | --- | --- |
 | Mapper Type | User Attribute |
 | User Attribute | `tenant_id` |
@@ -169,60 +169,60 @@ Trong **Client scopes**, tạo scope OIDC `learning-context` rồi thêm hai map
 | Multivalued | Off |
 | Add to access token | On |
 | Add to ID token | Off |
-| Add to UserInfo | Off nếu màn hình có tùy chọn này |
+| Add to UserInfo | Off if the screen shows this option |
 
-Chỉ sử dụng một giá trị tenant theo hợp đồng của bài. Nếu sản phẩm cho phép một người dùng thuộc nhiều tenant, cần hợp đồng khác về danh sách tenant, tenant đang chọn và cách xác thực lựa chọn đó; không tự biến chuỗi đơn thành mảng mà không sửa bên nhận.
+Use only a single tenant value per the lab contract. If a product allows a user to belong to multiple tenants, a different contract is needed for the tenant list, active tenant selection, and validation of that selection; never turn a single string into an array without updating consumers.
 
-Không bật giá trị mặc định kiểu `tenant-a` khi thuộc tính thiếu. API phải từ chối thao tác cần tenant nếu claim không đáp ứng hợp đồng.
+Do not enable a default fallback value like `tenant-a` when the attribute is missing. The API must deny operations requiring a tenant if the claim fails the contract.
 
-### 6.2. Mapper phiên bản hợp đồng
+### 6.2. Contract Version Mapper
 
-Thêm mapper **Hardcoded claim**, claim name `token_contract`, giá trị `learning-v1`, kiểu String. Chỉ đưa vào access token, không đưa vào ID token hoặc UserInfo trong bài.
+Add a **Hardcoded claim** mapper, claim name `token_contract`, value `learning-v1`, type String. Add only to the access token; do not include in the ID token or UserInfo in this lab.
 
-Claim này giúp quan sát cấu hình đã áp dụng và kiểm thử tương thích. Nó không phải quyền; bất kỳ API nào cũng vẫn phải xác minh token và các điều kiện truy cập đầy đủ.
+This claim helps observe the applied configuration and test compatibility. It is not a permission; any API must still verify the token and full access conditions.
 
-Protocol mapper quyết định cách dữ liệu được đưa vào claim và đích token nào nhận claim. Cần cấu hình đích rõ ràng thay vì dựa vào mặc định của màn hình. Tham khảo [tài liệu protocol mapper của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/con-protocol-mappers.adoc).
+Protocol mappers determine how data is mapped into claims and which token targets receive them. Configure targets explicitly rather than relying on screen defaults. Refer to the [Keycloak protocol mappers documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/con-protocol-mappers.adoc).
 
-Liên kết `learning-context` với `portal-web` dưới dạng **Default**. Không đặt các role học tập hoặc thanh toán vào role scope mapping của scope này, vì đây là gói ngữ cảnh chung, không phải phạm vi cấp quyền nghiệp vụ.
+Assign `learning-context` to `portal-web` as **Default**. Do not add learning or billing roles to this scope's role scope mappings, as it is a shared context bundle rather than a business permission scope.
 
-## 7. Cấu hình phạm vi đọc, ghi và audience
+## 7. Configuring Read, Write, and Audience Scopes
 
-### 7.1. Scope đọc
+### 7.1. Read Scope
 
-Tạo scope OIDC `learning-api.read`:
+Create OIDC scope `learning-api.read`:
 
-1. Bật Include in token scope.
-2. Trong phần Scope hoặc role scope mappings, thêm **client role** `learning-api / course-read`.
-3. Trong Mappers, tạo mapper loại **Audience**.
-4. Đặt Included Client Audience là `learning-api`.
-5. Bật Add to access token; tắt Add to ID token trong cấu hình bài.
-6. Liên kết scope với `portal-web` dưới dạng Optional.
+1. Enable Include in token scope.
+2. Under Scope or role scope mappings, add the **client role** `learning-api / course-read`.
+3. Under Mappers, create an **Audience** mapper.
+4. Set Included Client Audience to `learning-api`.
+5. Enable Add to access token; disable Add to ID token in the lab configuration.
+6. Assign the scope to `portal-web` as Optional.
 
-### 7.2. Scope ghi
+### 7.2. Write Scope
 
-Lặp lại với scope `learning-api.write`, nhưng role scope mapping là `learning-api / course-write`. Audience vẫn là `learning-api`; Include in token scope bật; liên kết Optional.
+Repeat for scope `learning-api.write`, but set the role scope mapping to `learning-api / course-write`. Audience remains `learning-api`; Include in token scope enabled; assignment Optional.
 
-Khi yêu cầu cả hai scope, kết quả cần chứa hai tên scope và các role mà người dùng thực sự có trong phạm vi cho phép. Không suy ra quyền ghi từ quyền đọc hoặc ngược lại nếu hợp đồng không quy định quan hệ đó.
+When both scopes are requested, the result must contain both scope names and the roles the user actually holds within the allowed scope. Do not infer write permission from read permission or vice versa unless the contract defines such a relationship.
 
-### 7.3. Vì sao chọn audience tường minh?
+### 7.3. Why Explicit Audience?
 
-Keycloak hỗ trợ Audience mapper để thêm một audience xác định và Audience Resolve để suy ra audience từ client role áp dụng. Bài chọn cách đầu nhằm làm rõ bên nhận trong từng gói cấu hình. Nếu hệ thống chọn Audience Resolve, phải kiểm thử tác động của việc thêm hoặc mở rộng client role tới `aud`. Chi tiết hai cách có trong [hướng dẫn audience của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_audience).
+Keycloak supports the Audience mapper to add a specific audience and Audience Resolve to infer audiences from applied client roles. The lab chooses the explicit method to make the intended recipient clear within each configuration bundle. If a system uses Audience Resolve, you must test how adding or expanding client roles affects `aud`. Details on both approaches are in the [Keycloak audience guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_audience).
 
-Không đặt `billing-api` vào audience để “dự phòng”. Token cho nhiều API làm tăng số nơi có thể sử dụng token khi bị lộ và khiến hợp đồng khó kiểm soát hơn. Nếu nghiệp vụ thật cần nhiều API, thiết kế phạm vi, audience và luồng cấp token tương ứng rồi kiểm chứng riêng.
+Do not add `billing-api` to the audience "just in case." Multi-API tokens increase blast radius if leaked and make contracts harder to enforce. If real business workflows require multiple APIs, design corresponding scopes, audiences, and token issuance flows and verify them separately.
 
-## 8. Giới hạn role và tránh mapper được kế thừa ngoài ý muốn
+## 8. Restricting Roles and Avoiding Unintended Inherited Mappers
 
-### 8.1. Không cho phép toàn bộ role đi vào token
+### 8.1. Disallowing All Roles in Tokens
 
-Mở `portal-web` → Client scopes → dedicated scope → phần Scope. Với phiên bản còn hiển thị **Full Scope Allowed**, đặt Off. Mục tiêu là chỉ cho phép các role scope mapping đã khai báo tại client và các scope thực sự được áp dụng.
+Open `portal-web` → Client scopes → dedicated scope → Scope tab. In versions showing **Full Scope Allowed**, set it to Off. The goal is to allow only role scope mappings declared on the client and actually applied scopes.
 
-Không thêm `course-read`, `course-write` hoặc `invoice-read` trực tiếp vào dedicated role scope mapping trong bài. Hai role học tập được cho phép thông qua scope đọc và ghi; như vậy yêu cầu chỉ đọc không vô tình mang quyền ghi.
+Do not add `course-read`, `course-write`, or `invoice-read` directly to the dedicated role scope mapping in this lab. The two learning roles are permitted through the read and write scopes; thus a read-only request cannot accidentally carry write permissions.
 
-### 8.2. Chỉ xuất role của API học tập
+### 8.2. Emitting Only Learning API Roles
 
-Kiểm tra các scope mặc định được kế thừa. Scope `roles` dựng sẵn thường có mapper role và Audience Resolve. Để bài có một nguồn cấu hình role rõ ràng, **gỡ liên kết scope `roles` khỏi riêng `portal-web`**, rồi tạo mapper tại dedicated scope của client:
+Inspect inherited default scopes. The built-in `roles` scope typically includes role mappers and Audience Resolve. To give the lab a single clear source of role configuration, **unlink the `roles` scope from `portal-web` only**, then create a mapper in the client's dedicated scope:
 
-| Tùy chọn | Giá trị của bài |
+| Option | Lab Value |
 | --- | --- |
 | Mapper Type | User Client Role |
 | Client ID | `learning-api` |
@@ -231,64 +231,64 @@ Kiểm tra các scope mặc định được kế thừa. Scope `roles` dựng s
 | Multivalued | On |
 | Add to access token | On |
 | Add to ID token | Off |
-| Add to UserInfo | Off nếu có |
+| Add to UserInfo | Off if present |
 
-Không sửa scope `roles` dùng chung của realm. Cũng không tạo mapper cố định luôn thêm `course-write`; mapper cố định như vậy có thể biến cấu hình nội dung token thành một đường cấp quyền ngoài mô hình role đã thiết kế.
+Do not edit the realm's shared `roles` scope. Also do not create a hardcoded mapper that always adds `course-write`; such a hardcoded mapper turns token content configuration into a backdoor privilege grant outside the designed role model.
 
-Với role mapper chuẩn, các role xuất hiện dựa trên giao giữa quyền của danh tính và phạm vi role được phép dùng, bao gồm ảnh hưởng của group và composite role. Cơ chế này được mô tả trong [tài liệu role trong token của Keycloak](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/oidc/con-token-role-mappings.adoc).
+With standard role mappers, emitted roles result from the intersection of the identity's permissions and permitted role scope, including effects of groups and composite roles. This mechanism is described in the [Keycloak token role mappings documentation](https://raw.githubusercontent.com/keycloak/keycloak/main/docs/documentation/server_admin/topics/clients/oidc/con-token-role-mappings.adoc).
 
-### 8.3. Kiểm kê các mapper còn lại
+### 8.3. Auditing Remaining Mappers
 
-Giữ các mapper nền tảng cần cho token hợp lệ ở phiên bản đang dùng. Không xóa tùy tiện scope nền như `basic` khi phiên bản đó dùng nó để phát hành claim chuẩn.
+Keep foundational mappers required for valid tokens in your running version. Do not arbitrarily remove base scopes such as `basic` when that version relies on them to emit standard claims.
 
-Với các scope như `profile` hoặc `email`, chỉ giữ khi hợp đồng có nhu cầu. Nếu vẫn liên kết chúng như Default, việc client chỉ yêu cầu `openid learning-api.read` không tự loại bỏ claim do các scope mặc định đó tạo ra.
+For scopes like `profile` or `email`, keep them only when required by the contract. If they remain assigned as Default, a client requesting only `openid learning-api.read` will not automatically strip claims produced by those default scopes.
 
-Trong bài, không cần đưa email, số điện thoại, địa chỉ, toàn bộ cây group hoặc role quản trị vào access token. Cấu hình sao cho không có mapper thứ hai ghi đè `tenant_id`, `token_contract` hoặc claim role. Claim trùng tên thường là dấu hiệu cần hợp nhất trách nhiệm cấu hình.
+In this lab, there is no need to place email, phone number, address, full group trees, or admin roles into the access token. Configure mappers so no secondary mapper overwrites `tenant_id`, `token_contract`, or role claims. Duplicate claim names usually indicate a need to consolidate configuration ownership.
 
-## 9. Đánh giá cấu hình trước khi lấy token thật
+## 9. Evaluating Configuration Before Issuing Real Tokens
 
-Sử dụng chức năng **Evaluate** của client scopes nếu phiên bản Admin Console có hỗ trợ. Chọn `portal-web`, người dùng và bộ scope dự kiến rồi xem:
+Use the **Evaluate** feature under client scopes if supported by your Admin Console version. Select `portal-web`, a user, and an intended set of scopes, then inspect:
 
-- Client scope nào thực sự được áp dụng.
-- Mapper nào có hiệu lực.
-- Role scope mapping và role hiệu lực.
-- Access token mẫu và ID token mẫu.
+- Which client scopes are actually applied.
+- Which mappers are effective.
+- Role scope mappings and effective roles.
+- Sample access token and sample ID token.
 
-Thử ít nhất bốn tổ hợp:
+Test at least four combinations:
 
-| Người dùng | Scope yêu cầu | Nội dung mong đợi |
+| User | Requested Scopes | Expected Content |
 | --- | --- | --- |
-| `learner-a` | `openid learning-api.read` | Audience học tập và role đọc |
-| `editor-a` | `openid learning-api.read` | Chỉ role đọc trong phạm vi học tập; không có quyền thanh toán |
-| `editor-a` | `openid learning-api.read learning-api.write` | Role đọc và ghi; audience học tập |
-| `no-learning-role` | `openid learning-api.write` | Không được cấp phạm vi ghi hoặc role ghi |
+| `learner-a` | `openid learning-api.read` | Learning audience and read role |
+| `editor-a` | `openid learning-api.read` | Only read role within learning scope; no billing permissions |
+| `editor-a` | `openid learning-api.read learning-api.write` | Read and write roles; learning audience |
+| `no-learning-role` | `openid learning-api.write` | Neither write scope nor write role granted |
 
-Evaluate giúp kiểm tra mô hình cấu hình, nhưng không thay thế giao dịch thật qua ứng dụng, proxy và API. Nó cũng không chứng minh PKCE, callback hoặc quyết định phân quyền ở API đã đúng.
+Evaluate validates the configuration model, but it does not replace a real transaction through the application, proxy, and API. Nor does it prove that PKCE, callbacks, or API authorization decisions are correct.
 
-Nếu kết quả của `editor-a` khi chỉ yêu cầu scope đọc vẫn có `course-write`, hãy rà các role scope mapping ở dedicated scope, default scopes, optional scopes thực sự được yêu cầu và composite role. Không chữa bằng cách cho frontend tự xóa role khỏi payload; frontend không thể sửa một token đã ký thành token hợp lệ mới.
+If evaluating `editor-a` with only the read scope still produces `course-write`, inspect role scope mappings in the dedicated scope, default scopes, actually requested optional scopes, and composite roles. Never work around this by having the frontend strip roles from the payload; the frontend cannot alter a signed token into a newly valid token.
 
-## 10. Lấy access token bằng giao dịch đăng nhập thật
+## 10. Obtaining an Access Token via a Real Login Transaction
 
-Dùng thư viện OIDC của ứng dụng để bắt đầu Authorization Code với PKCE. Ví dụ dưới mô tả các trường cần quan sát, các giá trị trong dấu ngoặc nhọn được tạo riêng cho mỗi giao dịch:
+Use the application's OIDC library to initiate Authorization Code with PKCE. The example below illustrates fields to observe, with bracketed values generated per transaction:
 
 ```http
 GET /realms/learning-lab/protocol/openid-connect/auth?
     client_id=portal-web&
     response_type=code&
-    redirect_uri={CALLBACK_URL_DA_DANG_KY}&
+    redirect_uri={REGISTERED_CALLBACK_URL}&
     scope=openid%20learning-api.read&
-    state={GIA_TRI_NGAU_NHIEN}&
-    nonce={GIA_TRI_NGAU_NHIEN_KHAC}&
+    state={RANDOM_VALUE}&
+    nonce={ANOTHER_RANDOM_VALUE}&
     code_challenge={PKCE_CHALLENGE}&
     code_challenge_method=S256
 Host: sso.example.test
 ```
 
-Đây là cách trình bày tham số cho dễ đọc; yêu cầu thực tế dùng một URL được thư viện mã hóa đúng. Thư viện phải kiểm tra phản hồi, ràng buộc giao dịch và đổi code bằng `code_verifier` tương ứng.
+This layout is formatted for readability; the actual request uses a single properly library-encoded URL. The library must verify the response, transaction bindings, and exchange the code with the corresponding `code_verifier`.
 
-Không dùng Password Grant để thay cho luồng thật chỉ vì dễ viết lệnh gọi. Làm vậy có thể bỏ qua đặc tính của trình duyệt, MFA, IdP liên kết và chính luồng mà ứng dụng sẽ sử dụng.
+Do not use Password Grant as a stand-in for the real flow just because it is easier to script. Doing so bypasses browser behavior, MFA, federated IdPs, and the very flow the application will actually use.
 
-Sau đăng nhập, phần payload đã lược bớt của access token cho `learner-a` có thể như sau:
+After login, an abbreviated access token payload for `learner-a` may look like:
 
 ```json
 {
@@ -307,13 +307,13 @@ Sau đăng nhập, phần payload đã lược bớt của access token cho `lea
 }
 ```
 
-Đây là dữ liệu tổng hợp mô tả một phần hợp đồng, không phải token đầy đủ có thể gửi tới API. Token thật còn có header, chữ ký và các trường thời gian cần thiết. Một số trường hoặc cách biểu diễn audience có thể khác theo cấu hình; API phải hỗ trợ audience là chuỗi hoặc mảng theo hồ sơ token đã chọn.
+This is synthetic data illustrating part of the contract, not a complete token usable against an API. A real token also has a header, signature, and required timestamp fields. Certain fields or audience representations may vary by configuration; the API must support audience as either a string or an array according to the chosen token profile.
 
-Tuyệt đối không gửi token thật vào công cụ giải mã công khai. Dùng công cụ cục bộ hoặc khả năng kiểm tra của môi trường phát triển, che dữ liệu khi lưu bằng chứng và không ghi bearer token vào log chung.
+Never paste real tokens into public decoding tools. Use local tooling or development environment inspectors, redact sensitive fields when saving evidence, and do not write bearer tokens into shared logs.
 
-## 11. Triển khai quy tắc ở API theo hợp đồng
+## 11. Implementing API Rules per Contract
 
-Mapper không thay thế bộ xác minh token và cũng không thay thế quyết định truy cập tài nguyên. Luồng xử lý tại `learning-api` có thể mô tả như sau:
+Mappers do not replace the token verifier, nor do they replace resource access decisions. Processing flow at `learning-api` can be described as:
 
 ```text
 claims = verifier.verifyAccessToken(
@@ -342,84 +342,84 @@ require resource.tenantId == claims.tenant_id
 performOperation(resource)
 ```
 
-Đây là mã giả, không phải hướng dẫn tự cài thuật toán JWT. Bộ xác minh phải kiểm tra chữ ký, issuer, audience và hiệu lực token bằng thư viện phù hợp. Các hướng dẫn về xác minh JWT access token có trong [RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4); chỉ áp dụng yêu cầu riêng của hồ sơ RFC 9068 khi hệ thống thực sự chọn hồ sơ đó, không mặc định mọi token Keycloak đều có cùng header và claim.
+This is pseudocode, not an instruction to implement JWT algorithms manually. The verifier must validate the signature, issuer, audience, and token validity using a proper library. Guidelines on verifying JWT access tokens appear in [RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4); apply RFC 9068 profile-specific requirements only when the system actually adopts that profile, and do not assume every Keycloak token shares the exact same headers and claims.
 
-Với `scope`, tách thành tập giá trị theo dấu cách và so khớp phần tử. `learning-api.read-all` không phải `learning-api.read`. Với role, kiểm tra đúng namespace client `learning-api`, không tìm một role cùng tên ở bất kỳ vị trí nào trong token.
+For `scope`, split by whitespace into a set of values and match exact elements. `learning-api.read-all` is not `learning-api.read`. For roles, check the exact `learning-api` client namespace rather than searching for a matching role name anywhere in the token.
 
-Nếu API có thao tác tạo tài nguyên mới, tenant của tài nguyên phải được quyết định từ ngữ cảnh đã xác minh hoặc kiểm tra theo chính sách; không tin tenant trong request body chỉ vì token chứa một `tenant_id` khác.
+If the API includes an operation to create new resources, the resource's tenant must be derived from verified context or validated against policy; never trust a tenant sent in the request body when the token carries a different `tenant_id`.
 
-Không trả chi tiết cấu hình bảo mật hoặc dữ liệu tenant khác trong thông báo lỗi. Hợp đồng API cần quy định lỗi xác thực, lỗi thiếu quyền và cách tránh lộ sự tồn tại của tài nguyên theo thiết kế sản phẩm.
+Do not leak security configuration details or other tenants' data in error messages. The API contract should specify authentication errors, authorization errors, and how to avoid disclosing resource existence per product design.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance Test Matrix
 
-Dùng tài nguyên tổng hợp của `tenant-a` và `tenant-b`. Lấy token mới cho từng bộ tham số; không tái sử dụng token cũ khi vừa thay cấu hình rồi kết luận cấu hình không có tác dụng.
+Use synthetic resources for `tenant-a` and `tenant-b`. Obtain a fresh token for each parameter set; never reuse an old token after changing configuration and conclude the change had no effect.
 
-| Mã | Chủ thể và scope | Thao tác | Kết quả bắt buộc |
+| ID | Subject and Scope | Operation | Required Result |
 | --- | --- | --- | --- |
-| C01 | `learner-a`, scope đọc | Đọc khóa học A | Thành công |
-| C02 | `learner-a`, scope đọc | Ghi khóa học A | Từ chối |
-| C03 | `learner-a`, yêu cầu scope ghi | Ghi khóa học A | Không có quyền ghi; API từ chối |
-| C04 | `editor-a`, chỉ scope đọc | Ghi khóa học A | Từ chối dù người dùng có role ghi trong Keycloak |
-| C05 | `editor-a`, scope đọc và ghi | Ghi khóa học A | Thành công |
-| C06 | `editor-a`, scope đọc | Kiểm tra access token | Không có role hoặc audience của `billing-api` |
-| C07 | `learner-a`, scope đọc | Đọc khóa học B | Từ chối vì tenant |
-| C08 | `viewer-b`, scope đọc | Đọc khóa học A | Từ chối vì tenant |
-| C09 | `no-learning-role`, scope đọc | Đọc khóa học A | Không được truy cập API học tập |
-| C10 | Token hợp lệ cho audience khác | Gọi `learning-api` | Từ chối tại lớp xác thực token |
-| C11 | ID token của `portal-web` | Gọi `learning-api` | Từ chối |
-| C12 | Token thiếu `tenant_id` | Truy cập tài nguyên cần tenant | Từ chối |
-| C13 | Token hết hạn hoặc chữ ký sai | Gọi `learning-api` | Từ chối |
-| C14 | `portal-web`, chỉ `openid` | Gọi thao tác đọc | Từ chối vì thiếu phạm vi và quyền cần thiết |
+| C01 | `learner-a`, read scope | Read course A | Allow |
+| C02 | `learner-a`, read scope | Write course A | Deny |
+| C03 | `learner-a`, requests write scope | Write course A | No write permission; API denies |
+| C04 | `editor-a`, read scope only | Write course A | Deny even though user has write role in Keycloak |
+| C05 | `editor-a`, read and write scopes | Write course A | Allow |
+| C06 | `editor-a`, read scope | Inspect access token | No `billing-api` roles or audience present |
+| C07 | `learner-a`, read scope | Read course B | Deny due to tenant |
+| C08 | `viewer-b`, read scope | Read course A | Deny due to tenant |
+| C09 | `no-learning-role`, read scope | Read course A | Denied access to learning API |
+| C10 | Valid token for another audience | Call `learning-api` | Rejected at token authentication layer |
+| C11 | `portal-web` ID token | Call `learning-api` | Reject |
+| C12 | Token missing `tenant_id` | Access tenant-scoped resource | Reject |
+| C13 | Expired token or invalid signature | Call `learning-api` | Reject |
+| C14 | `portal-web`, `openid` only | Call read operation | Deny due to missing required scope and role |
 
-C03 không được hiểu là bắt buộc Keycloak trả một mã lỗi cụ thể cho yêu cầu scope. Điều cần chứng minh là danh tính không được cấp scope/role ghi hiệu lực và không thực hiện được thao tác. Ghi nhận hành vi cấp token thực tế của phiên bản đang dùng.
+C03 must not be interpreted as requiring Keycloak to return a specific error code for the scope request. What must be proven is that the identity is not granted effective write scope/role and cannot execute the operation. Document the actual token issuance behavior of your running version.
 
-Với C10 hoặc C12, tạo điều kiện trong realm hoặc client thử nghiệm được kiểm soát để có token ký hợp lệ nhưng sai hợp đồng. Không chỉ sửa payload của token rồi dùng nó kiểm tra audience hoặc claim thiếu: chữ ký sai sẽ làm yêu cầu bị chặn trước, khiến bạn chưa chứng minh được quy tắc muốn kiểm tra.
+For C10 or C12, establish controlled test conditions in the test realm or test client to obtain a validly signed token that violates the contract. Do not merely edit the payload of an existing token to test audience or missing claims: an invalid signature will cause the request to be blocked earlier, leaving the rule under test unproven.
 
-Khi kiểm tra tính toàn vẹn chữ ký ở C13, việc sửa token là một ca phù hợp vì mục tiêu chính là xác minh chống sửa đổi. Mỗi ca cần tạo lỗi đúng ở lớp cần kiểm chứng.
+When testing signature integrity in C13, tampering with a token is an appropriate case because the primary objective is verifying tamper resistance. Each test case must trigger failure at the exact layer being verified.
 
-Ngoài phản hồi API, kiểm tra token không chứa dữ liệu ngoài hợp đồng và thao tác bị từ chối không tạo thay đổi nghiệp vụ. Với tác vụ bất đồng bộ, kiểm tra cả tạo tác vụ, xem trạng thái và tải kết quả.
+Beyond API responses, verify that tokens contain no out-of-contract data and that denied operations cause no business state mutations. For asynchronous jobs, test job creation, status inspection, and result downloads.
 
-## 13. Chẩn đoán khi kết quả khác dự kiến
+## 13. Diagnosing Unexpected Results
 
-| Quan sát | Nơi cần kiểm tra |
+| Observation | Where to Check |
 | --- | --- |
-| Không có `learning-api.read` trong `scope` | Tên scope, liên kết Optional, tham số request, Include in token scope, điều kiện role của scope |
-| Có tên scope nhưng thiếu audience | Audience mapper có hiệu lực không, có đưa vào access token không, client audience có đúng không |
-| Có audience nhưng thiếu role | Người dùng có role không, role scope mapping nào áp dụng, client role mapper có đúng Client ID và claim name không |
-| Có `course-write` khi chỉ xin đọc | Full Scope Allowed, dedicated/default mappings, composite role và các scope thật sự được áp dụng |
-| Có `billing-api` trong `aud` | Audience Resolve hoặc mapper audience khác đang được kế thừa |
-| Role xuất hiện trong ID token | Tùy chọn đích của mapper và mapper trùng chức năng |
-| `tenant_id` sai kiểu | Claim JSON Type, Multivalued, dữ liệu nguồn và mapper ghi trùng |
-| Token mới đúng nhưng API vẫn từ chối | Issuer cấu hình ở API, audience, thời gian, khóa xác minh, quy tắc scope/role và dữ liệu tenant |
-| Evaluate đúng nhưng giao dịch thật sai | Client ID thật, bộ scope thật, môi trường, flow đang dùng và token cũ được lưu ở client |
+| Missing `learning-api.read` in `scope` | Scope name, Optional assignment, request parameters, Include in token scope, scope role condition |
+| Scope name present but missing audience | Is the audience mapper effective, added to access token, and referencing the right client audience? |
+| Audience present but missing role | Does the user have the role, which role scope mappings apply, and do client role mapper Client ID and claim name match? |
+| `course-write` present when only read requested | Full Scope Allowed, dedicated/default mappings, composite roles, and scopes actually applied |
+| `billing-api` appears in `aud` | Audience Resolve or another inherited audience mapper |
+| Roles appear in ID token | Mapper target flags and duplicate mappers |
+| `tenant_id` has wrong type | Claim JSON Type, Multivalued setting, source data, and colliding mappers |
+| New token looks right but API still rejects | Issuer configured at API, audience, timestamps, verification keys, scope/role rules, and tenant data |
+| Evaluate passes but real transaction fails | Real Client ID, real scope set, environment, flow used, and stale cached token on client |
 
-Không sửa lỗi audience bằng cách tắt kiểm tra audience ở API. Không sửa lỗi thiếu role bằng cách bật toàn bộ role. Những thay đổi đó làm mất ràng buộc mà hợp đồng đang cố thiết lập.
+Never fix an audience error by disabling audience verification on the API. Never fix a missing role by enabling full roles. Those changes destroy the constraints the contract is designed to enforce.
 
-## 14. Quản lý thay đổi hợp đồng khi hệ thống phát triển
+## 14. Managing Contract Changes as the System Evolves
 
-Khi bổ sung endpoint hoặc API mới, rà lại năm câu hỏi:
+When adding new endpoints or APIs, review five questions:
 
-1. API nào thực sự là bên nhận token?
-2. Scope nào diễn đạt phạm vi giao dịch và role nào biểu diễn quyền của danh tính?
-3. Claim mới có nguồn đáng tin cậy, kiểu dữ liệu và quy tắc thiếu giá trị rõ ràng chưa?
-4. Claim có phải xuất hiện trong access token, ID token hoặc UserInfo không?
-5. Bộ test nào chứng minh thay đổi không làm mở rộng token của client khác?
+1. Which API is truly the intended recipient of the token?
+2. Which scope expresses the transaction scope and which role expresses the identity's permission?
+3. Does any new claim have a trusted source, clear data type, and explicit missing-value handling?
+4. Should the claim appear in the access token, ID token, or UserInfo?
+5. Which test suite proves the change does not broaden tokens for other clients?
 
-Thêm audience, thêm role vào composite hoặc sửa mapper dùng chung đều có thể làm thay đổi phạm vi truy cập mà không đổi mã ứng dụng. Vì vậy, quản lý cấu hình scope và mapper như một phần của thay đổi bảo mật: lưu dấu phiên bản, so sánh cấu hình hiệu lực và gắn với kiểm thử hợp đồng.
+Adding an audience, adding a role to a composite, or modifying a shared mapper can alter access boundaries without touching application code. Therefore, treat scope and mapper configuration as security changes: version them, diff effective configuration, and gate them with contract tests.
 
-Không đổi `tenant_id` từ String sang mảng hoặc đổi tên namespace role trong cùng một lần triển khai mà API cũ chưa hỗ trợ. Có thể triển khai chuyển tiếp có thời hạn, cho bên nhận hỗ trợ cả hợp đồng cũ và mới theo quy tắc rõ ràng, rồi loại bỏ đường cũ sau khi xác minh.
+Do not change `tenant_id` from a String to an array or rename a role namespace in a single deployment before older APIs support it. Use a time-boxed transition where consumers accept both old and new contracts under explicit rules, then remove the legacy path after verification.
 
-Thay mapper chỉ ảnh hưởng các token được phát hành sau đó theo cấu hình có hiệu lực; không viết lại payload JWT đã tồn tại. Kiểm thử đồng thời giai đoạn token cũ và mới còn được sử dụng nếu thay đổi có ảnh hưởng đến tương thích hoặc quyền.
+Changing a mapper only affects tokens issued afterward under the effective configuration; it does not rewrite existing JWT payloads. Test the overlap period when both old and new tokens remain in use if a change impacts compatibility or permissions.
 
-## 15. Sản phẩm bàn giao của bài thực hành
+## 15. Lab Deliverables
 
-Bộ bài làm cần đủ để người khác tái hiện và đánh giá:
+Your submission should be thorough enough for others to reproduce and evaluate:
 
-- Bảng hợp đồng access token, phân biệt rõ với ID token.
-- Danh sách client, role, client scope và mapper, bao gồm các liên kết Default/Optional.
-- Phiên bản Keycloak và cấu hình hiệu lực liên quan, không kèm bí mật.
-- Payload mẫu tổng hợp hoặc đã che dữ liệu cho người đọc, người ghi và danh tính không có quyền.
-- Kết quả ma trận kiểm thử, ghi rõ phạm vi nào đã chạy thật và phạm vi nào mới được đánh giá cấu hình.
-- Giải thích được vì sao người dùng có role thanh toán nhưng token cho học tập không chứa quyền thanh toán.
+- The access token contract table, clearly distinguished from the ID token.
+- List of clients, roles, client scopes, and mappers, including Default/Optional assignments.
+- Keycloak version and relevant effective configuration, excluding secrets.
+- Synthetic or redacted sample payloads for a reader, writer, and unprivileged identity.
+- Test matrix results, explicitly noting which scopes ran end-to-end and which were only evaluated in configuration preview.
+- An explanation of why a user holding billing roles receives no billing permissions in a learning token.
 
-Bài thực hành đạt yêu cầu khi bạn có thể truy vết từng quyền và từng claim từ hợp đồng tới nguồn dữ liệu, mapper, scope được áp dụng và quyết định tại API. Khi đó, client scope, mapper và audience trở thành một cấu trúc tích hợp có thể kiểm tra và duy trì, thay vì một tập tùy chọn được bật đến khi đăng nhập thành công.
+This lab meets its objective when you can trace every permission and every claim from the contract back to its data source, mapper, applied scope, and API enforcement decision. At that point, client scopes, mappers, and audiences form an inspectable, maintainable integration structure rather than a set of toggles clicked until login worked.

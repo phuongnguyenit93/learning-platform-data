@@ -1,47 +1,47 @@
-# Nguồn bằng chứng của network forensics
+# Evidence Sources for Network Forensics
 
-## 1. Network forensics cần những loại bằng chứng nào?
+## 1. What Types of Evidence Does Network Forensics Require?
 
-**Network forensics** (điều tra số trên mạng) là quá trình thu thập, bảo toàn, phân tích và liên hệ dữ liệu về hoạt động truyền thông mạng để tái dựng sự kiện, xác định phạm vi ảnh hưởng và kiểm chứng các giả thuyết về sự cố hoặc hành vi an ninh. Trong mô-đun **SECURITY_NETWORK_SECURITY**, hoạt động này sử dụng kiến thức về phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, lưu lượng không dây và hạ tầng đám mây để giải thích **ai giao tiếp với ai, qua tuyến nào, lúc nào và có điều gì thực sự xảy ra ở mỗi điểm quan sát**.
+**Network forensics** is the process of collecting, preserving, analyzing, and correlating data about network communication activity to reconstruct events, determine the scope of impact, and validate hypotheses about security incidents or behaviors. In the **SECURITY_NETWORK_SECURITY** module, this activity applies knowledge of network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless traffic, and cloud infrastructure to explain **who communicated with whom, along which path, when, and what actually occurred at each observation point**.
 
-Ví dụ, hệ thống phát hiện một máy trạm kết nối định kỳ tới IP lạ và truyền nhiều dữ liệu. Dữ liệu lưu lượng có thể giúp trả lời:
+For example, the system detects a workstation periodically connecting to an unfamiliar IP and transferring a large volume of data. Traffic data can help answer:
 
-1. Máy trạm hoặc workload nào tạo kết nối, thuộc người dùng và phân đoạn mạng nào?
-2. Tên miền nào đã được phân giải, IP nào được sử dụng tại thời điểm đó?
-3. Kết nối có vượt firewall/VPN/proxy không, được cho phép hay bị chặn?
-4. Có bao nhiêu kết nối, byte và gói đã được quan sát; chiều truyền nào chiếm ưu thế?
-5. Có dấu hiệu chuyển dữ liệu bất thường không, hay đây là cập nhật/phụ thuộc hợp lệ?
-6. Có bằng chứng từ endpoint và ứng dụng để xác định tiến trình, tài khoản hoặc hành động liên quan không?
+1. Which workstation or workload initiated the connection, and which user and network segment does it belong to?
+2. Which domain names were resolved, and which IPs were in use at that time?
+3. Did the connection traverse a firewall/VPN/proxy, and was it allowed or blocked?
+4. How many connections, bytes, and packets were observed; which transfer direction predominated?
+5. Are there signs of anomalous data transfer, or is this a legitimate update/dependency?
+6. Is there evidence from endpoints and applications to identify the associated process, account, or action?
 
-Không một nguồn duy nhất luôn trả lời được tất cả. **PCAP** có thể lưu packet tại một điểm quan sát, **flow record** tóm tắt kết nối, **firewall log** mô tả quyết định policy, **DNS log** liên hệ tên miền với truy vấn, **endpoint log** liên hệ kết nối với tiến trình. Kết quả điều tra vững chắc đến từ sự **đối chiếu nhiều nguồn độc lập** cùng thời gian, đi kèm những giới hạn đã biết.
+No single source can always answer all of these. **PCAP** can store packets at an observation point, **flow records** summarize connections, **firewall logs** describe policy decisions, **DNS logs** link domain names to queries, and **endpoint logs** tie connections to processes. Sound investigative conclusions come from **correlating multiple independent sources** over the same timeframe, along with their known limitations.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **Dữ liệu gốc:** packet, bản ghi sự kiện, cấu hình hoặc snapshot được thu từ nguồn có xác định.
-- **Hiện vật/bản sao bảo toàn:** tệp hoặc tập bản ghi đã lưu cùng nguồn gốc, thời gian, phương pháp thu, hash và lịch sử tiếp cận.
-- **Kết luận phân tích:** nhận định rút ra sau khi kiểm tra dữ liệu; có thể thay đổi khi xuất hiện bằng chứng mới.
+- **Raw data:** packets, event records, configurations, or snapshots collected from an identified source.
+- **Preserved artifact/copy:** a file or record set stored with its provenance, timestamp, collection method, hash, and access history.
+- **Analytical conclusion:** an assessment drawn after examining the data; it may change when new evidence emerges.
 
-Một cảnh báo IDS, một bản ghi IP trong SIEM hoặc một đồ thị tăng traffic là **dấu hiệu mở đầu**, chưa đủ để khẳng định máy đã bị xâm nhập hay dữ liệu đã bị đánh cắp.
+An IDS alert, an IP record in SIEM, or a traffic spike graph is an **initial indicator**, not sufficient on its own to assert that a host has been compromised or data has been stolen.
 
-## 2. Bức tranh tổng thể các nguồn bằng chứng
+## 2. Overview of Evidence Sources
 
-Có thể chia nguồn theo vị trí được tạo ra và độ chi tiết:
+Sources can be categorized by where they are generated and their level of detail:
 
-| Nhóm nguồn | Ví dụ | Trả lời tốt nhất | Giới hạn điển hình |
+| Source Group | Examples | Best Answers | Typical Limitations |
 | --- | --- | --- | --- |
-| **Packet-level** | PCAP/PCAPNG tại TAP, SPAN, host, NDR | Cờ TCP, thứ tự packet, header và nội dung không mã hóa tại điểm bắt | Thiếu packet, mã hóa, dung lượng lớn |
-| **Flow-level** | NetFlow, IPFIX, sFlow, VPC flow logs | Cặp endpoint, protocol, volume, hướng và khoảng thời gian | Tổng hợp/sampling; thường không có payload |
-| **Thiết bị kiểm soát** | Firewall, router ACL, NAT, VPN, WAF | Quyết định allow/deny, session, route, tunnel, mapping | Chỉ mô tả phạm vi của thiết bị và chính sách ghi log |
-| **Phát hiện an ninh** | IDS/IPS, NDR, Zeek logs, SIEM | Sự kiện, protocol metadata, chữ ký/hành vi nghi vấn | Alert có thể là false positive; sensor có thể thiếu một chiều |
-| **Hạ tầng tên và danh tính mạng** | DNS, DHCP, IPAM, RADIUS, 802.1X, NAC | Tên miền, IP được cấp, MAC, tài khoản và cổng truy cập | Mapping biến động theo thời gian; shared IP/NAT |
-| **Trung gian ứng dụng** | Web proxy, CDN, reverse proxy, API gateway, load balancer | URL/route, request ID, upstream, HTTP status, latency | Có thể che mất client gốc, sửa request hoặc không ghi payload |
-| **Endpoint và dịch vụ** | EDR, audit, web/app logs, process/socket telemetry | Tiến trình/tài khoản phát sinh kết nối, hành vi ứng dụng | Phụ thuộc cấu hình, quyền và tình trạng endpoint |
-| **Cloud/container** | Cloud flow/security logs, load balancer logs, Kubernetes/CNI | VPC/subnet/NIC, security policy, pod/service/namespace | Tài sản ngắn hạn, log trễ/tổng hợp, nhiều lớp NAT/overlay |
-| **Trạng thái và thay đổi cấu hình** | Route/ARP/neighbor, firewall rule, config audit, IaC, change record | Đường đi dự kiến và những gì đã thay đổi | Snapshot hiện tại không luôn phản ánh lúc sự cố |
+| **Packet-level** | PCAP/PCAPNG at TAP, SPAN, host, NDR | TCP flags, packet order, headers, and unencrypted content at capture point | Missing packets, encryption, large storage volume |
+| **Flow-level** | NetFlow, IPFIX, sFlow, VPC flow logs | Endpoint pairs, protocol, volume, direction, and time intervals | Aggregation/sampling; usually no payload |
+| **Control devices** | Firewall, router ACL, NAT, VPN, WAF | Allow/deny decisions, sessions, routes, tunnels, mappings | Describes only the device's scope and logging policy |
+| **Security detection** | IDS/IPS, NDR, Zeek logs, SIEM | Events, protocol metadata, suspicious signatures/behaviors | Alerts may be false positives; sensors may miss one direction |
+| **Name and network identity infrastructure** | DNS, DHCP, IPAM, RADIUS, 802.1X, NAC | Domain names, assigned IPs, MACs, accounts, and access ports | Mappings change over time; shared IP/NAT |
+| **Application intermediaries** | Web proxy, CDN, reverse proxy, API gateway, load balancer | URL/route, request ID, upstream, HTTP status, latency | May obscure original client, modify requests, or omit payload |
+| **Endpoint and service** | EDR, audit, web/app logs, process/socket telemetry | Process/account initiating connections, application behavior | Depends on configuration, permissions, and endpoint state |
+| **Cloud/container** | Cloud flow/security logs, load balancer logs, Kubernetes/CNI | VPC/subnet/NIC, security policy, pod/service/namespace | Ephemeral assets, delayed/aggregated logs, multiple NAT/overlay layers |
+| **Configuration state and changes** | Route/ARP/neighbor, firewall rules, config audit, IaC, change records | Intended path and what has changed | Current snapshot does not always reflect state at incident time |
 
-Một nguồn có thể thuộc nhiều nhóm. Ví dụ Zeek phân tích packet để tạo các log ở mức kết nối/giao thức; kết quả Zeek không phải bản sao toàn bộ packet gốc. SIEM tập trung nhiều nguồn nhưng **không tự biến bản ghi tổng hợp thành bằng chứng có độ chi tiết cao hơn nguồn gốc**.
+A single source can belong to multiple groups. For example, Zeek analyzes packets to generate connection/protocol-level logs; Zeek output is not a full copy of raw packets. SIEM centralizes multiple sources, but **does not automatically turn aggregated records into higher-granularity evidence than the original source**.
 
-### 2.1. Sơ đồ điểm tạo chứng cứ
+### 2.1. Evidence Generation Points Diagram
 
 ~~~mermaid
 flowchart LR
@@ -54,30 +54,30 @@ flowchart LR
     S -.-> A[Application, Host, Container Logs]
     F -.-> PC[PCAP / NDR Sensors]
     P -.-> PC
-    E --> X[Kho bằng chứng]
+    E --> X[Evidence Repository]
     N --> X
     L --> X
     A --> X
     PC --> X
-    X --> Y[Timeline, phân tích, báo cáo]
+    X --> Y[Timeline, Analysis, Report]
 ~~~
 
-Sơ đồ mang tính khái niệm: sensor chỉ quan sát lưu lượng đúng giao diện/nhánh được cấu hình. Một mạng có CDN, split VPN, nhiều route hoặc service mesh có thể có các đường đi khác nhau cho từng request.
+This diagram is conceptual: a sensor only observes traffic on the specific configured interface/branch. A network with a CDN, split VPN, multiple routes, or a service mesh may have different paths for individual requests.
 
-## 3. PCAP và packet-level evidence
+## 3. PCAP and Packet-Level Evidence
 
-### 3.1. PCAP cung cấp gì?
+### 3.1. What Does PCAP Provide?
 
-Tệp **PCAP** hoặc **PCAPNG** lưu các packet đã được cảm biến quan sát và thường kèm timestamp, độ dài packet; PCAPNG có khả năng lưu thêm thông tin interface và metadata thu thập. Đây là nguồn đặc biệt hữu ích khi cần kiểm chứng:
+A **PCAP** or **PCAPNG** file stores packets observed by a sensor and typically includes timestamps and packet lengths; PCAPNG can additionally store interface details and collection metadata. This source is especially useful when verifying:
 
-- TCP three-way handshake: SYN, SYN-ACK, ACK; đóng kết nối FIN/RST.
-- Thứ tự gói, sequence/ACK, retransmission, receive window và các dấu hiệu packet loss.
-- ICMP lỗi đích, Path MTU Discovery, packet bị fragmentation hoặc phản hồi không mong đợi.
-- DNS, DHCP, ARP, ICMPv6 Neighbor Discovery trong phạm vi nhìn thấy và không mã hóa.
-- TLS/QUIC handshake metadata còn hiển thị, thời gian và kích thước các bản ghi đã mã hóa.
-- Giao thức plaintext mà việc thu thập payload được cấp quyền.
+- TCP three-way handshake: SYN, SYN-ACK, ACK; connection teardown FIN/RST.
+- Packet order, sequence/ACK numbers, retransmissions, receive window, and signs of packet loss.
+- ICMP destination errors, Path MTU Discovery, fragmented packets, or unexpected responses.
+- DNS, DHCP, ARP, and ICMPv6 Neighbor Discovery where visible and unencrypted.
+- Visible TLS/QUIC handshake metadata, timing, and sizes of encrypted records.
+- Plaintext protocols where payload collection is authorized.
 
-Một đoạn dữ liệu có thể đọc ở mức gói:
+A packet-level excerpt may read as:
 
 ~~~text
 2026-11-28T03:12:10.001Z  10.10.4.22:50214 -> 10.20.8.10:443  TCP SYN
@@ -86,39 +86,39 @@ Một đoạn dữ liệu có thể đọc ở mức gói:
 2026-11-28T03:12:10.042Z  Client -> Server                    TLS ClientHello
 ~~~
 
-Các dòng trên chỉ mô tả **mẫu minh họa**, chưa cho biết handshake TLS đã hoàn thành hay ứng dụng gửi request thành công. Muốn đánh giá tình trạng thật cần capture đủ hai chiều và kiểm tra các packet tiếp theo.
+These lines are only an **illustrative sample** and do not show whether the TLS handshake completed or whether the application sent a successful request. Assessing the actual state requires bidirectional capture and inspection of subsequent packets.
 
-### 3.2. Vị trí bắt quyết định điều gì được thấy
+### 3.2. Capture Location Determines What Is Visible
 
-| Điểm bắt | Thế mạnh | Cần kiểm tra |
+| Capture Point | Strengths | What to Check |
 | --- | --- | --- |
-| Máy client | Những packet host gửi/nhận tại interface đang bắt | DNS qua resolver nào, NIC offload, VPN client, local proxy |
-| Máy server | Có packet tới server và response phát ra không | Reverse proxy phía trước, container namespace, host firewall |
-| Hai phía firewall | So sánh packet ingress/egress, NAT, ACL | Cổng đúng, hướng, sampling và đồng hồ |
-| TAP/SPAN | Quan sát thụ động trên đoạn mạng vật lý | Mirror quá tải, thiếu chiều, VLAN/interface cấu hình |
-| Điểm trong VPN | Có thể thấy inner traffic sau giải mã | Vị trí relative với tunnel, quyền thu thập |
-| Điểm ngoài VPN | Thấy outer tunnel và metadata | Payload inner thường được mã hóa |
-| Cloud traffic mirror | Quan sát traffic của resource được hỗ trợ | Giới hạn loại interface, encapsulation, phạm vi cloud |
-| Pod/node/service mesh | Tách traffic workload, sidecar và overlay | Interface/veth/namespace nào thực sự có flow |
+| Client host | Packets sent/received by the host on the captured interface | Which resolver handled DNS, NIC offload, VPN client, local proxy |
+| Server host | Whether packets reached the server and responses left it | Upstream reverse proxy, container namespace, host firewall |
+| Both sides of firewall | Compare ingress/egress packets, NAT, ACLs | Correct port, direction, sampling, and clocks |
+| TAP/SPAN | Passive observation on physical network segment | Mirror overload, missing direction, VLAN/interface config |
+| Inside VPN | May see inner traffic after decryption | Position relative to tunnel, collection authorization |
+| Outside VPN | Sees outer tunnel and metadata | Inner payload is usually encrypted |
+| Cloud traffic mirror | Observes traffic of supported resources | Supported interface limits, encapsulation, cloud scope |
+| Pod/node/service mesh | Separates workload, sidecar, and overlay traffic | Which interface/veth/namespace actually carries the flow |
 
-**Không thấy packet không đồng nghĩa packet chưa tồn tại trên đường truyền.** Có thể đã đặt sai interface, filter quá hẹp, packet đi qua route khác hoặc công cụ capture bị drop.
+**Not seeing a packet does not mean the packet never existed on the wire.** The wrong interface may have been chosen, the filter may have been too narrow, the packet may have taken another route, or the capture tool may have dropped it.
 
-### 3.3. Những giới hạn phải ghi nhận
+### 3.3. Limitations That Must Be Documented
 
-- **Mã hóa:** TLS, SSH, IPsec và QUIC che nội dung ứng dụng. PCAP không tự giải mã HTTPS chỉ vì có tệp gói tin. Một phần metadata TLS cũng có thể được che bởi ECH.
-- **Snaplen:** thu 96 hoặc 160 byte đầu mỗi packet giúp giảm dữ liệu nhưng có thể cắt trường cần phân tích hoặc packet encapsulated.
-- **Offloading:** GRO/GSO/TSO/LRO và checksum offload có thể làm packet trong host capture không giống packet trên dây; cảnh báo "bad checksum" có thể là hiện tượng quan sát.
-- **Sensor loss:** capture throughput, disk I/O, SPAN oversubscription hoặc buffer có thể gây thiếu packet.
-- **Asymmetric routing:** một sensor có thể chỉ nhìn một chiều; dữ liệu sequence/ACK không đầy đủ.
-- **Thời gian:** timestamp và timestamp precision khác nhau giữa sensor; cần kiểm tra đồng bộ giờ.
+- **Encryption:** TLS, SSH, IPsec, and QUIC conceal application content. A PCAP does not automatically decrypt HTTPS merely because the packet file exists. Portions of TLS metadata may also be obscured by ECH.
+- **Snaplen:** Capturing only the first 96 or 160 bytes of each packet reduces storage but can truncate fields needed for analysis or encapsulated packets.
+- **Offloading:** GRO/GSO/TSO/LRO and checksum offload can make packets in a host capture look different from packets on the wire; "bad checksum" warnings may be an observation artifact.
+- **Sensor loss:** Capture throughput, disk I/O, SPAN oversubscription, or buffer exhaustion can cause missing packets.
+- **Asymmetric routing:** A sensor may see only one direction; sequence/ACK data will be incomplete.
+- **Time:** Timestamps and timestamp precision vary across sensors; clock synchronization must be verified.
 
-Khi viết kết luận, phân biệt **"không quan sát thấy SYN-ACK tại client trong 10 giây"** với **"server không gửi SYN-ACK"**. Mệnh đề thứ hai cần thêm chứng cứ ở phía server hoặc các điểm trung gian.
+When writing conclusions, distinguish **"no SYN-ACK was observed at the client within 10 seconds"** from **"the server did not send a SYN-ACK"**. The second statement requires additional evidence from the server side or intermediate points.
 
-## 4. Flow records: NetFlow, IPFIX, sFlow và cloud flow logs
+## 4. Flow Records: NetFlow, IPFIX, sFlow, and Cloud Flow Logs
 
-Một **flow** thường mô tả luồng giao tiếp bằng các trường như giao thức, source/destination IP, port, start/end time, packet/byte count, interface và các thuộc tính mở rộng tùy exporter. Flow record phù hợp cho điều tra trên phạm vi hàng nghìn thiết bị và thời gian dài hơn PCAP.
+A **flow** typically describes a communication stream using fields such as protocol, source/destination IP, ports, start/end time, packet/byte counts, interface, and extended attributes depending on the exporter. Flow records are suited for investigations spanning thousands of devices and longer timeframes than PCAP.
 
-Ví dụ bản ghi khái niệm:
+Conceptual record example:
 
 ~~~json
 {
@@ -135,34 +135,34 @@ Ví dụ bản ghi khái niệm:
 }
 ~~~
 
-Đây là bản ghi **minh họa**, không phải schema chuẩn chung cho mọi NetFlow/IPFIX exporter.
+This is an **illustrative** record, not a universal standard schema for all NetFlow/IPFIX exporters.
 
-### 4.1. Khi nào flow evidence hữu ích?
+### 4.1. When Is Flow Evidence Useful?
 
-Flow giúp dựng **communication graph** để tìm endpoint lạ, tần suất kết nối, xu hướng volume, đường egress, phạm vi host liên hệ một đích, và các kết nối trước/sau thời điểm cảnh báo. Dữ liệu này thường ít tốn dung lượng hơn full PCAP.
+Flows help construct a **communication graph** to identify unfamiliar endpoints, connection frequency, volume trends, egress paths, the set of hosts contacting a destination, and connections before/after an alert. This data usually consumes far less storage than full PCAP.
 
-| Công nghệ | Đặc điểm cần nhớ |
+| Technology | Key Characteristics to Remember |
 | --- | --- |
-| **NetFlow** | Các version và cấu hình exporter khác nhau về trường dữ liệu, timeout và sampling |
-| **IPFIX** | Mô hình mở rộng thông qua information elements/templates; xem schema exporter thực tế |
-| **sFlow** | Thường dùng sampling packet/counter; không mặc định có đầy đủ mọi flow |
-| **Cloud flow logs** | Dữ liệu do dịch vụ cloud cung cấp ở phạm vi resource; có thể tổng hợp, trễ hoặc thiếu payload |
+| **NetFlow** | Versions and exporter configurations differ in fields, timeouts, and sampling |
+| **IPFIX** | Extensible model via information elements/templates; inspect the actual exporter schema |
+| **sFlow** | Typically uses packet/counter sampling; does not contain all flows by default |
+| **Cloud flow logs** | Data provided by cloud services at resource scope; may be aggregated, delayed, or lack payload |
 
-Các trường **bytes** và **packets** có thể là tổng số ghi nhận, giá trị được lấy mẫu hoặc đã chuẩn hóa tùy exporter. Record flow cũng có thể bị chia thành nhiều phần do **active timeout**, **inactive timeout**, rollover hoặc thay đổi trạng thái. Trước khi cộng tổng dữ liệu trong một cuộc điều tra, phải hiểu cơ chế tạo bản ghi và chống đếm trùng.
+The **bytes** and **packets** fields may be raw recorded counts, sampled values, or normalized values depending on the exporter. Flow records can also be split into multiple entries due to **active timeout**, **inactive timeout**, rollover, or state changes. Before summing data in an investigation, understand how records are generated and prevent double-counting.
 
-**Flow log ACCEPT** thường mô tả quyết định hoặc trạng thái tại điểm thu log của nhà cung cấp, không chứng minh request đã đến ứng dụng hay response về client. **Không có flow** cũng chưa chứng minh không có kết nối nếu log bị sampling, cấu hình thiếu coverage hoặc đang trễ.
+**An ACCEPT flow log** typically describes a decision or state at the provider's log collection point; it does not prove the request reached the application or that a response returned to the client. **Absence of a flow** likewise does not prove no connection occurred if logs are sampled, misconfigured with incomplete coverage, or delayed.
 
-### 4.2. Phân biệt lưu lượng với nội dung
+### 4.2. Distinguishing Traffic Volume from Content
 
-Nếu flow log cho biết host A truyền 5 GB tới IP B, có thể ghi nhận **lượng dữ liệu mạng được quan sát**. Chưa thể kết luận 5 GB tài liệu mật bị lộ, vì flow không mô tả chính xác nội dung payload, có thể có dữ liệu hợp lệ hoặc retransmission. Muốn đánh giá dữ liệu nào bị truy cập, cần thêm proxy/app logs, DLP, endpoint file activity hoặc nguồn nghiệp vụ được cấp quyền.
+If a flow log shows host A transferring 5 GB to IP B, you can record **the observed network data volume**. You cannot conclude that 5 GB of confidential documents were exposed, because flows do not describe exact payload content and may include legitimate data or retransmissions. To assess what data was accessed, additional evidence from proxy/app logs, DLP, endpoint file activity, or authorized business sources is required.
 
-## 5. Firewall, ACL, NAT, VPN và log thiết bị mạng
+## 5. Firewall, ACL, NAT, VPN, and Network Device Logs
 
-### 5.1. Firewall và ACL
+### 5.1. Firewall and ACLs
 
-Log firewall có thể bao gồm timestamp, action allow/deny, rule ID, source/destination zone, interface, original tuple, translated tuple, session duration và byte counters. Nó trả lời **thiết bị đã xử lý policy với flow nào**.
+Firewall logs may include timestamp, allow/deny action, rule ID, source/destination zone, interface, original tuple, translated tuple, session duration, and byte counters. They answer **how the device applied policy to a flow**.
 
-Ví dụ:
+Example:
 
 ~~~text
 time=2026-11-28T03:12:10Z
@@ -171,95 +171,95 @@ src=10.10.4.22:50214 dst=10.20.8.10:443 proto=tcp
 src_zone=USERS dst_zone=APP ingress=eth1
 ~~~
 
-Đây là bản ghi mô phỏng. Cần xác minh log được phát ở thời điểm tạo session, khi kết thúc session hay khi match từng packet; các sản phẩm khác nhau có ngữ nghĩa khác nhau.
+This is a simulated record. Verify whether logs are emitted at session creation, session teardown, or per-packet match; different products have different semantics.
 
-Một rule "allow" tại firewall A không chứng minh firewall B, host firewall hoặc network policy của Kubernetes cũng cho phép. Một alert "deny" khớp địa chỉ chưa chứng minh chính packet ấy bị chặn nếu timestamp, NAT mapping hoặc retry chưa được đối chiếu.
+An "allow" rule on firewall A does not prove that firewall B, a host firewall, or a Kubernetes network policy also allowed the traffic. A "deny" alert matching an address does not prove that specific packet was blocked if timestamps, NAT mappings, or retries have not been correlated.
 
-### 5.2. NAT và session/connection tracking
+### 5.2. NAT and Session/Connection Tracking
 
-NAT khiến cùng một flow có tuple khác nhau tại hai phía thiết bị:
+NAT causes the same flow to have different tuples on each side of the device:
 
 ~~~text
-Trước NAT:  10.10.4.22:50214 -> 203.0.113.10:443 TCP
-Sau NAT:   198.51.100.7:62001 -> 203.0.113.10:443 TCP
+Before NAT:  10.10.4.22:50214 -> 203.0.113.10:443 TCP
+After NAT:   198.51.100.7:62001 -> 203.0.113.10:443 TCP
 ~~~
 
-Để liên hệ activity với tài sản cụ thể, cần **original tuple, translated tuple, start/end timestamp, protocol và thiết bị NAT**. Public IP đơn lẻ có thể đại diện cho hàng nghìn máy; port có thể được dùng lại. Nếu mapping đã hết hạn, việc tái dựng có thể chỉ đạt mức xác suất thấp và phải nêu rõ giới hạn.
+To correlate activity to a specific asset, you need the **original tuple, translated tuple, start/end timestamps, protocol, and NAT device**. A single public IP may represent thousands of hosts, and ports can be reused. If the mapping has expired, reconstruction may only achieve low probability and its limitations must be explicitly stated.
 
-### 5.3. VPN và thiết bị mạng
+### 5.3. VPN and Network Devices
 
-**VPN logs** hữu ích cho việc xác định peer, địa chỉ tunnel, người dùng hoặc certificate được xác thực, trạng thái Security Association, kết nối/rekey, bytes/counters, lỗi negotiation và route được phân phối. Với VPN split tunnel, một phần traffic có thể không qua gateway doanh nghiệp.
+**VPN logs** are useful for identifying peers, tunnel addresses, authenticated users or certificates, Security Association state, connections/rekeys, byte counters, negotiation errors, and pushed routes. With split-tunnel VPNs, part of the traffic may bypass the corporate gateway.
 
-**Router/switch logs** và telemetry bổ sung thông tin về route adjacency, BGP/OSPF events, interface flap, errors/drops, VLAN/VRF, MAC address table, ARP/Neighbor Discovery, port counters và thay đổi cấu hình. Một switch log xác nhận MAC xuất hiện trên cổng vào thời điểm nhất định chưa tự xác định người đang sử dụng máy đó.
+**Router/switch logs** and telemetry add details about route adjacencies, BGP/OSPF events, interface flaps, errors/drops, VLAN/VRF, MAC address tables, ARP/Neighbor Discovery, port counters, and configuration changes. A switch log confirming a MAC appeared on a port at a given time does not on its own identify who was operating that machine.
 
-**Configuration audit / change records** có vai trò riêng: giải thích firewall policy, route, ACL hoặc VPN profile **đã thay đổi khi nào và bởi ai**. Snapshot cấu hình hiện tại cần đi kèm lịch sử thay đổi, vì một route đang tồn tại bây giờ có thể chưa tồn tại tại thời điểm sự cố.
+**Configuration audit / change records** serve a distinct role: explaining **when and by whom** a firewall policy, route, ACL, or VPN profile was changed. Current configuration snapshots must be accompanied by change history, because a route that exists today may not have existed at the time of the incident.
 
-## 6. IDS/IPS, NDR và các log giao thức
+## 6. IDS/IPS, NDR, and Protocol Logs
 
-**IDS** phát hiện dấu hiệu dựa trên packet, protocol hoặc hành vi mà sensor nhìn thấy. **IPS** có thể vừa phát hiện vừa thực thi block/drop tùy cấu hình. **NDR** có thể kết hợp packet, flow và phân tích hành vi để phát hiện các mẫu bất thường.
+**IDS** detects indicators based on packets, protocols, or behaviors seen by the sensor. **IPS** can both detect and enforce block/drop actions depending on configuration. **NDR** can combine packets, flows, and behavioral analysis to detect anomalous patterns.
 
-Những trường hữu ích khi bảo toàn alert gồm:
+Useful fields to preserve with alerts include:
 
-- Rule/signature ID, tên và phiên bản rule.
-- Timestamp, sensor ID, interface, direction và vùng mạng.
-- Source/destination tuple và trạng thái liên quan tới NAT.
-- Severity, confidence và action: alert, drop, reject hoặc block.
-- Packet reference, flow/session ID, raw event và enrichment đã áp dụng.
+- Rule/signature ID, rule name, and rule version.
+- Timestamp, sensor ID, interface, direction, and network zone.
+- Source/destination tuple and NAT-related state.
+- Severity, confidence, and action: alert, drop, reject, or block.
+- Packet reference, flow/session ID, raw event, and applied enrichments.
 
-**Cần phân biệt "alert" với "khẳng định tấn công thành công".** Một cảnh báo quét cổng có thể là công cụ vận hành hợp lệ, một kết nối TCP bất thường có thể do client retry, và một signature match có thể là false positive. Kiểm tra packet/flow và endpoint context trước khi nâng mức kết luận.
+**Distinguish an "alert" from a "confirmed successful attack".** A port-scan alert may be a legitimate operational tool, an unusual TCP connection may result from client retries, and a signature match may be a false positive. Check packet/flow and endpoint context before escalating the conclusion.
 
-### 6.1. Log từ bộ phân tích giao thức như Zeek
+### 6.1. Logs from Protocol Analyzers Like Zeek
 
-Zeek có thể tạo nhiều loại log, chẳng hạn:
+Zeek can generate several log types, such as:
 
-| Log/nhóm dữ liệu | Thông tin thường cần | Lưu ý |
+| Log / Data Group | Commonly Needed Information | Notes |
 | --- | --- | --- |
-| **conn** | Connection identifiers, thời gian, địa chỉ/port, byte, trạng thái | State suy ra từ dữ liệu sensor thấy; có thể thiếu một chiều |
-| **dns** | Query, type, answer, response code | Không thấy nội dung DNS mã hóa nếu sensor ở ngoài điểm giải mã |
-| **http** | Host, URI, method, status khi có thể phân tích | Chỉ giải mã HTTP plaintext hoặc luồng có khả năng phân tích thích hợp |
-| **ssl/tls** | Phiên TLS và một phần metadata handshake | ECH và phiên bản TLS mới có thể che thông tin |
-| **files** | Metadata về đối tượng truyền tải được nhận diện | Không phải mọi dữ liệu đều được trích xuất; cần chính sách lưu trữ |
-| **notice** | Các sự kiện được engine/rule đánh dấu | Notice là đầu mối phân tích, chưa phải kết luận |
+| **conn** | Connection identifiers, timestamps, addresses/ports, bytes, state | State is inferred from traffic seen by the sensor; may miss one direction |
+| **dns** | Query, type, answer, response code | Cannot see encrypted DNS content if sensor is outside decryption point |
+| **http** | Host, URI, method, status when parseable | Only decodes plaintext HTTP or streams where appropriate inspection is available |
+| **ssl/tls** | TLS sessions and partial handshake metadata | ECH and newer TLS versions may obscure information |
+| **files** | Metadata about identified transferred objects | Not all data is extracted; requires retention policies |
+| **notice** | Events flagged by the engine/rules | Notices are analytical leads, not conclusions |
 
-Các trường, tên file và khả năng quan sát phụ thuộc **phiên bản, cấu hình analyzer và gói script**. Dữ liệu Zeek được suy ra từ lưu lượng sensor nhận được, có thể mất context khi capture loss hoặc khi traffic mã hóa.
+Fields, filenames, and visibility depend on **version, analyzer configuration, and script packages**. Zeek data is derived from traffic received by the sensor and can lose context under capture loss or encrypted traffic.
 
-## 7. DNS, DHCP, IPAM và ánh xạ danh tính tài sản
+## 7. DNS, DHCP, IPAM, and Asset Identity Mapping
 
-Một IP hiếm khi tự nó xác định chắc chắn người, máy và tiến trình. Trong điều tra số, **khả năng ánh xạ đúng tài sản vào đúng thời điểm** quyết định giá trị của hàng loạt flow record.
+An IP address rarely identifies a person, machine, and process reliably on its own. In digital forensics, **the ability to map the right asset at the right time** determines the value of large sets of flow records.
 
-### 7.1. DNS: tên miền mà hệ thống đã hỏi
+### 7.1. DNS: Which Domain Names the System Queried
 
-DNS logs có thể cho biết client, resolver, **QNAME**, record type, response code, response IP và timestamp. Các câu hỏi cần xác minh:
+DNS logs can reveal the client, resolver, **QNAME**, record type, response code, response IP, and timestamp. Questions to verify:
 
-- DNS query đến từ client hay từ resolver trung gian?
-- Bản ghi A/AAAA/CNAME nào đã trả về, TTL là bao nhiêu?
-- Có split-horizon DNS, CDN, cache hoặc DNS search suffix không?
-- Host thực sự kết nối IP nào sau khi phân giải?
+- Did the DNS query originate from the client or an intermediate resolver?
+- Which A/AAAA/CNAME records were returned, and what was the TTL?
+- Is split-horizon DNS, CDN, caching, or a DNS search suffix involved?
+- Which IP did the host actually connect to after resolution?
 
-**Một DNS lookup không chứng minh có HTTP connection**, và một HTTP connection không bắt buộc đi kèm query DNS mới nếu client đã có cache. Nếu dùng DoH/DoT, sensor mạng thụ động bên ngoài kết nối mã hóa có thể không thấy tên miền; cần log tại resolver/endpoint được cấp quyền.
+**A DNS lookup does not prove an HTTP connection occurred**, and an HTTP connection does not necessarily require a new DNS query if the client already cached the answer. If DoH/DoT is used, passive network sensors outside the encrypted connection may not see the domain name; authorized resolver/endpoint logs are needed.
 
-### 7.2. DHCP và IPAM: IP thuộc máy nào?
+### 7.2. DHCP and IPAM: Which Machine Owned the IP?
 
-DHCP lease records hữu ích để nối **IP ↔ MAC/client identifier ↔ thời điểm lease**. Kết hợp IPAM, inventory và event cấu hình giúp xác định subnet, VLAN và chủ sở hữu dự kiến. Khi có NAT, vẫn cần session mapping để truy ra thiết bị thực.
+DHCP lease records are useful for linking **IP ↔ MAC/client identifier ↔ lease timeframe**. Combining IPAM, inventory, and configuration events helps identify subnet, VLAN, and expected owner. Where NAT is present, session mappings are still required to trace back to the actual device.
 
-**Không lấy trạng thái DHCP hiện tại để gán một IP trong log tuần trước.** Lease có thể hết hạn, thiết bị khác nhận lại IP hoặc MAC bị thay đổi/giả mạo. Kết quả nên chỉ ra bằng chứng lịch sử và mức độ chắc chắn.
+**Do not use the current DHCP state to attribute an IP in last week's logs.** Leases may have expired, another device may have received the IP, or MAC addresses may have changed/been spoofed. Results should cite historical evidence and confidence levels.
 
-### 7.3. NAC, RADIUS, Wi-Fi controller
+### 7.3. NAC, RADIUS, and Wi-Fi Controllers
 
-Trong mạng không dây và mạng truy cập doanh nghiệp, các nguồn như **802.1X/RADIUS accounting**, controller/AP logs và NAC logs có thể liên hệ username/device identity, session, SSID, VLAN, AP, switch port, roaming và khoảng thời gian kết nối.
+In enterprise wireless and access networks, sources such as **802.1X/RADIUS accounting**, controller/AP logs, and NAC logs can correlate username/device identity, session, SSID, VLAN, AP, switch port, roaming, and connection duration.
 
-Đặc biệt:
+In particular:
 
-- Roaming giữa các AP khiến một client xuất hiện ở nhiều điểm trong khoảng thời gian ngắn.
-- MAC randomization của thiết bị có thể làm ánh xạ kém ổn định.
-- Shared credentials hoặc tài khoản được cấp cho nhiều thiết bị không đủ để xác nhận cá nhân.
-- Wi-Fi association thành công không chứng minh traffic đã tới đích ứng dụng.
+- Roaming between APs causes a client to appear at multiple points within a short period.
+- Device MAC randomization can make mappings less stable.
+- Shared credentials or accounts issued to multiple devices are insufficient to identify an individual.
+- Successful Wi-Fi association does not prove traffic reached the target application.
 
-## 8. Web proxy, CDN, WAF, load balancer và ứng dụng
+## 8. Web Proxy, CDN, WAF, Load Balancer, and Applications
 
-### 8.1. Dữ liệu HTTP và định danh request
+### 8.1. HTTP Data and Request Identifiers
 
-Proxy/access logs thường là nguồn tốt nhất để xác định host, URL path hoặc API route, method, status, upstream, request duration, TLS parameters, WAF action và request/correlation ID **nếu cấu hình có ghi**. Ví dụ:
+Proxy/access logs are often the best source for determining host, URL path or API route, method, status, upstream, request duration, TLS parameters, WAF action, and request/correlation ID **if configured to log them**. Example:
 
 ~~~json
 {
@@ -274,11 +274,11 @@ Proxy/access logs thường là nguồn tốt nhất để xác định host, UR
 }
 ~~~
 
-Một **504 tại gateway** nói rằng gateway không lấy được response upstream đúng hạn theo cơ chế của nó; chưa chứng minh server bị tấn công hay đường mạng bị drop. Cần đối chiếu upstream logs, trace, connect timing và packet/flow ở hai phía.
+A **504 at the gateway** indicates the gateway did not receive an upstream response in time according to its timeout mechanism; it does not prove the server is under attack or that the network dropped packets. Upstream logs, traces, connect timing, and packet/flow data on both sides must be cross-checked.
 
-### 8.2. Tại sao phải tách từng chặng?
+### 8.2. Why Each Hop Must Be Separated
 
-Reverse proxy L7 thường kết thúc TCP/TLS phía client rồi tạo connection upstream mới. Do đó:
+An L7 reverse proxy typically terminates client-side TCP/TLS and opens a new upstream connection. Consequently:
 
 ~~~text
 Client --[TCP/TLS #1]--> CDN/WAF/Proxy --[TCP/TLS #2]--> Backend
@@ -286,129 +286,129 @@ Client --[TCP/TLS #1]--> CDN/WAF/Proxy --[TCP/TLS #2]--> Backend
                            +-- access/WAF log, upstream mapping
 ~~~
 
-Hai chặng có **5-tuple, sequence/ACK và TLS session khác nhau**. Nếu upstream connection được reuse hoặc HTTP/2 multiplexed, một 5-tuple có thể chứa nhiều request. Ghép bằng request ID/trace ID và log proxy, không dựa vào việc packet có cùng sequence number.
+The two hops have **different 5-tuples, sequence/ACK numbers, and TLS sessions**. If upstream connections are reused or HTTP/2 multiplexed, one 5-tuple may carry multiple requests. Correlate via request ID/trace ID and proxy logs, not by assuming packets share sequence numbers.
 
-**CDN cache hit** và **WAF block** có thể tạo response mà không hề gửi request đến origin. Nên giữ cả edge security/access logs lẫn origin logs; không thấy record backend có thể là hành vi hợp lệ hoặc hạn chế của log pipeline.
+**CDN cache hits** and **WAF blocks** can generate responses without ever sending a request to the origin. Both edge security/access logs and origin logs should be retained; the absence of a backend record may be legitimate behavior or a log pipeline limitation.
 
-### 8.3. TLS và giới hạn điều tra nội dung
+### 8.3. TLS and Content Investigation Limits
 
-Với HTTPS/TLS, packet ngoài điểm giải mã thường chỉ cho thấy metadata ở mức IP/TCP/UDP, kích thước, thời gian và một phần handshake. **HTTP/3 sử dụng QUIC trên UDP**, thường ở cổng 443, vì vậy filter chỉ chọn TCP/443 có thể bỏ sót.
+For HTTPS/TLS, packets outside the decryption point usually reveal only IP/TCP/UDP metadata, sizes, timing, and parts of the handshake. **HTTP/3 uses QUIC over UDP**, typically on port 443, so filters selecting only TCP/443 can miss it.
 
-Tên miền thực có thể không hiển thị qua SNI khi ECH được sử dụng. Certificate, SNI hoặc ALPN có thể cung cấp đầu mối tùy phiên/cấu hình, nhưng không phải bằng chứng xác định URL/path hay nội dung. Ưu tiên proxy logs hoặc endpoint logs đã được quản trị theo chính sách; giải mã traffic chỉ thực hiện khi có quyền và biện pháp bảo vệ key phù hợp.
+The actual domain name may not appear in SNI when ECH is used. Certificates, SNI, or ALPN may provide clues depending on session/configuration, but they are not definitive proof of URL/path or content. Prefer managed proxy logs or endpoint logs per policy; traffic decryption should only be performed with proper authorization and key protection controls.
 
-## 9. Cloud, container và service mesh
+## 9. Cloud, Containers, and Service Mesh
 
-Trong hạ tầng đám mây, tài sản và network path có thể thay đổi chỉ sau vài phút. Một private IP có thể chuyển sang instance khác, pod bị thay mới, hoặc load balancer chọn target khác.
+In cloud infrastructure, assets and network paths can change within minutes. A private IP may move to another instance, a pod may be replaced, or a load balancer may select a different target.
 
-### 9.1. Những nguồn cần lưu
+### 9.1. Sources to Preserve
 
-| Môi trường | Dữ liệu có ích | Điều cần phân biệt |
+| Environment | Useful Data | What to Distinguish |
 | --- | --- | --- |
-| VPC/VNet | Flow logs, route table, security group/NSG, subnet, NAT gateway | Allowed ở một hop chưa có nghĩa end-to-end thành công |
-| Cloud load balancer | Listener, target, health, access log, request ID | Client VIP khác backend IP; có thể TLS termination |
-| Kubernetes | Pod UID/IP, node, namespace, Service/EndpointSlice, ingress | Pod name/IP có thể tái sử dụng hoặc thay đổi |
-| CNI/network policy | Policy decision, veth/overlay, eBPF flow events | Điểm bắt ở node có thể chỉ thấy outer tunnel |
-| Service mesh | Sidecar proxy access log, trace, mTLS identity, route | Chặng ứng dụng và sidecar có thể khác nhau |
-| Cloud audit/control plane | Tạo/xóa resource, thay đổi IAM, route, policy | Là bằng chứng về thay đổi, không tự chứng minh packet đi qua |
-| Object storage/data services | Access audit, request logs, object operations | Tác vụ đọc object không luôn tương đương dữ liệu được tải ra qua mạng công khai |
+| VPC/VNet | Flow logs, route tables, security groups/NSGs, subnets, NAT gateways | Allowed at one hop does not mean end-to-end success |
+| Cloud load balancer | Listeners, targets, health, access logs, request IDs | Client VIP differs from backend IP; TLS termination may occur |
+| Kubernetes | Pod UID/IP, node, namespace, Service/EndpointSlice, ingress | Pod names/IPs can be reused or change |
+| CNI/network policy | Policy decisions, veth/overlay, eBPF flow events | Node capture may see only the outer tunnel |
+| Service mesh | Sidecar proxy access logs, traces, mTLS identity, routes | Application hop and sidecar hop may differ |
+| Cloud audit/control plane | Resource creation/deletion, IAM/route/policy changes | Evidence of changes, does not itself prove packet traversal |
+| Object storage/data services | Access audits, request logs, object operations | Object read operations do not always equal data downloaded over public networks |
 
-### 9.2. Điều tra theo snapshot lịch sử
+### 9.2. Investigating from Historical Snapshots
 
-Khi đối chiếu IP **10.20.8.10** lúc 03:12 UTC, cần xác định **instance/pod UID tại 03:12**, node/cluster, security policy và endpoint mapping ở thời điểm đó. Trạng thái hiện tại từ giao diện cloud hoặc Kubernetes có thể là một tài sản hoàn toàn khác.
+When attributing IP **10.20.8.10** at 03:12 UTC, you must determine the **instance/pod UID at 03:12**, node/cluster, security policy, and endpoint mapping at that exact time. Current state shown in a cloud console or Kubernetes CLI may belong to an entirely different asset.
 
-Một số dịch vụ managed không cho bắt PCAP tại chính thiết bị trung gian. Trong trường hợp đó, kết hợp cloud flow logs, LB/security logs, config audit, endpoint PCAP và application trace. Mô tả rõ **điểm chưa có quan sát trực tiếp**, thay vì vẽ suy đoán như một tuyến đã xác nhận.
+Some managed services do not allow PCAP capture on intermediary devices themselves. In such cases, combine cloud flow logs, LB/security logs, config audits, endpoint PCAPs, and application traces. Clearly document **where direct observation is unavailable**, rather than drawing an inferred path as confirmed.
 
-## 10. Endpoint, định danh và ứng dụng: nguồn đối chiếu bắt buộc
+## 10. Endpoint, Identity, and Application Logs: Mandatory Corroboration Sources
 
-Network evidence thường chỉ xác định địa chỉ và hoạt động kết nối. Để biết **tiến trình nào** tạo traffic, cần thêm:
+Network evidence usually identifies only addresses and connection activity. To know **which process** generated the traffic, add:
 
-- **EDR/endpoint telemetry:** process ID, executable, parent process, user context, socket connection, event time, file operations và alert details.
-- **Host OS logs:** đăng nhập, dịch vụ khởi động, firewall host, network configuration, lỗi TCP/driver và restart.
-- **Identity/SSO/VPN auth logs:** principal, nguồn xác thực, MFA, session, device identity và kết quả.
-- **Application/API/database logs:** request/correlation ID, resource được truy cập, status, thao tác và transaction outcome.
-- **DLP/data access logs:** nếu cần xác định tập dữ liệu cụ thể được truy cập, tải xuống hoặc xuất ra.
+- **EDR/endpoint telemetry:** process ID, executable, parent process, user context, socket connections, event time, file operations, and alert details.
+- **Host OS logs:** logins, service startups, host firewall, network configuration, TCP/driver errors, and restarts.
+- **Identity/SSO/VPN auth logs:** principal, authentication source, MFA, session, device identity, and outcome.
+- **Application/API/database logs:** request/correlation ID, accessed resource, status, action, and transaction outcome.
+- **DLP/data access logs:** when needed to identify specific datasets accessed, downloaded, or exported.
 
-**Tiến trình gắn với socket ở thời điểm hiện tại không mặc nhiên là tiến trình đã mở kết nối trong quá khứ.** Cần log lịch sử hoặc telemetry có timestamp và process identity đủ tin cậy. Tài khoản dùng chung, service account và thông tin xác thực bị đánh cắp cũng khiến việc quy trách nhiệm cho một cá nhân cần thêm bằng chứng.
+**The process bound to a socket right now is not necessarily the process that opened a connection in the past.** Historical logs or telemetry with reliable timestamps and process identity are required. Shared accounts, service accounts, and stolen credentials also mean attributing actions to a specific individual requires further evidence.
 
-Nếu máy nghi bị xâm nhập có thể làm sai lệch log cục bộ, hãy ưu tiên đối chiếu bản ghi gửi ra hệ thống tập trung trước sự cố, nguồn sensor độc lập và audit trail của hệ thống khác. Không mặc định endpoint log hoàn toàn tin cậy.
+If a potentially compromised host could tamper with local logs, prioritize correlating records shipped to centralized systems prior to the incident, independent sensor sources, and audit trails from other systems. Never assume endpoint logs are completely trustworthy.
 
-## 11. Đánh giá chất lượng nguồn: độ bao phủ, tính đầy đủ và rủi ro sai lệch
+## 11. Evaluating Source Quality: Coverage, Completeness, and Bias Risks
 
-Không phải nguồn log có dữ liệu thì dữ liệu đó đủ để kết luận. Trước khi dựa vào một nguồn, đánh giá:
+Simply having data in a log source does not mean it is sufficient for conclusions. Before relying on a source, evaluate:
 
-| Tiêu chí | Câu hỏi thực hành |
+| Criterion | Practical Question |
 | --- | --- |
-| **Provenance** | Thiết bị, sensor, service, account và collector nào sinh bản ghi? |
-| **Coverage** | Sensor thấy những interface, subnet, tenant, chiều lưu lượng nào? |
-| **Timestamp** | Giờ ở UTC hay local; có offset, NTP, độ trễ pipeline không? |
-| **Granularity** | Packet, flow, request, session hay alert? |
-| **Completeness** | Có sampling, truncation, drop, filter hoặc retention thiếu không? |
-| **Integrity** | Raw record có được bảo toàn, hash, quyền chỉnh sửa và audit đầy đủ không? |
-| **Semantics** | ACCEPT, timeout, bytes, session duration có nghĩa gì đối với chính sản phẩm đó? |
-| **Independence** | Hai log có thật sự độc lập hay một nguồn chỉ sao chép lại nguồn kia? |
-| **Privacy** | Có IP, credential, cookie, dữ liệu cá nhân hoặc payload nhạy cảm không? |
-| **Reproducibility** | Người khác có thể dùng metadata và phương pháp đã ghi để kiểm chứng phân tích không? |
+| **Provenance** | Which device, sensor, service, account, and collector generated the record? |
+| **Coverage** | Which interfaces, subnets, tenants, and traffic directions does the sensor see? |
+| **Timestamp** | Is time in UTC or local; are there offsets, NTP issues, or pipeline delays? |
+| **Granularity** | Packet, flow, request, session, or alert? |
+| **Completeness** | Is there sampling, truncation, drops, filtering, or missing retention? |
+| **Integrity** | Are raw records preserved with hashes, restricted modification rights, and full audits? |
+| **Semantics** | What do ACCEPT, timeout, bytes, and session duration mean for that specific product? |
+| **Independence** | Are two logs truly independent, or is one source merely copying the other? |
+| **Privacy** | Does it contain IPs, credentials, cookies, personal data, or sensitive payloads? |
+| **Reproducibility** | Can someone else use the recorded metadata and methodology to verify the analysis? |
 
-**Hai dashboard hiển thị cùng một log ingestion không phải hai bằng chứng độc lập.** Sự đồng thuận mạnh hơn đến từ các điểm quan sát khác nhau, ví dụ firewall session log kết hợp server PCAP và endpoint process telemetry.
+**Two dashboards displaying the same ingested log feed are not two independent pieces of evidence.** Stronger corroboration comes from distinct vantage points, such as firewall session logs combined with server PCAP and endpoint process telemetry.
 
-### 11.1. Thứ tự ưu tiên bảo toàn theo tính dễ mất
+### 11.1. Preservation Priority by Volatility
 
-| Nguồn | Nguy cơ mất dữ liệu | Quyết định thu thập |
+| Source | Risk of Data Loss | Collection Decision |
 | --- | --- | --- |
-| Live NAT/conntrack/session, ARP/neighbor, route, process/socket table | Rất dễ biến mất khi timeout, restart hoặc đổi kết nối | Snapshot sớm bằng phương pháp được phép; ghi thời gian và ngữ cảnh |
-| Packet capture đang chạy / rolling buffer | Có thể bị ghi đè nhanh | Lưu khoảng sự cố ngay khi có tín hiệu, kiểm tra dropped packet |
-| Log firewall/IDS/DNS với retention ngắn | Xoay vòng hoặc trễ ingest | Bảo lưu bản raw và metadata trước khi retention xóa |
-| Pod/container logs và ephemeral resources | Có thể biến mất khi reschedule/scale down | Xuất đúng pod UID, node, namespace và cửa sổ thời gian |
-| Cloud/provider audit logs | Có thể có độ trễ, giới hạn retention/quyền | Giữ bản xuất đúng thời gian, schema và account/project |
-| CMDB, config history, asset inventory | Thường tồn tại lâu hơn nhưng có thể cập nhật | Lưu snapshot lịch sử cần dùng để ánh xạ |
+| Live NAT/conntrack/session, ARP/neighbor, route, process/socket tables | Very likely to disappear on timeout, restart, or connection change | Snapshot early using authorized methods; record time and context |
+| Active packet captures / rolling buffers | Can be overwritten rapidly | Save the incident window upon initial signal; check dropped packets |
+| Firewall/IDS/DNS logs with short retention | Rotation or ingestion delay | Preserve raw copies and metadata before retention purge |
+| Pod/container logs and ephemeral resources | May vanish on reschedule/scale down | Export exact pod UID, node, namespace, and time window |
+| Cloud/provider audit logs | May experience latency, retention/permission limits | Retain exports with exact timeframe, schema, and account/project |
+| CMDB, config history, asset inventory | Usually persist longer but can be updated | Save historical snapshots needed for mapping |
 
-Đây là định hướng, không phải thứ tự cố định cho mọi cuộc điều tra. Khi có dấu hiệu đe dọa đang diễn ra, quyết định containment và preservation phải được phối hợp với người chỉ huy ứng phó, theo chính sách và quyền hạn thực tế.
+This is guidance, not a rigid order for every investigation. When signs of an active threat exist, containment and preservation decisions must be coordinated with the incident commander according to actual policy and authority.
 
-## 12. Kết nối bằng chứng thành timeline có thể kiểm chứng
+## 12. Linking Evidence into a Verifiable Timeline
 
-### 12.1. Mẫu timeline
+### 12.1. Timeline Example
 
-| UTC | Nguồn | Sự kiện | Mức xác nhận |
+| UTC | Source | Event | Verification Level |
 | --- | --- | --- | --- |
-| 03:11:58 | DHCP history | 10.10.4.22 thuộc asset WS-042 trong lease đang hiệu lực | Ánh xạ IP → tài sản theo lịch sử |
-| 03:12:00 | DNS resolver log | WS-042 hỏi tên miền cập nhật; resolver trả IP đích | Có DNS query/response |
-| 03:12:10 | Firewall/NAT log | Session từ WS-042 tới IP:443, mapping public IP/port | Có xử lý session ở firewall |
-| 03:12:10 | PCAP egress | Quan sát SYN/SYN-ACK, TLS handshake | Kết nối đi qua điểm capture |
-| 03:12:11 | Proxy log | Yêu cầu có request ID, status và số byte ghi nhận | Hoạt động tại proxy |
-| 03:12:12 | EDR | Tiến trình trên WS-042 tạo network connection | Liên hệ tiến trình với host |
+| 03:11:58 | DHCP history | 10.10.4.22 belonged to asset WS-042 under an active lease | Historical IP → asset mapping |
+| 03:12:00 | DNS resolver log | WS-042 queried update domain; resolver returned destination IP | DNS query/response observed |
+| 03:12:10 | Firewall/NAT log | Session from WS-042 to IP:443, public IP/port mapping | Firewall session handling observed |
+| 03:12:10 | Egress PCAP | SYN/SYN-ACK and TLS handshake observed | Connection traversed capture point |
+| 03:12:11 | Proxy log | Request with request ID, status, and recorded byte counts | Activity at proxy |
+| 03:12:12 | EDR | Process on WS-042 initiated network connection | Process linked to host |
 
-Toàn bộ bảng là **tình huống minh họa**. Muốn kết luận về một sự cố thực tế cần điền ID bản ghi gốc, timestamp, query, hash và giới hạn cho từng hàng.
+This entire table is an **illustrative scenario**. Concluding on an actual incident requires populating raw record IDs, timestamps, queries, hashes, and limitations for each row.
 
-### 12.2. Tránh bẫy ghép nhầm
+### 12.2. Avoiding Mis-Correlation Traps
 
-1. **Clock skew:** chuẩn hóa timezone về UTC nhưng giữ raw timestamp; đo hoặc ước lượng độ lệch và độ chính xác của từng nguồn.
-2. **NAT:** nối original/translated 5-tuple theo timestamp và session mapping; không dùng public IP một mình.
-3. **Proxy:** nối request ID, upstream và attempt; không ghép hai chặng TCP bằng sequence number.
-4. **DNS:** một query không chứng minh connection; cache, nhiều A/AAAA, split DNS và CDN làm một tên có nhiều đích.
-5. **Flow aggregation:** một record có thể bao phủ nhiều giây/phút; không ép nó thành sự kiện tại một thời điểm chính xác.
-6. **Log pipeline:** collector có thể ingest muộn, reorder hoặc deduplicate; phân biệt event time với ingestion time.
-7. **Retry và multiplexing:** nhiều connection có thể là một request logic và một connection có thể mang nhiều request.
-8. **Host identity:** kết hợp asset ID, MAC, DHCP lease, authenticated identity, instance/pod UID và thời gian.
+1. **Clock skew:** normalize timezones to UTC while keeping raw timestamps; measure or estimate clock offset and precision for each source.
+2. **NAT:** join original/translated 5-tuples by timestamp and session mapping; never rely on public IP alone.
+3. **Proxy:** correlate via request ID, upstream, and attempt; never join two TCP hops by sequence number.
+4. **DNS:** a query does not prove a connection; caching, multiple A/AAAA records, split DNS, and CDNs give one name multiple targets.
+5. **Flow aggregation:** one record may span multiple seconds/minutes; do not force it into a single exact point-in-time event.
+6. **Log pipeline:** collectors may ingest late, reorder, or deduplicate; distinguish event time from ingestion time.
+7. **Retries and multiplexing:** multiple connections may represent one logical request, and one connection may carry multiple requests.
+8. **Host identity:** combine asset ID, MAC, DHCP lease, authenticated identity, instance/pod UID, and timeframe.
 
-Nếu timeline có lỗ hổng, ghi **UNKNOWN** và nguồn cần thu thêm. Không điền khoảng trống bằng sự kiện giả định rồi mô tả như kết quả quan sát.
+If the timeline has gaps, record **UNKNOWN** and the additional sources needed. Do not fill gaps with assumed events and present them as observed results.
 
-## 13. Thu thập và bảo toàn bằng chứng đúng cách
+## 13. Collecting and Preserving Evidence Properly
 
-Một workflow điều tra số phải bảo vệ **nguồn gốc, tính toàn vẹn, quyền truy cập và khả năng truy vết thao tác** của bằng chứng. Quy trình áp dụng cụ thể theo chính sách pháp lý và tổ chức; các nguyên tắc chung:
+A digital forensics workflow must protect the **provenance, integrity, access control, and auditability** of evidence. Specific procedures follow legal and organizational policies; general principles include:
 
-### Bước 1: xác định phạm vi và thẩm quyền
+### Step 1: Define Scope and Authority
 
-Ghi incident/case ID, mục tiêu phân tích, hệ thống/tenant/segment được phép thu, người phê duyệt nếu quy trình yêu cầu, khoảng thời gian và loại dữ liệu. Chỉ thu phần dữ liệu cần thiết; PCAP plaintext có thể chứa cookie, mật khẩu và dữ liệu cá nhân.
+Record the incident/case ID, analytical objectives, authorized systems/tenants/segments, approver if required by policy, timeframe, and data types. Collect only necessary data; plaintext PCAPs may contain cookies, passwords, and personal data.
 
-### Bước 2: bảo toàn nguồn đang dễ mất
+### Step 2: Preserve Volatile Sources
 
-Giữ raw logs, ring buffer PCAP, NAT session, DNS cache/lease hoặc trạng thái endpoint phù hợp. Ưu tiên **snapshot/copy** khi cần; thao tác trực tiếp trên hệ thống sống có thể làm thay đổi trạng thái. Ghi rõ lệnh/phương pháp, công cụ, phiên bản và thời điểm.
+Preserve raw logs, PCAP ring buffers, NAT sessions, DNS caches/leases, or relevant endpoint state. Prefer **snapshot/copy** when appropriate; operating directly on live systems can alter state. Document exact commands/methods, tools, versions, and timestamps.
 
-### Bước 3: ghi provenance cùng metadata
+### Step 3: Record Provenance and Metadata
 
-Tối thiểu cần: evidence ID, case ID, hostname/device ID, source IP/interface, người thực hiện, thời điểm UTC thu, khoảng thời gian sự kiện, nguồn đồng hồ, filter hoặc query, timezone, file format/schema, byte count, tình trạng sampling/drop/truncation và vị trí lưu.
+At minimum, record: evidence ID, case ID, hostname/device ID, source IP/interface, collector identity, collection UTC time, event time window, clock source, filters or queries, timezone, file format/schema, byte count, sampling/drop/truncation status, and storage location.
 
-Ví dụ manifest khái niệm:
+Conceptual manifest example:
 
 ~~~yaml
 case_id: INC-EXAMPLE-2026-042
@@ -423,39 +423,39 @@ collector: analyst-on-duty
 query_scope: "src_ip=10.10.4.22 AND dst_port=443"
 format: jsonl
 limitations:
-  - "Nguồn có thể chỉ ghi một sự kiện khi session đóng"
-  - "Chưa kiểm chứng độ lệch đồng hồ thiết bị"
-sha256: "<ghi kết quả hash của tệp thu được tại đây>"
+  - "Source may emit only one event when the session closes"
+  - "Device clock skew not yet verified"
+sha256: "<record computed hash of collected file here>"
 storage: restricted-evidence-repository
 ~~~
 
-Manifest chỉ là ví dụ về dữ liệu cần ghi trong hồ sơ vụ việc, không phải cấu trúc chuẩn bắt buộc.
+This manifest is only an example of metadata to record in a case file, not a mandatory standard schema.
 
-### Bước 4: hash, hạn chế sửa đổi và quản lý bản sao
+### Step 4: Hash, Restrict Modification, and Manage Copies
 
-Dùng thuật toán hash mạnh như **SHA-256** để nhận diện nội dung tệp tại thời điểm thu. Ví dụ trên bản sao đã được cấp quyền:
+Use a strong hash algorithm such as **SHA-256** to identify file contents at the time of collection. Example on an authorized copy:
 
 ~~~bash
-# Tính hash sau khi lưu file bằng chứng:
+# Compute hash after saving evidence file:
 sha256sum incident-edge.pcapng
 
-# Ghi cả file size và timestamp file để bổ trợ metadata:
+# Record file size and file timestamps as supplementary metadata:
 stat incident-edge.pcapng
 ~~~
 
-Ghi hash cùng thời điểm, nguồn và người thu. Lưu bản gốc trong kho có phân quyền, audit và retention thích hợp; phân tích trên **bản sao làm việc**; ghi rõ mọi chuyển đổi/lọc/ẩn danh vào hồ sơ. Khi chuyển giao, ghi người gửi, người nhận, thời điểm, phương thức và hash đã kiểm chứng.
+Record the hash along with the timestamp, source, and collector. Store the original in a repository with proper access control, auditing, and retention; perform analysis on a **working copy**; document every transformation/filter/anonymization in the case record. During handoff, record sender, recipient, timestamp, method, and verified hash.
 
-**Hash khớp chứng minh hai dãy byte giống nhau tại thời điểm kiểm tra**, không tự chứng minh log không bị làm giả trước khi thu hay phương pháp thu đúng. Tính xác thực cần thêm provenance, kiểm soát hệ thống nguồn và chuỗi bảo quản (chain of custody).
+**A matching hash proves two byte sequences are identical at the time of verification**, not that the log was un-tampered prior to collection or that the collection method was sound. Authenticity requires provenance, source system controls, and chain of custody.
 
-### Bước 5: tách dữ kiện khỏi suy luận
+### Step 5: Separate Facts from Inferences
 
-Một báo cáo nên ghi: **quan sát**, **nguồn và trích dẫn bằng chứng**, **giả thuyết**, **phép kiểm tra**, **điều chưa kiểm chứng** và **mức tự tin**. Khi cần loại thông tin cá nhân trước khi chia sẻ, giữ riêng bản gốc có kiểm soát và bản xuất đã xử lý; không tự chỉnh sửa bản gốc.
+A report should document: **observations**, **sources and evidence citations**, **hypotheses**, **verification tests**, **unverified items**, and **confidence levels**. When personal data must be removed prior to sharing, keep the controlled original separate from the sanitized export; never alter the original.
 
-## 14. Minh họa công cụ đọc và lọc dữ liệu
+## 14. Illustrative Tools for Reading and Filtering Data
 
-Các lệnh dưới đây dành cho môi trường **được phép giám sát**. IP, interface và đường dẫn tệp là ví dụ; thu thập nên giới hạn đủ cho câu hỏi điều tra và lưu trong kho an toàn.
+The commands below are intended for **authorized monitoring environments**. IPs, interfaces, and file paths are examples; collection should be scoped narrowly to the investigative questions and stored in a secure repository.
 
-### 14.1. Thu PCAP có giới hạn
+### 14.1. Bounded PCAP Capture
 
 ~~~bash
 sudo tcpdump -i eth0 -nn -s 160 -c 2000 \
@@ -463,118 +463,118 @@ sudo tcpdump -i eth0 -nn -s 160 -c 2000 \
   'host 10.10.4.22 and (tcp port 443 or udp port 53)'
 ~~~
 
-- **-i eth0**: interface thực cần bắt.
-- **-nn**: tắt phân giải tên khi hiển thị.
-- **-s 160**: giới hạn số byte của mỗi packet được lưu; có thể bỏ lỡ trường dài hoặc encapsulation.
-- **-c 2000**: dừng sau số packet tối đa đã chỉ định, giới hạn thời gian gián tiếp.
-- **-w**: ghi packet ra file.
-- Biểu thức **host ...** là capture filter theo cú pháp libpcap/BPF.
+- **-i eth0**: the actual interface to capture on.
+- **-nn**: disable name resolution during display.
+- **-s 160**: limit bytes captured per packet; may truncate long fields or encapsulation.
+- **-c 2000**: stop after the specified maximum packet count, indirectly bounding duration.
+- **-w**: write packets to a file.
+- The **host ...** expression is a capture filter using libpcap/BPF syntax.
 
-Filter này chỉ là ví dụ TCP/443 và UDP/53. Nó sẽ không tự thu DoH/DoT, UDP/443 QUIC, ICMP hoặc DNS qua TCP nếu không mở rộng. Với capture phục vụ pháp chứng, phải ghi rõ việc loại bỏ gói ngay từ đầu làm giảm độ bao phủ.
+This filter is only an example for TCP/443 and UDP/53. It will not automatically capture DoH/DoT, UDP/443 QUIC, ICMP, or DNS over TCP unless expanded. For forensic captures, explicitly document that filtering packets up front reduces coverage.
 
-### 14.2. Đọc tệp và lọc sự kiện
+### 14.2. Reading Files and Filtering Events
 
 ~~~bash
 tcpdump -nn -tttt -r incident-edge.pcap
 
-# Liệt kê một số trường có liên quan từ PCAP:
+# List relevant fields from PCAP:
 tshark -r incident-edge.pcap \
   -T fields -e frame.time_epoch -e ip.src -e ip.dst \
   -e tcp.srcport -e tcp.dstport -e tcp.flags -e frame.len
 
-# Chỉ xem TCP SYN chưa có ACK trong Wireshark/TShark:
+# View only TCP SYN without ACK in Wireshark/TShark:
 tshark -r incident-edge.pcap \
   -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0'
 ~~~
 
-**Capture filter** dùng trong tcpdump trước khi lưu khác với **display filter** của Wireshark/TShark sau khi thu. Thu packet thiếu ngay từ đầu thì display filter không thể phục hồi phần dữ liệu đã bỏ. Phần lớn log/flow dùng cú pháp query riêng (SIEM/SQL/CLI), không được lấy một ví dụ query rồi áp dụng cho mọi công cụ.
+A **capture filter** used in tcpdump before saving differs from a Wireshark/TShark **display filter** applied after capture. If packets are missed during initial collection, a display filter cannot recover dropped data. Most log/flow platforms use their own query syntax (SIEM/SQL/CLI); do not take one query example and apply it across all tools.
 
-### 14.3. Kiểm tra điều kiện đủ chứng cứ
+### 14.3. Checking Evidentiary Sufficiency
 
-Sau khi thu, cần đọc thống kê **packets captured/received/dropped**, kiểm tra tệp có thể mở được, xác nhận thời điểm có khớp với hiện tượng, cả hai chiều lưu lượng có xuất hiện khi kỳ vọng và có bằng chứng bị cắt do snaplen hay không. Nếu độ bao phủ không đạt, kết luận phải thu hẹp hoặc bổ sung nguồn khác.
+After capture, review **packets captured/received/dropped** statistics, verify the file opens cleanly, confirm timestamps align with the phenomenon, verify both traffic directions appear when expected, and check for snaplen truncation. If coverage is insufficient, narrow conclusions or supplement with other sources.
 
-## 15. Tình huống điều tra: kết nối bất thường từ một máy trạm
+## 15. Investigative Scenario: Anomalous Connections from a Workstation
 
-### 15.1. Dấu hiệu ban đầu
+### 15.1. Initial Signal
 
-Hệ thống NDR phát cảnh báo một máy trạm thường xuyên kết nối tới tên miền hiếm gặp ngoài giờ làm việc. Trước khi phân loại thành hành vi độc hại, nhóm điều tra đặt ba giả thuyết:
+The NDR system alerts that a workstation frequently connects to an uncommon domain outside business hours. Before classifying this as malicious, the investigative team forms three hypotheses:
 
-1. Ứng dụng doanh nghiệp hoặc tác vụ cập nhật hợp lệ.
-2. Phần mềm ngoài danh mục được người dùng cài đặt hoặc cấu hình sai.
-3. Hành vi nghi vấn cần điều tra thêm về giao tiếp điều khiển hoặc chuyển dữ liệu.
+1. A legitimate enterprise application or update task.
+2. Unapproved software installed by the user or a misconfiguration.
+3. Suspicious behavior requiring further investigation for command-and-control communication or data transfer.
 
-**Không dùng tên miền "hiếm gặp" hay lưu lượng nhiều làm bằng chứng độc lập cho kết luận xâm nhập.**
+**Do not treat an "uncommon" domain or high traffic volume as standalone proof of compromise.**
 
-### 15.2. Ma trận thu thập
+### 15.2. Collection Matrix
 
-| Câu hỏi điều tra | Nguồn ưu tiên | Kỳ vọng xác minh |
+| Investigative Question | Priority Sources | Verification Expectation |
 | --- | --- | --- |
-| IP thuộc tài sản nào lúc sự kiện? | DHCP history, IPAM, EDR inventory | Lease + asset ID đúng thời gian |
-| Máy hỏi tên miền nào? | DNS resolver logs, endpoint DNS telemetry | Query, answer, TTL và resolver |
-| Máy có thực sự kết nối IP đó? | Firewall session, NetFlow/IPFIX, PCAP | 5-tuple, start/end, chiều và volume |
-| NAT public IP nào đã sử dụng? | NAT/session log | Original/translated tuple và timestamp |
-| Kết nối đi qua proxy/WAF không? | Proxy access log, LB log | Route, action, request ID và timing |
-| Tiến trình/tài khoản nào tạo kết nối? | EDR, OS log, identity log | Process lineage, signer/path, principal |
-| Gói có nội dung nhìn được không? | PCAP được phép, protocol metadata | Chỉ các trường sensor nhìn thấy; mã hóa là giới hạn |
-| Có dấu hiệu truy cập dữ liệu nhạy cảm? | File/data access audit, ứng dụng, DLP | Đối tượng truy cập và thao tác được log |
-| Host khác có cùng hành vi không? | Flow/DNS/NDR theo nhiều asset | Phạm vi ảnh hưởng có xác minh |
+| Which asset owned the IP at event time? | DHCP history, IPAM, EDR inventory | Lease + asset ID at exact timeframe |
+| Which domain did the host query? | DNS resolver logs, endpoint DNS telemetry | Query, answer, TTL, and resolver |
+| Did the host actually connect to that IP? | Firewall session, NetFlow/IPFIX, PCAP | 5-tuple, start/end, direction, and volume |
+| Which NAT public IP was used? | NAT/session log | Original/translated tuple and timestamp |
+| Did the connection pass through proxy/WAF? | Proxy access log, LB log | Route, action, request ID, and timing |
+| Which process/account initiated the connection? | EDR, OS log, identity log | Process lineage, signer/path, principal |
+| Is packet content visible? | Authorized PCAP, protocol metadata | Only fields visible to sensor; encryption is a limit |
+| Are there signs of sensitive data access? | File/data access audit, app logs, DLP | Accessed objects and logged operations |
+| Do other hosts show the same behavior? | Flow/DNS/NDR across multiple assets | Verified scope of impact |
 
-### 15.3. Ví dụ timeline giả định
+### 15.3. Hypothetical Timeline Example
 
 ~~~text
-03:10:10 UTC - DHCP: 10.10.4.22 thuộc laptop WS-042 (lease hiệu lực).
-03:10:12 UTC - DNS: WS-042 hỏi updates.example.test.
-03:10:12 UTC - DNS: Resolver trả 203.0.113.70.
-03:10:15 UTC - Firewall: Cho phép TCP/443 từ 10.10.4.22 tới 203.0.113.70.
+03:10:10 UTC - DHCP: 10.10.4.22 belonged to laptop WS-042 (active lease).
+03:10:12 UTC - DNS: WS-042 queried updates.example.test.
+03:10:12 UTC - DNS: Resolver returned 203.0.113.70.
+03:10:15 UTC - Firewall: Allowed TCP/443 from 10.10.4.22 to 203.0.113.70.
 03:10:15 UTC - NAT: 10.10.4.22:50214 -> 198.51.100.7:62001.
-03:10:15 UTC - Egress PCAP: TLS handshake được quan sát.
-03:10:16 UTC - EDR: Một tiến trình cập nhật tự động tạo kết nối.
-03:11:00 UTC - Flow: Ghi nhận bytes gửi/nhận trong khoảng session.
+03:10:15 UTC - Egress PCAP: TLS handshake observed.
+03:10:16 UTC - EDR: An auto-update process initiated the connection.
+03:11:00 UTC - Flow: Recorded bytes sent/received during the session window.
 ~~~
 
-Tên miền, IP và sự kiện trong ví dụ đều mang tính minh họa. Với dữ liệu trên, có thể xác nhận kết nối xảy ra và liên hệ với tiến trình, nhưng **chưa thể khẳng định dữ liệu nào đã truyền** qua TLS. Muốn phân loại hành vi là hợp lệ, cần kiểm tra nguồn gốc phần mềm, lịch cập nhật, quyền thực thi và đối chiếu với policy doanh nghiệp. Nếu nghi rò rỉ dữ liệu, bổ sung endpoint file activity và data-access logs thay vì suy đoán từ số byte.
+Domain names, IPs, and events in this example are purely illustrative. From this data, we can confirm the connection occurred and associate it with a process, but **cannot assert what data was transmitted** inside TLS. Classifying the behavior as legitimate requires checking software provenance, update schedules, execution permissions, and corporate policy alignment. If data leakage is suspected, supplement with endpoint file activity and data-access logs rather than guessing from byte counts.
 
-### 15.4. Mẫu báo cáo kết luận
+### 15.4. Sample Conclusion Report
 
-> **Đã xác nhận:** WS-042 (theo lịch sử DHCP) có phiên TCP/443 tới 203.0.113.70 trong cửa sổ 03:10–03:11 UTC. NAT và firewall logs khớp flow; PCAP egress quan sát TLS handshake; EDR ghi tiến trình có liên quan.
+> **Confirmed:** WS-042 (per DHCP history) established a TCP/443 session to 203.0.113.70 during the 03:10–03:11 UTC window. NAT and firewall logs match the flow; egress PCAP observed the TLS handshake; EDR recorded the associated process.
 >
-> **Chưa xác nhận:** Nội dung dữ liệu đã truyền, mục đích của endpoint và có hay không hành vi xâm nhập. Payload mã hóa; chưa có log ứng dụng hoặc kết quả phân tích tiến trình đầy đủ.
+> **Unconfirmed:** Content of transmitted data, endpoint intent, and presence or absence of compromise. Payload is encrypted; application logs or full process analysis are not yet available.
 >
-> **Bước điều tra:** Đối chiếu tiến trình với inventory và nhà cung cấp phần mềm, kiểm tra access log dữ liệu, mở rộng tìm kiếm DNS/flow tới các host liên quan trong cùng thời gian, đánh giá chính sách xử lý với người phụ trách sự cố.
+> **Next Investigative Steps:** Cross-check the process against inventory and software vendor, inspect data access logs, expand DNS/flow searches to related hosts in the same timeframe, and review handling policy with the incident lead.
 
-Loại báo cáo này giúp người nhận phân biệt **sự kiện quan sát được** với **đánh giá rủi ro** và các khoảng trống cần tiếp tục điều tra.
+This report format helps recipients distinguish **observed events** from **risk assessments** and remaining gaps requiring further investigation.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to Avoid |
 | --- | --- | --- |
-| Đồng nhất alert IDS với xâm nhập thành công | Kết luận sai và ứng phó quá mức | Xác minh flow, packet, endpoint và ngữ cảnh |
-| Gán public IP cho một người dùng | Sai attribution vì NAT/shared egress | NAT mapping, DHCP, identity và mốc thời gian |
-| Dùng IP/hostname hiện tại để đọc log cũ | Sai tài sản do DHCP, cloud, pod thay đổi | Snapshot/history đúng thời điểm |
-| ACCEPT trong flow log = request tới app | Bỏ qua hop khác, response, gateway | Đối chiếu access log và điểm quan sát tiếp theo |
-| Không có PCAP = không có packet | Sensor sai vị trí hoặc capture loss | Kiểm tra interface, filter, drop và route |
-| Mã hóa nghĩa là không thể điều tra | Bỏ qua timing/volume và endpoint/proxy logs | Dùng metadata, session và nguồn tại endpoint |
-| Flow bytes = dữ liệu bí mật bị lấy | Nhầm volume với nội dung và ý nghĩa nghiệp vụ | Data access, DLP, endpoint/app evidence |
-| Timestamp bản ghi = thời điểm ingest | Ghép nhầm thứ tự sự kiện | Lưu event time, receive time và clock offset |
-| PCAP trên host cho thấy chính xác packet trên dây | Sai do offloading và encapsulation | Kiểm tra GRO/TSO/checksum và điểm capture |
-| Có hai dashboard là hai nguồn độc lập | Phóng đại độ tin cậy | Truy provenance đến sensor/collector gốc |
-| Chỉ hash sau khi đã chỉnh sửa/lọc | Mất khả năng đối chiếu bản gốc | Giữ bản gốc, hash khi thu và ghi mọi bản dẫn xuất |
-| Thu toàn bộ payload không giới hạn | Lộ dữ liệu, tốn dung lượng, không rõ mục tiêu | Xác định câu hỏi, phạm vi, retention và quyền |
-| Xóa/khởi động lại thiết bị trước khi bảo toàn | Mất session/route/log dễ biến mất | Phối hợp preservation với containment |
-| Không ghi limitations/sampling | Người khác hiểu sai mức độ bao phủ | Manifest có filter, loss, sampling và thời gian |
+| Equating an IDS alert with successful compromise | False conclusions and overreaction | Verify flow, packet, endpoint, and context |
+| Attributing a public IP to one user | Wrong attribution due to NAT/shared egress | Use NAT mapping, DHCP, identity, and timestamps |
+| Using current IP/hostname to read old logs | Wrong asset due to DHCP, cloud, or pod changes | Use point-in-time snapshots/history |
+| Flow log ACCEPT = request reached app | Misses other hops, responses, and gateways | Correlate access logs and downstream observation points |
+| No PCAP = no packets | Misplaced sensor or capture loss | Check interface, filters, drops, and routing |
+| Encryption means investigation is impossible | Ignores timing/volume and endpoint/proxy logs | Use metadata, session records, and endpoint sources |
+| Flow bytes = confidential data stolen | Confuses volume with content and business meaning | Require data access, DLP, and endpoint/app evidence |
+| Record timestamp = ingestion time | Misordered event sequence | Record event time, receive time, and clock offset |
+| Host PCAP shows exact wire packets | Inaccurate due to offloading and encapsulation | Check GRO/TSO/checksum settings and capture point |
+| Two dashboards equal two independent sources | Inflates confidence | Trace provenance back to original sensor/collector |
+| Hashing only after editing/filtering | Loses verification against original | Keep raw copy, hash at collection, track all derivatives |
+| Unbounded full-payload capture | Data exposure, storage cost, unclear goal | Define questions, scope, retention, and access control |
+| Wiping/rebooting device before preservation | Loss of volatile sessions/routes/logs | Coordinate preservation with containment |
+| Omitting limitations/sampling | Others misread coverage level | Include filters, loss, sampling, and timing in manifest |
 
-## 17. Checklist nguồn bằng chứng trước khi kết luận
+## 17. Evidence Source Checklist Before Concluding
 
-- [ ] Đã định nghĩa câu hỏi điều tra và phạm vi hệ thống/tenant được phép thu.
-- [ ] Đã xác định asset ID, người sở hữu, IP/MAC, zone và mapping theo **đúng thời điểm**.
-- [ ] Có nguồn về **kết nối**: PCAP, flow, firewall/NAT, VPN hoặc proxy logs phù hợp.
-- [ ] Có nguồn về **tên và danh tính**: DNS, DHCP, NAC, identity/endpoint khi cần.
-- [ ] Có nguồn về **hành vi ứng dụng** nếu kết luận liên quan request, tài liệu hoặc transaction.
-- [ ] Có sơ đồ đường đi, cả chiều request và response, qua firewall, VPN, NAT, proxy và cloud boundary.
-- [ ] Đã kiểm tra dữ liệu còn thiếu do sampling, log rotation, packet drop, mã hóa, offloading hoặc sensor không đủ chiều.
-- [ ] Đã chuẩn hóa timeline nhưng giữ raw timestamps và ghi clock skew/ingest delay.
-- [ ] Đã bảo toàn raw evidence, metadata, hash và lịch sử truy cập/chuyển giao theo chính sách.
-- [ ] Đã đối chiếu nguồn độc lập, phân biệt quan sát với giả thuyết và ghi mức độ chắc chắn.
-- [ ] Báo cáo nêu rõ kết luận hỗ trợ bằng chứng nào, còn thiếu gì và phép kiểm tra tiếp theo.
+- [ ] Defined investigative questions and authorized system/tenant collection scope.
+- [ ] Identified asset ID, owner, IP/MAC, zone, and mappings at the **exact timeframe**.
+- [ ] Obtained **connection** sources: PCAP, flow, firewall/NAT, VPN, or proxy logs as appropriate.
+- [ ] Obtained **name and identity** sources: DNS, DHCP, NAC, identity/endpoint where needed.
+- [ ] Obtained **application behavior** sources if conclusions involve requests, documents, or transactions.
+- [ ] Mapped the path for both request and response directions across firewall, VPN, NAT, proxy, and cloud boundaries.
+- [ ] Checked for missing data due to sampling, log rotation, packet drops, encryption, offloading, or unidirectional sensors.
+- [ ] Normalized the timeline while keeping raw timestamps and recording clock skew/ingest delay.
+- [ ] Preserved raw evidence, metadata, hashes, and access/transfer history per policy.
+- [ ] Correlated independent sources, separated observations from hypotheses, and stated confidence levels.
+- [ ] Report clearly states which evidence supports each conclusion, what is missing, and the next verification tests.
 
-Nguồn bằng chứng của network forensics trải từ **packet**, **flow**, **log kiểm soát mạng** đến **dịch vụ, danh tính, endpoint và cấu hình cloud**. Mỗi nguồn chỉ quan sát một phần của luồng và có các giả định riêng về thời gian, độ bao phủ và độ tin cậy. Thu đúng nguồn, bảo toàn nguyên trạng, ánh xạ tài sản đúng thời điểm và đối chiếu độc lập sẽ giúp tái dựng sự kiện mạng có căn cứ, đồng thời tránh khẳng định những điều mà bằng chứng chưa chứng minh.
+Network forensics evidence sources span from **packets**, **flows**, and **network control logs** to **services, identities, endpoints, and cloud configurations**. Each source observes only part of the traffic and carries its own assumptions regarding time, coverage, and reliability. Collecting the right sources, preserving raw integrity, mapping assets accurately in time, and performing independent corroboration enable well-founded event reconstruction while avoiding claims unsupported by the evidence.

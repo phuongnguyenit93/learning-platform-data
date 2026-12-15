@@ -1,121 +1,121 @@
-# Không rotate key: anti-pattern giữ shared secret HMAC quá lâu
+# Not Rotating Keys: The Anti-Pattern of Keeping HMAC Shared Secrets Forever
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng **shared secret** để ký HTTP request bằng HMAC. Hai bên thống nhất một **canonical request** gồm HTTP method, URI/query, những header được ký và/hoặc digest body. Verifier chọn key, tính lại HMAC, kiểm timestamp/nonce chống replay, rồi tạo danh tính đã xác thực để **authorization** quyết định client được làm gì. Gateway/proxy có thể đứng giữa client và backend, nên các thành phần còn phải thống nhất representation được ký.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a **shared secret** to sign HTTP requests with HMAC. Both sides agree on a **canonical request** including HTTP method, URI/query, signed headers, and/or body digest. The verifier selects the key, recomputes the HMAC, checks timestamp/nonce against replay, and builds an authenticated identity so **authorization** can decide what the client may do. Gateways/proxies may sit between client and backend, requiring all components to agree on the signed representation.
 
-Một anti-pattern đặc biệt nguy hiểm là **không rotate key**: hệ thống cấp một shared secret cho client khi onboarding rồi tiếp tục sử dụng secret đó trong nhiều tháng hoặc nhiều năm, không có vòng đời, ngày hết hạn, kế hoạch thay thế hay quy trình thu hồi được diễn tập.
+A particularly dangerous anti-pattern is **not rotating keys**: the system issues a shared secret to a client at onboarding and continues using that same secret for months or years, with no lifecycle, expiration date, replacement plan, or rehearsed revocation procedure.
 
-Ví dụ:
+Example:
 
 ```text
-T0: Onboard partner A, tạo shared secret K0.
-T1: Đưa K0 vào cấu hình client và backend.
-T2: Deploy nhiều môi trường, copy K0 sang nhiều service.
-T3: Nhân sự thay đổi; backups, devices và scripts tích lũy bản sao K0.
-T4: Phát hiện nơi có thể lộ K0, nhưng không dám đổi
-    vì mọi client/backend instance đang phụ thuộc cùng key.
-T5: Tiếp tục dùng K0 để "giữ ổn định".
+T0: Onboard partner A, generate shared secret K0.
+T1: Put K0 into client and backend configuration.
+T2: Deploy across environments, copy K0 to multiple services.
+T3: Staff changes; backups, devices, and scripts accumulate copies of K0.
+T4: Potential exposure of K0 is discovered, yet nobody dares change it
+    because every client/backend instance depends on the same key.
+T5: Continue using K0 to "maintain stability."
 ```
 
-HMAC-SHA256 vẫn có thể **đúng về mặt mật mã** ở T5. Vấn đề là **thời gian hiệu lực của credential quá dài và phạm vi ảnh hưởng rộng**: ai có K0 và biết hợp đồng ký có thể tạo những request **mới, chữ ký hợp lệ**, không chỉ phát lại request cũ. Timestamp/nonce chống replay **không chặn** người đã có shared secret tự sinh nonce mới và ký request mới.
+HMAC-SHA256 can still be **cryptographically valid** at T5. The problem is **excessively long credential lifetime and broad exposure**: anyone holding K0 and knowing the signing contract can create **fresh requests with valid signatures**, not merely replay old ones. Timestamp/nonce replay checks **do not block** someone holding the shared secret from generating fresh nonces and signing new requests.
 
-Bài **“Không rotate key”** thuộc chương **Anti-pattern HMAC**. Sau bài học, người học có thể:
+The **"Not Rotating Keys"** lesson belongs to the **HMAC Anti-patterns** chapter. After this lesson, learners will be able to:
 
-1. Nhận diện anti-pattern secret bất biến, dùng chung quá rộng và “không dám rotate vì sợ downtime”.
-2. Phân biệt key rotation, key revocation, client-level revocation, algorithm migration và authorization.
-3. Xây key lifecycle `STAGED → ACTIVE → RETIRING → REVOKED` có effective time, overlap có giới hạn và rollback an toàn.
-4. Đặt key ID, owner, version và chính sách chấp nhận trong verifier mà không fallback thử tất cả secrets.
-5. Thực hiện runbook planned rotation và emergency compromise, kiểm propagation qua gateway/backend/cache.
-6. Viết test Java, Spring MVC/WebFlux, anti-replay và multi-instance cho cả key cũ/mới.
-7. Theo dõi metrics/audit không lộ secret, chọn cutoff và xác nhận key cũ thực sự không còn được chấp nhận.
+1. Identify the anti-pattern of immutable, overly broad secrets and "fearing rotation due to downtime."
+2. Distinguish key rotation, key revocation, client-level revocation, algorithm migration, and authorization.
+3. Build a key lifecycle `STAGED → ACTIVE → RETIRING → REVOKED` with effective times, bounded overlap, and safe rollback.
+4. Enforce key ID, owner, version, and acceptance policies in the verifier without falling back to trying all secrets.
+5. Execute planned rotation and emergency compromise runbooks, verifying propagation across gateways/backends/caches.
+6. Write Java, Spring MVC/WebFlux, anti-replay, and multi-instance tests covering both old and new keys.
+7. Monitor metrics/audits without leaking secrets, enforce cutoffs, and prove the old key is no longer accepted.
 
-> **Không có chu kỳ rotate cố định áp dụng cho mọi hệ thống.** Tần suất do threat model, chính sách tổ chức, độ nhạy cảm nghiệp vụ, khả năng tự động hóa và mức phơi lộ credential quyết định. Rotation định kỳ **không thay thế** secret storage an toàn, least privilege, canonicalization đúng, chống replay, TLS và thu hồi khẩn cấp.
+> **There is no fixed rotation cadence universally applicable to all systems.** Frequency is determined by threat model, organizational policy, business sensitivity, automation capability, and credential exposure. Periodic rotation **does not replace** secure secret storage, least privilege, accurate canonicalization, replay protection, TLS, and emergency revocation.
 
-## 2. Vì sao không rotate key là một anti-pattern?
+## 2. Why Is Not Rotating Keys an Anti-Pattern?
 
-### 2.1. HMAC không giải quyết vòng đời credential
+### 2.1. HMAC Does Not Solve Credential Lifecycles
 
-HMAC dựa trên bí mật chung `K` và message `M`:
+HMAC relies on a shared secret `K` and message `M`:
 
 \[
 \operatorname{MAC}=\operatorname{HMAC}_{K}(M)
 \]
 
-Đối với HTTP request, `M` phải là **canonical request bytes chính xác**; thay method, path, signed header hoặc body khiến signature khác. Nhưng nếu attacker biết `K`, họ có thể tính HMAC cho **bất kỳ message nào trong scope mà key đó được phép ký**.
+For HTTP requests, `M` must be the **exact canonical request bytes**; altering method, path, signed headers, or body changes the signature. However, if an attacker knows `K`, they can compute HMAC for **any message within the scope that key is allowed to sign**.
 
-| Điều đã có | Bảo vệ được | Không bảo vệ được |
+| What is in place | What it protects | What it cannot protect |
 | --- | --- | --- |
-| HMAC trên canonical request | Phát hiện signed bytes bị sửa khi secret chưa lộ | Kẻ có secret tạo request mới |
-| TLS | Bảo vệ nội dung trên đường truyền trong TLS trust model | Secret lộ qua repo, backup, máy client hoặc log |
-| Timestamp | Giới hạn tuổi request | Người có secret tạo timestamp mới |
-| Nonce store nguyên tử | Chặn nonce dùng lại trong scope đã định | Người có secret tạo nonce mới |
-| Key rotation có cutoff | Giới hạn tuổi thọ một key version được accept | Key ACTIVE vẫn có thể bị lộ |
-| Key revocation | Chặn key nghi lộ sau khi hiệu lực được áp dụng | Không tự rollback tác vụ đã thực thi |
-| Authorization theo client/tenant | Giới hạn client được phép làm gì | Không ngăn người có secret thực hiện quyền client được cấp |
+| HMAC over canonical request | Detects tampering of signed bytes while secret stays confidential | Attacker holding secret creating new requests |
+| TLS | Protects payload in transit within TLS trust model | Secret leaked via repos, backups, client machines, or logs |
+| Timestamp | Bounds request age | Holder of secret generating fresh timestamps |
+| Atomic nonce store | Blocks nonce reuse within defined scope | Holder of secret generating fresh nonces |
+| Key rotation with cutoff | Bounds lifespan a key version is accepted | `ACTIVE` key can still be compromised |
+| Key revocation | Blocks suspected leaked key once propagated | Cannot automatically roll back already-executed actions |
+| Per-client/tenant authorization | Limits what the client is permitted to do | Cannot prevent secret holder from exercising client's granted permissions |
 
-“HMAC đủ mạnh nên key không cần rotate” là kết luận sai: **primitive mạnh không biến secret dài hạn thành credential không thể bị chiếm dụng**.
+"HMAC is strong enough so keys never need rotation" is a false conclusion: **a strong primitive does not turn a long-lived secret into an uncompromisable credential**.
 
-### 2.2. Tác động tích lũy theo thời gian và số bản sao
+### 2.2. Cumulative Exposure Over Time and Copies
 
-Các đường rò rỉ có thể tồn tại độc lập:
+Independent leakage paths accumulate over time:
 
-- Key có trong cấu hình ứng dụng, biến môi trường, file triển khai, backup hoặc snapshot.
-- Key bị copy qua nhiều nhân viên, thiết bị, team, nhà cung cấp và môi trường.
-- Một lỗi debug vô tình log đầy đủ cấu hình, request header hoặc secret reference.
-- Client SDK cũ không có khả năng nạp key mới; key cũ buộc phải tồn tại.
-- Script automation dùng secret không còn owner và không có inventory.
-- Người vận hành không biết key version nào đang thực sự có traffic.
+- Keys sitting in application configs, environment variables, deployment files, backups, or snapshots.
+- Keys copied across staff, devices, teams, vendors, and environments.
+- A debug bug accidentally logging full configs, request headers, or secret references.
+- Legacy client SDKs lacking key-reload capability, forcing the old key to stay alive.
+- Automation scripts using unowned, uninventoried secrets.
+- Operators lacking visibility into which key versions actually carry live traffic.
 
-Không thể suy ra xác suất lộ key chỉ từ tuổi key. Tuy nhiên, **secret tồn tại lâu, phân phối rộng, không thể thay an toàn** làm giảm khả năng containment khi xảy ra sự cố. Rotation là một **năng lực vận hành**, không đơn thuần là hạng mục compliance.
+You cannot infer leak probability purely from key age. Nevertheless, **a long-lived, widely copied secret that cannot be safely replaced** cripples containment when an incident strikes. Rotation is an **operational capability**, not merely a compliance checkbox.
 
-### 2.3. Một key dùng chung cho nhiều clients
+### 2.3. One Key Shared Across Many Clients
 
 ```text
 Client A  --+
-Client B  --+--> cùng shared secret K_GLOBAL
+Client B  --+--> same shared secret K_GLOBAL
 Client C  --+
 ```
 
-Nếu clients dùng cùng `K_GLOBAL`, việc lộ secret của một client có thể cho phép giả mạo client khác nếu registry/giao thức không có ranh giới key-owner thực sự. Kể cả khi HMAC ký `clientId`, **bất kỳ ai biết secret chung đều có thể ký giá trị clientId khác**.
+If clients share `K_GLOBAL`, a secret leak at one client lets an actor impersonate other clients if the registry/protocol lacks true key-owner isolation. Even when HMAC signs `clientId`, **anyone knowing the shared secret can sign another `clientId` value**.
 
-Thiết kế tốt hơn:
+Better design:
 
 ```text
 Client A -> key-A-v1, key-A-v2
 Client B -> key-B-v1, key-B-v2
 Client C -> key-C-v1, key-C-v2
 
-keyId -> trusted clientRef/tenantRef/scopes từ registry
+keyId -> trusted clientRef/tenantRef/scopes from registry
 ```
 
-Điều này giúp rotate/revoke độc lập theo client và giới hạn blast radius. **Key ID không phải bí mật** và bản thân nó không chứng minh client đã được xác thực.
+This enables independent per-client rotation/revocation and limits blast radius. **Key ID is not a secret** and alone does not prove an authenticated client.
 
-## 3. Dấu hiệu hệ thống đang mắc anti-pattern
+## 3. Signs a System Has This Anti-Pattern
 
-| Triệu chứng | Vấn đề ẩn | Hậu quả |
+| Symptom | Hidden problem | Consequence |
 | --- | --- | --- |
-| Một biến cấu hình `hmac.shared-secret` cho toàn API | Không có key ID/owner/version | Khó revoke từng client và rotate song song |
-| Key hardcode hoặc commit vào Git | Bí mật phơi lộ dài hạn | Không thể giả định key chưa bị sao chép |
-| Mọi SDK dùng cùng shared secret | Không cô lập tenant/client | Lộ một client ảnh hưởng nhiều identity |
-| Không có `keyId` trong signed contract | Khó chọn key version | Bị cám dỗ “thử từng key” |
-| Không có `notBefore`/`acceptUntil` | Không có lịch hiệu lực/cutoff | Key cũ được chấp nhận vô hạn |
-| Rotate bằng sửa secret rồi restart tất cả nodes | Không có overlap/rollout | 401 hàng loạt khi deploy lệch |
-| Khi 401, verifier thử tất cả secrets cũ | Fallback không có policy | Key đã cấm vẫn có thể hoạt động |
-| Registry cache ACTIVE mãi mãi | Thiếu revocation freshness | Revoke ở DB không đến data plane |
-| Không biết key nào còn traffic | Thiếu metrics/audit | Không dám tắt key cũ |
-| Thu hồi key xóa luôn nonce store | Trộn credential lifecycle và replay | Có thể tạo cửa sổ replay |
-| Bỏ kiểm HMAC ở gateway khi migrate | “Fix downtime” bằng fail-open | Request mất bảo vệ |
+| Single `hmac.shared-secret` config variable for entire API | No key ID/owner/version | Cannot revoke per client or rotate concurrently |
+| Keys hard-coded or committed to Git | Long-term secret exposure | Cannot assume key was never copied |
+| All SDKs use same shared secret | No tenant/client isolation | One client leak compromises multiple identities |
+| No `keyId` in signed contract | Difficult to pick key version | Temptation to "try each key" |
+| No `notBefore`/`acceptUntil` | No validity schedule/cutoff | Old keys accepted indefinitely |
+| Rotating by editing secret and restarting all nodes | No overlap/rollout | Mass 401s during staggered deploys |
+| On 401, verifier tries all historical secrets | Policy-less fallback | Banned keys can keep working |
+| Registry caches `ACTIVE` forever | Missing revocation freshness | DB revocation never reaches data plane |
+| Unknown which keys still carry traffic | Missing metrics/audits | Fear of disabling old keys |
+| Revoking a key wipes the nonce store | Conflates credential lifecycle and replay | Can open a replay window |
+| Disabling HMAC checks at gateway during migration | "Fixing downtime" by failing open | Requests lose protection |
 
-Một câu hỏi kiểm tra năng lực vận hành: **“Nếu phải vô hiệu hóa shared secret của client A ngay hôm nay, làm thế nào để mọi gateway/verifier ngừng accept và chứng minh điều đó?”** Nếu câu trả lời là “sửa biến cấu hình, redeploy rồi hy vọng”, hệ thống cần cải tạo.
+An operational litmus test: **"If we must invalidate client A's shared secret today, how do we make every gateway/verifier stop accepting it and prove it?"** If the answer is "edit an env var, redeploy, and hope," the system needs refactoring.
 
-### 3.1. Ví dụ thiết kế sai: một secret bất biến
+### 3.1. Flawed Design Example: An Immutable Secret
 
 ```java
-// Anti-pattern: minh họa rủi ro, KHÔNG dùng trong production.
+// Anti-pattern: illustrates the risk, DO NOT use in production.
 final class BadHmacVerifier {
-    // Chỉ nhận một key global từ config khi khởi tạo;
-    // không có registry, version, owner hoặc cutoff.
+    // Takes only a single global key from config at startup;
+    // no registry, version, owner, or cutoff.
     private final byte[] sharedSecret;
 
     BadHmacVerifier(byte[] globalKeyFromConfiguration) {
@@ -132,30 +132,30 @@ final class BadHmacVerifier {
 }
 ```
 
-Đoạn code chỉ mô tả ý tưởng anti-pattern, không phải lớp Java compile độc lập. Nó không có key ID, client owner, key lifecycle, route scope, freshness, nonce hoặc policy revision. Không thể rotate có kiểm soát hay phân biệt credential các clients. Bổ sung timestamp/nonce **không khắc phục việc thiếu vòng đời secret**.
+This snippet illustrates the anti-pattern concept, not a standalone compiling Java class. It has no key ID, client owner, key lifecycle, route scope, freshness, nonce, or policy revision. Controlled rotation and distinguishing client credentials are impossible. Adding timestamp/nonce **does not fix the lack of a secret lifecycle**.
 
-## 4. Phân biệt rotate, revoke, disable client và đổi thuật toán
+## 4. Distinguishing Rotate, Revoke, Disable Client, and Algorithm Change
 
-| Hành động | Đối tượng | Kết quả |
+| Action | Target | Outcome |
 | --- | --- | --- |
-| **Rotate key** | Key versions cùng một client/key family | Key mới dần được dùng; key cũ chỉ còn accept trong overlap có hạn |
-| **Revoke key** | Một key version | Key đó bị từ chối, kể cả MAC đúng |
-| **Suspend/disable client** | Toàn bộ client identity | Mọi key versions bị chặn theo client-level policy |
-| **Change grants** | Authority/tenant/resource permission | Client còn authenticate nhưng có thể nhận 403 |
-| **Algorithm migration** | HMAC-SHA256 → HMAC-SHA512 hoặc format khác | Thay primitive/contract có allowlist; không tự rotate secret |
-| **Canonicalization migration** | Bytes được ký, header set, query normalization | Cần versioning/golden vectors; không đồng nghĩa thay key |
-| **Secret re-issuance** | Cấp key mới khi nghi compromise | Cần thu hồi key cũ và đánh giá nơi lưu secret |
+| **Rotate key** | Key versions of one client/key family | New key gradually takes traffic; old key stays accepted only during bounded overlap |
+| **Revoke key** | One key version | That key is rejected, even with a valid MAC |
+| **Suspend/disable client** | Entire client identity | All key versions blocked by client-level policy |
+| **Change grants** | Authority/tenant/resource permissions | Client still authenticates yet may receive 403 |
+| **Algorithm migration** | HMAC-SHA256 → HMAC-SHA512 or new format | Changes primitive/contract with allowlist; does not automatically rotate secrets |
+| **Canonicalization migration** | Signed bytes, header set, query normalization | Needs versioning/golden vectors; not synonymous with key replacement |
+| **Secret re-issuance** | Issuing a new key upon suspected compromise | Requires revoking old key and auditing secret storage |
 
-**Rotate key không thay thế client-level revocation** khi cả identity/môi trường giữ secret đã bị chiếm quyền. Ngược lại, disable client không phải cách thông thường để thay secret định kỳ nếu cần giữ dịch vụ liên tục.
+**Key rotation does not replace client-level revocation** when the entire identity/host holding secrets has been compromised. Conversely, disabling a client is not the normal way to perform routine secret rotation when continuous service is needed.
 
-### 4.1. Key ký request và key được phép xác minh
+### 4.1. Signing Key vs. Verification Keys
 
-- **Preferred signing key:** Key client SDK chọn ký request mới.
-- **Accepted verification keys:** Key server còn cho phép trong migration, có state/time rõ ràng.
+- **Preferred signing key:** The key the client SDK chooses to sign new requests.
+- **Accepted verification keys:** Keys the server still accepts during migration, with explicit state/time bounds.
 
-Tại một thời điểm có thể có **một signing key ưu tiên** và **hai keys được verifier chấp nhận**. Điều đó hợp lệ nếu overlap **có thời hạn**, không phải lý do giữ hai key ACTIVE vĩnh viễn.
+At a given moment there can be **one preferred signing key** and **two verifier-accepted keys**. That is valid when overlap is **time-bounded**, never an excuse to keep two keys `ACTIVE` forever.
 
-## 5. Key lifecycle đúng: trạng thái và bất biến
+## 5. Proper Key Lifecycle: States and Invariants
 
 ```mermaid
 stateDiagram-v2
@@ -169,33 +169,33 @@ stateDiagram-v2
     REVOKED --> [*]: Metadata retained; material retired by policy
 ```
 
-| State | Ký request mới? | Verifier accept? | Ý nghĩa |
+| State | Sign new requests? | Verifier accepts? | Meaning |
 | --- | --- | --- | --- |
-| `STAGED` | Chưa | **Không** | Tạo/phân phối trước activation |
-| `ACTIVE` | **Có**, nếu preferred | **Có** khi key, client, scope, signature, freshness, nonce hợp lệ | Key hoạt động |
-| `RETIRING` | **Không nên** sau cutover | **Có điều kiện** trước `acceptUntil` | Overlap có hạn |
-| `REVOKED` | **Không** | **Không**, kể cả MAC đúng | Key bị thu hồi |
+| `STAGED` | Not yet | **No** | Generated/distributed prior to activation |
+| `ACTIVE` | **Yes**, if preferred | **Yes**, when key, client, scope, signature, freshness, and nonce pass | Live key |
+| `RETIRING` | **Should not** post-cutover | **Conditionally** before `acceptUntil` | Bounded overlap |
+| `REVOKED` | **No** | **No**, even with valid MAC | Revoked key |
 
-`RETIRING` không phải `REVOKED`. Nếu verifier còn accept RETIRING, người biết secret cũ vẫn có thể **ký request mới** hợp lệ trong khoảng overlap. Vì vậy đây là **cửa sổ rủi ro có chủ đích**, cần ngắn, được giám sát và kết thúc đúng hạn.
+`RETIRING` is not `REVOKED`. While the verifier still accepts `RETIRING`, anyone holding the old secret can still **sign valid new requests** during the overlap. Thus, overlap is an **intentional risk window** that must stay short, monitored, and strictly terminated on schedule.
 
-### 5.1. Bất biến
+### 5.1. Invariants
 
-1. Một key ID gắn với **đúng một key version/owner** trong namespace đã định; không âm thầm trỏ tới secret mới.
-2. Key ID, algorithm và protocol version được ràng buộc vào **canonical bytes và/hoặc policy**, không fallback thử secrets khác khi MAC sai.
-3. Key `STAGED` hoặc `REVOKED` không tạo `Authentication` thành công.
-4. Key `RETIRING` không được accept sau `acceptUntil` dù timestamp được ký trước cutoff.
-5. Client `SUSPENDED`/`REVOKED` không authenticate bằng bất kỳ key nào.
-6. Key khác algorithm/route/tenant/scope được phép phải bị từ chối dù HMAC cryptographically đúng.
-7. Metadata revision/staleness có policy; registry/cache lỗi **không default ACTIVE**.
-8. Không tạo `Authentication` trước khi key, MAC, freshness, nonce và client state đạt policy.
+1. One key ID binds to **exactly one key version/owner** in its namespace; never silently repoint it to a new secret.
+2. Key ID, algorithm, and protocol version are bound in **canonical bytes and/or policy**; never fall back to trying other secrets on MAC failure.
+3. `STAGED` or `REVOKED` keys never produce a successful `Authentication`.
+4. `RETIRING` keys are never accepted at or after `acceptUntil`, even if the signed timestamp precedes cutoff.
+5. `SUSPENDED`/`REVOKED` clients cannot authenticate with any key.
+6. Keys outside permitted algorithms/routes/tenants/scopes must be rejected even when cryptographically valid.
+7. Metadata revision/staleness follows policy; registry/cache errors **never default to ACTIVE**.
+8. Never create `Authentication` before key, MAC, freshness, nonce, and client state all pass policy.
 
-### 5.2. Giữ metadata, hủy key material theo policy
+### 5.2. Retaining Metadata, Retiring Key Material per Policy
 
-Key `REVOKED` không nhất thiết cần giữ raw secret vô thời hạn. Tuy nhiên nên giữ metadata/audit về owner, activation, cutoff, revocation và policy revision theo retention để giải thích lịch sử. Hủy key bytes phải phối hợp secret manager, backups, incident forensics và compliance; không xóa audit trail chỉ vì key đã revoke.
+`REVOKED` keys do not necessarily need raw secrets kept indefinitely. However, retain metadata/audits covering owner, activation, cutoff, revocation, and policy revision per retention policy to explain history. Destroying key bytes must coordinate across secret managers, backups, incident forensics, and compliance; never delete audit trails simply because a key was revoked.
 
-## 6. Key ID và canonical request: không để rotation tạo đường fallback
+## 6. Key ID and Canonical Request: Preventing Rotation from Creating Fallback Paths
 
-### 6.1. HTTP signing contract minh họa
+### 6.1. Illustrative HTTP Signing Contract
 
 ```http
 POST /internal/orders?tenant=t1 HTTP/1.1
@@ -208,7 +208,7 @@ X-Hmac-Signature: <hex-hmac-sha256>
 {"orderId":"ORD-1001","amount":100}
 ```
 
-Canonical representation của **giao thức ví dụ**:
+Canonical representation for this **example protocol**:
 
 ```text
 HMAC-V1
@@ -221,14 +221,14 @@ x-hmac-timestamp:2026-11-28T08:00:00Z
 <sha256-raw-body-hex>
 ```
 
-`<sha256-raw-body-hex>` là placeholder, **chưa phải known signature vector**. Khi đưa vào test cần cố định raw body bytes, digest, nối LF/CRLF và output MAC bằng oracle độc lập.
+`<sha256-raw-body-hex>` is a placeholder, **not a known signature vector**. When writing tests, lock down raw body bytes, digest, LF/CRLF joining, and expected MAC via an independent oracle.
 
-Ở contract này, `X-Hmac-Key-Id` nằm trong signed bytes. Thay key ID nhưng giữ signature làm MAC mismatch; registry chọn secret/owner theo ID đã gửi và sau đó xác minh signature.
+In this contract, `X-Hmac-Key-Id` sits inside the signed bytes. Swapping the key ID while keeping the signature triggers a MAC mismatch; the registry selects the secret/owner for the sent ID and then verifies the signature.
 
-### 6.2. Sai: fallback thử mọi key
+### 6.2. Wrong: Falling Back to Trying Every Key
 
 ```java
-// Anti-pattern: kéo dài hiệu lực key cũ, bỏ key-id policy.
+// Anti-pattern: extends old-key lifetime, bypasses key-id policy.
 for (SecretKey key : allHistoricKeysForClient) {
     if (signatureMatches(key, canonicalBytes, suppliedSignature)) {
         return authenticatedClient;
@@ -236,9 +236,9 @@ for (SecretKey key : allHistoricKeysForClient) {
 }
 ```
 
-Hậu quả: khó đảm bảo key REVOKED thực sự bị loại, có thể accept thuật toán/scope không được phép, tăng chi phí và timing differences, key ID không còn binding rõ, khó audit request đã dùng key version nào.
+Consequences: hard to guarantee `REVOKED` keys are blocked, risks accepting disallowed algorithms/scopes, increases compute and timing differences, blurs key ID binding, and hinders auditing which key version authenticated a request.
 
-Thiết kế đúng:
+Correct design:
 
 ```text
 parse single keyId + strict format
@@ -252,13 +252,13 @@ parse single keyId + strict format
   → authorization separately
 ```
 
-Không dựa **chỉ** vào key ID để nhận diện client: key ID là **untrusted selector** trước MAC verification. Không dùng raw `X-Role`/`X-Tenant` do client tự gửi để cấp authorities dù các header đó được ký; quyền phải lấy từ policy server.
+Never rely **solely** on key ID to identify a client: key ID is an **untrusted selector** prior to MAC verification. Never use client-sent `X-Role`/`X-Tenant` headers to grant authorities even when signed; permissions come from the policy server.
 
-### 6.3. Duplicate key ID và parser differential
+### 6.3. Duplicate Key IDs and Parser Differentials
 
-`X-Hmac-Key-Id`, `X-Hmac-Timestamp`, `X-Hmac-Nonce` và `X-Hmac-Signature` nên có **single-value contract**. Hai occurrences hoặc giá trị `key-a,key-b` ngoài contract có thể bị gateway/backend diễn giải khác nhau. Reject request mơ hồ; không tin `getHeader(...)` trả một chuỗi là bằng chứng không có duplicate khi proxy có thể gộp header.
+`X-Hmac-Key-Id`, `X-Hmac-Timestamp`, `X-Hmac-Nonce`, and `X-Hmac-Signature` should enforce a **single-value contract**. Two occurrences or comma-joined `key-a,key-b` off-contract can be interpreted differently by gateways vs. backends. Reject ambiguous requests; never assume `getHeader(...)` returning one string proves no duplicates exist if proxies merge headers.
 
-## 7. Planned rotation không gián đoạn
+## 7. Zero-Downtime Planned Rotation
 
 ```mermaid
 sequenceDiagram
@@ -266,123 +266,123 @@ sequenceDiagram
     participant R as Key registry
     participant C as Client SDK
     participant V as Gateway/Verifier cluster
-    O->>R: Tạo K2 STAGED, owner/scope/version
-    R-->>C: Phân phối K2 qua kênh an toàn
+    O->>R: Create K2 STAGED, owner/scope/version
+    R-->>C: Deliver K2 via secure channel
     O->>R: K2 ACTIVE, K1 RETIRING, revision N
     R-->>V: Propagate revision N, invalidate cache
-    C->>C: Chọn K2 làm preferred signing key
+    C->>C: Select K2 as preferred signing key
     C->>V: Signed request keyId=K2
-    V-->>C: Authn PASS nếu HMAC/freshness/nonce đúng
-    Note over O,V: Giới hạn overlap K1, monitor residual use
-    O->>R: K1 REVOKED tại acceptUntil
+    V-->>C: Authn PASS if HMAC/freshness/nonce valid
+    Note over O,V: Bounded K1 overlap, monitor residual use
+    O->>R: K1 REVOKED at acceptUntil
     R-->>V: Propagate revoke + verify applied
     C->>V: Signed request keyId=K1
     V-->>C: Authentication rejected
 ```
 
-### 7.1. Runbook chi tiết
+### 7.1. Detailed Runbook
 
-1. **Inventory:** Xác định verified clientRef, key versions, SDK versions, routes/tenants, vùng triển khai, nơi giữ secret và owner.
-2. **Định nghĩa policy:** Approved rotation window, `notBefore`/`acceptUntil`, accepted algorithms, key IDs, nonce scope, revocation freshness SLO.
-3. **Sinh K2:** CSPRNG và secret manager; không dùng secret entropy thấp, không ghi raw key vào Git/ticket/log.
-4. **Đăng ký STAGED:** K2 có key ID và owner/scope bất biến; verifier vẫn từ chối chữ ký K2 trước activation.
-5. **Phân phối:** Client nhận K2 qua secret-delivery channel được kiểm soát; SDK chuyển preferred key được.
-6. **Chuẩn bị data plane:** Gateway/backend hiểu metadata/contract mới và áp policy revision tương ứng.
-7. **Activation:** K2 ACTIVE, K1 RETIRING trong transaction, audit và outbox.
-8. **Client cutover:** Client ký request mới bằng K2, nonce mới; kiểm HMAC, replay, principal, quyền và body end-to-end.
-9. **Theo dõi K1:** Accepted usage theo aggregate/opaque reference, tìm callers chưa migrate; không kéo dài overlap vô hạn.
-10. **Revoke K1:** Đúng cutoff, chặn mọi request K1 kể cả MAC đúng; không xóa nonce state client.
-11. **Xác minh:** Synthetic signed requests K1/K2 qua mọi gateway/region/verifier; so applied revision và side effects.
-12. **Đóng change:** Evidence, cleanup/retention và kế hoạch rotation tiếp theo.
+1. **Inventory:** Identify verified `clientRef`, key versions, SDK versions, routes/tenants, deployment regions, secret locations, and owners.
+2. **Define policy:** Approved rotation window, `notBefore`/`acceptUntil`, accepted algorithms, key IDs, nonce scope, revocation freshness SLO.
+3. **Generate K2:** CSPRNG and secret manager; never use low-entropy secrets or log raw keys in Git/tickets/logs.
+4. **Register STAGED:** K2 gets immutable key ID and owner/scope; verifiers still reject K2 signatures prior to activation.
+5. **Distribute:** Client receives K2 over a controlled secret-delivery channel; SDK can switch preferred key.
+6. **Prepare data plane:** Gateways/backends understand new metadata/contracts and apply corresponding policy revisions.
+7. **Activation:** Set K2 `ACTIVE` and K1 `RETIRING` transactionally, with audit and outbox.
+8. **Client cutover:** Client signs new requests with K2 and fresh nonces; verify HMAC, replay, principal, permissions, and body end-to-end.
+9. **Monitor K1:** Track accepted usage via aggregate/opaque references, locate unmigrated callers; never extend overlap indefinitely.
+10. **Revoke K1:** At cutoff, block all K1 requests even with valid MACs; do not wipe client nonce state.
+11. **Verify:** Run synthetic signed K1/K2 requests across all gateways/regions/verifiers; check applied revisions and side effects.
+12. **Close change:** Record evidence, cleanup/retention, and schedule next rotation.
 
-### 7.2. Overlap có giới hạn, không dùng timestamp để cứu key cũ
+### 7.2. Bounded Overlap, Never Rescuing Old Keys via Timestamp
 
-Một overlap cần cân bằng thời gian phân phối K2, rollout server/gateway, in-flight requests, timestamp freshness, clock skew và nguy cơ key cũ vẫn có thể ký request mới.
+An overlap balances K2 distribution time, server/gateway rollouts, in-flight requests, timestamp freshness, clock skew, and the risk that the old key can still sign new requests.
 
-Giả sử:
+Suppose:
 
 ```text
 fresh iff now-maxPast <= signedAt <= now+maxFuture
 K1 accepted iff now < K1.acceptUntil
 ```
 
-thì mọi request K1 bị chặn ngay khi `now >= acceptUntil`, **bất kể** `signedAt` còn fresh hay được ký trước cutoff. Nếu muốn request in-flight K1 có thời gian đến backend, chọn `acceptUntil` đủ dựa trên rollout/transport/freshness policy; nhưng **không thể phân biệt request thật đã ký trước và request do kẻ biết K1 backdate trong freshness window** chỉ từ signedAt. Compromised key cần emergency cutoff, không dựa overlap thông thường.
+then every K1 request is blocked as soon as `now >= acceptUntil`, **regardless** of whether `signedAt` is still fresh or signed before cutoff. To let in-flight K1 requests finish reaching the backend, size `acceptUntil` appropriately based on rollout/transport/freshness policy; however, **you cannot distinguish a genuine pre-cutoff signed request from one backdated within the freshness window by an attacker holding K1** using `signedAt` alone. Compromised keys need an emergency cutoff, not a normal overlap.
 
-### 7.3. Timeline tham khảo
+### 7.3. Reference Timeline
 
 ```text
-T0: K2 STAGED, chưa accept
-T1: K2 ACTIVE; K1 RETIRING; verifier có thể accept cả hai
-T2: Client A chuyển preferred signing key sang K2
-T3: Đánh giá residual K1 traffic và coverage của mọi client/region
-T4: K1 REVOKED; verifier phải áp policy revision mới
-T5: Chứng minh K1 reject trên mọi điểm verify, K2 vẫn PASS
+T0: K2 STAGED, not yet accepted
+T1: K2 ACTIVE; K1 RETIRING; verifier can accept both
+T2: Client A switches preferred signing key to K2
+T3: Assess residual K1 traffic and coverage across all clients/regions
+T4: K1 REVOKED; verifiers must enforce new policy revision
+T5: Prove K1 rejected at all verification points, K2 continues PASSING
 ```
 
-Không thấy K1 traffic một ngày chưa chắc mọi client đã migrate: offline jobs, sampling, traffic theo tuần/tháng hoặc region ít request có thể còn dùng K1. Chốt cutoff dựa trên inventory, ack, coverage, deadline và policy.
+Seeing zero K1 traffic for a single day does not guarantee every client migrated: offline jobs, sampled jobs, weekly/monthly batches, or low-traffic regions may still use K1. Base cutoff on inventory, acknowledgments, coverage, deadlines, and policy.
 
-## 8. Emergency rotation khi nghi secret lộ
+## 8. Emergency Rotation on Suspected Secret Compromise
 
-Planned overlap và emergency compromise **không được dùng chung runbook vô điều kiện**.
+Planned overlap and emergency compromise **must not unconditionally share the same runbook**.
 
-### 8.1. Dấu hiệu cần phản ứng khẩn
+### 8.1. Indicators Requiring Emergency Response
 
-- Secret xuất hiện trong kho source công khai, bug report hoặc artifact không được bảo vệ.
-- Máy/CI runner/secret store giữ K1 bị compromise.
-- Có HMAC requests hợp lệ từ route/client context bất thường.
-- Key được chia sẻ với người/đơn vị đã không còn quyền.
-- Client/tenant có hành vi gian lận, cần disable cả identity chứ không chỉ đổi một key.
+- Secret appears in a public repo, bug report, or unprotected artifact.
+- Machine, CI runner, or secret store holding K1 is compromised.
+- Valid HMAC requests originate from unusual routes/client contexts.
+- Key was shared with personnel/vendors who no longer hold authorization.
+- Client/tenant exhibits fraudulent behavior requiring disabling the whole identity rather than rotating one key.
 
-Nếu vẫn giữ K1 RETIRING để “tránh 401”, kẻ có K1 vẫn ký được request mới trong overlap. Cần quyết định theo threat model; có thể phải **revoke K1 ngay**, tạm chặn endpoint, giảm chức năng hoặc suspend cả client, chấp nhận tác động availability có kiểm soát.
+Keeping K1 `RETIRING` to "avoid 401s" lets anyone holding K1 keep signing fresh valid requests during the overlap. Decide per threat model; you may need to **revoke K1 immediately**, temporarily block endpoints, degrade features, or suspend the entire client, accepting controlled availability impact.
 
-### 8.2. Runbook khẩn
+### 8.2. Emergency Runbook
 
 ```mermaid
 flowchart TD
-    A["Dấu hiệu K1 lộ/compromise"] --> B["Xác minh key owner, scopes, severity"]
-    B --> C{"Chỉ K1 hay cả client identity compromise?"}
-    C -- "Chỉ key" --> D["Emergency revoke K1"]
-    C -- "Client identity" --> E["Suspend/revoke toàn client"]
+    A["Signal of K1 leak/compromise"] --> B["Verify key owner, scopes, severity"]
+    B --> C{"Only K1 or full client identity compromised?"}
+    C -- "Key only" --> D["Emergency revoke K1"]
+    C -- "Client identity" --> E["Suspend/revoke entire client"]
     D --> F["Commit revision + audit/outbox"]
     E --> F
     F --> G["Propagate + barrier/fail closed"]
-    G --> H["Test mọi gateway/verifier/region"]
-    H --> I{"Old credential còn accept?"}
-    I -- "Có/không rõ" --> J["Cô lập node/route, escalation"]
+    G --> H["Test all gateways/verifiers/regions"]
+    H --> I{"Old credential still accepted?"}
+    I -- "Yes/uncertain" --> J["Isolate node/route, escalate"]
     J --> H
-    I -- "Không" --> K["Cấp K2/identity mới sau điều tra"]
+    I -- "No" --> K["Issue new K2/identity post-investigation"]
     K --> L["Forensics, business impact, regression"]
 ```
 
-1. **Triage:** Xác định key ID, verified clientRef, scopes và incident window, không suy identity từ header chưa xác thực.
-2. **Contain:** Revoke ở source of truth, áp controls ở gateway/route khi propagation chưa đạt.
-3. **Propagate:** Refresh/invalidate cache, kiểm applied revision mọi điểm accept; node stale phải fail closed hoặc bị loại traffic.
-4. **Verify:** Dùng test-only signed requests K1 trên điểm verify được cấp phép; assert không tạo Authentication/side effects.
-5. **Recover:** Phát key mới khi nơi giữ key/identity đã được đánh giá an toàn; sửa nguyên nhân lộ.
-6. **Investigate:** Đối soát audit, replay attempts và giao dịch; đánh giá in-flight jobs/compensation.
-7. **Close:** Approval/break-glass audit, regression tests và alert.
+1. **Triage:** Identify key ID, verified `clientRef`, scopes, and incident window—never infer identity from unauthenticated headers.
+2. **Contain:** Revoke at source of truth, enforce gateway/route controls while propagation settles.
+3. **Propagate:** Refresh/invalidate caches, check applied revisions at all acceptance points; stale nodes must fail closed or be drained of traffic.
+4. **Verify:** Send test-only K1-signed requests against authorized verification points; assert zero `Authentication` creation and zero side effects.
+5. **Recover:** Issue new keys once credential storage/identity is deemed safe; fix the leak root cause.
+6. **Investigate:** Reconcile audits, replay attempts, and transactions; assess in-flight jobs/compensation.
+7. **Close:** Record approvals/break-glass audits, regression tests, and alerts.
 
-### 8.3. Rotation không rollback giao dịch đã thực thi
+### 8.3. Rotation Does Not Roll Back Executed Transactions
 
-Một signed request K1 đã được accept trước revoke có thể đã enqueue job hoặc commit transaction. Revoke sau đó **không xóa nghiệp vụ**. Nếu cần đảm bảo không commit sau revoke, phải có **credential epoch fencing** hoặc recheck client/key state ở điểm commit/job execution. Security filter một lần không tự có bảo đảm này.
+A K1-signed request accepted prior to revocation may have already enqueued a job or committed a transaction. Subsequent revocation **does not erase business effects**. If you must guarantee zero commits post-revocation, enforce **credential epoch fencing** or re-check client/key state at commit/job-execution time. A one-shot security filter alone does not provide this guarantee.
 
-## 9. Registry, secret store và propagation
+## 9. Registry, Secret Store, and Propagation
 
-### 9.1. Key metadata tối thiểu
+### 9.1. Minimum Key Metadata
 
 ```text
 HmacKeyVersion:
-  keyId                unique trong namespace
-  clientRef            owner bất biến
-  tenantRef            nếu policy có tenant
-  secretReference      secret manager; không log raw secret
+  keyId                unique within namespace
+  clientRef            immutable owner
+  tenantRef            if policy is tenant-scoped
+  secretReference      secret manager ref; never log raw secret
   lifecycleState       STAGED | ACTIVE | RETIRING | REVOKED
   notBefore            trusted instant
-  acceptUntil          trusted instant / null theo state
+  acceptUntil          trusted instant / null per state
   allowedAlgorithms    allowlist
   allowedProtocols     canonicalization versions
   allowedRoutes        scopes
-  keyPolicyRevision    revision tăng đơn điệu
+  keyPolicyRevision    monotonically increasing revision
   createdAt / activatedAt / revokedAt
   revokeReasonCode
 
@@ -390,12 +390,12 @@ Client:
   clientRef
   state                ACTIVE | SUSPENDED | REVOKED
   clientPolicyRevision
-  credentialEpoch      nếu cần fencing
+  credentialEpoch      if fencing is required
 ```
 
-Key ACTIVE chưa chắc được accept: client có thể revoke, route/algorithm bị cấm, timestamp/nonce fail. Không tạo một `isValid` flag mơ hồ thay cho policy đầy đủ.
+An `ACTIVE` key is not automatically accepted: the client may be revoked, route/algorithm forbidden, or timestamp/nonce invalid. Never create an ambiguous `isValid` boolean replacing full policy checks.
 
-### 9.2. State transition và audit nguyên tử
+### 9.2. Atomic State Transitions and Auditing
 
 ```text
 BEGIN TRANSACTION
@@ -408,39 +408,39 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Cần idempotency key cho command, optimistic lock/CAS hoặc database constraints để tránh hai operators kích hoạt key xung đột. Publisher có thể gửi event at-least-once; consumer cần deduplicate theo event ID/revision. Không publish message trước DB commit rồi nghĩ hai việc luôn nhất quán.
+Use command idempotency keys, optimistic locking/CAS, or database constraints to prevent two operators from activating conflicting keys simultaneously. Publishers can deliver events at-least-once; consumers must deduplicate by event ID/revision. Never publish messages before DB commit and assume both stay consistent.
 
-### 9.3. Stale cache, event reorder và refresh race
+### 9.3. Stale Caches, Event Reordering, and Refresh Races
 
 ```text
-T1: Verifier load K1 ACTIVE revision=20
-T2: Registry commit K1 REVOKED revision=21
-T3: Verifier nhận invalidate rev=21
-T4: Load T1 hoàn thành, ghi lại ACTIVE rev=20 vào cache
-T5: Request mới dùng stale ACTIVE rev=20
+T1: Verifier loads K1 ACTIVE revision=20
+T2: Registry commits K1 REVOKED revision=21
+T3: Verifier receives invalidate rev=21
+T4: Load from T1 finishes, writes stale ACTIVE rev=20 into cache
+T5: New request uses stale ACTIVE rev=20
 ```
 
-`cache.invalidate(keyId)` ở T3 chưa đủ. Cần watermark `highestSeenRevision`, không dùng snapshot thấp hơn; atomic cache replace, bounded freshness, event dedup/order và policy barrier hoặc authoritative revocation check khi yêu cầu cao.
+`cache.invalidate(keyId)` at T3 is insufficient. Maintain a `highestSeenRevision` watermark so older snapshots never overwrite newer ones; use atomic cache replacement, bounded freshness, event deduplication/ordering, and policy barriers or authoritative revocation checks where strictness demands.
 
-**Watermark local không phát hiện revision chưa từng được node nhận.** Pub/sub hoặc TTL không tự đảm bảo revoke tức thời. Với registry/event outage, quy định staleness budget rõ; quá hạn phải fail closed.
+**Local watermarks cannot detect revisions a node has never received.** Pub/sub or TTLs do not automatically ensure instantaneous revocation. On registry/event outages, define an explicit staleness budget; past the budget, fail closed.
 
-### 9.4. Secret delivery khác metadata broadcast
+### 9.4. Secret Delivery Differs from Metadata Broadcast
 
-Metadata key ID/state/revision có thể được phân phối tới nhiều verifiers; **shared secret bytes** cần đường riêng:
+Key ID/state/revision metadata can be distributed to many verifiers; **shared secret bytes** require a separate path:
 
-- Secret manager/HSM/kênh delivery đã xác thực, mã hóa, phân quyền.
-- Phân phối đúng client identity và verifier được phép.
-- Không gửi secret qua event bus/audit/log/metrics.
-- Không commit K2 vào config source/ticket.
-- Xác nhận client nhận được key mà không bắt client gửi lại secret qua kênh không an toàn.
+- Authenticated, encrypted, permission-scoped secret manager/HSM/delivery channel.
+- Delivered strictly to the rightful client identity and authorized verifiers.
+- Never transmit secrets via event buses/audits/logs/metrics.
+- Never commit K2 into config repos/tickets.
+- Confirm client receipt without forcing clients to echo the secret back over insecure channels.
 
-Nếu dùng remote MAC service/HSM thay vì đưa key vào app memory, phải test latency/failure semantics và không tạo bypass khi dịch vụ unavailable.
+If using a remote MAC service/HSM instead of loading keys into app memory, test latency/failure semantics and avoid creating bypasses when the service is unavailable.
 
-## 10. Java: kiểm key state theo đồng hồ tin cậy
+## 10. Java: Enforcing Key State Against a Trusted Clock
 
-### 10.1. Model immutable cho policy và unit test
+### 10.1. Immutable Models for Policy and Unit Testing
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.time.Instant;
@@ -472,9 +472,9 @@ record HmacClientMetadata(
 ) {}
 ```
 
-Các records chỉ chứa **metadata**, không chứa key material. Secret được lấy từ **secret provider** bằng trusted key reference khi policy cho phép. `keyId` do request gửi là candidate selector, không phải danh tính đã xác thực.
+These records contain **metadata only**, no key material. Secrets are retrieved from a **secret provider** via trusted key references when policy permits. Request-supplied `keyId` is a candidate selector, not an authenticated identity.
 
-### 10.2. Key acceptance policy không chỉ hỏi “MAC đúng chưa?”
+### 10.2. Key Acceptance Policy Does More Than Ask "Does MAC Match?"
 
 ```java
 import java.time.Clock;
@@ -513,7 +513,7 @@ final class HmacKeyAcceptancePolicy {
             throw invalidCredentials();
         }
 
-        // RETIRING phải có cutoff; ACTIVE có thể có expiry riêng.
+        // RETIRING must have a cutoff; ACTIVE may have a separate expiry.
         if (key.state() == KeyState.RETIRING &&
             key.acceptUntil() == null) {
             throw invalidCredentials();
@@ -532,7 +532,7 @@ final class HmacKeyAcceptancePolicy {
     }
 
     private BadCredentialsException invalidCredentials() {
-        // Public response không tiết lộ key tồn tại hay bị revoke.
+        // Public response never leaks whether key exists or is revoked.
         return new BadCredentialsException(
             "Invalid HMAC credentials"
         );
@@ -540,11 +540,11 @@ final class HmacKeyAcceptancePolicy {
 }
 ```
 
-**Điểm cần chú ý:** `now` là **server clock** được inject. Dù signed timestamp còn nằm trong freshness window, key `REVOKED` hoặc đã hết `acceptUntil` vẫn bị từ chối. `notBefore` được kiểm với thời điểm verify; nếu hợp đồng yêu cầu signedAt cũng không được trước activation, phải định nghĩa/test thêm rule đó **rõ ràng**.
+**Points to note:** `now` is an injected **server clock**. Even if the signed timestamp sits inside the freshness window, a `REVOKED` key or one past `acceptUntil` is rejected. `notBefore` is checked against verification time; if the contract also forbids `signedAt` before activation, define and test that rule **explicitly**.
 
-Trong production, repository phải cung cấp **snapshot đủ mới** theo revocation freshness guarantee. Code trên không tự phát hiện snapshot ACTIVE bị stale. Cần validate metadata, key-owner mapping, policy revision, client/tenant/route scopes, algorithm và canonicalization version. Cũng phải cân nhắc race khi key bị revoke ngay **giữa** lúc lấy snapshot và lúc tạo Authentication; mức bảo đảm mạnh hơn bounded staleness cần authoritative decision/barrier hoặc cơ chế fencing.
+In production, the repository must supply a **sufficiently fresh snapshot** per revocation freshness guarantees. This code alone does not detect a stale `ACTIVE` snapshot. You must still validate metadata, key-owner mappings, policy revisions, client/tenant/route scopes, algorithms, and canonicalization versions. Also consider races where a key is revoked **between** reading the snapshot and creating `Authentication`; guarantees stricter than bounded staleness require authoritative checks/barriers or fencing.
 
-### 10.3. JUnit 5: cả trước, đúng và sau cutoff
+### 10.3. JUnit 5: Before, At, and After Cutoff
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -648,40 +648,40 @@ class HmacKeyAcceptancePolicyTest {
 }
 ```
 
-Test chỉ chứng minh **policy class**. Nó chưa chứng minh HMAC primitive, key registry freshness, canonical builder, timestamp, nonce hoặc Spring Security filters; các tầng đó cần test riêng.
+These tests verify only **the policy class**. They do not verify HMAC primitives, key registry freshness, canonical builders, timestamps, nonces, or Spring Security filters; those layers require separate tests.
 
-## 11. Verifier HMAC phải chọn đúng một key version
+## 11. HMAC Verifier Must Select Exactly One Key Version
 
-### 11.1. Thứ tự kiểm tham chiếu
+### 11.1. Reference Verification Order
 
 ```mermaid
 flowchart TD
-    A["Request vào protected route"] --> B["Parse: single key ID, signature, timestamp, nonce"]
-    B --> C["Lookup đúng một key candidate"]
-    C --> D["Load trusted key/client policy đủ mới"]
-    D --> E{"Key ACTIVE/RETIRING còn hạn, client ACTIVE, scope phù hợp?"}
-    E -- "Không" --> X["Reject authn 401 theo contract"]
+    A["Request enters protected route"] --> B["Parse: single key ID, signature, timestamp, nonce"]
+    B --> C["Lookup exact single key candidate"]
+    C --> D["Load sufficiently fresh trusted key/client policy"]
+    D --> E{"Key ACTIVE/RETIRING unexpired, client ACTIVE, scope matches?"}
+    E -- "No" --> X["Reject authn 401 per contract"]
     E -- "Registry unavailable" --> Y["Fail closed 5xx / dependency error"]
-    E -- "Có" --> F["Canonical bytes + HMAC bằng secret key đó"]
-    F --> G{"MAC đúng, format/length đúng?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Signed timestamp freshness"]
+    E -- "Yes" --> F["Canonical bytes + HMAC with that key's secret"]
+    F --> G{"MAC valid, format/length valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Signed timestamp freshness"]
     H --> I{"Fresh?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Atomic reserve nonce theo verified client"]
+    I -- "No" --> X
+    I -- "Yes" --> J["Atomic reserve nonce by verified client"]
     J --> K{"Reserved?"}
     K -- "Replay" --> X
     K -- "Store error" --> Y
-    K -- "Có" --> L["Authentication từ trusted metadata"]
-    L --> M{"Authorization có quyền route/tenant/resource?"}
-    M -- "Không" --> N["403 Forbidden"]
-    M -- "Có" --> O["Business handler"]
+    K -- "Yes" --> L["Authentication from trusted metadata"]
+    L --> M{"Authorization grants route/tenant/resource?"}
+    M -- "No" --> N["403 Forbidden"]
+    M -- "Yes" --> O["Business handler"]
 ```
 
-### 11.2. Service pseudocode
+### 11.2. Service Pseudocode
 
 ```java
-// Các service/DTO là hợp đồng do dự án định nghĩa.
+// Services/DTOs are project-defined contracts.
 ParsedSignedRequest signed = parser.parseStrict(request);
 HmacKeyMetadata key = keyRegistry
     .resolveExactlyOneKey(signed.keyId());
@@ -712,40 +712,40 @@ nonceStore.reserveAtomicallyOrReject(
 return principalFactory.authenticationFromRegistry(client, key);
 ```
 
-Đây là **pseudocode**, không phải API Spring mặc định. Secret được lấy từ secret provider; key state được kiểm trước MAC có thể giảm chi phí với credential bị cấm nhưng không được tiết lộ trạng thái key qua public errors. Một số format checks có thể đặt sớm, nhưng **không được reserve nonce của client trước MAC hợp lệ** nếu việc đó cho phép một request giả mạo “chiếm” nonce của client thật.
+This is **pseudocode**, not a built-in Spring API. Secrets come from the secret provider; checking key state before MAC saves work on banned credentials while ensuring public errors never leak key state. Some format checks can run early, yet **never reserve a client's nonce before a valid MAC** if that lets forged requests consume a legitimate client's nonces.
 
-`MessageDigest.isEqual` dùng so MAC bytes thay cho vòng lặp tự viết dừng sớm; không làm toàn bộ verifier có thời gian cố định. Không log computed MAC, supplied signature hay secret.
+`MessageDigest.isEqual` compares MAC bytes instead of an early-exit custom loop; it does not make the entire verifier constant-time. Never log computed MACs, supplied signatures, or secrets.
 
-### 11.3. Race khi key bị revoke giữa các bước
+### 11.3. Race When a Key Is Revoked Mid-Flight
 
-Giả sử verifier đọc K1 ACTIVE ở T1, revoke commit ở T2 và tạo `Authentication` ở T3. Một lần đọc metadata tại T1 không tự đảm bảo “no new authn decision after T2”. Cần tuyên bố:
+Suppose the verifier reads K1 `ACTIVE` at T1, revocation commits at T2, and `Authentication` is created at T3. A single metadata read at T1 cannot guarantee "no new authn decision after T2." Explicitly declare your model:
 
-- **Bounded staleness:** Một số nodes có thể còn stale trong hạn cho phép; theo dõi và fail closed sau freshness budget.
-- **Strong revocation barrier:** Không cho node stale tiếp tục nhận traffic trước khi xác nhận revision mới; authoritative check/barrier/fencing tương ứng.
-- **No further business mutation:** Thêm fencing/check tại điểm commit hoặc job execution, không chỉ authn filter.
+- **Bounded staleness:** some nodes may remain stale within an allowed bound; monitor and fail closed past the freshness budget.
+- **Strong revocation barrier:** prevent stale nodes from serving traffic until confirming the new revision; use authoritative checks/barriers/fencing accordingly.
+- **No further business mutation:** enforce fencing/state re-checks at commit or job-execution time, not solely in the authn filter.
 
-Không tuyên bố “revoke tức thời” nếu chỉ có Redis pub/sub, local TTL hoặc event queue bất đồng bộ.
+Never claim "instant revocation" if relying solely on Redis pub/sub, local TTLs, or asynchronous event queues.
 
-## 12. Spring MVC và WebFlux: rotation không được bypass security chain
+## 12. Spring MVC and WebFlux: Rotation Must Not Bypass the Security Chain
 
-### 12.1. Spring MVC với custom authentication filter
+### 12.1. Spring MVC with Custom Authentication Filter
 
-Một `OncePerRequestFilter`/`AuthenticationFilter` có thể gọi HMAC service rồi đặt `Authentication` trong `SecurityContext`. Khi rotate phải kiểm:
+A `OncePerRequestFilter`/`AuthenticationFilter` can invoke the HMAC service and populate `Authentication` in `SecurityContext`. During rotation, verify:
 
-- `SecurityFilterChain` bảo vệ route/method kể cả khi request **thiếu signature**.
-- K2 ACTIVE đúng MAC tạo principal từ **trusted owner** của K2.
-- K1 RETIRING sau cutoff không tạo principal, controller không chạy.
-- Key ID unknown/REVOKED không fallback sang secret cũ.
-- Tạo context **riêng cho request**; không cache `Authentication` theo key ID.
-- HTTP authn errors được xử lý ở filter/entry point đúng chỗ, phân biệt 401, 403 và dependency 5xx.
-- Body đọc để hash phải được cung cấp lại cho handler theo raw bytes, có giới hạn kích thước.
+- `SecurityFilterChain` protects routes/methods even when requests **omit signatures**.
+- Valid-MAC `ACTIVE` K2 creates a principal from K2's **trusted owner**.
+- `RETIRING` K1 past cutoff creates no principal and the controller never runs.
+- Unknown/REVOKED key IDs never fall back to old secrets.
+- Context is built **per request**; never cache `Authentication` by key ID.
+- HTTP authn errors are handled properly at the filter/entry point, distinguishing 401, 403, and dependency 5xx.
+- Bodies read for hashing are replayed to handlers using exact raw bytes, within size bounds.
 
-Ví dụ test `MockMvc`, helper do test project triển khai:
+Example `MockMvc` test (helpers implemented by the test project):
 
 ```java
 @Test
 void oldKeyRejectedAfterCutoffNewKeyStillWorks() throws Exception {
-    // Clock test cố định ở sau thời điểm K1.acceptUntil.
+    // Test Clock fixed past K1.acceptUntil.
     SignedFixture oldSigned = fixtures.validSignedOrder(
         "client-a-key-v1", "nonce-old-001"
     );
@@ -764,26 +764,26 @@ void oldKeyRejectedAfterCutoffNewKeyStillWorks() throws Exception {
 }
 ```
 
-Đây là **contract-test fragment**, không compile độc lập: `fixtures`, `SignedFixture`, `toMockMvcRequest`, `orderRepository` và registry/clock test là các thành phần dự án tạo. Cần đảm bảo K1/K2 **đều có MAC đúng với test secrets riêng và nonce mới**; nếu fixture K1 vốn sai MAC, một 401 không chứng minh cutoff hoạt động. Nên assert thêm internal reason `KEY_NOT_ACCEPTED` bằng test hook redacted.
+This is a **contract-test fragment**, not standalone compiling code: `fixtures`, `SignedFixture`, `toMockMvcRequest`, `orderRepository`, and the test registry/clock are project-supplied. Ensure both K1 and K2 carry **valid MACs under their own test secrets and fresh nonces**; if the K1 fixture had a bad MAC, a 401 would not prove the cutoff works. Assert the internal reason `KEY_NOT_ACCEPTED` via a redacted test hook.
 
-### 12.2. Key rotation không phải authorization
+### 12.2. Key Rotation Is Not Authorization
 
-Client/key REVOKED phải fail **authentication**. Đừng tạo principal rồi mới dựa vào `hasAuthority` chặn một số routes: endpoint permitAll hoặc business API khác có thể vô tình chấp nhận principal bị revoke.
+A `REVOKED` client/key must fail **authentication**. Never build a principal and rely on `hasAuthority` to block routes: `permitAll` endpoints or other business APIs could accidentally accept the revoked principal.
 
-Ngược lại, client K2 hợp lệ nhưng thiếu `ORDER_CREATE` nhận **403 Forbidden**; đây là authorization denial, không phải lỗi rotation. Authorities lấy từ server policy, không từ `X-Role` client tự ký.
+Conversely, a valid K2 client lacking `ORDER_CREATE` receives **403 Forbidden**; that is an authorization denial, not a rotation error. Authorities come from server policy, not client-signed `X-Role` headers.
 
-### 12.3. WebFlux: không block và không cache principal theo key
+### 12.3. WebFlux: Never Block and Never Cache Principals by Key
 
-Trong WebFlux:
+In WebFlux:
 
-- `SecurityWebFilterChain` và `ReactiveSecurityContextHolder` mang security context; không dùng ThreadLocal `SecurityContextHolder` cho reactive principal.
-- Registry, secret provider, nonce reservation nên non-blocking hoặc được chuyển khỏi Netty event loop.
-- Không `block()` hoặc `subscribe()` để thử nhiều keys/algorithms.
-- `Flux<DataBuffer>` có thể chỉ đọc một lần; verifier đọc raw body phải buffer/replay có giới hạn và release đúng.
-- Không tạo Authentication trước khi key state, MAC, freshness và nonce đều pass.
+- `SecurityWebFilterChain` and `ReactiveSecurityContextHolder` carry security context; never use `ThreadLocal` `SecurityContextHolder` for reactive principals.
+- Registry, secret provider, and nonce reservation should be non-blocking or offloaded off the Netty event loop.
+- Never call `block()` or `subscribe()` to try multiple keys/algorithms.
+- `Flux<DataBuffer>` can be read-once; verifiers reading raw bodies must buffer/replay with bounds and proper release.
+- Never create `Authentication` before key state, MAC, freshness, and nonce all pass.
 
 ```java
-// Pseudocode: helper là service reactive của ứng dụng.
+// Pseudocode: helpers are reactive application services.
 return reactiveKeyVerifier.resolveAndVerifySelectedKey(exchange)
     .flatMap(verified -> reactiveClientPolicy
         .requireActiveAndFresh(verified.trustedClientRef())
@@ -801,16 +801,16 @@ return reactiveKeyVerifier.resolveAndVerifySelectedKey(exchange)
     );
 ```
 
-`resolveAndVerifySelectedKey(...)` phải chọn **đúng một key version**, kiểm MAC với key đó. `reactiveReplayGuard` reserve nonce chỉ sau MAC hợp lệ. Code chỉ minh họa thứ tự; xử lý failure/cancel semantics phải theo app thực.
+`resolveAndVerifySelectedKey(...)` must choose **exactly one key version** and verify MAC with that key. `reactiveReplayGuard` reserves the nonce only after a valid MAC. The snippet only illustrates ordering; failure/cancellation handling must follow the real application's semantics.
 
-## 13. Gateway/proxy: rotate trong registry chưa đủ
+## 13. Gateway/Proxy: Rotating in the Registry Alone Is Not Enough
 
-### 13.1. Inventory mọi điểm verify
+### 13.1. Inventory Every Verification Point
 
 ```text
 Public client
    ↓
-API Gateway (verify HMAC hoặc forward)
+API Gateway (verifies HMAC or forwards)
    ↓
 Ingress/Reverse Proxy
    ↓
@@ -819,67 +819,67 @@ Spring MVC/WebFlux verifier
 Authorization + business
 ```
 
-Nếu **gateway verify HMAC** và backend tin identity assertion, phải rotate/revoke cả **gateway verification policy**. Backend cập nhật key registry không ngăn gateway vẫn dùng K1 stale cache rồi tạo `X-Verified-Client` được backend tin.
+If **the gateway verifies HMAC** and the backend trusts identity assertions, you must also rotate/revoke **the gateway verification policy**. Updating the backend key registry will not stop a gateway using a stale K1 cache from minting `X-Verified-Client` headers trusted by the backend.
 
-Nếu **backend verify**, gateway phải giữ method, path/query, signed headers và body representation theo contract. Không sửa mismatch bằng bỏ ký path/body hoặc thử secret cũ.
+If **the backend verifies**, the gateway must preserve method, path/query, signed headers, and body representation per contract. Never fix mismatches by omitting path/body from signatures or trying old secrets.
 
-### 13.2. HTTP/2 và rewrite
+### 13.2. HTTP/2 and Rewrites
 
-| Thay đổi | Rủi ro | Test |
+| Change | Risk | Test |
 | --- | --- | --- |
-| Rewrite `/public/orders` → `/internal/orders` | Client ký external path, backend nhìn internal path | Quy định signed target và trusted rewrite mapping |
-| HTTP/2 lowercase header names | Canonical names bị lệch | Normalize theo protocol contract |
-| Query sort/percent re-encode | Raw URI bytes khác | KAT/real proxy với duplicate params |
-| `Content-Type` thêm charset | Signed value đổi | Preserve hoặc normalize theo version |
-| Body decompress/JSON reserialize | Raw body digest đổi | Verify trước transform hoặc contract riêng |
-| Gateway cache key registry | Key REVOKED còn ACTIVE ở edge | Applied revision, cache freshness/barrier |
-| Dual verify edge+backend | Một nonce bị reserve hai lần | Một điểm consume nonce hoặc hop-specific contracts |
-| Caller gửi `X-Verified-Client` | Backend tin identity giả | Strip/overwrite, xác thực gateway bằng mTLS/policy |
+| Rewrite `/public/orders` → `/internal/orders` | Client signs external path, backend sees internal path | Specify signed target and trusted rewrite mapping |
+| HTTP/2 lowercase header names | Canonical names diverge | Normalize per protocol contract |
+| Query sorting/percent re-encoding | Raw URI bytes differ | KAT/real proxy with duplicate params |
+| `Content-Type` adds charset | Signed value changes | Preserve or normalize per version |
+| Body decompression/JSON re-serialization | Raw body digest changes | Verify before transform or use explicit contract |
+| Gateway caches key registry | `REVOKED` key remains `ACTIVE` at edge | Applied revision, cache freshness/barrier |
+| Dual verify edge+backend | Same nonce reserved twice | Single nonce-consumption point or hop-specific contracts |
+| Caller sends `X-Verified-Client` | Backend trusts forged identity | Strip/overwrite, authenticate gateway via mTLS/policy |
 
-HTTP/1.1 và HTTP/2 không cần giữ nguyên wire framing; điều cần nhất quán là **canonical representation** tại điểm verify.
+HTTP/1.1 and HTTP/2 need not share identical wire framing; what must stay consistent is the **canonical representation** at the verification point.
 
-### 13.3. “Key mới hoạt động ở một node” chưa phải hoàn tất
+### 13.3. "New Key Works on One Node" Is Not Completion
 
-Một rollout thành công cần xác minh:
+A successful rollout must verify:
 
-- Gateway A/B và backend region 1/2 đều biết K2 khi activation.
-- Sau revoke, **tất cả điểm authentication trong scope** đều từ chối K1.
-- Node stale/offline không tiếp tục nhận traffic ngoài guarantee, hoặc fail closed.
-- Direct-to-backend route không bypass gateway policy.
-- Telemetry báo **revision đã áp**, không chỉ revision được publish.
+- Gateways A/B and backends in regions 1/2 all know K2 at activation.
+- Post-revocation, **every authentication point in scope** rejects K1.
+- Stale/offline nodes stop serving outside guarantees or fail closed.
+- Direct-to-backend routes cannot bypass gateway policy.
+- Telemetry reports **applied revisions**, not merely published revisions.
 
-## 14. Anti-replay xuyên key versions và retry nghiệp vụ
+## 14. Anti-Replay Across Key Versions and Business Retries
 
-### 14.1. Nonce scope theo verified client
+### 14.1. Nonce Scope by Verified Client
 
 ```text
 Request 1: client A + key K1 + nonce N + MAC1
 Request 2: client A + key K2 + nonce N + MAC2
 ```
 
-Hai MAC khác nhau dù nonce trùng. Nếu nonce store dùng `(keyId,nonce)` nhưng threat model yêu cầu **một nonce cho mỗi client**, request thứ hai có thể được accept ngoài ý muốn.
+The two MACs differ despite the repeated nonce. If the nonce store scopes by `(keyId, nonce)` while the threat model requires **one nonce per client**, the second request may be accepted unintentionally.
 
-Với client-scoped policy:
+Under a client-scoped policy:
 
 ```text
 nonceKey = opaqueEncode(trustedClientRef, nonce)
 ```
 
-và atomic reserve-if-absent-with-expiry trong **shared consistency domain** cho mọi key versions/protocols/backend instances. Nếu chủ đích scope theo key/algorithm, phải giải thích rủi ro và có idempotency riêng, không để thay đổi xuất hiện vô tình do rotation.
+with atomic reserve-if-absent-with-expiry inside a **shared consistency domain** across all key versions/protocols/backend instances. If deliberately scoping per key/algorithm, justify the risk and maintain separate idempotency—never let scope changes happen accidentally due to rotation.
 
-### 14.2. Timestamp window và TTL
+### 14.2. Timestamp Window and TTL
 
-Giả sử:
+Suppose:
 
 \[
 \text{now}-\text{maxPast}\leq\text{signedAt}\leq\text{now}+\text{maxFuture}
 \]
 
-Một nonce được reserve khi signedAt gần biên tương lai có thể còn fresh trong **maxPast + maxFuture**. TTL phải bao phủ thời gian request còn được chấp nhận, cộng margin theo clock/transport policy. Record không được expire khi signed request vẫn fresh.
+A nonce reserved when `signedAt` is near the future edge can remain fresh for **maxPast + maxFuture**. TTL must cover the full time the request remains acceptable, plus a margin for clock/transport policy. Records must not expire while signed requests are still fresh.
 
-Rotation **không** được xóa nonce namespace cũ, tạo stores riêng theo K1/K2 trái policy, cho MAC sai reserve nonce, hoặc bỏ replay check vì backend đang hỗ trợ hai keys.
+Rotation **must never** clear old nonce namespaces, split stores across K1/K2 contrary to policy, let bad MACs reserve nonces, or skip replay checks because the backend currently accepts two keys.
 
-### 14.3. Gateway retry không phải lý do bỏ chống replay
+### 14.3. Gateway Retries Are No Reason to Drop Anti-Replay
 
 ```mermaid
 sequenceDiagram
@@ -892,73 +892,73 @@ sequenceDiagram
     S-->>V: CREATED
     V->>B: Business transaction
     B-->>V: Committed
-    Note over C,V: Response mất trong transit
-    C->>V: Retry nguyên signed POST, nonce N
+    Note over C,V: Response lost in transit
+    C->>V: Retry exact signed POST, nonce N
     V->>S: Reserve (client,N)
     S-->>V: ALREADY_EXISTS
     V-->>C: Replay rejected
 ```
 
-Đây là hành vi **đúng** của anti-replay. Nếu cần retry logical operation, client tạo request **mới** với timestamp/nonce/signature mới, mang `Idempotency-Key` được ràng buộc vào signing/policy; business idempotency đảm bảo không tạo side effect thứ hai.
+This is the **correct** anti-replay behavior. To retry a logical operation, the client builds a **new** request with a fresh timestamp/nonce/signature carrying an `Idempotency-Key` bound into signing/policy; business idempotency ensures zero second side effects.
 
-Không xóa nonce reservation sau 403/500 để “cho client thử lại”: credential request đã được sử dụng dù business outcome lỗi.
+Never delete nonce reservations after 403/500 to "let the client retry": the request credential was consumed regardless of business outcome.
 
-## 15. Failure semantics và rollback an toàn
+## 15. Failure Semantics and Safe Rollback
 
-### 15.1. Phân loại trước khi “cứu request”
+### 15.1. Classify Before "Rescuing Requests"
 
-| Tình huống | Authentication/Authorization | HTTP ví dụ |
+| Scenario | Authentication/Authorization | Example HTTP |
 | --- | --- | --- |
-| Key ID unknown | Authn fail | 401 |
-| K1 STAGED hoặc REVOKED | Authn fail | 401 |
-| K1 RETIRING đã quá `acceptUntil` | Authn fail | 401 |
-| Client REVOKED dù K2 ACTIVE | Authn fail | 401 |
-| K2 đúng nhưng MAC/canonical mismatch | Authn fail | 401 |
-| Timestamp hết hạn/nonce replay | Authn fail | 401 |
-| Registry/nonce store unavailable | Không đủ chứng cứ xác thực; fail closed | 503/5xx |
-| K2 đúng, authenticated, thiếu `ORDER_CREATE` | Authz denied | 403 |
-| K2 đúng, đủ quyền | Authn+authz success | Business response |
+| Unknown key ID | Authn fail | 401 |
+| K1 `STAGED` or `REVOKED` | Authn fail | 401 |
+| K1 `RETIRING` past `acceptUntil` | Authn fail | 401 |
+| Client `REVOKED` even if K2 `ACTIVE` | Authn fail | 401 |
+| Right K2 yet MAC/canonical mismatch | Authn fail | 401 |
+| Expired timestamp/nonce replay | Authn fail | 401 |
+| Registry/nonce store unavailable | Insufficient auth evidence; fail closed | 503/5xx |
+| Valid K2, authenticated, missing `ORDER_CREATE` | Authz denied | 403 |
+| Valid K2, authorized | Authn+authz success | Business response |
 
-Không cho SDK tự quay về K1 khi nhận 401 vì lỗi có thể do client REVOKED, nonce replay hoặc signature sai. Lựa chọn key phải theo **migration policy rõ ràng trước verification**, không “thử đến khi server nhận”.
+Never let SDKs fall back automatically to K1 on 401 because the failure may stem from client `REVOKED`, nonce replay, or bad signature. Key selection must follow an **explicit pre-verification migration policy**, never "try until the server accepts."
 
-### 15.2. Rollback code không được un-revoke
+### 15.2. Code Rollback Must Never Un-Revoke
 
-Giả sử K1 bị revoke vì compromise và K2 đã ACTIVE. Rollback backend code có thể làm build cũ **không hiểu K2**. Không “khôi phục dịch vụ” bằng bật lại K1 compromised:
+Suppose K1 was revoked due to compromise and K2 is `ACTIVE`. Rolling back backend code may leave the older build **unable to understand K2**. Never "restore service" by re-enabling compromised K1:
 
-- Deploy verifier hỗ trợ K2 **trước** khi client chuyển preferred signing key.
-- Bảo đảm rollback code vẫn hiểu policy/revocation mới hoặc chuẩn bị migration plan khác.
-- Nếu không thể phục vụ an toàn, fail closed/giảm chức năng có kiểm soát.
-- Audit mọi policy acceptance change và kiểm test security regressions.
+- Deploy verifiers supporting K2 **before** clients switch preferred signing keys.
+- Ensure rollback builds still honor new revocation/policies, or prepare an alternative migration plan.
+- If unable to serve safely, fail closed/degrade functionality in a controlled way.
+- Audit all policy acceptance changes and run security regression tests.
 
-Không coi tăng HTTP 200 sau khi bật K1 lại là thành công.
+Never treat rising HTTP 200s after re-enabling K1 as success.
 
-### 15.3. Public response không tiết lộ key state
+### 15.3. Public Responses Must Not Reveal Key State
 
-Caller không cần thấy “key này tồn tại nhưng đã revoke”, danh sách versions hoặc expected MAC. Response authn failure dùng thông điệp chung; internal telemetry được phân quyền lưu reason code `KEY_NOT_ACCEPTED`/`CLIENT_REVOKED` để điều tra.
+Callers do not need to see "this key exists yet is revoked," version lists, or expected MACs. Authn failure responses use generic messages; permission-scoped internal telemetry records reason codes like `KEY_NOT_ACCEPTED`/`CLIENT_REVOKED` for investigation.
 
-## 16. Monitoring: biết khi nào được tắt key cũ
+## 16. Monitoring: Knowing When It Is Safe to Shut Off the Old Key
 
-| Metric minh họa | Mục đích | Lưu ý nhãn |
+| Illustrative metric | Purpose | Label note |
 | --- | --- | --- |
-| `hmac_verification_total{key_state,outcome,reason}` | Accepted/rejected theo lifecycle | State/reason là enum |
-| `hmac_rotation_old_key_use_total{route_id,region}` | Residual K1 traffic | Không gắn raw key ID |
-| `hmac_key_policy_revision_applied{component,region}` | Node/gateway dùng revision nào | Revision đã áp |
-| `hmac_key_policy_refresh_age_seconds` | Tuổi metadata snapshot | Phát hiện stale |
-| `hmac_key_registry_errors_total` | Key lookup unavailable | Tách 5xx/fail closed |
-| `hmac_nonce_replay_total` | Replay trong overlap | Không log nonce |
-| `hmac_signature_invalid_total{route_id}` | Canonical/signature errors | So gateway/cutover |
-| `hmac_authz_denied_total{route_id}` | Authn pass nhưng không đủ quyền | Không gộp 401 |
-| `hmac_rotation_audit_outbox_lag_seconds` | Trễ audit/event propagation | Theo dõi evidence |
+| `hmac_verification_total{key_state,outcome,reason}` | Accepted/rejected by lifecycle | State/reason are enums |
+| `hmac_rotation_old_key_use_total{route_id,region}` | Residual K1 traffic | Never attach raw key ID |
+| `hmac_key_policy_revision_applied{component,region}` | Which revision node/gateway enforces | Applied revision |
+| `hmac_key_policy_refresh_age_seconds` | Metadata snapshot age | Detect staleness |
+| `hmac_key_registry_errors_total` | Key lookup unavailable | Separate 5xx/fail-closed |
+| `hmac_nonce_replay_total` | Replays during overlap | Never log nonces |
+| `hmac_signature_invalid_total{route_id}` | Canonical/signature errors | Compare gateway/cutover |
+| `hmac_authz_denied_total{route_id}` | Authn passes yet lacks permission | Never merge with 401 |
+| `hmac_rotation_audit_outbox_lag_seconds` | Audit/event propagation lag | Track evidence |
 
-Tên metrics là **ví dụ**, không phải mặc định của Micrometer. Không dùng raw key ID, client ID, nonce, signature, full URL/query hay request ID làm Prometheus labels cardinality cao. Audit storage có thể chứa opaque key reference với kiểm soát quyền và retention.
+Metric names are **examples**, not Micrometer defaults. Never put raw key IDs, client IDs, nonces, signatures, full URLs/queries, or request IDs into high-cardinality Prometheus labels. Audit storage may hold opaque key references under access controls and retention.
 
-### 16.1. Tín hiệu quan trọng
+### 16.1. Key Signals
 
-1. **K1 vẫn authentication success sau cutoff:** Lỗi bảo mật, kiểm stale gateway/verifier cache, direct-to-backend bypass.
-2. **K2 bị reject tăng sau rollout:** Kiểm key delivery, policy revision, proxy signed target, MAC format, timestamp/nonce, không vội kết luận crypto sai.
-3. **Không thấy K1 traffic nhưng coverage thấp:** Chưa đủ bằng chứng; kiểm offline/seasonal jobs, sampling và routing khác.
+1. **K1 still succeeds past cutoff:** security bug—inspect stale gateway/verifier caches and direct-to-backend bypasses.
+2. **K2 rejections spike post-rollout:** inspect key delivery, policy revisions, proxy signed target, MAC format, and timestamp/nonce rather than assuming crypto bugs.
+3. **Zero K1 traffic observed yet low coverage:** insufficient proof—check offline/seasonal jobs, sampling, and alternative routes.
 
-### 16.2. Audit event schema
+### 16.2. Audit Event Schema
 
 ```json
 {
@@ -977,11 +977,11 @@ Tên metrics là **ví dụ**, không phải mặc định của Micrometer. Kh�
 }
 ```
 
-Schema minh họa **không chứa** shared secret, key bytes, signature, nonce hoặc raw canonical request. Audit nên ghi cùng state transition qua transactional outbox/cơ chế đảm bảo tương ứng; consumer idempotent, revision ordering và retention.
+The illustrative schema **excludes** shared secrets, key bytes, signatures, nonces, and raw canonical requests. Audits should be recorded alongside state transitions via transactional outbox or equivalent guarantees, with idempotent consumers, revision ordering, and retention.
 
-## 17. Test thực tế phải chứng minh K1 bị chặn
+## 17. Practical Tests Must Prove K1 Is Blocked
 
-### 17.1. Test fixtures
+### 17.1. Test Fixtures
 
 ```text
 Client A (tenant A):
@@ -992,159 +992,159 @@ Client B (tenant B):
 
 2 backend verifier processes + 1 gateway
 shared atomic nonce store
-key registry có revision/caching
-Clock.fixed trong unit/integration
-test secrets và business fixtures giả
+key registry with revisions/caching
+Clock.fixed in unit/integration
+test secrets and dummy business fixtures
 ```
 
-**Cả K1 và K2 phải có chữ ký đúng** bằng test secrets riêng. Nếu K1 nhận 401 vì MAC sai hoặc timestamp quá hạn thì không chứng minh cutoff; phải xác nhận reason nội bộ hoặc spy/test hook đã redacted.
+**Both K1 and K2 must carry valid signatures** using their own test secrets. If K1 gets 401 due to a bad MAC or expired timestamp, cutoff is not proven; verify the internal reason via a redacted spy/test hook.
 
-### 17.2. Ma trận 32 tình huống kiểm thử
+### 17.2. 32-Scenario Test Matrix
 
-| ID | Ca thử | Kỳ vọng |
+| ID | Test case | Expected |
 | --- | --- | --- |
-| ROT-01 | K1 ACTIVE, signed request đúng | Authn PASS trước rotation |
-| ROT-02 | K2 STAGED, MAC đúng | Reject trước activation |
-| ROT-03 | K2 ACTIVE, MAC đúng, fresh, nonce mới | Authn PASS |
-| ROT-04 | K1 RETIRING, `now < acceptUntil` | PASS theo overlap policy |
-| ROT-05 | K1 RETIRING, `now = acceptUntil` | Reject đúng biên |
-| ROT-06 | K1 RETIRING, `now > acceptUntil` | Reject |
-| ROT-07 | K1 REVOKED, MAC đúng | Reject do key state |
-| ROT-08 | K2 ACTIVE nhưng client REVOKED | Reject do client state |
-| ROT-09 | K1 revoked nhưng thử legacy algorithm/contract | Reject, không downgrade |
-| ROT-10 | Key ID K2 nhưng ký bằng secret K1 | Reject MAC mismatch |
-| ROT-11 | Unknown key ID với MAC giả | Reject, không thử mọi secret |
-| ROT-12 | Duplicate `X-Hmac-Key-Id` | Reject ambiguity |
-| ROT-13 | Đổi signed method/path/query, giữ MAC | Reject theo canonical contract |
-| ROT-14 | Đổi raw JSON body, giữ MAC | Reject nếu ký raw body |
-| ROT-15 | Đổi signed timestamp/nonce, giữ MAC | Reject |
-| ROT-16 | K1 vừa revoke, verifier cache ACTIVE stale | Reject theo revocation guarantee/fail closed |
-| ROT-17 | Event revision N-1 đến sau N | Không ghi đè snapshot mới |
-| ROT-18 | Cache load ACTIVE hoàn tất sau invalidate REVOKED | Không accept snapshot cũ |
-| ROT-19 | Gateway tự verify K1 nhưng backend registry revoke | Không có đường accept K1 |
-| ROT-20 | Gateway rewrite signed URI/headers/body | Theo contract; không bỏ kiểm |
-| ROT-21 | Client A dùng cùng nonce N với K1 rồi K2 | Reject nonce trùng nếu client scope |
-| ROT-22 | Signed K2 request gửi lại hai lần | Lần hai bị chặn replay |
-| ROT-23 | Hai instances đồng thời reserve nonce N | Tối đa một lần thành công |
-| ROT-24 | Nonce store timeout | Fail closed, không tạo Authentication |
-| ROT-25 | Key registry/secret provider unavailable | Fail closed, không default secret |
-| ROT-26 | Key ACTIVE nhưng algorithm/route không được phép | Reject dù MAC đúng |
-| ROT-27 | Key ACTIVE, HMAC đúng, thiếu authority | **403** thay vì lỗi rotation |
-| ROT-28 | Signed POST K1 đã commit, gateway retry | Không nhân đôi side effect |
-| ROT-29 | Revoke K1 khi business job đang chạy | Theo in-flight/fencing guarantee |
-| ROT-30 | Client B vẫn ACTIVE sau rotate A | Không ảnh hưởng B |
-| ROT-31 | K1 REVOKED rồi rollback backend code | Không re-enable key cấm |
-| ROT-32 | Log/metrics có sentinel secret/signature | Không rò dữ liệu nhạy cảm |
+| ROT-01 | K1 `ACTIVE`, valid signed request | Authn PASSES pre-rotation |
+| ROT-02 | K2 `STAGED`, valid MAC | Rejected prior to activation |
+| ROT-03 | K2 `ACTIVE`, valid MAC, fresh, unused nonce | Authn PASSES |
+| ROT-04 | K1 `RETIRING`, `now < acceptUntil` | PASSES per overlap policy |
+| ROT-05 | K1 `RETIRING`, `now = acceptUntil` | Rejected right at boundary |
+| ROT-06 | K1 `RETIRING`, `now > acceptUntil` | Rejected |
+| ROT-07 | K1 `REVOKED`, valid MAC | Rejected due to key state |
+| ROT-08 | K2 `ACTIVE` yet client `REVOKED` | Rejected due to client state |
+| ROT-09 | K1 revoked yet legacy algorithm/contract tried | Rejected, no downgrade |
+| ROT-10 | Key ID K2 yet signed with secret K1 | Rejected MAC mismatch |
+| ROT-11 | Unknown key ID with dummy MAC | Rejected, does not try all secrets |
+| ROT-12 | Duplicate `X-Hmac-Key-Id` | Ambiguity rejected |
+| ROT-13 | Signed method/path/query altered, keeping MAC | Rejected per canonical contract |
+| ROT-14 | Raw JSON body altered, keeping MAC | Rejected when signing raw body |
+| ROT-15 | Signed timestamp/nonce altered, keeping MAC | Rejected |
+| ROT-16 | K1 just revoked, verifier cache holds stale `ACTIVE` | Rejected per revocation guarantee/fail closed |
+| ROT-17 | Event revision N-1 arrives after N | Does not overwrite newer snapshot |
+| ROT-18 | `ACTIVE` cache load finishes after `REVOKED` invalidation | Never accepts stale snapshot |
+| ROT-19 | Gateway self-verifies K1 yet backend registry revoked | No path accepts K1 |
+| ROT-20 | Gateway rewrites signed URI/headers/body | Follows contract; never skips checks |
+| ROT-21 | Client A uses same nonce N with K1 then K2 | Duplicate nonce rejected if client-scoped |
+| ROT-22 | Signed K2 request sent twice | Second call blocked as replay |
+| ROT-23 | Two instances concurrently reserve nonce N | At most one succeeds |
+| ROT-24 | Nonce store timeout | Fail closed, no `Authentication` created |
+| ROT-25 | Key registry/secret provider unavailable | Fail closed, no default secret |
+| ROT-26 | Key `ACTIVE` yet algorithm/route disallowed | Rejected despite valid MAC |
+| ROT-27 | Key `ACTIVE`, valid HMAC, missing authority | **403** instead of rotation error |
+| ROT-28 | Signed POST K1 committed, gateway retries | Zero duplicate side effects |
+| ROT-29 | K1 revoked while business job running | Follows in-flight/fencing guarantee |
+| ROT-30 | Client B remains `ACTIVE` after A rotates | B unaffected |
+| ROT-31 | K1 `REVOKED` then backend code rolled back | Never re-enables banned key |
+| ROT-32 | Logs/metrics with sentinel secret/signature | Zero sensitive data leaked |
 
-Để test multi-instance thật, chạy ít nhất **hai processes/containers với caches riêng**, cùng key registry/nonce store theo consistency contract. Hai objects cùng một in-memory map trong một JVM **không** chứng minh distributed revocation/replay.
+For genuine multi-instance testing, run at least **two processes/containers with separate caches** sharing the key registry/nonce store per consistency contract. Two objects sharing one in-memory map inside one JVM **do not** prove distributed revocation/replay.
 
-### 17.3. Test Spring MVC và WebFlux
+### 17.3. Spring MVC and WebFlux Tests
 
-Với `MockMvc` gắn `SecurityFilterChain` thật hoặc `WebTestClient` gắn `SecurityWebFilterChain` thật:
+With `MockMvc` wired to the real `SecurityFilterChain` or `WebTestClient` wired to the real `SecurityWebFilterChain`:
 
-1. Gửi K1 signed request hợp lệ trước T: PASS trong overlap.
-2. Freeze `Clock` tại T: K1 bị reject **dù MAC đúng**, nonce mới.
-3. Gửi K2 đúng sau T: PASS, verified principal/authorities từ registry.
-4. Client B hợp lệ vẫn hoạt động.
-5. K2 signed request tới tenant B resource khi client A không có quyền: **403/404** theo authz policy.
-6. Vary HTTP/1.1–HTTP/2, rewrite path, duplicate headers, raw body qua gateway test.
+1. Send valid K1-signed request before T: PASSES during overlap.
+2. Freeze `Clock` at T: K1 rejected **despite valid MAC** and fresh nonce.
+3. Send valid K2 after T: PASSES, verified principal/authorities from registry.
+4. Valid Client B continues working.
+5. K2-signed request targeting tenant B resource when client A lacks permission: **403/404** per authz policy.
+6. Vary HTTP/1.1–HTTP/2, path rewrites, duplicate headers, and raw bodies through gateway tests.
 
-Không dùng `@WithMockUser` làm bằng chứng key rotation vì có thể tạo Authentication trực tiếp, bỏ HMAC verifier.
+Never use `@WithMockUser` as proof of key rotation because it injects `Authentication` directly, bypassing the HMAC verifier.
 
-## 18. Những cách “sửa” anti-pattern nhưng vẫn sai
+## 18. Broken Ways People Try to "Fix" the Anti-Pattern
 
-### 18.1. Đổi một biến môi trường rồi restart đồng loạt
+### 18.1. Changing One Environment Variable and Rolling Restarting Everything
 
-Đổi server trước gây 401 cho clients cũ, đổi client trước gây 401 với server cũ. Không có key version/overlap/effective time nên rất khó zero-downtime. Cần key registry và activation/cutoff.
+Changing the server first triggers 401s for old clients; changing clients first triggers 401s against old servers. Without key versions/overlap/effective times, zero-downtime is nearly impossible. Use a key registry and activation/cutoffs.
 
-### 18.2. K1 và K2 có cùng secret bytes
+### 18.2. K1 and K2 Sharing the Same Secret Bytes
 
-Đổi tên không làm giảm rủi ro compromise. MAC có thể khác nếu key ID được ký, nhưng người biết secret cũ **vẫn biết secret mới**. Rotate đúng phải sinh **key material mới độc lập**.
+Renaming does not reduce compromise risk. MACs differ if key ID is signed, yet anyone knowing the old secret **still knows the new secret**. True rotation generates **independent new key material**.
 
-### 18.3. K1 RETIRING vô hạn
+### 18.3. Leaving K1 `RETIRING` Forever
 
-Đây chỉ là đổi tên anti-pattern. Cần `acceptUntil` bắt buộc, enforcement tại verifier, metrics và ngày kết thúc.
+This merely renames the anti-pattern. Require mandatory `acceptUntil`, verifier enforcement, metrics, and an actual end date.
 
-### 18.4. Key ID được coi là Authentication
+### 18.4. Treating Key ID as `Authentication`
 
-Key ID là selector chưa xác thực; chỉ tạo principal sau MAC, freshness/nonce và policy. Signed `X-Role: ADMIN` không cho client quyền tự cấp authority.
+Key ID is an unverified selector; build the principal only after MAC, freshness/nonce, and policy. Signed `X-Role: ADMIN` never lets clients grant themselves authorities.
 
-### 18.5. Registry lỗi thì fallback secret chung
+### 18.5. Falling Back to a Shared Secret on Registry Errors
 
-Fail-open nguy hiểm: mọi clients có thể nhận được principal từ một default key hoặc bỏ policy. Dependency error phải fail closed, phân loại 5xx nếu contract quy định.
+Dangerous fail-open: every client could acquire a principal from one default key or bypass policy. Dependency errors must fail closed, mapped to 5xx per contract.
 
-### 18.6. TTL cache là revoke tức thì
+### 18.6. Treating Cache TTL as Instant Revocation
 
-Key REVOKED tại DB có thể còn ACTIVE trong cache; pub/sub cũng có lost event và race. Chỉ tuyên bố guarantee đã test, có revision/freshness/barrier và xử lý stale node.
+A key `REVOKED` in DB can remain `ACTIVE` in caches; pub/sub also suffers lost events and races. Only advertise guarantees you have tested, backed by revisions/freshness/barriers and stale-node handling.
 
-### 18.7. Xóa nonce khi rotate
+### 18.7. Clearing Nonces During Rotation
 
-Nonce còn trong freshness window mà bị xóa có thể khiến replay được accept. Rotation và anti-replay retention phải độc lập.
+Deleting nonces still inside the freshness window allows replays to be accepted. Rotation and anti-replay retention must remain independent.
 
-### 18.8. Timestamp “cứu” key đã revoke
+### 18.8. Letting Timestamp "Rescue" a Revoked Key
 
-Request K1 có `signedAt` trước cutoff **không tự được accept** sau REVOKED; attacker có secret có thể backdate trong freshness window.
+A K1 request with `signedAt` prior to cutoff **must not automatically pass** after `REVOKED`; an attacker holding the secret can backdate within the freshness window.
 
-### 18.9. Chỉ nhìn 401/200 là đủ
+### 18.9. Checking Only 401/200
 
-401 có thể do canonical mismatch, clock skew hoặc replay. Phải có reason nội bộ, policy revision, positive/negative signed fixtures và kiểm business side effects.
+401s can stem from canonical mismatches, clock skew, or replay. Verify internal reasons, policy revisions, positive/negative signed fixtures, and business side effects.
 
-### 18.10. Chỉ đổi thuật toán
+### 18.10. Only Changing the Algorithm
 
-HMAC-SHA256→HMAC-SHA512 là algorithm migration, **không tự giải quyết key bị lộ** hoặc dùng chung quá rộng. Người biết secret cũ có thể tính MAC bằng algorithm mới nếu key bytes được reuse.
+HMAC-SHA256→HMAC-SHA512 is an algorithm migration; it **does not resolve a leaked key** or overly broad sharing. Anyone holding the old secret can compute MACs under the new algorithm if key bytes are reused.
 
-## 19. Cải tạo hệ thống legacy đang không rotate key
+## 19. Modernizing a Legacy System That Never Rotates Keys
 
-### 19.1. Không đổi tất cả secrets cùng lúc mà chưa có nền tảng
+### 19.1. Do Not Swap All Secrets at Once Without Foundation
 
-1. **Đánh giá rủi ro:** Nếu đã có bằng chứng key lộ, chuyển runbook emergency ngay.
-2. **Inventory:** Clients, secrets, SDKs, routes, gateways, environments và nơi giữ copies.
-3. **Định nghĩa contract versioned:** Key ID, canonical binding, timestamp/nonce, strict parser và legacy scope.
-4. **Tạo key registry/secret provider:** Owner/scope, lifecycle, effective times, revision và audit/outbox.
-5. **Deploy verifier trước:** Support legacy có giới hạn/deadline, đồng thời hỗ trợ key versions mới theo policy.
-6. **Phát K2 độc lập cho từng client:** Không reuse global secret bytes, secure delivery.
-7. **Canary:** Signed K2 request qua gateway/backend, kiểm crypto, replay, authz và side effects.
-8. **Rollout theo cohort:** Residual legacy traffic, policy revision và false rejects.
-9. **Cutoff/revoke legacy:** Tắt key cũ và legacy mode đúng deadline, không fallback vĩnh viễn.
-10. **Duy trì năng lực:** Tự động hóa inventory, approvals, delivery, activation, monitoring, audit và diễn tập.
+1. **Assess risk:** if compromise evidence exists, switch immediately to the emergency runbook.
+2. **Inventory:** clients, secrets, SDKs, routes, gateways, environments, and copy locations.
+3. **Define versioned contract:** key ID, canonical binding, timestamp/nonce, strict parser, and legacy scope.
+4. **Build key registry/secret provider:** owner/scope, lifecycle, effective times, revisions, and audit/outbox.
+5. **Deploy verifier first:** bound legacy support with a deadline alongside policy-governed new key versions.
+6. **Issue independent K2 per client:** never reuse global secret bytes; secure delivery.
+7. **Canary:** K2-signed requests through gateway/backend checking crypto, replay, authz, and side effects.
+8. **Cohort rollout:** track residual legacy traffic, policy revisions, and false rejections.
+9. **Cutoff/revoke legacy:** shut off old keys and legacy mode on schedule, with zero permanent fallback.
+10. **Sustain capability:** automate inventory, approvals, delivery, activation, monitoring, auditing, and drills.
 
-Nếu legacy format không ký key ID, **không thể chỉ thêm header key ID ngoài canonical bytes rồi tuyên bố credential đã bind key ID**. Có thể phải thêm canonicalization version mới có signed key ID và giữ legacy mode với route/client policy riêng trong hạn đã duyệt.
+If the legacy format does not sign the key ID, **you cannot merely add an unsigned key ID header outside canonical bytes and claim credentials are key-ID-bound**. You may need a new canonicalization version with a signed key ID while isolating legacy mode via dedicated route/client policies for an approved window.
 
 ### 19.2. Gates
 
-| Gate | Điều kiện trước khi đi tiếp |
+| Gate | Condition before proceeding |
 | --- | --- |
-| G0 — Baseline | Biết clients/routes/key copies; golden vector, authn/authz hiện tại |
-| G1 — Registry | Owner/version/state/effective time, audit/outbox, fail-closed tested |
-| G2 — Verifier | K1 legacy scoped, K2 supported; no fallback/duplicate handling |
-| G3 — Canary | K2 crypto + freshness/nonce + authz PASS qua gateway thật |
-| G4 — Distributed | Cache revision, revoke freshness, nonce atomicity, rollback plan |
-| G5 — K1 cutoff | K1 reject mọi điểm verify, K2 PASS, no secret logging |
-| G6 — Sustain | Owner, schedule, alerts, emergency revocation drill |
+| G0 — Baseline | Known clients/routes/key copies; golden vectors, current authn/authz |
+| G1 — Registry | Owner/version/state/effective times, audit/outbox, fail-closed tested |
+| G2 — Verifier | Scoped legacy K1, K2 supported; no fallback/duplicate handling |
+| G3 — Canary | K2 crypto + freshness/nonce + authz PASS through real gateway |
+| G4 — Distributed | Cache revisions, revoke freshness, nonce atomicity, rollback plan |
+| G5 — K1 cutoff | K1 rejected at all verification points, K2 PASSES, zero secret logging |
+| G6 — Sustain | Owners, schedules, alerts, emergency revocation drills |
 
-Mở rộng rollout chỉ khi **security invariants** đạt, không chỉ khi HTTP 200 tăng. Candidate accept key REVOKED là security regression dù tỷ lệ error thấp.
+Expand rollouts only when **security invariants** hold, not merely when HTTP 200 rates rise. A candidate accepting `REVOKED` keys is a security regression regardless of low error rates.
 
-## 20. Checklist tránh anti-pattern “Không rotate key”
+## 20. Checklist to Avoid the "Not Rotating Keys" Anti-Pattern
 
-1. **Mỗi client có key riêng:** Không dùng shared secret global tràn nhiều tenant.
-2. **Secret entropy cao:** CSPRNG, secret manager và delivery an toàn.
-3. **Key ID/version rõ:** Owner/tenant/scope bất biến, bind key ID vào signed contract.
-4. **Lifecycle có cutoff:** STAGED, ACTIVE, RETIRING có `acceptUntil`, REVOKED.
-5. **Không reuse key bytes:** K2 là secret mới, không chỉ alias K1.
-6. **Planned rotation runbook:** Delivery, activation, canary, overlap, cutoff, verification.
-7. **Emergency revoke runbook:** Không giữ compromised K1 để cứu uptime.
-8. **Không fallback:** Chọn đúng một key/algorithm/version, signature mismatch là reject.
-9. **Cache đủ mới:** Policy revision, load-invalidation race prevention, stale node fail closed.
-10. **Client-level state:** Revoke client thắng mọi key versions.
-11. **Canonical request đúng:** Method, URI/query, signed headers/body, encoding, proxy changes.
-12. **Chống replay xuyên key:** Signed timestamp/nonce, atomic shared store, TTL đủ, client nonce scope theo policy.
-13. **Tách authorization:** HMAC/key chỉ xác thực; quyền tenant/resource kiểm riêng.
-14. **Test K1 và K2:** Trước/sau cutoff, STAGED/REVOKED, client REVOKED.
-15. **Test mọi gateway/instance:** HTTP versions, cache stale, regions và direct routes.
-16. **Independent KAT:** RFC/golden canonical fixtures phân biệt crypto với policy lỗi.
-17. **Observability kín:** Key state usage, applied revisions, 401/403/5xx, không log key/nonce/MAC.
-18. **Audit:** Actor, approval, reason, old/new revisions, effective times, verification.
-19. **Rollback không hạ chuẩn:** Không bật lại compromised key hoặc protocol đã cấm.
-20. **Khả năng thay key là thường trực:** Owner, automation, diễn tập và deadline.
+1. **Per-client keys:** no global shared secrets spanning tenants.
+2. **High-entropy secrets:** CSPRNG, secret manager, and secure delivery.
+3. **Explicit key ID/version:** immutable owner/tenant/scope, key ID bound in signed contract.
+4. **Lifecycle with cutoff:** `STAGED`, `ACTIVE`, `RETIRING` with `acceptUntil`, `REVOKED`.
+5. **No key-byte reuse:** K2 is fresh material, not an alias for K1.
+6. **Planned rotation runbook:** delivery, activation, canary, overlap, cutoff, verification.
+7. **Emergency revoke runbook:** never keep compromised K1 alive for uptime.
+8. **No fallback:** select strictly one key/algorithm/version; signature mismatch rejects.
+9. **Fresh caches:** policy revisions, load-invalidation race prevention, stale nodes fail closed.
+10. **Client-level state:** client revocation overrides all key versions.
+11. **Accurate canonical requests:** method, URI/query, signed headers/body, encoding, proxy transforms.
+12. **Cross-key anti-replay:** signed timestamp/nonce, atomic shared store, sufficient TTL, client nonce scope per policy.
+13. **Separate authorization:** HMAC/keys only authenticate; tenant/resource permissions checked separately.
+14. **Test K1 and K2:** before/after cutoff, `STAGED`/`REVOKED`, client `REVOKED`.
+15. **Test all gateways/instances:** HTTP versions, stale caches, regions, and direct routes.
+16. **Independent KATs:** RFC/golden canonical fixtures separating crypto from policy bugs.
+17. **Discreet observability:** key state usage, applied revisions, 401/403/5xx, never log keys/nonces/MACs.
+18. **Auditing:** actor, approval, reason, old/new revisions, effective times, verification.
+19. **Rollback without downgrading:** never re-enable compromised keys or banned protocols.
+20. **Rotation as a routine capability:** owners, automation, drills, and deadlines.
 
-**Điểm cần nhớ:** **Không rotate key** biến shared secret HMAC thành một rủi ro tồn tại rất lâu. Dù chữ ký HMAC được tính đúng, ai có secret đều có thể tạo request mới hợp lệ cho đến khi credential thực sự bị thu hồi. Cách sửa không phải “đổi tên key” hoặc “thử cả key cũ để khỏi downtime”, mà là thiết kế **key versions có owner, lifecycle và cutoff rõ**, phân phối secret mới an toàn, xác minh propagation qua mọi gateway/verifier, bảo toàn timestamp/nonce và authorization, đồng thời có emergency runbook và test chứng minh key cũ đã bị chặn. Hệ thống chỉ thực sự thoát anti-pattern khi **việc thay và thu hồi shared secret là quy trình được thực hiện, kiểm chứng và lặp lại an toàn**, không phải thao tác thủ công không ai dám làm.
+**Key takeaway:** **Not rotating keys** turns HMAC shared secrets into a long-lived liability. Even when HMAC signatures are computed properly, anyone holding the secret can generate valid new requests until the credential is genuinely revoked. The fix is neither "renaming keys" nor "trying old keys to avoid downtime," but designing **key versions with clear owners, lifecycles, and cutoffs**, delivering new secrets securely, verifying propagation across all gateways/verifiers, preserving timestamp/nonce and authorization, and maintaining emergency runbooks and tests proving old keys are blocked. A system only truly escapes this anti-pattern when **replacing and revoking shared secrets is a routine, verified, and safely repeatable operation**, rather than a manual step everyone fears touching.

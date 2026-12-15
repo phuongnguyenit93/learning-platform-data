@@ -1,82 +1,82 @@
-# Patch Dependency: Quản lý phụ thuộc bản vá trong Patch Management và Security Assurance
+# Patch Dependencies: Managing Patch Dependencies in Patch Management and Security Assurance
 
-## 1. Vấn đề: vì sao “có bản vá” chưa đủ để “đã vá an toàn”?
+## 1. The Problem: Why Is "Patch Available" Not Enough for "Safely Patched"?
 
-Một nền tảng SaaS quản lý hóa đơn nhận cảnh báo lỗ hổng nghiêm trọng trong thành phần xử lý HTTP. Đội ứng dụng nâng dependency ở file build và chạy unit test thành công. Tuy nhiên, artifact đang chạy vẫn dùng base image cũ; một module phụ thuộc API đã bị loại bỏ; service khác vẫn giao tiếp bằng protocol cũ; bản vá hệ điều hành chờ reboot; và database migration chưa tương thích worker xử lý nền.
+An invoicing SaaS platform receives a critical vulnerability alert in its HTTP processing component. The application team upgrades the dependency in the build file and passes unit tests. However, the running artifact still uses an old base image; one module depends on a removed API; another service still communicates over an old protocol; an OS patch is pending reboot; and a database migration is incompatible with background workers.
 
-Nếu triển khai ngay, ứng dụng có thể lỗi hoặc mất tính sẵn sàng. Nếu chỉ cập nhật package rồi đóng ticket, lỗ hổng có thể vẫn tồn tại trong production. Cả hai tình huống đều bắt nguồn từ việc **không mô hình hóa các phụ thuộc của việc vá lỗi**.
+If deployed immediately, the application could crash or lose availability. If the team updates only the package and closes the ticket, the vulnerability may persist in production. Both failures stem from **failing to model patching dependencies**.
 
-**Patch dependency (phụ thuộc bản vá)** là quan hệ trong đó việc lựa chọn, cài đặt, kích hoạt, kiểm tra hoặc hoàn tác một bản vá **phụ thuộc vào phiên bản, cấu hình, thành phần, thứ tự thay đổi, trạng thái vận hành hoặc hành động khác**. Phụ thuộc có thể là kỹ thuật (package A cần library B), vận hành (kernel fix cần reboot), kiến trúc (API mới cần consumer tương thích) hoặc an toàn dữ liệu (schema migration phải đi trước release).
+**Patch dependency** is a relationship in which selecting, installing, activating, testing, or reverting a patch **depends on another version, configuration, component, change sequence, operational state, or action**. Dependencies can be technical (package A needs library B), operational (kernel fix requires reboot), architectural (new API needs compatible consumers), or data-safety related (schema migration must precede release).
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật từ phân tích rủi ro và security controls tới kiểm thử, audit, khắc phục và assurance liên tục. Điều cần chứng minh không chỉ là **patch đã tải xuống hoặc installer báo thành công**, mà là:
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is evidence-based assurance that the system meets security objectives from risk analysis and security controls to testing, auditing, remediation, and continuous assurance. What must be proven is not merely **that the patch was downloaded or the installer reported success**, but:
 
 **Vulnerability/requirement → affected assets → dependency graph → approved change plan → prerequisites → patch deployment → activation → security/functional verification → residual risk & evidence → ongoing monitoring.**
 
-> Chỉ có thể coi bản vá đã giảm rủi ro trong phạm vi xác định khi phiên bản/biện pháp sửa thực sự có hiệu lực trên tài sản bị ảnh hưởng, các phụ thuộc cần thiết được đáp ứng và bằng chứng kiểm thử phù hợp với threat/requirement.
+> A patch can be considered to have reduced risk within a defined scope only when the fix version/measure is actually active on affected assets, required prerequisites are met, and test evidence aligns with threats/requirements.
 
-### Kịch bản xuyên suốt
+### End-to-End Scenario
 
-Bài dùng ví dụ giả lập **Invoice SaaS** chạy Java/Spring, Kubernetes, PostgreSQL, container images, cloud IAM/KMS và background export workers. Tên phiên bản hay lỗ hổng trong ví dụ không đại diện advisory/CVE thật; khi xử lý sản xuất phải kiểm tra advisories chính thức và inventory hệ thống.
+This lesson uses a simulated **Invoice SaaS** example running Java/Spring, Kubernetes, PostgreSQL, container images, cloud IAM/KMS, and background export workers. Version names and vulnerabilities in the examples do not represent real advisories/CVEs; in production, always verify official advisories and system inventories.
 
-## 2. Những khái niệm dễ bị nhầm
+## 2. Commonly Confused Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Patch** | Sửa gì ở software/firmware/config? | Security update cho runtime. |
-| **Update/upgrade** | Chuyển sang version/release nào? | Framework minor/major release. |
-| **Patch prerequisite** | Điều kiện bắt buộc trước khi cài/khởi động? | Package manager, firmware, runtime baseline. |
-| **Package dependency** | Artifact cần packages/versions nào để build/run? | Module Spring cần library xử lý JSON. |
-| **Transitive dependency** | Thành phần được kéo vào gián tiếp? | A → B → C. |
-| **Version constraint** | Phiên bản nào tương thích hoặc bị loại trừ? | B yêu cầu C trong version range. |
-| **Patch supersedence** | Patch mới thay thế patch cũ theo vendor? | Cumulative update có thể bao hàm fixes trước. |
-| **Patch conflict** | Hai thay đổi gây bất tương thích? | Patch loại API mà plugin cũ dùng. |
-| **Operational dependency** | Có cần reboot, restart, drain, migrate? | Kernel update chờ boot kernel mới. |
-| **Service dependency** | Consumer nào phụ thuộc contract của provider? | Export worker dùng event schema chung. |
-| **Security control dependency** | Control cần identity/key/trust/policy nào? | JWT validation cần signing key trust. |
-| **Patch validation** | Fix thực sự có hiệu lực ở đúng runtime? | Digest mới và negative test đều đạt. |
-| **Patch exception** | Vì sao chưa vá và ai chấp nhận tạm thời? | Legacy device chưa thể nâng version. |
+| **Patch** | What is fixed in software/firmware/config? | Security update for runtime. |
+| **Update/upgrade** | Which version/release to move to? | Framework minor/major release. |
+| **Patch prerequisite** | Mandatory condition before install/startup? | Package manager, firmware, runtime baseline. |
+| **Package dependency** | Which packages/versions does the artifact need to build/run? | Spring module requires JSON processing library. |
+| **Transitive dependency** | Components pulled in indirectly? | A → B → C. |
+| **Version constraint** | Which versions are compatible or excluded? | B requires C within a version range. |
+| **Patch supersedence** | Does a newer patch replace an older one per vendor? | Cumulative update may subsume prior fixes. |
+| **Patch conflict** | Two changes causing incompatibility? | Patch removes an API used by an old plugin. |
+| **Operational dependency** | Need reboot, restart, drain, or migrate? | Kernel update awaiting boot into new kernel. |
+| **Service dependency** | Which consumers depend on a provider's contract? | Export worker uses a shared event schema. |
+| **Security control dependency** | Which identity/key/trust/policy does a control need? | JWT validation needs signing key trust. |
+| **Patch validation** | Is the fix truly active in the right runtime? | New digest and negative tests both pass. |
+| **Patch exception** | Why unpatched and who temporarily accepts? | Legacy device cannot yet upgrade version. |
 
-**Patch dependency không chỉ là package graph.** Maven resolve thành công nhưng production rollout vẫn có thể thất bại vì schema không tương thích old workers. Ngược lại, package graph tương thích không chứng minh vulnerability đã biến mất khỏi image đang chạy.
+**Patch dependency is more than a package graph.** Maven may resolve cleanly while production rollout fails because schemas break old workers. Conversely, a compatible package graph does not prove the vulnerability is gone from running images.
 
-## 3. Mục tiêu bảo mật và vận hành
+## 3. Security and Operational Objectives
 
-Phân tích phụ thuộc hỗ trợ nhiều mục tiêu đồng thời:
+Dependency analysis supports multiple objectives simultaneously:
 
-- **Confidentiality:** loại vulnerabilities có thể lộ dữ liệu, không mở policy quá rộng để bản vá “chạy được”.
-- **Integrity:** không áp bản vá sai nguồn/version, không làm sai nghiệp vụ hoặc phá dữ liệu.
-- **Availability:** kiểm soát reboot, downtime, degraded operations, SLO và DR.
-- **Provenance:** tin đúng nguồn vendor, repository, signing key và artifact.
-- **Recoverability:** rollback/roll-forward, backup restore, contingency plan.
-- **Least privilege:** patch pipeline không đòi production admin vô hạn.
-- **Auditability:** ghi ai duyệt, patch nào, tài sản nào, thời điểm và evidence.
-- **Risk reduction:** verify vulnerable component/path đã được xử lý đúng scope.
+- **Confidentiality:** eliminate vulnerabilities that expose data without overly broadening policies just to make a patch "work".
+- **Integrity:** avoid applying patches from wrong sources/versions, breaking business logic, or corrupting data.
+- **Availability:** control reboots, downtime, degraded operations, SLOs, and DR.
+- **Provenance:** trust exact vendor sources, repositories, signing keys, and artifacts.
+- **Recoverability:** rollback/roll-forward, backup restores, contingency plans.
+- **Least privilege:** patch pipelines must not demand unlimited production admin rights.
+- **Auditability:** record who approved, which patch, which assets, when, and with what evidence.
+- **Risk reduction:** verify the vulnerable component/path is remediated in scope.
 
-Đội security muốn giảm **time exposed**, đội vận hành muốn ổn định, product cần liên tục và data owner cần tránh data corruption. Dependency analysis giúp quyết định một đường thay đổi an toàn thay vì tranh luận “vá ngay mọi thứ” với “hoãn cho chắc”.
+Security wants to minimize **time exposed**, operations wants stability, product needs continuity, and data owners need to prevent data corruption. Dependency analysis charts a safe change path instead of debating "patch everything now" versus "defer to be safe".
 
-## 4. Các loại quan hệ trong dependency model
+## 4. Relationship Types in a Dependency Model
 
-| Quan hệ | Ví dụ | Nguy cơ khi bỏ sót |
+| Relationship | Example | Risk When Missed |
 | --- | --- | --- |
-| **Prerequisite** | Patch P cần runtime hoặc firmware minimum. | Không cài/không hoạt động. |
-| **Supersedes** | Patch Q bao hàm fixes P theo advisory. | Cài thừa hoặc đánh giá nhầm coverage. |
-| **Conflicts-with** | Security library mới bỏ API plugin cũ. | Runtime crash/incompatibility. |
-| **Requires-version-range** | Service A cần library B v5+. | Load/serialization error. |
-| **Must-precede** | Expand DB schema trước writer mới. | Query errors hoặc data loss. |
-| **Must-follow** | Xóa old schema sau khi consumers cập nhật. | Old consumers fail. |
-| **Requires-restart** | Loaded library/process phải reload. | Patch trên disk, process vẫn cũ. |
-| **Requires-reboot** | Kernel/driver patch chưa active. | Vulnerable kernel vẫn chạy. |
-| **Requires-coordination** | API producer/consumer đổi cùng kỳ. | Partial rollout không tương thích. |
-| **Runtime-linkage** | Image patched phải rollout đúng replicas. | Registry mới nhưng production cũ. |
-| **Key/trust dependency** | Library mới cần CA/cert/signature profile. | Kết nối lỗi hoặc fallback yếu. |
-| **Recovery dependency** | Data migration cần restore checkpoints. | Rollback binary nhưng DB không lùi được. |
-| **Control dependency** | Policy mới cần identity claim từ IdP. | False deny hoặc fail open. |
-| **Timing/capacity** | Drain node cần headroom cho pods. | Downtime hoặc rollout stuck. |
+| **Prerequisite** | Patch P requires minimum runtime or firmware. | Fails to install or fails to run. |
+| **Supersedes** | Patch Q subsumes fixes in P per advisory. | Redundant installs or miscalculated coverage. |
+| **Conflicts-with** | New security library drops old plugin API. | Runtime crash/incompatibility. |
+| **Requires-version-range** | Service A requires library B v5+. | Load/serialization errors. |
+| **Must-precede** | Expand DB schema before new writer. | Query errors or data loss. |
+| **Must-follow** | Drop old schema after consumers update. | Old consumers fail. |
+| **Requires-restart** | Loaded library/process must reload. | Patch on disk, process still old. |
+| **Requires-reboot** | Kernel/driver patch not yet active. | Vulnerable kernel remains running. |
+| **Requires-coordination** | API producer/consumer change together. | Incompatible partial rollout. |
+| **Runtime-linkage** | Patched image must roll out to right replicas. | New registry image, old production pods. |
+| **Key/trust dependency** | New library requires CA/cert/signature profile. | Connection errors or weak fallbacks. |
+| **Recovery dependency** | Data migration requires restore checkpoints. | Binary rolls back, but DB cannot revert. |
+| **Control dependency** | New policy needs identity claim from IdP. | False denies or fail-open. |
+| **Timing/capacity** | Node drain requires pod headroom. | Downtime or stalled rollout. |
 
-Không vẽ mọi quan hệ thành một mũi tên “A phụ thuộc B”. Cần ghi **loại cạnh, điều kiện kiểm chứng và owner**. Hai packages cùng có mặt không nhất thiết tạo thứ tự cài bắt buộc.
+Do not draw every relationship as a generic arrow "A depends on B". Record **edge type, verification condition, and owner**. Two co-located packages do not automatically dictate a mandatory install order.
 
-## 5. Mô hình dependency graph
+## 5. Dependency Graph Model
 
-**Nodes** có thể là assets, software versions, patch candidates, schema/contracts, deployment tasks, prerequisites, maintenance actions và verification gates. **Edges** có thể là requires, supersedes, conflicts, must-precede, deployed-from, validated-by hoặc runs-on.
+**Nodes** can be assets, software versions, patch candidates, schemas/contracts, deployment tasks, prerequisites, maintenance actions, and verification gates. **Edges** can be requires, supersedes, conflicts, must-precede, deployed-from, validated-by, or runs-on.
 
 ~~~mermaid
 flowchart LR
@@ -94,93 +94,93 @@ flowchart LR
     M["Node capacity and readiness"] --> H
 ~~~
 
-Đây là **workflow DAG minh họa**, không phải thủ tục bắt buộc cho mọi sản phẩm. Mỗi cạnh nên gắn evidence: dependency resolution, schema compatibility, tests, ready nodes hoặc runtime version.
+This is an **illustrative workflow DAG**, not a mandatory procedure for every product. Each edge should attach evidence: dependency resolution, schema compatibility, tests, ready nodes, or runtime version.
 
-### Topological order và chu trình
+### Topological Order and Cycles
 
-Một đồ thị quan hệ **must-precede** không có chu trình có thể được sắp theo thứ tự topology; các nhánh độc lập có thể song song nếu đủ isolation/capacity. Nếu A cần B mới trong khi B mới chỉ chạy được với A mới, có chu trình triển khai và cần **compatibility window, expand-contract, adapter/facade hoặc release trung gian**, không thể chỉ đổi thứ tự.
+An acyclic **must-precede** graph can be topologically ordered; independent branches can run in parallel given sufficient isolation/capacity. If new A requires new B while new B only runs with new A, an implementation cycle exists requiring a **compatibility window, expand-contract, adapter/facade, or intermediate release**—not simply reordering steps.
 
-## 6. Package dependency graph khác installation order
+## 6. Package Dependency Graph Differs from Installation Order
 
-Package manager giải quyết **build/runtime resolution**, còn thứ tự rollout production phải xét:
+Package managers solve **build/runtime resolution**, whereas production rollout order must evaluate:
 
-- Old/new versions có chạy song song an toàn?
-- API, DB và event contracts có backward/forward compatibility?
-- Service A và B dùng shared state hoặc chung tenant table?
-- Cluster có quorum/minimum available replicas khi reboot?
-- Trust store/key rotation cần giai đoạn chồng lấn?
-- Có thể rollback code sau data migration không?
-- Đâu là security test/release gate bắt buộc?
+- Can old/new versions run concurrently safely?
+- Are API, DB, and event contracts backward/forward compatible?
+- Do Service A and B share state or a common tenant table?
+- Does the cluster retain quorum/minimum available replicas during reboots?
+- Do trust stores/key rotations need an overlap period?
+- Can code roll back after data migration?
+- Which security test/release gates are mandatory?
 
-Ví dụ fix một HTTP library cần JDK mới, JDK mới cần base image khác, image mới đi cùng native library khác, và export worker cần schema mới. **Dependency tree là đầu vào, không phải toàn bộ patch plan**.
+For example, fixing an HTTP library requires a new JDK, which requires a different base image, which brings different native libraries, and the export worker needs a new schema. **The dependency tree is an input, not the entire patch plan**.
 
-## 7. Hard prerequisite và operational prerequisite
+## 7. Hard Prerequisites vs. Operational Prerequisites
 
-**Hard prerequisite:** thiếu nó thì patch không cài đúng hoặc ứng dụng không thể vận hành (ví dụ ABI, minimum runtime, schema cần thiết).
+**Hard prerequisite:** without it, the patch cannot install properly or the application cannot operate (e.g., ABI, minimum runtime, required schema).
 
-**Operational prerequisite:** patch có thể cài nhưng không đạt độ an toàn/tin cậy yêu cầu nếu thiếu (ví dụ tested backup, drain, canary metrics, rollback plan).
+**Operational prerequisite:** the patch may install, but lacks required safety/reliability without it (e.g., tested backup, drain, canary metrics, rollback plan).
 
-| Layer | Hard prerequisite | Operational prerequisite |
+| Layer | Hard Prerequisite | Operational Prerequisite |
 | --- | --- | --- |
-| OS/kernel | Servicing/package manager hoặc kernel ABI yêu cầu. | Node drain, reboot, image recovery. |
+| OS/kernel | Required servicing/package manager or kernel ABI. | Node drain, reboot, image recovery. |
 | Firmware/driver | Model/BIOS/firmware compatibility. | Vendor method, power/maintenance controls. |
-| App/library | API/SDK/JDK version được hỗ trợ. | Integration, regression, canary. |
+| App/library | Supported API/SDK/JDK version. | Integration, regression, canary. |
 | Database | Engine feature/schema version. | Restore drill, replication lag monitor. |
 | Kubernetes | Supported version skew/feature gates. | Headroom, PDB, readiness. |
-| IAM/crypto | Key/trust/claims được chấp nhận. | Overlap rotation, audit, incident rollback. |
+| IAM/crypto | Accepted keys/trust/claims. | Overlap rotation, audit, incident rollback. |
 
-Không đủ ghi “backup exists” hoặc “version supports update”. Acceptance criteria phải có **resource IDs, exact version, readiness, test method, owner, timestamp và evidence**. Backup chưa kiểm tra restore không được mặc nhiên là recovery prerequisite đạt.
+Stating "backup exists" or "version supports update" is insufficient. Acceptance criteria need **resource IDs, exact versions, readiness, test methods, owners, timestamps, and evidence**. An untested backup does not automatically satisfy a recovery prerequisite.
 
-## 8. Supersedence, cumulative updates và backports
+## 8. Supersedence, Cumulative Updates, and Backports
 
-Một số nhà cung cấp phát hành **cumulative updates** hoặc metadata nêu patch mới có thể thay thế patch cũ. Tuy nhiên, quan hệ supersedence phụ thuộc **vendor, product, edition, build, release channel và applicability rules**.
+Some vendors release **cumulative updates** or metadata stating a new patch supersedes older ones. However, supersedence depends on **vendor, product, edition, build, release channel, and applicability rules**.
 
-### Câu hỏi trước khi chọn patch
+### Questions Before Selecting a Patch
 
-1. Asset đang chạy product/build/architecture/channel nào, evidence từ đâu?
-2. Advisory mô tả affected/fixed versions và prerequisites gì?
-3. Patch mới có thực sự supersede patch cũ ở đúng profile?
-4. Có bắt buộc cài servicing component, firmware hoặc repository metadata trước?
-5. Patch chỉ tải/cài hay đã reboot và **activated**?
-6. Vendor của bản phân phối có backport fix mà vẫn giữ upstream version string không?
-7. Scanner dùng detection logic nào; có sai vì so version text đơn giản?
+1. Which product/build/architecture/channel does the asset run, and what is the evidence source?
+2. What affected/fixed versions and prerequisites does the advisory specify?
+3. Does the new patch actually supersede the old one in that exact profile?
+4. Must a servicing component, firmware, or repository metadata be installed first?
+5. Was the patch only downloaded/installed, or rebooted and **activated**?
+6. Did the distro vendor backport the fix while keeping the upstream version string?
+7. What detection logic does the scanner use; could naive version text comparison be wrong?
 
-### Hai sai lầm đối nghịch
+### Two Opposite Mistakes
 
-**Cài mọi patch cũ theo số thứ tự** dù vendor đã cung cấp cumulative update path có thể gây việc thừa hoặc conflict. Nhưng **cài một cumulative OS patch rồi cho rằng mọi phần mềm, firmware và driver cũng đã được sửa** là sai phạm vi.
+**Installing every historical patch sequentially** despite a vendor cumulative update path creates redundant work or conflicts. Yet **installing a cumulative OS patch and assuming all third-party software, firmware, and drivers are fixed** mistakes the scope.
 
-**Backport** có thể sửa mã bị ảnh hưởng mà không đổi lên upstream major/minor version. Vì vậy, không tự dismiss scanner finding hay tự xác nhận fixed chỉ dựa vào version string; cần vendor advisory, package build/revision, patch metadata và runtime readback.
+**Backports** can fix vulnerable code without bumping upstream major/minor versions. Therefore, never auto-dismiss scanner findings or auto-declare fixed based solely on version strings; require vendor advisories, package builds/revisions, patch metadata, and runtime readback.
 
-## 9. Conflicts, version constraints và API/ABI compatibility
+## 9. Conflicts, Version Constraints, and API/ABI Compatibility
 
-Patch làm thay đổi một thư viện có thể làm hỏng bên phụ thuộc:
+A patch altering a library can break dependents:
 
-- Public API bị bỏ/đổi method signature, khiến plugin hoặc adapter cũ lỗi.
-- Serialization schema hoặc default validation bị siết, làm messages cũ bị từ chối.
-- JDK nâng lên phiên bản không còn hỗ trợ bytecode/client cũ.
-- Base image đổi native library hoặc cryptographic provider.
-- TLS defaults mới không tương thích external vendor chưa nâng.
-- ORM/DB driver mới thay hành vi transaction, pooling hoặc timeout.
-- Framework security update thay endpoint matching hay authorization mặc định.
+- Public APIs drop/change method signatures, breaking old plugins or adapters.
+- Serialization schemas or default validations tighten, rejecting older messages.
+- JDK upgrades drop support for older bytecode/clients.
+- Base images swap native libraries or cryptographic providers.
+- New TLS defaults break un-upgraded external vendors.
+- New ORM/DB drivers alter transaction, pooling, or timeout behavior.
+- Framework security updates change default endpoint matching or authorization.
 
-### Build xanh chưa chắc runtime đúng
+### Green Build Does Not Guarantee Correct Runtime
 
-Resolver có thể chọn versions hợp lệ theo metadata, nhưng lỗi chỉ xuất hiện khi reflection, dependency injection, class loading, JNI, serialization hoặc đường xử lý ít chạy được thực thi. Do đó cần **unit + integration + contract + compatibility + security regression + performance tests** đúng affected paths.
+Resolvers may pick metadata-valid versions, while failures surface only when reflection, dependency injection, class loading, JNI, serialization, or rare paths execute. Hence run **unit + integration + contract + compatibility + security regression + performance tests** covering affected paths.
 
-| Câu hỏi | Evidence phù hợp |
+| Question | Appropriate Evidence |
 | --- | --- |
-| Version nào được resolve? | Dependency graph/lockfile cho runtime configurations. |
-| Thành phần nào yêu cầu version khác? | Dependency edge, framework BOM/constraints. |
-| Vendor có supported fix khác? | Advisory và supported release line. |
-| API/ABI thực tế có tương thích? | Contract/integration tests, startup logs, runtime checks. |
-| Có thể coexist old/new không? | Compatibility matrix và canary outcomes. |
-| Nếu không thể nâng ngay? | Compensating controls, residual risk, approved exception. |
+| Which version was resolved? | Dependency graph/lockfile for runtime configurations. |
+| Which component demands a different version? | Dependency edge, framework BOM/constraints. |
+| Does the vendor have another supported fix? | Advisory and supported release line. |
+| Are APIs/ABIs actually compatible? | Contract/integration tests, startup logs, runtime checks. |
+| Can old/new coexist? | Compatibility matrix and canary outcomes. |
+| If immediate upgrade is blocked? | Compensating controls, residual risk, approved exception. |
 
-## 10. Java/Maven/Gradle: direct, transitive và plugin dependencies
+## 10. Java/Maven/Gradle: Direct, Transitive, and Plugin Dependencies
 
-Trong Java application, A có thể kéo B→C, trong đó C chứa một vulnerability. Ép C lên một version khác có thể sửa vulnerability nhưng phá A, hoặc nằm ngoài vùng versions mà framework vendor hỗ trợ.
+In Java applications, A may pull B→C, where C holds a vulnerability. Forcing C to another version might fix the vulnerability while breaking A, or fall outside versions supported by the framework vendor.
 
-### Graph minh họa
+### Illustrative Graph
 
 ~~~text
 invoice-api (logical application)
@@ -200,11 +200,11 @@ Proposed patch sequence:
     -> deploy canary and inspect runtime digest
 ~~~
 
-Các tên/version ở đây là placeholder, không đại diện lỗ hổng thực tế.
+Names/versions here are placeholders and do not represent real vulnerabilities.
 
-### Maven BOM và dependencyManagement
+### Maven BOM and `dependencyManagement`
 
-BOM giúp quản lý version alignment; song phải kiểm tra **resolved dependency tree** và artifact đóng gói thật. Version do dependencyManagement chọn không tự nói version nào nằm trong một shaded/fat JAR đã build.
+BOMs help align versions; still inspect the **resolved dependency tree** and actually packaged artifact. Versions chosen by `dependencyManagement` do not guarantee what sits inside a built shaded/fat JAR.
 
 ~~~xml
 <!-- Illustrative dependency management; replace with approved coordinates. -->
@@ -221,53 +221,53 @@ BOM giúp quản lý version alignment; song phải kiểm tra **resolved depend
 </dependencyManagement>
 ~~~
 
-### Gradle và build-time dependencies
+### Gradle and Build-Time Dependencies
 
-Version catalogs, platforms, constraints và dependency locking có thể giúp tránh drift; phải xem từng configuration liên quan như runtimeClasspath, testRuntimeClasspath, annotation processors và build plugins. Bản vá build tool/plugin có thể cần thay **CI runner JDK, plugin API hoặc artifact provenance**, dù runtime dependency graph của ứng dụng không đổi.
+Version catalogs, platforms, constraints, and dependency locking help prevent drift; examine every relevant configuration such as `runtimeClasspath`, `testRuntimeClasspath`, annotation processors, and build plugins. Build tool/plugin patches may require changing **CI runner JDKs, plugin APIs, or artifact provenance**, even if the app's runtime dependency graph is unchanged.
 
-### Những “fix” làm dashboard xanh giả
+### "Fixes" That Create Fake-Green Dashboards
 
-- Suppress scanner finding vô thời hạn, không owner/expiry/evidence.
-- Exclude vulnerable package khỏi scan report mà vẫn chứa nó trong image.
-- Ép dependency version chỉ để resolver thành công, bỏ qua test ABI.
-- Nâng version trong source nhưng quên rebuild/deploy.
-- Đóng ticket lúc PR merged, chưa verify deployed digest và runtime behavior.
+- Suppressing scanner findings indefinitely without owner/expiry/evidence.
+- Excluding vulnerable packages from scan reports while keeping them in the image.
+- Forcing dependency versions just to make the resolver pass while skipping ABI tests.
+- Bumping versions in source but forgetting to rebuild/deploy.
+- Closing tickets on PR merge without verifying deployed digests and runtime behavior.
 
-## 11. OS/kernel/firmware: prerequisite và kích hoạt bản vá
+## 11. OS/Kernel/Firmware: Prerequisites and Patch Activation
 
-OS/firmware updates có thể phụ thuộc:
+OS/firmware updates can depend on:
 
-- Package manager/servicing capability phù hợp.
-- Kernel ABI, driver và module compatibility.
-- Reboot mới kích hoạt kernel/driver/microcode mới.
-- Secure Boot, TPM, signing chain và hardware model.
-- Vendor update path qua firmware/BIOS release trung gian.
-- HA pair, cluster quorum, storage/network driver, DR kế hoạch phục hồi.
+- Appropriate package manager/servicing capabilities.
+- Kernel ABI, driver, and module compatibility.
+- Reboot to activate new kernels/drivers/microcode.
+- Secure Boot, TPM, signing chains, and hardware models.
+- Vendor update paths through intermediate firmware/BIOS releases.
+- HA pairs, cluster quorum, storage/network drivers, and DR recovery plans.
 
-| Giai đoạn | Evidence | Điều chưa được chứng minh |
+| Stage | Evidence | What Remains Unproven |
 | --- | --- | --- |
-| Downloaded | Patch trong cache/repository. | Chưa cài. |
-| Install transaction success | Package/update transaction thành công. | Chưa chắc process/kernel đã thay. |
-| Reboot scheduled | Change có maintenance plan. | Kernel cũ còn chạy. |
-| Reboot completed | Host boot event/uptime. | Cần đọc effective kernel/driver version. |
-| Effective fixed state | Version/build và vendor applicability trên runtime. | Cần regression/control health checks. |
+| Downloaded | Patch in cache/repository. | Not yet installed. |
+| Install transaction success | Package/update transaction succeeded. | Process/kernel may not have switched. |
+| Reboot scheduled | Change has a maintenance plan. | Old kernel still running. |
+| Reboot completed | Host boot event/uptime. | Must read effective kernel/driver version. |
+| Effective fixed state | Version/build and vendor applicability on runtime. | Needs regression/control health checks. |
 
-**Firmware không phải cập nhật đại trà vô điều kiện.** Sai model hoặc thiếu recovery có thể làm thiết bị không khởi động; cần vendor-supported procedure, maintenance window, power/capacity controls và verified recovery plan.
+**Firmware is not for unconditional mass updating.** Wrong models or missing recovery can brick devices; require vendor-supported procedures, maintenance windows, power/capacity controls, and verified recovery plans.
 
-## 12. Kubernetes patch dependencies: cluster và workloads
+## 12. Kubernetes Patch Dependencies: Cluster and Workloads
 
-Nâng Kubernetes có thể phụ thuộc **version compatibility giữa control plane, kubelets, API clients, admission webhooks, CNI/CSI, controllers, runtime và application workloads**. Không có thứ tự nâng phổ quát cho mọi provider/release; dùng version-skew/support matrix của môi trường cụ thể.
+Upgrading Kubernetes can depend on **version compatibility across the control plane, kubelets, API clients, admission webhooks, CNI/CSI, controllers, runtimes, and application workloads**. No universal upgrade order applies to all providers/releases; follow the specific environment's version-skew/support matrix.
 
-| Layer | Cần xác minh |
+| Layer | Must Verify |
 | --- | --- |
-| Control plane | Supported source/target versions và managed-service prerequisites. |
-| Node OS/runtime | Kernel, container runtime, CNI/CSI và node pool compatibility. |
+| Control plane | Supported source/target versions and managed-service prerequisites. |
+| Node OS/runtime | Kernel, container runtime, CNI/CSI, and node pool compatibility. |
 | API/admission | Removed/deprecated APIs, webhook/client compatibility. |
-| Operators/add-ons | Supported Kubernetes versions và upgrade procedures. |
-| Workload | PodDisruptionBudget, readiness, liveness, termination và replica count. |
-| Image | Digest, base image fix, signature/provenance và registry. |
-| Storage/network | PersistentVolume, ingress, DNS và network policies sau nâng. |
-| Observability | Log/metrics/audit agents còn hoạt động, không tạo evidence gap. |
+| Operators/add-ons | Supported Kubernetes versions and upgrade procedures. |
+| Workloads | PodDisruptionBudgets, readiness, liveness, termination, replica counts. |
+| Images | Digests, base image fixes, signatures/provenance, and registries. |
+| Storage/network | PersistentVolumes, ingress, DNS, and network policies post-upgrade. |
+| Observability | Log/metrics/audit agents remain active without creating evidence gaps. |
 
 ~~~mermaid
 flowchart TD
@@ -281,18 +281,18 @@ flowchart TD
     H --> I["Runtime version verification and evidence"]
 ~~~
 
-Kubernetes **control plane patch** và **application container patch** là những changes khác nhau; thành công của một bên không bảo đảm bên kia đã sửa CVEs. Node drain còn cần xét capacity và workloads không thể gián đoạn, kể cả data stateful.
+Kubernetes **control plane patching** and **application container patching** are distinct changes; success in one does not ensure CVEs are fixed in the other. Node draining must also account for capacity and non-disruptible workloads, including stateful data.
 
-## 13. Database, API và event contract dependencies
+## 13. Database, API, and Event Contract Dependencies
 
-Một patch có thể đổi schema hoặc contract theo cách old/new versions phải coexist trong rolling deploy. Nếu schema migration phá old worker trước khi worker được nâng, application có thể mất availability hoặc integrity.
+A patch may alter schemas or contracts such that old/new versions must coexist during a rolling deploy. If a schema migration breaks old workers before workers upgrade, the application can lose availability or integrity.
 
-### Expand–migrate–contract
+### Expand–Migrate–Contract
 
-1. **Expand:** thêm schema/format mới vẫn tương thích old readers/writers.
-2. **Migrate:** chuyển data và clients từng bước; dual writes nếu được thiết kế rõ về nguồn sự thật.
-3. **Verify:** reconciliations, contract tests, constraint checks và downstream.
-4. **Contract:** loại field/format cũ khi hết old consumers và đã có rollback strategy.
+1. **Expand:** add new schemas/formats compatible with old readers/writers.
+2. **Migrate:** transition data and clients incrementally; dual-write only if source-of-truth is cleanly designed.
+3. **Verify:** reconciliations, contract tests, constraint checks, and downstream verification.
+4. **Contract:** remove old fields/formats once zero old consumers remain and rollback windows close.
 
 ~~~mermaid
 flowchart LR
@@ -304,137 +304,137 @@ flowchart LR
     E --> G["Recovery and roll-forward checkpoint"]
 ~~~
 
-### Threat/failure cases
+### Threat/Failure Cases
 
-- New writer ghi format old reader không hiểu.
-- Old worker xử lý event mới và bỏ security-relevant field.
-- Authorization mới dựa tenant column chưa backfill đúng.
-- Schema lock làm ngưng truy vấn quan trọng.
-- Migration dở dang tạo inconsistent business records.
-- Retry/replay gây duplicate side effects.
-- Binary rollback sau destructive DB migration không còn khả thi.
+- New writer writes formats old readers cannot understand.
+- Old worker processes new events and silently drops security-relevant fields.
+- New authorization relies on a tenant column not yet properly backfilled.
+- Schema locks stall critical queries.
+- Aborted migrations leave inconsistent business records.
+- Retries/replays cause duplicate side effects.
+- Binary rollback after destructive DB migration is no longer feasible.
 
-**Rollback ứng dụng không đồng nghĩa rollback dữ liệu.** Khi destructive migrations đã chạy, có thể chỉ an toàn bằng **roll forward**, khôi phục từ verified backup hoặc thiết kế compatibility shim đã kiểm thử.
+**Application rollback does not equal data rollback.** Once destructive migrations run, safety may exist only via **roll forward**, restoring from verified backups, or tested compatibility shims.
 
-## 14. Security control dependencies khi cập nhật chính sách và thư viện
+## 14. Security Control Dependencies When Updating Policies and Libraries
 
-Một security patch thường thay **hành vi bảo vệ mặc định** chứ không chỉ sửa memory bug. Ví dụ:
+A security patch often changes **default protective behavior** rather than just fixing memory bugs. Examples:
 
-- Framework chuyển từ allowlist một nhóm routes sang deny-by-default.
-- TLS library loại protocol/cipher yếu khiến legacy partner không kết nối được.
-- Token validator yêu cầu issuer/audience hoặc stricter key verification.
-- ORM áp dụng escaping/validation nghiêm hơn, ảnh hưởng payload cũ.
-- Access-control policy thêm device posture hoặc claim mới.
-- Secret manager thay cách phát credentials; workloads chưa hỗ trợ rotation.
+- Frameworks switching from allowlisting a route group to deny-by-default.
+- TLS libraries dropping weak protocols/ciphers, breaking un-upgraded legacy partners.
+- Token validators enforcing issuer/audience or stricter key checks.
+- ORMs applying stricter escaping/validation, affecting legacy payloads.
+- Access-control policies adding device posture or new claims.
+- Secret managers changing credential issuance before workloads support rotation.
 
-### Câu hỏi reviewer cần đặt
+### Questions Reviewers Must Ask
 
-1. Control bảo vệ tài sản nào và security requirement ban đầu ra sao?
-2. Patch đổi semantics của allow/deny, authentication, serialization hay error handling?
-3. Có client/service nào còn phụ thuộc hành vi cũ không?
-4. Nếu một dependency chưa nâng, hệ thống sẽ **deny, degrade, retry hay fail open**?
-5. Có người dùng hợp lệ bị chặn (false deny), phát sinh workaround hoặc credential sharing?
-6. Logs, alerts và evidence có theo được behavior mới không?
-7. Đường fallback có vô tình đưa vào một bypass?
+1. Which asset does the control protect and what was the original security requirement?
+2. Does the patch change allow/deny, authentication, serialization, or error-handling semantics?
+3. Do any clients/services still depend on the old behavior?
+4. If a dependency is not yet upgraded, will the system **deny, degrade, retry, or fail open**?
+5. Are legitimate users blocked (false denies), prompting workarounds or credential sharing?
+6. Do logs, alerts, and evidence keep pace with the new behavior?
+7. Do fallback paths inadvertently introduce a bypass?
 
-### Ví dụ
+### Example
 
-Một phiên bản JWT validator mới từ chối token sai audience đúng yêu cầu, nhưng export worker trước đây truyền token cấp cho API A sang API B. Thay vì tắt audience validation, cần sửa **token acquisition/binding flow** để mỗi resource server nhận token đúng purpose. Đây là dependency bảo mật giữa patch và identity architecture.
+A new JWT validator version rejects wrong-audience tokens as required, but the export worker previously forwarded tokens issued for API A to API B. Instead of disabling audience validation, fix the **token acquisition/binding flow** so each resource server receives an appropriately scoped token. This is a security dependency between patching and identity architecture.
 
-## 15. External vendor và managed-service compatibility
+## 15. External Vendor and Managed-Service Compatibility
 
-SaaS phụ thuộc IdP, payment API, email vendor, analytics SDK, managed database, cloud KMS và logging service. Một patch ở phía tổ chức hoặc phía provider có thể thay contract.
+SaaS relies on IdPs, payment APIs, email vendors, analytics SDKs, managed databases, cloud KMS, and logging services. Patches on either the organization's or provider's side can alter contracts.
 
-### Các dependencies cần lưu
+### Dependencies to Track
 
-| External dependency | Rủi ro | Cách kiểm chứng |
+| External Dependency | Risk | Verification Method |
 | --- | --- | --- |
-| **Partner API** | Protocol/field/signature thay hoặc client SDK không còn hỗ trợ. | Contract tests, compatibility/certification của partner. |
-| **IdP/federation** | Signing key/claim/metadata đổi, auth thất bại. | Controlled OIDC/SAML tests, key rotation overlap. |
-| **Managed DB** | Engine patch thay SQL/driver, failover hoặc compatibility. | Vendor maintenance notice, query/replication tests. |
-| **KMS/HSM** | TLS/key API/protocol/client restrictions mới. | Encrypt/decrypt/sign tests, key recovery validation. |
-| **Service mesh/ingress** | Proxy policy/hop headers khác, route/authz mismatch. | Direct-path/negative authz tests, traffic shift. |
-| **Monitoring agent** | Agent không hỗ trợ kernel/runtime mới. | Audit/metrics canary và source-health checks. |
-| **License/vendor support** | Fixed version nằm ngoài contract/support lifecycle. | Support matrix, terms và remediation strategy. |
+| **Partner API** | Protocol/field/signature changes or client SDK deprecated. | Contract tests, partner compatibility/certification. |
+| **IdP/federation** | Signing key/claim/metadata changes break auth. | Controlled OIDC/SAML tests, key rotation overlap. |
+| **Managed DB** | Engine patch alters SQL/driver, failover, or compatibility. | Vendor maintenance notices, query/replication tests. |
+| **KMS/HSM** | New TLS/key API/protocol/client restrictions. | Encrypt/decrypt/sign tests, key recovery validation. |
+| **Service mesh/ingress** | Proxy policy/hop headers shift, route/authz mismatch. | Direct-path/negative authz tests, traffic shifts. |
+| **Monitoring agent** | Agent incompatible with new kernel/runtime. | Audit/metrics canary and source-health checks. |
+| **License/vendor support** | Fixed version lies outside contract/support lifecycle. | Support matrix, terms, and remediation strategy. |
 
-### Phân biệt phần tổ chức và provider sở hữu
+### Separating Organization-Owned and Provider-Owned Scope
 
-Một managed service được provider vá infrastructure có thể không giải quyết lỗ hổng **customer-side client library, configuration, IAM hoặc database schema**. Ghi rõ owner và shared-responsibility boundary, không đóng risk khi chỉ nhận thông báo “maintenance complete” mà thiếu evidence đối với phần mình kiểm soát.
+A managed service patched by the provider at the infrastructure layer may not resolve vulnerabilities in **customer-side client libraries, configurations, IAM, or database schemas**. Record explicit owners and shared-responsibility boundaries; never close risks on a "maintenance complete" notice lacking evidence for customer-controlled layers.
 
-## 16. Asset inventory và software composition là điều kiện đầu tiên
+## 16. Asset Inventory and Software Composition Come First
 
-Muốn đánh giá phụ thuộc, phải biết chính xác **affected population**, không chỉ các VMs scanner nhìn thấy.
+To evaluate dependencies, you must know the exact **affected population**, not just the VMs visible to a scanner.
 
-### Các phép liên kết quan trọng
+### Critical Linkages
 
 **Business service → deployed asset → runtime/image digest → software packages/SBOM → advisory/fixed version → required rollout actions → owner.**
 
-| Asset class | Discovery/provenance | Patch dependency cần xét |
+| Asset Class | Discovery/Provenance | Patch Dependencies to Consider |
 | --- | --- | --- |
-| VM/server | Cloud/EDR IDs, OS build, installed/running packages. | OS/kernel/driver/reboot, application agent. |
-| Container | Deployment, pod UID, immutable image digest, SBOM. | Base image, app libraries, registry/rollout, node runtime. |
-| Serverless | Function version, runtime, layer/dependency artifacts. | Provider runtime upgrades, layers, redeploy và invocation behavior. |
-| Managed DB | Engine version, config, replicas, clients. | Supported upgrade path, driver compatibility, failover/schema. |
-| API/app | Route, service version, connected clients. | AuthN/AuthZ, contract, gateway and upstream/downstream. |
-| CI/CD artifact | Repository/commit, dependency graph, digest, signing provenance. | Toolchain/plugin updates, build runner và deploy gate. |
+| VM/server | Cloud/EDR IDs, OS build, installed/running packages. | OS/kernel/driver/reboot, application agents. |
+| Container | Deployments, pod UIDs, immutable image digests, SBOMs. | Base image, app libraries, registry/rollout, node runtime. |
+| Serverless | Function versions, runtimes, layer/dependency artifacts. | Provider runtime upgrades, layers, redeploy, invocation behavior. |
+| Managed DB | Engine version, configs, replicas, clients. | Supported upgrade paths, driver compatibility, failover/schemas. |
+| API/app | Routes, service versions, connected clients. | AuthN/AuthZ, contracts, gateways, upstream/downstream. |
+| CI/CD artifact | Repository/commit, dependency graph, digest, signing provenance. | Toolchain/plugin updates, build runners, deploy gates. |
 | Endpoint/OT | Firmware/driver/model, patchability, business owner. | Vendor prerequisites, maintenance/safety/availability. |
 
-### Một lỗi dễ tạo kết luận sai
+### A Pitfall Producing False Conclusions
 
-Container image tag đã trỏ sang digest mới, nhưng Kubernetes pods vẫn chạy digest cũ. Kết luận “fixed” dựa vào **registry tag** mà không đọc **actual pod imageID/digest** là không đủ. Tương tự, patch được cài trên disk nhưng process chưa restart có thể còn loaded vulnerable code.
+A container image tag points to a new digest, yet Kubernetes pods still run the old digest. Concluding "fixed" from a **registry tag** without reading **actual pod `imageID`/digest** is insufficient. Similarly, patches installed on disk while processes have not restarted may leave vulnerable code loaded.
 
-## 17. Vulnerability intelligence và dependency applicability
+## 17. Vulnerability Intelligence and Dependency Applicability
 
-Patch plan cần ghép đúng lỗ hổng với **tài sản cụ thể**, không áp blind upgrade cho tất cả.
+Patch plans must match exact vulnerabilities to **specific assets**, avoiding blind upgrades across everything.
 
-| Dữ liệu | Vai trò | Cảnh báo |
+| Data | Role | Warning |
 | --- | --- | --- |
-| **CVE/vendor advisory** | Định danh vấn đề và affected/fixed versions. | Không phải bằng chứng asset của mình bị ảnh hưởng. |
-| **CVSS** | Mô tả severity characteristics theo rubric/version. | Không tự mô tả toàn bộ risk từng asset. |
-| **CISA KEV** | Signal về known exploited vulnerability theo tiêu chí danh mục. | Không chứng minh asset bị khai thác hay patch order tương thích. |
-| **EPSS** | Ước lượng khả năng khai thác theo mô hình/thời điểm. | Không là xác suất breach riêng tổ chức. |
-| **VEX/advisory applicability** | Cung cấp thông tin sản phẩm có bị ảnh hưởng hay không. | Cần kiểm chứng tính đúng phạm vi, nguồn và trạng thái. |
-| **SBOM/package inventory** | Xác định component/package, artifact. | Dependency tồn tại trong source chưa chắc deployed/reachable. |
-| **Runtime/reachability** | Tìm asset, endpoint, privileges và attacker path. | Không phủ định risk chỉ vì một lần test chưa chạm code path. |
+| **CVE/vendor advisory** | Identifies issue and affected/fixed versions. | Not proof your asset is affected. |
+| **CVSS** | Describes severity characteristics per rubric/version. | Does not describe full per-asset risk. |
+| **CISA KEV** | Signal of known exploited vulnerability per catalog criteria. | Does not prove asset is compromised or patch order is compatible. |
+| **EPSS** | Model/point-in-time estimate of exploitation likelihood. | Not an organization-specific breach probability. |
+| **VEX/advisory applicability** | Indicates whether a product is affected or not. | Must verify scope accuracy, source, and status. |
+| **SBOM/package inventory** | Identifies components/packages and artifacts. | Presence in source does not prove deployed/reachable. |
+| **Runtime/reachability** | Identifies assets, endpoints, privileges, attacker paths. | Does not negate risk just because one test missed a code path. |
 
-### Không dùng CVSS làm danh sách thứ tự duy nhất
+### Do Not Use CVSS as the Sole Ordering List
 
-Một security fix cho public Internet API đang bị khai thác có thể đáng ưu tiên hơn patch dependency ít exposure, nhưng **nếu đường patch đầu tiên bắt buộc nâng DB và có nguy cơ hỏng dữ liệu**, kế hoạch phải tách containment ngắn hạn khỏi remediation lâu dài. **Risk priority** và **implementation order** là hai biến khác nhau.
+A security fix for an actively exploited public Internet API may deserve higher urgency than a low-exposure dependency patch, yet **if the first patch path requires a risky DB upgrade**, split short-term containment from long-term remediation. **Risk priority** and **implementation order** are distinct variables.
 
-### Bản vá đúng vulnerability nhưng sai component
+### Fixing the Right Vulnerability in the Wrong Component
 
-Nếu advisory nói runtime vulnerability ở TLS library, nâng một Java HTTP client không khắc phục base image TLS native provider. Phải xác định **affected package/engine/component, deployment path và active process**, không chỉ từ khoá “TLS”.
+If an advisory cites a runtime flaw in a TLS library, upgrading a Java HTTP client does not fix the base image's native TLS provider. Identify the **affected package/engine/component, deployment path, and active process**, not just the keyword "TLS".
 
-## 18. Lập đồ thị phụ thuộc từ nhiều nguồn và xác minh tính đúng
+## 18. Building and Verifying Dependency Graphs from Multiple Sources
 
-Nguồn dữ liệu có thể gồm:
+Data sources may include:
 
-- Vendor advisories, release notes, supported upgrade paths và prerequisites.
-- Maven/Gradle resolved graph, SBOM và dependency lock state.
-- OS package manager metadata, kernel/module inventory, firmware compatibility matrix.
+- Vendor advisories, release notes, supported upgrade paths, and prerequisites.
+- Maven/Gradle resolved graphs, SBOMs, and dependency lock states.
+- OS package manager metadata, kernel/module inventories, firmware compatibility matrices.
 - Kubernetes/control-plane/node/rollout history.
-- IaC, deployment pipeline, registry digest và release manifests.
+- IaC, deployment pipelines, registry digests, and release manifests.
 - API/event/data contract tests, schema migration records.
-- Service catalog/dependency tracing, runtime telemetry và owner walkthrough.
+- Service catalogs/dependency tracing, runtime telemetry, and owner walkthroughs.
 - Change tickets, backup/DR tests, incident and rollback history.
 
-### Không coi các nguồn tương đương
+### Do Not Treat Sources as Equivalent
 
-**Vendor advisory** có thể nói product version nào fixed; **runtime inventory** nói asset nào đang chạy version gì; **integration test** nói chức năng tương thích hay không; **production monitoring** nói sự thay đổi trong scope vận hành thế nào. Chúng chứng minh các phần khác nhau trong assurance argument.
+**Vendor advisories** state which product versions are fixed; **runtime inventories** state what each asset actually runs; **integration tests** state functional compatibility; **production monitoring** reflects operational rollout impact. They substantiate different parts of the assurance argument.
 
-### Cần version hóa graph
+### Version the Graph
 
-Graph cần **as-of timestamp, environment, release, source provenance, confidence và các edges unresolved**. Một graph xây từ source files của release R1 không tự chứng minh R2 production còn giống.
+Graphs need an **as-of timestamp, environment, release, source provenance, confidence, and unresolved edges**. A graph built from Release R1 source files does not prove Release R2 production looks the same.
 
-## 19. Critical path, blockers và song song hóa
+## 19. Critical Path, Blockers, and Parallelization
 
-Kế hoạch patch có thể có nhiều việc song song nhưng một vài prerequisite quyết định sớm nhất khi nào fix thật sự có hiệu lực.
+Patch plans can run tasks in parallel, yet certain prerequisites dictate the earliest moment a fix truly takes effect.
 
-### Ví dụ công việc giả định
+### Hypothetical Task Example
 
-| Task | Dependency | Duration dự kiến cho lập kế hoạch | Điều kiện hoàn tất |
+| Task | Dependency | Planned Duration Unit | Completion Condition |
 | --- | --- | --- | --- |
-| P1: Select supported fixed version | Advisory và inventory | 1 đơn vị thời gian | Version applicability reviewed. |
+| P1: Select supported fixed version | Advisory and inventory | 1 time unit | Version applicability reviewed. |
 | P2: Build artifact/SBOM | P1 | 2 | Reproducible/approved artifact. |
 | P3: Expand DB schema | Design review | 3 | Backward compatibility tests. |
 | P4: Integration/security tests | P2, P3 | 2 | Critical cases PASS. |
@@ -442,194 +442,194 @@ Kế hoạch patch có thể có nhiều việc song song nhưng một vài prer
 | P6: Progressive rollout | P5, capacity ready | 2 | Target pods/assets upgraded. |
 | P7: Runtime verification | P6 | 1 | Fixed state, no critical regressions. |
 
-**Critical path** là đường công việc có tổng thời gian quyết định mốc hoàn tất trong các assumptions của graph. Dữ liệu duration trên chỉ để giải thích logic; không dùng làm dự đoán lịch thực tế. Chỉ kết luận patch completed khi **P7 evidence** đạt, không khi P1 đã xong.
+The **critical path** is the task chain whose total duration governs completion under the graph's assumptions. These durations illustrate logic only; never use them as real schedule forecasts. Conclude patching complete only when **P7 evidence** passes, not when P1 finishes.
 
-### Những blocker không nhất thiết là code
+### Non-Code Blockers
 
-Thiếu owner, maintenance window, vendor approval, quyền CI/KMS, rollback capability, stable backup, data migration plan hoặc capacity cũng có thể là dependency. Quản trị blocker theo risk tier; không để ticket chờ vô thời hạn mà không có interim treatment.
+Missing owners, maintenance windows, vendor approvals, CI/KMS permissions, rollback capability, stable backups, data migration plans, or capacity can also be dependencies. Manage blockers by risk tier; never leave tickets waiting indefinitely without interim treatment.
 
-## 20. Dependency cycles và cách tháo gỡ
+## 20. Dependency Cycles and How to Break Them
 
-Một chu trình có thể xuất hiện:
+A cycle can emerge:
 
-- API v2 yêu cầu worker v2 để xử lý format mới.
-- Worker v2 chỉ chạy khi schema v2 đã có.
-- Schema v2 được phép contract sau khi mọi API v1 đã rời hệ thống.
-- Nhưng API v1 còn tồn tại cho tenant cũ.
+- API v2 requires worker v2 to process the new format.
+- Worker v2 runs only once schema v2 exists.
+- Schema v2 may contract only after all API v1 instances leave the system.
+- Yet API v1 persists for legacy tenants.
 
-Nếu nâng đồng loạt không có compatibility window, downtime và data corruption có thể lớn.
+Upgrading everything simultaneously without a compatibility window risks heavy downtime and data corruption.
 
-### Các chiến lược
+### Strategies
 
-1. **Expand–contract** cho schema và event.
-2. **Bridge/adapter** hiểu được old/new protocols.
-3. **Versioned endpoint/event** có lifecycle được phê duyệt.
-4. **Feature flags** để kiểm soát behavior, nhưng không được tạo security bypass vĩnh viễn.
-5. **Parallel deployments** với traffic segmentation nếu data consistency cho phép.
-6. **Separate migration phase** trước khi xóa old behavior.
-7. **Risk reduction interim controls** (hạn exposure, IAM, WAF virtual patch theo scope) trong giai đoạn chờ.
+1. **Expand–contract** for schemas and events.
+2. **Bridges/adapters** understanding old/new protocols.
+3. **Versioned endpoints/events** with approved lifecycles.
+4. **Feature flags** controlling behavior without creating permanent security bypasses.
+5. **Parallel deployments** with traffic segmentation if data consistency permits.
+6. **Separate migration phases** before removing old behavior.
+7. **Interim risk-reduction controls** (exposure limits, IAM, scoped WAF virtual patches) while awaiting completion.
 
-### Tiêu chí kết thúc cycle
+### Cycle Exit Criteria
 
-Không đủ “mọi services đã bật v2”. Cần chứng minh **old clients không còn được dùng, events tồn đọng đã được xử lý, schema/data reconciled và controls vẫn đúng**. Một feature flag bị tắt không làm vulnerability biến mất nếu endpoint cũ vẫn reachable.
+"All services enabled v2" is insufficient. Prove **old clients are no longer active, backlog events are drained, schemas/data are reconciled, and controls remain intact**. A disabled feature flag does not remove a vulnerability if the old endpoint remains reachable.
 
-## 21. Rollout strategies và rủi ro phụ thuộc dùng chung
+## 21. Rollout Strategies and Shared-Dependency Risks
 
-Các cách rollout:
+Rollout options:
 
-| Chiến lược | Ưu điểm | Rủi ro / dependency |
+| Strategy | Advantage | Risk / Dependency |
 | --- | --- | --- |
-| **All-at-once** | Thời gian mixed-version ngắn. | Blast radius cao, khó rollback nếu DB state thay. |
-| **Rolling** | Duy trì availability nếu tương thích. | Old/new coexist, schema/contract consistency. |
-| **Canary** | Có thể phát hiện lỗi trên phần nhỏ traffic. | Canary có đại diện critical paths/tenant tiers? |
-| **Blue/green** | Chuyển traffic giữa hai môi trường. | Shared DB và side effects có thể không rollback được. |
-| **Ring deployment** | Thử theo nhóm có profile rủi ro khác nhau. | Ring ordering, không bỏ nhóm high-impact. |
-| **Immutable replacement** | Rebuild image/instance thay vì sửa runtime in-place. | Drift, session/job lifecycle, persistent storage. |
-| **In-place patch** | Phù hợp một số hệ thống/thiết bị. | Reboot, rollback snapshots, configuration drift. |
+| **All-at-once** | Short mixed-version window. | Large blast radius; hard rollback if DB state changed. |
+| **Rolling** | Preserves availability if compatible. | Old/new coexist; schema/contract consistency. |
+| **Canary** | Detects flaws on a small traffic slice. | Does canary represent critical paths/tenant tiers? |
+| **Blue/green** | Shifts traffic between two environments. | Shared DB and side effects may be non-rollbackable. |
+| **Ring deployment** | Tests across groups with distinct risk profiles. | Ring ordering; do not skip high-impact cohorts. |
+| **Immutable replacement** | Rebuilds images/instances instead of in-place runtime edits. | Drift, session/job lifecycles, persistent storage. |
+| **In-place patch** | Suits certain systems/appliances. | Reboots, rollback snapshots, configuration drift. |
 
-### Shared dependency nguy hiểm
+### Dangerous Shared Dependencies
 
-Hai services có thể deploy độc lập nhưng cùng dùng **database, queue schema, Redis cache key, identity provider hoặc KMS**. Đổi một shared component có thể ảnh hưởng mọi rings; canary không cô lập nếu tất cả đều dùng DB schema mới. Reviewer phải xác định **common-mode failure**.
+Two services may deploy independently while sharing a **database, queue schema, Redis cache keys, identity provider, or KMS**. Altering a shared component impacts all rings; a canary is not isolated if every ring hits the new DB schema. Reviewers must identify **common-mode failures**.
 
-## 22. Rollback, roll-forward và kế hoạch phục hồi
+## 22. Rollback, Roll-Forward, and Recovery Plans
 
-**Rollback** trả một hoặc nhiều thành phần về trạng thái trước thay đổi, nhưng không luôn khả thi hoặc an toàn. **Roll-forward** dùng một thay đổi tiếp theo để sửa trạng thái hiện tại mà không đảo migration đã chạy.
+**Rollback** returns one or more components to a pre-change state, though it is not always feasible or safe. **Roll-forward** applies a subsequent change to fix the current state without reversing executed migrations.
 
-### Phải ghi rõ mức độ đảo ngược
+### Document Reversibility Limits
 
-| Thành phần | Rollback điển hình | Khó khăn |
+| Component | Typical Rollback | Difficulty |
 | --- | --- | --- |
-| Stateless app | Deploy image digest cũ. | Token/schema/feature flags có thể khác. |
-| Database schema | Reverse migration hoặc restore. | Dữ liệu mới/mất dữ liệu, replication, irreversible DDL. |
-| Firmware/kernel | Vendor-supported rollback/alternate boot. | Không phải mọi thiết bị hỗ trợ. |
-| Key/cert rotation | Temporary overlapping trust hoặc quay lại key theo policy. | Revoked/compromised key không được đưa lại chỉ để hết lỗi. |
-| Cloud managed service | Provider-supported downgrade/restore. | Không phải lúc nào có downgrade in-place. |
-| Queue/event schema | Dual consumers, versioned messages. | Backlog old/new events và replay ordering. |
+| Stateless app | Deploy old image digest. | Tokens/schemas/feature flags may differ. |
+| Database schema | Reverse migration or restore. | New/lost data, replication, irreversible DDL. |
+| Firmware/kernel | Vendor-supported rollback/alternate boot. | Not supported on all devices. |
+| Key/cert rotation | Temporary overlapping trust or policy-allowed key revert. | Revoked/compromised keys must never return just to fix errors. |
+| Cloud managed service | Provider-supported downgrade/restore. | In-place downgrade not always available. |
+| Queue/event schema | Dual consumers, versioned messages. | Old/new event backlogs and replay ordering. |
 
-### Recovery plan tối thiểu
+### Minimum Recovery Plan
 
-1. **Trigger:** điều gì khiến dừng/cancel/rollback/contain?
-2. **Authority:** ai quyết định, ai thực hiện, liên hệ security/data/product?
-3. **Scope:** regions, nodes, tenants, services và data state bị ảnh hưởng.
-4. **Safe checkpoint:** backup/snapshot/artifact/manifest, đã test restore đến đâu?
-5. **Procedure:** documented actions theo vendor/architecture, không giả định script có thể undo dữ liệu.
-6. **Security risk of rollback:** quay về vulnerable version tăng exposure; cần compensating controls.
-7. **Post-recovery verification:** data integrity, availability, security controls, audit và effective state.
+1. **Trigger:** what causes halt/cancel/rollback/containment?
+2. **Authority:** who decides, who executes, and how are security/data/product notified?
+3. **Scope:** affected regions, nodes, tenants, services, and data state.
+4. **Safe checkpoint:** backups/snapshots/artifacts/manifests, and how far restore was tested.
+5. **Procedure:** documented actions per vendor/architecture; never assume scripts undo data changes.
+6. **Security risk of rollback:** reverting to a vulnerable version increases exposure; requires compensating controls.
+7. **Post-recovery verification:** data integrity, availability, security controls, audit, and effective state.
 8. **Follow-up:** root cause, revised dependency graph, exception/risk, next patch path.
 
-**Rollback có thể phục hồi availability nhưng đưa vulnerability quay lại.** Báo cáo phải phân biệt *service recovered* với *security requirement satisfied*.
+**Rollback can restore availability while reintroducing the vulnerability.** Reports must separate *service recovered* from *security requirement satisfied*.
 
-## 23. Risk-based prioritization vs change sequencing
+## 23. Risk-Based Prioritization vs. Change Sequencing
 
-Khi có nhiều vulnerabilities, cần hai trục quyết định độc lập:
+When facing multiple vulnerabilities, use two independent decision axes:
 
-1. **Risk priority:** lỗ hổng nào gây nguy cơ lớn nhất nếu tiếp tục phơi lộ?
-2. **Execution dependency order:** thứ tự nào bảo đảm patch đúng và an toàn?
+1. **Risk priority:** which flaw poses the highest danger if left exposed?
+2. **Execution dependency order:** which sequence ensures safe, accurate patching?
 
-| Patch case | Risk priority | Sequence considerations |
+| Patch Case | Risk Priority | Sequence Considerations |
 | --- | --- | --- |
-| Known exploited Internet-facing API component | Có thể rất cao theo scope/context. | Interim containment ngay, đồng thời mở prerequisite workstream. |
-| Low-exposure library cần major framework upgrade | Tùy impact/exploitability. | Contract tests, supported version và migration. |
-| Cluster OS patch phải reboot nhiều nodes | Tùy vulnerability/exposure. | Quorum/capacity, drain, maintenance, monitoring. |
-| Database patch ảnh hưởng authz query | Có thể cao do multi-tenant risk. | Schema/data tests, release co-existence, rollback. |
-| Patch cho deprecated legacy device | Cần đánh giá availability/safety. | Vendor support, isolation/replacement hoặc exception. |
+| Known exploited Internet-facing API component | Potentially very high by scope/context. | Immediate interim containment while opening prerequisite workstreams. |
+| Low-exposure library needing major framework upgrade | Depends on impact/exploitability. | Contract tests, supported versions, and migration. |
+| Cluster OS patch requiring multi-node reboots | Depends on flaw/exposure. | Quorum/capacity, drain, maintenance, monitoring. |
+| Database patch affecting authz queries | Potentially high due to multi-tenant risk. | Schema/data tests, release coexistence, rollback. |
+| Patch for deprecated legacy device | Requires availability/safety review. | Vendor support, isolation/replacement, or exception. |
 
-### Không lấy độ khó làm lý do hoãn risk cao vô hạn
+### Never Use Complexity as an Excuse to Defer High Risk Indefinitely
 
-Nếu một critical issue có dependencies kéo dài, có thể thực hiện biện pháp giảm phơi lộ tạm như **restrict ingress/egress, segmentation, credential rotation, feature disable theo approval, additional monitoring, rate controls** hoặc vendor mitigations. Nhưng phải đo hiệu lực và residual risk; không gọi interim control là permanent patch.
+If a critical issue has protracted dependencies, apply verified interim exposure reductions such as **ingress/egress restrictions, segmentation, credential rotation, approved feature disablement, enhanced monitoring, rate controls**, or vendor mitigations. Measure their efficacy and residual risk; never label interim controls permanent patches.
 
-## 24. Patch windows, capacity và coordinated downtime
+## 24. Patch Windows, Capacity, and Coordinated Downtime
 
-Một change có thể đúng về code nhưng thất bại do capacity:
+A change can be code-correct yet fail due to capacity:
 
-- Rolling reboot tất cả nodes cùng availability zone làm mất quorum.
-- PodDisruptionBudget không đủ và upgrade không thể tiến.
-- DB failover chưa được thử, replica lag lớn.
-- Long-running exports bị terminate giữa migration.
-- Worker queue backlog quá lớn sau startup.
-- Cache warmup tạo spike lên database.
-- Authentication/monitoring services cùng lúc bảo trì.
+- Rolling reboots across all nodes in one availability zone break quorum.
+- Insufficient PodDisruptionBudgets stall upgrades.
+- Untested DB failovers with high replica lag.
+- Long-running exports terminated mid-migration.
+- Oversized worker queue backlogs post-startup.
+- Cache warm-ups spiking database load.
+- Authentication/monitoring services undergoing maintenance simultaneously.
 
-### Review readiness trước patch
+### Pre-Patch Readiness Review
 
-**Service topology, redundancy, fault domains, free capacity, data replication, queue depth, peak traffic, dependency maintenance, backup restore readiness, on-call staffing và change freeze** cần đủ theo risk.
+**Service topology, redundancy, fault domains, spare capacity, data replication, queue depth, peak traffic, dependency maintenance, backup restore readiness, on-call staffing, and change freezes** must align with risk.
 
-Không mặc định tắt PodDisruptionBudget hoặc tăng admin privileges để đẩy rollout qua. Nếu phải đổi guardrail, cần explicit risk/change approval và verification.
+Never default to disabling PodDisruptionBudgets or escalating admin privileges just to force a rollout through. If guardrails must change, require explicit risk/change approval and verification.
 
-## 25. Security testing dependencies: tests cũng có prerequisites
+## 25. Security Testing Dependencies: Tests Have Prerequisites Too
 
-Muốn kết luận fix có hiệu quả, tests phải chạy trên **đúng artifact, environment, data contracts, policies và runtime state**.
+To conclude a fix works, tests must run against the **right artifact, environment, data contracts, policies, and runtime state**.
 
-| Test type | Dependency cần có | Ví dụ sai sót |
+| Test Type | Required Dependency | Example Pitfall |
 | --- | --- | --- |
-| Unit | Source/compiled dependency graph đúng. | Test với mocked library cũ. |
-| SCA/SBOM | Build artifact/digest đã deploy. | Scan lockfile mà thiếu shaded JAR. |
-| Compatibility | Old/new client/provider versions và schema. | Chỉ test v2↔v2, quên v1↔v2. |
-| Integration | Realistic DB, IdP, queue, KMS, network. | Test mocks không phản ánh token policy. |
-| Security negative | Threat/requirement, synthetic principals/resources. | Chỉ login/export happy path. |
-| Performance/load | Realistic workloads, capacity, baseline. | Canary quá nhỏ che memory/latency regression. |
-| Resilience | Authorized failure injection và recovery path. | Không test restart/reboot hoặc collector outage. |
-| Production readback | Asset version, digest, policy, health. | Dựa CI green dù runtime cũ. |
+| Unit | Accurate source/compiled dependency graph. | Testing against an old mocked library. |
+| SCA/SBOM | Deployed build artifact/digest. | Scanning lockfiles while missing shaded JARs. |
+| Compatibility | Old/new client/provider versions and schemas. | Testing v2↔v2 only, forgetting v1↔v2. |
+| Integration | Realistic DB, IdP, queue, KMS, network. | Test mocks failing to reflect token policies. |
+| Security negative | Threats/requirements, synthetic principals/resources. | Testing login/export happy paths only. |
+| Performance/load | Realistic workloads, capacity, baselines. | Tiny canary masking memory/latency regressions. |
+| Resilience | Authorized failure injection and recovery paths. | Skipping restart/reboot or collector outages. |
+| Production readback | Asset version, digest, policy, health. | Relying on green CI despite old runtime. |
 
-### Regression strategy
+### Regression Strategy
 
-Patch đôi khi thay chính control cần bảo vệ. Ví dụ fix authentication parser cần tests **wrong issuer/audience, replay, stale token, recovery path**; không chỉ test “valid user login succeeds”. Với DB patch, cần kiểm tra **transaction integrity, tenant-scoped access và rollback/restore**.
+Patches sometimes alter the very control needing protection. For example, an authentication parser fix needs tests for **wrong issuer/audience, replay, stale tokens, and recovery paths**—not just "valid user login succeeds". DB patches need tests for **transaction integrity, tenant-scoped access, and rollback/restore**.
 
-## 26. Patch lifecycle: planned, installed, activated, verified
+## 26. Patch Lifecycle: Planned, Installed, Activated, Verified
 
-Một patch record nên tách các trạng thái để tránh kết luận sai:
+A patch record should separate states to avoid false conclusions:
 
-| State | Ý nghĩa | Evidence | Được gọi “fixed” chưa? |
+| State | Meaning | Evidence | Can Be Called "Fixed"? |
 | --- | --- | --- | --- |
-| **Detected/affected** | Asset/component nằm trong tập có khả năng bị ảnh hưởng. | Inventory, advisory mapping. | Chưa. |
-| **Candidate selected** | Đã chọn một fixed version/mitigation. | Advisory, compatibility review. | Chưa. |
-| **Prerequisites pending** | Cần sửa dependencies/migration/backup. | Dependency register, blockers. | Chưa. |
-| **Approved/planned** | Change risk và rollout plan được duyệt. | Approval/maintenance record. | Chưa. |
-| **Built/downloaded** | Artifact hoặc installer sẵn sàng. | Build digest/package manifest. | Chưa. |
-| **Installed/deployed** | Patch applied vào một phần/đầy đủ assets. | Deployment/install records. | Chưa chắc. |
-| **Activated** | Runtime/process/kernel thực dùng fixed code. | Runtime readback, reboot/restart, digest. | Chưa đủ nếu test chưa đạt. |
-| **Verified** | Security fix và compatibility/health gates đạt trên scope. | Negative tests, scan applicability, monitoring. | Có thể kết luận có giới hạn. |
-| **Partial/failed** | Có asset cũ, regression hoặc prerequisite chưa đạt. | Observed failures và inventory gaps. | Không. |
-| **Exception/accepted risk** | Chưa đạt; risk owner chấp nhận tạm theo chính sách. | Risk record, expiry, interim controls. | Không. |
+| **Detected/affected** | Asset/component falls in potentially affected set. | Inventory, advisory mapping. | No. |
+| **Candidate selected** | Fixed version/mitigation chosen. | Advisory, compatibility review. | No. |
+| **Prerequisites pending** | Dependencies/migrations/backups must be resolved. | Dependency register, blockers. | No. |
+| **Approved/planned** | Change risk and rollout plan approved. | Approval/maintenance record. | No. |
+| **Built/downloaded** | Artifact or installer ready. | Build digest/package manifest. | No. |
+| **Installed/deployed** | Patch applied to partial/full assets. | Deployment/install records. | Not necessarily. |
+| **Activated** | Runtime/process/kernel actually executes fixed code. | Runtime readback, reboot/restart, digest. | Insufficient if tests haven't passed. |
+| **Verified** | Security fix and compatibility/health gates pass in scope. | Negative tests, scan applicability, monitoring. | May conclude within bounded scope. |
+| **Partial/failed** | Old assets, regressions, or unmet prerequisites remain. | Observed failures and inventory gaps. | No. |
+| **Exception/accepted risk** | Unmet; risk owner temporarily accepts per policy. | Risk record, expiry, interim controls. | No. |
 
-### Đừng tự chuyển trạng thái
+### Do Not Auto-Transition States
 
-Một agent báo “installed” không chứng minh **kernel mới đã boot**. CI pipeline phát hành image mới không chứng minh Kubernetes Deployment đã rollout. Scanner không còn thấy CVE sau khi asset biến mất cũng không chứng minh lỗ hổng đã được vá.
+An agent reporting "installed" does not prove the **new kernel booted**. A CI pipeline publishing a new image does not prove a Kubernetes Deployment rolled out. A scanner no longer seeing a CVE after an asset disappears does not prove the flaw was patched.
 
-### Cửa sổ đánh giá
+### Assessment Window
 
-Nêu environment, release, account/cluster, asset population, timestamp và **effective version**. Một version đã được vá ở canary không tự áp dụng cho mọi replicas/regions.
+State environment, release, account/cluster, asset population, timestamp, and **effective version**. A version patched in canary does not automatically cover all replicas/regions.
 
-## 27. Chuỗi evidence từ advisory tới runtime
+## 27. Evidence Chain from Advisory to Runtime
 
-Vulnerability closure cần có sự nối kết đủ mạnh giữa:
+Vulnerability closure requires strong linkage across:
 
-1. **Advisory:** phần mềm/versions nào bị ảnh hưởng, fixed state là gì?
-2. **Asset:** service, tenant tier, deployment và principal nào có thể bị tác động?
-3. **Package graph:** dependent libraries/runtime/plugins, constraints và conflicts.
-4. **Change plan:** prerequisites, approvals, risk acceptance và rollback.
-5. **Source/build:** dependency resolution, commit, SBOM, artifact digest.
-6. **Deployment:** release manifest, image digest/package version và rollout history.
-7. **Runtime:** actual loaded version/OS kernel/build, restart/reboot, policy/config.
+1. **Advisory:** which software/versions are affected, and what is the fixed state?
+2. **Asset:** which services, tenant tiers, deployments, and principals could be impacted?
+3. **Package graph:** dependent libraries/runtimes/plugins, constraints, and conflicts.
+4. **Change plan:** prerequisites, approvals, risk acceptance, and rollback.
+5. **Source/build:** dependency resolution, commits, SBOM, artifact digests.
+6. **Deployment:** release manifests, image digests/package versions, rollout history.
+7. **Runtime:** actual loaded versions/OS kernels/builds, restarts/reboots, policies/configs.
 8. **Tests:** vulnerability/negative tests, integration/contracts, resilience, data reconciliation.
 9. **Observation:** production canary metrics, error rates, authz/audit health.
-10. **Decision:** PASS/FAIL/PARTIAL/UNKNOWN, finding/exception và retest conditions.
+10. **Decision:** PASS/FAIL/PARTIAL/UNKNOWN, findings/exceptions, and retest conditions.
 
 ### Claim–Argument–Evidence
 
-**Claim:** “Trong production release R, các workloads Invoice API thuộc population P đã nâng thành phần xử lý HTTP lên một fixed version phù hợp advisory A, các prerequisites đáp ứng, runtime dùng artifact đã xác minh và những security/compatibility tests trọng yếu đạt.”
+**Claim:** "In production release R, Invoice API workloads in population P upgraded the HTTP processing component to a fixed version matching advisory A, prerequisites were met, runtimes use the verified artifact, and key security/compatibility tests passed."
 
-**Argument:** vendor advisory đúng asset/version; patch candidate giải quyết affected state; dependency graph không còn unresolved blockers; runtime đã nhận fix; tests chứng minh vulnerability path và business functions; observability không có critical regression trong window.
+**Argument:** vendor advisory matches asset/version; patch candidate resolves affected state; dependency graph has no unresolved blockers; runtime activated the fix; tests prove vulnerability paths and business functions; observability shows no critical regressions within the window.
 
 **Evidence:** advisory ref, package graph/lock state, signed build digest/SBOM, deployment readback, negative test results, canary data, source health, risk decision.
 
-### Không phát biểu vượt quá bằng chứng
+### Do Not Overstate Beyond the Evidence
 
-Không khẳng định “all services secure” nếu chỉ test Invoice API ở region A. Nếu worker chưa nâng, claim phải nêu **partial** và risk tới khi worker fixed. Nếu scan không thể xác minh vendor backport, có thể ghi **pending applicability confirmation** thay vì tự cho PASS hoặc tự công bố vulnerable.
+Do not claim "all services secure" if only Invoice API in region A was tested. If workers remain un-upgraded, claims must state **partial** and track risk until workers are fixed. If scans cannot confirm vendor backports, record **pending applicability confirmation** rather than auto-marking PASS or falsely declaring vulnerable.
 
-## 28. Mẫu YAML patch dependency record
+## 28. Sample Patch Dependency Record YAML
 
-Mẫu này là **tài liệu học tập**, không phải patch manifest tự chạy. Version, IDs và thời gian đều giả định, phải thay bằng advisory, owners và evidence thật nếu áp dụng.
+This template is **educational material**, not an executable patch manifest. Versions, IDs, and timestamps are hypothetical; substitute real advisories, owners, and evidence in practice.
 
 ~~~yaml
 schema_version: "1.0"
@@ -712,22 +712,22 @@ reassessment_triggers:
   - "new-affected-asset-found"
 ~~~
 
-### Ý nghĩa của record
+### Meaning of the Record
 
-Vì C-01 còn OPEN và tests còn NOT_TESTED, record này **chưa chứng minh patch đã an toàn hoặc rủi ro đã giảm**. Dependency edges thể hiện những điều kiện cần; phải có source và observed test result để chuyển sang verified state.
+Because `C-01` is OPEN and tests are `NOT_TESTED`, this record **does not prove the patch is safe or risk has been reduced**. Dependency edges express necessary conditions; real sources and observed test results are required to transition to a verified state.
 
-### Không lưu secret
+### Never Store Secrets
 
-Không đưa production credentials, private keys, bearer tokens hay dữ liệu invoice thật vào patch plan. Evidence URLs/repository refs nên được kiểm soát và log/tracing cần redaction phù hợp.
+Do not put production credentials, private keys, bearer tokens, or real invoice data into patch plans. Evidence URLs/repository refs must be access-controlled, and logs/traces properly redacted.
 
-## 29. Mẫu SQL tìm target deployments chưa đạt fixed state
+## 29. Sample SQL to Identify Target Deployments Not Yet in Fixed State
 
-Ví dụ minh họa trên SQL có common table expressions. Giả định hệ thống có:
+Illustrative SQL example using common table expressions. Assumes the system has:
 
-- **eligible_deployments**: population deployment đúng environment, snapshot thời điểm đánh giá.
-- **deployed_components**: inventory thành phần theo exact artifact digest/package key.
-- **patch_applicability**: phiên bản fixed đã được phê duyệt theo advisory và mapping đúng vendor/ecosystem.
-- **patch_verifications**: kết quả test cho từng deployment/artifact và kỳ.
+- **eligible_deployments**: in-scope deployment population for the environment, snapshot at assessment time.
+- **deployed_components**: component inventory by exact artifact digest/package key.
+- **patch_applicability**: approved fixed versions per advisory mapped with vendor/ecosystem awareness.
+- **patch_verifications**: test results per deployment/artifact and period.
 
 ~~~sql
 -- Illustrative normalized assessment; version comparison is
@@ -788,112 +788,112 @@ SELECT
 FROM evaluated;
 ~~~
 
-### Điều kiện quan trọng trước khi dùng query
+### Important Preconditions Before Using the Query
 
-1. **Version ordering** phải được quyết định theo package ecosystem/vendor, không dùng so sánh chuỗi SQL như '2.10' và '2.9'.
-2. Join tables cần unique constraints hoặc deduplication để không nhân số deployments.
-3. LEFT JOIN không thấy component có thể là **inventory gap**, không mặc định NOT_AFFECTED.
-4. Scanning findings nên có trạng thái false positive/backport review riêng, gắn evidence.
-5. Tests phải gắn đúng **artifact_digest**, không chỉ deployment name.
-6. “Active at assessment” cần time window và snapshots đáng tin; ephemeral workloads cũng có historical exposure.
-7. Trạng thái FIXED trong table phải đến từ advisory applicability, còn verification PASS là **bằng chứng độc lập bổ sung**.
-8. Một deployment có nhiều affected components cần đánh giá theo từng advisory/component, không gộp ngẫu nhiên.
+1. **Version ordering** must be determined by package ecosystem/vendor, never via SQL string comparison like `'2.10'` vs `'2.9'`.
+2. Join tables need unique constraints or deduplication to avoid multiplying deployment rows.
+3. A missing `LEFT JOIN` component match may be an **inventory gap**, not `NOT_AFFECTED` by default.
+4. Scanning findings should have dedicated false-positive/backport review states linked to evidence.
+5. Tests must bind to the exact **`artifact_digest`**, not just deployment name.
+6. "`active_at_assessment`" requires reliable time windows and snapshots; ephemeral workloads also carry historical exposure.
+7. `FIXED` status in the table must originate from advisory applicability, while verification `PASS` provides **additional independent evidence**.
+8. Deployments with multiple affected components must be evaluated per advisory/component, not arbitrarily collapsed.
 
-## 30. Measurement: những chỉ số phải đi cùng mẫu số
+## 30. Measurement: Metrics Must Pair with Denominators
 
-Một patch dashboard “98% compliant” có thể bỏ sót assets chưa được discover hoặc chỉ đo patches installed chứ không đo runtime activated.
+A patch dashboard claiming "98% compliant" may miss undiscovered assets or measure only installed packages instead of activated runtimes.
 
-| Metric ID | Định nghĩa và đơn vị | Caveat |
+| Metric ID | Definition and Unit | Caveat |
 | --- | --- | --- |
-| **PD-01** | **Affected-asset discovery coverage** = affected assets đã đối chiếu / independently known eligible assets. | Unknown assets không tự nằm ngoài scope. |
-| **PD-02** | **Dependency mapping coverage** = material patches có prerequisite/conflict graph được review / material patches cần review. | Graph tồn tại không có nghĩa đúng. |
-| **PD-03** | **Unresolved prerequisite count** theo criticality, owner và tuổi. | Không cộng mọi blocker ngang trọng số. |
-| **PD-04** | **Dependency conflict resolution latency** từ phát hiện tới decision/tested solution. | Ticket resolved có thể chưa deploy. |
-| **PD-05** | **Verified fixed runtime coverage** = eligible affected deployments với fixed active artifact và tests đạt / eligible affected deployments. | Phải tách evidence unknown. |
-| **PD-06** | **Patch activation gap** = installed assets chưa reboot/restart/activated / installed assets cần activation. | Một số fixes không cần reboot. |
-| **PD-07** | **Rollback readiness** = planned changes có recovery procedure tested phù hợp / changes cần recovery gate. | Backup exists khác restore works. |
-| **PD-08** | **Mixed-version contract test coverage** = required old/new combinations đã test / combinations được xác định trong support plan. | Suite không đại diện mọi clients. |
-| **PD-09** | **Risk-weighted exposure time** = phân phối thời gian asset vulnerable trong affected window, có criticality segmentation. | Không thay bằng average đơn giản. |
-| **PD-10** | **Patch regression escape** = confirmed critical regressions sau patch trong kỳ, theo population/volume. | Số ít có thể do monitoring thiếu. |
-| **PD-11** | **Patch deployment lead time** từ approved candidate tới verified fixed state; p50/p95 và blocked cases. | Nhanh không đồng nghĩa an toàn. |
-| **PD-12** | **Patch dependency evidence freshness** = plans có version/asset/runtime evidence còn hợp lệ / in-scope plans. | Snapshot R1 không chứng minh R2. |
-| **PD-13** | **Overdue temporary mitigations** = exceptions/virtual patches quá hạn, theo impact. | Compensating control không phải actual patch. |
-| **PD-14** | **Runtime artifact alignment** = instances dùng approved digest/build / production instance population. | Hệ thống ephemeral cần event history. |
-| **PD-15** | **Reboot/restart effectiveness** = required activations có effective runtime readback / planned required activations. | Reboot log chỉ là một nguồn. |
-| **PD-16** | **Dependency-induced patch failures** = rollout failures được xác minh do prerequisite/conflict, theo release/change population. | Có thể false attribution; cần root-cause review. |
-| **PD-17** | **Finding closure verification** = findings retest đạt đúng asset/digest / findings đến hạn đóng. | Không dùng scanner disappearance làm PASS. |
-| **PD-18** | **Telemetry/source health** = required sources đạt freshness/completeness / sources thuộc evidence inventory. | Heartbeat không chứng minh mọi events. |
+| **PD-01** | **Affected-asset discovery coverage** = reconciled affected assets / independently known eligible assets. | Unknown assets are not automatically out of scope. |
+| **PD-02** | **Dependency mapping coverage** = material patches with reviewed prerequisite/conflict graphs / material patches needing review. | Graph existence does not mean accuracy. |
+| **PD-03** | **Unresolved prerequisite count** by criticality, owner, and age. | Do not weight all blockers equally. |
+| **PD-04** | **Dependency conflict resolution latency** from detection to decision/tested solution. | Resolved ticket may not yet be deployed. |
+| **PD-05** | **Verified fixed runtime coverage** = eligible affected deployments with active fixed artifacts and passing tests / eligible affected deployments. | Separate unknown evidence. |
+| **PD-06** | **Patch activation gap** = installed assets not yet rebooted/restarted/activated / installed assets requiring activation. | Some fixes require no reboot. |
+| **PD-07** | **Rollback readiness** = planned changes with appropriately tested recovery procedures / changes requiring recovery gates. | Backup exists ≠ restore works. |
+| **PD-08** | **Mixed-version contract test coverage** = tested old/new combinations / combinations identified in support plan. | Suite may not represent all clients. |
+| **PD-09** | **Risk-weighted exposure time** = distribution of time assets remain vulnerable in affected window, segmented by criticality. | Do not replace with simple averages. |
+| **PD-10** | **Patch regression escape** = confirmed critical post-patch regressions in period, by population/volume. | Low count may reflect poor monitoring. |
+| **PD-11** | **Patch deployment lead time** from approved candidate to verified fixed state; p50/p95 and blocked cases. | Speed does not equal safety. |
+| **PD-12** | **Patch dependency evidence freshness** = plans with still-valid version/asset/runtime evidence / in-scope plans. | R1 snapshot does not prove R2. |
+| **PD-13** | **Overdue temporary mitigations** = overdue exceptions/virtual patches, by impact. | Compensating controls are not actual patches. |
+| **PD-14** | **Runtime artifact alignment** = instances running approved digests/builds / production instance population. | Ephemeral systems need event history. |
+| **PD-15** | **Reboot/restart effectiveness** = required activations with effective runtime readback / planned required activations. | Reboot logs are only one source. |
+| **PD-16** | **Dependency-induced patch failures** = rollout failures verified caused by prerequisites/conflicts, per release/change population. | Risk of misattribution; needs root-cause review. |
+| **PD-17** | **Finding closure verification** = findings passing retest on exact asset/digest / findings due for closure. | Do not use scanner disappearance as PASS. |
+| **PD-18** | **Telemetry/source health** = required sources meeting freshness/completeness / sources in evidence inventory. | Heartbeat does not guarantee all events. |
 
-### Một kết luận có giới hạn
+### A Bounded Conclusion
 
-“Trong 100 eligible production deployments thuộc inventory đối chiếu, 94 có fixed artifact đã active và đủ tests; 3 chưa rollout, 2 thiếu runtime evidence, 1 có conflict chưa giải quyết.” Không được viết “94% risk đã loại bỏ” vì impact và severity có thể khác nhau.
+"Of 100 eligible production deployments in the reconciled inventory, 94 have active fixed artifacts and sufficient tests; 3 have not rolled out, 2 lack runtime evidence, and 1 has an unresolved conflict." Never write "94% of risk eliminated" because impact and severity vary.
 
-### Critical gates
+### Critical Gates
 
-Những critical/public-facing assets hoặc vulnerabilities đang bị khai thác có thể có **mandatory risk gates**; một tỷ lệ trung bình tốt không bù một critical asset còn exposed. Ngưỡng, SLA và exception authority phải từ approved risk policy, không tự đặt số toàn cục.
+Critical/public-facing assets or actively exploited vulnerabilities may carry **mandatory risk gates**; a good fleet average never compensates for one exposed critical asset. Thresholds, SLAs, and exception authority must come from approved risk policy, not arbitrary global numbers.
 
-## 31. Bộ kiểm thử patch dependency: positive, negative và failure-mode
+## 31. Patch Dependency Test Suite: Positive, Negative, and Failure-Mode
 
-Các tests nên dùng **synthetic tenants/test workloads, staging và controlled canary**; không gây outage hoặc truy cập trái phép dữ liệu thật.
+Tests should use **synthetic tenants/test workloads, staging, and controlled canaries**; never cause outages or access real data unauthorized.
 
-| Test ID | Scenario | Expected evidence/outcome |
+| Test ID | Scenario | Expected Evidence/Outcome |
 | --- | --- | --- |
-| **PD-T01** | Patch candidate thiếu hard prerequisite. | Gate phát hiện và chặn rollout/cài sai. |
-| **PD-T02** | Superseded update được chọn nhầm. | Vendor metadata xác minh correct patch chain. |
-| **PD-T03** | Conflict giữa framework patch và old plugin. | Compatibility test FAIL, có treatment trước deploy. |
-| **PD-T04** | Transitive dependency cũ trong resolved graph. | Scan/lock validation báo affected component. |
-| **PD-T05** | Source dependency fixed nhưng fat JAR chứa old version. | Artifact inspection phát hiện, không đóng ticket. |
-| **PD-T06** | Registry tag mới nhưng pod chạy old digest. | Runtime verification FAIL/PARTIAL. |
-| **PD-T07** | OS patch installed nhưng chưa reboot. | Activation metric không PASS. |
-| **PD-T08** | Reboot nhưng loaded kernel/driver không đổi. | Effective version readback phát hiện. |
-| **PD-T09** | Firmware patch không khớp model/prerequisite. | Vendor compatibility gate chặn. |
-| **PD-T10** | Control plane nâng nhưng add-on cũ không hỗ trợ. | Preflight compatibility review/test fail. |
-| **PD-T11** | Node pool drain với thiếu capacity/PDB. | Rollout tạm dừng an toàn, không phá quorum. |
-| **PD-T12** | New app đọc old DB schema. | Defined compatible behavior hoặc gate fail. |
-| **PD-T13** | Old worker xử lý new event schema. | Contract test xác minh backward compatibility. |
-| **PD-T14** | DB migration thất bại giữa chừng. | Retry/rollback/roll-forward strategy và data integrity. |
-| **PD-T15** | Binary rollback sau contract schema. | Plan nhận biết không tương thích, không tự chạy unsafe down migration. |
-| **PD-T16** | Patch đổi JWT audience validation. | Wrong-audience negative tests PASS, valid flow sửa đúng. |
-| **PD-T17** | TLS patch ngừng hỗ trợ cipher yếu của partner. | Controlled partner test và approved transition, không tắt validation. |
-| **PD-T18** | KMS/signing key rotation giữa rollout. | New/old trust đúng window, no unauthorized fallback. |
-| **PD-T19** | IdP/DB/vendor dependency timeout trong canary. | Failure behavior và rollback/containment theo policy. |
-| **PD-T20** | Canary không có critical export traffic. | Evidence gap được phát hiện, không kết luận đủ scope. |
-| **PD-T21** | Một availability zone upgrade đồng thời. | Capacity/anti-affinity/quorum guardrails ngăn outage. |
-| **PD-T22** | Một CI runner tạo artifact không có SBOM/provenance. | Deploy gate chặn theo baseline. |
-| **PD-T23** | Vulnerability scanner false positive do vendor backport. | Applicability review với advisory evidence, không tự dismiss. |
-| **PD-T24** | Một asset mới được phát hiện sau close ticket. | Reopen/reassess population và residual risk. |
-| **PD-T25** | Collector/audit source im lặng trong rollout. | UNKNOWN/PAUSE theo policy, không tự xanh dashboard. |
-| **PD-T26** | New container image có behavior security regression. | Negative tests phát hiện bypass, rollback/containment. |
-| **PD-T27** | Patch rollback đưa lại old vulnerable binary. | Risk exception/containment và new patch plan, không ghi fixed. |
-| **PD-T28** | Long-running export job bị terminate giữa upgrade. | Idempotency/restart/reconciliation đúng contract. |
-| **PD-T29** | Signed export URL sau role revoke vẫn hoạt động. | Kết quả phù hợp policy, nêu gap/threat nếu ngoài cửa sổ. |
-| **PD-T30** | Patch trên 99 pods, còn 1 old pod. | Coverage chính xác 99/100, không tự PASS all. |
-| **PD-T31** | Production deploy fixed image nhưng wrong release manifest. | Provenance/approved digest gate phát hiện. |
-| **PD-T32** | Backup tồn tại nhưng restore với key cũ thất bại. | Recovery prerequisite FAIL, chưa cho destructive change. |
+| **PD-T01** | Patch candidate lacks hard prerequisite. | Gate detects and blocks flawed rollout/install. |
+| **PD-T02** | Superseded update selected by mistake. | Vendor metadata verifies correct patch chain. |
+| **PD-T03** | Conflict between framework patch and old plugin. | Compatibility test FAILS; treated before deploy. |
+| **PD-T04** | Old transitive dependency in resolved graph. | Scan/lock validation flags affected component. |
+| **PD-T05** | Source dependency fixed, fat JAR holds old version. | Artifact inspection catches it; ticket stays open. |
+| **PD-T06** | Registry tag updated, pod runs old digest. | Runtime verification FAILS/PARTIAL. |
+| **PD-T07** | OS patch installed, not rebooted. | Activation metric does not PASS. |
+| **PD-T08** | Rebooted, loaded kernel/driver unchanged. | Effective version readback detects mismatch. |
+| **PD-T09** | Firmware patch mismatches model/prerequisite. | Vendor compatibility gate blocks. |
+| **PD-T10** | Control plane upgraded, old add-on unsupported. | Preflight compatibility review/test fails. |
+| **PD-T11** | Node pool drain lacks capacity/PDB headroom. | Rollout pauses safely without breaking quorum. |
+| **PD-T12** | New app reads old DB schema. | Defined compatible behavior or gate fails. |
+| **PD-T13** | Old worker processes new event schema. | Contract test verifies backward compatibility. |
+| **PD-T14** | DB migration fails mid-way. | Retry/rollback/roll-forward strategy and data integrity hold. |
+| **PD-T15** | Binary rollback after schema contraction. | Plan recognizes incompatibility; avoids unsafe down-migration. |
+| **PD-T16** | Patch alters JWT audience validation. | Wrong-audience negative tests PASS; valid flow fixed properly. |
+| **PD-T17** | TLS patch drops weak cipher used by partner. | Controlled partner test and approved transition; validation not disabled. |
+| **PD-T18** | KMS/signing key rotation mid-rollout. | New/old trust valid in window; no unauthorized fallback. |
+| **PD-T19** | IdP/DB/vendor dependency timeout during canary. | Failure behavior and rollback/containment follow policy. |
+| **PD-T20** | Canary lacks critical export traffic. | Evidence gap detected; scope not concluded sufficient. |
+| **PD-T21** | Full availability zone upgrades concurrently. | Capacity/anti-affinity/quorum guardrails prevent outage. |
+| **PD-T22** | CI runner builds artifact without SBOM/provenance. | Deploy gate blocks per baseline. |
+| **PD-T23** | Scanner false positive due to vendor backport. | Applicability review with advisory evidence; not auto-dismissed. |
+| **PD-T24** | New asset discovered after ticket closed. | Reopen/reassess population and residual risk. |
+| **PD-T25** | Collector/audit source goes silent during rollout. | UNKNOWN/PAUSE per policy; dashboard does not turn green. |
+| **PD-T26** | New container image has security behavior regression. | Negative tests detect bypass; rollback/containment triggered. |
+| **PD-T27** | Patch rollback restores old vulnerable binary. | Risk exception/containment and new patch plan; not marked fixed. |
+| **PD-T28** | Long-running export job terminated mid-upgrade. | Idempotency/restart/reconciliation match contract. |
+| **PD-T29** | Signed export URL works after role revocation. | Outcome checked against policy; gap/threat flagged if beyond window. |
+| **PD-T30** | Patch on 99 pods, 1 old pod remains. | Coverage accurately reports 99/100; does not auto-PASS all. |
+| **PD-T31** | Production deploys fixed image with wrong release manifest. | Provenance/approved digest gate catches mismatch. |
+| **PD-T32** | Backup exists, restore with old key fails. | Recovery prerequisite FAILS; destructive change blocked. |
 
-### Test artifact đầy đủ
+### Complete Test Artifacts
 
-Mỗi test record gồm **requirement/threat ID, patch plan/dependency edge, asset, old/target versions, preconditions, expected, observed, evidence source/time, status (PASS/FAIL/INCONCLUSIVE), owner và retest**. Test run trên synthetic environment không tự chứng minh production readiness trừ khi **scope equivalence** được đánh giá.
+Each test record includes **requirement/threat ID, patch plan/dependency edge, asset, old/target versions, preconditions, expected, observed, evidence source/time, status (PASS/FAIL/INCONCLUSIVE), owner, and retest**. Test runs in synthetic environments do not prove production readiness unless **scope equivalence** is evaluated.
 
-## 32. Case study: vá một thư viện trên Invoice SaaS có nhiều phụ thuộc
+## 32. Case Study: Patching a Library Across a Multi-Dependency Invoice SaaS
 
-### 32.1. Bối cảnh giả định
+### 32.1. Hypothetical Context
 
-Invoice SaaS phục vụ nhiều khách hàng doanh nghiệp, có:
+Invoice SaaS serves enterprise customers with:
 
-- **Invoice API:** Java/Spring xử lý authentication, business authorization, tạo export jobs.
-- **Export worker:** Java service nhận queue messages, đọc tenant-scoped data và tạo CSV/PDF.
-- **Shared database:** PostgreSQL với schema phục vụ APIs và workers.
-- **Event consumers:** analytics và notification services.
-- **Kubernetes:** deployments trải trên nhiều node pools và hai vùng lỗi.
-- **CI/CD:** artifact build, SBOM, registry, deployment manifests.
-- **Cloud platform:** KMS, object storage, managed ingress và IdP.
+- **Invoice API:** Java/Spring handling authentication, business authorization, and export job creation.
+- **Export worker:** Java service consuming queue messages, reading tenant-scoped data, and generating CSV/PDFs.
+- **Shared database:** PostgreSQL with schemas serving APIs and workers.
+- **Event consumers:** analytics and notification services.
+- **Kubernetes:** deployments spanning multiple node pools and two fault zones.
+- **CI/CD:** artifact builds, SBOMs, registry, deployment manifests.
+- **Cloud platform:** KMS, object storage, managed ingress, and IdP.
 
-Một vendor advisory giả định thông báo vulnerability trong HTTP serialization component. Team xác định Invoice API và Export worker có thể dùng thành phần bị ảnh hưởng theo các version khác nhau.
+A hypothetical vendor advisory reports a vulnerability in an HTTP serialization component. The team determines Invoice API and Export worker may use affected components across different versions.
 
-**Business requirement:** khắc phục exposure trong thời hạn đã duyệt, không làm cross-tenant authorization sai và không mất các export jobs đang chạy.
+**Business requirement:** remediate exposure within approved deadlines without breaking cross-tenant authorization or dropping in-flight export jobs.
 
-### 32.2. Graph phụ thuộc sau inventory
+### 32.2. Dependency Graph After Inventory
 
 ~~~mermaid
 flowchart TD
@@ -913,74 +913,74 @@ flowchart TD
     VERIFY --> CLOSE["Time-scoped security assurance conclusion"]
 ~~~
 
-### 32.3. Phát hiện ban đầu
+### 32.3. Initial Findings
 
-| Finding ID | Quan sát | Rủi ro |
+| Finding ID | Observation | Risk |
 | --- | --- | --- |
-| **F-PD-01** | API fixed dependency được khai trong source nhưng image chưa rebuild. | “Patched” trên repository nhưng runtime vulnerable. |
-| **F-PD-02** | Worker SDK cũ không tương thích candidate fixed version. | Nâng cưỡng bức có thể crash hoặc deserialization errors. |
-| **F-PD-03** | Client v2 thay event field tenantScope thành object mới. | Old worker bỏ qua context hoặc fail event parsing. |
-| **F-PD-04** | Schema migration planned có bước xóa cột tenant_id sớm. | Old worker/queries có thể đọc sai hoặc mất dữ liệu. |
-| **F-PD-05** | Cluster chỉ đủ capacity khi không có maintenance khác. | Rolling node patch có thể giảm availability dưới SLO. |
-| **F-PD-06** | Base image được sửa nhưng runtime digest còn cũ trên một node pool. | Một phần affected population vẫn exposed. |
-| **F-PD-07** | Backup đã tạo nhưng chưa thử restore cùng key version hiện hành. | Không đủ recovery assurance cho migration. |
-| **F-PD-08** | Audit collector chưa xác minh với runtime mới. | Có thể mất evidence về export/authorization. |
-| **F-PD-09** | Ticket đóng khi canary PASS nhưng region B chưa nâng. | Closure claim rộng hơn evidence. |
-| **F-PD-10** | Old vendor SDK không còn supported fix. | Cần migration/containment/risk handling. |
+| **F-PD-01** | API fixed dependency declared in source, image not rebuilt. | "Patched" in repo, vulnerable in runtime. |
+| **F-PD-02** | Old worker SDK incompatible with candidate fixed version. | Forced upgrade may crash or cause deserialization errors. |
+| **F-PD-03** | Client v2 changed event field `tenantScope` into a new object. | Old worker ignores context or fails event parsing. |
+| **F-PD-04** | Planned schema migration drops `tenant_id` column prematurely. | Old workers/queries may misread or lose data. |
+| **F-PD-05** | Cluster has capacity only when no other maintenance runs. | Rolling node patches risk dropping availability below SLO. |
+| **F-PD-06** | Base image fixed, runtime digest still old on one node pool. | Part of affected population stays exposed. |
+| **F-PD-07** | Backup created, never tested restoring with current key version. | Insufficient recovery assurance for migration. |
+| **F-PD-08** | Audit collector unverified with new runtime. | Potential loss of export/authorization evidence. |
+| **F-PD-09** | Ticket closed on canary PASS while region B remains un-upgraded. | Closure claim exceeds evidence. |
+| **F-PD-10** | Old vendor SDK lacks any supported fix. | Needs migration/containment/risk handling. |
 
-### 32.4. Risk treatment phân biệt tức thời và lâu dài
+### 32.4. Distinguishing Immediate vs. Long-Term Risk Treatment
 
-**Đường khắc phục chính:** chọn supported fixed version; kiểm tra framework/JDK compatibility; sửa SDK; mở rộng schema không phá old workers; xây image; chạy mixed-version/security tests; canary; progressive rollout; runtime verification.
+**Primary remediation path:** select supported fixed version; verify framework/JDK compatibility; fix SDK; expand schema without breaking old workers; build images; run mixed-version/security tests; canary; progressive rollout; runtime verification.
 
-**Trong lúc dependency chưa được giải quyết:** risk owner có thể phê duyệt **giới hạn exposure/endpoint, rate controls, segmentation, tạm giảm quyền workload hoặc monitor/containment tăng cường** nếu phù hợp threat và vận hành. Những biện pháp này phải được thử hiệu lực và không tự được gọi là “patch installed”.
+**While dependencies remain unresolved:** the risk owner may approve **exposure/endpoint limits, rate controls, segmentation, temporary workload privilege reduction, or heightened monitoring/containment** if suited to threat and operations. These measures must be tested for efficacy and never called "patch installed".
 
-### 32.5. Kế hoạch rollout đề xuất
+### 32.5. Proposed Rollout Plan
 
-| Phase | Điều kiện đầu vào | Công việc | Evidence để qua gate |
+| Phase | Entry Criteria | Work | Gate Exit Evidence |
 | --- | --- | --- | --- |
-| **Discover** | Advisory có phạm vi rõ. | Link affected component→assets/digests. | Asset/scan/SBOM mapping reviewed. |
-| **Prepare** | Owners/criticality/risk được xác minh. | Resolve SDK conflict, design compatible schema. | Dependency matrix, ADR/approval. |
-| **Build** | Candidate versions được duyệt. | Rebuild images, SBOM và provenance. | Immutable digest, approved graph. |
-| **Preproduction** | Test environment tương đương đủ. | Positive/negative, old/new contract, data restore. | Test evidence và known gaps. |
-| **Canary** | Recovery và monitoring đạt. | Deploy subset theo traffic/risk, test export. | Health, authz, audit, data integrity. |
-| **Progressive** | Canary gate PASS. | Rollout theo vùng/nhóm, hạn concurrent disruption. | Deployment graph và per-ring results. |
-| **Verify** | Target population rollout hoàn tất. | Read active versions/digests, assessment lại. | Runtime, security test, residual gap. |
-| **Close** | No unapproved blockers. | Update findings/exception, archive evidence. | Assessor/risk authority decision. |
+| **Discover** | Clear advisory scope. | Link affected component→assets/digests. | Reviewed asset/scan/SBOM mapping. |
+| **Prepare** | Owners/criticality/risk verified. | Resolve SDK conflict, design compatible schema. | Dependency matrix, ADR/approval. |
+| **Build** | Candidate versions approved. | Rebuild images, SBOM, and provenance. | Immutable digest, approved graph. |
+| **Preproduction** | Sufficiently equivalent test env. | Positive/negative, old/new contracts, data restore. | Test evidence and known gaps. |
+| **Canary** | Recovery and monitoring ready. | Deploy subset by traffic/risk; test exports. | Health, authz, audit, data integrity. |
+| **Progressive** | Canary gate PASSES. | Roll out by region/cohort, bounding concurrent disruption. | Deployment graph and per-ring results. |
+| **Verify** | Target population rollout complete. | Read active versions/digests, reassess. | Runtime, security tests, residual gaps. |
+| **Close** | No unapproved blockers. | Update findings/exceptions, archive evidence. | Assessor/risk authority decision. |
 
-### 32.6. Negative tests quan trọng hơn “application starts”
+### 32.6. Negative Tests Matter More Than "Application Starts"
 
-**Cross-tenant scenario:** user tenant A gửi export request chứa invoice thuộc B. Sau nâng HTTP serialization component, API/worker vẫn phải **DENY và không tạo file chứa B**, kể cả khi message đi qua version adapters.
+**Cross-tenant scenario:** tenant A user submits an export request containing an invoice belonging to B. After upgrading the HTTP serialization component, API/worker must still **DENY and generate no file containing B**, even when messages traverse version adapters.
 
-**Replay scenario:** cùng job event được gửi hai lần trong mixed-version window; worker phải xử lý idempotent/reconcile theo business contract.
+**Replay scenario:** identical job event delivered twice during the mixed-version window; worker must process idempotently/reconcile per business contract.
 
-**Revocation scenario:** account hoặc permission thay đổi trong khi export queued; expected behavior phải được business/security policy xác định và kiểm tra.
+**Revocation scenario:** account or permission changes while export is queued; expected behavior must be defined by business/security policy and tested.
 
-**Failure scenario:** KMS/IdP tạm không khả dụng hoặc audit source hỏng; không để patches tự tạo insecure fallback mà monitoring vẫn xanh.
+**Failure scenario:** KMS/IdP temporarily unavailable or audit source fails; prevent patches from silently creating insecure fallbacks while monitoring stays green.
 
-### 32.7. Assessed outcome mẫu
+### 32.7. Sample Assessed Outcome
 
-Trong ví dụ này chưa có test runtime thực. Vì vậy bảng kết quả phải được giữ:
+In this example no real runtime tests exist yet. Thus the outcome table must stay:
 
-| Requirement | Evidence cần | Trạng thái |
+| Requirement | Required Evidence | Status |
 | --- | --- | --- |
-| All affected artifacts identified. | Inventory + SBOM + runtime digest. | PENDING |
+| All affected artifacts identified. | Inventory + SBOM + runtime digests. | PENDING |
 | Legacy SDK conflict resolved. | Supported version + integration tests. | PENDING |
 | Old/new events remain safe. | Contract & negative authorization tests. | PENDING |
 | Schema migrations reversible/managed. | Data reconciliation, restore or roll-forward drill. | PENDING |
-| Runtime assets fixed. | Per-region/pod exact digest/version. | PENDING |
+| Runtime assets fixed. | Per-region/pod exact digests/versions. | PENDING |
 | Security/availability unaffected. | Production-like + canary evidence. | PENDING |
 
-**Không tự chuyển PENDING thành PASS** chỉ vì roadmap đã ghi. Nếu region B chưa nâng, phải báo partial coverage và risk exposure; nếu một critical authz test fail, phải dừng/reassess theo policy dù các metrics latency đẹp.
+**Never flip PENDING to PASS** merely because a roadmap exists. If region B is un-upgraded, report partial coverage and risk exposure; if a critical authz test fails, stop/reassess per policy regardless of good latency metrics.
 
-### 32.8. Kết luận có thể chấp nhận
+### 32.8. Acceptable Conclusion Statement
 
-> “Đối với Invoice API và Export worker thuộc scope release R, quá trình patch dependency đã được review trên framework, SDK, image, DB schema, queue contracts và Kubernetes rollout. Việc kết luận fixed phải chờ effective runtime version, contract/negative tests và deployment readback cho từng production region; các controls tạm thời và residual risks được theo dõi riêng.”
+> "For Invoice API and Export worker in release R scope, dependency patching has been reviewed across framework, SDK, images, DB schema, queue contracts, and Kubernetes rollout. Concluding fixed awaits effective runtime versions, contract/negative tests, and deployment readback per production region; temporary controls and residual risks are tracked separately."
 
-Câu này **không giả vờ công việc đã hoàn tất** và có thể biến thành assurance claim khi evidence thực có đủ.
+This statement **does not pretend work is finished** and can convert into an assurance claim once real evidence is complete.
 
-## 33. Ví dụ Java/JUnit: contract test bảo vệ mixed-version rollout
+## 33. Java/JUnit Example: Contract Test Protecting Mixed-Version Rollout
 
-Một patch cho thư viện serialization có thể khiến old export workers và new API không tương thích. Ví dụ sau kiểm tra rằng **message có field bổ sung không làm mất trusted tenant binding** ở một consumer được thiết kế tương thích. Nó minh họa một test liên kết **dependency constraint với security requirement**.
+A serialization library patch can break compatibility between old export workers and a new API. The example below checks that **a message with extra fields does not drop trusted tenant binding** in a compatibility-designed consumer. It illustrates a test linking a **dependency constraint to a security requirement**.
 
 ~~~java
 // Illustrative JUnit 5 + Jackson test. It is not production code.
@@ -1052,91 +1052,91 @@ class ExportEventCompatibilityTest {
 }
 ~~~
 
-### Test này chứng minh gì?
+### What Does This Test Prove?
 
-- Consumer deserializes được một event có field bổ sung nếu contract cho phép.
-- Validation minh họa từ chối thiếu một field trusted-tenant bắt buộc.
+- The consumer deserializes an event containing extra fields if permitted by contract.
+- The illustrative validator rejects messages missing a mandatory trusted-tenant field.
 
-### Nó **chưa** chứng minh gì?
+### What Does It **Not** Prove?
 
-1. **verifiedTenantId thực sự trusted:** dữ liệu trong event vẫn có thể bị producer độc hại giả mạo; cần server-owned job lookup, broker ACL, signature/provenance nếu cần.
-2. **Authorization đúng:** worker vẫn cần kiểm tra job ID, actor, resource và effective data permissions.
-3. **All schemas compatible:** test chỉ bao phủ hai JSON strings, chưa có đầy đủ schema evolution/mixed versions.
-4. **No side effects:** idempotency, DB transaction, retries và output file phải được kiểm riêng.
-5. **Correct patch deployed:** test chạy trong CI không chứng minh runtime image đã fixed.
+1. **That `verifiedTenantId` is actually trusted:** event data could still be forged by a malicious producer; server-owned job lookups, broker ACLs, and signatures/provenance are needed where appropriate.
+2. **Proper authorization:** the worker must still verify job ID, actor, resource, and effective data permissions.
+3. **All schemas compatible:** the test covers only two JSON strings, not full schema evolution/mixed versions.
+4. **No side effects:** idempotency, DB transactions, retries, and output files must be tested separately.
+5. **Correct patch deployed:** CI test runs do not prove runtime images are fixed.
 
-### Vì sao không chỉ test JSON parse?
+### Why Not Test JSON Parsing Alone?
 
-Một contract mới bỏ field security-critical có thể **parse thành công nhưng làm mất căn cứ phân quyền**. Test phải nối schema compatibility với **security invariants**, không chỉ “không throw exception”.
+A new contract dropping a security-critical field can **parse cleanly while losing authorization context**. Tests must bind schema compatibility to **security invariants**, not just "throws no exception".
 
-## 34. Failure injection và kiểm tra rollback dependencies
+## 34. Failure Injection and Testing Rollback Dependencies
 
-Trước các changes high-impact, có thể diễn tập trong môi trường được phép:
+Before high-impact changes, rehearse in authorized environments:
 
-- Restart/reboot một canary node, kiểm tra queue draining và pod scheduling.
-- Làm fail một dependency như DB replica/IdP/KMS trong sandbox với guardrails.
-- Tạm gây delay event delivery để kiểm tra dual-version consumers.
-- Revoke một test credential sau patch, xác minh effective deny.
-- Triển khai một canary image sai digest để test admission/deployment gate.
-- Thử restore snapshot test với key/version mà production đang dựa vào.
-- Simulate audit collector outage để xác minh dashboard chuyển UNKNOWN.
-- Trigger controlled rollback tới approved previous image, rồi chạy security regression.
+- Restart/reboot a canary node; verify queue draining and pod scheduling.
+- Fail a dependency like DB replica/IdP/KMS in a guarded sandbox.
+- Temporarily delay event delivery to test dual-version consumers.
+- Revoke a test credential post-patch; verify effective denial.
+- Deploy a canary image with a wrong digest to test admission/deployment gates.
+- Test restoring a test snapshot using the key/version production relies upon.
+- Simulate an audit collector outage to confirm the dashboard switches to UNKNOWN.
+- Trigger a controlled rollback to an approved prior image, then run security regressions.
 
-### Bốn mốc cần tách
+### Four Milestones to Separate
 
-**T0 – Change initiated:** deployment/installer bắt đầu.
+**T0 – Change initiated:** deployment/installer starts.
 
-**T1 – Component activated:** process/host/pod đang chạy fixed state.
+**T1 – Component activated:** process/host/pod executes the fixed state.
 
-**T2 – Security invariant verified:** negative/regression test cho outcome đúng.
+**T2 – Security invariant verified:** negative/regression tests yield right outcomes.
 
-**T3 – Operationally stable:** monitoring đạt trong observation window đã phê duyệt.
+**T3 – Operationally stable:** monitoring passes within the approved observation window.
 
-Tùy requirement, patch state có thể yêu cầu đủ T2/T3. Không dùng **T0 hoặc successful installer return** làm effective remediation time.
+Depending on requirements, patched status may demand T2/T3. Never use **T0 or a clean installer return** as effective remediation time.
 
 ### Safety
 
-Các thử nghiệm phải có owner, targets, stop condition, SLO guardrails và data protection. Không tắt hệ thống quan trọng, phá production databases hoặc làm rò dữ liệu khách hàng để “chứng minh recovery” mà không có quyền, kế hoạch và môi trường phù hợp.
+Experiments require owners, targets, stop conditions, SLO guardrails, and data protection. Never shut down critical systems, corrupt production databases, or expose customer data to "prove recovery" without proper authority, plans, and environments.
 
-## 35. Patch dependency evidence quality
+## 35. Patch Dependency Evidence Quality
 
-Evidence không có provenance/time/version có thể dẫn đến kết luận sai. Ví dụ screenshot cho thấy một package fixed trên test node, nhưng assessor không biết node nào hoặc thời điểm.
+Evidence lacking provenance/time/version leads to false conclusions. For instance, a screenshot showing a fixed package on a test node tells an assessor neither which node nor when.
 
-| Quality | Câu hỏi kiểm chứng |
+| Quality | Verification Question |
 | --- | --- |
-| **Relevance** | Evidence chứng minh đúng prerequisite, asset, version và requirement? |
-| **Completeness** | Bao phủ mọi regions, replicas, node pools, tenants và affected artifacts? |
-| **Accuracy** | Scanner/version mapper có xử lý backport, duplicate và ecosystem semantics? |
-| **Freshness** | Evidence có thu sau deploy/reboot/last relevant change không? |
-| **Integrity** | Source report có thể bị sửa trái phép, logs có trace hoặc checksum khi phù hợp? |
-| **Provenance** | Ai/công cụ nào thu, policy/config/version nào, lúc nào? |
-| **Repeatability** | Test method, inputs và observed outcomes có tái tạo được? |
-| **Independence** | Có source nào ngoài tool/actor thực hiện patch kiểm tra trạng thái? |
-| **Availability** | Telemetry/scanner/collector có healthy trong evaluation window? |
-| **Limitations** | Unassessed clients, artifacts, shared dependencies hoặc exceptions có rõ? |
+| **Relevance** | Does evidence prove the right prerequisite, asset, version, and requirement? |
+| **Completeness** | Does it cover all regions, replicas, node pools, tenants, and affected artifacts? |
+| **Accuracy** | Do scanners/version mappers handle backports, duplicates, and ecosystem semantics? |
+| **Freshness** | Was evidence collected after deploy/reboot/last relevant change? |
+| **Integrity** | Could source reports be altered unauthorized; do logs have traces or checksums where needed? |
+| **Provenance** | Who/which tool collected it, under what policy/config/version, and when? |
+| **Repeatability** | Are test methods, inputs, and observed outcomes reproducible? |
+| **Independence** | Does a source independent of the patching tool/actor verify state? |
+| **Availability** | Were telemetry/scanners/collectors healthy during the evaluation window? |
+| **Limitations** | Are unassessed clients, artifacts, shared dependencies, or exceptions clear? |
 
-### Bảo vệ kho evidence
+### Protecting the Evidence Store
 
-Patch evidence có thể lộ hostnames, versions, CVEs, admin routes, deployment topology, privileges và thông tin nhân sự. Cần access controls, redaction, retention, integrity và audit phù hợp; tránh lưu production secrets và customer data trong test logs.
+Patch evidence can disclose hostnames, versions, CVEs, admin routes, deployment topologies, privileges, and personnel info. Enforce access controls, redaction, retention, integrity, and auditing; keep production secrets and customer data out of test logs.
 
-### Claim có thể bị bác bỏ
+### Refutable Claims
 
-Nếu build pipeline báo image D fixed nhưng runtime evidence ở production cho thấy image C, không thể chọn riêng CI screenshot để ghi PASS. Ghi **evidence conflict**, giải quyết nguyên nhân và kết luận PARTIAL/FAIL/UNKNOWN đúng context.
+If the build pipeline reports image D fixed while production runtime evidence shows image C, you cannot cherry-pick the CI screenshot to mark PASS. Record an **evidence conflict**, resolve the cause, and conclude PARTIAL/FAIL/UNKNOWN matching context.
 
-## 36. Continuous patch dependency assurance
+## 36. Continuous Patch Dependency Assurance
 
-Patch dependency graph nhanh chóng cũ khi:
+Patch dependency graphs quickly go stale when:
 
-- Asset mới được tạo/khai báo, node pool scale hoặc workload đổi digest.
-- Security advisory mới ảnh hưởng một transitive dependency.
-- Framework/JDK/base image hoặc managed service phiên bản mới.
-- Database schema/event contract thay, old consumers vẫn chạy.
-- Vendor yêu cầu prerequisite hoặc có advisory correction.
-- Runtime config/IAM/trust/crypto policy thay.
-- Key rotation/IdP/vendor API behavior thay.
-- Incident, penetration test hoặc monitoring phát hiện regression.
+- New assets are provisioned/declared, node pools scale, or workloads change digests.
+- New security advisories affect a transitive dependency.
+- Framework/JDK/base image or managed service versions update.
+- Database schemas/event contracts change while old consumers still run.
+- Vendors mandate new prerequisites or issue advisory corrections.
+- Runtime config/IAM/trust/crypto policies change.
+- Key rotations/IdP/vendor API behaviors change.
+- Incidents, penetration tests, or monitoring uncover regressions.
 
-### Continuous loop
+### Continuous Loop
 
 ~~~mermaid
 flowchart TD
@@ -1153,260 +1153,260 @@ flowchart TD
     J --> A
 ~~~
 
-### Automation hữu ích
+### Useful Automation
 
 - Detect new CVE/advisory candidates and affected packages.
-- Compare SBOM/runtime digest với approved fixed state.
-- Validate prerequisite graph, cycles và unsupported versions.
-- Gate changes khi thiếu owners, provenance, tests hoặc rollback readiness.
+- Compare SBOMs/runtime digests against approved fixed states.
+- Validate prerequisite graphs, cycles, and unsupported versions.
+- Gate changes lacking owners, provenance, tests, or rollback readiness.
 - Detect mixed-version conflicts/old replicas, missing reboots, stale kernels.
-- Trigger reassessment khi schema/event/API dependency hoặc cloud resources thay.
-- Alert nếu scanner/telemetry bị mất trong window và gắn **UNKNOWN**.
+- Trigger reassessment when schema/event/API dependencies or cloud resources change.
+- Alert if scanners/telemetry drop during a window and mark **UNKNOWN**.
 
-### Automation không thay mọi phán đoán
+### Automation Does Not Replace All Judgment
 
-Một version graph hợp lệ không chứng minh business transaction đúng, và scanner xanh không thay data-integrity test. Assurance còn cần reviewers/owners kiểm tra **threat model, cross-tenant behavior, recovery capability và residual risk**.
+A valid version graph does not prove business transactions work, and a green scanner does not replace data-integrity tests. Assurance still needs reviewers/owners evaluating **threat models, cross-tenant behavior, recovery capability, and residual risk**.
 
-## 37. RACI và trách nhiệm cho chuỗi phụ thuộc bản vá
+## 37. RACI and Accountability Across the Patch Dependency Chain
 
-Patch dependency thường vượt qua nhiều nhóm: vendor advisory ở Security, package graph ở Dev, image ở CI, nodes ở Platform, schema ở Data, SLA ở Product. Nếu không có owner rõ, một prerequisite bị bỏ lại có thể kéo dài exposure.
+Patch dependencies typically span teams: vendor advisories in Security, package graphs in Dev, images in CI, nodes in Platform, schemas in Data, SLAs in Product. Without clear ownership, an abandoned prerequisite prolongs exposure.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Vulnerability management lead** | Xác định affected scope, ưu tiên risk, remediation/exception tracking. |
+| **Vulnerability management lead** | Defines affected scope, risk priority, remediation/exception tracking. |
 | **Application/service owner** | Code/runtime dependencies, API/event compatibility, functional/security tests. |
-| **Platform/OS owner** | Node/kernel/firmware, Kubernetes, infrastructure prerequisites, reboot/capacity. |
-| **DB/data owner** | Schema migration, backup/restore, data integrity, retention và transaction semantics. |
-| **Identity/crypto owner** | Trust store, keys/certificates, token policy, auth dependencies. |
-| **CI/CD/supply-chain owner** | Artifact provenance, SBOM, dependency locks, signed deployments. |
-| **Release/change manager** | Plan/gates, scheduling, rings, rollback and production change coordination. |
-| **SOC/incident response** | Exposure monitoring, detections và interim containment. |
-| **Security assurance reviewer** | Challenge dependency assumptions, test evidence, effective state và conclusions. |
+| **Platform/OS owner** | Nodes/kernels/firmware, Kubernetes, infrastructure prerequisites, reboot/capacity. |
+| **DB/data owner** | Schema migrations, backup/restore, data integrity, retention, transaction semantics. |
+| **Identity/crypto owner** | Trust stores, keys/certificates, token policies, auth dependencies. |
+| **CI/CD/supply-chain owner** | Artifact provenance, SBOMs, dependency locks, signed deployments. |
+| **Release/change manager** | Plans/gates, scheduling, rings, rollback, and production change coordination. |
+| **SOC/incident response** | Exposure monitoring, detections, and interim containment. |
+| **Security assurance reviewer** | Challenges dependency assumptions, test evidence, effective states, and conclusions. |
 | **Business/risk owner** | Risk appetite, downtime/impact trade-offs, residual risk acceptance. |
 
-### RACI minh họa
+### Illustrative RACI
 
-**R** là người thực hiện; **A** chịu trách nhiệm cuối cùng; **C** được tham vấn; **I** được thông báo.
+**R** executes; **A** is ultimately accountable; **C** is consulted; **I** is informed.
 
-| Hoạt động | Security/VM | App | Platform | Data | Assurance | Risk owner |
+| Activity | Security/VM | App | Platform | Data | Assurance | Risk Owner |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Advisory applicability và affected assets | **A/R** | C | C | C | C | I |
-| Dependency graph và supported fix | C | **A/R** | R | C | C | I |
+| Advisory applicability and affected assets | **A/R** | C | C | C | C | I |
+| Dependency graph and supported fix | C | **A/R** | R | C | C | I |
 | DB schema compatibility/restore | C | C | C | **A/R** | C | I |
 | Deployment/reboot readiness | C | R | **A/R** | C | C | I |
 | Security and regression tests | R | **A/R** | R | R | C | I |
 | Independent evidence/retest review | C | C | C | C | **A/R** | I |
 | Unresolved residual risk decision | C | C | C | C | C | **A/R** |
 
-Trong nhóm nhỏ có thể gộp vai, nhưng nên tránh để người duy nhất thực hiện patch **tự xác nhận mọi critical control hiệu lực và tự chấp nhận rủi ro còn lại**.
+Smaller teams may combine roles, yet avoid allowing the sole patch implementer to **self-verify all critical controls and self-accept remaining risk**.
 
-## 38. Exception và residual risk khi prerequisite chưa đạt
+## 38. Exceptions and Residual Risk When Prerequisites Cannot Be Met
 
-Không phải patch nào cũng cài ngay được: legacy SDK, thiết bị không còn vendor support, DB migration không thể đảo, cloud region có uptime requirement hoặc phần cứng không hỗ trợ.
+Not every patch can be installed immediately: legacy SDKs, vendor-unsupported hardware, irreversible DB migrations, cloud regions with strict uptime mandates, or unsupported hardware.
 
-### Một exception phải có
+### An Exception Must Contain
 
-1. **Affected asset/deployment/tenant scope:** cụ thể, không chỉ “legacy systems”.
-2. **Vulnerability/advisory ID:** phiên bản, applicability, risk impact.
-3. **Blocked dependency:** prerequisite/conflict nào chưa xử lý, evidence trạng thái.
-4. **Existing controls và limits:** có điều gì đã được chứng minh vận hành?
-5. **Temporary mitigations:** segment, disable affected route, narrow privilege, monitoring, vendor workaround.
-6. **Security verification:** test cho mitigation và threat path, không chỉ config screenshot.
-7. **Owner/approver:** remediation owner và risk acceptance authority.
-8. **Expiry/review trigger:** ngày hoặc điều kiện đánh giá lại.
-9. **Remediation roadmap:** resolve dependency, upgrade/replace, planned milestones.
-10. **Current vs target residual risk:** không hạ current risk bằng work chưa triển khai.
-11. **Contract/compliance obligations:** không tự miễn trừ điều khoản bắt buộc bằng ký duyệt nội bộ.
-12. **Exit/closure conditions:** patch active và tested, hoặc decision được thay đổi hợp lệ.
+1. **Affected asset/deployment/tenant scope:** specific, not merely "legacy systems".
+2. **Vulnerability/advisory ID:** version, applicability, risk impact.
+3. **Blocked dependency:** which prerequisite/conflict is unresolved, status evidence.
+4. **Existing controls and limits:** what is proven operational?
+5. **Temporary mitigations:** segmentation, disabling affected routes, narrowing privileges, monitoring, vendor workarounds.
+6. **Security verification:** tests for the mitigation and threat path, not just config screenshots.
+7. **Owner/approver:** remediation owner and risk acceptance authority.
+8. **Expiry/review trigger:** reassessment date or condition.
+9. **Remediation roadmap:** resolving dependencies, upgrade/replacement, planned milestones.
+10. **Current vs. target residual risk:** never lower current risk based on undeployed future work.
+11. **Contract/compliance obligations:** internal sign-offs cannot waive mandatory obligations.
+12. **Exit/closure conditions:** patch active and tested, or decision validly changed.
 
-### Virtual patch không phải software patch
+### Virtual Patches Are Not Software Patches
 
-Một WAF rule hoặc network restriction có thể giảm attack surface trong thời gian chờ, nhưng không sửa code/package đang lỗi và có thể bypass từ internal paths. Ghi đúng bản chất **compensating mitigation**, kiểm thử hiệu quả, theo dõi drift/expiry.
+A WAF rule or network restriction may reduce attack surface in the interim, but does not fix vulnerable code/packages and can be bypassed via internal paths. Classify accurately as **compensating mitigation**, test efficacy, and track drift/expiry.
 
-### Quyết định trì hoãn cần xem lại theo thời gian
+### Deferral Decisions Must Be Reviewed Over Time
 
-Nếu vulnerability xuất hiện trong known exploited list hoặc phát hiện Internet-facing route mới, risk thay đổi. Một exception từng phù hợp có thể phải được escalated ngay; không đợi expiry nếu threat/impact thay đáng kể.
+If a vulnerability enters a known-exploited catalog or a new Internet-facing route appears, risk changes. A previously acceptable exception may need immediate escalation; never wait for expiry when threats or impact shift materially.
 
-## 39. Design review và release decision cho patch dependency
+## 39. Design Review and Release Decisions for Patch Dependencies
 
-Một patch review có thể kết thúc bằng:
+A patch review may conclude:
 
-- **Ready to deploy:** prerequisites, compatibility, tests, recovery và change controls đạt cho scope.
-- **Ready with conditions:** còn yêu cầu trước production/full rollout, owners/gates rõ.
-- **Needs rework:** unsupported target, conflict hoặc unsafe migration.
-- **Pending evidence:** design có thể phù hợp nhưng thiếu tests/runtime/restore proof.
-- **Emergency mitigation authorized:** áp dụng interim containment theo incident process trong khi fix dài hạn chưa xong.
-- **Partial rollout:** một số assets/regions fixed; phần còn lại có finding/exception.
-- **Verified fixed (scope-limited):** runtime/version và tests đạt trên defined population/time window.
+- **Ready to deploy:** prerequisites, compatibility, tests, recovery, and change controls met for scope.
+- **Ready with conditions:** remaining items required before production/full rollout; clear owners/gates.
+- **Needs rework:** unsupported target, conflict, or unsafe migration.
+- **Pending evidence:** design may work, but lacks tests/runtime/restore proof.
+- **Emergency mitigation authorized:** interim containment applied per incident process while long-term fix proceeds.
+- **Partial rollout:** some assets/regions fixed; remainder carries findings/exceptions.
+- **Verified fixed (scope-limited):** runtime/versions and tests passed for defined population/time window.
 
-### Một bảng decision ngắn
+### Short Decision Table
 
-| Decision dimension | Câu hỏi đánh giá | Ví dụ điều kiện không đạt |
+| Decision Dimension | Evaluation Question | Example Failing Condition |
 | --- | --- | --- |
-| Vulnerability applicability | Fix có xử lý đúng affected version/asset? | Wrong package hoặc backport chưa xác minh. |
-| Dependency completeness | Hard prerequisites/conflicts có đủ? | SDK legacy incompatible, no migration. |
-| Operational readiness | Capacity, backup/restore và monitoring sẵn sàng? | PDB unsatisfied hoặc restore failed. |
-| Security tests | Negative paths và control invariants đạt? | Cross-tenant export unexpectedly ALLOW. |
-| Runtime verification | Artifact/OS kernel active đúng version? | Một node pool chạy old digest. |
-| Risk & change authority | Exceptions và release decisions đúng thẩm quyền? | Critical risk tự ký mà không risk owner. |
-| Evidence quality | Observations có provenance/time/scope? | Chỉ dùng CI screenshot không có deploy evidence. |
+| Vulnerability applicability | Does fix address exact affected version/asset? | Wrong package or unverified backport. |
+| Dependency completeness | Are hard prerequisites/conflicts resolved? | Legacy SDK incompatible, no migration. |
+| Operational readiness | Are capacity, backup/restore, and monitoring ready? | PDB unsatisfied or restore failed. |
+| Security tests | Do negative paths and control invariants pass? | Cross-tenant export unexpectedly ALLOWED. |
+| Runtime verification | Is artifact/OS kernel active at right version? | One node pool runs old digest. |
+| Risk & change authority | Are exceptions and release decisions properly authorized? | Critical risk self-signed without risk owner. |
+| Evidence quality | Do observations include provenance/time/scope? | CI screenshot only, lacking deploy evidence. |
 
-### Mẫu quyết định trung thực
+### Honest Decision Statement Example
 
-> “Security advisory A và dependency graph của Invoice API release R đã được review. Candidate fix được xác nhận tương thích trong staging, nhưng export worker SDK conflict C-01 và DB restore test chưa đạt. Không đưa vào full production rollout theo kế hoạch hiện tại; owner xử lý blockers, áp interim controls đã thử theo risk decision, rồi chạy lại contract/security/recovery gates. Chưa có cơ sở gọi production vulnerability fixed.”
+> "Security advisory A and the dependency graph of Invoice API release R were reviewed. The candidate fix is confirmed compatible in staging, but export worker SDK conflict C-01 and the DB restore test have not passed. Do not proceed to full production rollout under the current plan; owners must resolve blockers, enforce tested interim controls per risk decision, and re-run contract/security/recovery gates. There is no basis yet to call production vulnerabilities fixed."
 
-Một statement như vậy hữu ích hơn “Patch blocked” vì nêu **cụ thể nguyên nhân, risk, bước tiếp theo và scope**.
+Such a statement is far more useful than "Patch blocked" because it names **specific causes, risks, next steps, and scope**.
 
-## 40. Anti-patterns thường gặp
+## 40. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai | Cách cải thiện |
+| Anti-Pattern | Why It Is Wrong | Improvement |
 | --- | --- | --- |
-| **Installed = fixed** | Package trên disk có thể chưa active. | Runtime version, restart/reboot, negative tests. |
-| **PR merged = remediated** | Image chưa build/deploy hoặc pod dùng digest cũ. | Build→digest→deployment→runtime trace. |
-| **Dependency tree = rollout order** | Bỏ schema, contracts, capacity, reboot. | Layered dependency graph và release gates. |
-| **Newest always safest** | Release channel hoặc compatibility không phù hợp. | Vendor supported fixed version + security review. |
-| **Always upgrade every transitive library** | Ép version phá framework/library compatibility. | Align BOM, resolved graph và tests. |
-| **Suppress until green** | Gỡ findings mà runtime chưa sửa. | Time-bound exception hoặc applicability evidence. |
-| **One test happy path** | Không bắt security regression/replay/BOLA. | Threat-driven negative tests. |
-| **Cumulative patch fixes all** | Third-party, firmware, native/runtime layers còn lỗi. | Product-specific advisory mapping. |
-| **Reboot scheduled = activated** | Hệ thống vẫn chạy vulnerable kernel. | Effective version readback. |
-| **Rollback is always easy** | Schema/data/keys không phải lúc nào reversible. | Verified restore/roll-forward strategy. |
-| **Canary uses shared DB so fully isolated** | Shared state thay đổi ảnh hưởng toàn hệ thống. | Identify common-mode failure và safe migration. |
-| **Security priority = execution order** | Hard prerequisites bị bỏ qua. | Interim mitigation + dependency sequencing. |
-| **Patch all nodes at once** | Có thể mất quorum/capacity. | Progressive/ring strategy theo topology. |
-| **Cloud provider patched, so we are patched** | Client libraries/config/IAM thuộc phía tổ chức. | Shared responsibility mapping. |
-| **Package version string is enough** | Backports và distro packaging làm sai detection. | Vendor advisory/package build + runtime proof. |
-| **Unknown assets count as no vulnerability** | Mẫu số bị làm đẹp. | Inventory confidence và gaps riêng. |
-| **No alerts after patch = no regressions** | Sensor/log collector có thể hỏng. | Source health, synthetic checks, data reconciliation. |
-| **Old version after rollback still fixed** | Quay lại lỗ hổng trước đó. | Reclassify current residual risk ngay. |
-| **Approved exception = security PASS** | Risk acceptance không thay implementation. | Report EXCEPTION và retest conditions riêng. |
-| **One green dashboard score** | Che critical service còn vulnerable. | Stratified coverage và criticality gates. |
+| **Installed = fixed** | On-disk packages may not be active. | Runtime versions, restarts/reboots, negative tests. |
+| **PR merged = remediated** | Image unbuilt/undeployed or pods run old digests. | Build→digest→deployment→runtime trace. |
+| **Dependency tree = rollout order** | Ignores schemas, contracts, capacity, reboots. | Layered dependency graph and release gates. |
+| **Newest always safest** | Release channel or compatibility may mismatch. | Vendor-supported fixed version + security review. |
+| **Always upgrade every transitive library** | Forced versions break framework/library compatibility. | Align BOM, resolved graphs, and tests. |
+| **Suppress until green** | Hides findings while runtime remains unfixed. | Time-bound exceptions or applicability evidence. |
+| **Single happy-path test** | Misses security regressions/replays/BOLA. | Threat-driven negative tests. |
+| **Cumulative patch fixes all** | Third-party, firmware, native/runtime layers stay flawed. | Product-specific advisory mapping. |
+| **Reboot scheduled = activated** | System still runs vulnerable kernel. | Effective version readback. |
+| **Rollback is always easy** | Schemas/data/keys are not always reversible. | Verified restore/roll-forward strategies. |
+| **Canary uses shared DB so fully isolated** | Shared state changes impact the entire system. | Identify common-mode failures and safe migrations. |
+| **Security priority = execution order** | Hard prerequisites get skipped. | Interim mitigation + dependency sequencing. |
+| **Patch all nodes at once** | Risks losing quorum/capacity. | Topology-aware progressive/ring strategies. |
+| **Cloud provider patched, so we are patched** | Client libraries/configs/IAM remain customer-owned. | Shared responsibility mapping. |
+| **Package version string is enough** | Backports and distro packaging skew detection. | Vendor advisories/package builds + runtime proof. |
+| **Unknown assets count as no vulnerability** | Artificially inflates denominator/metrics. | Separate inventory confidence and gaps. |
+| **No alerts after patch = no regressions** | Sensors/log collectors may be broken. | Source health, synthetic checks, data reconciliation. |
+| **Old version after rollback still fixed** | Reverts to prior vulnerability. | Reclassify current residual risk immediately. |
+| **Approved exception = security PASS** | Risk acceptance does not replace implementation. | Report EXCEPTION and retest conditions separately. |
+| **Single green dashboard score** | Masks vulnerable critical services. | Stratified coverage and criticality gates. |
 
-## 41. Checklist đánh giá Patch Dependency
+## 41. Patch Dependency Assessment Checklist
 
-1. **Advisory:** xác nhận publisher, affected/fixed versions, scope, prerequisites?
-2. **Asset inventory:** biết chính xác affected services, versions, images, firmware và regions?
-3. **Runtime mapping:** package/source/advisory nối tới actual deployed digests/processes?
-4. **Dependency graph:** ghi hard/soft prerequisites, conflicts, supersedence, edge types và owners?
-5. **Transitives:** kiểm tra resolved dependencies, build plugins, base images, native libraries?
-6. **Vendor support:** target nằm trong supported release line/channel?
-7. **Cycles:** old/new coexist hoặc bridge được thiết kế?
-8. **Schema:** API/event/database contracts có backward/forward compatibility?
-9. **Security semantics:** MFA/authz/TLS/token/secret requirements có thay sau patch?
-10. **Cloud/cluster:** Kubernetes/node/control plane/add-ons version skew được review?
-11. **Restart/reboot:** activation dependency và method xác minh đã rõ?
-12. **External integrations:** IdP/KMS/vendor/managed services có contract tests?
-13. **Risk priority:** exploit intel, criticality, exposure và business impact được đánh giá?
-14. **Execution order:** priority và prerequisite order được phân biệt?
-15. **Capacity:** quorum, availability zones, PDB, headroom, long-running jobs?
-16. **Recovery:** rollback/roll-forward phù hợp và backup restore đã thử?
-17. **Provenance:** artifact signing/digest, SBOM, build identity và deploy authorization?
-18. **Tests:** positive/negative/mixed-version/failure/load/security regression?
-19. **Canary:** population có bao phủ critical business paths/tenant tiers?
-20. **Operational monitoring:** alerts, logs, audit và source health có baseline?
-21. **Runtime effective state:** từng asset/region/replica chạy fixed version?
-22. **Coverage:** numerator, denominator, exclusions, partial/unknown cases rõ?
-23. **Exceptions:** temporary mitigations, current residual risk, owner/expiry?
-24. **Findings:** blocker, root cause, due date, retest, artifact linkage?
-25. **Change approval:** đúng authority, maintenance window và release gate?
-26. **Post-patch:** data integrity, security invariants, availability và rollback risk?
-27. **Evidence quality:** source/time/version/scope/repeatability/limitations?
-28. **Reassessment:** new asset/advisory/SDK/dependency/runtime change triggers?
+1. **Advisory:** publisher, affected/fixed versions, scope, and prerequisites confirmed?
+2. **Asset inventory:** exact affected services, versions, images, firmware, and regions known?
+3. **Runtime mapping:** packages/source/advisories linked to actual deployed digests/processes?
+4. **Dependency graph:** hard/soft prerequisites, conflicts, supersedence, edge types, and owners recorded?
+5. **Transitives:** resolved dependencies, build plugins, base images, and native libraries checked?
+6. **Vendor support:** target within a supported release line/channel?
+7. **Cycles:** old/new coexistence or bridges designed?
+8. **Schemas:** API/event/database contracts backward/forward compatible?
+9. **Security semantics:** did MFA/authz/TLS/token/secret requirements change post-patch?
+10. **Cloud/cluster:** Kubernetes/node/control plane/add-on version skew reviewed?
+11. **Restarts/reboots:** activation dependencies and verification methods clear?
+12. **External integrations:** contract tests covering IdP/KMS/vendors/managed services?
+13. **Risk priority:** exploit intel, criticality, exposure, and business impact evaluated?
+14. **Execution order:** priority and prerequisite order distinguished?
+15. **Capacity:** quorum, availability zones, PDBs, headroom, long-running jobs verified?
+16. **Recovery:** rollback/roll-forward suited and backup restores tested?
+17. **Provenance:** artifact signing/digests, SBOMs, build identities, deploy authorization verified?
+18. **Tests:** positive/negative/mixed-version/failure/load/security regressions?
+19. **Canary:** does population cover critical business paths/tenant tiers?
+20. **Operational monitoring:** alerts, logs, audits, and source health baselined?
+21. **Runtime effective state:** every asset/region/replica running fixed version?
+22. **Coverage:** numerator, denominator, exclusions, partial/unknown cases explicit?
+23. **Exceptions:** temporary mitigations, current residual risk, owner/expiry recorded?
+24. **Findings:** blockers, root causes, due dates, retests, artifact linkage tracked?
+25. **Change approval:** proper authority, maintenance window, and release gates?
+26. **Post-patch:** data integrity, security invariants, availability, and rollback risk verified?
+27. **Evidence quality:** source/time/version/scope/repeatability/limitations clear?
+28. **Reassessment:** triggers set for new asset/advisory/SDK/dependency/runtime changes?
 
-### Cách ghi kết quả checklist
+### How to Record Checklist Outcomes
 
-Mỗi câu cần **PASS, FAIL, PARTIAL, UNKNOWN hoặc NOT APPLICABLE kèm rationale**, evidence ID, owner và next action. Không gán PASS cho “có một kế hoạch”, “có một tool” hoặc “một test trong staging xanh” khi claim liên quan full production.
+Each item requires **PASS, FAIL, PARTIAL, UNKNOWN, or NOT APPLICABLE with rationale**, evidence ID, owner, and next action. Never assign PASS for "has a plan", "has a tool", or "one green staging test" when the claim applies to full production.
 
-## 42. Bài tập tình huống và gợi ý giải
+## 42. Scenario Exercises and Suggested Solutions
 
-### Bài tập A — Patch đã installed nhưng kernel cũ vẫn chạy
+### Exercise A — Patch Installed, Old Kernel Still Running
 
-Scanner báo OS package fixed, change ticket đã đóng; host chưa reboot do phục vụ batch processing quan trọng.
+Scanner reports OS package fixed and change ticket is closed; host has not rebooted because it runs critical batch processing.
 
-**Gợi ý:** Tách installed và activated. Kiểm tra effective kernel/build, scheduled maintenance, risk interim controls; chỉ kết luận fixed sau reboot hợp lệ và verification. Không reboot tùy ý nếu có safety/availability constraints.
+**Hint:** Separate installed and activated. Check effective kernel/build, scheduled maintenance, interim risk controls; conclude fixed only after an authorized reboot and verification. Never reboot arbitrarily over safety/availability constraints.
 
-### Bài tập B — Transitive dependency có CVE
+### Exercise B — Transitive Dependency Has a CVE
 
-Ứng dụng không khai library Z trực tiếp nhưng framework kéo Z phiên bản có advisory. Developer ép Z version mới, unit tests PASS, integration lỗi khi export invoice.
+App does not declare library Z directly, yet the framework pulls an advisory-affected version of Z. A developer forces a newer Z version; unit tests PASS, integration fails during invoice export.
 
-**Gợi ý:** Xem resolved dependency/BOM và supported fixed path; đánh giá API/ABI. Patch plan có thể cần framework upgrade hoặc adapter. Tạo contract/integration/security tests trước production.
+**Hint:** Check resolved dependencies/BOM and supported fixed paths; assess API/ABI compatibility. The patch plan may need a framework upgrade or adapter. Run contract/integration/security tests before production.
 
-### Bài tập C — Image trong registry đã sửa nhưng pod chưa nâng
+### Exercise C — Image Fixed in Registry, Pods Not Upgraded
 
-CI build image mới và tag stable trỏ sang digest mới; các pods đang chạy vẫn dùng old digest.
+CI builds a new image and updates the `stable` tag to point to the new digest; running pods still execute the old digest.
 
-**Gợi ý:** Link registry digest→deployment→pod runtime imageID. Trạng thái nên PARTIAL/NOT FIXED cho pods cũ; plan progressive rollout, verify tất cả replicas rồi retest vulnerability.
+**Hint:** Link registry digest → deployment → pod runtime `imageID`. Status should be PARTIAL/NOT FIXED for old pods; plan progressive rollout, verify all replicas, then retest the vulnerability.
 
-### Bài tập D — Database migration phá old workers
+### Exercise D — Database Migration Breaks Old Workers
 
-New API ghi event/schema v2, old worker vẫn chờ v1 và bỏ qua tenant context.
+New API writes event/schema v2; old worker expects v1 and ignores tenant context.
 
-**Gợi ý:** Xây old/new compatibility matrix, expand–migrate–contract, schema versioning, server-owned trusted context, queue replay/authorization tests. Không bỏ qua field bảo mật chỉ để deserializer chạy.
+**Hint:** Build an old/new compatibility matrix, use expand–migrate–contract, schema versioning, server-owned trusted context, and queue replay/authorization tests. Never skip security fields just to let the deserializer succeed.
 
-### Bài tập E — Cumulative update được coi là mọi thứ đã fixed
+### Exercise E — Cumulative Update Assumed to Fix Everything
 
-Node cài một OS cumulative update nhưng container image vẫn chứa vulnerable user-space library.
+Node installs an OS cumulative update, yet container images still hold a vulnerable userspace library.
 
-**Gợi ý:** Cumulative supersedence chỉ trong phạm vi product/update. Kiểm tra container SBOM và actual runtime artifact, không suy từ OS patch ra application packages.
+**Hint:** Cumulative supersedence applies strictly within its product/update scope. Inspect container SBOMs and actual runtime artifacts; never infer app package status from OS patches.
 
-### Bài tập F — Hotfix có rủi ro rollback dữ liệu
+### Exercise F — Hotfix Carries Data Rollback Risk
 
-DB schema migration xóa một cột đã chứa dữ liệu lịch sử; team định rollback binary nếu có lỗi.
+A DB schema migration drops a column holding historical data; team plans to roll back the binary if errors occur.
 
-**Gợi ý:** Rollback binary có thể không phục hồi cột/dữ liệu. Yêu cầu expand–contract, tested restore/roll-forward, data reconciliation, risk approval, no destructive step khi chưa đạt gate.
+**Hint:** Binary rollback cannot restore dropped columns/data. Require expand–contract, tested restore/roll-forward, data reconciliation, risk approval, and no destructive steps until gates pass.
 
-### Bài tập G — Patch có known exploitation nhưng cần upgrade dài
+### Exercise G — Actively Exploited Patch Requiring Long Upgrade
 
-Internet-facing service bị ảnh hưởng bởi vulnerability ưu tiên rất cao; fixed library cần nâng JDK/OS và thay plugin cũ.
+An Internet-facing service has a very high-priority vulnerability; the fixed library requires upgrading JDK/OS and replacing an old plugin.
 
-**Gợi ý:** Phân tách **immediate containment** và **permanent patch path**. Thực thi mitigation được phê duyệt/test (hạn route, IAM, segmentation, monitoring), theo dõi residual risk, song song giải quyết dependencies, không bỏ qua vulnerability vô thời hạn.
+**Hint:** Separate **immediate containment** from the **permanent patch path**. Enforce approved/tested mitigations (route restrictions, IAM, segmentation, monitoring), track residual risk, resolve dependencies in parallel, and never ignore the vulnerability indefinitely.
 
-### Bài tập H — Nâng TLS làm hỏng partner
+### Exercise H — TLS Upgrade Breaks a Partner
 
-Security update ngừng cho một cipher cũ; một vendor integration fail. Ops đề nghị bật lại cipher yếu cho mọi tenants.
+A security update disables a legacy cipher; a vendor integration fails. Ops suggests re-enabling the weak cipher across all tenants.
 
-**Gợi ý:** Không mở lại weak configuration toàn hệ thống. Xem vendor upgrade, isolated gateway/migration path, bounded exception nếu policy cho phép, risk & compatibility test, deadline và monitoring.
+**Hint:** Never re-open weak configurations system-wide. Explore vendor upgrades, isolated gateways/migration paths, bounded exceptions if policy allows, risk & compatibility tests, deadlines, and monitoring.
 
-### Bài tập I — Kubernetes node patch gây mất quorum
+### Exercise I — Kubernetes Node Patch Loses Quorum
 
-Hệ thống có ba replicas nhưng scheduling/anti-affinity sai, khi drain node đầu thì hai pods còn lại cùng mất storage path.
+A system has three replicas, but misconfigured scheduling/anti-affinity causes draining the first node to sever storage paths for the remaining two pods.
 
-**Gợi ý:** Dependency gồm topology, PDB, storage, capacity, failure domain. Thử drain trong staging/canary, sửa resilience, kiểm tra data consistency và rollback trước khi patch toàn cluster.
+**Hint:** Dependencies include topology, PDBs, storage, capacity, and failure domains. Test draining in staging/canary, fix resilience, and verify data consistency and rollback before patching the full cluster.
 
-### Bài tập J — Scanner vẫn báo CVE sau vendor backport
+### Exercise J — Scanner Still Flags CVE After Vendor Backport
 
-OS distro báo đã backport fix vào package revision; scanner chỉ so upstream version.
+OS distro states the fix was backported into the package revision; scanner compares only upstream version strings.
 
-**Gợi ý:** Kiểm tra vendor advisory, package build/revision, affected code path, runtime effective state. Ghi applicability evidence và cập nhật scanner exception có owner/expiry; không tự mặc định scanner luôn sai.
+**Hint:** Verify vendor advisory, package build/revision, affected code paths, and effective runtime state. Record applicability evidence and update scanner exceptions with owners/expiries; never assume the scanner is always wrong.
 
-### Bài tập K — Patching làm mất audit
+### Exercise K — Patching Breaks Auditing
 
-Sau update logging agent, application vẫn chạy nhưng các authz failure events không xuất hiện trong SIEM.
+After updating a logging agent, the app keeps running, yet authz failure events stop appearing in the SIEM.
 
-**Gợi ý:** Security control regression và evidence gap. Kiểm tra telemetry heartbeat, event canaries, schema, collector/agent compatibility; không kết luận operating effectiveness chỉ vì app latency tốt.
+**Hint:** Security control regression and evidence gap. Check telemetry heartbeats, event canaries, schemas, and collector/agent compatibility; never conclude operating effectiveness solely from good app latency.
 
-### Bài tập L — Rollback đã phục hồi service nhưng lại lộ vulnerability
+### Exercise L — Rollback Restores Service but Re-Exposes Vulnerability
 
-Canary fail, team rollback image cũ. Ứng dụng hoạt động trở lại và ticket được đổi thành Fixed.
+Canary fails; team rolls back to the old image. Application recovers and the ticket is marked Fixed.
 
-**Gợi ý:** Đổi trạng thái về vulnerability vẫn affected theo actual digest, đánh giá exposure/mitigation, lập lại patch plan và retest. Service recovery không đồng nghĩa security fix.
+**Hint:** Revert vulnerability status to affected per actual digest, assess exposure/mitigation, build a new patch plan, and retest. Service recovery does not equal a security fix.
 
-### Bài tập M — Hai nhóm chờ nhau tạo dependency cycle
+### Exercise M — Two Teams Block Each Other in a Dependency Cycle
 
-API v2 đòi worker v2; worker v2 đòi schema v2; schema v2 bị chặn vì old API v1 còn dùng.
+API v2 demands worker v2; worker v2 demands schema v2; schema v2 is blocked because old API v1 is still in use.
 
-**Gợi ý:** Thiết kế intermediate release và expand–contract, kiểm tra support old/new combinations, tách destructive contract phase khỏi functional rollout; có deadline loại clients cũ.
+**Hint:** Design an intermediate release and expand–contract, test old/new combinations, decouple destructive contract phases from functional rollouts, and set deadlines to retire old clients.
 
-### Bài tập N — 99% rollout được tính là hoàn tất
+### Exercise N — 99% Rollout Counted as Complete
 
-99 trong 100 pods chạy patched image; pod còn lại chạy ở tenant tier nhạy cảm và có public data path.
+99 of 100 pods run the patched image; the remaining pod serves a sensitive tenant tier with a public data path.
 
-**Gợi ý:** Verified runtime coverage là 99/100 nhưng không có quyền tuyên bố 100% critical paths fixed. Dùng risk-stratified gate, phát hiện pod cũ, khắc phục và retest theo actual scope.
+**Hint:** Verified runtime coverage is 99/100, with no basis to claim 100% of critical paths are fixed. Use risk-stratified gates, locate the old pod, remediate, and retest within actual scope.
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Patch dependency** trong **Patch management** là nghệ thuật và kỷ luật kỹ thuật của việc xử lý **những điều kiện khiến một bản vá có thể được chọn, triển khai, kích hoạt, xác minh và phục hồi đúng cách**. Những điều kiện đó không chỉ là dependency packages hay prerequisite updates; chúng còn gồm **OS/kernel/firmware, container image, Kubernetes control plane, schema và API/event contracts, identities/keys, vendor services, reboot, capacity, recovery và security tests**.
+**Patch dependency** in **Patch management** is the art and engineering discipline of managing **the conditions enabling a patch to be properly selected, deployed, activated, verified, and recovered**. Those conditions span beyond dependency packages or prerequisite updates to include **OS/kernel/firmware, container images, Kubernetes control planes, schemas and API/event contracts, identities/keys, vendor services, reboots, capacity, recovery, and security tests**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, patching chỉ trở thành bằng chứng giảm rủi ro khi tổ chức nối được **advisory → affected asset → dependency graph → planned changes → effective runtime state → negative/functional/failure tests → remediation evidence**, đồng thời minh bạch về **partial deployments, unknowns, blockers, exceptions và residual risk**. Thứ tự giải quyết theo **mức ưu tiên rủi ro** và thứ tự theo **prerequisite DAG** là hai quyết định liên quan nhưng không đồng nhất; khi chưa vá được ngay cần biện pháp giảm rủi ro tạm thời có kiểm chứng.
+In **SECURITY_SECURITY_ASSURANCE**, patching constitutes evidence of risk reduction only when an organization connects **advisory → affected asset → dependency graph → planned changes → effective runtime state → negative/functional/failure tests → remediation evidence**, while remaining transparent about **partial deployments, unknowns, blockers, exceptions, and residual risk**. Ordering by **risk priority** and ordering by **prerequisite DAG** are related yet distinct decisions; when immediate patching is blocked, apply verified interim risk-reduction measures.
 
-Một báo cáo “bản vá đã cài” hoặc “CI xanh” không thay được kiểm tra phiên bản hoạt động, data integrity, khả năng phục hồi và security invariants. **Chỉ kết luận yêu cầu vá đã đạt trong tài sản, phiên bản, môi trường và thời kỳ được chứng minh bằng bằng chứng đủ tin cậy; đồng thời tiếp tục đánh giá lại khi dependencies, artifacts, service contracts và threat landscape thay đổi.**
+A report stating "patch installed" or "green CI" cannot replace verifying running versions, data integrity, recoverability, and security invariants. **Conclude patching requirements met only for the assets, versions, environments, and timeframes backed by trustworthy evidence; continue reassessing as dependencies, artifacts, service contracts, and the threat landscape evolve.**

@@ -1,54 +1,54 @@
 # Query endpoint
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định query endpoint trong API, database, search service, GraphQL và các giao diện truy vấn dữ liệu.
-- Mô tả luồng request từ client qua authentication, authorization, query builder tới data store và response.
-- Phân biệt endpoint truy vấn ứng dụng với endpoint database trực tiếp và nhận diện rủi ro khi data store bị expose ra mạng.
-- Ngăn SQL injection, NoSQL injection và query manipulation bằng parameterized query, schema validation và allowlist.
-- Áp dụng authorization theo object, row, tenant và field trước khi trả kết quả.
-- Giới hạn filter, sort, pagination, query depth, execution time, concurrency và kích thước response.
-- Bảo vệ GraphQL, search DSL, stored procedure, ORM và endpoint quản trị.
-- Thiết kế logging, monitoring, cache và kiểm thử query endpoint trong phạm vi được phê duyệt.
+- Identify query endpoints across APIs, databases, search services, GraphQL, and data querying interfaces.
+- Describe request flows from clients through authentication, authorization, and query builders to data stores and responses.
+- Distinguish application query endpoints from direct database endpoints and recognize risks when data stores are exposed to networks.
+- Prevent SQL injection, NoSQL injection, and query manipulation via parameterized queries, schema validation, and allowlists.
+- Enforce object-, row-, tenant-, and field-level authorization before returning results.
+- Limit filters, sorting, pagination, query depth, execution time, concurrency, and response sizes.
+- Protect GraphQL, search DSLs, stored procedures, ORMs, and administrative endpoints.
+- Design logging, monitoring, caching, and controlled query endpoint testing within approved scope.
 
-## 1. Query endpoint là gì?
+## 1. What is a query endpoint?
 
-**Query endpoint** là giao diện nhận yêu cầu truy vấn để tìm kiếm, đọc, lọc, tổng hợp hoặc lấy dữ liệu từ một data store hay dịch vụ dữ liệu. Endpoint có thể là API HTTP, GraphQL resolver, search API, database listener, RPC method hoặc giao diện quản trị.
+A **query endpoint** is an interface that receives query requests to search, read, filter, aggregate, or retrieve data from a data store or data service. Endpoints can be HTTP APIs, GraphQL resolvers, search APIs, database listeners, RPC methods, or administrative interfaces.
 
-Ví dụ:
+Examples:
 
-- API trả danh sách đơn hàng theo trạng thái và khoảng thời gian.
-- GraphQL endpoint cho phép client chọn các field và quan hệ cần đọc.
-- Search endpoint nhận từ khóa, filter và sort để tìm tài liệu.
-- Database endpoint tiếp nhận kết nối SQL hoặc NoSQL trực tiếp.
-- Internal query service cung cấp dữ liệu cho dashboard và báo cáo.
+- An API returning a list of orders by status and date range.
+- A GraphQL endpoint letting clients select fields and relationships to read.
+- A search endpoint accepting keywords, filters, and sorting to find documents.
+- A database endpoint accepting direct SQL or NoSQL connections.
+- An internal query service supplying data to dashboards and reports.
 
-Query endpoint là một phần quan trọng của data-store attack surface vì nó quyết định ai có thể truy vấn dữ liệu nào, với cấu trúc và chi phí ra sao. Một endpoint có thể xác thực người gọi nhưng vẫn dễ bị lạm dụng nếu thiếu object-level authorization, cho phép query tùy ý hoặc trả dữ liệu quá rộng.
+Query endpoints are a key part of the data-store attack surface because they govern who can query which data, with what structure, and at what cost. An endpoint can authenticate callers yet remain vulnerable if it lacks object-level authorization, permits arbitrary queries, or returns overly broad data.
 
-### 1.1. Hai nhóm endpoint cần phân biệt
+### 1.1. Two Endpoint Categories to Distinguish
 
-**Application query endpoint** nhận request từ client hoặc service, sau đó ứng dụng xác thực, kiểm tra quyền và tạo truy vấn tới database/search engine. Ví dụ: `GET /v1/orders?status=pending`.
+An **application query endpoint** receives requests from clients or services, then the application authenticates, checks permissions, and constructs queries to the database/search engine. Example: `GET /v1/orders?status=pending`.
 
-**Data-store endpoint** là listener hoặc API của chính database/search engine, ví dụ cổng SQL, MongoDB protocol, Redis, Elasticsearch/OpenSearch hoặc dịch vụ tương đương. Nếu endpoint này có thể truy cập trực tiếp từ mạng không tin cậy, nó cần được bảo vệ như control/data service đặc quyền.
+A **data-store endpoint** is the listener or API of the database/search engine itself, such as SQL ports, MongoDB protocol, Redis, Elasticsearch/OpenSearch, or equivalent services. If this endpoint is directly reachable from untrusted networks, it must be protected as a privileged control/data service.
 
-Không nên để client công khai kết nối trực tiếp tới database chỉ vì ứng dụng cần truy vấn dữ liệu. Thông thường, application service là lớp thực thi business authorization và kiểm soát truy cập.
+Do not let public clients connect directly to a database merely because the application needs to query data. Typically, the application service is the layer enforcing business authorization and access controls.
 
-### 1.2. Tác động khi query endpoint không an toàn
+### 1.2. Impact When Query Endpoints Are Insecure
 
-- Đọc dữ liệu của user hoặc tenant khác.
-- Trích xuất hàng loạt dữ liệu cá nhân hoặc bí mật.
-- Thay đổi query logic để vượt điều kiện lọc.
-- SQL injection hoặc NoSQL injection.
-- Enumeration tài khoản, resource hoặc schema.
-- Cạn CPU, memory, connection pool hoặc I/O.
-- Lộ metadata, cấu trúc database và thông tin vận hành.
-- Tạo cache leak hoặc kết quả không nhất quán giữa các principal.
+- Reading another user's or tenant's data.
+- Bulk extraction of personal data or secrets.
+- Altering query logic to bypass filter conditions.
+- SQL injection or NoSQL injection.
+- Enumeration of accounts, resources, or schemas.
+- Exhausting CPU, memory, connection pools, or I/O.
+- Exposing metadata, database structures, and operational details.
+- Causing cache leaks or inconsistent results across principals.
 
-## 2. Luồng query và trust boundary
+## 2. Query flow and trust boundaries
 
-Một query endpoint điển hình có luồng:
+A typical query endpoint follows this flow:
 
 ~~~text
 Client / Calling service
@@ -75,121 +75,121 @@ Client / Calling service
  Result filtering + response DTO
           |
           v
-       Client
+        Client
 ~~~
 
-Mỗi bước là một ranh giới kiểm soát. Nếu authorization được thực hiện sau khi truy vấn quá rộng, dữ liệu có thể đã đi vào log, cache hoặc bộ nhớ trung gian. Nếu tenant filter chỉ được thêm ở frontend, client có thể bỏ qua.
+Each step is a control boundary. If authorization happens after an overly broad query executes, data may already enter logs, caches, or intermediate memory. If tenant filters are added only in the frontend, clients can bypass them.
 
-### 2.1. Trust boundary cần xác định
+### 2.1. Trust Boundaries to Identify
 
-- Client hoặc service gọi endpoint.
-- API gateway và reverse proxy.
-- Authentication provider và token validation.
-- Tenant resolver và authorization layer.
-- Query builder, ORM hoặc GraphQL resolver.
-- Database/search cluster.
-- Cache, replica, reporting warehouse và data lake.
-- Response serializer, log, trace và analytics.
+- Calling clients or services.
+- API gateways and reverse proxies.
+- Authentication providers and token validation.
+- Tenant resolvers and authorization layers.
+- Query builders, ORMs, or GraphQL resolvers.
+- Database/search clusters.
+- Caches, replicas, reporting warehouses, and data lakes.
+- Response serializers, logs, traces, and analytics.
 
-### 2.2. Câu hỏi threat modeling
+### 2.2. Threat Modeling Questions
 
-- Ai có thể gọi endpoint và từ mạng nào?
-- Endpoint đọc hay thay đổi dữ liệu?
-- Principal được truy vấn object nào?
-- Tenant context được xác định từ token, session hay request field?
-- Client có thể chọn field, filter, sort, join hoặc query expression không?
-- Query có thể chạy lâu hoặc trả hàng triệu record không?
-- Có cache chung giữa nhiều user hoặc tenant không?
-- Database credential có quyền vượt nhu cầu không?
-- Kết quả có chứa dữ liệu nhạy cảm hoặc metadata nội bộ không?
+- Who can call the endpoint and from which networks?
+- Does the endpoint read or modify data?
+- Which objects is a principal permitted to query?
+- Is tenant context derived from a token, session, or request field?
+- Can clients choose fields, filters, sorts, joins, or query expressions?
+- Can queries run long or return millions of records?
+- Is there a shared cache across multiple users or tenants?
+- Do database credentials hold broader privileges than needed?
+- Do results contain sensitive data or internal metadata?
 
-## 3. Inventory query endpoint và data store
+## 3. Inventorying query endpoints and data stores
 
-Cần kiểm kê cả endpoint công khai, nội bộ và quản trị. Endpoint ít được dùng hoặc chỉ phục vụ dashboard vẫn có thể truy cập được và trở thành đường trích xuất dữ liệu.
+Inventory public, internal, and administrative endpoints alike. Rarely used or dashboard-only endpoints may still be reachable and become data extraction paths.
 
-### 3.1. Nhóm endpoint
+### 3.1. Endpoint Categories
 
-| Nhóm | Ví dụ | Rủi ro cần xem xét |
+| Category | Examples | Risks to Evaluate |
 |---|---|---|
-| REST query API | List, detail, search, export | BOLA, mass data exposure, injection |
-| GraphQL | Query, resolver, nested relation | Depth/cost abuse, field authorization |
-| Search service | Search DSL, filter, aggregation | Query DSL injection, data scope bypass |
-| Database listener | SQL/NoSQL protocol | Direct access, weak authentication, excessive privilege |
-| Reporting/analytics | Dashboard, query builder | Query tùy ý, dữ liệu tổng hợp nhạy cảm |
-| Internal RPC | gRPC query method | Service identity và authorization |
-| Admin endpoint | Console, query editor, diagnostics | Quyền quản trị và lộ schema |
-| Metadata endpoint | Schema, explain, health, metrics | Lộ cấu trúc và trạng thái data store |
+| REST query APIs | List, detail, search, export | BOLA, mass data exposure, injection |
+| GraphQL | Queries, resolvers, nested relations | Depth/cost abuse, field authorization |
+| Search services | Search DSL, filters, aggregations | Query DSL injection, data scope bypass |
+| Database listeners | SQL/NoSQL protocols | Direct access, weak authentication, excessive privilege |
+| Reporting/analytics | Dashboards, query builders | Arbitrary queries, sensitive aggregated data |
+| Internal RPC | gRPC query methods | Service identity and authorization |
+| Admin endpoints | Consoles, query editors, diagnostics | Administrative privileges and schema exposure |
+| Metadata endpoints | Schema, explain, health, metrics | Exposing data store structure and state |
 
-### 3.2. Inventory tối thiểu
+### 3.2. Minimum Inventory
 
-Với mỗi endpoint, ghi:
+For each endpoint, record:
 
-- Method, path, protocol và listener/port.
-- Owner, service, environment và data store đích.
+- Method, path, protocol, and listener/port.
+- Owner, service, environment, and target data store.
 - Public/internal/admin exposure.
-- Authentication và authorization mechanism.
-- Principal, tenant và data classification.
-- Query language, ORM, driver và phiên bản.
-- Filter, sort, field selection và pagination policy.
-- Timeout, quota, concurrency và response size.
-- Cache behavior và logging policy.
-- Network path, database credential và quyền hiệu lực.
+- Authentication and authorization mechanisms.
+- Principals, tenants, and data classification.
+- Query language, ORM, driver, and version.
+- Filter, sort, field selection, and pagination policies.
+- Timeouts, quotas, concurrency, and response size limits.
+- Cache behavior and logging policy.
+- Network paths, database credentials, and effective privileges.
 
-### 3.3. Không bỏ quên endpoint phụ
+### 3.3. Do Not Overlook Auxiliary Endpoints
 
-Các endpoint export, autocomplete, lookup, count, report, debug, explain và schema introspection có thể trả dữ liệu hoặc metadata nhiều hơn endpoint chính. Kiểm kê cả endpoint được bật theo feature flag, plugin hoặc môi trường.
+Export, autocomplete, lookup, count, report, debug, explain, and schema introspection endpoints can return more data or metadata than main endpoints. Also inventory endpoints enabled by feature flags, plugins, or environments.
 
-## 4. Authentication và authorization cho query
+## 4. Authentication and authorization for queries
 
-Authentication xác định caller là ai. Authorization xác định caller được đọc dữ liệu nào và thực hiện hành động nào. Query endpoint cần cả hai.
+Authentication establishes who the caller is. Authorization determines what data the caller can read and which actions they can perform. Query endpoints need both.
 
-### 4.1. Object-level authorization
+### 4.1. Object-Level Authorization
 
-Một user có thể gọi endpoint hợp lệ nhưng thay ID để đọc object thuộc user khác. Kiểm tra quyền trên từng object hoặc truy vấn object trong phạm vi quyền của principal.
+A user may call a valid endpoint yet swap IDs to read another user's object. Check permissions on each object or query objects within the principal's authorized scope.
 
-Không coi ID khó đoán, UUID hoặc database key là cơ chế authorization. Endpoint detail và endpoint list đều cần policy phù hợp.
+Do not treat hard-to-guess IDs, UUIDs, or database keys as authorization mechanisms. Both detail and list endpoints require appropriate policies.
 
-### 4.2. Tenant isolation
+### 4.2. Tenant Isolation
 
-Trong hệ thống multi-tenant, tenant context nên được lấy từ identity đã xác thực hoặc context server-side đáng tin cậy. Không lấy `tenant_id` trong query parameter làm nguồn có thẩm quyền.
+In multi-tenant systems, tenant context should come from verified identity or trusted server-side context. Never treat a `tenant_id` in query parameters as authoritative.
 
-- Ràng buộc query với tenant đã xác minh.
-- Kiểm tra relation và join không vượt tenant.
-- Áp dụng scope ở cả list, detail, count, export và search.
-- Kiểm tra cache key có tenant/principal khi cần.
-- Dùng database row-level security nếu phù hợp, nhưng không bỏ authorization ở tầng ứng dụng.
+- Constrain queries to the verified tenant.
+- Ensure relations and joins do not cross tenant boundaries.
+- Enforce scoping across list, detail, count, export, and search endpoints.
+- Verify cache keys include tenant/principal where required.
+- Use database row-level security where appropriate, without dropping application-layer authorization.
 
-### 4.3. Row-level và field-level authorization
+### 4.3. Row-Level and Field-Level Authorization
 
-Quyền đọc một bảng hoặc object không đồng nghĩa được xem mọi row và mọi field. Ví dụ support agent có thể xem trạng thái đơn hàng nhưng không được xem thông tin thanh toán hoặc private note.
+Permission to read a table or object does not imply viewing every row or every field. For example, a support agent may view order status without viewing payment details or private notes.
 
-Dùng response DTO hoặc projection theo role/use case. Không query toàn bộ dữ liệu nhạy cảm rồi dựa vào frontend để ẩn field.
+Use response DTOs or projections tailored by role/use case. Do not query all sensitive fields and rely on the frontend to hide them.
 
-### 4.4. Authorization trên relation
+### 4.4. Authorization on Relations
 
-Khi query có nested relation, join hoặc include, kiểm tra quyền với từng tài nguyên liên quan. Quyền đọc customer không tự động cấp quyền đọc mọi invoice, payment method hoặc support note gắn với customer đó.
+When queries include nested relations, joins, or includes, verify permissions on each related resource. Permission to read a customer does not automatically grant permission to read every invoice, payment method, or support note attached to that customer.
 
-## 5. Query construction và SQL injection
+## 5. Query construction and SQL injection
 
-SQL injection xảy ra khi input không tin cậy bị diễn giải như một phần cú pháp SQL. Nguyên nhân phổ biến là nối chuỗi input vào câu query.
+SQL injection occurs when untrusted input is interpreted as part of SQL syntax. The common cause is concatenating input strings into queries.
 
-### 5.1. Parameterized query
+### 5.1. Parameterized Queries
 
-Dùng parameter binding để tách dữ liệu khỏi cấu trúc SQL:
+Use parameter binding to separate data from SQL structure:
 
 ~~~python
-# Ví dụ minh họa: tham số được bind riêng với câu SQL.
+# Illustrative example: parameters are bound separately from the SQL statement.
 cursor.execute(
     "SELECT id, status FROM orders WHERE customer_id = %s AND status = %s",
     (customer_id, status)
 )
 ~~~
 
-Placeholder và cú pháp binding phụ thuộc driver/database. Dùng API parameterized query chính thức của thư viện. Không tự escape chuỗi rồi xem đó là biện pháp tương đương.
+Placeholder and binding syntax depend on the driver/database. Use the library's official parameterized query API. Never write custom string escaping and treat it as equivalent.
 
-### 5.2. Identifier và sort direction
+### 5.2. Identifiers and Sort Directions
 
-Parameter binding thường dành cho value, không tự động bind table name, column name hoặc keyword. Nếu client có thể chọn sort field, dùng allowlist:
+Parameter binding typically applies to values, not automatically to table names, column names, or keywords. If clients can select a sort field, use an allowlist:
 
 ~~~python
 allowed_sort = {
@@ -208,371 +208,371 @@ query = (
 cursor.execute(query, (customer_id,))
 ~~~
 
-Trong ví dụ, phần identifier và direction chỉ được chọn từ giá trị cố định phía server; value vẫn được bind. Không chèn trực tiếp identifier từ request.
+In this example, identifiers and directions are chosen solely from server-side fixed values; values remain bound. Never interpolate identifiers directly from requests.
 
-### 5.3. ORM không tự động loại bỏ injection
+### 5.3. ORMs Do Not Automatically Eliminate Injection
 
-ORM thường giúp parameterize query khi dùng đúng API, nhưng vẫn có thể có raw query, string interpolation, dynamic filter hoặc expression builder nguy hiểm.
+ORMs generally parameterize queries when used properly, but can still expose dangerous raw queries, string interpolation, dynamic filters, or expression builders.
 
 Review:
 
-- Raw SQL và native query.
-- Query fragment được ghép từ input.
-- Dynamic table/column name.
-- ORM method nhận expression hoặc string.
-- Stored procedure được gọi với tham số an toàn.
-- Migration và reporting query có input runtime.
+- Raw SQL and native queries.
+- Query fragments built from input.
+- Dynamic table/column names.
+- ORM methods accepting expressions or strings.
+- Stored procedures called with safe parameters.
+- Migration and reporting queries taking runtime inputs.
 
-### 5.4. Stored procedure
+### 5.4. Stored Procedures
 
-Stored procedure không mặc nhiên an toàn. Nếu procedure tự ghép dynamic SQL từ input, vẫn có thể có injection. Kiểm tra parameter binding, dynamic SQL, quyền execute và quyền của database principal chạy procedure.
+Stored procedures are not inherently safe. If a procedure constructs dynamic SQL from inputs, injection can still occur. Check parameter binding, dynamic SQL, execute permissions, and the privileges of the database principal running the procedure.
 
-## 6. NoSQL và query operator injection
+## 6. NoSQL and query operator injection
 
-NoSQL database thường dùng document hoặc query object thay vì SQL string. Rủi ro xuất hiện khi ứng dụng chấp nhận trực tiếp cấu trúc query do client gửi hoặc để client điều khiển operator.
+NoSQL databases typically use documents or query objects rather than SQL strings. Risks arise when applications accept client-supplied query structures directly or let clients control operators.
 
-### 6.1. Không truyền nguyên query object từ client
+### 6.1. Do Not Pass Raw Query Objects From Clients
 
-Không nhận một object tùy ý rồi chuyển thẳng cho database driver làm filter. Client có thể gửi operator, nested condition hoặc biểu thức ngoài contract.
+Never accept an arbitrary object and pass it straight to the database driver as a filter. Clients could supply operators, nested conditions, or expressions outside the API contract.
 
-Thay vào đó, định nghĩa schema request đơn giản, kiểm tra kiểu và xây dựng query object từ các field được phép.
+Instead, define a simple request schema, validate types, and construct the query object from permitted fields.
 
-### 6.2. Allowlist operator và field
+### 6.2. Operator and Field Allowlists
 
-- Chỉ cho phép filter field được công bố.
-- Kiểm tra kiểu dữ liệu theo schema.
-- Không cho client chọn operator tùy ý.
-- Giới hạn nested object và array.
-- Tách dữ liệu tìm kiếm khỏi query expression.
-- Không dùng input để quyết định collection hoặc database name nếu chưa có allowlist.
+- Allow filtering only on published fields.
+- Validate data types against a schema.
+- Do not let clients choose arbitrary operators.
+- Bound nested objects and arrays.
+- Separate search values from query expressions.
+- Never let input determine collection or database names without an allowlist.
 
-### 6.3. Regex và biểu thức tốn kém
+### 6.3. Regex and Expensive Expressions
 
-Filter regex hoặc pattern phức tạp có thể làm query tốn CPU. Giới hạn pattern length, operator, timeout và số record; cân nhắc full-text index thay cho regex tùy ý.
+Regex filters or complex patterns can consume heavy CPU. Limit pattern length, operators, timeouts, and record counts; consider full-text indexes instead of arbitrary regex.
 
-### 6.4. Type confusion
+### 6.4. Type Confusion
 
-Một field được mong đợi là string nhưng client gửi object hoặc array có thể làm thay đổi semantics của query builder. Validate kiểu nghiêm ngặt ở server và từ chối dữ liệu không đúng schema.
+When a field is expected to be a string, a client sending an object or array can alter query builder semantics. Strictly validate types server-side and reject non-conforming inputs.
 
-## 7. GraphQL query endpoint
+## 7. GraphQL query endpoints
 
-GraphQL cho client chọn field và quan hệ trong query. Tính linh hoạt này cần policy về schema, authorization và chi phí.
+GraphQL lets clients pick fields and relations inside queries. This flexibility requires schema, authorization, and cost policies.
 
-### 7.1. Field-level authorization
+### 7.1. Field-Level Authorization
 
-Mỗi resolver hoặc data access layer cần kiểm tra quyền phù hợp. Ẩn field trong UI hoặc không hiển thị trong một client không phải authorization.
+Every resolver or data access layer must check appropriate permissions. Hiding a field in a UI or omitting it from one client is not authorization.
 
-### 7.2. Query depth và complexity
+### 7.2. Query Depth and Complexity
 
-Nested query sâu hoặc nhiều nhánh có thể tạo lượng truy vấn lớn. Dùng:
+Deeply nested queries or wide branching can generate massive backend queries. Use:
 
-- Depth limit.
+- Depth limits.
 - Complexity/cost analysis.
-- Field resolver budget.
-- Maximum aliases và operation count.
-- Timeout và concurrency limit.
-- DataLoader/batching có cache scope đúng principal và tenant.
+- Field resolver budgets.
+- Maximum aliases and operation counts.
+- Timeouts and concurrency limits.
+- DataLoader/batching with caches properly scoped to principal and tenant.
 
-### 7.3. Batching và alias abuse
+### 7.3. Batching and Alias Abuse
 
-Một request có thể chứa nhiều operation hoặc alias để thực hiện nhiều truy vấn trong một lần gọi. Rate limit chỉ theo HTTP request có thể không phản ánh chi phí thực tế. Giới hạn số operation, alias và tổng query cost.
+A single request can contain multiple operations or aliases to run many queries in one call. Rate limiting strictly by HTTP request count may not reflect actual cost. Cap operations, aliases, and total query cost.
 
-### 7.4. Introspection và schema exposure
+### 7.4. Introspection and Schema Exposure
 
-Introspection có thể hữu ích cho development và tooling. Với production, quyết định bật/tắt theo threat model và nhu cầu. Dù introspection bị tắt, authorization vẫn phải bảo vệ field và resolver; che schema không phải cơ chế bảo vệ dữ liệu.
+Introspection can help development and tooling. For production, decide whether to enable or disable it based on threat model and need. Even with introspection disabled, authorization must still protect fields and resolvers; hiding a schema does not protect data.
 
-### 7.5. Persisted query
+### 7.5. Persisted Queries
 
-Persisted/allowlisted query có thể giới hạn tập operation client được phép gửi. Cần kiểm soát ai được đăng ký query, versioning và cache. Không xem persisted query là thay thế authorization hoặc rate limit.
+Persisted/allowlisted queries can restrict the set of operations clients may send. Control who can register queries, versioning, and caching. Never treat persisted queries as a substitute for authorization or rate limiting.
 
-## 8. Search endpoint và query DSL
+## 8. Search endpoints and query DSLs
 
-Search engine thường cung cấp DSL mạnh với filter, aggregation, script, sort và nested query. Nếu client được gửi DSL tùy ý, endpoint có thể trở thành giao diện truy vấn quá rộng.
+Search engines often provide expressive DSLs with filters, aggregations, scripts, sorting, and nested queries. Allowing clients to submit arbitrary DSL turns the endpoint into an overly broad query interface.
 
-### 8.1. Search request model
+### 8.1. Search Request Model
 
-Thiết kế API tìm kiếm với field cụ thể:
+Design search APIs with explicit fields:
 
-- Query text có giới hạn độ dài.
-- Filter theo field được phép.
-- Sort theo allowlist.
-- Page size và cursor có giới hạn.
-- Aggregation được định nghĩa trước.
-- Tenant/user scope được thêm phía server.
+- Query text with length limits.
+- Filters limited to permitted fields.
+- Sorting via allowlist.
+- Bounded page sizes and cursors.
+- Predefined aggregations.
+- Server-injected tenant/user scopes.
 
-Không nhận toàn bộ DSL từ client trừ khi đây là sản phẩm query chuyên dụng có sandbox, authorization và quota riêng.
+Do not accept full DSLs from clients unless building a dedicated query product with its own sandbox, authorization, and quotas.
 
-### 8.2. Document-level security
+### 8.2. Document-Level Security
 
-Search index có thể chứa document từ nhiều tenant hoặc nhiều mức phân loại. Lọc tenant ở frontend là không đủ. Áp dụng document-level/field-level security hoặc filter server-side và kiểm tra mọi aggregation.
+Search indexes may store documents from multiple tenants or classification levels. Frontend tenant filtering is insufficient. Apply document-level/field-level security or server-side filters and verify all aggregations.
 
-Aggregation có thể tiết lộ số lượng hoặc thuộc tính của nhóm dữ liệu ngay cả khi document chi tiết bị ẩn.
+Aggregations can reveal counts or attributes of data groups even when individual documents are hidden.
 
-### 8.3. Script và plugin
+### 8.3. Scripts and Plugins
 
-Tắt hoặc giới hạn scripting, runtime field và plugin không cần thiết. Nếu hỗ trợ script, cần allowlist, sandbox và resource budget. Không cho input tùy ý trở thành script hoặc expression.
+Disable or restrict unnecessary scripting, runtime fields, and plugins. If scripts are supported, enforce allowlists, sandboxing, and resource budgets. Never turn arbitrary input into scripts or expressions.
 
-## 9. Filter, sort, field selection và pagination
+## 9. Filtering, sorting, field selection, and pagination
 
-Các tham số truy vấn tưởng như đơn giản cũng có thể tạo rủi ro nếu không có contract và giới hạn.
+Seemingly simple query parameters can introduce risks without clear contracts and limits.
 
-### 9.1. Filter
+### 9.1. Filtering
 
-- Công bố field và operator được phép.
-- Validate kiểu, format, range và số lượng filter.
-- Giới hạn độ phức tạp của điều kiện AND/OR.
-- Không để filter bỏ qua tenant/ownership scope.
-- Xử lý null và empty value nhất quán.
+- Publish allowed fields and operators.
+- Validate types, formats, ranges, and filter counts.
+- Limit complexity of AND/OR conditions.
+- Never allow filters to bypass tenant/ownership scope.
+- Handle null and empty values consistently.
 
-### 9.2. Sort
+### 9.2. Sorting
 
-Dùng allowlist cho field và direction. Không ghép tên cột hoặc biểu thức trực tiếp từ request. Giới hạn số sort key và bảo đảm index phù hợp để tránh query tốn kém.
+Use allowlists for fields and directions. Never interpolate column names or expressions directly from requests. Limit the number of sort keys and ensure supporting indexes exist to prevent expensive queries.
 
-### 9.3. Field selection
+### 9.3. Field Selection
 
-Nếu API cho client chọn field, dùng allowlist theo role và use case. Không cho phép truy cập property nội bộ hoặc field nhạy cảm chỉ bằng cách đoán tên.
+If an API lets clients choose fields, enforce an allowlist by role and use case. Prevent access to internal properties or sensitive fields simply by guessing names.
 
-### 9.4. Offset pagination
+### 9.4. Offset Pagination
 
-Offset lớn có thể tốn tài nguyên vì database phải bỏ qua nhiều record. Đặt page size tối đa và giới hạn offset. Với tập dữ liệu lớn, cân nhắc cursor pagination.
+Large offsets can be expensive because the database must skip many records. Enforce a maximum page size and offset cap. For large datasets, consider cursor pagination.
 
-### 9.5. Cursor pagination
+### 9.5. Cursor Pagination
 
-Cursor nên được tạo phía server và ràng buộc với sort/filter, tenant và principal nếu phù hợp. Dùng token opaque hoặc chữ ký để phát hiện sửa đổi. Cursor không thay thế authorization; mỗi request vẫn phải kiểm tra quyền hiện tại.
+Generate cursors server-side and bind them to sort/filter, tenant, and principal as appropriate. Use opaque tokens or signatures to detect tampering. Cursors do not replace authorization; each request must still check current permissions.
 
-## 10. Query cost và denial of service
+## 10. Query cost and denial of service
 
-Query endpoint có thể bị lạm dụng để tiêu tốn CPU, memory, connection, disk I/O hoặc capacity của database.
+Query endpoints can be abused to exhaust database CPU, memory, connections, disk I/O, or capacity.
 
-### 10.1. Nguồn gây tải
+### 10.1. Load Sources
 
-- Full table scan hoặc thiếu index.
-- Join nhiều bảng và nested relation lớn.
-- Regex/pattern phức tạp.
-- Aggregation trên tập dữ liệu rộng.
-- Query depth hoặc alias quá lớn.
-- Sort trên field không có index.
-- Page size và export không giới hạn.
-- Concurrent request và retry storm.
-- Query timeout quá dài hoặc không có timeout.
+- Full table scans or missing indexes.
+- Multi-table joins and large nested relations.
+- Complex regex/patterns.
+- Aggregations over large datasets.
+- Excessive query depth or aliases.
+- Sorting on unindexed fields.
+- Unbounded page sizes and exports.
+- Concurrent requests and retry storms.
+- Overly long or missing query timeouts.
 
-### 10.2. Giới hạn ở nhiều lớp
+### 10.2. Multi-Layer Limits
 
-- Rate limit theo principal, tenant, endpoint và cost.
-- Query timeout/statement timeout.
-- Connection pool và concurrency limit.
-- Maximum page size, row count và response bytes.
+- Rate limits per principal, tenant, endpoint, and cost.
+- Query/statement timeouts.
+- Connection pool and concurrency limits.
+- Maximum page size, row count, and response bytes.
 - GraphQL depth/complexity.
-- Search timeout và aggregation budget.
-- Export job quota và thời gian chạy.
-- Circuit breaker và retry budget.
+- Search timeouts and aggregation budgets.
+- Export job quotas and runtime limits.
+- Circuit breakers and retry budgets.
 
-Rate limit theo request đơn thuần có thể chưa đủ nếu một query có chi phí rất khác query khác. Cân nhắc cost-based quota và giới hạn theo operation.
+Request-count rate limiting alone may be insufficient when query costs vary dramatically. Consider cost-based quotas and per-operation limits.
 
-### 10.3. Database-side controls
+### 10.3. Database-Side Controls
 
-Dùng statement timeout, resource group, workload management hoặc cơ chế tương đương của database. Tách workload giao dịch khỏi báo cáo nặng; dùng read replica hoặc analytics store khi phù hợp.
+Use statement timeouts, resource groups, workload management, or database equivalents. Separate transactional workloads from heavy reporting; use read replicas or analytics stores when appropriate.
 
-### 10.4. Explain plan và query governance
+### 10.4. Explain Plans and Query Governance
 
-Query plan giúp phát hiện full scan, join tốn kém và index thiếu. Không expose explain endpoint cho người dùng công khai nếu nó tiết lộ schema hoặc tạo tải. Dùng môi trường và quyền quản trị phù hợp để phân tích query plan.
+Query plans help identify full scans, costly joins, and missing indexes. Do not expose explain endpoints publicly if they reveal schemas or create load. Use appropriate environments and administrative privileges to analyze query plans.
 
-## 11. Database endpoint và network exposure
+## 11. Database endpoints and network exposure
 
-Một query API có thể an toàn ở tầng ứng dụng nhưng database listener vẫn bị mở trực tiếp ra mạng không tin cậy. Cần kiểm tra cả endpoint ứng dụng và data store.
+A query API can be secure at the application layer while the database listener remains directly open to untrusted networks. Review both application endpoints and data stores.
 
-### 11.1. Private-by-default
+### 11.1. Private-by-Default
 
-- Database, cache và search cluster không nên có public listener nếu không có nhu cầu được phê duyệt.
-- Dùng private subnet, private endpoint hoặc network peering có kiểm soát.
-- Giới hạn source theo security group, firewall, workload identity hoặc private network.
-- Không mở port database cho `0.0.0.0/0` hoặc `::/0`.
-- Bảo vệ management port, admin console và metrics endpoint.
+- Databases, caches, and search clusters should not have public listeners without approved justification.
+- Use private subnets, private endpoints, or controlled network peering.
+- Restrict sources via security groups, firewalls, workload identities, or private networks.
+- Never open database ports to `0.0.0.0/0` or `::/0`.
+- Protect management ports, admin consoles, and metrics endpoints.
 
-### 11.2. Database authentication
+### 11.2. Database Authentication
 
-Dùng credential riêng theo workload, TLS và least privilege. Không dùng account quản trị chung cho ứng dụng. Ưu tiên short-lived credential hoặc identity integration khi database/provider hỗ trợ.
+Use per-workload credentials, TLS, and least privilege. Never use shared administrative accounts for applications. Prefer short-lived credentials or identity integrations when supported by the database/provider.
 
-### 11.3. Direct access và bypass
+### 11.3. Direct Access and Bypass
 
-Kiểm tra developer tool, BI connector, debug endpoint, bastion, VPN, public IP và alternate port. Endpoint có thể private theo thiết kế nhưng vẫn bị mở qua một đường phụ.
+Check developer tools, BI connectors, debug endpoints, bastions, VPNs, public IPs, and alternate ports. An endpoint private by design may still be reachable via a side path.
 
-### 11.4. Database authorization
+### 11.4. Database Authorization
 
-Application authorization và database authorization cần phối hợp. Database principal chỉ nên có quyền trên schema/table/operation cần thiết. Row-level security có thể thêm một lớp bảo vệ nhưng cần kiểm tra context không thể bị giả mạo và connection pool không làm rò tenant context giữa request.
+Application authorization and database authorization should work together. Database principals should hold privileges only on required schemas/tables/operations. Row-level security adds another layer of protection, provided context cannot be spoofed and connection pools do not leak tenant context across requests.
 
-## 12. ORM, view, stored procedure và row-level security
+## 12. ORMs, views, stored procedures, and row-level security
 
-### 12.1. ORM
+### 12.1. ORMs
 
-ORM giúp trừu tượng hóa truy vấn nhưng không thay thế hiểu biết về SQL, quyền và chi phí. Review raw query, lazy loading, N+1 query, dynamic filter và serialization relation.
+ORMs abstract querying but do not replace understanding SQL, privileges, and cost. Review raw queries, lazy loading, N+1 queries, dynamic filters, and relation serialization.
 
-### 12.2. Database view
+### 12.2. Database Views
 
-View có thể giới hạn field hoặc cung cấp abstraction cho reporting. Tuy nhiên, quyền trên underlying table, definer/invoker semantics và view security cần được kiểm tra theo database cụ thể.
+Views can restrict fields or provide reporting abstractions. However, underlying table privileges, definer/invoker semantics, and view security must be verified per database engine.
 
-### 12.3. Stored procedure
+### 12.3. Stored Procedures
 
-Stored procedure có thể đóng gói business logic và giới hạn thao tác, nhưng dynamic SQL bên trong vẫn có thể bị injection. Quyền execute không nên đi kèm quyền quản trị rộng nếu không cần.
+Stored procedures can encapsulate business logic and limit operations, yet dynamic SQL inside them remains vulnerable to injection. Execute permissions should not bundle broad administrative rights unnecessarily.
 
-### 12.4. Row-level security
+### 12.4. Row-Level Security
 
-RLS có thể áp dụng điều kiện theo row ở database. Xác định context được thiết lập như thế nào, ai có thể thay đổi context, owner/bypass privilege và hành vi với connection pool. Test trường hợp context bị thiếu, stale hoặc dùng lại từ request trước.
+RLS can enforce row conditions inside the database. Verify how context is set, who can change context, owner/bypass privileges, and connection pool behavior. Test cases where context is missing, stale, or reused from a prior request.
 
-## 13. Cache, replica và consistency
+## 13. Caches, replicas, and consistency
 
-Query result có thể được cache tại application, API gateway, CDN, search cache hoặc database cache.
+Query results may be cached at the application, API gateway, CDN, search cache, or database cache.
 
-### 13.1. Cache key
+### 13.1. Cache Keys
 
-Cache key cần phản ánh các yếu tố ảnh hưởng tới kết quả như tenant, principal, role, filter, sort, locale và schema version khi cần. Không dùng cache chung cho response riêng tư nếu không thể chứng minh isolation.
+Cache keys must reflect all factors affecting the output, such as tenant, principal, role, filter, sort, locale, and schema version where needed. Never share a cache for private responses unless isolation is provable.
 
-### 13.2. Authorization trước cache
+### 13.2. Authorization Before Cache
 
-Kiểm tra quyền trước khi trả cached result. Không để cache hit bỏ qua authorization hoặc trả dữ liệu của principal khác. Khi quyền bị thu hồi, có cơ chế invalidate phù hợp.
+Verify permissions before returning cached results. Never let a cache hit bypass authorization or serve another principal's data. Provide invalidation mechanisms when permissions are revoked.
 
-### 13.3. Read replica và stale data
+### 13.3. Read Replicas and Stale Data
 
-Replica có thể chậm đồng bộ. Không dùng dữ liệu stale để quyết định authorization hoặc quyền hiện tại nếu điều đó tạo cửa sổ truy cập sai. Với truy vấn nhạy cảm, xác định consistency requirement và nguồn dữ liệu có thẩm quyền.
+Replicas can lag behind primary writes. Never use stale data to make current authorization or entitlement decisions if that opens an unauthorized access window. For sensitive queries, define consistency requirements and authoritative sources.
 
-### 13.4. Cache poisoning và query variation
+### 13.4. Cache Poisoning and Query Variation
 
-Nếu cache không phân biệt query parameter hoặc header ảnh hưởng kết quả, attacker có thể khiến response sai được lưu và trả cho người khác. Xác định rõ cache variation, canonicalization và các header `Vary` liên quan.
+If a cache ignores query parameters or headers that alter results, an attacker can cause incorrect responses to be cached and served to others. Define cache variations, canonicalization, and relevant `Vary` headers explicitly.
 
-## 14. Error handling và metadata exposure
+## 14. Error handling and metadata exposure
 
-Lỗi query có thể tiết lộ cấu trúc database, query fragment, index, table, collection, driver và phiên bản.
+Query errors can expose database structure, query fragments, indexes, tables, collections, drivers, and versions.
 
-### 14.1. Thông tin không nên trả cho client
+### 14.1. Information Not to Return to Clients
 
-- SQL statement hoặc raw query DSL.
-- Stack trace và exception class.
-- Database hostname, IP và port.
-- Schema, table, collection hoặc index nội bộ.
-- Connection string và credential.
-- Query plan và internal path.
-- Dữ liệu của row mà caller không được xem.
+- SQL statements or raw query DSLs.
+- Stack traces and exception classes.
+- Database hostnames, IPs, and ports.
+- Internal schemas, tables, collections, or indexes.
+- Connection strings and credentials.
+- Query plans and internal paths.
+- Data from rows the caller is unauthorized to view.
 
-### 14.2. Error contract
+### 14.2. Error Contracts
 
-Trả mã lỗi ổn định và thông điệp phù hợp với client. Có thể cung cấp correlation ID để support tra cứu log. Không phản chiếu raw input trong error message nếu frontend có thể render sai ngữ cảnh.
+Return stable error codes and appropriate client messages. You may provide a correlation ID for support log lookup. Never reflect raw input in error messages if frontends might render it in an unsafe context.
 
-Phân biệt lỗi validation, authentication, authorization, rate limit và server failure nhưng không tiết lộ resource tồn tại nếu policy yêu cầu che giấu.
+Distinguish validation, authentication, authorization, rate limit, and server failures without revealing resource existence when policy requires concealment.
 
 ### 14.3. Enumeration
 
-Khác biệt response body, status hoặc timing có thể giúp suy đoán user, order, email hoặc record có tồn tại. Đánh giá endpoint lookup và search nhạy cảm; dùng response policy nhất quán khi phù hợp.
+Differences in response body, status, or timing can reveal whether a user, order, email, or record exists. Assess sensitive lookup and search endpoints; apply consistent response policies where appropriate.
 
-## 15. Logging, monitoring và audit
+## 15. Logging, monitoring, and auditing
 
-### 15.1. Sự kiện cần ghi
+### 15.1. Events to Record
 
-- Endpoint, method, operation name và correlation ID.
-- Principal, tenant và authorization outcome.
-- Query template/operation ID thay vì raw query có dữ liệu nhạy cảm.
-- Filter/sort metadata đã được redacted.
-- Row count, response size và execution duration.
-- Timeout, cancellation, error category và rate limit event.
-- Database role, target service và query cost bucket.
-- Thay đổi schema, policy, index hoặc endpoint exposure.
+- Endpoint, method, operation name, and correlation ID.
+- Principal, tenant, and authorization outcome.
+- Query template/operation ID instead of raw queries containing sensitive data.
+- Redacted filter/sort metadata.
+- Row count, response size, and execution duration.
+- Timeouts, cancellations, error categories, and rate limit events.
+- Database role, target service, and query cost bucket.
+- Schema, policy, index, or endpoint exposure changes.
 
-Không log password, token, full query parameter có PII hoặc toàn bộ kết quả truy vấn. Nếu cần lưu query phục vụ điều tra, redaction và access control phải được thiết kế trước.
+Never log passwords, tokens, full query parameters containing PII, or complete query results. If queries must be stored for investigation, design redaction and access controls upfront.
 
-### 15.2. Dấu hiệu cần cảnh báo
+### 15.2. Signals That Should Alert
 
-- Một principal đọc lượng record vượt baseline.
-- Nhiều ID tuần tự hoặc tenant khác nhau bị truy vấn.
-- Query duration, timeout hoặc database CPU tăng đột biến.
-- Tăng số lượng filter, alias, aggregation hoặc query depth.
-- Tỷ lệ authorization deny tăng bất thường.
-- Query endpoint bị gọi từ mạng hoặc service không dự kiến.
-- Database listener hoặc admin endpoint trở nên public.
-- Cache hit trả dữ liệu không đúng tenant.
-- Query có lỗi syntax hoặc operator bất thường liên tục.
+- A principal reads record volumes above baseline.
+- Sequential IDs or multiple tenants queried rapidly.
+- Sudden spikes in query duration, timeouts, or database CPU.
+- Increased filter counts, aliases, aggregations, or query depth.
+- Unusual spikes in authorization denials.
+- Query endpoints called from unexpected networks or services.
+- Database listeners or admin endpoints becoming public.
+- Cache hits returning cross-tenant data.
+- Repeated syntax errors or anomalous query operators.
 
-### 15.3. Ứng phó sự cố
+### 15.3. Incident Response
 
-1. Xác định endpoint, principal, tenant, data store và khoảng thời gian.
-2. Giữ audit event, query template/operation ID, timing và row count đã redacted.
-3. Giới hạn hoặc tắt endpoint/query operation bị lạm dụng.
-4. Thu hồi credential hoặc session nếu có dấu hiệu compromise.
-5. Xác định record/field/tenant có thể đã bị truy cập.
-6. Kiểm tra cache, replica, export và downstream consumer.
-7. Sửa authorization, query builder, network exposure hoặc resource limit.
-8. Xoay database credential nếu có khả năng bị lộ.
-9. Kiểm thử lại và xác minh không còn đường bypass.
-10. Cập nhật inventory và rule phát hiện.
+1. Identify the endpoint, principal, tenant, data store, and time window.
+2. Preserve redacted audit events, query templates/operation IDs, timings, and row counts.
+3. Restrict or disable the abused endpoint/query operation.
+4. Revoke credentials or sessions if compromise is indicated.
+5. Identify potentially accessed records/fields/tenants.
+6. Check caches, replicas, exports, and downstream consumers.
+7. Fix authorization, query builders, network exposure, or resource limits.
+8. Rotate database credentials if potentially exposed.
+9. Retest and verify no bypass paths remain.
+10. Update the inventory and detection rules.
 
-## 16. Kiểm thử query endpoint có phạm vi
+## 16. Scoped testing of query endpoints
 
-Kiểm thử cần xác định rõ endpoint, data store, role, tenant, môi trường, dữ liệu thử nghiệm và giới hạn tải. Không chạy query nặng, extraction lớn hoặc fuzzing trên production ngoài kế hoạch được phê duyệt.
+Testing must clearly define endpoints, data stores, roles, tenants, environments, test data, and load limits. Never run heavy queries, large extractions, or fuzzing on production outside an approved plan.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Cases to Verify | Expected Outcome |
 |---|---|---|
-| Authentication | Request thiếu/sai credential | Bị từ chối |
-| Object authorization | Thay ID sang object ngoài quyền | Không đọc được object |
-| Tenant isolation | Thay tenant/filter hoặc nested relation | Không truy cập chéo tenant |
-| Field authorization | Yêu cầu field nhạy cảm | Field bị loại hoặc từ chối |
-| SQL construction | Input chứa ký tự đặc biệt | Được bind như value, không đổi query structure |
-| Dynamic identifier | Sort/table/column ngoài allowlist | Bị từ chối hoặc fallback an toàn |
-| NoSQL query | Object/operator ngoài schema | Bị từ chối |
-| GraphQL | Depth, alias, batching vượt giới hạn | Bị giới hạn theo cost policy |
-| Search DSL | Script/aggregation/filter không được phép | Bị chặn |
-| Pagination | Page size/offset/cursor bất thường | Bị giới hạn và kiểm tra |
-| Resource limits | Query chậm hoặc response lớn | Timeout/quota hoạt động |
-| Database network | Truy cập listener từ mạng ngoài scope | Bị chặn |
-| Cache | Dùng chung query giữa tenant/principal | Không rò dữ liệu |
-| Error handling | Query lỗi hoặc object không tồn tại | Không lộ schema/stack trace |
-| Logging | Query có PII/token | Được redacted |
-| Rate limit | Request lặp hoặc concurrency cao | Bị throttling |
-| Replica | Dữ liệu stale ảnh hưởng authorization | Quyền được xác minh từ context phù hợp |
+| Authentication | Requests with missing/invalid credentials | Rejected |
+| Object authorization | Swapping IDs to out-of-scope objects | Cannot read object |
+| Tenant isolation | Changing tenant/filters or nested relations | No cross-tenant access |
+| Field authorization | Requesting sensitive fields | Fields omitted or rejected |
+| SQL construction | Input with special characters | Bound as value, structure unchanged |
+| Dynamic identifiers | Sort/table/column outside allowlist | Rejected or safe fallback |
+| NoSQL queries | Out-of-schema objects/operators | Rejected |
+| GraphQL | Depth, alias, batching above limits | Restricted per cost policy |
+| Search DSL | Disallowed scripts/aggregations/filters | Blocked |
+| Pagination | Unusual page sizes/offsets/cursors | Capped and validated |
+| Resource limits | Slow queries or large responses | Timeouts/quotas trigger |
+| Database network | Listener access from out-of-scope networks | Blocked |
+| Cache | Shared queries across tenants/principals | No data leakage |
+| Error handling | Query errors or non-existent objects | No schema/stack trace leaked |
+| Logging | Queries with PII/tokens | Redacted |
+| Rate limits | Repeated requests or high concurrency | Throttled |
+| Replicas | Stale data affecting authorization | Permissions verified against proper context |
 
-### 16.1. Kiểm thử sau thay đổi
+### 16.1. Post-Change Testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm endpoint, field, filter hoặc operation.
-- Thay ORM, driver, query builder hoặc database version.
-- Thêm GraphQL resolver, search DSL hoặc aggregation.
-- Thay tenant/role/row-level policy.
-- Thay pagination, cache hoặc replica routing.
-- Thay database network exposure, credential hoặc TLS.
-- Thay timeout, quota, connection pool hoặc concurrency.
-- Thêm export, report hoặc admin query interface.
+- Adding endpoints, fields, filters, or operations.
+- Changing ORMs, drivers, query builders, or database versions.
+- Adding GraphQL resolvers, search DSLs, or aggregations.
+- Changing tenant/role/row-level policies.
+- Changing pagination, caching, or replica routing.
+- Changing database network exposure, credentials, or TLS.
+- Changing timeouts, quotas, connection pools, or concurrency.
+- Adding exports, reports, or admin query interfaces.
 
-Mỗi phát hiện cần gắn endpoint, operation, principal, tenant, data store, policy, bằng chứng và kết quả xác minh lại.
+Link each finding to its endpoint, operation, principal, tenant, data store, policy, evidence, and retest result.
 
-## 17. Ví dụ: query danh sách đơn hàng đa tenant
+## 17. Example: multi-tenant order list query
 
-Một ứng dụng SaaS cung cấp endpoint tìm kiếm đơn hàng theo trạng thái, ngày tạo và thứ tự sắp xếp. Mỗi tenant chỉ được xem đơn hàng của mình.
+A SaaS application provides an endpoint to search orders by status, creation date, and sort order. Each tenant may view only its own orders.
 
-### 17.1. Thiết kế có rủi ro
+### 17.1. Risky Design
 
-- Client gửi `tenant_id`, filter và sort expression.
-- Server nối các giá trị vào SQL string.
-- Endpoint trả toàn bộ field của ORM entity.
-- Page size không giới hạn.
-- Cache key chỉ dựa trên URL mà không có tenant/principal.
-- Database credential có quyền đọc mọi schema.
-- Error response trả raw SQL và stack trace.
+- Client supplies `tenant_id`, filters, and sort expression.
+- Server concatenates values into a SQL string.
+- Endpoint returns all fields of the ORM entity.
+- Unlimited page size.
+- Cache key based solely on URL without tenant/principal.
+- Database credential holds read rights across all schemas.
+- Error responses return raw SQL and stack traces.
 
-Các lỗi này có thể kết hợp thành SQL injection, cross-tenant data exposure và query denial of service.
+These flaws can combine into SQL injection, cross-tenant data exposure, and query denial of service.
 
-### 17.2. Thiết kế an toàn hơn
+### 17.2. Safer Design
 
-- Xác thực principal và lấy tenant từ identity context.
-- Kiểm tra role và quyền đọc order.
-- Chỉ nhận status/date filter theo schema đã công bố.
-- Dùng parameterized query cho mọi value.
-- Chọn sort field từ allowlist phía server.
-- Áp dụng tenant predicate ở server hoặc RLS đã kiểm thử.
-- Project đúng field vào response DTO.
-- Giới hạn page size, query timeout và response bytes.
-- Cache key bao gồm tenant/principal hoặc không cache dữ liệu riêng tư.
-- Database role chỉ có quyền đọc các bảng/schema cần thiết.
-- Error trả mã ổn định, log nội bộ có redaction.
+- Authenticate principal and derive tenant from identity context.
+- Verify role and order read permissions.
+- Accept only status/date filters per published schema.
+- Use parameterized queries for all values.
+- Choose sort fields from a server-side allowlist.
+- Enforce tenant predicates server-side or via tested RLS.
+- Project only allowed fields into response DTOs.
+- Cap page size, query timeout, and response bytes.
+- Include tenant/principal in cache keys or disable caching for private data.
+- Restrict database role to reading only needed tables/schemas.
+- Return stable error codes with redacted internal logs.
 
-### 17.3. Query flow
+### 17.3. Query Flow
 
 ~~~text
 Authenticated request
@@ -602,63 +602,62 @@ Project allowed response fields
 Return JSON with safe cache policy
 ~~~
 
-### 17.4. Kiểm soát theo lớp
+### 17.4. Layered Controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Identity | Principal và tenant được xác minh |
-| API | Schema, filter và sort allowlist |
-| Authorization | Object/tenant/field-level policy |
-| Query | Parameter binding và query template |
-| Database | Least privilege, RLS và statement timeout |
-| Performance | Pagination, quota và concurrency |
-| Cache | Isolation theo tenant/principal |
-| Operations | Redacted log, alert và audit |
+| Identity | Verified principal and tenant |
+| API | Schema, filter, and sort allowlists |
+| Authorization | Object/tenant/field-level policies |
+| Query | Parameter binding and query templates |
+| Database | Least privilege, RLS, and statement timeouts |
+| Performance | Pagination, quotas, and concurrency |
+| Cache | Isolation by tenant/principal |
+| Operations | Redacted logs, alerts, and audits |
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-- **Tin rằng đăng nhập là đủ:** caller đã xác thực vẫn có thể truy cập object ngoài quyền.
-- **Lấy tenant ID từ request:** client có thể sửa context nếu server không xác minh.
-- **Nối chuỗi SQL:** input có thể trở thành cú pháp.
-- **Cho ORM xử lý mọi thứ:** raw query và dynamic expression vẫn có thể nguy hiểm.
-- **Nhận nguyên NoSQL filter object:** client có thể điều khiển operator.
-- **Chỉ rate limit theo HTTP request:** một GraphQL/search query có thể tốn chi phí lớn.
-- **Cho phép sort/filter tùy ý:** identifier và expression có thể tạo injection hoặc query nặng.
-- **Không giới hạn pagination:** endpoint có thể trở thành công cụ trích xuất dữ liệu.
-- **Ẩn field ở frontend:** dữ liệu đã được gửi qua network.
-- **Chỉ lọc tenant ở list endpoint:** detail, count, export và nested relation có thể bỏ sót.
-- **Dùng cache chung:** kết quả của tenant này có thể được trả cho tenant khác.
-- **Expose database listener:** bỏ qua lớp authorization của ứng dụng.
-- **Trả raw database error:** tiết lộ schema, query và hạ tầng.
-- **Không giám sát query cost:** abuse có thể làm cạn connection pool và database.
-- **Coi RLS thay mọi lớp:** context sai hoặc quyền bypass có thể làm policy mất hiệu lực.
+- **Believing login is enough:** authenticated callers can still access out-of-scope objects.
+- **Trusting tenant IDs from requests:** clients can tamper with context unless verified server-side.
+- **Concatenating SQL strings:** inputs can become syntax.
+- **Assuming ORMs handle everything:** raw queries and dynamic expressions can still be unsafe.
+- **Accepting raw NoSQL filter objects:** clients can manipulate operators.
+- **Rate limiting only by HTTP request:** a single GraphQL or search query can be extremely costly.
+- **Allowing arbitrary sorts/filters:** identifiers and expressions can cause injection or heavy queries.
+- **Unbounded pagination:** endpoints can become data extraction tools.
+- **Hiding fields in the frontend:** data has already crossed the network.
+- **Filtering tenants only on list endpoints:** detail, count, export, and nested relations may be missed.
+- **Using shared caches:** one tenant's results can be served to another tenant.
+- **Exposing database listeners:** bypasses application authorization layers.
+- **Returning raw database errors:** leaks schemas, queries, and infrastructure details.
+- **Not monitoring query costs:** abuse can exhaust connection pools and databases.
+- **Treating RLS as replacing every layer:** wrong context or bypass privileges can nullify policies.
 
-## 19. Checklist rà soát Query endpoint
+## 19. Query endpoint review checklist
 
-- [ ] Application query endpoint và data-store listener được inventory riêng.
-- [ ] Endpoint có owner, purpose, data classification và network scope.
-- [ ] Authentication và authorization được kiểm tra ở server.
-- [ ] Object, row, tenant và field-level authorization được áp dụng.
-- [ ] Tenant context lấy từ nguồn đã xác minh, không tin request field.
-- [ ] SQL value dùng parameterized query.
-- [ ] Dynamic identifier, sort và query operator dùng allowlist.
-- [ ] ORM raw query và stored procedure được review.
-- [ ] NoSQL filter không nhận query object tùy ý từ client.
-- [ ] GraphQL có depth, complexity, alias, batching và timeout limit.
-- [ ] Search DSL giới hạn field, aggregation, script và tenant scope.
-- [ ] Filter, sort, field selection và pagination có schema/limit rõ.
-- [ ] Cursor được tạo/kiểm tra phía server và ràng buộc với context cần thiết.
-- [ ] Query timeout, rate, concurrency, row count và response size được giới hạn.
-- [ ] Database listener/admin endpoint không public ngoài phê duyệt.
-- [ ] Database credential riêng, TLS và least privilege.
-- [ ] RLS/view/procedure được kiểm thử cùng connection pool và role semantics.
-- [ ] Cache key và authorization không gây rò dữ liệu chéo principal/tenant.
-- [ ] Error response không lộ raw query, schema, stack trace hoặc credential.
-- [ ] Log/trace redacts PII, token và query parameter nhạy cảm.
-- [ ] Có alert cho query spike, enumeration, timeout và authorization deny.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Application query endpoints and data-store listeners inventoried separately.
+- [ ] Endpoints have owners, purposes, data classifications, and network scopes.
+- [ ] Authentication and authorization enforced on the server.
+- [ ] Object-, row-, tenant-, and field-level authorization applied.
+- [ ] Tenant context derived from verified sources, never trusted from request fields.
+- [ ] SQL values use parameterized queries.
+- [ ] Dynamic identifiers, sorts, and query operators use allowlists.
+- [ ] ORM raw queries and stored procedures reviewed.
+- [ ] NoSQL filters do not accept arbitrary client query objects.
+- [ ] GraphQL enforces depth, complexity, alias, batching, and timeout limits.
+- [ ] Search DSLs restrict fields, aggregations, scripts, and tenant scope.
+- [ ] Filters, sorts, field selection, and pagination have explicit schemas/limits.
+- [ ] Cursors are generated/verified server-side and bound to required context.
+- [ ] Query timeouts, rates, concurrency, row counts, and response sizes are bounded.
+- [ ] Database listeners/admin endpoints are not public without approval.
+- [ ] Database credentials are dedicated, use TLS, and follow least privilege.
+- [ ] RLS/views/procedures tested with connection pools and role semantics.
+- [ ] Cache keys and authorization prevent cross-principal/cross-tenant leaks.
+- [ ] Error responses do not leak raw queries, schemas, stack traces, or credentials.
+- [ ] Logs/traces redact PII, tokens, and sensitive query parameters.
+- [ ] Alerts configured for query spikes, enumeration, timeouts, and authorization denials.
+- [ ] Testing conducted within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Query endpoint là ranh giới giữa caller và dữ liệu được lưu trong database hoặc search service. Bảo vệ endpoint cần xác thực caller, authorization theo object/row/tenant/field, query construction an toàn và giới hạn chi phí thực thi. Parameterized query không thay thế allowlist cho identifier; ORM không tự loại bỏ mọi injection; GraphQL và search API cần cost control; database listener cần network isolation và least privilege. Khi inventory endpoint, query policy, cache, logging và kiểm thử được quản lý cùng nhau, tổ chức có thể giảm injection, data exposure và denial of service trên data-store surface.
-
+Query endpoints form the boundary between callers and data stored in databases or search services. Protecting these endpoints requires caller authentication, object/row/tenant/field-level authorization, safe query construction, and execution cost limits. Parameterized queries do not replace identifier allowlists; ORMs do not eliminate all injection; GraphQL and search APIs require cost controls; and database listeners require network isolation and least privilege. When endpoint inventories, query policies, caching, logging, and testing are managed together, organizations can reduce injection, data exposure, and denial of service across the data-store surface.

@@ -1,38 +1,38 @@
-# New email address proof — Chứng minh quyền kiểm soát địa chỉ email mới
+# New email address proof — Proving control of the new email address
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Email Address Recovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, việc xác nhận địa chỉ email mới là một bước bảo vệ đường khôi phục tài khoản. Người dùng có thể mất mật khẩu, MFA, passkey, thiết bị xác thực hoặc quyền truy cập hộp thư cũ; hệ thống cần xác định địa chỉ thay thế có thực sự nhận được thử thách mà không trao tài khoản cho bất kỳ ai cung cấp được một hộp thư.
+In the **Email Address Recovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, confirming a new email address is a step that protects the account recovery path. Users may lose their password, MFA, passkey, authentication device, or access to their old mailbox; the system needs to determine whether the replacement address can genuinely receive a challenge without handing the account over to anyone who can supply a mailbox.
 
-Bài học tập trung vào **new email address proof**: thu thập bằng chứng rằng bên đang thực hiện một giao dịch có thể nhận và trình lại bí mật gửi tới địa chỉ email mới. Bằng chứng này phải gắn với đúng tài khoản, đúng hồ sơ khôi phục và đúng phiên bản của địa chỉ được đề xuất.
+This lesson focuses on **new email address proof**: collecting evidence that the party executing a transaction can receive and present back a secret sent to the new email address. This evidence must bind to the right account, the right recovery case, and the exact version of the proposed address.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt xác thực định dạng email, khả năng gửi thư, quyền kiểm soát hộp thư và quyền khôi phục tài khoản.
-- Thiết kế vòng đời thử thách email có giới hạn thời gian, chống dùng lại và chống tráo địa chỉ.
-- Xử lý gửi lại, đổi địa chỉ, quét liên kết và xác nhận đồng thời.
-- Kết hợp bằng chứng email với đánh giá rủi ro, xác minh người yêu cầu và kiểm soát session.
+- Distinguish email format validation, mail deliverability, mailbox control, and account recovery authority.
+- Design a time-bounded email challenge lifecycle that resists reuse and address swapping.
+- Handle resends, address edits, link scanners, and concurrent confirmations.
+- Combine email evidence with risk assessment, requester verification, and session controls.
 
-Các trạng thái, cấu trúc dữ liệu, endpoint và ngưỡng thời gian dưới đây là **thiết kế minh họa** cho bài học. Khi triển khai, cần lựa chọn theo mô hình đe dọa và mức bảo đảm của sản phẩm; chúng không phải cấu hình bắt buộc của mọi hệ thống.
+The states, data structures, endpoints, and time thresholds below are an **illustrative design** for the lesson. During implementation, tailor choices to the product's threat model and assurance level; they are not mandatory configurations for every system.
 
-## 2. Bằng chứng email mới thực sự chứng minh điều gì?
+## 2. What does new email proof actually prove?
 
-Giả sử người dùng đề xuất `new.contact@example.net`. Hệ thống gửi một bí mật chỉ đến địa chỉ đó và nhận lại bí mật hợp lệ. Kết luận có thể rút ra là bên trình bí mật có khả năng tiếp cận đường nhận thư tại thời điểm thử thách.
+Suppose a user proposes `new.contact@example.net`. The system sends a secret solely to that address and receives the valid secret back. The conclusion that can be drawn is that the party presenting the secret had access to the mail-delivery path at the time of the challenge.
 
-Kết luận này có giới hạn: người nhận có thể dùng hộp thư chia sẻ, nhận thư chuyển tiếp, bị lộ mã qua phishing hoặc đang sử dụng một hộp thư đã bị chiếm quyền. Hệ thống không quan sát trực tiếp ai là người đọc thư.
+This conclusion has limits: the recipient might be using a shared mailbox, receiving forwarded mail, having the code phished, or operating a compromised mailbox. The system does not directly observe who is reading the message.
 
-| Kiểm tra | Điều kiểm tra hỗ trợ kết luận | Điều chưa được chứng minh |
+| Check | What the check supports | What remains unproven |
 | --- | --- | --- |
-| Kiểm tra cú pháp | Địa chỉ phù hợp định dạng mà sản phẩm hỗ trợ | Hộp thư tồn tại hoặc thuộc về người yêu cầu |
-| Kiểm tra thông tin định tuyến thư | Có thông tin phục vụ việc gửi thư | Người yêu cầu nhận được thư |
-| Nhà cung cấp báo đã giao thư | Hạ tầng phía nhận đã chấp nhận thư theo ngữ nghĩa của nhà cung cấp | Đúng người dùng đã đọc và đồng ý |
-| Trình lại token gửi đến email mới | Có quyền tiếp cận bí mật của thử thách | Người trình là chủ tài khoản cũ |
-| Xác minh người yêu cầu khôi phục | Có bằng chứng liên hệ người yêu cầu với tài khoản theo chính sách | Email mới đã được kiểm tra |
-| Phê duyệt chuyển email | Các điều kiện thay đổi đã được đáp ứng | Mọi session hoặc authenticator cũ đã an toàn |
+| Syntax check | Address fits the format supported by the product | Mailbox exists or belongs to the requester |
+| Mail routing check | Information exists to support mail delivery | Requester received the message |
+| Provider reports delivered | Receiving infrastructure accepted the message per provider semantics | The right user read and consented to it |
+| Presenting token sent to new email | Access to the challenge secret | Presenter is the old account owner |
+| Verifying the recovery requester | Evidence linking the requester to the account per policy | New email has been checked |
+| Approving email transition | Conditions for the change have been met | All old sessions or authenticators are safe |
 
-NIST SP 800-63B-4 phân biệt mã xác nhận địa chỉ với hoạt động xác thực: email không được sử dụng như một out-of-band authenticator theo tiêu chuẩn này, trong khi mã xác nhận địa chỉ và mã khôi phục thuộc các quy trình riêng. Vì vậy, xác nhận email mới không tự tạo ra một yếu tố MFA hoặc mức bảo đảm đăng nhập cao hơn. [NIST SP 800-63B-4, mục 3.1.3 và 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html)
+NIST SP 800-63B-4 distinguishes address-confirmation codes from authentication operations: email is not used as an out-of-band authenticator under this standard, whereas address-confirmation codes and recovery codes belong to distinct processes. Thus, confirming a new email does not by itself create an MFA factor or a higher login assurance level. [NIST SP 800-63B-4, Sections 3.1.3 and 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-Trong hệ thống nên diễn đạt kết quả cụ thể:
+In the system, express the concrete outcome:
 
 ```text
 email_proof = {
@@ -45,107 +45,107 @@ email_proof = {
 }
 ```
 
-Không nên chỉ lưu một cờ `verified = true` trên hồ sơ khôi phục rồi áp dụng cờ đó cho bất kỳ email nào xuất hiện sau này.
+Do not merely store a `verified = true` flag on the recovery case and apply that flag to whatever email appears later.
 
-## 3. Tách bằng chứng hộp thư khỏi quyền lấy lại tài khoản
+## 3. Separate mailbox proof from account takeover authority
 
-### 3.1. Sai lầm tạo ra vòng tin cậy
+### 3.1. The mistake of creating a circular trust loop
 
-Một luồng nguy hiểm có thể diễn ra như sau:
+A dangerous flow can unfold as follows:
 
-1. Kẻ tấn công nhập tên đăng nhập của nạn nhân.
-2. Kẻ tấn công khai báo không còn truy cập email cũ.
-3. Hệ thống gửi mã đến email mới do kẻ tấn công tự chọn.
-4. Kẻ tấn công nhập đúng mã.
-5. Hệ thống chuyển email và cho đặt lại mật khẩu.
+1. An attacker enters the victim's username.
+2. The attacker claims they no longer have access to the old email.
+3. The system sends a code to a new email chosen by the attacker.
+4. The attacker enters the right code.
+5. The system switches the email and allows a password reset.
 
-Mọi bước gửi và kiểm tra mã có thể hoạt động chính xác, nhưng hệ thống vẫn bị chiếm đoạt tài khoản. Bí mật được gửi đến một địa chỉ do chính người yêu cầu đưa ra; trình lại bí mật đó không chứng minh mối liên hệ với tài khoản nạn nhân.
+Every step of sending and verifying the code can work accurately, yet the system suffers account takeover. The secret was sent to an address supplied by the requester themselves; presenting that secret back proves no connection to the victim's account.
 
-### 3.2. Hai điều kiện độc lập
+### 3.2. Two independent conditions
 
-Một quyết định chuyển địa chỉ cần ít nhất hai nhóm bằng chứng:
+An address-transition decision requires at least two groups of evidence:
 
 ```text
-Có quyền thực hiện thay đổi trên tài khoản
+Authorized to make changes on the account
     AND
-Đã chứng minh quyền kiểm soát đúng email mới
+Proved control of the exact new email
 ```
 
-Quyền thực hiện thay đổi có thể đến từ một phiên được xác thực lại bằng authenticator còn tin cậy, recovery code được thiết lập trước đó, hoặc một quy trình xác minh khôi phục được sản phẩm chấp nhận. Loại bằng chứng và cách kết hợp phải đáp ứng mức bảo đảm của tài khoản.
+Authority to make changes can come from a session re-authenticated with a still-trusted authenticator, a previously established recovery code, or a recovery verification workflow accepted by the product. Evidence types and combinations must meet the account's assurance level.
 
-Nếu mất toàn bộ phương tiện xác thực, người yêu cầu đi qua nhánh khôi phục riêng. Không dùng kiến thức về tên, ngày sinh hoặc thông tin công khai làm điều kiện thay thế một cách mặc định. Nếu không có đủ bằng chứng độc lập, hồ sơ có thể bị từ chối hoặc chuyển sang quy trình hỗ trợ có kiểm soát.
+If all authentication means are lost, the requester goes through a dedicated recovery branch. Do not default to using knowledge of a name, date of birth, or public details as a substitute condition. If sufficient independent evidence is unavailable, the case may be rejected or escalated to a controlled support workflow.
 
-Bài học chọn trình tự: hồ sơ phải đạt mức đủ điều kiện ban đầu trước khi được gửi thử thách email mới. Một thiết kế khác có thể xác nhận email trước để phục vụ liên lạc, nhưng vẫn phải ngăn email đó trở thành căn cứ duy nhất để phê duyệt khôi phục.
+This lesson chooses the sequence: the case must meet initial eligibility criteria before a new-email challenge can be sent. An alternative design might verify the email first for communication purposes, yet must still prevent that email from becoming the sole basis for approving recovery.
 
-### 3.3. Email cũ có vai trò khác nhau
+### 3.3. The old email plays different roles
 
-Trong thay đổi email thông thường, email cũ có thể còn là kênh xác nhận hoặc cảnh báo. Trong khôi phục vì mất hộp thư, bắt buộc nhập mã từ email cũ sẽ khiến người dùng hợp lệ không thể tiếp tục.
+In a normal email change, the old email may still serve as a confirmation or alert channel. In recovery due to a lost mailbox, requiring a code from the old email would block legitimate users from proceeding.
 
-Vì vậy, chính sách cần ghi rõ:
+Therefore, policy must clearly specify:
 
-- Bằng chứng nào thay thế được điều kiện từ email cũ.
-- Kênh cũ nào còn phù hợp để gửi cảnh báo.
-- Khi nào phải chờ hoặc cần người có thẩm quyền xem xét.
-- Hành động nào bị cấm cho đến khi hồ sơ hoàn tất.
+- Which evidence replaces conditions from the old email.
+- Which old channels remain appropriate for sending alerts.
+- When waiting or review by an authorized person is required.
+- Which actions are prohibited until the case completes.
 
-Không tự động khôi phục địa chỉ cũ khi có tranh chấp: địa chỉ đó có thể đã bị chiếm quyền hoặc đã được nhà cung cấp cấp lại cho người khác.
+Do not automatically restore the old address upon dispute: that address may have been compromised or reassigned by its provider to someone else.
 
-## 4. Các bất biến cần giữ trong thiết kế
+## 4. Invariants to preserve in the design
 
-Một bất biến là điều phải đúng ở mọi nhánh thực thi, kể cả khi có lỗi hoặc nhiều request cùng lúc.
+An invariant is a condition that must hold across every execution path, including during errors or concurrent requests.
 
-1. **Địa chỉ đang chờ được tách khỏi địa chỉ đang có hiệu lực.** Tạo thử thách không thay đổi email dùng để đăng nhập, nhận reset mật khẩu hoặc nhận mã khôi phục.
-2. **Thử thách có phạm vi chính xác.** Nó thuộc một tenant nếu có, một tài khoản, một hồ sơ khôi phục, một mục đích và một phiên bản địa chỉ.
-3. **Đổi địa chỉ làm mất hiệu lực bằng chứng trước đó.** Mã gửi đến A không thể xác nhận B, kể cả khi cùng hồ sơ.
-4. **Mỗi bí mật chỉ được chấp nhận một lần.** Hai request đồng thời không được tạo hai lần tiêu thụ thành công.
-5. **Hết hạn được kiểm tra khi xử lý.** Không phụ thuộc vào việc tác vụ dọn dữ liệu đã chạy hay chưa.
-6. **Quyền của recovery session có giới hạn.** Session tiếp tục hồ sơ không mặc nhiên được đọc dữ liệu tài khoản hoặc sửa MFA.
-7. **Xác nhận email không hoàn tất khôi phục.** Bước commit có kiểm tra chính sách và phiên bản tài khoản riêng.
-8. **Kết quả xác nhận không có hiệu lực vô hạn.** Khi commit, bằng chứng phải còn nằm trong cửa sổ sử dụng được chính sách cho phép.
+1. **Pending address is separate from the active address.** Creating a challenge does not alter the email used for login, password resets, or recovery codes.
+2. **Challenges are precisely scoped.** A challenge belongs to one tenant (if applicable), one account, one recovery case, one purpose, and one address revision.
+3. **Changing the address invalidates prior evidence.** A code sent to A cannot verify B, even within the same case.
+4. **Each secret is accepted at most once.** Two concurrent requests must not produce two successful consumptions.
+5. **Expiration is checked at processing time.** It does not depend on whether a cleanup job has run.
+6. **Recovery session permissions are restricted.** A session continuing the case does not implicitly gain permission to read account data or modify MFA.
+7. **Email confirmation does not complete recovery.** The commit step runs separate policy and account-version checks.
+8. **Confirmation outcomes do not have infinite validity.** At commit time, the proof must still lie within the validity window allowed by policy.
 
-Các bất biến này cần thể hiện trong dữ liệu và điều kiện cập nhật phía server. Chỉ vô hiệu hóa nút trên giao diện sẽ không bảo vệ được các API tương ứng.
+These invariants must be enforced in server-side data and update conditions. Merely disabling a button in the UI will not protect the corresponding APIs.
 
-## 5. Tiếp nhận địa chỉ mới và chính sách so sánh
+## 5. Accepting the new address and comparison policy
 
-OWASP khuyến nghị có chính sách chuẩn hóa nhất quán, lưu giá trị hiển thị cùng giá trị so sánh, chuẩn hóa phần domain và thận trọng với biến đổi phụ thuộc nhà cung cấp. Local-part có các đặc tính tương thích riêng, nên việc chuyển đổi phải được xác định rõ trong kiến trúc danh tính. [OWASP Email Validation and Verification](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html)
+OWASP recommends maintaining a consistent canonicalization policy, storing both display and comparison values, normalizing the domain part, and exercising caution with provider-specific transformations. Local-parts have their own compatibility quirks, so transformations must be clearly defined in the identity architecture. [OWASP Email Validation and Verification](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html)
 
-Trong thiết kế minh họa, server thực hiện:
+In the illustrative design, the server performs:
 
-1. Kiểm tra kiểu dữ liệu, độ dài và định dạng bằng thư viện phù hợp.
-2. Loại bỏ hoặc từ chối ký tự điều khiển, CR/LF và dữ liệu có thể gây chèn header thư.
-3. Xác định rõ có hỗ trợ địa chỉ quốc tế hóa hay không; cách xử lý domain IDN phải nhất quán.
-4. Lưu địa chỉ phục vụ gửi thư và khóa so sánh theo cùng một chính sách áp dụng ở đăng ký, đăng nhập và khôi phục.
-5. Hiển thị địa chỉ đã tiếp nhận để người dùng kiểm tra trước khi gửi.
+1. Check data type, length, and format using an appropriate library.
+2. Strip or reject control characters, CR/LF, and data capable of causing mail header injection.
+3. Explicitly decide whether internationalized addresses are supported; IDN domain handling must be consistent.
+4. Store the delivery address and comparison key according to the same policy applied at registration, login, and recovery.
+5. Display the accepted address for the user to inspect before sending.
 
-Ví dụ:
+Example:
 
 ```text
-Đầu vào:        Linh.Recovery@Example.NET
-Địa chỉ gửi:    Linh.Recovery@example.net
-Khóa so sánh:   được tạo theo chính sách local-part đã công bố
+Input:          Linh.Recovery@Example.NET
+Delivery addr:  Linh.Recovery@example.net
+Comparison key: generated per published local-part policy
 ```
 
-Không tự xóa dấu chấm hay bỏ phần `+tag` của mọi nhà cung cấp. Hai chuỗi nhìn tương tự hoặc được một nhà cung cấp xử lý tương đương không có nghĩa chúng phải đại diện cho cùng tài khoản trong toàn hệ thống.
+Do not strip dots or drop `+tag` suffixes for all providers automatically. Two strings that look similar or are treated as equivalent by one provider do not mean they must represent the same account system-wide.
 
-Nếu sản phẩm yêu cầu email là duy nhất, phải xác định phạm vi duy nhất: toàn hệ thống hay trong từng tenant. Kiểm tra lúc nhập giúp trải nghiệm tốt hơn; ràng buộc duy nhất trong cơ sở dữ liệu tại thời điểm commit mới quyết định được tranh chấp đồng thời.
+If the product requires unique emails, define the uniqueness scope: global or per-tenant. Checking on input improves UX; a database unique constraint at commit time resolves concurrent races.
 
-Không tự hợp nhất hai tài khoản chỉ vì người yêu cầu nhận được thư ở một email trùng với tài khoản khác. Hợp nhất danh tính là một hành động riêng với điều kiện riêng.
+Do not automatically merge two accounts just because the requester receives mail at an email matching another account. Identity merging is a separate action with its own conditions.
 
-Cũng không nên giữ chỗ email vô thời hạn ngay khi một request ẩn danh được tạo. Nếu có cơ chế giữ chỗ, nó cần hạn ngắn, hạn mức và điều kiện thu hồi để tránh chiếm giữ địa chỉ hàng loạt.
+Nor should an email be reserved indefinitely the moment an anonymous request is created. If a reservation mechanism exists, it needs short expiration, quotas, and revocation conditions to prevent mass address squatting.
 
-## 6. Mô hình dữ liệu và trạng thái
+## 6. Data model and states
 
-### 6.1. Tách hồ sơ, địa chỉ ứng viên và thử thách
+### 6.1. Separate case, candidate address, and challenge
 
-Có thể tổ chức thành ba đối tượng:
+These can be organized into three entities:
 
-| Đối tượng | Dữ liệu chính | Mục đích |
+| Entity | Core data | Purpose |
 | --- | --- | --- |
-| `RecoveryCase` | ID, account ID, tenant ID, trạng thái, thời hạn, bằng chứng quyền khôi phục, phiên bản tài khoản | Quản lý toàn bộ giao dịch khôi phục |
-| `EmailCandidate` | Case ID, revision, địa chỉ đích, khóa so sánh, thời điểm xác nhận, hạn sử dụng bằng chứng | Lưu một đề xuất email cụ thể |
-| `EmailChallenge` | ID, case ID, candidate revision, mục đích, digest bí mật, generation, hạn, trạng thái tiêu thụ | Theo dõi một lần phát hành bí mật |
+| `RecoveryCase` | ID, account ID, tenant ID, state, expiration, recovery-authority proof, account version | Manage the entire recovery transaction |
+| `EmailCandidate` | Case ID, revision, target address, comparison key, verification timestamp, proof expiration | Store a specific email proposal |
+| `EmailChallenge` | ID, case ID, candidate revision, purpose, secret digest, generation, expiry, consumption state | Track a single secret issuance |
 
-Những trường thường cần cho `EmailChallenge`:
+Fields typically needed for `EmailChallenge`:
 
 ```text
 challenge_id
@@ -163,99 +163,99 @@ revoked_at
 failed_attempts
 ```
 
-Địa chỉ email là dữ liệu cá nhân. Phân quyền đọc, mã hóa khi lưu theo mô hình đe dọa và thời hạn giữ dữ liệu phải áp dụng cả cho địa chỉ đang chờ. ID khó đoán giúp giảm khả năng dò, nhưng không thay thế kiểm tra quyền truy cập hồ sơ.
+An email address is personal data. Read access controls, encryption at rest per threat model, and data retention limits must also apply to pending addresses. Unguessable IDs reduce enumeration risk, but do not replace case access control checks.
 
-### 6.2. Hai vòng đời khác nhau
+### 6.2. Two distinct lifecycles
 
-Trạng thái của hồ sơ có thể là:
+Case states can be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ELIGIBILITY_REVIEW
-    ELIGIBILITY_REVIEW --> EMAIL_PENDING: Đủ điều kiện ban đầu
-    EMAIL_PENDING --> EMAIL_PROVED: Trình đúng thử thách
-    EMAIL_PROVED --> EMAIL_PENDING: Đổi địa chỉ hoặc bằng chứng quá cũ
-    EMAIL_PROVED --> POLICY_REVIEW: Kiểm tra điều kiện chuyển đổi
-    POLICY_REVIEW --> EMAIL_PENDING: Cần xác nhận lại
-    POLICY_REVIEW --> READY_TO_COMMIT: Đủ bằng chứng và hết thời gian chờ
-    READY_TO_COMMIT --> EMAIL_PENDING: Bằng chứng email không còn hợp lệ
-    READY_TO_COMMIT --> COMPLETED: Commit thành công
+    ELIGIBILITY_REVIEW --> EMAIL_PENDING: Meets initial eligibility
+    EMAIL_PENDING --> EMAIL_PROVED: Presents valid challenge
+    EMAIL_PROVED --> EMAIL_PENDING: Address changed or proof too old
+    EMAIL_PROVED --> POLICY_REVIEW: Evaluate transition conditions
+    POLICY_REVIEW --> EMAIL_PENDING: Re-confirmation needed
+    POLICY_REVIEW --> READY_TO_COMMIT: Evidence sufficient and wait elapsed
+    READY_TO_COMMIT --> EMAIL_PENDING: Email proof no longer valid
+    READY_TO_COMMIT --> COMPLETED: Commit succeeded
     COMPLETED --> [*]
 ```
 
-Từ mọi trạng thái chưa hoàn tất, hồ sơ còn có thể chuyển sang `CANCELED`, `EXPIRED` hoặc `REJECTED` theo sự kiện tương ứng. Sơ đồ chỉ thể hiện đường đi chính để dễ đọc.
+From any non-terminal state, the case may also transition to `CANCELED`, `EXPIRED`, or `REJECTED` based on corresponding events. The diagram shows only the main path for readability.
 
-Thử thách có vòng đời riêng:
+Challenges have their own lifecycle:
 
 ```text
 ACTIVE -> CONSUMED
 ACTIVE -> REVOKED
-ACTIVE -> hết hạn về mặt hiệu lực khi server_now >= expires_at
+ACTIVE -> effectively expired when server_now >= expires_at
 ```
 
-Một trường trạng thái `EXPIRED` có thể được cập nhật khi dọn dữ liệu, nhưng tính hợp lệ luôn được tính từ thời gian hiện tại. Thử thách mới sau thao tác gửi lại là một bản ghi hoặc generation mới.
+An `EXPIRED` status field may be updated during cleanup, but validity is always computed against the current time. A new challenge after a resend action is a new record or generation.
 
-## 7. Luồng xác nhận đề xuất
+## 7. Proposal verification flow
 
-### Bước 1: Thiết lập ngữ cảnh khôi phục
+### Step 1: Establish recovery context
 
-Server tạo hoặc tiếp tục `RecoveryCase` sau bước kiểm tra phù hợp. Recovery session là một capability giới hạn, chỉ cho phép các thao tác được cấp trên hồ sơ đó.
+The server creates or resumes `RecoveryCase` after appropriate checks. A recovery session is a restricted capability, permitting only granted operations on that case.
 
-Một chuỗi `case_id` được gửi trong request không phải là bằng chứng quyền truy cập. Server phải kiểm tra session hoặc continuation credential tương ứng và thời hạn của nó.
+A `case_id` string sent in a request is not proof of access rights. The server must validate the corresponding session or continuation credential and its expiration.
 
-### Bước 2: Tiếp nhận email ứng viên
+### Step 2: Accept candidate email
 
-Người dùng nhập địa chỉ mới. Server kiểm tra chính sách, tạo `candidate_revision`, lưu ở trạng thái đang chờ và ghi rõ email đang có hiệu lực vẫn giữ nguyên.
+The user enters the new address. The server validates policy, creates `candidate_revision`, saves it in pending status, and keeps the active email unchanged.
 
-Nếu thay đổi ứng viên, server đồng thời thu hồi thử thách cũ và xóa hiệu lực bằng chứng của revision trước.
+If changing the candidate, the server simultaneously revokes old challenges and invalidates the proof of the prior revision.
 
-### Bước 3: Phát hành thử thách
+### Step 3: Issue challenge
 
-Server tạo bí mật ngẫu nhiên, lưu digest cùng phạm vi ràng buộc và gửi thư đến địa chỉ lấy từ bản ghi ứng viên. Không nhận lại địa chỉ người nhận từ một job hoặc một request không được kiểm chứng.
+The server generates a random secret, stores its digest with binding scope, and sends mail to the address fetched from the candidate record. Do not accept a recipient address from a job payload or an unverified request.
 
-### Bước 4: Người dùng trình bằng chứng
+### Step 4: User presents proof
 
-Người dùng nhập mã hoặc mở trang xác nhận rồi chủ động gửi xác nhận. Server kiểm tra cả bí mật lẫn quyền tiếp tục hồ sơ.
+The user enters the code or opens the confirmation page and actively submits confirmation. The server checks both the secret and the authority to continue the case.
 
-Nếu người dùng mở thư ở thiết bị khác, có thể yêu cầu nhập mã vào màn hình khôi phục ban đầu. Nếu hỗ trợ chuyển thiết bị, cần một cơ chế tiếp tục riêng có thời hạn và phạm vi giới hạn; biết `case_id` hoặc nhận được email mới không được tự cấp quyền khôi phục trên thiết bị đó.
+If the user opens the email on another device, they can be instructed to enter the code into the original recovery screen. If cross-device handoff is supported, use a dedicated time-limited, scoped continuation mechanism; knowing `case_id` or receiving the new email must not automatically grant recovery authority on that device.
 
-### Bước 5: Tiêu thụ thử thách và ghi nhận bằng chứng
+### Step 5: Consume challenge and record proof
 
-Trong một transaction, server tiêu thụ thử thách và ghi nhận bằng chứng cho đúng revision. Thất bại ở một bước làm rollback toàn bộ việc tiêu thụ và ghi nhận.
+Within one transaction, the server consumes the challenge and records proof for the exact revision. Failure in either step rolls back both consumption and recording.
 
-### Bước 6: Đánh giá điều kiện chuyển đổi
+### Step 6: Evaluate transition conditions
 
-Hệ thống xét quyền khôi phục, thời gian chờ nếu có, cảnh báo tranh chấp, tình trạng tài khoản và tuổi của bằng chứng email. Có thể yêu cầu xác nhận lại nếu thời gian xét duyệt kéo dài.
+The system checks recovery authority, waiting periods if any, dispute alerts, account status, and age of the email proof. Re-confirmation may be required if review takes too long.
 
-### Bước 7: Commit và kiểm soát quyền truy cập
+### Step 7: Commit and enforce access controls
 
-Chỉ khi đủ điều kiện, hệ thống cập nhật email có hiệu lực, áp dụng thay đổi session và vô hiệu hóa các quyền khôi phục không còn phù hợp. Việc đăng ký lại MFA hoặc passkey tiếp tục theo chính sách riêng.
+Only when eligible does the system update the active email, apply session changes, and invalidate recovery grants that are no longer appropriate. Re-enrolling MFA or passkeys follows separate policies.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant R as Recovery Service
-    participant D as Cơ sở dữ liệu
-    participant M as Hộp thư mới
-    U->>R: Đề xuất email qua recovery session
-    R->>D: Lưu ứng viên và thử thách có phạm vi
-    R->>M: Gửi bí mật xác nhận
-    M-->>U: Nhận mã hoặc liên kết
-    U->>R: POST bí mật cùng ngữ cảnh hồ sơ
-    R->>D: Kiểm tra, tiêu thụ và ghi bằng chứng nguyên tử
-    R-->>U: Email mới đã được xác nhận
-    Note over U,R: Hồ sơ vẫn cần đạt điều kiện khôi phục
-    U->>R: Yêu cầu hoàn tất
-    R->>D: Kiểm tra lại chính sách và commit
+    participant D as Database
+    participant M as New Mailbox
+    U->>R: Propose email via recovery session
+    R->>D: Save candidate and scoped challenge
+    R->>M: Send confirmation secret
+    M-->>U: Receive code or link
+    U->>R: POST secret with case context
+    R->>D: Verify, consume, and record proof atomically
+    R-->>U: New email confirmed
+    Note over U,R: Case must still meet recovery conditions
+    U->>R: Request completion
+    R->>D: Re-check policy and commit
 ```
 
-## 8. Thiết kế bí mật dùng một lần
+## 8. Designing single-use secrets
 
-### 8.1. Token ngẫu nhiên đủ dài
+### 8.1. Sufficiently long random tokens
 
-OWASP đưa ra các thuộc tính nền tảng cho token khôi phục: sinh bằng bộ tạo ngẫu nhiên mật mã, đủ khó đoán, lưu an toàn, có hạn sử dụng và chỉ dùng một lần. Đây cũng là cơ sở phù hợp khi thiết kế thử thách chứng minh email mới. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP specifies foundational properties for recovery tokens: generated with a cryptographic random generator, sufficiently unpredictable, stored securely, time-limited, and single-use. These are also an appropriate baseline when designing new-email proof challenges. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Ví dụ Java dưới đây chỉ minh họa việc tạo **token có entropy cao** và digest, không phải toàn bộ service:
+The Java example below only illustrates generating a **high-entropy token** and digest, not a full service:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -293,30 +293,30 @@ public final class EmailProofSecrets {
 }
 ```
 
-Ba mươi hai byte ngẫu nhiên tạo không gian bí mật 256 bit; biểu diễn Base64URL không padding của lượng byte này dài 43 ký tự. Server kiểm tra độ dài và bảng ký tự trước khi xử lý, tránh chấp nhận dữ liệu tùy ý quá lớn.
+Thirty-two random bytes create a 256-bit secret space; the unpadded Base64URL representation of this byte length is 43 characters. The server validates length and character set before processing, avoiding arbitrary oversized inputs.
 
-Trong thiết kế này:
+In this design:
 
-- Chỉ digest được lưu ở bảng thử thách.
-- Token thô được dùng để tạo thư, không xuất hiện trong response tạo thử thách hoặc log.
-- Server tra bản ghi bằng ID thử thách và ngữ cảnh hồ sơ, rồi so sánh digest bằng cơ chế so sánh bí mật phù hợp, ví dụ `MessageDigest.isEqual`.
-- Mục đích, địa chỉ và revision được lấy từ dữ liệu server đã lưu, không lấy từ các trường do client gửi để quyết định ý nghĩa token.
+- Only the digest is stored in the challenge table.
+- The raw token is used to compose the email and does not appear in challenge-creation responses or logs.
+- The server looks up the record by challenge ID and case context, then compares digests using a suitable secret comparison mechanism, such as `MessageDigest.isEqual`.
+- Purpose, address, and revision are read from server-stored data, not taken from client-submitted fields to determine token meaning.
 
-SHA-256 ở ví dụ phù hợp với bí mật ngẫu nhiên có entropy cao. Nó không phải hướng dẫn lưu mật khẩu hoặc mã ngắn.
+SHA-256 in the example is appropriate for high-entropy random secrets. It is not guidance for storing passwords or short codes.
 
-### 8.2. Nếu dùng mã nhập tay
+### 8.2. If using manually entered codes
 
-Mã số ngắn thuận tiện khi mở thư trên điện thoại nhưng thực hiện khôi phục trên máy tính. Nó cần kiểm soát chặt hơn vì không gian tìm kiếm nhỏ hơn nhiều.
+Short numeric codes are convenient when reading mail on a phone while performing recovery on a computer. They require stricter controls because the search space is much smaller.
 
-Với mã sáu chữ số ngẫu nhiên đều, có `10^6` khả năng. Nếu chỉ có năm lần đoán độc lập, xác suất đoán đúng xấp xỉ:
+With a uniformly random six-digit code, there are `10^6` possibilities. With only five independent guesses, the probability of guessing correctly is approximately:
 
 ```text
-5 / 1.000.000 = 0,000005 = 0,0005%
+5 / 1,000,000 = 0.000005 = 0.0005%
 ```
 
-Con số này chỉ mô tả một thử thách với số lượt đoán bị giới hạn thực sự. Kẻ tấn công có thể tăng cơ hội qua nhiều hồ sơ, nhiều lần phát hành và nhiều tài khoản. Không được coi phép tính trên là chứng minh hệ thống đã an toàn.
+This figure describes only a single challenge with truly bounded guess attempts. An attacker can increase their odds across multiple cases, multiple issuances, and multiple accounts. Do not treat the calculation above as proof that the system is secure.
 
-Để giảm rủi ro dò ngoại tuyến khi lộ cơ sở dữ liệu, có thể lưu mã ngắn bằng HMAC với khóa được quản lý ngoài cơ sở dữ liệu:
+To reduce offline guessing risk if the database leaks, short codes can be stored using HMAC with a key managed outside the database:
 
 ```text
 code_digest = HMAC-SHA-256(
@@ -326,21 +326,21 @@ code_digest = HMAC-SHA-256(
 )
 ```
 
-`encode` phải có định dạng không nhập nhằng, chẳng hạn các trường có độ dài rõ ràng. Lưu phiên bản khóa để phục vụ xoay khóa; không đưa khóa vào bản ghi thử thách.
+`encode` must have an unambiguous format, such as explicit length-prefixed fields. Store the key version to support key rotation; do not include the key in the challenge record.
 
-HMAC không thay thế giới hạn thử trực tuyến. Cần hạn mức đồng thời theo challenge, hồ sơ, tài khoản, địa chỉ đích và nguồn truy cập. Thao tác gửi lại không được đặt lại toàn bộ ngân sách đoán của hồ sơ.
+HMAC does not replace online attempt limits. Multi-dimensional quotas are needed across challenge, case, account, target address, and request source. Resending must not reset the entire guessing budget of the case.
 
-### 8.3. Mục đích token phải tách biệt
+### 8.3. Token purposes must remain separate
 
-Token xác nhận email mới không được dùng tại endpoint đặt mật khẩu, đăng ký passkey, xóa MFA hoặc đăng nhập.
+A new-email confirmation token must not be accepted at endpoints for setting passwords, registering passkeys, removing MFA, or logging in.
 
-Nếu dùng JWT, chữ ký chỉ chứng minh tính toàn vẹn của token. Chữ ký không tự bảo đảm dùng một lần, không tự thu hồi được khi đổi địa chỉ và không loại bỏ nhu cầu lưu trạng thái giao dịch. Với luồng cần thu hồi và tiêu thụ nguyên tử, token opaque cùng trạng thái phía server thường dễ thể hiện các bất biến hơn.
+If using JWTs, the signature only proves token integrity. A signature does not enforce single-use, does not automatically revoke when the address changes, and does not eliminate the need to store transaction state. For flows requiring revocation and atomic consumption, opaque tokens paired with server-side state usually express invariants more cleanly.
 
-## 9. Xác minh nguyên tử và xử lý cạnh tranh
+## 9. Atomic verification and concurrency handling
 
-Kiểm tra token thành công trong bộ nhớ rồi cập nhật dữ liệu ở những transaction khác nhau có thể tạo lỗ hổng dùng lại.
+Validating a token in memory and updating data in separate transactions can introduce a reuse vulnerability.
 
-Ví dụ có lỗi:
+Faulty example:
 
 ```text
 if token_is_valid:
@@ -348,174 +348,174 @@ if token_is_valid:
     mark_token_consumed()
 ```
 
-Hai request có thể cùng đọc `consumed_at = null` và cùng được coi là lần dùng đầu tiên.
+Two requests can simultaneously read `consumed_at = null` and both be treated as the first use.
 
-### 9.1. Quy trình minh họa với khóa hàng
+### 9.1. Illustrative workflow with row locking
 
-Pseudocode dưới đây mô tả các bước liên quan trong **một transaction cơ sở dữ liệu**:
+The pseudocode below outlines the steps within **a single database transaction**:
 
 ```text
 verifyNewEmail(recoverySession, challengeId, presentedSecret):
 
-    Xác thực recoverySession, kiểm tra CSRF nếu dùng cookie
-    Kiểm tra kích thước/định dạng request và hạn mức nguồn truy cập
+    Authenticate recoverySession, verify CSRF if using cookies
+    Validate request size/format and source rate limits
 
     BEGIN
 
-    Khóa RecoveryCase thuộc session bằng SELECT ... FOR UPDATE
-    Khóa EmailCandidate hiện tại
-    Khóa EmailChallenge theo challengeId thuộc đúng hồ sơ
+    Lock RecoveryCase belonging to session via SELECT ... FOR UPDATE
+    Lock current EmailCandidate
+    Lock EmailChallenge by challengeId belonging to the exact case
 
-    Lấy thời gian hiện tại từ nguồn thời gian có thẩm quyền
+    Read current time from authoritative time source
 
-    Kiểm tra:
-        tenant/account/case phù hợp với ngữ cảnh server
-        hồ sơ đang chờ email và chưa hết hạn
-        quyền tiếp tục hồ sơ chưa bị thu hồi
+    Check:
+        tenant/account/case match server context
+        case is awaiting email and not expired
+        case continuation authority is not revoked
         purpose == NEW_EMAIL_PROOF
-        candidate_revision == revision hiện tại
-        challenge còn là generation có hiệu lực
-        consumed_at và revoked_at đều rỗng
+        candidate_revision == current revision
+        challenge is still the active generation
+        consumed_at and revoked_at are both null
         now < expires_at
-        ngân sách thử của challenge và hồ sơ còn cho phép
+        challenge and case attempt budgets allow trying
 
-    Nếu bí mật không khớp:
-        tăng bộ đếm thất bại liên quan một cách nguyên tử
-        thu hồi challenge nếu đạt ngưỡng
-        ghi sự kiện thất bại không chứa bí mật
-        COMMIT nhánh thất bại
-        trả lỗi phù hợp
+    If secret does not match:
+        atomically increment relevant failure counters
+        revoke challenge if threshold reached
+        record failure event without secrets
+        COMMIT failure branch
+        return appropriate error
 
-    Nếu bí mật khớp:
-        đánh dấu consumed_at
-        ghi proof cho đúng revision và hạn dùng proof
-        chuyển hồ sơ sang EMAIL_PROVED
-        thu hồi các challenge còn lại cho ứng viên này
-        ghi sự kiện thành công/outbox
+    If secret matches:
+        set consumed_at
+        record proof for the exact revision and proof expiry
+        transition case to EMAIL_PROVED
+        revoke remaining challenges for this candidate
+        write success/outbox events
         COMMIT
 
-    Trả kết quả xác nhận, không cấp access token đăng nhập
+    Return verification result, do not issue login access token
 ```
 
-Điểm dễ sai là ném exception khiến transaction rollback luôn bộ đếm thất bại. Nếu dùng exception để điều khiển luồng, cần bảo đảm nhánh lưu số lần thử được commit theo thiết kế. Cũng cần kiểm soát ngân sách nhiều chiều để đổi challenge không làm mất lịch sử lạm dụng.
+A common pitfall is throwing an exception that causes the transaction to roll back the failure counter as well. If exceptions are used for control flow, ensure the branch saving the attempt count is committed as designed. Multi-dimensional budgets must also be enforced so switching challenges does not erase abuse history.
 
-Mọi thao tác đổi ứng viên, gửi lại, hủy hồ sơ và tiêu thụ thử thách cần thống nhất thứ tự khóa, chẳng hạn hồ sơ trước rồi đến ứng viên và thử thách. Điều này vừa bảo vệ tính nhất quán vừa giảm deadlock.
+All operations—changing candidates, resending, cancelling a case, and consuming challenges—must use a consistent lock ordering, such as case first, then candidate, then challenge. This both protects consistency and reduces deadlocks.
 
-Có thể dùng optimistic locking hoặc cập nhật có điều kiện thay khóa bi quan, nhưng khi đó phải kiểm tra số hàng bị ảnh hưởng. Thao tác cập nhật tiêu thụ với kết quả bằng không không được tiếp tục ghi proof.
+Optimistic locking or conditional updates can replace pessimistic locks, but affected row counts must be checked. A consumption update affecting zero rows must not proceed to record proof.
 
-### 9.2. Cạnh tranh giữa xác nhận và thay email
+### 9.2. Race between confirmation and email change
 
-Giả sử token `T1` được gửi cho revision 1, rồi người dùng đổi sang revision 2.
+Suppose token `T1` was sent for revision 1, and then the user switches to revision 2.
 
-- Nếu thao tác đổi địa chỉ commit trước, `T1` phải bị từ chối.
-- Nếu xác nhận revision 1 commit trước, thao tác đổi địa chỉ tiếp theo phải xóa hiệu lực proof của revision 1.
-- Trong cả hai thứ tự, không được tồn tại proof cho revision 2 được tạo bởi `T1`.
+- If the address-change operation commits first, `T1` must be rejected.
+- If revision 1 confirmation commits first, the subsequent address-change operation must invalidate revision 1's proof.
+- In either order, a proof for revision 2 created by `T1` must never exist.
 
-Khóa chung trên hồ sơ hoặc kiểm tra phiên bản có điều kiện làm cho hai thao tác có thứ tự xác định.
+A shared lock on the case or conditional version checks establish a deterministic order between the two operations.
 
-### 9.3. Retry sau khi mất response
+### 9.3. Retries after lost responses
 
-Server có thể commit thành công nhưng response bị mất. Nếu client gửi lại, không được tiêu thụ token lần nữa.
+The server may commit successfully while the response is lost. If the client retries, the token must not be consumed a second time.
 
-Có thể trả trạng thái hiện tại của proof cho recovery session đang có quyền, hoặc dùng idempotency key gắn với cùng session và nội dung thao tác. Việc trả lại kết quả đã lưu chỉ là đọc kết quả của lần xử lý trước, không phải chấp nhận lại bí mật để cấp quyền mới.
+The system can return the current proof status to an authorized recovery session, or use an idempotency key bound to the same session and operation payload. Returning a stored outcome merely reads the prior processing result, rather than re-accepting the secret to grant new authority.
 
-## 10. Thời hạn, gửi lại và đổi địa chỉ
+## 10. Expirations, resending, and changing the address
 
-### 10.1. Các thời hạn phục vụ mục đích khác nhau
+### 10.1. Different expirations serve different roles
 
-| Thời hạn | Vai trò |
+| Expiration | Role |
 | --- | --- |
-| Hạn challenge | Giới hạn thời gian trình bí mật |
-| Hạn recovery session | Giới hạn thời gian thao tác của ngữ cảnh tiếp tục |
-| Hạn toàn bộ hồ sơ | Giới hạn thời gian tồn tại giao dịch khôi phục |
-| Hạn sử dụng proof | Ngăn một xác nhận quá cũ được dùng để commit |
-| Thời gian chờ trước commit | Tạo cửa sổ phát hiện và xử lý rủi ro khi chính sách yêu cầu |
+| Challenge expiry | Limits the window to present the secret |
+| Recovery session expiry | Limits the active window of the continuation context |
+| Whole-case expiry | Limits the lifetime of the recovery transaction |
+| Proof validity window | Prevents an overly stale confirmation from being used to commit |
+| Pre-commit wait period | Creates a window for detection and risk handling when policy requires |
 
-Ví dụ sản phẩm có thể chọn token có hiệu lực 15 phút, khoảng cách gửi lại tối thiểu 60 giây và một hạn cứng cho toàn hồ sơ. Đây là giá trị minh họa; cần kiểm tra độ trễ gửi thư, nhu cầu tiếp cận và rủi ro thực tế.
+For example, a product might choose a 15-minute token TTL, a minimum 60-second resend cooldown, and a hard expiration for the entire case. These are illustrative values; verify against mail delivery latency, accessibility needs, and actual risk.
 
-Không đánh đồng thời gian chờ với thời gian sống token. Token có thể đã được tiêu thụ rồi trong khi hồ sơ còn chờ xét duyệt. Nếu proof quá cũ trước khi được phép commit, tạo thử thách mới để làm mới bằng chứng, thay vì kéo dài token cũ vô hạn.
+Do not equate waiting periods with token lifetimes. A token may already be consumed while the case awaits review. If the proof grows too old before commit is allowed, issue a new challenge to refresh the evidence rather than extending old tokens indefinitely.
 
-### 10.2. Gửi lại theo generation
+### 10.2. Resending by generation
 
-Bài học chọn chính sách **chỉ generation mới nhất có hiệu lực**:
+This lesson adopts the policy that **only the latest generation is valid**:
 
-1. Kiểm tra cooldown và hạn mức gửi.
-2. Khóa hồ sơ và xác nhận ứng viên chưa đổi.
-3. Thu hồi challenge cũ.
-4. Tăng generation và tạo bí mật mới.
-5. Gửi thư mới với thông báo rằng mã trước đó không còn dùng được.
+1. Check resend cooldown and rate limits.
+2. Lock the case and verify the candidate has not changed.
+3. Revoke the old challenge.
+4. Increment the generation and generate a new secret.
+5. Send the new message noting that previous codes are no longer usable.
 
-Nhà cung cấp thư có thể giao các thư không đúng thứ tự. Giao diện phải giải thích điều này và hướng dẫn dùng yêu cầu gửi gần nhất.
+Mail providers can deliver messages out of order. The UI must explain this and instruct users to use the most recent send request.
 
-Gửi lại không kéo dài hạn cứng của hồ sơ. Nếu cần mở hồ sơ mới, đó phải là một quyết định qua kiểm tra điều kiện, không phải tác dụng phụ của nút gửi lại.
+Resending must not extend the hard expiration of the case. If opening a new case is needed, it must be an explicit decision passing eligibility checks, not a side effect of the resend button.
 
-### 10.3. Đổi địa chỉ không phải gửi lại
+### 10.3. Changing the address is not resending
 
-Đổi từ `a@example.net` sang `b@example.net` phải tạo revision mới, thu hồi mọi challenge liên quan đến A và xóa proof trước đó. Nếu hồ sơ đã bước vào giai đoạn đóng băng thay đổi, có thể phải hủy hoặc quay lại bước đánh giá theo chính sách.
+Changing from `a@example.net` to `b@example.net` must create a new revision, revoke all challenges tied to A, and clear prior proof. If the case has entered a change-freeze stage, it may need to be cancelled or returned to review per policy.
 
-Không cho client sửa trực tiếp trường địa chỉ trong request xác nhận. Endpoint xác nhận chỉ dùng địa chỉ ứng viên đã được server lưu và ràng buộc.
+Do not allow clients to modify the address field directly inside the confirmation request. The confirmation endpoint uses only the candidate address stored and bound on the server.
 
-### 10.4. Lỗi gửi thư và transaction
+### 10.4. Mail delivery errors and transactions
 
-Không giữ transaction cơ sở dữ liệu trong lúc gọi nhà cung cấp thư. Một lựa chọn là lưu challenge và công việc gửi bằng transactional outbox.
+Do not hold a database transaction open while calling the mail provider. One option is to save the challenge and delivery job via a transactional outbox.
 
-Nếu outbox chứa token thô hoặc nội dung thư chứa token, payload đó là bí mật: cần mã hóa, phân quyền, hạn giữ ngắn và loại bỏ khỏi log, dead-letter queue không kiểm soát và màn hình quản trị. Việc bảng challenge chỉ lưu digest không có nghĩa toàn hệ thống đã không còn bản token thô.
+If the outbox contains raw tokens or message bodies containing tokens, that payload is a secret: encrypt it, restrict permissions, enforce short retention, and exclude it from logs, uncontrolled dead-letter queues, and admin screens. Simply storing digests in the challenge table does not mean the overall system is free of raw token copies.
 
-Worker gửi thư cần kiểm tra challenge chưa bị thu hồi và còn đủ thời gian sử dụng. Retry cùng job nên gửi cùng challenge; tránh vô tình tạo generation mới mỗi lần retry. Token hết hạn không được tự kéo dài chỉ vì hàng đợi bị chậm.
+Mail-sending workers need to verify that the challenge has not been revoked and still has sufficient usable lifetime. Retrying the same job should deliver the same challenge; avoid accidentally creating a new generation on every retry. Expired tokens must not be automatically extended simply because a queue was slow.
 
-## 11. Liên kết xác nhận, mã nhập tay và trình quét email
+## 11. Confirmation links, manual codes, and email scanners
 
-### 11.1. GET không làm thay đổi trạng thái xác nhận
+### 11.1. GET must not alter verification state
 
-Hạ tầng bảo vệ email có thể tự mở liên kết trước người dùng. Do đó:
+Email protection infrastructure may visit links ahead of the user. Therefore:
 
 ```text
 GET /recovery/new-email/confirm
-    -> hiển thị trang hoặc hướng dẫn
-    -> không tiêu thụ challenge
-    -> không chuyển email có hiệu lực
+    -> render page or instructions
+    -> do not consume challenge
+    -> do not switch active email
 
 POST /recovery/new-email/proofs
-    -> xử lý bằng chứng sau thao tác chủ động
-    -> yêu cầu ngữ cảnh khôi phục phù hợp
+    -> process proof after intentional user action
+    -> require appropriate recovery context
 ```
 
-Trang xác nhận không nên tự gửi POST ngay khi tải xong. Chỉ dùng POST cũng chưa đủ nếu trang tự thực hiện thao tác hoặc nếu mất kiểm soát session; phải giữ yêu cầu người dùng chủ động và quyền trên hồ sơ.
+The confirmation page should not automatically fire a POST right on page load. Using POST alone is also insufficient if the page triggers the action automatically or lacks session controls; intentional user action and case authorization must be preserved.
 
-Nếu người dùng không có recovery session trên thiết bị đọc thư, trang có thể hướng dẫn nhập mã tại màn hình khôi phục đang mở. Không tạo session có quyền thay đổi tài khoản chỉ từ một lượt mở link.
+If the user has no recovery session on the device where they read mail, the page can instruct them to enter the code on the open recovery screen. Do not create a session with account-modification privileges solely from opening a link.
 
-### 11.2. Hạn chế rò rỉ token
+### 11.2. Limiting token leakage
 
-OWASP lưu ý sử dụng HTTPS, tạo URL từ domain tin cậy thay vì tin trực tiếp Host header, và hạn chế rò rỉ qua referrer khi dùng token trong URL. [OWASP Forgot Password Cheat Sheet, URL Tokens](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens)
+OWASP notes using HTTPS, building URLs from a trusted domain rather than trusting the Host header directly, and limiting referrer leakage when using tokens in URLs. [OWASP Forgot Password Cheat Sheet, URL Tokens](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens)
 
-Áp dụng cho thiết kế này:
+Applied to this design:
 
-- Dùng origin đã cấu hình, ví dụ `https://accounts.example.com`; đường dẫn quay về nằm trong allowlist hoặc cố định.
-- Không gắn analytics, quảng cáo, chat widget hoặc tracking pixel lên trang có bí mật.
-- Tắt theo dõi click đối với thư có link chứa token nếu nhà cung cấp hỗ trợ.
-- Cấu hình `Referrer-Policy: no-referrer` và `Cache-Control: no-store` cho phản hồi nhạy cảm.
-- Che token ở reverse proxy, APM, error reporting và log request body.
-- Sau khi tiếp nhận token vào một ngữ cảnh giới hạn, chuyển tới URL sạch hoặc thay URL hiển thị khi phù hợp.
+- Use a configured origin, e.g., `https://accounts.example.com`; return paths must be allowlisted or fixed.
+- Do not embed analytics, ads, chat widgets, or tracking pixels on pages holding secrets.
+- Disable click tracking on emails containing token links if supported by the provider.
+- Configure `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on sensitive responses.
+- Redact tokens in reverse proxies, APM, error reporting, and request-body logs.
+- After ingesting a token into a restricted context, redirect to a clean URL or replace the displayed URL where appropriate.
 
-Token trong query string có thể lọt vào access log và lịch sử trình duyệt. Token trong URL fragment không tự được gửi tới server trong HTTP request, nhưng JavaScript, extension và xử lý phía mail client vẫn có thể đọc nó. Fragment không thay thế các biện pháp bảo vệ trang.
+Tokens in query strings can leak into access logs and browser history. Tokens in URL fragments are not automatically sent to the server in HTTP requests, but JavaScript, extensions, and mail-client handling can still read them. Fragments do not replace page protections.
 
-Nếu cung cấp cả mã và link, không vô tình tạo hai bí mật độc lập với hai ngân sách thử và hai lần sử dụng. Chúng phải cùng trỏ tới một thử thách tiêu thụ duy nhất hoặc có chính sách thu hồi chéo rõ ràng.
+If both a code and a link are provided, do not accidentally create two independent secrets with two guessing budgets and two uses. They must either point to a single-consumption challenge or follow an explicit cross-revocation policy.
 
-## 12. API và trải nghiệm người dùng
+## 12. APIs and user experience
 
-### 12.1. Hợp đồng API minh họa
+### 12.1. Illustrative API contract
 
-Các endpoint dưới đây đều nằm trong phạm vi một recovery session hợp lệ:
+The endpoints below all operate within the scope of a valid recovery session:
 
-| Endpoint | Hành vi chính | Điều cần kiểm soát |
+| Endpoint | Primary behavior | Controls required |
 | --- | --- | --- |
-| `PUT /recovery/cases/current/new-email` | Tiếp nhận hoặc thay ứng viên | Kiểm tra quyền, tăng revision, xóa proof cũ |
-| `POST /recovery/cases/current/new-email/challenges` | Phát hành hoặc gửi lại thử thách | Cooldown, hạn mức, generation |
-| `POST /recovery/cases/current/new-email/proofs` | Trình mã hoặc token | CSRF, thời hạn, tiêu thụ nguyên tử |
-| `GET /recovery/cases/current/status` | Đọc tiến độ được phép hiển thị | Không lộ dữ liệu tài khoản ngoài quyền session |
-| `POST /recovery/cases/current/commit` | Hoàn tất khi đủ điều kiện | Chính sách, phiên bản, duy nhất email, session |
+| `PUT /recovery/cases/current/new-email` | Accept or replace candidate | Check authorization, increment revision, clear old proof |
+| `POST /recovery/cases/current/new-email/challenges` | Issue or resend challenge | Cooldown, quotas, generation |
+| `POST /recovery/cases/current/new-email/proofs` | Submit code or token | CSRF, expiration, atomic consumption |
+| `GET /recovery/cases/current/status` | Read allowed progress | Do not leak account data outside session scope |
+| `POST /recovery/cases/current/commit` | Complete when eligible | Policy, version, email uniqueness, session |
 
-Request chứng minh có thể là:
+A proof request can look like:
 
 ```json
 {
@@ -524,9 +524,9 @@ Request chứng minh có thể là:
 }
 ```
 
-Request không cần `accountId`, `verified`, `purpose` hoặc `newEmail` do client tự khai để quyết định đối tượng xác nhận. Nếu truyền ID định tuyến, server vẫn phải xác định quyền và phạm vi từ dữ liệu tin cậy.
+The request does not need client-asserted `accountId`, `verified`, `purpose`, or `newEmail` to decide what is being verified. Even if routing IDs are passed, the server must still derive authority and scope from trusted data.
 
-Response thành công nên thể hiện đúng mức tiến triển:
+A successful response should reflect actual progress:
 
 ```json
 {
@@ -536,68 +536,68 @@ Response thành công nên thể hiện đúng mức tiến triển:
 }
 ```
 
-Không trả access token đăng nhập chỉ vì endpoint proof thành công.
+Do not return a login access token simply because the proof endpoint succeeded.
 
-### 12.2. Thông báo rõ và không làm lộ tài khoản
+### 12.2. Clear messaging without leaking accounts
 
-Trước khi có quyền xem hồ sơ, phản hồi công khai cần tránh làm lộ tài khoản có tồn tại hay email đích đang thuộc tài khoản nào. Trong ngữ cảnh khôi phục đã được xác minh thích hợp, có thể cung cấp hướng dẫn cụ thể hơn mà vẫn giữ giới hạn dữ liệu.
+Before possessing authorization to view a case, public responses must avoid revealing whether an account exists or which account owns the target email. Within an appropriately verified recovery context, more specific instructions can be provided while keeping data boundaries intact.
 
-Ví dụ thông báo:
+Example messages:
 
-- Khi gửi: “Nếu yêu cầu đáp ứng điều kiện, hệ thống sẽ gửi hướng dẫn đến địa chỉ bạn vừa cung cấp.”
-- Khi sai hoặc hết hiệu lực: “Mã không hợp lệ hoặc không còn hiệu lực. Kiểm tra yêu cầu gửi gần nhất.”
-- Khi proof thành công: “Địa chỉ email mới đã được xác nhận. Yêu cầu khôi phục vẫn đang được xử lý.”
-- Khi hết hạn phiên: “Phiên khôi phục đã hết hạn. Hãy tiếp tục bằng quy trình khôi phục được hỗ trợ.”
+- Upon send: "If the request meets requirements, the system will send instructions to the address you just provided."
+- When wrong or expired: "The code is invalid or no longer active. Check your most recent send request."
+- When proof succeeds: "The new email address has been confirmed. The recovery request is still being processed."
+- When session expires: "The recovery session has expired. Please continue using a supported recovery process."
 
-Không cung cấp cho người ngoài một endpoint kiểm tra token để tra ra account ID, email đầy đủ hoặc trạng thái đặc quyền của tài khoản. Cũng không để người dùng suy ra dữ liệu qua khác biệt rõ rệt về thời gian trả lời hoặc nội dung lỗi.
+Do not give outsiders a token-checking endpoint that exposes an account ID, full email, or privileged status of the account. Also avoid letting callers infer data from noticeable differences in response latency or error messages.
 
-### 12.3. Nội dung email nên giới hạn
+### 12.3. Email content should be bounded
 
-Ví dụ thư với mã nhập tay:
+Example message with a manual code:
 
 ```text
-Tiêu đề: Xác nhận địa chỉ email cho yêu cầu khôi phục
+Subject: Confirm email address for recovery request
 
-Bạn đang xác nhận địa chỉ này cho một yêu cầu khôi phục tài khoản.
+You are confirming this address for an account recovery request.
 
-Mã xác nhận: <mã được sinh ngẫu nhiên>
-Mã có hiệu lực 15 phút kể từ khi phát hành.
+Confirmation code: <randomly generated code>
+The code is valid for 15 minutes from issuance.
 
-Nhập mã tại màn hình khôi phục bạn đang sử dụng.
-Nhân viên hỗ trợ không yêu cầu bạn đọc hoặc gửi mã cho họ.
+Enter the code on the recovery screen you are using.
+Support staff will never ask you to read or send this code to them.
 
-Việc xác nhận địa chỉ này chưa hoàn tất quá trình khôi phục.
-Nếu bạn không thực hiện yêu cầu, hãy bỏ qua thư này.
+Confirming this address does not complete the recovery process.
+If you did not make this request, please ignore this email.
 ```
 
-Hạn ghi trong thư phải tương ứng với hạn thật phía server. Không đưa mã thật vào tiêu đề hoặc gửi kèm dữ liệu cá nhân của tài khoản cũ đến một địa chỉ chưa được tin cậy.
+The expiration stated in the email must match the actual server-side expiration. Do not put the real code in the subject line or attach personal data from the old account to an untrusted address.
 
-Có thể hiển thị mã tham chiếu giao dịch không nhạy cảm để người dùng phân biệt nhiều yêu cầu. Không dùng mã tham chiếu đó làm bí mật khôi phục.
+A non-sensitive transaction reference code can be shown so users can distinguish multiple requests. Never use that reference code as a recovery secret.
 
-## 13. Chống lạm dụng và giới hạn của bằng chứng
+## 13. Anti-abuse and limits of evidence
 
-| Rủi ro | Biện pháp trong thiết kế | Giới hạn cần nhớ |
+| Risk | Mitigation in design | Limitation to remember |
 | --- | --- | --- |
-| Dò mã ngắn | Giới hạn thử theo nhiều chiều, thu hồi khi đạt ngưỡng | Chỉ giới hạn theo IP có thể bị vượt qua |
-| Spam hoặc email bombing | Cooldown, hạn mức đích nhận, hạn mức tài khoản, kiểm soát chi phí | Người gửi có thể đổi nguồn và tạo nhiều hồ sơ |
-| Chiếm giữ email ứng viên | Hạn giữ chỗ ngắn và yêu cầu quyền phù hợp | Giữ chỗ ẩn danh vô hạn gây từ chối dịch vụ |
-| CSRF thay ứng viên | Kiểm tra CSRF và Origin phù hợp khi dùng cookie | POST và SameSite riêng lẻ không bao phủ mọi mô hình |
-| Đánh cắp token từ log | Che dữ liệu nhạy cảm ở mọi tầng | Bảng challenge sạch vẫn có thể còn token trong queue |
-| Social engineering | Thư nêu rõ mục đích, không yêu cầu chia sẻ mã | Người dùng vẫn có thể bị dụ chuyển tiếp bí mật |
-| Tráo tenant hoặc hồ sơ | Ràng buộc server-side và kiểm tra quyền mỗi request | ID ngẫu nhiên không phải authorization |
-| Hộp thư chia sẻ hoặc bị chiếm | Kết hợp bằng chứng độc lập và đánh giá rủi ro | Nhận được thư không chứng minh cá nhân duy nhất |
+| Guessing short codes | Multi-dimensional attempt limits, revoke upon threshold | IP-only rate limiting can be bypassed |
+| Spam or email bombing | Cooldown, destination quota, account quota, cost controls | Senders can rotate sources and create multiple cases |
+| Candidate email squatting | Short reservation TTL and required authorization | Unlimited anonymous reservation causes denial of service |
+| CSRF swapping candidate | Appropriate CSRF and Origin checks when using cookies | POST and SameSite alone do not cover every model |
+| Token theft from logs | Redact sensitive data at all layers | Clean challenge tables may still leave tokens in queues |
+| Social engineering | Email clearly states purpose, asks not to share code | Users may still be tricked into forwarding secrets |
+| Tenant or case swapping | Server-side binding and per-request auth checks | Random IDs are not authorization |
+| Shared or compromised mailbox | Combine independent evidence and risk scoring | Receiving mail does not prove a single unique individual |
 
-Không khóa đăng nhập của nạn nhân chỉ vì có nhiều request khôi phục ẩn danh. Ưu tiên hạn chế luồng khôi phục hoặc nguồn gây lạm dụng, đồng thời duy trì đường hỗ trợ phù hợp cho người dùng hợp lệ.
+Do not lock the victim's normal login solely due to numerous anonymous recovery requests. Prioritize throttling the recovery flow or abusive sources while keeping a viable support path for legitimate users.
 
-IP, vị trí, thiết bị mới và lịch sử thay đổi là các tín hiệu đánh giá rủi ro. Không dùng IP làm danh tính, cũng không bắt buộc mọi bước phải giữ nguyên IP vì người dùng có thể chuyển mạng hoặc dùng trình duyệt khác.
+IP, location, new device, and change history are risk-evaluation signals. Do not treat IP as identity, nor force every step to keep the same IP since users may switch networks or browsers.
 
-Hộp thư tạm thời, domain mới hoặc địa chỉ dùng chung có thể cần chính sách riêng. Danh sách chặn không chứng minh địa chỉ còn lại là an toàn và không thay thế thử thách.
+Disposable mailboxes, new domains, or shared addresses may need specific policies. Blocklists do not prove remaining addresses are safe and do not replace challenges.
 
-SPF, DKIM và DMARC hỗ trợ chống giả mạo thư gửi từ domain của dịch vụ khi được cấu hình và kiểm tra phù hợp. Chúng không chứng minh người trình mã là chủ tài khoản cần khôi phục.
+SPF, DKIM, and DMARC help prevent spoofing of mail sent from the service's domain when properly configured and enforced. They do not prove the person submitting the code is the owner of the account being recovered.
 
-## 14. Từ email đã xác nhận đến chuyển đổi có kiểm soát
+## 14. From verified email to controlled transition
 
-Ở thời điểm commit, server cần đánh giá điều kiện hiện tại thay vì tin vào quyết định cũ:
+At commit time, the server needs to evaluate current conditions rather than trusting an old decision:
 
 ```text
 can_commit =
@@ -612,27 +612,27 @@ can_commit =
     AND email_uniqueness_constraint_can_be_satisfied
 ```
 
-Nếu tài khoản bị khóa bảo mật hoặc chủ tài khoản thay đổi thông tin trong lúc hồ sơ đang chờ, `security_version` có thể thay đổi. Hồ sơ cũ cần được đánh giá lại hoặc vô hiệu hóa theo chính sách. Không để một phê duyệt cũ ghi đè trạng thái bảo mật mới.
+If the account is security-locked or the account owner updates details while the case is pending, `security_version` may change. Stale cases must be re-evaluated or invalidated per policy. Never let an old approval overwrite a newer security state.
 
-Commit cần cập nhật email và trạng thái hồ sơ trong một transaction. Khi có hệ thống session hoặc dịch vụ bên ngoài, dùng cơ chế phối hợp có retry và kiểm soát quyền tương ứng, chẳng hạn tăng `session_epoch` được kiểm tra khi cấp hoặc sử dụng session, rồi phát sự kiện thu hồi qua outbox.
+Commit must update the email and case status within a single transaction. When external session systems or services exist, use a coordination mechanism with retries and corresponding access controls—such as incrementing `session_epoch` checked upon session issuance or use—and emit revocation events via an outbox.
 
-Nếu access token được xác minh hoàn toàn ngoại tuyến và không kiểm tra epoch hoặc revocation, thay email không thể tự làm mọi token cũ mất hiệu lực ngay. Kiến trúc phải xác định độ trễ thu hồi chấp nhận được và cách hạn chế hành động nhạy cảm trong khoảng đó.
+If access tokens are verified completely offline without checking epoch or revocation, changing the email cannot immediately invalidate all old tokens. The architecture must define acceptable revocation latency and restrict sensitive actions during that window.
 
-Tại mốc hoàn tất khôi phục, chính sách cần xử lý:
+At recovery completion, policy must handle:
 
-- Recovery session và continuation credential của hồ sơ đã hoàn tất.
-- Các request khôi phục cạnh tranh và liên kết khôi phục còn tồn tại.
-- Session và refresh token cũ, đặc biệt khi nghi bị chiếm đoạt.
-- Quyền reset mật khẩu qua email cũ sau khi chuyển đổi.
-- Việc đăng ký lại MFA, passkey và recovery code nếu có bằng chứng chúng bị lộ hoặc đã mất.
+- The recovery session and continuation credentials of the completed case.
+- Competing recovery requests and remaining recovery links.
+- Old sessions and refresh tokens, especially when compromise is suspected.
+- Password reset authority via the old email after transition.
+- Re-enrolling MFA, passkeys, and recovery codes if evidence indicates they were leaked or lost.
 
-Xác nhận email không tự cho phép xóa mọi authenticator. Việc thay authenticator phải là một phần được cấp quyền rõ ràng trong quy trình khôi phục.
+Email confirmation does not implicitly permit deleting all authenticators. Replacing authenticators must be an explicitly authorized part of the recovery workflow.
 
-Gửi cảnh báo đến các kênh thông báo phù hợp đã thiết lập từ trước, bao gồm email cũ khi còn phù hợp, và thông báo kết quả đến email mới sau commit. Cảnh báo cần có đường báo cáo hoạt động bất thường. Nếu có chức năng hủy hoặc tranh chấp, nó cần capability riêng và chính sách riêng; không tái sử dụng token `NEW_EMAIL_PROOF`.
+Send alerts to appropriate pre-established notification channels, including the old email where still appropriate, and send outcome notices to the new email after commit. Alerts need a path to report suspicious activity. If a cancel or dispute function exists, it needs its own capability and policy; do not reuse the `NEW_EMAIL_PROOF` token.
 
-## 15. Nhật ký và khả năng vận hành
+## 15. Logging and operability
 
-Các sự kiện có thể ghi:
+Events that can be recorded:
 
 ```text
 NEW_EMAIL_CANDIDATE_SET
@@ -645,47 +645,47 @@ EMAIL_RECOVERY_COMMITTED
 EMAIL_RECOVERY_CANCELED
 ```
 
-Mỗi sự kiện có thể chứa correlation ID, case ID, candidate revision, generation, thời điểm server, phiên bản chính sách và mã lý do nội bộ. Chỉ những người có quyền mới được xem mối liên hệ với tài khoản.
+Each event can contain correlation ID, case ID, candidate revision, generation, server timestamp, policy version, and internal reason code. Only authorized personnel may view the association with the account.
 
-Không ghi token thô, mã, cookie, recovery credential hoặc toàn bộ URL nhạy cảm. Địa chỉ email đầy đủ cần được che hoặc bảo vệ theo nhu cầu điều tra cụ thể. Nếu cần liên kết thống kê theo địa chỉ, keyed HMAC thường phù hợp hơn hash không khóa của email dễ đoán; kết quả vẫn là dữ liệu có thể liên kết và cần kiểm soát truy cập.
+Do not log raw tokens, codes, cookies, recovery credentials, or full sensitive URLs. Full email addresses must be masked or protected based on specific investigative needs. If statistical correlation by address is needed, keyed HMAC is generally preferable to an unkeyed hash of predictable emails; the output remains linkable data and requires access controls.
 
-Các số liệu vận hành hữu ích gồm tỷ lệ thư lỗi, độ trễ giao thư, tỷ lệ hết hạn trước khi xác nhận, tỷ lệ gửi lại, số lần bị hạn chế và số hồ sơ bị tranh chấp. Phân tách lỗi nhà cung cấp thư khỏi lỗi trình mã để tránh hiểu sai rằng mọi thất bại đều do người dùng.
+Useful operational metrics include mail failure rate, delivery latency, pre-confirmation expiration rate, resend rate, throttling counts, and disputed case counts. Separate mail-provider failures from code-submission errors to avoid misinterpreting every failure as user error.
 
-Nếu dịch vụ thư gặp sự cố, không bỏ qua bước proof. Hiển thị trạng thái phù hợp và cung cấp đường tiếp tục được hỗ trợ; không âm thầm nâng một địa chỉ chưa xác nhận thành địa chỉ đáng tin cậy.
+If the mail service experiences an outage, do not bypass the proof step. Display an appropriate status and offer a supported continuation path; never silently promote an unverified address to a trusted one.
 
-## 16. Ví dụ xuyên suốt và các tình huống cần kiểm chứng
+## 16. End-to-end example and scenarios to verify
 
-Linh mất quyền truy cập email cũ nhưng còn một passkey đã đăng ký. Chính sách sản phẩm chấp nhận xác minh bằng passkey đó để tiếp tục thay kênh khôi phục.
+Linh lost access to her old email but still has a registered passkey. Product policy accepts verification via that passkey to proceed with changing the recovery channel.
 
-1. Linh hoàn thành bước xác minh, nhận recovery session chỉ có quyền trên hồ sơ `rc_7`.
-2. Linh nhập nhầm `linh.recover@example.net`. Server tạo revision 1 và challenge `ch_1`.
-3. Linh sửa thành `linh.recovery@example.net`. Server tạo revision 2, thu hồi `ch_1`.
-4. Một người ở địa chỉ nhập nhầm nhận được mã của `ch_1`. Mã này không còn hiệu lực và cũng không tự tạo quyền trên hồ sơ.
-5. Linh nhập mã của revision 2 vào màn hình khôi phục. Server tiêu thụ challenge và ghi proof cho revision 2.
-6. Chính sách kiểm tra điều kiện commit. Email đang có hiệu lực chỉ thay đổi sau khi bước này thành công.
-7. Hệ thống áp dụng chính sách session, thu hồi quyền khôi phục đã dùng và gửi thông báo.
+1. Linh completes verification and receives a recovery session authorized solely for case `rc_7`.
+2. Linh mistakenly enters `linh.recover@example.net`. The server creates revision 1 and challenge `ch_1`.
+3. Linh corrects it to `linh.recovery@example.net`. The server creates revision 2 and revokes `ch_1`.
+4. Someone at the mistyped address receives the code for `ch_1`. That code is no longer valid and grants no authority on the case.
+5. Linh enters revision 2's code into the recovery screen. The server consumes the challenge and records proof for revision 2.
+6. Policy evaluates commit conditions. The active email changes only after this step succeeds.
+7. The system applies session policies, revokes used recovery grants, and sends notifications.
 
-Nếu Linh đồng thời mất passkey và mọi bằng chứng đã thiết lập, việc nhận được thư ở địa chỉ mới chỉ hoàn thành một phần của hồ sơ. Hệ thống vẫn phải giải quyết câu hỏi ai có quyền lấy lại tài khoản.
+If Linh also lost her passkey and all established evidence, receiving mail at the new address completes only part of the case. The system must still resolve who has authority to recover the account.
 
-Các tình huống sau giúp kiểm chứng các bất biến khi triển khai:
+The following scenarios verify invariants during implementation:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Chỉ có email mới, không có bằng chứng quyền khôi phục | Không chuyển email hoặc cấp quyền tài khoản |
-| Trình mã đúng cho ứng viên hiện tại trong hồ sơ hợp lệ | Tiêu thụ một lần, ghi proof đúng revision |
-| Trình mã đã dùng | Không tạo lần tiêu thụ hoặc quyền mới |
-| Hai request trình cùng mã đồng thời | Chỉ một lần tiêu thụ; request còn lại đọc trạng thái hoặc bị từ chối theo hợp đồng |
-| Trình mã của revision trước sau khi sửa địa chỉ | Bị từ chối |
-| Dùng token email tại endpoint reset mật khẩu | Bị từ chối do sai mục đích và phạm vi |
-| Dùng challenge của tenant hoặc hồ sơ khác | Bị từ chối dù bí mật đúng |
-| Trình mã tại hoặc sau thời điểm hết hạn | Bị từ chối kể cả bản ghi chưa được dọn |
-| Gửi lại để tránh giới hạn đoán | Ngân sách hồ sơ và hạn mức liên quan vẫn còn hiệu lực |
-| Trình quét tự mở liên kết | Không xác nhận và không tiêu thụ challenge qua GET |
-| Session khôi phục hết hạn nhưng token email còn hạn | Không tự cấp quyền tiếp tục; yêu cầu khôi phục ngữ cảnh theo chính sách |
-| Email bị tài khoản khác chiếm trong lúc chờ commit | Ràng buộc duy nhất ngăn ghi đè hoặc hợp nhất |
-| Phê duyệt kéo dài quá hạn sử dụng proof | Yêu cầu xác nhận lại trước commit |
-| Transaction proof lỗi sau khi định tiêu thụ | Rollback cả tiêu thụ lẫn proof, không tạo trạng thái thành công một phần |
-| Response thành công bị mất | Retry không sinh thêm quyền hoặc tác dụng phụ |
-| Hệ thống thư ngừng hoạt động | Giữ ứng viên chưa được xác nhận, không bỏ qua kiểm soát |
+| Only new email present, no recovery-authority proof | Do not switch email or grant account access |
+| Submit valid code for current candidate in valid case | Consume once, record proof for exact revision |
+| Submit already-used code | Do not create a new consumption or authority |
+| Two concurrent requests submit the same code | At most one consumption; the other reads status or is rejected per contract |
+| Submit code from previous revision after editing address | Rejected |
+| Use email token at password-reset endpoint | Rejected due to mismatched purpose and scope |
+| Use challenge from another tenant or case | Rejected even if the secret matches |
+| Submit code at or after expiration time | Rejected even if record has not been cleaned up |
+| Resend to evade guessing limits | Case budget and related rate limits remain in effect |
+| Scanner automatically opens link | Do not confirm or consume challenge via GET |
+| Recovery session expired while email token remains valid | Do not auto-grant continuation; require context recovery per policy |
+| Email claimed by another account while awaiting commit | Unique constraint prevents overwriting or merging |
+| Approval takes longer than proof validity window | Require re-confirmation before commit |
+| Proof transaction fails after attempting consumption | Roll back both consumption and proof, avoid partial success state |
+| Success response lost | Retry produces no extra authority or side effects |
+| Mail system outage | Keep candidate unverified, do not bypass controls |
 
-Điều kiện đạt của bước **new email address proof** là có bằng chứng còn hợp lệ cho đúng địa chỉ ứng viên trong đúng hồ sơ, với thử thách đã được tiêu thụ có kiểm soát. Quyền chuyển email và quyền truy cập tài khoản tiếp tục phụ thuộc vào toàn bộ chính sách khôi phục.
+The exit criterion for the **new email address proof** step is having still-valid evidence for the exact candidate address in the right case, with the challenge consumed in a controlled manner. Authority to switch the email and access the account continues to depend on the full recovery policy.

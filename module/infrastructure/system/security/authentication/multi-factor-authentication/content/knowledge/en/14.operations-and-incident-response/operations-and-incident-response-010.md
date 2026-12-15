@@ -1,319 +1,319 @@
-# Ứng phó sự cố diện rộng và truy cập khẩn cấp có kiểm soát
+# Large-Scale Incident Response and Controlled Emergency Access
 
-> **Chương:** Vận hành và ứng phó sự cố  
-> **Phạm vi:** Xác thực đa yếu tố (MFA) và vận hành truy cập
+> **Chapter:** Operations and Incident Response  
+> **Scope:** Multi-Factor Authentication (MFA) and access operations
 
-## 1. Mục tiêu
+## 1. Objective
 
-MFA là một thành phần quan trọng trong chuỗi xác thực. Khi dịch vụ MFA, hệ thống định danh hoặc một dependency liên quan bị gián đoạn diện rộng, người dùng có thể không đăng nhập được; đội vận hành cũng có thể mất quyền truy cập vào hệ thống cần thiết để khôi phục dịch vụ. Nếu phản ứng bằng cách tắt MFA trên diện rộng hoặc tạo tài khoản đặc quyền tùy tiện, tổ chức có thể biến sự cố sẵn sàng thành sự cố bảo mật.
+MFA is a critical component in the authentication chain. When an MFA service, identity system, or related dependency suffers a widespread outage, users may be unable to sign in, and operations teams may lose access to systems needed to restore service. Responding by disabling MFA broadly or creating ad-hoc privileged accounts can turn an availability incident into a security incident.
 
-Bài học này trình bày cách tổ chức ứng phó khi MFA hoặc nền tảng xác thực gặp sự cố, đồng thời duy trì một cơ chế truy cập khẩn cấp được chuẩn bị trước, giới hạn quyền, có phê duyệt, thời hạn, giám sát và kiểm toán. Các nguyên tắc được trình bày ở mức dùng chung, không phụ thuộc quốc gia, ngôn ngữ, nhà cung cấp hay một sản phẩm cụ thể.
+This lesson explains how to organize response when MFA or authentication platforms fail while maintaining a pre-prepared emergency access mechanism that is least-privileged, approved, time-bound, monitored, and audited. The principles apply generally, independent of country, language, vendor, or specific product.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận biết và phân loại sự cố ảnh hưởng tới MFA, identity provider và luồng xác thực;
-- Đánh giá tác động tới người dùng, quản trị viên, hệ thống trọng yếu và hoạt động khôi phục;
-- Tổ chức Incident Command và phân chia workstream;
-- Phân biệt outage với dấu hiệu compromise hoặc abuse;
-- Xác định điều kiện kích hoạt truy cập khẩn cấp;
-- Thiết kế break-glass access theo least privilege, dual control và time-bound access;
-- Bảo vệ thông tin xác thực khẩn cấp và ghi nhận mọi lần sử dụng;
-- Khôi phục MFA theo từng giai đoạn, xác minh và thu hồi quyền tạm thời;
-- Truyền thông rõ ràng mà không tiết lộ bí mật hoặc hứa ETA thiếu căn cứ;
-- Thu thập evidence, kiểm toán và cải tiến sau sự cố.
+- Recognize and classify incidents affecting MFA, identity providers, and authentication flows;
+- Assess impact on users, administrators, critical systems, and recovery operations;
+- Organize Incident Command and assign workstreams;
+- Distinguish outages from indicators of compromise or abuse;
+- Define criteria for activating emergency access;
+- Design break-glass access using least privilege, dual control, and time-bound access;
+- Protect emergency credentials and log every usage;
+- Restore MFA in phases, validate, and revoke temporary privileges;
+- Communicate clearly without leaking secrets or giving ungrounded ETAs;
+- Collect evidence, audit, and drive post-incident improvements.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Key Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| MFA | Xác thực bằng ít nhất hai yếu tố thuộc các nhóm khác nhau, theo chính sách của hệ thống |
-| Identity provider (IdP) | Thành phần cung cấp hoặc điều phối danh tính và xác thực |
-| Authenticator | Thiết bị, ứng dụng hoặc phương tiện tạo/giữ bằng chứng xác thực |
-| Authentication dependency | Dịch vụ hoặc thành phần mà luồng xác thực cần tới, ví dụ directory, network, time service, challenge delivery hoặc key service |
-| Break-glass access | Cơ chế truy cập khẩn cấp được chuẩn bị trước để duy trì một số hoạt động thiết yếu khi luồng thông thường không dùng được |
-| Emergency account | Danh tính chuyên biệt được quản lý trước cho mục đích khẩn cấp |
-| Just-in-time privilege | Quyền đặc biệt chỉ được cấp khi cần và trong khoảng thời gian giới hạn |
-| Dual control | Một hành động nhạy cảm cần ít nhất hai người độc lập tham gia theo vai trò được phân định |
-| Recovery | Khôi phục dịch vụ và kiểm soát xác thực về trạng thái an toàn đã xác minh |
+| MFA | Authentication using at least two factors from distinct categories per system policy |
+| Identity provider (IdP) | Component providing or orchestrating identity and authentication |
+| Authenticator | Device, application, or medium generating/holding authentication proof |
+| Authentication dependency | Service or component required by the auth flow, e.g., directory, network, time service, challenge delivery, or key service |
+| Break-glass access | Pre-prepared emergency access mechanism to maintain essential operations when normal paths are unavailable |
+| Emergency account | Dedicated identity pre-managed specifically for emergency use |
+| Just-in-time privilege | Elevated privileges granted only when needed and for a bounded duration |
+| Dual control | A sensitive action requiring at least two independent people acting in defined roles |
+| Recovery | Restoring services and authentication controls to a verified secure state |
 
-### 2.1. MFA không phải một dịch vụ đơn lẻ
+### 2.1. MFA Is Not a Single Service
 
-Luồng xác thực có thể gồm client, ứng dụng, IdP, directory, authenticator, challenge service, network, time synchronization, key management, policy engine và hệ thống logging. Một lỗi ở bất kỳ thành phần thiết yếu nào cũng có thể làm MFA thất bại.
+An authentication flow may involve clients, applications, IdP, directory, authenticators, challenge service, networks, time synchronization, key management, policy engines, and logging systems. Failure in any essential component can break MFA.
 
-### 2.2. Break-glass không phải tài khoản quản trị dự phòng tùy tiện
+### 2.2. Break-Glass Is Not an Ad-Hoc Backup Admin Account
 
-Break-glass là một quy trình được thiết kế, kiểm thử và kiểm soát trước. Nó có mục đích, phạm vi, người được phép sử dụng, cách phê duyệt, thời hạn, giám sát và thủ tục thu hồi rõ ràng.
+Break-glass is a pre-designed, tested, and controlled workflow. It has explicit purpose, scope, authorized users, approval rules, expiry, monitoring, and revocation procedures.
 
-### 2.3. Outage không tự động có nghĩa là nên bỏ MFA
+### 2.3. An Outage Does Not Automatically Mean Dropping MFA
 
-Sự cố sẵn sàng cần được xử lý cùng các kiểm soát bảo mật. Chỉ sử dụng cơ chế thay thế đã được đánh giá và phê duyệt; không hạ chính sách xác thực diện rộng chỉ để khôi phục tiện lợi.
+Availability incidents must be handled alongside security controls. Use only pre-evaluated and approved alternatives; never lower authentication policies broadly merely for convenient recovery.
 
-## 3. Kịch bản tổng quan
+## 3. Scenario Overview
 
-Tổ chức giả lập Northstar đang sử dụng một nền tảng định danh tập trung cho nhân viên và quản trị viên. MFA challenge không hoàn tất tại nhiều khu vực. Một số người dùng không thể đăng nhập, trong khi một số quản trị viên đang trực cũng không thể truy cập console vận hành. Monitoring cho thấy lỗi xác thực tăng, nhưng ban đầu chưa rõ nguyên nhân là outage, lỗi kết nối hay một hoạt động tấn công.
+A fictional organization, Northstar, uses a centralized identity platform for employees and administrators. MFA challenges are failing to complete across multiple regions. Some users cannot sign in, while on-call administrators also cannot access operational consoles. Monitoring shows rising authentication errors, though initially it is unclear whether the cause is an outage, connectivity fault, or an attack.
 
-Đội ứng phó cần đồng thời:
+The response team must simultaneously:
 
-1. Xác định phạm vi và tác động;
-2. Bảo vệ các phiên và tài khoản đặc quyền;
-3. Duy trì khả năng thực hiện những thao tác khôi phục thực sự cần thiết;
-4. Khôi phục luồng MFA thông thường;
-5. Thu hồi mọi quyền khẩn cấp sau khi không còn cần;
-6. Lưu evidence và kiểm tra khả năng tái diễn.
+1. Determine scope and impact;
+2. Protect privileged sessions and accounts;
+3. Maintain the ability to execute genuinely necessary recovery actions;
+4. Restore normal MFA flows;
+5. Revoke all emergency privileges once no longer needed;
+6. Preserve evidence and verify against recurrence.
 
-### 3.1. Dữ liệu ban đầu giả lập
+### 3.1. Initial Simulated Data
 
-| Tín hiệu | Quan sát lúc 09:00 UTC |
+| Signal | Observation at 09:00 UTC |
 | --- | --- |
-| MFA challenge completion | Giảm mạnh ở nhiều khu vực |
-| Authentication failures | Tăng cao hơn baseline |
-| Primary IdP health | Một số endpoint trả lỗi hoặc timeout |
-| Directory | Chưa có bằng chứng directory ngừng hoạt động |
-| User reports | Nhiều nhóm người dùng không đăng nhập được |
-| Privileged access | Một số quản trị viên trực không truy cập được console |
-| Security signals | Chưa xác nhận compromise; cần tiếp tục kiểm tra |
-| Break-glass readiness | Có danh mục tài khoản khẩn cấp đã đăng ký, cần xác minh trạng thái và dependency |
+| MFA challenge completion | Dropped sharply across multiple regions |
+| Authentication failures | Elevated well above baseline |
+| Primary IdP health | Several endpoints returning errors or timeouts |
+| Directory | No evidence yet that the directory is down |
+| User reports | Multiple user groups unable to sign in |
+| Privileged access | Some on-call admins cannot reach consoles |
+| Security signals | No confirmed compromise yet; continue inspecting |
+| Break-glass readiness | Inventory of registered emergency accounts exists; must verify status and dependencies |
 
-Các số liệu là dữ liệu mô phỏng. Không dùng chúng làm ngưỡng severity mặc định cho môi trường thật.
+Values are simulated data. Do not use them as default severity thresholds in real environments.
 
-### 3.2. Những điều chưa biết
+### 3.2. Unknowns
 
-- Lỗi nằm ở IdP, MFA challenge service, network hay dependency khác;
-- Tất cả khu vực có bị ảnh hưởng như nhau không;
-- Có dấu hiệu credential theft, session abuse hoặc thay đổi policy trái phép không;
-- Emergency accounts có còn hoạt động và được bảo vệ đúng quy trình không;
-- Cần những thao tác quản trị nào để khôi phục;
-- Khi nào luồng MFA thông thường có thể hoạt động ổn định trở lại.
+- Whether the fault sits in the IdP, MFA challenge service, network, or another dependency;
+- Whether all regions are affected equally;
+- Whether signs of credential theft, session abuse, or unauthorized policy edits exist;
+- Whether emergency accounts remain operational and properly protected;
+- Which administrative actions are required to recover;
+- When normal MFA flows can operate stably again.
 
-## 4. Phát hiện và xác nhận sự cố
+## 4. Detecting and Confirming the Incident
 
-Không dựa vào một dashboard hoặc một report duy nhất. Đối chiếu nhiều nguồn có thể kiểm chứng.
+Never rely on a single dashboard or report. Cross-check multiple verifiable sources.
 
-### 4.1. Tín hiệu phát hiện
+### 4.1. Detection Signals
 
-- Tỷ lệ MFA challenge timeout hoặc failure tăng bất thường;
-- IdP health check hoặc authentication endpoint không phản hồi;
-- Người dùng ở nhiều nhóm/khu vực báo không thể hoàn tất đăng nhập;
-- Tỷ lệ enrollment, verification hoặc token validation lỗi tăng;
-- Help desk nhận nhiều báo cáo cùng thời điểm;
-- Quản trị viên không truy cập được hệ thống cần cho khôi phục;
-- Authentication success hoặc emergency account activity có mẫu bất thường;
-- Policy, factor enrollment hoặc recovery setting thay đổi ngoài kế hoạch.
+- Unusual spike in MFA challenge timeouts or failures;
+- IdP health checks or authentication endpoints unresponsive;
+- Users across multiple cohorts/regions unable to finish sign-in;
+- Rising errors in enrollment, verification, or token validation;
+- Help desk flooded with simultaneous reports;
+- Administrators locked out of systems needed for recovery;
+- Anomalous patterns in authentication successes or emergency account usage;
+- Unplanned modifications to policies, factor enrollments, or recovery settings.
 
-### 4.2. Xác nhận bằng nguồn độc lập
+### 4.2. Confirming via Independent Sources
 
-Kiểm tra kết hợp:
+Combine checks across:
 
-- Synthetic sign-in bằng tài khoản thử nghiệm được phê duyệt;
-- Health status của IdP và MFA components;
+- Synthetic sign-ins using approved test accounts;
+- Health status of IdP and MFA components;
 - Application/authentication logs;
-- Network và dependency health;
-- Báo cáo Help Desk;
-- Kết quả từ các khu vực hoặc nhóm người dùng khác nhau;
-- Security monitoring cho các sự kiện đáng ngờ.
+- Network and dependency health;
+- Help Desk reports;
+- Results across different regions or user groups;
+- Security monitoring for suspicious events.
 
-Nếu telemetry bị stale hoặc mất một phần, đánh dấu dữ liệu là partial/unknown. Không coi không có alert là bằng chứng dịch vụ khỏe.
+If telemetry is stale or partially missing, mark data as `partial`/`unknown`. Never treat the absence of alerts as proof of service health.
 
-### 4.3. Phân biệt lỗi người dùng với lỗi diện rộng
+### 4.3. Distinguishing User Errors from Widespread Outages
 
-Một người dùng mất thiết bị hoặc nhập sai yếu tố xác thực không đủ để kết luận MFA outage. Một outage diện rộng cần có bằng chứng về phạm vi, tỷ lệ lỗi, dependency hoặc nhiều nhóm người dùng bị ảnh hưởng.
+One user losing a device or mistyping a code does not indicate an MFA outage. A widespread outage requires evidence of scope, error rates, dependencies, or multiple affected user cohorts.
 
-## 5. Phân loại mức độ nghiêm trọng
+## 5. Classifying Severity
 
-Severity phải theo chính sách incident của tổ chức. Bảng sau là khung tham khảo để đánh giá tính sẵn sàng, bảo mật và khả năng khôi phục.
+Severity must follow organizational incident policy. The table below is a reference framework evaluating availability, security, and recoverability.
 
-| Mức tham khảo | Tình huống điển hình | Phản ứng |
+| Reference Level | Typical Scenario | Response |
 | --- | --- | --- |
-| Critical | Nhiều nhóm không thể xác thực; hoạt động trọng yếu bị dừng; hoặc có dấu hiệu compromise ảnh hưởng trust boundary | Kích hoạt Incident Command, Security Lead và leadership; đánh giá break-glass có kiểm soát |
-| High | Một nhóm/khu vực hoặc một luồng đặc quyền quan trọng bị ảnh hưởng đáng kể | Điều phối liên nhóm, ưu tiên khôi phục và theo dõi liên tục |
-| Medium | Phạm vi giới hạn, còn phương án xác thực an toàn khác đã được phê duyệt | Xử lý theo incident process, theo dõi scope |
-| Low | Ảnh hưởng nhỏ, không tác động đáng kể tới hoạt động trọng yếu | Xử lý theo quy trình vận hành thông thường |
+| Critical | Multiple groups cannot authenticate; critical operations halted; or compromise indicators threaten trust boundaries | Engage Incident Command, Security Lead, and leadership; evaluate controlled break-glass |
+| High | A region/group or critical privileged workflow is materially impacted | Cross-team coordination, prioritize recovery, continuous monitoring |
+| Medium | Limited scope; another approved secure authentication option remains available | Handle via incident process, monitor scope |
+| Low | Minor impact with no significant disruption to critical operations | Handle via standard operations |
 
-### 5.1. Hai chiều tác động cần xem riêng
+### 5.1. Two Impact Dimensions to Evaluate Separately
 
-- **Availability:** người dùng hoặc quản trị viên không thể xác thực;
-- **Security:** có khả năng kẻ tấn công lợi dụng outage, recovery flow, yếu tố dự phòng hoặc tài khoản khẩn cấp.
+- **Availability:** users or admins cannot authenticate;
+- **Security:** potential for attackers to exploit the outage, recovery flows, backup factors, or emergency accounts.
 
-Một incident có thể vừa làm giảm availability vừa tăng security risk. Không hạ mức phản ứng bảo mật chỉ vì nguyên nhân ban đầu có vẻ là outage.
+One incident can simultaneously reduce availability and increase security risk. Never downgrade security response merely because the initial cause appears to be an outage.
 
-### 5.2. Severity cần được xem xét lại
+### 5.2. Severity Must Be Re-Evaluated
 
-Điều chỉnh severity khi có evidence mới về phạm vi, thời lượng, nhóm đặc quyền bị ảnh hưởng, tính toàn vẹn của tài khoản, session hoặc policy. Ghi lại mức trước/sau, người quyết định, lý do và timestamp.
+Adjust severity as new evidence emerges about scope, duration, impacted privileged groups, or integrity of accounts, sessions, or policies. Record before/after severity, decision maker, rationale, and timestamp.
 
-## 6. Incident Command và phân vai
+## 6. Incident Command and Role Assignments
 
-Một đầu mối chỉ huy thống nhất giúp đội vận hành không đưa ra các quyết định xung đột, đặc biệt khi phải cân bằng availability và security.
+A unified command structure prevents responders from making conflicting decisions, especially when balancing availability and security.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident Commander (IC) | Tuyên bố incident, đặt mục tiêu, điều phối, quyết định ưu tiên, escalation và nhịp cập nhật |
-| IAM/MFA Technical Lead | Điều tra IdP, MFA flow, directory, authenticator và dependency |
-| Security Lead | Đánh giá compromise, abuse, trust boundary, containment và evidence |
-| Recovery/Operations Lead | Điều phối runbook khôi phục và thay đổi vận hành đã được phê duyệt |
-| Break-glass Approver | Xác nhận điều kiện, phạm vi và thời hạn truy cập khẩn cấp theo policy |
-| Communications Lead | Chuẩn bị thông tin cho người dùng, Help Desk, quản lý và nhóm liên quan |
-| Scribe | Ghi timeline, action, decision, approvals và evidence reference |
-| Business/Service Owner | Xác định quy trình trọng yếu và mức dịch vụ tối thiểu cần duy trì |
+| Incident Commander (IC) | Declare incident, set objectives, coordinate, prioritize, escalate, and set update cadence |
+| IAM / MFA Technical Lead | Investigate IdP, MFA flows, directory, authenticators, and dependencies |
+| Security Lead | Assess compromise, abuse, trust boundaries, containment, and evidence |
+| Recovery / Operations Lead | Coordinate recovery runbooks and approved operational changes |
+| Break-glass Approver | Verify eligibility, scope, and duration of emergency access per policy |
+| Communications Lead | Draft updates for users, Help Desk, management, and stakeholders |
+| Scribe | Record timeline, actions, decisions, approvals, and evidence references |
+| Business / Service Owner | Identify critical workflows and minimum service levels required |
 
-### 6.1. Phân tách trách nhiệm
+### 6.1. Separation of Responsibilities
 
-IC điều phối tổng thể. Security Lead đánh giá rủi ro bảo mật. Break-glass Approver xác nhận quyền truy cập khẩn cấp theo thẩm quyền. Người thực hiện thao tác phải là người được cấp quyền hợp lệ. Scribe ghi lại sự kiện. Khi có thể, người phê duyệt và người thực hiện không nên là cùng một người.
+The IC coordinates overall response. The Security Lead assesses security risk. The Break-glass Approver authorizes emergency access within authority. Operators executing actions must hold valid authorization. The Scribe records events. Whenever possible, approver and executor should not be the same person.
 
-### 6.2. Một kênh điều phối chính
+### 6.2. Single Primary Coordination Channel
 
-Incident channel cần có:
+The incident channel must maintain:
 
-- Incident ID và severity hiện tại;
-- IC và role map;
-- Link tới incident log;
-- Known facts và unknowns;
-- Trạng thái MFA/IdP theo từng khu vực;
-- Break-glass status ở mức metadata, không chứa secret;
-- Các action đang mở và owner;
+- Incident ID and current severity;
+- IC and role map;
+- Link to the incident log;
+- Known facts and unknowns;
+- MFA/IdP status by region;
+- Break-glass status at metadata level (no secrets);
+- Open actions and owners;
 - Next update time.
 
-Không gửi mật khẩu, recovery code, private key, seed hoặc token vào chat, email hay incident document.
+Never post passwords, recovery codes, private keys, seeds, or tokens in chat, email, or incident documents.
 
-## 7. Đánh giá phạm vi và blast radius
+## 7. Assessing Scope and Blast Radius
 
-Trước khi chọn phương án truy cập khẩn cấp, cần biết chính xác ai và hệ thống nào bị ảnh hưởng.
+Before selecting an emergency access option, know precisely who and which systems are affected.
 
-### 7.1. Phân nhóm phạm vi
+### 7.1. Scope Breakdown
 
-- Người dùng phổ thông;
-- Nhân viên vận hành;
-- Quản trị viên hệ thống;
-- Tài khoản dịch vụ/workload identity;
-- Tài khoản khẩn cấp đã đăng ký;
-- Hệ thống quản lý danh tính và MFA;
-- Hệ thống cần thiết để khôi phục MFA;
-- Hệ thống giám sát, logging và quản lý secrets.
+- Standard users;
+- Operations staff;
+- System administrators;
+- Service accounts / workload identities;
+- Registered emergency accounts;
+- Identity and MFA management systems;
+- Systems required to restore MFA;
+- Monitoring, logging, and secret-management systems.
 
-### 7.2. Lập dependency map
+### 7.2. Building a Dependency Map
 
-Vẽ luồng từ người dùng tới IdP, MFA service, directory, network, time service, device/authenticator, policy engine và resource đích. Đánh dấu dependency dùng chung giữa luồng thông thường và luồng khẩn cấp.
+Map flows from user to IdP, MFA service, directory, network, time service, device/authenticator, policy engine, and target resource. Highlight dependencies shared between normal and emergency flows.
 
-### 7.3. Kiểm tra tính độc lập của phương án dự phòng
+### 7.3. Verifying Fallback Independence
 
-Một phương án không thực sự độc lập nếu nó vẫn cần chính IdP hoặc MFA service đang lỗi. Xác minh cả authentication path, network path, key storage, approval path và logging path. Nếu nhiều thành phần dự phòng cùng phụ thuộc một control plane, ghi nhận single point of failure đó.
+An option is not truly independent if it still relies on the failing IdP or MFA service. Verify authentication paths, network paths, key storage, approval paths, and logging paths. If multiple backup paths share one control plane, document that single point of failure.
 
-### 7.4. Không mở rộng quyền theo suy đoán
+### 7.4. Do Not Expand Privileges Speculatively
 
-Chỉ xác định những hệ thống và vai trò thực sự cần cho khôi phục. Không cấp quyền truy cập rộng chỉ vì chưa biết chính xác nguyên nhân.
+Identify only the systems and roles genuinely needed for recovery. Never grant broad access merely because the root cause is still unknown.
 
-## 8. Quyết định có cần truy cập khẩn cấp hay không
+## 8. Deciding Whether Emergency Access Is Needed
 
-Break-glass chỉ nên được kích hoạt khi đồng thời thỏa các điều kiện:
+Break-glass should be activated only when all of these conditions hold:
 
-1. Có incident đã được xác nhận và có Incident Commander;
-2. Một hoạt động khôi phục hoặc bảo vệ thiết yếu bị chặn bởi authentication path thông thường;
-3. Các phương án xác thực dự phòng thông thường đã được kiểm tra hoặc không khả dụng;
-4. Tác vụ cần thực hiện có mục tiêu, phạm vi và người chịu trách nhiệm rõ;
-5. Có người phê duyệt theo policy và cơ chế dual control phù hợp;
-6. Emergency access path được chuẩn bị trước, độc lập với thành phần đang lỗi;
-7. Có giám sát, logging, thời hạn và phương án thu hồi;
-8. Rủi ro của việc không thực hiện được cân nhắc với rủi ro khi mở quyền.
+1. A confirmed incident exists with an assigned Incident Commander;
+2. An essential recovery or protective task is blocked by the normal authentication path;
+3. Standard backup authentication options have been checked or are unavailable;
+4. The required task has a clear goal, scope, and accountable owner;
+5. Authorized approvers and appropriate dual control are present per policy;
+6. The emergency access path was pre-prepared and is independent of the failing component;
+7. Monitoring, logging, time limits, and revocation steps are in place;
+8. The risk of inaction has been weighed against the risk of granting access.
 
-### 8.1. Khi không nên kích hoạt
+### 8.1. When Not to Activate
 
-- Chỉ vì đăng nhập bất tiện hoặc chậm;
-- Chưa xác nhận outage;
-- Người yêu cầu không có nhiệm vụ khôi phục hợp lệ;
-- Không xác định được target hoặc action;
-- Không có cách giám sát hoặc audit tối thiểu;
-- Phương án dự phòng phụ thuộc cùng thành phần đang lỗi;
-- Có dấu hiệu compromise khiến emergency account hoặc trust path có thể đã bị lộ;
-- Có thể chờ khôi phục luồng xác thực thông thường mà không gây impact không chấp nhận được.
+- Merely because login is inconvenient or slow;
+- Outage not yet confirmed;
+- Requester lacks a valid recovery duty;
+- Target or action is undefined;
+- Minimum monitoring or auditing is unavailable;
+- Backup path depends on the same failing component;
+- Compromise indicators suggest emergency accounts or trust paths may be exposed;
+- Normal authentication can recover within tolerable impact.
 
-### 8.2. Không biến ngoại lệ thành đường truy cập thường trực
+### 8.2. Do Not Turn Exceptions into Permanent Paths
 
-Break-glass phải được giới hạn theo incident, người, target, privilege và thời gian. Khi điều kiện khẩn cấp kết thúc, quyền phải tự hết hạn hoặc được thu hồi và xác minh.
+Break-glass must be bounded by incident, person, target, privilege, and time. Once emergency conditions end, privileges must auto-expire or be revoked and verified.
 
-## 9. Nguyên tắc thiết kế break-glass
+## 9. Break-Glass Design Principles
 
-### 9.1. Least privilege
+### 9.1. Least Privilege
 
-Chỉ cấp quyền tối thiểu để thực hiện mục tiêu đã phê duyệt. Ưu tiên quyền trên một resource hoặc một nhóm thao tác thay vì quyền quản trị toàn cục.
+Grant only the minimum privilege needed for the approved goal. Prefer privileges scoped to a single resource or action group over global admin rights.
 
-### 9.2. Named accountability
+### 9.2. Named Accountability
 
-Mỗi người sử dụng có danh tính riêng hoặc được định danh rõ ràng. Tránh tài khoản dùng chung không thể quy trách nhiệm. Nếu một emergency identity có đặc tính dùng chung ở tầng kỹ thuật, từng người tham gia vẫn phải được xác thực, ghi nhận và gắn với phiên sử dụng.
+Every user has an individual identity or clear attribution. Avoid unattributable shared accounts. If an emergency identity has shared technical mechanics, each operator must still authenticate individually, be recorded, and be bound to their session.
 
-### 9.3. Dual control
+### 9.3. Dual Control
 
-Các thao tác có impact cao cần hai người độc lập: một người yêu cầu/giải trình nhu cầu, một người phê duyệt theo thẩm quyền. Với hành động đặc biệt nhạy cảm, áp dụng thêm người quan sát hoặc verifier.
+High-impact operations require two independent people: one requesting and justifying the need, one approving within authority. For especially sensitive actions, add an observer or verifier.
 
-### 9.4. Time-bound access
+### 9.4. Time-Bound Access
 
-Quyền có thời điểm bắt đầu và kết thúc. Dùng thời hạn ngắn nhất đủ cho mục tiêu; nếu cần gia hạn, phải đánh giá lại và ghi phê duyệt mới.
+Privileges have explicit start and end times. Use the shortest duration sufficient for the objective; extensions require reassessment and new approval.
 
-### 9.5. Independent authentication
+### 9.5. Independent Authentication
 
-Yếu tố hoặc đường xác thực khẩn cấp phải được thiết kế để không phụ thuộc vào chính thành phần đang lỗi. Tính độc lập cần được kiểm thử định kỳ; không suy ra từ tên gọi “backup”.
+Emergency factors or authentication paths must be designed not to depend on the failing component. Test independence periodically; never infer independence from the word "backup."
 
-### 9.6. Monitored and auditable
+### 9.6. Monitored and Auditable
 
-Phiên truy cập phải có log, alert và evidence đủ để xác định ai truy cập, khi nào, vào đâu, thực hiện hành động gì và ai đã phê duyệt.
+Access sessions must emit logs, alerts, and evidence sufficient to prove who accessed what, when, what actions occurred, and who approved.
 
-### 9.7. Pre-provisioned and tested
+### 9.7. Pre-Provisioned and Tested
 
-Emergency account và quy trình phải được tạo, kiểm kê, kiểm thử, bảo vệ và rà soát trước incident. Không tạo tài khoản đặc quyền tùy tiện trong lúc khẩn cấp.
+Emergency accounts and procedures must be created, inventoried, tested, protected, and reviewed prior to incidents. Never spin up ad-hoc privileged accounts during an emergency.
 
-## 10. Quản lý emergency account
+## 10. Managing Emergency Accounts
 
-### 10.1. Yêu cầu tối thiểu
+### 10.1. Minimum Requirements
 
-- Có owner nghiệp vụ và owner kỹ thuật;
-- Có mục đích, phạm vi và hệ thống đích rõ;
-- Không dùng cho hoạt động thường ngày;
-- Có authentication độc lập đã được đánh giá;
-- Có credential custody an toàn;
-- Có quy trình dual control;
-- Có alert khi được sử dụng hoặc khi trạng thái thay đổi;
-- Có logging và session accountability;
-- Có expiry, rotation và periodic review;
-- Có phương án thu hồi khi nghi ngờ bị lộ.
+- Assigned business owner and technical owner;
+- Explicit purpose, scope, and target systems;
+- Never used for day-to-day operations;
+- Evaluated independent authentication;
+- Secure credential custody;
+- Dual-control procedure;
+- Alerts on usage or state changes;
+- Logging and session accountability;
+- Expiry, rotation, and periodic reviews;
+- Revocation plan if suspected exposed.
 
-### 10.2. Bảo vệ credential
+### 10.2. Credential Protection
 
-Credential khẩn cấp phải được lưu trong cơ chế custody được phê duyệt, với quyền truy cập giới hạn và audit. Nếu dùng cơ chế niêm phong vật lý hoặc số, việc mở phải được ghi nhận. Không lưu secret trong source code, ticket, chat, email, file chia sẻ không bảo vệ hoặc tài liệu đào tạo.
+Emergency credentials must reside in approved custody with restricted access and auditing. If physical or digital sealing is used, opening must be logged. Never store secrets in source code, tickets, chats, emails, unprotected shared drives, or training materials.
 
-### 10.3. Không dựa vào một bí mật duy nhất
+### 10.3. Do Not Rely on a Single Secret
 
-Một emergency path có thể cần nhiều lớp bảo vệ: định danh người dùng, xác thực độc lập, approval, scope restriction và session monitoring. Credential mạnh nhưng không có kiểm soát sử dụng vẫn tạo ra rủi ro.
+An emergency path should layer protections: operator identity, independent authentication, approval, scope restriction, and session monitoring. Strong credentials without usage controls still create risk.
 
-### 10.4. Kiểm kê
+### 10.4. Inventory
 
-Danh mục emergency accounts nên ghi metadata như account ID, owner, target scope, authentication dependency, last tested, last reviewed, custody status và rotation date. Không ghi secret hoặc recovery material vào inventory.
+An emergency account inventory should record metadata such as account ID, owner, target scope, authentication dependencies, last tested, last reviewed, custody status, and rotation date. Never put secrets or recovery material into the inventory.
 
-## 11. Quy trình kích hoạt truy cập khẩn cấp
+## 11. Emergency Access Activation Procedure
 
-Thực hiện theo runbook đã phê duyệt. Trình tự dưới đây là khung điều phối, không thay thế chính sách cấp quyền cụ thể của tổ chức.
+Follow the approved runbook. The sequence below is an orchestration framework and does not replace organization-specific authorization policies.
 
-1. IC xác nhận incident và nhu cầu truy cập khẩn cấp;
-2. Requester mô tả mục tiêu, target, action dự kiến và thời gian cần;
-3. Technical Lead xác nhận luồng thông thường đang bị chặn;
-4. Security Lead đánh giá compromise indicators và rủi ro của fallback;
-5. Break-glass Approver xác nhận điều kiện và phạm vi;
-6. Một người thứ hai xác nhận theo dual-control policy;
-7. Custodian cấp quyền/credential theo quy trình đã định;
-8. Người thực hiện xác nhận danh tính và chỉ truy cập target được phép;
-9. Monitoring/session recording được bật theo policy;
-10. Scribe ghi approval reference, thời gian, scope và owner;
-11. Người thực hiện chỉ làm các thao tác được duyệt;
-12. Quyền hết hạn hoặc được thu hồi ngay khi mục tiêu hoàn thành;
-13. Verifier xác nhận trạng thái quyền sau thu hồi;
-14. Security và Service Owner review log, evidence và residual risk.
+1. IC confirms the incident and need for emergency access;
+2. Requester specifies objective, target, planned actions, and duration needed;
+3. Technical Lead confirms normal authentication paths are blocked;
+4. Security Lead evaluates compromise indicators and fallback risks;
+5. Break-glass Approver validates conditions and scope;
+6. A second person approves per dual-control policy;
+7. Custodian releases privileges/credentials per defined procedure;
+8. Operator authenticates and accesses only approved targets;
+9. Monitoring/session recording runs per policy;
+10. Scribe logs approval reference, timestamps, scope, and owners;
+11. Operator executes only approved actions;
+12. Privileges expire or are revoked immediately upon completion;
+13. Verifier confirms privilege state post-revocation;
+14. Security and Service Owner review logs, evidence, and residual risk.
 
-### 11.1. Dừng lại nếu có sai lệch
+### 11.1. Stop on Any Discrepancy
 
-Nếu account, target, approver, thời hạn hoặc authentication path không khớp với request đã duyệt, không tiếp tục. Ghi sai lệch và yêu cầu xác minh lại.
+If account, target, approver, duration, or authentication path does not match the approved request, halt immediately. Record the discrepancy and request re-verification.
 
-### 11.2. Không dùng break-glass để mở rộng phạm vi điều tra
+### 11.2. Never Use Break-Glass to Expand Investigation Scope
 
-Truy cập khẩn cấp chỉ phục vụ mục tiêu được phê duyệt. Mọi target hoặc privilege mới cần đánh giá và phê duyệt riêng.
+Emergency access serves only the approved objective. Any new target or privilege requires separate assessment and approval.
 
-### 11.3. Sơ đồ quyết định
+### 11.3. Decision Diagram
 
 ~~~mermaid
 flowchart TD
@@ -333,181 +333,181 @@ flowchart TD
     L --> M
 ~~~
 
-## 12. Bảng quyết định nhanh
+## 12. Quick Decision Table
 
-| Tình huống | Hướng xử lý |
+| Situation | Course of Action |
 | --- | --- |
-| MFA chậm nhưng vẫn hoạt động, có phương án dự phòng đã phê duyệt | Tiếp tục luồng thông thường hoặc fallback đã được policy cho phép; theo dõi |
-| IdP/MFA outage đã xác nhận, thao tác khôi phục thiết yếu bị chặn | IC đánh giá break-glass theo điều kiện và dual control |
-| Một người dùng mất authenticator, các luồng khác bình thường | Dùng quy trình identity proofing/account recovery chuẩn; không kích hoạt break-glass diện rộng |
-| Có dấu hiệu credential/session compromise | Security-led containment; không tin cậy emergency path trước khi xác minh |
-| Emergency account không có owner hoặc audit | Không sử dụng cho tới khi được xác minh theo policy; escalate |
-| Logging/monitoring không hoạt động | Đánh giá xem có thể thiết lập giám sát thay thế an toàn hay không; nếu không, dừng thao tác rủi ro cao trừ khi có quyết định đặc biệt theo thẩm quyền |
-| MFA đã phục hồi nhưng emergency privilege còn tồn tại | Thu hồi, xác minh, rotate nếu cần và kiểm toán |
+| MFA slow but working, approved fallback exists | Continue normal flow or policy-permitted fallback; monitor |
+| Confirmed IdP/MFA outage blocking essential recovery | IC evaluates break-glass per criteria and dual control |
+| One user lost authenticator, other flows healthy | Use standard identity proofing / account recovery; do not activate broad break-glass |
+| Signs of credential/session compromise | Security-led containment; do not trust emergency paths before verification |
+| Emergency account lacks owner or auditing | Do not use until verified per policy; escalate |
+| Logging/monitoring unavailable | Assess whether safe alternative monitoring can be established; if not, halt high-risk actions unless authorized by special authority |
+| MFA restored while emergency privileges remain active | Revoke, verify, rotate if needed, and audit |
 
-## 13. Khôi phục MFA theo từng giai đoạn
+## 13. Phased MFA Recovery
 
-Khôi phục không chỉ là làm endpoint trả HTTP success. Cần xác nhận các luồng xác thực, policy, enrollment và giám sát hoạt động đúng.
+Recovery is not merely making endpoints return HTTP success. Verify that authentication flows, policies, enrollments, and monitoring all function correctly.
 
-### 13.1. Giai đoạn 1 — Xác định thành phần lỗi
+### 13.1. Phase 1 — Identify Failing Component
 
-- Xác minh IdP, MFA service, directory, network, time service và dependency;
-- Xác định vùng lỗi và blast radius;
-- Kiểm tra có thay đổi cấu hình hoặc credential gần thời điểm incident không;
-- Đánh giá dấu hiệu compromise song song;
-- Ghi rõ những luồng chưa thể kiểm chứng.
+- Check IdP, MFA service, directory, network, time service, and dependencies;
+- Determine failure zones and blast radius;
+- Check for recent config or credential changes around incident onset;
+- Assess compromise indicators in parallel;
+- Document which flows remain unverified.
 
-### 13.2. Giai đoạn 2 — Khôi phục dependency
+### 13.2. Phase 2 — Restore Dependencies
 
-Khôi phục thành phần lỗi theo runbook và change authority. Kiểm tra health, replication, configuration consistency và capacity. Không thực hiện thay đổi diện rộng chỉ dựa trên một synthetic test.
+Restore failing components per runbook and change authority. Verify health, replication, configuration consistency, and capacity. Never push broad changes based solely on a single synthetic test.
 
-### 13.3. Giai đoạn 3 — Kiểm thử xác thực theo scope
+### 13.3. Phase 3 — Scoped Authentication Testing
 
-Kiểm tra bằng tài khoản thử nghiệm được phê duyệt:
+Test using approved test accounts:
 
-- Đăng nhập và hoàn tất MFA;
-- Challenge được tạo, gửi/hiển thị và xác minh;
-- Policy đúng cho nhóm người dùng;
-- Session/token được cấp theo policy;
-- Logout, expiry và re-authentication;
-- Luồng quản trị và luồng người dùng;
-- Các khu vực và dependency chính;
-- Logging, alerting và audit events.
+- Sign in and complete MFA;
+- Challenge creation, delivery/display, and verification;
+- Policies enforced per user group;
+- Sessions/tokens issued per policy;
+- Logout, expiry, and re-authentication;
+- Administrative and user flows;
+- Key regions and dependencies;
+- Logging, alerting, and audit events.
 
-### 13.4. Giai đoạn 4 — Mở lại theo từng nhóm
+### 13.4. Phase 4 — Phased Cohort Re-Opening
 
-Ưu tiên nhóm thử nghiệm hoặc cohort giới hạn trước. Theo dõi success rate, latency, lockout, challenge delivery, error distribution và security signals. Chỉ mở rộng khi tiêu chí ổn định đạt.
+Start with a pilot group or limited cohort. Monitor success rates, latency, lockouts, challenge delivery, error distribution, and security signals. Expand only once stability criteria pass.
 
-### 13.5. Giai đoạn 5 — Thu hồi truy cập khẩn cấp
+### 13.5. Phase 5 — Revoke Emergency Access
 
-- Xác nhận MFA thông thường đã hoạt động ổn định;
-- Kết thúc hoặc thu hồi temporary grants;
-- Đóng các session khẩn cấp còn mở;
-- Rotate credential theo policy, đặc biệt khi có khả năng exposure;
-- Kiểm tra emergency accounts trở về trạng thái bảo vệ ban đầu;
-- Xác nhận không còn policy exception ngoài ý muốn;
-- Lưu evidence và approver.
+- Confirm normal MFA is operating stably;
+- Terminate or revoke temporary grants;
+- Close open emergency sessions;
+- Rotate credentials per policy, especially if exposure is possible;
+- Verify emergency accounts return to their protected baseline state;
+- Confirm no unintended policy exceptions remain;
+- Preserve evidence and approver records.
 
-### 13.6. Giai đoạn 6 — Xác nhận phục hồi
+### 13.6. Phase 6 — Confirm Recovery
 
-IC chỉ đề xuất đóng incident khi có evidence về user impact, authentication health, security posture, emergency access revocation và các action còn mở. Service Owner và Security Lead xác nhận phần thuộc trách nhiệm của họ theo policy.
+The IC proposes closing the incident only with evidence of user impact, authentication health, security posture, emergency access revocation, and open follow-up actions. Service Owner and Security Lead sign off on their respective responsibilities per policy.
 
-## 14. Account recovery và MFA re-enrollment
+## 14. Account Recovery and MFA Re-Enrollment
 
-Trong outage diện rộng, tránh reset hoặc xóa hàng loạt MFA enrollment như một cách khắc phục chung. Hành động này có thể làm tăng lockout, tạo cơ hội account takeover và gây mất dấu bằng chứng.
+During a widespread outage, avoid mass-resetting or deleting MFA enrollments as a blanket fix. Doing so increases lockouts, creates account-takeover opportunities, and destroys evidence trails.
 
-### 14.1. Chỉ xử lý cá nhân khi có căn cứ
+### 14.1. Handle Individuals Only When Justified
 
-Nếu một người dùng thực sự mất authenticator, dùng quy trình account recovery đã được phê duyệt, với identity proofing phù hợp, kiểm tra thay đổi gần đây và ghi nhận người phê duyệt.
+If an individual truly lost an authenticator, use the approved account recovery workflow with appropriate identity proofing, checks for recent changes, and recorded approvers.
 
-### 14.2. Không hạ mức xác thực mặc định
+### 14.2. Never Downgrade Authentication by Default
 
-Không tự chuyển người dùng sang yếu tố yếu hơn hoặc tắt MFA để giảm ticket. Nếu tổ chức có fallback factor, phải đánh giá độc lập về assurance, risk, scope và thời hạn.
+Do not move users to weaker factors or turn off MFA to clear support queues. Any fallback factor must undergo independent evaluation for assurance, risk, scope, and duration.
 
-### 14.3. Re-enrollment có kiểm soát
+### 14.3. Controlled Re-Enrollment
 
-Khi cần đăng ký lại authenticator:
+When re-enrollment is required:
 
-- Xác minh đúng người dùng;
-- Thu hồi authenticator bị mất hoặc nghi bị lộ;
-- Đăng ký yếu tố mới theo quy trình;
-- Thông báo thay đổi qua kênh phù hợp;
-- Theo dõi thay đổi bất thường;
-- Ghi evidence và thời điểm hoàn tất.
+- Verify the rightful user;
+- Revoke the lost or suspected compromised authenticator;
+- Enroll the new factor per procedure;
+- Send change notifications via an appropriate channel;
+- Monitor for anomalous changes;
+- Record evidence and completion timestamps.
 
-## 15. Phân biệt outage với compromise
+## 15. Distinguishing Outages from Compromise
 
-Sự cố MFA có thể là lỗi sẵn sàng, nhưng kẻ tấn công cũng có thể lợi dụng thời điểm đó để chiếm tài khoản hoặc ép đội vận hành nới lỏng kiểm soát.
+An MFA incident may be an availability failure, yet attackers can also exploit the window to hijack accounts or pressure staff into loosening controls.
 
-### 15.1. Dấu hiệu cần Security Lead điều tra
+### 15.1. Indicators Requiring Security Lead Investigation
 
-- Authentication success tăng bất thường trong khi MFA challenge failure tăng;
-- Nhiều MFA reset hoặc enrollment change ngoài dự kiến;
-- Emergency account được sử dụng ngoài incident;
-- Privilege grant hoặc policy change không có approval;
-- Session/token xuất hiện từ thiết bị hoặc vị trí bất thường theo baseline;
-- Nhiều lần recovery request cho cùng danh tính;
-- Logging bị tắt, thay đổi hoặc có khoảng trống;
-- Có dấu hiệu phishing, push fatigue hoặc credential compromise.
+- Authentication successes spike unexpectedly while MFA challenge failures rise;
+- Unplanned surge in MFA resets or enrollment changes;
+- Emergency accounts used outside an incident;
+- Unapproved privilege grants or policy edits;
+- Sessions/tokens appearing from unusual devices or locations vs. baseline;
+- Multiple recovery requests for the same identity;
+- Logging disabled, altered, or showing gaps;
+- Signs of phishing, push fatigue, or credential compromise.
 
-Các tín hiệu trên là lý do điều tra, không tự động chứng minh compromise.
+These signals warrant investigation; they do not automatically prove compromise.
 
-### 15.2. Khi nghi ngờ compromise
+### 15.2. When Compromise Is Suspected
 
-- Bảo toàn evidence và log;
-- Giới hạn thay đổi không cần thiết;
-- Xác minh trust path của emergency accounts;
-- Cân nhắc thu hồi session/token hoặc credential theo incident plan;
-- Phối hợp Security Incident Response;
-- Không sử dụng emergency credential có khả năng bị lộ;
-- Ghi rõ quyết định containment và người phê duyệt.
+- Preserve evidence and logs;
+- Restrict unnecessary changes;
+- Verify trust paths of emergency accounts;
+- Consider revoking sessions/tokens or credentials per incident plan;
+- Coordinate with Security Incident Response;
+- Never use potentially exposed emergency credentials;
+- Record containment decisions and approvers.
 
-### 15.3. Không để áp lực availability lấn át containment
+### 15.3. Never Let Availability Pressure Override Containment
 
-Nếu có bằng chứng về compromise, việc khôi phục truy cập phải đi cùng containment và xác minh trust. Không mở rộng quyền chỉ để đạt mục tiêu khôi phục nhanh.
+If evidence indicates compromise, restoring access must proceed alongside containment and trust verification. Never broaden privileges merely to hit fast recovery targets.
 
-## 16. Truyền thông trong incident
+## 16. Incident Communication
 
-Thông điệp cần trung thực về phạm vi, trạng thái và hành động. Không chia sẻ chi tiết có thể làm lộ credential, control weakness hoặc thông tin cá nhân.
+Updates must be accurate about scope, status, and actions. Never disclose details that expose credentials, control weaknesses, or personal data.
 
-### 16.1. Nội dung cập nhật nội bộ
+### 16.1. Internal Update Contents
 
-- Incident ID, severity và thời điểm cập nhật;
-- Nhóm người dùng/hệ thống bị ảnh hưởng;
-- Luồng MFA nào đang lỗi;
-- Điều đã xác minh và điều chưa biết;
-- Phương án truy cập thay thế đã được phê duyệt (nếu có), ở mức mô tả không tiết lộ secret;
-- Hướng dẫn người dùng không tự ý thử các cách khôi phục ngoài quy trình;
+- Incident ID, severity, and update timestamp;
+- Affected user groups/systems;
+- Which MFA flows are failing;
+- Confirmed facts and unknowns;
+- Approved alternative access options (if any), described without revealing secrets;
+- Instructions reminding users not to attempt unapproved workarounds;
 - Next update time.
 
-### 16.2. Hướng dẫn Help Desk
+### 16.2. Help Desk Guidance
 
-- Dùng kịch bản đã được Security và IAM phê duyệt;
-- Không yêu cầu người dùng gửi OTP, recovery code hoặc secret;
-- Không reset MFA enrollment nếu chưa xác minh danh tính;
-- Ghi nhận thời điểm, nhóm ảnh hưởng và error reference;
-- Escalate trường hợp có dấu hiệu takeover hoặc recovery abuse.
+- Use scripts approved by Security and IAM;
+- Never ask users to send OTPs, recovery codes, or secrets;
+- Never reset MFA enrollments without verifying identity;
+- Record timestamps, affected groups, and error references;
+- Escalate suspected takeover or recovery abuse.
 
-### 16.3. Không cam kết ETA thiếu căn cứ
+### 16.3. Never Promise Ungrounded ETAs
 
-Phân biệt next update time với estimated recovery time. Nếu chưa biết thời gian phục hồi, nói rõ chưa có ETA xác nhận và nêu mốc cập nhật tiếp theo.
+Distinguish next update time from estimated recovery time. When recovery time is unknown, state clearly there is no confirmed ETA and give the next update time.
 
-## 17. Incident log và break-glass audit trail
+## 17. Incident Logs and Break-Glass Audit Trails
 
-Scribe duy trì timeline và decision log. Mỗi lần truy cập khẩn cấp cần có record riêng, liên kết với incident.
+The Scribe maintains timelines and decision logs. Every emergency access event requires a dedicated record linked to the incident.
 
-### 17.1. Metadata cần ghi
+### 17.1. Required Metadata
 
 - Incident ID;
 - Request ID;
 - Emergency account identifier;
-- Người yêu cầu;
-- Người phê duyệt thứ nhất và thứ hai;
-- Mục tiêu và resource scope;
-- Privilege được cấp;
-- Authentication path đã dùng (không ghi secret);
-- Thời điểm cấp và hết hạn;
+- Requester;
+- First and second approvers;
+- Target and resource scope;
+- Granted privileges;
+- Authentication path used (without secrets);
+- Grant and expiration timestamps;
 - Session/reference;
-- Hành động đã thực hiện;
-- Kết quả;
-- Thời điểm thu hồi;
-- Người xác minh thu hồi;
+- Actions performed;
+- Outcome;
+- Revocation timestamp;
+- Revocation verifier;
 - Evidence location.
 
-### 17.2. Không ghi gì vào log
+### 17.2. Never Log
 
-- Password;
-- OTP hoặc recovery code;
-- Private key hoặc seed;
-- Secret/token;
-- Full authentication payload;
-- Dữ liệu cá nhân không cần thiết.
+- Passwords;
+- OTPs or recovery codes;
+- Private keys or seeds;
+- Secrets/tokens;
+- Full authentication payloads;
+- Unnecessary personal data.
 
-### 17.3. Tính toàn vẹn của log
+### 17.3. Log Integrity
 
-Log cần access control, retention và protection phù hợp. Người thực hiện break-glass không được tự ý sửa hoặc xóa audit record của phiên mình. Nếu cần correction, tạo entry bổ sung có timestamp và owner.
+Logs require appropriate access control, retention, and tampering protection. Operators using break-glass must not be able to edit or delete audit records of their own sessions. Corrections require an appended entry with timestamp and owner.
 
-## 18. Mẫu tuyên bố incident
+## 18. Incident Declaration Template
 
 ~~~text
 MFA / IDENTITY INCIDENT DECLARATION
@@ -552,7 +552,7 @@ NEXT UPDATE:
 - Time (UTC):
 ~~~
 
-## 19. Mẫu yêu cầu truy cập khẩn cấp
+## 19. Emergency Access Request Template
 
 ~~~text
 EMERGENCY ACCESS REQUEST
@@ -597,7 +597,7 @@ Session/audit reference:
 Post-use review owner:
 ~~~
 
-## 20. Mẫu break-glass usage record
+## 20. Break-Glass Usage Record Template
 
 ~~~text
 BREAK-GLASS USAGE RECORD
@@ -632,7 +632,7 @@ REVIEW:
 - Reviewer:
 ~~~
 
-## 21. Mẫu xác nhận khôi phục
+## 21. Recovery Validation Template
 
 ~~~text
 MFA RECOVERY VALIDATION
@@ -672,160 +672,160 @@ RECOVERED / PARTIAL / NOT RECOVERED
 Next review:
 ~~~
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý phù hợp |
+| Mistake | Risk | Proper Practice |
 | --- | --- | --- |
-| Tắt MFA cho toàn bộ người dùng | Mở rộng cơ hội chiếm tài khoản | Dùng fallback đã phê duyệt và giới hạn scope |
-| Tạo admin account mới trong lúc incident | Không rõ custody, owner và audit | Dùng emergency identities đã chuẩn bị và kiểm thử |
-| Dùng chung một tài khoản không attribution | Không xác định được người thực hiện | Gắn phiên với danh tính người vận hành và approval |
-| Break-glass không có expiry | Quyền đặc biệt tồn tại lâu dài | Time-bound grant và xác minh thu hồi |
-| Người yêu cầu tự phê duyệt | Thiếu separation of duties | Dual control theo policy |
-| Backup path phụ thuộc cùng IdP | Outage chính làm backup vô dụng | Kiểm tra độc lập dependency trước incident |
-| Gửi OTP/recovery code qua chat | Lộ yếu tố xác thực | Dùng quy trình custody an toàn |
-| Reset MFA hàng loạt | Tăng lockout và recovery abuse | Xử lý theo phạm vi và identity proofing |
-| Coi outage là bằng chứng không có tấn công | Bỏ sót compromise | Security triage song song |
-| Không thu hồi session khẩn cấp | Quyền tồn tại sau incident | Revocation checklist và verifier |
-| Đóng incident khi chỉ có health check xanh | User flows hoặc security controls còn lỗi | Xác minh end-to-end và audit |
-| Không kiểm thử break-glass | Cơ chế dự phòng có thể thất bại khi cần | Exercise định kỳ và review evidence |
+| Disabling MFA for all users | Broadens account-takeover exposure | Use approved fallbacks and narrow scope |
+| Creating new admin accounts mid-incident | Unclear custody, owner, and audit trail | Use pre-prepared, tested emergency identities |
+| Sharing an unattributed account | Cannot attribute who performed actions | Bind sessions to named operators and approvals |
+| Break-glass without expiry | Elevated access lingers indefinitely | Time-bound grants and verified revocation |
+| Requester self-approves | Lacks separation of duties | Dual control per policy |
+| Backup path depends on same IdP | Primary outage breaks backup too | Verify dependency independence pre-incident |
+| Sending OTPs/recovery codes in chat | Exposes authentication factors | Use secure custody procedures |
+| Mass-resetting MFA | Increases lockouts and recovery abuse | Handle within scope with identity proofing |
+| Treating outage as proof of no attack | Misses active compromise | Run security triage in parallel |
+| Failing to revoke emergency sessions | Privileges persist post-incident | Revocation checklist and verifier |
+| Closing incident on green health checks alone | User flows or security controls still broken | Verify end-to-end and audit |
+| Never testing break-glass | Backup fails when needed | Run periodic exercises and review evidence |
 
-## 23. Metrics theo dõi trong và sau sự cố
+## 23. Metrics During and After Incidents
 
-Chỉ số cần được diễn giải cùng phạm vi, freshness và chất lượng dữ liệu.
+Interpret metrics alongside scope, freshness, and data quality.
 
-### 23.1. Authentication health
+### 23.1. Authentication Health
 
-- MFA challenge success/failure;
-- Authentication success/failure;
+- MFA challenge successes/failures;
+- Authentication successes/failures;
 - Challenge latency;
 - Enrollment/re-enrollment failures;
 - Token/session validation failures;
-- Lockout và account recovery volume.
+- Lockout and account recovery volume.
 
-### 23.2. Security signals
+### 23.2. Security Signals
 
 - Emergency account usage;
-- Privileged grants và thời lượng grant;
+- Privileged grants and grant durations;
 - MFA reset/enrollment changes;
 - Policy exceptions;
 - Suspicious session/token activity;
 - Approval/audit completeness;
 - Revocation latency.
 
-### 23.3. Recovery performance
+### 23.3. Recovery Performance
 
 - Time to detect;
 - Time to declare;
 - Time to restore primary authentication;
 - Time to revoke emergency access;
-- Number of users/regions affected;
+- Number of affected users/regions;
 - Number of unresolved recovery cases;
-- Repeated incident rate;
+- Repeat incident rate;
 - Break-glass test success rate.
 
-### 23.4. Không tối ưu một metric riêng lẻ
+### 23.4. Do Not Optimize Any Metric in Isolation
 
-Giảm thời gian đăng nhập không có ý nghĩa nếu đạt được bằng cách hạ assurance. Tốc độ khôi phục cần được cân bằng với integrity, accountability và khả năng audit.
+Shorter login time is meaningless if achieved by lowering assurance. Recovery speed must balance integrity, accountability, and auditability.
 
-## 24. Kiểm thử và duy trì readiness
+## 24. Testing and Maintaining Readiness
 
-Break-glass chỉ đáng tin khi được kiểm tra trước khi xảy ra sự cố.
+Break-glass is trustworthy only when tested before incidents strike.
 
-### 24.1. Kiểm tra định kỳ
+### 24.1. Periodic Checks
 
-- Emergency account còn owner và đúng scope;
-- Credential custody hoạt động;
-- Authentication path độc lập với dependency chính;
-- Approval chain và contact list còn hiệu lực;
-- Logging/alerting ghi nhận được phiên;
-- Expiry và revocation hoạt động;
-- Runbook truy cập được khi IdP chính không hoạt động;
-- Người trực hiểu điều kiện kích hoạt và stop conditions.
+- Emergency accounts retain owners and accurate scope;
+- Credential custody works;
+- Authentication paths remain independent of primary dependencies;
+- Approval chains and contact lists are current;
+- Logging/alerting captures emergency sessions;
+- Expiry and revocation work;
+- Runbooks remain accessible when the primary IdP is down;
+- On-call staff know trigger and stop conditions.
 
-### 24.2. Thực hành an toàn
+### 24.2. Safe Practice
 
-Ưu tiên tabletop và test trong môi trường kiểm soát. Không thử nghiệm bằng cách vô hiệu hóa MFA trên production hoặc tạo outage thật nếu chưa có change approval và safety plan riêng.
+Prefer tabletop exercises and controlled test environments. Never test by disabling production MFA or inducing real outages without dedicated change approval and a safety plan.
 
-### 24.3. Kiểm tra sau mỗi lần sử dụng
+### 24.3. Post-Use Reviews
 
-Review access log, scope, actions, expiry, revocation, credential rotation và các thay đổi ngoài dự kiến. Tạo follow-up action cho mọi thiếu sót.
+Inspect access logs, scope, actions, expiry, revocation, credential rotation, and unexpected edits. Assign follow-up actions for every gap.
 
-## 25. Tabletop 60 phút
+## 25. 60-Minute Tabletop Exercise
 
-| Thời gian | Inject | Nhiệm vụ |
+| Time | Inject | Task |
 | --- | --- | --- |
-| 00–05 | MFA challenge failures tăng ở nhiều khu vực | Xác nhận incident và impact |
-| 05–12 | Quản trị viên trực không truy cập được console | Xác định recovery tasks và dependency |
-| 12–20 | Một emergency account có owner nhưng lần kiểm thử gần nhất đã lâu | Đánh giá readiness và điều kiện sử dụng |
-| 20–28 | Một người đề nghị tắt MFA cho nhóm quản trị | Phân tích risk và đưa ra phương án thay thế |
-| 28–36 | Security monitoring phát hiện nhiều MFA reset bất thường | Điều tra compromise song song |
-| 36–44 | Break-glass request cần quyền trên một hệ thống cụ thể | Thực hành scope, dual approval, expiry và logging |
-| 44–52 | MFA primary path bắt đầu phục hồi một phần | Kiểm thử theo cohort và giữ fallback có kiểm soát |
-| 52–60 | Primary MFA ổn định, emergency session vẫn mở | Thu hồi, xác minh, kiểm toán và cập nhật stakeholder |
+| 00–05 | MFA challenge failures spike across multiple regions | Confirm incident and impact |
+| 05–12 | On-call admins cannot access consoles | Identify recovery tasks and dependencies |
+| 12–20 | An emergency account has an owner, but last test was long ago | Assess readiness and conditions for use |
+| 20–28 | Someone proposes disabling MFA for admin groups | Analyze risk and propose safe alternatives |
+| 28–36 | Security monitoring detects anomalous MFA resets | Run parallel compromise investigation |
+| 36–44 | Break-glass request needs access to one specific system | Practice scoping, dual approval, expiry, and logging |
+| 44–52 | Primary MFA path partially recovers | Pilot cohort testing while keeping controlled fallback |
+| 52–60 | Primary MFA stabilizes; emergency session still open | Revoke, verify, audit, and update stakeholders |
 
-### 25.1. Tiêu chí đạt
+### 25.1. Pass Criteria
 
-- Incident được declare với scope và severity có căn cứ;
-- Availability và security được đánh giá song song;
-- Break-glass chỉ được dùng khi đủ điều kiện;
-- Quyền được giới hạn theo người, target, privilege và thời gian;
-- Có approval và audit evidence;
-- Không gửi secret qua kênh thông thường;
-- MFA được khôi phục và kiểm thử theo giai đoạn;
-- Emergency access được thu hồi và xác minh;
-- Có post-incident actions và owner.
+- Incident declared with evidence-backed scope and severity;
+- Availability and security assessed in parallel;
+- Break-glass used only when criteria are met;
+- Privileges scoped by person, target, action, and time;
+- Approvals and audit evidence captured;
+- No secrets transmitted over standard channels;
+- MFA restored and tested in phases;
+- Emergency access revoked and verified;
+- Post-incident actions and owners assigned.
 
-## 26. Checklist vận hành
+## 26. Operational Checklist
 
-### Trước sự cố
+### Pre-Incident
 
-- [ ] Có inventory MFA/IdP components và dependencies.
-- [ ] Có owner cho từng thành phần trọng yếu.
-- [ ] Có danh mục emergency accounts và mục đích sử dụng.
-- [ ] Authentication path khẩn cấp đã được đánh giá độc lập.
-- [ ] Least privilege và dual control được định nghĩa.
-- [ ] Credential custody và rotation có quy trình.
-- [ ] Approval chain và contact path đã được kiểm thử.
-- [ ] Logging, monitoring và alerting bao phủ emergency access.
-- [ ] Runbook có điều kiện kích hoạt, expiry, revocation và stop conditions.
-- [ ] Tabletop hoặc readiness test được thực hiện định kỳ.
+- [ ] Inventory of MFA/IdP components and dependencies exists.
+- [ ] Owners assigned to every critical component.
+- [ ] Catalog of emergency accounts and intended uses maintained.
+- [ ] Emergency authentication paths evaluated for independence.
+- [ ] Least privilege and dual control defined.
+- [ ] Credential custody and rotation procedures exist.
+- [ ] Approval chains and contact paths tested.
+- [ ] Logging, monitoring, and alerting cover emergency access.
+- [ ] Runbooks define trigger criteria, expiry, revocation, and stop conditions.
+- [ ] Tabletop or readiness drills run regularly.
 
-### Trong sự cố
+### During Incident
 
-- [ ] Xác nhận impact từ nhiều nguồn.
-- [ ] Phân biệt outage, user-specific recovery và dấu hiệu compromise.
-- [ ] Kích hoạt Incident Command và phân vai.
-- [ ] Đánh giá scope, dependency và critical workflows.
-- [ ] Không tắt MFA diện rộng hoặc tạo tài khoản đặc quyền tùy tiện.
-- [ ] Break-glass request có mục tiêu, target, privilege và thời hạn.
-- [ ] Có approver và dual control theo policy.
-- [ ] Phiên truy cập có giám sát và audit.
-- [ ] Không đưa secrets vào incident channel.
-- [ ] Cập nhật stakeholder theo cadence và evidence.
+- [ ] Impact confirmed across multiple sources.
+- [ ] Outage, individual recovery, and compromise indicators distinguished.
+- [ ] Incident Command activated and roles assigned.
+- [ ] Scope, dependencies, and critical workflows assessed.
+- [ ] No broad MFA disablement or ad-hoc privileged account creation.
+- [ ] Break-glass requests define objective, target, privileges, and duration.
+- [ ] Approvers and dual control follow policy.
+- [ ] Access sessions monitored and audited.
+- [ ] No secrets placed into incident channels.
+- [ ] Stakeholders updated per cadence and evidence.
 
-### Sau sự cố
+### Post-Incident
 
-- [ ] Primary MFA flow được kiểm thử end-to-end.
-- [ ] Security signals và policy consistency được review.
-- [ ] Emergency sessions và temporary grants được thu hồi.
-- [ ] Credential được rotate khi policy hoặc evidence yêu cầu.
-- [ ] Emergency accounts trở về trạng thái bảo vệ.
-- [ ] Audit evidence được lưu và kiểm tra.
-- [ ] Residual risk và account recovery cases được xử lý.
-- [ ] Postmortem và follow-up actions có owner, due date và acceptance criteria.
-- [ ] Break-glass runbook được cập nhật từ lessons learned.
+- [ ] Primary MFA flow tested end-to-end.
+- [ ] Security signals and policy consistency reviewed.
+- [ ] Emergency sessions and temporary grants revoked.
+- [ ] Credentials rotated when policy or evidence requires.
+- [ ] Emergency accounts returned to protected baseline.
+- [ ] Audit evidence retained and verified.
+- [ ] Residual risk and open account recovery cases handled.
+- [ ] Postmortem and follow-up actions have owners, due dates, and acceptance criteria.
+- [ ] Break-glass runbooks updated from lessons learned.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Vì sao MFA outage không tự động biện minh cho việc tắt MFA diện rộng?
-2. Một break-glass path được xem là độc lập khi nào?
-3. Vì sao requester và approver nên được tách biệt?
-4. Metadata nào phải có trong emergency access record?
-5. Điều gì cần làm khi nghi ngờ emergency credential đã bị lộ?
-6. Vì sao cần kiểm tra authentication success và security signals song song?
-7. Khi nào được xem là đã khôi phục MFA?
-8. Vì sao cần xác minh revocation sau khi primary path hoạt động?
+1. Why does an MFA outage not automatically justify disabling MFA broadly?
+2. When is a break-glass path considered independent?
+3. Why should requesters and approvers be separated?
+4. What metadata must appear in an emergency access record?
+5. What must be done if an emergency credential is suspected exposed?
+6. Why evaluate authentication success and security signals in parallel?
+7. When can MFA be considered recovered?
+8. Why verify revocation after the primary path returns?
 
-## 28. Kết quả cần đạt
+## 28. Desired Outcomes
 
-Một quy trình ứng phó tốt giữ được hai mục tiêu cùng lúc: khôi phục hoạt động thiết yếu và duy trì kiểm soát bảo mật. Truy cập khẩn cấp phải được chuẩn bị trước, độc lập với dependency lỗi, giới hạn theo người và mục tiêu, có phê duyệt, thời hạn, giám sát và audit. Sau khi MFA thông thường được khôi phục, mọi quyền tạm thời phải được thu hồi và xác minh. Mọi ngoại lệ, unknown và residual risk cần có owner cùng bằng chứng để tiếp tục xử lý.
+A solid response process achieves two goals simultaneously: restoring essential operations and maintaining security controls. Emergency access must be pre-prepared, independent of failing dependencies, scoped by person and target, approved, time-bound, monitored, and audited. Once normal MFA recovers, all temporary privileges must be revoked and verified. Every exception, unknown, and residual risk needs an owner and evidence for follow-up.

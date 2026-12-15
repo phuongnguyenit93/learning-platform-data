@@ -1,236 +1,236 @@
-# Tránh phát hành token có quyền hoặc phạm vi vượt yêu cầu
+# Avoiding Issuing Over-Privileged or Over-Scoped Tokens
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Cấp phát token. Bài viết áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình, nền tảng hoặc framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Token Issuance. This article applies to JWT systems in general, independent of programming language, platform, or framework.
 
-## 1. Vì sao token không được mang quyền vượt nhu cầu?
+## 1. Why Must Tokens Never Carry More Privileges Than Needed?
 
-Access token là credential mà client trình cho resource server để yêu cầu truy cập tài nguyên. Những claim như `scope`, `roles`, `permissions`, `tenant_id` hoặc các quyền riêng theo nghiệp vụ có thể ảnh hưởng trực tiếp đến quyết định authorization.
+An access token is a credential that a client presents to a resource server to request resource access. Claims such as `scope`, `roles`, `permissions`, `tenant_id`, or business-specific privileges can directly influence authorization decisions.
 
-Nếu issuer phát hành token với quyền rộng hơn nhu cầu, một lỗi ở client, API hoặc quy trình xử lý có thể biến thành quyền truy cập vượt mức. Khi token bị lộ, phạm vi thiệt hại cũng lớn hơn. Vì vậy, mỗi token cần tuân theo nguyên tắc **least privilege (đặc quyền tối thiểu)**: chỉ chứa những quyền cần thiết cho mục đích, chủ thể, client, resource và thời hạn cụ thể.
+If an issuer issues a token with broader permissions than needed, a bug in a client, API, or workflow can turn into excessive access. When a token is exposed, the blast radius is also larger. Therefore, each token must follow the principle of **least privilege**: carrying only the permissions necessary for the specific purpose, subject, client, resource, and duration.
 
-Cần phân biệt ba tập quyền:
+Distinguish three permission sets:
 
-- **Requested permissions/scopes:** quyền mà client hoặc người dùng yêu cầu.
-- **Eligible permissions:** quyền mà subject, client, grant và chính sách có thể cho phép trong ngữ cảnh hiện tại.
-- **Granted permissions:** quyền thực tế issuer quyết định cấp và ghi vào token.
+- **Requested permissions/scopes:** permissions asked for by the client or user.
+- **Eligible permissions:** permissions the subject, client, grant, and policy permit in the current context.
+- **Granted permissions:** permissions the issuer actually decides to grant and write into the token.
 
-Thông thường:
+Typically:
 
 \[
 Granted \subseteq Requested \cap Eligible
 \]
 
-Tập quyền được cấp không được vượt quá yêu cầu hoặc quyền hợp lệ của chủ thể/client/grant. Tùy giao thức và chính sách, issuer có thể cấp tập con (downscope) hoặc từ chối toàn bộ yêu cầu nếu không thể đáp ứng an toàn.
+The granted set must not exceed either the request or the legitimate rights of the subject/client/grant. Depending on the protocol and policy, the issuer may grant a subset (downscope) or reject the entire request if it cannot be fulfilled safely.
 
-**Không lấy nguyên scope/role từ request rồi đưa vào JWT.** Request chỉ là đề xuất; issuer phải tính quyền ở phía máy chủ từ nguồn có thẩm quyền.
+**Never copy scopes/roles directly from the request into the JWT.** The request is only a proposal; the issuer must compute permissions server-side from authoritative sources.
 
-## 2. Xác định chính xác nhu cầu trước khi cấp quyền
+## 2. Precisely Identifying Needs Before Granting Permissions
 
-Trước khi tạo access token, cần hiểu rõ token được dùng để làm gì. Chỉ nhìn vào chuỗi scope yêu cầu là chưa đủ. Cần xét:
+Before creating an access token, understand clearly what the token will be used for. Looking only at the requested scope string is insufficient. Evaluate:
 
-1. **Subject:** người dùng, client, service account hoặc workload nào được đại diện?
-2. **Client:** ứng dụng nào yêu cầu token và client đó được phép dùng grant nào?
-3. **Resource/audience:** token dành cho API hoặc tài nguyên nào?
-4. **Action:** thao tác nào thực sự cần thiết, chẳng hạn đọc, tạo, cập nhật, xóa, hoàn tiền?
-5. **Object/tenant boundary:** quyền áp dụng cho bản ghi, tài khoản, tổ chức hoặc tenant nào?
-6. **Context:** trạng thái phiên, mức xác thực, consent, chính sách tổ chức và rủi ro hiện tại?
-7. **Duration:** quyền cần tồn tại trong bao lâu và có cần xác thực lại khi thao tác nhạy cảm?
+1. **Subject:** which user, client, service account, or workload is being represented?
+2. **Client:** which application requests the token, and which grants is that client permitted to use?
+3. **Resource/audience:** which API or resource is the token meant for?
+4. **Action:** which operations are genuinely needed, such as read, create, update, delete, or refund?
+5. **Object/tenant boundary:** which record, account, organization, or tenant do the permissions apply to?
+6. **Context:** session state, authentication level, consent, organization policy, and current risk?
+7. **Duration:** how long do permissions need to persist, and is re-authentication needed for sensitive actions?
 
-Ví dụ, ứng dụng quản lý đơn hàng chỉ cần xem danh sách đơn thuộc `tenant-a`. Một yêu cầu token có `orders:read` cho Orders API có thể phù hợp. Việc cấp thêm `orders:write`, `orders:refund`, `users:manage` hoặc quyền của tenant khác là không cần thiết và có thể gây vượt quyền.
+For example, an order-management app only needs to view orders belonging to `tenant-a`. Requesting a token with `orders:read` for the Orders API may be appropriate. Granting `orders:write`, `orders:refund`, `users:manage`, or another tenant's permissions is unnecessary and risks privilege escalation.
 
-### 2.1. Mô tả quyền theo hành động và tài nguyên
+### 2.1. Describing Permissions by Action and Resource
 
-Scope nên có ngữ nghĩa rõ ràng. Ví dụ:
+Scopes should have clear semantics. For example:
 
-| Scope minh họa | Ý nghĩa |
+| Illustrative Scope | Meaning |
 | --- | --- |
-| `orders:read` | Đọc đơn hàng theo chính sách tài nguyên |
-| `orders:create` | Tạo đơn hàng |
-| `orders:update` | Cập nhật thuộc tính được phép |
-| `orders:cancel` | Hủy đơn hàng |
-| `orders:refund` | Thực hiện hoặc yêu cầu hoàn tiền |
-| `users:read` | Đọc dữ liệu người dùng trong phạm vi được cấp |
-| `users:manage` | Quản trị người dùng theo policy riêng |
+| `orders:read` | Read orders per resource policy |
+| `orders:create` | Create orders |
+| `orders:update` | Update permitted attributes |
+| `orders:cancel` | Cancel orders |
+| `orders:refund` | Execute or request refunds |
+| `users:read` | Read user data within granted scope |
+| `users:manage` | Administer users per dedicated policy |
 
-Đây là quy ước riêng của hệ thống, không phải danh sách scope chuẩn chung. Một scope quá rộng như `admin` hoặc `full_access` thường khó kiểm soát và dễ được sử dụng ngoài mục đích ban đầu. Nếu buộc phải có scope rộng cho một số tác vụ, cần giới hạn đối tượng, audience, thời hạn và điều kiện xác thực tăng cường.
+This is a system-specific convention, not a universal standard scope list. Overly broad scopes like `admin` or `full_access` are hard to control and easily misused beyond their original intent. If a broad scope is unavoidable for certain tasks, tightly constrain the subject, audience, lifetime, and stepped-up authentication requirements.
 
-### 2.2. Scope không thay thế kiểm tra quyền trên từng tài nguyên
+### 2.2. Scopes Do Not Replace Per-Resource Authorization Checks
 
-Scope trong token thường thể hiện loại thao tác mà client/subject có thể yêu cầu. Nó không tự động chứng minh chủ thể được truy cập mọi bản ghi thuộc loại tài nguyên đó.
+Scopes in a token typically express the types of operations a client/subject may request. They do not automatically prove the subject may access every record of that resource type.
 
-Ví dụ, `orders:read` không đồng nghĩa người dùng được xem mọi đơn hàng. Resource server vẫn cần kiểm tra:
+For example, `orders:read` does not mean a user can view every order. The resource server still needs to verify:
 
-- đơn hàng có thuộc subject hoặc tổ chức được phép không;
-- subject có membership hợp lệ ở tenant chứa đơn hàng không;
-- có quy tắc ownership, phân vùng dữ liệu hoặc quan hệ nghiệp vụ nào phải áp dụng không;
-- tài nguyên có trạng thái cho phép thao tác đó không.
+- whether the order belongs to the permitted subject or organization;
+- whether the subject holds active membership in the tenant owning the order;
+- whether ownership, data partitioning, or business relationship rules apply;
+- whether the resource's state permits that operation.
 
-Đây là khác biệt giữa **coarse-grained permission** trong token và **fine-grained authorization** tại thời điểm truy cập.
+This is the distinction between **coarse-grained permission** in the token and **fine-grained authorization** at access time.
 
-## 3. Tính quyền được cấp từ nhiều ràng buộc
+## 3. Computing Granted Permissions from Multiple Constraints
 
-Một cách mô hình hóa an toàn là tính quyền cuối cùng bằng giao của các ràng buộc:
+A safe way to model final permissions is as the intersection of constraints:
 
 \[
 Granted = Requested \cap SubjectPolicy \cap ClientPolicy \cap GrantPolicy \cap ResourcePolicy
 \]
 
-Trong đó:
+Where:
 
-- `Requested`: scope/action mà request đề nghị.
-- `SubjectPolicy`: quyền hiện tại của subject.
-- `ClientPolicy`: quyền mà client được phép yêu cầu.
-- `GrantPolicy`: quyền được consent hoặc ủy quyền trong grant.
-- `ResourcePolicy`: quyền hợp lệ cho audience, tenant và tài nguyên.
+- `Requested`: scopes/actions proposed by the request.
+- `SubjectPolicy`: current permissions of the subject.
+- `ClientPolicy`: permissions the client is permitted to request.
+- `GrantPolicy`: permissions consented or authorized within the grant.
+- `ResourcePolicy`: permissions valid for the audience, tenant, and resource.
 
-Tập quyền này còn phải chịu các điều kiện bổ sung như mức xác thực, trạng thái tài khoản, thời hạn, chính sách rủi ro và giới hạn nghiệp vụ.
+This permission set is still subject to additional conditions such as authentication level, account status, lifetime, risk policy, and business constraints.
 
-Ví dụ:
+Example:
 
-| Ràng buộc | Quyền được phép |
+| Constraint | Permitted Rights |
 | --- | --- |
-| Client yêu cầu | `orders:read orders:refund` |
-| Quyền của subject | `orders:read orders:cancel` |
+| Client requests | `orders:read orders:refund` |
+| Subject permissions | `orders:read orders:cancel` |
 | Grant/consent | `orders:read orders:refund` |
 | Client policy | `orders:read orders:refund` |
-| Resource policy cho tenant hiện tại | `orders:read` |
-| **Kết quả** | **`orders:read`** |
+| Resource policy for current tenant | `orders:read` |
+| **Result** | **`orders:read`** |
 
-Dù subject và client có thể được cấp quyền hoàn tiền ở ngữ cảnh khác, resource policy hiện tại chỉ cho phép đọc. Issuer chỉ đưa `orders:read` vào token.
+Even though the subject and client might be eligible for refund permissions in other contexts, the current resource policy permits only reading. The issuer places only `orders:read` into the token.
 
-### 3.1. Không tự mở rộng quyền bằng default scope
+### 3.1. Do Not Expand Privileges with Default Scopes
 
-Một số hệ thống có default scope khi request không gửi trường scope. Cần xác định rõ default là gì và không để nó vô tình cấp quyền rộng:
+Some systems apply a default scope when a request omits the scope field. Clearly define what the default is and ensure it does not accidentally grant broad access:
 
-- Default phải là tập quyền tối thiểu, phù hợp client và resource.
-- Không mặc định cấp `admin`, `write` hoặc quyền quản trị nếu request thiếu scope.
-- Nếu client không khai báo scope và không có default an toàn, từ chối hoặc áp dụng profile đã được thống nhất.
-- Không để scope mặc định khác nhau ngầm giữa các node hoặc môi trường.
+- Defaults must be the minimum permission set suitable for the client and resource.
+- Never default to `admin`, `write`, or administrative privileges when a request lacks scope.
+- If the client omits scope and no safe default exists, reject or apply an agreed profile.
+- Do not let default scopes differ silently across nodes or environments.
 
-**Thiếu yêu cầu không có nghĩa là đồng ý cấp toàn bộ quyền.**
+**Omitting a request does not imply consenting to full permissions.**
 
-### 3.2. Không dùng wildcard thiếu kiểm soát
+### 3.2. Avoid Uncontrolled Wildcards
 
-Các giá trị như `*`, `orders:*` hoặc `admin:*` có thể tiện lợi nhưng làm tăng phạm vi quyền. Nếu hỗ trợ wildcard:
+Values like `*`, `orders:*`, or `admin:*` may seem convenient but expand privilege surface area. If wildcards are supported:
 
-- định nghĩa chính xác wildcard bao phủ những hành động nào;
-- chỉ cho phép các client/role được phê duyệt sử dụng;
-- kiểm tra audience và tenant;
-- không cho wildcard vượt qua deny rule;
-- ghi audit và kiểm thử các tổ hợp quyền;
-- ưu tiên danh sách action tường minh khi quyền nhạy cảm.
+- define exactly which actions a wildcard covers;
+- allow only approved clients/roles to use them;
+- check audience and tenant;
+- never let wildcards bypass deny rules;
+- audit and test permission combinations;
+- prefer explicit action lists for sensitive permissions.
 
-## 4. Phân biệt role, scope và permission
+## 4. Distinguishing Role, Scope, and Permission
 
-Ba khái niệm thường liên quan nhưng không đồng nhất:
+These three concepts are related but not identical:
 
-- **Role:** nhóm trách nhiệm hoặc chức năng được gán cho subject trong một phạm vi.
-- **Permission:** quyền cụ thể đối với action/resource.
-- **Scope:** phạm vi truy cập mà client được phép sử dụng theo giao thức hoặc authorization server.
+- **Role:** a bundle of responsibilities or functions assigned to a subject within a domain.
+- **Permission:** a specific right on an action/resource.
+- **Scope:** the access boundary a client is permitted to exercise per the protocol or authorization server.
 
-Ví dụ `finance_manager` có thể là role trong một tổ chức, nhưng không nhất thiết được cấp mọi quyền tài chính trên mọi tenant. Policy engine có thể chuyển role thành các permission cụ thể theo resource, trạng thái và ngữ cảnh. Token nên chứa scope/permission phù hợp với audience và nhu cầu thực tế, thay vì sao chép tất cả role của người dùng.
+For example, `finance_manager` may be a role in an organization, yet it does not necessarily grant every financial permission across every tenant. A policy engine can translate roles into concrete permissions based on resource, state, and context. Tokens should carry scopes/permissions suited to the audience and actual need, rather than copying all user roles.
 
-| Dữ liệu | Cách sử dụng an toàn |
+| Data | Safe Usage |
 | --- | --- |
-| Role từ directory | Đầu vào để policy engine đánh giá; kiểm tra nguồn và phạm vi |
-| Permission từ policy engine | Có thể đưa vào token nếu cần và đúng audience |
-| Scope từ request | Chỉ là yêu cầu; phải giới hạn bằng grant và policy |
-| Admin flag từ client | Không tin; phải lấy từ nguồn có thẩm quyền |
-| Tenant membership | Kiểm tra trạng thái hiện tại và ràng buộc với subject/resource |
+| Role from directory | Input for policy engine evaluation; verify source and scope |
+| Permission from policy engine | Can be placed in token if needed and matching audience |
+| Scope from request | Strictly a request; must be bounded by grant and policy |
+| Admin flag from client | Untrusted; must come from an authoritative source |
+| Tenant membership | Verify current status and binding to subject/resource |
 
-Không biến mọi group trong directory thành scope. Một nhóm có thể dùng cho tổ chức, báo cáo hoặc phân loại nhân sự mà không có nghĩa là quyền API.
+Do not turn every directory group into a scope. A group may exist for org charts, reporting, or HR classification rather than API access rights.
 
-## 5. Audience và resource cũng là ranh giới quyền
+## 5. Audience and Resource Are Also Permission Boundaries
 
-Token có scope đúng nhưng audience quá rộng vẫn có thể bị chấp nhận ở nhiều nơi hơn dự kiến. Cần giới hạn quyền đồng thời theo resource:
+A token with the right scopes but an overly broad audience can still be accepted in more places than intended. Constrain privileges by resource simultaneously:
 
-- Chọn audience từ resource registry hoặc chính sách đã cấu hình.
-- Không để client tự yêu cầu URL tùy ý rồi biến URL đó thành audience.
-- Cấp token riêng theo resource server khi kiến trúc và giao thức yêu cầu.
-- Không tái sử dụng access token cho API có mô hình authorization khác.
-- Nếu profile hỗ trợ nhiều audience, từng resource server phải kiểm tra quyền và audience của chính mình; tránh cấp nhiều recipient không cần thiết.
+- Select audience from the resource registry or configured policy.
+- Never let clients request an arbitrary URL and turn it into an audience.
+- Issue separate tokens per resource server when architecture and protocol require.
+- Never reuse an access token for an API with a different authorization model.
+- If a profile supports multiple audiences, each resource server must verify its own permissions and audience; avoid including unnecessary recipients.
 
-Ví dụ, `orders:read` dành cho Orders API không được mặc định dùng cho Payments API. Dù cùng một subject và client, quyền phải được đánh giá lại cho từng resource.
+Example: `orders:read` meant for the Orders API must not work by default on the Payments API. Even for the same subject and client, permissions must be re-evaluated per resource.
 
-OAuth Resource Indicators (RFC 8707) cung cấp cơ chế để client chỉ định resource dự kiến; authorization server vẫn phải xác minh client/grant có quyền truy cập resource đó. Resource indicator không phải giấy phép để client chọn một resource bất kỳ.
+OAuth Resource Indicators (RFC 8707) provide a mechanism for clients to indicate intended resources; the authorization server must still verify the client/grant has access to that resource. A resource indicator is not a license for a client to pick any arbitrary resource.
 
-## 6. Xử lý yêu cầu scope: cấp tập con hay từ chối?
+## 6. Handling Scope Requests: Downscope or Reject?
 
-Nếu client yêu cầu nhiều scope hơn mức có thể cấp, issuer cần có chính sách nhất quán:
+When a client requests more scopes than can be granted, the issuer needs a consistent policy:
 
 ### 6.1. Downscope
 
-Cấp tập con khi:
+Issue a subset when:
 
-- giao thức/profile cho phép;
-- phần quyền còn lại vẫn đáp ứng mục đích hợp lệ của request;
-- client có thể xử lý kết quả thực tế;
-- response mô tả rõ scope được cấp để client không hiểu nhầm.
+- permitted by the protocol/profile;
+- the remaining permissions still fulfill a valid purpose of the request;
+- the client can handle the actual result;
+- the response clearly reports granted scopes so the client has no misunderstanding.
 
-Ví dụ, client yêu cầu `orders:read orders:refund` nhưng chỉ được cấp `orders:read`. Issuer trả access token với đúng scope đã cấp và phản ánh tập scope thực tế theo quy tắc giao thức.
+Example: a client requests `orders:read orders:refund` but is granted only `orders:read`. The issuer returns an access token with only the granted scope and reflects the actual scope set per protocol rules.
 
-### 6.2. Từ chối toàn bộ yêu cầu
+### 6.2. Reject the Entire Request
 
-Nên từ chối khi:
+Reject when:
 
-- một scope bắt buộc cho mục đích nghiệp vụ không được phép;
-- việc cấp tập con khiến giao dịch không còn ý nghĩa hoặc có thể tạo trạng thái không an toàn;
-- client yêu cầu audience hoặc grant không hợp lệ;
-- phát hiện yêu cầu vượt quyền, giả mạo hoặc vi phạm chính sách;
-- không thể xác định rõ quyền nào được phép cấp.
+- a scope mandatory for the business operation is disallowed;
+- downscoping renders the transaction meaningless or could create an unsafe state;
+- the client requests an invalid audience or grant;
+- privilege escalation, spoofing, or policy violation is detected;
+- it is unclear which permissions are legitimately allowed.
 
-Không âm thầm cấp một tập scope khác mà client không thể biết. Hợp đồng API cần xác định cách biểu diễn scope thực tế, lỗi và quyền bị từ chối.
+Never silently issue a different scope set without the client being able to observe it. The API contract must define how actual granted scopes, errors, and denied permissions are represented.
 
-### 6.3. Không tự nâng scope trong refresh
+### 6.3. Never Self-Elevate Scopes During Refresh
 
-Refresh token chỉ cho phép xin access token mới trong phạm vi grant/phiên hiện tại và các chính sách còn hiệu lực. Nếu client yêu cầu thêm scope ở lần refresh:
+A refresh token only permits obtaining new access tokens within the existing grant/session and active policies. If a client requests extra scopes during refresh:
 
-- kiểm tra grant có cho phép mở rộng hay không;
-- yêu cầu consent hoặc authorization mới khi giao thức yêu cầu;
-- đánh giá lại quyền subject, client, audience và tenant;
-- không tự mở rộng chỉ vì client đang giữ refresh token hợp lệ.
+- check whether the grant permits expansion;
+- require new consent or authorization when required by protocol;
+- re-evaluate subject, client, audience, and tenant permissions;
+- never expand scopes simply because the client holds a valid refresh token.
 
-Refresh token là bằng chứng cho việc tiếp tục một grant đã được cấp, không phải quyền để tạo một grant mới tùy ý.
+A refresh token is evidence for continuing an already-issued grant, not a privilege to arbitrarily mint a new grant.
 
-## 7. Phân biệt client credentials và delegated access
+## 7. Distinguishing Client Credentials and Delegated Access
 
-### 7.1. Client credentials / machine-to-machine
+### 7.1. Client Credentials / Machine-to-Machine
 
-Trong luồng client credentials, client hành động thay mặt chính nó. Issuer cần giới hạn:
+In the client credentials flow, the client acts on its own behalf. The issuer must constrain:
 
-- danh tính client/workload đã được xác thực;
-- audience/resource mà client được phép gọi;
-- scope đã đăng ký và được cấp cho workload;
-- tenant, môi trường hoặc tài nguyên mà workload được phép truy cập;
-- TTL và điều kiện rotation của credential.
+- the authenticated client/workload identity;
+- audiences/resources the client is permitted to call;
+- scopes registered and granted to the workload;
+- tenants, environments, or resources the workload may access;
+- TTL and credential rotation conditions.
 
-Không cấp quyền của người dùng chỉ vì client gửi một user ID. Nếu nghiệp vụ cần workload hành động thay mặt người dùng, phải dùng cơ chế delegation phù hợp.
+Never grant a user's permissions just because the client sends a user ID. If business logic requires a workload to act on behalf of a user, use an appropriate delegation mechanism.
 
-### 7.2. Delegated access
+### 7.2. Delegated Access
 
-Trong delegated access, client hành động thay mặt một subject. Quyền cuối cùng phải bị giới hạn bởi cả quyền của subject và quyền/consent của client:
+In delegated access, a client acts on behalf of a subject. Final permissions must be bounded by both the subject's permissions and the client's permissions/consent:
 
 \[
 DelegatedGrant \subseteq SubjectPermissions \cap ClientPermissions \cap Consent
 \]
 
-Ví dụ, người dùng cho dashboard quyền đọc và cập nhật đơn hàng, nhưng dashboard chỉ được đăng ký scope đọc. Token của dashboard không được nhận scope cập nhật dù người dùng có quyền cập nhật khi sử dụng ứng dụng khác.
+Example: a user grants the dashboard permission to read and update orders, while the dashboard is registered only for read scope. The dashboard's token must not receive update scope even though the user can update orders when using a different application.
 
-Cần xác định rõ:
+Clearly establish:
 
-- subject là ai;
-- client/actor nào đang hành động;
-- quyền được ủy quyền trong phạm vi nào;
-- consent còn hiệu lực không;
-- có giới hạn resource, tenant, thời gian hoặc điều kiện nào không.
+- who the subject is;
+- which client/actor is acting;
+- within what bounds permissions are delegated;
+- whether consent remains active;
+- whether resource, tenant, time, or conditional constraints apply.
 
-Với token exchange, subject token và actor token có thể mang các vai trò khác nhau. Token mới chỉ được cấp quyền trong phạm vi delegation và chính sách cho phép; không biến token đầu vào có quyền rộng thành token mới có quyền rộng hơn.
+With token exchange, the subject token and actor token may carry distinct roles. The new token may only grant permissions within the allowed delegation and policy boundaries; never turn an input token with narrow rights into a new token with broader rights.
 
-## 8. Kiểm soát quyền theo tenant và đối tượng
+## 8. Enforcing Permissions by Tenant and Object
 
-Trong hệ thống đa tenant, scope chung có thể chưa đủ để giới hạn truy cập. Cần kết hợp tenant context và kiểm tra quyền trên từng object.
+In multi-tenant systems, generic scopes may not suffice to constrain access. Combine tenant context with per-object checks.
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -240,69 +240,69 @@ Ví dụ request:
 }
 ~~~
 
-Issuer không được mặc định tin `tenant_id` và `scope` trong request. Cần:
+The issuer must not blindly trust `tenant_id` and `scope` in the request. It must:
 
-1. Xác minh subject đã được xác thực.
-2. Kiểm tra subject có membership còn hiệu lực tại `tenant-a`.
-3. Xác minh client/grant được phép truy cập tenant và resource.
-4. Tính scope thực tế từ policy engine cho subject/client/tenant.
-5. Chỉ đưa tenant và scope được phép vào JWT.
-6. Resource server tiếp tục kiểm tra ownership hoặc policy theo từng đơn hàng.
+1. Verify the subject is authenticated.
+2. Check that the subject holds active membership in `tenant-a`.
+3. Verify the client/grant is permitted to access the tenant and resource.
+4. Compute effective scopes from the policy engine for subject/client/tenant.
+5. Place only permitted tenant and scopes into the JWT.
+6. The resource server continues checking ownership or per-order policies.
 
-Nếu subject thuộc tenant A và tenant B nhưng chỉ được cấp quyền đọc tại tenant A, token có tenant B hoặc quyền của tenant B là không hợp lệ. Không trộn cache quyền giữa các tenant và không tra cứu role bằng khóa subject đơn lẻ khi dữ liệu cần tenant context.
+If a subject belongs to tenant A and tenant B but holds read permission only in tenant A, a token carrying tenant B or tenant B permissions is invalid. Never mix permission caches across tenants, and never look up roles by subject key alone when data requires tenant context.
 
-## 9. Claim quyền cần tối thiểu và đúng thời điểm
+## 9. Permission Claims Must Be Minimal and Timely
 
-Không đưa mọi quyền của subject vào token chỉ vì issuer có thể truy vấn được. Payload cần phục vụ đúng audience và thời điểm:
+Do not place every permission of a subject into the token simply because the issuer can query them. The payload must serve the specific audience and point in time:
 
-- Chỉ đưa scope/permission mà resource server cần để ra quyết định.
-- Tránh claim role tổng quát nếu API cần permission cụ thể.
-- Giới hạn số lượng và độ dài scope/permission.
-- Không đưa thông tin quản trị nội bộ hoặc quyền thuộc API khác.
-- Tính lại quyền ở thời điểm phát hành, đặc biệt sau khi refresh hoặc token exchange.
-- Dùng access token ngắn hạn và cơ chế thu hồi/kiểm tra trạng thái phù hợp nếu quyền thay đổi nhanh.
-- Không coi claim quyền là thay thế kiểm tra tài nguyên cụ thể.
+- Include only scopes/permissions the resource server needs to make decisions.
+- Avoid coarse role claims when the API expects specific permissions.
+- Limit the count and length of scopes/permissions.
+- Omit internal administrative details or permissions belonging to other APIs.
+- Recompute permissions at issuance time, especially after refresh or token exchange.
+- Use short-lived access tokens and appropriate revocation/status checks if permissions change rapidly.
+- Never treat permission claims as a substitute for resource-specific checks.
 
-Quyền trong JWT là snapshot tại thời điểm phát hành. Nếu role hoặc membership bị thu hồi ngay sau đó, token tự chứa có thể còn hiệu lực đến `exp` nếu resource server không có kiểm tra trạng thái bổ sung. Thời hạn token, introspection, denylist hoặc cơ chế policy động cần được chọn theo mức rủi ro.
+Permissions in a JWT are a snapshot at issuance time. If a role or membership is revoked right afterward, a self-contained token may stay valid until `exp` unless the resource server performs additional status checks. Token lifetime, introspection, denylists, or dynamic policy checks must be chosen according to risk.
 
-## 10. Quy trình tính quyền trước khi ký
+## 10. Pre-Signing Permission Calculation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu token"] --> B["Xác minh client, grant và subject"]
-    B --> C{"Bằng chứng và grant hợp lệ?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Xác định resource, audience và tenant"]
-    D --> E{"Client được phép resource/tenant?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Đọc yêu cầu scope/action"]
-    F --> G["Tính quyền subject, client, consent và resource policy"]
-    G --> H["Lấy giao các quyền được phép"]
-    H --> I{"Quyền đáp ứng mục đích request?"}
-    I -- "Không" --> J["Từ chối hoặc downscope theo giao thức"]
-    I -- "Có" --> K["Xây dựng claims theo allowlist"]
-    J --> L{"Có tập quyền hợp lệ để cấp?"}
-    L -- "Không" --> X
-    L -- "Có" --> K
-    K --> M["Validate schema và giới hạn quyền"]
-    M --> N{"Payload hợp lệ?"}
-    N -- "Không" --> X
-    N -- "Có" --> O["Ký JWT và trả scope thực tế"]
+    A["Receive token request"] --> B["Verify client, grant, and subject"]
+    B --> C{"Evidence and grant valid?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes" --> D["Determine resource, audience, and tenant"]
+    D --> E{"Client permitted for resource/tenant?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Read requested scopes/actions"]
+    F --> G["Compute subject, client, consent, and resource policies"]
+    G --> H["Intersect permitted rights"]
+    H --> I{"Rights satisfy request purpose?"}
+    I -- "No" --> J["Reject or downscope per protocol"]
+    I -- "Yes" --> K["Build claims from allowlist"]
+    J --> L{"Valid permission set to issue?"}
+    L -- "No" --> X
+    L -- "Yes" --> K
+    K --> M["Validate schema and permission limits"]
+    M --> N{"Payload valid?"}
+    N -- "No" --> X
+    N -- "Yes" --> O["Sign JWT and return actual scopes"]
 ~~~
 
-Các bước cốt lõi:
+Core steps:
 
-1. Xác minh client, grant, subject và trạng thái.
-2. Chọn resource/audience và tenant từ nguồn được phép.
-3. Đọc scope/action được yêu cầu như một đề xuất.
-4. Tính quyền hiệu lực từ policy engine và consent.
-5. Lấy tập quyền giao giữa yêu cầu và các ràng buộc.
-6. Downscope hoặc từ chối theo hợp đồng.
-7. Dựng payload từ allowlist, không sao chép request.
-8. Kiểm tra schema, scope, audience, tenant và thời hạn.
-9. Ký bằng khóa cấu hình; trả về quyền thực tế đã cấp.
+1. Verify client, grant, subject, and status.
+2. Select resource/audience and tenant from permitted sources.
+3. Treat requested scopes/actions as proposals.
+4. Compute effective permissions from the policy engine and consent.
+5. Intersect the request with all constraints.
+6. Downscope or reject per contract.
+7. Construct the payload from an allowlist, never copying the request.
+8. Validate schema, scopes, audience, tenant, and lifetime.
+9. Sign with the configured key; return the actual granted permissions.
 
-## 11. Mã giả phát hành token theo nguyên tắc least privilege
+## 11. Pseudocode for Issuing Least-Privilege Tokens
 
 ~~~text
 function issueLeastPrivilegeToken(request, verifiedContext):
@@ -361,11 +361,11 @@ function issueLeastPrivilegeToken(request, verifiedContext):
     return signWithConfiguredKey(claims, grantedScopeResponse = granted)
 ~~~
 
-Mã giả giả định quyền được biểu diễn trong cùng một miền so sánh. Trong hệ thống thực, scope, permission và resource policy có thể có cấu trúc khác nhau; cần định nghĩa phép giao theo semantics của policy, không chỉ so sánh chuỗi. Việc từ chối/downscope và định dạng response phải tuân thủ giao thức đang sử dụng.
+The pseudocode assumes permissions are expressed in the same comparable domain. In real systems, scopes, permissions, and resource policies may differ structurally; intersection must follow policy semantics rather than naive string matching. Rejection/downscoping and response formatting must comply with the protocol in use.
 
-## 12. Ví dụ thực tế: dashboard yêu cầu quyền rộng hơn
+## 12. Practical Example: Dashboard Requests Broader Permissions
 
-Một dashboard muốn hiển thị đơn hàng của người dùng trong tenant A. Client gửi yêu cầu:
+A dashboard wants to display a user's orders in tenant A. The client sends:
 
 ~~~json
 {
@@ -375,22 +375,22 @@ Một dashboard muốn hiển thị đơn hàng của người dùng trong tenan
 }
 ~~~
 
-Sau khi xác minh:
+After verification:
 
-| Ràng buộc | Kết quả |
+| Constraint | Result |
 | --- | --- |
-| Subject | `user-84` đang hoạt động |
-| Membership | `user-84` thuộc `tenant-a` |
-| Client | `dashboard` được phép truy cập Orders API |
-| Grant/consent | Chỉ cho phép `orders:read` và `orders:update` |
-| Subject policy | Có `orders:read` và `orders:update`; không có `orders:refund` |
-| Client policy | Dashboard chỉ được yêu cầu đọc và cập nhật |
-| Resource policy | Orders API cho phép hai scope trên |
+| Subject | `user-84` active |
+| Membership | `user-84` belongs to `tenant-a` |
+| Client | `dashboard` permitted to access Orders API |
+| Grant/consent | Permits only `orders:read` and `orders:update` |
+| Subject policy | Holds `orders:read` and `orders:update`; lacks `orders:refund` |
+| Client policy | Dashboard may only request read and update |
+| Resource policy | Orders API allows both scopes above |
 | **Granted scopes** | **`orders:read orders:update`** |
 
-Issuer có thể downscope thành hai scope hợp lệ nếu giao thức cho phép và client có thể xử lý. Nếu nghiệp vụ yêu cầu quyền hoàn tiền là bắt buộc để thực hiện tác vụ, issuer nên từ chối thay vì trả token khiến client hiểu nhầm giao dịch đã được cấp đủ quyền.
+The issuer may downscope to the two valid scopes if the protocol allows and the client can handle it. If the business task strictly requires refund permission, the issuer should reject rather than returning a token that misleads the client into thinking the transaction was fully authorized.
 
-JWT payload sau khi cấp có thể là:
+The issued JWT payload might be:
 
 ~~~json
 {
@@ -405,54 +405,53 @@ JWT payload sau khi cấp có thể là:
 }
 ~~~
 
-Token không chứa `orders:refund` vì quyền đó không được cấp. Orders API vẫn phải xác minh token, kiểm tra scope và xác thực quyền của subject trên đơn hàng cụ thể.
+The token omits `orders:refund` because that permission was not granted. The Orders API must still verify the token, check scopes, and validate the subject's permissions on the specific order.
 
-## 13. Kiểm thử chống phát hành vượt quyền
+## 13. Testing Against Over-Privileged Issuance
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Client yêu cầu scope không thuộc allowlist | Từ chối hoặc bỏ phần không hợp lệ theo hợp đồng; không cấp quyền |
-| Client yêu cầu scope rộng hơn grant | Downscope rõ ràng hoặc từ chối |
-| Subject không có permission | Không cấp permission đó dù client yêu cầu |
-| Client không được đăng ký scope | Không cấp scope |
-| Consent bị thu hồi | Từ chối quyền delegated bị thu hồi |
-| Audience không được phép | Từ chối phát hành cho resource đó |
-| Tenant không thuộc subject | Từ chối hoặc yêu cầu chọn tenant hợp lệ |
-| Request gửi `role=admin` | Không ảnh hưởng claim quyền |
-| Request thiếu scope | Không tự cấp full access; chỉ dùng default tối thiểu đã định nghĩa |
-| Refresh yêu cầu scope mới | Không tự mở rộng grant |
-| Quyền đã bị thu hồi trước refresh | Token mới không được mang quyền cũ |
-| Policy engine không phản hồi | Fail-safe theo chính sách; không fallback sang quyền mặc định rộng |
-| Scope chứa wildcard | Chỉ cấp nếu wildcard được định nghĩa và policy cho phép |
-| Token có nhiều audience không cần thiết | Từ chối hoặc giới hạn theo profile |
+| Client requests scope not in allowlist | Reject or strip invalid items per contract; grant no permission |
+| Client requests scope broader than grant | Explicit downscope or reject |
+| Subject lacks permission | Do not grant that permission even if requested by client |
+| Client not registered for scope | Do not grant scope |
+| Consent revoked | Deny revoked delegated permissions |
+| Disallowed audience | Reject issuance for that resource |
+| Tenant does not belong to subject | Reject or require selecting a valid tenant |
+| Request sends `role=admin` | Does not affect permission claims |
+| Request omits scope | Never auto-grant full access; use only defined minimal default |
+| Refresh requests new scope | Do not auto-expand grant |
+| Permission revoked prior to refresh | New token must not carry old permission |
+| Policy engine unresponsive | Fail-safe per policy; never fall back to broad default permissions |
+| Scope contains wildcard | Grant only if wildcard is defined and permitted by policy |
+| Token has multiple unnecessary audiences | Reject or restrict per profile |
 
-Nên kiểm thử thêm các trường hợp tổ hợp: subject có quyền nhưng client không có; client có quyền nhưng consent thiếu; quyền hợp lệ ở tenant A nhưng request nhắm tenant B; scope hợp lệ với API A nhưng audience là API B; và token đã phát hành trước khi permission bị thu hồi.
+Also test combined scenarios: subject has permission but client does not; client has permission but consent is missing; permission is valid in tenant A but request targets tenant B; scope is valid for API A while audience is API B; and tokens issued before a permission was revoked.
 
-## 14. Các sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-- Sao chép scope hoặc role từ request vào JWT.
-- Cấp toàn bộ role của người dùng thay vì tính permission theo audience và mục đích.
-- Coi scope yêu cầu là quyền đã được cấp.
-- Dùng wildcard hoặc `admin` làm default.
-- Không giao nhau giữa quyền subject, client, grant, consent và resource policy.
-- Cho phép audience tùy ý hoặc token dùng chung giữa các API.
-- Coi scope là quyền truy cập mọi object trong resource.
-- Cấp quyền của user cho service-to-service chỉ vì client gửi user ID.
-- Dùng refresh token để mở rộng scope mà không có authorization/consent mới.
-- Không tính lại quyền khi refresh hoặc token exchange.
-- Dùng cache quyền không ràng buộc tenant hoặc không kiểm tra độ mới.
-- Khi policy engine lỗi, fallback sang tập quyền rộng.
-- Không trả rõ scope thực tế đã cấp cho client.
-- Không có kiểm thử negative case chống privilege escalation.
+- Copying scopes or roles from the request into the JWT.
+- Granting all of a user's roles instead of computing permissions per audience and purpose.
+- Treating requested scope as granted permission.
+- Using wildcards or `admin` as defaults.
+- Failing to intersect subject, client, grant, consent, and resource policy permissions.
+- Allowing arbitrary audiences or shared tokens across APIs.
+- Treating scopes as access rights to every object in a resource.
+- Granting user permissions for service-to-service calls merely because the client sent a user ID.
+- Using a refresh token to expand scopes without fresh authorization/consent.
+- Not recomputing permissions on refresh or token exchange.
+- Using permission caches without tenant binding or freshness checks.
+- Falling back to broad permission sets when the policy engine errors out.
+- Not clearly returning the actual granted scopes to the client.
+- Lacking negative tests against privilege escalation.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): tham số scope, authorization grant và quy tắc cấp access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo vệ OAuth, refresh token và quyền truy cập.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và các claim liên quan đến quyền.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): chỉ định resource/audience dự kiến cho access token.
-- [RFC 9396 — OAuth 2.0 Rich Authorization Requests](https://www.rfc-editor.org/rfc/rfc9396): biểu diễn yêu cầu quyền chi tiết qua authorization details.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject, actor và giới hạn delegation khi trao đổi token.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): scope parameter, authorization grants, and access token issuance rules.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting OAuth, refresh tokens, and access rights.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and permission-related claims.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): indicating intended resource/audience for access tokens.
+- [RFC 9396 — OAuth 2.0 Rich Authorization Requests](https://www.rfc-editor.org/rfc/rfc9396): expressing fine-grained permission requests via authorization details.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject, actor, and delegation constraints during token exchange.
 
-**Ghi nhớ:** Token chỉ nên mang tập quyền nhỏ nhất đủ đáp ứng mục đích, sau khi đã giao nhau giữa yêu cầu, quyền của subject, client, grant/consent, resource và tenant. Request không phải quyết định authorization; JWT có chữ ký hợp lệ cũng không thể hợp thức hóa việc cấp quyền vượt mức.
-
+**Remember:** A token should carry only the smallest permission set sufficient for its purpose, obtained by intersecting the request, subject permissions, client, grant/consent, resource, and tenant. Requests do not dictate authorization; a validly signed JWT cannot legitimize over-privileged issuance.

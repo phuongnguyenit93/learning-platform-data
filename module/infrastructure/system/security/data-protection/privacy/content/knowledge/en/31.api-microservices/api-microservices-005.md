@@ -1,32 +1,32 @@
-# Bảo vệ filter và search khỏi suy diễn
+# Protecting Filter and Search Against Inference
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong API và microservices, **filter** (lọc theo thuộc tính) và **search** (tìm kiếm theo từ khóa, bộ chỉ mục hoặc các tiêu chí) giúp người dùng nhanh chóng tìm bản ghi cần thiết. Tuy nhiên, một API chỉ trả mã định danh, số lượng kết quả, tên nhóm lọc hoặc thông báo “không tìm thấy” vẫn có thể tiết lộ thông tin về người khác. Kẻ quan sát không nhất thiết cần đọc nội dung hồ sơ: chỉ cần biết một bản ghi **có tồn tại**, thuộc nhóm nào, có gắn nhãn nhạy cảm hay thay đổi vào thời điểm nào cũng có thể xâm phạm quyền riêng tư.
+In APIs and microservices, **filter** (filtering by attributes) and **search** (searching by keywords, indexes, or criteria) help users quickly locate needed records. However, an API returning only identifiers, result counts, filter group names, or "not found" messages can still disclose information about other people. An observer does not necessarily need to read a record's contents: merely knowing a record **exists**, which group it belongs to, whether it carries a sensitive tag, or when it changed can violate privacy.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, việc bảo vệ search/filter gắn với toàn bộ vòng đời dữ liệu cá nhân: **giới hạn mục đích và thu thập tối thiểu**, minh bạch, quyền của chủ thể dữ liệu, **Privacy by Design**, giới hạn chia sẻ giữa dịch vụ/bên thứ ba, lưu giữ và xóa dữ liệu, đánh giá tác động quyền riêng tư. Trọng tâm ở đây là ngăn một chức năng tra cứu hợp lệ bị lợi dụng làm **kênh suy diễn** (*inference channel*).
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, protecting search/filter connects to the entire personal data lifecycle: **purpose limitation and minimal collection**, transparency, data subject rights, **Privacy by Design**, restricting sharing across services/third parties, retention and deletion, and privacy impact assessments. The focus here is preventing a legitimate lookup feature from being abused as an **inference channel**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện rò rỉ thông tin qua số lượng kết quả, thứ tự, gợi ý, facet, lỗi, thời gian phản hồi và truy vấn chồng lấn.
-2. Phân biệt **quyền xem bản ghi**, **quyền dùng trường để lọc/tìm kiếm** và **quyền xem thống kê suy ra từ trường đó**.
-3. Đặt giới hạn truy cập dữ liệu theo người dùng và tenant trước khi lọc, tính tổng, xếp hạng và phân trang.
-4. Thiết kế API search với trường cho phép, hạn mức và phản hồi tối thiểu; xử lý cache, search index, export và log.
-5. Kiểm thử các kịch bản suy diễn bằng dữ liệu thử được kiểm soát và ghi nhận bằng chứng để cải tiến hệ thống.
+1. Identify information leaks through result counts, ordering, suggestions, facets, errors, response times, and overlapping queries.
+2. Distinguish **record read permission**, **permission to filter/search on a field**, and **permission to view statistics derived from that field**.
+3. Enforce user- and tenant-level data access boundaries before filtering, aggregating, ranking, and paginating.
+4. Design search APIs with field allowlists, quotas, and minimal responses; handle caches, search indexes, exports, and logs.
+5. Test inference scenarios using controlled test data and record evidence to improve the system.
 
-## 2. Suy diễn qua filter/search là gì?
+## 2. What Is Inference via Filter/Search?
 
-**Suy diễn thông tin** xảy ra khi một người không có quyền truy cập trực tiếp vào dữ liệu vẫn suy ra được thuộc tính, sự hiện diện hoặc mối liên hệ của một cá nhân từ đầu ra của hệ thống. Đầu ra có thể là một kết quả đúng, con số, lỗi hoặc khác biệt giữa các lần truy vấn.
+**Information inference** occurs when someone lacking direct access to data still deduces an individual's attributes, presence, or relationships from system outputs. The output may be a matching result, a number, an error, or differences across queries.
 
-### 2.1. Ví dụ tối giản: API không trả hồ sơ nhưng vẫn xác nhận điều nhạy cảm
+### 2.1. Minimal Example: An API Returns No Profiles Yet Confirms Something Sensitive
 
-Giả sử một ứng dụng khảo sát sức khỏe có endpoint thống kê dùng dữ liệu **giả lập**:
+Suppose a health survey app has a statistics endpoint using **synthetic** data:
 
 ~~~http
 GET /api/v1/participants?district=K2&diagnosis=X&limit=0
 ~~~
 
-Phản hồi chỉ có:
+The response contains only:
 
 ~~~json
 {
@@ -35,114 +35,114 @@ Phản hồi chỉ có:
 }
 ~~~
 
-Nếu người gọi biết rằng chỉ một người đã tham gia khảo sát trong phạm vi **K2** và endpoint cho phép lọc theo chẩn đoán **X**, thì con số 1 có thể khiến họ suy ra thông tin y tế của người đó. Việc không trả danh sách hồ sơ, đã mask tên hoặc đặt **limit = 0** không ngăn rò rỉ qua **total**. Đây là ví dụ về nguy cơ, **không phải hướng dẫn truy vấn hệ thống thật**.
+If the caller knows only one person joined the survey in **K2** and the endpoint allows filtering by diagnosis **X**, then the number 1 can reveal that person's medical information. Omitting the profile list, masking names, or setting **limit = 0** does not stop leakage via **total**. This illustrates the risk, **not a guide to querying real systems**.
 
-Ngay cả khi không có bộ lọc nhạy cảm, phép lọc theo tổ hợp ngày, khu vực, nghề hiếm hoặc hành vi sử dụng có thể cô lập một người. API đã hạn chế xem nội dung nhưng cho phép hỏi các câu “người đó có thuộc tập này không?” vẫn là một **oracle về sự hiện diện**.
+Even without sensitive filters, filtering by combinations of date, region, rare occupation, or usage behavior can isolate one person. An API that restricts content viewing yet lets users ask "does that person belong to this set?" remains an **existence/membership oracle**.
 
-### 2.2. Ba cấp độ quyền thường bị nhầm
+### 2.2. Three Commonly Confused Permission Levels
 
-| Cấp độ | Ví dụ | Câu hỏi kiểm tra |
+| Level | Example | Verification Question |
 | --- | --- | --- |
-| **Quyền xem bản ghi** | Nhân viên chỉ xem phiếu hỗ trợ của khách hàng thuộc nhóm mình phụ trách | Một hàng có được phép xuất hiện trong phạm vi tra cứu của người này không? |
-| **Quyền lọc/tìm trên trường** | Người dùng được xem phiếu nhưng không được lọc theo chẩn đoán, thu nhập hay cờ rủi ro riêng tư | Giá trị của trường bị ẩn có làm thay đổi kết quả, lỗi hoặc thứ tự mà người dùng nhận không? |
-| **Quyền xem kết quả tổng hợp** | Báo cáo trả số lượng theo nhóm, phân bố và facet | Có cho phép suy ra thuộc tính cá nhân từ nhóm nhỏ, truy vấn chồng lấn hoặc nhiều lần trả kết quả không? |
+| **Record view permission** | Staff view only support tickets of customers assigned to their group | Is this row permitted to appear within this person's lookup scope? |
+| **Field filter/search permission** | User may view tickets but cannot filter by diagnosis, income, or privacy risk flag | Does the value of a hidden field alter the results, errors, or ordering returned to the user? |
+| **Aggregate result permission** | Reports return group counts, distributions, and facets | Can personal attributes be inferred from small groups, overlapping queries, or repeated releases? |
 
-**Quyền xem bản ghi không tự động đồng nghĩa quyền tìm kiếm theo mọi thuộc tính**; **quyền xem số đếm cũng không đồng nghĩa quyền xem số đếm cho mọi tổ hợp bộ lọc**. Phải xác định chính sách ở từng cấp.
+**Permission to view records does not automatically mean permission to search by all attributes**; **permission to view counts does not mean permission to view counts for all filter combinations**. Policies must be defined at each level.
 
-## 3. Những kênh rò rỉ thường gặp
+## 3. Common Leak Channels
 
-| Kênh | Ví dụ biểu hiện | Dữ liệu có thể bị suy ra |
+| Channel | Example Manifestation | Data That Can Be Inferred |
 | --- | --- | --- |
-| **Có/không có kết quả** | Kết quả rỗng khác với một hàng được trả | Có tồn tại một người hoặc giao dịch phù hợp điều kiện hay không. |
-| **Total count** | Trả total = 0/1 dù danh sách bị ẩn | Sự hiện diện của một bản ghi hoặc thuộc tính của một nhóm rất nhỏ. |
-| **Facets / aggregations** | Phân bố theo loại bệnh, tình trạng tài chính hoặc địa điểm | Thuộc tính nhạy cảm trong nhóm hẹp; sự khác nhau giữa nhóm và toàn bộ. |
-| **Autocomplete / suggestions** | Gợi ý tên, email, mã hồ sơ, từ khóa ít gặp | Định danh, tên tài liệu bí mật hoặc giá trị chỉ tồn tại trong dữ liệu chưa được cấp quyền. |
-| **Sorting / ranking / score** | Thứ tự thay đổi khi sắp theo thuộc tính bị ẩn | Quan hệ lớn/nhỏ hoặc giá trị tương đối của trường nhạy cảm. |
-| **Pagination / cursor** | Tổng số trang, has_more, offset, vị trí kết quả | Quy mô tập bản ghi và thay đổi của tập qua thời gian. |
-| **Lỗi và mã trạng thái** | 403 cho ID có thật, 404 cho ID không tồn tại | Sự hiện diện của tài nguyên bị cấm xem. |
-| **Thời gian phản hồi** | Truy vấn khớp dữ liệu nhạy cảm mất thời gian khác biệt ổn định | Có thể tạo kênh phụ, nhất là khi khác biệt dễ lặp lại. |
-| **Cache và chỉ mục** | Gợi ý hoặc bản đếm từ một tenant khác; tài liệu đã thu hồi vẫn hiện | Dữ liệu vượt ranh giới tenant hoặc dữ liệu đã thay đổi quyền. |
-| **Xuất dữ liệu / log tìm kiếm** | CSV, analytics và audit log giữ filter chứa email, giá trị bí mật | Dữ liệu nhạy cảm nằm ngoài phản hồi chính, gây rò rỉ thứ cấp. |
+| **Presence/absence of results** | Empty result differs from one returned row | Whether a person or transaction matching criteria exists. |
+| **Total count** | Returns total = 0/1 even when list is hidden | Presence of a record or attribute of a very small group. |
+| **Facets / aggregations** | Breakdown by condition, financial status, or location | Sensitive attributes in narrow groups; difference between group and whole. |
+| **Autocomplete / suggestions** | Suggests names, emails, record codes, rare keywords | Identifiers, confidential document titles, or values only in unauthorized data. |
+| **Sorting / ranking / score** | Ordering shifts when sorting by a hidden attribute | Greater/lesser relationship or relative value of a sensitive field. |
+| **Pagination / cursor** | Total pages, has_more, offset, result position | Dataset size and changes over time. |
+| **Errors and status codes** | 403 for real ID, 404 for non-existent ID | Existence of a forbidden resource. |
+| **Response timing** | Queries matching sensitive data show consistently distinct latency | Can form a side channel, especially when differences are repeatable. |
+| **Caches and indexes** | Suggestions or counts from another tenant; revoked documents still appear | Data crossing tenant boundaries or data with changed permissions. |
+| **Data exports / search logs** | CSVs, analytics, and audit logs retain filters containing emails or secrets | Sensitive data outside the main response, causing secondary leaks. |
 
-Một trường được ẩn khỏi JSON response nhưng vẫn được dùng để **lọc, sắp xếp, tính facet hoặc xếp hạng** có thể làm lộ thông tin. Cần xem xét mọi phép tính ảnh hưởng đến đầu ra, không chỉ kiểm tra trường có bị trả trực tiếp hay không.
+A field hidden from JSON responses yet still used for **filtering, sorting, faceting, or ranking** can leak information. Inspect every computation affecting outputs, not merely whether the field is directly returned.
 
-## 4. Các kiểu tấn công suy diễn cần mô hình hóa
+## 4. Inference Attack Patterns to Model
 
-### 4.1. Membership và existence oracle
+### 4.1. Membership and Existence Oracles
 
-API trả khác nhau giữa **không tồn tại**, **tồn tại nhưng bị từ chối** và **tồn tại có thể xem**. Nếu không có nhu cầu nghiệp vụ, người không có quyền không nên xác định được tài nguyên riêng tư có tồn tại chỉ bằng mã trạng thái hoặc thông báo chi tiết. Có thể thống nhất phản hồi bên ngoài cho những tài nguyên ngoài phạm vi, đồng thời vẫn log lý do từ chối vào kênh kiểm toán được bảo vệ.
+An API responds differently between **does not exist**, **exists but denied**, and **exists and viewable**. Without a business need, unauthorized users should not be able to determine whether a private resource exists solely from status codes or detailed messages. External responses for out-of-scope resources can be made uniform while still logging denial reasons to a protected audit channel.
 
-Lưu ý: việc thống nhất thông báo **không thay thế** kiểm tra phân quyền trên dữ liệu; nếu count, thời gian xử lý hay cache vẫn phân biệt được, kênh rò rỉ còn tồn tại.
+Note: uniform messages **do not replace** data authorization checks; if counts, processing times, or caches still differ, the leak channel remains.
 
-### 4.2. Differencing: hiệu giữa các truy vấn gần nhau
+### 4.2. Differencing: Subtracting Adjacent Queries
 
-Giả sử một báo cáo giả lập về nhóm nhân viên có hai kết quả:
+Suppose a synthetic report on an employee group yields two results:
 
-- Truy vấn A: số người thuộc một nhóm thống kê = **8**.
-- Truy vấn B: cùng nhóm, nhưng **loại trừ đúng một người đã biết** = **7**.
+- Query A: people in a statistical cohort = **8**.
+- Query B: same cohort, **excluding one known individual** = **7**.
 
-Nếu một trường nhạy cảm được đưa thêm vào điều kiện, người xem có thể so sánh những tổng gần giống để suy ra thuộc tính của người bị loại hoặc thêm. Việc chỉ trả số đếm lớn hơn 1 cũng không loại bỏ nguy cơ, vì **hiệu của hai tổng** có thể chỉ tương ứng với một cá nhân.
+If a sensitive field is added to the criteria, viewers can compare nearly identical totals to deduce the excluded or added person's attribute. Returning only counts greater than 1 does not eliminate this risk, because **the difference of two totals** can correspond to a single individual.
 
-Đây là lý do ngưỡng nhóm tối thiểu **k** hoặc che các ô nhỏ có thể hữu ích nhưng **không đủ khi cho phép truy vấn tùy ý, chồng lấn hoặc lặp đi lặp lại**. Phải quản lý **tập truy vấn, phạm vi quyền và cơ chế thống kê**, không chỉ kiểm tra từng phản hồi độc lập.
+This is why minimum group thresholds **k** or small-cell suppression can help yet are **insufficient when arbitrary, overlapping, or repeated queries are allowed**. You must govern **query sets, permission scopes, and statistical mechanisms**, not merely check each response in isolation.
 
-### 4.3. Facet, filter dựa trên trường bị ẩn và suy luận thuộc tính
+### 4.3. Facets, Filtering on Hidden Fields, and Attribute Inference
 
-Một nhân viên có quyền xem phiếu hỗ trợ tổng quát nhưng không được xem trường **risk_flag** của khách hàng. Nếu API cho lọc theo risk_flag, việc phiếu có biến mất khỏi kết quả khi thay điều kiện có thể tiết lộ giá trị cờ. Ngay cả khi không hỗ trợ filter trực tiếp, facet theo **risk_flag**, hoặc sort theo cờ đó, vẫn có thể rò rỉ.
+An agent has permission to view general support tickets but not the customer's **risk_flag** field. If the API allows filtering by risk_flag, whether a ticket disappears when toggling the condition reveals the flag's value. Even without direct filters, faceting or sorting by **risk_flag** can still leak it.
 
-Vì vậy cần **quyền trên từng thao tác**: read field, filter field, sort field, aggregate field, export field. Nhiều hệ thống chỉ thực thi quyền khi serialize JSON, tức là quá muộn.
+Hence **per-operation permissions** are required: read field, filter field, sort field, aggregate field, export field. Many systems enforce permissions only at JSON serialization, which is too late.
 
-### 4.4. Enumeration và autocomplete
+### 4.4. Enumeration and Autocomplete
 
-Autocomplete có thể tiết lộ họ tên, email, tên tài liệu hoặc giá trị nhạy cảm mà người dùng không có quyền đọc. Các truy vấn từ khóa rất ngắn, ký tự đại diện hoặc phân trang không giới hạn làm tăng nguy cơ liệt kê. Giới hạn độ dài truy vấn và tần suất giúp giảm quy mô lạm dụng, nhưng **không thể thay việc lọc kết quả gợi ý theo quyền**.
+Autocomplete can expose full names, emails, document titles, or sensitive values a user lacks permission to read. Very short query strings, wildcards, or unbounded pagination amplify enumeration risk. Minimum query lengths and rate limits reduce abuse scale, but **cannot replace filtering suggestions by permissions**.
 
-### 4.5. Liên kết giữa các lần công bố và dịch vụ
+### 4.5. Cross-Release and Cross-Service Linkage
 
-Hôm nay search trả 0 kết quả, hôm sau trả 1, qua đó hé lộ một sự kiện mới; một bản cache từ lần truy vấn trước có thể tồn tại sau khi quyền bị thu hồi; hai microservices có thể áp dụng chính sách khác nhau cho cùng một đối tượng. Khi tập kết quả, các bộ lọc và thời điểm được kết hợp, rủi ro tăng lên kể cả khi từng request riêng lẻ đều hợp lệ.
+Today a search returns 0 results and tomorrow it returns 1, revealing a new event; a cached result from an earlier query may persist after permissions are revoked; two microservices may enforce different policies for the same object. Combining result sets, filters, and timing increases risk even when each individual request is valid.
 
-## 5. Nguyên tắc thiết kế: quyền dữ liệu trước, filter/search sau
+## 5. Design Principle: Data Authorization First, Filter/Search Second
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi điều kiện tìm kiếm] --> B[Xác thực và lấy ngữ cảnh tin cậy]
-    B --> C[Xây dựng phạm vi dữ liệu được phép]
-    C --> D[Kiểm tra quyền dùng trường và toán tử filter/search]
-    D --> E[Truy vấn trên tập dữ liệu đã giới hạn quyền]
-    E --> F[Xếp hạng, facet, count, phân trang theo chính sách]
-    F --> G[Giảm thiểu dữ liệu phản hồi và kiểm soát cache]
-    G --> H[Phản hồi và log an toàn]
+    A[Client sends search criteria] --> B[Authenticate and obtain trusted context]
+    B --> C[Build permitted data scope]
+    C --> D[Check permissions on filter/search fields and operators]
+    D --> E[Query within permission-restricted dataset]
+    E --> F[Rank, facet, count, paginate per policy]
+    F --> G[Minimize response data and control cache]
+    G --> H[Return response and log safely]
 ~~~
 
-**Thứ tự có ý nghĩa:** không lấy toàn bộ dữ liệu, tính tổng hoặc gợi ý trước rồi mới ẩn các hàng bị cấm ở bước cuối. Các phép tính search, scoring, facet và pagination phải hoạt động trên **tập dữ liệu thực sự được phép truy cập** hoặc theo một chính sách tiết lộ thống kê riêng đã được phê duyệt.
+**Order matters:** do not fetch all data, compute totals, or generate suggestions first and hide forbidden rows only at the final step. Search, scoring, faceting, and pagination must run over **the actually authorized dataset** or follow an approved statistical disclosure policy.
 
-### 5.1. Scope từ server, không tin tenant hoặc owner do client khai báo
+### 5.1. Server-Derived Scope, Never Trust Client-Declared Tenant or Owner
 
-Với ứng dụng nhiều tenant, máy chủ xác định tenant từ thông tin đã xác thực và được ủy quyền. Không coi query parameter **tenant_id**, **owner_id**, **role** hay header tự nhập là bằng chứng quyền truy cập.
+In multi-tenant applications, the server determines the tenant from authenticated and authorized identity. Never treat query parameters **tenant_id**, **owner_id**, **role**, or self-supplied headers as proof of access rights.
 
-Ví dụ, nếu một người chỉ được xem phiếu do mình phụ trách trong tenant của mình, mọi truy vấn phải ràng buộc đồng thời điều kiện **tenant hợp lệ** và **assigned_to = người gọi** (trừ các vai trò có quyền rộng hơn đã được chứng thực). Điều kiện này phải có hiệu lực trước khi tính tổng hay gợi ý.
+For example, if someone may only view tickets assigned to them within their tenant, every query must simultaneously bind **valid tenant** and **assigned_to = caller** (except verified broader roles). This predicate must take effect before computing totals or suggestions.
 
-Nếu dùng PostgreSQL Row-Level Security (RLS), có thể dùng như lớp bảo vệ bổ sung, nhưng cần kiểm soát cách truyền danh tính đáng tin cậy vào phiên truy vấn, quyền bypass RLS, connection pooling và kiểm thử quyền. Không coi RLS là đủ nếu ứng dụng còn search index bên ngoài.
+PostgreSQL Row-Level Security (RLS) can serve as an extra defense layer, provided you control how trusted identity enters query sessions, RLS bypass privileges, connection pooling, and permission testing. Do not rely on RLS alone if the application also uses an external search index.
 
-### 5.2. Chính sách cho trường và toán tử
+### 5.2. Policies for Fields and Operators
 
-| Nhóm trường | Read | Filter/Search | Sort/Facet | Ví dụ cách quyết định |
+| Field Group | Read | Filter/Search | Sort/Facet | Decision Example |
 | --- | --- | --- | --- | --- |
-| Trạng thái công việc, ngày tạo đã được cấp quyền | Theo vai trò | Có thể cho phép | Có thể cho phép | Phục vụ workflow được phê duyệt. |
-| Họ tên/email trong hồ sơ riêng tư | Hạn chế | Hạn chế riêng | Thường hạn chế | Người hỗ trợ có thể tra đúng hồ sơ được phân công, không tìm trên toàn tổ chức. |
-| Chẩn đoán, mức lương, risk_flag | Rất hạn chế | Không mặc định | Không mặc định | Không lọc gián tiếp bằng thuộc tính bị cấm xem. |
-| Mã token, mật khẩu, thông tin xác thực | Không trả | Không cho | Không cho | Không tạo index tìm kiếm cho secret. |
-| Trường sinh tự do từ metadata | Theo định nghĩa và kiểm duyệt | Chỉ qua allowlist cụ thể | Không tự kích hoạt | Ngăn mở rộng filter khi thêm cột mới. |
+| Authorized task status, creation date | By role | May allow | May allow | Supports approved workflows. |
+| Name/email in private profiles | Restricted | Separately restricted | Usually restricted | Support can look up assigned cases, not search organization-wide. |
+| Diagnosis, salary, risk_flag | Highly restricted | Not by default | Not by default | Do not indirectly filter by attributes forbidden to read. |
+| Tokens, passwords, credentials | Never return | Forbidden | Forbidden | Do not index secrets for search. |
+| Dynamically generated metadata fields | Per definition and review | Explicit allowlist only | Do not auto-enable | Prevent filter expansion when new columns are added. |
 
-**Allowlist** nên quy định riêng trường, toán tử và kiểu dữ liệu. Ví dụ chỉ cho **status in tập giá trị cố định**, **created_after dưới dạng ngày hợp lệ** và **sort_by thuộc danh sách cho phép**; từ chối filter tùy ý vào JSON path, nested property hoặc toán tử truy vấn của engine.
+**Allowlists** should specify individual fields, operators, and data types. For example, allow only **status in fixed set**, **created_after as valid date**, and **sort_by from approved list**; reject arbitrary filters into JSON paths, nested properties, or engine query operators.
 
-### 5.3. Giới hạn và trả ít metadata cần thiết
+### 5.3. Limit and Return Minimal Necessary Metadata
 
-Chọn phản hồi có **items** và một con trỏ trang kế tiếp phù hợp, nhưng không mặc định trả **total**, **total_pages**, **facets**, **distinct values** hoặc score chi tiết. Việc giấu total chỉ giảm một kênh; **has_more**, thứ tự, lỗi và số item vẫn có thể tiết lộ thông tin nên cũng cần đánh giá.
+Prefer responses with **items** and an appropriate next-page cursor, avoiding default returns of **total**, **total_pages**, **facets**, **distinct values**, or detailed scores. Hiding total closes only one channel; **has_more**, ordering, errors, and item counts can still leak information and must also be assessed.
 
-Nếu cần thống kê, hãy xác định **ai được phép xem thống kê nào**, phạm vi cohort nào, độ chi tiết nào và có được truy vấn liên tục không. Không coi ngưỡng nhóm nhỏ, làm tròn số hoặc delay phản hồi là bảo đảm đầy đủ.
+If statistics are needed, define **who may view which statistics**, which cohort scope, what granularity, and whether continuous querying is allowed. Do not treat small-group thresholds, rounding, or response delays as complete guarantees.
 
-## 6. Ví dụ API lọc phiếu hỗ trợ có giới hạn quyền
+## 6. Example: Permission-Bounded Support Ticket Filter API
 
-Đoạn Python sau minh họa cách dựng truy vấn SQL trong một backend. Dữ liệu ví dụ thuộc bảng **support_tickets** với các cột: ticket_id, tenant_id, assigned_user_id, status, created_at và normalized_title. Nhân viên thường chỉ được xem phiếu của mình trong tenant; người quản lý được xem phiếu của tenant khi quyền quản lý đã được xác thực.
+The Python snippet below illustrates constructing a SQL query in a backend. Sample data sits in **support_tickets** with columns: ticket_id, tenant_id, assigned_user_id, status, created_at, and normalized_title. Regular agents view only their own tickets in the tenant; managers view tenant tickets once manager permissions are verified.
 
 ~~~python
 from dataclasses import dataclass
@@ -159,7 +159,7 @@ ALLOWED_SORT = {
 class Principal:
     user_id: str
     tenant_id: str
-    can_view_tenant_tickets: bool  # Tính từ quyền đã được xác minh ở server.
+    can_view_tenant_tickets: bool  # Computed from server-verified permissions.
 
 
 def search_tickets(
@@ -172,26 +172,26 @@ def search_tickets(
     limit: int = 20,
 ) -> list[tuple]:
     if not principal.user_id or not principal.tenant_id:
-        raise ValueError("Thiếu ngữ cảnh xác thực")
+        raise ValueError("Missing authentication context")
     if status is not None and status not in ALLOWED_STATUS:
-        raise ValueError("Trạng thái không hợp lệ")
+        raise ValueError("Invalid status")
     if sort not in ALLOWED_SORT:
-        raise ValueError("Kiểu sắp xếp không hợp lệ")
+        raise ValueError("Invalid sort order")
     if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("Giới hạn trang không hợp lệ")
+        raise ValueError("Invalid page limit")
     if keyword is not None:
         keyword = keyword.strip()
         if not 3 <= len(keyword) <= 80:
-            raise ValueError("Từ khóa không hợp lệ")
+            raise ValueError("Invalid keyword")
 
-    # Tenant lấy từ principal tin cậy, không nhận từ query parameter.
+    # Tenant comes from trusted principal, not from query parameters.
     sql = (
         "SELECT ticket_id, status, created_at "
         "FROM support_tickets WHERE tenant_id = ?"
     )
     values: list[object] = [principal.tenant_id]
 
-    # Phân quyền hàng trước khi áp dụng filter/tìm kiếm.
+    # Row-level authorization before applying filters/search.
     if not principal.can_view_tenant_tickets:
         sql += " AND assigned_user_id = ?"
         values.append(principal.user_id)
@@ -201,199 +201,199 @@ def search_tickets(
         values.append(status)
 
     if keyword is not None:
-        # Chỉ tìm trên normalized_title khi chính sách cho phép vai trò này.
-        # Tùy sản phẩm, trường tiêu đề có thể cần được kiểm duyệt để tránh PII.
+        # Search normalized_title only when policy permits this role.
+        # Depending on product, titles may need review to avoid PII.
         sql += " AND normalized_title LIKE ?"
         values.append("%" + keyword + "%")
 
-    # ORDER BY lấy từ tập hằng số ở server, không ghép input tùy ý.
+    # ORDER BY comes from server constants, never concatenated arbitrary input.
     sql += " ORDER BY " + ALLOWED_SORT[sort] + " LIMIT ?"
     values.append(limit)
     return connection.execute(sql, values).fetchall()
 ~~~
 
-**Đọc đúng phạm vi ví dụ:**
+**Understanding the example's scope:**
 
-- Đoạn mã minh họa **ràng buộc tenant, giới hạn hàng, allowlist filter, parameterized SQL và danh sách trường trả về tối thiểu**. Các trường được dùng để lọc và tìm kiếm đều cần được policy cho phép; nếu tiêu đề có PII, phải xử lý hoặc cấm tìm trên trường đó.
-- Giá trị **can_view_tenant_tickets** phải do cơ chế phân quyền tin cậy xác định, **không** nhận từ body hoặc query do client tự khai. Nếu phân quyền theo nhóm, phòng ban, trạng thái hay hồ sơ chuyên biệt, cần bổ sung các ràng buộc tương ứng.
-- **LIKE** có thể coi ký tự % và _ là wildcard; tùy mục tiêu có thể phải escape wildcard hoặc sử dụng full-text search đã kiểm soát. Mã này chưa triển khai rate limit, cursor, kiểm soát thống kê, auditing, hay xử lý đồng bộ search index.
-- Không trả **COUNT(*)** hoặc facet trong ví dụ vì endpoint chỉ cần danh sách phiếu được phép xem. Nếu sản phẩm cần tổng, phải thiết kế quyền và rủi ro suy diễn riêng.
-- Không nên áp dụng nguyên mẫu SQLite này cho production mà không xử lý xác thực, truy vấn thực tế, phân trang an toàn, dữ liệu đầu vào và kiểm thử hệ thống.
+- The code illustrates **tenant binding, row limits, filter allowlists, parameterized SQL, and minimal returned fields**. Fields used for filtering and searching must be policy-permitted; if titles contain PII, sanitize or forbid searching that field.
+- **can_view_tenant_tickets** must be determined by a trusted authorization mechanism, **never** read from client-declared bodies or queries. If permissions depend on group, department, status, or specialized cases, add corresponding constraints.
+- **LIKE** treats `%` and `_` as wildcards; depending on requirements, escape wildcards or use controlled full-text search. This code does not implement rate limits, cursors, statistical controls, auditing, or search index synchronization.
+- It omits **COUNT(*)** or facets because the endpoint only needs the authorized ticket list. If the product requires totals, design permissions and inference protections separately.
+- Do not copy this SQLite prototype into production without handling authentication, real queries, safe pagination, input sanitization, and system testing.
 
-### 6.1. Vì sao không thể “lọc quyền ở bước cuối”?
+### 6.1. Why Can Permissions Not Be "Filtered at the Final Step"?
 
-Phản ví dụ về thứ tự xử lý sai:
+Anti-pattern of wrong processing order:
 
 ~~~text
-1. Search toàn bộ index của tổ chức với điều kiện nhạy cảm.
-2. Tính total, facets và top_score trên mọi bản ghi tìm được.
-3. Sau đó chỉ xóa các item bị cấm khỏi response.items.
-4. Trả total và facet như cũ.
+1. Search the organization's entire index using sensitive criteria.
+2. Compute total, facets, and top_score across all matched records.
+3. Then strip forbidden items from response.items only.
+4. Return total and facets unchanged.
 ~~~
 
-Người dùng không thấy item bị cấm nhưng **total, facet và score đã chịu ảnh hưởng của item đó**. Cách xử lý đúng là giới hạn tập tài liệu được phép ngay khi truy vấn engine, trước khi tính mọi kết quả phụ. Trong trường hợp nghiệp vụ chỉ cho phép aggregate mà không cho phép dữ liệu hàng, cần một **chính sách xuất số liệu thống kê riêng**, không tái sử dụng quyền list item một cách tùy tiện.
+The user does not see forbidden items, yet **total, facets, and scores were influenced by those items**. The right approach restricts the authorized document set right inside the engine query before computing any secondary outputs. When business logic allows aggregates without row-level data, enforce a **dedicated statistical output policy** rather than arbitrarily reusing list-item permissions.
 
-### 6.2. Khi dùng Elasticsearch, OpenSearch hoặc công cụ search ngoài
+### 6.2. Using Elasticsearch, OpenSearch, or External Search Engines
 
-Điều kiện truy vấn phải có **bộ lọc bắt buộc do server tạo** theo tenant và ACL tài liệu. Bộ lọc này áp dụng đồng nhất cho hits, suggestions, aggregations, highlighting và vector/hybrid search; kiểm tra cả các tính năng engine có thực hiện gợi ý hoặc thu thập từ điển độc lập với bộ lọc hits hay không.
+Queries must inject **mandatory server-generated filters** by tenant and document ACL. These filters apply uniformly to hits, suggestions, aggregations, highlighting, and vector/hybrid search; verify whether engine features generate suggestions or collect term dictionaries independently of the hits filter.
 
-Không để client gửi thẳng DSL của engine với các trường tùy ý. Cân nhắc phân tách index nếu cần để giảm phạm vi dữ liệu, nhưng vẫn phải kiểm tra ACL ở đường đọc. Khi tài liệu đổi người sở hữu, bị thu hồi quyền hoặc yêu cầu xóa, **index, bản sao tìm kiếm, autocomplete và cache** phải được cập nhật/thu hồi đúng quy trình. Chỉ sửa quyền trên cơ sở dữ liệu gốc chưa đủ nếu index vẫn trả nội dung cũ.
+Never let clients submit raw engine DSL with arbitrary fields. Consider splitting indexes where needed to reduce data exposure, yet still enforce ACLs on read paths. When documents change owners, lose permissions, or receive deletion requests, **indexes, search replicas, autocomplete, and caches** must be updated/revoked properly. Updating permissions only in the primary database is insufficient if the index still serves stale content.
 
-## 7. Bảo vệ các tính năng phụ của search
+## 7. Protecting Secondary Search Features
 
-### 7.1. Total, facets và thống kê
+### 7.1. Totals, Facets, and Statistics
 
-Một báo cáo tổng hợp được phép xem không nhất thiết được phép mở rộng thành mọi bộ lọc có độ chi tiết tùy ý. Những cách giảm thiểu cần đánh giá theo từng trường hợp:
+Permission to view an aggregate report does not automatically allow arbitrary granular filter combinations. Mitigations to evaluate case by case:
 
-- Dùng **tập thống kê được định nghĩa trước** thay vì cho phép người dùng ghép mọi điều kiện.
-- Không trả kết quả của nhóm quá nhỏ, đồng thời xét **các truy vấn lân cận hoặc chồng lấn** có thể lấy hiệu.
-- Giảm độ chi tiết thời gian, địa điểm, nhóm tuổi và hạn chế kết hợp thuộc tính nhạy cảm.
-- Giới hạn truy vấn theo người dùng, tenant, mục đích, độ rộng cửa sổ và phạm vi truy cập.
-- Khi cần bảo đảm toán học cho thống kê, xem xét **differential privacy** được thiết kế đúng với đơn vị bảo vệ, cơ chế nhiễu và ngân sách quyền riêng tư được quản lý; không gọi phép làm tròn hay thêm nhiễu tùy ý là differential privacy.
+- Use **predefined statistics** instead of letting users combine arbitrary predicates.
+- Suppress results for overly small groups while considering **adjacent or overlapping queries** that permit differencing.
+- Coarsen granularity for time, location, age brackets, and restrict combining sensitive attributes.
+- Limit queries by user, tenant, purpose, time window width, and access scope.
+- When mathematical statistical guarantees are needed, consider properly designed **differential privacy** with defined privacy units, noise mechanisms, and managed privacy budgets; do not label arbitrary rounding or noise as differential privacy.
 
-**K-anonymity, che ô nhỏ và làm tròn số không đủ cho mọi tập truy vấn**, đặc biệt khi nhiều lần trả kết quả có thể được so sánh. Rate limiting cũng không ngăn một truy vấn đơn lẻ gây rò rỉ nghiêm trọng.
+**K-anonymity, small-cell suppression, and rounding are insufficient for all query sets**, especially when multiple outputs can be compared. Rate limiting likewise cannot stop a single query from causing a serious leak.
 
-### 7.2. Autocomplete, suggestions và tìm kiếm mờ
+### 7.2. Autocomplete, Suggestions, and Fuzzy Search
 
-Gợi ý cần chạy trên tài liệu hoặc từ điển đã được cấp quyền. Không xây bộ từ điển toàn hệ thống chứa họ tên, email hoặc nội dung tài liệu bí mật rồi để mọi tenant cùng tra cứu. Kiểm soát độ dài từ khóa, số gợi ý và khả năng truy vấn ký tự đại diện. Với hệ thống có dữ liệu đặc biệt nhạy cảm, có thể tắt tính năng gợi ý trên trường đó, hoặc chỉ dùng danh mục công khai đã được phê duyệt.
+Suggestions must run over authorized documents or dictionaries. Never build a system-wide dictionary of full names, emails, or confidential document titles accessible across tenants. Control keyword length, suggestion counts, and wildcard queries. For highly sensitive data, disable suggestions on that field or use only approved public catalogs.
 
-Fuzzy search, tìm kiếm ngữ nghĩa và embedding cũng cần bảo vệ: điểm tương đồng, snippet, highlight hoặc trích dẫn của tài liệu bị cấm có thể lộ thông tin nếu pipeline không lọc theo quyền ở tầng retrieval. Không dùng một mô hình ngôn ngữ để diễn giải nội dung tài liệu mà người gọi không có quyền truy cập.
+Fuzzy search, semantic search, and embeddings also need protection: similarity scores, snippets, highlights, or citations from forbidden documents can leak information if the pipeline does not filter by permissions at the retrieval layer. Never use a language model to summarize or paraphrase documents the caller lacks permission to access.
 
-### 7.3. Pagination và cursor
+### 7.3. Pagination and Cursors
 
-**Offset**, **total_pages** và **has_more** có thể tiết lộ quy mô hoặc biến động tập kết quả. Con trỏ trang nên là giá trị không dễ giả mạo, có thời hạn, gắn với **ngữ cảnh người dùng/tenant, filter và sort hợp lệ** khi cần; không lấy cursor như giấy phép bỏ qua bước phân quyền ở request kế tiếp. Dù dùng cursor, mỗi trang vẫn phải thực thi chính sách đọc hiện hành.
+**Offset**, **total_pages**, and **has_more** can reveal dataset size or churn. Page cursors should be tamper-resistant, time-limited, and bound to **user/tenant context, filters, and valid sort orders** where needed; never treat a cursor as a pass to skip authorization on the next request. Even with cursors, every page must enforce active read policies.
 
-Nếu cursor mã hóa ID/khóa sort nhạy cảm, cần ký hoặc bảo vệ nội dung phù hợp; mã hóa base64 đơn thuần không bảo mật giá trị. Việc quay lại một cursor sau khi bị thu hồi quyền phải tuân theo chính sách quyền mới.
+If a cursor encodes sensitive IDs/sort keys, sign or protect its contents appropriately; plain base64 encoding does not secure values. Returning to a cursor after permission revocation must obey the updated policy.
 
-### 7.4. Lỗi và khác biệt thời gian
+### 7.4. Errors and Timing Differences
 
-Đối với tài nguyên không được phép biết là có tồn tại, có thể thống nhất mã phản hồi và thông điệp cho trường hợp ngoài phạm vi truy cập. Tuy nhiên không nhất thiết phải làm mọi endpoint có thời gian đáp ứng giống nhau tuyệt đối; cần đánh giá xem chênh lệch ổn định có tạo kênh phụ đáng kể không, đặc biệt với ID dễ đoán hoặc truy vấn tập nhỏ.
+For resources whose existence must stay hidden, unify response codes and messages for out-of-scope cases. While every endpoint does not strictly require identical latency, assess whether consistent timing differences create a material side channel, particularly with guessable IDs or small-set queries.
 
-Tránh thông báo chi tiết kiểu “Mã hồ sơ hợp lệ nhưng hồ sơ thuộc tenant khác” ở kênh client. Chi tiết phục vụ điều tra có thể nằm trong audit log được bảo vệ và giới hạn lưu giữ.
+Avoid detailed messages like "Record ID is valid but belongs to another tenant" on client channels. Diagnostic details belong in protected audit logs with limited retention.
 
-### 7.5. Cache và CDN
+### 7.5. Caches and CDNs
 
-Kết quả search mang tính cá nhân hoặc tenant không được chia sẻ bằng cache key chỉ gồm URL khi phản hồi phụ thuộc quyền của người gọi. Cần chọn đúng chế độ private/no-store nếu phù hợp, hoặc cache có khóa ràng buộc ngữ cảnh chính sách với quy tắc invalidation rõ ràng. Kiểm tra cache ở gateway, reverse proxy, search service, CDN và phía client.
+Personalized or tenant-scoped search results must not be shared under URL-only cache keys when responses depend on caller permissions. Choose `private`/`no-store` properly, or use caches keyed with policy context and explicit invalidation rules. Audit caching at gateways, reverse proxies, search services, CDNs, and clients.
 
-Khi quyền thay đổi hoặc hồ sơ bị xóa, phải có đường làm mất hiệu lực kết quả và gợi ý cũ. **Cache hit** không được bỏ qua kiểm tra quyền với dữ liệu nhạy cảm.
+When permissions change or records are deleted, invalidate stale results and suggestions. A **cache hit** must never bypass authorization checks for sensitive data.
 
-## 8. Môi trường microservices: tránh chính sách lệch nhau
+## 8. Microservices Environment: Avoiding Policy Drift
 
-Giả sử service **patients** kiểm tra quyền đúng ở endpoint đọc hồ sơ, nhưng service **analytics** cho phép facet theo phòng khám trên toàn kho; hoặc service **search** vẫn giữ document đã bị service nguồn thu hồi quyền. Khi đó kẻ quan sát có thể đi đường vòng qua service phụ.
+Suppose the **patients** service enforces permissions strictly on profile reads, yet **analytics** allows clinic-wide faceting across the whole repository, or **search** retains documents whose access was revoked at the source. Observers can then bypass controls via the secondary service.
 
-### 8.1. Ranh giới cần giữ đồng bộ
+### 8.1. Boundaries to Keep Synchronized
 
-| Thành phần | Rủi ro nếu thiếu nhất quán | Kiểm soát chính |
+| Component | Risk if Inconsistent | Primary Control |
 | --- | --- | --- |
-| API gateway | Chỉ kiểm tra đăng nhập nhưng không kiểm tra quyền dữ liệu | Authentication ở biên; authorization theo đối tượng ở service chịu trách nhiệm. |
-| Search service | Index lưu dữ liệu vượt tenant hoặc ACL lỗi thời | Scope cưỡng chế từ ngữ cảnh tin cậy, lọc tài liệu trước scoring/aggregation. |
-| Analytics service | Nhận truy vấn thống kê tùy ý, dùng dữ liệu rộng hơn quyền | Chính sách quyền thống kê, độ chi tiết, kiểm soát phép lấy hiệu. |
-| Autocomplete service | Trả từ điển xây từ toàn kho dữ liệu | Nguồn gợi ý công khai hoặc tập dữ liệu theo quyền được xác minh. |
-| Export service | Xuất nhiều cột/bản ghi hơn danh sách trên UI | Phân quyền và allowlist độc lập; không dựa vào mask tại frontend. |
-| Cache/queue | Dữ liệu từ tenant này hiển thị cho tenant khác; quyền cũ còn tồn tại | Khóa cache theo policy, kiểm tra TTL/invalidation và đường xử lý sự kiện quyền. |
-| Log/APM | Ghi nguyên search term, email, token, filter nhạy cảm | Giảm dữ liệu log, redaction tại nguồn, bảo vệ audit và retention. |
+| API gateway | Checks login only, not data permissions | Edge authentication; object authorization at the responsible service. |
+| Search service | Index holds cross-tenant data or stale ACLs | Scope enforced from trusted context, document filtering before scoring/aggregation. |
+| Analytics service | Accepts arbitrary statistical queries over wider data than permitted | Statistical permission policies, coarsened granularity, differencing controls. |
+| Autocomplete service | Returns dictionary built from entire data store | Public suggestion source or permission-verified dataset. |
+| Export service | Exports more columns/rows than UI list | Independent authorization and allowlists; never rely on frontend masking. |
+| Cache/queue | Tenant A data served to Tenant B; revoked rights linger | Policy-keyed caching, TTL/invalidation checks, permission-event handling. |
+| Logs/APM | Records raw search terms, emails, tokens, sensitive filters | Minimize log data, redact at source, protect audit logs and retention. |
 
-### 8.2. Không coi service-to-service authentication là đủ
+### 8.2. Do Not Treat Service-to-Service Authentication as Sufficient
 
-Một service có thể được phép kết nối tới search index nhưng vẫn không được tự do thực hiện mọi truy vấn cho mọi người dùng. Chuyển **ngữ cảnh người gọi và quyền đã xác minh** qua ranh giới nội bộ bằng cơ chế tin cậy, giới hạn mục đích và quyền service account. Kiểm tra authorization ở điểm chịu trách nhiệm cho tài nguyên; không tin tùy ý header người gọi tự gửi đến public API.
+A service authorized to connect to a search index must still not run arbitrary queries for any user. Propagate **verified caller identity and permissions** across internal boundaries via trusted mechanisms, purpose limits, and scoped service accounts. Enforce authorization at the resource-owning service; never blindly trust headers callers send to public APIs.
 
-Các tác vụ nền, báo cáo theo lịch hoặc consumer sự kiện cần **service principal và phạm vi truy cập riêng**, không mượn một tài khoản quản trị toàn cục làm mặc định. Quyền của một người dùng bị thu hồi phải được áp dụng đồng bộ ở các dịch vụ liên quan.
+Background jobs, scheduled reports, or event consumers need **dedicated service principals and access scopes**, rather than borrowing a global admin account by default. Revoking a user's permissions must take effect consistently across related services.
 
-## 9. Kiểm thử các kịch bản suy diễn bằng dữ liệu giả lập
+## 9. Testing Inference Scenarios With Synthetic Data
 
-Không kiểm thử bằng cách cố ý liệt kê hồ sơ người thật hay liên tục thăm dò thuộc tính nhạy cảm trong production. Chuẩn bị fixture giả lập, hoặc môi trường kiểm thử được cấp phép, với ít nhất:
+Never test by intentionally enumerating real profiles or probing sensitive attributes in production. Prepare synthetic fixtures or an authorized test environment containing at least:
 
-- **Tenant A** và **Tenant B** có dữ liệu phân biệt.
-- **User A1** chỉ xem bản ghi của mình, **A-manager** có quyền theo nhóm, **B1** thuộc tenant khác.
-- Một bản ghi có thuộc tính cần bảo vệ mà không ai ngoài vai trò được cấp quyền được phép biết.
-- Một trường hợp nhóm nhỏ, một cặp truy vấn chồng lấn và một tài liệu vừa bị thu hồi quyền.
+- **Tenant A** and **Tenant B** with distinct data.
+- **User A1** viewing only own records, **A-manager** with group permissions, **B1** in another tenant.
+- A record with a protected attribute nobody outside an authorized role may learn.
+- A small-group case, an overlapping-query pair, and a recently revoked document.
 
-### 9.1. Ma trận kiểm tra tối thiểu
+### 9.1. Minimal Verification Matrix
 
-| Kiểm tra | Điều kiện giả lập | Kỳ vọng |
+| Check | Synthetic Condition | Expectation |
 | --- | --- | --- |
-| Ranh giới tenant | B1 truy vấn ID, filter hoặc từ khóa chỉ có ở Tenant A | Không nhận tài liệu, count, facet hay gợi ý tiết lộ A. |
-| Ranh giới theo người | A1 truy vấn một phiếu chỉ A-manager xem được | Không nhận item hoặc tín hiệu xác nhận tồn tại vượt chính sách. |
-| Trường bị cấm | A1 thử filter/sort/facet theo cờ nhạy cảm | Bị từ chối theo chính sách; không phản hồi khác biệt tiết lộ giá trị. |
-| Tổng và nhóm nhỏ | Analyst xem report có nhóm giả lập chỉ một người | Không tiết lộ cá nhân qua total/facet theo chính sách báo cáo. |
-| Truy vấn chồng lấn | Hai báo cáo hợp lệ có thể lấy hiệu ra một cá nhân | Chính sách thống kê xử lý được nguy cơ tổ hợp truy vấn. |
-| Autocomplete | Từ khóa giả lập chỉ tồn tại trong tài liệu bị cấm | Không gợi ý nội dung, tên hoặc ID từ tài liệu đó. |
-| Sorting và pagination | Thay sort/cursor để tiếp cận bản ghi bị cấm | Mọi trang giữ đúng quyền; không bị ảnh hưởng bởi bản ghi ngoài phạm vi. |
-| Thu hồi quyền | Quyền xem tài liệu bị xóa sau khi đã tạo index/cache | Search, facet, gợi ý, cache không còn trả dữ liệu cũ. |
-| Export | Dùng quyền viewer tải dữ liệu hoặc báo cáo | Export không vượt phạm vi và cột được phép. |
-| Log | Search chứa giá trị thử định danh | Log không giữ search term/PII không cần thiết; audit có mục đích và giới hạn. |
+| Tenant boundary | B1 queries an ID, filter, or keyword existing only in Tenant A | Receives no documents, counts, facets, or suggestions disclosing A. |
+| User boundary | A1 queries a ticket viewable only by A-manager | Receives no items or existence signals exceeding policy. |
+| Forbidden field | A1 attempts filter/sort/facet on sensitive flag | Rejected per policy; no distinct responses leaking value. |
+| Totals and small groups | Analyst views report containing a 1-person synthetic group | Does not expose individual via total/facet under reporting policy. |
+| Overlapping queries | Two valid reports can be differenced to isolate one person | Statistical policy addresses combined-query risk. |
+| Autocomplete | Synthetic keyword exists only in a forbidden document | Suggests no content, names, or IDs from that document. |
+| Sorting and pagination | Alter sort/cursor to reach forbidden records | Every page respects permissions; unaffected by out-of-scope records. |
+| Permission revocation | View access removed after index/cache populated | Search, facets, suggestions, caches no longer return stale data. |
+| Export | Viewer role downloads data or reports | Export stays within permitted scope and columns. |
+| Logs | Search includes synthetic identifier test value | Logs retain no unnecessary search terms/PII; audits are purposeful and bounded. |
 
-### 9.2. Kiểm tra số liệu mà không làm lộ dữ liệu thật
+### 9.2. Recording Metrics Without Exposing Real Data
 
-Nên thu thập **pass/fail theo test case**, mức quyền, route, loại đầu ra và số lượng trường hợp vi phạm. Nếu phát hiện dữ liệu nhạy cảm trong log hoặc response, bằng chứng cần được biên tập và lưu trong phạm vi có kiểm soát. Ghi rõ bản build, thời điểm, principal giả lập, chính sách kỳ vọng và kết quả thật để có thể kiểm tra lại sau khi sửa.
+Collect **pass/fail per test case**, permission level, route, output type, and violation counts. When sensitive data appears in logs or responses, redact evidence and store it under access control. Record build version, timestamp, synthetic principal, expected policy, and actual result for re-testing after fixes.
 
-Test âm tính chỉ ra chưa phát hiện rò rỉ ở những trường hợp đã kiểm, **không chứng minh không có mọi kênh suy diễn**. Thay đổi bộ lọc, index mapping, quyền, search engine hoặc phạm vi chia sẻ đều có thể mở kênh mới.
+Negative tests show no leak was found in tested cases; **they do not prove zero inference channels exist**. Changes to filters, index mappings, permissions, search engines, or sharing scopes can open new channels.
 
-## 10. Checklist thiết kế và rà soát API
+## 10. API Design and Review Checklist
 
-Trước khi đưa một chức năng filter/search có dữ liệu cá nhân vào production, hãy đối chiếu:
+Before deploying a filter/search feature involving personal data to production, verify:
 
-- [ ] Mục đích tìm kiếm rõ ràng; người dùng có thật sự cần số đếm, facet, score hay tìm trên từng thuộc tính không?
-- [ ] Ngữ cảnh người gọi, tenant và quyền được lấy từ nguồn xác thực tin cậy, không lấy từ tham số tự khai?
-- [ ] Quyền trên bản ghi được thực thi **trước** tìm kiếm, xếp hạng, thống kê và phân trang?
-- [ ] Có allowlist trường, toán tử, điều kiện filter, độ dài truy vấn, sort và export theo vai trò?
-- [ ] Trường bị cấm đọc có bị chặn cả **filter, sort, facet, highlight và suggestion**?
-- [ ] Mọi truy vấn có giới hạn chi phí, số kết quả và tần suất hợp lý, kèm kiểm soát hành vi lạm dụng?
-- [ ] Các báo cáo tổng hợp có xét nhóm nhỏ, truy vấn chồng lấn, differencing và nhiều lần phát hành?
-- [ ] Search index, vector store, autocomplete và các dịch vụ phụ có quyền và dữ liệu đồng bộ với nguồn không?
-- [ ] Cache/cursor có gắn ngữ cảnh chính sách, thay đổi quyền có làm mất hiệu lực dữ liệu cũ?
-- [ ] Lỗi, tổng trang, has_more và thời gian phản hồi có bị lợi dụng làm tín hiệu ngoài quyền không?
-- [ ] Search term, filter chứa PII hoặc secret có bị ghi vào log, tracing, analytics và công cụ bên thứ ba không?
-- [ ] Quy trình quyền của chủ thể dữ liệu, retention và deletion áp dụng cho index, cache, bản sao và log liên quan?
-- [ ] Đã kiểm thử ít nhất hai tenant, nhiều vai trò, một bản ghi nhạy cảm giả lập và tình huống thu hồi quyền?
-- [ ] Có quyết định đánh giá tác động quyền riêng tư khi quy mô, tính nhạy cảm hoặc kiểu xử lý đòi hỏi theo quy định áp dụng?
+- [ ] Search purpose is clear; do users truly need counts, facets, scores, or per-attribute search?
+- [ ] Caller context, tenant, and permissions derive from trusted auth, not self-declared params?
+- [ ] Record permissions are enforced **before** searching, ranking, aggregating, and paginating?
+- [ ] Per-role allowlists exist for fields, operators, filter predicates, query lengths, sorts, and exports?
+- [ ] Fields forbidden to read are also blocked from **filtering, sorting, faceting, highlighting, and suggestions**?
+- [ ] Every query has reasonable cost, result-count, and rate limits, plus abuse controls?
+- [ ] Aggregate reports account for small groups, overlapping queries, differencing, and repeated releases?
+- [ ] Search indexes, vector stores, autocomplete, and auxiliary services stay synced with source permissions and data?
+- [ ] Caches/cursors bind policy context; permission changes invalidate stale data?
+- [ ] Errors, total pages, has_more, and latency cannot be exploited as unauthorized signals?
+- [ ] Search terms, PII-bearing filters, or secrets are kept out of logs, tracing, analytics, and third-party tools?
+- [ ] Data subject rights workflows, retention, and deletion apply to indexes, caches, copies, and related logs?
+- [ ] Tested with at least two tenants, multiple roles, a synthetic sensitive record, and revocation scenarios?
+- [ ] Privacy impact assessment decisions made where scale, sensitivity, or processing types require under applicable rules?
 
-## 11. Bài tập tình huống
+## 11. Case Exercises
 
-### Tình huống A — Ẩn kết quả nhưng giữ total
+### Case A — Hiding Results While Keeping Total
 
-Một API chỉ trả ba phiếu gần nhất được cấp quyền. Dù người gọi không được xem hồ sơ thuộc nhóm khác, trường **total** vẫn tính trên toàn bộ bản ghi phù hợp từ khóa trước khi áp dụng quyền.
+An API returns only the three most recent authorized tickets. Although the caller cannot view records from other groups, **total** is still computed across all keyword-matching records before applying permissions.
 
-**Câu hỏi:** Có rò rỉ không? Nên đặt phép tính total ở đâu?
+**Question:** Is there a leak? Where should total be calculated?
 
-**Gợi ý:** Có thể rò rỉ sự hiện diện và quy mô của nhóm không được phép. Nếu total là cần thiết và được phép, chỉ tính trên tập đã được giới hạn quyền. Nếu có báo cáo thống kê riêng, phải thiết kế chính sách tiết lộ phù hợp thay vì dùng total toàn cục.
+**Hint:** Yes, it can leak the existence and size of unauthorized groups. If total is needed and allowed, compute it strictly over the permission-bounded set. For separate statistical reports, design an appropriate disclosure policy instead of global totals.
 
-### Tình huống B — Search không trả trường lương
+### Case B — Search Does Not Return Salary Field
 
-Người dùng thấy danh sách nhân viên nhưng không được xem lương. API lại cho phép filter theo **salary_above** và trả danh sách nhân viên khớp điều kiện.
+Users view an employee list without seeing salaries. Yet the API permits filtering by **salary_above** and returns matching employees.
 
-**Câu hỏi:** Chỉ ẩn trường lương khỏi JSON đã đủ chưa?
+**Question:** Is hiding salary from JSON enough?
 
-**Gợi ý:** Chưa. Filter theo lương có thể tiết lộ quan hệ lớn/nhỏ, kể cả khi không có trường salary trong response. Phải kiểm tra quyền **filter/sort theo lương** độc lập với quyền xem hàng và trả trường.
+**Hint:** No. Filtering by salary exposes ordering/threshold comparisons even without the salary field in the response. Control **filter/sort permission on salary** independently of row viewing and field return.
 
-### Tình huống C — Gợi ý tìm kiếm trên toàn kho
+### Case C — Autocomplete Index Across Entire Repository
 
-Autocomplete index trộn tên tài liệu công khai và tài liệu nội bộ của nhiều tenant, trong khi kết quả search chính đã kiểm tra tenant rất chặt.
+The autocomplete index mixes public and internal document titles across tenants, while main search results enforce strict tenant checks.
 
-**Câu hỏi:** Vấn đề nằm ở đâu?
+**Question:** Where is the flaw?
 
-**Gợi ý:** Suggestion là một đầu ra riêng; từ điển gợi ý không được phép chứa hoặc để lộ dữ liệu từ tài liệu ngoài quyền. Cần lọc tại nguồn gợi ý, phân tách dữ liệu hoặc chỉ sử dụng từ điển công khai phù hợp.
+**Hint:** Suggestions are a separate output; suggestion dictionaries must never contain or expose data from unauthorized documents. Filter at the suggestion source, partition data, or use only appropriate public dictionaries.
 
-### Tình huống D — Cache sau khi thu hồi quyền
+### Case D — Cache After Permission Revocation
 
-Người dùng có quyền đọc một phiếu lúc 09:00. Quyền bị thu hồi lúc 09:10 nhưng kết quả tìm kiếm đã cache vẫn trả phiếu đó lúc 09:15.
+A user had permission to read a ticket at 09:00. Permission was revoked at 09:10, yet cached search results still returned that ticket at 09:15.
 
-**Câu hỏi:** Cache cần đáp ứng những nguyên tắc nào?
+**Question:** What principles must the cache satisfy?
 
-**Gợi ý:** Cache phải gắn với phạm vi người dùng/quyền, có cơ chế invalidation hoặc kiểm tra quyền lại khi phục vụ dữ liệu nhạy cảm. TTL ngắn không thay thế kiểm tra quyền nếu yêu cầu thu hồi hiệu lực ngay.
+**Hint:** Caches must bind user/permission scope and support invalidation or re-authorization when serving sensitive data. Short TTLs do not replace permission checks when immediate revocation is required.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao API không trả **items** nhưng vẫn trả **total = 1** có thể rò rỉ thông tin?
-2. Nếu người dùng được xem một danh sách, họ có tự động được phép filter hoặc sort theo trường nhạy cảm của các hàng đó không?
-3. Tại sao chặn các nhóm nhỏ tại từng response không đủ khi cho phép truy vấn thống kê chồng lấn?
-4. Với search index bên ngoài cơ sở dữ liệu gốc, quyền tài liệu cần được áp dụng ở thời điểm nào?
-5. Những bản sao nào ngoài search API chính cần được kiểm tra sau khi thu hồi quyền hoặc xóa một hồ sơ?
+1. Why can an API returning no **items** yet returning **total = 1** still leak information?
+2. If a user can view a list, are they automatically allowed to filter or sort by sensitive fields on those rows?
+3. Why is blocking small groups in individual responses insufficient when overlapping statistical queries are permitted?
+4. With an external search index separate from the primary database, when must document permissions be applied?
+5. Which copies beyond the main search API must be checked after revoking permissions or deleting a record?
 
-**Gợi ý đáp án:** (1) Số đếm có thể xác nhận sự hiện diện hoặc một thuộc tính của cá nhân. (2) Không; quyền filter/sort/aggregate là quyền riêng cần kiểm soát. (3) Hiệu hoặc giao của nhiều tổng có thể cô lập một người. (4) Trước khi trả hits, suggestions, scores, facet và count, đồng thời cập nhật index khi quyền thay đổi. (5) Cache, autocomplete, vector/search index, export, analytics, snapshot và log liên quan theo quy định áp dụng.
+**Answer hints:** (1) Counts can confirm an individual's presence or attribute. (2) No; filter/sort/aggregate permissions are distinct controls. (3) Differencing or intersecting multiple totals can isolate an individual. (4) Before returning hits, suggestions, scores, facets, and counts, while updating the index on permission changes. (5) Caches, autocomplete, vector/search indexes, exports, analytics, snapshots, and related logs per applicable rules.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**Filter và search có thể tiết lộ dữ liệu dù không trả hồ sơ cá nhân trực tiếp.** Số lượng, thứ tự, gợi ý, thống kê, thời gian phản hồi và những thay đổi giữa các truy vấn đều có thể trở thành kênh suy diễn. Vì vậy, bảo vệ quyền riêng tư cần được áp dụng ở tầng truy vấn và mọi dịch vụ phụ, không chỉ ở lớp hiển thị hay ở bước loại trường khỏi JSON.
+**Filter and search can disclose data without directly returning personal profiles.** Counts, ordering, suggestions, statistics, response times, and changes across queries can all become inference channels. Therefore, privacy protection must be enforced at the query layer and across all auxiliary services—not merely in the UI or by stripping JSON fields.
 
-Một thiết kế theo **Privacy by Design** sẽ xác định mục đích, đặt scope dữ liệu được phép từ ngữ cảnh tin cậy, kiểm soát riêng quyền dùng từng trường để lọc/tìm/sắp xếp/tổng hợp, giảm metadata trả về, bảo vệ search index/cache/export/log, quản lý quyền và lưu giữ theo vòng đời, đồng thời kiểm thử các tình huống suy diễn với dữ liệu giả lập trước và sau khi hệ thống thay đổi.
+A **Privacy by Design** architecture defines purpose, sets authorized data scopes from trusted context, separately governs filter/search/sort/aggregate permissions per field, minimizes returned metadata, protects search indexes/caches/exports/logs, manages permissions and retention across the lifecycle, and tests inference scenarios with synthetic data before and after system changes.

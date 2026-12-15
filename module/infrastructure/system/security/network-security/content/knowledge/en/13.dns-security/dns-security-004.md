@@ -1,316 +1,316 @@
-# DNS spoofing: nhận diện, phòng vệ và điều tra giả mạo phân giải tên miền
+# DNS Spoofing: Detection, Defense, and Investigation of Forged Name Resolution
 
-**DNS spoofing** (giả mạo thông tin phân giải tên miền) là hiện tượng một chủ thể không được phép làm cho máy khách, bộ phân giải hoặc thành phần mạng **nhận và sử dụng câu trả lời DNS không đúng với nguồn dữ liệu được tin cậy**. Một tên miền hợp lệ có thể bị dẫn đến địa chỉ không mong muốn, bản ghi thư điện tử bị thay đổi hoặc một thiết bị bị thuyết phục sử dụng DNS resolver do bên khác kiểm soát. Tác động phụ thuộc vào tài nguyên và các lớp xác thực phía sau: điều hướng nhầm website, gián đoạn dịch vụ, thu thập thông tin hoặc hỗ trợ hành vi giả mạo.
+**DNS spoofing** is the phenomenon in which an unauthorized actor causes a client, resolver, or network component to **receive and use a DNS answer that does not match a trusted data source**. A legitimate domain name may be steered to an unintended address, email records altered, or a device convinced to use a DNS resolver controlled by another party. The impact depends on the resource and downstream authentication layers: web misdirection, service disruption, data collection, or facilitating impersonation.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, DNS spoofing liên hệ chặt chẽ với **bảo vệ DNS, phân đoạn mạng, kiểm soát truy cập Wi-Fi/Ethernet, firewall, VPN, giám sát lưu lượng, threat modeling và kiến trúc cloud**. Đây không chỉ là câu chuyện “DNS trả IP sai”: cần hiểu **ai cung cấp câu trả lời, ở mắt xích nào, máy khách dựa vào đó ra quyết định gì và bằng chứng nào xác nhận sự can thiệp**.
+In the **SECURITY_NETWORK_SECURITY** module, DNS spoofing ties closely to **DNS protection, network segmentation, Wi-Fi/Ethernet access control, firewalls, VPNs, traffic monitoring, threat modeling, and cloud architecture**. It is not merely a matter of "DNS returning the wrong IP": you must understand **who supplied the answer, at which link in the chain, what decision the client makes with it, and what evidence proves tampering**.
 
-Bài học tập trung vào **phòng vệ, quan sát và điều tra trong hệ thống được phép quản trị**. Các tên miền, IP và bản ghi log đều là ví dụ; không hướng dẫn phát tán phản hồi DNS giả hoặc chiếm quyền resolver của bên khác.
+This lesson focuses on **defense, observation, and investigation within authorized environments**. All domains, IPs, and log records are illustrative examples; it does not instruct how to inject forged DNS responses or hijack third-party resolvers.
 
-## 1. DNS hoạt động thế nào trong một truy vấn bình thường?
+## 1. How Does DNS Work in a Normal Query?
 
-Người dùng nhập một hostname như **www.example.net**. Ứng dụng thường yêu cầu hệ thống phân giải tên thành địa chỉ; các thành phần liên quan có thể gồm:
+A user enters a hostname such as **www.example.net**. The application asks the system to resolve the name into an address; involved components may include:
 
-- **Stub resolver** của hệ điều hành hoặc ứng dụng.
-- **Recursive resolver**: nhận câu hỏi từ client, dùng cache hoặc thực hiện tra cứu tiếp theo.
-- **Root, TLD và authoritative name servers**: cùng tạo nên chuỗi ủy quyền và cung cấp dữ liệu của zone.
-- **DNS cache** ở client, ứng dụng, resolver hoặc các lớp trung gian.
-- **DNS policy service**: có thể trả lời có chủ đích theo phân đoạn mạng, nội bộ, lọc an toàn hoặc quyền truy cập.
-- **Ứng dụng và giao thức sau DNS**: HTTPS/TLS, SMTP, VPN hoặc kết nối đến dịch vụ được phân giải.
+- **Stub resolver** in the OS or application.
+- **Recursive resolver**: receives client questions and answers from cache or performs further lookups.
+- **Root, TLD, and authoritative name servers**: form the delegation chain and supply zone data.
+- **DNS caches** at the client, application, resolver, or intermediate layers.
+- **DNS policy services**: may intentionally alter answers based on network segment, internal scope, security filtering, or access policy.
+- **Applications and post-DNS protocols**: HTTPS/TLS, SMTP, VPN, or connections to the resolved service.
 
 ```mermaid
 sequenceDiagram
     participant C as Client / Stub resolver
     participant R as Recursive resolver
     participant A as Authoritative DNS
-    participant S as Dịch vụ HTTPS
+    participant S as HTTPS Service
     C->>R: Query A/AAAA www.example.net
-    alt Không có câu trả lời còn hiệu lực trong cache
-        R->>A: Thực hiện truy vấn tới hệ thống authoritative
-        A-->>R: DNS response / dữ liệu zone
-    else Có cache hợp lệ
-        Note over R: Trả từ cache theo TTL/chính sách
+    alt No valid cached answer
+        R->>A: Query authoritative system
+        A-->>R: DNS response / zone data
+    else Valid cache present
+        Note over R: Return from cache per TTL/policy
     end
-    R-->>C: Answer với địa chỉ và TTL
-    C->>S: Kết nối tới IP đã chọn
+    R-->>C: Answer with address and TTL
+    C->>S: Connect to selected IP
     S-->>C: TLS/certificate + HTTP response
 ```
 
-Sơ đồ giản lược: recursive resolver có thể phải truy vấn nhiều cấp, nhận referral/CNAME, validate DNSSEC hoặc dùng upstream forwarder thay vì tự đi toàn bộ chuỗi. Client cũng có thể sử dụng DNS qua TLS/HTTPS hoặc proxy phân giải thay, tùy hệ điều hành/ứng dụng.
+Simplified diagram: a recursive resolver may query multiple tiers, follow referrals/CNAMEs, validate DNSSEC, or use upstream forwarders rather than walking the whole chain itself. Clients may also use DNS over TLS/HTTPS or resolution proxies depending on the OS and application.
 
-### 1.1. Một bản ghi DNS gồm những gì?
+### 1.1. What Does a DNS Record Contain?
 
-| Thuộc tính | Ý nghĩa trong điều tra |
+| Attribute | Meaning in Investigations |
 | --- | --- |
-| **QNAME** | Tên miền được hỏi, ví dụ www.example.net |
-| **QTYPE** | Loại bản ghi: A, AAAA, MX, CNAME, TXT, NS, PTR... |
-| **RRset** | Tập bản ghi cùng tên, loại và class; có thể gồm nhiều giá trị hợp lệ |
-| **TTL** | Khoảng thời gian một bản ghi có thể được cache, theo điều kiện thực tế |
-| **RCODE** | Kết quả như NOERROR, NXDOMAIN, SERVFAIL, REFUSED |
-| **Resolver/server trả lời** | Điểm mà client thực sự nhận kết quả, khác với authoritative origin |
-| **DNSSEC metadata** | DNSKEY, DS, RRSIG, NSEC/NSEC3, trạng thái validation nếu áp dụng |
+| **QNAME** | Queried domain name, e.g., www.example.net |
+| **QTYPE** | Record type: A, AAAA, MX, CNAME, TXT, NS, PTR... |
+| **RRset** | Set of records sharing name, type, and class; may hold multiple valid values |
+| **TTL** | Duration a record may be cached under operational conditions |
+| **RCODE** | Outcome such as NOERROR, NXDOMAIN, SERVFAIL, REFUSED |
+| **Responding resolver/server** | Point from which the client actually received the result, distinct from authoritative origin |
+| **DNSSEC metadata** | DNSKEY, DS, RRSIG, NSEC/NSEC3, validation status if applicable |
 
-**TTL không phải chữ ký xác thực.** TTL quyết định hành vi lưu cache, không chứng minh bản ghi đáng tin. Một câu trả lời có TTL thấp vẫn có thể sai; TTL cao cũng có thể là cấu hình bình thường.
+**TTL is not an authentication signature.** TTL governs caching behavior and does not prove a record is trustworthy. An answer with a low TTL can still be wrong; a high TTL can also be completely normal.
 
-### 1.2. DNS và kết nối ứng dụng là hai bước khác nhau
+### 1.2. DNS and Application Connections Are Two Separate Steps
 
-DNS giúp ứng dụng biết nơi cần kết nối. DNS **không tự chứng minh** server đích là một thực thể hợp lệ. Đối với website HTTPS, trình duyệt còn xác minh **chứng chỉ TLS, hostname và chuỗi tin cậy**. Nếu DNS bị thay đổi nhưng đích mới không có chứng chỉ hợp lệ, trình duyệt hiện đại có thể phát cảnh báo TLS hoặc từ chối kết nối. **Không yêu cầu người dùng bỏ qua cảnh báo chứng chỉ** trong quá trình chẩn đoán.
+DNS tells an application where to connect. DNS **does not prove** that the target server is a legitimate entity. For HTTPS websites, browsers also verify the **TLS certificate, hostname, and trust chain**. If DNS is altered and the new destination lacks a valid certificate, modern browsers raise a TLS warning or block the connection. **Never ask users to bypass certificate warnings** during diagnostics.
 
-## 2. DNS spoofing là gì và khác các hiện tượng DNS khác ra sao?
+## 2. What Is DNS Spoofing and How Does It Differ from Other DNS Phenomena?
 
-Trong cách dùng rộng, DNS spoofing mô tả hành vi làm cho bên nhận tin một **câu trả lời DNS giả** hoặc cấu hình DNS trái phép. Cần phân biệt các cơ chế vì chúng có biện pháp giảm thiểu khác nhau.
+Broadly, DNS spoofing describes causing a recipient to trust a **forged DNS answer** or unauthorized DNS configuration. Distinguish the underlying mechanisms because they require different mitigations.
 
-| Hiện tượng | Cơ chế ở mức khái niệm | Bằng chứng đặc trưng | Lớp phòng vệ ưu tiên |
+| Phenomenon | Conceptual Mechanism | Characteristic Evidence | Priority Defensive Layer |
 | --- | --- | --- | --- |
-| **Forged DNS response** | Câu trả lời được tạo bởi bên không có thẩm quyền nhưng bị bên nhận chấp nhận là phản hồi thật | Gói DNS đến từ nguồn/đường không phù hợp, answer không khớp truy vấn hợp lệ | Xác minh phản hồi, DNSSEC, kiểm soát đường mạng |
-| **DNS cache poisoning** | Cache resolver lưu câu trả lời hoặc delegation sai và cung cấp lại cho nhiều client | Nhiều client cùng resolver nhận dữ liệu sai cho đến khi cache thay đổi/hết hạn | Resolver cập nhật, DNSSEC validation, cache protection |
-| **Rogue DNS / DNS server redirection** | Máy khách bị thay cấu hình để hỏi resolver không được phê duyệt | DHCP/DHCPv6/RA/VPN policy hoặc cấu hình OS chỉ tới DNS lạ | NAC, DHCP snooping, RA Guard, MDM/VPN policy |
-| **Hosts-file/local override** | Máy hoặc ứng dụng có bản ghi cục bộ ưu tiên hơn DNS | Hosts file, browser/OS resolver settings, policy override | Hardening, EDR, quyền sửa cấu hình |
-| **Authoritative DNS/registrar compromise** | Dữ liệu DNS gốc hoặc quyền quản lý zone bị thay đổi | Audit registrar/DNS provider, lịch sử zone, thay đổi NS/DS | MFA, phân quyền, khóa domain, change control |
-| **DNS hijacking qua thiết bị mạng** | Router/CPE/proxy hoặc thiết bị trong đường đi đổi hướng truy vấn | Cấu hình DNS tại gateway, NAT/redirect và packet path | Quản trị router, phân đoạn, xác thực thiết bị |
-| **Cấu hình DNS sai hợp lệ** | Bản ghi hoặc resolver trả kết quả không mong muốn nhưng không có hành vi giả mạo | Change ticket, rollout, TTL/cache, split-horizon | Kiểm soát thay đổi và quy trình vận hành |
+| **Forged DNS response** | Answer crafted by an unauthorized party but accepted as real by recipient | DNS packet from improper source/path, answer mismatches valid query | Response verification, DNSSEC, network path control |
+| **DNS cache poisoning** | Resolver cache stores bad answer or delegation and serves it to many clients | Multiple clients on same resolver get bad data until cache changes/expires | Resolver patching, DNSSEC validation, cache protection |
+| **Rogue DNS / DNS server redirection** | Client config changed to query an unapproved resolver | DHCP/DHCPv6/RA/VPN policy or OS config points to unfamiliar DNS | NAC, DHCP snooping, RA Guard, MDM/VPN policy |
+| **Hosts-file/local override** | Host or app has local entries overriding DNS | Hosts file, browser/OS resolver settings, policy overrides | Hardening, EDR, config edit permissions |
+| **Authoritative DNS/registrar compromise** | Source DNS data or zone management rights altered | Registrar/DNS provider audit, zone history, NS/DS changes | MFA, RBAC, domain locking, change control |
+| **DNS hijacking via network device** | Router/CPE/proxy or in-path device redirects queries | Gateway DNS config, NAT/redirects, and packet path | Router admin, segmentation, device authentication |
+| **Legitimate DNS misconfiguration** | Records or resolvers return unintended results without forgery | Change tickets, rollouts, TTL/cache, split-horizon | Change control and operational procedures |
 
-**Không phải mọi câu trả lời khác nhau giữa hai resolver đều là tấn công.** CDN, cân bằng tải địa lý, DNS trả lời theo vị trí, split-horizon, negative caching và cập nhật zone có thể khiến kết quả hợp lệ thay đổi theo thời điểm và nơi truy vấn.
+**Not every discrepancy between two resolvers is an attack.** CDNs, geographic load balancing, location-aware DNS, split-horizon, negative caching, and zone updates can all legitimately produce answers that vary by time and vantage point.
 
-### 2.1. Phân biệt spoofing, phishing và domain hijacking
+### 2.1. Distinguishing Spoofing, Phishing, and Domain Hijacking
 
-- **DNS spoofing:** làm sai kết quả phân giải hoặc đường lấy kết quả DNS.
-- **Phishing:** lừa người dùng cung cấp thông tin hoặc thực hiện hành động; có thể dùng website giả mà **không cần** can thiệp DNS.
-- **Domain hijacking:** chiếm hoặc thao túng quyền quản trị tên miền, registrar hoặc cấu hình delegation; có thể dẫn tới sai DNS nhưng khác về điểm kiểm soát.
-- **BGP hijacking/route leak:** thay đổi đường đi mạng; có thể hỗ trợ can thiệp DNS hoặc làm mất kết nối, nhưng không đồng nghĩa đã giả mạo nội dung DNS.
+- **DNS spoofing:** falsifying resolution results or the path used to fetch DNS answers.
+- **Phishing:** tricking users into submitting data or taking actions; can use lookalike websites **without** touching DNS.
+- **Domain hijacking:** seizing or manipulating domain ownership, registrar accounts, or delegation configs; can lead to wrong DNS but has a different control point.
+- **BGP hijacking/route leak:** altering network routing; can assist DNS interception or disrupt connectivity, but does not automatically mean DNS content was forged.
 
-Đội điều tra cần đặt đúng tên cơ chế để chọn bằng chứng và nơi khắc phục.
+Investigators must name the exact mechanism accurately to pick the right evidence and remediation point.
 
-## 3. Những ranh giới tin cậy có thể bị tác động
+## 3. Trust Boundaries That Can Be Affected
 
-DNS có nhiều mắt xích. Kẻ tấn công không nhất thiết phải kiểm soát toàn bộ authoritative DNS để làm một máy khách nhận kết quả sai.
+DNS has many links. An attacker does not need to control authoritative DNS to make a client receive a false result.
 
 ```mermaid
 flowchart TD
-    C["Client / ứng dụng"]
+    C["Client / application"]
     Local["Hosts, DNS client cache,\nOS/app resolver settings"]
     LAN["Wi-Fi / switch / DHCP,\nIPv6 RA / VPN config"]
     R["Recursive / forwarding resolver"]
     Auth["Authoritative DNS / registrar"]
     Web["Website / API"]
     C --> Local --> LAN --> R --> Auth
-    C -. "kết nối đến IP đã chọn" .-> Web
-    X1["Rủi ro 1:\nthay cấu hình máy"] -.-> Local
-    X2["Rủi ro 2:\nrogue DHCP/RA, on-path"] -.-> LAN
-    X3["Rủi ro 3:\ncache / resolver compromise"] -.-> R
-    X4["Rủi ro 4:\nzone/delegation change"] -.-> Auth
+    C -. "connects to chosen IP" .-> Web
+    X1["Risk 1:\nlocal config change"] -.-> Local
+    X2["Risk 2:\nrogue DHCP/RA, on-path"] -.-> LAN
+    X3["Risk 3:\ncache / resolver compromise"] -.-> R
+    X4["Risk 4:\nzone/delegation change"] -.-> Auth
 ```
 
-Mỗi ranh giới cần trả lời ba câu hỏi:
+At each boundary, answer three questions:
 
-1. **Chủ thể nào được phép thay dữ liệu?** Administrator, DHCP server, registrar, DNS operator, resolver policy hay app owner?
-2. **Dữ liệu nào được tin?** Cấu hình client, delegation chain, bản ghi được DNSSEC xác thực hay câu trả lời đến từ một DNS forwarder?
-3. **Nếu bị thay đổi, ai chịu ảnh hưởng?** Một laptop, một VLAN, toàn bộ VPN user group, một recursive resolver hay người dùng Internet toàn cầu?
+1. **Who is authorized to modify the data?** Administrator, DHCP server, registrar, DNS operator, resolver policy, or app owner?
+2. **Which data is trusted?** Client configuration, delegation chain, DNSSEC-validated records, or answers from a DNS forwarder?
+3. **If altered, who is impacted?** One laptop, one VLAN, an entire VPN user group, one recursive resolver, or global Internet users?
 
-Một **hosts-file override** chỉ ảnh hưởng máy có cấu hình đó. **Cache poisoning tại recursive resolver** có thể ảnh hưởng nhiều máy cùng hỏi resolver. **Zone compromise** có thể tác động đến mọi resolver lấy dữ liệu mới từ authoritative system, sau khi tính đến cache và TTL.
+A **hosts-file override** affects only that machine. **Cache poisoning at a recursive resolver** can affect many hosts querying that resolver. **Zone compromise** can affect every resolver fetching fresh data from the authoritative system, subject to caches and TTLs.
 
-## 4. Giả mạo phản hồi DNS ở mức giao thức
+## 4. Forged DNS Responses at the Protocol Level
 
-Trong DNS cổ điển qua UDP, truy vấn và phản hồi dùng các trường giúp resolver ghép câu trả lời với yêu cầu: transaction ID, địa chỉ/cổng, QNAME, QTYPE và những dữ liệu giao thức khác. Một phản hồi giả chỉ nguy hiểm nếu bên nhận **chấp nhận nó như câu trả lời thích hợp**.
+In classic DNS over UDP, queries and responses use fields allowing the resolver to match an answer to a request: transaction ID, address/port, QNAME, QTYPE, and other protocol attributes. A forged response is only dangerous if the recipient **accepts it as a valid answer**.
 
-Các yếu tố làm giảm khả năng chấp nhận nhầm gồm:
+Factors that reduce accidental acceptance include:
 
-- **Transaction ID và source-port randomization** tạo thêm độ khó cho việc dự đoán câu trả lời hợp lệ.
-- Resolver kiểm tra sự tương ứng của **QNAME/QTYPE**, địa chỉ/cổng và trạng thái truy vấn đang chờ.
-- Kiểm tra **bailiwick** hạn chế nhận các bản ghi bổ sung không thuộc phạm vi ủy quyền phù hợp.
-- Kiểm tra record/delegation và caching policy theo triển khai resolver.
-- **DNSSEC validation** xác minh tính xác thực của dữ liệu trong vùng có chuỗi ký tin cậy và cấu hình đúng.
+- **Transaction ID and source-port randomization** make predicting valid responses harder.
+- Resolvers validate **QNAME/QTYPE**, address/port tuple, and pending query state.
+- **Bailiwick** checks prevent accepting additional records outside proper delegation scope.
+- Record/delegation validation and caching rules per resolver implementation.
+- **DNSSEC validation** verifies data authenticity in zones with a valid signing chain and configuration.
 
-Những yếu tố này không thay thế nhau. Randomization và kiểm tra nguồn giúp giảm khả năng nhận nhầm gói, còn DNSSEC cung cấp cơ chế mật mã xác minh dữ liệu của zone đã ký.
+These factors do not replace each other. Randomization and source validation reduce the chance of accepting stray packets, whereas DNSSEC provides cryptographic verification for signed zones.
 
-### 4.1. Tại sao phải quan tâm đến cổng và transport?
+### 4.1. Why Care About Ports and Transport?
 
-DNS dùng **UDP/53** và **TCP/53** trong nhiều trường hợp; TCP có thể được dùng khi cần truyền dữ liệu hoặc khi phản hồi bị truncated và client/resolver thực hiện fallback thích hợp. Resolver có thể sử dụng các giao thức khác như **DNS over TLS (DoT)** hoặc **DNS over HTTPS (DoH)** khi đã được cấu hình.
+DNS uses **UDP/53** and **TCP/53** in many cases; TCP is used when transferring larger data or when responses are truncated and the client/resolver falls back appropriately. Resolvers may also use **DNS over TLS (DoT)** or **DNS over HTTPS (DoH)** when configured.
 
-Lưu lượng DNS qua UDP không có handshake TCP; nhưng không vì thế mà bất kỳ packet nào gửi đến cổng 53 cũng phải được client/resolver chấp nhận. Phần mềm DNS vẫn phải ghép đúng truy vấn, trạng thái phiên/giao thức và policy.
+UDP DNS has no TCP handshake, yet that does not mean any packet arriving at port 53 should be accepted by clients/resolvers. DNS software still must match the exact query, protocol/session state, and policy.
 
-### 4.2. Bailiwick checking là gì?
+### 4.2. What Is Bailiwick Checking?
 
-Khi hỏi một tên miền, recursive resolver có thể nhận referral, NS và các bản ghi bổ sung (*additional data*). **Bailiwick checking** giúp resolver không tin và cache tùy tiện mọi địa chỉ được kèm trong phản hồi ở ngoài phạm vi ủy quyền thích hợp.
+When querying a domain, a recursive resolver may receive referrals, NS records, and additional records (*additional data*). **Bailiwick checking** prevents a resolver from blindly trusting and caching every address attached to a response outside its proper delegation scope.
 
-Một cách diễn giải an toàn:
+A safe interpretation:
 
-- Resolver nên nhận dữ liệu theo **quan hệ ủy quyền đáng tin** của zone.
-- Những bản ghi không có cơ sở thẩm quyền phù hợp không nên được dùng làm dữ liệu xác thực cho một tên miền khác.
-- Cách triển khai, điều kiện chấp nhận glue và các tối ưu DNS phụ thuộc resolver và tiêu chuẩn giao thức.
+- Resolvers should accept data aligned with **trusted zone delegation relationships**.
+- Records lacking appropriate authority should not be treated as authoritative for another domain.
+- Implementation specifics, glue acceptance rules, and DNS optimizations depend on the resolver and protocol standards.
 
-Không nhầm bailiwick với **DNSSEC**: bailiwick là kiểm soát tính hợp lệ theo ngữ cảnh và cấu trúc ủy quyền, trong khi DNSSEC dựa trên chữ ký và chuỗi tin cậy mật mã.
+Do not confuse bailiwick with **DNSSEC**: bailiwick enforces contextual and structural delegation boundaries, while DNSSEC relies on cryptographic signatures and a chain of trust.
 
-## 5. Cache poisoning và vai trò của TTL
+## 5. Cache Poisoning and the Role of TTL
 
-Recursive resolver thường cache kết quả để tăng tốc và giảm tải truy vấn lên authoritative server. Nếu **câu trả lời sai được cache**, nhiều client sử dụng resolver có thể thấy kết quả sai trong một khoảng thời gian.
+Recursive resolvers routinely cache results to speed up lookups and reduce load on authoritative servers. If a **false answer is cached**, many clients using that resolver may see the wrong result for a window of time.
 
-```mermaid
+~~~mermaid
 sequenceDiagram
     participant A as Client A
     participant B as Client B
     participant R as Recursive resolver
-    participant X as Dữ liệu DNS sai trong cache
+    participant X as Bad DNS data in cache
     A->>R: Query portal.example.net A
     R->>X: Cache lookup
-    X-->>R: RRset sai đang được lưu
-    R-->>A: Answer sai
+    X-->>R: Cached bad RRset
+    R-->>A: Wrong answer
     B->>R: Query portal.example.net A
     R->>X: Cache lookup
-    X-->>R: Cùng RRset sai
-    R-->>B: Answer sai
-    Note over A,B: Nhiều client có thể bị ảnh hưởng\nnếu tin và dùng cùng resolver
-```
+    X-->>R: Same bad RRset
+    R-->>B: Wrong answer
+    Note over A,B: Many clients can be affected\nif they trust and share the same resolver
+~~~
 
-Đây là tình huống logic để hiểu **tác động lan truyền**. Không phải mọi câu trả lời không mong đợi trong cache đều do poisoning; DNS cache có thể chứa dữ liệu cũ hợp lệ do TTL chưa hết, một record được cập nhật gần đây, hoặc một **local policy override** do quản trị viên cấu hình.
+This is a logical scenario illustrating **blast radius propagation**. Not every unexpected cached answer is poisoning; a DNS cache can hold legitimate old data whose TTL has not expired, a recently updated record, or an administrator-configured **local policy override**.
 
-### 5.1. TTL và negative caching
+### 5.1. TTL and Negative Caching
 
-- **TTL** là thời gian cache tương ứng với bản ghi, có thể giảm dần qua các lần trả lời.
-- Resolver và client có thể có các giới hạn TTL và cơ chế cache riêng, nên giá trị thực thấy có thể khác giá trị authoritative.
-- **Negative caching** lưu một số phản hồi phủ định như không có tên/bản ghi theo quy tắc DNS để giảm truy vấn lặp.
-- Thay đổi bản ghi ở authoritative không luôn xuất hiện ngay ở mọi client vì các cache còn sống.
+- **TTL** is the cache duration associated with a record and counts down across subsequent replies.
+- Resolvers and clients may enforce custom TTL bounds and caching behaviors, so observed values may differ from authoritative values.
+- **Negative caching** stores certain negative outcomes (non-existent name or record type) per DNS rules to avoid repetitive lookups.
+- Authoritative record edits do not immediately appear to all clients while caches remain valid.
 
-Khi xử lý sự cố, cần xác định **bản ghi sai được trả từ cache, authoritative, policy hay local override** trước khi flush cache. **Flush cache** có thể giảm ảnh hưởng của một dữ liệu sai được lưu, nhưng không khắc phục root cause nếu nguồn dữ liệu sai hoặc resolver vẫn nhận dữ liệu giả.
+During incident response, determine whether the **bad record came from cache, authoritative, policy, or local override** before flushing caches. **Flushing cache** can limit exposure to a stored bad entry, yet does not fix the root cause if the upstream source remains bad or the resolver keeps accepting forged responses.
 
-### 5.2. Bản ghi nào có thể bị ảnh hưởng?
+### 5.2. Which Records Can Be Affected?
 
-| Loại bản ghi | Tác động nếu bị thay đổi trái phép | Lưu ý điều tra |
+| Record Type | Impact if Unauthorizedly Changed | Investigation Note |
 | --- | --- | --- |
-| **A/AAAA** | Dẫn client đến địa chỉ IPv4/IPv6 sai | So sánh đúng RRset, CDN và split-horizon |
-| **CNAME** | Điều hướng alias tới tên khác | Theo dấu chuỗi CNAME và owner |
-| **MX** | Thay đổi hệ thống nhận email cho domain | Đối chiếu mail flow, TLS/MTA policy và DNSSEC nếu có |
-| **NS / delegation** | Thay đổi nơi zone được ủy quyền | Kiểm tra registrar, parent zone, DNS provider audit |
-| **TXT** | Gây sai chính sách hoặc xác minh dịch vụ | Đừng tự ý xóa SPF/DKIM/DMARC và token xác minh hợp lệ |
-| **SRV** | Chỉ định sai đích/cổng cho client dùng SRV | Đối chiếu ứng dụng thực sự phụ thuộc loại record |
-| **PTR** | Đảo địa chỉ thành tên khác, ảnh hưởng một số chính sách/ghi log | Kiểm tra reverse zone và chủ thể có quyền |
-| **DNSSEC DS/DNSKEY** | Làm thay đổi hoặc phá chuỗi xác thực khi có quyền cập nhật phù hợp | Kiểm tra key rollover, chain of trust, audit và thời gian |
+| **A/AAAA** | Steers clients to wrong IPv4/IPv6 addresses | Compare full RRset, CDN, and split-horizon |
+| **CNAME** | Redirects alias to another name | Trace CNAME chain and owners |
+| **MX** | Alters email delivery destination for domain | Cross-check mail flow, TLS/MTA policy, and DNSSEC if present |
+| **NS / delegation** | Changes where a zone is delegated | Check registrar, parent zone, DNS provider audit |
+| **TXT** | Breaks policies or domain verification | Do not blindly delete valid SPF/DKIM/DMARC or verification tokens |
+| **SRV** | Points SRV-aware clients to wrong host/port | Verify which apps actually rely on SRV |
+| **PTR** | Maps IP to a different name, affecting logs/policies | Inspect reverse zone and authorized owner |
+| **DNSSEC DS/DNSKEY** | Alters or breaks validation chain when update access exists | Check key rollover, chain of trust, audits, and clocks |
 
-Một số bản ghi DNS được công khai có chủ đích để dịch vụ hoạt động. Không phải “nhìn thấy NS/MX/TXT” là lộ secret; vấn đề là **tính đúng đắn, nguồn thẩm quyền và khả năng thay đổi trái phép**.
+Many DNS records are intentionally public for services to work. Seeing NS/MX/TXT records is not a secret leak; the issue is **accuracy, authoritative origin, and protection against unauthorized changes**.
 
-## 6. Rogue resolver và giả mạo DNS trong mạng LAN/Wi-Fi
+## 6. Rogue Resolvers and DNS Spoofing in LAN/Wi-Fi Networks
 
-Trong doanh nghiệp, một tình huống quan trọng là client **không hỏi đúng resolver**. Một thiết bị hoặc cấu hình không được phê duyệt có thể khiến máy khách sử dụng DNS server ngoài chính sách thông qua DHCP, cấu hình router, VPN hoặc cơ chế khác.
+In enterprises, a critical failure mode is clients **querying the wrong resolver**. An unauthorized device or setting can push clients to out-of-policy DNS servers via DHCP, router configs, VPNs, or other mechanisms.
 
-### 6.1. DHCPv4 và lựa chọn DNS server
+### 6.1. DHCPv4 and DNS Server Selection
 
-DHCPv4 có thể cấp cho client **địa chỉ IP, subnet/gateway, DNS resolver** và các tùy chọn khác. Nếu mạng có nguồn DHCP không được phép, client có thể nhận resolver sai. Các chỉ số cần điều tra gồm:
+DHCPv4 can assign clients an **IP address, subnet/gateway, DNS resolvers**, and other options. If an unauthorized DHCP source exists on the network, clients may receive a rogue resolver. Indicators to inspect:
 
-- DNS server hiện tại trên client.
-- DHCP server identifier, thời điểm lease, interface/VLAN/SSID.
-- Log của switch/AP và DHCP server được phê duyệt.
-- Có nhiều nguồn DHCP trả lời trong cùng broadcast domain không?
-- Policy ở client/MDM/VPN có ghi đè DNS server hay không?
-- DNS server đó có nằm trong inventory và phạm vi cho phép không?
+- Current DNS servers configured on the client.
+- DHCP server identifier, lease timestamp, interface/VLAN/SSID.
+- Switch/AP logs and approved DHCP server logs.
+- Whether multiple DHCP sources respond within the same broadcast domain.
+- Whether client/MDM/VPN policies override DHCP DNS servers.
+- Whether the DNS server belongs in approved inventory and scope.
 
-**DHCP snooping** trên switch có thể giới hạn DHCP server được tin cậy tại những cổng phù hợp, nếu thiết bị và topology hỗ trợ. Nó không sửa được laptop đã bị malware tự thay resolver và không mặc nhiên bảo vệ IPv6.
+**DHCP snooping** on switches can restrict trusted DHCP servers to designated ports where hardware and topology support it. It cannot fix an endpoint whose malware alters resolver settings directly, nor does it automatically secure IPv6.
 
-### 6.2. IPv6: Router Advertisement và DNS settings
+### 6.2. IPv6: Router Advertisements and DNS Settings
 
-Client IPv6 có thể học thông tin mạng thông qua **Router Advertisement (RA)**, và một số môi trường dùng **RDNSS** trong RA hoặc **DHCPv6** để cung cấp DNS server. Vì thế:
+IPv6 clients can learn network settings via **Router Advertisements (RA)**, and some environments use **RDNSS** inside RAs or **DHCPv6** to supply DNS servers. Consequently:
 
-- Chỉ kiểm tra DHCPv4/DNS IPv4 có thể bỏ sót đường phân giải qua IPv6.
-- **RA Guard** và **DHCPv6 Guard** khi được hỗ trợ có thể giúp giảm nguồn RA/DHCPv6 không được phép.
-- Cần đánh giá các giới hạn triển khai, extension headers và khả năng tương thích thiết bị.
-- **IPv6 Neighbor Discovery** có vai trò thiết yếu; chặn ICMPv6 hoặc RA tràn lan có thể phá mạng hợp lệ.
+- Checking only DHCPv4/IPv4 DNS can miss IPv6 resolution paths.
+- **RA Guard** and **DHCPv6 Guard**, where supported, help curb unauthorized RA/DHCPv6 sources.
+- Evaluate deployment constraints, extension headers, and device compatibility.
+- **IPv6 Neighbor Discovery** is essential; blindly blocking ICMPv6 or RAs can break legitimate networking.
 
-### 6.3. 802.1X, NAC và phân đoạn mạng
+### 6.3. 802.1X, NAC, and Network Segmentation
 
-Một thiết kế an toàn cho Wi-Fi/Ethernet nên có:
+A secure Wi-Fi/Ethernet design should include:
 
-- **802.1X/NAC** cho các vùng doanh nghiệp phù hợp, quản lý danh tính và posture của thiết bị.
-- Phân tách **guest, employee, IoT, management** và các vùng nhạy cảm theo ranh giới tin cậy.
-- Không cho client bình thường gửi trả lời DNS như authoritative/recursive resolver nội bộ nếu không được phê duyệt.
-- Giới hạn truy cập đến dịch vụ DNS quản trị, zone transfer và giao diện điều khiển.
-- Giám sát đổi cấu hình switch/AP, DHCP server và DNS resolver.
-- Bảo vệ Wi-Fi bằng chuẩn xác thực/mã hóa phù hợp; **ẩn SSID** không phải cách bảo vệ DNS.
+- **802.1X/NAC** on appropriate enterprise segments, enforcing device identity and posture.
+- Separation of **guest, employee, IoT, management**, and sensitive zones along trust boundaries.
+- Preventing ordinary clients from serving DNS responses as unauthorized internal authoritative/recursive resolvers.
+- Restricting access to DNS management interfaces, zone transfers, and control planes.
+- Monitoring configuration changes on switches/APs, DHCP servers, and DNS resolvers.
+- Securing Wi-Fi with proper authentication/encryption; **hiding SSIDs** is not DNS security.
 
-**Lưu ý:** một thiết bị trong VLAN có thể vẫn ảnh hưởng đến client qua cơ chế không liên quan trực tiếp DNS như ARP/ND nếu các kiểm soát layer 2 không đúng. Khi điều tra phải phân biệt **DNS responder giả** với **đường mạng bị chuyển hướng**.
+**Note:** a device on the same VLAN can still affect clients through non-DNS Layer-2 vectors such as ARP/ND if Layer-2 controls are lacking. Investigations must distinguish a **rogue DNS responder** from a **redirected network path**.
 
-## 7. DNSSEC: xác thực dữ liệu DNS bằng chữ ký
+## 7. DNSSEC: Authenticating DNS Data with Signatures
 
-**Domain Name System Security Extensions (DNSSEC)** bổ sung khả năng xác minh **tính xác thực nguồn dữ liệu và toàn vẹn RRset** của các zone đã ký, thông qua chữ ký số và **chain of trust**. DNSSEC không mã hóa nội dung DNS và không làm tên miền trở thành bí mật.
+**Domain Name System Security Extensions (DNSSEC)** adds **data origin authentication and RRset integrity** for signed zones via digital signatures and a **chain of trust**. DNSSEC does not encrypt DNS contents and does not make domain names secret.
 
-### 7.1. Các loại bản ghi quan trọng
+### 7.1. Key Record Types
 
-| Record | Vai trò |
+| Record | Role |
 | --- | --- |
-| **DNSKEY** | Công bố khóa công khai dùng trong cơ chế DNSSEC của zone |
-| **RRSIG** | Chữ ký đối với một RRset đã ký |
-| **DS** | Thông tin liên kết tin cậy từ parent zone đến khóa của child zone |
-| **NSEC / NSEC3** | Bằng chứng xác thực cho sự không tồn tại của tên hoặc loại bản ghi trong các tình huống hỗ trợ |
-| **SOA / NS** | Dữ liệu quản trị/ủy quyền DNS, không tự là chữ ký |
-| **A/AAAA/CNAME/MX...** | Dữ liệu nghiệp vụ có thể được bảo vệ bởi RRSIG nếu zone đã ký hợp lệ |
+| **DNSKEY** | Publishes the public key used in the zone's DNSSEC operations |
+| **RRSIG** | Signature over a signed RRset |
+| **DS** | Trust link from the parent zone to the child zone's key |
+| **NSEC / NSEC3** | Authenticated proof of non-existence for names or record types in supported cases |
+| **SOA / NS** | DNS management/delegation data, not signatures themselves |
+| **A/AAAA/CNAME/MX...** | Operational records protected by RRSIG when the zone is properly signed |
 
-### 7.2. Chuỗi xác thực ở mức khái niệm
+### 7.2. Conceptual Authentication Chain
 
 ```mermaid
 flowchart TD
-    Root["Trust anchor được tin cậy\nthường tại DNS root"]
-    Parent["Parent zone\nDS của child"]
+    Root["Trusted trust anchor\ntypically at DNS root"]
+    Parent["Parent zone\nchild's DS"]
     Child["Child zone\nDNSKEY + RRSIG"]
     Record["RRset A / AAAA / MX...\nRRSIG"]
     Validator["Validating recursive resolver"]
     Client["DNS client"]
     Root --> Parent --> Child --> Record
-    Record -. "validator xác minh chữ ký\nvà chain of trust" .-> Validator
+    Record -. "validator verifies signature\nand chain of trust" .-> Validator
     Validator -->|"validated response / status"| Client
 ```
 
-Đây là sơ đồ rút gọn, không mô tả đầy đủ các bản ghi DS/DNSKEY/RRSIG của từng zone và thao tác key rollover. Quan trọng là resolver xác minh chữ ký với khóa được nối tới **trust anchor đáng tin**, chứ không chỉ kiểm tra có tồn tại một RRSIG bất kỳ.
+This is a simplified diagram omitting per-zone DS/DNSKEY/RRSIG details and key rollover steps. The critical point is that the resolver verifies signatures against keys chained back to a **trusted trust anchor**, rather than merely checking whether some RRSIG exists.
 
-### 7.3. Các trạng thái validation
+### 7.3. Validation States
 
-Với một validating resolver, có thể gặp các trạng thái logic:
+A validating resolver may encounter four logical states:
 
-- **Secure:** dữ liệu có thể được xác minh qua chuỗi DNSSEC hợp lệ.
-- **Insecure:** không có chuỗi DNSSEC để xác minh nhưng sự vắng mặt của chuỗi đó được đánh giá phù hợp, chẳng hạn một vùng chưa ký.
-- **Bogus:** dữ liệu có kỳ vọng cần xác minh nhưng validation thất bại; resolver thường không đưa câu trả lời như dữ liệu hợp lệ và có thể trả **SERVFAIL**, tùy chính sách/triển khai.
-- **Indeterminate:** chưa thể xác định trạng thái trong một số điều kiện đặc biệt.
+- **Secure:** data verified through a valid DNSSEC chain.
+- **Insecure:** no DNSSEC chain to verify, yet its absence is validly confirmed, such as an unsigned zone.
+- **Bogus:** data expected to validate fails verification; the resolver typically refuses to treat it as valid and may return **SERVFAIL**, depending on policy/implementation.
+- **Indeterminate:** status cannot be determined under certain special conditions.
 
-**Một vùng chưa ký không mặc nhiên “bogus”.** DNSSEC chỉ xác thực các vùng có chuỗi tin cậy hợp lệ; với các vùng không ký, vẫn cần các biện pháp chống spoofing khác.
+**An unsigned zone is not automatically "bogus."** DNSSEC only authenticates zones with valid trust chains; unsigned zones still require other anti-spoofing controls.
 
-### 7.4. AD, DO và CD không giống nhau
+### 7.4. AD, DO, and CD Are Not the Same
 
-Trong công cụ DNS, cần hiểu:
+In DNS tools, understand the differences:
 
-- **DO (DNSSEC OK)**: thể hiện bên hỏi có thể nhận dữ liệu DNSSEC; **không tự yêu cầu hoặc chứng minh validation**.
-- **AD (Authenticated Data)**: cờ do resolver đánh dấu liên quan dữ liệu được xác thực; chỉ có ý nghĩa khi **tin cậy resolver và đường giao tiếp với nó** và hiểu cách triển khai.
-- **CD (Checking Disabled)**: cờ liên quan yêu cầu resolver không thực hiện một số kiểm tra validation cho câu hỏi; **không dùng nó như phép chứng minh dữ liệu hợp lệ**.
+- **DO (DNSSEC OK)**: indicates the requester can receive DNSSEC data; **does not request or prove validation by itself**.
+- **AD (Authenticated Data)**: flag set by the resolver indicating data was validated in its context; meaningful only when **trusting both the resolver and the communication channel** and understanding its behavior.
+- **CD (Checking Disabled)**: flag requesting the resolver skip certain validation checks for the query; **never use it as proof data is valid**.
 
-Không được diễn giải “trong phản hồi có RRSIG” là “client chắc chắn đã xác minh” hoặc “thấy AD trên một gói DNS không được bảo vệ từ resolver lạ” là bảo đảm an toàn.
+Never interpret "RRSIG appears in the response" as "the client definitely validated it" or "AD on an unprotected packet from an unfamiliar resolver" as a security guarantee.
 
-### 7.5. Giới hạn của DNSSEC
+### 7.5. Limitations of DNSSEC
 
-- DNSSEC **không mã hóa** QNAME/QTYPE và nội dung phản hồi.
-- DNSSEC **không ngăn client bị cấu hình hỏi resolver giả**; một validating client hoặc kênh đáng tin có thể giảm rủi ro tùy mô hình.
-- DNSSEC **không ngăn registrar hoặc authoritative operator có quyền hợp pháp** ký và công bố dữ liệu sai do tài khoản bị chiếm.
-- DNSSEC không thay thế **TLS certificate validation** và bảo mật ứng dụng.
-- DNSSEC có thể tạo **SERVFAIL** khi cấu hình ký/DS/rollover lỗi, dẫn đến gián đoạn hợp lệ.
-- Với **split-horizon/private zones**, phải thiết kế validation, tên nội bộ và policy overrides phù hợp; không giả định mọi local response có thể xác minh qua DNS công khai.
+- DNSSEC **does not encrypt** QNAME/QTYPE or response contents.
+- DNSSEC **does not stop a client configured to ask a rogue resolver**; a validating client or trusted channel mitigates this depending on the model.
+- DNSSEC **does not stop a compromised registrar or authorized operator** from signing and publishing false data.
+- DNSSEC does not replace **TLS certificate validation** and application security.
+- DNSSEC can produce **SERVFAIL** when signing/DS/rollover fails, causing legitimate outages.
+- For **split-horizon/private zones**, design validation, internal names, and policy overrides carefully; do not assume every local response can validate via public DNS.
 
-Một giải pháp DNSSEC tốt phải có **quy trình rollover, quản lý khóa, giám sát và kế hoạch phục hồi**, không chỉ bật một tùy chọn ở DNS provider.
+A sound DNSSEC deployment needs **rollover procedures, key management, monitoring, and recovery plans**, not just toggling an option at a DNS provider.
 
-## 8. DNSSEC khác DoH, DoT và bảo vệ HTTPS như thế nào?
+## 8. How Does DNSSEC Differ from DoH, DoT, and HTTPS Protection?
 
-Nhiều người nhầm “DNS được mã hóa” với “dữ liệu DNS được xác thực từ authoritative zone”. Đó là **hai mục tiêu khác nhau**.
+Many people confuse "encrypted DNS" with "DNS data authenticated from the authoritative zone." Those are **two separate goals**.
 
-| Cơ chế | Mục tiêu chính | Không tự bảo đảm |
+| Mechanism | Primary Goal | Does Not Guarantee |
 | --- | --- | --- |
-| **DNSSEC** | Xác thực dữ liệu DNS đã ký và chain of trust | Mã hóa truy vấn, quyền riêng tư, độ đúng của nội dung website |
-| **DoT (DNS over TLS)** | Bảo vệ kênh client ↔ DNS server bằng TLS khi client xác thực đúng endpoint | Dữ liệu authoritative đã ký hoặc resolver không đưa policy sai |
-| **DoH (DNS over HTTPS)** | Bảo vệ trao đổi DNS trên HTTPS tới resolver được cấu hình | Tự động xác thực mọi RRset theo DNSSEC |
-| **VPN** | Bảo vệ kết nối theo tunnel, tùy cấu hình route/DNS | DNS query không bị cấu hình sai hoặc bị thay ở resolver |
-| **HTTPS/TLS của website** | Xác thực server theo hostname/certificate và bảo vệ kết nối ứng dụng | DNS trả đúng IP; không thay thế AuthZ/nghiệp vụ |
-| **HSTS** | Buộc HTTPS cho các host nằm trong phạm vi chính sách khi trình duyệt hỗ trợ | Ngăn mọi dạng DNS spoofing hoặc bảo vệ giao thức không phải web |
-| **DNS filtering/RPZ** | Chặn hoặc thay đổi phản hồi theo policy an toàn | Xác minh nguồn gốc mọi bản ghi DNS bằng chữ ký |
+| **DNSSEC** | Authenticate signed DNS data and chain of trust | Query encryption, privacy, or website content safety |
+| **DoT (DNS over TLS)** | Protect client ↔ DNS server channel with TLS when endpoint is properly verified | Signed authoritative data or honest resolver policy |
+| **DoH (DNS over HTTPS)** | Protect DNS exchanges over HTTPS to a configured resolver | Automatic DNSSEC validation of every RRset |
+| **VPN** | Protect tunneled traffic per route/DNS config | Protection against misconfigured DNS or resolver tampering |
+| **Website HTTPS/TLS** | Authenticate server by hostname/certificate and protect app connection | Correctness of DNS IP alone; does not replace AuthZ/business logic |
+| **HSTS** | Enforce HTTPS for in-policy hosts on supporting browsers | Protection against all DNS spoofing or non-web protocols |
+| **DNS filtering/RPZ** | Block or alter answers per security policy | Cryptographic proof of origin for every DNS record |
 
-**DoH/DoT bảo vệ chặng từ client đến resolver đã xác thực**, nhưng resolver vẫn phải thu thập/đánh giá dữ liệu từ hệ thống DNS và thực thi chính sách của mình. Có thể kết hợp **DoH/DoT + DNSSEC validation + bảo vệ endpoint + HTTPS** để giải quyết nhiều ranh giới khác nhau.
+**DoH/DoT protects the hop from client to verified resolver**, yet the resolver still fetches/evaluates data from DNS and applies its own policies. You can combine **DoH/DoT + DNSSEC validation + endpoint protection + HTTPS** to cover multiple boundaries.
 
-Đối với tổ chức, có thể cần điều khiển resolver được phép và chính sách sử dụng DoH/DoT sao cho vừa bảo vệ riêng tư vừa duy trì DNS filtering/telemetry. Không coi mọi DoH là độc hại: có người dùng và ứng dụng sử dụng nó hợp pháp. Phải xác minh chính sách và đường ứng dụng trước khi chặn.
+Organizations may need to govern approved resolvers and DoH/DoT usage to balance privacy with DNS filtering/telemetry. Never assume all DoH is malicious: users and apps use it legitimately. Verify policies and application paths before blocking.
 
-## 9. Thiết kế mạng doanh nghiệp chống DNS spoofing
+## 9. Designing Enterprise Networks Against DNS Spoofing
 
-Một kiến trúc an toàn cần xác định **client được phép hỏi resolver nào, resolver lấy dữ liệu từ đâu, ai được thay zone và cách ghi lại quyết định**.
+A secure architecture defines **which resolvers clients may query, where resolvers fetch data, who can edit zones, and how decisions are logged**.
 
 ```mermaid
 flowchart LR
@@ -319,339 +319,339 @@ flowchart LR
     IoT["IoT zone"]
     DNS["Enterprise DNS resolvers\nvalidation + filtering + logging"]
     Public["Authoritative / upstream DNS"]
-    Apps["Ứng dụng nội bộ"]
+    Apps["Internal applications"]
     Firewall["Firewall / NAC / segmentation"]
     SIEM["SIEM / DNS monitoring"]
     Users --> Firewall --> DNS
     IoT --> Firewall
-    Guest -->|"DNS theo policy guest"| Firewall
-    DNS -->|"forward / recursion được phê duyệt"| Public
+    Guest -->|"DNS per guest policy"| Firewall
+    DNS -->|"approved forward / recursion"| Public
     Users --> Apps
     DNS -. "query/validation/action logs" .-> SIEM
     Firewall -. "policy / flow logs" .-> SIEM
 ```
 
-Sơ đồ minh họa, không yêu cầu mọi zone sử dụng cùng resolver. Một số tổ chức dùng internal forwarding, cloud DNS resolver, split-horizon và private zone riêng; điều quan trọng là **luồng DNS có chủ sở hữu và chính sách nhất quán**.
+Illustrative diagram; not every zone must share one resolver. Some organizations use internal forwarding, cloud DNS resolvers, split-horizon, and dedicated private zones; what matters is **clear ownership and consistent DNS policies**.
 
-### 9.1. Các lớp kiểm soát
+### 9.1. Control Layers
 
-| Lớp | Biện pháp | Lý do |
+| Layer | Measure | Rationale |
 | --- | --- | --- |
-| **Endpoint** | Hardening, MDM/EDR, hạn chế quyền sửa DNS/hosts, kiểm tra VPN client | Ngăn thay resolver/hosts trái phép |
-| **Wi-Fi/Ethernet** | WPA-Enterprise/802.1X, NAC, DHCP snooping, RA/DHCPv6 Guard khi phù hợp | Giảm khả năng cấp cấu hình DNS lạ trong LAN |
-| **Firewall/ACL** | Client zone chỉ truy vấn DNS endpoint được phê duyệt theo protocol phù hợp | Giảm đường ra DNS ngoài chính sách |
-| **Recursive resolver** | Bản vá, DNSSEC validation, source-port randomization, bailiwick checks, ACL đích dùng resolver | Giảm cơ hội cache poisoning và recursive misuse |
-| **Authoritative DNS** | MFA, RBAC, change approval, registrar protection, DNSSEC khi phù hợp | Chống thay đổi zone/delegation trái phép |
-| **Cloud/SaaS** | IAM cho DNS zones, audit logs, private endpoint và kiểm tra drift | Quản lý nhiều nơi tạo/thay bản ghi |
-| **Application** | HTTPS/TLS validation, certificate pinning nếu thiết kế phù hợp, authorization | Chặn tác động tiếp theo của việc điều hướng nhầm |
-| **Monitoring** | Resolver logs, DNS change logs, endpoint DNS config, flow, IDS/IPS/NDR | Tìm nguyên nhân và xác định phạm vi |
+| **Endpoint** | Hardening, MDM/EDR, restrict DNS/hosts edits, verify VPN client | Prevent unauthorized resolver/hosts changes |
+| **Wi-Fi/Ethernet** | WPA-Enterprise/802.1X, NAC, DHCP snooping, RA/DHCPv6 Guard where suitable | Reduce unauthorized DNS assignment on LAN |
+| **Firewall/ACL** | Client zones query only approved DNS endpoints on allowed protocols | Limit out-of-policy DNS egress |
+| **Recursive resolver** | Patching, DNSSEC validation, source-port randomization, bailiwick checks, client ACLs | Reduce cache poisoning and recursive abuse |
+| **Authoritative DNS** | MFA, RBAC, change approval, registrar protection, DNSSEC where suitable | Prevent unauthorized zone/delegation edits |
+| **Cloud/SaaS** | IAM for DNS zones, audit logs, private endpoints, drift checks | Govern distributed record creation/updates |
+| **Application** | HTTPS/TLS validation, certificate pinning if designed appropriately, authorization | Contain downstream impact of misdirection |
+| **Monitoring** | Resolver logs, DNS change logs, endpoint DNS config, flow, IDS/IPS/NDR | Identify root cause and blast radius |
 
-### 9.2. Split-horizon DNS và vùng nội bộ
+### 9.2. Split-Horizon DNS and Internal Zones
 
-**Split-horizon DNS** cho kết quả khác nhau theo vị trí client/resolver. Ví dụ **portal.corp.example.net** chỉ phân giải đúng trong mạng doanh nghiệp; khách bên ngoài nhận phản hồi khác hoặc không có dữ liệu.
+**Split-horizon DNS** returns different answers depending on client/resolver location. For example, **portal.corp.example.net** resolves internally within the corporate network, while external guests receive another response or no data.
 
-Điều này **không phải spoofing nếu là thiết kế có phê duyệt**. Để tránh điều tra nhầm, cần lưu:
+This is **not spoofing if it is an approved design**. To avoid false investigations, document:
 
-- Zone/view nào trả câu hỏi.
-- Client từ zone/interface hoặc VPN group nào.
-- Policy forwarding và cache theo từng view.
-- Tên nội bộ có xuất hiện trong Certificate Transparency hoặc public DNS do cấp chứng chỉ không phù hợp không.
-- DNSSEC validation và exception cho private zones được thiết kế thế nào.
+- Which zone/view answered the query.
+- Which client zone/interface or VPN group originated it.
+- Forwarding and caching policies per view.
+- Whether internal names appear in Certificate Transparency or public DNS due to improper certificate issuance.
+- How DNSSEC validation and exceptions are designed for private zones.
 
-Không sử dụng DNS nội bộ như lớp bảo vệ duy nhất: **dịch vụ quản trị vẫn cần firewall, VPN/ZTNA, MFA và kiểm soát quyền** ngay cả khi hostname không có trong DNS công khai.
+Never use internal DNS as the sole defense: **administrative services still need firewalls, VPN/ZTNA, MFA, and access controls** even when hostnames are absent from public DNS.
 
-## 10. Phát hiện DNS spoofing qua những tín hiệu nào?
+## 10. Signals for Detecting DNS Spoofing
 
-Không có một chỉ số đơn nhất xác nhận DNS spoofing. Cần đối chiếu **câu trả lời DNS, nguồn DNS, thời điểm, đường mạng và tác động của ứng dụng**.
+No single indicator confirms DNS spoofing. Cross-check **DNS answers, DNS source, timestamps, network path, and application impact**.
 
-| Tín hiệu | Giả thuyết cần kiểm tra | Nguồn dữ liệu |
+| Signal | Hypothesis to Check | Data Source |
 | --- | --- | --- |
-| Client dùng resolver khác inventory | Rogue DHCP/RA/VPN policy hoặc người dùng đổi cấu hình | OS/MDM, DHCP, AP, switch, VPN |
-| Nhiều client cùng resolver nhận answer bất thường | Cache sai, policy rewrite hoặc resolver bị tác động | Recursive DNS logs, cache status, zone/view |
-| Authoritative khác với recursive | Cache cũ, split-horizon, CDN hoặc poisoning | So sánh authoritative/recursive với ngữ cảnh chuẩn |
-| DNSSEC validation failure/SERVFAIL | DNSSEC misconfig, rollover lỗi hoặc dữ liệu bị sửa | Validator logs, DS/DNSKEY/RRSIG và thay đổi zone |
-| IP trả về không thuộc hạ tầng mong đợi | Change không được phê duyệt, CDN routing hoặc spoofing | Asset inventory, DNS change history, provider logs |
-| Trình duyệt báo TLS certificate mismatch | DNS/route/proxy sai hoặc cấu hình chứng chỉ lỗi | TLS certificate validation, DNS answers, proxy/app logs |
-| QNAME/TTL/RCODE biến đổi đột ngột | Cập nhật zone, cache behavior, DNS failure hoặc can thiệp | Query logs, thời gian, authoritative answers |
-| Nhiều DNS responses không tương ứng truy vấn đang chờ | Lỗi giao thức, trùng lặp, đường mạng lạ hoặc phản hồi giả | Packet capture có phạm vi, IDS/NDR |
-| Thay đổi NS/DS/zone ngoài ticket | Thay đổi trái phép hoặc vận hành sai | Registrar/DNS provider audit, IaC diff |
-| Resolver bị tăng đột ngột lỗi validation | Kết nối upstream, thay đổi DNSSEC, tấn công hoặc lỗi triển khai | Resolver metrics, provider status, mạng |
+| Client uses resolver outside inventory | Rogue DHCP/RA/VPN policy or user change | OS/MDM, DHCP, AP, switch, VPN |
+| Multiple clients on same resolver get unusual answer | Poisoned cache, policy rewrite, or affected resolver | Recursive DNS logs, cache status, zone/view |
+| Authoritative differs from recursive | Stale cache, split-horizon, CDN, or poisoning | Authoritative vs. recursive comparison in proper context |
+| DNSSEC validation failure/SERVFAIL | DNSSEC misconfig, broken rollover, or tampered data | Validator logs, DS/DNSKEY/RRSIG, zone edits |
+| Returned IP outside expected infrastructure | Unapproved change, CDN routing, or spoofing | Asset inventory, DNS change history, provider logs |
+| Browser shows TLS certificate mismatch | Wrong DNS/route/proxy or bad certificate config | TLS cert validation, DNS answers, proxy/app logs |
+| Sudden QNAME/TTL/RCODE shift | Zone update, cache behavior, DNS outage, or tampering | Query logs, timestamps, authoritative answers |
+| Many DNS responses with no pending query | Protocol bug, duplication, weird network path, or forged replies | Scoped packet capture, IDS/NDR |
+| NS/DS/zone change without ticket | Unauthorized edit or operational mistake | Registrar/DNS provider audit, IaC diff |
+| Resolver sees spike in validation errors | Upstream reachability, DNSSEC change, attack, or deployment bug | Resolver metrics, provider status, network |
 
-**Chênh lệch TTL, IP hoặc SERVFAIL đơn lẻ không chứng minh bị spoofing.** Ví dụ một CDN có thể trả nhiều IP theo vùng, một resolver dùng cache cũ hoặc một zone đang lỗi DNSSEC.
+**Isolated differences in TTL, IP, or SERVFAIL do not prove spoofing.** For example, a CDN can return different regional IPs, a resolver may hold old cache, or a zone may have a DNSSEC misconfiguration.
 
-### 10.1. Trường log tối thiểu
+### 10.1. Minimum Log Fields
 
-Nên có:
+Logs should include:
 
-- **Event time** kèm UTC/timezone và nguồn đồng hồ.
-- Client/source IP hoặc định danh thiết bị theo chính sách riêng tư.
-- QNAME, QTYPE, QCLASS nếu cần.
-- Resolver/server, view hoặc policy được áp dụng.
-- Response code, answer RRset, TTL và CNAME chain khi có.
-- Cache hit/miss và validation status nếu sản phẩm hỗ trợ.
-- DNS transport (UDP/TCP/DoT/DoH), destination/port và session ID nếu có.
-- Thay đổi DNS/DHCP/VPN/MDM/registrar trong cùng khoảng thời gian.
-- Request/trace ID hoặc phiên ứng dụng khi có thể nối tới kết quả TLS và HTTP.
+- **Event time** with UTC/timezone and clock source.
+- Client/source IP or device identifier per privacy policy.
+- QNAME, QTYPE, QCLASS as needed.
+- Responding resolver/server, applied view, or policy.
+- Response code, answer RRset, TTL, and CNAME chain when present.
+- Cache hit/miss and validation status where supported.
+- DNS transport (UDP/TCP/DoT/DoH), destination/port, and session ID if available.
+- Concurrent changes to DNS/DHCP/VPN/MDM/registrar.
+- Request/trace ID or application session when correlatable to TLS and HTTP outcomes.
 
-Không phải mọi resolver log đầy đủ các trường trên; cần **đọc schema thực tế** trước khi diễn giải. Không thu thập toàn bộ QNAME của nhân viên vô thời hạn nếu chính sách bảo vệ dữ liệu không cho phép.
+Not all resolvers log every field above; **inspect actual schemas** before interpreting. Do not collect employees' full QNAMEs indefinitely if data protection policies prohibit it.
 
-## 11. Quy trình điều tra khi nghi ngờ tên miền bị đổi hướng
+## 11. Investigation Workflow When Domain Redirection Is Suspected
 
-Thứ tự khuyến nghị:
+Recommended sequence:
 
-### Bước 1 — Xác định hiện tượng của người dùng
+### Step 1 — Confirm the User's Symptom
 
-Ghi tên miền, thời điểm, thiết bị, mạng đang dùng (Wi-Fi, Ethernet, VPN), trình duyệt/ứng dụng và biểu hiện:
+Record domain name, timestamp, device, active network (Wi-Fi, Ethernet, VPN), browser/application, and behavior:
 
-- Trang không mở được?
-- Trang hiện khác với kỳ vọng?
-- TLS cảnh báo chứng chỉ?
-- DNS query trả NXDOMAIN/SERVFAIL?
-- Có bị chuyển đến trang nội bộ của tổ chức hoặc captive portal hợp lệ không?
+- Does the page fail to load?
+- Does a different page appear than expected?
+- Is there a TLS certificate warning?
+- Does the DNS query return NXDOMAIN/SERVFAIL?
+- Was the user redirected to an internal corporate page or legitimate captive portal?
 
-Tránh suy ra nguồn tấn công từ ảnh chụp màn hình duy nhất.
+Avoid inferring the attack source from a single screenshot.
 
-### Bước 2 — Xác định resolver thực tế trên client
+### Step 2 — Identify the Actual Resolver on the Client
 
-Đọc cấu hình DNS server của **từng interface** và chính sách VPN/MDM; kiểm tra IPv4 **và IPv6**. Một trình duyệt có thể sử dụng DoH resolver riêng khác resolver được hệ điều hành hiển thị.
+Read DNS server configuration across **every interface** as well as VPN/MDM policies; inspect both IPv4 **and IPv6**. A browser may use its own DoH resolver distinct from what the OS displays.
 
-Xác định:
+Determine:
 
-1. Resolver nào đã thực sự được hỏi?
-2. Ai cấp cấu hình (static/MDM/DHCP/RA/VPN)?
-3. Có hosts-file hoặc cache cục bộ ưu tiên hơn không?
-4. Cùng client chuyển mạng khác thì còn lỗi không?
+1. Which resolver was actually queried?
+2. What supplied that configuration (static/MDM/DHCP/RA/VPN)?
+3. Does a hosts file or local cache take precedence?
+4. Does switching the same client to another network change the behavior?
 
-### Bước 3 — So sánh câu trả lời tại các điểm tin cậy
+### Step 3 — Compare Answers Across Trusted Points
 
-Sử dụng **tên miền công khai thuộc quyền kiểm tra hoặc tên được phép kiểm thử**, lấy answer từ:
+Using **an authorized public domain or approved test name**, collect answers from:
 
-- Resolver đang được client sử dụng.
-- Resolver doanh nghiệp dự phòng nếu có.
-- Authoritative DNS của domain theo thiết kế, khi được phép.
-- Một resolver tham chiếu được phê duyệt, với lưu ý split-horizon/CDN.
+- The resolver currently used by the client.
+- A backup corporate resolver if available.
+- The domain's authoritative DNS per design, when authorized.
+- An approved reference resolver, accounting for split-horizon/CDN.
 
-Ghi RRset đầy đủ, TTL, CNAME chain, RCODE, thời gian và nguồn resolver. **Không kết luận chỉ dựa trên hai IP khác nhau**.
+Record full RRsets, TTLs, CNAME chains, RCODEs, timestamps, and resolver sources. **Never conclude solely from two differing IPs.**
 
-### Bước 4 — Xác minh thay đổi có chủ đích
+### Step 4 — Verify Intentional Changes
 
-Kiểm tra:
+Check:
 
-- Change ticket, deployment, cập nhật zone, DNS provider và registrar.
-- Policy DNS filtering/RPZ hoặc captive portal.
-- Split-horizon, DNS forwarding, negative cache.
-- DNSSEC key rollover/DS update và validation log.
-- Thay đổi DHCP/RA/VPN/MDM cùng thời điểm.
+- Change tickets, deployments, zone updates, DNS provider, and registrar.
+- DNS filtering/RPZ policies or captive portals.
+- Split-horizon, DNS forwarding, negative caches.
+- DNSSEC key rollovers/DS updates and validation logs.
+- Concurrent DHCP/RA/VPN/MDM updates.
 
-### Bước 5 — Khoanh vùng và xử lý
+### Step 5 — Contain and Remediate
 
-Nếu có căn cứ chỉ một **client** bị thay DNS, ưu tiên cô lập và điều tra endpoint, khôi phục cấu hình qua kênh quản trị đáng tin, bảo đảm không bị thay lại. Nếu **nhiều client cùng resolver** bị ảnh hưởng, ưu tiên điều tra resolver/cache/policy và thu hồi nguồn phản hồi sai. Nếu có bằng chứng **zone hoặc registrar** bị sửa, kích hoạt quy trình kiểm soát tài khoản, thay đổi DNS và khôi phục tính đúng đắn ở nguồn.
+If evidence shows only one **client** had its DNS altered, prioritize isolating and investigating the endpoint, restoring config via trusted management channels, and ensuring persistence is removed. If **multiple clients sharing a resolver** are affected, investigate the resolver/cache/policy and cut off the source of false responses. If evidence shows **zone or registrar** tampering, trigger account lockdown, DNS correction, and source integrity restoration.
 
-### Bước 6 — Kiểm tra tác động tới ứng dụng và dữ liệu
+### Step 6 — Check Application and Data Impact
 
-Ngay cả khi đã khôi phục DNS, cần xác minh:
+Even after restoring DNS, verify:
 
-- Người dùng có bỏ qua cảnh báo TLS hoặc nhập credential vào trang không đáng tin không?
-- Có truy cập đến IP lạ với hostname bị ảnh hưởng không?
-- Có login/session bất thường hoặc token được sử dụng ngoài mong đợi không?
-- Ứng dụng mail/API/VPN có bị sai đích không?
-- Có cần thay credential, thu hồi session, rà soát log và thông báo sự cố theo chính sách không?
+- Did users bypass TLS warnings or enter credentials on an untrusted site?
+- Were connections made to unfamiliar IPs for the affected hostname?
+- Were there unusual logins/sessions or unexpected token usage?
+- Were mail/API/VPN services misrouted?
+- Must credentials be rotated, sessions revoked, logs audited, and incidents reported per policy?
 
-**Khôi phục DNS không chứng minh dữ liệu chưa bị lộ.** Tuy nhiên cũng không mặc định kết luận đã lộ dữ liệu nếu chưa có bằng chứng.
+**Restoring DNS does not prove data was not exposed.** Conversely, do not assume data compromise without supporting evidence.
 
-## 12. Lệnh kiểm tra DNS an toàn trong phạm vi được phép
+## 12. Safe DNS Inspection Commands Within Authorized Scope
 
-Các lệnh sau **chỉ dùng để quan sát**, không phát phản hồi giả hoặc sửa cấu hình. Thay tên miền và resolver bằng tài sản được phép quản trị. Dùng **example.net** và các địa chỉ minh họa để tránh hiểu nhầm thành tài sản thực.
+The following commands are **read-only observations**, never generating forged responses or modifying configs. Substitute domains and resolvers with assets you are authorized to manage. We use **example.net** and documentation addresses to avoid confusion with real assets.
 
-### 12.1. Trên Linux/macOS có dig
+### 12.1. On Linux/macOS with dig
 
 ```bash
-# Xem câu trả lời qua resolver mặc định của hệ thống / công cụ
+# View answers via the system/tool default resolver
 dig www.example.net A
 dig www.example.net AAAA
 
-# So sánh với một resolver tham chiếu do tổ chức phê duyệt
-# 192.0.2.53 chỉ là địa chỉ ví dụ; thay bằng DNS server thật của lab
+# Compare against an organization-approved reference resolver
+# 192.0.2.53 is an example address; replace with your real lab DNS server
 dig @192.0.2.53 www.example.net A +noall +answer
 
-# Kiểm tra bản ghi NS và chuỗi alias
+# Check NS records and alias chains
 dig example.net NS
 dig www.example.net CNAME
 
-# Yêu cầu dữ liệu DNSSEC (DO) để quan sát khi zone hỗ trợ
+# Request DNSSEC data (DO) to inspect when the zone supports it
 dig +dnssec example.net DNSKEY
 dig +dnssec example.net A
 ```
 
-Lệnh **dig +dnssec** yêu cầu dữ liệu DNSSEC khi phù hợp nhưng **không tự bảo đảm đã validation**. Nếu kiểm tra độ tin cậy của một RRset, dùng resolver có DNSSEC validation đáng tin và đánh giá trạng thái validation của nó. Không mặc định tên ví dụ có DNSSEC hoặc luôn trả một bộ bản ghi cụ thể.
+`dig +dnssec` requests DNSSEC records where available, yet **does not guarantee validation occurred**. To verify RRset trustworthiness, query a trusted validating resolver and evaluate its validation status. Do not assume example names enable DNSSEC or return a fixed record set.
 
-Trên Linux dùng systemd-resolved, có thể tham khảo:
+On Linux with systemd-resolved, you can inspect:
 
 ```bash
-# Các resolver theo interface và trạng thái hiện thời
+# Configured resolvers per interface and current status
 resolvectl status
 
-# Truy vấn tên qua cơ chế phân giải của systemd-resolved
+# Query a name via systemd-resolved's resolution path
 resolvectl query www.example.net
 
-# Kiểm tra các giao diện mạng (lệnh có thể khác theo distro)
+# Check network interfaces (commands may vary by distro)
 ip address
 ip route
 ```
 
-**resolvectl status** phản ánh systemd-resolved khi đang sử dụng; trình duyệt bật DoH có thể hỏi resolver khác. Một số distro dùng NetworkManager hoặc cơ chế DNS khác; lệnh và trường hiển thị thay đổi theo hệ điều hành.
+**resolvectl status** reflects systemd-resolved when active; browsers with DoH enabled may query another resolver. Some distros use NetworkManager or another DNS stack; commands and output fields vary by OS.
 
-### 12.2. Trên Windows PowerShell
+### 12.2. On Windows PowerShell
 
 ```powershell
-# DNS server được cấu hình trên từng giao diện
+# Configured DNS servers on each interface
 Get-DnsClientServerAddress
 
-# Truy vấn DNS thông thường
+# Standard DNS queries
 Resolve-DnsName -Name www.example.net -Type A
 Resolve-DnsName -Name www.example.net -Type AAAA
 
-# Xem thông tin đang được cache trên client
+# View locally cached entries on the client
 Get-DnsClientCache
 
-# Quan sát cấu hình mạng, DHCP và gateway
+# Inspect network configuration, DHCP, and gateways
 Get-NetIPConfiguration
 ```
 
-Các lệnh trên không sửa cấu hình. Một số chức năng hoặc kết quả có thể khác nhau theo phiên bản Windows, chính sách hệ thống hoặc DNS client được ứng dụng sử dụng.
+These commands do not alter configuration. Some features or outputs vary by Windows version, system policy, or application-specific DNS clients.
 
-### 12.3. Packet capture có bộ lọc khi cần thiết
+### 12.3. Filtered Packet Capture When Necessary
 
-Trong một mạng thử nghiệm được phép quản trị:
+In an authorized test network:
 
 ```bash
-# Chỉ lấy một mẫu ngắn lưu lượng DNS UDP/TCP port 53
-# tại giao diện có liên quan, không bắt toàn mạng vô hạn.
+# Take only a brief sample of UDP/TCP port 53 DNS traffic
+# on the relevant interface, avoiding unbounded full-network captures.
 sudo tcpdump -ni eth0 -c 100 '(udp port 53 or tcp port 53)'
 ```
 
-**Capture chỉ thấy giao thức tại điểm bắt.** DoH/DoT được mã hóa không hiện query name dưới dạng UDP/53 thông thường; kết nối DNS qua proxy hoặc resolver trên máy có thể không đi qua interface đang theo dõi. Khi dùng pcap, ghi interface, thời gian, bộ lọc, chiều đi/về và giới hạn giám sát. QNAME có thể tiết lộ hoạt động cá nhân, nên chỉ thu thập/lưu giữ theo quyền và mục đích điều tra.
+**Captures see only protocols traversing the tap point.** Encrypted DoH/DoT will not show query names as plain UDP/53; DNS via proxies or local resolvers may not cross the monitored interface. When saving pcaps, document interface, timestamps, filters, direction, and monitoring boundaries. QNAMEs can expose personal activity, so collect and retain them strictly per authorization and investigative need.
 
-### 12.4. Cách đọc kết quả mà không kết luận quá sớm
+### 12.4. Reading Results Without Jumping to Conclusions
 
-| Kết quả thử | Có thể suy ra | Cần xác minh tiếp |
+| Test Result | Reasonable Inference | What to Verify Next |
 | --- | --- | --- |
-| Client dùng DNS IP lạ | Cấu hình DNS không khớp inventory | DHCP/RA/VPN/MDM, cấu hình ứng dụng, chủ thể thay đổi |
-| Hai resolver trả A khác nhau | Có sự khác biệt tại thời điểm truy vấn | CDN, cache, split-horizon, RRset, authoritative |
-| Resolver trả SERVFAIL cho zone ký DNSSEC | Có lỗi hoàn tất phân giải hoặc validation | Validator log, chain/DS/DNSKEY/RRSIG, mạng upstream |
-| Trình duyệt báo chứng chỉ sai | Danh tính TLS của đích không phù hợp với hostname/kỳ vọng | DNS, proxy, TLS config, thời gian, trust store |
-| Có AD bit trong phản hồi | Resolver cho biết dữ liệu được xác thực theo ngữ cảnh của nó | Có tin resolver/kênh trả lời? Có thực sự bật validation? |
-| Không thấy DNS/53 trong capture | Traffic không xuất hiện ở điểm đó | DoH/DoT, interface khác, cache local, filter sai |
-| Sau khi cache hết hạn, answer tự thay đổi | Dữ liệu mới được lấy hoặc policy thay đổi | Zone history, TTL, cache source, không suy ngay poisoning |
+| Client uses unfamiliar DNS IP | DNS config mismatches inventory | DHCP/RA/VPN/MDM, app config, who changed it |
+| Two resolvers return different A records | Difference exists at query time | CDN, cache, split-horizon, RRset, authoritative |
+| Resolver returns SERVFAIL for DNSSEC-signed zone | Failure to complete resolution or validation | Validator logs, chain/DS/DNSKEY/RRSIG, upstream network |
+| Browser reports wrong certificate | Target TLS identity mismatches hostname/expectation | DNS, proxy, TLS config, system time, trust store |
+| AD bit present in response | Resolver indicates data validated in its context | Do we trust resolver/channel? Is validation actually enabled? |
+| No DNS/53 seen in capture | Traffic does not traverse that point | DoH/DoT, different interface, local cache, wrong filter |
+| Answer changes after cache expires | Fresh data fetched or policy changed | Zone history, TTL, cache source; do not immediately assume poisoning |
 
-## 13. Thực hành điều tra: ba trường hợp có cùng triệu chứng
+## 13. Investigation Practice: Three Cases with Identical Symptoms
 
-Giả sử nhân viên phản ánh **portal.example.net** dẫn đến một địa chỉ khác với dự kiến. Dưới đây là ba tình huống có bề ngoài tương tự.
+Suppose employees report **portal.example.net** resolves to an unexpected address. Below are three outwardly similar scenarios.
 
-### 13.1. Trường hợp A — Rogue DHCP trên Wi-Fi khách
+### 13.1. Case A — Rogue DHCP on Guest Wi-Fi
 
-**Bối cảnh:** Một số máy ở guest Wi-Fi bắt đầu dùng DNS resolver không thuộc danh sách của doanh nghiệp. Máy ở VLAN nhân viên không bị ảnh hưởng.
+**Context:** Several devices on guest Wi-Fi begin using a DNS resolver absent from the corporate list. Devices on the employee VLAN are unaffected.
 
-**Bằng chứng nên kiểm tra:**
+**Evidence to inspect:**
 
-- DHCP lease của client cho thấy DNS server khác inventory.
-- AP/switch ghi nhận DHCP offer từ nguồn không được phê duyệt.
-- Log của DHCP server hợp lệ không khớp cấu hình mà client nhận.
-- DNS query trên máy ảnh hưởng đi đến resolver lạ.
-- Ứng dụng nhận bản ghi không tương ứng với resolver doanh nghiệp.
+- Client DHCP leases show a non-inventory DNS server.
+- AP/switch logs record DHCP offers from an unapproved source.
+- Valid DHCP server logs do not match the config clients received.
+- DNS queries from affected hosts go to the unfamiliar resolver.
+- Applications receive records inconsistent with the corporate resolver.
 
-**Kết luận phù hợp nếu xác minh được:** nguồn cấp cấu hình DNS ở guest zone bị can thiệp; đây là **rogue DNS redirection qua DHCP**, chưa nhất thiết là cache poisoning.
+**Appropriate conclusion if verified:** DNS config assignment in the guest zone was tampered with; this is **rogue DNS redirection via DHCP**, not necessarily cache poisoning.
 
-**Khắc phục:** cô lập nguồn cấp DHCP không được phép theo quy trình, sửa kiểm soát switch/AP (DHCP snooping, NAC, client isolation khi phù hợp), khôi phục lease/DNS thông qua mạng tin cậy và kiểm tra user có truy cập đích sai không.
+**Remediation:** isolate the unauthorized DHCP source per procedure, fix switch/AP controls (DHCP snooping, NAC, client isolation where appropriate), renew leases/DNS over the trusted network, and check whether users accessed unintended destinations.
 
-### 13.2. Trường hợp B — Cache resolver có bản ghi cũ hợp lệ
+### 13.2. Case B — Resolver Cache Holding Legitimate Old Record
 
-**Bối cảnh:** Đội vận hành vừa đổi IP backend từ **192.0.2.20** sang **192.0.2.21**. Một vài client vẫn nhận địa chỉ cũ đến khi TTL hết hạn.
+**Context:** Operations just changed a backend IP from **192.0.2.20** to **192.0.2.21**. A few clients still receive the old address until TTL expires.
 
-**Bằng chứng:**
+**Evidence:**
 
-- DNS change ticket và authoritative zone history xác nhận cập nhật hợp lệ.
-- Resolver cũ có cache entry còn TTL; resolver vừa khởi tạo tra cứu thấy RRset mới.
-- Không có thay đổi bất thường ở DHCP, registrar hoặc DNSSEC validation.
-- Sai khác biến mất sau khi cache được cập nhật.
+- DNS change ticket and authoritative zone history confirm an authorized update.
+- Older resolver has a cached entry with remaining TTL; a freshly started resolver sees the new RRset.
+- No unexpected changes in DHCP, registrar, or DNSSEC validation.
+- Discrepancy disappears once cache updates.
 
-**Kết luận:** hiện tượng **stale cache / propagation theo TTL**, không đủ bằng chứng gọi là DNS spoofing.
+**Conclusion:** **stale cache / TTL propagation**, insufficient evidence to call it DNS spoofing.
 
-**Khắc phục:** điều chỉnh quy trình DNS rollout, hạ TTL trước thay đổi khi cần, giữ backend cũ hoạt động trong thời gian chuyển đổi và kiểm chứng từng resolver. Không biến mọi khác biệt cache thành sự cố an ninh.
+**Remediation:** refine DNS rollout procedures, lower TTL ahead of changes when needed, keep old backends running during transition windows, and verify across resolvers. Avoid turning every cache discrepancy into a security incident.
 
-### 13.3. Trường hợp C — Recursive resolver trả câu trả lời sai không có thay đổi được phê duyệt
+### 13.3. Case C — Recursive Resolver Returns Bad Answer With No Approved Change
 
-**Bối cảnh:** Nhiều client dùng cùng recursive resolver thấy IP không nằm trong inventory. Authoritative DNS và các resolver validation tham chiếu trả RRset mong đợi, còn resolver nghi vấn tiếp tục trả dữ liệu lạ.
+**Context:** Multiple clients sharing a recursive resolver see an IP absent from inventory. Authoritative DNS and reference validating resolvers return the expected RRset, yet the suspect resolver keeps serving unfamiliar data.
 
-**Cách điều tra:**
+**Investigation steps:**
 
-1. Ghi đủ QNAME/QTYPE, RRset, TTL, resolver IP, thời gian và các client bị ảnh hưởng.
-2. So sánh cache/policy/forwarding của resolver với cấu hình đã phê duyệt.
-3. Đọc audit log về thay đổi cấu hình, phiên bản phần mềm, tình trạng DNSSEC validation.
-4. Nếu có traffic data phù hợp, đối chiếu packet và log tương ứng truy vấn.
-5. Loại trừ split-horizon, RPZ, CDN geo-answer, upstream forwarder hoặc lỗi triển khai.
-6. Xác minh liệu bản ghi sai do **cache bị đầu độc**, **policy nội bộ**, hay **resolver bị chiếm quyền**.
+1. Record full QNAME/QTYPE, RRset, TTL, resolver IP, timestamps, and affected clients.
+2. Compare the resolver's cache/policy/forwarding against approved config.
+3. Inspect audit logs for config edits, software versions, and DNSSEC validation state.
+4. Where traffic captures exist, correlate packets and query logs.
+5. Rule out split-horizon, RPZ, CDN geo-answers, upstream forwarders, or deployment bugs.
+6. Verify whether the bad record stems from **cache poisoning**, **internal policy**, or **resolver compromise**.
 
-**Kết luận:** chỉ dùng nhãn **cache poisoning** khi đã có căn cứ nguồn và cơ chế dữ liệu sai được đưa vào cache trái phép; cho đến lúc đó nên báo “resolver trả answer không được phê duyệt, nghi vấn compromise/poisoning”.
+**Conclusion:** apply the **cache poisoning** label only after establishing the source and mechanism by which bad data entered cache without authorization; until then, report "resolver returning unapproved answer; suspected compromise/poisoning."
 
-**Khắc phục:** chuyển client sang resolver sạch theo phương án đã phê duyệt; cô lập/khôi phục resolver nghi vấn; kiểm tra phần mềm, khóa/tài khoản quản trị, forwarding policy và khả năng tái diễn. **Không chỉ flush cache** rồi đóng ticket nếu nguyên nhân chưa rõ.
+**Remediation:** fail clients over to clean approved resolvers; isolate/rebuild the suspect resolver; audit software, admin accounts/keys, forwarding policies, and recurrence paths. **Do not just flush cache** and close the ticket while the root cause remains unknown.
 
-## 14. DNS spoofing và xác thực HTTPS/TLS
+## 14. DNS Spoofing and HTTPS/TLS Verification
 
-DNS bị đổi hướng **không tự động cho phép một website giả mạo được chấp nhận như website thật**. Trình duyệt/HTTP client còn có bước TLS:
+Redirected DNS **does not automatically make a spoofed website pass as the real site**. Browsers/HTTP clients also execute TLS steps:
 
-1. Client phân giải hostname thành IP.
-2. Client kết nối đến địa chỉ được chọn.
-3. Server cung cấp chứng chỉ TLS và thực hiện bắt tay.
-4. Client kiểm tra **hostname, thời hạn, chain of trust và các điều kiện liên quan**.
-5. Ứng dụng xử lý HTTP chỉ sau khi kết nối TLS được chấp nhận.
+1. Client resolves hostname to IP.
+2. Client connects to the selected address.
+3. Server presents a TLS certificate and performs the handshake.
+4. Client checks **hostname, validity period, chain of trust, and related conditions**.
+5. Application processes HTTP only after TLS succeeds.
 
-Nếu đích sai không có chứng chỉ phù hợp, trình duyệt thường cảnh báo hoặc dừng. **HSTS** có thể ngăn việc tự động chuyển về HTTP và giảm khả năng người dùng bỏ qua một số điều kiện HTTPS trong trình duyệt hỗ trợ. Tuy nhiên:
+If the wrong target lacks a matching certificate, browsers normally warn or abort. **HSTS** prevents automatic fallback to HTTP and curbs users bypassing HTTPS errors in supporting browsers. However:
 
-- Người dùng có thể vẫn gặp rủi ro nếu tự bỏ qua cảnh báo TLS ở các ngữ cảnh không có HSTS hoặc app kiểm tra chứng chỉ sai.
-- Một ứng dụng dùng HTTP thuần có ít lớp bảo vệ danh tính server hơn.
-- Một thiết bị có trust store bị chỉnh sửa hoặc CA bị lạm dụng là rủi ro khác, không giải quyết được chỉ bằng DNS.
-- SMTP, các giao thức cũ và ứng dụng riêng có thể có mô hình xác thực đích khác HTTPS.
-- TLS hợp lệ chỉ xác thực đích theo mô hình chứng chỉ; **không chứng minh ứng dụng có phân quyền nội bộ đúng**.
+- Users may still face risk if they manually ignore TLS warnings without HSTS or in apps with broken certificate checks.
+- Plain HTTP applications have fewer server-identity protections.
+- Devices with modified trust stores or abused CAs pose a separate risk not solved by DNS alone.
+- SMTP, legacy protocols, and custom apps may use different target authentication models than HTTPS.
+- Valid TLS authenticates the destination per the certificate model; **it does not prove the app enforces proper internal authorization**.
 
-**Tuyệt đối không xem việc bỏ kiểm tra TLS là cách “sửa lỗi DNS spoofing”.** Nếu gặp lỗi chứng chỉ, cần xác minh tên miền, IP, đường proxy và nguồn tin cậy trước.
+**Never treat disabling TLS checks as a way to "fix DNS spoofing."** When encountering certificate errors, verify the domain name, IP, proxy path, and trust origin first.
 
-## 15. Ứng phó sự cố và bảo toàn bằng chứng
+## 15. Incident Response and Evidence Preservation
 
-Một runbook DNS spoofing cần xử lý đồng thời **khôi phục độ tin cậy DNS** và **đánh giá tác động tới ứng dụng/người dùng**.
+A DNS spoofing runbook must simultaneously **restore DNS trustworthiness** and **assess user/application impact**.
 
 ```mermaid
 flowchart TD
     Alert["User complaint / DNS monitoring alert"]
-    Scope["Xác định QNAME, RRset,\nresolver, client, thời gian"]
-    Compare["Đối chiếu authoritative,\nrecursive, client, policy"]
-    Classify{"Có dấu hiệu thay đổi\ntrái phép đã xác nhận?"}
-    Normal["Xử lý change/caching/\nDNSSEC misconfig theo quy trình"]
-    Contain["Cô lập nguồn DNS sai,\nchuyển hướng resolver tin cậy"]
-    Investigate["Kiểm tra DHCP/RA, cache,\naudit zone, DNSSEC, endpoint"]
-    Impact["Kiểm tra TLS, login,\ndữ liệu và downstream impact"]
-    Fix["Sửa root cause,\nvalidate lại, tăng giám sát"]
+    Scope["Identify QNAME, RRset,\nresolver, client, time"]
+    Compare["Compare authoritative,\nrecursive, client, policy"]
+    Classify{"Confirmed signs of\nunauthorized change?"}
+    Normal["Handle change/caching/\nDNSSEC misconfig per process"]
+    Contain["Isolate bad DNS source,\nsteer to trusted resolver"]
+    Investigate["Check DHCP/RA, cache,\nzone audit, DNSSEC, endpoint"]
+    Impact["Check TLS, logins,\ndata and downstream impact"]
+    Fix["Fix root cause,\nre-validate, increase monitoring"]
     Alert --> Scope --> Compare --> Classify
-    Classify -- Không/Chưa rõ --> Normal
-    Classify -- Có/Khả năng cao --> Contain --> Investigate --> Impact --> Fix
+    Classify -- No/Unclear --> Normal
+    Classify -- Yes/Likely --> Contain --> Investigate --> Impact --> Fix
     Normal --> Investigate
 ```
 
-*Không phải mọi bước đều tuần tự. Khi có nguy cơ cấp bách tới credential hoặc dữ liệu, cô lập/thu hồi phiên có thể được thực hiện trước khi xác định toàn bộ cơ chế.*
+*Not all steps are strictly sequential. When urgent risk to credentials or data exists, isolation or session revocation may occur before the entire mechanism is mapped.*
 
-### 15.1. Tối thiểu hóa rủi ro khi khôi phục
+### 15.1. Minimizing Risk During Recovery
 
-- **Không thay DNS toàn mạng** khi mới chỉ xác minh một client; lựa chọn thay đổi theo phạm vi thực.
-- **Không xóa hàng loạt bản ghi** nếu chưa xác minh record cần cho mail, VPN, CDN, chứng chỉ và đối tác.
-- **Không tắt DNSSEC validation** lâu dài chỉ vì SERVFAIL: tìm lỗi DS/DNSKEY/signature/rollover hoặc mạng upstream.
-- **Không tự ý flush resolver cache** trước khi lưu đủ bằng chứng nếu đang điều tra hành vi trái phép.
-- **Không đổ lỗi cho client** chỉ dựa vào IP lạ; có thể đó là CDN, captive portal hoặc mạng split-horizon hợp pháp.
-- **Không coi đã an toàn** chỉ vì bản ghi A/AAAA trở lại bình thường; kiểm tra hậu quả về credential, session và log truy cập.
-- **Không đưa raw packet capture hoặc log có thông tin cá nhân** vào kênh không được phân quyền.
+- **Do not change DNS network-wide** when only one client has been verified; scope remediation to the actual blast radius.
+- **Do not bulk-delete records** without checking records needed for mail, VPN, CDN, certificates, and partners.
+- **Do not leave DNSSEC validation disabled** long-term just for SERVFAIL; locate DS/DNSKEY/signature/rollover or upstream network errors.
+- **Do not flush resolver caches** before capturing evidence when investigating unauthorized activity.
+- **Do not blame the client** solely for seeing an unfamiliar IP; it could be CDN, captive portal, or legitimate split-horizon.
+- **Do not declare all clear** simply because A/AAAA records look normal again; check credential, session, and access-log impacts.
+- **Do not put raw packet captures or logs containing personal data** into unauthorized channels.
 
-### 15.2. Nội dung báo cáo sự cố
+### 15.2. Incident Report Contents
 
-Một báo cáo cần phân biệt **bằng chứng quan sát**, **giả thuyết** và **kết luận**:
+A report should separate **observed evidence**, **hypotheses**, and **conclusions**:
 
 ```yaml
 case_id: "DNS-SEC-004-EXAMPLE"
@@ -680,129 +680,129 @@ owner: "Network Security + DNS Operations"
 next_step: "Correlate DHCP/AP audit with endpoint timeline"
 ```
 
-**192.0.2.0/24** và **198.51.100.0/24** là các dải IP phục vụ tài liệu. Bản ghi này chỉ là ví dụ quy trình, không phải sự cố có thật.
+**192.0.2.0/24** and **198.51.100.0/24** are documentation IP ranges. This record is a workflow example, not a real incident.
 
-### 15.3. Bằng chứng cần giữ
+### 15.3. Evidence to Preserve
 
-| Nhóm | Nội dung hữu ích |
+| Group | Useful Details |
 | --- | --- |
-| Client | DNS settings, cache, hosts file status, VPN profile, thời gian |
+| Client | DNS settings, cache, hosts file status, VPN profile, timestamps |
 | LAN/Wi-Fi | AP association, switch port, VLAN, DHCP/RA events, NAC state |
-| Resolver | Query logs, cache/policy status, validation logs, forwarder config, thay đổi phần mềm |
-| Authoritative/registrar | Zone history, NS/DS change, tài khoản thực hiện, audit timestamp |
-| Network | DNS flow/pcap có giới hạn, route/NAT, firewall policy events |
-| Application | TLS errors, certificate observations, HTTP/request trace |
-| Identity | Login/session anomalies nếu có dấu hiệu tác động |
-| Change management | Ticket, deployment, rollback, thời điểm cập nhật |
+| Resolver | Query logs, cache/policy status, validation logs, forwarder config, software changes |
+| Authoritative/registrar | Zone history, NS/DS changes, acting accounts, audit timestamps |
+| Network | Scoped DNS flow/pcap, routing/NAT, firewall policy events |
+| Application | TLS errors, certificate observations, HTTP/request traces |
+| Identity | Login/session anomalies if impact is indicated |
+| Change management | Tickets, deployments, rollbacks, update timestamps |
 
-Log và pcap phải được bảo vệ theo chính sách riêng tư vì QNAME, địa chỉ client, username và traffic có thể tiết lộ thông tin cá nhân/nhạy cảm.
+Logs and pcaps must be protected under privacy policies because QNAMEs, client addresses, usernames, and traffic can expose personal or sensitive information.
 
-## 16. Kiểm thử phòng vệ DNS spoofing một cách an toàn
+## 16. Safely Testing DNS Spoofing Defenses
 
-Mục tiêu kiểm thử là **xác nhận chính sách và khả năng quan sát**, không phải phát tán gói giả ra mạng thật. Có thể tạo môi trường lab tách biệt với resolver, client và authoritative zone do nhóm sở hữu.
+Testing aims to **verify policies and observability**, not inject forged packets onto live networks. Build an isolated lab with resolvers, clients, and authoritative zones owned by your team.
 
-### 16.1. Kiểm thử cấu hình
+### 16.1. Configuration Tests
 
-| Test ID | Mục đích | Kết quả mong đợi |
+| Test ID | Objective | Expected Result |
 | --- | --- | --- |
-| **T01** | Client doanh nghiệp nhận DNS server từ DHCP/MDM/VPN đúng thiết kế | Resolver đúng inventory theo interface và nhóm |
-| **T02** | Client guest không truy cập trực tiếp resolver nội bộ nhạy cảm | Firewall/NAC chặn đúng, client vẫn dùng được DNS được cấp |
-| **T03** | Chặn DHCP/RA không được phép trong lab được quản trị | Client không nhận DNS server từ nguồn trái policy |
-| **T04** | Validating resolver truy vấn zone có DNSSEC hợp lệ | Validation thành công theo thiết kế |
-| **T05** | Resolver gặp zone lab cố ý có cấu hình DNSSEC lỗi | Validator báo lỗi phù hợp, không âm thầm chấp nhận dữ liệu sai |
-| **T06** | Thay đổi A/AAAA có phê duyệt trong zone lab | Cache/TTL và client update theo thời gian dự kiến |
-| **T07** | Thay policy split-horizon theo ticket | Client nội bộ/ngoài nhận kết quả dự kiến, không kết luận nhầm spoofing |
-| **T08** | Client truy cập HTTPS ở địa chỉ không khớp danh tính TLS trong lab | Client báo lỗi chứng chỉ/không tự bỏ qua |
-| **T09** | Resolver primary unavailable | Client dùng failover theo policy và vẫn có khả năng DNSSEC validation phù hợp |
-| **T10** | Tạo sự kiện thay DNS server được phê duyệt | Audit/log/alert phản ánh đúng sự kiện, có owner và timestamp |
+| **T01** | Corporate client receives DNS servers from DHCP/MDM/VPN as designed | Resolver matches inventory per interface and group |
+| **T02** | Guest client cannot directly access sensitive internal resolvers | Firewall/NAC blocks properly while client still gets assigned DNS |
+| **T03** | Block unauthorized DHCP/RA in a managed lab | Client does not accept DNS server from out-of-policy source |
+| **T04** | Validating resolver queries a valid DNSSEC zone | Validation succeeds as designed |
+| **T05** | Resolver encounters a lab zone intentionally configured with broken DNSSEC | Validator returns appropriate error without silently accepting bad data |
+| **T06** | Approved A/AAAA change in lab zone | Cache/TTL and client update within expected window |
+| **T07** | Split-horizon policy change per ticket | Internal/external clients get expected answers; not mislabeled as spoofing |
+| **T08** | Client accesses HTTPS at an address mismatching TLS identity in lab | Client reports certificate error and does not auto-bypass |
+| **T09** | Primary resolver unavailable | Client fails over per policy and retains proper DNSSEC validation capability |
+| **T10** | Trigger an approved DNS server change event | Audit/logs/alerts accurately reflect the event with owner and timestamp |
 
-**Lưu ý T05:** mô phỏng DNSSEC validation failure nên thực hiện bằng **zone lab cô lập** hoặc dữ liệu thử do tổ chức quản lý. Không chỉnh DS hoặc key của domain production để tạo lỗi kiểm thử.
+**Note on T05:** simulate DNSSEC validation failures using an **isolated lab zone** or organization-managed test data. Never break DS or keys on production domains to create test failures.
 
-### 16.2. Phép thử âm tính và dương tính
+### 16.2. Negative and Positive Testing
 
-- **Dương tính:** truy vấn DNS hợp lệ phân giải đúng; HTTPS đến đúng dịch vụ và chứng chỉ hợp lệ; user dùng được nghiệp vụ.
-- **Âm tính:** nguồn DNS không được phép không thể cấp resolver cho client; lưu lượng đến resolver cấm bị chính sách chặn; dữ liệu DNSSEC không hợp lệ trong lab không được coi như secure.
-- **Đo false positive:** các trường hợp CDN, split DNS, private zone, failover và TTL update hợp lệ không gây cảnh báo sai nghiêm trọng.
-- **Đo observability:** log chỉ đúng điểm thực thi và có thể kết hợp thời gian/zone/client để điều tra.
-- **Đo tính sẵn sàng:** thay đổi rule không làm hỏng DNS của email, VPN, SSO, cập nhật hệ điều hành hoặc service nội bộ.
+- **Positive:** legitimate DNS queries resolve accurately; HTTPS reaches the right service with valid certificates; users run business workflows normally.
+- **Negative:** unauthorized DNS sources cannot assign resolvers to clients; traffic to forbidden resolvers is blocked by policy; invalid DNSSEC data in the lab is never treated as secure.
+- **Measure false positives:** legitimate CDNs, split DNS, private zones, failovers, and TTL updates do not trigger high-severity false alerts.
+- **Measure observability:** logs pinpoint enforcement points and join across time/zone/client for investigation.
+- **Measure availability:** rule changes do not break DNS for email, VPN, SSO, OS updates, or internal services.
 
-## 17. Những sai lầm phổ biến
+## 17. Common Mistakes
 
-| Hiểu lầm | Vì sao không chính xác | Cách làm đúng |
+| Misconception | Why It Is Incorrect | Proper Practice |
 | --- | --- | --- |
-| “Hai resolver trả IP khác nhau là DNS spoofing” | CDN, TTL, split-horizon và policy có thể khác | So ngữ cảnh, RRset, authoritative và change |
-| “DNS cache cũ chắc bị poisoning” | Cache có thể còn TTL hợp lệ | Đọc timestamp, TTL, cache source và zone history |
-| “DNSSEC mã hóa DNS” | DNSSEC xác thực dữ liệu, không che nội dung | Dùng DoT/DoH khi cần bảo vệ kênh |
-| “Dùng DoH là không cần DNSSEC” | Transport TLS bảo vệ chặng tới resolver, không xác thực RRset authoritative | Kết hợp resolver tin cậy và DNSSEC validation |
-| “Thấy RRSIG là client đã validate” | Bản ghi chữ ký có thể được chuyển tới client không kiểm tra | Xác minh resolver/client validation |
-| “AD bit luôn đáng tin” | AD phải đến từ resolver/kênh tin cậy và chính sách phù hợp | Kiểm tra nguồn, kết nối và trạng thái resolver |
-| “SERVFAIL chứng minh DNS bị tấn công” | Lỗi mạng hoặc DNSSEC rollover cũng gây SERVFAIL | Kiểm tra validator, DNSKEY/DS và upstream |
-| “Có HTTPS thì DNS spoofing vô hại” | Dịch vụ không phải HTTPS, credential/cấu hình sai và DoS vẫn có rủi ro | Giữ TLS validation, DNS protection và điều tra hậu quả |
-| “Dùng DNS nội bộ là đủ bảo vệ admin” | Hostname có thể lộ qua nguồn khác | MFA, VPN/ZTNA, firewall và AuthZ |
-| “Chặn mọi DNS/53 sẽ giải quyết” | Client/service có thể cần DNS và có DoT/DoH | Thiết kế DNS egress policy và failover rõ |
-| “DHCP snooping bảo vệ mọi tình huống DNS” | Không kiểm soát local hosts, IPv6 RA hay DNS proxy trong ứng dụng | NAC, RA Guard, MDM/EDR, monitoring |
-| “Flush cache là đã sửa root cause” | Resolver hoặc authoritative vẫn có thể cung cấp dữ liệu sai | Xác định nguồn sai và sửa điểm kiểm soát |
-| “Thay resolver từ public sang public khác sẽ luôn an toàn” | Có thể trái chính sách, sai split DNS và làm lộ tên nội bộ | Chỉ chuyển sang resolver đã được phê duyệt |
-| “Không có log DNS/53 là không có truy vấn” | Cache local, DoH/DoT, giao diện khác hoặc log thiếu | Kiểm tra endpoint và đường thực |
-| “Zone đã ký DNSSEC thì registrar không thể bị chiếm” | Người có quyền zone/DS/key có thể thay dữ liệu hợp lệ về mặt ký | MFA, RBAC, domain protection và audit |
+| "Two resolvers returning different IPs is DNS spoofing" | CDNs, TTLs, split-horizon, and policies can differ | Compare context, RRsets, authoritative data, and changes |
+| "Stale DNS cache must be poisoning" | Cache may legitimately hold valid TTL | Check timestamps, TTL, cache source, and zone history |
+| "DNSSEC encrypts DNS" | DNSSEC authenticates data; it does not hide content | Use DoT/DoH when channel confidentiality is needed |
+| "Using DoH eliminates the need for DNSSEC" | TLS transport protects the hop to resolver, not authoritative RRsets | Combine trusted resolvers with DNSSEC validation |
+| "Seeing RRSIG means the client validated it" | Signature records can be relayed to non-validating clients | Verify resolver/client validation |
+| "AD bit is always trustworthy" | AD must come from a trusted resolver/channel and policy | Check source, connectivity, and resolver state |
+| "SERVFAIL proves DNS is under attack" | Network errors or DNSSEC rollovers also cause SERVFAIL | Check validator, DNSKEY/DS, and upstreams |
+| "With HTTPS, DNS spoofing is harmless" | Non-HTTPS services, credential/config flaws, and DoS still pose risks | Maintain TLS validation, DNS protection, and impact checks |
+| "Internal DNS alone protects admin panels" | Hostnames can leak via other channels | Enforce MFA, VPN/ZTNA, firewalls, and AuthZ |
+| "Blocking all DNS/53 solves everything" | Clients/services may need DNS, and DoT/DoH exists | Design clear DNS egress policies and failover |
+| "DHCP snooping covers every DNS scenario" | Does not govern local hosts files, IPv6 RAs, or in-app DNS proxies | Combine NAC, RA Guard, MDM/EDR, and monitoring |
+| "Flushing cache fixes the root cause" | Resolvers or authoritatives may still supply bad data | Identify bad source and fix the control point |
+| "Switching from one public resolver to another is always safe" | Can violate policy, break split DNS, and leak internal names | Switch only to approved resolvers |
+| "No DNS/53 logs means no queries occurred" | Local cache, DoH/DoT, other interfaces, or logging gaps | Check endpoints and actual traffic paths |
+| "A DNSSEC-signed zone makes the registrar unhijackable" | Anyone with zone/DS/key access can sign and publish bad data | Enforce MFA, RBAC, domain protection, and auditing |
 
-## 18. Checklist triển khai bảo vệ DNS
+## 18. DNS Protection Implementation Checklist
 
-- [ ] Có danh mục tên miền, authoritative zones, recursive resolvers, forwarders và owner.
-- [ ] Biết client mỗi zone/VLAN/SSID/VPN sử dụng resolver nào theo IPv4 **và IPv6**.
-- [ ] Chỉ những thành phần được cấp quyền mới thay cấu hình DNS, DHCP/RA và zone.
-- [ ] Wi-Fi/LAN áp NAC/802.1X, DHCP snooping, RA/DHCPv6 Guard khi phù hợp.
-- [ ] Firewall xác định đường DNS egress được phép, không phá nhu cầu DNS hợp lệ.
-- [ ] Endpoint được quản lý có chính sách DNS/hosts/VPN và quyền thay đổi cấu hình.
-- [ ] Recursive resolver đã được vá, giới hạn client, bảo vệ cache, kiểm tra bailiwick và dùng nguồn randomness phù hợp.
-- [ ] DNSSEC validation được bật và giám sát nơi thiết kế yêu cầu; có quy trình xử lý SERVFAIL/rollover.
-- [ ] Đã phân biệt DNSSEC với DoH/DoT và chính sách DNS filtering.
-- [ ] Authoritative DNS/registrar được bảo vệ bằng MFA, RBAC, audit và change approval.
-- [ ] DS/DNSKEY/RRSIG/negative answers được theo dõi khi domain dùng DNSSEC.
-- [ ] Có xử lý split-horizon/private DNS và tránh đánh dấu sai dữ liệu hợp lệ.
-- [ ] App HTTPS xác minh chứng chỉ đúng hostname; không khuyến khích bỏ qua lỗi TLS.
-- [ ] Đã giới hạn đường quản trị và truy cập trực tiếp tới origin/ứng dụng nhạy cảm.
-- [ ] Log DNS có query, result, resolver, validation, timestamp và policy context phù hợp.
-- [ ] Có đối chiếu DHCP/RA, DNS change, zone/registrar audit, firewall, VPN và application traces.
-- [ ] Có playbook điều tra DNS đổi hướng và cách khôi phục resolver/zone theo phạm vi ảnh hưởng.
-- [ ] Kiểm thử bao gồm bản ghi hợp lệ, DNSSEC lỗi trong lab, split DNS, failover và HTTPS identity.
-- [ ] Mỗi phát hiện có owner, mức tin cậy, dữ kiện quan sát, giả thuyết thay thế và tiêu chí đóng.
-- [ ] Bảo vệ log/packet capture, che dữ liệu nhạy cảm và hạn chế thời gian lưu giữ.
+- [ ] Maintain an inventory of domains, authoritative zones, recursive resolvers, forwarders, and owners.
+- [ ] Know which resolvers clients in each zone/VLAN/SSID/VPN use over both IPv4 **and IPv6**.
+- [ ] Restrict DNS, DHCP/RA, and zone configuration edits to authorized principals only.
+- [ ] Enforce NAC/802.1X, DHCP snooping, and RA/DHCPv6 Guard on Wi-Fi/LAN where applicable.
+- [ ] Configure firewalls for permitted DNS egress paths without breaking legitimate DNS needs.
+- [ ] Apply DNS/hosts/VPN policies and lock down config modification permissions on managed endpoints.
+- [ ] Keep recursive resolvers patched, client-restricted, cache-protected, bailiwick-checked, and backed by proper randomness.
+- [ ] Enable and monitor DNSSEC validation where required by design; maintain SERVFAIL/rollover runbooks.
+- [ ] Distinguish DNSSEC from DoH/DoT and DNS filtering policies.
+- [ ] Protect authoritative DNS/registrars with MFA, RBAC, auditing, and change approval.
+- [ ] Monitor DS/DNSKEY/RRSIG/negative answers on DNSSEC-enabled domains.
+- [ ] Document split-horizon/private DNS to avoid flagging legitimate answers as anomalies.
+- [ ] Ensure HTTPS apps verify certificates against exact hostnames; discourage bypassing TLS warnings.
+- [ ] Restrict administrative access and direct origin access for sensitive apps.
+- [ ] Ensure DNS logs capture query, result, resolver, validation, timestamp, and policy context appropriately.
+- [ ] Correlate DHCP/RA, DNS changes, zone/registrar audits, firewalls, VPNs, and application traces.
+- [ ] Maintain an investigation playbook for redirected DNS and scoped resolver/zone recovery.
+- [ ] Test valid records, lab DNSSEC failures, split DNS, failover, and HTTPS identity.
+- [ ] Assign each finding an owner, confidence level, observed facts, competing hypotheses, and closure criteria.
+- [ ] Protect logs/packet captures, redact sensitive fields, and enforce retention limits.
 
-## 19. Tình huống tổng hợp: bảo vệ DNS cho công ty có VPN, cloud và Wi-Fi
+## 19. Capstone Scenario: Protecting DNS for an Organization with VPN, Cloud, and Wi-Fi
 
-Một công ty dùng:
+A company operates:
 
-- **www.example.net**: website khách hàng qua CDN.
-- **api.example.net**: API công khai qua WAF.
-- **portal.corp.example.net**: ứng dụng nội bộ chỉ dành cho nhân viên qua VPN/ZTNA.
-- **Employee Wi-Fi**: xác thực 802.1X và nhận DNS server do doanh nghiệp quản lý.
-- **Guest Wi-Fi**: vùng tách biệt và chính sách DNS riêng.
-- **Cloud private zone**: chứa tên workload quản trị/ứng dụng nội bộ.
+- **www.example.net**: customer website behind a CDN.
+- **api.example.net**: public API behind a WAF.
+- **portal.corp.example.net**: internal app for employees only over VPN/ZTNA.
+- **Employee Wi-Fi**: 802.1X-authenticated, receiving corporate-managed DNS servers.
+- **Guest Wi-Fi**: isolated segment with a separate DNS policy.
+- **Cloud private zone**: holds internal management/app workload names.
 
-### 19.1. Thiết kế phòng vệ
+### 19.1. Defensive Design
 
-1. Zone public có change approval, audit và bảo vệ tài khoản quản trị DNS.
-2. DNSSEC cho các zone public khi được thiết kế/điều hành với khả năng rollover phù hợp.
-3. Resolver doanh nghiệp thực hiện validation theo chính sách, phân tách view nội bộ/public.
-4. Máy managed nhận DNS qua MDM/VPN/DHCP đã phê duyệt; không dựa vào ẩn tên miền nội bộ làm AuthZ.
-5. Guest/IoT không truy cập trực tiếp DNS management hoặc application network.
-6. VPN/ZTNA áp nhóm danh tính, route và resolver theo thiết kế; truy cập portal vẫn cần MFA/authorization.
-7. Web/API xác minh TLS; nguồn origin chỉ chấp nhận kết nối từ đường đã phê duyệt.
-8. SIEM tương quan DNS query và DNS admin change với network/identity/application alerts.
+1. Public zones require change approval, auditing, and protected DNS admin accounts.
+2. DNSSEC enabled on public zones when designed/operated with proper rollover support.
+3. Corporate resolvers perform policy-based validation and separate internal/public views.
+4. Managed devices receive DNS via approved MDM/VPN/DHCP; never rely on hidden internal domain names for AuthZ.
+5. Guest/IoT cannot access DNS management or application networks directly.
+6. VPN/ZTNA enforces identity groups, routes, and resolvers per design; portal access still requires MFA/authorization.
+7. Web/API enforce TLS; origins accept connections only from approved paths.
+8. SIEM correlates DNS queries and DNS admin changes with network/identity/application alerts.
 
-### 19.2. Kịch bản vận hành
+### 19.2. Operational Scenario
 
-Một ngày, nhiều laptop Guest Wi-Fi báo portal public có IP bất thường, trong khi máy employee dùng VPN hoạt động bình thường.
+One day, several laptops on Guest Wi-Fi report that the public portal resolves to an unusual IP, while employees on VPN operate normally.
 
-**Không nên kết luận ngay** rằng Internet DNS của công ty bị chiếm. Đội vận hành đối chiếu DNS server thực tế trên các laptop, DHCP/RA events của SSID guest, query log và authoritative answer. Nếu chứng minh máy khách nhận resolver không được phép, nhóm xử lý nguồn cấp cấu hình LAN/Wi-Fi. Nếu DNS server đúng nhưng resolver trả dữ liệu khác mà không có policy/change, chuyển hướng điều tra resolver/cache. Nếu authoritative thay đổi ngoài lịch, phải kiểm tra quyền quản lý zone/registrar.
+**Do not immediately conclude** the company's Internet DNS was hijacked. Operations cross-checks active DNS servers on those laptops, Guest SSID DHCP/RA events, query logs, and authoritative answers. If it proves clients received an unapproved resolver, the team fixes the LAN/Wi-Fi provisioning source. If DNS servers are correct yet the resolver returns different data without a policy/change, investigation pivots to the resolver/cache. If authoritative records changed outside schedule, check zone/registrar access controls.
 
-Song song, kiểm tra client có nhận cảnh báo TLS, có thực hiện đăng nhập vào đích lạ và cần thu hồi session hay không. Sau khắc phục, đo lại **độ đúng câu trả lời DNS, HTTPS handshake, khả năng đăng nhập hợp lệ và mức độ phát sinh alert**.
+In parallel, check whether clients saw TLS warnings, logged into an unfamiliar endpoint, or require session revocation. After remediation, re-measure **DNS answer accuracy, HTTPS handshakes, valid logins, and alert volume**.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**DNS spoofing không chỉ là một gói phản hồi sai.** Nó có thể xuất phát từ **endpoint bị đổi resolver, rogue DHCP/IPv6 RA, cache poisoning, can thiệp vào đường DNS, hoặc thay đổi trái phép authoritative zone và registrar**. Muốn phân tích đúng phải xác định ranh giới tin cậy, nguồn câu trả lời, client/resolver bị ảnh hưởng và cơ chế thay đổi dữ liệu.
+**DNS spoofing is not just one bad response packet.** It can stem from **endpoint resolver tampering, rogue DHCP/IPv6 RA, cache poisoning, DNS path interception, or unauthorized changes to authoritative zones and registrars**. Accurate analysis requires pinpointing the trust boundary, answer origin, affected clients/resolvers, and data modification mechanism.
 
-Phòng vệ hiệu quả kết hợp **client hardening, 802.1X/NAC và phân đoạn Wi-Fi, DNS egress policy, recursive resolver an toàn, DNSSEC validation, DoH/DoT ở ngữ cảnh phù hợp, bảo vệ tài khoản quản trị DNS, HTTPS/TLS validation và giám sát đa nguồn**. DNSSEC xác thực dữ liệu đã ký, DoH/DoT bảo vệ kênh tới resolver, còn TLS của ứng dụng xác thực dịch vụ sau khi phân giải — mỗi cơ chế bảo vệ một phần khác nhau.
+Effective defense combines **client hardening, 802.1X/NAC and Wi-Fi segmentation, DNS egress policy, secure recursive resolvers, DNSSEC validation, DoH/DoT in suitable contexts, DNS admin account protection, HTTPS/TLS verification, and multi-source monitoring**. DNSSEC authenticates signed data, DoH/DoT secures the hop to the resolver, and application TLS authenticates the post-resolution service—each mechanism protects a distinct segment.
 
-Khi gặp answer bất thường, hãy **so sánh với thiết kế DNS và thay đổi đã được phê duyệt trước khi quy kết tấn công**, bảo toàn bằng chứng và điều tra tác động đến truy cập/credential. Mục tiêu cuối cùng là bảo đảm **máy khách dùng đúng dữ liệu DNS, truy cập đúng dịch vụ và không bị chuyển hướng hoặc gián đoạn ngoài chính sách**, đồng thời giữ hoạt động hợp lệ của doanh nghiệp.
+When encountering an unexpected answer, **compare against DNS design and approved changes before declaring an attack**, preserve evidence, and assess credential/access impact. The ultimate goal is ensuring **clients receive accurate DNS data, reach the right services, and avoid out-of-policy redirection or disruption**, while keeping legitimate business traffic flowing.

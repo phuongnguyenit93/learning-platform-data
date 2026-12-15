@@ -1,144 +1,144 @@
 # Processing activity
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích **processing activity (hoạt động xử lý dữ liệu)** và phân biệt nó với mục đích xử lý, thao tác kỹ thuật, nghiệp vụ, tập dữ liệu và hệ thống lưu trữ.
-- Xác định ranh giới của một hoạt động xử lý từ khi thu thập đến sử dụng, chia sẻ, lưu giữ và xóa; nhận biết khi nào cần tách thành các hoạt động riêng.
-- Tạo hồ sơ hoạt động xử lý có **chủ sở hữu, mục đích rõ ràng, loại dữ liệu, đối tượng liên quan, nguồn, bên nhận, quyền truy cập, thời hạn lưu và biện pháp bảo vệ**.
-- Liên kết activity với phân loại dữ liệu, tối thiểu hóa, giới hạn mục đích, masking, log, backup, dữ liệu kiểm thử, dữ liệu dẫn xuất và luồng AI.
-- Đánh giá thay đổi mục đích, kiểm thử hoạt động xử lý ngoài phạm vi cho phép và duy trì hồ sơ có bằng chứng.
+- Explain **processing activity** and distinguish it from processing purpose, technical operation, business process, dataset, and storage system.
+- Define the boundaries of a processing activity from collection through use, sharing, retention, and deletion; recognize when to split into separate activities.
+- Create a processing activity record with **owner, clear purpose, data categories, data subjects, sources, recipients, access permissions, retention duration, and safeguards**.
+- Link activities to data classification, minimization, purpose limitation, masking, logs, backups, test data, derived data, and AI flows.
+- Evaluate purpose changes, test out-of-scope processing behaviors, and maintain evidenced records.
 
-Nội dung thuộc chương **Mục đích xử lý** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trọng tâm không chỉ là ghi tên quy trình: mỗi hoạt động xử lý phải đủ cụ thể để tổ chức có thể giải thích **vì sao dữ liệu cần thiết, ai được phép làm gì với dữ liệu và khi nào việc xử lý phải kết thúc**.
+This content belongs to the **Processing Purposes** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The focus goes beyond naming processes: each processing activity must be concrete enough for the organization to explain **why data is necessary, who is permitted to do what with it, and when processing must end**.
 
-## 1. Processing activity là gì?
+## 1. What is a processing activity?
 
-**Processing activity** là một hoạt động hoặc nhóm thao tác xử lý dữ liệu có **mục đích và phạm vi xác định**, được thực hiện bởi một hoặc nhiều chủ thể/hệ thống trong một quy trình. Các thao tác có thể gồm thu thập, ghi nhận, tổ chức, lưu trữ, chỉnh sửa, truy xuất, sử dụng, chia sẻ, kết hợp, hạn chế, xóa hoặc hủy dữ liệu.
+A **processing activity** is an operation or group of data processing operations with a **defined purpose and scope**, carried out by one or more actors/systems within a workflow. Operations can include collecting, recording, organizing, storing, modifying, retrieving, using, sharing, combining, restricting, erasing, or destroying data.
 
-Ví dụ, “xác minh yêu cầu thay đổi thông tin hợp đồng” là một activity. Để thực hiện activity này, hệ thống có thể nhận tài liệu, OCR ảnh, đối chiếu thông tin, lưu kết quả xác minh, cho người được phân công xem hồ sơ và xóa tài liệu theo chính sách. Những bước kỹ thuật khác nhau vẫn có thể thuộc **cùng một activity**, nếu chúng phục vụ cùng mục đích, có phạm vi kiểm soát được và vòng đời thống nhất.
+For example, "verifying a contract information change request" is an activity. To execute this activity, the system may receive documents, run image OCR, verify details, store verification outcomes, let assigned staff view cases, and delete documents per policy. Distinct technical steps can still belong to the **same activity** if they serve the same purpose, share a controllable scope, and follow a unified lifecycle.
 
-**Purpose (mục đích)** trả lời *“Vì sao xử lý?”*; **processing activity** trả lời *“Những hoạt động xử lý cụ thể nào đang được thực hiện cho mục đích đó, với dữ liệu và các bên nào?”*
+**Purpose** answers *"Why process?"*; **processing activity** answers *"Which concrete processing operations are performed for that purpose, with which data and parties?"*
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Mục đích xử lý (purpose) | Tại sao cần xử lý? | Xác minh yêu cầu thay đổi hợp đồng |
-| Hoạt động xử lý (processing activity) | Xử lý dữ liệu gì, bằng cách nào, ai tham gia, khi nào kết thúc? | Tiếp nhận và xác minh hồ sơ yêu cầu |
-| Thao tác xử lý (operation) | Một bước kỹ thuật cụ thể là gì? | OCR trang scan, kiểm tra tên, lưu kết quả |
-| Quy trình nghiệp vụ (business process) | Công việc tổng thể tạo giá trị gì? | Chăm sóc khách hàng sau bán |
-| Tài sản dữ liệu (data asset) | Dữ liệu nằm ở đâu và thuộc loại nào? | File scan, bảng ticket, bản OCR |
-| Điểm xuất dữ liệu (egress point) | Dữ liệu rời ranh giới kiểm soát tại đâu? | Request đến dịch vụ OCR; API export |
-| Bên xử lý (processor) | Ai xử lý dữ liệu thay mặt bên quyết định mục đích, khi vai trò này áp dụng? | Nhà cung cấp SaaS vận hành ticket theo chỉ dẫn |
+| Processing purpose | Why is processing needed? | Verify contract change requests |
+| Processing activity | What data is processed, how, by whom, and when does it end? | Intake and verify request dossiers |
+| Processing operation | What is a single technical step? | OCR scanned page, verify name, store result |
+| Business process | What overall work creates value? | After-sales customer care |
+| Data asset | Where does data reside and what type is it? | Scan files, ticket table, OCR records |
+| Egress point | Where does data leave control boundaries? | Request to OCR service; export API |
+| Processor | Who processes data on behalf of the purpose-setter, where that role applies? | SaaS vendor operating ticketing under instructions |
 
-Một hệ thống không đồng nghĩa một activity: cùng nền tảng CRM có thể xử lý yêu cầu hỗ trợ, gửi thông báo giao dịch và thực hiện phân tích marketing. Ba hoạt động có **mục đích, dữ liệu cần thiết, người nhận và thời hạn lưu khác nhau**, vì vậy nên được đánh giá riêng dù dùng chung cơ sở dữ liệu.
+One system does not equal one activity: the same CRM platform may handle support tickets, send transaction alerts, and perform marketing analytics. Those three activities carry **different purposes, required data, recipients, and retention periods**, so they should be assessed separately even when sharing a database.
 
-Ngược lại, một activity có thể trải qua nhiều hệ thống: ứng dụng → queue → dịch vụ OCR → kho ticket → công cụ hỗ trợ. Vì thế, chỉ liệt kê database hoặc tên ứng dụng sẽ không đủ để quản trị phạm vi xử lý.
+Conversely, one activity can span multiple systems: app → queue → OCR service → ticket store → support tool. Hence, simply listing databases or application names is insufficient to govern processing scope.
 
-## 2. Vì sao activity là đơn vị quan trọng của quản trị dữ liệu?
+## 2. Why is an activity an important unit of data governance?
 
-Khi mô tả dữ liệu ở mức chung chung như “hồ sơ khách hàng”, tổ chức khó trả lời vì sao từng trường được thu thập, ai có quyền đọc, dữ liệu có thể chuyển tới đâu và giữ đến khi nào. Một activity cụ thể cho phép thiết lập các ràng buộc theo ngữ cảnh.
+When data is described broadly as "customer profile," an organization struggles to explain why each field is collected, who has read rights, where data may travel, and until when it is kept. A concrete activity enables setting context-specific constraints.
 
-Ví dụ, cùng một địa chỉ email có thể được dùng trong các hoạt động khác nhau:
+For example, the same email address may be used across different activities:
 
-- **Gửi xác nhận đơn hàng:** cần email và thông tin giao dịch tối thiểu.
-- **Xử lý yêu cầu hỗ trợ:** cần email để liên hệ theo ticket hoặc định danh tài khoản trong quy trình phù hợp.
-- **Gửi quảng cáo:** là mục đích khác, cần được đánh giá độc lập về sự cho phép và các điều kiện áp dụng; không tự suy từ việc hệ thống đã có địa chỉ email.
-- **Lưu chứng cứ giao dịch:** có thể cần một tập dữ liệu và thời hạn lưu khác với mục đích thông báo, dựa trên chính sách/nghĩa vụ được xác định.
+- **Send order confirmation:** requires email and minimal transaction details.
+- **Handle support requests:** requires email for ticket contact or account identification in an appropriate workflow.
+- **Send advertising:** a different purpose requiring independent assessment of authorization and applicable conditions; do not infer it merely because the system holds the email.
+- **Retain transaction evidence:** may require a different dataset and retention period than notification purposes, based on identified policies/obligations.
 
-Phân biệt activity giúp quản trị ba nguyên tắc liên quan:
+Separating activities helps govern three related principles:
 
-1. **Purpose limitation (giới hạn mục đích):** dữ liệu được dùng trong phạm vi mục đích đã xác định và hoạt động được cho phép; thay đổi hoặc bổ sung mục đích cần đánh giá.
-2. **Data minimization (tối thiểu hóa dữ liệu):** chỉ thu thập, chuyển và hiển thị dữ liệu cần thiết cho nhiệm vụ; không đồng nhất “hệ thống có dữ liệu” với “activity được phép dùng toàn bộ”.
-3. **Storage limitation / retention (giới hạn lưu giữ):** giữ dữ liệu theo thời hạn/điều kiện được phê duyệt phù hợp mục đích và nghĩa vụ áp dụng; có cơ chế xử lý khi mục đích chấm dứt.
+1. **Purpose limitation:** data is used within defined purposes and permitted activities; changing or adding purposes requires assessment.
+2. **Data minimization:** collect, transfer, and display only data needed for the task; do not equate "the system has data" with "the activity may use all of it."
+3. **Storage limitation / retention:** retain data per approved durations/conditions matching the purpose and applicable obligations; maintain mechanisms to handle data once the purpose ends.
 
-Việc một activity được ghi vào inventory **không tự chứng minh nó hợp lệ**. Cần kiểm tra căn cứ, thẩm quyền, thông báo và các yêu cầu cụ thể theo chính sách và pháp luật áp dụng. Trong một số khung pháp lý có khái niệm cơ sở pháp lý cho xử lý dữ liệu cá nhân; loại căn cứ, điều kiện và tài liệu chứng minh phải được đánh giá theo quy định tương ứng, không điền mặc định “consent” cho mọi hoạt động.
+Recording an activity in an inventory **does not prove it is valid**. Verify bases, authority, notices, and specific requirements under applicable policies and laws. Some legal frameworks define legal bases for processing personal data; basis types, conditions, and supporting documentation must be assessed under the relevant rules rather than filling in "consent" for every activity by default.
 
-## 3. Cách xác định ranh giới của một activity
+## 3. How to define the boundaries of an activity
 
-Nên mô tả một activity theo **mục đích nghiệp vụ có thể kiểm tra**, sau đó nhận diện đầu vào, thao tác chính, kết quả và điểm kết thúc.
+Describe an activity by a **verifiable business purpose**, then identify inputs, primary operations, outputs, and end points.
 
-### Bắt đầu từ kết quả nghiệp vụ
+### Start from the business outcome
 
-Tên activity tốt thường gồm **động từ + đối tượng + mục đích/ngữ cảnh**:
+Good activity names typically follow **verb + object + purpose/context**:
 
-| Tên chưa rõ | Tên rõ hơn | Vì sao tốt hơn? |
+| Unclear name | Clearer name | Why is it better? |
 | --- | --- | --- |
-| “Dữ liệu khách hàng” | “Xác minh danh tính cho yêu cầu cập nhật hợp đồng” | Cho biết hành vi và mục đích |
-| “Marketing database” | “Gửi thông tin sản phẩm tới nhóm người nhận đủ điều kiện” | Có thể kiểm tra người nhận, loại dữ liệu và điều kiện sử dụng |
-| “Cloud storage” | “Lưu attachment hỗ trợ trong thời gian xử lý ticket” | Có điểm bắt đầu/kết thúc và tài sản cụ thể |
-| “Analytics” | “Tổng hợp số lượng lỗi đăng nhập để cải thiện chất lượng dịch vụ” | Gợi ý mức độ dữ liệu tối thiểu cần dùng |
-| “AI processing” | “Tóm tắt ticket để hỗ trợ nhân viên được phân công” | Cụ thể hóa mục đích và nhóm được tiếp cận |
+| "Customer data" | "Verify identity for contract update requests" | States action and purpose |
+| "Marketing database" | "Send product information to eligible recipients" | Enables checking recipients, data types, and usage conditions |
+| "Cloud storage" | "Store support attachments during ticket resolution" | Has start/end points and specific assets |
+| "Analytics" | "Aggregate login error counts to improve service quality" | Suggests minimum data level required |
+| "AI processing" | "Summarize tickets to assist assigned staff" | Specifies purpose and accessible group |
 
-Nên **tách** activity khi mục đích mới thực chất độc lập, người nhận khác, loại dữ liệu/độ nhạy cảm thay đổi đáng kể, cơ sở cho phép khác hoặc retention/điều kiện thực thi khác cần được quản trị riêng.
+**Split** activities when the new purpose is substantially independent, recipients change, data types/sensitivity change significantly, authorization bases differ, or separate retention/enforcement conditions require dedicated governance.
 
-**Không nhất thiết tách** mỗi API call hoặc bước OCR thành một activity pháp lý độc lập nếu chúng chỉ là các bước hỗ trợ mục đích hiện có. Tuy nhiên, inventory kỹ thuật vẫn cần liên kết đầy đủ từng operation và data flow với activity gốc để không bỏ sót đường dữ liệu.
+**Do not necessarily split** every API call or OCR step into an independent legal activity if they merely support an existing purpose. However, technical inventories must still link every operation and data flow cleanly to its parent activity so no data path is missed.
 
-### Sáu ranh giới cần làm rõ
+### Six boundaries to clarify
 
-1. **Ranh giới mục đích:** mô tả việc gì được làm và việc gì bị loại trừ.
-2. **Ranh giới chủ thể dữ liệu:** khách hàng, nhân viên, ứng viên, đối tác, người dùng thử...
-3. **Ranh giới loại dữ liệu:** dữ liệu định danh, giao dịch, nội dung ticket, dữ liệu tài chính, bí mật truy cập...
-4. **Ranh giới tổ chức và công nghệ:** đội/người vận hành, controller/processor nếu áp dụng, hệ thống và bên nhận.
-5. **Ranh giới hành động:** xem, sửa, đối chiếu, chia sẻ, xuất, dùng cho AI, lưu log, xóa.
-6. **Ranh giới thời gian:** điều kiện bắt đầu, sự kiện kết thúc, retention, ngoại lệ và xóa/trả dữ liệu.
+1. **Purpose boundary:** describe what is done and what is excluded.
+2. **Data subject boundary:** customers, employees, applicants, partners, trial users, etc.
+3. **Data category boundary:** identifiers, transactions, ticket contents, financial data, access secrets, etc.
+4. **Organizational and technical boundary:** operating teams/people, controller/processor where applicable, systems, and recipients.
+5. **Action boundary:** view, edit, verify, share, export, use for AI, log, delete.
+6. **Temporal boundary:** start conditions, completion events, retention, exceptions, and deletion/return.
 
-Một mô tả ngắn gọn nhưng có thể kiểm tra được thường tốt hơn danh sách hàng trăm thao tác rời rạc mà không ai chịu trách nhiệm cho mục đích cuối cùng.
+A concise, verifiable description usually beats a list of hundreds of disconnected operations where no one owns the final purpose.
 
-## 4. Vòng đời một processing activity
+## 4. Lifecycle of a processing activity
 
 ```mermaid
 flowchart TD
-    P["Mục đích và người chịu trách nhiệm"] --> A["Xác định dữ liệu tối thiểu và điều kiện cho phép"]
-    A --> C["Thu thập hoặc nhận từ nguồn đã xác định"]
-    C --> O["Xử lý: kiểm tra, biến đổi, đối chiếu, sử dụng"]
-    O --> X["Trả kết quả / chia sẻ trong phạm vi duyệt"]
-    O --> D["Dữ liệu dẫn xuất: log, cache, OCR, báo cáo"]
-    X --> R["Lưu giữ theo chính sách và nhu cầu hợp lệ"]
+    P["Purpose and accountable owner"] --> A["Identify minimum data and permitted conditions"]
+    A --> C["Collect or receive from identified source"]
+    C --> O["Process: check, transform, match, use"]
+    O --> X["Return output / share within approved scope"]
+    O --> D["Derived data: logs, cache, OCR, reports"]
+    X --> R["Retain per policy and valid need"]
     D --> R
-    R --> E{"Mục đích hoàn tất hoặc đến hạn?"}
-    E -- "Chưa" --> V["Rà soát quyền, mục đích và dữ liệu"]
+    R --> E{"Purpose complete or expired?"}
+    E -- "No" --> V["Review permissions, purpose, and data"]
     V --> O
-    E -- "Có" --> Z["Xóa / ẩn danh hóa / lưu ngoại lệ hợp lệ"]
-    Z --> Q["Ghi bằng chứng và cập nhật inventory"]
+    E -- "Yes" --> Z["Delete / anonymize / keep valid exceptions"]
+    Z --> Q["Record evidence and update inventory"]
 ```
 
-Ở mỗi bước, hai câu hỏi luôn phải được trả lời: **dữ liệu này có còn cần thiết cho mục đích đã duyệt không?** và **chủ thể/hệ thống hiện tại có quyền thực hiện hành động này không?**
+At every step, two questions must always be answered: **is this data still necessary for the approved purpose?** and **is the current subject/system authorized to perform this action?**
 
-Một activity có thể hoàn tất nghiệp vụ nhưng chưa được phép xóa một số dữ liệu vì nghĩa vụ lưu trữ khác đang áp dụng. Khi đó phải ghi rõ mục đích/nghĩa vụ còn hiệu lực, phân quyền sử dụng hạn chế và thời điểm xử lý tiếp theo. Không dùng lý do “có thể sẽ hữu ích” để lưu giữ vô thời hạn.
+An activity may finish operationally yet still be barred from deleting certain data because another retention obligation applies. In that case, document the active purpose/obligation, restrict usage rights, and note the next review/action date. Do not cite "might be useful" to retain indefinitely.
 
-## 5. Các trường nên có trong hồ sơ processing activity
+## 5. Recommended fields in a processing activity record
 
-Hồ sơ có thể lưu trong danh mục dữ liệu, công cụ quản trị privacy hoặc hệ thống metadata. Nó cần liên kết được với data inventory, data map, quyền truy cập, hợp đồng bên xử lý và retention policy.
+Records can live in a data catalog, privacy governance tool, or metadata system. They must link to the data inventory, data map, access controls, processor contracts, and retention policies.
 
-| Nhóm metadata | Trường gợi ý | Ý nghĩa |
+| Metadata group | Suggested fields | Meaning |
 | --- | --- | --- |
-| Nhận diện | `activity_id`, `name`, `status`, `description` | Xác định duy nhất hoạt động, tránh trùng lặp |
-| Trách nhiệm | `business_owner`, `technical_owner`, `controller_role`, `processors` | Ai định mục đích, vận hành, phê duyệt và xử lý vấn đề |
-| Mục đích | `purpose`, `expected_outcome`, `prohibited_reuses` | Điều được phép và giới hạn sử dụng |
-| Điều kiện cho phép | `legal_basis_or_policy_ref`, `notice_ref`, `approval_ref` | Tham chiếu kết quả đánh giá theo chính sách/quy định áp dụng |
-| Đối tượng | `data_subject_categories`, `source_population` | Các nhóm cá nhân/tổ chức liên quan |
-| Dữ liệu | `data_categories`, `required_fields`, `classification` | Loại và lượng dữ liệu cần, nhãn rủi ro |
-| Nguồn và hệ thống | `source_systems`, `operations`, `destinations` | Dữ liệu được đọc/ghi/xuất ở đâu |
-| Chia sẻ | `recipient_categories`, `processors`, `subprocessors`, `locations` | Ai nhận dữ liệu, ở đâu và trong phạm vi nào |
-| Kiểm soát | `access_policy_ref`, `masking_rules`, `security_controls` | Giới hạn quyền, trường và thao tác |
-| Vòng đời | `retention_policy_ref`, `end_trigger`, `deletion_path` | Khi nào activity kết thúc; dữ liệu nào cần xử lý |
-| Truy vết | `version`, `last_reviewed`, `evidence_refs`, `change_ticket` | Giải thích quyết định và quản lý thay đổi |
+| Identification | `activity_id`, `name`, `status`, `description` | Uniquely identifies the activity, preventing duplicates |
+| Accountability | `business_owner`, `technical_owner`, `controller_role`, `processors` | Who sets purpose, operates, approves, and handles issues |
+| Purpose | `purpose`, `expected_outcome`, `prohibited_reuses` | What is permitted and usage limits |
+| Authorization conditions | `legal_or_policy_assessment_ref`, `notice_ref`, `approval_ref` | Reference to assessment outcomes under applicable policies/regulations |
+| Subjects | `data_subject_categories`, `source_population` | Relevant groups of individuals/organizations |
+| Data | `data_categories`, `required_fields`, `classification` | Required data types and volume, risk label |
+| Sources and systems | `source_systems`, `operations`, `destinations` | Where data is read/written/exported |
+| Sharing | `recipient_categories`, `processors`, `subprocessors`, `locations` | Who receives data, where, and within what scope |
+| Controls | `access_policy_ref`, `masking_rules`, `security_controls` | Limits on permissions, fields, and actions |
+| Lifecycle | `retention_policy_ref`, `end_trigger`, `deletion_path` | When the activity ends; which data needs handling |
+| Traceability | `version`, `last_reviewed`, `evidence_refs`, `change_ticket` | Explains decisions and manages change |
 
-**`status` của activity** như `DRAFT`, `UNDER_REVIEW`, `ACTIVE`, `SUSPENDED`, `RETIRED` là trạng thái quản trị, không phải nhãn nhạy cảm. **`classification`** như `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` là phân loại dữ liệu theo một chính sách minh họa; không tự động thay cho kiểm tra mục đích và quyền.
+Activity **`status`** values such as `DRAFT`, `UNDER_REVIEW`, `ACTIVE`, `SUSPENDED`, and `RETIRED` are governance states, not sensitivity labels. **`classification`** values like `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED` represent data classification under an illustrative policy; they do not replace purpose and authorization checks.
 
-Không đặt tài liệu gốc, số định danh, mật khẩu, API key hoặc thông tin cá nhân thật trong hồ sơ inventory. Chỉ lưu **loại dữ liệu, tham chiếu tài sản và bằng chứng đã phân quyền**.
+Do not put original documents, ID numbers, passwords, API keys, or real personal data into inventory records. Store only **data categories, asset references, and authorized evidence links**.
 
-### Phân biệt hồ sơ activity với bản ghi thao tác
+### Distinguishing activity records from operation logs
 
-Một hồ sơ mô tả “chúng ta có hoạt động xác minh hồ sơ” là **metadata quản trị**. Một dòng audit “user U đã xem case C lúc T” là **bản ghi thực thi**. Hai loại liên kết được qua `activity_id` và `policy_version` nhưng có quyền, mục đích và retention khác nhau. Đừng đưa payload nhạy cảm vào audit để chứng minh activity tồn tại.
+A record stating "we perform dossier verification" is **governance metadata**. An audit line stating "user U viewed case C at time T" is an **execution log**. Both link via `activity_id` and `policy_version`, yet carry different permissions, purposes, and retentions. Never place sensitive payloads into audit logs to prove an activity exists.
 
-## 6. Ví dụ YAML: hoạt động xác minh yêu cầu thay đổi hợp đồng
+## 6. YAML example: verifying contract change requests
 
-Ví dụ dưới đây dùng tên hệ thống và giá trị **giả lập**; nó không định nghĩa một chính sách có hiệu lực pháp lý và không chứa dữ liệu cá nhân thực:
+The example below uses **synthetic** system names and values; it does not define a legally binding policy and contains no real personal data:
 
 ```yaml
 activity_id: ACT-IDENTITY-VERIFICATION-01
-name: xac-minh-yeu-cau-thay-doi-hop-dong
+name: verify-contract-change-request
 status: UNDER_REVIEW
 
 owner:
@@ -147,7 +147,7 @@ owner:
   privacy_contact_role: data-governance
 
 purpose:
-  statement: "xac-minh-yeu-cau-cua-khach-hang"
+  statement: "verify-customer-request"
   expected_result: "verification_status"
   prohibited_reuses:
     - advertising
@@ -217,187 +217,187 @@ review:
   evidence_status: PENDING
 ```
 
-**Ý nghĩa của `UNDER_REVIEW` và `PENDING`:** hoạt động chưa được xem là sẵn sàng triển khai chỉ vì đã điền đủ trường. Cần xác minh mục đích, điều kiện cho phép, bên nhận, dữ liệu thật sự cần, nơi xử lý và retention. `must_be_verified` không phải trạng thái phê duyệt, còn `policy_ref` chỉ là tham chiếu, không tạo ra thời hạn cụ thể.
+**Meaning of `UNDER_REVIEW` and `PENDING`:** an activity is not ready for deployment merely because all fields are filled out. Purpose, authorization conditions, recipients, truly necessary data, processing locations, and retention must be verified. `must_be_verified` is not an approval state, and `policy_ref` is only a pointer—it does not establish a concrete duration by itself.
 
-Đặc biệt, `classification: RESTRICTED` gắn với **dữ liệu nhạy cảm nhất của activity**, nhưng các kết quả tổng hợp hoặc trạng thái đã giảm nội dung có thể có nhãn riêng sau khi được đánh giá. Không vì kết quả `verification_status` ít nhạy cảm hơn mà tự động hạ nhãn bản scan gốc.
+Notably, `classification: RESTRICTED` reflects the **most sensitive data in the activity**, while aggregated outputs or content-reduced statuses may carry their own label after assessment. Do not downgrade the original scan's label simply because `verification_status` is less sensitive.
 
-## 7. Liên kết processing activity với data map
+## 7. Linking processing activities to the data map
 
-Một activity có nhiều luồng: nhập dữ liệu, xử lý nội bộ, xuất tới bên nhận, tạo dẫn xuất và kết thúc. Hãy liên kết mọi luồng với `activity_id` và một mục đích đã được kiểm tra.
+One activity spans multiple flows: data ingestion, internal processing, outbound transfer to recipients, derivative creation, and termination. Link every flow to an `activity_id` and a verified purpose.
 
 ```mermaid
 flowchart LR
-  CU["Khách hàng"] -->|Tạo ticket| API["Cổng hỗ trợ"]
-  API -->|Ảnh / metadata tối thiểu| STORE["Kho attachment"]
-  STORE -->|Có điều kiện| OCR["Processor OCR"]
-  OCR -->|Văn bản| WORK["Dịch vụ xác minh"]
-  WORK -->|Trạng thái| TICKET["Ticket xử lý"]
-  TICKET -->|Bản masking| AGENT["Người được phân công"]
-  WORK -->|Kết quả tối thiểu| OUT["Bên nhận hợp lệ"]
-  API -. "Audit metadata" .-> LOG["Log đã giảm dữ liệu"]
+  CU["Customer"] -->|Create ticket| API["Support Portal"]
+  API -->|Image / minimal metadata| STORE["Attachment Store"]
+  STORE -->|Conditional| OCR["OCR Processor"]
+  OCR -->|Text| WORK["Verification Service"]
+  WORK -->|Status| TICKET["Processing Ticket"]
+  TICKET -->|Masked view| AGENT["Assigned Staff"]
+  WORK -->|Minimal outcome| OUT["Valid Recipient"]
+  API -. "Audit metadata" .-> LOG["Data-reduced Logs"]
   WORK -. "Audit metadata" .-> LOG
-  STORE -. "Backup theo policy" .-> BACKUP["Kho sao lưu"]
-  TICKET --> END["Retention và xóa theo chính sách"]
+  STORE -. "Policy-based backup" .-> BACKUP["Backup Store"]
+  TICKET --> END["Policy-based retention and deletion"]
   STORE --> END
   OCR --> END
   LOG --> END
   BACKUP --> END
 ```
 
-Trong sơ đồ, một activity duy nhất có nhiều điểm xử lý. Cần lưu tối thiểu:
+In the diagram, a single activity has many processing points. Record at minimum:
 
-- **Nguồn dữ liệu:** khách hàng tải file lên cho ticket nào, thu thập theo biểu mẫu nào?
-- **Bên xử lý/nhận:** dịch vụ OCR nhận dữ liệu gì, có subprocessor nào, mục đích phụ nào không?
-- **Dữ liệu dẫn xuất:** OCR text, thumbnail, summary, cache, log, backup được tạo ở đâu?
-- **Điểm xuất:** bản masking tới nhân viên, trạng thái tới đối tác hoặc file gốc được tải xuống bằng quyền nào?
-- **Kết thúc:** khi ticket đóng, dữ liệu nào bị xóa, dữ liệu nào còn phải giữ theo nghĩa vụ đã xác định và kiểm soát ra sao?
+- **Data source:** which ticket the customer uploaded files for, and which form collected it?
+- **Processor/recipient:** what data does the OCR service receive, are there subprocessors, are there secondary purposes?
+- **Derived data:** where are OCR text, thumbnails, summaries, caches, logs, and backups created?
+- **Egress points:** masked views to agents, status to partners, or raw file downloads under which permissions?
+- **Termination:** when the ticket closes, which data is deleted, and which must still be kept under identified obligations and how is it controlled?
 
-Với hoạt động có nhiều mục đích, tránh để một mũi tên “dữ liệu khách hàng → data lake” bao trùm mọi quy trình. Hãy ghi mục đích, nhóm trường và loại bên nhận **cho từng luồng** để kiểm tra tối thiểu hóa và kiểm soát xung đột.
+For multi-purpose activities, avoid a single arrow "customer data → data lake" covering every process. Record purpose, field groups, and recipient types **for each flow** to audit minimization and conflicting controls.
 
-## 8. Phân loại dữ liệu theo hoạt động xử lý
+## 8. Data classification by processing activity
 
-**Classification** trả lời dữ liệu cần bảo vệ ở mức nào; **processing activity** bổ sung tại sao và trong ngữ cảnh nào dữ liệu được dùng. Một file có nhãn `CONFIDENTIAL` không tự cho phép tất cả hoạt động có người dùng sở hữu clearance tương ứng đọc file.
+**Classification** answers what protection level data requires; **processing activity** adds why and in what context data is used. A file labeled `CONFIDENTIAL` does not automatically authorize all activities involving users with matching clearance to read it.
 
-Ví dụ chính sách nhãn minh họa:
+Illustrative label policy example:
 
-| Nhãn | Ví dụ dữ liệu trong activity | Kiểm soát cần xem xét |
+| Label | Example data in activity | Controls to consider |
 | --- | --- | --- |
-| `PUBLIC` | Hướng dẫn đã được duyệt công bố | Phiên bản phát hành, tính toàn vẹn, quyền sửa |
-| `INTERNAL` | Trạng thái xử lý ticket không chứa thông tin nhạy cảm cao | Quyền nội bộ, tenant/quan hệ với hồ sơ |
-| `CONFIDENTIAL` | Điều khoản hợp đồng chưa công bố, trao đổi nội bộ nhạy cảm | Giới hạn người có nhiệm vụ, kênh xuất, log |
-| `RESTRICTED` | File giấy tờ định danh, secret, hồ sơ có tác động cao | Điều kiện truy cập chặt, masking/redaction, giới hạn export |
+| `PUBLIC` | Guidelines approved for publication | Release version, integrity, edit permissions |
+| `INTERNAL` | Ticket processing status lacking high-sensitivity info | Internal rights, tenant/case relationship |
+| `CONFIDENTIAL` | Unpublished contract terms, sensitive internal correspondence | Restrict to assigned staff, egress channels, logs |
+| `RESTRICTED` | ID document files, secrets, high-impact records | Strict access conditions, masking/redaction, export limits |
 
-Tùy chính sách tổ chức, một activity có thể xử lý nhiều nhãn và cần kiểm soát ở mức **field, document hoặc record**, thay vì gán mọi đầu ra cùng nhãn. Khi một gói chứa nội dung nhiều mức nhạy cảm và không chia tách được, phải bảo vệ gói theo nội dung nhạy cảm nhất mà người nhận có thể tiếp cận.
+Depending on organizational policy, an activity may handle multiple labels and require controls at the **field, document, or record** level rather than assigning one label to every output. When a bundle mixes sensitivity levels and cannot be separated, protect the bundle at the highest sensitivity level accessible to the recipient.
 
-Một activity cũng cần ghi **chủ thể được phép thực hiện hành động**, chẳng hạn đọc trạng thái, xem bản masking, duyệt quyết định, xuất file, chia sẻ bên ngoài, xóa hoặc phục hồi. Chỉ có nhãn và tên người dùng chưa đủ: quyết định cần xét vai trò, tenant, quan hệ hồ sơ, mục đích, hành động và điều kiện phiên.
+An activity must also record **actors permitted to perform actions**, such as reading status, viewing masked versions, approving decisions, exporting files, external sharing, deleting, or restoring. Labels and usernames alone are insufficient: decisions must consider role, tenant, case relationship, purpose, action, and session conditions.
 
-## 9. Purpose limitation: phát hiện và xử lý thay đổi mục đích
+## 9. Purpose limitation: detecting and handling purpose changes
 
-Giả sử file định danh được thu thập để xác minh thay đổi hợp đồng. Sau đó một nhóm muốn dùng ảnh và OCR text để **huấn luyện mô hình nhận dạng tài liệu chung**. Đây là một mục đích mới và có thể cần hoạt động xử lý riêng; không thể tự tuyên bố “vẫn là cùng tập dữ liệu” để bỏ qua đánh giá.
+Suppose ID files were collected to verify contract changes. Later, a team wants to use the images and OCR text to **train a general document recognition model**. That is a new purpose and may require a separate processing activity; you cannot claim "it is still the same dataset" to bypass evaluation.
 
-Các câu hỏi cần giải quyết trước khi cho phép một cách sử dụng mới:
+Questions to resolve before enabling a new use:
 
-1. Mục đích mới là gì, có liên quan ra sao đến mục đích ban đầu, và chính sách/pháp luật áp dụng có cho phép không?
-2. Dữ liệu nào **thật sự cần thiết**? Có thể dùng dữ liệu tổng hợp hoặc dữ liệu giả thay cho ảnh thật không?
-3. Ai quyết định mục đích mới, ai xử lý và ai nhận dữ liệu? Vai trò của các bên có thay đổi không?
-4. Người có dữ liệu liên quan đã được thông tin như thế nào? Có yêu cầu nào về căn cứ cho phép, quyền lựa chọn hay ràng buộc bổ sung không?
-5. Nhãn, quyền truy cập, retention, bản sao, log, model artifacts và cơ chế xóa sẽ thay đổi thế nào?
-6. Ai có thẩm quyền phê duyệt và bằng chứng nào phải lưu trước khi triển khai?
+1. What is the new purpose, how does it relate to the original purpose, and do applicable policies/laws permit it?
+2. Which data is **genuinely necessary**? Can synthetic or fake data replace real images?
+3. Who determines the new purpose, who processes, and who receives data? Do party roles change?
+4. How were affected individuals informed? Are there requirements regarding authorization bases, choices, or extra constraints?
+5. How will labels, permissions, retention, copies, logs, model artifacts, and deletion mechanisms change?
+6. Who holds approval authority and what evidence must be stored before deployment?
 
-Không xem mục đích ghi trong request client (`purpose: analytics`) là bằng chứng được phép. Mục đích nên được gắn với **workflow và hồ sơ phê duyệt** do hệ thống quản trị, có kiểm tra ở điểm thực thi.
+Do not treat a purpose sent in a client request (`purpose: analytics`) as proof of authorization. Purposes should be bound to **workflows and approval records** managed by the governance system and checked at enforcement points.
 
-### Ma trận chấp nhận theo mục đích (minh họa)
+### Purpose acceptance matrix (illustrative)
 
-| Dữ liệu nguồn | Activity nhận | Đánh giá ban đầu | Hành động |
+| Source data | Receiving activity | Initial assessment | Action |
 | --- | --- | --- | --- |
-| Địa chỉ email cho xác nhận đơn | Gửi thông báo giao dịch | Có thể phù hợp mục đích được xác định | Kiểm tra người nhận, nội dung, retention |
-| Địa chỉ email ở quy trình đơn hàng | Gửi quảng cáo | Mục đích khác | Yêu cầu đánh giá điều kiện cho phép riêng |
-| Ảnh định danh xác minh | Lưu trạng thái xác minh đã giảm dữ liệu | Có thể cần cho quy trình gốc | Chỉ giữ trường/trạng thái cần thiết |
-| Ảnh định danh xác minh | Huấn luyện AI tổng quát | Mục đích mới, dữ liệu rủi ro cao | Không triển khai cho tới khi được đánh giá/phê duyệt đầy đủ |
-| Log lỗi ứng dụng | Phân tích độ ổn định | Có thể có mục đích vận hành hợp lệ | Loại token/payload dư, hạn chế truy cập |
-| Log chứa dữ liệu khách hàng | Xuất sang công cụ thử nghiệm không được duyệt | Vượt phạm vi đã kiểm tra | Chặn luồng và xử lý dữ liệu đã gửi nếu có |
+| Order confirmation email | Send transactional notifications | May align with defined purpose | Check recipients, content, retention |
+| Order-flow email | Send advertising | Different purpose | Require separate evaluation of authorization conditions |
+| Verification ID image | Store data-reduced verification status | May be needed for original process | Retain only necessary fields/status |
+| Verification ID image | General AI training | New purpose, high-risk data | Do not deploy until fully assessed/approved |
+| Application error logs | Stability analysis | May have valid operational purpose | Strip surplus tokens/payloads, restrict access |
+| Logs containing customer data | Export to unapproved testing tool | Out of reviewed scope | Block flow and handle any already-sent data |
 
-Kết luận phụ thuộc vào thực tế và quy định áp dụng; bảng không phải tuyên bố một căn cứ pháp lý cụ thể tự động có hiệu lực.
+Conclusions depend on actual circumstances and applicable rules; this table does not declare any specific legal basis automatically valid.
 
-## 10. Data minimization ở từng bước của activity
+## 10. Data minimization at every step of the activity
 
-Tối thiểu hóa không chỉ diễn ra lúc khách hàng điền form. Mỗi operation phải tránh mang dữ liệu dư sang bước sau:
+Minimization does not stop when the customer fills out a form. Each operation must avoid carrying surplus data to the next step:
 
-| Bước | Câu hỏi tối thiểu hóa | Biện pháp minh họa |
+| Step | Minimization question | Illustrative measure |
 | --- | --- | --- |
-| Thu thập | Có cần tất cả trường trong biểu mẫu không? | Giảm input, tách trường tùy chọn, không yêu cầu file không cần |
-| Lưu trữ | Có cần bản gốc và bản dẫn xuất cùng tồn tại không? | Giảm bản sao/tệp tạm, phân loại và giới hạn quyền |
-| Xử lý/OCR | Có phải gửi toàn bộ tài liệu tới processor? | Cắt vùng cần xử lý khi khả thi, giới hạn hành động và mục đích |
-| Hiển thị | Người dùng cần xem phần nào? | Field allowlist, masking theo vai trò, không trả raw rồi che bằng frontend |
-| Chia sẻ/export | Bên nhận cần danh sách chi tiết hay chỉ kết quả? | Chỉ gửi trạng thái hoặc dữ liệu tổng hợp, redaction bản xuất |
-| Monitoring | Có cần ghi request body hay secret không? | Audit metadata, log sanitizer, lọc tại nguồn |
-| Phân tích/AI | Cần dữ liệu thật hay có thể tổng hợp? | Synthetic/anonymized phù hợp, kiểm tra nguy cơ tái định danh |
-| Kiểm thử | Production data có thực sự cần không? | Ưu tiên dữ liệu giả/tổng hợp, quyền tách biệt |
-| Kết thúc | Những bản nào phải xóa hoặc hạn chế? | Liên kết nguồn, cache, index, backup, vendor/subprocessor |
+| Collection | Are all fields on the form needed? | Reduce inputs, separate optional fields, avoid unneeded file uploads |
+| Storage | Must raw files and derived copies coexist? | Minimize copies/temp files, classify and restrict permissions |
+| Processing / OCR | Must the entire document go to the processor? | Crop required regions when feasible; limit actions and purpose |
+| Display | Which part does the user need to view? | Field allowlists, role-based masking, avoid returning raw data and hiding in frontend |
+| Sharing / export | Does the recipient need detailed lists or just outcomes? | Send only statuses or aggregates; redact exports |
+| Monitoring | Is logging request bodies or secrets needed? | Audit metadata, log sanitizers, source-level filtering |
+| Analytics / AI | Is real data needed or can it be synthetic? | Appropriate synthetic/anonymized data; check re-identification risk |
+| Testing | Is production data genuinely required? | Prefer fake/synthetic data, separate permissions |
+| Termination | Which copies must be deleted or restricted? | Link sources, caches, indexes, backups, vendors/subprocessors |
 
-**Masking** thường che dữ liệu lúc hiển thị, còn nội dung gốc có thể vẫn được lưu; **redaction** loại bỏ nội dung khỏi bản được chia sẻ khi thực hiện đúng kỹ thuật. **Pseudonymization** thay định danh trực tiếp bằng mã giả nhưng chưa tự động khiến dữ liệu vô danh. **Anonymization** chỉ nên tuyên bố khi đã đánh giá đầy đủ nguy cơ tái định danh theo bối cảnh áp dụng.
+**Masking** typically obscures data at display time while raw values may remain stored; **redaction** removes content from shared copies when properly executed. **Pseudonymization** replaces direct identifiers with pseudonyms without automatically rendering data anonymous. **Anonymization** should be claimed only after thoroughly assessing re-identification risk in the applicable context.
 
-Một activity chỉ nên chuyển dữ liệu gốc tới processor khi điều đó **thật sự cần thiết** cho thao tác đã được duyệt. Ví dụ OCR không thể đọc ảnh đã xóa hoàn toàn nội dung cần nhận dạng, nhưng vẫn có thể giới hạn trang/vùng, mục đích, nơi xử lý và thời gian lưu.
+An activity should transfer raw data to a processor only when **genuinely necessary** for an approved operation. For instance, OCR cannot read an image whose target text is completely blacked out, yet pages/regions, purpose, processing location, and retention time can still be bounded.
 
-## 11. Retention và xóa dữ liệu theo activity
+## 11. Retention and deletion by processing activity
 
-Một activity phải có **sự kiện kết thúc** rõ ràng. Ví dụ, kết thúc xác minh là khi yêu cầu đã được giải quyết hoặc đóng theo quy trình. Tuy nhiên, thời điểm xóa có thể còn phụ thuộc yêu cầu lưu trữ, khiếu nại, kiểm toán hoặc ngoại lệ hợp lệ. Những căn cứ này phải được ghi riêng, thay vì tự động giữ tất cả dữ liệu vì “đề phòng”.
+An activity must have a clear **termination event**. For instance, verification completes when the request is resolved or closed per workflow. Yet deletion timing may also depend on archiving requirements, disputes, audits, or valid exceptions. Such bases must be documented separately rather than keeping all data "just in case."
 
-Một retention record nên thể hiện:
+A retention record should capture:
 
-- **Mốc kích hoạt:** đóng ticket, hoàn tất giao dịch, hết thời hạn hợp đồng hoặc một mốc được quy định rõ.
-- **Định nghĩa dữ liệu:** file gốc, bản OCR, kết quả xử lý, audit, log, snapshot, cache, chỉ mục và backup.
-- **Thời hạn/điều kiện:** tham chiếu chính sách đã phê duyệt; không suy ra một số ngày chung từ nhãn.
-- **Người chịu trách nhiệm:** ai vận hành xóa/trả dữ liệu, ai xác nhận kết quả, ai xử lý ngoại lệ?
-- **Đường dữ liệu:** bên nhận và processor/subprocessor nào cần được phối hợp khi xóa.
-- **Bằng chứng:** log thao tác đã loại payload, trạng thái tác vụ, xác nhận từ bên nhận và ghi nhận giới hạn backup nếu có.
+- **Trigger event:** ticket closure, transaction completion, contract expiration, or a clearly defined milestone.
+- **Data definition:** raw files, OCR copies, processing results, audits, logs, snapshots, caches, indexes, and backups.
+- **Duration/conditions:** reference approved policy; never infer a generic day count from a label.
+- **Accountable parties:** who operates deletion/return, who confirms completion, who handles exceptions?
+- **Data paths:** which recipients and processors/subprocessors must coordinate upon deletion.
+- **Evidence:** payload-free operation logs, task statuses, recipient confirmations, and documented backup constraints if any.
 
-### Xóa theo đồ thị dữ liệu
+### Deletion across the data graph
 
 ```text
 ACT-IDENTITY-VERIFICATION-01
-  ├── attachment gốc
-  ├── OCR text / file tạm
+  ├── original attachment
+  ├── OCR text / temp files
   ├── thumbnail / preview
-  ├── search index / chunk / embedding
+  ├── search index / chunks / embeddings
   ├── cache / transcript / summary
-  ├── log / queue / dead-letter
-  └── backup / bản sao của processor
+  ├── logs / queues / dead-letter
+  └── backups / processor copies
 
-Kết thúc mục đích -> áp retention và yêu cầu xử lý
--> xác minh dữ liệu/bản sao theo phạm vi, ngoại lệ và nghĩa vụ áp dụng
+Purpose ends -> apply retention and handling requests
+-> verify data/copies per scope, exceptions, and applicable obligations
 ```
 
-Không đánh dấu “đã xóa toàn bộ” chỉ vì dòng dữ liệu không còn xuất hiện ở UI. Nếu backup được xử lý theo chu kỳ riêng, ghi chính xác phạm vi xóa đã hoàn tất và cơ chế xử lý dữ liệu còn lưu hợp lệ.
+Do not mark "fully deleted" merely because a row disappears from the UI. Where backups rotate on separate cycles, record the exact scope of completed deletion and how validly retained data is controlled.
 
-## 12. Activity liên quan bên xử lý và công cụ AI
+## 12. Activities involving processors and AI tools
 
-Một activity có thể có controller, processor, subprocessor hoặc các chủ thể nhận dữ liệu độc lập, tùy quyền quyết định mục đích của từng bên. Inventory cần ghi vai trò **theo từng hoạt động**, không gán một nhãn cố định cho toàn bộ nhà cung cấp.
+One activity may involve controllers, processors, subprocessors, or independent recipients depending on who determines purposes. Inventories must record roles **per activity**, rather than assigning one static label to an entire vendor.
 
-Với vendor/processor, cần xác minh dữ liệu nhận, hành động và mục đích được phép, vị trí xử lý, subprocessors, quyền nhân sự hỗ trợ, thời hạn lưu, bảo vệ log, quyền export và trách nhiệm trả/xóa. Việc có hợp đồng tổng thể không chứng minh một mục đích mới hoặc một loại dữ liệu nhạy cảm mới đã được chấp thuận.
+For vendors/processors, verify received data, permitted actions and purposes, processing locations, subprocessors, support staff access, retention periods, log protections, export rights, and return/deletion duties. Having a master contract does not prove a new purpose or new sensitive data category has been accepted.
 
-### Hoạt động xử lý với AI
+### Processing activities with AI
 
-Ví dụ “tóm tắt ticket để nhân viên hỗ trợ có thể đọc nhanh” có thể gồm các bước: lấy ticket đã được phân quyền → chọn trường phù hợp → che secret → gửi prompt → nhận summary → lưu hoặc không lưu summary → ghi audit đã giảm dữ liệu. Đó là một activity cần nêu rõ.
+For example, "summarize tickets so support agents can read faster" may involve: fetch authorized ticket → select appropriate fields → mask secrets → send prompt → receive summary → store or discard summary → write data-reduced audit. That is an activity requiring clear specification.
 
-Một luồng liên quan AI/RAG cần trả lời:
+An AI/RAG flow must answer:
 
-- Dữ liệu nào được đưa vào prompt, context, tài liệu retrieval hoặc tool call? Có đúng purpose không?
-- Có gửi tới provider bên ngoài, subprocessor hoặc vùng xử lý khác không?
-- Nhà cung cấp có xử lý để huấn luyện/cải tiến dịch vụ hoặc mục đích riêng nào không?
-- Prompt/response có bị lưu log, cache, tracing hoặc chuyển tới đội hỗ trợ không?
-- Chunk, embedding, tóm tắt và kết quả sinh có tiếp tục chứa thông tin nhạy cảm không?
-- Khi nguồn bị xóa hoặc quyền bị thu hồi, chỉ mục, cache và bản dẫn xuất được cập nhật/xóa thế nào?
+- What data goes into prompts, context, retrieval documents, or tool calls? Does it match the purpose?
+- Is it sent to external providers, subprocessors, or different regions?
+- Does the provider process it to train/improve services or for any independent purpose?
+- Are prompts/responses captured in logs, caches, traces, or routed to support teams?
+- Do chunks, embeddings, summaries, and generated outputs continue containing sensitive info?
+- When sources are deleted or permissions revoked, how are indexes, caches, and derivatives updated/deleted?
 
-**Không** đưa toàn bộ tài liệu vào prompt rồi yêu cầu mô hình “chỉ nói thông tin được phép”; kiểm tra quyền và giảm dữ liệu phải diễn ra **trước khi** nội dung được đưa cho mô hình. Mô hình không thay thế quyết định cho phép xử lý.
+**Do not** feed full documents into a prompt and tell the model "reveal only permitted info"; authorization checks and data reduction must execute **before** content reaches the model. Models do not replace processing authorization decisions.
 
-## 13. Thực thi giới hạn activity trong hệ thống
+## 13. Enforcing activity boundaries in systems
 
-Một hồ sơ xử lý chỉ có ích khi các dịch vụ có thể dùng nó để ra quyết định. Kiến trúc gợi ý:
+A processing record helps only when services can use it to make decisions. Suggested architecture:
 
 ```mermaid
 flowchart TD
-    REQ["Request / job / event"] --> AUTH["Xác thực danh tính và workflow"]
-    AUTH --> META["Xác định activity, purpose, asset, classification"]
+    REQ["Request / job / event"] --> AUTH["Authenticate identity and workflow"]
+    AUTH --> META["Identify activity, purpose, asset, classification"]
     META --> RULE{"Policy: role, relation, action, purpose, destination?"}
-    RULE -- "Deny / thiếu dữ liệu" --> NO["Chặn, log mã lý do đã bảo vệ"]
-    RULE -- "Allow" --> MIN["Chọn dữ liệu tối thiểu"]
-    MIN --> OUT["Áp masking/redaction theo hành động"]
-    OUT --> DEST["Thực hiện thao tác / gửi đúng nơi nhận"]
-    DEST --> AUD["Ghi audit metadata, version và kết quả"]
-    DEST --> LIFE["Áp retention, xóa và quản trị dẫn xuất"]
+    RULE -- "Deny / missing data" --> NO["Block, log protected reason code"]
+    RULE -- "Allow" --> MIN["Select minimum data"]
+    MIN --> OUT["Apply masking/redaction per action"]
+    OUT --> DEST["Execute operation / send to valid recipient"]
+    DEST --> AUD["Record audit metadata, version, and outcome"]
+    DEST --> LIFE["Apply retention, deletion, and derivative governance"]
 ```
 
-Có thể dùng **Policy Decision Point (PDP)** để đánh giá điều kiện và **Policy Enforcement Point (PEP)** tại API, event publisher, export job, search service hoặc nơi lưu trữ để thực thi. Quyền xem bản masking không mặc định cấp quyền tải bản gốc.
+You can use a **Policy Decision Point (PDP)** to evaluate conditions and **Policy Enforcement Points (PEP)** at APIs, event publishers, export jobs, search services, or storage layers for enforcement. Permission to view a masked version does not grant permission to download the original.
 
-### Pseudocode kiểm tra purpose và activity
+### Pseudocode checking purpose and activity
 
 ```python
-# Ví dụ logic; cần triển khai theo nền tảng và policy thực tế.
+# Logic example; implement according to actual platform and policies.
 def authorize_processing(subject, resource, action, activity_id, context):
     activity = activity_catalog.get_approved(activity_id)
     if activity is None:
-        return "DENY"  # Activity chưa có hiệu lực
+        return "DENY"  # Activity not in effect
 
     if not subject.authenticated:
         return "DENY"
@@ -429,128 +429,128 @@ def authorize_processing(subject, resource, action, activity_id, context):
     return "ALLOW"
 ```
 
-Chỉ nhận `activity_id` từ workflow có kiểm soát hoặc xác minh rằng client thực sự đang thực hiện workflow tương ứng. Không cho phép người dùng tự điền activity để vượt kiểm tra, hoặc tự khai `approved=true` hay `classification=PUBLIC`. Các thuộc tính quan trọng phải đến từ nguồn quản trị đáng tin cậy.
+Accept `activity_id` only from controlled workflows or verify that the client is genuinely executing the corresponding workflow. Never let users inject an activity to bypass checks, or self-declare `approved=true` or `classification=PUBLIC`. Critical attributes must originate from trusted governance sources.
 
-Ở hệ thống thực tế còn phải xem xét quyền theo quan hệ, tenant, ngữ cảnh nhạy cảm, thay đổi policy giữa lúc kiểm tra và lúc thực hiện, xử lý khi PDP lỗi, quản trị version và tránh lộ dữ liệu trong response lỗi.
+Real systems must also account for relationship-based access, tenancy, sensitive contexts, policy changes between check and execution, PDP failures, version management, and avoiding data leaks in error responses.
 
-## 14. Kiểm tra mục đích của log, backup và dữ liệu thử nghiệm
+## 14. Verifying purposes of logs, backups, and test data
 
-Đây thường là nơi activity bị mở rộng vô thức.
+These are frequent places where activities expand unintentionally.
 
-**Log/observability** có mục đích chẩn đoán và vận hành riêng: cần ghi request ID, mã lỗi, thời điểm, outcome và thông tin đủ để xử lý sự cố; không mặc nhiên cần body chứa dữ liệu cá nhân hay secret. Nên liên kết log với activity nguồn, nhưng áp chính sách quyền và thời hạn lưu phù hợp cho dữ liệu log.
+**Logs/observability** have their own diagnostic and operational purpose: record request IDs, error codes, timestamps, outcomes, and info sufficient to troubleshoot; they do not inherently need bodies containing personal data or secrets. Link logs to source activities, while enforcing access policies and retention periods suited to log data.
 
-**Backup/DR** phục vụ khả năng khôi phục trong phạm vi được phê duyệt; không biến bản sao thành nguồn dữ liệu cho test hoặc phân tích tùy ý. Khi restore, phải tôn trọng nhãn, quyền, mục đích và trạng thái xóa/retention của dữ liệu được phục hồi.
+**Backup/DR** serves recovery within approved scope; do not turn copies into ad hoc sources for testing or analytics. When restoring, respect labels, permissions, purposes, and deletion/retention states of recovered data.
 
-**Test/staging** là ngữ cảnh xử lý khác production. Nếu chuyển dữ liệu thật sang test, phải đánh giá mục đích, rủi ro và kiểm soát riêng. Ưu tiên synthetic data; nếu sử dụng dữ liệu đã masking/pseudonymized, vẫn phải kiểm tra khả năng liên kết và rò rỉ.
+**Test/staging** is a processing context distinct from production. Moving real data to testing requires assessing separate purpose, risks, and controls. Prefer synthetic data; if using masked/pseudonymized data, still evaluate linkability and leakage risks.
 
-**Search/RAG index** là dữ liệu dẫn xuất; các chunk và bản tóm tắt có thể kế thừa giới hạn mục đích/quyền từ tài liệu nguồn. Search service phải lọc quyền **trước khi** trả nội dung hoặc đưa vào prompt.
+**Search/RAG indexes** are derived data; chunks and summaries may inherit purpose/permission limits from source documents. Search services must filter permissions **before** returning content or injecting it into prompts.
 
-## 15. Quy trình vận hành activity registry
+## 15. Operating an activity registry workflow
 
-Một quy trình thay đổi hữu ích có thể gồm:
+A useful change workflow may include:
 
-1. **Đề xuất:** business owner mô tả mục đích, kết quả cần có, đối tượng và dữ liệu tối thiểu.
-2. **Đánh giá:** người phụ trách dữ liệu/privacy/security xác định điều kiện cho phép, nhãn, các bên tham gia, vùng xử lý, rủi ro và nhu cầu đánh giá bổ sung.
-3. **Thiết kế kiểm soát:** kỹ thuật xác định data map, role/action, schema output, masking, quyền, retention và cách xóa bản dẫn xuất.
-4. **Xác minh trước khi vận hành:** dùng dữ liệu giả để thử đường xử lý hợp lệ và không hợp lệ; xác nhận vendor và môi trường nhận.
-5. **Phê duyệt và phiên bản:** ghi owner, bằng chứng, policy version và thời điểm bắt đầu; chuyển `UNDER_REVIEW` sang `ACTIVE` khi đủ điều kiện.
-6. **Giám sát thay đổi:** mỗi tích hợp mới, thay payload, bổ sung purpose, processor, subprocessor hoặc công cụ AI đều kích hoạt rà soát tương ứng.
-7. **Kết thúc:** ngừng đường xử lý, thu hồi quyền, thực thi retention/trả/xóa, ghi ngoại lệ hợp lệ và chuyển `RETIRED` sau khi xử lý yêu cầu.
+1. **Proposal:** business owner describes purpose, desired outcome, subjects, and minimum data.
+2. **Assessment:** data/privacy/security leads determine authorization conditions, labels, participating parties, processing regions, risks, and additional assessment needs.
+3. **Control design:** engineering defines data maps, roles/actions, output schemas, masking, permissions, retention, and derivative deletion paths.
+4. **Pre-operation verification:** use fake data to test valid and invalid processing paths; verify vendors and receiving environments.
+5. **Approval and versioning:** record owner, evidence, policy version, and start date; transition `UNDER_REVIEW` to `ACTIVE` when ready.
+6. **Change monitoring:** every new integration, payload change, added purpose, processor, subprocessor, or AI tool triggers corresponding review.
+7. **Termination:** shut down processing paths, revoke permissions, execute retention/return/deletion, document valid exceptions, and transition to `RETIRED` after handling requirements.
 
-Một activity có thể bị tạm dừng (`SUSPENDED`) nếu phát hiện xử lý vượt phạm vi, mất bằng chứng quan trọng, xuất dữ liệu sai người hoặc có rủi ro cần khắc phục. Trạng thái đó phải được nối với thực thi kỹ thuật tại API/job, thay vì chỉ đổi tên trong bảng inventory.
+An activity can be `SUSPENDED` if out-of-scope processing is detected, critical evidence is lost, data is exported to the wrong person, or a risk needs remediation. That status must connect to technical enforcement at APIs/jobs rather than merely editing text in an inventory table.
 
-### Kiểm soát thay đổi theo sự kiện
+### Event-driven change controls
 
-| Sự kiện | Cần kiểm tra lại |
+| Event | What must be re-verified |
 | --- | --- |
-| Thêm trường mới vào form hoặc API response | Mục đích, mức cần thiết, nhãn, quyền và bên nhận |
-| Kết nối processor/subprocessor mới | Vai trò, loại dữ liệu, hợp đồng, vùng xử lý, retention và xóa |
-| Dùng dữ liệu cũ cho marketing/AI | Mục đích mới, điều kiện cho phép, thông báo/đánh giá, quyền từ chối nếu áp dụng |
-| Thêm job xuất CSV/warehouse | Dữ liệu tối thiểu, quyền job, người nhận, mục đích và bản sao |
-| Chuyển log sang vendor monitoring | Payload có secret/PII không, retention, quyền hỗ trợ vendor |
-| Đổi chính sách retention | Hoạt động nào bị ảnh hưởng, nguồn/bản sao nào cần thay đổi |
-| Kết thúc dịch vụ/hợp đồng | Thu hồi quyền, trả/xóa dữ liệu, bằng chứng, backup/subprocessor |
-| Thu hồi quyền của người dùng | Token, link tải, cache, hoạt động tìm kiếm và hồ sơ được phân công |
+| Adding new fields to forms or API responses | Purpose, necessity, labels, permissions, and recipients |
+| Connecting a new processor/subprocessor | Role, data types, contract, processing region, retention, and deletion |
+| Using old data for marketing/AI | New purpose, authorization conditions, notices/assessments, opt-out rights if applicable |
+| Adding CSV/warehouse export jobs | Minimum data, job rights, recipients, purpose, and copies |
+| Routing logs to a monitoring vendor | Whether payloads hold secrets/PII, retention, vendor support access |
+| Changing retention policy | Which activities are affected, which sources/copies must change |
+| Ending service/contract | Revoke rights, return/delete data, evidence, backups/subprocessors |
+| Revoking user permissions | Tokens, download links, caches, search indexes, and assigned cases |
 
-## 16. Đo lường và kiểm thử chất lượng activity
+## 16. Measuring and testing activity quality
 
-Không chỉ đếm số activity. Cần đo được **độ phủ và khả năng thực thi của mục đích**:
+Do not merely count activities. Measure **purpose coverage and enforceability**:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ activity có owner và mục đích cụ thể | Tránh các hoạt động “dữ liệu khác” không ai chịu trách nhiệm |
-| Tỷ lệ activity có loại dữ liệu và nhãn rõ ràng | Dẫn dắt bảo vệ phù hợp độ nhạy cảm |
-| Tỷ lệ luồng có nguồn, đích và processor được ghi | Phát hiện chia sẻ ngầm hoặc dữ liệu ở nhà cung cấp |
-| Tỷ lệ activity có retention policy và điểm kết thúc | Tăng khả năng thực thi xóa/lưu có điều kiện |
-| Tỷ lệ API/job gắn kiểm tra purpose/action | Biến hồ sơ inventory thành kiểm soát kỹ thuật |
-| Số trường bị loại vì không cần thiết | Đo kết quả cải tiến data minimization |
-| Số lần xử lý vượt mục đích/đích chưa duyệt | Dấu hiệu lỗ hổng quản trị và kỹ thuật |
-| Thời gian cập nhật registry khi luồng thay đổi | Đo mức độ theo kịp hệ thống thực tế |
+| % of activities with owner and concrete purpose | Prevents unowned "miscellaneous data" activities |
+| % of activities with clear data types and labels | Guides protection matched to sensitivity |
+| % of flows with documented source, sink, and processor | Uncovers shadow sharing or vendor-held data |
+| % of activities with retention policy and end milestone | Improves enforcement of deletion/conditional retention |
+| % of APIs/jobs enforcing purpose/action checks | Turns inventory records into technical controls |
+| Number of fields removed as unnecessary | Measures data minimization improvements |
+| Count of out-of-purpose / unapproved-sink processing | Signals governance and technical gaps |
+| Time to update registry when flows change | Measures alignment with live systems |
 
-Các chỉ số có thể sai nếu tự đánh dấu “đã kiểm tra” mà không có bằng chứng. Nên liên kết với trường hợp kiểm thử, cấu hình, review và metadata vận hành đã làm sạch.
+Metrics can mislead if marked "checked" without evidence. Link them to test cases, configurations, reviews, and sanitized operational metadata.
 
-### Bộ kiểm thử tiêu biểu
+### Representative test suite
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Nhân viên được phân công xem trạng thái hồ sơ để hỗ trợ khách hàng | Cho phép đúng phạm vi và chỉ trả dữ liệu cần thiết |
-| Cùng nhân viên dùng dữ liệu hồ sơ để xuất danh sách marketing chưa được phê duyệt | Từ chối/chuyển đánh giá mục đích mới |
-| Job phân tích lỗi gửi kèm access token trong log | Bộ lọc ngăn secret rời hệ thống |
-| API trả thừa số định danh dù UI không hiển thị | Contract/payload test phát hiện lỗi, không trả trường dư |
-| Tài liệu chưa có nhãn hoặc file không đọc được | Chuyển rà soát/hạn chế theo chính sách, không tự phân loại thấp |
-| Một tài khoản cùng vai trò nhưng khác tenant đọc ticket | Từ chối theo tenant/quan hệ |
-| Processor thay subprocessor hoặc vùng xử lý | Kích hoạt rà soát thông tin và luồng đã phê duyệt |
-| Hết retention của hoạt động xử lý | Tác vụ xử lý dữ liệu gốc và bản dẫn xuất theo chính sách, ghi bằng chứng |
-| Tài liệu bị xóa nhưng chunk RAG vẫn còn | Kiểm thử phát hiện sai lệch, xử lý chỉ mục/cache liên quan |
-| Bản backup production được dùng để dựng test | Chặn nếu không có mục đích/quyền và kiểm soát tương ứng |
+| Assigned agent views case status to support customer | Allowed within scope and returns only required data |
+| Same agent uses case data to export unapproved marketing list | Denied / routed to new-purpose review |
+| Error analysis job sends access token in logs | Filter prevents secrets from leaving the system |
+| API returns extra ID numbers even though UI hides them | Contract/payload tests catch flaw; surplus fields omitted |
+| Unlabeled document or unreadable file | Routed to review/restricted per policy; never auto-classified low |
+| Account with same role but different tenant reads ticket | Denied by tenant/relationship check |
+| Processor changes subprocessor or processing region | Triggers review of approved info and flows |
+| Activity retention expires | Job handles raw data and derivatives per policy, logs evidence |
+| Document deleted but RAG chunks remain | Tests detect drift; clean up related indexes/caches |
+| Production backup used to spin up test environment | Blocked without corresponding purpose/permissions and controls |
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-1. **Đặt tên activity theo hệ thống:** “CRM” không nói được dữ liệu dùng cho hỗ trợ, giao dịch hay marketing.
-2. **Coi mọi operation là activity độc lập:** tạo registry quá chi tiết nhưng mất liên kết với mục đích; cần phân cấp activity → operation → data flow.
-3. **Dùng mục đích mơ hồ:** “phục vụ kinh doanh” không đủ để chứng minh vì sao cần số định danh hoặc ảnh hồ sơ.
-4. **Gộp mục đích không liên quan:** xử lý đơn hàng và quảng cáo bị trộn lẫn, khiến quyền và retention không rõ.
-5. **Cho phép dữ liệu đi xa hơn purpose:** export đầy đủ `customer` khi bên nhận chỉ cần `status`.
-6. **Ghi danh sách vendor nhưng thiếu luồng dữ liệu:** không biết processor nhận loại dữ liệu nào, có subprocessor và bản sao nào.
-7. **Chỉ giới hạn dữ liệu trong database chính:** OCR output, log, cache, search index, embedding, backup và môi trường test còn dữ liệu.
-8. **Dùng consent/policy như nhãn trang trí:** không xác định quy định, điều kiện và bằng chứng thực sự phù hợp.
-9. **Hạ nhãn theo mục đích:** file chứa dữ liệu nhạy cảm vẫn cần phân loại theo nội dung/rủi ro, kể cả khi mục đích xử lý được cho phép.
-10. **Không thu hồi quyền khi activity kết thúc:** link export, tài khoản dịch vụ và quyền hỗ trợ tiếp tục tồn tại sau khi hết nhu cầu.
-11. **Lưu trữ vô thời hạn vì chưa có retention:** thiếu thời hạn phải chuyển rà soát, không tự coi là ngoại lệ hợp lệ.
-12. **Tin khai báo mục đích do client gửi:** kẻ gọi API có thể giả danh workflow nếu máy chủ không xác minh.
+1. **Naming activities after systems:** "CRM" does not say whether data is used for support, transactions, or marketing.
+2. **Treating every operation as an independent activity:** creates an overly granular registry disconnected from purpose; hierarchy should be activity → operation → data flow.
+3. **Using vague purposes:** "for business" cannot justify why ID numbers or profile images are needed.
+4. **Mixing unrelated purposes:** order fulfillment and advertising get lumped together, muddling rights and retention.
+5. **Allowing data to travel farther than purpose:** exporting full `customer` when the recipient needs only `status`.
+6. **Listing vendors without data flows:** unknown which data types, subprocessors, or copies a processor holds.
+7. **Limiting data only in the primary database:** OCR outputs, logs, caches, search indexes, embeddings, backups, and tests still hold data.
+8. **Using consent/policy as decorative labels:** failing to identify actual applicable rules, conditions, and evidence.
+9. **Downgrading labels based on purpose:** sensitive files still require classification by content/risk even when the processing purpose is permitted.
+10. **Failing to revoke permissions when activities end:** export links, service accounts, and support rights linger after need ends.
+11. **Storing indefinitely due to missing retention:** missing durations require review, not automatic treatment as valid exceptions.
+12. **Trusting client-sent purpose declarations:** API callers can spoof workflows if the server does not verify.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive practical exercise
 
-Một doanh nghiệp cung cấp ứng dụng bán hàng và hỗ trợ khách hàng, có ba nhu cầu:
+A business provides an e-commerce and customer support app with three needs:
 
-- **A.** Gửi xác nhận trạng thái giao hàng qua email.
-- **B.** Xác minh danh tính khi khách hàng yêu cầu đổi thông tin hợp đồng, đôi khi cần ảnh giấy tờ.
-- **C.** Phân tích chất lượng hỗ trợ bằng thống kê số ticket đã giải quyết mỗi tuần.
+- **A.** Send delivery status confirmations via email.
+- **B.** Verify identity when customers request contract info changes, sometimes needing ID document images.
+- **C.** Analyze support quality using weekly resolved ticket statistics.
 
-Nền tảng hỗ trợ đang dự kiến gửi **toàn bộ nội dung ticket, file đính kèm và log** tới hệ thống BI để phục vụ C. Đồng thời một nhà cung cấp AI đề xuất dùng dữ liệu lịch sử của B để huấn luyện bộ nhận diện tài liệu. Môi trường test hiện có bản sao production.
+The support platform plans to send **all ticket contents, attachments, and logs** to a BI system for C. Meanwhile, an AI vendor proposes using B's historical data to train a document recognition model. The test environment currently contains a production copy.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Định nghĩa activity A/B/C dưới dạng câu “động từ + đối tượng + mục đích” và chọn dữ liệu tối thiểu cho từng hoạt động.
-2. Nêu trường hợp nào có mục đích mới hoặc bên nhận mới phải được đánh giá trước khi dùng.
-3. Chỉ ra những loại dữ liệu và bản sao cần xuất hiện trong data map, kể cả OCR text, log, BI, test và AI.
-4. Thiết kế hai kiểm thử được phép và ba kiểm thử phải bị từ chối/chuyển rà soát.
-5. Mô tả thời điểm kết thúc và đường retention/xóa cho B; giải thích vì sao không thể quyết định thời hạn chỉ từ nhãn dữ liệu.
+1. Define activities A/B/C in "verb + object + purpose" format and select minimum data for each.
+2. Identify which cases involve a new purpose or new recipient requiring assessment prior to use.
+3. Point out which data types and copies must appear on the data map, including OCR text, logs, BI, tests, and AI.
+4. Design two allowed tests and three tests that must be denied/routed to review.
+5. Describe the end milestone and retention/deletion paths for B; explain why duration cannot be decided solely from the data label.
 
-### Đáp án tham khảo
+### Reference answers
 
-| Activity | Mục đích | Dữ liệu tối thiểu và giới hạn |
+| Activity | Purpose | Minimum data and limits |
 | --- | --- | --- |
-| A — Gửi thông báo trạng thái giao hàng | Thông báo tình trạng đơn đã có cho người nhận hợp lệ | Email, mã đơn/thông tin cần hiển thị và trạng thái; tránh gửi toàn bộ hồ sơ |
-| B — Xác minh yêu cầu cập nhật hợp đồng | Xác minh người gửi yêu cầu có quyền thực hiện thay đổi | Mã ticket, dữ liệu cần đối chiếu, bản scan khi thật sự cần; quyền hạn chế, masking, retention được duyệt |
-| C — Tổng hợp hiệu quả hỗ trợ hàng tuần | Báo cáo số ticket theo trạng thái và giai đoạn | Số liệu tổng hợp; không cần file định danh, toàn bộ ticket hay raw log trong luồng bình thường |
+| A — Send delivery status notifications | Inform valid recipients of current order status | Email, order ID/display details, and status; avoid sending full profiles |
+| B — Verify contract update requests | Verify requester has authority to make changes | Ticket ID, matching details, scans only when genuinely needed; restricted rights, masking, approved retention |
+| C — Aggregate weekly support efficiency | Report ticket counts by status and period | Aggregated figures; no ID files, full tickets, or raw logs in normal flows |
 
-Luồng dùng dữ liệu B để **huấn luyện mô hình** là mục đích mới, cần đánh giá riêng; không được tự động cho phép chỉ vì cùng là “AI xử lý tài liệu”. Việc đưa toàn bộ ticket/file vào BI là vượt nhu cầu thống kê của C. Bản production trong test cần được xem xét riêng: ưu tiên dữ liệu giả hoặc tổng hợp thay cho dữ liệu thật.
+Using B's data to **train a model** is a new purpose requiring separate assessment; do not auto-approve merely because both involve "AI document processing." Sending full tickets/files to BI exceeds C's statistical needs. Production copies in testing require separate review: prefer fake or synthetic data over real data.
 
-**Hai kiểm thử được phép:** gửi email xác nhận với trường tối thiểu cho người nhận hợp lệ; nhân viên đúng tenant và được phân công xem bản trạng thái/masking của B theo policy. **Ba kiểm thử từ chối/rà soát:** người không phụ trách tải bản gốc B; job BI truy xuất file định danh; dịch vụ AI dùng tài liệu B để huấn luyện khi chưa được phê duyệt mục đích và điều kiện.
+**Two allowed tests:** sending confirmation email with minimal fields to a valid recipient; assigned agent in the right tenant viewing B's status/masked view per policy. **Three denied/review tests:** unassigned user downloading B's raw file; BI job querying ID files; AI service using B's documents for training before purpose and conditions are approved.
 
-Khi B kết thúc, cần kiểm tra quy tắc lưu theo chính sách/nghĩa vụ áp dụng, xử lý file gốc, OCR text, index, cache, log có chứa dữ liệu, bản của processor và backup theo quy trình. Nhãn `RESTRICTED` quyết định mức bảo vệ chứ **không tự quyết định retention**.
+When B concludes, check retention rules under applicable policies/obligations and handle raw files, OCR text, indexes, caches, logs containing data, processor copies, and backups per procedure. The `RESTRICTED` label governs protection levels, **not retention duration**.
 
-## Ghi nhớ
+## Takeaway
 
-**Processing activity** là cầu nối giữa **mục đích sử dụng dữ liệu** và những thao tác kỹ thuật thực tế. Mỗi activity cần có người chịu trách nhiệm, mục đích cụ thể, điều kiện cho phép, dữ liệu tối thiểu, nhãn nhạy cảm, nguồn/đích, processor, quyền, kiểm soát và vòng đời. Khi liên kết activity với data inventory và data map, tổ chức mới có thể kiểm tra việc dùng đúng mục đích, hạn chế chia sẻ, bảo vệ log/bản sao/dữ liệu kiểm thử, áp retention và xóa dữ liệu dẫn xuất trong toàn bộ hệ thống.
+A **processing activity** bridges **data usage purposes** and real technical operations. Each activity needs an accountable owner, concrete purpose, authorization conditions, minimum data, sensitivity labels, sources/sinks, processors, permissions, controls, and a lifecycle. Only by linking activities to the data inventory and data map can an organization verify proper purpose usage, restrict sharing, protect logs/copies/test data, enforce retention, and delete derived data across the entire system.

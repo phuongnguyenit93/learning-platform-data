@@ -1,112 +1,112 @@
 # Key rotated event
 
-Trong chương **Audit và monitoring** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích sự kiện key rotation (key rotated event), dữ liệu cần ghi nhận và cách giám sát sau khi khóa được xoay vòng. Rotation có thể diễn ra tự động theo lịch, do operator yêu cầu hoặc để ứng phó sự cố. Một sự kiện rotation đáng tin cậy giúp xác nhận phiên bản khóa nào đã có hiệu lực, ai hoặc hệ thống nào khởi tạo, rotation có thành công không và workload đã chuyển sang sử dụng phiên bản mới hay chưa.
+In the **Auditing and monitoring** chapter of module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, this lesson explains the key rotation event (`key rotated event`), the data to record, and how to monitor after a key is rotated. Rotation may occur automatically on a schedule, manually by an operator, or in response to an incident. A reliable rotation event confirms which key version has taken effect, who or which system initiated it, whether the rotation succeeded, and whether workloads have switched over to the new version.
 
-## 1. Key rotated event là gì?
+## 1. What is a Key rotated event?
 
-**Key rotated event** là bản ghi hoặc thông điệp audit cho biết một cryptographic key đã trải qua một lần rotation thành công, hoặc một phiên bản key mới đã được tạo và đưa vào trạng thái sử dụng theo semantics của hệ thống quản lý khóa.
+A **Key rotated event** is an audit record or message indicating that a cryptographic key has undergone a successful rotation, or that a new key version has been generated and placed into active use according to the semantics of the key management system.
 
-Event này thường được phát ra bởi KMS, HSM, key management service hoặc một control plane quản lý vòng đời khóa. Nó có thể được chuyển tới audit log, event bus, SIEM, hệ thống monitoring hoặc workflow tự động để các thành phần phụ thuộc biết cần cập nhật.
+This event is typically emitted by a KMS, HSM, key management service, or a lifecycle-managing control plane. It can be routed to audit logs, an event bus, a SIEM, monitoring systems, or automated workflows so dependent components know to update.
 
-Một key rotated event hữu ích cần trả lời:
+A useful key rotated event must answer:
 
-- Key nào đã được rotation?
-- Phiên bản cũ và phiên bản mới được định danh ra sao?
-- Rotation hoàn tất vào thời điểm nào?
-- Ai hoặc thành phần nào khởi tạo?
-- Trigger là lịch tự động, thao tác thủ công, policy hay incident?
-- Thuật toán, key type và purpose có thay đổi không?
-- Key version mới đã active chưa?
-- Các consumer cần hành động gì tiếp theo?
-- Event có thể được xác minh là đến từ nguồn tin cậy hay không?
+- Which key was rotated?
+- How are the old and new versions identified?
+- When did the rotation complete?
+- Who or which component initiated it?
+- Was the trigger an automated schedule, manual operation, policy, or incident?
+- Did algorithm, key type, and purpose change?
+- Is the new key version active yet?
+- What follow-up actions do consumers need to take?
+- Can the event be verified as originating from a trusted source?
 
-Event không chứa key material, private key, secret bytes, password hoặc plaintext. Nó chỉ mang metadata cần thiết để audit và điều phối vòng đời.
+The event contains no key material, private keys, secret bytes, passwords, or plaintext. It carries only the metadata needed for auditing and lifecycle coordination.
 
-## 2. Phân biệt rotation event với các sự kiện liên quan
+## 2. Distinguishing rotation events from related events
 
-Một quy trình rotation thường tạo ra nhiều sự kiện. Không nên coi mọi sự kiện có chữ “rotation” là bằng chứng key mới đã được sử dụng.
+A rotation workflow often generates multiple events. Not every event containing the word "rotation" should be treated as proof that the new key is already in use.
 
-| Event hoặc trạng thái | Ý nghĩa | Có chứng minh rotation hoàn tất không? |
+| Event or state | Meaning | Proves rotation completed? |
 |---|---|---|
-| Rotation scheduled | Lịch rotation đã được cấu hình | Không |
-| Rotation enabled | Chính sách tự động rotation đã được bật | Không |
-| Rotation requested/started | Có yêu cầu hoặc tiến trình rotation đã bắt đầu | Không |
-| Key version created | Một phiên bản key mới đã được tạo | Chưa chắc; cần biết version đã active chưa |
-| Key rotated | Rotation hoàn tất theo semantics của KMS/HSM | Có, trong phạm vi được định nghĩa |
-| Rotation failed | Tiến trình rotation thất bại | Không |
-| Key version activated | Version mới được chọn cho operation mới | Có thể là bước hoàn tất tùy nền tảng |
-| Old version disabled/retired | Phiên bản cũ bị ngừng sử dụng theo policy | Không tự chứng minh mọi consumer đã chuyển |
-| Old key destroyed | Key material cũ đã bị hủy theo quy trình | Không phải rotation event; đây là sự kiện destruction riêng |
+| Rotation scheduled | Rotation schedule has been configured | No |
+| Rotation enabled | Automatic rotation policy has been enabled | No |
+| Rotation requested/started | A rotation request or workflow has begun | No |
+| Key version created | A new key version was created | Not necessarily; must verify whether version is active |
+| Key rotated | Rotation completed per KMS/HSM semantics | Yes, within the defined scope |
+| Rotation failed | Rotation process failed | No |
+| Key version activated | New version selected for new operations | May be the completion step depending on platform |
+| Old version disabled/retired | Old version ceased being used per policy | Does not by itself prove all consumers switched |
+| Old key destroyed | Old key material destroyed per procedure | Not a rotation event; a separate destruction event |
 
-Một số nền tảng phát một event duy nhất khi rotation hoàn tất; nền tảng khác phát nhiều event theo từng bước. Khi chuẩn hóa, cần giữ nguyên event type gốc và ánh xạ rõ trạng thái nội bộ, tránh đổi một sự kiện rotation.started thành key.rotated.
+Some platforms emit a single event upon rotation completion; others emit multiple events step by step. When normalizing, preserve the original event type and map clearly to internal states, avoiding turning a `rotation.started` event into `key.rotated`.
 
-## 3. Vì sao cần audit key rotation?
+## 3. Why audit key rotation?
 
-Rotation làm thay đổi trạng thái hoặc phiên bản của tài sản mật mã. Nếu không ghi nhận và giám sát, tổ chức khó chứng minh khóa được xoay đúng lịch, khó phát hiện thao tác trái phép và khó xác định nguyên nhân khi ứng dụng không còn giải mã được dữ liệu.
+Rotation changes the state or version of cryptographic assets. Without recording and monitoring it, organizations struggle to prove keys rotate on schedule, detect unauthorized changes, and diagnose why applications can no longer decrypt data.
 
-Audit key rotation hỗ trợ:
+Auditing key rotation supports:
 
-- Chứng minh key được xoay vòng theo cryptoperiod và policy.
-- Phát hiện rotation thủ công ngoài change window hoặc không có approval.
-- Theo dõi key version mới đã được tạo và kích hoạt.
-- Phát hiện rotation thất bại, bị trì hoãn hoặc không có event xác nhận.
-- Xác định workload nào vẫn sử dụng version cũ.
-- Điều tra key compromise hoặc thay đổi bất thường.
-- Đối chiếu KMS/HSM audit với deployment, incident và change management.
-- Chứng minh kiểm soát trong audit nội bộ hoặc đánh giá tuân thủ.
+- Proving keys rotate according to cryptoperiod and policy.
+- Detecting manual rotations outside change windows or without approvals.
+- Tracking newly created and activated key versions.
+- Detecting failed, delayed, or unconfirmed rotations.
+- Identifying workloads still using old versions.
+- Investigating key compromises or anomalous changes.
+- Reconciling KMS/HSM audits with deployments, incidents, and change management.
+- Demonstrating controls during internal audits or compliance assessments.
 
-Rotation event là một phần của audit trail. Nó không thay thế inventory, key policy, change record, application telemetry hoặc bằng chứng xác minh dữ liệu sau rotation.
+A rotation event is one part of the audit trail. It does not replace inventory, key policies, change records, application telemetry, or post-rotation data verification evidence.
 
-## 4. Các loại rotation và semantics của event
+## 4. Rotation types and event semantics
 
-Ý nghĩa của key.rotated phụ thuộc loại khóa và mô hình quản lý:
+The meaning of `key.rotated` depends on key type and management model:
 
-| Loại rotation | Điều thay đổi | Điều event cần mô tả |
+| Rotation type | What changes | What the event must describe |
 |---|---|---|
-| Automatic symmetric key rotation | KMS tạo key material version mới dưới logical key hiện có | Logical key ID, version mới, trigger tự động và thời điểm hiệu lực |
-| Manual key replacement | Tạo key resource mới rồi chuyển alias hoặc cấu hình sang key mới | Old/new key ID, cutover, alias mapping và consumer |
-| KEK rotation | Thay key dùng để wrap DEK | KEK version mới và trạng thái rewrap của wrapped DEK |
-| DEK rotation | Tạo DEK mới cho dữ liệu hoặc phạm vi dữ liệu | DEK version, data scope và tình trạng re-encryption |
-| HMAC/signing key rotation | Thay secret hoặc signing key pair | Key ID/version mới, consumer cập nhật và thời gian overlap |
-| TLS certificate/key rotation | Thay key pair, certificate hoặc cả hai | Key version, certificate serial/fingerprint và endpoint rollout |
-| CA key rollover | Thay key của CA và có thể thay trust chain | Ceremony, issuer, trust anchor transition và phạm vi chứng thư |
+| Automatic symmetric key rotation | KMS creates a new key material version under an existing logical key | Logical key ID, new version, automatic trigger, and effective time |
+| Manual key replacement | Create new key resource and update alias or config to point to new key | Old/new key ID, cutover, alias mapping, and consumers |
+| KEK rotation | Replace the key used to wrap DEKs | New KEK version and rewrap status of wrapped DEKs |
+| DEK rotation | Create a new DEK for data or a data scope | DEK version, data scope, and re-encryption status |
+| HMAC/signing key rotation | Replace secret or signing key pair | New key ID/version, consumer updates, and overlap window |
+| TLS certificate/key rotation | Replace key pair, certificate, or both | Key version, certificate serial/fingerprint, and endpoint rollout |
+| CA key rollover | Replace CA key and possibly trust chain | Ceremony, issuer, trust anchor transition, and certificate scope |
 
-Trong một số KMS, logical key ID giữ nguyên qua các lần rotation và dịch vụ tự chọn key material version phù hợp khi decrypt ciphertext cũ. Ở hệ thống khác, rotation tạo resource mới và ứng dụng phải cập nhật key ID hoặc alias. Vì vậy event schema cần phân biệt logical_key_id, key_resource_id và key_version_id khi nền tảng có các khái niệm đó.
+In some KMS implementations, the logical key ID stays unchanged across rotations and the service automatically selects the proper key material version when decrypting old ciphertexts. In other systems, rotation creates a new resource and applications must update the key ID or alias. Therefore, the event schema must distinguish `logical_key_id`, `key_resource_id`, and `key_version_id` where the platform uses those concepts.
 
-## 5. Rotation không đồng nghĩa re-encryption hoặc destruction
+## 5. Rotation does not mean re-encryption or destruction
 
-Rotation thường làm cho operation mới dùng key version mới. Điều đó không có nghĩa mọi dữ liệu đã mã hóa trước đây đã được mã hóa lại.
+Rotation normally causes new operations to use the new key version. It does not mean all previously encrypted data has been re-encrypted.
 
-- Với một số KMS, ciphertext cũ tiếp tục được giải mã bằng key material version cũ được lưu trong cùng logical key.
-- Với envelope encryption, rotation KEK có thể chỉ cần rewrap DEK; ciphertext dữ liệu không nhất thiết phải thay đổi.
-- Rotation DEK có thể yêu cầu mã hóa lại dữ liệu hoặc tạo object version mới.
-- Rotation signing key yêu cầu consumer nhận public key hoặc secret version mới; chữ ký cũ vẫn cần được xác minh theo policy.
-- Key version cũ có thể cần giữ lại để giải mã hoặc xác minh dữ liệu lịch sử.
+- With some KMS platforms, old ciphertext continues to be decrypted using older key material versions stored under the same logical key.
+- With envelope encryption, rotating a KEK may require only rewrapping DEKs; data ciphertext does not necessarily change.
+- Rotating a DEK may require re-encrypting data or creating a new object version.
+- Rotating a signing key requires consumers to obtain the new public key or secret version; old signatures may still require verification per policy.
+- Old key versions may need to be retained to decrypt or verify historical data.
 
-Do đó, event key.rotated phải ghi đúng phạm vi hoàn tất. Nếu chỉ có key material mới được tạo, không nên tuyên bố dữ liệu đã re-encrypt. Nếu chỉ KEK được rotate, không nên mô tả DEK hoặc ciphertext đã thay đổi.
+Consequently, a `key.rotated` event must accurately state its completion scope. If only new key material was generated, it should not claim data was re-encrypted. If only the KEK rotated, it should not state DEKs or ciphertexts changed.
 
-Rotation, retirement, revocation, disable và destruction là các trạng thái/sự kiện khác nhau. Hủy key cũ quá sớm có thể khiến dữ liệu lịch sử không thể giải mã; giữ key cũ hoạt động vô thời hạn lại làm tăng bề mặt tấn công.
+Rotation, retirement, revocation, disabling, and destruction are distinct states/events. Destroying an old key too early can render historical data undecryptable; keeping an old key active indefinitely increases attack surface.
 
-## 6. Vòng đời sự kiện rotation
+## 6. Rotation event lifecycle
 
-Một quy trình tổng quát có thể có các giai đoạn:
+A general workflow may contain the following stages:
 
-1. **Scheduled:** policy xác định thời điểm hoặc điều kiện rotation.
-2. **Requested:** operator, automation hoặc incident workflow yêu cầu rotation.
-3. **Started:** KMS/HSM bắt đầu thao tác.
-4. **Created:** key material/version mới được tạo hoặc nhập theo policy.
-5. **Activated:** version mới được chọn cho operation mới.
-6. **Published:** hệ thống phát event xác nhận rotation.
-7. **Consumer migration:** ứng dụng, service hoặc đối tác cập nhật tham chiếu.
-8. **Verified:** kiểm tra sign/verify, encrypt/decrypt hoặc unwrap với version mới.
-9. **Old version retired:** version cũ bị hạn chế hoặc chuyển sang decrypt-only/verify-only nếu cần.
-10. **Destroyed:** key material cũ bị hủy khi hết dependency và retention.
+1. **Scheduled:** policy determines rotation timing or condition.
+2. **Requested:** operator, automation, or incident workflow requests rotation.
+3. **Started:** KMS/HSM begins the operation.
+4. **Created:** new key material/version is generated or imported per policy.
+5. **Activated:** new version is selected for new operations.
+6. **Published:** system emits event confirming rotation.
+7. **Consumer migration:** applications, services, or partners update references.
+8. **Verified:** test sign/verify, encrypt/decrypt, or unwrap with the new version.
+9. **Old version retired:** old version is restricted or shifted to decrypt-only/verify-only if needed.
+10. **Destroyed:** old key material is destroyed once dependencies and retention expire.
 
-Không phải sản phẩm nào cũng phát event riêng cho mọi giai đoạn. Hệ thống giám sát nên phân biệt trạng thái nguồn thực sự cung cấp với trạng thái suy ra từ quy trình nội bộ.
+Not every product emits a separate event for every stage. Monitoring systems should distinguish states directly reported by the source from states inferred from internal workflows.
 
 ~~~mermaid
 flowchart TD
-    A[Rotation policy hoặc request] --> B[Rotation started]
+    A[Rotation policy or request] --> B[Rotation started]
     B --> C[New key version created]
     C --> D[New version activated]
     D --> E[Key rotated event published]
@@ -114,45 +114,45 @@ flowchart TD
     F --> G[Verify new version]
     G --> H[Old version retired]
     H --> I[Retention/dependency check]
-    I --> J[Old material destroyed khi đủ điều kiện]
+    I --> J[Old material destroyed when eligible]
 ~~~
 
-Nếu rotation thất bại ở bất kỳ bước nào, phát event failure riêng, giữ trạng thái key rõ ràng và kích hoạt quy trình xử lý. Không phát key.rotated thành công chỉ vì request đã được chấp nhận.
+If rotation fails at any step, emit a separate failure event, keep key state unambiguous, and trigger remediation workflows. Never emit a successful `key.rotated` merely because the request was accepted.
 
-## 7. Các trường dữ liệu nên có trong key rotated event
+## 7. Data fields recommended in a key rotated event
 
-Event nên dùng schema có phiên bản và chứa đủ metadata để điều tra, liên kết và xử lý tự động:
+Events should use a versioned schema and contain enough metadata for investigation, correlation, and automated handling:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| event_id | Định danh duy nhất của event | UUID |
-| event_type | Loại sự kiện chuẩn hóa | key.rotated |
-| event_version | Phiên bản schema | 1 |
-| occurred_at | Thời điểm rotation xảy ra tại nguồn | UTC timestamp |
-| published_at | Thời điểm event được phát đi | UTC timestamp |
-| source | Hệ thống phát event | kms-prod-a |
-| actor | Principal hoặc service khởi tạo | rotation-scheduler |
-| request_id | ID request phía KMS/HSM | request reference |
-| correlation_id | Liên kết với incident/change/workflow | CHG-20481 |
-| logical_key_id | Định danh logic của key | orders-kek |
-| key_resource_id | ID resource của KMS/HSM | resource reference |
-| old_version_id | Version cũ | version-17 |
-| new_version_id | Version mới | version-18 |
-| rotation_trigger | Lý do/trigger | scheduled, manual, compromise |
-| status | Kết quả | succeeded |
-| effective_at | Thời điểm version mới có hiệu lực | UTC timestamp |
-| algorithm/key_type | Thuật toán và loại key | AES-256, symmetric |
-| purpose | Mục đích của key | envelope-kek |
-| environment/region | Phạm vi triển khai | production / region-a |
-| approval_ref | Tham chiếu phê duyệt nếu có | approval ID |
+| event_id | Unique event identifier | UUID |
+| event_type | Normalized event type | key.rotated |
+| event_version | Schema version | 1 |
+| occurred_at | Time rotation occurred at source | UTC timestamp |
+| published_at | Time event was emitted | UTC timestamp |
+| source | Event-emitting system | kms-prod-a |
+| actor | Initiating principal or service | rotation-scheduler |
+| request_id | KMS/HSM request ID | request reference |
+| correlation_id | Link to incident/change/workflow | CHG-20481 |
+| logical_key_id | Logical key identifier | orders-kek |
+| key_resource_id | KMS/HSM resource ID | resource reference |
+| old_version_id | Old version | version-17 |
+| new_version_id | New version | version-18 |
+| rotation_trigger | Reason/trigger | scheduled, manual, compromise |
+| status | Outcome | succeeded |
+| effective_at | Time new version takes effect | UTC timestamp |
+| algorithm/key_type | Algorithm and key type | AES-256, symmetric |
+| purpose | Purpose of key | envelope-kek |
+| environment/region | Deployment scope | production / region-a |
+| approval_ref | Approval reference if applicable | approval ID |
 
-Không phải mọi nguồn đều cung cấp old/new version ID hoặc effective time. Schema chuẩn hóa cần cho phép trường tùy chọn, ghi rõ trường nào là nguồn cung cấp và trường nào do hệ thống nội bộ suy ra. Không bịa version ID nếu KMS không công khai chúng.
+Not every source supplies old/new version IDs or effective times. Normalized schemas should allow optional fields, explicitly distinguish source-provided fields from internally inferred fields, and never fabricate version IDs if the KMS does not expose them.
 
-Các trường metadata nhạy cảm như principal, key ID và context vẫn cần phân quyền đọc, dù chúng không phải key material. Không đưa raw key, private key, secret, password, plaintext hoặc wrapped key bytes vào event.
+Sensitive metadata fields such as principal, key ID, and context still require read access controls even though they are not key material. Never place raw keys, private keys, secrets, passwords, plaintext, or wrapped key bytes in the event.
 
-## 8. Ví dụ normalized event
+## 8. Normalized event example
 
-Ví dụ JSON dưới đây minh họa một event đã chuẩn hóa cho lần rotation KEK thành công:
+The JSON below illustrates a normalized event for a successful KEK rotation:
 
 ~~~json
 {
@@ -189,278 +189,278 @@ Ví dụ JSON dưới đây minh họa một event đã chuẩn hóa cho lần r
 }
 ~~~
 
-Giá trị trong ví dụ là dữ liệu giả định để minh họa schema. Event production phải lấy từ nguồn audit thật, giữ nguyên timestamp và ID của nguồn, đồng thời ghi rõ mapping nếu hệ thống chuẩn hóa đổi tên trường.
+Values in the example are fictional to illustrate the schema. Production events must come from real audit sources, preserve original source timestamps and IDs, and clearly document field mappings if normalization renames fields.
 
-## 9. Event source và độ tin cậy của bằng chứng
+## 9. Event sources and evidence trustworthiness
 
-Nguồn phát event có thể là:
+Event sources may include:
 
-- KMS audit log hoặc native event stream.
-- HSM audit log hoặc security appliance.
-- Key management controller nội bộ.
-- Rotation orchestrator.
-- Certificate lifecycle manager.
-- Secret manager hoặc signing service.
+- KMS audit logs or native event streams.
+- HSM audit logs or security appliances.
+- Internal key management controllers.
+- Rotation orchestrators.
+- Certificate lifecycle managers.
+- Secret managers or signing services.
 
-Ưu tiên event do hệ thống thực hiện rotation phát ra, hoặc audit record được ký/xác thực bởi control plane. Event do ứng dụng tự gửi rằng “đã rotate” không đủ làm bằng chứng độc lập nếu ứng dụng cũng là thành phần có thể bị xâm phạm.
+Prefer events emitted by the system performing the rotation, or audit records signed/authenticated by the control plane. An application self-reporting "rotated" is insufficient as independent evidence if the application itself could be compromised.
 
-Khi kết hợp nhiều nguồn:
+When combining multiple sources:
 
-1. Giữ raw event gốc ở vùng audit có kiểm soát.
-2. Chuẩn hóa thành schema chung cho SIEM/event bus.
-3. Ghi nguồn, thời gian nhận và mapping version.
-4. Liên kết bằng request ID, key ID và correlation ID.
-5. Không thay đổi raw evidence khi enrich metadata.
+1. Preserve original raw events in a controlled audit store.
+2. Normalize into a common schema for SIEM/event bus.
+3. Record source, receipt time, and mapping version.
+4. Correlate using request ID, key ID, and correlation ID.
+5. Never alter raw evidence when enriching metadata.
 
-Event bus và pipeline phải xác thực producer, mã hóa khi truyền, giới hạn quyền publish/subscribe và bảo vệ khỏi sửa đổi trái phép. Consumer không được tin một message chỉ vì nó có event_type key.rotated; cần xác minh nguồn và integrity theo nền tảng.
+Event buses and pipelines must authenticate producers, encrypt in transit, restrict publish/subscribe permissions, and protect against tampering. Consumers must not trust a message merely because its `event_type` is `key.rotated`; verify source and integrity per platform mechanisms.
 
-## 10. Audit event, notification và state change
+## 10. Audit events, notifications, and state changes
 
-Ba loại dữ liệu này phục vụ mục đích khác nhau:
+These three concepts serve different purposes:
 
-- **Audit event:** bằng chứng một hành động đã xảy ra, ai thực hiện và kết quả.
-- **Notification:** thông báo để người hoặc hệ thống hành động, có thể được retry hoặc gửi nhiều lần.
-- **Current state:** trạng thái hiện tại của key trong KMS/inventory.
+- **Audit event:** evidence that an action occurred, who performed it, and the outcome.
+- **Notification:** a message prompting humans or systems to act, which may be retried or delivered multiple times.
+- **Current state:** the current state of the key in the KMS/inventory.
 
-Một notification có thể bị trễ hoặc lặp; current state có thể đã thay đổi sau khi event được phát. Audit event là bằng chứng lịch sử và cần được lưu theo retention policy. Không dùng notification thay thế audit log, cũng không suy luận current state chỉ từ một message cũ.
+A notification can be delayed or duplicated; current state may have changed after the event was emitted. Audit events are historical evidence and must be retained per retention policy. Do not use notifications as a substitute for audit logs, nor infer current state solely from a stale message.
 
-Ví dụ, consumer nhận event key.rotated nhưng key sau đó đã bị disable do incident. Trước khi hành động, consumer cần truy vấn trạng thái hiện tại hoặc xác minh event sequence phù hợp, không tự động kích hoạt key chỉ dựa vào notification.
+For instance, a consumer receives `key.rotated`, but the key was subsequently disabled due to an incident. Before acting, the consumer should query current state or verify appropriate event sequence, rather than automatically activating a key solely from a notification.
 
-## 11. Ghi audit và bảo toàn tính toàn vẹn
+## 11. Audit logging and preserving integrity
 
-Audit log cần cho phép dựng lại chuỗi hành động và chứng minh dữ liệu không bị sửa tùy tiện:
+Audit logs must allow reconstructing action sequences and proving records were not arbitrarily altered:
 
-- Ghi append-only hoặc lưu trong hệ thống có cơ chế chống sửa đổi.
-- Đồng bộ thời gian và giữ timestamp UTC cùng nguồn thời gian.
-- Hạn chế quyền ghi, xóa và thay đổi retention.
-- Tách quyền quản trị key khỏi quyền quản trị audit log.
-- Bảo vệ log bằng mã hóa và kiểm soát truy cập.
-- Dùng hash chaining, digital signature hoặc cơ chế tamper-evident nếu yêu cầu bảo đảm cao.
-- Gửi bản sao tới miền quản trị độc lập để giảm nguy cơ attacker xóa dấu vết cùng hệ thống nguồn.
-- Theo dõi tình trạng mất log, trễ ingest và khoảng trống sequence nếu nguồn hỗ trợ.
+- Write append-only or store in systems with tamper-resistance controls.
+- Synchronize time and preserve UTC timestamps with time-source provenance.
+- Restrict write, delete, and retention-change permissions.
+- Separate key administration permissions from audit log administration permissions.
+- Protect logs with encryption and access control.
+- Use hash chaining, digital signatures, or tamper-evident mechanisms where high assurance is required.
+- Send copies to an independent administrative domain to reduce the risk of attackers erasing traces alongside the source system.
+- Monitor for log loss, ingestion lag, and sequence gaps where supported by the source.
 
-Không phải event pipeline nào cũng cần tự triển khai hash chain. Có thể dùng dịch vụ audit có integrity control đã được đánh giá. Điều quan trọng là xác định threat model, retention, quyền quản trị và cách phát hiện log bị thiếu hoặc bị thay đổi.
+Not every event pipeline needs a custom hash chain. Evaluated audit services with built-in integrity controls can be used. What matters is defining the threat model, retention, administrative separation, and how missing or altered logs are detected.
 
-## 12. Event delivery: duplicate, delay và ordering
+## 12. Event delivery: duplicates, delays, and ordering
 
-Event bus thường có thể giao message theo mô hình at-least-once; consumer có thể nhận cùng event nhiều lần. Một số hệ thống cũng có thể giao trễ hoặc không bảo đảm thứ tự toàn cục.
+Event buses commonly deliver messages with at-least-once semantics; consumers may receive the same event multiple times. Systems may also deliver late or without global ordering guarantees.
 
-Consumer cần:
+Consumers must:
 
-- Dùng event_id để deduplicate.
-- Xử lý idempotent: nhận lại event không tạo thêm rotation hoặc thay đổi trạng thái sai.
-- Kiểm tra occurred_at, published_at và source sequence nếu có.
-- Không giả định thứ tự đến chính là thứ tự xảy ra.
-- Đưa event không hợp lệ hoặc không thể xử lý vào dead-letter queue theo policy.
-- Retry có backoff và giới hạn, không retry vô hạn gây bão tải.
-- Theo dõi event bị mất, trễ hoặc không được acknowledge.
+- Use `event_id` to deduplicate.
+- Process idempotently: receiving the same event again must not trigger another rotation or corrupt state.
+- Inspect `occurred_at`, `published_at`, and source sequence numbers if available.
+- Never assume arrival order equals occurrence order.
+- Route invalid or unprocessable events to a dead-letter queue per policy.
+- Retry with backoff and limits, avoiding unbounded retries that cause load storms.
+- Monitor dropped, delayed, or unacknowledged events.
 
-Nếu event version 19 đến trước version 18, consumer cần dựa vào version sequence hoặc truy vấn current state để xử lý. Không hạ trạng thái key về version cũ chỉ vì một event cũ đến trễ.
+If an event for version 19 arrives before version 18, consumers should use version sequence or query current state to handle it. Never regress key state to an older version merely because an older event arrived late.
 
-## 13. Monitoring sau rotation
+## 13. Post-rotation monitoring
 
-Một rotation thành công tại KMS chưa đảm bảo tất cả ứng dụng đã chuyển đổi. Monitoring cần theo dõi cả key service và consumer.
+A successful rotation at the KMS does not guarantee all applications have switched over. Monitoring must watch both the key service and consumers.
 
-Các chỉ số và tín hiệu hữu ích:
+Useful metrics and signals:
 
-- Số rotation thành công/thất bại theo key, purpose và môi trường.
-- Thời gian từ request đến activation và từ activation đến event publication.
-- Số key quá hạn rotation hoặc chưa có event xác nhận theo lịch.
-- Số workload còn gọi key version cũ.
-- Tỷ lệ decrypt/unwrap thất bại sau cutover.
-- Số signature verification failure sau signing key rotation.
-- Số endpoint còn trình bày certificate/key version cũ.
-- Số consumer chưa acknowledge event.
-- Số event trễ, duplicate, bị reject hoặc vào dead-letter queue.
-- Số operation trên key cũ sau thời điểm retirement dự kiến.
+- Successful/failed rotations by key, purpose, and environment.
+- Time from request to activation and from activation to event publication.
+- Count of keys overdue for rotation or missing scheduled confirmation events.
+- Count of workloads still calling old key versions.
+- Decrypt/unwrap failure rate after cutover.
+- Count of signature verification failures after signing key rotation.
+- Count of endpoints still presenting old certificate/key versions.
+- Count of consumers that have not acknowledged the event.
+- Count of delayed, duplicate, rejected, or dead-lettered events.
+- Count of operations on old keys after expected retirement time.
 
-Monitoring phải có baseline. Một rotation mỗi quý ở một nhóm key có thể bình thường; cùng một key bị rotate nhiều lần trong vài phút có thể là dấu hiệu automation lỗi hoặc hành vi trái phép.
+Monitoring must have baselines. Rotating a key group once a quarter may be normal; the same key rotating multiple times within minutes may signal buggy automation or unauthorized activity.
 
-## 14. Cảnh báo cần thiết
+## 14. Essential alerts
 
-Alert nên gắn với tác động và hành động xử lý:
+Alerts should tie to impact and remediation actions:
 
-| Điều kiện | Mức độ gợi ý | Hành động |
+| Condition | Suggested severity | Action |
 |---|---|---|
-| Rotation thất bại cho key production quan trọng | High/Critical tùy dependency | Kiểm tra KMS/HSM, quota, policy và trạng thái version |
-| Rotation thủ công ngoài change window | High | Xác minh actor, approval và incident |
-| Rotation bởi principal không được phép | Critical | Cô lập quyền, điều tra credential và key state |
-| Không có rotation event sau lịch dự kiến | Medium/High | Kiểm tra scheduler, event source và key inventory |
-| Event không có old/new version hoặc request ID bắt buộc | Medium | Kiểm tra schema/source mapping |
-| Consumer chưa cập nhật sau cutover | High nếu ảnh hưởng service | Liên hệ owner, kiểm tra rollout và dependency |
-| Decrypt/sign failure tăng sau rotation | High | Kiểm tra key mapping, provider, version và data migration |
-| Key cũ vẫn được dùng sau retirement | High | Xác định consumer còn sót, đánh giá có cần block |
-| Event trễ hoặc mất trong pipeline | Medium/High | Kiểm tra ingest, queue, subscription và audit source |
-| Rotation xảy ra quá dày bất thường | High | Kiểm tra automation loop hoặc hành vi trái phép |
+| Rotation fails for critical production key | High/Critical depending on dependencies | Inspect KMS/HSM, quotas, policies, and version state |
+| Manual rotation outside change window | High | Verify actor, approval, and incident |
+| Rotation by unauthorized principal | Critical | Isolate permissions, investigate credentials and key state |
+| Missing rotation event past expected schedule | Medium/High | Check scheduler, event source, and key inventory |
+| Event missing required old/new version or request ID | Medium | Check schema/source mapping |
+| Consumer not updated after cutover | High if service impacted | Contact owner, check rollout and dependencies |
+| Spike in decrypt/sign failures after rotation | High | Check key mapping, provider, version, and data migration |
+| Old key still used after retirement | High | Identify remaining consumers, evaluate blocking |
+| Delayed or lost events in pipeline | Medium/High | Check ingest, queues, subscriptions, and audit sources |
+| Unusually frequent rotations | High | Check automation loops or unauthorized activity |
 
-Không tạo alert cho mọi event thành một incident. Có thể dùng dashboard và log cho event thông thường, còn alert chỉ phát khi có điều kiện bất thường hoặc vi phạm policy. Mỗi alert cần owner, severity, runbook và tiêu chí đóng.
+Do not turn every event into an incident alert. Use dashboards and logs for routine events, and fire alerts only on anomalous conditions or policy violations. Every alert needs an owner, severity, runbook, and closure criteria.
 
-## 15. Correlation với change, incident và key inventory
+## 15. Correlation with changes, incidents, and key inventory
 
-Key rotated event nên liên kết với các hệ thống khác:
+Key rotated events should correlate with other systems:
 
-- **Change management:** change ID, người phê duyệt, cửa sổ triển khai và kế hoạch rollback.
-- **Incident management:** incident ID khi rotation do compromise hoặc emergency response.
-- **Key inventory:** owner, purpose, cryptoperiod, dependency và trạng thái version.
-- **Deployment pipeline:** release ID, workload rollout và phiên bản cấu hình.
-- **KMS/HSM audit:** request ID, actor, operation và key state.
-- **Application telemetry:** key ID/version được consumer sử dụng thực tế.
+- **Change management:** change ID, approver, deployment window, and rollback plan.
+- **Incident management:** incident ID when rotation stems from compromise or emergency response.
+- **Key inventory:** owner, purpose, cryptoperiod, dependencies, and version state.
+- **Deployment pipeline:** release ID, workload rollout, and configuration version.
+- **KMS/HSM audit:** request ID, actor, operation, and key state.
+- **Application telemetry:** actual key ID/version used by consumers.
 
-Correlation ID giúp trả lời một chuỗi câu hỏi: rotation được yêu cầu bởi ai, KMS đã tạo version nào, event được phát khi nào, ứng dụng nào nhận event, consumer nào chuyển đổi thành công và version cũ còn được gọi ở đâu.
+Correlation IDs help answer a chain of questions: who requested the rotation, which version the KMS created, when the event was emitted, which applications received the event, which consumers migrated successfully, and where the old version is still being called.
 
-Không đưa nội dung bí mật vào correlation ID hoặc change ticket. Chỉ dùng định danh tham chiếu.
+Do not embed secrets inside correlation IDs or change tickets. Use reference identifiers only.
 
-## 16. Theo dõi consumer và dependency
+## 16. Tracking consumers and dependencies
 
-Sau rotation, owner cần biết những thành phần nào dùng key:
+After rotation, owners must know which components use the key:
 
-- Ứng dụng mã hóa/giải mã dữ liệu.
-- Service thực hiện wrap/unwrap DEK.
-- Backup và restore system.
-- TLS endpoint hoặc mTLS client.
-- JWT issuer và verifier.
-- Webhook sender/receiver.
-- Certificate validator, trust store hoặc PKI component.
-- Job batch, data pipeline và hệ thống archive.
+- Applications encrypting/decrypting data.
+- Services wrapping/unwrapping DEKs.
+- Backup and restore systems.
+- TLS endpoints or mTLS clients.
+- JWT issuers and verifiers.
+- Webhook senders/receivers.
+- Certificate validators, trust stores, or PKI components.
+- Batch jobs, data pipelines, and archive systems.
 
-Một key inventory tốt lưu owner và consumer list. Khi event tới, workflow có thể gửi thông báo tới owner, tạo task cập nhật version và chờ xác nhận. Việc tự động hóa phải dựa trên danh sách dependency có nguồn gốc tin cậy, không broadcast secret hoặc key material tới mọi subscriber.
+A good key inventory stores owners and consumer lists. When an event arrives, workflows can notify owners, create version-update tasks, and wait for confirmation. Automation must rely on trusted dependency lists rather than broadcasting secrets or key material to every subscriber.
 
-Với key version mới, cần xác minh consumer dùng đúng key ID/version. Với logical key ID tự động rotate trong KMS, consumer có thể không cần đổi ID nhưng vẫn cần xác minh hành vi decrypt/sign và policy. Event schema phải nói rõ có cần consumer action hay không.
+For new key versions, verify consumers use the right key ID/version. For logical key IDs auto-rotated within KMS, consumers may not need to change IDs, yet decrypt/sign behavior and policies still require verification. The event schema should clarify whether consumer action is required.
 
-## 17. Ví dụ: rotation KEK trong envelope encryption
+## 17. Example: KEK rotation in envelope encryption
 
-Giả sử một ứng dụng lưu dữ liệu được mã hóa bằng DEK; DEK được bọc bởi KEK trong KMS. Khi KEK được rotate:
+Suppose an application stores data encrypted with DEKs, and DEKs are wrapped by a KEK in KMS. When the KEK rotates:
 
-1. KMS tạo key material version mới cho KEK hoặc một KEK resource mới.
-2. KMS xác nhận version mới active cho wrap operation.
-3. KMS phát key rotated event có key ID và version mới.
-4. Event consumer kiểm tra nguồn, deduplicate và tra inventory.
-5. Workflow xác định wrapped DEK nào cần rewrap theo semantics của KMS.
-6. Ứng dụng hoặc KMS thực hiện rewrap bằng version mới.
-7. Kiểm thử unwrap DEK và decrypt dữ liệu mẫu.
-8. Theo dõi lỗi decrypt và các operation còn dùng KEK cũ.
-9. Giữ version cũ cho decrypt trong thời gian dependency/retention yêu cầu.
-10. Chỉ destroy version cũ khi đã xác minh không còn ciphertext hoặc backup cần nó.
+1. KMS creates a new key material version for the KEK or a new KEK resource.
+2. KMS confirms the new version is active for wrap operations.
+3. KMS emits a key rotated event containing key ID and new version.
+4. Event consumer verifies source, deduplicates, and looks up inventory.
+5. Workflow identifies which wrapped DEKs need rewrapping per KMS semantics.
+6. Application or KMS performs rewrapping with the new version.
+7. Test DEK unwrapping and sample data decryption.
+8. Monitor decryption errors and operations still calling the old KEK.
+9. Retain the old version for decryption as long as dependencies/retention require.
+10. Destroy the old version only after verifying no ciphertexts or backups still require it.
 
-Nếu KMS tự quản lý nhiều material version dưới một logical key và tự chọn version cũ khi decrypt, bước rewrap có thể không cần thiết. Nếu thay bằng key resource mới, có thể phải rewrap từng DEK hoặc cập nhật wrapped key metadata. Event phải thể hiện đúng chiến lược đã thực hiện.
+If the KMS natively manages multiple material versions under one logical key and automatically selects old versions during decryption, rewrapping may be unnecessary. If replacing with a new key resource, each DEK may need rewrapping or wrapped key metadata updates. The event must accurately reflect the strategy executed.
 
-## 18. Ví dụ: signing key rotation
+## 18. Example: signing key rotation
 
-Một dịch vụ phát hành JWT bằng private key bất đối xứng:
+A service issues JWTs using an asymmetric private key:
 
-1. Tạo key pair mới trong HSM hoặc KMS.
-2. Cấp key ID mới (kid) và công bố public key tương ứng qua JWKS.
-3. Chuyển issuer sang ký token mới bằng private key mới.
-4. Verifier tải public key mới và chấp nhận token theo policy.
-5. Phát key rotated event liên kết key ID cũ/mới, actor, change ID và thời điểm cutover.
-6. Theo dõi token verification failure và verifier cache.
-7. Giữ public key cũ trong JWKS cho tới khi token cũ hết hạn và retention cho phép.
-8. Disable hoặc retire private key cũ theo policy.
-9. Destroy private key cũ khi không còn nhu cầu hợp lệ.
+1. Generate a new key pair in an HSM or KMS.
+2. Assign a new key ID (`kid`) and publish the corresponding public key via JWKS.
+3. Switch the issuer to sign new tokens with the new private key.
+4. Verifiers fetch the new public key and accept tokens per policy.
+5. Emit a key rotated event linking old/new key IDs, actor, change ID, and cutover timestamp.
+6. Monitor token verification failures and verifier caches.
+7. Retain the old public key in JWKS until old tokens expire and retention permits.
+8. Disable or retire the old private key per policy.
+9. Destroy the old private key when no longer legitimately required.
 
-Với HMAC JWT, cả issuer và verifier đều cần secret. Rotation phải phân phối secret mới an toàn tới mọi verifier, có key ID/version và overlap có thời hạn. Không gửi raw secret trong key rotated event.
+For HMAC JWTs, both issuer and verifiers need the secret. Rotation must distribute the new secret securely to all verifiers with a key ID/version and a bounded overlap window. Never send raw secrets inside key rotated events.
 
-## 19. Phát hiện rotation bất thường
+## 19. Detecting anomalous rotations
 
-Các dấu hiệu đáng điều tra:
+Signals warranting investigation:
 
-- Rotation do user hoặc service account không nằm trong allowlist.
-- Rotation diễn ra ngoài change window mà không có incident.
-- Nhiều key quan trọng bị rotate đồng thời bất thường.
-- Key bị rotate liên tục do scheduler loop hoặc automation bug.
-- Key version mới có algorithm, key size hoặc purpose khác policy.
-- Rotation xảy ra ngay trước hoặc sau một loạt decrypt/export thất bại.
-- Actor tạo version mới rồi thay policy/grant để tự cấp quyền.
-- Event source không xác thực được hoặc request ID không khớp audit log.
-- Event bị mất nhưng current key state cho thấy version đã thay đổi.
-- Rotation event được phát nhưng KMS state không phản ánh version mới.
+- Rotation performed by a user or service account not on the allowlist.
+- Rotation occurring outside change windows without an incident.
+- Multiple critical keys rotated simultaneously in an unusual pattern.
+- Key rotated continuously due to scheduler loops or automation bugs.
+- New key version has an algorithm, key size, or purpose violating policy.
+- Rotation occurring immediately before or after a burst of failed decrypt/export attempts.
+- Actor creates a new version and modifies policy/grants to grant themselves access.
+- Unauthenticated event source or request ID missing from audit logs.
+- Missing event while current key state shows version changed.
+- Rotation event emitted while KMS state does not reflect the new version.
 
-Khi phát hiện, xác minh event bằng audit source gốc và truy vấn trạng thái KMS/HSM. Không chỉ dựa vào message trên event bus. Nếu nghi ngờ actor bị compromise, thu hồi credential và đánh giá các operation khác trong cùng khoảng thời gian.
+When detected, verify events against original audit sources and query KMS/HSM state. Do not trust event bus messages alone. If actor compromise is suspected, revoke credentials and inspect other operations in the same time window.
 
-## 20. Xử lý rotation thất bại
+## 20. Handling failed rotations
 
-Rotation có thể thất bại vì quota, permission, KMS/HSM outage, key state, provider limitation, policy conflict hoặc lỗi automation. Hệ thống cần phát event failure với thông tin đủ điều tra nhưng không lộ dữ liệu nhạy cảm.
+Rotations can fail due to quotas, permissions, KMS/HSM outages, key state, provider limits, policy conflicts, or automation bugs. Systems must emit failure events containing enough detail for investigation without exposing sensitive data.
 
-Một event failure nên ghi:
+A failure event should record:
 
-- Key ID/version hiện tại.
-- Rotation request ID và trigger.
+- Current key ID/version.
+- Rotation request ID and trigger.
 - Actor/automation identity.
-- Thời điểm bắt đầu và kết thúc.
-- Error category/code và retryability.
-- Bước thất bại: create, activate, publish hoặc consumer migration.
-- Trạng thái key sau thất bại.
+- Start and end timestamps.
+- Error category/code and retryability.
+- Failed step: create, activate, publish, or consumer migration.
+- Key state after failure.
 - Incident/change correlation ID.
 
-Không retry mù quáng nếu chưa biết thao tác có idempotent hay không. Nếu version mới đã được tạo nhưng event publication thất bại, retry có thể phát hiện current state và phát lại event tương ứng thay vì tạo thêm key version. Cần tách lỗi rotation operation khỏi lỗi event delivery.
+Do not retry blindly if operation idempotency is unknown. If a new version was already created but event publication failed, retries can inspect current state and republish the corresponding event rather than creating extra key versions. Separate rotation operation errors from event delivery errors.
 
-## 21. Consumer xử lý key rotated event an toàn
+## 21. Consumers handling key rotated events safely
 
-Một consumer nên thực hiện:
+A consumer should execute:
 
-1. Xác thực nguồn event và schema version.
-2. Kiểm tra event ID, event type, key ID và status.
-3. Deduplicate theo event_id.
-4. Kiểm tra event có đúng key mà consumer sở hữu hoặc phụ thuộc không.
-5. Kiểm tra correlation/change/incident reference nếu policy yêu cầu.
-6. Truy vấn current key state khi event trễ, thiếu version hoặc có thứ tự bất thường.
-7. Chỉ thực hiện hành động đã được allowlist, ví dụ refresh public key cache hoặc lên lịch rewrap.
-8. Không tự động export key hoặc thay policy chỉ vì nhận event.
-9. Ghi kết quả xử lý và acknowledge sau khi hoàn tất.
-10. Gửi failure tới retry/dead-letter workflow có giám sát.
+1. Authenticate event source and validate schema version.
+2. Validate event ID, event type, key ID, and status.
+3. Deduplicate by `event_id`.
+4. Verify the event targets a key owned or depended upon by the consumer.
+5. Verify correlation/change/incident references if required by policy.
+6. Query current key state if events are delayed, missing versions, or out of order.
+7. Perform only allowlisted actions, such as refreshing public key caches or scheduling rewrap.
+8. Never automatically export keys or alter policies solely upon receiving an event.
+9. Record processing result and acknowledge upon completion.
+10. Route failures to monitored retry/dead-letter workflows.
 
-Consumer cần idempotency. Nếu cùng event được gửi lại, nó không được tạo key version mới hoặc thực hiện rewrap nhiều lần ngoài dự kiến. Với thao tác dữ liệu, lưu trạng thái xử lý và transaction boundary phù hợp.
+Consumers require idempotency. If the same event is redelivered, it must not generate new key versions or repeat rewraps unexpectedly. For data operations, maintain processing state and appropriate transaction boundaries.
 
-## 22. Retention và bảo vệ audit event
+## 22. Retention and protection of audit events
 
-Retention phụ thuộc loại key, dữ liệu được bảo vệ, yêu cầu điều tra và quy định của tổ chức. Audit event có thể cần giữ lâu hơn thời gian một version key còn active vì nó là bằng chứng lịch sử.
+Retention depends on key type, protected data, investigative requirements, and organizational regulations. Audit events may need to be kept longer than a key version stays active because they serve as historical evidence.
 
-Nguyên tắc:
+Principles:
 
-- Xác định retention theo classification và compliance requirement.
-- Lưu raw source event và normalized event có thể liên kết với nhau.
-- Bảo vệ event bằng encryption at rest và access control.
-- Tách quyền xem audit khỏi quyền sử dụng key.
-- Có cơ chế legal hold hoặc preservation khi đang điều tra.
-- Kiểm tra backup, replica và retention policy của SIEM/log archive.
-- Hủy log theo policy sau khi hết thời hạn, trừ khi có yêu cầu giữ lại.
+- Define retention based on classification and compliance requirements.
+- Store linkable raw source events and normalized events.
+- Protect events with encryption at rest and access controls.
+- Separate audit viewing permissions from key usage permissions.
+- Maintain legal hold or preservation mechanisms during investigations.
+- Verify backups, replicas, and retention policies of SIEM/log archives.
+- Purge logs per policy upon expiration unless retention holds apply.
 
-Không lưu key material trong audit log với lý do cần điều tra sau này. Metadata và request reference là đủ cho phần lớn hoạt động kiểm toán; nếu cần forensic evidence bổ sung, dùng quy trình custody riêng.
+Do not store key material in audit logs under the rationale of future investigation. Metadata and request references suffice for most auditing; if additional forensic evidence is required, use dedicated custody procedures.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-- **Coi rotation scheduled là rotation completed:** chưa có bằng chứng version mới đã active.
-- **Phát event thành công khi chỉ nhận request:** tạo trạng thái sai cho consumer.
-- **Không phân biệt logical key ID và key version:** khó biết version nào đã thay đổi.
-- **Cho rằng rotation đồng nghĩa re-encryption:** có thể dữ liệu cũ vẫn phụ thuộc key version cũ.
-- **Destroy key cũ ngay sau rotation:** có thể làm mất khả năng giải mã hoặc xác minh lịch sử.
-- **Không có event ID hoặc idempotency:** duplicate message gây thao tác lặp.
-- **Tin thứ tự event bus:** event đến trễ có thể làm state bị lùi.
-- **Không liên kết change/incident:** không xác định được rotation có được phê duyệt.
-- **Ghi raw key hoặc secret vào event:** biến audit pipeline thành nơi rò rỉ key.
-- **Chỉ theo dõi KMS, bỏ qua consumer:** rotation hoàn tất nhưng ứng dụng chưa cập nhật.
-- **Không giám sát rotation thất bại:** key có thể quá hạn mà không ai nhận biết.
-- **Không phát hiện event bị mất:** current state thay đổi nhưng audit pipeline không có bằng chứng.
-- **Tự động hành động theo event không xác thực:** attacker có thể kích hoạt workflow giả mạo.
-- **Dùng một schema không version:** thay đổi event source làm consumer parse sai.
+- **Treating rotation scheduled as rotation completed:** lacks evidence that the new version is active.
+- **Emitting success upon request receipt:** creates false state for consumers.
+- **Not separating logical key ID and key version:** makes it hard to identify which version changed.
+- **Assuming rotation means re-encryption:** older data may still depend on older key versions.
+- **Destroying old keys immediately after rotation:** can lose the ability to decrypt or verify history.
+- **Missing event ID or idempotency:** duplicate messages cause repeated operations.
+- **Trusting event bus ordering:** delayed events can regress state.
+- **Not linking changes/incidents:** cannot verify whether rotation was approved.
+- **Logging raw keys or secrets in events:** turns the audit pipeline into a key leak.
+- **Monitoring only KMS while ignoring consumers:** rotation finishes at KMS while applications fail to update.
+- **Not monitoring failed rotations:** keys become overdue unnoticed.
+- **Not detecting lost events:** current state changes without audit trail evidence.
+- **Acting automatically on unauthenticated events:** attackers can trigger forged workflows.
+- **Using an unversioned schema:** source changes break consumer parsing.
 
-## 24. Checklist triển khai key rotated event
+## 24. Key rotated event implementation checklist
 
-- [ ] Đã định nghĩa chính xác semantics của key.rotated.
-- [ ] Phân biệt scheduled, requested, started, created, activated, failed và destroyed.
-- [ ] Event có event ID, event type, schema version và timestamp UTC.
-- [ ] Có actor, source, request ID và correlation/change/incident reference.
-- [ ] Có key ID và version cũ/mới nếu nguồn cung cấp.
-- [ ] Có trigger, status, effective time, purpose và environment/region.
-- [ ] Không chứa raw key material, secret, password hoặc plaintext.
-- [ ] Event source được xác thực; raw audit evidence được bảo toàn.
-- [ ] Event pipeline có encryption, access control và tamper protection.
-- [ ] Consumer xử lý duplicate, delay, out-of-order và retry idempotently.
-- [ ] Monitoring theo dõi rotation thành công, thất bại, quá hạn và consumer adoption.
-- [ ] Alert có severity, owner và runbook cụ thể.
-- [ ] Rotation event được liên kết với key inventory, change và incident.
-- [ ] Có kiểm thử consumer và xác minh key operation sau cutover.
-- [ ] Key version cũ chỉ bị retire/destroy sau khi kiểm tra dependency và retention.
-- [ ] Audit event có retention và quyền truy cập phù hợp.
+- [ ] Clearly defined semantics for `key.rotated`.
+- [ ] Distinguished scheduled, requested, started, created, activated, failed, and destroyed.
+- [ ] Events include event ID, event type, schema version, and UTC timestamps.
+- [ ] Included actor, source, request ID, and correlation/change/incident references.
+- [ ] Included key ID and old/new versions where provided by source.
+- [ ] Included trigger, status, effective time, purpose, and environment/region.
+- [ ] Excluded raw key material, secrets, passwords, or plaintext.
+- [ ] Event sources authenticated; raw audit evidence preserved.
+- [ ] Event pipeline has encryption, access control, and tamper protection.
+- [ ] Consumers handle duplicates, delays, out-of-order events, and retries idempotently.
+- [ ] Monitoring tracks successful, failed, overdue rotations, and consumer adoption.
+- [ ] Alerts specify severity, owner, and runbooks.
+- [ ] Rotation events correlated with key inventory, changes, and incidents.
+- [ ] Consumer tests and post-cutover key operation verification exist.
+- [ ] Old key versions are retired/destroyed only after dependency and retention checks.
+- [ ] Audit events have appropriate retention and access permissions.
 
-Key rotated event là bằng chứng quan trọng trong quá trình quản lý vòng đời khóa. Event cần phân biệt rõ yêu cầu, tiến trình và kết quả rotation; định danh key/version, actor, trigger và thời điểm; đồng thời được bảo vệ khỏi giả mạo, mất hoặc xử lý lặp. Monitoring phải theo dõi cả trạng thái KMS/HSM lẫn việc consumer chuyển sang version mới. Khi event được liên kết với inventory, change, incident và audit trail, tổ chức có thể chứng minh rotation diễn ra đúng policy, phát hiện bất thường và giữ an toàn cho dữ liệu còn phụ thuộc vào key version cũ.
+The key rotated event is critical evidence in key lifecycle management. Events must clearly distinguish requests, progress, and rotation outcomes; identify keys/versions, actors, triggers, and timestamps; and be protected against spoofing, loss, or duplicate processing. Monitoring must cover both KMS/HSM state and consumer adoption of the new version. When events are correlated with inventory, changes, incidents, and audit trails, organizations can prove policy-compliant rotations, detect anomalies, and safeguard data that still relies on older key versions.

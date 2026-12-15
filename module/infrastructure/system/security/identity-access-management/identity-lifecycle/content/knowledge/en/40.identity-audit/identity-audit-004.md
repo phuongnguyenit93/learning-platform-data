@@ -1,204 +1,204 @@
-# Account inventory evidence trong Identity audit và quản lý vòng đời IAM
+# Account Inventory Evidence in Identity Audits and IAM Lifecycle Management
 
-**Account inventory evidence** (*bằng chứng kiểm kê tài khoản*) là tập dữ liệu, dấu vết thu thập và kết quả đối chiếu được dùng để **chứng minh tổ chức biết những tài khoản nào đang tồn tại, chúng thuộc về ai hoặc workload nào, có quyền gì, do đâu được cấp, đang ở trạng thái nào và liệu quy trình quản lý vòng đời có hoạt động đúng không**. Đây không chỉ là một bảng danh sách account xuất từ hệ thống; bằng chứng phải đủ **đầy đủ, chính xác, cập nhật, có thể truy nguyên và kiểm chứng độc lập**.
+**Account inventory evidence** is the dataset, collection trail, and reconciliation results used to **prove that an organization knows which accounts exist, which person or workload they belong to, what access they hold, how they were granted, what state they are in, and whether lifecycle processes operate properly**. This is not merely an account list exported from a system; evidence must be sufficiently **complete, accurate, up to date, traceable, and independently verifiable**.
 
-Ví dụ, HRIS ghi nhân viên Lan đã nghỉ việc vào ngày T0, IdP báo account `lan@example.test` đã disabled và IAM xuất báo cáo “Leaver completed”. Tuy nhiên, ERP vẫn có account cục bộ và quyền `invoice.approve` hoạt động bằng một session cũ. **Báo cáo từ IdP đơn lẻ không đủ chứng minh mọi account và quyền liên quan đã bị thu hồi.** Account inventory evidence đáng tin phải kết hợp inventory từ ERP, danh tính HR/IAM, account correlation, provisioning record và kết quả authorization tại đích.
+For example, HRIS records that employee Lan terminated on day T0, IdP reports account `lan@example.test` is disabled, and IAM outputs a "Leaver completed" report. However, the ERP still holds a local account and `invoice.approve` works via an old session. **An IdP report alone cannot prove all related accounts and permissions were revoked.** Reliable account inventory evidence must combine ERP inventory, HR/IAM identities, account correlation, provisioning records, and target authorization results.
 
-Trong module **Identity and Access Management (IAM)** theo mô hình **Joiner–Mover–Leaver (JML)**, chủ đề này thuộc **Identity audit**. Nó kết nối các nguồn **IdP, SSO, SCIM, directory, RBAC/ABAC, service/machine identity, access review, account reconciliation và audit log** để phát hiện tài khoản vô chủ, quyền không còn nhu cầu và quyền truy cập tồn dư. **Bằng chứng kiểm kê là nền tảng để kiểm toán đánh giá kiểm soát; bản thân inventory không thay thế biện pháp cấp hoặc thu hồi quyền.**
+Within the **Identity and Access Management (IAM)** module following the **Joiner–Mover–Leaver (JML)** model, this topic belongs to **Identity audit**. It connects **IdP, SSO, SCIM, directories, RBAC/ABAC, service/machine identities, access reviews, account reconciliation, and audit logs** to detect ownerless accounts, unneeded access, and residual access. **Inventory evidence is the foundation for audits to evaluate controls; inventory itself does not replace mechanisms for granting or revoking access.**
 
-## 1. Phân biệt account inventory và inventory evidence
+## 1. Distinguishing Account Inventory and Inventory Evidence
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Account inventory** | Có account nào ở các hệ thống trong phạm vi? | Danh sách user/account của ERP và IdP |
-| **Identity inventory** | Có những chủ thể người hoặc phi con người nào? | Human identity, partner identity, workload identity |
-| **Entitlement inventory** | Account hoặc principal sở hữu quyền nào? | Role, group, ACL, OAuth scope, cloud policy |
-| **Account correlation** | Account đích thuộc identity/workload nào? | ERP account liên kết employee ID |
-| **Inventory evidence** | Có thể chứng minh dữ liệu kiểm kê đầy đủ và đáng tin thế nào? | Export có timestamp, nguồn, hash, đối chiếu |
-| **Reconciliation evidence** | Desired state khác observed state ra sao, xử lý chưa? | Account thừa, quyền thừa, kết quả remediation |
-| **Access review evidence** | Ai xác nhận account/quyền còn cần và căn cứ gì? | Quyết định Keep/Revoke, reviewer, ngày |
-| **Enforcement evidence** | Tài nguyên đã thực sự cho phép/từ chối? | Authorization log, negative API test |
+| **Account inventory** | Which accounts exist across in-scope systems? | User/account lists from ERP and IdP |
+| **Identity inventory** | Which human or non-human subjects exist? | Human identities, partner identities, workload identities |
+| **Entitlement inventory** | Which permissions does an account or principal hold? | Roles, groups, ACLs, OAuth scopes, cloud policies |
+| **Account correlation** | Which identity/workload does a target account belong to? | ERP account linked to employee ID |
+| **Inventory evidence** | How can we prove inventory data is complete and trustworthy? | Timestamped export, source, hash, reconciliation |
+| **Reconciliation evidence** | How does desired state differ from observed state, and is it resolved? | Excess accounts, excess access, remediation results |
+| **Access review evidence** | Who confirmed an account/access is still needed and on what basis? | Keep/Revoke decision, reviewer, date |
+| **Enforcement evidence** | Did the resource actually allow/deny? | Authorization logs, negative API tests |
 
-**Danh sách account** chỉ là một phần của bằng chứng. Kiểm toán cần biết **phạm vi hệ thống, cách lấy danh sách, thời điểm chụp, tính toàn vẹn, chất lượng liên kết và giới hạn của dữ liệu**.
+**An account list** is only one part of the evidence. Audits need to know **system scope, extraction method, capture time, integrity, linkage quality, and data limitations**.
 
-## 2. Mục tiêu kiểm soát đối với account inventory evidence
+## 2. Control Objectives for Account Inventory Evidence
 
-Một bộ bằng chứng tốt cần hỗ trợ ít nhất sáu mục tiêu:
+A solid evidence set should support at least six objectives:
 
-1. **Completeness (đầy đủ):** tất cả hệ thống và loại account thuộc phạm vi đã được đưa vào, kể cả account cục bộ, đặc quyền và phi con người.
-2. **Accuracy (chính xác):** identity, account ID, trạng thái, quyền và owner phản ánh đúng dữ liệu ở hệ thống nguồn/đích.
-3. **Timeliness (kịp thời):** dữ liệu đủ mới so với thời điểm kiểm toán và SLA vòng đời.
-4. **Traceability (truy vết):** có nguồn, timestamp, phương pháp thu thập, người/công cụ thực hiện và đường liên kết giữa các sự kiện.
-5. **Integrity (toàn vẹn):** dữ liệu không bị sửa âm thầm sau khi trích xuất; có kiểm soát lưu trữ và thay đổi.
-6. **Remediability (xử lý được):** các sai lệch có owner, trạng thái, hạn khắc phục và bằng chứng readback.
+1. **Completeness:** all in-scope systems and account types are included, including local, privileged, and non-human accounts.
+2. **Accuracy:** identities, account IDs, statuses, permissions, and owners accurately reflect source/target system data.
+3. **Timeliness:** data is fresh enough relative to audit time and lifecycle SLAs.
+4. **Traceability:** includes source, timestamp, collection method, executing person/tool, and cross-event links.
+5. **Integrity:** data is not silently altered post-extraction; storage and change controls exist.
+6. **Remediability:** discrepancies have owners, statuses, remediation deadlines, and readback evidence.
 
-Một bảng có đủ 10.000 account nhưng không rõ **có bao nhiêu ứng dụng chưa trích xuất được** có thể kém giá trị hơn bảng ít dòng hơn nhưng bao phủ phạm vi xác định, có bằng chứng và ghi rõ phần thiếu.
+A table with 10,000 accounts that omits **how many applications failed to extract** may be worth less than a smaller table covering a defined scope with provenance and clearly documented gaps.
 
-## 3. Kiểm kê những loại account nào?
+## 3. Which Account Types Should Be Inventoried?
 
-Không chỉ có account nhân viên tương tác:
+Not just interactive employee accounts:
 
-| Nhóm account | Nguồn thường gặp | Rủi ro khi bỏ sót |
+| Account Group | Common Sources | Risk If Missed |
 | --- | --- | --- |
-| **Human employee** | HRIS, IdP, AD, SaaS, ERP | Leaver còn quyền ứng dụng |
-| **Contractor/temporary** | HR/contractor register, IdP | Quyền vượt thời hạn hợp đồng |
-| **Partner/B2B** | Partner register, federation, ứng dụng | Tài khoản đối tác không còn sponsor |
-| **Privileged/admin** | PAM, cloud IAM, directory, local OS | Đặc quyền tồn dư hoặc không có owner |
-| **Service account** | AD, database, SaaS, cloud IAM | Key/role sống lâu dù job đã ngừng |
-| **Machine/workload** | CI/CD, Kubernetes, cloud, PKI | Federation trust/secret không quản trị |
-| **API/OAuth client** | Authorization server, API gateway | Token có thể tiếp tục được cấp |
-| **Shared/legacy** | Database, hệ thống cũ | Khó quy trách nhiệm, dùng chung credential |
-| **Break-glass** | Tenant recovery, local admin, vault | Cần duy trì phục hồi nhưng bảo vệ chặt |
-| **Orphan/unmatched** | Mọi ứng dụng đích | Không có identity/owner để chứng nhận |
+| **Human employee** | HRIS, IdP, AD, SaaS, ERP | Leaver retains application access |
+| **Contractor/temporary** | HR/contractor register, IdP | Access outlasts contract end date |
+| **Partner/B2B** | Partner register, federation, apps | Partner account lacks active sponsor |
+| **Privileged/admin** | PAM, cloud IAM, directory, local OS | Residual privileges or unowned admin |
+| **Service account** | AD, databases, SaaS, cloud IAM | Keys/roles live long after job stops |
+| **Machine/workload** | CI/CD, Kubernetes, cloud, PKI | Unmanaged federation trust/secrets |
+| **API/OAuth client** | Authorization server, API gateway | Tokens can continue being issued |
+| **Shared/legacy** | Databases, legacy systems | Hard accountability, shared credentials |
+| **Break-glass** | Tenant recovery, local admin, vault | Must maintain for recovery yet protect tightly |
+| **Orphan/unmatched** | Any target application | Lacks identity/owner for certification |
 
-**Account ít dùng không mặc nhiên không cần.** Break-glass, tác vụ theo quý và job phục hồi có thể ít hoạt động; evidence phải kết hợp owner, mục đích và lịch vận hành thay vì chỉ dựa `lastLogin`.
+**Infrequently used accounts are not automatically unneeded.** Break-glass accounts, quarterly tasks, and recovery jobs may rarely run; evidence must combine owner, purpose, and operational schedule rather than relying solely on `lastLogin`.
 
-## 4. Các nguồn dữ liệu cần đối chiếu
+## 4. Data Sources to Reconcile
 
-Bằng chứng inventory thường được tạo từ nhiều hệ thống:
+Inventory evidence is typically built from multiple systems:
 
-| Nguồn | Dữ liệu liên quan | Giới hạn cần nêu |
+| Source | Relevant Data | Limitations to State |
 | --- | --- | --- |
-| **HRIS** | Employee ID, trạng thái, ngày JML, manager | Không chứa mọi account kỹ thuật |
-| **IdP / Directory** | User, group, disable state, đăng nhập | Không chứa mọi SaaS-local account |
-| **SCIM/connector** | Provision/update/deprovision events | Thành công connector không bảo đảm quyền runtime |
-| **Ứng dụng SaaS/ERP** | Account, role, status, local grant | Có thể có quyền ngoài IAM |
-| **Cloud IAM/PAM** | Principal, privileged role, eligibility | Tài khoản không tương tác cần owner riêng |
-| **Database/OS** | Technical users, local admin, grants | Thường không đồng bộ HR |
-| **OAuth authorization server** | Client, credentials, grants | Không tự chứng minh resource server deny |
-| **PKI/secrets manager** | Certificate/key metadata, custody | Không nên xuất secret thô |
-| **Workload/CMDB register** | Service, owner, environment, dependencies | Có thể lỗi thời nếu không đối chiếu runtime |
-| **Resource server/audit** | Permit/Deny và hoạt động thực tế | Log thiếu không có nghĩa không có account |
+| **HRIS** | Employee ID, status, JML dates, manager | Does not contain all technical accounts |
+| **IdP / Directory** | Users, groups, disable state, sign-ins | Does not contain all SaaS-local accounts |
+| **SCIM/connector** | Provision/update/deprovision events | Connector success does not guarantee runtime access |
+| **SaaS/ERP apps** | Accounts, roles, statuses, local grants | May hold access outside IAM |
+| **Cloud IAM/PAM** | Principals, privileged roles, eligibility | Non-interactive accounts need separate owners |
+| **Database/OS** | Technical users, local admins, grants | Often not synced with HR |
+| **OAuth authorization server** | Clients, credentials, grants | Does not automatically prove resource server deny |
+| **PKI/secrets manager** | Certificate/key metadata, custody | Must not export raw secrets |
+| **Workload/CMDB register** | Services, owners, environments, dependencies | May be outdated if not reconciled against runtime |
+| **Resource server/audit** | Permit/Deny and actual activity | Missing logs do not mean no accounts exist |
 
-**Không lấy IdP làm nguồn đầy đủ duy nhất nếu ứng dụng cho phép local login hoặc role gán trực tiếp.** Tương tự, dữ liệu SCIM chỉ bao phủ những đối tượng/thuộc tính mà target và connector thật sự hỗ trợ.
+**Do not treat the IdP as the sole complete source if applications allow local logins or directly assigned roles.** Similarly, SCIM data covers only objects/attributes actually supported by the target and connector.
 
-## 5. Một bộ hồ sơ evidence mẫu
+## 5. A Sample Evidence Record
 
-Một account inventory record có thể gồm:
+An account inventory record may include:
 
-| Trường | Ví dụ minh họa | Ý nghĩa kiểm toán |
+| Field | Illustrative Example | Audit Significance |
 | --- | --- | --- |
-| `inventoryRecordId` | `inv-erp-0021` | Khóa chuẩn hóa nội bộ |
-| `sourceSystemId` | `erp-prod-a` | Nguồn quan sát |
-| `sourceAccountId` | `erp-user-993` | ID account tại đích |
-| `identityId` | `human-128` | Identity được correlation |
-| `accountType` | `employee` | Nhóm account |
-| `ownerId` | `EMP-447` | Người/nhóm chịu trách nhiệm |
-| `status` | `disabled` | Trạng thái do nguồn báo |
-| `entitlementRefs` | `invoice.read` | Quyền được quan sát |
-| `tenantId` | `tenant-a` | Ranh giới hệ thống |
-| `environment` | `production` | Phạm vi vận hành |
-| `observedAt` | `2026-11-23T02:00:00Z` | Thời điểm thu thập |
-| `extractionRunId` | `extract-20261123-01` | Liên kết lần xuất |
-| `correlationStatus` | `matched` | Chất lượng liên kết |
-| `lifecycleStatus` | `leaver` | Trạng thái quan hệ từ HR |
-| `reviewStatus` | `pending-remediation` | Trạng thái kiểm soát |
-| `evidenceReference` | `evidence://run/...` | Vị trí lưu kiểm toán |
+| `inventoryRecordId` | `inv-erp-0021` | Internal normalized key |
+| `sourceSystemId` | `erp-prod-a` | Observed source |
+| `sourceAccountId` | `erp-user-993` | Account ID at target |
+| `identityId` | `human-128` | Correlated identity |
+| `accountType` | `employee` | Account category |
+| `ownerId` | `EMP-447` | Accountable person/group |
+| `status` | `disabled` | Status reported by source |
+| `entitlementRefs` | `invoice.read` | Observed permission |
+| `tenantId` | `tenant-a` | System boundary |
+| `environment` | `production` | Operational scope |
+| `observedAt` | `2026-11-23T02:00:00Z` | Collection timestamp |
+| `extractionRunId` | `extract-20261123-01` | Link to export run |
+| `correlationStatus` | `matched` | Linkage quality |
+| `lifecycleStatus` | `leaver` | Relationship status from HR |
+| `reviewStatus` | `pending-remediation` | Control status |
+| `evidenceReference` | `evidence://run/...` | Audit storage location |
 
-Đây là **schema minh họa**, không phải mẫu chuẩn SCIM hoặc yêu cầu của một bộ tiêu chuẩn kiểm toán cụ thể. Cần phân biệt `status` quan sát từ hệ thống đích và `lifecycleStatus` từ nguồn nhân sự.
+This is an **illustrative schema**, not a standard SCIM template or requirement of a specific audit standard. Distinguish `status` observed from the target system from `lifecycleStatus` from the HR source.
 
-**Không sử dụng email hoặc tên hiển thị làm khóa duy nhất**: tài khoản có thể được đổi tên hoặc tái sử dụng. Khóa ổn định và hệ thống nguồn là điều kiện cần để chứng minh correlation.
+**Do not use email or display name as a unique key**: accounts can be renamed or reused. Stable keys and source systems are prerequisites to proving correlation.
 
-## 6. Bằng chứng về quá trình trích xuất
+## 6. Evidence of the Extraction Process
 
-Ngoài nội dung danh sách, mỗi lần export cần metadata **provenance**:
+Beyond list contents, every export needs **provenance** metadata:
 
-- **Scope:** ứng dụng/tenant/region/environment, loại account, filter và account bị loại trừ.
-- **Method:** API, SCIM, database export, connector hay report quản trị.
-- **Run ID và thời gian:** bắt đầu/kết thúc, timezone, observed snapshot.
-- **Source version:** phiên bản API/schema, cursor/pagination và policy áp dụng.
-- **Executor:** service identity của công cụ hoặc người được phép chạy.
-- **Completeness check:** tổng bản ghi, số trang, lỗi, timeout, retry, giới hạn phân trang.
-- **Integrity:** checksum/hash của artifact, quyền sửa và nơi lưu.
-- **Data freshness:** lần đồng bộ cuối, timestamp tại nguồn và khoảng trễ.
-- **Exceptions:** nguồn inaccessible, account type chưa thu được, hạn xử lý.
-- **Reconciliation link:** run ID liên kết dữ liệu nguồn và kết quả so sánh.
+- **Scope:** app/tenant/region/environment, account types, filters, and excluded accounts.
+- **Method:** API, SCIM, database export, connector, or administrative report.
+- **Run ID and times:** start/end, timezone, observed snapshot.
+- **Source version:** API/schema version, cursor/pagination, and applied policy.
+- **Executor:** tool's service identity or authorized operator.
+- **Completeness check:** total records, page count, errors, timeouts, retries, pagination limits.
+- **Integrity:** artifact checksum/hash, edit permissions, and storage location.
+- **Data freshness:** last sync time, source timestamp, and lag.
+- **Exceptions:** inaccessible sources, uncollected account types, resolution deadlines.
+- **Reconciliation link:** run ID linking source data and comparison results.
 
-**HTTP 200 của trang đầu không chứng minh export đầy đủ** nếu API có pagination. Khi nguồn hỗ trợ cursor, phải đi hết trang theo cơ chế chuẩn và đối chiếu record count, lỗi và giới hạn API.
+**HTTP 200 on the first page does not prove a complete export** if the API is paginated. When a source supports cursors, traverse all pages properly and verify record counts, errors, and API limits.
 
-## 7. Luồng thu thập và chứng nhận evidence
+## 7. Collection and Certification Flow for Evidence
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa phạm vi audit và control objective] --> B[Inventory nguồn và account types]
-    B --> C[Đọc dữ liệu đích có provenance]
-    C --> D[Kiểm count, pagination, lỗi và freshness]
-    D --> E[Chuẩn hóa ID, type, status và entitlement]
-    E --> F[Correlate với HR, workload, partner registry]
-    F --> G[So desired vs observed]
-    G --> H{Sai lệch hoặc thiếu bằng chứng?}
-    H -->|Có| I[Exception / owner / risk / SLA]
-    H -->|Không| J[Attestation và control test]
-    I --> K[Remediation và readback]
+    A[Define audit scope and control objectives] --> B[Inventory sources and account types]
+    B --> C[Read target data with provenance]
+    C --> D[Verify counts, pagination, errors, and freshness]
+    D --> E[Normalize IDs, types, statuses, and entitlements]
+    E --> F[Correlate with HR, workload, partner registries]
+    F --> G[Compare desired vs. observed]
+    G --> H{Discrepancies or missing evidence?}
+    H -->|Yes| I[Exception / owner / risk / SLA]
+    H -->|No| J[Attestation and control tests]
+    I --> K[Remediation and readback]
     K --> J
-    J --> L[Kho evidence được bảo vệ]
-    L --> M[Audit report và review kỳ tiếp]
+    J --> L[Protected evidence repository]
+    L --> M[Audit report and next-period review]
 ```
 
-**Thu thập, chuẩn hóa, đối soát và kết luận kiểm toán là các bước khác nhau.** Không ghi “Account Inventory Verified” chỉ vì đã tạo file CSV mà chưa xử lý account orphan, hệ thống trích xuất thiếu hoặc dữ liệu sai thời điểm.
+**Collection, normalization, reconciliation, and audit conclusion are distinct steps.** Do not record "Account Inventory Verified" solely because a CSV was generated without handling orphan accounts, missing source extractions, or stale timestamps.
 
-## 8. Completeness: chứng minh không bỏ sót account
+## 8. Completeness: Proving No Accounts Were Missed
 
-Kiểm toán phải biết **tập nguồn có thẩm quyền nằm trong phạm vi**. Một cách tiếp cận:
+Audits must know the **in-scope set of authoritative sources**. One approach:
 
-1. Lấy danh mục ứng dụng từ CMDB, SaaS register, cloud accounts, directory và workload inventory.
-2. Đối chiếu các nguồn với scope đã được phê duyệt.
-3. Liệt kê mọi account type: employee, partner, admin, local, service, device, API client.
-4. Thu thập trực tiếp từ các hệ thống đích, không chỉ từ provisioning logs.
-5. Kiểm tra pagination, rate limiting, filter mặc định và account bị ẩn/archived.
-6. Đối chiếu tổng số account với native dashboard/report độc lập khi khả thi.
-7. Đánh dấu nguồn không khả dụng và lý do loại trừ với owner.
-8. Kiểm tra những tài khoản có quyền **đăng nhập cục bộ** nằm ngoài SSO.
-9. Kiểm tra privileged identities và account phục hồi riêng.
-10. Ghi lại coverage tại **thời điểm snapshot**, không tái định nghĩa scope sau khi thấy kết quả.
+1. Obtain the application catalog from CMDB, SaaS register, cloud accounts, directories, and workload inventories.
+2. Reconcile sources against the approved scope.
+3. Enumerate all account types: employee, partner, admin, local, service, device, API client.
+4. Collect directly from target systems, not just provisioning logs.
+5. Check pagination, rate limiting, default filters, and hidden/archived accounts.
+6. Reconcile total account counts against independent native dashboards/reports when feasible.
+7. Flag unavailable sources and exclusion reasons with owners.
+8. Inspect accounts capable of **local login** outside SSO.
+9. Inspect privileged identities and recovery accounts separately.
+10. Record coverage at **snapshot time**, without redefining scope after seeing results.
 
-Một ví dụ thiếu coverage: chỉ truy vấn `active=true` có thể bỏ qua các account disabled cần kiểm tra liệu role, token hoặc local credential còn hiệu lực. **Inventory kiểm toán thường cần cả active lẫn disabled/suspended/retired records**, theo khả năng và chính sách lưu giữ.
+An example coverage gap: querying only `active=true` may miss disabled accounts that still need checking for active roles, tokens, or local credentials. **Audit inventories typically require both active and disabled/suspended/retired records**, per capability and retention policies.
 
-## 9. Accuracy: correlation và quyền hiệu lực
+## 9. Accuracy: Correlation and Effective Permissions
 
-Để bằng chứng chính xác, cần xác nhận:
+For accurate evidence, confirm:
 
-- Account ID thuộc đúng issuer, tenant và environment.
-- Identity ID tương ứng với đúng người hoặc workload.
-- Quan hệ employee/contractor/partner còn hợp lệ.
-- Account phụ/privileged được liên kết với chủ thể chịu trách nhiệm.
-- Group, role và ACL phản ánh đúng quyền tại đích.
-- Nested groups, role hierarchy và inherited policies được xét.
-- Service principal có owner, mục đích và credential reference.
-- Không ghép sai hai account chỉ vì tên hoặc email tương tự.
-- Event JML đã có hiệu lực không bị ghi đè bởi snapshot cũ.
-- Account không correlate được được đưa vào danh sách exception, không tự loại khỏi báo cáo.
+- Account ID belongs to the right issuer, tenant, and environment.
+- Identity ID corresponds to the right person or workload.
+- Employee/contractor/partner relationship remains valid.
+- Secondary/privileged accounts are linked to the accountable subject.
+- Groups, roles, and ACLs reflect exact permissions at the target.
+- Nested groups, role hierarchies, and inherited policies are evaluated.
+- Service principals have owners, purposes, and credential references.
+- Two accounts are not mis-linked merely due to similar names or emails.
+- Effective JML events are not overwritten by stale snapshots.
+- Uncorrelatable accounts are placed on an exception list, not silently dropped from reports.
 
-**Effective permission không luôn là danh sách role tĩnh.** Với ABAC/PBAC, cần xem thuộc tính resource, tenant, environment và thời điểm request; inventory có thể lưu policy reference và kết quả test đại diện thay vì giả định mọi điều kiện runtime luôn đúng.
+**Effective permission is not always a static role list.** With ABAC/PBAC, consider resource, tenant, environment, and request-time attributes; inventories may store policy references and representative test results rather than assuming all runtime conditions are always right.
 
-## 10. Snapshot, thời gian và eventual consistency
+## 10. Snapshots, Timing, and Eventual Consistency
 
-Dữ liệu giữa các hệ thống có thể không được chụp cùng thời điểm:
+Data across systems may not be captured at the exact same moment:
 
 ```text
-T0 HR ghi Mover
-T1 IdP cập nhật group
-T2 Connector xử lý ứng dụng
-T3 ERP role thay đổi
-T4 Audit trích xuất account list
-T5 Reviewer xem báo cáo
+T0 HR records Mover
+T1 IdP updates group
+T2 Connector processes app
+T3 ERP role changes
+T4 Audit extracts account list
+T5 Reviewer views report
 ```
 
-Nếu export IdP tại T1 và ERP tại T2, một sai lệch có thể là **propagation đang diễn ra**, không nhất thiết là failure vĩnh viễn. Nhưng với entitlement nhạy cảm, cần kiểm tra **SLA** chứ không bỏ qua quyền còn tồn.
+If IdP is exported at T1 and ERP at T2, a discrepancy might be **in-flight propagation**, not necessarily a permanent failure. Yet for sensitive entitlements, check **SLA** rather than ignoring lingering access.
 
-Một evidence package cần ghi:
-- Snapshot time từng hệ thống, không chỉ “ngày báo cáo”.
-- Độ trễ đồng bộ dự kiến và thực tế.
-- Thời điểm JML có hiệu lực.
-- Lần đọc lại sau khoảng propagation.
-- Dữ liệu đã bị thay đổi trong khi export hay chưa.
-- Quy tắc xử lý event đến trễ hoặc sai thứ tự.
+An evidence package must record:
+- Snapshot time per system, not just "report date".
+- Expected and actual sync lag.
+- JML effective timestamp.
+- Re-read timestamp after the propagation window.
+- Whether data changed mid-export.
+- Rules handling late or out-of-order events.
 
-**Snapshot dùng cho audit phải giữ tính bất biến về mặt bằng chứng**, trong khi remediation cần tham chiếu trạng thái hiện hành trước khi viết thay đổi. Tránh dùng quyết định từ snapshot cũ để cấp lại role đã bị gỡ bởi Mover/Leaver.
+**Audit snapshots must maintain evidentiary immutability**, while remediation should reference current state before writing changes. Avoid using decisions from old snapshots to re-grant roles already removed by Mover/Leaver.
 
-## 11. Desired state và observed state
+## 11. Desired State and Observed State
 
-**Desired state** là account/quyền được phép tồn tại theo HRIS, hợp đồng, workload registry, approval và policy; **observed state** là account/quyền thấy ở hệ thống đích.
+**Desired state** is the accounts/permissions permitted to exist per HRIS, contracts, workload registry, approvals, and policies; **observed state** is the accounts/permissions seen in target systems.
 
 ```text
 desired_accounts = approved_active_identities + approved_workloads
@@ -213,159 +213,159 @@ observed_access = effective_target_permissions(current_context)
 excess_access = observed_access - desired_access
 ```
 
-Đây là **mô hình logic**, không phải thuật toán đủ cho mọi hệ thống vì còn ngoại lệ, account tạm, ABAC, quyền kế thừa và trạng thái chuyển tiếp.
+This is a **logical model**, not a complete algorithm for every system since exceptions, temporary accounts, ABAC, inherited permissions, and transitional states exist.
 
-| Sai lệch | Ví dụ | Bằng chứng xử lý |
+| Discrepancy | Example | Handling Evidence |
 | --- | --- | --- |
-| **Unexpected account** | ERP user không có HR/partner/workload liên kết | Owner investigation và quyết định |
-| **Missing account** | Joiner được duyệt nhưng chưa provision | Connector retry và readback |
-| **Excess entitlement** | Người Mover còn Finance role | Revoke và negative authorization test |
-| **Stale account** | Account Leaver vẫn active | Disable/deprovision evidence |
-| **Orphan service identity** | Service principal không owner | Ownership transfer/retire |
-| **Direct grant drift** | Role cấp trực tiếp ngoài IAM | Resource owner review và cleanup |
-| **Credential residue** | Key cũ còn active sau service retirement | Revoke issuer và deny test |
-| **Re-provision drift** | IaC tự cấp lại quyền đã gỡ | Sửa desired config và kiểm tra tiếp |
+| **Unexpected account** | ERP user without linked HR/partner/workload | Owner investigation and decision |
+| **Missing account** | Approved Joiner not yet provisioned | Connector retry and readback |
+| **Excess entitlement** | Mover still holds Finance role | Revoke and negative authorization test |
+| **Stale account** | Leaver account still active | Disable/deprovision evidence |
+| **Orphan service identity** | Ownerless service principal | Ownership transfer/retire |
+| **Direct grant drift** | Role granted directly outside IAM | Resource owner review and cleanup |
+| **Credential residue** | Old key still active post service retirement | Revoke at issuer and deny test |
+| **Re-provision drift** | IaC automatically re-grants removed access | Fix desired config and follow up |
 
-**Connector báo thành công không phải bằng chứng quyền runtime đã hết hiệu lực.** Với rủi ro cao, cần kiểm tra authorization ở tài nguyên.
+**Connector reporting success is not evidence that runtime access expired.** For high risk, verify authorization at the resource.
 
-## 12. Account inventory evidence trong Joiner
+## 12. Account Inventory Evidence in Joiner
 
-Bằng chứng **Joiner** cần chứng minh:
+**Joiner** evidence must prove:
 
-1. Identity từ HR hoặc nguồn quan hệ đã được xác minh và có ID ổn định.
-2. Account được tạo đúng hệ thống và tenant.
-3. Account không được sử dụng vượt ngày hiệu lực theo policy.
-4. Role birthright chỉ tương ứng với nhiệm vụ ban đầu.
-5. Các entitlement nhạy cảm được phê duyệt đúng thẩm quyền.
-6. Credential/MFA được khởi tạo qua quy trình bảo vệ.
-7. SCIM/connector hoặc provisioning API phản ánh đúng trạng thái ở đích.
-8. Inventory ghi owner và account correlation.
-9. Kết quả kiểm thử quyền thực tế phù hợp, kể cả Deny ngoài scope.
-10. Không tạo duplicate account ngoài nhu cầu.
+1. Identity from HR or relationship source was verified and has a stable ID.
+2. Account was created in the right system and tenant.
+3. Account is not usable prior to effective date per policy.
+4. Birthright roles correspond strictly to initial duties.
+5. Sensitive entitlements were approved with proper authority.
+6. Credentials/MFA were initialized via a protected workflow.
+7. SCIM/connector or provisioning API reflects exact target state.
+8. Inventory records owner and account correlation.
+9. Actual permission test results match, including Deny outside scope.
+10. No unnecessary duplicate accounts were created.
 
-Một bằng chứng **`PROVISION_SUCCESS`** cần được bổ sung **readback account và entitlement từ ứng dụng** nếu control objective là “đã cấp quyền đúng”, không chỉ “đã gửi yêu cầu cấp”.
+**`PROVISION_SUCCESS`** evidence must be supplemented by **application account and entitlement readback** if the control objective is "accurately provisioned access", not merely "provisioning request sent".
 
-## 13. Account inventory evidence trong Mover
+## 13. Account Inventory Evidence in Mover
 
-Mover là nguồn quyền tồn dư phổ biến vì **chỉ cấp quyền mới mà không xóa quyền cũ**.
+Mover is a common source of residual access because systems **only grant new permissions without deleting old ones**.
 
-Ví dụ:
+Example:
 
-| Trước Mover | Sau Mover mong muốn | Evidence phải kiểm |
+| Before Mover | Desired After Mover | Evidence to Check |
 | --- | --- | --- |
-| Finance approver | Analytics reader | ERP role Finance đã gỡ |
-| Project A developer | Project B developer | ACL/repo A không còn |
-| Production operator | Security auditor | SoD và quyền production |
-| Temporary on-call | Không còn on-call | Role JIT eligibility và phiên |
-| Tenant A support | Tenant B support | Không còn truy cập tenant A |
+| Finance approver | Analytics reader | ERP Finance role removed |
+| Project A developer | Project B developer | Project A ACL/repo gone |
+| Production operator | Security auditor | SoD and production access |
+| Temporary on-call | No longer on-call | JIT role eligibility and sessions |
+| Tenant A support | Tenant B support | No remaining tenant A access |
 
-Bộ evidence nên có **HR Mover event, desired entitlement mới, old/new role mapping, provisioning operation, observed target account, readback và negative test**. Một quyết định Keep từ chiến dịch cũ không được phép tự tái cấp quyền đã bị gỡ vì lifecycle thay đổi.
+The evidence set should include **HR Mover event, new desired entitlements, old/new role mapping, provisioning operation, observed target account, readback, and negative tests**. A Keep decision from an earlier campaign must not auto-regrant access removed due to a lifecycle change.
 
-## 14. Account inventory evidence trong Leaver
+## 14. Account Inventory Evidence in Leaver
 
-Đối với **Leaver**, kiểm toán thường quan tâm tới **tính kịp thời và tính đầy đủ của deprovisioning**.
+For **Leaver**, audits typically focus on **timeliness and completeness of deprovisioning**.
 
-| Lớp kiểm soát | Bằng chứng kỳ vọng |
+| Control Layer | Expected Evidence |
 | --- | --- |
-| HR/contract event | Người/đối tác đã kết thúc quan hệ và thời điểm hiệu lực |
-| Identity correlation | Mọi account liên quan đến cùng chủ thể |
-| IdP disable | Tài khoản trung tâm không cấp login mới |
-| SaaS/application account | Account đích disabled hoặc bị thu hồi phù hợp |
-| Group/role/ACL | Quyền trực tiếp và kế thừa được xử lý |
-| Session/token | Quyền dùng phiên và token cũ được đánh giá |
-| Privileged accounts | Account phụ/PAM eligibility bị thu hồi |
-| Partner integrations | Key/OAuth client không còn căn cứ bị chặn |
-| Account reconciliation | Không còn unexpected active accounts |
-| API authorization | Negative test Deny trong SLA đã định |
-| Audit trail | Ai thực hiện, lúc nào, kết quả và exception |
+| HR/contract event | Person/partner ended relationship and effective time |
+| Identity correlation | All accounts linked to the same subject |
+| IdP disable | Central account cannot issue new logins |
+| SaaS/application account | Target account disabled or revoked appropriately |
+| Group/role/ACL | Direct and inherited permissions handled |
+| Session/token | Use of old sessions and tokens evaluated |
+| Privileged accounts | Secondary/PAM eligibility revoked |
+| Partner integrations | Keys/OAuth clients lacking basis blocked |
+| Account reconciliation | No unexpected active accounts remaining |
+| API authorization | Negative test Denies within defined SLA |
+| Audit trail | Who executed, when, result, and exceptions |
 
-**SCIM `active=false` không đồng nghĩa mọi local role, refresh token hay access token đều bị vô hiệu tức thì**. Evidence phải phù hợp mục tiêu kiểm soát: chứng minh **đã gửi lệnh**, **đã cập nhật account**, hay **đã chặn truy cập thực tế** là ba mức khác nhau.
+**SCIM `active=false` does not mean all local roles, refresh tokens, or access tokens are invalidated immediately.** Evidence must match the control objective: proving **command sent**, **account updated**, or **actual access blocked** are three distinct levels.
 
-## 15. Non-human account và machine identity evidence
+## 15. Non-Human Account and Machine Identity Evidence
 
-Tài khoản phi con người không nhất thiết có HR employee ID. Một service account nên được liên kết với **workload/service ID và accountable owner**:
+Non-human accounts do not necessarily have HR employee IDs. A service account should link to a **workload/service ID and accountable owner**:
 
-| Evidence field | Câu hỏi cần trả lời |
+| Evidence Field | Question to Answer |
 | --- | --- |
-| `serviceIdentityId` | Có khóa quản lý ổn định không? |
-| `workloadId` | Job/service nào dùng identity? |
-| `technicalOwnerGroup` | Nhóm nào duy trì credential và triển khai? |
-| `businessOwner` | Ai xác nhận purpose và rủi ro? |
-| `environment/tenant` | Identity hoạt động ở đâu? |
-| `credentialRefs` | Key/cert ở vault/issuer nào? |
-| `roleBindings` | Có quyền trực tiếp/kế thừa gì? |
-| `lastObservedUse` | Tín hiệu sử dụng có đáng tin không? |
-| `rotation/revokeState` | Credential còn hợp lệ hay đã xử lý? |
-| `dependencyMap` | Ngừng identity có ảnh hưởng service khác không? |
+| `serviceIdentityId` | Does it have a stable management key? |
+| `workloadId` | Which job/service uses the identity? |
+| `technicalOwnerGroup` | Which team maintains credentials and deployments? |
+| `businessOwner` | Who confirms purpose and risk? |
+| `environment/tenant` | Where does the identity operate? |
+| `credentialRefs` | In which vault/issuer are keys/certs stored? |
+| `roleBindings` | What direct/inherited permissions does it have? |
+| `lastObservedUse` | Are usage signals reliable? |
+| `rotation/revokeState` | Are credentials still valid or handled? |
+| `dependencyMap` | Would stopping the identity impact other services? |
 
-**Owner nhân sự Leaver không đồng nghĩa workload phải bị xóa**. Bằng chứng phù hợp là **thu hồi quyền cá nhân đối với vault, CI/CD hoặc cloud IAM; chuyển owner; rà soát credential; bảo vệ continuity của workload**. Nếu job đã retired, phải có quyết định decommission và readback quyền thực tế.
+**Human owner becoming a Leaver does not mean the workload must be deleted.** Appropriate evidence is **revoking personal permissions to vault, CI/CD, or cloud IAM; transferring ownership; reviewing credentials; protecting workload continuity**. If the job is retired, require a decommission decision and effective permission readback.
 
-## 16. Partner, shared và break-glass account
+## 16. Partner, Shared, and Break-Glass Accounts
 
-### Partner identity
+### Partner Identity
 
-Một tài khoản B2B cần **sponsor nội bộ, partner ID, contract reference, tenant và expiry**. Evidence phải giúp kiểm tra người/ứng dụng của đối tác còn được phép truy cập tài nguyên sau thay đổi hợp đồng không.
+A B2B account needs an **internal sponsor, partner ID, contract reference, tenant, and expiry**. Evidence must enable checking whether partner users/apps remain permitted to access resources after contract changes.
 
-### Shared/legacy account
+### Shared/Legacy Account
 
-Một username dùng chung cần danh sách consumer, người chịu trách nhiệm và cơ chế attribution bổ sung. **Không ghi “owner = shared” rồi kết luận có trách nhiệm giải trình**. Nếu không thể tách ngay, phải ghi ngoại lệ, compensating controls, người phê duyệt và lộ trình.
+A shared username needs a consumer list, accountable owner, and supplemental attribution mechanisms. **Do not record "owner = shared" and conclude accountability exists.** If it cannot be split immediately, record an exception, compensating controls, approver, and roadmap.
 
-### Break-glass account
+### Break-Glass Account
 
-Tài khoản khẩn cấp có thể ít dùng nhưng phải được giữ theo mục tiêu phục hồi. Audit nên yêu cầu **custodian, storage reference, lần diễn tập, cảnh báo khi dùng, review sau activation và recovery readiness**, không tự đánh dấu “unused, delete” chỉ vì không có login gần đây.
+Emergency accounts may be rarely used yet must be retained for recovery objectives. Audits should require **custodian, storage reference, drill records, usage alerts, post-activation reviews, and recovery readiness**, rather than marking "unused, delete" simply due to no recent logins.
 
-## 17. Access review, SoD và privileged entitlement evidence
+## 17. Access Review, SoD, and Privileged Entitlement Evidence
 
-Một inventory đúng còn phải liên kết với các quyết định quản trị:
+An accurate inventory must also link to governance decisions:
 
-- **Access request/approval**: ai đề nghị và ai phê duyệt quyền.
-- **Role mapping**: group/role nào tạo effective permission.
-- **SoD policy**: có tổ hợp create/approve hoặc admin/audit xung đột không.
-- **Access review/recertification**: ai Keep/Revoke, lý do và hạn.
-- **Exception**: ai chấp nhận rủi ro, phạm vi, ngày hết hạn.
-- **Remediation**: lệnh revoke, readback, phiên/token và thời gian hoàn tất.
-- **Privileged access/PAM**: eligibility, activation và thời gian giữ quyền.
-- **Emergency access**: incident ID, custodian và việc trả quyền về trạng thái an toàn.
+- **Access request/approval**: who requested and who approved access.
+- **Role mapping**: which groups/roles produce effective permissions.
+- **SoD policy**: are there conflicting create/approve or admin/audit combinations?
+- **Access review/recertification**: who Keep/Revoked, rationale, and deadlines.
+- **Exception**: who accepted the risk, scope, expiration date.
+- **Remediation**: revoke commands, readback, sessions/tokens, and completion time.
+- **Privileged access/PAM**: eligibility, activation, and duration held.
+- **Emergency access**: incident ID, custodian, and restoration to safe state.
 
-**Bằng chứng một quyền được phê duyệt ban đầu không đủ chứng minh quyền đó còn hợp lệ sau Mover.** Cần đối chiếu ngữ cảnh hiện tại và quyền đang hiệu lực.
+**Evidence that a permission was initially approved does not prove it remains valid after a Mover.** Reconcile against current context and active effective permissions.
 
-## 18. Sample-based audit testing và giới hạn mẫu
+## 18. Sample-Based Audit Testing and Sample Limitations
 
-Kiểm toán có thể chọn mẫu theo rủi ro, nhưng phải hiểu **mục tiêu và quần thể**:
+Audits may sample based on risk, but must understand **objectives and populations**:
 
-1. Xác định **population**: tất cả account/entitlement trong scope tại thời điểm cụ thể.
-2. Chứng minh population completeness trước khi lấy mẫu.
-3. Phân tầng privileged, human, partner, service và ứng dụng nhạy cảm nếu cần.
-4. Chọn mẫu theo phương pháp đã định, ghi seed hoặc tiêu chí chọn khi thích hợp.
-5. Với mỗi mẫu, trace từ account đích về identity/owner, approval và trạng thái JML.
-6. Đối chiếu entitlement và policy hiện hành.
-7. Kiểm tra event tạo/đổi/xóa và timestamp.
-8. Thu bằng chứng readback hoặc negative test cho các trường hợp thu hồi.
-9. Ghi exceptions và tác động đến kết luận kiểm toán.
-10. Không suy diễn “không có lỗi toàn hệ thống” chỉ từ một mẫu nhỏ.
+1. Define **population**: all in-scope accounts/entitlements at a specific timestamp.
+2. Prove population completeness before sampling.
+3. Stratify privileged, human, partner, service, and sensitive apps if needed.
+4. Select samples per defined method, recording seed or selection criteria as appropriate.
+5. For each sample, trace from target account back to identity/owner, approval, and JML status.
+6. Reconcile entitlements against current policy.
+7. Inspect creation/change/deletion events and timestamps.
+8. Collect readback or negative test evidence for revocation cases.
+9. Record exceptions and impact on audit conclusions.
+10. Do not extrapolate "no system-wide errors" solely from a small sample.
 
-**Nếu population không đầy đủ, mẫu kiểm toán có thể bỏ sót toàn bộ nhóm tài khoản nguy hiểm** như local admin hoặc OAuth client ngoài directory. Do đó population completeness là bước đi trước sampling.
+**If the population is incomplete, audit samples can miss entire high-risk account groups** such as local admins or OAuth clients outside the directory. Therefore, population completeness precedes sampling.
 
-## 19. Kết quả kiểm toán và phân loại phát hiện
+## 19. Audit Results and Finding Classification
 
-Một phát hiện nên phân biệt:
+A finding should distinguish:
 
-| Kết quả | Ý nghĩa | Ví dụ |
+| Result | Meaning | Example |
 | --- | --- | --- |
-| **Pass** | Bằng chứng đủ và đáp ứng kiểm soát | Leaver account disabled trong SLA và đã kiểm chứng |
-| **Control gap** | Kiểm soát thiết kế chưa bao phủ | Không có inventory service account |
-| **Operating failure** | Kiểm soát có thiết kế nhưng thực thi lỗi | Connector bỏ qua một account |
-| **Evidence deficiency** | Thiếu chứng cứ để kết luận | Export không có timestamp hoặc pagination |
-| **Data quality issue** | Correlation/metadata sai | Owner ID trỏ người đã nghỉ |
-| **Exception approved** | Sai lệch được chấp nhận tạm theo policy | Quyền bàn giao có expiry |
-| **Remediation pending** | Đã quyết định sửa nhưng chưa xác minh | Role gỡ ở IdP, ERP chưa readback |
-| **Out of scope** | Đối tượng được loại trừ có căn cứ | Môi trường lab được phê duyệt loại trừ |
+| **Pass** | Sufficient evidence and control satisfied | Leaver account disabled within SLA and verified |
+| **Control gap** | Control design lacks coverage | No service account inventory |
+| **Operating failure** | Control designed yet execution failed | Connector skipped an account |
+| **Evidence deficiency** | Insufficient evidence to conclude | Export lacked timestamp or pagination |
+| **Data quality issue** | Wrong correlation/metadata | Owner ID points to departed employee |
+| **Exception approved** | Discrepancy temporarily accepted per policy | Handover access with expiry |
+| **Remediation pending** | Decided to fix yet unverified | Role removed in IdP, ERP not read back |
+| **Out of scope** | Subject excluded with valid basis | Lab environment approved for exclusion |
 
-**Thiếu evidence không tự chứng minh đã xảy ra truy cập trái phép**, nhưng cũng **không đủ cơ sở khẳng định kiểm soát đạt yêu cầu**. Cần ghi rõ giới hạn đánh giá.
+**Missing evidence does not prove unauthorized access occurred**, yet also **provides no basis to assert the control passed**. Document evaluation limits clearly.
 
-## 20. Định dạng evidence package dễ kiểm toán
+## 20. Auditable Evidence Package Format
 
-Có thể tổ chức một bộ tài liệu logic như sau, không nhất thiết tạo các file riêng trong bài học:
+A logical dossier can be structured as follows, without necessarily creating separate files during the lesson:
 
 ```text
 Audit Campaign
@@ -383,7 +383,7 @@ Audit Campaign
   - Final attestation and open findings
 ```
 
-Manifest ví dụ:
+Example manifest:
 
 ```json
 {
@@ -401,67 +401,67 @@ Manifest ví dụ:
 }
 ```
 
-Đây là **dữ liệu minh họa**, không phải số liệu thực. Trường digest nhằm hỗ trợ phát hiện sửa đổi artifact nhưng **checksum không tự chứng minh dữ liệu nguồn đầy đủ hoặc đúng**; vẫn cần kiểm tra phạm vi, quyền truy xuất và quy trình thu thập.
+This is **illustrative data**, not real metrics. The digest field helps detect artifact tampering, yet **checksums alone do not prove source data is complete or accurate**; scope, retrieval permissions, and collection processes must still be checked.
 
-## 21. Bảo vệ dữ liệu và tính toàn vẹn bằng chứng
+## 21. Data Protection and Evidence Integrity
 
-Account inventory evidence thường chứa thông tin nhân sự, cấu trúc ứng dụng và quyền admin. Vì vậy cần:
+Account inventory evidence often contains HR info, app structures, and admin rights. Therefore apply:
 
-- **Data minimization:** chỉ trích xuất thông tin cần cho control objective.
-- **Pseudonymization** hoặc ID tham chiếu khi không cần tên/email thật.
-- **Access controls:** người xem report không mặc nhiên xem được tất cả thông tin HR.
-- **Encryption:** bảo vệ artifact trong lưu trữ và khi truyền.
-- **Integrity controls:** hash, signed manifest hoặc object lock/append-only phù hợp.
-- **Separation of Duties:** người bị kiểm toán không tự thay dữ liệu bằng chứng không để dấu.
-- **Retention:** theo nghĩa vụ, mục đích và chính sách; không lưu vô hạn.
-- **Legal hold:** tránh xóa evidence đang cần điều tra hoặc lưu giữ theo yêu cầu.
-- **Audit access:** log ai xem, xuất, sửa cấu hình hoặc xóa bằng chứng.
-- **Secret handling:** không lưu plaintext password, API key, cookie, bearer token, private key.
+- **Data minimization:** extract only information needed for the control objective.
+- **Pseudonymization** or reference IDs when real names/emails are unnecessary.
+- **Access controls:** report viewers do not automatically view all HR details.
+- **Encryption:** protect artifacts at rest and in transit.
+- **Integrity controls:** hashes, signed manifests, or object lock/append-only as appropriate.
+- **Separation of Duties:** audited parties cannot alter evidence data untraceably.
+- **Retention:** per obligations, purpose, and policy; do not retain indefinitely.
+- **Legal hold:** prevent deleting evidence needed for ongoing investigations or holds.
+- **Audit access:** log who views, exports, edits configs, or deletes evidence.
+- **Secret handling:** never store plaintext passwords, API keys, cookies, bearer tokens, or private keys.
 
-Không nên chia sẻ nguyên bản account inventory rộng rãi qua email hoặc wiki công khai; nếu cần báo cáo tổng hợp hãy giảm thông tin nhạy cảm và dùng liên kết đến kho bằng chứng được kiểm soát.
+Do not share raw account inventories broadly via email or public wikis; for summary reports, minimize sensitive details and link to a controlled evidence repository.
 
-## 22. Tính toàn vẹn, bất biến và khả năng tái lập
+## 22. Integrity, Immutability, and Reproducibility
 
-Một bộ evidence đáng tin cần có:
+A trustworthy evidence set requires:
 
-1. **Raw snapshot** lưu theo chính sách và không bị ghi đè sau khi thu.
-2. **Manifest** ghi nguồn, API/filter, thời gian, số bản ghi và trạng thái hoàn tất.
-3. **Normalized dataset** kèm version mapping và quy tắc correlation.
-4. **Transform lineage** để biết trường nào lấy từ đâu.
-5. **Evidence digest/reference** để phát hiện thay đổi.
-6. **Reviewer sign-off** gắn với đúng snapshot, không ký một file có thể thay vô dấu.
-7. **Amendment process** khi phát hiện lỗi sau khi khóa evidence.
-8. **Readback** và kiểm chứng từ target cho những kết luận quan trọng.
+1. **Raw snapshots** stored per policy and never overwritten after capture.
+2. **Manifests** recording source, API/filters, times, record counts, and completion status.
+3. **Normalized datasets** with mapping versions and correlation rules.
+4. **Transform lineage** showing which field came from where.
+5. **Evidence digests/references** to detect modifications.
+6. **Reviewer sign-off** bound to the exact snapshot, rather than signing an untraceably mutable file.
+7. **Amendment process** when errors are discovered after locking evidence.
+8. **Readback** and target verification for critical conclusions.
 
-**Immutable không đồng nghĩa đúng**: nếu extraction bỏ sót một trang API thì artifact bất biến vẫn không đầy đủ. Ngược lại, dữ liệu sống trong dashboard không phải bằng chứng bất biến nếu không lưu được snapshot và phương pháp thu.
+**Immutable does not mean accurate**: if extraction missed an API page, the immutable artifact remains incomplete. Conversely, live dashboard data is not immutable evidence unless snapshots and collection methods are preserved.
 
-## 23. Kiểm thử kỹ thuật và kiểm soát chất lượng export
+## 23. Technical Testing and Export Quality Controls
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Result |
 | --- | --- |
-| API account list có nhiều trang | Collector xử lý đủ cursor/page |
-| Endpoint trả 429/rate limit | Retry có kiểm soát, đánh dấu incomplete nếu thất bại |
-| Account renamed | Correlate bằng source ID, không mất liên kết |
-| Employee ID không tìm thấy | Đưa vào unmatched, không loại khỏi population |
-| Service account owner Leaver | Đánh dấu cần chuyển owner và rà soát credential |
-| Local admin không có trong IdP | Vẫn được kiểm kê tại hệ thống đích |
-| Role kế thừa từ group | Inventory ghi effective permission hoặc source mapping |
-| Snapshot giữa lúc Mover | Ghi thời gian và phân biệt trạng thái chuyển tiếp |
-| SCIM deprovision thành công, role local còn | Reconciliation phát hiện |
-| Token còn Permit sau Leaver | Negative authorization test thất bại, báo quyền dư |
-| API collector không có đủ permission | Report missing coverage, không trả PASS |
-| Extract trùng event | Deduplicate theo ID mà không xóa nhầm account |
-| Digest artifact thay đổi | Phát hiện integrity violation |
-| Owner cập nhật sau snapshot | Giữ snapshot cũ, ghi amendment/new version |
-| Account break-glass không dùng | Review readiness, không auto-delete |
-| IaC re-provision account retired | Phát hiện lại qua lần reconcile tiếp theo |
+| Multi-page API account list | Collector handles all cursors/pages |
+| Endpoint returns 429/rate limit | Controlled retry, marked incomplete if failed |
+| Account renamed | Correlate via source ID, preserve linkage |
+| Employee ID not found | Placed in unmatched, not dropped from population |
+| Service account owner Leaver | Flagged for owner transfer and credential review |
+| Local admin absent from IdP | Still inventoried at target system |
+| Role inherited via group | Inventory records effective permissions or source mapping |
+| Snapshot taken mid-Mover | Record timestamps and distinguish transitional state |
+| SCIM deprovision succeeds, local role remains | Reconciliation detects it |
+| Token still Permits after Leaver | Negative authorization test fails, reports excess access |
+| API collector lacks sufficient permissions | Report missing coverage, do not return PASS |
+| Duplicate extracted events | Deduplicate by ID without wrongly deleting accounts |
+| Artifact digest changed | Integrity violation detected |
+| Owner updated post-snapshot | Keep old snapshot, record amendment/new version |
+| Unused break-glass account | Review readiness, do not auto-delete |
+| IaC re-provisions retired account | Re-detected in next reconciliation run |
 
-## 24. Một truy vấn phát hiện account Leaver còn active
+## 24. Query Detecting Still-Active Leaver Accounts
 
-Ví dụ có các bảng đã được chuẩn hóa và có quyền truy cập hợp lệ:
+Assuming normalized tables and authorized access:
 
 ```sql
--- SQL minh họa, phụ thuộc hệ quản trị dữ liệu.
+-- Illustrative SQL, dependent on database engine.
 SELECT
     a.source_system_id,
     a.source_account_id,
@@ -477,9 +477,9 @@ WHERE l.event_type = 'LEAVER'
   AND a.account_status = 'ACTIVE';
 ```
 
-Kết quả là **ứng viên sai lệch cần kiểm tra**, không tự chứng minh đã có truy cập: phải xem account có quyền local, token/session, exception hay event rehire không; đồng thời xác nhận snapshot và mapping trạng thái giữa hệ thống.
+Results are **discrepancy candidates requiring inspection**, not automatic proof of active access: inspect local roles, tokens/sessions, exceptions, or rehire events; also verify snapshots and cross-system status mappings.
 
-Để tìm account chưa correlation:
+To find uncorrelated accounts:
 
 ```sql
 SELECT
@@ -491,90 +491,90 @@ WHERE correlation_status = 'UNMATCHED'
 GROUP BY source_system_id, account_type;
 ```
 
-**Không xóa account `UNMATCHED` chỉ vì không tìm thấy identity**; cần owner/consumer investigation và đánh giá tác động, đặc biệt đối với database và production service accounts.
+**Do not delete `UNMATCHED` accounts merely because no identity was found**; conduct owner/consumer investigations and impact assessments, especially for databases and production service accounts.
 
-## 25. Chỉ số quản trị inventory evidence
+## 25. Inventory Evidence Governance Metrics
 
-| Chỉ số | Điều phản ánh |
+| Metric | What It Reflects |
 | --- | --- |
-| **Source coverage** | Tỷ lệ hệ thống trong scope thu được dữ liệu |
-| **Population completeness** | Mức chứng minh danh sách account đủ phạm vi |
-| **Extraction success rate** | Tỷ lệ job export hoàn thành đủ trang |
-| **Snapshot freshness** | Độ trễ giữa dữ liệu nguồn và thời điểm audit |
-| **Identity correlation rate** | Tỷ lệ account liên kết identity/workload |
-| **Unmatched/orphan count** | Account thiếu owner hoặc correlation |
-| **Owner coverage** | Tỷ lệ non-human account có accountable owner |
-| **Privileged coverage** | Account/admin entitlement được kiểm kê |
-| **Leaver residual account count** | Account còn active sau Leaver |
-| **Mover excess entitlement count** | Quyền cũ chưa gỡ sau Mover |
-| **Reconciliation discrepancy age** | Tuổi sai lệch chưa xử lý |
-| **Verified remediation rate** | Tỷ lệ thu hồi đã có readback/deny evidence |
-| **Evidence integrity failures** | Bằng chứng bị thay hoặc không kiểm chứng |
-| **Audit traceability rate** | Tỷ lệ kết luận có thể trace về nguồn và thao tác |
+| **Source coverage** | Share of in-scope systems with collected data |
+| **Population completeness** | Extent to which account lists cover the proven scope |
+| **Extraction success rate** | Share of export jobs completing all pages |
+| **Snapshot freshness** | Lag between source data and audit timestamp |
+| **Identity correlation rate** | Share of accounts linked to identities/workloads |
+| **Unmatched/orphan count** | Accounts missing owners or correlation |
+| **Owner coverage** | Share of non-human accounts with accountable owners |
+| **Privileged coverage** | Admin accounts/entitlements inventoried |
+| **Leaver residual account count** | Accounts still active after Leaver |
+| **Mover excess entitlement count** | Old permissions unremoved after Mover |
+| **Reconciliation discrepancy age** | Age of unresolved discrepancies |
+| **Verified remediation rate** | Share of revokes with readback/deny evidence |
+| **Evidence integrity failures** | Evidence altered or unverifiable |
+| **Audit traceability rate** | Share of conclusions traceable to source and operations |
 
-**Tăng số lượng orphan account phát hiện** có thể cho thấy discovery tốt hơn, không nhất thiết hệ thống trở nên kém an toàn hơn. Cần xem cùng coverage, độ chính xác và tốc độ xử lý.
+**An increase in detected orphan accounts** may indicate better discovery, not necessarily that the system became less secure. Evaluate alongside coverage, accuracy, and remediation speed.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ export IdP users | Bỏ sót local, service, SaaS account | Thu từ target và nhiều nguồn |
-| Không chứng minh pagination | Population thiếu mà không biết | Extraction manifest và count check |
-| Chỉ lấy account active | Bỏ qua disabled còn token/quyền | Scope đủ trạng thái |
-| Dùng email làm khóa duy nhất | Correlation nhầm sau rename/reuse | Stable source/identity IDs |
-| Quên owner NHA | Không ai quyết định giữ/thu hồi | Workload registry và owner attestation |
-| Chỉ lưu ảnh screenshot | Khó tái lập/filter/đối chiếu | Export có provenance, version và digest |
-| Không ghi snapshot time | Không phân biệt drift và dữ liệu cũ | Timestamps rõ nguồn |
-| Xem SCIM HTTP 200 là quyền mất | Bỏ sót role/token còn hoạt động | Target readback và negative test |
-| Không kiểm nested groups | Không thấy effective privilege | Expand entitlement path |
-| Chỉ lưu dữ liệu đã normalize | Khó chứng minh phép biến đổi | Lưu raw snapshot/lineage có kiểm soát |
-| Không ghi phạm vi thiếu | Báo cáo coverage sai | Exception và incomplete status |
-| Ghi plaintext secret | Rò credential trong audit | Metadata/reference và redaction |
-| Coi thiếu log là không truy cập | Kết luận sai | Kiểm log coverage và test |
-| Xóa evidence sau khi account deleted | Mất dấu vết | Retention và legal hold |
-| Không so IaC/GitOps | Quyền/account có thể tái tạo | Desired state và reconciliation |
+| Exporting only IdP users | Misses local, service, SaaS accounts | Collect from targets and multiple sources |
+| Failing to verify pagination | Incomplete population unnoticed | Extraction manifest and count checks |
+| Pulling only active accounts | Misses disabled accounts retaining tokens/access | Scope all relevant statuses |
+| Using email as unique key | Mis-correlation after rename/reuse | Stable source/identity IDs |
+| Forgetting NHA owners | No one to decide keep/revoke | Workload registry and owner attestation |
+| Storing only screenshots | Hard to reproduce/filter/reconcile | Exports with provenance, versions, and digests |
+| Omitting snapshot times | Cannot distinguish drift from stale data | Clear source-specific timestamps |
+| Treating SCIM HTTP 200 as access gone | Misses still-active roles/tokens | Target readback and negative tests |
+| Not expanding nested groups | Blind to effective privileges | Expand entitlement paths |
+| Saving only normalized data | Hard to prove transformations | Keep raw snapshots/lineage under control |
+| Omitting missing coverage | Skewed coverage reports | Exceptions and incomplete statuses |
+| Logging plaintext secrets | Credential leakage in audit | Metadata/references and redaction |
+| Treating missing logs as no access | Wrong conclusions | Verify log coverage and test |
+| Deleting evidence after account deletion | Lost audit trails | Retention and legal hold |
+| Not checking IaC/GitOps | Access/accounts get re-created | Desired state and reconciliation |
 
-## 27. Checklist chuẩn bị cho kiểm toán
+## 27. Audit Preparation Checklist
 
-- [ ] Đã xác định scope kiểm toán và hệ thống/account type thuộc phạm vi.
-- [ ] Có inventory các ứng dụng đích và nguồn identity/owner.
-- [ ] Manifest ghi API/filter, timestamp, run ID, record count và pagination.
-- [ ] Phân biệt raw snapshot, normalized inventory và audit conclusion.
-- [ ] Có khóa source account ID và identity/workload ID ổn định.
-- [ ] Có danh sách account không correlate được và owner xử lý.
-- [ ] Bao phủ privileged, local, service, partner và break-glass phù hợp.
-- [ ] Có effective entitlement hoặc đường cấp role/group/ACL rõ.
-- [ ] Joiner có provisioning và target readback.
-- [ ] Mover có bằng chứng gỡ quyền cũ và SoD review.
-- [ ] Leaver có bằng chứng disable/deprovision kịp thời.
-- [ ] Token/session/runtime authorization được xem xét với quyền nhạy cảm.
-- [ ] Access review Keep/Revoke có reviewer, thời gian và reason.
-- [ ] Reconciliation discrepancies có owner, SLA và trạng thái.
-- [ ] Quyết định revoke có evidence thực thi/readback.
-- [ ] Snapshot và transform được bảo vệ integrity.
-- [ ] Không ghi secret thô hoặc PII vượt mục đích.
-- [ ] Có audit trail của người truy xuất/chỉnh sửa evidence.
-- [ ] Coverage thiếu được mô tả rõ, không báo PASS khi incomplete.
-- [ ] Có plan khắc phục cho các phát hiện còn mở.
+- [ ] Defined audit scope and in-scope systems/account types.
+- [ ] Maintained inventory of target applications and identity/owner sources.
+- [ ] Manifest records API/filters, timestamps, run ID, record counts, and pagination.
+- [ ] Separated raw snapshots, normalized inventories, and audit conclusions.
+- [ ] Used stable source account IDs and identity/workload IDs.
+- [ ] Maintained list of uncorrelatable accounts and remediation owners.
+- [ ] Appropriately covered privileged, local, service, partner, and break-glass accounts.
+- [ ] Clarified effective entitlements or role/group/ACL grant paths.
+- [ ] Joiners have provisioning and target readbacks.
+- [ ] Movers have evidence of old-access removal and SoD reviews.
+- [ ] Leavers have timely disable/deprovision evidence.
+- [ ] Tokens/sessions/runtime authorization examined for sensitive access.
+- [ ] Access review Keep/Revoke decisions have reviewer, timestamp, and reason.
+- [ ] Reconciliation discrepancies have owners, SLAs, and statuses.
+- [ ] Revoke decisions have execution/readback evidence.
+- [ ] Snapshots and transformations are integrity-protected.
+- [ ] No raw secrets or excessive PII recorded.
+- [ ] Audit trail maintained for anyone accessing/modifying evidence.
+- [ ] Missing coverage clearly described; never report PASS when incomplete.
+- [ ] Remediation plan exists for all open findings.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Tình huống A:** IdP có 2.000 account và xuất CSV thành công. Có đủ chứng minh account inventory đầy đủ không? **Không.** Phải xác định scope, các hệ thống đích, account cục bộ/phi con người và độ đầy đủ export.
+**Scenario A:** IdP has 2,000 accounts and CSV export succeeds. Is that enough to prove the account inventory is complete? **No.** Must define scope, target systems, local/non-human accounts, and export completeness.
 
-**Tình huống B:** ERP báo local account vẫn active cho một Leaver, nhưng IdP đã disabled. Kết luận gì? **Có sai lệch cần điều tra và xử lý tại đích**, không coi IdP status là đủ.
+**Scenario B:** ERP reports a local account still active for a Leaver, yet IdP shows disabled. Conclusion? **There is a discrepancy requiring investigation and target remediation**, never treat IdP status as sufficient.
 
-**Tình huống C:** Một account không tìm thấy HR employee ID. Có thể xóa khỏi audit population không? **Không.** Cần xác định đó có phải service/partner/account orphan và ghi exception.
+**Scenario C:** An account has no matching HR employee ID. Can it be dropped from the audit population? **No.** Determine whether it is a service/partner/orphan account and record an exception.
 
-**Tình huống D:** Export chỉ lấy trang đầu của API nhưng file được ký và có hash. Evidence đã đạt chưa? **Chưa.** Integrity không thay cho completeness.
+**Scenario D:** Export pulled only the first API page yet the file is signed and hashed. Is the evidence valid? **Not yet.** Integrity does not replace completeness.
 
-**Tình huống E:** Người dùng Mover bị gỡ group IdP, song ERP vẫn có role trực tiếp. Cần bằng chứng gì? **Target entitlement readback và authorization deny**, ngoài log thay đổi IdP.
+**Scenario E:** A Mover user was removed from an IdP group, yet ERP still holds a direct role. What evidence is needed? **Target entitlement readback and authorization deny**, beyond IdP change logs.
 
-**Tình huống F:** Break-glass không đăng nhập trong một năm. Có kết luận “unused, delete” không? **Không.** Cần kiểm tra recovery purpose, custodian và diễn tập.
+**Scenario F:** Break-glass account had no logins for a year. Conclude "unused, delete"? **No.** Check recovery purpose, custodian, and drills.
 
-**Tình huống G:** Sau Leaver không còn log truy cập. Có thể khẳng định token/phiên đã bị chặn? **Không chỉ từ sự vắng mặt của log.** Cần kiểm tra coverage và negative authorization test khi cần.
+**Scenario G:** No access logs appear after a Leaver. Can we assert tokens/sessions are blocked? **Not from log absence alone.** Verify coverage and run negative authorization tests where appropriate.
 
-**Tình huống H:** Kiểm toán chỉ lấy mẫu từ bảng thiếu một ứng dụng SaaS. Có thể suy rộng kết quả cho SaaS đó không? **Không.** Population không đủ, phải ghi giới hạn phạm vi và thu thập bổ sung.
+**Scenario H:** Audit sampled only from a table missing one SaaS application. Can results be extrapolated to that SaaS? **No.** Population is incomplete; state scope limitations and collect additional data.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Account inventory evidence** là bằng chứng có thể kiểm toán về **account nào tồn tại, thuộc identity/workload nào, do ai quản lý, có quyền gì, ở trạng thái nào và kết quả đối chiếu ra sao**. Để đáng tin, nó phải có **scope rõ, đa nguồn, snapshot có provenance, ID ổn định, correlation, kiểm tra completeness/accuracy/freshness, integrity, quyền truy cập bảo vệ và remediation evidence**. Trong **Joiner–Mover–Leaver**, kết hợp **IdP/SSO, SCIM, RBAC/ABAC, service/machine identity, access review, audit và reconciliation** để không chỉ chứng minh đã cập nhật tài khoản trên giấy, mà còn **phát hiện và xác minh việc loại bỏ quyền truy cập tồn dư tại hệ thống đích**.
+**Account inventory evidence** is auditable proof of **which accounts exist, which identity/workload they belong to, who manages them, what access they have, what state they are in, and reconciliation outcomes**. To be trustworthy, it requires **clear scope, multiple sources, provenance-backed snapshots, stable IDs, correlation, completeness/accuracy/freshness checks, integrity, protected access controls, and remediation evidence**. Within **Joiner–Mover–Leaver**, combine **IdP/SSO, SCIM, RBAC/ABAC, service/machine identities, access reviews, audits, and reconciliation** not only to prove accounts were updated on paper, but also to **detect and verify the elimination of residual access at target systems**.

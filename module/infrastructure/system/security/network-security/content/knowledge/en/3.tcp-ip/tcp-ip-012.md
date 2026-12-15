@@ -1,363 +1,363 @@
-# DNS trong luồng kết nối
+# DNS in the Connection Flow
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY` · **Chương:** TCP IP  
-> Trong bảo mật mạng, DNS liên kết việc phân giải tên với các lớp phòng vệ như phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối và giám sát. Hiểu luồng DNS giúp bảo vệ hạ tầng nội bộ, mạng không dây và môi trường đám mây, đồng thời phân biệt lỗi phân giải tên với lỗi kết nối.
+> **Module:** `SECURITY_NETWORK_SECURITY` · **Chapter:** TCP IP  
+> In network security, DNS links name resolution with defensive layers such as network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, and monitoring. Understanding the DNS flow helps protect internal infrastructure, wireless networks, and cloud environments while distinguishing name-resolution failures from connectivity failures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Theo dõi một tên miền từ ứng dụng qua cache, recursive resolver và máy chủ DNS có thẩm quyền đến địa chỉ IP.
-2. Phân biệt DNS, TCP/QUIC, TLS và HTTP trong một lần truy cập dịch vụ.
-3. Giải thích cách bản ghi, TTL, DNS truyền thống, DNS mã hóa và DNSSEC tác động đến kết nối.
-4. Nhận diện các mối đe dọa DNS, phân tích log/lưu lượng và thiết kế biện pháp kiểm soát phù hợp.
-5. Dùng `dig`, `Resolve-DnsName` và công cụ mạng để khoanh vùng lỗi.
+1. Trace a domain name from an application through caches, recursive resolvers, and authoritative DNS servers to an IP address.
+2. Distinguish DNS, TCP/QUIC, TLS, and HTTP during a service request.
+3. Explain how records, TTLs, plain DNS, encrypted DNS, and DNSSEC affect connections.
+4. Identify DNS threats, analyze logs/traffic, and design appropriate controls.
+5. Use `dig`, `Resolve-DnsName`, and network tools to isolate faults.
 
-## 1. DNS nằm ở đâu trong luồng TCP/IP?
+## 1. Where Does DNS Fit in the TCP/IP Flow?
 
-**Domain Name System (DNS)** là hệ thống phân cấp dùng để tìm thông tin gắn với tên miền. Trong luồng truy cập web, DNS thường được hỏi để chuyển `www.example.com` thành địa chỉ IP có thể kết nối. DNS **không tự thiết lập** kết nối TCP, QUIC hoặc TLS; nó chỉ cung cấp dữ liệu để ứng dụng chọn đích.
+The **Domain Name System (DNS)** is a hierarchical system for looking up information associated with domain names. In web access flows, DNS is queried to translate `www.example.com` into reachable IP addresses. DNS **does not establish** TCP, QUIC, or TLS connections itself; it simply supplies data so the application can pick a target.
 
-Giả sử người dùng mở `https://www.example.com/`:
+Suppose a user opens `https://www.example.com/`:
 
-1. Trình duyệt phân tích URL: giao thức HTTPS, hostname `www.example.com` và cổng mặc định 443.
-2. Ứng dụng kiểm tra các nguồn phân giải có sẵn như cache ứng dụng, cơ chế hệ điều hành hoặc DNS; thứ tự cụ thể phụ thuộc nền tảng.
-3. Nếu cần tra cứu, client gửi câu hỏi về bản ghi `A` (IPv4), `AAAA` (IPv6) và có thể các loại bản ghi dịch vụ khác.
-4. Resolver trả về địa chỉ hoặc thông tin lỗi. Client lựa chọn IP thích hợp, có thể thử IPv4 và IPv6 theo chiến lược của ứng dụng.
-5. Client mở TCP 443 và bắt tay TLS cho HTTPS truyền thống, hoặc QUIC qua UDP 443 cho HTTP/3 khi được hỗ trợ.
-6. Client xác thực danh tính dịch vụ qua TLS, sau đó trao đổi yêu cầu và phản hồi HTTP.
+1. The browser parses the URL: protocol HTTPS, hostname `www.example.com`, and default port 443.
+2. The application checks available resolution sources such as app caches, OS mechanisms, or DNS; exact order depends on platform.
+3. If a lookup is needed, the client queries for `A` (IPv4), `AAAA` (IPv6), and possibly other service record types.
+4. The resolver returns addresses or an error. The client chooses a suitable IP and may try IPv4 and IPv6 per application strategy.
+5. The client opens TCP 443 and runs the TLS handshake for traditional HTTPS, or QUIC over UDP 443 for HTTP/3 when supported.
+6. The client authenticates the service identity via TLS, then exchanges HTTP requests and responses.
 
-**Điểm cốt lõi:** DNS thành công không đồng nghĩa kết nối đến máy chủ thành công. Route, ACL, firewall, listener, TLS hoặc bản thân ứng dụng vẫn có thể lỗi.
+**Core point:** DNS success does not guarantee server connection success. Routing, ACLs, firewalls, listeners, TLS, or the application itself can still fail.
 
-### Sơ đồ luồng điển hình
+### Typical Flow Diagram
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client / Ứng dụng
+    participant C as Client / Application
     participant S as Stub resolver / Cache
     participant R as Recursive resolver
-    participant A as DNS có thẩm quyền
+    participant A as Authoritative DNS
     participant W as Web server
-    C->>S: Tìm IP www.example.com
-    alt Cache hợp lệ
-        S-->>C: Kết quả từ cache
-    else Chưa có kết quả
-        S->>R: Hỏi A / AAAA
-        alt Resolver có cache
-            R-->>S: Kết quả từ cache
-        else Cần phân giải mới
-            Note over R,A: Theo ủy quyền root → TLD → zone khi cần
-            R->>A: Hỏi tên và loại bản ghi
-            A-->>R: Bản ghi / câu trả lời có thẩm quyền
-            R-->>S: Kết quả đã xử lý
+    C->>S: Look up IP for www.example.com
+    alt Valid cache hit
+        S-->>C: Cached result
+    else Cache miss
+        S->>R: Query A / AAAA
+        alt Resolver cache hit
+            R-->>S: Cached result
+        else Fresh resolution needed
+            Note over R,A: Follow root → TLD → zone delegation as needed
+            R->>A: Query name and record type
+            A-->>R: Authoritative records / answer
+            R-->>S: Processed result
         end
-        S-->>C: Kết quả DNS hoặc lỗi
+        S-->>C: DNS result or error
     end
-    opt Có địa chỉ đích
-        C->>W: Thiết lập TCP + TLS hoặc QUIC + TLS
-        W-->>C: Phản hồi bắt tay
+    opt Target address obtained
+        C->>W: Establish TCP + TLS or QUIC + TLS
+        W-->>C: Handshake response
         C->>W: HTTPS request
         W-->>C: HTTPS response
     end
 ```
 
-Sơ đồ là mô hình logic. Trình duyệt có thể sử dụng DoH riêng, kết nối HTTP có thể được tái sử dụng, và resolver có thể hỏi nhiều nguồn hoặc truy vấn đồng thời. **Không phải mỗi yêu cầu HTTP đều phát sinh một truy vấn DNS mới.**
+This diagram is a logical model. Browsers may use dedicated DoH, HTTP connections may be reused, and resolvers may query multiple sources or run concurrent lookups. **Not every HTTP request triggers a new DNS query.**
 
-## 2. Những thành phần tham gia phân giải DNS
+## 2. Components Involved in DNS Resolution
 
-| Thành phần | Vai trò | Điều cần lưu ý |
+| Component | Role | Things to Watch |
 |---|---|---|
-| **Ứng dụng / stub resolver** | Nhận hostname, khởi tạo yêu cầu tra cứu hoặc dùng kết quả đã có | Một số trình duyệt có cache và cơ chế DNS riêng |
-| **Resolver đệ quy (recursive resolver)** | Nhận câu hỏi, dùng cache hoặc tra các máy chủ DNS khác, rồi trả kết quả | Cần giới hạn quyền recursion, giám sát và bảo vệ cache |
-| **Root name server** | Chỉ dẫn đến máy chủ phụ trách miền cấp cao | Thường không có IP cuối cùng của trang web |
-| **TLD name server** | Chỉ dẫn đến máy chủ có thẩm quyền của `example.com`, `.vn`... | Là mắt xích ủy quyền |
-| **Authoritative name server** | Cung cấp dữ liệu cho zone thuộc quyền quản lý | Cần bảo vệ quyền sửa zone và cập nhật bản ghi |
-| **DNS forwarder** | Chuyển truy vấn đến một resolver khác theo chính sách | Phổ biến trong DNS nội bộ, VPN, hybrid cloud |
-| **Cache nhiều tầng** | Lưu kết quả nhằm giảm độ trễ và truy vấn | Cache cũ có thể khiến các client nhìn thấy IP khác nhau |
+| **Application / stub resolver** | Receives hostname, initiates lookup or uses cached entries | Some browsers maintain private caches and DNS settings |
+| **Recursive resolver** | Accepts queries, uses cache or queries other DNS servers, returns answer | Must restrict recursion access, monitor, and protect cache |
+| **Root name server** | Directs to servers responsible for top-level domains | Normally does not hold a website's final IP |
+| **TLD name server** | Directs to authoritative servers for `example.com`, `.vn`, etc. | Serves as a delegation link |
+| **Authoritative name server** | Serves data for zones under its management | Must protect zone edit permissions and record updates |
+| **DNS forwarder** | Forwards queries to another resolver per policy | Common in internal DNS, VPNs, hybrid cloud |
+| **Multi-tier caches** | Store answers to reduce latency and queries | Stale caches can make clients see different IPs |
 
-### Đệ quy và truy vấn lặp
+### Recursive vs. Iterative Queries
 
-Client thông thường gửi câu hỏi cho **recursive resolver** và chờ kết quả. Nếu resolver không có cache và không chuyển tiếp lên upstream, nó có thể thực hiện các truy vấn **lặp (iterative)**:
+Clients normally send queries to a **recursive resolver** and wait for the result. If the resolver lacks a cached answer and does not forward upstream, it performs **iterative** queries:
 
-- Hỏi root để tìm máy chủ cho TLD `.com`.
-- Hỏi máy chủ TLD để tìm máy chủ có thẩm quyền của `example.com`.
-- Hỏi máy chủ có thẩm quyền về `www.example.com`.
-- Xử lý thêm các bí danh `CNAME` hoặc truy vấn liên quan rồi trả thông tin về client.
+- Query root to find servers for the `.com` TLD.
+- Query TLD servers to find authoritative servers for `example.com`.
+- Query authoritative servers for `www.example.com`.
+- Follow `CNAME` aliases or related lookups if needed, then return the answer to the client.
 
-Root và TLD chủ yếu đưa ra **referral** (thông tin ủy quyền). Nhờ cache, resolver hiếm khi phải đi đủ tất cả các tầng cho mọi lần hỏi. Trong mạng doanh nghiệp, recursive resolver có thể chuyển một số tên nội bộ tới forwarder riêng.
+Root and TLD servers primarily return **referrals** (delegation info). Because of caching, resolvers rarely traverse all tiers for every query. In enterprise networks, recursive resolvers may forward specific internal names to private forwarders.
 
-### Các bản ghi thường gặp
+### Common Record Types
 
-| Bản ghi | Dùng làm gì? | Liên hệ với kết nối |
+| Record | Purpose | Connection Relevance |
 |---|---|---|
-| `A` | Tên → IPv4 | Cung cấp một hoặc nhiều IP đích |
-| `AAAA` | Tên → IPv6 | Có thể cho client kết nối qua IPv6 |
-| `CNAME` | Tên bí danh → tên đích khác | Có thể cần phân giải tiếp để lấy địa chỉ |
-| `NS` | Chỉ ra máy chủ DNS cho zone | Phục vụ ủy quyền DNS |
-| `SOA` | Thông tin quản trị zone | Có vai trò trong cache phản hồi phủ định |
-| `MX` | Máy chủ nhận thư | Dùng trong luồng email |
-| `TXT` | Dữ liệu văn bản | Thường dùng trong xác minh domain, SPF... |
-| `PTR` | IP → tên trong reverse DNS | Hỗ trợ chẩn đoán, không xác thực tuyệt đối danh tính |
-| `SRV` | Dịch vụ, máy chủ, cổng | Tùy ứng dụng có hỗ trợ hay không |
-| `HTTPS` / `SVCB` | Tham số lựa chọn endpoint, giao thức dịch vụ | Có thể cung cấp ALPN, thông tin đích; không thay thế kiểm tra TLS |
-| `CAA` | Chính sách CA được phép phát hành chứng chỉ | Liên quan quy trình cấp chứng chỉ |
-| `DNSKEY`, `DS`, `RRSIG` | Thành phần DNSSEC | Hỗ trợ xác minh tính xác thực và toàn vẹn dữ liệu |
+| `A` | Name → IPv4 | Provides one or more destination IPs |
+| `AAAA` | Name → IPv6 | Enables clients to connect over IPv6 |
+| `CNAME` | Alias name → canonical target name | May require further resolution to obtain addresses |
+| `NS` | Identifies DNS servers for a zone | Supports DNS delegation |
+| `SOA` | Zone administrative info | Plays a role in negative response caching |
+| `MX` | Mail exchange server | Used in email delivery flows |
+| `TXT` | Text data | Commonly used for domain verification, SPF, etc. |
+| `PTR` | IP → name in reverse DNS | Aids diagnostics; not absolute identity authentication |
+| `SRV` | Service, host, port | Depends on application support |
+| `HTTPS` / `SVCB` | Endpoint selection parameters, service protocols | Can supply ALPN and target info; does not replace TLS verification |
+| `CAA` | Policy of CAs allowed to issue certificates | Ties to certificate issuance controls |
+| `DNSKEY`, `DS`, `RRSIG` | DNSSEC components | Support authenticating DNS data integrity and origin |
 
-Ví dụ dữ liệu minh họa:
+Illustrative record example:
 
 ```dns
 api.example.com.  300  IN  A     203.0.113.10
 api.example.com.  300  IN  AAAA  2001:db8::10
 ```
 
-`203.0.113.0/24` và `2001:db8::/32` là dải địa chỉ dành cho tài liệu, không phải lời khẳng định những IP minh họa đang phục vụ thật.
+`203.0.113.0/24` and `2001:db8::/32` are documentation ranges, not claims that those illustrative IPs are live services.
 
-## 3. Mổ xẻ một truy vấn và phản hồi DNS
+## 3. Dissecting a DNS Query and Response
 
-Khi client cần IP của `api.example.com`, nó tạo câu hỏi với:
+When a client needs the IP for `api.example.com`, it crafts a query with:
 
-- **QNAME:** tên cần hỏi, ví dụ `api.example.com`.
-- **QTYPE:** loại bản ghi cần lấy, ví dụ `A` hoặc `AAAA`.
-- **QCLASS:** thường là `IN` (Internet).
+- **QNAME:** queried name, e.g., `api.example.com`.
+- **QTYPE:** record type requested, e.g., `A` or `AAAA`.
+- **QCLASS:** usually `IN` (Internet).
 
-Client có thể bật cờ **RD** (Recursion Desired) để yêu cầu resolver thực hiện đệ quy. Khi nhận yêu cầu, resolver xem cache, tra cứu khi cần, có thể kiểm chứng DNSSEC và trả phản hồi. Phản hồi có mã trạng thái cùng các section như `ANSWER`, `AUTHORITY` và `ADDITIONAL`.
+The client may set the **RD** (Recursion Desired) flag requesting recursive resolution. On receipt, the resolver checks cache, resolves as needed, may perform DNSSEC validation, and returns a response. Responses carry a status code and sections such as `ANSWER`, `AUTHORITY`, and `ADDITIONAL`.
 
-| Dấu hiệu | Ý nghĩa | Điều dễ hiểu sai |
+| Indicator | Meaning | Common Misinterpretation |
 |---|---|---|
-| `NOERROR` | Truy vấn không báo lỗi DNS | Không chắc có dữ liệu đúng loại hỏi; có thể là `NODATA` |
-| `NXDOMAIN` | Tên được hỏi không tồn tại theo nguồn trả lời | Có thể do hỏi sai resolver đối với tên nội bộ |
-| `SERVFAIL` | Server không hoàn thành việc xử lý | Có thể do upstream, mạng hoặc kiểm chứng DNSSEC lỗi |
-| `AA` | Câu trả lời có thẩm quyền | Không tự chứng minh dữ liệu có chữ ký hợp lệ |
-| `RD` / `RA` | Client yêu cầu / server hỗ trợ recursion | `RA` không có nghĩa mọi client đều được phép |
-| `TC` | Phản hồi bị cắt ngắn | Có thể cần thử DNS qua TCP để lấy đủ dữ liệu |
-| `AD` | Resolver báo dữ liệu đã được xác thực | Chỉ nên tin khi có quan hệ tin cậy đúng với resolver/kênh DNS |
+| `NOERROR` | Query reported no DNS error | Does not guarantee records of the asked type exist; may be `NODATA` |
+| `NXDOMAIN` | Queried name does not exist per answering source | May result from asking the wrong resolver for an internal name |
+| `SERVFAIL` | Server failed to complete processing | May stem from upstream, network, or DNSSEC validation failure |
+| `AA` | Authoritative Answer | Does not itself prove data carries valid cryptographic signatures |
+| `RD` / `RA` | Client requests / server supports recursion | `RA` does not mean every client is permitted |
+| `TC` | Response truncated | May require retrying DNS over TCP for full data |
+| `AD` | Resolver reports data was authenticated | Trust only when a proper trust relationship exists with the resolver/DNS channel |
 
-Khi bản ghi có `CNAME`, quá trình có thể phải tiếp tục theo tên đích. Khi có nhiều bản ghi `A`/`AAAA`, client có thể chọn một trong số đó dựa trên hệ điều hành, mạng và chính sách ứng dụng. DNS có thể trả nhiều IP nhưng không bảo đảm mọi IP đều đang sẵn sàng phục vụ.
+When a record returns a `CNAME`, resolution may continue following the target name. When multiple `A`/`AAAA` records exist, clients choose among them per OS, network, and application policy. DNS can return multiple IPs without guaranteeing every IP is currently healthy.
 
-## 4. UDP, TCP và DNS mã hóa
+## 4. UDP, TCP, and Encrypted DNS
 
-DNS truyền thống thường dùng **UDP 53** để tiết kiệm overhead. **TCP 53** cũng là thành phần hợp lệ của DNS, ví dụ khi phản hồi UDP bị cắt ngắn, với một số thao tác quản trị như zone transfer hoặc khi client/server cần truyền tải đáng tin cậy. Vì vậy chỉ cho UDP 53 qua firewall có thể làm một số truy vấn thất bại.
+Traditional DNS commonly uses **UDP 53** to minimize overhead. **TCP 53** is also a valid, standard part of DNS—for instance when UDP replies truncate, for administrative operations like zone transfers, or when client/server need reliable transport. Permitting only UDP 53 through a firewall can break valid queries.
 
-**EDNS(0)** cho phép công bố các khả năng bổ sung và kích thước payload UDP lớn hơn DNS cổ điển. Phản hồi lớn vẫn có thể gặp phân mảnh hoặc bị thiết bị mạng chặn; khi thấy `TC=1` nên xét đến đường DNS qua TCP, chính sách firewall và MTU.
+**EDNS(0)** advertises extended capabilities and larger UDP payload sizes than classic DNS. Large replies may still encounter fragmentation or network blocks; when `TC=1` appears, examine DNS over TCP paths, firewall policies, and MTU.
 
-| Cơ chế | Kênh thường dùng | Lợi ích | Giới hạn |
+| Mechanism | Typical Channel | Benefits | Limitations |
 |---|---|---|---|
-| DNS thường | UDP/TCP **53** | Phổ biến, dễ tương thích | Payload truy vấn thường không được mã hóa |
-| **DoT** – DNS over TLS | TLS/TCP **853** | Mã hóa đoạn client ↔ resolver | Resolver vẫn biết truy vấn; cần xác thực đúng resolver |
-| **DoH** – DNS over HTTPS | HTTPS, thường **443** | Bảo vệ payload DNS trong HTTPS | Có thể vượt ngoài chính sách DNS nội bộ nếu endpoint tự cấu hình |
-| **DoQ** – DNS over QUIC | QUIC/UDP **853** | Truy vấn DNS trên kênh QUIC mã hóa | Hỗ trợ thực tế phụ thuộc triển khai |
+| Standard DNS | UDP/TCP **53** | Ubiquitous, broadly compatible | Query payloads are normally unencrypted |
+| **DoT** – DNS over TLS | TLS/TCP **853** | Encrypts client ↔ resolver leg | Resolver still sees queries; must authenticate resolver |
+| **DoH** – DNS over HTTPS | HTTPS, usually **443** | Protects DNS payloads inside HTTPS | Can bypass internal DNS policies if endpoints self-configure |
+| **DoQ** – DNS over QUIC | QUIC/UDP **853** | DNS queries over encrypted QUIC channel | Practical support varies by deployment |
 
-**DNSSEC** là cơ chế khác với các giao thức mã hóa trên: nó giúp validating resolver kiểm tra nguồn gốc và toàn vẹn dữ liệu DNS có ký theo chuỗi tin cậy. DNSSEC **không mã hóa** tên miền hỏi và không ngăn resolver đáng ngờ quan sát truy vấn. Ngược lại, DoH/DoT bảo vệ kênh đến resolver nhưng không khiến câu trả lời từ một resolver không đáng tin tự nhiên trở nên đúng. Có thể dùng DNSSEC cùng DoH/DoT.
+**DNSSEC** differs from the encryption protocols above: it lets validating resolvers verify origin authenticity and integrity of signed DNS data via a chain of trust. DNSSEC **does not encrypt** queried domain names and does not prevent an untrusted resolver from observing queries. Conversely, DoH/DoT protect the channel to the resolver yet do not make answers from a malicious resolver trustworthy. DNSSEC and DoH/DoT can be used together.
 
-Lưu ý với kiểm soát lưu lượng: DoH thường chạy trên `443` giống HTTPS. Firewall chỉ dựa vào số cổng không phân biệt được mọi kết nối web với DoH. Cần kết hợp cấu hình trình duyệt/endpoint, danh sách resolver được phê duyệt, log phù hợp và chính sách mạng.
+Traffic control note: DoH commonly runs on `443` like HTTPS. Port-only firewalls cannot distinguish arbitrary web connections from DoH. Combine browser/endpoint policy, approved resolver lists, appropriate logs, and network controls.
 
-## 5. Cache, TTL và việc thay IP của dịch vụ
+## 5. Caching, TTL, and Service IP Changes
 
-Trong ví dụ `api.example.com. 300 IN A 203.0.113.10`, số `300` là **TTL (Time To Live)** tính bằng giây: một cache tuân theo DNS có thể giữ bản ghi trong khoảng thời gian còn hiệu lực. Resolver trả kết quả từ cache sẽ giảm TTL còn lại.
+In `api.example.com. 300 IN A 203.0.113.10`, `300` is the **TTL (Time To Live)** in seconds: compliant caches may retain the record while valid. Resolvers answering from cache decrement the remaining TTL.
 
-Có nhiều nguồn cache: recursive resolver, OS, ứng dụng, trình duyệt hoặc thư viện mạng. Các tầng này có thể có chính sách và giới hạn riêng. **Giảm TTL không đồng nghĩa mọi client đổi IP ngay:** một số cache đã lấy dữ liệu cũ, một số ứng dụng giữ kết nối TCP/QUIC cũ, và một số hệ thống cache độc lập.
+Multiple cache layers exist: recursive resolvers, OS, applications, browsers, or network libraries, each with independent rules and caps. **Lowering TTL does not make every client switch IPs instantaneously:** some caches already hold older records, some apps keep existing TCP/QUIC connections open, and some systems cache independently.
 
-Ngoài cache dữ liệu tìm thấy (**positive cache**), DNS còn có **negative caching** cho câu trả lời như `NXDOMAIN` hoặc không có bản ghi cần hỏi (`NODATA`), theo quy tắc liên quan bản ghi `SOA`. Nếu vừa tạo một tên miền trước đó chưa tồn tại, client có thể vẫn gặp câu trả lời âm từ cache.
+Besides caching found data (**positive cache**), DNS performs **negative caching** for `NXDOMAIN` or empty-record (`NODATA`) responses per `SOA` rules. If you just created a previously nonexistent domain, clients may continue seeing cached negative answers.
 
-Khi chuyển endpoint:
+When migrating endpoints:
 
-1. Kiểm tra TTL và trả lời từ nhiều resolver liên quan.
-2. Phân biệt bản ghi authoritative vừa thay với dữ liệu trong cache của client.
-3. Xem có kết nối cũ đang được ứng dụng tái sử dụng không.
-4. Chỉ xác nhận cutover hoàn tất khi đo cả phân giải tên lẫn khả năng kết nối ứng dụng.
+1. Check TTLs and responses across all relevant resolvers.
+2. Distinguish recently updated authoritative records from client-side cached data.
+3. Check whether applications are reusing old persistent connections.
+4. Confirm cutover completion only after testing both name resolution and application connectivity.
 
-**TTL DNS khác với TTL/cache-control của HTTP.** TTL DNS không điều khiển thời gian trình duyệt lưu ảnh, CSS hay dữ liệu API.
+**DNS TTL differs from HTTP TTL/cache-control.** DNS TTL does not govern how long browsers cache images, CSS, or API responses.
 
-## 6. DNS kết hợp với TLS, VPN và phân đoạn mạng
+## 6. DNS Combined with TLS, VPNs, and Network Segmentation
 
-### 6.1 DNS tìm đích, TLS xác thực dịch vụ
+### 6.1 DNS Finds the Target, TLS Authenticates the Service
 
-Nếu kẻ tấn công làm client nhận IP sai cho `login.example.com`, client có thể thử kết nối đến IP đó. Tuy nhiên, trong HTTPS được xác minh đúng, chứng chỉ TLS phải phù hợp với hostname mà client định truy cập. Một máy chủ giả không có chứng chỉ hợp lệ thường khiến bắt tay TLS bị từ chối hoặc trình duyệt cảnh báo. **Không bỏ qua lỗi chứng chỉ** để xử lý sự cố DNS.
+If an attacker feeds a client the wrong IP for `login.example.com`, the client may attempt connecting to that IP. However, in properly validated HTTPS, the TLS certificate must match the hostname the client intends to visit. An impostor server lacking a valid certificate normally causes the TLS handshake to fail or the browser to warn. **Never bypass certificate errors** to work around DNS issues.
 
-**SNI** là thông tin hostname mà client có thể gửi trong quá trình TLS handshake để server chọn cấu hình phù hợp; chứng chỉ TLS được xác minh theo hostname của kết nối. Header HTTP `Host` hoặc `:authority` giúp định tuyến ở tầng ứng dụng. Các khái niệm này liên quan nhưng không thay thế truy vấn DNS. Với ECH, khả năng quan sát SNI từ mạng có thể thay đổi.
+**SNI** carries the hostname the client may send during the TLS handshake so the server selects the matching config; the TLS certificate is verified against the connection's hostname. HTTP `Host` or `:authority` headers handle application-layer routing. These concepts relate to yet do not replace DNS lookups. With ECH, network-level SNI visibility can change.
 
-### 6.2 Split DNS và VPN
+### 6.2 Split DNS and VPNs
 
-**Split-horizon DNS** cho phép kết quả của cùng một tên khác nhau tùy client/resolver và ngữ cảnh mạng:
+**Split-horizon DNS** returns different answers for the same name depending on client/resolver and network context:
 
 | Client | Resolver | `intranet.corp.example.com` |
 |---|---|---|
-| Văn phòng | DNS nội bộ | `10.20.30.40` |
-| Ở nhà, chưa bật VPN | DNS công cộng | Có thể `NXDOMAIN` |
-| Ở nhà, VPN cấu hình DNS đúng | DNS nội bộ qua VPN | `10.20.30.40` |
+| In office | Internal DNS | `10.20.30.40` |
+| At home, VPN off | Public DNS | Likely `NXDOMAIN` |
+| At home, VPN DNS configured properly | Internal DNS over VPN | `10.20.30.40` |
 
-Nếu VPN cấp route vào mạng riêng nhưng client vẫn hỏi DNS công cộng, ứng dụng có thể nhận `NXDOMAIN` dù tunnel đã hoạt động. Nếu trình duyệt tự bật DoH tới resolver công cộng, nó có thể bỏ qua thiết lập DNS nội bộ và **làm lộ hostname nội bộ**. Mặt khác, DNS trả đúng IP riêng nhưng không có route hoặc firewall chặn, lỗi nằm ở đường mạng.
+If a VPN provides routes to private networks yet clients still query public DNS, applications may receive `NXDOMAIN` even with the tunnel up. If a browser enables DoH to a public resolver, it can bypass internal DNS settings and **leak internal hostnames**. Conversely, if DNS returns the right private IP yet routing fails or firewalls block it, the fault lies on the network path.
 
-### 6.3 Mạng phân đoạn, Wi-Fi và cloud
+### 6.3 Segmented Networks, Wi-Fi, and Cloud
 
-Kiến trúc tham khảo:
+Reference architecture:
 
 ```text
-[VLAN người dùng] ----DNS----> [Resolver nội bộ] ----> [DNS upstream]
-       |
-       +---------HTTPS-------> [Firewall / Proxy] ---> [Ứng dụng]
+[User VLAN] -------DNS----> [Internal Resolver] ----> [Upstream DNS]
+     |
+     +-----------HTTPS----> [Firewall / Proxy] -----> [Applications]
 
-[VPN client] ------DNS-------> [Resolver nội bộ cho tên doanh nghiệp]
-[Cloud VPC/VNet] --forward--> [DNS nội bộ / private zone]
+[VPN client] ------DNS----> [Internal Resolver for corporate names]
+[Cloud VPC/VNet] --forward-> [Internal DNS / private zone]
 ```
 
-Giới hạn endpoint chỉ hỏi những resolver được quản lý khi phù hợp; recursive resolver nên chỉ phục vụ những nguồn được phép. Chính sách firewall tới resolver phải xét **UDP/TCP 53**, kênh DNS mã hóa theo thiết kế và các tên nội bộ cần forward. Mạng khách Wi-Fi, mạng nhân viên, quản trị và workload cloud có thể cần quyền truy vấn và quyền kết nối khác nhau.
+Restrict endpoints to managed resolvers where appropriate; recursive resolvers should serve only authorized sources. Firewall policies toward resolvers must cover **UDP/TCP 53**, designed encrypted DNS channels, and forwarding for internal names. Guest Wi-Fi, employee, management, and cloud workload zones may need distinct query and connection rights.
 
-Kết quả DNS trả IP riêng **không cấp quyền truy cập** vào IP đó. Chính sách segmentation, IAM, VPN, route và bảo vệ dịch vụ vẫn quyết định truy cập có thành công hay không.
+A DNS answer returning a private IP **does not grant access** to that IP. Segmentation, IAM, VPN, routing, and service protections still decide whether access succeeds.
 
-## 7. Các mối đe dọa DNS
+## 7. DNS Threats
 
-| Mối đe dọa | Cơ chế | Tác động | Kiểm soát chính |
+| Threat | Mechanism | Impact | Key Controls |
 |---|---|---|---|
-| **DNS spoofing / cache poisoning** | Đưa phản hồi giả vào client hoặc cache resolver | Điều hướng kết nối sai đích | Resolver được vá lỗi, cơ chế chống giả mạo truy vấn, validation DNSSEC nơi hỗ trợ |
-| **Chiếm quyền quản trị zone** | Lộ tài khoản, API key hoặc quyền sửa bản ghi | Đổi `A`, `MX`, `NS`... trái phép | MFA, phân quyền tối thiểu, audit log và quy trình thay đổi |
-| **Rogue resolver / DNS hijacking** | Wi-Fi/router hoặc phần mềm độc hại sửa resolver | Theo dõi, sửa câu trả lời, chặn phân giải | Quản lý cấu hình DNS endpoint, bảo vệ mạng, resolver/kênh đáng tin |
-| **DNS tunneling** | Mã hóa dữ liệu thành các nhãn tên miền hoặc payload DNS | Điều khiển mã độc, rò rỉ dữ liệu | Giới hạn DNS egress, giám sát truy vấn dài/bất thường, điều tra endpoint |
-| **DNS rebinding** | Domain đổi lời giải từ IP công khai sang IP nội bộ trong điều kiện có thể khai thác | Lợi dụng ứng dụng/trình duyệt để tới tài nguyên nội bộ | Xác thực dịch vụ nội bộ, kiểm tra Host/Origin, giới hạn quyền, lọc rebinding phù hợp |
-| **DNS reflection/amplification** | Open resolver hoặc máy chủ DNS bị dùng trả lượng dữ liệu lớn về IP nguồn giả | DDoS tới nạn nhân | Không mở recursion tùy tiện, rate limiting, chống giả IP nguồn (BCP 38) |
-| **Phishing/typosquatting** | Tên miền giả giống tên chính thức | Đánh cắp thông tin, tải mã độc | Lọc tên độc hại, xác minh URL và chứng chỉ, bảo vệ tài khoản |
-| **DNS leakage** | Tên truy vấn nội bộ đi ra resolver công cộng hoặc DNS plaintext | Lộ tên dịch vụ và hành vi truy cập | Split DNS đúng, DNS mã hóa khi phù hợp, quản lý VPN/DoH |
+| **DNS spoofing / cache poisoning** | Injecting forged replies into client or resolver cache | Redirects connections to wrong target | Patched resolvers, query randomization/anti-spoofing, DNSSEC validation where supported |
+| **Zone admin compromise** | Leaked credentials, API keys, or record-edit permissions | Unauthorized changes to `A`, `MX`, `NS`, etc. | MFA, least privilege, audit logs, and change control |
+| **Rogue resolver / DNS hijacking** | Wi-Fi/router or malware alters resolver settings | Surveillance, tampered replies, resolution blocking | Endpoint DNS config management, network protections, trusted resolvers/channels |
+| **DNS tunneling** | Encoding data into domain labels or DNS payloads | Malware C2, data exfiltration | Egress DNS restrictions, monitoring long/anomalous queries, endpoint investigation |
+| **DNS rebinding** | Domain flips resolution from public IP to internal IP in exploitable conditions | Abuses app/browser to reach internal resources | Authenticate internal services, validate Host/Origin, limit rights, rebinding filters |
+| **DNS reflection/amplification** | Open resolvers or DNS servers abused to send large replies to spoofed source IP | DDoS against victim | Disable open recursion, rate limiting, source anti-spoofing (BCP 38) |
+| **Phishing/typosquatting** | Lookalike domain names mimicking official names | Credential theft, malware delivery | Malicious domain filtering, URL/certificate checks, account protection |
+| **DNS leakage** | Internal queries sent to public resolvers or plaintext DNS | Exposes service names and access behavior | Proper split DNS, encrypted DNS where appropriate, VPN/DoH management |
 
-**DNSSEC không xử lý mọi rủi ro**: nó không mã hóa truy vấn, không ngăn người quản trị hợp lệ nhưng bị chiếm tài khoản sửa dữ liệu zone rồi ký hợp lệ và không bảo vệ người dùng khi họ chủ động mở tên miền phishing khác.
+**DNSSEC does not solve every risk**: it does not encrypt queries, does not stop a compromised legitimate admin from editing zone data and signing it validly, and does not protect users who voluntarily open a different phishing domain.
 
-### Những tín hiệu cần giám sát
+### Signals to Monitor
 
-- Tỷ lệ `NXDOMAIN` hoặc `SERVFAIL` tăng bất thường trên nhiều endpoint.
-- Nhiều truy vấn đến subdomain ngẫu nhiên, nhãn tên rất dài hoặc tần suất đều bất thường.
-- Máy trạm tự gửi DNS đến resolver chưa được phê duyệt hoặc thay đổi resolver sau khi nối Wi-Fi/VPN.
-- IP/NS/MX của domain quan trọng đổi ngoài lịch vận hành.
-- Trả lời DNS lớn hoặc lưu lượng phản hồi tăng đột biến tại dịch vụ không nên mở recursion ra Internet.
+- Sudden spikes in `NXDOMAIN` or `SERVFAIL` across multiple endpoints.
+- Numerous queries to random subdomains, unusually long labels, or suspiciously periodic beacons.
+- Workstations querying unapproved resolvers or changing resolvers after joining Wi-Fi/VPN.
+- Unexpected out-of-window changes to critical domain `A`/`NS`/`MX` records.
+- Oversized DNS replies or sudden outbound response spikes on servers not intended for public recursion.
 
-Những dấu hiệu này chỉ là **đầu mối điều tra**. CDN, phần mềm quản trị, cập nhật dịch vụ và ứng dụng hợp pháp có thể tạo mẫu tương tự. Luôn đối chiếu log firewall, IDS/IPS, endpoint và lịch thay đổi trước khi kết luận có tấn công.
+These signals are only **investigation leads**. CDNs, management agents, service updates, and legitimate software can create similar patterns. Always correlate firewall, IDS/IPS, endpoint logs, and change calendars before concluding an attack.
 
-## 8. Thực hành quan sát luồng DNS
+## 8. Practice: Observing the DNS Flow
 
-Dùng môi trường bạn được phép kiểm tra. `example.com` là tên miền dành cho ví dụ tài liệu; giá trị IP, TTL thực tế phụ thuộc mạng, thời gian và resolver.
+Use an environment you are authorized to test. `example.com` is a documentation domain; actual IPs and TTLs depend on network, time, and resolver.
 
-### 8.1 Linux/macOS với `dig`
+### 8.1 Linux/macOS with `dig`
 
 ```bash
-# Tra A và xem TTL qua resolver đang được cấu hình
+# Query A record and view TTL via configured resolver
 dig example.com A +noall +answer
 
-# Tra IPv6 và bí danh nếu có
+# Query IPv6 and aliases if any
 dig example.com AAAA +noall +answer
 dig www.example.com CNAME +noall +answer
 
-# Đọc status, flags, resolver, thời gian phản hồi
+# Read status, flags, resolver, and query time
 dig example.com A
 
-# So sánh truyền tải TCP với DNS thông thường
+# Compare TCP transport against standard DNS
 dig +tcp example.com A
 
-# Đi từng tầng DNS; có thể thất bại nếu mạng chặn DNS trực tiếp
+# Trace hierarchy; may fail if network blocks direct outbound DNS
 dig +trace www.example.com
 ```
 
-Ví dụ minh họa cho phần trả lời:
+Illustrative answer snippet:
 
 ```text
 ;; ANSWER SECTION:
 api.example.com.   300   IN   A   203.0.113.10
 ```
 
-`300` là TTL; địa chỉ chỉ để minh họa. Nếu không thấy `ANSWER SECTION`, kiểm tra `status` và các section khác; `NOERROR` có thể đi kèm câu trả lời rỗng cho loại bản ghi đã hỏi.
+`300` is the TTL; the address is illustrative only. If `ANSWER SECTION` is absent, inspect `status` and other sections; `NOERROR` can accompany an empty answer for the queried record type.
 
 ### 8.2 Windows PowerShell
 
 ```powershell
-# Tra IPv4
+# Query IPv4
 Resolve-DnsName example.com -Type A
 
-# Tra IPv6
+# Query IPv6
 Resolve-DnsName example.com -Type AAAA
 
-# Xem cache DNS hệ thống
+# View OS DNS cache
 ipconfig /displaydns
 
-# Truy vấn cơ bản
+# Basic query
 nslookup example.com
 ```
 
-`Resolve-DnsName` có thể cho kết quả khác trình duyệt có DNS/cache riêng. Khi so sánh hãy ghi **resolver thực sự**, mạng/VPN, giao thức và thời gian truy vấn.
+`Resolve-DnsName` may differ from browsers using private DNS/caches. When comparing, note the **actual resolver**, network/VPN, protocol, and timestamp.
 
-### 8.3 Quan sát gói tin với Wireshark/tcpdump
+### 8.3 Packet Observation with Wireshark/tcpdump
 
 ```bash
-# Chỉ chạy trong mạng/máy bạn có quyền giám sát
+# Run only on networks/hosts you are authorized to monitor
 sudo tcpdump -ni any 'port 53 or port 853'
 ```
 
-Trong Wireshark, bộ lọc `dns` thường hiển thị DNS có thể giải mã. Với DNS truyền thống, đối chiếu tên truy vấn, loại bản ghi, địa chỉ/port nguồn đích, transaction ID và thời gian để khớp truy vấn/phản hồi. Không ghép gói **chỉ** dựa vào transaction ID khi nhiều luồng chạy song song.
+In Wireshark, the `dns` filter typically shows decodable DNS. For standard DNS, match query name, record type, source/dest addresses/ports, transaction ID, and timing to pair queries and replies. Never match packets **solely** by transaction ID when concurrent flows run.
 
-DoT/DoQ thường xuất hiện ở cổng 853 nhưng payload đã mã hóa; DoH thường nằm trong HTTPS 443 nên không hiển thị nội dung tên truy vấn bằng cách lọc `dns` hoặc `port 53` thông thường. Khi cần điều tra DNS mã hóa, tham khảo log resolver hoặc endpoint phù hợp và được phép.
+DoT/DoQ typically appear on port 853 with encrypted payloads; DoH normally runs inside HTTPS 443 and will not expose queried names under standard `dns` or `port 53` filters. When investigating encrypted DNS, consult authorized resolver or endpoint logs.
 
-### 8.4 Kiểm tra ứng dụng sau khi DNS thành công
+### 8.4 Testing the Application After DNS Succeeds
 
 ```bash
 curl -v https://example.com/
 ```
 
-Quan sát IP được thử, kết nối truyền tải, bắt tay TLS, xác minh chứng chỉ và mã HTTP. Nếu DNS trả IP nhưng kết nối TCP/QUIC bị timeout, cần xem route/firewall/service. Nếu kết nối được nhưng chứng chỉ không hợp lệ, cần điều tra tên/chứng chỉ hoặc cấu hình TLS. Nếu đã nhận HTTP `4xx` hoặc `5xx`, tiếp tục chẩn đoán ứng dụng, proxy và backend.
+Observe the attempted IP, transport connection, TLS handshake, certificate verification, and HTTP status code. If DNS returns an IP yet TCP/QUIC times out, inspect routing/firewalls/listeners. If it connects yet the certificate is invalid, investigate hostname/certificate or TLS config. If HTTP `4xx` or `5xx` returns, diagnose application, proxy, and backend.
 
-## 9. Tách lỗi theo từng lớp
+## 9. Isolating Failures by Layer
 
-| Hiện tượng | Giả thuyết ưu tiên | Kiểm tra tiếp |
+| Symptom | Priority Hypothesis | Next Check |
 |---|---|---|
-| `NXDOMAIN` | Tên không tồn tại tại resolver đang hỏi, sai suffix hoặc split DNS | Đối chiếu tên, resolver, zone và VPN |
-| `NOERROR` không có `A` | Tên có thể chỉ có loại bản ghi khác | Hỏi `AAAA`, `CNAME`; kiểm tra `NODATA` |
-| `SERVFAIL` | Upstream, lỗi DNSSEC validation hoặc resolver | Xem log resolver, quyền truy vấn, chuỗi DNSSEC |
-| DNS timeout | Kênh DNS bị chặn, resolver lỗi, mất kết nối | Kiểm tra UDP/TCP 53, DoT/DoH, route và ACL |
-| Một mạng được, mạng khác lỗi | Split DNS, IPv4/IPv6, resolver hoặc firewall khác nhau | So sánh kết quả và đường đi từ mỗi mạng |
-| Có IP nhưng TCP/QUIC timeout | Route, NAT, firewall hoặc listener | Kiểm tra kết nối IP/port, chính sách phân đoạn |
-| TCP được nhưng TLS lỗi | Chứng chỉ, hostname, thời gian, SNI hoặc TLS interception | Đọc lỗi bắt tay TLS; giữ xác thực chứng chỉ |
-| TLS được nhưng HTTP `4xx/5xx` | Quyền truy cập hoặc lỗi ứng dụng | Kiểm tra HTTP, reverse proxy, log backend |
-| Đổi DNS nhưng vẫn về IP cũ | Cache, TTL, kết nối được tái sử dụng | Xem resolver, TTL còn lại và phiên cũ |
+| `NXDOMAIN` | Name absent on queried resolver, wrong suffix, or split DNS | Verify name, resolver, zone, and VPN |
+| `NOERROR` with no `A` | Name may have only other record types | Query `AAAA`, `CNAME`; check `NODATA` |
+| `SERVFAIL` | Upstream failure, DNSSEC validation failure, or resolver error | Check resolver logs, query rights, DNSSEC chain |
+| DNS timeout | DNS channel blocked, resolver down, connectivity loss | Check UDP/TCP 53, DoT/DoH, routes, and ACLs |
+| Works on one network, fails on another | Split DNS, IPv4/IPv6, different resolvers or firewalls | Compare outputs and paths from each network |
+| IP returned yet TCP/QUIC times out | Routing, NAT, firewall, or listener | Test IP/port connectivity, segmentation policy |
+| TCP works yet TLS fails | Certificate, hostname, clock, SNI, or TLS interception | Read TLS handshake error; preserve cert validation |
+| TLS works yet HTTP `4xx/5xx` | Access permissions or app fault | Check HTTP, reverse proxy, backend logs |
+| DNS changed yet old IP still returned | Cache, TTL, reused persistent connections | Check resolver, remaining TTL, and old sessions |
 
-Quy trình chẩn đoán nên đi từ **hostname → resolver → phản hồi DNS/TTL → IP được chọn → route → TCP/QUIC → TLS → HTTP**. Lưu thời điểm, mạng, trạng thái VPN, công cụ và IP thực sự được dùng để so sánh chính xác.
+Follow the diagnostic order: **hostname → resolver → DNS response/TTL → chosen IP → route → TCP/QUIC → TLS → HTTP**. Record timestamp, network, VPN state, tool, and actual IP used for accurate comparison.
 
-## 10. Tình huống thực tế: VPN kết nối được nhưng intranet không mở
+## 10. Real-World Scenario: VPN Connected Yet Intranet Won't Open
 
-**Bối cảnh:** Nhân viên ở nhà mở `https://intranet.corp.example.com`. VPN hiển thị “Connected” nhưng trình duyệt báo không tìm thấy tên miền. Dịch vụ nội bộ vẫn hoạt động ở `10.20.30.40:443`.
+**Context:** A remote employee opens `https://intranet.corp.example.com`. The VPN shows "Connected," yet the browser reports the domain cannot be found. The internal service is healthy at `10.20.30.40:443`.
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ```text
-Máy trong văn phòng:
+Host in office:
   DNS resolver = 10.20.0.53
   intranet.corp.example.com A = 10.20.30.40
 
-Máy tại nhà sau khi bật VPN:
-  DNS resolver thực tế = resolver công cộng
+Host at home after enabling VPN:
+  Actual DNS resolver = public resolver
   intranet.corp.example.com A = NXDOMAIN
-  Route tới 10.20.30.40 đã có
+  Route to 10.20.30.40 exists
 ```
 
-**Phân tích:** VPN đã cung cấp đường mạng nhưng DNS query vẫn đi ra không gian tên công cộng, nơi không có bản ghi intranet. Đây là lỗi chọn resolver/split DNS. Nếu hệ điều hành hỏi đúng DNS nội bộ mà trình duyệt vẫn lỗi, cần xem trình duyệt có DoH hoặc cache riêng không.
+**Analysis:** The VPN established network routing, yet DNS queries still went to the public namespace, which has no intranet record. This is a resolver selection / split-DNS fault. If the OS queries internal DNS properly while the browser still fails, check whether the browser uses DoH or its own cache.
 
-**Hướng xử lý:** Cấu hình policy cho `corp.example.com` dùng DNS nội bộ qua VPN, xác nhận resolver phục vụ client VPN, kiểm tra route và firewall tới IP/cổng dịch vụ. Đối chiếu truy vấn ở cả hệ điều hành lẫn trình duyệt và theo dõi log trên resolver. Không công bố bản ghi nội bộ ra Internet chỉ để che lỗi cấu hình DNS.
+**Remediation:** Configure policy so `corp.example.com` uses internal DNS over the VPN, confirm the resolver serves VPN clients, and verify routing and firewalls to the service IP/port. Compare queries at both OS and browser levels and check resolver logs. Never publish internal records to the public Internet merely to mask a DNS configuration mistake.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Nếu DNS trả đúng `10.20.30.40` nhưng kết nối 443 timeout, nên kiểm tra gì trước?  
-   *Route, ACL/firewall, listener, VPN và khả năng đi tới IP/port.*
-2. Nếu `Resolve-DnsName` trả đúng mà trình duyệt vẫn `NXDOMAIN`, giả thuyết hợp lý?  
-   *Trình duyệt đang dùng DoH/resolver hoặc cache khác.*
-3. Nếu TLS báo chứng chỉ không khớp hostname, có nên bỏ qua cảnh báo?  
-   *Không. Cần kiểm tra hostname, virtual host và chứng chỉ TLS.*
+1. If DNS returns `10.20.30.40` properly yet port 443 times out, what should be checked first?  
+   *Routes, ACL/firewalls, listener, VPN, and IP/port reachability.*
+2. If `Resolve-DnsName` succeeds while the browser still gets `NXDOMAIN`, what is a reasonable hypothesis?  
+   *The browser is using DoH/a different resolver or cache.*
+3. If TLS warns that the certificate does not match the hostname, should the warning be ignored?  
+   *No. Inspect hostname, virtual host, and TLS certificate.*
 
-## 11. Checklist thiết kế DNS an toàn
+## 11. Secure DNS Design Checklist
 
-1. **Tập trung quản trị resolver:** Biết client ở mỗi VLAN, Wi-Fi, VPN, cloud đang hỏi ai; chỉ cho client được phép dùng recursion.
-2. **Giới hạn đường DNS:** Quản lý UDP/TCP 53 và DNS mã hóa theo thiết kế; quản lý chính sách DNS trong trình duyệt và endpoint.
-3. **Bảo vệ zone:** MFA, phân quyền tối thiểu, bảo vệ API key và zone transfer, kiểm soát/audit thay đổi bản ghi.
-4. **Kiểm tra tính xác thực:** Dùng DNSSEC validation tại nơi có hỗ trợ, giám sát lỗi DNSSEC; không tắt kiểm tra chỉ để né triệu chứng.
-5. **Giữ DNS và VPN nhất quán:** Thử split DNS, private zone, forwarding và đường kết nối trong các mạng nội bộ/cloud.
-6. **Quan sát có ngữ cảnh:** Ghi log mã phản hồi, thay đổi resolver/zone, bất thường truy vấn; đối chiếu firewall, IDS/IPS và endpoint.
-7. **Thử cả dịch vụ đích:** DNS trả đúng mới là một bước; còn phải xác minh route, transport, TLS và ứng dụng.
+1. **Centralize resolver governance:** know whom clients in each VLAN, Wi-Fi, VPN, and cloud ask; grant recursion only to authorized clients.
+2. **Restrict DNS paths:** govern UDP/TCP 53 and encrypted DNS per design; manage DNS policies in browsers and endpoints.
+3. **Protect zones:** enforce MFA, least privilege, API key and zone transfer security, and change auditing.
+4. **Verify authenticity:** enable DNSSEC validation where supported and monitor DNSSEC failures; never disable checks just to hide symptoms.
+5. **Keep DNS and VPN aligned:** test split DNS, private zones, forwarding, and connectivity across internal/cloud networks.
+6. **Monitor with context:** log response codes, resolver/zone changes, and query anomalies; correlate with firewalls, IDS/IPS, and endpoints.
+7. **Test the target service too:** valid DNS is only one step; also verify routing, transport, TLS, and the application.
 
-## Kết luận
+## Conclusion
 
-Trong luồng kết nối TCP/IP, DNS cung cấp thông tin tìm đích. Hệ điều hành và ứng dụng có thể dùng nhiều tầng cache và resolver; sau phân giải, các lớp mạng, truyền tải, TLS và HTTP mới quyết định trải nghiệm thực tế. Nhìn rõ từng điểm chuyển giao giúp xác định sự cố chính xác hơn, ngăn lạm dụng DNS và kết hợp DNS với firewall, phân đoạn mạng, VPN, IDS/IPS trong kiến trúc mạng an toàn.
+In the TCP/IP connection flow, DNS provides target discovery. Operating systems and applications may involve multiple cache and resolver layers; after resolution, network, transport, TLS, and HTTP layers determine the actual outcome. Seeing every handoff clearly makes fault isolation sharper, prevents DNS abuse, and integrates DNS with firewalls, segmentation, VPNs, and IDS/IPS in a secure network architecture.
 
-**Tài liệu chuẩn để học sâu:** RFC 1034/1035 (DNS), RFC 2308 (negative caching), RFC 4033–4035 (DNSSEC), RFC 7858 (DoT), RFC 8484 (DoH), RFC 9250 (DoQ), RFC 9460 (SVCB/HTTPS).
+**Standard references for deeper study:** RFC 1034/1035 (DNS), RFC 2308 (negative caching), RFC 4033–4035 (DNSSEC), RFC 7858 (DoT), RFC 8484 (DoH), RFC 9250 (DoQ), RFC 9460 (SVCB/HTTPS).

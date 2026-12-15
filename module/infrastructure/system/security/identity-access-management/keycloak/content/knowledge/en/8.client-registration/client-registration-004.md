@@ -1,285 +1,285 @@
-# Đăng ký ứng dụng web, SPA, mobile và dịch vụ
+# Registering Web Apps, SPAs, Mobile Apps, and Services
 
-Đăng ký client là bước biến một thành phần của hệ thống thành một bên tham gia có cấu hình rõ ràng trong Keycloak: dùng giao thức nào, thực hiện luồng nào, nhận kết quả đăng nhập ở đâu và được mang theo những quyền nào. Một cấu hình phù hợp cho backend web không nên được sao chép nguyên trạng sang SPA, mobile hoặc tác vụ chạy nền.
+Client registration is the step that turns a system component into a clearly configured participant in Keycloak: which protocol it uses, which flows it runs, where it receives login results, and which permissions it carries. A configuration suited for a web backend should not be copied verbatim to an SPA, mobile app, or background job.
 
-Bài học thuộc chương **Đăng ký client**, hướng dẫn lựa chọn và kiểm chứng cấu hình cho các kiến trúc ứng dụng thường gặp. Trọng tâm là OIDC và OAuth 2.0 trong Keycloak; phần cuối phân biệt thêm trường hợp web dùng SAML. Các nguyên tắc áp dụng cho nhiều nền tảng và ngôn ngữ, không phụ thuộc framework bảo mật cụ thể.
+This lesson belongs to the **Client Registration** chapter and guides the selection and verification of configurations for common application architectures. The focus is on OIDC and OAuth 2.0 in Keycloak; the end further distinguishes web applications using SAML. The principles apply across platforms and languages, independent of specific security frameworks.
 
-## 1. Bắt đầu từ nơi thực hiện giao thức
+## 1. Start from Where the Protocol Executes
 
-Trước khi mở Admin Console, xác định thành phần nào:
+Before opening the Admin Console, identify which component:
 
-- Khởi tạo yêu cầu đăng nhập.
-- Nhận authorization code hoặc assertion.
-- Gọi token endpoint.
-- Giữ secret hoặc private key nếu có.
-- Lưu token và gửi token tới API.
+- Initiates the login request.
+- Receives the authorization code or assertion.
+- Calls the token endpoint.
+- Holds the secret or private key, if any.
+- Stores tokens and sends tokens to APIs.
 
-Một sản phẩm có thể cần nhiều đăng ký client:
+One product may require multiple client registrations:
 
 ```text
-Nền tảng học trực tuyến
-├── learning-web: backend web quản lý phiên
-├── learning-spa: SPA trực tiếp thực hiện OIDC
-├── learning-mobile: ứng dụng mobile
-├── catalog-sync: tác vụ đồng bộ chạy nền
-└── course-api: API có role và audience riêng theo thiết kế
+Online learning platform
+├── learning-web: session-managing web backend
+├── learning-spa: SPA directly executing OIDC
+├── learning-mobile: mobile application
+├── catalog-sync: background synchronization job
+└── course-api: API with dedicated roles and audience per design
 ```
 
-Không bắt buộc phải có cả backend web lẫn SPA trong cùng sản phẩm. Sơ đồ minh họa các thành phần với ranh giới khác nhau, không phải một danh sách phải tạo đủ.
+It is not mandatory to have both a web backend and an SPA in the same product. The diagram illustrates components with distinct boundaries, not a checklist requiring all to be created.
 
-## 2. Ma trận lựa chọn cấu hình
+## 2. Configuration Selection Matrix
 
-| Thành phần | Chủ thể thực hiện OAuth/OIDC | Xác thực client | Luồng chính tham khảo |
+| Component | Entity Executing OAuth/OIDC | Client Authentication | Reference Primary Flow |
 |---|---|---|---|
-| Web có backend giữ token | Backend | Bật với phương thức phù hợp | Authorization Code, kết hợp PKCE theo thiết kế |
-| BFF phục vụ frontend | BFF | Bật nếu giữ được thông tin xác thực | Authorization Code và PKCE |
-| SPA trực tiếp làm OIDC | Trình duyệt | Tắt đối với public client | Authorization Code với PKCE S256 |
-| Mobile trực tiếp làm OIDC | Ứng dụng native | Không dựa vào shared secret nhúng sẵn | Authorization Code với PKCE S256 |
-| Dịch vụ không có người dùng | Workload máy chủ | Bật | Client credentials nếu đúng nhu cầu |
-| API chỉ nhận và kiểm tra JWT | Resource server | Theo vai trò và kiến trúc đăng ký | Không cần bật đăng nhập tương tác chỉ để xác minh token |
+| Web app with backend holding tokens | Backend | Enabled with appropriate method | Authorization Code, combined with PKCE per design |
+| BFF serving frontend | BFF | Enabled if capable of keeping credentials | Authorization Code and PKCE |
+| SPA directly performing OIDC | Browser | Disabled for public client | Authorization Code with PKCE S256 |
+| Mobile app directly performing OIDC | Native app | Do not rely on embedded shared secret | Authorization Code with PKCE S256 |
+| Userless service | Server workload | Enabled | Client credentials if fitting need |
+| API only receiving and verifying JWTs | Resource server | Per registration role and architecture | No need to enable interactive login solely to verify tokens |
 
-Tên công nghệ giao diện không quyết định hoàn toàn loại client. Một trang dùng JavaScript vẫn có thể sử dụng BFF confidential; một ứng dụng có backend vẫn có thể để SPA trực tiếp là public client. Cần xác định ai thực sự gọi token endpoint.
+The name of the UI technology does not solely dictate the client type. A JavaScript page can still use a confidential BFF; an app with a backend can still have an SPA act directly as a public client. Identify who actually calls the token endpoint.
 
-## 3. Chuẩn bị hồ sơ đăng ký
+## 3. Preparing a Registration Profile
 
-Một hồ sơ tối thiểu nên có:
+A minimal profile should contain:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 |---|---|
-| Realm và môi trường | `learning`, production |
+| Realm and environment | `learning`, production |
 | Client ID | `learning-spa-prod` |
-| Chủ sở hữu | Đội phụ trách cổng học viên |
-| Kiểu ứng dụng | SPA trực tiếp thực hiện OIDC |
-| URL ứng dụng | `https://learn.example.com` |
-| Callback đăng nhập | `https://learn.example.com/auth/callback` |
-| Điểm quay lại sau logout | `https://learn.example.com/signed-out` |
-| Web origin cần thiết | `https://learn.example.com` |
-| API đích | `course-api` |
-| Role hoặc scope cần dùng | Quyền đọc và thao tác học tập theo chính sách |
-| Phương thức quản lý thông tin xác thực | Không có shared secret ở SPA; backend/dịch vụ có cơ chế riêng |
-| Tiêu chí kiểm tra | Đăng nhập, từ chối callback sai, quyền đúng và logout đúng phạm vi |
+| Owner | Student portal team |
+| Application type | SPA directly executing OIDC |
+| Application URL | `https://learn.example.com` |
+| Login callback | `https://learn.example.com/auth/callback` |
+| Post-logout destination | `https://learn.example.com/signed-out` |
+| Required Web Origin | `https://learn.example.com` |
+| Target API | `course-api` |
+| Required roles or scopes | Learning read and action permissions per policy |
+| Credential management method | No shared secret in SPA; backend/services have separate mechanisms |
+| Test criteria | Login, invalid callback rejection, right permissions, and properly scoped logout |
 
-Tách client giữa môi trường giúp không phải đưa callback localhost hoặc staging vào đăng ký production. Client ID là định danh có thể công khai; secret hoặc private key là thông tin cần được bảo vệ.
+Separating clients across environments avoids putting localhost or staging callbacks into production registrations. Client ID is a public-safe identifier; secrets or private keys are data that must be protected.
 
-Không tái sử dụng một client cho các ứng dụng có chủ sở hữu, luồng hoặc quyền rất khác nhau chỉ để giảm số mục trong Admin Console.
+Do not reuse one client for applications with very different owners, flows, or permissions just to reduce the number of entries in the Admin Console.
 
-## 4. Các bước chung trong Keycloak
+## 4. General Steps in Keycloak
 
-### Bước 1: Chọn đúng realm và giao thức
+### Step 1: Select the Right Realm and Protocol
 
-Tạo client trong realm đã được quyết định theo kiến trúc danh tính và tenant. Với ứng dụng OIDC, chọn giao thức OpenID Connect. Nếu ứng dụng thực sự là SAML Service Provider, cần cấu hình theo SAML và metadata tương ứng.
+Create the client in the realm chosen according to the identity and tenancy architecture. For OIDC apps, choose the OpenID Connect protocol. If the application is genuinely a SAML Service Provider, configure it per SAML and corresponding metadata.
 
-Không chọn giao thức chỉ vì một loại giao diện đăng nhập trông quen thuộc. Giao thức phải khớp khả năng của ứng dụng.
+Do not pick a protocol simply because a login UI looks familiar. The protocol must match the application's capabilities.
 
-### Bước 2: Đặt Client ID và thông tin nhận diện
+### Step 2: Set Client ID and Identification Info
 
-Chọn ID ổn định, có quy ước và phân biệt được môi trường. Tên hiển thị có thể thân thiện với người dùng, nhưng hệ thống tích hợp phải dùng đúng Client ID.
+Choose a stable ID following conventions that distinguishes environments. Display name can be human-friendly, but integrating systems must use the exact Client ID.
 
-Keycloak còn có mã nội bộ của client. Khi dùng Admin API, cần phân biệt mã nội bộ này với Client ID; nhiều endpoint quản trị yêu cầu mã nội bộ.
+Keycloak also has an internal client ID. When using the Admin API, distinguish this internal ID from the Client ID; many administrative endpoints require the internal ID.
 
-### Bước 3: Bật đúng khả năng
+### Step 3: Enable Only the Right Capabilities
 
-Chỉ bật các luồng được kiến trúc sử dụng. Không bật đồng thời standard flow, implicit flow, direct access grants và service account theo thói quen.
+Enable only flows used by the architecture. Do not enable standard flow, implicit flow, direct access grants, and service account simultaneously out of habit.
 
-Đối với các kiến trúc tương tác được mô tả trong bài, ưu tiên code flow với PKCE thay vì chuyển token trực tiếp qua luồng implicit hoặc tự thu thập mật khẩu người dùng tại ứng dụng.
+For the interactive architectures described in this lesson, prefer code flow with PKCE over passing tokens directly via implicit flow or collecting user passwords in the app.
 
-### Bước 4: Khai báo URL và phương thức xác thực
+### Step 4: Declare URLs and Authentication Method
 
-Nhập callback, post-logout redirect và origin theo đúng vai trò của từng trường. Với confidential client, cấu hình phương thức xác thực và cấp phát thông tin xác thực qua kênh vận hành phù hợp.
+Enter callbacks, post-logout redirects, and origins according to each field's exact role. For confidential clients, configure the authentication method and provision credentials via an appropriate operational channel.
 
-### Bước 5: Thiết kế scope, role và audience
+### Step 5: Design Scopes, Roles, and Audience
 
-Xác định role người dùng/service account có thể có và phạm vi role client được nhận. Kiểm tra mapper phát claim cho API và audience của token.
+Determine which user/service account roles apply and the scope of roles the client may receive. Check mappers emitting claims for APIs and token audience.
 
-### Bước 6: Kiểm chứng bằng luồng thật
+### Step 6: Verify with Real Flows
 
-Đăng nhập hoặc cấp token bằng đúng ứng dụng, sau đó gọi API. Kiểm tra cả thao tác được phép và bị từ chối. Phản hồi lưu client thành công chưa chứng minh tích hợp hoạt động đúng.
+Log in or obtain tokens using the actual application, then call APIs. Verify both allowed and rejected operations. A successful client-save response does not prove the integration works properly.
 
-## 5. Đăng ký ứng dụng web có backend
+## 5. Registering a Web App with Backend
 
-### 5.1. Mô hình
+### 5.1. Model
 
-Trình duyệt được chuyển tới Keycloak để xác thực. Authorization code quay về callback của backend. Backend đổi code, giữ token và quản lý phiên ứng dụng theo thiết kế.
+The browser is redirected to Keycloak to authenticate. The authorization code returns to the backend's callback. The backend exchanges the code, keeps tokens, and manages the application session per design.
 
 ```text
-Trình duyệt → Keycloak → callback backend
-                             ↓
-                       token endpoint
-                             ↓
-                      phiên ứng dụng
+Browser → Keycloak → backend callback
+                           ↓
+                     token endpoint
+                           ↓
+                   application session
 ```
 
-Backend có thể là confidential client nếu môi trường vận hành giữ được secret hoặc private key khỏi người dùng cuối.
+The backend can be a confidential client if the operating environment can keep secrets or private keys away from end users.
 
-### 5.2. Cấu hình tham khảo
+### 5.2. Reference Configuration
 
-| Mục | Lựa chọn tham khảo |
+| Item | Reference Choice |
 |---|---|
-| Client authentication | Bật |
-| Standard flow | Bật |
-| PKCE | Dùng S256 theo thư viện và chính sách triển khai |
-| Implicit flow | Tắt nếu không có nhu cầu đã được xác định |
-| Direct access grants | Tắt cho kiến trúc đăng nhập qua trình duyệt này |
-| Service account | Tắt nếu client không thực hiện công việc bằng danh tính máy |
-| Valid redirect URIs | Callback cụ thể của backend |
-| Valid post logout redirect URIs | Điểm quay lại được phép, nếu sử dụng |
-| Web origins | Chỉ khai báo khi có truy cập chéo nguồn từ trình duyệt thật sự cần thiết |
+| Client authentication | Enabled |
+| Standard flow | Enabled |
+| PKCE | Use S256 per library and deployment policy |
+| Implicit flow | Disabled unless an identified need exists |
+| Direct access grants | Disabled for this browser login architecture |
+| Service account | Disabled if the client does not perform machine-identity tasks |
+| Valid redirect URIs | Specific backend callbacks |
+| Valid post logout redirect URIs | Permitted return destinations, if used |
+| Web origins | Declare only when cross-origin browser requests are genuinely needed |
 
-Ví dụ:
+Example:
 
 ```text
 Client ID: learning-web-prod
 Callback: https://portal.example.com/oidc/callback
-Sau logout: https://portal.example.com/signed-out
+Post-logout: https://portal.example.com/signed-out
 ```
 
-URL trên phải khớp với cấu hình thư viện của backend, kể cả scheme, hostname, port và đường dẫn. Nếu ứng dụng chạy sau reverse proxy, cần kiểm tra URL công khai mà backend tạo ra thay vì chỉ nhìn địa chỉ nội bộ.
+The URLs above must match the backend library's configuration, including scheme, hostname, port, and path. If the app runs behind a reverse proxy, verify the public URL generated by the backend rather than looking only at internal addresses.
 
-### 5.3. Thông tin xác thực và phiên
+### 5.3. Credentials and Sessions
 
-Secret hoặc private key phải được giữ tại backend, không được đưa vào HTML hoặc endpoint cấu hình trả cho trình duyệt. Nếu dùng cookie phiên ứng dụng, cấu hình cookie và bảo vệ CSRF phù hợp với thiết kế.
+Secrets or private keys must stay on the backend, never embedded in HTML or configuration endpoints returned to browsers. If using application session cookies, configure cookies and CSRF protection fitting the design.
 
-Code flow có xác thực client không làm mất nhu cầu kiểm tra tương quan giao dịch, token và phiên. Dùng thư viện OIDC phù hợp và giữ các bước kiểm tra của thư viện.
+Code flow with client authentication does not remove the need to verify transaction correlation, tokens, and sessions. Use a suitable OIDC library and retain its built-in checks.
 
-## 6. Đăng ký SPA trực tiếp thực hiện OIDC
+## 6. Registering an SPA Directly Executing OIDC
 
-### 6.1. Mô hình
+### 6.1. Model
 
-SPA chạy trong trình duyệt nhận code và trực tiếp đổi code lấy token. Mã frontend không thể giữ một secret dùng chung khỏi người dùng.
+The SPA running in the browser receives the code and directly exchanges it for tokens. Frontend code cannot keep a shared secret hidden from users.
 
-Vì vậy, dùng public client và Authorization Code với PKCE S256. Biến môi trường được đóng gói vào bundle frontend vẫn có thể bị đọc; không dùng nó để cất client secret.
+Therefore, use a public client and Authorization Code with PKCE S256. Environment variables bundled into the frontend package can still be read; do not use them to store a client secret.
 
-### 6.2. Cấu hình tham khảo
+### 6.2. Reference Configuration
 
-| Mục | Lựa chọn tham khảo |
+| Item | Reference Choice |
 |---|---|
-| Client authentication | Tắt |
-| Standard flow | Bật |
-| PKCE | Yêu cầu hoặc thực thi S256 theo cấu hình được hỗ trợ |
-| Implicit flow | Tắt cho kiến trúc này |
-| Direct access grants | Tắt |
-| Service account | Tắt |
-| Valid redirect URIs | Các route callback chính xác mà thư viện sử dụng |
-| Web origins | Origin frontend cụ thể cần gọi endpoint từ trình duyệt |
+| Client authentication | Disabled |
+| Standard flow | Enabled |
+| PKCE | Require or enforce S256 per supported configuration |
+| Implicit flow | Disabled for this architecture |
+| Direct access grants | Disabled |
+| Service account | Disabled |
+| Valid redirect URIs | Exact callback routes used by the library |
+| Web origins | Specific frontend origins needing to call endpoints from the browser |
 
-Ví dụ:
+Example:
 
 ```text
 Client ID: learning-spa-prod
-Ứng dụng: https://learn.example.com
+Application: https://learn.example.com
 Callback: https://learn.example.com/auth/callback
 Origin: https://learn.example.com
-Sau logout: https://learn.example.com/signed-out
+Post-logout: https://learn.example.com/signed-out
 ```
 
-Nếu thư viện dùng thêm một callback chuyên biệt để kiểm tra phiên hoặc xử lý một luồng cụ thể, chỉ đăng ký đường dẫn cần thiết sau khi xác nhận chức năng đó thực sự được dùng.
+If the library uses an additional dedicated callback for session checks or specific flows, register only the needed path after confirming that feature is actually used.
 
-### 6.3. Redirect URI khác origin
+### 6.3. Redirect URI Differs from Origin
 
-Hai giá trị sau có nhiệm vụ khác nhau:
+These two values serve different roles:
 
 ```text
 Redirect URI: https://learn.example.com/auth/callback
 Origin:       https://learn.example.com
 ```
 
-Redirect URI là nơi nhận kết quả điều hướng. Origin gồm scheme, host và port nếu có, không phải đường dẫn callback. CORS không thay thế kiểm tra redirect URI và không xác thực danh tính client ngoài trình duyệt.
+The Redirect URI receives navigation results. An origin consists of scheme, host, and port if any, not the callback path. CORS does not replace redirect URI checks and does not authenticate client identity outside the browser.
 
-### 6.4. Token nằm trong ranh giới trình duyệt
+### 6.4. Tokens Reside Within the Browser Boundary
 
-Cần thiết kế quản lý token cùng phòng chống XSS và vòng đời phiên. PKCE giúp ràng buộc code với giao dịch gốc, nhưng không bảo vệ token khỏi mã độc đang chạy trong chính origin của SPA.
+Token management must be designed alongside XSS prevention and session lifecycle. PKCE binds the code to the original transaction, but it does not protect tokens from malicious code executing within the SPA's own origin.
 
-Nếu yêu cầu kiến trúc muốn giữ token khỏi JavaScript, cân nhắc BFF thay vì thêm secret vào SPA.
+If architectural requirements demand keeping tokens away from JavaScript, consider a BFF instead of adding a secret to the SPA.
 
-## 7. Đăng ký frontend dùng BFF
+## 7. Registering a Frontend Using a BFF
 
-Trong mô hình BFF, frontend gọi backend chuyên trách và backend mới là OAuth/OIDC client. BFF nhận callback, xác thực với Keycloak, đổi code và có thể giữ token hoàn toàn tại máy chủ.
+In the BFF model, the frontend calls a dedicated backend, and that backend is the OAuth/OIDC client. The BFF receives the callback, authenticates with Keycloak, exchanges the code, and can keep tokens completely on the server.
 
-Cấu hình client thường tương tự web backend:
+Client configuration is typically similar to a web backend:
 
 ```text
-Client authentication: bật
-Standard flow: bật
-PKCE: S256 theo thiết kế
-Callback: endpoint của BFF
-Secret/private key: chỉ BFF được truy cập
+Client authentication: enabled
+Standard flow: enabled
+PKCE: S256 per design
+Callback: BFF endpoint
+Secret/private key: accessible only to BFF
 ```
 
-Frontend có thể dùng cookie phiên với BFF thay vì tự giữ access token. Điều này chuyển trách nhiệm quản lý token sang backend, đồng thời tạo trách nhiệm quản lý phiên, CSRF và giới hạn những API mà BFF cho phép gọi.
+The frontend can use session cookies with the BFF instead of holding access tokens itself. This moves token management responsibility to the backend, while introducing responsibilities for session management, CSRF protection, and restricting which APIs the BFF allows calling.
 
-Không xây một endpoint trả secret cho frontend để frontend tự đổi code. Khi đó thông tin xác thực đã vượt khỏi ranh giới confidential và mô hình BFF không còn đạt mục tiêu ban đầu.
+Do not build an endpoint returning the secret to the frontend so the frontend can exchange codes itself. At that point, credentials have crossed outside the confidential boundary and the BFF pattern no longer achieves its original goal.
 
-## 8. Đăng ký ứng dụng mobile
+## 8. Registering a Mobile App
 
-### 8.1. Chọn public client cho ứng dụng trực tiếp làm OAuth
+### 8.1. Choose Public Client for Apps Directly Doing OAuth
 
-Bản cài mobile được phân phối tới người dùng, nên không dựa vào một client secret cố định nhúng sẵn. Dùng code flow với PKCE S256 và cơ chế trình duyệt hệ thống phù hợp với nền tảng.
+Mobile installers are distributed to users, so do not rely on a static embedded client secret. Use code flow with PKCE S256 and the platform-appropriate system browser mechanism.
 
-| Mục | Lựa chọn tham khảo |
+| Item | Reference Choice |
 |---|---|
-| Client authentication | Tắt đối với native public client thông thường |
-| Standard flow | Bật |
+| Client authentication | Disabled for typical native public clients |
+| Standard flow | Enabled |
 | PKCE | S256 |
-| Direct access grants | Tắt cho kiến trúc này |
-| Service account | Tắt |
-| Redirect URI | Callback native đã được kiểm soát theo nền tảng |
-| Web origins | Không sao chép origin của SPA nếu ứng dụng không có nhu cầu CORS tương ứng |
+| Direct access grants | Disabled for this architecture |
+| Service account | Disabled |
+| Redirect URI | Platform-controlled native callback |
+| Web origins | Do not copy SPA origins if the app has no corresponding CORS need |
 
-### 8.2. Chọn callback native
+### 8.2. Choosing Native Callbacks
 
-Callback có thể dùng cơ chế HTTPS được hệ điều hành liên kết với ứng dụng hoặc URI scheme phù hợp với nền tảng và máy chủ xác thực.
+Callbacks can use OS-associated HTTPS app links or URI schemes fitting the platform and authorization server.
 
-Ví dụ về hình dạng, không phải cấu hình dùng chung cho mọi nền tảng:
+Format examples, not a universal configuration across platforms:
 
 ```text
 HTTPS app link: https://mobile-login.example.com/oauth/callback
 Custom scheme: com.example.learning:/oauth2redirect
 ```
 
-Với HTTPS app link, tổ chức cần kiểm soát domain và thiết lập liên kết ứng dụng theo yêu cầu hệ điều hành. Với custom scheme, cần đánh giá việc ứng dụng khác có thể đăng ký cùng scheme và duy trì bảo vệ PKCE.
+With HTTPS app links, the organization must control the domain and configure app associations per OS requirements. With custom schemes, evaluate the risk that another app could register the same scheme and maintain PKCE protection.
 
-Ứng dụng desktop dùng loopback callback là trường hợp riêng. Cách xử lý host và port phải phù hợp với nền tảng, thư viện và phiên bản Keycloak đang dùng; không giải quyết bằng một wildcard cho phép callback tới mọi địa chỉ.
+Desktop apps using loopback callbacks are a special case. Handling hosts and ports must match the platform, library, and Keycloak version used; do not solve it with a wildcard permitting callbacks to any address.
 
-### 8.3. Tách client khi ranh giới vận hành khác nhau
+### 8.3. Separate Clients When Operational Boundaries Differ
 
-Có thể tách client cho iOS, Android hoặc các bản phát hành có callback và chính sách khác nhau. Quyết định dựa vào khả năng quản trị, điều tra và thu hồi, không chỉ vì tên sản phẩm giống nhau.
+Clients can be separated for iOS, Android, or releases with different callbacks and policies. Base the decision on governance, investigation, and revocation needs, not just matching product names.
 
-Không ghi token hoặc verifier vào log ứng dụng khi hỗ trợ người dùng. Bảo vệ token được lưu trên thiết bị theo khả năng hệ điều hành và có quy trình xử lý khi người dùng mất thiết bị.
+Do not log tokens or verifiers into application logs during user support. Protect tokens stored on the device per OS capabilities and have a process for handling lost devices.
 
-## 9. Đăng ký dịch vụ chạy nền hoặc machine-to-machine
+## 9. Registering a Background Service or Machine-to-Machine Client
 
-### 9.1. Xác nhận có thật sự là danh tính máy
+### 9.1. Confirm It Is Truly a Machine Identity
 
-Một worker đồng bộ danh mục không cần giả làm học viên hoặc thu thập mật khẩu quản trị viên. Nếu tác vụ được thực hiện bằng danh tính của chính dịch vụ, có thể dùng client credentials.
+A catalog synchronization worker does not need to impersonate a student or collect an administrator's password. If the task runs under the service's own identity, client credentials can be used.
 
-Ví dụ:
+Example:
 
 ```text
 Client ID: catalog-sync-prod
-Nhiệm vụ: cập nhật danh mục khóa học
-API đích: course-api
-Quyền cần: catalog.sync
+Task: update course catalog
+Target API: course-api
+Required permission: catalog.sync
 ```
 
-### 9.2. Cấu hình tham khảo
+### 9.2. Reference Configuration
 
-| Mục | Lựa chọn tham khảo |
+| Item | Reference Choice |
 |---|---|
-| Client authentication | Bật |
-| Service account/client credentials | Bật |
-| Standard flow | Tắt nếu không có người dùng đăng nhập qua client này |
-| Implicit flow | Tắt |
-| Direct access grants | Tắt |
-| Redirect URI | Không cần callback tương tác cho riêng client credentials |
-| Role service account | Chỉ các role máy cần dùng |
-| Role scope mapping | Giới hạn tập role có thể phát cho client |
-| Audience | API mà dịch vụ thật sự gọi |
+| Client authentication | Enabled |
+| Service account/client credentials | Enabled |
+| Standard flow | Disabled if no users log in via this client |
+| Implicit flow | Disabled |
+| Direct access grants | Disabled |
+| Redirect URI | No interactive callback needed solely for client credentials |
+| Service account roles | Only required machine roles |
+| Role scope mapping | Limit the set of roles issuable to the client |
+| Audience | APIs the service actually calls |
 
-Xác thực bằng secret hoặc phương thức dựa trên chữ ký phải khớp cấu hình của client. Thông tin xác thực được cấp cho workload qua cơ chế quản lý bí mật, không đặt trong repository hoặc frontend.
+Authentication with secret or signature-based methods must match the client's configuration. Credentials are delivered to the workload via secrets management, not stored in repositories or frontends.
 
-### 9.3. Yêu cầu token minh họa
+### 9.3. Illustrative Token Request
 
-Ví dụ khi client được cấu hình dùng `client_secret_basic`:
+Example when the client is configured with `client_secret_basic`:
 
 ```http
 POST /realms/learning/protocol/openid-connect/token HTTP/1.1
@@ -290,57 +290,57 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials
 ```
 
-Thư viện cần tạo header đúng phương thức xác thực đã chọn. Đây là hình dạng minh họa; không thay bằng thông tin xác thực thật trong tài liệu hoặc log hỗ trợ.
+The library must generate the header according to the selected authentication method. This is an illustrative shape; never substitute real credentials in documentation or support logs.
 
-Token này đại diện cho ngữ cảnh dịch vụ, không chứng minh một người dùng cuối đã phê duyệt hành động. API cần phân biệt các kiểu chủ thể theo hợp đồng của hệ thống.
+This token represents the service context, not proof that an end user approved an action. APIs must distinguish subject types per the system's contract.
 
-### 9.4. Kiểm tra cả role service account và scope của client
+### 9.4. Check Both Service Account Roles and Client Scope
 
-Có thể xảy ra hai lỗi khác nhau:
+Two distinct errors can occur:
 
-- Service account chưa được gán role cần thiết.
-- Service account có role nhưng phạm vi client hoặc mapper không phát role vào token.
+- The service account has not been assigned the required role.
+- The service account has the role, but client scope or mappers do not emit the role into the token.
 
-Bật service account không tự cấp quyền nghiệp vụ hay quyền quản trị realm. Chỉ cấp quyền đủ cho nhiệm vụ của dịch vụ.
+Enabling a service account does not automatically grant business permissions or realm admin privileges. Grant only permissions sufficient for the service's task.
 
-## 10. Đăng ký API với vai trò resource server
+## 10. Registering an API as a Resource Server
 
-API có thể cần đăng ký riêng để định nghĩa client role, audience hoặc cấu hình Authorization Services theo kiến trúc. Vai trò này khác với client khởi tạo đăng nhập.
+An API may need its own registration to define client roles, audience, or Authorization Services configuration depending on architecture. This role differs from a client initiating login.
 
-Ví dụ:
+Example:
 
 ```text
-learning-spa-prod → yêu cầu đăng nhập và nhận token
-course-api       → tài nguyên nhận token
+learning-spa-prod → requests login and receives tokens
+course-api        → resource receiving tokens
 ```
 
-Token có thể được phát cho SPA nhưng có audience là `course-api` và mang các role thuộc `course-api`, nếu scope và mapper được cấu hình phù hợp.
+A token can be issued to the SPA while having `course-api` as its audience and carrying roles belonging to `course-api`, if scopes and mappers are configured appropriately.
 
-Không bật code flow hoặc service account cho API chỉ vì muốn API kiểm tra JWT. API có thể xác minh token bằng khóa công khai đáng tin cậy từ Keycloak theo cấu hình; không cần phân phối client secret của SPA cho API.
+Do not enable code flow or service accounts for an API just to let the API check JWTs. An API can verify tokens using trusted public keys from Keycloak per configuration; there is no need to distribute the SPA's client secret to the API.
 
-Nếu API dùng introspection, Authorization Services hoặc gọi các endpoint cần xác thực client, phải cấu hình cơ chế tương ứng. Không coi mọi API có cùng nhu cầu.
+If the API uses introspection, Authorization Services, or calls endpoints requiring client authentication, configure the corresponding mechanism. Do not assume every API has identical needs.
 
-## 11. Cấu hình role, scope và audience sau khi tạo client
+## 11. Configuring Roles, Scopes, and Audience After Creating the Client
 
-Đăng ký client mới chỉ tạo khung giao thức. Cần hoàn thiện hợp đồng quyền:
+Creating a client only establishes the protocol skeleton. The permission contract still needs completion:
 
-1. Định nghĩa role ở phạm vi realm hoặc client phù hợp.
-2. Gán role cho người dùng, group hoặc service account theo chính sách.
-3. Giới hạn phạm vi role client được nhận.
-4. Gắn default/optional client scope cần thiết.
-5. Kiểm tra mapper phát đúng claim hoặc attribute.
-6. Bảo đảm audience phù hợp với API đích.
-7. Kiểm tra quyền trên tenant và tài nguyên tại API.
+1. Define roles at the appropriate realm or client level.
+2. Assign roles to users, groups, or service accounts per policy.
+3. Restrict the scope of roles the client can receive.
+4. Attach required default/optional client scopes.
+5. Verify mappers emit the right claims or attributes.
+6. Ensure audience matches target APIs.
+7. Enforce tenant and resource permissions at the API.
 
-Người dùng có role không buộc mọi client nhận role đó. Client được phép nhận role cũng không tự cấp role cho mọi người dùng.
+A user having a role does not force every client to receive that role. A client being allowed to receive a role also does not automatically grant that role to every user.
 
-Nếu dùng `Full Scope Allowed`, cần hiểu mức độ mở rộng phạm vi token. Khi thiết kế yêu cầu allowlist rõ ràng, tắt phạm vi toàn bộ và cấu hình role scope mapping tương ứng. Không bật mọi scope chỉ để một thử nghiệm hết báo `403`.
+If using `Full Scope Allowed`, understand how broadly it expands token scope. When the design requires an explicit allowlist, turn off full scope and configure corresponding role scope mappings. Do not enable all scopes just to stop a test from returning `403`.
 
-## 12. Tạo client qua Admin REST API
+## 12. Creating Clients via Admin REST API
 
-Có thể đăng ký bằng Admin Console hoặc tự động hóa qua Admin API. Tự động hóa giúp lặp lại cấu hình giữa môi trường, nhưng vẫn phải xác nhận đúng realm và tránh cập nhật nhầm client đang tồn tại.
+Clients can be registered via the Admin Console or automated via the Admin API. Automation helps repeat configurations across environments, but must still confirm the right realm and avoid accidentally overwriting existing clients.
 
-Ví dụ tạo một SPA public client:
+Example creating an SPA public client:
 
 ```http
 POST /admin/realms/learning/clients HTTP/1.1
@@ -350,7 +350,7 @@ Content-Type: application/json
 
 {
   "clientId": "learning-spa-prod",
-  "name": "Cổng học viên",
+  "name": "Student Portal",
   "protocol": "openid-connect",
   "enabled": true,
   "publicClient": true,
@@ -371,99 +371,99 @@ Content-Type: application/json
 }
 ```
 
-Đây là ví dụ thuộc mô hình SPA trực tiếp làm OIDC. Nó không thay thế toàn bộ cấu hình realm, client scope, role scope mapping, audience, post-logout redirect và chính sách áp dụng. Với `fullScopeAllowed` tắt, cần bổ sung phạm vi role đúng nhu cầu trước khi kỳ vọng token có role ứng dụng.
+This example belongs to the SPA directly performing OIDC model. It does not replace full realm configuration, client scopes, role scope mappings, audience, post-logout redirects, and applied policies. With `fullScopeAllowed` disabled, required role scopes must be added before expecting application roles in tokens.
 
-Khi tạo thành công, ghi nhận mã nội bộ của client từ phản hồi hoặc truy vấn xác nhận. Nếu Client ID đã tồn tại, công cụ phải đối chiếu chủ sở hữu và trạng thái thay vì tự ghi đè toàn bộ cấu hình.
+Upon successful creation, record the client's internal ID from the response or a confirmation query. If the Client ID already exists, tooling must verify ownership and state rather than blindly overwriting the entire configuration.
 
-Không dùng cùng một JSON rồi chỉ đổi Client ID để tạo confidential web, mobile và dịch vụ. Mỗi loại cần thay đổi có chủ đích về xác thực, luồng, callback và quyền.
+Do not take the same JSON and merely change the Client ID to create confidential web, mobile, and service clients. Each type requires intentional changes to authentication, flows, callbacks, and permissions.
 
-Nếu tổ chức dùng Dynamic Client Registration, cần thiết kế riêng chính sách ai được đăng ký, loại token đăng ký và khả năng cập nhật. Không coi endpoint đăng ký động là API công khai không cần kiểm soát chỉ vì muốn onboarding nhanh.
+If the organization uses Dynamic Client Registration, design separate policies for who can register, registration token types, and update capabilities. Do not treat dynamic registration endpoints as uncontrolled public APIs just for fast onboarding.
 
-## 13. URL công khai, reverse proxy và môi trường
+## 13. Public URLs, Reverse Proxies, and Environments
 
-Ứng dụng và Keycloak có thể chạy qua load balancer hoặc reverse proxy. Cần thống nhất:
+Applications and Keycloak may run behind load balancers or reverse proxies. Align on:
 
-- Issuer và hostname công khai mà ứng dụng tin cậy.
-- Địa chỉ authorization/token endpoint mà thư viện sử dụng theo cấu hình.
-- URL callback do ứng dụng tạo ra sau proxy.
-- Context path nếu Keycloak hoặc ứng dụng có prefix.
-- Scheme HTTPS, port và đường dẫn bên ngoài.
+- Public issuer and hostname trusted by the application.
+- Authorization/token endpoint addresses used by the library per configuration.
+- Callback URLs generated by the application behind the proxy.
+- Context paths if Keycloak or the application has a prefix.
+- External HTTPS scheme, port, and path.
 
-Ví dụ lỗi thường gặp:
+Common error example:
 
 ```text
-Đăng ký callback: https://portal.example.com/oidc/callback
-Ứng dụng gửi:     http://internal-web:8080/oidc/callback
+Registered callback: https://portal.example.com/oidc/callback
+Application sends:   http://internal-web:8080/oidc/callback
 ```
 
-Thêm địa chỉ nội bộ vào production để che lỗi proxy có thể làm danh sách callback rộng hơn cần thiết. Cần sửa cấu hình tạo URL và topology tin cậy trước.
+Adding internal addresses to production to mask a proxy error can make the callback list wider than necessary. Fix URL generation and proxy trust topology first.
 
-Mỗi môi trường nên có cấu hình và thông tin xác thực riêng. Không dùng secret production cho local development, và không giữ callback thử nghiệm trong client production nếu không có nhu cầu được xác nhận.
+Each environment should have separate configurations and credentials. Do not use a production secret for local development, and do not keep test callbacks in production clients without a confirmed need.
 
-## 14. Kiểm thử theo từng loại ứng dụng
+## 14. Testing by Application Type
 
-### 14.1. Kiểm tra chung
+### 14.1. General Checks
 
-- Đúng realm, issuer và Client ID.
-- Callback hợp lệ được chấp nhận; callback ngoài danh sách bị từ chối.
-- Token có audience và quyền đúng nhu cầu.
-- Người không có quyền không thực hiện được thao tác được bảo vệ.
-- Không có token hoặc thông tin xác thực nhạy cảm trong log.
-- Logout và trạng thái phiên được diễn giải đúng phạm vi.
+- Correct realm, issuer, and Client ID.
+- Valid callbacks accepted; unlisted callbacks rejected.
+- Tokens have the right audience and permissions for needs.
+- Unauthorized users cannot execute protected operations.
+- No tokens or sensitive credentials in logs.
+- Logout and session state interpreted within their true scope.
 
-### 14.2. Ma trận kiểm tra riêng
+### 14.2. Specific Test Matrix
 
-| Loại ứng dụng | Kiểm tra quan trọng |
+| Application Type | Critical Checks |
 |---|---|
-| Web backend | Secret/key chỉ ở backend; callback công khai đúng; tương quan giao dịch và phiên đúng |
-| BFF | Token không bị trả ngoài ý muốn cho frontend; cookie và CSRF được bảo vệ; không proxy tùy ý mọi API |
-| SPA | Không có secret trong bundle; PKCE sai bị từ chối; origin và callback chính xác |
-| Mobile | Callback vào đúng ứng dụng; verifier theo từng giao dịch; xử lý hủy đăng nhập và mất thiết bị |
-| Dịch vụ | Sai thông tin xác thực bị từ chối; service account có quyền tối thiểu; xoay vòng hoạt động |
-| API | Token sai audience/issuer bị từ chối; role đúng vẫn không vượt tenant hoặc quyền tài nguyên |
+| Web backend | Secret/key only on backend; public callback exact; transaction and session correlation right |
+| BFF | Tokens not leaked unintentionally to frontend; cookies and CSRF protected; does not arbitrarily proxy all APIs |
+| SPA | No secret in bundle; invalid PKCE rejected; origin and callback exact |
+| Mobile | Callback goes to right app; per-transaction verifier; login cancellation and lost device handling |
+| Service | Wrong credentials rejected; service account has least privilege; rotation works |
+| API | Wrong audience/issuer tokens rejected; valid role still cannot cross tenant or resource boundaries |
 
-Đăng xuất không tự viết lại JWT đã phát. Nếu tiêu chí sản phẩm yêu cầu thu hồi gần thời gian thực, phải kiểm tra thêm cơ chế trạng thái hoặc thu hồi của API, thay vì chỉ nhìn việc trình duyệt quay lại trang đăng nhập.
+Logout does not rewrite already issued JWTs. If product criteria require near-real-time revocation, also verify API state or revocation mechanisms rather than merely watching the browser return to the login page.
 
-## 15. Chẩn đoán các lỗi thường gặp
+## 15. Diagnosing Common Errors
 
-| Hiện tượng | Những điểm cần kiểm tra |
+| Symptom | Points to Check |
 |---|---|
-| Bị từ chối redirect | Scheme, host, port, path, mã hóa URL, cấu hình sau reverse proxy |
-| Public client bị yêu cầu secret | Loại client và cấu hình thư viện không khớp |
-| Frontend có secret nhưng vẫn lỗi | Sai ranh giới kiến trúc; cần sửa public/confidential trước khi tiếp tục |
-| Trao đổi code thất bại | Code, redirect URI, PKCE, thời điểm sử dụng và phương thức xác thực client |
-| Trình duyệt báo CORS | Origin thực tế và endpoint được gọi; không thay bằng wildcard toàn cục theo thói quen |
-| Service token không có role | Role service account, role scope mapping và mapper |
-| Token có role nhưng API từ chối | Audience, issuer, loại token, namespace role và điều kiện tài nguyên |
-| Sau logout vẫn gọi được API bằng token cũ | Thời hạn access token, thu hồi, introspection và cache theo thiết kế |
-| Chỉ lỗi khi có nhiều instance | Trạng thái giao dịch/phiên, cấu hình đồng nhất, proxy và quản lý secret trên các instance |
+| Redirect rejected | Scheme, host, port, path, URL encoding, reverse proxy configuration |
+| Public client asked for secret | Mismatch between client type and library configuration |
+| Frontend has secret yet still fails | Architectural boundary error; fix public/confidential before proceeding |
+| Code exchange fails | Code, redirect URI, PKCE, timing of use, and client auth method |
+| Browser reports CORS | Actual origin and called endpoint; do not replace with global wildcard out of habit |
+| Service token lacks roles | Service account roles, role scope mapping, and mappers |
+| Token has roles but API rejects | Audience, issuer, token type, role namespace, and resource conditions |
+| API still callable with old token after logout | Access token lifetime, revocation, introspection, and caching per design |
+| Fails only with multiple instances | Transaction/session state, consistent config, proxies, and secret management across instances |
 
-Các lỗi như `invalid_grant` hoặc `invalid_client` là điểm bắt đầu điều tra, không phải bằng chứng duy nhất cho một nguyên nhân cố định. Đối chiếu log phù hợp mà không ghi lại code, verifier, token hoặc secret thật.
+Errors such as `invalid_grant` or `invalid_client` are starting points for investigation, not sole proof of one fixed cause. Correlate appropriate logs without recording real codes, verifiers, tokens, or secrets.
 
-## 16. Trường hợp ứng dụng web dùng SAML
+## 16. Case of Web Applications Using SAML
 
-Nếu ứng dụng là SAML Service Provider, đăng ký theo thông tin SAML thay vì sao chép cấu hình OIDC:
+If the application is a SAML Service Provider, register with SAML details instead of copying OIDC configurations:
 
-- Entity ID của Service Provider.
-- Assertion Consumer Service và binding phù hợp.
-- Điểm logout nếu sử dụng.
-- Chính sách chữ ký, chứng thư, mã hóa assertion nếu có.
-- `NameID`, attribute mapper và yêu cầu của ứng dụng.
+- Service Provider Entity ID.
+- Assertion Consumer Service and appropriate binding.
+- Logout endpoint if used.
+- Signing policy, certificates, assertion encryption if applicable.
+- `NameID`, attribute mappers, and application requirements.
 
-Khả năng giữ private key của Service Provider vẫn quan trọng, nhưng không áp dụng máy móc các trường OIDC như PKCE hoặc client credentials cho SAML.
+The Service Provider's ability to keep a private key remains important, but do not mechanically apply OIDC fields like PKCE or client credentials to SAML.
 
-Metadata từ các bên là đầu vào cần xác nhận và quản lý vòng đời. Không bỏ kiểm tra chữ ký hoặc audience chỉ để một cấu hình SAML thử nghiệm hoạt động.
+Metadata from parties is an input that must be verified and lifecycle-managed. Do not disable signature or audience checks just to make a test SAML setup work.
 
-## 17. Bàn giao một đăng ký client có thể vận hành
+## 17. Handing Over an Operable Client Registration
 
-Sau khi hoàn tất, hồ sơ bàn giao nên thể hiện:
+Upon completion, the handover record should capture:
 
-- Client thuộc ứng dụng, môi trường và đội sở hữu nào.
-- Luồng và phương thức xác thực nào được bật.
-- Callback, origin và điểm logout đã được xác nhận.
-- Role, client scope, mapper và audience cần thiết.
-- Cách cấp phát và xoay vòng secret/key nếu có.
-- Cách kiểm tra đăng nhập, quyền và phiên.
-- Các phụ thuộc vào proxy, domain hoặc callback native.
+- Which application, environment, and owning team the client belongs to.
+- Which flows and authentication methods are enabled.
+- Confirmed callbacks, origins, and logout destinations.
+- Required roles, client scopes, mappers, and audiences.
+- How secrets/keys are provisioned and rotated, if applicable.
+- How login, permissions, and sessions are tested.
+- Dependencies on proxies, domains, or native callbacks.
 
-Một đăng ký client tốt phản ánh đúng kiến trúc thực tế. Web backend giữ thông tin xác thực ở máy chủ, SPA và native public client dùng PKCE, dịch vụ có danh tính máy riêng, còn API xác minh token và quyền trên tài nguyên. Khi các ranh giới này rõ ràng, cấu hình Keycloak dễ kiểm tra, dễ thay đổi và ít phải mở rộng quyền chỉ để xử lý lỗi tích hợp.
+A good client registration reflects the real architecture. Web backends hold credentials on the server, SPAs and native public clients use PKCE, services have separate machine identities, and APIs verify tokens and resource permissions. When these boundaries are clear, Keycloak configuration is easy to audit, easy to change, and rarely needs widened permissions just to work around integration errors.

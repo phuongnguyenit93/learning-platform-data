@@ -1,37 +1,37 @@
-# Sự kiện cần ghi vết: đăng nhập, đăng ký, thu hồi, khôi phục và ngoại lệ
+# Events to Log: Sign-In, Enrollment, Revocation, Recovery, and Exceptions
 
-## 1. Audit log là một phần của bảo đảm MFA
+## 1. Audit Logs as Part of MFA Assurance
 
-Khi người dùng tố bị đăng nhập trái phép, đội ứng phó phải biết yêu cầu xác thực xảy ra lúc nào, phương thức nào được dùng, chính sách gì được áp dụng, đã cấp phiên hay chưa và có thay đổi factor nào trước đó. Nếu hệ thống chỉ ghi “login failed” hoặc “MFA completed” mà thiếu chủ thể, ngữ cảnh và tương quan, không thể phân biệt credential stuffing, MFA fatigue, chiếm phiên hay recovery bị lạm dụng.
+When a user reports unauthorized sign-in, the response team must know when the authentication request occurred, which method was used, which policy applied, whether a session was granted, and whether any factor changed beforehand. If the system only logs "login failed" or "MFA completed" without subject, context, and correlation, it is impossible to distinguish credential stuffing, MFA fatigue, session hijacking, or recovery abuse.
 
-Bài này thiết kế taxonomy sự kiện bảo mật cho toàn bộ vòng đời MFA và cách kiểm tra việc ghi vết. Audit không được trở thành kho chứa OTP, TOTP seed, recovery code, raw token hoặc private key.
+This article designs a security event taxonomy for the full MFA lifecycle and how to verify logging. Audit logs must never become a store for OTPs, TOTP seeds, recovery codes, raw tokens, or private keys.
 
-## 2. Tách actor, subject, target và request
+## 2. Separating Actor, Subject, Target, and Request
 
-**Actor** là người hoặc dịch vụ thực hiện hành động; **subject** là tài khoản được xác thực; **target** là tài khoản hoặc phương tiện bị thay đổi; **request/session** là ngữ cảnh kỹ thuật; **policy** là quyết định bảo mật áp dụng. Trong luồng tự đăng ký, actor và target có thể giống nhau. Với help desk reset factor cho khách hàng, actor và target khác nhau, và phải ghi đủ approval/authorization.
+**Actor** is the person or service performing the action; **subject** is the account being authenticated; **target** is the account or factor being modified; **request/session** is the technical context; **policy** is the applied security decision. In self-enrollment flows, actor and target may be the same. For a help desk resetting a factor for a customer, actor and target differ, and approval/authorization must be recorded.
 
-Định danh nên là opaque ID trong tenant đúng, không dùng email/phone nguyên văn làm khóa audit. Có correlation ID liên kết request → challenge → provider → verification → session/transaction; không dùng giá trị OTP hay token làm correlation ID.
+Identifiers should be opaque IDs within the correct tenant—do not use plaintext email/phone as audit keys. Include correlation IDs linking request -> challenge -> provider -> verification -> session/transaction; do not use OTP values or tokens as correlation IDs.
 
-Timestamps sử dụng nguồn server đáng tin cậy và đồng bộ; có thể cần cả event time và ingest time để nhận biết callback đến trễ. Sequence/version giúp phân biệt sự kiện bị gửi trùng hoặc đến sai thứ tự.
+Timestamps should use trusted, synchronized server sources; both event time and ingest time may be needed to detect late-arriving callbacks. Sequence numbers/versions help distinguish duplicate or out-of-order events.
 
-## 3. Taxonomy sự kiện theo vòng đời
+## 3. Lifecycle Event Taxonomy
 
-| Giai đoạn | Sự kiện nên có | Ý nghĩa điều tra |
+| Stage | Recommended Events | Investigation Significance |
 | --- | --- | --- |
-| Đăng nhập | login_attempt_created, password_verified/denied | Nhận biết thử đăng nhập và yếu tố đầu |
-| Challenge | mfa_challenge_created, delivered/failed, expired | Theo dõi vòng đời challenge, lỗi provider |
-| Xác minh | mfa_verified, mfa_denied, replay_detected, rate_limited | Có hay không chứng cứ thỏa policy |
-| Kết quả phiên | session_granted, step_up_completed, session_revoked | Quyền thực tế đã được cấp/thu hồi |
-| Đăng ký | factor_enrollment_started/verified/completed/abandoned | Chứng minh yếu tố mới đã xác minh sở hữu |
-| Thay đổi | factor_added, suspended, revoked, replaced | Phát hiện chiếm tài khoản qua factor lifecycle |
-| Khôi phục | recovery_requested, challenged, approved, denied, completed | Điều tra đường recovery thay vì chỉ login |
-| Ngoại lệ | exception_requested, approved, activated, expired, revoked | Có thể truy ai cấp bypass có thời hạn |
-| Hỗ trợ | support_access_used, override_attempted/approved | Phân biệt tác động của help desk |
-| Hạ tầng | provider_outage, signing_key_rotated, policy_changed | Liên hệ sự kiện an ninh với thay đổi vận hành |
+| Sign-in | `login_attempt_created`, `password_verified`/`denied` | Identify login attempts and primary factor |
+| Challenge | `mfa_challenge_created`, `delivered`/`failed`, `expired` | Track challenge lifecycle and provider errors |
+| Verification | `mfa_verified`, `mfa_denied`, `replay_detected`, `rate_limited` | Whether evidence satisfied policy |
+| Session outcome | `session_granted`, `step_up_completed`, `session_revoked` | Actual privileges granted/revoked |
+| Enrollment | `factor_enrollment_started`/`verified`/`completed`/`abandoned` | Prove new factor verified ownership |
+| Changes | `factor_added`, `suspended`, `revoked`, `replaced` | Detect account takeover via factor lifecycle |
+| Recovery | `recovery_requested`, `challenged`, `approved`, `denied`, `completed` | Investigate recovery paths rather than just login |
+| Exceptions | `exception_requested`, `approved`, `activated`, `expired`, `revoked` | Trace who granted time-bound bypasses |
+| Support | `support_access_used`, `override_attempted`/`approved` | Distinguish help desk actions |
+| Infrastructure | `provider_outage`, `signing_key_rotated`, `policy_changed` | Correlate security events with operational changes |
 
-Tên sự kiện là mẫu; tổ chức có thể dùng taxonomy khác nhưng phải có schema, chủ sở hữu và định nghĩa ngữ nghĩa nhất quán. Không ghi “MFA_SUCCESS” khi chỉ nhà cung cấp báo đã gửi SMS.
+Event names are examples; organizations may use a different taxonomy, provided it has a consistent schema, owner, and semantic definitions. Do not log `MFA_SUCCESS` merely because a provider reports an SMS was sent.
 
-## 4. Schema sự kiện tối thiểu
+## 4. Minimum Event Schema
 
 ~~~yaml
 event_id: opaque-event-0007
@@ -56,68 +56,68 @@ decision:
   approval_id: null
 ~~~
 
-Ví dụ không chứa bí mật. Với sự kiện xác minh OTP, chỉ ghi method/challenge ID opaque, trạng thái và reason code; không đưa mã 6 chữ số vào event. Với provider failure, không copy raw provider request nếu chứa số điện thoại hoặc mã.
+The example contains no secrets. For OTP verification events, record only the opaque method/challenge ID, status, and reason code; do not include the 6-digit code in the event. For provider failures, do not copy raw provider requests if they contain phone numbers or codes.
 
-## 5. Phân biệt các trạng thái quan trọng
+## 5. Distinguishing Critical States
 
-**Đăng nhập được bắt đầu** không có nghĩa đã xác thực. **MFA verified** không có nghĩa đã cấp phiên; session grant có thể bị policy khác chặn. **Factor enrollment started** không đồng nghĩa factor active; phải có bước chứng minh sở hữu. **Recovery approved** không đồng nghĩa đã khôi phục; cần ghi giai đoạn completed và những factor/session đã thay đổi.
+**Login started** does not mean authenticated. **MFA verified** does not mean a session was granted; session issuance may be blocked by another policy. **Factor enrollment started** does not mean the factor is active; an ownership proof step is required. **Recovery approved** does not mean recovery is completed; the completed stage and which factors/sessions changed must be recorded.
 
-Sự kiện từ queue có thể trễ hoặc lặp. Audit pipeline phải dùng event_id/idempotence và không sắp xếp sai mối quan hệ nhân quả. Với điều tra critical, nguồn trạng thái chuẩn ở server vẫn là quyết định quyền, không phải bản copy audit bất đồng bộ.
+Events from queues may arrive late or duplicated. The audit pipeline must use `event_id`/idempotency and must not misorder causal relationships. For critical investigations, the authoritative server state remains the privilege authority, not an asynchronous audit copy.
 
-## 6. Kiểm thử tính đầy đủ của chuỗi sự kiện
+## 6. Testing Event Chain Completeness
 
-Kịch bản 1 - đăng nhập hợp lệ: login_attempt → challenge_created → verified → session_granted. Kiểm tra cùng subject/tenant/session attempt, policy, method, time và không log secret.
+Scenario 1 - valid sign-in: `login_attempt` -> `challenge_created` -> `verified` -> `session_granted`. Verify matching subject/tenant/session attempt, policy, method, time, and no logged secrets.
 
-Kịch bản 2 - OTP sai và bị rate-limit: có mfa_denied với reason, counter/limit có kiểm soát và không có session_granted. Đừng dùng thông báo lỗi khác nhau để lộ tài khoản có tồn tại.
+Scenario 2 - wrong OTP and rate-limited: `mfa_denied` with reason, controlled counters/limits, and no `session_granted`. Do not use distinct error messages that disclose whether an account exists.
 
-Kịch bản 3 - thêm passkey: factor_enrollment_started → factor_verified → factor_added; nếu người dùng hủy, có abandoned/expired, không có factor_added.
+Scenario 3 - adding a passkey: `factor_enrollment_started` -> `factor_verified` -> `factor_added`; if the user cancels, record `abandoned`/`expired`, without `factor_added`.
 
-Kịch bản 4 - mất thiết bị: factor_revoked; session_revoked theo policy; recovery_requested → verified → completed; factor mới được enroll. Phải chứng minh factor cũ không đăng nhập lại được.
+Scenario 4 - lost device: `factor_revoked`; `session_revoked` per policy; `recovery_requested` -> `verified` -> `completed`; new factor enrolled. Must prove the old factor can no longer sign in.
 
-Kịch bản 5 - ngoại lệ: exception_requested → approved → activated → expired/revoked, ghi rõ actor phê duyệt và thời hạn. Sau khi hết hạn, policy phải chặn trở lại.
+Scenario 5 - exception: `exception_requested` -> `approved` -> `activated` -> `expired`/`revoked`, clearly recording the approving actor and duration. After expiration, policy must resume blocking.
 
-## 7. Ma trận kiểm thử audit
+## 7. Audit Testing Matrix
 
-| ID | Thao tác | Bằng chứng |
+| ID | Action | Evidence |
 | --- | --- | --- |
-| E01 | Verify TOTP thành công | Có verified + session grant gắn challenge |
-| E02 | Verify sai/replay | Có denied/replay signal, không có grant |
-| E03 | Callback push đến muộn | Expired/rejected, không sinh success giả |
-| E04 | Enrollment bỏ dở | Không có factor_active |
-| E05 | Support reset yếu tố | Actor hỗ trợ khác target, có approval |
-| E06 | Policy được chỉnh | Before/after version, người sửa, scope |
-| E07 | Ngoại lệ hết hạn | Có expiry event, policy enforcement quay lại |
-| E08 | Xóa tài khoản | Có lifecycle event, xử lý retention đúng |
-| E09 | Provider lỗi 503 | Có failure/timing mà không lộ OTP |
-| E10 | Revoke khi nhiều replica | Audit và state nhất quán, không lặp grant |
+| E01 | Successful TOTP verify | `verified` + session grant linked to challenge |
+| E02 | Failed verify / replay | `denied`/replay signal, no grant |
+| E03 | Late push callback | Expired/rejected, does not generate false success |
+| E04 | Abandoned enrollment | No `factor_active` |
+| E05 | Support factor reset | Support actor differs from target, has approval |
+| E06 | Policy edited | Before/after version, editor, scope |
+| E07 | Exception expired | Expiry event present, policy enforcement resumes |
+| E08 | Account deleted | Lifecycle event present, retention handled properly |
+| E09 | Provider 503 error | Failure/timing logged without leaking OTP |
+| E10 | Revoke across multiple replicas | Audit and state consistent, no duplicate grants |
 
-Dùng account/tenant giả; kiểm tra log ứng dụng, API, IdP, SIEM và pipeline. Nếu một lớp log mất thông tin nhưng lớp khác có, phải biết nguồn nào là record chuẩn cho audit.
+Use dummy accounts/tenants; inspect application, API, IdP, SIEM, and pipeline logs. If one log layer loses data while another retains it, know which source is the authoritative audit record.
 
-## 8. Bảo vệ log và quyền truy cập
+## 8. Protecting Logs and Access Control
 
-Audit cần tính toàn vẹn: hạn chế chỉnh sửa/xóa, quản lý quyền, ghi lại ai đã xem/export, backup, retention và phát hiện lỗi ingest. Không chỉ tin rằng gửi log tới hệ thống tập trung là đủ; hệ thống nhận log có thể bị lỗi queue, quota hoặc cấu hình lọc mất sự kiện.
+Audit logs require integrity: restrict modification/deletion, manage permissions, record who viewed/exported logs, maintain backups, enforce retention, and detect ingestion failures. Do not assume merely shipping logs to a centralized system suffices; the receiving pipeline can lose events due to queue errors, quotas, or filter misconfigurations.
 
-Giảm thiểu PII, mã hóa khi cần, phân quyền theo tenant và role. Một support agent không cần xem IP/thiết bị đầy đủ của toàn tổ chức; người dùng không được tìm kiếm nhật ký tài khoản khác. Log không chứa password, OTP, QR seed, raw assertion/token hay secret encryption keys.
+Minimize PII, encrypt as needed, and enforce RBAC by tenant and role. A support agent does not need to view full IPs/devices across the entire organization; users must not search other accounts' logs. Logs must not contain passwords, OTPs, QR seeds, raw assertions/tokens, or secret encryption keys.
 
-Với hồ sơ pháp lý/điều tra, xác định retention theo chính sách và quy định áp dụng, không tự chọn một con số chung cho mọi tổ chức.
+For legal/investigative records, determine retention by applicable policy and regulation rather than picking one generic number for every organization.
 
-## 9. Phát hiện bất thường từ sự kiện
+## 9. Detecting Anomalies from Events
 
-Những tương quan hữu ích:
-- Nhiều mfa_challenge_created và nhiều mfa_denied trước một approval bất ngờ: dấu hiệu MFA fatigue.
-- Login từ bối cảnh lạ → factor_added ngay → factor_revoked: nghi chiếm quyền.
-- Nhiều recovery_requested từ cùng nguồn hoặc support agent: nguy cơ social engineering.
-- Exception activated nhiều lần không có approval hoặc sau thời hạn: rủi ro bypass.
-- Provider delivery failure tăng cùng session_granted không tăng tương ứng: có thể có outage hoặc đường vòng.
+Useful correlations:
+- Multiple `mfa_challenge_created` and multiple `mfa_denied` before a sudden approval: indicator of MFA fatigue.
+- Login from an unusual context -> immediate `factor_added` -> `factor_revoked`: suspected account takeover.
+- Multiple `recovery_requested` from the same source or support agent: social engineering risk.
+- Multiple `exception_activated` without approval or past expiration: bypass risk.
+- Provider delivery failures rising without a corresponding drop in `session_granted`: possible outage or bypass path.
 
-Dùng rate, correlation và bối cảnh thay vì coi một IP khác lạ là chứng cứ xác thực; IP là tín hiệu rủi ro, không phải factor.
+Use rates, correlation, and context rather than treating an unfamiliar IP as authentication proof; IP is a risk signal, not a factor.
 
-## 10. Bài tập
+## 10. Exercises
 
-1. Thiết kế schema cho MFA login, đổi số điện thoại và recovery, xác định actor/target khác nhau khi help desk thao tác.
-2. Vẽ timeline khi callback provider đến sau khi session đã hủy; sự kiện nào cần tồn tại?
-3. Viết rule phát hiện nhiều yêu cầu push bị từ chối trước một sự kiện approval.
-4. Dựng bộ test kiểm tra OTP/seed không xuất hiện trong audit/log/trace.
-5. Xây bằng chứng chứng minh ngoại lệ hết hạn thực sự bị chặn ở API, không chỉ có log expired.
+1. Design schemas for MFA login, phone number change, and recovery, distinguishing actor/target when help desk performs actions.
+2. Draw a timeline when a provider callback arrives after a session has been terminated; which events must exist?
+3. Write a detection rule for multiple denied push requests preceding an approval event.
+4. Build a test suite checking that OTPs/seeds do not appear in audits/logs/traces.
+5. Construct evidence proving an expired exception is actually blocked at the API, not merely logged as expired.
 
-**Gate PASS:** đủ chuỗi sự kiện từ request đến quyết định quyền, trạng thái không bị hiểu nhầm, dữ liệu nhạy cảm không bị log, audit có quyền và vòng đời lưu giữ phù hợp, và sự kiện có thể phục vụ điều tra hoặc chứng minh enforcement.
+**PASS Gate:** complete event chain from request to privilege decision, states are not misinterpreted, sensitive data is not logged, audit logs have appropriate access and retention lifecycles, and events can support investigations or prove enforcement.

@@ -1,53 +1,53 @@
 # Resource Owner Password Credentials as legacy pattern
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chúng ta nghiên cứu mô hình tin cậy và vòng đời token bảo mật trong OAuth 2.0/OIDC: JWT và opaque token, access token và refresh token, phát hành, kiểm tra `iss`, `aud`, `scope`, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại. Để áp dụng đúng các cơ chế đó, cần hiểu **cách client nhận token** và tại sao một số *grant type* từng được cho phép trong OAuth 2.0 nay không còn phù hợp về bảo mật.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, we study the trust model and secure token lifecycle in OAuth 2.0/OIDC: JWT and opaque tokens, access tokens and refresh tokens, issuance, `iss`/`aud`/`scope` validation, storage, revocation, and preventing token theft or replay. To apply those controls properly, we must understand **how clients obtain tokens** and why certain *grant types* once permitted in OAuth 2.0 are no longer security-appropriate.
 
-Bài này tập trung vào **Resource Owner Password Credentials (ROPC)**, còn gọi là **password grant**, như **mẫu luồng cũ (legacy pattern) cần nhận diện và loại bỏ**, chứ **không phải hướng dẫn triển khai cho hệ thống mới**.
+This lesson focuses on **Resource Owner Password Credentials (ROPC)**, also called the **password grant**, as a **legacy pattern to recognize and eliminate**, **not as an implementation guide for new systems**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ROPC từng được mô tả ở **RFC 6749 `4.3** và khác gì so với Authorization Code.
-- Nêu rõ khuyến nghị hiện hành: **RFC 9700 (OAuth 2.0 Security Best Current Practice) yêu cầu không sử dụng ROPC**.
-- Phân tích vì sao ROPC làm client biết **mật khẩu Resource Owner**, phá ranh giới tin cậy và không tương thích tốt với MFA, passkeys, SSO và federation.
-- Phân biệt **xác thực người dùng bằng mật khẩu**, **xác thực OAuth client**, **ủy quyền cấp access token** và **xác minh token tại Resource Server**.
-- Lựa chọn thay thế phù hợp: **Authorization Code + PKCE**, BFF/confidential backend, OAuth Device Authorization hoặc Client Credentials cho workload thực sự không có người dùng.
-- Lập kế hoạch **ngừng password grant** và bảo vệ token/grant cũ trong quá trình di chuyển, tránh fallback không an toàn.
-- Xây dựng ma trận kiểm thử để bảo đảm client mới không thu thập password và AS từ chối `grant_type=password`.
+- Explain how ROPC was defined in **RFC 6749 `4.3** and how it differs from Authorization Code.
+- State the current recommendation: **RFC 9700 (OAuth 2.0 Security Best Current Practice) requires not using ROPC**.
+- Analyze why ROPC exposes the **Resource Owner's password** to the client, breaks trust boundaries, and clashes with MFA, passkeys, SSO, and federation.
+- Distinguish **user password authentication**, **OAuth client authentication**, **authorization to issue access tokens**, and **token verification at the Resource Server**.
+- Select appropriate replacements: **Authorization Code + PKCE**, BFF/confidential backend, OAuth Device Authorization, or Client Credentials for genuinely userless workloads.
+- Plan **decommissioning the password grant** and handling legacy tokens/grants during migration without unsafe fallbacks.
+- Build a test matrix verifying new clients never collect passwords and the AS rejects `grant_type=password`.
 
-> **Kết luận cần nhớ từ đầu:** ROPC là một phần lịch sử của OAuth 2.0, **không phải một lựa chọn tương đương về bảo mật** với các luồng hiện đại. Khi thiết kế hoặc nâng cấp hệ thống, không nên chọn ROPC chỉ vì nó dễ gọi bằng một HTTP POST.
+> **Key takeaway upfront:** ROPC is a historical artifact of OAuth 2.0, **not a security-equivalent alternative** to modern flows. When designing or upgrading systems, never pick ROPC merely because it looks easy to call with a single HTTP POST.
 
-## 1. Bối cảnh: ROPC là một grant type cũ
+## 1. Context: ROPC is a legacy grant type
 
-Trong OAuth 2.0, **grant** là cơ sở để Authorization Server (AS) phát hành access token cho một client theo chính sách. Các vai trò chính:
+In OAuth 2.0, a **grant** is the basis on which an Authorization Server (AS) issues an access token to a client under policy. The main roles:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Resource Owner** | Chủ thể có thẩm quyền cấp quyền truy cập tài nguyên. | Người dùng sở hữu hoặc được phân quyền đọc đơn hàng. |
-| **Client** | Ứng dụng muốn gọi API, xin access token từ AS. | `sales-portal`, mobile app, `report-worker`. |
-| **Authorization Server** | Kiểm tra grant, xác thực theo luồng, quyết định scope/audience và phát hành token. | `https://identity.example.com`. |
-| **Resource Server** | API kiểm tra access token và quyền trên dữ liệu. | Orders API với audience `api://orders`. |
+| **Resource Owner** | Principal authorized to grant access to resources. | A user who owns or is authorized to read orders. |
+| **Client** | Application wanting to call APIs and requesting an access token from the AS. | `sales-portal`, mobile app, `report-worker`. |
+| **Authorization Server** | Validates the grant, authenticates per flow, decides scope/audience, and issues tokens. | `https://identity.example.com`. |
+| **Resource Server** | API verifying the access token and data permissions. | Orders API with audience `api://orders`. |
 
-**ROPC** cho phép client nhận trực tiếp **username/password của Resource Owner**, sau đó gửi cặp credential ấy tới **token endpoint** của AS để đổi lấy token. Nó từng được đưa vào RFC 6749 với kỳ vọng sử dụng hạn chế khi mức độ tin cậy giữa Resource Owner và client rất cao.
+**ROPC** allowed the client to directly collect the **Resource Owner's username/password** and send that credential pair to the AS **token endpoint** in exchange for tokens. It was included in RFC 6749 with the expectation of tightly restricted use where trust between the Resource Owner and client was exceptionally high.
 
-Tên chuẩn: **Resource Owner Password Credentials Grant**; tham số `grant_type=password`.
+Standard name: **Resource Owner Password Credentials Grant**; parameter `grant_type=password`.
 
-Trong các sản phẩm IAM/SDK, cùng ý tưởng này có thể xuất hiện dưới tên **password grant**, **direct access grant**, **direct password login**, **direct grant** hoặc một chức năng đăng nhập trực tiếp tương tự. Tên thương mại không tự quyết định chức năng có đúng ROPC hay không: cần nhìn xem **ứng dụng client có thu và chuyển mật khẩu người dùng sang AS thay vì chuyển người dùng đến giao diện đăng nhập của AS** hay không.
+Across IAM products and SDKs, the same concept may appear under names such as **password grant**, **direct access grant**, **direct password login**, **direct grant**, or similar direct-login features. Vendor branding does not determine whether a feature is ROPC: look at whether **the client application collects and forwards the user's password to the AS instead of sending the user to the AS's login interface**.
 
-### Phân biệt phiên bản tiêu chuẩn
+### Distinguishing specification versions
 
-| Tài liệu | Ý nghĩa liên quan đến ROPC |
+| Document | Relevance to ROPC |
 | --- | --- |
-| **RFC 6749 `4.3 (2012)** | Mô tả password grant như một lựa chọn lịch sử của OAuth 2.0, với điều kiện sử dụng rất hạn chế. |
-| **RFC 9700 — Best Current Practice for OAuth 2.0 Security** | Nêu rõ **ROPC MUST NOT be used**. Đây là chỉ dẫn bảo mật hiện hành cần ưu tiên khi thiết kế hệ thống. |
-| **OAuth 2.1** | Các bản thảo/thiết kế OAuth 2.1 loại bỏ password grant; không nên suy rằng một bản thảo là RFC đã được ban hành nếu chưa kiểm tra trạng thái tài liệu. |
+| **RFC 6749 `4.3 (2012)** | Described the password grant as a historical OAuth 2.0 option under strict usage conditions. |
+| **RFC 9700 — Best Current Practice for OAuth 2.0 Security** | Explicitly states **ROPC MUST NOT be used**. This is the authoritative current security guidance for system design. |
+| **OAuth 2.1** | OAuth 2.1 drafts/designs remove the password grant; never assume a draft is a finalized RFC without checking document status. |
 
-**Đừng dùng việc “RFC 6749 có định nghĩa” để kết luận ROPC vẫn nên được triển khai.** Một đặc tả cũ có thể mô tả cơ chế nhằm tương thích, trong khi khuyến nghị bảo mật mới hơn yêu cầu ngừng sử dụng cơ chế đó.
+**Never cite "RFC 6749 defined it" to argue ROPC should still be deployed.** Older specifications describe mechanisms for historical compatibility while newer security guidance requires retiring them.
 
-## 2. ROPC vận hành ra sao? Chỉ để đọc hiểu hệ thống cũ
+## 2. How did ROPC work? Strictly for understanding legacy systems
 
-Trong ROPC, client **tự hiển thị hoặc quản lý form đăng nhập** và nhận username/password của người dùng. Sau đó client gọi thẳng token endpoint:
+In ROPC, the client **renders or manages its own login form** and receives the user's username/password. It then calls the token endpoint directly:
 
 ```mermaid
 sequenceDiagram
@@ -56,20 +56,20 @@ sequenceDiagram
     participant C as OAuth Client (legacy)
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>C: Nhập username + password vào client
-    Note over C: Client có quyền nhìn thấy mật khẩu người dùng
-    C->>AS: POST /token với grant_type=password<br/>+ username/password
-    AS->>AS: Xác thực password và áp dụng policy
-    alt Credential được chấp nhận trong hệ cũ
-        AS-->>C: Access token; refresh token nếu được cấp
+    U->>C: Enter username + password into client
+    Note over C: Client can see the user's password
+    C->>AS: POST /token with grant_type=password<br/>+ username/password
+    AS->>AS: Validate password and apply policy
+    alt Credentials accepted in legacy system
+        AS-->>C: Access token; refresh token if issued
         C->>RS: Authorization: Bearer AT
-        RS->>RS: Xác minh token và quyền
-    else Credential / grant bị từ chối
+        RS->>RS: Verify token and permissions
+    else Credentials / grant rejected
         AS-->>C: OAuth error
     end
 ```
 
-Ví dụ dạng request **lịch sử** để nhận biết trong log/source code (placeholder, **không dùng để triển khai**):
+**Historical** request pattern for spotting legacy usage in logs/source code (placeholders only, **never use to implement**):
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -80,16 +80,16 @@ Authorization: Basic <encoded-confidential-client-credentials-if-applicable>
 grant_type=password&username=demo-user&password=%3Credacted%3E&scope=orders%3Aread
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `grant_type=password`: yêu cầu sử dụng ROPC; **không phải** tham số đăng nhập của Authorization Code.
-- `username` và `password`: **credential của người dùng cuối**, được client tiếp nhận và truyền đi.
-- `scope`: tập quyền client xin, **không chứng minh AS sẽ cấp** quyền ấy.
-- `Authorization: Basic ...`: nếu client là **confidential client** và AS yêu cầu client authentication, đó là credential **của ứng dụng**; **khác** username/password của Resource Owner.
+- `grant_type=password`: requests ROPC; **not** an Authorization Code login parameter.
+- `username` and `password`: the **end-user's credentials**, received and forwarded by the client.
+- `scope`: permissions requested by the client, **not proof the AS will grant** them.
+- `Authorization: Basic ...`: if the client is a **confidential client** and the AS requires client authentication, these are the **application's** credentials—**distinct** from the Resource Owner's username/password.
 
-Request trên không có authorization redirect, không có authorization code, không có `code_verifier`/PKCE. Password của user đi qua runtime của client trước khi tới AS. **HTTPS vẫn cần thiết nhưng không xóa được việc client đã thấy mật khẩu**.
+This request has no authorization redirect, no authorization code, and no `code_verifier`/PKCE. The user's password passes through the client runtime before reaching the AS. **HTTPS is still necessary, but it does not undo the fact that the client saw the password.**
 
-Ví dụ response có thể từng tồn tại trong một triển khai cũ:
+Example response that might exist in a legacy deployment:
 
 ```json
 {
@@ -101,88 +101,88 @@ Ví dụ response có thể từng tồn tại trong một triển khai cũ:
 }
 ```
 
-Không phải AS nào cũng cấp refresh token và không phải access token nào cũng là JWT. Token response không phải bằng chứng có quyền đọc mọi đơn: **RS vẫn kiểm tra issuer, audience, loại token, thời hạn, scope và owner/tenant policy**.
+Not every AS issues a refresh token, and not every access token is a JWT. The token response is not proof of permission to read all orders: **the RS still validates issuer, audience, token type, expiration, scope, and owner/tenant policy**.
 
-**Cảnh báo về ví dụ:** Đoạn HTTP chỉ nhằm giúp bảo trì nhận diện dấu vết legacy. **Không gọi request này với credential thật, không thêm ROPC vào sản phẩm mới và không lưu mật khẩu trong logs hay test fixtures.**
+**Example warning:** The HTTP snippet is solely to help maintainers spot legacy traces. **Never send this request with real credentials, never add ROPC to new products, and never store passwords in logs or test fixtures.**
 
-## 3. Vấn đề gốc: client biết mật khẩu của Resource Owner
+## 3. Root problem: the client learns the Resource Owner's password
 
-Trong Authorization Code flow hiện đại, user được đưa đến **giao diện xác thực do AS/Identity Provider kiểm soát**. OAuth client nhận **authorization code** rồi đổi code lấy token; nó không cần biết mật khẩu. ROPC đảo ngược ranh giới đó: ứng dụng client **nhận và vận chuyển credential đăng nhập của user**.
+In a modern Authorization Code flow, the user is sent to an **authentication UI controlled by the AS/Identity Provider**. The OAuth client receives an **authorization code** and exchanges it for tokens; it never needs to know the password. ROPC inverts that boundary: the client application **receives and transports the user's login credentials**.
 
-| Khía cạnh | **ROPC/password grant (legacy)** | **Authorization Code + PKCE** |
+| Aspect | **ROPC/password grant (legacy)** | **Authorization Code + PKCE** |
 | --- | --- | --- |
-| Nơi user nhập mật khẩu | Giao diện/runtime do client kiểm soát. | Giao diện xác thực của AS/OP hoặc thành phần đăng nhập được ủy quyền của hệ danh tính. |
-| Client thấy password user? | **Có, theo bản chất luồng.** | **Không cần và không nên.** |
-| Authorization redirect | Không có bước redirect theo code flow. | Có front-channel authorization request/response. |
-| PKCE | Không phải cơ chế của ROPC. | Ràng buộc authorization code với code verifier. |
-| Phương thức đăng nhập | Bị buộc vào khả năng client thu một cặp password. | AS có thể tự chọn password, MFA, passkeys, federation hoặc chính sách xác thực khác. |
-| OAuth consent/đồng ý | Không có bước consent của authorization redirect tiêu chuẩn. | AS có thể trình consent/áp dụng policy theo ngữ cảnh. |
-| Loại client | Confidential client authentication **không loại bỏ** việc client nhìn thấy user password. | Public client dùng PKCE; confidential client còn xác thực client khi phù hợp. |
-| Kiểm chứng tại RS | Vẫn phải kiểm tra access token. | Vẫn phải kiểm tra access token. |
+| Where the user enters their password | UI/runtime controlled by the client. | Authentication UI of the AS/OP or delegated identity login component. |
+| Does the client see the user's password? | **Yes, by nature of the flow.** | **Neither necessary nor allowed.** |
+| Authorization redirect | No code-flow redirect step. | Front-channel authorization request/response. |
+| PKCE | Not a mechanism of ROPC. | Binds the authorization code to `code_verifier`. |
+| Login methods | Constrained to the client collecting a password pair. | AS can freely apply password, MFA, passkeys, federation, or other policies. |
+| OAuth consent | No standard authorization-redirect consent step. | AS can present consent/enforce contextual policy. |
+| Client type | Confidential client auth **does not stop** the client from seeing the user's password. | Public clients use PKCE; confidential clients also authenticate when appropriate. |
+| Verification at the RS | Still must verify access token. | Still must verify access token. |
 
-**Client có thể là ứng dụng “chính chủ” nhưng vẫn là nơi không nên giữ mật khẩu.** Một ứng dụng chính chủ có thể bị XSS, compromise CI/CD, lộ logs, supply-chain attack hoặc có nhiều người vận hành. Khi password tới client, biên tấn công không còn chỉ nằm ở Identity Provider.
+**Even a "first-party" client should not hold user passwords.** A first-party app can suffer XSS, compromised CI/CD, leaked logs, supply-chain attacks, or broad operator access. Once passwords pass through the client, the attack surface extends beyond the Identity Provider.
 
-### Mật khẩu nguy hiểm khác bearer access token ở đâu?
+### Why is a password more dangerous than a bearer access token?
 
-Nếu access token bị đánh cắp, scope, audience và thời hạn có thể giới hạn phần nào hậu quả (dù vẫn nguy hiểm). Mật khẩu người dùng có thể:
+If an access token is stolen, scope, audience, and lifetime limit the fallout to some extent (though still dangerous). A user's password can:
 
-- Được dùng để **đăng nhập lại**, xin token mới nếu hệ thống vẫn chấp nhận password, hoặc truy cập các dịch vụ dùng cùng credential.
-- Có thời gian tồn tại dài hơn access token và không ràng buộc tự nhiên với một audience/scope.
-- Được người dùng **tái sử dụng** ở các dịch vụ khác, ngoài phạm vi mà AS có thể kiểm soát.
-- Trở thành mục tiêu cho phishing, credential stuffing, keylogger và log scraping.
+- Be used to **log in again**, mint new tokens while passwords remain accepted, or access other services sharing the same credential.
+- Outlive access tokens by far and lack natural binding to a single audience/scope.
+- Be **reused** by the user on external services outside the AS's control.
+- Become a target for phishing, credential stuffing, keyloggers, and log scraping.
 
-**TTL ngắn của access token không làm mật khẩu đã lộ trở nên vô hại.** Refresh token rotation cũng không thể chữa việc password bị thu và đưa qua client.
+**A short access token TTL does not render a leaked password harmless.** Nor can refresh token rotation fix a password collected and routed through the client.
 
-## 4. Vì sao OAuth Security BCP yêu cầu không dùng ROPC?
+## 4. Why does the OAuth Security BCP prohibit ROPC?
 
-ROPC thất bại về kiến trúc ở nhiều mặt:
+ROPC fails architecturally on multiple fronts:
 
-### 4.1. Mở rộng phạm vi nơi phải tin cậy
+### 4.1. Expanding the trusted computing base
 
-AS không còn là nơi duy nhất cần được tin để xử lý mật khẩu: **mọi client triển khai ROPC** trở thành một điểm có thể tiếp nhận, đọc, ghi hoặc làm lộ password. Khi có 20 ứng dụng client, chỉ một app bị tấn công cũng có thể thành điểm rò tài khoản người dùng.
+The AS is no longer the sole place trusted to handle passwords: **every client implementing ROPC** becomes a point that can receive, read, log, or leak passwords. With 20 client apps, compromising just one exposes user accounts.
 
-Sử dụng `client_secret` ở confidential backend **không giải quyết** việc người dùng phải gửi password đến backend ấy. **Client authentication** chứng minh danh tính của client với AS, không thay thế nguyên tắc tách password khỏi client.
+Using a `client_secret` on a confidential backend **does not solve** users sending passwords to that backend. **Client authentication** proves the client's identity to the AS; it does not replace isolating passwords from clients.
 
-### 4.2. Tạo thói quen đưa password cho ứng dụng bên thứ ba
+### 4.2. Training users to hand passwords to third-party apps
 
-ROPC khiến user quen với việc nhập credential của Identity Provider trong những giao diện **không phải giao diện Identity Provider**. Người dùng khó phân biệt ứng dụng hợp lệ và trang/phần mềm giả mạo thu thập mật khẩu.
+ROPC conditions users to enter Identity Provider credentials into interfaces **that are not the Identity Provider's interface**. Users struggle to distinguish legitimate apps from fake apps/pages harvesting passwords.
 
-Authorization Code redirect đến miền AS/IdP chính thức giúp **đặt trách nhiệm xác thực ở nhà cung cấp danh tính**. Dĩ nhiên redirect vẫn cần chống phishing, state/PKCE, URI và browser security, nhưng ranh giới mật khẩu khác hẳn ROPC.
+Authorization Code redirects to the official AS/IdP domain **keep authentication responsibility inside the identity provider**. Redirects still need phishing defenses, state/PKCE, URI validation, and browser security, but the password boundary is fundamentally cleaner than ROPC.
 
-### 4.3. Không phù hợp với MFA và phương thức xác thực hiện đại
+### 4.3. Incompatible with MFA and modern authentication
 
-ROPC giả định có thể gửi một cặp username/password để hoàn thành xác thực tại token endpoint. Điều này **không phù hợp tốt** với:
+ROPC assumes sending a username/password pair suffices to complete authentication at the token endpoint. This **does not work well** with:
 
-- Multi-factor authentication (MFA) có bước xác nhận bổ sung, challenge/risk-based step-up.
-- Passkeys/WebAuthn và phương thức **phishing-resistant**, vốn yêu cầu phiên browser và tương tác với authenticator.
-- Federation/SSO, nơi AS có thể chuyển tới một IdP khác và client không biết password ở IdP đó.
-- Conditional Access, CAPTCHA, thiết bị được quản lý, chính sách theo địa điểm và nhiều bước xác thực động.
-- Đăng nhập passwordless, social login hoặc các phương thức tài khoản không có mật khẩu.
+- Multi-factor authentication (MFA) involving extra confirmation steps or risk-based step-up challenges.
+- Passkeys/WebAuthn and **phishing-resistant** methods, which require a browser session and authenticator interaction.
+- Federation/SSO, where the AS redirects to an external IdP whose password the client never knows.
+- Conditional Access, CAPTCHAs, managed-device checks, location policies, and dynamic multi-step flows.
+- Passwordless sign-in, social login, or accounts without passwords.
 
-Một nhà cung cấp có thể xây **extension riêng** để nhận OTP hoặc các tham số phụ, nhưng đó không phải cách làm ROPC trở thành lựa chọn được khuyến nghị. Nó thường làm client phải hiểu sâu hơn về quy trình xác thực và tiếp tục mở rộng bề mặt credential.
+Vendors may bolt on **custom extensions** to pass OTPs or extra fields, but that never makes ROPC a recommended choice. It couples clients deeper into authentication mechanics and widens credential exposure.
 
-### 4.4. Kém tách biệt giữa xác thực, consent và ủy quyền
+### 4.4. Weak separation between authentication, consent, and authorization
 
-ROPC biến **việc biết password** thành điều kiện trung tâm để xin token, trong khi OAuth cần phân biệt:
+ROPC turns **knowing a password** into the central condition for getting tokens, whereas OAuth separates:
 
-1. **Authentication:** user là ai và có được xác thực đủ mạnh không?
-2. **Authorization:** client nào được xin scope/resource nào, dựa trên grant và policy?
-3. **Token issuance:** AS đã cấp access token nào, với `aud`/`scope`/TTL gì?
-4. **API authorization:** RS kiểm tra token và quyền trên dữ liệu cụ thể ra sao?
+1. **Authentication:** who is the user, and were they verified strongly enough?
+2. **Authorization:** which client may request which scopes/resources based on grants and policy?
+3. **Token issuance:** which access token did the AS issue, with what `aud`/`scope`/TTL?
+4. **API authorization:** how does the RS verify the token and enforce permissions on specific data?
 
-Việc AS kiểm tra scope trong ROPC **không làm mất** nhu cầu consent hoặc policy, nhưng luồng không cung cấp cơ chế tương tác tiêu chuẩn của authorization redirect để trình consent, step-up và chuyển danh tính qua IdP hiện đại.
+Having the AS check scopes in ROPC **does not remove** the need for consent or policy, yet the flow lacks the standard interactive authorization redirect to present consent, step-up challenges, and modern IdP handoffs.
 
-### 4.5. Tăng nguy cơ password spraying và vận hành sai
+### 4.5. Increased risk of password spraying and operational mistakes
 
-Một endpoint chấp nhận `grant_type=password` có thể bị sử dụng như điểm thử cặp username/password ở quy mô lớn. Cần bảo vệ chống brute force bất kể AS có hỗ trợ password login hay không, nhưng ROPC tạo ra thêm giao diện API cho việc gửi credential người dùng và thường đi kèm các **automation/client khó kiểm soát**.
+An endpoint accepting `grant_type=password` can be abused as a high-throughput oracle for testing username/password pairs. Brute-force protections are required regardless of whether an AS supports password login, but ROPC exposes an extra API surface for submitting user credentials and often pairs with hard-to-govern **automation/clients**.
 
-Nếu ứng dụng ghi request body của token endpoint vào log, **mật khẩu sẽ nằm trong telemetry**. Nếu frontend thu password bằng script, **XSS hoặc thư viện bên thứ ba** có thể tiếp cận password trước khi truyền đi. Không thể khắc phục triệt để bằng `Cache-Control: no-store`, hash password ở client hay tắt console logging.
+If an application logs token endpoint request bodies, **passwords land in telemetry**. If a frontend collects passwords in script, **XSS or third-party libraries** can intercept them before transmission. `Cache-Control: no-store`, client-side password hashing, or turning off console logs cannot fully eliminate these risks.
 
-## 5. ROPC không biến mọi token nó tạo ra thành “đặc biệt”
+## 5. ROPC does not make every issued token "special"
 
-Đây là điểm dễ nhầm: **lỗ hổng của ROPC là luồng thu và dùng mật khẩu của user**, không phải việc tất cả access token sau đó đều có định dạng riêng.
+A common confusion: **ROPC's flaw is the flow that collects and sends the user's password**, not that resulting access tokens necessarily have a distinct format.
 
-AS cũ có thể phát hành:
+A legacy AS might issue:
 
 ```json
 {
@@ -196,48 +196,48 @@ AS cũ có thể phát hành:
 }
 ```
 
-Đây là **payload JWT minh họa**, không phải một token được ký hoàn chỉnh. Nó có thể giống bề ngoài với token được cấp từ Authorization Code flow. Vì vậy:
+This is an **illustrative JWT payload**, not a complete signed token. It can look identical on the surface to a token issued by the Authorization Code flow. Therefore:
 
-- **Không được suy grant type chỉ bằng nhìn thấy `sub`, `client_id` hoặc `scope`**. Nếu cần phân biệt token theo chính sách, AS phải đưa ra bằng chứng/claim hoặc metadata được tin theo hợp đồng.
-- Resource Server vẫn phải xác minh chữ ký và issuer đáng tin, audience đúng API, loại access token, thời hạn, scope và quyền trên order/tenant.
-- Một opaque token phải được kiểm tra qua nguồn tin cậy/introspection; không tự giải mã opaque token hoặc coi `active=true` là quyền trên mọi API.
-- **ID Token OIDC** dành cho client, không phải bearer access token ở Resource Server. ROPC **không tự cung cấp OIDC identity flow chuẩn**, dù một sản phẩm có thể có extension riêng.
-- **Refresh token** được dùng tại AS; việc cấp refresh token sau ROPC có thể kéo dài hậu quả khi password/client bị compromise. AS phải quản lý rotation, binding và revocation khi có.
+- **Never infer the grant type merely from seeing `sub`, `client_id`, or `scope`.** If policy requires distinguishing tokens by grant/assurance, the AS must include explicit claims or metadata trusted under contract.
+- The Resource Server must still verify signature and trusted issuer, API audience, access token type, expiration, scope, and order/tenant permissions.
+- An opaque token must be verified via a trusted source/introspection; never attempt to decode opaque tokens or treat `active=true` as blanket permission across all APIs.
+- **OIDC ID Tokens** belong to the client, not as bearer access tokens at Resource Servers. ROPC **does not inherently provide a standard OIDC identity flow**, even if a product adds proprietary extensions.
+- **Refresh tokens** are used at the AS; issuing refresh tokens under ROPC prolongs blast radius if the password or client is compromised. The AS must enforce rotation, binding, and revocation where issued.
 
-**Không nên dùng RS để “chữa” password grant bằng cách chỉ bắt buộc một scope khác**, rồi giữ nguyên client nhập password. RS không nhìn thấy toàn bộ bề mặt mất mật khẩu tại client. Việc loại bỏ ROPC phải xảy ra từ **client và AS**, bên cạnh validation tại RS.
+**Do not try to "fix" the password grant at the RS simply by requiring a different scope** while leaving clients collecting passwords. The RS cannot see the password-capture surface at the client. ROPC must be eliminated at the **client and AS**, alongside validation at the RS.
 
-## 6. Những sai lầm phổ biến khi lý giải ROPC
+## 6. Common misconceptions when reasoning about ROPC
 
-| Nhận định sai | Thực tế cần hiểu |
+| Misconception | Reality to understand |
 | --- | --- |
-| “Ứng dụng là first-party nên ROPC vẫn là mặc định tốt.” | First-party không xóa việc app nhìn thấy password; RFC 9700 yêu cầu không dùng ROPC. |
-| “Backend confidential có secret nên xử lý user password là an toàn.” | Secret xác thực **client**, không giảm bản chất rủi ro thu password của user. |
-| “Có HTTPS thì password không thể lộ.” | HTTPS bảo vệ đường truyền, không bảo vệ khỏi XSS, log, malware hoặc backend compromise. |
-| “Không có refresh token thì ROPC hết rủi ro.” | Password vẫn đi qua client; có thể bị lưu, tái sử dụng hoặc thử lại. |
-| “ROPC có thể thay thế login OIDC và MFA.” | Nó không cung cấp browser authentication/interaction tiêu chuẩn cho các hình thức hiện đại. |
-| “Chỉ cần đổi `grant_type=password` thành `client_credentials`.” | Client Credentials cho **ứng dụng**, không đại diện quyền của user; đổi như vậy có thể tạo confused deputy. |
-| “ROPC không có redirect nên ít bị tấn công hơn Authorization Code.” | Tránh redirect không bù được việc đưa password vào client và thiếu PKCE/browser security flow. |
-| “Đổi từ JWT sang opaque sẽ giải quyết ROPC.” | Token format không thay đổi điểm user password bị thu. |
-| “PKCE có thể thêm vào ROPC để làm nó an toàn.” | PKCE bảo vệ **authorization code exchange**, không bảo vệ ROPC gửi password. |
-| “Đã ngừng hỗ trợ ROPC thì mọi access token cũ tự hết hiệu lực.” | Token đã cấp có thể vẫn được RS nhận đến `exp` hoặc khi bị revoke theo policy. |
+| "The app is first-party, so ROPC is still a fine default." | First-party does not stop the app from seeing passwords; RFC 9700 states ROPC MUST NOT be used. |
+| "A confidential backend has a secret, so handling user passwords is safe." | The secret authenticates the **client**, without reducing the core risk of collecting user passwords. |
+| "HTTPS prevents passwords from leaking." | HTTPS protects transit, not XSS, logs, malware, or backend compromise. |
+| "Without a refresh token, ROPC has no risk." | The password still passes through the client and can be stored, reused, or replayed. |
+| "ROPC can replace OIDC login and MFA." | It lacks standard browser interaction for modern authentication methods. |
+| "Just switch `grant_type=password` to `client_credentials`." | Client Credentials represents the **application**, not user rights; switching blindly creates confused deputies. |
+| "ROPC has no redirect, so it is safer than Authorization Code." | Avoiding redirects doesn't compensate for handing passwords to clients and losing PKCE/browser login security. |
+| "Switching from JWT to opaque fixes ROPC." | Token format does not change where the user's password is collected. |
+| "PKCE can be added to ROPC to make it safe." | PKCE protects **authorization code exchanges**, not ROPC password submissions. |
+| "Disabling ROPC automatically invalidates all old access tokens." | Issued tokens may still be accepted by RSes until `exp` or explicit policy revocation. |
 
-## 7. Lựa chọn thay thế theo loại ứng dụng
+## 7. Choosing replacements by application type
 
-Không có một luồng duy nhất cho mọi tình huống. Hãy dựa vào **ai đang cần quyền** và **client có giữ được credential của chính nó không**.
+No single flow fits every situation. Base your choice on **whose authority is needed** and **whether the client can hold its own credentials**.
 
-| Bối cảnh | Thay thế phù hợp | Lý do |
+| Context | Suitable replacement | Rationale |
 | --- | --- | --- |
-| **SPA chạy trong browser**, user đăng nhập rồi gọi API. | Authorization Code **+ PKCE** với public client; cân nhắc BFF. | User xác thực ở AS/OP, client không cần nhìn password. |
-| **Backend web application** hoặc **BFF** có server tin cậy. | Authorization Code + PKCE, client authentication khi AS yêu cầu. | Token/secret được quản lý server-side; browser dùng session. |
-| **Mobile/native/desktop** có người dùng. | Authorization Code + PKCE với external user-agent và redirect mechanism thích hợp (RFC 8252). | Không nhúng shared client secret, dùng login AS. |
-| **TV/CLI/thiết bị nhập liệu hạn chế** có user. | OAuth 2.0 **Device Authorization Grant** (RFC 8628), nếu AS hỗ trợ và sản phẩm phù hợp. | User hoàn tất đăng nhập ở thiết bị/browser có khả năng tương tác. |
-| **Worker service-to-service không có user**. | **Client Credentials** ở confidential client, scope/audience tối thiểu. | Quyền của service principal, không yêu cầu password user. |
-| **API A gọi API B thay mặt user**. | Token Exchange (RFC 8693), on-behalf-of/delegation theo chính sách AS nếu hỗ trợ. | Không mượn password user để lấy token mới; bảo toàn ngữ cảnh ủy quyền. |
-| **Ứng dụng cần OIDC login/SSO/MFA**. | OIDC Authorization Code flow với xác minh ID Token và session policy. | Cho phép AS/OP kiểm soát quá trình xác thực và đăng nhập liên kết. |
+| **Browser SPA**, user logs in and calls APIs. | Authorization Code **+ PKCE** with public client; consider BFF. | User authenticates at AS/OP; client never sees passwords. |
+| **Backend web application** or **BFF** with trusted server. | Authorization Code + PKCE, client authentication when AS requires. | Tokens/secrets stay server-side; browser uses a session. |
+| **Mobile/native/desktop** with a user. | Authorization Code + PKCE using external user-agent and proper redirect mechanism (RFC 8252). | Avoids embedding shared secrets; uses AS login. |
+| **TV/CLI/input-constrained device** with a user. | OAuth 2.0 **Device Authorization Grant** (RFC 8628), if supported by AS and product fits. | User completes login on a browser-capable device. |
+| **Userless service-to-service worker**. | **Client Credentials** on a confidential client, minimal scope/audience. | Service principal rights; no user password needed. |
+| **API A calls API B on behalf of a user**. | Token Exchange (RFC 8693) or AS-supported on-behalf-of/delegation per policy. | Avoids borrowing user passwords for new tokens; preserves delegation context. |
+| **App needing OIDC login/SSO/MFA**. | OIDC Authorization Code flow with ID Token verification and session policy. | Lets the AS/OP control authentication and federated login. |
 
-Các lựa chọn trên phải được **AS hỗ trợ, client đăng ký đúng grant và scope, RS nhận đúng audience**. Không có nghĩa mọi AS đều tự hỗ trợ Device Flow, Token Exchange hoặc BFF nếu chưa cấu hình.
+Each option requires **AS support, accurate client grant/scope registration, and RS audience validation**. Never assume an AS supports Device Flow, Token Exchange, or BFF out of the box without verifying configuration.
 
-### 7.1. Authorization Code + PKCE: luồng nên ưu tiên với người dùng
+### 7.1. Authorization Code + PKCE: the preferred flow for users
 
 ```mermaid
 sequenceDiagram
@@ -246,32 +246,32 @@ sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server / OIDC OP
     participant RS as Orders API
-    C->>C: Tạo state + code_verifier + code_challenge S256
-    C-->>U: Redirect tới AS authorization endpoint
-    U->>AS: Đăng nhập bằng phương thức AS hỗ trợ
-    AS->>AS: MFA/passkey/federation/consent theo policy
-    AS-->>U: Redirect về client với code + state
+    C->>C: Generate state + code_verifier + S256 code_challenge
+    C-->>U: Redirect to AS authorization endpoint
+    U->>AS: Sign in via AS-supported method
+    AS->>AS: MFA/passkey/federation/consent per policy
+    AS-->>U: Redirect back to client with code + state
     U->>C: Callback code + state
-    C->>C: Kiểm tra state và binding của request
-    C->>AS: Token request: code + code_verifier<br/>+ client authentication nếu confidential
+    C->>C: Verify state and request binding
+    C->>AS: Token request: code + code_verifier<br/>+ client authentication if confidential
     AS->>AS: Validate code, PKCE, redirect URI, client
-    AS-->>C: Access token; ID Token/refresh nếu grant cho phép
-    C->>RS: Access token đúng audience qua HTTPS
+    AS-->>C: Access token; ID Token/refresh if grant permits
+    C->>RS: Access token with exact audience over HTTPS
     RS->>RS: Verify token + scope + object policy
 ```
 
-Trong luồng mới, **password (nếu AS có dùng)** chỉ được xử lý trong phạm vi giao diện xác thực/IdP. Client có thể xử lý authorization code, `state`/PKCE, ID Token và access token, nhưng **không nhận username/password của user để tự chuyển tiếp đến token endpoint**.
+In the new flow, **passwords (if used by the AS) are handled solely within the identity provider's authentication UI**. The client handles authorization codes, `state`/PKCE, ID Tokens, and access tokens, but **never collects the user's username/password to forward to the token endpoint**.
 
-#### Dấu hiệu phân biệt trong HTTP
+#### Distinguishing traits in HTTP
 
-**Authorization Code + PKCE** gửi user qua authorization endpoint:
+**Authorization Code + PKCE** sends the user via the authorization endpoint:
 
 ```http
 GET /authorize?response_type=code&client_id=sales-portal&redirect_uri=https%3A%2F%2Fportal.example.com%2Fcallback&scope=openid%20orders%3Aread&state=<state>&code_challenge=<challenge>&code_challenge_method=S256 HTTP/1.1
 Host: identity.example.com
 ```
 
-Sau callback, client đổi code:
+After the callback, the client exchanges the code:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -281,201 +281,201 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<short-lived-code>&redirect_uri=https%3A%2F%2Fportal.example.com%2Fcallback&code_verifier=<verifier>
 ```
 
-**Không có trường `username`/`password` gửi từ OAuth client đến token endpoint** trong code exchange. Với confidential backend, bổ sung **client authentication** theo đăng ký. Cần xử lý state/CSRF, exact redirect URI matching, PKCE và chống issuer mix-up ở hệ thống đa AS theo profile liên quan. **Không tự đưa access token vào query string** chỉ vì callback ban đầu chứa authorization code.
+**No `username`/`password` fields are sent by the OAuth client to the token endpoint** during code exchange. Confidential backends add registered **client authentication**. Enforce state/CSRF protection, exact redirect URI matching, PKCE, and anti-issuer-mix-up in multi-AS systems per relevant profiles. **Never put access tokens into query strings** merely because the initial callback carried an authorization code.
 
-### 7.2. BFF: giảm quyền tiếp xúc token trong JavaScript
+### 7.2. BFF: minimizing token exposure in JavaScript
 
-**Backend for Frontend** đặc biệt hữu ích khi SPA hiện nay thu password để gọi ROPC và giữ access/refresh token trong `localStorage`. Trong thiết kế mới:
+A **Backend for Frontend** is especially helpful when an SPA currently collects passwords for ROPC and stores access/refresh tokens in `localStorage`. In the new design:
 
-1. Browser chuyển qua AS để user đăng nhập; BFF xử lý authorization callback và token exchange.
-2. BFF giữ **access token, refresh token và client credential server-side** trong kho được bảo vệ.
-3. Browser chỉ giữ **session cookie `Secure`, `HttpOnly`, `SameSite`** thích hợp và gọi BFF.
-4. BFF xin token mới khi cần, truyền access token **server-to-server** đến API có đúng audience và scope.
-5. BFF/RS kiểm tra session, CSRF, user authorization, owner/tenant policy; **không gửi raw AT/RT trở lại JavaScript**.
+1. The browser redirects through the AS for login; the BFF handles the authorization callback and token exchange.
+2. The BFF stores **access tokens, refresh tokens, and client credentials server-side** in a protected store.
+3. The browser holds only an appropriate **`Secure`, `HttpOnly`, `SameSite` session cookie** to call the BFF.
+4. The BFF refreshes tokens as needed and sends access tokens **server-to-server** to APIs with exact audience and scope.
+5. The BFF/RS verifies session, CSRF, user authorization, and owner/tenant policies; **never returning raw AT/RT to JavaScript**.
 
 ```text
-Trước (legacy):
-User password -> SPA/backend -> AS password grant -> AT/RT trong app
+Before (legacy):
+User password -> SPA/backend -> AS password grant -> AT/RT in app
 
-Sau (BFF):
+After (BFF):
 Browser -> AS login -> authorization code -> BFF -> AT/RT server-side
-Browser <-> BFF qua session cookie; BFF -> RS bằng access token
+Browser <-> BFF via session cookie; BFF -> RS with access token
 ```
 
-Cookie `HttpOnly` ngăn JavaScript đọc trực tiếp cookie, **không ngăn XSS đang chạy thực hiện request trong phiên**. BFF vẫn cần chống XSS/CSRF và quản lý session, không phải “di chuyển sang backend là xong”.
+An `HttpOnly` cookie stops JavaScript from reading the cookie directly, **not active XSS from making requests inside the session**. A BFF still needs XSS/CSRF defenses and session management rather than assuming "moving to backend solves everything."
 
-### 7.3. Device Authorization: không yêu cầu thiết bị gửi password của user
+### 7.3. Device Authorization: no device password submission
 
-Với ứng dụng TV/CLI/thiết bị khó nhập, luồng Device Authorization (RFC 8628) dùng **device code** và **user code**: user mở verification URI trên browser/thiết bị có thể đăng nhập, nhập code/hoàn tất consent, còn client hạn chế khả năng nhập liệu thăm dò trạng thái theo quy tắc AS.
+For TVs/CLIs/input-constrained devices, Device Authorization (RFC 8628) uses a **`device_code`** and **`user_code`**: the user opens a verification URI on a login-capable browser/device to enter the code and complete consent, while the constrained client polls status per AS rules.
 
-Nó **không phải** cách bảo client gửi username/password. Cần bảo vệ user code/device code, hạn dùng, chống phishing/remote code injection và tuân thủ polling interval. **Không nhầm device code hoặc user code với bearer access token** có thể tự dùng ở API.
+It is **not** a way to have clients transmit usernames/passwords. Protect `user_code`/`device_code`, enforce lifetimes, defend against phishing/remote code injection, and respect polling intervals. **Never mistake `device_code` or `user_code` for a bearer access token** usable at an API.
 
-### 7.4. Client Credentials không phải cách đăng nhập thay user
+### 7.4. Client Credentials is not a substitute for user login
 
-`grant_type=client_credentials` có thể dùng ở confidential service để xin access token đại diện **quyền ứng dụng**. Nếu một user đang thao tác ở portal, không được âm thầm chuyển tất cả request sang một service token quyền cao rồi bỏ qua user-level authorization.
+`grant_type=client_credentials` lets a confidential service request an access token representing **application permissions**. If a user is operating a portal, never silently switch all requests to a high-privilege service token and skip user-level authorization.
 
 ```text
-Không đúng:
-ROPC bị tắt -> backend dùng service admin token cho mọi user
+Wrong:
+ROPC disabled -> backend uses a service admin token for all users
 
-Đúng:
-User login qua Authorization Code/OIDC
--> AS cấp token theo grant/user/client
--> RS xác minh audience/scope và tenant/owner policy
+Right:
+User logs in via Authorization Code/OIDC
+-> AS issues token per grant/user/client
+-> RS verifies audience/scope and tenant/owner policy
 ```
 
-Trong luồng service không có user cuối, Client Credentials là lựa chọn đúng **nếu AS cấp quyền service phù hợp**. Tránh tự tạo một tài khoản “robot-user” với username/password để tiếp tục dùng ROPC cho job định kỳ.
+For genuinely userless service workflows, Client Credentials is the right choice **if the AS grants appropriate service permissions**. Avoid creating a "robot-user" account with username/password just to keep running ROPC for scheduled jobs.
 
-## 8. Kế hoạch di chuyển khỏi ROPC trong hệ thống đang vận hành
+## 8. Migration plan off ROPC in live systems
 
-Việc ngừng hỗ trợ password grant gồm **hai thay đổi độc lập**: **ứng dụng không còn thu password** và **AS không còn cấp token theo `grant_type=password`**. Chỉ xóa form ở UI nhưng để endpoint cũ còn hoạt động có thể khiến SDK/script hoặc bên tấn công tiếp tục gửi request.
+Retiring the password grant involves **two independent changes:** **applications stop collecting passwords** and **the AS stops issuing tokens for `grant_type=password`**. Deleting a UI form while leaving the old endpoint open allows SDKs/scripts or attackers to keep hitting it.
 
-### 8.1. Pha kiểm kê: biết chính xác còn ai đang sử dụng
+### 8.1. Inventory phase: know exactly who still uses it
 
-Thu thập **metadata an toàn**, không dùng dữ liệu password thật:
+Gather **safe metadata** without capturing real passwords:
 
-| Thông tin cần biết | Dùng làm gì? | Giới hạn an toàn |
+| Information needed | Purpose | Safety boundary |
 | --- | --- | --- |
-| Danh sách `client_id` được cấu hình cho `password` grant. | Xác định app/integration cần migrate. | Phân biệt client ID tự khai với client được xác thực khi đọc log. |
-| Tần suất `grant_type=password` theo client, môi trường và thời gian. | Đo phụ thuộc đang còn sử dụng. | **Không ghi request body** vì chứa password. |
-| Loại client: SPA, mobile, desktop, backend, worker. | Chọn Authorization Code/Device Flow/Client Credentials. | Không suy loại client chỉ từ tên hoặc nơi lưu source code. |
-| Scope và audience từng client thực sự cần. | Giữ chức năng nhưng giảm quyền. | Phân biệt `requested_scopes` và `granted_scopes`. |
-| Sự phụ thuộc vào MFA/SSO/IdP/federation. | Thiết kế UX chuyển đổi. | Không sao chép password/OTP từ ứng dụng cũ sang ứng dụng mới. |
-| Refresh tokens/grants hiện hữu và chính sách thu hồi. | Lập kế hoạch logout, cutover và xử lý token cũ. | Audit qua reference an toàn, không xuất raw token. |
+| List of `client_id`s configured for `password` grant. | Identify apps/integrations needing migration. | Distinguish self-declared client IDs from authenticated clients in logs. |
+| Frequency of `grant_type=password` by client, environment, and time. | Measure remaining dependencies. | **Never log request bodies** because they contain passwords. |
+| Client type: SPA, mobile, desktop, backend, worker. | Choose Authorization Code / Device Flow / Client Credentials. | Never infer client type solely from its name or repo path. |
+| Scopes and audiences each client actually needs. | Preserve functionality while minimizing privilege. | Distinguish `requested_scopes` from `granted_scopes`. |
+| Dependencies on MFA/SSO/IdP/federation. | Design transition UX. | Never copy passwords/OTPs from old apps into new ones. |
+| Existing refresh tokens/grants and revocation policy. | Plan logout, cutover, and legacy token cleanup. | Audit via safe references; never export raw tokens. |
 
-Mọi số liệu về hoạt động client phải được lấy từ **nguồn đã xác minh**, không quy kết cho client chỉ dựa vào `client_id` attacker khai trong một request chưa xác thực.
+All client activity metrics must come from **verified sources**, never attributing traffic to a client solely from an unauthenticated caller's self-declared `client_id`.
 
-### 8.2. Pha thiết kế: chọn luồng thay thế đúng đối tượng
+### 8.2. Design phase: match replacement flows to clients
 
-1. Đăng ký client/grant/redirect URI phù hợp ở AS, tách public và confidential client.
-2. Bật Authorization Code + PKCE cho app có người dùng; dùng external browser cho native client khi phù hợp.
-3. Với SPA có backend và token nhạy cảm, cân nhắc BFF/session cookie + server token vault.
-4. Với CLI/TV, đánh giá Device Authorization; với backend M2M thuần, dùng Client Credentials đúng resource/scope.
-5. Nếu có OIDC, kiểm chứng `state`/`nonce`, issuer, ID Token audience/signature/expiry theo profile.
-6. Điều chỉnh Resource Server kiểm tra `iss`, `aud`, token type, `scope` và object-level authorization, không dựa vào “token đến từ password grant nên trusted”.
+1. Register appropriate clients/grants/redirect URIs at the AS, separating public and confidential clients.
+2. Enable Authorization Code + PKCE for user-facing apps; use external browsers for native clients where appropriate.
+3. For SPAs with backends and sensitive tokens, evaluate a BFF/session cookie + server token vault.
+4. For CLIs/TVs, evaluate Device Authorization; for pure M2M backends, use Client Credentials with exact resources/scopes.
+5. Where OIDC applies, verify `state`/`nonce`, issuer, and ID Token audience/signature/expiry per profile.
+6. Update Resource Servers to verify `iss`, `aud`, token type, `scope`, and object-level authorization rather than trusting "token came from password grant."
 
-Đừng **cố giữ nguyên giao diện đăng nhập client rồi chỉ đổi tên endpoint**. Chuyển đổi đúng là đưa **việc thu credential người dùng về AS/IdP**, thay vì để client tự tiếp tục thu và chuyển password qua API khác.
+Never **keep the client password form and simply rename the endpoint**. Proper migration moves **user credential collection back to the AS/IdP** instead of having clients capture and relay passwords through a different API.
 
-### 8.3. Pha triển khai có kiểm soát
+### 8.3. Controlled rollout phase
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê client còn dùng ROPC<br/>không log password"] --> B["Chọn flow mới<br/>theo loại client"]
-    B --> C["Đăng ký grant/redirect/PKCE<br/>và cấu hình policy"]
-    C --> D["Migrate client:<br/>không nhận password user"]
-    D --> E["Kiểm thử MFA/SSO/login,<br/>scope, audience, refresh"]
-    E --> F["Theo dõi adoption<br/>bằng telemetry an toàn"]
-    F --> G["Chặn password grant<br/>cho client đã migrate"]
-    G --> H["Ngừng ROPC toàn bộ<br/>và xử lý grant/token cũ"]
-    H --> I["Kiểm thử chặn fallback<br/>và audit sau cutover"]
+    A["Inventory clients using ROPC<br/>without logging passwords"] --> B["Choose new flow<br/>by client type"]
+    B --> C["Register grants/redirects/PKCE<br/>and configure policies"]
+    C --> D["Migrate client:<br/>stop collecting user passwords"]
+    D --> E["Test MFA/SSO/login,<br/>scopes, audience, refresh"]
+    E --> F["Track adoption<br/>via safe telemetry"]
+    F --> G["Block password grant<br/>for migrated clients"]
+    G --> H["Retire ROPC globally<br/>and handle legacy grants/tokens"]
+    H --> I["Test fallback blocking<br/>and post-cutover audit"]
 ```
 
-Một lộ trình thực tế có thể gồm:
+A practical roadmap may include:
 
-- Giao tiếp với owner của các client/integration, cung cấp SDK hoặc hướng dẫn luồng mới.
-- Triển khai flow mới cho nhóm thử nghiệm, đo tỷ lệ đăng nhập thành công, MFA/SSO, renew token và lỗi redirect.
-- Đặt **mốc ngừng password grant** theo kế hoạch tổ chức, xử lý các tích hợp chưa di chuyển thay vì giữ một “ngoại lệ vĩnh viễn”.
-- Tắt `password` trong danh sách grant được phép của từng client; cuối cùng ngừng hỗ trợ trên AS khi có thể.
-- **Không bật fallback** “nếu Authorization Code lỗi thì thử password grant” vì nó giữ lại toàn bộ điểm yếu.
-- Xem xét grant/refresh token cũ: AS có thể phải thu hồi các phiên/refresh family liên quan, yêu cầu reauthentication hoặc áp dụng phương án migration session an toàn theo policy.
-- Theo dõi log từ chối sau cutover để phát hiện client lỗi cấu hình và hành vi dò credential, nhưng không log password.
+- Coordinate with client/integration owners, providing SDKs or migration guides.
+- Roll out the new flow to pilot groups, measuring login success, MFA/SSO behavior, token renewal, and redirect errors.
+- Set an organizational **password-grant sunset date**, addressing straggling integrations rather than creating "permanent exceptions."
+- Remove `password` from each client's allowed grants, then disable support globally on the AS as soon as feasible.
+- **Never enable a fallback** like "if Authorization Code fails, try password grant"—that preserves every vulnerability.
+- Evaluate legacy grants/refresh tokens: the AS may need to revoke legacy sessions/refresh families, enforce re-authentication, or run a policy-compliant safe session migration.
+- Monitor rejection logs post-cutover to spot misconfigured clients and credential-probing activity without logging passwords.
 
-### 8.4. Gỡ endpoint cũ không tự thu hồi access token đã cấp
+### 8.4. Disabling the old endpoint does not automatically revoke issued access tokens
 
-Một access token JWT đã được cấp trước khi chặn ROPC có thể còn hiệu lực đến `exp` nếu RS chỉ xác minh chữ ký và hạn dùng. Refresh token cũ có thể tiếp tục cấp token mới nếu AS vẫn cho phép refresh grant của phiên đó.
+A JWT access token issued before disabling ROPC may stay valid until `exp` if the RS only checks signatures and expiry. Old refresh tokens can also keep minting new tokens if the AS still honors those legacy refresh grants.
 
-Vì vậy cần quyết định riêng:
+Separate decisions are therefore needed:
 
-- **Có thu hồi refresh token/family của các grant ROPC cũ không?** Nếu có, AS phải cập nhật trạng thái/consent/session đúng cách.
-- **Có yêu cầu đăng nhập lại qua flow mới không?** Điều này thường giúp đưa user về chính sách MFA/SSO.
-- **Access token còn hiệu lực có cần vô hiệu sớm không?** Có thể cần denylist/introspection/session-aware policy hoặc chấp nhận TTL ngắn trong phạm vi rủi ro.
-- **Client có đang dùng token dành cho API A ở API B không?** Vẫn phải kiểm tra audience, tránh token substitution khi migration.
+- **Should refresh tokens/families from legacy ROPC grants be revoked?** If so, update AS grant/consent/session state cleanly.
+- **Should users be forced to re-login via the new flow?** Often yes, bringing users under current MFA/SSO policies.
+- **Must unexpired access tokens be invalidated early?** Consider denylists/introspection/session-aware checks, or accept short TTLs within risk tolerance.
+- **Are clients using API A tokens against API B?** Keep enforcing audience validation to block token substitution during migration.
 
-**Không dùng việc đổi client secret** làm biện pháp duy nhất để “thu hồi” mọi JWT access token đang lưu hành.
+**Never rely solely on rotating a client secret** to "revoke" all circulating JWT access tokens.
 
-## 9. Nếu còn hệ thống legacy chưa thể xóa ngay thì sao?
+## 9. What if a legacy system cannot be removed immediately?
 
-**RFC 9700 yêu cầu không dùng ROPC**; giải pháp đích vẫn là loại bỏ. Trong một hệ thống đã tồn tại, việc chưa thể di chuyển ngay là **rủi ro cần được quản lý tạm thời**, không phải cơ sở để mở ROPC cho integration mới.
+**RFC 9700 requires not using ROPC**; complete removal remains the target. In an existing system, being unable to migrate immediately is a **temporary managed risk**, not justification to enable ROPC for new integrations.
 
-Những biện pháp **giảm thiểu trong quá trình chuyển đổi**, không biến ROPC thành an toàn:
+**Transitional mitigations** (which do not make ROPC secure):
 
-1. **Không đăng ký client mới** cho password grant; giới hạn rõ các client legacy còn tồn tại và không cấp `admin`/nhiều resource chỉ để giảm lỗi.
-2. **Áp dụng TLS** và cấu hình endpoint an toàn; tránh password trong query, URL, `Authorization` header tùy ý, logs, traces hoặc exception.
-3. **Cắt giảm quyền/token lifetime**: AS chỉ cấp audience/scope tối thiểu; RS luôn xác minh token và object-level authorization.
-4. **Rate limiting, risk monitoring, bảo vệ tài khoản** trước password spraying/credential stuffing; không dựa vào user/IP do client tự khai như bằng chứng duy nhất.
-5. **Giới hạn quyền truy cập mã và hệ thống** đang xử lý password, kiểm tra logging/redaction của token endpoint và frontend, giám sát bất thường.
-6. **Refresh token controls**: rotation/reuse detection hoặc sender-constraining theo loại client, binding với client/grant, expiry và revocation khi được cấp.
-7. **Mốc ngừng hỗ trợ và owner chịu trách nhiệm** rõ ràng; đo telemetry để loại bỏ dependency còn lại.
-8. **Không xây thêm workaround nhận OTP/password phụ** trong client để kéo dài luồng cũ.
+1. **Never register new clients** for the password grant; strictly bound existing legacy clients and never grant `admin`/broad resources just to avoid errors.
+2. **Enforce TLS** and hardened endpoint config; keep passwords out of queries, URLs, arbitrary `Authorization` headers, logs, traces, or exceptions.
+3. **Minimize privileges/token lifetimes:** AS issues minimal audiences/scopes; RS strictly verifies tokens and object-level authorization.
+4. **Rate limiting, risk monitoring, account protection** against password spraying/credential stuffing; never trust client-supplied user/IP claims as sole evidence.
+5. **Restrict access to code and systems** handling passwords, verify log/redaction hygiene at token endpoints and frontends, and monitor anomalies.
+6. **Refresh token controls:** rotation/reuse detection or sender-constraining per client type, client/grant binding, expiry, and revocation where issued.
+7. **Clear sunset deadline and accountable owner;** track telemetry to retire remaining dependencies.
+8. **Never build extra workarounds collecting secondary OTPs/passwords** inside the client to prolong the legacy flow.
 
-**Biện pháp giảm thiểu không khắc phục mối nguy căn bản:** client vẫn nhìn thấy password người dùng. Khi hỗ trợ legacy vì ràng buộc vận hành, cần ghi nhận rủi ro, kế hoạch dừng và ưu tiên xóa luồng.
+**Mitigations do not remove the fundamental hazard:** the client still sees user passwords. While temporarily supporting legacy constraints, document the risk, enforce the retirement schedule, and prioritize removal.
 
-## 10. Client public, confidential và “mật khẩu của ai?”
+## 10. Public clients, confidential clients, and "whose password is it?"
 
-Một nhầm lẫn quan trọng là đặt ba loại credential cạnh nhau:
+A critical confusion arises when placing three credentials side by side:
 
-| Credential | Thuộc về ai? | Nên được trình ở đâu? | Không được nhầm thành |
+| Credential | Who owns it? | Where should it be presented? | Must not be confused with |
 | --- | --- | --- | --- |
-| **Resource Owner password** | Người dùng/identity account. | Tại giao diện xác thực của AS/IdP, không được OAuth client thu để thực hiện ROPC. | Client secret hoặc API access token. |
-| **Client secret/private key** | OAuth confidential client. | Với AS khi client authentication theo profile; được giữ server-side. | Password người dùng hoặc bằng chứng consent. |
-| **Access token** | Credential do AS cấp cho client để gọi resource theo grant. | Với **Resource Server đúng audience** qua kênh phù hợp. | Password, refresh token hoặc ID Token. |
-| **Refresh token** | Credential gắn với client/grant cho việc làm mới. | Tại AS token endpoint, kèm ràng buộc phù hợp. | Access token để gọi Resource Server. |
-| **OIDC ID Token** | Assertion xác thực hướng tới OIDC client. | Được client xác minh theo profile OIDC. | Access token dùng trực tiếp cho API. |
-| **Authorization code** | Credential trung gian cho một giao dịch authorization. | Client đổi tại AS token endpoint kèm PKCE/client auth khi phù hợp. | Bearer access token có thể gửi đến RS. |
+| **Resource Owner password** | User/identity account. | At the AS/IdP login UI—never collected by an OAuth client for ROPC. | Client secret or API access token. |
+| **Client secret/private key** | OAuth confidential client. | To the AS during client authentication per profile; kept server-side. | User password or proof of consent. |
+| **Access token** | Credential issued by AS for client to call resources per grant. | To the **Resource Server matching audience** over an appropriate channel. | Password, refresh token, or ID Token. |
+| **Refresh token** | Credential bound to client/grant for renewal. | At the AS token endpoint with required bindings. | Access token for calling Resource Servers. |
+| **OIDC ID Token** | Authentication assertion addressed to the OIDC client. | Verified by the client per OIDC profile. | Access token used directly against APIs. |
+| **Authorization code** | Intermediate credential for one authorization transaction. | Exchanged by the client at the AS token endpoint with PKCE/client auth as required. | Bearer access token usable at an RS. |
 
-ROPC nhập nhằng hai ranh giới đầu: client phải **thu credential user** để xin token, dù OAuth có cơ chế phân biệt danh tính client và chủ thể. Một backend có thể giữ client secret hợp lệ và vẫn **không được** dùng ROPC trong thiết kế mới.
+ROPC blurs the first two boundaries: the client has to **collect user credentials** to get tokens, even though OAuth explicitly separates client identity from principal identity. A backend holding a valid client secret is still **prohibited** from using ROPC in new designs.
 
-### Mã Java minh họa “chặn grant” tại token endpoint
+### Illustrative Java code for "blocking the grant" at the token endpoint
 
-Đây là **pseudocode cho chính sách loại bỏ ROPC**, không phải cách xây password grant:
+This is **pseudocode for an ROPC-rejection policy**, not how to implement a password grant:
 
 ```java
 TokenResponse handleTokenRequest(TokenRequest request) {
-    // Dừng password grant từ đầu. Không gọi code xác thực password user.
+    // Reject password grant immediately. Never invoke user password verification code.
     if ("password".equals(request.grantType())) {
         audit.recordDeniedGrantType(
             safeCorrelationId(request),
             "PASSWORD_GRANT_DISABLED"
-        ); // Không log username/password/body/secret.
+        ); // Never log username/password/body/secret.
         throw new OAuthError("unsupported_grant_type");
     }
 
-    // Các grant còn lại được xử lý bằng pipeline hiện đại của AS.
+    // Remaining grants go through the AS's modern pipeline.
     AuthenticatedClient client = authenticateClientIfRequired(request);
     return supportedGrantHandler.issue(client, request);
 }
 ```
 
-Đây là sơ đồ logic của một AS **không hỗ trợ password grant**. Mã lỗi có thể là `unsupported_grant_type` khi AS không hỗ trợ grant này, hoặc `unauthorized_client` khi grant type tồn tại nhưng **client cụ thể không được phép sử dụng**. Theo OAuth 2.0 token endpoint, client authentication thất bại là bài toán khác (`invalid_client`), còn lỗi credential/grant của ROPC cũ có thể dùng `invalid_grant` theo hợp đồng lịch sử.
+This models an AS **that does not support the password grant**. The error code may be `unsupported_grant_type` when the AS disables the grant altogether, or `unauthorized_client` when the grant exists but **that specific client is disallowed**. At an OAuth 2.0 token endpoint, client authentication failure is separate (`invalid_client`), whereas legacy ROPC credential/grant errors historically used `invalid_grant`.
 
-**Bảo vệ log:** Dù kiểm tra grant type rồi từ chối, một gateway phía trước vẫn có thể ghi raw request body chứa `password`. Do đó cần redaction từ **điểm nhận đầu tiên**, không chỉ một audit statement an toàn trong handler.
+**Log protection:** even if the handler rejects the grant immediately, an upstream gateway may still log raw request bodies containing `password`. Redact at the **very first ingress point**, not only via one safe audit log in the handler.
 
-## 11. Bảo vệ token sau khi thay thế ROPC
+## 11. Securing tokens after replacing ROPC
 
-Đổi từ ROPC sang Authorization Code là **điều kiện kiến trúc quan trọng**, nhưng chưa hoàn tất bảo mật token. Các lớp vẫn cần:
+Switching from ROPC to Authorization Code is a **vital architectural step**, yet does not finish token security. Required layers remain:
 
-| Giai đoạn | Kiểm soát cần thiết | Lỗi không được bỏ qua |
+| Stage | Required control | Mistakes not to overlook |
 | --- | --- | --- |
-| **Cấp authorization code** | Redirect URI đúng, `state`, PKCE, issuer mix-up protection khi đa AS. | Code interception, open redirect, login CSRF. |
-| **Trao đổi token** | AS xác minh code, client auth nếu confidential, verifier, grant và policy. | Client ID tự khai bị coi là secret hoặc code dùng lại. |
-| **Phát hành access token** | `iss`, `aud`, `scope`, thời hạn, loại token và quyền được cấp. | Token có audience rộng hoặc scope admin không có thẩm quyền. |
-| **Lưu token** | Server-side BFF vault hoặc lưu trữ phù hợp; tránh raw AT/RT trong localStorage nếu có phương án tốt hơn. | XSS, logs chứa refresh token hoặc client secret. |
-| **Transport** | HTTPS, `Authorization: Bearer` ở RS, không đặt token vào query. | URL/history/analytics/logs làm lộ credential. |
-| **Resource Server validation** | Verify JWT hoặc introspect opaque token, issuer, audience, scope, token type và quyền dữ liệu. | Token substitution, ID Token confusion, BOLA/IDOR. |
-| **Refresh** | Client/grant binding, rotation hoặc sender-constraining phù hợp, TTL/reuse detection. | Token bị đánh cắp làm mới vô hạn. |
-| **Logout/revocation** | Thu hồi refresh family/session; quản lý JWT còn hạn tại RS khi cần. | Tin rằng xóa localStorage đã vô hiệu mọi bản sao. |
+| **Authorization code issuance** | Exact redirect URI, `state`, PKCE, anti-AS-mix-up when multi-AS. | Code interception, open redirects, login CSRF. |
+| **Token exchange** | AS checks code, client auth if confidential, verifier, grant, and policy. | Treating self-declared client ID as a secret or reusing codes. |
+| **Access token issuance** | `iss`, `aud`, `scope`, expiry, token type, and granted rights. | Broad-audience tokens or unauthorized admin scopes. |
+| **Token storage** | Server-side BFF vault or platform-safe storage; avoid raw AT/RT in `localStorage` where better options exist. | XSS, logs containing refresh tokens or client secrets. |
+| **Transport** | HTTPS, `Authorization: Bearer` at RS, never put tokens in query strings. | URL/history/analytics/logs leaking credentials. |
+| **Resource Server validation** | Verify JWT or introspect opaque token, issuer, audience, scope, token type, and data permissions. | Token substitution, ID Token confusion, BOLA/IDOR. |
+| **Refresh** | Client/grant binding, rotation or sender-constraining as needed, TTL/reuse detection. | Stolen tokens refreshing indefinitely. |
+| **Logout/revocation** | Revoke refresh families/sessions; manage unexpired JWTs at RS when needed. | Believing clearing `localStorage` invalidates all copies. |
 
-Một client có thể đang dùng luồng Authorization Code đúng nhưng vẫn **sai audience, lưu refresh token không an toàn hoặc thiếu object-level authorization**. Bảo mật không kết thúc ở lựa chọn grant type.
+A client using Authorization Code correctly can still suffer **wrong audiences, insecure refresh token storage, or missing object-level authorization**. Security does not end with choosing the right grant type.
 
-### Về passwordless và xác thực đa yếu tố
+### Passwordless and multi-factor authentication
 
-Thay ROPC giúp AS/IdP chọn cách xác thực người dùng (password, passkey, MFA, federation) độc lập với client. Nhưng **Authorization Code tự nó không bắt buộc MFA** và **OIDC ID Token không tự bảo đảm mức xác thực cụ thể**; cần cấu hình policy tại AS, cân nhắc `acr`/`amr` hoặc cơ chế assurance khi có yêu cầu và được profile hỗ trợ.
+Replacing ROPC lets the AS/IdP choose user authentication methods (password, passkey, MFA, federation) independently of the client. Still, **Authorization Code by itself does not enforce MFA**, and an **OIDC ID Token does not automatically guarantee a particular authentication strength**; configure AS policies and evaluate `acr`/`amr` or assurance mechanisms when required and supported by the profile.
 
-**Không suy:** “đã chuyển sang PKCE nên mọi user đã dùng MFA”. PKCE bảo vệ **authorization code**, không phải bằng chứng MFA.
+**Never conclude:** "we migrated to PKCE so every user uses MFA." PKCE protects the **authorization code**, not proof of MFA.
 
-## 12. Kiểm thử chuyển đổi và chặn ROPC
+## 12. Testing migration and ROPC blocking
 
-Thiết lập ví dụ:
+Example setup:
 
 ```text
 Issuer:    https://identity.example.com
@@ -486,85 +486,85 @@ Client report-worker: confidential, Client Credentials
 Password grant: DISABLED
 ```
 
-Chỉ dùng **credential giả và môi trường kiểm thử được phép**; tuyệt đối không đưa password thật vào fixture, screenshot, proxy capture hoặc log.
+Use **synthetic test credentials and authorized test environments only**; never put real passwords into fixtures, screenshots, proxy captures, or logs.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| `sales-spa` gửi `grant_type=password`. | AS từ chối; không xác thực mật khẩu, không phát hành AT/RT, không log raw body. |
-| `portal-bff` gửi `grant_type=password` dù client secret đúng. | AS vẫn từ chối; confidential client không được ngoại lệ sử dụng ROPC. |
-| Client chưa được phép một grant type được hỗ trợ. | `unauthorized_client` theo hợp đồng; khác với `unsupported_grant_type` khi AS không hỗ trợ toàn bộ grant. |
-| User dùng SPA Authorization Code + PKCE và đăng nhập tại IdP. | Client không nhận password; `state`/PKCE và redirect được kiểm chứng; AS cấp token theo policy. |
-| Authorization code bị dùng lại lần hai. | Token endpoint từ chối; code phải dùng một lần. |
-| Đổi code với sai `code_verifier`. | Token endpoint từ chối theo PKCE; không cấp token. |
-| Backend confidential có secret sai khi đổi code. | Client authentication thất bại; không cấp token. |
-| Mobile app chứa shared client secret trong bundle. | Security review/test đánh dấu sai kiến trúc; chuyển thành public client và flow tương ứng. |
-| User đăng nhập bằng MFA/passkey/IdP liên kết. | AS xử lý theo policy; OAuth client không cần nhận password/OTP. |
-| SPA được cấp `orders:read` nhưng thử gọi Orders `PATCH`. | API từ chối nếu thiếu scope/quyền thao tác. |
-| Access token `aud=api://orders` gọi Billing API. | Billing từ chối token vì sai audience. |
-| ID Token OIDC được trình tới Orders API. | RS từ chối vì sai token type/purpose. |
-| Worker M2M dùng Client Credentials với scope riêng. | Được phép khi AS policy cho phép; không giả làm user. |
-| ROPC cũ bị tắt nhưng refresh token của legacy grant còn active. | Kiểm tra chính sách thu hồi/tái xác thực; không giả định tự mất hiệu lực. |
-| Mạng lỗi khi code exchange. | Client retry đúng quy tắc, không fallback sang ROPC. |
-| AS/RS ghi access logs hoặc request payload trong error reporting. | Không ghi password, code, raw AT/RT, client secret hoặc JWT claims nhạy cảm. |
+| `sales-spa` sends `grant_type=password`. | AS rejects; does not verify password, issues no AT/RT, logs no raw body. |
+| `portal-bff` sends `grant_type=password` even with valid client secret. | AS still rejects; confidential clients get no ROPC exception. |
+| Client lacks permission for an enabled grant type. | `unauthorized_client` per contract; distinct from `unsupported_grant_type` when AS disables the grant globally. |
+| User uses SPA Authorization Code + PKCE and logs in at IdP. | Client receives no password; `state`/PKCE and redirect verified; AS issues tokens per policy. |
+| Authorization code submitted a second time. | Token endpoint rejects; code must be single-use. |
+| Code exchanged with wrong `code_verifier`. | Token endpoint rejects per PKCE; no token issued. |
+| Confidential backend presents wrong secret during code exchange. | Client authentication fails; no token issued. |
+| Mobile app embeds shared client secret in bundle. | Security review/test flags architectural flaw; switch to public client and matching flow. |
+| User logs in with MFA/passkey/federated IdP. | AS handles per policy; OAuth client never collects password/OTP. |
+| SPA granted `orders:read` attempts Orders `PATCH`. | API rejects due to missing scope/operation permission. |
+| Access token `aud=api://orders` calls Billing API. | Billing rejects token due to wrong audience. |
+| OIDC ID Token presented to Orders API. | RS rejects due to wrong token type/purpose. |
+| M2M worker uses Client Credentials with dedicated scope. | Permitted when AS policy allows; never impersonates users. |
+| Legacy ROPC disabled while legacy grant refresh tokens remain active. | Verify revocation/re-authentication policy; never assume automatic invalidation. |
+| Network error during code exchange. | Client retries per rules, never falling back to ROPC. |
+| AS/RS writes access logs or request payloads in error reporting. | Must not record passwords, codes, raw AT/RT, client secrets, or sensitive JWT claims. |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. ROPC từng được định nghĩa trong tài liệu nào? Tại sao có định nghĩa không có nghĩa hiện nay nên dùng?
-2. Cốt lõi nguy hiểm của ROPC là client nhận **credential nào**?
-3. Vì sao confidential backend với `client_secret` hợp lệ vẫn không nên thu password người dùng để xin token?
-4. ROPC có thể xử lý MFA, passkeys, SSO và federation theo các flow tiêu chuẩn hiện đại tốt như Authorization Code không?
-5. PKCE bảo vệ bước nào? Có thể dùng PKCE để chữa bản chất ROPC không?
-6. Nếu một job định kỳ đang dùng tài khoản “robot-user” + ROPC để gọi API, grant nào nên cân nhắc và giới hạn gì?
-7. Khi chuyển từ ROPC sang BFF, browser nên giữ gì và token nên giữ ở đâu?
-8. Ngừng password grant tại AS có tự khiến mọi JWT access token cũ bị RS từ chối ngay không?
-9. OAuth client dùng code flow đúng nhưng gửi ID Token tới Orders API. Sai ở đâu?
-10. Một public SPA có thể tự gửi `grant_type=password` ở một SDK cũ sau khi migration UI. Cần kiểm thử ở đâu để phát hiện?
+1. Which document originally defined ROPC? Why does being defined there not justify using it today?
+2. At the core of ROPC's danger, **which credential** does the client receive?
+3. Why should a confidential backend with a valid `client_secret` still not collect user passwords to request tokens?
+4. Can ROPC handle MFA, passkeys, SSO, and federation under modern standard flows as well as Authorization Code?
+5. Which step does PKCE protect? Can PKCE cure ROPC's fundamental flaw?
+6. If a scheduled job uses a "robot-user" account + ROPC to call APIs, which grant should be evaluated and with what limits?
+7. When migrating from ROPC to a BFF, what should the browser hold and where should tokens live?
+8. Does disabling the password grant at the AS immediately make all existing JWT access tokens rejected by RSes?
+9. An OAuth client uses the code flow properly yet sends the ID Token to the Orders API. What is wrong?
+10. A public SPA might still send `grant_type=password` from an old SDK after a UI migration. Where must tests check to catch it?
 
-**Gợi ý trả lời:**
+**Answer hints:**
 
-1. RFC 6749 `4.3 mô tả lịch sử, nhưng RFC 9700 Security BCP hiện yêu cầu **không dùng ROPC**.
-2. **Username/password của Resource Owner**, vốn không nên được OAuth client thu thay AS/IdP.
-3. Client authentication và user authentication khác nhau; secret backend không xóa việc client nhìn thấy password.
-4. Không; password-only token request không phù hợp với tương tác/IdP hiện đại, kể cả có extension vendor riêng.
-5. PKCE ràng buộc authorization code với verifier; ROPC không có code exchange để bảo vệ.
-6. Client Credentials cho confidential service thực sự có quyền ứng dụng; scope/audience hẹp và không giả định quyền user.
-7. Browser dùng session cookie `Secure`/`HttpOnly` thích hợp, AT/RT và client credential giữ server-side; vẫn chống CSRF/XSS.
-8. Không; cần xử lý JWT còn hạn và refresh family/grants cũ theo policy.
-9. ID Token hướng tới OIDC client; API phải nhận access token đúng audience/profile.
-10. Kiểm thử cả **client code/SDK** và **AS token endpoint**, xác nhận `grant_type=password` bị từ chối và log không chứa password.
+1. RFC 6749 `4.3 described it historically, while RFC 9700 Security BCP now states **ROPC MUST NOT be used**.
+2. The **Resource Owner's username/password**, which an OAuth client must not collect in place of the AS/IdP.
+3. Client authentication and user authentication are separate; a backend secret does not stop the client from seeing the password.
+4. No; password-only token requests are incompatible with modern interactive/IdP authentication, even with vendor extensions.
+5. PKCE binds an authorization code to a verifier; ROPC has no code exchange to protect.
+6. Client Credentials for a true confidential service with app-only authority, narrow scope/audience, and no user impersonation.
+7. Browser holds an appropriate `Secure`/`HttpOnly` session cookie; AT/RT and client credentials remain server-side; still defend against CSRF/XSS.
+8. No; unexpired JWTs and legacy refresh families/grants require separate policy handling.
+9. The ID Token targets the OIDC client; APIs require an access token with the right audience and profile.
+10. Test both **client code/SDKs** and the **AS token endpoint**, confirming `grant_type=password` is rejected and logs capture no passwords.
 
-## 13. Checklist triển khai và loại bỏ legacy pattern
+## 13. Implementation and legacy removal checklist
 
-- [ ] Ghi nhận **ROPC là legacy**, không chọn cho ứng dụng mới; tuân thủ RFC 9700: không sử dụng password grant.
-- [ ] Kiểm kê client còn `grant_type=password` bằng metadata an toàn, **không ghi username/password hay raw token request body**.
-- [ ] Chuyển các ứng dụng có user sang Authorization Code + PKCE; user xác thực tại AS/IdP.
-- [ ] Dùng BFF/confidential backend khi cần giữ token server-side; browser chỉ có session được bảo vệ.
-- [ ] Với native/mobile dùng public-client Authorization Code + PKCE và redirect phù hợp; không nhúng shared client secret.
-- [ ] Với thiết bị nhập liệu hạn chế, cân nhắc Device Authorization nếu AS hỗ trợ.
-- [ ] Với workload M2M không có user, dùng Client Credentials nếu AS cho phép; không tráo quyền service thành quyền người dùng.
-- [ ] Tách rõ client authentication, user authentication, consent/ủy quyền, phát hành token và RS authorization.
-- [ ] Không coi client ID, secret của confidential client hoặc JWT signature là giấy phép tự động cấp scope admin.
-- [ ] Xác minh `state`, PKCE, redirect URI; với OIDC kiểm tra ID Token và `nonce` khi profile yêu cầu.
-- [ ] Resource Server xác minh issuer, audience, thời hạn, token type, scope và quyền theo owner/tenant/object.
-- [ ] Bảo vệ access/refresh token ở storage/transport; không dùng query string, không log credential, không nhầm ID Token/refresh token với access token.
-- [ ] Nếu phát hành refresh token, áp dụng binding, TTL, rotation/sender-constraining theo client/risk policy và revocation.
-- [ ] Chặn password grant ở AS ngay cả khi client secret đúng; **không fallback ROPC** khi flow mới lỗi.
-- [ ] Xử lý token/grant legacy trước và sau cutover; không giả định tắt grant đã thu hồi JWT còn hạn.
-- [ ] Kiểm thử `unsupported_grant_type`/`unauthorized_client`, code reuse, sai verifier, MFA/SSO, lỗi callback, scope/audience và log redaction.
-- [ ] Theo dõi adoption, nỗ lực gọi grant cũ, phản hồi support và kế hoạch xóa hoàn toàn đường code thu mật khẩu.
+- [ ] Document **ROPC as legacy**, never selecting it for new apps; comply with RFC 9700: do not use the password grant.
+- [ ] Inventory clients still using `grant_type=password` via safe metadata, **never logging usernames/passwords or raw token request bodies**.
+- [ ] Migrate user-facing apps to Authorization Code + PKCE so users authenticate at the AS/IdP.
+- [ ] Use a BFF/confidential backend when keeping tokens server-side; browser holds only a protected session.
+- [ ] For native/mobile, use public-client Authorization Code + PKCE and compliant redirects; never embed shared client secrets.
+- [ ] For input-constrained devices, evaluate Device Authorization if supported by the AS.
+- [ ] For userless M2M workloads, use Client Credentials if permitted by the AS; never swap service authority for user authority.
+- [ ] Clearly separate client authentication, user authentication, consent/authorization, token issuance, and RS authorization.
+- [ ] Never treat client IDs, confidential client secrets, or JWT signatures as automatic grants of admin scope.
+- [ ] Verify `state`, PKCE, and redirect URIs; for OIDC, verify ID Tokens and `nonce` when required by profile.
+- [ ] Resource Servers verify issuer, audience, expiry, token type, scope, and owner/tenant/object permissions.
+- [ ] Protect access/refresh tokens in storage and transit; avoid query strings, credential logging, and confusing ID/refresh tokens with access tokens.
+- [ ] Where refresh tokens are issued, enforce binding, TTL, rotation/sender-constraining per client/risk policy, and revocation.
+- [ ] Block the password grant at the AS even when the client secret is valid; **never fall back to ROPC** when the new flow errors.
+- [ ] Handle legacy tokens/grants before and after cutover; never assume disabling a grant revokes unexpired JWTs.
+- [ ] Test `unsupported_grant_type`/`unauthorized_client`, code reuse, wrong verifier, MFA/SSO, callback errors, scope/audience, and log redaction.
+- [ ] Monitor adoption, legacy grant attempts, support feedback, and plan complete removal of password-collection code paths.
 
-## Tài liệu nền tảng
+## Foundational references
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `4.3` định nghĩa lịch sử Resource Owner Password Credentials; `4.1` Authorization Code; `4.4` Client Credentials; xử lý token request và lỗi OAuth.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** yêu cầu **không dùng Resource Owner Password Credentials grant**, các biện pháp chống replay, PKCE và bảo vệ refresh token.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, bảo vệ code exchange.
-- **RFC 8252 — OAuth 2.0 for Native Apps:** native public client, external user-agent và redirect mechanism.
-- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** thiết bị nhập liệu hạn chế, user code và device flow.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** delegated/on-behalf-of token theo policy AS khi được hỗ trợ.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** biện pháp chống AS mix-up trong authorization response.
-- **RFC 7519 / RFC 9068:** JWT claims và JWT profile cho OAuth access token.
-- **RFC 7662 / RFC 7009:** Token Introspection và Token Revocation.
-- **OpenID Connect Core 1.0:** user authentication, ID Token, `nonce` và các yêu cầu client kiểm chứng OIDC.
-- **OWASP OAuth 2.0 Cheat Sheet:** các hướng dẫn tăng cường bảo mật OAuth/OIDC và tránh luồng lỗi thời.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `4.3` historical Resource Owner Password Credentials definition; `4.1` Authorization Code; `4.4` Client Credentials; token request and OAuth error handling.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** states **ROPC MUST NOT be used**, anti-replay controls, PKCE, and refresh token protection.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, protecting code exchange.
+- **RFC 8252 — OAuth 2.0 for Native Apps:** native public clients, external user-agents, and redirect mechanisms.
+- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** input-constrained devices, user codes, and device flow.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** delegated/on-behalf-of tokens per AS policy when supported.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** anti-AS-mix-up measures in authorization responses.
+- **RFC 7519 / RFC 9068:** JWT claims and the JWT profile for OAuth access tokens.
+- **RFC 7662 / RFC 7009:** Token Introspection and Token Revocation.
+- **OpenID Connect Core 1.0:** user authentication, ID Tokens, `nonce`, and OIDC client validation requirements.
+- **OWASP OAuth 2.0 Cheat Sheet:** guidance on hardening OAuth/OIDC and avoiding deprecated flows.
 
-**Ghi nhớ:** **ROPC = OAuth client nhận mật khẩu user rồi đổi trực tiếp lấy token tại AS**. Đây là legacy pattern được mô tả trong RFC 6749 nhưng **RFC 9700 yêu cầu không sử dụng**. Thay thế bằng **Authorization Code + PKCE** cho ứng dụng có user, **BFF** để giữ token khỏi JavaScript khi phù hợp, **Device Authorization** cho thiết bị hạn chế hoặc **Client Credentials** cho service thực sự hoạt động bằng quyền riêng. Sau migration vẫn phải bảo vệ **access/refresh token, audience, scope, thời hạn, thu hồi và quyền trên từng resource**; bỏ password grant chỉ là một phần của mô hình tin cậy an toàn.
+**Key takeaway:** **ROPC = OAuth client collects user passwords and exchanges them directly for tokens at the AS.** It is a legacy pattern described in RFC 6749 that **RFC 9700 requires not using**. Replace it with **Authorization Code + PKCE** for user-facing apps, a **BFF** to keep tokens out of JavaScript when appropriate, **Device Authorization** for constrained devices, or **Client Credentials** for services acting strictly under their own privileges. After migration, you must still protect **access/refresh tokens, audience, scope, lifetime, revocation, and per-resource permissions**; retiring the password grant is just one essential part of a sound trust model.

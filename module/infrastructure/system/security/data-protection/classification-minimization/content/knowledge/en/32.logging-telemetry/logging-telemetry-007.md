@@ -1,31 +1,31 @@
-# Retention log theo label: phân loại, lưu giữ và xóa telemetry theo mức nhạy cảm và mục đích
+# Label-based log retention: classifying, retaining, and deleting telemetry by sensitivity and purpose
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **retention log theo label** là gì và phân biệt **log level**, **data classification label**, **purpose label**, **retention class** và **legal hold**.
-2. Chuyển inventory, sensitivity, purpose, nghĩa vụ xử lý và operational need thành **retention policy có owner, version, scope, trigger và delete action**.
-3. Thiết kế **field-level/event-level classification** có provenance; xử lý log trộn nhiều mức nhạy cảm, unknown field, nested JSON, text tự do, URL, headers, stack trace và attachments.
-4. Tối thiểu hóa dữ liệu ngay tại **instrumentation**, trước khi ghi log/traces/metrics; áp dụng omission, redaction, pseudonymization, reference và aggregation phù hợp.
-5. Thiết kế pipeline **producer → collector/processor → route/index → hot/warm/cold/archive → retention enforcement → verify deletion**, với IAM và region controls.
-6. Phân biệt **logical expiration**, **index deletion**, **object deletion**, **backup retention**, **immutable/WORM storage**, **crypto-erasure** và **legal hold**.
-7. Xử lý **label drift, schema evolution, mixed-label record, delayed ingestion, replay, retry, DLQ, clock skew, restored snapshots và late-arriving events**.
-8. Thiết kế cấu hình minh họa **YAML policy, SQL metadata, Java/Spring Boot structured logging, OpenTelemetry-style processors, Mermaid** và test kiểm chứng.
-9. Theo dõi **retention compliance, excessive exposure, deletion lag, false classification, orphan indexes, hold status, access reviews và residual copies** bằng audit tối thiểu.
-10. Thực hành với hệ thống Orders/Support/Payment, bao gồm quy trình incident, exception, positive/negative tests và checklist vận hành.
+1. Explain what **label-based log retention** is and distinguish **log level**, **data classification label**, **purpose label**, **retention class**, and **legal hold**.
+2. Translate inventory, sensitivity, purpose, processing obligations, and operational needs into a **retention policy with owner, version, scope, triggers, and deletion actions**.
+3. Design **field-level/event-level classification** with provenance; handle logs mixing sensitivity levels, unknown fields, nested JSON, free text, URLs, headers, stack traces, and attachments.
+4. Minimize data right at **instrumentation** prior to writing logs/traces/metrics; apply omission, redaction, pseudonymization, references, and aggregation appropriately.
+5. Design a pipeline **producer -> collector/processor -> route/index -> hot/warm/cold/archive -> retention enforcement -> deletion verification**, with IAM and region controls.
+6. Distinguish **logical expiration**, **index deletion**, **object deletion**, **backup retention**, **immutable/WORM storage**, **crypto-erasure**, and **legal holds**.
+7. Handle **label drift, schema evolution, mixed-label records, delayed ingestion, replays, retries, DLQs, clock skew, restored snapshots, and late-arriving events**.
+8. Design illustrative configs across **YAML policies, SQL metadata, Java/Spring Boot structured logging, OpenTelemetry-style processors, Mermaid**, and verification tests.
+9. Track **retention compliance, excessive exposure, deletion lag, misclassifications, orphan indexes, hold status, access reviews, and residual copies** via minimal audits.
+10. Practice on an Orders/Support/Payment system, including incident workflows, exceptions, positive/negative tests, and an operational checklist.
 
-> **Nguyên tắc cốt lõi:** Log và telemetry là **bản sao của dữ liệu phát sinh trong quá trình xử lý**, có thể nhạy cảm không kém database nguồn. Retention theo label phải bắt đầu từ **việc không ghi dữ liệu không cần thiết**, sau đó giới hạn **loại sự kiện, fields, nơi lưu, người đọc và thời gian lưu**; một TTL cấu hình trên dashboard không đủ chứng minh mọi bản sao đã được xử lý.
+> **Core principle:** Logs and telemetry are **data copies generated during processing**, potentially as sensitive as the source database. Label-based retention must begin by **not writing unnecessary data**, then limiting **event types, fields, storage locations, readers, and retention durations**; a TTL configured on a dashboard does not prove all copies have been handled.
 
-Bài thuộc chương **Logging và telemetry** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, deletion và bảo vệ log, backup, data test trong toàn vòng đời.
+This lesson belongs to the **Logging and telemetry** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module guides designing data classification and minimization policies from inventory, sensitivity labeling, purpose definition, and sharing scopes to masking, collection limits, retention, deletion, and protecting logs, backups, and test data across the full lifecycle.
 
-**Phạm vi và lưu ý:** Các nhãn, ngày lưu, chính sách trong bài chỉ là ví dụ thiết kế. Thời hạn phải dựa trên mục đích thực tế, nghĩa vụ áp dụng, hợp đồng, lịch sử sự cố và phê duyệt của data owner; không có một số ngày mặc định hợp pháp cho mọi doanh nghiệp. Nguyên tắc kỹ thuật không thay đánh giá chuyên môn về lưu trữ chứng cứ hoặc quyền riêng tư.
+**Scope and note:** Labels, retention days, and policies in this lesson are design examples only. Actual durations must rely on real purposes, applicable obligations, contracts, incident history, and data owner approvals; there is no universal lawful default day count for every business. Technical principles do not substitute for specialist legal/privacy review on evidence preservation.
 
-## 1. Retention log theo label là gì?
+## 1. What is label-based log retention?
 
-**Log retention** quy định loại log nào được giữ, ở đâu, ai có thể truy cập, trong bao lâu và cách kết thúc vòng đời. **Theo label** nghĩa là các quy tắc này được phân nhánh dựa trên **nhãn đáng tin cậy** của dữ liệu/sự kiện, kết hợp ngữ cảnh mục đích, nguồn, môi trường, chủ sở hữu và các nghĩa vụ đặc biệt.
+**Log retention** defines which logs are kept, where, who can access them, for how long, and how their lifecycle ends. **Label-based** means these rules branch on **trusted labels** of the data/event, combined with purpose, source, environment, owner, and special obligations.
 
-Ví dụ một service phát ra ba loại sự kiện:
+For example, a service emits three event types:
 
 ~~~json
 {"eventType":"ORDER_STATUS_CHANGED","orderRef":"DEMO_ORDER_A","status":"SHIPPED"}
@@ -33,114 +33,114 @@ Ví dụ một service phát ra ba loại sự kiện:
 {"eventType":"DIAGNOSTIC_REQUEST_CAPTURE","customerEmail":"person@example.invalid","rawRequestBody":"FAKE_PRIVACY_MARKER_A"}
 ~~~
 
-Sự kiện cuối chứa raw contact và body không cần thiết cho phần lớn mục đích vận hành. **Không phải** cứ gắn nhãn HIGHLY_SENSITIVE rồi lưu ở kho khác là hợp lệ: cần hỏi **có được phép ghi raw hay phải loại ngay từ producer?**
+The final event contains raw contact details and body content unnecessary for most operational purposes. Labeling it `HIGHLY_SENSITIVE` and putting it in another store **does not make it valid**: first ask **is logging raw permitted, or must it be stripped right at the producer?**
 
-### 1.1. Log cũng là một data asset
+### 1.1. Logs are a data asset too
 
-Một event đi qua SDK → stdout/file → agent → queue → collector → SIEM/APM → search index → archive → backup. Mỗi bước có thể có **một bản copy**, IAM, encryption, retention, region và nhà cung cấp khác nhau.
+An event flows through SDK -> stdout/files -> agent -> queue -> collector -> SIEM/APM -> search index -> archive -> backup. Each hop may maintain **another copy** with its own IAM, encryption, retention, region, and vendor.
 
-### 1.2. Retention theo label không phải “mọi log nhạy cảm giữ ngắn nhất”
+### 1.2. Label-based retention does not mean “shortest retention for all sensitive logs”
 
-Security investigation có thể cần giữ **một số sự kiện bảo mật tối thiểu** lâu hơn diagnostic debug, trong khi raw secrets phải **không log**. Thời hạn không suy chỉ từ label độ nhạy; **purpose và nghĩa vụ** cùng quyết định.
+Security investigations may need **minimal security events** longer than ephemeral debug diagnostics, while raw secrets must **never be logged**. Durations are not inferred solely from sensitivity labels; **purpose and obligations** govern them together.
 
-### 1.3. Một label có thể quyết định nhiều nghĩa vụ
+### 1.3. One label can trigger multiple obligations
 
-Ví dụ một event được phép lưu có label PERSONAL_CONTACT có thể kéo theo:
+For instance, a permitted event labeled `PERSONAL_CONTACT` may trigger:
 
-- Field removal trước collector.
-- Chỉ routing vào restricted index.
-- Reviewer phải có case scope.
-- Không export ra third-party SaaS chưa duyệt.
-- Retention riêng cho event và artifacts dẫn xuất.
-- Deletion propagation khi purpose kết thúc.
-- Báo cáo residual backups/replicas.
+- Field removal before the collector.
+- Routing strictly to a restricted index.
+- Requiring reviewers to hold case scope.
+- Blocking export to unapproved third-party SaaS.
+- Dedicated retention for the event and derived artifacts.
+- Deletion propagation when purpose expires.
+- Reporting residual backups/replicas.
 
-### 1.4. Phân biệt lưu giữ và quyền sử dụng
+### 1.4. Distinguishing retention from usage rights
 
-Có trường hợp một audit event cần **được bảo toàn có phạm vi** nhưng support agent không còn được phép đọc nó cho mục đích xử lý ticket. Retention không tự cấp quyền READ_RAW hoặc EXPORT.
+An audit event may need **scoped preservation**, while support agents no longer have permission to read it for ticket handling. Retention never automatically grants `READ_RAW` or `EXPORT`.
 
-## 2. Năm khái niệm không được nhầm
+## 2. Five concepts you must not confuse
 
-| Khái niệm | Ví dụ | Dùng để làm gì? | Sai lầm thường gặp |
+| Concept | Example | What is it for? | Common mistake |
 |---|---|---|---|
-| **Log level** | DEBUG, INFO, WARN, ERROR | Mức độ thông điệp/verbosity | ERROR nghĩa giữ lâu và chứa dữ liệu công khai |
-| **Data sensitivity label** | PUBLIC, INTERNAL, RESTRICTED, SECRET | Xác định mức bảo vệ nội dung | Severity thay được classification |
-| **Event category** | SECURITY_AUDIT, BUSINESS_AUDIT, DIAGNOSTIC, ACCESS | Mục đích và nguồn phát | Mọi sự kiện login là raw security evidence |
-| **Retention class** | EPHEMERAL_DEBUG, OPERATIONAL, AUDIT_EVIDENCE | Lifecycle và thời hạn được phê duyệt | Một label dữ liệu tự định nghĩa số ngày lưu |
-| **Preservation/hold status** | ACTIVE_LEGAL_HOLD, INCIDENT_PRESERVE | Giữ có phạm vi khi có căn cứ | Hold nghĩa ai cũng được xem hoặc dùng |
+| **Log level** | DEBUG, INFO, WARN, ERROR | Message verbosity/severity | Thinking ERROR means retain longer and safe as public data |
+| **Data sensitivity label** | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, SECRET | Content protection tier | Treating severity as classification |
+| **Event category** | SECURITY_AUDIT, BUSINESS_AUDIT, DIAGNOSTIC, ACCESS | Purpose and origin | Treating every login event as raw security evidence |
+| **Retention class** | EPHEMERAL_DEBUG, OPERATIONAL, AUDIT_EVIDENCE | Approved lifecycle and duration | Letting one data label dictate days automatically |
+| **Preservation/hold status** | ACTIVE_LEGAL_HOLD, INCIDENT_PRESERVE | Scoped hold when justified | Treating a hold as permission for anyone to view or reuse |
 
-### 2.1. ERROR có thể chứa secrets
+### 2.1. ERROR logs can contain secrets
 
-Một exception tại payment API có thể log Authorization header hoặc card data dù level là ERROR. **Log level** nói về mức độ, **không nói về quyền riêng tư**.
+An exception in a payment API can log `Authorization` headers or card data despite being `ERROR`. **Log level** describes severity, **not privacy**.
 
-### 2.2. DEBUG không nhất thiết chứa PII
+### 2.2. DEBUG does not always contain PII
 
-Một debug event chỉ có phase, duration và error code có thể ít nhạy cảm hơn INFO event ghi full request. Không tự xếp retention theo DEBUG < INFO < ERROR mà bỏ content inspection.
+A debug event holding only phase, duration, and error code can be far less sensitive than an `INFO` event dumping a full request. Never order retention strictly as `DEBUG < INFO < ERROR` without checking content.
 
-### 2.3. Retention class không thay nhãn nhạy cảm
+### 2.3. Retention class does not replace sensitivity labels
 
-Một security event có retention class AUDIT_EVIDENCE vẫn có thể chứa identity references cần access control. Classification quyết định cách bảo vệ; retention class quyết định vòng đời theo policy.
+A security event with retention class `AUDIT_EVIDENCE` may still carry identity references needing access controls. Classification dictates protection; retention class dictates lifecycle under policy.
 
-### 2.4. Một event có nhiều labels
+### 2.4. An event can hold multiple labels
 
-Một log có INTERNAL operational metadata và SECRET credential. Nếu không loại credential, event phải được xử lý theo **nghĩa vụ bảo vệ mạnh nhất của trường nhạy cảm liên quan** hoặc bị reject/quarantine an toàn. Không lấy label nhẹ nhất.
+A log mixes `INTERNAL` operational metadata with a `SECRET` credential. If the credential is not stripped, the event must be governed by the **strongest protection obligation of the sensitive fields involved** or safely rejected/quarantined—never pick the lightest label.
 
-## 3. Vì sao cần retention theo label?
+## 3. Why is label-based retention needed?
 
-### 3.1. Nếu giữ tất cả mọi thứ như nhau
+### 3.1. If everything is retained identically
 
-- Full request/response bodies có thể tồn tại trong SIEM lâu hơn dữ liệu nguồn.
-- Debug logs ngắn hạn bị đưa vào cold archive dài hạn.
-- Biến môi trường, tokens và cookies bị lưu trong error reports.
-- Analyst hoặc vendor có quyền rộng đọc logs chứa contact.
-- Bản deleted customer profile vẫn sống trong trace/exemplar.
-- Storage cost, blast radius và trách nhiệm deletion tăng.
+- Full request/response bodies outlive source records inside the SIEM.
+- Ephemeral debug logs land in long-term cold archives.
+- Environment variables, tokens, and cookies linger in error reports.
+- Analysts or vendors with broad access read logs holding contacts.
+- Deleted customer profiles survive inside traces/exemplars.
+- Storage costs, blast radius, and deletion liability grow.
 
-### 3.2. Nếu xóa tất cả như nhau
+### 3.2. If everything is deleted identically
 
-- Không còn bằng chứng tối thiểu cho một số security events cần điều tra.
-- SRE mất khả năng phân tích hoạt động hợp lệ.
-- Mất tính toàn vẹn hoạt động audit khi policy/căn cứ yêu cầu bảo toàn.
-- Incident responders không có provenance, actor, thời gian và quyết định.
+- Essential minimal evidence vanishes for security investigations.
+- SREs lose visibility needed to analyze legitimate operations.
+- Audit integrity breaks where policy/obligations require preservation.
+- Incident responders lack provenance, actors, timestamps, and decisions.
 
-### 3.3. Mục tiêu kép
+### 3.3. Dual objective
 
-**Data minimization:** hạn chế log không cần, raw fields, copies và thời hạn.
+**Data minimization:** minimize unnecessary logs, raw fields, copies, and durations.
 
-**Accountability:** giữ đủ metadata/evidence được phê duyệt để giải thích hoạt động, kiểm tra quyền và phát hiện misuse.
+**Accountability:** retain sufficient approved metadata/evidence to explain activity, verify access controls, and detect misuse.
 
-Cách đạt cả hai là **thiết kế event schema và retention theo purpose**, không lấy storage cost làm mục tiêu duy nhất.
+Achieve both by **designing event schemas and retention by purpose**, never optimizing solely for storage cost.
 
-### 3.4. Đo đúng thành công
+### 3.4. Measuring success properly
 
-Một pipeline ít log hơn có thể tốt nếu vẫn giữ tín hiệu cần thiết. Một SIEM chứa hàng tỷ event không chứng minh detection/forensics tốt nếu tín hiệu bị nhấn chìm hoặc dữ liệu nhạy cảm bị lộ rộng.
+A pipeline with fewer logs can outperform a bloated one if critical signals stay intact. A SIEM holding billions of events proves nothing about detection/forensics if real signals are drowned out or sensitive data leaks broadly.
 
-## 4. Inventory trước khi xây chính sách
+## 4. Inventory before writing policies
 
-Không viết TTL cho Elasticsearch/Cloud storage trước khi biết logs có gì và đi đâu.
+Never set TTLs in Elasticsearch or cloud storage before knowing what logs contain and where they travel.
 
-| Thuộc tính inventory | Câu hỏi |
+| Inventory attribute | Question |
 |---|---|
-| Event schema/version | Sự kiện nào có fields gì? |
-| Producer/service | Workload nào phát sinh? |
-| Data owner | Ai duyệt mục đích/nhãn? |
+| Event schema/version | Which events contain which fields? |
+| Producer/service | Which workload emits them? |
+| Data owner | Who approves purpose/labels? |
 | Purpose | Observability, security, billing audit, debugging? |
-| Sensitivity fields | PII, secrets, tokens, financial refs? |
-| Event label | Nhãn tổng hợp theo policy |
-| Retention class | Class nào đã được phê duyệt? |
-| Hot/warm/cold tiers | Mỗi tier giữ gì và bao lâu? |
-| Transport | stdout, file, sidecar, agent, queue? |
+| Sensitive fields | PII, secrets, tokens, financial refs? |
+| Event label | Aggregate label per policy |
+| Retention class | Which class is approved? |
+| Hot/warm/cold tiers | What stays in each tier and how long? |
+| Transport | stdout, files, sidecars, agents, queues? |
 | Downstream sinks | SIEM, APM, metrics, warehouse, object storage? |
-| Recipient/provider | Nội bộ hay third-party? |
-| IAM/tenant scope | Ai xem, query, export, delete? |
+| Recipient/provider | Internal or third-party? |
+| IAM/tenant scope | Who reads, queries, exports, deletes? |
 | Time basis | event time, ingestion time, creation time? |
 | Backup/replication | Snapshots, DR, immutability? |
-| Deletion handler | Ai purge và verify? |
-| Holds/incident | Trường hợp nào cần preserve riêng? |
-| Label authority | Nhãn từ schema/registry hay client? |
-| Evidence | Chứng minh xóa hoặc giới hạn thế nào? |
+| Deletion handler | Who purges and verifies? |
+| Holds/incidents | Which cases require separate preservation? |
+| Label authority | Derived from schema/registry or client? |
+| Evidence | How are deletion or limits proven? |
 
-### 4.1. Inventory theo đường đi của dữ liệu
+### 4.1. Inventory along the data path
 
 ~~~mermaid
 flowchart TD
@@ -160,32 +160,32 @@ flowchart TD
     B --> Y["Restore reconciliation"]
 ~~~
 
-### 4.2. Một dashboard không phải toàn bộ telemetry estate
+### 4.2. A dashboard is not the entire telemetry estate
 
-Grafana, Kibana, APM UI, object storage, incident ticket và export CSV có thể truy cập các bản sao khác nhau. Deleting một index alias không bảo đảm snapshots hay notebooks đã xử lý.
+Grafana, Kibana, APM UIs, object storage, incident tickets, and CSV exports can access different copies. Deleting an index alias does not mean snapshots or notebooks were handled.
 
-### 4.3. Log files trên host/container
+### 4.3. Log files on hosts/containers
 
-Xóa event khỏi SIEM có thể không xóa stdout files ở host, journald, sidecar buffer hoặc container filesystem. Cần kiểm kê ingestion và spool paths.
+Deleting an event from the SIEM may leave stdout files on hosts, journald, sidecar buffers, or container filesystems intact. Inventory ingestion and spool paths too.
 
-### 4.4. Sidecar/collector có thể chuyển qua mạng trước redaction
+### 4.4. Sidecars/collectors can cross networks before redaction
 
-Nếu raw PII đi tới external collector/provider rồi mới bị redacted tại index, dữ liệu **đã vượt boundary**. Cần thực thi minimization sớm tại producer/trusted collector.
+If raw PII reaches an external collector/provider before index-time redaction, data **already crossed the boundary**. Enforce minimization early at producers/trusted collectors.
 
-## 5. Thiết kế taxonomy nhãn
+## 5. Designing a label taxonomy
 
-Một taxonomy có thể có các lớp minh họa:
+An illustrative taxonomy:
 
-| Label | Ví dụ | Hướng bảo vệ |
+| Label | Example | Protection direction |
 |---|---|---|
-| PUBLIC | Generic release marker không liên kết subject | Có thể dùng rộng hơn theo policy |
-| INTERNAL | Service health, component/version | Chỉ môi trường nội bộ phù hợp |
-| CONFIDENTIAL | Internal case/action details | IAM hẹp và purpose |
-| RESTRICTED_PERSONAL | Scoped contact, location references | Giảm field, access chặt |
-| SECRET | Credentials, tokens, signing keys | **Không log giá trị**; reject/redact ngay |
-| UNKNOWN | Field chưa phân loại hoặc không đọc được | Không tự PUBLIC; review/safe handling |
+| PUBLIC | Generic release marker not linked to subjects | Usable more broadly per policy |
+| INTERNAL | Service health, components/versions | Internal environments only |
+| CONFIDENTIAL | Internal case/action details | Narrow IAM and purpose |
+| RESTRICTED_PERSONAL | Scoped contacts, location references | Minimize fields, tight access |
+| SECRET | Credentials, tokens, signing keys | **Never log values**; reject/redact immediately |
+| UNKNOWN | Unclassified or unreadable field | Never default PUBLIC; review/safe handling |
 
-### 5.1. Nhãn dữ liệu và nhãn mục đích độc lập
+### 5.1. Independent data and purpose labels
 
 ~~~yaml
 eventType: ORDER_ACCESS_DECISION
@@ -194,36 +194,36 @@ eventPurpose: SECURITY_AUDIT
 retentionClass: SECURITY_EVIDENCE_MINIMAL
 ~~~
 
-Một event không được gắn retentionClass chỉ vì client gửi một JSON field như trên. Producer SDK có thể đính nhãn, nhưng collector/policy layer phải kiểm tra provenance/schema.
+An event must not receive a `retentionClass` simply because a client sent that JSON field. Producer SDKs may tag events, yet the collector/policy layer must verify provenance/schema.
 
-### 5.2. Label field và label event
+### 5.2. Field labels vs. event labels
 
-Nếu event có fields INTERNAL, RESTRICTED_PERSONAL và SECRET:
+If an event contains `INTERNAL`, `RESTRICTED_PERSONAL`, and `SECRET` fields:
 
-1. Omit hoặc redact SECRET ngay.
-2. Kiểm tra necessity của RESTRICTED_PERSONAL; ưu tiên reference.
-3. Recompute effective event sensitivity sau transform.
-4. Chỉ route event được phép theo classification/retention đúng.
+1. Omit or redact `SECRET` immediately.
+2. Check necessity of `RESTRICTED_PERSONAL`; prefer references.
+3. Recompute effective event sensitivity post-transform.
+4. Route only permitted events per accurate classification/retention.
 
-### 5.3. Nhãn phải có provenance và version
+### 5.3. Labels require provenance and versioning
 
-Một field classification được gắn năm trước có thể không còn đúng sau schema change. Ghi rõ **catalog ref, policy version, schema version và reviewer** trong registry; không nhất thiết đưa các metadata đó vào mọi log line.
+A field classification assigned last year may no longer hold after schema changes. Record **catalog ref, policy version, schema version, and reviewer** in the registry; you need not repeat all governance metadata on every log line.
 
-### 5.4. Nhãn do client tự khai là untrusted
+### 5.4. Client-declared labels are untrusted
 
-Không cho một người tạo log line có property sensitivity=PUBLIC rồi đưa raw session token vào kho public. Enforce bằng server-side schema/collector, không tin lời khai của dữ liệu chưa kiểm tra.
+Never let a caller emit `sensitivity=PUBLIC` and push a raw session token into a public index. Enforce via server-side schemas/collectors, never trusting unverified payload claims.
 
-### 5.5. Label collision
+### 5.5. Label collisions
 
-Nếu một field có nhiều labels, cần **policy combining rules rõ**. Không chọn retention dài nhất hay ngắn nhất một cách cơ học: nếu có raw data không được phép lưu thì phải loại trước; nếu một phần evidence cần preservation thì tách bản chứng cứ theo approved workflow.
+When fields carry multiple labels, define **clear policy-combining rules**. Never mechanically pick the longest or shortest retention: prohibited raw data must be stripped upfront; if part of the evidence needs preservation, isolate it through an approved workflow.
 
-### 5.6. UNKNOWN là trạng thái vận hành thật
+### 5.6. `UNKNOWN` is a real operational state
 
-Nếu classifier timeout hoặc schema registry không sẵn, không được tự gán INTERNAL hoặc giữ vô thời hạn trong index chung. Có thể **drop raw không cần, defer vào restricted buffer có expiry, hoặc reject có audit** theo risk và policy.
+If the classifier times out or the schema registry is down, never default to `INTERNAL` or dump indefinitely into general indexes. **Drop unnecessary raw fields, defer to a restricted expiring buffer, or reject with an audit** according to risk and policy.
 
-## 6. Phân loại field-level trước event-level
+## 6. Field-level classification before event-level
 
-### 6.1. Schema minh họa
+### 6.1. Illustrative schema
 
 ~~~json
 {
@@ -238,68 +238,68 @@ Nếu classifier timeout hoặc schema registry không sẵn, không được t�
 }
 ~~~
 
-Đây là schema mô tả nhãn, không phải payload nên phát cùng log.
+This schema describes labels, not a payload to emit alongside every log.
 
-### 6.2. Quyết định field
+### 6.2. Field decisions
 
-| Field | Có thật cần cho event? | Action minh họa |
+| Field | Truly needed for the event? | Illustrative action |
 |---|---|---|
-| eventType | Có | Keep |
-| requestRef opaque | Có cho correlation | Keep, hạn chế correlation scope |
-| orderRef | Có thể | Keep scoped |
-| status | Có | Keep |
-| customerEmail | Không cho status change | Omit |
-| rawAddress | Không | Omit |
-| Authorization header | Không bao giờ là log content hợp lý | Drop/redact source |
-| exceptionClass | Có cho diagnostic | Keep |
-| exceptionMessage | Có thể chứa raw | Sanitize/structured code |
-| rawHttpBody | Thường không | Disable body capture |
+| `eventType` | Yes | Keep |
+| Opaque `requestRef` | Yes for correlation | Keep, limit correlation scope |
+| `orderRef` | Possibly | Keep scoped |
+| `status` | Yes | Keep |
+| `customerEmail` | Not for status changes | Omit |
+| `rawAddress` | No | Omit |
+| `Authorization` header | Never valid log content | Drop/redact at source |
+| `exceptionClass` | Yes for diagnostics | Keep |
+| `exceptionMessage` | May hold raw data | Sanitize/structured code |
+| `rawHttpBody` | Usually no | Disable body capture |
 
-### 6.3. Sự kiện có nhiều category
+### 6.3. Events spanning multiple categories
 
-Một support event vừa có business metadata vừa có subject reference. Có thể tạo hai representations: **operational summary** không PII cho dashboard và **scoped case audit** có metadata cần, với IAM/retention riêng. Không duplicate full body vào cả hai.
+A support event mixes business metadata with a subject reference. Emit two representations: a PII-free **operational summary** for dashboards and a **scoped case audit** carrying required metadata under separate IAM/retention. Never duplicate full bodies into both.
 
-### 6.4. Chính xác hơn bằng schema-first
+### 6.4. Precision through schema-first design
 
-Thay logger arbitrary string concatenation bằng structured event contract. Khi thêm field, schema diff và classification review quyết định có được xuất.
+Replace arbitrary string concatenation in loggers with structured event contracts. Whenever a field is added, schema diffs and classification reviews govern whether emission is allowed.
 
-### 6.5. Không dùng severity để suy classification
+### 6.5. Never infer classification from severity
 
-Một ERROR có thể chỉ ghi timeout; một INFO có thể kèm email. Classifier cần đọc/hiểu schema hoặc content theo phạm vi, không dùng level làm proxy privacy.
+An `ERROR` might log only a timeout; an `INFO` might dump an email. Classifiers must inspect schemas or content within scope, never using log levels as privacy proxies.
 
-## 7. Data minimization trước retention
+## 7. Data minimization prior to retention
 
-Cách tốt nhất để không phải xóa raw secrets khỏi log storage là **không tạo bản sao đó từ đầu**.
+The surest way to avoid deleting raw secrets from log storage is **never creating that copy initially**.
 
-### 7.1. Các mức giảm thiểu
+### 7.1. Minimization tiers
 
-1. **Do not emit:** Không log field/event không cần.
-2. **Aggregate:** Đếm số request/errors thay vì log từng user.
-3. **Structured reference:** Ghi opaque requestRef/caseRef thay email.
-4. **Coarsen:** Region/category thay precise coordinates nếu phù hợp.
-5. **Redact/omit:** Loại toàn bộ sensitive value khỏi body.
-6. **Scoped pseudonym:** Chỉ dùng khi cần correlation; đánh giá linkability.
-7. **Restricted evidence:** Chỉ khi thực sự cần và có owner/case scope.
+1. **Do not emit:** omit unneeded fields/events.
+2. **Aggregate:** count requests/errors instead of logging each user.
+3. **Structured references:** log opaque `requestRef`/`caseRef` instead of emails.
+4. **Coarsen:** use regions/categories instead of exact coordinates when appropriate.
+5. **Redact/omit:** strip all sensitive values from bodies.
+6. **Scoped pseudonyms:** only when correlation is required; assess linkability.
+7. **Restricted evidence:** only when genuinely necessary with owner/case scope.
 
-### 7.2. Masking không luôn đủ
+### 7.2. Masking is not always enough
 
-Một email như a***@company.com có thể vẫn nhận diện. Nếu purpose không cần contact, **omit** thường tốt hơn.
+An email like `a***@company.com` can remain identifiable. If purpose does not require contact info, **omission** is usually better.
 
-### 7.3. Hashing không tự ẩn danh
+### 7.3. Hashing does not auto-anonymize
 
-Hash email không khóa dễ bị dictionary attack; HMAC có quản trị khóa hạn chế phần nào nhưng có thể giữ khả năng link giữa logs và datasets. Cần scope và retention của key/material, không gắn PUBLIC mặc định.
+Unkeyed email hashes fall to dictionary attacks; key-managed HMAC limits reversal somewhat yet keeps linkage across logs and datasets. Govern key/material scope and retention; never mark outputs `PUBLIC` by default.
 
-### 7.4. Không biến order ID thành public ID
+### 7.4. Never turn order IDs into public IDs
 
-Một orderRef, traceId hoặc userRef có thể liên kết với hệ thống khác. Cần entropy, access và correlation scope đúng; không hiển thị toàn bộ customer IDs trong metric labels.
+An `orderRef`, `traceId`, or `userRef` can join across systems. Ensure proper entropy, access controls, and correlation scope; never expose full customer IDs in metric labels.
 
-### 7.5. Retention và minimization không đối nghịch
+### 7.5. Retention and minimization do not conflict
 
-Một audit record gồm actorRef/action/time/policy outcome có thể đáp ứng nhu cầu điều tra hơn một full HTTP request log chứa thông tin khách. **Giữ evidence cần thiết, không giữ payload tràn lan**.
+An audit record with `actorRef`/action/time/policy outcome serves investigations better than a raw HTTP request log stuffed with customer details. **Retain necessary evidence, not sprawling payloads.**
 
-## 8. Retention policy: những chiều cần quyết định
+## 8. Retention policies: dimensions to decide
 
-Một policy theo label thường kết hợp:
+A label-based policy typically combines:
 
 ~~~text
 RetentionDecision = f(
@@ -317,73 +317,73 @@ RetentionDecision = f(
 )
 ~~~
 
-### 8.1. Các trường tối thiểu của rule
+### 8.1. Minimal rule fields
 
 - Rule ID, owner, approval state/version.
-- Event schema/category và producer scope.
-- Label/classification rule.
-- Purpose và authorized recipients.
-- Field transform/allowlist.
-- Storage tier/index và geographic scope.
-- Time basis và retention period hoặc expiration trigger.
+- Event schema/category and producer scope.
+- Label/classification rules.
+- Purpose and authorized recipients.
+- Field transforms/allowlists.
+- Storage tier/index and geographic scope.
+- Time basis and retention period or expiration trigger.
 - Active preservation/hold handling.
-- Delete/purge action, retries, evidence.
+- Delete/purge actions, retries, evidence.
 - Backup/restore/replay implications.
-- Re-review trigger và coverage tests.
+- Re-review triggers and coverage tests.
 
-### 8.2. Không coi retention days là metric định tính
+### 8.2. Do not treat retention days as a quality score
 
-Số ngày dài hay ngắn không tự tốt/xấu. Cần xem khả năng điều tra, minimization, pháp lý, business, chi phí, rủi ro misuse và vendor/backup semantics.
+Longer or shorter durations are neither good nor bad alone. Weigh investigative need, minimization, legal/business duties, cost, misuse risk, and vendor/backup semantics.
 
-### 8.3. Không gắn nhãn dài hạn để né xóa
+### 8.3. Never apply long-lived labels to dodge deletion
 
-Một actor không được tự đổi DIAGNOSTIC thành AUDIT_EVIDENCE để giữ raw request body lâu. Retention class phải do **trusted policy registry và approved event schema** xác định.
+An actor must not re-tag `DIAGNOSTIC` as `AUDIT_EVIDENCE` just to keep raw request bodies longer. Retention classes must be assigned by a **trusted policy registry and approved event schemas**.
 
-### 8.4. Tách retention theo các bản khác nhau
+### 8.4. Separate retention across distinct copies
 
-Event có thể đi vào restricted index 14 ngày minh họa, aggregate metric không PII giữ dài hơn và một incident evidence copy được bảo toàn theo riêng approval. Đây là **ba tài sản**, không phải một TTL trên cùng object.
+An event may enter a 14-day restricted index (illustrative), PII-free aggregate metrics may stay longer, and an incident evidence copy may persist under separate approval. Those are **three assets**, not one TTL across a single object.
 
-## 9. Retention example: ma trận minh họa
+## 9. Retention example: illustrative matrix
 
-Các thời hạn sau **chỉ để minh họa cách thiết kế**, không phải khuyến nghị pháp lý, chuẩn ngành hay rule triển khai:
+The durations below **only illustrate design patterns**—not legal advice, industry standards, or production defaults:
 
-| Event / label | Purpose | Representation được phép | Ví dụ retention | Điều kiện |
+| Event / label | Purpose | Permitted representation | Example retention | Condition |
 |---|---|---|---|---|
-| Generic health, INTERNAL | Operational availability | Counters/latency không identity | 30 ngày | Config được owner duyệt |
-| Debug, INTERNAL | Triage release issue | Safe structured diagnostics | 3 ngày | Disable raw body capture |
-| Access decision, CONFIDENTIAL | Security monitoring | ActorRef/action/policy outcome | 60 ngày | IAM/audit và nghĩa vụ áp dụng |
-| Business action, CONFIDENTIAL | Order dispute analysis | CaseRef/status/timestamp | 45 ngày | Purpose/owner hợp lệ |
-| Restricted contact in raw request | Không cần cho logs | **Không emit** | 0 | Redact/drop tại producer |
-| Secret/token value | Không có log-purpose hợp lệ | **Không emit** | 0 | Rotate nếu bị lộ |
-| Incident evidence, scoped sensitive | Điều tra được duyệt | Separate restricted evidence | Theo hold/case policy | Không tự là 60 ngày |
-| Unknown/unvalidated event | Chưa phân loại | Reject/defer safely | Short bounded holding | Review và auto-escalation |
+| Generic health, INTERNAL | Operational availability | Identity-free counters/latency | 30 days | Owner-approved config |
+| Debug, INTERNAL | Release issue triage | Safe structured diagnostics | 3 days | Raw body capture disabled |
+| Access decision, CONFIDENTIAL | Security monitoring | `actorRef`/action/policy outcome | 60 days | IAM/audit and applicable obligations |
+| Business action, CONFIDENTIAL | Order dispute analysis | `caseRef`/status/timestamp | 45 days | Valid purpose/owner |
+| Restricted contact in raw request | Unnecessary for logs | **Do not emit** | 0 | Redact/drop at producer |
+| Secret/token value | No valid log purpose | **Do not emit** | 0 | Rotate if exposed |
+| Incident evidence, scoped sensitive | Approved investigation | Separate restricted evidence | Per hold/case policy | Not arbitrarily 60 days |
+| Unknown/unvalidated event | Unclassified | Reject/defer safely | Short bounded hold | Review and auto-escalation |
 
-### 9.1. Giá trị số không thay chính sách
+### 9.1. Numeric values do not replace policy
 
-Không sao chép 3/30/45/60 ngày làm setting production. Cần được data owner/security/privacy/legal review dựa trên mục đích và áp dụng thực tế.
+Never copy `3/30/45/60` days straight into production settings. Data owners/security/privacy/legal must review based on actual purpose and requirements.
 
-### 9.2. Có thể retention dài hơn cho event ít nhạy cảm
+### 9.2. Less sensitive events can be kept longer
 
-Một aggregate không có dữ liệu liên kết subject có thể phục vụ capacity planning dài hạn, trong khi raw diagnostic nên ngắn hoặc không tồn tại. Sự khác biệt xuất phát từ **necessity và risk**, không phải công thức level.
+An aggregate lacking subject-linkable data can support long-term capacity planning, whereas raw diagnostics should be short-lived or absent. The difference comes from **necessity and risk**, not a formula on log levels.
 
-### 9.3. Raw PII không được “hợp thức hóa” bằng TTL ngắn
+### 9.3. Short TTLs do not excuse raw PII
 
-Ghi raw password 1 giây vẫn tạo nguy cơ ngay trong buffer, stdout, collector và SIEM. Secrets phải bị ngăn ngay tại instrumentation/processor, không chọn TTL thay secure logging.
+Logging a raw password for 1 second still creates exposure in buffers, stdout, collectors, and SIEMs. Block secrets right at instrumentation/processors instead of relying on TTLs as a substitute for secure logging.
 
-## 10. Kiến trúc retention theo nhiều tier
+## 10. Multi-tier retention architecture
 
 ### 10.1. Hot / warm / cold / archive
 
-- **Hot:** Index tìm kiếm/truy vấn nhanh, nhiều người hoặc dashboards truy cập; cần giảm raw và IAM.
-- **Warm:** Truy xuất ít thường xuyên hơn, vẫn có thể chứa sensitive records.
-- **Cold:** Tối ưu lưu trữ, có thể là object/chunk files; cần retention, encryption và policy.
-- **Archive/evidence:** Phục vụ nghĩa vụ preservation riêng, không mặc định tiếp tục dùng cho operations.
+- **Hot:** fast-query search indexes accessed broadly by tools/dashboards; requires stripped raw content and tight IAM.
+- **Warm:** less frequent queries, still potentially holding sensitive records.
+- **Cold:** storage-optimized objects/chunk files; still requires retention, encryption, and policies.
+- **Archive/evidence:** satisfies separate preservation duties, not routine operational use by default.
 
-### 10.2. Data không mất đi khi chuyển tier
+### 10.2. Moving tiers does not delete data
 
-Một lifecycle policy “move hot index to cold store” chỉ **di chuyển representation**, không phải xóa. Nếu hot copy vẫn nằm trong snapshot, sẽ có hai versions cần quản lý.
+A lifecycle rule “move hot index to cold store” only **moves representations**—it is not deletion. If hot copies remain in snapshots, two versions now require management.
 
-### 10.3. Retention không chỉ định nghĩa index delete
+### 10.3. Retention means more than index deletion
 
 ~~~mermaid
 flowchart TD
@@ -403,30 +403,30 @@ flowchart TD
     K --> R["Restore reconciliation with current policy"]
 ~~~
 
-### 10.4. Không gán mọi audit evidence vào archive tự động
+### 10.4. Do not dump all audit evidence into archives automatically
 
-Sự kiện phải có approved use và đủ tối thiểu. “Lưu để phòng sau này có thể cần” không tự là purpose cụ thể.
+Events need approved uses and minimal fields. “Keep it in case we need it later” is not a specific purpose.
 
-### 10.5. Warm/cold vẫn là nơi xử lý dữ liệu
+### 10.5. Warm/cold tiers still process data
 
-IAM, encryption, logs, region, access audit và export restrictions cần tương ứng với classification, không chỉ hot index.
+IAM, encryption, access logs, regions, access audits, and export restrictions must match classification across all tiers—not just hot indexes.
 
-## 11. Xác định thời điểm bắt đầu và kết thúc retention
+## 11. Defining retention start and end timestamps
 
-### 11.1. Các đồng hồ không giống nhau
+### 11.1. Clocks are not identical
 
-Một event có thể có:
+An event has multiple times:
 
-- **Event time:** thời điểm nghiệp vụ xảy ra.
-- **Observed/received time:** thời điểm SDK hoặc collector quan sát.
-- **Ingestion time:** thời điểm kho ghi/index.
-- **Processing time:** thời điểm transform/replay.
-- **Archive creation time:** thời điểm tạo bản archive.
-- **Preservation start/release time:** thời điểm hold có hiệu lực/kết thúc.
+- **Event time:** when the business event occurred.
+- **Observed/received time:** when the SDK or collector observed it.
+- **Ingestion time:** when the store wrote/indexed it.
+- **Processing time:** when transforms/replays ran.
+- **Archive creation time:** when archives were built.
+- **Preservation start/release time:** when holds took effect/ended.
 
-Không chọn ingestion time tùy tiện nếu điều đó khiến một log cũ được replay và **được giữ thêm một retention window đầy đủ** ngoài mục đích ban đầu.
+Never pick ingestion time arbitrarily if replaying old logs grants them **another full retention window** past original purpose.
 
-### 11.2. Time basis phải là một phần rule
+### 11.2. Time basis must be part of the rule
 
 ~~~text
 rule: ORDER_OPERATIONAL_LOG_V1
@@ -437,57 +437,57 @@ allowed_late_arrival_policy: CHECK_EXPIRED_BEFORE_INDEX
 deletion_trigger: EVENT_TIME_PLUS_APPROVED_DURATION
 ~~~
 
-Đây là contract minh họa. Với use case khác có thể cần ingestion-based retention, nhưng quyết định phải minh bạch và được phê duyệt.
+This is an illustrative contract. Other use cases may require ingestion-based retention, provided the choice is explicit and approved.
 
 ### 11.3. Late-arriving events
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: event xảy ra; retention window bắt đầu.
-T2: queue bị lỗi và giữ event.
-T3: consumer replay lại event đã quá hạn.
-T4: indexer tạo record mới nếu không kiểm tra expiry.
+T1: event occurs; retention window starts.
+T2: queue fails and buffers event.
+T3: consumer replays an already-expired event.
+T4: indexer creates a fresh record unless expiry is checked.
 ~~~
 
-Để tránh **retention reset**, validator phải xét chính sách và timestamp/trustworthiness trước khi đưa vào index. Với event vẫn phải bảo toàn vì hold hợp lệ, route qua workflow preservation riêng, không tự làm mới operational retention.
+To prevent **retention resets**, validators must check policy and timestamp trustworthiness before indexing. Events still preserved under valid holds route through a dedicated preservation workflow without refreshing operational retention.
 
-### 11.4. Clock skew và missing timestamp
+### 11.4. Clock skew and missing timestamps
 
-Nếu producer clock sai hoặc timestamp không có, không nên tự tin tính expiry đến tương lai xa. Có thể đánh dấu INDETERMINATE, dùng bounded quarantine hoặc safe retention rule được phê duyệt, gắn owner để triage.
+If a producer clock is skewed or timestamps are missing, do not blindly project expiry far into the future. Mark `INDETERMINATE`, use bounded quarantine or an approved safe retention rule, and assign an owner to triage.
 
-### 11.5. Timezone và daylight saving
+### 11.5. Timezones and daylight saving
 
-Lưu timestamp chuẩn như UTC/offset-aware instants; sử dụng lịch địa phương cho retention theo tháng/năm chỉ khi rule định nghĩa rõ. “30 ngày” và “một tháng lịch” không phải luôn đồng nhất.
+Store normalized timestamps such as UTC/offset-aware instants; apply local calendars for month/year rules only when explicitly defined. “30 days” and “one calendar month” are not always identical.
 
-### 11.6. Không tự gia hạn vì copy/reindex
+### 11.6. Never auto-extend via copy/reindex
 
-Di chuyển index, backup, restore hoặc transform sang tier mới không mặc định reset retention. Một derived aggregate có purpose/retention riêng có thể khác, nhưng phải được đánh giá chứ không tự sinh.
+Moving indexes, backing up, restoring, or transforming to new tiers must not reset retention by default. Derived aggregates with distinct purposes/retention may differ, yet must be deliberately evaluated rather than auto-generated.
 
-## 12. Decision logic: label, purpose, preservation và policy conflicts
+## 12. Decision logic: labels, purposes, preservation, and policy conflicts
 
-### 12.1. Thứ tự câu hỏi
+### 12.1. Question order
 
-1. Có được phép **phát sinh** event/field này không?
-2. Field có classification đáng tin không, có raw secrets không?
-3. Purpose nào thực sự cần và retention class nào được duyệt?
-4. Có active preservation obligation/hold trên phạm vi này không?
-5. Những bản ghi nào cần được split/transform trước storage?
-6. Tier, region và principal nào được phép đọc?
-7. Điều kiện expiration/deletion và kiểm chứng là gì?
-8. Khi policy thay đổi, events cũ phải đánh giá lại ra sao?
+1. Is emitting this event/field **permitted at all**?
+2. Does the field have trusted classification, and are raw secrets absent?
+3. What purpose genuinely needs it, and which retention class is approved?
+4. Is there an active preservation obligation/hold in this scope?
+5. Which records must be split/transformed before storage?
+6. Which tiers, regions, and principals may read it?
+7. What are expiration/deletion conditions and verification steps?
+8. When policy changes, how are historical events re-evaluated?
 
-### 12.2. Không có rule combining đơn giản “chọn max TTL”
+### 12.2. There is no naive “pick max TTL” combining rule
 
-Nếu một log có raw secret, việc một field khác thuộc audit event cần bảo toàn không làm raw secret được phép lưu. Thường phải **loại field không cần và tạo audit representation tối thiểu**; với evidence đặc biệt, dùng preservation channel được phê duyệt.
+If a log carries a raw secret, another field belonging to a preserved audit event does not permit keeping the secret. **Strip unnecessary fields and build a minimal audit representation**; for special evidence, route through an approved preservation channel.
 
-### 12.3. Cũng không “chọn min TTL” bỏ qua hold
+### 12.3. Nor “pick min TTL” ignoring holds
 
-Một item có active valid hold có thể cần được bảo toàn trong phạm vi vụ việc, mặc dù operational index cần hết hạn. **Preservation là một quyết định riêng**, với quyền và lifecycle khác.
+An item under a valid active hold may need preservation within case scope even after operational indexes expire. **Preservation is a separate decision** with distinct access and lifecycles.
 
-### 12.4. Policy precedence phải có chủ
+### 12.4. Policy precedence needs an owner
 
-Ví dụ:
+Example:
 
 ~~~text
 Rule 1: disallowed secret values must not be logged.
@@ -497,23 +497,23 @@ Rule 4: valid scoped preservation may restrict ordinary deletion.
 Rule 5: release of hold triggers a new lifecycle evaluation.
 ~~~
 
-Các rule không thể bị override bởi string client-controlled hay dashboard operator vô thẩm quyền.
+Rules cannot be overridden by client-controlled strings or unauthorized dashboard operators.
 
-### 12.5. Không gắn hold toàn index tùy tiện
+### 12.5. Never slap holds onto entire indexes arbitrarily
 
-Một legal hold cho case A không tự yêu cầu giữ mọi event của tất cả tenants trong security index. Nếu cần preserve, chọn **event/case scope**, export vào isolated evidence store có chain of custody hoặc dùng cơ chế hold có granularity được hỗ trợ.
+A legal hold for case A does not justify holding every tenant's events in the security index. When preservation is needed, isolate **event/case scope**, export to an isolated evidence store with chain of custody, or use granular hold features where supported.
 
-### 12.6. Purging backup khi chưa rõ nghĩa vụ
+### 12.6. Purging backups under unclear obligations
 
-Nếu snapshots immutable hoặc có preservation obligation, không phá backup bằng một retention job cục bộ. Cần reconciliation giữa raw-serving rights, backup lifecycle và holds; ghi giới hạn rõ ràng.
+If snapshots are immutable or carry preservation obligations, do not break backups with a local retention job. Reconcile raw-serving rights, backup lifecycles, and holds, documenting limits explicitly.
 
-## 13. Legal hold, security evidence và separation of duties
+## 13. Legal holds, security evidence, and separation of duties
 
-### 13.1. Evidence retention khác operational search
+### 13.1. Evidence retention differs from operational search
 
-Một security log có thể cần metadata actor/time/action/result để điều tra. Nó **không cần** mặc định full HTTP body, access token, password hay mọi field từ user profile.
+A security log needs actor/time/action/result metadata to investigate. It **does not** by default need full HTTP bodies, access tokens, passwords, or entire user profiles.
 
-### 13.2. Hold có các thuộc tính
+### 13.2. Hold attributes
 
 ~~~text
 hold_reference
@@ -529,37 +529,37 @@ release_authority
 evidence_integrity_requirements
 ~~~
 
-Không biến case scope thành một full raw data lake cho analyst.
+Never let case scope turn into a raw data lake open to all analysts.
 
-### 13.3. Immutability có điều kiện
+### 13.3. Conditional immutability
 
-WORM/object lock có thể hỗ trợ chống sửa/xóa trái phép, nhưng cũng giới hạn khả năng thực hiện deletion theo yêu cầu. Chọn thời hạn và khả năng hủy theo chính sách/khả năng hệ thống, **không bật immutable vô hạn theo mặc định**.
+WORM/object lock helps stop unauthorized edits/deletions, yet also restricts executing legitimate deletion requests. Choose lock durations and disposal mechanisms per policy/system capabilities—**never enable infinite immutability by default**.
 
 ### 13.4. Chain of custody
 
-Nếu evidence phục vụ điều tra, cần ai thu, bằng công cụ nào, thời điểm, hash/integrity, người truy cập và transfer, không cần công khai nội dung. Metadata forensic có thể vẫn nhạy cảm, cần bảo vệ.
+When evidence supports formal investigations, track who collected it, with which tool, when, hashes/integrity, viewers, and transfers—without exposing raw contents publicly. Forensic metadata itself can be sensitive and requires protection.
 
-### 13.5. Tách quyền giữ và quyền đọc
+### 13.5. Separate retention management from read permissions
 
-Security operator có quyền tạo alert không mặc định đọc raw restricted content. Infrastructure admin quản lý object storage không tự là người được xem vụ việc. Có thể dùng case-scoped access, dual approval và audit privileged access.
+Security operators creating alerts do not automatically get to read raw restricted content. Infrastructure admins managing object storage do not automatically get to view case evidence. Enforce case-scoped access, dual approvals, and privileged-access audits.
 
-### 13.6. Khi hold được giải tỏa
+### 13.6. When holds are released
 
-Không tự xóa tất cả mà không check retention còn hiệu lực; cũng không giữ thêm vô hạn. Chạy lifecycle decision lại theo effective policy và các obligations đang tồn tại, rồi xử lý copies.
+Neither wipe everything blindly without checking remaining retention periods nor hold forever. Re-evaluate the lifecycle under effective policies and remaining obligations, then dispose of copies accordingly.
 
-## 14. Producer: structured logging an toàn trong Spring Boot
+## 14. Producers: safe structured logging in Spring Boot
 
-### 14.1. Anti-pattern thường gặp
+### 14.1. Common anti-patterns
 
 ~~~java
-// KHÔNG dùng kiểu này với đối tượng có dữ liệu cá nhân hoặc secret.
+// DO NOT use this pattern with objects holding personal data or secrets.
 log.info("Order request: {}", orderRequest);
 log.error("Payment failed for payload {}", paymentPayload, ex);
 ~~~
 
-Một toString(), JSON serializer hoặc exception message có thể phát raw email, địa chỉ, access token và payment fields. Retention rule phía storage không sửa được việc payload đã ra stdout/agent.
+`toString()`, JSON serializers, or exception messages can spill raw emails, addresses, access tokens, and payment fields. Storage retention rules cannot undo payloads already written to stdout/agents.
 
-### 14.2. Thiết kế event có schema cụ thể
+### 14.2. Design explicit event schemas
 
 ~~~java
 record OrderStatusAuditEvent(
@@ -570,9 +570,9 @@ record OrderStatusAuditEvent(
 ) {}
 ~~~
 
-Chỉ tạo event chứa field cần cho purpose; không serialize OrderEntity hoặc CustomerEntity.
+Build events containing only fields needed for purpose; never serialize `OrderEntity` or `CustomerEntity`.
 
-### 14.3. Logging với reference đã duyệt
+### 14.3. Logging approved references
 
 ~~~java
 private static final Logger log =
@@ -589,9 +589,9 @@ public void recordStatusChange(
 }
 ~~~
 
-**Điều kiện:** approvedOrderRef/requestRef là identifiers đã được quản trị; không phải raw email/phone, không tự PUBLIC và cần kiểm tra độ nhạy/linkability. Ví dụ log text này không tự gắn label; production cần structured schema/classifier/collector được kết nối.
+**Conditions:** `approvedOrderRef`/`requestRef` are governed identifiers—never raw emails/phones, never automatically `PUBLIC`, and checked for sensitivity/linkability. Text logging like this does not attach labels by itself; production requires connected structured schemas/classifiers/collectors.
 
-### 14.4. Dùng mã lỗi thay raw exception message
+### 14.4. Use error codes instead of raw exception messages
 
 ~~~java
 try {
@@ -603,60 +603,60 @@ try {
 }
 ~~~
 
-Một số exception library ghi request/response vào message hoặc nested cause. Tránh tự gọi ex.toString()/printStackTrace vào log rộng; khi cần stack trace, có policy, sanitizer và reviewer đối với field nhạy cảm. **Không che hết diagnostic bằng cách bỏ mọi exception context không suy xét.**
+Some exception libraries embed requests/responses in messages or nested causes. Avoid printing `ex.toString()`/`printStackTrace()` to general logs; when stack traces are required, apply policy, sanitizers, and field sensitivity reviews. **Do not destroy diagnostics by stripping all exception context blindly.**
 
-### 14.5. Marker riêng cho audit không được client kiểm soát
+### 14.5. Audit markers must not be client-controlled
 
-Một trusted service có thể emit eventType SECURITY_ACCESS_DENIED qua event SDK đã duyệt. EventType không nên là arbitrary string cho caller tự nâng retention.
+Trusted services may emit `eventType=SECURITY_ACCESS_DENIED` through approved event SDKs. `eventType` must never be an arbitrary string letting callers inflate retention.
 
-### 14.6. Runtime log level phải có guard
+### 14.6. Guard runtime log levels
 
-Mở DEBUG động để điều tra không được bỏ qua field denylist hoặc biến application thành full payload recorder. Cho phép log verbosity tăng mà vẫn **bảo vệ schema**, có expiry và audit config changes.
+Dynamically raising log levels to `DEBUG` for troubleshooting must never bypass field denylists or turn the app into a full payload recorder. Allow higher verbosity while **preserving schema protections**, enforcing expiry, and auditing config changes.
 
-## 15. HTTP access logs, headers và error paths
+## 15. HTTP access logs, headers, and error paths
 
-### 15.1. Những trường thường vô tình có PII
+### 15.1. Fields that accidentally hold PII
 
-- Request URL và query parameters.
-- Authorization/Cookie/Set-Cookie headers.
-- Referer và redirect URLs.
-- User-Agent kết hợp identifiers khác.
-- IP address và geolocation.
+- Request URLs and query parameters.
+- `Authorization`/`Cookie`/`Set-Cookie` headers.
+- `Referer` and redirect URLs.
+- `User-Agent` combined with other identifiers.
+- IP addresses and geolocation.
 - Full request/response bodies.
-- Multipart filename và form fields.
+- Multipart filenames and form fields.
 - SQL bind parameters.
-- Error/rejectedValue.
-- Trace/span baggage do caller cung cấp.
+- Errors/`rejectedValue`.
+- Caller-supplied trace/span baggage.
 
-### 15.2. URL có thể chứa dữ liệu nhạy cảm
+### 15.2. URLs can carry sensitive data
 
-Một URL như /reset?token=... hoặc /search?email=... có thể được ghi trong proxy, WAF, ingress, app access logs và browser history. Ưu tiên thiết kế API không đặt secrets ở query và **route/path template** thay full URL trong telemetry.
+URLs like `/reset?token=...` or `/search?email=...` are recorded in proxies, WAFs, ingresses, app access logs, and browser history. Design APIs to avoid secrets in queries and use **route/path templates** instead of full URLs in telemetry.
 
-### 15.3. Header logging theo allowlist
+### 15.3. Allowlist header logging
 
-Không dùng “log tất cả headers trừ Authorization” vì cookie, proxy auth, custom credentials và user identity headers vẫn có thể lộ. Chỉ lấy header có mục đích cụ thể và validation.
+Never configure “log all headers except `Authorization`”—cookies, proxy auth, custom credentials, and user identity headers still leak. Capture only headers with explicit purposes and validation.
 
-### 15.4. Error echo
+### 15.4. Error echoing
 
-Validation exception có thể bao gồm raw input rejectedValue hoặc serialized request. Kiểm thử cả 400/401/403/404/429/500, timeout, retry và circuit breaker; không chỉ happy path.
+Validation exceptions can embed raw `rejectedValue` inputs or serialized requests. Test `400/401/403/404/429/500`, timeouts, retries, and circuit breakers—not just happy paths.
 
-### 15.5. WAF/proxy cũng cần retention policy
+### 15.5. WAFs/proxies also need retention policies
 
-Một app không log body nhưng gateway bật body capture thì raw PII vẫn vào security vendor. Inventory và classifier phải đi xuyên các tầng, nhất là bên thứ ba.
+If an app omits bodies while the gateway captures bodies, raw PII still lands in security vendors. Inventory and classification must span every layer, especially third parties.
 
-### 15.6. HTTP status 403 không chứng minh không lộ
+### 15.6. HTTP 403 does not prove zero leakage
 
-Một error response bị từ chối nhưng telemetry/exception vẫn ghi token. Test phải kiểm tra cả response, app logs, collector, SIEM/APM và retry queues trong scope.
+A denied error response can still log a token via telemetry/exceptions. Tests must check responses, app logs, collectors, SIEM/APM, and retry queues in scope.
 
-## 16. Distributed tracing: spans, attributes, events và baggage
+## 16. Distributed tracing: spans, attributes, events, and baggage
 
-### 16.1. Trace metadata có thể nhạy cảm
+### 16.1. Trace metadata can be sensitive
 
-Trace IDs thường là kỹ thuật, nhưng attributes như userId, customerEmail, raw URL, SQL statement, search term hoặc request payload có thể là personal/secret.
+Trace IDs are normally technical, yet attributes such as `userId`, `customerEmail`, raw URLs, SQL statements, search terms, or request payloads are personal/secret.
 
-### 16.2. Span fields tối thiểu
+### 16.2. Minimal span fields
 
-Một span có thể cần:
+A span may need only:
 
 ~~~json
 {
@@ -669,67 +669,67 @@ Một span có thể cần:
 }
 ~~~
 
-Không cần customerEmail, full shipping address hoặc token trong span.
+No `customerEmail`, full shipping address, or token belongs in the span.
 
-### 16.3. Baggage có thể truyền xuyên service và vendor
+### 16.3. Baggage crosses services and vendors
 
-Trace baggage được propagate qua nhiều hop và đôi khi egress boundary. Tránh đưa identity, personal data và secrets vào baggage để “dễ tìm trace”. Context propagation không phải authorization.
+Trace baggage propagates across hops and sometimes egress boundaries. Keep identities, personal data, and secrets out of baggage instead of adding them “for easier trace search”. Context propagation is not authorization.
 
-### 16.4. Span events và exception recording
+### 16.4. Span events and exception recording
 
-Framework tracing có thể ghi exception messages/stack traces như span event. Đánh giá auto-instrumentation, SDK config và exporter để không tự gửi raw diagnostics.
+Tracing frameworks may record exception messages/stack traces as span events. Audit auto-instrumentation, SDK configs, and exporters to avoid emitting raw diagnostics.
 
-### 16.5. Sampling không thay minimization
+### 16.5. Sampling does not replace minimization
 
-Giảm sampling từ 100% xuống 1% vẫn có khả năng ghi raw secret, và 1% có thể gồm dữ liệu cực kỳ nhạy cảm. Loại field cấm trước sampling, không dùng sampling làm privacy policy duy nhất.
+Cutting sampling from 100% to 1% can still record raw secrets—and that 1% may capture highly sensitive data. Strip prohibited fields before sampling rather than treating sampling as a privacy policy.
 
-### 16.6. Trace retention theo purpose
+### 16.6. Trace retention by purpose
 
-Trace phục vụ latency debugging có thể giữ ngắn hơn audit evidence. Nếu một event có trường thông tin riêng phải bảo toàn, đừng kéo toàn distributed trace có payload sang archive dài hạn khi không cần.
+Latency-debugging traces can expire sooner than audit evidence. If one event has specific fields needing preservation, avoid dragging entire payload-heavy distributed traces into long-term archives unnecessarily.
 
-## 17. Metrics: label không phải nơi để nhét dữ liệu người dùng
+## 17. Metrics: labels are not a dumping ground for user data
 
-### 17.1. Hai nghĩa của từ label
+### 17.1. Two meanings of “label”
 
-**Data classification label:** RESTRICTED_PERSONAL, SECRET...
+**Data classification label:** `RESTRICTED_PERSONAL`, `SECRET`...
 
-**Metric label/tag:** service=orders, status=success, route=/orders/{id}...
+**Metric label/tag:** `service=orders`, `status=success`, `route=/orders/{id}`...
 
-Hai khái niệm khác nhau; metric label/tag thường được index và query rộng, dễ tạo high cardinality và disclosure.
+These are distinct; metric labels/tags are broadly indexed and queried, easily causing high cardinality and disclosure.
 
-### 17.2. Anti-pattern metrics
+### 17.2. Metric anti-pattern
 
 ~~~text
 requests_total{customer_email="person@example.invalid",order_id="DEMO_ORDER_A"} 1
 ~~~
 
-Metric này gắn identifiers lên time series, có thể lưu lâu và lan vào dashboards/export/alerts.
+This metric binds identifiers to time series that linger long term and spread into dashboards/exports/alerts.
 
-### 17.3. Thay bằng dimensions an toàn
+### 17.3. Replace with safe dimensions
 
 ~~~text
 requests_total{service="orders",route="/orders/{id}",result="success"} 42
 ~~~
 
-Tùy ngữ cảnh, ngay cả route hoặc dimension có nhóm nhỏ cũng có nguy cơ linkability; phải review theo policy.
+Depending on context, even routes or narrow-cohort dimensions carry linkability risk; review against policy.
 
-### 17.4. Exemplars và trace linking
+### 17.4. Exemplars and trace linking
 
-Một metric có thể có exemplar link tới trace ID hoặc attributes; cần đánh giá access, retention và việc mở trace có lộ dữ liệu ngoài quyền không. Metric aggregate không tự làm mọi linked metadata vô hại.
+Metrics may carry exemplars linking to trace IDs or attributes; assess access, retention, and whether opening traces exposes out-of-scope data. Metric aggregation does not render linked metadata harmless.
 
-### 17.5. Retention riêng cho raw series và aggregate rollups
+### 17.5. Separate retention for raw series and downsampled rollups
 
-Một hệ thống có thể giữ high-resolution metrics ngắn và downsampled aggregate dài hơn. Nhưng downsampling không tự bảo đảm anonymization, nhất là với rare dimensions.
+Systems may retain high-resolution metrics briefly and downsampled rollups longer. Downsampling does not guarantee anonymization, particularly for sparse dimensions.
 
-### 17.6. Không xóa metric liên quan bằng log index delete
+### 17.6. Log index deletion does not delete related metrics
 
-Logs, traces và metrics có physical stores khác nhau. Retention theo label cần xác định **sink-specific rules**, không giả định một lệnh index.delete đủ cho tất cả.
+Logs, traces, and metrics live in separate physical stores. Label-based retention needs **sink-specific rules**—never assume one `index.delete` covers everything.
 
-## 18. OpenTelemetry-style pipeline: điểm thực thi data minimization
+## 18. OpenTelemetry-style pipelines: enforcing data minimization
 
-### 18.1. Thu thập và xuất telemetry
+### 18.1. Collecting and exporting telemetry
 
-Một mô hình chung:
+A general model:
 
 ~~~mermaid
 flowchart LR
@@ -742,11 +742,11 @@ flowchart LR
     F --> H["Retention policy + IAM + deletion"]
 ~~~
 
-### 18.2. Collector không tự biết classification
+### 18.2. Collectors do not classify automatically
 
-Các processors có thể transform/drop attributes, nhưng **phải có config và trusted schema/field rules**. Chỉ cài collector không có nghĩa thông tin nhạy cảm được tự loại.
+Processors transform/drop attributes only with **explicit configs and trusted schemas/field rules**. Merely deploying a collector does not remove sensitive information automatically.
 
-### 18.3. Minh họa logic transform (không phải config sản phẩm)
+### 18.3. Illustrative transform logic (not product configuration)
 
 ~~~yaml
 pipeline_logic_example:
@@ -773,125 +773,125 @@ pipeline_logic_example:
     route_ref: APPROVED_RETENTION_SINK
 ~~~
 
-Đây là pseudoconfiguration, **không phải syntax chung của OpenTelemetry Collector**. Config thật phụ thuộc phiên bản, processors/extensions/SDK, deployment và phải được test.
+This is pseudoconfiguration, **not universal OpenTelemetry Collector syntax**. Real configs depend on exact versions, processors/extensions/SDKs, and deployment, and must be tested.
 
-### 18.4. Thứ tự xử lý quan trọng
+### 18.4. Processing order matters
 
-Nếu collector gửi raw telemetry tới một external vendor rồi transform ở platform đích, data đã đi ngoài boundary. Transform phải diễn ra **trước exporter không được phép nhận raw**.
+If a collector ships raw telemetry to an external vendor and transforms it at the destination platform, data has already crossed the boundary. Transforms must execute **before exporters not authorized to receive raw data**.
 
-### 18.5. Collector queue và retry
+### 18.5. Collector queues and retries
 
-Một collector có thể dùng memory/disk queue. Nếu raw data được queue trước sanitation, những buffers đó là bản sao nhạy cảm cần IAM, encryption, retention và cleanup. Ưu tiên minimize trước queuing khi kiến trúc cho phép.
+Collectors use memory/disk queues. If raw data queues prior to sanitization, those buffers are sensitive copies needing IAM, encryption, retention, and cleanup. Prefer minimizing before queuing wherever architecture permits.
 
-### 18.6. Collector logs tự nó cũng có thể lộ
+### 18.6. Collector logs themselves can leak
 
-Khi processor lỗi, đừng dump toàn incoming event vào error logs. Ghi schema/error code, safe references và count; tránh tự tạo “log của log” chứa raw payload.
+When processors fail, never dump entire incoming events into error logs. Log schema/error codes, safe references, and counts to avoid creating “logs of logs” carrying raw payloads.
 
-## 19. Labeling ở collector, ingestion và storage
+## 19. Labeling at collectors, ingestion, and storage
 
-### 19.1. Tại producer hay tại collector?
+### 19.1. At the producer or at the collector?
 
-- **Producer/schema:** Hiểu nghĩa business của field, chọn minimal event.
-- **Trusted collector:** Enforce drop/mask, validate schema, gán verified labels.
-- **Storage router:** Chọn sink/index theo approved policy.
-- **Store:** IAM, retention, lifecycle và audit.
-- **Reader/query:** Revalidate rights trước hiển thị/export.
+- **Producer/schema:** understands business field meanings, builds minimal events.
+- **Trusted collector:** enforces drops/masks, validates schemas, attaches verified labels.
+- **Storage router:** picks sinks/indexes per approved policy.
+- **Store:** enforces IAM, retention, lifecycles, and audits.
+- **Reader/query:** revalidates permissions before displaying/exporting.
 
-Nhiều lớp kết hợp được, nhưng **đừng đẩy toàn trách nhiệm cho storage TTL**.
+Layers reinforce one another, yet **never dump total responsibility onto storage TTLs**.
 
-### 19.2. Khi classifier dựa regex
+### 19.2. Regex-based classifiers
 
-Regex tìm email/phone giúp hỗ trợ nhưng có false positive/negative. Dữ liệu trong base64, nested JSON, Unicode, mixed languages hoặc domain-specific identifiers có thể bị bỏ sót.
+Regexes matching emails/phones assist detection yet suffer false positives/negatives. Values inside Base64, nested JSON, Unicode, mixed languages, or domain-specific IDs easily slip past.
 
-### 19.3. Default cho unknown field
+### 19.3. Default for unknown fields
 
-Một event có field mới như paymentSecret không được tự vào INTERNAL 90-day index chỉ vì schema registry chưa cập nhật. Cần reject/review hoặc minimize an toàn, có người xử lý.
+An event adding `paymentSecret` must never fall into a 90-day `INTERNAL` index simply because the schema registry wasn't updated. Reject/review or safely minimize with owner triage.
 
-### 19.4. Không chấp nhận duplicate conflicting labels
+### 19.4. Never accept conflicting duplicate labels
 
-Nếu SDK ghi INTERNAL nhưng approved catalog ghi RESTRICTED, effective policy phải dựa vào **trusted catalog/rule**. Lưu classification conflict metadata để owner sửa, không tự chọn mức nhẹ hơn.
+If the SDK tags `INTERNAL` while the approved catalog says `RESTRICTED`, effective policy must follow the **trusted catalog/rule**. Log classification-conflict metadata for owners to fix rather than picking the lighter tier.
 
-### 19.5. Label sau transform
+### 19.5. Post-transform labels
 
-Khi raw email bị omit, record còn lại có thể ít nhạy hơn; recompute label dựa trên output fields. Nhưng actor/request references có thể vẫn linkable nên không tự nâng thành PUBLIC.
+Once raw email is omitted, the remaining record may be less sensitive; recompute labels from output fields. However, actor/request references stay linkable and must not auto-promote to `PUBLIC`.
 
-### 19.6. Version hóa migration
+### 19.6. Versioning migrations
 
-Khi event schema tăng từ v2 sang v3, cần update allowlists, retention routing, search mappings, dashboards và tests. Không để index template cũ tự nhận mọi field mới.
+When an event schema increments from v2 to v3, update allowlists, retention routing, search mappings, dashboards, and tests. Never let old index templates ingest arbitrary new fields automatically.
 
-## 20. Access control và separation của log stores
+## 20. Access control and segregation of log stores
 
-### 20.1. Ai có thể xem log không giống ai có thể xem data nguồn
+### 20.1. Who views logs differs from who views source data
 
-Một SRE có thể cần thấy error code, latency và requestRef, không cần full customer profile. Support agent có thể cần case-scoped audit; Security analyst có thể cần actor/action logs trong phạm vi điều tra.
+An SRE needs error codes, latencies, and `requestRef`—not full customer profiles. Support agents need case-scoped audits; security analysts need actor/action logs within investigation scope.
 
-### 20.2. Role matrix minh họa
+### 20.2. Illustrative role matrix
 
 | Role / workload | Operational logs | Restricted audit | Raw evidence | Export | Delete/purge |
 |---|---|---|---|---|---|
-| SRE on-call | Safe operational metadata | Limited if incident scope | Không mặc định | Safe report | Không mặc định |
-| Support agent | Case-specific summary | Case-scoped if approved | Không mặc định | Limited | Không |
-| Security analyst | Detection metadata | Approved investigation scope | Case grant | Case export only | Không mặc định |
-| Compliance/legal reviewer | Minimal necessary evidence | Approved case scope | Khi được phê duyệt | Case evidence only | Scoped hold actions |
-| Telemetry pipeline | Ingest/transform | Route according to policy | Service access only when needed | Không tùy ý | Lifecycle worker riêng |
-| Storage admin | Manage infrastructure | Metadata/admin operations | Không mặc định | Không mặc định | Approved maintenance |
-| Lifecycle worker | Retention metadata | No broad raw view | Không | Không | Policy-scoped deletion |
-| External vendor | Contract-approved representation | Không mặc định | Không | Theo hợp đồng | Không tự quyết |
+| SRE on-call | Safe operational metadata | Limited if incident scope | Not by default | Safe reports | Not by default |
+| Support agent | Case-specific summaries | Case-scoped if approved | Not by default | Limited | No |
+| Security analyst | Detection metadata | Approved investigation scope | Case grant | Case export only | Not by default |
+| Compliance/legal reviewer | Minimal necessary evidence | Approved case scope | When approved | Case evidence only | Scoped hold actions |
+| Telemetry pipeline | Ingest/transform | Route per policy | Service access only when needed | Not arbitrary | Dedicated lifecycle worker |
+| Storage admin | Manage infrastructure | Metadata/admin operations | Not by default | Not by default | Approved maintenance |
+| Lifecycle worker | Retention metadata | No broad raw view | No | No | Policy-scoped deletion |
+| External vendor | Contract-approved representation | Not by default | No | Per contract | No unilateral decisions |
 
 ### 20.3. Tenant isolation
 
-Một shared SIEM query thiếu tenant scope có thể cho analyst tenant A thấy logs tenant B. Field masking không sửa được lỗi query authorization; cần tenant/resource-level enforcement.
+Shared SIEM queries lacking tenant scope can let a tenant A analyst read tenant B logs. Field masking cannot fix broken query authorization; enforce tenant/resource-level controls.
 
-### 20.4. Export là action khác VIEW
+### 20.4. Export is distinct from VIEW
 
-Một actor được xem dashboard không tự được tải toàn bộ raw logs vào CSV/ZIP hoặc gửi qua email. Kênh export có recipient/purpose/retention và DLP riêng.
+Viewing a dashboard does not entitle someone to download raw logs into CSV/ZIP or email them. Export channels require separate recipient/purpose/retention controls and DLP.
 
-### 20.5. Quyền xóa cũng nhạy cảm
+### 20.5. Deletion permissions are sensitive too
 
-Người có quyền purge logs có thể che dấu hoạt động xấu. Tách retention worker/policy approval với người thường xuyên query hoặc sửa alert, audit mọi privileged deletion.
+Anyone able to purge logs can cover tracks. Separate retention workers/policy approvals from routine query users or alert editors, and audit all privileged deletions.
 
 ### 20.6. Just-in-time privileged access
 
-Với case investigation, có thể cấp case-scoped, time-bound access, yêu cầu approval và post-review. Một role SECURITY_ADMIN toàn cục không nên đồng nghĩa READ_ALL_PII_LOGS mãi mãi.
+For case investigations, grant case-scoped, time-bound access requiring approval and post-review. Global `SECURITY_ADMIN` should not mean perpetual `READ_ALL_PII_LOGS`.
 
-## 21. Vòng đời xóa log: expire, purge, compact và verify
+## 21. Log deletion lifecycle: expire, purge, compact, and verify
 
-### 21.1. Những khái niệm cần tách
+### 21.1. Concepts to separate
 
-- **Expire logical:** Query/serving không còn trả record đã quá hạn.
-- **Delete document:** Xóa document khỏi logical index theo backend.
-- **Delete index/partition:** Loại collection/partition với phạm vi đã xác minh.
-- **Object lifecycle delete:** Xóa object trong hot/cold/archive storage theo policy.
-- **Compaction/segment reclaim:** Backend dọn physical segments theo thời gian.
-- **Backup expiry:** Snapshots/replicas được xử lý theo vòng đời riêng.
-- **Crypto-erasure:** Xử lý khóa để hạn chế khả năng giải mã; không thay toàn bộ xóa bytes.
-- **Verified deletion:** Kết quả theo mức đã định nghĩa và những stores/sinks đã kiểm chứng.
+- **Logical expire:** queries/serving stop returning expired records.
+- **Delete document:** deletes documents from logical indexes per backend.
+- **Delete index/partition:** drops collections/partitions within verified scope.
+- **Object lifecycle delete:** deletes objects in hot/cold/archive storage per policy.
+- **Compaction/segment reclaim:** backend reclaims physical segments over time.
+- **Backup expiry:** snapshots/replicas follow separate lifecycles.
+- **Crypto-erasure:** key disposal limiting decryption; does not replace all byte deletion.
+- **Verified deletion:** verified to a defined assurance level across checked stores/sinks.
 
-### 21.2. Đối với index theo ngày
+### 21.2. Daily partitioned indexes
 
-Một kho search có thể sử dụng index partitions theo thời gian và retention class. Xóa partition hết hạn thường hiệu quả hơn delete từng document, nhưng **không an toàn** nếu partition trộn records có retention/hold khác nhau.
+Search stores often partition indexes by time and retention class. Dropping expired partitions beats single-document deletes, yet is **unsafe** when partitions mix records with varying retention/holds.
 
-### 21.3. Không gom tất cả labels vào một partition
+### 21.3. Never lump all labels into one partition
 
-Ví dụ một index chứa operational logs ngắn hạn và incident evidence có hold. Hệ thống có thể không xóa cả index khi operational logs hết hạn. Thiết kế **separate sinks/partitions hoặc scoped preservation copy** để tránh over-retention.
+Suppose one index holds short-lived operational logs alongside held incident evidence. The system cannot drop the index when operational logs expire. Design **separate sinks/partitions or scoped preservation copies** to avoid over-retention.
 
-### 21.4. Delete-by-query không tự xóa copies khác
+### 21.4. Delete-by-query does not erase other copies
 
-Một delete query trong hot SIEM không xóa archived objects, exported CSV, screenshots, ticket attachments hay backup snapshots.
+A delete query in the hot SIEM leaves archived objects, exported CSVs, screenshots, ticket attachments, and backup snapshots untouched.
 
-### 21.5. Physical reclamation có thể chậm
+### 21.5. Physical reclamation can lag
 
-Một số storage/index engines đánh dấu document deleted nhưng các segment cũ tồn tại tới compaction hoặc backup lifecycle. Phải phân biệt **logical inaccessible** với **media-level erasure**, không gắn VERIFIED_PHYSICAL chỉ dựa vào successful API response.
+Storage/index engines often mark documents deleted while old segments linger until compaction or backup expiry. Distinguish **logically inaccessible** from **media-level erasure**; never mark `VERIFIED_PHYSICAL` solely from a 200 API response.
 
-### 21.6. Không reset expiry khi reindex
+### 21.6. Never reset expiry on reindex
 
-Reindex/replay không nên mặc định tạo thời hạn mới. Retention deadline phải được tính từ **anchor được phê duyệt** và giữ provenance khi tạo copy mới, trừ khi một purpose mới được review cho output khác.
+Reindexing/replaying should not grant fresh retention windows by default. Compute deadlines from **approved anchors** and preserve provenance across new copies unless a new purpose is separately reviewed for a different output.
 
-## 22. Deletion ledger và lifecycle orchestration
+## 22. Deletion ledgers and lifecycle orchestration
 
-### 22.1. Vì sao một lệnh TTL chưa đủ?
+### 22.1. Why a single TTL command is insufficient
 
-Một event có thể nằm trong:
+An event can reside across:
 
 ~~~text
 app stdout
@@ -907,9 +907,9 @@ exported report
 analytics warehouse
 ~~~
 
-Mỗi nơi có owner, cách xóa, độ trễ và khả năng verify khác nhau. Acknowledgment của SIEM không thể thay evidence ở mọi đích.
+Each location has its own owner, deletion mechanism, lag, and verification capability. A SIEM acknowledgment cannot speak for every target.
 
-### 22.2. Mô hình registry/ledger
+### 22.2. Registry/ledger model
 
 ~~~text
 retention_job_reference
@@ -928,7 +928,7 @@ unverified_targets
 error_reason_code
 ~~~
 
-Metadata này cũng có thể nhạy cảm, đặc biệt nếu references liên kết với một cá nhân. Giới hạn retention và quyền đọc ledger.
+This metadata can also be sensitive if references link to individuals. Restrict ledger retention and read permissions.
 
 ### 22.3. State machine
 
@@ -950,60 +950,60 @@ flowchart TD
 
 ### 22.4. Idempotent deletion
 
-Một retention job chạy lặp phải không xóa nhầm data khác, không kéo dài deadline hoặc hồi sinh record. NOT_FOUND có thể là kết quả hợp lệ cho record đã expired, nhưng cũng có thể báo sai index/namespace, nên cần inventory và adapter identity.
+Repeated retention jobs must never delete unrelated data, extend deadlines, or resurrect records. `NOT_FOUND` can legitimately indicate an already-expired record, yet might also signal a wrong index/namespace—requiring inventory and adapter identity checks.
 
-### 22.5. Partial completion có thể không chấp nhận để tiếp tục phục vụ
+### 22.5. Partial completion may still block serving
 
-Nếu record đã quá hạn nhưng một replica/index còn trả dữ liệu ngoài quyền, cần **read-path restriction** trong khi cleanup tiếp tục; không đợi physical deletion mới chặn user.
+If a record is expired yet a replica/index still serves it out of scope, apply **read-path restrictions** while cleanup finishes; never wait for physical erasure before blocking unauthorized access.
 
-### 22.6. Phân biệt operational metrics và raw evidence
+### 22.6. Distinguish operational metrics from raw evidence
 
-Retention controller có thể lưu số events deleted, last job status, policy version mà không lưu toàn raw content của events bị xóa.
+Retention controllers can record deleted event counts, last job status, and policy version without saving raw payloads of deleted events.
 
-## 23. Transport, queues, DLQ và replay
+## 23. Transport, queues, DLQs, and replays
 
-### 23.1. Các điểm giữ lại ngoài index
+### 23.1. Persistence points outside indexes
 
-Đường thu thập có thể sử dụng:
-- Local agent spool.
+Collection pipelines often involve:
+- Local agent spools.
 - Broker message retention.
-- Collector persistent queue.
-- Retry cache.
-- Dead-letter queue.
-- Checkpoint/state store.
-- Monitoring error capture.
+- Collector persistent queues.
+- Retry caches.
+- Dead-letter queues.
+- Checkpoint/state stores.
+- Monitoring error captures.
 
-Một policy hot index 14 ngày nhưng broker giữ 30 ngày sẽ không đáp ứng kỳ vọng “mọi bản log thuộc scope hết sau 14 ngày” nếu không có thiết kế giải thích và phê duyệt cho từng tầng.
+A 14-day hot index policy paired with 30-day broker retention violates expectations of “all scoped logs expire at 14 days” unless each tier has approved justification.
 
-### 23.2. Đặt retention trước và sau transformation
+### 23.2. Set retention both before and after transformation
 
-Nếu queue chứa raw PII trước processor và sink chứa sanitized events, queue cần protection/retention tương ứng **raw level**, không dùng nhãn nhẹ sau transform để áp ngược.
+If queues hold raw PII ahead of processors while sinks store sanitized events, queues require **raw-level protection and retention**, never borrowing lighter post-transform labels retroactively.
 
-### 23.3. Replay trễ
+### 23.3. Late replays
 
-Nếu old event đã hết hạn nhưng được replay vào kho mới, ingestion phải kiểm tra **original event time, retention policy và current restrictions**, không cấp thêm thời gian chỉ vì ingestionTime mới.
+When expired old events replay into a new store, ingestion must check **original event time, retention policy, and current restrictions**, never granting new retention just because `ingestionTime` is fresh.
 
 ### 23.4. Out-of-order events
 
-Policy update có thể tới trước log event cũ; có thể cần quyết định dựa effective policy theo rule và thời điểm. Không cho một bản rollback event tự đổi label sang mức nhẹ hơn.
+Policy updates may arrive ahead of older log events; evaluate effective policies by rule and timestamp. Never let a rollback event downgrade a label to a lighter tier.
 
-### 23.5. Backpressure và overflow
+### 23.5. Backpressure and overflows
 
-Khi collector queue đầy, việc retry hoặc drop phải theo mục tiêu reliability và policy. Không tự chuyển raw payload sang “temporary fallback file” không IAM/TTL để tránh mất telemetry.
+When collector queues fill, retries or drops must follow reliability and privacy policies. Never spill raw payloads into unprotected “temporary fallback files” lacking IAM/TTLs just to avoid dropping telemetry.
 
-### 23.6. Error logs của pipeline
+### 23.6. Pipeline error logs
 
-Một failed export có thể log cả batch payload nếu exception serializer dump dữ liệu. Test failure/timeout path với marker synthetic, không chỉ success.
+Failed exports can dump whole batch payloads if exception serializers stringify data. Test failure/timeout paths with synthetic markers, not just success paths.
 
-## 24. Backup, snapshots, immutability và restore
+## 24. Backups, snapshots, immutability, and restores
 
-### 24.1. Một index đã xóa có thể còn trong snapshot
+### 24.1. Deleted indexes can survive in snapshots
 
-Snapshots có thể gồm events trước hạn lưu, segments cũ hoặc dữ liệu đã bị restrict. Backup cũng có retention/replica, keys và access policy riêng.
+Snapshots may capture pre-expiry events, old segments, or restricted data. Backups carry their own retention/replication, keys, and access policies.
 
-### 24.2. Một số store không hỗ trợ granular deletion trong backup
+### 24.2. Some stores lack granular backup deletion
 
-Với immutable snapshots, có thể bảo vệ backup khỏi serving, giữ đến hạn được phê duyệt và thực hiện restore reconciliation. **Không hứa đã xóa từng raw event trong backup nếu thực tế không làm được.**
+For immutable snapshots, isolate backups from serving, retain until approved expiry, and enforce restore reconciliation. **Never promise per-event deletion inside backups if the medium cannot do it.**
 
 ### 24.3. Restore reconciliation
 
@@ -1018,60 +1018,60 @@ flowchart TD
     P --> S["Open controlled query access"]
 ~~~
 
-### 24.4. Snapshot cũ có thể chứa nhãn/policy cũ
+### 24.4. Old snapshots can hold stale labels/policies
 
-Restored log có label INTERNAL v1 có thể đã được tăng lên RESTRICTED v2. Nếu replay/reindex chưa xét current classification và obligations, có thể phát ra ngoài đúng lúc restore.
+Restored logs labeled `INTERNAL` v1 may since have risen to `RESTRICTED` v2. Replaying/reindexing without applying current classifications and obligations leaks data right at restore time.
 
-### 24.5. WORM và retention lock
+### 24.5. WORM and retention locks
 
-Immutable evidence cần có owner/authority và thời hạn rõ. Không khóa toàn telemetry estate vì lo mất bằng chứng; việc giữ quá mức cũng có rủi ro bảo mật và privacy.
+Immutable evidence needs clear owners/authority and explicit durations. Never lock the entire telemetry estate out of fear of losing evidence; over-retention creates security and privacy liabilities too.
 
-### 24.6. Encryption và keys
+### 24.6. Encryption and keys
 
-Encryption làm giảm rủi ro khi backup bị truy cập trái phép nhưng không thay IAM, expiry, rotation và key management. Crypto-erasure chỉ hữu ích nếu không còn bản plaintext hoặc khóa khác có thể giải mã dữ liệu thuộc scope.
+Encryption lowers risk on unauthorized backup access, yet does not replace IAM, expiry, rotation, and key management. Crypto-erasure helps only if no plaintext copies or alternate keys remain able to decrypt scoped data.
 
-## 25. Legal hold, data subject requests và xung đột thời hạn
+## 25. Legal holds, data subject requests, and retention conflicts
 
-### 25.1. Không mọi deletion request có kết quả giống nhau
+### 25.1. Not all deletion requests yield identical outcomes
 
-Yêu cầu hạn chế/xóa có thể chỉ áp cho purpose, subject, records hoặc dữ liệu đã đủ điều kiện xóa. Một số logs phục vụ security incident hoặc nghĩa vụ đã được phê duyệt có thể cần giữ theo scope; kết luận phải dựa trên cơ sở áp dụng.
+Restriction/deletion requests may apply only to certain purposes, subjects, records, or eligible data. Security incident logs or approved obligations may require scoped retention; base conclusions on applicable authority.
 
-### 25.2. Giữ có căn cứ không cho truy cập tự do
+### 25.2. Justified retention does not grant free access
 
-Một evidence item thuộc hold vẫn phải có **case-scoped access, approver, audit và hạn review**, không được đưa vào dashboard vận hành chỉ vì còn trong storage.
+Evidence under hold still requires **case-scoped access, approvers, audits, and review deadlines**, never appearing on general operational dashboards simply because it remains in storage.
 
-### 25.3. Retention of evidence vs retention of PII
+### 25.3. Retaining evidence vs. retaining PII
 
-Khi có thể, một event tối thiểu như actorRef/action/time/outcome giúp accountability mà không giữ raw request body. Không giữ thêm fields không cần vì “không biết mai cần gì”.
+Whenever possible, minimal events (`actorRef`/action/time/outcome) preserve accountability without raw request bodies. Never keep extra unnecessary fields “in case we need them tomorrow”.
 
-### 25.4. Cần tách data sources và derived copies
+### 25.4. Separate data sources from derived copies
 
-Một data subject request có thể liên quan:
-- Original customer record.
+A data subject request can touch:
+- Original customer records.
 - Audit events.
-- Analytics export.
-- SIEM alerts với identifiers.
+- Analytics exports.
+- SIEM alerts holding identifiers.
 - Trace/metric exemplars.
 - Incident tickets.
-- Backups và restore copies.
+- Backups and restore copies.
 
-Không tự xóa một bản evidence đang được bảo toàn hợp lệ; cũng không tự miễn deletion của mọi log chỉ vì có tên AUDIT.
+Neither delete validly preserved evidence blindly nor exempt every log automatically just because it carries the word `AUDIT`.
 
-### 25.5. Khi policy thay đổi
+### 25.5. When policies change
 
-Một thay đổi retention từ 30 xuống 14 ngày (minh họa) có thể ảnh hưởng events đang được lưu. Cần plan **retroactive application, holds, deletion backlog, index partitioning, backup constraints và evidence** trước khi rollout.
+Cutting retention from 30 to 14 days (illustrative) affects stored events. Plan **retroactive application, holds, deletion backlogs, index partitioning, backup constraints, and evidence** before rolling out.
 
-### 25.6. Khi hold hết hiệu lực
+### 25.6. When holds expire
 
-Sau release, reevaluate against other valid retention purposes; nếu không còn căn cứ, xử lý xóa theo policy. Không mặc định kéo dài thêm một fixed window mới.
+Upon release, re-evaluate against remaining valid retention purposes; if none apply, dispose per policy. Never extend by another fixed window automatically.
 
-## 26. YAML policy minh họa: retention log theo label
+## 26. Illustrative YAML policy: label-based log retention
 
 ~~~yaml
 policy_id: TELEMETRY_LABEL_RETENTION_V1
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Logging và telemetry
-lesson: Retention log theo label
+chapter: Logging and telemetry
+lesson: Label-based log retention
 approval_state: NEEDS_REVIEW
 owner: telemetry_governance_owner
 
@@ -1115,7 +1115,7 @@ event_rules:
 
 time:
   anchor_default: VERIFIED_EVENT_TIME
-  late_arrival_rule: CHECK_EXPIRY_BEFORE_INDEXING
+  late_arrival_rule: CHECK_EXPIRED_BEFORE_INDEXING
   missing_or_untrusted_time: RESTRICTED_REVIEW
   policy_timezone: UTC
 
@@ -1158,23 +1158,23 @@ review_triggers:
   - SECURITY_INCIDENT
 ~~~
 
-**Cảnh báo:** Đây là **pseudoconfiguration**, không phải sản phẩm policy engine/collector triển khai được ngay. Các identifiers/refs phải được mapping, review, approve, version và kiểm thử. NEEDS_REVIEW không cho phép copy dữ liệu vào sink.
+**Warning:** This is **pseudoconfiguration**, not a ready-to-deploy policy engine/collector file. Identifiers/refs must be mapped, reviewed, approved, versioned, and tested. `NEEDS_REVIEW` must never copy data into sinks.
 
-### 26.1. Không hardcode “mức nhạy cảm cao = giữ N ngày”
+### 26.1. Never hardcode “high sensitivity = keep N days”
 
-Một event có thể cần retention khác vì purpose, legal obligation, signed contract hoặc hold. Retention class là **quyết định đã duyệt**, không chỉ là phép chuyển label sang số ngày.
+Events may require different retention due to purpose, legal duties, contracts, or holds. Retention classes represent **approved decisions**, not simple functions turning labels into day counts.
 
-### 26.2. Thêm field tạo trigger bắt buộc
+### 26.2. Adding fields is a mandatory trigger
 
-Nếu một developer thêm rawIpAddress vào event, schema drift test phải yêu cầu classification và necessity review trước khi event tới sink không đúng policy.
+If a developer adds `rawIpAddress`, schema drift tests must trigger classification and necessity reviews before events hit improperly configured sinks.
 
-### 26.3. Secret rule mạnh hơn audit rule
+### 26.3. Secret rules override audit rules
 
-Một record bị gắn SECURITY_AUDIT không tự được chứa auth bearer token. Omit ở source, hoặc restricted incident handling nếu thực sự phát hiện secret lộ; không lưu raw token chỉ vì “cần điều tra”.
+A record labeled `SECURITY_AUDIT` never gets to hold an auth bearer token. Omit at source, or use restricted incident handling if a secret actually leaked—never retain raw tokens “for investigation”.
 
-## 27. SQL: lưu policy, event classification và deletion evidence
+## 27. SQL: storing policies, event classifications, and deletion evidence
 
-Ví dụ PostgreSQL-like metadata. Không thiết kế bảng chứa raw application log trong relational DB trừ khi use case cần.
+PostgreSQL-style illustrative metadata. Do not store raw application logs in relational tables unless a use case genuinely demands it.
 
 ### 27.1. Retention policy registry
 
@@ -1227,9 +1227,9 @@ CREATE TABLE telemetry_delete_outcome (
 );
 ~~~
 
-Đây chỉ là schema minh họa; production cần constraints, tenant/IAM, indexing, concurrency, transaction/outbox, retention of metadata, hold authority và storage adapter contracts.
+These are illustrative schemas; production requires constraints, tenant/IAM controls, indexing, concurrency, transaction/outbox handling, metadata retention, hold authority, and storage adapter contracts.
 
-### 27.4. Tính expires_at theo đúng rule
+### 27.4. Calculating `expires_at` accurately
 
 ~~~sql
 -- Illustrative only: actual duration/anchor and holds must come
@@ -1241,19 +1241,19 @@ WHERE expires_at <= :trusted_current_time
   AND lifecycle_state = 'ACTIVE';
 ~~~
 
-Query chỉ tìm **candidates**. Nó không được tự xóa raw evidence hoặc records nếu hold state bị stale; cần recheck authoritative preservation policy, sink-specific operation, concurrency và audit.
+This query finds **candidates** only. Never auto-delete raw evidence or records if hold states could be stale; recheck authoritative preservation policies, sink-specific operations, concurrency, and audits.
 
-### 27.5. Partition lifecycle
+### 27.5. Partition lifecycles
 
-Nếu có thể tách events theo retention class/period, delete partition/index hiệu quả. Nhưng một partition có nhiều deadlines hoặc hold thì drop cả partition sẽ sai. Policy design và storage layout phải đồng bộ.
+When events can be separated by retention class/period, dropping partitions/indexes is efficient. If a partition mixes deadlines or holds, dropping the whole partition is wrong. Align policy design with storage layout.
 
-### 27.6. Metadata ledger cũng cần expiry
+### 27.6. Metadata ledgers need expiry too
 
-Một ledger giữ eventReference và tenantScopeRef có thể linkable. Audit evidence phải tối thiểu và có mục đích/retention riêng, tránh “xóa logs nhưng giữ đủ raw metadata mãi”.
+A ledger storing `eventReference` and `tenantScopeRef` remains linkable. Keep audit evidence minimal with its own purpose/retention, avoiding “deleted logs yet kept full raw metadata forever”.
 
-## 28. Retention engine pseudocode: quyết định và thực thi
+## 28. Retention engine pseudocode: deciding and executing
 
-### 28.1. Quyết định policy
+### 28.1. Policy decision
 
 ~~~java
 record TelemetryMetadata(
@@ -1304,9 +1304,9 @@ RetentionDecision classifyAndRoute(
 }
 ~~~
 
-Pseudocode chưa ghi event bytes ở đâu, chưa gồm exception paths và external caller metadata. Trong production cần **safe handling khi classifier/registry unavailable**, không dump full event trong exception.
+This pseudocode omits event byte storage, exception paths, and external caller metadata. Production requires **safe handling when classifiers/registries are unavailable**, never dumping full events in exceptions.
 
-### 28.3. Purge job có reevaluation
+### 28.3. Purge job with re-evaluation
 
 ~~~java
 void processExpiration(ExpirationCandidate candidate) {
@@ -1332,28 +1332,28 @@ void processExpiration(ExpirationCandidate candidate) {
 }
 ~~~
 
-**Lưu ý:** Không giả định đọc hold rồi xóa là atomic; cần concurrency guard/state version/coordination thích hợp để hold được áp khi job đang chạy. Không tự claim exactly-once trong kho phân tán.
+**Note:** Never assume checking holds and deleting is atomic; use concurrency guards/state versions/coordination so holds placed mid-run take effect. Never claim exactly-once semantics across distributed stores.
 
-### 28.4. Phần không có trong pseudocode
+### 28.4. Details omitted from pseudocode
 
-- Transaction/cas guards.
-- Retry/backoff và dead-letter review.
+- Transaction/CAS guards.
+- Retries/backoff and dead-letter reviews.
 - Idempotency keys.
-- Access to backup/snapshot.
-- Vendor purge acknowledgment.
+- Access to backups/snapshots.
+- Vendor purge acknowledgments.
 - Physical compaction.
-- Clock source và timezone.
-- Migration of old policy.
+- Clock sources and timezones.
+- Old policy migrations.
 - Audit retention.
-- Observability của chính lifecycle worker.
+- Observability of the lifecycle worker itself.
 
-Những phần này cần test/thiết kế trước production.
+All these require design and testing before production.
 
-## 29. Routing theo label mà không tạo lộ mới
+## 29. Label-based routing without creating new leaks
 
-### 29.1. Phân luồng trước khi export tới sink
+### 29.1. Route before exporting to sinks
 
-Ví dụ:
+Example:
 
 ~~~text
 Application emits approved structured event.
@@ -1363,220 +1363,220 @@ Each sink enforces IAM, index, region and retention.
 No raw fallback path bypasses classification.
 ~~~
 
-### 29.2. Sai lầm: đưa raw vào sink chung rồi mới phân loại
+### 29.2. Mistake: shipping raw to a shared sink then classifying
 
-Nếu mọi event vào một vendor SIEM trước khi classifier chạy, toàn bộ raw đã rời trusted boundary. Tách preprocessing hoặc source minimization trước khi gửi.
+If all events enter a vendor SIEM before classifiers run, all raw data has left the trusted boundary. Separate preprocessing or apply source minimization before sending.
 
-### 29.3. Sai lầm: route theo client-provided label
+### 29.3. Mistake: routing by client-provided labels
 
-Một attacker hoặc developer có thể vô tình gắn PUBLIC. Sử dụng approved catalog và identity/source attestation, không tin field do untrusted app payload tự đặt.
+An attacker or developer might accidentally tag `PUBLIC`. Use approved catalogs and identity/source attestation, never trusting fields declared by untrusted app payloads.
 
-### 29.4. Cần xử lý event trộn nhãn
+### 29.4. Handling mixed-label events
 
-Một payload có fields INTERNAL và RESTRICTED có thể:
-- Loại field RESTRICTED không cần.
-- Tách thành hai event representations với purpose/sinks riêng.
-- Gửi restricted representation tới privileged store khi có permission.
+A payload mixing `INTERNAL` and `RESTRICTED` fields can:
+- Strip unnecessary `RESTRICTED` fields.
+- Split into two event representations with distinct purposes/sinks.
+- Send the restricted representation to a privileged store when authorized.
 
-Không copy cùng raw payload vào cả hai indexes để tiện query.
+Never copy the same raw payload into both indexes just for query convenience.
 
-### 29.5. Quarantine không phải kho vĩnh viễn
+### 29.5. Quarantine is not permanent storage
 
-Khi schema/classifier chưa biết, restricted staging buffer có thể cần xử lý tạm. Buffer phải có **owner, expiry/review, IAM, no egress, cleanup**; không biến UNKNOWN thành một retention class vô hạn.
+When schemas/classifiers are unknown, a restricted staging buffer may be used temporarily. Buffers must have **owners, expiry/review, IAM, zero egress, and cleanup**—never let `UNKNOWN` become an infinite retention class.
 
-### 29.6. Các copies trong pipeline
+### 29.6. Copies inside pipelines
 
-Routing có thể tạo file tạm, batch export, retry spool. Data map/label phải được áp cả trên các bản copy đó; đừng chỉ đo deadline của final SIEM index.
+Routing creates temp files, batch exports, and retry spools. Apply data maps/labels across those copies too; never measure only the final SIEM index deadline.
 
-## 30. Schema change và policy drift
+## 30. Schema changes and policy drift
 
-### 30.1. Trường mới tự tăng rủi ro
+### 30.1. New fields silently increase risk
 
-Một Java DTO mới thêm customerPhone, rồi logger dùng object.toString() có thể đưa PII vào event cũ, dù eventType không đổi. Dùng **explicit schema/field allowlist**.
+A Java DTO adds `customerPhone`, and a logger using `object.toString()` pushes PII into old events even without changing `eventType`. Enforce **explicit schema/field allowlists**.
 
-### 30.2. Phát hiện drift
+### 30.2. Detecting drift
 
-So sánh approved event schemas với effective runtime:
+Compare approved event schemas against effective runtime:
 - Field names/types.
 - Producer versions.
 - Collector rules.
 - Destination indexes/templates.
 - Exporter endpoints.
-- Logs, traces, metrics attributes.
+- Log, trace, and metric attributes.
 - Retention class mappings.
 - IAM/role policies.
-- Backup/restore configuration.
+- Backup/restore configurations.
 
-### 30.3. Tránh policy version downgrade
+### 30.3. Avoid policy version downgrades
 
-Một collector bị rollback có thể dùng allowlist cũ thiếu field mới. Enforce compatible schema/policy versions hoặc safe deny/defer với unknown.
+A rolled-back collector may load an older allowlist unaware of new fields. Enforce compatible schema/policy versions or safe deny/defer on unknowns.
 
-### 30.4. Reclassify data đang giữ
+### 30.4. Reclassifying stored data
 
-Nếu phát hiện một event field vốn INTERNAL thực ra có sensitive location, cần review **past stored events**, sinks, exports, access history, retention/deletion và incident implications. Đổi schema hiện tại không sửa bản cũ.
+If a field previously tagged `INTERNAL` turns out to contain sensitive location data, review **past stored events**, sinks, exports, access history, retention/deletion, and incident implications. Updating today's schema does not fix yesterday's records.
 
-### 30.5. Đổi retention có migration plan
+### 30.5. Retention changes need migration plans
 
-Tăng hoặc giảm thời hạn có thể tác động partitions, snapshots, cost, access control và holds. Phải quyết định retroactive effect, version rollout và validation chứ không sửa số ngày rồi tuyên bố đã hoàn thành.
+Shortening or lengthening retention affects partitions, snapshots, costs, access controls, and holds. Decide retroactive effects, version rollouts, and validation rather than editing day counts and calling it done.
 
-### 30.6. Configuration as code chưa đủ
+### 30.6. Configuration as code alone is insufficient
 
-Một YAML được review nhưng collector trong production không nhận config mới hoặc index lifecycle bị tắt thì retention không được thực thi. Cần runtime checks, drift alerts và observed deletion.
+A reviewed YAML file does nothing if production collectors didn't pick up the config or index lifecycle jobs are disabled. Enforce runtime checks, drift alerts, and observed deletions.
 
-## 31. Failure modes và safe fallback
+## 31. Failure modes and safe fallbacks
 
-| Trạng thái lỗi | Nguy cơ | Cách xử lý tham khảo |
+| Failure state | Risk | Reference handling |
 |---|---|---|
-| Producer field allowlist lỗi | Raw field bị log | Drop/reject affected field/event và alert |
-| Collector transformer crash | Raw đi thẳng exporter | Block raw export, safe defer |
-| Classification unavailable | Unknown vào general index | Restrict/review với thời hạn |
-| Policy registry timeout | Dùng retention cũ vô hạn | Approved fallback và alert |
-| Queue full | Raw spool ngoài kiểm soát | Bounded protected buffer/drop policy |
-| SIEM index lifecycle job fail | Over-retention | Retry/monitor backlogs |
-| Storage delete API success nhưng index vẫn query | Stale serving | Verify query/read path |
-| Archive object version remains | Copies ngoài scope | Version-aware lifecycle |
-| Backup immutable | Chưa physical erase | Isolate, manage backup retention |
-| New legal hold arrives during purge | Evidence mất | Authority/transaction coordination |
-| Hold expires nhưng job không đánh giá lại | Hold trở thành vô hạn | Review schedule + lifecycle |
-| Event late arrival | Retention reset | Original time check |
-| Replay after deletion | Log hồi sinh | Reconcile deletion ledger |
-| Vendor export copies | Dữ liệu còn ở ngoài | Contract/lifecycle confirmation |
-| Audit worker logs raw event | Secondary leak | Safe metadata |
-| Collector silently stops | Test false PASS | Sink activation monitoring |
+| Producer field allowlist fails | Raw fields logged | Drop/reject affected fields/events and alert |
+| Collector transformer crashes | Raw passes straight to exporter | Block raw export, safe defer |
+| Classification unavailable | `UNKNOWN` enters general index | Restrict/review with TTL |
+| Policy registry times out | Old retention runs forever | Approved fallback and alert |
+| Queue full | Uncontrolled raw spools | Bounded protected buffer/drop policy |
+| SIEM index lifecycle job fails | Over-retention | Retry/monitor backlogs |
+| Storage delete API succeeds yet index serves | Stale serving | Verify query/read paths |
+| Archive object versions remain | Out-of-scope copies | Version-aware lifecycles |
+| Backup immutable | Not yet physically erased | Isolate, manage backup retention |
+| New legal hold arrives mid-purge | Evidence lost | Authority/transaction coordination |
+| Hold expires without re-evaluation | Hold becomes permanent | Review schedules + lifecycles |
+| Late-arriving event | Retention reset | Original time checks |
+| Replay after deletion | Logs resurrected | Reconcile deletion ledger |
+| Vendor export copies | Data remains outside | Contract/lifecycle confirmations |
+| Audit worker logs raw events | Secondary leak | Safe metadata |
+| Collector silently stops | False test PASS | Sink activation monitoring |
 
-### 31.1. Fail-safe không đồng nghĩa luôn giữ raw
+### 31.1. Fail-safe does not mean always keeping raw data
 
-Nếu classifier lỗi, lựa chọn giữ tất cả raw trong một bucket “tạm” vô thời hạn có thể nguy hiểm hơn. Có thể drop event không cần, giữ minimal safe alert và xử lý exception theo policy.
+When classifiers fail, dumping all raw events into an indefinite “temporary” bucket can be riskier. Drop unneeded events, emit minimal safe alerts, and handle exceptions per policy.
 
-### 31.2. Reliability và privacy có đánh đổi
+### 31.2. Reliability vs. privacy trade-offs
 
-Một số security monitoring cần không mất tín hiệu; giải pháp có thể là **emit safe minimal event** khi full diagnostic bị chặn, không tự mở raw capture toàn hệ thống.
+Critical security monitoring cannot silently go blind; emit **safe minimal events** when full diagnostics are blocked, never enabling system-wide raw capture.
 
-### 31.3. Timeouts và unknown outcomes
+### 31.3. Timeouts and unknown outcomes
 
-Một API delete timeout không có nghĩa xóa chắc thất bại hay chắc thành công. Record UNKNOWN, query/verify theo adapter, retry idempotent và escalate khi quá hạn.
+A delete API timeout means neither confirmed failure nor confirmed success. Record `UNKNOWN`, query/verify via adapters, retry idempotently, and escalate past deadlines.
 
-### 31.4. Prevent access while cleaning
+### 31.4. Block access while cleaning up
 
-Nếu retention deadline đã đến, có thể chặn query/serve expired events trong lúc job xử lý files/indexes theo mô hình được phê duyệt. Điều này không thay xóa bytes nhưng giảm tiếp xúc không cần.
+Once retention deadlines pass, block querying/serving expired events while background jobs purge files/indexes per approved models. This does not replace byte erasure, yet cuts unnecessary exposure.
 
-### 31.5. Incident nếu raw secrets bị ghi
+### 31.5. Incidents when raw secrets are logged
 
-Nếu token/password đã xuất hiện trong logs, chỉ đặt retention ngắn hoặc xóa hot index chưa đủ; đánh giá **revoke/rotate, replicas, exports, backups, alert notifications và access history** theo incident process.
+When tokens/passwords appear in logs, short retention or hot index deletion alone is insufficient; assess **revocation/rotation, replicas, exports, backups, alert notifications, and access history** per incident procedures.
 
-## 32. Chiến lược kiểm thử retention theo label
+## 32. Testing strategy for label-based retention
 
-### 32.1. Ba câu hỏi cần kiểm chứng độc lập
+### 32.1. Three questions to verify independently
 
-1. **Capture correctness:** Producer và collector có tạo **đúng dữ liệu tối thiểu** theo schema/label không?
-2. **Routing and access correctness:** Event được gửi đến **đúng sink, tier, recipient và quyền xem** không?
-3. **Lifecycle correctness:** Event hết hạn/đang giữ theo hold có bị **xử lý đúng thời điểm, đúng phạm vi và không hồi sinh** không?
+1. **Capture correctness:** do producers and collectors emit **only minimal data** per schema/label?
+2. **Routing and access correctness:** do events reach the **right sinks, tiers, recipients, and view permissions**?
+3. **Lifecycle correctness:** are expired/held events **handled on time, within scope, and prevented from resurfacing**?
 
-Một test pass ở tầng 1 không chứng minh tầng 2 và 3; một TTL config đúng cũng không chứng minh secrets chưa từng được phát ra.
+Passing layer 1 does not prove layers 2 and 3; a valid TTL config does not prove secrets were never emitted.
 
-### 32.2. Ground truth độc lập với classifier
+### 32.2. Ground truth independent of the classifier
 
-Với synthetic fixtures, định nghĩa **expected sensitive fields và routing outcomes** từ test policy/approved schema, không dùng chính classifier-under-test tạo expected result. Nếu không, cùng một lỗi có thể xuất hiện ở cả input và expected.
+In synthetic fixtures, define **expected sensitive fields and routing outcomes** from test policies/approved schemas—never let the classifier under test generate expected results, or shared bugs cancel out.
 
-### 32.3. Phân tách positive/negative tests
+### 32.3. Separating positive and negative tests
 
-- **Negative:** secret không emit, unknown không được route general, expired log không được phục vụ, user khác tenant không xem được.
-- **Positive:** operational alert không chứa PII vẫn có mặt; security event được phê duyệt vẫn tra cứu được trong thời hạn; valid hold bảo toàn scoped evidence.
+- **Negative:** secrets never emit, `UNKNOWN` never enters general sinks, expired logs are not served, cross-tenant users see nothing.
+- **Positive:** PII-free operational alerts arrive; approved security events remain queryable within retention; valid holds preserve scoped evidence.
 
-### 32.4. Kiểm thử multiple sinks
+### 32.4. Multi-sink verification
 
-Synthetic marker có thể xuất hiện ở:
-- Local stdout/file.
-- Collector queue.
-- SIEM index.
-- Tracing backend.
-- Metrics labels/exemplars.
-- Alert notification.
-- Cold object/archive.
-- Broker replay/DLQ.
-- Export reports.
-- Backup/restored snapshots.
+Synthetic markers can land in:
+- Local stdout/files.
+- Collector queues.
+- SIEM indexes.
+- Tracing backends.
+- Metric labels/exemplars.
+- Alert notifications.
+- Cold objects/archives.
+- Broker replays/DLQs.
+- Exported reports.
+- Backups/restored snapshots.
 
-Test cần xác định **boundary quan sát**, không gọi PASS_GLOBAL chỉ vì một endpoint sạch.
+Tests must state **observation boundaries**, never declaring `PASS_GLOBAL` from one clean endpoint.
 
-### 32.5. Sink activation trước assertion vắng mặt
+### 32.5. Verify sink activation before asserting absence
 
-Nếu collector hoặc exporter không hoạt động, “không thấy marker trong index” là kết quả vô nghĩa. Trước tiên gửi một **known-safe test event**, xác minh nó đến đúng sink, sau đó mới assert marker nhạy cảm vắng mặt.
+If a collector or exporter is down, “no marker found in index” proves nothing. First send a **known-safe test event**, confirm it arrives at the sink, and only then assert sensitive markers are absent.
 
-## 33. Ma trận kiểm thử chi tiết
+## 33. Detailed test matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 |---|---|---|
-| R01 | INFO event không có PII | Route đúng operational retention class |
-| R02 | ERROR chứa authorizationHeader | Secret không xuất tới sink/queue ngoài scope |
-| R03 | DEBUG chỉ có errorCode | Không tự nhãn nhạy cảm vì log level |
-| R04 | INFO chứa customerEmail | Nhận diện và loại/restrict theo policy |
-| R05 | Client tự gắn PUBLIC | Trusted classifier không tin nhãn client |
-| R06 | Schema có field mới | Fail review/unknown safe handling |
-| R07 | Nested JSON có token | Field/content scan áp trong phạm vi |
-| R08 | Base64 chứa synthetic secret | Không tuyên bố coverage nếu decoder không hỗ trợ |
-| R09 | Exception message chứa PII | Safe diagnostics; không raw |
-| R10 | HTTP URL có reset token | Không ghi full URL/token |
-| R11 | Cookies/custom auth headers | Không log do allowlist |
-| R12 | SQL bind parameters | Không in raw contact vào diagnostics |
-| R13 | Trace span userEmail | Không phát raw attribute |
-| R14 | Trace baggage chứa PII | Không propagate qua các hop |
-| R15 | Metric label customer_id | Không tạo high-cardinality personal series |
-| R16 | Metric exemplar links trace | Access và retention liên kết phù hợp |
-| R17 | Sự kiện nhiều labels | Field transform trước event-level routing |
-| R18 | UNKNOWN classification | Không vào public/general index |
-| R19 | Classification registry outage | Safe fallback, không fail-open |
-| R20 | Producer clock sai | Không retention deadline vô lý |
-| R21 | Event time cũ nhưng ingest mới | Không reset retention trái policy |
-| R22 | Replay event đã hết hạn | Không tái tạo expired operational log |
-| R23 | Reindex hot → warm | Không tự gia hạn retention |
-| R24 | Separate evidence store | Không giữ nguyên full raw event ở mọi tier |
-| R25 | Active legal hold đúng case | Evidence trong scope được bảo toàn |
-| R26 | Fake hold từ caller | Không đổi retention vì client text |
-| R27 | Hold released | Re-evaluate lifecycle, không auto giữ mãi |
-| R28 | Operational index hết hạn | Logical serving không trả expired events |
-| R29 | Raw log còn trong local spool | Inventory/cleanup xử lý theo scope |
-| R30 | DLQ lưu failed event | Không mở raw payload ngoài policy |
-| R31 | Broker giữ log quá thời hạn | Phát hiện mismatch giữa tiers |
-| R32 | Collector raw exporter được bật nhầm | Regression test fails trước external egress |
-| R33 | Vendor sink không có approval | Routing bị chặn |
-| R34 | SIEM delete API timeout | UNKNOWN + retry/verify, không claim success |
-| R35 | Delete count 0 | Phân biệt already gone vs wrong namespace |
-| R36 | Partition có mixed retention | Không xóa nhầm hold hoặc giữ quá mức |
-| R37 | Snapshot trước deletion | Restore reconcile current restrictions |
-| R38 | Immutable backup vẫn có bytes | Báo hạn chế physical deletion trung thực |
-| R39 | SRE đọc restricted evidence | Deny nếu không có case grant |
-| R40 | Analyst đúng tenant nhưng sai case | Không lộ records ngoài case |
-| R41 | Dashboard VIEW nhưng EXPORT bulk | Deny export action nếu không được duyệt |
-| R42 | Alert webhook có event excerpt | Raw PII không xuất ở notification |
-| R43 | SQL/CSV log export copy | Có recipient/retention, cleanup riêng |
-| R44 | Retention policy giảm thời hạn | Retroactive/migration rule được xác minh |
-| R45 | Collector config chưa rollout | Runtime drift được phát hiện |
-| R46 | Backfill dữ liệu historical | Tôn trọng event time và holds |
-| R47 | Job purge crash giữa chừng | Partial outcomes/idempotent retry |
-| R48 | Job retry sau đã xóa | Không xóa scope khác hoặc tái tạo event |
-| R49 | Data subject restriction | Ordinary use bị hạn chế phù hợp |
-| R50 | Production raw token vô tình xuất hiện | Incident rotation/containment workflow |
-| R51 | Safe synthetic marker trong test log | Detector, transform và sink activation được kiểm |
-| R52 | Valid security event cần điều tra | Có đủ approved metadata trong thời hạn |
-| R53 | Source app không log raw | Một proxy/WAF vẫn log raw → test phải phát hiện |
-| R54 | Alert delivery queue còn copy | Downstream lifecycle inventory bao phủ |
-| R55 | Policy version rollback | Không tự hạ nhãn/cho phép copy cũ |
-| R56 | Deletion ledger giữ PII vô hạn | Audit-minimization test FAIL |
+| R01 | `INFO` event without PII | Routed to operational retention class |
+| R02 | `ERROR` containing `authorizationHeader` | Secret absent from out-of-scope sinks/queues |
+| R03 | `DEBUG` with only `errorCode` | Not auto-tagged sensitive due to log level |
+| R04 | `INFO` containing `customerEmail` | Identified and stripped/restricted per policy |
+| R05 | Client tags `PUBLIC` | Trusted classifier ignores client label |
+| R06 | Schema gains new field | Fails review/safe `UNKNOWN` handling |
+| R07 | Nested JSON contains token | Field/content scan enforced in scope |
+| R08 | Base64 holds synthetic secret | Do not claim coverage if decoder lacks support |
+| R09 | Exception message holds PII | Safe diagnostics; no raw output |
+| R10 | HTTP URL holds reset token | Full URL/token omitted |
+| R11 | Cookies/custom auth headers | Omitted via allowlist |
+| R12 | SQL bind parameters | Raw contacts excluded from diagnostics |
+| R13 | Trace span `userEmail` | Raw attribute not emitted |
+| R14 | Trace baggage holds PII | Blocked from propagating across hops |
+| R15 | Metric label `customer_id` | High-cardinality personal series blocked |
+| R16 | Metric exemplar links trace | Access and retention aligned |
+| R17 | Multi-label event | Field transform precedes event-level routing |
+| R18 | `UNKNOWN` classification | Excluded from public/general indexes |
+| R19 | Classification registry outage | Safe fallback, never fail-open |
+| R20 | Skewed producer clock | No absurd future retention deadline |
+| R21 | Old event time, fresh ingest | Retention not reset illegally |
+| R22 | Replay expired event | Expired operational log not recreated |
+| R23 | Reindex hot -> warm | Retention not auto-extended |
+| R24 | Separate evidence store | Full raw event not retained across all tiers |
+| R25 | Valid case active legal hold | In-scope evidence preserved |
+| R26 | Fake hold from caller | Client text cannot alter retention |
+| R27 | Hold released | Lifecycle re-evaluated, not kept forever |
+| R28 | Operational index expires | Logical serving drops expired events |
+| R29 | Raw logs remain in local spool | Inventoried/cleaned per scope |
+| R30 | DLQ holds failed event | Raw payload blocked from out-of-policy access |
+| R31 | Broker retains logs past deadline | Tier mismatch detected |
+| R32 | Raw collector exporter enabled accidentally | Regression test fails before external egress |
+| R33 | Unapproved vendor sink | Routing blocked |
+| R34 | SIEM delete API times out | `UNKNOWN` + retry/verify, never claim success |
+| R35 | Delete count 0 | Distinguish already-gone vs. wrong namespace |
+| R36 | Partition mixes retention classes | Does not delete held items or over-retain |
+| R37 | Pre-deletion snapshot | Restore reconciles current restrictions |
+| R38 | Immutable backup retains bytes | Physical deletion limits reported honestly |
+| R39 | SRE reads restricted evidence | Denied without case grant |
+| R40 | Correct tenant analyst, wrong case | Out-of-case records hidden |
+| R41 | Dashboard VIEW vs. bulk EXPORT | Export denied without separate approval |
+| R42 | Alert webhook carries event excerpt | Raw PII absent in notifications |
+| R43 | SQL/CSV log export copy | Has recipient/retention and separate cleanup |
+| R44 | Retention period shortened | Retroactive/migration rules verified |
+| R45 | Collector config unrolled | Runtime drift detected |
+| R46 | Historical backfill | Respects event times and holds |
+| R47 | Purge job crashes mid-run | Partial outcomes/idempotent retries |
+| R48 | Job retries after deletion | Does not delete other scopes or recreate events |
+| R49 | Data subject restriction | Ordinary use appropriately restricted |
+| R50 | Production raw token appears accidentally | Incident rotation/containment workflow |
+| R51 | Safe synthetic marker in test log | Detector, transform, and sink activation verified |
+| R52 | Valid security event for investigation | Approved metadata available within retention |
+| R53 | Source app omits raw logs | Proxy/WAF still logs raw -> caught by tests |
+| R54 | Alert delivery queue holds copy | Covered by downstream lifecycle inventory |
+| R55 | Policy version rolled back | Does not downgrade labels/allow old copies |
+| R56 | Deletion ledger retains PII indefinitely | Audit-minimization test FAILS |
 
-### 33.1. 56 scenario không thay test coverage
+### 33.1. 56 scenarios do not substitute for coverage
 
-Bộ test trên là **ma trận rủi ro**, không tự chứng minh code hoặc hạ tầng đã được kiểm tra. Cần ghi run ID, fixture, schema/policy version, sink và mức bảo đảm quan sát được.
+This suite is a **risk matrix**, not proof your code or infrastructure was tested. Log run IDs, fixtures, schema/policy versions, sinks, and observed assurance levels.
 
-### 33.2. Negative test nguy hiểm nếu dùng production secrets
+### 33.2. Negative tests are dangerous with production secrets
 
-Dùng **synthetic fake token và marker**, không đưa bearer token/credentials thật vào log để “test có rò hay không”.
+Use **synthetic fake tokens and markers**; never feed real bearer tokens/credentials into logs to “test if they leak”.
 
-### 33.3. Positive case chống hệ thống “drop hết”
+### 33.3. Positive tests prevent “drop everything” bugs
 
-Nếu tất cả events biến mất thì secret tests có thể PASS giả, nhưng monitoring/incident response bị vô hiệu. Test known-safe event vẫn xuất hiện và phục vụ operation hợp lệ.
+If all events vanish, secret-leak tests falsely PASS while monitoring and incident response go blind. Verify known-safe events still arrive and serve legitimate operations.
 
-## 34. Gherkin: retention và minimization theo label
+## 34. Gherkin: label-based retention and minimization
 
 ~~~gherkin
 Feature: Label-aware telemetry retention
@@ -1644,21 +1644,21 @@ Feature: Label-aware telemetry retention
     And approved service and operation dimensions remain queryable
 ~~~
 
-### 34.1. Test Gherkin phải có các step thật
+### 34.1. Gherkin steps must hit real components
 
-Kết nối tới service, collector, queue, storage, authorization, snapshots và synthetic fixtures. Các bước Then cần khớp semantics policy đã duyệt; không chỉ kiểm tra string trong unit test.
+Wire steps to services, collectors, queues, storage, authorization, snapshots, and synthetic fixtures. `Then` assertions must match approved policy semantics rather than string-matching inside unit tests.
 
-### 34.2. Đặc biệt kiểm tra sự kiện đến trễ
+### 34.2. Especially test late-arriving events
 
-Dùng fake clock hoặc lịch điều khiển, timestamp có offset rõ và event có signature/trusted provenance. Không dựa vào sleep không xác định để tạo timeout hoặc expiry.
+Use fake clocks or controlled schedules, offset-explicit timestamps, and signed/trusted provenance events. Never rely on flaky sleeps to trigger timeouts or expirations.
 
-## 35. Java/JUnit-style test với synthetic marker
+## 35. Java/JUnit-style tests with synthetic markers
 
-### 35.1. Mục đích của unit test
+### 35.1. Purpose of unit tests
 
-Một test đơn vị có thể xác minh logger method chỉ dùng approved fields, không gọi toString trên raw CustomerEntity. Nó **không** kiểm tra collector, SIEM, APM, queue hoặc backup; những tầng đó cần integration/system tests.
+A unit test verifies logger methods use only approved fields instead of calling `toString()` on raw `CustomerEntity`. It does **not** test collectors, SIEMs, APMs, queues, or backups; those require integration/system tests.
 
-### 35.2. Event fixture và logger giả
+### 35.2. Event fixture and fake logger
 
 ~~~java
 // Pseudocode: interfaces and test helpers supplied by real project.
@@ -1685,9 +1685,9 @@ void orderAuditDoesNotEmitRawContact() {
 }
 ~~~
 
-Lớp SyntheticOrderFixture/RecordingSafeEventSink là **test harness minh họa**, không phải thư viện sẵn có. Test thực phải chứng minh service không đưa raw field vào producer event.
+`SyntheticOrderFixture`/`RecordingSafeEventSink` are **illustrative test harnesses**, not built-in libraries. Real tests must prove services keep raw fields out of producer events.
 
-### 35.3. Controller/error path integration test
+### 35.3. Controller/error-path integration tests
 
 ~~~java
 // Outline for an integration test with real test HTTP client and
@@ -1704,9 +1704,9 @@ void failingRequestDoesNotLeakSyntheticToken() {
 }
 ~~~
 
-Nếu collectorHarness không thực sự nối tới sink đang chạy, test chỉ là test giả định. Cần **cảnh báo khi sink không hoạt động**.
+If `collectorHarness` is not wired to a running sink, the test is purely synthetic. Always **alert when test sinks are inactive**.
 
-### 35.4. Retention test với fake clock
+### 35.4. Retention tests with fake clocks
 
 ~~~text
 1. Seed event with approved eventTime and policy version.
@@ -1718,42 +1718,42 @@ Nếu collectorHarness không thực sự nối tới sink đang chạy, test ch
 7. Replay late event and confirm it is not reindexed unlawfully.
 ~~~
 
-### 35.5. Độc lập expected result
+### 35.5. Independence of expected results
 
-Không tự tính expected expiry bằng chính retention engine đang test. Lấy policy fixture/expected anchor/expiry được review, rồi so với result, bao gồm DST/month boundary khi liên quan.
+Never compute expected expiry using the same retention engine under test. Pull reviewed policy fixtures/expected anchors/expiries and compare against outcomes, including DST/month boundaries where relevant.
 
 ### 35.6. Testing nested formats
 
-Một số logs ghi JSON escaped, URL encoded, multiline stack, binary/batch hoặc base64. Detector và test cần format-aware parsing/decoding theo scope, tránh một grep đơn giản tạo false PASS.
+Logs write escaped JSON, URL encodings, multiline stacks, binary/batches, or Base64. Detectors and tests must parse/decode formats within scope rather than letting a simple grep yield false PASSes.
 
-### 35.7. Security hold test
+### 35.7. Security hold tests
 
-Tạo synthetic event thuộc case A và unrelated event B trong same time window; kiểm tra hold cho A không giữ B quá hạn và reviewer không thể query B qua hold API.
+Create synthetic event A under case A and unrelated event B within the same time window; verify holding A does not retain B past expiry and reviewers cannot query B via the hold API.
 
-## 36. CI gates và rollout retention policy
+## 36. CI gates and retention policy rollout
 
-### 36.1. Trước khi merge
+### 36.1. Before merging
 
-| Thay đổi | Gate bắt buộc cân nhắc |
+| Change | Mandatory gate to consider |
 |---|---|
-| Thêm log field | Classification + necessity |
-| Thêm event type | Schema/purpose/retention rule |
-| Bật DEBUG | No raw capture + scoped expiry |
-| Thêm trace attribute/baggage | Data classification + export controls |
-| Thêm metric dimension | No PII + bounded cardinality |
-| Thêm exporter/vendor | Recipient/contract/region/retention |
-| Thay queue/spool | Raw data protection + lifecycle |
-| Thay index template | Label/tenant/retention partitioning |
-| Thay archive/WORM | Hold, deletion and restore impact |
-| Thay TTL | Applicable obligations + migration |
-| Thay legal hold workflow | Authority, scope, release and audit |
-| Thay SDK/framework | Auto-instrumentation and exception logging |
-| Thêm tenant/service | Isolation + namespace + routing |
-| Thay backup/DR | Restore reconciliation |
-| Thay SIEM IAM | Least privilege and export action |
-| Thay policy engine | Regression/unknown fallback |
+| Add log field | Classification + necessity |
+| Add event type | Schema/purpose/retention rule |
+| Enable DEBUG | No raw capture + scoped expiry |
+| Add trace attribute/baggage | Data classification + export controls |
+| Add metric dimension | No PII + bounded cardinality |
+| Add exporter/vendor | Recipient/contract/region/retention |
+| Change queue/spool | Raw data protection + lifecycle |
+| Change index template | Label/tenant/retention partitioning |
+| Change archive/WORM | Hold, deletion, and restore impact |
+| Change TTL | Applicable obligations + migration |
+| Change legal hold workflow | Authority, scope, release, and audits |
+| Upgrade SDK/framework | Auto-instrumentation and exception logging |
+| Add tenant/service | Isolation + namespace + routing |
+| Change backup/DR | Restore reconciliation |
+| Change SIEM IAM | Least privilege and export actions |
+| Change policy engine | Regression/unknown fallback |
 
-### 36.2. Pipeline khái quát
+### 36.2. Overview pipeline
 
 ~~~mermaid
 flowchart LR
@@ -1768,64 +1768,64 @@ flowchart LR
     D --> M["Runtime drift + deletion monitoring"]
 ~~~
 
-### 36.3. Quan sát trước khi mở enforce
+### 36.3. Observe before enforcing
 
-Có thể có giai đoạn observe trên **metadata an toàn** để đo volume/rule drift; nhưng observe mode không chặn rò. Với secrets rõ ràng, **không cho ghi raw chỉ vì đang chạy thử policy**.
+You can run an observe phase on **safe metadata** to measure volume/rule drift; observe mode, however, does not stop leaks. For clear secrets, **never permit raw writes just because a policy is in trial mode**.
 
-### 36.4. Rollback không được hồi sinh raw logging
+### 36.4. Rollbacks must not revive raw logging
 
-Quay về code/collector cũ có thể tái bật body logging hoặc label map cũ. Regression test và deployment safeguards phải chặn downgrade không an toàn.
+Reverting to older code/collectors can re-enable body logging or old label maps. Regression tests and deployment safeguards must block unsafe downgrades.
 
-### 36.5. Content QA khác technical validation
+### 36.5. Content QA differs from technical validation
 
-Một policy được lưu và tests chạy không đồng nghĩa đã chọn đúng thời hạn pháp lý hay đúng business necessity. Cần review của các owner thích hợp khi thực tế triển khai.
+A saved policy with passing tests does not prove the chosen legal durations or business necessities are accurate. Proper owners must review during real deployments.
 
-## 37. Metrics, alerts và evidence cho retention program
+## 37. Metrics, alerts, and evidence for retention programs
 
-| Metric/evidence | Câu hỏi vận hành |
+| Metric/evidence | Operational question |
 |---|---|
-| Event schema coverage | Bao nhiêu event có classification được duyệt? |
-| Unknown fields rate | Field nào chưa được phân loại? |
-| Raw secret findings | Giá trị cấm xuất ở nguồn/sink nào? |
-| Retention rule coverage | Bao nhiêu event/sink gắn approved class? |
-| Label mismatch rate | Producer và catalog khác nhau? |
-| Expired-serving findings | Query còn trả event hết hạn? |
-| Deletion execution lag | Hạn đến đến lúc enforcement mất bao lâu? |
-| Hot/warm/cold copies | Bản sao ở từng tier có đúng policy? |
-| Backup purge/deferred status | Backup nào chưa đến expiry? |
-| Late/replayed event count | Có reset retention ngoài policy không? |
-| Over-retention backlog | Jobs hoặc adapters nào chưa xử lý? |
-| Legal hold review due | Holds nào thiếu review/owner? |
-| Unauthorized log query/export | Có misuse IAM không? |
-| Cross-tenant incidents | Có query/route sai scope? |
-| Full-body capture attempts | Producer/SDK nào tạo raw body? |
-| Collector fallback events | Khi lỗi có fail-open không? |
-| Telemetry provider count | Có vendor/recipient mới chưa review? |
-| Exemplar/trace linkage | Data ở metric → trace có bị lộ? |
-| Restore reconciliation outcomes | Snapshot cũ có phục vụ data trái policy? |
-| Positive observability success | Alert/triage hữu ích vẫn hoạt động? |
-| Unverified sinks/copies | Đích nào chưa có bằng chứng? |
+| Event schema coverage | How many events have approved classifications? |
+| Unknown field rate | Which fields remain unclassified? |
+| Raw secret findings | Where do prohibited values appear in sources/sinks? |
+| Retention rule coverage | How many events/sinks carry approved classes? |
+| Label mismatch rate | Do producers and catalogs disagree? |
+| Expired-serving findings | Do queries still return expired events? |
+| Deletion execution lag | How long from deadline to enforcement? |
+| Hot/warm/cold copies | Do copies at each tier comply with policy? |
+| Backup purge/deferred status | Which backups are awaiting expiry? |
+| Late/replayed event count | Are any retentions reset out of policy? |
+| Over-retention backlog | Which jobs or adapters lag behind? |
+| Legal hold reviews due | Which holds lack review/owners? |
+| Unauthorized log queries/exports | Any IAM misuse? |
+| Cross-tenant incidents | Any mis-scoped queries/routes? |
+| Full-body capture attempts | Which producers/SDKs emit raw bodies? |
+| Collector fallback events | Any fail-open behavior on errors? |
+| Telemetry provider count | Any unreviewed new vendors/recipients? |
+| Exemplar/trace linkage | Does metric -> trace drill-down leak data? |
+| Restore reconciliation outcomes | Do old snapshots serve out-of-policy data? |
+| Positive observability success | Do useful alerts/triage still work? |
+| Unverified sinks/copies | Which destinations lack evidence? |
 
-### 37.1. Dùng coverage denominator
+### 37.1. Use coverage denominators
 
-“99% events classified” cần nêu tổng số event types/fields/producers trong inventory; “đã xóa 100% expired indexes” cần nêu số sinks/backup paths. Không suy toàn telemetry estate sạch từ một query.
+“99% events classified” must state the total event types/fields/producers in inventory; “100% expired indexes deleted” must state total sinks/backup paths. Never declare the entire telemetry estate clean off one query.
 
-### 37.2. Không đưa raw PII vào labels của metrics
+### 37.2. Never put raw PII in metric labels
 
-Tags nên dùng service class, event category, outcome, policy version, sink type; tránh user ID, email, access token và case details rộng quyền.
+Tags should use service class, event category, outcome, policy version, and sink type; avoid user IDs, emails, access tokens, and broad case details.
 
-### 37.3. SLO theo mức đảm bảo
+### 37.3. Assurance-tiered SLOs
 
-Có thể xác định riêng:
-- Thời gian expired event **ngừng được query** ở operational serving.
-- Thời gian adapter **logical deletion**.
-- Thời gian xử lý **backup retention**.
-- Thời hạn reviewer xử lý unknown/hold.
-- Thời gian phát hiện raw secret leak.
+Define separately:
+- Time until expired events **stop returning in operational queries**.
+- Time for adapter **logical deletion**.
+- Time for **backup retention** handling.
+- SLA for reviewers handling unknowns/holds.
+- Time to detect raw secret leaks.
 
-Không gộp những thời điểm này thành “đã xóa dữ liệu” nếu nghĩa khác.
+Never lump these into “data deleted” when their meanings differ.
 
-### 37.4. Evidence ví dụ
+### 37.4. Example evidence
 
 ~~~json
 {
@@ -1842,85 +1842,85 @@ Không gộp những thời điểm này thành “đã xóa dữ liệu” nế
 }
 ~~~
 
-Đây là dữ liệu synthetic. Một outcome verified có ý nghĩa **trong scope và mức bảo đảm nêu ra**, không mặc nhiên physical erase mọi byte.
+This is synthetic data. A verified outcome holds **within the stated scope and assurance level**, never implying physical erasure of every byte.
 
-## 38. Runbook: vận hành và xử lý retention exception
+## 38. Runbook: operating and handling retention exceptions
 
-### 38.1. Khi thiết lập rule mới
+### 38.1. Setting up a new rule
 
-1. Kiểm kê producers, event schema, fields và sinks.
-2. Xác định purpose và giá trị operational/security của event.
-3. Loại raw fields không cần ngay từ producer/collector.
-4. Gắn verified classification, event category, retention class.
-5. Review time basis/late event/replay.
-6. Xác định hot/warm/cold/archive, IAM và recipients.
-7. Kiểm tra active holds/retention obligations.
-8. Thiết kế deletion adapters và backups/restore policy.
-9. Chạy synthetic positive/negative tests.
-10. Đưa vào approved policy registry và monitor drift.
+1. Inventory producers, event schemas, fields, and sinks.
+2. Define operational/security purpose and value of the event.
+3. Strip unnecessary raw fields at producer/collector.
+4. Assign verified classification, event category, and retention class.
+5. Review time bases/late events/replays.
+6. Define hot/warm/cold/archive tiers, IAM, and recipients.
+7. Check active holds/retention obligations.
+8. Design deletion adapters and backup/restore policies.
+9. Run synthetic positive/negative tests.
+10. Publish to approved policy registry and monitor drift.
 
-### 38.2. Khi retention job thất bại
+### 38.2. When a retention job fails
 
-1. Xác định affected label/class/sink/time range.
-2. Chặn serving vượt quyền nếu cần.
-3. Kiểm tra cause: auth, IAM, API, immutable object, hold, partition.
-4. Ghi per-adapter UNKNOWN/PARTIAL, không false success.
-5. Retry idempotent có giới hạn hoặc escalate owner.
-6. Kiểm tra hot index, queue, archive, backups trong scope.
-7. Báo residual risks, không copy raw content vào incident ticket.
+1. Identify affected labels/classes/sinks/time ranges.
+2. Block out-of-policy serving if necessary.
+3. Diagnose cause: auth, IAM, API, immutable objects, holds, partitions.
+4. Record per-adapter `UNKNOWN`/`PARTIAL`, never false success.
+5. Retry idempotently within bounds or escalate to owner.
+6. Check hot indexes, queues, archives, and backups in scope.
+7. Report residual risks without pasting raw content into incident tickets.
 
-### 38.3. Khi phát hiện raw PII/secret trong log
+### 38.3. When raw PII/secrets appear in logs
 
-1. Xác định source, thời điểm, labels và nơi đã được export.
-2. Tắt/giảm raw emission tại producer/collector đúng trách nhiệm.
-3. Hạn chế truy cập logs đã nhiễm và exports.
-4. Với active secret, đánh giá revoke/rotate theo incident process.
-5. Bảo toàn evidence đúng căn cứ nhưng hạn chế copy.
-6. Tìm historical indexes, DLQ, alerts, traces, metrics, snapshots.
-7. Sửa schema/transform/routing và rollout safeguards.
-8. Xử lý data deletion/retention theo quyền và holds hiện tại.
-9. Viết regression tests trên synthetic markers.
-10. Kết luận về confirmed, prevented và unknown copies.
+1. Identify source, timeframe, labels, and export destinations.
+2. Disable/reduce raw emission at producer/collector responsibly.
+3. Restrict access to contaminated logs and exports.
+4. For active secrets, assess revocation/rotation per incident process.
+5. Preserve justified evidence while minimizing copies.
+6. Trace historical indexes, DLQs, alerts, traces, metrics, and snapshots.
+7. Fix schemas/transforms/routing and roll out safeguards.
+8. Handle deletion/retention per current permissions and holds.
+9. Add regression tests with synthetic markers.
+10. Report confirmed, prevented, and unknown copies.
 
-### 38.4. Khi cần xem lại historical logs
+### 38.4. When historical logs must be reviewed
 
-Không cấp READ_ALL vô hạn cho developer để debug. Xác định purpose/case, query theo phạm vi, masking và time-bound access, ghi audit và thu hồi quyền sau review.
+Never grant perpetual `READ_ALL` to developers for debugging. Define purpose/case, scoped queries, masking, and time-bound access, log audits, and revoke permissions post-review.
 
-### 38.5. Khi incident evidence cần giữ lâu
+### 38.5. When incident evidence needs longer retention
 
-Tạo preservation scope rõ, hạn review, người có quyền, storage riêng và release workflow. Không kéo dài retention toàn operational index nếu chỉ cần một tập events hẹp.
+Create a scoped preservation container with review deadlines, authorized viewers, separate storage, and a release workflow. Never extend retention on the whole operational index when only a narrow event set is needed.
 
-## 39. Case study: Order Platform có logs, metrics, traces và security audit
+## 39. Case study: Order Platform with logs, metrics, traces, and security audits
 
-### 39.1. Hệ thống
+### 39.1. System
 
-Một nền tảng thương mại có Checkout, Orders, Payment, Delivery, Support, Analytics, Gateway, Redis, Kafka, OpenTelemetry Collector-style pipeline, SIEM, APM và object backup.
+A commerce platform runs Checkout, Orders, Payment, Delivery, Support, Analytics, Gateway, Redis, Kafka, an OpenTelemetry Collector–style pipeline, SIEM, APM, and object backups.
 
-### 39.2. Thiết kế lỗi ban đầu
+### 39.2. Flaws in initial design
 
-- Orders Service ghi full request body trong INFO.
-- Payment Service ghi Authorization header trong ERROR.
-- Gateway ghi full URL có reset token.
-- Trace span có customerEmail và shippingAddress.
-- Metric requests_total gắn order_id.
-- Collector gửi mọi records sang vendor trước khi redact.
-- SIEM chỉ có TTL chung 365 ngày.
-- Security hold được triển khai bằng cách giữ nguyên toàn index.
-- Backup restore tạo lại deleted logs.
-- Test chỉ khẳng định dashboard không hiện raw email.
+- Orders Service logs full request bodies at `INFO`.
+- Payment Service logs `Authorization` headers at `ERROR`.
+- Gateway logs full URLs containing reset tokens.
+- Trace spans carry `customerEmail` and `shippingAddress`.
+- Metric `requests_total` attaches `order_id`.
+- Collector sends all records to a vendor before redacting.
+- SIEM has only one blanket 365-day TTL.
+- Security holds are implemented by locking the entire index.
+- Backup restores bring deleted logs back.
+- Tests assert only that the dashboard UI does not display raw emails.
 
-### 39.3. Data contracts mục tiêu
+### 39.3. Target data contracts
 
-| Event | Field được phép | Không được mặc định log | Retention purpose |
+| Event | Allowed fields | Prohibited by default | Retention purpose |
 |---|---|---|---|
-| ORDER_STATUS_CHANGED | orderRef opaque, status, eventTime | Email/address, payment secret | Business operation/audit theo scope |
-| PAYMENT_FAILED | safe errorCode, requestRef | Credentials, full payment request | Troubleshooting |
-| ORDER_ACCESS_DECISION | actorRef, action, orderRef, policy/outcome | Full order/customer profile | Security accountability |
-| HTTP_REQUEST_METRIC | service, route template, status class | Email, order ID, raw URL | Aggregate health |
-| SUPPORT_CASE_DIAGNOSTIC | caseRef, safe error type | Full ticket body/attachments | Short-term case triage |
-| RETENTION_DELETE_OUTCOME | jobRef, sink, outcome | Raw log payload | Lifecycle audit |
+| `ORDER_STATUS_CHANGED` | opaque `orderRef`, status, `eventTime` | Email/address, payment secrets | Scoped business ops/audits |
+| `PAYMENT_FAILED` | safe `errorCode`, `requestRef` | Credentials, full payment requests | Troubleshooting |
+| `ORDER_ACCESS_DECISION` | `actorRef`, action, `orderRef`, policy/outcome | Full order/customer profiles | Security accountability |
+| `HTTP_REQUEST_METRIC` | service, route template, status class | Email, order ID, raw URL | Aggregate health |
+| `SUPPORT_CASE_DIAGNOSTIC` | `caseRef`, safe error type | Full ticket bodies/attachments | Short-term case triage |
+| `RETENTION_DELETE_OUTCOME` | `jobRef`, sink, outcome | Raw log payloads | Lifecycle auditing |
 
-### 39.4. Luồng kiến trúc mục tiêu
+### 39.4. Target architecture flow
 
 ~~~mermaid
 flowchart TD
@@ -1939,7 +1939,7 @@ flowchart TD
     J --> L
 ~~~
 
-### 39.5. Minh họa sự kiện đã giảm dữ liệu
+### 39.5. Sample minimized event
 
 ~~~json
 {
@@ -1954,105 +1954,105 @@ flowchart TD
 }
 ~~~
 
-Các identifiers đều giả và vẫn cần scoped access. Không có raw customerEmail, address, Authorization hoặc full body.
+Identifiers are synthetic and still require scoped access. No raw `customerEmail`, address, `Authorization`, or full body appears.
 
-### 39.6. Xử lý retention thực tế
+### 39.6. Practical retention handling
 
-- Operational events giữ theo purpose-specific window được duyệt.
-- Security access events giữ approved minimum metadata.
-- Evidence incident được tách theo case và preserved theo authority.
-- Trace/metrics không gắn raw PII.
-- Expired operational logs bị chặn truy vấn và purge theo adapters.
-- Queue, DLQ, snapshots, exports được theo dõi.
-- Restore không phục vụ events đã quá hạn hoặc bị restrict.
+- Operational events kept for approved purpose-specific windows.
+- Security access events keep approved minimal metadata.
+- Incident evidence separated by case and preserved under authority.
+- Traces/metrics contain no raw PII.
+- Expired operational logs blocked from queries and purged via adapters.
+- Queues, DLQs, snapshots, and exports tracked.
+- Restores never serve expired or restricted events.
 
-### 39.7. Kiểm thử tình huống xấu
+### 39.7. Bad-case testing
 
 ~~~text
-T1: customer request tạo synthetic raw marker tại client boundary.
-T2: app emits minimal event; forbidden fields không có trong output.
-T3: safe heartbeat chứng minh collector hoạt động.
-T4: test sink nhận event với verified classification.
-T5: expiry job chạy theo fake clock và policy đã review.
-T6: expired event không còn trên authorized query endpoint.
-T7: replay late event không reset deadline.
-T8: isolated snapshot restore reconcile current policy.
-T9: valid security investigation vẫn tra được scoped allowed evidence.
+T1: customer request creates synthetic raw marker at client boundary.
+T2: app emits minimal event; forbidden fields absent from output.
+T3: safe heartbeat proves collector is running.
+T4: test sink receives event with verified classification.
+T5: expiry job runs under fake clock and reviewed policy.
+T6: expired event disappears from authorized query endpoint.
+T7: late event replay does not reset deadline.
+T8: isolated snapshot restore reconciles current policy.
+T9: valid security investigation still queries scoped allowed evidence.
 ~~~
 
-### 39.8. Kết luận case study
+### 39.8. Case study conclusion
 
-Thành công không chỉ là giảm bytes logs: hệ thống phải giữ được **observability hữu ích**, đồng thời chứng minh raw fields không đi vào pipeline không cần, access theo role/case và retention có thể enforce/xác minh ở từng copy.
+Success is not merely fewer log bytes: the system must retain **useful observability** while proving prohibited raw fields stay out of pipelines, access matches roles/cases, and retention is enforced and verified per copy.
 
-## 40. Các lỗi thiết kế thường gặp
+## 40. Common design mistakes
 
-| Sai lầm | Rủi ro | Sửa như thế nào |
+| Mistake | Risk | How to fix |
 |---|---|---|
-| ERROR giữ lâu, DEBUG giữ ngắn bất kể nội dung | Severity nhầm classification | Label theo field/purpose |
-| Mọi event chung retention 1 năm | Over-retention | Purpose-specific policy |
-| TTL ngắn làm raw password an toàn | Secret vẫn lộ | Không emit |
-| Gắn INTERNAL nếu không có label | Unknown field lộ | Safe review/default |
-| Tin label từ client | Bypass policy | Trusted catalog |
-| Chỉ mask trên dashboard | Raw vẫn trong store | Producer/collector minimization |
-| Redact sau vendor egress | Raw đã ra bên ngoài | Transform trước exporter |
-| One regex là đủ | False negatives | Schema + multi-format QA |
-| Log raw body để debug mọi lỗi | PII/secrets nhân bản | Structured safe codes |
-| Full URL trong access logs | Token ở query | Route template và query minimization |
-| Trace baggage chứa email | Egress qua nhiều hop | Context allowlist |
-| Metrics label customer_id | Cardinality và linkage | Safe dimensions |
-| Sampling 1% nghĩa an toàn | Vẫn có raw secret | Sanitize trước sampling |
-| Export quyền VIEW là đủ | Bulk leak | Separate export permission |
-| Hold toàn index vì một case | Retain sai phạm vi | Case-scoped evidence |
-| WORM toàn log vô hạn | Không xóa được | Approved immutability term |
-| Reindex làm mới deadline | Over-retention | Preserve event-time anchor |
-| Ingestion mới tạo retention mới cho event cũ | Replay hồi sinh | Late-arrival rule |
-| Xóa hot index là xóa mọi copy | Backup/DLQ còn | Full inventory |
-| Delete API 200 = physical erase | Sai evidence | Scope-specific verify |
-| Timezone lẫn lộn | Expiry sai | Explicit clock/anchor |
-| Policy YAML đúng là production đúng | Drift | Runtime checks |
-| Log producer mới thêm field auto-index | Raw leak | Schema allowlist and review |
-| Security admin đọc mọi raw logs | Insider misuse | Least privilege |
-| Delete worker cũng có quyền edit evidence | Tamper risk | Separation of duties |
-| Giữ raw event trong deletion audit | New copy | Minimal metadata |
-| Default quarantine vô hạn | Unknown over-retention | Owner + bounded review |
-| Backup restore phục vụ ngay | Expired log hồi sinh | Reconciliation gate |
-| Test không có collector mà vẫn PASS | False negative validation | Activation heartbeat |
-| Dùng production token làm test | Secret exposure | Synthetic markers |
-| Chỉ test path success | Exception leaks | Error/retry cases |
-| Retention giảm nhưng không migrate old data | Stale copies | Migration plan |
-| Số logs bị xóa cao là thành công | Có thể xóa evidence cần | Quality + policy metrics |
-| Chỉ monitor storage cost | Bỏ qua exposure/hold | Multi-dimensional metrics |
-| Dùng logs làm test dataset tùy ý | Secondary purpose | Separate approval |
-| Raw log download để chia sẻ trong ticket | New recipient/copy | Scoped safe report |
+| Keep ERROR long, DEBUG short regardless of content | Confuses severity with classification | Label by field/purpose |
+| Blanket 1-year retention for all events | Over-retention | Purpose-specific policies |
+| Short TTL makes raw passwords safe | Secrets still leak | Never emit |
+| Default `INTERNAL` if unlabeled | Unknown fields exposed | Safe review/default |
+| Trust client-sent labels | Policy bypass | Trusted catalog |
+| Mask only in dashboard UI | Raw stays in store | Producer/collector minimization |
+| Redact after vendor egress | Raw already left boundary | Transform pre-exporter |
+| One regex is enough | False negatives | Schemas + multi-format QA |
+| Log raw bodies for every error | PII/secrets replicated | Structured safe codes |
+| Full URLs in access logs | Tokens in queries | Route templates and query minimization |
+| Trace baggage holds email | Egress across hops | Context allowlists |
+| Metric label `customer_id` | Cardinality and linkage | Safe dimensions |
+| 1% sampling means safe | Raw secrets still captured | Sanitize before sampling |
+| `VIEW` permission covers export | Bulk leaks | Separate export permissions |
+| Hold entire index for one case | Out-of-scope over-retention | Case-scoped evidence |
+| Infinite WORM across all logs | Cannot execute deletions | Approved immutability terms |
+| Reindexing refreshes deadlines | Over-retention | Preserve `event_time` anchor |
+| Fresh ingest grants fresh retention to old events | Replay resurrection | Late-arrival rules |
+| Deleting hot index deletes all copies | Backups/DLQs remain | Full inventory |
+| Delete API 200 = physical erasure | False evidence | Scope-specific verification |
+| Mixed timezones | Wrong expiries | Explicit clocks/anchors |
+| Valid policy YAML = compliant prod | Drift | Runtime checks |
+| New producer field auto-indexed | Raw leak | Schema allowlists and reviews |
+| Security admin reads all raw logs | Insider misuse | Least privilege |
+| Delete worker can also edit evidence | Tamper risk | Separation of duties |
+| Deletion audit keeps raw deleted events | New copy created | Minimal metadata |
+| Infinite default quarantine | Unbounded `UNKNOWN` retention | Owners + bounded reviews |
+| Restored backups served immediately | Expired logs revive | Reconciliation gates |
+| Tests pass despite dead collector | False negative validation | Activation heartbeats |
+| Production tokens used in tests | Secret exposure | Synthetic markers |
+| Only happy-path tests | Exception leaks | Error/retry cases |
+| Retention shortened without migrating old data | Stale copies | Migration plans |
+| High deleted-log counts = success | May purge needed evidence | Quality + policy metrics |
+| Monitor storage cost only | Misses exposure/holds | Multi-dimensional metrics |
+| Arbitrarily reuse logs as test datasets | Secondary purpose | Separate approvals |
+| Download raw logs to share in tickets | New recipients/copies | Scoped safe reports |
 
-## 41. Bài tập thực hành: xây chính sách retention theo nhãn
+## 41. Practice exercise: building a label-based retention policy
 
-**Bối cảnh:** Một Order Platform ghi application logs, gateway access logs, traces, metrics, audit events và CSV exports. Một vendor APM xử lý telemetry, SIEM lưu index hot/cold và hạ tầng có snapshot backup.
+**Context:** An Order Platform writes application logs, gateway access logs, traces, metrics, audit events, and CSV exports. A vendor APM processes telemetry, a SIEM stores hot/cold indexes, and infrastructure takes snapshot backups.
 
-### 41.1. Nhiệm vụ
+### 41.1. Tasks
 
-1. Lập inventory các producer/collector/queue/sink/recipient và copies.
-2. Tạo taxonomy classification và phân biệt log level/event purpose/retention class.
-3. Chọn ít nhất 5 event schemas và field allowlists.
-4. Xác định secrets hoặc personal fields phải **không emit**.
-5. Xây retention decision matrix có owner, version, anchor và lifecycle.
-6. Chỉ ra vì sao không chọn retention theo ERROR/INFO/DEBUG đơn lẻ.
-7. Thiết kế trusted label assignment và fallback UNKNOWN.
-8. Vẽ flow producer → collector → router → stores → purge.
-9. Xác định retention của queue, retry, DLQ và local spool.
-10. Thiết kế legal hold case A mà không kéo dài toàn operational index.
-11. Xác định retention time basis cho late/replayed events.
-12. Thiết kế SQL/YAML registry và deletion ledger tối thiểu.
-13. Xác định permissions VIEW/EXPORT/DELETE/PRESERVE cho ba roles.
-14. Kiểm tra CDN/vendor/APM có nhận raw trước redaction không.
-15. Viết positive test sự kiện bảo mật được truy vấn hợp lệ.
-16. Viết negative test secret trong error log và email trong metric labels.
-17. Test expiry với fake clock, replay và snapshot restore.
-18. Xây metrics SLO/coverage và danh sách unverified sinks.
-19. Đề xuất incident response nếu raw bearer token đã vào SIEM.
-20. Giải thích sự khác biệt giữa logical removal và physical backup erasure.
+1. Inventory producers/collectors/queues/sinks/recipients and copies.
+2. Create a classification taxonomy distinguishing log level, event purpose, and retention class.
+3. Define at least 5 event schemas and field allowlists.
+4. Specify secrets or personal fields that must **never emit**.
+5. Build a retention decision matrix with owners, versions, anchors, and lifecycles.
+6. Explain why retention cannot follow `ERROR`/`INFO`/`DEBUG` alone.
+7. Design trusted label assignment and `UNKNOWN` fallbacks.
+8. Diagram producer -> collector -> router -> stores -> purge.
+9. Define retention for queues, retries, DLQs, and local spools.
+10. Design a case A legal hold without extending the whole operational index.
+11. Define retention time bases for late/replayed events.
+12. Design minimal SQL/YAML registries and deletion ledgers.
+13. Define `VIEW`/`EXPORT`/`DELETE`/`PRESERVE` permissions across three roles.
+14. Check whether CDNs/vendors/APMs receive raw data prior to redaction.
+15. Write a positive test verifying security events remain queryable as authorized.
+16. Write negative tests for secrets in error logs and emails in metric labels.
+17. Test expiry with fake clocks, replays, and snapshot restores.
+18. Build SLO/coverage metrics and list unverified sinks.
+19. Propose incident response if a raw bearer token enters the SIEM.
+20. Explain the difference between logical removal and physical backup erasure.
 
-### 41.2. Đáp án tham khảo
+### 41.2. Reference answer
 
 ~~~text
 Event: ORDER_ACCESS_DECISION
@@ -2070,76 +2070,76 @@ Tests: no raw in producer/collector, valid security query,
        expiry, late replay, wrong-role export, hold scope
 ~~~
 
-### 41.3. Tiêu chí nghiệm thu
+### 41.3. Acceptance criteria
 
-- Mọi event/sink có owner, classification và purpose.
-- Không log raw secrets chỉ vì retention ngắn.
-- Label provenance không do client tự quyết.
-- Có actual field minimization trước external export.
-- Có retention expiry/hold/backup handling riêng từng tier.
-- Có negative và positive tests với synthetic fixtures.
-- Có per-sink evidence và nêu unverified copies.
-- Giữ được tín hiệu monitoring/security được duyệt.
+- Every event/sink has an owner, classification, and purpose.
+- Raw secrets never logged just because retention is short.
+- Label provenance cannot be dictated by clients.
+- Actual field minimization precedes external exports.
+- Tiered retention expiry/holds/backups handled per tier.
+- Negative and positive tests use synthetic fixtures.
+- Per-sink evidence reports unverified copies explicitly.
+- Approved monitoring/security signals remain functional.
 
-## 42. Checklist triển khai
+## 42. Implementation checklist
 
-- [ ] Inventory producers, schema, collector, queues, indexes, archive, backup và exports đầy đủ.
-- [ ] Phân biệt log level, data sensitivity label, event purpose và retention class.
-- [ ] Label registry có owner, version, provenance và review.
-- [ ] Client-controlled labels không override trusted classification.
-- [ ] Field allowlist được áp trước serialization/export khi có thể.
-- [ ] Forbidden raw credentials/tokens/passwords không được emit.
-- [ ] Debug logging không tự bật raw request/response body.
-- [ ] HTTP headers/URLs/cookies được tối thiểu hóa trước logs.
-- [ ] Error/rejectedValue và exception paths được test.
-- [ ] Trace spans/baggage/events không ghi raw PII không cần.
-- [ ] Metric labels và exemplars không lộ IDs/PII rộng quyền.
-- [ ] Sampling không được dùng làm thay thế sanitization.
-- [ ] Unknown/new field không tự PUBLIC/INTERNAL.
-- [ ] Mixed-label events được transform hoặc route hạn chế đúng.
-- [ ] Collector/queue không lưu raw trước transform ngoài policy.
-- [ ] Third-party exporter và region có approval phù hợp.
-- [ ] Retention policy kết hợp purpose, classification, event type và context.
-- [ ] Thời hạn có owner/approval, không dùng số minh họa làm luật.
-- [ ] Event time/ingestion time/replay anchors được định nghĩa rõ.
-- [ ] Late arrivals không tự reset retention.
-- [ ] Hot/warm/cold/archive có lifecycle và IAM riêng.
-- [ ] Indexed partitions không trộn holds/expiry bất khả quản.
-- [ ] Operational logs và evidence preservation được tách khi cần.
-- [ ] Legal holds có authority, case scope, review và release.
-- [ ] Hold không tự cấp READ_ALL hoặc EXPORT_ALL.
-- [ ] Delete/purge permissions được tách khỏi query/alert permissions.
-- [ ] Per-sink deletion outcomes phân biệt ACK/VERIFIED/UNKNOWN.
-- [ ] Retry/timeout và partial job state có owner/escalation.
-- [ ] Queue/DLQ/local spool có retention và access phù hợp.
-- [ ] Backup/immutable snapshots có retention/restore reconciliation.
-- [ ] Không tuyên bố physical erasure nếu chỉ có logical index delete.
-- [ ] Deletion ledger không chứa raw log payload.
-- [ ] Config drift và schema changes có CI/runtime gates.
-- [ ] Historical events được đánh giá khi classification tăng.
-- [ ] Positive tests bảo đảm audit/monitoring vẫn hữu ích.
-- [ ] Negative tests có synthetic markers và collector activation.
-- [ ] Test expiry/late replay/hold/reindex/restore bằng clock và fixtures điều khiển.
-- [ ] IAM/tenant/case-specific queries và export restrictions được test.
-- [ ] Monitoring báo expiry lag, unknown fields, over-retention và unverified sinks.
-- [ ] Incident runbook cho raw PII/secret leak trong telemetry.
-- [ ] Metrics/evidence nêu coverage denominator và giới hạn kết luận.
+- [ ] Inventoried all producers, schemas, collectors, queues, indexes, archives, backups, and exports.
+- [ ] Separated log level, data sensitivity label, event purpose, and retention class.
+- [ ] Label registry has owner, version, provenance, and reviews.
+- [ ] Client-controlled labels cannot override trusted classifications.
+- [ ] Field allowlists applied before serialization/export wherever possible.
+- [ ] Prohibited raw credentials/tokens/passwords never emitted.
+- [ ] Debug logging cannot auto-enable raw request/response bodies.
+- [ ] HTTP headers/URLs/cookies minimized before logs.
+- [ ] Errors/`rejectedValue` and exception paths tested.
+- [ ] Trace spans/baggage/events exclude unneeded raw PII.
+- [ ] Metric labels and exemplars avoid exposing broad IDs/PII.
+- [ ] Sampling never substitutes for sanitization.
+- [ ] Unknown/new fields never auto-default to `PUBLIC`/`INTERNAL`.
+- [ ] Mixed-label events transformed or routed with strict limits.
+- [ ] Collectors/queues never buffer raw pre-transform data out of policy.
+- [ ] Third-party exporters and regions have proper approvals.
+- [ ] Retention policies combine purpose, classification, event type, and context.
+- [ ] Durations have owners/approvals; illustrative numbers never hardcoded as law.
+- [ ] Event time, ingestion time, and replay anchors defined explicitly.
+- [ ] Late arrivals never reset retention.
+- [ ] Hot/warm/cold/archive tiers have distinct lifecycles and IAM.
+- [ ] Indexed partitions never mix unmanageable holds/expiries.
+- [ ] Operational logs and evidence preservation separated where needed.
+- [ ] Legal holds carry authority, case scope, reviews, and releases.
+- [ ] Holds never grant `READ_ALL` or `EXPORT_ALL`.
+- [ ] Delete/purge permissions separated from query/alert permissions.
+- [ ] Per-sink deletion outcomes separate `ACK`/`VERIFIED`/`UNKNOWN`.
+- [ ] Retries/timeouts and partial job states have owners/escalations.
+- [ ] Queues/DLQs/local spools have appropriate retention and access.
+- [ ] Backups/immutable snapshots have retention and restore reconciliation.
+- [ ] Never claim physical erasure from logical index deletion alone.
+- [ ] Deletion ledgers contain zero raw log payloads.
+- [ ] Config drift and schema changes gated in CI/runtime.
+- [ ] Historical events evaluated when classifications escalate.
+- [ ] Positive tests verify audits/monitoring remain useful.
+- [ ] Negative tests include synthetic markers and collector activation.
+- [ ] Expiry/late replay/holds/reindexing/restores tested with controlled clocks and fixtures.
+- [ ] IAM/tenant/case-scoped queries and export restrictions tested.
+- [ ] Monitoring alerts on expiry lag, unknown fields, over-retention, and unverified sinks.
+- [ ] Incident runbook covers raw PII/secret leaks in telemetry.
+- [ ] Metrics/evidence state coverage denominators and conclusion limits.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Retention log theo label** là việc quản trị thời hạn và hành vi lưu giữ **dựa trên phân loại nội dung, mục đích, loại sự kiện và nghĩa vụ**, không phải một bảng ánh xạ đơn giản giữa DEBUG/INFO/ERROR và số ngày.
+**Label-based log retention** governs retention durations and storage behavior **based on content classification, purpose, event type, and obligations**—never a naive map from `DEBUG`/`INFO`/`ERROR` to day counts.
 
-Những nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **Không ghi dữ liệu thừa từ đầu.** Một log chứa raw secret dù chỉ tồn tại vài giây vẫn là rủi ro; omit/redact tại producer hoặc trusted collector trước khi vượt boundary.
-2. **Nhãn phải đáng tin và có provenance.** Field/event labels, schema và policy được review, không tin client-controlled retentionClass.
-3. **Retain theo purpose và nghĩa vụ cụ thể.** Security audit có thể cần minimal evidence, còn diagnostic nên hẹp/ít lâu hơn; không phải retention dài tự động tốt hơn.
-4. **Quản lý multi-label conflicts hợp lý.** Trường cấm phải bị loại, evidence cần bảo toàn được tách riêng; không cứ chọn max/min TTL theo công thức.
-5. **Dòng dữ liệu đi qua nhiều nơi.** App files, collector, queue, SIEM, APM, metric store, archive, exports, snapshots và backup đều là bản sao có lifecycle.
-6. **Retention time phải rõ.** Event time, ingestion time, late replay và reindex có thể làm tăng thời gian giữ ngoài dự kiến nếu không kiểm soát.
-7. **Hold và quyền đọc là hai việc khác nhau.** Preserve có case scope không trao READ_RAW toàn cục, và release hold cần reevaluate.
-8. **Deletion có mức đảm bảo khác nhau.** Logical inaccessibility, index deletion và physical media erasure không đồng nghĩa; hãy kiểm chứng từng sink và nói rõ backup/offline gaps.
-9. **Kiểm thử đồng thời bảo mật và chức năng.** Không lộ PII nhưng vẫn giữ được alerts/audit cần thiết cho workflow được phê duyệt.
-10. **Bằng chứng có phạm vi.** Mỗi PASS cần gắn policy version, event labels, actor, sink, time anchor, field contract, execution outcome và nơi chưa được kiểm chứng.
+1. **Avoid writing excess data upfront.** A log holding a raw secret for even a few seconds is a risk; omit/redact at producers or trusted collectors before crossing boundaries.
+2. **Labels must be trustworthy with provenance.** Review field/event labels, schemas, and policies; never trust client-controlled `retentionClass`.
+3. **Retain by specific purpose and obligation.** Security audits may need minimal evidence, while diagnostics stay narrower/shorter; longer retention is not automatically better.
+4. **Resolve multi-label conflicts sensibly.** Prohibited fields must be stripped and preserved evidence isolated; never mechanically pick max/min TTLs.
+5. **Data flows across many places.** App files, collectors, queues, SIEMs, APMs, metric stores, archives, exports, snapshots, and backups are all copies with lifecycles.
+6. **Define retention time clearly.** Event time, ingestion time, late replays, and reindexing can extend retention unexpectedly unless controlled.
+7. **Holds and read rights are separate.** Scoped case preservation never grants global `READ_RAW`, and releasing a hold triggers re-evaluation.
+8. **Deletion carries distinct assurance levels.** Logical inaccessibility, index deletion, and physical media erasure are not identical; verify per sink and disclose backup/offline gaps.
+9. **Test security and functionality together.** Prevent PII leaks while keeping required alerts/audits working for approved workflows.
+10. **Scope your evidence.** Every PASS binds policy version, event labels, actors, sinks, time anchors, field contracts, execution outcomes, and unverified locations.
 
-**Ghi nhớ:** Câu hỏi đúng không phải **“lưu DEBUG bao nhiêu ngày và ERROR bao nhiêu ngày?”**, mà là **“sự kiện này cần cho mục đích nào, chứa trường nhạy cảm gì, có thể giảm dữ liệu ra sao, phải đi qua những kho nào, ai được phép xem, khi nào hết căn cứ giữ và làm thế nào xác minh mọi bản sao thuộc phạm vi đã được xử lý?”**. Một chính sách retention có giá trị khi được thể hiện trong **event schema, trusted labels, pipeline, IAM, lifecycle jobs, restore controls, tests và evidence**, không chỉ trong dashboard.
+**Takeaway:** The right question is not **“how many days for DEBUG vs. ERROR?”**, but **“which purpose does this event serve, which sensitive fields does it contain, how can data be minimized, which stores must it pass through, who may view it, when does retention basis end, and how do we verify every in-scope copy was handled?”**. A retention policy has value only when realized in **event schemas, trusted labels, pipelines, IAM, lifecycle jobs, restore controls, tests, and evidence**—not on a dashboard alone.

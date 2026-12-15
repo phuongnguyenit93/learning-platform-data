@@ -1,26 +1,26 @@
-# Nonce length trong HMAC Request Authentication
+# Nonce Length in HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **nonce** (*number used once*) trong request được ký HMAC và phân biệt **độ dài của bytes**, **số bit ngẫu nhiên thực tế**, **độ dài chuỗi sau encoding** và **tính duy nhất trong phạm vi sử dụng**.
-- Lựa chọn một profile rõ ràng: **16 byte ngẫu nhiên sinh bằng CSPRNG = 128 bit**, mã hóa **Base64URL không padding = 22 ký tự ASCII**; không nhầm 22 ký tự với 22 byte ngẫu nhiên.
-- Ước lượng xác suất **collision** theo *birthday bound*, hiểu giới hạn của nonce quá ngắn ở hệ thống lưu lượng lớn và những điều xác suất này **không** chứng minh.
-- Viết client Java dùng `SecureRandom.nextBytes`, format validator yêu cầu đúng 16 byte sau decode, re-encode để loại Base64URL **không canonical**.
-- Ràng buộc **chính nonce text** vào canonical HTTP request và xác minh HMAC-SHA256 với key đúng client/môi trường.
-- Thiết kế kho nonce chia sẻ giữa các verifier, thao tác **atomic insert-if-absent**, phạm vi khóa chống replay và TTL đủ che phủ cửa sổ timestamp.
-- Phân biệt replay protection, retry/idempotency nghiệp vụ, key rotation và **authorization**; kiểm thử duplicate nonce cả tuần tự lẫn cạnh tranh nhiều replica.
+- Explain a **nonce** (*number used once*) in HMAC-signed requests and distinguish **byte length**, **actual random bits**, **encoded string length**, and **uniqueness within usage scope**.
+- Select an explicit profile: **16 random bytes from a CSPRNG = 128 bits**, encoded as **unpadded Base64URL = 22 ASCII characters**; without confusing 22 characters with 22 random bytes.
+- Estimate **collision** probability using the *birthday bound*, understand the limits of short nonces in high-throughput systems, and recognize what those probabilities do **not** prove.
+- Write a Java client using `SecureRandom.nextBytes`, plus a format validator requiring exactly 16 decoded bytes and re-encoding to reject **noncanonical** Base64URL.
+- Bind the **exact nonce string** into the canonical HTTP request and verify HMAC-SHA256 against the right client/environment key.
+- Design a shared nonce store across verifiers, **atomic insert-if-absent** operations, anti-replay key scoping, and TTLs covering the entire timestamp window.
+- Distinguish replay protection, retries/business idempotency, key rotation, and **authorization**; test duplicate nonces sequentially and concurrently across replicas.
 
-**Ngữ cảnh:** Bài thuộc chương **Nonce** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** gồm method, URI, header hoặc body theo hợp đồng ký, đồng thời xác minh HMAC, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Chủ đề trung tâm của bài là **Nonce length**: chọn, phát hành, mã hóa và kiểm tra **kích thước nonce** như một phần của giao thức HTTP bảo mật.
+**Context:** This lesson belongs to the **Nonce** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module covers designing HTTP request authentication with a **shared secret** and a **canonical request** spanning method, URI, headers, or body per signing contract, alongside verifying HMACs, anti-replay via timestamps/nonces, key rotation, proxy/gateway testing, and separating authentication from authorization. The central focus of this lesson is **Nonce length**: choosing, issuing, encoding, and validating **nonce size** as part of a secure HTTP protocol.
 
-> Các header `X-*` và tên profile `hmac-nonce-v1` là **hợp đồng tự định nghĩa để thực hành**. Không có một độ dài nonce duy nhất bắt buộc cho mọi cơ chế HMAC; độ dài phải được đánh giá dựa trên threat model, số request, thời gian sống và thiết kế nonce store.
+> The `X-*` headers and profile name `hmac-nonce-v1` are a **custom contract for hands-on practice**. No single nonce length is mandatory across all HMAC schemes; length must be evaluated against the threat model, request volume, lifetime, and nonce store design.
 
-## 1. Nonce là gì và độ dài liên quan tới bảo mật như thế nào?
+## 1. What is a Nonce and How Does Length Relate to Security?
 
-Nonce là giá trị mà client gắn vào **mỗi lần ký request mới** để server có thể phát hiện việc dùng lại. Trong mô hình HMAC server-to-server, client sinh nonce, **đưa nó vào thông điệp HMAC**, rồi gửi cho verifier cùng chữ ký.
+A nonce is a value a client attaches to **each new request signing** so the server can detect reuse. In a server-to-server HMAC model, the client generates a nonce, **includes it in the HMAC input message**, and sends it with the signature to the verifier.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -35,116 +35,116 @@ X-Signature: <43-char-hmac-tag>
 {"orderId":"O-42","amount":120000}
 ```
 
-Các chuỗi `<...>` là **placeholder**, cần thay bằng giá trị thực. Nonce **không phải secret**: nó xuất hiện trên wire, có thể được log ở mức metadata có kiểm soát và có thể bị người quan sát biết. Bảo vệ quan trọng nằm ở việc nonce **được ký** và verifier **ghi nhớ nonce đã dùng**.
+Strings in `<...>` are **placeholders** to be replaced with actual values. A nonce **is not a secret**: it travels on the wire, may appear in controlled metadata logs, and can be read by observers. Essential protection comes from the nonce being **signed** and the verifier **recording used nonces**.
 
-### Ba thuộc tính cần tách biệt
+### Three properties to separate
 
-| Thuộc tính | Câu hỏi | Ý nghĩa |
+| Property | Question | Meaning |
 |---|---|---|
-| **Unpredictability** | Người ngoài có dự đoán được nonce tiếp theo không? | Liên quan chất lượng CSPRNG, **không chỉ** số ký tự |
-| **Collision resistance ở mức xác suất** | Hai request mới vô tình sinh cùng nonce không? | Phụ thuộc số bit entropy và số lần sinh trong cùng scope/window |
-| **Replay detection** | Server có nhớ nonce đã được chấp nhận không? | Phụ thuộc **shared atomic nonce store + TTL**, không được giải quyết chỉ bằng nonce dài |
+| **Unpredictability** | Can outsiders predict the next nonce? | Tied to CSPRNG quality, **not just** character count |
+| **Probabilistic collision resistance** | Will two new requests accidentally generate the same nonce? | Depends on entropy bits and number of generations in the same scope/window |
+| **Replay detection** | Does the server remember accepted nonces? | Depends on a **shared atomic nonce store + TTL**, not solved merely by longer nonces |
 
-Nếu một client luôn gửi `nonce="AAAAAAAAAAAAAAAAAAAAAA"` thì header **đúng 22 ký tự** và có thể decode thành 16 byte `0x00`, nhưng giá trị ấy **không hề ngẫu nhiên**. Format đúng **không chứng minh entropy**. Khi client dùng lại nonce, server phải reject request thứ hai theo replay policy, ngay cả khi cả hai đều được ký bằng secret hợp lệ.
+If a client repeatedly sends `nonce="AAAAAAAAAAAAAAAAAAAAAA"`, the header has **exactly 22 characters** and decodes to 16 bytes of `0x00`, yet the value is **not random at all**. Valid format **does not prove entropy**. When a client reuses a nonce, the server must reject the second request under replay policy, even if both are signed with a valid secret.
 
-### Nonce khác timestamp
+### Nonces differ from timestamps
 
-- **Timestamp** giới hạn thời gian request được xem xét.
-- **Nonce** phân biệt các lần request trong cửa sổ ấy.
-- **Signature HMAC** bảo vệ nội dung nonce và timestamp, tránh attacker đổi một trong hai mà vẫn dùng tag cũ.
-- **Nonce store** khiến cùng nonce không được chấp nhận lần hai trong scope đã định nghĩa.
+- **Timestamp** bounds the time window during which a request is considered.
+- **Nonce** distinguishes individual request attempts inside that window.
+- **HMAC signature** protects both nonce and timestamp so attackers cannot swap either while retaining the old tag.
+- **Nonce store** ensures the same nonce is never accepted twice within the defined scope.
 
-Một timestamp giống nhau có thể xuất hiện ở hàng nghìn request cùng một giây; đó là bình thường. Các request này vẫn cần **nonce riêng**, không được lấy timestamp làm nonce.
+Thousands of legitimate requests per second can share the same timestamp; that is normal. Each of those requests still needs its **own nonce**—never use the timestamp as the nonce.
 
-## 2. Nonce length: 16 byte, 128 bit hay 22 ký tự?
+## 2. Nonce Length: 16 Bytes, 128 Bits, or 22 Characters?
 
-Độ dài nên được đặc tả trước tiên bằng **số byte ngẫu nhiên gốc**, vì đây là dữ liệu quyết định không gian giá trị và xác suất collision. Phần text chỉ là cách vận chuyển.
+Length should be specified first in **raw random bytes**, since those bytes determine the value space and collision probability. Text is merely the transport representation.
 
 Profile `hmac-nonce-v1`:
 
 ```text
-nonceBytes    = 16 byte từ CSPRNG
-nonceEntropy  ≈ 128 bit nếu mỗi byte uniform và độc lập
+nonceBytes    = 16 bytes from CSPRNG
+nonceEntropy  ≈ 128 bits if bytes are uniform and independent
 nonceText     = Base64URL_NoPadding(nonceBytes)
-nonceTextLen  = 22 ký tự ASCII
+nonceTextLen  = 22 ASCII characters
 nonceHeader   = X-Nonce: <nonceText>
 ```
 
-Vì sao 22 ký tự?
+Why 22 characters?
 
-- 16 byte = **128 bit**.
-- Base64 mã hóa mỗi nhóm 3 byte thành 4 ký tự; 16 byte gồm 5 nhóm đủ 3 byte và dư 1 byte.
-- 5 nhóm đủ → 20 ký tự; 1 byte dư → 2 ký tự có dữ liệu.
-- Dạng Base64URL **không padding** có **20 + 2 = 22 ký tự**.
-- Base64URL **có padding** sẽ dài **24 ký tự**, kết thúc bằng `==`; profile này **không chấp nhận** padding.
+- 16 bytes = **128 bits**.
+- Base64 encodes every 3-byte group into 4 characters; 16 bytes equals 5 full 3-byte groups plus 1 remainder byte.
+- 5 full groups → 20 characters; 1 remainder byte → 2 data characters.
+- Unpadded Base64URL has **20 + 2 = 22 characters**.
+- **Padded** Base64URL would be **24 characters**, ending in `==`; this profile **rejects** padding.
 
 ```text
-16 raw bytes  --->  22 Base64URL chars (không padding)
-             --->  24 Base64URL chars (có "==")
-             --->  32 lowercase hex chars nếu chọn hex
+16 raw bytes  --->  22 Base64URL chars (no padding)
+             --->  24 Base64URL chars (with "==")
+             --->  32 lowercase hex chars if hex is chosen
 ```
 
-**22 ký tự Base64URL không có 132 bit entropy.** 22 ký tự có 132 vị trí bit mã hóa, nhưng do chỉ có 128 bit dữ liệu gốc, **4 pad bits ở ký tự cuối phải bằng 0**. Đây là lý do cần re-encode khi xác minh format.
+**22 Base64URL characters do not carry 132 bits of entropy.** Twenty-two characters span 132 encoded bit positions, yet with only 128 source data bits, the **4 pad bits in the final character must be 0**. That is why re-encoding is needed when validating format.
 
-### Bảng quy đổi những độ dài hay được nhắc tới
+### Conversion table for commonly cited lengths
 
-| Raw nonce bytes | Không gian danh nghĩa | Base64URL không padding | Hex lowercase |
+| Raw Nonce Bytes | Nominal Space | Unpadded Base64URL | Lowercase Hex |
 |---:|---:|---:|---:|
-| 8 byte | 64 bit | 11 ký tự | 16 ký tự |
-| 12 byte | 96 bit | 16 ký tự | 24 ký tự |
-| **16 byte** | **128 bit** | **22 ký tự** | **32 ký tự** |
-| 24 byte | 192 bit | 32 ký tự | 48 ký tự |
-| 32 byte | 256 bit | 43 ký tự | 64 ký tự |
+| 8 bytes | 64 bits | 11 characters | 16 characters |
+| 12 bytes | 96 bits | 16 characters | 24 characters |
+| **16 bytes** | **128 bits** | **22 characters** | **32 characters** |
+| 24 bytes | 192 bits | 32 characters | 48 characters |
+| 32 bytes | 256 bits | 43 characters | 64 characters |
 
-Đây là bảng **kích thước biểu diễn**, không khẳng định mỗi byte trong nonce có entropy tốt. Nếu client dùng một bộ sinh dự đoán được, **16 byte output không đồng nghĩa 128 bit entropy**. Ngược lại, một UUID phiên bản 4 có layout 16 byte nhưng chỉ **122 bit ngẫu nhiên** vì các bit version/variant cố định; không thể tuyên bố UUIDv4 là “128 bit ngẫu nhiên” chỉ vì nó chiếm 16 byte.
+This is a **representation size** table; it does not assert every byte in a nonce has good entropy. If a client uses a predictable generator, **16 output bytes do not equal 128 bits of entropy**. Conversely, a UUID version 4 has a 16-byte layout yet only **122 random bits** due to fixed version/variant bits; one cannot claim UUIDv4 provides "128 random bits" just because it occupies 16 bytes.
 
-### So với độ dài HMAC signature
+### Compared with HMAC signature length
 
-Một lỗi cấu hình dễ gặp:
+A common configuration mistake:
 
 ```text
 X-Nonce:     22 Base64URL chars  -> 16 random bytes
 X-Signature: 43 Base64URL chars  -> 32 HMAC-SHA256 tag bytes
 ```
 
-**Nonce và HMAC tag không phải cùng một loại dữ liệu.** Nonce được **client tự sinh** cho request mới, còn HMAC tag được **tính từ secret và canonical request bytes**. Đừng tái sử dụng `X-Signature` làm nonce, cắt chữ ký thành 16 byte hoặc lấy 22 ký tự đầu của HMAC tag làm “đủ ngẫu nhiên”.
+**Nonces and HMAC tags are not the same kind of data.** A nonce is **generated by the client** for a fresh request, whereas an HMAC tag is **computed from the secret and canonical request bytes**. Never reuse `X-Signature` as a nonce, truncate a signature to 16 bytes, or take the first 22 characters of an HMAC tag assuming it is "random enough".
 
-## 3. Độ dài bao nhiêu là đủ? Birthday bound và lưu lượng request
+## 3. How Long Is Enough? Birthday Bound and Request Volume
 
-Nếu nonce thực sự được sinh **độc lập, uniform** trên không gian `2^b` giá trị (với `b` bit ngẫu nhiên), xác suất có **ít nhất một collision** sau `n` lần sinh có thể xấp xỉ:
+If nonces are generated **independently and uniformly** over a space of `2^b` values (with `b` random bits), the probability of **at least one collision** after `n` generations is approximately:
 
 \[
 P(\text{collision}) \approx 1-\exp\!\left(-\frac{n(n-1)}{2\cdot 2^b}\right)
 \]
 
-Khi xác suất rất nhỏ:
+When the probability is very small:
 
 \[
 P(\text{collision}) \approx \frac{n(n-1)}{2^{b+1}}
 \]
 
-Đây là **birthday bound**. Xác suất collision phụ thuộc vào **số nonce được sinh trong cùng không gian và khoảng lưu**; vì vậy n trong bảng là lượng nonce do các request có cùng scope sinh ra trong khoảng ta cần tránh trùng.
+This is the **birthday bound**. Collision probability depends on the **number of nonces generated in the same space and retention interval**; hence `n` in the table represents the volume of nonces produced by requests sharing a scope while collisions must be avoided.
 
-| Số request sinh nonce trong cùng scope | 64 bit | 96 bit | **128 bit** |
+| Requests Generating Nonces in Same Scope | 64 bits | 96 bits | **128 bits** |
 |---:|---:|---:|---:|
-| 1 triệu (`10^6`) | Khoảng `2,7 × 10^-8` | Khoảng `6,3 × 10^-18` | **Khoảng `1,5 × 10^-27`** |
-| 1 tỷ (`10^9`) | Khoảng **2,7%** | Khoảng `6,3 × 10^-12` | **Khoảng `1,5 × 10^-21`** |
+| 1 million (`10^6`) | Around `2.7 × 10^-8` | Around `6.3 × 10^-18` | **Around `1.5 × 10^-27`** |
+| 1 billion (`10^9`) | Around **2.7%** | Around `6.3 × 10^-12` | **Around `1.5 × 10^-21`** |
 
-Bảng giả định CSPRNG sinh giá trị độc lập/uniform; đây là **ước lượng toán học**, không phải số liệu đo trong hệ thống cụ thể. Với `10^9` giá trị 64 bit, dùng công thức `1-exp(-x)` cho khoảng 2,7%; không dùng gần đúng xác suất nhỏ một cách máy móc khi xác suất lớn.
+The table assumes a CSPRNG producing independent/uniform outputs; these are **mathematical estimates**, not measurements from a specific deployment. For `10^9` 64-bit values, the `1-exp(-x)` formula yields roughly 2.7%; never blindly use the small-probability approximation when probabilities grow large.
 
-### Diễn giải đúng về nguy cơ collision
+### Interpreting collision risk properly
 
-- Một collision ngẫu nhiên **không làm lộ shared secret HMAC**.
-- Nếu server dùng nonce store đúng, request thứ hai có nonce đã tồn tại sẽ bị **reject như replay**, gây lỗi availability đối với client hợp lệ.
-- Nếu nonce store **không được dùng**, 128 bit nonce vẫn **không chặn** người khác phát lại nguyên request; timestamp và signature không thay đổi.
-- Nếu một client liên tục dùng một nonce dự đoán được nhưng **không trùng trong TTL**, replay store vẫn có thể ngăn replay; tuy nhiên **CSPRNG** là lựa chọn đơn giản, ít rủi ro vận hành và giảm khả năng trùng/dự đoán.
-- Khi có nhiều client, nonce store có thể scope theo client/principal, khiến collision giữa hai client độc lập không phải duplicate trong cùng scope. Nhưng thiết kế scope không được tạo khe hở cho replay xuyên key rotation hoặc qua audience khác.
+- An accidental collision **does not leak the HMAC shared secret**.
+- With a proper nonce store, the second request carrying an existing nonce is **rejected as a replay**, causing an availability failure for a legitimate client.
+- Without a nonce store, a 128-bit nonce still **does not stop** anyone from replaying the exact same request; timestamp and signature remain unchanged.
+- If a client uses predictable nonces that **do not repeat within the TTL**, a replay store can still block replays; however, a **CSPRNG** is simpler, operationally safer, and reduces collisions and predictability.
+- With multiple clients, scoping the nonce store by client/principal ensures collisions between two independent clients do not conflict in the same scope. Still, scope design must not leave gaps across key rotation or audiences.
 
-Với đa số API server-to-server, **16 byte CSPRNG (128 bit)** là profile thực dụng có dư địa lớn. Một endpoint đặc biệt có lưu lượng/đời sống nonce khác cần tính `n` theo threat model, đo hiệu năng lưu trữ và chọn size như một quyết định **có phiên bản**; không tăng độ dài vô hạn để thay cho nonce store hay rate limiting.
+For most server-to-server APIs, **16 CSPRNG bytes (128 bits)** is a practical profile with ample headroom. Special endpoints with different traffic/nonce lifetimes should calculate `n` from their threat model, measure storage performance, and pick size as a **versioned** decision; never inflate nonce length indefinitely as a substitute for a nonce store or rate limiting.
 
-## 4. Sinh nonce đúng cách: CSPRNG thay vì “chuỗi đủ dài”
+## 4. Generating Nonces Properly: CSPRNG Instead of "Long Enough Strings"
 
-Trong Java, dùng `java.security.SecureRandom` và `nextBytes`:
+In Java, use `java.security.SecureRandom` and `nextBytes`:
 
 ```java
 import java.security.SecureRandom;
@@ -154,11 +154,11 @@ public final class NonceGenerator {
     private static final SecureRandom CSPRNG = new SecureRandom();
 
     public static String newNonce() {
-        byte[] raw = new byte[16];                // 128 bit output.
+        byte[] raw = new byte[16];                // 128-bit output.
         CSPRNG.nextBytes(raw);                   // CSPRNG.
         return Base64.getUrlEncoder()
                 .withoutPadding()
-                .encodeToString(raw);            // Đúng 22 ký tự.
+                .encodeToString(raw);            // Exactly 22 chars.
     }
 
     public static void main(String[] args) {
@@ -167,53 +167,53 @@ public final class NonceGenerator {
             throw new AssertionError("Wrong nonce length");
         }
         System.out.println("Nonce length: " + nonce.length());
-        // Không in nonce của request production vào log tùy tiện.
+        // Never arbitrarily print production request nonces into logs.
     }
 }
 ```
 
-Các tiêu chí:
+Criteria:
 
-1. Cấp phát **16 byte** và điền bằng CSPRNG. `SecureRandom` nên được khởi tạo qua cấu hình/provider phù hợp với runtime và môi trường vận hành; không tự đặt seed cố định khi tạo nonce production.
-2. Dùng `Base64.getUrlEncoder().withoutPadding()` để có **một** wire representation.
-3. Sinh nonce **riêng cho từng request mới**, ngay trước bước canonicalize/ký.
-4. Không lấy thời gian `System.currentTimeMillis()`, counter từng tiến trình hay `Random` làm nguồn ngẫu nhiên thay thế `SecureRandom`.
-5. Không ghép `clientId`, timestamp, tên máy hoặc ID của thread rồi tuyên bố có 128 bit entropy chỉ vì chuỗi có 22 ký tự.
-6. Không phụ thuộc vào khả năng các replica/client của nhiều đối tác dùng chung state CSPRNG. Mỗi bên sinh nonce từ CSPRNG của mình; phía server **không thể nhìn format mà biết** client thực sự dùng RNG an toàn.
+1. Allocate **16 bytes** and fill with a CSPRNG. `SecureRandom` should be initialized per runtime/environment configuration; never set a fixed seed for production nonces.
+2. Use `Base64.getUrlEncoder().withoutPadding()` for **one** wire representation.
+3. Generate a **separate nonce per new request**, right before canonicalization/signing.
+4. Never use `System.currentTimeMillis()`, per-process counters, or `Random` as a replacement for `SecureRandom`.
+5. Never concatenate `clientId`, timestamp, hostname, or thread ID and claim 128 bits of entropy merely because the string happens to be 22 characters long.
+6. Do not rely on partner replicas/clients sharing CSPRNG state. Each side generates nonces from its own CSPRNG; the server **cannot tell from format alone** whether the client actually used a secure RNG.
 
-### Những anti-pattern thường gặp
+### Common anti-patterns
 
 ```java
-// SAI/không phù hợp với nonce ngẫu nhiên 128 bit.
+// WRONG/unsuitable for 128-bit random nonces.
 String fromTime = Long.toString(System.currentTimeMillis());
 String fromCounter = Long.toString(sequence++);
 String fromPseudoRandom = Long.toString(new java.util.Random().nextLong());
 
-// UUIDv4 có thể dùng trong protocol KHÁC nhưng format/entropy khác:
-// UUID.randomUUID().toString() là 36 ký tự có dấu '-', không phải
-// Base64URL không padding của 16 byte CSPRNG tùy ý như profile ở đây.
+// UUIDv4 may work in a DIFFERENT protocol, yet format/entropy differ:
+// UUID.randomUUID().toString() is 36 chars with '-', not
+// unpadded Base64URL of 16 arbitrary CSPRNG bytes as in this profile.
 ```
 
-Không phải mọi nonce đều **bắt buộc bí mật hoặc ngẫu nhiên** ở mọi giao thức mật mã. Một số giao thức dùng counter độc nhất theo thiết kế. Nhưng với HTTP HMAC dùng nhiều client và nhiều node, **16 byte CSPRNG + shared nonce store** thường đơn giản hơn việc duy trì counter toàn cục và quản lý reset/restart. Nếu chọn counter, phải có giao thức quản lý uniqueness, scope và crash recovery riêng.
+Not every cryptographic protocol requires nonces to be **secret or random**. Some protocols use unique counters by design. Yet for HTTP HMAC across many clients and nodes, **16 CSPRNG bytes + a shared nonce store** is far simpler than maintaining global counters and managing resets/restarts. Choosing a counter requires dedicated protocols for uniqueness, scoping, and crash recovery.
 
-## 5. Hợp đồng wire format cho nonce 16 byte
+## 5. Wire Format Contract for 16-Byte Nonces
 
-Để client và verifier không khác nhau khi parse, ta đặc tả `hmac-nonce-v1`:
+To keep clients and verifiers aligned when parsing, define `hmac-nonce-v1`:
 
-| Quy tắc | Yêu cầu |
+| Rule | Requirement |
 |---|---|
-| Header | `X-Nonce`, **đúng một** occurrence trong HTTP request |
-| Giá trị | **22 ký tự** thuộc alphabet `A-Z a-z 0-9 - _` |
-| Encoding | **Base64URL không padding** |
-| Dữ liệu sau decode | **Chính xác 16 byte** |
-| Canonical encoding | Decode rồi encode lại phải **trùng đúng text ban đầu** |
-| Case | **Phân biệt hoa/thường** trong value; không lowercase |
-| Whitespace | Không có whitespace trong value theo profile sau bước HTTP parsing đã quy định |
-| Trùng header | Reject `X-Nonce`/`x-nonce` trùng, kể cả giá trị giống nhau |
-| Giá trị trống/missing | Reject |
-| Format khác | Hex, UUID string, Base64 padded, Base64 chuẩn và percent-encoded nonce đều reject |
-| Replay scope | Theo `(environment, audience, authenticated client/principal)`, không tách tùy tiện theo key ID |
-| Thời điểm ghi vào store | **Sau HMAC verification**, trước side effect nghiệp vụ |
+| Header | `X-Nonce`, **exactly one** occurrence in the HTTP request |
+| Value | **22 characters** from alphabet `A-Z a-z 0-9 - _` |
+| Encoding | **Unpadded Base64URL** |
+| Decoded data | **Exactly 16 bytes** |
+| Canonical encoding | Decode then re-encode must **match the original text verbatim** |
+| Case | **Case-sensitive** value; never lowercase |
+| Whitespace | No whitespace inside value under profile after specified HTTP parsing |
+| Duplicate headers | Reject duplicate `X-Nonce`/`x-nonce`, even with identical values |
+| Empty/missing value | Reject |
+| Other formats | Hex, UUID strings, padded Base64, standard Base64, and percent-encoded nonces all rejected |
+| Replay scope | By `(environment, audience, authenticated client/principal)`, not arbitrarily split by key ID |
+| Store insertion timing | **After HMAC verification**, before business side effects |
 
 Regex:
 
@@ -221,25 +221,25 @@ Regex:
 ^[A-Za-z0-9_-]{22}$
 ```
 
-Regex chỉ kiểm tra **alphabet và độ dài text**. Cần decode 16 byte và re-encode để kiểm tra **pad bits**.
+The regex checks only **alphabet and text length**. Decoding 16 bytes and re-encoding is necessary to check **pad bits**.
 
-### Vì sao re-encode quan trọng?
+### Why does re-encoding matter?
 
-16 byte có một byte dư khi chia theo nhóm 3 byte Base64, nên ký tự Base64URL cuối chỉ dùng **2 bit dữ liệu cao nhất**; 4 bit thấp là padding ở mức bit và phải bằng 0. Do đó ký tự cuối hợp canonical chỉ có thể là một trong **`A`, `Q`, `g` hoặc `w`**. Điều này là hệ quả của format Base64URL cho 16 bytes, **không phải dấu hiệu RNG kém**.
+Because 16 bytes leave 1 remainder byte in 3-byte Base64 grouping, the final Base64URL character carries only **2 top data bits**; the low 4 bits are bit-level padding and must be zero. Hence a canonical final character can only be **`A`, `Q`, `g`, or `w`**. This is a mathematical consequence of Base64URL for 16 bytes, **not a sign of a weak RNG**.
 
 ```text
-16 byte all-zero:
-    canonical Base64URL unpadded:
-    "AAAAAAAAAAAAAAAAAAAAAA"       // 22 ký tự A
+16 all-zero bytes:
+    canonical unpadded Base64URL:
+    "AAAAAAAAAAAAAAAAAAAAAA"       // 22 'A' characters
 
-Một decoder dễ dãi có thể cho:
-    "AAAAAAAAAAAAAAAAAAAAAB"       // pad bits sai
-decode ra cùng 16 byte.
+A permissive decoder might let:
+    "AAAAAAAAAAAAAAAAAAAAAB"       // wrong pad bits
+decode to the same 16 bytes.
 ```
 
-Khi đó re-encode kết quả decode ra chuỗi canonical kết thúc bằng `A`, khác chuỗi nhận kết thúc bằng `B`; verifier phải từ chối. `"AAAAAAAAAAAAAAAAAAAAAA"` chỉ là **ví dụ format**, không phải nonce tốt để sử dụng lặp.
+Re-encoding the decoded bytes yields the canonical string ending in `A`, differing from the received string ending in `B`; the verifier must reject it. `"AAAAAAAAAAAAAAAAAAAAAA"` is only a **format example**, not a good nonce for repeated use.
 
-### Java decoder nghiêm ngặt
+### Strict Java decoder
 
 ```java
 import java.util.Base64;
@@ -270,11 +270,11 @@ public final class NonceFormat {
 }
 ```
 
-**Không** so nonce text với expected HMAC tag. Nonce là **metadata input của phép ký và của replay store**, còn signature là đầu ra 32 byte của HMAC-SHA256, được kiểm tra bằng phép so tag nhị phân.
+**Never** compare nonce text against the expected HMAC tag. The nonce is **input metadata to both signing and the replay store**, whereas the signature is the 32-byte HMAC-SHA256 output compared via binary tag comparison.
 
-## 6. Nonce phải nằm trong canonical request được HMAC ký
+## 6. Nonce Must Reside Inside the HMAC-Signed Canonical Request
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -283,14 +283,14 @@ Content-Type: application/json
 Idempotency-Key: order-20261128-01
 X-Client-Id: partner-17
 X-Key-Id: k2
-X-Timestamp: <unix-seconds-hien-tai>
+X-Timestamp: <current-unix-seconds>
 X-Nonce: <nonce-22-char-base64url>
 X-Signature: <signature-43-char-base64url>
 
 {"orderId":"O-42","amount":120000}
 ```
 
-Trong contract `hmac-nonce-v1`, canonical string có các dòng:
+Under contract `hmac-nonce-v1`, the canonical string lines are:
 
 ```text
 hmac-nonce-v1
@@ -301,48 +301,48 @@ content-type:application/json
 idempotency-key:order-20261128-01
 x-client-id:partner-17
 x-key-id:k2
-x-timestamp:<unix-seconds-hien-tai>
+x-timestamp:<current-unix-seconds>
 x-nonce:<nonce-22-char-base64url>
 body-sha256:<base64url-sha256-exact-raw-body>
 ```
 
-**Quy tắc byte-level**:
+**Byte-level rules**:
 
-- Dòng có thứ tự cố định, phân tách bằng **LF** (`0x0A`), không thêm newline cuối.
-- Canonical text được mã hóa thành **UTF-8 không BOM**.
-- Method và raw request-target được lấy từ **HTTP request thực tế**; với profile này chỉ nhận `POST /v1/orders` không query.
-- Host là **authority công khai đã được ingress tin cậy kiểm tra**; không tin `X-Forwarded-Host` từ client.
-- `Content-Type` và `Idempotency-Key` được ký vì chúng ảnh hưởng cách parse và xử lý retry.
-- `X-Client-Id`, `X-Key-Id`, timestamp **và nonce** đều được đưa vào thông điệp ký.
+- Lines have a fixed order, separated by **LF** (`0x0A`), with no trailing newline.
+- Canonical text is encoded in **UTF-8 without BOM**.
+- Method and raw request-target are taken from the **actual HTTP request**; this profile accepts only `POST /v1/orders` with no query string.
+- Host is the **public authority verified at trusted ingress**; never trust client-supplied `X-Forwarded-Host`.
+- `Content-Type` and `Idempotency-Key` are signed because they govern parsing and retry handling.
+- `X-Client-Id`, `X-Key-Id`, timestamp, **and nonce** all enter the signed message.
 - Body hash = `Base64URL_NoPadding(SHA256(exactRawBodyBytes))`.
-- Signature = `Base64URL_NoPadding(HMAC-SHA256(secret, UTF8(canonicalString)))`; nó **không** tự xuất hiện trong canonical string.
+- Signature = `Base64URL_NoPadding(HMAC-SHA256(secret, UTF8(canonicalString)))`; it **never** appears inside the canonical string itself.
 
-### Nếu nonce không được ký thì chuyện gì xảy ra?
+### What happens if the nonce is not signed?
 
-Mô hình sai:
+Broken model:
 
 ```text
 HMAC(K, method + path + bodyDigest + timestamp)
-X-Nonce: không nằm trong dữ liệu HMAC
+X-Nonce: omitted from HMAC data
 ```
 
-Attacker ghi lại một request hợp lệ, rồi thay `X-Nonce` bằng chuỗi **22 ký tự mới** mà giữ signature cũ. Nếu HMAC không phụ thuộc nonce, verifier có thể thấy signature vẫn đúng trong cửa sổ timestamp và nonce store có thể coi nonce mới là chưa được dùng. Đây là một **replay bypass** do **thiếu ràng buộc nonce vào MAC**.
+An attacker records a valid request, swaps `X-Nonce` for a **fresh 22-character** string, and retains the old signature. Since HMAC does not depend on the nonce, the verifier sees a matching signature within the timestamp window while the nonce store sees an unused nonce. That is a **replay bypass** caused by **missing nonce binding in the MAC**.
 
-Khi nonce được ký, chỉ thay một ký tự trong nonce sau bước ký sẽ đổi canonical bytes và expected HMAC tag. Verifier reject trước khi ghi nonce.
+When the nonce is signed, changing a single character after signing changes the canonical bytes and expected HMAC tag. The verifier rejects before recording the nonce.
 
-### Có nên dùng nonce raw bytes hay text để ký?
+### Should you sign raw nonce bytes or text?
 
-Cả hai đều có thể thiết kế đúng **nếu hợp đồng byte-level rõ ràng**. Profile này chọn ký **nonce text Base64URL canonical** như nó xuất hiện trong header, vì:
+Either can be designed securely **with an explicit byte-level contract**. This profile signs the **canonical Base64URL nonce text** as it appears in the header because:
 
-1. ASCII text dễ đưa vào canonical lines.
-2. Decode/re-encode bắt buộc duy nhất một biểu diễn cho 16 bytes.
-3. Client và verifier có một giá trị text rõ ràng để ký/tra nonce store.
+1. ASCII text integrates cleanly into canonical lines.
+2. Decode/re-encode enforces a single text representation for 16 bytes.
+3. Client and verifier share one clear text value for both signing and nonce-store lookup.
 
-Không được để client ký text, còn server decode rồi lấy `new String(randomBytes, UTF_8)` hoặc hex hóa mới để HMAC. Không tự lowercase chuỗi nonce hay cho phép cả padded/unpadded vì đó là hai thông điệp ký khác nhau.
+Never let the client sign the text while the server decodes and calls `new String(randomBytes, UTF_8)` or re-hex-encodes for HMAC. Never silently lowercase nonces or permit both padded and unpadded forms, as those produce different signing messages.
 
-## 7. Chống replay: độ dài nonce chỉ hiệu quả cùng shared atomic store
+## 7. Anti-Replay: Nonce Length Only Works Together with a Shared Atomic Store
 
-Một nonce dài 128 bit có thể bị attacker phát lại **nguyên vẹn**. Nếu server không lưu nonce đã chấp nhận, nó sẽ không biết request đã được xử lý.
+A 128-bit nonce can still be replayed **verbatim** by an attacker. If the server does not persist accepted nonces, it cannot know the request was already processed.
 
 ```mermaid
 sequenceDiagram
@@ -354,20 +354,20 @@ sequenceDiagram
     participant N as Shared Nonce Store
     participant B as Backend
     C->>C: Generate 16 random bytes, Base64URL 22 chars
-    C->>C: Timestamp + nonce vào canonical bytes, ký HMAC
+    C->>C: Put timestamp + nonce in canonical bytes, compute HMAC
     C->>G: HTTPS request + X-Nonce + X-Signature
     G->>V: Validate HTTP headers, target, body and public Host
-    V->>V: Decode nonce 16B, signature 32B; validate time-window
+    V->>V: Decode 16B nonce, 32B signature; validate time window
     V->>K: Lookup(env, clientId, keyId, audience)
     K-->>V: Active/verify-only key + principal + secret
     V->>V: Server-side canonical request + HMAC comparison
-    alt Key hoặc HMAC không hợp lệ
+    alt Invalid key or HMAC
         V-->>G: Reject authentication
-    else HMAC hợp lệ
+    else Valid HMAC
         V->>N: Atomic insert-if-absent(scope, nonce, TTL)
-        alt Nonce đã tồn tại / store lỗi
+        alt Nonce exists / store error
             V-->>G: Reject replay / fail closed
-        else Claim thành công
+        else Claim succeeded
             N-->>V: Claimed
             V->>B: Trusted principal + signed request context
             B->>B: Authorization + idempotency + transaction
@@ -376,89 +376,89 @@ sequenceDiagram
     end
 ```
 
-### Replay scope nên chứa gì?
+### What should the replay scope contain?
 
-Một khóa nonce store có thể đại diện:
+A nonce store key can represent:
 
 ```text
 (environment, audience, authenticated-client-id, nonce)
 ```
 
-Khi client `partner-17` có secret `k1` và `k2` đang overlap, **không nên** tách nonce namespace theo `keyId` một cách cho phép request ký bởi cùng client lặp lại qua key khác. Nếu nonce scope theo authenticated principal thay vì client ID, cần đảm bảo việc ánh xạ principal không nhập nhằng và key ownership đã verify.
+When client `partner-17` has overlapping secrets `k1` and `k2`, **do not** split the nonce namespace by `keyId` in a way that lets a request signed by the same client replay across keys. If scoping by authenticated principal instead of client ID, ensure principal mapping is unambiguous and key ownership is verified.
 
-- **Environment** phân biệt sandbox/production.
-- **Audience/service** ràng buộc nơi request được phép xử lý.
-- **Client/principal** lấy từ key record **sau khi verify**, không tin một `X-Client-Id` tự khai làm danh tính.
-- **Nonce** chính là 22 ký tự Base64URL đã validate; hoặc bản mã hóa khác của 16 bytes có nghĩa duy nhất, dùng nhất quán.
+- **Environment** separates sandbox/production.
+- **Audience/service** binds where the request may be processed.
+- **Client/principal** comes from the key record **after verification**, never trusting an unverified `X-Client-Id` claim as identity.
+- **Nonce** is the validated 22-character Base64URL value, or another canonical representation of the 16 bytes used consistently.
 
-Một số hệ thống dùng **global nonce namespace** và cũng an toàn về replay nếu thực hiện đúng, nhưng có thể tốn bộ nhớ hơn hoặc khiến hai client vô tình dùng cùng nonce ảnh hưởng lẫn nhau. Scope phải được thiết kế nhất quán với cả **key rotation**, load balancing và multi-region.
+Some systems use a **global nonce namespace** and stay replay-safe when implemented properly, yet that can consume more memory or cause accidental cross-client interference. Scope must align with **key rotation**, load balancing, and multi-region topology.
 
-### Vì sao ghi nonce phải nguyên tử?
+### Why must nonce writes be atomic?
 
-Mẫu sai:
+Broken pattern:
 
 ```text
 Replica A: GET nonce -> not found
 Replica B: GET nonce -> not found
 Replica A: SET nonce -> accepted
-Replica B: SET nonce -> accepted   // cùng request được xử lý hai lần
+Replica B: SET nonce -> accepted   // same request processed twice
 ```
 
-Phải dùng một thao tác **insert-if-absent có TTL nguyên tử** ở kho chia sẻ. Với Redis, ý tưởng tương ứng là `SET key value NX EX seconds`; với SQL, có thể dùng unique constraint và giao dịch phù hợp. Đây là **mô tả thiết kế**, không phải khẳng định bất kỳ Redis/SQL topology nào tự bảo đảm an toàn khi failover, phân vùng mạng hoặc mất state.
+You must use an **atomic insert-if-absent with TTL** in a shared store. In Redis, the corresponding idea is `SET key value NX EX seconds`; in SQL, a unique constraint with an appropriate transaction. This is a **design description**, not a claim that any arbitrary Redis/SQL topology automatically guarantees safety across failovers, network partitions, or lost state.
 
-**Điểm bắt buộc:** việc claim nonce chỉ diễn ra **sau** khi HMAC hợp lệ. Nếu ghi nonce trước verify, attacker có thể gửi tag sai cùng một nonce để “chiếm” nonce mà client thực sự chuẩn bị dùng, gây denial of service.
+**Mandatory rule:** nonce claiming happens only **after** a valid HMAC. Recording nonces before verification lets an attacker send a bad tag with a nonce to "pre-occupy" the nonce a real client intends to use, causing denial of service.
 
-## 8. Cửa sổ timestamp và thời gian giữ nonce (TTL)
+## 8. Timestamp Window and Nonce Retention Time (TTL)
 
-Giả sử verifier dùng timestamp `t` (Unix epoch seconds), clock server `now` và cửa sổ đối xứng **`W = 300` giây**:
+Suppose the verifier uses timestamp `t` (Unix epoch seconds), server clock `now`, and a symmetric window **`W = 300` seconds**:
 
 \[
 now-W\leq t\leq now+W
 \]
 
-Kho nonce phải giữ dấu vết **cho tới khi request có timestamp `t` không thể còn hợp lệ nữa**. Nếu nonce được claim lúc request đến **sớm nhất** `now=t-W`, cùng timestamp vẫn còn hợp lệ tới **`now=t+W`**.
+The nonce store must retain its marker **until a request with timestamp `t` can no longer be valid**. If a nonce is claimed when the request arrives at the **earliest** moment `now=t-W`, that same timestamp remains valid until **`now=t+W`**.
 
 ```text
-Request timestamp:                    t
+Request timestamp:                   t
 Server earliest valid arrival:       t-W
 Server latest valid arrival:         t+W
 Maximum validity span:               2W
 
-Với W = 300s:
+With W = 300s:
 t-300 --------- t --------- t+300
-        tổng cửa sổ 600 giây
+        total 600-second span
 ```
 
-### Lỗi TTL một cửa sổ
+### The single-window TTL mistake
 
-Nếu hệ thống claim nonce tại `t-300` nhưng chỉ đặt TTL `300` giây, nonce có thể biến mất ở khoảng `t`, trong khi request vẫn được chấp nhận về timestamp tới `t+300`. Attacker phát lại nguyên request vào đoạn sau và có thể được chấp nhận lần nữa.
+If the system claims a nonce at `t-300` with a TTL of only `300` seconds, the nonce vanishes around `t` while the request's timestamp stays valid until `t+300`. An attacker can replay the exact request during the second half and get accepted again.
 
-Với **fixed TTL tính từ lúc claim**, một quy tắc an toàn hơn trong profile là:
+With a **fixed TTL measured from claim time**, a safer rule in this profile is:
 
 ```text
 nonceTTL >= 2*W + safetyMargin
          >= 600s + safetyMargin
 ```
 
-Ví dụ **605 giây** trong bài lab có policy clock/TTL nhất quán và margin 5 giây. Đó **không phải** giá trị luôn đủ cho mọi hệ thống: nếu đồng hồ replica lệch đáng kể, TTL resolution, replication/failover hoặc retry latency có thể khiến cần margin lớn hơn.
+For example, **605 seconds** in a lab with consistent clock/TTL policy and a 5-second margin. That is **not** guaranteed sufficient for every system: replica clock skew, TTL granularity, replication/failover, or retry latency may demand a larger margin.
 
-**Lựa chọn khác:** tính expiry theo deadline của timestamp, ví dụ `t + W + margin`, với store dùng clock đáng tin thống nhất; TTL phải bảo đảm dấu vết không mất trước khi request bị loại tại mọi verifier replica.
+**Alternative:** compute expiry from the timestamp's deadline, e.g., `t + W + margin`, using a uniformly trusted clock at the store; TTL must ensure the marker is never lost before every verifier replica rejects the request.
 
-### Nonce dài có cần TTL dài hơn không?
+### Do longer nonces need longer TTLs?
 
-Không trực tiếp. **Nonce length** quyết định xác suất collision; **TTL** quyết định thời gian nhớ một nonce để chặn replay. Tăng từ 16 byte lên 32 byte **không** bù đắp TTL quá ngắn hoặc nonce store không phân tán. Ngược lại, TTL tăng làm kho phải lưu nhiều nonce đồng thời; cần sizing theo:
+Not directly. **Nonce length** governs collision probability; **TTL** governs how long a nonce is remembered to block replay. Growing from 16 bytes to 32 bytes **does not** compensate for an overly short TTL or a non-distributed nonce store. Conversely, larger TTLs force the store to hold more active nonces; size capacity using:
 
 ```text
-số nonce đồng thời ≈ request hợp lệ mỗi giây * TTL (giây)
+active concurrent nonces ≈ valid requests per second * TTL (seconds)
 ```
 
-Ví dụ một client tạo `1000` request/giây, TTL `605` giây thì kho có thể cần giữ khoảng **605.000 nonce** cho client đó ở trạng thái ổn định, chưa tính key/metadata và overhead. Điều này ảnh hưởng bộ nhớ/chi phí và kiến trúc store, **không thay đổi** cơ sở toán học của nonce 128 bit.
+For instance, one client sending `1000` requests/second with a `605`-second TTL requires retaining around **605,000 nonces** at steady state for that client, excluding key/metadata and overhead. That affects memory/cost and store architecture, **not** the math of 128-bit nonces.
 
-## 9. Java 17+: sinh, kiểm tra độ dài và xác minh nonce cùng HMAC
+## 9. Java 17+: Generating, Checking Length, and Verifying Nonces with HMAC
 
-Ví dụ sau mô tả một profile server-to-server cho `POST /v1/orders`. Nội dung Java tập trung vào **nonce 16-byte/22-character**, **encoding canonical**, **signed nonce** và **shared nonce store interface**. Để thấy đúng thứ tự bảo mật, ví dụ có cả scoped key lookup và so HMAC tag.
+The following example illustrates a server-to-server profile for `POST /v1/orders`. The Java code focuses on **16-byte / 22-character nonces**, **canonical encoding**, **signed nonces**, and a **shared nonce store interface**. To show the correct security order, it includes scoped key lookup and HMAC tag comparison.
 
-### 9.1. Ví dụ Java tự chứa
+### 9.1. Self-contained Java example
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -498,14 +498,14 @@ public final class NonceLengthHmacV1 {
 
     private NonceLengthHmacV1() {}
 
-    // Tạo 16 byte CSPRNG -> 22 ký tự Base64URL không padding.
+    // Generate 16 CSPRNG bytes -> 22 unpadded Base64URL characters.
     public static String newNonce(SecureRandom rng) {
         byte[] bytes = new byte[16];
         rng.nextBytes(bytes);
         return B64.encodeToString(bytes);
     }
 
-    // Check cả length text, 16 raw bytes và pad bits canonical.
+    // Check text length, 16 raw bytes, and canonical pad bits.
     public static byte[] decodeNonce(String text) {
         return decodeCanonical(text, NONCE, 16);
     }
@@ -608,7 +608,7 @@ public final class NonceLengthHmacV1 {
                 "x-client-id:" + r.clientId(),
                 "x-key-id:" + r.keyId(),
                 "x-timestamp:" + r.timestamp(),
-                "x-nonce:" + r.nonce(),  // Chính text Base64URL đã validate.
+                "x-nonce:" + r.nonce(),  // Exact validated Base64URL text.
                 "body-sha256:" + B64.encodeToString(digest));
 
         return canonical.getBytes(StandardCharsets.UTF_8);
@@ -622,14 +622,14 @@ public final class NonceLengthHmacV1 {
         return mac.doFinal(canonicalBytes(r));
     }
 
-    // Dành cho client/test; server production chỉ verify.
+    // For client/tests; production server only verifies.
     public static String signForTest(
             byte[] secret, RequestSnapshot r)
             throws GeneralSecurityException {
         return B64.encodeToString(hmac(secret, r));
     }
 
-    // Trả principal chỉ khi HMAC hợp lệ và nonce chưa claim.
+    // Returns principal only when HMAC is valid and nonce was not yet claimed.
     public static Optional<String> authenticate(
             RequestSnapshot r, String signature, Clock clock,
             String serverEnvironment, KeyStore keys, NonceStore nonces)
@@ -652,7 +652,7 @@ public final class NonceLengthHmacV1 {
             return Optional.empty();
         }
 
-        // client/key ID chưa tin cậy; chỉ dùng để lookup key ứng viên.
+        // client/key ID are untrusted; used only to look up candidate key.
         Optional<KeyRecord> candidate = keys.find(
                 serverEnvironment, r.clientId(), r.keyId(), AUDIENCE);
         if (candidate.isEmpty()) return Optional.empty();
@@ -673,7 +673,7 @@ public final class NonceLengthHmacV1 {
             return Optional.empty();
         }
 
-        // Không chia nonce namespace theo keyId: giữ qua rotation.
+        // Do not split nonce namespace by keyId: preserves across rotation.
         String scope = serverEnvironment + "|" + AUDIENCE +
                 "|" + k.clientId();
 
@@ -685,7 +685,7 @@ public final class NonceLengthHmacV1 {
         }
         if (!fresh) return Optional.empty();
 
-        return Optional.of(k.principal()); // Authentication, chưa authz.
+        return Optional.of(k.principal()); // Authentication, not authz yet.
     }
 
     public static void main(String[] args)
@@ -719,7 +719,7 @@ public final class NonceLengthHmacV1 {
                     env, client, kid, audience, "partner-17", true, secret))
                 : Optional.empty();
 
-        // Chỉ fixture một process: không TTL, không shared giữa replica.
+        // Single-process fixture only: no TTL, not shared across replicas.
         Set<String> used = ConcurrentHashMap.newKeySet();
         NonceStore store = (scope, value, ttl) ->
                 used.add(scope + "|" + value);
@@ -730,13 +730,13 @@ public final class NonceLengthHmacV1 {
             throw new AssertionError("Valid request rejected");
         }
 
-        // Tag vẫn đúng nhưng nonce đã được claim: phải reject.
+        // Tag still matches, but nonce already claimed: must reject.
         if (authenticate(r, sig, fixed, "production",
                 keys, store).isPresent()) {
             throw new AssertionError("Replay accepted");
         }
 
-        // Sửa nonce sau khi ký, giữ tag cũ: phải reject HMAC.
+        // Modify nonce after signing, keep old tag: must reject HMAC.
         RequestSnapshot changedNonce = new RequestSnapshot(
                 r.method(), r.rawTarget(), r.publicHost(),
                 r.contentType(), r.idempotencyKey(),
@@ -765,155 +765,155 @@ public final class NonceLengthHmacV1 {
 }
 ```
 
-### 9.2. Điều mã đã mô phỏng
+### 9.2. What the code demonstrates
 
-1. **Sinh nonce:** 16 bytes từ `SecureRandom` → Base64URL không padding 22 ký tự.
-2. **Validate nonce:** regex độ dài/character set, decode đúng 16 byte, re-encode phải khớp text.
-3. **Ký nonce:** `x-nonce:` + chính nonce text đã validate nằm trong canonical UTF-8 bytes và được HMAC-SHA256 bảo vệ.
-4. **Signature riêng:** HMAC-SHA256 trả tag **32 byte** → Base64URL 43 ký tự, được decode canonical trước khi so bằng `MessageDigest.isEqual`.
-5. **Scoped key lookup:** tra theo `environment + clientId + keyId + audience`, kiểm tra owner/state, tạo principal **chỉ sau** khi tag khớp.
-6. **Timestamp window:** timestamp parse theo seconds với clock server, reject ngoài ±300 giây.
-7. **Replay gate:** kiểm tra nonce store **sau HMAC**, với scope không chứa key ID để giữ xuyên key rotation.
-8. **Negative tests:** nonce sai độ dài, padding, pad bits sai, nonce bị thay sau ký và nonce lặp lại.
+1. **Nonce generation:** 16 bytes from `SecureRandom` → 22 unpadded Base64URL characters.
+2. **Nonce validation:** length/character-set regex, decodes to exactly 16 bytes, re-encoding matches input text.
+3. **Signing the nonce:** `x-nonce:` + the validated nonce text enters UTF-8 canonical bytes protected by HMAC-SHA256.
+4. **Separate signature:** HMAC-SHA256 returns a **32-byte** tag → 43 Base64URL chars, canonically decoded before comparing via `MessageDigest.isEqual`.
+5. **Scoped key lookup:** looks up by `environment + clientId + keyId + audience`, verifies owner/state, constructs principal **only after** tag match.
+6. **Timestamp window:** timestamp parsed in seconds against server clock, rejected outside ±300 seconds.
+7. **Replay gate:** checks nonce store **after HMAC**, with a scope excluding key ID to hold across key rotation.
+8. **Negative tests:** invalid nonce length, padding, invalid pad bits, nonce altered after signing, and replayed nonce.
 
-### 9.3. Những việc HTTP adapter/production phải bổ sung
+### 9.3. What a production HTTP adapter must add
 
-Code giả định `RequestSnapshot` do một HTTP adapter đáng tin tạo từ request **thực nhận**. Adapter phải kiểm soát:
+The code assumes `RequestSnapshot` is produced by a trusted HTTP adapter from the **actual received** request. The adapter must enforce:
 
-- Đúng một `X-Nonce`, `X-Signature`, `X-Timestamp`, `X-Key-Id`, `X-Client-Id`, `Host`/`:authority` và các signed headers; reject duplicate hoặc ambiguous values.
-- Method/path/query, content type, content encoding, HTTP framing và raw body bytes; không tự serialize body lại sau ký/verify.
-- Public Host tin cậy qua proxy; không dùng `X-Forwarded-Host` tự khai để chọn audience.
-- Body size, header count/length, CPU/timeout, rate limit và log redaction.
-- Key store/KMS thực tế, key state/rotation/revocation, nonce store **chia sẻ nhiều replica** có **atomic claim + TTL** và xử lý failover.
-- Backend dùng principal/context đã xác minh và thực hiện **authorization** theo resource/action/tenant. `authenticate()` ở ví dụ chưa gọi service phân quyền.
+- Exactly one `X-Nonce`, `X-Signature`, `X-Timestamp`, `X-Key-Id`, `X-Client-Id`, `Host`/`:authority`, and signed headers; reject duplicate or ambiguous values.
+- Method/path/query, content type, content encoding, HTTP framing, and raw body bytes; never re-serialize the body after signing/verifying.
+- Trusted public Host through proxies; never use client-supplied `X-Forwarded-Host` to select audience.
+- Body size, header count/length, CPU/timeout, rate limits, and log redaction.
+- Real key store/KMS, key state/rotation/revocation, a **multi-replica shared** nonce store with **atomic claim + TTL**, and failover handling.
+- The backend consumes the verified principal/context and enforces **authorization** by resource/action/tenant. `authenticate()` in the example does not call an authorization service.
 
-`ConcurrentHashMap.newKeySet()` trong `main` chỉ là test fixture: nó không expire nonce, không durable và không dùng chung giữa các process. Chạy ứng dụng đa replica với biến toàn cục kiểu `Set` như vậy **không** đáp ứng replay protection.
+`ConcurrentHashMap.newKeySet()` in `main` is strictly a test fixture: it does not expire nonces, is not durable, and is not shared across processes. Running a multi-replica app with an in-process `Set` like this **fails** anti-replay requirements.
 
-## 10. Các tình huống nonce length dễ bị hiểu sai
+## 10. Easily Misunderstood Nonce Length Scenarios
 
-### 10.1. Sinh 22 ký tự từ alphabet 64 có bằng 16-byte CSPRNG không?
+### 10.1. Is picking 22 characters from a 64-char alphabet equivalent to 16-byte CSPRNG?
 
-Nếu bạn chọn **22 ký tự** độc lập/uniform từ alphabet Base64URL 64 ký tự thì không gian danh nghĩa là `64^22 = 2^132`, khác với **`2^128` raw bytes → 22-char encoding canonical**.
+If you draw **22 characters** independently/uniformly from the 64-character Base64URL alphabet, the nominal space is `64^22 = 2^132`, which differs from **`2^128` raw bytes → canonical 22-char encoding**.
 
-Trong profile 16-byte Base64URL, **4 pad bits ở ký tự cuối cố định 0**. Do đó không phải mọi chuỗi 22 ký tự bất kỳ đều là encoding canonical của 16 byte. Một “nonce generator” tạo 22 ký tự ngẫu nhiên trực tiếp có thể cho một chuỗi hợp regex nhưng **re-encode sai canonical**; verifier cần reject.
+In the 16-byte Base64URL profile, the **4 pad bits in the final character are fixed to 0**. Thus not every arbitrary 22-character string is a canonical encoding of 16 bytes. A "nonce generator" generating 22 random characters directly can produce a string matching the regex that **fails canonical re-encoding**; the verifier must reject it.
 
-**Cách đúng:** sinh **16 byte ngẫu nhiên trước**, rồi Base64URL-encode. Đừng đảo quy trình.
+**Right approach:** generate **16 random bytes first**, then Base64URL-encode them. Never invert the process.
 
-### 10.2. Timestamp có thể thay nonce để tiết kiệm bytes không?
+### 10.2. Can a timestamp replace a nonce to save bytes?
 
-Không, trừ khi giao thức được thiết kế với cơ chế uniqueness khác có kiểm chứng. Nhiều request có thể cùng timestamp seconds; nếu dùng timestamp làm nonce, request hợp lệ thứ hai sẽ bị chặn hoặc hệ thống phải nới replay protection. Nếu chỉ ký timestamp mà không lưu nonce, attacker có thể replay cả request trong cùng cửa sổ.
+No, unless the protocol is designed with another verified uniqueness mechanism. Many requests share the same timestamp second; using the timestamp as a nonce would either block the second legitimate request or force loosening replay protection. Signing only a timestamp without storing nonces lets an attacker replay the entire request within the same window.
 
-### 10.3. Độ dài dài hơn có ngăn được attacker phát lại không?
+### 10.3. Does a longer nonce prevent an attacker from replaying?
 
-Không. Attacker có bản sao nguyên request mang nonce 256 bit vẫn có thể phát lại **đúng nonce đó**. Chỉ **nonce store** mới phát hiện lần dùng lại. Nonce dài hơn chủ yếu làm **collision tình cờ** kém xảy ra hơn nếu generation tốt; còn chữ ký HMAC ngăn việc thay nonce mà không biết secret.
+No. An attacker holding a verbatim copy of a request carrying a 256-bit nonce can still replay **that exact nonce**. Only a **nonce store** detects reuse. A longer nonce mainly makes **accidental collisions** less likely given sound generation, while the HMAC signature stops altering the nonce without knowing the secret.
 
-### 10.4. Không có nonce store nhưng nonce rất dài thì sao?
+### 10.4. What about a very long nonce without a nonce store?
 
-Không có cơ sở chặn replay của cùng request. Nonce được đưa vào HMAC chỉ chứng minh giá trị nonce không bị sửa, **không chứng minh đã được dùng hay chưa**. Ghi nonce vào log không thay thế một thao tác claim nguyên tử.
+There is no basis to stop replay of the same request. Including the nonce in HMAC proves only that the nonce value was not altered—**not whether it was already used**. Logging nonces does not substitute for an atomic claim.
 
-### 10.5. Client khởi động lại, reset counter thì sao?
+### 10.5. What if a client restarts and resets its counter?
 
-Với counter nonce không có persistent state, việc restart có thể làm lặp nonce. Với CSPRNG đúng cách, mỗi request mới tự sinh 16 byte không phụ thuộc counter; collision vẫn có xác suất nhưng cực nhỏ theo phân tích trên. Tuy nhiên, phải bảo đảm môi trường entropy/DRBG vận hành đúng, không clone trạng thái RNG cố định trên nhiều máy.
+With a counter-based nonce lacking persistent state, a restart can repeat nonces. With a proper CSPRNG, each new request independently generates 16 bytes without relying on a counter; collisions remain theoretically possible yet exceedingly rare per the analysis above. Still, ensure the entropy/DRBG environment operates properly and never clone fixed RNG state across machines.
 
-### 10.6. Có nên lưu nonce hashed trong store?
+### 10.6. Should nonces be stored hashed in the store?
 
-Có thể lưu hash/encoded fingerprint để giảm exposure trong log/store key, nhưng **đó không thay thế replay uniqueness**. Nếu hash bị cắt ngắn quá mức, hai nonce khác nhau có thể va chạm và gây false rejects. Khi dùng hash, phải có cách định nghĩa scope, hash length, collision policy và TTL đầy đủ; không tự lấy vài ký tự đầu của nonce làm khóa store.
+Storing a hash/encoded fingerprint can reduce exposure in logs/store keys, yet **that does not replace replay uniqueness**. If the hash is over-truncated, distinct nonces can collide and cause false rejections. When hashing, specify scope, hash length, collision policy, and full TTL clearly; never truncate a nonce to a few characters for use as a store key.
 
-## 11. Replay, retry, key rotation và authorization: bốn bài toán khác nhau
+## 11. Replay, Retry, Key Rotation, and Authorization: Four Different Problems
 
-### Replay một request đã ký
+### Replaying a signed request
 
-- Kẻ quan sát gửi lại **toàn bộ request** gồm nonce, timestamp, signature.
-- Expected HMAC có thể vẫn khớp.
-- Nonce store phải từ chối vì nonce trong scope đã được claim.
-- Nếu attacker gửi bản sao trước khi request hợp lệ đến nơi, **first accepted claim wins**: client hợp lệ có thể nhận lỗi trùng nonce. Nonce dài không loại bỏ khả năng race/DoS này; TLS, hạn chế quan sát traffic và thiết kế vận hành là cần thiết.
+- An observer resends the **entire request** including nonce, timestamp, and signature.
+- Expected HMAC still matches.
+- The nonce store must reject it because the nonce in scope has already been claimed.
+- If the attacker delivers the copy before the legitimate request arrives, **first accepted claim wins**: the legitimate client may receive a duplicate-nonce error. Longer nonces do not eliminate this race/DoS vector; TLS, limiting traffic observation, and operational controls are necessary.
 
-### Retry sau timeout
+### Retrying after a timeout
 
-- Client gửi lại **y nguyên**: nonce trùng, request thường bị replay gate reject.
-- Client tạo nonce mới/timestamp mới và **ký lại**: replay gate xem là request mới.
-- Nếu thao tác tạo đơn/thanh toán đã được thực hiện trước khi response mất, request mới có thể gây side effect trùng.
-- Giải pháp riêng: **Idempotency-Key đã ký** và kho trạng thái idempotency/giao dịch atomically gắn với principal và nội dung yêu cầu.
+- Client resends **identically**: duplicate nonce, typically rejected by the replay gate.
+- Client generates a fresh nonce/timestamp and **re-signs**: the replay gate treats it as a new request.
+- If order/payment creation already ran before the response was lost, the new request can cause duplicate side effects.
+- Dedicated solution: a **signed `Idempotency-Key`** and an idempotency/transaction state store atomically bound to the principal and request payload.
 
-Nonce không phải idempotency key, dù cả hai có vẻ là chuỗi “unique”. Nonce nhằm chống **cùng signed request xuất hiện lần nữa**; idempotency nhằm chống **cùng thao tác nghiệp vụ xảy ra nhiều lần**, kể cả khi request có nonce mới.
+A nonce is not an idempotency key, even though both look like "unique" strings. Nonces prevent **the same signed request from appearing again**; idempotency prevents **the same business action from executing multiple times**, even when requests carry fresh nonces.
 
 ### Key rotation
 
-Trong quá trình client chuyển từ `k1` sang `k2`, verifier có thể tạm chấp nhận cả hai theo key lifecycle. **Nonce namespace không nên được reset theo key ID** cho cùng client/audience khi điều đó tạo khe hở cho replay xuyên phiên bản khóa.
+While a client transitions from `k1` to `k2`, the verifier may temporarily accept both per the key lifecycle. **The nonce namespace should not reset by key ID** for the same client/audience when doing so would open cross-key-version replay gaps.
 
-- Lookup secret theo `(environment, clientId, keyId, audience)`.
-- `keyId` nằm trong canonical request.
-- Key bị thu hồi phải từ chối ngay theo chính sách dù nonce còn mới, HMAC có thể tính đúng bằng secret cũ.
-- Khi secret bị lộ, attacker có thể tạo **nonce ngẫu nhiên mới và signature mới**. Nonce store không bảo vệ khỏi người có secret; cần thu hồi/rotation, hạn chế quyền và audit.
+- Look up secret by `(environment, clientId, keyId, audience)`.
+- `keyId` is inside the canonical request.
+- Revoked keys must be rejected immediately per policy even if the nonce is fresh and the HMAC matches under the old secret.
+- When a secret is compromised, an attacker can generate **new random nonces and new signatures**. A nonce store does not protect against someone holding the secret; revoke/rotate keys, restrict permissions, and audit.
 
-### Authentication và authorization
+### Authentication and authorization
 
-Một client hợp lệ có thể ký request với nonce dài 128 bit để thao tác trên đơn của tenant khác. HMAC có thể đúng và nonce còn mới, nhưng backend vẫn phải kiểm tra **authenticated principal** có quyền với **resource/action/tenant** thực tế. Không coi nonce dài hoặc signature đúng là giấy phép truy cập toàn hệ thống.
+A legitimate client can sign a request with a 128-bit nonce attempting to modify another tenant's order. HMAC may match and the nonce may be fresh, yet the backend must verify that the **authenticated principal** is authorized for the actual **resource/action/tenant**. Never treat a long nonce or valid signature as a system-wide access pass.
 
-## 12. Ma trận kiểm thử độ dài nonce và toàn pipeline
+## 12. Test Matrix for Nonce Length and Full Pipeline
 
-| Test | Input hoặc hành vi | Kỳ vọng theo `hmac-nonce-v1` |
+| Test | Input or Behavior | Expected under `hmac-nonce-v1` |
 |---|---|---|
-| CSPRNG 16 byte | `SecureRandom.nextBytes(new byte[16])` rồi Base64URL | **22 ký tự**, decode ra **16 byte** |
-| Nonce 12 byte | Base64URL 16 ký tự | Reject format |
-| Nonce 8 byte | Base64URL 11 ký tự | Reject format |
-| Nonce 24 byte | Base64URL 32 ký tự | Reject format |
-| Nonce 32 byte | Base64URL 43 ký tự | Reject format **nonce**, dù 43 chars là signature length |
-| Hex của 16 byte | Hex 32 ký tự | Reject format |
-| UUIDv4 text | `xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx` | Reject; profile không nhận UUID text |
-| Base64URL padded | 24 ký tự, kết thúc `==` | Reject |
-| Base64 thường có `+`/`/` | Alphabet không thuộc profile | Reject |
-| Base64URL có whitespace | `nonce + " "` hoặc newline | Reject sau HTTP parsing theo policy |
-| Nonce rỗng/missing | Không có `X-Nonce` hoặc giá trị `""` | Reject |
-| Header nonce trùng | Hai `X-Nonce` dù khác header-name case | Reject tại HTTP adapter |
-| Noncanonical pad bits | 21 chữ `A` và `B` cuối | Reject sau decode → re-encode |
-| Canonical zero nonce | 22 chữ `A` | **Pass format**, nhưng không đạt policy generation ngẫu nhiên nếu dùng cố định |
-| Sai timestamp format | Milliseconds, leading zero, ISO string | Reject theo timestamp profile |
-| Nonce bị đổi sau ký | Client ký A, attacker thay `X-Nonce` thành B | **HMAC mismatch** |
-| Signature bị đổi | Chỉ thay tag, giữ nonce | HMAC mismatch |
-| Nonce dùng một lần | Request/tag/nonce hợp lệ lần đầu | Claim thành công; tiếp tục backend nếu authz pass |
-| Replay tuần tự | Gửi lại nguyên request, cùng nonce | Reject ở replay gate |
-| Replay hai replica | Hai request cùng principal/nonce đồng thời | **Tối đa một** atomic claim thành công |
-| TTL quá ngắn | Claim khi `now=t-W`, replay gần `t+W` | Test phải phát hiện lỗ replay |
-| Retry với nonce mới | Cùng Idempotency-Key và payload, timestamp/nonce/tag mới | Replay gate có thể pass; idempotency nghiệp vụ ngăn lặp |
-| Duplicate giữa hai client | Hai client vô tình dùng cùng nonce text | Kết quả theo scope đã công bố; không vô tình gộp hai principal |
-| Key thay phiên bản | Cùng client chuyển từ `k1` sang `k2` | Nonce namespace nhất quán qua rotation |
-| Key revoke | HMAC tính đúng bằng secret cũ | Reject key state |
-| Host/path/body rewrite | Proxy đổi signed field | Reject hoặc MAC mismatch; không thực thi sai đích |
-| Backend bypass | Client giả header principal nội bộ | Không thể bỏ qua verifier |
-| HMAC đúng nhưng sai tenant | Client hợp lệ gọi resource không được phép | Authn pass; **authz deny** |
+| 16-byte CSPRNG | `SecureRandom.nextBytes(new byte[16])` then Base64URL | **22 characters**, decodes to **16 bytes** |
+| 12-byte nonce | 16-char Base64URL | Format rejected |
+| 8-byte nonce | 11-char Base64URL | Format rejected |
+| 24-byte nonce | 32-char Base64URL | Format rejected |
+| 32-byte nonce | 43-char Base64URL | Rejected by **nonce** format, even though 43 chars is signature length |
+| 16-byte hex | 32-char hex | Format rejected |
+| UUIDv4 text | `xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx` | Rejected; profile does not accept UUID text |
+| Padded Base64URL | 24 characters ending in `==` | Rejected |
+| Standard Base64 with `+`/`/` | Alphabet outside profile | Rejected |
+| Base64URL with whitespace | `nonce + " "` or newline | Rejected after HTTP parsing per policy |
+| Empty/missing nonce | Missing `X-Nonce` or value `""` | Rejected |
+| Duplicate nonce header | Two `X-Nonce` headers even differing in header-name case | Rejected at HTTP adapter |
+| Noncanonical pad bits | 21 `A`s followed by `B` | Rejected after decode → re-encode |
+| Canonical zero nonce | 22 `A`s | **Passes format**, yet violates random-generation policy if used statically |
+| Bad timestamp format | Milliseconds, leading zero, ISO string | Rejected per timestamp profile |
+| Nonce altered after signing | Client signs A, attacker changes `X-Nonce` to B | **HMAC mismatch** |
+| Signature altered | Modify only tag, keep nonce | HMAC mismatch |
+| Single-use nonce | First valid request/tag/nonce | Claim succeeds; proceeds to backend if authz passes |
+| Sequential replay | Resend exact request with same nonce | Rejected at replay gate |
+| Dual-replica replay | Two concurrent requests with same principal/nonce | **At most one** atomic claim succeeds |
+| Overly short TTL | Claim at `now=t-W`, replay near `t+W` | Test must expose replay gap |
+| Retry with new nonce | Same `Idempotency-Key` and payload, new timestamp/nonce/tag | Replay gate can pass; business idempotency prevents duplicate |
+| Cross-client duplicate | Two clients accidentally pick same nonce string | Handled per published scope; do not conflate two principals |
+| Key version change | Same client rotates from `k1` to `k2` | Nonce namespace stays consistent across rotation |
+| Revoked key | Valid HMAC computed with old secret | Rejected by key state |
+| Host/path/body rewrite | Proxy modifies signed field | Rejected or MAC mismatch; never misroute |
+| Backend bypass | Client spoofs internal principal header | Cannot bypass verifier |
+| Valid HMAC, wrong tenant | Legitimate client targets unauthorized resource | Authn passes; **authz denies** |
 
-### Test xác suất không chứng minh entropy
+### Probabilistic tests do not prove entropy
 
-Một unit test thấy 10.000 nonce được sinh ra **khác nhau** không chứng minh CSPRNG có 128 bit entropy. Một bộ sinh counter cũng cho 10.000 chuỗi khác nhau. Test chức năng nên kiểm tra **số bytes, encoding, grammar, duplicate/replay behavior và nguồn RNG được dùng trong implementation**; kiểm chứng DRBG/provider/entropy thuộc thiết kế bảo mật và vận hành, không thể chứng minh bằng vài phép assert.
+A unit test observing 10,000 **distinct** generated nonces does not prove a CSPRNG has 128 bits of entropy. A counter generator also emits 10,000 distinct strings. Functional tests should verify **byte length, encoding, grammar, duplicate/replay behavior, and the RNG source used in implementation**; verifying DRBG/provider/entropy belongs to security architecture and operations, not a handful of test assertions.
 
-### Test ở ba cấp độ
+### Testing at three levels
 
-1. **Unit:** sinh 16 byte, decode 22 ký tự, reject padded/noncanonical/31-character hex, test nonce tampering làm HMAC mismatch.
-2. **Integration:** shared nonce store có unique claim atomically và TTL; chạy cạnh tranh thật qua nhiều process/replica, thử store unavailable và clock skew.
-3. **End-to-end:** HTTP client → CDN/gateway → verifier → backend; header cardinality, Host/`:authority`, URI/body canonicalization, key rotation, authz/idempotency. HMAC đúng ở unit test không chứng minh request được xử lý an toàn qua proxy.
+1. **Unit:** generate 16 bytes, decode 22 chars, reject padded/noncanonical/31-char hex, verify nonce tampering causes HMAC mismatch.
+2. **Integration:** shared nonce store with atomic unique claims and TTL; real concurrency across multiple processes/replicas, testing store unavailability and clock skew.
+3. **End-to-end:** HTTP client → CDN/gateway → verifier → backend; header cardinality, Host/`:authority`, URI/body canonicalization, key rotation, authz/idempotency. Passing HMAC in a unit test does not prove requests are handled safely across proxies.
 
-## 13. Bài tập thực hành: chọn Nonce length cho API nhiều đối tác
+## 13. Hands-On Exercise: Choosing Nonce Length for a Multi-Partner API
 
-Một hệ thống `orders-api` có nhiều client server-to-server gọi `POST /v1/orders`. Mỗi client dùng HMAC-SHA256 với secret riêng; verifier có ba replica ở hai vùng triển khai, chạy sau API gateway. Timestamp được ký và chấp nhận cửa sổ `±300` giây; nonce store dùng chung, key rotation từ `k1` sang `k2`.
+An `orders-api` system serves multiple server-to-server clients calling `POST /v1/orders`. Each client uses HMAC-SHA256 with its own secret; the verifier runs three replicas across two deployment regions behind an API gateway. Timestamps are signed and accepted within a `±300`-second window; the nonce store is shared, and keys rotate from `k1` to `k2`.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. **Chốt format:** chọn **16 byte CSPRNG → 22 ký tự Base64URL không padding**. Viết bảng phân biệt nonce 16 byte, 128 bit và tag HMAC 32 byte/43 ký tự.
-2. **Lập luận xác suất:** tính approximate birthday collision khi một client sinh `10^6` rồi `10^9` nonce trong cùng phạm vi. So với 64/96/128 bit và giải thích điều đó ảnh hưởng availability chứ không tự cấp khả năng giả mạo HMAC.
-3. **Viết Java generator:** dùng `SecureRandom.nextBytes` với `byte[16]`, encode Base64URL không padding; không dùng `Random`, timestamp hoặc UUID text thay thế tùy tiện.
-4. **Viết strict parser:** yêu cầu đúng 22 ASCII chars, decode đúng 16 bytes, re-encode bằng Base64URL rồi so text để loại noncanonical pad bits. Test `22 chữ A` và `21 chữ A + B`.
-5. **Viết canonical request:** chứa version, method, URI thực tế, Host tin cậy, signed headers, timestamp, **nonce**, SHA-256 raw body, LF/UTF-8. Chứng minh sửa nonce sau ký làm HMAC fail.
-6. **Dùng scoped KeyStore:** tra đúng `(env, clientId, keyId, audience)` và key state trước khi so 32-byte HMAC tag; principal chỉ được tạo **sau verify**.
-7. **Thiết kế NonceStore:** key namespace theo client/principal và environment/audience, atomic claim, TTL tối thiểu `2W + margin` nếu fixed TTL từ lúc claim; không tách theo key ID tạo lỗ qua rotation.
-8. **Kiểm thử race:** cho hai verifier cùng claim đúng nonce một lúc, bảo đảm tối đa một được phép đi vào backend. Khi nonce store lỗi, policy phải **fail closed**.
-9. **Kiểm thử gateway:** duplicate `X-Nonce`, header value sai size, proxy đổi method/Host/path/body hoặc forwarded header giả. Không dùng client-supplied authentication context để vượt kiểm tra.
-10. **Bài toán nghiệp vụ:** gửi lại request với nonce cũ, rồi retry bằng nonce mới nhưng cùng `Idempotency-Key`; giải thích cách replay gate và idempotency service khác nhau. Thử principal ký đúng nhưng truy cập đơn của tenant khác.
+1. **Lock format:** choose **16 CSPRNG bytes → 22 unpadded Base64URL characters**. Write a table distinguishing 16-byte nonce, 128 bits, and 32-byte / 43-char HMAC tag.
+2. **Probability rationale:** compute approximate birthday collisions when a client generates `10^6` and `10^9` nonces within the same scope. Compare 64/96/128 bits and explain why collisions impact availability rather than enabling HMAC forgery.
+3. **Write Java generator:** use `SecureRandom.nextBytes` with `byte[16]` and encode unpadded Base64URL; never substitute `Random`, timestamps, or arbitrary UUID text.
+4. **Write strict parser:** require exact 22 ASCII chars, decode to exact 16 bytes, re-encode Base64URL and compare text to reject noncanonical pad bits. Test `22 'A's` and `21 'A's + 'B'`.
+5. **Write canonical request:** include version, method, real URI, trusted Host, signed headers, timestamp, **nonce**, raw-body SHA-256, LF/UTF-8. Prove changing the nonce post-signing makes HMAC fail.
+6. **Use scoped KeyStore:** look up `(env, clientId, keyId, audience)` and key state before comparing the 32-byte HMAC tag; create principal **only after verification**.
+7. **Design NonceStore:** key namespace by client/principal and environment/audience, atomic claim, minimum TTL `2W + margin` if fixed from claim time; do not split by key ID creating gaps across rotation.
+8. **Test races:** have two verifiers concurrently claim the exact same nonce, ensuring at most one proceeds to the backend. On nonce store errors, policy must **fail closed**.
+9. **Test gateway:** duplicate `X-Nonce`, malformed header size, proxy changing method/Host/path/body, or spoofed forwarded headers. Never let client-supplied authentication context bypass checks.
+10. **Business scenario:** resend a request with an old nonce, then retry with a fresh nonce and the same `Idempotency-Key`; explain how the replay gate and idempotency service differ. Test a validly signed principal accessing another tenant's order.
 
-**Tiêu chí hoàn thành:** có bằng chứng **nonce gốc 16 byte ngẫu nhiên → Base64URL canonical 22 ký tự → nonce được HMAC ký → server strict decode/verify → atomic claim trong TTL → authorization**. Người học phải giải thích được vì sao chỉ tăng nonce từ 16 lên 32 byte **không thay thế** việc giữ nonce đã dùng hoặc bảo vệ key bị lộ.
+**Completion criteria:** demonstrate **16 random raw bytes → canonical 22-char Base64URL → HMAC-signed nonce → strict server decode/verify → atomic claim within TTL → authorization**. Learners must be able to explain why merely growing nonces from 16 to 32 bytes **cannot replace** storing used nonces or protecting compromised keys.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Nonce length** phải được đo bằng **raw random bytes và entropy**, không chỉ đếm ký tự hiển thị. Một profile phổ biến, dễ kiểm thử là **16 byte từ CSPRNG = 128 bit ngẫu nhiên**, vận chuyển bằng **Base64URL không padding dài đúng 22 ký tự**. Verifier kiểm tra decode **đúng 16 byte**, encoding canonical, đưa **nonce text vào HMAC canonical request**, rồi chỉ **sau HMAC hợp lệ** mới claim nonce bằng **shared atomic store có TTL phủ toàn bộ cửa sổ timestamp**. Độ dài tốt giúp giảm collision; chống replay thực sự vẫn cần **state**, và hệ thống hoàn chỉnh vẫn cần key rotation, proxy/gateway consistency, idempotency và **authorization**.
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Nonce length** must be measured in **raw random bytes and entropy**, not merely visible character count. A common, easily testable profile is **16 bytes from a CSPRNG = 128 random bits**, carried as **unpadded Base64URL of exactly 22 characters**. The verifier checks decoding to **exactly 16 bytes** and canonical encoding, places the **nonce string inside the HMAC canonical request**, and only **after a valid HMAC** claims the nonce via a **shared atomic store whose TTL spans the entire timestamp window**. Good length lowers collisions; true anti-replay still requires **state**, and a complete system still requires key rotation, proxy/gateway consistency, idempotency, and **authorization**.

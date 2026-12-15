@@ -1,42 +1,42 @@
-# Flow, subflow, execution và thứ tự thực hiện
+# Flow, Subflow, Execution, and Execution Order
 
-Trong Keycloak, một authentication flow không đơn thuần là danh sách màn hình được hiển thị từ trên xuống dưới. Nó là một cây các bước xác thực và nhánh xử lý. Mỗi bước được xét trong phạm vi cha của nó, theo requirement, trạng thái hiện tại và kết quả của các bước liên quan.
+In Keycloak, an authentication flow is not simply a list of screens displayed from top to bottom. It is a tree of authentication steps and processing branches. Each step is evaluated within its parent's scope, according to its requirement, current state, and the outcomes of related steps.
 
-Vì vậy, hai cấu hình có cùng các authenticator nhưng khác cách lồng subflow có thể tạo ra hai chính sách đăng nhập khác hẳn nhau. Đổi một bước từ Required sang Alternative cũng không chỉ làm bước đó trở thành “không bắt buộc”. Nó thay đổi cách Keycloak quyết định một nhóm đã đạt yêu cầu hay chưa.
+Therefore, two configurations containing the same authenticators but nested differently into subflows can produce completely different login policies. Changing a step from Required to Alternative also does more than make it "optional." It changes how Keycloak determines whether a group has met its requirements.
 
-Bài học giải thích cách đọc và thiết kế cây flow trong nền tảng quản lý danh tính Keycloak, sử dụng ví dụ trung lập về ngôn ngữ và framework. Mục tiêu là suy được đường đi thực tế của một lượt xác thực, thay vì chỉ nhận biết tên các hàng trong giao diện quản trị.
+This lesson explains how to read and design flow trees in the Keycloak identity management platform, using language- and framework-neutral examples. The goal is to deduce the actual path of an authentication attempt rather than just recognizing row names in the admin interface.
 
-## 1. Bốn khái niệm cần tách biệt
+## 1. Four Concepts to Keep Separate
 
-### Flow: một định nghĩa quy trình
+### Flow: A Workflow Definition
 
-Flow là một vùng chứa các bước và nhóm bước cho một ngữ cảnh xác thực. Keycloak có những ngữ cảnh khác nhau như đăng nhập trình duyệt, đăng ký, khôi phục thông tin xác thực hoặc xử lý đăng nhập qua nhà cung cấp danh tính.
+A flow is a container of steps and step groups for an authentication context. Keycloak has distinct contexts such as browser login, registration, credential recovery, or handling login via an identity provider.
 
-Một flow có thể là điểm vào được hệ thống chọn cho một loại yêu cầu. Việc tạo ra định nghĩa flow chưa làm mọi yêu cầu đăng nhập tự động sử dụng nó. Cần xem cách flow được chọn hoặc gắn với ngữ cảnh đang xét.
+A flow can serve as the entry point selected by the system for a type of request. Creating a flow definition does not make every login request use it automatically. You must examine how the flow is selected or bound to the context in question.
 
-Trong bài này, các ví dụ chủ yếu là flow dành cho đăng nhập trình duyệt. Không suy rằng một bước hiển thị form trình duyệt có thể dùng nguyên dạng cho mọi loại giao thức hoặc luồng xác thực khác.
+In this lesson, examples primarily cover browser login flows. Do not infer that a step displaying a browser form can be used as-is for every other protocol or authentication flow type.
 
-### Subflow: nhóm lồng bên trong cây
+### Subflow: A Nested Group Inside the Tree
 
-Subflow là một nhóm có các phần tử con, giúp biểu diễn phạm vi chính sách. Nó được đặt trong flow cha và có requirement tại vị trí đó. Các phần tử bên trong lại có requirement riêng đối với subflow này.
+A subflow is a group containing child elements that helps represent policy scope. It is placed inside a parent flow and has a requirement at that position. The elements inside have their own requirements relative to this subflow.
 
-Điểm quan trọng là **cấp cha trực tiếp**. Một OTP Form Required nằm trong subflow Alternative không có nghĩa OTP luôn chạy ở mọi lượt đăng nhập. Nó bắt buộc khi nhánh cha tương ứng thực sự được thực hiện và yêu cầu bước đó.
+The key point is the **direct parent level**. An OTP Form set to Required inside an Alternative subflow does not mean OTP always runs on every login. It is mandatory when the corresponding parent branch is actually executed and requires that step.
 
-### Execution: một vị trí thực thi
+### Execution: An Execution Position
 
-Execution thể hiện một bước được cấu hình trong flow. Với một bước authenticator, nó gắn logic thực thi với requirement, vị trí và cấu hình tương ứng. Ví dụ có thể là kiểm tra cookie SSO, hiển thị form tên người dùng và mật khẩu, hoặc xác thực OTP.
+An execution represents a configured step in a flow. For an authenticator step, it binds execution logic with the corresponding requirement, position, and configuration. Examples include checking an SSO cookie, displaying a username and password form, or validating an OTP.
 
-Một loại authenticator không đồng nhất với một execution cụ thể. Cùng một loại có thể xuất hiện ở các vị trí khác nhau với cấu hình hoặc phạm vi khác nhau. Khi phân tích sự cố, chỉ nói “OTP là Required” chưa đủ; phải nói OTP nào, ở subflow nào và subflow cha có requirement gì.
+An authenticator type is not identical to a specific execution. The same type may appear at different positions with different configurations or scopes. When analyzing an incident, simply saying "OTP is Required" is insufficient; you must specify which OTP, in which subflow, and what requirement the parent subflow holds.
 
-### Thứ tự: quan hệ thực hiện trong một phạm vi
+### Order: Execution Relationship Within a Scope
 
-Các execution và subflow có thứ tự trong nhóm cha. Thứ tự quyết định bước nào được xét trước, nhưng còn chịu quy tắc của requirement và hành vi của authenticator. Không thể lấy tất cả các hàng đang hiển thị, bỏ qua thụt lề rồi đọc như một danh sách phẳng.
+Executions and subflows are ordered within their parent group. Order determines which step is evaluated first, subject to requirement rules and authenticator behavior. You cannot take all visible rows, ignore indentation, and read them as a flat list.
 
-Tài liệu quản trị Keycloak mô tả flow như vùng chứa xác thực, màn hình và hành động; các hàng thụt lề thuộc subflow và có thể được thực hiện hay không tùy hành vi của cha. [Authentication flows trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak admin documentation describes flows as containers of authentications, screens, and actions; indented rows belong to subflows and may or may not execute depending on parent behavior. [Authentication flows in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-## 2. Đọc cây trước khi đọc thứ tự
+## 2. Read the Tree Before Reading the Order
 
-Xét cây minh họa sau. Đây là ví dụ phục vụ học tập, không cam kết trùng nguyên dạng flow mặc định của mọi phiên bản Keycloak:
+Consider the following illustrative tree. This is a learning example and is not guaranteed to match the exact default flow of every Keycloak version:
 
 ```text
 Browser Lab
@@ -48,17 +48,17 @@ Browser Lab
         └── OTP Form                    REQUIRED
 ```
 
-Có ba phạm vi:
+There are three scopes:
 
-| Phạm vi cha | Những phần tử ngang cấp trực tiếp |
+| Parent Scope | Direct Sibling Elements |
 |---|---|
 | Browser Lab | Cookie, Interactive Forms |
 | Interactive Forms | Username Password Form, OTP When Configured |
 | OTP When Configured | Condition - User Configured, OTP Form |
 
-Cookie và Username Password Form không ngang cấp. Interactive Forms và OTP Form cũng không ngang cấp. Đây là điều cần xác định trước khi áp dụng quy tắc Required hoặc Alternative.
+Cookie and Username Password Form are not siblings. Interactive Forms and OTP Form are not siblings either. This must be established before applying Required or Alternative rules.
 
-Mỗi dòng trong cây có thể được mô tả bằng một đường dẫn:
+Each line in the tree can be described by a path:
 
 ```text
 Browser Lab / Cookie
@@ -66,187 +66,187 @@ Browser Lab / Interactive Forms / Username Password Form
 Browser Lab / Interactive Forms / OTP When Configured / OTP Form
 ```
 
-Đường dẫn có ích hơn tên ngắn khi thảo luận một flow lớn có nhiều nhóm cùng dùng OTP, WebAuthn hoặc kiểm tra điều kiện.
+Paths are more helpful than short names when discussing a large flow with multiple groups using OTP, WebAuthn, or condition checks.
 
-Trong giao diện quản trị, tên hiển thị và thụt lề giúp đọc cấu trúc. Đừng chỉ dựa vào tên nhóm như “MFA Required” để suy chính sách; tên là nhãn cho con người, requirement và cây thực tế mới điều khiển đường đi.
+In the admin interface, display names and indentation help read the structure. Do not rely solely on group names like "MFA Required" to infer policy; names are labels for humans, while actual requirements and the tree control the path.
 
-## 3. Requirement quyết định cách một cấp đạt yêu cầu
+## 3. Requirements Decide How a Level Is Satisfied
 
-| Requirement | Cách hiểu |
+| Requirement | How to Understand |
 |---|---|
-| REQUIRED | Các phần tử bắt buộc trong phạm vi phải hoàn tất thành công |
-| ALTERNATIVE | Một phương án thành công có thể đủ cho nhóm các phương án thay thế |
-| DISABLED | Phần tử bị loại khỏi việc thực hiện và đánh giá thành công |
-| CONDITIONAL | Chỉ dành cho subflow; quyết định có áp dụng nhóm đó dựa trên các condition |
+| REQUIRED | Mandatory elements in the scope must complete successfully |
+| ALTERNATIVE | One successful option can suffice for the group of alternative choices |
+| DISABLED | Element is excluded from execution and success evaluation |
+| CONDITIONAL | For subflows only; determines whether to apply the group based on conditions |
 
-Theo quy tắc Keycloak, nếu cùng cấp có các phần tử Required cần thực hiện, các phần tử Alternative ở cấp ấy không được dùng như một chuỗi phương án bổ sung. Subflow Conditional có các condition đều đúng hoạt động như Required; một condition sai làm nhóm hoạt động như Disabled. [Quy tắc requirement của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+According to Keycloak rules, if the same level has Required elements that must execute, Alternative elements at that level are not used as a chain of supplementary options. A Conditional subflow whose conditions are all true behaves like Required; a false condition makes the group behave like Disabled. [Keycloak requirement rules](https://www.keycloak.org/docs/latest/server_admin/).
 
-### Required không có nghĩa luôn hiện màn hình
+### Required Does Not Mean Always Showing a Screen
 
-Một execution Required có thể kiểm tra trạng thái hoặc thực hiện một hành động mà không cần hiển thị form. Việc bắt buộc thành công và việc có màn hình tương tác là hai thuộc tính khác nhau.
+A Required execution may check state or perform an action without displaying a form. Being mandatory to succeed and having an interactive screen are two different properties.
 
-Ngoài ra, Required còn phụ thuộc cha có được thực hiện hay không. Nếu cha đã bị bỏ qua vì một nhánh Alternative khác thành công, các bước Required bên trong cha đó không trở thành nghĩa vụ độc lập ở bên ngoài.
+Furthermore, Required depends on whether the parent executes. If the parent is skipped because another Alternative branch succeeded, Required steps inside that parent do not become independent external obligations.
 
-### Alternative không có nghĩa “thích thì bỏ qua”
+### Alternative Does Not Mean "Skip If You Want"
 
-Trong một nhóm các phương án thay thế, hệ thống vẫn cần một đường hợp lệ để nhóm đạt yêu cầu. Chọn Alternative không phải cách tự động cho phép tất cả người dùng bỏ qua một bước xác thực.
+In a group of alternatives, the system still needs one valid path for the group to succeed. Choosing Alternative is not a way to automatically let all users skip an authentication step.
 
-Alternative cũng không bảo đảm khi người dùng nhập sai một thông tin xác thực, Keycloak sẽ tự thử mọi nhánh còn lại. Kết quả thất bại, form challenge và việc cho chọn phương thức khác còn phụ thuộc authenticator và cấu hình.
+Alternative also does not guarantee that when a user enters invalid credentials, Keycloak will automatically try every remaining branch. Failure outcomes, form challenges, and allowing selection of other methods depend on the authenticators and configuration.
 
-### Conditional không có nghĩa “sai thì chặn”
+### Conditional Does Not Mean "Deny When False"
 
-Một điều kiện sai thường làm subflow Conditional không được áp dụng. Nó không tự biến thành kết quả từ chối toàn bộ đăng nhập.
+A false condition usually causes the Conditional subflow not to be applied. It does not automatically turn into a denial of the entire login.
 
-Ví dụ, nhóm “MFA cho người có role operator” chứa condition kiểm tra role và OTP. Người không có role có thể đi tiếp mà không qua nhóm này. Nếu mục tiêu là từ chối người không có role, cần thiết kế nhánh từ chối rõ ràng; không dùng điều kiện kích hoạt MFA như một quy tắc từ chối ngầm.
+For example, a group "MFA for users with role operator" contains a role check condition and OTP. Users without the role can proceed without passing through this group. If the goal is to deny users lacking the role, design an explicit deny branch; do not use an MFA activation condition as an implicit deny rule.
 
-### Disabled không có nghĩa đã xóa cấu hình
+### Disabled Does Not Mean Configuration Was Deleted
 
-Một bước Disabled vẫn có thể hiện diện trong định nghĩa nhưng không tham gia vào đường xác thực như bước đang bật. Khi bật lại, cấu hình cũ của nó có thể vẫn có tác động. Vì vậy, cần kiểm tra cả cấu hình lẫn requirement khi khôi phục một bước.
+A Disabled step can still remain in the definition while not participating in the authentication path like an enabled step. When re-enabled, its old configuration may still take effect. Therefore, check both configuration and requirement when restoring a step.
 
-## 4. Theo dấu ba lượt đăng nhập trên cùng một cây
+## 4. Tracing Three Login Attempts on the Same Tree
 
-Quay lại cây Browser Lab. Giả sử chỉ xét những cơ chế được vẽ trong cây, không có yêu cầu nâng mức xác thực hoặc chính sách khác làm thay đổi đường đi.
+Returning to the Browser Lab tree. Assume only the mechanisms drawn in the tree are considered, with no authentication level elevation requests or other policies altering the path.
 
-### Trường hợp A: cookie SSO đáp ứng yêu cầu
+### Case A: SSO Cookie Satisfies the Requirement
 
-1. Keycloak xét Cookie ở cấp Browser Lab.
-2. Cookie xác nhận được trạng thái đăng nhập phù hợp.
-3. Cấp trên có một phương án Alternative thành công.
-4. Interactive Forms không cần chạy.
-5. Các bước mật khẩu và OTP bên trong Interactive Forms không được thực hiện ở lượt này.
+1. Keycloak evaluates Cookie at the Browser Lab level.
+2. Cookie verifies an appropriate login state.
+3. The top level has one successful Alternative option.
+4. Interactive Forms does not need to run.
+5. Password and OTP steps inside Interactive Forms are not executed in this attempt.
 
-Điểm kết luận là nhánh Forms đã được bỏ qua. Không nên ghi log phân tích thành “OTP Required bị Keycloak bỏ qua sai” khi OTP nằm trong một nhánh cha không được chọn.
+The conclusion is that the Forms branch was skipped. Do not log analysis as "OTP Required was wrongly skipped by Keycloak" when OTP sits inside an unselected parent branch.
 
-Tuy nhiên, từ việc Cookie thành công không thể tự suy phiên SSO đã đạt một mức MFA cụ thể. Yêu cầu về độ mới xác thực, mức bảo đảm hoặc step-up cần được biểu diễn và kiểm chứng bằng cơ chế tương ứng; chỉ nhìn thấy OTP trong một nhánh không chứng minh mọi lần dùng SSO đều đi qua OTP.
+However, Cookie succeeding does not imply the SSO session meets a specific MFA level. Requirements for authentication freshness, assurance level, or step-up must be represented and verified with corresponding mechanisms; merely seeing OTP in one branch does not prove every SSO usage went through OTP.
 
-### Trường hợp B: không có cookie SSO, người dùng đã có OTP
+### Case B: No SSO Cookie, User Already Has OTP
 
-1. Cookie không xác thực được bằng trạng thái SSO hiện có.
-2. Keycloak đi vào Interactive Forms như một phương án còn phù hợp.
-3. Username Password Form yêu cầu người dùng chứng minh danh tính bằng mật khẩu.
-4. Sau khi bước đó thành công, người dùng đã được xác định cho các bước tiếp theo.
-5. Condition - User Configured nhận thấy thông tin xác thực OTP cần thiết đã được cấu hình trong ngữ cảnh ví dụ.
-6. Subflow OTP When Configured được áp dụng.
-7. OTP Form phải hoàn tất thành công để nhánh Forms hoàn tất.
+1. Cookie cannot authenticate using existing SSO state.
+2. Keycloak enters Interactive Forms as a remaining eligible option.
+3. Username Password Form requires the user to prove identity with a password.
+4. After that step succeeds, the user is identified for subsequent steps.
+5. Condition - User Configured sees that the needed OTP credential is configured in the example context.
+6. The OTP When Configured subflow is applied.
+7. OTP Form must complete successfully for the Forms branch to complete.
 
-Ở đây, OTP là Required bên trong nhóm đã được kích hoạt. Việc mật khẩu đúng chưa đủ để kết thúc nhánh Forms.
+Here, OTP is Required inside the activated group. A correct password alone is not enough to finish the Forms branch.
 
-### Trường hợp C: không có cookie SSO, người dùng chưa có OTP
+### Case C: No SSO Cookie, User Does Not Have OTP
 
-1. Keycloak đi vào Interactive Forms.
-2. Username Password Form hoàn tất thành công.
-3. Condition - User Configured không thỏa với cấu hình OTP của ví dụ.
-4. Nhóm OTP When Configured được bỏ qua.
-5. Nhánh có thể hoàn tất mà không yêu cầu OTP nếu không có yêu cầu khác.
+1. Keycloak enters Interactive Forms.
+2. Username Password Form completes successfully.
+3. Condition - User Configured is not satisfied for the example's OTP configuration.
+4. The OTP When Configured group is skipped.
+5. The branch can complete without requiring OTP if there are no other requirements.
 
-Cây này thể hiện “hỏi OTP khi người dùng đã cấu hình”, không thể tự được coi là “bắt buộc mọi người dùng phải có MFA”. Nếu chính sách yêu cầu tất cả người dùng phải đăng ký yếu tố thứ hai, cần thêm chính sách đăng ký hoặc đường xử lý thích hợp.
+This tree expresses "ask for OTP when the user has configured it," and cannot be treated as "mandatory MFA for all users." If policy requires all users to enroll a second factor, an enrollment policy or appropriate handling path must be added.
 
-### Bảng tổng hợp
+### Summary Table
 
-| Điều kiện ban đầu | Nhánh tương tác | Mật khẩu | OTP theo cây ví dụ |
+| Initial Condition | Interactive Branch | Password | OTP per Example Tree |
 |---|---|---|---|
-| SSO đáp ứng yêu cầu | Không cần chạy | Không hỏi lại | Không hỏi lại ở nhánh này |
-| Không SSO, đã cấu hình OTP | Chạy | Bắt buộc | Bắt buộc sau mật khẩu |
-| Không SSO, chưa cấu hình OTP | Chạy | Bắt buộc | Nhóm điều kiện bị bỏ qua |
-| Không SSO, mật khẩu sai | Chưa đạt | Thất bại hoặc tiếp tục challenge theo cơ chế | Không được coi như đã vượt qua mật khẩu |
+| SSO satisfies requirement | Does not need to run | Not asked again | Not asked again in this branch |
+| No SSO, OTP configured | Runs | Mandatory | Mandatory after password |
+| No SSO, OTP not configured | Runs | Mandatory | Conditional group skipped |
+| No SSO, wrong password | Not satisfied | Fails or continues challenge per mechanism | Not treated as having passed password |
 
-## 5. Thứ tự thực hiện còn bao gồm việc tạm dừng và tiếp tục
+## 5. Execution Order Also Includes Pausing and Resuming
 
-Một execution không nhất thiết bắt đầu và kết thúc trong cùng một HTTP request. Nó có thể trả về một challenge, chẳng hạn form đăng nhập, yêu cầu OTP hoặc một bước chuyển sang hệ thống xác thực khác.
+An execution does not necessarily start and finish within the same HTTP request. It may return a challenge, such as a login form, an OTP prompt, or a redirect to another authentication system.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant K as Bộ xử lý flow Keycloak
-    U->>B: Mở ứng dụng cần đăng nhập
-    B->>K: Bắt đầu xác thực
-    K->>K: Chọn flow và xét nhánh phù hợp
-    K-->>B: Challenge nhập tên người dùng/mật khẩu
-    U->>B: Gửi thông tin xác thực
-    B->>K: Tiếp tục lượt xác thực
-    K->>K: Xác minh, đánh dấu bước hoàn tất
-    K->>K: Xét subflow điều kiện
-    K-->>B: Challenge OTP nếu nhóm được áp dụng
-    U->>B: Gửi OTP
-    B->>K: Tiếp tục lượt xác thực
-    K->>K: Hoàn tất các nghĩa vụ còn lại
-    K-->>B: Kết quả xác thực theo giao thức
+    actor U as User
+    participant B as Browser
+    participant K as Keycloak Flow Processor
+    U->>B: Open application requiring login
+    B->>K: Start authentication
+    K->>K: Select flow and evaluate appropriate branch
+    K-->>B: Challenge for username/password entry
+    U->>B: Submit credentials
+    B->>K: Continue authentication attempt
+    K->>K: Verify, mark step complete
+    K->>K: Evaluate conditional subflow
+    K-->>B: OTP challenge if group applies
+    U->>B: Submit OTP
+    B->>K: Continue authentication attempt
+    K->>K: Complete remaining obligations
+    K-->>B: Protocol authentication result
 ```
 
-Vì vậy, thứ tự cấu hình là thứ tự logic, không phải lịch gửi mọi màn hình cùng lúc. Trạng thái của lượt xác thực giúp Keycloak biết bước nào đang chờ tương tác và bước nào đã hoàn tất.
+Thus, configuration order is logical order, not a schedule for sending all screens at once. The state of the authentication attempt lets Keycloak know which step is awaiting interaction and which steps are completed.
 
-Một challenge đang hiển thị không đồng nghĩa execution đã thành công. Người dùng còn có thể nhập sai, bỏ dở, hết thời gian hoặc chọn đường khác được hỗ trợ.
+A displayed challenge does not mean the execution has succeeded. The user can still enter wrong input, abandon the flow, time out, or choose another supported path.
 
-Các sự kiện như làm mới trang, mở thêm tab hoặc dùng nút Back cần được kiểm tra theo cơ chế phiên xác thực. Không suy việc trang OTP xuất hiện hai lần có nghĩa trong cây có hai execution OTP; có thể đó là lặp challenge, phiên xác thực khác hoặc trạng thái tương tác chưa hoàn tất.
+Events like refreshing the page, opening additional tabs, or using the Back button must be tested against the authentication session mechanism. Do not assume seeing the OTP page twice means there are two OTP executions in the tree; it could be a repeated challenge, another authentication session, or incomplete interaction state.
 
-## 6. Thứ tự cần tuân theo phụ thuộc dữ liệu
+## 6. Order Must Respect Data Dependencies
 
-Một số bước chỉ có nghĩa sau khi đã biết người dùng. Ví dụ, kiểm tra role, thuộc tính người dùng hoặc loại credential đã đăng ký cần ngữ cảnh danh tính phù hợp.
+Some steps only make sense after the user is known. For example, checking roles, user attributes, or registered credential types requires an appropriate identity context.
 
-Nếu đặt những bước ấy trước phần xác định người dùng, quản trị viên có thể gặp:
+If those steps are placed before user identification, administrators may encounter:
 
-- Điều kiện không có đủ dữ liệu để đánh giá như kỳ vọng.
-- Authenticator không thể xử lý vì người dùng chưa được xác định.
-- Người dùng bị đưa vào một đường không phù hợp với trạng thái credential.
-- Một kiểm tra bảo mật chỉ chạy ở nhánh này nhưng bị bỏ qua ở nhánh khác.
+- Conditions lacking sufficient data to evaluate as expected.
+- Authenticators unable to process because the user has not been identified.
+- Users routed into a path unsuitable for their credential state.
+- A security check running only in one branch while skipped in another.
 
-Cần phân biệt việc **xác định người dùng** và **chứng minh người dùng**. Một form nhận username có thể xác định tài khoản mà chưa chứng minh người gửi có quyền sử dụng tài khoản đó. Không dùng kết quả tra cứu tài khoản thay cho xác thực.
+Distinguish between **identifying the user** and **proving the user**. A form accepting a username may identify the account without proving the sender has the right to use that account. Do not treat account lookup results as authentication.
 
-Khi thiết kế, ghi phụ thuộc theo dạng:
+When designing, document dependencies as:
 
 ```text
-Kiểm tra credential đã cấu hình
-  cần: người dùng đã được xác định theo đúng ngữ cảnh
+Check configured credential
+  requires: user is identified in the right context
 
-Yêu cầu OTP để hoàn tất xác thực
-  cần: nhánh cha đang được áp dụng và có yếu tố đầu tiên phù hợp
+Require OTP to complete authentication
+  requires: parent branch is active and an appropriate first factor exists
 
-Kiểm tra chính sách phiên của người dùng
-  cần: danh tính đã rõ và vị trí kiểm tra đúng với các đường đăng nhập
+Check user session policy
+  requires: identity is clear and check position aligns with login paths
 ```
 
-Danh sách phụ thuộc giúp giải thích vì sao kéo một hàng lên trên có thể làm thay đổi bảo mật, dù requirement vẫn giữ nguyên.
+A dependency list helps explain why dragging a row upward can alter security even when the requirement stays the same.
 
-## 7. Dùng subflow để đặt đúng dấu ngoặc chính sách
+## 7. Use Subflows to Place Policy Parentheses Correctly
 
-Có thể dùng biểu thức logic để hỗ trợ suy nghĩ, miễn là nhớ rằng flow còn có challenge và hành vi authenticator.
+Boolean-like expressions can help organize thinking, provided you remember flows also involve challenges and authenticator behaviors.
 
-Giả sử yêu cầu nghiệp vụ là một trong hai cách:
+Suppose the business requirement is one of two ways:
 
 ```text
-Phương thức passwordless
-HOẶC
-(Mật khẩu VÀ OTP)
+Passwordless method
+OR
+(Password AND OTP)
 ```
 
-Cách biểu diễn khái niệm là:
+The conceptual representation is:
 
 ```text
 Choice of Authentication Methods
 ├── Passwordless Path                ALTERNATIVE
-│   └── Xác thực passwordless        REQUIRED
+│   └── Passwordless authentication  REQUIRED
 └── Password and OTP Path            ALTERNATIVE
-    ├── Kiểm tra mật khẩu            REQUIRED
-    └── Kiểm tra OTP                 REQUIRED
+    ├── Password check               REQUIRED
+    └── OTP check                    REQUIRED
 ```
 
-Các nhãn bước ở ví dụ này mô tả trách nhiệm, không phải danh sách provider để sao chép nguyên vào Admin Console. Cần chọn authenticator thực tế, ngữ cảnh xác định người dùng và chính sách credential phù hợp khi triển khai.
+The step labels in this example describe responsibilities, not a literal list of providers to copy verbatim into the Admin Console. You must select actual authenticators, user identification context, and appropriate credential policies during implementation.
 
-Điều quan trọng là hai nhánh bên ngoài thay thế nhau; trong nhánh mật khẩu, hai bước đều bắt buộc. Subflow tạo ra dấu ngoặc bao quanh cặp mật khẩu và OTP.
+The key is that the two outer branches are alternatives; inside the password branch, both steps are mandatory. The subflow creates parentheses around the password and OTP pair.
 
-### Sai lầm khi làm phẳng các phương thức
+### Mistake of Flattening Methods
 
 ```text
 Authentication Methods
-├── Kiểm tra mật khẩu                ALTERNATIVE
-├── Kiểm tra OTP                     ALTERNATIVE
-└── Xác thực passwordless            ALTERNATIVE
+├── Password check                   ALTERNATIVE
+├── OTP check                        ALTERNATIVE
+└── Passwordless authentication      ALTERNATIVE
 ```
 
-Cây phẳng không còn biểu diễn cặp “mật khẩu và OTP”. Một phương án Alternative thành công có thể đủ ở cấp đó. Ngoài ra, bước OTP còn có thể thiếu ngữ cảnh người dùng nếu chưa có bước xác định phù hợp.
+The flattened tree no longer expresses the "password and OTP" pair. One successful Alternative option can suffice at that level. Additionally, the OTP step may lack user context without an appropriate identification step.
 
-### Sai lầm khi trộn requirement ở cùng cấp
+### Mistake of Mixing Requirements at the Same Level
 
 ```text
 Browser Lab
@@ -255,15 +255,15 @@ Browser Lab
 └── OTP Form                         REQUIRED
 ```
 
-Không đọc cây này thành “thử Cookie trước; nếu không được thì bắt buộc mật khẩu và OTP”. Required và Alternative ở cùng cấp không tạo ra mẫu fallback như vậy. Cần nhóm các bước bắt buộc vào một subflow rồi đặt nhóm đó trong quan hệ Alternative với Cookie nếu đó là chính sách mong muốn.
+Do not read this tree as "try Cookie first; if that fails, require password and OTP." Required and Alternative at the same level do not create such a fallback pattern. Group the mandatory steps into a subflow and place that group in an Alternative relationship with Cookie if that is the desired policy.
 
-Sau khi sửa cây, phải xem lại cả ý nghĩa của Cookie: nó cho phép tái sử dụng phiên nào và có đáp ứng yêu cầu hiện tại hay không.
+After fixing the tree, also review what Cookie means: which sessions it allows reusing and whether they meet current requirements.
 
-## 8. Đọc condition như cổng kích hoạt một nhóm
+## 8. Read Conditions as Activation Gates for a Group
 
-Condition là một execution đặc biệt dùng đánh giá điều kiện cho subflow Conditional. Nó không nhất thiết chứng minh người dùng sở hữu thêm yếu tố xác thực.
+A condition is a special execution used to evaluate criteria for a Conditional subflow. It does not necessarily prove the user possesses an additional authentication factor.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Interactive Login
@@ -273,115 +273,115 @@ Interactive Login
     └── OTP Form                     REQUIRED
 ```
 
-Cấu hình condition được đặt để nhận biết role mục tiêu. Cây trên cần được đọc thành:
+The condition is configured to recognize the target role. The tree above should be read as:
 
 ```text
-Sau khi hoàn tất bước mật khẩu,
-ếu điều kiện role của nhóm thỏa,
-thì phải hoàn tất OTP của nhóm.
+After completing the password step,
+if the group's role condition is satisfied,
+then the group's OTP must be completed.
 ```
 
-Không đọc thành:
+Do not read it as:
 
 ```text
-Chỉ người có role mới được đăng nhập.
+Only users with the role may log in.
 ```
 
-Nếu không có role, condition có thể làm nhóm không áp dụng và người dùng vẫn đi tiếp theo các nghĩa vụ còn lại.
+Without the role, the condition can cause the group not to apply and the user still proceeds according to remaining obligations.
 
-Khi có nhiều condition trong cùng nhóm, cần xác định quan hệ đánh giá của chúng. Trong cơ chế conditional được mô tả ở Keycloak, tất cả condition phải thỏa để nhóm được áp dụng. Không đặt hai condition vào cùng nhóm rồi suy chúng là lựa chọn OR.
+When there are multiple conditions in the same group, determine their evaluation relationship. In the conditional mechanism described in Keycloak, all conditions must be satisfied for the group to apply. Do not place two conditions in the same group and assume they act as an OR choice.
 
-Một nhóm Conditional không có condition phù hợp cũng không phải cách viết “luôn chạy”. Cần tạo subflow với requirement thể hiện đúng ý định và kiểm tra cấu hình theo phiên bản đang dùng.
+A Conditional subflow without suitable conditions is also not a way to write "always run." Create a subflow with a requirement expressing true intent and check configuration for the version in use.
 
-Nếu muốn từ chối theo điều kiện, nên biểu diễn điều kiện kích hoạt nhánh từ chối và hành động từ chối một cách tường minh. Việc thiết kế chính sách cho phép hoặc từ chối cần có các ca đối chứng, đặc biệt người thiếu role, thiếu attribute hoặc chưa có credential.
+If conditional denial is desired, explicitly express the condition triggering a deny branch and the deny action. Designing allow or deny policies requires control test cases, especially users lacking roles, lacking attributes, or lacking credentials.
 
-## 9. Flow được định nghĩa chưa chắc là flow được sử dụng
+## 9. A Defined Flow Is Not Necessarily the Used Flow
 
-Trước khi phân tích một đường đi bất thường, xác nhận chính xác flow mà yêu cầu đã chọn. Một realm có thể có nhiều định nghĩa với tên gần giống nhau, các bản sao phục vụ thử nghiệm hoặc lựa chọn khác theo ngữ cảnh client và chính sách.
+Before analyzing an unusual path, verify the exact flow selected by the request. A realm may contain multiple definitions with similar names, test copies, or different selections based on client context and policies.
 
-Quy trình kiểm tra nên là:
+The verification procedure should be:
 
-1. Xác định realm và client đang gửi yêu cầu.
-2. Xác định loại yêu cầu: đăng nhập trình duyệt, luồng khác, hay một giai đoạn của identity brokering.
-3. Kiểm tra binding hoặc cơ chế chọn flow thực tế.
-4. Mở đúng flow đã chọn và dựng lại cây từ cấp gốc.
-5. Kiểm tra cấu hình execution ở đường đi liên quan.
-6. Đối chiếu với trạng thái phiên và credential của người dùng thử nghiệm.
+1. Identify the realm and client sending the request.
+2. Identify the request type: browser login, another flow, or an identity brokering stage.
+3. Check the effective binding or flow selection mechanism.
+4. Open the selected flow and reconstruct the tree from the root level.
+5. Check execution configurations along the relevant path.
+6. Cross-check with the test user's session and credential state.
 
-Đừng sửa một flow mang tên `browser-test` rồi kết luận Keycloak không áp dụng thay đổi nếu client vẫn đi qua flow khác.
+Do not edit a flow named `browser-test` and then conclude Keycloak failed to apply changes if the client still goes through a different flow.
 
-Đăng nhập qua IdP bên ngoài còn có các giai đoạn riêng. Không giả định đặt một bước sau redirector trong Browser flow sẽ luôn làm nó chạy sau khi IdP hoàn tất. Với yêu cầu xử lý sau đăng nhập IdP, cần xem đúng flow dành cho giai đoạn broker đó. Tài liệu Keycloak mô tả Post Login Flow để bổ sung các hành động sau đăng nhập qua IdP. [Post login flow của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Login via an external IdP also has separate stages. Do not assume placing a step after the redirector in Browser flow will always make it run after the IdP returns. For post-IdP processing requirements, inspect the exact flow designated for that broker stage. Keycloak documentation describes Post Login Flow for adding actions after IdP login. [Keycloak post login flow](https://www.keycloak.org/docs/latest/server_admin/).
 
-Đây là vấn đề chọn đúng quy trình trước khi xem thứ tự trong quy trình. Một cây được thiết kế đúng nhưng không nằm trên đường xác thực thực tế sẽ không bảo vệ được yêu cầu đang xét.
+This is a matter of selecting the right workflow before examining order within the workflow. A well-designed tree that is not on the actual authentication path will not protect the request in question.
 
-## 10. Không đồng nhất flow execution với required action
+## 10. Do Not Conflate Flow Executions with Required Actions
 
-Execution trong authentication flow điều khiển các bước của quá trình đang xét. Required action là yêu cầu người dùng hoàn tất một hành động tài khoản, chẳng hạn cập nhật thông tin hoặc thiết lập credential, theo chính sách và thời điểm phù hợp.
+Executions in an authentication flow control the steps of the current process. Required actions require the user to complete an account action, such as updating profile info or setting up a credential, according to policy and timing.
 
-Sự khác nhau này ảnh hưởng cách đọc kết quả:
+This distinction affects how results are interpreted:
 
-- Thấy trang thiết lập OTP không đồng nghĩa người dùng vừa chứng minh một OTP đã được đăng ký từ trước.
-- Có OTP Form Required không đủ để kết luận người thiếu OTP luôn bị từ chối.
-- Một yếu tố thứ hai cần có ngữ cảnh yếu tố đầu tiên và chính sách đăng ký tương ứng.
+- Seeing the OTP setup page does not mean the user just proved a previously registered OTP.
+- Having OTP Form Required is not enough to conclude users lacking OTP are always denied.
+- A second factor needs first-factor context and a corresponding enrollment policy.
 
-Tài liệu Keycloak lưu ý rằng một số authenticator yếu tố thứ hai được đặt Required có thể dẫn đến việc người dùng thiết lập credential khi chưa có. Vì vậy, phải kiểm tra cả người đã có và chưa có credential khi đánh giá chính sách. [Lưu ý thiết kế authentication flow](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak documentation notes that some second-factor authenticators set to Required may lead users to set up a credential if they do not have one. Therefore, test both users with and without credentials when evaluating policy. [Keycloak authentication flow design notes](https://www.keycloak.org/docs/latest/server_admin/).
 
-Nếu yêu cầu nghiệp vụ là người dùng phải sở hữu một yếu tố đã được cấp trước đó, đó là yêu cầu khác với “cho thiết lập yếu tố ngay sau khi nhập mật khẩu”. Cây flow, required action và quy trình cấp credential phải cùng biểu diễn được ý định này.
+If the business requirement is that users must possess a previously issued factor, that is different from "let them set up the factor right after entering a password." The flow tree, required actions, and credential issuance process must together express this intent.
 
-## 11. Phương pháp thiết kế và kiểm chứng một cây flow
+## 11. Method for Designing and Verifying a Flow Tree
 
-### Bắt đầu bằng câu chính sách
+### Start with Policy Statements
 
-Ví dụ:
+Example:
 
 ```text
-Cho phép tái sử dụng phiên SSO đáp ứng yêu cầu.
-Nếu phải xác thực tương tác, yêu cầu mật khẩu.
-Với người đã có OTP theo chính sách mẫu, yêu cầu thêm OTP.
-Không coi việc thiếu OTP là từ chối trong cấu hình mẫu này.
+Allow reusing an SSO session that meets requirements.
+If interactive authentication is needed, require a password.
+For users who already have OTP per the sample policy, also require OTP.
+Do not treat missing OTP as a denial in this sample configuration.
 ```
 
-Viết chính sách bằng câu trước giúp phát hiện điều mà cây chưa mô tả, như yêu cầu MFA cho mọi người hoặc xử lý người chưa có credential.
+Writing the policy in sentences first helps spot things the tree does not yet describe, such as MFA for everyone or handling users without credentials.
 
-### Chuyển thành cây có phạm vi rõ ràng
+### Translate into a Tree with Clear Scopes
 
-Với mỗi phần tử, ghi:
+For each element, record:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| Cha | Bước này được đánh giá trong nhóm nào? |
-| Requirement | Nó bắt buộc, thay thế, điều kiện hay bị tắt? |
-| Thứ tự | Nó cần đứng trước hoặc sau bước nào? |
-| Tiền điều kiện | Người dùng, phiên hoặc credential nào phải được biết? |
-| Kết quả | Thành công, challenge, không áp dụng hoặc thất bại dẫn đi đâu? |
-| Phạm vi | Nhánh khác có thể hoàn tất mà không đi qua bước này không? |
+| Parent | Which group is this step evaluated within? |
+| Requirement | Is it required, alternative, conditional, or disabled? |
+| Order | Which steps must it precede or follow? |
+| Preconditions | Which user, session, or credentials must already be known? |
+| Outcomes | Where do success, challenge, not-applicable, or failure lead? |
+| Scope | Can another branch complete without passing through this step? |
 
-### Kiểm tra đường đi bằng dữ liệu đối chứng
+### Test Paths with Control Cases
 
-| Ca thử | Câu hỏi cần trả lời |
+| Test Case | Question to Answer |
 |---|---|
-| Không có SSO, có OTP | Có đi qua mật khẩu rồi OTP đúng thứ tự không? |
-| Không có SSO, chưa có OTP | Bỏ qua, thiết lập hay từ chối có đúng chính sách không? |
-| SSO đang đáp ứng yêu cầu | Nhánh nào được tái sử dụng và nhánh nào không chạy? |
-| Mật khẩu sai | Có đường nào được coi là thành công ngoài ý định không? |
-| OTP sai hoặc bỏ dở | Nhánh có giữ nghĩa vụ chưa hoàn tất không? |
-| Có và không có role điều kiện | Nhóm được bật hoặc bỏ qua đúng ý nghĩa không? |
-| Có IdP bên ngoài | Bước sau broker có nằm đúng flow không? |
-| Client hoặc ngữ cảnh khác | Có thực sự chọn cùng flow hay một flow khác? |
+| No SSO, has OTP | Does it go through password then OTP in the right order? |
+| No SSO, no OTP | Does skip, setup, or deny match the policy? |
+| SSO satisfies requirement | Which branch is reused and which does not run? |
+| Wrong password | Can any path be unintentionally treated as successful? |
+| Wrong or abandoned OTP | Does the branch retain the unfulfilled obligation? |
+| With and without condition role | Is the group enabled or skipped with the right meaning? |
+| External IdP | Are post-broker steps in the right flow? |
+| Different client or context | Does it actually select the same flow or a different one? |
 
-Khi thử thay đổi cây, cần ghi lại phiên bản định nghĩa, binding và trạng thái credential. Một lần đăng nhập vẫn dùng cookie SSO cũ có thể không đi qua nhánh vừa sửa, làm quản trị viên tưởng thay đổi không có tác dụng.
+When testing tree changes, record the definition version, binding, and credential state. A login still using an old SSO cookie may bypass the edited branch, making the administrator think the change had no effect.
 
-## 12. Cách chẩn đoán nhanh từ triệu chứng
+## 12. Quick Diagnosis from Symptoms
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| OTP Required nhưng không thấy hỏi | Cha có bị bỏ qua bởi nhánh khác hoặc condition không? |
-| SSO không còn được dùng sau khi thêm bước | Có trộn Required với Alternative ở cùng cấp không? |
-| Người thiếu role vẫn đăng nhập được | Condition đang kích hoạt nhóm hay thực sự có nhánh từ chối? |
-| Người chưa có OTP vẫn vào được | Condition - User Configured có làm nhóm bị bỏ qua không? |
-| Điều kiện không biết tài khoản | Bước đã chạy trước khi có đủ ngữ cảnh người dùng chưa? |
-| Đăng nhập IdP xong thiếu bước kiểm tra | Đang dùng đúng giai đoạn broker và flow liên quan chưa? |
-| Sửa flow nhưng hành vi không đổi | Binding, lựa chọn client, SSO hiện hữu và đúng bản flow |
-| Cùng tên bước nhưng hành vi khác | Cấu hình execution, đường dẫn cha và requirement tại từng vị trí |
+| OTP Required but not prompted | Was the parent skipped by another branch or condition? |
+| SSO stops working after adding a step | Were Required and Alternative mixed at the same level? |
+| User without role can still log in | Is the condition activating a group or is there an actual deny branch? |
+| User without OTP still gets in | Did `Condition - User Configured` cause the group to be skipped? |
+| Condition does not know the account | Did the step run before sufficient user context existed? |
+| Post-IdP login misses check step | Are the right broker stage and related flow being used? |
+| Edited flow but behavior unchanged | Binding, client selection, existing SSO, and right flow copy |
+| Same step name but different behavior | Execution configuration, parent path, and requirement at each position |
 
-Để đọc một flow chính xác, hãy đọc cây từ cấp gốc, xác định các phần tử ngang cấp, áp dụng requirement trong đúng phạm vi rồi theo dõi trạng thái của từng bước qua các lượt tương tác. Thứ tự các hàng chỉ có ý nghĩa đầy đủ khi đi cùng cấu trúc subflow, điều kiện và ngữ cảnh xác thực thực tế.
+To read a flow accurately, read the tree from the root, identify sibling elements, apply requirements within the proper scope, and trace each step's state across interaction rounds. Row order only carries full meaning alongside subflow structure, conditions, and actual authentication context.

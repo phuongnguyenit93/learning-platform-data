@@ -1,99 +1,99 @@
-# Application-Initiated Actions và yêu cầu xác thực lại
+# Application-Initiated Actions and Re-Authentication Requirements
 
-Một ứng dụng đã tích hợp Keycloak thường có các nút như **Đổi mật khẩu**, **Thiết lập OTP** hoặc **Quản lý phương thức đăng nhập**. Ứng dụng cần đưa người dùng đến đúng chức năng của nền tảng danh tính, sau đó nhận họ quay lại mà không tự thu thập credential hay tự xây toàn bộ màn hình quản trị tài khoản.
+An application integrated with Keycloak commonly offers buttons such as **Change Password**, **Set Up OTP**, or **Manage Sign-In Methods**. The application needs to send the user to the exact feature on the identity platform, then bring them back without collecting credentials itself or rebuilding account-management UIs.
 
-**Application-Initiated Actions**, viết tắt là **AIA**, phục vụ hành trình đó. Tuy nhiên, đưa người dùng tới một action và chứng minh người dùng vừa xác thực đủ mạnh là hai yêu cầu khác nhau. Nếu chỉ dựa vào việc trình duyệt quay lại, ứng dụng có thể cho phép một thao tác nhạy cảm dù người dùng đã hủy action, đổi sang tài khoản khác hoặc chỉ được nhận diện bằng phiên SSO cũ.
+**Application-Initiated Actions**, abbreviated **AIA**, serves that journey. However, sending a user to an action and proving the user just authenticated strongly enough are two distinct requirements. Relying solely on the browser returning can let an application allow a sensitive operation even though the user cancelled the action, switched accounts, or was only identified via an old SSO session.
 
-Bài học thuộc chương **Đăng ký và khôi phục** của `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Nội dung tập trung vào giao thức và thiết kế bảo mật dùng chung cho ứng dụng web, thiết bị di động và backend, không phụ thuộc Java hay Spring.
+This lesson belongs to the **Registration and Recovery** chapter of `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Content focuses on protocols and security design shared across web apps, mobile devices, and backends, independent of Java or Spring.
 
-## 1. AIA giải quyết bài toán gì?
+## 1. What problem does AIA solve?
 
-AIA cho phép client yêu cầu một action trên Keycloak thông qua hành trình đăng nhập OIDC. Tham số đặc thù của Keycloak là `kc_action`; ví dụ `kc_action=UPDATE_PASSWORD`. Người dùng có thể đang có phiên SSO trước khi bắt đầu. Cơ chế này dành cho OIDC client, không phải phần mở rộng dùng chung cho cả OIDC và SAML. [Hướng dẫn AIA của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
+AIA lets a client request an action on Keycloak through the OIDC login journey. Keycloak's specific parameter is `kc_action`, for example `kc_action=UPDATE_PASSWORD`. The user may already have an active SSO session beforehand. This mechanism is for OIDC clients, not a shared extension across both OIDC and SAML. [Keycloak AIA Guide](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
 
-Ví dụ nghiệp vụ:
+Business example:
 
-1. Người dùng đang ở trang bảo mật của nền tảng học tập.
-2. Họ bấm **Đổi mật khẩu**.
-3. Ứng dụng bắt đầu một authorization request có yêu cầu action tương ứng.
-4. Keycloak thực hiện authentication flow và chính sách liên quan.
-5. Người dùng hoàn thành hoặc hủy action.
-6. Trình duyệt quay về callback của client.
-7. Client xử lý phản hồi và cập nhật giao diện theo kết quả thực tế.
+1. The user is on the security page of a learning platform.
+2. They click **Change Password**.
+3. The application starts an authorization request including the corresponding action parameter.
+4. Keycloak runs the authentication flow and related policies.
+5. The user completes or cancels the action.
+6. The browser returns to the client's callback.
+7. The client processes the response and updates the UI based on the actual outcome.
 
-AIA giúp giữ thao tác quản lý credential trong miền danh tính. Mật khẩu mới, mã OTP hoặc thao tác với khóa bảo mật không cần đi qua biểu mẫu do ứng dụng nghiệp vụ tự tạo.
+AIA keeps credential management inside the identity domain. New passwords, OTP codes, and security-key operations never pass through forms built by the business application.
 
-Điều này cũng tránh một thiết kế dễ sai: ứng dụng tự hỏi mật khẩu của người dùng rồi gửi đến Admin API để đổi credential. Một client nghiệp vụ thông thường không cần đặc quyền quản trị toàn realm để cung cấp nút **Đổi mật khẩu**.
+It also avoids an error-prone pattern: an app asking for the user's password and forwarding it to the Admin API to update credentials. An ordinary business client does not need realm-wide admin privileges just to offer a **Change Password** button.
 
-## 2. Phân biệt AIA với các cơ chế gần giống
+## 2. Distinguish AIA from similar mechanisms
 
-| Cơ chế | Ai khởi phát? | Mục tiêu chính | Điểm cần nhớ |
+| Mechanism | Who initiates? | Primary goal | Key takeaway |
 |---|---|---|---|
-| Required action áp dụng cho tài khoản | Quản trị viên, chính sách hoặc điều kiện tài khoản | Hoàn thành yêu cầu còn thiếu | Có thể xuất hiện dù ứng dụng không yêu cầu AIA |
-| AIA | Client thông qua trình duyệt người dùng | Mở một action được hỗ trợ trong hành trình OIDC | Client phải xử lý trường hợp hủy hoặc không đạt điều kiện |
-| Account Console | Người dùng vào khu vực tự quản trị tài khoản | Quản lý hồ sơ và credential | Phù hợp khi cần nhiều chức năng quản trị tài khoản |
-| Thư thực hiện action | Quy trình quản trị hoặc hỗ trợ được cấp quyền | Gửi liên kết thực hiện action | Có vòng đời action token và yêu cầu bảo vệ liên kết |
-| Xác thực lại thuần túy | Client hoặc chính sách bảo mật | Lấy bằng chứng xác thực đủ mới | Không nhất thiết cần thực hiện một required action |
-| Step-up authentication | Chính sách theo ngữ cảnh hoặc thao tác | Đạt mức bảo đảm cao hơn | Không đồng nhất với đăng nhập lại bằng cùng một yếu tố |
+| Required action applied to account | Administrator, policy, or account state | Fulfill missing prerequisites | Can appear even if app did not request AIA |
+| AIA | Client via user's browser | Launch a supported action within OIDC flow | Client must handle cancellation or unmet conditions |
+| Account Console | User enters self-service account area | Manage profile and credentials | Fits when broad account management features are needed |
+| Action email | Authorized admin or support workflow | Send a link to perform action | Has action-token lifecycle and link-protection needs |
+| Pure re-authentication | Client or security policy | Obtain sufficiently fresh authentication proof | Does not necessarily require performing a required action |
+| Step-up authentication | Context- or operation-based policy | Reach a higher assurance level | Not identical to re-logging in with the same factor |
 
-Nếu chỉ cần người dùng xác thực lại trước khi thay đổi tài khoản nhận thanh toán, không nhất thiết phải mở action đổi mật khẩu. Ngược lại, nếu người dùng muốn đổi mật khẩu, việc có một ID token mới chưa chứng minh mật khẩu đã được thay.
+If you only need the user to re-authenticate before changing a payout account, opening a password-change action is unnecessary. Conversely, if the user wants to change their password, obtaining a fresh ID token does not prove the password actually changed.
 
-AIA cũng không phải quyền phân quyền mới. Một người dùng hoàn thành action vẫn cần quyền thực hiện chức năng nghiệp vụ ở ứng dụng đích.
+Nor is AIA a new authorization permission. A user completing an action still needs permission to perform the business function in the target application.
 
-## 3. Luồng hoạt động và các ranh giới tin cậy
+## 3. Flow mechanics and trust boundaries
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
+    actor U as User
+    participant A as Application
     participant K as Keycloak
-    participant I as IdP ngoài nếu có
-    U->>A: Chọn chức năng bảo mật
-    A->>A: Tạo giao dịch OIDC và lưu yêu cầu
+    participant I as External IdP if any
+    U->>A: Select security feature
+    A->>A: Create OIDC transaction and store request
     A->>K: Authorization request + kc_action
-    K->>K: Chạy browser flow và kiểm tra phiên
-    opt Cần xác thực tại IdP ngoài
-        K->>I: Chuyển tiếp yêu cầu theo cấu hình
-        I-->>K: Kết quả xác thực
+    K->>K: Run browser flow and check session
+    opt External IdP auth needed
+        K->>I: Forward request per configuration
+        I-->>K: Authentication result
     end
-    K->>U: Yêu cầu xác thực lại hoặc thực hiện action
-    U->>K: Hoàn tất hoặc hủy
-    K-->>A: Redirect về callback
-    A->>K: Đổi authorization code theo giao thức
+    K->>U: Prompt re-authentication or perform action
+    U->>K: Complete or cancel
+    K-->>A: Redirect to callback
+    A->>K: Exchange authorization code per protocol
     K-->>A: Token response
-    A->>A: Kiểm tra giao dịch, token và điều kiện nghiệp vụ
-    A-->>U: Hiển thị kết quả phù hợp
+    A->>A: Verify transaction, tokens, and business rules
+    A-->>U: Display outcome appropriately
 ```
 
-Có ba ranh giới cần bảo vệ:
+There are three boundaries to protect:
 
-- **Ứng dụng → Keycloak:** yêu cầu có đúng client, realm, action và callback không?
-- **Keycloak → ứng dụng:** phản hồi có thuộc giao dịch mà ứng dụng đã bắt đầu không?
-- **Ứng dụng → API nghiệp vụ:** bằng chứng thu được có đủ để cho phép thao tác đang chờ không?
+- **Application → Keycloak:** does the request target the right client, realm, action, and callback?
+- **Keycloak → Application:** does the response belong to a transaction the application initiated?
+- **Application → Business API:** is the obtained proof sufficient to permit the pending operation?
 
-Trình duyệt là phương tiện vận chuyển, không phải nguồn chính sách đáng tin cậy. Người dùng hoặc phần mềm can thiệp trình duyệt có thể sửa tham số URL. Vì vậy, ứng dụng cần nhớ yêu cầu ban đầu trong giao dịch được bảo vệ và kiểm tra kết quả khi quay về.
+The browser is a transport medium, not a trustworthy policy source. Users or browser-tampering tools can modify URL parameters. Therefore, the application must store the initial request in a protected transaction and verify the outcome upon return.
 
-## 4. Chuẩn bị realm và client
+## 4. Prepare the realm and client
 
-Trước khi cung cấp nút AIA, cần kiểm tra các điều kiện sau trong môi trường thử nghiệm:
+Before exposing an AIA button, verify these conditions in a test environment:
 
-1. Action tồn tại trong phiên bản Keycloak đang triển khai và hỗ trợ cách khởi phát dự kiến.
-2. Action được bật cho realm liên quan.
-3. Client có cấu hình OIDC Authorization Code flow phù hợp.
-4. Callback nằm trong danh sách redirect URI đã cho phép.
-5. Authentication flow có thể xử lý người dùng cục bộ, người dùng qua IdP và chính sách MFA liên quan.
-6. Ứng dụng có đường xử lý hủy, lỗi và tài khoản thay đổi.
+1. The action exists in the deployed Keycloak version and supports the intended initiation method.
+2. The action is enabled for the relevant realm.
+3. The client is configured appropriately for OIDC Authorization Code flow.
+4. The callback is in the allowed redirect URIs list.
+5. The authentication flow handles local users, IdP users, and relevant MFA policies.
+6. The application handles cancellation, errors, and account switches.
 
-Không cần đặt action làm mặc định cho mọi người dùng chỉ để mở action bằng AIA. **Khả dụng**, **áp dụng mặc định** và **được client yêu cầu** là các trạng thái khác nhau.
+You do not need to set an action as default for all users just to invoke it via AIA. **Enabled**, **applied by default**, and **requested by client** are distinct states.
 
-Sử dụng danh sách action cho phép ở phía ứng dụng. Ví dụ, một màn hình chỉ hỗ trợ đổi mật khẩu không nên lấy tên action tùy ý từ query parameter rồi đưa thẳng vào authorization request. Các action có tham số hoặc tác động mạnh cần quy trình riêng; không nên suy ra tên action và định dạng từ nhãn hiển thị.
+Maintain an application-side allowlist of permitted actions. For example, a screen supporting only password changes must not read an arbitrary action name from a query parameter and pass it straight into the authorization request. Parameterized or high-impact actions need dedicated workflows; never derive action names and formats from display labels.
 
-Đối với một sản phẩm cần đầy đủ chức năng hồ sơ, credential, liên kết IdP và phiên, Account Console có thể giảm lượng logic mà ứng dụng phải tự duy trì. AIA phù hợp khi cần một hành trình cụ thể và có cách quay lại rõ ràng.
+For products needing full profile, credential, IdP linking, and session management, the Account Console can reduce application maintenance. AIA fits when a specific journey with a clean return path is needed.
 
-## 5. Tạo yêu cầu AIA
+## 5. Build an AIA request
 
-### 5.1. Hình dạng authorization request
+### 5.1. Authorization request structure
 
-Ví dụ sau mô tả cấu trúc một yêu cầu đổi mật khẩu. Dòng được tách để dễ đọc; trong thực tế đây là một URL được thư viện OIDC tạo và mã hóa đúng cách:
+The example below shows a password-change request structure. Lines are wrapped for readability; in practice, this is one properly encoded URL built by an OIDC library:
 
 ```text
 https://id.example.com/realms/learning/protocol/openid-connect/auth
@@ -101,25 +101,25 @@ https://id.example.com/realms/learning/protocol/openid-connect/auth
   &response_type=code
   &scope=openid
   &redirect_uri=https%3A%2F%2Flearn.example.com%2Foidc%2Fcallback
-  &state=<gia-tri-ngau-nhien-gan-voi-giao-dich>
-  &nonce=<gia-tri-ngau-nhien-gan-voi-giao-dich>
-  &code_challenge=<S256-cua-code-verifier>
+  &state=<random-value-bound-to-transaction>
+  &nonce=<random-value-bound-to-transaction>
+  &code_challenge=<S256-of-code-verifier>
   &code_challenge_method=S256
   &kc_action=UPDATE_PASSWORD
   &max_age=120
 ```
 
-`max_age=120` thể hiện giới hạn tuổi xác thực mà client yêu cầu cho hành trình này. Nó không có nghĩa “token sống 120 giây”. Thời hạn token và độ mới của việc xác thực là hai đại lượng riêng.
+`max_age=120` expresses the authentication age limit the client requires for this journey. It does not mean "the token lives 120 seconds." Token lifetime and authentication freshness are separate quantities.
 
-Dùng thư viện OIDC phù hợp để quản lý giao dịch, PKCE, nonce, code exchange và token validation. Không tự tạo URL bằng cách nối chuỗi với dữ liệu chưa kiểm soát. Địa chỉ issuer và authorization endpoint phải đến từ cấu hình tin cậy hoặc discovery của issuer đã cho phép.
+Use a proper OIDC library to manage transactions, PKCE, nonces, code exchange, and token validation. Never construct URLs by concatenating unvalidated inputs. Issuer and authorization endpoint addresses must come from trusted config or allowed issuer discovery.
 
-Authorization Code flow cần bảo vệ khỏi đánh cắp hoặc chèn code; PKCE và việc ràng buộc giao dịch với trình duyệt là các biện pháp quan trọng. Callback cũng cần có cơ chế chống CSRF phù hợp. [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
+Authorization Code flow must be defended against code theft or injection; PKCE and binding the transaction to the browser are key safeguards. Callbacks also need proper CSRF protection. [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-Không chuyển thẳng người dùng đến các đường dẫn nội bộ kiểu `login-actions` được sao chép từ thanh địa chỉ. Các URL đó phụ thuộc giao dịch và trạng thái của Keycloak; điểm bắt đầu tích hợp phải là giao thức được hỗ trợ.
+Never send users straight to internal `login-actions` paths copied from an address bar. Those URLs depend on Keycloak transaction state; integration entry points must use supported protocol endpoints.
 
-### 5.2. Ví dụ với Keycloak JavaScript adapter
+### 5.2. Example with the Keycloak JavaScript adapter
 
-Đoạn mã này giả định adapter đã được khởi tạo với cấu hình client đúng và hành trình Authorization Code có PKCE:
+This snippet assumes the adapter is initialized with valid client settings and Authorization Code flow with PKCE:
 
 ```javascript
 async function openPasswordChange(keycloak) {
@@ -131,192 +131,192 @@ async function openPasswordChange(keycloak) {
 }
 ```
 
-Tên tùy chọn của adapter là `action` và `maxAge`; tham số giao thức tương ứng có tên `kc_action` và `max_age`. Lời gọi bắt đầu redirect, không phải một lời gọi API trả về xác nhận mật khẩu đã đổi. Kết quả cần được xử lý sau khi trình duyệt quay lại và adapter hoàn tất xử lý callback. [Tài liệu Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
+The adapter option names are `action` and `maxAge`; the corresponding protocol parameters are `kc_action` and `max_age`. This call triggers a redirect, not an API call returning confirmation that the password changed. Outcomes must be handled after the browser returns and the adapter finishes processing the callback. [Keycloak JavaScript adapter docs](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-Ứng dụng di động cần dùng cơ chế authorization qua trình duyệt hệ thống phù hợp với nền tảng. Không mở một biểu mẫu nhúng có quyền đọc credential chỉ để làm hành trình giống ứng dụng web.
+Mobile apps should use platform-appropriate system browser authorization. Never embed a webview capable of reading credentials just to make the journey look like a web app.
 
-## 6. Yêu cầu xác thực lại: tuổi phiên khác tuổi xác thực
+## 6. Re-authentication requirements: session age differs from auth age
 
-Một phiên có thể tồn tại nhiều giờ, trong khi thao tác nhạy cảm yêu cầu người dùng vừa xác thực trong vài phút gần đây. Ba loại thời gian thường bị nhầm:
+A session can remain open for hours while sensitive operations demand the user authenticated within the last few minutes. Three timestamps are commonly confused:
 
-| Đại lượng | Ý nghĩa | Có chứng minh người dùng vừa xác thực không? |
+| Quantity | Meaning | Does it prove the user just authenticated? |
 |---|---|---|
-| Thời điểm tạo hoặc gia hạn phiên ứng dụng | Vòng đời phiên tại ứng dụng | Không tự chứng minh |
-| `iat` của token | Thời điểm phát hành token | Không; token mới có thể dựa trên xác thực cũ |
-| `auth_time` | Thời điểm xác thực được issuer công bố | Là dữ liệu để đánh giá độ mới sau khi token được kiểm tra hợp lệ |
+| App session creation or renewal time | Session lifecycle inside application | Not by itself |
+| Token `iat` | Token issuance time | No; fresh tokens can rely on old authentication |
+| `auth_time` | Time of authentication asserted by issuer | Data for assessing freshness once token is validated |
 
-Refresh token có thể tạo access token mới mà người dùng không tương tác. Vì vậy, “vừa refresh token” không đồng nghĩa “vừa nhập lại yếu tố xác thực”.
+Refresh tokens can mint new access tokens without user interaction. Thus, "just refreshed token" does not mean "just re-entered authentication factors."
 
-### 6.1. `max_age` và `prompt=login`
+### 6.1. `max_age` and `prompt=login`
 
-`max_age` giới hạn thời gian tính từ lần xác thực chủ động theo OIDC. Khi yêu cầu có `max_age`, ID token phải chứa `auth_time`. `prompt=login` yêu cầu nhà cung cấp xác thực thực hiện xác thực lại; `max_age=0` có ý nghĩa tương đương về yêu cầu xác thực chủ động. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+`max_age` caps elapsed time since active authentication per OIDC. When `max_age` is requested, the ID token must contain `auth_time`. `prompt=login` instructs the provider to perform fresh authentication; `max_age=0` carries equivalent meaning regarding active re-authentication. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Lựa chọn có thể là:
+Options include:
 
-- Cho phép xác thực trong hai phút gần đây: dùng `max_age=120` và kiểm tra độ mới khi quay về.
-- Yêu cầu xác thực lại cho từng hành trình: dùng chính sách phù hợp cùng `max_age=0` hoặc `prompt=login`.
-- Chỉ kiểm tra phiên một cách im lặng: đây là mục đích khác, không đáp ứng một hành trình bắt buộc tương tác.
+- Allow authentication within the past two minutes: use `max_age=120` and verify freshness on return.
+- Require fresh authentication for every journey: use appropriate policy alongside `max_age=0` or `prompt=login`.
+- Silently check session only: serves a different purpose, failing to satisfy mandatory interactive journeys.
 
-Với `max_age=0`, việc xác thực không thể hoàn tất và được truyền về client trong đúng thời gian bằng không. Ứng dụng cần đánh giá thời điểm xác thực so với thời điểm bắt đầu giao dịch, độ trễ và sai lệch đồng hồ cho phép; không viết phép so sánh ngây thơ yêu cầu `now - auth_time <= 0`.
+With `max_age=0`, authentication cannot complete and return to the client in literally zero elapsed time. Applications must compare auth time against transaction start time, allowing latency and clock skew tolerances; never write a naive check requiring `now - auth_time <= 0`.
 
-Nếu yêu cầu nghiệp vụ chỉ cho phép xác thực trong khoảng thời gian rất ngắn, chính sách kiểm tra cần ghi rõ giới hạn và dung sai. Đồng hồ của ứng dụng, Keycloak và hạ tầng liên quan phải được đồng bộ.
+If business rules allow only a very narrow authentication window, verification policies must define explicit bounds and tolerances. Clocks across the app, Keycloak, and supporting infrastructure must be synchronized.
 
-### 6.2. Chính sách của action vẫn có hiệu lực
+### 6.2. Action policies still apply
 
-Keycloak có giới hạn tuổi xác thực áp dụng cho AIA và có thể có cấu hình riêng cho action. Action đổi mật khẩu còn chịu chính sách tuổi xác thực liên quan đến mật khẩu. Một `max_age` từ client không nên được dùng để nới lỏng yêu cầu chặt hơn của máy chủ. [Yêu cầu xác thực lại trong AIA](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
+Keycloak enforces an authentication age limit for AIA and may have action-specific settings. Password-change actions also obey password-related auth age policies. A client's `max_age` must never relax stricter server-side requirements. [Re-authentication in AIA](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
 
-Đừng phụ thuộc vào một giá trị mặc định được nhớ từ môi trường khác. Với mỗi action nhạy cảm, ghi lại cấu hình hiệu lực và kiểm thử trường hợp xác thực vừa đủ mới, đã quá cũ và phải tương tác lại. Khi nâng cấp Keycloak, cần đối chiếu hành vi với bản đang triển khai.
+Never rely on a default remembered from another environment. For each sensitive action, document effective settings and test cases where authentication is fresh enough, stale, and requires re-interaction. When upgrading Keycloak, verify behavior on the deployed release.
 
-## 7. Xác thực lại không tự đồng nghĩa MFA
+## 7. Re-authentication does not automatically mean MFA
 
-Nếu người dùng xác thực lại bằng mật khẩu, ứng dụng chỉ có bằng chứng xác thực mới theo flow đó. Yêu cầu “vừa xác thực bằng hai yếu tố” cần cả **độ mới** và **mức bảo đảm** phù hợp.
+If the user re-authenticates with a password, the application only gains fresh proof under that flow. Requiring "recently authenticated with two factors" needs both adequate **freshness** and **assurance level**.
 
-Một chính sách khái niệm cho thao tác xóa phương thức đăng nhập có thể yêu cầu:
-
-```text
-đúng người dùng đang có phiên ứng dụng
-VÀ có quyền quản lý phương thức đăng nhập của chính mình
-VÀ bằng chứng xác thực đủ mới
-VÀ mức xác thực đáp ứng chính sách của thao tác
-```
-
-Khi triển khai step-up, client có thể yêu cầu ngữ cảnh xác thực theo cấu hình đã thống nhất với realm. Không tự mặc định `acr=2` ở mọi hệ thống đều có nghĩa là MFA. Giá trị và phép ánh xạ giữa `acr`, flow và mức bảo đảm phải được định nghĩa, sau đó kiểm tra claim có trong token đã xác minh.
-
-Đăng ký OTP cũng không đồng nghĩa người dùng vừa đăng nhập bằng OTP. Một action tạo credential trả lời câu hỏi “tài khoản đã có phương thức này chưa”; authentication flow trả lời “phương thức nào đã được sử dụng để xác thực lần này”.
-
-Cần tránh luồng khôi phục bị khóa vòng: nếu người dùng mất yếu tố thứ hai, bắt họ dùng chính yếu tố đã mất để đăng ký lại không giải quyết được bài toán. Đường khôi phục phải có chính sách xác minh khác và được kiểm soát tương xứng với rủi ro.
-
-## 8. Xử lý callback và kết quả action
-
-### 8.1. Callback không phải bằng chứng hoàn thành
-
-Một phản hồi AIA có thể mang tên action và trạng thái. Ví dụ, người dùng hủy có thể dẫn đến `kc_action_status=cancelled`. Các tham số này phục vụ việc xử lý kết quả của cơ chế Keycloak; chúng không phải claim được ký trong ID token. Phải xử lý chúng trong ngữ cảnh một giao dịch hợp lệ. [Hướng dẫn AIA của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
-
-Những suy luận sau đều không đủ an toàn:
+A conceptual policy for deleting a sign-in method could require:
 
 ```text
-URL callback có chữ success → cho phép thao tác nhạy cảm
-không thấy error → người dùng đã đổi mật khẩu
-đã yêu cầu CONFIGURE_TOTP → tài khoản chắc chắn có OTP
-token được cấp mới → người dùng vừa dùng MFA
+exact user holding active application session
+AND authorized to manage own sign-in methods
+AND authentication proof sufficiently fresh
+AND assurance level meets operation policy
 ```
 
-Một yêu cầu trên URL có thể bị sửa hoặc bỏ bớt. Khi trạng thái credential là điều kiện bắt buộc, cần kiểm tra bằng nguồn dữ liệu đáng tin cậy hoặc thực thi điều kiện tại chính flow/chính sách máy chủ. Không chuyển đặc quyền Admin API xuống trình duyệt chỉ để kiểm tra credential.
+For step-up, the client can request an authentication context agreed with the realm. Never assume `acr=2` universally means MFA across all systems. Meanings and mappings among `acr`, flows, and assurance levels must be explicitly defined, then checked via claims in validated tokens.
 
-### 8.2. Mô hình xử lý phía ứng dụng
+Registering OTP also does not mean the user just logged in with OTP. A credential-creation action answers "does the account now possess this method?"; the authentication flow answers "which methods were used during this authentication."
 
-Pseudocode sau mô tả thứ tự quyết định; tên hàm không phải API có sẵn của Keycloak:
+Avoid recovery deadlocks: if a user loses their second factor, forcing them to authenticate with that lost factor before re-enrolling solves nothing. Recovery paths need alternative verification rules commensurate with risk.
+
+## 8. Handle callbacks and action outcomes
+
+### 8.1. Callback is not proof of completion
+
+An AIA response can carry the action name and status. For example, user cancellation can produce `kc_action_status=cancelled`. These parameters support Keycloak's result handling; they are not signed claims inside the ID token. Process them only within the context of a valid transaction. [Keycloak AIA Guide](https://www.keycloak.org/docs/latest/server_admin/#_application_initiated_actions).
+
+All of these inferences are unsafe:
 
 ```text
-transaction = lấy_giao_dịch_từ_state_đã_ràng_buộc_với_phiên()
-kiểm_tra_giao_dịch_chưa_hết_hạn_và_chưa_dùng()
-
-result = thư_viện_oidc_xử_lý_callback_và_kiểm_tra_token()
-
-nếu result là lỗi:
-    kết_thúc_giao_dịch_với_kết_quả_lỗi()
-    không_tự_tiếp_tục_thao_tác_nhạy_cảm()
-
-kiểm_tra_issuer_và_subject_khớp_tài_khoản_dự_kiến()
-kiểm_tra_auth_time_theo_chính_sách_đã_lưu()
-kiểm_tra_mức_xác_thực_nếu_thao_tác_yêu_cầu()
-
-nếu action_bị_hủy:
-    ghi_nhận_hủy_và_trở_về_màn_hình_phù_hợp()
-
-nếu điều_kiện_cần_thiết_chưa_được_chứng_minh:
-    không_đánh_dấu_hoàn_tất()
-
-đánh_dấu_giao_dịch_đã_xử_lý()
-hiển_thị_kết_quả_đúng_với_bằng_chứng()
+Callback URL contains success → permit sensitive operation
+No error visible → user changed password
+Requested CONFIGURE_TOTP → account definitely has OTP
+Fresh token issued → user just used MFA
 ```
 
-Thư viện OIDC cần kiểm tra token theo cấu hình tin cậy: issuer, audience, thời hạn, nonce và chữ ký hoặc cơ chế xác thực phản hồi phù hợp với giao thức. Không chỉ giải mã Base64 rồi đọc claim.
+URL parameters can be edited or stripped. When credential state is a hard prerequisite, check a trustworthy data source or enforce the condition inside the server flow/policy itself. Never push Admin API privileges down to browsers just to inspect credentials.
 
-Đối với yêu cầu xác thực lại cho một tài khoản đang đăng nhập, hãy đối chiếu **issuer và subject** với danh tính trong phiên ban đầu. Email hoặc tên hiển thị không phải khóa danh tính đủ chắc chắn. Nếu người dùng chuyển tài khoản trong hành trình, ứng dụng phải áp dụng chính sách rõ ràng thay vì coi đó là xác thực lại tài khoản cũ.
+### 8.2. Application-side processing model
 
-### 8.3. Không dùng một cờ trình duyệt làm giấy phép chung
-
-Giả sử ứng dụng lưu `reauthenticated=true` trong local storage rồi API tin cờ này. Kẻ tấn công có thể tự sửa nó. Kết quả xác thực lại phải được gắn với trạng thái hoặc bằng chứng mà điểm thực thi API kiểm tra được.
-
-Một mô hình backend có thể lưu giao dịch gồm người dùng, phiên ứng dụng, thao tác đang chờ, thời điểm bắt đầu, yêu cầu độ mới, mức xác thực và thời hạn sử dụng kết quả. Nếu dùng chứng nhận ngắn hạn thay cho trạng thái máy chủ, nó cần được bảo vệ tính toàn vẹn và kiểm tra đúng phạm vi.
-
-Với thao tác nhạy cảm một lần, bằng chứng không nên biến thành quyền “đã xác thực lại cho mọi thao tác trong ngày”. Cần quyết định rõ có được tái sử dụng hay không và trong phạm vi nào.
-
-## 9. Phiên SSO và IdP bên ngoài
-
-Khi Keycloak liên kết đến IdP, có thể tồn tại đồng thời phiên ứng dụng, phiên Keycloak và phiên của IdP. Xóa hoặc làm mới một lớp không tự quyết định trạng thái của mọi lớp khác.
-
-Ví dụ: người dùng bấm đổi mật khẩu tại dịch vụ học tập nhưng tài khoản được xác thực bởi IdP doanh nghiệp. Hai câu hỏi cần được trả lời riêng:
-
-1. Mật khẩu thực tế được quản lý ở Keycloak hay ở IdP?
-2. Yêu cầu xác thực lại được truyền và thực thi đến đâu?
-
-Nếu credential thuộc IdP, mở action đổi mật khẩu cục bộ có thể sai với mô hình tài khoản. Hành trình nên đưa người dùng đến chức năng quản lý credential của nguồn có thẩm quyền hoặc giải thích rõ phạm vi thao tác.
-
-Không suy ra rằng xuất hiện một lượt redirect qua IdP chứng minh người dùng đã nhập lại credential. IdP có thể dùng phiên SSO riêng. Cần kiểm tra cấu hình chuyển tiếp yêu cầu xác thực lại, giao thức broker, ngữ nghĩa claim và hành vi thực tế của nhà cung cấp.
-
-Đối với client SAML, không thêm `kc_action` vào một SAML request rồi kỳ vọng có hành vi AIA giống OIDC. Nếu cần chức năng quản trị tài khoản, thiết kế một hành trình được hỗ trợ, chẳng hạn Account Console hoặc một thành phần OIDC phù hợp. Yêu cầu xác thực lại của SAML phải được đánh giá trong cơ chế SAML và flow tương ứng.
-
-## 10. Tình huống minh họa: thêm OTP trước khi mở chức năng quản trị
-
-Giả sử một giảng viên được cấp vai trò quản trị khóa học. Ứng dụng muốn họ thiết lập OTP và xác thực đủ mạnh trước khi vào màn hình quản trị.
-
-Một thiết kế thiếu sót:
+The pseudocode below outlines decision order; function names are not built-in Keycloak APIs:
 
 ```text
-người dùng bấm Thiết lập OTP
-→ client gửi kc_action=CONFIGURE_TOTP
-→ trình duyệt quay lại
-→ ứng dụng đặt mfaEnabled=true
-→ API quản trị chấp nhận
+transaction = load_transaction_from_session_bound_state()
+verify_transaction_unexpired_and_unused()
+
+result = oidc_library_handle_callback_and_validate_tokens()
+
+if result is error:
+    close_transaction_with_failure()
+    do_not_proceed_with_sensitive_operation()
+
+verify_issuer_and_subject_match_expected_account()
+verify_auth_time_against_stored_policy()
+verify_assurance_level_if_operation_requires()
+
+if action_cancelled:
+    record_cancellation_and_return_to_appropriate_screen()
+
+if required_conditions_not_proven:
+    do_not_mark_completed()
+
+mark_transaction_processed()
+display_outcome_matching_verified_evidence()
 ```
 
-Luồng này bỏ qua việc hủy, sửa request, nhầm tài khoản và trạng thái credential thực tế. Nó cũng nhầm lẫn giữa đăng ký OTP và sử dụng OTP để xác thực.
+The OIDC library must validate tokens against trusted configuration: issuer, audience, expiration, nonce, and signature or protocol-appropriate response verification. Never simply Base64-decode and read claims.
 
-Thiết kế đầy đủ hơn:
+For re-authentication of an already logged-in account, match **issuer and subject** against the original session identity. Email or display name are insufficient identity keys. If the user switches accounts mid-journey, the application must enforce an explicit policy instead of treating it as re-authentication of the prior account.
 
-1. API vẫn kiểm tra quyền quản trị và yêu cầu xác thực theo chính sách.
-2. Nếu cần đăng ký credential, ứng dụng cung cấp hành trình AIA phù hợp.
-3. Khi quay lại, ứng dụng xử lý OIDC, tài khoản và kết quả action.
-4. Điều kiện về credential được thực thi hoặc xác minh bằng cơ chế tin cậy.
-5. Khi vào chức năng quản trị, authentication flow và kiểm tra tại điểm thực thi bảo đảm mức xác thực cần thiết.
-6. Người dùng hủy được đưa về trạng thái có thể hiểu và tiếp tục sử dụng chức năng không đòi hỏi điều kiện đó.
+### 8.3. Never use a browser flag as a blanket pass
 
-Không cần liên tục tự động mở lại action khi người dùng vừa hủy. Hãy trình bày điều kiện cần hoàn thành và một nút chủ động thử lại để tránh vòng lặp redirect.
+Suppose an application stores `reauthenticated=true` in local storage and an API trusts that flag. An attacker can modify it freely. Re-authentication results must bind to state or proof verifiable by the API enforcement point.
 
-## 11. Các ca kiểm tra quan trọng
+A backend model may store transactions containing user, app session, pending operation, start time, required freshness, assurance level, and result expiration. If using short-lived tokens instead of server state, protect their integrity and verify exact scope.
 
-| Kịch bản | Kết quả cần xác minh |
+For single-use sensitive operations, proof should not become an all-day "re-authenticated for everything" pass. Decide explicitly whether reuse is allowed and within what scope.
+
+## 9. SSO sessions and external IdPs
+
+When Keycloak federates to an IdP, app sessions, Keycloak sessions, and IdP sessions can coexist simultaneously. Clearing or refreshing one layer does not automatically dictate every other layer's state.
+
+Example: a user clicks Change Password in a learning service while their account authenticates via a corporate IdP. Two separate questions arise:
+
+1. Is the password actually managed in Keycloak or in the IdP?
+2. How far are re-authentication requests propagated and enforced?
+
+If credentials belong to the IdP, opening a local password-change action conflicts with the account model. Route the user to the authoritative source's credential management or clearly explain operation scope.
+
+Do not assume an IdP redirect means the user re-entered credentials. The IdP may reuse its own SSO session. Inspect re-auth forwarding configuration, broker protocols, claim semantics, and actual provider behavior.
+
+For SAML clients, do not append `kc_action` to a SAML request expecting OIDC-like AIA behavior. If account management is needed, design a supported flow such as the Account Console or an appropriate OIDC component. SAML re-authentication requirements must be evaluated within SAML mechanisms and corresponding flows.
+
+## 10. Illustrative scenario: require OTP before opening admin features
+
+Suppose an instructor receives a course-admin role. The app wants them to set up OTP and authenticate strongly before entering the admin console.
+
+A flawed design:
+
+```text
+user clicks Set Up OTP
+→ client sends kc_action=CONFIGURE_TOTP
+→ browser returns
+→ app sets mfaEnabled=true
+→ admin API accepts
+```
+
+This flow ignores cancellation, request tampering, account swaps, and actual credential status. It also confuses OTP enrollment with authenticating via OTP.
+
+A sounder design:
+
+1. API still enforces admin privileges and authentication policy.
+2. When credential enrollment is needed, the app launches the proper AIA flow.
+3. Upon return, the app verifies OIDC response, account match, and action outcome.
+4. Credential requirements are enforced or verified via trustworthy mechanisms.
+5. Upon entering admin features, authentication flows and enforcement checks ensure required assurance levels.
+6. Users who cancel are returned to an understandable state and can continue using features without that prerequisite.
+
+Do not repeatedly auto-relaunch the action if the user just cancelled. Display the unmet requirement alongside an explicit retry button to prevent redirect loops.
+
+## 11. Key test cases
+
+| Scenario | Result to verify |
 |---|---|
-| Không có phiên SSO | Người dùng được xác thực trước khi thực hiện action |
-| Phiên có xác thực còn đủ mới | Không xuất hiện yêu cầu tương tác thừa so với chính sách |
-| Phiên cũ hơn giới hạn | Có xác thực lại và bằng chứng độ mới phù hợp |
-| Token mới được lấy bằng refresh | Không bị coi nhầm là xác thực chủ động mới |
-| Người dùng hủy action | Không thông báo hoàn tất hoặc mở quyền nhạy cảm |
-| `kc_action` bị xóa khỏi request | Ứng dụng không suy ra action đã được thực hiện |
-| Query kết quả bị sửa | Không vượt qua điều kiện nghiệp vụ ở backend |
-| Người dùng đổi sang tài khoản khác | Không gắn kết quả với tài khoản trong phiên cũ |
-| Callback bị phát lại | Giao dịch đã dùng không được xử lý lần nữa |
-| `auth_time` thiếu, sai kiểu hoặc quá cũ | Yêu cầu độ mới không được coi là đạt |
-| Xác thực qua IdP có SSO | Hành vi xác thực lại được kiểm tra xuyên suốt các lớp |
-| Đã có OTP nhưng chưa dùng OTP lần này | Không nhầm trạng thái credential với kết quả MFA |
-| Có nhiều tab cùng bắt đầu hành trình | Không dùng nhầm state, nonce hoặc kết quả giữa giao dịch |
-| Người dùng mất yếu tố thứ hai | Có đường khôi phục hợp lệ và không khóa vòng |
-| Client/realm/action không đúng | Thất bại có kiểm soát, không chuyển đến endpoint tùy ý |
+| No SSO session | User authenticates before performing action |
+| Session auth still fresh enough | No redundant interactive prompts beyond policy |
+| Session older than limit | Re-authentication occurs with proper freshness proof |
+| New token obtained via refresh | Not mistaken for fresh interactive authentication |
+| User cancels action | Does not report completion or unlock sensitive rights |
+| `kc_action` stripped from request | App does not assume the action ran |
+| Outcome query parameter tampered | Fails backend business checks |
+| User switches to another account | Outcome never binds to previous session's account |
+| Replayed callback | Already-used transaction is rejected |
+| `auth_time` missing, wrong type, or stale | Freshness requirement fails |
+| Auth via IdP with SSO | Re-authentication verified end-to-end across layers |
+| Has OTP enrolled but did not use OTP now | Credential presence not confused with MFA proof |
+| Multiple tabs start journeys concurrently | No cross-contamination of state, nonce, or results |
+| User loses second factor | Valid recovery exists without circular lockouts |
+| Wrong client/realm/action | Controlled failure, never redirects to arbitrary endpoints |
 
-Đối với `max_age=0`, kiểm thử thời gian truyền thực tế và sai lệch đồng hồ được cho phép. Đối với các action quản lý credential, kiểm thử cả dữ liệu trước và sau thao tác bằng công cụ có quyền phù hợp trong môi trường thử nghiệm.
+For `max_age=0`, test real transit times and allowed clock skew. For credential-management actions, inspect credential state before and after using appropriately authorized tools in a test environment.
 
-Khi ghi log, dùng mã giao dịch nội bộ, client, action và nhóm kết quả. Tránh lưu authorization code, token, mật khẩu, OTP hoặc toàn bộ callback URL. Khi cần điều tra lỗi, các dữ liệu này thường gây rủi ro lớn hơn giá trị chẩn đoán.
+When logging, record internal transaction IDs, client, action, and outcome category. Avoid logging authorization codes, tokens, passwords, OTPs, or full callback URLs. During debugging, those secrets pose far greater risk than diagnostic value.
 
-## 12. Bài tập thiết kế
+## 12. Design exercise
 
-Hãy thiết kế ba hành trình cho một nền tảng học tập dùng Keycloak:
+Design three journeys for a Keycloak-backed learning platform:
 
-- Người dùng cục bộ đổi mật khẩu từ trang bảo mật.
-- Người dùng qua IdP doanh nghiệp cần quản lý phương thức đăng nhập.
-- Quản trị viên phải xác thực lại trước một thay đổi nhạy cảm.
+- A local user changing their password from the security page.
+- A corporate-IdP user needing to manage sign-in methods.
+- An administrator required to re-authenticate before a sensitive change.
 
-Với mỗi hành trình, ghi rõ ai quản lý credential, có cần AIA không, action nào được phép, độ mới yêu cầu, mức bảo đảm, cách nhận diện đúng tài khoản và bằng chứng API dùng để cho phép thao tác.
+For each journey, specify who manages the credential, whether AIA is needed, which actions are permitted, required freshness, assurance level, account-matching logic, and what evidence APIs require to allow the operation.
 
-Sau đó mô phỏng bốn trường hợp: hủy action, sửa URL, đổi tài khoản và token mới được phát hành từ xác thực cũ. Một thiết kế đạt yêu cầu khi vẫn phân biệt được hành trình đã bắt đầu, xác thực đã thành công, action đã hoàn thành và điều kiện nghiệp vụ đã đủ; không dùng một trạng thái để thay thế cho cả bốn.
+Then simulate four edge cases: action cancellation, URL tampering, account switching, and a fresh token minted from old authentication. A solid design continues distinguishing journey started, authentication succeeded, action completed, and business requirements met—never collapsing all four into a single boolean flag.

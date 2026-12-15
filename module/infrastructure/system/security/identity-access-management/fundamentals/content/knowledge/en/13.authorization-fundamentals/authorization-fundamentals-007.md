@@ -1,147 +1,147 @@
-# Action và operation trong phân quyền
+# Action and Operation in Authorization
 
-## 1. Vì sao cần làm rõ hai khái niệm?
+## 1. Why distinguish the two concepts?
 
-Một nền tảng học tập cho phép giảng viên sửa mô tả khóa học nhưng chỉ người có thẩm quyền xuất bản được đưa khóa học ra công khai. Nếu cả hai hành vi chỉ được bảo vệ bằng quyền `course.update`, người được sửa nội dung có thể vô tình được quyền xuất bản.
+A learning platform lets instructors edit course descriptions, while only publishing authorities may make a course public. If both behaviors are protected only by `course.update`, anyone allowed to edit content could accidentally gain permission to publish.
 
-Vấn đề không nằm ở việc API dùng `POST` hay `PATCH`. Cần xác định chính xác hành động nghiệp vụ nào đang được thực hiện, trên tài nguyên nào và thao tác kỹ thuật nào có thể tạo ra hành động đó.
+The issue is not whether the API uses `POST` or `PATCH`. It is necessary to identify accurately which business action is being performed, on which resource, and which technical operations can trigger that action.
 
-Trong bài học này:
+In this lesson:
 
-- **Action** là hành động có ý nghĩa đối với quyết định phân quyền, chẳng hạn `course.read`, `course.edit` hoặc `course.publish`.
-- **Operation** là thao tác cụ thể mà hệ thống tiếp nhận hoặc thực thi, chẳng hạn một API endpoint, mutation, command hay phương thức dịch vụ.
+- **Action** is an activity meaningful to an authorization decision, such as `course.read`, `course.edit`, or `course.publish`.
+- **Operation** is a concrete operation the system receives or executes, such as an API endpoint, mutation, command, or service method.
 
-Cách phân biệt này phục vụ thiết kế của bài. Các sản phẩm và tiêu chuẩn có thể dùng hai từ gần nghĩa hoặc gọi action là operation. Điều cần thống nhất là ý nghĩa, phạm vi và điểm kiểm tra, không phải ép mọi hệ thống dùng cùng một bộ thuật ngữ.
+This distinction serves the lesson's design. Products and standards may use the two words interchangeably or refer to actions as operations. What must stay consistent are the meaning, scope, and check points, rather than forcing every system into identical terminology.
 
-Trong nền tảng IAM, action kết nối danh tính đã xác thực với tài nguyên và chính sách RBAC, ABAC hoặc quan hệ truy cập. Operation là nơi hệ thống phải thực thi quyết định đó. Phiên hợp lệ, MFA hay SSO thành công xác nhận một phần ngữ cảnh danh tính; chúng không tự cho phép mọi action.
+In an IAM platform, actions connect an authenticated identity with resources and RBAC, ABAC, or relationship-based policies. Operations are where the system must enforce those decisions. A valid session, MFA, or successful SSO establishes part of the identity context; they do not automatically permit every action.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt action, operation, HTTP method, role và permission.
-- Xây dựng danh mục action có ý nghĩa nghiệp vụ ổn định.
-- Ánh xạ nhiều đường thực thi về cùng yêu cầu phân quyền.
-- Xử lý operation cần nhiều action hoặc nhiều tài nguyên.
-- Ngăn việc đổi endpoint, payload hoặc đường gọi nội bộ làm vượt quyền.
-- Ghi nhận và kiểm tra đủ cặp operation–action trong hệ thống.
+- Distinguish action, operation, HTTP method, role, and permission.
+- Build an action catalog with stable business meaning.
+- Map multiple execution paths to the same authorization requirement.
+- Handle operations requiring multiple actions or multiple resources.
+- Prevent endpoint swaps, payload tampering, or internal call paths from bypassing privileges.
+- Record and verify complete operation–action pairs in the system.
 
-## 2. Phân biệt action với các khái niệm liên quan
+## 2. Distinguishing action from related concepts
 
-### 2.1. Bảng khái niệm
+### 2.1. Concept table
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Principal/subject | Ai đang yêu cầu? | Người dùng, dịch vụ, workload hoặc bên được ủy quyền. |
-| Action | Muốn làm việc gì theo chính sách? | `course.publish`. |
-| Resource | Việc đó tác động lên đối tượng nào? | Khóa học có ID nội bộ cụ thể trong một tenant. |
-| Context | Có điều kiện bổ sung nào? | Mức xác thực, thời gian, trạng thái và phạm vi ủy quyền. |
-| Operation | Đường thực thi cụ thể là gì? | `POST /courses/{id}/publish`. |
-| Permission/grant | Quyền được cấp trong phạm vi nào? | Cho phép xuất bản các khóa học được phân công trong tenant A. |
-| Role | Tập hoặc cơ chế gom quyền theo trách nhiệm | Biên tập viên, người xuất bản, quản trị tenant. |
+| Principal/subject | Who is requesting? | User, service, workload, or delegated party. |
+| Action | What does it want to do per policy? | `course.publish`. |
+| Resource | Which object does that target? | Course with a specific internal ID in a tenant. |
+| Context | What additional conditions apply? | Authentication level, time, state, and delegation scope. |
+| Operation | What is the specific execution path? | `POST /courses/{id}/publish`. |
+| Permission/grant | What right is granted in what scope? | Allow publishing assigned courses in tenant A. |
+| Role | Set or mechanism grouping rights by responsibility | Editor, publisher, tenant admin. |
 
-Một tên action đứng riêng chưa mô tả đầy đủ quyền. `course.read` trên khóa học A không tự cho phép đọc khóa học B hoặc toàn bộ tenant.
+An action name standing alone does not describe the full permission. `course.read` on course A does not implicitly permit reading course B or the entire tenant.
 
-### 2.2. Mô hình yêu cầu phân quyền
+### 2.2. Authorization request model
 
 ```text
 decision = authorize(principal, action, resource, context)
 
 operation:
-    lấy principal đã xác thực
-    xác định action thực sự cần thực hiện
-    lấy resource và context đáng tin cậy
-    thực thi quyết định trước khi trả dữ liệu hoặc tạo tác động
+    obtain authenticated principal
+    determine the actual action to perform
+    obtain trustworthy resource and context
+    enforce decision before returning data or causing effects
 ```
 
-Trong [Cedar Terms & concepts](https://docs.cedarpolicy.com/overview/terminology.html), principal, action và resource là những thành phần của mô hình chính sách. [Schema Cedar](https://docs.cedarpolicy.com/schema/json-schema.html) còn mô tả loại principal, resource và context phù hợp với từng action. Đây là một ví dụ công cụ hóa danh mục hành động; khai báo schema không tự thay việc cấp quyền bằng chính sách và thực thi trong ứng dụng.
+In [Cedar Terms & concepts](https://docs.cedarpolicy.com/overview/terminology.html), principal, action, and resource are components of the policy model. [Cedar Schema](https://docs.cedarpolicy.com/schema/json-schema.html) also describes principal, resource, and context types suitable for each action. That is an example of tooling an action catalog; declaring a schema does not replace granting permissions via policies and enforcing them in the application.
 
-### 2.3. Role không nên thay cho tên hành động
+### 2.3. Roles should not replace action names
 
-Một operation chỉ kiểm tra `isAdmin()` thường che khuất câu hỏi quản trị viên được làm gì và trong phạm vi nào. Quản trị viên tenant A không tự là quản trị viên tenant B; người quản lý nội dung không tự có quyền cấp credential.
+An operation checking only `isAdmin()` obscures what an administrator may do and in which scope. A tenant A administrator is not automatically a tenant B administrator; a content manager does not automatically hold credential-issuing rights.
 
-Role có thể là một đầu vào để suy ra quyền trên action. ABAC hoặc quan hệ còn có thể giới hạn theo tenant, chủ sở hữu, phân công, trạng thái tài nguyên và mức xác thực. Việc phân quyền hiệu quả cần xét các yếu tố đó cùng nhau theo chính sách đã chọn.
+A role can be an input for deriving action permissions. ABAC or relationships can also restrict by tenant, owner, assignment, resource state, and authentication level. Effective authorization must evaluate these factors together according to the chosen policy.
 
-## 3. Ánh xạ action và operation
+## 3. Mapping actions and operations
 
-### 3.1. Một action có nhiều operation thực hiện
+### 3.1. One action can have multiple executing operations
 
 ```mermaid
 flowchart LR
-    A[API web xuất bản khóa học] --> D[course.publish]
-    B[API mobile xuất bản khóa học] --> D
-    C[Command hoặc job xuất bản] --> D
-    D --> E[Chính sách trên khóa học và ngữ cảnh tương ứng]
+    A[Web API to publish course] --> D[course.publish]
+    B[Mobile API to publish course] --> D
+    C[Publish command or job] --> D
+    D --> E[Policy on course and corresponding context]
 ```
 
-Nếu cùng tạo ra hành vi xuất bản, các đường này cần được đánh giá theo yêu cầu nghiệp vụ tương ứng. Không cho phép job bỏ qua mọi kiểm tra chỉ vì được gọi từ backend. Job có thể dùng danh tính workload và phạm vi ủy quyền khác người dùng, nhưng vẫn cần căn cứ được phép thực hiện action.
+If they produce the same publishing behavior, these paths must be evaluated against the corresponding business requirements. Do not let a job skip all checks simply because it is invoked from the backend. A job may use a workload identity and different delegation scope from a user, yet still needs grounds permitting it to perform the action.
 
-| Operation | Action chính minh họa | Resource cần kiểm tra |
+| Operation | Illustrative primary action | Resource to check |
 |---|---|---|
-| `GET /courses/{id}` | `course.read` | Khóa học được yêu cầu. |
-| `PATCH /courses/{id}/content` | `course.edit` | Khóa học và phần nội dung được phép sửa. |
-| `POST /courses/{id}/publish` | `course.publish` | Khóa học trong trạng thái được phép xuất bản. |
-| Mutation `publishCourse` | `course.publish` | Cùng khóa học và ngữ cảnh tương ứng. |
-| Command `PublishCourse` | `course.publish` | Tài nguyên trong phạm vi actor hoặc ủy quyền của command. |
+| `GET /courses/{id}` | `course.read` | Requested course. |
+| `PATCH /courses/{id}/content` | `course.edit` | Course and editable content sections. |
+| `POST /courses/{id}/publish` | `course.publish` | Course in a state eligible for publishing. |
+| Mutation `publishCourse` | `course.publish` | Same course and corresponding context. |
+| Command `PublishCourse` | `course.publish` | Resource within the actor's or command's delegated scope. |
 
-Việc thêm đường API mới không nên làm thay đổi nghĩa của action nếu hành vi và phạm vi vẫn như cũ. Nó cần bổ sung mapping và điểm thực thi tương ứng.
+Adding a new API path should not alter an action's meaning if behavior and scope stay the same. It should add the corresponding mapping and enforcement point.
 
-### 3.2. Một operation có thể cần nhiều action
+### 3.2. One operation may require multiple actions
 
-Giả sử operation “xuất gói đào tạo” thu thập nội dung khóa học, đề kiểm tra và tạo file tải xuống. Theo một chính sách minh họa, nó có thể cần:
+Suppose an “export training package” operation gathers course content, exam papers, and generates a download file. Under an illustrative policy, it might require:
 
 ```text
-course.export trên khóa học
-AND assessment.read trên các đề kiểm tra được đưa vào gói
+course.export on the course
+AND assessment.read on the exam papers included in the package
 ```
 
-Có quyền xuất khóa học chưa chắc có quyền đọc mọi đề kiểm tra liên kết. Cần xác định tổ hợp điều kiện, phạm vi tài nguyên và cách phản hồi khi thiếu một phần quyền.
+Having permission to export a course does not guarantee permission to read every linked exam paper. Define the condition combination, resource scope, and response behavior when part of the permissions is missing.
 
-Không tự dùng phép OR chỉ vì trong cấu hình có một danh sách action. `allOf` và `anyOf` có ý nghĩa rất khác nhau; tên trường và bộ đánh giá phải biểu diễn rõ.
+Do not default to OR simply because a list of actions appears in configuration. `allOf` and `anyOf` mean very different things; field names and evaluators must express this clearly.
 
-### 3.3. Action có thể tồn tại ngoài CRUD
+### 3.3. Actions can exist beyond CRUD
 
-CRUD là điểm bắt đầu hữu ích nhưng thường không đủ cho nghiệp vụ:
+CRUD is a useful starting point, but is often insufficient for business logic:
 
-| Hành vi | Vì sao có thể cần action riêng? |
+| Behavior | Why might a separate action be needed? |
 |---|---|
-| Xuất bản | Làm nội dung có thể được người khác truy cập. |
-| Phê duyệt | Thể hiện thẩm quyền xác nhận, có thể khác người tạo. |
-| Xuất dữ liệu | Tạo bản sao có thể lưu và phân phối ngoài hệ thống. |
-| Chia sẻ | Thay đổi phạm vi người được truy cập. |
-| Chuyển sở hữu | Thay đổi quan hệ làm căn cứ phân quyền. |
-| Đặt lại MFA | Tác động quyền kiểm soát credential. |
-| Cấp role | Là thao tác quản lý quyền, không chỉ sửa hồ sơ người dùng. |
+| Publish | Makes content accessible to others. |
+| Approve | Expresses confirmation authority, potentially distinct from the creator. |
+| Export data | Creates copies that can be stored and distributed outside the system. |
+| Share | Changes the scope of who can access. |
+| Transfer ownership | Changes the relationship used as an authorization basis. |
+| Reset MFA | Affects credential control rights. |
+| Assign role | Is a permission-management operation, not just editing a user profile. |
 
-Quyền sửa mô tả và quyền cấp role đều có thể đi qua API cập nhật, nhưng mức tác động khác nhau. Ranh giới action cần bám vào ý nghĩa đó.
+Permission to edit a description and permission to assign a role might both flow through an update API, yet carry vastly different impact. Action boundaries must track that meaning.
 
-## 4. HTTP method và operationId không quyết định quyền
+## 4. HTTP methods and operationId do not determine permissions
 
-### 4.1. GET, POST, PUT, PATCH và DELETE là ngữ nghĩa giao thức
+### 4.1. GET, POST, PUT, PATCH, and DELETE are protocol semantics
 
-`GET` có thể trả dữ liệu rất nhạy cảm. `POST` có thể là một truy vấn tìm kiếm thay vì thao tác tạo mới. Một endpoint `DELETE` có thể xóa mềm hoặc xóa vĩnh viễn, với yêu cầu quyền khác nhau.
+`GET` can return highly sensitive data. `POST` can be a search query rather than a create operation. A `DELETE` endpoint might soft-delete or permanently delete, carrying different permission requirements.
 
-[RFC 9110, mục Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1) mô tả tính safe theo ngữ nghĩa yêu cầu không nhằm thay đổi trạng thái. Tính chất đó không có nghĩa tài nguyên được công khai hoặc bỏ qua phân quyền. Tương tự, idempotency không phải quyền thực hiện thao tác.
+[RFC 9110, Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1) describes safety as request semantics not intended to change state. That property does not mean a resource is public or skips authorization. Similarly, idempotency is not permission to perform an operation.
 
-Không suy ra toàn bộ policy bằng quy tắc “GET cần read, mọi POST cần create”. Có thể dùng quy ước làm điểm khởi đầu, nhưng mapping cuối cùng phải phản ánh hành vi thực tế.
+Do not derive an entire policy from the rule “GET needs read, every POST needs create.” Conventions can be a starting point, but final mappings must reflect actual behavior.
 
-### 4.2. `operationId` là định danh mô tả API
+### 4.2. `operationId` is an API description identifier
 
-[OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html#operation-object) quy định `operationId` là định danh duy nhất cho operation trong API được mô tả và có phân biệt hoa/thường. Nó hữu ích cho tài liệu và công cụ sinh client.
+[OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html#operation-object) specifies `operationId` as a case-sensitive unique identifier for an operation in the described API. It is helpful for documentation and client code generation tools.
 
-`operationId=publishCourseV2` không tự tạo hoặc thực thi quyền `course.publish`. Ngược lại, đổi tên operation để sinh SDK không nhất thiết phải đổi tên quyền đã cấp cho khách hàng.
+`operationId=publishCourseV2` does not create or enforce the `course.publish` permission. Conversely, renaming an operation for SDK generation should not force changing permission names granted to customers.
 
-Nếu dùng phần mở rộng OpenAPI để mô tả action, cần có công cụ hoặc code thực thi mapping đó. Một trường tài liệu không được đọc ở runtime không tạo ra kiểm soát truy cập.
+If OpenAPI extensions are used to document actions, tooling or code must enforce that mapping. A documentation field unread at runtime creates no access control.
 
-### 4.3. Method Java cũng không phải danh mục quyền mặc định
+### 4.3. Java methods are also not a default permission catalog
 
-Một hàm `save()` có thể lưu bản nháp, chuyển trạng thái xuất bản hoặc đổi chủ sở hữu. Cùng tên kỹ thuật chưa nói rõ action nghiệp vụ.
+A `save()` method might save a draft, transition to published state, or change an owner. The same technical name does not clarify the business action.
 
-Không dùng reflection để tự cho phép mọi public method có tên bắt đầu bằng `get`, hoặc tự ánh xạ tên class vào role. Quy ước kỹ thuật cần được kiểm chứng bằng nghĩa hành vi, tài nguyên và phạm vi.
+Do not use reflection to automatically permit every public method starting with `get`, or auto-map class names to roles. Technical conventions must be verified against behavioral meaning, resource, and scope.
 
-## 5. Thiết kế danh mục action
+## 5. Designing an action catalog
 
-### 5.1. Đặt tên ổn định và có nghĩa
+### 5.1. Stable and meaningful naming
 
-Một quy ước có thể là `<resource-domain>.<verb>`:
+One convention can be `<resource-domain>.<verb>`:
 
 ```text
 course.read
@@ -152,59 +152,59 @@ course.export
 course.share
 ```
 
-Đây là quy ước minh họa, không phải cú pháp bắt buộc. Các hệ thống có thể dùng dấu phân tách hoặc namespace khác. Quan trọng là tên có định nghĩa rõ, được quản lý và không thay đổi theo những chi tiết triển khai không liên quan.
+This is an illustrative convention, not mandatory syntax. Systems may use other separators or namespaces. What matters is that names have clear definitions, are governed, and do not change due to unrelated implementation details.
 
-Tránh tên như `button3`, `apiV2Method7`, `adminOperation` hoặc `doAnything` cho danh mục quyền nghiệp vụ. Chúng khó giải thích khi rà soát hoặc điều tra sự cố.
+Avoid names like `button3`, `apiV2Method7`, `adminOperation`, or `doAnything` in a business permission catalog. They are hard to explain during reviews or incident investigations.
 
-### 5.2. Mỗi action cần một hợp đồng
+### 5.2. Each action needs a contract
 
-| Thuộc tính | Ví dụ với `course.publish` |
+| Attribute | Example for `course.publish` |
 |---|---|
-| Mô tả | Chuyển một phiên bản khóa học đã đủ điều kiện sang trạng thái xuất bản. |
-| Loại resource | Course hoặc phiên bản Course theo mô hình dữ liệu. |
-| Phạm vi | Tenant và tập khóa học mà principal được phép quản lý. |
-| Điều kiện | Trạng thái hợp lệ, policy và bằng chứng bổ sung nếu yêu cầu. |
-| Không bao gồm | Cấp role, đổi sở hữu, xuất đề kiểm tra hoặc bỏ qua phê duyệt. |
-| Đường thực thi | API, command, batch và công cụ quản trị đã liệt kê. |
-| Bằng chứng | Quyết định policy và kết quả chuyển trạng thái được liên kết. |
+| Description | Transitions an eligible course version into published state. |
+| Resource type | Course or Course version per the data model. |
+| Scope | Tenant and set of courses the principal is allowed to manage. |
+| Conditions | Valid state, policy, and additional proof if required. |
+| Excludes | Assigning roles, changing ownership, exporting exams, or bypassing approval. |
+| Execution paths | Listed APIs, commands, batches, and administrative tools. |
+| Evidence | Linked policy decision and state-transition result. |
 
-Không cần tạo một action mới cho từng dòng code. Tách action khi có lý do cấp quyền khác nhau, phạm vi khác nhau hoặc tác động cần được kiểm soát độc lập.
+Do not create a new action for every line of code. Split actions when there is a distinct granting rationale, distinct scope, or independently controlled impact.
 
-### 5.3. Phân cấp và nhóm action phải được định nghĩa rõ
+### 5.3. Action hierarchies and groupings must be explicitly defined
 
-Một role có thể gom `course.read` và `course.edit`, nhưng không có quy tắc tự nhiên bắt buộc `edit` luôn kéo theo `publish` hay `delete`. Nếu hệ thống muốn một action bao hàm action khác, quan hệ đó phải được định nghĩa và kiểm chứng.
+A role may bundle `course.read` and `course.edit`, yet there is no natural rule forcing `edit` to imply `publish` or `delete`. If a system wants one action to subsume another, that relationship must be explicitly defined and verified.
 
-Wildcard như `course.*` có thể vô tình bao gồm action nhạy cảm được thêm trong tương lai. Khi mở rộng danh mục, cần biết những grant hoặc nhóm nào sẽ nhận thêm quyền theo cơ chế wildcard hay kế thừa.
+Wildcards such as `course.*` can inadvertently include sensitive actions added in the future. When extending the catalog, identify which grants or groups will gain new rights via wildcards or inheritance.
 
-Không đổi nghĩa một action cũ từ “sửa nội dung” thành “sửa mọi trạng thái và quyền” mà giữ nguyên grant đã cấp. Thay đổi đó là mở rộng quyền, không chỉ refactor tên phương thức.
+Do not change an existing action's meaning from “edit content” to “edit all states and permissions” while keeping existing grants intact. Such a change is a privilege expansion, not just a method rename.
 
-## 6. Payload có thể thay đổi action thực sự
+## 6. Payloads can alter the actual action
 
-### 6.1. Ví dụ endpoint cập nhật quá rộng
+### 6.1. Example of an overly broad update endpoint
 
 ```http
 PATCH /courses/course-demo
 Content-Type: application/json
 
 {
-  "title": "Nội dung mới",
+  "title": "New title",
   "status": "PUBLISHED",
   "ownerId": "another-user"
 }
 ```
 
-Nếu service chỉ kiểm tra `course.edit` rồi bind toàn bộ payload vào entity, nó có thể cho phép xuất bản và chuyển sở hữu qua một đường không kiểm tra các quyền tương ứng.
+If the service checks only `course.edit` and binds the whole payload into the entity, it can permit publishing and ownership transfer along a path that never checked those respective permissions.
 
-Có thể chọn tách command/endpoint theo hành vi, hoặc phân tích thay đổi được yêu cầu và kiểm tra đầy đủ action trước khi ghi. Cả hai đều cần giới hạn field và kiểm tra trạng thái thực tế; đổi tên URL không tự giải quyết mass assignment.
+Choose either to split commands/endpoints by behavior, or analyze requested changes and check all required actions before writing. Both require field restrictions and checking actual state; renaming the URL does not solve mass assignment.
 
-### 6.2. Client không chọn action để được kiểm tra
+### 6.2. Clients do not choose which action gets checked
 
-Không nhận `action=course.read` từ client rồi dùng nó để kiểm tra cho một operation thực sự đang xuất bản. Action phải được xác định từ đường thực thi và ý định nghiệp vụ đã được server phân tích.
+Do not accept `action=course.read` from the client and use it to check an operation that is actually publishing. The action must be determined from the execution path and server-analyzed business intent.
 
-Nếu một API nhận command type, cần ánh xạ command qua danh mục đã biết, kiểm tra payload tương ứng và từ chối giá trị không được hỗ trợ. Không cho phép tên action tự do trở thành cách gọi bất kỳ phương thức nội bộ nào.
+If an API accepts a command type, map commands through a known catalog, validate the corresponding payload, and reject unsupported values. Never let free-form action names invoke arbitrary internal methods.
 
-### 6.3. Kiểm tra field và dữ liệu trả về
+### 6.3. Field-level checks and returned data
 
-Quyền đọc một khóa học không mặc nhiên bao gồm trường ghi chú nội bộ, ngân hàng đề hoặc thông tin cá nhân của học viên. Operation trả về dữ liệu cần thực thi giới hạn field phù hợp với action và tài nguyên.
+Permission to read a course does not implicitly include internal notes, exam banks, or learners' personal data. Data-returning operations must enforce field restrictions appropriate to the action and resource.
 
-Ở chiều cập nhật, không chỉ bỏ field trên giao diện. Backend phải từ chối hoặc xử lý theo chính sách các field người gọi không được sửa, kể cả khi chúng được gửi thủ công qua API.
+On the update side, do not merely omit fields in the UI. The backend must reject or handle per policy any fields the caller is not allowed to edit, even if sent manually via the API.

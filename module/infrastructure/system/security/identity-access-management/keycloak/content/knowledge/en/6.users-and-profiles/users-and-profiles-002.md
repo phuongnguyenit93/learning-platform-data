@@ -1,212 +1,212 @@
-# Username, email, subject và mã định danh bất biến
+# Username, Email, Subject, and Immutable Identifiers
 
-Một người dùng có thể đổi tên đăng nhập, đổi email hoặc sử dụng thêm một nhà cung cấp danh tính. Nếu ứng dụng lấy email làm khóa sở hữu dữ liệu, những thay đổi bình thường đó có thể khiến người dùng mất hồ sơ, nhận nhầm dữ liệu của người khác hoặc được gộp tài khoản ngoài ý muốn.
+A user may change their login name, change their email address, or add another identity provider. If an application uses email as the data ownership key, those ordinary changes can cause users to lose their profile, receive someone else's data by mistake, or have accounts merged unintentionally.
 
-Bài học thuộc chương **Người dùng và hồ sơ**, phân biệt dữ liệu dùng để nhập và hiển thị với định danh dùng để liên kết lâu dài. Ví dụ tập trung vào Keycloak và OIDC nhưng các nguyên tắc quản lý danh tính áp dụng cho ứng dụng ở mọi nền tảng.
+This lesson belongs to the **Users and Profiles** chapter, distinguishing data used for input and display from identifiers used for long-term linking. Examples focus on Keycloak and OIDC, though the identity management principles apply to applications on any platform.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt username, email, user ID nội bộ và claim `sub`.
-- Dùng cặp `(issuer, subject)` trong đúng ngữ cảnh OIDC để liên kết tài khoản ứng dụng.
-- Giải thích vì sao email đã xác minh vẫn không phải định danh bất biến.
-- Phân biệt ổn định trong vòng đời tài khoản với việc xóa rồi tạo lại hoặc di chuyển hệ thống.
-- Thiết kế quan hệ giữa user của ứng dụng và nhiều danh tính bên ngoài.
-- Nhận diện tác động của pairwise subject, broker và nhiều realm.
-- Kiểm chứng rằng đổi hồ sơ không làm đổi chủ sở hữu dữ liệu nghiệp vụ.
+- Distinguish username, email, internal user ID, and the `sub` claim.
+- Use the `(issuer, subject)` pair in the proper OIDC context to link application accounts.
+- Explain why even a verified email is not an immutable identifier.
+- Distinguish stability within an account lifecycle from deleting and recreating or migrating systems.
+- Design relationships between an application user and multiple external identities.
+- Recognize the impact of pairwise subjects, brokering, and multiple realms.
+- Verify that profile changes do not alter the owner of business data.
 
-## 2. Một người, nhiều loại giá trị
+## 2. One Person, Many Types of Values
 
-Giả sử Lan có hồ sơ:
+Suppose Lan has the following profile:
 
 ```text
 Username: lan.nguyen
 Email: lan.nguyen@example.test
-Tên hiển thị: Nguyễn Lan
+Display name: Nguyễn Lan
 Keycloak user ID: user-id-minh-hoa-01
 OIDC issuer: https://sso.example.com/realms/acme
 OIDC subject: subject-minh-hoa-01
 ```
 
-Các giá trị không được viết giống nhau trong ví dụ để nhấn mạnh chúng có vai trò riêng. Trên một cấu hình cụ thể, user ID và `sub` có thể trùng nhau, nhưng ứng dụng không nên biến sự trùng hợp hoặc cấu hình mặc định thành giả định cho mọi token và mọi provider.
+These values are written differently in the example to emphasize their distinct roles. In a specific configuration, the user ID and `sub` might happen to match, but applications should not turn coincidence or a default configuration into an assumption for all tokens and all providers.
 
-| Giá trị | Dùng để làm gì? | Có nên làm khóa liên kết lâu dài cho mọi trường hợp? |
+| Value | What Is It Used For? | Should It Serve as a Long-Term Link Key in All Cases? |
 |---|---|---|
-| Username | Nhập khi đăng nhập, tìm kiếm hoặc hiển thị theo chính sách | Không mặc định |
-| Email | Liên lạc, phục hồi hoặc đăng nhập khi được cho phép | Không |
-| Tên hiển thị | Trình bày giao diện | Không |
-| User ID Keycloak | Nhận diện tài nguyên user trong ngữ cảnh quản trị | Có giá trị trong phạm vi tài khoản và hệ thống quản lý nó |
-| OIDC `sub` | Định danh chủ thể do issuer công bố cho client | Phải gắn với issuer và hợp đồng subject |
-| ID user của ứng dụng | Khóa dữ liệu nghiệp vụ do ứng dụng sở hữu | Thường dùng để giữ quan hệ dữ liệu nội bộ ổn định |
+| Username | Login input, search, or display per policy | Not by default |
+| Email | Contact, recovery, or login when permitted | No |
+| Display name | UI presentation | No |
+| Keycloak User ID | Identifies the user resource in an administrative context | Valid within the scope of the account and the system managing it |
+| OIDC `sub` | Subject identifier published by the issuer for the client | Must be bound to the issuer and subject contract |
+| Application user ID | Key for business data owned by the application | Typically used to keep internal data relationships stable |
 
-Đặt câu hỏi “giá trị này bất biến trong phạm vi nào?” trước khi gọi nó là ID bất biến.
+Ask "within what scope is this value immutable?" before calling it an immutable ID.
 
-## 3. Username là tên tài khoản theo chính sách realm
+## 3. Username Is an Account Name Governed by Realm Policy
 
-Username thường được dùng trong nhập liệu, tìm kiếm và hiển thị. Những điều được phép thay đổi phụ thuộc cấu hình realm, user profile, nguồn user và phương thức quản trị.
+Username is commonly used in input forms, search, and display. What is allowed to change depends on realm configuration, user profile, user source, and administrative method.
 
-Keycloak có các thiết lập liên quan như đăng nhập bằng email, dùng email làm username hoặc cho phép sửa username. Các thiết lập này ảnh hưởng hành vi hồ sơ và đăng nhập; không được hiểu là mọi realm có cùng quy tắc. [Cấu hình người dùng và hồ sơ Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak includes related settings such as login with email, email as username, or edit username. These settings affect profile and login behavior; do not assume every realm shares the same rules. [Keycloak User and Profile Configuration](https://www.keycloak.org/docs/latest/server_admin/).
 
-### 3.1. Cho phép đăng nhập bằng email không biến email thành ID bất biến
+### 3.1. Allowing Email Login Does Not Make Email an Immutable ID
 
-Một màn hình có thể ghi “Username or email”. Điều đó mô tả những giá trị được chấp nhận để tìm tài khoản khi đăng nhập, không mô tả khóa mà ứng dụng nên dùng để lưu tiến độ học.
+A screen may say "Username or email." That describes the values accepted to locate an account at login, not the key an application should use to store course progress.
 
-Tương tự, bật “Email as username” làm hai trường gắn với nhau theo quy tắc của realm. Nó không khiến địa chỉ email tồn tại mãi hoặc không bao giờ được chuyển cho người khác.
+Similarly, enabling "Email as username" binds the two fields together under realm rules. It does not guarantee the email address will exist forever or never be reassigned to someone else.
 
-### 3.2. Khả năng sửa không chỉ là một công tắc giao diện
+### 3.2. Editability Is Not Just a UI Toggle
 
-Một user từ nguồn liên kết có thể chịu chính sách chỉ đọc hoặc đồng bộ từ nguồn ngoài. Cần xác định hệ thống nào có thẩm quyền với username và thay đổi có bị ghi đè ở lần đồng bộ sau không.
+A user from a federated source may be subject to read-only policies or synchronization from an external source. You must determine which system holds authority over the username and whether changes will be overwritten on the next sync.
 
-Việc người dùng không thấy nút sửa username cũng không chứng minh giá trị không bao giờ đổi: quản trị viên, nguồn liên kết hoặc quá trình di chuyển có thể tác động theo quyền và cấu hình.
+The fact that a user does not see an edit username button does not prove the value never changes: administrators, federated sources, or migrations can alter it depending on permissions and configuration.
 
-Nếu nghiệp vụ yêu cầu một mã không đổi, hãy quy định mã và vòng đời của nó rõ ràng thay vì dựa vào việc hiện tại giao diện đang khóa trường username.
+If the business requires an unchanging code, explicitly define that identifier and its lifecycle rather than relying on the UI currently locking the username field.
 
-## 4. Email là thông tin liên lạc có vòng đời
+## 4. Email Is Contact Information with a Lifecycle
 
-Một địa chỉ email có thể:
+An email address can:
 
-- Được người dùng thay đổi sau khi chuyển việc hoặc đổi nhu cầu liên lạc.
-- Bị tổ chức thu hồi và cấp lại cho nhân viên khác.
-- Được nhiều người dùng chung theo mô hình hộp thư chức năng.
-- Xuất hiện ở nhiều realm hoặc nhiều nhà cung cấp.
-- Được cập nhật ở nguồn danh tính bên ngoài rồi đồng bộ về.
+- Be changed by the user after switching jobs or changing contact needs.
+- Be reclaimed by an organization and reissued to another employee.
+- Be shared among multiple people under a functional mailbox model.
+- Appear across multiple realms or multiple providers.
+- Be updated in an external identity source and synchronized back.
 
-Ngay cả khi một realm đang bắt email duy nhất, đó là ràng buộc tại phạm vi và thời điểm của realm, không phải bảo đảm toàn cầu rằng chuỗi đó luôn thuộc một con người.
+Even if a realm currently enforces unique emails, that is a constraint at the realm's scope and point in time—not a global guarantee that the string always belongs to one human being.
 
-### 4.1. `email_verified` chứng minh điều gì?
+### 4.1. What Does `email_verified` Prove?
 
-Một email đã được xác minh có thể cho biết quy trình xác nhận quyền truy cập địa chỉ đã được đáp ứng theo chính sách của nguồn phát hành. Nó không chứng minh:
+A verified email indicates that a verification process for access to that address was satisfied according to the issuing source's policy. It does not prove:
 
 ```text
-Địa chỉ này sẽ không bao giờ đổi.
-Địa chỉ này không bao giờ được tái sử dụng.
-Mọi tài khoản ở mọi provider có cùng email là cùng một người.
-Người đó có quyền truy cập một tenant bất kỳ.
+This address will never change.
+This address will never be reused.
+Every account across every provider with the same email is the same person.
+That person has access to any given tenant.
 ```
 
-Nguồn phát hành và chính sách tin email vẫn quan trọng. Không dùng một giá trị `email_verified=true` để bỏ qua toàn bộ quy trình liên kết tài khoản có rủi ro.
+The issuing source and email trust policy still matter. Do not use `email_verified=true` to bypass all risky account linking safeguards.
 
-### 4.2. Đổi email là thay đổi hồ sơ nhạy cảm
+### 4.2. Changing Email Is a Sensitive Profile Operation
 
-Email có thể liên quan đến khôi phục tài khoản và nhận hành động bảo mật. Việc đổi email cần quy trình phù hợp, chẳng hạn xác thực lại và xác minh địa chỉ mới theo chính sách.
+Email can be tied to account recovery and receiving security actions. Changing an email requires an appropriate workflow, such as re-authentication and verifying the new address per policy.
 
-Keycloak có hành trình cập nhật email với các yêu cầu cấu hình tương ứng; cách thực hiện phụ thuộc phiên bản và chính sách realm. [Cập nhật email trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak provides an email update flow with corresponding configuration requirements; exact behavior depends on the version and realm policy. [Updating Email in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-Dù quy trình đổi email có mạnh đến đâu, ứng dụng vẫn nên giữ nguyên quan hệ dữ liệu của tài khoản nếu danh tính ổn định đã xác minh không đổi.
+No matter how strong the email change workflow is, the application should preserve the account's data relationships if the verified stable identity has not changed.
 
-## 5. OIDC subject và issuer
+## 5. OIDC Subject and Issuer
 
-Trong OIDC, `sub` là Subject Identifier. Đặc tả yêu cầu nó duy nhất cục bộ và không được gán lại trong phạm vi issuer theo hợp đồng chủ thể được công bố. Cặp `iss` và `sub` là cơ sở ổn định mà client dựa vào để nhận diện người dùng; các claim như email hoặc preferred username không có cùng bảo đảm. [OIDC Core: độ ổn định và tính duy nhất của claim](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, `sub` is the Subject Identifier. The specification requires it to be locally unique and never reassigned within the issuer's scope under the published subject contract. The pair of `iss` and `sub` is the stable foundation clients rely on to identify a user; claims like email or preferred username do not carry the same guarantee. [OIDC Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-### 5.1. Vì sao cần cả issuer?
+### 5.1. Why Is the Issuer Also Needed?
 
-Hai realm có thể trả cùng chuỗi subject minh họa:
+Two realms can return the same illustrative subject string:
 
 ```text
 (https://sso.example.com/realms/acme, subject-123)
 (https://sso.example.com/realms/partners, subject-123)
 ```
 
-Đây là hai khóa danh tính khác nhau. Nếu ứng dụng chỉ lưu `subject-123`, nó có thể gộp nhầm người từ hai phạm vi.
+These are two distinct identity keys. If an application only stores `subject-123`, it could mistakenly merge people from two different scopes.
 
-Hai hostname khác nhau cũng không tự được coi là cùng issuer chỉ vì trỏ về cùng máy chủ. Thay issuer là một thay đổi hợp đồng cần xử lý trong kế hoạch di chuyển.
+Two different hostnames are also not automatically considered the same issuer just because they point to the same server. Changing an issuer is a contract change that must be handled in a migration plan.
 
-### 5.2. Claim chỉ được tin sau khi xác minh giao thức
+### 5.2. Claims Are Trusted Only After Protocol Verification
 
-Không đọc JSON từ một JWT bất kỳ rồi dùng `iss` và `sub` để đăng nhập. Trước khi tạo principal, phải kiểm tra phản hồi hoặc token theo đúng mục đích: nguồn được tin, chữ ký, audience, thời gian và các ràng buộc của luồng tương ứng.
+Do not read JSON from an arbitrary JWT and use `iss` and `sub` to log a user in. Before constructing a principal, you must validate the response or token for its intended purpose: trusted source, signature, audience, timestamps, and constraints of the respective flow.
 
-Cặp định danh có ý nghĩa khi được lấy từ kết quả xác thực hợp lệ, không phải vì một request tự khai hai chuỗi đó.
+The identifier pair is meaningful only when extracted from a valid authentication result, not because a request self-asserts those two strings.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-principal = xác_minh_kết_quả_OIDC(phản_hồi, cấu_hình_client_tin_cậy)
+principal = verify_OIDC_result(response, trusted_client_config)
 identity_key = (principal.issuer, principal.subject)
-app_user = tra_liên_kết(identity_key)
+app_user = lookup_link(identity_key)
 ```
 
-Không thay `principal` đã xác minh bằng các header do client tự gửi như `X-User-Email` hoặc `X-User-Id`, trừ khi hệ thống có hợp đồng xác thực riêng giữa các thành phần và thực thi đầy đủ hợp đồng đó.
+Do not replace a verified `principal` with client-supplied headers like `X-User-Email` or `X-User-Id`, unless the system has an explicit authentication contract between components and enforces that contract completely.
 
-### 5.3. Xử lý như chuỗi không có cấu trúc để ứng dụng suy diễn
+### 5.3. Treat as Opaque Strings Rather Than Parsing Meaning
 
-Đừng giả định `sub` luôn là UUID hoặc luôn chứa mã nhân viên. Không tách chuỗi theo dấu `-` để suy ra tenant, loại user hay quyền.
+Do not assume `sub` is always a UUID or always contains an employee ID. Do not split the string on `-` to infer tenant, user type, or permissions.
 
-Không tự chuyển `sub` thành chữ thường hoặc cắt ngắn để vừa một cột dữ liệu đã thiết kế sai. Chuỗi subject và issuer cần được so sánh theo quy tắc giao thức, không theo thói quen tìm kiếm tên người dùng.
+Do not lowercase `sub` or truncate it to fit a poorly designed database column. Subject and issuer strings must be compared according to protocol rules, not username search habits.
 
-Nếu đang tích hợp một provider khác hoặc thay mapper, hình thức subject có thể khác. Chọn kiểu dữ liệu lưu đủ phạm vi được hỗ trợ thay vì ép mọi ID ngoài vào một cột UUID.
+If integrating another provider or changing mappers, the subject format may differ. Choose a data type capable of storing the full supported range instead of forcing every external ID into a UUID column.
 
-## 6. User ID trong Keycloak không đồng nghĩa mọi claim `sub`
+## 6. Keycloak User ID Does Not Equal Every `sub` Claim
 
-Admin Console và Admin REST API dùng ID nội bộ để chỉ đúng tài nguyên user. Ví dụ đường quản trị có `{user-id}`; tham số đó không phải username và cũng không mặc định là một subject tùy biến mà client đang nhìn thấy.
+The Admin Console and Admin REST API use an internal ID to reference the exact user resource. For example, administrative paths contain `{user-id}`; that parameter is not the username and is not guaranteed by default to be a customized subject seen by a client.
 
-Trong nhiều cấu hình thông thường, token có thể sử dụng định danh gắn với user Keycloak. Nhưng hợp đồng thật còn phụ thuộc loại token, client scope và protocol mapper. Vì vậy:
+In many standard configurations, tokens may use an identifier tied to the Keycloak user. However, the actual contract still depends on token type, client scopes, and protocol mappers. Therefore:
 
-- Ứng dụng tiêu thụ OIDC nên theo hợp đồng OIDC đã cấu hình.
-- Công cụ quản trị user nên dùng ID từ tài nguyên quản trị được xác nhận.
-- Không lấy một `sub` bất kỳ để gọi API quản trị user rồi coi nó luôn là user ID nội bộ.
-- Nếu cần ánh xạ phục vụ vận hành, thiết kế một quan hệ có nguồn và quyền truy cập rõ.
+- Applications consuming OIDC should follow the configured OIDC contract.
+- User administration tools should use the ID from the confirmed administrative resource.
+- Do not take an arbitrary `sub` to call user admin APIs assuming it is always the internal user ID.
+- If mapping is needed for operations, design a relationship with clear sourcing and access controls.
 
-### 6.1. Pairwise subject
+### 6.1. Pairwise Subjects
 
-OIDC có mô hình pairwise subject nhằm hạn chế khả năng liên kết người dùng tùy tiện giữa các client hoặc nhóm client theo sector. Vì vậy, cùng một user có thể được các client nhìn thấy bằng những subject khác nhau theo cấu hình.
+OIDC defines a pairwise subject model to limit arbitrary user correlation across clients or groups of clients by sector. Thus, the same user may be seen by different clients under different subjects depending on configuration.
 
-Keycloak cung cấp mapper pairwise subject có cấu hình sector và salt liên quan. Thay đổi các tham số tham gia tính subject có thể làm thay đổi định danh mà client nhận, nên cần được quản lý như thay đổi tích hợp. [Mapper pairwise subject của Keycloak](https://www.keycloak.org/admin-api/protocol-mappers).
+Keycloak provides a pairwise subject mapper with associated sector and salt settings. Changing parameters involved in computing the subject can change the identifier a client receives, so it must be managed as an integration change. [Keycloak Pairwise Subject Mapper](https://www.keycloak.org/admin-api/protocol-mappers).
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Cùng user Keycloak
+Same Keycloak user
     → client A / sector A: sub-A
     → client B / sector B: sub-B
 ```
 
-Không suy ra đây là hai con người khác nhau; cũng không gộp chúng chỉ bằng cách dò email ở hai client. Việc chia sẻ danh tính giữa các ứng dụng cần hợp đồng có chủ đích.
+Do not infer these are two different humans; nor should you merge them simply by probing emails across the two clients. Sharing identity across applications requires an intentional contract.
 
-### 6.2. ID token, access token và service account
+### 6.2. ID Token, Access Token, and Service Accounts
 
-ID token mô tả chủ thể trong quan hệ xác thực OIDC với client. Access token được dùng với resource server và có ngữ cảnh quyền riêng. Cấu hình mapper có thể tác động những claim được công bố ở từng loại token.
+The ID token describes the subject in an OIDC authentication relationship with a client. The access token is used with a resource server and has its own authorization context. Mapper configurations can affect which claims are published in each token type.
 
-Một access token còn có thể phục vụ service account thay vì người dùng tương tác. Vì vậy, không mặc định mọi `sub` ở API là một học viên có hồ sơ con người.
+An access token can also represent a service account rather than an interactive human user. Therefore, do not assume every `sub` at an API is a learner with a human profile.
 
-Resource server phải biết hợp đồng token mình chấp nhận và phân biệt loại chủ thể khi nghiệp vụ cần. Không dùng riêng việc có claim `sub` để cấp quyền làm thao tác của con người.
+Resource servers must know the token contract they accept and distinguish principal types when business logic requires it. Do not grant human-only operations solely because a `sub` claim is present.
 
-## 7. Thế nào là “mã định danh bất biến” trong ứng dụng?
+## 7. What Makes an "Immutable Identifier" in an Application?
 
-Một mã ổn định hữu ích cần có quy tắc vòng đời:
+A useful stable identifier requires lifecycle rules:
 
-1. Được cấp cho đúng chủ thể trong phạm vi xác định.
-2. Không đổi khi sửa thuộc tính hồ sơ thông thường.
-3. Không cấp lại cho một chủ thể khác sau khi tài khoản cũ kết thúc.
-4. Có cách xử lý rõ khi chuyển hệ thống, hợp nhất hoặc tách tài khoản.
-5. Không mang ý nghĩa quyền mà ứng dụng tự suy diễn từ hình thức chuỗi.
+1. Issued to the right principal within a defined scope.
+2. Does not change when ordinary profile attributes are edited.
+3. Never reassigned to another principal after the old account ends.
+4. Has clear handling during system migrations, account merges, or splits.
+5. Carries no permission semantics inferred by the application from string formatting.
 
-Bất biến là hợp đồng và quy trình quản trị, không chỉ là chọn kiểu dữ liệu UUID.
+Immutability is a contract and governance process, not merely choosing a UUID data type.
 
-### 7.1. Mã nhân viên hoặc mã khách hàng
+### 7.1. Employee ID or Customer ID
 
-Một mã nghiệp vụ có thể rất hữu ích, nhưng cần biết nguồn có thẩm quyền, phạm vi duy nhất và quy tắc tái sử dụng. Ví dụ, “employeeNumber” duy nhất trong một công ty không nhất thiết duy nhất trên mọi công ty thuộc nền tảng đa tenant.
+A business identifier can be very useful, but you must know its authoritative source, uniqueness scope, and reuse rules. For instance, an `employeeNumber` unique within one company is not necessarily unique across all companies in a multi-tenant platform.
 
-Không cho người dùng tự sửa thuộc tính quyết định quyền sở hữu dữ liệu. Một custom attribute mang tên `immutableId` không tự trở thành bất biến nếu nó vẫn được phép ghi tùy ý.
+Do not allow users to edit attributes that determine data ownership. A custom attribute named `immutableId` does not become immutable if arbitrary writes to it are still permitted.
 
-### 7.2. Tách ID ứng dụng khỏi định danh bên ngoài
+### 7.2. Separating Application ID from External Identities
 
-Ứng dụng có thể dùng ID nội bộ của mình để sở hữu dữ liệu nghiệp vụ, rồi lưu liên kết từ danh tính được xác minh bên ngoài đến ID đó.
+An application can use its own internal ID to own business data, and store links from externally verified identities to that ID.
 
 ```mermaid
 flowchart LR
     A[Issuer A + Subject A] --> U[App user ID]
-    B[Issuer B + Subject B đã được liên kết hợp lệ] --> U
-    U --> C[Tiến độ khóa học]
-    U --> D[Bài nộp]
-    U --> E[Membership và quyền nghiệp vụ]
+    B[Issuer B + Subject B validly linked] --> U
+    U --> C[Course progress]
+    U --> D[Submissions]
+    U --> E[Memberships and business permissions]
 ```
 
-Nhờ đó, đổi email không bắt buộc phải thay mọi khóa ngoại. Việc thêm một phương thức đăng nhập có thể bổ sung quan hệ danh tính, nhưng vẫn phải đi qua quy trình liên kết có kiểm chứng.
+This way, changing an email does not require updating every foreign key. Adding a login method can add an identity relationship, though it must still go through a verified linking workflow.
 
-## 8. Mô hình lưu trữ minh họa
+## 8. Illustrative Storage Model
 
-Ví dụ PostgreSQL, giản lược để thể hiện quan hệ:
+PostgreSQL example, simplified to show relationships:
 
 ```sql
 CREATE TABLE app_user (
@@ -223,31 +223,31 @@ CREATE TABLE external_identity (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `app_user_id` do ứng dụng sở hữu, là khóa cho dữ liệu nghiệp vụ.
-- Một cặp issuer/subject chỉ được liên kết đến một app user trong mô hình này.
-- Một app user có thể có nhiều cặp danh tính nếu quy trình cho phép.
-- Email nằm ở dữ liệu liên lạc, không là khóa tự động gộp tài khoản.
-- So sánh định danh phải giữ đúng tính phân biệt của chuỗi; ví dụ dùng collation cụ thể để tránh so sánh không phân biệt hoa/thường ngoài ý muốn.
+- `app_user_id` is owned by the application and serves as the key for business data.
+- An issuer/subject pair links to only one app user in this model.
+- One app user can have multiple identity pairs if the workflow permits.
+- Email sits in contact data and is not an automatic account-merging key.
+- Identifier comparison must preserve string sensitivity; for example, using a specific collation avoids unintended case-insensitive matching.
 
-Đây chưa phải schema đầy đủ của một sản phẩm. Các trường trạng thái liên kết, thời điểm, nguồn xác minh, lịch sử và chính sách xóa cần được thiết kế theo yêu cầu thực tế.
+This is not yet a complete production schema. Link status fields, timestamps, verification sources, history, and deletion policies must be designed for actual requirements.
 
-### 8.1. Chống tạo trùng trong lần đăng nhập đồng thời
+### 8.1. Preventing Duplicate Creation on Concurrent Logins
 
-Hai request đầu tiên của cùng danh tính có thể đến gần nhau. Một phép tra cứu “chưa có” rồi tạo không được bảo vệ có thể sinh hai hồ sơ ứng dụng.
+Two initial requests for the same identity may arrive close together. An unprotected "check if absent then create" pattern can produce two application profiles.
 
-Ràng buộc duy nhất trên khóa danh tính cùng transaction hoặc xử lý xung đột phù hợp giúp giữ quan hệ nhất quán. Sau xung đột, đọc lại liên kết đã có theo quy trình; không tạo một hồ sơ dự phòng dựa trên email.
+A unique constraint on the identity key paired with transactions or proper conflict handling keeps the relationship consistent. After a conflict, read back the existing link per workflow; do not create a fallback profile based on email.
 
-### 8.2. Không dùng DB schema để thay thế xác thực
+### 8.2. Do Not Substitute DB Schema for Authentication
 
-Ràng buộc `(issuer, subject)` không chứng minh request được xác thực. Mã ứng dụng phải chỉ ghi hoặc dùng liên kết sau khi xác minh được principal và thỏa chính sách tạo/liên kết tài khoản.
+A `(issuer, subject)` constraint does not prove a request is authenticated. Application code must write or use the link only after verifying the principal and satisfying account creation/linking policies.
 
-Tương tự, biết `app_user_id` không đủ được đọc dữ liệu của tài khoản đó. ID là định danh, không phải credential hoặc quyền truy cập.
+Likewise, knowing an `app_user_id` is not sufficient to read that account's data. An ID is an identifier, not a credential or access permission.
 
-## 9. Theo dõi một thay đổi email và username
+## 9. Tracing an Email and Username Change
 
-Trước thay đổi, tập claim minh họa của một user:
+Before the change, illustrative claims for a user:
 
 ```json
 {
@@ -258,7 +258,7 @@ Trước thay đổi, tập claim minh họa của một user:
 }
 ```
 
-Sau khi sửa hồ sơ bằng quy trình được phép, token mới có thể thể hiện:
+After updating the profile via an authorized workflow, a new token might show:
 
 ```json
 {
@@ -269,183 +269,183 @@ Sau khi sửa hồ sơ bằng quy trình được phép, token mới có thể t
 }
 ```
 
-Đây là dữ liệu minh họa, không phải token đầy đủ hay bằng chứng đã xác minh.
+This is illustrative data, not a complete token or verified evidence.
 
-Trong thiết kế mong đợi của ví dụ, ứng dụng tìm cùng `(iss, sub)` nên vẫn dùng cùng `app_user_id`. Tên và email hiển thị có thể cập nhật theo nguồn được chọn, còn tiến độ học vẫn thuộc tài khoản trước đó.
+In the example's intended design, the application finds the same `(iss, sub)` and thus still uses the same `app_user_id`. Display name and email can update per the chosen source, while course progress remains attached to the existing account.
 
-### 9.1. Token cũ không tự đổi nội dung
+### 9.1. Old Tokens Do Not Mutate Automatically
 
-Token đã phát hành trước khi sửa có thể vẫn chứa username hoặc email cũ trong thời gian hiệu lực. Ứng dụng cần quy tắc độ mới dữ liệu hồ sơ, không kỳ vọng mọi JWT đã phát hành được chỉnh lại.
+Tokens issued prior to the edit may still contain the old username or email during their lifetime. Applications need profile freshness rules rather than expecting already-issued JWTs to be rewritten.
 
-Nếu dùng token hoặc cache để hiển thị hồ sơ, hãy thiết kế lúc cập nhật dữ liệu và xử lý độ trễ. Đừng dùng sự khác nhau tạm thời của email trong token cũ/mới để tạo hai tài khoản ứng dụng.
+If using tokens or caches to display profiles, design when data is refreshed and how staleness is handled. Do not let temporary email differences between old and new tokens cause two application accounts to be created.
 
-### 9.2. Không kiểm thử bằng cách xóa rồi tạo lại
+### 9.2. Do Not Test by Deleting and Recreating
 
-Sửa hồ sơ của cùng user khác với xóa user rồi tạo user mới cùng username/email. Tài khoản mới thường có định danh mới; việc đó không chứng minh cập nhật hồ sơ làm đổi ID.
+Editing the profile of the same user differs from deleting a user and creating a new user with the same username/email. The new account usually gets a new identifier; that does not prove profile updates change IDs.
 
-Khi khôi phục hoặc tạo lại, phải xem đây là một sự kiện vòng đời riêng và xử lý liên kết dữ liệu có thẩm quyền.
+When restoring or recreating, treat it as a separate lifecycle event and handle data linking authoritatively.
 
-## 10. Broker và liên kết tài khoản
+## 10. Brokering and Account Linking
 
-Khi Keycloak làm identity broker, có ít nhất hai lớp định danh:
-
-```text
-Issuer/subject ở IdP ngoài
-          ↓ quan hệ broker được xác minh
-User trong realm Keycloak
-          ↓ issuer/subject Keycloak công bố cho client
-Tài khoản ứng dụng
-```
-
-Ứng dụng tích hợp Keycloak thường tin danh tính Keycloak đã được xác minh, không nhận trực tiếp mọi claim từ IdP ngoài làm nguồn có thẩm quyền độc lập.
-
-Nếu người dùng đổi email ở IdP ngoài, liên kết broker nên được xử lý theo định danh ngoài và quy tắc provider đã thiết kế. Không tự coi email mới là một tài khoản ứng dụng hoàn toàn mới khi liên kết danh tính vẫn hợp lệ.
-
-### 10.1. Không tự liên kết theo email trùng
-
-Ví dụ tài khoản trong ứng dụng có email của Lan. Một provider khác trả cùng email nhưng cho phép người đăng ký khai tùy ý. Tự động gộp theo email có thể đưa danh tính không đúng vào tài khoản hiện có.
-
-Liên kết phải chứng minh quyền kiểm soát tài khoản liên quan theo quy trình tin cậy. Keycloak cảnh báo rủi ro tự liên kết tài khoản trong môi trường người dùng có thể đăng ký username/email tùy ý. [Luồng liên kết danh tính Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
-
-### 10.2. Hai tài khoản thật của cùng một người
-
-Ngay cả khi cùng một người kiểm soát hai tài khoản, hợp nhất dữ liệu nghiệp vụ vẫn là quyết định riêng. Cần xem membership, hóa đơn, quyền, tiến độ và lịch sử tương ứng.
-
-Đừng tự merge chỉ vì người dùng nói “đây đều là email của tôi”. Quy trình liên kết xác thực và quy trình hợp nhất dữ liệu cần có phạm vi và bằng chứng phù hợp.
-
-## 11. Nhiều realm, tenant và tư cách thành viên
-
-Cặp issuer/subject nhận diện một danh tính OIDC trong ngữ cảnh được công bố. Nó không tự chứng minh người đó được vào tenant nào hoặc được thực hiện tác vụ gì.
-
-Một user có thể có membership ở nhiều tổ chức; mỗi membership có trạng thái và quyền riêng. Email domain có thể hỗ trợ định tuyến hoặc chính sách onboarding, nhưng không nên là nguồn duy nhất để quyết định quyền đọc dữ liệu tenant.
-
-Mô hình phân tích:
+When Keycloak acts as an identity broker, there are at least two layers of identifiers:
 
 ```text
-Danh tính đã xác minh → App user
-App user + tenant    → Membership hợp lệ
-Membership + tác vụ + tài nguyên → Quyết định quyền
+Issuer/subject at external IdP
+          ↓ verified broker relationship
+User in Keycloak realm
+          ↓ issuer/subject published by Keycloak to client
+Application account
 ```
 
-Không nhập vai trò vào chuỗi subject rồi tự phân tích để cấp quyền. Claim và membership được dùng trong phân quyền cần được kiểm tra theo chính sách, phạm vi và nguồn có thẩm quyền.
+Applications integrating with Keycloak typically trust the verified Keycloak identity rather than accepting every claim from an external IdP directly as an independent authoritative source.
 
-Nếu hai realm biểu diễn cùng một nhân viên theo hai hợp đồng khác nhau, ứng dụng không được tự bỏ issuer để nối họ lại. Muốn hợp nhất cần một quy trình ánh xạ được quản lý.
+If a user changes their email at the external IdP, the broker link should be handled according to the designed external identifier and provider rules. Do not treat the new email as a brand-new application account while the identity link remains valid.
 
-## 12. Di chuyển và thay đổi hợp đồng định danh
+### 10.1. Do Not Auto-Link by Matching Email
 
-Những thay đổi cần kế hoạch:
+Suppose an application account has Lan's email. Another provider returns the same email while allowing registrants to enter arbitrary addresses. Automatically merging by email can attach an untrusted identity to an existing account.
 
-| Thay đổi | Rủi ro với liên kết |
+Linking must prove control over the relevant account through a trusted workflow. Keycloak warns about the risks of automatic account linking in environments where users can freely register usernames/emails. [Keycloak Identity Linking Flows](https://www.keycloak.org/docs/latest/server_admin/).
+
+### 10.2. Two Real Accounts Belonging to the Same Person
+
+Even when the same person controls two accounts, merging business data remains a separate decision. You must consider memberships, invoices, permissions, progress, and corresponding history.
+
+Do not merge automatically just because a user says "both of these are my emails." Authentication linking workflows and data merging workflows require appropriate scope and evidence.
+
+## 11. Multiple Realms, Tenants, and Membership
+
+An issuer/subject pair identifies an OIDC identity within the published context. It does not by itself prove which tenants that person may enter or what actions they may perform.
+
+One user may hold memberships across multiple organizations; each membership has its own status and permissions. Email domains may assist with routing or onboarding policies, but should not be the sole source deciding permission to read tenant data.
+
+Analytical model:
+
+```text
+Verified identity → App user
+App user + tenant → Valid membership
+Membership + action + resource → Authorization decision
+```
+
+Do not encode roles into the subject string and parse it to grant permissions. Claims and memberships used in authorization must be checked against policies, scopes, and authoritative sources.
+
+If two realms represent the same employee under two different contracts, the application must not strip the issuer to join them. Merging requires a governed mapping process.
+
+## 12. Migrations and Identity Contract Changes
+
+Changes that require planning:
+
+| Change | Risk to Linking |
 |---|---|
-| Đổi hostname hoặc realm name làm đổi issuer | Cặp danh tính mà ứng dụng dùng thay đổi |
-| Xóa và tạo lại user | Subject/user ID có thể là giá trị mới |
-| Đổi pairwise mapper, salt hoặc sector | Client có thể nhận subject khác |
-| Chuyển provider/nguồn user | Định danh nguồn và quan hệ có thể đổi |
-| Import/export hoặc khôi phục | Phải kiểm chứng dữ liệu định danh thực sự được giữ |
-| Merge/tách tài khoản | Quyền sở hữu dữ liệu cần quyết định rõ |
+| Changing hostname or realm name alters issuer | The identity pair used by the application changes |
+| Deleting and recreating a user | Subject/user ID may become a new value |
+| Changing pairwise mapper, salt, or sector | Client may receive a different subject |
+| Switching user provider/source | Source identifier and relationships may change |
+| Import/export or restore | Must verify identity data is actually preserved |
+| Account merge/split | Data ownership needs explicit decisions |
 
-Một quy trình chuyển đổi nên có:
+A migration procedure should include:
 
-1. Danh sách khóa cũ và khóa mới đã được xác minh bằng nguồn có thẩm quyền.
-2. Quy tắc mỗi danh tính được ánh xạ đến app user nào.
-3. Kiểm tra xung đột, tái sử dụng hoặc ánh xạ nhiều người vào một tài khoản.
-4. Thời điểm áp dụng, quyền thực hiện và dấu vết thay đổi.
-5. Kiểm chứng với các tài khoản đại diện và dữ liệu nghiệp vụ.
-6. Phương án sửa sai mà không gộp hoặc mất dữ liệu âm thầm.
+1. A list of old and new keys verified against an authoritative source.
+2. Rules defining which app user each identity maps to.
+3. Checks for collisions, reuse, or mapping multiple people to one account.
+4. Cutover timing, execution permissions, and audit trail of changes.
+5. Verification against representative accounts and business data.
+6. Rollback/remediation plans that do not silently merge or lose data.
 
-Không chạy một cập nhật toàn bộ khóa ngoại theo email chỉ để làm việc chuyển đổi nhanh hơn. Nếu không có ánh xạ đáng tin, cần hoàn thiện quy trình xác minh thay vì đoán.
+Do not run a blanket foreign-key update by email just to make migration faster. Without reliable mappings, build a proper verification workflow instead of guessing.
 
-### 12.1. Xóa realm rồi tạo lại cùng URL
+### 12.1. Deleting a Realm and Recreating with the Same URL
 
-Một issuer URL có hình thức giống cũ không bảo đảm trạng thái danh tính cũ đã được phục hồi. Phải xem ID, khóa, dữ liệu user và chính sách phát hành thực tế.
+An issuer URL that looks identical to the old one does not guarantee old identity state was restored. You must inspect actual IDs, keys, user data, and issuance policies.
 
-Ứng dụng cần kiểm chứng chủ thể và hợp đồng mới, không coi URL quen thuộc là bằng chứng mọi liên kết trong DB vẫn đúng.
+Applications need to verify the new principals and contract, not treat a familiar URL as proof that all DB links remain accurate.
 
-### 12.2. Giữ định danh không có nghĩa giữ mọi quyền
+### 12.2. Keeping Identifiers Does Not Guarantee Keeping Permissions
 
-Ngay cả khi cặp danh tính được giữ qua di chuyển, role/group, membership hoặc chính sách có thể thay đổi. Kiểm thử nhận diện tài khoản và kiểm thử phân quyền là hai phần cần làm riêng.
+Even when identity pairs survive a migration, roles/groups, memberships, or policies may change. Testing account recognition and testing authorization are two tasks that must be done separately.
 
-## 13. Bài thực hành: chứng minh hồ sơ đổi, chủ sở hữu dữ liệu không đổi
+## 13. Lab Exercise: Prove Profile Changes, Data Owner Stays the Same
 
-Dùng realm và user tổng hợp. Cần client thử nghiệm có luồng OIDC đúng để nhận principal đã được xác minh; không cần chia sẻ token thật trong báo cáo.
+Use a synthetic realm and user. You need a test client with a proper OIDC flow to receive a verified principal; there is no need to share real tokens in your report.
 
-### Bước 1: Ghi dữ liệu ban đầu
+### Step 1: Record Initial Data
 
-Ghi:
+Record:
 
 ```text
-Realm và issuer:
-User ID quan sát qua quản trị:
-Subject client nhận:
+Realm and issuer:
+User ID observed via admin:
+Subject received by client:
 Username:
 Email:
-App user ID liên kết:
-Một tài nguyên nghiệp vụ thử thuộc app user đó:
+Linked App user ID:
+A test business resource owned by that app user:
 ```
 
-Không giả định user ID và subject bằng nhau; đối chiếu theo cấu hình thực tế.
+Do not assume user ID and subject are equal; check against actual configuration.
 
-### Bước 2: Thay đổi hồ sơ theo chính sách
+### Step 2: Change Profile per Policy
 
-Nếu realm cho phép, đổi username hoặc email của **cùng user** qua hành trình phù hợp. Với nguồn user chỉ đọc, ghi nhận giới hạn và dùng một user cục bộ lab được chuẩn bị cho phép thử.
+If the realm permits, change the username or email of the **same user** via an appropriate journey. For read-only user sources, note the limitation and use a local lab user prepared for testing.
 
-Nếu đổi email cần xác minh, hoàn tất bằng sandbox hoặc hộp thư lab được kiểm soát. Không đánh dấu thủ công mọi thứ chỉ để bỏ qua bước kiểm chứng.
+If changing email requires verification, complete it using a sandbox or controlled lab mailbox. Do not manually mark everything verified just to skip the check.
 
-### Bước 3: Nhận kết quả mới
+### Step 3: Receive New Results
 
-Thực hiện vòng xác thực hoặc cơ chế nhận dữ liệu mới phù hợp. Đối chiếu:
+Perform an authentication round or appropriate mechanism to obtain fresh data. Cross-check:
 
-- Issuer và subject còn theo hợp đồng ổn định dự kiến không.
-- Username/email trong dữ liệu mới đã cập nhật chưa.
-- App user ID có còn là tài khoản ban đầu không.
-- Tài nguyên nghiệp vụ thử có còn đúng chủ sở hữu không.
+- Do issuer and subject still follow the expected stable contract?
+- Have username/email updated in the new data?
+- Does the App user ID still point to the original account?
+- Does the test business resource still have the right owner?
 
-Nếu subject đổi, điều tra mapper, client, nguồn user và thao tác vòng đời đã thực hiện. Không tự sửa khóa liên kết theo email để che kết quả ngoài dự kiến.
+If the subject changed, investigate the mapper, client, user source, and lifecycle operations performed. Do not manually patch the link key by email to hide unexpected results.
 
-### Bước 4: Kiểm thử phân tách
+### Step 4: Test Isolation
 
-Trong phạm vi lab:
+Within lab scope:
 
-- So sánh cùng email xuất hiện ở hai issuer được chuẩn bị riêng; không tự gộp tài khoản.
-- Xóa/tạo lại một user thử riêng, quan sát đây là vòng đời tài khoản mới.
-- Nếu đã có client pairwise thử nghiệm, so sánh subject của các client theo hợp đồng đã chọn.
-- Kiểm tra rằng biết ID của người khác không đủ truy cập dữ liệu của họ.
+- Compare the same email appearing under two separately prepared issuers; do not auto-merge accounts.
+- Delete and recreate a separate test user, observing that this starts a new account lifecycle.
+- If a pairwise test client is available, compare subjects across clients per the chosen contract.
+- Verify that knowing someone else's ID is not sufficient to access their data.
 
-Không bật pairwise hoặc đổi mapper trên client đang dùng chỉ để làm một phép thử quan sát.
+Do not enable pairwise or alter mappers on a production-in-use client solely for an observation test.
 
-## 14. Dấu hiệu thiết kế cần sửa
+## 14. Design Anti-Patterns to Fix
 
-| Dấu hiệu | Hệ quả có thể xảy ra | Hướng xử lý |
+| Sign | Possible Consequence | Remedy |
 |---|---|---|
-| Bảng tiến độ dùng email làm khóa user | Đổi email làm mất hoặc chuyển nhầm dữ liệu | Dùng app user ID và liên kết danh tính rõ |
-| Bỏ issuer vì mọi user “đều từ Keycloak” | Gộp nhầm nhiều realm/provider | Giữ phạm vi issuer |
-| Ép mọi subject thành UUID | Không nhận được subject hợp lệ có hình thức khác | Lưu chuỗi đúng hợp đồng |
-| Chuyển subject thành lowercase | Làm thay đổi định danh | Giữ phép so sánh đúng giao thức |
-| Merge ngay khi email trùng | Liên kết nhầm hoặc chiếm tài khoản | Quy trình chứng minh quyền kiểm soát |
-| Tin payload JWT chưa xác minh | Người gọi tự khai danh tính | Xác minh trước khi tạo principal |
-| Dùng user ID như quyền truy cập | Lộ dữ liệu qua biết/đoán ID | Kiểm tra quyền theo tài nguyên |
-| Tạo lại tài khoản để sửa hồ sơ | Subject mới và đứt liên kết | Cập nhật đúng đối tượng hoặc di chuyển có kế hoạch |
-| Cho sửa mã liên kết tùy ý | Chuyển quyền sở hữu dữ liệu | Giới hạn ghi và quản lý vòng đời |
+| Progress table uses email as user key | Email change loses or misroutes data | Use app user ID and explicit identity linking |
+| Drop issuer because all users "come from Keycloak" | Accidentally merges multiple realms/providers | Preserve issuer scope |
+| Force every subject to UUID | Fails to accept valid subjects in other formats | Store strings per contract |
+| Lowercase subjects | Alters identifiers | Preserve protocol-exact comparison |
+| Merge immediately on matching email | Mislinking or account takeover | Workflow proving account control |
+| Trust unverified JWT payload | Callers self-assert identities | Verify before creating principal |
+| Use user ID as access permission | Data exposure by knowing/guessing IDs | Authorize per resource |
+| Recreate account to edit profile | New subject and broken links | Update the existing object or migrate systematically |
+| Allow arbitrary edits to link codes | Transfers data ownership | Restrict writes and manage lifecycle |
 
-## 15. Liên hệ với SAML và các nguồn không phải OIDC
+## 15. Connection to SAML and Non-OIDC Sources
 
-Trong SAML, ứng dụng có thể nhận `NameID` với những định dạng và phạm vi khác nhau, ví dụ persistent, transient hoặc định dạng dựa trên email. Không áp nguyên giả định về OIDC `sub` cho mọi `NameID`.
+In SAML, applications may receive `NameID` in different formats and scopes, such as persistent, transient, or email-based formats. Do not blindly apply OIDC `sub` assumptions to every `NameID`.
 
-Cần xác định provider/entity phát hành, định dạng, phạm vi bên nhận và cam kết ổn định trong hợp đồng SAML. Một NameID transient không phù hợp để mặc định giữ liên kết lâu dài như một định danh persistent đã được thống nhất.
+You must identify the issuing provider/entity, format, recipient scope, and stability commitments in the SAML contract. A transient `NameID` is not suitable as a default long-term link key in the way an agreed persistent identifier is.
 
-Nguyên tắc chung vẫn là: biết nguồn có thẩm quyền, phạm vi duy nhất và vòng đời. Giá trị nhìn giống email hay UUID không tự quyết định ý nghĩa bảo mật.
+The general principle remains: know the authoritative source, uniqueness scope, and lifecycle. A value that looks like an email or UUID does not by itself define its security meaning.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Một trường bị khóa trên giao diện có đủ để được gọi là định danh bất biến không?
-2. Bật đăng nhập bằng email thay đổi cách tìm tài khoản hay tự bảo đảm email tồn tại mãi?
-3. `email_verified=true` còn thiếu những bảo đảm nào để tự động gộp tài khoản?
-4. Vì sao khóa OIDC phải chứa issuer cùng subject?
-5. Khi nào user ID trong Admin REST và subject mà client nhận có thể không là cùng chuỗi?
-6. Pairwise subject ảnh hưởng cách nối dữ liệu giữa hai client như thế nào?
-7. Vì sao schema cần tách app user ID với liên kết danh tính ngoài?
-8. Sau đổi email, những claim trong token cũ có tự cập nhật không?
-9. Khi di chuyển realm hoặc đổi mapper, phải kiểm chứng điều gì trước khi giữ liên kết dữ liệu cũ?
-10. Vì sao nhận diện được user và cho user thực hiện một tác vụ là hai quyết định khác nhau?
+1. Is a field locked on the UI sufficient to be called an immutable identifier?
+2. Does enabling email login change how accounts are looked up, or does it guarantee emails last forever?
+3. What guarantees does `email_verified=true` still lack for automatically merging accounts?
+4. Why must an OIDC key include both issuer and subject?
+5. When might the user ID in Admin REST and the subject a client receives not be the same string?
+6. How do pairwise subjects affect joining data between two clients?
+7. Why should the schema separate app user ID from external identity links?
+8. After an email change, do claims in old tokens update automatically?
+9. When migrating realms or changing mappers, what must be verified before keeping old data links?
+10. Why are identifying a user and authorizing a user to perform an action two distinct decisions?
 
-Dữ liệu hồ sơ giúp con người sử dụng tài khoản; định danh ổn định giúp hệ thống giữ đúng quan hệ sở hữu. Thiết kế rõ hai vai trò này cho phép thay đổi username, email và phương thức đăng nhập mà vẫn kiểm soát được dữ liệu, liên kết tài khoản và quyền truy cập.
+Profile data helps humans use an account; stable identifiers help systems maintain proper ownership. Designing these two roles clearly allows usernames, emails, and login methods to change while keeping data, account links, and access rights under control.

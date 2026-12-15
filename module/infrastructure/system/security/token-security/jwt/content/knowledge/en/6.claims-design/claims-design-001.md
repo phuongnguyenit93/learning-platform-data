@@ -1,10 +1,10 @@
-# Claim là gì và quan hệ giữa claims với nghiệp vụ
+# What a Claim Is and the Relationship Between Claims and Business Logic
 
-## 1. Claim là gì?
+## 1. What is a Claim?
 
-Trong **JSON Web Token (JWT)**, *claim* là một cặp **tên – giá trị** trong đối tượng JSON mang thông tin mà bên phát hành token (*issuer*) đưa ra về một chủ thể, một phiên truy cập hoặc ngữ cảnh sử dụng token. Tập hợp các cặp này gọi là **JWT Claims Set**.
+In a **JSON Web Token (JWT)**, a *claim* is a **name–value** pair within a JSON object carrying information asserted by the token issuer (*issuer*) about a subject, an access session, or the context in which the token is used. The collection of these pairs is called a **JWT Claims Set**.
 
-Ví dụ một tập claims:
+Example of a claims set:
 
 ```json
 {
@@ -17,59 +17,59 @@ Ví dụ một tập claims:
 }
 ```
 
-Ở đây, bên phát hành khẳng định rằng token dành cho API đơn hàng, có chủ thể là `user_42`, liên quan đến tenant `tenant_17` và mang các phạm vi truy cập được cấp. Đây là **những khẳng định do issuer đưa ra**; API nhận token phải xác minh token và quyết định từng khẳng định có đủ tin cậy cho mục đích sử dụng hay không.
+Here, the issuer asserts that the token is intended for the orders API, has the subject `user_42`, relates to tenant `tenant_17`, and carries the granted access scopes. These are **assertions made by the issuer**; the receiving API must verify the token and decide whether each assertion is sufficiently trustworthy for its intended use.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- **Claim**: một thông tin cụ thể, chẳng hạn `sub = "user_42"`.
-- **Claims Set**: toàn bộ đối tượng JSON gồm các claim trong payload.
-- **JWT**: định dạng mang Claims Set cùng thông tin cần thiết để bảo vệ, truyền và kiểm tra token. JWT có thể được ký theo JWS hoặc mã hóa theo JWE; định dạng và cách bảo vệ thực tế phụ thuộc vào giao thức sử dụng.
+- **Claim**: a specific piece of information, such as `sub = "user_42"`.
+- **Claims Set**: the entire JSON object consisting of the claims in the payload.
+- **JWT**: the format carrying the Claims Set along with the information necessary to protect, transmit, and validate the token. A JWT can be signed using JWS or encrypted using JWE; the actual format and protection mechanism depend on the protocol in use.
 
-Trong JWT ký thông dụng, payload được mã hóa **Base64URL để biểu diễn**, không phải để giữ bí mật. Người có token thường đọc được claims. Chữ ký hợp lệ giúp phát hiện payload bị thay đổi và xác thực nguồn ký theo khóa tin cậy; chữ ký **không tự chứng minh** mọi thông tin nghiệp vụ còn mới, người cầm token là chủ thể hợp pháp, hoặc chủ thể được phép thao tác trên từng tài nguyên.
+In a typical signed JWT, the payload is **Base64URL-encoded for representation**, not for secrecy. Anyone holding the token can usually read the claims. A valid signature detects payload tampering and authenticates the signing source against a trusted key; the signature **does not by itself prove** that all business information is still current, that the bearer of the token is the legitimate subject, or that the subject is permitted to act on a given resource.
 
-## 2. Claims thể hiện điều gì trong một hệ thống nghiệp vụ?
+## 2. What Do Claims Represent in a Business System?
 
-Claims tạo ra một **hợp đồng dữ liệu giữa bên phát hành token và bên nhận token**. Hợp đồng đó cho biết API có thể hiểu thông tin nào, ý nghĩa của thông tin đó, ai có trách nhiệm xác nhận và trong trường hợp nào nó được phép dùng để đưa ra quyết định.
+Claims establish a **data contract between the token issuer and the token consumer**. That contract specifies what information the API can understand, what that information means, who is responsible for asserting it, and under what conditions it may be used to make decisions.
 
-Có thể chia các claims thường gặp thành bốn nhóm theo mục đích sử dụng:
+Common claims can be divided into four groups by purpose:
 
-| Nhóm | Ví dụ | Câu hỏi nghiệp vụ liên quan |
+| Group | Examples | Related Business Questions |
 | --- | --- | --- |
-| Chủ thể và nguồn phát hành | `sub`, `iss` | Ai hoặc thực thể nào được token đề cập? Ai phát hành khẳng định này? |
-| Giới hạn và mục đích token | `aud`, `exp`, `nbf`, `iat`, `jti` | Token dành cho bên nào, có thể được chấp nhận khi nào, cần nhận diện phiên bản token nào? |
-| Ngữ cảnh nghiệp vụ | `tenant_id`, `organization_id`, `region` | Yêu cầu thuộc không gian dữ liệu hoặc tổ chức nào? |
-| Khả năng truy cập được cấp | `scope`, `roles`, `permissions` | Issuer đã cấp phạm vi hoặc vai trò nào, và bên nhận sẽ diễn giải chúng ra sao? |
+| Subject and issuer | `sub`, `iss` | Who or what entity does the token refer to? Who issued this assertion? |
+| Token bounds and purpose | `aud`, `exp`, `nbf`, `iat`, `jti` | Who is the token intended for, when can it be accepted, and which token instance needs to be identified? |
+| Business context | `tenant_id`, `organization_id`, `region` | Which data space or organization does the request belong to? |
+| Granted access capabilities | `scope`, `roles`, `permissions` | Which scopes or roles did the issuer grant, and how will the recipient interpret them? |
 
-Các tên ở hai nhóm cuối thường là **claim tùy biến**: JWT không quy định chung cách hiểu `tenant_id`, `roles` hay `permissions` cho mọi hệ thống. Ví dụ, `roles = ["manager"]` trong hệ thống bán hàng không nhất thiết có cùng ý nghĩa với `manager` trong hệ thống nhân sự.
+Names in the last two groups are typically **custom claims**: JWT does not define a universal interpretation of `tenant_id`, `roles`, or `permissions` across all systems. For example, `roles = ["manager"]` in a sales system does not necessarily have the same meaning as `manager` in an HR system.
 
-**Claim không đồng nghĩa với bản ghi nghiệp vụ.** `sub = "user_42"` thường là định danh ổn định để tìm người dùng trong một phạm vi issuer đã thỏa thuận; token không chứa toàn bộ hồ sơ người dùng. `tenant_id = "tenant_17"` có thể xác định ngữ cảnh tenant được chọn lúc phát hành, nhưng không bảo đảm người dùng vẫn còn là thành viên tenant đó tại thời điểm một API đang xử lý yêu cầu.
+**A claim is not synonymous with a business record.** `sub = "user_42"` is typically a stable identifier used to look up a user within an agreed issuer scope; the token does not contain the entire user profile. `tenant_id = "tenant_17"` may identify the tenant context selected at issuance time, but it does not guarantee that the user is still a member of that tenant when an API processes a request.
 
-## 3. Từ dữ liệu nghiệp vụ đến claim: ánh xạ có chủ đích
+## 3. From Business Data to Claims: Intentional Mapping
 
-Không phải mọi trường dữ liệu trong cơ sở dữ liệu đều nên đưa vào JWT. Khi thiết kế, hãy đi từ **nhu cầu của bên nhận token** tới claim cần thiết:
+Not every field in a database should be placed into a JWT. When designing claims, work backward from the **needs of the token consumer** to the necessary claims:
 
-1. **Xác định ai nhận token.** Ví dụ, API đơn hàng cần biết issuer, đối tượng nhận token và định danh chủ thể. Một dịch vụ báo cáo có thể cần bộ claims khác.
-2. **Xác định quyết định cần đưa ra.** API cần kiểm tra phạm vi gọi endpoint, lựa chọn tenant hay quyền truy cập một đơn hàng cụ thể?
-3. **Xác định nguồn sự thật.** Dữ liệu nào có thể do hệ thống định danh xác nhận, dữ liệu nào chỉ dịch vụ nghiệp vụ mới biết?
-4. **Xác định độ biến động.** Nếu quyền hoặc trạng thái thay đổi ngay trong thời gian sống của token, API cần tra cứu trạng thái mới nhất hoặc có cơ chế thu hồi/cập nhật thích hợp.
-5. **Định nghĩa hợp đồng claims.** Ghi rõ tên, kiểu dữ liệu, ý nghĩa, phạm vi định danh, nguồn phát hành, bên tiêu thụ, tính bắt buộc và quy tắc xử lý khi thiếu/sai.
+1. **Identify who receives the token.** For example, the orders API needs to know the issuer, the token audience, and the subject identifier. A reporting service may need a different set of claims.
+2. **Identify the decisions to be made.** Does the API need to check the endpoint invocation scope, the selected tenant, or permission to access a specific order?
+3. **Identify the source of truth.** Which data can be asserted by the identity system, and which data is known only to the business service?
+4. **Assess volatility.** If permissions or state change within the lifetime of the token, the API needs to look up the latest state or have an appropriate revocation/refresh mechanism.
+5. **Define the claims contract.** Specify the name, data type, semantics, identifier scope, issuing source, consumers, mandatory status, and handling rules when missing or invalid.
 
-Ví dụ về lựa chọn:
+Selection examples:
 
-| Thông tin | Có nên là claim? | Lý do |
+| Information | Should it be a claim? | Reason |
 | --- | --- | --- |
-| Định danh chủ thể `sub` | Thường có | Giúp API liên kết hành động với chủ thể; cần xác định phạm vi duy nhất theo `iss`. |
-| API đích `aud` | Nên có và được kiểm tra | Hạn chế chấp nhận nhầm token phát hành cho một hệ thống khác. |
-| Phạm vi được cấp `scope` | Có khi phù hợp với giao thức | Giúp kiểm tra phạm vi thao tác; không thay thế quy tắc truy cập từng đối tượng. |
-| Tenant đang được chọn `tenant_id` | Có thể có, theo hợp đồng | Tiện cho phân vùng dữ liệu, nhưng phải đối chiếu tenant của tài nguyên và quan hệ thành viên khi cần. |
-| Số dư ví, giá đơn hàng, trạng thái tài khoản | Thường không nên | Dễ lỗi thời; hệ thống sở hữu dữ liệu phải cung cấp giá trị hiện hành. |
-| Mật khẩu, khóa bí mật, dữ liệu cá nhân nhạy cảm | Không | Token dễ bị sao chép, ghi log hoặc bị đọc nếu chỉ ký; tạo rủi ro lộ dữ liệu không cần thiết. |
+| Subject identifier `sub` | Usually yes | Helps the API associate actions with a subject; uniqueness scope must be defined per `iss`. |
+| Target API `aud` | Should be included and validated | Prevents accidentally accepting tokens issued for another system. |
+| Granted scope `scope` | Yes, when appropriate for the protocol | Helps check operation scope; does not replace per-object access control rules. |
+| Active selected tenant `tenant_id` | Can be included, per contract | Convenient for data partitioning, but must still be verified against the resource's tenant and membership when required. |
+| Wallet balance, order price, account status | Usually no | Easily becomes stale; the system owning the data must provide current values. |
+| Passwords, secret keys, sensitive personal data | No | Tokens are easily copied, logged, or read if only signed; creates unnecessary data exposure risk. |
 
-Nếu sử dụng một claim như `email` để hiển thị giao diện, hãy chấp nhận khả năng thông tin đó cũ. Nếu dùng email làm khóa phân quyền hoặc định danh chính, việc đổi email sẽ gây lỗi mô hình; thông thường nên dùng định danh ổn định, không tái sử dụng theo hợp đồng.
+If a claim such as `email` is used for UI display, accept the possibility that the information may be stale. If email is used as an authorization key or primary identifier, changing the email will break the model; generally, a stable, non-reused identifier defined by contract should be used.
 
-## 4. Ví dụ: claims trong API quản lý đơn hàng đa tenant
+## 4. Example: Claims in a Multi-Tenant Order Management API
 
-Giả sử một nền tảng có nhiều cửa hàng (**tenant**). Người dùng chọn cửa hàng `tenant_17` để thao tác với đơn hàng. Dịch vụ định danh phát hành **access token** có Claims Set minh họa:
+Suppose a platform has multiple stores (**tenants**). A user selects store `tenant_17` to work with orders. The identity service issues an **access token** with an illustrative Claims Set:
 
 ```json
 {
@@ -85,121 +85,121 @@ Giả sử một nền tảng có nhiều cửa hàng (**tenant**). Người dù
 }
 ```
 
-Hai giá trị thời gian `iat` và `exp` trong ví dụ cách nhau **900 giây (15 phút)**, biểu diễn bằng số giây từ Unix epoch. Các giá trị chỉ để minh họa hợp đồng dữ liệu, không phải một token có thể sử dụng. `tenant_id` và cách đặt tên các phạm vi `orders:read`, `orders:create` là quy ước riêng của hệ thống ví dụ.
+The two timestamps `iat` and `exp` in the example are **900 seconds (15 minutes)** apart, represented in seconds since the Unix epoch. The values are only to illustrate the data contract, not a usable token. `tenant_id` and the naming of scopes `orders:read`, `orders:create` are conventions specific to this example system.
 
-Khi nhận `GET /orders/order_123`, dịch vụ đơn hàng cần kết hợp **kiểm tra token** và **kiểm tra nghiệp vụ**:
+Upon receiving `GET /orders/order_123`, the order service needs to combine **token validation** and **business checks**:
 
 ```text
-Yêu cầu: GET /orders/order_123
+Request: GET /orders/order_123
   |
-  +-- 1. Xác minh chữ ký / bảo vệ mật mã theo cấu hình tin cậy
-  +-- 2. Kiểm tra iss, aud, exp, nbf (nếu có), loại token và các ràng buộc cần thiết
-  +-- 3. Lấy sub, tenant_id, scope từ claims đã được xác minh
-  +-- 4. Yêu cầu phải có scope "orders:read"
-  +-- 5. Tải order_123 và kiểm tra order.tenant_id == tenant_id trong ngữ cảnh
-  +-- 6. Kiểm tra chính sách hiện hành: chủ sở hữu, thành viên, vai trò,
-  |      trạng thái đơn hàng, các quy tắc truy cập khác nếu áp dụng
-  +-- 7. Chỉ trả dữ liệu khi tất cả điều kiện bắt buộc đều đạt
+  +-- 1. Verify signature / cryptographic protection against trusted configuration
+  +-- 2. Validate iss, aud, exp, nbf (if present), token type, and required constraints
+  +-- 3. Extract sub, tenant_id, scope from verified claims
+  +-- 4. Require scope "orders:read"
+  +-- 5. Load order_123 and verify order.tenant_id == tenant_id in context
+  +-- 6. Check current policies: owner, membership, roles,
+  |      order status, and other access rules if applicable
+  +-- 7. Return data only when all mandatory conditions pass
 ```
 
-Ví dụ, `scope` có `orders:read` **không mặc nhiên** cho phép đọc mọi đơn hàng. Nếu `order_123` thuộc `tenant_99`, hoặc người dùng không có quyền xem đơn cụ thể, yêu cầu vẫn phải bị từ chối. Không được tin riêng `tenant_id` do client gửi trong URL/header để quyết định phân vùng; cần liên kết tenant trong yêu cầu với ngữ cảnh token đã xác minh và kiểm tra quyền trên tài nguyên thật.
+For example, having `orders:read` in `scope` **does not automatically** permit reading every order. If `order_123` belongs to `tenant_99`, or the user does not have permission to view that specific order, the request must still be rejected. Do not rely solely on a `tenant_id` sent by the client in a URL/header to determine partitioning; bind the tenant in the request to the verified token context and check permissions on the actual resource.
 
-Ngược lại, một token thiếu `orders:read` không được tự động nâng quyền chỉ vì dữ liệu đơn hàng có trường `owner_id = "user_42"`. Quy tắc chính xác là lựa chọn của nghiệp vụ, nhưng phải được thực thi nhất quán tại điểm kiểm soát truy cập.
+Conversely, a token lacking `orders:read` must not be automatically elevated in privilege just because the order record has `owner_id = "user_42"`. The exact rules are a business choice, but they must be enforced consistently at the access control point.
 
-### Một claim, nhiều cách diễn giải sai
+### One Claim, Many Misinterpretations
 
-Giả sử token có `"roles": ["admin"]`. Nếu không định nghĩa rõ **admin của hệ thống nào, tenant nào, với những hành động nào**, một API có thể lầm tưởng đây là quyền quản trị toàn cục. Khi vai trò cần gắn tổ chức, hợp đồng có thể thể hiện bằng ngữ cảnh tenant được kiểm chứng hoặc một cấu trúc phân quyền riêng. Bên nhận vẫn phải áp dụng chính sách của mình; không tự xem tên vai trò do một issuer bất kỳ phát hành là quyền tuyệt đối.
+Suppose a token contains `"roles": ["admin"]`. Without clearly defining **admin of which system, which tenant, and for which actions**, an API might mistake this for global administrative privilege. When roles need to be scoped to an organization, the contract can express this through a verified tenant context or a dedicated authorization structure. The recipient must still apply its own policies; never treat a role name issued by an arbitrary issuer as absolute authority.
 
-## 5. Claims, xác thực và phân quyền liên hệ với nhau thế nào?
+## 5. How Claims, Authentication, and Authorization Relate
 
-Ba bước liên quan nhưng không thay thế cho nhau:
+The three steps are related but do not replace one another:
 
-| Bước | Câu hỏi | Dữ liệu chính |
+| Step | Question | Primary Data |
 | --- | --- | --- |
-| **Xác thực token** | Token có đúng issuer tin cậy, đúng bên nhận, đúng thời hạn, đúng kiểu và được bảo vệ hợp lệ không? | `iss`, `aud`, `exp`, `nbf`, thuật toán, khóa và cấu hình chấp nhận |
-| **Xác định ngữ cảnh chủ thể** | Token đang nói về ai, yêu cầu đang thao tác trong tenant/phiên nào? | `sub`, `tenant_id` và dữ liệu ngữ cảnh được chấp nhận |
-| **Phân quyền nghiệp vụ** | Chủ thể có được thực hiện hành động này trên tài nguyên này *ngay lúc này* không? | `scope` hoặc claims liên quan **kết hợp** chính sách, quan hệ sở hữu, trạng thái và dữ liệu hiện hành |
+| **Token validation** | Is the token from a trusted issuer, for the right recipient, within its validity period, of the right type, and validly protected? | `iss`, `aud`, `exp`, `nbf`, algorithm, keys, and acceptance configuration |
+| **Subject context resolution** | Who is the token about, and which tenant/session is the request operating in? | `sub`, `tenant_id`, and accepted context data |
+| **Business authorization** | Is the subject allowed to perform this action on this resource *right now*? | `scope` or related claims **combined with** policies, ownership relationships, state, and current data |
 
-JWT là cơ chế **chuyển một số khẳng định có thể kiểm chứng giữa các thành phần**. Nó không tự quyết định toàn bộ quyền trong nghiệp vụ. Chẳng hạn, hệ thống thanh toán có thể chấp nhận token hợp lệ cho thao tác `payments:create`, nhưng vẫn phải từ chối nếu tài khoản bị khóa, hạn mức không đủ hoặc giao dịch vi phạm trạng thái cho phép.
+JWT is a mechanism for **transferring a set of verifiable assertions between components**. It does not independently decide all permissions in business logic. For example, a payment system may accept a valid token for the `payments:create` operation, yet must still deny the request if the account is locked, the limit is insufficient, or the transaction violates permitted state transitions.
 
-Trong mô hình máy gọi máy, `sub` có thể đại diện cho một dịch vụ hoặc một chủ thể kỹ thuật, không nhất thiết là con người. Tương tự, cùng một người có thể có nhiều vai trò tại nhiều tổ chức; không nên mặc định mọi claim mang ý nghĩa toàn cục.
+In a machine-to-machine model, `sub` may represent a service or a technical principal, not necessarily a human. Likewise, the same person can hold multiple roles across multiple organizations; claims should not be assumed to carry global meaning by default.
 
-## 6. Những ranh giới tin cậy cần ghi vào hợp đồng
+## 6. Trust Boundaries to Document in the Contract
 
-**Ai được quyền khẳng định điều gì?** Một issuer định danh có thể đáng tin để xác nhận `sub` nhưng chưa chắc có đủ dữ liệu để khẳng định hạn mức tín dụng mới nhất. Nếu nhiều issuer được chấp nhận, bên nhận phải cấu hình riêng issuer, audience, thuật toán, khóa tin cậy và tập claims có ý nghĩa; không nhập chung các giá trị có cùng tên nhưng khác ngữ nghĩa.
+**Who is authorized to assert what?** An identity issuer may be trusted to assert `sub`, yet lack the data needed to assert the latest credit limit. If multiple issuers are accepted, the consumer must configure separate issuers, audiences, algorithms, trusted keys, and meaningful claim sets for each; never merge values that share a name but differ in semantics.
 
-**Claims có thể cũ.** Khi người dùng bị vô hiệu hóa, rời tổ chức, bị thu hồi vai trò hoặc khi đơn hàng đổi chủ, token đã phát hành có thể còn hiệu lực đến `exp`. Với dữ liệu quyền dễ biến động, cân nhắc thời hạn token ngắn, kiểm tra quyền dựa trên dữ liệu hiện hành, cơ chế thu hồi hoặc tham chiếu trạng thái ở nơi có thẩm quyền. Chọn biện pháp theo yêu cầu độ trễ thu hồi quyền của nghiệp vụ.
+**Claims can become stale.** When a user is disabled, leaves an organization, has a role revoked, or when an order changes ownership, an already-issued token may remain valid until `exp`. For volatile permission data, consider short token lifetimes, authorization checks against current data, revocation mechanisms, or referencing state at an authoritative source. Choose measures based on the business's revocation latency requirements.
 
-**Token có thể bị đánh cắp hoặc dùng lại.** Có chữ ký đúng không chứng minh người gửi yêu cầu là chủ thể ban đầu. Bảo vệ đường truyền và nơi lưu token, giảm thời gian hiệu lực; với yêu cầu chống phát lại cao, cân nhắc token ràng buộc với bên sở hữu khóa, `jti` kết hợp cơ chế theo dõi phù hợp, hoặc biện pháp chống phát lại riêng. Riêng `jti` không tự ngăn replay nếu không có logic kiểm tra.
+**Tokens can be stolen or replayed.** Having a valid signature does not prove the request sender is the original subject. Protect transport channels and token storage, and reduce token lifetimes; for high replay-protection requirements, consider sender-constrained tokens bound to key possession, `jti` combined with an appropriate tracking mechanism, or dedicated anti-replay controls. `jti` alone does not prevent replay without enforcement logic.
 
-**Claims có thể lộ dữ liệu.** JWT ký không mặc nhiên mã hóa nội dung. Tránh đặt bí mật, danh sách quyền quá lớn, thông tin cá nhân không cần thiết hoặc dữ liệu nghiệp vụ nhạy cảm vào payload. Nếu cần bảo mật nội dung ở cấp token, đánh giá JWE cùng các yêu cầu truyền tải và quản lý khóa; mã hóa token cũng không thay thế kiểm soát quyền truy cập.
+**Claims can expose data.** A signed JWT does not encrypt its contents by default. Avoid placing secrets, overly large permission lists, unnecessary personal information, or sensitive business data into the payload. If token-level confidentiality is needed, evaluate JWE alongside transport and key management requirements; encrypting a token also does not replace access control checks.
 
-**Một token chỉ nên có mục đích rõ ràng.** Không tùy tiện dùng ID token của quá trình đăng nhập làm access token cho API. Bên nhận phải xác minh đúng loại token, audience và hồ sơ claims theo giao thức đang áp dụng, tránh chấp nhận token hợp lệ về mật mã nhưng sai mục đích.
+**A token should have a single, clear purpose.** Do not arbitrarily use a login ID token as an API access token. The consumer must verify the exact token type, audience, and claims profile according to the applicable protocol, avoiding acceptance of a cryptographically valid token used for the wrong purpose.
 
-## 7. Quy ước thiết kế claims dễ duy trì
+## 7. Conventions for Maintainable Claims Design
 
-### Phân biệt claims chuẩn và claims tùy biến
+### Distinguishing Standard Claims and Custom Claims
 
-RFC 7519 định nghĩa những tên claim đã đăng ký như:
+RFC 7519 defines registered claim names such as:
 
-- `iss` (*issuer*): bên phát hành token.
-- `sub` (*subject*): chủ thể được đề cập; định danh phải được hiểu trong phạm vi issuer/hợp đồng.
-- `aud` (*audience*): các bên nhận dự kiến; có thể là một chuỗi hoặc mảng chuỗi.
-- `exp` (*expiration time*): thời điểm token không còn được chấp nhận.
-- `nbf` (*not before*): thời điểm sớm nhất token được chấp nhận.
-- `iat` (*issued at*): thời điểm phát hành.
-- `jti` (*JWT ID*): định danh JWT; hữu ích cho theo dõi hoặc chính sách chống replay nếu có hỗ trợ.
+- `iss` (*issuer*): the party that issued the token.
+- `sub` (*subject*): the subject referred to; the identifier must be interpreted within the issuer/contract scope.
+- `aud` (*audience*): intended recipients; can be a string or an array of strings.
+- `exp` (*expiration time*): the time after which the token is no longer accepted.
+- `nbf` (*not before*): the earliest time at which the token is accepted.
+- `iat` (*issued at*): the time at which the token was issued.
+- `jti` (*JWT ID*): unique identifier for the JWT; useful for tracking or anti-replay policies if supported.
 
-Các claim theo chuẩn không mặc nhiên bắt buộc trong **mọi** JWT; ứng dụng hoặc hồ sơ giao thức phải quy định cụ thể trường nào bắt buộc và kiểm tra tương ứng. Thời gian `exp`, `nbf`, `iat` dùng định dạng **NumericDate**; không so sánh như chuỗi ngày tháng.
+Standard claims are not automatically mandatory in **every** JWT; the application or protocol profile must specify which fields are required and validate accordingly. The timestamps `exp`, `nbf`, and `iat` use the **NumericDate** format; do not compare them as date strings.
 
-Các trường như `tenant_id`, `roles`, `permissions` là quy ước riêng hoặc do một hồ sơ giao thức khác định nghĩa. Tránh đặt claim tùy biến trùng tên với claim đã đăng ký nhưng mang nghĩa khác. Khi chia sẻ giữa nhiều tổ chức hoặc nhà phát hành, có thể dùng tên claim dạng URI để giảm xung đột, đồng thời tài liệu hóa ý nghĩa rõ ràng.
+Fields such as `tenant_id`, `roles`, and `permissions` are custom conventions or defined by another protocol profile. Avoid naming custom claims identically to registered claims while giving them different meanings. When sharing across multiple organizations or issuers, URI-formatted claim names can be used to reduce collisions, while clearly documenting their semantics.
 
-### Mẫu hợp đồng cho một claim nghiệp vụ
+### Contract Template for a Business Claim
 
-| Thuộc tính | Ví dụ với `tenant_id` |
+| Attribute | Example for `tenant_id` |
 | --- | --- |
-| Tên và kiểu dữ liệu | `tenant_id`: chuỗi không rỗng |
-| Ý nghĩa | Tenant mà access token được phát hành cho trong phiên/ngữ cảnh hiện tại |
-| Nguồn xác nhận | Dịch vụ phát hành kiểm tra quyền chọn tenant trước khi đưa vào token |
-| Phạm vi duy nhất | ID tenant theo quy ước của nền tảng, không tự suy từ tên hiển thị |
-| Bên nhận hợp lệ | API đơn hàng đã được liệt kê trong `aud` |
-| Bắt buộc hay tùy chọn | Bắt buộc với API đa tenant trong ví dụ |
-| Kiểm tra khi sử dụng | So khớp tenant của tài nguyên; xác minh quyền thành viên hiện hành nếu chính sách yêu cầu |
-| Xử lý lỗi | Thiếu, sai kiểu, không khớp hoặc không đủ quyền: từ chối theo quy tắc API |
-| Chu kỳ thay đổi | Tenant của phiên có thể thay đổi; phát hành token mới khi chuyển ngữ cảnh |
+| Name and data type | `tenant_id`: non-empty string |
+| Semantics | The tenant for which the access token was issued in the current session/context |
+| Authoritative source | The issuing service verifies permission to select the tenant before including it in the token |
+| Uniqueness scope | Tenant ID following platform conventions, not inferred from display names |
+| Valid recipients | Orders API listed in `aud` |
+| Required or optional | Mandatory for the multi-tenant API in the example |
+| Validation at use | Match against the resource's tenant; verify current membership if policy requires |
+| Error handling | Missing, wrong type, mismatch, or insufficient permissions: deny according to API rules |
+| Lifecycle / volatility | Session tenant may change; issue a new token when switching context |
 
-Đối với `scope`, cần định nghĩa tên quyền, ngữ cảnh áp dụng, cách biểu diễn (chẳng hạn chuỗi phân tách bằng dấu cách theo hồ sơ OAuth đang dùng) và quan hệ với luật phân quyền nghiệp vụ. Không giả định `scope`, `scp`, `roles`, `permissions` là các tên đồng nghĩa ở mọi nhà phát hành.
+For `scope`, define the permission names, applicable context, representation (such as a space-delimited string per the OAuth profile in use), and relationship to business authorization rules. Do not assume `scope`, `scp`, `roles`, and `permissions` are synonymous across all issuers.
 
-### Nguyên tắc triển khai ở bên nhận
+### Consumer Implementation Principles
 
-1. Chỉ lấy dữ liệu phân quyền từ **token đã được kiểm tra đầy đủ**, không từ phần payload vừa giải mã rồi tin ngay.
-2. Ràng buộc issuer, audience, loại token và các thuật toán được chấp nhận theo cấu hình; không chọn thuật toán tin cậy dựa riêng trên đề xuất từ token.
-3. Kiểm tra kiểu dữ liệu và sự hiện diện của từng claim bắt buộc. Giá trị thiếu, sai kiểu hoặc không có ngữ nghĩa hợp lệ phải được xử lý rõ ràng, thường là từ chối truy cập.
-4. Tách kiểm tra **phạm vi token** khỏi kiểm tra **quyền trên tài nguyên**. Mọi điểm truy cập dữ liệu nhạy cảm phải áp dụng chính sách cần thiết.
-5. Giữ payload nhỏ, giảm dữ liệu cá nhân và tài liệu hóa thay đổi của hợp đồng để các bên phát hành/tiêu thụ không diễn giải sai.
+1. Extract authorization data only from a **fully validated token**, not directly from a freshly decoded payload.
+2. Bind the issuer, audience, token type, and accepted algorithms via configuration; do not select trusted algorithms based solely on suggestions inside the token.
+3. Validate the data type and presence of every required claim. Missing values, wrong types, or invalid semantics must be handled explicitly, typically by denying access.
+4. Separate **token scope checks** from **resource-level permission checks**. Every access point for sensitive data must enforce the necessary policies.
+5. Keep payloads small, minimize personal data, and document contract changes so issuers and consumers do not misinterpret them.
 
-## 8. Những hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Claim trong JWT là dữ liệu chắc chắn đúng vì có chữ ký.” | Chữ ký bảo vệ tính toàn vẹn và xác minh nguồn ký; dữ liệu còn phải được chấp nhận từ đúng issuer, đúng mục đích và có thể đã lỗi thời. |
-| “Có `role=admin` là được làm mọi việc.” | Cần xác định phạm vi của vai trò, chính sách của API và quyền trên tài nguyên cụ thể. |
-| “Có `tenant_id` thì không cần kiểm tra tenant của dữ liệu.” | Phải ngăn truy cập chéo tenant bằng đối chiếu tenant, quyền chủ thể và tài nguyên. |
-| “Dồn hết dữ liệu người dùng vào token giúp tránh mọi truy vấn.” | Payload phình to, lộ dữ liệu và dễ lỗi thời; chỉ đưa vào thông tin thực sự cần tại thời điểm sử dụng. |
-| “Token còn hạn thì quyền luôn còn hiệu lực.” | Quyền, trạng thái tài khoản và tài nguyên có thể đổi trước `exp`; lựa chọn chiến lược cập nhật/thu hồi tương ứng. |
-| “JWT bắt buộc phải có `roles` và `scope`.” | Chúng phụ thuộc hồ sơ token và hợp đồng giữa các hệ thống, không phải mọi JWT đều có. |
+| "Claims in a JWT are guaranteed to be true because it is signed." | A signature protects integrity and verifies the signing source; data must still be accepted from the right issuer for the right purpose and may already be stale. |
+| "Having `role=admin` means allowed to do everything." | Must determine the scope of the role, the API policy, and permissions on the specific resource. |
+| "Having `tenant_id` means no need to check the data's tenant." | Cross-tenant access must be prevented by matching the tenant, subject permissions, and resource. |
+| "Stuffing all user data into the token eliminates all queries." | Bloats payload, leaks data, and goes stale easily; include only information genuinely needed at time of use. |
+| "As long as the token is unexpired, permissions remain valid." | Permissions, account status, and resources can change before `exp`; choose corresponding refresh/revocation strategies. |
+| "A JWT is required to contain `roles` and `scope`." | They depend on the token profile and inter-system contract; not every JWT contains them. |
 
-## 9. Tình huống tự kiểm tra
+## 9. Self-Check Scenario
 
-Một access token đã được xác minh có `sub = "user_42"`, `tenant_id = "tenant_17"`, `scope = "orders:read"`, thời hạn còn hiệu lực. Người dùng yêu cầu đọc đơn hàng `order_777`. Dữ liệu thực cho biết đơn thuộc `tenant_17`, nhưng chính sách mới chỉ cho phép chủ đơn hoặc nhân viên chăm sóc khách hàng đọc; `user_42` không thuộc hai nhóm này.
+A verified access token has `sub = "user_42"`, `tenant_id = "tenant_17"`, `scope = "orders:read"`, and is not expired. The user requests to read order `order_777`. Actual data shows the order belongs to `tenant_17`, but the new policy only permits the order owner or customer support staff to read it; `user_42` belongs to neither group.
 
-**Câu hỏi:** Có được trả dữ liệu đơn hàng không?
+**Question:** Should the order data be returned?
 
-**Đáp án:** **Không.** Các claims cho biết ngữ cảnh và phạm vi được phát hành, nhưng chưa thỏa điều kiện phân quyền trên đơn hàng cụ thể. Nếu API chỉ kiểm tra JWT hợp lệ và `orders:read`, nó đã bỏ qua chính sách nghiệp vụ.
+**Answer:** **No.** The claims indicate the issued context and scope, but do not satisfy the authorization condition on the specific order. If the API only checks that the JWT is valid and has `orders:read`, it has bypassed business policy.
 
-Khi thiết kế claims cho một hệ thống khác, hãy tự hỏi: *Bên nhận thật sự cần biết điều gì từ issuer, ai là nguồn sự thật của thông tin đó, thông tin tồn tại bao lâu và API còn phải kiểm tra những điều kiện nghiệp vụ nào?* Trả lời được bốn câu hỏi này là nền tảng để đưa claims vào đúng vai trò trong kiến trúc bảo mật.
+When designing claims for another system, ask yourself: *What does the consumer truly need to know from the issuer, who is the source of truth for that information, how long does the information remain valid, and what business conditions must the API still check?* Answering these four questions forms the foundation for putting claims in their proper role within a security architecture.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa JWT Claims Set, các loại tên claim và registered claim names.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật JWT, đặc biệt về kiểm tra thuật toán, audience, issuer và tránh nhầm lẫn giữa các loại token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): defines JWT Claims Set, claim name categories, and registered claim names.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT security best practices, especially regarding validation of algorithms, audience, issuer, and avoiding confusion between token types.

@@ -1,228 +1,228 @@
-# PAM trong Zero Trust
+# PAM in Zero Trust
 
-## 1. PAM đóng vai trò gì trong Zero Trust?
+## 1. What Role Does PAM Play in Zero Trust?
 
-**Zero Trust** là cách tiếp cận bảo vệ tài nguyên trong đó một yêu cầu truy cập không được mặc nhiên tin cậy chỉ vì nó đến từ mạng nội bộ, đã đi qua VPN hoặc sử dụng một tài khoản quen thuộc. Quyết định truy cập cần dựa trên danh tính, tài nguyên đích, hành động được yêu cầu và những điều kiện liên quan; quyền được giới hạn theo nhiệm vụ và được xem xét lại khi có thay đổi có ý nghĩa.
+**Zero Trust** is an approach to protecting resources where an access request is not implicitly trusted merely because it comes from an internal network, passed through a VPN, or uses a familiar account. Access decisions must rely on identity, target resource, requested action, and relevant conditions; permissions are constrained to the task and re-evaluated when meaningful changes occur.
 
-**Privileged Access Management — PAM** quản lý những truy cập có khả năng gây tác động lớn: quản trị hệ thống, thay đổi chính sách, sử dụng credential nhạy cảm, triển khai phần mềm hoặc thao tác với dữ liệu quan trọng. Trong Zero Trust, PAM giúp đưa các nguyên tắc truy cập có điều kiện và quyền tối thiểu vào những hoạt động đặc quyền này.
+**Privileged Access Management — PAM** manages access capable of major impact: system administration, policy changes, using sensitive credentials, software deployment, or operating on critical data. Within Zero Trust, PAM brings conditional access and least privilege principles into these privileged activities.
 
-Ví dụ, một kỹ sư đã đăng nhập VPN vẫn chưa có đủ căn cứ để mở phiên quản trị cơ sở dữ liệu production. Cần xác định người đó là ai, đang dùng thiết bị nào, có nhiệm vụ hợp lệ không, được thao tác trên cơ sở dữ liệu nào, trong thời gian bao lâu và điều gì xảy ra khi thiết bị hoặc phiên bị phát hiện có rủi ro.
+For example, an engineer already signed into a VPN still lacks sufficient grounds to open a production database admin session. It is necessary to establish who that person is, which device they are using, whether they have a valid task, which database they may touch, for how long, and what happens if risk is detected on the device or session.
 
-Mua một sản phẩm PAM không tự biến toàn bộ hạ tầng thành kiến trúc Zero Trust. PAM là một thành phần cần phối hợp với quản lý danh tính, quản lý thiết bị, chính sách tài nguyên, phân đoạn truy cập và hệ thống giám sát.
+Buying a PAM product does not automatically transform an entire infrastructure into a Zero Trust architecture. PAM is one component that must coordinate with identity management, device management, resource policies, access segmentation, and monitoring systems.
 
-Sau bài học trong chương Khái niệm PAM, người học có thể:
+After this lesson in the PAM Concepts chapter, learners will be able to:
 
-- Giải thích cách PAM hỗ trợ các nguyên tắc Zero Trust đối với người quản trị và tài khoản dịch vụ.
-- Phân biệt xác thực danh tính, quyết định cấp quyền và thực thi quyền tại tài nguyên.
-- Thiết kế vòng đời yêu cầu, cấp, giám sát và thu hồi truy cập đặc quyền.
-- Nhận ra các đường truy cập ngoài PAM, các giới hạn của vault, MFA, VPN và ghi hình phiên.
-- Xác định bằng chứng cần lưu để điều tra và kiểm tra hiệu lực của chính sách.
+- Explain how PAM supports Zero Trust principles for administrators and service accounts.
+- Distinguish identity authentication, authorization decisions, and permission enforcement at resources.
+- Design the lifecycle of requesting, granting, monitoring, and revoking privileged access.
+- Identify out-of-band access paths bypassing PAM and limitations of vaults, MFA, VPNs, and session recording.
+- Identify evidence to retain for investigations and policy effectiveness verification.
 
-## 2. Các nguyên tắc Zero Trust liên quan trực tiếp đến PAM
+## 2. Zero Trust Principles Directly Related to PAM
 
-### 2.1. Không dùng vị trí mạng làm bằng chứng đủ
+### 2.1. Do Not Treat Network Location as Sufficient Proof
 
-Mạng nội bộ có thể chứa thiết bị bị chiếm dụng, workload cấu hình sai hoặc tài khoản bị đánh cắp. Việc một kết nối đến từ địa chỉ nội bộ chỉ là một thuộc tính của yêu cầu, không chứng minh người gọi có quyền quản trị tài nguyên.
+Internal networks can contain compromised devices, misconfigured workloads, or stolen accounts. A connection arriving from an internal address is only one request attribute; it does not prove the caller is authorized to administer resources.
 
-PAM có thể yêu cầu người dùng đi qua một luồng quản trị được kiểm soát trước khi tới hệ thống đích. Tuy nhiên, nếu tài khoản quản trị vẫn đăng nhập trực tiếp được từ một đường khác, kết nối qua PAM mới chỉ là một trong nhiều lựa chọn. Thiết kế phải nhận diện và kiểm soát những đường truy cập thay thế.
+PAM can require users to pass through a controlled administrative flow before reaching target systems. However, if admin accounts can still log in directly via another path, connecting via PAM is merely one of several options. Design must identify and control alternative access paths.
 
-### 2.2. Kiểm tra rõ ràng danh tính và điều kiện truy cập
+### 2.2. Explicitly Verify Identity and Access Conditions
 
-Một yêu cầu đặc quyền cần được gắn với danh tính có thể quy trách nhiệm. Với con người, đó thường là tài khoản quản trị cá nhân; với tự động hóa, đó là danh tính workload hoặc tài khoản dịch vụ có chủ sở hữu.
+A privileged request must tie to an accountable identity. For humans, that is typically a personal administrative account; for automation, it is a workload identity or owned service account.
 
-Điều kiện truy cập có thể bao gồm phương thức xác thực, trạng thái thiết bị, môi trường đích, nhiệm vụ, thời điểm và tín hiệu rủi ro. Không phải hệ thống nào cũng thu thập được toàn bộ các tín hiệu này; cần ghi rõ nguồn dữ liệu và cách xử lý khi thiếu tín hiệu.
+Access conditions may include authentication method, device posture, target environment, task, time, and risk signals. Not every system collects all these signals; explicitly document data sources and how missing signals are handled.
 
-Xác thực mạnh giúp tăng độ tin cậy rằng người dùng đang kiểm soát phương tiện xác thực hợp lệ. Nó không tự chứng minh rằng người dùng cần quyền xóa cơ sở dữ liệu hoặc thay đổi chính sách bảo mật.
+Strong authentication increases confidence that the user controls valid authentication factors. It does not prove the user needs rights to delete databases or modify security policies.
 
-### 2.3. Cấp quyền theo nhiệm vụ, tài nguyên và thời hạn
+### 2.3. Grant Permissions by Task, Resource, and Duration
 
-Least privilege giới hạn khả năng thao tác. Just-in-Time access, viết tắt là JIT, giảm thời gian quyền khả dụng. Just Enough Administration, viết tắt là JEA, hướng tới giới hạn hành động quản trị ở mức đủ dùng.
+Least privilege bounds action capability. Just-in-Time access (JIT) shrinks how long permissions remain available. Just Enough Administration (JEA) aims to limit administrative actions to what is sufficient.
 
-Ba câu hỏi cần được trả lời cùng nhau:
+Three questions must be answered together:
 
-1. Được làm việc gì?
-2. Được tác động lên tài nguyên nào?
-3. Được thực hiện trong điều kiện và thời gian nào?
+1. What work is permitted?
+2. Which resources may be affected?
+3. Under what conditions and duration may it occur?
 
-Một phiên quản trị toàn hệ thống trong mười phút vẫn có khả năng gây tác động lớn trong mười phút đó. Một vai trò hẹp nhưng tồn tại thường trực vẫn cần được rà soát nhu cầu và điều kiện sử dụng.
+A system-wide admin session lasting ten minutes still holds massive impact potential during those ten minutes. A narrow role persisting as standing access still needs periodic review of need and usage conditions.
 
-### 2.4. Thiết kế với giả định có thể xảy ra xâm nhập
+### 2.4. Design Assuming Breach Can Occur
 
-Giả định xâm nhập không có nghĩa là coi mọi người dùng đều độc hại. Nó yêu cầu hệ thống vẫn có biện pháp giới hạn ảnh hưởng nếu một credential, thiết bị hoặc phiên bị chiếm dụng.
+Assuming breach does not mean treating every user as malicious. It requires systems to still contain impact if a credential, device, or session is compromised.
 
-Với PAM, cách tiếp cận này thể hiện qua việc giảm quyền thường trực, hạn chế di chuyển sang tài nguyên khác, bảo vệ bí mật, kiểm soát hành động và duy trì bằng chứng độc lập. Thiết kế cũng cần xét việc chính hạ tầng PAM có thể bị tấn công.
+In PAM, this approach appears through reducing standing privileges, limiting lateral movement to other resources, protecting secrets, controlling actions, and maintaining independent evidence. Design must also consider attacks targeting PAM infrastructure itself.
 
-### 2.5. Đánh giá lại khi điều kiện thay đổi
+### 2.5. Re-Evaluate When Conditions Change
 
-Quyết định cấp quyền tại thời điểm bắt đầu phiên không bảo đảm điều kiện luôn giữ nguyên. Thiết bị có thể phát sinh cảnh báo, người dùng có thể rời ca trực hoặc ticket có thể bị hủy.
+An access decision at session start does not guarantee conditions remain static. A device may raise alerts, a user may go off-shift, or a ticket may be cancelled.
 
-Đánh giá lại có thể diễn ra theo sự kiện, theo chu kỳ hoặc tại những điểm nhạy cảm của tác vụ, tùy khả năng hệ thống. Không nên diễn giải “xác minh liên tục” thành yêu cầu nhập MFA trước mọi lệnh, cũng không được giả định mọi sản phẩm có thể phản ứng tức thời với mọi thay đổi.
+Re-evaluation may occur on events, periodically, or at sensitive task checkpoints depending on system capability. Do not interpret "continuous verification" as prompting for MFA before every single command, nor assume every product reacts instantaneously to every change.
 
-## 3. Xác định đúng đối tượng cần bảo vệ
+## 3. Identifying the Right Assets to Protect
 
-Đặc quyền không chỉ nằm ở tài khoản có tên `root` hoặc `Administrator`. Trong một hệ thống hiện đại, các quyền sau cũng có thể tạo ra tác động tương đương:
+Privilege does not reside solely in accounts named `root` or `Administrator`. In modern systems, the following permissions can generate equivalent impact:
 
-| Đối tượng | Khả năng đặc quyền điển hình | Điều cần đưa vào phạm vi PAM |
+| Target | Typical Privileged Capabilities | What to Bring into PAM Scope |
 | --- | --- | --- |
-| Máy chủ và hệ điều hành | Sửa dịch vụ, người dùng, cấu hình, tệp hệ thống | Tài khoản quản trị, đường đăng nhập, nâng quyền trong phiên |
-| Cơ sở dữ liệu | Đọc dữ liệu nhạy cảm, sửa schema, cấp quyền | Tài khoản DBA, quyền theo dữ liệu và tác vụ |
-| Nền tảng đám mây | Thay chính sách, tạo danh tính, điều khiển tài nguyên | Vai trò quản trị, token và khả năng chuyển vai trò |
-| Nền tảng điều phối | Sửa workload, lấy secret, chạy thao tác quản trị | Danh tính quản trị và danh tính workload |
-| Pipeline triển khai | Đưa mã và cấu hình vào production | Quyền sửa pipeline, quyền triển khai và credential được dùng |
-| Vault và hệ thống PAM | Cấp bí mật, đổi chính sách hoặc tạo phiên | Tài khoản quản trị nền tảng, chính sách và bằng chứng |
-| Kho log và bản sao lưu | Đọc dữ liệu tập trung, xóa hoặc sửa bằng chứng | Quyền xem, xuất, xóa và quản trị lưu trữ |
+| Servers and OS | Modify services, users, configs, system files | Admin accounts, login paths, in-session privilege elevation |
+| Databases | Read sensitive data, alter schemas, grant rights | DBA accounts, data- and task-scoped permissions |
+| Cloud platforms | Alter policies, create identities, control resources | Admin roles, tokens, and role-switching capabilities |
+| Orchestration platforms | Modify workloads, fetch secrets, run admin ops | Admin identities and workload identities |
+| Deployment pipelines | Push code and configs into production | Pipeline edit rights, deployment rights, and used credentials |
+| Vaults and PAM systems | Issue secrets, change policies, or create sessions | Platform admin accounts, policies, and evidence |
+| Log stores and backups | Read centralized data, delete or alter evidence | View, export, delete, and storage administration rights |
 
-Tài khoản có quyền đọc secret của một quản trị viên có thể nhận được sức mạnh của quản trị viên đó. Người sửa được mã mà một workload đặc quyền sẽ chạy có thể tác động đến tài nguyên thông qua workload. Vì vậy, đánh giá Zero Trust cho PAM cần xem các đường dẫn đến đặc quyền, thay vì chỉ nhìn tên vai trò.
+An account permitted to read an administrator's secret can inherit that administrator's power. Anyone able to edit code run by a privileged workload can affect resources through the workload. Therefore, Zero Trust assessment for PAM must trace paths to privilege rather than looking only at role names.
 
-## 4. PAM phối hợp với các thành phần khác như thế nào?
+## 4. How Does PAM Coordinate with Other Components?
 
-| Thành phần | Trách nhiệm chính trong luồng truy cập | Điểm giao với PAM |
+| Component | Primary Responsibility in Access Flow | Intersection with PAM |
 | --- | --- | --- |
-| Quản lý danh tính và xác thực | Quản lý vòng đời danh tính, xác thực, nhóm và vai trò | Cung cấp danh tính và thuộc tính để xét yêu cầu đặc quyền |
-| Quản lý thiết bị và tín hiệu bảo mật | Cung cấp trạng thái quản lý, tuân thủ hoặc cảnh báo thiết bị | Hỗ trợ quyết định có cho phép quản trị từ thiết bị đó không |
-| Cổng truy cập tài nguyên hoặc ZTNA | Kiểm soát kết nối tới ứng dụng, dịch vụ hoặc tài nguyên được hỗ trợ | Hạn chế khả năng tiếp cận đường quản trị trước và trong phiên |
-| PAM | Quản lý quyền, credential hoặc phiên đặc quyền | Kích hoạt quyền, môi giới phiên, ghi nhận và hỗ trợ thu hồi |
-| Phân quyền tại hệ thống đích | Thực thi quyền đối với thao tác và dữ liệu cụ thể | Bảo đảm vai trò được cấp không làm được nhiều hơn dự kiến |
-| Giám sát và điều phối ứng phó | Tổng hợp sự kiện, phát hiện bất thường, kích hoạt quy trình xử lý | Cung cấp tín hiệu để xem xét, hạn chế hoặc kết thúc truy cập |
+| Identity and auth management | Manages identity lifecycle, authentication, groups, and roles | Supplies identities and attributes to evaluate privileged requests |
+| Device management and security signals | Provides managed status, compliance, or device alerts | Supports deciding whether to permit administration from that device |
+| Resource access gateway or ZTNA | Controls connectivity to supported apps, services, or resources | Restricts reachability of admin paths before and during sessions |
+| PAM | Manages privileged permissions, credentials, or sessions | Activates permissions, brokers sessions, records, and supports revocation |
+| Target system authorization | Enforces permissions for specific operations and data | Ensures granted roles cannot do more than intended |
+| Monitoring and response orchestration | Aggregates events, detects anomalies, triggers handling workflows | Supplies signals to review, restrict, or terminate access |
 
-Các ranh giới trên là cách phân chia trách nhiệm để thiết kế; một sản phẩm có thể đảm nhiệm nhiều vai trò. Điều quan trọng là biết thành phần nào quyết định, thành phần nào thực thi và ai chịu trách nhiệm khi hành vi thực tế khác chính sách.
+These boundaries represent a design division of duties; one product may fulfill multiple roles. What matters is knowing which component decides, which enforces, and who is accountable when actual behavior diverges from policy.
 
-Ví dụ, cổng truy cập có thể cho phép kết nối tới máy chủ nhưng không biết người dùng được phép sửa bảng dữ liệu nào. Ngược lại, phân quyền ở cơ sở dữ liệu có thể giới hạn bảng nhưng không đủ dữ liệu để biết máy tính người dùng vừa phát sinh cảnh báo bảo mật. Cần phối hợp các lớp này theo khả năng thực tế.
+For example, an access gateway may permit connecting to a server without knowing which database tables a user is allowed to edit. Conversely, database authorization may restrict tables without knowing the user's laptop just raised a security alert. Coordinate these layers according to real capabilities.
 
-## 5. Từ chính sách đến khả năng thực thi
+## 5. From Policy to Enforcement Capability
 
-Có thể tách luồng truy cập thành ba chức năng:
+An access flow can be split into three functions:
 
-- **Ra quyết định:** tổng hợp yêu cầu và các thuộc tính để quyết định cho phép, từ chối hoặc yêu cầu điều kiện bổ sung.
-- **Điều phối thực hiện:** kích hoạt vai trò, phát credential, tạo phiên hoặc gửi lệnh thu hồi theo quyết định.
-- **Thực thi:** cho phép hoặc chặn hành động ở cổng truy cập, proxy, agent, hệ điều hành, ứng dụng hoặc hệ thống đích.
+- **Decision:** aggregate requests and attributes to decide allow, deny, or require additional conditions.
+- **Execution orchestration:** activate roles, issue credentials, create sessions, or send revocation commands per decision.
+- **Enforcement:** allow or block actions at the access gateway, proxy, agent, OS, application, or target system.
 
-Trong tài liệu kiến trúc, nơi ra quyết định thường được gọi là điểm quyết định chính sách, còn nơi áp dụng quyết định là điểm thực thi chính sách. Chức năng điều phối kết nối giữa chúng có thể nằm trong PAM hoặc thành phần khác.
+In architecture documents, the decision point is often called the policy decision point, while the enforcement point applies the decision. Orchestration connecting them may reside inside PAM or another component.
 
-Một quyết định “chỉ cho xem trạng thái dịch vụ” không có hiệu lực nếu hệ thống thực thi chỉ biết cấp shell quản trị toàn máy. Phải có cơ chế chuyển ý định của chính sách thành quyền hoặc hành động mà hệ thống đích thực sự giới hạn được.
+A decision to "only view service status" has no effect if the enforcement system only knows how to grant a full-machine admin shell. Mechanisms must translate policy intent into permissions or actions the target system genuinely restricts.
 
 ```mermaid
 flowchart LR
-    A[Người quản trị hoặc workload] --> B[Điểm thực thi truy cập]
-    B --> C[Quyết định chính sách]
-    I[Danh tính và xác thực] --> C
-    D[Thiết bị và tín hiệu rủi ro] --> C
-    T[Nhiệm vụ và tài nguyên] --> C
-    C --> O[Điều phối PAM]
+    A[Administrator or workload] --> B[Access enforcement point]
+    B --> C[Policy decision]
+    I[Identity and authentication] --> C
+    D[Device and risk signals] --> C
+    T[Task and resource] --> C
+    C --> O[PAM orchestration]
     O --> B
-    B --> R[Tài nguyên được bảo vệ]
+    B --> R[Protected resource]
     O --> R
-    B --> L[Log và bằng chứng]
+    B --> L[Logs and evidence]
     R --> L
-    L --> M[Giám sát và ứng phó]
+    L --> M[Monitoring and response]
     M --> C
 ```
 
-Sơ đồ mô tả quan hệ chức năng, không yêu cầu mọi gói tin dữ liệu đi qua cùng một máy chủ PAM. Một số triển khai dùng môi giới phiên; triển khai khác kích hoạt vai trò tại hệ thống đích hoặc dùng agent. Mỗi cách cần xác định rõ nơi thực thi và đường truy cập có thể bỏ qua nơi đó.
+The diagram describes functional relationships, not a mandate that every packet traverse a single PAM server. Some deployments use session brokers; others activate roles on targets or use agents. Each approach must pinpoint enforcement locations and access paths that could bypass them.
 
-### 5.1. Độ tin cậy của dữ liệu đầu vào
+### 5.1. Trustworthiness of Input Data
 
-Nếu chính sách yêu cầu “thiết bị được quản lý”, thông tin này phải đến từ nguồn có thể tin cậy và được gắn với đúng yêu cầu. Không thể chỉ tin một trường do người gọi tự khai.
+If policy requires a "managed device", that information must come from a trusted source and bind to the exact request. Do not trust self-declared fields supplied by callers.
 
-Cần xác định:
+Determine:
 
-- Thuộc tính được cung cấp bởi hệ thống nào, được bảo vệ khi truyền và lưu ra sao?
-- Dữ liệu còn mới đến mức nào và có thể bị thay đổi trong phiên không?
-- Danh tính thiết bị, người dùng và phiên được liên kết bằng cơ chế nào?
-- Điều gì xảy ra khi tín hiệu không có, bị lỗi hoặc mâu thuẫn?
+- Which system provides the attribute, and how is it protected in transit and at rest?
+- How fresh is the data, and can it change mid-session?
+- By what mechanism are device identity, user identity, and session linked?
+- What happens when signals are missing, failing, or contradictory?
 
-Quyết định dựa trên ngữ cảnh chỉ có giá trị khi ngữ cảnh có nguồn gốc và ý nghĩa rõ ràng.
+Context-based decisions hold value only when context has clear provenance and meaning.
 
-### 5.2. Phân biệt nơi điều khiển và nơi diễn ra truy cập
+### 5.2. Distinguishing Control Plane from Data/Access Path
 
-Chính sách và lệnh thu hồi thuộc phần điều khiển; lệnh quản trị và dữ liệu trả về thuộc đường truy cập thực tế. Hai phần này có thể đi qua những thành phần khác nhau.
+Policies and revocation commands belong to the control plane; admin commands and returned data traverse the actual access path. These two planes can pass through different components.
 
-Nếu kênh điều khiển báo đã hết hạn nhưng phiên trực tiếp tới máy chủ vẫn hoạt động, hệ thống mới kết thúc quyền trên giao diện điều khiển. Cần đối chiếu với trạng thái tại nơi phiên hoặc token đang được sử dụng.
+If the control plane reports expiration while a direct server session stays active, the system only ended permissions in the control UI. Reconcile against state where the session or token is actively used.
 
-## 6. Vòng đời truy cập đặc quyền của con người
+## 6. Human Privileged Access Lifecycle
 
-### Bước 1: Gắn yêu cầu với một danh tính và nhiệm vụ
+### Step 1: Bind Request to an Identity and Task
 
-Người dùng xác thực bằng tài khoản quản trị cá nhân và nêu mục đích, tài nguyên, hành động, thời lượng. Ticket hoặc thay đổi đã duyệt cung cấp ngữ cảnh công việc, nhưng việc có mã ticket không tự chứng minh nội dung yêu cầu phù hợp.
+User authenticates with a personal admin account and states purpose, resource, action, and duration. A ticket or approved change gives business context, though having a ticket ID does not prove request content is appropriate.
 
-### Bước 2: Đánh giá điều kiện
+### Step 2: Evaluate Conditions
 
-Hệ thống kiểm tra quyền yêu cầu, trạng thái danh tính, phương thức xác thực, điều kiện thiết bị và các thuộc tính liên quan. Với tác vụ nhạy cảm, có thể yêu cầu xác thực bổ sung hoặc người duyệt độc lập.
+System checks request eligibility, identity status, authentication method, device posture, and relevant attributes. For sensitive tasks, step-up authentication or an independent approver may be required.
 
-Đánh giá dựa trên rủi ro cần được diễn đạt thành hành vi rõ ràng. Một nhãn “rủi ro cao” phải dẫn đến phản ứng đã xác định, chẳng hạn từ chối mở phiên mới hoặc chuyển sang quy trình xem xét, thay vì chỉ hiển thị cảnh báo.
+Risk-based evaluation must map to explicit behavior. A "high risk" label must trigger a defined reaction—such as denying new sessions or routing to review—rather than merely showing a warning banner.
 
-### Bước 3: Cấp khả năng truy cập có phạm vi
+### Step 3: Grant Scoped Access Capability
 
-PAM có thể kích hoạt vai trò tạm thời, môi giới phiên hoặc cấp credential có điều kiện. Phạm vi cấp cần bám sát tài nguyên và tác vụ đã được chấp thuận.
+PAM may activate temporary roles, broker sessions, or issue conditional credentials. Granted scope must stay tightly aligned to approved resources and tasks.
 
-Nếu cần dùng một tài khoản đích dùng chung, PAM vẫn phải liên kết hoạt động với người yêu cầu. Cũng cần kiểm soát việc lộ credential và đường đăng nhập trực tiếp bằng credential đó.
+If a shared target account is required, PAM must still link activity to the requester. Also control credential exposure and direct login paths using that credential.
 
-### Bước 4: Thực thi và quan sát
+### Step 4: Execute and Observe
 
-Hệ thống đích thực thi giới hạn hành động. Các điểm thích hợp ghi lại danh tính, yêu cầu, quyết định, hành động và kết quả. Khi có tín hiệu thay đổi, chính sách có thể yêu cầu đánh giá lại.
+Target systems enforce action limits. Appropriate checkpoints log identity, request, decision, action, and outcome. When signals change, policy may require re-evaluation.
 
-Ghi hình phiên hữu ích cho một số giao thức và tác vụ, nhưng không thay thế log cấu trúc hoặc phân quyền. Phiên API, tác vụ nền và hành động dịch vụ có thể cần loại bằng chứng khác.
+Session recording aids certain protocols and tasks, yet does not replace structured logs or authorization. API sessions, background jobs, and service actions often need different evidence types.
 
-### Bước 5: Kết thúc quyền và xác nhận hiệu lực
+### Step 5: End Permissions and Confirm Effectiveness
 
-Khi hết hạn, nhiệm vụ hoàn tất hoặc có quyết định thu hồi, cần xử lý những khả năng truy cập đã phát sinh:
+Upon expiration, task completion, or revocation decision, handle generated access capabilities:
 
-- Quyền gán và thành viên nhóm tạm thời.
-- Phiên còn hoạt động.
-- Token, chứng chỉ hoặc credential đã phát hành.
-- Credential đã được người dùng xem hoặc tải xuống.
-- Tác vụ nền đang chạy với danh tính đặc quyền.
+- Temporary permission assignments and group memberships.
+- Active sessions.
+- Issued tokens, certificates, or credentials.
+- Credentials viewed or downloaded by the user.
+- Background jobs running under privileged identities.
 
-Không phải mọi cơ chế đều hỗ trợ thu hồi tức thời. Nếu token chỉ hết hiệu lực khi đến hạn, giới hạn đó cần được ghi rõ và được xử lý trong thiết kế bằng thời hạn phù hợp hoặc cơ chế kiểm soát bổ sung.
+Not every mechanism supports instant revocation. If tokens lose validity only upon expiration, document that limit and address it in design via suitable lifetimes or compensating controls.
 
-## 7. Ví dụ: truy cập quản trị khi đang xử lý sự cố
+## 7. Example: Administrative Access During Incident Handling
 
-### 7.1. Bối cảnh và yêu cầu
+### 7.1. Context and Request
 
-Kỹ sư Linh trực ứng dụng thanh toán cần khởi động lại `payment-api` trên máy `prod-app-03`. Linh đã kết nối VPN, nhưng việc đó chỉ giải quyết một phần khả năng kết nối. Quyết định cấp đặc quyền vẫn cần được thực hiện cho nhiệm vụ cụ thể.
+On-call payment engineer Linh needs to restart `payment-api` on `prod-app-03`. Linh is already connected to VPN, yet that solves only part of connectivity. Privileged access decisions must still be evaluated for the specific task.
 
-Ticket `INC-7302` ghi nhận phạm vi xử lý. Chính sách minh họa yêu cầu:
+Ticket `INC-7302` records the resolution scope. Illustrative policy requirements:
 
-| Thuộc tính | Điều kiện hoặc giới hạn |
+| Attribute | Condition or Limit |
 | --- | --- |
-| Danh tính | Tài khoản quản trị riêng của Linh đang hoạt động |
-| Nhiệm vụ | Đang trực và được phép xử lý sự cố của ứng dụng |
-| Thiết bị | Thiết bị quản trị được quản lý, có tín hiệu trạng thái còn phù hợp |
-| Xác thực | Đáp ứng mức xác thực mạnh mà tổ chức quy định cho thao tác |
-| Tài nguyên | Dịch vụ `payment-api` trên `prod-app-03` |
-| Hành động | Xem trạng thái, đọc phần log được cho phép, khởi động lại dịch vụ |
-| Thời gian | Kích hoạt tối đa 20 phút trong ví dụ |
-| Kết thúc | Thu hồi quyền tạm, kết thúc phiên theo chính sách, lưu kết quả |
+| Identity | Linh's active dedicated admin account |
+| Task | Currently on-call and authorized for app incident handling |
+| Device | Managed admin device with acceptable health signals |
+| Authentication | Meets strong auth level mandated by org for the operation |
+| Resource | Service `payment-api` on `prod-app-03` |
+| Actions | View status, read permitted log slice, restart service |
+| Time | Activated for at most 20 minutes in example |
+| Termination | Revoke temporary role, terminate session per policy, save outcomes |
 
-Thời lượng 20 phút chỉ phục vụ ví dụ. Thời hạn thực tế phải phù hợp tác vụ và khả năng vận hành, đồng thời tính đến thời gian hiệu lực của các phiên hoặc token liên quan.
+The 20-minute duration serves only as an example. Actual duration must suit tasks and operations while accounting for lifetimes of related sessions or tokens.
 
-### 7.2. Khi yêu cầu được chấp thuận
+### 7.2. When the Request Is Approved
 
-PAM kiểm tra điều kiện và điều phối một phiên có khả năng thực thi đúng các thao tác được cấp. Nếu công nghệ chỉ hỗ trợ shell toàn quyền, thiết kế đó chưa thực hiện được giới hạn hành động như bảng trên; cần thêm cơ chế hoặc điều chỉnh rõ mô hình truy cập và kiểm soát.
+PAM checks conditions and orchestrates a session capable of executing strictly the granted operations. If underlying technology supports only full-privilege shells, that design has not achieved the action bounds shown above; add mechanisms or explicitly adjust the access and control model.
 
-Linh không được cấp quyền sửa mọi dịch vụ hoặc đọc toàn bộ secret của máy. Nếu chẩn đoán phát sinh nhu cầu thay cấu hình, cần yêu cầu phạm vi phù hợp với tác vụ mới.
+Linh is not granted rights to edit every service or read all machine secrets. If diagnostics reveal a need for config edits, request scope matching the new task.
 
-### 7.3. Khi điều kiện thay đổi trong phiên
+### 7.3. When Conditions Change Mid-Session
 
-Giả sử hệ thống giám sát thiết bị phát hiện một tín hiệu cần cô lập máy tính đang dùng. Luồng phản ứng có thể gồm:
+Suppose device monitoring detects a signal requiring isolation of the laptop in use. Response flow may include:
 
-1. Hệ thống giám sát gửi sự kiện có danh tính thiết bị và thời điểm.
-2. Thành phần quyết định xác định các phiên đặc quyền liên quan.
-3. Chính sách yêu cầu chặn phiên mới, thu hồi quyền tạm và kết thúc phiên đang mở nếu cơ chế thực thi hỗ trợ.
-4. Các token hoặc credential đã phát hành được xử lý theo khả năng thu hồi của từng loại.
-5. Nhóm vận hành nhận bằng chứng và tiếp tục xử lý từ thiết bị quản trị khác đáp ứng chính sách.
+1. Monitoring system sends event containing device identity and timestamp.
+2. Decision component identifies affected privileged sessions.
+3. Policy mandates blocking new sessions, revoking temporary grants, and terminating open sessions if enforcement points support it.
+4. Issued tokens or credentials are processed per each type's revocation ability.
+5. Operations team receives evidence and resumes work from another compliant admin device.
 
-Bước gửi lệnh kết thúc phiên và bước xác nhận phiên đã kết thúc là hai sự kiện khác nhau. Nếu một điểm thực thi không phản hồi, phải ghi nhận kết quả chưa xác nhận và kích hoạt phương án xử lý phù hợp; không thể báo thu hồi thành công chỉ dựa trên việc đã gửi yêu cầu.
+Sending a session termination command and confirming the session closed are two separate events. If an enforcement point does not respond, record an unconfirmed result and trigger appropriate handling; never report revocation success solely from sending a request.
 
-### 7.4. Điều ví dụ này chứng minh
+### 7.4. What This Example Demonstrates
 
-Giá trị của Zero Trust nằm ở việc kết nối quyết định với quyền thực tế và sự thay đổi của điều kiện. Một màn hình đăng nhập có MFA rồi cấp toàn quyền đến hết ngày vẫn thiếu các giới hạn và vòng đời được mô tả trong ví dụ.
+Zero Trust's value lies in connecting decisions to real permissions and changing conditions. A login screen with MFA that then grants full admin rights until end-of-day lacks the boundaries and lifecycle described here.
 
-Việc xử lý sự cố cũng không nên phụ thuộc vào một đường quản trị duy nhất mà không có phương án khôi phục. Đường khẩn cấp cần được thiết kế trước, có trách nhiệm và bằng chứng riêng.
+Incident handling should also not depend on one single admin path without recovery options. Emergency paths need pre-design, accountability, and dedicated evidence.
 
-## 8. Diễn đạt chính sách sao cho có thể triển khai
+## 8. Expressing Policy for Implementability
 
-Đoạn JSON sau mô tả ý định chính sách cho ví dụ. Đây là **dữ liệu minh họa**, không phải cấu hình tương thích với một sản phẩm cụ thể. Các tên hành động, điều kiện và phản ứng phải được ánh xạ sang cơ chế thực thi thực tế.
+The JSON below describes policy intent for the example. It is **illustrative data**, not configuration compatible with a specific product. Action names, conditions, and responses must map to actual enforcement mechanisms.
 
 ```json
 {
@@ -272,189 +272,189 @@ Việc xử lý sự cố cũng không nên phụ thuộc vào một đường q
 }
 ```
 
-Để biến mô tả thành kiểm soát có hiệu lực, người thiết kế cần trả lời thêm:
+To turn this description into effective controls, designers must also answer:
 
-- Vai trò hoặc endpoint nào thực thi từng hành động?
-- Tín hiệu thiết bị do ai cung cấp, bao lâu thì bị coi là quá cũ?
-- Cơ chế nào chuyển sự kiện thay đổi thành yêu cầu đánh giá lại?
-- Có quyền kế thừa hoặc tài khoản khác cho phép Linh bỏ qua giới hạn này không?
-- Các phiên và token có thể được thu hồi trong giới hạn nào?
-- Khi thiếu dữ liệu hoặc không liên lạc được với điểm thực thi, hệ thống xử lý ra sao?
+- Which role or endpoint enforces each action?
+- Who supplies device signals, and how soon do they become stale?
+- What mechanism turns change events into re-evaluation triggers?
+- Do inherited rights or other accounts let Linh bypass these limits?
+- Within what limits can sessions and tokens be revoked?
+- When data is missing or enforcement points are unreachable, how does the system behave?
 
-Danh sách hành động được phép trong JSON không tự xóa những quyền khác mà người dùng đã có. Việc áp dụng chính sách phải đi cùng xử lý quyền thường trực, đường truy cập cũ và phân quyền tại tài nguyên.
+The allowed actions list in JSON does not automatically erase other rights the user holds. Applying policy must accompany cleaning up standing privileges, legacy access paths, and target resource authorization.
 
-## 9. Tài khoản dịch vụ và workload trong Zero Trust
+## 9. Service Accounts and Workloads in Zero Trust
 
-Workload không thể được kiểm soát bằng cách yêu cầu người vận hành nhập MFA cho mọi lần gọi API. Cần dùng cơ chế phù hợp với danh tính máy và vòng đời tự động hóa.
+Workloads cannot be controlled by asking operators to type MFA codes on every API call. Use mechanisms suited to machine identities and automation lifecycles.
 
-### 9.1. Xác minh đúng workload
+### 9.1. Verify the Right Workload
 
-Danh tính dịch vụ cần gắn được với workload dự kiến, môi trường và chủ sở hữu. Tùy nền tảng, hệ thống có thể dùng danh tính workload, chứng chỉ hoặc cơ chế liên kết danh tính để phát hành credential.
+Service identities must bind to the intended workload, environment, and owner. Depending on platform, systems may use workload identities, certificates, or identity federation to issue credentials.
 
-Cần kiểm soát điều kiện để workload nhận được danh tính đó. Nếu bất kỳ pipeline nào cũng lấy được credential của production, việc đổi từ mật khẩu tĩnh sang token ngắn hạn vẫn chưa giải quyết giới hạn người nhận quyền.
+Control conditions under which workloads receive that identity. If any pipeline can obtain production credentials, switching from static passwords to short-lived tokens still leaves recipient bounds unsolved.
 
-### 9.2. Giới hạn quyền và thời hạn
+### 9.2. Limit Permissions and Duration
 
-Một job sao lưu có thể cần đọc dữ liệu nguồn và ghi vào vùng sao lưu xác định. Nó không mặc nhiên cần quyền sửa schema, tạo người dùng hoặc xóa mọi bản sao lưu.
+A backup job may need to read source data and write to a designated backup zone. It does not inherently need schema edits, user creation, or deletion of all backups.
 
-Credential ngắn hạn giảm thời gian credential còn hữu ích sau khi bị lộ, nhưng không làm quyền bên trong credential hẹp hơn. Cần kết hợp phạm vi tài nguyên, hành động, môi trường và điều kiện phát hành.
+Short-lived credentials reduce how long exposed credentials remain useful, without narrowing permissions inside the credential. Combine resource scope, action limits, environment, and issuance conditions.
 
-### 9.3. Kiểm soát chuỗi triển khai
+### 9.3. Control Deployment Chains
 
-Một pipeline có quyền đưa mã lên production có thể gián tiếp tác động bằng quyền của ứng dụng chạy mã đó. Vì vậy, phạm vi cần xem xét bao gồm:
+A pipeline allowed to push code to production can indirectly act using the permissions of the app running that code. Therefore, evaluation scope includes:
 
-- Người hoặc hệ thống được sửa định nghĩa pipeline.
-- Nguồn mã, cấu hình và thành phần được triển khai.
-- Điều kiện phê duyệt hoặc kiểm tra trước khi phát hành.
-- Danh tính triển khai và danh tính runtime của ứng dụng.
-- Quyền truy cập secret mà workload sử dụng sau khi khởi chạy.
+- People or systems permitted to edit pipeline definitions.
+- Source code, configurations, and deployed components.
+- Approval conditions or pre-release checks.
+- Deployment identity and application runtime identity.
+- Secret access rights used by the workload after startup.
 
-Tách danh tính triển khai và danh tính runtime giúp mô tả trách nhiệm rõ hơn, nhưng vẫn phải xem xét khả năng mã được triển khai sử dụng quyền runtime. Chỉ tách tên tài khoản chưa loại bỏ được đường tác động này.
+Separating deployment identity from runtime identity clarifies responsibilities, yet still requires evaluating the ability of deployed code to exercise runtime privileges. Merely separating account names does not eliminate this impact path.
 
-### 9.4. Gắn bằng chứng với lần chạy
+### 9.4. Tie Evidence to Run Instances
 
-Với tự động hóa, bằng chứng nên liên kết được danh tính workload, lần chạy, nguồn kích hoạt, phiên bản được triển khai, tài nguyên đích và kết quả. Khi có người phê duyệt hoặc khởi chạy, cần lưu mối liên hệ với danh tính đó.
+For automation, evidence should correlate workload identity, run instance, trigger source, deployed version, target resource, and outcome. When humans approve or trigger runs, preserve links to those identities.
 
-Không nên cố gắng thay mọi bằng chứng máy bằng ghi hình màn hình. Log cấu trúc, sự kiện phát hành credential và log hành động ở hệ thống đích thường cần thiết để hiểu một tác vụ tự động.
+Do not try replacing all machine evidence with screen recordings. Structured logs, credential issuance events, and target system action logs are usually required to understand automated tasks.
 
-## 10. Vai trò và giới hạn của vault, MFA, VPN, giám sát
+## 10. Roles and Limits of Vaults, MFA, VPNs, and Monitoring
 
-| Cơ chế | Giá trị đóng góp | Giới hạn cần nhớ |
+| Mechanism | Value Contributed | Limits to Remember |
 | --- | --- | --- |
-| MFA | Tăng độ tin cậy của bước xác thực người dùng | Không quyết định người dùng cần quyền gì; phiên hợp lệ vẫn có thể bị lạm dụng |
-| VPN | Bảo vệ hoặc cung cấp một đường kết nối theo thiết kế | Đã vào mạng chưa phải là được quản trị mọi tài nguyên |
-| Vault | Kiểm soát lưu trữ và cấp phát bí mật | Một credential toàn quyền vẫn mang toàn quyền khi được sử dụng |
-| Luân chuyển credential | Giảm khả năng tiếp tục dùng bí mật cũ | Không bảo đảm mọi phiên, token hay tác vụ đã tạo bị vô hiệu hóa |
-| Môi giới phiên | Có thể hạn chế lộ credential và tập trung đường quản trị | Chỉ có hiệu lực đầy đủ khi kiểm soát được đường truy cập thay thế |
-| Ghi hình và log phiên | Hỗ trợ quan sát, quy trách nhiệm và điều tra | Không tự ngăn hành động vượt nhu cầu nếu hệ thống vẫn cho phép |
-| Phân đoạn truy cập | Hạn chế phạm vi tài nguyên có thể kết nối | Không thay thế quyền ở ứng dụng hoặc cơ sở dữ liệu |
+| MFA | Raises confidence in user authentication | Does not determine what permissions the user needs; valid sessions can still be abused |
+| VPN | Protects or provides a connectivity path per design | Being inside the network does not mean administering all resources |
+| Vault | Controls storage and issuance of secrets | A full-privilege credential still carries full privilege when used |
+| Credential rotation | Reduces continued use of old secrets | Does not guarantee all existing sessions, tokens, or jobs invalidate |
+| Session broker | Can curb credential exposure and centralize admin paths | Fully effective only when alternative access paths are controlled |
+| Session video and logs | Aids observation, accountability, and investigation | Does not prevent out-of-need actions if systems still allow them |
+| Access segmentation | Limits which resources can be reached | Does not replace application- or database-level permissions |
 
-Các cơ chế có giá trị khi được phối hợp theo nhiệm vụ. Không nên coi một cơ chế riêng lẻ là bằng chứng rằng kiến trúc đã đáp ứng toàn bộ mục tiêu Zero Trust.
+Mechanisms add value when coordinated around tasks. Never treat any isolated mechanism as proof that an architecture meets all Zero Trust objectives.
 
-Đặc biệt, thông điệp “credential không lộ cho người dùng” cần được hiểu theo giao thức và cách triển khai. Môi giới phiên có thể giữ bí mật đăng nhập khỏi người dùng nhưng tài khoản đích vẫn có thể sở hữu quyền rộng, và người dùng vẫn thực hiện được các hành động mà phiên cho phép.
+Specifically, the message "credentials are never exposed to users" must be understood by protocol and implementation. A session broker may withhold login secrets from users, yet the target account can still hold broad rights, and users can still run whatever actions the session allows.
 
-## 11. Thu hồi quyền là một bài toán phân tán
+## 11. Revocation Is a Distributed Problem
 
-Một lần truy cập có thể tạo ra nhiều trạng thái ở nhiều hệ thống: vai trò tạm trên IAM, phiên trên proxy, kết nối ở máy chủ, token ở ứng dụng và tác vụ nền ở workload. Kết thúc một trạng thái không luôn kết thúc các trạng thái còn lại.
+One access grant can create multiple states across systems: temporary IAM role, proxy session, server connection, application token, and background workload job. Ending one state does not always end the rest.
 
-| Trạng thái | Hành động thu hồi có thể cần | Bằng chứng nên có |
+| State | Revocation Actions Potentially Needed | Evidence to Have |
 | --- | --- | --- |
-| Vai trò hoặc nhóm tạm | Gỡ quyền tại nơi quản lý danh tính | Kết quả thay đổi và thời điểm có hiệu lực |
-| Phiên qua môi giới | Kết thúc hoặc hạn chế phiên | Xác nhận từ thành phần quản lý phiên |
-| Phiên trực tiếp ở hệ thống đích | Kết thúc bằng cơ chế tại đích nếu hỗ trợ | Trạng thái phiên và kết quả thực thi |
-| Token đã phát hành | Thu hồi, chặn tại điểm kiểm tra hoặc chờ hết hạn theo thiết kế | Thời hạn và khả năng sử dụng còn lại đã xác định |
-| Credential đã lộ | Vô hiệu hóa hoặc luân chuyển phù hợp | Kết quả cập nhật và kiểm tra các bên phụ thuộc |
-| Tác vụ nền | Dừng, chuyển giao hoặc tiếp tục theo quyết định vận hành | Danh tính, trạng thái và quyết định xử lý tác vụ |
+| Temporary role or group | Remove rights at identity management system | Change outcome and effective timestamp |
+| Brokered session | Terminate or restrict session | Confirmation from session management component |
+| Direct session at target | Terminate using target mechanism if supported | Session state and execution result |
+| Issued tokens | Revoke, block at checkpoint, or wait for expiration per design | Expiration and remaining usability determined |
+| Exposed credentials | Invalidate or rotate appropriately | Update outcomes and checks on dependent consumers |
+| Background jobs | Stop, hand off, or continue per operational decision | Identity, status, and job handling decision |
 
-Không có một thao tác “revoke” trừu tượng bảo đảm mọi trạng thái biến mất ngay. Mỗi nền tảng có cách thực thi khác nhau; thiết kế cần xác định khoảng trễ, trường hợp lỗi và người chịu trách nhiệm.
+There is no abstract "revoke" operation guaranteeing all state vanishes instantly. Platforms execute differently; designs must determine latency, failure modes, and accountable handlers.
 
-Ví dụ, khóa khả năng nhận vai trò mới có thể không vô hiệu hóa token đã cấp. Đổi mật khẩu đăng nhập có thể không đóng kết nối cơ sở dữ liệu đang tồn tại. Nếu khoảng thời gian còn hiệu lực gây rủi ro lớn, cần lựa chọn cơ chế khác hoặc bổ sung điểm thực thi có khả năng kiểm tra lại phù hợp.
+For instance, blocking new role acquisitions may not invalidate issued tokens. Changing a login password may not close active database connections. If residual validity windows pose high risk, select different mechanisms or add enforcement points capable of proper re-checking.
 
-## 12. Bảo vệ chính hạ tầng PAM và bằng chứng
+## 12. Protecting PAM Infrastructure and Evidence Itself
 
-PAM tập trung những khả năng nhạy cảm: truy cập credential, thay chính sách, môi giới phiên và kết nối tới nhiều tài nguyên. Nó cũng phải được đưa vào mô hình bảo vệ Zero Trust.
+PAM concentrates sensitive capabilities: credential access, policy changes, session brokering, and connectivity to many resources. It must also enter the Zero Trust protection model.
 
-Những trách nhiệm cần phân định rõ gồm:
+Responsibilities needing clear separation include:
 
-- Ai quản trị hạ tầng PAM và ai được thay chính sách cấp quyền.
-- Ai được xem hoặc xuất secret và ai được quản lý khóa bảo vệ chúng.
-- Ai được duyệt yêu cầu nhạy cảm, với quy tắc tránh tự duyệt nếu cần phân tách nhiệm vụ.
-- Ai được truy cập, xuất hoặc xóa bản ghi phiên và log.
-- Ai giám sát thay đổi cấu hình và hành động quản trị trên chính PAM.
+- Who administers PAM infrastructure and who can modify authorization policies.
+- Who can view or export secrets and who manages keys protecting them.
+- Who approves sensitive requests, with rules preventing self-approval when separation of duties applies.
+- Who accesses, exports, or deletes session recordings and logs.
+- Who monitors config changes and admin actions on PAM itself.
 
-Một người vừa thay được chính sách, tự cấp quyền, dùng quyền đó rồi xóa toàn bộ bằng chứng có thể vượt qua nhiều lớp kiểm soát. Cần xem tổ hợp quyền, không chỉ từng vai trò riêng lẻ.
+Someone able to edit policies, grant themselves access, use that access, and delete all evidence can bypass multiple control layers. Inspect permission combinations, not just individual roles.
 
-Bản ghi phiên có thể chứa dữ liệu cá nhân, thông tin nghiệp vụ hoặc bí mật vô tình xuất hiện trên màn hình. Phải giới hạn người xem, mục đích sử dụng, khả năng xuất và thời gian lưu theo nhu cầu đã xác định. Thu thập nhiều dữ liệu hơn không tự làm hệ thống an toàn hơn.
+Session recordings can contain personal data, business info, or secrets appearing onscreen. Restrict viewers, usage purpose, export ability, and retention periods per defined needs. Collecting more data does not automatically make systems safer.
 
-Bằng chứng tại nhiều nguồn cần được liên kết bằng mã yêu cầu, mã phiên hoặc thuộc tính tương đương, cùng thời gian có thể đối chiếu. Nếu chỉ ghi tên tài khoản đích dùng chung mà không nối được với người yêu cầu, khả năng quy trách nhiệm sẽ bị hạn chế.
+Evidence across sources must link via request IDs, session IDs, or equivalent attributes, with correlatable timestamps. Recording only a shared target account without linking back to the requester constrains accountability.
 
-## 13. Triển khai theo phạm vi và chuẩn bị khi thành phần bị lỗi
+## 13. Scoped Rollout and Preparing for Component Failures
 
-### 13.1. Chọn một luồng có thể kiểm soát đến tận tài nguyên
+### 13.1. Pick One Flow Controllable Down to the Resource
 
-Một điểm bắt đầu phù hợp là một nhóm quản trị, một loại tác vụ và một nhóm tài nguyên có chủ sở hữu rõ. Với phạm vi đó:
+A suitable starting point is one admin group, one task type, and one resource group with clear owners. For that scope:
 
-1. Kiểm kê tài khoản, quyền hiệu lực, credential và mọi đường quản trị.
-2. Xác định nhiệm vụ được phép và điều kiện cấp quyền.
-3. Chọn nơi ra quyết định, điều phối và thực thi.
-4. Kết nối các nguồn danh tính, thiết bị và bằng chứng cần thiết.
-5. Kiểm chứng cả hành vi được cho phép và hành vi bị chặn.
-6. Chuyển quyền thường trực sang luồng có thời hạn khi đã đáp ứng vận hành.
-7. Kiểm soát đường truy cập cũ và rà soát ngoại lệ.
+1. Inventory accounts, effective permissions, credentials, and all admin paths.
+2. Define allowed tasks and granting conditions.
+3. Choose decision, orchestration, and enforcement points.
+4. Connect required identity, device, and evidence sources.
+5. Verify both permitted behavior and blocked behavior.
+6. Transition standing privileges to time-bound flows once operational needs are met.
+7. Control legacy access paths and review exceptions.
 
-Nếu chỉ bắt người dùng đăng nhập cổng PAM nhưng vẫn giữ một nhóm admin thường trực và đường kết nối trực tiếp, phạm vi đã triển khai chưa được kiểm soát đầy đủ. Cần mô tả đúng mức bao phủ thay vì tính mọi tài nguyên đã được thêm vào danh sách PAM là đã được bảo vệ hoàn chỉnh.
+Forcing users to log into a PAM portal while leaving a standing admin group and direct connections open leaves the deployed scope inadequately controlled. Describe coverage accurately rather than counting every resource added to a PAM list as fully protected.
 
-### 13.2. Quy định hành vi khi thiếu tín hiệu hoặc mất kết nối
+### 13.2. Specify Behavior When Signals Drop or Connections Fail
 
-Không nên để người dùng hoặc hệ thống tự đoán cách xử lý khi dịch vụ danh tính, nguồn trạng thái thiết bị, PAM hoặc điểm thực thi gặp lỗi.
+Do not let users or systems guess how to behave when identity services, device status feeds, PAM, or enforcement points fail.
 
-| Tình huống | Quyết định cần có trước |
+| Situation | Decision Needed Upfront |
 | --- | --- |
-| Không nhận được trạng thái thiết bị còn mới | Có từ chối phiên mới, yêu cầu kênh khác hay chuyển sang quy trình khẩn cấp không? |
-| Mất kết nối đến nơi ra quyết định | Phiên đang có xử lý thế nào; có được mở phiên mới theo chính sách dự phòng không? |
-| Không gửi được log tới nơi lưu tập trung | Có lưu đệm được bảo vệ không; khi nào phải chặn thao tác nhạy cảm? |
-| Điểm thực thi không xác nhận thu hồi | Ai xử lý, bằng đường nào, trong phạm vi nào? |
-| PAM không khả dụng trong sự cố lớn | Cơ chế khẩn cấp nào đã được chuẩn bị và ai chịu trách nhiệm? |
+| Fresh device status unavailable | Deny new sessions, require alternate channels, or switch to emergency process? |
+| Lost connection to decision point | How are live sessions handled; can new sessions open under fallback policy? |
+| Unable to ship logs centrally | Is protected local buffering available; when must sensitive actions be blocked? |
+| Enforcement point fails to confirm revocation | Who handles it, via what path, and within what scope? |
+| PAM unavailable during major incident | Which emergency mechanism is prepared and who is accountable? |
 
-Có thể cần chính sách khác nhau cho việc mở phiên mới và duy trì tác vụ đang chạy. Ví dụ, cắt đột ngột một thao tác khôi phục đang diễn ra có thể tạo thêm sự cố, trong khi tiếp tục cho mở phiên mới không kiểm soát lại mở rộng rủi ro. Quyết định phải gắn với tác vụ và tài nguyên cụ thể, được phê duyệt trong thiết kế vận hành.
+Different policies may be needed for opening new sessions versus continuing active tasks. For instance, abruptly severing an in-progress recovery operation can create new incidents, whereas allowing unchecked new sessions expands risk. Decisions must tie to specific tasks and resources, approved in operational design.
 
-Một chính sách dự phòng lưu tại điểm thực thi cần có phạm vi, thời hạn và cách bảo vệ chống sửa đổi. Việc không liên lạc được với hệ thống trung tâm không nên mặc nhiên biến thành quyền quản trị không giới hạn.
+Fallback policies stored at enforcement points need scope, expiration, and tamper protection. Losing reachability to central systems should never default into unlimited administrative privileges.
 
-### 13.3. Thiết kế break-glass
+### 13.3. Break-Glass Design
 
-Break-glass là đường truy cập khẩn cấp cho tình huống được xác định trước, chẳng hạn cần khôi phục khi hệ thống nhận dạng chính không hoạt động. Cần có người được phép sử dụng, cách bảo quản credential, phạm vi quyền, cơ chế cảnh báo khả dụng và quy trình kết thúc.
+Break-glass is an emergency access path for predefined scenarios, such as needing recovery when the primary identity system fails. It requires authorized users, credential storage methods, permission scope, available alerting mechanisms, and closure workflows.
 
-Sau sử dụng cần đối chiếu hành động, thu hồi hoặc thay credential phù hợp, khôi phục kiểm soát thông thường và xem lại lý do phải dùng ngoại lệ. Đường khẩn cấp phải được diễn tập phù hợp; không nên để nó thành đường quản trị hằng ngày hoặc thành một phụ thuộc không thể dùng được khi thành phần chính đã hỏng.
+Post-use, correlate actions, revoke or rotate credentials appropriately, restore normal controls, and review why the exception was needed. Emergency paths must be properly drilled; do not let them turn into daily admin paths or dependencies unusable when primary components fail.
 
-## 14. Kiểm chứng thiết kế và theo dõi hiệu quả
+## 14. Verifying Design and Tracking Effectiveness
 
-Phần này mô tả việc kiểm chứng khi triển khai hệ thống PAM; không yêu cầu chạy lệnh hoặc triển khai cấu hình từ bài học.
+This section describes verification when deploying PAM systems; it does not require running commands or deploying configs from this lesson.
 
-### 14.1. Những tình huống cần kiểm chứng
+### 14.1. Scenarios to Verify
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 | --- | --- |
-| Đúng danh tính, thiết bị, nhiệm vụ và tài nguyên | Cấp đúng phạm vi, lưu quyết định và hoạt động |
-| Danh tính hợp lệ nhưng yêu cầu tài nguyên ngoài phạm vi | Bị từ chối tại điểm thực thi thích hợp |
-| Có VPN nhưng không đáp ứng điều kiện quản trị | Không mở được phiên đặc quyền chỉ dựa vào vị trí mạng |
-| Yêu cầu hết hạn hoặc ticket bị hủy | Không tiếp tục cấp mới; quyền và phiên hiện có được xử lý theo chính sách |
-| Thử đường quản trị trực tiếp ngoài PAM | Đường đó bị kiểm soát hoặc được xác định rõ là ngoại lệ có quản lý |
-| Tín hiệu rủi ro thay đổi trong phiên | Có liên kết sự kiện, quyết định mới và kết quả xử lý |
-| Workload khác xin credential của production | Không được nhận chỉ vì cùng chạy trong mạng nội bộ |
-| Gửi yêu cầu thu hồi nhưng điểm thực thi không phản hồi | Không báo thành công giả; có bằng chứng và quy trình xử lý |
+| Correct identity, device, task, and resource | Granted exact scope, decision and activity stored |
+| Valid identity requesting out-of-scope resource | Denied at appropriate enforcement point |
+| On VPN yet lacking admin conditions | Cannot open privileged session based solely on network location |
+| Request expires or ticket cancels | No further new grants; existing rights and sessions handled per policy |
+| Try direct admin path outside PAM | Path is controlled or explicitly documented as a managed exception |
+| Risk signal changes mid-session | Links event, new decision, and handling outcome |
+| Another workload requests production credentials | Denied despite running on the internal network |
+| Send revocation request yet enforcement point stays silent | Does not report false success; evidence and handling workflow exist |
 
-Chỉ kiểm tra đăng nhập thành công không chứng minh phân quyền hoạt động. Chỉ kiểm tra người dùng bị từ chối cũng chưa chứng minh luồng vận hành hợp lệ sử dụng được. Cần kiểm chứng cả khả năng thực hiện nhiệm vụ lẫn ranh giới bị cấm.
+Checking only successful logins does not prove authorization works. Checking only denied users does not prove valid operational flows work. Verify both task execution capability and prohibited boundaries.
 
-### 14.2. Chỉ số và ý nghĩa
+### 14.2. Metrics and Meaning
 
-| Chỉ số | Câu hỏi hỗ trợ trả lời |
+| Metric | Question Supported |
 | --- | --- |
-| Danh tính còn đặc quyền thường trực theo từng nhóm tài nguyên | Quyền tồn tại liên tục còn tập trung ở đâu? |
-| Tác vụ đặc quyền đi qua luồng được kiểm soát | Mức bao phủ thực tế của PAM là bao nhiêu? |
-| Đường truy cập thay thế và ngoại lệ chưa có thời hạn | Có thể bỏ qua điểm thực thi ở đâu? |
-| Thời gian từ tín hiệu cần thu hồi đến khi mất truy cập thực tế | Phản ứng của hệ thống đạt mức nào? |
-| Yêu cầu hợp lệ bị chặn, thời gian chờ và số lần gia hạn | Thiết kế có đáp ứng nhu cầu vận hành không? |
-| Sự kiện không liên kết được danh tính, phiên và tài nguyên | Bằng chứng còn khoảng trống nào? |
-| Lần sử dụng break-glass và kết quả rà soát | Ngoại lệ có đang trở thành cách làm thường xuyên không? |
+| Identities still holding standing privileges per resource group | Where does continuous privilege remain concentrated? |
+| Privileged tasks passing through controlled flows | What is PAM's actual coverage? |
+| Alternate access paths and non-expiring exceptions | Where can enforcement points be bypassed? |
+| Time from revocation signal to actual access loss | What level of responsiveness does the system achieve? |
+| Valid requests blocked, wait time, and extension counts | Does the design meet operational needs? |
+| Events unable to correlate identity, session, and resource | What evidence gaps remain? |
+| Break-glass uses and review outcomes | Are exceptions becoming routine practice? |
 
-Mỗi chỉ số cần ghi phạm vi đo và mẫu số khi dùng tỷ lệ. Số lượng tài khoản “đã đưa vào vault” không tương đương tỷ lệ truy cập đặc quyền đã được kiểm soát đến hệ thống đích.
+Every metric must specify measurement scope and denominator when reporting percentages. The count of accounts "placed in vault" does not equal the percentage of privileged access controlled down to target resources.
 
-## 15. Tự áp dụng vào một hệ thống quen thuộc
+## 15. Self-Apply to a Familiar System
 
-Chọn một nhiệm vụ quản trị mà bạn hiểu, chẳng hạn khởi động lại dịch vụ, khôi phục bản sao lưu hoặc triển khai một phiên bản. Vẽ luồng từ danh tính yêu cầu đến tài nguyên và chỉ ra:
+Pick an administrative task you know well, such as restarting a service, restoring a backup, or deploying a release. Map the flow from requesting identity to resource and identify:
 
-- Nguồn xác minh danh tính, thiết bị hoặc workload.
-- Điểm ra quyết định và điểm thực thi quyền.
-- Phạm vi hành động, tài nguyên và thời gian.
-- Đường truy cập có thể bỏ qua PAM.
-- Phản ứng khi điều kiện thay đổi và khi hệ thống trung tâm lỗi.
-- Cách xác nhận quyền đã kết thúc.
-- Chuỗi bằng chứng để người khác kiểm tra lại được.
+- Verification sources for identity, device, or workload.
+- Policy decision and permission enforcement points.
+- Action, resource, and duration scopes.
+- Access paths that could bypass PAM.
+- Reactions when conditions change and when central systems fail.
+- How permission termination is confirmed.
+- An evidence chain enabling others to audit again.
 
-Nếu không xác định được nơi thực thi một giới hạn, hãy ghi nhận đó là khoảng trống thiết kế. Nếu một token không thu hồi sớm được, hãy nêu thời gian còn hiệu lực và kiểm soát bổ sung thay vì giả định thao tác xóa vai trò đã giải quyết toàn bộ.
+If an enforcement location for a boundary cannot be identified, record it as a design gap. If a token cannot be revoked early, state its remaining validity window and compensating controls rather than assuming role deletion handled everything.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Trong Zero Trust, PAM quản lý đặc quyền như một chuỗi quyết định và khả năng thực thi gắn với danh tính, tài nguyên, nhiệm vụ và điều kiện. Truy cập từ mạng nội bộ, đăng nhập thành công hoặc một lần phê duyệt đều chưa đủ để suy ra quyền quản trị không giới hạn.
+In Zero Trust, PAM governs privileges as a chain of decisions and enforcement capabilities tied to identity, resources, tasks, and conditions. Internal network access, successful sign-in, or a single approval alone are all insufficient to infer unlimited administrative rights.
 
-Thiết kế có giá trị khi cấp đúng quyền, kiểm soát đường truy cập, phản ứng được với thay đổi, xác định giới hạn thu hồi và lưu được bằng chứng. Những yêu cầu đó áp dụng cho cả người quản trị, tài khoản dịch vụ và chính hạ tầng PAM.
+A valuable design grants the right permissions, controls access paths, responds to changes, defines revocation limits, and retains evidence. Those requirements apply equally to administrators, service accounts, and PAM infrastructure itself.

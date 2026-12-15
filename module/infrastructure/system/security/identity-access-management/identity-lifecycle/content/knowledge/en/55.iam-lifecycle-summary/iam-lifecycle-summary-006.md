@@ -1,110 +1,110 @@
-# Bước học tiếp theo sau IAM lifecycle
+# Next Steps After the IAM Lifecycle
 
-> **Chương:** Tổng kết IAM lifecycle  
-> **Định hướng:** Biến kiến thức quản lý vòng đời danh tính trong **Identity and Access Management (IAM)** thành khả năng thiết kế, triển khai, kiểm thử và vận hành hệ thống thực tế. Nội dung tiếp nối **Joiner–Mover–Leaver (JML)**, xác minh danh tính, cấp/thu hồi quyền, **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm **quyền truy cập tồn dư**.
+> **Chapter:** IAM Lifecycle Summary  
+> **Direction:** Turn identity lifecycle management knowledge in **Identity and Access Management (IAM)** into the ability to design, implement, test, and operate real systems. Content continues from **Joiner–Mover–Leaver (JML)**, identity verification, access grant/revoke, **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing **residual access**.
 
-## 1. Học gì sau khi đã nắm được vòng đời danh tính?
+## 1. What to Learn After Mastering the Identity Lifecycle?
 
-Sau khi học IAM lifecycle, người học thường có thể trình bày rằng **Joiner** tạo tài khoản/quyền cho người mới, **Mover** cập nhật và thu hồi quyền cũ, **Leaver** chặn truy cập khi quan hệ kết thúc. Bước tiếp theo là chứng minh những điều này bằng một thiết kế chạy được và bằng chứng có thể kiểm tra.
+After studying the IAM lifecycle, learners can typically explain that **Joiner** creates accounts/access for new hires, **Mover** updates and revokes old access, and **Leaver** blocks access when a relationship ends. The next step is proving these concepts with a working design and verifiable evidence.
 
-Một hệ thống IAM tốt không dừng ở lệnh “tạo user thành công”. Với mỗi sự kiện cần trả lời:
+A good IAM system does not stop at "create user succeeded". For every event, it must answer:
 
-1. **Nguồn:** Sự kiện từ đâu, chủ thể được xác minh thế nào, mốc hiệu lực có đáng tin?
-2. **Quyết định:** Chính sách nào xác định quyền hợp lệ, ai chịu trách nhiệm phê duyệt?
-3. **Thực thi:** IdP, ứng dụng, cloud, account local, token và service identity cần đổi ra sao?
-4. **Đối soát:** Trạng thái thực tế đã khớp mục tiêu chưa, có đường truy cập khác còn hiệu lực không?
-5. **Bằng chứng:** Có thể giải thích ai làm gì, ở đâu, vì sao và khi nào, bao gồm các lỗi còn mở?
+1. **Source:** Where did the event come from, how is the subject verified, and is the effective timestamp trustworthy?
+2. **Decision:** Which policy determines valid access, and who is accountable for approval?
+3. **Execution:** How must the IdP, apps, cloud, local accounts, tokens, and service identities change?
+4. **Reconciliation:** Does actual state match target state, and do any other access paths remain active?
+5. **Evidence:** Can you explain who did what, where, why, and when, including open errors?
 
-Nên chuyển mục tiêu học từ **ghi nhớ thuật ngữ** sang **xây được một vòng kiểm soát có thể đo và thử lại**. Người học không cần một nền tảng IAM thương mại để bắt đầu; có thể dùng mô phỏng hoàn toàn bằng dữ liệu giả, API thử nghiệm và một IdP trong môi trường lab được phép.
+Shift learning goals from **memorizing terminology** to **building a measurable and repeatable control loop**. You do not need a commercial IAM platform to start; you can simulate everything using dummy data, test APIs, and an IdP in an authorized lab environment.
 
-### 1.1. Kết quả mong đợi của lộ trình
+### 1.1. Expected Outcomes of the Roadmap
 
-| Cấp độ | Bạn làm được gì? | Bằng chứng cụ thể |
+| Level | What Can You Do? | Concrete Evidence |
 | --- | --- | --- |
-| **Giải thích** | Phân biệt danh tính, account, credential, role, entitlement, token và session | Sơ đồ có chú thích đường xác thực và đường cấp phát |
-| **Áp dụng** | Xác định quyền mục tiêu của một Joiner/Mover/Leaver | Bảng chính sách, ma trận quyền và kết quả tính chênh lệch |
-| **Triển khai** | Viết workflow cập nhật account/quyền có xử lý lỗi | Chương trình hoặc mô phỏng event → desired → actual |
-| **Kiểm chứng** | Chạy kiểm thử cấp, thu hồi, retry, sự kiện sai thứ tự | Kết quả test và snapshot quyền thực tế |
-| **Vận hành** | Xử lý lỗi connector, app offline, quyền tồn dư, review quá hạn | Runbook, cảnh báo, hồ sơ ngoại lệ và chỉ số |
-| **Thiết kế** | Giải thích lựa chọn IdP, SCIM/API, RBAC/ABAC, phương án phục hồi | Tài liệu kiến trúc, ranh giới tin cậy và quyết định thiết kế |
+| **Explain** | Distinguish identity, account, credential, role, entitlement, token, and session | Annotated diagram of authentication and provisioning paths |
+| **Apply** | Determine target permissions for a Joiner/Mover/Leaver | Policy table, permission matrix, and diff calculation results |
+| **Implement** | Build workflows updating accounts/permissions with error handling | Program or simulation of event → desired → actual |
+| **Verify** | Run tests for grants, revocations, retries, and out-of-order events | Test results and actual permission snapshots |
+| **Operate** | Handle connector failures, offline apps, residual access, overdue reviews | Runbooks, alerts, exception records, and metrics |
+| **Design** | Justify choices of IdP, SCIM/API, RBAC/ABAC, and recovery plans | Architecture docs, trust boundaries, and design decisions |
 
-Không nhất thiết học tất cả trong một lần. Hãy chọn cấp độ tiếp theo dựa trên điều bạn **có thể tạo ra và kiểm chứng**, thay vì số lượng khái niệm đã đọc.
+You do not need to learn everything at once. Pick your next level based on what you **can build and verify**, rather than the number of concepts read.
 
-## 2. Tự đánh giá trước khi chọn bài tiếp theo
+## 2. Self-Assessment Before Choosing the Next Lesson
 
-Dùng bảng dưới đây như một phép đo năng lực ban đầu. Chấm **0** nếu chưa giải thích được, **1** nếu giải thích được nhưng chưa thực hành, **2** nếu đã thực hành có kết quả, **3** nếu có thể giải thích lỗi và hướng khắc phục dựa trên bằng chứng.
+Use the table below as an initial skill gauge. Score **0** if you cannot explain it yet, **1** if you can explain it without practice, **2** if you have practiced it with results, and **3** if you can explain errors and remediation backed by evidence.
 
-| Năng lực | Bài tự kiểm tra |
+| Competency | Self-Check Exercise |
 | --- | --- |
-| **Nguồn danh tính** | Vì sao không nên dùng email làm ID duy nhất? Người quay lại làm việc được xử lý thế nào? |
-| **JML** | Với một sự kiện Mover, bạn tìm được quyền mới, quyền cũ và thời điểm phải thay đổi không? |
-| **IdP & SSO** | Bạn giải thích được khác nhau giữa phiên IdP, phiên ứng dụng và access token không? |
-| **SCIM & provisioning** | Bạn xác định được khả năng tạo, sửa, disable và truy vấn tài khoản của một app không? |
-| **RBAC & ABAC** | Bạn thiết kế được role tối thiểu và điều kiện giới hạn theo tenant/team/dữ liệu không? |
-| **Quyền hiệu lực** | Khi xóa một nhóm nhưng quyền vẫn còn, bạn tìm được direct grant hoặc đường cấp khác không? |
-| **Service identity** | Bạn tìm được owner, scope và cách thu hồi credential của một pipeline không? |
-| **Lỗi phân tán** | Bạn ngăn được job Mover cũ cấp lại quyền sau Leaver không? |
-| **Đối soát** | Bạn chứng minh được quyền thực tế ở app khớp quyền được duyệt bằng readback không? |
-| **Kiểm toán** | Bạn xác định được eventId, policyVersion, approver, target và thời điểm hoàn tất không? |
+| **Identity source** | Why shouldn't email be the sole ID? How are rehires handled? |
+| **JML** | Given a Mover event, can you find new access, old access, and when changes must happen? |
+| **IdP & SSO** | Can you explain the difference between an IdP session, an app session, and an access token? |
+| **SCIM & provisioning** | Can you determine an app's ability to create, update, disable, and query accounts? |
+| **RBAC & ABAC** | Can you design minimal roles and conditions restricting by tenant/team/data? |
+| **Effective access** | When removing one group leaves a permission intact, can you find direct grants or other paths? |
+| **Service identity** | Can you identify owner, scope, and credential revocation for a pipeline? |
+| **Distributed errors** | Can you prevent a stale Mover job from re-granting access after Leaver? |
+| **Reconciliation** | Can you prove actual app permissions match approved permissions via readback? |
+| **Auditing** | Can you trace `eventId`, `policyVersion`, approver, target, and completion time? |
 
-Tổng điểm tối đa minh họa là **30**. Điểm này chỉ để tự theo dõi, không phải chứng chỉ hoặc chuẩn đánh giá chính thức. Hãy chọn **hai hoặc ba hàng có điểm thấp nhất** để lên lịch thực hành.
+The illustrative maximum score is **30**. This score is solely for self-tracking, not a certification or official benchmark. Pick **two or three lowest-scoring rows** to schedule practice.
 
-### 2.1. Nếu chưa chắc nền tảng
+### 2.1. If Foundations Still Feel Shaky
 
-Hãy làm lại ba bài nhỏ:
+Redo three small exercises:
 
-1. Vẽ đường từ **HRIS/sponsor → IAM/IGA → IdP → SCIM/API → ứng dụng → kiểm toán**, chỉ rõ cái gì là sự kiện, cái gì là quyết định và cái gì là trạng thái thực tế.
-2. Lập bảng quyền cho **nhân viên Support, Finance và quản trị viên** với tối thiểu một ràng buộc không cho tự phê duyệt giao dịch.
-3. Giải thích một Leaver đã disable ở IdP nhưng vẫn có phiên SaaS và PAT cá nhân: quyền nào còn, ai chịu trách nhiệm và kiểm tra bằng gì?
+1. Draw the path from **HRIS/sponsor → IAM/IGA → IdP → SCIM/API → application → audit**, marking clearly what is an event, what is a decision, and what is actual state.
+2. Build an access table for **Support, Finance, and admin roles** with at least one constraint preventing transaction self-approval.
+3. Explain a Leaver disabled in the IdP who still holds a SaaS session and a personal PAT: what access remains, who is accountable, and how to check?
 
-Nếu làm được cả ba và nêu rõ giới hạn của bằng chứng, bạn đã đủ nền tảng để triển khai bài lab.
+If you can complete all three and state the limits of your evidence, you have enough foundation to build the lab.
 
-## 3. Lộ trình thực hành theo bốn chặng
+## 3. Four-Stage Practice Roadmap
 
-Thời lượng dưới đây chỉ là **gợi ý để chia việc**, có thể rút ngắn hoặc kéo dài theo trải nghiệm, quy mô lab và thời gian thực tế. Người học có thể chuyển chặng khi đạt tiêu chí hoàn thành, không cần chờ đúng số ngày.
+Durations below are simply **suggestions for pacing** and can be shortened or extended based on experience, lab scale, and available time. Advance to the next stage once exit criteria are met without waiting for a fixed number of days.
 
-| Chặng | Trọng tâm | Sản phẩm cần tạo | Điều kiện chuyển chặng |
+| Stage | Focus | Deliverables to Build | Stage Exit Criteria |
 | --- | --- | --- | --- |
-| **A. Mô hình hóa** | Nguồn danh tính, trạng thái JML, ma trận quyền và owner | Event schema, role catalog, sơ đồ vòng đời | Xử lý bằng lời được ít nhất ba tình huống JML |
-| **B. Kết nối và thực thi** | IdP, SSO, provisioning SCIM/API, RBAC/ABAC | Workflow mô phỏng và hai hệ đích thử nghiệm | Mỗi grant/revoke có thể đọc lại trạng thái đích |
-| **C. Kiểm soát thất bại** | Idempotency, retry, sự kiện sai thứ tự, quyền tồn dư | Bộ ca kiểm thử và cơ chế đối soát | Lỗi không tạo account trùng hoặc cấp lại quyền sai |
-| **D. Vận hành và kiểm toán** | Access review, service identity, KPI, runbook | Dashboard/ báo cáo, audit trail, runbook | Giải thích được mọi ngoại lệ còn mở và chủ sở hữu |
+| **A. Modeling** | Identity source, JML states, access matrix, and owners | Event schema, role catalog, lifecycle diagram | Verbally walk through at least three JML scenarios |
+| **B. Integration & execution** | IdP, SSO, SCIM/API provisioning, RBAC/ABAC | Simulated workflow and two test target systems | Every grant/revoke can read back target state |
+| **C. Failure control** | Idempotency, retries, out-of-order events, residual access | Test suite and reconciliation mechanism | Errors do not create duplicate accounts or bad re-grants |
+| **D. Operations & audit** | Access reviews, service identity, KPIs, runbooks | Dashboard/report, audit trail, runbook | Every open exception and its owner can be explained |
 
 ~~~mermaid
 flowchart LR
-    A["A. Mô hình hóa<br/>Sự kiện + policy"] --> B["B. Thực thi<br/>IdP + app + provisioning"]
-    B --> C["C. Kiểm thử<br/>Lỗi + quyền tồn dư"]
-    C --> D["D. Vận hành<br/>Đối soát + kiểm toán"]
-    D --> E["Dự án tổng hợp<br/>JML end-to-end"]
-    E -->|Cải tiến nhờ đo lường| A
+    A["A. Modeling<br/>Events + policy"] --> B["B. Execution<br/>IdP + app + provisioning"]
+    B --> C["C. Testing<br/>Errors + residual access"]
+    C --> D["D. Operations<br/>Reconciliation + audit"]
+    D --> E["Capstone Project<br/>End-to-end JML"]
+    E -->|Improve via metrics| A
 ~~~
 
-Mỗi chặng có một câu hỏi kiểm tra chung: **“Nếu một yêu cầu thay đổi quyền thất bại hoặc xảy ra muộn, ta có biết quyền hiệu lực cuối cùng và đưa hệ thống về trạng thái đúng không?”**
+Every stage shares one check question: **"If an access change fails or arrives late, do we know the final effective access and can we bring the system back to the right state?"**
 
-## 4. Chặng A — Mô hình hóa danh tính và quyền
+## 4. Stage A — Modeling Identity and Access
 
-### 4.1. Dựng mô hình dữ liệu tối thiểu
+### 4.1. Build a Minimal Data Model
 
-Chọn một tình huống giả định: công ty có nhân viên, nhà thầu, CRM và ứng dụng tài chính. Dùng dữ liệu giả lập hoàn toàn, tránh dùng thông tin nhân sự thật.
+Pick a hypothetical scenario: a company with employees, contractors, a CRM, and a finance app. Use entirely synthetic data; avoid real HR information.
 
-| Thực thể | Trường gợi ý | Mục đích |
+| Entity | Suggested Fields | Purpose |
 | --- | --- | --- |
-| **Identity** | subjectId, type, status, managerId, sponsorId, department | Biết ai là chủ thể và thuộc quan hệ nào |
-| **LifecycleEvent** | eventId, subjectId, eventType, effectiveAt, sourceVersion | Theo dõi thay đổi có nguồn, thứ tự và thời điểm |
-| **AccountLink** | subjectId, targetSystem, targetAccountId | Đối chiếu một chủ thể với nhiều account |
-| **Entitlement** | entitlementId, resource, action, scope, riskTier | Định nghĩa quyền có thể cấp |
-| **RolePolicy** | role, entitlementIds, conditions, version | Tính quyền mong muốn |
-| **Approval** | requestId, approver, decision, scope, expiresAt | Giải trình quyền ngoài role chuẩn |
-| **ProvisioningTask** | eventId, target, desiredState, status, attempts | Giao việc và xử lý lỗi từng đích |
-| **Evidence** | eventId, target, actualState, verifiedAt, owner | Chứng minh kết quả và sai lệch |
+| **Identity** | `subjectId`, `type`, `status`, `managerId`, `sponsorId`, `department` | Know who the subject is and their relationship |
+| **LifecycleEvent** | `eventId`, `subjectId`, `eventType`, `effectiveAt`, `sourceVersion` | Track changes with origin, ordering, and timing |
+| **AccountLink** | `subjectId`, `targetSystem`, `targetAccountId` | Correlate one subject across multiple accounts |
+| **Entitlement** | `entitlementId`, `resource`, `action`, `scope`, `riskTier` | Define grantable permissions |
+| **RolePolicy** | `role`, `entitlementIds`, `conditions`, `version` | Compute desired access |
+| **Approval** | `requestId`, `approver`, `decision`, `scope`, `expiresAt` | Justify access outside standard roles |
+| **ProvisioningTask** | `eventId`, `target`, `desiredState`, `status`, `attempts` | Dispatch work and handle per-target errors |
+| **Evidence** | `eventId`, `target`, `actualState`, `verifiedAt`, `owner` | Prove outcomes and discrepancies |
 
-Chú ý ba quy tắc khi mô hình hóa:
+Note three modeling rules:
 
-- **subjectId** phải ổn định; email, tên hiển thị, bộ phận và manager là những thuộc tính có thể thay đổi.
-- **effectiveAt** phải có thông tin múi giờ; không nhầm thời điểm nhận webhook với thời điểm nghiệp vụ có hiệu lực.
-- **targetAccountId** có thể khác subjectId, vì IdP và SaaS thường có khóa tài khoản riêng.
+- **`subjectId`** must be immutable; email, display name, department, and manager are mutable attributes.
+- **`effectiveAt`** must include timezone information; do not confuse webhook arrival time with business effective time.
+- **`targetAccountId`** may differ from `subjectId`, as IdPs and SaaS apps often have their own account keys.
 
-### 4.2. Mẫu sự kiện thực hành
+### 4.2. Practice Event Sample
 
 ~~~json
 {
@@ -122,63 +122,63 @@ Chú ý ba quy tắc khi mô hình hóa:
 }
 ~~~
 
-Dữ liệu trên chỉ để học; đây là **envelope nghiệp vụ tự định nghĩa**, không phải JSON schema chuẩn của SCIM. Thêm các sự kiện Joiner, Mover và Leaver cho cùng subjectId, kèm một sự kiện trùng và một sự kiện tới trễ.
+The data above is strictly for learning; this is a **custom business envelope**, not a standard SCIM JSON schema. Add Joiner, Mover, and Leaver events for the same `subjectId`, along with one duplicate event and one late-arriving event.
 
-### 4.3. Thiết kế ma trận quyền có thể kiểm thử
+### 4.3. Design a Testable Permission Matrix
 
-| Role | CRM ticket | Báo cáo tài chính | Phê duyệt thanh toán | Xuất dữ liệu khách hàng |
+| Role | CRM Tickets | Financial Reports | Payment Approval | Customer Data Export |
 | --- | --- | --- | --- | --- |
-| **Support-Agent** | Đọc/sửa ticket thuộc team | Không | Không | Không |
-| **Finance-Analyst** | Không | Đọc trong phạm vi tenant | Không | Không |
-| **Payment-Approver** | Không | Đọc trong phạm vi nghiệp vụ | Được duyệt trong phạm vi, có kiểm tra SoD | Không |
-| **Data-Exporter** | Chỉ theo yêu cầu riêng | Theo phạm vi phê duyệt | Không | Có hạn, có chủ dữ liệu phê duyệt |
+| **Support-Agent** | Read/edit team tickets | No | No | No |
+| **Finance-Analyst** | No | Read within tenant scope | No | No |
+| **Payment-Approver** | No | Read within business scope | Approve within scope, SoD checked | No |
+| **Data-Exporter** | Only on separate request | Per approved scope | No | Time-bound, data owner approved |
 
-Sau đó xác định một policy ABAC ví dụ: chủ thể phải đang hoạt động, **subject.tenantId bằng resource.tenantId**, thiết bị đáp ứng điều kiện cần thiết và resource thuộc phạm vi được giao. Role chỉ là **một phần** của quyết định quyền.
+Next, define a sample ABAC policy: the subject must be active, **`subject.tenantId` equals `resource.tenantId`**, the device meets required posture, and the resource is within assigned scope. Roles are only **one part** of the access decision.
 
-### 4.4. Câu hỏi để tự kiểm tra chặng A
+### 4.4. Self-Check Questions for Stage A
 
-1. Nếu nhân viên từ Support sang Finance, tập quyền nào cần **revoke**, tập nào cần **grant**?
-2. Nếu người dùng đổi email, account CRM liên kết với danh tính có bị tạo trùng không?
-3. Nếu ứng dụng hỗ trợ nhiều nhóm cùng cấp một quyền, khi gỡ một nhóm còn kiểm tra gì?
-4. Nếu người dùng vừa tạo vừa duyệt cùng giao dịch, policy SoD ngăn ở lúc cấp role hay lúc xử lý giao dịch?
+1. If an employee moves from Support to Finance, which permission set must be **revoked**, and which **granted**?
+2. If a user changes email, does the CRM account linked to their identity get duplicated?
+3. If an app lets multiple groups grant the same permission, what else must be checked when removing one group?
+4. If a user both creates and approves the same transaction, does the SoD policy block at role assignment or at transaction execution?
 
-**Bằng chứng hoàn thành:** bảng mô hình đủ trường, ba sự kiện JML, một policy version và ma trận quyền có ca kiểm thử dương tính/âm tính.
+**Completion evidence:** full-field model table, three JML events, one policy version, and a permission matrix with positive/negative test cases.
 
-## 5. Chặng B — Kết nối IdP, SSO và provisioning
+## 5. Stage B — Connecting IdP, SSO, and Provisioning
 
-Mục tiêu của chặng này là phân biệt ba vấn đề thường bị trộn lẫn:
+This stage separates three frequently conflated concerns:
 
-- **Xác thực:** IdP/SSO trả lời ai đang đăng nhập, credential và MFA có hợp lệ không.
-- **Provisioning:** SCIM/API hoặc tác vụ thủ công tạo, cập nhật và vô hiệu hóa account.
-- **Authorization:** hệ đích đánh giá role, ACL, thuộc tính, hành động và tài nguyên.
+- **Authentication:** IdP/SSO answers who is logging in and whether credentials and MFA are valid.
+- **Provisioning:** SCIM/API or manual tasks create, update, and deactivate accounts.
+- **Authorization:** target systems evaluate roles, ACLs, attributes, actions, and resources.
 
-### 5.1. Lab 1 — Một tài khoản, hai ứng dụng
+### 5.1. Lab 1 — One Account, Two Applications
 
-Thiết lập hoặc mô phỏng:
+Set up or simulate:
 
-1. **Nguồn HR giả lập** phát sự kiện Joiner/Mover/Leaver.
-2. **IdP** lưu account, trạng thái người dùng và nhóm; có thể là mock trong lab.
-3. **CRM giả lập** hỗ trợ tạo, sửa, disable user và đọc lại role.
-4. **Ứng dụng Finance giả lập** giữ entitlement riêng và API đọc quyền.
-5. **Bộ điều phối IAM** nhận sự kiện, tính desired state và gọi từng target.
-6. **Audit store** ghi request ID, kết quả và readback.
+1. **Mock HR source** emitting Joiner/Mover/Leaver events.
+2. **IdP** storing accounts, user status, and groups; can be mocked in the lab.
+3. **Mock CRM** supporting user create, update, disable, and role readback.
+4. **Mock Finance app** maintaining separate entitlements and a permission-read API.
+5. **IAM orchestrator** receiving events, computing desired state, and calling each target.
+6. **Audit store** recording request IDs, outcomes, and readback.
 
-Chưa cần xây giao diện hoàn chỉnh; một CLI hoặc tập request tự động đủ để học luồng dữ liệu. Tuy nhiên phải có cách quan sát **account và quyền thực tế** của hai hệ đích.
+You do not need a full UI yet; a CLI or automated request suite suffices to learn the data flow. However, you must be able to inspect **actual accounts and permissions** in both target systems.
 
-### 5.2. Lab 2 — Đặt đúng vai trò cho SSO và SCIM
+### 5.2. Lab 2 — Put SSO and SCIM in Their Right Roles
 
-Thực hiện tình huống:
+Implement these scenarios:
 
-- User có thể **đăng nhập OIDC/SAML qua IdP**, nhưng app chưa được provision account.
-- User đã được SCIM tạo trong app, nhưng **chưa có role** cho chức năng cần dùng.
-- User đã disable tại IdP, nhưng app vẫn có **local session hoặc token độc lập**.
-- User đã bị gỡ membership SCIM Group, nhưng app vẫn có **direct grant**.
+- User can **log in via OIDC/SAML through the IdP**, yet the app has not provisioned an account.
+- User was created in the app via SCIM, yet **lacks the role** for the needed function.
+- User is disabled in the IdP, yet the app still holds a **local session or standalone token**.
+- User was removed from the SCIM Group membership, yet the app still has a **direct grant**.
 
-Với từng trường hợp, ghi lại **triệu chứng, lớp gây lỗi, phương pháp kiểm tra, thay đổi cần thực hiện và điều kiện hoàn tất**.
+For each case, record **symptom, failing layer, verification method, needed change, and completion criteria**.
 
-### 5.3. Mẫu giao diện mô phỏng hệ đích
+### 5.3. Mock Target Interface Pattern
 
-Trong lab không nhất thiết phải triển khai đầy đủ SCIM. Có thể xây một adapter đơn giản với giao diện logic:
+In a lab you do not need a full SCIM implementation. You can build a simple adapter with a logical interface:
 
 ~~~text
 TargetAdapter:
@@ -190,27 +190,27 @@ TargetAdapter:
   revokeCredential(subjectId, credentialId) -> Result
 ~~~
 
-Adapter là **giả mã**, không thay thế đặc tả SCIM. Khi nghiên cứu SCIM thật, hãy tìm hiểu resource **User**, **Group**, thuộc tính **active**, phương pháp POST/PATCH, cách ứng dụng xử lý membership và nhất là cách **đọc lại trạng thái thực tế**.
+The adapter is **pseudocode**, not a substitute for the SCIM specification. When studying real SCIM, inspect **User** and **Group** resources, the **active** attribute, POST/PATCH methods, how apps handle memberships, and especially how to **read back actual state**.
 
-### 5.4. Lab 3 — Thử authorization tại API
+### 5.4. Lab 3 — Test Authorization at the API
 
-Tạo một API mẫu **GET/PUT ticket**. Với một user đã đăng nhập, backend phải kiểm tra:
+Build a sample **GET/PUT ticket** API. For a logged-in user, the backend must verify:
 
-1. Chủ thể có trạng thái hợp lệ?
-2. Chủ thể có quyền hành động (ví dụ ticket:update)?
-3. Ticket có thuộc **tenant/team** của chủ thể?
-4. Trạng thái ticket có cho phép cập nhật?
-5. Sau Mover hoặc Leaver, quyền cũ có bị chặn dù phiên cũ vẫn mở?
+1. Does the subject have a valid status?
+2. Does the subject hold the action permission (e.g., `ticket:update`)?
+3. Does the ticket belong to the subject's **tenant/team**?
+4. Does the ticket state allow updates?
+5. After Mover or Leaver, is old access blocked even if an old session stays open?
 
-Hãy thử đổi object ID trong đường dẫn để kiểm chứng **object-level authorization**; thử gọi chức năng admin bằng vai trò thấp để kiểm chứng **function-level authorization**. Các kiểm tra phải nằm ở thành phần backend tin cậy, không chỉ ẩn nút trên giao diện.
+Try changing the object ID in the path to verify **object-level authorization**; try calling admin endpoints with a low-privilege role to verify **function-level authorization**. Checks must live in trusted backend components, not just hiding UI buttons.
 
-## 6. Chặng C — Kiểm thử quyền tồn dư và lỗi phân tán
+## 6. Stage C — Testing Residual Access and Distributed Failures
 
-Đây là bước chuyển quan trọng từ “hệ thống chạy khi mọi thứ bình thường” sang “hệ thống vẫn giữ **quyền đúng** khi có lỗi”. IAM lifecycle thường trải qua nhiều hệ thống không có giao dịch chung. Một cập nhật tại IdP có thể thành công, một SaaS thất bại và một job cũ có thể chạy lại sau khi người dùng đã nghỉ.
+This is the critical shift from "the system works when everything is normal" to "the system still preserves **accurate access** during failures". IAM lifecycles span multiple systems without a shared transaction. An IdP update may succeed, a SaaS call may fail, and a stale job may retry after the user has left.
 
-### 6.1. Lab 4 — Đồng bộ trạng thái mong muốn
+### 6.1. Lab 4 — Desired State Synchronization
 
-Xây bộ tính chênh lệch:
+Build a diff engine:
 
 ~~~text
 desired = policy(identity, role, attributes, approvals, currentTime)
@@ -220,195 +220,195 @@ toGrant  = desired - actual.effectivePermissions
 toRevoke = actual.effectivePermissions - desired
 ~~~
 
-Nhưng phải bổ sung hai điều kiện:
+Add two essential conditions:
 
-1. **Nguồn cấp quyền:** cùng một entitlement có thể đến từ group A, group B và direct ACL. Khi revoke cần tìm đủ grant path để quyền hiệu lực biến mất.
-2. **Điểm thực thi quyền:** quyền trên token, session hoặc cache có thể tồn tại đến khi hết hạn hoặc được thu hồi theo khả năng hệ đích. Cập nhật group xong chưa chứng minh một API token cũ không còn dùng được.
+1. **Grant paths:** the same entitlement can come from group A, group B, and a direct ACL. On revocation, trace all grant paths until effective permission disappears.
+2. **Enforcement points:** permissions in tokens, sessions, or caches may persist until expiration or explicit revocation per target capability. Updating a group alone does not prove an old API token stops working.
 
-Với mock CRM, hãy cố ý tạo một grant trực tiếp cho **customers:export** và một membership **Data-Exporters** cũng cấp quyền đó. Gỡ membership trước, kiểm tra export vẫn được cho phép; sau đó gỡ direct grant, đọc lại và kiểm thử quyền đã bị từ chối.
+In the mock CRM, intentionally create a direct grant for **customers:export** and a **Data-Exporters** membership that also grants it. Remove the membership first and verify export is still permitted; then remove the direct grant, read back, and test that access is denied.
 
-**Bằng chứng:** snapshot trước và sau, danh sách nguồn cấp, thao tác revoke, kết quả kiểm tra quyền hiệu lực.
+**Evidence:** before and after snapshots, grant source list, revocation action, effective-access test results.
 
-### 6.2. Lab 5 — Chống xử lý trùng và cấp lại quyền sai
+### 6.2. Lab 5 — Preventing Duplicate Processing and Erroneous Re-Grants
 
-Tạo chuỗi sự kiện:
+Create this event sequence:
 
 ~~~text
 09:00  MOVER subject=EMP-LAB-042, sourceVersion=12
-09:01  Grant Finance đang xử lý, một target timeout
+09:01  Finance grant in progress, one target times out
 09:02  LEAVER subject=EMP-LAB-042, sourceVersion=13
-09:03  LEAVER vô hiệu danh tính và thu hồi quyền
-09:04  Job MOVER phiên bản 12 được retry
+09:03  LEAVER disables identity and revokes access
+09:04  MOVER job version 12 is retried
 ~~~
 
-**Kết quả sai:** workflow xử lý job retry như thể chủ thể còn hoạt động, làm role Finance sống lại.
+**Wrong outcome:** the workflow handles the retried job as if the subject were still active, reviving the Finance role.
 
-**Kết quả đúng:** job Mover cũ bị bỏ qua hoặc tính lại quyền theo **trạng thái nguồn mới nhất**, không cấp lại quyền cho chủ thể đã chấm dứt. Quy trình phải lưu **eventId, subjectId, sourceVersion, effectiveAt** và kiểm tra trạng thái trước khi thực thi grant.
+**Right outcome:** the stale Mover job is skipped or recalculated against the **latest source state**, never re-granting access to a terminated subject. Workflows must store **`eventId`, `subjectId`, `sourceVersion`, `effectiveAt`** and verify state before executing grants.
 
-Các năng lực cần thực hành:
+Capabilities to practice:
 
-- **Idempotency:** nhận cùng event nhiều lần nhưng không tạo account/role trùng.
-- **Ordering:** khi sự kiện đến sai thứ tự, không cho phiên bản cũ ghi đè phiên bản mới.
-- **Retry:** thử lại lỗi tạm thời có giới hạn và backoff; lỗi dữ liệu hoặc chính sách phải chuyển owner xử lý.
-- **Reconciliation:** quét định kỳ để phát hiện khác biệt do lỗi connector hoặc thay đổi thủ công.
-- **Safe offboarding:** khi revoke khẩn cấp, chặn các đường đang kiểm soát được và theo dõi phần còn lại đến khi có bằng chứng.
+- **Idempotency:** receiving the same event multiple times creates no duplicate accounts/roles.
+- **Ordering:** when events arrive out of order, older versions never overwrite newer versions.
+- **Retry:** bounded retries with backoff for transient errors; data or policy errors route to owners.
+- **Reconciliation:** periodic scans detect drift caused by broken connectors or manual changes.
+- **Safe offboarding:** on urgent revocation, block controllable paths and track the remainder until evidenced.
 
-### 6.3. Lab 6 — Mô phỏng ứng dụng ngừng hoạt động
+### 6.3. Lab 6 — Simulating an Offline Application
 
-Khi Leaver có hiệu lực, mock CRM trả lỗi trong khi IdP và Finance hoạt động:
+When Leaver takes effect, mock CRM returns errors while IdP and Finance succeed:
 
-| Thành phần | Kết quả | Trạng thái cần ghi |
+| Component | Outcome | Status to Record |
 | --- | --- | --- |
-| IdP | Disable thành công, đọc lại inactive | VERIFIED |
-| Finance | Gỡ role, đọc lại không còn quyền | VERIFIED |
-| CRM | Timeout, chưa xác minh quyền còn hay mất | PENDING hoặc FAILED |
-| Session/token CRM | Không có bằng chứng đã bị chặn | UNKNOWN |
-| Workflow tổng | Một số bước hoàn tất, phần khác chưa | PARTIAL |
+| IdP | Disabled successfully, readback inactive | VERIFIED |
+| Finance | Role removed, readback shows no access | VERIFIED |
+| CRM | Timeout, unverified whether access remains | PENDING or FAILED |
+| CRM session/token | No evidence of being blocked | UNKNOWN |
+| Overall workflow | Some steps finished, others incomplete | PARTIAL |
 
-Workflow cần tạo **ngoại lệ có owner, mức rủi ro, mốc xử lý và biện pháp chặn tạm thời khả dụng**. Khi CRM phục hồi, thực hiện revoke và readback; chỉ khi điều kiện hoàn tất được đáp ứng mới đóng Leaver. Không đánh dấu thành công chỉ vì IdP đã chặn đăng nhập SSO mới.
+The workflow must open an **exception with an owner, risk level, deadline, and available interim blocks**. When CRM recovers, complete revocation and readback; close Leaver only when completion criteria are met. Never mark success solely because the IdP blocked new SSO logins.
 
-### 6.4. Bản đồ những quyền dễ sót
+### 6.4. Map of Easily Missed Permissions
 
-| Nguồn quyền tồn dư | Câu hỏi tự kiểm tra |
+| Residual Access Source | Self-Check Question |
 | --- | --- |
-| Group lồng nhau hoặc nhiều group | Đã gỡ mọi đường dẫn tới entitlement không hợp lệ? |
-| Direct ACL/role trong ứng dụng | Chỉ gỡ nhóm IdP có đủ không? |
-| Local account | Ứng dụng còn cách đăng nhập không qua SSO? |
-| Access token/refresh token/PAT | Token còn thời hạn, có cách revoke và xác minh không? |
-| Session ứng dụng | Logout IdP có kết thúc session tại app không? |
-| Chia sẻ tài nguyên | Link, file, repo hoặc dashboard có quyền riêng? |
-| Nhà thầu quá hạn | Sponsor và ngày kết thúc có được đối soát? |
-| Service account vô chủ | Người tạo nghỉ việc, workload còn chủ sở hữu và lý do hợp lệ không? |
-| Event cấp quyền cũ | Một retry có thể cấp lại sau Leaver không? |
+| Nested groups or multiple groups | Have all paths leading to invalid entitlements been removed? |
+| Direct ACL/role in app | Is removing IdP groups alone enough? |
+| Local accounts | Does the app still offer non-SSO logins? |
+| Access/refresh tokens/PATs | Are tokens still valid, and is there a way to revoke and verify? |
+| App sessions | Does IdP logout terminate the app's session? |
+| Resource sharing | Do links, files, repos, or dashboards have separate permissions? |
+| Expired contractors | Are sponsors and end dates reconciled? |
+| Ownerless service accounts | Creator left—does the workload still have an owner and valid justification? |
+| Stale grant events | Could a retry re-grant access after Leaver? |
 
-Không nên coi **mọi account còn lưu trong hệ thống** là quyền tồn dư. Account có thể được giữ **inactive** để phục vụ lưu giữ dữ liệu, điều tra hoặc tính toàn vẹn lịch sử. Điều cần xác minh là **đường truy cập không còn hợp lệ có bị chặn thực tế hay chưa**.
+Do not treat **every account still stored in a system** as residual access. Accounts may be kept **inactive** for data retention, investigations, or historical integrity. What must be verified is whether **invalid access paths are actually blocked**.
 
-## 7. Chặng D — Vận hành, access review và kiểm toán
+## 7. Stage D — Operations, Access Reviews, and Auditing
 
-Khi JML và các luồng cấp/thu hồi đã chạy đúng trong bài lab, hãy học cách duy trì chúng theo thời gian. Một thiết kế IAM chỉ đáng tin nếu biết ai chịu trách nhiệm khi có sai lệch, cách phát hiện sai lệch và cách chứng minh đã khắc phục.
+Once JML and grant/revoke flows run cleanly in the lab, learn how to sustain them over time. An IAM design is only trustworthy if you know who owns discrepancies, how drift is detected, and how remediation is proved.
 
-### 7.1. Tạo một access review đơn giản
+### 7.1. Create a Simple Access Review
 
-Với mỗi account trên CRM và Finance, lập bảng:
+For every account in CRM and Finance, build a table:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| subjectId / targetAccountId | Account gắn với chủ thể nào? |
-| owner / sponsor | Ai xác nhận nhu cầu tồn tại? |
-| entitlement / grant source | Được cấp quyền gì, qua role, group hay ACL trực tiếp? |
-| approvedBy / policyVersion | Có căn cứ chính sách hoặc phê duyệt còn hiệu lực? |
-| lastReviewedAt / expiresAt | Bao giờ phải rà soát hoặc tự thu hồi? |
-| reviewerDecision | Giữ, thu hồi, giảm phạm vi hoặc yêu cầu bổ sung? |
-| remediationStatus | Quyết định có được thực thi ở hệ đích? |
-| verifiedAt | Lúc nào quyền thực tế đã được kiểm tra lại? |
+| `subjectId` / `targetAccountId` | Which subject is the account tied to? |
+| `owner` / `sponsor` | Who confirms ongoing need? |
+| `entitlement` / `grant source` | What access is granted, via role, group, or direct ACL? |
+| `approvedBy` / `policyVersion` | Is there an active policy basis or approval? |
+| `lastReviewedAt` / `expiresAt` | When must it be reviewed or auto-revoked? |
+| `reviewerDecision` | Keep, revoke, reduce scope, or request more info? |
+| `remediationStatus` | Was the decision executed at the target system? |
+| `verifiedAt` | When was actual access re-checked? |
 
-Mô phỏng ít nhất ba quyết định: giữ quyền hợp lệ, thu hồi quyền lỗi thời và giảm một quyền quá rộng. Với quyết định thu hồi, **kết quả của reviewer chỉ là đầu vào**; workflow còn phải gỡ quyền, đọc lại và lưu bằng chứng.
+Simulate at least three decisions: keep valid access, revoke stale access, and narrow an overly broad permission. For revoke decisions, **the reviewer's decision is only an input**; the workflow must still remove the permission, read back, and store evidence.
 
-### 7.2. Thiết kế runbook xử lý ngoại lệ
+### 7.2. Design an Exception-Handling Runbook
 
-Một runbook cần rõ ràng để người mới nhận trực vận hành không phải đoán. Dùng khung:
+A runbook must be clear enough that a new on-call operator does not have to guess. Use this structure:
 
-1. **Trigger:** sự kiện gì xảy ra, cảnh báo hoặc chỉ số nào phát hiện?
-2. **Scope:** subjectId, hệ đích, quyền đang bị ảnh hưởng và mức rủi ro.
-3. **Containment:** việc nào có thể chặn hoặc giảm rủi ro ngay theo thẩm quyền?
-4. **Owner:** ai nhận xử lý, ai phê duyệt ngoại lệ và ai cần được thông báo?
-5. **Remediation:** cách cập nhật quyền qua connector/API hoặc thao tác thủ công.
-6. **Verification:** đọc lại trạng thái gì, dùng kiểm thử nào để chứng minh kết quả?
-7. **Evidence:** event, thao tác, quyết định và thời điểm được ghi ở đâu?
-8. **Closure:** điều kiện đóng sự kiện, cách xử lý nếu chưa đủ bằng chứng.
+1. **Trigger:** what event occurred, and which alert or metric detected it?
+2. **Scope:** `subjectId`, target system, affected permissions, and risk level.
+3. **Containment:** what can block or reduce risk immediately under authorized authority?
+4. **Owner:** who handles remediation, who approves exceptions, and who must be notified?
+5. **Remediation:** how to update permissions via connector/API or manual steps.
+6. **Verification:** what state to read back, and which tests prove the result?
+7. **Evidence:** where events, actions, decisions, and timestamps are stored?
+8. **Closure:** closure criteria, and handling if sufficient evidence is unavailable.
 
-**Ví dụ:** Đến thời điểm Leaver, hệ thống cảnh báo “CRM deprovision timeout”. Runbook yêu cầu xác minh IdP đã inactive, kiểm tra có thể chặn tại gateway/VPN hoặc revoke token liên quan hay không, giao việc cho app owner, tiếp tục retry an toàn, đọc lại account CRM khi dịch vụ phục hồi và cập nhật thời gian kết thúc thực tế.
+**Example:** At Leaver time, an alert fires for "CRM deprovision timeout". The runbook requires confirming IdP is inactive, checking whether gateway/VPN blocks or related token revocations are possible, assigning the app owner, continuing safe retries, reading back the CRM account upon recovery, and updating the actual completion time.
 
-### 7.3. Tạo chỉ số từ bằng chứng
+### 7.3. Build Metrics From Evidence
 
-| Chỉ số | Cách đo trong lab | Điều cần tránh |
+| Metric | How to Measure in Lab | What to Avoid |
 | --- | --- | --- |
-| **Joiner readiness** | Tỷ lệ người mới có đúng account/quyền tại thời điểm được phép bắt đầu | Chỉ đếm account đã tạo, bỏ quyền bị thiếu |
-| **Mover stale entitlement** | Tỷ lệ Mover còn quyền cũ sau hạn xử lý | Chỉ kiểm tra nhóm IdP, bỏ ACL trực tiếp |
-| **Leaver revoke latency** | Từ thời điểm cần khóa đến khi các hệ đích trong phạm vi xác minh mất quyền | Lấy thời gian disable IdP làm thời gian hoàn tất tất cả |
-| **Provisioning failure rate** | Tỷ lệ target lỗi hoặc chưa đọc lại thành công | Che kết quả thất bại bằng trạng thái workflow tổng |
-| **Orphan account count** | Account không đối chiếu được với identity/workload hoặc owner hợp lệ | Xem inactive account được giữ đúng chính sách là lỗi |
-| **Temporary access overdue** | Quyền có expiry nhưng vẫn hiệu lực sau hạn | Chỉ kiểm tra ngày hết hạn trên phiếu duyệt |
-| **Access review remediation** | Quyền reviewer quyết định thu hồi đã được gỡ và đọc lại | Coi thao tác “Reject” trong UI là revoke thành công |
-| **Reconciliation coverage** | Tỷ lệ hệ thống có thể lấy actual user/role/ACL để đối soát | Tuyên bố bao phủ khi chỉ có dữ liệu từ IdP |
+| **Joiner readiness** | Percentage of new hires with right accounts/access at allowed start time | Counting only created accounts while ignoring missing permissions |
+| **Mover stale entitlement** | Percentage of Movers retaining old access past processing SLA | Checking only IdP groups and ignoring direct ACLs |
+| **Leaver revoke latency** | From required lock time until in-scope targets verify loss of access | Using IdP disable time as completion time for everything |
+| **Provisioning failure rate** | Percentage of targets failing or lacking readback confirmation | Masking target failures behind overall workflow status |
+| **Orphan account count** | Accounts not reconcilable to a valid identity/workload or owner | Treating policy-compliant inactive accounts as errors |
+| **Temporary access overdue** | Time-bound grants still active past expiry | Checking only expiration dates on approval tickets |
+| **Access review remediation** | Reviewer-rejected permissions actually removed and read back | Treating UI "Reject" clicks as successful revocation |
+| **Reconciliation coverage** | Percentage of systems able to pull actual users/roles/ACLs for reconciliation | Claiming coverage with IdP-only data |
 
-Định nghĩa rõ **mẫu số, thời gian, hệ thống trong phạm vi và tiêu chí VERIFIED**. Không có một SLA phút/giờ dùng chung cho mọi tổ chức; mốc mục tiêu cần dựa trên phân loại rủi ro và khả năng vận hành.
+Clearly define **denominator, timing, in-scope systems, and VERIFIED criteria**. No single minute/hour SLA fits all organizations; targets must reflect risk classification and operational capacity.
 
-### 7.4. Kiểm toán có thể truy vết
+### 7.4. Traceable Auditing
 
-Một bằng chứng tốt trả lời được: **sự kiện từ đâu, ai xác minh, chính sách phiên bản nào, ai duyệt, lệnh đã gửi tới hệ nào, trạng thái thực tế nào được xác nhận, lúc nào và ngoại lệ đang thuộc trách nhiệm của ai**.
+Good evidence answers: **where the event originated, who verified it, which policy version applied, who approved, which commands went to which systems, what actual state was confirmed, when, and who owns open exceptions**.
 
-Không ghi mật khẩu, private key, raw API token, session cookie hoặc dữ liệu cá nhân không cần thiết vào log. Bảo vệ truy cập log và áp dụng thời hạn lưu giữ theo chính sách. Dữ liệu giả trong lab nên tránh định danh người thật.
+Do not log passwords, private keys, raw API tokens, session cookies, or unnecessary personal data. Protect log access and apply policy-defined retention periods. Synthetic lab data should avoid real personal identifiers.
 
-## 8. Nhánh học nâng cao: danh tính dịch vụ và quyền đặc biệt
+## 8. Advanced Track: Service Identities and Privileged Access
 
-Một chương trình IAM lifecycle không thể chỉ quản lý người có hồ sơ HR. Nhiều hệ thống còn có **service principal, workload identity, bot, tài khoản CI/CD và break-glass account**.
+An IAM lifecycle program cannot manage only people with HR records. Many environments also contain **service principals, workload identities, bots, CI/CD accounts, and break-glass accounts**.
 
-### 8.1. Lab service identity
+### 8.1. Service Identity Lab
 
-Giả định pipeline CI cần deploy dịch vụ A trong môi trường thử nghiệm:
+Assume a CI pipeline needs to deploy service A in a test environment:
 
-1. Tạo danh tính workload có **owner** và mục đích cụ thể.
-2. Định nghĩa quyền **deploy:A** thay vì role quản trị toàn môi trường.
-3. Nếu có khả năng, dùng danh tính liên kết hoặc credential ngắn hạn thay secret tĩnh.
-4. Ghi tài nguyên và hành động pipeline được phép; tạo kiểm thử rằng pipeline **không** deploy được dịch vụ B.
-5. Khi pipeline chuyển sang B, cấp scope B được phê duyệt và thu hồi scope A.
-6. Khi pipeline ngừng hoạt động, thu hồi credential, trust và role; đối soát không còn quyền thực tế.
+1. Create a workload identity with an explicit **owner** and purpose.
+2. Define permission **`deploy:A`** instead of an environment-wide admin role.
+3. If feasible, use federated identities or short-lived credentials instead of static secrets.
+4. Document permitted resources and actions; write a test confirming the pipeline **cannot** deploy service B.
+5. When the pipeline moves to B, grant approved scope B and revoke scope A.
+6. When the pipeline retires, revoke credentials, trusts, and roles; reconcile that no actual permissions remain.
 
-**Bài tập bổ sung:** Người tạo pipeline rời công ty. Không nên xóa ngay service identity đang vận hành chỉ vì account cá nhân của người đó bị vô hiệu. Thay vào đó cần **chuyển owner, rà soát token cá nhân nếu có, thay credential rủi ro và kiểm chứng** theo chính sách và mức độ khẩn cấp.
+**Follow-up exercise:** The pipeline creator leaves the company. Do not immediately delete an active production service identity just because that person's personal account is disabled. Instead, **transfer ownership, review any personal tokens, rotate at-risk credentials, and verify** per policy and urgency.
 
-### 8.2. Quyền nâng cao theo thời gian
+### 8.2. Time-Bound Elevated Privileges
 
-Học mô hình **Privileged Access Management (PAM)** và **Just-in-Time (JIT)** bằng một trường hợp: admin cần quyền sửa cấu hình production trong một khoảng thời gian được phê duyệt.
+Study **Privileged Access Management (PAM)** and **Just-in-Time (JIT)** models with one case: an admin needs permission to modify production configuration for an approved window.
 
 ~~~mermaid
 flowchart LR
-    REQ["Yêu cầu admin<br/>Lý do + phạm vi + thời hạn"] --> AUTH["Xác thực mạnh<br/>Kiểm tra SoD"]
-    AUTH --> APPROVE["Phê duyệt có dấu vết"]
-    APPROVE --> ENABLE["Kích hoạt quyền JIT"]
-    ENABLE --> WORK["Thao tác có log"]
-    WORK --> EXPIRE["Hết hạn / thu hồi sớm"]
-    EXPIRE --> CHECK["Kiểm tra role, phiên, token"]
+    REQ["Admin request<br/>Reason + scope + duration"] --> AUTH["Strong auth<br/>SoD check"]
+    AUTH --> APPROVE["Audited approval"]
+    APPROVE --> ENABLE["Activate JIT access"]
+    ENABLE --> WORK["Logged operations"]
+    WORK --> EXPIRE["Expire / revoke early"]
+    EXPIRE --> CHECK["Verify roles, sessions, tokens"]
 ~~~
 
-**Câu hỏi bắt buộc:** sau khi quyền JIT hết hạn, role có biến mất không? Session đang mở có còn khả năng thực thi thao tác nâng cao không? Hệ thống có kiểm tra lại quyền ở lúc hành động không?
+**Mandatory questions:** once JIT access expires, does the role disappear? Can open sessions still perform elevated actions? Does the system re-check permissions at action time?
 
-### 8.3. Break-glass có kiểm soát
+### 8.3. Controlled Break-Glass
 
-Tài khoản khẩn cấp có thể cần tồn tại ngoài SSO để khôi phục khi IdP sự cố, nhưng phải có owner, cách bảo quản credential, log, cảnh báo, quy trình sử dụng, hậu kiểm và xoay credential phù hợp. Hãy viết runbook cho một ca khẩn cấp và nêu cách chứng minh không biến tài khoản này thành lối bỏ qua chính sách hàng ngày.
+Emergency accounts may need to exist outside SSO to recover during IdP outages, yet they must have an owner, credential custody controls, logs, alerts, usage procedures, post-use audits, and proper credential rotation. Write a runbook for an emergency incident and explain how you prove the account never becomes a daily policy bypass.
 
-## 9. Dự án tổng hợp: xây hệ thống IAM lifecycle thu nhỏ
+## 9. Capstone Project: Build a Mini IAM Lifecycle System
 
-Đây là bài thực hành chính để kết nối các chặng. Mục đích không phải tạo một IdP thương mại đầy đủ mà là **chứng minh luồng quản lý danh tính và quyền hoạt động đáng tin trong môi trường mô phỏng**.
+This is the main hands-on project tying all stages together. The aim is not to build a full commercial IdP, but to **demonstrate that identity and access lifecycle flows work reliably in a simulated environment**.
 
-### 9.1. Bối cảnh và yêu cầu
+### 9.1. Context and Requirements
 
-Giả định doanh nghiệp thử nghiệm **DemoCo** có ba bộ phận Support, Finance, Engineering; hai ứng dụng **CRM** và **Billing**; một IdP; và một pipeline triển khai. Nhân viên có thể đổi vai trò hoặc nghỉ việc. Nhà thầu có sponsor và ngày hết hạn. Một số hệ đích có SCIM/API, một số cần xử lý thủ công.
+Suppose a fictional test company **DemoCo** has three departments—Support, Finance, Engineering; two apps—**CRM** and **Billing**; one IdP; and one deployment pipeline. Employees can change roles or leave. Contractors have sponsors and end dates. Some targets support SCIM/API, while others require manual tasks.
 
-Các thành phần tối thiểu:
+Minimum components:
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| **Identity Source** | Lưu nhân viên/nhà thầu, status, manager/sponsor, thời điểm hiệu lực |
-| **Event Ingestor** | Nhận Joiner/Mover/Leaver, chống trùng, theo dõi version |
-| **Policy Engine** | Tính desired account state và entitlements theo role/attribute |
-| **Approval Workflow** | Phê duyệt quyền đặc biệt, SoD, expiry |
-| **IdP Adapter** | Tạo/cập nhật/disable user, quản lý nhóm và trạng thái phiên mô phỏng |
-| **CRM/Billing Adapters** | Provision/disable, cấp/thu hồi role, trả về quyền thực tế |
-| **Reconciler** | So desired với actual theo cả hai chiều, tạo nhiệm vụ khắc phục |
-| **Audit Store** | Lưu eventId, policyVersion, request, kết quả và xác minh |
-| **Operations View** | Danh sách event chưa hoàn tất, lỗi, ngoại lệ quá hạn, KPI |
+| **Identity Source** | Store employees/contractors, status, manager/sponsor, effective timestamps |
+| **Event Ingestor** | Receive Joiner/Mover/Leaver, deduplicate, track versions |
+| **Policy Engine** | Compute desired account state and entitlements from roles/attributes |
+| **Approval Workflow** | Approve special access, SoD, expiry |
+| **IdP Adapter** | Create/update/disable users, manage groups, and simulate session states |
+| **CRM/Billing Adapters** | Provision/disable, grant/revoke roles, return actual permissions |
+| **Reconciler** | Compare desired vs. actual bidirectionally, generate remediation tasks |
+| **Audit Store** | Store `eventId`, `policyVersion`, requests, outcomes, and verifications |
+| **Operations View** | List incomplete events, errors, overdue exceptions, KPIs |
 
-Không cần chọn một ngôn ngữ cụ thể. Có thể triển khai bằng Java, Kotlin, Python, JavaScript hoặc công cụ thích hợp với môi trường học, miễn là người khác có thể **chạy lại dữ liệu thử và kiểm chứng đầu ra**.
+No specific programming language is required. Implement in Java, Kotlin, Python, JavaScript, or whatever fits your study environment, as long as someone else can **re-run the test data and verify the outputs**.
 
-### 9.2. Sơ đồ dự án
+### 9.2. Project Diagram
 
 ~~~mermaid
 flowchart TB
-    HR["HRIS / Sponsor giả lập"] --> EVENTS["Event Ingestor<br/>Idempotency + Version"]
+    HR["Mock HRIS / Sponsor"] --> EVENTS["Event Ingestor<br/>Idempotency + Version"]
     EVENTS --> POLICY["Policy + Approval<br/>Desired State"]
     POLICY --> ORCH["IAM Orchestrator"]
-    ORCH --> IDP["IdP giả lập<br/>Users + Groups"]
+    ORCH --> IDP["Mock IdP<br/>Users + Groups"]
     ORCH --> CRM["CRM<br/>Account + Role + ACL"]
     ORCH --> BILL["Billing<br/>Account + Role"]
     ORCH --> MACHINE["Workload IAM<br/>Identity + Scope"]
@@ -424,21 +424,21 @@ flowchart TB
     READ --> AUDIT
 ~~~
 
-### 9.3. Dữ liệu thử nên có
+### 9.3. Recommended Test Data
 
-Tạo tối thiểu năm chủ thể giả:
+Create at least five mock subjects:
 
-| Chủ thể | Kiểu | Tình huống |
+| Subject | Type | Scenario |
 | --- | --- | --- |
-| **EMP-LAB-001** | Nhân viên | Joiner Support, rồi Mover sang Finance, sau đó Leaver |
-| **EMP-LAB-002** | Nhân viên | Được phê duyệt quyền export có hạn |
-| **EXT-LAB-003** | Nhà thầu | Sponsor, ngày kết thúc và gia hạn hợp lệ |
-| **EMP-LAB-004** | Nhân viên | Role Finance tạo xung đột SoD khi yêu cầu approve |
-| **WORKLOAD-LAB-005** | Service identity | Deploy dịch vụ A, chuyển sang B, rồi decommission |
+| **EMP-LAB-001** | Employee | Joiner Support, then Mover to Finance, then Leaver |
+| **EMP-LAB-002** | Employee | Approved time-bound export permission |
+| **EXT-LAB-003** | Contractor | Sponsor, end date, and valid renewal |
+| **EMP-LAB-004** | Employee | Finance role causing SoD conflict on approve request |
+| **WORKLOAD-LAB-005** | Service identity | Deploy service A, switch to B, then decommission |
 
-Thêm trường hợp tạo **account app không có subjectId hợp lệ** và một **direct grant** được cấp ngoài workflow. Hai dữ liệu lệch này giúp kiểm thử đối soát ngược và phát hiện orphan/residual access.
+Also create an **app account without a valid `subjectId`** and a **direct grant** issued outside the workflow. These two out-of-band records test reverse reconciliation and orphan/residual access detection.
 
-### 9.4. Hợp đồng tối thiểu cho một lifecycle event
+### 9.4. Minimal Contract for a Lifecycle Event
 
 ~~~json
 {
@@ -456,9 +456,9 @@ Thêm trường hợp tạo **account app không có subjectId hợp lệ** và 
 }
 ~~~
 
-Tiếp theo tạo **MOVER v2** đổi sang Finance và **LEAVER v3** có ngày hiệu lực rõ ràng. Dữ liệu trên không thuộc chuẩn giao thức cụ thể; workflow cần ánh xạ sang API của hệ đích.
+Next, create **MOVER v2** switching to Finance and **LEAVER v3** with a clear effective timestamp. The payload above does not follow a specific protocol standard; the workflow must map it to each target system's API.
 
-### 9.5. Pseudocode điều phối
+### 9.5. Orchestration Pseudocode
 
 ~~~text
 handle(event):
@@ -489,58 +489,58 @@ handle(event):
   return PARTIAL
 ~~~
 
-Đây là **giả mã thiết kế**, không bao gồm đầy đủ xử lý đồng thời, race condition giữa bước kiểm tra và ghi, giao dịch hay khôi phục sau crash. Khi triển khai thực, cần đảm bảo **không thể cấp lại quyền sai từ một job cũ** ngay cả khi nhiều worker đang chạy: có thể cần điều phối tuần tự theo subjectId, kiểm tra phiên bản lúc ghi, điều kiện cập nhật và readback.
+This is **design pseudocode**; it does not cover full concurrency handling, check-then-act race conditions, transactions, or crash recovery. In real implementations, guarantee that **an old job can never re-grant erroneous permissions** even with multiple workers running: you may need sequential per-`subjectId` orchestration, version checks on write, conditional updates, and readback.
 
-### 9.6. Tiêu chí nghiệm thu dự án
+### 9.6. Project Acceptance Criteria
 
-Một dự án hoàn thành tốt cần minh chứng:
+A well-completed project should demonstrate:
 
-1. **Joiner:** tạo đúng account và quyền tối thiểu, không mở quyền nhạy cảm khi chưa duyệt.
-2. **Mover:** xóa quyền không còn hợp lệ kể cả direct grant, cấp quyền mới và xử lý SoD.
-3. **Leaver:** disable đăng nhập, revoke quyền và credential thuộc phạm vi, giữ trạng thái PARTIAL khi app chưa xác minh.
-4. **Expiry:** quyền tạm thời bị thu hồi theo thời hạn thực tế.
-5. **Idempotency:** gửi lại cùng event không tạo thêm account hoặc quyền.
-6. **Ordering:** Mover cũ không cấp lại quyền sau Leaver có phiên bản mới hơn.
-7. **Reconciliation:** phát hiện account mồ côi và quyền được cấp ngoài workflow.
-8. **Service identity:** workload có owner và role tối thiểu; khi ngừng hoạt động có đường revoke.
-9. **Auditability:** truy được nguồn, phê duyệt, policy version, thao tác, readback và ngoại lệ.
-10. **Documentation:** người khác có thể chạy dữ liệu mẫu, hiểu giới hạn và kiểm chứng kết quả.
+1. **Joiner:** creates accurate accounts and minimal access, withholding sensitive access until approved.
+2. **Mover:** removes invalid permissions including direct grants, grants new permissions, and handles SoD.
+3. **Leaver:** disables logins, revokes in-scope permissions and credentials, and holds `PARTIAL` status if an app is unverified.
+4. **Expiry:** temporary access is revoked at actual expiration time.
+5. **Idempotency:** replaying the same event creates no extra accounts or permissions.
+6. **Ordering:** stale Mover does not re-grant permissions after a newer Leaver.
+7. **Reconciliation:** detects orphan accounts and out-of-workflow grants.
+8. **Service identity:** workload has an owner, minimal scope, and a decommissioning revocation path.
+9. **Auditability:** traces source, approval, policy version, actions, readback, and exceptions.
+10. **Documentation:** others can run the sample data, understand limitations, and verify outputs.
 
-## 10. Ma trận kiểm thử dành cho dự án tổng hợp
+## 10. Test Matrix for the Capstone Project
 
-Thiết kế test theo cả **đường hợp lệ** và **đường bị từ chối**. Không kiểm thử trên hệ thống hoặc tài khoản không được phép.
+Design tests covering both **valid paths** and **denied paths**. Do not test on unauthorized systems or accounts.
 
-| ID | Dữ liệu đầu vào/tình huống | Điều kiện PASS |
+| ID | Input / Scenario | PASS Condition |
 | --- | --- | --- |
-| **J01** | Joiner Support với đủ thông tin | IdP và CRM có đúng account/role; quyền ngoài scope bị từ chối |
-| **J02** | Joiner gửi lại cùng eventId | Không tạo duplicate account hoặc thêm grant |
-| **J03** | Joiner chưa tới effectiveAt | Không mở quyền sớm ngoài chính sách pre-hire |
-| **J04** | Joiner bị hủy trước khi bắt đầu | Account chuẩn bị không trở thành đường truy cập mồ côi |
-| **J05** | Joiner yêu cầu export không có phê duyệt | Chức năng export bị từ chối |
-| **M01** | Mover Support → Finance | Gỡ quyền Support và cấp quyền Finance đúng mục tiêu |
-| **M02** | Direct ACL còn sau khi gỡ role | Phát hiện sai lệch và tiếp tục revoke |
-| **M03** | Mover phát sinh SoD | Chặn grant nguy hiểm hoặc áp dụng ngoại lệ có kiểm soát đúng chính sách |
-| **M04** | Mover được gửi trùng | Không có quyền nhân đôi hoặc grant ngoài mục tiêu |
-| **M05** | Mover từ v2 đến sau Leaver v3 | Không kích hoạt lại account hoặc quyền cũ |
-| **L01** | Leaver đúng effectiveAt | Các target bắt buộc xác minh mất quyền |
-| **L02** | Leaver trong lúc CRM offline | Workflow ở PARTIAL, có owner và biện pháp xử lý |
-| **L03** | Disable IdP nhưng SaaS còn local session | Phát hiện và xử lý theo khả năng app, không kết luận sai |
-| **L04** | Token cá nhân còn tồn tại | Có bước revoke/rotate và readback phù hợp |
-| **L05** | Leaver có dashboard cần bàn giao | Owner mới được xác nhận, không cần giữ account active |
-| **P01** | Quyền export có expiresAt | Hết hạn thì entitlement không còn hiệu lực |
-| **P02** | User tenant A đọc ticket tenant B | Backend từ chối |
-| **P03** | Viewer gọi chức năng admin | API từ chối, không thay đổi dữ liệu |
-| **P04** | ABAC thiếu thuộc tính quan trọng | Hành động được bảo vệ không bị tự động cho phép |
-| **R01** | App có account không map được tới nguồn | Reconciler báo orphan có owner xử lý |
-| **R02** | Admin tạo manual grant ngoài chính sách | Reconciler tìm được drift |
-| **R03** | Access review từ chối một quyền | Quyền được revoke thật và lưu verifiedAt |
-| **W01** | Workload A gọi tài nguyên B | Không được quyền ngoài scope |
-| **W02** | Workload đã decommission | Key/role/trust thuộc phạm vi được thu hồi và xác minh |
-| **A01** | Bản ghi kiểm toán của một event | Có thể truy ngược từ kết quả đến nguồn, policy và approver |
+| **J01** | Support Joiner with complete details | IdP and CRM hold right accounts/roles; out-of-scope access denied |
+| **J02** | Joiner replayed with same `eventId` | No duplicate accounts or extra grants created |
+| **J03** | Joiner before `effectiveAt` | No early access opened outside pre-hire policy |
+| **J04** | Joiner cancelled before start date | Prepared accounts do not become orphan access paths |
+| **J05** | Joiner requests export without approval | Export function denied |
+| **M01** | Mover Support → Finance | Support access removed and Finance access matches target |
+| **M02** | Direct ACL remains after role removal | Drift detected and revocation continues |
+| **M03** | Mover triggers SoD | Dangerous grant blocked or controlled exception applied per policy |
+| **M04** | Duplicate Mover sent | No doubled permissions or out-of-target grants |
+| **M05** | Mover from v2 arrives after Leaver v3 | Account or old permissions not reactivated |
+| **L01** | Leaver at `effectiveAt` | Required targets verify loss of access |
+| **L02** | Leaver while CRM is offline | Workflow stays `PARTIAL`, with owner and remediation path |
+| **L03** | IdP disabled yet SaaS keeps local session | Detected and handled per app capability; no false conclusion |
+| **L04** | Personal token still exists | Revoke/rotate and appropriate readback performed |
+| **L05** | Leaver owns dashboards needing handover | New owner confirmed without keeping account active |
+| **P01** | Export right has `expiresAt` | Entitlement ceases to be effective after expiration |
+| **P02** | Tenant A user reads Tenant B ticket | Backend denies |
+| **P03** | Viewer calls admin function | API denies, data unchanged |
+| **P04** | ABAC misses critical attribute | Protected action not automatically permitted |
+| **R01** | App holds account unmapped to source | Reconciler flags orphan with owner handling |
+| **R02** | Admin makes out-of-policy manual grant | Reconciler detects drift |
+| **R03** | Access review rejects a permission | Permission actually revoked and `verifiedAt` stored |
+| **W01** | Workload A calls Resource B | Out-of-scope access denied |
+| **W02** | Decommissioned workload | In-scope keys/roles/trusts revoked and verified |
+| **A01** | Audit record of an event | Traceable from outcome back to source, policy, and approver |
 
-Sau mỗi ca, ghi **Expected, Actual, PASS/FAIL, Evidence, Owner và thời gian**. Nếu không thể kiểm chứng vì giới hạn của mock hoặc API, ghi **UNKNOWN** và mô tả thiếu gì; không tự đổi thành PASS.
+After each case, record **Expected, Actual, PASS/FAIL, Evidence, Owner, and timestamp**. If unable to verify due to mock or API limitations, mark **UNKNOWN** and describe what is missing; never alter it to PASS.
 
-### 10.1. Mẫu báo cáo một ca kiểm thử
+### 10.1. Sample Test Case Report
 
 ~~~yaml
 testCase: M05
@@ -557,195 +557,195 @@ evidenceRef: "lab://tests/M05"
 verifiedAt: "2026-12-03T09:12:00+07:00"
 ~~~
 
-Các giá trị là ví dụ giả định và **evidenceRef** không trỏ đến kho thật. Trong sản phẩm thực tế, nên tách log kiểm toán, dữ liệu cá nhân và credential để bảo vệ truy cập đúng chính sách.
+Values are hypothetical examples and `evidenceRef` does not point to a real store. In real products, separate audit logs, personal data, and credentials to protect access per policy.
 
-## 11. Chọn hướng đào sâu theo công việc
+## 11. Choosing a Specialization Track by Role
 
-Sau khi làm dự án tổng hợp, nên chọn nhánh theo nhu cầu thực tế. Một người có thể học nhiều nhánh nhưng không cần cùng lúc.
+After completing the capstone project, pick a track matching practical job needs. You can study multiple tracks, though not all at once.
 
-### 11.1. Nhánh phát triển phần mềm và backend
+### 11.1. Software and Backend Engineering Track
 
-Ưu tiên:
+Priorities:
 
-- **OIDC/OAuth 2.0:** flow, client, access token và ID token, audience/scope, session management.
-- **Object-level authorization:** quyền theo tài nguyên, tenant, team, owner, trạng thái nghiệp vụ.
-- **Policy-as-code:** lưu policy có phiên bản, test dương tính/âm tính, kiểm soát rollout/rollback.
-- **API security:** BOLA/IDOR, function-level authorization, lọc dữ liệu theo quyền, export và background jobs.
-- **Consistency:** cache, token TTL, sự kiện đến sai thứ tự, kiểm tra quyền sát lúc thực thi.
+- **OIDC/OAuth 2.0:** flows, clients, access tokens and ID tokens, audience/scope, session management.
+- **Object-level authorization:** permissions by resource, tenant, team, owner, and business state.
+- **Policy-as-code:** versioned policies, positive/negative tests, controlled rollout/rollback.
+- **API security:** BOLA/IDOR, function-level authorization, permission-aware data filtering, exports, and background jobs.
+- **Consistency:** caches, token TTLs, out-of-order events, checking permissions close to execution.
 
-**Sản phẩm gợi ý:** một API có policy tests chứng minh người dùng tenant A không thể đọc/sửa tài nguyên tenant B, kể cả khi thay ID trong request.
+**Suggested artifact:** an API with policy tests proving a Tenant A user cannot read/edit Tenant B resources, even when swapping IDs in requests.
 
-### 11.2. Nhánh IAM engineer / platform
+### 11.2. IAM / Platform Engineer Track
 
-Ưu tiên:
+Priorities:
 
-- **Provisioning/deprovisioning:** mapping account, SCIM, connector, reconciliation hai chiều.
-- **Federation:** cấu hình SAML/OIDC, key/certificate rotation, logout và phiên.
-- **Identity governance:** access request, SoD, review, expiry, approver và ownership.
-- **Reliability:** event bus, retry, idempotency, thao tác thủ công được kiểm soát, runbook.
-- **Automation:** service identity, workload federation, secrets lifecycle, least privilege cho connector.
+- **Provisioning/deprovisioning:** account mapping, SCIM, connectors, bidirectional reconciliation.
+- **Federation:** SAML/OIDC setup, key/certificate rotation, logout, and sessions.
+- **Identity governance:** access requests, SoD, reviews, expiry, approvers, and ownership.
+- **Reliability:** event buses, retries, idempotency, controlled manual tasks, runbooks.
+- **Automation:** service identities, workload federation, secrets lifecycle, least privilege for connectors.
 
-**Sản phẩm gợi ý:** hai ứng dụng dùng cách provision khác nhau nhưng có cùng tiêu chí xác minh JML, xử lý được connector lỗi và ghi cảnh báo rõ ràng.
+**Suggested artifact:** two apps using different provisioning methods yet sharing consistent JML verification criteria, handling connector errors, and raising clear alerts.
 
-### 11.3. Nhánh security engineer và ứng cứu
+### 11.3. Security Engineer and Incident Response Track
 
-Ưu tiên:
+Priorities:
 
-- **Threat modeling cho IAM:** account takeover, privilege escalation, residual access, credential leak.
-- **Zero Trust access:** đánh giá liên tục danh tính, thiết bị và ngữ cảnh khi truy cập phù hợp kiến trúc.
-- **Privileged access:** PAM, JIT, break-glass, log phiên và hậu kiểm.
-- **Detection:** bất thường khi login, thay MFA, cấp role bất thường, quyền tạm thời quá hạn.
-- **Incident response:** revoke token, xử lý phiên, lock account, điều tra và phục hồi an toàn.
+- **IAM threat modeling:** account takeover, privilege escalation, residual access, credential leaks.
+- **Zero Trust access:** continuous evaluation of identity, device, and context per architecture.
+- **Privileged access:** PAM, JIT, break-glass, session logging, and post-use audits.
+- **Detection:** anomalous logins, MFA changes, unusual role grants, overdue temporary access.
+- **Incident response:** token revocation, session handling, account locking, investigation, and safe recovery.
 
-**Sản phẩm gợi ý:** một tabletop exercise về nhân viên nghỉ khẩn cấp nhưng còn API key và session SaaS, kèm các bước containment, remediation và evidence.
+**Suggested artifact:** a tabletop exercise on an urgently terminated employee still holding an API key and SaaS session, with containment, remediation, and evidence steps.
 
-### 11.4. Nhánh governance, risk và audit
+### 11.4. Governance, Risk, and Audit Track
 
-Ưu tiên:
+Priorities:
 
-- **Access certification:** phân loại rủi ro entitlement, vai trò reviewer, remediation sau review.
-- **Chứng cứ:** từ HR event, phê duyệt đến readback hệ đích, phân tách nhiệm vụ và bảo vệ log.
-- **Chỉ số:** thời gian revoke thực tế, orphan account, stale entitlement, exception overdue.
-- **Dữ liệu cá nhân:** tối thiểu hóa thuộc tính, mục đích sử dụng và thời hạn lưu theo chính sách.
-- **Kiểm soát bên thứ ba:** sponsor, thời hạn hợp đồng, quyền truy cập đối tác và tài khoản local.
+- **Access certification:** entitlement risk tiering, reviewer roles, post-review remediation.
+- **Evidence:** from HR events and approvals to target readback, Segregation of Duties, and log protection.
+- **Metrics:** actual revocation time, orphan accounts, stale entitlements, overdue exceptions.
+- **Personal data:** attribute minimization, usage purpose, and policy-compliant retention periods.
+- **Third-party controls:** sponsors, contract durations, partner access, and local accounts.
 
-**Sản phẩm gợi ý:** bộ bằng chứng cho một kỳ access review, chứng minh mọi quyền bị từ chối đều được xử lý thật, có danh sách ngoại lệ chưa hoàn tất.
+**Suggested artifact:** an evidence package for an access review cycle proving every rejected permission was actually processed, with an open-exception list.
 
-### 11.5. Nhánh cloud và danh tính máy
+### 11.5. Cloud and Machine Identity Track
 
-Ưu tiên:
+Priorities:
 
-- **Workload federation/managed identity:** giảm secret tĩnh và quản lý trust.
-- **Cloud IAM:** role, policy, resource scope, temporary credential và account phân tách môi trường.
-- **Kubernetes/CI/CD identity:** service account, quyền triển khai tối thiểu, secret management.
-- **Lifecycle:** tạo, thay đổi, đổi owner, decommission workload và cleanup tài nguyên.
-- **Quan sát:** audit credential usage, orphan principal, quyền không sử dụng.
+- **Workload federation/managed identity:** reduce static secrets and manage trust.
+- **Cloud IAM:** roles, policies, resource scopes, temporary credentials, and environment-isolated accounts.
+- **Kubernetes/CI/CD identity:** service accounts, least-privilege deployment access, secret management.
+- **Lifecycle:** creation, modification, ownership transfer, workload decommissioning, and resource cleanup.
+- **Observability:** audit credential usage, orphan principals, unused permissions.
 
-**Sản phẩm gợi ý:** pipeline không dùng PAT cá nhân, chỉ được phép deploy một dịch vụ đã định, và có thể chứng minh revoke khi pipeline dừng.
+**Suggested artifact:** a pipeline using no personal PATs, permitted to deploy only one designated service, with provable revocation when retired.
 
-## 12. Tài liệu và tiêu chuẩn nên tìm hiểu tiếp
+## 12. Further Reading and Standards
 
-Khi cần đi từ lab sang hệ thống thật, hãy đọc **đặc tả chính thức** cho giao thức và tài liệu tích hợp của hệ đích. Nên đọc theo câu hỏi đang giải quyết thay vì cố học thuộc toàn bộ thông số.
+When moving from a lab to production systems, read the **official specifications** for protocols and integration docs for target systems. Read by the question you are solving rather than memorizing every parameter.
 
-| Chủ đề | Nguồn/nhóm tài liệu gợi ý | Nên tìm câu trả lời gì? |
+| Topic | Suggested Sources/Docs | What Answers to Look For? |
 | --- | --- | --- |
-| **SCIM** | RFC 7643 (Core Schema), RFC 7644 (Protocol) | User/Group, PATCH, thuộc tính active, cơ chế provisioning và API chuẩn |
-| **OIDC** | OpenID Connect Core và hướng dẫn của IdP đang dùng | ID token, issuer/audience, login flow, quản lý phiên và xác thực client |
-| **OAuth 2.0** | Đặc tả OAuth 2.0 và các hướng dẫn bảo mật liên quan | Authorization code/PKCE, scope, refresh/access token, giới hạn client |
-| **SAML** | Đặc tả và profile SAML được sản phẩm hỗ trợ | Assertion, issuer, audience, signature, thời gian và logout |
-| **Xác thực số** | Bộ hướng dẫn NIST SP 800-63 về digital identity | Assurance, authenticator, MFA, proofing và recovery theo rủi ro |
-| **WebAuthn** | Chuẩn W3C Web Authentication / FIDO2 | Đăng ký và xác thực bằng khóa công khai, phishing resistance |
-| **Authorization ở API** | OWASP API Security Top 10 | BOLA, BFLA, object/property authorization, kiểm tra phía server |
-| **Zero Trust** | NIST SP 800-207 | Xác định điểm quyết định/thực thi policy, tín hiệu ngữ cảnh, ranh giới tin cậy |
-| **Cloud IAM** | Tài liệu IAM của nền tảng cloud được chọn | Policy evaluation, role/scope, temporary credentials, audit |
-| **IGA/PAM** | Tài liệu sản phẩm hoặc quy trình tổ chức | Access request/review, SoD, JIT, expiry, break-glass và audit |
+| **SCIM** | RFC 7643 (Core Schema), RFC 7644 (Protocol) | User/Group, PATCH, `active` attribute, standard provisioning and APIs |
+| **OIDC** | OpenID Connect Core and your IdP's guides | ID tokens, issuer/audience, login flows, session management, client auth |
+| **OAuth 2.0** | OAuth 2.0 specs and security best current practices | Authorization code/PKCE, scopes, refresh/access tokens, client limits |
+| **SAML** | SAML specs and product-supported profiles | Assertions, issuer, audience, signatures, timestamps, logout |
+| **Digital authentication** | NIST SP 800-63 digital identity guidelines | Assurance, authenticators, MFA, proofing, and risk-based recovery |
+| **WebAuthn** | W3C Web Authentication / FIDO2 standards | Public-key registration and authentication, phishing resistance |
+| **API authorization** | OWASP API Security Top 10 | BOLA, BFLA, object/property authorization, server-side checks |
+| **Zero Trust** | NIST SP 800-207 | Policy decision/enforcement points, context signals, trust boundaries |
+| **Cloud IAM** | Chosen cloud platform IAM docs | Policy evaluation, roles/scopes, temporary credentials, audit |
+| **IGA/PAM** | Product docs or organizational procedures | Access requests/reviews, SoD, JIT, expiry, break-glass, audit |
 
-Tên tài liệu nêu hướng nghiên cứu. Khi áp dụng sản xuất, cần đối chiếu phiên bản đặc tả, best practice và giới hạn thực tế của sản phẩm đang triển khai. Ví dụ ứng dụng hỗ trợ SCIM không đồng nghĩa mọi semantics session/token đều giống nhau; phải kiểm chứng hợp đồng tích hợp.
+Document names indicate study directions. In production, verify exact spec versions, best practices, and real limitations of deployed products. For instance, SCIM support does not mean every app shares the same session/token semantics; verify the integration contract.
 
-### 12.1. Cách đọc tài liệu kỹ thuật hiệu quả
+### 12.1. How to Read Technical Docs Effectively
 
-Với mỗi chuẩn, hãy tự điền bốn ô:
+For each standard, fill in four boxes yourself:
 
-1. **Nó giải quyết lớp vấn đề nào?** Xác thực, truyền kết quả login, provision hay thực thi quyền?
-2. **Giới hạn là gì?** Ví dụ SCIM không tự quyết định ai xứng đáng quyền nào.
-3. **Dữ liệu đầu vào/đầu ra ra sao?** Định danh, token, resource, policy, status.
-4. **Kiểm tra kết quả bằng gì?** Readback từ app, request bị từ chối, log và test.
+1. **Which problem layer does it solve?** Authentication, login delivery, provisioning, or access enforcement?
+2. **What are its limits?** For example, SCIM does not decide who deserves which permissions.
+3. **What are inputs/outputs?** Identifiers, tokens, resources, policies, statuses.
+4. **How are results verified?** App readback, rejected requests, logs, and tests.
 
-Nếu không trả lời được ô thứ tư, bạn có thể mới hiểu cách **gửi lệnh** mà chưa hiểu cách **chứng minh hệ thống đã đạt mục tiêu**.
+If you cannot answer the fourth box, you may only know how to **send commands** without knowing how to **prove the system reached its goal**.
 
-## 13. Lịch tự học mẫu theo bốn chu kỳ
+## 13. Sample Four-Cycle Self-Study Schedule
 
-Đây là lịch gợi ý cho người học đã nắm kiến thức nền và muốn tạo một sản phẩm lab. Có thể trải qua bốn tuần, bốn buổi chuyên sâu hoặc các đợt dài hơn tùy lịch cá nhân.
+This suggested schedule suits learners who already grasp fundamentals and want to build a lab artifact. It can span four weeks, four intensive sessions, or longer blocks depending on your schedule.
 
-| Chu kỳ | Việc thực hành ưu tiên | Kết quả cần nộp/tự lưu |
+| Cycle | Priority Practice | Deliverables to Submit/Save |
 | --- | --- | --- |
-| **1. Thiết kế** | Dựng nguồn danh tính, event schema, account mapping, role catalog, trạng thái JML | Sơ đồ, dữ liệu giả, ma trận quyền, 3 tình huống JML |
-| **2. Tự động hóa** | Thực thi Joiner/Mover/Leaver với hai ứng dụng, có readback và audit | Luồng chạy được, log trước–sau, quyền đúng theo từng target |
-| **3. Làm hệ thống thất bại có kiểm soát** | Retry, event trùng, Mover muộn, app offline, direct grant, token còn sống | Bộ ca test âm tính, báo cáo PARTIAL, cách khắc phục |
-| **4. Vận hành và đánh giá** | Access review, service identity, metrics, runbook, dự án tổng hợp | Hồ sơ bằng chứng, dashboard đơn giản, tài liệu vận hành |
+| **1. Design** | Build identity source, event schema, account mapping, role catalog, JML states | Diagrams, synthetic data, permission matrix, 3 JML scenarios |
+| **2. Automation** | Execute Joiner/Mover/Leaver across two apps with readback and audit | Working flows, before–after logs, accurate per-target access |
+| **3. Controlled failures** | Retries, duplicates, late Mover, offline app, direct grants, live tokens | Negative test suite, `PARTIAL` reports, remediation steps |
+| **4. Operations and evaluation** | Access reviews, service identity, metrics, runbooks, capstone project | Evidence files, simple dashboard, operational docs |
 
-Mỗi chu kỳ nên dành thời gian cho ba hoạt động:
+Each cycle should allocate time to three activities:
 
-- **Thiết kế:** trả lời vấn đề gì xảy ra, quyền mong muốn là gì và ai chịu trách nhiệm.
-- **Thực hành:** chạy event hoặc request trên mô phỏng, ghi trạng thái đích.
-- **Rút kinh nghiệm:** một lỗi đã thấy, nguyên nhân, cách khắc phục và một test ngăn tái diễn.
+- **Design:** answer what happens, what desired access is, and who is accountable.
+- **Practice:** run events or requests on the simulation, recording target states.
+- **Retrospective:** one observed bug, root cause, fix, and one regression test.
 
-Không nên chuyển sang cấu hình SSO phức tạp hoặc đặc quyền production khi còn chưa phân biệt rõ **IdP account, SaaS account, entitlement, session và token**. Khi tự học hãy ưu tiên môi trường giả lập, tài khoản thử nghiệm và quyền do bạn quản lý hợp pháp.
+Do not jump into complex SSO setups or production privileges before clearly distinguishing **IdP account, SaaS account, entitlement, session, and token**. When self-studying, prefer simulated environments, test accounts, and permissions you lawfully manage.
 
-## 14. Bộ sản phẩm đầu ra để chứng minh đã học xong
+## 14. Output Portfolio to Prove Mastery
 
-Một người khác nên có thể đọc tài liệu bạn tạo và tự kiểm tra kết quả. Bộ sản phẩm tối thiểu gồm:
+Someone else should be able to read your documentation and independently verify outcomes. The minimal portfolio includes:
 
-| Sản phẩm | Nội dung cần có | Dấu hiệu đạt |
+| Deliverable | Required Content | Passing Sign |
 | --- | --- | --- |
-| **Sơ đồ kiến trúc** | Nguồn identity, IdP, SSO, connector, target app, audit | Thấy rõ đường xác thực và đường cấp/thu hồi |
-| **Ma trận entitlement** | Role, action, resource, context, owner, SoD | Có ít nhất một quyền bị DENY trong kiểm thử âm tính |
-| **Event fixtures** | Joiner, Mover, Leaver, trùng, sai thứ tự, expiry | Có ID và thời điểm hiệu lực rõ ràng |
-| **Workflow** | Validate → desired → apply → readback → close/exception | Không đóng COMPLETED khi một target chưa verified |
-| **Target adapters** | Create/update/disable và query actual entitlements | Có thể kiểm tra trạng thái trước và sau |
-| **Automated tests hoặc kịch bản lặp lại** | Luồng thường và failure cases | Người khác có thể chạy lại và so kết quả |
-| **Reconciliation report** | Sai lệch desired/actual, orphan và direct grant | Mỗi sai lệch có owner hoặc action tiếp theo |
-| **Audit trail** | Event, phê duyệt, policy version, thao tác, thời điểm, kết quả | Truy được từ sự kiện đến target và ngược lại |
-| **Runbook** | Phản ứng khi target offline, token tồn dư, JML sai thứ tự | Có điều kiện xác minh và đóng sự cố |
-| **Tự đánh giá** | Điểm trước/sau và 2–3 hạn chế cần học tiếp | Nêu được năng lực đã chứng minh và chưa có bằng chứng |
+| **Architecture diagram** | Identity source, IdP, SSO, connectors, target apps, audit | Auth and grant/revoke paths clearly visible |
+| **Entitlement matrix** | Roles, actions, resources, context, owners, SoD | At least one permission DENIED in negative tests |
+| **Event fixtures** | Joiner, Mover, Leaver, duplicates, out-of-order, expiry | Clear IDs and effective timestamps |
+| **Workflow** | Validate → desired → apply → readback → close/exception | Never closes `COMPLETED` while a target is unverified |
+| **Target adapters** | Create/update/disable and query actual entitlements | Can inspect before and after state |
+| **Automated tests or repeatable scripts** | Happy paths and failure cases | Others can re-run and compare outputs |
+| **Reconciliation report** | Desired/actual drift, orphans, and direct grants | Each discrepancy has an owner or follow-up action |
+| **Audit trail** | Events, approvals, policy versions, actions, timestamps, outcomes | Traceable from event to target and back |
+| **Runbook** | Response for offline targets, residual tokens, out-of-order JML | Clear verification and incident closure criteria |
+| **Self-assessment** | Before/after scores and 2–3 gaps to study next | States proven vs. unverified capabilities |
 
-### 14.1. Checklist bàn giao dự án
+### 14.1. Project Handover Checklist
 
-- [ ] Không dùng dữ liệu cá nhân thật, mật khẩu hoặc token thật trong ví dụ.
-- [ ] EventId và subjectId được phân biệt; người đổi email không tạo danh tính trùng.
-- [ ] Có quyền mục tiêu dựa trên role/attribute và phê duyệt.
-- [ ] Phân biệt login/SSO với account provisioning và authorization tại tài nguyên.
-- [ ] Joiner không được cấp quyền trước mốc cho phép nếu chính sách không cho.
-- [ ] Mover thu hồi quyền cũ, bao gồm direct grant và quyền tạm thời.
-- [ ] Leaver xử lý account, role, token/phiên và đường truy cập ngoài SSO theo phạm vi.
-- [ ] Retry/idempotency và kiểm tra phiên bản ngăn job cũ cấp lại quyền.
-- [ ] Mỗi target có phương pháp đọc lại và trạng thái VERIFIED/PARTIAL/FAILED rõ.
-- [ ] Có mô phỏng app offline và đường escalation cho phần chưa hoàn tất.
-- [ ] Có đối soát ngược phát hiện account mồ côi và grant ngoài workflow.
-- [ ] Workload identity có owner, scope tối thiểu và đường decommission.
-- [ ] Bằng chứng đủ truy nguồn sự kiện, phê duyệt, policy, target và thời điểm.
-- [ ] Có kết quả kiểm thử dương tính/âm tính và hướng chạy lại.
-- [ ] Có danh sách giới hạn của lab, giả định và việc cần làm trước khi áp dụng thật.
+- [ ] No real personal data, real passwords, or real tokens used in examples.
+- [ ] `eventId` and `subjectId` distinguished; email changes do not create duplicate identities.
+- [ ] Target access derives from roles/attributes and approvals.
+- [ ] Login/SSO distinguished from account provisioning and resource-level authorization.
+- [ ] Joiners receive no access before the permitted milestone unless policy allows.
+- [ ] Movers revoke old permissions, including direct grants and temporary access.
+- [ ] Leavers handle accounts, roles, tokens/sessions, and in-scope non-SSO access paths.
+- [ ] Retries/idempotency and version checks prevent stale jobs from re-granting access.
+- [ ] Each target has a readback method and clear `VERIFIED`/`PARTIAL`/`FAILED` statuses.
+- [ ] Offline app simulation and escalation path exist for incomplete items.
+- [ ] Reverse reconciliation catches orphan accounts and out-of-workflow grants.
+- [ ] Workload identities have owners, minimal scopes, and decommissioning paths.
+- [ ] Evidence traces source events, approvals, policies, targets, and timestamps.
+- [ ] Positive/negative test results and reproduction instructions included.
+- [ ] List of lab limitations, assumptions, and production prerequisites included.
 
-**Không nhất thiết mọi ô đều PASS** để tài liệu hữu ích. Một ô FAIL được mô tả đúng, có owner và kế hoạch kiểm chứng tốt hơn một kết quả PASS thiếu bằng chứng.
+**Not every checkbox needs to be PASS** for documentation to be useful. An accurately documented FAIL with an owner and verification plan is far better than a PASS lacking evidence.
 
-## 15. Những ngộ nhận cần tránh khi học nâng cao
+## 15. Misconceptions to Avoid in Advanced Study
 
-| Ngộ nhận | Cách hiểu và hướng kiểm chứng |
+| Misconception | Accurate Understanding and Verification |
 | --- | --- |
-| **“SSO bật rồi thì không cần provisioning.”** | SSO giúp xác thực; tài khoản app, role và ACL vẫn cần cơ chế quản lý, kiểm tra thực tế. |
-| **“SCIM disable user là xóa sạch mọi quyền.”** | Hiểu semantics theo app; session, API key và credential ngoài SCIM có thể cần xử lý riêng. |
-| **“Chỉ cần xóa nhóm cũ khi Mover.”** | Tìm direct grant, nhóm khác, ACL và token scope; đo quyền hiệu lực, không chỉ membership. |
-| **“Một lệnh API trả thành công nghĩa là workflow hoàn tất.”** | Phân biệt ACK với readback; app có thể xử lý bất đồng bộ hoặc thất bại một phần. |
-| **“Cứ xóa mọi account của Leaver là an toàn.”** | Có thể cần giữ account inactive và dữ liệu theo chính sách, bàn giao và nghĩa vụ áp dụng. |
-| **“Service account không có JML.”** | Workload vẫn cần tạo, thay đổi, chuyển owner và ngừng hoạt động với grant/revoke tương ứng. |
-| **“Role đúng thì API chắc chắn an toàn.”** | Cần kiểm tra object, tenant, hành động, context và điều kiện nghiệp vụ tại điểm thực thi. |
-| **“Access review xong khi người duyệt đã bấm xác nhận.”** | Quyết định revoke còn phải được thực thi, đọc lại và lưu bằng chứng. |
-| **“Đo tốc độ Leaver bằng thời gian disable IdP là đủ.”** | Độ trễ thu hồi phải xét target/credential thuộc phạm vi và thời điểm mất quyền thực tế. |
+| **"SSO is on, so provisioning isn't needed."** | SSO handles authentication; app accounts, roles, and ACLs still need management and actual checks. |
+| **"SCIM disabling a user wipes all access."** | Check per-app semantics; sessions, API keys, and non-SCIM credentials may need separate handling. |
+| **"Just remove old groups on Mover."** | Find direct grants, other groups, ACLs, and token scopes; measure effective access, not just memberships. |
+| **"An API call returning success means the workflow is done."** | Distinguish ACK from readback; apps may process asynchronously or fail partially. |
+| **"Deleting every Leaver account is always safe."** | Inactive accounts and data may need retention for policy, handover, and applicable obligations. |
+| **"Service accounts don't have JML."** | Workloads still need creation, changes, ownership transfers, and retirement with corresponding grants/revokes. |
+| **"Right role guarantees the API is secure."** | Object, tenant, action, context, and business rules must still be checked at enforcement points. |
+| **"Access review finishes once the reviewer clicks confirm."** | Revoke decisions still must be executed, read back, and evidenced. |
+| **"Measuring Leaver speed by IdP disable time is enough."** | Revocation latency must reflect in-scope targets/credentials and actual loss of access. |
 
-### 15.1. Tự trả lời trước khi kết thúc
+### 15.1. Questions to Answer Before Finishing
 
-1. Bạn có thể cho thấy **dữ liệu đầu vào** và **trạng thái thực tế sau mỗi JML event** không?
-2. Một quyền có nhiều đường grant được thu hồi thế nào để chứng minh không còn hiệu lực?
-3. Nếu SCIM/API thất bại hoặc một token còn sống, workflow báo trạng thái gì?
-4. Làm sao phân biệt một app account **inactive được lưu đúng chính sách** với account mồ côi còn khả năng truy cập?
-5. Có cách chứng minh một Mover cũ không thể **cấp lại quyền** sau Leaver mới hơn không?
-6. Khi một chủ sở hữu workload nghỉ việc, làm sao chuyển giao an toàn mà không bỏ qua thu hồi credential cá nhân?
-7. Quyết định access review có nối được đến thao tác revoke và readback ở đích không?
-8. Bạn sẽ cho một người khác thấy những bằng chứng gì để họ độc lập kiểm tra kết luận của bạn?
+1. Can you show the **inputs** and **actual state after every JML event**?
+2. How is a permission with multiple grant paths revoked to prove it is no longer effective?
+3. If SCIM/API fails or a token stays live, what status does the workflow report?
+4. How do you distinguish a **policy-compliant inactive app account** from an orphan account still capable of access?
+5. Can you prove a stale Mover cannot **re-grant access** after a newer Leaver?
+6. When a workload owner leaves, how do you hand over safely without skipping personal credential revocation?
+7. Do access review decisions connect directly to target revocation actions and readback?
+8. What evidence would you show someone else so they can independently verify your conclusions?
 
-Nếu chưa trả lời được, hãy chọn một câu và thiết kế **một kiểm thử có kết quả quan sát được**. Đây là cách tiếp tục học hữu ích hơn việc chỉ đọc thêm khái niệm.
+If you cannot answer one yet, pick that question and design **one test with an observable outcome**. That is a more effective way to advance than simply reading more definitions.
 
-## 16. Hành động tiếp theo ngay sau bài học
+## 16. Immediate Next Actions After This Lesson
 
-Chọn **một chủ thể giả và hai hệ đích giả**, thực hiện chuỗi sau:
+Pick **one mock subject and two mock target systems**, and execute this sequence:
 
-1. **Joiner:** tạo danh tính EMP-LAB-001, cấp role Support-Agent và đọc lại quyền CRM.
-2. **Mover:** chuyển sang Finance, tính chênh lệch, gỡ Support và ACL cũ, cấp Finance-Analyst, kiểm thử quyền ngoài phạm vi bị DENY.
-3. **Leaver:** disable identity, app accounts và các credential thuộc phạm vi; xác minh quyền thực tế.
-4. **Gây lỗi:** để một target timeout, nhận lại cùng event, gửi Mover cũ sau Leaver; kiểm tra hệ thống không tuyên bố sai hoặc cấp lại quyền.
-5. **Báo cáo:** ghi eventId, policyVersion, owner, actual state, verifiedAt, ngoại lệ và bài học rút ra.
+1. **Joiner:** create identity `EMP-LAB-001`, grant role `Support-Agent`, and read back CRM permissions.
+2. **Mover:** transfer to Finance, compute the diff, remove Support and old ACLs, grant `Finance-Analyst`, and test that out-of-scope access is DENIED.
+3. **Leaver:** disable identity, app accounts, and in-scope credentials; verify actual permissions.
+4. **Inject failures:** let one target time out, replay the same event, and send an old Mover after Leaver; verify the system neither falsely reports completion nor re-grants access.
+5. **Report:** record `eventId`, `policyVersion`, owner, actual state, `verifiedAt`, exceptions, and lessons learned.
 
-Khi làm được chuỗi này với các ca âm tính và bằng chứng lưu đầy đủ, hãy chọn nhánh đào sâu phù hợp ở phần 11: **federation và API authorization, IAM platform/IGA, security/PAM, governance/audit hoặc cloud workload identity**.
+Once you can complete this sequence with negative tests and full evidence, choose the matching deep-dive track from Section 11: **federation and API authorization, IAM platform/IGA, security/PAM, governance/audit, or cloud workload identity**.
 
-Điểm tiếp nối quan trọng nhất của **IAM lifecycle** là chuyển từ “đã biết quy trình Joiner–Mover–Leaver” sang **“có thể chứng minh người hoặc workload được cấp đúng quyền ở đúng thời điểm, và mọi quyền không còn lý do đã được thu hồi hoặc đang được xử lý minh bạch”**. Một hệ thống học tập hay sản xuất đều có giá trị hơn khi **quyết định, hành động và trạng thái thực tế** được liên kết bằng bằng chứng có thể kiểm tra lại.
+The most important step forward in **IAM lifecycle** is moving from "knowing the Joiner–Mover–Leaver process" to **"being able to prove a human or workload holds the exact right permissions at the right time, and every permission without justification has been revoked or is transparently remediated"**. Any learning or production system becomes far stronger when **decisions, actions, and actual state** are linked by verifiable evidence.

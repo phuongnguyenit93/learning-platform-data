@@ -1,35 +1,35 @@
-# Application-layer denial of service: bảo vệ ứng dụng trước DoS/DDoS tầng 7
+# Application-layer denial of service: protecting applications against Layer 7 DoS/DDoS
 
-**Application-layer denial of service (DoS tầng ứng dụng, thường gọi là L7 DoS)** là tình huống các yêu cầu tới ứng dụng khiến năng lực phục vụ bị suy giảm nghiêm trọng hoặc không còn đáp ứng nhu cầu hợp lệ. Khi nhiều nguồn cùng tham gia tạo tải bất lợi, tình huống có thể trở thành **Distributed Denial of Service (DDoS)**. Đối thủ có thể nhắm đến HTTP/HTTPS, API, đăng nhập, tìm kiếm, truy vấn dữ liệu hoặc những thao tác nghiệp vụ tiêu tốn tài nguyên; không nhất thiết cần làm nghẽn băng thông Internet.
+**Application-layer denial of service (L7 DoS)** occurs when incoming requests degrade an application's serving capacity so severely that it can no longer satisfy legitimate demand. When multiple sources coordinate to generate this adverse load, the event becomes a **Distributed Denial of Service (DDoS)**. Adversaries can target HTTP/HTTPS, APIs, login flows, search, data queries, or resource-heavy business operations—without needing to saturate Internet bandwidth.
 
-Trong chương **DDoS** thuộc học phần **SECURITY_NETWORK_SECURITY**, mục tiêu của bài là hiểu **vì sao một request hợp lệ về cú pháp vẫn có thể gây quá tải**, cách đo ảnh hưởng tới người dùng thật và xây dựng phòng vệ từ CDN/WAF, giới hạn tần suất, phân quyền, cache, quản lý tài nguyên backend đến giám sát và ứng phó. Đây là chủ đề liên kết trực tiếp với phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS, xác thực kết nối và hạ tầng đám mây.
+Within the **DDoS** chapter of the **SECURITY_NETWORK_SECURITY** module, this lesson focuses on understanding **why a syntactically valid request can still cause overload**, how to measure impact on real users, and how to build layered defenses spanning CDNs/WAFs, rate limiting, authorization, caching, backend resource management, monitoring, and incident response. This topic connects directly to network segmentation, firewalls, VPNs, IDS/IPS, DNS protection, connection authentication, and cloud infrastructure.
 
-Bài tập trung vào **thiết kế, quan sát và phòng vệ**. Các ví dụ sử dụng dữ liệu giả định hoặc thao tác đọc trạng thái trong môi trường được phép, không yêu cầu tạo lưu lượng tấn công.
+The lesson emphasizes **design, observability, and defense**. Examples use synthetic telemetry or read-only inspection commands in authorized environments and do not generate attack traffic.
 
-## 1. Phân biệt DoS, DDoS và các tầng bị ảnh hưởng
+## 1. Distinguishing DoS, DDoS, and affected layers
 
-**Denial of service** là sự suy giảm tính sẵn sàng do tài nguyên hoặc khả năng xử lý bị cạn kiệt, tắc nghẽn hay không thể phục vụ yêu cầu hợp lệ. Một nguồn cũng có thể gây DoS; chữ **distributed** trong DDoS nhấn mạnh nhiều nguồn cùng đóng góp vào tình huống.
+**Denial of service** is the degradation of availability when resources or processing capacity are exhausted, congested, or unable to serve legitimate requests. A single source can cause DoS; **distributed** in DDoS highlights that many sources contribute simultaneously.
 
-| Khía cạnh | Tấn công khối lượng hoặc tầng mạng/giao vận | DoS/DDoS tầng ứng dụng |
+| Aspect | Volumetric or network/transport-layer attacks | Application-layer DoS/DDoS |
 |---|---|---|
-| Đối tượng dễ bị ảnh hưởng | Đường truyền, thiết bị mạng, bảng trạng thái, khả năng xử lý gói | Web server, worker, runtime, API, DB, cache, queue, dịch vụ xác thực |
-| Đơn vị thường phân tích | bit/s, packet/s, connection setup rate, state table | request/s theo endpoint, chi phí request, thời gian xử lý, số worker, độ trễ |
-| Biểu hiện | Link/đường uplink bão hòa, packet loss, thiết lập kết nối thất bại | Request timeout, API tăng 5xx/429, CPU/DB pool cạn, p95/p99 tăng |
-| Nơi phòng vệ chủ yếu | Nhà mạng, DDoS scrubbing, edge filtering, network firewall | CDN/WAF, API gateway, auth, rate/concurrency limits, cache, backend resilience |
-| Tính khó phân biệt | Một số gói và mẫu giao vận có thể nhận diện ở L3/L4 | Traffic có thể giống những request web/API hợp lệ về cú pháp |
-| Yếu tố cần bảo vệ | Đường mạng tới hệ thống | Toàn bộ đường xử lý nghiệp vụ từ edge tới data plane |
+| Primary targets | Links, network devices, state tables, packet forwarding capacity | Web servers, workers, runtimes, APIs, DBs, caches, queues, auth services |
+| Typical units analyzed | bit/s, packet/s, connection setup rate, state tables | requests/s per endpoint, request cost, processing time, worker count, latency |
+| Symptoms | Link/uplink saturation, packet loss, failed connection setups | Request timeouts, rising API 5xx/429s, exhausted CPU/DB pools, higher p95/p99 |
+| Primary defense layers | ISPs, DDoS scrubbing, edge filtering, network firewalls | CDN/WAF, API gateways, auth, rate/concurrency limits, caching, backend resilience |
+| Detection difficulty | Some packets and transport patterns stand out at L3/L4 | Traffic may look syntactically identical to legitimate web/API requests |
+| What needs protection | Network path to the system | The entire business processing pipeline from edge to data plane |
 
-Các loại tải **có thể chồng lấp**: một sự kiện bắt đầu như kết nối TCP/TLS quá lớn rồi chuyển thành request gây tải backend. Không nên phân loại chỉ theo tên cổng; traffic TCP/443 có thể liên quan nhiều lớp, bao gồm TLS termination, HTTP parsing và xử lý dữ liệu.
+Load types **frequently overlap**: an incident may begin as excessive TCP/TLS connections and escalate into requests overloading the backend. Never classify solely by port number; TCP/443 traffic involves multiple layers, including TLS termination, HTTP parsing, and application data processing.
 
-### 1.1. Tính sẵn sàng khác tính bí mật và toàn vẹn
+### 1.1. Availability differs from confidentiality and integrity
 
-TLS/mTLS bảo vệ nội dung và xác thực các đầu kết nối trong phạm vi cấu hình, nhưng **một phiên HTTPS được mã hóa đúng vẫn có thể tiêu thụ tài nguyên**. Firewall cho phép TCP/443 theo nghiệp vụ cũng không bảo đảm backend đủ năng lực nhận số lượng request vượt kỳ vọng.
+TLS/mTLS protects payload confidentiality and authenticates endpoints within configured boundaries, yet **a properly encrypted HTTPS session can still consume server resources**. A firewall permitting TCP/443 for business needs does not guarantee the backend can handle unexpected request volumes.
 
-DDoS nhằm làm giảm **availability**; một cuộc tấn công có thể không đọc hoặc thay đổi dữ liệu. Tuy nhiên hệ thống bị quá tải dễ phát sinh lỗi dây chuyền, mất telemetry hoặc ảnh hưởng các chức năng an toàn khác, nên cần quản lý cả ba trục CIA (Confidentiality, Integrity, Availability) trong thiết kế tổng thể.
+DDoS primarily degrades **availability**; an attack may neither read nor alter data. Still, an overloaded system is prone to cascading failures, telemetry loss, or degraded security controls, so all three CIA pillars (Confidentiality, Integrity, Availability) must be managed in system design.
 
-## 2. Vì sao tầng ứng dụng có điểm yếu về tài nguyên?
+## 2. Why the application layer is vulnerable to resource exhaustion
 
-Một HTTP request ngắn có thể gây ra nhiều công việc phía sau:
+A short HTTP request can trigger substantial downstream work:
 
 ~~~text
 Client
@@ -52,134 +52,134 @@ Application worker
    |------> Queue / Background task
    |
    v
-Response cho client
+Response to client
 ~~~
 
-Một yêu cầu được nhận tại edge không nhất thiết tương đương một thao tác nhỏ. Một endpoint có thể phải truy vấn DB nhiều lần, đọc dữ liệu lớn, thực hiện tính toán, gọi dịch vụ ngoài hoặc chờ một hàng đợi. Khi số request đang xử lý vượt năng lực của **tài nguyên nghẽn nhất**, độ trễ tăng trước khi lỗi xuất hiện.
+A request accepted at the edge does not equal one trivial operation. A single endpoint might execute multiple database queries, scan large datasets, run heavy computations, call external APIs, or wait on a queue. Once in-flight work exceeds the capacity of the **tightest bottleneck**, latency climbs before outright errors appear.
 
-### 2.1. Bất đối xứng giữa chi phí request và chi phí xử lý
+### 2.1. Asymmetry between request cost and processing cost
 
-Đối với người gửi, tạo một request có thể rất rẻ; đối với server, request đó có thể làm tiêu tốn CPU, bộ nhớ, DB connections hoặc thời gian chờ. Ta gọi đây là **bất đối xứng tài nguyên**.
+For a sender, issuing a request can be cheap; for a server, handling it may consume CPU, memory, database connections, or waiting time. This is **resource asymmetry**.
 
-Ví dụ nghiệp vụ:
+Business examples:
 
-- Trang tĩnh được cache tốt thường rẻ hơn một truy vấn tạo báo cáo tức thời.
-- API tìm kiếm thiếu giới hạn độ phức tạp có thể tiêu thụ CPU/DB đáng kể.
-- Endpoint đăng nhập có thể phải xác minh mật khẩu và tham gia cơ chế chống gian lận.
-- Trang danh sách phân trang không giới hạn có thể gây truy vấn dữ liệu lớn.
-- Một hành động tạo background job có thể dùng ít thời gian tại API nhưng tạo tải kéo dài ở worker.
-- Nhiều request hợp lệ cùng chờ một dịch vụ ngoài có thể làm cạn thread pool hoặc connection pool.
+- A well-cached static page is far cheaper than generating an ad-hoc analytical report.
+- A search API lacking complexity bounds can consume substantial CPU and DB resources.
+- A login endpoint may have to run password hashing and fraud-detection checks.
+- Unbounded pagination on listing endpoints can force huge dataset scans.
+- Triggering a background job may return quickly at the API tier while creating prolonged worker load.
+- Concurrent legitimate requests waiting on a slow external service can exhaust thread or connection pools.
 
-Điều cần đo là **chi phí theo từng loại request**, không chỉ tổng request/s của toàn website. Một lần gọi chức năng nặng có thể cần chính sách riêng với việc lấy favicon hoặc tài nguyên tĩnh.
+Measure **per-request cost by operation**, not merely site-wide requests per second. Calling an expensive operation requires different controls than fetching a favicon or static asset.
 
-### 2.2. Tài nguyên có thể nghẽn ở nhiều tầng
+### 2.2. Resources can bottleneck at any layer
 
-| Tài nguyên | Triệu chứng khi cạn | Telemetry nên xem |
+| Resource | Exhaustion symptoms | Telemetry to inspect |
 |---|---|---|
-| CDN/edge | Tăng lỗi từ edge, cache hit biến động | Edge request rate, status code, challenge/block, origin fetch |
-| TLS/reverse proxy | Kết nối chờ, handshake timeout | Active connections, handshake latency, CPU, open file descriptors |
-| API gateway | Queue tăng, request bị từ chối, rate limit kích hoạt | Per-route concurrency, 429, latency, rejected count |
-| Application pool | Worker bận, thread starvation, timeout | In-flight requests, event loop lag, CPU/memory, saturation |
-| Database | Connection pool cạn, truy vấn chậm, lock contention | Pool wait time, active connections, slow queries, query latency |
-| Cache | Cache miss tăng, backend quá tải | Hit ratio, miss rate, eviction, backend fetch |
-| Message queue | Job backlog, delayed processing | Queue depth, enqueue/dequeue rate, oldest-message age |
-| Dịch vụ ngoài | Timeout dây chuyền, retry storm | Downstream latency, circuit breaker, retry rate |
-| Hạ tầng cloud | Autoscaling chậm, quota/chi phí tăng | Scaling events, resource quotas, error budget, billing alerts |
+| CDN/edge | Rising edge errors, fluctuating cache hit ratio | Edge request rate, status codes, challenges/blocks, origin fetches |
+| TLS/reverse proxy | Queued connections, handshake timeouts | Active connections, handshake latency, CPU, open file descriptors |
+| API gateway | Growing queues, rejected requests, rate limits firing | Per-route concurrency, 429s, latency, rejected counts |
+| Application pool | Busy workers, thread starvation, timeouts | In-flight requests, event loop lag, CPU/memory, saturation |
+| Database | Exhausted connection pools, slow queries, lock contention | Pool wait time, active connections, slow queries, query latency |
+| Cache | Rising cache misses, overloaded backend | Hit ratio, miss rate, evictions, backend fetches |
+| Message queue | Growing job backlogs, delayed processing | Queue depth, enqueue/dequeue rates, oldest-message age |
+| External services | Cascading timeouts, retry storms | Downstream latency, circuit breakers, retry rates |
+| Cloud infrastructure | Slow autoscaling, quota/cost spikes | Scaling events, resource quotas, error budgets, billing alerts |
 
-**Kết luận vận hành:** nếu chỉ tăng số VM ở frontend mà DB hoặc một dịch vụ phụ vẫn là nút cổ chai, hệ thống có thể tiếp tục lỗi dù năng lực edge được nâng.
+**Operational takeaway:** adding frontend VMs when the database or a downstream dependency is the bottleneck will leave the system failing despite greater edge capacity.
 
-## 3. Các kiểu tải L7 DoS thường được thảo luận
+## 3. Commonly discussed L7 DoS load patterns
 
-Phân loại dưới đây giúp phòng thủ nhận diện **bề mặt cần bảo vệ**, không phải hướng dẫn thực hiện tấn công.
+This taxonomy helps defenders identify **surfaces requiring protection**, not instructions for launching attacks.
 
-### 3.1. Request flood vào HTTP/API
+### 3.1. HTTP/API request floods
 
-Nhiều request nhắm tới web/API khiến gateway và backend phải xử lý liên tục. Chúng có thể dùng phương thức GET hoặc POST bình thường và trông hợp lệ ở mức giao thức.
+High volumes of requests target web/API endpoints so gateways and backends must continuously process them. They may use ordinary GET or POST methods and appear valid at the protocol level.
 
-Tín hiệu cần xem: request rate theo route, số nguồn khác nhau, tỷ lệ 2xx/4xx/5xx, độ trễ p95/p99 và sự thay đổi của in-flight requests. Một đợt tăng traffic hợp lệ cũng có thể tạo mẫu tương tự, vì vậy cần bối cảnh.
+Signals to check: request rate by route, distinct source counts, 2xx/4xx/5xx ratios, p95/p99 latency, and changes in in-flight requests. Legitimate traffic spikes can look similar, so context is essential.
 
-### 3.2. Tải nhắm vào endpoint tốn tài nguyên
+### 3.2. Load targeting resource-intensive endpoints
 
-Một nhóm endpoint có chi phí xử lý cao (báo cáo, tìm kiếm, export, các bước xác thực hoặc thao tác dữ liệu lớn) dễ tạo nút nghẽn hơn những tài nguyên tĩnh.
+High-cost endpoints (reporting, search, exports, authentication steps, or bulk data operations) become bottlenecks far faster than static resources.
 
-**Biện pháp phù hợp:** giới hạn công việc theo user/tenant và loại request, phân trang, giới hạn độ sâu/độ phức tạp truy vấn, cache theo quyền, chuyển job nặng vào queue có quota, đặt timeout và giới hạn concurrency.
+**Appropriate controls:** per-user/tenant and per-request-type work caps, pagination, query depth/complexity limits, permission-aware caching, offloading heavy jobs to quota-bound queues, timeouts, and concurrency limits.
 
-### 3.3. Tải giữ kết nối hoặc giữ tài nguyên lâu
+### 3.3. Load holding connections or resources open
 
-Một số tình huống DoS dựa trên việc làm nhiều kết nối hoặc request tồn tại lâu, khiến server phải giữ socket, buffer hoặc worker. Đây có thể là kết quả của client chậm, mạng yếu, tải cao hoặc hành vi cố ý.
+Some DoS scenarios rely on keeping many connections or requests open long enough to tie up server sockets, buffers, or workers. This can stem from slow clients, poor networks, heavy load, or deliberate behavior.
 
-**Biện pháp:** timeout hợp lý cho từng giai đoạn, giới hạn kết nối và concurrency, quản lý buffer, giới hạn kích thước request/header/body, cấp tài nguyên theo chính sách. Cần phân biệt **client trên mạng chậm hợp lệ** với hành vi bất thường để tránh chặn người dùng có kết nối yếu.
+**Controls:** stage-appropriate timeouts, connection and concurrency limits, buffer management, request/header/body size caps, and policy-based resource allocation. Distinguish **legitimate clients on slow networks** from abusive behavior to avoid locking out users on weak connections.
 
-### 3.4. Cache miss và tải dồn vào origin
+### 3.4. Cache misses and origin saturation
 
-Khi tỷ lệ cache hit giảm, phần lớn request phải tới server gốc. Điều này có thể xảy ra do nội dung biến động, cấu hình cache key không phù hợp, tham số request không được chuẩn hóa hoặc một chiến dịch nội dung hợp lệ.
+When cache hit ratios drop, most requests hit the origin server. Causes include dynamic content, poorly scoped cache keys, unnormalized query parameters, or legitimate content campaigns.
 
-**Biện pháp:** thiết kế cache key cẩn thận, cache những response công khai phù hợp, sử dụng stale content đúng chính sách, request coalescing, bảo vệ origin và quan sát miss rate theo route. Không cache nhầm dữ liệu cá nhân hoặc nội dung cần phân quyền.
+**Controls:** careful cache-key design, caching appropriate public responses, policy-compliant stale serving, request coalescing, origin shielding, and per-route miss-rate alerts. Never inadvertently cache personal data or authorization-scoped content.
 
-### 3.5. API phức tạp, GraphQL và truy vấn nhiều tầng
+### 3.5. Complex APIs, GraphQL, and nested queries
 
-API có query hoặc thao tác lồng nhau có thể dẫn đến chi phí không tuyến tính với độ dài request. Với GraphQL hoặc tương tự, có thể giới hạn **query depth, complexity, pagination và tổng workload theo danh tính**.
+APIs supporting nested queries or flexible operations can incur costs that scale non-linearly with request size. For GraphQL or similar APIs, enforce **query depth, complexity, pagination, and total workload per identity**.
 
-Một giới hạn request/s chung đôi khi không đủ khi chi phí giữa các request rất khác nhau; cần **cost-based quotas** hoặc ngân sách tài nguyên ở tầng ứng dụng.
+A uniform requests-per-second cap is often insufficient when request costs vary widely; **cost-based quotas** or application-level resource budgets are needed.
 
-### 3.6. Tải phân tán trên nhiều nguồn
+### 3.6. Distributed load across many sources
 
-Trong DDoS, mỗi nguồn có thể tạo lưu lượng tương đối nhỏ nhưng tổng tải lớn. Lọc theo một IP đơn lẻ có thể không giải quyết toàn bộ vấn đề. Ngược lại, nhiều user hợp lệ dùng chung NAT hoặc mạng di động có thể chia một IP: chặn IP rộng làm tổn hại người dùng vô can.
+In DDoS, individual sources may send modest rates while aggregate load overwhelms the target. Blocking single IPs rarely resolves the issue. Conversely, many legitimate users share a single public IP behind carrier NATs or mobile networks, meaning broad IP blocks harm innocent users.
 
-Phòng thủ cần kết hợp **identity, phiên, loại endpoint, thiết bị, nguồn mạng, tín hiệu hành vi và năng lực edge/upstream**, tránh tin một trường địa chỉ đơn lẻ.
+Defense should combine **identity, session, endpoint type, device, network origin, behavioral signals, and edge/upstream capacity**, rather than trusting a single address field.
 
-## 4. Phân biệt sự kiện tấn công với đợt tăng truy cập hợp lệ
+## 4. Distinguishing attack events from legitimate traffic spikes
 
-Một website có thể nhận tăng trưởng đột biến do chương trình bán hàng, kết quả thi, ra mắt sản phẩm, cập nhật hệ thống hoặc lỗi retry từ client. Chỉ nhìn đồ thị request/s sẽ khó kết luận.
+A website can experience sudden traffic growth from sales events, exam results, product launches, software updates, or client retry bugs. Request-rate charts alone rarely tell the story.
 
-| Câu hỏi | Traffic tăng hợp lệ có thể có | DoS/DDoS nghi vấn có thể có |
+| Question | Legitimate spike may show | Suspected DoS/DDoS may show |
 |---|---|---|
-| Nguồn của sự kiện | Chiến dịch, thông báo, giờ cao điểm đã biết | Không gắn được với nhu cầu rõ ràng hoặc có chỉ báo bất thường |
-| Hành vi người dùng | Có luồng duyệt trang và hoàn thành tác vụ hợp lý | Nhiều request không tiến triển hoặc chỉ tập trung điểm tốn tài nguyên |
-| Auth/session | Phiên/role phù hợp với nghiệp vụ | Tỷ lệ auth thất bại hoặc profile hành vi thay đổi, tùy trường hợp |
-| Endpoint | Tăng đồng đều theo hành trình người dùng | Một số endpoint chịu tải chênh lệch bất thường |
-| Chỉ số backend | Tải tăng tương ứng với nhu cầu | Chi phí mỗi request hoặc retry/concurrency tăng khác thường |
-| Thay đổi vận hành | Có deployment hoặc chiến dịch liên quan | Có thể xảy ra cùng deployment; cần xác minh thay vì đoán |
+| Event origin | Known campaigns, announcements, peak hours | No clear business driver or anomalous indicators |
+| User behavior | Sensible browsing flows and task completion | Repetitive non-progressing requests or focus on expensive endpoints |
+| Auth/session | Sessions/roles aligned with business usage | Elevated auth failures or shifted behavior profiles, depending on case |
+| Endpoints | Balanced growth across user journeys | Disproportionate load concentrated on specific endpoints |
+| Backend metrics | Load scales proportionally with demand | Unusual cost per request, retries, or concurrency |
+| Operational changes | Correlated deployment or campaign | Can coincide with deployments; verify instead of guessing |
 
-Không có một dòng trong bảng có thể chứng minh ý định. Một tổ chức nên ghi **mức chắc chắn**, các giả thuyết còn mở và bằng chứng từ nhiều nguồn.
+No single row in this table proves intent. Teams should record **confidence levels**, open hypotheses, and corroborating evidence from multiple telemetry sources.
 
-### 4.1. Cách tránh tự tạo retry storm
+### 4.1. Avoiding self-inflicted retry storms
 
-Khi backend trả lỗi hoặc timeout, nhiều client/microservice có thể tự retry đồng thời. Nếu mọi tầng đều retry nhiều lần, tải có thể khuếch đại dù không có đối thủ.
+When backends return errors or timeouts, clients or microservices may retry simultaneously. If multiple layers retry aggressively, load multiplies even without an attacker.
 
-Nên dùng **retry budget, exponential backoff có jitter, timeout nhất quán, idempotency và circuit breaker**. Khi cần từ chối tải, response thích hợp và chỉ dẫn retry có giới hạn giúp giảm nguy cơ client liên tục gửi lại ngay.
+Use **retry budgets, exponential backoff with jitter, consistent timeouts, idempotency, and circuit breakers**. When shedding load, appropriate responses and bounded retry guidance help prevent clients from hammering the service immediately.
 
-## 5. Mô hình hóa rủi ro L7 theo tài sản và hành trình người dùng
+## 5. Threat modeling L7 risks by asset and user journey
 
-Đối với application-layer DoS, cần mô tả rõ **đối tượng cần bảo đảm sẵn sàng** và **điều kiện mà đối thủ có thể gây tải**.
+For application-layer DoS, clearly specify **which capabilities must stay available** and **under what conditions an adversary can generate load**.
 
-| Thành phần | Câu hỏi threat modeling | Ví dụ |
+| Component | Threat modeling question | Example |
 |---|---|---|
-| Tài sản | Chức năng nào cần duy trì trong sự cố? | Login, thanh toán, tra cứu đơn hàng |
-| Đối thủ | Có thể gửi request từ đâu, có danh tính không? | Nguồn Internet không auth; tài khoản API có quota thấp |
-| Bề mặt | Những endpoint nào thực sự reachable? | Public API, CDN origin, cổng admin bị lộ |
-| Chi phí | Mỗi request tốn CPU/DB/queue bao nhiêu? | Report đồng bộ chiếm DB connection |
-| Ranh giới | Edge, API gateway, auth và DB chặn ở đâu? | WAF tại edge, quota theo tenant ở API |
-| Điều kiện | Cần login, captcha hay token? Có thể tránh chỗ nào? | Một số endpoint public cần cho người dùng mới |
-| Tác động | Availability SLO nào bị ảnh hưởng? | Người dùng hợp lệ không hoàn tất checkout |
-| Quan sát | Dữ liệu nào chứng minh mức độ, nguồn và hành động? | CDN logs, APM, DB metrics, WAF decisions |
-| Phản ứng | Ai có quyền bật mitigation, rollback và thông báo? | SRE/on-call cùng Security Operations |
+| Asset | Which functions must survive an incident? | Login, checkout, order lookup |
+| Adversary | Where can requests come from, and with what identity? | Unauthenticated Internet sources; low-quota API accounts |
+| Surface | Which endpoints are actually reachable? | Public APIs, CDN origins, exposed admin ports |
+| Cost | How much CPU/DB/queue does each request consume? | Synchronous reports tying up DB connections |
+| Boundaries | Where do edge, API gateway, auth, and DB enforce limits? | WAF at edge, per-tenant quotas at API gateway |
+| Preconditions | Is login, captcha, or token required? Can it be bypassed? | Public endpoints required for onboarding new users |
+| Impact | Which availability SLOs are degraded? | Legitimate users unable to complete checkout |
+| Observability | Which logs/metrics prove scope, source, and action? | CDN logs, APM, DB metrics, WAF decisions |
+| Response | Who holds authority to enable mitigations, roll back, and communicate? | On-call SRE alongside Security Operations |
 
-**Năng lực đối thủ phải được giới hạn theo bằng chứng:** việc gửi được request không có nghĩa đối thủ có quyền truy cập tài khoản; việc truy cập được port 443 không có nghĩa họ đọc được HTTPS của người khác. Ngược lại, một kẻ đã có token hợp lệ có thể gây tải trên những endpoint mà token ấy được cấp.
+**Constrain adversary capabilities by evidence:** ability to send requests does not grant account access; reaching port 443 does not let an attacker read others' HTTPS traffic. Conversely, an actor holding a valid token can generate load against endpoints authorized for that token.
 
-### 5.1. Phân biệt north-south và east-west
+### 5.1. North-south vs. east-west traffic
 
-- **North-south:** lưu lượng Internet → CDN/WAF → ứng dụng; khả năng chống tải phụ thuộc cả ISP, CDN, load balancer và origin.
-- **East-west:** service → service và workload → DB/cache/queue; có thể xảy ra overload hoặc retry storm bên trong, không đi qua WAF Internet.
-- **Control plane:** IAM, API quản trị, hệ thống cấu hình rate limit và cloud autoscaling; một thay đổi policy trái phép có thể làm mất tác dụng phòng vệ.
+- **North-south:** Internet → CDN/WAF → application; resilience depends on ISPs, CDNs, load balancers, and origins.
+- **East-west:** service → service and workload → DB/cache/queue; internal overloads or retry storms occur inside without passing through an Internet WAF.
+- **Control plane:** IAM, management APIs, rate-limit configuration systems, and cloud autoscaling; unauthorized policy changes can disable defenses.
 
-Chỉ triển khai WAF biên không đủ nếu có đường truy cập trực tiếp tới origin hoặc dịch vụ nội bộ không được giới hạn.
+Deploying only a perimeter WAF is insufficient if direct paths reach the origin or internal services remain unconstrained.
 
-## 6. Kiến trúc phòng vệ L7 nhiều lớp
+## 6. Multi-layered L7 defense architecture
 
 ~~~mermaid
 flowchart TD
-    C[Người dùng và client Internet] --> U[Upstream chống DDoS mạng]
+    C[Internet users and clients] --> U[Upstream network DDoS protection]
     U --> CDN[CDN / Edge cache]
     CDN --> WAF[WAF / Bot management]
     WAF --> GW[API Gateway / Auth / Rate limits]
@@ -196,288 +196,288 @@ flowchart TD
     DB -.Pool / query latency.-> OBS
 ~~~
 
-**Điểm thiết kế:** mỗi lớp giải quyết một ràng buộc cụ thể.
+**Design principle:** each layer addresses a specific constraint.
 
-| Lớp | Chức năng | Giới hạn cần biết |
+| Layer | Function | Limitations to keep in mind |
 |---|---|---|
-| Upstream / ISP / scrubbing | Giảm nghẽn đường truyền và lưu lượng mạng lớn | Không phân biệt đầy đủ mọi thao tác ứng dụng |
-| CDN | Phục vụ nội dung cache gần người dùng; hấp thụ nhiều request phổ biến | Nội dung cá nhân, API động và cache miss vẫn tới origin |
-| WAF / bot management | Quy tắc HTTP và dấu hiệu hành vi, kiểm tra/challenge khi phù hợp | False positive, bot tinh vi, API không dùng trình duyệt |
-| API gateway | Quota theo client/tenant/route, auth và giới hạn request | Không tự giảm chi phí backend nếu quota quá cao |
-| Load balancer | Phân phối request tới backend khỏe mạnh | Không làm tăng năng lực DB, cache hoặc dịch vụ ngoài |
-| Application | Giới hạn concurrency, input, workload và retry | Cần tối ưu logic nghiệp vụ và resource budgeting |
-| Database/cache/queue | Cô lập pool, quota truy vấn, caching và backpressure | Một shared backend vẫn có thể là nút cổ chai |
-| Observability/SOC | Phát hiện, xác minh, đánh giá mitigation | Thiếu dữ liệu nếu log/metrics pipeline bị quá tải |
+| Upstream / ISP / scrubbing | Mitigates link congestion and high-volume network traffic | Cannot fully distinguish subtle application operations |
+| CDN | Serves cacheable content near users; absorbs common requests | Personalized content, dynamic APIs, and cache misses still reach origin |
+| WAF / bot management | Evaluates HTTP rules, behavioral signals, and challenges where suited | False positives, sophisticated bots, non-browser APIs |
+| API gateway | Enforces client/tenant/route quotas, auth, and request limits | Does not reduce backend cost if quotas remain too generous |
+| Load balancer | Distributes requests to healthy backends | Cannot expand DB, cache, or external service capacity |
+| Application | Bounds concurrency, input sizes, workloads, and retries | Requires business-logic optimization and resource budgeting |
+| Database/cache/queue | Pool isolation, query quotas, caching, and backpressure | A shared backend can still become a single bottleneck |
+| Observability/SOC | Detection, verification, mitigation assessment | Blind spots occur if log/metrics pipelines saturate |
 
-**Nguyên tắc quan trọng:** các lớp phải đặt trên **đường đi bắt buộc**. Nếu tên DNS trỏ qua CDN nhưng origin vẫn nhận kết nối trực tiếp từ Internet ngoài các nguồn CDN được cấp quyền, một số chính sách edge có thể bị bỏ qua. Khi giới hạn origin theo nguồn, cần dùng cơ chế nhận dạng kết nối CDN phù hợp và quản lý thay đổi địa chỉ của nhà cung cấp.
+**Core rule:** controls must sit on the **mandatory traffic path**. If DNS points to a CDN while the origin still accepts direct Internet connections outside authorized CDN sources, edge policies can be bypassed. When restricting origins by source, authenticate edge connections cleanly and manage provider IP updates carefully.
 
-## 7. Đo availability và nhận diện suy giảm dịch vụ
+## 7. Measuring availability and detecting service degradation
 
-L7 DoS nên được đánh giá theo **trải nghiệm của user hợp lệ**, không chỉ theo số request nghi vấn.
+L7 DoS should be evaluated through **legitimate user experience**, not solely suspicious request counts.
 
-### 7.1. Các nhóm chỉ số
+### 7.1. Metric groups
 
-| Nhóm | Chỉ số | Mục đích |
+| Group | Metrics | Purpose |
 |---|---|---|
-| Mức tải | Request/s theo route, tenant, client type | Biết tăng trưởng xảy ra ở đâu |
-| Độ trễ | p50, p95, p99 theo endpoint và thành phần | Phát hiện request bị chậm |
-| Chất lượng | Success rate, 5xx, timeout, 429, các business outcome | Đánh giá khả năng hoàn thành tác vụ |
-| Saturation | In-flight requests, worker busy, queue depth, CPU, DB pool wait | Tìm tài nguyên nghẽn |
-| Cache | Hit ratio, miss rate, origin fetch | Nhận biết tải dồn vào backend |
-| Edge enforcement | Allow/challenge/block/rate-limited counts | Đánh giá chính sách và tác động ngoài ý muốn |
-| Khả dụng | SLI/SLO, synthetic transactions từ vị trí được kiểm soát | Đánh giá người dùng thật có sử dụng được không |
-| An toàn vận hành | Telemetry loss, collector lag, log sampling | Xác định độ tin cậy của kết luận |
+| Load | Requests/s by route, tenant, client type | Identify where traffic growth occurs |
+| Latency | p50, p95, p99 by endpoint and component | Detect slowing requests |
+| Quality | Success rate, 5xx, timeouts, 429s, business outcomes | Assess task completion capability |
+| Saturation | In-flight requests, busy workers, queue depth, CPU, DB pool waits | Locate constrained resources |
+| Cache | Hit ratio, miss rate, origin fetches | Spot load shifting onto the backend |
+| Edge enforcement | Allow/challenge/block/rate-limited counts | Evaluate policies and unintended side effects |
+| Availability | SLIs/SLOs, synthetic transactions from controlled vantage points | Verify real users can still use the service |
+| Operational health | Telemetry loss, collector lag, log sampling | Gauge confidence in conclusions |
 
-**p95/p99** cần tính theo đúng khoảng thời gian, tập request và nhóm endpoint. Có thể p50 bình thường nhưng p99 tăng mạnh khi một số request chờ DB lock hoặc pool.
+**p95/p99** must be computed over consistent time windows, request sets, and endpoint groups. Median (p50) latency may look normal while p99 climbs sharply as requests stall behind DB locks or full pools.
 
-### 7.2. Request rate không đồng nghĩa offered load
+### 7.2. Request rate does not equal offered load
 
-Một biểu thức trực giác:
+Intuitively:
 
 \[
-\text{Tải công việc} \approx \sum_{i=1}^{n} \text{số request loại }i \times \text{chi phí xử lý loại }i
+\text{Workload} \approx \sum_{i=1}^{n} \text{count of request type } i \times \text{processing cost of type } i
 \]
 
-Đây là mô hình khái niệm, không phải công thức tính công suất chính xác cho mọi hệ thống. **Chi phí** có thể đo bằng CPU time, database query cost, memory, thời gian giữ worker hay tổng tải downstream. Hai endpoint có cùng request/s nhưng tài nguyên dùng khác nhau.
+This is a conceptual model, not an exact capacity formula for every system. **Cost** may represent CPU time, database query cost, memory, worker hold time, or total downstream load. Two endpoints receiving identical requests/s can consume vastly different resources.
 
-Các thành phần hàng đợi có mối liên hệ giữa tốc độ đến, thời gian xử lý và số request đang xử lý (ví dụ định luật Little trong điều kiện hệ ổn định). Khi hệ thống vượt khả năng phục vụ bền vững, queue sẽ tăng và độ trễ có thể tăng rất nhanh.
+Queuing components relate arrival rates, service times, and concurrency (e.g., Little's law in steady state). Once arrival rates exceed sustainable service capacity, queues grow and latency escalates rapidly.
 
-### 7.3. SLI và SLO
+### 7.3. SLIs and SLOs
 
-- **SLI (Service Level Indicator):** phép đo như tỷ lệ checkout thành công hoặc request hợp lệ dưới ngưỡng latency.
-- **SLO (Service Level Objective):** mục tiêu đối với SLI trong khoảng thời gian xác định.
-- **Error budget:** phần sai lệch được chấp nhận so với mục tiêu, giúp ưu tiên ứng phó và thay đổi.
+- **SLI (Service Level Indicator):** a measurement such as successful checkout rate or legitimate requests served under a latency threshold.
+- **SLO (Service Level Objective):** the target for an SLI over a defined window.
+- **Error budget:** allowable deviation from the target, guiding incident response and change prioritization.
 
-Ví dụ chính sách: mục tiêu chức năng checkout hoàn thành đủ nhanh với tỷ lệ kỳ vọng do nhóm sản phẩm/SRE xác định. Trong sự cố, đội phòng thủ ưu tiên duy trì hành trình checkout thay vì mọi endpoint phụ như báo cáo phân tích.
+Policy example: product/SRE teams define checkout completion latency and success targets. During an incident, defenders prioritize keeping checkout healthy over non-critical endpoints like analytics exports.
 
-Không đưa ra một con số SLO chung cho mọi ứng dụng; ngân hàng, game, cổng thông tin và trang nội dung có mức độ chịu lỗi khác nhau.
+No single SLO fits every application; banking, gaming, informational portals, and content sites have different tolerances.
 
-## 8. Rate limiting và quota: khống chế lượng việc được nhận
+## 8. Rate limiting and quotas: controlling admitted work
 
-**Rate limiting** giới hạn tần suất request hoặc tài nguyên tiêu thụ theo một khóa định danh, tuyến hoặc chính sách. Đây là một lớp phòng vệ quan trọng nhưng cần thiết kế đúng để tránh chặn lưu lượng hợp lệ.
+**Rate limiting** caps request frequencies or resource consumption per identity key, route, or policy. It is an essential defensive layer, yet must be carefully designed to avoid blocking legitimate traffic.
 
-### 8.1. Các phương pháp phổ biến
+### 8.1. Common algorithms
 
-| Phương pháp | Cách tư duy | Ưu điểm | Điều cần thận trọng |
+| Method | Mechanism | Strengths | Cautions |
 |---|---|---|---|
-| Fixed window | Đếm request trong từng khoảng thời gian | Đơn giản | Có thể tạo burst ở ranh giới hai cửa sổ |
-| Sliding window | Theo dõi tập request trong khoảng trượt | Phản ánh tải mượt hơn | Chi phí lưu trạng thái và độ chính xác |
-| Token bucket | Token được bổ sung theo tốc độ, request tiêu token | Cho phép burst hữu hạn có kiểm soát | Bucket size/rate phải dựa vào năng lực backend |
-| Leaky bucket / queue | Điều hòa tốc độ xử lý theo nhịp | Làm mượt tải | Queue quá dài vẫn làm người dùng chờ và dùng bộ nhớ |
-| Concurrency limit | Giới hạn số request đang xử lý cùng lúc | Trực tiếp bảo vệ worker/pool | Cần timeout và cơ chế từ chối khi bão hòa |
-| Cost-based quota | Request tiêu ngân sách theo chi phí ước tính | Hữu ích cho API nặng/GraphQL/report | Cần đo và cập nhật cost model |
+| Fixed window | Counts requests per discrete interval | Simple | Can allow double bursts across window boundaries |
+| Sliding window | Tracks requests across a rolling interval | Smoother load representation | Higher state storage and precision tradeoffs |
+| Token bucket | Tokens refill at steady rate; requests spend tokens | Permits bounded bursts cleanly | Bucket size/rate must align with backend capacity |
+| Leaky bucket / queue | Smooths output processing pace | Levels out spiky load | Long queues still add latency and consume memory |
+| Concurrency limit | Caps simultaneous in-flight requests | Directly shields workers and pools | Requires timeouts and early rejection at saturation |
+| Cost-based quota | Requests draw from a budget by estimated cost | Ideal for heavy APIs/GraphQL/reports | Requires measuring and maintaining cost models |
 
-### 8.2. Token bucket bằng ví dụ khái niệm
+### 8.2. Conceptual token bucket flow
 
-Giả sử policy tạo token theo tốc độ đã cấu hình và một request tiêu một token. Bucket có dung lượng hữu hạn cho phép một đợt truy cập ngắn, còn về dài hạn mức request được chấp nhận chịu giới hạn theo tốc độ bổ sung token.
+Suppose policy generates tokens at a configured rate and each request consumes one token. A finite bucket accommodates brief legitimate bursts while keeping sustained request acceptance bounded by the refill rate.
 
 ~~~text
-Bucket còn token?
+Bucket has tokens?
     |
-    +-- Có --> Trừ token --> Request được tiếp tục theo các rule khác
+    +-- Yes --> Deduct token --> Request proceeds to subsequent rules
     |
-    +-- Không --> Trả 429 / xếp hàng ngắn / challenge / quyết định khác
+    +-- No --> Return 429 / brief queue / challenge / other policy action
 ~~~
 
-Tùy ứng dụng, việc **xếp hàng** có thể tăng độ trễ và bộ nhớ; khi queue dài, từ chối sớm đôi khi bảo vệ availability tốt hơn. Policy cần phân biệt **được phép vào tầng tiếp theo** với **ứng dụng hoàn tất request**.
+Depending on the app, **queuing** increases latency and memory pressure; when queues grow long, failing fast often preserves overall availability better. Policies must distinguish **admitted to the next tier** from **completed by the application**.
 
-### 8.3. Chọn khóa giới hạn (rate-limit key)
+### 8.3. Selecting rate-limit keys
 
-Không nên dùng duy nhất IP nguồn cho mọi trường hợp:
+Avoid keying solely on source IP across all scenarios:
 
-- Người dùng đi qua **carrier-grade NAT**, proxy công ty hoặc Wi-Fi đông có thể dùng chung một public IP.
-- IPv6 có nhiều địa chỉ cho cùng một thiết bị; cần lựa chọn prefix hoặc identity phù hợp với quyền riêng tư và chuẩn vận hành.
-- Nguồn phân tán có thể gửi ít request trên mỗi IP nhưng tổng tải lớn.
-- Account/token có thể bị chia sẻ hoặc bị lộ; quota theo account cần kết hợp phát hiện lạm dụng.
-- Gateway đặt sau CDN có thể nhìn thấy **IP của proxy** thay vì IP client nếu không cấu hình tin cậy đúng.
+- Users behind **carrier-grade NAT**, corporate proxies, or busy Wi-Fi share one public IP.
+- IPv6 grants multiple addresses per device; choose prefixes or identities aligned with privacy and operational norms.
+- Distributed sources may keep per-IP rates low while overwhelming the aggregate backend.
+- Accounts/tokens can be shared or leaked; account quotas need abuse detection alongside them.
+- Gateways behind a CDN may see the **proxy IP** instead of the client IP unless trust headers are configured securely.
 
-Khóa thường cần phối hợp: **user/tenant/API key đã xác thực + endpoint/operation + quyền và resource budget**, bổ sung network signals khi thích hợp. Header chứa IP client chỉ được tin nếu do proxy được tin cậy thiết lập và chuỗi proxy được cấu hình đúng; không tin trực tiếp giá trị header do client tùy ý gửi.
+Keys typically combine **authenticated user/tenant/API key + endpoint/operation + privileges and resource budget**, supplemented by network signals where helpful. Client-IP headers may only be trusted when set by verified proxies along a properly configured proxy chain; never blindly trust arbitrary client-supplied headers.
 
-### 8.4. Rate limiting theo route và độ nhạy
+### 8.4. Rate limiting by route and sensitivity
 
-Ví dụ ma trận **khái niệm**, chưa phải cấu hình của vendor:
+A **conceptual** matrix, not vendor configuration:
 
-| Nhóm endpoint | Đặc tính tải | Cơ chế chính |
+| Endpoint group | Load profile | Primary controls |
 |---|---|---|
-| Nội dung tĩnh công khai | Cache được, chi phí origin thấp | CDN cache, policy chống burst ở edge |
-| API đọc nhẹ | Nhiều request hợp lệ | Quota theo client/tenant + concurrency có giới hạn |
-| Tìm kiếm nâng cao | Chi phí biến động | Cost budget, giới hạn độ phức tạp và trang |
-| Đăng nhập/quên mật khẩu | Nhạy cảm với lạm dụng và người dùng thật | Quota theo account/network signals, bảo vệ xác thực, anti-automation phù hợp |
-| Export/báo cáo | Chi phí DB/CPU lớn | Async job, quota theo user/tenant, hàng đợi và thời hạn |
-| API nội bộ | Danh tính workload, SLO phụ thuộc downstream | Service-level quota, mTLS, circuit breaker |
-| Health check | Phải ổn định khi sự cố | Policy riêng, nguồn/identity đáng tin, không bỏ toàn bộ bảo vệ |
+| Public static content | Cacheable, low origin cost | CDN cache, edge anti-burst policies |
+| Lightweight read APIs | High legitimate volume | Per-client/tenant quotas + bounded concurrency |
+| Advanced search | Variable cost | Cost budgets, query complexity and pagination limits |
+| Login/password reset | Sensitive to abuse and real users | Account/network-signal quotas, auth protections, suited anti-automation |
+| Exports/reports | Heavy DB/CPU cost | Async jobs, per-user/tenant quotas, queues, and deadlines |
+| Internal APIs | Workload identities, downstream SLOs | Service-level quotas, mTLS, circuit breakers |
+| Health checks | Must remain stable during incidents | Dedicated policies, trusted sources/identities, without stripping all safety |
 
-Một con số request/s áp dụng đồng loạt có thể vừa **quá chặt** với API nhẹ, vừa **quá lỏng** với một thao tác tốn tài nguyên.
+A single global requests/s limit is simultaneously **too tight** for lightweight APIs and **too loose** for expensive operations.
 
-### 8.5. Phản hồi khi giới hạn
+### 8.5. Responses when limiting
 
-Một ứng dụng HTTP có thể dùng **429 Too Many Requests** khi giới hạn theo chính sách; **503 Service Unavailable** có thể phù hợp với tình trạng tạm thời không còn năng lực. Có thể kèm **Retry-After** khi biết thời gian phù hợp, nhưng không bảo đảm mọi client sẽ tuân thủ.
+HTTP applications typically return **429 Too Many Requests** for policy-based rate limits; **503 Service Unavailable** suits temporary capacity exhaustion. Adding **Retry-After** when recovery intervals are known can help, though not all clients honor it.
 
-Không tạo hệ thống retry vô hạn chỉ vì server trả 429/503. Clients cần backoff, jitter và retry budget. Một số nghiệp vụ (ví dụ thanh toán) cần **idempotency key** để tránh thực thi nhiều lần khi client thử lại sau timeout.
+Never let clients retry endlessly upon receiving 429/503. Clients need backoff, jitter, and retry budgets. Sensitive operations (such as payments) require **idempotency keys** so retries after timeouts do not duplicate execution.
 
-## 9. WAF và bot management
+## 9. WAF and bot management
 
-**Web Application Firewall (WAF)** có thể kiểm tra thuộc tính HTTP, loại request, một số pattern khai thác, reputation, hành vi và chính sách ứng dụng. Tùy nhà cung cấp, WAF kết hợp rate limiting, bot classification hoặc challenge.
+A **Web Application Firewall (WAF)** inspects HTTP attributes, request shapes, exploit signatures, reputation, behavior, and application policies. Depending on the vendor, WAFs integrate rate limiting, bot classification, or challenges.
 
-### 9.1. Các hành động có thể dùng
+### 9.1. Available enforcement actions
 
-- **Observe/log only:** thu thập tín hiệu trước khi siết rule, phù hợp giai đoạn học baseline.
-- **Rate limit:** giảm tốc độ của nhóm request có điều kiện.
-- **Challenge:** kiểm tra khả năng tương tác theo cơ chế nhà cung cấp, cần cân nhắc tác động tới người dùng.
-- **Block/deny:** từ chối request khớp tín hiệu đủ tin cậy.
-- **Route/tier:** chuyển một số request sang đường xử lý có quota thấp hơn hoặc giữ nội dung tĩnh.
-- **Allowlist có kiểm soát:** dành cho các dịch vụ giám sát và tích hợp được xác minh, có hạn phạm vi.
+- **Observe/log only:** gather telemetry before enforcing rules, ideal for learning baselines.
+- **Rate limit:** throttle subsets of requests matching specific criteria.
+- **Challenge:** test client interactivity using provider mechanisms, weighing user friction carefully.
+- **Block/deny:** reject requests matching high-confidence malicious signals.
+- **Route/tier:** steer selected requests to lower-quota pools or cached static responses.
+- **Controlled allowlists:** scoped exemptions for verified monitoring and partner integrations.
 
-**WAF không luôn đọc được traffic sau khi request đã rời điểm kết thúc TLS**, và WAF ở Internet không kiểm soát mặc nhiên API nội bộ hay traffic east-west không đi qua nó.
+**A WAF cannot always inspect traffic after it leaves the TLS termination point**, and an Internet-facing WAF does not automatically inspect internal APIs or east-west flows bypassing it.
 
-### 9.2. Tránh gây hại cho người dùng hợp lệ
+### 9.2. Avoiding harm to legitimate users
 
-Các thử thách trình duyệt/captcha có thể làm hỏng **mobile app, API client, accessibility và thiết bị không tương tác**. Hệ thống cần luồng riêng cho client được cấp danh tính, API key, mTLS hoặc token theo chính sách. Một IP công cộng đại diện nhiều người dùng có thể gây false positive khi giới hạn quá chặt.
+Browser/CAPTCHA challenges can break **mobile apps, API clients, accessibility tools, and headless integrations**. Provide separate authenticated flows via API keys, mTLS, or policy-backed tokens for programmatic clients. Shared public IPs can also produce false positives under overly strict thresholds.
 
-Nên thử nghiệm rule bằng **telemetry thật và traffic đã được cấp phép**, có công tắc rollback, nhóm owner và theo dõi tỷ lệ hoàn thành nghiệp vụ của người dùng hợp lệ.
+Test rules using **real telemetry and authorized traffic**, backed by instant rollback switches, clear owners, and tracking of legitimate user business completion rates.
 
-### 9.3. WAF signature khác chống quá tải
+### 9.3. WAF signatures differ from overload protection
 
-Một rule WAF phát hiện payload khai thác đã biết không đồng nghĩa bảo vệ khỏi request flood hợp lệ về cú pháp. Ngược lại, quota và concurrency controls có thể giảm tải L7 dù không phát hiện một exploit cụ thể. Phải kết hợp **lọc theo rủi ro request** và **quản lý ngân sách tài nguyên backend**.
+A WAF signature blocking known exploit payloads does not stop syntactically valid request floods. Conversely, quotas and concurrency controls reduce L7 load even when requests contain no known exploit. Pair **request-risk filtering** with **backend resource budgeting**.
 
-## 10. CDN, caching và bảo vệ origin
+## 10. CDN, caching, and origin shielding
 
-CDN giúp phục vụ nội dung có thể cache ở edge, giảm số request tới hệ thống gốc. Với ứng dụng có nhiều nội dung công khai, đây là lớp phòng vệ quan trọng trước đợt tăng tải.
+CDNs serve cacheable content from the edge, reducing requests reaching origin servers. For applications with substantial public content, this is a major buffer against traffic surges.
 
-### 10.1. Những câu hỏi cần giải quyết khi cache
+### 10.1. Questions to resolve before caching
 
-- Response có công khai không? Có chứa dữ liệu theo user, token, giỏ hàng hay phiên?
-- Cache key dựa vào path, query, header và cookie nào là cần thiết?
-- Thời hạn cache có phù hợp với tính chính xác của dữ liệu không?
-- Khi backend lỗi, có thể phục vụ nội dung cũ theo chính sách (stale) không?
-- Có cơ chế request coalescing để tránh nhiều miss đồng thời cùng một object không?
-- Origin có bị truy cập trực tiếp ngoài CDN không?
-- Có thể nhận biết cache hit/miss theo route và cảnh báo khi miss rate tăng không?
+- Is the response truly public, or does it contain user, token, cart, or session data?
+- Which path, query, header, and cookie components are required in the cache key?
+- Does cache TTL match data freshness requirements?
+- During backend outages, can policy-approved stale content be served?
+- Is request coalescing enabled to prevent simultaneous cache misses on the same object?
+- Can the origin be reached directly bypassing the CDN?
+- Are per-route cache hit/miss metrics monitored and alerted on sudden miss spikes?
 
-**Không cache nhầm dữ liệu cá nhân giữa nhiều user.** Một rule cache sai có thể gây lộ dữ liệu, làm ảnh hưởng tính bí mật dù availability được cải thiện.
+**Never accidentally cache personalized data across users.** A misconfigured cache rule can leak sensitive data, trading confidentiality for availability.
 
-### 10.2. Bảo vệ origin
+### 10.2. Protecting the origin
 
-Một sơ đồ mong muốn:
+Target architecture:
 
 ~~~text
-Client Internet --> CDN/WAF --> Origin
-                           [Chỉ đường được cấp quyền từ edge tới origin]
-Client Internet ----X------> Origin trực tiếp (nếu không cần)
+Internet Client --> CDN/WAF --> Origin
+                        [Only authorized edge-to-origin paths]
+Internet Client ----X------> Direct to Origin (where unrequired)
 ~~~
 
-Điểm **X** là mục tiêu chính sách, cần được thực thi bằng nguồn edge đáng tin, kết nối được xác thực hoặc private origin integration phù hợp. Khi nhà cung cấp CDN có thay đổi dải IP, rule origin phải được cập nhật có kiểm soát. Chỉ ẩn hostname/IP origin trong tài liệu không đủ thay thế ACL/firewall.
+Point **X** is a policy goal enforced via trusted edge source restrictions, authenticated origin pulls, or private origin integrations. Update origin firewall rules safely whenever CDN IP ranges change. Simply keeping origin hostnames/IPs undocumented does not replace ACLs/firewalls.
 
-### 10.3. Không phải mọi API đều cache được
+### 10.3. Not every API can be cached
 
-Các endpoint đặt hàng, tài khoản, thanh toán, dữ liệu thời gian thực hoặc response phân quyền thường cần xử lý tại origin. Với chúng, **rate limit, authentication, idempotency, circuit breaker, queue và cost controls** có thể quan trọng hơn cache.
+Endpoints handling orders, accounts, payments, real-time data, or authorization-specific responses generally require origin processing. For these, **rate limits, authentication, idempotency, circuit breakers, queues, and cost controls** matter more than caching.
 
-## 11. Bảo vệ tài nguyên backend và ngăn sự cố dây chuyền
+## 11. Protecting backend resources and preventing cascading failures
 
-Khi traffic đi qua edge, hệ thống vẫn cần tự bảo vệ nếu tải vượt khả năng.
+Once traffic passes the edge, backend services still require internal safeguards against overload.
 
 ### 11.1. Bounded concurrency
 
-Giới hạn số request/job đồng thời cho từng loại công việc, đặc biệt tại DB connection pool, search service và các endpoint nặng. Nếu đạt giới hạn, áp dụng **queue ngắn, từ chối sớm hoặc giảm chất lượng có kiểm soát**. Queue không giới hạn chỉ chuyển vấn đề từ CPU sang bộ nhớ và độ trễ.
+Cap concurrent requests or jobs per workload class, especially around DB connection pools, search engines, and heavy endpoints. Once saturated, use **short queues, fail-fast rejection, or controlled degradation**. Unbounded queues simply convert CPU saturation into memory exhaustion and severe latency.
 
-### 11.2. Timeout, circuit breaker và retry budget
+### 11.2. Timeouts, circuit breakers, and retry budgets
 
-- **Timeout:** không giữ worker mãi để chờ dependency không phản hồi.
-- **Circuit breaker:** tạm ngừng gọi dependency liên tục thất bại, tùy logic ứng dụng.
-- **Retry budget:** hạn chế số lần thử lại ở mọi tầng để tránh khuếch đại.
-- **Jitter:** phân tán thời điểm retry giữa các client.
-- **Deadline propagation:** chuyển giới hạn thời gian của một request qua các lời gọi downstream.
-- **Bulkhead:** tách pool tài nguyên của những chức năng khác nhau để sự cố tại một nhóm không chiếm hết năng lực của nhóm khác.
+- **Timeouts:** avoid holding workers indefinitely on unresponsive dependencies.
+- **Circuit breakers:** temporarily stop calling persistently failing dependencies per application logic.
+- **Retry budgets:** cap retries across all tiers to prevent internal amplification.
+- **Jitter:** randomize retry delays across clients to avoid synchronized spikes.
+- **Deadline propagation:** pass remaining request time budgets downstream across service calls.
+- **Bulkheads:** isolate resource pools across functions so a failing feature cannot starve unrelated critical pools.
 
-Ví dụ, nếu chức năng báo cáo đang bão hòa, **bulkhead** giúp giữ worker cho trang đăng nhập và thanh toán. Điều này thể hiện **ưu tiên tính sẵn sàng của nghiệp vụ quan trọng**, không chỉ giữ tổng CPU dưới ngưỡng.
+For instance, if reporting becomes saturated, **bulkheads** preserve workers for login and checkout. This prioritizes **availability of critical business journeys** over keeping aggregate CPU below an arbitrary number.
 
-### 11.3. Async job và phân bổ công việc
+### 11.3. Async jobs and work distribution
 
-Đối với export, xử lý hình ảnh, báo cáo lớn hoặc tác vụ lâu, thay vì giữ một HTTP request chờ toàn bộ kết quả, ứng dụng có thể gửi job vào queue và trả ID để theo dõi trạng thái.
+For exports, image processing, large reports, or long-running tasks, instead of holding an HTTP connection open until completion, enqueue jobs and return a status-tracking ID.
 
-Nhưng queue cũng cần **quota theo user/tenant, giới hạn số job đang chờ, tuổi tối đa, idempotency và cơ chế hủy**. Nếu cho enqueue vô hạn, tải vẫn tích tụ và gây mất availability của worker hoặc kho lưu trữ.
+Queues themselves require **per-user/tenant quotas, pending job caps, max TTLs, idempotency, and cancellation paths**. Unbounded enqueuing merely shifts exhaustion onto workers and queue storage.
 
-### 11.4. Database và dịch vụ dữ liệu
+### 11.4. Databases and data services
 
-- Giới hạn connection pool và thời gian chờ truy vấn theo nghiệp vụ.
-- Theo dõi slow queries, lock contention, read/write hotspots.
-- Đặt pagination và giới hạn số lượng bản ghi hợp lý.
-- Cân nhắc precomputation, index phù hợp, cache và read replicas khi đúng nhu cầu.
-- Phân quyền truy cập DB và nhóm workload để một backend không chiếm toàn bộ tài nguyên.
-- Quan sát **query cost per route**, không chỉ request/s tại frontend.
+- Cap connection pools and query timeouts aligned with business needs.
+- Monitor slow queries, lock contention, and read/write hotspots.
+- Enforce sensible pagination and record-count limits.
+- Evaluate precomputation, proper indexing, caching, and read replicas where warranted.
+- Separate DB permissions and workload classes so one backend cannot starve all shared resources.
+- Track **query cost per route**, not merely frontend requests/s.
 
-Giải pháp mở rộng ngang application không tự khắc phục bottleneck tại DB. Autoscaling cần được đặt trong mô hình giới hạn công suất của toàn bộ chuỗi.
+Scaling stateless app tiers horizontally does not fix a database bottleneck. Autoscaling must respect capacity limits across the entire call chain.
 
-## 12. Kết hợp DDoS protection ở L3/L4 với bảo vệ L7
+## 12. Combining L3/L4 DDoS protection with L7 defenses
 
-Một sự kiện L7 DDoS có thể đồng thời gây nhiều kết nối, TLS handshake hoặc nghẽn mạng. Nếu uplink đã bão hòa, WAF đặt sau uplink không nhận đủ packet để đưa ra quyết định; cần sự hỗ trợ của **ISP, CDN hoặc dịch vụ chống DDoS upstream**.
+An L7 DDoS event can simultaneously generate connection storms, TLS handshake load, or network congestion. If the uplink saturates, a WAF behind it never sees enough packets to act; **ISP, CDN, or upstream DDoS mitigation** is required.
 
-| Triệu chứng ưu thế | Điểm phòng thủ gần nguồn nghẽn | Các lớp tiếp theo |
+| Dominant symptom | Defense point nearest bottleneck | Subsequent layers |
 |---|---|---|
-| Đường truyền sắp bão hòa | ISP/upstream, scrubbing, CDN ingress | Firewall/edge sau khi traffic đã được giảm |
-| SYN/connection saturation | Hạ tầng chống DDoS L3/L4 và quản lý kết nối | TLS termination, WAF |
-| Nhiều HTTPS request hợp lệ về cú pháp | CDN/WAF, bot management, request quota | API gateway, app concurrency |
-| DB chịu tải quá lớn | Cost/quota tại app, cache, queue, DB pool | Query optimization, autoscaling có giới hạn |
-| DNS authoritative bị quá tải | DNS provider có năng lực phân tán/anycast và rate protection | Health checks, authoritative DNS architecture |
-| Retry storm nội bộ | Client retry controls, circuit breaker, service quotas | Bulkhead, admission control, telemetry |
+| Link nearing saturation | ISP/upstream, scrubbing, CDN ingress | Edge firewalls once volume is reduced |
+| SYN/connection saturation | L3/L4 DDoS infrastructure and connection management | TLS termination, WAF |
+| Heavy syntactically valid HTTPS requests | CDN/WAF, bot management, request quotas | API gateway, app concurrency |
+| Database overloaded | App cost/quotas, caching, queues, DB pools | Query optimization, bounded autoscaling |
+| Authoritative DNS overloaded | Distributed/Anycast DNS provider with rate protections | Health checks, authoritative architecture |
+| Internal retry storm | Client retry controls, circuit breakers, service quotas | Bulkheads, admission control, telemetry |
 
-**Mỗi lớp có độ trễ phản ứng và trách nhiệm riêng.** Nhà mạng xử lý nghẽn upstream; nhóm bảo mật điều chỉnh edge/WAF; nhóm ứng dụng chịu trách nhiệm giới hạn chi phí endpoint; SRE đảm bảo SLO và vận hành khôi phục.
+**Each layer has distinct response latencies and owners.** Network carriers handle upstream congestion; security tunes edge/WAF controls; app teams govern endpoint costs; SREs safeguard SLOs and recovery.
 
-### 12.1. IP allowlist và rủi ro mở đường vòng
+### 12.1. IP allowlists and bypass risks
 
-Chính sách chỉ tin một số dải IP có thể hữu ích cho origin/CDN hoặc dịch vụ private, nhưng không nên tin một header HTTP do client tự đặt để xác nhận nguồn. Quy tắc ở origin cần dựa trên kết nối đến từ proxy đáng tin theo hạ tầng thực tế và nên có **xác thực giữa các thành phần** khi phù hợp.
+Allowlisting specific IP ranges works well between CDNs and origins or for private services, provided client-supplied HTTP headers are never trusted as source proof. Origin controls must authenticate real connections from trusted proxies and use **inter-component authentication** where appropriate.
 
-Trong môi trường cloud/Kubernetes, kiểm tra cả public LB, private LB, ingress, NodePort, security group, network ACL, host firewall, service mesh và các đường peering có thể bỏ qua edge.
+In cloud/Kubernetes environments, audit public LBs, private LBs, Ingresses, NodePorts, security groups, network ACLs, host firewalls, service meshes, and peering links for unintended edge bypasses.
 
-## 13. Bảo vệ các endpoint nhạy cảm
+## 13. Protecting sensitive endpoints
 
-### 13.1. Đăng nhập, OTP và khôi phục tài khoản
+### 13.1. Login, OTP, and account recovery
 
-Những endpoint này có chi phí xử lý và yêu cầu bảo mật riêng. Một số vấn đề cần kết hợp:
+These endpoints carry high processing costs and specialized security requirements:
 
-- Chống thử mật khẩu liên tục, credential stuffing và lạm dụng OTP theo danh tính/account.
-- Rate limit phù hợp theo account, thiết bị, tenant và tín hiệu mạng; tránh tạo khả năng gây khóa tài khoản hàng loạt cho người khác.
-- Bảo vệ khả năng truy cập của người dùng thật khi hệ thống đang chịu tải.
-- Thực thi MFA và authorization độc lập với rate limiting.
-- Bảo vệ credential và không ghi mật khẩu/token vào access log.
+- Defend against brute-force guessing, credential stuffing, and OTP abuse keyed by identity/account.
+- Calibrate rate limits by account, device, tenant, and network signals without enabling attackers to lock out legitimate users en masse.
+- Preserve legitimate user access even while under heavy load.
+- Enforce MFA and authorization independently of rate limiting.
+- Protect credentials and never log passwords or tokens in access logs.
 
-**Lưu ý:** việc trả 429 liên tiếp tới user thật có thể trở thành một dạng denial of service do chính phòng vệ gây ra. Chính sách cần đánh giá tác động theo nhóm người dùng và độ tin cậy của tín hiệu bot.
+**Note:** serving repeated 429s to real users can itself become a self-inflicted denial of service. Evaluate policies by user segment and confidence in bot signals.
 
-### 13.2. API công khai và API theo khách hàng
+### 13.2. Public and customer-facing APIs
 
-Có thể phân chia **quota theo plan/tenant/client identity**, tách đọc và ghi, đồng thời giới hạn số kết nối hoặc in-flight requests. Một tenant gây tải cao không nên làm cạn tài nguyên của các tenant khác; đây là bài toán **fairness và noisy-neighbor isolation**.
+Allocate **quotas by plan, tenant, or client identity**, separate read/write budgets, and cap concurrent connections or in-flight requests. One high-load tenant should not starve other tenants—this is the problem of **fairness and noisy-neighbor isolation**.
 
-Nếu token bị lộ, hệ thống cần có cơ chế thu hồi, đổi khóa, cảnh báo bất thường và giới hạn quyền. API key không chỉ là bộ đếm quota mà còn là thông tin nhạy cảm cần được bảo vệ.
+If tokens leak, support rapid revocation, key rotation, anomaly alerting, and scoped permissions. An API key is not merely a quota bucket; it is sensitive credential material.
 
-### 13.3. GraphQL và tìm kiếm
+### 13.3. GraphQL and search
 
-Thay vì chỉ đếm request, có thể sử dụng **depth/complexity limits**, pagination, query cost và thời hạn xử lý. Cần đánh giá câu truy vấn hợp lệ có chi phí cao và chọn cách giảm tải phù hợp, tránh làm hỏng chức năng tìm kiếm thiết yếu.
+Rather than counting raw requests, enforce **depth/complexity limits**, pagination, query cost budgets, and execution timeouts. Identify legitimate high-cost queries and optimize or offload them so essential search remains usable.
 
-### 13.4. Webhook và API của bên thứ ba
+### 13.4. Webhooks and third-party APIs
 
-Webhook thường do dịch vụ ngoài gọi và có thể dùng chung IP hoặc thay đổi nguồn. Nên xác thực chữ ký/request theo cơ chế đối tác, giới hạn payload và concurrency, idempotency và có queue xử lý. IP allowlist chỉ nên là lớp bổ sung khi nguồn IP được đối tác quản lý rõ ràng.
+Webhooks come from external providers that may share or rotate IPs. Verify partner request signatures, cap payload sizes and concurrency, enforce idempotency, and buffer with queues. Treat IP allowlists only as supplementary controls when partner egress ranges are well managed.
 
-Các tích hợp hợp lệ có thể retry khi nhận lỗi; ứng dụng cần phản hồi và cơ chế xử lý lại phù hợp để không tự tạo một cơn bão yêu cầu.
+Legitimate integrations retry on failure; return clear status codes and handle retries cleanly to avoid triggering retry storms.
 
-## 14. Giám sát, phát hiện và phân loại cảnh báo L7
+## 14. Monitoring, detection, and L7 alert triage
 
-Một hệ thống phát hiện tốt kết hợp **edge log + access log + APM + backend metrics + firewall/IDS/IPS + DNS + cloud audit**.
+Strong detection correlates **edge logs + access logs + APM + backend metrics + firewall/IDS/IPS + DNS + cloud audit logs**.
 
-### 14.1. Những tín hiệu có thể tương quan
+### 14.1. Signals worth correlating
 
-| Tín hiệu | Ý nghĩa tiềm năng | Cần xác minh thêm |
+| Signal | Potential meaning | Follow-up verification |
 |---|---|---|
-| RPS tăng mạnh ở một route | Đợt truy cập cao hoặc tập trung bất thường | Campaign, asset owner, traffic source, SLO |
-| p99 tăng và worker saturation | Nút nghẽn trong chuỗi xử lý | CPU, DB pool, queue, downstream |
-| WAF challenge/block tăng | Edge đang thực thi phòng vệ | Tỷ lệ client thật bị ảnh hưởng, rule version |
-| 429 tăng | Quota/rate limit đang tác động | Rate-limit key, bot signals, hành trình hợp lệ |
-| 503 tăng | Tải quá công suất hoặc dependency lỗi | Health check, LB, app/DB metrics |
-| Cache hit giảm đột ngột | Tải tới origin tăng | Deployment, cache key, TTL, request mix |
-| Retry count tăng | Có thể hình thành amplification nội bộ | Client behavior, backoff, timeout |
-| Nhiều nguồn IP, ít request mỗi nguồn | Phân tán hoặc tăng trưởng user hợp lệ | Identity, geography, network diversity, behavior |
-| Flow L3/L4 không tăng nhiều nhưng latency cao | Bottleneck tính toán hoặc lock/DB | APM traces, slow queries, job queue |
+| Sharp RPS jump on one route | High usage surge or focused abuse | Campaigns, asset owner, traffic source, SLO |
+| Rising p99 and worker saturation | Bottleneck inside processing chain | CPU, DB pools, queues, downstream services |
+| Rising WAF challenges/blocks | Edge actively enforcing defenses | Legitimate client impact rate, rule version |
+| Rising 429s | Quotas/rate limits engaging | Rate-limit keys, bot signals, legitimate journeys |
+| Rising 503s | Capacity exhausted or failed dependency | Health checks, LB, app/DB metrics |
+| Sudden drop in cache hits | Load surging onto origin | Deployments, cache keys, TTLs, request mix |
+| Rising retry counts | Potential internal amplification | Client behavior, backoff, timeouts |
+| Many source IPs, low RPS per IP | Distributed flood or organic user growth | Identity, geography, network diversity, behavior |
+| Flat L3/L4 flow rates with high latency | Compute bottleneck or DB lock contention | APM traces, slow queries, job queues |
 
-### 14.2. Thí dụ log tổng hợp giả định
+### 14.2. Illustrative synthetic log summary
 
 ~~~json
 {
@@ -495,119 +495,119 @@ Một hệ thống phát hiện tốt kết hợp **edge log + access log + APM 
 }
 ~~~
 
-Đây là **ví dụ minh họa** và các số đo chưa có baseline hoặc ngưỡng SLO, nên chưa kết luận rằng tấn công đang diễn ra. Tuy nhiên kết hợp request tăng, cache hit thấp, p95 cao, DB pool gần đầy và nhiều lỗi là tín hiệu đáng ưu tiên điều tra.
+This is an **illustrative example** without historical baselines or SLO thresholds, so it does not prove an active attack by itself. However, elevated requests paired with low cache hits, high p95 latency, nearly full DB pools, and error spikes warrants immediate investigation.
 
-### 14.3. Những nguyên tắc giảm false positive
+### 14.3. Principles for reducing false positives
 
-1. So sánh theo **route, tenant, loại client và giờ/ngày**; không lấy một ngưỡng từ toàn website.
-2. Xem **thay đổi mới triển khai**, marketing campaign và lịch batch.
-3. Tách request do **health check, monitoring hoặc crawler được phê duyệt**.
-4. Kiểm tra hệ quả trên **người dùng thật** bằng synthetic transaction và business outcome.
-5. Xác minh dữ liệu log có sampling/aggregation và thiết bị/collector có đang mất log.
-6. Khi ghi kết luận, tách **đã xác minh**, **giả thuyết**, **chưa biết**.
+1. Compare by **route, tenant, client type, and time of day/week**, never a single site-wide threshold.
+2. Check **recent deployments**, marketing campaigns, and scheduled batch jobs.
+3. Separate traffic from **health checks, monitoring, and approved crawlers**.
+4. Verify real-user impact via synthetic transactions and business outcomes.
+5. Check whether logs are sampled/aggregated or whether collectors are dropping events.
+6. Separate **verified facts**, **hypotheses**, and **unknowns** in incident summaries.
 
-NIDS/IPS có thể hỗ trợ phát hiện hành vi traffic bất thường, nhưng **L7 DoS qua HTTPS hợp lệ và đã mã hóa** có thể không có chữ ký nội dung rõ ràng. APM, WAF và backend metrics thường cần thiết để xác định chi phí thật.
+NIDS/IPS can assist with traffic anomaly detection, but **L7 DoS over valid encrypted HTTPS** often lacks clear packet signatures. APM, WAF, and backend telemetry are usually required to see true resource costs.
 
-## 15. Runbook ứng phó sự cố Application-layer DDoS
+## 15. Application-layer DDoS incident response runbook
 
-Một runbook hữu ích chỉ định trách nhiệm, cách ra quyết định và tiêu chí để đảo ngược mitigation. Trình tự dưới đây áp dụng cho các hệ thống do tổ chức quản lý hoặc được cấp quyền.
+An effective runbook defines ownership, decision rules, and reversal criteria. The phases below apply to organization-owned or authorized systems.
 
-### Giai đoạn A — Trước sự cố
+### Phase A — Pre-incident
 
-1. **Định nghĩa SLO và hành trình quan trọng:** login, checkout, tra cứu trạng thái, API của khách hàng.
-2. **Lập sơ đồ đường mạng:** ISP, DNS, CDN, WAF, LB, origin, DB, cache, queue và các đường bypass.
-3. **Xác định điểm nghẽn:** peak capacity, scaling lead time, DB pool, expensive endpoints.
-4. **Chuẩn bị telemetry:** có dashboard latency, errors, RPS, 429, pool, cache miss, WAF decisions và business outcomes.
-5. **Chuẩn bị policy:** rate-limit templates, emergency controls, trusted clients và phương án giảm tính năng phụ.
-6. **Xác nhận liên hệ:** on-call SRE, Security Operations, CDN/DDoS provider, ứng dụng, DB, truyền thông/CSKH.
-7. **Tập diễn tập:** dùng kiểm thử năng lực đã được phê duyệt trong staging hoặc môi trường lab, không tạo tải chưa kiểm soát trên production.
+1. **Define SLOs and critical journeys:** login, checkout, status lookup, customer APIs.
+2. **Map network paths:** ISP, DNS, CDN, WAF, LB, origin, DB, cache, queues, and potential bypass routes.
+3. **Identify bottlenecks:** peak capacity, scaling lead times, DB pools, expensive endpoints.
+4. **Prepare telemetry:** dashboards for latency, errors, RPS, 429s, pools, cache misses, WAF decisions, and business outcomes.
+5. **Prepare policies:** rate-limit templates, emergency controls, trusted client lists, and secondary-feature degradation plans.
+6. **Confirm contacts:** on-call SRE, Security Operations, CDN/DDoS providers, app, DB, and comms/support teams.
+7. **Drill:** run approved capacity drills in staging or lab environments without generating uncontrolled production load.
 
-### Giai đoạn B — Phát hiện và phân loại
+### Phase B — Detection and triage
 
-1. Xác minh người dùng thật có lỗi hay chỉ một dashboard bất thường.
-2. Xác định **đường bị nghẽn**: network, edge, TLS, gateway, app, DB, cache, queue hay downstream.
-3. Thu mẫu log/metrics đủ theo thời gian; ghi thay đổi gần nhất và mức độ chắc chắn của nhận định.
-4. Phân biệt **tăng tải hợp lệ, deployment regression, retry storm, sự cố provider và DoS nghi vấn**.
-5. Ước lượng mức ảnh hưởng theo SLO, nhóm người dùng, vùng địa lý và tài sản trọng yếu.
+1. Verify whether real users are failing or only a single dashboard looks anomalous.
+2. Pinpoint the **congested path**: network, edge, TLS, gateway, app, DB, cache, queue, or downstream.
+3. Gather time-aligned log/metric samples; record recent changes and assessment confidence.
+4. Distinguish **legitimate surge, deployment regression, retry storm, provider outage, and suspected DoS**.
+5. Estimate impact across SLOs, user segments, regions, and critical assets.
 
-### Giai đoạn C — Giảm tác động
+### Phase C — Mitigation
 
-Các phương án nên được lựa chọn theo **điểm nghẽn đã xác minh**:
+Select measures matching the **verified bottleneck**:
 
-- **Nghẽn đường Internet:** liên hệ upstream/CDN/DDoS provider; policy tại origin thường quá muộn nếu uplink đã đầy.
-- **Tải edge:** điều chỉnh WAF/rate limit có mục tiêu, tránh chặn rộng theo IP nếu traffic CGNAT.
-- **Cache miss lớn:** kiểm tra cache key, TTL, stale policy, origin shielding và tính hợp lệ của nội dung cache.
-- **Backend quá tải:** concurrency caps, request shedding, timeout, circuit breaker, tạm giảm tính năng không thiết yếu.
-- **DB bão hòa:** hạn chế query tốn tài nguyên, bật/điều chỉnh queue, giảm parallelism và mở rộng có cân nhắc khả năng data tier.
-- **Retry storm:** giảm retry, dùng backoff/jitter và hạn chế luồng từ các service gây khuếch đại.
+- **Internet link congestion:** engage upstream/CDN/DDoS provider; origin policies act too late if the uplink is full.
+- **Edge load:** tune targeted WAF/rate-limit rules; avoid broad IP blocks across CGNAT traffic.
+- **Heavy cache misses:** inspect cache keys, TTLs, stale policies, origin shielding, and cacheable content correctness.
+- **Backend overload:** concurrency caps, request shedding, timeouts, circuit breakers, temporary degradation of non-essential features.
+- **DB saturation:** restrict heavy queries, engage/tune queues, lower parallelism, and scale carefully respecting data-tier limits.
+- **Retry storms:** throttle retries, enforce backoff/jitter, and curb amplifying services.
 
-**Không bật toàn bộ cơ chế một cách mù quáng.** Nhiều thay đổi đồng thời khiến khó biết biện pháp nào hiệu quả, dễ làm hỏng hành trình nghiệp vụ và tạo áp lực lên service phụ. Ghi rule version, thời điểm, phạm vi và người duyệt.
+**Never flip all switches blindly at once.** Simultaneous changes obscure what worked, risk breaking business journeys, and shift pressure onto secondary services. Record rule version, timestamp, scope, and approver.
 
-### Giai đoạn D — Xác minh giảm tác động
+### Phase D — Mitigation verification
 
-Kiểm tra cùng lúc:
+Monitor simultaneously:
 
-- p95/p99 latency và success rate của nhóm request quan trọng.
-- Error rate/timeout/429/5xx và business completion.
-- Cache hit, origin RPS, worker/DB pool saturation.
-- WAF block/challenge và **false positive với user hợp lệ**.
-- Tình trạng queue/backpressure và downstream.
-- Việc giảm tải ở một route có chuyển nghẽn sang route khác hay không.
+- p95/p99 latency and success rates for critical request groups.
+- Error rates, timeouts, 429s, 5xx, and business completions.
+- Cache hit ratios, origin RPS, and worker/DB pool saturation.
+- WAF blocks/challenges and **false positives affecting legitimate users**.
+- Queue/backpressure state and downstream health.
+- Whether throttling one route pushed load onto another route.
 
-Một biểu đồ request/s giảm sau khi bật block **không tự chứng minh thành công** nếu user hợp lệ cũng bị chặn. Tiêu chí thành công là **khôi phục khả năng phục vụ chính đáng**.
+A drop in requests/s after turning on blocks **does not prove success** if legitimate users are blocked too. Success means **restoring legitimate availability**.
 
-### Giai đoạn E — Phục hồi và rút kinh nghiệm
+### Phase E — Recovery and post-incident review
 
-1. Hạ mitigation khẩn cấp theo từng bước, giữ monitoring.
-2. Khôi phục các tính năng tạm giảm khi resource budget cho phép.
-3. Đối chiếu timeline và evidence; loại bỏ suy đoán không được xác minh.
-4. Kiểm tra phát sinh chi phí cloud, autoscaling, cache và queue backlog.
-5. Viết postmortem nêu nguyên nhân, nút nghẽn, phạm vi ảnh hưởng, điều tốt/xấu và action owners.
-6. Cập nhật SLO, dashboard, runbook, rule, kiến trúc origin và bài test phòng thủ.
+1. Step down emergency mitigations gradually while watching telemetry.
+2. Restore temporarily degraded features as resource budgets recover.
+3. Reconcile timelines and evidence; strip out unverified speculation.
+4. Audit cloud spend, autoscaling state, caches, and remaining queue backlogs.
+5. Publish a postmortem detailing root causes, bottlenecks, impact scope, what worked/failed, and action owners.
+6. Update SLOs, dashboards, runbooks, rules, origin architecture, and defensive tests.
 
-## 16. Kiểm chứng phòng vệ trong lab và production
+## 16. Validating defenses in lab and production
 
-Đánh giá availability cần phương pháp kiểm thử được quản lý. **Không tự thực hiện stress test/traffic flood lên Internet, hệ thống của bên thứ ba hoặc production** khi chưa được phê duyệt cụ thể, vì việc kiểm thử có thể gây gián đoạn thật.
+Availability testing requires controlled methodology. **Never run unauthorized stress tests or traffic floods against the Internet, third-party systems, or production**, as testing can trigger real outages.
 
-### 16.1. Những phép kiểm tra không gây tải
+### 16.1. Non-intrusive inspection checks
 
-Có thể kiểm tra một số thông tin ở endpoint **do mình quản trị** bằng request đơn lẻ:
+You can verify basic behavior against endpoints **you administer** using single requests:
 
 ~~~bash
-# Quan sát response header của một dịch vụ localhost
+# Inspect response headers of a local service
 curl -I --max-time 5 http://127.0.0.1:8080/
 
-# Kiểm tra tình trạng listener tại host Linux được cấp quyền
+# Check listener states on an authorized Linux host
 ss -lnt
 
-# Xem số liệu giao diện theo quyền hệ thống
+# Inspect interface statistics within system privileges
 ip -s link
 ~~~
 
-Dịch vụ localhost ở cổng 8080 phải được bật từ trước nếu muốn nhận phản hồi. Các lệnh trên không đo được năng lực chống DDoS; chúng minh họa việc **quan sát đường xử lý** mà không tạo traffic lớn.
+A local service must already be listening on port 8080 to respond. These commands do not measure DDoS resilience; they illustrate **inspecting the request path** without generating heavy traffic.
 
-### 16.2. Cần kiểm tra những điều gì trong staging/lab?
+### 16.2. What to validate in staging/lab
 
-- Quota theo user/tenant/route có áp đúng không?
-- Khi vượt quota giả định, response và Retry-After có nhất quán với client không?
-- API hợp lệ dưới ngưỡng có hoạt động và trả kết quả đúng không?
-- Worker/DB/queue có bounded concurrency và timeout không?
-- Các cơ chế retry/backoff có tránh tải tích lũy không?
-- Hệ thống có ưu tiên hành trình chính khi chức năng phụ quá tải không?
-- Edge/WAF action và ứng dụng có ghi log đủ để giải thích quyết định không?
-- Client mobile/API/thiết bị hỗ trợ accessibility có vượt challenge hợp lệ không?
-- Khi tắt một chính sách khẩn cấp, có rollback nhanh và kiểm chứng được không?
+- Are quotas enforced accurately per user, tenant, and route?
+- Under simulated quota breach, do error responses and `Retry-After` match client expectations?
+- Do legitimate API calls below thresholds succeed with accurate results?
+- Do workers, DB pools, and queues enforce bounded concurrency and timeouts?
+- Do retry/backoff mechanisms prevent cumulative load buildup?
+- Does the system prioritize core journeys when secondary features overload?
+- Do edge/WAF actions and app logs clearly explain policy decisions?
+- Can mobile/API clients and accessibility tools pass legitimate flows without breaking on challenges?
+- When disabling an emergency policy, is rollback rapid and verifiable?
 
-Trong production, việc đánh giá thường dùng **observability, canary, synthetic transactions mức thấp và thay đổi policy có kiểm soát**. Capacity test cường độ cao cần kế hoạch riêng về giới hạn tải, thời điểm, quyền thử nghiệm và người giám sát.
+In production, rely on **observability, canary releases, low-rate synthetic transactions, and controlled policy rollouts**. High-intensity capacity tests require dedicated plans specifying load ceilings, windows, approvals, and live observers.
 
-## 17. Ví dụ một policy phòng thủ theo vai trò
+## 17. Example role-based defensive policy
 
-Đây là mẫu **khái niệm**, không phải cú pháp của CDN/WAF/API gateway cụ thể:
+This is a **conceptual** template, not vendor-specific CDN/WAF/API gateway syntax:
 
 ~~~yaml
 policy_id: "orders-search-protection"
 owner: "application-team"
-purpose: "Giữ tính sẵn sàng cho API tìm kiếm đơn hàng"
+purpose: "Maintain availability for the order search API"
 scope:
   service: "order-api"
   route: "/api/orders/search"
@@ -634,130 +634,130 @@ change_control:
   rollback: "documented"
 ~~~
 
-Trong thực tế, cần điền **ngưỡng đã đo, schema cụ thể của nhà cung cấp, danh tính đáng tin và cách lưu trữ counters phân tán**. Chỉ viết cấu hình khái niệm không tự tạo một rate limiter hoạt động.
+In production, populate **measured thresholds, vendor-specific schemas, trusted identities, and distributed counter stores**. Writing a conceptual policy alone does not instantiate a working rate limiter.
 
-### 17.1. Những lựa chọn cần được review
+### 17.1. Key design tradeoffs requiring review
 
-**Lưu trạng thái giới hạn:** nếu có nhiều instance gateway, bộ đếm giới hạn theo user có đồng bộ không? Chọn local hay centralized rate limiting ảnh hưởng đến độ nhất quán, latency và khả năng chịu lỗi.
+**Rate-limit state storage:** across multiple gateway instances, should per-user counters synchronize? Choosing local vs. centralized rate limiting trades consistency against latency and fault tolerance.
 
-**Khi rate-limit service bị lỗi:** fail-open có thể khiến backend quá tải; fail-closed có thể chặn user hợp lệ. Chính sách cần được quyết định theo loại endpoint và điều kiện lỗi, tránh một lựa chọn chung cho toàn hệ thống.
+**When the rate-limit service fails:** fail-open risks overloading the backend; fail-closed risks blocking legitimate users. Decide per endpoint criticality and failure mode rather than enforcing one blanket choice.
 
-**Phân quyền quản trị rule:** actor có quyền sửa WAF, bypass list hoặc quota có thể thay đổi khả năng phòng vệ. Cloud IAM, MFA, audit change và guardrail là những phần của thiết kế bảo mật, không chỉ của vận hành.
+**Rule administration privileges:** anyone able to edit WAF rules, bypass lists, or quotas can alter defensive posture. Cloud IAM, MFA, change auditing, and guardrails are integral parts of security design, not merely operations.
 
-**Audit:** lưu action theo rule ID, policy version, source identity đã được xác minh, route, thời điểm và kết quả, tránh ghi secret, token hay dữ liệu cá nhân không cần thiết.
+**Auditing:** record actions with rule ID, policy version, verified source identity, route, timestamp, and outcome, avoiding secrets, tokens, or unnecessary personal data.
 
-## 18. Tình huống thực hành và đáp án gợi ý
+## 18. Practice scenarios and suggested answers
 
-### Tình huống A — Nhiều request đến trang tĩnh
+### Scenario A — High traffic to static pages
 
-Traffic public tăng mạnh đến hình ảnh và CSS; CDN vẫn có cache hit cao, origin ổn định, người dùng hoàn thành tác vụ bình thường.
+Public traffic spikes to images and CSS; the CDN maintains a high cache hit ratio, the origin stays steady, and users complete tasks normally.
 
-**Câu hỏi:** có cần kết luận L7 DDoS đang làm hỏng dịch vụ không?
+**Question:** should this be declared an L7 DDoS outage?
 
-**Gợi ý:** chưa. Request lớn nhưng không gây suy giảm availability tại origin có thể là traffic hợp lệ hoặc một sự kiện edge đã hấp thụ. Theo dõi CDN, băng thông và security signals nhưng đánh giá tác động bằng SLO/SLI, không chỉ RPS.
+**Guidance:** no. High request counts causing no origin availability degradation may be legitimate demand or edge-absorbed events. Monitor CDN, bandwidth, and security signals, but evaluate impact via SLOs/SLIs rather than RPS alone.
 
-### Tình huống B — Trang tìm kiếm khiến DB pool cạn
+### Scenario B — Search page exhausting the DB pool
 
-p95 của search tăng, DB connection pool gần bão hòa trong khi tổng băng thông Internet thấp. Những trang khác vẫn tương đối bình thường.
+Search p95 rises and the DB connection pool nears saturation while overall Internet bandwidth remains low. Other pages continue working normally.
 
-**Câu hỏi:** nên ưu tiên lớp nào?
+**Question:** which layer should be prioritized?
 
-**Gợi ý:** điều tra **cost per search request, query plan, concurrency, pagination và timeout**, rồi áp quota theo route/identity, cache khi đúng và giảm tải backend. Chỉ lọc L3/L4 ở uplink không giải quyết nguyên nhân đang nằm ở DB.
+**Guidance:** investigate **cost per search request, query plans, concurrency, pagination, and timeouts**, then apply per-route/identity quotas, appropriate caching, and backend offloading. Filtering L3/L4 at the uplink will not fix an internal DB bottleneck.
 
-### Tình huống C — Chặn IP làm ảnh hưởng người dùng thật
+### Scenario C — IP blocking locks out real users
 
-Rate limit theo source IP khiến nhiều người dùng mạng di động không đăng nhập được; traffic đến từ một dải NAT lớn.
+Per-source-IP rate limiting prevents many mobile users from logging in; traffic originates from a large NAT range.
 
-**Câu hỏi:** vấn đề thiết kế ở đâu?
+**Question:** where is the design flaw?
 
-**Gợi ý:** một IP có thể đại diện nhiều người dùng qua CGNAT. Nên kết hợp account/session/tenant identity, hành vi và tín hiệu edge đáng tin, có giới hạn theo nghiệp vụ và giám sát false positive. Không bỏ toàn bộ phòng vệ chỉ vì một key không phù hợp.
+**Guidance:** one IP can represent many users behind CGNAT. Combine account/session/tenant identities, behavioral signals, and trusted edge indicators, enforce business-aligned caps, and monitor false positives. Never discard all defenses simply because one key was poorly chosen.
 
-### Tình huống D — Website bị chậm sau khi DB được mở rộng
+### Scenario D — Website stays slow after scaling the DB
 
-Đội SRE tăng replica DB nhưng độ trễ vẫn cao; dashboard cho thấy worker pool ở API đã đầy và retry tăng.
+SREs add DB read replicas, yet latency stays high; dashboards show full API worker pools and climbing retry counts.
 
-**Câu hỏi:** vì sao chỉ mở rộng DB chưa đủ?
+**Question:** why wasn't scaling the DB enough?
 
-**Gợi ý:** bottleneck có thể nằm tại application concurrency, connection handling hoặc retry storm. Cần tìm đúng điểm nghẽn và điều chỉnh admission, timeout, queue, retry và bulkhead theo telemetry.
+**Guidance:** the bottleneck may lie in application concurrency, connection handling, or a retry storm. Locate the true bottleneck and tune admission controls, timeouts, queues, retries, and bulkheads from telemetry.
 
-### Tình huống E — CDN đã bật nhưng origin vẫn chịu tải lớn
+### Scenario E — CDN enabled, yet origin remains heavily loaded
 
-Origin nhận nhiều request trực tiếp qua một endpoint ngoài đường CDN; WAF edge không ghi nhận tương ứng.
+The origin receives high volumes of direct requests bypassing the CDN path; the edge WAF logs no matching surge.
 
-**Câu hỏi:** lớp bảo vệ nào bị thiếu?
+**Question:** which protective layer is missing?
 
-**Gợi ý:** điểm kiểm soát edge không nằm trên tất cả đường tới origin. Kiểm tra DNS/public exposure, firewall/security group, LB, đường peering và cơ chế chỉ cho phép nguồn CDN/proxy đáng tin; xác thực kết nối khi phù hợp.
+**Guidance:** edge controls do not sit on every path to the origin. Audit DNS/public exposure, firewalls/security groups, LBs, peering paths, and origin rules restricting access strictly to trusted CDN/proxy sources and authenticated connections.
 
-### Tình huống F — API mobile gặp lỗi challenge
+### Scenario F — Mobile API breaks on bot challenges
 
-Sau khi bật bot challenge trên mọi request HTTP, trình duyệt web hoạt động nhưng ứng dụng mobile và webhook hợp lệ không qua được kiểm tra.
+After enabling bot challenges across all HTTP requests, web browsers work fine while mobile apps and legitimate webhooks fail validation.
 
-**Câu hỏi:** cần điều chỉnh thế nào?
+**Question:** how should this be adjusted?
 
-**Gợi ý:** phân loại client theo identity và loại endpoint; dùng token/mTLS/chữ ký webhook và quota cho API không có giao diện người dùng. Chỉ áp challenge tương tác khi có khả năng hoàn tất; kiểm thử accessibility và business completion.
+**Guidance:** segment clients by identity and endpoint type; use tokens, mTLS, webhook signatures, and quotas for non-browser APIs. Apply interactive challenges only where clients can complete them; test accessibility and business completion.
 
-### Tình huống G — Cloud tự mở rộng nhưng chi phí tăng mạnh
+### Scenario G — Cloud autoscales uncontrollably, driving up costs
 
-Autoscaling liên tục tạo instance khi traffic tăng, nhưng báo cáo vẫn chậm và bill cloud tăng.
+Autoscaling spins up instances as traffic rises, yet reporting stays slow and cloud bills surge.
 
-**Câu hỏi:** có nên chỉ tăng giới hạn autoscaling?
+**Question:** should autoscaling limits simply be raised higher?
 
-**Gợi ý:** chưa. Xem workload cost, DB bottleneck, queue, caching, per-tenant quota và unit economics. Autoscaling tăng năng lực nhưng không phải cách phòng ngừa chi phí vô hạn hoặc lạm dụng endpoint nặng.
+**Guidance:** no. Inspect workload costs, DB bottlenecks, queues, caching, per-tenant quotas, and unit economics. Autoscaling adds compute capacity but does not prevent runaway costs or heavy-endpoint abuse.
 
-### Tình huống H — Log WAF cho thấy block tăng, SLO vẫn giảm
+### Scenario H — WAF logs show rising blocks while SLO keeps dropping
 
-Sau khi bật một rule chặn mới, số request tới origin giảm nhưng tỷ lệ checkout thành công cũng giảm.
+After enabling a new blocking rule, origin requests fall, yet checkout completion drops alongside them.
 
-**Câu hỏi:** rule có hiệu quả không?
+**Question:** is the rule effective?
 
-**Gợi ý:** cần kiểm tra false positive và các hành trình nghiệp vụ, nhóm client, địa lý, user identity, challenge behavior. Mitigation chỉ đạt mục tiêu khi người dùng hợp lệ được phục vụ; có thể phải thu hẹp/rollback rule và dùng kiểm soát theo route chính xác hơn.
+**Guidance:** inspect false positives across business journeys, client types, geographies, user identities, and challenge behavior. Mitigation succeeds only when legitimate users stay served; narrow or roll back the rule and apply more accurate route-level controls.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-1. **Coi DoS chỉ là băng thông lớn.** L7 có thể làm nghẽn DB, worker hay queue khi Mbps thấp.
-2. **Tin rằng có firewall TCP/443 là đủ.** Firewall cho phép kết nối nghiệp vụ không kiểm soát toàn bộ chi phí API.
-3. **Chỉ nhìn tổng RPS.** Endpoint khác nhau có resource cost rất khác nhau.
-4. **Gán mọi traffic cao là tấn công.** Flash crowd, deployment, retry storm hoặc sự kiện kinh doanh có thể tạo mẫu tương tự.
-5. **Chặn IP quá rộng.** NAT của mạng di động, doanh nghiệp và shared proxy làm nhiều người dùng vô can bị ảnh hưởng.
-6. **Chỉ lọc ở origin khi uplink đã nghẽn.** Phải giải quyết tại upstream nếu điểm nghẽn nằm trước origin.
-7. **Bật WAF challenge cho mọi API.** Client không có trình duyệt không thể hoàn thành thử thách.
-8. **Cache sai nội dung phân quyền.** Có thể lộ dữ liệu giữa các user, làm mất tính bí mật.
-9. **Autoscale không có budget.** Tăng tài nguyên không khắc phục workload bất đối xứng hoặc downstream bottleneck.
-10. **Queue không giới hạn.** Giảm request fail trước mắt nhưng tích lũy độ trễ và bộ nhớ.
-11. **Retry không giới hạn.** Khi lỗi, client tự khuếch đại tải.
-12. **Quên đường trực tiếp tới origin.** WAF/CDN chỉ bảo vệ traffic đi qua chúng.
-13. **Không xét traffic east-west.** Service nội bộ có thể tạo overload ngoài phạm vi WAF Internet.
-14. **Không xem mức hoàn thành nghiệp vụ.** Giảm request không có ý nghĩa nếu user hợp lệ bị chặn.
-15. **Không giám sát logging pipeline.** Trong tải cao, mất log làm sai kết luận về traffic.
-16. **Không kiểm soát quyền sửa mitigation.** Một thay đổi IAM/rule có thể tắt bảo vệ hoặc mở đường bypass.
-17. **Không kiểm thử rollback.** Emergency policy còn tồn tại lâu sau sự cố, gây lỗi cho user.
-18. **Xem 429 là thất bại tuyệt đối.** Khi dùng đúng, từ chối có kiểm soát có thể duy trì SLO của người dùng ưu tiên và bảo vệ backend.
+1. **Equating DoS strictly with massive bandwidth.** L7 can saturate DBs, workers, or queues at low Mbps.
+2. **Believing a TCP/443 firewall suffices.** Allowing business traffic through a port does not bound API compute costs.
+3. **Watching only total RPS.** Endpoints vary drastically in resource cost.
+4. **Labeling every spike an attack.** Flash crowds, deployments, retry storms, and business events look similar.
+5. **Over-broad IP blocking.** Mobile CGNATs, enterprise gateways, and shared proxies affect many innocent users.
+6. **Filtering only at the origin when the uplink is full.** Remediate upstream if congestion occurs ahead of the origin.
+7. **Forcing WAF challenges onto APIs.** Non-browser clients cannot solve interactive challenges.
+8. **Caching authorization-scoped content.** Leaks data across users, breaking confidentiality.
+9. **Autoscaling without budgets.** Adding compute does not fix asymmetric workloads or downstream bottlenecks.
+10. **Unbounded queues.** Defer immediate failures while piling up latency and memory exhaustion.
+11. **Unbounded retries.** Clients amplify outages into self-inflicted floods.
+12. **Forgetting direct-to-origin paths.** WAFs/CDNs only protect traffic flowing through them.
+13. **Ignoring east-west traffic.** Internal services can overload backends outside Internet WAF visibility.
+14. **Ignoring business completion metrics.** Fewer requests mean nothing if real users are blocked.
+15. **Failing to monitor logging pipelines.** Dropped logs under load distort incident conclusions.
+16. **Weak control over mitigation permissions.** One IAM/rule change can disable defenses or open bypasses.
+17. **Untested rollbacks.** Stale emergency policies linger after incidents and break users.
+18. **Treating 429s as pure failure.** Used properly, controlled shedding preserves priority SLOs and shields backends.
 
-## 20. Checklist thiết kế và vận hành phòng vệ L7 DoS/DDoS
+## 20. L7 DoS/DDoS defense design and operations checklist
 
-- [ ] Xác định SLO/SLI của các hành trình nghiệp vụ quan trọng.
-- [ ] Ghi sơ đồ Internet/ISP/CDN/WAF/API gateway/origin/cache/DB/queue.
-- [ ] Xác minh origin không có đường truy cập trực tiếp ngoài chính sách.
-- [ ] Đánh giá request cost theo endpoint và điều kiện xác thực.
-- [ ] Có baseline RPS, p95/p99, success/429/5xx, backend saturation và cache hit.
-- [ ] Dùng rate limit/quota theo identity, tenant, route hoặc cost phù hợp.
-- [ ] Hiểu hạn chế của source-IP filtering trong mạng NAT và IPv6.
-- [ ] Áp concurrency limit, timeout, queue bound, circuit breaker và retry budget.
-- [ ] Cân nhắc CDN caching, stale policy và bảo vệ dữ liệu phân quyền.
-- [ ] Bảo vệ endpoint login, OTP, search, GraphQL, report và webhook theo chức năng.
-- [ ] Thiết kế khác nhau cho web browser, mobile client và machine-to-machine API.
-- [ ] Có upstream mitigation nếu đường truyền hoặc thiết bị biên có thể nghẽn.
-- [ ] Có giám sát WAF decisions, false positives và business completion.
-- [ ] Kết hợp firewall/IDS/IPS, DNS, VPN/NAC và cloud audit theo threat model.
-- [ ] Bảo vệ quyền sửa WAF/rate limit/CDN/security group và ghi audit.
-- [ ] Có dashboard, alert, owner và runbook ứng phó cho từng nút nghẽn chính.
-- [ ] Dựng được timeline sự cố và có bằng chứng thay đổi/rollback.
-- [ ] Kiểm thử trong lab/staging có giới hạn, kiểm chứng cả trường hợp allow và reject.
-- [ ] Có kế hoạch xử lý backlog, chi phí cloud và phục hồi sau sự kiện.
-- [ ] Review lại rule, limit, dependency và SLO khi kiến trúc hoặc traffic thay đổi.
+- [ ] Define SLOs/SLIs for critical business journeys.
+- [ ] Diagram Internet/ISP/CDN/WAF/API gateway/origin/cache/DB/queue paths.
+- [ ] Verify the origin accepts no unauthorized direct-access bypass paths.
+- [ ] Profile request cost and authentication requirements per endpoint.
+- [ ] Establish baselines for RPS, p95/p99, success/429/5xx, backend saturation, and cache hit ratios.
+- [ ] Apply rate limits/quotas keyed appropriately by identity, tenant, route, or cost.
+- [ ] Account for source-IP filtering limits under NAT and IPv6.
+- [ ] Enforce concurrency caps, timeouts, bounded queues, circuit breakers, and retry budgets.
+- [ ] Design CDN caching, stale policies, and safeguards against caching private data.
+- [ ] Protect login, OTP, search, GraphQL, reporting, and webhook endpoints according to their functions.
+- [ ] Separate handling for web browsers, mobile apps, and machine-to-machine APIs.
+- [ ] Provision upstream mitigation if links or perimeter devices risk saturation.
+- [ ] Monitor WAF decisions, false positives, and business transaction completions.
+- [ ] Integrate firewalls/IDS/IPS, DNS, VPN/NAC, and cloud audit trails per the threat model.
+- [ ] Lock down and audit permissions to modify WAF/rate-limit/CDN/security group policies.
+- [ ] Maintain dashboards, alerts, owners, and runbooks for each primary bottleneck.
+- [ ] Reconstruct incident timelines with documented change and rollback evidence.
+- [ ] Run bounded lab/staging tests verifying both allow and reject behaviors.
+- [ ] Maintain plans for queue backlogs, cloud cost spikes, and post-incident recovery.
+- [ ] Periodically review rules, quotas, dependencies, and SLOs as architecture or traffic evolves.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Application-layer denial of service** khai thác khoảng chênh giữa công việc yêu cầu tạo ra và năng lực phục vụ thực tế của ứng dụng. L7 DDoS có thể đến từ nhiều nguồn và dùng các request HTTP/API bình thường về mặt cú pháp, nên **không thể chỉ dựa vào số IP, số request hoặc một chữ ký để kết luận**. Cần quan sát cả tải, chi phí theo endpoint, điểm nghẽn backend và ảnh hưởng đến người dùng hợp lệ.
+**Application-layer denial of service** exploits the gap between request-generation effort and actual application serving capacity. L7 DDoS can span many sources using syntactically normal HTTP/API requests, so **conclusions cannot rely solely on IP counts, raw RPS, or single signatures**. Monitor overall load, per-endpoint cost, backend bottlenecks, and legitimate user impact together.
 
-Phòng vệ bền vững kết hợp **upstream/CDN, WAF, rate limiting theo danh tính và chức năng, bảo vệ origin, caching phù hợp, concurrency và backpressure, kiến trúc DB/queue có giới hạn, observability và runbook**. Trong phạm vi SECURITY_NETWORK_SECURITY, các lớp firewall, VPN/NAC, IDS/IPS, DNS và cloud hỗ trợ xác định đường đi, giới hạn truy cập và phát hiện bất thường. Khi thiết kế lấy **availability SLO của nghiệp vụ** làm tiêu chí, đội vận hành có thể giảm tác động của tải bất lợi mà vẫn duy trì quyền truy cập cho những người dùng được phép.
+Sustainable defense combines **upstream/CDN protection, WAFs, identity- and function-aware rate limiting, origin shielding, safe caching, concurrency and backpressure controls, bounded DB/queue architectures, observability, and runbooks**. Within SECURITY_NETWORK_SECURITY, firewalls, VPN/NAC, IDS/IPS, DNS, and cloud controls define paths, restrict access, and detect anomalies. When designs anchor on **business availability SLOs**, operations teams can blunt adverse load while keeping services accessible to authorized users.

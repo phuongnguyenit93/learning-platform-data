@@ -1,275 +1,275 @@
-# Encrypted traffic visibility: IDS/IPS nhìn thấy gì khi lưu lượng được mã hóa?
+# Encrypted Traffic Visibility: What Do IDS/IPS See When Traffic Is Encrypted?
 
-Khi người dùng truy cập một website qua HTTPS, ứng dụng gọi API qua mTLS hoặc chi nhánh kết nối qua VPN, dữ liệu trên đường truyền có thể được **mã hóa**. Mã hóa giúp bảo vệ bí mật và tính toàn vẹn thông tin, nhưng đồng thời làm giảm khả năng đọc trực tiếp nội dung gói tin của hệ thống **Intrusion Detection System (IDS)** và **Intrusion Prevention System (IPS)** đặt ở giữa đường truyền. Bài toán **encrypted traffic visibility** là tìm cách có đủ tín hiệu để phát hiện, điều tra và ngăn chặn rủi ro **mà không phá vỡ mục đích bảo vệ của mã hóa**.
+When users browse a website over HTTPS, apps call APIs over mTLS, or branches connect over VPNs, data in transit is **encrypted**. Encryption protects confidentiality and integrity while reducing the ability of network-path **Intrusion Detection Systems (IDS)** and **Intrusion Prevention Systems (IPS)** to read packet payloads directly. The **encrypted traffic visibility** challenge is obtaining sufficient signals to detect, investigate, and stop threats **without undermining the protective purpose of encryption**.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, hiểu giới hạn quan sát của IDS/IPS giúp thiết kế firewall, phân đoạn mạng, VPN, bảo vệ DNS, Wi-Fi và môi trường cloud một cách nhất quán. Một kiến trúc giám sát tốt phải biết **sensor đang nhìn thấy lớp giao thức nào, tại điểm nào, có được giải mã hợp pháp hay không, và còn nguồn telemetry nào bổ trợ**.
+In the **SECURITY_NETWORK_SECURITY** module, knowing IDS/IPS observation limits enables consistent design across firewalls, segmentation, VPNs, DNS protection, Wi-Fi, and cloud environments. A sound monitoring architecture knows **which protocol layer each sensor sees, at which vantage point, whether lawful decryption applies, and which supplementary telemetry fills gaps**.
 
-> **Nguyên tắc:** Không mặc định giải mã mọi kết nối là cần thiết hoặc phù hợp. Ưu tiên xác định mục tiêu phát hiện, dữ liệu tối thiểu, quyền truy cập, phương án kiểm soát tại endpoint hoặc điểm kết thúc TLS và yêu cầu bảo vệ quyền riêng tư. Chỉ thực hiện kiểm thử hoặc thu thập gói trên hạ tầng đã được cấp quyền.
+> **Principle:** Never assume decrypting every connection is necessary or appropriate. Prioritize defining detection goals, minimal required data, access controls, endpoint or TLS-termination inspection options, and privacy protections. Perform testing or packet captures strictly on authorized infrastructure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **metadata mạng**, **thông tin bắt tay** và **payload ứng dụng** trong lưu lượng mã hóa.
-2. Giải thích những gì sensor có thể và không thể quan sát với **TLS 1.2, TLS 1.3, HTTPS, QUIC/HTTP/3, ECH, DoH/DoT, SSH và IPsec**.
-3. So sánh visibility từ **network IDS/NDR, IPS inline, reverse proxy/WAF, endpoint EDR, DNS resolver và telemetry cloud**.
-4. Thiết kế chiến lược phát hiện **không giải mã**, **giải mã tại điểm kết thúc được ủy quyền** và **ghép tín hiệu đa nguồn**.
-5. Xác định các rủi ro của TLS inspection: quyền riêng tư, quản lý chứng chỉ/khóa, khả năng tương thích, hiệu năng và false positive.
-6. Xây dựng ma trận kiểm thử có bằng chứng để đo **coverage và blind spot** thay vì cho rằng IDS/IPS nhìn thấy toàn bộ lưu lượng.
+1. Distinguish **network metadata**, **handshake info**, and **application payloads** in encrypted traffic.
+2. Explain what sensors can and cannot observe across **TLS 1.2, TLS 1.3, HTTPS, QUIC/HTTP/3, ECH, DoH/DoT, SSH, and IPsec**.
+3. Compare visibility from **network IDS/NDR, inline IPS, reverse proxy/WAF, endpoint EDR, DNS resolvers, and cloud telemetry**.
+4. Design detection strategies spanning **non-decrypting monitoring**, **decryption at authorized termination points**, and **multi-source correlation**.
+5. Identify risks of TLS inspection: privacy, certificate/key governance, app compatibility, performance, and false positives.
+6. Build an evidence-backed test matrix measuring **coverage and blind spots** rather than assuming IDS/IPS sees all traffic.
 
-## 2. Visibility là gì và không phải là gì?
+## 2. What Visibility Is—and Is Not
 
-**Visibility** là khả năng quan sát những thông tin đủ hữu ích để trả lời câu hỏi vận hành hoặc bảo mật. Một cảm biến thấy có kết nối tới một địa chỉ IP khác rất nhiều so với việc biết nội dung HTTP request, người dùng thực hiện thao tác nào hoặc payload có chứa mẫu khai thác hay không.
+**Visibility** is the ability to observe enough useful information to answer operational or security questions. Seeing a connection to an IP address is vastly different from knowing the HTTP request content, what action a user performed, or whether a payload carries an exploit.
 
-Có thể chia thông tin thành ba lớp:
+Information divides into three layers:
 
-| Lớp thông tin | Ví dụ | Có thể hữu ích cho việc gì? |
+| Information Layer | Examples | What It Helps Achieve |
 |---|---|---|
-| **Network/flow metadata** | IP nguồn/đích, cổng, protocol, thời gian, số byte/gói, hướng, thời lượng phiên | Phát hiện thay đổi đường kết nối, lưu lượng bất thường, quét mạng, egress không mong muốn |
-| **Protocol/handshake metadata** | Một số trường ClientHello, phiên bản giao thức, ALPN, SNI khi hiển thị, đặc điểm QUIC | Phân loại loại kết nối, phát hiện client bất thường, kiểm tra thay đổi chính sách |
-| **Application content** | URL path, query/body HTTP, header nghiệp vụ, dữ liệu API, lệnh ứng dụng | Kiểm tra signature tầng ứng dụng, phân tích payload cụ thể, điều tra hoạt động nghiệp vụ |
+| **Network/flow metadata** | Source/destination IP, ports, protocol, timestamps, byte/packet counts, direction, session duration | Detects path shifts, volume anomalies, network scans, unwanted egress |
+| **Protocol/handshake metadata** | Selected ClientHello fields, protocol version, ALPN, visible SNI, QUIC traits | Classifies connection types, flags odd clients, audits policy shifts |
+| **Application content** | URL paths, HTTP queries/bodies, business headers, API payloads, app commands | Checks app-layer signatures, inspects specific payloads, investigates business actions |
 
-**Không có một sensor nào mặc nhiên nhìn thấy đủ cả ba lớp.** Khả năng quan sát phụ thuộc vị trí bắt gói, cơ chế mã hóa, giao thức, điểm kết thúc TLS, quyền xem log, kiến trúc proxy và cách tải trọng được bảo vệ.
+**No single sensor sees all three layers automatically.** Visibility depends on capture placement, encryption mechanics, protocols, TLS termination points, log permissions, proxy designs, and payload protections.
 
-Ví dụ một sensor giữa laptop và máy chủ HTTPS có thể ghi nhận **10.10.10.25 → 10.20.20.10:443/TCP**, số byte và một phần handshake. Nó **không mặc nhiên đọc được** đường dẫn **/api/payments**, mã HTTP hoặc body giao dịch. Một reverse proxy kết thúc TLS ở phía server có thể xem request HTTP sau giải mã, nhưng không nhất thiết biết mọi thao tác xảy ra ở database phía sau.
+For example, a sensor between a laptop and an HTTPS server logs **10.10.10.25 → 10.20.20.10:443/TCP**, byte counts, and partial handshake fields. It **cannot automatically read** the path `/api/payments`, HTTP status codes, or transaction bodies. A reverse proxy terminating TLS server-side sees decrypted HTTP requests, yet does not inherently know every downstream database operation.
 
-### Phân biệt IDS, IPS và NDR trong luồng mã hóa
+### Distinguishing IDS, IPS, and NDR in Encrypted Flows
 
-- **Network IDS (NIDS):** thường nhận bản sao lưu lượng qua SPAN/TAP hoặc sensor ảo; phân tích và tạo cảnh báo. Đường giám sát không nhất thiết có quyền chặn gói.
-- **Network IPS (NIPS):** nằm trên đường đi hoặc tại điểm thực thi chính sách, có thể quyết định cho qua/chặn theo khả năng sản phẩm. Đặt inline **không đồng nghĩa** tự đọc được nội dung TLS.
-- **Network Detection and Response (NDR):** thường kết hợp flow, metadata, phân tích hành vi và telemetry để điều tra hoạt động mạng; thuật ngữ này bao gồm nhiều kiến trúc sản phẩm khác nhau.
-- **Host IDS/EDR và application monitoring:** quan sát tại endpoint hoặc tiến trình, nơi có thể thấy hành vi trước mã hóa hoặc sau giải mã nếu được cấu hình và có quyền.
+- **Network IDS (NIDS):** typically receives traffic copies via SPAN/TAP or virtual sensors; analyzes and alerts. Monitoring feeds generally lack packet-blocking authority.
+- **Network IPS (NIPS):** sits in-path or at an enforcement point, passing or blocking per product capability. Sitting inline **does not mean** it automatically reads TLS payloads.
+- **Network Detection and Response (NDR):** commonly blends flows, metadata, behavioral analytics, and telemetry for network investigations; the term covers varied product architectures.
+- **Host IDS/EDR and application monitoring:** observes at endpoints or processes, capturing pre-encryption or post-decryption behavior where configured and authorized.
 
-Không nên dùng nhãn **“Deep Packet Inspection”** để khẳng định thiết bị đã giải mã được kết nối; “kiểm tra sâu” vẫn có thể bị giới hạn ở những byte thực sự có thể quan sát.
+Never use the label **"Deep Packet Inspection"** to imply an appliance decrypts connections; "deep inspection" remains limited to bytes actually observable.
 
-## 3. Bắt gói ở đâu quyết định nhìn thấy gì
+## 3. Capture Placement Dictates What You See
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
              Client / Endpoint
-             ├── EDR, tiến trình, DNS client
-             └── Dữ liệu ứng dụng trước mã hóa
+             ├── EDR, processes, DNS client
+             └── Pre-encryption app data
                         |
-                        | TLS/QUIC/IPsec đã mã hóa
+                        | Encrypted TLS/QUIC/IPsec
                         v
                  [Switch / Router]
                         |
                   [NIDS / NDR TAP]
-                  Metadata và handshake
+                  Metadata & handshakes
                         |
                    [Firewall / IPS]
-                  L3/L4, flow, policy
+                  L3/L4, flows, policy
                         |
                [Reverse Proxy / WAF]
-                  Kết thúc TLS nếu có
-                  HTTP và access log
+                  TLS termination if present
+                  HTTP & access logs
                         |
-                   [Ứng dụng]
+                   [Application]
                 Tracing, authorization
                         |
-                   [Database]
-                   Audit / query log
+                    [Database]
+                   Audit / query logs
 ~~~
 
-Mỗi lớp trả lời một nhóm câu hỏi:
+Each layer answers different questions:
 
-| Điểm thu thập | Thường có thể thấy | Thường không tự thấy |
+| Collection Point | Typically Visible | Typically Hidden |
 |---|---|---|
-| TAP/SPAN giữa client và edge | Header IP/TCP/UDP, flow, một phần bắt tay TLS/QUIC, thời gian/kích thước | URL path hoặc body được TLS bảo vệ; danh tính ứng dụng đã xác thực |
-| Firewall/IPS mạng | Flow, trạng thái phiên, policy hit, địa chỉ trước/sau NAT tùy cấu hình | Payload HTTPS/IPsec khi không có bước giải mã thích hợp |
-| Reverse proxy/CDN/WAF kết thúc TLS | HTTP method, path, status, header, rule WAF, request ID tùy logging | Nội dung của một tunnel mã hóa độc lập phía sau mà proxy không kết thúc |
-| Endpoint/EDR | Tiến trình, kết nối, hành vi file, hoạt động hệ điều hành | Mọi nội dung của thiết bị khác; nhiều chi tiết phụ thuộc OS/agent |
-| DNS resolver được quản lý | Tên được truy vấn qua resolver đó, kết quả, client hoặc danh tính theo cấu hình | Truy vấn dùng resolver khác hoặc kênh mã hóa không đi qua resolver |
-| Workload/service mesh | Danh tính service, mTLS policy, kết nối service-to-service, trace | Toàn bộ payload của các phiên không đi qua proxy/agent tương ứng |
-| Cloud flow logs | IP, cổng, chiều, trạng thái flow và thống kê tùy nền tảng | Payload ứng dụng, các byte TLS hoặc mọi gói một cách đầy đủ |
+| TAP/SPAN between client and edge | IP/TCP/UDP headers, flows, partial TLS/QUIC handshakes, timing/sizes | TLS-protected URL paths or bodies; authenticated app identity |
+| Network Firewall/IPS | Flows, session states, policy hits, pre/post-NAT IPs per config | HTTPS/IPsec payloads lacking valid decryption |
+| TLS-terminating Reverse Proxy/CDN/WAF | HTTP method, path, status, headers, WAF hits, request IDs per logging | Contents of an independent downstream encrypted tunnel not terminated there |
+| Endpoint/EDR | Processes, sockets, file actions, OS activity | Content from other devices; exact detail varies by OS/agent |
+| Managed DNS resolver | Queried names via that resolver, answers, client/identity per config | Queries sent to other resolvers or encrypted channels bypassing it |
+| Workload/service mesh | Service identity, mTLS policies, service-to-service links, traces | Full payloads of flows bypassing the sidecar/agent |
+| Cloud flow logs | IPs, ports, directions, flow status, platform stats | App payloads, TLS bytes, or complete per-packet data |
 
-Một **NIDS đặt ở Internet edge** có thể không thấy traffic **east–west** giữa hai máy cùng VLAN, pod trong cluster hoặc workload trong cùng mạng ảo. Ngược lại, một sensor đặt ở subnet ứng dụng có thể thấy traffic nội bộ nhưng không biết địa chỉ client gốc nếu có NAT/proxy phía trước. Cần mô hình hóa **đường đi thật**, không chỉ sơ đồ mong muốn.
+An **Internet-edge NIDS** misses **east–west** traffic between hosts on one VLAN, pods in a cluster, or workloads on a virtual network. Conversely, an app-subnet sensor sees internal flows yet lacks original client IPs behind NAT/proxies. Model **actual paths**, not idealized diagrams.
 
-## 4. TLS 1.2 và TLS 1.3: handshake có thay đổi visibility
+## 4. TLS 1.2 and TLS 1.3: How Handshakes Affect Visibility
 
-### 4.1. TLS bảo vệ phần nào?
+### 4.1. What Does TLS Protect?
 
-**Transport Layer Security (TLS)** bảo vệ dữ liệu ứng dụng trong phiên bằng các khóa được thương lượng khi bắt tay. TLS không mã hóa toàn bộ header IP và TCP/UDP của gói trên mạng thông thường; các thành phần trung gian vẫn cần các trường đó để định tuyến.
+**Transport Layer Security (TLS)** protects session application data using keys negotiated during the handshake. Standard TLS does not encrypt outer IP and TCP/UDP headers, which intermediaries need for routing.
 
-Ví dụ kết nối HTTP/2 qua TLS/TCP:
+Example HTTP/2 over TLS/TCP:
 
 ~~~text
 Ethernet / IP / TCP
         |
-        +-- Thông tin để định tuyến và vận chuyển
+        +-- Routing and transport fields
         |
         +-- TLS records
               |
-              +-- Handshake: một số trường hiển thị tùy phiên bản
+              +-- Handshake: selected fields visible by version
               |
-              +-- Application data: HTTP được bảo vệ bằng TLS
+              +-- Application data: HTTP protected by TLS
 ~~~
 
-Không nên nói mọi handshake TLS đều hoàn toàn trong suốt hoặc hoàn toàn ẩn. **Phiên bản, kiểu kết nối, cơ chế ECH và trạng thái resume** quyết định dữ liệu nào còn quan sát được.
+Do not claim all TLS handshakes are completely transparent or completely opaque. **Version, connection type, ECH usage, and session resumption** govern which fields stay visible.
 
-### 4.2. So sánh TLS 1.2 và TLS 1.3
+### 4.2. Comparing TLS 1.2 and TLS 1.3
 
-| Thành phần | TLS 1.2 thông thường | TLS 1.3 thông thường |
+| Component | Typical TLS 1.2 | Typical TLS 1.3 |
 |---|---|---|
-| IP và TCP/UDP header ngoài TLS | Quan sát được tại điểm bắt gói | Quan sát được |
-| ClientHello ban đầu | Thường có thể đọc ở dạng không mã hóa | Thường có thể đọc ở dạng không mã hóa, trừ phần bị ECH bảo vệ |
-| SNI trong ClientHello | Thường thấy nếu client gửi SNI dạng rõ | Có thể thấy nếu dùng SNI rõ; **ECH có thể ẩn tên thật** |
-| ALPN phía client | Có thể thấy trong ClientHello nếu được gửi | Có thể thấy ở ClientHello ngoài, nhưng ECH có thể che giá trị thực |
-| Server certificate | Thường quan sát được ở bắt tay đầy đủ không có cơ chế đặc biệt | **Được mã hóa** trong phần bắt tay sau ServerHello, sensor thụ động không tự đọc được |
-| HTTP path/body và dữ liệu ứng dụng | Được mã hóa | Được mã hóa |
-| Thông tin phiên đã nối lại | Có thể khác handshake đầy đủ | Có thể hạn chế dữ liệu quan sát; cần xét resumption/PSK |
+| Outer IP and TCP/UDP headers | Observable at capture point | Observable |
+| Initial ClientHello | Usually readable unencrypted | Usually readable unencrypted, except ECH-protected fields |
+| SNI in ClientHello | Usually visible if client sends plaintext SNI | Visible if plaintext SNI used; **ECH can hide true hostname** |
+| Client ALPN | Visible in ClientHello if sent | Visible in outer ClientHello, though ECH may mask real value |
+| Server certificate | Usually visible in full handshakes absent special extensions | **Encrypted** in handshake messages after ServerHello; passive sensors cannot read it |
+| HTTP path/body and app data | Encrypted | Encrypted |
+| Resumed session info | May differ from full handshake | Limits exposed metadata; check resumption/PSK handling |
 
-**Nhận định quan trọng:** Với **TLS 1.3**, chỉ có bản sao gói và private key của chứng chỉ máy chủ **không đủ** để giải mã lưu lượng dùng key exchange hiện đại. Đọc payload cần quyền truy cập hợp lệ tới khóa phiên hoặc dữ liệu đã giải mã tại một điểm kiểm soát. Không được giả định các kỹ thuật giải mã passive TLS 1.2 kiểu cũ còn áp dụng cho mọi phiên.
+**Key takeaway:** With **TLS 1.3**, having packet copies plus the server's certificate private key **is insufficient** to decrypt traffic using modern ephemeral key exchange. Reading payloads requires lawful access to session keys or decrypted streams at a controlled endpoint. Do not assume legacy passive TLS 1.2 decryption tricks still work broadly.
 
-### 4.3. SNI là gì và vì sao không đáng tin như một định danh tuyệt đối?
+### 4.3. What Is SNI and Why Is It Not an Absolute Identifier?
 
-**Server Name Indication (SNI)** là extension giúp client thông báo tên server dự kiến trong quá trình thiết lập TLS. Khi SNI được gửi dưới dạng rõ, NIDS có thể dùng làm **tín hiệu** phân loại kết nối. Nhưng:
+**Server Name Indication (SNI)** is a TLS extension signaling the client's intended server hostname during setup. When sent in plaintext, NIDS can use SNI as a classification **signal**. However:
 
-- Client có thể không gửi SNI hoặc sử dụng cấu hình khác.
-- Một IP có thể phục vụ nhiều hostname qua CDN/reverse proxy.
-- SNI do client cung cấp, không phải chứng cứ xác thực độc lập về đích cuối.
-- **Encrypted ClientHello (ECH)** có thể che tên máy chủ thật và nhiều phần ClientHello; trường quan sát bên ngoài không nhất thiết là tên dịch vụ cuối cùng.
-- Dữ liệu bắt tay có thể không đầy đủ tại sensor do mất gói, resume hoặc điểm bắt đầu capture.
+- Clients may omit SNI or configure alternative values.
+- One IP can host many domains behind a CDN or reverse proxy.
+- SNI is client-supplied, not independent cryptographic proof of the final destination.
+- **Encrypted ClientHello (ECH)** conceals real server names and inner ClientHello fields; externally visible fields need not match the true target service.
+- Handshake capture at sensors may be incomplete due to packet loss, resumption, or mid-session capture start.
 
-Do đó, **SNI hiển thị không đồng nghĩa với nội dung HTTP**, và thiếu SNI không đồng nghĩa kết nối xấu.
+Thus, **visible SNI does not expose HTTP content**, and missing SNI does not imply malicious intent.
 
-## 5. QUIC/HTTP/3 thay đổi dữ liệu có thể nhìn thấy
+## 5. How QUIC/HTTP/3 Changes Observable Data
 
-**QUIC** thường chạy trên **UDP**, và **HTTP/3** sử dụng QUIC thay vì TCP. QUIC tích hợp bảo vệ mật mã vào giao thức vận chuyển và sử dụng bắt tay dựa trên TLS 1.3. Một thiết bị chỉ theo dõi TCP/443 sẽ **không quan sát đầy đủ** HTTP/3 qua UDP/443.
+**QUIC** runs over **UDP**, and **HTTP/3** replaces TCP with QUIC. QUIC builds cryptographic protection directly into transport using TLS 1.3 handshakes. Appliances monitoring only TCP/443 **miss or misread** HTTP/3 over UDP/443.
 
 ~~~text
-HTTPS qua TCP:
-  IP -> TCP/443 -> TLS -> HTTP/1.1 hoặc HTTP/2
+HTTPS over TCP:
+  IP -> TCP/443 -> TLS -> HTTP/1.1 or HTTP/2
 
-HTTPS qua QUIC:
+HTTPS over QUIC:
   IP -> UDP/443 -> QUIC (TLS 1.3) -> HTTP/3
 ~~~
 
-Các điểm cần hiểu:
+Key points:
 
-1. Header IP/UDP và một số trường QUIC vẫn có thể quan sát được. Không phải toàn bộ byte QUIC luôn có thể diễn giải giống nhau.
-2. QUIC **Initial packets** có cơ chế bảo vệ mà một analyzer phù hợp có thể giải mã phần Initial trong những điều kiện nhất định, nên một số thông tin ClientHello có thể được phân tích. Điều này **không đồng nghĩa** khả năng giải mã toàn bộ dữ liệu ứng dụng QUIC.
-3. Sau giai đoạn Initial, phần lớn nội dung vận chuyển và ứng dụng được bảo vệ bằng khóa phiên; sensor thụ động không tự đọc được request HTTP/3.
-4. **Connection ID, connection migration, NAT rebinding** và đặc điểm UDP có thể làm cơ chế chỉ ghép theo 5-tuple thiếu ổn định; cách hoạt động phụ thuộc triển khai.
-5. **ECH** và các thay đổi privacy có thể tiếp tục giảm metadata tên đích quan sát được.
+1. IP/UDP headers and certain QUIC fields remain visible, though not all QUIC bytes parse identically across traffic.
+2. QUIC **Initial packets** use fixed-derived obfuscation that capable analyzers can decode under specific conditions to inspect parts of ClientHello—this **does not mean** full QUIC app data can be decrypted.
+3. Post-Initial traffic protects transport and application data with session keys; passive sensors cannot read HTTP/3 requests.
+4. **Connection IDs, connection migration, NAT rebinding**, and UDP semantics make strict 5-tuple tracking brittle depending on implementation.
+5. **ECH** and privacy extensions further restrict observable target-name metadata.
 
-Không nên kết luận rằng mọi lưu lượng UDP/443 đều là QUIC hoặc rằng chặn UDP/443 chắc chắn loại bỏ mọi rủi ro. Chặn QUIC để ép client về TCP có thể ảnh hưởng hiệu năng/chức năng, không phải phương án mặc định để tạo visibility. Nếu cần kiểm soát giao thức, phải đánh giá chính sách vận hành và khả năng ứng dụng.
+Never assume all UDP/443 traffic is QUIC or that blocking UDP/443 eliminates risk. Blocking QUIC to force TCP fallback can hurt performance/functionality and should not be a knee-jerk visibility hack. Base protocol policies on operational requirements and app compatibility.
 
-## 6. DNS được mã hóa: DoH, DoT và blind spot
+## 6. Encrypted DNS: DoH, DoT, and Blind Spots
 
-DNS truyền thống qua UDP/TCP 53 thường để lộ tên truy vấn tại những vị trí mạng thấy được gói DNS. **DNS over HTTPS (DoH)** và **DNS over TLS (DoT)** bảo vệ truy vấn DNS trong một kênh mã hóa; các sensor bên ngoài kênh thường không đọc được tên truy vấn trực tiếp.
+Traditional DNS over UDP/TCP 53 exposes queried names wherever packets are visible. **DNS over HTTPS (DoH)** and **DNS over TLS (DoT)** wrap queries in encrypted channels, hiding query names from on-path sensors.
 
-| Cơ chế | Vận chuyển thường gặp | Visibility từ NIDS trên đường | Nơi có thể lấy telemetry phù hợp |
+| Mechanism | Typical Transport | Visibility from On-Path NIDS | Where to Gather Suitable Telemetry |
 |---|---|---|---|
-| DNS truyền thống | UDP/TCP 53 | Có thể thấy query/response nếu traffic không bị mã hóa và đi qua sensor | Resolver log, network DNS analyzer |
-| **DoT** | TLS trên TCP 853 (thường gặp) | Thấy flow, không mặc nhiên đọc tên DNS | Resolver được tổ chức quản lý, endpoint, cấu hình client |
-| **DoH** | HTTPS, thường trên 443 | Có thể giống traffic HTTPS khác; không mặc nhiên đọc câu hỏi DNS | Resolver được quản lý, client telemetry, policy browser/OS |
-| DNS nội bộ qua tunnel VPN/IPsec | Đi trong đường truyền được bảo vệ | Sensor ngoài tunnel không đọc được payload DNS | Sensor sau kết thúc tunnel, resolver nội bộ và log ứng dụng |
+| Traditional DNS | UDP/TCP 53 | Sees queries/responses if unencrypted and traversing sensor | Resolver logs, network DNS analyzers |
+| **DoT** | TLS over TCP 853 (typical) | Sees flow; cannot directly read DNS names | Organization-managed resolvers, endpoints, client configs |
+| **DoH** | HTTPS, typically port 443 | Looks like normal HTTPS; cannot read DNS questions | Managed resolvers, client telemetry, browser/OS policies |
+| Internal DNS inside VPN/IPsec | Travels inside protected tunnel | Sensors outside tunnel cannot read DNS payloads | Post-tunnel sensors, internal resolvers, app logs |
 
-**Không nên phân loại mọi HTTPS tới một IP nổi tiếng là DoH chỉ từ cổng 443.** IP/CDN có thể phục vụ nhiều dịch vụ, còn việc đổi địa chỉ hoặc proxy có thể làm suy luận theo IP sai lệch. Phòng vệ nên chú trọng chính sách resolver được phép, thiết bị quản lý, log DNS tại resolver và phân quyền truy cập phù hợp.
+**Do not classify all HTTPS traffic to a well-known IP as DoH solely from port 443.** Shared CDNs/IPs host diverse services, and IP shifts skew port/IP guesses. Enforce authorized resolver policies, manage endpoints, log at resolvers, and restrict unauthorized egress properly.
 
-DNS visibility cũng không phải bản ghi đầy đủ mọi kết nối: ứng dụng có thể dùng IP trực tiếp, cache DNS, kết quả đã có hoặc resolver khác. **DNS log là nguồn bằng chứng bổ trợ, không phải phép chứng minh tuyệt đối về mọi hostname client đã truy cập.**
+DNS visibility is also never a complete ledger of all connections: apps can use literal IPs, DNS caches, prior results, or alternate resolvers. **DNS logs are corroborating evidence, not absolute proof of every hostname a client reached.**
 
-## 7. SSH, VPN, IPsec và lưu lượng được bọc trong tunnel
+## 7. SSH, VPN, IPsec, and Tunneled Traffic
 
-Khi lưu lượng nằm trong một kênh được mã hóa, khả năng quan sát phụ thuộc sensor ở **bên ngoài** hay **bên trong** điểm kết thúc tunnel.
+When traffic rides inside an encrypted tunnel, visibility hinges on whether the sensor sits **outside** or **inside** tunnel termination.
 
-### 7.1. IPsec và VPN
+### 7.1. IPsec and VPN
 
-Một sensor nằm bên ngoài tunnel IPsec ESP thường thấy **outer IP header**, giao thức/tunnel metadata và đặc điểm flow, nhưng không tự đọc được **inner packet** được mã hóa. Với NAT traversal, ESP có thể được đóng gói qua UDP/4500 tùy cấu hình. Sensor ở phía **sau khi VPN gateway giải mã** có thể quan sát các gói IP bên trong nếu traffic đi qua vị trí đó.
+A sensor outside an IPsec ESP tunnel sees **outer IP headers**, tunnel metadata, and flow traits, but cannot read encrypted **inner packets**. With NAT traversal, ESP may wrap inside UDP/4500 per config. A sensor **behind VPN gateway decryption** can inspect inner IP packets if traffic routes past it.
 
 ~~~text
-Chi nhánh A                     Internet                     Data center
+Branch A                        Internet                     Data center
  [Client]                                                       [App]
     |                                                            ^
  [VPN GW A] == Outer IP / IPsec ESP (encrypted) == [VPN GW B] ---|
                      |
                [Internet NIDS]
-               Thường chỉ thấy outer flow
+               Typically sees outer flow only
 
                                              [Internal NIDS]
-                                             Có thể thấy inner IP flow
-                                             nếu tuyến đi qua sensor
+                                             May see inner IP flows
+                                             if path traverses sensor
 ~~~
 
-**Sau khi giải mã IPsec, payload bên trong vẫn có thể là TLS/HTTPS.** Tháo một lớp tunnel **không** đồng nghĩa đọc được mọi ứng dụng. Ngược lại, sensor trong mạng chi nhánh trước khi gói vào IPsec có thể thấy inner traffic nhưng vẫn chịu giới hạn của TLS.
+**Decrypting IPsec still leaves inner payloads potentially encrypted with TLS/HTTPS.** Stripping one tunnel layer **does not** expose every app payload. Conversely, a branch sensor before IPsec encapsulation sees inner IP flows while remaining blind to inner TLS.
 
-### 7.2. SSH và các kênh mã hóa khác
+### 7.2. SSH and Other Encrypted Channels
 
-SSH mã hóa nội dung phiên làm việc sau khi hoàn tất quá trình thương lượng, trong khi sensor có thể thấy metadata của kết nối và một số thông tin ban đầu tùy phiên bản/cấu hình. Một phiên TCP/22 không đủ chứng minh đây là truy cập quản trị được phép hoặc nội dung bên trong không nguy hiểm. Hệ thống cần thêm:
+SSH encrypts interactive/transfer sessions once key negotiation finishes; sensors see connection metadata and initial banner/version fields per configuration. Observing TCP/22 neither proves authorized admin activity nor guarantees benign inner commands. Rely additionally on:
 
-- Identity và authorization trên máy đích hoặc gateway quản trị.
-- Nhật ký phiên, tài khoản, endpoint/EDR và thay đổi hệ thống.
-- Kiểm soát nguồn truy cập qua firewall/NAC/VPN.
-- Giám sát sai lệch hành vi và khả năng thu hồi phiên khi có sự cố.
+- Identity and authorization on target hosts or jump/bastion gateways.
+- Session logs, account audits, endpoint/EDR telemetry, and system change logs.
+- Source access controls via firewalls/NAC/VPNs.
+- Behavioral anomaly monitoring and rapid session revocation capabilities.
 
-Không nên thiết kế cơ chế phát hiện dựa vào việc đọc lệnh SSH trực tiếp từ NIDS trên đường mạng.
+Never design detections expecting an on-wire NIDS to read SSH commands directly.
 
-## 8. Phát hiện không cần giải mã: metadata, flow và hành vi
+## 8. Non-Decrypting Detection: Metadata, Flows, and Behavior
 
-**Non-decrypting visibility** là cách dùng các tín hiệu còn quan sát được để phát hiện bất thường mà không lấy nội dung ứng dụng trong TLS. Các nhóm tín hiệu:
+**Non-decrypting visibility** leverages remaining observable signals to flag anomalies without reading inner TLS payloads. Signal groups:
 
-| Nhóm | Tín hiệu ví dụ | Cách sử dụng và giới hạn |
+| Group | Example Signals | Usage and Limitations |
 |---|---|---|
-| **Flow/NetFlow/IPFIX** | IP, port, thời điểm, byte/packet, duration, hướng flow | Nhận diện kết nối hiếm, egress mới, traffic tăng bất thường; thiếu ngữ nghĩa ứng dụng |
-| **TLS/QUIC handshake metadata** | Version, cipher suites, extensions, ALPN/SNI khi khả dụng | Phân loại client và thay đổi cấu hình; ECH/QUIC có thể che hoặc thay đổi trường |
-| **TLS client fingerprint** | Những đặc trưng như JA3/JA4 hoặc fingerprint do công cụ xây dựng | Hỗ trợ tìm nhóm client; **không phải danh tính mật mã**, có thể trùng hoặc thay đổi |
-| **Đặc điểm lưu lượng** | Chu kỳ kết nối, số byte lên/xuống, burst, nhiều đích trong thời gian ngắn | Hỗ trợ phát hiện beaconing hoặc exfiltration giả thuyết; dễ trùng với tác vụ hợp lệ |
-| **Destination context** | ASN, danh mục IP, asset inventory, reputation được cập nhật | Giúp ưu tiên điều tra; IP CDN/shared hosting không đồng nhất một dịch vụ |
-| **Firewall/NAC/VPN logs** | Rule hit, action, user/device mapping, phiên và zone | Cho biết quyền/trạng thái truy cập; không chứng minh payload an toàn |
-| **EDR/endpoint telemetry** | Tiến trình tạo kết nối, parent process, file action | Gắn luồng mạng với ngữ cảnh trên máy; phụ thuộc quyền và mức thu thập của agent |
-| **DNS/resolver logs** | Tên truy vấn, danh tính client, response | Có ích nếu sử dụng resolver được giám sát; không bao phủ mọi truy cập |
+| **Flow/NetFlow/IPFIX** | IPs, ports, timestamps, bytes/packets, duration, direction | Spots rare links, new egress, volume spikes; lacks app semantics |
+| **TLS/QUIC handshake metadata** | Versions, cipher suites, extensions, available ALPN/SNI | Classifies clients and config shifts; ECH/QUIC mask/alter fields |
+| **TLS client fingerprints** | Features like JA3/JA4 or tool-built fingerprints | Aids client grouping; **not a cryptographic ID**, collides and mutates |
+| **Traffic patterns** | Connection periodicity, up/down byte ratios, bursts, rapid fan-out | Supports beaconing or exfiltration hypotheses; overlaps valid jobs |
+| **Destination context** | ASN, IP category, asset inventory, fresh reputation feeds | Helps prioritize triage; CDN/shared IPs serve unrelated services |
+| **Firewall/NAC/VPN logs** | Rule hits, actions, user/device mappings, sessions, zones | Confirms access policy state; does not verify payload safety |
+| **EDR/endpoint telemetry** | Socket-creating process, parent process, file actions | Links network flows to host context; requires agent coverage/rights |
+| **DNS/resolver logs** | Queried names, client identity, responses | Valuable when monitored resolvers are used; misses bypassed DNS |
 
-### 8.1. Fingerprint không phải bằng chứng kết tội
+### 8.1. Fingerprints Are Not Proof of Guilt
 
-Fingerprint TLS như **JA3/JA4** được xây dựng từ những đặc điểm mà công cụ có thể đọc hoặc suy ra trong bắt tay. Nhiều trình duyệt, thư viện hoặc phần mềm hợp lệ có thể chia sẻ fingerprint; một ứng dụng có thể đổi fingerprint sau cập nhật. ECH và các kỹ thuật bảo vệ metadata cũng làm thay đổi tập dữ liệu đầu vào.
+TLS fingerprints such as **JA3/JA4** derive from readable handshake fields. Different browsers, libraries, or valid apps can share identical fingerprints, and updates alter them. ECH and metadata-protection mechanisms further change inputs.
 
-Do đó, **fingerprint trùng với mẫu từng thấy trong lưu lượng độc hại không tự chứng minh client bị nhiễm mã độc**. Cần thêm bằng chứng như tiến trình nguồn, quan hệ với tài sản, kết nối bất thường, danh tính đích và hoạt động endpoint.
+Consequently, **a fingerprint matching past malware traffic never proves a client is infected**. Corroborate with source process, asset role, odd destinations, and endpoint behavior.
 
-### 8.2. Ví dụ cảnh báo cần điều tra
+### 8.2. Investigation Alert Example
 
-Một máy kế toán bắt đầu tạo **nhiều kết nối TLS ra Internet vào ban đêm**, với upload bytes tăng mạnh và đích chưa thấy trong baseline. Sensor mạng không đọc được nội dung TLS, nhưng có thể:
+An accounting workstation opens **frequent nightly TLS connections to the Internet** with high upload bytes to an unseen destination. Network sensors cannot read TLS payloads, yet analysts can:
 
-1. Xác nhận thay đổi so với baseline theo vai trò và lịch vận hành.
-2. Đối chiếu địa chỉ đích, thời điểm, route, VPN/NAT và chính sách firewall.
-3. Kết hợp EDR để xác định tiến trình thực hiện, chữ ký phần mềm và lịch chạy.
-4. Kiểm tra log hệ thống DLP/proxy hoặc ứng dụng nếu đang có nguồn được phép quan sát.
-5. Phân biệt tác vụ backup/sync hợp lệ với hành vi đáng ngờ trước khi ra quyết định xử lý.
+1. Confirm baseline deviation against asset role and work schedules.
+2. Check target IP, timestamps, routing, VPN/NAT, and firewall policies.
+3. Inspect EDR for originating process, software signature, and task schedule.
+4. Review DLP/proxy or app logs if authorized telemetry exists.
+5. Distinguish valid backup/sync jobs from suspicious activity before acting.
 
-**Không thể kết luận “rò rỉ dữ liệu” chỉ dựa trên upload bytes**. Kích thước, thời gian và IP là tín hiệu ưu tiên điều tra; cần bằng chứng bổ sung về nội dung hoặc hành vi bất thường.
+**Never declare "data exfiltration" solely from upload byte counts.** Volume, timing, and IPs prioritize investigation; content or behavioral evidence is needed to confirm.
 
-## 9. Khi nào cần quan sát sau giải mã?
+## 9. When Is Post-Decryption Observation Necessary?
 
-Một số mục tiêu phát hiện thực sự cần biết **HTTP method/path, header, nội dung API hoặc quy tắc ứng dụng**. Với các trường hợp ấy, có thể thu thập thông tin tại **điểm kết thúc mã hóa do tổ chức kiểm soát** hoặc thông qua telemetry có cấu trúc từ ứng dụng.
+Certain goals genuinely require **HTTP methods/paths, headers, API bodies, or app-level enforcement**. Collect these at **organization-controlled encryption termination points** or via structured application telemetry.
 
-### 9.1. Inbound TLS termination tại reverse proxy/WAF
+### 9.1. Inbound TLS Termination at Reverse Proxy/WAF
 
-Ví dụ website tổ chức được công bố qua một reverse proxy do chính tổ chức vận hành:
+Suppose an enterprise publishes its site via a self-managed reverse proxy:
 
 ~~~text
 Internet Client
       |
-      | HTTPS (TLS ngoài)
+      | HTTPS (outer TLS)
       v
 [Reverse Proxy / WAF]
-      | Kết thúc TLS đã được cấp quyền
-      | Kiểm tra HTTP request, rule, access log
+      | Authorized TLS termination
+      | Inspect HTTP requests, rules, access logs
       v
-      | HTTPS/mTLS mới tới backend nếu cấu hình
+      | New HTTPS/mTLS to backend if configured
       v
  [Application Server]
       |
   App/trace/audit logs
 ~~~
 
-Ở đây reverse proxy có thể quan sát HTTP **sau khi kết thúc TLS của chính nó**. Nếu upstream dùng kết nối TLS mới, dữ liệu từ proxy tới backend lại được mã hóa trên đường mạng. IDS bên ngoài cả hai điểm TLS chỉ thấy các đường truyền được bảo vệ, nhưng WAF/proxy và app log có thể cung cấp tín hiệu hữu ích.
+The proxy inspects HTTP **after terminating its own TLS leg**. If upstream links use fresh TLS, proxy-to-backend traffic is re-encrypted on the wire. An IDS outside both endpoints sees only encrypted legs, whereas WAF/proxy and app logs yield rich signals.
 
-**Bảo vệ cần có:** quản lý khóa riêng/chứng chỉ, ciphers và phiên bản TLS phù hợp, xác thực upstream nếu cần, kiểm soát log nhạy cảm, hạn chế truy cập quản trị và tính sẵn sàng của proxy.
+**Required protections:** safeguard private keys/certs, enforce strong TLS versions/ciphers, verify upstream certs, redact sensitive log fields, lock down admin access, and ensure proxy HA.
 
-### 9.2. Outbound TLS inspection tại proxy được ủy quyền
+### 9.2. Outbound TLS Inspection at an Authorized Proxy
 
-Trong một số mạng doanh nghiệp, **forward proxy** có thể giải mã HTTPS từ thiết bị được quản lý theo chính sách đã thông báo và được phép. Cơ chế này thường yêu cầu thiết bị client tin cậy chứng chỉ do hạ tầng proxy phát hành cho quá trình kết nối, và proxy thiết lập kết nối TLS riêng tới đích thực.
+Some enterprise networks allow a **forward proxy** to inspect managed-device HTTPS under disclosed, approved policy. Clients trust the proxy infrastructure's issuing CA, and the proxy initiates a separate TLS session to external destinations.
 
 ~~~text
 Managed Client == TLS A ==> [Authorized TLS Inspection Proxy]
@@ -279,48 +279,48 @@ Managed Client == TLS A ==> [Authorized TLS Inspection Proxy]
                                    +== TLS B ==> External Service
 ~~~
 
-Đây là **hai phiên TLS khác nhau**, với một điểm truy cập nội dung rõ ở giữa. Vì thế cần xem xét:
+This creates **two distinct TLS sessions** with plaintext exposure in the middle. Carefully govern:
 
-- **Pháp lý, quyền riêng tư và sự minh bạch:** ai được kiểm tra, loại dữ liệu nào, mục đích, thời gian lưu, ai được truy cập.
-- **Quản lý khóa/CA:** private key của CA proxy rất nhạy cảm; giới hạn quyền, lưu trữ an toàn, xoay/thu hồi theo vòng đời.
-- **Xác thực chứng chỉ server thật:** proxy phải kiểm chứng phía đích, tránh biến kiểm tra TLS thành cơ chế làm yếu xác minh máy chủ.
-- **Certificate pinning/mTLS:** một số ứng dụng không tương thích hoặc cần xác thực client end-to-end, không phù hợp với interception.
-- **Hiệu năng và tính sẵn sàng:** tăng tải, độ trễ, giới hạn phiên và rủi ro sự cố tập trung.
-- **Ngoại lệ:** dịch vụ nhạy cảm hoặc không tương thích có thể cần chính sách bypass có kiểm soát, không phải nới bừa cho mọi nguồn.
+- **Legal, privacy, and transparency rules:** who gets inspected, what data, purpose, retention, and access rights.
+- **Key/CA security:** proxy CA private keys are crown jewels—restrict privileges, store securely, rotate/revoke carefully.
+- **True server cert validation:** proxy must validate upstream certificates rigorously so inspection never weakens server verification.
+- **Certificate pinning/mTLS:** incompatible apps or end-to-end client-auth services should not break silently.
+- **Performance and availability:** compute overhead, latency, session caps, centralized outage risk.
+- **Exceptions:** sensitive categories or incompatible apps need controlled bypasses rather than weakening egress broadly.
 
-**Không được triển khai TLS interception bí mật hoặc trên thiết bị/tài khoản không được ủy quyền.** Giải mã mang lại visibility nhưng tạo trách nhiệm bảo vệ dữ liệu và khóa lớn hơn.
+**Never deploy covert TLS interception or inspect unauthorized devices/accounts.** Decryption brings visibility at the cost of much heavier key and data-protection responsibility.
 
-### 9.3. Không cần giải mã nếu có telemetry tầng ứng dụng
+### 9.3. Avoiding Decryption via Application-Layer Telemetry
 
-Một API có thể ghi **route, HTTP status, request ID, user/service identity, policy decision, error class và latency** mà không cần lưu body. Đây thường là phương án ít xâm lấn hơn full packet decryption khi mục tiêu là phát hiện lạm dụng tài khoản, lỗi phân quyền hoặc hành vi bất thường.
+An API can emit **route, HTTP status, request ID, user/service identity, policy verdict, error class, and latency** without logging raw bodies. This is far less invasive than full packet decryption when hunting account abuse, authorization bugs, or behavioral anomalies.
 
-Tương tự, service mesh có thể cung cấp **mTLS identity**, thống kê gọi service-to-service và log proxy tại điểm xử lý. Tuy nhiên, cần phân biệt quyền xem metadata và quyền đọc nội dung; không phải mọi service mesh đều xuất toàn bộ HTTP body hoặc cung cấp thông tin cho những luồng không đi qua sidecar/gateway.
+Similarly, service meshes supply **mTLS identities**, service-to-service stats, and sidecar proxy logs. Still distinguish metadata access from payload access; not all meshes export HTTP bodies, nor do they cover traffic skipping sidecars/gateways.
 
-## 10. Những giới hạn và rủi ro của decryption-based inspection
+## 10. Limitations and Risks of Decryption-Based Inspection
 
-| Rủi ro | Vì sao quan trọng? | Cách kiểm soát |
+| Risk | Why It Matters | Control |
 |---|---|---|
-| **Lộ dữ liệu riêng tư** | Proxy/log có thể thấy thông tin nhạy cảm vốn được TLS bảo vệ | Data minimization, redaction, RBAC, audit và thời hạn lưu |
-| **Mất an toàn khóa/chứng chỉ** | Khóa CA hoặc TLS key bị lộ có thể gây hậu quả lớn | PKI/secret management, phân quyền, xoay/thu hồi và giám sát |
-| **Ứng dụng không tương thích** | Certificate pinning, mTLS, QUIC hoặc giao thức riêng có thể lỗi | Kiểm kê ứng dụng, thử nghiệm, ngoại lệ theo dịch vụ và kế hoạch fallback |
-| **Hiệu năng và độ trễ** | Giải mã, inspect và mã hóa lại tốn tài nguyên | Sizing, capacity planning, đo latency/throughput |
-| **Mất tính toàn vẹn đường xác thực** | Proxy có thể đóng vai endpoint TLS trung gian | Xác thực upstream chặt chẽ, vận hành proxy được tin cậy và kiểm toán |
-| **Blind spot vẫn tồn tại** | Một số traffic bypass proxy hoặc có lớp mã hóa ứng dụng bổ sung | Inventory đường đi, enforce egress, kết hợp endpoint/app logs |
-| **False positive/false block** | Rule kiểm tra nội dung có thể chặn dữ liệu nghiệp vụ hợp lệ | Tuning theo phạm vi, kiểm thử regression, rollback |
-| **Rủi ro availability** | Proxy inspection là điểm phụ thuộc tập trung | HA, giám sát, quy trình khi proxy lỗi, chính sách fail-open/closed có đánh giá |
+| **Privacy data exposure** | Proxies/logs expose secrets previously shielded by TLS | Data minimization, redaction, RBAC, audits, retention limits |
+| **Key/certificate compromise** | Compromised CA or TLS keys break trust broadly | PKI/secret management, least privilege, rotation/revocation, monitoring |
+| **Application breakage** | Certificate pinning, mTLS, QUIC, or custom protocols fail | App inventory, testing, service-scoped exceptions, fallback plans |
+| **Performance and latency** | Decrypting, scanning, and re-encrypting is CPU-heavy | Capacity sizing, tracking latency/throughput |
+| **Weakened auth path integrity** | Proxy acts as intermediate TLS endpoint | Strict upstream validation, trusted proxy ops, auditing |
+| **Remaining blind spots** | Bypassed traffic or inner app-layer encryption persists | Path inventory, egress enforcement, endpoint/app logs |
+| **False positives/false blocks** | Content rules can drop legitimate business data | Scoped tuning, regression tests, rollback |
+| **Availability risk** | Inspection proxy creates central dependency | HA, monitoring, fault runbooks, assessed fail-open/closed policy |
 
-**TLS inspection không phải luôn giải mã được mọi thứ:** một tunnel VPN bên trong TLS, nội dung mã hóa end-to-end ở tầng ứng dụng hoặc session dùng cơ chế pinning/mTLS có thể vẫn không thể kiểm tra toàn bộ theo cách mong muốn. Phải kiểm chứng khả năng của nền tảng và chính sách quyền riêng tư thay vì tuyên bố “100% HTTPS visibility”.
+**TLS inspection cannot decrypt everything:** VPN tunnels inside TLS, end-to-end app encryption, or pinned/mTLS sessions often remain opaque. Verify real platform limits and privacy policies rather than claiming "100% HTTPS visibility."
 
-## 11. Thiết kế IDS/IPS trên mạng nhiều vùng
+## 11. Designing IDS/IPS Across Multi-Zone Networks
 
-Một mạng doanh nghiệp có thể tách:
+An enterprise network commonly separates:
 
-- **Internet/DMZ:** dịch vụ công khai được kết thúc TLS tại WAF/reverse proxy.
-- **Employee/VPN:** endpoint có EDR, firewall stateful và định danh user/device.
-- **Application:** API nội bộ và gateway cung cấp structured logs.
-- **Database:** chỉ các workload được phép kết nối; audit log ở máy chủ dữ liệu.
-- **Management:** jump host, NAC/VPN với kiểm soát danh tính.
-- **Cloud/Kubernetes:** flow logs, security groups, CNI policy, workload identity và telemetry được cấu hình.
+- **Internet/DMZ:** public services terminating TLS at WAF/reverse proxy.
+- **Employee/VPN:** endpoints running EDR, stateful firewalls, and user/device identities.
+- **Application:** internal APIs and gateways emitting structured logs.
+- **Database:** reachable solely by authorized workloads; local server audit logs.
+- **Management:** jump hosts, NAC/VPN with strict identity controls.
+- **Cloud/Kubernetes:** flow logs, security groups, CNI policies, workload identities, configured telemetry.
 
 ~~~text
                           Internet
@@ -343,67 +343,67 @@ Một mạng doanh nghiệp có thể tách:
    Edge:     flow + handshake metadata
    Proxy:    HTTP/response metadata, WAF decision
    Host:     process + session identity
-   Internal: east-west flow nếu điểm đặt quan sát được
-   Cloud:    workload/flow log theo nền tảng
+   Internal: east-west flows where visible
+   Cloud:    workload/flow logs per platform
 ~~~
 
-### Nguyên tắc đặt sensor
+### Sensor Placement Principles
 
-1. **Vẽ luồng thật:** Internet → DMZ, VPN → app, app → DB, pod ↔ pod, các đường dự phòng và đường admin.
-2. **Đánh dấu điểm mã hóa/giải mã:** TLS, mTLS, IPsec, QUIC và có proxy nào chấm dứt phiên hay không.
-3. **Nêu rõ yêu cầu phát hiện:** cần nội dung HTTP, hành vi process, DNS tên miền hay chỉ flow anomaly?
-4. **Chọn điểm thu thập:** đặt NIDS nơi có packet, IPS nơi thực thi chính sách, app/EDR logs tại điểm có ngữ cảnh.
-5. **Kiểm soát khả năng bao phủ:** xác định những đường traffic không đi qua sensor, đặc biệt east–west trong cloud và container.
-6. **Thiết kế quyền truy cập telemetry:** giữ log có ích cho điều tra nhưng tránh lưu bí mật không cần thiết.
-7. **Kiểm thử bằng luồng được ủy quyền:** xác minh đúng dữ liệu được nhìn thấy và đúng alert/decision phát ra.
+1. **Map real flows:** Internet → DMZ, VPN → app, app → DB, pod ↔ pod, backup routes, and admin paths.
+2. **Mark encryption/decryption boundaries:** TLS, mTLS, IPsec, QUIC, and where proxies terminate sessions.
+3. **Define detection needs:** HTTP payloads, process behavior, DNS names, or flow anomalies?
+4. **Pick collection points:** NIDS for packets, IPS for enforcement, app/EDR logs for decrypted context.
+5. **Audit coverage:** identify paths skipping sensors, especially cloud and container east–west flows.
+6. **Govern telemetry access:** keep investigative utility while excluding unnecessary secrets.
+7. **Test with authorized flows:** confirm expected data arrives and alerts/actions fire accurately.
 
-**Đặt IPS inline không đồng nghĩa nó nhìn thấy mọi đường đi.** Nếu một subnet định tuyến trực tiếp qua switch L3 hoặc service mesh không đi qua IPS, việc đặt thiết bị ở Internet edge không kiểm soát được luồng đó.
+**Placing an IPS inline does not mean it sees every path.** If subnets route locally across L3 switches or service meshes bypassing the IPS, an Internet-edge appliance never sees those flows.
 
-## 12. Detection engineering với dữ liệu không có plaintext
+## 12. Detection Engineering Without Plaintext
 
-Ví dụ mục tiêu: phát hiện endpoint bất thường liên hệ đích lạ qua TLS hoặc QUIC. Có thể xây dựng phát hiện theo nhiều nguồn:
+Example goal: detect endpoints making unusual outbound TLS or QUIC connections. Combine multiple sources:
 
-| Tín hiệu | Điều kiện ví dụ | Cảnh báo về diễn giải |
+| Signal | Example Condition | Interpretation Caveat |
 |---|---|---|
-| Flow bất thường | Kết nối tới nhiều đích mới trong khung giờ không bình thường của host | Backup, update, CDN hoặc thay đổi ứng dụng có thể hợp lệ |
-| Egress bytes tăng | Tổng byte outbound cao so với baseline của cùng role | Không tự chứng minh exfiltration hoặc nội dung gì bị gửi |
-| DNS/resolver | Host truy vấn domain chưa từng thấy, sau đó có kết nối liên quan | DNS cache, DoH hoặc shared IP làm tương quan không tuyệt đối |
-| Endpoint process | Tiến trình chưa được phê duyệt tạo kết nối ra ngoài | Tiến trình hợp lệ được cập nhật có thể thay đổi tên hoặc hành vi |
-| TLS/QUIC metadata | Mẫu handshake thay đổi, tần suất phiên tăng hoặc fingerprint hiếm | Fingerprint không phải danh tính; QUIC/ECH làm giảm chi tiết |
-| Firewall policy | Kết nối ra ngoài trái ma trận truy cập | Cần phân biệt cấu hình sai, rule ngoại lệ và đường bypass |
+| Flow anomaly | Connections to many new targets during off-hours for that host | Backups, updates, CDNs, or app changes can be valid |
+| Rising egress bytes | Outbound volume far above peer-role baseline | Does not prove exfiltration or what content left |
+| DNS/resolver | Host resolves unseen domain right before outbound connection | DNS caching, DoH, or shared IPs weaken exact 1:1 matching |
+| Endpoint process | Unapproved process initiates external socket | Legitimate updates alter binary names or behaviors |
+| TLS/QUIC metadata | Shifted handshake traits, surging session counts, rare fingerprints | Fingerprints aren't identities; QUIC/ECH reduce detail |
+| Firewall policy | Outbound connections violating access matrix | Separate misconfigurations, exceptions, and bypass paths |
 
-Một rule tốt có **điều kiện giới hạn phạm vi, ngưỡng dựa trên baseline, nguồn dữ liệu được xác định, cách triage và tiêu chí điều chỉnh false positive**. Ví dụ:
+Strong rules document **scope limits, baseline thresholds, data sources, triage steps, and FP tuning criteria**. Example:
 
 ~~~text
 Detection hypothesis:
-  Máy trong nhóm văn phòng có nhiều phiên ra đích mới
-  + upload bytes tăng bất thường
-  + tiến trình nguồn không thuộc danh sách được quản lý.
+  Workstation in office group makes multiple sessions to new destinations
+  + unusual upload byte surge
+  + originating process not on managed allowlist.
 
 Evidence:
   Flow log + endpoint event + policy decision + asset owner.
 
 Output:
-  Alert để điều tra; KHÔNG kết luận tự động là rò rỉ dữ liệu.
+  Alert for investigation; DO NOT auto-conclude data exfiltration.
 
 Response:
-  Analyst xác minh nghiệp vụ, thay đổi phần mềm, log ứng dụng
-  rồi áp dụng biện pháp hạn chế nếu đủ bằng chứng.
+  Analyst verifies business purpose, software updates, app logs,
+  then applies containment only with sufficient evidence.
 ~~~
 
-**Anomaly detection không thay thế điều tra.** Khi giao thức ngày càng bảo vệ metadata, khả năng kết luận chỉ từ network fingerprint càng hạn chế; ưu tiên gắn telemetry với danh tính thiết bị, ứng dụng và chủ sở hữu.
+**Anomaly detection never replaces investigation.** As protocols increasingly shield metadata, pure network fingerprinting grows weaker; prioritize tying telemetry to device, application, and owner identities.
 
-## 13. Ví dụ thực hành trong lab được ủy quyền
+## 13. Practical Exercise in an Authorized Lab
 
-Bài thực hành này giúp quan sát khác biệt giữa **gói TLS trên đường mạng** và **log ở điểm kết thúc**, không yêu cầu giải mã traffic của người khác.
+This lab highlights differences between **network-wire TLS packets** and **termination-point logs**, without decrypting anyone else's traffic.
 
-### Bước 1. Chuẩn bị
+### Step 1. Prepare
 
-Sử dụng máy và dịch vụ **do người học sở hữu hoặc được phép thử nghiệm**, có HTTPS hoặc HTTP/3 nếu phù hợp. Biết rõ địa chỉ/interface, thời điểm và quy trình lưu/xóa PCAP. Khi có thể, sử dụng dữ liệu thử nghiệm không chứa token hoặc nội dung nhạy cảm.
+Use hosts and services **you own or have authorization to test**, supporting HTTPS or HTTP/3 if relevant. Know exact interfaces, timestamps, and PCAP storage/deletion procedures. Use synthetic test data lacking real tokens or sensitive payloads.
 
-Chỉ chạy các lệnh quan sát được phép trong lab. Nếu không có quyền packet capture, có thể dùng **PCAP mẫu do đội giảng dạy cung cấp hợp pháp**, hoặc dùng log kết nối/ứng dụng để so sánh.
+Run only authorized observation commands. Without packet-capture rights, use **authorized sample PCAPs provided by instructors** or compare connection and application logs.
 
-### Bước 2. Quan sát socket và route trên endpoint
+### Step 2. Inspect Sockets and Routes on the Endpoint
 
 **Linux:**
 
@@ -421,11 +421,11 @@ route print
 netstat -ano
 ~~~
 
-Những lệnh trên đọc thông tin mạng/sockets, không tự hiển thị nội dung HTTPS. Cần đối chiếu kết quả với danh tính tiến trình và quyền sở hữu hệ thống khi phân tích.
+These inspect local interfaces/sockets without exposing HTTPS payloads. Correlate results with process identities and system ownership.
 
-### Bước 3. Dùng Wireshark để xem metadata PCAP
+### Step 3. Inspect PCAP Metadata in Wireshark
 
-Với PCAP được thu thập hợp lệ, có thể dùng những **display filter**:
+On an authorized PCAP, apply **display filters**:
 
 ~~~text
 tcp.port == 443
@@ -437,136 +437,136 @@ dns
 icmp || icmpv6
 ~~~
 
-Các filter này **không phải cách giải mã TLS**; kết quả phụ thuộc phiên bản Wireshark, protocol dissector, dữ liệu PCAP và giao thức thực. Một gói UDP/443 chưa chắc là QUIC; một phiên TLS không nhất thiết cung cấp ClientHello trong capture nếu sensor bắt giữa phiên.
+These filters **do not decrypt TLS**; results vary by Wireshark version, protocol dissectors, capture contents, and live protocols. UDP/443 packets are not guaranteed to be QUIC, and mid-session captures miss ClientHello.
 
-Quan sát và ghi lại:
+Observe and record:
 
-1. IP/port nguồn và đích, TCP hay UDP, số gói và lượng byte.
-2. Có nhìn thấy ClientHello hoặc handshake tương ứng không?
-3. SNI/ALPN có hiện ra không, hay bị thiếu/ẩn theo giao thức và ECH?
-4. HTTP path/body có đọc được không, và vì sao?
-5. Có log tương ứng từ reverse proxy hoặc ứng dụng được quản lý không?
+1. Source/destination IPs/ports, TCP vs. UDP, packet and byte counts.
+2. Is ClientHello or equivalent handshake visible?
+3. Are SNI/ALPN visible, or absent/hidden via protocol or ECH?
+4. Are HTTP paths/bodies readable, and why or why not?
+5. Do corresponding managed reverse-proxy or application logs exist?
 
-### Bước 4. Đối chiếu với log ứng dụng hoặc proxy
+### Step 4. Correlate with Application or Proxy Logs
 
 ~~~text
 Traffic ID:          LAB-ENC-01
-Source / destination:[địa chỉ và cổng được phép]
+Source / destination:[authorized addresses and ports]
 Sensor location:     [edge / inside VPN / proxy / endpoint]
 Transport:           [TCP/TLS / UDP/QUIC / VPN tunnel]
 Visible metadata:    [IP, port, time, bytes, handshake fields...]
-Hidden data:         [HTTP path/body hoặc inner tunnel nếu mã hóa]
-Proxy/app request ID:[nếu có]
-App observation:     [HTTP route/status, nghiệp vụ được xác minh]
+Hidden data:         [HTTP path/body or inner tunnel if encrypted]
+Proxy/app request ID:[if available]
+App observation:     [HTTP route/status, verified business action]
 Correlation:         [time, flow, request ID]
-Conclusion:          [điều quan sát được, điều chưa thể kết luận]
+Conclusion:          [what was observed vs. what remains unconfirmed]
 ~~~
 
-Không cần thu mật khẩu, token, private key hoặc plaintext nhạy cảm để hoàn thành bài. **Bài tập về visibility không phải lời khuyến khích phá mã hóa**.
+Completing this requires zero passwords, tokens, private keys, or sensitive plaintext. **Visibility exercises never encourage breaking encryption.**
 
-### Bước 5. Kiểm tra giả thuyết
+### Step 5. Test Hypotheses
 
-Ví dụ, nếu PCAP cho thấy **TCP/443 và TLS ClientHello** nhưng không có HTTP path, còn reverse proxy log ghi **GET /health** cùng khung thời gian, có thể kết luận:
+For instance, if PCAP shows **TCP/443 and TLS ClientHello** without an HTTP path while reverse proxy logs show **GET /health** in the same window:
 
-- Sensor trên đường mạng đã quan sát **một phiên TLS**, không chứng minh được path từ nội dung gói mã hóa.
-- Proxy kết thúc TLS và ghi nhận **GET /health** cho request tương ứng.
-- Muốn liên kết chính xác hai bản ghi cần **request ID, flow/connection ID hoặc dữ liệu tương quan phù hợp**, không chỉ dựa vào IP và thời gian gần nhau nếu có nhiều phiên đồng thời.
+- The wire sensor observed **a TLS session**, not the path inside encrypted bytes.
+- The proxy terminated TLS and logged **GET /health** for that request.
+- Linking the two records reliably requires **request IDs, flow/connection IDs, or exact correlation keys**—not just IP and approximate timing when concurrent sessions share hosts.
 
-## 14. Case study: nghi ngờ kết nối mã hóa ra ngoài từ máy chủ ứng dụng
+## 14. Case Study: Suspected Outbound Encrypted Connection from App Server
 
-**Bối cảnh giả định:** NDR trong data center phát hiện một máy chủ API gửi nhiều dữ liệu TLS ra một địa chỉ chưa từng xuất hiện trong baseline. Firewall cho phép TCP/443 theo một ngoại lệ cũ. Sensor mạng không đọc được payload.
+**Hypothetical scenario:** Data-center NDR flags an API server sending heavy TLS traffic to an IP absent from baseline. The firewall allows TCP/443 via a legacy exception. Network sensors cannot read payloads.
 
 ~~~text
 Time window:      02:10 - 02:25 (lab timeline)
 Source:           application-server-07
-Destination:      external-service (IP chưa được xác minh owner)
+Destination:      external-service (owner unverified)
 Transport:        TCP/443, TLS
-Observation:      outbound bytes tăng, đích chưa thấy trong baseline
-NDR status:       ANOMALOUS, chưa xác nhận tấn công
+Observation:      outbound bytes elevated, unseen baseline destination
+NDR status:       ANOMALOUS, attack unconfirmed
 Firewall action:  ALLOW
-TLS payload:      Không thể đọc tại sensor hiện có
+TLS payload:      Unreadable at existing sensor
 ~~~
 
-### Các giả thuyết cần kiểm tra
+### Hypotheses to Test
 
-1. **Luồng được phê duyệt:** máy chủ đang backup, sync log hoặc gọi API đối tác theo lịch mới.
-2. **Thay đổi phần mềm:** bản cập nhật hoặc tính năng mới tạo kết nối chưa được cập nhật inventory.
-3. **Sai chính sách egress:** rule TCP/443 quá rộng, cho phép liên lạc ngoài ma trận truy cập.
-4. **Endpoint bị xâm nhập:** tiến trình bất thường dùng HTTPS để liên lạc hoặc chuyển dữ liệu.
-5. **Sai điểm nhìn:** NAT/proxy khiến địa chỉ nguồn hoặc đích bị hiểu nhầm.
+1. **Approved flow:** server running backups, log sync, or a new partner API job.
+2. **Software change:** new release or library calling an endpoint missing from inventory.
+3. **Overbroad egress policy:** TCP/443 rule permits traffic outside the access matrix.
+4. **Compromised endpoint:** unauthorized process using HTTPS for C2 or data transfer.
+5. **Vantage confusion:** NAT/proxy masks true source or destination.
 
-### Quy trình phân tích an toàn
+### Safe Analysis Workflow
 
-1. Đối chiếu **asset owner, lịch backup, deployment, change ticket và inventory**.
-2. Xem flow log, firewall rule/zone, địa chỉ trước/sau NAT, thời gian và mức byte tăng.
-3. Kết hợp EDR hoặc host audit để tìm **tiến trình nguồn, tài khoản thực thi, binary/signature và lịch tác vụ**.
-4. Đối chiếu resolver/DNS logs nếu được phép, nhưng không coi thiếu DNS là bằng chứng độc hại.
-5. Dùng application/proxy logs có cấu trúc, nếu luồng đi qua điểm do tổ chức kiểm soát.
-6. Nếu đủ bằng chứng rủi ro, áp dụng quy trình ứng cứu: giới hạn egress theo quyền, bảo toàn log, xem xét endpoint và thay đổi chính sách có rollback.
-7. Cập nhật detection để nhận diện kiểu hành vi tương tự nhưng giảm false positive cho backup/sync hợp lệ.
+1. Check **asset owner, backup schedules, deployments, change tickets, and inventory**.
+2. Inspect flow logs, firewall rules/zones, pre/post-NAT IPs, timing, and byte deltas.
+3. Query EDR or host audits for **originating process, execution user, binary/signature, and cron/task schedules**.
+4. Check resolver/DNS logs if authorized, without assuming missing DNS proves malice.
+5. Review structured application/proxy logs if traffic traverses controlled points.
+6. If sufficient risk evidence emerges, follow incident response: tighten egress permissions, preserve logs, inspect the endpoint, and apply rollback-ready policy changes.
+7. Refine detections to catch similar patterns while reducing FPs on valid backup/sync jobs.
 
-**Kết luận phù hợp tại thời điểm chỉ có NDR alert:** “Kết nối mã hóa bất thường cần điều tra” chứ chưa phải “đã xác nhận exfiltration”. Không nên tuyên bố đã biết dữ liệu gì bị gửi khi payload không quan sát được.
+**Appropriate conclusion when holding only an NDR alert:** "Anomalous encrypted connection requiring investigation," never "confirmed exfiltration." Never claim knowledge of transferred contents when payloads are unreadable.
 
-## 15. Chỉ số đánh giá coverage và chất lượng cảnh báo
+## 15. Coverage and Alert Quality Metrics
 
-| Chỉ số | Cách đo | Điểm cần tránh |
+| Metric | Measurement | Pitfalls to Avoid |
 |---|---|---|
-| **Flow visibility coverage** | Tỷ lệ luồng mục tiêu có telemetry từ điểm đo dự kiến | Không lấy tỷ lệ này làm tỷ lệ payload giải mã |
-| **TLS/QUIC classification coverage** | Số luồng được phân loại protocol/handshake đủ chất lượng | Không suy mọi UDP/443 đều QUIC |
-| **Endpoint/asset correlation rate** | Tỷ lệ sự kiện mạng ghép được với thiết bị hoặc workload owner | NAT, IP động và cloud scaling có thể gây sai mapping |
-| **Detection precision trên tập có nhãn** | TP / (TP + FP) | Nhãn từ rule tự động không phải ground truth độc lập |
-| **False positive rate trên tập có nhãn** | FP / (FP + TN) | Khó có TN chính xác trong toàn bộ production |
-| **Mean time to triage** | Thời gian từ alert đến kết quả phân loại có căn cứ | Phải tính cả khả năng thiếu dữ liệu và chuyển nhóm phụ trách |
-| **Inspection latency / error rate** | Độ trễ và lỗi do proxy/IPS gây ra | Có visibility nhưng phá ứng dụng là thiết kế kém |
-| **Sensitive data collection** | Số nguồn log/field nhạy cảm và thời hạn lưu | Thu càng nhiều không có nghĩa càng an toàn |
+| **Flow visibility coverage** | Target flows captured at expected points | Never confuse flow coverage with decrypted payload coverage |
+| **TLS/QUIC classification coverage** | Flows with reliable protocol/handshake classification | Never assume all UDP/443 is QUIC |
+| **Endpoint/asset correlation rate** | Network events cleanly joined to devices/workload owners | NAT, dynamic IPs, and autoscaling break static mapping |
+| **Precision on labeled data** | TP / (TP + FP) | Auto-rule labels are not independent ground truth |
+| **False positive rate on labeled data** | FP / (FP + TN) | Hard to know exact TN across all production |
+| **Mean time to triage** | Alert to grounded verdict | Account for data gaps and team handoffs |
+| **Inspection latency / error rate** | Proxy/IPS-induced delay and errors | High visibility that breaks apps is bad engineering |
+| **Sensitive data collection** | Sensitive fields/log sources retained and TTLs | Collecting more does not equal safer |
 
-Đặt mục tiêu coverage theo **bề mặt cần bảo vệ**: hệ thống trọng yếu, luồng có rủi ro cao, truy cập quản trị, kết nối egress và trao đổi east–west quan trọng. Không có nghĩa phải giữ toàn bộ PCAP hoặc giải mã mọi request.
+Target coverage toward the **attack surface**: critical assets, high-risk flows, admin access, egress, and key east–west links. You do not need to store every PCAP or decrypt every request.
 
-### Ma trận xác minh visibility
+### Visibility Verification Matrix
 
-| Luồng | Sensor | Kỳ vọng quan sát | Kiểm thử |
+| Flow | Sensor | Expected Observation | Verification Test |
 |---|---|---|---|
-| Laptop → HTTPS API | NIDS giữa client và edge | Flow/TLS metadata; không mặc nhiên thấy body | So PCAP với log WAF |
-| Internet → Web qua reverse proxy | WAF/proxy | HTTP method/path/status khi TLS kết thúc tại proxy | Dùng request test và request ID |
-| Branch → data center qua IPsec | NIDS ngoài tunnel | Outer flow, không thấy inner IP payload | So với sensor sau VPN termination |
-| Workload A → B qua mTLS | Sensor east–west | Flow/TLS; không mặc nhiên đọc body | So với service mesh/app telemetry |
-| Client → DNS qua DoH | NIDS ngoài TLS | HTTPS flow, không mặc nhiên thấy DNS query | Đối chiếu log resolver quản lý nếu có |
-| HTTP/3 qua QUIC | QUIC-capable sensor | UDP flow và phần handshake tùy điều kiện | Kiểm tra dissector và đối chiếu access log |
+| Laptop → HTTPS API | NIDS between client and edge | Flow/TLS metadata; no default body visibility | Compare PCAP against WAF logs |
+| Internet → Web via reverse proxy | WAF/proxy | HTTP method/path/status when TLS terminates at proxy | Send test request with request ID |
+| Branch → data center over IPsec | NIDS outside tunnel | Outer flow only; no inner IP payload | Compare with post-VPN sensor |
+| Workload A → B via mTLS | East–west sensor | Flows/TLS; no default body reading | Compare with service mesh/app telemetry |
+| Client → DNS via DoH | NIDS outside TLS | HTTPS flow; no direct DNS query text | Check managed resolver logs if present |
+| HTTP/3 over QUIC | QUIC-capable sensor | UDP flow and conditional handshake fields | Inspect dissector and match access logs |
 
-## 16. Sai lầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Vấn đề | Cách hiểu đúng |
+| Misconception | Issue | Accurate View |
 |---|---|---|
-| “IDS/IPS đặt inline thì đọc được HTTPS” | Inline không tự giải mã TLS | Cần điểm giải mã có quyền hoặc telemetry ứng dụng |
-| “TLS 1.3 lộ đầy đủ chứng chỉ trong PCAP” | Chứng chỉ server của handshake TLS 1.3 được mã hóa | Dựa vào nguồn được phép khác, không suy từ TLS 1.2 |
-| “Có private key chứng chỉ là luôn giải mã được TLS 1.3” | Không đúng với cơ chế trao đổi khóa TLS 1.3 hiện đại | Không giả định giải mã thụ động được |
-| “Không có SNI thì chắc là mã độc” | ECH, loại client, handshake thiếu hoặc chính sách privacy đều có thể gây thiếu | Kết hợp nhiều tín hiệu có ngữ cảnh |
-| “UDP/443 luôn là QUIC” | Có thể có traffic khác; parser có giới hạn | Dùng xác nhận protocol/handshake khi có thể |
-| “TLS fingerprint là định danh ứng dụng duy nhất” | Nhiều client trùng fingerprint, phiên bản thay đổi | Chỉ dùng làm tín hiệu hỗ trợ |
-| “VPN đã kết thúc thì có thể đọc mọi payload” | Inner traffic vẫn có thể dùng TLS/mTLS | Xác định từng lớp mã hóa |
-| “DoH khiến mọi DNS hoàn toàn vô hình” | Resolver được quản lý vẫn có thể ghi truy vấn của mình | Dùng resolver/endpoint telemetry trong phạm vi quyền |
-| “Mã hóa tức không thể phát hiện bất thường” | Flow, endpoint, application logs vẫn hữu ích | Thiết kế correlation và phát hiện dựa ngữ cảnh |
-| “Giải mã mọi traffic là cách an toàn nhất” | Tăng rủi ro privacy/khóa/availability và không đảm bảo bao phủ | Ưu tiên mục tiêu phát hiện và dữ liệu tối thiểu |
-| “Không thấy gói tại NIDS tức là không có traffic” | Sensor có thể không nằm trên đường đi hoặc bỏ gói | Xác minh route, TAP/SPAN, drop counters |
-| “Alert lưu lượng tăng chứng minh exfiltration” | Backup/sync hợp lệ có thể giống bất thường | Điều tra tiến trình và nghiệp vụ |
+| "Inline IDS/IPS reads HTTPS." | Inline placement does not decrypt TLS | Requires authorized decryption point or app telemetry |
+| "TLS 1.3 exposes full certificates in PCAP." | Server certs in TLS 1.3 handshakes are encrypted | Use other authorized logs; do not extrapolate from TLS 1.2 |
+| "Having the cert private key decrypts TLS 1.3." | Fails under modern TLS 1.3 ephemeral key exchange | Never assume passive decryption works |
+| "Missing SNI means malware." | ECH, client behavior, partial handshakes, or privacy configs hide SNI | Combine multiple contextual signals |
+| "UDP/443 is always QUIC." | Other traffic uses UDP/443; parsers have limits | Confirm protocol/handshake traits where possible |
+| "TLS fingerprint uniquely identifies apps." | Many clients collide; updates change fingerprints | Use strictly as a supporting signal |
+| "Once VPN terminates, all payloads are readable." | Inner traffic often stays encrypted via TLS/mTLS | Track every encryption layer separately |
+| "DoH makes all DNS completely invisible." | Managed resolvers still log handled queries | Use resolver/endpoint telemetry within policy |
+| "Encryption means zero anomaly detection." | Flows, endpoints, and app logs remain valuable | Design contextual correlation |
+| "Decrypting everything is safest." | Raises privacy/key/availability risk without full coverage | Favor targeted detection and data minimization |
+| "Zero packets on NIDS means zero traffic." | Sensor may be off-path or dropping packets | Verify routing, TAP/SPAN, and drop counters |
+| "Traffic spike alerts prove exfiltration." | Valid backups/syncs look similar | Investigate processes and business jobs |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. NIDS nằm trên đường Internet có thể thấy những trường nào của một phiên HTTPS/TLS 1.3 thông thường? Những thông tin nào không tự đọc được?
-2. Vì sao chứng chỉ server trong TLS 1.3 không có tính hiển thị giống nhiều phiên TLS 1.2?
-3. **ECH** làm thay đổi khả năng dùng SNI để phân loại domain như thế nào?
-4. QUIC khác TCP+TLS trong vận chuyển HTTP/3 ra sao, và vì sao chỉ giám sát TCP/443 là thiếu?
-5. Một sensor bên ngoài IPsec tunnel và một sensor phía sau VPN gateway có thể nhìn thấy gì khác nhau?
-6. Vì sao đọc được inner IP packet sau VPN termination vẫn chưa chắc đọc được HTTP body?
-7. Cách nào giúp điều tra DNS khi client sử dụng DoH nhưng tổ chức có resolver được quản lý?
-8. TLS fingerprint có nên được dùng làm bằng chứng duy nhất để cô lập máy không? Vì sao?
-9. Trong trường hợp nào reverse proxy access log hữu ích hơn việc cố giải mã toàn bộ PCAP?
-10. Những nguy cơ privacy, chứng chỉ và availability nào cần đánh giá khi cân nhắc forward proxy TLS inspection?
-11. Một alert outbound bytes tăng cao cần thêm dữ liệu gì để phân biệt backup hợp lệ với rủi ro bị xâm nhập?
-12. Làm cách nào chứng minh một network IDS thực sự thấy lưu lượng east–west mà đội bảo mật quan tâm?
+1. Which fields of a typical HTTPS/TLS 1.3 session can an Internet-path NIDS see? Which cannot be read directly?
+2. Why aren't server certificates in TLS 1.3 visible like in many TLS 1.2 sessions?
+3. How does **ECH** alter reliance on SNI for domain classification?
+4. How does QUIC differ from TCP+TLS for carrying HTTP/3, and why is watching only TCP/443 incomplete?
+5. What differs between what a sensor outside an IPsec tunnel sees vs. behind a VPN gateway?
+6. Why doesn't seeing inner IP packets behind VPN termination guarantee reading HTTP bodies?
+7. How can teams investigate DNS when clients use DoH against an organization-managed resolver?
+8. Should a TLS fingerprint serve as sole evidence to isolate a host? Why or why not?
+9. When are reverse proxy access logs more practical than attempting full PCAP decryption?
+10. What privacy, certificate, and availability risks arise with forward-proxy TLS inspection?
+11. What extra data distinguishes a valid backup from an intrusion behind a high outbound-bytes alert?
+12. How do you prove a network IDS actually observes the east–west traffic security cares about?
 
-## 18. Ghi nhớ trọng tâm
+## 18. Key Takeaways
 
-**Encrypted traffic visibility** không đồng nghĩa với giải mã toàn bộ traffic. Khi HTTPS/TLS, QUIC, mTLS hoặc VPN bảo vệ payload, **IDS/IPS trên đường truyền thường vẫn thấy flow, một số thông tin mạng và một phần bắt tay**, nhưng không tự đọc được nội dung ứng dụng. **TLS 1.3, ECH, DoH/DoT và QUIC** làm thay đổi những trường có thể quan sát; khả năng hiển thị phải được xác định theo phiên bản giao thức và điểm đặt sensor, không phỏng đoán.
+**Encrypted traffic visibility** does not mean decrypting all traffic. When HTTPS/TLS, QUIC, mTLS, or VPNs shield payloads, **on-path IDS/IPS generally still see flows, network headers, and partial handshakes**, while lacking direct app-content visibility. **TLS 1.3, ECH, DoH/DoT, and QUIC** shift observable fields; determine visibility strictly by protocol version and sensor placement rather than guessing.
 
-Một kiến trúc phòng vệ hiệu quả kết hợp **flow/handshake metadata, firewall/NAC/VPN logs, DNS resolver telemetry, endpoint/EDR, WAF/reverse proxy và application logs**. Chỉ thu thập plaintext sau giải mã khi có **điểm kết thúc được ủy quyền, mục tiêu rõ ràng, quản trị khóa, giới hạn dữ liệu và bảo vệ quyền riêng tư**. Chất lượng phát hiện cần được xác minh qua **ma trận coverage, kiểm thử lab, khả năng tương quan, false positive và bằng chứng điều tra**, đồng thời luôn phân biệt giữa **điều đã quan sát**, **giả thuyết** và **kết luận được chứng minh**.
+An effective defense architecture combines **flow/handshake metadata, firewall/NAC/VPN logs, DNS resolver telemetry, endpoint/EDR, WAF/reverse proxies, and application logs**. Collect decrypted plaintext only at **authorized termination points with clear objectives, key governance, data minimization, and privacy safeguards**. Verify detection quality using **coverage matrices, lab tests, correlation accuracy, false-positive metrics, and investigative evidence**—always separating **observed facts**, **hypotheses**, and **proven conclusions**.

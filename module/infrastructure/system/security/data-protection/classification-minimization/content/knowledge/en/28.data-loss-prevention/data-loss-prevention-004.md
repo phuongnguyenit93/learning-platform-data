@@ -1,138 +1,138 @@
-# Ngăn in dữ liệu: Kiểm soát Data Loss Prevention tại luồng in giấy và in ra tệp
+# Preventing Data Printing: Data Loss Prevention Controls for Physical and File Printing Flows
 
-Một nhân viên hỗ trợ được phép xem hồ sơ khách hàng trên ứng dụng nội bộ. Họ nhấn **Print**, hệ điều hành chuyển tài liệu tới print spooler rồi gửi máy in ở khu vực chung. Tài liệu chứa email, mã giao dịch và ghi chú nhạy cảm bị để quên trên khay. Trong một tình huống khác, người dùng chọn **Print to PDF**, lưu một bản không còn kiểm soát được trong thư mục cá nhân, rồi gửi nó qua ứng dụng chat hoặc tài khoản đám mây ngoài tổ chức.
+A support agent is authorized to view a customer record in an internal application. They click **Print**, the operating system sends the document to the print spooler, and then routes it to a shared office printer. The document—containing email addresses, transaction IDs, and sensitive notes—is left behind in the output tray. In another scenario, a user selects **Print to PDF**, saves an unmanaged copy in a personal folder, and sends it via a chat application or an external cloud account.
 
-Cả hai đều là **luồng dữ liệu rời khỏi phạm vi quản lý ban đầu**. Chỉ cấp quyền đọc ứng dụng, che một trường trên màn hình hoặc mã hóa database không đủ để ngăn in ra giấy, xuất thành tệp và phát tán bản sao.
+Both are **flows where data leaves its original managed boundary**. Granting only application read access, masking a field on screen, or encrypting the database is not enough to stop printing to paper, exporting to files, and spreading copies.
 
-**Ngăn in dữ liệu (Print Data Loss Prevention, gọi tắt print DLP)** là tập hợp chính sách và kiểm soát giúp **ngăn, hạn chế, cảnh báo hoặc cho phép có điều kiện** khi một người hoặc workload muốn đưa dữ liệu sang máy in vật lý, máy in ảo, PDF hay luồng in từ xa. Quyết định phải xét **mục đích sử dụng, mức phân loại dữ liệu, tài sản, trường/bản ghi, người thực hiện, thiết bị, đích in và trạng thái công việc**, thay vì chỉ dựa vào nút Print.
+**Preventing data printing (Print Data Loss Prevention, or Print DLP)** is a set of policies and controls that **prevent, restrict, warn on, or conditionally allow** a person or workload to send data to a physical printer, virtual printer, PDF, or remote printing flow. Decisions must consider **purpose of use, data classification, asset, fields/records, actor, device, print destination, and task state**, rather than relying solely on the Print button.
 
-Bài thuộc chương **Data loss prevention** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích xử lý và chia sẻ đến masking, giới hạn thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Data loss prevention** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides the design of data classification and minimization policies—from inventory, sensitivity labels, processing purposes, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **đọc, tải xuống, export, in giấy, in qua máy in ảo và chụp ảnh màn hình** trong mô hình rủi ro rò rỉ dữ liệu.
-- Mô tả đường đi của print job qua **application, browser/desktop, OS, driver, spooler, print server, network, máy in và khay giấy**.
-- Lập chính sách **classification–role–purpose–device–destination–action** với kết quả DENY, ALLOW, APPROVAL, SECURE_RELEASE và MONITOR.
-- Phối hợp **RBAC/ABAC, endpoint DLP, quản lý thiết bị, print server, VDI và ứng dụng** để tránh kỳ vọng một lớp kiểm soát bao phủ mọi đường.
-- Thiết kế **field omission, report projection, redaction, watermark, secure print release, giới hạn số lượng và vòng đời tệp/spool** đúng mục đích.
-- Nhận diện giới hạn kiểm soát trước **Print to PDF, remote printing, BYOD, USB printer, ảnh chụp giấy và các luồng đi vòng**.
-- Viết policy YAML, pseudocode, ví dụ Java/Spring Boot, sơ đồ Mermaid, event audit, test matrix và runbook sự cố.
-- Đánh giá hiệu lực bằng **end-to-end tests, số lần in ngoài phạm vi, bản in bỏ quên, bản sao còn tồn và bằng chứng xử lý**.
+- Distinguish **viewing, downloading, exporting, physical printing, virtual printing, and screen capturing** within a data leakage threat model.
+- Describe the path of a print job across **application, browser/desktop, OS, driver, spooler, print server, network, printer, and paper tray**.
+- Build a **classification–role–purpose–device–destination–action** policy with `DENY`, `ALLOW`, `APPROVAL`, `SECURE_RELEASE`, and `MONITOR` outcomes.
+- Coordinate **RBAC/ABAC, endpoint DLP, device management, print servers, VDI, and applications** rather than expecting one control layer to cover every path.
+- Design **field omission, report projection, redaction, watermarks, secure print release, volume limits, and file/spool lifecycles** aligned with purpose.
+- Identify control limitations regarding **Print to PDF, remote printing, BYOD, USB printers, photographing paper, and bypass paths**.
+- Write YAML policies, pseudocode, Java/Spring Boot examples, Mermaid diagrams, audit events, test matrices, and incident runbooks.
+- Evaluate effectiveness using **end-to-end tests, out-of-scope print counts, uncollected printouts, residual copies, and handling evidence**.
 
-> **Phạm vi:** “Ngăn in dữ liệu” ở đây là **DLP cho hành vi in tài liệu ra giấy hoặc ra tệp**; không phải lỗi chương trình ghi dữ liệu vào hàm **print()**, stdout hoặc application logs. Log là một luồng có thể bị ảnh hưởng nhưng có biện pháp bảo vệ riêng. Các chính sách và thời gian lưu là ví dụ kỹ thuật, không phải quy định pháp lý chung.
+> **Scope:** "Preventing data printing" here refers to **DLP for printing documents to paper or files**; it does not refer to programming bugs that write sensitive data into `print()`, stdout, or application logs. Logs are a related flow that may be affected, but they have dedicated safeguards. Example policies and retention periods are technical illustrations, not universal legal rules.
 
-## 1. Vì sao in tài liệu là một kênh rò rỉ dữ liệu?
+## 1. Why is document printing a data leakage channel?
 
-Một nhân viên có quyền xem thông tin chưa chắc có lý do để **tạo một bản sao giấy hoặc tệp**:
+An employee authorized to view information does not necessarily have a valid reason to **create a paper or file copy**:
 
-- Bản giấy bị bỏ quên trên khay hoặc máy in dùng chung.
-- Người không có quyền nhận được giấy in do nhầm printer.
-- File **Print to PDF** được lưu ngoài kho quản trị, upload hoặc gửi đi.
-- Print spool file, driver cache, print-server queue hoặc ổ cứng máy in còn dữ liệu nhạy cảm.
-- Người dùng tạo bản in nhiều trang, nhiều bản sao, hoặc cố ý in nhiều lần để thu thập dữ liệu.
-- Một workflow xuất tài liệu bị dùng để bỏ qua nút Download vốn đã được kiểm soát.
-- Dữ liệu trong tài liệu chưa được phân loại, hoặc label mất đi khi render.
-- Watermark/label không xuất hiện trên trang cuối hoặc biến mất khi chuyển định dạng.
+- Paper sheets are left behind on trays or shared printers.
+- Unauthorized individuals pick up printouts sent to the wrong printer.
+- **Print to PDF** files are saved outside managed repositories, uploaded, or sent away.
+- Print spool files, driver caches, print-server queues, or printer hard drives retain sensitive data.
+- Users print multi-page documents, multiple copies, or print repeatedly to harvest data.
+- A document export workflow is abused to bypass an already-controlled Download button.
+- Data inside the document is unclassified, or labels disappear during rendering.
+- Watermarks/labels fail to appear on the final page or vanish during format conversion.
 
-**Một bản in là một bản sao mới**, với vị trí, người giữ, mục đích, quyền và vòng đời riêng. Không thể giả định chính sách retention của dữ liệu nguồn tự làm bản giấy biến mất.
+**A printout is a new copy**, with its own location, custodian, purpose, permissions, and lifecycle. You cannot assume the source data's retention policy automatically makes paper copies disappear.
 
-### 1.1. Các mục tiêu của print DLP
+### 1.1. Goals of print DLP
 
-1. **Ngăn in khi mục đích không cần**, đặc biệt với dữ liệu nhạy cảm hoặc số lượng lớn.
-2. **Giảm nội dung trước khi in**: ẩn field, tạo bản tổng hợp hoặc phiếu chỉ chứa dữ liệu cần.
-3. **Giới hạn người in và đích nhận**: identity, tenant, case, printer đã quản lý.
-4. **Kiểm soát quá trình phát hành giấy**: xác thực người nhận tại máy và tránh để lại tài liệu.
-5. **Bảo vệ bản tạm và bản dẫn xuất**: PDF, spool, cache, máy in, print server.
-6. **Tạo bằng chứng**: quyết định in, số trang, printer, purpose, policy version và kết quả release.
-7. **Duy trì nghiệp vụ hợp lệ**: không chặn mọi trường hợp cần in chứng từ đã được phê duyệt.
-8. **Giới hạn tác động của các đường đi vòng** bằng các kiểm soát độc lập.
+1. **Prevent printing when unnecessary for the purpose**, especially for sensitive data or large volumes.
+2. **Minimize content before printing**: omit fields, generate aggregates, or produce slips with only required data.
+3. **Restrict who prints and where**: identity, tenant, case, and managed printers.
+4. **Control paper release**: authenticate the recipient at the device and prevent unattended pages.
+5. **Protect temporary and derived copies**: PDFs, spools, caches, printers, and print servers.
+6. **Produce evidence**: print decisions, page counts, printer, purpose, policy version, and release outcomes.
+7. **Preserve legitimate business operations**: avoid blocking all approved record/voucher printing.
+8. **Limit the impact of bypass paths** through independent controls.
 
-### 1.2. Không đồng nhất các thao tác
+### 1.2. Do not conflate operations
 
-| Hoạt động | Hành vi dữ liệu | Kiểm soát bổ sung |
+| Operation | Data Behavior | Supplementary Controls |
 |---|---|---|
-| **View** | Đọc trong ứng dụng | RBAC, tenant, field/record scope |
-| **Download** | Nhận một file trên thiết bị | File/export policy, DLP thiết bị |
-| **Export** | Tạo dữ liệu có thể chia sẻ | Approval, field allowlist, recipient và retention |
-| **Print giấy** | Tạo bản vật lý | Print policy, secure release, khay và hủy giấy |
-| **Print to PDF** | Tạo một tệp từ đường render in | Virtual printer control, tệp đầu ra, DLP lưu/chia sẻ |
-| **Remote printing** | Chuyển job qua môi trường khác | VDI/remote policy, destination mapping |
-| **Capture ảnh** | Dùng screenshot/camera | Giới hạn thiết bị/ứng dụng, môi trường, đào tạo; không hứa chặn tuyệt đối |
-| **Copy/paste** | Chuyển dữ liệu qua clipboard | Endpoint/clipboard controls khi phù hợp |
+| **View** | Read inside application | RBAC, tenant, field/record scope |
+| **Download** | Receive a file on device | File/export policy, device DLP |
+| **Export** | Generate shareable data | Approval, field allowlist, recipient, and retention |
+| **Physical print** | Create a physical copy | Print policy, secure release, tray and paper shredding |
+| **Print to PDF** | Create a file from the print rendering path | Virtual printer control, output file, storage/sharing DLP |
+| **Remote printing** | Route job across environments | VDI/remote policy, destination mapping |
+| **Image capture** | Use screenshot/camera | Device/app restrictions, environment, training; never promise absolute blocking |
+| **Copy/paste** | Move data via clipboard | Endpoint/clipboard controls where appropriate |
 
-**Nút Print bị vô hiệu hóa** không đảm bảo ngăn Download → mở bằng ứng dụng khác → Print. Chính sách phải xét **toàn tuyến dữ liệu và phương thức tương đương**.
+**Disabling the Print button** does not prevent Download → open in another app → Print. Policies must address the **full data path and equivalent methods**.
 
-## 2. Vòng đời một print job
+## 2. Lifecycle of a print job
 
-Một đường đi tiêu biểu, tùy hệ điều hành và sản phẩm:
+A typical path, depending on OS and product:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng/workload truy cập dữ liệu"] --> B["Ứng dụng kiểm tra view/print riêng"]
-    B --> C["Tạo print view / PDF / document"]
+    A["User/workload accesses data"] --> B["Application checks separate view/print permissions"]
+    B --> C["Generate print view / PDF / document"]
     C --> D["Client/browser/desktop print API"]
     D --> E["OS print subsystem + driver"]
     E --> F["Print spooler / local temp files"]
-    F --> G["Print server / queue (nếu có)"]
-    G --> H["Mạng / giao thức / thiết bị in"]
+    F --> G["Print server / queue (if present)"]
+    G --> H["Network / protocol / print device"]
     F --> H
-    H --> I["Bộ nhớ/ổ đĩa máy in"]
-    I --> J["Khay giấy / secure release"]
+    H --> I["Printer memory/disk"]
+    I --> J["Paper tray / secure release"]
     D --> K["Virtual printer: Print to PDF / XPS / file"]
-    K --> L["File cục bộ / sync / chia sẻ"]
-    J --> M["Bản giấy được sử dụng / tiêu hủy"]
+    K --> L["Local file / sync / sharing"]
+    J --> M["Paper copy used / destroyed"]
 ~~~
 
-Có hệ thống gửi job trực tiếp từ ứng dụng tới printer hoặc service render, không đi qua tất cả bước trên. Cần **khảo sát đường đi thật**, không tự lấy sơ đồ minh họa thành bằng chứng đang có một print server kiểm soát.
+Some systems send jobs directly from the application or rendering service to the printer without traversing every step above. **Survey the actual path** rather than treating an illustrative diagram as proof of an active print server control.
 
-### 2.1. Các thời điểm cần chính sách
+### 2.1. Policy enforcement points in time
 
-- **Trước tạo tài liệu:** có nên tạo bản in không? Tài liệu cần chứa gì?
-- **Trước gửi job:** actor, role, purpose, classification, device và destination có hợp lệ?
-- **Trong spool/queue:** dữ liệu được lưu ở đâu, ai có thể đọc, có mã hóa/ACL/TTL?
-- **Trước khi giấy ra:** có cần PIN/badge/secure release để người nhận đứng tại máy?
-- **Sau in:** metadata, bản tạm, output PDF, giấy bỏ quên và quy trình hủy.
+- **Before generating the document:** should a printable copy be created at all? What should it include?
+- **Before submitting the job:** are actor, role, purpose, classification, device, and destination valid?
+- **In spool/queue:** where is data stored, who can read it, and are encryption/ACLs/TTLs enforced?
+- **Before paper exits:** is PIN/badge/secure release needed so the recipient stands at the device?
+- **Post-print:** metadata, temp files, PDF outputs, unattended pages, and destruction workflows.
 
-Nếu chỉ kiểm soát lúc người dùng bấm nút trong frontend, toàn bộ luồng sau đó có thể nằm ngoài phạm vi giám sát.
+If controls run only when the user clicks a frontend button, the entire downstream flow may escape oversight.
 
-### 2.2. Điểm “print completed” nghĩa là gì?
+### 2.2. What does "print completed" mean?
 
-Các trạng thái khác nhau:
+Distinct states:
 
-| Trạng thái | Ý nghĩa có thể có |
+| State | Possible Meaning |
 |---|---|
-| **REQUESTED** | Người dùng muốn in |
-| **AUTHORIZED** | Chính sách cho phép hành vi trong phạm vi |
-| **RENDERED** | Đã tạo output in |
-| **SPOOLED** | Job đang nằm trong queue hoặc file tạm |
-| **SUBMITTED** | Đã gửi sang subsystem/print server |
-| **RELEASED** | Người nhận đã xác thực hoặc job đã được nhả tại máy |
-| **DEVICE_PRINTED** | Thiết bị báo đã xử lý/in theo khả năng xác minh |
-| **PAPER_COLLECTED** | Người phù hợp đã nhận giấy, nếu có quy trình ghi nhận |
-| **CANCELED/FAILED** | Job bị hủy/lỗi, có thể còn tệp tạm |
-| **UNVERIFIED** | Không đủ telemetry để kết luận |
+| **REQUESTED** | User requested printing |
+| **AUTHORIZED** | Policy permitted the action within scope |
+| **RENDERED** | Printable output generated |
+| **SPOOLED** | Job sits in queue or temporary file |
+| **SUBMITTED** | Sent to subsystem/print server |
+| **RELEASED** | Recipient authenticated or job released at device |
+| **DEVICE_PRINTED** | Device reported processing/printing per verification capability |
+| **PAPER_COLLECTED** | Right person collected the paper, if tracked by a workflow |
+| **CANCELED/FAILED** | Job canceled/failed; temporary files may still remain |
+| **UNVERIFIED** | Insufficient telemetry to conclude |
 
-Một thiết bị báo **PRINTED** không chứng minh bản giấy đã được đúng người lấy khỏi khay.
+A device reporting **PRINTED** does not prove the right person collected the paper from the tray.
 
-## 3. Classification không tự quyết định quyền in
+## 3. Classification does not automatically grant print permissions
 
-Phân loại giúp xác định mức rủi ro, còn quyền in phải xét **đúng purpose và đúng data scope**.
+Classification determines risk level, while print permission depends on **valid purpose and data scope**.
 
-| Nhãn minh họa | Hướng xem xét đối với in | Điều không được suy diễn |
+| Illustrative Label | Print Evaluation Direction | Must Not Infer |
 |---|---|---|
-| **PUBLIC đã duyệt** | Có thể cho in theo chính sách công bố | Tất cả dữ liệu không có label đều PUBLIC |
-| **INTERNAL** | Thiết bị quản lý, scope công việc, giới hạn bản sao | Mọi nhân viên có thể in mọi tài liệu |
-| **CONFIDENTIAL** | Default DENY hoặc approval/secure release theo use case | Người có quyền view tự có quyền print |
-| **SECRET** | Hạn chế rất mạnh, trường hợp đặc biệt có kiểm soát | Watermark một mình đủ cho phép in |
-| **PERSONAL_CONTACT** | Omit/mask khỏi báo cáo không cần email | Che vài ký tự làm dữ liệu vô danh |
-| **FREE_TEXT/ATTACHMENT** | Kiểm tra nội dung, OCR, nhãn và provenance | Regex không thấy PII thì an toàn |
-| **UNKNOWN/UNSCANNED** | Restrict/quarantine/review theo rủi ro | Mặc định cho in để không gián đoạn |
+| **Approved PUBLIC** | May permit printing per publication policy | All unlabeled data is PUBLIC |
+| **INTERNAL** | Managed devices, work scope, copy limits | Any employee can print any document |
+| **CONFIDENTIAL** | Default DENY, or approval/secure release by use case | View permission implies print permission |
+| **SECRET** | Strictly restricted, tightly controlled exceptions | Watermark alone justifies printing |
+| **PERSONAL_CONTACT** | Omit/mask from reports not needing emails | Masking a few digits anonymizes data |
+| **FREE_TEXT/ATTACHMENT** | Inspect content, OCR, labels, and provenance | No regex PII match means safe |
+| **UNKNOWN/UNSCANNED** | Restrict/quarantine/review by risk | Allow by default to avoid disruption |
 
-**Label không thay purpose authorization**. Một chuyên viên phân tích có thể được phép in báo cáo tổng hợp nhưng không được in bảng khách hàng thô, dù hai tài sản ở cùng hệ thống.
+**Labels do not replace purpose authorization.** An analyst may be permitted to print an aggregate report yet barred from printing raw customer tables, even though both assets reside in the same system.
 
-### 3.1. Quyền View, Print, Export và Reveal phải tách
+### 3.1. View, Print, Export, and Reveal permissions must be separate
 
-Có thể định nghĩa các operation:
+Define distinct operations:
 
 ~~~text
 booking:appointment:read_summary
@@ -147,48 +147,48 @@ print_job:release
 print_job:admin_queue
 ~~~
 
-Một role được phép đọc ticket trong trình duyệt có thể không được **in attachment**, và một người quản trị máy in có thể được quản lý queue nhưng không có lý do đọc nội dung khách hàng.
+A role allowed to read a ticket in a browser may be denied **printing attachments**, and a print administrator managing queues has no reason to read customer contents.
 
 ### 3.2. Separation of Duties
 
-Với bản in nhiều dữ liệu nhạy cảm, tách **người yêu cầu**, **người phê duyệt** và **người vận hành** khi mức rủi ro đòi hỏi. Không bắt buộc mọi tác vụ in thông thường phải được người khác ký duyệt; lựa chọn phải theo policy và tác động.
+For high-volume sensitive printouts, separate **requester**, **approver**, and **operator** when risk demands. Not every routine print job requires a second signature; decisions must align with policy and impact.
 
-## 4. Ma trận quyền in theo mục đích và điểm đến
+## 4. Print permission matrix by purpose and destination
 
-| Role/purpose | Loại dữ liệu | Hành vi in có thể được duyệt | Kiểm soát cần có |
+| Role/Purpose | Data Type | Printable Scope | Required Controls |
 |---|---|---|---|
-| Customer / chứng từ của mình | Chứng từ không chứa trường ngoài phạm vi | In của chính mình | Owner/tenant check, output minimization |
-| Support agent / case đang xử lý | Tóm tắt ticket được phân công | In khi workflow có nhu cầu | Field allowlist, approval nếu cần |
-| Support lead / escalation | Nội dung case có giới hạn | In có điều kiện | Phạm vi team, record, watermark, secure release |
-| Report viewer / phân tích | Số liệu tổng hợp | In report aggregate | Không nhận email/notes thô |
-| Report builder / lập báo cáo | Dữ liệu sau projection | In trong phạm vi report đã duyệt | Schema/record scope và reviewer |
-| Security analyst / incident | Bằng chứng được cấp trong case | Có thể cần bản in theo thủ tục | Chain-of-custody, hạn chế thiết bị và bản sao |
-| Platform operator / vận hành | Health/metrics | In sơ đồ/quy trình phù hợp | Không tự in raw PII từ DB |
-| Vendor / chẩn đoán | Dữ liệu trong thỏa thuận | Mặc định không in ngoài điều khoản | Recipient/contract scope, môi trường quản lý |
-| Retention executor / xử lý dữ liệu | Manifest đã phê duyệt | Không cần quyền in raw records | Tách execution với export/print |
+| Customer / own documents | Documents free of out-of-scope fields | Own records only | Owner/tenant check, output minimization |
+| Support agent / active case | Summary of assigned ticket | Print when workflow requires | Field allowlist, approval if needed |
+| Support lead / escalation | Scoped case contents | Conditional print | Team/record scope, watermark, secure release |
+| Report viewer / analytics | Aggregate metrics | Print aggregate reports | No raw emails/notes |
+| Report builder / reporting | Post-projection data | Print within approved report scope | Schema/record scope and reviewer |
+| Security analyst / incident | Case-scoped evidence | Paper print per procedure if needed | Chain-of-custody, device and copy limits |
+| Platform operator / ops | Health/metrics | Print appropriate diagrams/runbooks | Never print raw PII from DB |
+| Vendor / diagnostics | Contract-scoped data | Default no print outside terms | Recipient/contract scope, managed environment |
+| Retention executor / data ops | Approved manifest | No permission to print raw records | Separate execution from export/print |
 
-Đây là **ma trận ví dụ**, không phải quyền đã được cấp. Khi triển khai cần ánh xạ tới asset, field, record, tenant, purpose, classification, expiry, printer class và bằng chứng phê duyệt.
+This is an **illustrative matrix**, not granted entitlements. Deployment requires mapping to asset, field, record, tenant, purpose, classification, expiry, printer class, and approval evidence.
 
-## 5. Điều kiện của một quyết định Print DLP
+## 5. Conditions of a Print DLP decision
 
-Một chính sách có thể dùng các biến:
+A policy can evaluate these variables:
 
-| Biến | Giá trị được xác minh từ đâu? | Rủi ro nếu tin client |
+| Variable | Where Verified From? | Risk If Trusting Client |
 |---|---|---|
-| Subject/role | Identity Provider, role assignment | User tự khai là manager |
-| Tenant/team/case | Server-side resource/relationship registry | IDOR/BOLA, in hồ sơ tenant khác |
-| Purpose | Purpose registry + workflow | Gắn “audit” để mở quyền in |
-| Data asset/fields | Data catalog và projection | Tài liệu chứa trường mới chưa review |
-| Classification/category | Label registry/scan tin cậy | Tự hạ nhãn thành PUBLIC |
-| Destination/printer | Managed inventory + device identity | Chọn máy in cá nhân nhưng đặt tên như máy công ty |
-| Endpoint posture | MDM/EDR/DLP agent status có xác minh | Thiết bị không quản lý tự báo “compliant” |
-| Location/network | Policy và tín hiệu đáng tin | IP không phải danh tính thiết bị |
-| Time/expiry | Approved access window | Quyền tạm vẫn còn trong cache |
-| Volume/page count | Render metadata, quota/history | Chia nhỏ job để tránh ngưỡng |
-| Approval | Approval registry với người duyệt | Gửi request tự có cờ approved |
-| Output transformation | Renderer/redactor có version | PDF chứa lớp text ẩn chưa xóa |
+| Subject/role | Identity Provider, role assignments | User self-declares manager role |
+| Tenant/team/case | Server-side resource/relationship registry | IDOR/BOLA, printing another tenant's record |
+| Purpose | Purpose registry + workflow | Claiming "audit" to unlock printing |
+| Data asset/fields | Data catalog and projection | Document contains newly added unreviewed field |
+| Classification/category | Trusted label registry/scan | Self-downgrading label to PUBLIC |
+| Destination/printer | Managed inventory + device identity | Naming a personal printer like a corporate one |
+| Endpoint posture | Verified MDM/EDR/DLP agent status | Unmanaged device claims "compliant" |
+| Location/network | Policy and trusted signals | IP is not device identity |
+| Time/expiry | Approved access window | Temporary access cached past expiry |
+| Volume/page count | Render metadata, quota/history | Splitting jobs to evade thresholds |
+| Approval | Approval registry with approvers | Request payload sets `approved=true` |
+| Output transformation | Versioned renderer/redactor | PDF retains unremoved hidden text layer |
 
-Một điều kiện minh họa:
+An illustrative condition:
 
 ~~~text
 ALLOW_PRINT =
@@ -203,53 +203,53 @@ ALLOW_PRINT =
     AND printWindowAndApprovalStillValid
 ~~~
 
-**Không dùng client-supplied request field như bằng chứng về quyền hoặc tình trạng máy in**.
+**Never use client-supplied request fields as proof of permissions or printer posture.**
 
-## 6. Các quyết định policy: từ deny đến secure release
+## 6. Policy decisions: from deny to secure release
 
-| Quyết định | Ý nghĩa | Khi có thể phù hợp |
+| Decision | Meaning | When Appropriate |
 |---|---|---|
-| **DENY** | Không cho chuyển tài liệu sang đường in | Không có purpose/quyền, sai tenant, printer lạ |
-| **ALLOW** | Cho in theo phạm vi được duyệt | Tài liệu phù hợp, rủi ro thấp |
-| **ALLOW_REDUCED** | Chỉ in bản đã giảm dữ liệu | Báo cáo không cần email/notes |
-| **REQUIRE_APPROVAL** | Chờ quyết định của người có thẩm quyền | Batch hoặc thông tin nhạy cảm có lý do |
-| **SECURE_RELEASE** | Giữ job đến khi người nhận xác thực tại máy | Máy in dùng chung, tài liệu cần tránh bị bỏ quên |
-| **WATERMARKED_PRINT** | Ghi nhận danh tính/mã việc in trên bản in | Răn đe/truy vết, không thay quyền |
-| **MONITOR/ALERT** | Giám sát hoặc cảnh báo theo policy | Triển khai thử nghiệm, rủi ro chấp nhận có điều kiện |
-| **QUARANTINE_REVIEW** | Dừng khi phân loại/định dạng không rõ | PDF scan không thể kiểm tra, label UNKNOWN |
+| **DENY** | Block sending document to print path | Missing purpose/permission, wrong tenant, unknown printer |
+| **ALLOW** | Permit printing within approved scope | Suitable document, low risk |
+| **ALLOW_REDUCED** | Print only data-reduced version | Reports not needing emails/notes |
+| **REQUIRE_APPROVAL** | Await authorized decision | Batches or justified sensitive info |
+| **SECURE_RELEASE** | Hold job until recipient authenticates at device | Shared printers, documents that must not sit unattended |
+| **WATERMARKED_PRINT** | Stamp identity/print job ref onto printout | Deterrence/tracing, does not replace permissions |
+| **MONITOR/ALERT** | Observe or alert per policy | Pilot phase, conditionally accepted risk |
+| **QUARANTINE_REVIEW** | Halt when classification/format unclear | Uninspectable scanned PDF, `UNKNOWN` label |
 
-**Monitor-only không đồng nghĩa ngăn rò rỉ**. Nó có thể hữu ích trong giai đoạn đo tác động nhưng không nên được mô tả là policy đang chặn.
+**Monitor-only does not prevent leakage.** It helps measure impact during rollouts, but must never be described as a blocking policy.
 
-### 6.1. Fail-closed và an toàn vận hành
+### 6.1. Fail-closed and operational safety
 
-Khi policy engine không truy cập được classification hoặc approval registry, không tự cho in dữ liệu nhạy cảm. Với quy trình sống còn có thể cần luồng khẩn cấp được phê duyệt, có audit và hậu kiểm, thay vì global fail-open.
+When the policy engine cannot reach the classification or approval registry, never auto-permit printing sensitive data. Critical workflows may require pre-approved emergency paths with auditing and post-hoc review rather than global fail-open behavior.
 
-## 7. Ngăn in ở ứng dụng: mạnh cho luồng do ứng dụng kiểm soát
+## 7. Preventing printing in the application: strong for app-controlled flows
 
-Một web app có thể:
+A web app can:
 
-- Không tạo endpoint **Print/Export** nếu user không có permission.
-- Dùng server-side renderer với **output DTO** theo purpose.
-- Trả bản in có watermark, classification label và case reference khi được duyệt.
-- Giới hạn số bản, khoảng thời gian, tenant và report scope.
-- Gắn short-lived, single-use print authorization khi thật sự cần.
-- Ghi metadata quyết định và trạng thái phát hành.
+- Omit **Print/Export** endpoints/actions when users lack permission.
+- Use a server-side renderer with a purpose-specific **output DTO**.
+- Return printable versions with watermarks, classification labels, and case references when approved.
+- Bound copy count, time window, tenant, and report scope.
+- Issue short-lived, single-use print authorizations when genuinely required.
+- Record decision metadata and release state.
 
-Nhưng **ứng dụng không thể dựa riêng vào việc ẩn nút Print** để kiểm soát mọi thao tác in từ browser hoặc công cụ khác. Khi nội dung đã render đầy đủ trong client, người dùng có thể dùng cơ chế in của hệ điều hành, lưu PDF, chụp ảnh hoặc dùng trình duyệt khác, tùy môi trường.
+However, **applications cannot rely solely on hiding the Print button** to control all printing from browsers or external tools. Once content is fully rendered on the client, users can invoke OS printing, save PDFs, capture screens, or switch browsers depending on the environment.
 
-### 7.1. Cấm in bằng CSS/JavaScript: giới hạn
+### 7.1. Blocking printing via CSS/JavaScript: limitations
 
-Có thể tạo CSS print chỉ in một summary hoặc hiển thị thông báo. Điều này hữu ích để **cải thiện trải nghiệm và giảm dữ liệu trong luồng bình thường**, nhưng:
+Print CSS can render only a summary or show a notice. This is useful to **improve UX and minimize data in normal flows**, yet:
 
-- Không phải kiểm soát bảo mật vững chắc với người dùng chủ động vượt qua.
-- Không ngăn screenshot/camera.
-- Không bảo vệ raw HTML/JSON đã đến client.
-- Không bao phủ ứng dụng khác đã tải file.
-- Không nên được dùng làm bằng chứng doanh nghiệp đã chặn in thông tin nhạy cảm.
+- It is not a robust security control against intentional bypass.
+- It does not prevent screenshots/cameras.
+- It does not protect raw HTML/JSON already delivered to the client.
+- It does not cover other applications once a file is downloaded.
+- It should never be cited as proof that printing sensitive information is blocked.
 
-### 7.2. Thiết kế print view theo field allowlist
+### 7.2. Designing print views with field allowlists
 
-Ví dụ bản ticket nguồn có **ticketRef, status, contactEmail, notes, attachment**, nhưng bản in hỗ trợ chỉ cần:
+For example, the source ticket has `ticketRef`, `status`, `contactEmail`, `notes`, and `attachment`, yet the support printout needs only:
 
 ~~~json
 {
@@ -260,227 +260,227 @@ Ví dụ bản ticket nguồn có **ticketRef, status, contactEmail, notes, atta
 }
 ~~~
 
-Không nên lấy full entity rồi trông chờ client xóa email. **Truy vấn projection** và render bản in đã giảm trường giúp tránh tạo bản tạm thừa.
+Never fetch the entire entity and expect the client to strip `email`. **Querying a projection** and rendering the field-reduced document avoids creating unnecessary temporary copies.
 
-## 8. Endpoint DLP: lớp thực thi ngoài ứng dụng
+## 8. Endpoint DLP: enforcement layer outside the application
 
-**Endpoint DLP** có thể theo dõi hoặc hạn chế thao tác in từ ứng dụng trên máy được quản lý, dựa trên khả năng của sản phẩm, hệ điều hành, print subsystem và cách nội dung đi qua pipeline.
+**Endpoint DLP** can monitor or restrict print operations across apps on managed machines, depending on product capabilities, OS, print subsystem, and how content traverses the pipeline.
 
-Những điều cần xác minh:
+Points to verify:
 
-1. Có kiểm soát được **physical printer** và **virtual printer/Print to PDF** không?
-2. Có nhận biết **printer destination identity** đáng tin hay chỉ tên queue?
-3. Có nhận diện **classification label** hoặc nội dung được hỗ trợ không?
-4. Có giám sát được browser, Office/PDF viewer, desktop app, remote session không?
-5. Có kiểm soát **USB printer, network printer, print server, IPP** theo sản phẩm không?
-6. Máy **BYOD/unmanaged/offline** có nằm trong phạm vi không?
-7. Hành vi khi DLP agent bị dừng, policy service offline, bản driver thay đổi?
-8. Có log được **decision và job metadata** mà không giữ raw nội dung không?
-9. Có chính sách exception tạm, owner và expiry?
-10. Tỷ lệ false positive/negative và sự gián đoạn hoạt động?
+1. Does it control both **physical printers** and **virtual printers/Print to PDF**?
+2. Does it recognize trusted **printer destination identities** or only queue names?
+3. Does it recognize supported **classification labels** or content?
+4. Does it monitor browsers, Office/PDF viewers, desktop apps, and remote sessions?
+5. Does it control **USB printers, network printers, print servers, and IPP** per product capability?
+6. Are **BYOD/unmanaged/offline** machines in scope?
+7. How does it behave when the DLP agent stops, the policy service goes offline, or drivers change?
+8. Does it log **decisions and job metadata** without storing raw content?
+9. Are there temporary exception policies with owners and expirations?
+10. What are false positive/negative rates and operational impact?
 
-**Không thể khẳng định “DLP chặn mọi phương thức in” chỉ vì một agent được cài.** Coverage phải được kiểm thử theo app, thiết bị, OS, driver và đích in cụ thể.
+**Never state "DLP blocks every print method" simply because an agent is installed.** Coverage must be tested across specific apps, devices, OSes, drivers, and print destinations.
 
-### 8.1. Managed endpoint và BYOD
+### 8.1. Managed endpoints and BYOD
 
-- **Managed endpoint:** có thể triển khai agent, device posture, print policy và giám sát.
-- **Unmanaged/BYOD:** khó bảo đảm kiểm soát đường in cục bộ; có thể cần hạn chế truy cập nội dung gốc, chỉ cấp thin client/VDI, dùng projection hoặc không cho thiết bị chưa quản lý truy cập thông tin cần chặn.
-- **Offline endpoint:** cần hiểu cached policy và giới hạn của agent khi mất kết nối.
+- **Managed endpoints:** can deploy agents, device posture, print policies, and monitoring.
+- **Unmanaged/BYOD:** local print control cannot be reliably assured; restrict original content access, enforce thin clients/VDI, use projections, or deny unmanaged devices access to data requiring print blocks.
+- **Offline endpoints:** understand cached policies and agent limitations when disconnected.
 
-Không coi một thiết bị có VPN là thiết bị đã được quản lý hoặc tuân thủ.
+Never treat VPN connectivity as proof of a managed or compliant device.
 
-### 8.2. Không lẫn DLP và EDR/MDM
+### 8.2. Do not confuse DLP with EDR/MDM
 
-MDM quản lý cấu hình/thiết bị, EDR tập trung vào an ninh endpoint, còn DLP có thể thực thi chính sách đối với dữ liệu. Sản phẩm thực tế có thể tích hợp nhiều khả năng, nhưng **chính sách của từng cơ chế vẫn phải được kiểm chứng**, không dựa vào tên loại sản phẩm.
+MDM manages device configs, EDR focuses on endpoint threat security, and DLP enforces data policies. Commercial suites may bundle multiple capabilities, yet **each mechanism's policy must still be verified** rather than assumed from product category names.
 
-## 9. Print server, queue và spooler
+## 9. Print servers, queues, and spoolers
 
-Ngay cả khi người dùng được phép in, dữ liệu có thể tồn trong:
+Even when printing is permitted, data can persist in:
 
-- Local spool file.
-- Print-server queue.
+- Local spool files.
+- Print-server queues.
 - Temporary rendered documents.
-- Crash dumps hoặc diagnostic logs.
+- Crash dumps or diagnostic logs.
 - Device memory/storage.
-- Print job history hoặc preview thumbnail.
-- Backup/snapshot của server.
-- Hệ thống quản lý in của nhà cung cấp.
+- Print job histories or preview thumbnails.
+- Server backups/snapshots.
+- Vendor-managed print platforms.
 
-### 9.1. Kiểm soát đề xuất
+### 9.1. Recommended controls
 
-| Vị trí | Kiểm soát cần xem |
+| Location | Controls to Evaluate |
 |---|---|
-| Workstation spool | Quyền file, mã hóa khi phù hợp, cleanup, agent policy |
-| Print server | RBAC cho queue/admin, logging tối thiểu, patching |
-| Mạng truyền job | Transport security theo giao thức/thiết bị hỗ trợ |
-| Printer queue | Identity, quota, routing và job expiry |
-| Printer device storage | Cấu hình lưu job, quyền quản trị, lifecycle xóa/reset |
-| Secure release | PIN/badge/ID, release đúng người đúng máy |
-| Paper tray | Giảm bản bỏ quên, vị trí máy in, thời gian chờ |
-| Temp files | Có owner, retention, cleanup và verification |
-| Print history | Metadata có mục đích/retention, không raw content |
+| Workstation spool | File permissions, encryption where appropriate, cleanup, agent policy |
+| Print server | RBAC for queues/admins, minimal logging, patching |
+| Print network transit | Transport security per protocol/device capability |
+| Printer queue | Identity, quotas, routing, and job expiry |
+| Printer device storage | Job retention config, admin access, wipe/reset lifecycle |
+| Secure release | PIN/badge/ID, release to right person at right device |
+| Paper tray | Reduce unattended pages, printer placement, hold window |
+| Temp files | Owner, retention, cleanup, and verification |
+| Print history | Purpose/retention-bound metadata, no raw content |
 
-Một máy in có ổ cứng hoặc bộ nhớ nội bộ có thể còn dữ liệu trong job history hoặc quá trình xử lý. Việc printer hiển thị “queue trống” không nhất thiết chứng minh toàn bộ dữ liệu đã biến mất khỏi mọi vùng lưu.
+A printer with an internal hard drive or memory may retain data in job history or processing buffers. A printer displaying "queue empty" does not guarantee data vanished from every storage area.
 
-### 9.2. Transport security không thay access control
+### 9.2. Transport security does not replace access control
 
-Dù print traffic được mã hóa trên mạng, nhân viên vẫn có thể in nhầm máy đặt ở sảnh. Mã hóa giúp giảm rủi ro trên đường truyền, không giải quyết **đúng người nhận và đúng bản giấy**.
+Even when print traffic is encrypted over the network, an employee can still print to a lobby printer by mistake. Encryption mitigates transit risks; it does not solve **right recipient and right physical copy**.
 
-### 9.3. Quản trị print server không có nghĩa đọc nội dung
+### 9.3. Administering print servers does not mean reading content
 
-Admin máy in cần xử lý queue, driver và sự cố, nhưng không mặc nhiên có quyền xem raw dữ liệu khách hàng. Audit của print server phải hạn chế nội dung lưu và người được xem, nhất là trong quy trình support bên thứ ba.
+Print admins manage queues, drivers, and incidents, yet should not gain default access to raw customer data. Print server audits must restrict stored content and authorized viewers, particularly in third-party support workflows.
 
-## 10. Secure print release và khay in
+## 10. Secure print release and paper trays
 
-**Secure release / pull printing** giữ job cho đến khi người nhận xác thực tại thiết bị hoặc điểm phát hành. Nó giúp giảm giấy nằm sẵn trên khay nhưng không bảo đảm người đó sẽ bảo vệ bản giấy sau khi nhận.
+**Secure release / pull printing** holds jobs until the recipient authenticates at the device or release point. It reduces pages left sitting in trays, though it cannot guarantee the user protects the paper afterward.
 
-Một workflow:
+Workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu in"] --> B["Authorization + classification + purpose"]
-    B --> C{"Được cho phép?"}
-    C -- "Không" --> D["DENY + metadata audit"]
-    C -- "Có" --> E["Render tài liệu tối thiểu"]
-    E --> F["Giữ trong managed print queue"]
-    F --> G["Người nhận đến máy in"]
-    G --> H["PIN/badge/định danh được duyệt"]
-    H --> I{"Identity và job còn hợp lệ?"}
-    I -- "Không" --> J["Không phát hành / hủy theo TTL"]
-    I -- "Có" --> K["Release đúng máy và job"]
-    K --> L["In + ghi trạng thái và số trang"]
-    L --> M["Nhận giấy / quản lý bản vật lý"]
-    F --> N["Job hết hạn không nhận"]
+    A["User requests print"] --> B["Authorization + classification + purpose"]
+    B --> C{"Permitted?"}
+    C -- "No" --> D["DENY + metadata audit"]
+    C -- "Yes" --> E["Render minimal document"]
+    E --> F["Hold in managed print queue"]
+    F --> G["Recipient arrives at printer"]
+    G --> H["Approved PIN/badge/identity"]
+    H --> I{"Identity and job still valid?"}
+    I -- "No" --> J["Do not release / cancel per TTL"]
+    I -- "Yes" --> K["Release exact device and job"]
+    K --> L["Print + record status and page count"]
+    L --> M["Collect paper / govern physical copy"]
+    F --> N["Uncollected job expires"]
     N --> J
 ~~~
 
-### 10.1. Lưu ý khi thiết kế secure release
+### 10.1. Secure release design considerations
 
-- PIN/badge phải chống chia sẻ/hijack theo khả năng sản phẩm.
-- Không để job chờ vô hạn.
-- Job hết hạn cần dọn theo policy, kể cả spool/temp copies.
-- Người đã rời team hoặc bị thu hồi quyền không tự được nhận lại job.
-- Nếu print job được release ở máy khác, phải kiểm tra máy đó có phù hợp data class.
-- Máy in ở không gian chung có thể cần kiểm soát vật lý và giám sát phù hợp.
-- Watermark và trang bìa không thay thế người nhận xác thực.
+- PIN/badge mechanisms must resist sharing/hijacking per product capability.
+- Never let jobs sit indefinitely in queues.
+- Expired jobs must be purged per policy, including spool/temp copies.
+- Users who left a team or lost permissions must not release queued jobs.
+- If a job can be released at an alternate printer, verify that device matches the required data class.
+- Printers in shared areas may need physical controls and appropriate monitoring.
+- Watermarks and cover sheets do not substitute for authenticated recipients.
 
-### 10.2. Người dùng có thể không lấy giấy
+### 10.2. Users may still fail to collect pages
 
-Nếu thiết bị có telemetry **job completed** nhưng không biết ai đã lấy giấy, audit phải ghi đúng mức chứng cứ. Có thể áp quy trình vệ sinh khay, secure shred bins và báo cáo giấy bỏ quên, thay vì giả định completed = delivered to authorized person.
+If a device reports **job completed** without knowing who picked up the paper, audits must record only that exact level of evidence. Pair with tray sweeps, secure shred bins, and unattended-page reporting instead of assuming completed = delivered to authorized person.
 
-## 11. Print to PDF và virtual printers
+## 11. Print to PDF and virtual printers
 
-**Print to PDF** thường chuyển nội dung render thành một file; đây là một kiểu **tạo bản sao điện tử**, không phải bản giấy. Một chính sách cấm in ra máy giấy nhưng cho phép mọi virtual printer có thể khiến dữ liệu rời khỏi kho quản lý dễ dàng.
+**Print to PDF** renders content into a file—an **electronic copy**, not paper. A policy banning physical printers while allowing arbitrary virtual printers lets data leave managed storage effortlessly.
 
-Rủi ro:
+Risks:
 
-- PDF được lưu vào thư mục cá nhân và tự động sync ra cloud.
-- Người dùng dùng virtual printer khác thay cho công cụ PDF mặc định.
-- Ứng dụng render file trước khi user chọn điểm đến.
-- PDF chứa hidden text layer, metadata, attachments, links hoặc dữ liệu không cần.
-- File sau in được upload/email/chat cho người nhận ngoài mục đích.
-- Watermark/label của source có thể không còn trong PDF output.
+- PDFs saved to personal folders and auto-synced to the cloud.
+- Users picking alternate virtual printers instead of the default PDF tool.
+- Apps rendering files before the user chooses a destination.
+- PDFs carrying hidden text layers, metadata, attachments, links, or unnecessary data.
+- Printed files later uploaded/emailed/chatted to out-of-purpose recipients.
+- Source watermarks/labels stripped from PDF output.
 
-### 11.1. Chiến lược chính sách
+### 11.1. Policy strategy
 
-- Xem **Print to PDF** như **file export** có chính sách riêng.
-- Với dữ liệu nhạy cảm, chỉ tạo PDF qua **server-side export đã được phê duyệt** nếu có thể kiểm soát phạm vi.
-- Endpoint policy có thể chặn virtual printers được hỗ trợ; **phải kiểm tra coverage thực tế**, không dựa vào tên printer.
-- Output file nên được phân loại, gắn owner, purpose, recipient và retention.
-- Không tự tạo tệp PDF trung gian khi không có use case.
-- Xem các đường **Save As, Download, screenshot, clipboard và remote print** như những luồng liên quan cần kiểm soát riêng.
+- Treat **Print to PDF** as a **file export** with its own policy.
+- For sensitive data, generate PDFs only via **approved server-side exports** where scope can be enforced.
+- Endpoint policies can block supported virtual printers; **verify actual coverage** rather than relying solely on printer names.
+- Output files should carry classification, owner, purpose, recipient, and retention.
+- Never generate intermediate PDFs without a real use case.
+- Treat **Save As, Download, screenshots, clipboard, and remote printing** as related flows requiring separate controls.
 
-**Không thể chặn mọi cách tái tạo thông tin từ màn hình bằng một cấu hình print.** DLP là giảm rủi ro có lớp bảo vệ, không phải lời hứa tuyệt đối.
+**You cannot block every way of reproducing on-screen information via print configuration alone.** DLP provides layered risk reduction, not an absolute promise.
 
-### 11.2. Watermark không thay redaction
+### 11.2. Watermarks do not replace redaction
 
-Một PDF chứa email ngoài mục đích kèm chữ **CONFIDENTIAL** vẫn chứa email. Để giảm rò rỉ, nên loại field trước khi render, sau đó mới cân nhắc watermark để truy vết/răn đe.
+A PDF containing an out-of-purpose email stamped with **CONFIDENTIAL** still exposes that email. Omit unneeded fields before rendering, then consider watermarks for tracing/deterrence.
 
-## 12. VDI, remote desktop và remote printing
+## 12. VDI, remote desktop, and remote printing
 
-Trong môi trường VDI/remote desktop, có thể có:
+In VDI/remote desktop environments, paths may include:
 
-- In từ ứng dụng remote tới printer của máy local.
-- Printer redirection từ session sang endpoint.
-- Universal print driver hoặc cloud print service.
-- Clipboard và drive redirection.
-- Screenshot/recording và upload file qua client.
-- Chính sách áp tại server session, client endpoint hoặc cả hai.
+- Printing from remote apps to local machine printers.
+- Printer redirection from session to endpoint.
+- Universal print drivers or cloud print services.
+- Clipboard and drive redirection.
+- Local screenshots/recordings and file uploads via client.
+- Policies enforced on server sessions, client endpoints, or both.
 
-Một hệ thống không nên chỉ chặn print trong VDI nhưng cho phép **print redirection** tới máy in cá nhân không được quản lý.
+A system should never block printing inside VDI while leaving **print redirection** open to unmanaged personal printers.
 
-### 12.1. Các câu hỏi thiết kế
+### 12.1. Design questions
 
-1. Actor có quyền truy cập tài liệu theo tenant/case không?
-2. VDI session dùng data classification policy nào?
-3. Printer redirection có được bật với data class đó?
-4. Local endpoint có được quản lý và có DLP không?
-5. Job được render/spool ở server hay client?
-6. File **Print to PDF** có thể lưu ở local device không?
-7. Session kết thúc thì temp/spool files được dọn thế nào?
-8. Có khả năng lấy bằng chứng từ remote print server và endpoint không?
+1. Is the actor authorized to access the document by tenant/case?
+2. Which data classification policy governs the VDI session?
+3. Is printer redirection enabled for that data class?
+4. Is the local endpoint managed and running DLP?
+5. Is the job rendered/spooled on the server or client?
+6. Can **Print to PDF** save onto the local device?
+7. When the session ends, how are temp/spool files cleaned up?
+8. Can evidence be collected from remote print servers and endpoints?
 
-Có thể chọn **không cho redirection** ở một số session nhạy cảm và cung cấp managed secure-release print service cho nhu cầu được duyệt. Mọi lựa chọn đều cần test theo nền tảng VDI cụ thể.
+You may **disable redirection** for sensitive sessions and provide a managed secure-release print service for approved needs. Test every choice on the exact VDI platform.
 
-## 13. Phân loại và giảm dữ liệu trong bản in
+## 13. Classification and data minimization in printouts
 
-Một bản in chỉ phục vụ **đối soát tình trạng cuộc hẹn** không nhất thiết có:
+A printout intended solely for **reconciling appointment status** does not need:
 
-- Email/điện thoại đầy đủ.
-- Ghi chú tự do chứa dữ liệu nhạy cảm.
-- Session tokens, API keys, headers hoặc debug details.
-- Địa chỉ cá nhân nếu purpose chỉ cần mã đơn.
-- Dữ liệu tenant khác.
-- Lịch sử chỉnh sửa không liên quan.
-- Attachments ngoài phạm vi.
+- Full email addresses/phone numbers.
+- Free-text notes containing sensitive data.
+- Session tokens, API keys, headers, or debug details.
+- Home addresses when the purpose requires only an order ID.
+- Data from other tenants.
+- Unrelated edit histories.
+- Out-of-scope attachments.
 
-### 13.1. Chọn bản in chuyên dụng
+### 13.1. Dedicated print views
 
-Thay vì in trang chi tiết đầy đủ, thiết kế:
+Instead of printing full detail pages, design:
 
-- **Appointment summary:** mã tham chiếu, ngày giờ, trạng thái, tên dịch vụ.
+- **Appointment summary:** reference ID, date/time, status, service name.
 - **Incident technical sheet:** error code, service version, request reference.
-- **Monthly report:** số liệu aggregate đã được duyệt.
-- **Case-specific evidence:** trường cần cho điều tra, có phê duyệt và chain-of-custody khi cần.
+- **Monthly report:** approved aggregate figures.
+- **Case-specific evidence:** fields required for investigation, with approval and chain-of-custody when required.
 
-Có thể tạo nhiều template với **field allowlist** và labels rõ ràng. Một template chỉ cần 4 trường thì không nên đọc hàng chục field có PII rồi xóa sau khi tạo PDF.
+Maintain distinct templates with explicit **field allowlists** and labels. A template needing 4 fields should never fetch dozens of PII fields and try to strip them post-PDF generation.
 
-### 13.2. Free text và attachment
+### 13.2. Free text and attachments
 
-Khi bản in chứa ghi chú tự do hoặc file đính kèm, không thể chỉ kiểm tra tên field. Cần phân loại nội dung, redaction phù hợp, scan và review theo độ nhạy. Với PDF, overlay hình đen trên văn bản không chứng minh đã xóa dữ liệu khỏi text layer của file xuất.
+When printouts include free-text notes or attachments, field-name checks alone fail. Content classification, proper redaction, scanning, and sensitivity-based review are needed. For PDFs, black boxes drawn over text do not prove text was removed from the output text layer.
 
-### 13.3. Metadata của bản in
+### 13.3. Printout metadata
 
-Một bản in có thể cần:
+A printout may require:
 
-- Classification và purpose.
-- Mã tài liệu an toàn, version.
-- Người yêu cầu/bộ phận theo chính sách.
-- Số trang hoặc số thứ tự copy.
-- Thời điểm tạo, trạng thái xử lý.
-- Hướng dẫn giữ/bàn giao/hủy bản giấy.
+- Classification and purpose.
+- Safe document ID and version.
+- Requester/department per policy.
+- Page numbers or copy sequence numbers.
+- Generation timestamp and handling status.
+- Handling instructions for retention/handoff/destruction.
 
-Không gắn email, mã định danh cá nhân hoặc case secret trực tiếp vào watermark chỉ vì tiện truy vết. **Watermark cũng có thể trở thành một nguồn tiết lộ.**
+Never put emails, personal IDs, or case secrets directly into watermarks merely for tracing convenience. **Watermarks themselves can become a disclosure source.**
 
-## 14. Giới hạn trang, số bản và chống in số lượng lớn
+## 14. Page limits, copy limits, and bulk print prevention
 
-Không nên chỉ chặn một job có hơn N trang: một actor có thể chia thành nhiều job nhỏ, nếu được hệ thống cho phép.
+Do not simply block jobs exceeding N pages: an actor can split them into smaller jobs if permitted.
 
-Một kiểm soát thực tế cần xét:
+Practical controls consider:
 
-- Số trang/job và số copies/job.
-- Số job trong một cửa sổ được duyệt.
-- Volume theo actor, role, tenant, asset và sensitivity.
-- Nhiều thao tác in đối với cùng dữ liệu.
-- In theo batch hoặc truy cập bất thường liên tục.
-- Purpose và approval cho bulk printing.
-- Khả năng truy xuất và hủy các job chưa release.
+- Pages per job and copies per job.
+- Number of jobs within an approved window.
+- Volume by actor, role, tenant, asset, and sensitivity.
+- Repeated prints of the same data.
+- Batch printing or anomalous sustained access.
+- Purpose and approval for bulk printing.
+- Ability to retrieve and cancel unreleased jobs.
 
-Giới hạn số lượng **không thay thế việc kiểm tra quyền từng record**. Một bản in một trang chứa secret có thể rủi ro hơn hàng chục trang public.
+Volume limits **do not replace per-record authorization**. Printing a single page containing a secret can be riskier than dozens of public pages.
 
-## 15. YAML: chính sách print DLP gắn dữ liệu và mục đích
+## 15. YAML: data- and purpose-bound print DLP policy
 
-Mẫu dưới đây là **schema minh họa do bài học đề xuất**, không phải cấu hình nguyên bản của Windows, macOS, Linux, MDM, DLP vendor hoặc print server. Những tham chiếu phải được liên kết với registry và approval thực tế khi triển khai.
+The template below is an **illustrative schema proposed by this lesson**, not native configuration for Windows, macOS, Linux, MDM, DLP vendors, or print servers. References must link to real registries and approvals in deployment.
 
 ~~~yaml
 policy_id: BOOKING_PRINT_DLP_V1
@@ -598,23 +598,23 @@ governance:
   evidence_metadata_only: true
 ~~~
 
-**APPROVED_EXAMPLE** chỉ nói đây là ví dụ trong bài học, không phải phê duyệt thật. Một YAML ghi **DENY** nhưng print server vẫn nhận job từ đường khác thì policy chưa được thực thi đúng.
+`APPROVED_EXAMPLE` indicates only a lesson example, not production approval. A YAML file stating `DENY` while the print server still accepts jobs via another path means the policy is not enforced properly.
 
-### 15.1. Điều kiện không có trong policy
+### 15.1. Conditions absent from the policy
 
-Nếu một tài liệu mang nhãn mới, được in từ ứng dụng mới hoặc dùng printer chưa inventory, engine không được mặc định cho phép để tránh lỗi. Cần DENY/REVIEW có owner và cách xử lý hợp lệ.
+If a document carries a new label, prints from a new application, or targets an uninventoried printer, the engine must not allow by default to avoid errors. Require `DENY/REVIEW` with an owner and valid remediation path.
 
-### 15.2. Policy version không phải document version
+### 15.2. Policy version differs from document version
 
-- **Policy version:** quyết định nào được áp khi actor yêu cầu in.
-- **Document/source version:** nội dung cụ thể đã được đọc và render.
-- **Rendered output version/hash:** bản in thực tế đã tạo.
-- **Approval version:** quyết định phê duyệt còn hiệu lực.
-- **Printer configuration/version:** destination và capability thực tế.
+- **Policy version:** which decision logic governed the print request.
+- **Document/source version:** exact content read and rendered.
+- **Rendered output version/hash:** actual printout created.
+- **Approval version:** currently valid approval decision.
+- **Printer configuration/version:** actual destination and capabilities.
 
-Khi dữ liệu hoặc classification thay đổi giữa approval và release, phải có cơ chế **recheck** theo phạm vi/rủi ro. Không sử dụng một approval cũ làm quyền in mọi phiên bản tài liệu.
+When data or classification changes between approval and release, enforce a **recheck** per scope/risk. Never use an old approval as permission to print all future document versions.
 
-## 16. Pseudocode: quyết định in và tạo bản tài liệu tối thiểu
+## 16. Pseudocode: print decisions and minimal document generation
 
 ~~~text
 requestPrint(actor, assetRef, purposeId, destinationRef, options):
@@ -696,19 +696,19 @@ requestPrint(actor, assetRef, purposeId, destinationRef, options):
     return job.safeRef
 ~~~
 
-**Đây là pseudocode**, không phải code production. Luồng thật cần xử lý transaction, concurrency, rendered file deletion, job retry, remote printer policies và nguyên tắc không lưu plaintext tùy tiện.
+**This is pseudocode**, not production code. Real flows must handle transactions, concurrency, rendered file deletion, job retries, remote printer policies, and avoiding unnecessary plaintext storage.
 
-### 16.1. Không cho client tự quyết định printer an toàn
+### 16.1. Do not let clients self-declare safe printers
 
-Một request có **printerName = Secure-Office-Printer** không chứng minh đó là máy in có kiểm soát. Phải xác minh destination với registry, identity/certificate hoặc cơ chế đáng tin của print infrastructure.
+A request with `printerName = Secure-Office-Printer` does not prove it is a controlled printer. Verify destinations against registries, identities/certificates, or trusted print infrastructure mechanisms.
 
-### 16.2. Phê duyệt phải có phạm vi
+### 16.2. Approvals must be scoped
 
-Một approval nên chứa **actor, purpose, asset, record/field scope, classification, destination class, tối đa số trang/copies nếu cần, expiry và reviewer**. Không cho dùng một approval của hồ sơ A để in hồ sơ B.
+An approval should bind **actor, purpose, asset, record/field scope, classification, destination class, max pages/copies if needed, expiry, and reviewer**. Never let an approval for record A print record B.
 
-## 17. Spring Boot: endpoint in có kiểm soát
+## 17. Spring Boot: controlled print endpoint
 
-Ví dụ sau minh họa phương pháp kiểm tra authority ở service, không phải ứng dụng hoàn chỉnh. Các interface **PrintAuthorization**, **PrintProjectionReader**, **ApprovedPrintRenderer** phải được triển khai theo business scope.
+The example illustrates checking authority in the service layer, not a complete application. `PrintAuthorization`, `PrintProjectionReader`, and `ApprovedPrintRenderer` interfaces must be implemented per business scope.
 
 ~~~java
 @Service
@@ -732,7 +732,7 @@ public class TicketPrintService {
             Authentication actor,
             String approvedPurpose) {
 
-        // Không tin tenant, classification hoặc purpose chỉ do client tự khai.
+        // Do not trust tenant, classification, or purpose asserted solely by client.
         PrintScope scope = authorization.resolveCurrentScope(
                 actor, ticketId, approvedPurpose);
 
@@ -747,18 +747,18 @@ public class TicketPrintService {
         ).orElseThrow(() ->
                 new AccessDeniedException("PRINT_OUT_OF_SCOPE"));
 
-        // Renderer chỉ nhận các field đã được duyệt, không nhận raw entity.
+        // Renderer receives only approved fields, never the raw entity.
         return renderer.renderSummary(view, scope.policyVersion());
     }
 }
 ~~~
 
-Trong thực tế, cần thêm **endpoint/device/printer policy, approval, watermark, rendered output validation, queue lifecycle và audit**. Annotation ở Spring Security chỉ kiểm tra authority minh họa; **nó không tự chứng minh actor được in đúng ticket hoặc đúng printer**.
+In practice, add **endpoint/device/printer policies, approvals, watermarks, rendered output validation, queue lifecycles, and auditing**. Spring Security annotations check illustrative authorities; **they do not automatically verify that the actor may print a specific ticket or use a specific printer**.
 
-### 17.1. Phản ví dụ: API cho in mọi dữ liệu chỉ dựa vào role
+### 17.1. Anti-example: API letting any role print all data
 
 ~~~java
-// KHÔNG NÊN: đọc entity đầy đủ và trả bản render cho mọi ticket ID.
+// DO NOT: read full entity and return rendered output for any ticket ID.
 @PreAuthorize("hasRole('SUPPORT')")
 public byte[] printTicket(UUID ticketId) {
     TicketEntity ticket = ticketRepository.findById(ticketId).orElseThrow();
@@ -766,22 +766,22 @@ public byte[] printTicket(UUID ticketId) {
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- IDOR/BOLA: đoán ID ticket tenant khác.
-- Full entity chứa email/notes/attachment chưa được phân quyền.
-- Không có print permission riêng.
-- PDF có thể lưu ngoài phạm vi.
-- Không có printer/secure-release policy.
-- Renderer và temp files có thể tạo thêm bản sao.
+- IDOR/BOLA: guessing ticket IDs from other tenants.
+- Full entity contains unauthorized emails/notes/attachments.
+- No separate print permission.
+- PDF can be saved outside scope.
+- No printer/secure-release policy.
+- Renderers and temp files can create extra copies.
 
-**Kết quả đúng:** tách quyền view và print, lọc record tại repository, dùng DTO/projection, xét destination và duy trì DLP ở endpoint.
+**Correct outcome:** separate view and print permissions, filter records in the repository, use DTOs/projections, validate destinations, and maintain endpoint DLP.
 
-## 18. SQL: inventory và theo dõi print jobs bằng metadata
+## 18. SQL: metadata inventory and tracking of print jobs
 
-Một hệ thống quản lý in có thể lưu metadata để đối soát **ai yêu cầu gì, policy nào quyết định, job tới đâu và bản in có được release hay không**. Tuy nhiên, không nên tự tạo một “kho audit PDF” chứa bản đầy đủ cho mọi job.
+A print management system can record metadata to reconcile **who requested what, which policy decided, job progress, and whether the printout was released**. However, never build a "PDF audit archive" holding full outputs for every job.
 
-Schema minh họa dưới đây chỉ lưu reference, trạng thái và scope:
+The illustrative schema below stores only references, statuses, and scope:
 
 ~~~sql
 CREATE TABLE controlled_print_jobs (
@@ -805,9 +805,9 @@ CREATE TABLE controlled_print_jobs (
 );
 ~~~
 
-**Lưu ý:** dù chỉ chứa ID/ref, bảng này vẫn có thể liên kết với người dùng và hồ sơ nhạy cảm. Nó cần role, retention và quy trình truy xuất riêng.
+**Note:** even with IDs/refs only, this table can link to users and sensitive records. It requires its own roles, retention, and retrieval workflows.
 
-### 18.1. Theo dõi job chưa release
+### 18.1. Tracking unreleased jobs
 
 ~~~sql
 SELECT
@@ -820,9 +820,9 @@ GROUP BY destination_ref, state
 ORDER BY destination_ref, state;
 ~~~
 
-Chỉ đếm trạng thái không cho biết nội dung đang nằm ở spool hay thiết bị nào. Phải kết hợp inventory và telemetry của print infrastructure.
+Counting states alone does not reveal where content sits in spools or devices. Combine with print infrastructure inventory and telemetry.
 
-### 18.2. Kiểm tra job quá hạn phát hành
+### 18.2. Checking overdue unreleased jobs
 
 ~~~sql
 SELECT
@@ -836,9 +836,9 @@ WHERE state = 'AWAITING_RELEASE'
   AND release_deadline_at < CURRENT_TIMESTAMP;
 ~~~
 
-Kết quả là **ứng viên để kiểm tra/hủy theo policy**, không phải lệnh xóa tùy tiện. Cần đối soát job thực trên server, thiết bị, temp files và chính sách retention/audit.
+Results are **candidates to inspect/cancel per policy**, not an arbitrary deletion command. Reconcile actual jobs on servers, devices, temp files, and retention/audit policies.
 
-### 18.3. Phát hiện khối lượng in bất thường
+### 18.3. Detecting anomalous print volumes
 
 ~~~sql
 SELECT
@@ -853,15 +853,15 @@ GROUP BY actor_ref, purpose_id
 ORDER BY requested_page_impressions DESC;
 ~~~
 
-Đây là thống kê metadata minh họa, không phải bằng chứng hành vi sai trái. **Page count/copy count** có thể là yêu cầu dự kiến chứ không phải số giấy in thành công; dữ liệu in thực cần được đối chiếu theo khả năng thiết bị.
+This is illustrative metadata statistics, not proof of wrongdoing. `Page count/copy count` may reflect requested impressions rather than successfully printed pages; reconcile actual prints per device capabilities.
 
-### 18.4. Không đưa raw document vào tracking
+### 18.4. Keep raw documents out of tracking
 
-Không thêm **raw_pdf**, **document_body**, **contact_email** vào bảng chỉ để xem lại job. Với sự cố, nếu cần bảo toàn nội dung theo nghĩa vụ hợp lệ, dùng workflow kiểm soát chứng cứ riêng, có owner, scope, quyền và retention.
+Never add `raw_pdf`, `document_body`, or `contact_email` columns merely to review jobs. For incidents requiring lawful content preservation, use a dedicated evidence control workflow with owner, scope, permissions, and retention.
 
-## 19. Audit an toàn: chứng minh quyết định nhưng không lặp dữ liệu
+## 19. Safe auditing: proving decisions without duplicating data
 
-Ví dụ event metadata:
+Example metadata event:
 
 ~~~json
 {
@@ -881,532 +881,532 @@ Ví dụ event metadata:
 }
 ~~~
 
-Event này là **dữ liệu giả**. Actor ref, asset ref và printer ref có thể tiết lộ quan hệ công việc; không mặc định toàn bộ developer được xem.
+This event uses **synthetic data**. `actor_ref`, `asset_ref`, and `printer_ref` can still reveal work relationships; do not grant all developers default read access.
 
-### 19.1. Phân biệt các mức chứng cứ
+### 19.1. Distinguishing evidence levels
 
-- **POLICY_ALLOWED:** engine cho phép yêu cầu ở thời điểm đánh giá.
-- **JOB_SUBMITTED:** job đã gửi tới subsystem.
-- **JOB_RELEASED:** người được nhận đã thực hiện release theo cơ chế.
-- **DEVICE_REPORTED_PRINTED:** thiết bị báo đã in, không tự xác nhận ai nhận.
-- **PAPER_HANDOFF_VERIFIED:** có quy trình bàn giao giấy riêng với bằng chứng phù hợp.
-- **JOB_CANCELED:** yêu cầu bị hủy, cần xét bản tạm.
-- **PURGE_VERIFIED:** đã kiểm chứng vùng lưu thuộc scope có xử lý theo policy.
-- **UNVERIFIED/PARTIAL:** thiếu dữ liệu hoặc một số đích chưa xác minh.
+- **POLICY_ALLOWED:** engine permitted request at evaluation time.
+- **JOB_SUBMITTED:** job handed to subsystem.
+- **JOB_RELEASED:** authorized recipient triggered release via mechanism.
+- **DEVICE_REPORTED_PRINTED:** device reported printing; does not confirm who picked it up.
+- **PAPER_HANDOFF_VERIFIED:** separate physical handoff workflow recorded appropriate evidence.
+- **JOB_CANCELED:** request canceled; inspect temporary files.
+- **PURGE_VERIFIED:** scoped storage verified processed per policy.
+- **UNVERIFIED/PARTIAL:** missing data or unverified destinations.
 
-**Không đánh dấu COMPLETED chỉ vì HTTP API nhận request trả 200.**
+**Never mark `COMPLETED` merely because an HTTP API returned 200.**
 
-### 19.2. Privacy của người được giám sát
+### 19.2. Privacy of monitored individuals
 
-Báo cáo in theo actor và thiết bị có thể tạo hồ sơ hành vi nhân viên. Việc giám sát cần có purpose, thông báo/pháp lý phù hợp, quyền truy cập hẹp và retention riêng. Không lưu số trang/tên tài liệu vô thời hạn để thuận tiện phân tích cá nhân.
+Print reports by actor and device can build employee behavioral profiles. Monitoring requires clear purpose, appropriate notice/legal basis, narrow access controls, and dedicated retention. Do not keep page counts/document titles indefinitely for convenience in profiling individuals.
 
-## 20. Watermark, classification banner và chain of custody
+## 20. Watermarks, classification banners, and chain of custody
 
-Watermark có thể chứa:
+Watermarks can contain:
 
-- Nhãn phân loại và hướng dẫn bảo vệ.
-- Mã job hoặc mã phiên bản tài liệu.
-- Thời điểm phát hành.
-- Tên đơn vị/case theo mức được phê duyệt.
-- Dấu hiệu để truy vết bản in.
+- Classification labels and handling instructions.
+- Job reference or document version ID.
+- Release timestamp.
+- Approved department/case name.
+- Printout tracing markers.
 
-Nó hỗ trợ **nhận biết và răn đe**, nhưng không làm giảm nội dung nhạy cảm bên trong và không chặn sao chụp bằng camera.
+They support **awareness and deterrence**, yet do not reduce sensitive content inside and do not stop camera capture.
 
-### 20.1. Không làm watermark trở thành rò rỉ thứ cấp
+### 20.1. Do not turn watermarks into secondary leaks
 
-Một watermark đặt toàn bộ email người in, số điện thoại hoặc ID cá nhân lên mọi trang có thể tạo thêm dữ liệu nhạy cảm. Cân nhắc dùng **job reference pseudonymous**, chỉ nhóm có thẩm quyền được tra cứu mapping trong retention phù hợp.
+Stamping the printer's full email, phone number, or personal ID across every page creates additional sensitive data. Prefer a **pseudonymous job reference** whose mapping only authorized teams can look up within proper retention.
 
 ### 20.2. Print-specific redaction
 
-Nếu tài liệu gốc chứa các trường ngoài purpose, cần tạo **phiên bản print-safe**:
+If source documents hold out-of-purpose fields, build a **print-safe version**:
 
-1. Chọn field/record theo policy.
-2. Tách nội dung cần loại, gồm free text/attachment khi có.
+1. Select fields/records per policy.
+2. Strip excluded content, including free text/attachments where applicable.
 3. Render output.
-4. Kiểm tra text, hidden metadata, links/annotations của PDF nếu xuất file.
-5. Gắn marking/watermark theo classification còn lại.
-6. Validate output và đưa vào print queue có kiểm soát.
-7. Xử lý bản tạm và lưu audit metadata.
+4. Inspect PDF text, hidden metadata, and links/annotations if exporting a file.
+5. Apply markings/watermarks matching residual classification.
+6. Validate output and route to controlled print queue.
+7. Clean temporary files and store audit metadata.
 
-**Vẽ hộp đen trong PDF** không chắc đã loại text bên dưới nếu bản PDF còn text layer; phải dùng true redaction được kiểm chứng nếu file có thể rời phạm vi quản lý.
+**Drawing black boxes in a PDF** does not guarantee underlying text was removed if the PDF keeps a text layer; use verified true redaction whenever files may leave managed boundaries.
 
-### 20.3. Chain of custody cho bản giấy đặc biệt
+### 20.3. Chain of custody for special paper records
 
-Với một số hồ sơ kiểm toán/điều tra có nghĩa vụ cụ thể, có thể cần ghi:
+Certain audit/investigative records with specific obligations may require recording:
 
-- Định danh tài liệu và version.
-- Người in và người nhận.
-- Thời điểm, mục đích, thẩm quyền.
-- Số lượng bản.
-- Chuyển giao/bảo quản/hủy theo quy trình.
+- Document ID and version.
+- Printer and recipient.
+- Timestamp, purpose, authority.
+- Copy count.
+- Transfer/custody/destruction per procedure.
 
-Đây không phải yêu cầu chung cho mọi giấy in. Mức kiểm soát phải tương xứng, và **không tạo thêm bản sao nội dung nhạy cảm chỉ để quản lý custody**.
+This is not required for all printed paper. Controls must be proportionate, and **never make extra copies of sensitive content just to manage custody**.
 
-## 21. Retention: vòng đời của bản in và dữ liệu tạm
+## 21. Retention: lifecycle of printouts and temporary data
 
-Không có một TTL chung cho tất cả bản in. Cần xét **mục đích và loại bản sao**.
+No single TTL fits all print artifacts. Evaluate **purpose and copy type**.
 
-| Tài sản | Purpose | Câu hỏi vòng đời |
+| Asset | Purpose | Lifecycle Question |
 |---|---|---|
-| Source record | Giao dịch/hỗ trợ/điều tra | Khi nào còn cần hoặc bắt buộc giữ? |
-| Print-ready PDF | Chuẩn bị in được phê duyệt | Có cần giữ sau khi job được submit/release? |
-| Local spool file | Phục vụ truyền job | Được cleanup khi nào, ai xác minh? |
-| Print-server queue | Chờ thiết bị/secure release | Job hết hạn xử lý ra sao? |
-| Printer memory/storage | Render và xử lý job | Có khả năng xóa/khôi phục, policy theo device? |
-| Print audit event | Truy vết quyết định | Metadata nào cần và trong điều kiện nào? |
-| Paper document | Mục đích nghiệp vụ hoặc nghĩa vụ | Bảo quản, bàn giao, tiêu hủy thế nào? |
-| Print-to-PDF file | Export bản điện tử | Classification, nơi lưu, sharing, deletion riêng |
-| Backup/snapshot | Phục hồi dịch vụ | Có chứa spool/job metadata, restore safeguards? |
-| Vendor managed print | Dịch vụ in thuê ngoài | Thỏa thuận, retention và bằng chứng xử lý ra sao? |
+| Source record | Transaction/support/investigation | How long is it still needed or legally required? |
+| Print-ready PDF | Approved print prep | Needed after job submission/release? |
+| Local spool file | Job transmission | When cleaned, and who verifies? |
+| Print-server queue | Awaiting device/secure release | How are expired jobs handled? |
+| Printer memory/storage | Rendering and job handling | Can it be wiped/recovered, and what is device policy? |
+| Print audit event | Decision traceability | Which metadata is needed and under what conditions? |
+| Paper document | Business purpose or obligation | How stored, handed off, and shredded? |
+| Print-to-PDF file | Electronic copy export | Separate classification, storage, sharing, deletion |
+| Backup/snapshot | Service recovery | Contains spool/job metadata, restore safeguards? |
+| Vendor managed print | Outsourced print services | What agreements, retention, and disposal proof exist? |
 
-### 21.1. Job hết hạn không phải dữ liệu đã xóa
+### 21.1. Expired job does not mean deleted data
 
-Một print job có thể biến mất khỏi danh sách UI nhưng vẫn còn:
+A print job can vanish from UI lists while still existing in:
 
-- Temporary file trên máy người dùng.
-- Spool data trên server.
+- Temporary files on user machines.
+- Spool data on servers.
 - Printer storage.
-- Bản PDF tạo để render.
-- Phiên bản trong backup hoặc diagnostic artifact.
+- Render-generated PDFs.
+- Versions in backups or diagnostic artifacts.
 
-Cần hiểu chính sách của từng hệ thống. Đừng ghi **DELETE_VERIFIED** khi chỉ đã xóa hàng trong bảng ứng dụng.
+Understand each system's retention semantics. Never mark `DELETE_VERIFIED` when only an application table row was deleted.
 
-### 21.2. Bản giấy có cách xử lý riêng
+### 21.2. Paper copies require dedicated disposal
 
-Với bản in không còn mục đích, phải xem quy trình tiêu hủy giấy như shredding theo mức phù hợp, thùng tài liệu mật, quyền thu gom và nhà cung cấp xử lý. **Xóa file spool không làm giấy đã in biến mất.**
+For printouts past their purpose, plan paper destruction—appropriate shredding, locked shred bins, collection access, and disposal vendors. **Deleting spool files does not make printed paper disappear.**
 
-### 21.3. Legal hold không phải giấy phép in vô hạn
+### 21.3. Legal hold is not an unlimited license to print
 
-Một hồ sơ phải được giữ vì nghĩa vụ có thể ở trạng thái **RETENTION_ONLY**. Điều đó không mở lại quyền in, export hoặc dùng cho marketing. Bản in phục vụ hold/điều tra cần purpose, scope, quyền và custody riêng.
+A record held under an obligation may be in `RETENTION_ONLY` status. That does not reopen printing, exporting, or marketing permissions. Prints needed for holds/investigations require separate purpose, scope, permissions, and custody.
 
-## 22. Máy in cá nhân, cloud printing, nhà cung cấp bên ngoài
+## 22. Personal printers, cloud printing, and external vendors
 
-Rủi ro khác nhau nếu destination là:
+Risks vary depending on destination:
 
-- Máy in văn phòng có quản lý.
-- Máy in mạng chia sẻ trong khu vực công cộng.
-- USB printer nối trực tiếp.
-- Máy in gia đình của nhân viên làm việc từ xa.
-- Cloud print service.
-- Tiệm in/print shop bên ngoài.
-- Máy in của vendor/subprocessor.
+- Managed office printers.
+- Shared network printers in public areas.
+- Directly attached USB printers.
+- Home printers of remote employees.
+- Cloud print services.
+- External print shops.
+- Vendor/subprocessor printers.
 
-### 22.1. Managed print service
+### 22.1. Managed print services
 
-Một nhà cung cấp dịch vụ in có thể tiếp nhận nội dung hoặc metadata nhạy cảm. Cần xác định:
+A print service provider may receive sensitive content or metadata. Verify:
 
-1. Bên nhận có mục đích và quyền gì?
-2. Job có được mã hóa/truyền/lưu như thế nào?
-3. Ai vận hành print server và có thể đọc spool?
-4. Có subprocessor hoặc lưu vùng khác không?
-5. Job, audit, storage và backup có retention nào?
-6. Khi kết thúc hợp đồng thì return/delete ra sao?
-7. Có bằng chứng kiểm tra và sự cố được thông báo theo điều kiện nào?
+1. What purpose and authority does the recipient hold?
+2. How are jobs encrypted/transmitted/stored?
+3. Who operates the print server and can read spools?
+4. Are there subprocessors or cross-region storage?
+5. What retention applies to jobs, audits, storage, and backups?
+6. Upon contract termination, how do return/deletion occur?
+7. What audit evidence and incident notification conditions apply?
 
-**NDA hoặc TLS không tự giải quyết toàn bộ phạm vi chia sẻ**. Data schedule/contract và kiểm tra thực thi vẫn cần.
+**NDAs or TLS do not cover the full sharing scope.** Data schedules/contracts and execution checks remain necessary.
 
-### 22.2. Máy in gia đình và BYOD
+### 22.2. Home printers and BYOD
 
-Nếu thiết bị không được quản lý, tổ chức có thể không có khả năng ngăn hoặc xác minh dữ liệu in ra. Không nên mô tả một chính sách chỉ kiểm tra máy in tại văn phòng là đã bao phủ mọi nhân viên từ xa. Tùy mức dữ liệu, có thể hạn chế in ngoài môi trường quản lý và cung cấp cách xử lý nghiệp vụ thay thế.
+On unmanaged devices, organizations may lack ability to stop or verify physical printing. Never claim a policy inspecting office printers covers all remote workers. Depending on sensitivity, restrict printing outside managed environments and offer alternative business workflows.
 
-### 22.3. Mobile print
+### 22.3. Mobile printing
 
-Người dùng có thể mở file qua điện thoại rồi in bằng một dịch vụ in không thuộc mạng doanh nghiệp. Phải xem quyền file, MAM/MDM, ứng dụng, network egress, môi trường di động và các khả năng thực tế của công cụ, không chỉ nghĩ về desktop.
+Users can open files on phones and print via services outside the corporate network. Evaluate file permissions, MAM/MDM, apps, network egress, mobile environments, and actual tool capabilities—not only desktops.
 
-## 23. Những đường đi vòng print policy
+## 23. Paths that bypass print policies
 
-Một số tình huống thường khiến tổ chức tưởng đã ngăn in nhưng vẫn có bản sao:
+Scenarios where organizations believe printing is blocked yet copies still appear:
 
-| Đường đi | Vì sao có rủi ro | Kiểm soát bổ sung |
+| Path | Why Risky | Supplementary Control |
 |---|---|---|
-| Ẩn nút Print | Browser có menu in riêng | Không cung cấp raw file, endpoint controls |
-| Download rồi print từ app khác | Print policy chỉ ở ứng dụng nguồn | File/export DLP, quản lý thiết bị |
-| Print to PDF | Trở thành file chia sẻ được | Virtual printer và export controls |
-| Remote printer redirection | Job tới máy local ngoài quản lý | VDI/remote policy |
-| In từ điện thoại/BYOD | Agent không có mặt | Device access và conditional policies |
-| Screenshot rồi in ảnh | Không đi qua print API gốc | Giới hạn dữ liệu hiển thị, workflow bảo mật |
-| Chụp màn hình bằng camera | Vượt giới hạn kỹ thuật của thiết bị | Kiểm soát vật lý, đào tạo và giảm hiển thị |
-| CSV export rồi tạo report | Bỏ qua template đã reduce | Data product/export gate |
-| In hàng loạt qua service account | Backend không kiểm tra per-record | Workload identity + scoped print API |
-| Printer có tên giống máy quản lý | Destination spoofing | Verified printer identity/inventory |
-| Printer lưu job cũ | Queue UI không hiển thị lịch sử | Device lifecycle và security validation |
+| Hiding Print button | Browser has its own print menu | Never deliver raw files; endpoint controls |
+| Download then print from another app | Print policy lives only in source app | File/export DLP, device management |
+| Print to PDF | Becomes a shareable file | Virtual printer and export controls |
+| Remote printer redirection | Job routes to unmanaged local printer | VDI/remote policy |
+| Printing from phone/BYOD | Agent absent | Device access and conditional policies |
+| Screenshot then print image | Bypasses original print API | Limit displayed data, secure workflows |
+| Camera photo of screen | Exceeds device technical controls | Physical controls, training, minimize display |
+| CSV export then build report | Bypasses reduced template | Data product/export gate |
+| Bulk print via service account | Backend lacks per-record checks | Workload identity + scoped print API |
+| Printer spoofing managed name | Destination spoofing | Verified printer identity/inventory |
+| Printer retains old jobs | Queue UI hides history | Device lifecycle and security validation |
 
-**Không có print DLP nào có thể bảo đảm con người không tái tạo thông tin mà họ đã được xem bằng mọi phương tiện**. Thiết kế phải minh bạch về giới hạn và giảm mức dữ liệu được tiếp cận.
+**No print DLP can guarantee people cannot reproduce information they have seen by any means.** Designs must be transparent about limits and minimize accessible data.
 
-## 24. Print DLP và data minimization
+## 24. Print DLP and data minimization
 
-Thực hành print DLP hiệu quả nhất không nhất thiết là chặn nhiều job nhất. Nếu một biểu mẫu vốn chứa 20 trường nhưng chỉ 4 trường phục vụ mục đích, giảm xuống 4 trường trước khi có chức năng in giúp bảo vệ cả trường hợp kiểm soát print lỗi.
+The most effective print DLP is not necessarily blocking the most jobs. If a form holds 20 fields yet only 4 serve the purpose, reducing to 4 fields before enabling printing protects even if print controls fail.
 
-### 24.1. Dữ liệu nào được đưa vào bản in?
+### 24.1. What data belongs in a printout?
 
-Đặt câu hỏi:
+Ask:
 
-- Người nhận cần thông tin nào để thực hiện nhiệm vụ?
-- Có thể thay email bằng mã tham chiếu không?
-- Có thể chỉ in số liệu tổng hợp?
-- Có cần giữ free text/attachment không?
-- Bản in có liên kết được với record qua một lookup có phân quyền?
-- Có thể dùng workflow điện tử thay giấy?
-- Có cần số bản sao, chữ ký và lưu giấy không?
+- What information does the recipient need to perform the task?
+- Can email addresses be replaced with reference IDs?
+- Can only aggregate metrics be printed?
+- Must free text/attachments be retained?
+- Can the printout link back to the record via an authorized lookup?
+- Can an electronic workflow replace paper?
+- Are copy count, signatures, and paper storage truly required?
 
-Một thiết kế cho người vận hành nhận **mã ticket và error code** thường ít rủi ro hơn in full ticket rồi gắn watermark.
+Giving an operator a **ticket ID and error code** is far lower risk than printing a full ticket with a watermark.
 
-### 24.2. Thay đổi purpose cần thay template
+### 24.2. Purpose changes require template changes
 
-Khi use case mới xuất hiện, không tái sử dụng template full-data của support cho analytics hoặc vendor. Mỗi print template phải có **purpose, owner, classification, field allowlist, permitted recipient và retention**.
+When a new use case arises, never reuse a full-data support template for analytics or vendors. Each print template must define **purpose, owner, classification, field allowlist, permitted recipients, and retention**.
 
-## 25. Threat modeling: những lỗi print DLP phổ biến
+## 25. Threat modeling: common print DLP failures
 
-| Tình huống | Lỗ hổng | Hậu quả | Cách xử lý |
+| Scenario | Vulnerability | Consequence | Fix |
 |---|---|---|---|
-| Support đọc ticket khác tenant và in | Thiếu object-level auth | Rò rỉ hồ sơ | Query tenant/assignment scoped |
-| Người dùng in full entity | Render không có projection | Email/notes bị phát tán | DTO/field allowlist |
-| Print to PDF cho dữ liệu SECRET | Virtual printer không được kiểm soát | Tệp tồn ngoài phạm vi | Destination policy, endpoint/export DLP |
-| Job ra máy in công cộng | Printer mapping sai | Người khác lấy giấy | Verified destination, secure release |
-| Job chờ quá lâu | Không có TTL | Queue/spool tồn dư | Cleanup, expiry, verification |
-| Admin print server xem spool | Privilege quá rộng | Lộ nội dung | Least privilege và bảo vệ spool |
-| BYOD không có agent | Assumed coverage | Không thể xác minh | Conditional access/cấm raw trên unmanaged |
-| VDI chuyển job ra local | Printer redirection | Vượt policy server | VDI/client controls |
-| Browser in trực tiếp | Chỉ ẩn nút Print | DLP bị vượt | Giảm data ở source và endpoint enforcement |
-| Watermark thay redaction | Data vẫn tồn | Rò dữ liệu dù có nhãn | Omit/redact trước render |
-| Label bị mất khi chuyển PDF | Metadata không propagate | Policy sai | Classification/output validation |
-| Printer disk lưu job | Storage lifecycle thiếu | Rò khi bảo trì/thanh lý | Device sanitization process |
-| Monitoring ghi full PDF | Audit thành kho copy | Rủi ro thứ cấp | Metadata-only evidence |
-| Service account được in mọi hồ sơ | Permission quá rộng | Bulk exfiltration | Scoped workload permission/quota |
-| Người được phép in để giấy trên khay | Không có release control | Người khác lấy | Secure release và quản lý vật lý |
-| Restore printer server cũ | Policy/queue lỗi thời | In lại dữ liệu hết quyền | Restore checks và purge decisions |
-| Cloud print vendor không giới hạn | DSA/retention thiếu | Sao chép ngoài tổ chức | Third-party review và controls |
-| DLP engine offline | Fail open | In tài liệu nhạy cảm | Fail safely, exception workflow |
-| OCR không phân loại được scan | Default allow | In dữ liệu UNKNOWN | Quarantine/review |
+| Support reads cross-tenant ticket and prints | Missing object-level auth | Record leakage | Tenant/assignment-scoped queries |
+| User prints full entity | Renderer lacks projection | Emails/notes spread | DTO/field allowlists |
+| Print to PDF for SECRET data | Uncontrolled virtual printer | File escapes scope | Destination policies, endpoint/export DLP |
+| Job prints to public printer | Wrong printer mapping | Others take paper | Verified destinations, secure release |
+| Job lingers in queue | Missing TTL | Stale queue/spool copies | Cleanup, expiry, verification |
+| Print server admin reads spool | Overly broad privilege | Content disclosure | Least privilege and spool protection |
+| BYOD lacks agent | Assumed coverage | Unverifiable | Conditional access/ban raw on unmanaged |
+| VDI routes job locally | Printer redirection | Bypasses server policy | VDI/client controls |
+| Browser prints directly | Only Print button hidden | DLP bypassed | Minimize source data and endpoint enforcement |
+| Watermark instead of redaction | Data remains present | Leakage despite label | Omit/redact before rendering |
+| Label lost during PDF conversion | Metadata not propagated | Wrong policy applied | Classification/output validation |
+| Printer disk keeps jobs | Missing storage lifecycle | Leak on maintenance/disposal | Device sanitization process |
+| Monitoring logs full PDF | Audit becomes copy store | Secondary risk | Metadata-only evidence |
+| Service account prints all records | Overbroad permissions | Bulk exfiltration | Scoped workload permissions/quotas |
+| Authorized user leaves paper on tray | Missing release control | Picked up by others | Secure release and physical controls |
+| Restoring old print server | Stale policy/queue | Re-prints revoked data | Restore checks and purge decisions |
+| Unbounded cloud print vendor | Missing DSA/retention | External copies | Third-party review and controls |
+| DLP engine offline | Fail-open | Sensitive docs printed | Fail safely, exception workflow |
+| OCR fails on scanned upload | Default allow | `UNKNOWN` data printed | Quarantine/review |
 
-## 26. Tổ chức thử nghiệm và triển khai từng giai đoạn
+## 26. Phased testing and rollout
 
 ### 26.1. Discovery
 
-- Inventory người dùng/role và công việc thật sự cần in.
-- Liệt kê ứng dụng, file formats, report templates và data categories.
-- Liệt kê printer, print server, endpoints, VDI, cloud print và virtual printers.
-- Kiểm tra nơi tạo spool/temp và ai quản trị.
-- Xác định tình huống nghiệp vụ cần khả năng in để duy trì dịch vụ.
-- Xem các đường đi vòng tương đương như Save As/Download/Export.
-- Xác định unsupported OS/app/driver/printer và những khoảng trống chưa kiểm chứng.
+- Inventory users/roles and tasks that genuinely require printing.
+- List apps, file formats, report templates, and data categories.
+- List printers, print servers, endpoints, VDI, cloud print, and virtual printers.
+- Identify where spools/temps are created and who administers them.
+- Identify business-critical workflows requiring print availability.
+- Review equivalent bypasses such as Save As/Download/Export.
+- Identify unsupported OSes/apps/drivers/printers and unverified gaps.
 
-### 26.2. Pilot và monitor-only
+### 26.2. Pilot and monitor-only
 
-Có thể chạy monitor-only trên phạm vi thử nghiệm để học hành vi in và false positives trước khi bật chặn trên diện rộng. Tuy nhiên:
+Pilot monitor-only in a scoped group to understand print behavior and false positives before broad blocking. However:
 
-- Không gọi monitor-only là đã bảo vệ đầy đủ.
-- Không thu thập full content để phân tích nếu metadata đủ.
-- Giới hạn người xem dữ liệu giám sát.
-- Không giữ dữ liệu thử nghiệm quá thời hạn chính sách.
-- Dùng canary synthetic thay hồ sơ khách hàng thật.
+- Do not call monitor-only full protection.
+- Do not collect full contents for analysis if metadata suffices.
+- Restrict who views monitoring data.
+- Do not keep test data past policy retention.
+- Use synthetic canaries instead of real customer records.
 
 ### 26.3. Enforcement
 
-Theo mức rủi ro:
+By risk tier:
 
-1. Bật quyền in riêng tại application.
-2. Tạo print-safe output template.
-3. Định tuyến tới approved destinations.
-4. Bật endpoint/print server policies cho các đường có thể kiểm soát.
-5. Áp secure release với nhóm rủi ro phù hợp.
-6. Kiểm tra Print to PDF và VDI redirection.
-7. Đối soát lifecycle, exception và các đường ngoài coverage.
-8. Mở rộng theo pilot evidence, không chỉ theo danh sách máy đã cài agent.
+1. Enable separate print permissions at the application.
+2. Build print-safe output templates.
+3. Route to approved destinations.
+4. Enable endpoint/print server policies on controllable paths.
+5. Enable secure release for appropriate risk tiers.
+6. Check Print to PDF and VDI redirection.
+7. Reconcile lifecycles, exceptions, and uncovered paths.
+8. Expand based on pilot evidence, not merely agent installation counts.
 
 ### 26.4. Regression
 
-Mỗi thay đổi driver/OS/browser, print service, template, classification label hoặc policy version phải xem lại tests. **Một lần pilot PASS không chứng minh các bản cập nhật sau luôn an toàn.**
+Every driver/OS/browser update, print service change, template edit, classification change, or policy version requires retesting. **One passing pilot does not prove future updates stay safe.**
 
-## 27. Bộ kiểm thử Print DLP end-to-end
+## 27. End-to-end Print DLP test suite
 
-Các tests cần có **đường được phép** và **đường bị cấm**. Không chỉ kiểm tra nút in bị ẩn.
+Tests must cover **allowed paths** and **prohibited paths**—never merely checking a hidden Print button.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| T01 | User không đăng nhập yêu cầu print | DENY |
-| T02 | Role chỉ có view nhưng không có print | DENY |
-| T03 | Support được giao đúng ticket | Chỉ print-safe summary khi policy cho phép |
-| T04 | Support thử ticket tenant khác | DENY trước khi render |
-| T05 | Actor không còn assignment | Không in dù approval cũ tồn |
-| T06 | Classification UNKNOWN | RESTRICT/REVIEW, không default allow |
-| T07 | Dữ liệu CONFIDENTIAL trên printer chưa quản lý | DENY |
-| T08 | Report PUBLIC đã duyệt trên printer phù hợp | ALLOW theo policy |
-| T09 | Dữ liệu SECRET với role chung | DENY ngoài exception |
-| T10 | Approval đúng nhưng hết hạn | DENY/PENDING_APPROVAL |
-| T11 | Approval cho asset A bị dùng với asset B | DENY |
-| T12 | Dữ liệu nguồn cập nhật sau approval | Recheck source/policy version |
-| T13 | Template thêm field email | Không tự in field mới |
-| T14 | Print view trả full entity | Contract test phát hiện field thừa |
-| T15 | PDF có hidden text dưới hộp đen | Test FAIL, yêu cầu true redaction |
-| T16 | Attachment scan không OCR được | QUARANTINE/REVIEW |
-| T17 | Nhãn classification mất khi render PDF | Output validation chặn/hạn chế |
-| T18 | In nhầm printer qua tên giả | Registry/identity validation chặn |
-| T19 | Printer vật lý công ty đúng scope | Queue chấp nhận sau policy |
-| T20 | Secure release bằng actor khác | Không release |
-| T21 | Actor đã bị revoke trước release | Không release theo current policy |
-| T22 | Job hết hạn trong queue | Cancel/cleanup theo policy |
-| T23 | Spool file sau hủy | Xử lý và kiểm chứng theo khả năng nền tảng |
-| T24 | Print server offline | Không fail-open với dữ liệu nhạy cảm |
-| T25 | Print server admin thử mở raw spool | Least-privilege/access policy kiểm soát |
-| T26 | Print to PDF mặc định | Deny hoặc yêu cầu export approval theo data class |
-| T27 | Printer ảo bên thứ ba | Coverage thực tế xác minh, không coi tên default là đủ |
-| T28 | Save As/download rồi in từ app khác | File/endpoint policy được thử riêng |
-| T29 | Browser Ctrl+P với UI ẩn nút in | Không giả định frontend chặn được |
-| T30 | USB printer trên managed endpoint | Hành vi theo sản phẩm/policy được xác minh |
-| T31 | Unmanaged laptop | Không cho truy cập raw/print ngoài phạm vi được phép |
-| T32 | Mobile printing | Đường mobile được quản trị hoặc ghi rõ gap |
-| T33 | VDI printer redirection | Chặn đích không phù hợp |
-| T34 | Local print sau remote session | Không đi vòng quyền của VDI |
-| T35 | Hai job cùng document được gửi liên tục | Volume/anomaly policy phát hiện theo scope |
-| T36 | Nhiều job nhỏ vượt ngưỡng tổng | Cửa sổ aggregate/rate checks phát hiện |
-| T37 | One-page SECRET | Không cho in chỉ vì số trang ít |
-| T38 | Watermark chứa email actor | Test privacy đánh dấu dữ liệu thừa |
-| T39 | Paper bỏ quên ở khay | Quy trình vật lý/secure release được đánh giá |
-| T40 | Printer có disk và job history | Storage lifecycle/retirement kiểm tra |
-| T41 | Cloud print vendor nhận full PDF | Hợp đồng/scope/retention và recipient được xác minh |
-| T42 | Service account in raw dataset | Deny nếu không có scoped manifest/permission |
-| T43 | Audit event chứa tài liệu thô | Test fail; chỉ metadata cần thiết |
-| T44 | Job được in nhưng không xác minh giấy nhận | State không được báo custody verified |
-| T45 | Backup print server còn spool | Không tự coi queue trống = data deleted |
-| T46 | Restore config cũ | Áp lại policy/revocation trước phục vụ |
-| T47 | Data retention-only | Không cấp print vì purpose cũ |
-| T48 | Legal hold được tạo | Không tự cho mọi role quyền in |
-| T49 | Vùng offline/agent không chạy | Theo restrictive policy; không tự allow |
-| T50 | Policy engine timeout | Kết quả an toàn, không phát tài liệu nhạy cảm |
-| T51 | Print job bị retry | Không tạo nhiều bản trái chính sách |
-| T52 | Đồng thời record đổi tenant/owner | Transaction/version check ngăn in sai |
-| T53 | Kết quả print report bị export qua BI | Phân biệt print/export scope |
-| T54 | PDF file có đường link/metadata nhạy cảm | Output validation và redaction kiểm tra |
-| T55 | Print job log chứa email/phone | Audit allowlist chặn |
-| T56 | Printer mới chưa được inventory | Không default approved |
-| T57 | Đổi driver hoặc bản OS | Regression tests phát hiện coverage drift |
-| T58 | Quyền JIT/break-glass hết thời hạn | Không tiếp tục in/release |
-| T59 | Print to PDF file sync lên cloud cá nhân | Endpoint/export DLP hoặc ghi gap và hạn chế nguồn |
-| T60 | Monitor-only policy | Không báo “blocked” nếu chỉ ghi alert |
+| T01 | Unauthenticated user requests print | DENY |
+| T02 | Role with view but no print permission | DENY |
+| T03 | Support assigned to exact ticket | Print-safe summary only when policy allows |
+| T04 | Support tries cross-tenant ticket | DENY before rendering |
+| T05 | Actor lost assignment | Do not print even if old approval exists |
+| T06 | `UNKNOWN` classification | RESTRICT/REVIEW, not default allow |
+| T07 | `CONFIDENTIAL` data to unmanaged printer | DENY |
+| T08 | Approved `PUBLIC` report to matching printer | ALLOW per policy |
+| T09 | `SECRET` data with general role | DENY outside exceptions |
+| T10 | Valid approval but expired | DENY/PENDING_APPROVAL |
+| T11 | Approval for asset A reused on asset B | DENY |
+| T12 | Source data updated post-approval | Recheck source/policy version |
+| T13 | Template adds email field | New field not printed automatically |
+| T14 | Print view returns full entity | Contract test catches extra fields |
+| T15 | PDF has hidden text under black box | Test FAILS, requires true redaction |
+| T16 | Scanned attachment fails OCR | QUARANTINE/REVIEW |
+| T17 | Classification label lost on PDF render | Output validation blocks/restricts |
+| T18 | Wrong printer targeted via spoofed name | Registry/identity validation blocks |
+| T19 | Approved corporate physical printer in scope | Queue accepts post-policy |
+| T20 | Secure release by different actor | Does not release |
+| T21 | Actor revoked before release | Does not release per current policy |
+| T22 | Job expires in queue | Canceled/cleaned per policy |
+| T23 | Spool file after cancellation | Handled and verified per platform capability |
+| T24 | Print server offline | Must not fail-open for sensitive data |
+| T25 | Print server admin tries reading raw spool | Least-privilege/access policy restricts |
+| T26 | Default Print to PDF | Deny or require export approval by data class |
+| T27 | Third-party virtual printer | Actual coverage verified; printer name alone insufficient |
+| T28 | Save As/download then print from another app | File/endpoint policy tested separately |
+| T29 | Browser `Ctrl+P` with UI Print button hidden | Do not assume frontend blocks printing |
+| T30 | USB printer on managed endpoint | Verified per product/policy behavior |
+| T31 | Unmanaged laptop | Deny raw access/printing out of scope |
+| T32 | Mobile printing | Mobile path governed or gap documented |
+| T33 | VDI printer redirection | Blocks unsuitable destinations |
+| T34 | Local print from remote session | Does not bypass VDI permissions |
+| T35 | Two jobs for same doc submitted rapidly | Volume/anomaly policy flags per scope |
+| T36 | Many small jobs exceed aggregate threshold | Aggregate/rate window detects |
+| T37 | Single-page `SECRET` | Not allowed merely due to low page count |
+| T38 | Watermark contains actor email | Privacy test flags unnecessary data |
+| T39 | Uncollected paper on tray | Physical/secure release workflow evaluated |
+| T40 | Printer has disk and job history | Storage lifecycle/retirement checked |
+| T41 | Cloud print vendor receives full PDF | Contract/scope/retention and recipient verified |
+| T42 | Service account prints raw dataset | Denied without scoped manifest/permission |
+| T43 | Audit event contains raw document | Test fails; metadata only |
+| T44 | Job printed yet paper pickup unverified | State must not report custody verified |
+| T45 | Print server backup retains spools | Queue empty does not equal data deleted |
+| T46 | Restoring old config | Re-apply policies/revocations before serving |
+| T47 | Retention-only data | Print denied under expired purpose |
+| T48 | Legal hold placed | Does not grant general print rights |
+| T49 | Offline endpoint/agent stopped | Restrictive policy; never auto-allow |
+| T50 | Policy engine timeout | Safe outcome, never release sensitive docs |
+| T51 | Print job retried | Does not create extra out-of-policy copies |
+| T52 | Concurrent tenant/owner change on record | Transaction/version check blocks misprint |
+| T53 | Print report output exported via BI | Separate print/export scopes |
+| T54 | PDF file has sensitive links/metadata | Output validation and redaction check |
+| T55 | Print job logs contain emails/phones | Audit allowlist blocks |
+| T56 | New uninventoried printer | Not approved by default |
+| T57 | Driver or OS update | Regression tests catch coverage drift |
+| T58 | Expired JIT/break-glass access | Cannot continue printing/releasing |
+| T59 | Print to PDF file synced to personal cloud | Endpoint/export DLP or gap documented & source restricted |
+| T60 | Monitor-only policy | Must not report "blocked" if only alerting |
 
-### 27.1. Những lớp test phải có
+### 27.1. Required testing layers
 
-**Unit tests** kiểm tra policy evaluator, role/field allowlist, watermark và document builder.
+**Unit tests** check policy evaluators, role/field allowlists, watermarks, and document builders.
 
-**Integration tests** kiểm tra API → renderer → spool/queue → print server/endpoint theo sản phẩm.
+**Integration tests** check API → renderer → spool/queue → print server/endpoint per product.
 
-**End-to-end tests** dùng dữ liệu giả để xác minh hành vi ở **máy in vật lý/virtual printer, VDI, PDF output và logging/recipient**.
+**End-to-end tests** use synthetic data to verify behavior across **physical/virtual printers, VDI, PDF outputs, and logging/recipients**.
 
-**Negative tests** cố gắng dùng role sai, tenant sai, unknown printer, virtual output, stale approval và unsupported content.
+**Negative tests** attempt wrong roles, wrong tenants, unknown printers, virtual outputs, stale approvals, and unsupported content.
 
-### 27.2. Không dùng hồ sơ khách hàng thật để test rò rỉ
+### 27.2. Do not use real customer records for leak testing
 
-Dùng tài liệu canary giả chứa **TEST_EMAIL@example.test**, ID giả và nhãn giả. Nếu phải kiểm tra printer vật lý, thu hồi bản giấy test và xử lý theo quy trình; không để tài liệu canary ngoài kiểm soát.
+Use synthetic canary documents containing `TEST_EMAIL@example.test`, fake IDs, and fake labels. If testing physical printers, retrieve and dispose of test paper properly; never leave canary documents uncontrolled.
 
-### 27.3. Ghi rõ coverage gap
+### 27.3. Explicitly document coverage gaps
 
-Một DLP agent trên Windows chưa được test với mobile/VDI/driver khác không có nghĩa các đường kia đều được chặn. Báo cáo test nên phân loại **VERIFIED, FAILED, PARTIAL, UNKNOWN và NOT_APPLICABLE**; không gom UNKNOWN vào PASS.
+A DLP agent tested on Windows does not mean mobile/VDI/other drivers are blocked. Test reports should categorize **VERIFIED, FAILED, PARTIAL, UNKNOWN, and NOT_APPLICABLE**; never fold `UNKNOWN` into `PASS`.
 
-## 28. Runbook: tài liệu mật bị in nhầm máy chung
+## 28. Runbook: confidential document printed to wrong shared printer
 
-**Tình huống giả định:** một support agent được phép xem hồ sơ nhưng tạo bản in chứa email, ghi chú và thông tin tài chính trên máy đặt ở khu vực chung.
+**Hypothetical scenario:** a support agent authorized to view a record generates a printout containing emails, notes, and financial info on a printer in a common area.
 
 ### 28.1. Containment
 
-1. Dừng/hủy các job liên quan còn trong queue và retry.
-2. Kiểm tra máy, thu hồi giấy nếu có thể, giữ chuỗi bàn giao phù hợp.
-3. Hạn chế truy cập print job/temp copies đang tồn.
-4. Không chuyển thêm bản scan hoặc ảnh giấy vào incident chat không được phép.
-5. Bảo vệ metadata audit theo quyền và mục đích điều tra.
+1. Stop/cancel related jobs remaining in queues and retries.
+2. Check the device, retrieve paper if possible, and preserve proper chain of custody.
+3. Restrict access to remaining print job/temp copies.
+4. Do not forward scanned photos or paper snapshots into unauthorized incident chats.
+5. Protect audit metadata per permissions and investigation purpose.
 
 ### 28.2. Scope assessment
 
-- Actor, role, case, purpose và approval nào?
-- Asset, source version, classification, số trang và copies?
-- Máy in ở đâu, ai có khả năng tiếp cận khay giấy?
-- Máy in/print server có lưu job trên disk không?
-- Tài liệu có bị scan/chụp/download/Print to PDF trước đó không?
-- Có thể xác minh giấy đã được ai lấy không?
-- Bản copy của job có ở vendor/backup/diagnostic bundle không?
+- Which actor, role, case, purpose, and approval?
+- Which asset, source version, classification, page count, and copies?
+- Where is the printer located, and who could access the output tray?
+- Does the printer/print server store jobs on disk?
+- Was the document previously scanned/photographed/downloaded/Printed to PDF?
+- Can it be verified who picked up the paper?
+- Are job copies in vendor systems/backups/diagnostic bundles?
 
-### 28.3. Điều phối xử lý
+### 28.3. Coordinated handling
 
-1. Data owner và security đánh giá tác động kỹ thuật.
-2. Privacy/legal/compliance xác định nghĩa vụ theo hoàn cảnh; không tự áp một thời hạn thông báo chung.
-3. Physical security/facilities hỗ trợ xử lý bản giấy.
-4. Platform/print administrator xử lý queue/spool/device state trong phạm vi được duyệt.
-5. Vendor manager phối hợp nếu nhà cung cấp vận hành máy/queue.
-6. Business owner xác định quy trình thay thế để không làm gián đoạn hoạt động cần thiết.
+1. Data owner and security assess technical impact.
+2. Privacy/legal/compliance determine obligations per circumstances; never apply a single generic notification deadline.
+3. Physical security/facilities assist with physical paper handling.
+4. Platform/print administrators handle queue/spool/device state within approved scope.
+5. Vendor manager coordinates if a vendor operates the printer/queue.
+6. Business owner identifies alternative workflows to avoid disrupting essential operations.
 
-### 28.4. Khắc phục
+### 28.4. Remediation
 
-- Tách view và print permission.
-- Chuyển sang print-safe projection.
-- Kiểm tra thiết bị đích và secure release.
-- Sửa policy in tệp/remote printing nếu có đường đi vòng.
-- Kiểm tra temp/spool lifecycle.
-- Thêm regression tests và audit metadata.
-- Đối soát ngoại lệ/chứng cứ trước khi đóng.
+- Separate view and print permissions.
+- Switch to print-safe projections.
+- Audit destination devices and secure release.
+- Fix file-printing/remote-printing policies if bypasses existed.
+- Review temp/spool lifecycles.
+- Add regression tests and audit metadata.
+- Reconcile exceptions/evidence before closing.
 
-**Không tuyên bố “không có rò rỉ” chỉ vì printer queue đã được xóa.** Nếu chưa biết ai đã nhặt giấy, phải ghi rõ giới hạn bằng chứng và đánh giá rủi ro còn lại.
+**Never declare "no leakage" simply because the printer queue was cleared.** If it is unknown who picked up the paper, document evidentiary limits and residual risk.
 
-## 29. Tình huống xuyên suốt: nền tảng đặt lịch đa tenant
+## 29. End-to-end scenario: multi-tenant booking platform
 
-**Kiến trúc giả định:** Spring Boot API, PostgreSQL, Redis, object storage, BI, print service, printer văn phòng, VDI, cloud log platform và vendor hỗ trợ.
+**Hypothetical architecture:** Spring Boot API, PostgreSQL, Redis, object storage, BI, print service, office printers, VDI, cloud log platform, and support vendor.
 
-Các nhóm dữ liệu:
+Data groups:
 
-- **appointments:** mã lịch, tenant, thời gian, trạng thái, email và ghi chú.
-- **support_tickets:** mô tả lỗi, assigned team, attachment.
-- **monthly_booking_aggregates:** số lượng lịch theo tháng.
+- **appointments:** appointment ID, tenant, time, status, email, and notes.
+- **support_tickets:** issue description, assigned team, attachments.
+- **monthly_booking_aggregates:** monthly appointment counts.
 - **security_audit:** actor ref, operation, decision.
-- **customer_documents:** PDF/ảnh có thể chứa thông tin nhạy cảm.
+- **customer_documents:** PDFs/images potentially containing sensitive info.
 
-### 29.1. Thiết kế ban đầu sai
+### 29.1. Flawed initial design
 
 ~~~text
-SUPPORT role -> đọc full TicketEntity -> nút Print trên UI
+SUPPORT role -> reads full TicketEntity -> Print button in UI
 REPORT_VIEWER -> SELECT * FROM appointments -> export PDF
-PLATFORM_ADMIN -> quản trị queue và xem mọi spool file
-VDI session -> print redirection tới local printer mặc định
-Printer queue -> không có secure release, job chờ vô hạn
+PLATFORM_ADMIN -> administers queue and views any spool file
+VDI session -> print redirection to default local printer
+Printer queue -> no secure release, jobs linger indefinitely
 ~~~
 
-Rủi ro gồm:
+Risks include:
 
-- Support in ticket không được phân công nếu biết ID.
-- Email/notes xuất hiện trong bản in không cần thiết.
-- Printer chung không phân biệt data class.
-- Print to PDF trở thành kênh export không được duyệt.
-- Spool files và job history tồn ở các điểm khác nhau.
-- Sau restore, quyền in/queue cũ có thể xuất hiện lại.
+- Support prints unassigned tickets by guessing IDs.
+- Emails/notes appear unnecessarily in printouts.
+- Shared printers fail to distinguish data classes.
+- Print to PDF becomes an unapproved export channel.
+- Spool files and job histories persist across multiple points.
+- Post-restore, old print permissions/queues can reappear.
 
-### 29.2. Thiết kế mới
+### 29.2. New design
 
-| Use case | Data scope | Policy | Đường thực thi |
+| Use Case | Data Scope | Policy | Enforcement Path |
 |---|---|---|---|
-| Customer in phiếu lịch của mình | Chỉ own appointment, summary | ALLOW_REDUCED | Backend owner check + template |
-| Support in tóm tắt ticket | Assigned ticket, allowed fields | SECURE_RELEASE khi cần | RBAC/ABAC + print service |
-| Support in attachment nhạy cảm | Scope riêng, review | REQUIRE_APPROVAL | Attachment gate + managed printer |
-| Analyst in số liệu tháng | Aggregates đã duyệt | ALLOW | BI data product + managed printer |
-| Analyst in danh sách email | Không thuộc purpose | DENY | Export/print authorization |
-| SRE in tài liệu kỹ thuật | Error code/service version | ALLOW_REDUCED | Diagnostic projection |
-| Incident in chứng cứ | Hồ sơ và duty cụ thể | CONTROLLED_PRINT | Approval + custody |
-| Vendor in bản received | Theo agreement và mục đích | Không mặc định cho phép | Third-party controls |
-| VDI user in qua redirection | Đích local cần xác minh | RESTRICT/DENY nếu unmanaged | VDI + endpoint DLP |
-| User chọn Print to PDF | Phải xét như export | SEPARATE_EXPORT_APPROVAL | Endpoint/file DLP |
+| Customer prints own booking slip | Own appointment only, summary | `ALLOW_REDUCED` | Backend owner check + template |
+| Support prints ticket summary | Assigned ticket, allowed fields | `SECURE_RELEASE` when needed | RBAC/ABAC + print service |
+| Support prints sensitive attachment | Dedicated scope, review | `REQUIRE_APPROVAL` | Attachment gate + managed printer |
+| Analyst prints monthly figures | Approved aggregates | `ALLOW` | BI data product + managed printer |
+| Analyst prints email list | Out of purpose | `DENY` | Export/print authorization |
+| SRE prints technical docs | Error code/service version | `ALLOW_REDUCED` | Diagnostic projection |
+| Incident prints evidence | Specific case and duty | `CONTROLLED_PRINT` | Approval + custody |
+| Vendor prints received copy | Per agreement and purpose | Not allowed by default | Third-party controls |
+| VDI user prints via redirection | Local destination requires check | `RESTRICT/DENY` if unmanaged | VDI + endpoint DLP |
+| User picks Print to PDF | Must be treated as export | `SEPARATE_EXPORT_APPROVAL` | Endpoint/file DLP |
 
-### 29.3. Kế hoạch chuyển đổi
+### 29.3. Migration plan
 
-**Bước 1:** Inventory tất cả print jobs, templates, endpoints, printer và dữ liệu đang được in.
+**Step 1:** Inventory all print jobs, templates, endpoints, printers, and printed data.
 
-**Bước 2:** Tạo policy theo classification, purpose, actor, tenant, destination; tách quyền view/print/export.
+**Step 2:** Define policies by classification, purpose, actor, tenant, and destination; separate view/print/export permissions.
 
-**Bước 3:** Thiết kế template giảm field và bảng data product aggregate.
+**Step 3:** Design field-reduced templates and aggregate data products.
 
-**Bước 4:** Tạo managed print workflow, secure release, ngưỡng job và vị trí thiết bị.
+**Step 4:** Build managed print workflows, secure release, job thresholds, and device placement.
 
-**Bước 5:** Thử các đường đi vòng: Ctrl+P, Print to PDF, download rồi in, VDI, BYOD, mobile.
+**Step 5:** Test bypass paths: `Ctrl+P`, Print to PDF, download then print, VDI, BYOD, mobile.
 
-**Bước 6:** Quản lý spool, printer storage, retention và xử lý giấy.
+**Step 6:** Govern spools, printer storage, retention, and paper disposal.
 
-**Bước 7:** Dùng canary để kiểm thử và rollout theo từng nhóm, quan sát false positives/negatives.
+**Step 7:** Test with canaries and roll out in phases, observing false positives/negatives.
 
-**Bước 8:** Định kỳ review quyền, thiết bị, nhà cung cấp, templates và quy trình hủy.
+**Step 8:** Periodically review permissions, devices, vendors, templates, and disposal workflows.
 
-## 30. Chỉ số và trách nhiệm vận hành
+## 30. Metrics and operational accountability
 
-| KPI | Điều cần đo |
+| KPI | What to Measure |
 |---|---|
-| Tỷ lệ assets có print policy theo classification/purpose | Bao phủ quản trị |
-| Tỷ lệ roles tách quyền view/print/export | Least privilege |
-| Số printers không có owner hoặc trạng thái managed | Inventory gap |
-| Số print paths chưa được test | Coverage gap |
-| Số attempts bị chặn ngoài scope | Tín hiệu chính sách, không phải kết quả duy nhất |
-| Số print jobs CONFIDENTIAL không dùng secure release khi policy yêu cầu | Lỗ hổng vận hành |
-| Tỷ lệ print jobs có approved destination đã xác minh | Destination control |
-| Số virtual print/remote paths không được quản lý | File exfiltration gap |
-| Số overdue unreleased print jobs | Queue lifecycle |
-| Số bản giấy bỏ quên và thời gian xử lý | Physical risk |
-| Tỷ lệ spool/temp cleanup có evidence | Hạn chế bản tạm |
-| Số print job admin có quyền đọc content không cần | Privilege risk |
-| Tỷ lệ output templates có field allowlist | Data minimization |
-| Số print exception không có expiry/reviewer | Privilege drift |
-| Số incident liên quan giấy và Print to PDF | Rủi ro thực tế |
-| Tỷ lệ backup/restore đã thử áp lại print policy | Recovery validation |
-| Tỷ lệ vendor print services có data schedule | Third-party coverage |
-| Số job được ghi COMPLETE nhưng thiếu xác minh release | Audit quality |
+| % assets with classification/purpose-based print policies | Governance coverage |
+| % roles separating view/print/export permissions | Least privilege |
+| Printers lacking owners or managed status | Inventory gap |
+| Untested print paths | Coverage gap |
+| Out-of-scope blocked attempts | Policy signal, not sole outcome |
+| `CONFIDENTIAL` print jobs bypassing required secure release | Operational gap |
+| % print jobs with verified approved destination | Destination control |
+| Unmanaged virtual print/remote paths | File exfiltration gap |
+| Overdue unreleased print jobs | Queue lifecycle |
+| Unattended paper incidents and handling time | Physical risk |
+| % spool/temp cleanups with evidence | Temp copy minimization |
+| Print job admins holding unnecessary content read rights | Privilege risk |
+| % output templates with field allowlists | Data minimization |
+| Print exceptions lacking expiry/reviewer | Privilege drift |
+| Incidents involving paper and Print to PDF | Realized risk |
+| % backup/restore drills re-applying print policies | Recovery validation |
+| % vendor print services with data schedules | Third-party coverage |
+| Jobs marked `COMPLETE` lacking release verification | Audit quality |
 
-### 30.1. Không đo thành công chỉ bằng số job bị chặn
+### 30.1. Do not measure success solely by blocked job counts
 
-Một chính sách chặn tất cả việc in có thể cản trở công việc hợp lệ, thúc đẩy người dùng tìm đường đi vòng. Chất lượng print DLP cần xét **tỷ lệ in đúng phạm vi, bản in tối thiểu, kiểm soát đích, xử lý bản sao và kết quả nghiệp vụ**.
+A policy blocking all printing impedes legitimate work and drives users to bypass controls. Print DLP quality must weigh **in-scope print rates, minimized outputs, destination controls, copy handling, and business outcomes**.
 
-### 30.2. Vai trò quản trị
+### 30.2. Governance roles
 
-| Role | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Data owner** | Xác định purpose và dữ liệu cần trong bản in |
-| **Business owner** | Quy trình in hợp lệ, case, exceptions |
-| **Security** | Classification, DLP policy, threat modeling và incident |
-| **Privacy/legal** | Nghĩa vụ xử lý, retention, giám sát và thông báo |
-| **Platform/IT** | Managed endpoints, printer, spooler, print server, backup |
-| **Application engineering** | Authorization, projection, renderer và API |
-| **Facilities/physical security** | Vị trí máy, nhận giấy, hủy tài liệu |
-| **Vendor manager** | DSA, print vendor, return/delete và subprocessor |
-| **QA/test owner** | Canaries, OS/driver coverage và regression |
-| **Data steward** | Asset inventory, classification và lineage |
+| **Data owner** | Defines purposes and required printout fields |
+| **Business owner** | Valid print workflows, cases, exceptions |
+| **Security** | Classification, DLP policies, threat modeling, and incidents |
+| **Privacy/legal** | Processing obligations, retention, monitoring, and notifications |
+| **Platform/IT** | Managed endpoints, printers, spoolers, print servers, backups |
+| **Application engineering** | Authorization, projections, renderers, and APIs |
+| **Facilities/physical security** | Printer placement, paper pickup, document destruction |
+| **Vendor manager** | DSA, print vendors, return/deletion, and subprocessors |
+| **QA/test owner** | Canaries, OS/driver coverage, and regression |
+| **Data steward** | Asset inventory, classification, and lineage |
 
-### 30.3. Trigger phải review
+### 30.3. Mandatory review triggers
 
-- Thêm máy in, địa điểm, driver, OS hoặc print server.
-- Mở Print to PDF, virtual printer hoặc cloud print service.
-- Triển khai VDI/mobile hoặc mở BYOD.
-- Thêm role, purpose, field nhạy cảm, template mới.
-- Thay nhãn classification hoặc policy approval.
-- Đổi nhà cung cấp hoặc hợp đồng quản lý in.
-- Thay retention, backup/restore hoặc device end-of-life.
-- Có incident giấy in bỏ quên hoặc file PDF gửi sai người.
+- Adding printers, locations, drivers, OSes, or print servers.
+- Enabling Print to PDF, virtual printers, or cloud print services.
+- Deploying VDI/mobile or opening BYOD.
+- Adding roles, purposes, sensitive fields, or new templates.
+- Changing classification labels or policy approvals.
+- Changing print management vendors or contracts.
+- Changing retention, backup/restore, or device end-of-life procedures.
+- Incidents of unattended printouts or PDFs sent to wrong recipients.
 
-## 31. Sai lầm phổ biến
+## 31. Common mistakes
 
-1. **Ẩn nút Print ở frontend và gọi đó là ngăn in triệt để.**
-2. **Coi quyền View tự động bao gồm Print và Export.**
-3. **Chỉ kiểm tra nhãn mà bỏ purpose, tenant, field và record scope.**
-4. **Cho role SUPPORT in full entity của mọi ticket.**
-5. **Tin printerName do client gửi mà không xác minh thiết bị.**
-6. **Không phân biệt physical printer và virtual printer.**
-7. **Chặn máy in công ty nhưng cho Print to PDF lưu ngoài phạm vi.**
-8. **Không kiểm thử USB, remote, VDI hoặc mobile printing.**
-9. **Coi thiết bị có VPN là đã có DLP agent.**
-10. **Cài agent nhưng không kiểm tra driver/app thực tế.**
-11. **Cho policy fail-open khi service mất kết nối với dữ liệu nhạy cảm.**
-12. **Dùng watermark thay cho loại trường không cần.**
-13. **Đặt email người in vào watermark không có căn cứ.**
-14. **Không dùng secure release ở khay in dùng chung khi policy yêu cầu.**
-15. **Cho print job chờ mãi không có TTL.**
-16. **Chỉ xóa queue entry, bỏ qua spool/temp/printer storage.**
-17. **Tin printer báo printed là giấy đã được người đúng nhận.**
-18. **Không kiểm soát bản in bị bỏ quên hoặc bị chụp ảnh.**
-19. **Không quản lý vòng đời Print to PDF file.**
-20. **Không kiểm tra PDF hidden text hoặc metadata.**
-21. **Không kiểm soát output schema, field mới tự xuất hiện.**
-22. **Không quản lý exception/approval theo asset và version.**
-23. **Gộp người duyệt và người thực thi quyền đặc biệt không review.**
-24. **Ghi full PDF vào audit/log để “làm bằng chứng”.**
-25. **Cho print server admin đọc mọi nội dung theo mặc định.**
-26. **Bỏ qua cloud print vendor, printer service và subprocessor.**
-27. **Cho rằng encryption đường truyền ngăn lộ giấy trên khay.**
-28. **Không xử lý printer disk trước khi bán/thanh lý.**
-29. **Không quản lý job trong backup/restore.**
-30. **Chỉ test happy path, không test Ctrl+P hoặc file export.**
-31. **Một OS PASS rồi khẳng định tất cả endpoints được bảo vệ.**
-32. **Không phân biệt monitor-only với block thật.**
-33. **Chỉ đo số job blocked, bỏ qua business impact và coverage gap.**
-34. **Không cập nhật chính sách khi thêm template, device hoặc vendor.**
-35. **Giữ bản giấy vô thời hạn vì data source có legal hold.**
-36. **Coi in một trang nhạy cảm là rủi ro thấp chỉ vì số lượng nhỏ.**
+1. **Hiding the frontend Print button and calling it comprehensive print prevention.**
+2. **Treating View permission as automatically including Print and Export.**
+3. **Checking only labels while ignoring purpose, tenant, fields, and record scope.**
+4. **Letting the SUPPORT role print full entities for every ticket.**
+5. **Trusting client-sent `printerName` without verifying the device.**
+6. **Failing to distinguish physical printers from virtual printers.**
+7. **Blocking corporate physical printers while letting Print to PDF save out of scope.**
+8. **Skipping tests for USB, remote, VDI, or mobile printing.**
+9. **Assuming a device on VPN has a DLP agent.**
+10. **Installing an agent without testing actual drivers/apps.**
+11. **Letting policies fail-open for sensitive data when services disconnect.**
+12. **Using watermarks instead of omitting unneeded fields.**
+13. **Putting printer users' emails in watermarks without justification.**
+14. **Skipping secure release on shared trays when policy requires it.**
+15. **Letting print jobs wait indefinitely without TTLs.**
+16. **Deleting only queue entries while leaving spool/temp/printer storage.**
+17. **Assuming printer-reported "printed" means the right person took the paper.**
+18. **Ignoring unattended printouts or camera capture.**
+19. **Failing to manage Print to PDF file lifecycles.**
+20. **Failing to check PDF hidden text or metadata.**
+21. **Not governing output schemas, letting new fields leak automatically.**
+22. **Failing to bind exceptions/approvals to asset and version.**
+23. **Combining approver and executor for privileged actions without review.**
+24. **Logging full PDFs in audits/logs "as evidence."**
+25. **Letting print server admins read all content by default.**
+26. **Ignoring cloud print vendors, print services, and subprocessors.**
+27. **Claiming transit encryption prevents exposed paper on trays.**
+28. **Failing to sanitize printer disks before resale/disposal.**
+29. **Ignoring jobs inside backups/restores.**
+30. **Testing only happy paths, skipping `Ctrl+P` or file exports.**
+31. **One OS passing and claiming all endpoints are protected.**
+32. **Failing to distinguish monitor-only from real blocking.**
+33. **Measuring only blocked jobs, ignoring business impact and coverage gaps.**
+34. **Failing to update policies when adding templates, devices, or vendors.**
+35. **Retaining paper copies indefinitely because source data is under legal hold.**
+36. **Treating single-page sensitive printouts as low risk simply due to page count.**
 
-## 32. Bài tập thực hành: xây print DLP cho hệ thống đặt lịch
+## 32. Practical exercise: building print DLP for a booking system
 
-**Bối cảnh:** Một ứng dụng có Spring Boot, PostgreSQL, Redis, BI, document store và RAG; nhân viên làm việc tại văn phòng, qua VDI và từ nhà. Văn phòng có máy in dùng chung, một số máy có secure release, và người dùng có thể chọn Print to PDF.
+**Context:** An application runs on Spring Boot, PostgreSQL, Redis, BI, document store, and RAG; staff work in offices, over VDI, and from home. Offices have shared printers, some supporting secure release, and users can choose Print to PDF.
 
-Dữ liệu:
+Data:
 
 ~~~text
 appointments(
@@ -1436,108 +1436,108 @@ monthly_booking_aggregate(
 )
 ~~~
 
-Các vấn đề đã biết:
+Known issues:
 
-- Hầu hết nhân viên support có quyền in full ticket bất kể assignment.
-- Printer đặt ở sảnh chung, không có secure release.
-- PDF được lưu cục bộ qua Print to PDF và sync ra cloud cá nhân.
-- Một số máy nhân viên không có DLP agent.
-- Print spooler giữ job sau khi UI đã thông báo hoàn tất.
-- Vendor quản lý một máy in nhưng không có data schedule rõ.
-- Bản in audit ghi email khách hàng trong watermark.
-- Restore print server có thể hồi sinh job hoặc policy cũ.
+- Most support staff can print full tickets regardless of assignment.
+- Printers sit in common lobbies without secure release.
+- PDFs save locally via Print to PDF and sync to personal clouds.
+- Some staff machines lack DLP agents.
+- Print spoolers retain jobs after the UI reports completion.
+- A vendor manages one printer without a clear data schedule.
+- Audit printouts include customer emails in watermarks.
+- Restoring the print server can resurrect old jobs or policies.
 
-### Nhiệm vụ 1 — Inventory
+### Task 1 — Inventory
 
-Lập bản đồ đầy đủ từ API/DB → rendered print view → browser/OS → driver/spooler → print server/print device → khay giấy hoặc virtual PDF. Ghi owner, classification, copy locations và mức kiểm chứng.
+Map the complete path from API/DB → rendered print view → browser/OS → driver/spooler → print server/print device → paper tray or virtual PDF. Document owners, classifications, copy locations, and verification levels.
 
-### Nhiệm vụ 2 — Phân loại và mục đích
+### Task 2 — Classification and purpose
 
-Tách use case phiếu lịch, tóm tắt ticket, báo cáo BI và bằng chứng điều tra. Ghi field và record scope, purpose và điều kiện in hợp lệ.
+Separate booking slips, ticket summaries, BI reports, and investigative evidence. Define field and record scope, purpose, and valid print conditions.
 
-### Nhiệm vụ 3 — Role–operation matrix
+### Task 3 — Role–operation matrix
 
-Thiết kế quyền **view, print_summary, print_attachment, export_pdf, approve_print, release_job và administer_queue**. Giải thích vì sao role SUPPORT không tự được in mọi ticket.
+Design permissions for `view`, `print_summary`, `print_attachment`, `export_pdf`, `approve_print`, `release_job`, and `administer_queue`. Explain why the `SUPPORT` role must not print arbitrary tickets.
 
-### Nhiệm vụ 4 — YAML policy
+### Task 4 — YAML policy
 
-Viết cấu hình ví dụ cho CONFIDENTIAL, UNKNOWN và INTERNAL, các đích managed/unmanaged/virtual, secure release và các exception có expiry; không tuyên bố YAML tự thực thi.
+Write an illustrative config covering `CONFIDENTIAL`, `UNKNOWN`, and `INTERNAL`, managed/unmanaged/virtual destinations, secure release, and expiring exceptions; note that YAML does not enforce itself.
 
-### Nhiệm vụ 5 — Spring Boot authorization
+### Task 5 — Spring Boot authorization
 
-Viết service pseudocode hoặc Java kiểm tra identity, tenant, assignment, purpose, current policy, output field allowlist rồi tạo print-safe summary. Xác định chỗ kiểm tra destination và approval.
+Write service pseudocode or Java checking identity, tenant, assignment, purpose, current policy, and output field allowlist before generating a print-safe summary. Identify where destination and approval checks occur.
 
-### Nhiệm vụ 6 — Print server và spool
+### Task 6 — Print server and spools
 
-Liệt kê local spool, queue, print server logs, printer disk, backup; đưa ra lifecycle/cleanup và cách ghi evidence khi chỉ kiểm chứng được một phần.
+List local spools, queues, print server logs, printer disks, and backups; specify lifecycle/cleanup and how to record partial verification.
 
-### Nhiệm vụ 7 — Print to PDF
+### Task 7 — Print to PDF
 
-Thiết kế kiểm soát riêng như file export. Kiểm tra virtual printers, save dialog, local file sync và những luồng PDF có metadata/link/hidden text.
+Design separate controls as file exports. Address virtual printers, save dialogs, local file sync, and PDFs containing metadata/links/hidden text.
 
-### Nhiệm vụ 8 — VDI/BYOD
+### Task 8 — VDI/BYOD
 
-Mô tả cách xử lý printer redirection và endpoint không quản lý; nêu giới hạn khi không thể cài agent và phương án giảm dữ liệu từ server.
+Describe handling printer redirection and unmanaged endpoints; state limits when agents cannot be installed and server-side data reduction strategies.
 
-### Nhiệm vụ 9 — Secure release
+### Task 9 — Secure release
 
-Thiết kế điều kiện release, PIN/badge, expiry, người nhận, job state và xử lý giấy bỏ quên. Phân biệt released với paper collected.
+Design release conditions, PIN/badge, expiry, recipient, job states, and unattended paper handling. Distinguish `released` from `paper collected`.
 
-### Nhiệm vụ 10 — Incident
+### Task 10 — Incident
 
-Một bản CONFIDENTIAL bị in nhầm máy ở sảnh. Viết runbook containment, thu hồi giấy, xác định copies/print history, phối hợp privacy/legal, kiểm chứng và phòng tái diễn.
+A `CONFIDENTIAL` document was printed to the wrong lobby printer. Write a runbook covering containment, paper recovery, identifying copies/print history, privacy/legal coordination, verification, and recurrence prevention.
 
-### Nhiệm vụ 11 — Test suite
+### Task 11 — Test suite
 
-Tạo ít nhất **18 tests** bao phủ cross-tenant, no print permission, label UNKNOWN, unapproved printer, Print to PDF, VDI, BYOD, job expiry, spool, driver update, secure release, malformed PDF, watermark, audit, backup restore.
+Design at least **18 tests** covering cross-tenant, missing print permission, `UNKNOWN` label, unapproved printer, Print to PDF, VDI, BYOD, job expiry, spools, driver updates, secure release, malformed PDFs, watermarks, audits, and backup restores.
 
-### Nhiệm vụ 12 — KPI
+### Task 12 — KPIs
 
-Xây KPI cho printer inventory, print paths tested, tỷ lệ print-safe outputs, unauthorized print attempts, queue cleanup, incidents, print-to-file coverage, false positives và vendor compliance.
+Define KPIs for printer inventory, tested print paths, % print-safe outputs, unauthorized print attempts, queue cleanup, incidents, print-to-file coverage, false positives, and vendor compliance.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- **Bắt đầu bằng dữ liệu tối thiểu**, không bắt đầu bằng lệnh chặn Ctrl+P.
-- **View permission không phải print permission**; cần kiểm tra actor, tenant, purpose và destination.
-- **Print to PDF là một dạng export**, không phải hoạt động vô hại.
-- DLP agent chỉ bao phủ **những OS/app/path được kiểm chứng**, không tự chặn camera hoặc unmanaged device.
-- **Secure release giảm giấy bỏ quên** nhưng không chứng minh ai đã lấy giấy.
-- **Watermark giúp truy vết, không xóa field thừa**.
-- Xử lý **spool/queue/device storage/paper/backup** theo vòng đời có căn cứ.
-- Những phần chưa xác minh phải mang trạng thái **UNKNOWN/PARTIAL**, không đánh dấu COMPLETE.
+- **Start with minimal data**, not by blocking `Ctrl+P`.
+- **View permission is not print permission**; check actor, tenant, purpose, and destination.
+- **Print to PDF is an export**, not a harmless action.
+- DLP agents cover only **verified OSes/apps/paths**, never cameras or unmanaged devices.
+- **Secure release reduces unattended pages** yet does not prove who took the paper.
+- **Watermarks help trace, not remove excess fields**.
+- Govern **spools/queues/device storage/paper/backups** under grounded lifecycles.
+- Unverified parts must carry `UNKNOWN/PARTIAL`, never `COMPLETE`.
 
-## 33. Checklist nghiệm thu ngăn in dữ liệu
+## 33. Acceptance checklist for preventing data printing
 
-- [ ] Asset, owner, purpose và classification được inventory.
-- [ ] Quyền View, Print, Download, Export và Reveal được tách khi cần.
-- [ ] Có record/tenant/field authorization ở backend.
-- [ ] Print templates chỉ chứa dữ liệu tối thiểu cho purpose.
-- [ ] Dữ liệu UNKNOWN/UNSCANNED không tự được phép in.
-- [ ] Managed printer registry có owner, vị trí và trạng thái tin cậy.
-- [ ] Printer destination không chỉ dựa vào tên client tự khai.
-- [ ] Endpoint DLP coverage được đo trên OS/app/driver thực tế.
-- [ ] BYOD/unmanaged/offline có chính sách hạn chế và gap rõ.
-- [ ] Print to PDF/virtual printers được xem như file export.
-- [ ] VDI và remote printing được kiểm tra printer redirection.
-- [ ] Physical printing có kiểm soát đối với máy ở vị trí dùng chung.
-- [ ] Secure release, job expiry và thu hồi quyền được kiểm thử khi cần.
-- [ ] Print server, local spool và temp files có quyền/retention phù hợp.
-- [ ] Device storage và end-of-life sanitization được quản lý.
-- [ ] Paper custody/collection/disposal được xác định theo data class.
-- [ ] Watermark không thêm dữ liệu nhạy cảm không cần.
-- [ ] PDF output được xác minh khi có redaction/text/metadata.
-- [ ] Bulk printing, copies và rate anomaly được đánh giá.
-- [ ] Approvals có actor, scope, purpose, expiry và reviewer.
-- [ ] Policy/version thay đổi không làm job cũ tự được release.
-- [ ] Không log full PDF, email hoặc raw document vào audit.
-- [ ] Print jobs có trạng thái SUBMITTED/RELEASED/UNVERIFIED rõ.
-- [ ] Vendor/cloud printing có agreement, phạm vi, retention và evidence.
-- [ ] Backup/restore áp lại policy, revocation và deletion đúng.
-- [ ] Incident runbook xử lý queue, bản giấy và copies ngoài đích.
-- [ ] Test tích hợp có Print to PDF, USB, mobile và VDI khi thuộc phạm vi.
-- [ ] Những đường chưa được test không bị tính là đã được bảo vệ.
-- [ ] KPI phản ánh mức giảm dữ liệu, quyền hợp lệ và coverage thực.
-- [ ] Thay OS, driver, printer, template, role hoặc purpose kích hoạt review.
-- [ ] QA chuyên môn và tình huống pháp lý sẽ được kiểm tra ở bước riêng.
+- [ ] Assets, owners, purposes, and classifications inventoried.
+- [ ] `View`, `Print`, `Download`, `Export`, and `Reveal` permissions separated as needed.
+- [ ] Backend record/tenant/field authorization enforced.
+- [ ] Print templates contain only minimal data for the purpose.
+- [ ] `UNKNOWN/UNSCANNED` data is not auto-permitted for printing.
+- [ ] Managed printer registry records owner, location, and trust state.
+- [ ] Printer destination does not rely solely on client-declared names.
+- [ ] Endpoint DLP coverage measured across real OSes/apps/drivers.
+- [ ] BYOD/unmanaged/offline endpoints have restriction policies and clear gaps.
+- [ ] Print to PDF/virtual printers governed as file exports.
+- [ ] VDI and remote printing checked for printer redirection.
+- [ ] Physical printing controlled on printers in shared spaces.
+- [ ] Secure release, job expiry, and permission revocation tested where needed.
+- [ ] Print servers, local spools, and temp files have proper permissions/retention.
+- [ ] Device storage and end-of-life sanitization managed.
+- [ ] Paper custody/collection/disposal defined per data class.
+- [ ] Watermarks avoid adding unnecessary sensitive data.
+- [ ] PDF outputs verified for true redaction/text/metadata.
+- [ ] Bulk printing, copies, and rate anomalies assessed.
+- [ ] Approvals bind actor, scope, purpose, expiry, and reviewer.
+- [ ] Policy/version changes prevent old jobs from releasing automatically.
+- [ ] Full PDFs, emails, or raw documents excluded from audit logs.
+- [ ] Print jobs distinguish `SUBMITTED`/`RELEASED`/`UNVERIFIED` states.
+- [ ] Vendor/cloud printing has agreements, scope, retention, and evidence.
+- [ ] Backup/restore re-applies policies, revocations, and deletions properly.
+- [ ] Incident runbook covers queues, physical pages, and out-of-scope copies.
+- [ ] Integration tests include Print to PDF, USB, mobile, and VDI when in scope.
+- [ ] Untested paths are never counted as protected.
+- [ ] KPIs reflect data reduction, legitimate access, and true coverage.
+- [ ] Changes in OS, driver, printer, template, role, or purpose trigger reviews.
+- [ ] Domain QA and legal specifics reviewed in dedicated steps.
 
-**Ghi nhớ:** *Ngăn in dữ liệu* là kiểm soát **việc tạo bản sao giấy hoặc file qua đường in** dựa trên **mục đích, phân loại, quyền, nội dung tối thiểu, thiết bị và nơi nhận**. Chặn nút Print trên giao diện không đủ; **Print to PDF cũng là export**, và printer/spool/queue/paper tạo các bản sao cần vòng đời riêng. Một thiết kế print DLP thực tế kết hợp **backend authorization, field projection, endpoint/VDI policies, managed printer, secure release, watermark có cân nhắc và audit metadata**, đồng thời kiểm thử từng con đường thực. Giá trị nằm ở **giữ dữ liệu đúng người, đúng mục đích, đúng mức cần và quản lý được bản sao sau khi in**, không ở lời khẳng định rằng mọi hình thức sao chép đều bị chặn.
+**Key takeaway:** *Preventing data printing* means controlling **the creation of paper or file copies via print paths** based on **purpose, classification, permissions, minimal content, device, and destination**. Hiding the UI Print button is insufficient; **Print to PDF is also an export**, and printers/spools/queues/paper create copies requiring separate lifecycles. Practical print DLP combines **backend authorization, field projections, endpoint/VDI policies, managed printers, secure release, thoughtful watermarks, and metadata auditing**, while testing every real path. Value lies in **keeping data with the right people, for the right purpose, at minimal detail, and managing post-print copies**—not claiming every form of copying is blocked.

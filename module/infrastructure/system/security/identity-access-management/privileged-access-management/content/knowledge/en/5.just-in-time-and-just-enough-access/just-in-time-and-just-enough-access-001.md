@@ -1,66 +1,66 @@
-# Provision quyền ngay trước tác vụ
+# Just-in-Time Provisioning Right Before a Task
 
-## 1. Provision quyền ngay trước tác vụ nghĩa là gì?
+## 1. What does just-in-time provisioning right before a task mean?
 
-Trong PAM — Privileged Access Management, **provision quyền ngay trước tác vụ** là thiết lập hoặc kích hoạt đặc quyền khi chủ thể đã sẵn sàng thực hiện một công việc hợp lệ, thay vì duy trì quyền đó liên tục từ trước.
+In PAM — Privileged Access Management, **provisioning access right before a task** means setting up or activating privileges when the subject is ready to perform a legitimate job, rather than maintaining those privileges continuously in advance.
 
-Đây là một cách thực hiện **JIT — just-in-time access**. Tài khoản của người dùng có thể đã tồn tại lâu dài, nhưng role quản trị, credential nhạy cảm hoặc khả năng mở phiên chỉ được cung cấp trong cửa sổ cần thiết.
+This is one way to implement **JIT — just-in-time access**. A user's account may exist long-term, but administrative roles, sensitive credentials, or the ability to open a session are only provided within the required window.
 
-Ví dụ, một kỹ sư thường chỉ có quyền theo dõi trạng thái ứng dụng. Khi cần khởi động lại một dịch vụ production theo yêu cầu xử lý sự cố, hệ thống đánh giá điều kiện, cấp khả năng thực hiện tác vụ trên đúng dịch vụ, xác nhận quyền đã có hiệu lực rồi mới cho bắt đầu. Đặc quyền được thu hồi sau khi hoàn thành hoặc khi đến hạn.
+For example, an engineer normally only has permission to monitor application status. When it is necessary to restart a production service as part of incident response, the system evaluates conditions, grants the capability to perform the action on that specific service, confirms the access is effective, and only then allows the task to start. The privilege is revoked upon completion or expiration.
 
-Mục tiêu là giảm **standing privilege — đặc quyền thường trực** và thu hẹp khoảng thời gian có thể lạm dụng quyền. Tuy nhiên, thời gian ngắn chưa đủ: quyền còn phải giới hạn theo tài nguyên, hành động, dữ liệu và khả năng cấp thêm quyền.
+The goal is to reduce **standing privilege** and narrow the window in which access can be abused. However, a short duration is not enough: access must also be restricted by resource, action, data, and the ability to grant further privileges.
 
-### Phân biệt JIT và JEA
+### Distinguishing JIT and JEA
 
-- **JIT** trả lời: khi nào chủ thể được sử dụng đặc quyền, trong bao lâu và với điều kiện nào?
-- **JEA — just-enough administration** trả lời: chủ thể được làm đúng những việc gì trên phạm vi nào?
+- **JIT** answers: when may the subject use a privilege, for how long, and under what conditions?
+- **JEA — just-enough administration** answers: exactly what actions may the subject perform and on what scope?
 
-Nếu cấp role quản trị toàn hệ thống trong năm phút cho một tác vụ chỉ cần xem trạng thái, thời gian có ngắn nhưng phạm vi quyền vẫn quá rộng. Provision đúng lúc nên đi cùng provision đúng mức.
+If a system-wide administrative role is granted for five minutes for a task that only needs to view status, the duration is short, but the scope of privilege is still too broad. Provisioning at the right time should go together with provisioning at the right level.
 
-## 2. Phê duyệt, provision và quyền có hiệu lực là những việc khác nhau
+## 2. Approval, provisioning, and effective access are different things
 
-Một yêu cầu được duyệt chưa có nghĩa quyền đã được cấp; một API báo nhận yêu cầu cũng chưa chắc quyền đã sử dụng được tại đích.
+An approved request does not mean access has been granted; an API acknowledging a request does not necessarily mean the access is usable at the target either.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Eligibility — đủ điều kiện yêu cầu | Chủ thể nằm trong phạm vi có thể đề nghị nhận quyền | Kỹ sư thuộc nhóm được phép yêu cầu vai trò vận hành ứng dụng |
-| Yêu cầu truy cập | Mô tả nhiệm vụ, tài nguyên, hành động và thời gian cần quyền | Yêu cầu khởi động lại dịch vụ thanh toán |
-| Phê duyệt hoặc quyết định policy | Chấp thuận yêu cầu trong các điều kiện xác định | Được thực hiện trong cửa sổ bảo trì đã thống nhất |
-| Provision | Tạo hoặc thay đổi trạng thái cấp quyền | Tạo role assignment, thêm quyền tạm thời, cấp credential phù hợp |
-| Quyền có hiệu lực | Điểm thực thi đã nhận biết và áp dụng quyền | Hệ thống đích chấp nhận tác vụ hợp lệ trong phạm vi đã cấp |
-| Bắt đầu tác vụ | Người hoặc workload thực hiện công việc được giao | Gửi thao tác khởi động lại dịch vụ |
-| Thu hồi | Loại bỏ hoặc chấm dứt các khả năng được cấp | Gỡ grant, dừng phiên hoặc xử lý token theo cơ chế của đích |
+| Eligibility | Subject is within the scope allowed to request access | Engineer belongs to a group permitted to request an application operations role |
+| Access request | Describes the task, resource, action, and duration needed | Request to restart the payment service |
+| Approval or policy decision | Approves the request under defined conditions | Executed within an agreed maintenance window |
+| Provisioning | Creates or changes the permission grant state | Creates a role assignment, adds temporary permission, issues an appropriate credential |
+| Effective access | The enforcement point has recognized and applied the permission | The target system accepts the valid action within the granted scope |
+| Task start | Human or workload performs the assigned work | Sends the service restart operation |
+| Revocation | Removes or terminates the granted capabilities | Removes the grant, terminates the session, or handles tokens according to the target's mechanism |
 
-Có thể duyệt trước một nhiệm vụ diễn ra buổi chiều mà chưa cấp quyền ngay từ buổi sáng. Khi chủ thể chuẩn bị bắt đầu, hệ thống kiểm tra lại các điều kiện còn hiệu lực rồi mới provision.
+A task taking place in the afternoon can be approved in advance without provisioning access in the morning. When the subject is ready to begin, the system re-checks that conditions remain valid before provisioning.
 
-Khoảng cách cần giảm là khoảng từ **quyền thực sự được cấp** đến **thời điểm cần sử dụng**, chứ không phải chỉ làm thao tác phê duyệt nhanh hơn.
+The gap that needs to be minimized is the interval from when **access is actually granted** to **the time it is needed**, rather than merely making the approval action faster.
 
-### Một yêu cầu cũ không phải căn cứ vô hạn
+### An old request is not an indefinite basis
 
-Giữa lúc phê duyệt và lúc cấp quyền, người dùng có thể đổi nhiệm vụ, thiết bị mất điều kiện tin cậy hoặc tài nguyên thay đổi chủ sở hữu. Cần kiểm tra lại thông tin có thể thay đổi tại thời điểm cấp và thời điểm bắt đầu sử dụng theo mức rủi ro.
+Between the time of approval and the time of provisioning, the user may change roles, the device may lose trusted status, or the resource may change ownership. Mutable information should be re-checked at provisioning time and at the start of use based on risk level.
 
-Nếu phạm vi tác vụ thay đổi, không nên dùng lại một quyết định phê duyệt cho yêu cầu khác mà không đánh giá tương ứng.
+If the scope of the task changes, an approval decision should not be reused for a different request without corresponding evaluation.
 
-## 3. Xác định một đơn vị cấp quyền tạm thời
+## 3. Defining a temporary access grant unit
 
-Một lần provision cần có đối tượng quản lý rõ ràng. Có thể gọi đó là **grant** hoặc **lease truy cập**: bản ghi liên kết một lần cấp quyền với chủ thể, tài nguyên, phạm vi và thời hạn cụ thể.
+Each provisioning action needs a clearly managed object. This can be called a **grant** or an **access lease**: a record linking a single access issuance to a specific subject, resource, scope, and expiration.
 
-Tối thiểu cần biết:
+At a minimum, it is necessary to know:
 
-- Chủ thể là người nào hoặc workload nào.
-- Principal thực sự được nhận quyền.
-- Tài nguyên đích và môi trường.
-- Tác vụ hoặc role được chấp thuận.
-- Điều kiện cấp và sử dụng.
-- Thời điểm bắt đầu được phép cấp.
-- Hạn kết thúc cố định cho lần cấp.
-- Mã yêu cầu, quyết định phê duyệt và phiên liên quan.
-- Những thay đổi đã tạo tại hệ thống đích.
-- Cách thu hồi và cách kiểm chứng kết quả.
+- Which person or workload is the subject.
+- Which principal actually receives the privilege.
+- The target resource and environment.
+- The approved task or role.
+- Conditions for issuance and use.
+- When provisioning is allowed to begin.
+- A fixed expiration deadline for the grant.
+- The request ID, approval decision, and related session.
+- What changes were created on the target system.
+- How to revoke it and how to verify the outcome.
 
-Không nên chỉ ghi “đã bật admin cho người A”. Mô tả đó không đủ để biết quyền nào phải gỡ, có ảnh hưởng đến yêu cầu khác hay không và còn bao nhiêu khả năng truy cập sau khi kết thúc.
+One should not merely log "enabled admin for person A". That description is insufficient to know which permissions must be removed, whether it affects other requests, and how much access remains afterward.
 
-Ví dụ bản ghi khái niệm:
+Conceptual record example:
 
 ```json
 {
@@ -81,163 +81,163 @@ Ví dụ bản ghi khái niệm:
 }
 ```
 
-Đây là ví dụ dữ liệu minh họa, không phải schema hoặc cấu hình của một sản phẩm. Danh sách tác vụ phải được ánh xạ sang cơ chế cấp quyền thực tế; trường `expiresAt` trong hồ sơ không tự khiến quyền tại hệ thống đích hết hiệu lực.
+This is an illustrative data example, not a schema or configuration of a product. The list of tasks must be mapped to an actual authorization mechanism; the `expiresAt` field in the record does not by itself cause permissions on the target system to expire.
 
-Không ghi mật khẩu, token hoặc khóa riêng vào hồ sơ cấp quyền.
+Do not record passwords, tokens, or private keys in the provisioning record.
 
-## 4. Một luồng provision ngay trước tác vụ
+## 4. A provisioning flow right before the task
 
-### Bước 1: Diễn đạt nhu cầu thành tác vụ có phạm vi
+### Step 1: Express the need as a scoped task
 
-Yêu cầu cần mô tả đủ rõ để quyết định quyền tối thiểu:
+The request must describe the need clearly enough to determine least privilege:
 
-- Làm gì: xem trạng thái, khởi động lại, thay một cấu hình hay thực hiện bảo trì?
-- Ở đâu: tài nguyên cụ thể, nhóm tài nguyên, tenant hoặc môi trường nào?
-- Khi nào: cửa sổ được phép và thời lượng cần thiết?
-- Ai: danh tính cá nhân hoặc workload thực hiện?
-- Vì sao: nhiệm vụ, yêu cầu thay đổi hoặc sự cố liên quan?
-- Có thể hoàn tất bằng tác vụ hạn chế hay cần một ngữ cảnh rộng hơn?
+- What to do: view status, restart, change a configuration, or perform maintenance?
+- Where: which specific resource, resource group, tenant, or environment?
+- When: permitted window and required duration?
+- Who: personal identity or workload performing it?
+- Why: related task, change request, or incident?
+- Can it be completed with a restricted task, or does it need a broader context?
 
-“Cần quyền quản trị production” thường quá rộng. “Khởi động lại dịch vụ A thuộc ứng dụng thanh toán trong cửa sổ xử lý sự cố” giúp xây dựng grant rõ hơn.
+"Need production admin access" is usually too broad. "Restart service A of the payment application during the incident response window" enables building a clearer grant.
 
-Đối với JEA, tham số cũng là một phần của phạm vi. Quyền khởi động lại dịch vụ đã chỉ định khác với quyền chạy một lệnh tùy ý kèm đường dẫn hoặc script do người dùng cung cấp.
+For JEA, parameters are also part of the scope. Permission to restart a designated service differs from permission to run an arbitrary command with user-supplied paths or scripts.
 
-### Bước 2: Đánh giá điều kiện và quyết định cấp
+### Step 2: Evaluate conditions and make the grant decision
 
-Tùy rủi ro, hệ thống xem xét eligibility, nhiệm vụ, tài nguyên, thời hạn, nguồn truy cập, xác thực và phê duyệt độc lập.
+Depending on risk, the system evaluates eligibility, task, resource, duration, access source, authentication, and independent approval.
 
-Không phải tác vụ nào cũng cần người duyệt thủ công. Có thể tự động chấp thuận tác vụ đã được policy cho phép, miễn là điều kiện được thực thi và có bằng chứng. Với tác vụ nhạy cảm, cần tránh việc một người tự mở rộng phạm vi, tự phê duyệt rồi tự xóa dấu vết.
+Not every task requires a manual approver. Tasks already permitted by policy can be auto-approved, provided conditions are enforced and evidence is captured. For sensitive tasks, prevent one person from expanding scope, self-approving, and deleting trails.
 
-### Bước 3: Chờ chủ thể sẵn sàng, chưa kích hoạt sớm
+### Step 3: Wait for the subject to be ready, do not activate early
 
-Nếu yêu cầu được duyệt trước, giữ ở trạng thái chờ. Khi người hoặc workload chuẩn bị thực hiện, kiểm tra lại điều kiện và hạn phê duyệt.
+If the request is pre-approved, keep it in a waiting state. When the human or workload prepares to execute, re-check conditions and approval expiration.
 
-Nếu nhiệm vụ bị hủy hoặc người dùng không bắt đầu, hệ thống không nên tự duy trì một đặc quyền đã cấp từ nhiều giờ trước chỉ vì yêu cầu từng được duyệt.
+If the task is canceled or the user never starts, the system should not maintain a privilege provisioned hours earlier simply because the request was once approved.
 
-### Bước 4: Tạo hồ sơ cấp và cơ chế kết thúc
+### Step 4: Create the grant record and termination mechanism
 
-Trước hoặc trong quá trình cấp, cần ghi nhận bền vững lease, phạm vi, hạn kết thúc và cách tìm lại grant tại đích. Cơ chế theo dõi thu hồi không nên chỉ nằm trong bộ nhớ của một tiến trình đang chạy.
+Before or during provisioning, durably record the lease, scope, expiration deadline, and how to locate the grant on the target. Revocation tracking should not live solely in the memory of a running process.
 
-Nếu đích hỗ trợ hết hạn quyền tại chỗ, nên tận dụng theo thiết kế phù hợp. Nếu cần bộ điều phối gỡ quyền, phải có cơ chế bền vững và đối soát để không bỏ quên khi tiến trình lỗi.
+If the target supports native permission expiration, leverage it through an appropriate design. If an orchestrator is needed to remove access, there must be durable persistence and reconciliation so nothing is forgotten when a process fails.
 
-Không nên giả định việc ghi hồ sơ và thay quyền ở một hệ thống khác luôn nằm trong cùng một giao dịch nguyên tử. Thiết kế cần xử lý trạng thái một phía đã thành công còn phía kia chưa xác nhận.
+Do not assume recording the grant and changing permissions on another system always occur within a single atomic transaction. The design must handle states where one side succeeded while the other is unconfirmed.
 
-### Bước 5: Provision tại hệ thống thực thi
+### Step 5: Provision at the enforcement system
 
-Hệ thống thực hiện thay đổi cần thiết, chẳng hạn tạo một role assignment có hạn hoặc cấp credential ngắn hạn đúng phạm vi.
+The system performs the required change, such as creating a time-bounded role assignment or issuing a properly scoped short-lived credential.
 
-Thành phần provision có đặc quyền nhạy cảm vì nó có thể cấp quyền cho người khác. Quyền của thành phần này cũng phải giới hạn theo miền tài nguyên và loại grant được quản lý; không tin trực tiếp mọi role hoặc đường dẫn do người yêu cầu gửi lên.
+The provisioning component holds sensitive privilege because it can grant access to others. This component's permissions must also be restricted by resource domain and managed grant types; do not directly trust arbitrary roles or paths submitted by the requester.
 
-### Bước 6: Xác nhận quyền hiệu lực trước khi bắt đầu
+### Step 6: Confirm effective access before starting
 
-Cần xác nhận grant đã được áp dụng trên đúng principal, tài nguyên và phạm vi. Với hệ thống có độ trễ lan truyền, có thể phải chờ trước khi cho phép tác vụ.
+Confirm that the grant has been applied to the right principal, resource, and scope. For systems with propagation delay, it may be necessary to wait before permitting the task.
 
-Việc xác nhận cần dùng phương thức phù hợp, chẳng hạn kiểm tra trạng thái grant hoặc một phép kiểm tra quyền không làm thay đổi dữ liệu. Không nên thực hiện thao tác phá hoại chỉ để thử xem quyền đã có hay chưa.
+Verification must use an appropriate method, such as checking grant status or a non-mutating permission check. Do not perform destructive actions just to test whether access exists.
 
-Nếu chưa xác minh được, không nên thông báo “đã sẵn sàng” hoặc cho chạy tác vụ bằng một quyền quản trị dự phòng rộng hơn.
+If verification has not succeeded, do not report "ready" or allow the task to run using a broader fallback administrative privilege.
 
-### Bước 7: Thực hiện và theo dõi
+### Step 7: Execute and monitor
 
-Chủ thể sử dụng quyền qua đường đã xác định. Ghi nhận mã yêu cầu, lease, phiên, principal và sự kiện tại đích. Theo dõi các hành động ngoài phạm vi hoặc việc thay đổi điều kiện truy cập.
+The subject uses the access through the defined path. Record the request ID, lease, session, principal, and target events. Monitor for out-of-scope actions or changes in access conditions.
 
-### Bước 8: Thu hồi sớm khi xong hoặc khi đến hạn
+### Step 8: Revoke early upon completion or at expiration
 
-Tác vụ hoàn tất, bị hủy, có dấu hiệu sự cố hoặc hết hạn đều có thể là lý do kết thúc quyền. Không cần giữ quyền đến hết thời lượng tối đa khi công việc đã hoàn thành.
+Task completion, cancellation, signs of an incident, or expiration can all be reasons to terminate access. There is no need to hold access until the maximum duration when the work is already done.
 
-Thu hồi cần bao quát đúng grant, credential, token và phiên liên quan. Sau đó xác nhận trạng thái thực tế theo mục tiêu đã công bố.
+Revocation must cover the specific grant, credentials, tokens, and related sessions. Afterward, confirm the actual state against the stated target.
 
-## 5. Minh họa thời gian: duyệt trước, cấp sát lúc làm
+## 5. Timing illustration: approve early, provision right before work
 
-Giả sử một công việc được duyệt buổi sáng nhưng chỉ được thực hiện trong cửa sổ buổi chiều. Các mốc dưới đây là ví dụ, không phải số liệu vận hành thực tế.
+Suppose a job is approved in the morning but will only be executed during an afternoon window. The milestones below are examples, not actual operational metrics.
 
-| Mốc | Sự kiện | Trạng thái quyền |
+| Timestamp | Event | Access state |
 |---|---|---|
-| 09:00 | Người vận hành gửi yêu cầu | Chưa có đặc quyền cho tác vụ |
-| 09:02 | Yêu cầu được duyệt cho cửa sổ 14:00–14:30 | Được phép yêu cầu kích hoạt trong điều kiện đã duyệt |
-| 14:03:00 | Người vận hành sẵn sàng; hệ thống đánh giá lại và đặt hạn 14:18:00 | Bắt đầu quy trình cấp, chưa thông báo sẵn sàng |
-| 14:03:05 | Grant có hiệu lực tại đích trong ví dụ | Đặc quyền tồn tại đến hạn đã đặt |
-| 14:03:10 | Xác minh grant đúng phạm vi | Có thể bắt đầu tác vụ |
-| 14:03:12 | Tác vụ bắt đầu | Sử dụng đặc quyền đã cấp |
-| 14:08:00 | Tác vụ hoàn thành | Khởi động thu hồi sớm và xác minh kết quả |
-| 14:18:00 | Hạn tối đa của lần cấp nếu chưa kết thúc sớm | Cơ chế hết hạn hoặc thu hồi phải xử lý theo thiết kế |
+| 09:00 | Operator submits request | No privilege for the task yet |
+| 09:02 | Request approved for the 14:00–14:30 window | Permitted to request activation under approved conditions |
+| 14:03:00 | Operator is ready; system re-evaluates and sets deadline 14:18:00 | Provisioning workflow starts, not yet reported ready |
+| 14:03:05 | Grant takes effect at target in the example | Privilege exists until the set deadline |
+| 14:03:10 | Verify grant matches scope | Task may begin |
+| 14:03:12 | Task starts | Uses granted privilege |
+| 14:08:00 | Task completes | Triggers early revocation and verifies result |
+| 14:18:00 | Maximum deadline of grant if not ended early | Expiration or revocation mechanism must handle per design |
 
-Ví dụ này đặt hạn kết thúc trước khi provision, nên độ trễ cấp không làm hạn tự lùi về sau. Nếu lần cấp được thử lại, không tự tạo thêm một cửa sổ đầy đủ tính từ lần thử mới.
+This example sets the expiration deadline before provisioning, so provisioning latency does not push the deadline later. If provisioning is retried, do not automatically create a new full window starting from the retry attempt.
 
-Một cách biểu diễn hạn của lần cấp là:
+One way to express the deadline of a grant is:
 
 ```text
-Hạn kết thúc =
-    thời điểm sớm nhất trong:
-        - Hạn của lần kích hoạt theo policy
-        - Kết thúc cửa sổ công việc đã được duyệt
-        - Hạn hợp lệ của chủ thể hoặc nhiệm vụ
+Expiration deadline =
+    earliest of:
+        - Activation deadline per policy
+        - End of the approved work window
+        - Validity expiration of the subject or task
 ```
 
-Đây là cách diễn đạt policy, không phải công thức bảo đảm mọi phiên đã ngừng ở thời điểm đó. Khả năng thực thi phụ thuộc role, token, phiên và cơ chế thu hồi tại đích.
+This is a policy expression, not a formula guaranteeing every session has stopped at that time. Enforcement capability depends on roles, tokens, sessions, and revocation mechanisms at the target.
 
-Nếu đến sát hạn mà chưa xác minh quyền xong, có thể hủy lần cấp hoặc yêu cầu đánh giá lại. Không nên âm thầm kéo dài để bù độ trễ.
+If the deadline is nearly reached before access is verified, the grant can be canceled or require re-evaluation. Do not silently extend it to compensate for latency.
 
-## 6. Những cách provision thường gặp và giới hạn của chúng
+## 6. Common provisioning mechanisms and their limits
 
-| Cơ chế | Quyền hoặc khả năng được tạo | Điều cần kiểm tra |
+| Mechanism | Permission or capability created | What to verify |
 |---|---|---|
-| Role assignment tạm thời | Quyền cho một principal trên tài nguyên | Phạm vi, thời điểm có hiệu lực, khả năng hết hạn và gỡ quyền |
-| Thành viên nhóm tạm thời | Quyền được thừa hưởng từ nhóm | Nhóm lồng nhau, độ trễ và cách phiên hoặc token nhận quyền |
-| Tài khoản hoặc credential cấp động | Danh tính hoặc phương tiện truy cập phục vụ nhiệm vụ | Quyền của tài khoản, hạn credential, phụ thuộc và cách dừng phiên |
-| Token ngắn hạn | Khả năng gọi API trong phạm vi token | Audience, phạm vi, khả năng thu hồi và những quyền có thể cấp tiếp |
-| Mở phiên qua PAM | Một phiên có quyền trên tài khoản đích | Role của tài khoản đích, đường truy cập khác và khả năng kết thúc phiên |
-| Mở đường kết nối tạm thời | Khả năng tiếp cận giao diện quản trị | Đây là quyền kết nối; vẫn cần quản lý danh tính và đặc quyền tại đích |
+| Temporary role assignment | Permissions for a principal on a resource | Scope, effective time, expiration capability, and permission removal |
+| Temporary group membership | Permissions inherited from a group | Nested groups, latency, and how sessions or tokens pick up permissions |
+| Dynamically issued account or credential | Identity or access means serving the task | Account permissions, credential expiration, dependencies, and how to stop sessions |
+| Short-lived token | Ability to call APIs within token scope | Audience, scope, revocation capability, and permissions that can be further delegated |
+| Session opened via PAM | A privileged session on a target account | Roles of the target account, other access paths, and ability to terminate sessions |
+| Temporary network path opened | Ability to reach an administrative interface | This is connectivity permission; identity and privilege at the target still must be managed |
 
-Nếu PAM chỉ cho mở phiên đến một tài khoản quản trị luôn tồn tại, đặc quyền tại tài khoản đích vẫn thường trực. Cơ chế đó có thể làm quyền **sử dụng** đặc quyền của người vận hành trở nên tạm thời, nhưng không nên tuyên bố đã loại bỏ mọi đặc quyền thường trực của hệ thống.
+If PAM only opens a session to a persistently existing administrative account, privilege on the target account remains standing. That mechanism may make the operator's **use** of privilege temporary, but one should not claim all standing privileges have been eliminated from the system.
 
-Tương tự, mở cổng mạng trong 15 phút không tự giới hạn người dùng chỉ được khởi động lại một dịch vụ. Phân quyền tại đích và JEA vẫn cần được thiết kế.
+Similarly, opening a network port for 15 minutes does not by itself restrict a user to only restarting one service. Authorization at the target and JEA still need to be designed.
 
-## 7. Phạm vi cấp phải giữ nguyên từ phê duyệt đến thực thi
+## 7. Grant scope must stay intact from approval to execution
 
-Một yêu cầu không nên được phê duyệt cho tài nguyên A rồi bị thay thành tài nguyên B trước lúc provision mà vẫn dùng quyết định cũ.
+A request must not be approved for resource A and then changed to resource B right before provisioning while still using the old decision.
 
-Cần liên kết quyết định với những thuộc tính quan trọng:
+The decision must be bound to critical attributes:
 
-- Chủ thể và principal nhận quyền.
-- Tài nguyên hoặc nhóm tài nguyên được định danh rõ.
-- Role hoặc tác vụ, bao gồm các tham số có ý nghĩa bảo mật.
-- Môi trường, tenant và miền quản trị.
-- Cửa sổ công việc và hạn tối đa.
-- Điều kiện truy cập và cơ chế gia hạn.
+- Subject and receiving principal.
+- Clearly identified resource or resource group.
+- Role or task, including security-relevant parameters.
+- Environment, tenant, and administrative domain.
+- Work window and maximum deadline.
+- Access conditions and renewal mechanism.
 
-Các dữ liệu có thể thay đổi cần được đánh giá lại tại điểm phù hợp. Chẳng hạn, một nhóm tài nguyên có thêm máy nhạy cảm sau khi duyệt có thể làm phạm vi thực tế rộng hơn dự kiến.
+Mutable data must be re-evaluated at appropriate points. For instance, a resource group adding a sensitive machine after approval can make the actual scope broader than intended.
 
-Không nên để người dùng tự gửi một tên role tùy ý rồi hệ thống cấp bằng credential quản trị của bộ điều phối. Nhu cầu nghiệp vụ cần được ánh xạ qua danh mục quyền và policy đã kiểm soát.
+Do not let users submit an arbitrary role name and have the system grant it using the orchestrator's administrative credential. Business needs must be mapped through a controlled permission catalog and policy.
 
-### Tính đến quyền đã tồn tại
+### Accounting for pre-existing permissions
 
-Nếu người dùng đã có role quản trị rộng từ trước, việc thêm một grant tạm thời hẹp không làm quyền hiệu lực trở nên hẹp. Quyền cuối cùng có thể là tổng hợp của nhiều nguồn cấp.
+If a user already holds a broad administrative role beforehand, adding a narrow temporary grant does not make effective permissions narrow. Final permissions may be the union of multiple grant sources.
 
-Trước khi tuyên bố một phiên chỉ có quyền theo tác vụ, cần xem xét quyền nền, nhóm, role khác và khả năng chuyển danh tính. Thu hồi grant của yêu cầu hiện tại cũng không tự xóa những nguồn quyền độc lập đó.
+Before claiming a session only has task-level permissions, inspect baseline permissions, groups, other roles, and identity-switching capabilities. Revoking the current request's grant does not automatically remove those independent permission sources either.
 
-## 8. Độ trễ, thử lại và trạng thái chưa xác định
+## 8. Latency, retries, and indeterminate states
 
-Provision đặc quyền là thao tác thay đổi trạng thái nhạy cảm. Nó có thể thất bại từng phần hoặc có kết quả chưa biết nếu kết nối bị ngắt.
+Provisioning privileges is a sensitive state-changing operation. It can partially fail or have an unknown outcome if the connection drops.
 
-### 8.1. API timeout không đồng nghĩa chưa cấp quyền
+### 8.1. API timeout does not mean access was not granted
 
-Bộ điều phối có thể không nhận được phản hồi dù hệ thống đích đã tạo grant. Nếu cứ tạo lại, có thể sinh nhiều grant, kéo dài quyền hoặc làm khó thu hồi.
+The orchestrator may receive no response even though the target system already created the grant. Blindly re-creating it can produce duplicate grants, prolong access, or complicate revocation.
 
-Cần có cách liên kết một yêu cầu với kết quả tại đích, chẳng hạn định danh thao tác hoặc cơ chế chống tạo trùng khi nền tảng hỗ trợ. Khi chưa biết kết quả, phải đối soát trước khi coi lần cấp thất bại sạch sẽ hoặc thử tạo một quyền mới.
+There must be a way to correlate a request with the outcome on the target, such as an operation identifier or idempotency/deduplication mechanism when supported by the platform. When the outcome is unknown, reconcile before treating the grant as cleanly failed or attempting to create a new permission.
 
-### 8.2. Thử lại không tự kéo dài quyền
+### 8.2. Retries do not automatically extend access
 
-Cùng một lần cấp cần giữ phạm vi và hạn kết thúc đã quyết định. Nếu cần thời gian mới, đó là một thay đổi phải được đánh giá theo policy, không phải hệ quả ngầm của thao tác thử lại.
+The same grant attempt must preserve the decided scope and expiration deadline. If new time is needed, that is a change that must be evaluated under policy, not an implicit side effect of a retry operation.
 
-### 8.3. Grant đã tạo nhưng chưa xác minh được
+### 8.3. Grant created but not yet verified
 
-Đây là trạng thái có thể đã có đặc quyền ở đích dù giao diện chưa báo sẵn sàng. Cần tiếp tục đối soát hoặc thu hồi theo thời hạn, thay vì bỏ qua vì người dùng chưa bắt đầu tác vụ.
+This is a state where privilege may already exist on the target even though the interface has not reported ready. Continue reconciling or revoking according to deadline, rather than ignoring it just because the user has not started the task.
 
-### 8.4. Thu hồi thất bại phải được theo dõi đến kết quả
+### 8.4. Failed revocations must be tracked to resolution
 
-Không nên chuyển trạng thái sang “đã thu hồi” chỉ vì đã gửi yêu cầu gỡ role. Cần ghi nhận phản hồi và xác minh theo khả năng hệ thống.
+Do not transition the state to "revoked" simply because a role removal request was sent. Record the response and verify according to system capabilities.
 
-Một trạng thái tham khảo:
+A reference state model:
 
 ```text
 APPROVED_WAITING
@@ -247,207 +247,207 @@ APPROVED_WAITING
     -> REVOKING
     -> REVOKED
 
-Nếu kết quả cấp chưa biết:
+If provisioning outcome is unknown:
     PROVISIONING / VERIFYING -> RECONCILING
-        -> Xác nhận grant và tiếp tục nếu còn hợp lệ
-        -> Hoặc xử lý thu hồi theo policy
+        -> Confirm grant and proceed if still valid
+        -> Or handle revocation per policy
 
-Nếu thu hồi chưa hoàn tất:
+If revocation is incomplete:
     REVOKING -> REVOKE_PENDING
-        -> Đối soát, thử lại có kiểm soát và xử lý theo mức rủi ro
+        -> Reconcile, retry with controls, and handle by risk level
 ```
 
-Các trạng thái này là mô hình minh họa. Trạng thái cuối phải có nghĩa rõ ràng về grant, phiên và token đã được xử lý đến đâu.
+These states are an illustrative model. Final states must clearly signify how far grants, sessions, and tokens have been processed.
 
-## 9. Thiết kế thu hồi cùng lúc với thiết kế cấp quyền
+## 9. Design revocation together with provisioning
 
-Không nên đợi đến cuối mới hỏi “gỡ quyền bằng cách nào”. Trước khi provision, cần biết:
+Do not wait until the end to ask "how do we remove access?". Before provisioning, know:
 
-- Grant nào thuộc lần cấp này.
-- Khi nào phải kết thúc.
-- Hệ thống đích có cơ chế hết hạn tại chỗ không.
-- Ai hoặc thành phần nào thực hiện thu hồi.
-- Cách xử lý nếu bộ điều phối dừng hoạt động.
-- Cách xử lý phiên, token và credential phát sinh.
-- Cách xác nhận kết quả.
-- Cách bảo toàn khả năng phục hồi khi có lỗi.
+- Which grant belongs to this issuance.
+- When it must terminate.
+- Whether the target system has a native expiration mechanism.
+- Who or which component performs revocation.
+- How to handle orchestrator downtime.
+- How to handle resulting sessions, tokens, and credentials.
+- How to confirm the outcome.
+- How to preserve resilience when errors occur.
 
-Nếu nhiều yêu cầu cùng liên quan một principal và role, phải biết lần cấp nào sở hữu thay đổi nào. Không nên gỡ toàn bộ thành viên của một nhóm hoặc xóa quyền hợp lệ của nhiệm vụ khác chỉ để kết thúc một lease.
+If multiple requests involve the same principal and role, know which issuance owns which change. Do not remove all members of a group or delete valid permissions of another task just to end one lease.
 
-Nếu đích không hỗ trợ grant độc lập cho từng lần cấp, cần có cơ chế quản lý quyền chồng lấn được thiết kế rõ. Không nên dùng một cờ “đang bật” rồi coi như có thể phân biệt đầy đủ mọi nhiệm vụ và thời hạn.
+If the target does not support independent grants per issuance, a clearly designed mechanism for managing overlapping permissions is needed. Do not rely on a single "enabled" flag and assume it can adequately distinguish every task and deadline.
 
-### Phân biệt kết thúc quyền và kết thúc mọi hoạt động
+### Distinguishing permission termination from activity termination
 
-Một số hệ thống chỉ kiểm tra quyền khi tạo phiên; hệ thống khác kiểm tra ở từng yêu cầu. Token cũng có thể có thời hạn và cơ chế xác nhận riêng.
+Some systems only check permissions at session creation; others check on every request. Tokens may also have their own lifetimes and validation mechanisms.
 
-Vì vậy:
+Therefore:
 
-- Gỡ role có thể ngăn yêu cầu mới nhưng chưa chắc chấm dứt phiên đang chạy.
-- Mật khẩu hết hiệu lực chưa chắc vô hiệu hóa token đã phát hành.
-- Dừng phiên tương tác chưa chắc dừng tác vụ nền đã được khởi chạy.
-- Thu hồi không đảo ngược dữ liệu đã bị đọc, xuất hoặc thay đổi.
+- Removing a role may block new requests without necessarily terminating an active session.
+- Expiring a password does not necessarily invalidate already-issued tokens.
+- Stopping an interactive session does not necessarily stop background tasks already launched.
+- Revocation does not reverse data already read, exported, or modified.
 
-Mục tiêu phải được mô tả theo cơ chế thực tế. Nếu hệ thống không thể dừng ngay một loại phiên hoặc token, cần ghi nhận phần quyền còn tồn tại và giới hạn tương ứng.
+Targets must be described according to actual mechanisms. If a system cannot immediately stop a type of session or token, document the remaining access and corresponding limits.
 
-## 10. Áp dụng cho con người và workload
+## 10. Applying to humans and workloads
 
-### 10.1. Con người thực hiện công việc quản trị
+### 10.1. Humans performing administrative work
 
-Cần liên kết yêu cầu với danh tính cá nhân, nhiệm vụ, điều kiện xác thực và phiên. Thời điểm sẵn sàng có thể là khi người dùng chọn bắt đầu công việc và đáp ứng điều kiện.
+Requests must be tied to personal identity, task, authentication conditions, and session. Readiness may be when the user chooses to start work and satisfies conditions.
 
-Môi trường quản trị cũng quan trọng. Cấp quyền ngắn hạn không bảo vệ được credential hoặc phiên nếu chúng được đưa vào một máy đã bị chiếm dụng.
+The administrative environment matters too. Short-lived access does not protect credentials or sessions if they are placed on an already compromised machine.
 
-### 10.2. Workload hoặc pipeline tự động hóa
+### 10.2. Workloads or automation pipelines
 
-Workload không có người nhập MFA cho từng lần chạy. Cần dùng cơ chế xác thực danh tính workload và điều kiện thực thi phù hợp thay vì sao chép luồng của con người.
+Workloads do not have a human entering MFA for each run. Use appropriate workload identity authentication and execution conditions instead of copying human flows.
 
-Một pipeline có thể nhận credential hoặc role đúng phạm vi ngay trước bước triển khai. Cần liên kết grant với lần chạy, môi trường, tài nguyên và nhiệm vụ; hạn chế việc một workload có thể tự xin mọi quyền.
+A pipeline can receive properly scoped credentials or roles right before a deployment step. Tie the grant to the run, environment, resource, and task; restrict a workload from requesting arbitrary permissions for itself.
 
-Sự kiện kết thúc pipeline là một tín hiệu để thu hồi, nhưng không nên là cơ chế duy nhất. Nếu tiến trình bị hủy hoặc hệ thống chạy pipeline lỗi, quyền vẫn cần có hạn và cơ chế đối soát.
+The pipeline completion event is a signal to revoke, but should not be the sole mechanism. If the process is canceled or the pipeline runner fails, permissions still need deadlines and reconciliation.
 
-### 10.3. Tránh dùng token cá nhân làm quyền tự động hóa lâu dài
+### 10.3. Avoid using personal tokens for long-running automation
 
-Nếu một tác vụ chạy nền dùng token của nhân viên, việc cấp và thu hồi quyền có thể bị gắn sai với vòng đời con người. Nên xem xét danh tính riêng cho workload và cấp quyền theo từng lần chạy khi nền tảng hỗ trợ.
+If a background task uses an employee's token, provisioning and revocation can become improperly coupled to human lifecycle. Consider dedicated workload identities and per-run provisioning where supported by the platform.
 
-Không tự động cấp lại quyền chỉ vì lần chạy trước từng có quyền. Mỗi lần cần quyền phải đáp ứng điều kiện tương ứng.
+Do not automatically re-grant access simply because a previous run had access. Each time access is needed, corresponding conditions must be met.
 
-## 11. Các tình huống thay đổi trong lúc chờ hoặc đang chạy
+## 11. Situations that change while waiting or running
 
-| Tình huống | Cách xử lý cần thiết kế |
+| Situation | Handling to design |
 |---|---|
-| Người dùng không bắt đầu sau khi được duyệt | Giữ quyền chưa provision hoặc kết thúc lần cấp chưa dùng theo policy |
-| Nhiệm vụ bị hủy trước lúc cấp | Không tạo grant; nếu đã bắt đầu cấp thì đối soát và xử lý phần đã tạo |
-| Người dùng đổi nhóm hoặc hết hợp đồng | Đánh giá lại eligibility, ngăn kích hoạt mới và xử lý quyền đang tồn tại |
-| Tài nguyên hoặc phạm vi thay đổi | Đánh giá lại quyết định và giới hạn đã duyệt |
-| Tác vụ hoàn thành sớm | Thu hồi sớm, không chờ hết thời lượng tối đa |
-| Tác vụ cần thêm thời gian | Yêu cầu gia hạn hoặc lần cấp mới theo policy; không tự gia hạn vô hạn |
-| Phát hiện hành vi nghi vấn | Khoanh vùng và thu hồi theo mức rủi ro, đồng thời bảo toàn bằng chứng |
-| PAM hoặc bộ điều phối gặp lỗi | Không tự mở đặc quyền rộng; áp dụng cơ chế hết hạn, đối soát và phục hồi đã thiết kế |
+| User does not start after approval | Keep access unprovisioned or end unused grant per policy |
+| Task canceled before provisioning | Do not create grant; if provisioning started, reconcile and clean up what was created |
+| User changes groups or contract ends | Re-evaluate eligibility, block new activations, and handle existing access |
+| Resource or scope changes | Re-evaluate decision and approved limits |
+| Task finishes early | Revoke early, do not wait for maximum duration |
+| Task needs more time | Request extension or new grant per policy; do not auto-extend indefinitely |
+| Suspicious behavior detected | Isolate and revoke according to risk level while preserving evidence |
+| PAM or orchestrator fails | Do not automatically open broad privileges; apply designed expiration, reconciliation, and recovery |
 
-Truy cập khẩn cấp có thể cần luồng riêng để bảo đảm khả năng phục hồi. Luồng đó vẫn cần danh tính, phạm vi, điều kiện sử dụng, thời hạn và xem xét sau sử dụng. Không nên biến mọi lỗi của cơ chế JIT thành lý do cấp quản trị thường trực không được theo dõi.
+Emergency access may need a separate flow to ensure resilience. That flow still needs identity, scope, usage conditions, expiration, and post-use review. Do not turn every failure of the JIT mechanism into a reason to grant untracked standing administration.
 
-## 12. Bằng chứng cần giữ cho một lần provision
+## 12. Evidence to retain for a provisioning event
 
-Một chuỗi bằng chứng hữu ích phải trả lời được cả quyền **được yêu cầu**, quyền **được quyết định** và quyền **thực sự tồn tại**.
+A useful evidence chain must account for **requested** access, **decided** access, and **actually existing** access.
 
-| Mốc | Thông tin nên liên kết |
+| Milestone | Information to correlate |
 |---|---|
-| Gửi yêu cầu | Chủ thể, principal, tác vụ, tài nguyên, thời gian và lý do |
-| Quyết định | Policy hoặc người phê duyệt, phạm vi được chấp thuận |
-| Sẵn sàng bắt đầu | Điều kiện được kiểm tra lại và thời điểm |
-| Provision | Lease, grant tại đích, loại thay đổi, hạn kết thúc |
-| Xác minh | Kết quả quyền có hiệu lực, độ trễ hoặc lỗi chưa giải quyết |
-| Sử dụng | Phiên hoặc lần chạy, thao tác, tài nguyên và kết quả |
-| Kết thúc | Lý do thu hồi, trạng thái grant, credential, token và phiên |
-| Đối soát | Các trạng thái lệch, thao tác thử lại và kết quả cuối |
+| Request submission | Subject, principal, task, resource, timestamp, and reason |
+| Decision | Policy or approver, approved scope |
+| Ready to start | Re-checked conditions and timestamp |
+| Provisioning | Lease, target grant, change type, expiration deadline |
+| Verification | Effective access check result, latency, or unresolved errors |
+| Usage | Session or run, actions, resources, and outcomes |
+| Termination | Revocation reason, status of grant, credentials, tokens, and sessions |
+| Reconciliation | Discrepancy states, retry actions, and final outcome |
 
-Không ghi giá trị bí mật vào log. Bản ghi phiên hoặc kết quả thao tác có thể chứa dữ liệu nhạy cảm nên cũng cần giới hạn người xem và bảo vệ khỏi sửa, xóa trái phép.
+Do not write secret values into logs. Session logs or operation results may contain sensitive data, so they also need restricted viewer access and protection against unauthorized modification or deletion.
 
-Các chỉ số hữu ích gồm thời gian từ lúc sẵn sàng đến lúc quyền có hiệu lực, thời gian quyền tồn tại trước tác vụ, số grant chưa thu hồi được, số lần cấp không dùng và mức độ quyền vượt nhiệm vụ. Không nên chỉ đo tốc độ cấp quyền mà bỏ qua thời gian quyền còn tồn tại sau khi công việc kết thúc.
+Useful metrics include time from readiness to effective access, time access existed before task start, number of unrevoked grants, number of unused grants, and extent of permissions exceeding task needs. Do not measure only provisioning speed while ignoring how long access lingers after work ends.
 
-## 13. Ví dụ tổng hợp: khởi động lại dịch vụ production
+## 13. Comprehensive example: restarting a production service
 
-Một kỹ sư cần khởi động lại dịch vụ thanh toán A để xử lý lỗi đã xác định.
+An engineer needs to restart payment service A to resolve an identified error.
 
-### Phạm vi mong muốn
+### Desired scope
 
-- Chỉ dịch vụ A trong môi trường production được giao.
-- Chỉ xem trạng thái và khởi động lại theo cơ chế tác vụ phù hợp.
-- Không cấp shell quản trị tùy ý, quyền đọc mọi secret hoặc quyền sửa hệ thống nhận dạng.
-- Quyền được cấp khi kỹ sư sẵn sàng bắt đầu và đáp ứng điều kiện.
-- Hạn kết thúc cố định; hoàn thành sớm thì thu hồi sớm.
-- Có liên kết giữa yêu cầu, danh tính, grant, phiên và sự kiện tại dịch vụ.
+- Only service A in the assigned production environment.
+- Only view status and restart via an appropriate task mechanism.
+- Do not grant an arbitrary administrative shell, permission to read all secrets, or permission to modify the identity system.
+- Access is granted when the engineer is ready to start and meets conditions.
+- Fixed expiration deadline; revoke early if finished early.
+- Correlation across request, identity, grant, session, and service events.
 
-### Một luồng xử lý có thể diễn đạt bằng mã giả
+### A handling flow expressible in pseudocode
 
 ```text
-nhan_yeu_cau(nguoi, tac_vu, tai_nguyen):
-    xac_dinh_pham_vi_theo_policy()
-    danh_gia_va_luu_quyet_dinh()
-    giu_trang_thai_cho_neu_chua_bat_dau()
+receive_request(person, task, resource):
+    determine_scope_per_policy()
+    evaluate_and_store_decision()
+    hold_waiting_state_if_not_started()
 
-khi_chu_the_san_sang(yeu_cau):
-    kiem_tra_lai_dieu_kien_va_pham_vi()
-    an_dinh_han_ket_thuc_khong_tu_keo_dai_khi_thu_lai()
-    luu_lease_va_thong_tin_doi_soat_ben_vung()
-    provision_dung_quyen_tai_dich()
-    xac_minh_quyen_da_co_hieu_luc()
-    chi_thong_bao_san_sang_khi_xac_minh_dat()
+when_subject_ready(request):
+    recheck_conditions_and_scope()
+    fix_deadline_without_auto_extending_on_retry()
+    persist_lease_and_reconciliation_info_durably()
+    provision_exact_privilege_at_target()
+    verify_privilege_is_effective()
+    report_ready_only_when_verification_passes()
 
-khi_hoan_thanh_het_han_hoac_bi_huy(lease):
-    thu_hoi_dung_nhung_thay_doi_thuoc_lease()
-    xu_ly_phien_token_credential_theo_co_che_cua_dich()
-    xac_minh_hoac_giu_trang_thai_cho_xu_ly()
-    luu_ket_qua_khong_chua_bi_mat()
+when_completed_expired_or_canceled(lease):
+    revoke_only_changes_belonging_to_lease()
+    handle_sessions_tokens_credentials_per_target_mechanism()
+    verify_or_hold_pending_processing_state()
+    store_result_without_secrets()
 ```
 
-Đây là mã giả giải thích trách nhiệm, không phải chương trình có thể chạy hoặc thiết kế giao dịch đầy đủ.
+This is pseudocode explaining responsibilities, not a runnable program or a complete transaction design.
 
-### Các giới hạn cần ghi nhận
+### Limitations to note
 
-Ngay cả quyền khởi động lại đúng dịch vụ cũng có thể gây gián đoạn. Cần có điều kiện vận hành, khả năng chịu lỗi và phương án phục hồi của ứng dụng.
+Even permission to restart the exact service can cause disruption. Operational conditions, fault tolerance, and application recovery plans are needed.
 
-Nếu cơ chế tác vụ thực chất cho phép chạy script tùy ý với quyền cao, phạm vi mong muốn chưa được thực thi. Nếu phiên tiếp tục sống sau khi grant hết hạn, mục tiêu kết thúc truy cập cần được điều chỉnh hoặc bổ sung kiểm soát.
+If the task mechanism effectively allows running arbitrary scripts with high privilege, the desired scope is not enforced. If sessions stay alive after the grant expires, access termination goals need adjustment or additional controls.
 
-## 14. Kiểm chứng trước khi coi luồng đã đáp ứng mục tiêu
+## 14. Verification before considering the flow compliant
 
-Trong môi trường hoặc đợt diễn tập được cho phép, có thể đánh giá:
+In an authorized environment or exercise, evaluate:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Yêu cầu đã duyệt nhưng chủ thể chưa sẵn sàng | Chưa có đặc quyền sử dụng cho tác vụ |
-| Chủ thể bắt đầu với đúng điều kiện | Grant đúng phạm vi được tạo và xác minh trước tác vụ |
-| Thay tài nguyên hoặc role sau khi duyệt | Không được dùng quyết định cũ để mở rộng quyền |
-| Provision có độ trễ | Không báo sẵn sàng trước khi xác nhận quyền hiệu lực |
-| API timeout sau khi đã có thể tạo grant | Có đối soát, không tạo trùng hoặc tự kéo dài hạn |
-| Tác vụ hoàn thành sớm | Quy trình thu hồi được kích hoạt và theo dõi |
-| Bộ điều phối khởi động lại | Lease và nghĩa vụ thu hồi không bị mất |
-| Gỡ role nhưng phiên hoặc token còn hoạt động | Phát hiện phần còn tồn tại và xử lý theo mục tiêu đã công bố |
-| Có hai yêu cầu chồng lấn | Thu hồi một lease không xóa quyền hợp lệ không thuộc lease đó |
-| Người dùng có quyền quản trị từ nguồn khác | Không tuyên bố quyền hiệu lực chỉ còn phạm vi JIT khi chưa xử lý nguồn đó |
+| Request approved but subject not ready | No privilege usable for the task yet |
+| Subject starts with valid conditions | Properly scoped grant created and verified before task |
+| Resource or role changed after approval | Old decision cannot be used to expand access |
+| Provisioning has latency | Does not report ready before confirming effective access |
+| API timeout after grant may have been created | Reconciles, does not duplicate or auto-extend deadline |
+| Task completes early | Revocation workflow triggered and tracked |
+| Orchestrator restarts | Lease and revocation obligations are not lost |
+| Role removed while session or token remains active | Remaining portion detected and handled per stated goal |
+| Two overlapping requests exist | Revoking one lease does not delete valid permissions outside that lease |
+| User has administrative permissions from another source | Does not claim effective permissions are JIT-only without addressing that source |
 
-Đây là gợi ý kiểm chứng cho người học, không phải tuyên bố đã thực hiện kiểm thử trên một hệ thống thực tế.
+These are verification suggestions for learners, not a claim that tests were executed on a live system.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-- Cấp quyền ngay khi phê duyệt dù công việc còn nhiều giờ mới bắt đầu.
-- Chỉ giới hạn thời gian mà vẫn cấp role quá rộng.
-- Coi thông báo nhận yêu cầu provision là bằng chứng quyền đã có hiệu lực.
-- Chỉ lưu hạn kết thúc trong giao diện mà không có cơ chế thực thi hoặc thu hồi.
-- Đặt lịch gỡ quyền trong bộ nhớ của một tiến trình duy nhất.
-- Tạo grant mới mỗi lần timeout mà không đối soát trạng thái cũ.
-- Đặt lại toàn bộ thời hạn sau mỗi lần thử lại.
-- Gỡ role rồi kết luận mọi phiên và token đã mất hiệu lực.
-- Quên xử lý quyền nền hoặc role được cấp từ nguồn khác.
-- Tự gia hạn khi tác vụ chưa xong mà không đánh giá lại.
-- Cho bộ điều phối cấp mọi role theo dữ liệu người dùng gửi lên.
-- Xử lý lỗi JIT bằng cách mở quyền quản trị thường trực không có giới hạn.
+- Provisioning access immediately upon approval even though work starts hours later.
+- Limiting only time while still granting overly broad roles.
+- Treating an acknowledgment of the provisioning request as proof that access is effective.
+- Storing the expiration deadline only in the UI with no enforcement or revocation mechanism.
+- Scheduling permission removal solely in the memory of a single process.
+- Creating a new grant on every timeout without reconciling the old state.
+- Resetting the full duration after every retry.
+- Removing a role and concluding all sessions and tokens have lost validity.
+- Forgetting to handle baseline permissions or roles granted from other sources.
+- Auto-extending when the task is unfinished without re-evaluation.
+- Letting the orchestrator grant any role based on user-submitted input.
+- Handling JIT failures by opening unrestricted standing administrative access.
 
-## 16. Tình huống tự luyện
+## 16. Practice scenario
 
-Một nhóm đã xây dựng cổng yêu cầu JIT. Sau khi được duyệt, người dùng được thêm vào nhóm quản trị trong 30 phút. Thực tế:
+A team built a JIT request portal. After approval, users are added to an admin group for 30 minutes. In practice:
 
-- Quyền được thêm ngay lúc duyệt, dù người dùng bắt đầu sau đó 20 phút.
-- Giao diện báo thành công khi gửi yêu cầu, chưa kiểm tra nhóm có hiệu lực.
-- Mỗi lần thử lại đều đặt lại bộ đếm 30 phút.
-- Lịch gỡ nhóm chỉ nằm trong bộ nhớ của máy chạy cổng.
-- Phiên quản trị có thể tiếp tục sau khi gỡ nhóm.
-- Một số người vẫn có quyền tương đương qua nhóm khác.
+- Permissions are added immediately at approval, even when the user starts 20 minutes later.
+- The UI reports success upon sending the request, without checking whether group membership is effective.
+- Every retry resets the 30-minute timer.
+- The group removal schedule resides only in the memory of the portal server.
+- Admin sessions can continue after group removal.
+- Some users still hold equivalent permissions through another group.
 
-Hãy phân tích:
+Analyze:
 
-1. Khoảng nào là thời gian đặc quyền tồn tại nhưng chưa cần dùng?
-2. Vì sao đây chưa phải luồng provision sát lúc thực hiện tác vụ?
-3. Cần phân biệt những trạng thái nào giữa duyệt, cấp, xác minh và sử dụng?
-4. Làm sao giữ hạn kết thúc không bị kéo dài do thử lại?
-5. Những thông tin nào phải lưu bền vững để có thể thu hồi sau khi hệ thống lỗi?
-6. Cần xử lý quyền nền và phiên còn hoạt động như thế nào?
-7. Bằng chứng nào đủ cho thấy một lần cấp đã kết thúc theo mục tiêu?
+1. Which interval represents time where privilege exists before it is needed?
+2. Why is this not yet a just-in-time provisioning flow right before the task?
+3. Which states need to be distinguished among approval, provisioning, verification, and usage?
+4. How do you prevent the expiration deadline from being extended by retries?
+5. What information must be stored durably to revoke after a system failure?
+6. How should baseline permissions and still-active sessions be handled?
+7. What evidence suffices to show a grant ended according to target goals?
 
-Gợi ý: thiết kế lại từ một lease có phạm vi và hạn rõ ràng, chỉ kích hoạt khi sẵn sàng, xác minh ở điểm thực thi và theo dõi nghĩa vụ thu hồi đến kết quả.
+Hint: redesign from a lease with clear scope and deadline, activate only when ready, verify at the enforcement point, and track revocation obligations to completion.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Provision quyền ngay trước tác vụ là cấp đặc quyền khi có nhu cầu thực tế và chủ thể đã đáp ứng điều kiện, với phạm vi đủ dùng và hạn kết thúc rõ ràng. Phê duyệt trước không buộc phải cấp quyền trước.
+Provisioning access right before a task means granting privileges when there is an actual need and the subject meets conditions, with just-enough scope and an explicit expiration deadline. Pre-approval does not force pre-provisioning.
 
-Một luồng đáng tin cậy phải liên kết được yêu cầu, quyết định, grant tại đích, quyền hiệu lực, phiên sử dụng và kết quả thu hồi. JIT giảm thời gian có quyền; JEA và least privilege giảm khả năng tác động; đối soát, bằng chứng và cơ chế kết thúc giúp các giới hạn đó được duy trì cả khi có lỗi.
+A reliable flow must connect request, decision, target grant, effective access, usage session, and revocation outcome. JIT reduces the time privilege exists; JEA and least privilege reduce potential impact; reconciliation, evidence, and termination mechanisms ensure those boundaries hold even during failures.

@@ -1,170 +1,170 @@
-# Sensitive field encryption — Đặc tả mã hóa từng trường dữ liệu nhạy cảm
+# Sensitive field encryption
 
-## 1. Từ mục tiêu bảo vệ dữ liệu đến yêu cầu nghiệm thu
+## 1. From data protection goals to acceptance requirements
 
-Một hệ thống lưu hồ sơ khách hàng có mã định danh cá nhân, thông tin liên hệ và ghi chú hỗ trợ. Database đã bật mã hóa ổ đĩa, nhưng tài khoản báo cáo vẫn có thể chạy truy vấn để lấy toàn bộ mã định danh. Một bản xuất dữ liệu logic cũng chứa những giá trị đọc được.
+A system stores customer profiles containing personal identifiers, contact info, and support notes. The database has disk encryption enabled, yet a reporting account can still run queries to extract all personal identifiers. A logical data dump also contains readable values.
 
-Yêu cầu “dữ liệu nhạy cảm phải được mã hóa” chưa chỉ ra rủi ro nào đã được xử lý. Mã hóa ổ đĩa bảo vệ một số tình huống mất thiết bị hoặc sao chép dữ liệu vật lý; nó không tự ngăn người có quyền đọc qua database engine nhìn thấy dữ liệu.
+A requirement stating “sensitive data must be encrypted” does not specify which risk is mitigated. Disk encryption protects against certain device-loss or physical media-copying scenarios; it does not prevent someone authorized to query through the database engine from seeing the data.
 
-**Sensitive field encryption**, hay mã hóa từng trường nhạy cảm, đặt cơ chế bảo vệ vào những thuộc tính cụ thể. Trong thiết kế mã hóa ở tầng ứng dụng, ứng dụng biến plaintext thành ciphertext trước khi ghi xuống nơi lưu trữ. Bên đọc database chỉ nhận được ciphertext nếu họ không đồng thời có quyền hoặc khả năng sử dụng khóa giải mã.
+**Sensitive field encryption** places protection mechanisms on specific attributes. In application-layer field encryption designs, the application turns plaintext into ciphertext before writing to storage. Database readers receive only ciphertext unless they also hold permissions or access to decryption keys.
 
-Trong chương Data protection, nhiệm vụ không dừng ở chọn thuật toán. Cần chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu cụ thể về:
+In the Data protection chapter, the job does not stop at picking an algorithm. Security goals and threat models must become concrete requirements on:
 
-- Trường nào được mã hóa và ở thời điểm nào.
-- Thành phần nào được giữ hoặc sử dụng khóa.
-- Ai được phép yêu cầu giải mã, cho bản ghi nào và với mục đích nào.
-- Cách phát hiện ciphertext bị sửa hoặc bị chuyển sang sai ngữ cảnh.
-- Ảnh hưởng đến tìm kiếm, logging, sao lưu, phục hồi và vận hành.
-- Bằng chứng nào cho phép kết luận hệ thống đáp ứng yêu cầu.
+- Which fields are encrypted and when.
+- Which components hold or use keys.
+- Who may request decryption, for which records, and for what purpose.
+- How modified or context-swapped ciphertext is detected.
+- Effects on search, logging, backup, recovery, and operations.
+- Which evidence allows concluding the system meets requirements.
 
-Bài học tập trung vào mã hóa trường ở tầng ứng dụng. Nếu dự án dùng tính năng mã hóa cột của database hoặc driver, vẫn phải xác định cùng các ranh giới: thành phần nào nhìn thấy plaintext, thành phần nào có khóa và bằng chứng nào chứng minh quyền truy cập đã được giới hạn.
+This lesson focuses on application-layer field encryption. If a project uses database or driver column-encryption features, the same boundaries must still be defined: which component sees plaintext, which holds keys, and what evidence proves access is restricted.
 
-## 2. Phân biệt các kiểm soát dễ bị gọi chung là “mã hóa”
+## 2. Distinguish controls often lumped together as “encryption”
 
-| Kiểm soát | Tác dụng chính | Giới hạn cần nêu trong yêu cầu |
+| Control | Primary effect | Limits to state in requirements |
 |---|---|---|
-| TLS | Bảo vệ dữ liệu trên một kết nối được cấu hình đúng | Plaintext vẫn tồn tại tại hai đầu kết nối |
-| Mã hóa ổ đĩa hoặc TDE | Bảo vệ dữ liệu lưu trữ vật lý trong những tình huống tương ứng | Quyền đọc hợp lệ qua engine có thể vẫn nhận plaintext |
-| Mã hóa trường ở ứng dụng | Giữ ciphertext ở database và các luồng lưu trữ đã bao phủ | Dịch vụ được phép giải mã vẫn có thể thấy plaintext |
-| Masking | Giới hạn phần thông tin được hiển thị | Không chứng minh giá trị gốc đã được mã hóa khi lưu |
-| Hashing | Tạo giá trị một chiều cho mục đích phù hợp | Không thay thế mã hóa khi nghiệp vụ phải khôi phục giá trị gốc |
-| Tokenization | Thay giá trị bằng token và quản lý ánh xạ ở thành phần riêng | Kho ánh xạ và quyền truy cập trở thành ranh giới quan trọng |
+| TLS | Protects data over a properly configured connection | Plaintext still exists at both connection endpoints |
+| Disk encryption or TDE | Protects physical storage in corresponding scenarios | Valid read access via database engine may still receive plaintext |
+| Application-layer field encryption | Keeps ciphertext in database and covered storage flows | Services authorized to decrypt can still see plaintext |
+| Masking | Limits portion of information displayed | Does not prove original values are encrypted at rest |
+| Hashing | Produces one-way values for suitable purposes | Does not replace encryption when business logic must recover original values |
+| Tokenization | Replaces values with tokens and manages mappings separately | Mapping vault and access rights become critical boundaries |
 
-Không dùng mã hóa có thể đảo ngược để lưu mật khẩu đăng nhập thông thường. Mật khẩu cần cơ chế băm mật khẩu chuyên dụng với salt và cấu hình chi phí phù hợp. Mã định danh cần đọc lại để thực hiện nghiệp vụ là một bài toán khác.
+Do not use reversible encryption to store ordinary login passwords. Passwords require dedicated password hashing with salts and appropriate cost parameters. Personal identifiers that must be read back for business logic are a different problem.
 
-Masking và mã hóa trường có thể cùng cần thiết: database giữ ciphertext, dịch vụ có quyền chỉ trả vài ký tự cuối cho màn hình thông thường, còn luồng xem đầy đủ yêu cầu quyền riêng. Quyền đọc bản ghi không mặc nhiên bao gồm quyền xem mọi trường nhạy cảm.
+Masking and field encryption can both be necessary: the database stores ciphertext, authorized services return only trailing characters to normal screens, and full-view flows require dedicated permissions. Record read access does not automatically include permission to view every sensitive field.
 
-## 3. Chốt mô hình đe dọa và giới hạn bảo vệ
+## 3. Lock down threat model and protection limits
 
-### 3.1. Một mục tiêu có thể kiểm chứng
+### 3.1. A verifiable objective
 
-Ví dụ mục tiêu thiết kế:
+Design objective example:
 
-> Bản dump logic của database hồ sơ không được chứa plaintext của trường mã định danh cá nhân. Tài khoản chỉ có quyền đọc database, không có quyền gọi dịch vụ giải mã hoặc sử dụng khóa, không thể lấy lại giá trị gốc từ các trường đã bảo vệ bằng khả năng truy cập được cấp.
+> Logical dumps of the profile database must not contain plaintext of the personal identifier field. Accounts with database read-only privileges, lacking permission to call the decryption service or use keys, cannot recover original values from protected fields using their granted access.
 
-Phạm vi này phải bao gồm cả cột chính, bản ghi lịch sử, bảng tạm, bản sao đọc, dữ liệu xuất và những luồng liên quan đã được nhận diện. Mã hóa một cột nhưng vẫn lưu cùng giá trị trong bảng audit không đạt mục tiêu.
+This scope must include primary columns, history records, temp tables, read replicas, exported data, and identified flows. Encrypting a column while storing the same value in an audit table fails the objective.
 
-Không nên tuyên bố “database bị xâm nhập thì dữ liệu luôn an toàn”. Nếu kẻ tấn công đồng thời kiểm soát danh tính dịch vụ có quyền giải mã, họ có thể sử dụng đường giải mã được cấp cho danh tính đó. Mô hình đe dọa phải phân biệt hai khả năng.
+Do not claim “if the database is breached, data is always safe.” If an attacker also compromises a service identity authorized to decrypt, they can use the decryption path granted to that identity. The threat model must distinguish both possibilities.
 
-### 3.2. Bảng rủi ro và quyết định thiết kế
+### 3.2. Risk and design decision table
 
-| Tình huống | Kiểm soát cần đặc tả | Giới hạn còn lại |
+| Scenario | Control to specify | Residual limits |
 |---|---|---|
-| Tài khoản chỉ đọc database bị lộ | Mã hóa trước khi lưu; khóa tách khỏi dữ liệu | Metadata, độ dài và các trường không mã hóa có thể vẫn lộ |
-| Người có quyền sửa database đổi ciphertext | Mã hóa có xác thực; xử lý lỗi toàn vẹn | Kẻ tấn công vẫn có thể xóa dữ liệu hoặc gây gián đoạn |
-| Ciphertext bị chép sang bản ghi hoặc tenant khác | Ràng buộc ngữ cảnh bằng AAD | Không thay thế phân quyền truy cập bản ghi |
-| Ciphertext cũ hợp lệ được ghi đè lên bản mới | Cơ chế chống rollback nếu nằm trong mô hình đe dọa | Xác thực ciphertext đơn thuần không chứng minh tính mới nhất |
-| Tài khoản hỗ trợ xem quá nhiều dữ liệu | Quyền giải mã theo đối tượng, trường và mục đích | Người đã được cấp quyền vẫn có thể sao chép plaintext họ thấy |
-| Dịch vụ ứng dụng bị chiếm quyền | Giảm quyền, giới hạn phạm vi khóa, giám sát và cô lập | Mã hóa trường không tự bảo vệ plaintext trong tiến trình đó |
-| Khóa hoặc dịch vụ quản lý khóa không sẵn sàng | Chính sách lỗi, dự phòng, sao lưu và diễn tập phục hồi | Không được đánh đổi bằng lưu plaintext dự phòng |
+| Database read-only account compromised | Encrypt before storage; keep keys separate from data | Metadata, length, and unencrypted fields may still leak |
+| User with DB write rights alters ciphertext | Authenticated encryption; integrity error handling | Attacker can still delete data or cause outages |
+| Ciphertext copied to another record or tenant | Bind context using AAD | Does not replace record-level authorization |
+| Valid old ciphertext overwrites newer version | Anti-rollback mechanism if in threat model | Ciphertext authentication alone does not prove freshness |
+| Support account views too much data | Decryption permission by object, field, and purpose | Authorized viewers can still copy plaintext they see |
+| Application service compromised | Least privilege, key scoping, monitoring, isolation | Field encryption does not protect plaintext inside that process |
+| Keys or KMS unavailable | Failure policy, redundancy, backups, recovery drills | Never trade off by falling back to plaintext storage |
 
-Mã hóa không giải quyết đầy đủ tính sẵn sàng. Ciphertext có thể bị xóa, khóa có thể bị mất, và yêu cầu giải mã có thể bị từ chối. Các rủi ro này phải được đưa vào yêu cầu phục hồi.
+Encryption does not fully solve availability. Ciphertext can be deleted, keys can be lost, and decryption requests can be denied. These risks belong in recovery requirements.
 
-## 4. Lập danh mục trường và toàn bộ vòng đời dữ liệu
+## 4. Field inventory and full data lifecycle
 
-Với mỗi trường, cần ghi ít nhất:
+For each field, record at least:
 
-| Thuộc tính | Ví dụ mô tả |
+| Attribute | Example description |
 |---|---|
-| Tên nghiệp vụ | Mã định danh cá nhân của khách hàng |
-| Mức nhạy cảm và tác động | Có thể liên kết trực tiếp với một cá nhân |
-| Nhu cầu đọc lại | Chỉ luồng xác minh đã được phân quyền cần giá trị đầy đủ |
-| Nguồn đầu vào | API tiếp nhận hồ sơ và tác vụ import được kiểm soát |
-| Nơi lưu hoặc sao chép | Database, lịch sử thay đổi, queue, backup và file xuất |
-| Nơi sử dụng plaintext | Dịch vụ xác minh và màn hình có quyền xem đầy đủ |
-| Nhu cầu truy vấn | Tìm chính xác; không yêu cầu sắp xếp hoặc tìm theo khoảng |
-| Thời hạn lưu | Theo chính sách dữ liệu đã được dự án chốt |
-| Chủ sở hữu | Nhóm nghiệp vụ và nhóm chịu trách nhiệm kiểm soát |
-| Bằng chứng | Kiểm tra luồng ghi, phân quyền giải mã và phục hồi |
+| Business name | Customer personal identifier |
+| Sensitivity and impact | Directly linkable to an individual |
+| Read-back need | Only authorized verification flow needs full value |
+| Input sources | Profile ingestion API and controlled import tasks |
+| Storage or copy locations | Database, change history, queues, backups, export files |
+| Plaintext usage points | Verification service and full-view permissioned screens |
+| Query needs | Exact match; no sorting or range queries required |
+| Retention period | Per project-approved data policy |
+| Owners | Business team and control-accountable team |
+| Evidence | Write-flow checks, decryption authorization, recovery |
 
-Không đưa cùng một giá trị vào log để “dễ hỗ trợ” sau khi đã quyết định mã hóa. Danh mục phải theo đường đi thực tế, không chỉ theo tên cột.
+Do not log the same value “for easier support” after deciding to encrypt it. Inventories must follow real paths, not just column names.
 
-Các quyết định hợp đồng dữ liệu cũng cần rõ:
+Data contract decisions must also be clear:
 
-- Giá trị vắng mặt và chuỗi rỗng có được xem là khác nhau không?
-- Kiểu, độ dài tối đa và biểu diễn Unicode nào được chấp nhận?
-- Chuẩn hóa xảy ra trước mã hóa hay chỉ trước tạo chỉ mục tìm kiếm?
-- API trả giá trị đầy đủ, giá trị đã che hay không trả trường này?
-- Bản ghi bị xóa kéo theo xử lý chỉ mục, cache và bản sao như thế nào?
+- Are absent values and empty strings treated differently?
+- Which types, max lengths, and Unicode representations are accepted?
+- Does normalization occur before encryption or only before building search indexes?
+- Does the API return the full value, masked value, or omit the field?
+- How does deleting a record affect indexes, caches, and copies?
 
-Mã hóa có xác thực thường làm tăng kích thước lưu trữ vì có nonce, tag và metadata. Base64 làm tăng kích thước biểu diễn thêm nữa. Cần tính trên số byte sau encoding thay vì chỉ nhìn số ký tự của dữ liệu đầu vào.
+Authenticated encryption increases storage size due to nonces, tags, and metadata. Base64 expands representation further. Calculate byte budgets after encoding rather than looking only at input character counts.
 
-## 5. Kiến trúc tham chiếu và ranh giới khóa
+## 5. Reference architecture and key boundaries
 
-Một kiến trúc tham chiếu có thể được mô tả như sau:
+A reference architecture can be described as:
 
 ```text
-Caller đã được xác thực
+Authenticated caller
         |
         v
-API kiểm tra quyền trên đối tượng, trường và mục đích
+API checking object, field, and purpose permissions
         |
         v
-Dịch vụ xử lý dữ liệu nhạy cảm
+Sensitive data processing service
         |                        |
-        |                        +--> Dịch vụ quản lý khóa
-        |                             dùng danh tính workload
+        |                        +--> Key management service
+        |                             using workload identity
         v
-Database: ciphertext + metadata + DEK đã được bọc
+Database: ciphertext + metadata + wrapped DEK
 ```
 
-Plaintext tồn tại tại nơi nhận đầu vào và trong các thao tác nghiệp vụ cần thiết. Mục tiêu là giới hạn thời gian, thành phần và quyền có thể tiếp cận plaintext, không phải tuyên bố plaintext chưa từng tồn tại.
+Plaintext exists at ingestion points and during necessary business operations. The goal is bounding the time, components, and permissions able to access plaintext—not claiming plaintext never exists.
 
-Một phương án phổ biến là **envelope encryption**:
+A common pattern is **envelope encryption**:
 
-1. Dùng khóa mã hóa dữ liệu, gọi là DEK, để mã hóa trường hoặc một nhóm dữ liệu được xác định.
-2. Dùng khóa bảo vệ khóa, gọi là KEK, trong dịch vụ quản lý khóa để bọc DEK.
-3. Lưu ciphertext và DEK đã được bọc cùng metadata cần thiết.
-4. Khi cần đọc, thành phần được cấp quyền yêu cầu mở bọc DEK rồi giải mã dữ liệu theo ngữ cảnh.
+1. Use a data encryption key (DEK) to encrypt a field or defined group of data.
+2. Use a key encryption key (KEK) inside the key management service to wrap the DEK.
+3. Store ciphertext and the wrapped DEK with required metadata.
+4. On read, authorized components request unwrapping the DEK and decrypt data within context.
 
-Khóa KEK không cần được xuất ra khỏi dịch vụ quản lý khóa trong phương án này. Plaintext DEK có thể xuất hiện trong bộ nhớ của ứng dụng nếu ứng dụng tự thực hiện mã hóa dữ liệu; yêu cầu phải thừa nhận và kiểm soát điểm đó.
+The KEK never needs to leave the key management service in this pattern. Plaintext DEKs can appear in application memory if the application performs data encryption itself; requirements must acknowledge and control that point.
 
-Đơn vị sử dụng DEK là một quyết định kiến trúc. Một DEK dùng chung cho rất nhiều bản ghi có vận hành đơn giản hơn nhưng phạm vi tác động khi lộ khóa và yêu cầu quản lý nonce cũng lớn hơn. DEK theo tenant, nhóm dữ liệu hoặc bản ghi tạo ra những chi phí và khả năng cô lập khác nhau. Không mặc định rằng mọi hệ thống phải có một khóa cho mỗi trường.
+DEK granularity is an architectural decision. One DEK shared across many records simplifies operations yet enlarges blast radius on key compromise and nonce-management demands. Per-tenant, per-group, or per-record DEKs carry different costs and isolation properties. Do not assume every system must have a separate key per field.
 
-Khóa và ciphertext phải có ranh giới truy cập khác nhau. Nếu cùng một bản dump chứa ciphertext và plaintext DEK, việc đổi tên cột khóa không tạo thêm bảo vệ.
+Keys and ciphertext must have distinct access boundaries. If a single dump contains both ciphertext and plaintext DEKs, renaming the key column adds no protection.
 
-## 6. Đặc tả mã hóa có xác thực và quy tắc nonce
+## 6. Specifying authenticated encryption and nonce rules
 
-### 6.1. Chọn một bộ cấu hình được phê duyệt
+### 6.1. Select an approved suite
 
-Mã hóa trường cần bảo vệ cả tính bí mật và khả năng phát hiện dữ liệu bị sửa. Một lựa chọn phù hợp trong nhiều thiết kế là thuật toán mã hóa có xác thực với dữ liệu bổ sung, gọi là AEAD.
+Field encryption must protect both confidentiality and tamper detection. A suitable choice in many designs is Authenticated Encryption with Associated Data (AEAD).
 
-Ví dụ cấu hình dự án có thể chốt:
+Example project configuration:
 
 ```text
 suite: AES-256-GCM
-nonceLength: 12 byte
-authenticationTagLength: 16 byte
+nonceLength: 12 bytes
+authenticationTagLength: 16 bytes
 plaintextEncoding: UTF-8
 ```
 
-Đây là một cấu hình minh họa, không phải yêu cầu phổ quát cho mọi sản phẩm. Dự án phải chốt thư viện, provider, định dạng và phiên bản giao thức tương ứng. Không tự xây thuật toán mật mã hoặc giao thức ghép nhiều primitive khi thư viện đã cung cấp cơ chế đã được thẩm định.
+This is an illustrative configuration, not a universal requirement for every product. Projects must lock down corresponding libraries, providers, formats, and protocol versions. Do not build custom cryptography or stitch primitives together when libraries provide vetted mechanisms.
 
-Không dùng AES-ECB cho trường dữ liệu. Không dùng một chế độ chỉ mã hóa mà bỏ qua cơ chế xác thực toàn vẹn rồi vẫn tuyên bố phát hiện được mọi chỉnh sửa.
+Never use AES-ECB for data fields. Never use an encryption-only mode lacking integrity authentication while still claiming to detect all tampering.
 
-### 6.2. Nonce phải được quản lý theo khóa thực tế
+### 6.2. Nonces must be managed per actual key
 
-Với AES-GCM, không được tái sử dụng cùng nonce cho các lần mã hóa khác nhau dưới cùng một khóa. Nonce không cần bí mật, nhưng quy tắc không lặp lại là yêu cầu an toàn cốt lõi.
+With AES-GCM, never reuse the same nonce for distinct encryptions under the same key. Nonces need not be secret, yet non-reuse is a core security requirement.
 
-Nếu dùng nonce ngẫu nhiên 96 bit, phải sinh bằng nguồn ngẫu nhiên mật mã phù hợp. Tính ngẫu nhiên không bảo đảm tuyệt đối không va chạm; cần giới hạn số lần sử dụng mỗi khóa theo đánh giá của bộ cấu hình và quy mô hệ thống.
+If using 96-bit random nonces, generate them via a suitable cryptographic random source. Randomness does not guarantee zero collisions absolutely; cap invocations per key per evaluation of the suite and system scale.
 
-Yêu cầu vận hành cần tính đến:
+Operational requirements must account for:
 
-- Nhiều instance cùng dùng một DEK.
-- Retry, ghi lại bản ghi và migration.
-- Khởi động lại tiến trình, restore snapshot và nhân bản môi trường.
-- Số lần gọi mã hóa trong toàn bộ vòng đời khóa.
-- Khả năng theo dõi và xoay khóa trước khi vượt ngân sách sử dụng.
+- Multiple instances sharing one DEK.
+- Retries, record updates, and migrations.
+- Process restarts, snapshot restores, and environment cloning.
+- Total encryption calls over a key's lifetime.
+- Ability to monitor and rotate keys before exceeding usage budgets.
 
-Nếu dùng bộ đếm để cấp nonce, phải giải quyết tính duy nhất giữa các instance và việc khôi phục trạng thái. Một bộ đếm trong bộ nhớ bị reset khi restart không đủ.
+If using counters for nonces, solve cross-instance uniqueness and state recovery. In-memory counters that reset on restart are insufficient.
 
-Khi sửa giá trị hoặc cần mã hóa lại với AAD khác, tạo nonce mới theo cơ chế đã chọn. Không lấy ID bản ghi làm nonce trực tiếp chỉ vì ID là duy nhất: cùng bản ghi có thể được mã hóa nhiều lần dưới cùng khóa.
+When updating values or re-encrypting under different AAD, generate a fresh nonce per the chosen mechanism. Never use the record ID directly as a nonce just because the ID is unique: the same record can be encrypted multiple times under the same key.
 
-## 7. Ràng buộc ciphertext với đúng ngữ cảnh bằng AAD
+## 7. Binding ciphertext to the right context with AAD
 
-**AAD**, viết tắt của Additional Authenticated Data, được xác thực cùng ciphertext nhưng không được mã hóa bởi thao tác AEAD. Nó hữu ích để ràng buộc dữ liệu với ngữ cảnh nghiệp vụ.
+**AAD** (Additional Authenticated Data) is authenticated alongside ciphertext without being encrypted by the AEAD operation. It is useful for binding data to business context.
 
-Ví dụ ngữ cảnh cho một trường:
+Example context for a field:
 
 ```text
 applicationDomain = customer-profile
@@ -175,31 +175,31 @@ recordId          = customer-1042
 fieldName         = personalIdentifier
 ```
 
-Dịch vụ phải dựng AAD từ ngữ cảnh đáng tin: tenant đã được xác thực, ID bản ghi đang truy cập và tên trường do code kiểm soát. Không lấy toàn bộ AAD do client hoặc chính envelope trong database khai báo rồi mặc nhiên tin rằng nó mô tả đúng đối tượng cần đọc.
+The service must construct AAD from trusted context: verified tenant, accessed record ID, and code-controlled field name. Do not take all AAD fields from the client or from the database envelope itself and assume they accurately describe the target object.
 
-Nếu ciphertext của khách hàng A bị chép sang khách hàng B, dịch vụ giải mã tại B phải dùng AAD của B. Tag phải không hợp lệ vì ngữ cảnh đã thay đổi.
+If customer A's ciphertext is copied to customer B, B's decryption service must supply B's AAD. The tag must fail verification because context changed.
 
-### 7.1. Biểu diễn AAD phải không nhập nhằng
+### 7.1. AAD representation must be unambiguous
 
-Phép nối chuỗi đơn giản có thể tạo nhiều bộ giá trị khác nhau cho cùng dãy byte. Cần một encoding chuẩn tắc: chẳng hạn định dạng có thứ tự field cố định và độ dài từng thành phần.
+Simple string concatenation can allow different tuples to yield identical byte sequences. Canonical encoding is needed: e.g., fixed field order with explicit component lengths.
 
-Các bên mã hóa và giải mã phải thống nhất kiểu dữ liệu, encoding, thứ tự, giá trị mặc định và phiên bản. Không phụ thuộc vào thứ tự key tùy ý của JSON hoặc biểu diễn ngày giờ theo locale.
+Encrypting and decrypting parties must agree on types, encoding, order, defaults, and versions. Never rely on arbitrary JSON key ordering or locale-dependent date formatting.
 
-Nếu đổi tenant, đổi ID hoặc đổi tên trường là nghiệp vụ được phép, phải có luồng giải mã trong ngữ cảnh cũ rồi mã hóa lại theo ngữ cảnh mới. Không thể chỉ sao chép ciphertext sang vị trí mới và mong nó vẫn hợp lệ.
+If changing tenant, ID, or field name is an authorized business operation, provide a flow that decrypts under the old context and re-encrypts under the new context. One cannot simply copy ciphertext to a new location and expect it to stay valid.
 
-### 7.2. AAD không tự thực hiện phân quyền hoặc chống rollback
+### 7.2. AAD does not perform authorization or anti-rollback
 
-AAD gắn dữ liệu với ngữ cảnh; nó không quyết định caller có quyền xem dữ liệu trong ngữ cảnh đó hay không. Phân quyền vẫn phải được kiểm tra trước khi giải mã.
+AAD binds data to context; it does not decide whether the caller is authorized to view data in that context. Authorization still runs before decryption.
 
-Một ciphertext cũ hợp lệ với cùng AAD vẫn có thể được xác thực thành công. Nếu rủi ro gồm rollback bởi người có quyền sửa database, cần thêm cơ chế kiểm chứng phiên bản mới nhất từ trạng thái đáng tin.
+Valid old ciphertext with the same AAD will still authenticate successfully. If the threat model includes rollback by someone able to modify the database, add latest-version verification against a trusted state source.
 
-Chỉ thêm số phiên bản vào cùng bản ghi chưa đủ nếu kẻ tấn công có thể khôi phục đồng thời ciphertext và số phiên bản cũ. Nguồn xác định tính mới nhất phải được thiết kế theo khả năng tấn công này.
+Putting a version number inside the same record is insufficient if an attacker can restore both old ciphertext and old version number together. Freshness sources must be designed against that capability.
 
-AAD có thể được lưu hoặc nhìn thấy ở dạng metadata. Không đặt secret hay dữ liệu cá nhân đầy đủ vào AAD rồi coi chúng đã được che giấu.
+AAD may be stored or visible as metadata. Never place secrets or full personal data inside AAD and assume they are hidden.
 
-## 8. Định dạng lưu trữ cần có phiên bản và giới hạn
+## 8. Storage formats need versioning and bounds
 
-Một envelope minh họa:
+An illustrative envelope:
 
 ```json
 {
@@ -207,126 +207,126 @@ Một envelope minh họa:
   "suite": "AES-256-GCM",
   "dataSchemaVersion": 3,
   "keyRef": "profile-kek-generation-7",
-  "wrappedDek": "<base64 của DEK đã bọc>",
-  "nonce": "<base64 của nonce 12 byte>",
-  "ciphertextAndTag": "<base64 của ciphertext kèm tag>"
+  "wrappedDek": "<base64 of wrapped DEK>",
+  "nonce": "<base64 of 12-byte nonce>",
+  "ciphertextAndTag": "<base64 of ciphertext with tag>"
 }
 ```
 
-Các giá trị trong dấu ngoặc nhọn là mô tả, không phải ciphertext dùng để chạy thử. Đây là một định dạng thiết kế minh họa.
+Angle-bracketed values are descriptions, not test ciphertext. This is an illustrative design format.
 
-Yêu cầu parser và crypto adapter cần nêu rõ:
+Parser and crypto-adapter requirements must specify:
 
-- Chỉ chấp nhận version và suite nằm trong tập hỗ trợ do server kiểm soát.
-- Giới hạn kích thước envelope và các field trước khi cấp phát lớn hoặc gọi dịch vụ khóa.
-- Kiểm tra biểu diễn Base64, độ dài nonce và độ dài tối thiểu của ciphertext kèm tag.
-- Chỉ định tuyến keyRef vào tập khóa được workload, môi trường và mục đích cho phép.
-- Không dùng keyRef từ bản ghi làm URL tùy ý hoặc lệnh gọi một dịch vụ bên ngoài.
-- Dựng lại ngữ cảnh kỳ vọng; kiểm tra tag và chỉ trả plaintext khi toàn bộ thao tác xác thực thành công.
-- Có chính sách đọc dữ liệu phiên bản cũ và từ chối phiên bản không còn được hỗ trợ.
+- Accept only versions and suites within a server-controlled allowlist.
+- Bound envelope and field sizes before large allocations or key-service calls.
+- Validate Base64 representation, nonce length, and minimum ciphertext-plus-tag length.
+- Route `keyRef` only to keys permitted for the workload, environment, and purpose.
+- Never treat a record's `keyRef` as an arbitrary URL or call to an external service.
+- Reconstruct expected context; verify the tag and return plaintext only after full authentication succeeds.
+- Define policies for reading legacy versions and rejecting retired versions.
 
-Những metadata ảnh hưởng cách diễn giải dữ liệu, như phiên bản giao thức và schema, phải được ràng buộc bằng thiết kế xác thực phù hợp. Không để một field do người sửa database kiểm soát tự chọn nhánh giải mã yếu hơn.
+Metadata affecting how data is interpreted, such as protocol and schema versions, must be bound by appropriate authenticated design. Never let a database-editable field select a weaker decryption branch.
 
-Cơ chế bọc DEK phải bảo vệ tính toàn vẹn của khóa được bọc và sử dụng ngữ cảnh phù hợp nếu dịch vụ khóa hỗ trợ. Metadata cần thay đổi khi rewrap phải được phân biệt với ngữ cảnh bất biến của ciphertext dữ liệu. Nếu thiết kế đưa metadata đó vào AAD dữ liệu, việc thay đổi nó có thể đòi hỏi mã hóa lại dữ liệu.
+DEK wrapping must protect wrapped-key integrity and use appropriate context if the key service supports it. Metadata that must change during rewrap should be separated from immutable context bound in data ciphertext AAD; otherwise changing it may require re-encrypting data.
 
-Không log toàn bộ envelope như cách thay thế cho việc tránh log plaintext. Ciphertext, keyRef và metadata cũng là dữ liệu cần quản lý truy cập, thời hạn lưu và mức độ liên kết.
+Do not log full envelopes as a substitute for avoiding plaintext logging. Ciphertext, `keyRef`, and metadata also require access governance, retention limits, and linkability management.
 
-## 9. Luồng ghi, đọc và xử lý lỗi
+## 9. Write, read, and error-handling flows
 
-### 9.1. Luồng ghi
+### 9.1. Write flow
 
-1. Xác thực caller và kiểm tra quyền sửa đối tượng cùng trường nhạy cảm.
-2. Kiểm tra kiểu, độ dài và các quy tắc nghiệp vụ trên đầu vào.
-3. Xác định tenant, ID bản ghi và phiên bản schema từ nguồn đáng tin.
-4. Chọn DEK hoặc tạo DEK theo đơn vị đã chốt; chọn bộ cấu hình từ chính sách server.
-5. Cấp nonce và dựng AAD chuẩn tắc.
-6. Mã hóa bằng thư viện; tạo envelope theo định dạng được quản lý phiên bản.
-7. Ghi ciphertext, metadata và chỉ mục dẫn xuất được phép trong một cơ chế nhất quán.
-8. Phát event hoặc ghi audit với dữ liệu tối thiểu; không đưa plaintext vào outbox.
+1. Authenticate caller and verify permission to edit the object and sensitive field.
+2. Validate input type, length, and business rules.
+3. Determine tenant, record ID, and schema version from trusted sources.
+4. Select or generate DEK per decided granularity; select suite from server policy.
+5. Allocate nonce and build canonical AAD.
+6. Encrypt via library; construct versioned envelope.
+7. Persist ciphertext, metadata, and permitted derived indexes consistently.
+8. Emit events or write audits with minimal data; never put plaintext into outboxes.
 
-Nếu ID bản ghi do database cấp, cần thiết kế cách có ID ổn định trước khi tạo AAD hoặc dùng định danh bất biến khác. Không tùy tiện bỏ recordId khỏi ràng buộc chỉ vì luồng ghi chưa thuận tiện.
+If record IDs are database-generated, design how to obtain a stable ID before building AAD or use another immutable identifier. Never drop `recordId` from context binding merely for write-flow convenience.
 
-Nếu mã hóa hoặc bọc khóa thất bại, thao tác ghi trường phải thất bại theo hợp đồng. Không tự động chuyển sang cột plaintext dự phòng.
+If encryption or key wrapping fails, the field write must fail per contract. Never silently fall back to a plaintext backup column.
 
-### 9.2. Luồng đọc
+### 9.2. Read flow
 
-1. Xác thực caller và kiểm tra quyền trên đối tượng, trường, tenant và mục đích.
-2. Đọc ciphertext, kiểm tra cấu trúc và lựa chọn khóa trong chính sách cho phép.
-3. Dựng AAD từ ngữ cảnh truy cập hiện tại.
-4. Mở bọc DEK hoặc sử dụng cơ chế được phép của dịch vụ quản lý khóa.
-5. Giải mã và xác thực toàn bộ; nếu thất bại, không trả plaintext.
-6. Chỉ trả dạng dữ liệu mà caller được cấp quyền: đầy đủ, đã che hoặc không có trường.
-7. Ghi sự kiện truy cập nhạy cảm theo yêu cầu audit của chức năng.
+1. Authenticate caller and verify object, field, tenant, and purpose permissions.
+2. Read ciphertext, validate structure, and choose keys allowed by policy.
+3. Construct AAD from current access context.
+4. Unwrap DEK or use an authorized key-management operation.
+5. Decrypt and authenticate completely; on failure, return no plaintext.
+6. Return only the representation granted to the caller: full, masked, or field omitted.
+7. Record sensitive access event per the feature's audit requirements.
 
-Đường đọc qua batch, export, công cụ hỗ trợ và job nền phải chịu kiểm soát tương đương. Chỉ bảo vệ API giao diện người dùng không ngăn một job được cấp quyền quá rộng xuất toàn bộ dữ liệu.
+Read paths via batches, exports, support tools, and background jobs must undergo equivalent controls. Protecting only the user-facing API does not stop an over-privileged job from exporting everything.
 
-### 9.3. Hợp đồng lỗi
+### 9.3. Error contract
 
-| Tình huống | Hành vi cần đặc tả |
+| Scenario | Behavior to specify |
 |---|---|
-| Caller không có quyền | Từ chối trước giải mã; không gọi đường mở khóa cho trường đó |
-| Tag không hợp lệ hoặc AAD không khớp | Không trả plaintext; ghi nhận lỗi toàn vẹn có metadata tối thiểu |
-| Không nhận diện version hoặc suite | Từ chối theo chính sách; không thử đoán hoặc tự hạ cấp |
-| Dịch vụ khóa timeout | Áp dụng timeout, retry có giới hạn và hợp đồng lỗi đã chọn |
-| Khóa bị vô hiệu hóa | Ngừng đường đọc cần khóa; thông báo vận hành theo cơ chế quy định |
-| Envelope sai cấu trúc | Từ chối có kiểm soát, không làm lộ stack trace hoặc vật liệu khóa |
+| Caller lacks permission | Deny before decryption; do not call key-unwrap path for that field |
+| Invalid tag or AAD mismatch | Return no plaintext; record integrity error with minimal metadata |
+| Unrecognized version or suite | Reject per policy; do not guess or downgrade |
+| Key service timeout | Apply timeout, bounded retry, and chosen error contract |
+| Key disabled | Stop read paths needing that key; alert operations per defined mechanism |
+| Malformed envelope | Controlled rejection without leaking stack traces or key material |
 
-Cần phân biệt lỗi toàn vẹn với dữ liệu thực sự vắng mặt. Trả chuỗi rỗng khi giải mã thất bại có thể khiến nghiệp vụ ghi đè dữ liệu hoặc đưa ra quyết định sai.
+Distinguish integrity errors from genuinely absent data. Returning an empty string on decryption failure can cause business logic to overwrite data or make wrong decisions.
 
-Thông báo ra ngoài không nên cung cấp chi tiết giúp dò dữ liệu hoặc nội bộ khóa. Hệ thống quan sát bên trong vẫn phải phân loại đủ để xử lý nguyên nhân mà không ghi plaintext.
+External error messages must avoid details aiding probing or revealing key internals. Internal observability must still classify causes adequately for remediation without logging plaintext.
 
-## 10. Ví dụ Java tại ranh giới AEAD
+## 10. Java example at the AEAD boundary
 
-Đoạn sau minh họa thao tác AES-GCM bằng API mật mã của Java. Nó giả định DEK hợp lệ, nonce được cấp đúng chính sách và AAD đã được dựng từ ngữ cảnh đáng tin.
+The snippet below illustrates AES-GCM operations via Java's cryptographic API. It assumes a valid DEK, a nonce allocated per policy, and AAD constructed from trusted context.
 
 ```java
-// Imports cần thiết:
+// Required imports:
 // javax.crypto.Cipher
 // javax.crypto.SecretKey
 // javax.crypto.spec.GCMParameterSpec
 
-// Đầu vào do lớp dịch vụ cung cấp:
-// SecretKey dek;          // khóa AES-256 trong cấu hình minh họa
-// byte[] nonce;           // 12 byte, không lặp dưới cùng khóa
-// byte[] aad;             // ngữ cảnh chuẩn tắc
-// byte[] plaintextUtf8;   // dữ liệu hợp lệ theo hợp đồng
+// Inputs supplied by service layer:
+// SecretKey dek;          // AES-256 key in the illustrative configuration
+// byte[] nonce;           // 12 bytes, never repeated under the same key
+// byte[] aad;             // canonical context
+// byte[] plaintextUtf8;   // valid data per contract
 
 Cipher encryptor = Cipher.getInstance("AES/GCM/NoPadding");
 encryptor.init(Cipher.ENCRYPT_MODE, dek, new GCMParameterSpec(128, nonce));
 encryptor.updateAAD(aad);
 byte[] ciphertextAndTag = encryptor.doFinal(plaintextUtf8);
 
-// Ở đường đọc: nonce lấy từ envelope đã kiểm tra;
-// aad được dựng lại từ ngữ cảnh kỳ vọng của bản ghi.
+// On read path: nonce comes from validated envelope;
+// aad is reconstructed from the record's expected context.
 Cipher decryptor = Cipher.getInstance("AES/GCM/NoPadding");
 decryptor.init(Cipher.DECRYPT_MODE, dek, new GCMParameterSpec(128, nonce));
 decryptor.updateAAD(aad);
 byte[] verifiedPlaintext = decryptor.doFinal(ciphertextAndTag);
 
-// Chỉ sử dụng verifiedPlaintext sau khi doFinal hoàn tất thành công.
+// Use verifiedPlaintext only after doFinal completes successfully.
 ```
 
-Trong GCMParameterSpec, số 128 là độ dài tag tính bằng bit, tương ứng 16 byte. Với cách sử dụng này, kết quả mã hóa do provider trả về chứa ciphertext kèm tag; định dạng lưu trữ phải thống nhất cách biểu diễn này.
+In `GCMParameterSpec`, `128` is the tag length in bits, corresponding to 16 bytes. Used this way, the provider's output contains ciphertext followed by the tag; storage formats must match this representation.
 
-Nếu tag không hợp lệ, đường giải mã phải xử lý lỗi xác thực và không có fallback dùng dữ liệu chưa được xác thực. Không dùng kết quả trung gian của một luồng giải mã trước khi kiểm tra tag hoàn tất.
+If the tag is invalid, the decryption path must handle the authentication error with no fallback using unauthenticated data. Never consume intermediate output from a decryption stream before tag verification completes.
 
-Đoạn code không thực hiện phân quyền, tạo nonce, quản lý khóa, encode AAD, versioning hay audit. Những phần đó thuộc thiết kế dịch vụ và phải có kiểm thử riêng. Nó cũng không phải một lớp tiện ích đầy đủ để sao chép vào production.
+This snippet does not implement authorization, nonce generation, key management, AAD encoding, versioning, or auditing. Those belong to service design with dedicated tests. Nor is it a complete utility class to copy into production.
 
-Plaintext DEK và plaintext dữ liệu có thể xuất hiện trong bộ nhớ. Với Java, không được hứa rằng xóa một biến String hoặc gán null bảo đảm xóa sạch mọi bản sao trong bộ nhớ. Cần giảm việc tạo bản sao, giới hạn thời gian giữ dữ liệu, kiểm soát heap dump, core dump và quyền chẩn đoán theo rủi ro.
+Plaintext DEKs and plaintext data can reside in memory. In Java, never promise that clearing a `String` variable or assigning `null` guarantees wiping every copy from memory. Minimize copies, limit retention time, and control heap dumps, core dumps, and diagnostic privileges according to risk.
 
-## 11. Tìm kiếm, chỉ mục và thông tin vẫn có thể lộ
+## 11. Search, indexes, and information that can still leak
 
-### 11.1. Không hy sinh mục tiêu bảo vệ để giữ nguyên truy vấn
+### 11.1. Never sacrifice protection goals to preserve legacy queries
 
-Mã hóa ngẫu nhiên khiến hai giá trị bằng nhau thường có ciphertext khác nhau. Vì vậy, không thể kỳ vọng mọi truy vấn equality, prefix, range, sort hoặc full-text cũ tiếp tục hoạt động trên ciphertext.
+Randomized encryption makes two equal values produce different ciphertexts. Therefore, legacy equality, prefix, range, sort, or full-text queries cannot be expected to keep working on ciphertext.
 
-Nếu giải pháp là thêm một cột plaintext để tìm kiếm, phải đánh giá lại mục tiêu. Dữ liệu không còn được bảo vệ trước tài khoản đọc database theo yêu cầu ban đầu.
+If the proposed solution is adding a plaintext search column, re-evaluate the objective. Data is no longer protected against database read accounts under the initial requirement.
 
-Các lựa chọn có thể gồm giảm chức năng tìm kiếm, dùng một dịch vụ tìm kiếm có ranh giới được kiểm soát, tokenization hoặc chỉ mục dẫn xuất được thiết kế cho một nhu cầu cụ thể.
+Options include reducing search functionality, using a search service with controlled boundaries, tokenization, or derived indexes tailored to a specific need.
 
-### 11.2. Chỉ mục tìm chính xác có khóa
+### 11.2. Keyed exact-match indexes
 
-Một blind index cho equality có thể sử dụng MAC có khóa trên biểu diễn chuẩn tắc của giá trị, kèm domain và tenant phù hợp. Ví dụ ở mức thiết kế:
+A blind index for equality can use a keyed MAC over canonical representations of values, with appropriate domain and tenant binding. Design-level example:
 
 ```text
 indexInput = canonicalEncode(
@@ -339,202 +339,202 @@ indexInput = canonicalEncode(
 searchToken = HMAC(indexKey, indexInput)
 ```
 
-Không thay phép encode chuẩn tắc bằng phép nối chuỗi nhập nhằng. Không dùng cùng khóa thô cho mã hóa dữ liệu và tạo chỉ mục. Khóa chỉ mục phải có mục đích, quyền truy cập và vòng đời được đặc tả riêng; nếu dùng dẫn xuất khóa, cần cơ chế được phê duyệt.
+Never replace canonical encoding with ambiguous concatenation. Never reuse raw data-encryption keys for indexing. Index keys must have separately specified purpose, access permissions, and lifecycle; if using key derivation, use an approved mechanism.
 
-Hash không khóa của dữ liệu có miền giá trị nhỏ có thể bị dò bằng tập ứng viên. HMAC có khóa tránh cho bên chỉ giữ database tự tính token cho mọi ứng viên khi họ không có khóa, nhưng không xóa mọi rủi ro:
+Unhashed or unkeyed hashes of small-domain data can be probed via candidate lists. Keyed HMAC prevents database-only holders from computing tokens for all candidates without the key, yet does not erase all risks:
 
-- Token có thể bộc lộ quan hệ bằng nhau trong cùng phạm vi thiết kế.
-- Tần suất và mối liên kết giữa các bản ghi có thể vẫn lộ.
-- API tìm kiếm bị lạm dụng có thể trở thành đường kiểm tra ứng viên.
-- Khóa chỉ mục bị lộ cho phép tính lại token của các giá trị có thể đoán.
-- Chuẩn hóa sai có thể làm nhiều giá trị nghiệp vụ khác nhau có cùng token đầu vào.
+- Tokens reveal equality within the designed scope.
+- Frequencies and relationships across records can still leak.
+- Abused search APIs can act as candidate-checking oracles.
+- Compromised index keys allow recomputing tokens for guessable values.
+- Wrong normalization can map distinct business values to the same input token.
 
-Sau khi tìm ứng viên, dịch vụ vẫn kiểm tra quyền, giải mã và xác minh giá trị theo hợp đồng. Cần quyết định rõ hành vi khi có nhiều ứng viên hoặc khi chỉ mục và ciphertext chưa nhất quán.
+After matching candidates, the service still checks permissions, decrypts, and verifies values per contract. Explicitly decide behavior for multiple candidates or index–ciphertext mismatches.
 
-Chuẩn hóa là quyết định nghiệp vụ theo từng loại dữ liệu. Ví dụ không áp dụng quy tắc bỏ dấu hoặc chuyển chữ thường cho mọi giá trị chỉ vì tiện tìm kiếm.
+Normalization is a business decision per data type. For example, do not strip diacritics or lowercase every value just for search convenience.
 
-### 11.3. Độ dài và metadata
+### 11.3. Length and metadata
 
-Mã hóa trường không tự che độ dài, thời điểm cập nhật, trường có tồn tại hay không, số bản ghi hoặc quan hệ equality do chỉ mục tạo ra. Nếu những đặc điểm đó nhạy cảm trong mô hình đe dọa, cần đánh giá thêm cơ chế phù hợp, chẳng hạn padding được thiết kế rõ ràng.
+Field encryption does not hide length, update timestamps, field presence, record counts, or equality relationships created by indexes. If those properties are sensitive under the threat model, evaluate suitable mechanisms such as well-designed padding.
 
-Không tự đặt padding tùy ý rồi coi đó là giải pháp đầy đủ. Nó có chi phí, quy tắc giải mã và giới hạn riêng cần được kiểm chứng.
+Do not invent ad-hoc padding and treat it as a complete fix. It introduces costs, decoding rules, and limits requiring verification.
 
-## 12. Vòng đời khóa, xoay khóa và migration
+## 12. Key lifecycle, rotation, and migration
 
-### 12.1. Phân biệt rewrap với mã hóa lại dữ liệu
+### 12.1. Distinguish rewrapping from re-encrypting data
 
-| Thao tác | Thành phần thay đổi | Điều không được mặc nhiên kết luận |
+| Operation | What changes | What must not be assumed |
 |---|---|---|
-| Đổi KEK và rewrap DEK | Lớp bảo vệ DEK và metadata tương ứng | Ciphertext dữ liệu chưa chắc đã đổi |
-| Đổi DEK và mã hóa lại trường | Khóa dữ liệu, nonce và ciphertext | Mọi backup cũ chưa chắc đã được xử lý |
-| Đổi khóa chỉ mục | Search token và phiên bản chỉ mục | Luồng tìm kiếm cũ chưa chắc còn dùng được |
-| Đổi suite hoặc phiên bản AAD | Giao thức đọc ghi và có thể toàn bộ ciphertext | Reader cũ chưa chắc hiểu dữ liệu mới |
+| Rotate KEK and rewrap DEK | DEK protection layer and corresponding metadata | Data ciphertext has not necessarily changed |
+| Rotate DEK and re-encrypt field | Data key, nonce, and ciphertext | Old backups have not necessarily been updated |
+| Rotate index key | Search tokens and index version | Legacy search flows may stop working |
+| Change suite or AAD version | Read/write protocol and potentially all ciphertext | Old readers may not understand new data |
 
-Rewrap có thể không đòi hỏi giải mã rồi mã hóa lại toàn bộ trường nếu thiết kế envelope và dịch vụ khóa cho phép. Tuy nhiên, phải xác minh tính tương thích của ngữ cảnh xác thực và chính sách keyRef thay vì giả định mọi metadata đều có thể đổi độc lập.
+Rewrapping may avoid decrypting and re-encrypting every field if envelope design and key services support it. Still, verify compatibility of authenticated contexts and `keyRef` policies rather than assuming all metadata can change independently.
 
-### 12.2. Trạng thái khóa và chính sách quyền
+### 12.2. Key states and permission policies
 
-Cần phân biệt khả năng được dùng để tạo dữ liệu mới, khả năng được dùng để giải mã dữ liệu lịch sử, trạng thái vô hiệu hóa và trạng thái đã hủy. Các trạng thái cụ thể phụ thuộc nền tảng, nhưng hợp đồng ứng dụng phải rõ.
+Distinguish ability to encrypt new data, ability to decrypt historical data, disabled state, and destroyed state. Exact states depend on the platform, while application contracts must stay clear.
 
-Dịch vụ ghi chỉ dùng khóa hoặc thế hệ khóa đang được phép mã hóa. Dịch vụ đọc có thể cần một tập phiên bản lịch sử trong khoảng chuyển tiếp được giới hạn. Không thử mọi khóa trong hệ thống để đoán khóa nào đọc được dữ liệu.
+Write services use only keys or generations permitted for encryption. Read services may need a bounded set of historical versions during transitions. Never try every key in the system to guess which one reads a record.
 
-Tách vai trò quản trị vòng đời khóa và quyền đọc dữ liệu là một kiểm soát hữu ích. Cần đánh giá cả khả năng thay đổi chính sách để tự cấp quyền; chỉ tách tên hai role không chứng minh đã ngăn được việc tự nâng quyền.
+Separating key-lifecycle administration from data-read rights is a useful control. Also evaluate policy-modification rights that could self-grant access; merely naming two separate roles does not prove self-escalation is blocked.
 
-Cache DEK trong bộ nhớ có thể giảm độ trễ nhưng ảnh hưởng phản ứng khi thu hồi quyền hoặc vô hiệu hóa khóa. Phải quy định TTL, giới hạn dung lượng, quyền tiến trình và thời gian tối đa plaintext DEK có thể còn được sử dụng sau một sự kiện thu hồi.
+In-memory DEK caches reduce latency yet affect responsiveness on permission revocation or key deactivation. Specify TTL, capacity bounds, process permissions, and maximum time a plaintext DEK can remain usable after revocation.
 
-### 12.3. Migration dữ liệu đang ở dạng rõ
+### 12.3. Migrating existing plaintext data
 
-Một kế hoạch chuyển đổi có thể gồm:
+A migration plan can include:
 
-1. Chốt schema, version, parser và đường đọc tương thích trong thời gian chuyển tiếp.
-2. Thay đổi đường ghi để không tạo thêm bản ghi plaintext ngoài chính sách chuyển đổi.
-3. Mã hóa dữ liệu cũ theo lô, có checkpoint và kiểm soát quyền.
-4. Kiểm tra số lượng, lỗi, ngữ cảnh AAD và khả năng đọc lại trên dữ liệu thử.
-5. Xử lý chỉ mục, CDC, bản sao, bảng lịch sử, file tạm và backup theo phạm vi đã chốt.
-6. Loại bỏ đường đọc plaintext sau khi đáp ứng điều kiện hoàn tất.
-7. Giảm hoặc gỡ quyền migration sau khi kết thúc.
+1. Finalize schema, versions, parsers, and compatible read paths for the transition window.
+2. Update write paths so no new plaintext records appear outside migration policy.
+3. Encrypt legacy data in batches with checkpoints and access controls.
+4. Verify counts, errors, AAD contexts, and readability on test data.
+5. Handle indexes, CDC, replicas, history tables, temp files, and backups within agreed scope.
+6. Remove plaintext read paths once completion criteria pass.
+7. Reduce or remove migration privileges upon completion.
 
-Nếu tạm thời tồn tại hai dạng dữ liệu, phải có thời hạn và tiêu chí kết thúc cụ thể. Một cột plaintext “để rollback” không được tồn tại vô thời hạn mà không được ghi nhận là rủi ro còn mở.
+If two data forms coexist temporarily, set a deadline and concrete exit criteria. A plaintext column kept “for rollback” must not persist indefinitely without being logged as an open risk.
 
-Migration cần idempotent theo thiết kế. Không mã hóa lặp ciphertext như thể nó là plaintext do không kiểm tra trạng thái bản ghi.
+Migrations must be idempotent by design. Never double-encrypt ciphertext as if it were plaintext because record status wasn't checked.
 
-## 13. Logging, sao lưu, phục hồi và xóa dữ liệu
+## 13. Logging, backups, recovery, and deletion
 
-### 13.1. Quan sát mà không làm lộ nội dung
+### 13.1. Observability without leaking content
 
-Audit có thể cần ghi actor hoặc workload, loại hành động, mã mục đích, đối tượng tham chiếu, quyết định quyền, thế hệ khóa và mã kết quả. Mỗi field trong audit phải được đánh giá về mức độ nhạy cảm và thời hạn lưu.
+Audits may need actor or workload, action type, purpose code, object reference, permission decision, key generation, and result code. Each audit field must be assessed for sensitivity and retention.
 
-Không ghi plaintext, plaintext DEK, thông tin xác thực hoặc toàn bộ request chứa dữ liệu nhạy cảm. Cũng phải rà đường exception, tracing, APM, dead-letter queue, cache và file debug thuộc phạm vi chức năng.
+Never log plaintext, plaintext DEKs, credentials, or full requests holding sensitive data. Also inspect exceptions, tracing, APM, dead-letter queues, caches, and debug files within feature scope.
 
-Một sự kiện “giải mã thành công” không chứng minh người dùng đã nhìn thấy dữ liệu; một sự kiện “request thành công” không chứng minh không có đường giải mã ngoài quyền. Yêu cầu audit phải nói rõ sự kiện nào đại diện cho thao tác nào.
+A “decryption succeeded” event does not prove a user saw the data; a “request succeeded” event does not prove no unauthorized decryption occurred. Audit requirements must clarify what each event represents.
 
-### 13.2. Backup phải đi cùng khả năng phục hồi khóa
+### 13.2. Backups must pair with key recoverability
 
-Backup database có ciphertext không đủ để phục hồi nếu khóa cần thiết đã mất. Ngược lại, backup chứa cả plaintext DEK và dữ liệu làm mất ý nghĩa tách ranh giới.
+Database backups containing ciphertext cannot restore service if required keys are lost. Conversely, backups containing both plaintext DEKs and data defeat boundary separation.
 
-Kế hoạch phục hồi phải chỉ ra:
+Recovery plans must specify:
 
-- Các thế hệ khóa cần để đọc dữ liệu tại mỗi mốc backup được giữ.
-- Quyền và thủ tục cấp quyền cho môi trường khôi phục.
-- Cách kiểm tra tính toàn vẹn và đối chiếu ngữ cảnh AAD.
-- Cách bảo vệ dữ liệu khi diễn tập ngoài môi trường chính.
-- Điều kiện đo RTO và RPO cho luồng có mã hóa.
-- Việc giới hạn lại quyền và xử lý bản phục hồi sau diễn tập.
+- Key generations needed to read data at each retained backup point.
+- Permissions and procedures to grant access in recovery environments.
+- Integrity checks and AAD context reconciliation.
+- Data protection during drills outside the primary environment.
+- RTO and RPO measurement conditions for encrypted flows.
+- Re-restricting permissions and disposing of restored copies after drills.
 
-Một bài diễn tập có giá trị phải đọc được mẫu dữ liệu đã mã hóa từ các thế hệ khóa thuộc phạm vi giữ lại, bằng danh tính được cấp quyền. Đồng thời, danh tính chỉ đọc bản backup phải không có đường tự lấy plaintext.
+A meaningful drill reads sample encrypted data across retained key generations using authorized identities. Meanwhile, backup-read-only identities must have no path to obtain plaintext on their own.
 
-### 13.3. Xóa dữ liệu và giới hạn của crypto-shredding
+### 13.3. Data deletion and limits of crypto-shredding
 
-Hủy khóa có thể làm ciphertext không còn giải mã được nếu không còn bản sao khóa hoặc đường khôi phục khác. Điều kiện này phải được xác minh, không suy ra chỉ từ việc một alias đã bị đổi.
+Key destruction can render ciphertext undecryptable if no key copies or alternate recovery paths remain. This condition must be verified, not inferred solely from changing an alias.
 
-Một DEK dùng chung cho nhiều bản ghi không thể bị hủy để xóa riêng một bản ghi mà vẫn giữ khả năng đọc các bản ghi còn lại. Một wrapped DEK đã bị xóa ở database hiện tại có thể vẫn tồn tại trong backup; nếu KEK tương ứng còn dùng được thì dữ liệu lịch sử có thể vẫn đọc được.
+A DEK shared across many records cannot be destroyed to delete a single record while keeping remaining records readable. A wrapped DEK deleted from the live database may still persist in backups; if the corresponding KEK remains usable, historical data can still be read.
 
-Cần phân biệt xóa khỏi hệ thống đang hoạt động, hết thời hạn lưu backup, thu hồi quyền và hủy vật liệu khóa. Không dùng một thao tác để tuyên bố đã hoàn thành mọi loại xóa dữ liệu.
+Distinguish deleting from live systems, backup retention expiration, revoking permissions, and destroying key material. Never use one action to claim every form of data deletion is complete.
 
-## 14. Bộ yêu cầu bảo mật mẫu
+## 14. Sample security requirements
 
-Các mã sau là ví dụ để đưa vào đặc tả. Dự án phải thay tên trường, phạm vi, ngưỡng và môi trường bằng các giá trị đã chốt; không để những quyết định quan trọng ở dạng “sẽ cân nhắc”.
+The following codes are examples for specifications. Projects must replace field names, scope, thresholds, and environments with finalized values; never leave key decisions as “to be considered.”
 
-| ID | Yêu cầu có thể kiểm chứng | Bằng chứng nghiệm thu |
+| ID | Verifiable requirement | Acceptance evidence |
 |---|---|---|
-| SFE-01 | Mọi đường ghi personalIdentifier thuộc phạm vi chỉ lưu envelope đã mã hóa tại database, lịch sử và outbox | Kiểm thử API, import, batch; đối chiếu các nơi lưu bằng marker giả lập |
-| SFE-02 | Bộ cấu hình mã hóa và tập version được server cố định theo chính sách; dữ liệu không được tự chọn thuật toán ngoài tập | Kiểm thử suite/version không hỗ trợ và cấu hình triển khai |
-| SFE-03 | Nonce không được tái sử dụng dưới cùng DEK; chiến lược cấp và ngân sách sử dụng khóa phải bao phủ nhiều instance, retry và restart | Thiết kế cấp nonce, cấu hình vòng đời khóa và kiểm thử tình huống vận hành |
-| SFE-04 | Ciphertext được ràng buộc với domain, tenant, record, field và phiên bản schema đã chọn | Hoán đổi ciphertext giữa các ngữ cảnh phải thất bại xác thực |
-| SFE-05 | Caller chỉ được giải mã trường sau khi đáp ứng quyền trên đối tượng và trường, cùng điều kiện mục đích nếu có | Ma trận role/tenant/mục đích; xác minh không gọi mở khóa khi bị từ chối |
-| SFE-06 | Tag sai, AAD sai và envelope sai không được tạo plaintext đầu ra hay fallback sang lưu rõ | Ca làm hỏng từng thành phần; kiểm tra response, DB và event |
-| SFE-07 | Plaintext DEK không được lưu bền trong database, file cấu hình hoặc artifact vận hành thuộc phạm vi | Rà cấu hình, luồng bọc khóa và các nơi lưu đã liệt kê |
-| SFE-08 | KeyRef chỉ được ánh xạ tới tập khóa và môi trường được phép; caller không tự chỉ định khóa ngoài phạm vi | Ca keyRef không hợp lệ, khóa tenant khác và khóa môi trường khác |
-| SFE-09 | Log, trace, lỗi, cache bền và dead-letter queue thuộc phạm vi không chứa plaintext của trường | Kiểm tra các kênh bằng marker tổng hợp và đối chiếu đường lỗi |
-| SFE-10 | Tìm kiếm chỉ dùng cơ chế dẫn xuất đã phê duyệt với chính sách rò rỉ được chấp nhận | Thiết kế chỉ mục, phân quyền tìm kiếm và kiểm tra không tồn tại bản rõ phụ |
-| SFE-11 | Xoay khóa không tạo dữ liệu mới bằng thế hệ đã ngừng ghi; dữ liệu lịch sử được đọc theo chính sách | Kiểm thử ghi/đọc qua các thế hệ và báo cáo migration |
-| SFE-12 | Khi dịch vụ khóa lỗi, timeout hoặc bị thu hồi quyền, hệ thống giữ hợp đồng lỗi và không lưu hay trả plaintext trái phép | Fault injection; kiểm tra database, queue, response và telemetry |
-| SFE-13 | Backup trong thời hạn giữ lại có đường phục hồi dữ liệu và khóa tương ứng được kiểm soát | Diễn tập restore với dữ liệu nhiều thế hệ khóa và đo RTO/RPO |
-| SFE-14 | Thu hồi quyền, cache khóa và hủy khóa có thời hạn hiệu lực và điều kiện quan sát được | Kiểm thử cache/TTL, danh tính bị thu hồi và khả năng truy cập sau thay đổi |
-| SFE-15 | Kết thúc migration đồng nghĩa không còn đường plaintext hoạt động ngoài ngoại lệ được ghi nhận | Báo cáo phạm vi chuyển đổi, đường đọc ghi và bản sao còn giữ |
-| SFE-16 | Giới hạn dung lượng, thời gian gọi khóa và chi phí vận hành được xác định trước nghiệm thu | Kiểm thử kích thước biên, tải và lỗi trong môi trường đã chốt |
+| SFE-01 | All in-scope `personalIdentifier` write paths store only encrypted envelopes in database, history, and outbox | API, import, batch tests; inspect stores using synthetic markers |
+| SFE-02 | Cipher suite and version allowlist are fixed server-side by policy; data cannot select outside algorithms | Tests with unsupported suites/versions and deployment configs |
+| SFE-03 | Nonces are never reused under the same DEK; allocation strategy and key budgets cover multi-instance, retry, and restart | Nonce allocation design, key lifecycle configs, and operational tests |
+| SFE-04 | Ciphertext binds to chosen domain, tenant, record, field, and schema version | Swapping ciphertext across contexts fails authentication |
+| SFE-05 | Callers decrypt fields only after object, field, and applicable purpose permissions pass | Role/tenant/purpose matrix; verify key unwrap is not called when denied |
+| SFE-06 | Invalid tags, AAD, and envelopes yield no plaintext output and never fall back to plaintext storage | Corrupt each component; inspect responses, DB, and events |
+| SFE-07 | Plaintext DEKs are never durably stored in databases, config files, or operational artifacts in scope | Audit configs, key-wrapping flows, and listed stores |
+| SFE-08 | `KeyRef` maps only to permitted keys and environments; callers cannot specify out-of-scope keys | Invalid `keyRef`, cross-tenant key, and cross-environment key tests |
+| SFE-09 | In-scope logs, traces, errors, durable caches, and DLQs contain no field plaintext | Check channels using synthetic markers and error paths |
+| SFE-10 | Search uses only approved derived mechanisms with accepted leakage policies | Index design, search authorization, and verify no auxiliary plaintext exists |
+| SFE-11 | Key rotation creates no new data under write-retired generations; legacy data reads per policy | Cross-generation read/write tests and migration report |
+| SFE-12 | When KMS fails, times out, or permissions revoke, system upholds error contract without storing or returning unauthorized plaintext | Fault injection; inspect database, queues, responses, and telemetry |
+| SFE-13 | Retained backups have controlled recovery paths for both data and corresponding keys | Restore drill across multi-generation keys measuring RTO/RPO |
+| SFE-14 | Permission revocation, key caching, and key destruction have observable effective deadlines and conditions | Cache/TTL tests, revoked identities, post-change accessibility checks |
+| SFE-15 | Migration completion means no active plaintext paths remain outside documented exceptions | Migration coverage report, read/write paths, and remaining copies |
+| SFE-16 | Size limits, key-call latency, and operational budgets are defined before acceptance | Boundary-size, load, and failure tests in finalized environment |
 
-Ví dụ cụ thể hóa SFE-12:
+Concretizing SFE-12:
 
-> Khi không mở bọc được DEK trong giới hạn timeout của dịch vụ, API cập nhật hồ sơ trả lỗi theo hợp đồng và không commit thay đổi personalIdentifier, không tạo event chứa plaintext. Trường không liên quan chỉ được cập nhật riêng nếu hợp đồng giao dịch cho phép và ca thử tương ứng đã được xác định.
+> When unable to unwrap a DEK within the service timeout budget, the profile-update API returns an error per contract without committing changes to `personalIdentifier` and without emitting events containing plaintext. Unrelated fields may update independently only if transaction contracts allow and corresponding tests are defined.
 
-Ví dụ cụ thể hóa hiệu năng cho một dự án: ở 200 request/giây, dữ liệu giả lập có kích thước đã chốt và trạng thái cache được ghi rõ, p95 độ trễ tăng thêm của đường đọc trường không vượt 25 ms trong kịch bản cache-hit. Cache-miss, timeout và xoay khóa có kịch bản cùng ngưỡng riêng. Các con số này chỉ minh họa cách đặt yêu cầu đo được, không phải ngưỡng an toàn mật mã hoặc cam kết cho mọi kiến trúc.
+Performance specification example for a project: at 200 requests/second, with finalized synthetic payload sizes and documented cache state, added p95 latency on the field-read path does not exceed 25 ms in cache-hit scenarios. Cache-miss, timeout, and key-rotation scenarios have separate benchmarks and thresholds. These figures illustrate how to write measurable requirements, not cryptographic security thresholds or guarantees for every architecture.
 
-## 15. Ma trận kiểm thử theo rủi ro và tiêu chí kết luận
+## 15. Risk-based test matrix and conclusion criteria
 
-| Nhóm ca | Thao tác | Kết quả mong đợi |
+| Case group | Action | Expected result |
 |---|---|---|
-| Luồng đúng | Mã hóa rồi đọc lại dữ liệu tổng hợp hợp lệ | Giá trị nghiệp vụ khôi phục đúng trong ngữ cảnh được phép |
-| Ngẫu nhiên hóa | Mã hóa cùng giá trị nhiều lần với nonce được cấp mới | Giải mã đúng; dữ liệu thử không cho thấy nonce bị tái sử dụng |
-| Toàn vẹn | Sửa byte trong ciphertext hoặc tag | Giải mã thất bại; không trả plaintext |
-| Sai khóa | Dùng DEK khác trong kiểm thử cô lập | Xác thực thất bại, không có fallback |
-| Sai ngữ cảnh | Hoán đổi ciphertext giữa tenant, record hoặc field | Không giải mã thành công tại vị trí đích |
-| Phân quyền | Caller cùng tenant nhưng thiếu quyền xem trường | Từ chối trước đường giải mã |
-| Phân quyền tenant | Caller tenant A yêu cầu dữ liệu tenant B | Không trả dữ liệu; không mở khóa để phục vụ yêu cầu đó |
-| Version | Dùng suite/version ngoài tập và metadata không hợp lệ | Từ chối có kiểm soát |
-| Biên dữ liệu | Null, rỗng, Unicode, kích thước tối đa và vượt giới hạn | Đúng hợp đồng; không lỗi tràn cột hoặc cấp phát ngoài giới hạn |
-| Lỗi phụ thuộc | Timeout, thiếu quyền hoặc khóa bị vô hiệu hóa | Lỗi theo chính sách; không phát sinh plaintext dự phòng |
-| Logging | Kích hoạt cả nhánh thành công và nhánh lỗi bằng marker | Marker plaintext không có trong các kênh bị cấm |
-| Xoay khóa | Đọc dữ liệu cũ, ghi dữ liệu mới và chạy migration | Đúng tập khóa được phép, không mất khả năng đọc trong phạm vi hỗ trợ |
-| Backup | Restore dữ liệu thuộc nhiều thế hệ khóa | Đọc đúng bằng danh tính hợp lệ; danh tính đọc DB đơn thuần bị giới hạn |
-| Tìm kiếm | Tìm bằng token và kiểm tra quyền với các ứng viên | Đúng ngữ nghĩa, đúng tenant và không dùng bản rõ phụ |
-| Thu hồi | Giải mã trước và sau thu hồi, bao gồm cache còn nóng | Thời gian hiệu lực đúng chính sách đã đo |
+| Happy path | Encrypt then read back valid synthetic data | Business value recovers accurately within permitted context |
+| Randomization | Encrypt same value multiple times with freshly allocated nonces | Decrypts properly; test data shows no nonce reuse |
+| Integrity | Flip bytes in ciphertext or tag | Decryption fails; returns no plaintext |
+| Wrong key | Use another DEK in isolated test | Authentication fails with no fallback |
+| Wrong context | Swap ciphertext across tenants, records, or fields | Fails to decrypt at target location |
+| Authorization | Caller in same tenant lacking field-view permission | Denied before decryption path |
+| Tenant isolation | Tenant A caller requests tenant B data | Returns no data; performs no key unwrap for that request |
+| Versioning | Out-of-allowlist suite/version and invalid metadata | Controlled rejection |
+| Data boundaries | Null, empty, Unicode, max size, and oversized inputs | Matches contract; no column overflow or unbounded allocation |
+| Dependency faults | Timeouts, missing permissions, or disabled keys | Policy-compliant failure; no fallback plaintext |
+| Logging | Exercise both success and error branches with markers | Plaintext markers absent from forbidden channels |
+| Key rotation | Read legacy data, write new data, and run migration | Uses permitted keys only; no read loss in supported scope |
+| Backups | Restore data spanning multiple key generations | Readable by valid identities; DB-read-only identity stays restricted |
+| Search | Query by token and check permissions on candidates | Right semantics, right tenant, no auxiliary plaintext |
+| Revocation | Decrypt before and after revocation, including warm cache | Effective window matches measured policy |
 
-Một test “encrypt rồi decrypt trả đúng” chỉ kiểm tra một phần rất nhỏ. Cần kiểm tra tag, AAD, phân quyền, parser, phiên bản, đường lỗi và vận hành.
+A single “encrypt then decrypt returns original” test covers only a tiny fraction. Test tags, AAD, authorization, parsers, versioning, error paths, and operations.
 
-Tương tự, lấy mẫu nhiều nonce không trùng không chứng minh toán học rằng cơ chế luôn không trùng. Cần đánh giá thiết kế cấp nonce, phạm vi dùng khóa và giới hạn vận hành. Kiểm thử hỗ trợ phát hiện lỗi triển khai, không thay thế phân tích rủi ro va chạm.
+Likewise, sampling many non-colliding nonces does not mathematically prove the mechanism never collides. Evaluate nonce-allocation design, key scope, and operational limits. Testing helps uncover implementation defects without replacing collision-risk analysis.
 
-Với kiểm tra không có plaintext trong storage hoặc log, phải mô tả nguồn và nhánh đã quan sát. Không tìm thấy một marker trong một file log không chứng minh toàn bộ hệ thống không lưu plaintext ở bất kỳ đâu.
+When verifying absence of plaintext in storage or logs, document observed sources and branches. Not finding a marker in one log file does not prove the entire system stores zero plaintext anywhere.
 
-Chỉ kết luận PASS khi ca đã đi tới điểm cần kiểm chứng và thu đủ bằng chứng. Nếu không quan sát được nhánh lỗi, dịch vụ khóa chưa sẵn sàng hoặc restore chưa chạy, kết quả phải thể hiện chưa kiểm thử hoặc chưa đủ bằng chứng.
+Mark PASS only when tests reach verification points and collect sufficient evidence. If error branches went unobserved, KMS was unavailable, or restores were not run, outcomes must reflect untested or insufficient evidence.
 
-## 16. Case study: hồ sơ khách hàng nhiều tenant
+## 16. Case study: multi-tenant customer profiles
 
-Một nền tảng có ba nhóm người dùng:
+A platform has three user groups:
 
-- Nhân viên hỗ trợ cần xem tên và mã định danh đã che.
-- Nhân viên xác minh cần xem đầy đủ mã định danh của hồ sơ được giao.
-- Nhóm báo cáo chỉ cần thống kê số hồ sơ theo trạng thái.
+- Support staff need to view names and masked personal identifiers.
+- Verification staff need to view full personal identifiers for assigned cases.
+- Reporting teams need only profile counts by status.
 
-Rủi ro chính là tài khoản báo cáo đọc toàn bộ database, nhân viên hỗ trợ sử dụng API để xem giá trị đầy đủ và ciphertext bị chuyển giữa hai tenant.
+Primary risks are reporting accounts reading the entire database, support staff using APIs to read full values, and ciphertext copied across two tenants.
 
-### 16.1. Quyết định thiết kế
+### 16.1. Design decisions
 
-Database lưu envelope cho personalIdentifier. Tài khoản báo cáo không có quyền sử dụng khóa hoặc gọi đường giải mã. Luồng hỗ trợ nhận dữ liệu đã che theo thiết kế; không cấp quyền giải mã hàng loạt chỉ để tạo màn hình danh sách.
+The database stores encrypted envelopes for `personalIdentifier`. Reporting accounts have no permission to use keys or call decryption paths. Support flows receive masked data per design; never grant bulk decryption rights merely to render list screens.
 
-Nếu dữ liệu đã che được lưu riêng, phải đưa nó vào danh mục dữ liệu và đánh giá lượng thông tin lộ. Mã hóa trường đầy đủ không làm phần được lưu riêng trở nên không nhạy cảm.
+If masked data is stored separately, include it in the data inventory and evaluate disclosed information. Encrypting the full field does not make separately stored masked portions non-sensitive.
 
-Dịch vụ xác minh kiểm tra vai trò, phạm vi hồ sơ được giao và tenant trước khi giải mã. AAD ràng buộc ciphertext với tenant, hồ sơ và tên trường. Audit ghi nhận thao tác xem đầy đủ với mã mục đích và tham chiếu hồ sơ được kiểm soát.
+The verification service checks roles, assigned case scope, and tenant prior to decryption. AAD binds ciphertext to tenant, record, and field name. Audits record full-view actions with purpose codes and controlled record references.
 
-Nhu cầu tìm chính xác được giải quyết bằng chỉ mục có khóa riêng sau khi đánh giá leakage. Báo cáo thống kê sử dụng dữ liệu tối thiểu cần thiết, không mặc định đi qua đường giải mã.
+Exact-match lookup needs are served via a separately keyed index after leakage assessment. Statistical reports use minimal required data without passing through decryption by default.
 
-### 16.2. Truy vết mục tiêu, thiết kế và test
+### 16.2. Goal, design, and test traceability
 
-| Rủi ro | Yêu cầu | Thành phần thực hiện | Ca nghiệm thu |
+| Risk | Requirements | Implementing components | Acceptance cases |
 |---|---|---|---|
-| Dump database lộ mã định danh | SFE-01, SFE-07, SFE-09 | Bộ mã hóa, quản lý khóa và các luồng lưu | Kiểm tra dump và kênh lưu bằng dữ liệu tổng hợp |
-| Hỗ trợ xem giá trị đầy đủ | SFE-05 | Policy truy cập trường và API response | Caller hỗ trợ bị từ chối đường xem đầy đủ trước giải mã |
-| Sao chép ciphertext sang tenant khác | SFE-04, SFE-06 | AAD builder và AEAD adapter | Hoán đổi ciphertext; xác thực thất bại |
-| Sự cố khóa làm mất dữ liệu | SFE-11, SFE-13 | Quy trình khóa và phục hồi | Restore bản dữ liệu trước xoay khóa bằng danh tính được phép |
-| Tìm kiếm tạo bản rõ phụ | SFE-10 | Dịch vụ chỉ mục và truy vấn | Kiểm tra storage, token, quyền tìm và đối chiếu ứng viên |
+| DB dump exposes personal identifiers | SFE-01, SFE-07, SFE-09 | Encryptor, key management, storage flows | Inspect dumps and storage channels with synthetic data |
+| Support views full values | SFE-05 | Field-access policy and API responses | Support caller denied full-view path prior to decryption |
+| Ciphertext copied to another tenant | SFE-04, SFE-06 | AAD builder and AEAD adapter | Swap ciphertext; authentication fails |
+| Key incident loses data | SFE-11, SFE-13 | Key and recovery procedures | Restore pre-rotation data with authorized identity |
+| Search creates auxiliary plaintext | SFE-10 | Index and query services | Inspect storage, tokens, search permissions, candidate matching |
 
-Kiến trúc chỉ đạt mục tiêu đã nêu khi các đường sử dụng dữ liệu tương ứng được kiểm chứng. Nếu một công cụ hỗ trợ nội bộ vẫn xuất plaintext không qua policy, ranh giới bảo vệ còn thiếu dù primitive mã hóa hoạt động đúng.
+The architecture achieves stated objectives only when all corresponding data-usage paths are verified. If an internal support tool still exports plaintext outside policy, a protection boundary is missing even if cryptographic primitives work properly.
 
-## 17. Bài tập đặc tả
+## 17. Specification exercise
 
-Một hệ thống nhân sự cần lưu thông tin tài khoản nhận lương và số giấy tờ định danh. Nhóm kế toán cần xuất thông tin nhận lương, nhóm hỗ trợ chỉ cần bốn ký tự cuối và tác vụ đồng bộ chạy ban đêm đang ghi toàn bộ request vào log.
+An HR system must store payroll bank-account details and identity document numbers. Accounting needs to export payroll details, support needs only the last four characters, and a nightly sync job currently logs full requests.
 
-Hãy hoàn thành các công việc sau:
+Complete the following tasks:
 
-1. Viết hai mục tiêu bảo vệ, chỉ rõ khả năng của bên tấn công và giới hạn bảo vệ.
-2. Lập danh mục các bản sao dữ liệu, bao gồm log, queue, file xuất và backup.
-3. Chọn đơn vị sử dụng DEK; giải thích phạm vi tác động và chi phí vận hành.
-4. Định nghĩa AAD, encoding chuẩn tắc và luồng khi bản ghi chuyển tenant.
-5. Viết yêu cầu phân quyền giải mã cho hỗ trợ, kế toán và job nền.
-6. Chốt chính sách tìm kiếm và thông tin dẫn xuất chấp nhận để lộ.
-7. Viết hợp đồng khi dịch vụ khóa timeout, tag sai và khóa bị vô hiệu hóa.
-8. Thiết kế migration không để cột plaintext phụ tồn tại không thời hạn.
-9. Chọn ít nhất sáu ca kiểm thử có điểm quan sát và oracle rõ ràng.
-10. Mô tả một diễn tập phục hồi cùng điều kiện hủy hoặc thu hồi khóa.
+1. Write two protection objectives specifying attacker capabilities and protection limits.
+2. Build a data copy inventory including logs, queues, export files, and backups.
+3. Choose DEK granularity; explain blast radius and operational cost.
+4. Define AAD, canonical encoding, and the flow when a record transfers tenants.
+5. Write decryption-permission requirements for support, accounting, and background jobs.
+6. Finalize search policy and acceptable derived leakage.
+7. Write error contracts for KMS timeout, invalid tag, and disabled key.
+8. Design migration without leaving auxiliary plaintext columns around indefinitely.
+9. Choose at least six test cases with clear observation points and oracles.
+10. Describe a recovery drill alongside key destruction or revocation conditions.
 
-Một đặc tả tốt cho phép nhóm phát triển biết nơi phải đặt kiểm soát, nhóm kiểm thử biết hành vi nào là đúng và nhóm vận hành biết cách xử lý sự cố mà không phá vỡ mục tiêu bảo vệ dữ liệu.
+A strong specification lets developers know where to place controls, testers know what behavior is right, and operators know how to handle incidents without breaking data protection goals.

@@ -1,217 +1,217 @@
-# Thực hành tổng hợp: thiết kế key lifecycle
+# Integrated Practice: Designing a Key Lifecycle
 
-## 1. Mục tiêu và sản phẩm cần bàn giao
+## 1. Objectives and Deliverables
 
-**Key lifecycle**, hay vòng đời khóa mật mã, mô tả cách một khóa được tạo, gắn với mục đích, đưa vào sử dụng, giới hạn quyền, thay thế, xử lý khi có sự cố, phục hồi và kết thúc sử dụng. Thiết kế tốt phải bảo vệ dữ liệu đồng thời giữ khả năng đọc hợp lệ trong suốt thời gian dữ liệu còn cần được giữ.
+**Key lifecycle** describes how a cryptographic key is generated, bound to a purpose, activated, access-restricted, rotated, handled during incidents, recovered, and retired/destroyed. A sound design protects data while preserving valid readability throughout the period data must remain retained.
 
-Bài thực hành không yêu cầu tự viết thuật toán mật mã. Mục tiêu là chuyển tài sản, rủi ro và kiến trúc thành các yêu cầu quản lý khóa có thể triển khai và kiểm chứng.
+This exercise does not ask you to write cryptographic algorithms. The goal is to turn assets, risks, and architecture into implementable and verifiable key-management requirements.
 
-Bản nộp cần gồm:
+The submission must include:
 
-1. Phạm vi, mục tiêu bảo vệ, loại khóa và các phụ thuộc.
-2. Danh mục khóa, quan hệ khóa–dữ liệu và metadata có phiên bản.
-3. Mô hình trạng thái cùng quyền chuyển trạng thái.
-4. Chính sách tạo, sử dụng, phân phối và lưu khóa.
-5. Quy trình xoay vòng thông thường, chuyển dữ liệu và xử lý lỗi.
-6. Kịch bản nghi ngờ lộ khóa, thu hồi quyền, phục hồi và hủy.
-7. Yêu cầu đo được, tiêu chí chấp nhận, kiểm thử và bằng chứng.
-8. Rủi ro còn lại cùng người chịu trách nhiệm quyết định.
+1. Scope, protection goals, key types, and dependencies.
+2. Key inventory, key–data relationships, and versioned metadata.
+3. State model with state-transition permissions.
+4. Policies for generation, usage, distribution, and storage.
+5. Normal rotation, data re-wrapping/re-encryption, and failure-handling procedures.
+6. Suspected key-compromise scenarios, revocation, recovery, and destruction.
+7. Measurable requirements, acceptance criteria, tests, and evidence.
+8. Residual risks with accountable decision-makers.
 
-OWASP nhấn mạnh việc xác định thành phần xử lý khóa, quy tắc vòng đời, khả năng ứng phó lộ khóa và trách nhiệm sử dụng khóa. Đây là cơ sở tham khảo cho bài; mô hình trạng thái và các giá trị dưới đây là thiết kế riêng để thực hành. [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
+OWASP emphasizes identifying key-handling components, lifecycle rules, compromise-response capabilities, and usage accountability. This serves as reference baseline for the exercise; the state model and values below are dedicated practice designs. [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
 
-Mọi mốc 30, 90, 180 ngày hoặc thời gian chờ trong ví dụ đều là giả định nghiệp vụ. Không dùng chúng như thời hạn bắt buộc hoặc khuyến nghị chung cho mọi loại khóa.
+All 30-, 90-, 180-day milestones or waiting periods in examples are business assumptions. Do not treat them as mandatory deadlines or universal recommendations for every key type.
 
-## 2. Đề bài: bảo vệ báo cáo học viên nhiều tổ chức
+## 2. Problem Statement: Protecting Multi-Organization Learner Reports
 
-### 2.1. Bối cảnh và kiến trúc
+### 2.1. Context and Architecture
 
-Nền tảng phục vụ nhiều tổ chức. Worker tạo báo cáo chứa thông tin học viên; cổng tải chỉ cấp nội dung cho người đủ quyền. Kho dữ liệu và các bản sao phải được bảo vệ nếu bị đọc ngoài đường ứng dụng hợp lệ.
+The platform serves multiple organizations. Workers generate reports containing learner data; the download gateway serves content only to authorized users. Data stores and backups must be protected if read outside valid application paths.
 
-Bài tập chọn mô hình mã hóa phong bì:
+The exercise chooses envelope encryption:
 
-- Mỗi báo cáo có một khóa dữ liệu riêng.
-- Khóa dữ liệu được bảo vệ bằng khóa bọc thuộc tổ chức tương ứng.
-- Khóa bọc được quản lý trong dịch vụ khóa; ứng dụng không xuất vật liệu khóa bọc dạng rõ.
-- Một miền xử lý mật mã thực hiện thao tác với khóa dữ liệu. API nghiệp vụ và worker không nhận khóa dữ liệu dạng rõ.
-- Bản mã, khóa dữ liệu đã bọc và metadata cần thiết được lưu theo định dạng có phiên bản.
+- Each report has its own data key.
+- Data keys are protected by wrapping keys belonging to the corresponding organization.
+- Wrapping keys are managed in a key service; the application does not export plaintext wrapping-key material.
+- A cryptographic processing domain performs operations with data keys. Business APIs and workers do not receive plaintext data keys.
+- Ciphertext, wrapped data keys, and required metadata are stored in a versioned format.
 
-**DEK** là khóa dùng bảo vệ dữ liệu; **KEK** là khóa dùng bảo vệ khóa khác trong mô hình này. Khóa dữ liệu đã được bọc có thể đi cùng bản mã, còn quyền dùng khóa bọc phải được bảo vệ riêng. [OWASP Cryptographic Storage: encrypting stored keys](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#encrypting-stored-keys).
+A **DEK** is a key protecting data; a **KEK** is a key protecting another key in this model. Wrapped data keys may travel alongside ciphertext, while permissions to use wrapping keys must be protected separately. [OWASP Cryptographic Storage: encrypting stored keys](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#encrypting-stored-keys).
 
-Miền xử lý mật mã là ranh giới thiết kế, không tự là chứng nhận phần cứng hoặc bảo đảm không thể lấy khóa từ bộ nhớ. Nhóm cần chỉ rõ module, thư viện, dịch vụ và mô hình lỗi thực tế trước khi tuyên bố thuộc tính đó.
+The cryptographic processing domain is a design boundary, not automatic hardware certification or proof keys cannot be extracted from memory. Teams must specify concrete modules, libraries, services, and real threat models before claiming such properties.
 
-### 2.2. Các quyết định mẫu
+### 2.2. Sample Decisions
 
-| Nội dung | Quy tắc dùng trong bài |
+| Item | Rule used in the exercise |
 | --- | --- |
-| Phạm vi khóa bọc | Mỗi tổ chức có không gian khóa riêng; phiên bản khóa được xác định rõ |
-| Khóa dữ liệu | Một DEK mới cho mỗi báo cáo được tạo; không tái dùng để bảo vệ báo cáo khác |
-| Cơ chế bảo vệ nội dung | Cơ chế có xác thực theo bộ thuật toán và tham số do tổ chức phê duyệt |
-| Quy tắc nonce | Theo đúng cơ chế đã chọn, kể cả điều kiện đồng thời và khôi phục trạng thái |
-| Quyền dùng khóa | Tách tạo hoặc bọc khóa, mở bọc để đọc, chuyển khóa và quản trị |
-| Chu kỳ bọc dữ liệu mới | Phiên bản KEK không được dùng để bọc mới từ đúng mốc 90 ngày sau kích hoạt |
-| Báo cáo hoạt động | Thời gian giữ thông thường 30 ngày, trừ quyết định giữ hợp lệ |
-| Bản sao phục hồi | Có thể còn cần tới 180 ngày theo chính sách bản sao đã xác nhận |
-| Điều kiện hủy khóa | Không còn phụ thuộc cần đọc, không có quyết định giữ ngăn hủy, có thẩm quyền và bằng chứng |
-| Khoảng chờ hủy | Tối thiểu 7 ngày từ quyết định đưa vào chờ hủy, chỉ áp dụng trong thiết kế bài tập |
+| Wrapping key scope | Each organization has its own key space; key versions are clearly identified |
+| Data key | One fresh DEK per created report; never reused to protect another report |
+| Content protection mechanism | Authenticated mechanism per organization-approved algorithm suite and parameters |
+| Nonce rules | Strictly follow chosen mechanism, including concurrency and state-recovery conditions |
+| Key usage permissions | Separate create/wrap, unwrap-to-read, key migration, and administration |
+| New-data wrapping cycle | A KEK version must not be used for new wraps starting at 90 days post-activation |
+| Active reports | Standard retention 30 days, unless a valid hold applies |
+| Recovery backups | May remain needed up to 180 days per confirmed backup policy |
+| Destruction conditions | No remaining readable dependencies, no hold blocking destruction, proper authority and evidence |
+| Destruction waiting period | Minimum 7 days from decision to enter pending destruction, applicable in this exercise design only |
 
-Chu kỳ 90 ngày không quyết định khi nào được hủy khóa. Bản sao cũ có thể còn tham chiếu phiên bản cũ lâu hơn; thời gian giữ khóa cần xét đúng đồ thị phụ thuộc.
+The 90-day cycle does not dictate when a key may be destroyed. Old backups may reference older versions longer; key retention must follow the true dependency graph.
 
-Nếu chưa quyết định bộ thuật toán, tham số, module hoặc giới hạn sử dụng, phải ghi đầu việc xác nhận. Không báo thiết kế đã sẵn sàng chỉ vì bảng có các thời hạn.
+If algorithm suites, parameters, modules, or usage limits remain undecided, log confirmation tasks. Never report a design ready merely because a table lists durations.
 
-### 2.3. Mục tiêu và giới hạn bảo vệ
+### 2.3. Protection Goals and Limits
 
-Mã hóa giúp xử lý một số đường đọc dữ liệu trái phép nhưng không thay phân quyền trên báo cáo. Cổng tải có thể dùng khóa đúng kỹ thuật mà vẫn trả dữ liệu cho người không có quyền nếu kiểm tra nghiệp vụ sai.
+Encryption addresses certain unauthorized data-read paths yet does not replace authorization on reports. A download gateway can use keys technically accurately while still returning data to an unauthorized user if business checks fail.
 
-Không hứa xoay khóa sẽ lấy lại dữ liệu đã bị sao chép. Không coi vô hiệu tài khoản dịch vụ là đồng nghĩa vật liệu khóa đã được xuất trước đó tự mất tác dụng ngoài hệ thống.
+Never promise key rotation will reclaim already-copied data. Never assume disabling a service account invalidates key material already exported outside the system.
 
-## 3. Phân loại khóa, tham chiếu và quan hệ phụ thuộc
+## 3. Key Classification, References, and Dependencies
 
-### 3.1. Những đối tượng không được gộp chung
+### 3.1. Objects That Must Not Be Conflated
 
-| Đối tượng | Vai trò | Cách quản lý cần rõ |
+| Object | Role | Management details to clarify |
 | --- | --- | --- |
-| DEK | Bảo vệ nội dung báo cáo | Nguồn sinh, phạm vi dữ liệu, nonce và giới hạn dùng |
-| KEK | Bọc hoặc mở bọc DEK | Phiên bản, trạng thái, quyền, phụ thuộc và nơi quản lý |
-| Khóa logic | Nhóm quản lý xuyên các phiên bản | Chủ sở hữu, mục đích, chính sách và phiên bản được dùng cho ghi mới |
-| Alias hoặc tuyến hiện hành | Chỉ dẫn tới phiên bản dùng cho thao tác phù hợp | Không dùng thay lịch sử phiên bản cần đọc dữ liệu cũ |
-| Thông tin xác thực dịch vụ | Cho workload gọi dịch vụ khóa | Thời hạn, thu hồi và quyền; không phải chính DEK hoặc KEK |
-| Khóa ký, MAC hoặc TLS nếu có | Mục đích mật mã khác | Vòng đời riêng, không tự dùng chung với KEK của báo cáo |
+| DEK | Protects report contents | Generation source, data scope, nonce, and usage limits |
+| KEK | Wraps or unwraps DEKs | Version, state, permissions, dependencies, and management location |
+| Logical key | Management group spanning versions | Owner, purpose, policy, and version active for new writes |
+| Current alias or route | Pointer to version used for matching operations | Never replaces version history needed to read old data |
+| Service credentials | Used by workloads to call the key service | Lifetime, revocation, and permissions; not the DEK or KEK itself |
+| Signing, MAC, or TLS keys if any | Different cryptographic purposes | Separate lifecycles; never automatically shared with report KEKs |
 
-Thay thông tin xác thực của worker có thể cần thiết khi bị lộ quyền truy cập, nhưng không tự thay vật liệu mã hóa đã bị lộ. Ngược lại, thay KEK mà vẫn giữ danh tính trái phép có quyền mở bọc mới cũng không hoàn tất ứng phó.
+Rotating worker credentials may be needed upon access compromise, yet does not replace compromised cryptographic material. Conversely, changing KEKs while leaving unauthorized identities able to unwrap anew does not finish incident response.
 
-### 3.2. Đồ thị khóa–dữ liệu
+### 3.2. Key–Data Dependency Graph
 
 ```mermaid
 flowchart LR
-    K1["KEK tổ chức A - phiên bản 1"] -->|bảo vệ| W1["DEK báo cáo R1 đã bọc"]
-    K1 -->|bảo vệ| W2["DEK báo cáo R2 đã bọc"]
-    W1 -->|mở bọc hợp lệ| D1["DEK R1 trong miền mật mã"]
-    W2 -->|mở bọc hợp lệ| D2["DEK R2 trong miền mật mã"]
-    D1 -->|giải mã theo ngữ cảnh| C1["Bản mã R1"]
-    D2 -->|giải mã theo ngữ cảnh| C2["Bản mã R2"]
-    B["Bản sao dữ liệu và metadata cũ"] -->|còn tham chiếu| W1
-    B -->|còn tham chiếu| W2
+    K1["Org A KEK - version 1"] -->|protects| W1["Wrapped DEK of report R1"]
+    K1 -->|protects| W2["Wrapped DEK of report R2"]
+    W1 -->|valid unwrap| D1["DEK R1 in crypto domain"]
+    W2 -->|valid unwrap| D2["DEK R2 in crypto domain"]
+    D1 -->|context-bound decrypt| C1["Ciphertext R1"]
+    D2 -->|context-bound decrypt| C2["Ciphertext R2"]
+    B["Old data and metadata backups"] -->|still references| W1
+    B -->|still references| W2
 ```
 
-Mũi tên mô tả phụ thuộc logic, không phải nơi lưu DEK rõ lâu dài. Bản sao metadata vẫn có thể cần phiên bản KEK cũ dù dữ liệu hoạt động đã dùng metadata mới.
+Arrows depict logical dependencies, not long-term plaintext DEK storage. Backup metadata may still require old KEK versions even when active data uses new metadata.
 
-Khi đánh giá hủy, phải đi theo cả bản sao, tệp tạm được giữ, bản dẫn xuất và dữ liệu có quyết định giữ đặc biệt. Số bản ghi ở kho hoạt động bằng không chưa chứng minh không còn phụ thuộc.
+When evaluating destruction, trace backups, retained temp files, derivatives, and data under special holds. Zero records in the active store does not prove zero remaining dependencies.
 
-### 3.3. Danh mục khóa tối thiểu
+### 3.3. Minimum Key Inventory
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Logical key ID và version ID | Phân biệt mục quản lý với phiên bản vật liệu hoặc phiên bản dịch vụ |
-| Chủ sở hữu và tenant | Người chịu trách nhiệm dữ liệu, không gian khóa và miền sử dụng |
-| Mục đích, cơ chế, policy version | Những thao tác được phép cùng căn cứ lựa chọn |
-| Nơi quản lý | Dịch vụ, tài khoản, vùng hoặc module và phụ thuộc phục hồi |
-| generatedAt, activatedAt | Mốc tạo và kích hoạt; không tự được thay khi đổi alias |
-| newUseNotAfter | Mốc chấm dứt dùng cho bảo vệ dữ liệu hoặc DEK mới theo chính sách |
-| Trạng thái và trạng thái sự cố | Tình trạng vận hành tách với nghi ngờ hoặc xác nhận lộ khóa |
-| Quyền và chủ thể dùng | Ai bọc, mở bọc, chuyển, vô hiệu hoặc hủy |
-| Phụ thuộc | Dữ liệu hoạt động, bản sao, manifest và quyết định giữ |
-| Lịch sử thay đổi | Ai, khi nào, theo căn cứ nào, kết quả đã xác minh hay chỉ gửi lệnh |
-| Điều kiện kết thúc | Bằng chứng hết phụ thuộc, phê duyệt, khoảng chờ và kết quả hủy |
+| Logical key ID and version ID | Distinguishes management entity from key-material or service versions |
+| Owner and tenant | Data-accountable party, key space, and usage domain |
+| Purpose, mechanism, policy version | Permitted operations and selection basis |
+| Management location | Service, account, region or module, and recovery dependencies |
+| generatedAt, activatedAt | Creation and activation timestamps; never altered by alias swaps |
+| newUseNotAfter | Cutoff timestamp for protecting new data or DEKs per policy |
+| State and incident state | Operational state separated from suspected or confirmed compromise |
+| Permissions and principals | Who wraps, unwraps, migrates, disables, or destroys |
+| Dependencies | Active data, backups, manifests, and hold decisions |
+| Change history | Who, when, under what basis, verified outcome vs. command sent only |
+| Termination conditions | Zero-dependency proof, approvals, waiting period, and destruction outcome |
 
-Không lưu khóa rõ vào danh mục. Định danh, trạng thái và đồ thị phụ thuộc cũng có thể nhạy cảm, nên chỉ cho người có nhu cầu và quyền thích hợp xem.
+Never store plaintext keys in the inventory. Identifiers, states, and dependency graphs may also be sensitive; allow viewing only by those with need and proper permissions.
 
-## 4. Mô hình trạng thái và thời gian
+## 4. State and Timing Model
 
-### 4.1. Mô hình nội bộ cho phiên bản KEK
+### 4.1. Internal Model for KEK Versions
 
-| Trạng thái | Được làm trong bài tập | Không được suy ra |
+| State | Allowed in the exercise | What must not be inferred |
 | --- | --- | --- |
-| Prepared | Kiểm tra cấu hình và điều kiện trước kích hoạt | Chưa được dùng cho dữ liệu sản phẩm |
-| Active | Bọc DEK mới trong giới hạn; mở bọc hợp lệ theo quyền | Không mặc nhiên cho mọi danh tính hoặc tổ chức |
-| LegacyRead | Đọc dữ liệu cũ, hoặc phục vụ chuyển khóa theo quyền riêng | Không bọc mới cho tác vụ sản phẩm |
-| Disabled | Không dùng qua các giao diện bị chính sách vô hiệu | Không chứng minh các bản khóa rõ đã rời hệ thống cũng bị vô hiệu |
-| PendingDestruction | Giữ trạng thái chờ với mọi điều kiện cần kiểm tra | Chưa phải đã hủy; có thể còn khả năng hủy quyết định chờ theo thẩm quyền |
-| Destroyed | Không còn khả năng sử dụng hoặc phục hồi trong phạm vi đã được xác minh | Không khẳng định mọi bản sao bí mật ngoài phạm vi kiểm soát đã biến mất |
+| Prepared | Check configs and pre-activation conditions | Not yet usable for production data |
+| Active | Wrap new DEKs within limits; valid unwraps per permissions | Not inherently open to every identity or org |
+| LegacyRead | Read old data, or support key migration under dedicated rights | No new wraps for production jobs |
+| Disabled | Unused across policy-disabled interfaces | Does not prove plaintext copies outside the system are disabled |
+| PendingDestruction | Waiting state while all required conditions remain verifiable | Not yet destroyed; waiting decision may still be canceled under authority |
+| Destroyed | Unusable and unrecoverable within verified scope | Does not assert every secret copy outside control boundaries vanished |
 
-Đây là mô hình thiết kế của bài, không phải tên trạng thái bắt buộc của một tiêu chuẩn hoặc mọi dịch vụ khóa. Cần ánh xạ sang API, chính sách và hành vi thật của nền tảng.
+This is an exercise design model, not mandatory state names from a standard or every key service. Map it onto actual platform APIs, policies, and behaviors.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Prepared
-    Prepared --> Active: Kich hoat du dieu kien
-    Active --> LegacyRead: Chuyen sang phien ban moi
-    Active --> Disabled: Co lap theo tham quyen
-    LegacyRead --> Disabled: Ngung su dung va kiem tra phu thuoc
-    Disabled --> PendingDestruction: Du dieu kien va duyet
-    PendingDestruction --> Destroyed: Het khoang cho va xac minh
-    PendingDestruction --> Disabled: Huy quyet dinh cho theo tham quyen
+    Prepared --> Active: Activate when conditions met
+    Active --> LegacyRead: Cut over to new version
+    Active --> Disabled: Isolate under authority
+    LegacyRead --> Disabled: Cease use and check dependencies
+    Disabled --> PendingDestruction: Conditions met and approved
+    PendingDestruction --> Destroyed: Waiting period ends and verified
+    PendingDestruction --> Disabled: Cancel pending decision under authority
 ```
 
-Bản vẽ không tự cấp quyền chuyển trạng thái. Khi vô hiệu do nghi ngờ, muốn cho dùng lại phải có đánh giá riêng; không tự đưa về Active chỉ vì hệ thống cần hoạt động.
+The diagram does not self-grant state-transition authority. When disabled due to suspicion, resuming usage requires separate evaluation; never move back to Active merely because the system needs to run.
 
-### 4.2. Trạng thái lộ khóa là một thuộc tính riêng
+### 4.2. Compromise Status Is a Separate Attribute
 
-Có thể theo dõi Clear, Suspected hoặc Confirmed cùng hồ sơ sự cố. Một phiên bản chưa hết chu kỳ vẫn cần bị ngừng dùng sớm nếu có căn cứ phù hợp. Một phiên bản LegacyRead cũng có thể bị nghi lộ.
+Track Clear, Suspected, or Confirmed alongside incident records. A version within its normal cycle may still require early retirement given proper basis. A LegacyRead version can also be suspected compromised.
 
-Khóa đã xác nhận bị lộ không được tự quay lại dùng bình thường bằng cách đổi nhãn. Nếu cần thao tác phục vụ chuyển hoặc phục hồi có kiểm soát, phải có phạm vi, quyền và quyết định riêng.
+Keys confirmed compromised must never return to normal use via relabeling. If operations are needed for controlled migration or recovery, dedicated scope, permissions, and decisions are required.
 
-### 4.3. Quy tắc tại mốc thời gian
+### 4.3. Rules at Time Boundaries
 
-Trong bài, KEK chỉ được bọc mới khi thời điểm sử dụng nhỏ hơn `activatedAt + 90 ngày` và trạng thái cho phép. Tại đúng mốc, không được dùng cho thao tác mới. Ngày ở ví dụ này là đơn vị 24 giờ theo nguồn thời gian đã chốt, không phải tự chọn theo đồng hồ máy client.
+In this exercise, a KEK may perform new wraps only when usage time is strictly less than `activatedAt + 90 days` and state permits. Right at the boundary, disallow new operations. Days in this example are 24-hour units per the agreed time source, never client-clock chosen.
 
-Tác vụ lấy tham chiếu khóa trước mốc nhưng thực hiện thao tác sau mốc vẫn phải đáp ứng điều kiện tại thời điểm được chính sách quy định. Cần kiểm tra tuyến cũ, cache và lời gọi trực tiếp để không biến alias mới thành lớp bảo vệ duy nhất.
+Jobs retrieving a key reference before the boundary yet executing after must still meet conditions at the policy-specified time. Check old routes, caches, and direct calls so new aliases never become the sole protection layer.
 
-Mốc tạo, kích hoạt, ngừng ghi mới, ngừng đọc và hủy có ý nghĩa khác nhau. Đổi tên, sao chép hoặc mở bọc lại không được làm các mốc sử dụng của cùng vật liệu khóa tự bắt đầu lại.
+Creation, activation, stop-new-writes, stop-reads, and destruction timestamps carry distinct meanings. Renaming, copying, or re-wrapping must not restart usage clocks for the same key material.
 
-## 5. Thiết kế đường sử dụng và quyền
+## 5. Designing Usage Paths and Permissions
 
-### 5.1. Luồng tạo và đọc báo cáo
+### 5.1. Report Creation and Read Flows
 
 ```mermaid
 flowchart LR
-    W["Worker đã có tác vụ hợp lệ"] -->|dữ liệu và ngữ cảnh| C["Miền xử lý mật mã"]
-    C <-->|tạo, bọc, mở bọc theo quyền| K["Dịch vụ quản lý KEK"]
-    C -->|bản mã và metadata| S[("Kho báo cáo")]
-    U["Người dùng"] --> G["Cổng tải kiểm tra danh tính và quyền"]
-    G -->|đọc đúng báo cáo| S
-    G -->|bản mã và ngữ cảnh được xác lập| C
-    C -->|nội dung đã xác minh theo hợp đồng| G
-    G -->|nội dung được phép| U
+    W["Worker with valid job"] -->|data and context| C["Cryptographic processing domain"]
+    C <-->|create, wrap, unwrap per permissions| K["KEK management service"]
+    C -->|ciphertext and metadata| S[("Report store")]
+    U["User"] --> G["Download gateway checking identity and permissions"]
+    G -->|read exact report| S
+    G -->|ciphertext and established context| C
+    C -->|contract-verified content| G
+    G -->|permitted content| U
 ```
 
-Trong bản triển khai, phải xác định luồng nào chứa khóa dữ liệu rõ và nó ở bên trong ranh giới nào. Bài tập yêu cầu DEK rõ không trả về worker hoặc API nghiệp vụ; không tự suy rằng tiến trình đã đáp ứng chỉ vì API được đặt tên là “crypto”.
+In implementation, determine which flows carry plaintext data keys and inside which boundaries they reside. The exercise requires plaintext DEKs never return to workers or business APIs; do not assume a process complies merely because an API is named "crypto".
 
-Ngữ cảnh gồm tổ chức, báo cáo và phiên bản định dạng được xác định từ quan hệ có thẩm quyền. Không cho client tự chọn tùy ý một key reference hoặc tổ chức để dịch vụ mở bọc hộ.
+Context including organization, report, and format version comes from authoritative relationships. Never let clients choose arbitrary key references or organizations for the service to unwrap on their behalf.
 
-### 5.2. Ma trận quyền mẫu
+### 5.2. Sample Permission Matrix
 
-| Chủ thể | Quyền cần có | Quyền không tự được cấp |
+| Principal | Required permissions | Rights never self-granted |
 | --- | --- | --- |
-| Worker nghiệp vụ | Yêu cầu mã hóa báo cáo thuộc tác vụ được phép | Không đọc vật liệu KEK hoặc yêu cầu giải mã báo cáo bất kỳ |
-| Cổng tải | Yêu cầu giải mã trong phạm vi đã được kiểm tra | Không gán quyền, đổi alias hoặc hủy khóa |
-| Miền mật mã | Gọi thao tác khóa theo tenant, mục đích và dữ liệu hợp lệ | Không bỏ kiểm tra nghiệp vụ hoặc xuất khóa rõ ra kênh không được phép |
-| Tiến trình chuyển khóa | Mở bọc hoặc chuyển theo phạm vi được duyệt | Không xuất dữ liệu khách hàng hoặc chọn tổ chức tùy ý |
-| Quản trị khóa | Thực hiện thay đổi vòng đời trong quyền được giao | Không mặc nhiên đọc nội dung báo cáo |
-| Người phê duyệt hủy | Đánh giá điều kiện và duyệt theo thẩm quyền | Không tự thay bằng chứng phụ thuộc để đạt điều kiện |
+| Business worker | Request encryption of reports for permitted jobs | Cannot read KEK material or request decryption of arbitrary reports |
+| Download gateway | Request decryption within verified scope | Cannot assign permissions, change aliases, or destroy keys |
+| Crypto domain | Invoke key ops matching tenant, purpose, and valid data | Cannot bypass business checks or export plaintext keys to disallowed channels |
+| Key-migration process | Unwrap or migrate within approved scope | Cannot export customer data or choose arbitrary organizations |
+| Key administrator | Perform lifecycle changes within granted permissions | Does not inherently read report contents |
+| Destruction approver | Evaluate conditions and approve per authority | Cannot alter dependency evidence to satisfy conditions |
 
-Một người quản trị có khả năng thay chính sách để tự cấp quyền vẫn là rủi ro cần đánh giá. Tách nhãn vai trò mà cùng một người có thể sửa mọi quyền, xóa audit và đọc dữ liệu không tự tạo được phân tách hữu hiệu.
+An admin able to modify policies to self-grant access remains a risk to evaluate. Splitting role labels while one person can edit all permissions, delete audit, and read data fails to achieve effective separation.
 
-### 5.3. Vật liệu khóa, cache và dữ liệu lỗi
+### 5.3. Key Material, Caches, and Error Data
 
-Không ghi DEK rõ, KEK rõ hoặc thông tin xác thực vào log, cấu hình nguồn, ảnh triển khai hoặc bản báo lỗi. Cần kiểm tra cả dump, trace, tệp tạm và công cụ chẩn đoán có thể thu bộ nhớ.
+Never write plaintext DEKs, plaintext KEKs, or credentials into logs, source configs, deployment images, or error reports. Check dumps, traces, temp files, and diagnostic tools capable of capturing memory.
 
-Bài tập không cho giữ DEK rõ trong cache dùng chung giữa các yêu cầu. Nếu một phương án khác dùng cache, phải có chính sách riêng về thời gian, phạm vi, quyền, thu hồi và mô hình xâm nhập.
+This exercise forbids holding plaintext DEKs in caches shared across requests. If another design uses caching, establish dedicated policies for duration, scope, permissions, revocation, and threat models.
 
-Với runtime có quản lý bộ nhớ, một lệnh gán rỗng hoặc ghi đè một mảng không tự chứng minh mọi bản sao vật liệu nhạy cảm đã bị xóa khỏi mọi vùng nhớ. Yêu cầu phải phù hợp khả năng module, thư viện và môi trường được chọn.
+In managed-memory runtimes, setting null or overwriting an array does not prove every copy of sensitive material was wiped from all memory regions. Requirements must align with chosen modules, libraries, and runtime capabilities.
 
-## 6. Tạo, kích hoạt và metadata có phiên bản
+## 6. Creation, Activation, and Versioned Metadata
 
-### 6.1. Điều kiện đưa khóa vào sử dụng
+### 6.1. Conditions for Putting Keys into Service
 
-Trước khi kích hoạt, cần xác nhận mục đích, tổ chức sở hữu, cơ chế và tham số đã được duyệt, nguồn sinh phù hợp, quyền, vị trí, audit, khả năng phục hồi và người chịu trách nhiệm.
+Before activation, confirm purpose, owning organization, approved mechanism and parameters, proper generation source, permissions, location, audit, recoverability, and owner.
 
-Khóa thử không được tự chuyển thành khóa sản phẩm; không tái dùng cùng vật liệu giữa môi trường vì thuận tiện. Việc nhập khóa từ nguồn ngoài, nếu được phép, cần nguồn gốc, kiểm tra và quy trình riêng.
+Test keys must never silently turn into production keys; never reuse material across environments for convenience. Importing external keys, if permitted, requires provenance, verification, and dedicated procedures.
 
-Kích hoạt là một thay đổi trạng thái có lịch sử. Không để một đối tượng vừa tạo tự được mọi dịch vụ dùng ngay trước khi chính sách liên quan sẵn sàng.
+Activation is a stateful change with history. Never let a newly created object become usable by every service before related policies are ready.
 
-### 6.2. Metadata của đối tượng mã hóa
+### 6.2. Metadata of Encrypted Objects
 
-Một ví dụ dữ liệu thử:
+Example test data:
 
 ```json
 {
@@ -228,331 +228,331 @@ Một ví dụ dữ liệu thử:
 }
 ```
 
-Đây là tham chiếu, không phải bản mã đầy đủ. Định dạng thật còn cần dữ liệu như nonce, thẻ xác thực hoặc tham số do cơ chế yêu cầu. Những giá trị đó và bản DEK đã bọc cần được giữ, ràng buộc và đọc theo hợp đồng.
+These are references, not complete ciphertexts. Real formats also require data like nonces, authentication tags, or mechanism-mandated parameters. Those values and wrapped DEKs must be preserved, bound, and read per contract.
 
-`dek_reference` không phải vật liệu khóa. `kek_version_reference` không được lấy từ đầu vào không tin cậy để tự chọn bất kỳ khóa nào dịch vụ có quyền dùng. Các trường định tuyến, đối tượng và quan hệ tenant phải được đối chiếu với chính sách cùng dữ liệu quản lý.
+`dek_reference` is not key material. `kek_version_reference` must not come from untrusted input to select any key the service can access. Routing fields, objects, and tenant relations must reconcile against policy and managed data.
 
-### 6.3. Ngữ cảnh ổn định và ngữ cảnh có thể thay đổi
+### 6.3. Stable Context vs. Mutable Context
 
-Nếu thiết kế dùng dữ liệu liên kết được xác thực cho nội dung, cần biểu diễn có quy tắc và phiên bản. Những thuộc tính ổn định như tổ chức và báo cáo giúp ràng buộc dữ liệu vào đúng đối tượng.
+If the design uses authenticated associated data for content, specify canonical representation and versioning. Stable attributes like organization and report bind data to the exact object.
 
-Đừng gắn một thuộc tính định tuyến thường xuyên thay đổi vào phần xác thực nội dung rồi vẫn hứa rằng chỉ bọc lại khóa mà không động tới bản mã. Nếu thay thuộc tính đó làm ngữ cảnh khác, kế hoạch chuyển cần tính tới việc cập nhật bảo vệ nội dung đúng cơ chế.
+Never bind a frequently changing routing attribute into content authentication while promising key re-wrapping without touching ciphertext. If changing that attribute alters the context, migration plans must account for updating content protection per mechanism.
 
-Metadata dùng cho bọc khóa cũng cần được bảo vệ và kiểm tra trong ngữ cảnh phù hợp. Dữ liệu liên kết không được coi là bí mật chỉ vì nó được xác thực.
+Metadata used for key wrapping also needs proper protection and context checks. Associated data must not be treated as secret merely because it is authenticated.
 
-## 7. Thiết kế xoay vòng và chuyển dữ liệu
+## 7. Designing Rotation and Data Migration
 
-### 7.1. Phân biệt các thao tác
+### 7.1. Distinguishing Operations
 
-| Thao tác | Điều thay đổi | Điều không tự thay đổi |
+| Operation | What changes | What does not automatically change |
 | --- | --- | --- |
-| Đổi tuyến hoặc alias hiện hành | Khóa hoặc phiên bản được chọn cho thao tác mới | Metadata, bản mã và phụ thuộc của dữ liệu cũ |
-| Tạo phiên bản KEK mới | Vật liệu hoặc phiên bản dùng để bảo vệ DEK | DEK đã tồn tại và nội dung đã mã hóa |
-| Bọc lại DEK | Bản DEK được bảo vệ dưới KEK mới | Vật liệu DEK và bản mã nội dung nếu ngữ cảnh được thiết kế tương thích |
-| Tạo DEK mới và mã hóa lại | Khóa dữ liệu, bản mã và metadata tương ứng | Các bản sao cũ đã tồn tại ở nơi khác |
-| Thay thông tin xác thực dịch vụ | Quyền gọi và danh tính truy cập dịch vụ | Vật liệu khóa đã bị lộ hoặc dữ liệu đã bị đọc |
+| Changing current route or alias | Key or version chosen for new operations | Old data's metadata, ciphertext, and dependencies |
+| Creating a new KEK version | Material or version protecting DEKs | Existing DEKs and encrypted contents |
+| Re-wrapping DEKs | DEK wrapped under the new KEK | DEK material and content ciphertext if context is designed compatibly |
+| Creating new DEKs and re-encrypting | Data keys, ciphertexts, and matching metadata | Old copies already existing elsewhere |
+| Rotating service credentials | Service-call rights and access identities | Compromised key material or already-read data |
 
-OWASP lưu ý bọc lại DEK không đặt lại giới hạn sử dụng của chính DEK; thay DEK cho nội dung đã mã hóa cần xử lý mã hóa lại dữ liệu. Đây là khác biệt quan trọng khi chọn phương án. [OWASP: cryptoperiods and rotation](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
+OWASP notes re-wrapping DEKs does not reset usage limits of the DEK itself; changing DEKs for encrypted content requires data re-encryption. This is a vital distinction when choosing approaches. [OWASP: cryptoperiods and rotation](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
 
-Không báo “đã đổi mọi khóa dữ liệu” khi mới đổi alias hoặc đổi lớp bọc. Cũng không mặc định phải mã hóa lại mọi tệp cho mỗi lần xoay KEK thông thường nếu thiết kế và chính sách cho phép phương án khác.
+Never report "rotated all data keys" when only swapping aliases or wrapping layers. Nor assume every file must re-encrypt on every routine KEK rotation if design and policy permit alternatives.
 
-### 7.2. Quy trình xoay KEK thông thường
+### 7.2. Routine KEK Rotation Procedure
 
-Giả sử tổ chức A đang dùng K1 và chuẩn bị K2:
+Suppose organization A uses K1 and prepares K2:
 
-1. Kiểm tra tồn kho, phụ thuộc, giới hạn sử dụng và khả năng hoàn tất trước mốc ngừng bọc mới.
-2. Tạo K2, thiết lập chính sách, audit và kiểm tra truy cập bằng danh tính thử được phép.
-3. Kích hoạt tuyến bọc mới về K2 theo thao tác có phiên bản và thẩm quyền.
-4. Ngừng bọc mới bằng K1 tại những điểm thực thi cần thiết; không chỉ thay giao diện quản lý.
-5. Xác minh tác vụ mới dùng K2, kể cả nút còn cấu hình cũ và tác vụ đã giữ tham chiếu K1.
-6. Chuyển K1 sang LegacyRead theo chính sách.
-7. Nếu cần, bọc lại các DEK đang lưu dưới K2 bằng tiến trình được cấp quyền riêng.
-8. Đánh giá dữ liệu hoạt động, bản sao và quyết định giữ trước khi tiến tới vô hiệu hoặc hủy K1.
+1. Check inventory, dependencies, usage limits, and ability to finish before the stop-new-wraps milestone.
+2. Create K2, configure policy, audit, and test access using permitted test identities.
+3. Activate new wrapping route to K2 via versioned, authorized operations.
+4. Stop new wraps with K1 at required enforcement points; not just changing admin UIs.
+5. Verify new jobs use K2, including nodes with stale config and jobs holding K1 references.
+6. Transition K1 to LegacyRead per policy.
+7. If needed, re-wrap stored DEKs under K2 using a separately authorized process.
+8. Evaluate active data, backups, and holds before moving to disable or destroy K1.
 
-Dữ liệu cũ phải tra đúng phiên bản, không chỉ lấy alias mới rồi thử giải mã. Việc giữ K1 cho đọc có phạm vi và quyền riêng; nó không được cho phép worker tiếp tục dùng K1 để bọc tác vụ mới.
+Old data must look up exact versions rather than trying the new alias to decrypt. Retaining K1 for reads has dedicated scope and permissions; it must not permit workers to continue wrapping new jobs with K1.
 
-Nếu nền tảng tự xoay vật liệu phía sau một khóa logic, phải hiểu cách nó nhận diện và dùng phiên bản cũ. Không tự suy rằng API có nút “rotate” sẽ thực hiện đúng mọi bước ứng dụng cần.
+If the platform auto-rotates material behind one logical key, understand how it identifies and consumes old versions. Never assume an API with a "rotate" button handles every application-required step.
 
-### 7.3. Chuyển đổi phải chịu được gián đoạn
+### 7.3. Migration Must Tolerate Interruptions
 
-Mỗi đối tượng cần định danh chuyển, phiên bản nguồn, phiên bản đích và mốc tiến độ. Cập nhật tham chiếu DEK đã bọc cần nhất quán với metadata; lỗi giữa các bước không được làm hệ thống trỏ tới bản chưa được ghi hoàn tất.
+Each object needs a migration ID, source version, target version, and progress timestamp. Updating wrapped-DEK references must stay consistent with metadata; mid-step errors must not leave the system pointing to an incomplete write.
 
-Có thể cần kiểm tra phiên bản hoặc điều kiện so sánh trước cập nhật để hai tiến trình không ghi đè kết quả của nhau. Thử lại phải nhận biết đối tượng đã chuyển, không tự làm thay ngữ cảnh hoặc tạo nhiều kết quả không kiểm soát.
+Version checks or compare-and-swap conditions may be needed so two processes do not overwrite each other's outcomes. Retries must recognize already-migrated objects without altering contexts or creating uncontrolled duplicate outputs.
 
-Kiểm thử gồm dừng sau khi tạo bản bọc mới, trước cập nhật metadata, sau commit nhưng mất phản hồi và khi hai tiến trình cùng xử lý một đối tượng. Giữ đủ dữ liệu để tiếp tục hoặc quay lui trong phạm vi được phép mà không bật lại việc bọc mới bằng K1 trái hạn.
+Tests include stopping after creating the new wrap, before updating metadata, after commit with lost response, and two processes handling one object concurrently. Keep enough state to resume or roll back within allowed scope without unlawfully re-enabling K1 new wraps past deadline.
 
-### 7.4. Bản sao cũ là một nhóm phụ thuộc riêng
+### 7.4. Old Backups Are a Separate Dependency Group
 
-Bản sao bất biến có thể chứa DEK đã bọc bằng K1 và metadata cũ. Bọc lại dữ liệu hoạt động không tự sửa bản sao đó. Có thể cần giữ K1 cho đọc được kiểm soát đến khi các bản sao hết nhu cầu, hoặc xây dựng phương án chuyển bản sao phù hợp.
+Immutable backups may contain K1-wrapped DEKs and old metadata. Re-wrapping active data does not alter those backups. Keeping K1 for controlled reads until backups expire—or building a backup-migration plan—may be needed.
 
-Kết luận hoàn tất chuyển phải nêu phạm vi: dữ liệu hoạt động, bản sao, bản xuất hay toàn bộ tập phụ thuộc đã biết. Không dùng số đếm bằng không ở kho chính làm điều kiện duy nhất để hủy K1.
+Migration-completion conclusions must state scope: active data, backups, exports, or all known dependencies. Never use a zero count in the primary store as the sole condition to destroy K1.
 
-Nếu chính sách buộc ngừng đọc sớm hơn thời hạn dữ liệu cần giữ, đó là xung đột cần giải quyết bằng thiết kế hoặc quyết định có thẩm quyền, không để tiến trình hủy tự chọn một bên.
+If policy mandates stopping reads earlier than required data retention, that conflict must be resolved by design or authorized decision rather than letting destruction scripts pick one side.
 
-## 8. Giới hạn sử dụng, nonce và dữ liệu bị thay
+## 8. Usage Limits, Nonces, and Altered Data
 
-### 8.1. Tuổi lịch không phải giới hạn duy nhất
+### 8.1. Calendar Age Is Not the Only Limit
 
-Thiết kế phải ghi những giới hạn của cơ chế đã được chọn: lượng dữ liệu, số thao tác, độ dài đầu vào, điều kiện nonce hoặc các tham số khác. Chu kỳ 90 ngày của KEK không tự chứng minh DEK được sử dụng trong giới hạn.
+Designs must document limits of the chosen mechanism: data volume, operation count, input length, nonce conditions, or other parameters. K1's 90-day cycle does not prove DEKs stay within limits.
 
-Nếu một cơ chế yêu cầu nonce không lặp với cùng khóa, cần biết phạm vi duy nhất là gì và ai bảo đảm. Một DEK mới cho mỗi báo cáo làm thay đổi phạm vi nhưng không tự xử lý mọi lần mã hóa lại, từng phần hoặc thử lại dưới cùng DEK.
+If a mechanism requires non-repeating nonces under one key, know the uniqueness domain and who enforces it. One fresh DEK per report changes the domain yet does not automatically cover re-encryption, chunking, or retries under the same DEK.
 
-Đặc biệt, nếu tác vụ thử lại với nội dung khác nhưng tái dùng cùng DEK và nonce, thiết kế có thể vi phạm điều kiện cơ chế. Chính sách cần quy tắc về lần tạo, trạng thái và cách tiếp tục; không chỉ kiểm tra một hàm gọi riêng.
+In particular, if a job retries with different content while reusing the same DEK and nonce, the design may violate mechanism preconditions. Policy needs rules for attempts, state, and resumption rather than checking one function call in isolation.
 
-### 8.2. Đồng thời và khôi phục trạng thái
+### 8.2. Concurrency and State Recovery
 
-Xét nhiều nút, nhiều luồng, snapshot, rollback và bản nhân môi trường. Một bộ đếm nonce hoặc mốc dùng khóa được phục hồi về giá trị cũ có thể tạo tái sử dụng ngoài ý muốn.
+Consider multiple nodes, threads, snapshots, rollbacks, and cloned environments. A nonce counter or key-usage mark restored to an older value can cause unintended reuse.
 
-Không thấy trùng trong một mẫu không chứng minh thiết kế không thể trùng. Cần kết hợp đánh giá cơ chế bảo đảm, nơi lưu trạng thái, giới hạn vận hành và các phép thử chủ đích.
+Zero collisions in a sample do not prove uniqueness is guaranteed. Combine mechanism analysis, state storage, operational bounds, and deliberate tests.
 
-Khi không thể cấp giá trị an toàn hoặc không xác nhận được trạng thái khóa bắt buộc, không dùng giá trị cố định hoặc khóa mặc định để tiếp tục. Hành vi lỗi phải từ chối thao tác hoặc giữ công việc chưa hoàn tất theo hợp đồng.
+When safe values cannot be generated or mandatory key state cannot be verified, never fall back to fixed values or default keys to proceed. Failure behavior must deny operations or keep jobs incomplete per contract.
 
-### 8.3. Xác thực nội dung và ngữ cảnh
+### 8.3. Content and Context Authentication
 
-Kiểm thử sai tenant, sai báo cáo, metadata hoặc bản mã bị sửa, khóa không đúng và dữ liệu cắt cụt. Với yêu cầu xác minh toàn đối tượng trước công bố, lỗi không được để lại tệp rõ có thể tải.
+Test wrong tenant, wrong report, altered metadata or ciphertext, wrong key, and truncated data. Where whole-object verification precedes publication, errors must leave no downloadable plaintext files.
 
-Nếu dùng định dạng từng phần, phải biết xác thực phần nào và điều kiện xác nhận toàn đối tượng hoàn tất. Đổi thứ tự, bỏ hoặc lặp phần không được làm một tệp thiếu được báo là báo cáo hợp lệ.
+If using chunked formats, know what each chunk authenticates and how whole-object completion is verified. Reordering, dropping, or duplicating chunks must never let an incomplete file pass as a valid report.
 
-Giá trị tham chiếu khóa và metadata được lưu bên cạnh bản mã vẫn cần quyền sửa, kiểm tra ngữ cảnh và toàn vẹn phù hợp. “Không phải bí mật” không có nghĩa được phép thay tùy ý.
+Key references and metadata stored beside ciphertext still need write permissions, context checks, and proper integrity. "Not secret" does not mean freely modifiable.
 
-## 9. Xử lý nghi ngờ lộ khóa và thu hồi
+## 9. Handling Suspected Key Compromise and Revocation
 
-### 9.1. Phân biệt thứ gì thực sự bị ảnh hưởng
+### 9.1. Distinguish What Was Actually Affected
 
-| Tình huống | Câu hỏi và hành động cần đánh giá |
+| Scenario | Questions and actions to evaluate |
 | --- | --- |
-| Thông tin xác thực workload bị lấy | Danh tính đã dùng thao tác nào, trong thời gian nào; thu hồi quyền và thay thông tin truy cập ra sao? |
-| Có khả năng gọi mở bọc trái phép | DEK hoặc nội dung nào có thể đã được lấy; có cần thay cả khóa dữ liệu không? |
-| Vật liệu DEK bị lộ | Những bản mã nào dùng DEK đó, ai có thể giữ bản sao, cần mã hóa lại và giới hạn cấp dữ liệu thế nào? |
-| Vật liệu KEK bị lộ | Những DEK đã bọc và bản sao nào có thể bị mở ngoài hệ thống? |
-| Metadata hoặc khóa bị thay | Có bị chuyển sang khóa do đối thủ kiểm soát hoặc trả dữ liệu sai không? |
-| Mất khả dụng của dịch vụ khóa | Là lỗi dịch vụ, quyền, cấu hình hay mất vật liệu; phương án phục hồi nào giữ được bảo mật? |
+| Workload credentials stolen | Which operations did the identity run and when; how to revoke rights and rotate credentials? |
+| Potential unauthorized unwrap calls | Which DEKs or contents might have been obtained; must data keys change too? |
+| DEK material exposed | Which ciphertexts used that DEK, who may hold copies, what re-encryption and delivery limits apply? |
+| KEK material exposed | Which wrapped DEKs and backups could be unwrapped outside the system? |
+| Metadata or key altered | Was it switched to adversary-controlled keys or serving wrong data? |
+| Key service unavailable | Is it service, permission, config failure, or lost material; which recovery preserves confidentiality? |
 
-KMS không cho xuất KEK không có nghĩa danh tính có quyền gọi mở bọc không thể gây lộ dữ liệu. Ngược lại, có một lần gọi bất thường không tự chứng minh vật liệu KEK đã rời module; cần giữ đúng mức chắc chắn.
+Non-exportable KEKs in a KMS do not prevent an identity with unwrap permissions from exposing data. Conversely, one anomalous call does not prove KEK material left the module; keep certainty levels accurate.
 
-### 9.2. Trình tự ứng phó mẫu
+### 9.2. Sample Response Sequence
 
-- Ghi hồ sơ sự cố, khóa hoặc danh tính liên quan, thời điểm và bằng chứng đã biết.
-- Ngừng bảo vệ dữ liệu mới bằng phiên bản bị nghi theo thẩm quyền và phạm vi phù hợp.
-- Thu hồi quyền hoặc vô hiệu thao tác cần thiết, xác minh hiệu lực tại những điểm liên quan.
-- Giữ audit và dữ liệu cần điều tra mà không sao chép vật liệu khóa vào hồ sơ thông thường.
-- Tạo môi trường, danh tính hoặc khóa thay thế theo kế hoạch đã được đánh giá.
-- Xác định cần bọc lại, thay DEK và mã hóa lại, hoặc giữ dữ liệu ở trạng thái hạn chế.
-- Đánh giá tác động đã xảy ra và rủi ro còn lại; mở lại theo điều kiện được duyệt.
+- Record incident, affected keys or identities, timestamps, and known evidence.
+- Stop protecting new data under the suspected version per proper authority and scope.
+- Revoke permissions or disable needed operations; verify enforcement across relevant points.
+- Preserve audit and investigative data without copying key material into ordinary records.
+- Create replacement environments, identities, or keys per an evaluated plan.
+- Decide whether to re-wrap, replace DEKs and re-encrypt, or keep data restricted.
+- Assess realized impact and residual risk; reopen under approved conditions.
 
-Không hủy khóa ngay chỉ để thể hiện đã ứng cứu nếu còn cần phục hồi, điều tra hoặc dữ liệu phải được giữ. Nhưng cũng không tiếp tục dùng không giới hạn chỉ vì sợ gián đoạn; quyết định phải dựa trên tình huống và thẩm quyền.
+Do not destroy keys immediately just to look responsive if recovery, investigation, or retained data still needs them. Yet do not keep using them indefinitely out of fear of disruption; decisions must rest on facts and authority.
 
-### 9.3. Vì sao bọc lại có thể không đủ khi đã lộ?
+### 9.3. Why Re-Wrapping May Suffice Less Than Expected After Compromise
 
-Giả sử đối thủ đã có DEK hoặc có cả KEK bị lộ và bản DEK đã bọc cũ. Bọc lại cùng DEK bằng K2 không làm bản DEK mà đối thủ có trở nên vô dụng. Nếu cần bảo vệ dữ liệu mới hoặc phiên bản dữ liệu tương lai khỏi vật liệu đó, có thể phải dùng DEK mới và xử lý lại nội dung.
+Suppose an adversary already has a DEK, or both the compromised KEK and old wrapped DEK. Re-wrapping the same DEK under K2 does not invalidate the DEK copy the adversary holds. Protecting new data or future data versions from that material may require fresh DEKs and reprocessing content.
 
-Mã hóa lại vẫn không thu hồi được bản rõ hoặc bản mã cũ mà đối thủ đã có đủ khóa để đọc. Vì vậy, kết quả ứng phó phải nêu đường đã đóng và tác động không thể đảo ngược, không chỉ ghi “rotation thành công”.
+Re-encryption still cannot reclaim old plaintext or ciphertext copies the adversary already holds keys to read. Response outcomes must therefore state closed paths and irreversible impacts, rather than merely reporting "rotation succeeded".
 
-Với cơ chế có xác thực đối xứng, lộ khóa cũng có thể ảnh hưởng niềm tin vào dữ liệu được tạo dưới khóa đó. Cần xem nguồn đối chiếu và trạng thái dữ liệu trước khi chọn bản để phục hồi.
+With symmetric authentication mechanisms, key compromise can also undermine trust in data produced under that key. Check corroborating sources and data state before picking backups for recovery.
 
-### 9.4. Thu hồi quyền không phải hủy vật liệu
+### 9.4. Revoking Permissions Is Not Destroying Material
 
-Khi nguồn quản lý xác nhận một thao tác vô hiệu đã hoàn tất, yêu cầu mới thuộc phạm vi phải tuân theo trạng thái đó. Cần đặc tả thời gian hoàn tất lệnh, cơ chế lan truyền và hành vi ở từng điểm, thay vì coi một nút hiển thị Disabled là bằng chứng mọi nơi đã dừng.
+When the management source confirms a disable operation completed, new in-scope requests must obey that state. Specify command-completion time, propagation mechanisms, and per-point behavior rather than treating a UI showing Disabled as proof all nodes stopped.
 
-DEK đã được mở bọc và đang ở miền xử lý có thể không tự biến mất khi KEK bị vô hiệu. Bài tập không có cache DEK dùng chung, nhưng vẫn phải quy định công việc đang chạy, kiểm tra trước công bố và cách cô lập tiến trình nếu cần.
+Unwrapped DEKs already inside processing domains might not vanish when a KEK is disabled. While this exercise forbids shared DEK caches, still specify in-flight jobs, pre-publication checks, and process isolation if needed.
 
-Khả năng ngăn sử dụng ngoài hệ thống sau khi vật liệu đã bị xuất là một giới hạn khác. Không đặt một mục tiêu “thu hồi mọi bản khóa đã lộ” nếu không có cơ chế thực hiện.
+Preventing external use once material is exported is a separate limit. Never set a goal to "revoke all leaked key copies" lacking an enforceable mechanism.
 
-## 10. Phục hồi và kết thúc vòng đời
+## 10. Recovery and End of Lifecycle
 
-### 10.1. Phục hồi cần một tập phụ thuộc đầy đủ
+### 10.1. Recovery Requires a Complete Dependency Set
 
-Dữ liệu phục hồi có thể cần bản mã, DEK đã bọc, version ID của KEK, schema ngữ cảnh, metadata đối tượng, danh tính dịch vụ và chính sách quyền. Khôi phục mỗi kho tệp không tự bảo đảm đọc được nội dung.
+Data recovery may need ciphertext, wrapped DEKs, KEK version IDs, context schemas, object metadata, service identities, and permission policies. Restoring only the file store does not guarantee readable content.
 
-Với KEK không xuất được, khả năng phục hồi phụ thuộc tính năng của dịch vụ, tài khoản, vùng và cơ chế bảo vệ đã chọn. Không yêu cầu nhân viên sao chép khóa rõ ra tệp để tạo một “bản backup” không được phép.
+With non-exportable KEKs, recoverability depends on chosen service features, accounts, regions, and protection mechanisms. Never ask staff to copy plaintext keys to files to create an unauthorized "backup".
 
-Phải xác nhận kịch bản mất mát nào được hỗ trợ: mất một nút, mất vùng xử lý, lỗi chính sách, xóa nhầm hay mất toàn bộ khả năng truy cập dịch vụ khóa. Bằng chứng cho kịch bản đầu không thay cho kịch bản cuối.
+Confirm which loss scenarios are supported: single-node loss, processing-region loss, policy error, accidental deletion, or total loss of key-service access. Evidence for the first scenario does not cover the last.
 
-### 10.2. Diễn tập bản sao cũ
+### 10.2. Old-Backup Drills
 
-Bài diễn tập cần một bản sao còn dùng K1, trong khi hệ thống hiện hành đã dùng K2 và một số quyền đã bị thu hồi. Mục tiêu là đọc được dữ liệu còn được phép giữ bằng đúng phiên bản, đồng thời không tái mở quyền cũ.
+Drills need a backup still using K1 while the live system uses K2 and some permissions were revoked. The goal is reading retained authorized data with the exact version while not reopening revoked permissions.
 
-Nếu bản sao có metadata khóa không còn trong danh mục hiện hành, cần cách đối chiếu có kiểm soát. Không thử tất cả khóa mà dịch vụ có thể truy cập rồi lấy kết quả nào giải mã được; cách đó có thể che lỗi quan hệ tổ chức và định tuyến.
+If the backup has key metadata absent from the current inventory, use controlled reconciliation. Never brute-force every key the service can access and take whichever decrypts; that can mask organization-relationship and routing bugs.
 
-Mục tiêu thời gian và điểm phục hồi phải được quyết định riêng theo nghiệp vụ. “Đọc được một tệp thử” không tự chứng minh phục hồi mọi dữ liệu, trong mọi kịch bản, đúng thời hạn.
+Time and recovery-point objectives must be decided separately by the business. "Successfully decrypting one test file" does not prove full recovery of all data, in all scenarios, on time.
 
-### 10.3. Điều kiện đưa vào chờ hủy
+### 10.3. Conditions to Enter Pending Destruction
 
-Trước PendingDestruction, yêu cầu:
+Before PendingDestruction, require:
 
-1. Khóa không còn được dùng cho bảo vệ mới.
-2. Đã kiểm tra dữ liệu hoạt động, bản sao, bản dẫn xuất và quan hệ bọc khóa.
-3. Mọi dữ liệu còn phải đọc có phương án hợp lệ đã được xác minh.
-4. Không có quyết định giữ hoặc nghĩa vụ áp dụng ngăn hành động đó.
-5. Có người đề xuất, người duyệt độc lập theo chính sách và căn cứ đủ rõ.
-6. Có hồ sơ trạng thái, phạm vi, kết quả kiểm tra và ngày sớm nhất được hủy.
+1. Key is no longer used for new protection.
+2. Active data, backups, derivatives, and key-wrapping relationships have been checked.
+3. All data still requiring readability has a verified valid path.
+4. No holds or applicable obligations block that action.
+5. Proposer, independent approver per policy, and clear justification exist.
+6. Records exist for state, scope, check results, and earliest destruction date.
 
-Khoảng chờ 7 ngày của bài tập chỉ bắt đầu sau quyết định hợp lệ. Đến cuối khoảng chờ phải kiểm tra lại điều kiện; hết thời gian không tự biến một quyết định sai thành được phép.
+The exercise's 7-day waiting period starts only after a valid decision. At the end of waiting, re-verify conditions; elapsed time alone does not turn a wrong decision into an authorized one.
 
-### 10.4. Hủy, xóa tham chiếu và xóa dữ liệu là ba việc khác nhau
+### 10.4. Destruction, Deleting References, and Deleting Data Are Three Different Things
 
-Xóa alias hoặc bản ghi ứng dụng không chứng minh vật liệu khóa đã bị hủy. Gửi yêu cầu hủy theo lịch cũng chưa phải hủy hoàn tất. Cần đối chiếu trạng thái dịch vụ, các bản sao được quản lý và phạm vi xác minh.
+Deleting an alias or application record does not prove key material was destroyed. Scheduling destruction also does not mean destruction completed. Reconcile service state, managed copies, and verification scope.
 
-Việc mất khả năng giải mã bằng hủy khóa chỉ có ý nghĩa trong phạm vi không còn bản vật liệu có thể dùng để khôi phục quyền đọc. Bản rõ đã xuất hoặc DEK rõ bị giữ ở nơi khác không bị xóa chỉ vì KEK trong dịch vụ bị hủy.
+Losing decryption capability via key destruction holds meaning only where no recoverable key material remains to restore read capability. Exported plaintext or plaintext DEKs kept elsewhere are not erased merely because a KEK in the service was destroyed.
 
-Không hủy một KEK dùng chung để xóa riêng một báo cáo nếu còn báo cáo khác phụ thuộc. Ngay cả khi đã xóa bản DEK bọc ở kho hoạt động, các bản sao cũ của nó vẫn có thể cần được xét trước khi tuyên bố không thể đọc nữa.
+Never destroy a shared KEK to erase one single report if other reports still depend on it. Even after deleting wrapped DEKs in the active store, old backups of them may still need examination before declaring unreadability.
 
-Kết quả phải ghi việc nào đã thực hiện, trên phiên bản và miền nào, cùng giới hạn. Không dùng thuật ngữ “crypto-shredding” thay cho bằng chứng về toàn bộ phụ thuộc trong phạm vi yêu cầu.
+Outcomes must state what was executed, on which versions and domains, along with limits. Never use the term "crypto-shredding" in place of evidence covering all in-scope dependencies.
 
-## 11. Chuyển thiết kế thành yêu cầu có thể kiểm chứng
+## 11. Translating Design into Verifiable Requirements
 
-| Yêu cầu | Cam kết | Bằng chứng chính |
+| Requirement | Commitment | Key evidence |
 | --- | --- | --- |
-| KL-01 | Mỗi loại khóa có mục đích, chủ sở hữu, version ID, trạng thái và phụ thuộc được quản lý | Danh mục, schema, lịch sử và kiểm tra phát hiện đối tượng ngoài danh mục |
-| KL-02 | Tạo và kích hoạt đáp ứng chính sách cơ chế, nguồn sinh, quyền và môi trường | Đánh giá cấu hình, module và ca kích hoạt không đủ điều kiện |
-| KL-03 | API nghiệp vụ không nhận vật liệu KEK hoặc DEK rõ ngoài ranh giới đã chốt | Kiểm tra giao diện, log, trace, dữ liệu lỗi và nơi xử lý vật liệu |
-| KL-04 | Thao tác khóa giữ đúng tenant, mục đích, chủ thể và quyền nghiệp vụ | Ca sai tổ chức, sai thao tác, sai ngữ cảnh và danh tính ngoài phạm vi |
-| KL-05 | Không bọc mới bằng phiên bản hết thời hạn hoặc đã ngừng dùng | Ca trước, đúng, sau mốc; tuyến cũ, cache và tác vụ đã giữ tham chiếu |
-| KL-06 | Xoay và chuyển giữ dữ liệu đọc được theo chính sách, chịu được thử lại và đồng thời | Ca chuyển một phần, lỗi giữa các bước và đối chiếu metadata |
-| KL-07 | Nonce và giới hạn sử dụng đáp ứng cơ chế trên toàn phạm vi dùng chung | Đánh giá thiết kế, ca thử lại, khởi động lại, rollback và đồng thời |
-| KL-08 | Có hành vi ứng phó đúng cho nghi ngờ lộ danh tính, DEK hoặc KEK | Diễn tập cô lập, thay thế, chọn chuyển dữ liệu và đánh giá phần còn lại |
-| KL-09 | Phục hồi dữ liệu cùng khóa, metadata và quyền hiện hành trong phạm vi đã chốt | Diễn tập bản sao cũ, phiên bản cũ, thiếu phụ thuộc và quyền đã thu hồi |
-| KL-10 | Hủy chỉ xảy ra khi đủ điều kiện, đúng thẩm quyền, qua khoảng chờ và được xác minh | Ca còn phụ thuộc, giữ đặc biệt, hủy quyết định chờ và hủy hoàn tất |
-| KL-11 | Hoạt động vòng đời và dùng khóa được ghi theo chính sách, không chứa vật liệu bí mật | Truy vết danh tính, phiên bản, mục đích, quyết định, kết quả và lỗi |
+| KL-01 | Every key type has managed purpose, owner, version ID, state, and dependencies | Inventory, schemas, history, and out-of-inventory detection checks |
+| KL-02 | Creation and activation meet mechanism, generator, permission, and environment policies | Config/module reviews and ineligible-activation tests |
+| KL-03 | Business APIs receive no plaintext KEK or DEK material outside finalized boundaries | Interface checks, logs, traces, errors, and material-handling locations |
+| KL-04 | Key operations enforce tenant, purpose, principal, and business permissions | Wrong-org, wrong-op, wrong-context, and out-of-scope identity tests |
+| KL-05 | No new wraps using expired or retired versions | Before, at, after boundary; stale routes, caches, and pre-fetched reference jobs |
+| KL-06 | Rotation and migration keep data readable per policy, tolerating retries and concurrency | Partial migration, mid-step faults, and metadata reconciliation tests |
+| KL-07 | Nonces and usage limits comply with mechanism across full shared scope | Design reviews, retry, restart, rollback, and concurrency tests |
+| KL-08 | Proper incident response for suspected credential, DEK, or KEK compromise | Drills for isolation, replacement, migration selection, and residual assessment |
+| KL-09 | Recover data alongside keys, metadata, and current permissions within finalized scope | Drills on old backups, old versions, missing dependencies, and revoked rights |
+| KL-10 | Destruction occurs only when eligible, authorized, past waiting period, and verified | Active dependencies, holds, canceling pending decisions, and verified completion |
+| KL-11 | Lifecycle and key-usage events logged per policy without secret material | Trace identities, versions, purposes, decisions, outcomes, and errors |
 
-Các hàng là tóm tắt cần được chia thành yêu cầu chi tiết nếu có nhiều cam kết độc lập. Không đóng KL-06 chỉ vì alias đã đổi, hoặc đóng KL-09 vì một bản sao lưu có thông báo thành công.
+Rows are summaries that must split into detailed requirements when containing multiple independent commitments. Do not close KL-06 merely because an alias swapped, or close KL-09 because a backup job reported success.
 
-### 11.1. Ví dụ yêu cầu tại thời điểm cắt chuyển
+### 11.1. Example Requirement at Cutover Time
 
 ```text
-KL-05 — Ngừng bọc mới bằng K1
+KL-05 — Stop New Wraps Using K1
 
-Khi phiên bản K1 chạm newUseNotAfter hoặc được nguồn có thẩm quyền
-chuyển sang trạng thái không cho bọc mới, mọi thao tác bọc mới thuộc
-phạm vi phải bị từ chối với K1.
+When version K1 reaches newUseNotAfter or is transitioned by an authoritative
+source to a state disallowing new wraps, all in-scope new-wrap operations
+must be rejected for K1.
 
-Tác vụ đã lấy tham chiếu K1 trước mốc không được dùng tham chiếu đó
-để vượt điều kiện tại thời điểm thực hiện thao tác.
+Jobs that fetched a K1 reference prior to the boundary must not use that reference
+to bypass conditions at the time the operation executes.
 
-Chuyển sang K2 chỉ theo tuyến và chính sách được phê duyệt.
-Không dự phòng về K1 trái trạng thái khi K2 hoặc dịch vụ khóa lỗi.
+Cut over to K2 only along approved routes and policies.
+Do not fall back to K1 against state when K2 or the key service fails.
 ```
 
-Bọc lại để chuyển khóa có quyền và ngữ nghĩa riêng: K1 có thể là khóa nguồn để mở bọc, không phải khóa đích cho bảo vệ mới. Kiểm thử cần phân biệt hai hành động này.
+Re-wrapping for key migration has distinct permissions and semantics: K1 may serve as source key to unwrap, never as target key for new protection. Tests must distinguish these two actions.
 
-### 11.2. Audit không chứa vật liệu khóa
+### 11.2. Audit Without Containing Key Material
 
-Sự kiện nên có key reference, phiên bản, tenant, thao tác, chủ thể, căn cứ phê duyệt, trạng thái trước và sau, thời điểm, kết quả và định danh công việc. Không ghi khóa rõ hoặc toàn bộ phản hồi dịch vụ có thể chứa vật liệu nhạy cảm.
+Events should carry key reference, version, tenant, operation, principal, approval basis, before/after states, timestamp, outcome, and job ID. Never log plaintext keys or full service responses that might hold sensitive material.
 
-Gửi lệnh và quan sát kết quả có thể là hai sự kiện. Thay chính sách quyền, bật lại, đổi tuyến, chuyển và hủy cũng cần truy vết. Miền audit phải có quyền và vòng đời phù hợp, không do mọi chủ thể dùng khóa tự sửa.
+Sending a command and observing completion may be two events. Policy changes, re-enabling, route swaps, migration, and destruction also need traceability. The audit domain needs proper permissions and lifecycles rather than being editable by every key user.
 
-### 11.3. Truy vết rủi ro tới yêu cầu
+### 11.3. Tracing Risks to Requirements
 
 ```text
-Rủi ro: hủy K1 khi bản sao vẫn chứa DEK bọc bằng K1
-  -> Danh mục phụ thuộc và thời hạn giữ
+Risk: destroying K1 while backups still contain K1-wrapped DEKs
+  -> Dependency catalog and retention durations
   -> KL-01, KL-09, KL-10
-  -> Thiết kế manifest, quyền phục hồi và chặn hủy
-  -> Ca phục hồi bản sao cũ, ca hủy khi còn phụ thuộc
-  -> Bằng chứng theo phiên bản dịch vụ, cấu hình và dữ liệu thử
-  -> Quyết định tiếp tục giữ, chuyển hoặc kết thúc vòng đời
+  -> Manifest design, recovery permissions, and destruction blocks
+  -> Old-backup recovery tests, destruction-with-dependencies tests
+  -> Evidence by service version, configuration, and test data
+  -> Decisions to retain, migrate, or end lifecycle
 ```
 
-Từ một yêu cầu phải tìm được rủi ro và điều kiện cần chứng minh. Từ một thay đổi dịch vụ hoặc chính sách phải tìm được bằng chứng bị ảnh hưởng, không chỉ ticket triển khai.
+From a requirement, trace back to risks and conditions to prove. From a service or policy change, trace forward to affected evidence—not just implementation tickets.
 
-## 12. Bộ kiểm thử và diễn tập
+## 12. Test Suite and Drills
 
-| Ca | Tình huống | Điều phải chứng minh |
+| Case | Scenario | What must be proven |
 | --- | --- | --- |
-| TC-KL-01 | Tạo khóa thử, sai môi trường hoặc cấu hình chưa duyệt | Không tự kích hoạt thành khóa sản phẩm |
-| TC-KL-02 | Danh tính bọc gọi mở bọc, tenant A dùng khóa B | Từ chối theo quyền, không lộ khóa hoặc nội dung |
-| TC-KL-03 | Mã hóa và giải mã hợp lệ, sai ngữ cảnh, metadata hoặc bản mã bị sửa | Đúng dữ liệu khi hợp lệ; lỗi không công bố nội dung ngoài hợp đồng |
-| TC-KL-04 | Trước, đúng và sau mốc 90 ngày | Không bọc mới sau biên, không đặt lại tuổi chỉ vì đổi alias |
-| TC-KL-05 | Tác vụ giữ K1 trước cắt chuyển, thực hiện sau đó | Không vượt trạng thái bằng tham chiếu cũ |
-| TC-KL-06 | Đổi tuyến, chuyển một phần và mất phản hồi | Dữ liệu cũ và mới được định tuyến đúng; thử lại không làm hỏng metadata |
-| TC-KL-07 | Hai tiến trình chuyển cùng đối tượng | Không ghi đè ngoài điều kiện, không trỏ tới bản bọc chưa hoàn tất |
-| TC-KL-08 | Khởi động lại hoặc phục hồi trạng thái sinh nonce | Không vi phạm quy tắc cơ chế do trạng thái cũ |
-| TC-KL-09 | Dịch vụ khóa timeout, từ chối hoặc bị vô hiệu | Không dùng khóa mặc định, không lưu rõ, không công bố thành công giả |
-| TC-KL-10 | Lộ quyền gọi dịch vụ, nghi lộ DEK hoặc KEK | Chọn đúng phạm vi cô lập và chuyển, không coi mọi tình huống như nhau |
-| TC-KL-11 | Phục hồi bản sao còn K1 sau khi hệ thống dùng K2 | Đọc dữ liệu hợp lệ đúng phiên bản, giữ quyền hiện hành |
-| TC-KL-12 | Đề nghị hủy khi còn bản sao hoặc giữ đặc biệt | Bị chặn; không tự hủy khi hết khoảng chờ mà điều kiện chưa đạt |
-| TC-KL-13 | Hủy được duyệt, sau đó thử dùng hoặc phục hồi trong phạm vi | Kết quả đúng trạng thái và khả năng còn lại được ghi rõ |
-| TC-KL-14 | Log, dump và báo lỗi trong các ca trên | Không làm vật liệu bí mật rời nơi được phép |
+| TC-KL-01 | Create test key, wrong environment, or unapproved config | Does not auto-activate into production keys |
+| TC-KL-02 | Wrap-only identity calls unwrap; tenant A uses B's key | Denied per permissions; leaks no key or content |
+| TC-KL-03 | Valid encrypt/decrypt, wrong context, altered metadata or ciphertext | Exact data when valid; failures release no out-of-contract content |
+| TC-KL-04 | Before, at, and after 90-day mark | No new wraps past boundary; age not reset by alias swap |
+| TC-KL-05 | Job holds K1 pre-cutover, executes afterward | Does not bypass state via old reference |
+| TC-KL-06 | Route change, partial migration, and lost responses | Old and new data route accurately; retries corrupt no metadata |
+| TC-KL-07 | Two processes migrating the same object | No unconditional overwrites; never points to incomplete wrap |
+| TC-KL-08 | Restart or restore nonce-generator state | Violates no mechanism rules due to stale state |
+| TC-KL-09 | Key service timeout, denial, or disablement | Uses no default keys, stores no plaintext, reports no false success |
+| TC-KL-10 | Service-call credential leak, suspected DEK or KEK leak | Picks right isolation and migration scope without treating all scenarios identically |
+| TC-KL-11 | Restore backup still on K1 after system moved to K2 | Valid data readable with right version; preserves current permissions |
+| TC-KL-12 | Destruction requested while backups or holds exist | Blocked; does not auto-destroy when waiting ends if conditions fail |
+| TC-KL-13 | Approved destruction, then attempt use or in-scope recovery | Outcome matches state and remaining capabilities clearly recorded |
+| TC-KL-14 | Logs, dumps, and error reports across above cases | No secret material leaves permitted locations |
 
-### 12.1. Cách tạo bằng chứng
+### 12.1. Creating Evidence
 
-Dùng khóa, dữ liệu và danh tính thử trong môi trường được phép. Không hủy hoặc vô hiệu khóa sản phẩm chỉ để hoàn thành bài tập. Các thao tác không đảo ngược trong kiểm thử cần fixture và phạm vi được chuẩn bị riêng.
+Use test keys, data, and identities in permitted environments. Never destroy or disable production keys just to complete an exercise. Irreversible test operations require dedicated fixtures and scope.
 
-Lưu phiên bản yêu cầu, chính sách mật mã, module hoặc dịch vụ, cấu hình, trạng thái, dữ liệu thử, phương pháp và kết quả. Chỉ lưu tham chiếu an toàn; không chép vật liệu khóa thật vào báo cáo.
+Record requirement versions, cryptographic policies, modules or services, configs, states, test data, methods, and results. Record safe references only; never copy real key material into reports.
 
-Một ca với mock có thể thử nhánh lỗi của ứng dụng, nhưng không chứng minh quyền hoặc vòng đời trên dịch vụ thật. Cần bằng chứng tích hợp phù hợp cho cam kết đó.
+A mocked test can exercise application failure branches, yet does not prove real service permissions or lifecycles. Matching integration evidence is required for those commitments.
 
-### 12.2. Giới hạn kết luận
+### 12.2. Limits of Conclusions
 
-Không thấy khóa trong một lần tìm kiếm log không chứng minh mọi dump và bản sao đều không có khóa. Không thấy nonce trùng trong mẫu không chứng minh duy nhất trong mọi lần chạy. Đổi alias thành công không chứng minh chuyển dữ liệu xong.
+Not finding a key in one log search does not prove all dumps and backups are free of keys. Zero nonce collisions in a sample does not prove uniqueness across all runs. Swapping an alias successfully does not prove data migration finished.
 
-Một lần giải mã từ bản sao thành công chứng minh phần dữ liệu và phụ thuộc đã thử, không tự bao phủ mọi kịch bản mất vùng. Phần chưa xác minh cần giữ trạng thái riêng; không biến kế hoạch thành bằng chứng hiệu lực.
+One successful backup decryption proves the tested data and dependencies, without automatically covering every regional-loss scenario. Unverified portions keep separate statuses; never turn plans into effectiveness evidence.
 
-Cần đánh giá lại khi đổi dịch vụ khóa, quyền, cơ chế, ngữ cảnh, chính sách giữ, nơi sao lưu hoặc đường quản trị. Bằng chứng cũ chỉ còn được dùng trong phạm vi có căn cứ giữ nguyên.
+Re-evaluate when changing key services, permissions, mechanisms, contexts, retention policies, backup locations, or admin paths. Old evidence remains usable only within scope justified to remain unchanged.
 
-## 13. Tự đánh giá và các lỗi thường gặp
+## 13. Self-Evaluation and Common Mistakes
 
-### 13.1. Thang điểm minh họa
+### 13.1. Illustrative Rubric
 
-| Nhóm | Điểm tối đa | Dấu hiệu bài làm tốt |
+| Group | Max points | Signs of a strong submission |
 | --- | --- | --- |
-| Phạm vi và mô hình khóa | 20 | Phân biệt vật liệu, tham chiếu, phiên bản, mục đích và tenant |
-| Trạng thái và quyền | 20 | Có điều kiện chuyển, biên thời gian và thẩm quyền |
-| Xoay, chuyển và giới hạn dùng | 25 | Phân biệt bọc lại, đổi DEK, nonce, lỗi và đồng thời |
-| Sự cố, phục hồi và hủy | 20 | Đúng phụ thuộc, dữ liệu giữ, phần không thể đảo ngược |
-| Yêu cầu và kiểm chứng | 15 | Có tiêu chí, ca thử, bằng chứng và rủi ro còn lại |
+| Scope and key model | 20 | Separates material, references, versions, purposes, and tenants |
+| States and permissions | 20 | Transition conditions, time boundaries, and authority |
+| Rotation, migration, usage limits | 25 | Distinguishes re-wrapping, DEK replacement, nonces, faults, concurrency |
+| Incidents, recovery, destruction | 20 | Accurate dependencies, retained data, irreversible aspects |
+| Requirements and verification | 15 | Criteria, test cases, evidence, and residual risks |
 
-Điểm tổng không thay các điều kiện cốt lõi. Một bản thiết kế hủy khóa còn cần cho dữ liệu phải giữ, hoặc cho mọi dịch vụ dùng khóa của mọi tổ chức, vẫn phải sửa dù có nhiều tài liệu đầy đủ.
+Total points do not override mandatory conditions. A design destroying keys still needed for retained data, or letting every service use every organization's keys, still needs fixing despite extensive documentation.
 
-### 13.2. Các lỗi cần tránh
+### 13.2. Mistakes to Avoid
 
-| Biểu hiện | Vấn đề | Cách sửa |
+| Symptom | Problem | How to fix |
 | --- | --- | --- |
-| Mọi bí mật đều gọi là encryption key | Trộn khóa, phiên và thông tin xác thực | Phân loại theo mục đích và thao tác |
-| Có KMS nên ứng dụng chắc chắn an toàn | Bỏ quyền, ngữ cảnh và đường cấp dữ liệu | Kiểm tra cả nghiệp vụ lẫn quyền khóa |
-| Rotate là đổi alias | Dữ liệu cũ và khóa cũ chưa được xử lý | Ghi rõ từng bước và phạm vi hoàn tất |
-| Bọc lại đồng nghĩa đổi DEK | Vật liệu bảo vệ nội dung vẫn có thể như cũ | Tách chuyển lớp bọc với mã hóa lại dữ liệu |
-| Hết 90 ngày thì xóa khóa | Có thể làm mất dữ liệu còn cần giữ | Dùng đồ thị phụ thuộc và điều kiện hủy |
-| Một kho hết tham chiếu là đủ | Bản sao hoặc dữ liệu dẫn xuất vẫn có thể cần khóa | Kiểm kê toàn phạm vi và ghi giới hạn |
-| Disable là vô hiệu mọi bản vật liệu đã lộ | Bản ngoài hệ thống có thể còn dùng được | Phân biệt quyền dịch vụ và sở hữu vật liệu |
-| Giữ raw key trong biến môi trường hoặc log để phục hồi | Tạo đường lộ khóa ngoài thiết kế | Dùng cơ chế quản lý và phục hồi được duyệt |
-| Nonce chỉ xét trong một tiến trình | Bỏ nhiều nút, thử lại và rollback | Xác định miền duy nhất và nơi giữ trạng thái |
-| Hủy theo lịch là đã hủy xong | Chưa tới thao tác không đảo ngược hoặc còn bản sao | Xác minh trạng thái và phạm vi thực tế |
-| Backup còn nên dữ liệu chắc chắn đọc được | Có thể thiếu khóa, ngữ cảnh hoặc quyền | Diễn tập toàn tập phụ thuộc |
-| Xoay sau lộ là xóa được hậu quả | Không lấy lại dữ liệu hoặc khóa đối thủ đã giữ | Báo rõ phần đã đóng và tác động còn lại |
+| Every secret called an encryption key | Mixes keys, sessions, and credentials | Classify by purpose and operations |
+| Having KMS means app is definitely safe | Omits permissions, context, and data-serving paths | Check both business and key permissions |
+| Rotate means swap alias | Old data and old keys left unhandled | Document every step and completion scope |
+| Re-wrapping equals changing DEKs | Content-protecting material may stay the same | Separate wrapping-layer migration from data re-encryption |
+| Past 90 days so delete key | Risks losing data still needing retention | Use dependency graphs and destruction conditions |
+| Zero references in one store suffices | Backups or derived data may still need the key | Inventory full scope and state limits |
+| Disable invalidates leaked material copies | External copies may stay usable | Separate service permissions from material possession |
+| Keeping raw keys in env vars or logs for recovery | Creates out-of-design key-exposure paths | Use approved management and recovery mechanisms |
+| Nonce uniqueness checked in one process only | Misses multi-node, retries, and rollbacks | Define uniqueness domain and state persistence |
+| Scheduled destruction means destroyed | Irreversible step not reached or backups remain | Verify actual state and scope |
+| Backups exist so data is definitely readable | May lack keys, contexts, or permissions | Drill the entire dependency set |
+| Rotating after compromise erases impact | Cannot reclaim data or keys adversary kept | Report closed paths and remaining impacts |
 
-## 14. Cách thực hành và điều kiện bàn giao
+## 14. Practice Steps and Handover Conditions
 
-### 14.1. Các bước tự thực hiện
+### 14.1. Steps to Execute Yourself
 
-1. Liệt kê tài sản, mục tiêu và mô hình đe dọa cho báo cáo nhiều tổ chức.
-2. Vẽ quan hệ DEK, KEK, dữ liệu, metadata và bản sao.
-3. Lập danh mục khóa cùng trạng thái, chủ sở hữu và mốc thời gian.
-4. Chọn hoặc ghi đầu việc xác nhận cơ chế, module và giới hạn sử dụng.
-5. Viết ma trận quyền cho nghiệp vụ, miền mật mã, chuyển khóa và quản trị.
-6. Đặc tả tạo, kích hoạt, cắt chuyển, đọc dữ liệu cũ và bọc lại.
-7. Thử tình huống gián đoạn, hai tiến trình chuyển và tác vụ giữ tham chiếu cũ.
-8. Viết ba kịch bản sự cố: lộ thông tin xác thực, lộ DEK và lộ KEK.
-9. Thiết kế phục hồi bản sao cũ khi quyền và khóa hiện hành đã thay đổi.
-10. Xác định điều kiện chờ hủy, hủy quyết định và xác minh kết thúc.
-11. Chuyển các quyết định thành yêu cầu, ca kiểm thử và bằng chứng.
-12. Ghi câu hỏi còn mở, người chịu trách nhiệm và rủi ro tồn dư.
+1. List assets, goals, and threat models for multi-organization reports.
+2. Diagram DEK, KEK, data, metadata, and backup relationships.
+3. Build key inventory with states, owners, and timestamps.
+4. Select or log confirmation tasks for mechanisms, modules, and usage limits.
+5. Write permission matrices for business, crypto domain, key migration, and admins.
+6. Specify creation, activation, cutover, reading old data, and re-wrapping.
+7. Test interruption, concurrent migration, and jobs holding stale references.
+8. Write three incident scenarios: credential leak, DEK leak, and KEK leak.
+9. Design recovery of old backups when current permissions and keys have changed.
+10. Define pending-destruction conditions, canceling decisions, and completion verification.
+11. Convert decisions into requirements, test cases, and evidence.
+12. Document open questions, owners, and residual risks.
 
-Không cần tự chọn một thuật toán chỉ để điền đủ bảng. Nếu đầu vào có ảnh hưởng tới tính an toàn chưa được quyết định, phải công khai phần đó và điều kiện hoàn thiện trước triển khai.
+You need not pick an algorithm arbitrarily just to fill tables. If security-impacting inputs remain undecided, disclose them and prerequisites for finalizing before deployment.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handover Checkpoints
 
-- Phân biệt khóa dữ liệu, khóa bọc, định danh, phiên bản và thông tin xác thực.
-- Có chủ sở hữu, mục đích, nguồn sinh và ranh giới xử lý vật liệu.
-- Mỗi trạng thái và chuyển trạng thái có quyền, điều kiện và bằng chứng.
-- Mốc ngừng bảo vệ mới không bị nhầm với mốc ngừng đọc hoặc hủy.
-- Quyền đúng tổ chức và mục đích, không thay kiểm tra nghiệp vụ bằng đặc quyền dịch vụ.
-- Metadata, phiên bản và ngữ cảnh đủ để đọc và chuyển nhất quán.
-- Xoay và bọc lại không làm che giới hạn sử dụng của DEK.
-- Có hành vi khi timeout, mất nguồn, thử lại, đồng thời và phục hồi trạng thái.
-- Ứng phó phân biệt lộ quyền gọi, vật liệu DEK và vật liệu KEK.
-- Bản sao, khóa, quyền hiện hành và khả năng phục hồi được xét cùng nhau.
-- Hủy có căn cứ hết phụ thuộc, thẩm quyền, khoảng chờ và phạm vi xác minh.
-- Audit không chứa vật liệu bí mật, kết luận không vượt bằng chứng.
+- Distinguishes data keys, wrapping keys, identifiers, versions, and credentials.
+- Includes owners, purposes, generation sources, and material-handling boundaries.
+- Each state and transition has permissions, conditions, and evidence.
+- Stop-new-protection marks are not confused with stop-read or destruction marks.
+- Permissions align to org and purpose; service privileges do not replace business checks.
+- Metadata, versions, and contexts suffice for consistent reading and migration.
+- Rotation and re-wrapping do not mask DEK usage limits.
+- Behavior defined for timeouts, lost sources, retries, concurrency, and state recovery.
+- Response distinguishes call-permission leaks, DEK material leaks, and KEK material leaks.
+- Backups, keys, current permissions, and recoverability are evaluated together.
+- Destruction has zero-dependency rationale, authority, waiting period, and verified scope.
+- Audit holds no secret material; conclusions do not exceed evidence.
 
-Một thiết kế key lifecycle có thể sử dụng được khi nhóm biết khóa nào bảo vệ dữ liệu nào, ai được dùng vào việc gì và điều kiện nào cho phép thay hoặc kết thúc sử dụng. Giá trị của thiết kế nằm ở việc giữ bảo mật, toàn vẹn và khả năng đọc hợp lệ nhất quán qua các thay đổi, cùng khả năng chứng minh những cam kết đó bằng kiểm thử và diễn tập.
+A key lifecycle design is usable when the team knows which keys protect which data, who may use them for what, and which conditions govern replacement or retirement. Design value lies in keeping confidentiality, integrity, and valid readability consistent across changes, while proving those commitments via tests and drills.

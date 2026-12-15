@@ -1,167 +1,167 @@
 # Sensitive data flow
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm và phân loại theo mức độ tác động nếu bị lộ, sửa đổi, mất hoặc sử dụng sai mục đích.
-- Lập bản đồ luồng dữ liệu từ điểm thu thập đến xử lý, truyền, lưu trữ, chia sẻ, lưu giữ và xóa.
-- Xác định data owner, processor, consumer, service identity và các bên nhận dữ liệu.
-- Vẽ data flow diagram (DFD), đánh dấu trust boundary, data store, process, channel và external entity.
-- Phân biệt data in transit, data at rest và data in use; chọn biện pháp bảo vệ phù hợp.
-- Kiểm soát quyền truy cập, mục đích sử dụng, tenant boundary và phạm vi chia sẻ.
-- Giảm dữ liệu thu thập, ẩn danh, masking, tokenization và pseudonymization theo nhu cầu.
-- Bảo vệ dữ liệu trong API, queue, log, telemetry, cache, backup, analytics và third-party integration.
-- Đánh giá rủi ro khi dữ liệu đi qua region, cloud account, môi trường hoặc nhà cung cấp khác.
-- Phát hiện luồng dữ liệu mới, không được phê duyệt hoặc có nguy cơ rò rỉ.
-- Thiết kế retention, deletion, incident response và kiểm thử luồng dữ liệu trong phạm vi được phê duyệt.
+- Identify sensitive data and classify it by impact if exposed, modified, lost, or misused.
+- Map data flows from collection through processing, transmission, storage, sharing, retention, and deletion.
+- Identify data owners, processors, consumers, service identities, and receiving parties.
+- Draw data flow diagrams (DFDs), marking trust boundaries, data stores, processes, channels, and external entities.
+- Distinguish data in transit, data at rest, and data in use, and select appropriate protections.
+- Control access permissions, purpose of use, tenant boundaries, and sharing scope.
+- Minimize data collection and apply anonymization, masking, tokenization, and pseudonymization as needed.
+- Protect data across APIs, queues, logs, telemetry, caches, backups, analytics, and third-party integrations.
+- Assess risks when data crosses regions, cloud accounts, environments, or external vendors.
+- Detect new, unapproved, or leakage-prone data flows.
+- Design retention, deletion, incident response, and scoped data flow testing.
 
-## 1. Sensitive data flow là gì?
+## 1. What Is a Sensitive Data Flow?
 
-**Sensitive data flow (luồng dữ liệu nhạy cảm)** mô tả cách dữ liệu có mức độ nhạy cảm được thu thập, xử lý, truyền, lưu trữ, chia sẻ, sao chép, lưu giữ và xóa giữa con người, ứng dụng, dịch vụ, thiết bị, nền tảng và tổ chức.
+A **sensitive data flow** describes how data with a sensitivity classification is collected, processed, transmitted, stored, shared, copied, retained, and deleted across people, applications, services, devices, platforms, and organizations.
 
-Dữ liệu nhạy cảm có thể là:
-- Thông tin định danh cá nhân: tên, địa chỉ, email, số điện thoại, mã định danh.
-- Dữ liệu tài chính: số tài khoản, giao dịch, thông tin thanh toán, hóa đơn.
-- Thông tin xác thực: password, token, session identifier, API key và private key.
-- Dữ liệu sức khỏe, sinh trắc học hoặc dữ liệu thuộc nhóm đặc biệt theo quy định áp dụng.
-- Dữ liệu nhân sự, hợp đồng, hồ sơ khách hàng và thông tin nội bộ.
-- Bí mật kinh doanh, source code, thiết kế, mô hình và tài liệu chưa công bố.
-- Dữ liệu vị trí, hành vi, lịch sử sử dụng và telemetry có thể liên kết tới cá nhân.
-- Metadata nhạy cảm như tenant ID, account ID, topology, hostname hoặc relationship.
+Sensitive data can include:
+- Personally identifiable information: names, addresses, emails, phone numbers, identifiers.
+- Financial data: account numbers, transactions, payment details, invoices.
+- Authentication credentials: passwords, tokens, session identifiers, API keys, and private keys.
+- Health data, biometric data, or special categories protected under applicable regulations.
+- HR data, contracts, customer records, and internal business documents.
+- Trade secrets, source code, designs, models, and unpublished documents.
+- Location, behavioral, usage history, and telemetry data linkable to individuals.
+- Sensitive metadata such as tenant IDs, account IDs, topology, hostnames, or relationships.
 
-**Data flow** không chỉ là request đi từ frontend tới backend. Nó bao gồm cả bản sao trong cache, queue, log, analytics, export, backup, crash dump, support bundle và dịch vụ bên thứ ba.
+A **data flow** is not just a request traveling from frontend to backend. It also encompasses copies in caches, queues, logs, analytics, exports, backups, crash dumps, support bundles, and third-party services.
 
-## 2. Vì sao sensitive data flow thuộc attack surface?
+## 2. Why Do Sensitive Data Flows Belong to the Attack Surface?
 
-Một ứng dụng có thể có authentication và encryption nhưng vẫn làm lộ dữ liệu nếu dữ liệu được gửi tới sai consumer, lưu quá lâu, ghi vào log hoặc đi qua trust boundary không được kiểm soát.
+An application may implement authentication and encryption yet still expose data if it sends data to the wrong consumer, retains it too long, writes it into logs, or passes it across uncontrolled trust boundaries.
 
-Rủi ro thường gặp:
-- Thu thập dữ liệu nhiều hơn mục đích nghiệp vụ cần thiết.
-- Dữ liệu đi tới service, tenant hoặc region không được phê duyệt.
-- API trả về field nhạy cảm mà caller không cần.
-- Queue hoặc event stream cho phép consumer không phù hợp đọc payload.
-- Log, trace, metric hoặc crash dump chứa token và PII.
-- Dữ liệu production được sao chép sang test hoặc developer workstation.
-- Backup và snapshot có quyền rộng hơn data store gốc.
-- Third-party processor nhận dữ liệu ngoài scope hợp đồng hoặc policy.
-- Encryption có nhưng key management hoặc access control yếu.
-- Dữ liệu bị giữ lại trong cache, replica hoặc backup sau khi yêu cầu xóa.
-- Service account bị compromise có thể đọc lượng dữ liệu lớn.
-- Data transformation làm mất classification hoặc lineage.
+Common risks:
+- Collecting more data than the business purpose requires.
+- Sending data to unapproved services, tenants, or regions.
+- APIs returning sensitive fields that the caller does not need.
+- Queues or event streams allowing inappropriate consumers to read payloads.
+- Logs, traces, metrics, or crash dumps containing tokens and PII.
+- Production data copied to test environments or developer workstations.
+- Backups and snapshots carrying broader permissions than the primary data store.
+- Third-party processors receiving data outside contract or policy scope.
+- Encryption enabled but paired with weak key management or access control.
+- Data persisting in caches, replicas, or backups after a deletion request.
+- Compromised service accounts able to read massive volumes of data.
+- Data transformations stripping classification or lineage metadata.
 
-### 2.1. Câu hỏi cốt lõi
+### 2.1. Core Questions
 
-Với mỗi luồng, cần trả lời:
-- Dữ liệu nào đang được di chuyển?
-- Ai tạo, ai sở hữu và ai sử dụng dữ liệu?
-- Dữ liệu đi từ đâu tới đâu?
-- Mục đích và căn cứ sử dụng là gì?
-- Dữ liệu đi qua trust boundary nào?
-- Ai có thể đọc, sửa, export hoặc chia sẻ?
-- Dữ liệu được bảo vệ thế nào khi truyền và lưu?
-- Bản sao được tạo ở đâu và giữ trong bao lâu?
-- Làm sao phát hiện truy cập hoặc chuyển dữ liệu bất thường?
-- Làm sao xử lý yêu cầu xóa hoặc sự cố rò rỉ?
+For every flow, answer:
+- What data is moving?
+- Who creates, owns, and uses the data?
+- Where does the data travel from and to?
+- What is the purpose and legal/business basis for using it?
+- Which trust boundaries does the data cross?
+- Who can read, modify, export, or share it?
+- How is the data protected in transit and at rest?
+- Where are copies created and how long are they kept?
+- How are anomalous accesses or data transfers detected?
+- How are deletion requests or leakage incidents handled?
 
-## 3. Phân loại dữ liệu và mức độ nhạy cảm
+## 3. Data Classification and Sensitivity Levels
 
-Classification là nền tảng để xác định control. Tổ chức cần dùng taxonomy và policy chính thức của mình; bảng dưới đây chỉ là mô hình tham khảo.
+Classification is the foundation for selecting controls. Organizations must apply their official taxonomy and policies; the table below is a reference model.
 
-| Mức | Ví dụ | Hướng kiểm soát |
+| Level | Examples | Control Direction |
 |---|---|---|
-| Public | Nội dung đã được duyệt công khai | Integrity, publication approval |
-| Internal | Tài liệu vận hành nội bộ | Authenticated access, controlled sharing |
-| Confidential | Hồ sơ khách hàng, dữ liệu tài chính nội bộ | Need-to-know, encryption, audit |
-| Restricted | Credential, private key, dữ liệu đặc biệt nhạy cảm | Strong identity, narrow scope, strong audit, controlled handling |
+| Public | Content approved for public release | Integrity, publication approval |
+| Internal | Internal operational documentation | Authenticated access, controlled sharing |
+| Confidential | Customer records, internal financial data | Need-to-know, encryption, audit |
+| Restricted | Credentials, private keys, highly sensitive regulated data | Strong identity, narrow scope, strong audit, controlled handling |
 
-### 3.1. Classification theo tác động
+### 3.1. Impact-Based Classification
 
-Đánh giá hậu quả nếu dữ liệu:
-- Bị tiết lộ cho người không có quyền.
-- Bị sửa đổi hoặc giả mạo.
-- Không còn sẵn sàng khi cần.
-- Bị liên kết với dữ liệu khác để tái nhận diện.
-- Bị dùng ngoài mục đích ban đầu.
-- Bị chuyển tới quốc gia, tenant hoặc nhà cung cấp không phù hợp.
+Assess the consequences if the data is:
+- Disclosed to unauthorized parties.
+- Modified or forged.
+- Unavailable when needed.
+- Linked with other datasets to re-identify individuals.
+- Used outside its original purpose.
+- Transferred to an unsuitable country, tenant, or vendor.
 
-### 3.2. Classification ở cấp field
+### 3.2. Field-Level Classification
 
-Một record có thể chứa field public và field restricted. Không nên chỉ gắn classification cho toàn database rồi cho phép mọi consumer đọc mọi field.
+A single record may contain both public and restricted fields. Do not classify an entire database at one level and let every consumer read every field.
 
-Ví dụ hồ sơ khách hàng có thể gồm:
-- customer_id: internal identifier.
-- display_name: personal data.
-- email: personal data.
-- payment_token: restricted credential-like reference.
-- support_note: có thể chứa nội dung tự do và thông tin nhạy cảm bất ngờ.
+For example, a customer record might include:
+- `customer_id`: internal identifier.
+- `display_name`: personal data.
+- `email`: personal data.
+- `payment_token`: restricted credential-like reference.
+- `support_note`: free-form text that may unexpectedly contain sensitive details.
 
-### 3.3. Metadata cũng có thể nhạy cảm
+### 3.3. Metadata Can Also Be Sensitive
 
-Tên resource, tenant, địa chỉ IP, timestamp, quan hệ giữa user và service có thể tiết lộ cấu trúc hệ thống hoặc hoạt động cá nhân. Không mặc định metadata là public.
+Resource names, tenants, IP addresses, timestamps, and user-service relationships can reveal system structure or individual activity. Never assume metadata is public by default.
 
-### 3.4. Classification propagation
+### 3.4. Classification Propagation
 
-Khi dữ liệu được join, enrich, aggregate hoặc export, đánh giá classification của output. Kết quả tổng hợp có thể vẫn nhạy cảm nếu cho phép suy ra cá nhân hoặc hoạt động cụ thể.
+When data is joined, enriched, aggregated, or exported, evaluate the classification of the output. Aggregated outputs can remain sensitive if they allow inferring specific individuals or activities.
 
-## 4. Data flow inventory
+## 4. Data Flow Inventory
 
-Inventory mô tả các luồng đã biết và tạo cơ sở cho threat modeling, access review, privacy review và incident response.
+An inventory documents known flows and provides the basis for threat modeling, access reviews, privacy reviews, and incident response.
 
-### 4.1. Trường inventory đề xuất
+### 4.1. Recommended Inventory Fields
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Flow ID | Mã luồng ổn định |
-| Business purpose | Mục đích nghiệp vụ |
-| Data owner | Chủ sở hữu dữ liệu |
-| Source | Nguồn tạo hoặc thu thập |
-| Destination | Consumer hoặc nơi nhận |
-| Data elements | Field hoặc nhóm dữ liệu |
-| Classification | Mức nhạy cảm |
-| Subject/tenant | Chủ thể dữ liệu hoặc tenant |
-| Processing | Biến đổi, join, enrich hoặc scoring |
+| Flow ID | Stable flow identifier |
+| Business purpose | Business purpose |
+| Data owner | Data owner |
+| Source | Origin or collection source |
+| Destination | Consumer or recipient |
+| Data elements | Fields or data groups |
+| Classification | Sensitivity level |
+| Subject/tenant | Data subject or tenant |
+| Processing | Transformations, joins, enrichment, or scoring |
 | Channel | HTTPS, mTLS, queue, file, stream |
 | Storage | Database, cache, object store, log |
-| Identity | Principal và workload identity |
-| Authorization | Policy, role hoặc relationship |
-| Region/location | Vị trí xử lý và lưu trữ |
-| Retention | Thời gian lưu và điều kiện xóa |
-| Third parties | Processor, subprocessor và integration |
+| Identity | Principal and workload identity |
+| Authorization | Policy, role, or relationship |
+| Region/location | Processing and storage locations |
+| Retention | Retention duration and deletion conditions |
+| Third parties | Processors, subprocessors, and integrations |
 | Controls | Encryption, masking, audit, DLP |
-| Evidence | DFD, approval, contract, policy và review date |
+| Evidence | DFD, approvals, contracts, policies, and review date |
 
-### 4.2. Inventory phải phản ánh bản sao
+### 4.2. The Inventory Must Reflect Copies
 
-Một luồng có thể tạo nhiều bản sao:
-- Request body trong application memory.
-- Message trong queue.
-- Database record.
-- Cache entry.
-- Search index.
-- Log event.
-- Analytics table.
-- Backup snapshot.
-- Export file.
-- Support attachment.
+A single flow can produce many copies:
+- Request bodies in application memory.
+- Messages in queues.
+- Database records.
+- Cache entries.
+- Search indexes.
+- Log events.
+- Analytics tables.
+- Backup snapshots.
+- Export files.
+- Support attachments.
 
-Cần ghi các bản sao và consumer downstream; nếu chỉ ghi source và database chính, inventory chưa phản ánh đầy đủ luồng dữ liệu.
+Record all copies and downstream consumers; documenting only the source and primary database fails to capture the full data flow.
 
-### 4.3. Nguồn thu thập inventory
+### 4.3. Inventory Discovery Sources
 
-Kết hợp architecture document, API schema, database schema, IaC, cloud audit, service catalog, queue subscription, log pipeline, backup policy và phỏng vấn owner. Mỗi nguồn có giới hạn; cần xác minh với owner và runtime evidence.
+Combine architecture docs, API schemas, database schemas, IaC, cloud audits, service catalogs, queue subscriptions, log pipelines, backup policies, and owner interviews. Every source has blind spots; verify against owners and runtime evidence.
 
-## 5. Thành phần của Data Flow Diagram
+## 5. Components of a Data Flow Diagram
 
-DFD giúp mô tả dữ liệu đi qua hệ thống và các ranh giới tin cậy.
+A DFD illustrates how data travels through a system and across trust boundaries.
 
-Các thành phần chính:
-- **External entity:** người dùng, đối tác, thiết bị hoặc hệ thống ngoài.
-- **Process:** ứng dụng, service, function hoặc tác vụ xử lý.
-- **Data store:** database, object storage, cache, queue hoặc file store.
-- **Data flow:** đường truyền dữ liệu giữa thành phần.
-- **Trust boundary:** ranh giới nơi giả định tin cậy hoặc quyền kiểm soát thay đổi.
-- **Security control:** authentication, authorization, encryption, validation, audit hoặc DLP.
+Core components:
+- **External entity:** users, partners, devices, or external systems.
+- **Process:** applications, services, functions, or processing jobs.
+- **Data store:** databases, object storage, caches, queues, or file stores.
+- **Data flow:** data transmission paths between components.
+- **Trust boundary:** boundaries where trust assumptions or control authority change.
+- **Security control:** authentication, authorization, encryption, validation, auditing, or DLP.
 
 ~~~mermaid
 flowchart LR
@@ -180,58 +180,58 @@ flowchart LR
     M --> Q
 ~~~
 
-Sơ đồ chỉ minh họa. DFD thực tế cần thể hiện trust boundary, data classification, protocol, identity, key, region và bản sao. Không đưa secret hoặc dữ liệu khách hàng thật vào sơ đồ hoặc tài liệu chia sẻ rộng.
+The diagram is illustrative. Production DFDs must depict trust boundaries, data classifications, protocols, identities, keys, regions, and copies. Never include real secrets or customer data in widely shared diagrams or docs.
 
-### 5.1. Level 0 và Level 1
+### 5.1. Level 0 and Level 1
 
-- Level 0 thể hiện context tổng thể: actor, hệ thống và external partner.
-- Level 1 phân rã một process thành service, store, queue và integration.
-- Level sâu hơn tập trung vào một flow hoặc một boundary có rủi ro cao.
+- Level 0 shows overall context: actors, the system, and external partners.
+- Level 1 decomposes a process into services, stores, queues, and integrations.
+- Deeper levels focus on high-risk flows or boundaries.
 
-Không cần vẽ mọi implementation detail ngay từ đầu. Bắt đầu từ luồng quan trọng nhất và tăng độ chi tiết khi cần xác minh control.
+Do not attempt to draw every implementation detail upfront. Start with the highest-impact flows and add detail where control verification is needed.
 
-### 5.2. Ghi chú trên từng flow
+### 5.2. Annotations on Each Flow
 
-Ghi data type/classification, direction, protocol, identity, purpose, region, encryption và retention. Nếu không biết một thuộc tính, đánh dấu unknown và giao owner xác minh.
+Annotate data type/classification, direction, protocol, identity, purpose, region, encryption, and retention. If an attribute is unknown, mark it unknown and assign an owner to verify.
 
-## 6. Trust boundary và data boundary
+## 6. Trust Boundaries and Data Boundaries
 
-Trust boundary là nơi dữ liệu đi qua một miền có identity, policy, quản trị hoặc mức tin cậy khác.
+A trust boundary is where data crosses into a domain with a different identity, policy, governance, or trust level.
 
-Ví dụ:
-- Browser/thiết bị người dùng tới Internet-facing API.
-- API gateway tới service nội bộ.
-- Service này sang service khác.
-- Application sang database hoặc message broker.
-- Cloud account này sang account khác.
-- Tenant này sang tenant khác.
-- Internal network sang SaaS provider.
-- Production sang non-production.
-- Region hoặc quốc gia này sang region/quốc gia khác.
-- Runtime sang log, analytics hoặc backup platform.
+Examples:
+- Browser/user device to Internet-facing API.
+- API gateway to internal service.
+- One service to another service.
+- Application to database or message broker.
+- One cloud account to another account.
+- One tenant to another tenant.
+- Internal network to SaaS provider.
+- Production to non-production.
+- One region or country to another region/country.
+- Runtime to logging, analytics, or backup platforms.
 
-### 6.1. Boundary không chỉ là network
+### 6.1. Boundaries Are Not Just Network Boundaries
 
-Hai service trong cùng VPC vẫn có thể thuộc trust domain khác nhau. Ngược lại, hai hệ thống qua Internet có thể có trust được thiết lập bằng mTLS, signed message, strong identity và policy.
+Two services in the same VPC can belong to different trust domains. Conversely, two systems over the Internet can establish trust via mTLS, signed messages, strong identities, and policies.
 
-### 6.2. Re-evaluate trust tại mỗi boundary
+### 6.2. Re-Evaluate Trust at Every Boundary
 
-Tại mỗi điểm chuyển:
-- Xác thực sender hoặc workload identity.
-- Kiểm tra authorization cho data/action cụ thể.
-- Validate schema, size và encoding.
-- Giới hạn field được chuyển.
-- Bảo vệ transport và key.
-- Ghi audit phù hợp.
-- Xác định retry, replay và failure behavior.
+At each transition point:
+- Authenticate sender or workload identity.
+- Enforce authorization for the specific data/action.
+- Validate schema, size, and encoding.
+- Restrict forwarded fields.
+- Protect transport and keys.
+- Record appropriate audit logs.
+- Define retry, replay, and failure behavior.
 
-### 6.3. Không tin dữ liệu chỉ vì đến từ internal service
+### 6.3. Do Not Trust Data Simply Because It Comes from an Internal Service
 
-Internal service có thể bị compromise hoặc trả payload lỗi. Consumer cần validate dữ liệu và kiểm tra authorization context phù hợp.
+Internal services can be compromised or return malformed payloads. Consumers must validate data and verify authorization context appropriately.
 
-## 7. Data lifecycle
+## 7. Data Lifecycle
 
-Luồng dữ liệu phải được xem xét xuyên suốt vòng đời, không dừng ở thời điểm truyền.
+Data flows must be examined across the entire lifecycle, not only at transmission time.
 
 ~~~mermaid
 flowchart TD
@@ -248,703 +248,703 @@ flowchart TD
 
 ### 7.1. Collection
 
-Thu thập đúng dữ liệu cần thiết, từ nguồn có quyền và với thông báo/mục đích phù hợp.
+Collect only necessary data, from authorized sources, with appropriate notice and purpose.
 
 ### 7.2. Processing
 
-Xác định process nào đọc, biến đổi, join, enrich hoặc suy luận từ dữ liệu. Hạn chế truy cập raw data khi consumer chỉ cần kết quả đã giảm nhạy cảm.
+Identify which processes read, transform, join, enrich, or infer from the data. Restrict raw data access when consumers need only reduced-sensitivity outputs.
 
 ### 7.3. Transmission
 
-Dùng channel phù hợp, xác thực hai đầu khi cần và bảo vệ integrity/confidentiality.
+Use appropriate channels, mutually authenticate where needed, and protect integrity/confidentiality.
 
 ### 7.4. Storage
 
-Xác định data store, replica, cache, index, backup, region, encryption và access policy.
+Identify data stores, replicas, caches, indexes, backups, regions, encryption, and access policies.
 
 ### 7.5. Sharing
 
-Ghi recipient, purpose, fields, duration, legal/contractual basis theo policy và cách thu hồi.
+Document recipients, purposes, fields, durations, policy/contractual bases, and revocation methods.
 
 ### 7.6. Retention
 
-Giữ dữ liệu theo purpose, policy và nghĩa vụ áp dụng. Không lưu vô thời hạn chỉ vì storage rẻ hoặc chưa có cleanup job.
+Retain data according to purpose, policy, and applicable obligations. Never keep data indefinitely simply because storage is cheap or cleanup jobs do not exist yet.
 
 ### 7.7. Deletion
 
-Xác định xóa khỏi primary store, cache, index, queue, export và backup theo retention design. Có thể cần thời gian để backup hết hạn; tài liệu hóa trạng thái và cách xử lý yêu cầu xóa.
+Plan deletion across primary stores, caches, indexes, queues, exports, and backups per retention design. Backups may require time to expire; document status and how deletion requests are handled.
 
-## 8. Data minimization và purpose limitation
+## 8. Data Minimization and Purpose Limitation
 
-**Data minimization** là chỉ thu thập, truyền và lưu những trường cần thiết cho mục đích đã xác định. Giảm dữ liệu làm giảm hậu quả khi một thành phần bị compromise.
+**Data minimization** means collecting, transmitting, and storing only the fields required for the defined purpose. Reducing data shrinks the impact if a component is compromised.
 
-### 8.1. Field minimization
+### 8.1. Field Minimization
 
-API hoặc event chỉ gửi field consumer cần. Ví dụ, analytics có thể chỉ cần transaction category, amount band và date bucket thay vì full customer profile.
+APIs or events should transmit only fields the consumer requires. For instance, analytics might need only transaction category, amount band, and date bucket rather than a full customer profile.
 
-### 8.2. Purpose limitation
+### 8.2. Purpose Limitation
 
-Không dùng dữ liệu cho mục đích mới chỉ vì hệ thống đã có sẵn dữ liệu. Đánh giá purpose compatibility, policy và approval trước khi mở rộng consumer.
+Do not reuse data for a new purpose merely because the system already holds it. Evaluate purpose compatibility, policies, and approvals before onboarding new consumers.
 
-### 8.3. Derived data
+### 8.3. Derived Data
 
-Hash, aggregate, score hoặc feature vector vẫn có thể nhạy cảm nếu có khả năng liên kết hoặc suy ra cá nhân. Không tự động phân loại derived data là anonymous.
+Hashes, aggregates, scores, or feature vectors can still be sensitive if they enable linking or inferring individuals. Never automatically classify derived data as anonymous.
 
-### 8.4. Collection default
+### 8.4. Collection Defaults
 
-Tắt collection không cần thiết. Với optional field, tránh thu thập mặc định nếu không có mục đích rõ ràng.
+Disable unnecessary collection. For optional fields, avoid collecting by default without a clear purpose.
 
-### 8.5. Data minimization tại API boundary
+### 8.5. Data Minimization at API Boundaries
 
-Dùng response DTO/schema rõ ràng thay vì serialize trực tiếp toàn bộ database entity. Kiểm tra field ẩn, nested object và metadata có thể bị trả về ngoài ý muốn.
+Use explicit response DTOs/schemas instead of serializing entire database entities directly. Inspect hidden fields, nested objects, and metadata that could be returned unintentionally.
 
-## 9. Data in transit
+## 9. Data in Transit
 
-Data in transit là dữ liệu đang di chuyển giữa client, service, data store hoặc third-party.
+Data in transit is data moving between clients, services, data stores, or third parties.
 
-Biện pháp:
-- Dùng TLS phù hợp cho HTTP/API và các protocol hỗ trợ.
-- Xác minh hostname và certificate chain.
-- Dùng mTLS cho service-to-service khi threat model yêu cầu.
-- Xác thực sender và recipient.
-- Bảo vệ message integrity và chống replay.
-- Giới hạn protocol/cipher theo baseline.
-- Tránh gửi secret hoặc PII qua URL query string.
-- Không hạ cấp sang plaintext khi TLS lỗi.
-- Quản lý certificate và private key theo lifecycle.
+Controls:
+- Use appropriate TLS for HTTP/APIs and supported protocols.
+- Verify hostnames and certificate chains.
+- Use mTLS for service-to-service communication when required by the threat model.
+- Authenticate both sender and recipient.
+- Protect message integrity and prevent replay.
+- Restrict protocols and ciphers to the security baseline.
+- Avoid putting secrets or PII in URL query strings.
+- Never downgrade to plaintext when TLS fails.
+- Manage certificates and private keys across their lifecycle.
 
-### 9.1. TLS không thay authorization
+### 9.1. TLS Does Not Replace Authorization
 
-TLS bảo vệ kênh truyền; nó không chứng minh caller được phép đọc resource. Consumer vẫn cần authorization ở application layer.
+TLS protects the transport channel; it does not prove the caller is permitted to read a resource. Consumers still need application-layer authorization.
 
-### 9.2. Internal traffic
+### 9.2. Internal Traffic
 
-Traffic nội bộ cũng cần bảo vệ theo classification và threat model. Network segmentation không thay thế identity và encryption khi cần.
+Internal traffic also needs protection aligned with classification and threat model. Network segmentation does not replace identity and encryption where required.
 
-### 9.3. Message integrity
+### 9.3. Message Integrity
 
-Với webhook hoặc event qua nhiều broker, cân nhắc signature, message authentication, sequence number hoặc idempotency key. Chọn biện pháp phù hợp với replay và threat model.
+For webhooks or events traversing multiple brokers, consider signatures, message authentication, sequence numbers, or idempotency keys. Choose controls suited to replay risks and the threat model.
 
-### 9.4. URL và header
+### 9.4. URLs and Headers
 
-Không đặt password, token hoặc dữ liệu nhạy cảm trong URL vì URL có thể xuất hiện trong access log, browser history, proxy và referrer. Dùng header/body với transport protection và redaction phù hợp.
+Never place passwords, tokens, or sensitive data in URLs, as URLs appear in access logs, browser history, proxies, and referrers. Use headers/bodies with transport protection and proper redaction.
 
-## 10. Data at rest
+## 10. Data at Rest
 
-Data at rest gồm dữ liệu trong database, object storage, file system, cache persistence, queue persistence, backup, snapshot và archive.
+Data at rest includes data in databases, object storage, filesystems, persistent caches, persistent queues, backups, snapshots, and archives.
 
-### 10.1. Encryption at rest
+### 10.1. Encryption at Rest
 
-Dùng encryption theo baseline của nền tảng. Xác định encryption scope: disk, database, table/column, object hoặc application-level.
+Apply encryption meeting platform baselines. Define the encryption scope: disk, database, table/column, object, or application-level.
 
-### 10.2. Key management
+### 10.2. Key Management
 
-Kiểm soát:
-- Key owner và custodian.
-- Key generation và source.
-- Access policy và separation of duties.
-- Rotation và versioning.
+Control:
+- Key owners and custodians.
+- Key generation and origin.
+- Access policies and separation of duties.
+- Rotation and versioning.
 - Backup/recovery.
-- Audit và alert.
-- Revocation và destruction.
+- Auditing and alerting.
+- Revocation and destruction.
 
-Encryption chỉ hữu ích khi key được bảo vệ và access policy không cấp rộng cho mọi workload.
+Encryption is effective only when keys are protected and access policies do not grant broad decryption rights to every workload.
 
-### 10.3. Database encryption
+### 10.3. Database Encryption
 
-Tùy rủi ro, có thể cần encryption ở storage layer, column-level hoặc application-level. Column encryption có thể ảnh hưởng query/index; thiết kế theo use case và threat model.
+Depending on risk, encryption may be needed at the storage layer, column level, or application level. Column encryption can affect queries and indexes; design according to use cases and the threat model.
 
-### 10.4. Object storage
+### 10.4. Object Storage
 
-Review bucket/container policy, public access, object ACL, versioning, replication, lifecycle và presigned URL. Encryption không ngăn principal được cấp quyền hợp lệ đọc object.
+Review bucket/container policies, public access settings, object ACLs, versioning, replication, lifecycle rules, and presigned URLs. Encryption does not stop an authorized principal from reading objects.
 
-### 10.5. Backup và snapshot
+### 10.5. Backups and Snapshots
 
-Backup thường chứa bản sao đầy đủ. Tách quyền backup operator khỏi quyền đọc nội dung khi phù hợp; mã hóa, giới hạn restore và kiểm tra retention.
+Backups usually hold complete copies. Separate backup operator permissions from data-reading permissions where appropriate; encrypt, restrict restores, and audit retention.
 
-## 11. Data in use và xử lý trong memory
+## 11. Data in Use and In-Memory Processing
 
-Data in use là dữ liệu đang được process, tính toán hoặc hiển thị. Encryption at rest/in transit không bảo vệ hoàn toàn dữ liệu khi ứng dụng cần đọc plaintext.
+Data in use is data actively being processed, computed, or displayed. Encryption at rest and in transit does not fully protect data when applications require plaintext.
 
-Rủi ro:
-- Memory dump hoặc crash dump chứa payload.
-- Debugger hoặc profiler đọc process memory.
-- Log statement in object hoặc exception.
-- Shared memory hoặc temporary file.
-- Browser storage hoặc client cache.
-- Notebook hoặc analytics workspace lưu intermediate data.
+Risks:
+- Memory dumps or crash dumps containing payloads.
+- Debuggers or profilers reading process memory.
+- Log statements printing objects or exceptions.
+- Shared memory or temporary files.
+- Browser storage or client caches.
+- Notebooks or analytics workspaces storing intermediate data.
 
-Biện pháp:
-- Giảm thời gian giữ dữ liệu trong memory khi có thể.
-- Giới hạn process debugging và dump access.
-- Redact trước logging/telemetry.
-- Tách workload và user context.
-- Bảo vệ temporary file và swap theo platform policy.
-- Dùng secure enclave/confidential computing chỉ khi yêu cầu và threat model phù hợp.
-- Không coi mã hóa memory là giải pháp chung cho mọi workload.
+Controls:
+- Minimize how long sensitive data resides in memory where feasible.
+- Restrict process debugging and dump access.
+- Redact prior to logging or telemetry export.
+- Isolate workloads and user contexts.
+- Protect temporary files and swap per platform policy.
+- Use secure enclaves/confidential computing only when requirements and threat models warrant them.
+- Do not treat memory encryption as a universal silver bullet for every workload.
 
-## 12. Identity và authorization trên data flow
+## 12. Identity and Authorization Across Data Flows
 
-Mỗi flow cần xác định principal thực hiện, resource được truy cập và action được phép.
+Every flow must identify the acting principal, accessed resources, and permitted actions.
 
-### 12.1. Human identity
+### 12.1. Human Identity
 
-User authentication cần gắn với session/token đã xác minh. Authorization phải dựa trên role, attribute, relationship, tenant và resource scope.
+User authentication must bind to verified sessions/tokens. Authorization must enforce roles, attributes, relationships, tenants, and resource scopes.
 
-### 12.2. Workload identity
+### 12.2. Workload Identity
 
-Service account hoặc workload identity cần được cấp riêng cho từng workload hoặc trust domain. Tránh dùng một shared credential có quyền đọc mọi data store.
+Service accounts or workload identities must be issued per workload or trust domain. Avoid a single shared credential able to read every data store.
 
-### 12.3. Service-to-service
+### 12.3. Service-to-Service
 
-Xác thực service caller, kiểm tra audience/scope và giới hạn endpoint/action. Không tin header identity do client tùy ý gửi nếu gateway chưa xác minh và bảo vệ header đó.
+Authenticate calling services, verify audience/scope, and restrict endpoints/actions. Never trust arbitrary client-sent identity headers unless an authorized gateway strips and sets them securely.
 
-### 12.4. Object-level authorization
+### 12.4. Object-Level Authorization
 
-Mỗi request cần kiểm tra caller có quyền trên record/object cụ thể. Đăng nhập thành công không có nghĩa user được đọc mọi object có ID hợp lệ.
+Every request must check whether the caller is authorized for the specific record/object. Successfully authenticating does not entitle a user to read any object with a valid ID.
 
-### 12.5. Tenant isolation
+### 12.5. Tenant Isolation
 
-Tenant context phải lấy từ token/identity đã xác minh hoặc mapping server-side. Không tin tenant_id do client gửi nếu chưa được kiểm tra.
+Tenant context must come from verified tokens/identities or server-side mappings. Never trust client-supplied `tenant_id` without verification.
 
-### 12.6. Least privilege
+### 12.6. Least Privilege
 
-Cấp quyền đọc field, table, topic, bucket và operation đúng nhu cầu. Tách read, write, export, delete, administer và manage key.
+Grant read permissions only on needed fields, tables, topics, buckets, and operations. Separate read, write, export, delete, administer, and key-management permissions.
 
-## 13. Data flow qua API và microservices
+## 13. Data Flows Across APIs and Microservices
 
-API là đường truyền phổ biến của dữ liệu nhạy cảm. Cần kiểm soát cả inbound và outbound flow.
+APIs are a primary conduit for sensitive data. Both inbound and outbound flows require control.
 
-### 13.1. Inbound request
+### 13.1. Inbound Requests
 
-- Xác thực caller.
-- Kiểm tra authorization theo object và action.
-- Validate schema, size, encoding và content type.
-- Giới hạn field và nested object.
-- Chống replay hoặc duplicate operation khi cần.
-- Không log body nhạy cảm mặc định.
+- Authenticate callers.
+- Enforce object- and action-level authorization.
+- Validate schemas, sizes, encodings, and content types.
+- Limit fields and nested objects.
+- Prevent replay or duplicate operations where needed.
+- Never log sensitive bodies by default.
 
-### 13.2. Outbound response
+### 13.2. Outbound Responses
 
-Dùng schema/DTO allowlist. Tránh trả internal field, secret reference, hidden attribute hoặc nested relation ngoài mục đích.
+Use schema/DTO allowlists. Avoid returning internal fields, secret references, hidden attributes, or unintended nested relations.
 
-### 13.3. Service-to-service
+### 13.3. Service-to-Service
 
-Xác định data contract, caller identity, scope, timeout, retry và failure behavior. Một service không nên truyền toàn bộ record chỉ vì downstream có thể dùng một phần.
+Define data contracts, caller identities, scopes, timeouts, retries, and failure behavior. A service should not pass entire records simply because a downstream service might use one piece.
 
-### 13.4. API gateway
+### 13.4. API Gateways
 
-Gateway có thể thực hiện authentication, rate limit, schema validation và logging. Application vẫn cần authorization object-level và business rule; gateway không phải control duy nhất.
+Gateways can handle authentication, rate limiting, schema validation, and logging. Applications still require object-level authorization and business rules; the gateway is never the sole control.
 
-### 13.5. GraphQL và nested query
+### 13.5. GraphQL and Nested Queries
 
-Kiểm soát field-level authorization, resolver scope, query depth/cost và nested relationship. Một field nhạy cảm không được lộ chỉ vì caller có quyền đọc object cha.
+Enforce field-level authorization, resolver scoping, query depth/cost limits, and nested relationship checks. A sensitive field must not leak simply because the caller can read the parent object.
 
-## 14. Queue, event stream và asynchronous flow
+## 14. Queues, Event Streams, and Asynchronous Flows
 
-Queue và event stream làm dữ liệu tồn tại lâu hơn request và có thể có nhiều consumer.
+Queues and event streams persist data longer than HTTP requests and often feed multiple consumers.
 
-### 14.1. Event minimization
+### 14.1. Event Minimization
 
-Chỉ đưa field consumer cần vào event. Tránh publish full database row hoặc toàn bộ customer profile.
+Include only fields consumers need in events. Avoid publishing full database rows or complete customer profiles.
 
-### 14.2. Producer và consumer identity
+### 14.2. Producer and Consumer Identities
 
-Tách quyền publish, subscribe, manage topic và read dead-letter queue. Consumer chỉ được đọc topic/partition thuộc use case.
+Separate permissions to publish, subscribe, manage topics, and read dead-letter queues. Consumers may read only topics/partitions belonging to their use case.
 
-### 14.3. Retention và replay
+### 14.3. Retention and Replay
 
-Message có thể tồn tại trong broker, replica, archive và dead-letter queue. Xác định retention, replay authorization và deletion behavior.
+Messages persist in brokers, replicas, archives, and dead-letter queues. Define retention, replay authorization, and deletion behavior.
 
-### 14.4. Schema evolution
+### 14.4. Schema Evolution
 
-Schema change có thể thêm field nhạy cảm. Review classification và consumer list trước khi publish version mới.
+Schema changes can introduce sensitive fields. Review classification and consumer lists before publishing new versions.
 
-### 14.5. Retry và dead-letter
+### 14.5. Retries and Dead Letters
 
-Payload trong retry queue hoặc dead-letter queue vẫn là dữ liệu nhạy cảm. Giới hạn access, retention, export và support tooling.
+Payloads inside retry queues or dead-letter queues remain sensitive data. Restrict access, retention, exports, and support tooling.
 
-### 14.6. Duplicate delivery
+### 14.6. Duplicate Delivery
 
-Dùng idempotency và event identity để tránh xử lý lặp gây giao dịch hoặc chia sẻ dữ liệu ngoài ý muốn.
+Use idempotency and event identities to prevent duplicate processing from triggering unintended transactions or data sharing.
 
-## 15. Log, trace, metric và telemetry
+## 15. Logs, Traces, Metrics, and Telemetry
 
-Observability là một data flow độc lập. Log hoặc trace có thể thu thập payload, token, identifier, URL và thông tin nội bộ.
+Observability is a separate data flow. Logs or traces can capture payloads, tokens, identifiers, URLs, and internal details.
 
-### 15.1. Log minimization
+### 15.1. Log Minimization
 
-Ghi event, outcome và identifier đã giảm nhạy cảm. Không log password, access token, session cookie, private key hoặc full payment data.
+Log events, outcomes, and minimized identifiers. Never log passwords, access tokens, session cookies, private keys, or full payment data.
 
-### 15.2. Trace attributes
+### 15.2. Trace Attributes
 
-Không đặt PII, token hoặc raw request body vào span attribute. Attribute có thể được export tới SaaS observability provider và lưu lâu hơn application log.
+Never put PII, tokens, or raw request bodies into span attributes. Attributes may be exported to SaaS observability vendors and retained longer than application logs.
 
-### 15.3. Metric labels
+### 15.3. Metric Labels
 
-Tránh label chứa user ID, email, account number hoặc high-cardinality identifier. Metric có thể được chia sẻ rộng và retention dài.
+Avoid labels containing user IDs, emails, account numbers, or high-cardinality identifiers. Metrics are often widely shared and long-retained.
 
 ### 15.4. Redaction
 
-Redact ở source hoặc instrumentation trước khi gửi ra khỏi trust boundary. Redaction ở dashboard không xóa dữ liệu đã được ingest.
+Redact at the source or instrumentation layer before data leaves the trust boundary. Dashboard-side redaction does not remove data already ingested.
 
-### 15.5. Access và retention
+### 15.5. Access and Retention
 
-Giới hạn người có thể tìm kiếm raw log/trace. Đặt retention theo mục đích và phân loại; tách quyền vận hành khỏi quyền xem nội dung nhạy cảm.
+Restrict who can search raw logs/traces. Set retention by purpose and classification; separate operational troubleshooting access from reading sensitive contents.
 
-### 15.6. Debug và support bundle
+### 15.6. Debug Modes and Support Bundles
 
-Debug mode có thể ghi thêm payload. Bật có thời hạn, có approval, giới hạn scope và xác minh tắt sau khi xử lý.
+Debug modes may log additional payloads. Enable them time-boundedly with approval, narrow scope, and verification that they are disabled afterward.
 
-## 16. Cache, search index và temporary store
+## 16. Caches, Search Indexes, and Temporary Stores
 
-Cache và index thường bị bỏ quên khi đánh giá data flow.
+Caches and indexes are frequently overlooked when mapping data flows.
 
-### 16.1. Cache
+### 16.1. Caches
 
-Cache có thể lưu session, profile, response, token hoặc query result. Cần TTL, access control, namespace/tenant isolation và invalidation.
+Caches can hold sessions, profiles, responses, tokens, or query results. Require TTLs, access controls, namespace/tenant isolation, and invalidation.
 
-### 16.2. Shared cache
+### 16.2. Shared Caches
 
-Không để key collision hoặc thiếu tenant scope làm dữ liệu tenant A trả về cho tenant B. Cache key phải bao gồm context cần thiết và server phải enforce authorization.
+Prevent key collisions or missing tenant scopes from serving tenant A's data to tenant B. Cache keys must include full required context, and the server must enforce authorization.
 
-### 16.3. Search index
+### 16.3. Search Indexes
 
-Index có thể giữ bản sao dữ liệu sau khi record gốc bị sửa/xóa. Đảm bảo update/delete propagation và field-level access control.
+Indexes can retain copies after source records are updated or deleted. Ensure update/delete propagation and field-level access controls.
 
-### 16.4. Temporary file
+### 16.4. Temporary Files
 
-Export, report, upload staging và processing file cần owner, TTL, path isolation, encryption và cleanup. Không đặt file tạm trong web root hoặc shared directory không kiểm soát.
+Exports, reports, upload staging, and processing files require owners, TTLs, path isolation, encryption, and cleanup. Never place temporary files inside web roots or uncontrolled shared directories.
 
-### 16.5. Browser/client cache
+### 16.5. Browser/Client Caches
 
-Sensitive response cần cache directive phù hợp. Xem xét local storage, IndexedDB, browser cache, service worker và screenshot/download path.
+Sensitive responses require appropriate cache directives. Evaluate `localStorage`, `IndexedDB`, browser caches, service workers, and screenshot/download paths.
 
-## 17. Backup, replica, archive và disaster recovery
+## 17. Backups, Replicas, Archives, and Disaster Recovery
 
-Backup và replica mở rộng data flow vượt ra ngoài hệ thống chính.
+Backups and replicas extend the data flow beyond the primary system.
 
-Cần xác định:
-- Data store nguồn và destination.
-- Region/account và encryption key.
-- Backup operator và restore approver.
-- Retention và immutable backup policy.
-- Replica lag và consistency.
-- Quyền đọc, export và restore.
-- Test restore và data masking.
+Define:
+- Source and destination data stores.
+- Regions/accounts and encryption keys.
+- Backup operators and restore approvers.
+- Retention and immutable backup policies.
+- Replica lag and consistency.
+- Read, export, and restore permissions.
+- Restore testing and data masking.
 - Deletion propagation.
-- Recovery environment và access review.
+- Recovery environments and access reviews.
 
-### 17.1. Restore là một data flow mới
+### 17.1. Restores Are a New Data Flow
 
-Restore có thể đưa dữ liệu nhạy cảm vào môi trường khác hoặc khôi phục credential cũ. Review target, owner, access, masking và network trước khi restore.
+Restoring can introduce sensitive data into another environment or resurrect old credentials. Review target, owner, access, masking, and network isolation before restoring.
 
-### 17.2. Backup không phải archive vô thời hạn
+### 17.2. Backups Are Not Indefinite Archives
 
-Định nghĩa mục đích và thời gian lưu. Kiểm tra bản backup hết hạn được xóa hoặc xử lý theo policy.
+Define clear purposes and retention periods. Verify expired backups are deleted or disposed of per policy.
 
-### 17.3. Immutable backup
+### 17.3. Immutable Backups
 
-Immutable storage giúp chống sửa/xóa trái phép nhưng không tự ngăn người có quyền đọc dữ liệu. Cần encryption, access control và audit.
+Immutable storage prevents unauthorized alteration or deletion, but does not prevent authorized readers from viewing data. Encryption, access control, and auditing are still required.
 
-## 18. Third-party processor và data sharing
+## 18. Third-Party Processors and Data Sharing
 
-Khi dữ liệu được gửi tới nhà cung cấp, SaaS, analytics, payment gateway hoặc đối tác, trust boundary và trách nhiệm thay đổi.
+When data is sent to vendors, SaaS tools, analytics, payment gateways, or partners, trust boundaries and responsibilities shift.
 
-### 18.1. Xác định bên nhận
+### 18.1. Identifying Recipients
 
-Ghi recipient, legal entity, service, region, subprocessor và data category. Không chỉ ghi tên sản phẩm hoặc hostname.
+Record recipient, legal entity, service, region, subprocessors, and data categories—not just product names or hostnames.
 
-### 18.2. Purpose và data scope
+### 18.2. Purpose and Data Scope
 
-Xác định mục đích, field, frequency, retention, onward transfer và quyền sử dụng dữ liệu. Chỉ gửi phần tối thiểu cần thiết.
+Define purpose, fields, frequency, retention, onward transfers, and usage rights. Send only the minimum required subset.
 
-### 18.3. Contract và governance
+### 18.3. Contracts and Governance
 
-Đánh giá hợp đồng, DPA hoặc điều khoản bảo mật theo policy và pháp luật áp dụng. Ghi rõ breach notification, deletion, audit, subprocessor và data return.
+Review contracts, DPAs, or security terms under applicable policies and laws. Specify breach notification, deletion, audits, subprocessors, and data return.
 
-### 18.4. Technical controls
+### 18.4. Technical Controls
 
-Dùng TLS, authentication, scoped API key, signed request, IP/network restriction khi phù hợp, rate limit và audit. Credential cho vendor cần owner và rotation.
+Use TLS, authentication, scoped API keys, signed requests, IP/network restrictions where appropriate, rate limits, and audits. Vendor credentials require owners and rotation.
 
-### 18.5. Data return và deletion
+### 18.5. Data Return and Deletion
 
-Khi kết thúc hợp đồng, xác định cách export, xác minh deletion, xử lý backup và thu hồi integration credential.
+Upon contract termination, define export procedures, deletion verification, backup handling, and revocation of integration credentials.
 
-### 18.6. Cross-border flow
+### 18.6. Cross-Border Flows
 
-Ghi region nguồn/đích, nơi xử lý, nơi backup và nơi support có thể truy cập. Đánh giá yêu cầu chuyển dữ liệu theo quy định và hợp đồng áp dụng; không suy luận chỉ từ region của primary database.
+Record source/destination regions, processing locations, backup locations, and support access locations. Assess transfer requirements under applicable regulations and contracts; never infer residency solely from the primary database region.
 
-## 19. Data transformation, masking và tokenization
+## 19. Data Transformation, Masking, and Tokenization
 
-Transformation có thể giảm rủi ro nhưng không tự động làm dữ liệu vô danh.
+Transformations reduce risk but do not automatically anonymize data.
 
 ### 19.1. Masking
 
-Thay thế hoặc che một phần field để giảm khả năng nhận diện. Xác định masking có irreversible hay có thể khôi phục và ai được truy cập bản gốc.
+Replaces or obscures part of a field to reduce identifiability. Clarify whether masking is irreversible or reversible and who can access original values.
 
 ### 19.2. Tokenization
 
-Thay dữ liệu gốc bằng token; mapping được lưu trong vault hoặc service riêng. Bảo vệ tokenization service và mapping store vì chúng có thể khôi phục liên kết.
+Replaces original data with a token while storing the mapping in a separate vault or service. Protect tokenization services and mapping stores because they can re-link data.
 
 ### 19.3. Pseudonymization
 
-Thay identifier trực tiếp bằng identifier giả. Dữ liệu vẫn có thể là personal data nếu có thể liên kết lại bằng thông tin bổ sung.
+Replaces direct identifiers with pseudonyms. The data can still constitute personal data if it can be re-linked using auxiliary information.
 
 ### 19.4. Anonymization
 
-Đánh giá khả năng tái nhận diện bằng dữ liệu phụ trợ, uniqueness, granularity và repeated release. Không gọi dữ liệu là anonymous chỉ vì đã bỏ tên.
+Evaluate re-identification risk using auxiliary datasets, uniqueness, granularity, and repeated releases. Never label data anonymous merely because names were removed.
 
 ### 19.5. Aggregation
 
-Aggregate có thể làm giảm rủi ro nhưng nhóm quá nhỏ hoặc truy vấn chênh lệch có thể tiết lộ cá nhân. Dùng threshold, suppression hoặc privacy technique theo yêu cầu.
+Aggregation reduces exposure, yet small groups or differencing queries can still reveal individuals. Apply thresholds, suppression, or privacy techniques as required.
 
-### 19.6. Transformation lineage
+### 19.6. Transformation Lineage
 
-Ghi rule, version, input classification và output classification. Khi rule thay đổi, review mọi consumer và downstream copy.
+Record rules, versions, input classifications, and output classifications. When rules change, review all consumers and downstream copies.
 
-## 20. Encryption và key management xuyên suốt flow
+## 20. Encryption and Key Management Across the Flow
 
-Encryption cần được thiết kế tại từng đoạn của flow, không chỉ tại database.
+Encryption must be designed at every stage of the flow, not solely at the database.
 
-### 20.1. Encryption in transit
+### 20.1. Encryption in Transit
 
-Bảo vệ channel và xác minh peer. Xem xét TLS termination tại gateway, proxy hoặc service mesh; dữ liệu có thể trở lại plaintext ở các hop sau.
+Protect channels and verify peers. Account for TLS termination at gateways, proxies, or service meshes where data may return to plaintext on subsequent hops.
 
-### 20.2. Encryption at rest
+### 20.2. Encryption at Rest
 
-Bảo vệ database, object, queue, log, backup, snapshot và export. Xác minh từng data store thay vì giả định encryption được bật đồng bộ.
+Protect databases, objects, queues, logs, backups, snapshots, and exports. Verify each store individually rather than assuming uniform encryption defaults.
 
-### 20.3. Application-level encryption
+### 20.3. Application-Level Encryption
 
-Có thể mã hóa field trước khi lưu để giới hạn operator hoặc database compromise. Cần thiết kế key access, search, rotation, backup và recovery.
+Fields can be encrypted before storage to limit impact from operator or database compromise. Design key access, searchability, rotation, backup, and recovery carefully.
 
-### 20.4. Key separation
+### 20.4. Key Separation
 
-Tách key theo environment, workload, tenant hoặc data domain khi threat model yêu cầu. Không dùng chung key cho test và production.
+Separate keys by environment, workload, tenant, or data domain when warranted by the threat model. Never share keys between test and production.
 
-### 20.5. Key rotation và revocation
+### 20.5. Key Rotation and Revocation
 
-Xác định key owner, consumer, rotation window và cách re-encrypt dữ liệu. Khi key nghi bị lộ, có kế hoạch revoke và phục hồi.
+Define key owners, consumers, rotation windows, and data re-encryption procedures. Maintain a revocation and recovery plan if a key is suspected compromised.
 
-### 20.6. Encryption không thay access control
+### 20.6. Encryption Does Not Replace Access Control
 
-Principal có key và quyền đọc data vẫn có thể lấy plaintext. Giới hạn cả quyền data store và quyền key service.
+A principal with both the key and data read access can obtain plaintext. Restrict permissions on both the data store and the key service.
 
-## 21. Data residency và location awareness
+## 21. Data Residency and Location Awareness
 
-Dữ liệu có thể đi qua nhiều location: collection region, processing region, storage region, backup region, support location và subprocessor location.
+Data can touch multiple locations: collection regions, processing regions, storage regions, backup regions, support locations, and subprocessor locations.
 
-Cần ghi:
-- Nơi dữ liệu được thu thập.
-- Nơi ứng dụng xử lý.
-- Nơi primary và replica lưu.
-- Nơi backup/archive đặt.
-- Nơi log/telemetry export.
-- Nơi vendor hoặc support có thể truy cập.
-- Cơ chế transfer và legal basis theo policy.
+Document:
+- Where data is collected.
+- Where applications process it.
+- Where primary stores and replicas reside.
+- Where backups/archives are stored.
+- Where logs/telemetry are exported.
+- Where vendors or support teams can access it.
+- Transfer mechanisms and legal bases per policy.
 
-Không giả định dữ liệu nằm trong một quốc gia chỉ vì database primary ở đó. CDN, analytics, backup và support tooling có thể tạo thêm transfer.
+Never assume data stays in a single country merely because the primary database sits there. CDNs, analytics, backups, and support tooling can introduce additional transfers.
 
-## 22. Data flow trong multi-tenant system
+## 22. Data Flows in Multi-Tenant Systems
 
-Trong multi-tenant architecture, một flow có thể mang dữ liệu của nhiều customer hoặc organization.
+In multi-tenant architectures, a single flow may carry data belonging to multiple customers or organizations.
 
-### 22.1. Tenant-aware data path
+### 22.1. Tenant-Aware Data Paths
 
-Tenant context cần được xác minh tại ingress và giữ đúng qua service, queue, cache, database và analytics. Không tin tenant ID do client tùy ý cung cấp.
+Tenant context must be verified at ingress and preserved across services, queues, caches, databases, and analytics. Never trust arbitrary client-supplied tenant IDs.
 
-### 22.2. Tenant isolation tại mỗi store
+### 22.2. Tenant Isolation at Every Store
 
-Kiểm tra partition, schema, row-level policy, bucket prefix, topic, cache key và search filter. Một control ở API không đủ nếu background worker hoặc export job bỏ qua tenant scope.
+Verify partitions, schemas, row-level policies, bucket prefixes, topics, cache keys, and search filters. An API-layer check is insufficient if background workers or export jobs omit tenant scoping.
 
-### 22.3. Shared analytics
+### 22.3. Shared Analytics
 
-Aggregate data giữa tenant cần purpose, policy và kiểm soát tái nhận diện. Không cho analyst truy cập raw cross-tenant data chỉ vì làm việc trong cùng tổ chức.
+Cross-tenant data aggregation requires purpose, policy, and re-identification controls. Never grant analysts raw cross-tenant access simply because they work within the same organization.
 
-### 22.4. Cross-tenant sharing
+### 22.4. Cross-Tenant Sharing
 
-Chia sẻ có chủ đích cần recipient, fields, expiry, approval và audit. Xác minh consumer không thể dùng object ID để vượt tenant boundary.
+Intentional sharing requires recipients, fields, expirations, approvals, and audits. Verify consumers cannot exploit object IDs to cross tenant boundaries.
 
-### 22.5. Tenant offboarding
+### 22.5. Tenant Offboarding
 
-Khi tenant kết thúc, xử lý data store, event, backup, export, key, cache, index, integration và evidence theo retention policy.
+When a tenant offboards, handle data stores, events, backups, exports, keys, caches, indexes, integrations, and evidence per retention policy.
 
-## 23. Data lineage và downstream dependency
+## 23. Data Lineage and Downstream Dependencies
 
-Data lineage mô tả dữ liệu đến từ đâu, đã biến đổi thế nào và được consumer nào sử dụng.
+Data lineage describes where data comes from, how it has been transformed, and which consumers use it.
 
-### 23.1. Lineage graph
+### 23.1. Lineage Graph
 
-Ghi source, transformation, destination và owner. Liên kết dataset với job, table, topic, dashboard, model và export.
+Record sources, transformations, destinations, and owners. Link datasets to jobs, tables, topics, dashboards, models, and exports.
 
-### 23.2. Downstream discovery
+### 23.2. Downstream Discovery
 
-Khi classification hoặc purpose thay đổi, tìm mọi consumer và bản sao downstream. Không chỉ sửa database gốc rồi giả định các bản sao tự cập nhật.
+When classification or purpose changes, locate all downstream consumers and copies. Never update only the primary database while assuming copies update automatically.
 
-### 23.3. Schema change
+### 23.3. Schema Changes
 
-Thêm field nhạy cảm vào event hoặc table có thể làm tăng classification của downstream dataset. Review schema contract và consumer impact.
+Adding sensitive fields to an event or table can elevate the classification of downstream datasets. Review schema contracts and downstream impact.
 
-### 23.4. Data quality và integrity
+### 23.4. Data Quality and Integrity
 
-Ghi nguồn, validation, transformation version và provenance. Integrity sai có thể gây quyết định nghiệp vụ hoặc authorization sai.
+Record origins, validations, transformation versions, and provenance. Corrupted integrity can drive incorrect business or authorization decisions.
 
-### 23.5. Lineage không thay authorization
+### 23.5. Lineage Does Not Replace Authorization
 
-Biết dữ liệu đi đâu không có nghĩa consumer được phép nhận dữ liệu. Mỗi edge cần purpose và authorization riêng.
+Knowing where data travels does not mean consumers are permitted to receive it. Every edge requires its own purpose and authorization.
 
-## 24. Threat modeling cho sensitive data flow
+## 24. Threat Modeling for Sensitive Data Flows
 
-Threat modeling xác định attacker, asset, entry point, boundary, threat và control.
+Threat modeling identifies attackers, assets, entry points, boundaries, threats, and controls.
 
-### 24.1. STRIDE gắn với data flow
+### 24.1. STRIDE Mapped to Data Flows
 
-| Nhóm | Câu hỏi trên flow |
+| Category | Flow Questions |
 |---|---|
-| Spoofing | Sender hoặc workload có thể giả mạo không? |
-| Tampering | Payload hoặc metadata có thể bị sửa không? |
-| Repudiation | Có đủ audit để truy vết không? |
-| Information disclosure | Dữ liệu có thể tới consumer/log sai không? |
-| Denial of service | Payload, queue hoặc query có thể làm cạn tài nguyên không? |
-| Elevation of privilege | Consumer có thể đọc hoặc sửa dữ liệu ngoài scope không? |
+| Spoofing | Can the sender or workload be spoofed? |
+| Tampering | Can payloads or metadata be modified? |
+| Repudiation | Are audits sufficient for traceability? |
+| Information disclosure | Could data reach the wrong consumer or log? |
+| Denial of service | Could payloads, queues, or queries exhaust resources? |
+| Elevation of privilege | Could consumers read or modify data outside scope? |
 
-### 24.2. Attack path
+### 24.2. Attack Paths
 
-Ví dụ: attacker chiếm một worker có quyền subscribe queue rộng, đọc payload nhiều tenant, export ra object storage rồi dùng presigned URL chia sẻ ra ngoài. DFD giúp nhận diện từng boundary và quyền cần giới hạn.
+Example: an attacker compromises a worker with broad queue subscription permissions, reads multi-tenant payloads, exports them to object storage, and uses presigned URLs to exfiltrate data externally. DFDs help identify each boundary and privilege that must be restricted.
 
-### 24.3. Abuse case
+### 24.3. Abuse Cases
 
-Xem xét:
-- User sửa object/tenant ID.
-- Service account đọc toàn bộ bucket.
-- Debug log ghi full payload.
-- Retry queue giữ message sau khi yêu cầu xóa.
-- Vendor API key bị lạm dụng để export dữ liệu.
-- Analytics join nhiều dataset để tái nhận diện.
-- Backup restore vào môi trường ít kiểm soát.
+Consider:
+- Users tampering with object/tenant IDs.
+- Service accounts reading entire buckets.
+- Debug logs capturing full payloads.
+- Retry queues retaining messages after deletion requests.
+- Vendor API keys abused for bulk data export.
+- Analytics joining multiple datasets to re-identify individuals.
+- Backups restored into less-controlled environments.
 
-### 24.4. Risk treatment
+### 24.4. Risk Treatment
 
-Ưu tiên theo sensitivity, volume, exposure, privilege, retention, detectability và business impact. Ghi owner, due date, compensating control và residual risk.
+Prioritize by sensitivity, volume, exposure, privilege, retention, detectability, and business impact. Assign owners, due dates, compensating controls, and residual risk.
 
-## 25. DLP, egress control và data loss prevention
+## 25. DLP, Egress Control, and Data Loss Prevention
 
-DLP và egress control giúp phát hiện hoặc ngăn dữ liệu nhạy cảm rời khỏi trust boundary.
+DLP and egress controls help detect or prevent sensitive data from leaving trust boundaries.
 
-### 25.1. DLP coverage
+### 25.1. DLP Coverage
 
-Xác định coverage cho email, browser, endpoint, cloud storage, API, database export, SaaS, log và network egress. DLP không thể phát hiện mọi dạng dữ liệu hoặc mọi encoding.
+Define coverage across email, browsers, endpoints, cloud storage, APIs, database exports, SaaS, logs, and network egress. DLP cannot detect every data format or encoding.
 
-### 25.2. Content inspection
+### 25.2. Content Inspection
 
-Dùng classification label, pattern, fingerprint hoặc contextual signal. Cần kiểm soát false positive/negative và quy trình exception.
+Use classification labels, patterns, fingerprints, or contextual signals. Manage false positives/negatives and exception workflows.
 
-### 25.3. Egress policy
+### 25.3. Egress Policies
 
-Allowlist destination, protocol, identity và data category. Hạn chế outbound từ workload xử lý dữ liệu nhạy cảm.
+Allowlist destinations, protocols, identities, and data categories. Restrict outbound connections from workloads handling sensitive data.
 
-### 25.4. Alert và response
+### 25.4. Alerts and Response
 
-Alert cần gắn với owner, flow ID, data class, principal và destination. Có quy trình xác minh, containment và evidence.
+Tie alerts to owners, flow IDs, data classes, principals, and destinations. Establish verification, containment, and evidence-preservation procedures.
 
-### 25.5. Không phụ thuộc DLP đơn lẻ
+### 25.5. Do Not Rely on DLP Alone
 
-DLP bổ sung cho minimization, authorization, encryption, logging và governance. Nếu service đã có quyền export toàn bộ dữ liệu, DLP không thể thay thế việc thu hẹp quyền.
+DLP complements minimization, authorization, encryption, logging, and governance. If a service already holds permission to export all data, DLP cannot substitute for narrowing privileges.
 
-## 26. Retention, deletion và data subject request
+## 26. Retention, Deletion, and Data Subject Requests
 
-Retention cần gắn với purpose và policy. Mỗi store, replica và downstream copy cần có quy tắc xử lý.
+Retention must align with purpose and policy. Every store, replica, and downstream copy requires handling rules.
 
-### 26.1. Retention schedule
+### 26.1. Retention Schedules
 
-Ghi loại dữ liệu, mục đích, thời hạn, trigger bắt đầu tính và owner. Phân biệt retention nghiệp vụ, audit, legal hold và backup expiry.
+Record data types, purposes, retention periods, start triggers, and owners. Distinguish operational retention, audit retention, legal holds, and backup expiration.
 
-### 26.2. Deletion propagation
+### 26.2. Deletion Propagation
 
-Khi xóa record, xác định:
-- Primary database.
-- Cache và search index.
-- Queue/event và dead-letter queue.
-- Data warehouse/lake.
-- Export, report và file share.
-- Third-party processor.
-- Replica, snapshot và backup.
-- Derived dataset có thể liên kết lại.
+When deleting a record, address:
+- Primary databases.
+- Caches and search indexes.
+- Queues/events and dead-letter queues.
+- Data warehouses/lakes.
+- Exports, reports, and file shares.
+- Third-party processors.
+- Replicas, snapshots, and backups.
+- Derived datasets capable of re-linking.
 
-### 26.3. Backup limitation
+### 26.3. Backup Limitations
 
-Backup immutable hoặc offline có thể không hỗ trợ xóa từng record ngay. Cần policy cho expiry, restore filtering và không tái đưa dữ liệu đã xóa vào production sau restore.
+Immutable or offline backups may not support immediate per-record deletion. Enforce expiration policies, restore filtering, and ensure deleted data is not re-introduced into production after restores.
 
-### 26.4. Deletion verification
+### 26.4. Deletion Verification
 
-Lưu evidence rằng request được xử lý theo policy, nhưng tránh giữ lại chính dữ liệu đã yêu cầu xóa trong ticket hoặc log.
+Retain evidence that deletion requests were fulfilled per policy, while avoiding keeping the deleted data itself inside tickets or logs.
 
-### 26.5. Legal hold
+### 26.5. Legal Holds
 
-Nếu có legal hold hoặc retention requirement, quy trình cần xác định authority, scope, access restriction và expiry/review.
+Where legal holds or mandatory retention apply, procedures must define authority, scope, access restrictions, and expiration/review.
 
-## 27. Third-party integration và data processor review
+## 27. Third-Party Integrations and Data Processor Reviews
 
-Trước khi kết nối một processor mới, lập data flow và đánh giá:
-- Data category và fields.
-- Purpose và necessity.
-- Recipient legal entity và subprocessor.
-- Region, transfer path và support access.
-- Authentication, encryption và key ownership.
-- Retention, deletion và backup.
-- Incident notification và audit.
-- Contract, DPA và approval theo policy.
-- API scope và rate limit.
-- Exit, data return và credential revocation.
+Before connecting a new processor, map the data flow and evaluate:
+- Data categories and fields.
+- Purpose and necessity.
+- Recipient legal entity and subprocessors.
+- Regions, transfer paths, and support access.
+- Authentication, encryption, and key ownership.
+- Retention, deletion, and backups.
+- Incident notification and audits.
+- Contracts, DPAs, and policy approvals.
+- API scopes and rate limits.
+- Exit, data return, and credential revocation.
 
-### 27.1. Sandbox và production
+### 27.1. Sandboxes vs. Production
 
-Không gửi dữ liệu thật vào sandbox nếu chưa được phép. Dùng synthetic hoặc masked data. Credential và endpoint của sandbox phải tách khỏi production.
+Never send real data into sandboxes without explicit approval. Use synthetic or masked data. Sandbox credentials and endpoints must be isolated from production.
 
-### 27.2. Vendor support
+### 27.2. Vendor Support
 
-Support access có thể tạo data flow tạm. Dùng just-in-time access, approval, session recording phù hợp, data minimization và expiry.
+Support access can create temporary data flows. Require just-in-time access, approval, appropriate session recording, data minimization, and expiration.
 
-### 27.3. Subprocessor
+### 27.3. Subprocessors
 
-Theo dõi subprocessor và nơi họ xử lý dữ liệu. Thay đổi subprocessor hoặc region cần được đánh giá lại theo policy.
+Track subprocessors and where they process data. Changes in subprocessors or regions require re-evaluation per policy.
 
-## 28. Monitoring và audit sensitive data flow
+## 28. Monitoring and Auditing Sensitive Data Flows
 
-Monitoring cần quan sát cả metadata của flow và sự kiện truy cập dữ liệu.
+Monitoring must observe both flow metadata and data access events.
 
-### 28.1. Sự kiện cần thu thập
+### 28.1. Events to Collect
 
-- Data export, download, bulk read và share.
-- Principal, workload identity và tenant.
-- Resource/dataset và classification.
-- Destination, region và protocol.
-- Query volume, record count và unusual access pattern.
-- Secret/key access và decrypt operation.
-- Queue subscription, replay và dead-letter access.
-- Log/trace export configuration change.
-- Backup/restore và snapshot creation.
-- Third-party integration change.
-- Retention/deletion operation.
-- DLP alert và policy exception.
+- Data exports, downloads, bulk reads, and shares.
+- Principals, workload identities, and tenants.
+- Resources/datasets and classifications.
+- Destinations, regions, and protocols.
+- Query volumes, record counts, and unusual access patterns.
+- Secret/key accesses and decryption operations.
+- Queue subscriptions, replays, and dead-letter access.
+- Log/trace export configuration changes.
+- Backup/restore and snapshot creation.
+- Third-party integration changes.
+- Retention/deletion operations.
+- DLP alerts and policy exceptions.
 
-### 28.2. Tín hiệu bất thường
+### 28.2. Anomaly Signals
 
-- Service account đọc lượng record lớn hơn baseline.
-- Dữ liệu nhạy cảm được gửi tới domain hoặc region lạ.
-- Consumer mới subscribe topic nhạy cảm.
-- Export diễn ra ngoài lịch hoặc từ principal lạ.
-- Log level thay đổi và payload bắt đầu xuất hiện trong log.
-- Tenant context không khớp resource.
-- Data store public hoặc share link không expiry.
-- Backup được copy sang account không được phê duyệt.
-- Dữ liệu bị đọc sau khi access đã thu hồi.
-- Deletion job thất bại hoặc downstream copy vẫn còn.
+- Service accounts reading record volumes above baseline.
+- Sensitive data sent to unfamiliar domains or regions.
+- New consumers subscribing to sensitive topics.
+- Exports occurring off-schedule or from unusual principals.
+- Log levels changing and payloads beginning to appear in logs.
+- Tenant context mismatching resources.
+- Data stores becoming public or share links created without expiration.
+- Backups copied to unapproved accounts.
+- Data read after access was revoked.
+- Deletion jobs failing or downstream copies persisting.
 
-### 28.3. Audit không lưu payload
+### 28.3. Auditing Without Storing Payloads
 
-Ghi actor, action, resource, flow ID, record count, destination và outcome. Không lưu raw payload hoặc secret trong audit log.
+Log actor, action, resource, flow ID, record count, destination, and outcome. Never store raw payloads or secrets inside audit logs.
 
 ### 28.4. Correlation
 
-Liên kết API gateway, application, database, queue, cloud audit, DLP và vendor event bằng request ID/trace ID không nhạy cảm. Tránh dùng PII làm correlation ID nếu không cần.
+Link API gateway, application, database, queue, cloud audit, DLP, and vendor events using non-sensitive request/trace IDs. Avoid using PII as correlation IDs unnecessarily.
 
-## 29. Incident response khi sensitive data flow bị lộ
+## 29. Incident Response for Exposed Sensitive Data Flows
 
-Khi nghi ngờ dữ liệu nhạy cảm đi sai nơi hoặc bị truy cập trái phép:
+When sensitive data is suspected of traveling to the wrong place or being accessed without authorization:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Scope the Incident
 
-Ghi flow ID, data category, source, destination, tenant, principal, time window, volume và systems involved. Không sao chép payload vào ticket.
+Record flow ID, data categories, source, destination, tenants, principals, time window, volume, and involved systems. Never copy raw payloads into tickets.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve Evidence
 
-Thu thập access log, API event, database audit, queue event, cloud audit, DLP alert, network flow và processor evidence. Bảo vệ integrity và access của evidence.
+Collect access logs, API events, database audits, queue events, cloud audits, DLP alerts, network flows, and processor evidence. Protect evidence integrity and access.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Dừng hoặc giới hạn flow bị ảnh hưởng.
-- Thu hồi token, key hoặc service identity nghi bị lạm dụng.
-- Chặn destination hoặc consumer không được phê duyệt.
-- Tạm dừng export, queue subscription hoặc integration liên quan.
-- Cô lập resource bị public hoặc share sai.
-- Giữ lại evidence trước khi cleanup làm mất dấu vết.
+Per the incident commander:
+- Halt or throttle affected flows.
+- Revoke suspected compromised tokens, keys, or service identities.
+- Block unapproved destinations or consumers.
+- Pause related exports, queue subscriptions, or integrations.
+- Isolate publicly exposed or mis-shared resources.
+- Preserve evidence before cleanup erases traces.
 
-### Bước 4: Xác định dữ liệu và người bị ảnh hưởng
+### Step 4: Identify Affected Data and Individuals
 
-Xác định field, record count, classification, tenant, recipient, region và thời gian. Xác minh dữ liệu có được tải xuống, lưu lại hoặc chuyển tiếp không.
+Determine fields, record counts, classifications, tenants, recipients, regions, and timeframes. Verify whether data was downloaded, retained, or forwarded onward.
 
-### Bước 5: Đánh giá nghĩa vụ
+### Step 5: Assess Obligations
 
-Theo policy, hợp đồng và quy định áp dụng, xác định cần thông báo cho privacy/legal, customer, regulator hoặc processor nào và trong thời hạn nào. Không tự suy đoán nghĩa vụ pháp lý từ một chỉ dấu kỹ thuật đơn lẻ.
+Under applicable policies, contracts, and regulations, determine whether privacy/legal, customers, regulators, or processors must be notified and within what deadlines. Never infer legal obligations from a single technical indicator alone.
 
-### Bước 6: Khắc phục
+### Step 6: Remediate
 
-Thu hẹp authorization, sửa data minimization, xóa bản sao không hợp lệ theo policy, rotate credential, sửa retention và bổ sung DLP/monitoring.
+Tighten authorization, fix data minimization, delete unauthorized copies per policy, rotate credentials, fix retention, and add DLP/monitoring.
 
-### Bước 7: Phục hồi
+### Step 7: Recover
 
-Chỉ bật lại flow sau khi xác minh recipient, identity, purpose, encryption, data scope và monitoring. Kiểm tra downstream consumer.
+Re-enable flows only after verifying recipients, identities, purpose, encryption, data scope, and monitoring. Check downstream consumers.
 
-### Bước 8: Rút kinh nghiệm
+### Step 8: Lessons Learned
 
-Cập nhật DFD, inventory, threat model, contract, data classification và regression test. Ghi owner và thời hạn cho từng remediation.
+Update DFDs, inventories, threat models, contracts, data classifications, and regression tests. Assign owners and deadlines for each remediation item.
 
-## 30. Quy trình kiểm thử sensitive data flow có kiểm soát
+## 30. Controlled Testing Procedure for Sensitive Data Flows
 
-### Bước 1: Xác nhận scope
+### Step 1: Confirm Scope
 
-Ghi flow ID, source, destination, data category, tenant, principal, environment, protocol và thao tác được phép. Xác định rõ external system và region trong scope.
+Record flow ID, source, destination, data categories, tenants, principals, environments, protocols, and permitted actions. Explicitly list external systems and regions in scope.
 
-### Bước 2: Thu thập DFD và inventory read-only
+### Step 2: Gather DFDs and Inventories Read-Only
 
-Lấy service, store, queue, API, log, backup, processor, identity và trust boundary. Không truy xuất payload thật nếu metadata đủ để xác minh.
+Collect services, stores, queues, APIs, logs, backups, processors, identities, and trust boundaries. Do not retrieve real payloads if metadata suffices for verification.
 
-### Bước 3: Xác minh classification và purpose
+### Step 3: Verify Classification and Purpose
 
-Đối chiếu field với classification, purpose, owner và retention. Kiểm tra consumer chỉ nhận field cần thiết.
+Cross-check fields against classifications, purposes, owners, and retention. Confirm consumers receive only needed fields.
 
-### Bước 4: Kiểm tra authorization
+### Step 4: Test Authorization
 
-Dùng principal test và synthetic record để xác minh access đúng tenant/resource. Thử negative case với fixture khác tenant, không đọc dữ liệu thật ngoài scope.
+Use test principals and synthetic records to verify tenant/resource access boundaries. Run negative tests with cross-tenant fixtures without reading real out-of-scope data.
 
-### Bước 5: Kiểm tra transport và storage
+### Step 5: Inspect Transport and Storage
 
-Xác minh TLS, peer identity, encryption, key policy, backup và replica metadata. Không export key hoặc secret value.
+Verify TLS, peer identities, encryption, key policies, backups, and replica metadata. Never export keys or secret values.
 
-### Bước 6: Kiểm tra copy và observability
+### Step 6: Inspect Copies and Observability
 
-Kiểm tra log, trace, metric, cache, queue, dead-letter, export và support bundle bằng canary value không nhạy cảm.
+Check logs, traces, metrics, caches, queues, dead-letter queues, exports, and support bundles using non-sensitive canary values.
 
-### Bước 7: Kiểm tra third-party
+### Step 7: Test Third-Party Flows
 
-Xác minh endpoint, identity, region, scope, retention và deletion behavior bằng sandbox/fixture được phê duyệt.
+Verify endpoints, identities, regions, scopes, retention, and deletion behavior using approved sandboxes/fixtures.
 
-### Bước 8: Kiểm tra lifecycle
+### Step 8: Test Lifecycle
 
-Dùng record fixture để kiểm tra retention, deletion propagation, cache invalidation và downstream cleanup. Không xóa dữ liệu production để thử.
+Use fixture records to verify retention, deletion propagation, cache invalidation, and downstream cleanup. Never delete production data for testing.
 
-### Bước 9: Kiểm tra monitoring
+### Step 9: Verify Monitoring
 
-Tạo event test được phê duyệt để xác minh audit, DLP và alert. Không tạo bulk export hoặc traffic lớn ngoài scope.
+Generate approved test events to confirm audits, DLP, and alerts fire. Never trigger out-of-scope bulk exports or heavy traffic.
 
-### Bước 10: Ghi bằng chứng
+### Step 10: Document Evidence
 
-Ghi flow ID, policy version, principal test, destination, control result và timestamp. Redact payload, PII, token và secret.
+Record flow ID, policy version, test principal, destination, control outcomes, and timestamps. Redact payloads, PII, tokens, and secrets.
 
-## 31. Ví dụ lệnh kiểm tra read-only
+## 31. Examples of Read-Only Verification Commands
 
-Các lệnh sau minh họa cách xem metadata hoặc quyền trong môi trường được phê duyệt. Thay tên placeholder bằng resource hợp lệ; không dump dữ liệu nhạy cảm.
+The following commands illustrate how to inspect metadata or permissions in an approved environment. Replace placeholders with valid resources; never dump sensitive data.
 
-Xem subscription của một topic Kafka bằng công cụ quản trị được cấu hình read-only:
+Inspect subscriptions for a Kafka topic using an admin tool configured for read-only access:
 
 ~~~bash
 kafka-consumer-groups --bootstrap-server BROKER --describe --group GROUP_ID
 ~~~
 
-Xem schema/table metadata trong PostgreSQL:
+Inspect schema/table metadata in PostgreSQL:
 
 ~~~sql
 SELECT table_schema, table_name
@@ -952,7 +952,7 @@ FROM information_schema.tables
 WHERE table_schema NOT IN ('pg_catalog', 'information_schema');
 ~~~
 
-Xem quyền của role trên table trong PostgreSQL:
+Inspect role privileges on tables in PostgreSQL:
 
 ~~~sql
 SELECT grantee, table_schema, table_name, privilege_type
@@ -960,52 +960,52 @@ FROM information_schema.role_table_grants
 WHERE table_schema = 'APP_SCHEMA';
 ~~~
 
-Xem metadata Kubernetes Secret reference trong Pod spec mà không đọc Secret value:
+Inspect Kubernetes Secret reference metadata in a Pod spec without reading Secret values:
 
 ~~~bash
 kubectl get pod POD_NAME -n NAMESPACE -o jsonpath='{range .spec.containers[*].env[*]}{.name}{" "}{.valueFrom.secretKeyRef.name}{"\n"}{end}'
 ~~~
 
-Kiểm tra quyền đọc Secret của principal hiện tại:
+Check whether the current principal has permission to read Secrets:
 
 ~~~bash
 kubectl auth can-i get secrets -n NAMESPACE
 ~~~
 
-Xem trạng thái repository chứa DFD hoặc data contract:
+Check repository status containing DFDs or data contracts:
 
 ~~~bash
 git status --short --branch
 ~~~
 
-Các lệnh có thể hiển thị schema, tên topic, namespace hoặc metadata nội bộ. Review output trước khi lưu/chia sẻ. Không dùng lệnh SELECT toàn bộ record, export bucket, dump queue payload hoặc đọc Secret object trong bước inventory read-only.
+These commands may display internal schemas, topic names, namespaces, or metadata. Review outputs before saving or sharing. Never run full-table `SELECT` queries, export buckets, dump queue payloads, or read Secret objects during read-only inventorying.
 
-## 32. Ví dụ thực tế: luồng dữ liệu thanh toán
+## 32. Real-World Example: Payment Data Flow
 
-Một ứng dụng thương mại điện tử nhận đơn hàng và xử lý thanh toán qua payment processor. Dữ liệu gồm customer ID, email, order ID, amount, currency, payment token và trạng thái giao dịch.
+An e-commerce application accepts orders and processes payments through a payment processor. Data includes customer ID, email, order ID, amount, currency, payment token, and transaction status.
 
-Quy trình đánh giá:
+Evaluation process:
 
-1. **Collection:** frontend gửi dữ liệu đơn hàng qua HTTPS; server xác thực user và kiểm tra quyền trên order.
-2. **Minimization:** application chỉ gửi processor các field cần thiết; không gửi password hoặc customer profile đầy đủ.
-3. **Tokenization:** payment details nhạy cảm được xử lý bởi provider; hệ thống lưu payment token và transaction reference theo thiết kế.
-4. **Identity:** payment service dùng workload identity và API credential scope hẹp.
-5. **Transport:** kết nối tới processor xác minh TLS và endpoint allowlist.
-6. **Storage:** order database lưu token/reference và trạng thái; encryption và access policy được áp dụng.
-7. **Event:** message queue chỉ nhận order ID, status và amount cần cho consumer; không đưa raw payment data vào event.
-8. **Analytics:** warehouse nhận dữ liệu đã giảm định danh hoặc aggregate phù hợp mục đích.
-9. **Logging:** log ghi request ID, outcome và provider reference; không ghi token hoặc payment payload.
-10. **Backup:** database backup được mã hóa, quyền restore giới hạn và retention rõ.
-11. **Third party:** contract, region, subprocessor, retention và deletion được review.
-12. **Deletion:** yêu cầu xóa được xử lý trên primary store và downstream copy theo policy; transaction record cần giữ theo nghĩa vụ áp dụng được quản lý riêng.
-13. **Monitoring:** alert khi payment service export volume bất thường hoặc gọi endpoint không nằm trong allowlist.
-14. **Incident:** khi API credential nghi bị lộ, revoke/rotate, dừng flow, xác định transaction và recipient bị ảnh hưởng.
+1. **Collection:** the frontend sends order data over HTTPS; the server authenticates the user and checks order permissions.
+2. **Minimization:** the application sends the processor only required fields; it never sends passwords or full customer profiles.
+3. **Tokenization:** sensitive payment details are handled by the provider; the system stores only the payment token and transaction reference as designed.
+4. **Identity:** the payment service uses a workload identity and narrowly scoped API credentials.
+5. **Transport:** connections to the processor verify TLS and endpoint allowlists.
+6. **Storage:** the order database stores tokens/references and status; encryption and access policies are enforced.
+7. **Events:** the message queue receives only order ID, status, and amount needed by consumers; raw payment data is excluded from events.
+8. **Analytics:** the warehouse receives de-identified or purpose-appropriate aggregated data.
+9. **Logging:** logs capture request IDs, outcomes, and provider references; tokens and payment payloads are never logged.
+10. **Backups:** database backups are encrypted with restricted restore rights and clear retention.
+11. **Third party:** contracts, regions, subprocessors, retention, and deletion are reviewed.
+12. **Deletion:** deletion requests are processed across primary stores and downstream copies per policy; transaction records retained under applicable obligations are managed separately.
+13. **Monitoring:** alerts fire if the payment service exports anomalous volumes or calls unallowlisted endpoints.
+14. **Incidents:** if API credentials are suspected exposed, revoke/rotate them, halt the flow, and identify affected transactions and recipients.
 
-Kết quả mong muốn là mỗi consumer chỉ nhận phần dữ liệu cần thiết, credential có scope hẹp và mọi bản sao đều có owner, retention và audit.
+The desired outcome is that each consumer receives only needed data, credentials are narrowly scoped, and every copy has an owner, retention policy, and audit trail.
 
-## 33. Mẫu inventory cho sensitive data flow
+## 33. Sample Inventory Entry for a Sensitive Data Flow
 
-Ví dụ metadata minh họa, không chứa dữ liệu khách hàng thật:
+Illustrative metadata example containing no real customer data:
 
 ~~~yaml
 flow_id: ORDER-PAYMENT-01
@@ -1064,101 +1064,100 @@ review:
   date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thật cần xác minh data element, recipient, region, identity, contract, retention và control. Không ghi raw data, token hoặc secret vào inventory.
+Values are illustrative only. Real inventories must verify data elements, recipients, regions, identities, contracts, retention, and controls. Never record raw data, tokens, or secrets in the inventory.
 
-## 34. Những sai lầm thường gặp
+## 34. Common Mistakes
 
-**Chỉ vẽ request-response chính:** cache, queue, log, backup và analytics có thể giữ bản sao.
+**Mapping only the main request-response path:** caches, queues, logs, backups, and analytics may retain copies.
 
-**Classification cả database là internal:** một số field có thể thuộc mức restricted và cần control riêng.
+**Classifying an entire database as internal:** specific fields may be restricted and require dedicated controls.
 
-**Cho mọi consumer nhận full record:** làm tăng blast radius và vi phạm data minimization.
+**Letting every consumer receive full records:** expands blast radius and violates data minimization.
 
-**Tin TLS là đủ:** TLS không thay authorization, minimization, key management hoặc endpoint validation.
+**Assuming TLS is enough:** TLS does not replace authorization, minimization, key management, or endpoint validation.
 
-**Coi internal network là trusted:** service nội bộ vẫn có thể bị compromise hoặc cấu hình sai.
+**Treating the internal network as trusted:** internal services can still be compromised or misconfigured.
 
-**Log payload để debug:** log/trace có thể trở thành data store nhạy cảm thứ hai.
+**Logging payloads for debugging:** logs/traces can become a second sensitive data store.
 
-**Dùng tenant ID từ client:** background worker hoặc API có thể xử lý nhầm dữ liệu tenant khác.
+**Using client-supplied tenant IDs:** background workers or APIs may process the wrong tenant's data.
 
-**Không kiểm soát queue replay:** message cũ có thể được đọc lại sau khi quyền hoặc purpose thay đổi.
+**Not controlling queue replays:** stale messages can be re-read after permissions or purposes change.
 
-**Quên dead-letter queue:** payload có thể tồn tại lâu và được truy cập bởi operator rộng.
+**Forgetting dead-letter queues:** payloads may linger for long periods and be accessible to broad operators.
 
-**Cho rằng masking đồng nghĩa anonymization:** dữ liệu có thể tái nhận diện qua mapping hoặc dữ liệu phụ trợ.
+**Equating masking with anonymization:** data can still be re-identified via mappings or auxiliary datasets.
 
-**Bỏ qua backup và replica:** dữ liệu đã xóa khỏi primary vẫn có thể tồn tại ở bản sao.
+**Ignoring backups and replicas:** data deleted from primary stores can persist in copies.
 
-**Không đánh giá vendor subprocessor:** dữ liệu có thể đi tiếp tới bên khác mà inventory không ghi nhận.
+**Failing to evaluate vendor subprocessors:** data may travel onward to parties absent from the inventory.
 
-**Dùng chung key cho nhiều môi trường:** compromise test có thể ảnh hưởng production.
+**Sharing keys across environments:** a test compromise can jeopardize production.
 
-**Không kiểm tra data lineage:** không biết consumer downstream sau khi schema hoặc purpose thay đổi.
+**Not tracking data lineage:** makes it impossible to identify downstream consumers after schema or purpose changes.
 
-**Dựa vào DLP đơn lẻ:** DLP không thay minimization, access control và governance.
+**Relying on DLP alone:** DLP does not replace minimization, access control, and governance.
 
-**Không kiểm tra deletion propagation:** yêu cầu xóa có thể chỉ được xử lý ở database chính.
+**Failing to verify deletion propagation:** deletion requests may only be processed in the primary database.
 
-## 35. Checklist rà soát sensitive data flow
+## 35. Sensitive Data Flow Review Checklist
 
-- [ ] Mọi flow quan trọng có Flow ID, purpose và owner.
-- [ ] Data element được phân loại ở mức field hoặc dataset phù hợp.
-- [ ] Source, process, destination và external entity được lập bản đồ.
-- [ ] DFD đánh dấu trust boundary, store, channel và identity.
-- [ ] Consumer chỉ nhận field cần thiết.
-- [ ] Purpose và recipient được phê duyệt theo policy.
-- [ ] Tenant context được xác minh và giữ xuyên suốt flow.
-- [ ] Object-level authorization được thực thi ở mỗi service.
-- [ ] Workload identity riêng và least privilege.
-- [ ] TLS, peer verification và message integrity phù hợp.
-- [ ] Encryption at rest bao phủ database, object, queue, log và backup.
-- [ ] Key có owner, access policy, rotation và audit.
-- [ ] Data in use, dump, debug và temporary file được bảo vệ.
-- [ ] API response dùng schema/DTO allowlist.
-- [ ] Queue/topic có producer, consumer, ACL, retention và replay policy.
-- [ ] Log/trace/metric không chứa secret hoặc payload nhạy cảm.
-- [ ] Cache, search index và temporary store có tenant isolation và TTL.
-- [ ] Backup, replica, snapshot và archive có owner và retention.
-- [ ] Third-party processor, subprocessor và region được inventory.
-- [ ] Contract, deletion và incident notification được review theo policy.
-- [ ] Masking/tokenization/pseudonymization có đánh giá re-identification.
-- [ ] Data lineage và downstream consumer được ghi nhận.
-- [ ] DLP và egress monitoring bao phủ flow quan trọng.
-- [ ] Retention, deletion và legal hold có quy trình rõ.
-- [ ] Monitoring ghi actor, action, resource, destination và outcome.
-- [ ] Có alert cho bulk read, unusual export và destination change.
-- [ ] Có incident response và evidence handling.
-- [ ] Access review và data flow review được thực hiện định kỳ.
-- [ ] Inventory được cập nhật khi thêm service, field, consumer hoặc processor.
-- [ ] Exception có owner, scope, expiry và compensating control.
+- [ ] Every critical flow has a Flow ID, purpose, and owner.
+- [ ] Data elements are classified at the appropriate field or dataset level.
+- [ ] Sources, processes, destinations, and external entities are mapped.
+- [ ] DFDs mark trust boundaries, stores, channels, and identities.
+- [ ] Consumers receive only required fields.
+- [ ] Purposes and recipients are approved per policy.
+- [ ] Tenant context is verified and preserved throughout the flow.
+- [ ] Object-level authorization is enforced at every service.
+- [ ] Dedicated workload identities and least privilege are enforced.
+- [ ] TLS, peer verification, and message integrity fit the flow.
+- [ ] Encryption at rest covers databases, objects, queues, logs, and backups.
+- [ ] Keys have owners, access policies, rotation, and audits.
+- [ ] Data in use, dumps, debug modes, and temporary files are protected.
+- [ ] API responses use schema/DTO allowlists.
+- [ ] Queues/topics define producer/consumer identities, ACLs, retention, and replay policies.
+- [ ] Logs, traces, and metrics contain no secrets or sensitive payloads.
+- [ ] Caches, search indexes, and temporary stores enforce tenant isolation and TTLs.
+- [ ] Backups, replicas, snapshots, and archives have owners and retention.
+- [ ] Third-party processors, subprocessors, and regions are inventoried.
+- [ ] Contracts, deletion, and incident notifications are reviewed per policy.
+- [ ] Masking, tokenization, and pseudonymization include re-identification assessments.
+- [ ] Data lineage and downstream consumers are documented.
+- [ ] DLP and egress monitoring cover critical flows.
+- [ ] Retention, deletion, and legal holds have explicit procedures.
+- [ ] Monitoring logs actor, action, resource, destination, and outcome.
+- [ ] Alerts exist for bulk reads, unusual exports, and destination changes.
+- [ ] Incident response and evidence-handling procedures exist.
+- [ ] Access reviews and data flow reviews occur periodically.
+- [ ] The inventory is updated whenever services, fields, consumers, or processors are added.
+- [ ] Exceptions have owners, scopes, expirations, and compensating controls.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Sensitive data flow là toàn bộ hành trình của dữ liệu nhạy cảm qua con người, ứng dụng, service, store, network, log, backup và bên thứ ba. Attack surface không chỉ nằm ở nơi dữ liệu được lưu mà còn ở mọi điểm dữ liệu được thu thập, biến đổi, truyền, sao chép, hiển thị hoặc xóa.
+A sensitive data flow is the complete journey of sensitive data across people, applications, services, stores, networks, logs, backups, and third parties. The attack surface lies not only where data is stored, but everywhere it is collected, transformed, transmitted, copied, displayed, or deleted.
 
-Thiết kế an toàn cần classification rõ, inventory và DFD có trust boundary, purpose cụ thể, data minimization, identity và authorization tại từng consumer, encryption cùng key management phù hợp, và kiểm soát mọi bản sao. Queue, cache, log, telemetry, backup và third-party processor phải được xem như các data store/recipient thực sự. Retention và deletion cần theo lineage để xử lý downstream copy. Monitoring cần phát hiện access và export bất thường mà không tự tạo thêm bản sao payload trong audit. Kiểm thử bằng synthetic/canary data giúp xác minh flow mà không phơi bày dữ liệu thật.
+Secure design requires clear classification, inventories and DFDs with trust boundaries, explicit purposes, data minimization, identity and authorization at each consumer, proper encryption and key management, and control over every copy. Queues, caches, logs, telemetry, backups, and third-party processors must be treated as real data stores and recipients. Retention and deletion must follow lineage to handle downstream copies. Monitoring must detect anomalous access and exports without duplicating payloads into audit logs. Testing with synthetic or canary data validates flows without exposing real data.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **Sensitive data flow:** luồng thu thập, xử lý, truyền, lưu, chia sẻ và xóa dữ liệu nhạy cảm.
-- **Data classification:** phân loại dữ liệu theo mức nhạy cảm và tác động.
-- **Data Flow Diagram (DFD):** sơ đồ process, data store, external entity, flow và trust boundary.
-- **Trust boundary:** ranh giới nơi giả định tin cậy hoặc quyền kiểm soát thay đổi.
-- **Data minimization:** chỉ thu thập và chuyển dữ liệu cần thiết.
-- **Purpose limitation:** giới hạn sử dụng dữ liệu theo mục đích đã xác định.
-- **Data in transit:** dữ liệu đang được truyền giữa các thành phần.
-- **Data at rest:** dữ liệu đang được lưu trữ.
-- **Data in use:** dữ liệu đang được xử lý trong runtime.
-- **Data lineage:** nguồn gốc, biến đổi và consumer downstream của dữ liệu.
-- **Data owner:** vai trò chịu trách nhiệm về dữ liệu và mục đích sử dụng.
-- **Data processor:** bên xử lý dữ liệu theo mục đích/chỉ thị được xác định.
-- **Pseudonymization:** thay identifier trực tiếp bằng giá trị giả, vẫn có thể liên kết lại.
-- **Tokenization:** thay dữ liệu gốc bằng token có mapping được bảo vệ.
-- **Anonymization:** xử lý để dữ liệu không còn nhận diện được cá nhân theo tiêu chí áp dụng.
-- **DLP:** Data Loss Prevention, kiểm soát và phát hiện rò rỉ dữ liệu.
-- **Retention:** thời gian và điều kiện lưu giữ dữ liệu.
-- **Deletion propagation:** lan truyền việc xóa tới cache, index, replica và bản sao downstream.
-- **Workload identity:** danh tính của ứng dụng hoặc service.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Sensitive data flow:** the flow of collecting, processing, transmitting, storing, sharing, and deleting sensitive data.
+- **Data classification:** categorizing data by sensitivity and impact.
+- **Data Flow Diagram (DFD):** a diagram of processes, data stores, external entities, flows, and trust boundaries.
+- **Trust boundary:** a boundary where trust assumptions or control authority change.
+- **Data minimization:** collecting and transferring only necessary data.
+- **Purpose limitation:** restricting data usage to defined purposes.
+- **Data in transit:** data actively moving between components.
+- **Data at rest:** data in persistent or temporary storage.
+- **Data in use:** data being processed at runtime.
+- **Data lineage:** the origin, transformations, and downstream consumers of data.
+- **Data owner:** the role accountable for data and its permitted uses.
+- **Data processor:** a party processing data under defined purposes/instructions.
+- **Pseudonymization:** replacing direct identifiers with pseudonyms while re-linking remains possible.
+- **Tokenization:** replacing original data with tokens backed by a protected mapping.
+- **Anonymization:** processing data so individuals can no longer be identified under applicable criteria.
+- **DLP:** Data Loss Prevention, detecting and preventing data leakage.
+- **Retention:** the duration and conditions for retaining data.
+- **Deletion propagation:** propagating deletions across caches, indexes, replicas, and downstream copies.
+- **Workload identity:** the identity of an application or service.
+- **Least privilege:** granting only the minimum required permissions.

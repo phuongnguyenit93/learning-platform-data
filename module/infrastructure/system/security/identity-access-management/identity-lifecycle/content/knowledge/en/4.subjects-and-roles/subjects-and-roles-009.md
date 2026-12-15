@@ -1,64 +1,64 @@
-# Device account: tài khoản thiết bị trong quản lý danh tính và vai trò
+# Device Account: Device Accounts in Identity and Role Management
 
-## 1. Device account là gì?
+## 1. What Is a Device Account?
 
-Trong **Identity and Access Management (IAM)**, một thiết bị có thể được xem là một **chủ thể phi con người** (*non-human subject*) cần có danh tính riêng để được nhận diện, xác thực, quản lý và kiểm soát quyền. **Device account (tài khoản thiết bị)** là bản ghi hoặc tài khoản đại diện cho một thiết bị trong một hệ thống danh tính, thư mục, nền tảng quản trị hoặc dịch vụ đích. Tùy công nghệ, nó có thể là tài khoản máy tính trong thư mục doanh nghiệp, đối tượng thiết bị được đăng ký ở nhà cung cấp danh tính (*Identity Provider – IdP*), hay danh tính thiết bị dùng chứng chỉ để giao tiếp với dịch vụ.
+In **Identity and Access Management (IAM)**, a device can be treated as a **non-human subject** requiring its own identity to be recognized, authenticated, managed, and access-controlled. A **device account** is a record or account representing a device in an identity system, directory, management platform, or target service. Depending on technology, it may be a computer account in an enterprise directory, a device object registered in an **Identity Provider (IdP)**, or a device identity using certificates to communicate with services.
 
-Ví dụ, máy tính xách tay `LAPTOP-042`, điện thoại làm việc, máy quét mã vạch trong kho và cảm biến IoT đều có thể có định danh thiết bị. Tổ chức cần biết: thiết bị nào đang tồn tại, thuộc ai, có đáng tin cậy tại thời điểm truy cập không, dùng thông tin xác thực nào và còn được phép truy cập tài nguyên gì.
+For example, laptop `LAPTOP-042`, work phones, warehouse barcode scanners, and IoT sensors can all have device identifiers. Organizations need to know: which devices exist, who owns them, whether they are trustworthy at the moment of access, which credentials they use, and which resources they are still allowed to access.
 
-**Điểm cốt lõi:** danh tính thiết bị và danh tính người sử dụng là **hai thực thể khác nhau**. Người dùng đăng nhập bằng tài khoản nhân sự; thiết bị có thể được xác thực và đánh giá độc lập. Một yêu cầu truy cập hợp lệ thường cần **cả người dùng đúng quyền, thiết bị đáp ứng chính sách và ngữ cảnh phù hợp**.
+**Core point:** device identity and user identity are **two distinct entities**. Users sign in with workforce accounts; devices can be authenticated and evaluated independently. A valid access request often requires **both an authorized user, a policy-compliant device, and an appropriate context**.
 
-Chủ đề này thuộc phần **Chủ thể và vai trò** của mô-đun `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`: quản lý vòng đời danh tính, cấp và thu hồi quyền theo Joiner–Mover–Leaver (JML), kết nối IdP/SSO, SCIM, RBAC/ABAC, kiểm toán và giảm quyền truy cập tồn dư. Với thiết bị, vòng đời danh tính phải gắn đồng thời với vòng đời tài sản, người sở hữu và các bí mật dùng để xác thực.
+This topic belongs to the **Subjects and Roles** section of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module: managing identity lifecycles, granting and revoking permissions under Joiner–Mover–Leaver (JML), integrating IdP/SSO, SCIM, RBAC/ABAC, auditing, and reducing residual access. For devices, the identity lifecycle must tie simultaneously to the asset lifecycle, owner, and authentication secrets.
 
-## 2. Phân biệt device identity, device account và những khái niệm gần nhau
+## 2. Distinguishing Device Identity, Device Account, and Related Concepts
 
-| Khái niệm | Định nghĩa | Ví dụ | Lưu ý quản trị |
+| Concept | Definition | Example | Governance Note |
 |---|---|---|---|
-| **Device identity** | Định danh logic của thiết bị, có thể được chứng minh bằng khóa/chứng chỉ hoặc quan hệ đăng ký | `deviceId=dev-8f21` | Là câu trả lời cho “thiết bị nào?” |
-| **Device account / device object** | Bản ghi đại diện thiết bị trong hệ thống danh tính | Computer account trong Active Directory (AD), device object trong IdP | Không phải mọi nền tảng đều gọi là “account” |
-| **User account** | Tài khoản của người làm việc hoặc người dùng ứng dụng | `lan@example.org` | Quyền nghiệp vụ của người dùng không tự chuyển sang thiết bị |
-| **Service account** | Danh tính dành cho ứng dụng, dịch vụ hoặc tác vụ tự động | `svc-deploy-prod` | Tài khoản dịch vụ có thể chạy trên nhiều máy; không đồng nhất với một thiết bị |
-| **Local account** | Tài khoản được quản lý trực tiếp trên hệ điều hành thiết bị | Local administrator, local system account | Có thể tồn tại ngoài IdP và cần quản lý riêng |
-| **Device registration/enrollment** | Quá trình thiết bị được ghi nhận, kết nối với IdP/MDM và áp dụng chính sách | Đăng ký laptop vào hệ thống quản lý thiết bị | Đăng ký thành công chưa chứng minh thiết bị luôn an toàn |
-| **Device credential** | Bí mật hoặc vật liệu mật mã mà thiết bị sử dụng để chứng minh danh tính | Khóa riêng, chứng chỉ X.509, mật khẩu tài khoản máy tính | Phải quản lý cấp phát, bảo vệ, gia hạn và thu hồi |
-| **Device posture/compliance** | Tình trạng thiết bị theo chính sách tại một thời điểm | Có mã hóa đĩa, bản vá, bảo vệ endpoint, không bị báo mất | Là tín hiệu cho chính sách truy cập, không tự nó định danh thiết bị |
+| **Device identity** | Logical identifier of a device, provable via keys/certificates or registration relationships | `deviceId=dev-8f21` | Answers "which device?" |
+| **Device account / device object** | Record representing a device in an identity system | Computer account in Active Directory (AD), device object in IdP | Not every platform calls it an "account" |
+| **User account** | Account of a worker or application user | `lan@example.org` | A user's business permissions do not transfer automatically to a device |
+| **Service account** | Identity for applications, services, or automated jobs | `svc-deploy-prod` | A service account may run on multiple hosts; not synonymous with a device |
+| **Local account** | Account managed directly on the device OS | Local administrator, local system account | May exist outside the IdP and require separate management |
+| **Device registration/enrollment** | Process of recording a device, connecting it to IdP/MDM, and applying policies | Enrolling a laptop into a device management system | Successful enrollment does not prove the device is always secure |
+| **Device credential** | Secret or cryptographic material the device uses to prove identity | Private key, X.509 certificate, machine account password | Must govern issuance, protection, renewal, and revocation |
+| **Device posture/compliance** | State of the device against policy at a point in time | Disk encryption, patches, endpoint protection, not reported lost | A signal for access policies, does not by itself identify the device |
 
-Một số chi tiết công nghệ dễ nhầm lẫn:
+Some easily confused technical details:
 
-- **AD computer account** là một đối tượng bảo mật trong Active Directory, có danh tính và thông tin xác thực dùng cho quan hệ tin cậy máy với miền Windows. Nó khác tài khoản người dùng đang đăng nhập trên máy và khác tài khoản local administrator.
-- **Cloud IdP device object** có thể lưu ID, trạng thái đăng ký, kiểu tham gia tổ chức và quan hệ người dùng/thiết bị. Nó không nhất thiết có cùng cơ chế hoặc quyền như AD computer account.
-- **MDM (Mobile Device Management)** quản lý cấu hình, tuân thủ và thao tác thiết bị. Bản ghi MDM, bản ghi IdP và bản ghi trong kho tài sản (*asset inventory/CMDB*) có thể là các đối tượng khác nhau nhưng cần được liên kết đúng.
-- **Chứng chỉ thiết bị** chứng minh quyền sở hữu khóa riêng tương ứng; muốn tin chứng chỉ còn phải kiểm tra chuỗi tin cậy, hiệu lực, ràng buộc danh tính, chính sách và tình trạng thu hồi theo thiết kế hệ thống.
+- An **AD computer account** is a security principal in Active Directory holding an identity and credentials for machine trust with a Windows domain. It differs from the user account logged into the machine and from local administrator accounts.
+- A **Cloud IdP device object** may store an ID, registration state, organization join type, and user/device relationships. It does not necessarily share the same mechanisms or permissions as an AD computer account.
+- **MDM (Mobile Device Management)** manages configuration, compliance, and device actions. MDM records, IdP records, and asset inventory/CMDB records may be separate objects that must be linked accurately.
+- A **device certificate** proves possession of the corresponding private key; trusting it also requires validating trust chain, validity period, identity binding, policies, and revocation status per system design.
 
-Vì thế, “xóa device account” là một thao tác cụ thể trong hệ thống lưu danh tính; **offboard thiết bị hoàn chỉnh** còn bao gồm vô hiệu hóa bí mật, chính sách, kết nối, quyền truy cập và bản ghi liên quan.
+Thus, "deleting a device account" is a specific operation in an identity store; **complete device offboarding** also includes disabling secrets, policies, connections, access rights, and related records.
 
-## 3. Thiết bị tham gia mô hình Subject – Role – Resource như thế nào?
+## 3. How Devices Participate in the Subject – Role – Resource Model
 
-Mô hình kiểm soát truy cập đặt ra các câu hỏi: **ai/cái gì yêu cầu**, **muốn làm gì**, **với tài nguyên nào**, **trong điều kiện gì**?
+Access control models ask: **who/what is requesting**, **what do they want to do**, **on which resource**, and **under what conditions**?
 
 ```mermaid
 flowchart LR
-    U[Người dùng: User identity] --> Q[Yêu cầu truy cập]
-    D[Thiết bị: Device identity] --> Q
-    P[Posture: trạng thái tuân thủ] --> Q
+    U[User: User identity] --> Q[Access request]
+    D[Device: Device identity] --> Q
+    P[Posture: compliance state] --> Q
     Q --> E[Policy Enforcement Point]
     E --> Z[Policy Decision Point]
-    Z --> R[RBAC / ABAC / điều kiện truy cập]
+    Z --> R[RBAC / ABAC / access conditions]
     R --> Z
-    Z -->|Cho phép / từ chối| E
-    E --> A[Tài nguyên: ứng dụng, API, dữ liệu]
+    Z -->|Allow / deny| E
+    E --> A[Resource: app, API, data]
 ```
 
-Ví dụ nhân viên có vai trò `Finance-Analyst` được xem báo cáo tài chính. Tổ chức có thể bổ sung điều kiện thiết bị phải do công ty quản lý và đáp ứng chính sách bảo mật. Khi đó:
+For example, an employee with the `Finance-Analyst` role views financial reports. The organization may add the condition that the device must be company-managed and meet security policies. Then:
 
-- **User subject** được kiểm tra quyền nghiệp vụ `report:read`.
-- **Device subject** được kiểm tra danh tính, trạng thái quản lý và tín hiệu bảo mật.
-- **Environment** có thể bổ sung thời gian, vị trí mạng, mức rủi ro phiên hoặc độ nhạy dữ liệu.
-- **Resource/action** xác định báo cáo nào, đọc hay xuất dữ liệu.
+- **User subject** is checked for business permission `report:read`.
+- **Device subject** is checked for identity, management state, and security signals.
+- **Environment** may add time, network location, session risk level, or data sensitivity.
+- **Resource/action** specifies which report, read or export.
 
-**RBAC** cấp quyền theo vai trò như `Finance-Analyst`; **ABAC** xét thuộc tính như `device.managed`, `device.compliant`, `user.department`, `resource.classification`. Trạng thái thiết bị đóng vai trò **điều kiện truy cập**, không nên tự động tạo quyền nghiệp vụ cho người sử dụng.
+**RBAC** grants permissions by roles such as `Finance-Analyst`; **ABAC** evaluates attributes such as `device.managed`, `device.compliant`, `user.department`, `resource.classification`. Device state acts as an **access condition**, and should not automatically create business permissions for users.
 
-### Ví dụ chính sách ABAC (giả mã)
+### Example ABAC Policy (Pseudocode)
 
 ```text
 allow(request) if
@@ -72,26 +72,26 @@ allow(request) if
     and resource.classification == "INTERNAL"
 ```
 
-Đây là **giả mã minh họa**, không phải cú pháp cấu hình của sản phẩm cụ thể. Chính sách phải lấy thuộc tính từ nguồn tin cậy và kiểm tra được tính mới của thông tin; không tin trực tiếp trường `compliant=true` do ứng dụng phía thiết bị tự gửi lên nếu chưa được xác thực.
+This is **illustrative pseudocode**, not configuration syntax for a specific product. Policies must source attributes from trusted origins and verify information freshness; never blindly trust `compliant=true` sent by an app on the device without verification.
 
-## 4. Các thuộc tính cần quản lý của device account
+## 4. Attributes to Manage for a Device Account
 
-Một mô hình danh tính thiết bị thường cần những thuộc tính sau. Phạm vi dữ liệu phụ thuộc loại thiết bị và yêu cầu bảo vệ riêng tư:
+A device identity model typically needs the following attributes. Data scope depends on device type and privacy requirements:
 
-| Nhóm | Thuộc tính ví dụ | Mục đích |
+| Category | Example Attributes | Purpose |
 |---|---|---|
-| Định danh | `deviceId`, ID thư mục, ID MDM, ID tài sản, serial khi phù hợp | Liên kết bản ghi giữa IdP, MDM, CMDB, dịch vụ đích |
-| Phân loại | Loại thiết bị, hệ điều hành, môi trường `prod/test`, nhóm ứng dụng | Chọn chính sách phù hợp |
-| Quyền sở hữu | Đơn vị sở hữu, người phụ trách, bộ phận hỗ trợ, hệ thống bảo trợ | Biết ai duyệt và xử lý khi thiết bị thay đổi |
-| Trạng thái | `PENDING`, `ACTIVE`, `SUSPENDED`, `RETIRED` | Điều khiển vòng đời và quyền truy cập |
-| Tin cậy | Phương thức enrollment, chứng nhận/attestation khi hỗ trợ, khóa công khai hoặc liên kết chứng chỉ | Xác thực danh tính thiết bị |
-| Tuân thủ | Bản vá, mã hóa, chính sách MDM, cảnh báo endpoint, thời điểm kiểm tra | Đánh giá rủi ro tại thời điểm truy cập |
-| Credential | ID chứng chỉ, hạn sử dụng, phương thức xoay vòng, trạng thái thu hồi | Quản lý bí mật và thời hạn tin cậy |
-| Kiểm toán | Thời điểm tạo/kích hoạt, cập nhật, lần xác thực gần nhất, người phê duyệt, ticket | Truy vết sự kiện vòng đời |
+| Identification | `deviceId`, directory ID, MDM ID, asset ID, serial when appropriate | Link records across IdP, MDM, CMDB, and target services |
+| Classification | Device type, OS, environment `prod/test`, application group | Select appropriate policies |
+| Ownership | Owning unit, responsible person, support team, sponsoring system | Know who approves and acts when the device changes |
+| Status | `PENDING`, `ACTIVE`, `SUSPENDED`, `RETIRED` | Control lifecycle and access rights |
+| Trust | Enrollment method, attestation if supported, public key or certificate link | Authenticate device identity |
+| Compliance | Patches, encryption, MDM policies, endpoint alerts, check timestamp | Assess risk at access time |
+| Credential | Certificate ID, expiration, rotation method, revocation status | Manage secrets and trust windows |
+| Auditing | Creation/activation time, updates, last authentication, approver, ticket | Trace lifecycle events |
 
-**Không dùng tên máy, địa chỉ IP, địa chỉ MAC hoặc số serial như bằng chứng xác thực duy nhất.** Các giá trị này có thể thay đổi, có thể bị sao chép/giả mạo trong nhiều môi trường và không thay thế được cơ chế chứng minh quyền sở hữu credential. Số serial có thể hữu ích cho quản lý tài sản nhưng cần được đối chiếu với định danh do hệ thống tin cậy cấp.
+**Never use hostname, IP address, MAC address, or serial number as sole authentication proof.** These values can change or be spoofed in many environments and do not substitute for proving credential possession. Serial numbers help asset management, yet must be cross-referenced against identifiers issued by trusted systems.
 
-### Ví dụ bản ghi danh tính thiết bị
+### Example Device Identity Record
 
 ```json
 {
@@ -116,174 +116,174 @@ Một mô hình danh tính thiết bị thường cần những thuộc tính sa
 }
 ```
 
-Ví dụ này là **mô hình nội bộ giả định**, không phải đối tượng SCIM tiêu chuẩn hay API có sẵn. Trên thực tế phải bảo đảm định danh giữa các hệ thống được liên kết bằng khóa ổn định, không đồng nhất các ID chỉ vì giống tên máy. **Không đưa private key, mật khẩu, secret hoặc token thô vào bản ghi metadata hay log.**
+This example is a **hypothetical internal model**, not a standard SCIM object or out-of-the-box API. In practice, ensure cross-system identifiers link via stable keys rather than matching solely on hostname. **Never place private keys, passwords, secrets, or raw tokens in metadata records or logs.**
 
-## 5. Vòng đời device account
+## 5. Device Account Lifecycle
 
-Vòng đời thiết bị có liên hệ với JML, nhưng **không trùng hoàn toàn** vòng đời của nhân viên: thiết bị có thể chuyển từ người này sang người khác, bị mất, đổi bo mạch, ngừng hoạt động hoặc bị thu hồi trước khi nhân viên nghỉ việc.
+The device lifecycle relates to JML, yet **does not align identically** with an employee's lifecycle: a device can transfer from one person to another, get lost, have a motherboard replaced, stop operating, or be reclaimed before an employee departs.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Discovered: Mua mới / phát hiện tài sản
-    Discovered --> Enrolling: Xác minh & đăng ký
-    Enrolling --> Active: Xác thực + chính sách đạt
-    Enrolling --> Quarantined: Đăng ký lỗi / rủi ro
-    Active --> Suspended: Báo mất / vi phạm / nghỉ tạm
-    Suspended --> Active: Xác minh và cấp lại tin cậy
-    Active --> Reassigned: Đổi người/nhóm sở hữu
-    Reassigned --> Enrolling: Xử lý dữ liệu cũ, cấp lại thông tin xác thực
-    Active --> Retiring: Thải loại / ngừng sử dụng
-    Suspended --> Retiring: Không thể phục hồi an toàn
-    Retiring --> Retired: Thu hồi quyền & xác minh
+    [*] --> Discovered: Newly purchased / asset discovered
+    Discovered --> Enrolling: Verify & enroll
+    Enrolling --> Active: Authenticated + policy met
+    Enrolling --> Quarantined: Enrollment error / risk
+    Active --> Suspended: Reported lost / violation / temp leave
+    Suspended --> Active: Verify and re-issue trust
+    Active --> Reassigned: Change owner person/group
+    Reassigned --> Enrolling: Wipe old data, re-issue credentials
+    Active --> Retiring: Decommission / retire
+    Suspended --> Retiring: Cannot recover safely
+    Retiring --> Retired: Revoke permissions & verify
     Retired --> [*]
 ```
 
-Đây là **sơ đồ tham khảo**. Doanh nghiệp có thể có trạng thái `LOST`, `COMPROMISED`, `REPAIR`, `INACTIVE` hoặc các trạng thái khác tùy thiết kế. Nên tách rõ **trạng thái danh tính**, **trạng thái thiết bị**, **trạng thái tuân thủ** và **trạng thái tài khoản tại ứng dụng đích**; chúng có thể thay đổi không đồng thời.
+This is a **reference diagram**. Enterprises may have `LOST`, `COMPROMISED`, `REPAIR`, `INACTIVE`, or other states depending on design. Separate **identity state**, **device state**, **compliance state**, and **account state in target applications**; they may not change simultaneously.
 
-### 5.1. Enroll: đưa thiết bị vào quản lý
+### 5.1. Enroll: Bringing a Device Under Management
 
-1. **Xác minh nguồn gốc và quyền sở hữu:** thiết bị đến từ kho tài sản, nhà cung cấp, người dùng hoặc nền tảng cấp phát đã được chấp thuận.
-2. **Tạo định danh có thể kiểm chứng:** cấp ID trong IdP/directory hoặc hệ thống quản lý thiết bị, liên kết với asset inventory và người/nhóm phụ trách.
-3. **Thiết lập khóa/chứng chỉ/quan hệ tin cậy:** ưu tiên khóa được tạo và bảo vệ bởi phần cứng như TPM/secure element khi phù hợp và được hệ thống hỗ trợ.
-4. **Áp chính sách bảo mật:** mã hóa đĩa, bản vá, cấu hình firewall, endpoint protection, MDM và chứng nhận thiết bị nếu có.
-5. **Cấp quyền tối thiểu:** chỉ cho thiết bị truy cập mạng và dịch vụ cần thiết cho loại thiết bị, vai trò hoặc tác vụ.
-6. **Đối soát:** kiểm tra device object, MDM enrollment, chứng chỉ, danh mục tài sản và trạng thái trên hệ thống đích; ghi nhận kết quả.
+1. **Verify origin and ownership:** device comes from an approved asset warehouse, vendor, user, or provisioning platform.
+2. **Create verifiable identity:** issue an ID in the IdP/directory or device management system, linked to asset inventory and accountable person/group.
+3. **Establish keys/certificates/trust:** prefer hardware-backed keys such as TPM/secure element when appropriate and supported.
+4. **Apply security policies:** disk encryption, patches, firewall settings, endpoint protection, MDM, and device attestation if available.
+5. **Grant least privilege:** allow the device access only to networks and services needed for its device class, role, or task.
+6. **Reconcile:** verify device object, MDM enrollment, certificate, asset list, and target system state; record outcomes.
 
-**Cần phân biệt** việc thiết bị được quản lý, thiết bị tuân thủ và thiết bị được cho phép truy cập. Một thiết bị mới enroll có thể phải ở trạng thái kiểm dịch (*quarantine*) cho đến khi đủ bản vá và các bước xác thực.
+**Distinguish** between a managed device, a compliant device, and an access-authorized device. A newly enrolled device may need to stay in *quarantine* until patches and verification steps complete.
 
-### 5.2. Operate: vận hành và giám sát
+### 5.2. Operate: Running and Monitoring
 
-- Cập nhật owner, hệ điều hành, chính sách, trạng thái tuân thủ và nhóm truy cập khi có thay đổi.
-- Gia hạn/luân chuyển certificate, khóa hoặc mật khẩu tài khoản máy theo thiết kế; kiểm tra lỗi hết hạn trước khi gián đoạn dịch vụ.
-- Phát hiện đăng nhập bất thường, sai lệch cấu hình, thiết bị không còn kiểm kê được, bản vá quá hạn hoặc danh tính thiết bị bị sao chép.
-- Rà soát quyền lâu không sử dụng và sự khác biệt giữa danh mục IAM với MDM, AD, nền tảng cloud và ứng dụng.
+- Update owner, OS, policies, compliance state, and access groups upon changes.
+- Renew/rotate certificates, keys, or machine account passwords as designed; catch expiration errors before service outages.
+- Detect anomalous logins, configuration drift, uninventoried devices, overdue patches, or cloned device identities.
+- Review long-unused permissions and discrepancies among IAM inventory, MDM, AD, cloud platforms, and applications.
 
-### 5.3. Suspend/Quarantine: tạm dừng hoặc cách ly
+### 5.3. Suspend/Quarantine: Suspending or Isolating
 
-Khi thiết bị bị mất, bị nghi xâm nhập hoặc vi phạm chính sách, hệ thống có thể **chặn điều kiện truy cập, đình chỉ đăng ký, cách ly mạng, vô hiệu hóa credential hoặc yêu cầu xác thực lại** tùy mức rủi ro. Việc `compliant=false` chỉ có tác dụng tại các điểm thực thi chính sách đang sử dụng tín hiệu compliance; các đường truy cập độc lập vẫn cần được kiểm tra.
+When a device is lost, suspected compromised, or non-compliant, the system can **block conditional access, suspend registration, quarantine network access, disable credentials, or require re-authentication** depending on risk. Setting `compliant=false` only works at policy enforcement points consuming compliance signals; independent access paths still require inspection.
 
-Nếu cấp quyền phục hồi, cần xác minh nguồn gốc và tình trạng thiết bị, đánh giá lại khóa/credential, kiểm tra mã độc và tái đăng ký nếu thiết kế yêu cầu. Không tự đánh dấu an toàn chỉ vì thiết bị kết nối trở lại.
+If restoring access, verify device origin and condition, re-evaluate keys/credentials, scan for malware, and re-enroll if required by design. Do not mark safe automatically merely because the device reconnects.
 
-### 5.4. Reassign: chuyển thiết bị sang chủ sở hữu mới
+### 5.4. Reassign: Transferring a Device to a New Owner
 
-Khi laptop từ nhân viên A được bàn giao cho nhân viên B, thiết bị có thể còn nhiều dấu vết truy cập của A: phiên trình duyệt, refresh token, VPN profile, khóa SSH, file mật, credential cache và quyền local admin. Việc thay `ownerPersonId` **không xóa những dấu vết này**.
+When a laptop passes from Employee A to Employee B, it may retain many access traces of A: browser sessions, refresh tokens, VPN profiles, SSH keys, secret files, credential caches, and local admin rights. Changing `ownerPersonId` **does not erase those traces**.
 
-Quy trình bàn giao nên gồm: kiểm kê và bảo quản dữ liệu cần giữ, thu hồi phiên/credential người cũ, xóa hoặc tái cài đặt thiết bị theo chính sách, bảo đảm bản ghi danh tính thiết bị hợp lệ, cập nhật owner và cấp đúng quyền cho người mới. Mức độ cần **xóa sạch, reset hoặc tái enroll** tùy loại thiết bị, độ nhạy dữ liệu và mô hình quản trị.
+A handover process should include: inventorying and preserving needed data, revoking the prior owner's sessions/credentials, wiping or reinstalling the device per policy, ensuring a valid device identity record, updating owner, and provisioning proper permissions for the new user. Whether to **wipe clean, reset, or re-enroll** depends on device type, data sensitivity, and management model.
 
-### 5.5. Retire/Deprovision: ngừng sử dụng
+### 5.5. Retire/Deprovision: Ending Usage
 
-1. Chuyển thiết bị ra khỏi nhóm được phép truy cập và chặn phiên hoặc kết nối đang hoạt động nếu cần.
-2. Thu hồi hoặc vô hiệu hóa chứng chỉ, khóa, đăng ký trong IdP, tài khoản máy, cấu hình VPN và quyền trên các dịch vụ đích.
-3. Xử lý tài khoản local, credential cache, tài nguyên thiết bị sở hữu và các bí mật dùng trong tự động hóa.
-4. Xóa dữ liệu an toàn hoặc tiêu hủy thiết bị theo chính sách; lưu giữ dữ liệu cần bảo quản đúng quy định.
-5. Đối chiếu AD/IdP, MDM, asset inventory, PKI, VPN/NAC, cloud và log truy cập để phát hiện danh tính còn hiệu lực.
-6. Lưu bằng chứng thời điểm vô hiệu hóa, kết quả từng hệ thống, các lỗi chưa hoàn tất và người chịu trách nhiệm.
+1. Remove the device from allowed access groups and block active sessions or connections if needed.
+2. Revoke or disable certificates, keys, IdP registrations, machine accounts, VPN configs, and target service permissions.
+3. Handle local accounts, credential caches, device-owned resources, and secrets used in automation.
+4. Securely wipe data or destroy the device per policy; preserve data required by retention rules.
+5. Cross-check AD/IdP, MDM, asset inventory, PKI, VPN/NAC, cloud, and access logs to find still-active identities.
+6. Retain evidence of disablement timestamps, per-system results, incomplete items, and accountable owner.
 
-Không đánh dấu `RETIRED` hoàn toàn khi còn chứng chỉ, tài khoản hoặc khóa có thể sử dụng trong một hệ thống khác chưa được xử lý.
+Never mark `RETIRED` completely while a certificate, account, or key usable in another system remains unaddressed.
 
-## 6. Device account trong Joiner–Mover–Leaver
+## 6. Device Accounts in Joiner–Mover–Leaver
 
-JML mô tả sự thay đổi quan hệ con người/tổ chức; các thay đổi này là **tín hiệu kích hoạt** quản lý thiết bị liên quan:
+JML describes changes in human/organizational relationships; these changes act as **triggers** for managing related devices:
 
-| Sự kiện | Thay đổi device account liên quan | Nguy cơ nếu chỉ xử lý user account |
+| Event | Related Device Account Change | Risk If Only User Account Is Handled |
 |---|---|---|
-| **Joiner**: nhân viên mới | Cấp phát thiết bị, đăng ký IdP/MDM, liên kết owner, đặt posture baseline, cấp quyền theo mục đích | Thiết bị chưa quản lý có thể được dùng hoặc nhân viên chưa có phương tiện truy cập an toàn |
-| **Mover**: chuyển vai trò/đơn vị | Đánh giá lại phân loại thiết bị, owner, nhóm mạng/ứng dụng, profile, chứng chỉ và quyền local nếu có | Thiết bị giữ kênh truy cập cũ, dữ liệu/secret còn lại, quyền đặc biệt tích lũy |
-| **Leaver**: kết thúc quan hệ | Thu hồi thiết bị, chặn quyền người dùng, hủy phiên và credential trên máy, bàn giao/reimage/retire tùy tình huống | Device account còn active hoặc token người cũ vẫn dùng được |
+| **Joiner**: new employee | Provision device, enroll in IdP/MDM, link owner, set posture baseline, grant task-based access | Unmanaged devices might be used or employee lacks secure access means |
+| **Mover**: role/unit change | Re-evaluate device classification, owner, network/app groups, profiles, certificates, and local rights if any | Device keeps old access channels, residual data/secrets, accumulated privileges |
+| **Leaver**: relationship ends | Reclaim device, block user rights, clear sessions and credentials on machine, hand over/reimage/retire per case | Device account stays active or old user tokens still work |
 
-**Tình huống cụ thể:** nhân viên nghỉ việc trả laptop cho phòng IT. IdP đã khóa user của nhân viên nhưng tài khoản máy trong AD và chứng chỉ Wi-Fi thiết bị vẫn còn hợp lệ. Laptop có thể vẫn kết nối mạng nội bộ trong phạm vi được chứng chỉ cho phép. IT phải kiểm tra từng đường truy cập, thu hồi hoặc tái cấp chứng chỉ theo chính sách, xử lý tài khoản máy, xóa dữ liệu và hoàn tất hồ sơ bàn giao. Ngược lại, nếu laptop là thiết bị dùng chung phục vụ ca làm, không nhất thiết phải xóa danh tính thiết bị khi một nhân viên nghỉ; cần tách **quyền của người rời đi** khỏi **quyền hợp lệ của thiết bị còn sử dụng**.
+**Concrete scenario:** a departing employee returns a laptop to IT. The IdP locks the employee's user account, yet the machine account in AD and the device Wi-Fi certificate remain valid. The laptop can still connect to internal networks within what the certificate permits. IT must check each access path, revoke or reissue certificates per policy, handle the machine account, wipe data, and complete handover records. Conversely, if the laptop is a shared shift device, the device identity does not necessarily get deleted when one employee leaves; separate the **departing person's rights** from the **valid rights of an active shared device**.
 
-## 7. Xác thực thiết bị và bảo vệ credential
+## 7. Device Authentication and Credential Protection
 
-### 7.1. Các cơ chế thường gặp
+### 7.1. Common Mechanisms
 
-| Cơ chế | Cách hoạt động khái quát | Giới hạn cần nhớ |
+| Mechanism | High-Level Operation | Key Limitations |
 |---|---|---|
-| **AD computer account / Kerberos** | Máy tham gia miền duy trì thông tin xác thực máy và tương tác với hạ tầng AD | Tin cậy miền không chứng minh mọi ứng dụng và dữ liệu trên máy an toàn |
-| **X.509 client certificate / mTLS** | Thiết bị chứng minh sở hữu khóa riêng tương ứng với chứng chỉ; hai bên xác thực trong TLS khi cấu hình yêu cầu | Cần xác minh danh tính trong chứng chỉ, chuỗi tin cậy, thời hạn, quyền và thu hồi |
-| **Khóa trong TPM/secure element** | Bảo vệ thao tác dùng khóa riêng trong phần cứng được hỗ trợ | Hạn chế sao chép khóa, nhưng không loại trừ mọi nguy cơ từ OS hoặc ứng dụng bị chiếm quyền |
-| **Device registration tại IdP** | Thiết bị đăng ký khóa/định danh và nhận trạng thái tham gia tổ chức | Cần đánh giá loại enrollment, độ tin cậy tín hiệu và chính sách ứng dụng |
-| **MDM certificate/profile** | Hệ thống quản trị phân phối cấu hình/credential đến thiết bị được quản lý | MDM enrollment không thay thế việc xác minh toàn bộ yêu cầu truy cập |
-| **Workload identity** | Thiết bị/agent chạy workload nhận danh tính máy hoặc danh tính workload có phạm vi | Phải xác định ranh giới giữa danh tính thiết bị vật lý và ứng dụng chạy trên nó |
+| **AD computer account / Kerberos** | Domain-joined machine maintains machine credentials and interacts with AD infrastructure | Domain trust does not prove all apps and data on the host are safe |
+| **X.509 client certificate / mTLS** | Device proves possession of private key matching certificate; mutual authentication in TLS when configured | Must verify identity in certificate, trust chain, lifetime, permissions, and revocation |
+| **Keys in TPM/secure element** | Protects private key operations inside supported hardware | Limits key copying, but does not eliminate all risks from compromised OS or apps |
+| **Device registration in IdP** | Device registers keys/identifier and receives organizational join status | Must evaluate enrollment type, signal trust, and app policies |
+| **MDM certificate/profile** | Management system distributes configs/credentials to managed devices | MDM enrollment does not replace verifying full access requests |
+| **Workload identity** | Device/agent running workloads receives scoped machine or workload identity | Must separate physical device identity from applications running on it |
 
-### 7.2. Credential lifecycle
+### 7.2. Credential Lifecycle
 
-Credential thiết bị có vòng đời riêng: **cấp → sử dụng → gia hạn/luân chuyển → đình chỉ/thu hồi → hết hiệu lực**. Nên quản lý ít nhất: ID credential, định danh thiết bị ràng buộc, nơi phát hành, mục đích sử dụng, thời điểm hết hạn, chủ chịu trách nhiệm và bằng chứng đã hủy.
+Device credentials have their own lifecycle: **issue → use → renew/rotate → suspend/revoke → expire**. Track at minimum: credential ID, bound device ID, issuer, intended purpose, expiration timestamp, accountable owner, and destruction evidence.
 
-Đối với chứng chỉ, chính sách có thể dùng thời hạn ngắn, CRL/OCSP, kiểm tra trạng thái ở hệ thống đích và cơ chế thu hồi của PKI. Hiệu quả của thu hồi phụ thuộc khả năng và cấu hình của hệ thống kiểm tra; không nên giả định việc “revoke tại CA” khiến mọi phiên TLS đã thiết lập bị ngắt ngay. Khi nghi khóa bị lộ, cần xem xét **thu hồi credential và ngắt phiên/kết nối hiện có** ở điểm thực thi.
+For certificates, policies may use short lifetimes, CRL/OCSP, target-system status checks, and PKI revocation mechanisms. Revocation effectiveness depends on the capabilities and configuration of checking systems; do not assume "revoking at the CA" drops all established TLS sessions immediately. When key compromise is suspected, consider **revoking credentials and terminating existing sessions/connections** at enforcement points.
 
-### 7.3. Device identity không thay thế user authentication
+### 7.3. Device Identity Does Not Replace User Authentication
 
-Trong ứng dụng nghiệp vụ, chứng minh “đây là laptop được quản lý” không mặc nhiên chứng minh “người đang dùng laptop là nhân viên có vai trò kế toán”. Chính sách cần xác thực **người dùng và thiết bị theo đúng yêu cầu**, đồng thời ràng buộc tín hiệu với cùng phiên truy cập một cách đáng tin cậy. Với thiết bị đầu cuối dùng chung, danh tính người dùng thay đổi giữa các phiên; vai trò không nên được cấp cố định cho cả máy chỉ vì người dùng cuối trước đó có quyền.
+In business applications, proving "this is a managed laptop" does not implicitly prove "the person using the laptop is an employee with the accountant role." Policies must authenticate **user and device as required** and reliably bind those signals to the same access session. On shared terminals, user identities change across sessions; roles should not be permanently bound to the machine merely because the prior user held them.
 
-## 8. Liên kết với IdP, SSO, SCIM, MDM và các hệ thống đích
+## 8. Integration with IdP, SSO, SCIM, MDM, and Target Systems
 
 ```mermaid
 flowchart TD
-    HR[HRIS / JML nhân sự] --> IAM[IAM / IGA: chính sách và phê duyệt]
-    ASSET[Kho tài sản / CMDB] --> IAM
+    HR[HRIS / Human JML] --> IAM[IAM / IGA: policies and approvals]
+    ASSET[Asset inventory / CMDB] --> IAM
     IAM --> IDP[IdP / Directory: user + device identities]
-    IAM --> MDM[MDM / UEM: enrollment và compliance]
-    IAM --> PKI[PKI: chứng chỉ thiết bị]
-    IDP --> SSO[SSO / điều kiện truy cập]
-    MDM -->|Trạng thái xác minh được| SSO
+    IAM --> MDM[MDM / UEM: enrollment and compliance]
+    IAM --> PKI[PKI: device certificates]
+    IDP --> SSO[SSO / conditional access]
+    MDM -->|Verified status| SSO
     PKI --> NAC[NAC / VPN / Wi-Fi / mTLS gateway]
-    SSO --> APP[Ứng dụng doanh nghiệp]
+    SSO --> APP[Enterprise applications]
     NAC --> APP
-    APP --> AUDIT[Đối soát / kiểm toán]
+    APP --> AUDIT[Reconciliation / audit]
     IDP --> AUDIT
     MDM --> AUDIT
     PKI --> AUDIT
 ```
 
-Các mối liên kết cần diễn giải chính xác:
+Interpret these connections accurately:
 
-- **IdP** có thể quản lý đối tượng user và device, cung cấp thông tin cần cho chính sách đăng nhập. Hệ thống nào là nguồn có thẩm quyền cho `deviceId` phụ thuộc kiến trúc.
-- **SSO** (thường qua SAML/OIDC) chủ yếu xử lý đăng nhập liên kết. Device posture có thể là tín hiệu trong điều kiện truy cập của IdP; SSO một mình không tự thu hồi mọi chứng chỉ, tài khoản máy hay khóa API trên thiết bị.
-- **SCIM** tiêu chuẩn hóa provisioning đối tượng như **User** và **Group**, cùng các phần mở rộng được hỗ trợ. Không nên giả định connector SCIM bất kỳ có thể quản lý *device account* hoặc chứng chỉ thiết bị theo một schema thống nhất. Vòng đời thiết bị có thể phải dùng API IdP/MDM/PKI riêng, directory protocol hoặc quy trình tích hợp khác.
-- **MDM/UEM** quản lý enrollment, cấu hình, compliance và các lệnh quản trị thiết bị; **EDR** cung cấp tín hiệu phát hiện và ứng phó rủi ro ở endpoint.
-- **NAC/VPN/Wi-Fi/gateway** là các điểm thực thi quyền truy cập của thiết bị, có thể kiểm tra chứng chỉ và chính sách kết nối độc lập với SSO ứng dụng.
-- **IGA, IAM và kiểm toán** chịu trách nhiệm quyết định owner, duyệt ngoại lệ, rà soát quyền và theo dõi việc thu hồi thực tế xuyên hệ thống.
+- **IdP** can manage user and device objects and supply data for sign-in policies. Which system is authoritative for `deviceId` depends on architecture.
+- **SSO** (typically via SAML/OIDC) primarily handles federated sign-in. Device posture can serve as an input to IdP conditional access; SSO alone does not revoke all certificates, machine accounts, or API keys on a device.
+- **SCIM** standardizes provisioning of objects like **User** and **Group**, plus supported extensions. Do not assume an arbitrary SCIM connector can manage *device accounts* or device certificates under a single uniform schema. Device lifecycles may require dedicated IdP/MDM/PKI APIs, directory protocols, or custom integrations.
+- **MDM/UEM** manages enrollment, configuration, compliance, and device commands; **EDR** provides endpoint risk detection and response signals.
+- **NAC/VPN/Wi-Fi/gateways** are device network enforcement points that may validate certificates and connection policies independently of app SSO.
+- **IGA, IAM, and auditing** govern ownership, exception approvals, access reviews, and cross-system revocation tracking.
 
-Một vấn đề triển khai phổ biến là **một thiết bị có nhiều ID**: asset tag, tên máy, `deviceId` tại IdP, enrollment ID tại MDM và serial certificate. Nên duy trì một bảng liên kết xác minh được, có nguồn dữ liệu và thời gian cập nhật. Không nên đối chiếu chỉ bằng tên hiển thị vì dễ đổi tên hoặc trùng.
+A common implementation problem is **one device having multiple IDs**: asset tag, hostname, `deviceId` in IdP, enrollment ID in MDM, and certificate serial. Maintain a verifiable mapping table with data source and update timestamp. Never match solely by display name, as names easily change or collide.
 
-## 9. Quyền của thiết bị: RBAC, ABAC và nguyên tắc tối thiểu
+## 9. Device Permissions: RBAC, ABAC, and Least Privilege
 
 ### 9.1. Device RBAC
 
-Doanh nghiệp có thể phân nhóm thiết bị theo mục đích, ví dụ:
+Enterprises can group devices by purpose, for example:
 
-| Nhóm thiết bị | Nhu cầu truy cập minh họa | Không nên tự có |
+| Device Group | Illustrative Access Need | Should Not Receive Automatically |
 |---|---|---|
-| `CORP-WORKSTATION` | Dịch vụ cấu hình, cập nhật, xác thực và các ứng dụng người dùng đã được cấp quyền | Quyền quản trị hạ tầng sản xuất |
-| `WAREHOUSE-SCANNER` | API kho hàng phạm vi hẹp | Toàn bộ CRM, dữ liệu kế toán, mạng quản trị |
-| `KIOSK-DEVICE` | Ứng dụng kiosk và dịch vụ bảo trì đã kiểm soát | Quyền đăng nhập bằng người dùng có đặc quyền trên mọi hệ thống |
-| `IOT-SENSOR` | Gửi telemetry đến endpoint/messaging topic xác định | Quyền đọc dữ liệu của các thiết bị khác hoặc quản trị cloud |
+| `CORP-WORKSTATION` | Configuration, update, authentication services, and user-authorized apps | Production infrastructure admin rights |
+| `WAREHOUSE-SCANNER` | Narrowly scoped warehouse APIs | Full CRM, accounting data, management networks |
+| `KIOSK-DEVICE` | Kiosk application and controlled maintenance services | Privileged user logins across all systems |
+| `IOT-SENSOR` | Send telemetry to designated endpoint/messaging topic | Read other devices' data or administer cloud |
 
-Các nhóm trên là ví dụ về **role/trust class của thiết bị**, không phải vai trò nghiệp vụ của người sử dụng. Chúng có thể được thực thi tại mạng, gateway, chính sách API hoặc cloud IAM tùy hệ thống.
+These groups represent **device roles/trust classes**, not human business roles. Depending on the system, they may be enforced at the network, gateway, API policy, or cloud IAM layer.
 
-### 9.2. Device ABAC và sự thay đổi theo thời gian
+### 9.2. Device ABAC and Changes Over Time
 
-ABAC có thể xem xét `device.type`, `managed`, `compliant`, `ownerTeam`, `credentialExpiry`, `device.riskLevel` và `environment`. Với quyền cao, nên có xác thực bổ sung hoặc điều kiện truy cập theo ngữ cảnh. Ví dụ cảm biến chỉ được gửi dữ liệu trong topic của mình khi danh tính chứng chỉ còn hiệu lực và thuộc dự án đang hoạt động.
+ABAC can inspect `device.type`, `managed`, `compliant`, `ownerTeam`, `credentialExpiry`, `device.riskLevel`, and `environment`. For high privileges, require step-up authentication or contextual access conditions. For example, a sensor may publish data to its topic only while its certificate identity is valid and belongs to an active project.
 
-Chú ý **tính mới của posture**: một tín hiệu compliant ghi nhận ba tuần trước có thể không đủ cho quyết định thời điểm hiện tại. Thiết kế cần xác định thời gian chấp nhận tín hiệu, cách xử lý khi MDM mất liên lạc và chính sách khi không thể xác minh trạng thái. Với tài nguyên nhạy cảm, không nên mặc nhiên *allow* khi nguồn posture không hoạt động.
+Watch **posture freshness**: a compliance signal recorded three weeks ago may be insufficient for a decision right now. Design must define signal acceptance windows, how to handle MDM unavailability, and policy when status cannot be verified. For sensitive resources, do not default to *allow* when the posture source is unreachable.
 
-### 9.3. Cẩn thận với thiết bị nhiều người dùng
+### 9.3. Care with Multi-User Devices
 
-Máy dùng chung, máy kiosk và phòng thực hành có thể có nhiều người đăng nhập. Quyền máy (được phép kết nối mạng hoặc dùng ứng dụng kiosk) nên tách biệt quyền của từng người (xem báo cáo, duyệt giao dịch). Không ánh xạ `deviceId → vai trò nhân sự` cố định nếu user thay đổi thường xuyên.
+Shared workstations, kiosks, and lab machines can have many users logging in. Machine permissions (connecting to networks or running kiosk apps) should stay separate from individual user permissions (viewing reports, approving transactions). Never map `deviceId → HR role` statically when users rotate frequently.
 
-## 10. Kiểm toán và đối soát để phát hiện quyền tồn dư
+## 10. Auditing and Reconciliation to Detect Residual Access
 
-**Residual device access** xuất hiện khi thiết bị đã bị thu hồi, đổi chủ hoặc ngừng sử dụng nhưng vẫn còn khả năng truy cập qua một đường nào đó. Những dấu vết hay bị bỏ sót:
+**Residual device access** arises when a device has been reclaimed, changed owners, or retired yet still retains access through some path. Frequently overlooked traces:
 
-- Computer account trong thư mục còn enabled, nhóm mạng/VPN chưa gỡ.
-- Chứng chỉ máy hoặc Wi-Fi vẫn còn hạn và tiếp tục được chấp nhận tại gateway.
-- Device object cũ tồn tại ở IdP trong khi thiết bị đã được tái cấp phát cho người khác.
-- Tài khoản local, profile đăng nhập, token, SSH key, khóa API hoặc bí mật ứng dụng nằm trên thiết bị chưa được xử lý.
-- Bản ghi MDM đã xóa nhưng một app hoặc cloud policy vẫn tin credential cũ.
-- Thiết bị không còn chủ sở hữu rõ ràng, vắng mặt khỏi kho tài sản nhưng vẫn xuất hiện trong log xác thực.
+- Directory computer account still enabled; network/VPN groups unremoved.
+- Machine or Wi-Fi certificate still valid and accepted at gateways.
+- Old device object still exists in IdP after the device was reassigned to someone else.
+- Local accounts, login profiles, tokens, SSH keys, API keys, or app secrets left on the device unhandled.
+- MDM record deleted while an app or cloud policy still trusts old credentials.
+- Device lacking a clear owner, absent from asset inventory, yet still appearing in authentication logs.
 
-### Đối soát nhiều nguồn
+### Multi-Source Reconciliation
 
 ```text
 for device in inventory + idpDevices + mdmDevices + pkiCertificates:
@@ -297,61 +297,61 @@ for device in inventory + idpDevices + mdmDevices + pkiCertificates:
         verifyRemediationFromTargetSystems()
 ```
 
-Đây là **giả mã hướng dẫn tư duy**, không phải công cụ có thể chạy trực tiếp. Đối soát cần phân biệt thiết bị nghỉ tạm, đang sửa chữa, đang chờ tái cấp và đã thải loại. Một bản ghi stale chưa chắc có thể truy cập, nhưng là tín hiệu cần kiểm tra. Ngược lại, vắng bản ghi ở một IdP không chứng minh mọi credential đã bị vô hiệu hóa ở các hệ thống khác.
+This is **conceptual pseudocode**, not an executable tool. Reconciliation must distinguish devices on temporary leave, under repair, awaiting reassignment, and retired. A stale record does not necessarily have live access, yet is a signal to inspect. Conversely, absence of a record in one IdP does not prove all credentials are disabled across other systems.
 
-### Bằng chứng nên lưu
+### Evidence to Retain
 
-| Sự kiện | Bằng chứng tối thiểu |
+| Event | Minimum Evidence |
 |---|---|
-| Enrollment | Nguồn xác minh, ID tài sản, ID device, owner, kiểu enrollment, người phê duyệt, thời gian |
-| Cấp hoặc đổi quyền | Nhóm/permission trước và sau, policy version, yêu cầu và người duyệt nếu cần |
-| Đổi owner | Ai bàn giao, ai nhận, dữ liệu/credential được xử lý thế nào, xác minh tái cấp |
-| Phát hiện rủi ro | Tín hiệu MDM/EDR, thời điểm, hành động cách ly, ai quyết định phục hồi |
-| Retire/Leaver | Tài khoản và credential đã thu hồi ở từng hệ thống, thời điểm, kết quả kiểm tra cuối, ngoại lệ còn mở |
+| Enrollment | Verification source, asset ID, device ID, owner, enrollment type, approver, timestamp |
+| Grant or change permissions | Before and after groups/permissions, policy version, request and approver if required |
+| Owner change | Who handed over, who received, how data/credentials were handled, re-issuance verification |
+| Risk detection | MDM/EDR signals, timestamp, isolation action, who approved restoration |
+| Retire/Leaver | Accounts and credentials revoked per system, timestamps, final check outcome, open exceptions |
 
-Nhật ký nên có **correlation ID** giữa sự kiện nguồn, workflow IAM và lệnh tại hệ thống đích. Cần bảo vệ dữ liệu thiết bị liên quan tới con người, tránh lưu bí mật hoặc thông tin cá nhân vượt nhu cầu kiểm toán.
+Logs should carry a **correlation ID** tying source events, IAM workflows, and target commands. Protect device data linked to individuals and avoid storing secrets or personal data beyond audit needs.
 
-## 11. Tình huống thực tế từ cấp phát đến thu hồi
+## 11. Real-World Scenarios from Provisioning to Revocation
 
-### Tình huống A: nhân viên gia nhập với laptop mới
+### Scenario A: New Employee Joins with a New Laptop
 
-Nhân sự mới bắt đầu làm việc ở bộ phận Finance. Hệ thống HRIS tạo sự kiện Joiner, còn kho IT cấp laptop có mã tài sản. Thiết bị được enroll vào IdP và MDM, thiết lập khóa/chứng chỉ, áp cấu hình bảo mật và gắn `ownerPersonId`. Người dùng có user account và vai trò `Finance-Analyst` riêng. Khi người dùng truy cập báo cáo, chính sách kiểm tra **vai trò user + thiết bị được quản lý + trạng thái compliance hiện hành**. Nếu một vế không đạt, truy cập bị từ chối hoặc yêu cầu khắc phục theo chính sách.
+A new hire starts in Finance. HRIS generates a Joiner event while IT stockroom issues a laptop with an asset tag. The device enrolls in IdP and MDM, sets up keys/certificates, applies security config, and binds `ownerPersonId`. The user receives a separate user account and `Finance-Analyst` role. When accessing reports, policy checks **user role + managed device + current compliance state**. If either side fails, access is denied or remediation is required per policy.
 
-### Tình huống B: người dùng chuyển bộ phận nhưng giữ thiết bị
+### Scenario B: User Transfers Departments While Keeping the Device
 
-Người dùng chuyển từ Sales sang Finance. Mover cập nhật quyền người dùng, đồng thời kiểm tra laptop có VPN profile, nhóm mạng, chứng chỉ truy cập ứng dụng hoặc ứng dụng lưu secret gắn với Sales hay không. Một số cấu hình thiết bị giữ nguyên (MFA, mã hóa); một số phải xóa hoặc cấp lại. **Chỉ đổi group của user trong IdP không chắc xóa quyền trên endpoint và tài nguyên mạng**.
+The user moves from Sales to Finance. Mover updates user permissions while checking whether the laptop holds VPN profiles, network groups, app-access certificates, or cached app secrets tied to Sales. Some device configurations remain (MFA, encryption); others must be removed or re-issued. **Changing only the user's group in the IdP does not reliably remove endpoint and network resource access.**
 
-### Tình huống C: nhân viên nghỉ việc, laptop được tái sử dụng
+### Scenario C: Employee Leaves, Laptop Is Reused
 
-Leaver vô hiệu hóa user account, thu hồi phiên và quyền nghiệp vụ. IT tiếp nhận laptop, xóa dữ liệu theo quy định, xử lý credential cache, chứng chỉ, tài khoản local và xác định nên giữ hay tái enroll device object. Người mới nhận máy được xác minh và cấp quyền riêng. Bằng chứng bàn giao phải xác nhận **không còn phiên, credential hoặc quyền cá nhân của người cũ**.
+Leaver disables the user account and revokes sessions and business rights. IT reclaims the laptop, wipes data per policy, handles credential caches, certificates, and local accounts, and decides whether to keep or re-enroll the device object. The next recipient is verified and granted separate permissions. Handover evidence must confirm **no sessions, credentials, or personal rights of the previous user remain**.
 
-### Tình huống D: cảm biến IoT bị mất hoặc bị thay phần cứng
+### Scenario D: IoT Sensor Is Lost or Has Hardware Replaced
 
-Cảm biến gửi telemetry qua mTLS đến gateway. Khi thiết bị bị mất, hệ thống khóa danh tính thiết bị, thu hồi chứng chỉ và từ chối kết nối theo policy gateway; đồng thời ghi nhận tình trạng tài sản. Khi thay bo mạch hoặc thay mới hoàn toàn, cần xác minh lại nguồn thiết bị và cấp danh tính/khóa mới theo chính sách. Không tự động sao chép private key cũ sang phần cứng khác chỉ để giữ nguyên ID vận hành.
+A sensor sends telemetry via mTLS to a gateway. When lost, the system locks the device identity, revokes its certificate, and denies connections per gateway policy, while updating asset status. When a board or entire unit is replaced, re-verify device origin and issue a new identity/keys per policy. Never automatically copy old private keys onto new hardware merely to preserve an operational ID.
 
-## 12. Chỉ số vận hành và kiểm soát thường dùng
+## 12. Common Operational and Control Metrics
 
-| Chỉ số | Ý nghĩa | Giá trị thực tiễn |
+| Metric | Meaning | Practical Value |
 |---|---|---|
-| **Orphan device identities** | Danh tính thiết bị không còn owner/tài sản hợp lệ hoặc chưa đối soát được | Phát hiện đối tượng quản trị bị bỏ quên |
-| **Inactive-but-enabled devices** | Thiết bị không còn hoạt động dự kiến nhưng tài khoản/credential vẫn enabled | Ưu tiên kiểm tra residual access |
-| **Credential nearing expiry** | Credential sắp hết hạn mà chưa có kế hoạch gia hạn | Giảm gián đoạn dịch vụ và thao tác cấp lại gấp |
-| **Deprovisioning completion time** | Thời gian từ mốc thu hồi đến khi xác minh xong trên hệ thống đích | Đo độ trễ đóng quyền thực tế |
-| **Compliance signal freshness** | Tuổi của thông tin posture tại thời điểm quyết định | Tránh tin vào dữ liệu tuân thủ đã cũ |
-| **Unlinked IdP–MDM records** | Đối tượng thiết bị chưa ánh xạ đúng giữa IdP và MDM | Phát hiện lỗi đồng bộ và sai owner |
+| **Orphan device identities** | Device identities lacking valid owner/asset or unreconciled | Catch forgotten managed objects |
+| **Inactive-but-enabled devices** | Devices past expected activity yet accounts/credentials stay enabled | Prioritize residual access checks |
+| **Credential nearing expiry** | Credentials nearing expiration without renewal plans | Prevent outages and rushed re-issuance |
+| **Deprovisioning completion time** | Time from revocation trigger to verified completion at target systems | Measure true access-closure lag |
+| **Compliance signal freshness** | Age of posture info at decision time | Avoid trusting stale compliance data |
+| **Unlinked IdP–MDM records** | Device objects mismatched between IdP and MDM | Detect sync errors and wrong owners |
 
-Mức SLA cần phân loại theo rủi ro; ví dụ laptop mất có credential vào hệ thống nhạy cảm cần được xử lý ưu tiên hơn thiết bị phòng thử nghiệm đã cách ly. Không nên dùng “đã gửi lệnh wipe” làm bằng chứng dữ liệu đã xóa khi máy mất kết nối; cần theo dõi kết quả thực thi và áp dụng biện pháp chặn từ phía hạ tầng.
+SLAs should be risk-tiered; for instance, a lost laptop holding credentials to sensitive systems takes priority over an isolated lab device. Never treat "wipe command sent" as proof data was erased when the device is offline; track execution outcomes and enforce infrastructure-side blocks.
 
-## 13. Checklist triển khai Device Account trong IAM Lifecycle
+## 13. Device Account Implementation Checklist in IAM Lifecycle
 
-1. **Nhận diện:** mọi thiết bị được quản lý có ID bền vững, loại thiết bị và owner rõ ràng chưa? Các ID giữa kho tài sản, IdP, directory và MDM có được liên kết chính xác không?
-2. **Xác minh:** enrollment có bước xác minh nguồn gốc? Cơ chế credential có bảo vệ khóa riêng, thời hạn sử dụng và phương thức thu hồi không?
-3. **Phân quyền:** quyền của thiết bị được tách khỏi quyền người dùng và service account? RBAC/ABAC có bảo đảm quyền tối thiểu và đánh giá posture đúng thời điểm không?
-4. **JML:** Joiner tạo liên kết owner; Mover xét lại quyền thiết bị; Leaver xử lý device account, token, chứng chỉ, tài khoản local và bàn giao tài sản?
-5. **Ứng phó:** khi thiết bị mất, nghi xâm nhập hoặc không còn compliant, có chặn đường truy cập thực tế và cơ chế khôi phục đáng tin cậy không?
-6. **Đối soát:** có định kỳ so khớp trạng thái giữa asset inventory, IdP, AD, MDM, PKI, VPN/NAC và dịch vụ đích không?
-7. **Kiểm toán:** có thể chứng minh ai đã cấp/đổi/thu hồi credential, khi nào, tại hệ thống nào và kết quả thực tế ra sao?
+1. **Identification:** Does every managed device have a durable ID, device type, and clear owner? Are IDs accurately linked across asset inventory, IdP, directory, and MDM?
+2. **Verification:** Does enrollment verify origin? Do credential mechanisms protect private keys, enforce lifetimes, and support revocation?
+3. **Authorization:** Are device permissions separated from user and service account permissions? Do RBAC/ABAC enforce least privilege and evaluate posture timely?
+4. **JML:** Does Joiner link owner; Mover revisit device access; Leaver handle device accounts, tokens, certificates, local accounts, and asset return?
+5. **Response:** When a device is lost, suspected compromised, or non-compliant, are real access paths blocked with a reliable recovery process?
+6. **Reconciliation:** Do you periodically reconcile state across asset inventory, IdP, AD, MDM, PKI, VPN/NAC, and target services?
+7. **Auditing:** Can you prove who issued/changed/revoked credentials, when, in which systems, and with what actual outcome?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Device account là danh tính kỹ thuật đại diện cho thiết bị và các quan hệ tin cậy của nó; nó không thay thế tài khoản người dùng, quyền nghiệp vụ hoặc trạng thái an toàn của thiết bị.** Trong quản lý vòng đời IAM, cần liên kết thiết bị với owner, quản lý khóa/chứng chỉ, phân quyền tối thiểu, đánh giá posture, thực hiện JML và **đối soát thu hồi trên từng hệ thống đích**. Đó là cách giới hạn tài khoản thiết bị mồ côi và giảm quyền truy cập tồn dư khi thiết bị hoặc người sở hữu thay đổi.
+**A device account is a technical identity representing a device and its trust relationships; it does not replace user accounts, business permissions, or device security posture.** In IAM lifecycle management, link devices to owners, manage keys/certificates, enforce least privilege, evaluate posture, execute JML, and **reconcile revocation across every target system**. That is how to curb orphaned device accounts and reduce residual access permissions when devices or owners change.

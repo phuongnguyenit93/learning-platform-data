@@ -1,185 +1,185 @@
-# Dual-run control trong migration PAM
+# Dual-Run Control in PAM Migration
 
-## 1. Dual-run giải quyết bài toán gì?
+## 1. What Problem Does Dual-Run Solve?
 
-Khi thay nền tảng Privileged Access Management (PAM), tổ chức thường không thể chuyển toàn bộ tài khoản quản trị, tài khoản dịch vụ và đường truy cập trong một thời điểm. Hệ cũ vẫn phục vụ một phần công việc; hệ mới phải chứng minh rằng yêu cầu truy cập, phê duyệt, cấp quyền, kết nối, luân chuyển credential và thu hồi hoạt động đúng.
+When replacing a Privileged Access Management (PAM) platform, organizations usually cannot move every administrative account, service account, and access path at a single moment. The legacy system still serves part of the workload; the new system must prove that access requests, approvals, authorization, connections, credential rotation, and revocation work properly.
 
-**Dual-run** là giai đoạn vận hành có giới hạn trong đó hai nền tảng cùng tồn tại theo một kế hoạch kiểm soát rõ ràng. Điểm quyết định không phải là có hai giao diện đăng nhập, mà là biết **hệ nào được thực hiện hành động nào trên từng đối tượng tại từng thời điểm**.
+**Dual-run** is a bounded operational phase in which two platforms coexist under an explicit control plan. The decisive point is not having two login interfaces, but knowing **which system is permitted to perform which action on each object at any given time**.
 
-Ví dụ: PAM cũ vẫn phục vụ nhóm máy chủ chưa chuyển đổi, còn PAM mới phục vụ nhóm pilot. Đây là dual-run có phân vùng ownership. Ngược lại, cho cả hai hệ tự động đổi mật khẩu cùng một tài khoản quản trị không phải là một phép thử tương đương vô hại. Hai hệ có thể lần lượt ghi mật khẩu khác nhau lên target, làm credential được lưu ở một hoặc cả hai vault mất đồng bộ.
+Example: legacy PAM continues serving unmigrated servers while new PAM serves the pilot group. This is dual-run with partitioned ownership. Conversely, letting both systems automatically rotate the same administrative account's password is not a harmless equivalence test. Both systems can alternately write different passwords to the target, desynchronizing credentials stored in one or both vaults.
 
-Trong bài này, “hệ cũ” và “hệ mới” chỉ vai trò trong migration, không hàm ý hệ cũ luôn kém an toàn hơn. Các ví dụ dùng môi trường giả định, không gắn với một sản phẩm cụ thể.
+In this lesson, "legacy system" and "new system" indicate migration roles, not an implication that the legacy system is always less secure. Examples use hypothetical environments not tied to a specific product.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt chạy song song để quan sát với chạy song song có quyền tác động.
-- Xác định đơn vị chuyển đổi và quyền điều khiển credential, phiên truy cập, entitlement.
-- Thiết kế sổ ownership, cơ chế ngăn xung đột và tiêu chí go/no-go.
-- Thực hiện cutover, xử lý trạng thái chưa xác định và rollback mà không mở lại quyền quản trị ngoài kiểm soát.
-- Thu thập bằng chứng đủ để giải thích ai đã có quyền gì trong toàn bộ cửa sổ migration.
+- Distinguish parallel observation from parallel active modification.
+- Define transition units and control authority over credentials, sessions, and entitlements.
+- Design an ownership ledger, conflict-prevention mechanisms, and go/no-go criteria.
+- Execute cutover, handle indeterminate states, and roll back without reopening uncontrolled administrative access.
+- Collect sufficient evidence to explain who held what access throughout the migration window.
 
-## 2. Vì sao hai PAM cùng hoạt động có thể nguy hiểm?
+## 2. Why Can Two Active PAM Systems Be Dangerous?
 
-### 2.1. Credential là trạng thái dùng chung
+### 2.1. Credentials Are Shared State
 
-Giả sử tài khoản quản trị `adm-app-01` trên máy chủ ứng dụng đang được PAM cũ quản lý. PAM mới được cấu hình lại cùng tài khoản để kiểm tra rotation:
+Suppose administrative account `adm-app-01` on an application server is managed by legacy PAM. New PAM is configured against the same account to test rotation:
 
-1. Hệ cũ đặt mật khẩu mới và lưu vào vault cũ.
-2. Hệ mới đặt một mật khẩu khác và lưu vào vault mới.
-3. Connector của hệ cũ thử kết nối bằng credential đã lỗi thời.
-4. Một lần reconcile của hệ cũ lại đặt mật khẩu khác lên target.
-5. Ứng dụng hoặc người vận hành gặp lỗi xác thực, thậm chí khóa tài khoản do retry.
+1. Legacy system sets a new password and saves it in the legacy vault.
+2. New system sets a different password and saves it in the new vault.
+3. Legacy connector tries to connect using an outdated credential.
+4. Legacy reconcile sets yet another password on the target.
+5. Applications or operators hit authentication errors, or even lock the account due to retries.
 
-Cả hai job có thể từng báo thành công ở thời điểm riêng của chúng. Điều đó không chứng minh trạng thái cuối vẫn đúng. Vấn đề là có hai tác nhân ghi vào cùng một miền trạng thái mà không có cơ chế điều phối chung.
+Both jobs might individually report success at their respective timestamps. That does not prove the final state is valid. The issue is two actors writing to the same state domain without shared coordination.
 
-### 2.2. Quyền truy cập có thể cộng dồn
+### 2.2. Privileges Can Accumulate
 
-Hệ cũ cấp quyền quản trị thường trực thông qua một nhóm, còn hệ mới cấp JIT thông qua nhóm khác. Nếu chỉ kiểm tra thời hạn JIT ở hệ mới, người dùng vẫn có thể giữ quyền qua hệ cũ sau khi phiên mới kết thúc.
+Legacy system grants standing administrative privileges via one group, while new system grants JIT via another group. Checking only JIT expiration in the new system allows users to retain privileges through the legacy system after the new session ends.
 
-Tương tự, hai đường phê duyệt có thể cho phép cùng một người tự yêu cầu ở hệ A và tự phê duyệt ở hệ B do ánh xạ vai trò sai. Migration không được làm mất nguyên tắc least privilege hoặc separation of duties.
+Similarly, two approval paths could allow the same person to request in system A and self-approve in system B due to mis-mapped roles. Migration must not violate least privilege or separation of duties.
 
-### 2.3. Một đường truy cập không được ghi hình làm hỏng kết luận
+### 2.3. An Unrecorded Access Path Invalidates Conclusions
 
-Người dùng có thể vào target qua gateway mới được ghi hình đầy đủ, nhưng cũng còn đường qua gateway cũ hoặc kết nối trực tiếp. Một báo cáo “100% phiên mới đã ghi hình” không nói gì về các phiên đi qua đường còn lại.
+Users may reach targets through a fully recorded new gateway while another path via the legacy gateway or direct connection remains open. A report of "100% new sessions recorded" says nothing about sessions taking remaining paths.
 
-Vì vậy, cần đo coverage trên **tập đường truy cập dự kiến và sự kiện thực tế ở target**, không chỉ dựa vào những gì một PAM tự nhìn thấy.
+Therefore, coverage must be measured against **all expected access paths and actual target events**, not solely what one PAM system sees itself.
 
-### 2.4. Hai kho bằng chứng tạo ra hai nửa sự thật
+### 2.4. Two Evidence Stores Create Two Half-Truths
 
-Một yêu cầu được phê duyệt trên hệ cũ có thể mở phiên trên hệ mới; tài khoản dùng chung làm target chỉ thấy một username; đồng hồ lệch khiến hai sự kiện trông như diễn ra sai thứ tự. Không có định danh tương quan thì khó giải thích phiên đó thuộc ai và vì sao được cấp.
+A request approved in the legacy system might open a session on the new system; shared accounts make targets see only one username; clock skew makes two events look out of order. Without correlation identifiers, explaining whom a session belonged to and why it was granted becomes difficult.
 
-Dual-run phải bao gồm kiểm soát bằng chứng, không chỉ kiểm soát availability.
+Dual-run must include evidence controls, not just availability controls.
 
-## 3. Xác định đơn vị chuyển đổi trước khi chia ownership
+## 3. Define Transition Units Before Splitting Ownership
 
-### 3.1. Không mặc định một máy chủ là một đơn vị độc lập
+### 3.1. Do Not Default to One Server as an Independent Unit
 
-Một đối tượng chuyển đổi có thể gồm:
+A transition unit may include:
 
-- Target hoặc nhóm target liên quan.
-- Tài khoản quản trị, credential và các bản sao của credential.
-- Cơ chế rotation/reconcile và các tài khoản có thể reset nó.
-- Connector, gateway hoặc proxy dùng để truy cập.
-- Quyền JIT/JEA, nhóm đặc quyền và policy phê duyệt.
-- Ứng dụng, scheduler, pipeline hoặc dịch vụ tiêu thụ credential.
-- Cơ chế ghi phiên, log và vị trí lưu bằng chứng.
-- Đường truy cập khẩn cấp đã được kiểm thử.
+- Target or group of related targets.
+- Administrative accounts, credentials, and credential copies.
+- Rotation/reconcile mechanisms and accounts able to reset them.
+- Connectors, gateways, or proxies used for access.
+- JIT/JEA privileges, privileged groups, and approval policies.
+- Applications, schedulers, pipelines, or services consuming credentials.
+- Session recording, logging, and evidence storage locations.
+- Tested emergency access paths.
 
-Nếu hai tài khoản trên hai máy khác nhau thực chất dùng chung một secret, chuyển một máy chưa chắc đã tách được quyền ghi. Nếu một ứng dụng đọc credential từ một endpoint chung, việc đổi endpoint có thể ảnh hưởng nhiều instance cùng lúc.
+If two accounts on two different machines actually share one secret, migrating one machine may not isolate write authority. If an application reads credentials from a shared endpoint, changing that endpoint can affect multiple instances at once.
 
-**Đơn vị chuyển đổi nên bao trùm miền phụ thuộc cần được chuyển cùng nhau để giữ trạng thái nhất quán.** Khi chưa thể tách phụ thuộc, giữ cả nhóm trong cùng một ownership hoặc thiết kế một bước tách riêng trước migration.
+**A transition unit should encompass the dependency domain that must move together to preserve consistent state.** When dependencies cannot yet be decoupled, keep the entire group under one ownership or design a dedicated separation step before migration.
 
-### 3.2. Tách các loại quyền điều khiển
+### 3.2. Separate Control Planes
 
-Một cột “owner = PAM mới” thường chưa đủ. Cần biết ownership theo từng mặt:
+A single column `"owner = new PAM"` is usually insufficient. Ownership is needed per control aspect:
 
-| Mặt điều khiển | Câu hỏi phải trả lời | Rủi ro nếu có hai bên cùng tác động |
+| Control Aspect | Question to Answer | Risk If Both Sides Act |
 |---|---|---|
-| Credential lifecycle | Ai được tạo, đổi, reset, reconcile hoặc thay key? | Mất đồng bộ vault-target, khóa tài khoản |
-| Credential release | Ai được checkout, inject hoặc trả secret qua API? | Bản sao credential tồn tại ngoài phạm vi theo dõi |
-| Session admission | Ai được mở phiên mới tới target? | Bypass gateway, phiên không có phê duyệt |
-| Entitlement | Ai được cấp và thu hồi nhóm, role hoặc quyền JIT? | Quyền cộng dồn, hết hạn ở một hệ nhưng còn ở hệ khác |
-| Policy decision | Policy nào là chuẩn cho yêu cầu mới? | Phê duyệt không tương đương, tự phê duyệt |
-| Evidence | Ai lưu yêu cầu, log, recording và ánh xạ danh tính? | Mất chuỗi truy vết qua thời điểm cutover |
+| Credential lifecycle | Who may create, change, reset, reconcile, or rotate keys? | Vault-target desynchronization, account lockouts |
+| Credential release | Who may check out, inject, or return secrets via API? | Credential copies exist outside monitoring scope |
+| Session admission | Who may open new sessions to the target? | Gateway bypass, unapproved sessions |
+| Entitlement | Who may grant and revoke groups, roles, or JIT rights? | Privilege accumulation, expired in one system yet active in the other |
+| Policy decision | Which policy is authoritative for new requests? | Non-equivalent approvals, self-approval |
+| Evidence | Who stores requests, logs, recordings, and identity mappings? | Broken traceability across cutover time |
 
-Có thể cho hệ mới chỉ quan sát log trong khi hệ cũ vẫn thực thi toàn bộ. Cũng có thể để hệ cũ lưu recording của phiên đang drain nhưng không nhận phiên mới. Các cách chia này hợp lệ khi được ghi rõ, có thời hạn và đã kiểm tra khả năng thực thi.
+The new system may observe logs while the legacy system executes everything. Or the legacy system may hold recordings of draining sessions without accepting new sessions. Such splits are valid when explicitly documented, time-bounded, and verified enforceable.
 
-### 3.3. Nguyên tắc một bên ghi trên mỗi miền xung đột
+### 3.3. Single-Writer-per-Conflict-Domain Principle
 
-Một invariant thực dụng là:
+A practical invariant is:
 
-> Trong mọi trạng thái vận hành ổn định, mỗi credential hoặc miền thay đổi đặc quyền có đúng một authority được phép ghi; trong cửa sổ chuyển giao có thể tạm thời không bên nào được ghi, nhưng không cho phép hai bên độc lập cùng ghi.
+> In every steady operational state, each credential or privilege-modification domain has exactly one authority permitted to write; during a handoff window temporarily neither side may write, but two independent sides are never permitted to write simultaneously.
 
-“Authority” ở đây là bên có khả năng thực tế thực hiện hành động, không chỉ là nhãn trong bảng theo dõi. Tắt một lịch rotation không đủ nếu job đang chạy, retry trong queue, API reconcile thủ công hoặc tài khoản reset của hệ cũ vẫn còn hoạt động.
+"Authority" here means the party actually capable of executing the action, not merely a label in a tracking sheet. Disabling a rotation schedule is insufficient if in-flight jobs, queued retries, manual reconcile APIs, or legacy reset accounts remain active.
 
-Đối với credential được chia sẻ bởi nhiều target, invariant phải áp dụng cho cả miền chia sẻ. Đối với JIT, cần kiểm soát quyền hiệu lực sau khi hợp nhất mọi nhóm và mọi đường cấp quyền.
+For credentials shared across multiple targets, the invariant must apply across the entire shared domain. For JIT, effective privileges must be controlled after merging all groups and grant paths.
 
-## 4. Chọn mô hình dual-run phù hợp
+## 4. Select an Appropriate Dual-Run Model
 
-### 4.1. Shadow: hệ mới quan sát, hệ cũ thực thi
+### 4.1. Shadow: New System Observes, Legacy System Enforces
 
-Hệ mới nhập inventory, nhận bản sao sự kiện hoặc đánh giá policy ở chế độ không thực thi. Hệ cũ tiếp tục quyết định và thực hiện truy cập.
+The new system imports inventory, receives event copies, or evaluates policies in non-enforcing mode. The legacy system continues deciding and executing access.
 
-Mục tiêu là kiểm tra ánh xạ danh tính, coverage target, phân loại quyền và chênh lệch quyết định mà chưa thay đổi credential hoặc entitlement.
+The objective is checking identity mappings, target coverage, privilege classification, and decision deltas without altering credentials or entitlements.
 
-Shadow không có nghĩa là cấp cho hệ mới một tài khoản reset có toàn quyền rồi “hứa không dùng”. Nếu mục tiêu chỉ là quan sát, quyền của connector mới cũng phải phản ánh phạm vi đó.
+Shadow does not mean granting the new system a full-privilege reset account and "promising not to use it." If the goal is observation only, the new connector's permissions must reflect that scope.
 
-Kết quả shadow có thể chứng minh dữ liệu được thu thập và policy được diễn giải đúng. Nó **chưa chứng minh** việc inject credential, revoke JIT, rotate hoặc ghi phiên thực tế đã thành công.
+Shadow results can prove data collection works and policies interpret correctly. They **do not prove** that credential injection, JIT revocation, rotation, or actual session recording succeed.
 
-### 4.2. Phân vùng theo nhóm tài nguyên
+### 4.2. Partition by Resource Group
 
-Hệ mới sở hữu đầy đủ nhóm pilot; hệ cũ sở hữu nhóm còn lại. Không có credential, connector ghi hoặc entitlement chung vượt qua ranh giới mà chưa được phân tích.
+The new system fully owns the pilot group; the legacy system owns the rest. No shared credentials, write connectors, or shared entitlements cross the boundary without analysis.
 
-Ví dụ:
+Example:
 
-| Nhóm | Nền tảng thực thi | Rotation | Nhận phiên mới | Mục đích |
+| Group | Enforcing Platform | Rotation | Accepts New Sessions | Purpose |
 |---|---|---|---|---|
-| Pilot ứng dụng A | PAM mới | PAM mới | PAM mới | Chứng minh vận hành đầu cuối |
-| Máy chủ chưa chuyển | PAM cũ | PAM cũ | PAM cũ | Duy trì dịch vụ hiện tại |
-| Nhóm chuẩn bị chuyển | PAM cũ | PAM cũ | PAM cũ | Hệ mới chỉ shadow |
-| Nhóm vừa cutover | PAM mới | PAM mới | PAM mới | PAM cũ chỉ giữ bằng chứng/phiên drain đã chỉ định |
+| Pilot application A | New PAM | New PAM | New PAM | Prove end-to-end operations |
+| Unmigrated servers | Legacy PAM | Legacy PAM | Legacy PAM | Sustain current services |
+| Group preparing to move | Legacy PAM | Legacy PAM | Legacy PAM | New system shadows only |
+| Group just cut over | New PAM | New PAM | New PAM | Legacy PAM holds designated evidence/drain sessions only |
 
-Đây thường là cách dễ giải thích hơn so với cho hai hệ quản lý cùng credential. Tuy nhiên, ranh giới chỉ đáng tin nếu inventory đã nhận ra account alias, shared secret và consumer chung.
+This is usually easier to reason about than having two systems manage the same credential. However, boundaries are trustworthy only if inventory identified account aliases, shared secrets, and shared consumers.
 
-### 4.3. Hai đường truy cập nhưng chỉ một đường được nhận phiên mới
+### 4.3. Two Access Paths, Only One Accepts New Sessions
 
-Trong thời gian cutover, phiên cũ có thể còn tồn tại trên gateway cũ, còn mọi phiên mới phải đi qua gateway mới. Đây là một dạng song song có kiểm soát:
+During cutover, old sessions may linger on the legacy gateway while all new sessions must go through the new gateway. This is controlled parallelism:
 
-- Chặn việc tạo yêu cầu hoặc mở phiên mới trên hệ cũ.
-- Giữ riêng danh sách phiên cũ được phép drain.
-- Đặt hạn cuối, người chịu trách nhiệm và hành động khi phiên không tự kết thúc.
-- Tiếp tục lưu recording và log của các phiên đó.
-- Kiểm tra target để tìm phiên không có trong danh sách drain.
+- Block creating new requests or opening new sessions on the legacy system.
+- Maintain a dedicated list of old sessions allowed to drain.
+- Set end deadlines, owners, and actions when sessions do not terminate naturally.
+- Continue storing recordings and logs for those sessions.
+- Inspect targets for sessions missing from the drain list.
 
-Không mặc định đổi mật khẩu sẽ đóng phiên đang tồn tại. Nhiều giao thức giữ phiên sau khi đã xác thực. Thu hồi phiên và thay credential là hai hành động khác nhau, phải kiểm thử riêng.
+Do not assume changing a password closes existing sessions. Many protocols keep sessions alive post-authentication. Session revocation and credential rotation are two separate actions requiring separate tests.
 
-### 4.4. Cùng target, tài khoản riêng cho mỗi nền tảng
+### 4.4. Same Target, Separate Accounts per Platform
 
-Mô hình này có thể phù hợp cho một pilot giới hạn nếu mỗi bên dùng tài khoản khác nhau và có thể thu hồi độc lập. Nó giảm xung đột rotation của cùng một secret nhưng **không tự giải quyết** tổng quyền hiệu lực, đường bypass hoặc khả năng cả hai tài khoản cùng sửa cấu hình target.
+This model can suit a bounded pilot if each side uses distinct accounts revocable independently. It reduces rotation conflicts over the same secret, yet **does not automatically resolve** aggregate effective privileges, bypass paths, or both accounts modifying target configs simultaneously.
 
-Cần giới hạn thời gian tồn tại tài khoản pilot, ánh xạ từng tài khoản tới người dùng thực và thu hồi tài khoản tạm khi kết thúc. Không dùng tài khoản thứ hai để lách điều kiện kiểm soát của tài khoản chính.
+Limit pilot account lifetimes, map each account to real users, and revoke temporary accounts upon completion. Do not use the second account to circumvent controls on the primary account.
 
-### 4.5. Không mặc định hỗ trợ active-active trên cùng credential
+### 4.5. Do Not Assume Active-Active Support on the Same Credential
 
-Hai sản phẩm PAM độc lập thường không chia sẻ lock, transaction hay trạng thái retry. Việc cả hai đều có chức năng rotation không tạo ra một giao thức phối hợp an toàn.
+Two independent PAM products normally do not share locks, transactions, or retry states. Both having rotation features does not create a safe coordination protocol.
 
-Nếu một thiết kế thực sự dùng dịch vụ quản lý credential chung với cơ chế điều phối được hỗ trợ, phải kiểm tra rõ phạm vi bảo đảm, cách ngăn stale writer và hành vi khi lỗi. Không suy ra tính an toàn từ tên tính năng hoặc từ một lần chạy thử thành công.
+If a design genuinely uses a shared credential service with supported coordination, explicitly verify guarantees, stale-writer prevention, and error behavior. Do not infer safety from feature names or a single successful test run.
 
-Trong migration thông thường, giữ một bên ghi và chuyển authority có kiểm chứng là cách thiết kế dễ kiểm soát hơn.
+In typical migrations, keeping a single writer and transferring authority under verification is easier to control.
 
-## 5. Sổ ownership: biến ý định thành trạng thái có thể kiểm chứng
+## 5. Ownership Ledger: Turning Intent into Verifiable State
 
-### 5.1. Thông tin tối thiểu
+### 5.1. Minimum Information
 
-Một bản ghi cho mỗi đơn vị chuyển đổi nên có:
+A record for each transition unit should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Unit ID | Định danh ổn định, không phụ thuộc tên hiển thị |
-| Target/account IDs | Đối tượng chính xác và alias đã đối chiếu |
-| Dependency set | Consumer, shared secret, reset account và nhóm quyền liên quan |
-| State | Legacy, shadow, frozen, new-owned hoặc trạng thái khác đã định nghĩa |
-| Credential writer | Authority duy nhất được phép đổi/reconcile |
-| Release/session owner | Bên được trả credential và nhận phiên mới |
-| Entitlement owner | Bên được cấp/thu hồi quyền |
-| Ownership version | Phiên bản tăng dần cho mỗi lần chuyển authority |
-| Freeze/cutover window | Cửa sổ thay đổi, deadline và múi giờ |
-| In-flight work | Rotation, checkout, queue, session hoặc JIT chưa kết thúc |
-| Verification evidence | Kết quả thử thực thi và thử từ chối |
-| Rollback trigger/owner | Điều kiện và người có quyền quyết định |
-| Exception expiry | Thời hạn của ngoại lệ nếu có |
+| Unit ID | Stable identifier independent of display name |
+| Target/account IDs | Exact objects and reconciled aliases |
+| Dependency set | Consumers, shared secrets, reset accounts, and related privilege groups |
+| State | Legacy, shadow, frozen, new-owned, or other defined state |
+| Credential writer | Sole authority permitted to change/reconcile |
+| Release/session owner | Party returning credentials and accepting new sessions |
+| Entitlement owner | Party granting/revoking privileges |
+| Ownership version | Monotonically increasing version on each authority transfer |
+| Freeze/cutover window | Change window, deadline, and timezone |
+| In-flight work | Unfinished rotations, checkouts, queues, sessions, or JIT grants |
+| Verification evidence | Execution and denial test results |
+| Rollback trigger/owner | Conditions and authorized decision maker |
+| Exception expiry | Expiration of exception if applicable |
 
-Không đưa giá trị mật khẩu, private key hoặc token vào sổ này. Chỉ lưu định danh secret và bằng chứng thao tác; dữ liệu bí mật nằm trong kho được kiểm soát.
+Do not put password values, private keys, or tokens into this ledger. Store only secret identifiers and operation evidence; secret material resides in a controlled store.
 
-Sổ cần có một nguồn chuẩn và lịch sử thay đổi. Hai đội giữ hai bảng riêng rồi trao đổi bằng tin nhắn dễ tạo ra khoảng trống “đội kia đã tắt rồi”.
+The ledger needs a single source of truth and change history. Two teams keeping separate spreadsheets and messaging updates creates gaps like "the other team already turned it off."
 
-### 5.2. Ownership version không thay thế cơ chế ngăn ghi
+### 5.2. Ownership Version Does Not Replace Write Prevention
 
-Giả sử unit `U-APP-07` đang ở version 12 do hệ cũ sở hữu. Cutover tạo version 13 cho hệ mới. Một job cũ mang version 12 phải bị từ chối nếu hạ tầng thực thi có hỗ trợ kiểm tra phiên bản.
+Suppose unit `U-APP-07` is at version 12 owned by the legacy system. Cutover creates version 13 for the new system. An old job carrying version 12 must be rejected if execution infrastructure supports version checking.
 
-Tuy nhiên, nếu connector cũ gọi trực tiếp target bằng tài khoản reset có toàn quyền và không có lớp nào kiểm tra version, số 13 trong ledger không chặn được nó. Khi đó cần cơ chế thực tế như thu hồi quyền reset của connector cũ, hạn chế đường mạng phù hợp, hủy job/queue và kiểm tra việc từ chối trên target.
+However, if the legacy connector calls the target directly with a full-privilege reset account and no layer checks versions, the number 13 in a ledger will not stop it. Practical mechanisms are needed: revoking legacy connector reset rights, applying appropriate network restrictions, canceling jobs/queues, and testing rejection on the target.
 
-Có thể dùng pseudocode sau để diễn đạt yêu cầu thiết kế:
+Pseudocode can express the design requirement:
 
 ~~~text
 request = {
@@ -200,350 +200,350 @@ execute through a path that enforces the same authority
 record result and observed target state
 ~~~
 
-Đây là mô tả logic, không phải một khóa phân tán hoàn chỉnh. Nếu kiểm tra ledger xong rồi authority thay đổi trước khi lệnh tới target, vẫn có race. Thiết kế phải ngăn job đang chạy vượt qua barrier chuyển giao, hoặc có cơ chế fencing được thực thi ở điểm có thể chặn tác động. Khi chưa chứng minh được điều đó, không cho hai writer hoạt động đồng thời.
+This is a logical description, not a complete distributed lock. If the ledger is checked and authority changes before the command reaches the target, a race still exists. Design must prevent in-flight jobs from crossing the handoff barrier, or enforce fencing at a point capable of blocking impact. Until proven, never allow two writers to operate simultaneously.
 
-### 5.3. Ma trận trạng thái mẫu
+### 5.3. Sample State Matrix
 
-| Trạng thái | Hệ cũ | Hệ mới | Điều kiện ra khỏi trạng thái |
+| State | Legacy System | New System | Exit Condition |
 |---|---|---|---|
-| LEGACY_OWNED | Thực thi theo policy hiện tại | Không tác động | Inventory và phụ thuộc đã rõ |
-| SHADOW | Tiếp tục thực thi | Quan sát/đánh giá không ghi | Chênh lệch đã phân tích |
-| FROZEN | Dừng thao tác mới thuộc phạm vi chuyển, thu/drain việc đang chạy | Chưa nhận authority ghi | Không còn writer cũ có thể tác động |
-| NEW_OWNED | Chỉ giữ phần drain/read-only được cho phép | Nhận authority đã cấp | Kiểm thử đầu cuối và đối chứng đạt |
-| STABILIZING | Không nhận việc mới | Vận hành chính, theo dõi tăng cường | Đủ chu kỳ và tiêu chí exit |
-| RETIRED | Không còn quyền truy cập target | Vận hành chính | Bằng chứng được lưu theo chính sách |
+| LEGACY_OWNED | Enforces under current policy | No action | Inventory and dependencies clear |
+| SHADOW | Continues enforcing | Observes/evaluates without writing | Deltas analyzed |
+| FROZEN | Halts new ops in migration scope, drains/cancels running work | Has not yet received write authority | No legacy writers remain able to act |
+| NEW_OWNED | Keeps only permitted drain/read-only parts | Receives granted authority | End-to-end tests and reconciliation pass |
+| STABILIZING | Accepts no new work | Primary operations, hypercare monitoring | Sufficient cycles and exit criteria met |
+| RETIRED | No longer has target access | Primary operations | Evidence retained per policy |
 
-Trạng thái FROZEN có thể làm gián đoạn mở phiên hoặc rotation trong một khoảng đã phê duyệt. Đây là chi phí cần cân nhắc trong thiết kế, không được che giấu bằng cách gọi là “zero downtime”.
+The FROZEN state may disrupt opening sessions or rotations for an approved interval. That is a cost to weigh in design, not hide by calling it "zero downtime."
 
-Một unit cũng có thể vào trạng thái `HOLD_UNKNOWN` khi kết quả rotation chưa rõ hoặc không xác định writer cuối. Trong trạng thái đó, không tiếp tục chuyển giao tự động. Cần quan sát target, kiểm tra job và thực hiện reconcile có chủ đích bởi authority được xác nhận.
+A unit may also enter `HOLD_UNKNOWN` when rotation results are unclear or the final writer is indeterminate. In that state, do not continue automated handoff. Observe the target, inspect jobs, and perform intentional reconciliation by a confirmed authority.
 
-## 6. Chuẩn bị trước khi bật dual-run
+## 6. Preparation Before Enabling Dual-Run
 
-### 6.1. Đối chiếu inventory và phụ thuộc
+### 6.1. Reconcile Inventory and Dependencies
 
-Với mỗi unit, xác nhận:
+For each unit, confirm:
 
-1. Target ID, account ID và tên đăng nhập thực tế.
-2. Tài khoản cục bộ, tài khoản miền hay tài khoản trên dịch vụ quản lý tập trung.
-3. Những bên có thể đổi/reset credential, bao gồm tác vụ ngoài PAM.
-4. Nơi credential được tiêu thụ: ứng dụng, job định kỳ, agent, pipeline.
-5. Các đường quản trị trực tiếp và đường khẩn cấp.
-6. Quyền hiệu lực qua nhóm, role, sudo hoặc cơ chế ủy quyền khác.
-7. Những kết nối lâu dài không cần xác thực lại sau khi credential đổi.
+1. Target ID, account ID, and actual login name.
+2. Local account, domain account, or centralized managed service account.
+3. Parties able to change/reset the credential, including tasks outside PAM.
+4. Where the credential is consumed: apps, scheduled jobs, agents, pipelines.
+5. Direct administrative paths and emergency paths.
+6. Effective privileges via groups, roles, sudo, or other delegation mechanisms.
+7. Long-lived connections not requiring re-authentication after credential change.
 
-Nếu chưa biết consumer của một service account, không dùng rotation trên production để “thử xem cái gì bị hỏng”. Chuyển account đó vào hold, hoàn thiện discovery và kiểm thử có phạm vi trước.
+If a service account's consumers are unknown, do not use production rotation to "see what breaks." Put the account on hold, finish discovery, and run scoped tests first.
 
-### 6.2. Ánh xạ policy theo kết quả kiểm soát
+### 6.2. Map Policies by Control Outcome
 
-Không chỉ so sánh tên policy. “Require approval” ở hai hệ có thể khác nhau về người phê duyệt, tự phê duyệt, thời hạn, ràng buộc target hoặc việc tái sử dụng approval.
+Do not compare policy names alone. "Require approval" across two systems may differ in approvers, self-approval, duration, target constraints, or approval reuse.
 
-Cần so sánh các kết quả mong muốn:
+Compare desired outcomes:
 
-- Người yêu cầu được xác định qua danh tính cá nhân.
-- MFA và điều kiện truy cập được áp dụng ở điểm phù hợp.
-- Đúng người phê duyệt, đúng phạm vi và đúng thời hạn.
-- JIT cấp đúng quyền, thu hồi đúng lúc kể cả khi phiên lỗi.
-- JEA hoặc giới hạn lệnh giữ được mục tiêu kiểm soát.
-- Credential được inject/checkout theo quyền đã duyệt.
-- Session, command và hành vi bị từ chối được ghi lại ở mức thiết kế yêu cầu.
+- Requester identified by individual identity.
+- MFA and access conditions enforced at the appropriate point.
+- Right approver, right scope, and right duration.
+- JIT grants right privileges and revokes on time even if sessions error.
+- JEA or command restrictions preserve control objectives.
+- Credentials injected/checked out per approved rights.
+- Sessions, commands, and denials logged at design-required detail.
 
-Chỗ nào không tương đương phải có quyết định rõ: cấu hình lại, thu hẹp pilot hoặc giữ unit ở hệ cũ. Không tự giảm yêu cầu để làm dashboard migration trông tốt hơn.
+Wherever non-equivalence exists, make an explicit decision: reconfigure, narrow pilot, or keep unit on the legacy system. Do not lower requirements just to make the migration dashboard look better.
 
-### 6.3. Kiểm thử khả năng quay lại trước khi cần dùng
+### 6.3. Test Reversibility Before Needing It
 
-Rollback có thể bị cản bởi credential đã thay, consumer đã đổi endpoint hoặc phiên mới đã tạo trạng thái nghiệp vụ. Chuẩn bị trước:
+Rollback can be blocked by changed credentials, consumers switched to new endpoints, or new sessions modifying business state. Prepare beforehand:
 
-- Cấu hình và mapping cũ có thể khôi phục theo phiên bản.
-- Phương án đưa credential hiện hành tới authority được chọn.
-- Cách dừng rotation/reconcile của bên đang sở hữu.
-- Cách chuyển consumer mà không phát tán secret qua file hoặc chat.
-- Người chịu trách nhiệm xử lý phiên đang tồn tại.
-- Đường khẩn cấp và bằng chứng thử truy cập.
-- Điểm mà rollback không còn đơn giản và cần forward recovery.
+- Version-restorable old configs and mappings.
+- Method to bring the current credential to the chosen authority.
+- How to stop rotation/reconcile on the current owner.
+- How to switch consumers without spreading secrets via files or chat.
+- Who handles existing sessions.
+- Emergency path and tested access evidence.
+- Point where rollback is no longer simple and forward recovery is needed.
 
-Backup cấu hình không đồng nghĩa backup đó chứa credential còn hợp lệ. Khôi phục bản snapshot vault cũ có thể chỉ khôi phục những secret đã không còn khớp với target.
+Configuration backups do not necessarily hold still-valid credentials. Restoring an old vault snapshot may restore secrets no longer matching the target.
 
-### 6.4. Đặt tiêu chí trước khi chạy
+### 6.4. Set Criteria Before Running
 
-Một bộ tiêu chí cho pilot có thể bao gồm:
+A pilot criteria set might include:
 
-- Mọi account thuộc unit có owner và không có phụ thuộc chưa xác định.
-- Mở phiên được phép thành công; mở phiên không được phép bị từ chối.
-- Các thao tác rotation/reconcile của authority cũ bị chặn sau transfer.
-- Rotation mới thành công và consumer xác thực lại bằng trạng thái hiện hành.
-- JIT hết hạn làm quyền hiệu lực biến mất, không chỉ biến mất trên giao diện.
-- Recording và log được truy xuất, ánh xạ được tới yêu cầu và người dùng.
-- Không có sự cố nghiêm trọng chưa xử lý hoặc ngoại lệ hết hạn.
-- Đường khẩn cấp được thử trong phạm vi đã phê duyệt.
+- Every account in the unit has an owner and no unidentified dependencies.
+- Permitted session opens succeed; unpermitted opens are denied.
+- Rotation/reconcile actions from the old authority are blocked after transfer.
+- New rotation succeeds and consumers re-authenticate with current state.
+- JIT expiration removes effective privileges, not just disappearing from the UI.
+- Recordings and logs are retrievable and map to requests and users.
+- No unresolved critical incidents or expired exceptions.
+- Emergency path tested within approved scope.
 
-Ngưỡng thời gian và số chu kỳ quan sát phụ thuộc môi trường. Một pilot ứng dụng có batch hằng tuần không thể được kết luận đầy đủ chỉ từ vài giờ dùng tương tác.
+Time thresholds and observation cycles depend on the environment. An app pilot with a weekly batch cannot be fully concluded from a few hours of interactive use.
 
-## 7. Runbook cutover cho một unit
+## 7. Cutover Runbook for One Unit
 
-### 7.1. Bước 1 — Xác nhận phạm vi và quyền quyết định
+### 7.1. Step 1 — Confirm Scope and Decision Authority
 
-Người điều phối đọc lại unit, target/account IDs, dependency set, trạng thái hiện tại, version ownership và cửa sổ thay đổi. Đội PAM, đội target và chủ ứng dụng xác nhận cùng một phạm vi.
+The coordinator reviews unit, target/account IDs, dependency set, current state, ownership version, and change window. PAM team, target team, and app owner confirm the same scope.
 
-Chỉ định rõ ai có quyền go/no-go, ai vận hành connector, ai xác nhận ứng dụng và ai giữ timeline. Một hành động rollback không nên phát sinh từ hai người tự quyết độc lập trên hai hệ.
+Explicitly assign go/no-go authority, connector operators, app validators, and timeline keeper. A rollback must not originate from two people deciding independently on two systems.
 
-### 7.2. Bước 2 — Đặt barrier ở hệ cũ
+### 7.2. Step 2 — Place Barrier on Legacy System
 
-Dừng nhận thao tác mới thuộc phạm vi chuyển:
+Stop accepting new operations within migration scope:
 
-- Yêu cầu mở phiên hoặc checkout mới.
-- Rotation theo lịch, rotation khi check-in và reconcile tự động.
-- Retry đang chờ hoặc job đang nằm trong queue.
-- API/manual action có thể đổi credential.
-- Cấp mới hoặc gia hạn entitlement/JIT thuộc unit.
+- New session open or checkout requests.
+- Scheduled rotation, rotation on check-in, and automated reconcile.
+- Pending retries or queued jobs.
+- API/manual actions capable of changing credentials.
+- New issuance or extension of entitlements/JIT in the unit.
 
-Danh sách phải bám vào tính năng thực tế của hệ cũ. Tắt một nút scheduler nhưng bỏ quên hành động đổi mật khẩu khi đóng phiên sẽ để lại một writer muộn.
+The list must match actual features of the legacy system. Turning off one scheduler toggle while forgetting password-change-on-session-close leaves a late writer.
 
-Chờ hoặc xử lý các thao tác đang chạy; ghi nhận trạng thái cuối. Nếu không biết một lệnh reset đã tới target hay chưa, chuyển unit sang hold để reconcile thay vì giả định nó đã bị hủy.
+Wait for or handle in-flight operations; record final state. If unsure whether a reset command reached the target, put the unit on hold to reconcile rather than assuming it was canceled.
 
-### 7.3. Bước 3 — Xử lý phiên, checkout và quyền còn hiệu lực
+### 7.3. Step 3 — Handle Active Sessions, Checkouts, and Privileges
 
-Lập danh sách phiên cũ, credential checkout và JIT chưa hết hạn. Chọn một trong các phương án đã phê duyệt:
+List legacy sessions, credential checkouts, and unexpired JIT grants. Select one approved option:
 
-- Drain phiên trong thời hạn.
-- Kết thúc phiên tại cửa sổ thay đổi.
-- Giữ một số phiên được chỉ định với owner, expiry và recording liên tục.
+- Drain sessions within deadline.
+- Terminate sessions at change window.
+- Keep designated sessions with owners, expiry, and continuous recording.
 
-Với credential đã được lộ cho người dùng hoặc consumer, check-in trên giao diện không bảo đảm mọi bản sao đã biến mất. Chính sách có thể yêu cầu rotation trước hoặc sau khi chuyển authority để làm bản sao cũ mất hiệu lực; phải thực hiện theo thứ tự phù hợp với consumer và các phiên drain.
+For credentials already revealed to users or consumers, UI check-in does not guarantee all copies vanished. Policy may require rotation before or after authority transfer to invalidate old copies; execute in an order compatible with consumers and draining sessions.
 
-Thu hồi entitlement cũ và kiểm tra quyền hiệu lực. Một phiên cũ có thể giữ token hoặc quyền đã được nạp; cần quyết định riêng về tuổi thọ phiên đó.
+Revoke old entitlements and check effective privileges. An old session may retain loaded tokens or privileges; decide separately on that session's lifetime.
 
-### 7.4. Bước 4 — Chứng minh writer cũ đã bị ngăn
+### 7.4. Step 4 — Prove Legacy Writer Is Blocked
 
-Kiểm tra các lớp ngăn phù hợp với kiến trúc:
+Verify blocking layers suited to the architecture:
 
-- Job đang chạy và queue đã được xử lý.
-- Connector cũ không còn quyền đổi/reset credential của unit.
-- Tài khoản API hoặc operator cũ không thể chạy thao tác ngoài kế hoạch.
-- Đường truy cập cũ không còn nhận phiên mới.
-- Một phép thử âm có kiểm soát trả về từ chối như dự kiến.
+- Running jobs and queues drained/cleared.
+- Legacy connector no longer has privilege to change/reset unit credentials.
+- Old API or operator accounts cannot run unplanned actions.
+- Legacy access path no longer accepts new sessions.
+- A controlled negative test returns the expected denial.
 
-Không thử reset thật bằng cả hai hệ trên một account production để chứng minh “hệ cũ đã tắt”. Có thể dùng account kiểm thử có cùng ràng buộc hoặc phép kiểm tra quyền an toàn phù hợp với sản phẩm, đồng thời đối chiếu chính sách thực tế trên account cần chuyển.
+Do not attempt real resets with both systems on a production account to prove "the old system is off." Use a test account with identical constraints or a safe product-supported permission check while reconciling actual policies on the account being moved.
 
-Bằng chứng âm cần thể hiện thao tác bị từ chối vì control đã áp dụng, không chỉ vì connector tình cờ mất mạng.
+Negative evidence must show the operation was denied because the control took effect, not merely because the connector happened to lose network connectivity.
 
-### 7.5. Bước 5 — Chuyển authority và thiết lập credential hiện hành
+### 7.5. Step 5 — Transfer Authority and Establish Current Credential
 
-Cập nhật ledger theo quyết định chuyển giao, tăng ownership version và bật đúng quyền cần thiết cho hệ mới. Thực hiện onboarding credential theo kênh được kiểm soát; không đưa secret vào ticket, log thao tác hoặc tài liệu migration.
+Update the ledger per transfer decision, increment ownership version, and enable exact required privileges for the new system. Onboard credentials via controlled channels; do not put secrets into tickets, operation logs, or migration docs.
 
-Tùy thiết kế, hệ mới có thể tiếp nhận credential hiện tại rồi rotate, hoặc thiết lập credential mới bằng cơ chế bootstrap được phê duyệt. Cần kiểm tra trạng thái target thực tế sau thao tác.
+Depending on design, the new system may ingest the current credential then rotate, or establish a new credential via an approved bootstrap mechanism. Verify actual target state afterward.
 
-Nếu rotation thất bại giữa chừng, không tự động bật lại writer cũ. Trước hết xác định:
+If rotation fails mid-flight, do not automatically re-enable the legacy writer. First determine:
 
-- Target đã nhận thay đổi chưa?
-- Vault mới đã lưu trạng thái hiện hành chưa?
-- Consumer nào đã chuyển, consumer nào chưa?
-- Có job retry nào còn khả năng tiếp tục ghi không?
+- Did the target receive the change?
+- Did the new vault save the current state?
+- Which consumers switched and which have not?
+- Do any retry jobs remain capable of writing?
 
-Khi chưa xác định được, giữ barrier và xử lý như một sự cố nhất quán trạng thái.
+While indeterminate, hold the barrier and treat as a state-consistency incident.
 
-### 7.6. Bước 6 — Chuyển consumer và mở truy cập mới
+### 7.6. Step 6 — Switch Consumers and Open New Access
 
-Chuyển endpoint, secret reference, connector hoặc cơ chế inject theo kế hoạch đã thử nghiệm. Kiểm tra một lần xác thực mới thực sự, không chỉ tái sử dụng connection pool đã đăng nhập từ trước.
+Switch endpoints, secret references, connectors, or injection mechanisms per tested plan. Test a genuine fresh authentication, not merely reusing an already-logged-in connection pool.
 
-Thử đường được phép và đường bị cấm. Ví dụ, người có approval hợp lệ mở được phiên qua gateway mới; cùng người đó không mở được phiên mới qua gateway cũ hoặc trực tiếp theo đường không được phép.
+Test both permitted and forbidden paths. For example, a user with valid approval opens a session via the new gateway; the same user cannot open a new session via the old gateway or directly via unpermitted paths.
 
-Với service account, kiểm tra chức năng ứng dụng và hành vi reconnect sau rotation. Chỉ một health check dùng session còn sống có thể bỏ sót credential sai.
+For service accounts, test application functions and reconnect behavior post-rotation. A health check using only a live session can miss a wrong credential.
 
-### 7.7. Bước 7 — Chạy chu kỳ kiểm chứng đầu cuối
+### 7.7. Step 7 — Run End-to-End Verification Cycle
 
-Tối thiểu kiểm tra các hành vi liên quan đến unit:
+At minimum verify behaviors relevant to the unit:
 
-1. Yêu cầu và phê duyệt.
-2. Cấp quyền đúng phạm vi.
-3. Mở kết nối và thực hiện thao tác kiểm thử.
-4. Ghi phiên/log và ánh xạ danh tính.
-5. Đóng phiên, check-in, thu hồi quyền.
-6. Rotation hoặc reconcile theo thiết kế.
-7. Consumer kết nối lại.
-8. Truy xuất bằng chứng và đối chiếu target.
+1. Request and approval.
+2. Correctly scoped privilege grant.
+3. Open connection and perform test operation.
+4. Session/log recording and identity mapping.
+5. Session close, check-in, privilege revocation.
+6. Rotation or reconcile per design.
+7. Consumer reconnect.
+8. Evidence retrieval and target reconciliation.
 
-Một account tương tác không có consumer ứng dụng sẽ có bộ thử khác service account. Không ép mọi account theo một checklist kỹ thuật giống nhau, nhưng không được bỏ qua chức năng mà account thực tế sử dụng.
+An interactive account without application consumers has a different test set from a service account. Do not force every account onto the exact same technical checklist, yet never skip functions the account actually uses.
 
-### 7.8. Bước 8 — Theo dõi và đóng cửa sổ
+### 7.8. Step 8 — Monitor and Close Window
 
-Giữ trạng thái stabilizing trong thời gian đủ đại diện. Tiếp tục tìm truy cập từ connector cũ, rotation không thuộc owner, retry kéo dài, quyền tồn dư và phiên không có correlation.
+Maintain stabilizing state for a representative duration. Continue watching for legacy connector access, non-owner rotations, prolonged retries, residual privileges, and uncorrelated sessions.
 
-Khi exit gate đạt, thu hồi quyền cũ còn lại theo phạm vi, cập nhật inventory và runbook vận hành. Bằng chứng cũ cần được lưu hoặc di chuyển có kiểm chứng trước khi bỏ dịch vụ dùng để đọc nó.
+When the exit gate passes, revoke remaining legacy privileges per scope, update inventory and operational runbooks. Legacy evidence must be retained or migrated with verification before retiring the service used to read it.
 
-## 8. Đo lường để phát hiện sai lệch
+## 8. Measuring to Detect Drift
 
-### 8.1. Đừng chỉ đo tỷ lệ đăng nhập thành công
+### 8.1. Do Not Measure Only Successful Login Rate
 
-Trong dual-run, đăng nhập thành công có thể là dấu hiệu của một đường bypass. Cần kết hợp chỉ số thành công, từ chối đúng và coverage.
+During dual-run, a successful login may signal a bypass path. Combine success, proper denial, and coverage metrics.
 
-| Chỉ số | Cách diễn giải hữu ích | Sai lầm dễ gặp |
+| Metric | Useful Interpretation | Common Pitfall |
 |---|---|---|
-| Account có ownership rõ | Số account đã đối chiếu owner trên tập account trong phạm vi | Mẫu số chỉ gồm account đã import |
-| Writer conflict | Sự kiện ghi credential không khớp authority/version | Chỉ tìm trong log hệ mới |
-| Rotation consistency | Rotation thành công và xác thực/reconnect sau đó đạt | Chỉ nhìn trạng thái job SUCCESS |
-| Evidence completeness | Phiên cần ghi có yêu cầu, danh tính, target event và recording tương ứng | Có file recording nhưng không tìm được người dùng |
-| Entitlement residue | Quyền hiệu lực còn sau expiry/transfer | Kiểm tra membership của một nhóm duy nhất |
-| Legacy path usage | Phiên mới qua đường cũ sau cutover | Gộp phiên drain hợp lệ với truy cập mới |
-| Consumer health | Chức năng ứng dụng và reconnect bằng credential hiện hành | Chỉ đo process còn chạy |
-| Exception age | Ngoại lệ còn hạn và có owner | Giữ ngoại lệ vô thời hạn |
+| Accounts with clear ownership | Owner-reconciled accounts over total in-scope accounts | Denominator contains only imported accounts |
+| Writer conflicts | Credential writes mismatched with authority/version | Searching only new system logs |
+| Rotation consistency | Rotation succeeds and subsequent auth/reconnect passes | Looking only at job SUCCESS status |
+| Evidence completeness | Sessions needing recording have request, identity, target event, and recording | Recording file exists yet user cannot be traced |
+| Entitlement residue | Effective privileges left after expiry/transfer | Checking membership of only a single group |
+| Legacy path usage | New sessions via legacy path post-cutover | Mixing valid draining sessions with new access |
+| Consumer health | App functionality and reconnect with current credential | Measuring only whether process runs |
+| Exception age | Active exceptions with deadlines and owners | Keeping exceptions indefinitely |
 
-Ví dụ, với 20 phiên thuộc diện phải ghi, 19 phiên có đủ chuỗi bằng chứng thì coverage là 19/20. Không loại phiên thiếu recording khỏi mẫu số chỉ vì PAM mới không nhìn thấy nó. Cần xác định tập phiên bằng các nguồn độc lập phù hợp, như target authentication và gateway logs.
+For example, if 20 sessions require recording and 19 have complete evidence chains, coverage is 19/20. Do not drop unrecorded sessions from the denominator just because the new PAM didn't see them. Determine total sessions using appropriate independent sources like target auth and gateway logs.
 
-### 8.2. Chênh lệch policy cần được phân loại
+### 8.2. Policy Deltas Must Be Classified
 
-Một yêu cầu được hệ cũ cho phép nhưng hệ mới từ chối có thể là:
+A request allowed by the legacy system but denied by the new system may be:
 
-- Sai ánh xạ role hoặc target.
-- Policy mới cố ý chặt hơn và đã được phê duyệt.
-- Thiếu dữ liệu về người phê duyệt.
-- Khác biệt thời điểm đánh giá.
-- Sự cố đồng bộ danh tính.
+- Mis-mapped role or target.
+- Intentionally stricter new policy already approved.
+- Missing approver data.
+- Difference in evaluation timing.
+- Identity synchronization failure.
 
-Không mặc định mọi khác biệt đều là lỗi, cũng không mặc định mọi từ chối đều là cải thiện an toàn. Ghi quyết định xử lý, người xác nhận và phép thử lại.
+Do not assume every delta is a bug, nor assume every denial is a security improvement. Record the handling decision, confirmer, and retest.
 
-### 8.3. Cảnh báo phải gắn với hành động
+### 8.3. Alerts Must Tie to Action
 
-Ví dụ: phát hiện thao tác reset từ connector cũ trên unit đã NEW_OWNED phải kích hoạt hold, chặn job và điều tra trạng thái credential. Một email cuối ngày không đủ cho xung đột writer đang diễn ra.
+For example: detecting a reset from the legacy connector on a `NEW_OWNED` unit must trigger a hold, block jobs, and investigate credential state. An end-of-day email is insufficient for an active writer conflict.
 
-Ngưỡng pilot minh họa có thể yêu cầu không có writer conflict và không có phiên đặc quyền chưa giải thích được. Đây là điều kiện thiết kế của ví dụ, không phải một chuẩn chung áp dụng cho mọi tổ chức.
+Illustrative pilot thresholds might require zero writer conflicts and zero unexplained privileged sessions. That is an example design condition, not a universal standard applied to every organization.
 
-## 9. Rollback có kiểm soát và forward recovery
+## 9. Controlled Rollback and Forward Recovery
 
-### 9.1. Rollback là chuyển authority lần nữa
+### 9.1. Rollback Is Another Authority Transfer
 
-Rollback không phải chỉ bật lại lịch rotation cũ. Nó cần một chuyển giao có barrier tương tự cutover:
+Rollback is not merely re-enabling the old rotation schedule. It needs a barriered handoff similar to cutover:
 
-1. Người có thẩm quyền xác nhận trigger và phạm vi.
-2. Ngừng tác động mới từ hệ mới.
-3. Kiểm kê job, retry, phiên và quyền do hệ mới tạo.
-4. Xác định trạng thái credential hiện hành trên target.
-5. Chọn authority phục hồi và thiết lập credential an toàn.
-6. Chuyển consumer, session admission và entitlement theo kế hoạch.
-7. Kiểm tra đầu cuối rồi mới phục hồi vận hành.
+1. Authorized person confirms trigger and scope.
+2. Halt new actions from the new system.
+3. Inventory jobs, retries, sessions, and privileges created by the new system.
+4. Determine current credential state on the target.
+5. Select recovery authority and establish a safe credential.
+6. Switch consumers, session admission, and entitlements per plan.
+7. Run end-to-end checks before resuming operations.
 
-Ownership version vẫn tăng, chẳng hạn từ 13 lên 14 khi quay lại hệ cũ. Không đặt lại version 12 vì các job cũ có thể còn mang định danh đó. “Quay về nền tảng cũ” không có nghĩa là quay ngược lịch sử trạng thái.
+Ownership version still increments, e.g., from 13 to 14 when returning to the legacy system. Do not reset to version 12 because old jobs may still carry that identifier. "Returning to the legacy platform" does not mean rewinding state history.
 
-### 9.2. Không khôi phục mật khẩu cũ chỉ vì có bản sao
+### 9.2. Do Not Restore an Old Password Just Because a Copy Exists
 
-Credential trong snapshot cũ có thể đã bị người dùng checkout, bị thu hồi hoặc không còn khớp target. Đưa nó trở lại có thể phục hồi khả năng truy cập của các bản sao đã tồn tại trước migration.
+Credentials in old snapshots may have been checked out by users, revoked, or no longer match the target. Restoring them can re-enable access for pre-migration copies.
 
-Một rollback an toàn thường cần authority phục hồi nắm credential hiện hành hoặc thiết lập một credential mới theo quy trình. Consumer phải nhận cập nhật qua kênh chuẩn, rồi xác thực lại. Cách thực hiện cụ thể phụ thuộc cơ chế target và khả năng của PAM.
+A safe rollback usually requires the recovery authority to hold the current credential or set a new credential per procedure. Consumers must receive updates via standard channels and re-authenticate. Exact execution depends on target mechanisms and PAM capabilities.
 
-### 9.3. Phân biệt mất kết nối và trạng thái chưa xác định
+### 9.3. Distinguish Lost Connectivity from Indeterminate State
 
-Nếu vault mới không trả lời nhưng target vẫn hoạt động, bật vault cũ có credential lỗi thời có thể làm sự cố nặng hơn. Nếu rotation timeout, không biết lệnh đã tới target hay chưa là một vấn đề khác với một lệnh bị từ chối trước khi thực thi.
+If the new vault stops responding while targets keep working, turning on the legacy vault with stale credentials can worsen the outage. If rotation times out, not knowing whether the command reached the target differs from a command rejected prior to execution.
 
-Dùng đường phục hồi đã thử nghiệm, quan sát trạng thái target và chọn một authority xử lý. Có thể cần dừng cấp phiên mới trong một khoảng để tránh phát tán credential sai.
+Use the tested recovery path, observe target state, and pick one authority to resolve. Issuing new sessions may need pausing briefly to avoid spreading wrong credentials.
 
-### 9.4. Khi forward recovery phù hợp hơn
+### 9.4. When Forward Recovery Fits Better
 
-Sau khi nhiều consumer đã đổi cơ chế xác thực hoặc tài khoản cũ đã được loại bỏ, quay lại có thể tốn thời gian và tạo thêm rủi ro. Forward recovery giữ authority ở hệ mới, khắc phục connector, mapping hoặc consumer bị lỗi.
+Once many consumers have changed authentication mechanisms or legacy accounts were removed, reverting may take longer and add risk. Forward recovery keeps authority on the new system and fixes the broken connector, mapping, or consumer.
 
-Quyết định cần dựa trên khả năng phục hồi đã chứng minh và trạng thái hiện tại, không chỉ trên mong muốn “trở lại như trước”. Dù chọn hướng nào, không để cả hai hệ tự chạy reconcile để tranh giành trạng thái đúng.
+Decisions must rely on proven recoverability and current state, not merely a wish to "go back to how things were." Either way, never let both systems run reconcile simultaneously fighting over the right state.
 
-### 9.5. Break-glass vẫn thuộc kiểm soát
+### 9.5. Break-Glass Remains Under Control
 
-Đường khẩn cấp phải có người chịu trách nhiệm, giới hạn phạm vi/thời gian và cơ chế ghi bằng chứng phù hợp. Sau khi dùng, kiểm tra lại quyền và xử lý credential theo quy trình.
+Emergency paths require accountable owners, scope/duration limits, and appropriate evidence logging. Afterward, re-verify privileges and handle credentials per procedure.
 
-Nếu cả hai PAM cùng không dùng được, một đường khẩn cấp độc lập có thể cần thiết. Nó phải được thiết kế và kiểm thử trước, không phải tạo tài khoản quản trị thường trực ngoài inventory trong lúc sự cố.
+If both PAM systems become unavailable, an independent emergency path may be necessary. It must be pre-designed and tested, not improvised by creating standing uninventoried admin accounts mid-incident.
 
-## 10. Ví dụ: chuyển một nhóm ứng dụng có service account
+## 10. Example: Transitioning an Application Group with a Service Account
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Ứng dụng A chạy trên ba instance và dùng một service account để thực hiện tác vụ nền. PAM cũ quản lý credential và API cấp secret; hệ mới sẽ tiếp quản cả rotation lẫn cấp secret.
+Application A runs on three instances and uses one service account for background tasks. Legacy PAM manages credentials and the secret API; new PAM will take over both rotation and secret issuance.
 
-Ngoài ra, nhóm vận hành dùng tài khoản quản trị riêng để mở phiên qua gateway. Hai luồng này được lập thành hai unit nếu phụ thuộc cho phép:
+Additionally, operations uses separate admin accounts to open sessions via a gateway. These two streams are split into two units if dependencies allow:
 
-- Unit dịch vụ: service account, ba consumer, job nền và cơ chế rotation.
-- Unit quản trị: tài khoản quản trị, gateway, approval, JIT và recording.
+- Service unit: service account, three consumers, background job, and rotation mechanism.
+- Admin unit: admin accounts, gateway, approvals, JIT, and recording.
 
-Không mặc định chuyển gateway là đã chuyển service account. Hai unit có tiêu chí kiểm thử khác nhau.
+Do not assume migrating the gateway means the service account migrated. Both units have distinct test criteria.
 
-### 10.2. Giai đoạn shadow
+### 10.2. Shadow Phase
 
-Hệ mới nhập metadata account và nhận log phù hợp; chưa được đổi credential. Đội ứng dụng xác nhận mọi consumer, bao gồm một job chỉ chạy cuối tuần.
+New system ingests account metadata and receives appropriate logs; cannot change credentials. App team confirms all consumers, including a job running only on weekends.
 
-Phát hiện này thay đổi thời gian quan sát: kiểm thử tương tác trong ngày không đủ chứng minh job cuối tuần dùng được secret sau rotation. Có thể tạo lần chạy kiểm thử đại diện trong cửa sổ đã phê duyệt thay vì chờ mù.
+This finding alters observation duration: daytime interactive testing is insufficient to prove the weekend job works with secrets post-rotation. A representative test run can be executed in an approved window rather than waiting blindly.
 
-### 10.3. Cutover unit dịch vụ
+### 10.3. Service Unit Cutover
 
-Runbook giả định:
+Assumed runbook:
 
-1. Đặt freeze trên rotation, reconcile và credential release cũ cho unit.
-2. Hoàn tất hoặc hủy có xác minh những job đang chạy.
-3. Chứng minh connector cũ không còn khả năng reset account.
-4. Tăng version ownership, cấp authority cho hệ mới.
-5. Thiết lập credential hiện hành và cập nhật secret reference của ba consumer.
-6. Buộc từng consumer thực hiện xác thực mới theo cách kiểm thử an toàn.
-7. Chạy rotation mới và kiểm tra reconnect của cả ba instance.
-8. Chạy tác vụ nền đại diện và truy xuất log tương quan.
+1. Place freeze on legacy rotation, reconcile, and credential release for the unit.
+2. Complete or verify-cancel in-flight jobs.
+3. Prove legacy connector can no longer reset the account.
+4. Increment ownership version; grant authority to new system.
+5. Establish current credential and update secret references across three consumers.
+6. Force each consumer to perform fresh authentication safely.
+7. Run new rotation and check reconnect of all three instances.
+8. Run representative background task and retrieve correlated logs.
 
-Nếu bước 6 chỉ đạt ở hai instance, chưa được đánh dấu unit hoàn tất. Một connection pool cũ còn sống ở instance thứ ba có thể che giấu cấu hình sai.
+If step 6 passes on only two instances, the unit must not be marked complete. An old live connection pool on the third instance may mask misconfiguration.
 
-### 10.4. Tình huống lỗi
+### 10.4. Failure Scenario
 
-Sau rotation, instance thứ ba không reconnect được. Điều tra thấy nó còn trỏ API cũ, trong khi API cũ đã bị chặn release theo kế hoạch.
+After rotation, the third instance fails to reconnect. Investigation shows it still points to the old API, while the old API was blocked from releasing per plan.
 
-Phản ứng phù hợp là giữ writer cũ bị chặn, sửa secret reference của instance thứ ba theo authority hiện tại và kiểm tra lại. Nếu không thể phục hồi trong cửa sổ, kích hoạt quyết định rollback/forward recovery đã quy định.
+Appropriate response: keep the legacy writer blocked, fix the third instance's secret reference to point to current authority, and retest. If unrecoverable within the window, invoke defined rollback/forward-recovery decision.
 
-Phản ứng không phù hợp là cho API cũ trả secret trở lại rồi bật rotation cũ để “cứu một instance”. Hành động này có thể tạo hai nguồn credential và làm hỏng hai instance đang chạy tốt.
+Inappropriate response: let the old API return secrets again and re-enable old rotation to "save one instance." That can create two credential sources and break the two healthy instances.
 
-### 10.5. Bằng chứng cần giữ
+### 10.5. Evidence to Retain
 
-Hồ sơ của unit gồm ownership trước/sau, chứng cứ chặn writer cũ, kết quả rotation, xác thực mới ở ba consumer, kết quả job nền, timeline lỗi và quyết định xử lý.
+Unit records include before/after ownership, proof legacy writer was blocked, rotation results, fresh authentication across three consumers, background job results, failure timeline, and resolution decisions.
 
-Với unit quản trị, bổ sung yêu cầu/phê duyệt, phiên qua gateway mới, phép thử từ chối đường cũ, JIT expiry và recording. Không đưa password hay secret response vào hồ sơ.
+For the admin unit, add requests/approvals, sessions via new gateway, legacy-path denial tests, JIT expiry, and recordings. Do not put passwords or secret responses into records.
 
-## 11. Bài tập thực hành: kiểm tra các invariant
+## 11. Practice Exercise: Verifying Invariants
 
-Thực hiện trong môi trường lab với account và target có thể phục hồi. Mục tiêu là chứng minh control, không phải tạo xung đột credential trên production.
+Execute in a lab environment with recoverable accounts and targets. The goal is proving controls, not creating credential conflicts in production.
 
-### 11.1. Dựng phạm vi tối thiểu
+### 11.1. Build Minimal Scope
 
-Chuẩn bị hai nền tảng hoặc hai bộ điều khiển mô phỏng, một target, một account tương tác và một consumer dịch vụ. Lập ledger và định nghĩa rõ writer, session owner, entitlement owner.
+Prepare two platforms or two simulated controllers, one target, one interactive account, and one service consumer. Build a ledger and explicitly define writer, session owner, and entitlement owner.
 
-Nếu dùng mô phỏng, ghi rõ giới hạn: kiểm thử logic ownership không chứng minh connector thực của sản phẩm đã thực thi fencing.
+If using simulations, explicitly note limitations: testing ownership logic does not prove a real product connector enforces fencing.
 
-### 11.2. Kịch bản và kết quả mong đợi
+### 11.2. Scenarios and Expected Outcomes
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Hệ mới ở SHADOW gửi yêu cầu rotate | Bị từ chối; target không đổi |
-| Job cũ còn trong queue khi bắt đầu freeze | Được phát hiện và xử lý trước transfer |
-| Hệ cũ cố nhận phiên mới sau cutover | Bị từ chối bởi control đã thiết kế |
-| Một phiên cũ đang drain | Có owner, deadline và bằng chứng liên tục |
-| Hệ mới rotate thành công | Target và vault nhất quán; consumer xác thực mới thành công |
-| JIT ở hệ mới hết hạn | Quyền hiệu lực được thu hồi, kể cả đường cấp quyền cũ |
-| Rotation trả timeout | Unit vào hold cho đến khi xác định trạng thái thực |
-| Connector cũ kết nối lại sau một khoảng mất mạng | Không thể ghi theo ownership đã hết hiệu lực |
-| Thực hiện rollback | Chỉ authority phục hồi được ghi; version tăng |
-| Truy xuất một phiên bất kỳ | Tìm được người yêu cầu, approval, target và recording tương ứng |
+| New system in SHADOW sends rotate request | Denied; target unchanged |
+| Old job still in queue when freeze starts | Detected and handled before transfer |
+| Legacy system tries accepting new session post-cutover | Denied by designed controls |
+| An old session is draining | Has owner, deadline, and continuous evidence |
+| New system rotates successfully | Target and vault consistent; consumer fresh-authenticates successfully |
+| JIT in new system expires | Effective privileges revoked, including legacy grant paths |
+| Rotation returns timeout | Unit enters hold until actual state determined |
+| Legacy connector reconnects after outage | Cannot write under expired ownership |
+| Rollback executed | Only recovery authority writes; version increments |
+| Query any session | Finds requester, approval, target, and corresponding recording |
 
-### 11.3. Câu hỏi phân tích
+### 11.3. Analysis Questions
 
-- Một cờ `rotationDisabled=true` có đủ chứng minh writer cũ đã bị ngăn không? Hãy liệt kê các đường ghi còn lại.
-- Nếu hai PAM dùng tài khoản khác nhau trên cùng target, tổng quyền và khả năng bypass còn cần kiểm tra ở đâu?
-- Tại sao job rotation SUCCESS nhưng consumer vẫn lỗi có thể là một thất bại của cutover?
-- Khi kết quả reset chưa xác định, dữ liệu nào giúp chọn reconcile, rollback hoặc forward recovery?
-- Một phiên drain được chấp nhận cần khác phiên mới trái phép ở những bằng chứng nào?
-- Vì sao ledger cần tăng version ngay cả khi authority quay lại hệ cũ?
+- Is a flag `rotationDisabled=true` sufficient to prove the legacy writer is blocked? List remaining write paths.
+- If two PAMs use different accounts on the same target, where else must aggregate privilege and bypass possibilities be checked?
+- Why can a rotation job reporting SUCCESS while consumers fail constitute a cutover failure?
+- When reset results are indeterminate, what data helps choose reconcile, rollback, or forward recovery?
+- What evidence must distinguish an acceptable draining session from an unauthorized new session?
+- Why must the ledger increment version even when authority returns to the legacy system?
 
-Bài làm tốt phải chỉ ra được điểm thực thi control và bằng chứng kiểm tra. Chỉ nêu “có quy trình” hoặc “đã thông báo đội vận hành” chưa chứng minh invariant được giữ.
+A strong submission identifies control enforcement points and verification evidence. Stating only "a process exists" or "operations was notified" does not prove invariants held.
 
-## 12. Điều kiện kết thúc dual-run
+## 12. Conditions to Exit Dual-Run
 
-Dual-run chỉ nên kết thúc khi các unit trong phạm vi đạt exit gate và không còn đường thực thi cũ chưa giải thích được:
+Dual-run should end only when in-scope units pass exit gates and no unexplained legacy execution paths remain:
 
-- Ownership, credential writer và entitlement owner đã thống nhất trên nguồn chuẩn.
-- Các chu kỳ truy cập, rotation, reconnect và thu hồi đại diện đã chạy thành công.
-- Quyền và đường truy cập cũ đã thu hồi hoặc được giữ như ngoại lệ có owner và expiry.
-- Những phiên drain đã kết thúc, credential checkout cũ được xử lý theo chính sách.
-- Không còn consumer phụ thuộc endpoint cũ ngoài phạm vi được chấp nhận.
-- Log, recording và ánh xạ danh tính trước/sau cutover truy xuất được.
-- Alerting, runbook, trực vận hành và quy trình sự cố đã chuyển cho đội chịu trách nhiệm.
-- Kế hoạch rollback đã được đóng hoặc thay bằng quy trình phục hồi vận hành chính thức.
+- Ownership, credential writer, and entitlement owner aligned on the source of truth.
+- Representative access, rotation, reconnect, and revocation cycles succeeded.
+- Legacy privileges and paths revoked or held as owned, expiring exceptions.
+- Draining sessions closed; old credential checkouts handled per policy.
+- No remaining consumers depend on legacy endpoints outside accepted scope.
+- Pre/post-cutover logs, recordings, and identity mappings retrievable.
+- Alerting, runbooks, on-call, and incident workflows handed off to accountable teams.
+- Rollback plan closed or replaced by formal operational recovery procedures.
 
-Không giữ dual-run vô thời hạn chỉ vì cả hai hệ “đều đang chạy ổn”. Càng kéo dài, càng khó biết nền tảng nào là chuẩn và các ngoại lệ có thể trở thành quyền thường trực.
+Do not extend dual-run indefinitely simply because both systems "seem to be running fine." The longer it lasts, the harder it becomes to tell which platform is authoritative, and exceptions tend to harden into standing privileges.
 
-Giá trị cốt lõi của dual-run control là chuyển giao quyền điều khiển đặc quyền theo từng unit với bằng chứng rõ ràng: **một authority ghi tại một thời điểm, đường truy cập được kiểm soát, quyền được thu hồi và trạng thái thực tế được xác minh sau mỗi lần chuyển**.
+The core value of dual-run control is transferring privileged control authority unit by unit with clear evidence: **one write authority at a time, controlled access paths, revoked privileges, and verified actual state after every handoff**.

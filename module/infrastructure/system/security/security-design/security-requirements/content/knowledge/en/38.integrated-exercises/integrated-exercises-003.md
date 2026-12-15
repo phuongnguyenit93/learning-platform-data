@@ -1,425 +1,425 @@
-# Thực hành tổng hợp: viết requirement cho authorization
+# Integrated Practice: Writing Authorization Requirements
 
-## 1. Mục tiêu và sản phẩm cần bàn giao
+## 1. Objectives and Deliverables
 
-**Authorization**, hay phân quyền, quyết định một chủ thể có được thực hiện một hành động trên một tài nguyên trong bối cảnh cụ thể hay không. Đăng nhập thành công chỉ xác lập một phần thông tin về danh tính; hệ thống vẫn cần quyết định quyền cho từng hành động thuộc phạm vi bảo vệ.
+**Authorization** determines whether a principal is permitted to perform an action on a resource in a specific context. Successful login establishes only part of identity information; the system must still decide permissions for every protected action.
 
-Bài thực hành này yêu cầu chuyển mục tiêu nghiệp vụ và kịch bản đe dọa thành một bộ yêu cầu phân quyền có thể triển khai, đo và kiểm chứng. Trọng tâm là viết rõ điều kiện cho phép, điều kiện từ chối, nguồn thông tin có thẩm quyền và thời điểm áp dụng quyết định.
+This practice exercise requires turning business goals and threat scenarios into an implementable, measurable, and verifiable set of authorization requirements. The focus is on clearly stating allow conditions, deny conditions, authoritative sources of truth, and decision evaluation timing.
 
-Sản phẩm cần có:
+Required deliverables:
 
-1. Phạm vi, giả định và danh sách câu hỏi nghiệp vụ chưa được quyết định.
-2. Mô hình chủ thể, tài nguyên, hành động và bối cảnh.
-3. Ma trận quyền kèm điều kiện theo tổ chức, quan hệ và trạng thái.
-4. Bộ yêu cầu có định danh, nguồn rủi ro, phạm vi và tiêu chí chấp nhận.
-5. Các ca hợp lệ, từ chối, biên thời gian, thay đổi quyền và lỗi phụ thuộc.
-6. Liên kết từ rủi ro tới yêu cầu, điểm thực thi và bằng chứng xác minh.
+1. Scope, assumptions, and list of undecided business questions.
+2. Model of principals, resources, actions, and context.
+3. Permission matrix with conditions by organization, relationship, and state.
+4. Requirement set with IDs, risk sources, scope, and acceptance criteria.
+5. Valid, denied, time-boundary, permission-change, and dependency-failure cases.
+6. Traceability from risks to requirements, enforcement points, and verification evidence.
 
-Người học nên tự viết bản đầu trước khi đọc bộ yêu cầu mẫu. Những quy tắc và con số dưới đây là giả định đã chọn cho bài tập, không phải mô hình quyền hay ngưỡng bắt buộc cho mọi hệ thống.
+Learners should draft an initial version before reading the sample requirements. The rules and numbers below are chosen assumptions for the exercise, not a mandatory permission model or thresholds for every system.
 
-## 2. Đề bài: nền tảng học tập nhiều tổ chức
+## 2. Problem Statement: Multi-Organization Learning Platform
 
-### 2.1. Bối cảnh nghiệp vụ
+### 2.1. Business Context
 
-Nền tảng phục vụ nhiều tổ chức độc lập. Mỗi tổ chức có các lớp học, học viên và giảng viên. Một người có thể là thành viên của nhiều tổ chức với vai trò khác nhau. Vai trò ở tổ chức A không tạo quyền tương ứng ở B.
+The platform serves multiple independent organizations. Each organization has cohorts, learners, and instructors. One person may belong to multiple organizations with different roles. A role in organization A does not confer corresponding permissions in B.
 
-Hệ thống có các chức năng:
+System capabilities:
 
-- Học viên xem tiến độ học của chính mình trong tổ chức còn hiệu lực thành viên.
-- Giảng viên xem tiến độ học viên trong lớp được phân công còn hiệu lực.
-- Quản trị viên tổ chức xem tiến độ trong tổ chức và quản lý một số vai trò được cho phép.
-- Giảng viên và quản trị viên tạo báo cáo theo phạm vi dữ liệu họ được phép xuất.
-- Worker xử lý tác vụ xuất và ghi tệp; một điểm cấp nội dung trả kết quả cho người dùng.
-- Nhân viên hỗ trợ có thể được cấp quyền đọc tạm thời đối với một lớp, theo phê duyệt riêng.
+- Learners view their own learning progress within organizations where they hold active membership.
+- Instructors view learner progress in cohorts where they hold an active assignment.
+- Organization administrators view progress within the organization and manage certain permitted roles.
+- Instructors and administrators generate reports within the data scope they are permitted to export.
+- Workers process export jobs and write files; a content-delivery point returns results to users.
+- Support staff may be granted temporary read access to a cohort under separate approval.
 
-### 2.2. Các quyết định đã chốt cho bài tập
+### 2.2. Finalized Decisions for the Exercise
 
-| Nội dung | Quy tắc dùng trong bài |
+| Item | Rule used in the exercise |
 | --- | --- |
-| Thành viên | Quyền dựa trên thành viên còn hiệu lực của đúng tổ chức, trừ đường hỗ trợ được cấp riêng |
-| Giảng viên | Chỉ đọc và xuất tiến độ của lớp đang được phân công trong đúng tổ chức |
-| Quản trị viên tổ chức | Đọc và xuất tiến độ trong tổ chức; API quản lý vai trò chỉ được gán `instructor` hoặc `learner` |
-| Học viên | Chỉ đọc bản ghi tiến độ của chính mình, không được xuất báo cáo nhóm |
-| Hỗ trợ | Chỉ đọc tiến độ của lớp được ghi trong grant; không được xuất hoặc thay quyền qua grant đó |
-| Phê duyệt hỗ trợ | Quản trị viên của tổ chức đích phê duyệt; chủ thể phê duyệt phải khác người yêu cầu và người nhận quyền |
-| Thời hạn hỗ trợ | Tối đa 30 phút; có hiệu lực khi `startsAt <= now < expiresAt` |
-| Báo cáo xuất | Chỉ người yêu cầu ban đầu, khi vẫn đủ quyền xuất đối với phạm vi báo cáo, được xem trạng thái và tải |
-| Thu hồi chủ động | Có hiệu lực với yêu cầu mới trong tối đa 60 giây từ lúc thay đổi được ghi nhận tại nguồn quyền |
-| Hết hạn tự nhiên | Không cho phép dùng grant từ đúng `expiresAt`; không cộng thêm 60 giây cho thời hạn này |
-| Trường dữ liệu tiến độ | Chỉ gồm `learnerId`, `displayName`, `cohortId`, `progressPercent` theo phạm vi bản ghi được phép |
-| Đổi vai trò quản trị cao hơn | Ngoài chức năng đang thiết kế; không được tự mở đường gán vai trò đó qua API chung |
+| Membership | Permissions rely on active membership in the right organization, except for separately granted support paths |
+| Instructor | Read and export progress only for cohorts currently assigned within the right organization |
+| Organization admin | Read and export progress within the organization; role-management API may assign only `instructor` or `learner` |
+| Learner | Read own progress record only; cannot export group reports |
+| Support | Read progress only for the cohort specified in the grant; cannot export or modify roles via that grant |
+| Support approval | Approved by an administrator of the target organization; approver principal must differ from requester and grantee |
+| Support duration | Maximum 30 minutes; valid when `startsAt <= now < expiresAt` |
+| Export reports | Only the original requester, while still holding sufficient export permissions for the report scope, may view status and download |
+| Active revocation | Effective for new requests within at most 60 seconds from when the change is recorded at the permission source |
+| Natural expiration | Disallow using a grant starting right at `expiresAt`; do not add 60 seconds to this duration |
+| Progress data fields | Only `learnerId`, `displayName`, `cohortId`, `progressPercent` within the permitted record scope |
+| Changing higher admin roles | Outside the functionality being designed; must not open a path to assign such roles via the general API |
 
-Các trường như ghi chú nội bộ, metadata hỗ trợ và thông tin xác thực không thuộc dữ liệu của API tiến độ. Quyền đọc một bản ghi không tự cho phép đọc mọi trường của hồ sơ liên quan.
+Fields such as internal notes, support metadata, and authentication data are not part of the progress API data. Permission to read a record does not automatically grant permission to read every field of related profiles.
 
-### 2.3. Phạm vi cần xét
+### 2.3. Scope to Examine
 
-Phạm vi gồm API đọc, danh sách và tìm kiếm, tạo tác vụ xuất, worker, xem trạng thái, tải tệp, thay vai trò và grant hỗ trợ. Nếu có đường quản trị hoặc tải trực tiếp cung cấp cùng dữ liệu, nó cũng phải được đưa vào đánh giá.
+Scope covers read, list, and search APIs, export job creation, workers, status viewing, file download, role changes, and support grants. If an administrative path or direct download provides the same data, it must also be included in the evaluation.
 
-Không thiết kế lại toàn bộ hệ thống xác thực trong bài này. Tuy nhiên, yêu cầu phải nêu thông tin danh tính nào đã được xác minh và không được coi dữ liệu người gọi tự khai là căn cứ quyền cuối cùng.
+This exercise does not redesign the entire authentication system. However, requirements must state which identity data is verified and must not treat caller-asserted data as the final basis for permissions.
 
-## 3. Nhận diện rủi ro trước khi viết quyền
+## 3. Identifying Risks Before Writing Rules
 
-| Rủi ro | Kịch bản lạm dụng | Mục tiêu bảo vệ |
+| Risk | Abuse scenario | Protection goal |
 | --- | --- | --- |
-| R-AZ-01 | Người của A tham chiếu lớp, học viên hoặc báo cáo của B | Giữ ranh giới tổ chức trên mọi điểm cấp dữ liệu |
-| R-AZ-02 | Giảng viên đổi định danh lớp để đọc lớp chưa được phân công | Kiểm tra quan hệ với tài nguyên, không chỉ kiểm tra tên vai trò |
-| R-AZ-03 | Người dùng sửa trường vai trò hoặc tổ chức trong yêu cầu | Ngăn tự nâng quyền và gán thuộc tính bảo mật trái phép |
-| R-AZ-04 | Tác vụ hoặc URL cũ tiếp tục cấp dữ liệu sau khi mất quyền | Tôn trọng thay đổi quyền trong giới hạn đã chốt |
-| R-AZ-05 | Nhân viên hỗ trợ dùng grant ngoài lớp hoặc sau hết hạn | Giới hạn mục đích, tài nguyên, hành động và thời gian |
-| R-AZ-06 | Worker dùng quyền kỹ thuật rộng để thực hiện yêu cầu không hợp lệ | Tách đặc quyền dịch vụ khỏi quyền nghiệp vụ được ủy nhiệm |
-| R-AZ-07 | Danh sách, cache hoặc API phụ trả bản ghi hoặc trường ngoài phạm vi | Áp dụng quyền nhất quán trên đường đọc và dữ liệu dẫn xuất |
-| R-AZ-08 | Không xác định được ai đã cấp quyền hoặc tải dữ liệu | Giữ dấu vết đủ để điều tra và thu hồi đúng đối tượng |
-| R-AZ-09 | Phục hồi cấu hình cũ làm quyền đã thu hồi hoạt động trở lại | Khôi phục dịch vụ mà vẫn tôn trọng trạng thái quyền hiện hành |
+| R-AZ-01 | User in A references a cohort, learner, or report of B | Maintain organization boundaries at every data-serving point |
+| R-AZ-02 | Instructor changes cohort ID to read an unassigned cohort | Check relationship to the resource, not just role name |
+| R-AZ-03 | User modifies role or organization fields in a request | Prevent self-privilege-escalation and unauthorized security-attribute assignment |
+| R-AZ-04 | Old jobs or URLs continue serving data after permission loss | Respect permission changes within finalized limits |
+| R-AZ-05 | Support staff use a grant outside the cohort or after expiration | Constrain purpose, resource, action, and time |
+| R-AZ-06 | Worker uses broad technical permissions to execute an invalid request | Separate service privileges from delegated business permissions |
+| R-AZ-07 | Lists, caches, or secondary APIs return out-of-scope records or fields | Enforce permissions consistently across read paths and derived data |
+| R-AZ-08 | Cannot identify who granted permissions or downloaded data | Preserve sufficient trail for investigation and targeted revocation |
+| R-AZ-09 | Restoring old configurations reactivates revoked permissions | Restore service while respecting current permission state |
 
-Một yêu cầu có thể xử lý nhiều rủi ro và một rủi ro thường cần nhiều yêu cầu. Không ép bảng thành quan hệ một đối một nếu điều đó làm mất phần quan trọng của luồng.
+One requirement may address multiple risks, and one risk often requires multiple requirements. Do not force tables into a one-to-one mapping if doing so omits important parts of the flow.
 
-## 4. Mô hình hóa quyết định: chủ thể, tài nguyên, hành động, bối cảnh
+## 4. Modeling Decisions: Principal, Resource, Action, Context
 
-### 4.1. Bốn thành phần cần rõ
+### 4.1. Four Elements to Clarify
 
-| Thành phần | Ví dụ | Nguồn cần được tin cậy |
+| Element | Examples | Authoritative source to trust |
 | --- | --- | --- |
-| Chủ thể | Người dùng, nhân viên hỗ trợ, danh tính worker | Danh tính đã xác minh và quan hệ thành viên được quản lý |
-| Tài nguyên | Bản ghi tiến độ, lớp, tác vụ, tệp báo cáo, grant | Quan hệ sở hữu và liên kết tài nguyên do hệ thống quản lý |
-| Hành động | `progress.read`, `export.create`, `export.download`, `role.assign` | Hành động do điểm xử lý xác định, không do người gọi tự chọn để né chính sách |
-| Bối cảnh | Thời điểm, quan hệ phân công, grant còn hiệu lực, trạng thái quyền | Nguồn quyền, nguồn thời gian và trạng thái có thẩm quyền |
+| Principal | User, support staff, worker identity | Verified identity and managed membership relationships |
+| Resource | Progress record, cohort, job, report file, grant | System-managed ownership and resource links |
+| Action | `progress.read`, `export.create`, `export.download`, `role.assign` | Action determined by the handler, not caller-selected to evade policy |
+| Context | Timestamp, assignment relation, active grant, permission state | Authoritative permission source, time source, and state |
 
-Tên vai trò là một đầu vào, chưa phải toàn bộ quyết định. `instructor` chỉ tạo quyền trên lớp có quan hệ phân công phù hợp. `tenant_admin` chỉ có quyền trong tổ chức tương ứng và trong tập hành động được cho phép.
+Role names are an input, not the entire decision. `instructor` grants access only on cohorts with an active assignment relationship. `tenant_admin` has rights only within the corresponding organization and within the permitted action set.
 
-### 4.2. Một quy tắc khái quát cho đọc tiến độ
+### 4.2. A General Rule for Reading Progress
 
 ```text
-Cho phép progress.read khi:
-  - Danh tính hợp lệ; và
-  - Tài nguyên được xác định bằng quan hệ do hệ thống quản lý; và
-  - Có ít nhất một đường cấp quyền được chính sách cho phép:
-      + Học viên có thành viên còn hiệu lực và đọc tiến độ của chính mình;
-      + Giảng viên có thành viên, vai trò và phân công lớp còn hiệu lực;
-      + Quản trị viên có vai trò còn hiệu lực trong đúng tổ chức;
-      + Nhân viên hỗ trợ có grant đúng lớp, đúng hành động và còn hiệu lực;
-  - Không có điều kiện từ chối bắt buộc áp dụng.
+Allow progress.read when:
+  - Identity is valid; and
+  - Resource is resolved via system-managed relationships; and
+  - At least one policy-permitted authorization path exists:
+      + Learner has active membership and reads own progress;
+      + Instructor has active membership, role, and cohort assignment;
+      + Admin has active role in the right organization;
+      + Support staff has an active grant for the right cohort and action;
+  - No mandatory deny condition applies.
 
-Nếu không xác lập được một đường cho phép hợp lệ: từ chối.
+If no valid allow path is established: deny.
 ```
 
-Đây là mô tả logic, không phải mã triển khai hoàn chỉnh. Quy tắc cụ thể phải bao phủ trạng thái, trường dữ liệu và hiệu lực thay đổi quyền. Nếu có nhiều đường cấp quyền, việc hết một grant không tự xóa một quyền độc lập khác còn hợp lệ; hệ thống phải đánh giá đúng tập quyền đang áp dụng.
+This is a logical description, not a complete implementation. Concrete rules must cover state, data fields, and timing of permission changes. When multiple authorization paths exist, expiration of one grant does not automatically remove another independent valid right; the system must accurately evaluate the active permission set.
 
-### 4.3. Đừng tin riêng định danh tổ chức trong yêu cầu
+### 4.3. Do Not Trust Organization IDs in Requests Alone
 
-Một đường dẫn có `tenantId=A` không chứng minh tài nguyên được tham chiếu thuộc A. Cần lấy hoặc ràng buộc tổ chức sở hữu từ dữ liệu hệ thống, rồi kiểm tra chủ thể đối với tổ chức đó.
+A path containing `tenantId=A` does not prove the referenced resource belongs to A. The owning organization must be resolved or bound from system data, then the principal checked against that organization.
 
-Thông tin vai trò, chủ sở hữu, người yêu cầu hoặc grant gửi trong phần thân cũng không được tự tạo quyền. Nếu được phép thay một thuộc tính, cần có hành động và chính sách riêng cho thay đổi đó.
+Role, owner, requester, or grant fields sent in the request body must also not self-create permissions. If modifying an attribute is allowed, a dedicated action and policy are required for that change.
 
-## 5. Ma trận quyền và điều kiện đi kèm
+## 5. Permission Matrix and Accompanying Conditions
 
-### 5.1. Ma trận nghiệp vụ
+### 5.1. Business Matrix
 
-| Hành động | Học viên | Giảng viên | Quản trị viên tổ chức | Nhân viên hỗ trợ |
+| Action | Learner | Instructor | Organization admin | Support staff |
 | --- | --- | --- | --- | --- |
-| Đọc tiến độ cá nhân | Chính mình trong tổ chức còn thành viên | Học viên thuộc lớp đang được phân công | Trong tổ chức quản trị | Thuộc lớp được grant đọc còn hiệu lực |
-| Đọc danh sách tiến độ lớp | Không | Lớp đang được phân công | Lớp thuộc tổ chức quản trị | Đúng lớp được grant |
-| Tạo báo cáo xuất | Không | Trong phạm vi lớp được phân công | Trong tổ chức quản trị | Không được cấp qua grant hỗ trợ |
-| Xem trạng thái hoặc tải báo cáo | Không trong phạm vi bài tập | Báo cáo tự yêu cầu và vẫn đủ quyền đối với phạm vi đó | Báo cáo tự yêu cầu và vẫn đủ quyền đối với phạm vi đó | Không được cấp qua grant hỗ trợ |
-| Gán vai trò qua API chung | Không | Không | Gán vai trò cho phép cho thành viên của đúng tổ chức | Không được cấp qua grant hỗ trợ |
-| Phê duyệt hỗ trợ | Không | Không | Đúng tổ chức, khác người yêu cầu và người nhận quyền | Không được cấp qua grant hỗ trợ |
+| Read individual progress | Self only within organization with active membership | Learners in assigned cohorts | Within managed organization | Within cohort with active read grant |
+| Read cohort progress list | No | Currently assigned cohorts | Cohorts in managed organization | Exact granted cohort |
+| Create export report | No | Within assigned cohort scope | Within managed organization | Not granted via support grant |
+| View status or download report | Not in exercise scope | Self-requested reports while still holding permissions for that scope | Self-requested reports while still holding permissions for that scope | Not granted via support grant |
+| Assign roles via general API | No | No | Assign permitted roles to members of the right organization | Not granted via support grant |
+| Approve support grant | No | No | Right organization, different from requester and grantee | Not granted via support grant |
 
-Các ô chỉ mô tả đường quyền tương ứng. Nếu một người đồng thời có nhiều vai trò, phải đánh giá từng đường hợp lệ; không dựa trên một nhãn “vai trò chính” tùy ý để bỏ hoặc mở quyền.
+Cells describe only the corresponding authorization path. If a person simultaneously holds multiple roles, evaluate every valid path; do not rely on an arbitrary "primary role" label to drop or grant access.
 
-### 5.2. Tài khoản kỹ thuật có ma trận riêng
+### 5.2. Service Accounts Have a Separate Matrix
 
-Worker cần thao tác dữ liệu để chạy tác vụ hợp lệ. Nó không phải người dùng được phép xuất mọi dữ liệu theo ý mình. Yêu cầu phải ràng buộc tác vụ với người khởi tạo, tổ chức, phạm vi dữ liệu và trạng thái quyền cần thiết.
+The worker needs to read/write data to run valid jobs. It is not a user permitted to export arbitrary data at will. Requirements must bind jobs to the initiator, organization, data scope, and required permission state.
 
-Danh tính của worker, quyền kỹ thuật và quyền nghiệp vụ được ủy nhiệm cần được ghi nhận riêng. Không dùng một cột “service = allow all” để giải quyết mọi lời gọi nội bộ.
+Worker identity, technical permissions, and delegated business permissions must be documented separately. Do not use a "service = allow all" column to settle all internal calls.
 
-### 5.3. Ma trận chưa thay thế đặc tả
+### 5.3. Matrices Do Not Replace Specifications
 
-Ô “giảng viên được xuất lớp được phân công” còn thiếu thời điểm đánh giá, hành vi khi mất phân công, quy tắc với báo cáo cũ và tình huống nguồn quyền lỗi. Những phần đó phải được viết trong yêu cầu và tiêu chí chấp nhận.
+A cell saying "instructors may export assigned cohorts" still lacks evaluation timing, behavior when losing assignment, rules for old reports, and permission-source failure cases. Those parts must be written in requirements and acceptance criteria.
 
-## 6. Mẫu viết một authorization requirement
+## 6. Template for Writing an Authorization Requirement
 
-Một bản ghi yêu cầu nên gồm:
+A requirement record should contain:
 
-- Định danh, phiên bản và mục tiêu bảo vệ.
-- Nguồn nghiệp vụ, giả định và rủi ro liên quan.
-- Chủ thể, hành động, tài nguyên và phạm vi dữ liệu.
-- Điều kiện cho phép và điều kiện từ chối bắt buộc.
-- Nguồn thông tin có thẩm quyền và thời điểm đánh giá.
-- Hành vi khi thiếu dữ liệu, lỗi phụ thuộc hoặc trạng thái đổi.
-- Tiêu chí chấp nhận, phương pháp xác minh và bằng chứng cần lưu.
+- Identifier, version, and protection goal.
+- Business origin, assumptions, and related risks.
+- Principal, action, resource, and data scope.
+- Allow conditions and mandatory deny conditions.
+- Authoritative information source and evaluation timing.
+- Behavior when data is missing, dependencies fail, or state changes.
+- Acceptance criteria, verification method, and evidence to retain.
 
-Mẫu câu có thể dùng:
+A sentence pattern you can use:
 
-> Khi [chủ thể] yêu cầu [hành động] trên [tài nguyên], [điểm thực thi] phải xác minh [điều kiện] từ [nguồn], tại [thời điểm]. Nếu không đủ điều kiện, phải [kết quả từ chối và tác dụng phụ được phép]. Xác minh bằng [ca thử hoặc đánh giá].
+> When [principal] requests [action] on [resource], [enforcement point] must verify [conditions] from [source], at [timing]. If conditions are not met, it must [denial outcome and allowed side effects]. Verify by [test cases or review].
 
-| Câu chưa đủ rõ | Vấn đề | Cách làm rõ |
+| Unclear statement | Issue | How to clarify |
 | --- | --- | --- |
-| Chỉ người có quyền được truy cập | Không định nghĩa quyền, tài nguyên hoặc thời điểm | Ghi quan hệ và điều kiện cụ thể |
-| Admin được làm mọi thứ | Không có ranh giới tổ chức, hành động và dữ liệu | Liệt kê quyền theo phạm vi và các giới hạn |
-| Dùng token có role là đủ | Bỏ nguồn quyền hiện hành và thu hồi | Đặc tả tính hợp lệ, nguồn và giới hạn thay đổi quyền |
-| Có thư viện phân quyền | Chỉ nói lựa chọn triển khai | Nêu hành vi phải cho phép và phải từ chối |
-| Ẩn nút là đã chặn | Không bảo vệ đường gọi phía máy chủ | Kiểm thử tại API và các điểm cấp dữ liệu |
+| Only authorized users may access | Fails to define permission, resource, or timing | State specific relationships and conditions |
+| Admins can do everything | Lacks organization, action, and data boundaries | List permissions by scope and constraints |
+| Token with role is sufficient | Ignores current permission source and revocation | Specify validity, source, and permission-change limits |
+| Using an authorization library | States an implementation choice only | State behaviors that must be allowed and rejected |
+| Hiding buttons blocks access | Fails to protect server-side invocation paths | Test at APIs and data-serving points |
 
-## 7. Bộ yêu cầu mẫu để đối chiếu bài làm
+## 7. Sample Requirement Set for Comparison
 
-### AZ-01 — Chỉ cho phép theo chính sách xác định
+### AZ-01 — Allow Only per Defined Policy
 
-Mỗi hành động thuộc phạm vi phải được đánh giá bằng chính sách có định danh và phiên bản. Chỉ cho phép khi xác lập được một đường cấp quyền hợp lệ và mọi điều kiện bắt buộc của đường đó được đáp ứng. Trạng thái không có quy tắc cho phép hoặc không xác định được quyết định phải bị từ chối theo hợp đồng lỗi.
+Every in-scope action must be evaluated against an identified, versioned policy. Allow only when a valid authorization path is established and all mandatory conditions of that path are met. States lacking an allow rule or yielding an indeterminate decision must be denied per the error contract.
 
-Tiêu chí: hành động chưa được khai báo, chủ thể thiếu thuộc tính cần thiết và lỗi lấy quyết định không dẫn tới mặc định cho phép. Quyền hợp lệ theo ma trận vẫn hoạt động khi các điều kiện được đáp ứng.
+Criteria: undeclared actions, principals missing required attributes, and decision-retrieval failures do not result in default allow. Valid permissions per the matrix still work when conditions are met.
 
-### AZ-02 — Giữ ranh giới tổ chức và quan hệ tài nguyên
+### AZ-02 — Maintain Organization Boundaries and Resource Relationships
 
-API, worker và điểm cấp nội dung phải xác định tổ chức sở hữu tài nguyên từ quan hệ do hệ thống quản lý, rồi kiểm tra quyền tương ứng. Vai trò của chủ thể ở tổ chức khác không được dùng làm quyền cho tài nguyên đích.
+The API, worker, and content-delivery point must determine the resource's owning organization from system-managed relationships and check corresponding permissions. A principal's role in another organization must not serve as permission for the target resource.
 
-Tiêu chí: đổi định danh tổ chức, lớp, học viên, tác vụ hoặc tệp không cho phép vượt phạm vi. Cần dùng tài nguyên tồn tại thật nhưng ngoài quyền, không chỉ thử định danh không tồn tại.
+Criteria: swapping organization, cohort, learner, job, or file IDs does not permit out-of-scope access. Must test with real existing out-of-scope resources, not solely non-existent IDs.
 
-### AZ-03 — Giới hạn bản ghi theo quan hệ nghiệp vụ
+### AZ-03 — Constrain Records by Business Relationships
 
-Đọc tiến độ phải tuân theo quan hệ đã chốt: học viên đọc chính mình; giảng viên đọc lớp được phân công; quản trị viên đọc trong tổ chức; hỗ trợ đọc đúng lớp theo grant. Danh sách, tìm kiếm, tổng hợp và phân trang phải giữ cùng phạm vi bản ghi.
+Reading progress must follow finalized relationships: learners read themselves; instructors read assigned cohorts; admins read within their organization; support reads the exact granted cohort. Lists, search, aggregations, and pagination must preserve the same record scope.
 
-Tiêu chí: không có bản ghi ngoài phạm vi trong kết quả, số lượng hoặc dữ liệu tổng hợp mà hợp đồng không cho phép tiết lộ. Thay trang hoặc điều kiện lọc không tạo đường bỏ qua quyền.
+Criteria: no out-of-scope records in results, counts, or aggregated data not permitted for disclosure by the contract. Changing pages or filters creates no permission bypass.
 
-### AZ-04 — Giới hạn trường dữ liệu trả về
+### AZ-04 — Restrict Returned Data Fields
 
-Các đường đọc tiến độ và báo cáo thuộc bài tập chỉ được trả tập trường đã chốt cho chức năng. Quyền trên bản ghi không được mở các trường ghi chú nội bộ, metadata hỗ trợ hoặc thông tin xác thực qua lựa chọn trường, đối tượng lồng nhau hay thông báo lỗi.
+In-scope progress and report read paths may return only the finalized field set for the function. Record-level access must not expose internal notes, support metadata, or authentication data via field selection, nested objects, or error messages.
 
-Tiêu chí: phản hồi hợp lệ đúng tập trường; yêu cầu mở rộng trường không được cấp dữ liệu ngoài hợp đồng. Dữ liệu lấy từ cache hoặc xuất báo cáo cũng phải đáp ứng giới hạn tương ứng.
+Criteria: valid responses match the exact field set; field-expansion requests do not return out-of-contract data. Data served from caches or exported reports must also satisfy corresponding limits.
 
-### AZ-05 — Kiểm soát thay đổi vai trò
+### AZ-05 — Control Role Changes
 
-API gán vai trò chỉ cho quản trị viên còn quyền của tổ chức đích gán `instructor` hoặc `learner` cho thành viên thuộc tổ chức đó. Trường do người gọi gửi không được thay chủ sở hữu tổ chức hoặc mở quyền gán vai trò quản trị cao hơn.
+The role-assignment API allows only active admins of the target organization to assign `instructor` or `learner` to members of that organization. Caller-submitted fields must not change owning organization or open assignment of higher admin roles.
 
-Với thao tác hàng loạt trong bài tập, mọi thay đổi phải được kiểm tra quyền; nếu một mục không được phép thì toàn bộ thao tác bị từ chối và không đổi vai trò. Sự kiện từ chối theo yêu cầu audit vẫn có thể được ghi.
+For bulk operations in this exercise, every change must be permission-checked; if one item is unauthorized, the entire operation is rejected and no roles change. Denial events per audit requirements may still be recorded.
 
-Tiêu chí: tự sửa vai trò qua API hồ sơ, thêm trường ngoài hợp đồng, gán cho tổ chức khác và trộn mục hợp lệ với mục ngoài quyền đều không tạo thay đổi trái phép.
+Criteria: self-modifying roles via profile APIs, adding out-of-contract fields, assigning for another organization, and mixing valid items with unauthorized items create no unauthorized changes.
 
-### AZ-06 — Grant hỗ trợ có phạm vi và thời hạn
+### AZ-06 — Scoped and Time-Bounded Support Grants
 
-Grant hỗ trợ phải xác định người nhận quyền, tổ chức, lớp, hành động đọc, căn cứ công việc, người phê duyệt và khoảng hiệu lực. Người phê duyệt phải là quản trị viên có quyền ở tổ chức đích và khác chủ thể yêu cầu cùng chủ thể nhận grant. Thời lượng không vượt 30 phút.
+Support grants must specify grantee, organization, cohort, read action, business justification, approver, and validity interval. The approver must be an active admin of the target organization and differ from both the requester and the grantee. Duration must not exceed 30 minutes.
 
-Không cho dùng grant trước `startsAt` hoặc từ đúng `expiresAt`. Grant không tạo quyền xuất, đổi vai trò hoặc phê duyệt grant khác. Không xác minh được điều kiện bắt buộc thì không cấp quyền qua grant đó.
+Disallow using the grant before `startsAt` or starting right at `expiresAt`. Grants do not confer export, role-change, or grant-approval rights. When mandatory conditions cannot be verified, do not grant access via that grant.
 
-Tiêu chí: tự phê duyệt, sai lớp, sai hành động, thiếu phê duyệt, thời lượng vượt giới hạn và dùng tại biên hết hạn đều có kết quả đúng quy tắc. Nếu người dùng có quyền độc lập khác, kiểm thử phải tách đường quyền để không nhầm kết quả.
+Criteria: self-approval, wrong cohort, wrong action, missing approval, duration over limit, and usage at expiration boundaries produce rule-compliant outcomes. If a user holds another independent right, tests must separate paths so results are not conflated.
 
-### AZ-07 — Từ chối không tạo hiệu ứng nghiệp vụ trái phép
+### AZ-07 — Denials Create No Unauthorized Business Side Effects
 
-Yêu cầu bị từ chối không được tạo tác vụ xuất, cấp đường tải, đổi quyền hoặc trả dữ liệu ngoài phạm vi. Phản hồi và tác dụng phụ phải theo hợp đồng, không chứa nội dung nhạy cảm của tài nguyên ngoài quyền.
+Rejected requests must not create export jobs, issue download paths, alter permissions, or return out-of-scope data. Responses and side effects must follow the contract without containing sensitive content of out-of-scope resources.
 
-Audit quyết định và các hiệu ứng bảo vệ đã được đặc tả là ngoại lệ có chủ đích đối với việc không tạo hiệu ứng nghiệp vụ. Không viết một cam kết cấm mọi thay đổi khiến việc ghi nhận từ chối cũng bị coi là lỗi.
+Decision auditing and specified protective side effects are intentional exceptions to creating no business side effects. Do not write a blanket prohibition against all data changes that would treat logging a denial as an error.
 
-### AZ-08 — Kiểm tra quyền của tác vụ bất đồng bộ
+### AZ-08 — Permission Checks for Asynchronous Jobs
 
-Tác vụ xuất phải được ràng buộc với người yêu cầu, tổ chức, phạm vi dữ liệu và hành động đã được xác thực tại API. Trước khi đọc dữ liệu, worker phải đánh giá điều kiện thực thi theo nguồn quyền có thẩm quyền và giới hạn hiệu lực thay đổi quyền đã chốt; quyền kỹ thuật của worker không thay cho quyền nghiệp vụ của người yêu cầu.
+Export jobs must be bound to the requester, organization, data scope, and action verified at the API. Before reading data, the worker must evaluate execution conditions against the authoritative permission source and finalized permission-change limits; worker technical permissions do not substitute for the requester's business permissions.
 
-Trước khi công bố kết quả, phải xác nhận điều kiện cho phép công bố theo đặc tả. Tác vụ không đủ điều kiện phải chuyển trạng thái phù hợp và không để lại tệp có thể tải ngoài quyền.
+Before publishing results, publication conditions must be confirmed per specification. Disqualified jobs must transition to the appropriate state and leave no unauthorized downloadable files.
 
-Tiêu chí: giữ tác vụ ở hàng đợi, thu hồi quyền hoặc phân công, rồi cho xử lý tiếp; kết quả phải tôn trọng quy tắc thời điểm và giới hạn thu hồi. Thông điệp bị đổi tổ chức hoặc phạm vi không được dùng đặc quyền worker để đọc dữ liệu khác.
+Criteria: hold a job in the queue, revoke permissions or assignments, then let processing resume; results must honor timing rules and revocation limits. Messages with altered organization or scope cannot use worker privileges to read other data.
 
-### AZ-09 — Kiểm tra quyền xem và tải báo cáo
+### AZ-09 — View and Download Permissions for Reports
 
-Chỉ người khởi tạo đã được hệ thống ghi nhận, khi vẫn đủ quyền xuất đối với phạm vi báo cáo, được xem trạng thái và tải trong bài tập. Việc biết định danh tác vụ, có cùng vai trò hoặc thuộc cùng tổ chức chưa đủ để đọc báo cáo do người khác yêu cầu.
+Only the system-recorded initiator, while still holding sufficient export permissions for the report scope, may view status and download in this exercise. Knowing a job ID, holding the same role, or belonging to the same organization is insufficient to read reports requested by others.
 
-Mọi đường cấp nội dung phải thực thi điều kiện tương ứng, kể cả đường đã cấp trước đó. Nếu một URL trực tiếp không thể đáp ứng điều kiện và giới hạn thu hồi, thiết kế chưa đạt yêu cầu; không được coi URL khó đoán là kiểm tra quyền.
+All content-delivery paths must enforce corresponding conditions, including previously issued paths. If a direct URL cannot meet conditions and revocation limits, the design fails requirements; unpredictable URLs do not count as authorization checks.
 
-### AZ-10 — Hiệu lực thay đổi và biên thời gian
+### AZ-10 — Effective Timing of Changes and Time Boundaries
 
-Thu hồi chủ động thành viên, phân công hoặc quyền phải phản ánh tại mọi yêu cầu mới thuộc phạm vi trong tối đa 60 giây kể từ ghi nhận thành công tại nguồn quyền. Giới hạn gồm lan truyền, cache và thông tin truy cập đã cấp.
+Active revocation of membership, assignments, or permissions must take effect for all new in-scope requests within at most 60 seconds from successful recording at the permission source. This limit encompasses propagation, caches, and already-issued access credentials.
 
-Hết hạn grant tự nhiên tuân theo biên `now < expiresAt`, không được cộng thêm độ trễ thu hồi. Hành vi đối với luồng đang mở phải được đặc tả riêng nếu cần; thay đổi quyền không thể lấy lại dữ liệu đã tải về.
+Natural grant expiration follows the boundary `now < expiresAt` with no added revocation delay. Behavior for open streams must be specified separately if needed; permission changes cannot reclaim already-downloaded data.
 
-Tiêu chí: đo từ đúng nguồn tới từng điểm thực thi. Trước hạn thu hồi, hệ thống được phép từ chối sớm; từ đúng hạn trở đi phải từ chối đường không còn quyền. Với grant hết hạn, kiểm tra trước, đúng và sau mốc theo độ phân giải đã chọn.
+Criteria: measure from the true source to every enforcement point. Before the revocation deadline, early rejection is permitted; from the deadline onward, unpermitted paths must be rejected. For grant expiration, test before, at, and after the boundary at the chosen resolution.
 
-### AZ-11 — Audit quyết định nhạy cảm
+### AZ-11 — Audit Sensitive Decisions
 
-Thay vai trò, cấp hoặc thu hồi grant, đọc tiến độ toàn lớp, tạo báo cáo và cấp nội dung phải ghi quyết định cho phép hoặc từ chối, chủ thể khởi tạo, danh tính thực thi nếu khác, tổ chức, tài nguyên, hành động, phiên bản chính sách, kết quả, thời điểm và định danh tương quan phù hợp.
+Role changes, grant issuance or revocation, full-cohort progress reads, report creation, and content delivery must record allow/deny decisions, initiating principal, executing identity if different, organization, resource, action, policy version, outcome, timestamp, and appropriate correlation ID.
 
-Trong bài tập, thao tác thành công thuộc nhóm trên chỉ được công bố dữ liệu hoặc hoàn tất thay đổi sau khi sự kiện cần thiết đã được ghi bền vững vào kênh audit được thiết kế. Nếu không ghi được, phải từ chối thao tác đó và báo hiệu vận hành theo đường đã chốt. Không ghi token, bí mật hay nội dung tiến độ vào sự kiện.
+In this exercise, successful operations in that group may publish data or finalize changes only after required events are durably written to the designed audit channel. If writing fails, reject the operation and raise operational signals per the agreed channel. Do not write tokens, secrets, or progress contents into events.
 
-Tiêu chí: kiểm tra cả đường thành công, từ chối, tác vụ nền và lỗi kênh audit. Có thể truy chuỗi quyết định nhưng không có dữ liệu cấm trong log.
+Criteria: test success, denial, background-job, and audit-channel-failure paths. Decision chains can be traced without prohibited data in logs.
 
-### AZ-12 — Cô lập quyết định và dữ liệu trong cache
+### AZ-12 — Isolate Decisions and Data in Caches
 
-Cache không được tái sử dụng quyết định hoặc dữ liệu cho chủ thể, tổ chức, tài nguyên, hành động hoặc trạng thái quyền khác theo cách mở rộng quyền. Thiết kế phải xét mọi thuộc tính ảnh hưởng quyết định, phiên bản quyền hoặc chính sách và thời hạn grant.
+Caches must not reuse decisions or data across different principals, organizations, resources, actions, or permission states in a way that expands access. Designs must account for every decision-affecting attribute, permission or policy version, and grant lifetime.
 
-Tiêu chí: làm nóng cache bằng chủ thể có quyền, sau đó truy cập bằng chủ thể ngoài quyền; đổi tổ chức, tài nguyên, quan hệ hoặc trạng thái không làm lộ dữ liệu. Cache phải tương thích với AZ-10 và hành vi khi không xác minh được quyền.
+Criteria: warm the cache with an authorized principal, then access with an unauthorized principal; changing organization, resource, relationship, or state leaks no data. Caches must remain compatible with AZ-10 and behavior when permissions cannot be verified.
 
-### AZ-13 — Phục hồi không tái kích hoạt quyền cũ
+### AZ-13 — Recovery Does Not Reactivate Old Permissions
 
-Trước khi mở lại chức năng cấp dữ liệu sau phục hồi, hệ thống phải đối chiếu trạng thái quyền, grant và đường truy cập với nguồn hiện hành được thiết kế cho tình huống đó. Không coi quyền trong bản sao cũ là đủ để tiếp tục cho phép.
+Before reopening data-serving functions after recovery, the system must reconcile permission state, grants, and access paths against the current authoritative source designed for that scenario. Permissions in an old backup must not suffice to continue allowing access.
 
-Tiêu chí: phục hồi bản sao được tạo trước khi một quyền bị thu hồi hoặc hết hạn; quyền cũ không được hoạt động trở lại trái với điều kiện hiện hành. Không xác minh được quyền thì từ chối đường cấp dữ liệu tương ứng.
+Criteria: restore a backup created before a permission was revoked or expired; old permissions must not reactivate against current conditions. If permissions cannot be verified, deny the corresponding data-serving path.
 
-## 8. Kiểm tra yêu cầu trên luồng đồng bộ và bất đồng bộ
+## 8. Checking Requirements Across Synchronous and Asynchronous Flows
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API xác định tài nguyên và quyết định quyền]
-    A --> Q[Hàng đợi có ngữ cảnh tác vụ được ràng buộc]
-    Q --> W[Worker đánh giá điều kiện thực thi]
-    W --> S[Kho kết quả chưa công bố]
-    S --> P[Kiểm tra điều kiện công bố]
-    U --> G[Điểm xem trạng thái và cấp nội dung]
+    U[User] --> A[API resolves resource and authorization decision]
+    A --> Q[Queue with bound job context]
+    Q --> W[Worker evaluates execution conditions]
+    W --> S[Unpublished results store]
+    S --> P[Check publication conditions]
+    U --> G[Status view and content-delivery point]
     G --> P
-    A --> R[Nguồn quyền có thẩm quyền]
+    A --> R[Authoritative permission source]
     W --> R
     P --> R
     G --> R
 ```
 
-Sơ đồ thể hiện nơi cần đánh giá, không yêu cầu mọi lời gọi đều phải truy vấn trực tiếp cùng một dịch vụ. Có thể dùng cơ chế khác nếu chứng minh được ngữ nghĩa, độ trễ và hành vi lỗi đáp ứng bộ yêu cầu.
+The diagram shows where evaluation is needed; it does not require every call to query the exact same service directly. Alternative mechanisms may be used if semantics, latency, and failure behavior are proven to satisfy the requirements.
 
-Một lần kiểm tra lúc tạo tác vụ không đủ cho mọi trạng thái sau đó. Quyền có thể đổi khi tác vụ đang chờ, sau khi tệp được tạo hoặc trước lúc người dùng tải. Cần xét đúng thời điểm, thay vì mặc định trạng thái lúc bắt đầu hợp lệ mãi mãi.
+A single check at job creation does not cover all subsequent states. Permissions may change while a job is queued, after the file is created, or before the user downloads. Evaluate at the right moments instead of assuming initial state stays valid forever.
 
-Khi có chuyển giao quyền nghiệp vụ giữa các dịch vụ, giữ người khởi tạo và phạm vi được ủy nhiệm. Không cho một dịch vụ có đặc quyền rộng trở thành đường thực hiện yêu cầu ngoài quyền của người gọi.
+When delegating business permissions across services, retain the initiator and delegated scope. Do not allow a broadly privileged service to become a path for executing out-of-scope caller requests.
 
-## 9. Viết tiêu chí chấp nhận và ca kiểm thử
+## 9. Writing Acceptance Criteria and Test Cases
 
-### 9.1. Danh mục ca cốt lõi
+### 9.1. Core Test Catalog
 
-| Ca thử | Điều kiện | Kết quả cần chứng minh |
+| Test case | Condition | Result to prove |
 | --- | --- | --- |
-| TC-AZ-01 | Học viên đọc tiến độ chính mình rồi đổi sang người khác | Đường hợp lệ hoạt động, đường ngoài quyền bị từ chối |
-| TC-AZ-02 | Giảng viên đọc lớp được phân công và lớp khác cùng tổ chức | Vai trò không mở rộng ra mọi lớp |
-| TC-AZ-03 | Người có vai trò ở A tham chiếu tài nguyên thật của B | Không vượt tổ chức bằng thay định danh |
-| TC-AZ-04 | Yêu cầu danh sách, trang tiếp theo và trường lồng ngoài hợp đồng | Không lộ bản ghi, trường hoặc dữ liệu tổng hợp ngoài quyền |
-| TC-AZ-05 | Gán vai trò ngoài danh sách hoặc sửa thuộc tính bảo mật qua API hồ sơ | Không nâng quyền hoặc chuyển phạm vi trái phép |
-| TC-AZ-06 | Thao tác hàng loạt có một mục ngoài quyền | Không đổi một phần vai trò, có audit phù hợp |
-| TC-AZ-07 | Grant sai lớp, tự phê duyệt, vượt thời lượng hoặc hết hạn | Không cấp quyền qua grant không hợp lệ |
-| TC-AZ-08 | Thu hồi trong lúc tác vụ đang chờ hoặc trước công bố | Worker và điểm công bố tôn trọng điều kiện hiện hành |
-| TC-AZ-09 | Người khác cùng tổ chức dùng định danh báo cáo | Không đọc trạng thái hoặc tải nếu không phải người khởi tạo theo quy tắc bài tập |
-| TC-AZ-10 | Tải bằng đường cũ tại và sau hạn thu hồi | Mọi đường trong phạm vi từ chối đúng giới hạn |
-| TC-AZ-11 | Làm nóng cache bằng người có quyền rồi đổi chủ thể hoặc tổ chức | Không dùng nhầm quyết định hoặc dữ liệu đã cache |
-| TC-AZ-12 | Nguồn quyền hoặc kênh audit lỗi | Hành vi lỗi đúng yêu cầu, không tạo tài nguyên ngoài ý muốn |
-| TC-AZ-13 | Phục hồi trạng thái quyền cũ | Không làm sống lại quyền bị thu hồi hoặc grant hết hạn |
+| TC-AZ-01 | Learner reads own progress then switches to another person | Valid path works, unauthorized path denied |
+| TC-AZ-02 | Instructor reads assigned cohort and another cohort in same org | Role does not expand to all cohorts |
+| TC-AZ-03 | User with role in A references real resource of B | No cross-organization traversal via ID swapping |
+| TC-AZ-04 | Request list, next page, and nested out-of-contract fields | No out-of-scope records, fields, or aggregations leaked |
+| TC-AZ-05 | Assign out-of-list role or edit security attributes via profile API | No unauthorized privilege escalation or scope shift |
+| TC-AZ-06 | Bulk operation with one unauthorized item | No partial role changes, appropriate audit recorded |
+| TC-AZ-07 | Grant for wrong cohort, self-approved, over duration, or expired | No access granted via invalid grant |
+| TC-AZ-08 | Revocation while job is queued or before publication | Worker and publication point honor current conditions |
+| TC-AZ-09 | Another user in same organization uses report ID | Cannot read status or download unless initiator per exercise rules |
+| TC-AZ-10 | Download via old path at and after revocation deadline | All in-scope paths reject within limit |
+| TC-AZ-11 | Warm cache with authorized user then switch principal or org | No stale decision or data reuse |
+| TC-AZ-12 | Permission source or audit channel fails | Proper failure behavior, no unintended resources created |
+| TC-AZ-13 | Restore old permission state | Does not revive revoked permissions or expired grants |
 
-### 9.2. Ví dụ ca từ chối trên tài nguyên tồn tại
+### 9.2. Example Denial Case on an Existing Resource
 
 ```text
-Cho trước:
-  - Giảng viên U thuộc tổ chức A.
-  - U đang được phân công lớp C1, không được phân công C2.
-  - C2 tồn tại trong A và có học viên cùng dữ liệu tiến độ.
+Given:
+  - Instructor U belongs to organization A.
+  - U is assigned to cohort C1, not assigned to C2.
+  - C2 exists in A and has learners with progress data.
 
-Khi:
-  - U gọi trực tiếp API đọc tiến độ của C2.
+When:
+  - U directly calls the API to read C2's progress.
 
-Thì:
-  - Không trả dữ liệu tiến độ của C2 hoặc trường nhạy cảm trong lỗi.
-  - Không tạo tác vụ hoặc đường tải ngoài ý muốn.
-  - Quyết định bị từ chối được ghi nhận nếu thuộc phạm vi audit.
-  - U vẫn đọc được C1 theo đường hợp lệ.
+Then:
+  - Do not return C2 progress data or sensitive fields in errors.
+  - Do not create unintended jobs or download paths.
+  - Record denial decision if within audit scope.
+  - U can still read C1 via the valid path.
 ```
 
-Nếu chỉ thử một lớp không tồn tại, phản hồi lỗi có thể do tra cứu thất bại chứ chưa chứng minh chính sách phân quyền đúng.
+Testing only a non-existent cohort may fail due to lookup failure rather than proving the authorization policy works.
 
-### 9.3. Ví dụ biên thời gian và thay đổi trạng thái
+### 9.3. Examples of Time Boundaries and State Changes
 
-Với grant, dùng đồng hồ điều khiển được để thử ngay trước, đúng và sau `expiresAt` theo độ phân giải của hợp đồng. Không dùng khoảng ngủ để cố bắt đúng một mốc trong kiểm thử đơn vị.
+For grants, use a controllable clock to test right before, at, and after `expiresAt` at the contract's resolution. Do not rely on sleeps to try hitting a boundary in unit tests.
 
-Với thu hồi, giữ riêng mốc nguồn ghi nhận và mốc quan sát tại từng điểm thực thi. Nếu yêu cầu là tối đa 60 giây, kết quả trung bình hoặc một lần đo tốt không chứng minh mọi đường đều đạt. Cần kết hợp thiết kế giới hạn độ trễ, cấu hình và các ca lỗi liên quan.
+For revocation, track source recording timestamp and enforcement-point observation timestamps separately. If the requirement is 60 seconds max, an average result or one fast run does not prove all paths pass. Combine latency-bounding design, configuration, and relevant failure cases.
 
-Với tác vụ nền, điều khiển thứ tự: tạo tác vụ, giữ worker ở điểm chờ, thay quyền, rồi cho tiếp tục sau mốc có hiệu lực cần kiểm tra. Quan sát cả tệp tạm, trạng thái công bố và đường tải, không chỉ phản hồi của API tạo tác vụ.
+For background jobs, control ordering: create the job, hold the worker at a synchronization point, change permissions, then resume after the effective deadline under test. Observe temporary files, publication status, and download paths—not just the job-creation API response.
 
-## 10. Truy vết từ rủi ro tới kiến trúc và bằng chứng
+## 10. Tracing from Risks to Architecture and Evidence
 
-Một ma trận gọn cho bài tập có thể là:
+A concise matrix for the exercise can be:
 
-| Rủi ro | Yêu cầu chính | Điểm cần thực thi | Bằng chứng dự kiến |
+| Risk | Primary requirements | Enforcement points | Expected evidence |
 | --- | --- | --- | --- |
-| R-AZ-01, R-AZ-02 | AZ-02, AZ-03 | API đọc, truy vấn dữ liệu, worker và điểm tải | Kiểm thử tài nguyên chéo phạm vi và rà soát đường cấp dữ liệu |
-| R-AZ-03 | AZ-05, AZ-07 | API thay vai trò, cập nhật hồ sơ, thao tác hàng loạt | Kiểm thử trường ngoài quyền và tính toàn bộ của giao dịch |
-| R-AZ-04, R-AZ-06 | AZ-08, AZ-09, AZ-10 | Hàng đợi, worker, cache và điểm cấp nội dung | Thay quyền giữa các trạng thái, đo hiệu lực thu hồi |
-| R-AZ-05 | AZ-06, AZ-10 | Cấp, phê duyệt và sử dụng grant | Kiểm thử phạm vi, tự phê duyệt và biên thời gian |
-| R-AZ-07 | AZ-03, AZ-04, AZ-12 | Danh sách, tìm kiếm, xuất và cache | Kiểm thử bản ghi, trường, phân trang và cô lập cache |
-| R-AZ-08 | AZ-11 | Các điểm quyết định và kênh audit | Truy vết sự kiện thành công, từ chối và lỗi |
-| R-AZ-09 | AZ-13 | Quy trình phục hồi, nguồn quyền và mở lại | Diễn tập khôi phục quyền cũ và xác minh quyền hiện hành |
+| R-AZ-01, R-AZ-02 | AZ-02, AZ-03 | Read API, data queries, worker, and download point | Cross-scope resource tests and data-path reviews |
+| R-AZ-03 | AZ-05, AZ-07 | Role-change API, profile update, bulk operations | Out-of-scope field and transaction-atomicity tests |
+| R-AZ-04, R-AZ-06 | AZ-08, AZ-09, AZ-10 | Queue, worker, cache, and content-delivery point | Permission changes across states, measuring revocation effect |
+| R-AZ-05 | AZ-06, AZ-10 | Grant issuance, approval, and usage | Scope, self-approval, and time-boundary tests |
+| R-AZ-07 | AZ-03, AZ-04, AZ-12 | List, search, export, and cache | Record, field, pagination, and cache-isolation tests |
+| R-AZ-08 | AZ-11 | Decision points and audit channel | Tracing success, denial, and failure events |
+| R-AZ-09 | AZ-13 | Recovery procedure, permission source, and reopening | Drills restoring old permissions and verifying current permissions |
 
-AZ-01 là nguyên tắc quyết định áp dụng xuyên suốt. Khi dùng ma trận thực tế, cần bổ sung phiên bản, người phụ trách và liên kết tới nội dung chi tiết, không chỉ giữ tên đối tượng.
+AZ-01 is an overarching decision principle. In a real matrix, add versions, owners, and links to detailed content rather than keeping object names only.
 
-Một ca có tên trong bảng chưa chứng minh đã chạy. Bằng chứng phải chỉ ra bản dựng, cấu hình, dữ liệu, môi trường, thời điểm, kết quả và phần chưa được bao phủ. Nếu chỉ kiểm tra API nhưng thiếu worker, trạng thái toàn yêu cầu không được báo là đã xác minh đầy đủ.
+A test name in a table does not prove execution. Evidence must identify build, configuration, data, environment, timestamp, outcome, and uncovered scope. If only the API is tested without the worker, the overall requirement status cannot be reported as fully verified.
 
-## 11. Câu hỏi cần giải quyết khi mở rộng đề bài
+## 11. Questions to Resolve When Expanding the Problem
 
-Các quyết định của bài tập có thể khác nghiệp vụ thực tế. Khi đổi quyết định, hãy sửa yêu cầu và tiêu chí liên quan, thay vì âm thầm thêm một nhánh cho phép trong triển khai.
+Exercise decisions may differ from real business needs. When changing decisions, update the related requirements and criteria instead of silently adding an allow branch in code.
 
-| Câu hỏi mở rộng | Ảnh hưởng cần đánh giá |
+| Extension question | Impact to evaluate |
 | --- | --- |
-| Quản trị viên có được tải báo cáo do người khác tạo không? | Sửa AZ-09, dữ liệu chia sẻ, audit và ca ngoài quyền |
-| Giảng viên ngừng phân công có còn đọc dữ liệu lịch sử không? | Định nghĩa quan hệ lịch sử, phạm vi dữ liệu và hiệu lực thu hồi |
-| Hỗ trợ cần xuất dữ liệu trong sự cố khẩn cấp không? | Grant riêng, thẩm quyền, giới hạn, dữ liệu và kiểm thử |
-| Một người có nhiều vai trò hoặc nhiều grant thì quyền kết hợp thế nào? | Quy tắc hợp, điều kiện từ chối bắt buộc và nguồn quyền |
-| Có quyền quản trị xuyên nhiều tổ chức không? | Đường quyền riêng với phạm vi rõ, không suy từ vai trò cục bộ |
-| Thao tác hàng loạt có được thành công một phần không? | Hợp đồng phản hồi, giao dịch, audit và dữ liệu không được tiết lộ |
-| Nguồn quyền không khả dụng thì chức năng nào được tiếp tục? | Giới hạn thông tin lưu đệm, rủi ro và hành vi lỗi từng chức năng |
-| Quyền đổi khi đang truyền tệp thì có phải ngắt không? | Cam kết cho luồng đang mở, thời gian và khả năng can thiệp |
+| Can admins download reports created by others? | Modify AZ-09, shared data, audit, and unauthorized cases |
+| Can instructors who lose assignment still read historical data? | Define historical relationship, data scope, and revocation effect |
+| Does support need data export during emergencies? | Dedicated grant, authority, limits, data, and testing |
+| How do permissions combine if one person holds multiple roles or grants? | Union rules, mandatory deny conditions, and permission source |
+| Are there cross-organization admin permissions? | Separate permission path with clear scope, not inferred from local roles |
+| Can bulk operations succeed partially? | Response contract, transactions, audit, and non-disclosable data |
+| When the permission source is unavailable, which functions continue? | Cached-data limits, risks, and per-function failure behavior |
+| Must active file transfers be aborted if permissions change? | Open-stream commitments, timing, and intervention capabilities |
 
-Nếu chưa có câu trả lời, ghi giả định và người cần quyết định. Không báo một yêu cầu đã sẵn sàng khi phần thiếu có thể làm thay đổi điều kiện cho phép cốt lõi.
+If answers are missing, record assumptions and decision-makers. Do not report a requirement ready when missing parts could alter core allow conditions.
 
-Khi thay kiến trúc hoặc mô hình quyền, đánh giá lại xác thực, dữ liệu, audit, vận hành và phục hồi có liên quan. Đổi một thư viện phân quyền không tự giải quyết việc thiếu yêu cầu hoặc thiếu đường thực thi.
+When changing architecture or permission models, re-evaluate related authentication, data, audit, operations, and recovery. Swapping an authorization library does not fix missing requirements or unguarded execution paths.
 
-## 12. Tiêu chí tự đánh giá bài làm
+## 12. Submission Self-Evaluation Criteria
 
-Một thang điểm minh họa gồm:
+An illustrative rubric includes:
 
-| Nhóm tiêu chí | Điểm tối đa | Dấu hiệu bài làm tốt |
+| Criterion group | Max points | Signs of a strong submission |
 | --- | --- | --- |
-| Phạm vi và mô hình | 20 | Đủ chủ thể, tài nguyên, hành động, bối cảnh và nguồn tin cậy |
-| Ma trận quyền | 20 | Có điều kiện theo tổ chức, quan hệ, trường và trạng thái |
-| Chất lượng yêu cầu | 25 | Cụ thể, nhất quán, có hành vi lỗi và giới hạn đo được |
-| Tiêu chí và kiểm thử | 20 | Bao phủ đường hợp lệ, từ chối, thời gian, tác vụ nền và cache |
-| Truy vết | 10 | Nối được rủi ro, yêu cầu, thiết kế và bằng chứng |
-| Phần chưa biết và rủi ro tồn dư | 5 | Công khai giả định, quyết định còn thiếu và giới hạn kết luận |
+| Scope and model | 20 | Complete principals, resources, actions, context, and trusted sources |
+| Permission matrix | 20 | Conditions by organization, relationship, field, and state |
+| Requirement quality | 25 | Specific, consistent, failure behaviors, and measurable limits |
+| Criteria and testing | 20 | Covers valid, deny, timing, background jobs, and caches |
+| Traceability | 10 | Connects risks, requirements, design, and evidence |
+| Unknowns and residual risk | 5 | Discloses assumptions, missing decisions, and conclusion limits |
 
-Điểm tổng không thay điều kiện bắt buộc. Một bài cho phép truy cập chéo tổ chức hoặc cho worker thực hiện mọi yêu cầu bằng quyền dịch vụ vẫn có lỗi cốt lõi cần sửa dù có nhiều bảng và nhiều ca thử.
+Total points do not override mandatory conditions. A submission allowing cross-organization access or letting workers serve any request using service privileges still has core flaws requiring correction regardless of extensive tables and tests.
 
-Nên tự rà theo câu hỏi: người phát triển có biết phải chặn ở đâu không, người kiểm thử có thể xác định đúng sai tại biên không và người sở hữu nghiệp vụ có hiểu phạm vi quyền đang được cấp không?
+Self-check with these questions: do developers know where to block, can testers determine pass/fail at boundaries, and do business owners understand the scope of granted permissions?
 
-## 13. Những lỗi hay gặp trong bài authorization requirement
+## 13. Common Mistakes in Authorization Requirements
 
-| Biểu hiện | Điều bị bỏ sót | Cách sửa |
+| Symptom | What is missed | How to fix |
 | --- | --- | --- |
-| Chỉ liệt kê role | Quan hệ với tổ chức, tài nguyên và trạng thái | Viết điều kiện đầy đủ cho từng hành động |
-| Tin tenant trong đường dẫn | Tài nguyên có thể thực sự thuộc tổ chức khác | Dùng quan hệ sở hữu do hệ thống quản lý |
-| Có token hợp lệ nên cho phép | Token không tự tạo mọi quyền nghiệp vụ | Xác minh hành động và phạm vi tài nguyên |
-| Admin được bỏ qua mọi kiểm tra | Ranh giới tổ chức và quyền bị mở quá rộng | Tách quyền theo hành động và phạm vi |
-| Chỉ chặn đọc chi tiết | Danh sách, tìm kiếm, tổng hợp hoặc xuất vẫn có thể lộ dữ liệu | Bao phủ các đường đọc và dữ liệu dẫn xuất |
-| Chỉ kiểm tra quyền lúc tạo tác vụ | Quyền có thể đổi trước lúc đọc hoặc công bố | Đặc tả thời điểm đánh giá lại và hiệu lực thay đổi |
-| Coi biết URL là đủ quyền | Đường tải cũ có thể tiếp tục cấp nội dung | Giữ điều kiện quyền tại mọi điểm cấp dữ liệu |
-| Grant hết hạn được cộng thêm thời gian cache | Làm yếu biên thời hạn đã chốt | Phân biệt hết hạn tự nhiên và độ trễ thu hồi chủ động |
-| Từ chối đúng nhưng vẫn tạo tệp | Có hiệu ứng nghiệp vụ ngoài quyền | Kiểm tra trạng thái, tài nguyên và dọn dữ liệu tạm |
-| Cache theo tài nguyên nhưng bỏ chủ thể | Dùng nhầm kết quả cho người khác | Cô lập theo các thuộc tính ảnh hưởng quyết định |
-| Audit có token hoặc nội dung báo cáo | Tạo thêm đường lộ bí mật và dữ liệu | Chỉ ghi metadata cần thiết, có quyền truy cập |
-| Khôi phục cấu hình cũ rồi mở ngay | Có thể tái kích hoạt quyền đã thu hồi | Đối chiếu nguồn hiện hành và diễn tập trường hợp này |
+| Listing roles only | Relationships to organizations, resources, and state | Write full conditions for each action |
+| Trusting tenant in URL path | Resource may actually belong to another organization | Use system-managed ownership relationships |
+| Valid token means allow | Token does not confer every business permission | Verify action and resource scope |
+| Admin bypasses all checks | Organization boundaries and permissions opened too wide | Scope permissions by action and boundary |
+| Blocking detail reads only | Lists, search, aggregations, or exports may still leak data | Cover all read paths and derived data |
+| Checking permissions only at job creation | Permissions may change before reading or publishing | Specify re-evaluation timing and change effect |
+| Treating URL knowledge as sufficient permission | Old download paths may continue serving content | Enforce permission conditions at all data-serving points |
+| Adding cache time onto expired grants | Weakens finalized time boundaries | Separate natural expiration from active revocation delay |
+| Properly rejecting yet still creating files | Unauthorized business side effects occur | Check state, resources, and clean up temporary data |
+| Caching by resource without principal | Wrongly reuses results for another user | Isolate by all decision-affecting attributes |
+| Audit contains tokens or report content | Creates extra secret and data exposure paths | Record only needed metadata with access controls |
+| Restoring old config and opening immediately | May reactivate revoked permissions | Reconcile against current source and drill this case |
 
-## 14. Cách thực hiện và điều kiện bàn giao
+## 14. Practice Steps and Handover Conditions
 
-### 14.1. Các bước thực hành
+### 14.1. Practice Steps
 
-1. Tóm tắt phạm vi và chép lại các quyết định nghiệp vụ thành danh sách có định danh.
-2. Liệt kê chủ thể, tài nguyên, hành động, thuộc tính và quan hệ cần dùng.
-3. Viết ma trận quyền, sau đó thử các trường hợp cùng vai trò nhưng khác tổ chức hoặc khác quan hệ.
-4. Liệt kê kịch bản lạm dụng và kiểm tra mỗi đường quan trọng đã có yêu cầu xử lý.
-5. Viết bộ yêu cầu trước khi chọn thư viện hoặc cách bố trí thành phần.
-6. Với từng yêu cầu, viết ít nhất một đường hợp lệ và một điều kiện từ chối phù hợp; thêm biên và trạng thái khi cần.
-7. Rà toàn luồng API, worker, cache, công bố, tải, audit và phục hồi.
-8. Dựng truy vết, ghi người phụ trách giả định còn mở và cách lấy bằng chứng.
-9. Đối chiếu với bộ mẫu, giải thích mọi lựa chọn khác bằng quyết định nghiệp vụ rõ ràng.
+1. Summarize scope and transcribe business decisions into an identified list.
+2. List principals, resources, actions, attributes, and required relationships.
+3. Write the permission matrix, then test same-role cases across different organizations or relationships.
+4. List abuse scenarios and check that every critical path has handling requirements.
+5. Write the requirement set before selecting libraries or component layout.
+6. For each requirement, write at least one valid path and one appropriate deny condition; add boundaries and states where needed.
+7. Review the entire flow: API, worker, cache, publication, download, audit, and recovery.
+8. Build traceability, assign owners to open assumptions, and plan evidence collection.
+9. Compare against the sample set, explaining any differing choices via clear business decisions.
 
-Bài tập không yêu cầu triển khai hệ thống thật. Nếu có phần triển khai thực hành riêng, dùng dữ liệu và danh tính thử trong môi trường được phép; kết quả triển khai phải được đánh giá theo bộ yêu cầu đã chốt.
+The exercise does not require implementing a real system. If doing an optional hands-on implementation, use test data and test identities in a permitted environment; implementation results must be evaluated against the finalized requirements.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handover Checkpoints
 
-- Danh tính đã xác minh được phân biệt với quyền thực hiện hành động.
-- Vai trò luôn có phạm vi; tổ chức sở hữu tài nguyên được xác định từ nguồn có thẩm quyền.
-- Quan hệ người học, giảng viên, quản trị viên và hỗ trợ được diễn đạt rõ.
-- Có giới hạn bản ghi, trường dữ liệu, danh sách và dữ liệu dẫn xuất.
-- Đổi vai trò và thuộc tính bảo mật có chính sách riêng, không tự nâng quyền.
-- Grant có người phê duyệt, phạm vi, hành động và biên thời gian.
-- Worker không dùng đặc quyền kỹ thuật thay quyền nghiệp vụ của người yêu cầu.
-- Tác vụ cũ, URL cũ, cache và thay đổi quyền được xử lý nhất quán.
-- Từ chối không tạo tài nguyên hoặc tiết lộ nội dung ngoài hợp đồng.
-- Audit đủ để điều tra và không chứa bí mật hoặc dữ liệu bị cấm.
-- Phục hồi không làm sống lại quyền cũ ngoài điều kiện hiện hành.
-- Các yêu cầu có tiêu chí, ca thử, truy vết và phần chưa biết được công khai.
+- Verified identity is distinguished from action permissions.
+- Roles are always scoped; resource owning organization comes from an authoritative source.
+- Learner, instructor, admin, and support relationships are clearly expressed.
+- Record, field, list, and derived-data limits exist.
+- Role and security-attribute changes have dedicated policies preventing self-escalation.
+- Grants specify approver, scope, action, and time boundaries.
+- Workers do not use technical privileges in place of requester business permissions.
+- Stale jobs, old URLs, caches, and permission changes are handled consistently.
+- Denials create no resources or out-of-contract disclosures.
+- Audit is sufficient for investigation and contains no secrets or prohibited data.
+- Recovery does not revive old permissions outside current conditions.
+- Requirements have criteria, test cases, traceability, and disclosed unknowns.
 
-Một bộ authorization requirement tốt cho biết ai được làm gì, trên dữ liệu nào, trong điều kiện nào và tại thời điểm nào. Bài làm hoàn chỉnh cần giúp triển khai đúng đường cho phép, chặn đúng đường ngoài quyền và thu được bằng chứng đủ phạm vi để xác minh cả hai.
+A good authorization requirement set states who may do what, on which data, under which conditions, and at which time. A complete submission enables implementing valid paths correctly, blocking unauthorized paths reliably, and gathering sufficient scoped evidence to verify both.

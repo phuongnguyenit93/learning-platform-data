@@ -1,40 +1,40 @@
 # Token issuer
 
-## 1. Token issuer là ai và vì sao cần được đặc tả?
+## 1. Who is the token issuer and why must it be specified?
 
-**Token issuer** là chủ thể phát hành token và chịu trách nhiệm về các khẳng định được đưa vào token theo một chính sách xác định. Trong một hệ thống truy cập API, issuer thường là authorization server hoặc một thành phần được giao nhiệm vụ phát hành credential.
+A **token issuer** is the entity that issues tokens and is responsible for the assertions included in those tokens under a defined policy. In an API access system, the issuer is typically an authorization server or a component designated to issue credentials.
 
-Ví dụ, nền tảng học tập có một dịch vụ identity cấp access token để người học gọi API khóa học. API cần biết không chỉ token có chữ ký hợp lệ hay không, mà còn chữ ký đó thuộc issuer nào và issuer ấy có được tin cậy để cấp loại token này cho API hay không.
+For example, a learning platform has an identity service that issues access tokens so learners can call the courses API. The API needs to know not only whether the token has a valid signature, but also which issuer owns that signature and whether that issuer is trusted to issue this token type for the API.
 
-Nếu bất kỳ dịch vụ nào tự ký token cũng được chấp nhận, kẻ tấn công có thể dựng một issuer riêng, tự khai quyền quản trị và gửi token vào hệ thống. Việc token có cấu trúc hợp lệ hoặc có chữ ký kiểm tra được bằng một public key bất kỳ không thiết lập được quyền truy cập.
+If any service that self-signs a token is accepted, an attacker could stand up a private issuer, assert administrative privileges, and send tokens to the system. Having a valid structure or a signature verifiable with an arbitrary public key does not establish access rights.
 
-Mục tiêu của yêu cầu bảo mật là xác định **ai được phát hành token nào, dựa trên căn cứ nào, cho chủ thể và tài nguyên nào, đồng thời bên nhận phải kiểm tra điều gì trước khi tin token**.
+The objective of the security requirement is to define **who may issue which tokens, on what basis, for which subjects and resources, and what recipients must verify before trusting a token**.
 
-## 2. Issuer, subject, audience và client là các vai trò khác nhau
+## 2. Issuer, subject, audience, and client are distinct roles
 
-Trong JWT, claim `iss` nhận diện bên phát hành; `sub` nhận diện chủ thể; `aud` nhận diện bên nhận dự kiến. JWT cơ sở không bắt buộc mọi ứng dụng phải dùng tất cả registered claims, nên profile của hệ thống phải quy định rõ claim nào bắt buộc. [RFC 7519, mục 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
+In JWTs, the `iss` claim identifies the issuer; `sub` identifies the subject; `aud` identifies the intended recipient. Base JWT does not require every application to use all registered claims, so the system's profile must explicitly specify which claims are mandatory. [RFC 7519, Section 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
-Các vai trò trong nền tảng giả định có thể được biểu diễn như sau:
+Roles in the hypothetical platform can be represented as follows:
 
-| Vai trò | Ví dụ | Câu hỏi cần trả lời |
+| Role | Example | Question to answer |
 |---|---|---|
-| Issuer | Dịch vụ identity production | Ai chịu trách nhiệm cấp token và nội dung của token? |
-| Subject | Người học hoặc workload | Token đang nói về chủ thể nào? |
-| Audience | API khóa học | Tài nguyên nào được phép tiếp nhận token này? |
-| Client | Ứng dụng web học tập | Ứng dụng nào tham gia yêu cầu token? |
-| Resource server | Dịch vụ thực thi API | Thành phần nào kiểm tra token rồi quyết định truy cập? |
+| Issuer | Production identity service | Who is responsible for issuing the token and its contents? |
+| Subject | Learner or workload | Which principal is the token about? |
+| Audience | Courses API | Which resource is permitted to accept this token? |
+| Client | Learning web app | Which application participated in requesting the token? |
+| Resource server | API runtime service | Which component validates the token and decides access? |
 
-Không dùng tên client thay thế audience nếu profile không định nghĩa như vậy. Không đồng nhất subject với con người trong mọi luồng: một token dành cho workload có thể mô tả chính ứng dụng hoặc một chủ thể máy.
+Do not use client name as a substitute for audience unless the profile defines it that way. Do not equate subject with a human in all flows: a workload token may describe the application itself or a machine principal.
 
-Trong thiết kế nhiều issuer, bản ghi người dùng nên giữ nguồn gốc identity. Hai token có cùng `sub` nhưng thuộc hai issuer khác nhau không tự mô tả cùng một người. Việc liên kết tài khoản giữa các nguồn là một nghiệp vụ có kiểm soát, không phải phép so sánh một chuỗi định danh đơn lẻ.
+In multi-issuer designs, user records should retain identity provenance. Two tokens carrying the same `sub` from two different issuers do not automatically describe the same person. Linking accounts across sources is a controlled business process, not a comparison of a single identifier string.
 
-## 3. Định nghĩa quan hệ tin cậy trước khi nhận token
+## 3. Defining trust relationships before accepting tokens
 
-### 3.1. Tin cậy issuer là một quyết định cấu hình
+### 3.1. Trusting an issuer is a configuration decision
 
-Một API cần có chính sách xác định issuer được chấp nhận cho từng loại truy cập. Không tạo quan hệ tin cậy chỉ vì token tự khai một URL nhìn có vẻ nội bộ hoặc vì máy chủ tại URL đó trả về được một bộ khóa.
+An API needs a policy specifying accepted issuers for each type of access. Never establish trust merely because a token claims an internal-looking URL or because a server at that URL returns a key set.
 
-Ví dụ chính sách khái niệm:
+Conceptual policy example:
 
 ```yaml
 tokenTrustPolicy:
@@ -48,25 +48,25 @@ tokenTrustPolicy:
   acceptedSubjects: enrolled-users-and-approved-workloads
 ```
 
-Đây là mô tả yêu cầu cho hệ thống giả định, không phải schema cấu hình của một thư viện. Danh sách thuật toán, quy tắc claim và hành vi thu hồi còn phải được bổ sung theo profile đã chọn. Các giá trị 600 và 30 giây là ví dụ quyết định rủi ro, không phải giá trị mặc định cho mọi hệ thống.
+This is a requirement description for a hypothetical system, not a library configuration schema. Allowed algorithms, claim rules, and revocation behavior must also be added per the chosen profile. Values of 600 and 30 seconds are illustrative risk decisions, not defaults for every system.
 
-### 3.2. Tách môi trường và phạm vi thẩm quyền
+### 3.2. Separating environments and scopes of authority
 
-Issuer dùng cho môi trường thử nghiệm không được mặc nhiên có quyền phát hành token production. Tương tự, issuer được tin cho chức năng học tập không nhất thiết được tin cho cổng quản trị hoặc công cụ vận hành dữ liệu.
+An issuer used for testing environments must not implicitly have authority to issue production tokens. Likewise, an issuer trusted for learning features is not necessarily trusted for administrative portals or data-operations tools.
 
-Một yêu cầu có thể nêu:
+A requirement might state:
 
-> **TI-TRUST-01:** API khóa học production chỉ chấp nhận token theo profile đã chốt từ issuer production được cấu hình cho API đó. Token có cùng tên chủ thể hoặc quyền nhưng phát hành từ issuer thử nghiệm, issuer đối tác chưa được cấp phạm vi hoặc issuer do client tự cung cấp phải bị từ chối.
+> **TI-TRUST-01:** The production courses API accepts only tokens matching the finalized profile from the production issuer configured for that API. Tokens with the same subject name or permissions issued by a test issuer, an unscoped partner issuer, or a client-supplied issuer must be rejected.
 
-Allowlist phải đủ cụ thể. So khớp theo chuỗi chứa tên tổ chức, suffix rộng hoặc một wildcard không có ranh giới rõ có thể làm một issuer ngoài phạm vi được tiếp nhận.
+Allowlists must be sufficiently specific. Matching by substrings containing an organization name, broad suffixes, or unbounded wildcards can let out-of-scope issuers be accepted.
 
-## 4. Định danh issuer và metadata
+## 4. Issuer identifiers and metadata
 
-Trong OAuth authorization server metadata, `issuer` là một định danh phải khớp với issuer dùng để lấy metadata. Metadata không khớp không được dùng. Quy tắc so sánh chuỗi được định nghĩa riêng, không phải tự chuẩn hóa tùy tiện cho tiện tích hợp. [RFC 8414, mục 3.3 và 4](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3).
+In OAuth authorization server metadata, `issuer` is an identifier that must match the issuer used to fetch the metadata. Mismatched metadata must not be used. String comparison rules are explicitly defined, not arbitrarily normalized for integration convenience. [RFC 8414, Sections 3.3 and 4](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3).
 
-OpenID Connect Discovery cũng ràng buộc issuer trong metadata với issuer đã dùng để truy xuất cấu hình và `iss` trong ID token. Việc có nhiều issuer trên một host là một trường hợp được hỗ trợ; vì thế không thể chỉ kiểm tra hostname rồi bỏ qua path. [OpenID Connect Discovery, mục 3 và 4.3](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig).
+OpenID Connect Discovery also binds the `issuer` in metadata to the issuer used to retrieve configuration and the `iss` claim in ID tokens. Hosting multiple issuers on a single host is supported; therefore, checking only the hostname and ignoring the path is invalid. [OpenID Connect Discovery, Sections 3 and 4.3](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig).
 
-Với chính sách ví dụ, nhóm thiết kế cần phân biệt rõ:
+For the example policy, the design team must clearly distinguish:
 
 ```text
 https://identity.learning.example
@@ -76,34 +76,34 @@ https://identity.learning.example/tenant-b
 https://identity-staging.learning.example
 ```
 
-Không tự coi các giá trị này tương đương trong bộ kiểm tra token. Cách biểu diễn issuer phải được thống nhất ngay khi thiết lập tích hợp và tuân theo giao thức hoặc profile đang sử dụng.
+Do not treat these values as equivalent in the token validator. Issuer representation must be agreed upon during integration setup and adhere to the protocol or profile in use.
 
-URL issuer cũng không có nghĩa API được tự động tải mọi URL xuất hiện trong token. Cấu hình tin cậy cần xác định cách lấy metadata, nguồn khóa, quy tắc TLS, giới hạn truy cập mạng và hành vi khi phản hồi không đúng định dạng.
+An issuer URL also does not mean the API automatically fetches any URL appearing in a token. Trust configuration must specify how metadata is retrieved, key sources, TLS rules, network access limits, and behavior on malformed responses.
 
-## 5. Chữ ký phải gắn với đúng issuer
+## 5. Signatures must bind to the exact issuer
 
-JWT Best Current Practices yêu cầu kiểm tra rằng khóa dùng để xác minh thuộc issuer tương ứng, kiểm soát tập thuật toán được chấp nhận và không tin trực tiếp dữ liệu nhận từ token để thực hiện các phép tra cứu nguy hiểm. Các trường như `kid`, `jku` hoặc `x5u` có thể trở thành đầu vào tấn công nếu xử lý không được giới hạn. [RFC 8725, mục 3.1, 3.8 và 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+JWT Best Current Practices require verifying that the key used for verification belongs to the corresponding issuer, constraining accepted algorithms, and never directly trusting token input to perform dangerous lookups. Fields such as `kid`, `jku`, or `x5u` can become attack vectors if handled without restriction. [RFC 8725, Sections 3.1, 3.8, and 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Trong hệ thống giả định, có thể chuyển thành các yêu cầu:
+In the hypothetical system, this can translate into requirements:
 
-- Khóa xác minh được lưu hoặc truy xuất trong phạm vi issuer đã được cấu hình, không nằm trong một kho khóa toàn cục chỉ tra theo `kid`.
-- Giá trị `kid` chỉ chọn một khóa trong tập được tin cậy; nó không cấp quyền tải một khóa bất kỳ hoặc truy cập một đường dẫn tùy ý.
-- Danh sách thuật toán cho phép được quản lý bởi chính sách của hệ thống, không do token mở rộng.
-- Kết quả xác minh thất bại không được xử lý bằng cách bỏ qua chữ ký hoặc thử một chế độ yếu hơn.
+- Verification keys are stored or retrieved scoped to the configured issuer, not in a global key store indexed solely by `kid`.
+- `kid` only selects a key within the trusted set; it does not grant permission to fetch arbitrary keys or access arbitrary file paths.
+- The list of allowed algorithms is managed by system policy, not expanded by the token.
+- Verification failures must never be handled by skipping signature checks or retrying a weaker mode.
 
-Ví dụ, hai issuer có thể cùng sử dụng nhãn khóa `key-2026-01`. Hệ thống phải giữ liên kết giữa issuer, định danh khóa và vật liệu khóa tương ứng. Chỉ thấy nhãn giống nhau không chứng minh hai khóa hay hai issuer có quan hệ tin cậy.
+For instance, two issuers might both use key label `key-2026-01`. The system must maintain the binding between issuer, key identifier, and corresponding key material. Matching labels alone do not prove two keys or two issuers share a trust relationship.
 
-Trong thiết kế dùng chữ ký bất đối xứng, bên xác minh có thể được cấp public key mà không có quyền ký token mới. Dịch vụ giữ private key hoặc được phép gọi thao tác ký vẫn cần kiểm soát nghiêm ngặt. Chuyển private key vào một dịch vụ quản lý khóa không tự giải quyết việc một workload có quyền gọi ký quá rộng.
+In asymmetric-signature designs, verifiers can be given public keys without being able to sign new tokens. Services holding private keys or authorized to invoke signing operations still require strict controls. Moving a private key into a key management service does not solve overly broad signing permissions held by a workload.
 
-## 6. Profile token quyết định cách kiểm tra
+## 6. Token profile dictates validation rules
 
-### 6.1. Không chấp nhận mọi JWT như cùng một loại token
+### 6.1. Do not accept all JWTs as the same token type
 
-Một issuer có thể phát hành access token, ID token hoặc token phục vụ chức năng riêng. Việc cùng issuer và cùng định dạng JWT không làm các token đó thay thế được nhau.
+An issuer may issue access tokens, ID tokens, or tokens for specialized functions. Sharing the same issuer and JWT format does not make those tokens interchangeable.
 
-Đối với JWT access token theo RFC 9068, resource server phải kiểm tra loại token, issuer, audience, chữ ký và thời hạn theo profile. Profile này sử dụng giá trị `typ` là `at+jwt` hoặc `application/at+jwt`, đồng thời không chấp nhận thuật toán `none`. [RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+For JWT access tokens per RFC 9068, the resource server must check token type, issuer, audience, signature, and lifetime according to the profile. This profile uses `typ` values `at+jwt` or `application/at+jwt` and rejects the `none` algorithm. [RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Ví dụ các phần dữ liệu minh họa của access token:
+Illustrative parts of an access token:
 
 ```json
 {
@@ -126,173 +126,173 @@ Ví dụ các phần dữ liệu minh họa của access token:
 }
 ```
 
-Hai khối JSON không phải một token đã ký và không dùng làm credential thực tế. Thuật toán trong ví dụ chỉ minh họa một header; lựa chọn triển khai phải theo chính sách mật mã được phê duyệt và yêu cầu của profile.
+These two JSON blocks are not a signed token and must not be used as real credentials. The algorithm in the example illustrates a header; implementation choices must follow approved cryptographic policies and profile requirements.
 
-### 6.2. Chữ ký hợp lệ chưa kết thúc việc phân quyền
+### 6.2. A valid signature does not end authorization
 
-Trong ví dụ, `courses:read` không cấp quyền sửa khóa học hoặc đọc dữ liệu của mọi tổ chức. Resource server còn phải kiểm tra hành động, tài nguyên, chủ thể và các điều kiện nghiệp vụ.
+In the example, `courses:read` does not grant permission to edit courses or read every organization's data. The resource server must still check actions, resources, subjects, and business conditions.
 
-Claims là kết quả của một thời điểm phát hành. Nếu quyền quản trị bị thu hồi sau đó, token cũ không tự sửa nội dung của nó. Yêu cầu về độ mới của quyền hoặc thời gian thu hồi phải được thiết kế riêng, không suy ra từ việc chữ ký tiếp tục hợp lệ.
+Claims reflect a snapshot at issuance time. If administrative privileges are revoked afterward, an existing token does not rewrite itself. Requirements on permission freshness or revocation timelines must be designed separately, not inferred from continued signature validity.
 
-JWT được ký cũng không mặc nhiên giữ bí mật nội dung. Dữ liệu nhạy cảm không nên xuất hiện trong token chỉ vì token đã có chữ ký. Nhóm thiết kế cần xác định claim tối thiểu mà resource server thực sự cần.
+Signed JWTs also do not inherently keep contents confidential. Sensitive data should not appear in tokens merely because the token is signed. The design team should identify the minimal claims the resource server actually needs.
 
-## 7. Issuer phát hành opaque token
+## 7. Issuers producing opaque tokens
 
-Issuer không chỉ tồn tại trong kiến trúc JWT. Với opaque token, resource server có thể cần gọi một endpoint tin cậy để kiểm tra trạng thái và lấy thông tin liên quan. OAuth Token Introspection mô tả cơ chế phản hồi `active` cùng metadata về token, bảo vệ endpoint và các đánh đổi khi cache phản hồi. [RFC 7662, mục 2 và 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
+Issuers do not exist only in JWT architectures. With opaque tokens, a resource server may need to call a trusted endpoint to check status and fetch related metadata. OAuth Token Introspection describes returning `active` alongside token metadata, securing the endpoint, and trade-offs when caching responses. [RFC 7662, Sections 2 and 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
 
-Trong một thiết kế opaque token, nguồn tin cậy không thể chỉ được chọn từ một URL không được xác thực do người gửi cung cấp. Hệ thống cần biết endpoint introspection nào được phép nhận token, cách xác thực resource server và phạm vi thông tin được tin từ phản hồi.
+In an opaque token design, the trusted source cannot be chosen from an unauthenticated URL supplied by the sender. The system needs to know which introspection endpoint is authorized to receive the token, how the resource server authenticates, and which response fields are trusted.
 
-Ví dụ yêu cầu riêng:
+Specific requirement example:
 
-> **TI-INT-01:** API chỉ gửi token cần introspection đến endpoint đã được cấu hình cho ngữ cảnh truy cập. Kết quả chỉ được dùng khi giao tiếp được bảo vệ, phản hồi hợp lệ và điều kiện về chủ thể, tài nguyên, quyền cùng hiệu lực được đáp ứng. Không xác minh được thì không cho phép thao tác bảo vệ.
+> **TI-INT-01:** The API sends tokens for introspection only to the endpoint configured for the access context. Results may only be used when communication is protected, the response is valid, and subject, resource, permission, and validity conditions are met. If verification fails, the protected operation must not proceed.
 
-Cache kết quả có thể làm chậm việc nhận biết token đã bị thu hồi. Chính sách phải chốt thời gian cache, phạm vi khóa cache và giới hạn hiệu lực thực tế. Không để một kết quả cũ tiếp tục cho phép sau thời hạn được chấp nhận chỉ vì endpoint đang lỗi.
+Caching results can delay recognition of revoked tokens. Policy must lock down cache duration, cache key scope, and effective validity limits. Never let a stale result continue authorizing access past the acceptable limit merely because the endpoint is failing.
 
-Nếu một endpoint hỗ trợ nhiều loại token, phải có quy tắc phân biệt rõ. Một token JWT thất bại kiểm tra không nên tự được chuyển sang một đường kiểm tra khác có điều kiện lỏng hơn để cố tìm kết quả cho phép.
+If an endpoint supports multiple token types, explicit distinction rules are required. A JWT that fails verification must not automatically fall through to a looser validation path trying to find an allow decision.
 
-## 8. Yêu cầu đối với quá trình phát hành
+## 8. Requirements on the issuance process
 
-### 8.1. Căn cứ phát hành
+### 8.1. Basis for issuance
 
-Issuer phải xác định yêu cầu cấp token dựa trên một căn cứ hợp lệ: kết quả xác thực, grant, danh tính workload hoặc cơ chế được profile cho phép. Không chỉ nhận một JSON có các trường `sub`, `role` rồi ký nguyên nội dung đó.
+The issuer must evaluate token requests based on a valid basis: authentication results, a grant, workload identity, or a mechanism permitted by the profile. Never accept JSON containing `sub` and `role` fields and sign it verbatim.
 
-Client có thể đề nghị phạm vi hoặc tài nguyên nhưng issuer phải tính quyền thực tế từ chính sách và nguồn dữ liệu được tin cậy. Việc client yêu cầu `admin:write` không chứng minh client hoặc người dùng được phép nhận quyền đó.
+Clients may propose scopes or resources, but the issuer must compute actual permissions from policy and trusted data sources. A client requesting `admin:write` does not prove the client or user is permitted to receive that permission.
 
-> **TI-MINT-01:** Issuer phải suy ra subject, audience, quyền và thời hạn từ căn cứ cấp token đã kiểm tra cùng chính sách hiện hành. Các thuộc tính do client cung cấp chỉ được sử dụng trong phạm vi giao thức cho phép và không được mở rộng quyền vượt căn cứ đã được cấp.
+> **TI-MINT-01:** The issuer must derive subject, audience, permissions, and lifetime from verified issuance grounds and active policy. Client-supplied attributes may only be used within protocol-permitted bounds and must never expand privileges beyond the authorized grant.
 
-### 8.2. Phân tách trách nhiệm
+### 8.2. Separation of duties
 
-Một hệ thống cần xác định ai được quản lý client, ai thay chính sách cấp quyền, ai quản lý khóa ký và workload nào được gọi thao tác phát hành. Người có quyền đọc public metadata không vì thế được quyền tạo token.
+A system needs to define who manages clients, who alters authorization policies, who manages signing keys, and which workloads may invoke issuance operations. Someone authorized to read public metadata does not thereby gain authority to mint tokens.
 
-Đối với một thao tác quản trị issuer có tác động lớn, yêu cầu có thể cần xác thực mạnh, phê duyệt độc lập hoặc kiểm soát thay đổi. Mục tiêu là ngăn một tài khoản quản trị thông thường tự sửa chính sách rồi cấp token đặc quyền mà không có bằng chứng.
+For high-impact issuer administrative operations, requirements may mandate strong authentication, independent approval, or change controls. The goal is to prevent an ordinary administrative account from modifying policy and issuing privileged tokens without an audit trail.
 
-### 8.3. Thời hạn và dữ liệu đầu ra
+### 8.3. Lifetime and output handling
 
-Issuer phải áp dụng giới hạn thời gian sống cho từng loại token. Đồng hồ của issuer và resource server cần được quản lý; khoảng chấp nhận sai lệch phải được công bố thay vì tăng dần khi có lỗi tích hợp.
+The issuer must enforce lifetime limits for each token type. Clocks on the issuer and resource servers must be managed; allowed skew must be declared rather than widened whenever integration issues arise.
 
-Token và credential liên quan phải được trả qua đường giao tiếp được bảo vệ, hạn chế rò rỉ qua URL, log hoặc hệ thống theo dõi. Một mã lỗi không được đính kèm toàn bộ token để giúp người vận hành dễ tìm kiếm.
+Tokens and related credentials must be returned over protected transport, minimizing leakage via URLs, logs, or monitoring systems. Error messages must never embed full tokens to make operator searches easier.
 
-## 9. Luân chuyển khóa và xử lý khóa bị lộ
+## 9. Key rotation and handling compromised keys
 
-### 9.1. Luân chuyển theo kế hoạch
+### 9.1. Planned rotation
 
-Trong một thiết kế có nhiều resource server cache public key, thay khóa không chỉ là đổi một tệp ở issuer. Cần xác định trạng thái của token đang lưu hành và thời điểm các bên xác minh có thể nhận khóa mới.
+In a design where multiple resource servers cache public keys, rotating a key is more than swapping a file on the issuer. You must account for in-flight tokens and when verifiers can obtain the new key.
 
-Một kế hoạch cho hệ thống giả định có thể gồm:
+A plan for the hypothetical system might include:
 
-1. Chuẩn bị khóa mới và gán định danh không gây nhầm với khóa đang có.
-2. Công bố public key mới qua nguồn tin cậy đã cấu hình.
-3. Xác nhận các đường xác minh cần thiết có thể nhận khóa mới theo cơ chế đã chọn.
-4. Chuyển issuer sang ký token mới bằng khóa mới.
-5. Giữ khả năng xác minh token cũ đến khi chúng hết hiệu lực theo chính sách, bao gồm sai lệch thời gian đã chấp nhận.
-6. Loại khóa cũ khỏi tập hoạt động theo kế hoạch, ghi nhận kết quả và xử lý dữ liệu khóa tương ứng.
+1. Prepare the new key and assign an identifier that cannot collide with existing keys.
+2. Publish the new public key via the configured trusted source.
+3. Confirm required verification paths can fetch the new key per the chosen mechanism.
+4. Switch the issuer to sign new tokens with the new key.
+5. Retain ability to verify old tokens until they expire per policy, including accepted clock skew.
+6. Retire the old key from the active set on schedule, record the result, and handle the corresponding key material.
 
-Đây là một trình tự vận hành minh họa, không phải thời gian chồng lấp cố định của mọi hệ thống. Khoảng giữ khóa cũ phải dựa trên token thực sự có thể còn hiệu lực, cơ chế cache và chính sách của các bên nhận.
+This is an illustrative operational sequence, not a fixed overlap duration for every system. Old-key retention time must depend on tokens that could still legitimately be valid, cache mechanisms, and recipient policies.
 
-### 9.2. Khóa bị lộ cần đường xử lý khác
+### 9.2. Compromised keys require a different path
 
-Khi private key bị lộ, việc tiếp tục tin mọi token ký bằng khóa đó có thể cho phép token giả được sử dụng. Không thể coi đây là một đợt luân chuyển thông thường chỉ cần chờ token cũ hết hạn.
+When a private key is compromised, continuing to trust any token signed with that key can allow forged tokens to be used. This cannot be treated as an ordinary rotation that simply waits for old tokens to expire.
 
-Xóa public key ở nguồn công bố chưa chứng minh mọi cache đã loại khóa. Hệ thống cần cơ chế khẩn cấp phù hợp để các điểm thực thi ngừng tin khóa hoặc issuer bị ảnh hưởng theo thời hạn đã cam kết.
+Removing the public key from the publishing source does not prove all caches have evicted the key. The system needs an appropriate emergency mechanism so enforcement points stop trusting the affected key or issuer within a committed deadline.
 
-> **TI-KEY-INC-01:** Kể từ khi quyết định vô hiệu hóa khẩn cấp một khóa ký được phát hành bởi hệ thống quản trị tin cậy, mọi điểm thực thi thuộc phạm vi phải ngừng chấp nhận token dựa trên khóa đó trong tối đa 60 giây ở ví dụ này, kể cả khi public key còn nằm trong cache. Việc nhận diện khóa phải gắn với issuer và phiên bản hoặc vật liệu khóa tương ứng.
+> **TI-KEY-INC-01:** From the moment an emergency signing-key revocation decision is issued by the trusted management system, all in-scope enforcement points must stop accepting tokens based on that key within at most 60 seconds in this example, even if the public key remains in cache. Key identification must bind to the issuer and the corresponding key version or material.
 
-Mốc 60 giây là tham số minh họa cần được chốt theo rủi ro. Nếu kiến trúc không đáp ứng được, không được vẫn ghi yêu cầu này rồi chỉ kiểm tra thời điểm xóa khóa tại issuer.
+The 60-second threshold is an illustrative parameter to finalize based on risk. If the architecture cannot meet it, do not write this requirement anyway and only measure when the key is deleted at the issuer.
 
-## 10. Tính khả dụng và hành vi khi có lỗi
+## 10. Availability and failure behavior
 
-Issuer không khả dụng có thể ảnh hưởng khác nhau đến cấp token mới và kiểm tra token đã phát hành. Trong kiến trúc xác minh chữ ký cục bộ, token còn hiệu lực có thể tiếp tục được đánh giá bằng khóa đã được tin và còn nằm trong chính sách cache. Trong kiến trúc cần introspection trực tiếp, tác động có thể khác.
+Issuer unavailability can impact new token issuance differently from validating already issued tokens. In local signature verification architectures, unexpired tokens may continue to be evaluated using trusted keys still within cache policy. In architectures requiring live introspection, the impact differs.
 
-Yêu cầu cần phân biệt các tình huống:
+Requirements should distinguish these scenarios:
 
-| Tình huống | Câu hỏi chính sách cần chốt |
+| Scenario | Policy question to settle |
 |---|---|
-| Token endpoint lỗi | Có trả lỗi rõ ràng và tránh phát hành token theo đường dự phòng ngoài chính sách không? |
-| Metadata tạm thời không lấy được | Cấu hình đã xác minh còn được sử dụng bao lâu và trong điều kiện nào? |
-| Gặp định danh khóa mới | Có thể làm mới tập khóa từ nguồn tin cậy với giới hạn nào? |
-| Không tìm được khóa phù hợp | Hệ thống từ chối thế nào mà không bỏ qua xác minh? |
-| Introspection không phản hồi | Có quyết định cache còn hiệu lực được phép dùng hay phải từ chối? |
-| Hệ thống vừa nhận thông báo khóa bị lộ | Thông báo khẩn cấp có ghi đè việc dùng cache bình thường không? |
+| Token endpoint failure | Does it return a clear error and avoid issuing tokens via an out-of-policy fallback path? |
+| Metadata temporarily unreachable | How long and under what conditions may verified configuration still be used? |
+| Unknown key ID encountered | Can the key set be refreshed from the trusted source under bounded limits? |
+| No matching key found | How does the system reject without bypassing verification? |
+| Introspection unresponsive | Is an unexpired cache decision permitted or must it deny? |
+| Compromised-key alert received | Does the emergency notice override normal cache usage? |
 
-Không tự chuyển sang issuer khác chỉ vì issuer chính gặp sự cố. Issuer thay thế phải nằm trong thiết kế tin cậy được phê duyệt với cùng các ràng buộc cần thiết, không phải một máy chủ dự phòng được thêm vào lúc xử lý lỗi.
+Never fail over to a different issuer merely because the primary issuer is experiencing an outage. Any backup issuer must belong to an approved trust design with all required constraints, not an emergency server added during incident response.
 
-Các lần làm mới metadata hoặc khóa cần có giới hạn thời gian, kích thước, tần suất và khả năng phối hợp giữa request đồng thời. Nếu mỗi token lạ đều tạo một đợt tải mạng không giới hạn, đường kiểm tra token có thể bị dùng để gây quá tải.
+Metadata or key refreshes must enforce timeouts, size limits, rate limits, and coordination across concurrent requests. If every unknown token triggers unbounded network fetches, the token-validation path can be exploited for overload.
 
-## 11. Nhiều tenant và chuyển đổi issuer
+## 11. Multi-tenancy and issuer migration
 
-### 11.1. Cùng issuer không đồng nghĩa cùng phạm vi dữ liệu
+### 11.1. Same issuer does not imply same data scope
 
-Một issuer có thể phục vụ nhiều tenant. Khi đó, token hợp lệ từ issuer chưa đủ chứng minh người dùng được truy cập tenant được chỉ định trong URL hoặc header request.
+One issuer can serve multiple tenants. In that case, a valid token from the issuer is insufficient to prove a user may access a tenant specified in a request URL or header.
 
-Yêu cầu cần chỉ rõ nguồn của thông tin tenant, cách liên kết subject với tenant và kiểm tra tài nguyên. Không lấy một `tenantId` do client tùy ý gửi làm căn cứ duy nhất để chọn quyền hoặc mở dữ liệu của tenant khác.
+Requirements must specify the source of tenant information, how subjects bind to tenants, and resource checks. Never take an arbitrary client-sent `tenantId` as the sole basis for selecting permissions or opening another tenant's data.
 
-Nếu mỗi tenant có issuer riêng, việc chọn chính sách phải theo một registry được quản lý. Không tự khám phá và tin mọi issuer có path trông giống `/tenant/...`.
+If each tenant has its own issuer, policy selection must follow a managed registry. Never auto-discover and trust any issuer whose path looks like `/tenant/...`.
 
-### 11.2. Chuyển issuer là thay đổi quan hệ tin cậy
+### 11.2. Changing issuers is a trust-relationship change
 
-Khi chuyển sang nhà cung cấp mới, cần xác định cách ánh xạ tài khoản, loại token, audience, quyền và vòng đời credential. Có thể có khoảng hai issuer cùng được chấp nhận, nhưng khoảng đó phải có phạm vi, thời điểm bắt đầu, thời điểm kết thúc và tiêu chí loại issuer cũ.
+When migrating to a new provider, you must specify account mapping, token types, audiences, permissions, and credential lifecycles. There may be a transition window where both issuers are accepted, but that window must have an explicit scope, start time, end time, and criteria for retiring the old issuer.
 
-Không liên kết tài khoản chỉ vì email hoặc `sub` có vẻ giống nhau. Các yêu cầu về liên kết cần duy trì bằng chứng nguồn gốc và tránh đưa một danh tính từ issuer ít được tin hơn vào quyền của tài khoản đặc quyền hiện có.
+Never link accounts merely because an email or `sub` appears identical. Account-linking requirements must preserve provenance evidence and prevent mapping an identity from a less-trusted issuer onto an existing privileged account.
 
-## 12. Ví dụ đặc tả yêu cầu cho API khóa học
+## 12. Example requirement specification for the courses API
 
-Giả sử API khóa học production sử dụng JWT access token, thời gian sống tối đa 10 phút và chỉ nhận issuer đã cấu hình. Các tham số dưới đây là ví dụ, không phải yêu cầu mặc định của giao thức.
+Suppose the production courses API uses JWT access tokens with a maximum 10-minute lifetime and accepts only its configured issuer. The parameters below are examples, not protocol defaults.
 
-| ID | Yêu cầu | Bằng chứng kiểm chứng dự kiến |
+| ID | Requirement | Expected verification evidence |
 |---|---|---|
-| TI-ISS-01 | API bắt buộc có issuer đúng chính sách production và so khớp theo profile; không chấp nhận issuer ngoài danh sách | Token từ issuer lạ, staging hoặc định danh khác bị từ chối |
-| TI-BIND-01 | Khóa xác minh phải thuộc issuer và thuật toán được phép của profile | Token ký bằng khóa ngoài phạm vi không vượt qua kiểm tra |
-| TI-AUD-01 | Audience phải chứa định danh API khóa học được cấu hình | Token cho API khác không truy cập được API khóa học |
-| TI-TYPE-01 | Endpoint chỉ tiếp nhận access token của profile đã chọn, không chấp nhận ID token hoặc token chức năng khác | Các loại token thay thế bị từ chối dù có chữ ký hợp lệ |
-| TI-CLAIM-01 | Issuer chỉ cấp quyền từ căn cứ đã kiểm tra; dữ liệu client không tự tạo role hoặc mở rộng audience | Yêu cầu tự khai quyền quản trị không nhận được quyền đó |
-| TI-LIFE-01 | Token của profile ví dụ có thời gian sống tối đa 600 giây; dung sai thời gian tối đa 30 giây được áp dụng nhất quán | Kiểm tra token quá dài hạn, hết hạn và tại các mốc biên |
-| TI-KEYSRC-01 | Địa chỉ metadata và nguồn khóa được giới hạn theo cấu hình tin cậy; token không tạo truy cập mạng tùy ý | Token chứa địa chỉ khác không khiến server kết nối đến địa chỉ đó |
-| TI-ROT-01 | Luân chuyển khóa theo kế hoạch không làm ngừng tiếp nhận token hợp lệ ngoài dự kiến và không mở rộng thời hạn token cũ | Quan sát token cũ, token mới và các node qua thời điểm chuyển khóa |
-| TI-REVOKE-01 | Vô hiệu hóa khóa khẩn cấp có hiệu lực tại mọi điểm thực thi trong tối đa 60 giây theo phạm vi ví dụ | Dùng token liên quan qua các node và cache sau mốc vô hiệu hóa |
-| TI-FAIL-01 | Không xác minh được nguồn, khóa hoặc điều kiện bắt buộc thì không thực hiện thao tác bảo vệ | Giả lập lỗi phụ thuộc và đối chiếu tác động nghiệp vụ |
-| TI-TENANT-01 | Token hợp lệ vẫn phải đáp ứng liên kết chủ thể với tenant và tài nguyên được yêu cầu | Token của tenant A không đọc được tài nguyên tenant B |
-| TI-AUDIT-01 | Cấp token, thay chính sách tin cậy và thay khóa phải có sự kiện truy vết; không ghi credential nguyên vẹn | Log liên kết được quyết định mà không chứa token hay khóa bí mật |
+| TI-ISS-01 | The API requires the exact production-policy issuer matched per profile; unlisted issuers are rejected | Tokens from unknown, staging, or differently formatted issuers are rejected |
+| TI-BIND-01 | Verification keys must belong to the issuer and profile's allowed algorithms | Tokens signed with out-of-scope keys fail validation |
+| TI-AUD-01 | Audience must include the configured courses API identifier | Tokens for other APIs cannot access the courses API |
+| TI-TYPE-01 | Endpoints accept only access tokens of the chosen profile, rejecting ID tokens or other functional tokens | Substitute token types are rejected even with valid signatures |
+| TI-CLAIM-01 | The issuer grants permissions strictly from verified grounds; client data cannot self-assert roles or expand audience | Requests self-declaring admin roles receive no such privileges |
+| TI-LIFE-01 | Example profile tokens have at most a 600-second lifetime; maximum 30-second clock tolerance is applied consistently | Test over-long lifetimes, expired tokens, and boundary points |
+| TI-KEYSRC-01 | Metadata addresses and key sources are restricted to trusted configuration; tokens cannot trigger arbitrary network access | Tokens containing alternative URLs do not cause the server to connect to them |
+| TI-ROT-01 | Planned key rotation does not unexpectedly disrupt valid tokens and does not extend old token lifetimes | Observe old tokens, new tokens, and nodes across key transition |
+| TI-REVOKE-01 | Emergency key revocation takes effect at all enforcement points within at most 60 seconds per the example scope | Present affected tokens across nodes and caches after the revocation point |
+| TI-FAIL-01 | If source, key, or mandatory conditions cannot be verified, protected operations must not execute | Simulate dependency failures and check business state impact |
+| TI-TENANT-01 | Valid tokens must still satisfy subject-to-tenant binding and requested resource access | Token for tenant A cannot read tenant B's resources |
+| TI-AUDIT-01 | Token issuance, trust-policy changes, and key changes emit audit events without logging raw credentials | Logs correlate decisions without containing tokens or private keys |
 
-Yêu cầu về thu hồi quyền của một người dùng hoặc workload cần được viết riêng nếu hệ thống cần phản ứng trước lúc token hết hạn. Thời gian sống 10 phút không tự đáp ứng cam kết thu hồi trong 60 giây; hai yêu cầu cần cơ chế thực thi tương ứng.
+Requirements for revoking a single user's or workload's permissions must be written separately if the system needs to react prior to token expiration. A 10-minute lifetime does not automatically satisfy a 60-second revocation commitment; the two requirements need corresponding enforcement mechanisms.
 
-## 13. Tiêu chí chấp nhận theo ranh giới tin cậy
+## 13. Acceptance criteria by trust boundary
 
-Các tình huống dưới đây mô tả cách kiểm chứng yêu cầu, chưa phải báo cáo kiểm thử một hệ thống thực tế.
+The scenarios below describe how to verify requirements, not test reports from a live system.
 
-| Tình huống | Thao tác kiểm chứng | Kết quả mong đợi |
+| Scenario | Verification action | Expected result |
 |---|---|---|
-| Token hợp lệ | Dùng đúng issuer, khóa, audience, loại và quyền | Chỉ thực hiện được hành động nằm trong chính sách |
-| Issuer tự dựng | Tạo token bằng một issuer và khóa không được cấp tin cậy | Từ chối, không tự thêm issuer vào registry |
-| Issuer thử nghiệm | Gửi token staging đến API production | Từ chối dù subject và tên quyền giống token production |
-| Khóa không thuộc issuer | Giữ issuer hợp lệ nhưng ký bằng khóa khác | Từ chối liên kết issuer và khóa không hợp lệ |
-| Trùng định danh khóa | Dùng cùng nhãn `kid` từ issuer khác | Không chọn nhầm khóa từ phạm vi khác |
-| Sai audience | Dùng token dành cho một API khác | Từ chối trước tác động nghiệp vụ |
-| Sai loại token | Dùng ID token hoặc token chức năng riêng làm access token | Không được tiếp nhận ở endpoint không phù hợp |
-| Metadata không khớp | Trả metadata có issuer khác cấu hình tin cậy | Không dùng metadata đó để thiết lập tin cậy |
-| Nguồn khóa do token chỉ định | Đưa địa chỉ không được cho phép vào token | Không tạo truy cập mạng tùy ý hoặc gửi credential đến đó |
-| Quá thời hạn | Dùng token hết hạn hoặc vượt thời gian sống đã cho phép | Từ chối theo dung sai được công bố |
-| Thu hồi khóa qua cache | Giữ public key cũ tại một node rồi phát lệnh vô hiệu hóa | Node vẫn ngừng chấp nhận theo thời hạn cam kết |
-| Client tự nâng quyền | Đề nghị scope hoặc claim vượt căn cứ được cấp | Issuer từ chối hoặc giới hạn theo chính sách, không cấp vượt quyền |
-| Chuyển tenant | Đổi tenant trong request nhưng giữ token cũ | Không truy cập được tài nguyên ngoài phạm vi |
-| Cùng subject khác issuer | Dùng cùng chuỗi subject từ hai issuer | Không tự hợp nhất identity hoặc quyền |
-| Issuer mất khả dụng | Giả lập lỗi cấp token, tải khóa hoặc introspection | Hành vi đúng từng chính sách lỗi, không bỏ qua xác minh |
+| Valid token | Use matching issuer, key, audience, type, and permissions | Only actions within policy succeed |
+| Self-constructed issuer | Mint a token with an untrusted issuer and key | Rejected; issuer is not auto-added to registry |
+| Test issuer | Send a staging token to the production API | Rejected even when subject and permission names match production |
+| Key not owned by issuer | Keep valid issuer but sign with a different key | Reject invalid issuer-key binding |
+| Colliding key ID | Reuse the same `kid` label from another issuer | Does not pick the wrong key from another scope |
+| Wrong audience | Use a token intended for another API | Rejected prior to business side effects |
+| Wrong token type | Use an ID token or special-purpose token as an access token | Not accepted at inappropriate endpoints |
+| Mismatched metadata | Return metadata containing an issuer different from trusted config | Metadata is not used to establish trust |
+| Token-specified key source | Embed a disallowed address in the token | Does not trigger arbitrary network access or send credentials there |
+| Exceeded lifetime | Use an expired token or one exceeding allowed lifetime | Rejected per declared tolerance |
+| Key revocation across cache | Keep old public key at one node, then issue revocation command | Node still stops accepting within committed deadline |
+| Client privilege escalation | Request scopes or claims beyond granted basis | Issuer rejects or constrains per policy without over-issuing |
+| Tenant switching | Change tenant in request while keeping old token | Cannot access out-of-scope resources |
+| Same subject across issuers | Use identical subject string from two issuers | Identities or permissions are not automatically merged |
+| Issuer unavailable | Simulate token issuance, key fetch, or introspection failure | Behavior obeys each error policy without skipping verification |
 
-Mỗi phép kiểm chứng cần quan sát cả phản hồi và trạng thái nghiệp vụ. Một request trả lỗi sau khi đã thay đổi dữ liệu vẫn không đáp ứng yêu cầu từ chối trước tác động.
+Every verification check must observe both the response and business state. A request returning an error after already modifying data still fails the requirement to deny prior to side effects.
 
-## 14. Theo dõi, ứng phó sự cố và lỗi đặc tả thường gặp
+## 14. Monitoring, incident response, and common specification flaws
 
-Log nên phân biệt token không được tin, sai audience, sai loại, hết hạn, không tìm thấy khóa và phụ thuộc không khả dụng bằng mã nguyên nhân phù hợp. Không đưa toàn bộ token, client secret, private key hoặc dữ liệu cá nhân không cần thiết vào log để phục vụ chẩn đoán.
+Logs should distinguish untrusted tokens, wrong audience, wrong type, expired, key not found, and unavailable dependencies using appropriate reason codes. Never put full tokens, client secrets, private keys, or unnecessary personal data into logs for diagnostic convenience.
 
-Hoạt động quản trị cần ghi ai thay registry issuer, ai thay nguồn khóa, chính sách nào được áp dụng và thay đổi có hiệu lực ở đâu. Khi xảy ra sự cố, nhóm vận hành phải xác định được các tài nguyên đang tin issuer hoặc khóa bị ảnh hưởng; chỉ có danh sách máy chủ issuer là chưa đủ.
+Administrative logs must capture who changed the issuer registry, who altered key sources, which policy applied, and where changes took effect. During an incident, operations must be able to identify which resources trust the affected issuer or key; having only a list of issuer servers is insufficient.
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient phrasing | Problem | How to clarify |
 |---|---|---|
-| “Token có chữ ký là được” | Không xác định nguồn khóa và thẩm quyền | Ràng buộc issuer, khóa, thuật toán và profile |
-| “Tin mọi issuer nội bộ” | Phạm vi nội bộ không đồng nghĩa thẩm quyền giống nhau | Liệt kê issuer được chấp nhận cho từng API và mục đích |
-| “Đọc issuer rồi tải khóa theo URL” | Đầu vào chưa được xác thực có thể mở rộng tin cậy hoặc truy cập mạng | Chọn trong registry và nguồn khóa đã được kiểm soát |
-| “ID token cũng là JWT nên dùng cho API” | Nhầm mục đích của các token | Chốt profile và điều kiện tiếp nhận riêng |
-| “Đổi khóa là thu hồi ngay” | Bỏ qua cache và các điểm xác minh độc lập | Nêu thời hạn lan truyền và bằng chứng mất hiệu lực thực tế |
-| “Issuer lỗi thì dùng tạm một issuer khác” | Thay đổi ranh giới tin cậy lúc sự cố | Thiết kế trước đường dự phòng và điều kiện cho phép |
-| “Cùng subject là cùng người” | Bỏ qua nguồn gốc identity | Giữ liên kết issuer-subject và quy trình liên kết tài khoản |
+| "A signed token is good enough" | Fails to specify key origin and authority | Bind issuer, key, algorithm, and profile |
+| "Trust all internal issuers" | Internal scope does not imply identical authority | List accepted issuers per API and purpose |
+| "Read issuer then fetch keys by URL" | Unverified input can expand trust or trigger SSRF | Select only from controlled registries and key sources |
+| "ID token is also a JWT so use it for APIs" | Confuses token purposes | Finalize separate profiles and acceptance rules |
+| "Changing keys revokes immediately" | Ignores caches and independent verifiers | State propagation deadlines and actual invalidation proof |
+| "If issuer fails, fail over temporarily to another" | Alters trust boundaries during incidents | Design backup paths and approval conditions upfront |
+| "Same subject means same person" | Ignores identity provenance | Maintain issuer-subject bindings and account-linking workflows |
 
-Một đặc tả token issuer đầy đủ nối được quyết định phát hành với căn cứ cấp quyền và quyết định tiếp nhận tại tài nguyên đích. Issuer phải có phạm vi thẩm quyền rõ; bên nhận phải thực thi quan hệ tin cậy đã cấu hình; các thay đổi khóa, quyền và tính khả dụng phải có hành vi có thể quan sát cùng giới hạn thời gian được kiểm chứng.
+A complete token issuer specification connects issuance decisions with authorization grounds and acceptance decisions at the target resource. Issuers must have clear boundaries of authority; recipients must enforce configured trust relationships; and changes to keys, permissions, and availability must exhibit observable behavior with verifiable time bounds.

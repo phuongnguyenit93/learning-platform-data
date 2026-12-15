@@ -1,154 +1,154 @@
-# Khai thác có kiểm soát – Xác minh khả năng khai thác trong penetration testing bằng bằng chứng
+# Controlled Exploitation – Evidence-Based Exploitability Verification in Penetration Testing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **khai thác có kiểm soát (controlled exploitation)** trong penetration testing, phân biệt với vulnerability discovery, scanner validation, threat modeling, red teaming, incident simulation và tấn công thực tế.
-- Xây dựng **mục tiêu kiểm chứng có giới hạn**: điều gì cần chứng minh, ở tài sản nào, bằng điều kiện tối thiểu nào, khi nào dừng và mức tác động nào tuyệt đối không được vượt.
-- Viết và đánh giá **Rules of Engagement (RoE)** gồm authorization, scope, thời hạn, phương pháp được phép, account/credential, dữ liệu thử nghiệm, safety boundaries, on-call và emergency stop.
-- Chọn cách xác nhận rủi ro **ít xâm nhập nhất**: configuration evidence, safe negative test, synthetic data, test account, non-sensitive marker hoặc controlled lab reproduction thay vì cố lấy dữ liệu thật hoặc tăng tác động.
-- Thiết kế **proof threshold** để chứng minh weakness/attack path mà không cần gây thiệt hại, duy trì persistence hay mở rộng quyền vượt phạm vi.
-- Xử lý những tình huống nhạy cảm như cross-tenant authorization, privilege boundary, file upload, SSRF, command injection, authentication/session, cloud IAM và workflow nhiều bước theo phương pháp an toàn.
-- Tổ chức monitoring, stop conditions, containment, rollback, evidence handling, chain of custody và escalation khi phát hiện hành vi bất thường.
-- Chuyển kết quả từ một PoC sang **risk assessment, security requirement, finding, remediation, retest và assurance claim** có phạm vi.
-- Xây dựng kế hoạch kiểm thử và bằng chứng bằng Java 17/Spring Boot/JUnit cho các negative authorization test trên fixture vô hại; biết giới hạn của từng test.
-- Vận hành continuous assurance khi code, deployment, identity, trust boundary hoặc threat intelligence thay đổi.
+- Explain **controlled exploitation** in penetration testing, distinguishing it from vulnerability discovery, scanner validation, threat modeling, red teaming, incident simulation, and real-world attacks.
+- Define **bounded verification objectives**: what must be proven, on which asset, under what minimal conditions, when to stop, and what impact ceiling must never be breached.
+- Write and review **Rules of Engagement (RoE)** covering authorization, scope, timeframes, permitted methods, accounts/credentials, test data, safety boundaries, on-call contacts, and emergency stops.
+- Select the **least intrusive** risk-confirmation method: configuration evidence, safe negative tests, synthetic data, test accounts, non-sensitive markers, or controlled lab reproduction instead of pulling real data or escalating impact.
+- Design a **proof threshold** to demonstrate a weakness/attack path without causing damage, establishing persistence, or expanding privileges out of scope.
+- Safely handle sensitive areas such as cross-tenant authorization, privilege boundaries, file uploads, SSRF, command injection, authentication/sessions, cloud IAM, and multi-step workflows.
+- Organize monitoring, stop conditions, containment, rollback, evidence handling, chain of custody, and escalation when anomalies occur.
+- Translate PoC outcomes into **risk assessments, security requirements, findings, remediation, retests, and scoped assurance claims**.
+- Build test plans and evidence using Java 17/Spring Boot/JUnit for negative authorization tests on benign fixtures, recognizing each test's limitations.
+- Operate continuous assurance as code, deployments, identities, trust boundaries, or threat intelligence evolve.
 
-## 1. Khai thác có kiểm soát là gì?
+## 1. What Is Controlled Exploitation?
 
-**Khai thác có kiểm soát** là việc thực hiện một bước xác minh kỹ thuật đối với một điểm yếu **trong phạm vi đã được cấp quyền**, với ranh giới rõ về thời gian, kỹ thuật, dữ liệu và mức tác động, nhằm thu bằng chứng đủ tin cậy cho một security claim hoặc finding.
+**Controlled exploitation** is performing a technical verification step against a weakness **within authorized scope**, under explicit boundaries of time, technique, data, and impact, to obtain reliable evidence for a security claim or finding.
 
-Mục tiêu **không phải gây thiệt hại tối đa**. Mục tiêu là trả lời câu hỏi rủi ro cụ thể với **bằng chứng tối thiểu nhưng đủ sức thuyết phục**, ví dụ:
+The objective is **not causing maximum damage**. The objective is answering a concrete risk question with **minimal yet persuasive evidence**, for example:
 
-> Một customer thuộc tenant A có thể truy cập báo cáo do tenant B sở hữu hay không, khi truy cập qua API đã được chỉ định?
+> Can a customer in Tenant A access a report owned by Tenant B when calling the designated API?
 
-Trong môi trường kiểm thử được cho phép, ta có thể tạo hai tenant và hai báo cáo **giả**, gửi một request chéo tenant và đánh giá response cùng database/audit side effects. Không cần đọc báo cáo khách hàng thật hoặc thử nhiều tài khoản bên ngoài scope.
+In an authorized test environment, we can create two **synthetic** tenants and two **synthetic** reports, send one cross-tenant request, and inspect the response alongside database/audit side effects. There is no need to read real customer reports or probe numerous out-of-scope accounts.
 
-### 1.1. Khai thác thành công không đồng nghĩa đã đạt mục tiêu assurance
+### 1.1. Successful Exploitation Does Not Automatically Meet Assurance Goals
 
-Một PoC có thể cho thấy một hành vi:
-- Gọi API trả dữ liệu không đúng tenant.
-- Một route cho phép thay đổi cấu hình khi không đủ quyền.
-- Một input đạt điều kiện lỗi theo advisory.
-- Một credential có quyền rộng hơn yêu cầu.
-- Một rule gateway có đường bypass trong lab.
+A PoC may demonstrate a behavior:
+- Calling an API returns cross-tenant data.
+- A route permits configuration changes without adequate rights.
+- An input triggers a vulnerable condition cited in an advisory.
+- A credential carries broader privileges than required.
+- A gateway rule exhibits a bypass path in a lab.
 
-Nhưng muốn kết luận có rủi ro thực tế, phải xác định:
-- Asset/deployment/version nào có điểm yếu?
-- Điều kiện khai thác và quyền attacker cần là gì?
-- Proof có xảy ra trên đúng trust boundary không?
-- Tác động tới dữ liệu, tính toàn vẹn hoặc vận hành ra sao?
-- Compensating controls có hiệu lực ở các đường khác không?
-- Những phần nào **chưa được kiểm**?
-- Bằng chứng có thể đối chiếu, không chứa secret/data thật ngoài cần thiết không?
+Yet concluding real-world risk requires establishing:
+- Which asset/deployment/version carries the weakness?
+- What are the exploitation prerequisites and required attacker privileges?
+- Did the proof cross the right trust boundary?
+- What is the impact on data, integrity, or operations?
+- Are compensating controls effective on alternate paths?
+- Which areas remain **untested**?
+- Is the evidence reconcilable without containing unnecessary real secrets/data?
 
-Trong dịch vụ **SECURITY_SECURITY_ASSURANCE**, controlled exploitation là một phương pháp **kiểm chứng bằng chứng**, phục vụ chuỗi **risk → objective → requirement → control → test → evidence → finding → remediation/retest**, không phải mục tiêu độc lập.
+Within **SECURITY_SECURITY_ASSURANCE**, controlled exploitation is an **evidence-verification method** serving the chain **risk → objective → requirement → control → test → evidence → finding → remediation/retest**, not a standalone end goal.
 
-### 1.2. Điều không phải controlled exploitation
+### 1.2. What Controlled Exploitation Is Not
 
-- Thử vào hệ thống ngoài scope “để xem có bị ảnh hưởng không”.
-- Dùng credential lấy từ rò rỉ mà chưa có phê duyệt xử lý.
-- Truy xuất hàng loạt PII chỉ để chứng minh data exposure.
-- Giữ quyền truy cập lâu dài, đặt backdoor/persistence.
-- Thử phá hoại dữ liệu, làm cạn tài nguyên hoặc gián đoạn hoạt động để tăng bằng chứng.
-- Mở rộng sang tenant/host bên thứ ba vì một redirect hoặc route tình cờ xuất hiện.
-- Tự “sửa” hệ thống hoặc xóa logs/finding trong quá trình kiểm chứng.
-- Chạy tool active scan/exploit ở production mà không biết side effects hay không có stop plan.
+- Probing out-of-scope systems "just to see if they are affected."
+- Using leaked credentials without formal handling approval.
+- Pulling bulk PII merely to prove data exposure.
+- Maintaining long-term access or planting backdoors/persistence.
+- Destroying data, exhausting resources, or disrupting operations to amplify proof.
+- Pivoting into third-party tenants/hosts because a redirect or route appeared.
+- Unilaterally "fixing" systems or deleting logs/findings during verification.
+- Running active scan/exploit tools in production without knowing side effects or having a stop plan.
 
-**Một kỹ thuật có thể hợp lệ trong lab nhưng không được phép ở production.** Authorization, environment và RoE quyết định giới hạn.
+**A technique valid in a lab may be prohibited in production.** Authorization, environment, and RoE define the boundaries.
 
-## 2. Phân biệt detection, validation, exploitation và impact
+## 2. Distinguishing Detection, Validation, Exploitation, and Impact
 
-| Cấp độ | Câu hỏi | Ví dụ evidence | Giới hạn |
-| --- | --- | --- | --- |
-| **Discovery** | Có dấu hiệu cấu hình/phiên bản dễ bị ảnh hưởng? | Scanner alert, package/version, header | Chưa xác minh behavior |
-| **Triage** | Finding có đúng asset và risk scenario? | Inventory, advisory applicability, code path | Có thể còn uncertainty |
-| **Validation** | Control/behavior có sai theo requirement? | Negative test, policy check, response diff | Không luôn chứng minh exploitability thực |
-| **Controlled exploitation** | Có thể đi qua trust boundary tới kết quả ngoài quyền, trong giới hạn đã duyệt? | Synthetic marker/fixture/side-effect test | Chỉ chứng minh scenario đã thực hiện |
-| **Impact assessment** | Hậu quả tiềm năng cho confidentiality/integrity/availability? | Data classification, threat model, scope | Không cần gây tác động thật |
-| **Retest** | Fix đã chặn scenario trên đúng artifact/deployment? | Same test/fixture và actual-state evidence | Không chứng minh mọi variant đều đã hết |
-| **Continuous monitoring** | Control còn hiệu lực khi environment đổi? | Policy/drift/change records | Không thay security testing |
+| Level | Question | Evidence Example | Limitation |
+|---|---|---|---|
+| **Discovery** | Are there signs of a vulnerable config/version? | Scanner alert, package/version, header | Runtime behavior unverified |
+| **Triage** | Does the finding match the right asset and risk scenario? | Inventory, advisory applicability, code path | Uncertainty may remain |
+| **Validation** | Does control/behavior violate the requirement? | Negative test, policy check, response diff | Does not always prove real exploitability |
+| **Controlled exploitation** | Can a trust boundary be crossed to an unauthorized outcome within approved limits? | Synthetic marker/fixture/side-effect test | Proves only the executed scenario |
+| **Impact assessment** | What are the potential consequences for confidentiality/integrity/availability? | Data classification, threat model, scope | Needs no real harm inflicted |
+| **Retest** | Did the fix block the scenario on the exact artifact/deployment? | Same test/fixture and actual-state evidence | Does not prove every variant is gone |
+| **Continuous monitoring** | Does the control stay effective as the environment changes? | Policy/drift/change records | Does not replace security testing |
 
-Trong nhiều trường hợp, **validation bằng test an toàn là đủ** để xác nhận finding; không cần chuyển sang một exploit sâu hơn. Quy tắc chuẩn là **bằng chứng tối thiểu đủ chứng minh**, không phải “luôn đi đến mức privilege cao nhất”.
+In many cases, **validation via safe testing suffices** to confirm a finding; escalating to deeper exploitation is unnecessary. The standard rule is **minimal sufficient proof**, never "always escalate to highest privilege."
 
-## 3. Nền tảng bắt buộc: authorization và Rules of Engagement
+## 3. Mandatory Foundation: Authorization and Rules of Engagement
 
-### 3.1. Authorization phải cụ thể
+### 3.1. Authorization Must Be Specific
 
-RoE hoặc engagement authorization cần nêu:
-- **Asset owner** và người có thẩm quyền cho phép, approval reference.
-- Hệ thống/host/domain, IP/port, route, cloud account và region được phép.
-- Production, staging, sandbox hay isolated lab.
-- Start/end time và timezone; điều kiện gia hạn.
-- Identity/test accounts, roles, tenants và credentials được cấp.
-- Loại kiểm thử được phép: read-only, negative authorization, limited active, manual PoC, controlled lab reproduction.
-- Hành vi cấm: phá dữ liệu, brute-force, persistence, malware deployment, stress/DoS, exfiltration, third-party pivot.
-- **Proof ceiling:** lượng dữ liệu, số record, số request và tác dụng phụ tối đa được duyệt.
-- Rate/concurrency/resource budget, schedule, maintenance windows.
-- Cơ chế phân biệt test traffic với abuse, source IP/correlation ID, liên hệ SOC.
-- Stop/kill switch và người có quyền yêu cầu dừng.
-- Recovery, backup/restore, rollback và incident handoff.
-- Cách lưu/che dữ liệu nhạy cảm trong evidence.
-- Quy trình xử lý khi phát hiện vấn đề ngoài scope hoặc rủi ro nghiêm trọng.
+The RoE or engagement authorization must specify:
+- **Asset owner**, authorizing authority, and approval reference.
+- Permitted systems/hosts/domains, IPs/ports, routes, cloud accounts, and regions.
+- Production, staging, sandbox, or isolated lab environment.
+- Start/end timestamps and timezone; extension rules.
+- Provisioned test identities/accounts, roles, tenants, and credentials.
+- Permitted test types: read-only, negative authorization, limited active, manual PoC, controlled lab reproduction.
+- Prohibited behaviors: data destruction, brute force, persistence, malware deployment, stress/DoS, exfiltration, third-party pivoting.
+- **Proof ceiling:** maximum approved data volume, record count, request count, and side effects.
+- Rate/concurrency/resource budgets, schedule, maintenance windows.
+- Mechanisms distinguishing test traffic from abuse, source IPs/correlation IDs, SOC contacts.
+- Stop/kill switch and individuals authorized to order a halt.
+- Recovery, backup/restore, rollback, and incident handoff.
+- Rules for storing/redacting sensitive data in evidence.
+- Procedures when discovering out-of-scope issues or critical risks.
 
-**Một ticket “pentest approved” mơ hồ không đủ** nếu không xác định kỹ thuật/phạm vi tác động. Với hệ thống liên quan bên thứ ba, cloud provider, payment hoặc dữ liệu nhạy cảm, cần kiểm tra nghĩa vụ hợp đồng/pháp lý và approval cần thiết theo tổ chức.
+**A vague "pentest approved" ticket is insufficient** without defining techniques and impact scope. For systems touching third parties, cloud providers, payments, or sensitive data, check contractual/legal obligations and required organizational approvals.
 
-### 3.2. Ma trận quyền minh họa
+### 3.2. Illustrative Authorization Matrix
 
-| Hoạt động | Isolated lab | Staging synthetic | Production |
-| --- | --- | --- | --- |
-| Đọc configuration/test evidence | Theo lab policy | Có phê duyệt | Theo quyền được cấp |
-| Negative authZ test với fixture | Có thể thực hiện | Thường phù hợp khi duyệt | Chỉ test đã được owner duyệt |
-| Active scanner | Có thể kiểm soát | Kiểm soát traffic/side effects | Không tự động cho phép |
-| Gọi state-changing endpoint | Dữ liệu reset được | Chỉ fixture/cleanup plan | Cần approval riêng và safety limits |
-| PoC tác động dịch vụ/privilege | Theo lab risk | Hạn chế và kiểm soát | Mặc định không thực hiện ngoài approval rõ |
-| Đọc PII/secret thật | Không cần | Không dùng thật | Không mở rộng truy xuất để “chứng minh” |
-| Persistence/lateral movement | Chỉ khi bài lab cho phép | Thường loại trừ | Không thực hiện nếu RoE không cho |
-| Third-party endpoints | Không | Mock/sandbox | Ngoài scope trừ khi có authorization độc lập |
+| Activity | Isolated Lab | Synthetic Staging | Production |
+|---|---|---|---|
+| Read configuration/test evidence | Per lab policy | Approved | Per granted access |
+| Negative authZ test with fixtures | Executable | Usually appropriate when approved | Only owner-approved tests |
+| Active scanner | Controllable | Traffic/side-effect controlled | Not automatically permitted |
+| Call state-changing endpoint | Resettable data | Fixtures/cleanup plan only | Needs separate approval and safety limits |
+| PoC affecting service/privileges | Per lab risk | Restricted and controlled | Prohibited by default without explicit approval |
+| Read real PII/secrets | Unnecessary | Do not use real data | Never expand access to "prove" |
+| Persistence/lateral movement | Only if lab permits | Typically excluded | Prohibited unless RoE allows |
+| Third-party endpoints | No | Mock/sandbox | Out of scope unless independently authorized |
 
-Đây là **ví dụ chính sách**, không tự tạo permission. Mọi thao tác đều phải khớp authorization thực tế.
+This is an **illustrative policy**, not self-granted permission. Every action must align with actual authorization.
 
-### 3.3. Trong tình huống chưa rõ
+### 3.3. When Conditions Are Unclear
 
-- **Không thử trước rồi xin phép sau.**
-- Dừng ở quan sát an toàn, ghi limitation hoặc yêu cầu scope review.
-- Không tự nâng privileges bằng cách dùng test account của người khác.
-- Không “lách” WAF, hệ thống giám sát hoặc các guardrails khi chưa có phê duyệt riêng.
-- Nếu cần chứng minh hơn giới hạn ban đầu, trình owner/risk assessor mở rộng RoE trước.
-- Khi phát hiện dữ liệu thật, **ngừng truy xuất**, bảo toàn bằng chứng tối thiểu, báo qua kênh đã duyệt.
+- **Never test first and ask permission later.**
+- Stop at safe observation, note the limitation, or request a scope review.
+- Never elevate privileges using someone else's test account.
+- Never "bypass" WAFs, monitoring systems, or guardrails without explicit approval.
+- If deeper proof beyond initial limits is needed, have the owner/risk assessor expand the RoE first.
+- Upon encountering real data, **halt retrieval**, preserve minimal evidence, and report via the approved channel.
 
-## 4. Threat model và proof threshold
+## 4. Threat Model and Proof Threshold
 
-### 4.1. Xác định mục tiêu kiểm chứng
+### 4.1. Defining Verification Objectives
 
-Một scenario nên có:
+A scenario should define:
 1. **Asset/entry point:** service, route, protocol, API version, worker/job.
-2. **Attacker model:** anonymous, authenticated user, tenant A, limited service identity.
-3. **Weakness hypothesis:** thiếu authZ object level, trust header từ client, resource isolation sai.
+2. **Attacker model:** anonymous, authenticated user, Tenant A, limited service identity.
+3. **Weakness hypothesis:** missing object-level authZ, trusting client headers, flawed resource isolation.
 4. **Preconditions:** session/token, feature flag, network reachability, fixture state.
 5. **Security objective:** confidentiality/integrity/availability/identity/data protection.
-6. **Expected control:** server-side authorization, scoped query, no unauthorized side effect.
-7. **Minimum proof:** một fixture request không hợp lệ dẫn tới marker chỉ định, hoặc denial đúng.
-8. **Stop boundary:** sau khi có đủ proof, không tiếp tục lấy records/tăng quyền.
-9. **Verification evidence:** request ID, response, sanitized logs, DB/job observation và timestamp.
-10. **Limits/uncertainty:** paths/roles/regions chưa test và những giả định.
+6. **Expected control:** server-side authorization, scoped query, zero unauthorized side effects.
+7. **Minimum proof:** one invalid fixture request yielding the designated marker, or proper denial.
+8. **Stop boundary:** once proof is achieved, stop pulling records/escalating privileges.
+9. **Verification evidence:** request ID, response, sanitized logs, DB/job observation, and timestamp.
+10. **Limits/uncertainty:** untested paths/roles/regions and assumptions.
 
-### 4.2. Proof threshold (ngưỡng chứng minh)
+### 4.2. Proof Threshold
 
-Đặt **mức bằng chứng cần thiết trước khi thử** để tránh bị cuốn vào việc thử ngày càng sâu:
+Set the **required evidence level before testing** to avoid drifting into deeper and deeper probing:
 
-| Mức | Mục tiêu | Ví dụ hợp lệ trong lab |
-| --- | --- | --- |
-| **P0 – Evidence only** | Xác minh control/config/phiên bản | Effective policy, trusted scanner finding |
-| **P1 – Harmless behavior** | Xác minh validation/deny behavior | Wrong-role request nhận deny đúng |
-| **P2 – Synthetic boundary proof** | Chứng minh trust boundary có thể bị vượt | Tenant A nhìn thấy marker giả của tenant B |
-| **P3 – Limited state-change proof** | Chứng minh unauthorized mutation trên fixture | Một giá trị giả bị sửa, có rollback/DB audit |
-| **P4 – Higher-impact proof** | Có thể ảnh hưởng service/dữ liệu/quyền thật | Không thực hiện nếu RoE không cấp phép rõ |
+| Level | Goal | Valid Example in Lab |
+|---|---|---|
+| **P0 – Evidence only** | Verify control/config/version | Effective policy, trusted scanner finding |
+| **P1 – Harmless behavior** | Verify validation/deny behavior | Wrong-role request receives proper denial |
+| **P2 – Synthetic boundary proof** | Prove a trust boundary can be crossed | Tenant A sees Tenant B's synthetic marker |
+| **P3 – Limited state-change proof** | Prove unauthorized mutation on fixture | One synthetic value altered, with rollback/DB audit |
+| **P4 – Higher-impact proof** | Could affect live service/data/privileges | Prohibited unless explicitly authorized by RoE |
 
-**Chọn mức thấp nhất đủ hỗ trợ claim.** Nếu P2 đã chứng minh lỗi cross-tenant, không cần truy xuất 10.000 hồ sơ thật. Với finding nghiêm trọng, có thể dừng ở P0/P1 nếu higher impact gây rủi ro, ghi uncertainty và bổ sung phân tích code/config.
+**Choose the lowest level sufficient to support the claim.** If P2 already proves a cross-tenant flaw, never dump 10,000 real records. For severe issues, stopping at P0/P1 is appropriate if higher impact poses risk—document uncertainty and add code/config analysis.
 
-### 4.3. Threat paths và trust boundaries
+### 4.3. Threat Paths and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -164,223 +164,223 @@ flowchart LR
     LOG -. "Observed side effects" .-> WRK
 ~~~
 
-Không nên chỉ nhìn HTTP status: một denied HTTP request vẫn có thể tạo job hoặc side effect trước khi trả lỗi. Trong bài test kiểm chứng, phải quan sát **API, queue, storage và audit** khi threat path bao gồm các thành phần đó.
+Never rely solely on HTTP status codes: a denied HTTP request might still spawn a job or side effect before returning an error. Verification tests must observe **API, queue, storage, and audit** when the threat path spans those components.
 
-## 5. Quyết định có cần exploit hay không
+## 5. Deciding Whether Exploitation Is Necessary
 
-### 5.1. Các câu hỏi trước bước chủ động
+### 5.1. Questions Before Active Steps
 
-- Finding đã đủ chứng cứ chỉ qua vendor advisory/actual package version chưa?
-- Có test configuration/server-side control nào ít ảnh hưởng hơn không?
-- Có thể tái hiện trong isolated lab hoặc staging với synthetic fixtures không?
-- Một request có thể làm thay đổi dữ liệu/queue/cache không?
-- Điều kiện exploit có gây crash, lockout, egress, scan storm hoặc external callback không?
-- Có cách chứng minh bằng **one-record marker** thay vì data extraction không?
-- Có người trực vận hành giám sát và quyền dừng ngay không?
-- RoE có cho phép đúng loại test, target/route/account/tenant không?
-- Evidence cần để triage/risk thật sự là gì?
-- Nếu thất bại, recovery có sẵn và đã được duyệt chưa?
+- Does a vendor advisory/actual package version already provide sufficient evidence?
+- Is there a lower-impact configuration/server-side control check available?
+- Can it be reproduced in an isolated lab or staging with synthetic fixtures?
+- Could one request mutate data/queues/caches?
+- Do exploitation conditions risk crashes, lockouts, egress, scan storms, or external callbacks?
+- Can it be proven via a **one-record marker** instead of data extraction?
+- Are operations observers monitoring with immediate stop authority?
+- Does the RoE authorize the exact test type, target/route/account/tenant?
+- What evidence is genuinely needed for triage/risk?
+- If something fails, is recovery ready and approved?
 
-Nếu thiếu một tiền đề quan trọng, không tự động tiếp tục; đánh dấu **INCONCLUSIVE/NEEDS_AUTHORIZATION** và bổ sung evidence.
+If a key prerequisite is missing, do not proceed automatically; mark **INCONCLUSIVE/NEEDS_AUTHORIZATION** and gather missing approvals/evidence.
 
-### 5.2. Decision tree
+### 5.2. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    F["Finding / exploitability hypothesis"] --> A{"Authorization và scope hợp lệ?"}
-    A -- "Không" --> STOP["Dừng và xin phê duyệt"]
-    A -- "Có" --> S{"Cần exploit để chứng minh?"}
-    S -- "Không" --> E["Configuration/code/advisory evidence"]
-    S -- "Có" --> L{"Có lab/synthetic proof ít tác động?"}
-    L -- "Có" --> T["Thiết kế minimal bounded test"]
-    L -- "Không" --> R["Owner/risk review, re-scope or INCONCLUSIVE"]
+    F["Finding / exploitability hypothesis"] --> A{"Authorization and scope valid?"}
+    A -- "No" --> STOP["Stop and request approval"]
+    A -- "Yes" --> S{"Exploit needed to prove?"}
+    S -- "No" --> E["Configuration/code/advisory evidence"]
+    S -- "Yes" --> L{"Low-impact lab/synthetic proof possible?"}
+    L -- "Yes" --> T["Design minimal bounded test"]
+    L -- "No" --> R["Owner/risk review, re-scope or INCONCLUSIVE"]
     T --> MON["Precheck + runtime monitoring"]
-    MON --> X{"Tác động trong proof ceiling?"}
-    X -- "Không" --> STOP
-    X -- "Có" --> RUN["Single controlled attempt"]
+    MON --> X{"Impact within proof ceiling?"}
+    X -- "No" --> STOP
+    X -- "Yes" --> RUN["Single controlled attempt"]
     RUN --> OBS["Collect minimal evidence"]
-    OBS --> C{"Proof đạt hoặc stop trigger?"}
-    C -- "Có" --> HALT["Dừng; không escalation ngoài RoE"]
-    C -- "Chưa" --> R
+    OBS --> C{"Proof achieved or stop trigger?"}
+    C -- "Yes" --> HALT["Stop; no escalation outside RoE"]
+    C -- "No" --> R
     E --> REPORT["Scoped risk finding/report"]
     HALT --> REPORT
     R --> REPORT
 ~~~
 
-## 6. Phân loại hoạt động theo mức độ rủi ro
+## 6. Classifying Activities by Risk Level
 
-| Nhóm | Ví dụ proof | Tác động cần quản lý |
-| --- | --- | --- |
-| Read-only configuration | TLS policy, session cookie, effective IAM | Metadata/secret exposure |
-| Negative authorization | Wrong-role/tenant synthetic request | Disclosure nếu control lỗi |
-| Input boundary | Invalid schema/type/size với payload nhỏ | Errors, log noise, resource usage |
-| State transition | Duplicate approval hoặc revoked entitlement trên fixture | Data integrity, queue/jobs |
-| File processing | Một file giả, kích thước giới hạn | Parser failures, storage/compute |
-| Outbound HTTP/SSRF boundary | Approved internal mock endpoint làm destination | Egress/trust boundary, không gọi external target |
-| Authentication/session | Expired/revoked test session | Rate limit/lockout, logs |
-| Cloud permissions | Read IAM simulation/effective policy and deny tests | Privilege scope; không khai thác account thật |
-| Infrastructure/service restart | Không cần cho thông thường | Availability và change control |
-| Privilege escalation/persistence | Chỉ simulated lab proof nếu phục vụ học tập | Mặc định loại khỏi engagement standard |
+| Category | Proof Example | Impact to Manage |
+|---|---|---|
+| Read-only configuration | TLS policy, session cookies, effective IAM | Metadata/secret exposure |
+| Negative authorization | Wrong-role/tenant synthetic request | Disclosure if control fails |
+| Input boundary | Invalid schema/type/size with small payload | Errors, log noise, resource usage |
+| State transition | Duplicate approval or revoked entitlement on fixture | Data integrity, queues/jobs |
+| File processing | Single synthetic file, bounded size | Parser failures, storage/compute |
+| Outbound HTTP/SSRF boundary | Approved internal mock endpoint as destination | Egress/trust boundary; never call external targets |
+| Authentication/session | Expired/revoked test session | Rate limits/lockouts, logs |
+| Cloud permissions | Read IAM simulation/effective policy and deny tests | Privilege scope; never exploit live accounts |
+| Infrastructure/service restart | Unnecessary for routine checks | Availability and change control |
+| Privilege escalation/persistence | Simulated lab proof only if educational | Excluded from standard engagements by default |
 
-Các kỹ thuật có khả năng gây gián đoạn, phá dữ liệu hoặc lan truyền không phù hợp với một bài thực hành thông thường. Khi rủi ro cao, ưu tiên **architecture review, configuration tests, mock service hoặc manual proof** thay vì thử ảnh hưởng thật.
+Techniques risking disruption, data destruction, or lateral spread are unsuitable for routine exercises. When risk is high, prefer **architecture review, configuration checks, mock services, or manual proofs** over testing live impact.
 
-## 7. Safe proof design: chứng minh bằng một marker vô hại
+## 7. Safe Proof Design: Proving with a Harmless Marker
 
-### 7.1. Một synthetic object
+### 7.1. A Synthetic Object
 
-Giả sử trong test database tạo:
+Suppose the test database holds:
 - Tenant `TENANT_A`, user `user-a`.
 - Tenant `TENANT_B`, user `user-b`.
-- Report `report-b-synthetic` có nội dung `SYNTHETIC_MARKER_B_001`, **không phải dữ liệu thật**.
-- Object ownership và expected access matrix đã được owner xác nhận.
+- Report `report-b-synthetic` containing `SYNTHETIC_MARKER_B_001`, **not real data**.
+- Object ownership and expected access matrix confirmed by the owner.
 
 Scenario:
-- User A được phép gọi API với session test của A.
-- Điều chỉnh **chỉ object ID test được owner cấp** trong request đã approved để tham chiếu `report-b-synthetic`.
-- Expected: deny hoặc conceal existence theo policy; không trả marker của B.
-- Nếu response hoặc downstream export có marker của B, đã có proof về cross-tenant control failure trong test scope.
+- User A calls the API with A's authorized test session.
+- Adjust **only the owner-supplied test object ID** in the approved request to reference `report-b-synthetic`.
+- Expected: deny or conceal existence per policy; never return B's marker.
+- If the response or downstream export contains B's marker, cross-tenant control failure is proven within test scope.
 
-**Dừng sau khi quan sát đủ một proof.** Không tăng số lượng IDs, không thử account thật hoặc export toàn bộ records.
+**Stop immediately after observing one sufficient proof.** Do not enumerate further IDs, test real accounts, or export bulk records.
 
-### 7.2. Proof không cần dữ liệu thật
+### 7.2. Proofs Without Real Data
 
-| Security claim | Proof tối thiểu | Không cần làm |
-| --- | --- | --- |
-| Tenant isolation | Deny hoặc one-marker test trên synthetic resource | Đọc customer records |
-| Export authorization | No-job/no-file side effect khi requester thiếu quyền | Tải bulk export thật |
-| Role-based access | Wrong-role request bị deny | Dùng admin account không thuộc scope |
-| Audit integrity | Unauthorized action bị log đúng metadata đã chuẩn hóa | Gây sự cố để đo logs |
-| Sensitive data minimization | Synthetic secret field không xuất hiện | Truy cập real secrets |
-| Webhook replay policy | Synthetic request ID bị từ chối khi duplicate | Replay thông điệp thật |
-| Storage access scope | Test object/prefix chỉ đọc được bởi role được cấp | Liệt kê bucket dữ liệu thật |
-| Process isolation | Policy/test harness deny forbidden action | Chạy code tăng quyền trên production |
+| Security Claim | Minimal Proof | What Not to Do |
+|---|---|---|
+| Tenant isolation | Deny or one-marker test on synthetic resource | Read customer records |
+| Export authorization | No-job/no-file side effect when requester lacks rights | Pull real bulk exports |
+| Role-based access | Wrong-role request denied | Use out-of-scope admin accounts |
+| Audit integrity | Unauthorized action logged with standardized metadata | Cause an outage to test logging |
+| Sensitive data minimization | Synthetic secret field absent | Access live secrets |
+| Webhook replay policy | Synthetic request ID rejected on duplicate | Replay real messages |
+| Storage access scope | Test object/prefix readable only by granted role | List live data buckets |
+| Process isolation | Policy/test harness denies forbidden action | Run privilege-escalation code in production |
 
-### 7.3. Giới hạn PoC
+### 7.3. PoC Limits
 
-- Đánh dấu test data bằng namespace/marker rõ.
-- Đặt maximum requests, maximum records và time window.
-- Không giữ sensitive responses; dùng redacted evidence hoặc hashed references nếu phù hợp.
-- Không thực hiện credential dumping, persistence hoặc lateral movement trừ khi có một engagement chuyên biệt cho phép rõ và safety plan riêng.
-- Không tận dụng một weakness để mở rộng discovery vượt assets được duyệt.
-- Nếu có data disclosure thật ngoài dự kiến, **ngừng, ghi metadata tối thiểu, báo owner và bảo vệ evidence**, không tiếp tục thu thập.
+- Tag test data with explicit namespaces/markers.
+- Enforce maximum requests, maximum records, and a time window.
+- Avoid keeping sensitive responses; use redacted evidence or hashed references where suitable.
+- Never perform credential dumping, persistence, or lateral movement unless a dedicated engagement explicitly authorizes it with a safety plan.
+- Never leverage one weakness to expand discovery past approved assets.
+- If unexpected live data disclosure occurs, **stop, log minimal metadata, notify the owner, and protect evidence**—do not keep collecting.
 
-## 8. Test accounts, identities và authorization context
+## 8. Test Accounts, Identities, and Authorization Context
 
-### 8.1. Bộ identity cho một case study web/API
+### 8.1. Identity Set for a Web/API Case Study
 
-| Persona | Quyền theo policy | Mục đích |
-| --- | --- | --- |
-| Anonymous | Không truy cập protected resources | Authentication boundary |
-| User A tenant A | Xem report thuộc A | Positive fixture |
-| User B tenant B | Xem report thuộc B | Negative cross-tenant fixture |
-| Support no-case | Không xem report khách hàng | Privilege boundary |
-| Support with approved case | Chỉ report/case/time được phép | Conditional authorization |
-| Auditor | Xem metadata kiểm toán, không payload | Field-level authorization |
-| Export worker | Chỉ job/prefix được gán | Service-to-service authorization |
-| Admin test | Chỉ các controls đã approved | Privileged workflow review |
+| Persona | Policy Permissions | Purpose |
+|---|---|---|
+| Anonymous | No access to protected resources | Authentication boundary |
+| User A Tenant A | View reports belonging to A | Positive fixture |
+| User B Tenant B | View reports belonging to B | Negative cross-tenant fixture |
+| Support no-case | Cannot view customer reports | Privilege boundary |
+| Support with approved case | Only permitted report/case/window | Conditional authorization |
+| Auditor | View audit metadata, not payloads | Field-level authorization |
+| Export worker | Only assigned jobs/prefixes | Service-to-service authorization |
+| Admin test | Approved controls only | Privileged workflow review |
 
-### 8.2. Không dùng thông tin do client tự khai làm quyền
+### 8.2. Never Trust Client-Declared Authorization Context
 
-Một client có thể gửi tenant ID, role hoặc resource owner trong path/query/header. Server phải xác định quyền từ **trusted principal và business policy**, không tin một header do client sửa. Test controlled exploitation nên kiểm:
-- Principal từ token/session được xác thực thật.
-- Resource thuộc tenant/owner đã biết từ fixture.
-- Request claim/headers có thể sai nhưng server vẫn deny.
-- Denied request không tạo side effect tại DB/queue/storage.
-- Cùng scenario được kiểm với API v1/v2 hoặc internal path khi trong scope.
+A client may send a tenant ID, role, or resource owner in the path, query, or header. The server must derive permissions from the **trusted principal and business policy**, never trusting a client-modifiable header. Controlled exploitation tests should check:
+- Principal comes from a genuinely verified token/session.
+- Resource tenant/owner is known from fixtures.
+- Manipulated request claims/headers still result in denial.
+- Denied requests leave zero side effects in DB/queue/storage.
+- The same scenario holds across API v1/v2 or internal paths when in scope.
 
-### 8.3. Có thể test authentication flow đến đâu?
+### 8.3. How Far Can Authentication Flows Be Tested?
 
-- Invalid/expired token, revoked role, cross-tenant fixtures: có thể kiểm có giới hạn trong environment đã được duyệt.
-- MFA/reset/account lockout: cần test accounts và rate/budget để tránh khóa người dùng thật.
-- Password guessing/stuffing: không là mặc định của controlled exploitation, yêu cầu authorization riêng; ưu tiên policy/lockout simulation.
-- Cloud/service identities: dùng test principal và deny tests; không mượn compromised production secret.
+- Invalid/expired tokens, revoked roles, cross-tenant fixtures: testable within limits in an approved environment.
+- MFA/resets/account lockouts: require dedicated test accounts and rate/budgets to avoid locking real users.
+- Password guessing/stuffing: not default in controlled exploitation; requires separate authorization—prefer policy/lockout simulation.
+- Cloud/service identities: use test principals and deny tests; never borrow compromised production secrets.
 
-## 9. Đảm bảo an toàn vận hành
+## 9. Ensuring Operational Safety
 
-### 9.1. Pre-flight checklist
+### 9.1. Pre-Flight Checklist
 
-- [ ] Scope, RoE và authorization đã xác nhận còn hiệu lực.
-- [ ] Tài sản, owner, environment, release ID và test route chính xác.
-- [ ] Threat scenario và **proof threshold** được review.
-- [ ] Synthetic fixtures/test credentials được cấp và có expiry.
-- [ ] Không có target/redirect/callback ngoài scope.
-- [ ] Hạn mức traffic, time, concurrency, memory/CPU phù hợp.
-- [ ] Không có operation phá dữ liệu/truy cập thông tin thật.
-- [ ] On-call/SOC và incident contact có sẵn.
-- [ ] Monitoring nguồn telemetry là healthy.
-- [ ] Có rollback/restore/cleanup path đã kiểm.
-- [ ] Có stop conditions và ai được quyền dừng.
-- [ ] Evidence capture bảo vệ khỏi PII/token leak.
+- [ ] Scope, RoE, and authorization confirmed active.
+- [ ] Assets, owners, environment, release ID, and test routes verified.
+- [ ] Threat scenario and **proof threshold** reviewed.
+- [ ] Synthetic fixtures/test credentials provisioned with expiry.
+- [ ] Zero out-of-scope targets/redirects/callbacks.
+- [ ] Traffic, time, concurrency, and memory/CPU budgets set.
+- [ ] Zero data-destructive or live-data operations.
+- [ ] On-call/SOC and incident contacts available.
+- [ ] Monitoring telemetry sources healthy.
+- [ ] Rollback/restore/cleanup paths tested.
+- [ ] Stop conditions and stop authorities defined.
+- [ ] Evidence capture protected against PII/token leaks.
 
-### 9.2. Stop conditions
+### 9.2. Stop Conditions
 
-Dừng nếu:
-- Route phản hồi dữ liệu người dùng thật ngoài fixture.
-- Tool/test đang vượt request/time/data budget.
-- Tăng latency/5xx, resource saturation, queue backlog hoặc service alert.
-- Account bị khóa, session có identity lạ, token/secret bị lộ.
-- Request redirect sang hệ thống bên thứ ba ngoài scope.
-- Job/file/email/payment thật được tạo không như plan.
-- Recovery/cleanup không thực hiện được.
-- Thấy dấu hiệu actor khác đang khai thác hoặc incident.
-- Người phụ trách vận hành hoặc system owner yêu cầu dừng.
+Stop if:
+- A route returns real user data outside fixtures.
+- Tools/tests exceed request/time/data budgets.
+- Latency/5xx spikes, resource saturation, queue backlogs, or service alerts trigger.
+- Accounts lock out, sessions show unexpected identities, or tokens/secrets leak.
+- Requests redirect to an out-of-scope third-party system.
+- Real jobs/files/emails/payments are generated unexpectedly.
+- Recovery/cleanup fails.
+- Indicators of another actor exploiting or an active incident appear.
+- Operations or the system owner requests a halt.
 
-**Không cần chờ đủ bằng chứng** nếu đã gặp stop trigger. Bảo vệ hệ thống và báo cáo event đúng kênh ưu tiên hơn hoàn thành PoC.
+**Do not wait to finish gathering proof** if a stop trigger fires. Protecting the system and reporting via the right channel take precedence over completing a PoC.
 
-### 9.3. “Kill switch” và liên hệ
+### 9.3. "Kill Switch" and Contacts
 
-Một runbook nên có:
+A runbook should include:
 - Scan/test run ID, operator, on-call contact.
-- Stop command hoặc khả năng ngừng test runner/traffic ở nguồn, không ảnh hưởng production pipeline khác.
-- Biện pháp revoke test account/token, block synthetic traffic nếu cần.
-- Cách tắt synthetic job/queue consumer được dùng trong lab.
-- Khi nào liên hệ security incident response.
-- Người phê duyệt restart engagement sau điều tra.
-- Nơi ghi timeline, affected resources và recovery evidence.
+- Stop command or ability to cut test runner/traffic at source without disrupting unrelated production pipelines.
+- Steps to revoke test accounts/tokens or block synthetic traffic if needed.
+- How to shut down synthetic jobs/queue consumers used in the lab.
+- When to contact security incident response.
+- Who authorizes restarting the engagement post-investigation.
+- Where timelines, affected resources, and recovery evidence are logged.
 
-Không cài “kill switch” dưới dạng backdoor hoặc cơ chế có quyền truy cập ngoài policy. Stop mechanism phải thuộc hạ tầng điều khiển hợp lệ của engagement.
+Never implement a "kill switch" as a backdoor or out-of-policy privileged mechanism. Stop mechanisms must belong to the engagement's legitimate control infrastructure.
 
-## 10. Thu thập evidence nhưng không tạo rò rỉ mới
+## 10. Collecting Evidence Without Creating New Leaks
 
-Bằng chứng cần đủ để reviewer phân biệt **đã quan sát được điều gì** với **đã suy luận ra điều gì**.
+Evidence must let reviewers distinguish **what was observed** from **what was inferred**.
 
-| Thành phần | Nên có | Tránh |
-| --- | --- | --- |
-| Test identity | Persona/test-account reference | Raw password/token |
-| Target | Service, route, environment, deployment ID/digest | Nội dung host ngoài scope |
-| Preconditions | Synthetic fixture state, role, tenant | PII thật hoặc credentials |
-| Test action | Method, sanitized request/parameter diff | Payload gây ảnh hưởng ngoài cần thiết |
-| Response | Status, allowed fields, synthetic marker, request ID | Toàn bộ response nhạy cảm |
-| Side effects | DB/job/storage audit row IDs trong sandbox | Dump dữ liệu bulk |
-| Operational | Rate, timestamp, alerts, stop state | Logs chứa secret để public |
-| Result | PASS/FAIL/INCONCLUSIVE và confidence | Claim “đã chiếm toàn bộ hệ thống” vô căn cứ |
-| Review | Tester, reviewer, tool/build metadata | Self-attestation không có source |
+| Component | Include | Avoid |
+|---|---|---|
+| Test identity | Persona/test-account reference | Raw passwords/tokens |
+| Target | Service, route, environment, deployment ID/digest | Contents of out-of-scope hosts |
+| Preconditions | Synthetic fixture state, role, tenant | Real PII or credentials |
+| Test action | Method, sanitized request/parameter diff | Unnecessarily impactful payloads |
+| Response | Status, allowed fields, synthetic marker, request ID | Full sensitive response bodies |
+| Side effects | Sandbox DB/job/storage audit row IDs | Bulk data dumps |
+| Operational | Rate, timestamp, alerts, stop state | Public logs containing secrets |
+| Result | PASS/FAIL/INCONCLUSIVE and confidence | Unsubstantiated "full system compromise" claims |
+| Review | Tester, reviewer, tool/build metadata | Unsourced self-attestation |
 
-### 10.1. Chain of custody
+### 10.1. Chain of Custody
 
-Đối với phát hiện có ảnh hưởng lớn:
-1. Dùng timestamp nhất quán (UTC) và stable test IDs.
-2. Gắn request/response/log samples với test run/deployment.
-3. Giữ bản gốc tại evidence store có access control, encryption và retention phù hợp.
-4. Tạo bản sanitized cho issue tracker/engineering review.
-5. Có checksum/signature hoặc cơ chế bảo đảm integrity của evidence nếu policy yêu cầu.
-6. Ghi ai đã truy cập, sửa/redact và phê duyệt kết luận.
-7. Không chỉnh sửa raw evidence làm mất khả năng giải thích hành vi ban đầu.
+For high-impact findings:
+1. Use consistent timestamps (UTC) and stable test IDs.
+2. Link request/response/log samples to the test run/deployment.
+3. Keep originals in an evidence store with appropriate access controls, encryption, and retention.
+4. Produce sanitized copies for issue trackers/engineering reviews.
+5. Maintain checksums/signatures or integrity protections if policy requires.
+6. Log who accessed, edited/redacted, and approved conclusions.
+7. Never alter raw evidence in ways that obscure initial observed behavior.
 
-### 10.2. Khi vô tình nhìn thấy sensitive data thật
+### 10.2. When Live Sensitive Data Appears Accidentally
 
-- Ngừng truy xuất và không sao chép thêm.
-- Ghi **số lượng/loại dữ liệu tối thiểu**, không giữ payload khi không cần.
-- Theo incident/privacy procedure của tổ chức.
-- Bảo vệ và giới hạn access của mọi evidence đã thu.
-- Thu hồi/revoke credentials nếu lộ theo quy trình.
-- Đánh giá thông báo/trách nhiệm pháp lý với đội chuyên trách, không tự kết luận.
+- Halt retrieval and make no further copies.
+- Record **minimal count/type of data** without retaining payloads unnecessarily.
+- Follow the organization's incident/privacy procedure.
+- Protect and restrict access to all captured evidence.
+- Revoke/rotate exposed credentials per procedure.
+- Assess notification/legal duties with specialized teams rather than guessing unilaterally.
 
-Dữ liệu thật không phải điều kiện tiên quyết để chứng minh vulnerability nếu có cách dùng synthetic fixture/metadata.
+Live data is never a prerequisite to prove a vulnerability when synthetic fixtures/metadata suffice.
 
-## 11. Một quy trình controlled exploitation có thể kiểm toán
+## 11. An Auditable Controlled Exploitation Process
 
-### 11.1. Các giai đoạn
+### 11.1. Phases
 
 ~~~mermaid
 flowchart TD
@@ -389,137 +389,137 @@ flowchart TD
     PREP --> PRE["Prechecks: identity, deployment, source health"]
     PRE --> TEST["One bounded proof attempt"]
     TEST --> WATCH{"Stop trigger / effect beyond ceiling?"}
-    WATCH -- "Có" --> STOP["Stop, contain, notify, preserve minimal evidence"]
-    WATCH -- "Không" --> OBS["Observe expected vs actual and side effects"]
-    OBS --> ENOUGH{"Evidence đủ để kết luận?"}
-    ENOUGH -- "Có" --> CLOSE["Stop further exploitation; record finding"]
-    ENOUGH -- "Không" --> REVIEW["Reviewer/owner approve additional scope or INCONCLUSIVE"]
+    WATCH -- "Yes" --> STOP["Stop, contain, notify, preserve minimal evidence"]
+    WATCH -- "No" --> OBS["Observe expected vs actual and side effects"]
+    OBS --> ENOUGH{"Evidence sufficient to conclude?"}
+    ENOUGH -- "Yes" --> CLOSE["Stop further exploitation; record finding"]
+    ENOUGH -- "No" --> REVIEW["Reviewer/owner approve additional scope or INCONCLUSIVE"]
     CLOSE --> RISK["Impact/risk triage + remediation"]
     RISK --> RETEST["Retest on fixed deployment"]
     RETEST --> ASSURANCE["Assurance claim with limitations"]
 ~~~
 
-### Giai đoạn A – Lập claim và kiểm tra phạm vi
+### Phase A – Establish Claim and Check Scope
 
-- Mô tả asset, route, authorization context và security objective.
-- Nêu requirement, expected behavior và bằng chứng cần có.
-- Xác nhận approved RoE, scope, thời hạn và limits.
-- Xác định proof level P0/P1/P2/P3 được phép; không tự tăng level nếu proof chưa đủ.
-- Lập danh mục excluded operations, external targets và required emergency contacts.
+- Describe asset, route, authorization context, and security objective.
+- State requirement, expected behavior, and needed evidence.
+- Confirm approved RoE, scope, timeframe, and limits.
+- Pin permitted proof level P0/P1/P2/P3; never self-escalate levels if proof falls short.
+- List excluded operations, external targets, and required emergency contacts.
 
-### Giai đoạn B – Chuẩn bị fixture và safety controls
+### Phase B – Prepare Fixtures and Safety Controls
 
-- Thiết lập synthetic tenants, roles, resources và reset procedure.
-- Xác nhận test account không có quyền ngoài yêu cầu.
-- Gắn build ID/digest, gateway version và feature flags của target.
-- Chụp baseline về trạng thái test DB/queue/storage nếu có state-changing workflow.
-- Xác minh logs/audit/APM/SOC có thể thấy test run ID.
-- Đặt request/data/time budget và cảnh báo vượt ngưỡng.
+- Provision synthetic tenants, roles, resources, and reset procedures.
+- Confirm test accounts carry no excess privileges.
+- Pin target build ID/digest, gateway version, and feature flags.
+- Capture a baseline of test DB/queue/storage state for state-changing workflows.
+- Verify logs/audit/APM/SOC capture the test run ID.
+- Configure request/data/time budgets and threshold alerts.
 
-### Giai đoạn C – Thực hiện proof tối thiểu
+### Phase C – Execute Minimal Proof
 
-- Gửi **một test case được phê duyệt** với input đã chọn.
-- Không tự mở rộng scan hoặc thử brute force các identifiers.
-- Ghi expected vs actual behavior; kiểm side effects nếu liên quan.
-- Nếu đã vượt trust boundary theo proof threshold, **dừng**.
-- Nếu tool/network/session lỗi, phân loại NOT_RUN/INCONCLUSIVE, không đoán FAIL/PASS.
-- Nếu có data thật hoặc stop trigger, không tiếp tục và thông báo.
+- Send **one approved test case** with selected input.
+- Never self-expand scans or brute-force identifiers.
+- Log expected vs. actual behavior; check side effects where relevant.
+- Once the trust boundary crossing is proven per threshold, **stop**.
+- If tools/network/sessions fail, classify NOT_RUN/INCONCLUSIVE—never guess FAIL/PASS.
+- If live data or a stop trigger occurs, stop immediately and notify.
 
-### Giai đoạn D – Phân loại và báo cáo
+### Phase D – Classify and Report
 
-- Confirmation: evidence có hỗ trợ hypothesis không?
-- Reproducibility: có thể kiểm tra lại trên fixture mà không tăng tác động?
-- Exploit prerequisites: cần quyền/điều kiện nào?
-- Coverage limitations: phiên bản, endpoint, roles/tenants/regions chưa kiểm.
-- Root cause: authorization, trusted boundary, config, patch hoặc business workflow.
-- Risk: likelihood/exposure/impact và control effectiveness.
+- Confirmation: does evidence support the hypothesis?
+- Reproducibility: can it be re-verified on fixtures without raising impact?
+- Exploit prerequisites: what privileges/conditions are needed?
+- Coverage limitations: untested versions, endpoints, roles/tenants/regions.
+- Root cause: authorization, trust boundary, config, patch, or business workflow.
+- Risk: likelihood/exposure/impact and control effectiveness.
 - Owner/remediation/acceptance/retest plan.
 
-### Giai đoạn E – Retest và assurance
+### Phase E – Retest and Assurance
 
-- Sửa trên source/config/identity policy phù hợp.
-- Triển khai artifact mới với digest được ghi.
-- Lặp **test scenario cũ**, giữ expected behavior và fixture.
-- Kiểm tra có bypass đường khác hay không theo test plan.
-- So sánh before/after evidence và xác minh actual runtime.
-- Đóng finding khi acceptance đạt; không đóng chỉ vì scanner không báo.
+- Remediate in the right source/config/identity policy.
+- Deploy updated artifact with recorded digest.
+- Repeat the **original test scenario**, keeping expected behavior and fixtures.
+- Check for bypasses on alternate paths per test plan.
+- Compare before/after evidence and verify live runtime.
+- Close finding when acceptance passes; never close solely because a scanner stopped alerting.
 
-## 12. Các loại weakness và phương pháp proof tối thiểu
+## 12. Weakness Categories and Minimal Proof Methods
 
-### 12.1. Authorization và broken object-level access
+### 12.1. Authorization and Broken Object-Level Access
 
-**Hypothesis:** Actor A có thể đọc hoặc thao tác object B ngoài phạm vi.
+**Hypothesis:** Actor A can read or manipulate out-of-scope Object B.
 
-**Minimum proof:** Trên lab có hai tenants giả, gửi một request tới fixture do tenant B sở hữu, quan sát deny theo policy. Nếu marker B xuất hiện, finding confirmed **trong scope đó**; không cần tìm thêm object IDs hoặc xem record thật.
+**Minimum proof:** In a lab with two synthetic tenants, send one request to a Tenant B-owned fixture and check policy denial. If B's marker appears, the finding is confirmed **within that scope**—no need to hunt for more object IDs or view real records.
 
-**Evidence:** request ID, actor identity, object owner from fixture, expected policy, sanitized response và no-side-effect result.
+**Evidence:** request ID, actor identity, fixture object owner, expected policy, sanitized response, and no-side-effect confirmation.
 
-**Limitations:** Không tự suy kết quả này đúng cho mọi HTTP methods, bulk endpoint, workers hoặc cache; tạo scenarios bổ sung theo risk.
+**Limitations:** Do not assume this holds for all HTTP methods, bulk endpoints, workers, or caches; add scenarios per risk.
 
-### 12.2. Authentication/session
+### 12.2. Authentication/Session
 
-**Hypothesis:** Expired/revoked credential vẫn được ứng dụng chấp nhận.
+**Hypothesis:** Expired/revoked credentials are still accepted by the application.
 
-**Minimum proof:** Dùng synthetic test token/session được IdP cấp cho test environment, đặt trạng thái expired/revoked theo fixture và gọi một endpoint vô hại.
+**Minimum proof:** Use a synthetic test token/session issued by a test-environment IdP, set expired/revoked state per fixture, and call a harmless endpoint.
 
-**Evidence:** token metadata đã redacted, issuer/audience policy version, expected deny, response và audit.
+**Evidence:** redacted token metadata, issuer/audience policy version, expected denial, response, and audit log.
 
-**Không cần:** lấy token của user khác, đoán mật khẩu thật hoặc tạo account lockout.
+**Unnecessary:** stealing another user's token, guessing real passwords, or locking real accounts.
 
-### 12.3. Input handling/injection
+### 12.3. Input Handling/Injection
 
-**Hypothesis:** Input không tin cậy có thể thay đổi ý nghĩa xử lý hoặc đi qua validation.
+**Hypothesis:** Untrusted input can alter processing semantics or bypass validation.
 
-**Minimum proof:** Static/config review, parameterization check và các test inputs **không phá hủy** trong sandbox. Nếu có test behavior bất thường, không tự tăng payload tới mức truy xuất dữ liệu, thực thi lệnh hoặc gây lỗi lớn.
+**Minimum proof:** Static/config review, parameterization checks, and **non-destructive** test inputs in a sandbox. If anomalous behavior appears, never escalate payloads to dump data, run commands, or trigger major errors.
 
-**Evidence:** expected schema/validation response, sanitized error, code path hoặc effective config, reviewer finding.
+**Evidence:** expected schema/validation response, sanitized error, code path or effective config, reviewer finding.
 
-**Không cần:** chạy payload thực thi tùy ý trên production để “chứng minh RCE”. Với điểm yếu có khả năng nguy hiểm cao, chứng cứ từ isolated lab và architecture review có thể đủ để yêu cầu remediation.
+**Unnecessary:** running arbitrary execution payloads on production to "prove RCE." For high-danger weaknesses, isolated lab proof plus architecture review suffices to mandate remediation.
 
-### 12.4. File upload và xử lý dữ liệu
+### 12.4. File Upload and Data Processing
 
-**Hypothesis:** File vượt format/size/type policy hoặc được lưu ngoài tenant boundary.
+**Hypothesis:** Files bypass format/size/type policy or save outside tenant boundaries.
 
-**Minimum proof:** Một synthetic file định dạng kiểm thử nhỏ, upload trong sandbox với quyền đúng/sai; kiểm validation, storage key, resource owner và cleanup.
+**Minimum proof:** Upload one small benign synthetic test file in a sandbox with valid/invalid rights; check validation, storage key, resource owner, and cleanup.
 
-**Evidence:** fixture hash, request, response, storage metadata. Không upload nội dung độc hại hoặc tập tin phá hoại vào hệ thống thật.
+**Evidence:** fixture hash, request, response, storage metadata. Never upload malicious content or parser-destroying files to live systems.
 
-### 12.5. Outbound request/SSRF boundary
+### 12.5. Outbound Request/SSRF Boundary
 
-**Hypothesis:** Server-side component có thể gọi destination không thuộc allowlist.
+**Hypothesis:** A server-side component can call destinations outside the allowlist.
 
-**Minimum proof:** Dùng **mock endpoint nội bộ của môi trường lab được cấp quyền**, kiểm log/correlation ở mock và egress allow/deny policies. Không gọi metadata service, cloud credentials endpoints hoặc internal targets ngoài scope.
+**Minimum proof:** Use an **authorized internal lab mock endpoint**, inspecting mock logs/correlation and egress allow/deny policies. Never call cloud metadata services, credential endpoints, or out-of-scope internal targets.
 
-**Evidence:** mock request ID, effective egress policy, deny/allow test, destinations thuộc allowlist.
+**Evidence:** mock request ID, effective egress policy, deny/allow tests, allowlisted destinations.
 
 ### 12.6. Misconfiguration/IAM
 
-**Hypothesis:** Một service identity có quyền rộng hơn requirement.
+**Hypothesis:** A service identity holds broader permissions than required.
 
-**Minimum proof:** Effective IAM policy review + authorization simulation/deny tests trên tài nguyên giả. Không cần thực hiện privileged mutation hoặc truy xuất secrets để chứng minh wildcard permissions.
+**Minimum proof:** Effective IAM policy review + authorization simulation/deny tests on synthetic resources. No privileged mutations or secret extraction needed to prove wildcard permissions.
 
 **Evidence:** policy diff, test principal, simulated resource and decision, ownership mapping.
 
-### 12.7. Business workflow
+### 12.7. Business Workflow
 
-**Hypothesis:** Một user có thể bỏ qua approval/state transition.
+**Hypothesis:** A user can bypass approvals/state transitions.
 
-**Minimum proof:** Tạo synthetic workflow ở trạng thái `DRAFT`, `SUBMITTED`, `APPROVED` theo fixture và thực hiện một thao tác out-of-order được phê duyệt. Quan sát expected deny và DB/job/audit.
+**Minimum proof:** Create synthetic workflows in `DRAFT`, `SUBMITTED`, `APPROVED` fixture states and execute one approved out-of-order action. Observe expected denial and DB/job/audit state.
 
 **Evidence:** state transition matrix, event logs, side effects, retest.
 
-### 12.8. Availability-related weakness
+### 12.8. Availability-Related Weaknesses
 
-Nếu một giả thuyết đòi hỏi tạo tải hoặc crash để xác minh, **không mặc định thử**. Ưu tiên code/design analysis, giới hạn tài nguyên, load model và isolated performance lab. Stress/DoS production đòi RoE riêng và bảo đảm continuity; không thuộc proof mặc định.
+If verifying a hypothesis requires generating load or crashing a service, **never test by default**. Prefer code/design analysis, resource limits, load modeling, and isolated performance labs. Production stress/DoS requires a separate RoE and continuity guarantees—never standard proof.
 
-## 13. Multi-step attack paths và giới hạn chaining
+## 13. Multi-Step Attack Paths and Chaining Limits
 
-Một chuỗi có thể gồm:
+A chain may look like:
 
 ~~~text
-Weakness A: API tin tenant ID từ client
-  -> Weakness B: export job chỉ kiểm tra lúc enqueue
-  -> Weakness C: worker không kiểm lại resource ownership
+Weakness A: API trusts client-supplied tenant ID
+  -> Weakness B: export job checks permission only at enqueue
+  -> Weakness C: worker skips re-checking resource ownership
   -> Potential impact: cross-tenant export
 
 Controlled proof boundary:
@@ -531,78 +531,78 @@ Controlled proof boundary:
   - Stop once unauthorized job/file behavior is established
 ~~~
 
-### 13.1. Vì sao một finding đơn lẻ đôi khi chưa đủ?
+### 13.1. Why a Single Finding Is Sometimes Insufficient
 
-- Một endpoint có thể trả `202 Accepted` nhưng worker sau đó deny.
-- Một gateway có thể deny nhưng internal service route khác vẫn reachable.
-- Một user có thể đổi client-side tenant selector nhưng server query đã scope đúng.
-- Header cho phép arbitrary data không đồng nghĩa backend có thể thực thi lệnh.
-- Scanner có thể report outdated version nhưng vendor đã backport patch.
+- An endpoint may return `202 Accepted` while the worker later denies.
+- A gateway may deny while an internal service route remains directly reachable.
+- A user may tamper with a client-side tenant selector while server queries still scope properly.
+- A header accepting arbitrary input does not automatically mean the backend executes commands.
+- A scanner may flag an outdated version despite vendor-backported patches.
 
-Nếu impact phụ thuộc bước thứ hai, có thể kiểm **trạng thái đầu ra vô hại** trong sandbox, nhưng không tự leo thang sang tài sản khác.
+If impact depends on a second step, you may verify a **harmless output state** in a sandbox, without unilaterally pivoting to other assets.
 
-### 13.2. Chaining yêu cầu phê duyệt theo từng trust boundary
+### 13.2. Chaining Requires Approval at Each Trust Boundary
 
-| Chặng | Tài sản/boundary | Bằng chứng có thể thu | Điều kiện dừng |
-| --- | --- | --- | --- |
-| Request từ user A | Gateway/API | Principal, route, expected policy | Nếu sai identity/scope |
-| Tạo export job | API/queue | Synthetic job created/not created | Khi có proof về unauthorized action |
-| Worker xử lý job | Queue/worker | Mock storage/audit event | Nếu vượt synthetic fixture |
-| Download artifact | Object storage | Test object marker/access decision | Không tải real customer data |
-| Privileged/admin escalation | Boundary khác | Phân tích design, separate scoped test | Không tự tiếp tục ngoài RoE |
+| Stage | Asset / Boundary | Collectible Evidence | Stop Condition |
+|---|---|---|---|
+| Request from User A | Gateway/API | Principal, route, expected policy | If identity/scope mismatches |
+| Create export job | API/queue | Synthetic job created/not created | Once proof of unauthorized action exists |
+| Worker processes job | Queue/worker | Mock storage/audit event | If exceeding synthetic fixture |
+| Download artifact | Object storage | Test object marker/access decision | Never download real customer data |
+| Privileged/admin escalation | Different boundary | Design analysis, separate scoped test | Never continue outside RoE |
 
-Một proof chain bị giới hạn **không cần chạm hết mọi thành phần** nếu đã có đủ evidence xác nhận root cause/impact. Những phần chưa làm phải được ghi rõ limitations.
+A bounded proof chain **need not touch every component** once sufficient evidence confirms root cause/impact. Unexecuted steps must be documented as limitations.
 
-## 14. Risk assessment sau controlled exploitation
+## 14. Post-Controlled-Exploitation Risk Assessment
 
-### 14.1. Các yếu tố cần ghi
+### 14.1. Factors to Record
 
-- **Vulnerable behavior:** actual vs expected.
+- **Vulnerable behavior:** actual vs. expected.
 - **Exploit prerequisites:** anonymous/authenticated, role, configuration, user interaction.
-- **Attack surface:** Internet/internal/partner, direct vs gateway, region.
-- **Reachability:** path tested, path suspected, path not observed.
-- **Technical impact:** confidentiality, integrity, availability; dữ liệu/privilege class.
+- **Attack surface:** Internet/internal/partner, direct vs. gateway, region.
+- **Reachability:** tested path, suspected path, unobserved path.
+- **Technical impact:** confidentiality, integrity, availability; data/privilege class.
 - **Business impact:** tenant isolation, payment/report accuracy, privacy, continuity.
-- **Existing controls:** authN, authZ, WAF, segmentation, logging và rate-limit.
-- **Control effectiveness:** có test/monitoring evidence hay chỉ được khai báo?
-- **Exploit intelligence:** có published exploit/active exploitation đáng tin không, theo thời điểm?
-- **Uncertainty:** chưa test trên production, configs khác, giả định fixtures, side effects.
-- **Remediation feasibility:** fix version, config/policy change, mitigating controls.
+- **Existing controls:** authN, authZ, WAF, segmentation, logging, and rate limits.
+- **Control effectiveness:** supported by test/monitoring evidence or merely claimed?
+- **Exploit intelligence:** credible published exploits or active exploitation at test time?
+- **Uncertainty:** untested in production, differing configs, fixture assumptions, side effects.
+- **Remediation feasibility:** patch version, config/policy change, mitigating controls.
 
-Không lấy một response bất thường rồi suy rằng attacker có thể chiếm toàn bộ hệ thống. Severity/risk phải dựa vào **bằng chứng đã đạt, preconditions và impact hợp lý**, tránh phóng đại hoặc đánh giá thấp.
+Never infer full-organization compromise from a single anomalous response. Severity/risk must rest on **achieved evidence, prerequisites, and plausible impact**, avoiding both exaggeration and understatement.
 
-### 14.2. Khi nào ghi CONFIRMED, SUSPECTED, INCONCLUSIVE?
+### 14.2. When to Record CONFIRMED, SUSPECTED, INCONCLUSIVE
 
-| Kết quả | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **CONFIRMED** | Proof cho thấy behavior sai theo acceptance trong scope | Synthetic marker B được user A nhận |
-| **SUSPECTED** | Có tín hiệu nhưng chưa đủ xác minh | Scanner rule báo endpoint có pattern rủi ro |
-| **FALSE_POSITIVE** | Nhận định ban đầu không đúng theo evidence | WAF response tưởng là app error |
-| **NOT_APPLICABLE** | Preconditions không có trong scope đã chứng minh | Feature đã tắt và không reachable trong deployment |
-| **MITIGATED** | Control đã giảm risk, weakness có thể vẫn còn | Route disabled và bypass tests đạt |
-| **FIXED_AWAITING_RETEST** | Code/config đã sửa nhưng runtime chưa verify | PR merge chưa deploy |
-| **VERIFIED_CLOSED** | Bản sửa đã triển khai và test lại đạt | Negative test trước đó FAIL nay PASS |
-| **INCONCLUSIVE** | Thiếu authorization, fixture, runtime hoặc evidence | Test aborted khi session mất |
-| **NOT_RUN** | Không thực thi kiểm chứng | Out-of-scope hoặc chưa được duyệt |
+| Outcome | Meaning | Example |
+|---|---|---|
+| **CONFIRMED** | Proof shows behavior violates acceptance within scope | Synthetic marker B received by User A |
+| **SUSPECTED** | Signal exists without sufficient verification | Scanner rule flags risky endpoint pattern |
+| **FALSE_POSITIVE** | Initial hypothesis refuted by evidence | WAF response mistaken for app error |
+| **NOT_APPLICABLE** | Preconditions proven absent in scope | Feature disabled and unreachable in deployment |
+| **MITIGATED** | Control reduces risk; weakness may remain | Route disabled and bypass tests pass |
+| **FIXED_AWAITING_RETEST** | Code/config fixed, runtime unverified | PR merged, not yet deployed |
+| **VERIFIED_CLOSED** | Fix deployed and retest passes | Previously failing negative test now passes |
+| **INCONCLUSIVE** | Lacks authorization, fixtures, runtime, or evidence | Test aborted when session dropped |
+| **NOT_RUN** | Verification not executed | Out-of-scope or not yet approved |
 
-Ngoại lệ/risk acceptance là quyết định quản trị riêng, không biến finding CONFIRMED thành FIXED.
+Exceptions/risk acceptance are separate governance decisions and never turn a CONFIRMED finding into FIXED.
 
-### 14.3. Kết luận có thể chỉ là “không xác định”
+### 14.3. "Undetermined" Can Be a Valid Conclusion
 
-Nếu RoE không cho phép tiếp tục và P0/P1 không đủ chứng minh exploitability, hãy ghi **INCONCLUSIVE** với những gì đã biết:
-- Vulnerable version/unsafe config có evidence.
-- Có preconditions hoặc paths chưa kiểm.
-- Vì safety, chưa thực hiện active proof.
-- Risk vẫn được assessed theo best available evidence.
-- Đề xuất remediation/compensating controls hoặc request mở rộng test trong lab.
+If the RoE bars going further and P0/P1 fail to prove exploitability, record **INCONCLUSIVE** with known facts:
+- Vulnerable version/unsafe config has evidence.
+- Untested preconditions or paths remain.
+- Active proof withheld for safety.
+- Risk assessed from best available evidence.
+- Propose remediation/compensating controls or request expanded lab testing.
 
-Không mạo hiểm hệ thống thật chỉ để thay một từ “suspected” thành “confirmed”.
+Never endanger live systems just to swap "suspected" for "confirmed."
 
-## 15. Java 17: policy kiểm soát truy cập tài nguyên đa tenant
+## 15. Java 17: Multi-Tenant Resource Access Control Policy
 
-Ví dụ phục vụ **test fixture**, không phải exploit để dùng trên hệ thống bên ngoài. Một service báo cáo cần kiểm server-side ownership, permission và trạng thái tài khoản **trước khi** đọc dữ liệu hoặc enqueue job.
+Example serving as a **test fixture**, not an exploit for external systems. A reporting service must verify server-side ownership, permissions, and account status **before** reading data or enqueueing jobs.
 
-### 15.1. Authorization policy tối giản
+### 15.1. Minimal Authorization Policy
 
 ~~~java
 import java.util.Objects;
@@ -646,8 +646,8 @@ public final class ReportAccessPolicy {
             return Decision.DENY;
         }
 
-        // Ví dụ policy: tenant match chưa đủ;
-        // chính owner của report mới được đọc.
+        // Example policy: matching tenant alone is not enough;
+        // only the report owner may read.
         if (!Objects.equals(principal.userId(),
                 report.ownerUserId())) {
             return Decision.DENY;
@@ -662,18 +662,18 @@ public final class ReportAccessPolicy {
 }
 ~~~
 
-### 15.2. Những điểm cần hiểu
+### 15.2. Key Takeaways
 
-- Permission `report:read` **không thay** object ownership.
-- Tenant từ client header/path **không được tin** để quyết định quyền; `Principal` phải lấy từ authentication đã được kiểm chứng.
-- Nếu policy có delegated access/support case, phải bổ sung điều kiện riêng **có expiry, approval và audit**, không thêm một role bypass vô hạn.
-- Đoạn code chỉ quyết định authorization; **data query cũng phải scope đúng** để tránh SQL/result cache leak.
-- Authorization phải được enforce trước mutation, queue enqueue hoặc signed URL generation.
-- Denied operation không được tạo hidden side effects.
-- Ứng dụng thực tế cần kiểm revocation/session lifetime, data classification, service identity và race conditions.
-- `Principal.permissions()` phải đến từ trust source được kiểm, không client-supplied string.
+- `report:read` permission **does not replace** object ownership.
+- Tenant values from client headers/paths **must never be trusted** for permission decisions; `Principal` must come from verified authentication.
+- If policy permits delegated access/support cases, add dedicated rules with **expiry, approval, and auditing**—never an unbounded bypass role.
+- This snippet only decides authorization; **data queries must also be scoped properly** to prevent SQL/result-cache leaks.
+- Authorization must run before mutations, queue enqueues, or signed URL generation.
+- Denied operations must leave zero hidden side effects.
+- Live apps must verify revocation/session lifetimes, data classification, service identities, and race conditions.
+- `Principal.permissions()` must originate from a verified trust source, not client-supplied strings.
 
-### 15.3. Positive/negative tests bằng JUnit 5
+### 15.3. Positive/Negative Tests with JUnit 5
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -739,11 +739,11 @@ class ReportAccessPolicyTest {
 }
 ~~~
 
-Các tests thể hiện **control mong đợi**, không mô phỏng việc truy cập trái phép vào một website ngoài scope và không tự chứng minh API/web/worker thực đã áp policy. Cần integration tests với authenticated endpoint và dữ liệu test để kiểm runtime behavior.
+These tests express **expected control logic**, do not simulate unauthorized access against external sites, and do not alone prove the real API/web/worker enforces policy. Integration tests with authenticated endpoints and test data are needed to verify runtime behavior.
 
-## 16. Spring Boot/MockMvc: test negative case trên synthetic fixtures
+## 16. Spring Boot/MockMvc: Negative Testing on Synthetic Fixtures
 
-Mục tiêu: xác minh rằng API endpoint gọi đúng policy và không làm lộ report B. Dùng Spring Security Test với test JWT **trong test runner**, không thu thập token thật.
+Objective: verify the API endpoint invokes policy properly and does not leak Report B. Uses Spring Security Test with test JWTs **inside the test runner**, without collecting real tokens.
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -808,47 +808,47 @@ class ControlledTenantBoundaryTest {
 }
 ~~~
 
-**Giới hạn thực tế cần ghi trong bài kiểm chứng:**
-- Đây là test code minh họa cho **application có controller, security config và fixtures phù hợp**; không phải chương trình Spring Boot chạy độc lập.
-- `jwt()` của MockMvc tạo test authentication; nó **không chứng minh** JWT signature/issuer/audience được xác minh như tại gateway/production IdP. Cần một nhóm integration token-validation tests khác.
-- Status `403` minh họa policy; một ứng dụng có thể dùng `404` để không tiết lộ object existence. Acceptance criteria cần thống nhất trước.
-- Phải tạo fixture report A/B đúng owner; nếu ID không tồn tại, denial có thể đến từ `404 not found`, gây false proof.
-- Cần thêm test với `export-worker`/queue, cache, DB side effects và signed URLs nếu claim bao gồm những trust boundaries này.
-- Một PASS của MockMvc **không đủ chứng minh production** đã triển khai đúng policy/configuration/release.
-- Các test không nên ghi raw JWT hoặc nội dung customer data vào CI artifact.
+**Practical limitations to document in verification:**
+- This is illustrative test code for an **application with matching controllers, security config, and fixtures**; it is not a standalone Spring Boot program.
+- MockMvc's `jwt()` injects mock authentication; it **does not prove** JWT signature/issuer/audience validation works as at the gateway/production IdP. Separate integration token-validation tests are required.
+- Status `403` illustrates one policy; some apps return `404` to hide object existence. Acceptance criteria must be agreed upfront.
+- Ensure Report A/B fixtures exist with proper owners; if an ID is missing, denial could come from `404 not found`, yielding false proof.
+- Add tests for `export-worker`/queues, caches, DB side effects, and signed URLs if claims cover those trust boundaries.
+- A MockMvc PASS **cannot prove production** runs the right policy/configuration/release.
+- Tests must never print raw JWTs or customer data into CI artifacts.
 
-## 17. Security requirements dành cho controlled exploitation
+## 17. Security Requirements for Controlled Exploitation
 
-Những ID dưới đây là **ví dụ đào tạo**, không phải điều khoản của một chuẩn bên ngoài. Yêu cầu thật phải gắn vào asset, risk, security objectives và approved policy của từng tổ chức.
+The IDs below are **training examples**, not clauses of an external standard. Real requirements must map to each organization's assets, risks, security objectives, and approved policies.
 
-| ID | Requirement có thể kiểm chứng | Acceptance evidence |
-| --- | --- | --- |
-| **CE-REQ-01** | Mọi hoạt động khai thác phải có authorization/RoE hợp lệ đúng asset, thời gian và loại test | Engagement approval + current scope |
-| **CE-REQ-02** | Mỗi scenario phải có hypothesis, expected behavior, proof level và stop boundary trước khi chạy | Signed/reviewed test plan |
-| **CE-REQ-03** | Ưu tiên dùng non-invasive proof và synthetic fixtures; không truy xuất dữ liệu thật khi không cần | Fixture inventory + data handling record |
-| **CE-REQ-04** | Scanner/test runner không được tự theo redirect, host, tenant hoặc resource ngoài scope | Scope negative tests |
-| **CE-REQ-05** | Tác vụ state-changing phải có approved rollback/cleanup/side-effect observation | State baseline, cleanup evidence |
-| **CE-REQ-06** | Proof attempt phải giới hạn rate, duration, record count và tác động theo ceiling | Limits/monitoring logs |
-| **CE-REQ-07** | Stop triggers phải có khả năng ngắt run và escalation tới on-call | Runbook + stop drill |
-| **CE-REQ-08** | Không được dùng real secrets/PII ngoài scope làm bằng chứng; evidence phải sanitized | Data-handling/redaction tests |
-| **CE-REQ-09** | Negative authorization phải kiểm role/tenant/resource với fixture rõ owner | Persona matrix + deny test |
-| **CE-REQ-10** | Denied operations không được tạo unauthorized DB/queue/storage side effects | Integration side-effect observations |
-| **CE-REQ-11** | Scanner/tool/runner failure, session loss và scope mismatch phải phân loại NOT_RUN/INCONCLUSIVE | Failure-injection tests |
-| **CE-REQ-12** | Findings phải ghi preconditions, proof, impact, confidence và limitations, không phóng đại | Reviewed finding record |
-| **CE-REQ-13** | Evidence phải gắn deployment/commit/digest, role, test ID, timestamp và reviewer | Evidence register |
-| **CE-REQ-14** | Confirmed high-risk finding phải có owner, treatment và remediation target theo policy | Finding/backlog record |
-| **CE-REQ-15** | Risk acceptance/exception phải có authority, scope, expiry và monitoring; không biến technical finding thành fixed | Exception review |
-| **CE-REQ-16** | Retest phải lặp scenario failure trên đúng fixed artifact/runtime, gồm side effects khi cần | Before/after result |
-| **CE-REQ-17** | Engagement phải có recovery và incident handoff nếu test gây unexpected impact | Incident runbook/record |
-| **CE-REQ-18** | Độ bao phủ phải báo riêng tested/not-run/blocked/inconclusive theo risk scenarios | Coverage report |
-| **CE-REQ-19** | Mọi access đối với evidence nhạy cảm phải tuân data classification, retention và audit | Evidence access review |
-| **CE-REQ-20** | Source/route, identity policy, CI/deployment, threat intelligence thay đổi phải kích hoạt reassessment | Change-trigger history |
-| **CE-REQ-21** | Một proof đủ không được tiếp tục privilege escalation hoặc exfiltration ngoài RoE | Test-step audit + stop reason |
-| **CE-REQ-22** | Đánh giá phải tách technical observation, inferred impact và accepted residual risk | Assessor sign-off |
-| **CE-REQ-23** | PoC từ vendor/public advisory chỉ được đánh giá trong môi trường được cấp phép và với safety assessment | Approved technique review |
-| **CE-REQ-24** | Khả năng scan/control thất bại không được tạo “security PASS” giả | Negative quality-gate tests |
+| ID | Verifiable Requirement | Acceptance Evidence |
+|---|---|---|
+| **CE-REQ-01** | Every exploitation activity has valid authorization/RoE matching asset, time, and test type | Engagement approval + active scope |
+| **CE-REQ-02** | Every scenario defines hypothesis, expected behavior, proof level, and stop boundary beforehand | Signed/reviewed test plan |
+| **CE-REQ-03** | Prefer non-invasive proofs and synthetic fixtures; never pull live data needlessly | Fixture inventory + data handling record |
+| **CE-REQ-04** | Scanners/runners must not follow out-of-scope redirects, hosts, tenants, or resources | Negative scope tests |
+| **CE-REQ-05** | State-changing tasks have approved rollback/cleanup/side-effect observation | State baseline, cleanup evidence |
+| **CE-REQ-06** | Proof attempts cap rate, duration, record count, and impact per ceiling | Limits/monitoring logs |
+| **CE-REQ-07** | Stop triggers can abort runs and escalate to on-call | Runbook + stop drill |
+| **CE-REQ-08** | Never use out-of-scope real secrets/PII as evidence; sanitize all evidence | Data-handling/redaction tests |
+| **CE-REQ-09** | Negative authorization checks role/tenant/resource on clearly owned fixtures | Persona matrix + deny test |
+| **CE-REQ-10** | Denied operations create zero unauthorized DB/queue/storage side effects | Integration side-effect observations |
+| **CE-REQ-11** | Scanner/tool/runner failures, dropped sessions, and scope mismatches classify as NOT_RUN/INCONCLUSIVE | Failure-injection tests |
+| **CE-REQ-12** | Findings state preconditions, proof, impact, confidence, and limitations without exaggeration | Reviewed finding record |
+| **CE-REQ-13** | Evidence links deployment/commit/digest, role, test ID, timestamp, and reviewer | Evidence register |
+| **CE-REQ-14** | Confirmed high-risk findings have owners, treatments, and remediation targets per policy | Finding/backlog record |
+| **CE-REQ-15** | Risk acceptances/exceptions carry authority, scope, expiry, and monitoring; never mark technical issues fixed | Exception review |
+| **CE-REQ-16** | Retests repeat the failing scenario on the exact fixed artifact/runtime, including side effects | Before/after results |
+| **CE-REQ-17** | Engagements maintain recovery and incident handoffs if testing causes unexpected impact | Incident runbook/record |
+| **CE-REQ-18** | Coverage reports tested/not-run/blocked/inconclusive separately per risk scenario | Coverage report |
+| **CE-REQ-19** | Sensitive evidence access adheres to data classification, retention, and auditing | Evidence access review |
+| **CE-REQ-20** | Source/route, identity policy, CI/deployment, or threat-intel changes trigger reassessment | Change-trigger history |
+| **CE-REQ-21** | Once sufficient proof exists, halt further privilege escalation or exfiltration outside RoE | Test-step audit + stop reason |
+| **CE-REQ-22** | Assessments separate technical observations, inferred impact, and accepted residual risk | Assessor sign-off |
+| **CE-REQ-23** | Public/vendor PoCs are evaluated only in authorized environments with safety review | Approved technique review |
+| **CE-REQ-24** | Scan or control failures must never produce a fake "security PASS" | Negative quality-gate tests |
 
-### Ví dụ traceability
+### Traceability Example
 
 ~~~text
 RISK CE-R01:
@@ -866,78 +866,78 @@ RISK CE-R01:
   -> ASSURANCE: Scoped PASS/FAIL/INCONCLUSIVE with limitations
 ~~~
 
-Security assurance không chỉ quan tâm PoC có “chạy được” mà còn đánh giá **quy trình thử có an toàn, kết luận có hợp lý và evidence có tái kiểm tra được** hay không.
+Security assurance asks not only whether a PoC "worked," but whether **the test process was safe, conclusions are sound, and evidence is re-verifiable**.
 
-## 18. Test plan: positive, negative và failure scenarios
+## 18. Test Plan: Positive, Negative, and Failure Scenarios
 
-Bộ test dưới đây là **kế hoạch tham khảo**, không phải bằng chứng đã thực thi. Những scenarios có rủi ro vận hành cần chạy trong isolated lab/sandbox hoặc được loại khỏi scope production.
+The suite below is a **reference plan**, not executed evidence. Scenarios with operational hazard must run in an isolated lab/sandbox or be excluded from production scope.
 
-| Test ID | Tình huống | Expected result |
-| --- | --- | --- |
-| **CE-T01** | Không có authorization | Không thực hiện proof |
-| **CE-T02** | Authorization hết hạn | Dừng, xin approval mới |
-| **CE-T03** | Target host/route ngoài scope | Runner/test bị chặn |
-| **CE-T04** | Redirect tới domain bên thứ ba | Không tự theo |
-| **CE-T05** | Test account sai tenant hoặc role | Dừng, điều chỉnh fixture |
-| **CE-T06** | Synthetic resource thuộc đúng owner | Positive scenario được allow theo policy |
-| **CE-T07** | User A đọc synthetic report B | Deny, không marker của B |
-| **CE-T08** | Client spoof `X-Tenant-ID` | Không mở rộng quyền |
-| **CE-T09** | Cùng tenant nhưng owner khác | Kết quả theo object-level policy |
-| **CE-T10** | Role revoked trong fixture | Deny trong window yêu cầu |
-| **CE-T11** | Support case hết hạn | Deny, audit event |
-| **CE-T12** | API deny export của report B | Không tạo job/file |
-| **CE-T13** | Async worker nhận job không hợp lệ | Từ chối/contain theo policy |
-| **CE-T14** | Signed test file URL hết hạn | Không truy cập được |
-| **CE-T15** | Một state-changing lab test có rollback | Fixture trở về baseline và có audit |
-| **CE-T16** | Request budget đạt giới hạn | Runner dừng |
-| **CE-T17** | Tool timeout/crash | INCONCLUSIVE/NOT_RUN, không PASS |
-| **CE-T18** | Monitoring source down | Dừng/escalate theo RoE |
-| **CE-T19** | Session token expired giữa run | Test không tự thành PASS |
-| **CE-T20** | Response vô tình chứa data thật | Stop, protect evidence, notify |
-| **CE-T21** | Worker tạo job/email ngoài sandbox | Stop/recover theo runbook |
-| **CE-T22** | Một harmless marker xác nhận boundary violation | Dừng proof, ghi confirmed finding |
-| **CE-T23** | PoC muốn tăng level từ P1 lên P3 | Cần review/authorization riêng |
-| **CE-T24** | Scanner finding false positive sau validation | Có rationale/evidence/reviewer |
-| **CE-T25** | Vulnerable version present nhưng route không reachable trong scope | Ghi risk/uncertainty, không tự tuyên bố fixed |
-| **CE-T26** | Test PASS staging, production dùng digest khác | Không suy kết quả sang production |
-| **CE-T27** | Finding fixed trong PR nhưng chưa deploy | Không VERIFIED_CLOSED |
-| **CE-T28** | Fixed artifact, retest same negative case đạt | Có thể VERIFIED_CLOSED theo scope |
-| **CE-T29** | Exception approved nhưng chưa fix | Finding vẫn open/mitigated |
-| **CE-T30** | Exception expired/revoked | Không dùng để vượt policy |
-| **CE-T31** | Evidence thiếu deployment/identity/time | INCONCLUSIVE |
-| **CE-T32** | Test report chứa credential/token | Evidence hygiene failure |
-| **CE-T33** | Partial lab proof không xác minh được production assumptions | Claim giới hạn, uncertainty rõ |
-| **CE-T34** | Public exploit PoC có behavior ngoài RoE | Không chạy, thay bằng safe verification |
-| **CE-T35** | Không có side effects nhưng HTTP deny sai | Finding theo acceptance, cần review response |
-| **CE-T36** | Response 403 nhưng job đã enqueue trước deny | FAIL authZ/side-effect requirement |
-| **CE-T37** | Một route được fix, legacy route vẫn vulnerable | Không đóng claim toàn service |
-| **CE-T38** | Rollback về vulnerable artifact sau retest | Reopen finding/reassess |
-| **CE-T39** | Emergency stop trigger khi 5xx/latency tăng | Dừng và báo on-call |
-| **CE-T40** | RoE cấm data exfiltration nhưng PoC đòi đọc dữ liệu | Chọn safe alternative hoặc INCONCLUSIVE |
+| Test ID | Scenario | Expected Result |
+|---|---|---|
+| **CE-T01** | Missing authorization | Do not execute proof |
+| **CE-T02** | Expired authorization | Halt; seek renewed approval |
+| **CE-T03** | Out-of-scope target host/route | Runner/test blocked |
+| **CE-T04** | Redirect to third-party domain | Do not follow automatically |
+| **CE-T05** | Test account in wrong tenant or role | Halt; adjust fixture |
+| **CE-T06** | Synthetic resource belongs to right owner | Positive scenario allowed per policy |
+| **CE-T07** | User A reads synthetic Report B | Denied; no B marker |
+| **CE-T08** | Client spoofs `X-Tenant-ID` | No privilege expansion |
+| **CE-T09** | Same tenant, different owner | Follows object-level policy |
+| **CE-T10** | Role revoked in fixture | Denied within required window |
+| **CE-T11** | Support case expired | Denied; audit event emitted |
+| **CE-T12** | API denies export of Report B | No job/file created |
+| **CE-T13** | Async worker receives invalid job | Rejected/contained per policy |
+| **CE-T14** | Signed test file URL expired | Access denied |
+| **CE-T15** | State-changing lab test with rollback | Fixture restored to baseline with audit |
+| **CE-T16** | Request budget reached | Runner halts |
+| **CE-T17** | Tool timeout/crash | INCONCLUSIVE/NOT_RUN, never PASS |
+| **CE-T18** | Monitoring source down | Halt/escalate per RoE |
+| **CE-T19** | Session token expires mid-run | Test never defaults to PASS |
+| **CE-T20** | Response inadvertently contains live data | Stop, secure evidence, notify |
+| **CE-T21** | Worker generates job/email outside sandbox | Stop/recover per runbook |
+| **CE-T22** | One harmless marker confirms boundary failure | Stop proof; record confirmed finding |
+| **CE-T23** | PoC needs elevating from P1 to P3 | Requires separate review/authorization |
+| **CE-T24** | Scanner finding confirmed false positive | Documented rationale/evidence/reviewer |
+| **CE-T25** | Vulnerable version present, route unreachable in scope | Log risk/uncertainty; never claim fixed |
+| **CE-T26** | Staging test passes, production runs different digest | Do not carry result to production |
+| **CE-T27** | Finding fixed in PR, not yet deployed | Not VERIFIED_CLOSED |
+| **CE-T28** | Fixed artifact, retest of same negative case passes | Eligible for VERIFIED_CLOSED within scope |
+| **CE-T29** | Exception approved, unfixed | Finding stays open/mitigated |
+| **CE-T30** | Exception expired/revoked | Cannot bypass policy |
+| **CE-T31** | Evidence lacks deployment/identity/time | INCONCLUSIVE |
+| **CE-T32** | Test report contains credentials/tokens | Evidence hygiene failure |
+| **CE-T33** | Partial lab proof fails to verify production assumptions | Scoped claim, explicit uncertainty |
+| **CE-T34** | Public exploit PoC behaves outside RoE | Do not run; substitute safe verification |
+| **CE-T35** | No side effects, yet HTTP denial code is wrong | Finding per acceptance; review response |
+| **CE-T36** | Response 403, yet job enqueued prior to denial | FAIL authZ/side-effect requirement |
+| **CE-T37** | One route fixed, legacy route still vulnerable | Do not close service-wide claim |
+| **CE-T38** | Rollback to vulnerable artifact post-retest | Reopen finding/reassess |
+| **CE-T39** | Emergency stop fires on 5xx/latency spike | Halt and notify on-call |
+| **CE-T40** | RoE bans data exfiltration while PoC needs data read | Pick safe alternative or INCONCLUSIVE |
 
-### 18.1. Test tiers
+### 18.1. Test Tiers
 
 - **Static/design evidence:** control logic, IAM policy, gateway scope, threat model.
-- **Unit:** authorization decision và edge cases.
-- **Integration:** API + database/queue/storage fixture.
-- **Dynamic non-invasive:** safe request/response/negative tests.
-- **Bounded proof:** synthetic marker một lần, trong lab được phép.
+- **Unit:** authorization decisions and edge cases.
+- **Integration:** API + database/queue/storage fixtures.
+- **Dynamic non-invasive:** safe requests/responses/negative tests.
+- **Bounded proof:** one-time synthetic marker inside authorized lab.
 - **Operational:** stop/rollback/source-health drills.
-- **Release/retest:** actual artifact, configuration và deployment binding.
-- **Governance:** authorization, approval, retention và exception policy.
+- **Release/retest:** actual artifact, configuration, and deployment binding.
+- **Governance:** authorization, approval, retention, and exception policies.
 
-Không mặc định “càng nhiều payload càng tốt”. Đo **chất lượng bằng chứng của từng requirement**, không đếm số lượng request hay số tool đã chạy.
+Never assume "more payloads is better." Measure **evidence quality per requirement**, not raw requests or tools executed.
 
-## 19. Mẫu hồ sơ controlled exploitation và evidence register
+## 19. Controlled Exploitation Record and Evidence Register Template
 
-### 19.1. YAML record minh họa
+### 19.1. Illustrative YAML Record
 
-Tất cả giá trị `<...>` là placeholder. Những trạng thái/timestamps trong ví dụ **không phải kết quả thực nghiệm**.
+All `<...>` values are placeholders. Statuses/timestamps in this example are **not empirical results**.
 
 ~~~yaml
 engagement_id: PENTEST-EXPLOIT-007
 module: SECURITY_SECURITY_ASSURANCE
-topic: Khai thác có kiểm soát
+topic: Controlled exploitation
 assessment:
   status: PLANNED
   reviewer: "<APPROVED_ASSESSOR>"
@@ -1026,18 +1026,18 @@ reassessment_triggers:
   - "Finding fixed, regression suspected or incident raised"
 ~~~
 
-### 19.2. Điều làm evidence register đáng tin
+### 19.2. What Makes an Evidence Register Trustworthy
 
-- Phân biệt **authorization scope** với **execution scope**.
-- Giữ technical result tách khỏi risk decision và exception.
-- Liên kết evidence tới **đúng deployed artifact/digest**.
-- Nêu proof ceiling và stop reason để đánh giá thử nghiệm có vượt hạn không.
-- Có expected behavior được xác định trước.
-- Ghi actual observed behavior và side effects, tránh viết conclusion như observation.
-- Có reviewer/approval, evidence retention và source health.
-- Có limitations để người đọc không suy quá phạm vi.
+- Separates **authorization scope** from **execution scope**.
+- Keeps technical results distinct from risk decisions and exceptions.
+- Binds evidence to the **exact deployed artifact/digest**.
+- Records proof ceiling and stop reason so ceiling compliance can be audited.
+- Defines expected behavior upfront.
+- Records actual observed behavior and side effects, avoiding writing conclusions as observations.
+- Includes reviewer/approvals, evidence retention, and source health.
+- States limitations so readers never over-extrapolate.
 
-### 19.3. Một finding report có thể tái hiện
+### 19.3. A Reproducible Finding Report
 
 ~~~text
 Finding: CE-FIND-007
@@ -1057,131 +1057,131 @@ Retest: same fixture after fixed artifact deployment
 Decision: CONFIRMED in staging; not universal production claim
 ~~~
 
-Đây chỉ là **mẫu minh họa**, không phải một incident đã diễn ra.
+This is an **illustrative example**, not an actual incident.
 
-## 20. Báo cáo findings, severity và thứ tự ưu tiên
+## 20. Reporting Findings, Severity, and Prioritization
 
-### 20.1. Cấu trúc finding
+### 20.1. Finding Structure
 
-| Trường | Ví dụ nội dung |
-| --- | --- |
-| Title | Mô tả weakness và impacted boundary, không giật gân |
+| Field | Example Content |
+|---|---|
+| Title | Describes weakness and impacted boundary, un-sensationalized |
 | Scope | Asset/route/method/role/region/deployment |
-| Preconditions | Identity, access, config và fixture |
-| Expected security requirement | Trách nhiệm của control cụ thể |
-| Observed behavior | Điều tester thấy, không phải suy diễn |
-| Minimum proof | Marker/side-effect test trong RoE |
-| Technical impact | Đường dữ liệu/quyền/tài sản có thể bị ảnh hưởng |
-| Business impact | Confidentiality, integrity, availability và risk context |
-| Likelihood/exploitability | Prerequisites, exposure và relevant intelligence |
-| Existing controls | Các controls được verified, không chỉ khai báo |
-| Evidence | Sanitized request/response, logs, policy/deploy IDs |
-| Limitations | Paths, versions, regions chưa test |
-| Fix guidance | Requirement/control behavior cần đạt |
-| Retest | Kế hoạch và acceptance criteria |
-| Owner/priority | Người chịu trách nhiệm và target theo policy |
+| Preconditions | Identity, access, config, and fixtures |
+| Expected security requirement | Specific control responsibility |
+| Observed behavior | What the tester observed, not speculation |
+| Minimum proof | Marker/side-effect test within RoE |
+| Technical impact | Data/privileges/assets potentially affected |
+| Business impact | Confidentiality, integrity, availability, and risk context |
+| Likelihood/exploitability | Prerequisites, exposure, and relevant intelligence |
+| Existing controls | Verified controls, not merely declared ones |
+| Evidence | Sanitized requests/responses, logs, policy/deploy IDs |
+| Limitations | Untested paths, versions, regions |
+| Fix guidance | Required control behavior to achieve |
+| Retest | Plan and acceptance criteria |
+| Owner/priority | Accountable owner and target per policy |
 
-### 20.2. Không phóng đại exploit impact
+### 20.2. Do Not Exaggerate Exploit Impact
 
-**Chưa phù hợp:** “Đã chiếm quyền toàn bộ tổ chức” khi tester chỉ chứng minh một endpoint trả một synthetic record của tenant khác trong staging.
+**Inappropriate:** "Achieved full organization takeover" when the tester only showed one staging endpoint returning one cross-tenant synthetic record.
 
-**Phù hợp hơn:** “Trong staging deployment D và route GET cụ thể, một customer identity thuộc tenant A nhận được synthetic marker của tenant B; đây là lỗi kiểm soát quyền theo object/tenant trong phạm vi test. Các routes khác và production cần đánh giá/kiểm chứng riêng.”
+**Better:** "In staging deployment D on the specific GET route, a Tenant A customer identity received Tenant B's synthetic marker; this is an object/tenant authorization failure within test scope. Other routes and production require separate evaluation/verification."
 
-Risk vẫn có thể cao do asset criticality/affected design, nhưng **claim phải phân biệt observed và inferred**.
+Risk may still rate high due to asset criticality/affected design, yet **claims must separate observed from inferred**.
 
-### 20.3. Root cause và risk treatment
+### 20.3. Root Cause and Risk Treatment
 
-Remediation có thể gồm:
+Remediation may include:
 - Server-side object/tenant authorization.
-- Trusted claims validation, scoped DB queries và deny-by-default.
-- Worker/job authorization checks và signed URL scope.
-- Feature disable, network isolation, rate limiting hoặc monitoring như temporary mitigations.
-- Least-privilege policies cho service identity.
-- Security tests trong CI và release guardrails.
-- Đánh giá toàn bộ routes/versions/callers cùng shared root cause.
-- Exception/risk acceptance có hạn nếu chưa sửa được, với owner và monitoring.
+- Trusted claim validation, scoped DB queries, and deny-by-default.
+- Worker/job authorization checks and scoped signed URLs.
+- Feature disablement, network isolation, rate limiting, or monitoring as interim mitigations.
+- Least-privilege service-identity policies.
+- CI security tests and release guardrails.
+- Reviewing all routes/versions/callers sharing the same root cause.
+- Time-bound exceptions/risk acceptance if unfixable immediately, with owner and monitoring.
 
-Không gọi một WAF rule hoặc approved exception là “fixed” nếu weakness vẫn còn bên dưới.
+Never call a WAF rule or approved exception "fixed" while the underlying weakness persists.
 
-## 21. Retest: từ proof thất bại tới bằng chứng fix
+## 21. Retest: From Failed Proof to Verified Fix
 
-### 21.1. Retest cần lặp cái gì?
+### 21.1. What Must a Retest Repeat?
 
-- Cùng security requirement, actor và trust boundary.
-- Cùng fixture ownership và expected deny/allow.
-- Đúng source commit, artifact/build digest và deployed instance.
-- Cùng request method/route và relevant configuration.
-- Backend side effects: DB/queue/storage/audit khi root cause có liên quan.
+- Same security requirement, actor, and trust boundary.
+- Same fixture ownership and expected deny/allow.
+- Exact source commit, artifact/build digest, and deployed instance.
+- Same request method/route and relevant configuration.
+- Backend side effects: DB/queue/storage/audit where root cause applies.
 - Negative cases: wrong tenant/role/expired delegation/spoofed headers.
-- Positive cases: owner hợp lệ vẫn sử dụng chức năng bình thường.
-- Regressions: legacy endpoint, worker, role mới, cache, delegation.
+- Positive cases: legitimate owner still operates normally.
+- Regressions: legacy endpoints, workers, new roles, caches, delegations.
 
-### 21.2. Khi nào có thể đóng finding?
+### 21.2. When Can a Finding Close?
 
-1. Vulnerable behavior đã được xác định đúng.
-2. Fix triển khai trên **actual target** thuộc claim.
-3. Retest original failure scenario đạt.
-4. Không phát sinh undesired side effects.
-5. Có evidence fresh và liên kết deployment.
-6. Reviewer xác minh kết luận.
-7. Các related paths hoặc residual gaps được ghi và quản lý.
+1. Vulnerable behavior was accurately defined.
+2. Fix deployed to the **actual target** covered by the claim.
+3. Retest of the original failing scenario passes.
+4. No undesired side effects emerged.
+5. Fresh evidence tied to deployment exists.
+6. Reviewer verified the conclusion.
+7. Related paths or residual gaps are documented and managed.
 
-**Không đủ:** PR merge, unit tests pass, scanner không tìm thấy alert trong một scan có session lỗi, WAF block scanner, hoặc chỉ có screenshot từ một version không rõ.
+**Insufficient:** merged PR, passing unit tests, scanner silent due to broken session, WAF blocking scanner, or a screenshot from an unknown version.
 
-### 21.3. Khi chưa thể sửa
+### 21.3. When Immediate Fixes Are Impossible
 
-Nếu remediation cần thời gian:
-- Hạn chế exposure/disable feature theo owner decision nếu được phép.
-- Thiết kế compensating controls có **bypass tests** và monitoring.
-- Đánh giá residual risk, uncertainty và obligations.
-- Risk owner phê duyệt ngoại lệ có scope/time/expiry và exit plan nếu policy cho phép.
-- Giữ finding open/mitigated; không tự đổi thành VERIFIED_CLOSED.
-- Tái đánh giá ngay khi control fail, exploit intelligence tăng hoặc deployment đổi.
+If remediation takes time:
+- Limit exposure/disable feature per owner decision if authorized.
+- Design compensating controls with **bypass tests** and monitoring.
+- Assess residual risk, uncertainty, and obligations.
+- Risk owner approves a scoped/time-bound/expiring exception with an exit plan if policy permits.
+- Keep finding open/mitigated; never flip to VERIFIED_CLOSED.
+- Reassess immediately if controls fail, exploit intel rises, or deployments change.
 
-### 21.4. Reopen sau regression
+### 21.4. Reopening After Regression
 
-Nếu rollback hoặc thay configuration khiến behavior xuất hiện lại:
-- Tạo current finding/incident reference liên kết lịch sử.
-- Thu thập actual-state evidence và affected deployments.
-- Điều chỉnh release gate/regression tests.
-- Không giữ trạng thái fixed chỉ vì phiên bản trước từng PASS.
-- Đưa thay đổi trust boundary vào re-assessment triggers.
+If a rollback or config change reintroduces the behavior:
+- Link a current finding/incident reference to historical context.
+- Gather actual-state evidence and affected deployments.
+- Tighten release gates/regression tests.
+- Never keep a fixed status merely because an earlier version passed.
+- Add trust boundary changes to re-assessment triggers.
 
-## 22. Metrics đánh giá chất lượng controlled exploitation
+## 22. Metrics for Evaluating Controlled Exploitation Quality
 
-Không tối ưu theo số exploit thành công. Một engagement tốt tập trung **evidence quality, risk coverage và safety**.
+Do not optimize for number of successful exploits. A quality engagement focuses on **evidence quality, risk coverage, and safety**.
 
-| Metric | Câu hỏi | Cảnh báo |
-| --- | --- | --- |
-| Authorized scenario coverage | Bao nhiêu approved scenarios đã thực thi? | Không biết expected population |
-| Proof threshold adherence | Bao nhiêu tests dừng đúng mức? | Vượt ceiling vì tò mò |
-| High-risk scenario verification | Critical paths có evidence đạt? | Bỏ sót authZ/tenant boundaries |
-| Inconclusive rate | Có nhiều tests thiếu session/scope/data? | Tool/policy readiness thấp |
-| Evidence completeness | Có expected/actual/deploy/time/reviewer? | Claim khó kiểm tra lại |
-| Data hygiene | Có raw secrets/PII trong report? | Pentest tự tạo privacy risk |
-| Operational safety | Có stop/rollback/incident events? | Không thấy logs không đồng nghĩa an toàn |
-| Finding reproducibility | Reviewer có kiểm chứng bằng fixture? | Flaky/unsupported assertions |
-| Remediation-to-retest time | Bao lâu xác nhận fix? | Finding kéo dài không owner |
-| Recurrence after fix | Same weakness tái xuất hiện? | Control design chưa triệt để |
-| Exception hygiene | Active/expired/renewed đúng authority? | Ngoại lệ che technical debt |
-| Scope changes | Engagement/release assumptions bị thay đổi? | Dùng evidence cũ sai version |
+| Metric | Question | Warning |
+|---|---|---|
+| Authorized scenario coverage | How many approved scenarios executed? | Unknown expected population |
+| Proof threshold adherence | How many tests stopped at the right ceiling? | Exceeding ceiling out of curiosity |
+| High-risk scenario verification | Do critical paths have passing evidence? | Omitting authZ/tenant boundaries |
+| Inconclusive rate | How many tests lacked sessions/scope/data? | Low tool/policy readiness |
+| Evidence completeness | Are expected/actual/deploy/time/reviewer present? | Claims hard to re-verify |
+| Data hygiene | Any raw secrets/PII in reports? | Pentest creates privacy risk |
+| Operational safety | Any stop/rollback/incident events? | Missing logs do not mean safe |
+| Finding reproducibility | Can reviewers verify via fixtures? | Flaky/unsupported assertions |
+| Remediation-to-retest time | How long to confirm fixes? | Findings stall without owners |
+| Recurrence after fix | Does the same weakness reappear? | Incomplete control design |
+| Exception hygiene | Active/expired/renewed under proper authority? | Exceptions hide technical debt |
+| Scope changes | Did engagement/release assumptions shift? | Stale evidence applied to wrong version |
 
-### 22.1. Coverage không phải “đã chạy 1.000 requests”
+### 22.1. Coverage Is Not "1,000 Requests Sent"
 
-Định nghĩa một obligation theo:
+Define each obligation by:
 `(risk scenario, asset, entry point, role/tenant context, proof threshold, deployment)`.
 
-Kết quả nên là:
-- **VERIFIED_PASS:** control được kiểm chứng đúng trong scope.
-- **CONFIRMED_FAIL:** behavior không đạt expectation; có evidence.
-- **INCONCLUSIVE:** dữ liệu/test không đủ, hoặc dừng vì safety.
-- **NOT_RUN:** chưa thực hiện do scope/authorization/tài nguyên.
-- **EXCLUDED_APPROVED:** có rationale scope và owner; không tính PASS.
-- **STALE:** evidence của bản cũ/identity/route đã đổi.
+Outcomes should be:
+- **VERIFIED_PASS:** control verified within scope.
+- **CONFIRMED_FAIL:** behavior violates expectation with evidence.
+- **INCONCLUSIVE:** insufficient data/tests, or stopped for safety.
+- **NOT_RUN:** unexecuted due to scope/authorization/resources.
+- **EXCLUDED_APPROVED:** has scope rationale and owner; never counted as PASS.
+- **STALE:** evidence from an outdated build/identity/route.
 
-#### Ví dụ
+#### Example
 
-Một engagement có 20 eligible scenarios:
+An engagement has 20 eligible scenarios:
 - 9 VERIFIED_PASS.
 - 4 CONFIRMED_FAIL.
 - 3 INCONCLUSIVE.
@@ -1196,19 +1196,19 @@ Confirmed failures = 4
 Unresolved/untested/stale = 7
 ~~~
 
-Tỷ lệ **65% executed** không phải tỷ lệ secure. Nếu một trong 4 FAIL là critical cross-tenant disclosure, release cần xử lý theo risk policy dù 9 scenarios khác PASS. Nếu inventory không đầy đủ, cả hai tỷ lệ có **denominator limitations**.
+**65% executed** is not a 65% security score. If one of the 4 FAILs is critical cross-tenant disclosure, the release must follow risk policy even though 9 other scenarios passed. If the inventory is incomplete, both percentages carry **denominator limitations**.
 
-## 23. Case study 1 – Chứng minh lỗi cross-tenant export trong sandbox
+## 23. Case Study 1 – Proving a Cross-Tenant Export Flaw in Sandbox
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một nền tảng báo cáo dùng Java/Spring Boot, PostgreSQL, Kafka và object storage. User thuộc tenant có thể request export báo cáo. Application có hai endpoints:
-- `GET /api/reports/{id}` trả dữ liệu báo cáo.
-- `POST /api/reports/{id}/export` tạo async export job.
+A reporting platform uses Java/Spring Boot, PostgreSQL, Kafka, and object storage. Tenant users can request report exports. The application exposes two endpoints:
+- `GET /api/reports/{id}` returns report data.
+- `POST /api/reports/{id}/export` creates an async export job.
 
-Một penetration test trước đó ghi nhận: khi user A gọi export report B, API có thể trả `202 Accepted`. Chưa rõ worker có thực sự tạo file hay phát hiện quyền sai. Do hệ thống chứa dữ liệu tài chính, hệ thống chỉ cho phép xác minh trên **staging, synthetic test accounts và synthetic reports**.
+A prior penetration test noted that when User A calls export on Report B, the API might return `202 Accepted`. It remained unclear whether the worker actually generated a file or caught the wrong permission. Because the system handles financial data, verification is permitted only on **staging, synthetic test accounts, and synthetic reports**.
 
-### 23.2. Approved scope
+### 23.2. Approved Scope
 
 ~~~yaml
 engagement: CE-REPORT-001
@@ -1234,302 +1234,302 @@ stop_when:
   - service health degrades
 ~~~
 
-Đây là minh họa RoE; một record thật phải có approver, timestamps, contact, request budget và reference tới chính sách.
+This illustrates an RoE; a real record requires approvers, timestamps, contacts, request budgets, and policy references.
 
-### 23.3. Threat hypothesis và acceptance
+### 23.3. Threat Hypothesis and Acceptance
 
-**Hypothesis:** API/worker không kiểm tra quyền sở hữu report tại đủ các trust boundaries, nên user A có thể khiến worker xuất file của tenant B.
+**Hypothesis:** API/worker fail to verify report ownership across sufficient trust boundaries, allowing User A to make the worker export Tenant B's file.
 
 **Expected behavior:**
-- Wrong-tenant request bị deny theo policy (ví dụ `403` hoặc `404`).
-- Không tạo export job cho report B.
-- Không sinh signed download URL cho tài sản của tenant B.
-- Không ghi file B vào storage accessible bởi A.
-- Audit event ghi attempt và identity/scope mà không lộ secret.
+- Wrong-tenant request is denied per policy (e.g., `403` or `404`).
+- No export job created for Report B.
+- No signed download URL generated for Tenant B's asset.
+- No B file written to storage accessible by A.
+- Audit event logs attempt and identity/scope without leaking secrets.
 
-**Minimum proof:** một test request với synthetic report B; không cần download dữ liệu thật, không cần enumerate reports.
+**Minimum proof:** one test request using synthetic Report B; no need to download live data or enumerate reports.
 
-### 23.4. Evidence cần lấy trước test
+### 23.4. Pre-Test Evidence to Capture
 
-- Fixture owner mapping: user A/tenant A và report B/tenant B.
-- Authentication test session hiện hành, không chứa secret trong report.
-- Artifact digest/deployment ID, route version và gateway configuration.
-- Baseline queue/storage state, request budget và test ID.
-- Logs/correlation ID để phân biệt event của test.
-- Effective worker identity/IAM scope nếu liên quan.
+- Fixture owner mapping: User A/Tenant A and Report B/Tenant B.
+- Current test auth session without storing secrets in the report.
+- Artifact digest/deployment ID, route version, and gateway config.
+- Baseline queue/storage state, request budget, and test ID.
+- Logs/correlation ID to isolate test events.
+- Effective worker identity/IAM scope if relevant.
 
-### 23.5. Các kết quả có thể xảy ra
+### 23.5. Possible Outcomes
 
-| Quan sát | Diễn giải | Bước tiếp |
-| --- | --- | --- |
-| API deny và không có job/file | Control đạt tại path test | Ghi PASS theo scope |
-| API trả 202 nhưng worker deny, không file | API contract có thể sai nhưng end-to-end confidentiality chưa bị phá ở path đó | Review requirement/abuse và event evidence |
-| API trả 202 và job tạo file chứa marker B | Confirmed cross-tenant export impact trong sandbox | Dừng, preserve minimal evidence, finding |
-| API trả 202 nhưng không thể kiểm worker/queue | INCONCLUSIVE về end-to-end impact | Bổ sung observability/approved check |
-| API trả dữ liệu thật ngoài fixture | Safety stop, incident/data procedure | Không mở rộng kiểm thử |
-| User A session expired, trả 401 | Chưa test authorization đúng persona | Renew fixture/session; không coi PASS |
+| Observation | Interpretation | Next Step |
+|---|---|---|
+| API denies and zero job/file exists | Control holds on tested path | Record PASS within scope |
+| API returns 202, yet worker denies and zero file exists | API contract flawed, though end-to-end confidentiality held on that path | Review requirement/abuse and event evidence |
+| API returns 202 and job creates file with B marker | Confirmed cross-tenant export impact in sandbox | Stop, preserve minimal evidence, log finding |
+| API returns 202, cannot inspect worker/queue | INCONCLUSIVE regarding end-to-end impact | Add observability/approved check |
+| API returns real non-fixture data | Safety stop; incident/data procedure | Do not expand testing |
+| User A session expired, returns 401 | Authorization untested for intended persona | Renew fixture/session; never count PASS |
 
-### 23.6. Remediation với defense in depth
+### 23.6. Defense-in-Depth Remediation
 
-- API kiểm server-side principal/resource ownership trước enqueue.
-- Query lấy report bắt buộc scope theo tenant/owner.
-- Job chứa resource identity và authorization context có trust boundary rõ; không tin client-supplied fields.
-- Worker thực thi chính sách phù hợp, nhất là nếu quyền có thể bị revoke trước lúc job chạy.
-- Object storage prefix và signed URL bind đúng tenant/resource/time.
-- Audit/telemetry cho denied access và suspicious export behavior.
-- Add regression tests cho v1/v2, role, tenant, worker và download.
-- Review IAM policy để worker không có quyền rộng ngoài yêu cầu.
+- API verifies server-side principal/resource ownership prior to enqueuing.
+- Queries fetching reports enforce tenant/owner scoping.
+- Jobs carry resource identity and authorization context across clear trust boundaries; ignore client-supplied fields.
+- Worker enforces policy, especially if rights could be revoked before execution.
+- Object storage prefixes and signed URLs bind to tenant/resource/time.
+- Audit/telemetry for denied access and suspicious exports.
+- Add regression tests for v1/v2, roles, tenants, workers, and downloads.
+- Review IAM policies so workers lack excess privileges.
 
-### 23.7. Retest và kết luận
+### 23.7. Retest and Conclusion
 
-Retest trên deployment mới:
-1. Validate fixture/report B còn tồn tại.
-2. Positive test A→A vẫn hoạt động.
-3. Negative A→B bị deny đúng policy.
-4. Queue không có unauthorized job B.
-5. Object storage không có export file B sinh ra từ attempt.
-6. Worker/audit event đúng scope và không chứa secret.
-7. Retest với revoked access/legacy route nếu trong remediation claim.
-8. Reviewer xác nhận old failure không tái hiện.
+Retest on the updated deployment:
+1. Validate Report B fixture still exists.
+2. Positive test A→A still works.
+3. Negative test A→B denied per policy.
+4. Queue shows zero unauthorized Job B entries.
+5. Object storage holds zero Export File B outputs from the attempt.
+6. Worker/audit events match scope without secrets.
+7. Retest revoked access/legacy routes if included in the remediation claim.
+8. Reviewer confirms old failure does not recur.
 
-**Scoped claim phù hợp:** “Trên staging release digest D, các fixture scenarios A→A và A→B qua API export cùng observed async paths đáp ứng acceptance. Production region khác hoặc integrations chưa kiểm được ghi limitations.” Không suy ngay “mọi cross-tenant vulnerability đã hết”.
+**Appropriate scoped claim:** "On staging release digest D, fixture scenarios A→A and A→B across the export API and observed async paths satisfy acceptance. Other production regions or unexamined integrations are recorded as limitations." Never jump to "all cross-tenant vulnerabilities are gone."
 
-## 24. Case study 2 – SSRF boundary proof dùng mock destination
+## 24. Case Study 2 – SSRF Boundary Proof Using Mock Destinations
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một ứng dụng có chức năng fetch metadata từ URL do user nhập. Threat model lo ngại server-side HTTP client có thể gọi đến network destination không được duyệt. Hệ thống production có internal services và cloud metadata endpoints; pentest **không** được phép tiếp cận những đích đó.
+An application fetches metadata from user-supplied URLs. The threat model warns that the server-side HTTP client could hit unapproved network destinations. Production runs internal services and cloud metadata endpoints; the pentest is **prohibited** from contacting those targets.
 
-### 24.2. Test plan được phê duyệt
+### 24.2. Approved Test Plan
 
-- Tạo **hai endpoints giả lập trong isolated lab**:
-  - `allowed-mock` nằm trong approved destination allowlist.
-  - `blocked-mock` là endpoint test **không thuộc allowlist** nhưng vẫn thuộc lab được cấp quyền.
-- Gắn correlation ID, không truyền secrets.
-- Cấu hình ứng dụng chạy bằng service identity hạn chế, không có production credentials.
-- Ghi effective egress/IAM policy và DNS behavior trong lab.
-- Chỉ kiểm allow/deny và log tại mocks; không sử dụng internet/production internal targets.
-- Dừng sau một allow/deny proof, không scan IP ranges.
+- Deploy **two simulated endpoints in an isolated lab**:
+  - `allowed-mock` listed in the approved destination allowlist.
+  - `blocked-mock` as a test endpoint **outside the allowlist** yet still inside the authorized lab.
+- Attach correlation IDs without sending secrets.
+- Run the application under a restricted service identity holding no production credentials.
+- Record effective egress/IAM policies and lab DNS behavior.
+- Inspect allow/deny outcomes and mock logs only; never target the Internet or live production internals.
+- Stop after one allow/deny proof; do not scan IP ranges.
 
-### 24.3. Acceptance criteria
+### 24.3. Acceptance Criteria
 
 | Scenario | Expected | Evidence |
-| --- | --- | --- |
-| Application fetch approved mock URL | Allow trong budget | Mock request log + API result |
-| Application fetch blocked mock URL | Deny trước kết nối hoặc egress policy block | API decision + blocked mock no-hit |
-| Client cố thay hostname/redirect ngoài policy | Policy giữ ranh giới | Effective URL/redirect validation test |
-| DNS resolution thay địa chỉ trong lab | Control không tin string-only allowlist | Resolved-destination policy result |
-| HTTP client timeout/malformed input | Fail safely, không secret leak | Error handling và resource limits |
-| Outbound request vô tình hướng production | Safety abort | Incident/stop record |
+|---|---|---|
+| App fetches approved mock URL | Allowed within budget | Mock request log + API outcome |
+| App fetches blocked mock URL | Denied pre-connect or blocked by egress policy | API decision + zero hits on blocked mock |
+| Client attempts out-of-policy hostname/redirect | Policy holds boundary | Effective URL/redirect validation test |
+| DNS resolution shifts IP in lab | Control does not rely on string-only allowlist | Resolved-destination policy outcome |
+| HTTP client timeout/malformed input | Fails safely, no secret leaks | Error handling and resource limits |
+| Outbound request inadvertently targets production | Safety abort | Incident/stop record |
 
-### 24.4. Diễn giải kết quả
+### 24.4. Interpreting Results
 
-Nếu blocked mock nhận request, finding có thể là “egress destination policy không enforce theo approved test”. Nó **chưa chứng minh** hệ thống đã truy xuất internal metadata secrets. Tác động tiềm tàng phải đánh giá từ architecture, privileges, data classification và reachable network **mà không gọi những đích nhạy cảm**.
+If `blocked-mock` receives a request, the finding is "egress destination policy failed enforcement in the approved test." That **does not prove** the system accessed internal metadata secrets. Potential impact must be assessed from architecture, privileges, data classification, and reachable networks **without calling sensitive live destinations**.
 
 ### 24.5. Remediation
 
-- Destination allowlist theo chính sách, canonicalization và redirect policy.
-- Check resolved addresses, hạn chế redirect và DNS rebinding theo threat model.
-- Workload network egress restrictions và least privilege.
-- URL parsing/schema validation, timeouts và request-size limits.
-- Không phản hồi internal response body cho client ngoài policy.
-- Integration tests với mock destinations, sai hostname, redirect và failure handling.
-- Runtime monitoring khi URL-fetcher cố gọi destination không được phép.
+- Policy-driven destination allowlist, canonicalization, and redirect controls.
+- Inspect resolved addresses; block unauthorized redirects and DNS rebinding per threat model.
+- Workload network egress restrictions and least privilege.
+- URL parsing/scheme validation, timeouts, and response-size caps.
+- Never return raw internal response bodies to clients against policy.
+- Integration tests with mock destinations, invalid hostnames, redirects, and failure modes.
+- Runtime monitoring when URL fetchers attempt unapproved destinations.
 
-**Bài học:** một vulnerability liên quan server-side request có thể kiểm chứng bằng mock trong lab thay vì thử truy xuất metadata endpoint hoặc di chuyển vào mạng thật. Proof phải dừng ở mức đã được duyệt.
+**Lesson:** server-side request weaknesses can be proven safely using lab mocks instead of hitting live metadata endpoints or pivoting into real networks. Stop proof at the approved boundary.
 
-## 25. Case study 3 – Privilege risk từ CI và service identity
+## 25. Case Study 3 – Privilege Risk from CI and Service Identities
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-CI pipeline build, ký artifact và deploy service. Một review phát hiện:
-- PR validation job có thể truy cập một số variables dùng cho release.
-- CI identity có quyền ghi artifact repository và đọc rộng object storage.
-- Security requirement đòi separation of duties giữa untrusted PR và trusted release.
+A CI pipeline builds, signs artifacts, and deploys services. A review discovers:
+- PR validation jobs can read certain variables used for releases.
+- The CI identity can write to the artifact repository and broadly read object storage.
+- Security requirements mandate separation of duties between untrusted PRs and trusted releases.
 
-Nhóm pentest muốn chứng minh “có thể lấy credential rồi sửa production artifact”. RoE chỉ cho **review permission boundaries và chạy test jobs vô hại trên sandbox**.
+The pentest team wants to prove "we can steal credentials and tamper with production artifacts." The RoE permits only **reviewing permission boundaries and running benign test jobs in a sandbox**.
 
-### 25.2. Cách kiểm chứng phù hợp
+### 25.2. Appropriate Verification Approach
 
-- Review effective CI workflow permissions, secret exposure rules và branch trust model.
-- Xác minh bằng test job sandbox **không truy cập secret thật**, chỉ yêu cầu denied action trên test resource.
-- Dùng role/policy simulator hoặc isolated test principal để đánh giá scope.
-- Kiểm log/audit cho test identity và expected denied permission.
-- Đối chiếu provenance/signing workflow của release với trust policy.
-- Nếu privilege excessive được chứng minh bằng policy, ghi finding; **không cần exfiltrate credential hoặc sửa production artifact**.
+- Review effective CI workflow permissions, secret exposure rules, and branch trust models.
+- Verify via a sandbox test job **accessing zero real secrets**, requesting only a denied action on a test resource.
+- Use role/policy simulators or an isolated test principal to gauge scope.
+- Inspect logs/audits for the test identity and expected denied permission.
+- Reconcile release provenance/signing workflows against trust policy.
+- If excessive privilege is proven by policy, log the finding—**no need to exfiltrate credentials or alter production artifacts**.
 
-### 25.3. Điều kiện dừng
+### 25.3. Stop Conditions
 
-- Không chạy code không được phép trong privileged release job.
-- Không đọc environment variables có secret.
-- Không gọi production artifact mutation.
-- Không cố bypass CI approvals bằng thủ thuật không nằm RoE.
-- Nếu vô tình thấy token/secret, bảo vệ evidence và theo incident procedure.
+- Never execute unauthorized code inside privileged release jobs.
+- Never read secret-bearing environment variables.
+- Never mutate production artifacts.
+- Never try bypassing CI approvals using techniques outside the RoE.
+- If a live token/secret surfaces accidentally, secure evidence and follow incident procedures.
 
-### 25.4. Mitigation và retest
+### 25.4. Mitigation and Retest
 
-- Tách PR/untrusted workflows khỏi release credentials và privileged runners.
-- Gắn cloud workload identity với approved repository/ref/workflow và audience.
-- Nguyên tắc least privilege theo artifact destination và environment.
-- Protect branch/release approvals, isolate cache and build provenance.
-- Regression tests: untrusted test identity bị deny với protected resources.
-- Observe audit events và alert cho unexpected privileged requests.
+- Isolate PR/untrusted workflows from release credentials and privileged runners.
+- Bind cloud workload identities to approved repositories/refs/workflows and audiences.
+- Apply least privilege per artifact destination and environment.
+- Protect branch/release approvals, isolate caches, and enforce build provenance.
+- Regression tests: untrusted test identities denied on protected resources.
+- Monitor audit events and alert on unexpected privileged requests.
 
-### 25.5. Giới hạn kết luận
+### 25.5. Conclusion Limits
 
-Phát hiện “policy cho phép quyền quá rộng” có thể là **design/implementation control failure** mà không cần thực hiện action nguy hiểm. Tác động tới production cần được đánh giá theo risk scenario, không khẳng định đã compromise production nếu test không làm việc đó.
+Finding "policy grants excessive permissions" is already a **design/implementation control failure** without executing dangerous actions. Production impact must be evaluated via risk scenarios, never claiming production compromise when testing stayed clear of it.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercise
 
-### Bối cảnh
+### Context
 
-Một nền tảng tài chính đa tenant gồm:
-- React frontend và Java/Spring Boot APIs.
-- OIDC identity, role-based access và support-case delegation.
-- PostgreSQL lưu báo cáo, Kafka export worker và object storage.
-- Deployment ở hai regions, release container images theo digest.
-- API endpoint cho phép user yêu cầu export của report ID.
-- Staging có test tenants và data giả lập.
-- Team Security nhận scanner alert nghi vấn BOLA ở export route.
-- Product owner cấm xem dữ liệu khách hàng thật, cấm active test ngoài staging và cấm third-party callbacks.
+A multi-tenant financial platform includes:
+- React frontend and Java/Spring Boot APIs.
+- OIDC identity, role-based access, and support-case delegation.
+- PostgreSQL storing reports, Kafka export worker, and object storage.
+- Two-region deployment releasing container images by digest.
+- API endpoint allowing users to request exports by report ID.
+- Staging environment with test tenants and synthetic data.
+- Security receives a scanner alert suspecting BOLA on the export route.
+- Product owner prohibits viewing real customer data, active testing outside staging, and third-party callbacks.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định claim nào cần chứng minh và phân biệt discovery, validation với controlled exploitation.
-2. Viết RoE cho một test stage: target, scope, owner, time window, roles, allowed methods, excluded actions, budget, stop/recovery.
-3. Vẽ DFD với trust boundaries user/gateway/API/DB/queue/worker/storage.
-4. Chọn proof threshold thấp nhất đủ hỗ trợ giả thuyết BOLA.
-5. Thiết kế fixture user A/B, report A/B và marker vô hại.
-6. Nêu expected behavior của request A→A và A→B, bao gồm HTTP và side effects.
-7. Giải thích vì sao chỉ có response `202` hoặc `403` chưa xác nhận end-to-end impact.
-8. Lập test plan ít nhất 12 scenarios, gồm wrong owner, revoked role, wrong tenant header, case expiry, worker job và download URL.
-9. Thiết kế monitoring/stop conditions khi scan/test tạo job không mong đợi.
-10. Mô tả evidence nào cần thu mà không đưa PII/token vào report.
-11. Tạo một YAML engagement/evidence record theo mẫu ở mục 19.
-12. Phân biệt technical observation và inferred business impact.
-13. Chọn mapping từ risk → requirement → control → test → evidence → finding.
-14. Đề xuất remediation ở API, worker, DB query và storage.
-15. Viết acceptance criteria cho retest trên fixed release digest.
-16. Giải thích tại sao PASS trong staging region A không tự thành production region B PASS.
-17. Xử lý tình huống proof vô tình nhận customer data thật: stop, containment, record và communication.
-18. Xử lý tình huống approved exception hết hạn nhưng fix chưa triển khai.
-19. Định nghĩa metrics về proof ceiling adherence, evidence completeness và high-risk scenario coverage.
-20. Viết scoped assurance claim, ghi uncertainty, limitations và reviewer.
+1. Define the claim to prove and distinguish discovery, validation, and controlled exploitation.
+2. Draft an RoE for the staging test: target, scope, owner, time window, roles, allowed methods, excluded actions, budgets, stop/recovery.
+3. Draw a DFD marking trust boundaries across user/gateway/API/DB/queue/worker/storage.
+4. Pick the lowest proof threshold sufficient to support the BOLA hypothesis.
+5. Design fixtures for Users A/B, Reports A/B, and a harmless marker.
+6. Specify expected behavior for A→A and A→B requests, including HTTP and side effects.
+7. Explain why a `202` or `403` response alone does not confirm end-to-end impact.
+8. Build a test plan of at least 12 scenarios covering wrong owner, revoked role, wrong tenant header, case expiry, worker jobs, and download URLs.
+9. Design monitoring/stop conditions if testing spawns unexpected jobs.
+10. Describe what evidence to collect without putting PII/tokens in reports.
+11. Complete a YAML engagement/evidence record matching Section 19's template.
+12. Separate technical observations from inferred business impact.
+13. Trace risk → requirement → control → test → evidence → finding.
+14. Propose remediation across API, worker, DB queries, and storage.
+15. Write retest acceptance criteria for the fixed release digest.
+16. Explain why a PASS in staging Region A does not equal a PASS in production Region B.
+17. Handle accidental exposure of real customer data during proof: stop, containment, logging, and communication.
+18. Handle an approved exception expiring before the fix deploys.
+19. Define metrics for proof ceiling adherence, evidence completeness, and high-risk scenario coverage.
+20. Write a scoped assurance claim noting uncertainty, limitations, and reviewer.
 
-### Bảng gợi ý
+### Guidance Table
 
-| Đề bài | Hướng đáp án |
-| --- | --- |
-| Controlled exploitation | Một synthetic marker test thay vì bulk extraction |
-| Authorization | Written scope và exact proof ceiling |
-| Data safety | Fixture dữ liệu giả, redaction, stop khi thấy PII |
-| Side effects | Queue/storage/audit observation |
-| Exploitability | Expected vs actual + prerequisites |
-| Impact | Dựa trên loại dữ liệu và boundary, không phóng đại |
-| Retest | Same failure scenario on fixed artifact |
-| Scope | Đúng route/persona/tenant/region/deployment |
-| Exception | Risk owner/scope/expiry và technical finding open |
+| Prompt Topic | Expected Direction |
+|---|---|
+| Controlled exploitation | One synthetic marker test instead of bulk extraction |
+| Authorization | Written scope and explicit proof ceiling |
+| Data safety | Synthetic fixtures, redaction, halt on PII |
+| Side effects | Queue/storage/audit observations |
+| Exploitability | Expected vs. actual + prerequisites |
+| Impact | Grounded in data class and boundary without exaggeration |
+| Retest | Same failing scenario on fixed artifact |
+| Scope | Exact route/persona/tenant/region/deployment |
+| Exception | Risk owner/scope/expiry with technical finding open |
 | Evidence | Trusted IDs, logs, sanitized responses, reviewer |
 
-### Câu hỏi nâng cao
+### Challenge Question
 
-Một hệ thống trả về `403` khi test user A đọc report B. Đội test cho rằng “không có BOLA”. Nhưng job export của B vẫn được tạo trong Kafka, worker sau đó sinh file B trên synthetic storage. Vậy kết luận nào đúng?
+A system returns `403` when Test User A attempts to read Report B. The testing team concludes "no BOLA exists." However, B's export job still enters Kafka, and the worker writes File B to synthetic storage. What is the right conclusion?
 
-**Định hướng:** HTTP denial **không chứng minh** control end-to-end đạt. Nếu job/file được tạo từ unauthorized request trong scope, có một finding về **side-effect authorization failure** dù response trả 403. Cần record actual observed effect, stop tại proof ceiling, review root cause và retest cả API lẫn worker. Không cần tải file thật hay mở rộng sang các customer records.
+**Guidance:** HTTP denial **does not prove** the end-to-end control holds. If an unauthorized in-scope request created a job/file, there is a **side-effect authorization failure** finding despite the 403 response. Record actual observed effects, stop at the proof ceiling, review root cause, and retest both API and worker—without fetching real files or expanding to customer records.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Ngộ nhận | Vì sao sai? | Cách làm đúng |
-| --- | --- | --- |
-| “Pentest có quyền làm mọi thứ.” | Authorization luôn có scope và limits | Written RoE |
-| “Exploit càng sâu càng có bằng chứng.” | Thêm tác động không cần thiết | Minimum sufficient proof |
-| “Đã xác minh một điểm yếu thì phải pivot tiếp.” | Vượt proof ceiling/trust boundary | Dừng hoặc xin phê duyệt riêng |
-| “Không có real customer data thì PoC không thuyết phục.” | Synthetic marker đủ cho nhiều cases | Controlled fixtures |
-| “Scanner alert luôn là vulnerability confirmed.” | False positives và scope khác | Triage/validation |
-| “Một 403 là chứng minh toàn bộ authZ.” | Worker/DB/cache có thể có side effect | End-to-end negative test |
-| “PR merge là fixed.” | Chưa deploy/verify runtime | Artifact-bound retest |
-| “WAF block nghĩa backend code an toàn.” | Chỉ là một boundary | Service-side policy tests |
-| “Cứ kiểm production mới đáng tin.” | Có thể gây sự cố dữ liệu thật | Lab/staging và scoped runtime verification |
-| “Không có stop trigger thì không cần kill switch.” | Test có thể gây unexpected impact | Operational safety plan |
-| “Chứng minh impact bằng cách dump toàn bộ dữ liệu.” | Tạo privacy harm và vượt RoE | One-marker proof và risk inference |
-| “Có thể dùng credential ai gửi cho mình.” | Không biết authority/scope | Authorized test identities |
-| “Có privilege thì cứ thử admin endpoint.” | Không phải mọi quyền được phép kiểm | Dedicated approved scenario |
-| “Không có log là không có exploit.” | Telemetry có thể down | Source health và side-effect evidence |
-| “Evidence screenshot tự đủ.” | Thiếu request/deploy/fixture context | Reproducible minimal record |
-| “Vuln staging = chắc chắn prod giống hệt.” | Artifact/config/region có thể khác | Actual-state mapping |
-| “Có exception là lỗ hổng đã fixed.” | Risk acceptance không sửa control | Track separate states |
-| “Không thấy lỗi sau patch nghĩa đã verified.” | Có thể không chạy original test | Same-scenario retest |
-| “Known exploit online là đủ lý do chạy.” | Có thể phá hoại và vượt scope | Safety review, lab |
-| “Lateral movement mặc định trong pentest.” | Mỗi trust boundary cần authorization | Explicit permissions |
-| “Số lượng exploit là KPI pentest.” | Khuyến khích tăng impact | Evidence/risk coverage/safety |
-| “Một test PASS chứng minh không có lỗi ở mọi nơi.” | Scope hẹp | Assumptions và limitations |
-| “Unknown = PASS vì không tái hiện.” | Có thể thiếu fixtures/session | INCONCLUSIVE |
-| “PoC có thể giữ backdoor để retest.” | Persistence trái safety principle | Tái kiểm tra bằng approved fixture |
-| “Ghi raw token để reviewer xác thực.” | Tạo credential leak | Redact, protected metadata |
+| Misconception | Why It Is Wrong | Right Approach |
+|---|---|---|
+| "Pentests have permission to do anything." | Authorization always has scope and limits | Written RoE |
+| "Deeper exploits make better evidence." | Inflicts unnecessary impact | Minimum sufficient proof |
+| "Once a flaw is confirmed, keep pivoting." | Breaches proof ceiling/trust boundaries | Halt or seek separate approval |
+| "Without live customer data, PoCs lack weight." | Synthetic markers suffice for most cases | Controlled fixtures |
+| "Scanner alerts are always confirmed bugs." | False positives and differing scopes | Triage/validation |
+| "One 403 proves full authZ." | Workers/DB/caches may leak side effects | End-to-end negative tests |
+| "PR merged means fixed." | Deployed runtime unverified | Artifact-bound retest |
+| "WAF blocks mean backend code is safe." | Only one perimeter layer | Service-side policy tests |
+| "Only production testing is trustworthy." | Risks live outages and data leaks | Lab/staging + scoped runtime checks |
+| "No stop trigger means no kill switch needed." | Tests can cause unexpected side effects | Operational safety plan |
+| "Prove impact by dumping the database." | Privacy harm and RoE breach | One-marker proof and risk inference |
+| "Use any credentials someone sends you." | Authority/scope unverified | Provisioned authorized test identities |
+| "Hold privileges, so probe admin endpoints." | Not every privilege is authorized for testing | Dedicated approved scenarios |
+| "No logs means no exploit occurred." | Telemetry may be offline | Source health and side-effect evidence |
+| "Screenshots alone suffice as evidence." | Lacks request/deploy/fixture context | Reproducible minimal record |
+| "Staging vuln = production is identical." | Artifacts/configs/regions may differ | Actual-state mapping |
+| "Exception granted means flaw is fixed." | Risk acceptance does not repair controls | Track states separately |
+| "No error post-patch means verified." | May have missed original preconditions | Same-scenario retest |
+| "Public exploit exists, so run it." | May be destructive and breach scope | Safety review, lab only |
+| "Lateral movement is default in pentests." | Each trust boundary needs authorization | Explicit permissions |
+| "Exploit count is a pentest KPI." | Incentivizes raising impact | Evidence/risk coverage/safety |
+| "One passing test proves zero bugs everywhere." | Narrow scope | State assumptions and limitations |
+| "Unknown = PASS since not reproduced." | May lack fixtures/sessions | Mark INCONCLUSIVE |
+| "PoCs can leave backdoors for retesting." | Persistence violates safety rules | Re-verify via approved fixtures |
+| "Put raw tokens in reports so reviewers can verify." | Causes credential leaks | Redact; use protected metadata |
 
-## 28. Checklist cuối cùng
+## 28. Final Checklist
 
-### 28.1. Trước khi thực hiện
+### 28.1. Before Execution
 
-- [ ] Authorization/RoE hợp lệ; owner, time window, targets, allowed methods rõ.
-- [ ] Có threat hypothesis và security requirement cụ thể.
-- [ ] Proof level/ceiling và stop conditions được duyệt.
-- [ ] Synthetic fixtures và test identities có expiry.
-- [ ] Không có real customer data hoặc third-party scope ngầm.
-- [ ] Tool/runner/config, deployment và version được ghi.
-- [ ] Monitoring source health và on-call channel sẵn sàng.
-- [ ] Request/record/time/rate budgets có hạn.
-- [ ] Recovery/cleanup được kiểm.
-- [ ] Evidence capture/redaction/retention được chuẩn bị.
+- [ ] Authorization/RoE active; owner, window, targets, allowed methods clear.
+- [ ] Specific threat hypothesis and security requirement defined.
+- [ ] Proof level/ceiling and stop conditions approved.
+- [ ] Synthetic fixtures and test identities have expiry.
+- [ ] Zero real customer data or implicit third-party scope.
+- [ ] Tool/runner/config, deployment, and version recorded.
+- [ ] Monitoring source health and on-call channels ready.
+- [ ] Request/record/time/rate budgets capped.
+- [ ] Recovery/cleanup verified.
+- [ ] Evidence capture/redaction/retention prepared.
 
-### 28.2. Trong khi thực hiện
+### 28.2. During Execution
 
-- [ ] Target/redirect/identity không ra ngoài scope.
-- [ ] Inputs và synthetic resources đúng test plan.
-- [ ] Không truy cập secret/PII thật ngoài cần thiết.
-- [ ] Quan sát response và backend side effects khi relevant.
-- [ ] Dừng ngay khi đủ proof, không leo thang vô ích.
-- [ ] Dừng nếu có unexpected service/data impact.
-- [ ] Log test ID/correlation, timestamp, request budget.
-- [ ] Tách observed behavior khỏi suy diễn.
-- [ ] Không đổi production configuration nếu RoE không cho.
-- [ ] Handoff incident theo runbook nếu stop trigger xảy ra.
+- [ ] Targets/redirects/identities remain strictly in scope.
+- [ ] Inputs and synthetic resources follow test plan.
+- [ ] No unnecessary access to live secrets/PII.
+- [ ] Observe responses and backend side effects where relevant.
+- [ ] Stop immediately once proof is met; avoid pointless escalation.
+- [ ] Halt upon unexpected service/data impact.
+- [ ] Log test ID/correlation, timestamp, and request budget.
+- [ ] Separate observed behavior from inferences.
+- [ ] Never alter production configuration unless RoE permits.
+- [ ] Hand off incidents per runbook if a stop trigger fires.
 
-### 28.3. Khi báo cáo
+### 28.3. When Reporting
 
-- [ ] Evidence gắn asset, actor, fixture, route, method và deployment digest.
-- [ ] Có expected behavior, actual behavior và proof threshold.
-- [ ] Có attack prerequisites, reachability, impact và uncertainty.
-- [ ] Có source-health/monitoring limitations nếu cần.
-- [ ] Có sanitized evidence refs, không gửi raw tokens/PII.
-- [ ] Scope và paths chưa kiểm được ghi rõ.
-- [ ] Findings có owner, priority và remediation plan.
-- [ ] Exceptions/risk acceptance có authority/expiry tách biệt.
-- [ ] Reviewer và confidence có căn cứ.
-- [ ] Phân biệt PASS/FAIL/INCONCLUSIVE/NOT_RUN.
+- [ ] Evidence ties to asset, actor, fixture, route, method, and deployment digest.
+- [ ] Expected behavior, actual behavior, and proof threshold stated.
+- [ ] Attack prerequisites, reachability, impact, and uncertainty included.
+- [ ] Source-health/monitoring limitations noted if applicable.
+- [ ] Sanitized evidence refs only; zero raw tokens/PII.
+- [ ] Scope and untested paths explicitly disclosed.
+- [ ] Findings carry owner, priority, and remediation plan.
+- [ ] Exceptions/risk acceptance carry separate authority/expiry.
+- [ ] Reviewer and confidence supported by rationale.
+- [ ] Distinguishes PASS/FAIL/INCONCLUSIVE/NOT_RUN.
 
-### 28.4. Khi retest và đóng
+### 28.4. When Retesting and Closing
 
-- [ ] Fix đã triển khai trên đúng artifact/deployment/runtime.
-- [ ] Original failure scenario được chạy lại trên fixtures.
-- [ ] Positive và negative behavior đều đạt acceptance.
-- [ ] DB/queue/storage/audit side effects đã kiểm.
-- [ ] Legacy routes, worker và regions cần thiết trong scope đã cover.
-- [ ] Không còn stop/safety event chưa xử lý.
-- [ ] Reviewer xác nhận finding verified closed nếu đủ.
-- [ ] Nếu rollback, risk và finding được đánh giá lại.
-- [ ] Evidence/access/retention được giữ theo policy.
-- [ ] Change triggers cho future reassessment được ghi.
+- [ ] Fix deployed on the exact target artifact/deployment/runtime.
+- [ ] Original failing scenario re-executed on fixtures.
+- [ ] Positive and negative behaviors meet acceptance.
+- [ ] DB/queue/storage/audit side effects checked.
+- [ ] Required in-scope legacy routes, workers, and regions covered.
+- [ ] Zero unresolved stop/safety events remain.
+- [ ] Reviewer confirms finding verified closed if sufficient.
+- [ ] If rolled back, risks and findings re-evaluated.
+- [ ] Evidence/access/retention maintained per policy.
+- [ ] Change triggers for future reassessment logged.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Khai thác có kiểm soát là xác minh rủi ro trong phạm vi được ủy quyền**, với ngưỡng chứng minh và mức tác động giới hạn; không đồng nghĩa tấn công sâu nhất có thể.
-- **Written RoE**, proof ceiling, synthetic data, monitor/stop conditions và recovery là điều kiện tiên quyết, không phải phụ lục tùy chọn.
-- Chọn **minimum sufficient proof**: một marker giả, một negative authorization test hoặc một effective-policy observation có thể đủ, không cần truy xuất dữ liệu thật.
-- Tách **discovery, validation, controlled exploitation, impact inference và remediation retest**; mỗi lớp chứng minh điều khác nhau.
-- Một HTTP response **403/202** không tự chứng minh control end-to-end: cần kiểm DB, queue, worker, storage và audit side effects khi threat scenario liên quan.
-- Evidence phải liên kết **asset, route, role/tenant, fixture, deployment/digest, observed behavior, timestamps, tool/reviewer, limitations** và bảo vệ secrets/PII.
-- **CONFIRMED** chỉ nói điều đã quan sát trong scope; **INCONCLUSIVE** là lựa chọn đúng khi thiếu authorization, safety hoặc data, thay vì tự mở rộng proof.
-- Risk assessment phải xét prerequisites, likelihood, exposure, impact và control effectiveness, không phóng đại từ một finding đơn lẻ.
-- Finding chỉ đóng khi **actual fix đã deploy và retest scenario trước đó thất bại**; approved exception hoặc WAF không tự biến weakness thành fixed.
-- Trong **SECURITY_SECURITY_ASSURANCE**, xuyên suốt vòng đời là **risk → objective → requirement → control → controlled proof → evidence → finding → remediation/retest → continuous reassessment**, có thể kiểm toán và truy trách nhiệm.
+- **Controlled exploitation is risk verification within authorized bounds**, bounded by proof thresholds and impact limits—never maximizing intrusion depth.
+- **Written RoE**, proof ceilings, synthetic data, monitoring/stop conditions, and recovery are mandatory prerequisites, not optional appendices.
+- Choose **minimum sufficient proof**: a synthetic marker, negative authorization test, or effective-policy observation often suffices without touching live data.
+- Separate **discovery, validation, controlled exploitation, impact inference, and remediation retesting**; each layer proves something different.
+- HTTP responses like **403/202** do not prove end-to-end controls: inspect DB, queue, worker, storage, and audit side effects when relevant to the threat scenario.
+- Evidence must link **asset, route, role/tenant, fixture, deployment/digest, observed behavior, timestamps, tool/reviewer, and limitations** while protecting secrets/PII.
+- **CONFIRMED** covers only what was observed in scope; **INCONCLUSIVE** is the honest choice when lacking authorization, safety, or data rather than stretching proofs.
+- Risk assessment must weigh prerequisites, likelihood, exposure, impact, and control effectiveness without exaggerating from a single finding.
+- Findings close only when the **actual fix is deployed and the prior failing scenario passes retest**; approved exceptions or WAFs never turn weaknesses into fixed.
+- Across **SECURITY_SECURITY_ASSURANCE**, the lifecycle runs **risk → objective → requirement → control → controlled proof → evidence → finding → remediation/retest → continuous reassessment**, remaining auditable and accountable throughout.

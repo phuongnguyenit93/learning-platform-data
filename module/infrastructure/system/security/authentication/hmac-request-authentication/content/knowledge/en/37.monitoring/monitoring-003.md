@@ -1,26 +1,26 @@
-# Metric sai signature khi giám sát xác thực HMAC
+# Invalid Signature Metrics in HMAC Authentication Monitoring
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Monitoring**, chủ đề **Metric sai signature** hướng dẫn cách đo và chẩn đoán những request có **chữ ký HMAC không khớp** trong hệ thống thực tế. Metric này giúp phát hiện client cấu hình sai, thay đổi ngoài ý muốn của proxy/gateway, lỗi canonicalization, sự cố triển khai và lưu lượng giả mạo. Để có ý nghĩa, metric phải được ghi ở **đúng bước kiểm MAC**, có mẫu số rõ ràng và không tiết lộ dữ liệu dùng để xác thực.
+In the **Monitoring** chapter, the topic **Invalid Signature Metrics** explains how to measure and diagnose requests with **mismatched HMAC signatures** in production systems. This metric helps detect misconfigured clients, unintended proxy/gateway mutations, canonicalization bugs, deployment incidents, and forged traffic. To be meaningful, the metric must be recorded at the **exact MAC verification step**, use a clear denominator, and never expose authentication material.
 
-Bài áp dụng cho mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: hai bên dùng **shared secret** để ký HTTP request theo **canonical request** gồm phương thức, URI, một số header và/hoặc body. Server xác minh MAC, kiểm timestamp/nonce để chống replay, xử lý key rotation, thử nghiệm qua gateway/proxy và phân biệt **authentication** với **authorization**. Một sai lệch signature có thể xuất phát từ nhiều nguyên nhân kỹ thuật, nhưng kết quả MAC không khớp là một sự kiện **có thể quan sát trực tiếp**; việc suy đoán nguyên nhân gốc cần thêm bằng chứng.
+This lesson applies to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: both parties use a **shared secret** to sign an HTTP request based on a **canonical request** consisting of the method, URI, selected headers, and/or body. The server verifies the MAC, checks timestamp/nonce against replay, handles key rotation, tests across gateways/proxies, and separates **authentication** from **authorization**. A signature mismatch can stem from many technical causes, yet the mismatched MAC outcome itself is a **directly observable event**; inferring the root cause requires additional evidence.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Định nghĩa chính xác sự kiện `signature_mismatch` và phân biệt nó với signature thiếu/sai định dạng, key không tồn tại, timestamp quá hạn, nonce bị phát lại và thiếu quyền.
-- Chọn counter, nhãn hữu hạn và mẫu số đúng để tính tỷ lệ signature sai.
-- Gắn Micrometer vào verifier Spring Security mà không ghi shared secret, signature, nonce, raw URI/query, body hoặc canonical string.
-- Dùng Prometheus/PromQL để quan sát volume, ratio, xu hướng theo route và xây cảnh báo có điều kiện về lưu lượng.
-- Đặt metric đúng vị trí trong ứng dụng Spring MVC hoặc Spring WebFlux; tránh đếm trùng qua filter, exception handler, retry và gateway.
-- Viết unit/integration test kiểm số đếm, phân loại nguyên nhân, cardinality và rò rỉ dữ liệu nhạy cảm.
-- Điều tra đột biến metric một cách có hệ thống mà không vô hiệu hóa xác minh HMAC.
+- Precisely define the `signature_mismatch` event and distinguish it from missing/malformed signatures, nonexistent keys, expired timestamps, replayed nonces, and missing permissions.
+- Choose counters, finite labels, and the right denominator to compute the invalid signature ratio.
+- Instrument Spring Security verifiers with Micrometer without recording shared secrets, signatures, nonces, raw URIs/queries, bodies, or canonical strings.
+- Use Prometheus/PromQL to observe volume, ratios, per-route trends, and construct traffic-gated alerts.
+- Place metrics correctly in Spring MVC or Spring WebFlux applications; avoid double counting across filters, exception handlers, retries, and gateways.
+- Write unit/integration tests verifying counts, cause classification, cardinality, and sensitive-data leakage.
+- Systematically investigate metric spikes without disabling HMAC verification.
 
-**Giới hạn:** cách đặt tên meter, code và ngưỡng cảnh báo dưới đây là **hợp đồng minh họa**. Tên Prometheus thực tế còn phụ thuộc registry và quy ước đặt tên; hãy kiểm tra output của exporter trong hệ thống đang vận hành.
+**Scope note:** the meter names, code snippets, and alert thresholds below are an **illustrative contract**. Actual Prometheus names depend on the registry and naming conventions; inspect the running exporter output in your environment.
 
-## 2. “Sai signature” nghĩa là gì?
+## 2. What Does "Invalid Signature" Mean?
 
-Giả sử client ký request bằng thuật toán `HmacSHA256`:
+Suppose the client signs requests using `HmacSHA256`:
 
 ```text
 bodyDigest      = SHA256(bodyBytes)
@@ -30,126 +30,126 @@ receivedTag     = Base64Decode(X-Signature)
 signatureMatch  = constantTimeEquals(expectedTag, receivedTag)
 ```
 
-Trong bài này, một **lần so sánh chữ ký** được tính khi verifier đã có credential/key phù hợp, dựng được canonical bytes, giải mã được tag đúng định dạng và thực hiện phép so sánh MAC. Kết quả của bước đó là:
+In this lesson, a **signature comparison** is counted when the verifier has obtained an eligible credential/key, constructed canonical bytes, decoded a properly formatted tag, and performed the MAC comparison. The outcomes of that step are:
 
-- `match`: MAC tính bởi server **trùng** tag client gửi.
-- `mismatch`: MAC tính bởi server **khác** tag client gửi.
+- `match`: the server-computed MAC **equals** the tag sent by the client.
+- `mismatch`: the server-computed MAC **differs** from the tag sent by the client.
 
-`mismatch` không tự chứng minh client đang tấn công. Cùng một biểu hiện có thể là client dùng secret cũ, khác cách encode URI, ký nhầm body, proxy đổi header được ký hoặc request thực sự bị chỉnh sửa. Ngược lại, **không phải mọi authentication failure đều là signature mismatch**.
+`mismatch` alone does not prove a client is attacking. The same symptom can occur if a client uses an old secret, encodes the URI differently, signs the wrong body, a proxy alters a signed header, or the request was genuinely tampered with. Conversely, **not every authentication failure is a signature mismatch**.
 
-### Bảng phân loại trước khi ghi metric
+### Pre-Recording Classification Table
 
-| Tình huống | Có thực hiện so sánh MAC hợp lệ? | Metric signature | Metric authentication |
+| Scenario | Valid MAC Comparison Performed? | Signature Metric | Authentication Metric |
 | --- | --- | --- | --- |
-| Request HMAC đầy đủ, MAC đúng, timestamp/nonce/key hợp lệ | Có | `match` | `accepted` |
-| Request HMAC đầy đủ, MAC sai | Có | `mismatch` | `rejected / signature_invalid` |
-| Thiếu `X-Signature` | Không | Không tăng counter so sánh | `rejected / missing_signature` |
-| Signature không decode được Base64 hoặc sai độ dài tag | Không | Không tăng counter so sánh | `rejected / malformed_signature` |
-| `keyId` không tồn tại trong phạm vi client/tenant | Không có key hợp lệ để tính MAC | Không tăng | `rejected / key_not_accepted` |
-| Timestamp sai format hoặc hết cửa sổ và verifier từ chối sớm | Chưa | Không tăng | `rejected / timestamp_invalid` |
-| MAC đúng nhưng nonce đã dùng | Có | `match` | `rejected / nonce_replay` |
-| MAC đúng nhưng replay store lỗi | Có | `match` | `error / replay_store_unavailable` |
-| HMAC đã xác thực nhưng không có authority cần thiết | Có | `match` | Authentication `accepted`; authorization `denied` riêng |
-| Dữ liệu vượt giới hạn trước xác minh | Không | Không tăng | `rejected / body_too_large` hoặc metric HTTP tương ứng |
-| Gateway từ chối request trước backend | Backend không thấy request | Không tăng metric ở backend | Quan sát riêng ở gateway |
+| Complete HMAC request, MAC matches, timestamp/nonce/key valid | Yes | `match` | `accepted` |
+| Complete HMAC request, wrong MAC | Yes | `mismatch` | `rejected / signature_invalid` |
+| Missing `X-Signature` | No | Comparison counter not incremented | `rejected / missing_signature` |
+| Signature fails Base64 decode or wrong tag length | No | Comparison counter not incremented | `rejected / malformed_signature` |
+| `keyId` does not exist in client/tenant scope | No valid key to compute MAC | Not incremented | `rejected / key_not_accepted` |
+| Invalid timestamp format or expired window rejected early | Not yet | Not incremented | `rejected / timestamp_invalid` |
+| Valid MAC but nonce already used | Yes | `match` | `rejected / nonce_replay` |
+| Valid MAC but replay store failed | Yes | `match` | `error / replay_store_unavailable` |
+| HMAC authenticated but lacks required authority | Yes | `match` | Authentication `accepted`; authorization `denied` separately |
+| Payload exceeds limit before verification | No | Not incremented | `rejected / body_too_large` or corresponding HTTP metric |
+| Gateway rejects request before backend | Backend never sees request | Not incremented on backend | Observed separately at gateway |
 
-**Bất biến quan trọng:** `signature_mismatch` chỉ được ghi khi thật sự so sánh một MAC đã giải mã hợp lệ với MAC kỳ vọng. Không suy diễn `mismatch` từ HTTP `401`, vì nhiều lý do khác cũng tạo 401.
+**Key invariant:** `signature_mismatch` is recorded only when a validly decoded MAC is actually compared against the expected MAC. Do not infer `mismatch` from HTTP `401`, because many other reasons also produce 401.
 
-Một hệ thống có thể chọn kiểm timestamp **sau** MAC; lúc đó request hết hạn vẫn có một kết quả `match/mismatch`. Phải tài liệu hóa thứ tự pipeline. Ví dụ và công thức trong bài giả định các kiểm tra format, key và freshness có thể từ chối sớm; chỉ các request thật sự tới bước compare mới đi vào mẫu số so sánh MAC.
+A system may choose to check timestamps **after** MAC verification; in that case, an expired request still yields a `match/mismatch` outcome. Document pipeline ordering explicitly. Examples and formulas here assume format, key, and freshness checks may reject early; only requests actually reaching the comparison step enter the MAC comparison denominator.
 
-## 3. Dữ liệu và điểm đo trong pipeline
+## 3. Data and Measurement Points in the Pipeline
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    R["HTTP request"] --> V{"Format/size headers, body hợp lệ?"}
-    V -->|Không| F["Auth failure: malformed/missing"]
-    V -->|Có| T{"Timestamp thuộc cửa sổ?"}
-    T -->|Không| FT["Auth failure: timestamp_invalid"]
-    T -->|Có| K{"Key đúng client/tenant, còn hiệu lực?"}
-    K -->|Không| FK["Auth failure: key_not_accepted"]
-    K -->|Có| C["Canonicalize method, URI, signed headers, body"]
-    C --> H["Tính expected HMAC và compare"]
+    R["HTTP request"] --> V{"Headers, body format/size valid?"}
+    V -->|No| F["Auth failure: malformed/missing"]
+    V -->|Yes| T{"Timestamp within window?"}
+    T -->|No| FT["Auth failure: timestamp_invalid"]
+    T -->|Yes| K{"Key valid for client/tenant and active?"}
+    K -->|No| FK["Auth failure: key_not_accepted"]
+    K -->|Yes| C["Canonicalize method, URI, signed headers, body"]
+    C --> H["Compute expected HMAC and compare"]
     H --> M{"MAC match?"}
-    M -->|Không| MM["Counter result=mismatch + auth rejected"]
-    M -->|Có| CM["Counter result=match"]
-    CM --> N{"Nonce mới trong shared replay store?"}
+    M -->|No| MM["Counter result=mismatch + auth rejected"]
+    M -->|Yes| CM["Counter result=match"]
+    CM --> N{"Fresh nonce in shared replay store?"}
     N -->|Replay| FR["Auth failure: nonce_replay"]
-    N -->|Store lỗi| FS["Auth error: replay_store_unavailable"]
-    N -->|Mới| A["Authenticated principal"]
-    A --> Z{"Authorization đạt?"}
-    Z -->|Không| D["Authorization denied / 403"]
-    Z -->|Có| B["Handler thực hiện nghiệp vụ"]
+    N -->|Store error| FS["Auth error: replay_store_unavailable"]
+    N -->|New| A["Authenticated principal"]
+    A --> Z{"Authorization passes?"}
+    Z -->|No| D["Authorization denied / 403"]
+    Z -->|Yes| B["Handler executes business logic"]
 ```
 
-Trong ví dụ, các nhánh `format`, `timestamp` và `key` không tăng bộ đếm signature comparison; nhánh `HMAC match/mismatch` tăng **chính xác một lần** cho mỗi phép xác minh được thực hiện. Nếu request MAC đúng nhưng bị replay, counter `match` vẫn tăng vì MAC thực sự khớp, trong khi authentication result vẫn là `rejected`. Đây là lý do cần **hai lớp metric** thay vì dùng một bộ đếm 401 để suy ra tỷ lệ sai chữ ký.
+In this example, the `format`, `timestamp`, and `key` branches do not increment the signature comparison counter; the `HMAC match/mismatch` branch increments **exacty once** per comparison performed. If a request has a valid MAC but is replayed, the `match` counter still increments because the MAC genuinely matched, while the authentication result remains `rejected`. That is why **two metric layers** are required instead of using a single 401 counter to infer signature failure rates.
 
-Không dùng `clientId` từ header chưa được xác minh để gán danh tính vào metric hay cho quyền truy cập. Nếu ứng dụng cần xác thực multi-client/multi-tenant, verifier phải tra credential theo scope server-side, kiểm MAC rồi mới cấp principal và authorities. `key rotation` có thể cho phép key `VERIFY_ONLY` trong khoảng chuyển tiếp; key đã revoke phải bị từ chối trước khi cấp authentication.
+Do not use `clientId` from an unverified header to attach identity to metrics or grant access. When multi-client/multi-tenant authentication is needed, the verifier must look up credentials by server-side scope, verify the MAC, and only then grant the principal and authorities. `key rotation` may permit `VERIFY_ONLY` keys during a grace period; revoked keys must be rejected before granting authentication.
 
-## 4. Thiết kế metric: counter, mẫu số và nhãn
+## 4. Metric Design: Counters, Denominators, and Labels
 
-Để tách việc **so sánh chữ ký** khỏi **kết quả xác thực**, có thể dùng ba họ meter:
+To decouple **signature comparison** from **authentication outcomes**, three meter families can be used:
 
-| Meter gợi ý (Micrometer) | Loại | Nhãn hữu hạn | Ý nghĩa |
+| Suggested Meter (Micrometer) | Type | Finite Labels | Meaning |
 | --- | --- | --- | --- |
-| `hmac.signature.verifications` | Counter | `route`, `result=match/mismatch` | Số lần thực sự so sánh HMAC; mẫu số cho ratio sai chữ ký. |
-| `hmac.authentication.requests` | Counter | `route`, `outcome`, `reason` | Kết quả xử lý authentication tổng thể, gồm lỗi không đến bước so sánh MAC. |
-| `hmac.authentication.duration` | Timer | `route`, `outcome` | Độ trễ xử lý authentication; scope phải được định nghĩa thống nhất. |
+| `hmac.signature.verifications` | Counter | `route`, `result=match/mismatch` | Number of actual HMAC comparisons; denominator for invalid signature ratio. |
+| `hmac.authentication.requests` | Counter | `route`, `outcome`, `reason` | Overall authentication outcomes, including failures before MAC comparison. |
+| `hmac.authentication.duration` | Timer | `route`, `outcome` | Authentication processing latency; scope must be defined consistently. |
 
-Một hệ thống có thể bổ sung:
+A system may add:
 
-- `hmac.replay.store.errors` để theo dõi lỗi kho nonce có thể làm fail closed.
-- `hmac.canonicalization.errors` cho format đầu vào/phiên bản hợp đồng không hỗ trợ, nhưng không được gắn giá trị do client tùy ý gửi vào label.
-- Metric gateway cho số request bị WAF/rate limiting từ chối và thời gian TLS/upstream, **không trộn** với số request đã tới verifier backend.
-- `http.server.requests`/HTTP server metrics để quan sát 401, 403, 5xx và lưu lượng tổng, nhưng không dùng chúng thay kết quả MAC comparison.
+- `hmac.replay.store.errors` to track nonce store failures that cause fail-closed behavior.
+- `hmac.canonicalization.errors` for unsupported input formats/contract versions, without putting arbitrary client-sent values into labels.
+- Gateway metrics for requests rejected by WAF/rate limiting and TLS/upstream timings, **unmixed** with requests reaching the backend verifier.
+- `http.server.requests`/HTTP server metrics to observe 401, 403, 5xx, and overall traffic, without using them in place of MAC comparison results.
 
-Tên `hmac.signature.verifications` được Micrometer Prometheus registry thường chuẩn hóa thành chuỗi thời gian kiểu `hmac_signature_verifications_total`. Tùy phiên bản exporter và naming convention, cần kiểm endpoint `/actuator/prometheus` thực tế trước khi viết dashboard/alert.
+The name `hmac.signature.verifications` is typically normalized by the Micrometer Prometheus registry into a time series like `hmac_signature_verifications_total`. Depending on exporter versions and naming conventions, inspect `/actuator/prometheus` in practice before authoring dashboards/alerts.
 
-### Mẫu số phải có định nghĩa chặt
+### The Denominator Must Be Tightly Defined
 
-Đặt:
+Let:
 
 ```text
-M = số HMAC compare có kết quả mismatch
-S = số HMAC compare có kết quả match
+M = number of HMAC comparisons resulting in mismatch
+S = number of HMAC comparisons resulting in match
 
 signature_mismatch_ratio = M / (M + S)
 ```
 
-Nếu trong 5 phút có 1.400 compare `match` và 100 compare `mismatch`, tỷ lệ = `100 / 1.500 = 6,67%`. Giả sử còn 200 request thiếu header hoặc key không tồn tại, chúng **không thuộc mẫu số này** vì không so sánh được MAC hợp lệ.
+If over 5 minutes there are 1,400 `match` comparisons and 100 `mismatch` comparisons, the ratio = `100 / 1,500 = 6.67%`. Suppose 200 other requests lacked headers or had nonexistent keys; they **do not belong in this denominator** because no valid MAC comparison occurred.
 
-Ngoài ratio, theo dõi thêm:
+Alongside the ratio, also track:
 
-- **Mismatch volume:** số lần MAC compare sai mỗi phút/5 phút.
-- **Authentication rejection ratio:** tổng số attempt bị từ chối chia tổng số attempt đi qua authentication path, có phân nhóm lý do.
-- **Authorization denied:** request đã xác thực nhưng thiếu quyền, tách khỏi mismatch.
-- **HTTP status distribution:** 401/403/429/5xx; giúp phát hiện gateway rejection hoặc lỗi hạ tầng trước verifier.
-- **Request throughput:** nếu tổng request sụt gần 0, tỷ lệ mismatch có thể biến động dữ dội và không nên alert chỉ dựa vào phần trăm.
+- **Mismatch volume:** count of mismatched MAC comparisons per minute / 5 minutes.
+- **Authentication rejection ratio:** total rejected attempts divided by total attempts entering the authentication path, broken down by reason.
+- **Authorization denied:** authenticated requests lacking permissions, separated from mismatch.
+- **HTTP status distribution:** 401/403/429/5xx; helps detect gateway rejections or infrastructure failures before the verifier.
+- **Request throughput:** if total requests drop near 0, mismatch ratios fluctuate wildly and should not trigger alerts based on percentage alone.
 
-Không dùng tổng số HTTP 401 làm `M`: 401 có thể là timestamp expired, nonce replay, credential chưa tồn tại hoặc signature malformed.
+Do not use total HTTP 401 count as `M`: 401s can stem from expired timestamps, nonce replays, nonexistent credentials, or malformed signatures.
 
-### Nhãn phải thuộc tập giá trị nhỏ, do server kiểm soát
+### Labels Must Belong to Small, Server-Controlled Sets
 
-Ví dụ label hợp lý:
+Reasonable labels example:
 
 ```text
-route  = partner_orders_create | partner_balance_read
-result = match | mismatch
+route   = partner_orders_create | partner_balance_read
+result  = match | mismatch
 outcome = accepted | rejected | error
-reason = none | signature_invalid | missing_signature |
-         malformed_signature | timestamp_invalid |
-         key_not_accepted | nonce_replay |
-         replay_store_unavailable | body_too_large
+reason  = none | signature_invalid | missing_signature |
+          malformed_signature | timestamp_invalid |
+          key_not_accepted | nonce_replay |
+          replay_store_unavailable | body_too_large
 ```
 
-`route` nên là **route ID hoặc template nội bộ**, không phải raw URI `/orders/12345?token=...`. `reason` phải là enum trong mã ứng dụng, không được copy exception message. `canonical_version` chỉ được gắn nhãn nếu giá trị thuộc danh sách phiên bản server hỗ trợ, nhỏ và hữu hạn.
+`route` should be an **internal route ID or template**, not a raw URI `/orders/12345?token=...`. `reason` must be an application enum, never a copied exception message. `canonical_version` should only be labeled if values belong to a small, finite list of server-supported versions.
 
-Các label **không được dùng**: shared secret, full signature, MAC kỳ vọng, nonce, timestamp raw, raw query/body/body hash, `clientId`/`tenantId`/`keyId` có cardinality lớn, request ID, giá trị `Forwarded` hay địa chỉ IP tùy ý. Ngay cả khi không phải “secret” trực tiếp, chúng có thể làm lộ metadata, hỗ trợ liên kết request hoặc làm nổ số time series.
+Labels **to avoid**: shared secrets, full signatures, expected MACs, nonces, raw timestamps, raw queries/bodies/body hashes, high-cardinality `clientId`/`tenantId`/`keyId`, request IDs, `Forwarded` values, or arbitrary IP addresses. Even when not directly a "secret," they can leak metadata, enable request correlation, or explode time-series counts.
 
-## 5. Ví dụ triển khai Micrometer trong Spring Boot
+## 5. Micrometer Implementation Example in Spring Boot
 
-Ví dụ sử dụng Java 17+, Spring Boot với Micrometer và một `MeterRegistry` đã được cấu hình. `HmacTelemetry` là **thành phần ứng dụng tự viết**, không phải API HMAC có sẵn của Spring Security.
+This example uses Java 17+, Spring Boot with Micrometer, and a configured `MeterRegistry`. `HmacTelemetry` is an **application-written component**, not a built-in Spring Security HMAC API.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -231,27 +231,27 @@ final class HmacTelemetry {
 }
 ```
 
-Code chủ động nhận enum `RouteId` và `SignatureResult`, **không nhận raw string từ header** làm tag. Registry sử dụng cache meter theo tên/nhãn, vì vậy các lần gọi `register` với cùng tags sẽ lấy cùng meter tương ứng; khi lưu lượng cao, có thể pre-register/cache counter cho tất cả tổ hợp hữu hạn để giảm lookup overhead. Đảm bảo `NONE` chỉ được dùng khi authentication thành công; error/rejection phải có reason đúng enum theo quy ước.
+The code intentionally accepts `RouteId` and `SignatureResult` enums, **never raw strings from headers** as tags. The registry caches meters by name/tags, so repeated `register` calls with identical tags retrieve the same meter; at high traffic, counters for all finite combinations can be pre-registered/cached to cut lookup overhead. Ensure `NONE` is only used when authentication succeeds; errors/rejections must carry their appropriate enum reason by convention.
 
-Nếu hệ thống có nhiều service hoặc deployment, các nhãn `application`/`environment`/`region` có thể được gắn theo cấu hình observability; cần kiểm soát phạm vi của chúng. Tên môi trường hoặc instance là metadata hạ tầng, không phải client-provided value.
+If the system spans multiple services or deployments, `application`/`environment`/`region` tags can be attached via observability configuration; keep their scope controlled. Environment or instance names are infrastructure metadata, not client-provided values.
 
-### 5.1. Ghi đúng một lần tại phép so sánh HMAC
+### 5.1. Recording Exactly Once at the HMAC Comparison
 
-Ví dụ khái niệm ở verifier; các API `lookupCredential`, `canonicalize`, `decodeSignature`, `reserveNonce` và `authenticatedClient` do ứng dụng tự triển khai:
+Conceptual verifier example; `lookupCredential`, `canonicalize`, `decodeSignature`, `reserveNonce`, and `authenticatedClient` are application-implemented APIs:
 
 ```java
 Authentication authenticate(
         SignedHttpRequest request,
         RouteId route) {
 
-    // Parse, giới hạn kích thước và kiểm timestamp/key ở trước.
-    // Không ghi signature comparison nếu không có MAC hợp lệ
-    // để compare.
+    // Parse, enforce size limits, and verify timestamp/key first.
+    // Do not record signature comparison if there is no valid MAC
+    // to compare.
     Credential key = lookupCredential(request);
     byte[] receivedTag = decodeSignature(request.signature());
 
-    // HmacSHA256 -> 32 bytes. Độ dài/định dạng sai là
-    // MALFORMED_SIGNATURE, khác SIGNATURE_INVALID.
+    // HmacSHA256 -> 32 bytes. Wrong length/format is
+    // MALFORMED_SIGNATURE, distinct from SIGNATURE_INVALID.
     if (receivedTag.length != 32) {
         telemetry.authenticationFinished(route,
             AuthenticationOutcome.REJECTED,
@@ -262,7 +262,7 @@ Authentication authenticate(
     byte[] canonical = canonicalize(request);
     byte[] expectedTag = computeHmacSha256(key.secret(), canonical);
 
-    // So sánh bytes bằng primitive phù hợp để hạn chế timing leak.
+    // Compare bytes with a suitable primitive to limit timing leaks.
     boolean match = MessageDigest.isEqual(expectedTag, receivedTag);
 
     telemetry.compared(route, match
@@ -276,10 +276,10 @@ Authentication authenticate(
         throw new BadCredentialsException("Invalid HMAC request");
     }
 
-    // Kiểm nonce atomically trong shared replay store.
-    // Nếu replay -> REJECTED/NONCE_REPLAY;
-    // nếu store lỗi -> ERROR/REPLAY_STORE_UNAVAILABLE,
-    // fail closed, không biến lỗi hạ tầng thành chữ ký sai.
+    // Check nonce atomically in the shared replay store.
+    // If replay -> REJECTED/NONCE_REPLAY;
+    // if store error -> ERROR/REPLAY_STORE_UNAVAILABLE,
+    // fail closed, do not turn infra failures into bad signatures.
     reserveNonce(request, key);
 
     telemetry.authenticationFinished(route,
@@ -290,27 +290,27 @@ Authentication authenticate(
 }
 ```
 
-Mã này nhằm minh họa **điểm ghi metric** và chưa thể chạy độc lập. Production phải xác nhận chính xác tất cả nhánh lỗi, không để một exception không được xử lý làm thiếu bộ đếm `authentication.requests` hoặc ghi kết quả thành công quá sớm. Thiết kế thường hợp lý là:
+This snippet illustrates **metric placement** and cannot run standalone. Production code must account for every failure path accurately, preventing unhandled exceptions from omitting `authentication.requests` or recording success prematurely. A clean design typically:
 
-- Verifier trả kết quả phân loại kiểu `Success`, `Rejected` hoặc `InfrastructureError`; **một lớp điều phối** ghi `authenticationFinished` đúng một lần trong nhánh cuối.
-- Phép so sánh MAC ghi `compared` đúng một lần ngay tại nơi có kết quả, không ghi lại ở `AuthenticationEntryPoint`, `AccessDeniedHandler` hoặc controller.
-- `AuthenticationException` có thể được Spring Security chuyển thành 401; lỗi `IOException` hoặc Redis timeout cần ánh xạ hạ tầng theo hợp đồng và fail closed.
-- Trạng thái đã xác thực chỉ được tạo sau MAC đúng, freshness/nonce hợp lệ và key state được chấp nhận. Authorities lấy từ nguồn server-side rồi authorization xử lý độc lập.
+- Has the verifier return a typed result such as `Success`, `Rejected`, or `InfrastructureError`; **a single orchestrator layer** calls `authenticationFinished` once on the terminal branch.
+- Records `compared` for MAC comparison exactly once right where the comparison result is known, never repeating it in `AuthenticationEntryPoint`, `AccessDeniedHandler`, or controllers.
+- Lets Spring Security translate `AuthenticationException` to 401; `IOException` or Redis timeouts must map to infrastructure errors per contract and fail closed.
+- Creates the authenticated state only after MAC match, valid freshness/nonce, and accepted key state. Authorities come from server-side sources, and authorization runs independently.
 
-### 5.2. Bảo vệ chính phép xác minh
+### 5.2. Protecting Verification Itself
 
-Metric chính xác không thay thế bảo mật:
+Accurate metrics do not substitute for security:
 
-- Dùng secret gắn với `keyId` và đúng client/tenant; không thử hết mọi secret của mọi tenant để tìm MAC trùng.
-- Dùng `Mac.getInstance("HmacSHA256")` hoặc thuật toán được hợp đồng quy định, hash body **trên byte gốc** và dựng canonical URI/header nhất quán với client.
-- Decode Base64/hex theo grammar nghiêm ngặt; sai định dạng không tính là `mismatch` theo định nghĩa trong bài.
-- Dùng so sánh byte phù hợp chống rò rỉ thời gian, ví dụ `MessageDigest.isEqual` cho tag có độ dài cố định, và tránh tự viết vòng lặp trả về ngay khi phát hiện byte khác.
-- Timestamp và nonce phải nằm trong chuỗi đã ký; nonce được ghi nguyên tử vào kho dùng chung với TTL bao phủ cửa sổ thời gian.
-- Chữ ký đúng nhưng thiếu `orders:write` là **authorization denied**, không phải `signature_invalid`.
+- Use the secret bound to `keyId` and the right client/tenant; never iterate through every tenant's secrets looking for a matching MAC.
+- Use `Mac.getInstance("HmacSHA256")` or the contract-specified algorithm, hash the body **over raw bytes**, and build canonical URIs/headers consistently with the client.
+- Decode Base64/hex strictly per grammar; formatting errors do not count as `mismatch` under this lesson's definition.
+- Use constant-time byte comparisons such as `MessageDigest.isEqual` for fixed-length tags, avoiding custom loops that return early on the first differing byte.
+- Both timestamp and nonce must be inside the signed string; nonces must be recorded atomically in a shared store with a TTL covering the time window.
+- A valid signature lacking `orders:write` is **authorization denied**, not `signature_invalid`.
 
-## 6. Prometheus và PromQL: kiểm volume và ratio
+## 6. Prometheus and PromQL: Checking Volume and Ratio
 
-Giả sử registry xuất các counter:
+Suppose the registry exports these counters:
 
 ```text
 hmac_signature_verifications_total{
@@ -324,9 +324,9 @@ hmac_signature_verifications_total{
 } 100
 ```
 
-Các số là dữ liệu ví dụ, không phản ánh môi trường thật.
+These numbers are example data, not from a live environment.
 
-### 6.1. Số lần mismatch trong 5 phút
+### 6.1. Mismatch Count Over 5 Minutes
 
 ```promql
 sum by (route) (
@@ -334,9 +334,9 @@ sum by (route) (
 )
 ```
 
-`increase` phù hợp counter, xử lý reset theo khả năng Prometheus phát hiện được và trả lượng tăng trong cửa sổ. Với chỉ số trên dashboard theo tốc độ mỗi giây, có thể dùng `rate(...[5m])`.
+`increase` suits counters, handles resets detectable by Prometheus, and returns the window increment. For per-second rates on dashboards, use `rate(...[5m])`.
 
-### 6.2. Tỷ lệ mismatch trong số phép MAC compare
+### 6.2. Mismatch Ratio Among MAC Comparisons
 
 ```promql
 sum by (route) (
@@ -351,13 +351,13 @@ clamp_min(
 )
 ```
 
-`0.001` chỉ là giá trị chống chia cho 0 trong query minh họa. Với route gần như không có lưu lượng, ratio vẫn dễ gây hiểu nhầm; dashboard nên hiển thị `M+S` cùng ratio và có quy tắc “insufficient data” để không kết luận khi thiếu mẫu.
+`0.001` only prevents division by zero in this illustrative query. On routes with almost no traffic, ratios remain misleading; dashboards should display `M+S` alongside the ratio and apply an "insufficient data" rule to avoid drawing conclusions from tiny samples.
 
-Tùy mục tiêu, có thể tính ratio toàn hệ thống thay vì từng route. Tuy nhiên nếu hai route có traffic rất khác nhau, ratio gộp toàn hệ thống có thể che việc một route bị lỗi nặng. Nên đồng thời quan sát ratio theo route và tổng volume.
+Depending on goals, you can compute a system-wide ratio instead of per-route. However, if two routes have vastly different traffic volumes, an aggregate ratio can mask severe failures on one route. Monitor both per-route ratios and overall volume together.
 
-### 6.3. Cảnh báo có điều kiện tối thiểu về traffic
+### 6.3. Alerting with Minimum Traffic Conditions
 
-Ví dụ phát cảnh báo khi tỷ lệ mismatch vượt **5%** trong 5 phút **và** đã có hơn **100 phép so sánh MAC** trong cửa sổ; yêu cầu điều kiện kéo dài 10 phút trong alerting rule:
+Example firing an alert when the mismatch ratio exceeds **5%** over 5 minutes **and** more than **100 MAC comparisons** occurred in the window; requiring the condition to hold for 10 minutes in the alerting rule:
 
 ```promql
 (
@@ -380,11 +380,11 @@ and on (route)
 )
 ```
 
-Trong Prometheus Alertmanager/Prometheus rule, đặt `for: 10m` cho biểu thức này khi chính sách muốn tránh alert thoáng qua. Đây **không phải SLO hay ngưỡng bắt buộc cho mọi dịch vụ**. Chọn threshold dựa vào baseline theo route, mức độ rủi ro, lỗi client dự kiến, retry traffic, giờ cao điểm và chi phí vận hành.
+In Prometheus Alertmanager/Prometheus rules, set `for: 10m` on this expression when policy aims to suppress transient spikes. This is **not an SLO or mandatory threshold for every service**. Choose thresholds based on per-route baselines, risk level, expected client errors, retry traffic, peak hours, and operational cost.
 
-Với route ít request, ratio có thể bằng 100% chỉ vì một signature sai; thay vì alert cấp cao dựa vào ratio, dùng ngưỡng số lần sai theo cửa sổ dài hơn hoặc tập trung audit điều tra.
+For low-volume routes, a single bad signature can make the ratio 100%; instead of paging high severity on ratio, use count thresholds over longer windows or rely on audit investigation.
 
-### 6.4. So sánh với các loại lỗi khác
+### 6.4. Comparing Against Other Error Types
 
 ```promql
 sum by (route, reason) (
@@ -392,115 +392,115 @@ sum by (route, reason) (
 )
 ```
 
-Query này phân loại `signature_invalid`, `timestamp_invalid`, `nonce_replay`, `key_not_accepted` và các lỗi khác. Nếu `signature_invalid` tăng đồng thời với `key_not_accepted` sau rotation, khả năng client đang dùng key/secret cũ cao hơn; nếu `signature_invalid` tăng sau khi gateway rewrite path, nên kiểm canonicalization.
+This query separates `signature_invalid`, `timestamp_invalid`, `nonce_replay`, `key_not_accepted`, and other failures. If `signature_invalid` rises alongside `key_not_accepted` after rotation, clients are more likely using old keys/secrets; if `signature_invalid` rises right after a gateway path rewrite, inspect canonicalization.
 
-Tuy nhiên **correlation không chứng minh nguyên nhân**. Một mismatch không thể tự động quy về “proxy đã sửa URI”: MAC sai chỉ cho biết cặp tag/bytes/key không khớp theo verifier.
+However, **correlation does not prove causation**. A mismatch alone cannot automatically be blamed on "the proxy modified the URI": a bad MAC simply tells the verifier that the tag/bytes/key tuple did not match.
 
-## 7. Dashboard cần trả lời được những câu hỏi nào?
+## 7. What Questions Must Dashboards Answer?
 
-Một dashboard gọn nhưng hữu ích thường có các phần sau:
+A compact yet practical dashboard typically covers these panels:
 
-| Panel | Dữ liệu | Câu hỏi vận hành |
+| Panel | Data | Operational Question |
 | --- | --- | --- |
-| Signature comparison rate | `match` và `mismatch`/giây | Verifier có đang được sử dụng và traffic thay đổi thế nào? |
-| Signature mismatch ratio | `mismatch / (match + mismatch)` theo route | Route nào có mức MAC mismatch cao hơn baseline? |
-| Authentication failure reasons | `missing_signature`, `malformed_signature`, `key_not_accepted`, `timestamp_invalid`, `nonce_replay` | Sai chữ ký có phải nguồn lỗi chính hay một loại lỗi khác? |
-| HTTP status split | 401, 403, 429, 5xx | Có lỗi ở authorization/gateway hoặc hạ tầng ngoài bước MAC không? |
-| Verifier latency | p50/p95/p99 theo route hoặc stage hữu hạn | Key lookup/body hashing/replay store có khiến auth chậm không? |
-| Key rotation health | Số lần dùng key trạng thái `VERIFY_ONLY`/`REVOKED` theo nhóm hữu hạn | Có dấu hiệu rollout key mới chưa đồng bộ không? |
-| Replay store health | Error rate, latency, timeout | Có mất khả năng ngăn replay hay phát sinh fail closed không? |
-| Gateway/backend comparison | Request count ở từng tầng có cùng scope | Bao nhiêu request bị chặn tại gateway trước khi tới verifier? |
-| Deployment annotations | Thời điểm deploy gateway/client/backend/canonical contract | Đột biến có trùng thời điểm thay đổi không? |
+| Signature comparison rate | `match` and `mismatch`/sec | Is the verifier active and how is traffic changing? |
+| Signature mismatch ratio | `mismatch / (match + mismatch)` by route | Which routes have MAC mismatch rates above baseline? |
+| Authentication failure reasons | `missing_signature`, `malformed_signature`, `key_not_accepted`, `timestamp_invalid`, `nonce_replay` | Are bad signatures the main error source or something else? |
+| HTTP status split | 401, 403, 429, 5xx | Are there authorization/gateway or infra issues outside MAC verification? |
+| Verifier latency | p50/p95/p99 by route or finite stage | Are key lookups/body hashing/replay store slowing auth? |
+| Key rotation health | Usage of `VERIFY_ONLY`/`REVOKED` keys by finite cohort | Are there signs of unsynchronized new key rollouts? |
+| Replay store health | Error rate, latency, timeouts | Are we losing anti-replay capability or triggering fail-closed? |
+| Gateway/backend comparison | Request counts per layer with matching scope | How many requests are blocked at the gateway before reaching the verifier? |
+| Deployment annotations | Deploy times for gateway/client/backend/canonical contract | Does the spike align with a change timestamp? |
 
-Không cần một dashboard với hàng trăm metric để phát hiện vấn đề HMAC. **Mẫu số, ranh giới đo và độ tin cậy của nhãn** quan trọng hơn số lượng panel.
+You do not need a dashboard with hundreds of metrics to spot HMAC issues. **Clean denominators, measurement boundaries, and reliable labels** matter far more than panel count.
 
-### Một số cảnh báo cần tách riêng
+### Alerts That Should Be Separated
 
-- **Spike signature mismatch:** ratio/volume tăng có đủ số mẫu, thường ưu tiên điều tra canonicalization, client signer, sự cố release hoặc lưu lượng giả mạo.
-- **Replay attack/race:** `nonce_replay` tăng; cần kiểm retry policy, atomicity, kho dùng chung và dấu hiệu tấn công.
-- **Replay store unavailable:** lỗi hạ tầng và nguy cơ không thể bảo đảm anti-replay; cần alert riêng, có thể ưu tiên cao vì policy fail closed.
-- **Timestamp skew:** nhiều `timestamp_invalid`, kiểm NTP/Clock, gateway latency và timestamp format.
-- **Key rotation anomaly:** tăng `key_not_accepted` sau cutover, kiểm vòng đời credential và mapping client/tenant.
-- **Authorization denial:** tăng 403 sau khi chính sách quyền thay đổi, không gọi đó là “HMAC sai”.
+- **Signature mismatch spike:** ratio/volume rises with sufficient sample size; prioritize investigating canonicalization, client signers, release regressions, or forged traffic.
+- **Replay attack/race:** `nonce_replay` rises; inspect retry policies, atomicity, shared stores, and attack indicators.
+- **Replay store unavailable:** infrastructure failure risking anti-replay integrity; requires a dedicated alert, often high priority because policy fails closed.
+- **Timestamp skew:** high `timestamp_invalid`; inspect NTP/clocks, gateway latency, and timestamp formats.
+- **Key rotation anomaly:** rising `key_not_accepted` after cutover; inspect credential lifecycle and client/tenant mappings.
+- **Authorization denial:** rising 403s after permission policy changes; do not call this "bad HMAC."
 
-Không tạo một alert chung cho mọi 4xx rồi tự gắn nhãn “signature attack”, vì điều đó che mất sự cố vận hành hoặc sai phân quyền.
+Do not create a blanket alert for all 4xxs labeled "signature attack," as it obscures operational outages or permission misconfigurations.
 
-## 8. Đặt metric đúng chỗ trong Spring MVC và WebFlux
+## 8. Placing Metrics Properly in Spring MVC and WebFlux
 
 ### 8.1. Spring MVC / Servlet
 
-Trong Spring MVC, custom HMAC filter thường thuộc `SecurityFilterChain` và chạy trước `AuthorizationFilter`. Nó có thể dùng `OncePerRequestFilter` để thực hiện xác thực, hoặc gọi `AuthenticationManager/AuthenticationProvider` riêng.
+In Spring MVC, a custom HMAC filter typically sits in `SecurityFilterChain` ahead of `AuthorizationFilter`. It can use `OncePerRequestFilter` to perform verification, or delegate to a dedicated `AuthenticationManager`/`AuthenticationProvider`.
 
-Đặt metric MAC comparison ở verifier, nơi thật sự biết kết quả so sánh. `ExceptionTranslationFilter` có thể chuyển `BadCredentialsException` thành 401 nếu custom filter được đặt trong phần downstream của nó; nếu filter chạy sớm hơn, ứng dụng cần tự gọi `AuthenticationEntryPoint` hoặc failure handler phù hợp. **Vị trí gửi HTTP response không phải nơi lý tưởng để tính lại metric signature**, vì exception handler chỉ biết request thất bại chứ không chắc do MAC mismatch.
+Place the MAC comparison metric in the verifier, where the comparison result is actually known. `ExceptionTranslationFilter` can convert `BadCredentialsException` into 401 if the custom filter runs downstream of it; if the filter runs earlier, the application must call `AuthenticationEntryPoint` or an appropriate failure handler directly. **The HTTP response rendering point is not ideal for recomputing signature metrics**, because exception handlers only know the request failed, not reliably whether it was a MAC mismatch.
 
-Kiểm soát đăng ký filter: một `Filter` bean được Spring Boot auto-register ở Servlet container **và** được `http.addFilterBefore(...)` thêm vào security chain có thể chạy ngoài vị trí mong muốn. Nếu cùng request bị verify hai lần, metric có thể tăng hai lần và nonce có thể bị đánh dấu lặp. Integration test cần phát hiện double registration và thứ tự filter thực.
+Watch filter registration: a `Filter` bean auto-registered by Spring Boot in the Servlet container **and** added via `http.addFilterBefore(...)` into the security chain can execute in unintended positions. If the same request is verified twice, metrics double-count and nonces can be flagged as replays. Integration tests must detect double registration and check real filter ordering.
 
 ### 8.2. Spring WebFlux / Reactive
 
-Trong WebFlux, verifier thường được gọi từ `AuthenticationWebFilter` với `ReactiveAuthenticationManager` hoặc custom `WebFilter`. Authentication nằm trong Reactor Context, không dùng `SecurityContextHolder` ThreadLocal làm nguồn danh tính cho pipeline reactive.
+In WebFlux, the verifier is typically called from `AuthenticationWebFilter` with a `ReactiveAuthenticationManager`, or a custom `WebFilter`. Authentication lives in Reactor Context; never rely on ThreadLocal `SecurityContextHolder` as the identity source in reactive pipelines.
 
-Lưu ý:
+Notes:
 
-- Một `Mono`/`Flux` có thể được subscribe lại nếu code vô ý lặp subscription, retry hoặc kết hợp operator không đúng. Metric `increment()` nằm trong đoạn được subscribe lặp có thể tăng nhiều lần cho cùng một request logic.
-- Nên đo tại **một kết quả xác minh được thực hiện**, có định nghĩa rõ “attempt” và tránh ghi ở cả filter, reactive manager và error handler.
-- Với body trong canonical request, `Flux<DataBuffer>` chỉ được đọc theo cách thiết kế có giới hạn; cache/decorator phải cho downstream đọc đúng byte và giải phóng pooled buffer theo quy tắc.
-- Không dùng `block()` để chờ kho key/replay Redis trong event loop. Đo độ trễ theo reactive API phù hợp, kiểm failure/cancellation và không biến timeout thành signature mismatch.
-- Nếu request bị hủy trước khi so sánh MAC, **không** tạo một sự kiện mismatch giả; cần metric cancellation riêng khi thật sự có nhu cầu.
+- A `Mono`/`Flux` can be re-subscribed if code accidentally duplicates subscriptions, retries, or misuses operators. A metric `increment()` inside a re-subscribed path can fire multiple times for one logical request.
+- Measure at **a single executed verification result**, clearly defining "attempt" and avoiding recording across filter, reactive manager, and error handler simultaneously.
+- When bodies are part of the canonical request, `Flux<DataBuffer>` must be read in a bounded manner; caching/decorators must pass exact bytes downstream and release pooled buffers properly.
+- Never use `block()` to wait on Redis key/replay stores on the event loop. Measure latency with reactive APIs, handle failures/cancellations, and do not turn timeouts into signature mismatches.
+- If a request is cancelled before MAC comparison, **do not** emit a fake mismatch event; maintain a separate cancellation metric if needed.
 
-### 8.3. Gateway verify và backend verify
+### 8.3. Gateway Verify and Backend Verify
 
-Khi cả gateway và backend đều có HMAC verifier, một request có thể được so sánh MAC ở hai điểm. Không cộng số `mismatch` của cả hai tầng rồi gọi là “số request bị sai signature” nếu định nghĩa muốn đếm request duy nhất.
+When both gateway and backend run HMAC verifiers, a single request may have its MAC compared twice. Do not sum `mismatch` across both layers and call it "requests with bad signatures" if the definition intends unique requests.
 
-Có thể:
+Instead:
 
-- Định nghĩa meter tại **điểm verifier có thẩm quyền** cho ứng dụng và dùng metric gateway bổ sung độc lập.
-- Hoặc tách nhãn `verifier_location=edge/app` (giá trị hữu hạn do cấu hình đặt), rồi tính ratio theo điểm xác minh; không cộng như một mẫu số duy nhất.
-- Nếu gateway chỉ terminate TLS và forward request còn backend xác minh, backend là nguồn số liệu signature comparison; số 401 phát sinh tại gateway không tự thuộc metric này.
+- Define meters at the **authoritative verifier point** for the application and maintain independent supplementary gateway metrics.
+- Or split by a `verifier_location=edge/app` label (finite values from config), computing ratios per verification point rather than summing into one denominator.
+- If the gateway only terminates TLS and forwards requests while the backend verifies, the backend is the source of signature comparison metrics; 401s emitted at the gateway do not belong in that metric.
 
-Nếu gateway xác minh HMAC rồi chuyển principal đã được kiểm chứng tới backend, backend cần xác thực gateway và assertion qua trust boundary; backend authorization denied không được tính thành signature mismatch ở gateway.
+If the gateway verifies HMAC and passes a verified principal to the backend, the backend must authenticate the gateway and its assertion across the trust boundary; backend authorization denials must not count as gateway signature mismatches.
 
-## 9. Vì sao sai signature tăng đột biến sau thay đổi proxy?
+## 9. Why Do Signature Mismatches Spike After Proxy Changes?
 
-HMAC phụ thuộc **chính xác dữ liệu ký**. Một số biến đổi thường xảy ra ở reverse proxy/API gateway:
+HMAC depends on **exact signed inputs**. Common transformations inside reverse proxies/API gateways include:
 
-| Biến đổi | Tác động khi field nằm trong canonical request | Cách điều tra an toàn |
+| Transformation | Impact When Field Is in Canonical Request | Safe Investigation Method |
 | --- | --- | --- |
-| Strip/add prefix: `/public/api` → `/api` | Raw path backend khác path client ký. | So sánh cấu hình route/rewrite và golden test vectors giả. |
-| Decode/encode `%2F`, `+`, `%20` | Path/query bytes khác hợp đồng. | Test URI cố định qua gateway, kiểm giá trị canonical theo fixture giả. |
-| Reorder query hoặc xử lý tham số trùng | Query string không giống chuỗi client dùng ký. | Test thứ tự query, duplicate parameter và quy tắc sort. |
-| Rewrite `Host` hoặc scheme sau TLS termination | Header/scheme/authority đã ký có thể đổi. | Kiểm mapping host tin cậy, chính sách `Forwarded` và `X-Forwarded-*`. |
-| Đổi `Content-Type` hoặc whitespace của signed headers | Canonical header khác sau proxy. | Kiểm hợp đồng normalize header, test thay giá trị trong môi trường giả. |
-| Nén/giải nén hoặc serialize lại JSON | SHA-256 của body khác. | Test raw bytes, gzip, charset và payload có cùng JSON nhưng khác format. |
-| Key rotation không đồng bộ với signer | Server chọn key khác hoặc key không còn hiệu lực. | Kiểm trạng thái credential server-side; không in secret/key ra log. |
-| Thay thuật toán/phiên bản canonical request | Signer và verifier tính trên hai chuỗi khác nhau. | So golden vectors và rollout version đã được allowlist. |
+| Strip/add prefix: `/public/api` → `/api` | Backend raw path differs from client-signed path. | Compare route/rewrite configs and synthetic golden test vectors. |
+| Decode/encode `%2F`, `+`, `%20` | Path/query bytes diverge from contract. | Test fixed URIs through the gateway, verify canonical output on dummy fixtures. |
+| Reorder query or alter duplicate params | Query string differs from string client signed. | Test query ordering, duplicate params, and sorting rules. |
+| Rewrite `Host` or scheme after TLS termination | Signed header/scheme/authority may change. | Check trusted host mappings, `Forwarded`, and `X-Forwarded-*` policies. |
+| Alter `Content-Type` or signed header whitespace | Canonical headers differ downstream of proxy. | Check header normalization contract, test substitutions in staging/dummy env. |
+| Compress/decompress or re-serialize JSON | Body SHA-256 differs. | Test raw bytes, gzip, charsets, and semantically identical JSON with different formatting. |
+| Unsynchronized key rotation with signer | Server selects a different key or key is inactive. | Check server-side credential state; never print secrets/keys to logs. |
+| Change canonical request algorithm/version | Signer and verifier compute over different strings. | Compare golden vectors and allowlisted rollout versions. |
 
-**Không kết luận tự động “proxy làm sai signature” chỉ từ metric mismatch.** Cần đối chiếu thời điểm rollout, route nào tăng, phiên bản ký và các test có chữ ký chuẩn. Để debug an toàn, dùng request **giả** và shared secret **test**, thay vì bật log full canonical string/header/body ở production.
+**Do not automatically conclude "the proxy broke signatures" solely from mismatch metrics.** Correlate rollout timing, which routes spiked, signing versions, and tests with known-good signatures. To debug safely, use **dummy** requests and **test** shared secrets instead of enabling logging of full canonical strings/headers/bodies in production.
 
-### Forwarded headers là dữ liệu phải kiểm soát
+### Forwarded Headers Are Controlled Inputs
 
-`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Original-URI` có thể giúp backend tái tạo URL công khai, nhưng client cũng có thể gửi những header này. Gateway phải xóa/ghi đè giá trị không tin cậy và backend chỉ sử dụng metadata từ proxy đã được xác thực. Nếu không, việc dùng forwarded header làm canonical input có thể tạo lỗi khác biệt cách diễn giải hoặc tạo đường bypass. Không gắn raw forwarded header vào nhãn metric.
+`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Original-URI` help backends reconstruct public URLs, yet clients can also send these headers. Gateways must strip/overwrite untrusted values, and backends must only consume metadata from authenticated proxies. Otherwise, using forwarded headers as canonical inputs creates interpretation discrepancies or bypasses. Never attach raw forwarded headers to metric labels.
 
-## 10. Metric và bảo vệ secret: không đánh đổi khả năng quan sát
+## 10. Metrics and Secret Protection: Never Trade Off Observability
 
-Không ghi hoặc gắn nhãn:
+Never log or label:
 
-- Shared secret, khóa `Mac`, private key TLS, bearer token hoặc kết quả đọc secrets manager.
-- Full `X-Signature`, expected tag, canonical request, chuỗi ký và body bytes.
-- Raw URI/query, JSON payload, `X-Nonce`, timestamp raw, `X-Key-Id`/`X-Client-Id` có thể tăng cardinality hoặc lộ metadata.
-- Exception message tùy ý, vì thư viện có thể đưa request value hoặc credential vào message.
-- Client IP/User-Agent/forwarded header chưa kiểm soát như label.
+- Shared secrets, `Mac` keys, TLS private keys, bearer tokens, or secrets manager read outputs.
+- Full `X-Signature`, expected tags, canonical requests, signing strings, and body bytes.
+- Raw URIs/queries, JSON payloads, `X-Nonce`, raw timestamps, or high-cardinality/metadata-leaking `X-Key-Id`/`X-Client-Id`.
+- Arbitrary exception messages, since libraries may embed request values or credentials in messages.
+- Uncontrolled client IPs/User-Agents/forwarded headers as labels.
 
-Có thể dùng **log event an toàn** gắn `request_id` tin cậy, route ID, outcome/reason enum và độ trễ để điều tra theo từng request. Metric nên dùng nhãn ít giá trị; request ID có thể nằm trong tracing exemplar khi chính sách tracing cho phép, nhưng không được biến thành Prometheus time-series label.
+You can use **safe log events** carrying a trusted `request_id`, route ID, outcome/reason enum, and latency to investigate individual requests. Metrics should use low-cardinality labels; request IDs can appear in tracing exemplars when tracing policy permits, but must never become Prometheus time-series labels.
 
-Một số người muốn log hash của secret hoặc body để đối chiếu mismatch. Hash của secret **không được coi là giá trị an toàn để log mặc định**; hash body nhỏ có thể bị đoán từ tập nội dung ứng viên. Khi cần debug mật mã, dùng golden vectors và request fixture giả trong môi trường kiểm soát.
+Some engineers want to log hashes of secrets or bodies to diagnose mismatches. Secret hashes **must not be treated as safe to log by default**; hashes of small bodies can be guessed from candidate payloads. When debugging cryptography, use golden vectors and dummy request fixtures in controlled environments.
 
-`TLS termination` cũng không làm dữ liệu an toàn để ghi log: gateway có thể nhìn thấy HTTP plaintext sau khi giải mã TLS. Logging policy phải bao phủ Spring Security, Spring MVC/WebFlux, access log NGINX/Envoy, APM, HTTP wiretap và collector.
+`TLS termination` does not make data safe to log either: the gateway sees plaintext HTTP after decrypting TLS. Logging policies must cover Spring Security, Spring MVC/WebFlux, NGINX/Envoy access logs, APMs, HTTP wiretaps, and collectors.
 
-## 11. Kiểm thử meter bằng Micrometer và integration test
+## 11. Testing Meters with Micrometer and Integration Tests
 
-### 11.1. Unit test bằng `SimpleMeterRegistry`
+### 11.1. Unit Testing with `SimpleMeterRegistry`
 
-Với Micrometer và JUnit 5, tạo một registry trong bộ nhớ:
+With Micrometer and JUnit 5, instantiate an in-memory registry:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -549,36 +549,36 @@ final class HmacTelemetryTest {
 }
 ```
 
-Test này chỉ khẳng định API `HmacTelemetry.compared` hoạt động và nhãn của meter **được tạo trong test đó** nằm trong allowlist. Nó chưa chứng minh filter HMAC được gọi đúng một lần, chưa bắt được secret trong các meter khác và chưa thay cho integration test.
+This test only proves that the `HmacTelemetry.compared` API works and that meter labels **created in that test** stay within the allowlist. It does not prove the HMAC filter runs once, does not catch secrets in other meters, and does not replace integration tests.
 
-### 11.2. Integration test theo ma trận lỗi
+### 11.2. Integration Testing Against a Failure Matrix
 
-| Input / tình huống | Metric MAC comparison | Metric authentication | HTTP/handler |
+| Input / Scenario | MAC Comparison Metric | Authentication Metric | HTTP/Handler |
 | --- | --- | --- | --- |
-| HMAC hợp lệ, nonce mới, quyền đúng | `match +1` | `accepted +1` | 2xx/handler chạy |
-| Đổi một byte body **sau khi ký** | `mismatch +1` | `rejected/signature_invalid +1` | 401, handler không chạy |
-| Đổi signed URI/header sau khi ký | `mismatch +1` nếu vào đúng cùng verifier | `rejected/signature_invalid +1` | 401 |
-| Bỏ hẳn chữ ký | Không tăng | `rejected/missing_signature +1` | 401 |
-| Chữ ký Base64 sai format | Không tăng | `rejected/malformed_signature +1` | 401 |
-| Dùng key ID không được nhận diện | Không tăng | `rejected/key_not_accepted +1` | 401 |
-| Timestamp expired, verifier kiểm sớm | Không tăng | `rejected/timestamp_invalid +1` | 401 |
-| HMAC đúng, nonce được sử dụng lần thứ hai | `match +1` | `rejected/nonce_replay +1` | 401 |
-| HMAC đúng, replay store timeout | `match +1` | `error/replay_store_unavailable +1` | fail closed |
-| HMAC đúng, thiếu `orders:write` | `match +1` | `accepted +1`; authorization denied riêng | 403 |
-| Request bị gateway chặn trước backend | Không tăng ở backend | Không tăng ở backend | Theo gateway policy |
-| Body quá lớn và bị chặn trước MAC | Không tăng | `rejected/body_too_large` theo policy | 413 |
+| Valid HMAC, fresh nonce, proper permissions | `match +1` | `accepted +1` | 2xx/handler executes |
+| Modify one body byte **after signing** | `mismatch +1` | `rejected/signature_invalid +1` | 401, handler does not run |
+| Modify signed URI/header after signing | `mismatch +1` if reaching same verifier | `rejected/signature_invalid +1` | 401 |
+| Omit signature entirely | No increment | `rejected/missing_signature +1` | 401 |
+| Malformed Base64 signature | No increment | `rejected/malformed_signature +1` | 401 |
+| Unrecognized key ID | No increment | `rejected/key_not_accepted +1` | 401 |
+| Expired timestamp, verifier checks early | No increment | `rejected/timestamp_invalid +1` | 401 |
+| Valid HMAC, nonce used a second time | `match +1` | `rejected/nonce_replay +1` | 401 |
+| Valid HMAC, replay store timeout | `match +1` | `error/replay_store_unavailable +1` | fail closed |
+| Valid HMAC, missing `orders:write` | `match +1` | `accepted +1`; authorization denied separately | 403 |
+| Request blocked by gateway before backend | No increment on backend | No increment on backend | Per gateway policy |
+| Body too large and blocked before MAC | No increment | `rejected/body_too_large` per policy | 413 |
 
-Trong test “body bị sửa”, signer phải ký **body gốc** rồi gửi **body đã thay đổi**. Nếu test dùng verifier production để tạo signature, một lỗi chung giữa signer và verifier có thể khiến kết quả xanh giả; nên có signer fixture độc lập và golden test vectors.
+In the "modified body" test, the signer must sign the **original body** and then transmit the **altered body**. If tests use the production verifier to generate signatures, a shared bug between signer and verifier can produce a false green; use an independent signer fixture and golden test vectors.
 
-Để xác nhận không đếm hai lần, snapshot `SimpleMeterRegistry` hoặc `MeterRegistry` test trước/sau **một request** rồi so sánh delta đúng một đơn vị cho metric liên quan. Test cần bật đúng `SecurityFilterChain`/`SecurityWebFilterChain`:
+To confirm no double counting, snapshot `SimpleMeterRegistry` or the test `MeterRegistry` before/after **a single request** and assert a delta of exactly one on the relevant metric. Tests must enable the real `SecurityFilterChain`/`SecurityWebFilterChain`:
 
-- Spring MVC: dùng `MockMvc` với security filters hoặc HTTP integration test; tránh filter đăng ký hai lần ở Servlet container.
-- Spring WebFlux: dùng `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` hoặc server thật; `bindToController` đơn lẻ không xác minh security chain.
-- Gateway: chạy HTTP test qua proxy thật khi hợp đồng ký liên quan tới path/query/header/body mà proxy có thể biến đổi.
+- Spring MVC: use `MockMvc` with security filters or HTTP integration tests; catch double filter registration in the Servlet container.
+- Spring WebFlux: use `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` or a real server; standalone `bindToController` does not verify the security chain.
+- Gateway: run HTTP tests through a real proxy when the signing contract involves paths/queries/headers/bodies that proxies may transform.
 
-### 11.3. Kiểm tra cardinality và dữ liệu bị lộ
+### 11.3. Checking Cardinality and Data Leakage
 
-Bơm các giá trị **canary giả** vào test HMAC client ID, nonce, URI query, body, signature và secret, sau đó kiểm tra tất cả meter IDs:
+Inject **dummy canary values** into test HMAC client IDs, nonces, URI queries, bodies, signatures, and secrets, then inspect all meter IDs:
 
 ```java
 String unsafeCanary = "TEST_SECRET_DO_NOT_EXPORT_62D8";
@@ -594,75 +594,75 @@ for (var meter : registry.getMeters()) {
 }
 ```
 
-Trong integration test, canary phải **thật sự đi qua request và verifier**; test chỉ tạo biến `unsafeCanary` rồi không đưa vào đầu vào thì chưa chứng minh không lộ. Nên kiểm thêm JSON/Prometheus exposition từ endpoint exporter và log/tracing sink (tách nhóm kiểm thử) vì không phải dữ liệu nào cũng nằm trong meter tags.
+In integration tests, the canary must **actually flow through the request and verifier**; creating an `unsafeCanary` variable without passing it as input proves nothing. Also inspect JSON/Prometheus exposition from the exporter endpoint and log/tracing sinks (in separate test suites), since not all data lives in meter tags.
 
-Cũng kiểm ngưỡng cardinality: với N route cố định, 2 kết quả compare, tổng số chuỗi cho họ `hmac.signature.verifications` tối đa khoảng `2N` trước khi tính thêm những nhãn hạ tầng hữu hạn. Nếu số time series tăng theo số client, nonce hoặc key ID, chính sách nhãn đã sai.
+Also assert cardinality bounds: with N fixed routes and 2 comparison outcomes, total series for `hmac.signature.verifications` should be at most about `2N` before multiplying by finite infrastructure labels. If time-series counts grow with client count, nonces, or key IDs, the labeling policy is broken.
 
-## 12. Kịch bản vận hành: sau triển khai gateway, mismatch ratio tăng
+## 12. Operational Scenario: Mismatch Ratio Jumps After Gateway Deploy
 
-Giả sử một dịch vụ đang có ratio mismatch khoảng 0,2%, sau khi triển khai một route rewrite mới tỷ lệ tăng lên 12% trên `partner_orders_create`. Một quy trình điều tra hợp lý:
+Suppose a service normally runs around a 0.2% mismatch ratio, and after deploying a new route rewrite, the rate climbs to 12% on `partner_orders_create`. A sound investigation workflow:
 
-1. **Kiểm số mẫu:** xem counter `match`, `mismatch` và throughput; xác nhận ratio không tăng chỉ vì route gần như hết traffic.
-2. **Phân biệt loại lỗi:** kiểm `signature_invalid` so với `missing_signature`, `key_not_accepted`, `timestamp_invalid`, `nonce_replay` và `replay_store_unavailable`. Điều này xác định liệu sự cố đang ở MAC compare hay bước khác.
-3. **Xác định thời điểm:** so deploy marker cho gateway, backend, client signer, canonical contract, key rotation và TLS/forwarded header config.
-4. **Khoanh phạm vi:** route nào, môi trường nào, verifier location nào tăng; tránh truy vấn theo raw client ID/nonce trong metrics.
-5. **Tái hiện bằng dữ liệu giả:** dùng một request HMAC test với method, URI/query, header và byte body đã biết; đi qua gateway thật để so với golden vector.
-6. **Kiểm thay đổi có thể làm sai canonicalization:** rewrite prefix, host/scheme sau TLS termination, percent-encoding, signed headers, body compression/chuyển đổi JSON.
-7. **Sửa nguyên nhân:** điều chỉnh contract/route triển khai có kiểm soát, thêm integration test regression. Không tắt kiểm chữ ký hoặc tăng cửa sổ timestamp để “giảm metric”.
-8. **Theo dõi phục hồi:** ratio mismatch, volume, 401/403, replay guard và latency trở về ngưỡng theo baseline; kiểm tra không xuất hiện sự cố khác.
+1. **Check sample size:** inspect `match`, `mismatch` counters, and throughput; confirm the ratio did not rise merely because traffic on the route dried up.
+2. **Isolate failure type:** compare `signature_invalid` against `missing_signature`, `key_not_accepted`, `timestamp_invalid`, `nonce_replay`, and `replay_store_unavailable`. This confirms whether the fault lies in MAC comparison or another step.
+3. **Pinpoint timing:** compare deployment markers across gateway, backend, client signers, canonical contract, key rotation, and TLS/forwarded header configs.
+4. **Narrow scope:** which routes, environments, and verifier locations spiked; avoid querying by raw client ID/nonce in metrics.
+5. **Reproduce with dummy data:** send a test HMAC request with known method, URI/query, headers, and body bytes through the real gateway and compare against a golden vector.
+6. **Check canonicalization-breaking changes:** prefix rewrites, host/scheme after TLS termination, percent-encoding, signed headers, body compression/JSON reformatting.
+7. **Fix root cause:** adjust the contract/route deployment under control and add regression integration tests. Do not disable signature checks or widen timestamp windows to "lower the metric."
+8. **Monitor recovery:** mismatch ratio, volume, 401/403, replay guard, and latency return to baseline thresholds; confirm no side-effect regressions appear.
 
-Nếu không có rollout trùng thời điểm và mismatch tăng từ nhiều nguồn bất thường, cần xem xét hành vi quét API/giả mạo. Rate limiting ở gateway và quan sát an toàn có thể giảm tải, nhưng metric không tự xác định đó là một cuộc tấn công. Không tự động revoke toàn bộ credential chỉ vì `mismatch` tăng; cần bằng chứng cụ thể và quy trình xử lý sự cố phù hợp.
+If no rollout aligns with the timing and mismatches spike across unusual sources, evaluate API scanning/spoofing behavior. Gateway rate limiting and safe observation can shed load, though metrics alone do not confirm an attack. Never automatically revoke all credentials just because `mismatch` rose; require concrete evidence and follow proper incident procedures.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao gây sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Đếm mọi 401 là `signature_invalid` | 401 có thể do key, timestamp, nonce, header thiếu. | Ghi tại bước MAC compare, phân loại auth failure riêng. |
-| Tính ratio sai chữ ký trên tổng HTTP request | Request không dùng HMAC hoặc bị chặn trước verifier làm lệch mẫu số. | Mẫu số = `match + mismatch` của đúng verifier. |
-| Ghi `mismatch` khi thiếu key | Không tính được MAC kỳ vọng bằng credential phù hợp. | `key_not_accepted` thuộc authentication rejection. |
-| Ghi mismatch khi signature không decode | Chưa có tag byte hợp lệ để so sánh. | `malformed_signature` riêng. |
-| Ghi ở verifier và entry point | Một lỗi bị đếm hai lần. | Một điểm đo authoritative cho MAC comparison. |
-| Cộng số MAC compare ở gateway và backend | Một request có thể bị verify hai lần. | Tách verifier location hoặc chọn nguồn chuẩn. |
-| Dùng raw path/query làm label | Cardinality cao, rò rỉ query token/PII. | Route ID/template từ server allowlist. |
-| Dùng key ID/client ID/nonce/signature trong tags | Rò rỉ metadata và tạo hàng triệu time series. | Nhãn hữu hạn theo route/outcome/reason. |
-| Alert ratio trên vài request | Một mismatch có thể thành 100%. | Thêm điều kiện traffic tối thiểu và thời gian duy trì. |
-| Test sign và verify bằng cùng bug | Cả hai cùng sai nhưng integration test vẫn xanh. | Signer độc lập và golden vectors. |
-| Debug bằng cách log secret/canonical request thật | Có thể lộ credential và body nhạy cảm. | Tái hiện bằng dữ liệu giả; event logging an toàn. |
-| Gọi `signature_invalid` khi replay store timeout | Che lỗi hạ tầng nghiêm trọng, sai response. | `replay_store_unavailable` và fail closed. |
-| Coi MAC match là đã có quyền | Xác thực khác phân quyền. | Theo dõi authorization denied riêng. |
-| Bỏ kiểm thử proxy/gateway | Canonical request ở đường thật có thể khác test trực tiếp backend. | HTTP integration test qua route production-like. |
+| Counting all 401s as `signature_invalid` | 401 can stem from keys, timestamps, nonces, or missing headers. | Record at MAC comparison, classify auth failures separately. |
+| Computing signature mismatch ratio over all HTTP requests | Non-HMAC requests or pre-verifier blocks skew the denominator. | Denominator = `match + mismatch` at the same verifier. |
+| Recording `mismatch` when key is missing | Expected MAC cannot be computed with an eligible credential. | `key_not_accepted` belongs to authentication rejection. |
+| Recording `mismatch` when signature fails to decode | No valid tag bytes exist to compare. | Track `malformed_signature` separately. |
+| Recording in both verifier and entry point | One failure gets counted twice. | One authoritative recording point for MAC comparison. |
+| Summing MAC comparisons from gateway and backend | One request may be verified twice. | Split by verifier location or pick an authoritative source. |
+| Using raw path/query as labels | High cardinality, leaks query tokens/PII. | Route ID/template from server allowlist. |
+| Putting key ID/client ID/nonce/signature in tags | Leaks metadata and creates millions of time series. | Finite labels by route/outcome/reason. |
+| Alerting on ratio over a handful of requests | A single mismatch can read 100%. | Add minimum traffic and sustained duration gates. |
+| Testing signing and verifying with the same bug | Both are wrong yet integration tests pass. | Independent signer and golden vectors. |
+| Debugging by logging live secrets/canonical requests | Can leak credentials and sensitive bodies. | Reproduce with dummy data; safe event logging. |
+| Calling replay store timeouts `signature_invalid` | Masks severe infrastructure failure, wrong response. | `replay_store_unavailable` and fail closed. |
+| Treating MAC match as authorized | Authentication differs from authorization. | Track authorization denied separately. |
+| Skipping proxy/gateway testing | Live canonical requests can differ from direct backend tests. | HTTP integration tests through a production-like route. |
 
-## 14. Checklist trước khi đưa metric vào production
+## 14. Pre-Production Checklist for the Metric
 
-- [ ] Có định nghĩa bằng văn bản: `mismatch` chỉ khi có MAC comparison thực, `match` và `mismatch` là hai kết quả của cùng phép đo.
-- [ ] Tất cả lỗi trước MAC compare được phân loại riêng, không làm tăng mẫu số signature.
-- [ ] Có họ metric cho kết quả authentication tổng thể và metric phân quyền tách biệt.
-- [ ] Meter counter không reset do ứng dụng ngoài lifecycle thông thường; dashboard dùng `rate/increase` thay vì lấy raw cumulative counter làm lưu lượng.
-- [ ] Label chỉ nhận enum/route ID đã được server kiểm soát; không có client ID, key ID, nonce, raw header/query/body/secret.
-- [ ] Cấu hình Micrometer Prometheus được kiểm trên output thực tế của `/actuator/prometheus`; endpoint metrics được giới hạn truy cập phù hợp.
-- [ ] Chỉ một điểm ghi MAC comparison cho mỗi phép xác minh; đã test double filter registration, reactive resubscribe và gateway/backend duplication.
-- [ ] Test valid HMAC, tampered body/URI/header, malformed signature, missing signature, timestamp expired, nonce replay, key rotation, 403 và replay store lỗi.
-- [ ] Có canary test chống rò rỉ vào meter tags, exposition, logs và tracing.
-- [ ] Có dashboard volume + ratio theo route, failure reason, 401/403, replay store health và deployment markers.
-- [ ] Alert có điều kiện traffic và thời gian duy trì; ngưỡng được điều chỉnh theo baseline thực tế.
-- [ ] Có runbook chẩn đoán canonical mismatch qua TLS termination/proxy mà không cần log raw credential.
-- [ ] Việc chống replay và phân quyền vẫn được thực thi ngay cả khi hệ thống metrics/collector không sẵn sàng.
+- [ ] Documented definition: `mismatch` occurs only on actual MAC comparison; `match` and `mismatch` are two outcomes of the same measurement.
+- [ ] All pre-MAC failures are classified separately without inflating the signature denominator.
+- [ ] Separate metric families exist for overall authentication outcomes and authorization decisions.
+- [ ] Meter counters do not reset from application logic outside normal process lifecycle; dashboards use `rate/increase` rather than raw cumulative totals as traffic.
+- [ ] Labels accept only server-controlled enums/route IDs; no client ID, key ID, nonce, raw header/query/body/secret.
+- [ ] Micrometer Prometheus config is verified against real `/actuator/prometheus` output; metrics endpoints have proper access restrictions.
+- [ ] Exactly one recording point per MAC comparison verification; tested against double filter registration, reactive resubscribe, and gateway/backend duplication.
+- [ ] Tests cover valid HMAC, tampered body/URI/header, malformed signature, missing signature, expired timestamp, nonce replay, key rotation, 403, and replay store failure.
+- [ ] Canary tests verify no leakage into meter tags, exposition, logs, and tracing.
+- [ ] Dashboards include volume + ratio by route, failure reasons, 401/403, replay store health, and deployment markers.
+- [ ] Alerts include traffic and duration gates; thresholds are tuned against real baselines.
+- [ ] Runbook exists for diagnosing canonical mismatches across TLS termination/proxies without logging raw credentials.
+- [ ] Anti-replay and authorization remain enforced even when metrics/collectors are unavailable.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao HTTP 401 không thể dùng trực tiếp làm bộ đếm signature mismatch?
-2. Nếu MAC khớp nhưng nonce đã dùng, counter `match` có nên tăng không? Authentication outcome là gì?
-3. Nếu signature sai Base64 và verifier không thể decode thành tag, nên tính là `mismatch` hay `malformed_signature`?
-4. Vì sao `keyId` không tồn tại không tự động được tính là MAC mismatch?
-5. Tỷ lệ mismatch nên chia cho tất cả HTTP request hay chỉ phép MAC comparison đã thực hiện? Vì sao?
-6. Hãy thiết kế một metric có nhãn `route`, `result` mà không ghi client ID, key ID hoặc nonce.
-7. Vì sao alert “mismatch ratio > 5%” có thể sai khi chỉ có một request trong năm phút?
-8. Một request được kiểm ở gateway và backend: làm sao tránh đếm hai lần khi báo cáo?
-9. Vì sao Spring WebFlux retry/resubscribe có thể làm một metric bị tăng nhiều lần?
-10. Sau khi gateway đổi `/public/api/orders` thành `/api/orders`, dùng test gì để xác minh canonical bytes thay vì log toàn bộ request thật?
-11. Nếu HMAC đúng nhưng principal thiếu quyền `orders:write`, nên ghi sự kiện chữ ký hay sự kiện phân quyền?
-12. Vì sao test metric bằng canary phải đưa canary thật vào request/test fixture trước khi kiểm exporter?
-13. Nếu replay store không sẵn sàng, vì sao không nên đẩy lỗi vào nhóm `signature_invalid`?
-14. Metric mismatch tăng đột biến có chứng minh hệ thống đang bị tấn công không? Những nguyên nhân nào cần xem xét?
+1. Why cannot HTTP 401 be used directly as a signature mismatch counter?
+2. If the MAC matches but the nonce was already used, should the `match` counter increment? What is the authentication outcome?
+3. If a signature has invalid Base64 and the verifier cannot decode it into a tag, should it count as `mismatch` or `malformed_signature`?
+4. Why does a nonexistent `keyId` not automatically count as a MAC mismatch?
+5. Should the mismatch ratio divide by all HTTP requests or only executed MAC comparisons? Why?
+6. Design a metric with `route` and `result` labels without recording client ID, key ID, or nonce.
+7. Why can an alert for "mismatch ratio > 5%" misfire when only one request arrives in five minutes?
+8. A request is checked at both gateway and backend: how do you avoid double counting in reports?
+9. Why can Spring WebFlux retries/resubscriptions cause a metric to increment multiple times?
+10. After a gateway rewrites `/public/api/orders` to `/api/orders`, what test verifies canonical bytes without logging entire live requests?
+11. If the HMAC is valid but the principal lacks `orders:write`, should you record a signature event or an authorization event?
+12. Why must canary metric tests pass the actual canary through requests/test fixtures before inspecting the exporter?
+13. If the replay store is unavailable, why should errors not be pushed into `signature_invalid`?
+14. Does a sudden spike in mismatch metrics prove the system is under attack? What causes must be considered?
 
-**Ghi nhớ:** Metric sai signature phải được đo ngay tại **phép so sánh HMAC**, với mẫu số là số so sánh `match + mismatch` thực sự đã diễn ra. Phân biệt lỗi định dạng/key/timestamp/replay/hạ tầng và lỗi phân quyền giúp dashboard chính xác, còn nhãn hữu hạn và logging theo allowlist bảo vệ shared secret cùng dữ liệu đã ký. Cảnh báo theo tỷ lệ có đủ lưu lượng, kết hợp test qua gateway/proxy và runbook an toàn giúp phát hiện và khắc phục sự cố xác thực HMAC đáng tin cậy.
+**Key takeaway:** Invalid signature metrics must be measured directly at **HMAC comparison**, using the actual `match + mismatch` comparisons performed as the denominator. Separating format/key/timestamp/replay/infrastructure errors from authorization failures keeps dashboards accurate, while finite labels and allowlist-based logging protect shared secrets and signed payloads. Traffic-gated ratio alerts, combined with gateway/proxy tests and safe runbooks, enable reliable detection and resolution of HMAC authentication incidents.

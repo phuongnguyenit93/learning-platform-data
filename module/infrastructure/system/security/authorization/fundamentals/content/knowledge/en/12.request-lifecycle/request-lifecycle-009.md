@@ -1,85 +1,85 @@
-# Trả response — Hoàn tất vòng đời request sau quyết định phân quyền
+# Returning a Response — Completing the Request Lifecycle After Authorization Decisions
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một request được xử lý bằng cách xác thực **subject**, xác định **action**, tải **resource** và **context** đáng tin, đánh giá chính sách phân quyền (RBAC, ABAC, quyền theo đối tượng hoặc tenant), rồi thực thi ở server. **Trả response** là bước cuối cùng: biến quyết định và kết quả thực thi thành dữ liệu, mã trạng thái và header mà client được phép nhận.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, a request is processed by authenticating the **subject**, identifying the **action**, loading trusted **resource** and **context**, evaluating authorization policy (RBAC, ABAC, object- or tenant-level permissions), and executing on the server. **Returning a response** is the final step: turning the decision and execution outcome into the data, status code, and headers the client is allowed to receive.
 
-Bước này tưởng như chỉ là gọi `reply.send(...)`, nhưng có thể phá hỏng toàn bộ hệ thống phân quyền nếu trả dư trường dữ liệu, tiết lộ ID tài nguyên không được xem, dùng sai response cache, bắt đầu stream trước khi kiểm tra ACL hoặc báo thành công khi giao dịch thực tế đã rollback.
+This step may look like a simple `reply.send(...)` call, yet it can break the entire authorization system if it returns excess data fields, leaks IDs of unreadable resources, misuses response caches, starts streaming before checking ACLs, or reports success when the underlying transaction rolled back.
 
-**Mục tiêu bài học:** thiết kế và kiểm thử response sao cho **phản ánh đúng kết quả xử lý**, **chỉ tiết lộ dữ liệu mà caller được quyền biết**, **không tạo thêm quyền**, và **có thể quan sát/kiểm toán** mà không làm lộ thông tin bảo mật.
+**Lesson objective:** design and test responses so they **accurately reflect the processing outcome**, **disclose only data the caller is authorized to know**, **create no extra permissions**, and **remain observable/auditable** without leaking security-sensitive details.
 
-## 1. Response nằm ở đâu trong request lifecycle?
+## 1. Where Does the Response Sit in the Request Lifecycle?
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Xác thực và dựng principal]
-    B -->|Không hợp lệ| C[401 / phản hồi xác thực an toàn]
-    B --> D[Parse input, xác định action]
-    D --> E[Tải resource và context từ nguồn server]
-    E --> F[PDP đánh giá policy]
-    F -->|Deny / NotApplicable| G[PEP chặn, chuẩn hóa lỗi]
-    F -->|Indeterminate / dependency lỗi| H[Không thực thi, lỗi an toàn]
-    F -->|Permit| I[PEP kiểm tra obligations và thực thi]
-    I --> J{Kết quả nghiệp vụ}
-    J -->|Commit / dữ liệu hợp lệ| K[Projection, status và headers]
-    J -->|Conflict / rollback / lỗi| L[Không báo thành công giả]
-    K --> M[Response cho client]
+    A[HTTP request] --> B[Authenticate and resolve principal]
+    B -->|Invalid| C[401 / safe authentication response]
+    B --> D[Parse input, identify action]
+    D --> E[Load resource and context from server sources]
+    E --> F[PDP evaluates policy]
+    F -->|Deny / NotApplicable| G[PEP blocks, normalizes error]
+    F -->|Indeterminate / dependency error| H[Do not execute, safe error]
+    F -->|Permit| I[PEP checks obligations and executes]
+    I --> J{Business outcome}
+    J -->|Committed / valid data| K[Projection, status, and headers]
+    J -->|Conflict / rollback / error| L[Do not report false success]
+    K --> M[Response to client]
     G --> M
     H --> M
     L --> M
     C --> M
 ```
 
-Ở đây:
+Here:
 
-- **PEP (Policy Enforcement Point)** là nơi thực thi quyết định trong API/service; không được để client bỏ qua kiểm tra bằng cách gọi endpoint trực tiếp.
-- **PDP (Policy Decision Point)** trả quyết định dựa trên chính sách, có thể là `Permit`, `Deny`, `NotApplicable` hoặc `Indeterminate`.
-- **PIP (Policy Information Point)** cung cấp role/membership, ACL, owner, phân loại, tenant và những thuộc tính ngữ cảnh từ nguồn đáng tin.
-- **PAP (Policy Administration Point)** quản lý chính sách và phiên bản; thay đổi policy có thể ảnh hưởng response của cùng một request ở thời điểm khác.
+- **PEP (Policy Enforcement Point)** enforces decisions in the API/service; clients must never bypass checks by calling endpoints directly.
+- **PDP (Policy Decision Point)** returns a policy decision: `Permit`, `Deny`, `NotApplicable`, or `Indeterminate`.
+- **PIP (Policy Information Point)** provides roles/memberships, ACLs, owner, classification, tenant, and context attributes from trusted sources.
+- **PAP (Policy Administration Point)** manages policies and versions; policy changes can change the response to an identical request at another time.
 
-**Điều kiện bất biến:** chỉ khi có quyền hợp lệ và mọi ràng buộc bắt buộc đã được đáp ứng mới được trả dữ liệu được bảo vệ hoặc cho action xảy ra. Response không phải nơi “sửa” một quyết định `Deny` thành `Permit`.
+**Invariant:** protected data may be returned, or an action allowed to occur, only when valid authorization exists and all mandatory constraints are satisfied. The response step is never the place to "override" a `Deny` into a `Permit`.
 
-### Phân biệt ba kết quả
+### Distinguishing Three Outcomes
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Quyết định phân quyền** | Chủ thể **có được phép** thực hiện action? | PDP trả `Permit` cho `document:update` |
-| **Kết quả thực thi** | Thao tác **đã diễn ra** và commit chưa? | DB cập nhật thành công version 8 → 9, hoặc rollback |
-| **Response** | Client **được biết điều gì** về kết quả? | `200` với DTO được phép; `409` khi version không còn phù hợp |
+| **Authorization decision** | Is the subject **allowed** to perform the action? | PDP returns `Permit` for `document:update` |
+| **Execution outcome** | Did the operation **happen** and commit? | DB updated version 8 → 9, or rolled back |
+| **Response** | What is the client **allowed to learn** about the outcome? | `200` with permitted DTO; `409` on version conflict |
 
-`Permit` không phải là bảo đảm `200 OK`. Một người được phép duyệt hóa đơn vẫn có thể gặp `409 Conflict` khi hóa đơn đã được duyệt bởi người khác. Ngược lại, trả `200` không thể được coi là bằng chứng rằng chính sách đã được đánh giá đúng.
+`Permit` does not guarantee `200 OK`. Someone permitted to approve an invoice can still hit `409 Conflict` if another user approved it first. Conversely, returning `200` is not proof that policy was evaluated correctly.
 
-## 2. Nguyên tắc thiết kế response có phân quyền
+## 2. Principles for Designing Authorized Responses
 
-1. **Authorization trước data egress:** không gửi bất kỳ byte nội dung nhạy cảm hoặc metadata trái quyền nào trước khi có quyết định hợp lệ.
-2. **Chỉ tiết lộ dữ liệu được phép:** kể cả với `Permit`, phải giới hạn thuộc tính, quan hệ và phạm vi danh sách ở mức mà actor được xem.
-3. **Đúng ý nghĩa giao thức:** mã HTTP, body, header, thời điểm trả phản ánh đúng trạng thái nghiệp vụ.
-4. **Deny by default và fail closed:** không có `Permit` đáng tin, lỗi PDP/PIP hay thông tin tenant không rõ thì không tiếp tục thao tác bảo vệ.
-5. **Không có side effect trái quyền:** các thao tác ghi, phát event, tạo grant và gửi thông báo chỉ chạy sau kiểm tra thích hợp.
-6. **Phản hồi tối thiểu:** không lộ chính sách nội bộ, role nhạy cảm, stack trace, token, tenant/owner hoặc ID tài nguyên mà caller không được biết.
-7. **Khả năng kiểm toán:** ghi nhận decision và outcome phía server, nhưng không dùng audit log công khai thay cho response đã được lọc.
+1. **Authorization before data egress:** never send a single byte of sensitive content or unauthorized metadata before obtaining a valid decision.
+2. **Disclose only permitted data:** even on `Permit`, restrict attributes, relationships, and list scopes to what the actor is allowed to view.
+3. **Accurate protocol semantics:** HTTP status, body, headers, and timing reflect the true business state.
+4. **Deny by default and fail closed:** without a trustworthy `Permit`, on PDP/PIP errors or unclear tenant info, never run protected operations.
+5. **No unauthorized side effects:** writes, events, grant creation, and notifications run only after proper checks.
+6. **Minimal responses:** never leak internal policies, sensitive role names, stack traces, tokens, tenants/owners, or resource IDs the caller may not know.
+7. **Auditability:** record server-side decisions and outcomes, never substituting public audit logs for filtered responses.
 
-Ví dụ: user được xem **tiêu đề** tài liệu nhưng không được xem **nội dung** hoặc **danh sách người được chia sẻ**. Nếu API trả nguyên đối tượng ORM chứa `content` và `shares[]` chỉ vì đã được `document:read-metadata`, response đó vẫn vi phạm phân quyền.
+Example: a user may view a document's **title** without permission to view its **content** or **share list**. If the API serializes a raw ORM object containing `content` and `shares[]` simply because `document:read-metadata` was granted, that response still violates authorization.
 
-## 3. Ánh xạ quyết định thành mã và hành vi HTTP
+## 3. Mapping Decisions to HTTP Status Codes and Behavior
 
-Không có một mã duy nhất cho mọi trường hợp; bảng sau là gợi ý phải được chốt thành **API contract** phù hợp với mô hình đe dọa:
+No single status code fits every case; this table gives guidelines to lock down in an **API contract** aligned with your threat model:
 
-| Trạng thái | Mã HTTP thường dùng | Bảo đảm tại server |
+| State | Common HTTP code | Server-side guarantee |
 | --- | --- | --- |
-| Chưa xác thực hoặc credentials không hợp lệ | **401 Unauthorized** | Không tiết lộ resource; cơ chế HTTP auth cần `WWW-Authenticate` phù hợp |
-| Xác thực hợp lệ nhưng không đủ quyền cho action | **403 Forbidden** | Không thực thi; không trả chi tiết ACL/role nhạy cảm |
-| Resource không tồn tại hoặc cần che giấu sự tồn tại | **404 Not Found** | Không để response phân biệt ID không tồn tại với ID không được phép biết |
-| Payload không hợp lệ và có thể tiết lộ lỗi an toàn | **400 Bad Request**, đôi khi **422** theo contract | Không phản hồi thông tin đối tượng chưa được cấp quyền |
-| Actor được phép nhưng trạng thái nghiệp vụ không còn phù hợp | **409 Conflict** hoặc **412 Precondition Failed** | Không báo đã commit; không lộ trạng thái nếu caller không được phép biết |
-| Chính sách/thuộc tính bắt buộc không thể tải | **503 Service Unavailable** hoặc lỗi an toàn phù hợp | Không dùng một `Permit` cũ không chứng minh được hiệu lực |
-| Truy cập quá tần suất | **429 Too Many Requests** | Rate limit không thay thế phân quyền |
+| Unauthenticated or invalid credentials | **401 Unauthorized** | No resource disclosed; HTTP auth requires matching `WWW-Authenticate` |
+| Valid auth but insufficient permission for action | **403 Forbidden** | No execution; no sensitive ACL/role details returned |
+| Resource does not exist or existence must be hidden | **404 Not Found** | Response must not distinguish non-existent IDs from unauthorized IDs |
+| Invalid payload where safe error disclosure applies | **400 Bad Request**, sometimes **422** per contract | Do not reveal details of unauthorized objects |
+| Actor authorized yet business state no longer valid | **409 Conflict** or **412 Precondition Failed** | Do not report committed; avoid leaking state if caller may not know it |
+| Required policy/attributes cannot be loaded | **503 Service Unavailable** or safe error | Never reuse an unverified stale `Permit` |
+| Request rate exceeded | **429 Too Many Requests** | Rate limiting does not replace authorization |
 
-Các giá trị `NotApplicable` và `Indeterminate` của PDP không được coi là `Permit`. Chúng có thể được ánh xạ thành lỗi khác nhau để phục vụ vận hành, nhưng đều **không cấp quyền** tại PEP.
+PDP values `NotApplicable` and `Indeterminate` must never be treated as `Permit`. They may map to different operational errors, yet **never grant access** at the PEP.
 
-### 401 không đồng nghĩa 403
+### 401 Is Not 403
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “người đó được làm gì trên đối tượng nào?”. Một JWT có chữ ký hợp lệ chỉ là căn cứ để dựng principal; nó không cấp quyền đọc mọi tài liệu. Đối với API Bearer, phản hồi `401` có thể có header:
+**Authentication** answers "who is calling?". **Authorization** answers "what may they do on which object?". A validly signed JWT establishes only the principal; it does not grant access to read every document. For Bearer APIs, a `401` response may include:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -87,43 +87,43 @@ WWW-Authenticate: Bearer realm="documents"
 Cache-Control: no-store
 Content-Type: application/json
 
-{"error":{"code":"UNAUTHENTICATED","message":"Cần xác thực."}}
+{"error":{"code":"UNAUTHENTICATED","message":"Authentication required."}}
 ```
 
-Thông tin challenge phải đúng scheme và giao thức được sử dụng. Không đưa access token, secret, cấu hình chữ ký hay danh sách khóa vào body lỗi.
+Challenge details must match the active scheme and protocol. Never put access tokens, secrets, signing configs, or key lists in error bodies.
 
-### 403 hay 404 khi có tài nguyên nhưng caller không có quyền?
+### 403 vs. 404 When a Resource Exists Without Caller Permission
 
-Ví dụ:
+Example:
 
 ```text
-GET /documents/doc_17   → tồn tại trong tenant A, caller ở tenant B
-GET /documents/doc_99   → không tồn tại
+GET /documents/doc_17   → exists in tenant A, caller in tenant B
+GET /documents/doc_99   → does not exist
 ```
 
-Nếu sự tồn tại của `doc_17` cũng là thông tin riêng tư, có thể trả **404 và cùng body trung tính** ở cả hai trường hợp. Nếu caller đã có quyền biết tài nguyên tồn tại nhưng không được thực hiện hành động, **403** thường giúp client hiểu lỗi hơn.
+If `doc_17`'s very existence is private, return **404 with the same neutral body** in both cases. If the caller already has permission to know the resource exists yet cannot perform the action, **403** is usually clearer for the client.
 
-Chỉ đổi mã `403` thành `404` chưa đủ để chống **enumeration**: kích thước body, header, cache, `ETag`, thời gian phản hồi và log hiển thị ra client cũng có thể để lộ khác biệt. Cần giới hạn việc dò ID, đánh giá mô hình đe dọa và kiểm thử nhất quán.
+Switching `403` to `404` alone is not enough to stop **enumeration**: body size, headers, cache behavior, `ETag`, response timing, and client-visible logs can still leak differences. Rate-limit ID probing, evaluate your threat model, and test consistently.
 
-## 4. Trả response thành công: chọn status dựa trên outcome
+## 4. Returning Success Responses: Choose Status Based on Outcome
 
-Một `Permit` chỉ cho phép hệ thống **tiến hành** nghiệp vụ; response thành công phải theo **kết quả thật**:
+A `Permit` only authorizes the system to **proceed** with business logic; success responses must reflect the **real outcome**:
 
-| Loại action | Response thường gặp | Điều kiện và giới hạn |
+| Action type | Common response | Conditions and bounds |
 | --- | --- | --- |
-| Đọc một resource | **200 OK** + DTO được phép | Kiểm tra quyền trên resource thật trước khi trả |
-| Tạo resource đã commit | **201 Created** | Chỉ trả `Location` và thông tin resource mà caller được phép biết |
-| Chấp nhận tác vụ bất đồng bộ | **202 Accepted** | Chỉ xác nhận đã nhận/ghi bền yêu cầu theo contract; chưa có nghĩa job đã hoàn tất |
-| Cập nhật thành công, có body | **200 OK** | Body phản ánh trạng thái sau cập nhật đã được phép đọc |
-| Cập nhật/xóa thành công, không body | **204 No Content** | Không gửi nội dung response; kiểm tra version và commit trước khi trả |
-| Trả dữ liệu từng phần theo HTTP Range | **206 Partial Content** | Phân quyền toàn bộ đối tượng hoặc phạm vi được yêu cầu trước khi phát byte |
-| Conditional GET với ETag phù hợp | **304 Not Modified** | Phải vẫn kiểm tra authz và quyền tiết lộ validator/metadata; không dùng 304 để bypass |
+| Read one resource | **200 OK** + permitted DTO | Verify permissions on real resource before returning |
+| Resource creation committed | **201 Created** | Return `Location` and resource details only if caller may know them |
+| Async task accepted | **202 Accepted** | Confirms request accepted/persisted per contract; does not mean job finished |
+| Update succeeded, with body | **200 OK** | Body reflects post-update state caller is allowed to read |
+| Update/delete succeeded, no body | **204 No Content** | No response body; verify version and commit before returning |
+| Partial data via HTTP Range | **206 Partial Content** | Authorize entire object or requested range before sending bytes |
+| Conditional GET with matching ETag | **304 Not Modified** | Must still check authz and right to disclose validator/metadata; never bypass via 304 |
 
-Các ví dụ là **mẫu hợp đồng**, không phải quy định mọi API đều dùng cùng mã. Đặc biệt, `202` không chứng minh quyền sẽ vẫn hợp lệ khi job thực sự chạy sau đó. Nếu cần kiểm tra quyền tại thời điểm thực thi, worker phải đánh giá lại bằng nguồn tin cậy.
+These are **contract patterns**, not universal rules for every API. In particular, `202` does not prove permissions will still hold when the job later runs. If execution-time checks are required, the worker must re-evaluate using trusted sources.
 
-### 201 và `Location` cũng có thể làm lộ thông tin
+### 201 and `Location` Can Also Leak Information
 
-Sau `POST /documents`, một response `201 Created` có thể kèm:
+After `POST /documents`, a `201 Created` response might carry:
 
 ```http
 HTTP/1.1 201 Created
@@ -131,45 +131,45 @@ Location: /documents/doc_new_21
 Cache-Control: no-store
 Content-Type: application/json
 
-{"data":{"id":"doc_new_21","title":"Kế hoạch nhóm"}}
+{"data":{"id":"doc_new_21","title":"Team Plan"}}
 ```
 
-Chỉ phát `Location` khi tài nguyên thật đã được tạo và caller được phép nhận định danh đó. Không dùng URL chứa token bí mật hoặc ID của resource thuộc tenant khác. Nếu hành động được phép **tạo nhưng không được đọc** tài nguyên vừa tạo, không mặc định trả nội dung chi tiết trong body.
+Issue `Location` only after the real resource is created and the caller is authorized to receive that identifier. Never embed secret tokens or IDs of another tenant's resources in the URL. If an actor may **create but not read** the newly created resource, do not return detailed contents in the body by default.
 
-### 204, 304 và việc trả body
+### 204, 304, and Response Bodies
 
-`204 No Content` không có response body. `304 Not Modified` cũng không mang representation body; nhưng khi phân quyền đã thay đổi thì API **không được** trả 304 chỉ vì ETag cũ khớp. Kiểm tra điều kiện truy cập, rồi mới đánh giá conditional request trong phạm vi tài nguyên mà caller được phép biết.
+`204 No Content` has no body. `304 Not Modified` likewise carries no representation body; yet when permissions have changed, the API **must not** return 304 merely because an old ETag matches. Check access conditions first, then evaluate conditional requests within the scope of resources the caller may see.
 
-Khi `If-Match` hoặc optimistic locking không thỏa ở thao tác ghi, một `412 Precondition Failed` có thể chính xác hơn `409` tùy điều kiện giao thức. Không báo `204` trước khi transaction commit; rollback cần phản hồi lỗi/chuyển trạng thái phù hợp.
+When `If-Match` or optimistic locking fails on a write, `412 Precondition Failed` can be more accurate than `409` depending on protocol semantics. Never send `204` before transaction commit; rollbacks must return appropriate errors/state transitions.
 
-## 5. Được xem resource không có nghĩa được xem mọi field
+## 5. Viewing a Resource Does Not Mean Viewing Every Field
 
-Phân quyền cấp đối tượng và phân quyền cấp trường/thuộc tính là hai lớp có thể cùng tồn tại:
+Object-level and field/attribute-level permissions can coexist:
 
 ```json
 {
   "id": "doc_17",
   "tenantId": "org_a",
-  "title": "Báo cáo nội bộ",
-  "body": "Nội dung riêng tư",
+  "title": "Internal Report",
+  "body": "Private content",
   "ownerEmail": "owner@example.com",
   "securityLabels": ["restricted"],
   "shares": ["usr_a", "usr_b"],
-  "internalReviewNotes": "Không công bố"
+  "internalReviewNotes": "Do not publish"
 }
 ```
 
-Một actor có quyền `document:read-summary` có thể chỉ được nhận `id` và `title`; actor có `document:read-content` mới được xem `body`. Quyền xem `shares` hay `securityLabels` cần được quy định riêng khi nhạy cảm.
+An actor with `document:read-summary` may receive only `id` and `title`; an actor with `document:read-content` may view `body`. Visibility of `shares` or `securityLabels` should be governed separately when sensitive.
 
-### Quy tắc xuất dữ liệu (response projection)
+### Rules for Data Projection (Response Projection)
 
-1. **Dùng DTO/serializer allowlist** cho từng loại response, không gửi thẳng ORM entity hoặc object từ database.
-2. **Đánh giá field-level policy** khi các trường có phạm vi bảo vệ khác nhau; đừng chỉ ẩn trường bằng UI.
-3. **Giảm dữ liệu từ nguồn truy vấn** khi có thể: chọn cột/cạnh cần thiết thay vì tải rồi vô tình serialize tất cả.
-4. **Không làm lộ quan hệ** qua trường như `ownerEmail`, `shares`, `groupMembers` hoặc `tenantConfig` chỉ vì đã cho đọc tiêu đề.
-5. **Bảo vệ metadata phản hồi**: tổng số bản ghi, phân trang, thứ tự, thống kê, facet, lỗi validation và header đều có thể tiết lộ tập dữ liệu.
+1. **Use allowlisted DTOs/serializers** per response type; never send raw ORM entities or database objects directly.
+2. **Evaluate field-level policies** when fields have different protection levels; never hide fields only in the UI.
+3. **Minimize data at the query source** where possible: select only needed columns/edges rather than loading everything and accidentally serializing it.
+4. **Do not leak relationships** via `ownerEmail`, `shares`, `groupMembers`, or `tenantConfig` merely because title access was granted.
+5. **Protect response metadata**: total counts, pagination, sort order, stats, facets, validation errors, and headers can all expose dataset details.
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```ts
 type Document = {
@@ -192,34 +192,34 @@ function toContentDto(doc: Document): ContentDto {
   return { id: doc.id, title: doc.title, body: doc.body };
 }
 
-// KHÔNG nên dùng: return reply.send(doc);
-// Phải kiểm tra quyền đọc "summary" hoặc "content" trước khi gọi DTO phù hợp.
+// DO NOT use: return reply.send(doc);
+// Must check permission to read "summary" or "content" before calling the right DTO.
 ```
 
-Đoạn này **chỉ minh họa cách tạo response**, không chứng minh đã có quyền đọc field. PEP/PDP cần phân biệt action `document:read-summary` và `document:read-content` (hoặc nghĩa vụ `redact` tương đương) trước khi áp dụng projection.
+This snippet **only illustrates building the response**, not proving permission to read the fields. The PEP/PDP must distinguish `document:read-summary` from `document:read-content` (or an equivalent `redact` obligation) before applying projection.
 
-### Danh sách, tìm kiếm và phân trang
+### Lists, Search, and Pagination
 
-Với `GET /documents`, hệ thống phải lọc **tập resource actor được phép biết** trước khi tính `total`, facet, số trang, gợi ý tìm kiếm hoặc xuất dữ liệu. Nếu query trả 1.000 bản ghi mọi tenant rồi chỉ loại các item khỏi `items[]` nhưng vẫn gửi `total: 1000`, caller có thể suy ra thông tin ngoài phạm vi.
+For `GET /documents`, filter **the set of resources the actor may know about** before computing `total`, facets, page counts, search suggestions, or exports. If a query returns 1,000 rows across all tenants and strips unauthorized items from `items[]` while still returning `total: 1000`, callers can infer out-of-scope information.
 
-Kiểm tra cấp tập và cấp từng item cần tương thích: quyền `document:list` không tự đồng nghĩa được đọc nội dung của mọi tài liệu. Khi truy vấn hỗ trợ pagination, sorting hoặc aggregation, phải xác định các toán tử này chạy trên tập đã được giới hạn truy cập hoặc có cơ chế bảo vệ tương đương.
+Collection-level and item-level checks must align: `document:list` does not automatically authorize reading every document's contents. When queries support pagination, sorting, or aggregation, ensure those operators run over the access-scoped dataset or have equivalent safeguards.
 
-## 6. Header và cache là một phần của boundary phân quyền
+## 6. Headers and Caching Are Part of the Authorization Boundary
 
-Response body đã đúng chưa đủ. HTTP header và proxy/CDN cũng là bề mặt xuất dữ liệu:
+Getting the response body right is not enough. HTTP headers and proxies/CDNs are also data-egress surfaces:
 
-| Thành phần | Rủi ro | Cách tiếp cận |
+| Component | Risk | Approach |
 | --- | --- | --- |
-| `Cache-Control` | Proxy lưu representation riêng tư và đưa cho user khác | Với dữ liệu nhạy cảm, `no-store`; nếu cache cá nhân, thiết kế `private` và key đủ phạm vi |
-| `ETag` / `Last-Modified` | Dò resource/version hoặc dùng `304` để bỏ qua authz | Chỉ phát và đánh giá validator sau khi xác minh quyền tương ứng |
-| `Location` | Lộ ID hoặc đường dẫn resource/tenant không được phép biết | Chỉ dùng cho resource được tạo/biết theo policy |
-| `Content-Disposition` | Tên file tải xuống có thể chứa metadata nhạy cảm hoặc ký tự điều khiển | Sanitize tên file; cân nhắc mức độ tiết lộ và encoding chuẩn |
-| `Vary` | Cache key không phân biệt response theo principal/context | Cấu hình cache đúng với danh tính, tenant, authorization context; `Vary` đơn lẻ không thay thế phân quyền |
-| `Access-Control-Allow-Origin` | Trình duyệt cho origin khác đọc response theo CORS | Chỉ cho origin phù hợp; CORS **không** phải cơ chế authorization ở server |
-| `Set-Cookie` | Session bị lộ hoặc sử dụng không an toàn | Dùng `Secure`, `HttpOnly`, `SameSite` phù hợp và giới hạn phạm vi |
-| Security headers | HTML/file có thể bị nhúng hoặc diễn giải không mong muốn | Áp dụng `Content-Type`, `X-Content-Type-Options: nosniff`, CSP khi phù hợp |
+| `Cache-Control` | Proxy caches private representation and serves it to another user | For sensitive data, `no-store`; for private caches, design `private` and scoped keys |
+| `ETag` / `Last-Modified` | Probing resource/version or using `304` to bypass authz | Issue and evaluate validators only after verifying corresponding permissions |
+| `Location` | Leaking IDs or paths of unauthorized resources/tenants | Use only for resources created/known under policy |
+| `Content-Disposition` | Download filenames may carry sensitive metadata or control chars | Sanitize filenames; watch disclosure level and standard encoding |
+| `Vary` | Cache key fails to distinguish responses by principal/context | Configure caches by identity, tenant, authz context; `Vary` alone does not replace authz |
+| `Access-Control-Allow-Origin` | Browser lets other origins read response via CORS | Allow only appropriate origins; CORS is **not** server-side authorization |
+| `Set-Cookie` | Session exposed or used insecurely | Use `Secure`, `HttpOnly`, `SameSite` properly and limit scope |
+| Security headers | HTML/files embedded or sniffed unexpectedly | Apply `Content-Type`, `X-Content-Type-Options: nosniff`, CSP where appropriate |
 
-Một response cho tài liệu nội bộ có thể đặt:
+A response for an internal document might set:
 
 ```http
 HTTP/1.1 200 OK
@@ -227,51 +227,51 @@ Cache-Control: no-store
 Content-Type: application/json
 X-Content-Type-Options: nosniff
 
-{"data":{"id":"doc_17","title":"Tài liệu nhóm"}}
+{"data":{"id":"doc_17","title":"Team Document"}}
 ```
 
-Đây là cấu hình minh họa. `no-store` không xóa được bản sao dữ liệu đã tải, không bảo vệ được screenshot và không loại bỏ nhu cầu kiểm soát mọi tầng cache ứng dụng. Nếu dùng CDN hoặc response cache dùng chung, phải đặc biệt cẩn thận với URL có ID resource, bearer links và sự khác nhau giữa quyền của các tenant.
+This is an illustrative configuration. `no-store` does not erase already downloaded copies, prevent screenshots, or remove the need to control every application cache layer. When using CDNs or shared response caches, watch out for URLs with resource IDs, bearer links, and differing permissions across tenants.
 
-### CORS, CSRF và client-side routing
+### CORS, CSRF, and Client-Side Routing
 
-**CORS** quản lý trình duyệt có thể đọc response xuyên origin trong những tình huống nhất định; nó **không xác minh** rằng user có `document:read`. Một request từ script hoặc công cụ HTTP vẫn có thể được gửi tới API. Với xác thực dựa trên cookie, các action ghi cần cơ chế chống **CSRF** phù hợp; một response CORS đúng không làm cho endpoint sửa dữ liệu an toàn nếu bỏ qua CSRF hoặc phân quyền.
+**CORS** governs when a browser allows cross-origin scripts to read responses; it **does not verify** whether the user holds `document:read`. Requests from scripts or HTTP clients can still hit the API. With cookie-based authentication, write actions need **CSRF** defenses; a proper CORS header does not make a mutating endpoint safe if CSRF or authorization checks are missing.
 
-## 7. Streaming, file download, HTTP Range và presigned URL
+## 7. Streaming, File Downloads, HTTP Range, and Presigned URLs
 
-Streaming là nơi lỗi thứ tự xử lý dễ dẫn tới rò rỉ: server có thể gửi header và byte đầu tiên trước khi nhận kết quả PDP.
+Streaming is prone to ordering bugs: the server might flush headers and initial bytes before receiving the PDP decision.
 
-### Trình tự an toàn cho tải file
+### Safe Sequence for File Downloads
 
 ```text
-1. Xác thực actor; kiểm tra ID, tenant và trạng thái tài nguyên thật
-2. Xác minh quyền document:download / file:read trên đối tượng
-3. Kiểm tra nghĩa vụ (redaction, watermark, giới hạn tải...) nếu policy yêu cầu
-4. Xác nhận metadata, range, content type và loại phản hồi được phép
-5. Chỉ sau đó thiết lập stream và gửi byte dữ liệu
-6. Theo dõi outcome/cancellation theo chính sách audit
+1. Authenticate actor; verify real ID, tenant, and resource state
+2. Verify document:download / file:read permission on the object
+3. Check obligations (redaction, watermarking, download limits...) if required by policy
+4. Validate permitted metadata, range, content type, and response form
+5. Only then open the stream and send data bytes
+6. Track outcome/cancellation per audit policy
 ```
 
-Đối với `Range` và `206 Partial Content`, kiểm tra quyền **không thể bị bỏ qua** khi client yêu cầu một đoạn nhỏ. Nếu API cho xem bản preview nhưng không cho tải toàn bộ, chính sách phải ràng buộc riêng action/phạm vi preview và endpoint tải file. `HEAD` hoặc `If-None-Match` cũng có thể tiết lộ kích thước hoặc sự tồn tại tài nguyên; hãy áp dụng quy tắc quyền tương ứng.
+For `Range` and `206 Partial Content`, permission checks **cannot be skipped** when a client requests a small slice. If the API allows previewing without full download, policies must bind preview actions/scopes separately from download endpoints. `HEAD` or `If-None-Match` can also leak resource size or existence; apply matching permission rules.
 
-**Presigned URL** tới object storage là một dạng capability có hiệu lực trong phạm vi URL, TTL và các điều kiện do hệ thống phát hành. Chỉ tạo URL sau khi kiểm tra `download`; hạn ngắn, phạm vi tài nguyên đúng và chính sách thu hồi phù hợp. Một URL đã phát hành có thể vẫn sử dụng được cho tới khi hết hạn nếu cơ chế lưu trữ không hỗ trợ vô hiệu hóa tức thời.
+A **presigned URL** to object storage acts as a capability valid for its URL scope, TTL, and issuing conditions. Generate URLs only after checking `download`; enforce short lifetimes, tight resource scopes, and appropriate revocation policies. An already issued URL may remain usable until expiration if storage lacks instant revocation.
 
-### Quyền thay đổi trong lúc đang stream
+### Permissions Changing Mid-Stream
 
-Không có một cách xử lý duy nhất cho việc quyền bị thu hồi giữa một download dài. Hệ thống phải định nghĩa yêu cầu: kiểm tra tại lúc bắt đầu, kiểm tra từng đoạn hoặc phát hành capability ngắn hạn; lựa chọn phải phù hợp độ nhạy cảm và mức thu hồi được cam kết. **Không thể lấy lại các byte đã gửi**, nên tài nguyên đặc biệt nhạy cảm cần thiết kế riêng về streaming và xuất dữ liệu.
+There is no single answer for permissions revoked mid-download. Define system requirements: check at start, check per chunk, or issue short-lived capabilities, matching sensitivity and revocation SLAs. **Sent bytes cannot be recalled**, so ultra-sensitive resources require dedicated streaming and export designs.
 
-## 8. Response của thao tác ghi phải phản ánh commit
+## 8. Write Responses Must Reflect Commit
 
-Một lỗi phổ biến:
+A common bug:
 
 ```ts
-// SAI: client nhận thành công trước khi DB hoàn tất.
-database.updateInvoice(id, changes); // Promise chưa await
+// WRONG: client receives success before DB finishes.
+database.updateInvoice(id, changes); // Unawaited promise
 return reply.status(200).send({ status: "APPROVED" });
 ```
 
-Kể cả khi đã có `Permit`, transaction vẫn có thể thất bại vì version, trạng thái, giới hạn tenant hoặc thay đổi quyền đồng thời (**TOCTOU** — time of check to time of use).
+Even after `Permit`, a transaction can fail due to version, state, tenant limits, or concurrent permission changes (**TOCTOU** — time of check to time of use).
 
-Thứ tự an toàn:
+Safe order:
 
 ```text
 Authenticate
@@ -283,15 +283,15 @@ Authenticate
   -> Send success
 ```
 
-Nếu commit thất bại, trả response theo nguyên nhân thích hợp, thường `409`/`412` hoặc lỗi hạ tầng đã được che chi tiết, **không** tự báo `200`. Nếu ghi event theo transactional outbox, phân biệt trạng thái **outbox commit** với việc event đã được gửi tới consumer sau đó.
+If commit fails, respond according to the cause—usually `409`/`412` or a sanitized infrastructure error—**never** report `200`. When writing events via transactional outbox, distinguish **outbox commit** from downstream consumer delivery.
 
-### Idempotency và retry
+### Idempotency and Retries
 
-Khi client retry `POST` sau timeout, có thể xảy ra nghiệp vụ đã commit nhưng response không tới client. Với action có hậu quả như thanh toán hoặc tạo grant, cần cơ chế **idempotency key** và quy tắc kiểm tra lại trạng thái. **Không** tái sử dụng một response thành công cũ cho principal khác hoặc cho request đã đổi quyền chỉ vì cùng idempotency key; key phải được gắn với actor, action, scope, payload và thời hạn phù hợp, đồng thời xác thực/ủy quyền khi truy xuất kết quả.
+When a client retries a `POST` after a timeout, the business operation may have committed even though the response was lost. For consequential actions like payments or permission grants, use **idempotency keys** and state re-checks. **Never** replay an old success response for a different principal or when permissions changed merely because the idempotency key matches; bind keys to actor, action, scope, payload, and expiry, and re-authenticate/authorize when retrieving results.
 
-## 9. Trả 202 cho tác vụ nền: chấp nhận không đồng nghĩa thực thi
+## 9. Returning 202 for Background Tasks: Accepted Does Not Mean Executed
 
-Một API `POST /reports/exports` có thể phải chạy lâu, nên trả `202 Accepted`:
+An API `POST /reports/exports` may take a long time, so it returns `202 Accepted`:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -301,27 +301,27 @@ Content-Type: application/json
 {"data":{"jobId":"job_729","status":"queued"}}
 ```
 
-Để an toàn:
+To keep it safe:
 
-1. **Trước khi enqueue:** xác thực actor, kiểm tra quyền tạo yêu cầu export và phạm vi dữ liệu, validate input từ client.
-2. **Trong job:** áp dụng policy tương ứng với **thời điểm thực thi**, hoặc sử dụng ủy quyền/capability có phạm vi và thời hạn đã được thiết kế rõ. Không coi `202` trước đó là quyền vô thời hạn.
-3. **Khi truy vấn trạng thái:** `GET /jobs/job_729` phải kiểm tra caller có được xem job, phạm vi tenant và metadata liên quan.
-4. **Khi tải kết quả:** `GET /jobs/job_729/download` cần kiểm tra quyền đọc output, không dựa duy nhất vào sự tồn tại của job ID.
-5. **Khi quyền bị thu hồi:** phải có chiến lược hủy job, kiểm tra lại hoặc giới hạn kết quả phù hợp với yêu cầu bảo mật.
+1. **Before enqueuing:** authenticate actor, check permission to request the export and data scope, and validate client input.
+2. **Inside the job:** apply policy appropriate for **execution time**, or use explicitly designed scoped/time-bounded delegation/capabilities. Never treat an earlier `202` as permanent permission.
+3. **When polling status:** `GET /jobs/job_729` must check whether the caller may view the job, tenant scope, and related metadata.
+4. **When downloading output:** `GET /jobs/job_729/download` must check read permission on the output, never relying solely on knowing the job ID.
+5. **When permissions are revoked:** have a strategy to cancel jobs, re-evaluate, or limit results aligned with security requirements.
 
-Nếu tác vụ thất bại, không cập nhật job thành `completed` chỉ vì queue đã nhận tin nhắn. Quyền xem status, quyền tạo export và quyền tải file là **ba action có thể khác nhau**.
+If the task fails, never mark the job `completed` merely because the queue accepted the message. Viewing status, requesting export, and downloading output are **three potentially distinct actions**.
 
-## 10. Ví dụ TypeScript: response handler chỉ trả dữ liệu đã được phép
+## 10. TypeScript Example: Response Handler Returning Only Authorized Data
 
-Ví dụ API `GET /documents/:documentId` với chính sách giả định:
+Example `GET /documents/:documentId` API with hypothetical policy:
 
-- Actor phải xác thực bằng session/token hợp lệ; `tenantId` của document do server tải.
-- PDP kiểm tra quyền `document:read-summary` theo role, ACL, owner hoặc membership đang hiệu lực, cùng policy version/context.
-- Khi `Permit`, handler chỉ trả `id` và `title`, không trả full record.
-- Khi `Deny`/`NotApplicable`, endpoint riêng tư trả cùng phản hồi `404` như ID không tồn tại.
-- Khi `Indeterminate` hoặc PIP/PDP lỗi, trả phản hồi an toàn, không dùng cache `Permit` không xác minh được.
+- Actor must authenticate via valid session/token; document's `tenantId` is loaded by the server.
+- PDP checks `document:read-summary` by active role, ACL, owner, or membership, plus policy version/context.
+- On `Permit`, handler returns only `id` and `title`, not the full record.
+- On `Deny`/`NotApplicable`, the private endpoint returns the same `404` response as a non-existent ID.
+- On `Indeterminate` or PIP/PDP failure, return a safe error without relying on an unverified cached `Permit`.
 
-### Kiểu dữ liệu và hàm phản hồi
+### Data Types and Response Helpers
 
 ```ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -335,8 +335,8 @@ type DocumentRecord = {
   id: string;
   tenantId: string;
   title: string;
-  body: string; // không thuộc quyền read-summary
-  ownerEmail: string; // không thuộc quyền read-summary
+  body: string; // excluded from read-summary permission
+  ownerEmail: string; // excluded from read-summary permission
   authzVersion: number;
 };
 
@@ -368,16 +368,16 @@ function summaryDto(d: DocumentRecord) {
 }
 ```
 
-### Endpoint kết hợp authorization và response
+### Endpoint Combining Authorization and Response
 
 ```ts
-// Giả mã server; các hàm tích hợp và kiểu Request do ứng dụng định nghĩa.
+// Server pseudocode; integration helpers and Request types defined by app.
 async function getDocumentSummary(request: Request, reply: HttpReply) {
   const requestId = createServerRequestId();
   const principal = await authenticateAndVerifySession(request);
 
   if (!principal) {
-    // Với Bearer auth, triển khai WWW-Authenticate đúng scheme.
+    // For Bearer auth, implement WWW-Authenticate matching the scheme.
     return errorReply(reply, 401, "UNAUTHENTICATED", requestId);
   }
 
@@ -424,7 +424,7 @@ async function getDocumentSummary(request: Request, reply: HttpReply) {
     return errorReply(reply, 503, "AUTHORIZATION_UNAVAILABLE", requestId);
   }
   if (decision.effect !== "Permit") {
-    // Không cho biết resource có tồn tại khi actor không có quyền xem.
+    // Do not reveal resource existence when actor lacks read permission.
     return errorReply(reply, 404, "NOT_FOUND", requestId);
   }
 
@@ -437,128 +437,128 @@ async function getDocumentSummary(request: Request, reply: HttpReply) {
 }
 ```
 
-Đây là **giả mã kiến trúc**, không phải endpoint chạy độc lập: `Request`, kho dữ liệu, `pdp`, audit, kiểm tra session, ngữ cảnh, middleware và framework HTTP chưa được định nghĩa. Trong triển khai thật, việc ghi audit có thể dùng hàng đợi/outbox và cần xử lý lỗi theo yêu cầu độ bền; code trên không tự bảo đảm quyết định và dữ liệu được đọc từ cùng snapshot nhất quán.
+This is **architectural pseudocode**, not a runnable standalone endpoint: `Request`, data stores, `pdp`, audit, session checks, context, middleware, and HTTP framework are undefined here. In production, audit writes may use queues/outboxes with error handling per durability requirements; this snippet does not itself guarantee decision and data come from the same consistent snapshot.
 
-### Những đặc tính an toàn của ví dụ
+### Security Properties of This Example
 
-- Không dùng `tenantId`, `isAdmin`, `role` từ request body làm nguồn quyền.
-- Tách **xác thực** khỏi **đánh giá phân quyền** trên document thật.
-- Chỉ `Permit` mới đến nhánh `200`; mọi kết quả khác không trả dữ liệu riêng tư.
-- Dùng DTO allowlist nên không lộ `body` hoặc `ownerEmail` vô tình.
-- Dùng cùng response `404` cho ID không tồn tại và `Deny` trong chính sách che giấu này.
-- Không bật cache response chia sẻ cho tài liệu nội bộ.
+- Never uses `tenantId`, `isAdmin`, or `role` from the request body as permission proof.
+- Separates **authentication** from **authorization evaluation** on the real document.
+- Only `Permit` reaches the `200` branch; every other outcome withholds private data.
+- Uses an allowlisted DTO, preventing accidental leaks of `body` or `ownerEmail`.
+- Uses identical `404` responses for missing IDs and `Deny` under this concealment policy.
+- Disables shared response caching for internal documents.
 
-**Giới hạn:** `503` khi PDP lỗi và `404` khi resource không tồn tại vẫn có thể tạo một số khác biệt quan sát được trong tình huống lỗi; nếu mô hình đe dọa yêu cầu che giấu mạnh hơn, phải thiết kế thứ tự truy vấn và lỗi thống nhất hơn. Audit log không được để người gọi không có quyền xem. Khi policy có **obligations** như watermark, masking hoặc điều kiện đồng ý, PEP phải thực thi chúng **trước** khi gửi response, không chỉ thấy `Permit` rồi trả dữ liệu thô.
+**Limitations:** `503` on PDP failure vs. `404` on missing resources can still create observable differences under failure scenarios; if the threat model requires stricter concealment, design uniform query ordering and error handling. Audit logs must never be readable by unauthorized callers. When policies attach **obligations** such as watermarking, masking, or consent conditions, the PEP must fulfill them **before** sending the response rather than returning raw data upon `Permit`.
 
-## 11. GraphQL, gRPC, WebSocket và các protocol khác
+## 11. GraphQL, gRPC, WebSockets, and Other Protocols
 
-Không thể chỉ nhìn mã HTTP ở tầng truyền tải mà bỏ qua ngữ nghĩa ứng dụng:
+Do not look solely at transport-layer HTTP status codes while ignoring application semantics:
 
-| Giao thức | Cách biểu diễn kết quả | Ràng buộc phân quyền |
+| Protocol | How outcome is represented | Authorization constraint |
 | --- | --- | --- |
-| REST/HTTP | `200/201/202/204/401/403/404/503` theo hợp đồng | Kiểm tra action và projection, không side effect ngoài quyền |
-| **GraphQL** | Có thể trả HTTP `200` với `data` và `errors` | Resolver/field lồng nhau không được lộ dữ liệu không có quyền; mutation phải kiểm tra trước side effect |
-| **gRPC** | `OK`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `UNAVAILABLE` | Không đưa chi tiết chính sách/PII vào status details hoặc metadata |
-| **WebSocket / SSE** | Handshake, subscription, message liên tục | Kiểm tra quyền khi subscribe và theo chiến lược tái kiểm tra/thu hồi trong phiên |
-| **Async worker** | Job status, event hoặc kết quả tác vụ | Quyền tại thời điểm enqueue và/hoặc execute theo policy; quyền đọc output độc lập |
+| REST/HTTP | `200/201/202/204/401/403/404/503` per contract | Check action and projection; no unauthorized side effects |
+| **GraphQL** | May return HTTP `200` with `data` and `errors` | Nested resolvers/fields must not leak unauthorized data; mutations check before side effects |
+| **gRPC** | `OK`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `UNAVAILABLE` | Keep policy details and PII out of status details or metadata |
+| **WebSocket / SSE** | Handshake, subscription, continuous messages | Check permissions on subscribe and per re-evaluation/revocation strategy during session |
+| **Async worker** | Job status, event, or task output | Permissions at enqueue and/or execution per policy; output-read permission independent |
 
-Với GraphQL, `data` có thể chứa phần được phép và `errors` cho những field bị chặn nếu schema/policy hỗ trợ partial result an toàn. Không dùng lỗi resolver để làm lộ tên resource hoặc permission nội bộ. Với WebSocket, việc handshake thành công không tự cấp quyền nhận mọi channel; subscription là một action cần phân quyền theo tenant/resource, và quyền có thể đổi trong khi kết nối còn sống.
+In GraphQL, `data` may contain permitted parts alongside `errors` for blocked fields if the schema/policy supports safe partial results. Never let resolver errors leak resource names or internal permissions. In WebSockets, a successful handshake does not grant access to all channels; subscribing is an action requiring tenant/resource authorization, and permissions may change while the connection remains open.
 
-## 12. Log, audit và quan sát response
+## 12. Logging, Auditing, and Observing Responses
 
-Response phải đủ rõ để client xử lý, nhưng **lý do nhạy cảm** nên thuộc audit phía server:
+Responses should be clear enough for clients to handle, while **sensitive reasons** belong in server-side audits:
 
-| Nơi lưu/hiển thị | Nên có | Không nên có |
+| Storage/display location | Should include | Should NOT include |
 | --- | --- | --- |
-| **Public response** | Mã lỗi ổn định, thông điệp trung tính, `requestId` | Danh sách role thiếu, ACL, owner, tenant bí mật, raw exception |
-| **Audit event** | Actor, action, resource/tenant có thể ghi an toàn, effect, outcome, policy version | Access token, cookie, secret, nội dung tài liệu đầy đủ |
-| **Metrics** | Tỷ lệ 2xx/4xx/5xx theo route/action, latency, denied/indeterminate | Định danh cá nhân hoặc resource ID làm nhãn metric ở quy mô lớn |
-| **Trace nội bộ** | Correlation ID, bước xử lý, nguồn lỗi, commit/outbox state | Payload nhạy cảm hoặc session credential |
+| **Public response** | Stable error code, neutral message, `requestId` | Missing role lists, ACLs, owner, secret tenants, raw exceptions |
+| **Audit event** | Actor, action, safely loggable resource/tenant, effect, outcome, policy version | Access tokens, cookies, secrets, full document contents |
+| **Metrics** | 2xx/4xx/5xx rates by route/action, latency, denied/indeterminate | Personal identifiers or high-cardinality resource IDs as metric labels |
+| **Internal traces** | Correlation ID, processing steps, error origin, commit/outbox state | Sensitive payloads or session credentials |
 
-Không đồng nhất `PDP Permit` với `PEP executed` hoặc `DB committed`. Một log phân quyền đủ tốt phải phân biệt **decision** và **outcome** khi cần, giúp điều tra tình huống API trả thành công nhưng giao dịch không thay đổi, hoặc response không tới client sau khi DB commit.
+Never equate `PDP Permit` with `PEP executed` or `DB committed`. Proper authorization logs distinguish **decision** from **outcome** where needed, enabling investigations when an API returned success yet the transaction didn't commit, or the response failed to reach the client after commit.
 
-`requestId` phải được tạo/xác minh bởi hạ tầng server. Không sử dụng chuỗi tùy ý từ client để chèn vào log hay suy ra tenant, policy. Với response từ chối, client không được dùng `requestId` để đọc trực tiếp thông tin audit của người khác.
+`requestId` must be generated/verified by server infrastructure. Never use arbitrary client strings to inject log entries or infer tenant/policy. For denied responses, clients must never use `requestId` to read someone else's audit records directly.
 
-## 13. Những lỗi phổ biến khi trả response
+## 13. Common Mistakes When Returning Responses
 
-| Lỗi | Kịch bản | Hậu quả |
+| Mistake | Scenario | Consequence |
 | --- | --- | --- |
-| **Trả nguyên ORM entity** | API đọc tóm tắt gửi cả `body`, `shares` và `ownerEmail` | Broken Object Property Level Authorization / lộ field |
-| **Bỏ lọc danh sách trước thống kê** | `items[]` đúng quyền nhưng `total` đếm tất cả tenant | Lộ thông tin qua metadata |
-| **Phân quyền sau khi stream** | Gửi byte đầu tiên rồi PDP trả `Deny` | Dữ liệu đã lộ, không thể thu hồi |
-| **Conditional GET bypass** | Trả `304` từ ETag mà không kiểm tra ACL | Lộ sự tồn tại/version; có thể phục vụ dữ liệu cache sai quyền |
-| **CDN cache theo URL chung** | Actor A xem tài liệu, actor B nhận bản copy | Rò rỉ cross-user/cross-tenant |
-| **201 trước commit** | `Location` trỏ tới tài nguyên chưa tồn tại | Client nhận kết quả sai, có thể lộ ID |
-| **202 không bảo vệ job** | Export có quyền khi tạo, nhưng tải output không auth | Lộ file xuất hoặc tác vụ |
-| **200 trên nghiệp vụ thất bại** | Transaction rollback nhưng reply vẫn `APPROVED` | Trạng thái sai và audit sai |
-| **Lỗi PDP thành success** | `catch(() => true)` hoặc fallback `Permit` cũ | Fail-open và leo thang quyền |
-| **Lộ nguyên nhân lỗi** | Response ghi chính xác role, tenant hay danh sách ACL | Enumeration và lộ cấu trúc bảo mật |
-| **CORS được dùng như authorization** | Bỏ kiểm tra quyền vì chỉ cho một origin | Caller có thể gửi request ngoài browser |
-| **Response không nhất quán qua endpoint** | `GET` bảo vệ nhưng `download`/`export` bỏ qua | BOLA/IDOR hoặc bypass theo action |
+| **Returning raw ORM entities** | Summary API sends `body`, `shares`, and `ownerEmail` too | Broken Object Property Level Authorization / field leak |
+| **Counting before filtering lists** | `items[]` authorized yet `total` counts all tenants | Information disclosure via metadata |
+| **Authorizing after streaming** | First bytes flushed before PDP returns `Deny` | Data already leaked, cannot be recalled |
+| **Conditional GET bypass** | Returning `304` from ETag without checking ACL | Existence/version leak; serving cached data past revocation |
+| **Shared CDN cache by URL** | Actor A views document, actor B gets cached copy | Cross-user/cross-tenant leak |
+| **201 before commit** | `Location` points to non-existent resource | Client gets wrong state, may leak ID |
+| **202 without job protection** | Export authorized at creation, output download unauthenticated | Exported file or task exposure |
+| **200 on failed business logic** | Transaction rolled back yet reply says `APPROVED` | Wrong state and corrupted audit |
+| **Turning PDP errors into success** | `catch(() => true)` or fallback to stale `Permit` | Fail-open and privilege escalation |
+| **Leaking failure specifics** | Response names exact missing role, tenant, or ACL list | Enumeration and security-model exposure |
+| **Treating CORS as authorization** | Skipping permission checks because only one origin is allowed | Callers can send requests outside browsers |
+| **Inconsistent responses across endpoints** | `GET` protected while `download`/`export` skipped | BOLA/IDOR or action-level bypass |
 
-## 14. Ma trận kiểm thử response trong request lifecycle
+## 14. Response Testing Matrix in the Request Lifecycle
 
-Kiểm thử phải xem cả **status, body, header, side effect, cache, kết quả giao dịch và audit**:
+Tests must inspect **status, body, headers, side effects, caches, transaction outcomes, and audits**:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Không có session/token hợp lệ | Không gửi dữ liệu riêng tư; `401`/challenge phù hợp |
-| Actor `viewer` đọc summary được phép | `200`, chỉ DTO summary, không có `body`/ACL/ownerEmail |
-| Actor có `read-summary` nhưng yêu cầu `read-content` | Không gửi nội dung; action phải được kiểm tra độc lập |
-| Actor tenant A truy cập tài liệu tenant B | Không trả dữ liệu/metadata trái tenant |
-| ID không tồn tại so với ID không được phép biết | Response che giấu theo cùng chính sách mã/body/header |
-| PDP trả `Deny` hoặc `NotApplicable` | Không tạo side effect hay representation trái quyền |
-| PIP/PDP timeout hoặc `Indeterminate` | Không cấp quyền; phản hồi lỗi an toàn, không stack trace |
-| API tạo resource commit thành công | `201` và `Location` chỉ khi được phép, body không dư field |
-| API cập nhật rollback/version conflict | Không báo `200`/`204` thành công giả |
-| `DELETE` thành công trả `204` | Không có body và không lộ metadata ngoài quyền |
-| `If-None-Match` khớp ETag nhưng ACL đã thu hồi | Không trả `304` như cách bỏ qua authorization |
-| `HEAD` / `Range` / `206` | Không tiết lộ kích thước, validator hoặc byte trái quyền |
-| Batch chỉ có một số resource được phép | Không lộ item hoặc aggregate của resource bị chặn |
-| Response proxy/CDN/cache | Không dùng representation của principal/tenant khác |
-| `202` enqueue export, rồi role actor bị thu hồi | Job, status và download tuân theo policy thu hồi đã định |
-| File download có presigned URL | URL chỉ tạo khi có quyền; TTL và scope được kiểm thử |
-| WebSocket kết nối cũ nhưng quyền subscribe bị thu hồi | Message không tiếp tục đến trái policy đã cam kết |
-| GraphQL resolver lồng nhau bị `Deny` | Không trả dữ liệu field đó, kể cả partial result |
-| Client truyền `role=admin` hay `tenantId` giả | Không dùng giá trị đó để quyết định hoặc xuất dữ liệu |
-| Audit endpoint hoặc `requestId` dò chéo tenant | Không để public response lộ dấu vết nội bộ |
+| No valid session/token | No private data sent; `401`/proper challenge |
+| `viewer` actor reads permitted summary | `200`, summary DTO only, no `body`/ACL/ownerEmail |
+| Actor with `read-summary` requests `read-content` | Content withheld; action checked independently |
+| Tenant A actor accesses tenant B document | No cross-tenant data or metadata returned |
+| Non-existent ID vs. unauthorized ID | Concealed responses match in code/body/headers per policy |
+| PDP returns `Deny` or `NotApplicable` | No unauthorized side effects or representations |
+| PIP/PDP timeout or `Indeterminate` | No access granted; safe error response, no stack trace |
+| Resource-creation API commits | `201` and `Location` only if permitted, no excess body fields |
+| Update API rolls back / hits version conflict | Never reports false `200`/`204` success |
+| Successful `DELETE` returns `204` | Empty body and no unauthorized metadata leaked |
+| `If-None-Match` matches ETag after ACL revoked | Never returns `304` to bypass authorization |
+| `HEAD` / `Range` / `206` | Does not leak unauthorized size, validators, or bytes |
+| Batch has only some permitted resources | Never leaks items or aggregates of blocked resources |
+| Proxy/CDN/cache responses | Never serves another principal's/tenant's representation |
+| `202` enqueues export, then actor's role is revoked | Job, status, and download obey defined revocation policy |
+| File download via presigned URL | URL generated only when authorized; TTL and scope tested |
+| Open WebSocket loses subscribe permission | Messages stop flowing in line with revocation contract |
+| Nested GraphQL resolver receives `Deny` | Field data withheld, even in partial results |
+| Client passes spoofed `role=admin` or `tenantId` | Ignored for decision and data projection |
+| Audit endpoint or `requestId` probed cross-tenant | Public responses never leak internal traces |
 
-### Bài tập tình huống
+### Scenario Exercises
 
-**Tình huống A.** API `GET /documents` chỉ đưa tài liệu được phép vào `items[]` nhưng trả `total=7000` tính trước khi lọc tenant. Có an toàn không?
+**Scenario A.** `GET /documents` includes only permitted documents in `items[]`, yet returns `total=7000` computed before tenant filtering. Is this safe?
 
-**Đáp án:** Không, nếu số lượng bản ghi ngoài quyền là thông tin nhạy cảm. Aggregate, pagination và facet phải phản ánh tập resource caller được phép biết hoặc theo một chính sách công bố tường minh.
+**Answer:** No, if out-of-scope record counts are sensitive. Aggregates, pagination, and facets must reflect only the dataset the caller may know about or follow an explicit disclosure policy.
 
-**Tình huống B.** Alice được phép đọc tài liệu và gửi `If-None-Match`. Sau đó quyền của Alice bị thu hồi, nhưng API vẫn trả `304 Not Modified` từ cache. Lỗi ở đâu?
+**Scenario B.** Alice is permitted to read a document and sends `If-None-Match`. Later Alice's access is revoked, yet the API still returns cached `304 Not Modified`. Where is the bug?
 
-**Đáp án:** Conditional response đã bỏ qua hoặc dùng sai trạng thái authorization. Phải đánh giá quyền hiệu lực trước khi phát validator hoặc `304`.
+**Answer:** Conditional response handling skipped or used stale authorization state. Evaluate effective permissions before issuing validators or `304`.
 
-**Tình huống C.** API phê duyệt hóa đơn đã có `Permit` nhưng DB rollback; handler trả `200 APPROVED` vì “quyền hợp lệ”. Vì sao sai?
+**Scenario C.** An invoice-approval API received `Permit` yet the DB rolled back; the handler returns `200 APPROVED` because "permission was valid." Why is this wrong?
 
-**Đáp án:** `Permit` chỉ cho phép thực hiện, không bảo đảm thành công. Response phải dựa trên outcome đã commit, và audit phải phân biệt quyết định với kết quả.
+**Answer:** `Permit` only authorizes execution, it does not guarantee success. Responses must reflect the committed outcome, and audits must separate decision from outcome.
 
-**Tình huống D.** API trả `202` cho export, người dùng sau đó bị thu hồi quyền. Worker vẫn xuất toàn bộ dữ liệu và URL download công khai không có hạn. Vấn đề gì?
+**Scenario D.** An API returns `202` for an export, and the user's permissions are revoked soon after. The worker still exports all data and issues an unexpiring public download URL. What are the issues?
 
-**Đáp án:** Quyền tạo job không được định nghĩa như quyền vĩnh viễn. Cần policy cho thời điểm thực thi và quyền đọc kết quả, URL phạm vi hẹp/hạn phù hợp, cùng xử lý thu hồi quyền.
+**Answer:** Job creation permission is not permanent permission. Enforce execution-time and result-reading policies, narrowly scoped expiring URLs, and revocation handling.
 
-**Tình huống E.** HTTP `403` với body liệt kê tên owner, ACL và role còn thiếu có được coi là response an toàn không?
+**Scenario E.** Is an HTTP `403` whose body lists the owner name, ACL, and missing roles considered a safe response?
 
-**Đáp án:** Không. Mã trạng thái đúng nhưng dữ liệu lỗi vẫn tiết lộ thông tin bảo mật. Trả lỗi công khai tối giản và giữ nguyên nhân nội bộ trong audit được kiểm soát.
+**Answer:** No. The status code is right, yet the error payload still leaks security information. Return minimal public errors and keep internal causes in controlled audits.
 
-## 15. Checklist triển khai và kết luận
+## 15. Implementation Checklist and Conclusion
 
-- [ ] Response chỉ được xây sau xác thực và đánh giá quyền trên **resource thật**?
-- [ ] Mã HTTP và body phản ánh **quyết định** và **outcome nghiệp vụ** đúng?
-- [ ] Mọi DTO/serializer chỉ chứa field caller có quyền xem, kể cả nested object?
-- [ ] Search/list/pagination/aggregate chỉ tiết lộ tập dữ liệu đã được phép?
-- [ ] Header, ETag, `Location`, `Content-Disposition` và cache không tạo kênh rò rỉ?
-- [ ] `HEAD`, `304`, `Range`, `206` và streaming đều được kiểm tra quyền trước khi trả dữ liệu/metadata?
-- [ ] Action ghi chỉ trả thành công sau commit/guard hợp lệ; rollback không bị báo thành công?
-- [ ] Job `202`, background worker và download kết quả có policy riêng, bao gồm thu hồi?
-- [ ] Không dùng CORS, UI, client role hoặc cache cũ thay thế PEP tại server?
-- [ ] Log/audit đủ điều tra nhưng không trả bí mật, role, tenant hoặc stack trace ra client?
-- [ ] Negative test bao phủ BOLA/IDOR, privilege escalation, cross-tenant, cache và lỗi phụ thuộc?
+- [ ] Responses are built only after authentication and permission evaluation on the **real resource**?
+- [ ] HTTP codes and bodies accurately reflect **decision** and **business outcome**?
+- [ ] Every DTO/serializer includes only fields the caller may view, including nested objects?
+- [ ] Search/list/pagination/aggregates expose only the authorized dataset?
+- [ ] Headers, ETags, `Location`, `Content-Disposition`, and caches create no leakage channels?
+- [ ] `HEAD`, `304`, `Range`, `206`, and streams check permissions before sending data/metadata?
+- [ ] Write actions return success only after valid commit/guards; rollbacks are never reported as success?
+- [ ] `202` jobs, background workers, and result downloads have independent policies, including revocation?
+- [ ] CORS, UI hiding, client roles, or stale caches never replace a server-side PEP?
+- [ ] Logs/audits suffice for investigation without sending secrets, roles, tenants, or stack traces to clients?
+- [ ] Negative tests cover BOLA/IDOR, privilege escalation, cross-tenant leaks, caching, and dependency errors?
 
-**Trả response là điểm xuất dữ liệu cuối cùng của request lifecycle.** Một hệ thống an toàn chỉ gửi những gì caller có quyền biết, ở thời điểm và trạng thái được phép, bằng hợp đồng giao thức chính xác. Quyết định `Permit`, kết quả thực thi và representation gửi cho client là **ba lớp cần được kiểm soát riêng**.
+**Returning a response is the final data-egress checkpoint of the request lifecycle.** A secure system sends only what the caller is authorized to know, at the permitted time and state, under accurate protocol semantics. The `Permit` decision, execution outcome, and client-facing representation are **three layers that must each be controlled independently**.
 
-Khi kết hợp enforcement phía server, RBAC/ABAC, phân quyền theo đối tượng và tenant, projection theo field, xử lý transaction, cache/stream an toàn cùng kiểm toán, bước trả response sẽ giữ vững ranh giới bảo mật từ lúc request đi vào hệ thống cho tới khi byte cuối cùng được gửi ra ngoài.
+By combining server-side enforcement, RBAC/ABAC, object- and tenant-level permissions, field projection, transactional integrity, safe caching/streaming, and auditing, the response stage preserves security boundaries from request ingress down to the very last byte sent out.

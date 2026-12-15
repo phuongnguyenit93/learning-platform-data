@@ -1,267 +1,267 @@
-# Label correction — Hiệu chỉnh nhãn phân loại dữ liệu bằng quy trình thủ công
+# Label correction — Correcting data classification labels through manual workflows
 
-## 1. Label correction là gì?
+## 1. What is label correction?
 
-**Label correction** là việc **xem xét và sửa nhãn phân loại đang được gán cho dữ liệu** khi có bằng chứng rằng nhãn đó sai, không đầy đủ hoặc không còn phù hợp với nội dung và ngữ cảnh xử lý hiện tại. Trong chương **Phân loại thủ công**, thao tác hiệu chỉnh phải có **người chịu trách nhiệm, tiêu chí phân loại, bằng chứng, quyền phê duyệt và dấu vết thay đổi**; không chỉ đơn giản là sửa một giá trị từ `Internal` sang `Confidential` trong bảng metadata.
+**Label correction** is the process of **reviewing and fixing a classification label currently assigned to data** when evidence shows that the label is wrong, incomplete, or no longer fits the actual content and current processing context. In the **Manual classification** chapter, correction operations require **an accountable owner, classification criteria, evidence, approval authority, and a change trail**—not simply editing a value from `Internal` to `Confidential` in a metadata table.
 
-Ví dụ: một hệ thống DLP tự động gắn nhãn `Internal` cho cột `customer_ref` vì các giá trị trông như mã ngẫu nhiên. Khi data owner kiểm tra và xác nhận cột này có thể nối trực tiếp với hồ sơ khách hàng và lịch sử giao dịch, nhãn cần được xem xét lại, chẳng hạn thành `Confidential` hoặc mức bảo vệ phù hợp hơn theo chính sách. Nếu nhãn ở catalog thay đổi nhưng bản xuất, báo cáo, quyền đọc và các bản sao không đổi, **công việc hiệu chỉnh chưa hoàn tất**.
+For example, an automated DLP system labels the `customer_ref` column `Internal` because its values look like random codes. When the data owner checks and confirms this column joins directly to customer profiles and transaction histories, the label must be reassessed—for instance, to `Confidential` or a higher policy-appropriate protection tier. If the catalog label changes while exports, reports, read permissions, and copies stay unchanged, **correction work is incomplete**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, label correction góp phần bảo đảm:
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, label correction helps ensure:
 
-- **Classification** phản ánh đúng ý nghĩa dữ liệu và tác động nếu bị tiết lộ hoặc sử dụng sai.
-- **Purpose limitation** vẫn có hiệu lực sau khi nhãn thay đổi; nhãn mới không tự tạo quyền xử lý mới.
-- **Minimization** được duy trì tại nguồn, ETL, API, log, bản sao, dữ liệu kiểm thử và bên nhận.
-- **Masking, quyền truy cập và chia sẻ** được rà soát khi mức nhạy cảm cao hơn hoặc thấp hơn trước.
-- **Retention, deletion và lineage** giúp tìm các bản sao chịu ảnh hưởng bởi thay đổi nhãn.
+- **Classification** accurately reflects data meaning and impact if disclosed or misused.
+- **Purpose limitation** remains effective after labels change; new labels never auto-create new processing rights.
+- **Minimization** is maintained across sources, ETL, APIs, logs, copies, test data, and recipients.
+- **Masking, access permissions, and sharing** are re-evaluated when sensitivity moves higher or lower than before.
+- **Retention, deletion, and lineage** help locate copies affected by the label change.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện lỗi phân loại do người, rule/regex, mô hình, metadata hoặc thay đổi ngữ cảnh.
-2. Phân biệt **sửa nhãn sai**, **nâng nhãn**, **hạ nhãn** và **thay đổi ngoại lệ quyền truy cập**.
-3. Thiết kế workflow hiệu chỉnh thủ công có kiểm tra quyền, đối chiếu tiêu chí, chứng cứ và phê duyệt.
-4. Xử lý nhãn không chắc chắn hoặc bất đồng giữa data owner, security và người vận hành.
-5. Ghi nhật ký thay đổi, phiên bản chính sách và lý do để có thể kiểm toán.
-6. Lan truyền việc sửa nhãn tới dữ liệu phái sinh, môi trường lưu, log, backup, vendor và pipeline.
-7. Viết kế hoạch khắc phục khi nhãn cũ quá thấp đã dẫn tới cấp quyền hoặc chia sẻ vượt phạm vi.
-8. Thiết kế test và chỉ số để cải thiện bộ phân loại tự động từ phản hồi đã được xác nhận.
+1. Recognize classification errors caused by humans, rules/regex, models, metadata, or shifting context.
+2. Distinguish **fixing mislabels**, **upgrading labels**, **downgrading labels**, and **changing access permission exceptions**.
+3. Design a manual correction workflow with permission checks, criteria alignment, evidence, and approval.
+4. Handle uncertain labels or disagreements among data owners, security, and operations.
+5. Log change histories, policy versions, and rationales for auditability.
+6. Propagate label fixes to derived data, storage environments, logs, backups, vendors, and pipelines.
+7. Write remediation plans when overly low prior labels led to out-of-scope permissions or sharing.
+8. Design tests and metrics to improve automated classifiers from verified feedback.
 
-## 2. Vì sao cần label correction khi đã có phân loại tự động?
+## 2. Why is label correction needed when automated classification already exists?
 
-Phân loại tự động thường bắt đầu từ regex, detector cấu trúc, rule theo tên cột, metadata, mô hình ngôn ngữ hoặc thuật toán máy học. Những phương pháp này hữu ích cho việc mở rộng quy mô, nhưng không thể hiểu chắc chắn mọi trường hợp.
+Automated classification typically begins with regexes, structural detectors, column-name rules, metadata, language models, or ML algorithms. These methods help scale, yet cannot reliably understand every nuance.
 
-| Nguồn lỗi | Ví dụ | Vì sao cần người xem xét |
+| Error source | Example | Why human review is needed |
 |---|---|---|
-| **False negative** | Detector không nhận ra đoạn chat tiết lộ một điều khoản hợp đồng mật | Nội dung nhạy cảm không có format cố định |
-| **False positive** | Một chuỗi 12 chữ số trong tài liệu hướng dẫn bị nhận nhầm là định danh cá nhân | Khớp cú pháp không chứng minh ý nghĩa |
-| **Tên trường gây hiểu nhầm** | `customer_token` được gắn Internal nhưng token truy về hồ sơ cá nhân | Phải hiểu cơ chế tra cứu và quyền liên kết |
-| **Schema thay đổi** | Bảng phân tích thêm cột số điện thoại mà policy chưa cập nhật | Metadata cũ không còn phản ánh dữ liệu mới |
-| **JOIN / suy luận mới** | Hai bảng riêng lẻ được nối thành tập dữ liệu có danh tính và lịch sử mua | Rủi ro của đầu ra khác nguồn riêng lẻ |
-| **Nhãn nguồn đã lỗi thời** | Hợp đồng chuyển sang trạng thái được công bố hợp lệ, nhưng vẫn mang nhãn cũ | Cần xác minh phạm vi thực sự được phép công khai |
-| **Thiếu context** | Chuỗi `ORD-1042` trong tài liệu mẫu và trong hồ sơ khách hàng bị gắn giống nhau | Mã có thể tra ra thông tin thật trong một ngữ cảnh |
-| **Hệ thống nhận mất metadata** | CSV export không còn thông tin label và mục đích | Dữ liệu đích dễ bị dùng theo mặc định quá rộng |
-| **Quy định hoặc chính sách đổi** | Tổ chức cập nhật tiêu chí xếp loại dữ liệu | Cần rà soát nhãn dựa trên phiên bản quy tắc mới |
-| **Báo cáo từ người dùng** | Nhân viên thấy log chứa secret nhưng được gắn `Internal` | Cần cơ chế tiếp nhận và khắc phục nhanh |
+| **False negative** | Detector misses a chat snippet disclosing a confidential contract term | Sensitive content lacks fixed formatting |
+| **False positive** | A 12-digit string in a guide is mistaken for a personal ID | Syntactic match does not prove meaning |
+| **Misleading field name** | `customer_token` labeled Internal yet token resolves back to personal profile | Must understand lookup mechanics and link permissions |
+| **Schema change** | Analytics table adds a phone column while policy stays un-updated | Old metadata no longer reflects new data |
+| **JOIN / new inference** | Two separate tables joined into a dataset holding identity and purchase history | Output risk differs from individual sources |
+| **Stale source label** | Contract enters validly published state yet retains old label | Must verify exact scope permitted for public release |
+| **Missing context** | String `ORD-1042` in sample doc and customer record labeled identically | Code can resolve to real info in one context |
+| **Destination drops metadata** | CSV export loses label and purpose metadata | Destination data easily falls into overly broad defaults |
+| **Rules or policy change** | Organization updates data classification criteria | Labels need review against new rule version |
+| **User report** | Staff spots log holding secret labeled `Internal` | Needs fast intake and remediation mechanism |
 
-**Hiệu chỉnh thủ công không phải sự phủ nhận automation.** Một thiết kế trưởng thành dùng detector để phát hiện và đưa ra bằng chứng, còn người có thẩm quyền xử lý tình huống khó, xem xét tác động và xác nhận việc thay đổi chính sách.
+**Manual correction is not a rejection of automation.** A mature design uses detectors to surface findings and evidence, while authorized humans handle hard cases, weigh impacts, and confirm policy changes.
 
-Ngược lại, không thể tin rằng cứ có người duyệt là nhãn đúng: người rà soát cũng có thể thiếu ngữ cảnh, bị áp lực thời gian hoặc không có quyền nhìn toàn bộ dữ liệu. Quy trình cần **phân vai, dữ liệu chứng minh, đối chiếu chéo khi rủi ro cao và lịch sử kiểm toán**.
+Conversely, one cannot assume having a human approver guarantees accuracy: reviewers may lack context, face time pressure, or lack access to inspect full data. Workflows need **role separation, supporting evidence, cross-checks for high risk, and audit history**.
 
-## 3. Phân biệt bốn thao tác thường bị nhầm lẫn
+## 3. Distinguishing four easily confused operations
 
-| Thao tác | Mục tiêu | Ví dụ | Điểm kiểm soát |
+| Operation | Goal | Example | Control point |
 |---|---|---|---|
-| **Correction — sửa lỗi** | Chỉnh nhãn vốn được gán sai theo tiêu chí áp dụng | Một file chứa thông tin định danh bị gắn Internal, cần Restricted | Căn cứ bằng chứng và phạm vi bản sao bị ảnh hưởng |
-| **Reclassification — phân loại lại** | Đánh giá nhãn khi nội dung hoặc ngữ cảnh thay đổi | Dataset sau JOIN có khả năng nhận diện cao hơn | Đánh giá đầu ra và lineage; cập nhật quyền |
-| **Declassification — hạ mức bảo vệ** | Giảm mức sau khi có đủ căn cứ và được duyệt | Báo cáo đã tổng hợp đủ an toàn, không còn dữ liệu nhận diện theo đánh giá | Chứng minh giảm nhạy cảm; kiểm tra rủi ro suy luận |
-| **Access exception — ngoại lệ truy cập** | Cấp quyền tạm thời cho một actor hoặc use case | Điều tra viên được xem một file Restricted trong thời gian giới hạn | Không đổi nhãn file; tách quy trình exception |
+| **Correction** | Fix a label wrongly assigned under applicable criteria | File holding identity info labeled Internal; needs Restricted | Basis in evidence and affected copy scope |
+| **Reclassification** | Reassess labels when content or context shifts | Post-JOIN dataset has higher identifiability | Assess output and lineage; update permissions |
+| **Declassification** | Lower tier after sufficient basis and approval | Aggregated report verified safe, no identifying data per assessment | Prove sensitivity dropped; check inference risk |
+| **Access exception** | Grant temporary access for an actor or use case | Investigator views a Restricted file for limited duration | Do not change file label; separate exception workflow |
 
-Ví dụ: một manager yêu cầu đổi `Restricted` thành `Internal` chỉ để nhóm BI dễ truy cập. Đó **không phải lý do đủ để hiệu chỉnh nhãn**. Nếu dữ liệu vẫn nhạy cảm, lựa chọn đúng có thể là một báo cáo đã giảm trường, quyền đặc thù có điều kiện hoặc quyết định không chia sẻ.
+For example, a manager asks to switch `Restricted` to `Internal` solely so BI can read it easily. That is **not sufficient reason to correct a label**. If data remains sensitive, the right choice may be a field-reduced report, conditional role-specific access, or a decision not to share.
 
-### 3.1. Nâng nhãn và hạ nhãn không có rủi ro đối xứng
+### 3.1. Label upgrades and downgrades carry asymmetric risk
 
-**Nâng nhãn** (`Internal → Confidential` hoặc `Confidential → Restricted`) thường cần thực thi nhanh để giảm nguy cơ tiếp tục tiết lộ. Có thể áp **biện pháp bảo vệ tạm thời** trước khi hồ sơ được hoàn thiện, theo quy trình sự cố và quyền khẩn cấp của tổ chức.
+**Upgrading** (`Internal → Confidential` or `Confidential → Restricted`) often requires rapid execution to curb ongoing exposure risk. **Temporary protective measures** can apply before records are finalized, per the organization's incident and emergency-privilege procedures.
 
-**Hạ nhãn** (`Restricted → Confidential` hoặc `Confidential → Internal`) có thể mở rộng người nhận và quyền sử dụng. Vì vậy thường cần **bằng chứng mạnh hơn, người phê duyệt được ủy quyền và kiểm tra kỹ đầu ra** trước khi thay đổi quyền.
+**Downgrading** (`Restricted → Confidential` or `Confidential → Internal`) can broaden recipients and usage rights. Thus, it generally requires **stronger evidence, authorized approvers, and thorough output checks** before altering permissions.
 
-Không đồng nhất “nâng nhãn khẩn cấp” với “khẳng định đã xảy ra vi phạm dữ liệu”: trạng thái phát hiện sai nhãn và trạng thái điều tra sự cố cần được ghi riêng.
+Do not equate "emergency label upgrade" with "confirmed data breach": mislabeling detection status and incident investigation status must be recorded separately.
 
-## 4. Đơn vị dữ liệu nào được sửa nhãn?
+## 4. Which data unit gets relabeled?
 
-Một quyết định label correction phải xác định chính xác **đối tượng** chứ không chỉ tên bảng.
+A label correction decision must specify the **exact object**, not merely a table name.
 
-| Đơn vị | Ví dụ | Cần lưu ý |
+| Unit | Example | Points to note |
 |---|---|---|
-| **Hệ thống/kho lưu** | Bucket lưu attachment | Mức bảo vệ mặc định phải đủ cho dữ liệu nhạy cảm nhất |
-| **Dataset/bảng** | `commerce.orders` | Có thể chứa trường khác nhau về mức độ |
-| **Cột/trường** | `customers.phone` | Hữu ích để masking, projection, hợp đồng dữ liệu |
-| **Dòng/bản ghi** | Nhóm bản ghi thuộc một vụ việc hoặc tenant | Phân quyền dòng có thể phức tạp và phải kiểm thử |
-| **Document/file** | Báo cáo PDF, CSV, ảnh hóa đơn | Metadata có thể mất khi tải xuống hoặc chuyển định dạng |
-| **Tin nhắn/span** | Một câu chat có secret | Thread có thể cần bảo vệ theo tin nhạy cảm nhất |
-| **Kết quả truy vấn/JOIN** | Hồ sơ khách hàng đã kết hợp | Đánh giá lại suy luận và khả năng nối định danh |
-| **Tập dẫn xuất** | Bản tóm tắt, embedding, model artifact | Không mặc định nhãn thấp hơn chỉ vì dạng biểu diễn khác |
+| **System/repository** | Attachment bucket | Default protection must suffice for most sensitive data |
+| **Dataset/table** | `commerce.orders` | May contain columns at different tiers |
+| **Column/field** | `customers.phone` | Useful for masking, projections, data contracts |
+| **Row/record** | Records belonging to a case or tenant | Row-level permissions can be complex and must be tested |
+| **Document/file** | PDF report, CSV, invoice image | Metadata can drop on download or format conversion |
+| **Message/span** | One chat sentence containing a secret | Thread may need protection per most sensitive message |
+| **Query/JOIN result** | Combined customer profile | Reassess inference and identifier joinability |
+| **Derived dataset** | Summaries, embeddings, model artifacts | Never assume lower label merely due to different representation |
 
-Quy tắc chung: **sửa ở độ chi tiết phù hợp với nơi rủi ro tồn tại**, rồi xác định mức bảo vệ hiệu lực của vùng chứa. Nếu một file có đoạn Restricted nhưng hệ thống chỉ cấp quyền đọc ở cấp file, toàn bộ file phải được bảo vệ phù hợp, trừ khi có công nghệ tách quyền được kiểm chứng.
+General rule: **fix at the granularity matching where risk resides**, then determine the effective protection level of the enclosing container. If a file has a Restricted paragraph yet the system enforces read rights only at file level, the entire file needs appropriate protection unless verified split-permission tech exists.
 
-Một thay đổi nhãn cho `customers.email` không tự thay đổi chính sách cho `orders.order_total`; nhưng một pipeline đã xuất email cùng doanh thu phải được xem xét.
+A label change on `customers.email` does not automatically alter policy on `orders.order_total`; yet a pipeline exporting emails alongside revenue must be reviewed.
 
-## 5. Tiêu chí quyết định nhãn đúng
+## 5. Criteria for deciding the right label
 
-Một hệ thống minh họa có bốn mức:
+An illustrative system has four tiers:
 
 ~~~text
 Public < Internal < Confidential < Restricted
 ~~~
 
-Thứ tự này thể hiện **mức bảo vệ tăng dần** trong chính sách ví dụ, không phải chuẩn pháp lý chung.
+This ordering represents **increasing protection tiers** in the example policy, not a universal legal standard.
 
-| Mức | Nội dung điển hình | Câu hỏi khi hiệu chỉnh |
+| Tier | Typical content | Questions when correcting |
 |---|---|---|
-| **Public** | Dữ liệu đã được phê duyệt công bố | Có thật sự được công bố hợp lệ, hay chỉ xuất hiện trên một kênh chưa kiểm soát? |
-| **Internal** | Thông tin nội bộ thông thường | Nếu người ngoài nhận được, tác động bảo mật hoặc uy tín có đáng kể không? |
-| **Confidential** | Điều khoản thương mại, dữ liệu giao dịch chi tiết, định danh gián tiếp | Có khả năng nối với người cụ thể, ràng buộc đối tác hoặc nguy cơ kinh doanh đáng kể? |
-| **Restricted** | Dữ liệu có tác động rất cao, bí mật xác thực, thông tin liên hệ/định danh cần bảo vệ đặc biệt theo chính sách | Có hậu quả nghiêm trọng, quyền xử lý đặc biệt hoặc nghĩa vụ bảo vệ cao hơn? |
+| **Public** | Data approved for publication | Is it genuinely validly published, or merely sitting on an uncontrolled channel? |
+| **Internal** | Routine internal information | If received externally, would security or reputational impact be significant? |
+| **Confidential** | Commercial terms, detailed transaction data, indirect identifiers | Linkable to specific people, partner constraints, or significant business risk? |
+| **Restricted** | Very high-impact data, auth secrets, contact/ID info needing special policy protection | Severe consequences, special processing rights, or heightened protection duties? |
 
-Khi rà soát, đánh giá đồng thời:
+During review, evaluate simultaneously:
 
-1. **Nội dung thực tế:** dữ liệu là gì, có mô tả bằng ngôn ngữ tự do hoặc attachment không?
-2. **Ý nghĩa nghiệp vụ:** mã nào có khả năng tra cứu, làm bằng chứng hoặc kích hoạt giao dịch?
-3. **Khả năng liên kết:** dữ liệu có thể JOIN với nguồn khác, truy ngược, suy ra cá nhân?
-4. **Tác động:** hậu quả khi đọc, sửa, tiết lộ hoặc sử dụng sai.
-5. **Ngữ cảnh thu thập:** dữ liệu được cung cấp để làm gì, kỳ vọng về chia sẻ là gì?
-6. **Nguồn và người nhận:** ai có quyền thực sự, có nhà cung cấp/bên nhận tiếp không?
-7. **Đầu ra:** masking, tổng hợp, hashing hoặc mã hóa có làm thay đổi mức rủi ro thực tế?
-8. **Chính sách và nghĩa vụ:** yêu cầu cụ thể áp dụng theo lĩnh vực, hợp đồng, địa phương.
+1. **Actual content:** what is the data; are there free-text descriptions or attachments?
+2. **Business meaning:** which codes can look up records, serve as vouchers, or trigger transactions?
+3. **Linkability:** can data JOIN with other sources, reverse-lookup, or infer individuals?
+4. **Impact:** consequences of improper reading, editing, disclosure, or misuse.
+5. **Collection context:** what was data provided for; what are sharing expectations?
+6. **Source and recipients:** who holds actual permissions; are there vendors/onward recipients?
+7. **Outputs:** do masking, aggregation, hashing, or encryption alter real risk levels?
+8. **Policies and obligations:** specific requirements applying by sector, contract, and jurisdiction.
 
-**Không dùng tên trường, số lượng bản ghi hoặc việc dữ liệu “đã mã hóa” làm tiêu chí duy nhất.** Encryption bảo vệ đường xử lý/lưu nhưng không loại bỏ bản chất nhạy cảm nếu có thể giải mã.
+**Never rely solely on field names, record counts, or "already encrypted" as the single criterion.** Encryption protects transit/storage yet does not remove sensitive nature if decryptable.
 
-## 6. Khi nào mở yêu cầu label correction?
+## 6. When should a label correction request be opened?
 
-Các tín hiệu thường kích hoạt yêu cầu:
+Signals commonly triggering requests:
 
-- Một nhân viên phát hiện nhãn chưa tương xứng với dữ liệu nhìn thấy.
-- DLP/regex hoặc model đưa ra kết quả xung đột với nhãn trong catalog.
-- Một data owner rà soát thấy source đã thay đổi schema.
-- Có sự cố hoặc near-miss do gửi nhầm dữ liệu đến người nhận.
-- Báo cáo audit phát hiện quyền quá rộng cho dataset được gắn nhãn thấp.
-- Tập phái sinh hoặc JOIN tạo ra thông tin có thể nhận diện.
-- Một bản export làm mất metadata nhãn hoặc data map chưa ghi đích.
-- Quy định, hợp đồng hoặc tiêu chí phân loại của tổ chức thay đổi.
-- Tập dữ liệu đã biến đổi và chủ sở hữu đề nghị xem xét **hạ nhãn**.
-- Một chủ thể hoặc đối tác gửi yêu cầu liên quan đến xử lý, chia sẻ hoặc xóa.
+- An employee notices a label disproportionate to visible data.
+- DLP/regex or models output results conflicting with catalog labels.
+- A data owner reviews and sees the source schema changed.
+- An incident or near-miss occurs from sending wrong data to recipients.
+- An audit report discovers overly broad permissions on a low-labeled dataset.
+- A derived set or JOIN creates identifiable information.
+- An export strips label metadata or the data map omits a destination.
+- Organizational regulations, contracts, or classification criteria change.
+- A dataset is transformed and the owner requests considering a **downgrade**.
+- A data subject or partner submits a request regarding processing, sharing, or deletion.
 
-### 6.1. Một yêu cầu phải nêu được gì?
+### 6.1. What must a request state?
 
-Hồ sơ khởi tạo tối thiểu:
+Minimum intake record:
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| `request_id` | Mã yêu cầu, không chứa dữ liệu nhạy cảm |
-| `asset_ref` | Đường dẫn hoặc ID của tài sản/trường cần sửa |
-| `current_label` | Nhãn hiệu lực đang ghi trong catalog |
-| `proposed_label` | Nhãn đề nghị, có thể là `needs_review` khi chưa đủ thông tin |
+| `request_id` | Request identifier containing no sensitive data |
+| `asset_ref` | Path or ID of asset/field needing correction |
+| `current_label` | Effective label currently recorded in catalog |
+| `proposed_label` | Suggested label; may be `needs_review` if info insufficient |
 | `reason_category` | False positive, false negative, schema change, join inference, policy update… |
-| `description` | Giải thích vì sao nhãn cũ có thể sai, không chép raw secret |
-| `evidence_refs` | Tham chiếu đến chứng cứ nằm trong vùng được bảo vệ |
-| `requester` | Người yêu cầu và vai trò |
-| `data_owner` | Đơn vị sở hữu và người phối hợp |
-| `risk_level` | Rủi ro nếu tiếp tục dùng nhãn cũ |
-| `affected_flows` | Những luồng downstream đã biết |
-| `status` | Trạng thái đang xử lý của yêu cầu |
-| `timestamps` | Thời điểm yêu cầu, đánh giá, quyết định và áp dụng |
+| `description` | Explains why old label may be wrong; do not copy raw secrets |
+| `evidence_refs` | References to evidence inside protected area |
+| `requester` | Requester and role |
+| `data_owner` | Owning unit and collaborators |
+| `risk_level` | Risk if old label continues being used |
+| `affected_flows` | Known downstream flows |
+| `status` | Current processing state of request |
+| `timestamps` | Time requested, assessed, decided, and applied |
 
-Không để người đề nghị sửa nhãn tự cấp quyền cho mình bằng cách nhập `proposed_label: public`. **Đề xuất** và **quyết định** là hai đối tượng khác nhau.
+Never let a requester self-grant permissions by submitting `proposed_label: public`. **Proposal** and **decision** are two distinct objects.
 
-## 7. Workflow hiệu chỉnh thủ công có phê duyệt
+## 7. Approved manual correction workflow
 
-### Bước 1 — Tiếp nhận, xác thực và phân loại ưu tiên
+### Step 1 — Intake, authentication, and priority triage
 
-Xác định requester, asset và lý do. Chỉ cho phép người được phân quyền xem dữ liệu thật, kể cả khi họ là người báo lỗi. Gắn mức ưu tiên dựa trên hậu quả nếu nhãn cũ bị dùng tiếp.
+Identify requester, asset, and reason. Permit only authorized users to view real data, even if they reported the bug. Assign priority based on consequences if the old label stays in use.
 
-Nếu nghi dữ liệu Restricted đang nằm ở bucket công khai, cần áp **biện pháp chặn truy cập và xử lý sự cố theo quy trình** ngay khi có căn cứ phù hợp; không chờ cuộc họp duyệt nhãn mới.
+If Restricted data is suspected in a public bucket, apply **access blocking and incident handling per workflow** immediately upon reasonable basis; do not wait for a label-approval meeting.
 
-### Bước 2 — Thu thập bằng chứng tối thiểu
+### Step 2 — Gather minimal evidence
 
-Sử dụng dữ liệu mẫu được phép, schema, lineage, catalog và ngữ cảnh nghiệp vụ. Khi có thể, tránh nhân bản dữ liệu nhạy cảm vào ticket hoặc email. Chứng cứ có thể là:
+Use authorized samples, schemas, lineage, catalogs, and business context. Where possible, avoid duplicating sensitive data into tickets or emails. Evidence may include:
 
-- Tên dataset và schema version.
-- Nhãn nguồn và rule/model version đã phát sinh nhãn.
-- Loại thông tin phát hiện, ví dụ `personal_contact` hoặc `contract_terms`.
-- Kết quả validator/ngữ cảnh mà không lưu match nguyên văn.
-- Chính sách hoặc hợp đồng liên quan.
-- Danh sách luồng đang nhận dữ liệu.
+- Dataset name and schema version.
+- Source label and rule/model version that generated the label.
+- Detected info categories, e.g., `personal_contact` or `contract_terms`.
+- Validator/context results without storing verbatim matches.
+- Relevant policies or contracts.
+- List of flows currently receiving data.
 
-Khi cần xem bản rõ để kết luận, dùng giao diện hạn quyền, truy cập theo phiên có audit và tránh ghi nguyên nội dung vào hồ sơ công khai.
+When plaintext inspection is required to conclude, use restricted interfaces with audited session access and avoid recording raw content in public tickets.
 
-### Bước 3 — So sánh theo chính sách và bối cảnh
+### Step 3 — Compare against policy and context
 
-Reviewer đánh giá nội dung/khả năng liên kết, mục đích, người nhận và tác động. Nếu dữ liệu đang ở dạng đã biến đổi, phải xét **khả năng tái nhận dạng**, nhóm nhỏ và dữ liệu gốc/bảng tra cứu có tồn tại không.
+Reviewers assess content/linkability, purpose, recipients, and impact. If data is transformed, examine **re-identifiability**, small groups, and whether source data/lookup tables still exist.
 
-### Bước 4 — Đánh giá hậu quả khi sửa
+### Step 4 — Assess consequences of fixing
 
-Trước khi phê duyệt, lập danh sách:
+Before approving, list:
 
-- Những dataset/phái sinh/luồng nào bị ảnh hưởng?
-- Có người dùng nào sẽ **mất quyền hợp lệ** hoặc được **mở thêm quyền**?
-- Có báo cáo/API/BI/ETL nào từng tiết lộ dữ liệu quá phạm vi do nhãn cũ?
-- Data contract, masking, logging và DLP phải đổi ra sao?
-- Mục đích, bên nhận và retention có cần một quy trình review riêng?
-- Có công cụ nào không hiểu nhãn mới hoặc sẽ tự hạ nhãn lần sau?
+- Which datasets/derivatives/flows are affected?
+- Will any users **lose legitimate access** or **gain additional permissions**?
+- Did any reports/APIs/BI/ETL previously expose out-of-scope data due to the old label?
+- How must data contracts, masking, logging, and DLP change?
+- Do purpose, recipients, and retention need separate review workflows?
+- Will any tools fail to understand the new label or auto-downgrade it next run?
 
-### Bước 5 — Quyết định bởi người có thẩm quyền
+### Step 5 — Decision by authorized party
 
-Quyết định nên có các kết quả:
+Decisions should support outcomes:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `approved` | Đủ chứng cứ, sửa nhãn theo đúng phạm vi |
-| `approved_with_conditions` | Chấp thuận sau khi hoàn tất điều kiện; chưa mở quyền cho đến khi đạt |
-| `needs_evidence` | Chưa đủ thông tin, bảo vệ thận trọng trong khi thu thập |
-| `escalated` | Chuyển data owner/security/privacy/legal hoặc cấp có thẩm quyền cao hơn |
-| `rejected` | Không đủ căn cứ sửa nhãn; lưu lý do để truy vết |
-| `superseded` | Yêu cầu đã được thay thế bởi quyết định mới hơn có dẫn chiếu |
+| `approved` | Sufficient evidence; fix label within exact scope |
+| `approved_with_conditions` | Approved pending condition completion; do not open access until met |
+| `needs_evidence` | Insufficient info; protect cautiously while gathering |
+| `escalated` | Route to data owner/security/privacy/legal or higher authority |
+| `rejected` | Insufficient basis to fix label; store rationale for traceability |
+| `superseded` | Request replaced by a newer referenced decision |
 
-Với thay đổi giảm mức bảo vệ, thường cần **phê duyệt tách biệt** với người đề nghị. Hình thức “hai người duyệt” tùy chính sách và độ nhạy cảm, không phải quy tắc bắt buộc cho mọi asset.
+For changes lowering protection, **approval separate from the proposer** is normally required. "Two-person approval" depends on policy and sensitivity, not a blanket rule for every asset.
 
-### Bước 6 — Ghi phiên bản và cập nhật nguồn chân lý
+### Step 6 — Version and update source of truth
 
-Cập nhật nơi quản lý nhãn được tổ chức công nhận (**source of truth**), tăng version và ghi quyết định. Không sửa/xóa lịch sử khiến audit không còn biết trước đây dữ liệu mang nhãn gì.
+Update the organization's recognized label store (**source of truth**), increment version, and log the decision. Never edit/erase history so audits lose sight of prior data labels.
 
-### Bước 7 — Lan truyền thay đổi và thực thi kiểm soát
+### Step 7 — Propagate changes and enforce controls
 
-Cập nhật catalog, metadata đích, quyền, view, DLP, masking, API, ETL, data contract, export và các hệ thống downstream liên quan. Đánh giá lại retention và quyền chia sẻ nếu mục đích/người nhận thay đổi.
+Update catalogs, destination metadata, permissions, views, DLP, masking, APIs, ETL, data contracts, exports, and related downstream systems. Reassess retention and sharing permissions if purpose/recipients changed.
 
-### Bước 8 — Xác minh, đóng yêu cầu và theo dõi
+### Step 8 — Verify, close request, and monitor
 
-Kiểm tra cả **metadata** và **enforcement**. Nếu một kho chưa thể sửa nhãn, ghi rõ tình trạng chưa hoàn tất, owner và biện pháp hạn chế tạm thời. Một yêu cầu không được đánh dấu “applied everywhere” chỉ vì catalog nguồn đã thay đổi.
+Verify both **metadata** and **enforcement**. If a store cannot yet update labels, explicitly record incomplete status, owner, and temporary restrictions. A request must not be marked "applied everywhere" merely because the source catalog changed.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nhãn nghi sai"] --> B["Tạo request<br/>xác thực + phạm vi"]
-    B --> C["Thu thập evidence tối thiểu<br/>lineage + context"]
-    C --> D{"Có rủi ro phơi lộ<br/>khẩn cấp?"}
-    D -->|"Có"| E["Containment tạm thời<br/>theo quy trình"]
-    D -->|"Không"| F["Đánh giá theo policy"]
+    A["Suspected mislabel detected"] --> B["Create request<br/>authenticate + scope"]
+    B --> C["Gather minimal evidence<br/>lineage + context"]
+    C --> D{"Urgent exposure<br/>risk?"}
+    D -->|"Yes"| E["Temporary containment<br/>per workflow"]
+    D -->|"No"| F["Evaluate against policy"]
     E --> F
-    F --> G{"Quyết định reviewer"}
-    G -->|"Cần chứng cứ"| H["needs_evidence<br/>giữ bảo vệ thận trọng"]
-    G -->|"Từ chối"| I["Rejected + lý do"]
-    G -->|"Duyệt / có điều kiện"| J["Versioned label decision"]
-    J --> K["Update registry + lineage<br/>enforcement tại downstream"]
-    K --> L{"Đã kiểm chứng?"}
-    L -->|"Chưa"| M["Theo dõi phần còn tồn<br/>không đóng hoàn tất"]
-    L -->|"Rồi"| N["Closed + audit evidence"]
+    F --> G{"Reviewer decision"}
+    G -->|"Needs evidence"| H["needs_evidence<br/>keep cautious protection"]
+    G -->|"Reject"| I["Rejected + rationale"]
+    G -->|"Approve / conditional"| J["Versioned label decision"]
+    J --> K["Update registry + lineage<br/>enforce downstream"]
+    K --> L{"Verified?"}
+    L -->|"Not yet"| M["Track open items<br/>do not close complete"]
+    L -->|"Yes"| N["Closed + audit evidence"]
 ~~~
 
-## 8. Quyền và vai trò trong manual label correction
+## 8. Permissions and roles in manual label correction
 
-| Vai trò | Trách nhiệm phù hợp |
+| Role | Appropriate responsibilities |
 |---|---|
-| **Requester** | Báo nghi vấn, nêu asset và bằng chứng ban đầu; không tự quyết quyền của mình |
-| **Data owner** | Xác nhận ý nghĩa nghiệp vụ, mục đích, người nhận và nhãn mong muốn |
-| **Data steward** | Duy trì taxonomy, data catalog, lineage và hồ sơ đánh giá |
-| **Security reviewer** | Xem tác động bảo mật, phân quyền, masking, khả năng lộ và biện pháp tạm |
-| **Privacy/compliance** | Xem điều kiện xử lý, bảo vệ chủ thể, nghĩa vụ và thay đổi phạm vi theo bối cảnh |
-| **System/DB/platform owner** | Áp nhãn, sửa ACL, ETL/CI và bằng chứng thực thi |
-| **Approver được ủy quyền** | Phê duyệt mức nhãn/ngoại lệ trong thẩm quyền, nêu lý do |
-| **Auditor** | Kiểm tra dấu vết và sự tách biệt trách nhiệm; không nhất thiết cần xem dữ liệu thô |
+| **Requester** | Report suspicion, name asset and initial evidence; never self-decide permissions |
+| **Data owner** | Confirm business meaning, purpose, recipients, and desired label |
+| **Data steward** | Maintain taxonomy, data catalog, lineage, and assessment records |
+| **Security reviewer** | Assess security impact, authorization, masking, leak potential, and temp measures |
+| **Privacy/compliance** | Assess processing conditions, subject protection, obligations, and context-based scope changes |
+| **System/DB/platform owner** | Apply labels, fix ACLs, ETL/CI, and enforcement evidence |
+| **Authorized approver** | Approve label tiers/exceptions within authority, stating rationale |
+| **Auditor** | Check trails and separation of duties; need not view raw data |
 
-Tùy tổ chức, một người có thể giữ nhiều vai trò. Điều quan trọng là **quyền truy cập, quyền sửa metadata, quyền duyệt hạ nhãn và quyền bật chia sẻ** không bị gộp vô điều kiện trong một tài khoản.
+Depending on the organization, one person may hold multiple roles. What matters is that **access permissions, metadata editing rights, downgrade approval rights, and sharing-enablement rights** are never unconditionally bundled into one account.
 
-### 8.1. Quy tắc phê duyệt theo hướng thay đổi
+### 8.1. Approval rules by change direction
 
-| Hướng thay đổi | Rủi ro chính | Biện pháp nên xem xét |
+| Change direction | Primary risk | Measures to consider |
 |---|---|---|
-| Nâng nhãn | Bản sao cũ vẫn có quyền rộng, làm gián đoạn luồng nếu chặn ngay | Bảo vệ tạm thời, tìm downstream và kế hoạch cập nhật |
-| Hạ nhãn | Mở rộng người nhận và sử dụng dữ liệu không còn được bảo vệ | Đánh giá nội dung/khả năng suy luận, phê duyệt độc lập và test quyền |
-| Đổi category/tag | Chuyển sai luồng retention hoặc DLP | Kiểm tra mapping category → policy |
-| Chuyển `unknown` sang nhãn xác định | Quyết định trên bằng chứng chưa đầy đủ | Kiểm tra nguồn chứng cứ, confidence và reviewer |
-| Chỉnh nhãn vì thay policy | Ảnh hưởng diện rộng tới asset theo nhiều phiên bản | Migration plan, có rollback và đối chiếu |
+| Upgrade label | Old copies keep broad permissions; immediate block disrupts flows | Temporary protection, find downstream, and update plan |
+| Downgrade label | Broadens recipients and unprotected data usage | Content/inference review, independent approval, and permission tests |
+| Change category/tag | Routes to wrong retention or DLP flow | Check category → policy mapping |
+| Shift `unknown` to defined label | Deciding on incomplete evidence | Verify evidence source, confidence, and reviewer |
+| Fix labels due to policy change | Wide impact on multi-version assets | Migration plan with rollback and reconciliation |
 
-## 9. Hồ sơ request và decision minh họa
+## 9. Illustrative request and decision record
 
-Hồ sơ sau dùng **dữ liệu giả định**, không phải cấu hình tiêu chuẩn của một hệ thống cụ thể.
+The record below uses **hypothetical data**, not a standard configuration of a specific system.
 
 ~~~yaml
 correction_id: label-fix-2026-014
@@ -309,18 +309,18 @@ execution:
   closure_status: remediation_in_progress
 ~~~
 
-**Lưu ý:** `approved_with_conditions` không có nghĩa mọi quyền đã được cập nhật. `closure_status: remediation_in_progress` là trạng thái đúng khi vẫn còn bước phải thực hiện; không phát hành xác nhận hoàn tất sớm.
+**Note:** `approved_with_conditions` does not mean all permissions are updated. `closure_status: remediation_in_progress` is the truthful state while steps remain unfinished; never issue premature completion confirmations.
 
-Một hồ sơ thực tế nên có `created_at`, `reviewed_at`, `effective_at`, ID quyết định, chữ ký/audit, thời điểm hoàn thành từng điều kiện, trạng thái từ chối và version của taxonomy. Không lưu raw dữ liệu cá nhân hoặc secret trong mô tả/yêu cầu nếu tham chiếu chứng cứ bảo vệ đã đủ.
+A real record should include `created_at`, `reviewed_at`, `effective_at`, decision ID, signatures/audits, completion timestamps for each condition, rejection states, and taxonomy version. Do not store raw personal data or secrets inside descriptions/requests when protected evidence references suffice.
 
-## 10. Quy tắc metadata và lịch sử thay đổi
+## 10. Metadata and change-history rules
 
-Thay đổi nhãn cần **được định danh phiên bản và có nguồn gốc**. Có thể lưu hai lớp:
+Label changes must be **version-identified and provenance-tracked**. Two layers may be stored:
 
-- **Current effective label:** trạng thái đang có hiệu lực dùng bởi API/ETL/policy engine.
-- **Immutable correction history:** sự kiện ai đề nghị, lý do, evidence, phê duyệt, giá trị trước/sau và phạm vi áp dụng.
+- **Current effective label:** active state used by APIs/ETL/policy engines.
+- **Immutable correction history:** events recording who proposed, rationale, evidence, approval, before/after values, and applicable scope.
 
-Ví dụ bảng logic:
+Logical table example:
 
 ~~~text
 data_label_registry(
@@ -360,11 +360,11 @@ label_propagation_jobs(
 )
 ~~~
 
-Đây là mô hình tham khảo, không phải DDL triển khai trực tiếp. Cần xác định cách bảo vệ ID bản ghi, tham chiếu chứng cứ và audit lịch sử theo chính sách; không để bảng lịch sử trở thành nguồn rò rỉ mới.
+This is a reference model, not directly deployable DDL. Determine how to protect record IDs, evidence references, and history audits per policy; never let history tables become a new leak source.
 
-### 10.1. Chống cập nhật đồng thời gây ghi đè
+### 10.1. Preventing concurrent updates from overwriting
 
-Nếu hai reviewer cùng sửa một asset, yêu cầu **optimistic concurrency** hoặc cơ chế khóa phù hợp:
+If two reviewers edit one asset simultaneously, require **optimistic concurrency** or suitable locking mechanisms:
 
 ~~~text
 function approveCorrection(request, reviewer):
@@ -394,45 +394,45 @@ function approveCorrection(request, reviewer):
     return "approved_pending_propagation"
 ~~~
 
-`atomically` là mục tiêu thiết kế, không phải cú pháp ngôn ngữ. Trong hệ thống phân tán, cập nhật registry và gửi thông điệp có thể cần **transactional outbox**, cơ chế retry và idempotency; không mặc định hai dịch vụ commit cùng một transaction.
+`atomically` is a design goal, not language syntax. In distributed systems, updating the registry and publishing messages may require a **transactional outbox**, retries, and idempotency; never assume two services commit in one transaction.
 
-Cũng cần kiểm tra **phiên bản policy hiện hành**: một request tạo từ trước khi taxonomy thay đổi có thể phải xem xét lại thay vì áp theo tiêu chí cũ.
+Also check the **current effective policy version**: a request opened before a taxonomy update may need reassessment rather than applying under obsolete criteria.
 
-## 11. Xử lý bất đồng và những trường hợp chưa đủ bằng chứng
+## 11. Handling disagreements and insufficient evidence
 
-Một phần khó nhất của manual classification là khi các bên **đọc cùng dữ liệu nhưng kết luận khác nhau**.
+One of the hardest parts of manual classification is when parties **read the same data yet reach different conclusions**.
 
-Ví dụ:
+Example:
 
-- Data owner đề nghị Internal vì trường chỉ chứa `customer_ref`.
-- Security reviewer đề nghị Confidential vì trường nối trực tiếp được với bảng giao dịch.
-- Analytics owner đề nghị Public vì họ chỉ dùng dataset trong một dashboard tổng hợp.
+- Data owner proposes Internal because the field only holds `customer_ref`.
+- Security reviewer proposes Confidential because the field joins directly to transactions.
+- Analytics owner proposes Public because they use the dataset only in an aggregate dashboard.
 
-Cách giải quyết không phải bỏ phiếu chọn mức giữa. Cần xác định **đối tượng phân loại**:
+The solution is not voting for a middle tier. Identify the **classified object**:
 
-1. `customer_ref` trong dataset có thể tra cứu vẫn có rủi ro nhận diện.
-2. Dashboard tổng hợp là **tài sản đầu ra khác**, có thể được đánh giá nhãn riêng khi có bằng chứng giảm nhạy cảm.
-3. Quyền analytics và mục đích xử lý không mặc nhiên hợp lệ chỉ vì nội dung có nhãn thấp.
-4. Quyết định hạ nhãn phải xác minh bản xuất còn khả năng tái nhận diện hay không.
+1. `customer_ref` in a lookupable dataset still carries identification risk.
+2. The aggregate dashboard is a **separate output asset**, eligible for its own label assessment once sensitivity reduction is evidenced.
+3. Analytics access and processing purpose are not automatically valid merely because content has a low label.
+4. Any downgrade decision must verify whether the exported copy retains re-identifiability.
 
-### 11.1. Lộ trình khi bất đồng kéo dài
+### 11.1. Path when disagreement persists
 
-- Ghi rõ các quan điểm và bằng chứng, tránh “vì tôi là owner nên tôi quyết”.
-- Xác định tiêu chí phân loại nào đang tranh chấp.
-- Yêu cầu kiểm tra lineage, khả năng nối, dữ liệu nguồn, quyền thực tế và kết quả truy vấn.
-- Áp **bảo vệ thận trọng tạm thời** cho phần chưa chắc chắn, đặc biệt trước khi export.
-- Escalate đến người/phòng ban có thẩm quyền theo chính sách.
-- Ghi kết luận và lý do bác bỏ phương án khác để dùng khi audit và review sau.
+- Record all viewpoints and evidence; avoid "I'm the owner so I decide."
+- Pinpoint which classification criterion is disputed.
+- Require checking lineage, joinability, source data, actual permissions, and query outputs.
+- Apply **cautious temporary protection** on uncertain parts, especially prior to export.
+- Escalate to the policy-designated authority/department.
+- Record the conclusion and why alternatives were rejected for future audits and reviews.
 
-Trạng thái `needs_evidence` hoặc `escalated` phải là trạng thái thật trong workflow, không bị hệ thống tự đổi sang “approved” sau một khoảng thời gian chờ.
+States `needs_evidence` or `escalated` must be real workflow states, never auto-flipped to "approved" after a timeout.
 
-## 12. Lan truyền label correction tới các hệ thống downstream
+## 12. Propagating label corrections to downstream systems
 
-Sửa một nhãn **không tự sửa các dữ liệu đã được copy**. Cần dựa vào data inventory và lineage để tìm ảnh hưởng.
+Fixing one label **does not automatically fix copied data**. Rely on data inventory and lineage to trace impact.
 
 ~~~mermaid
 flowchart LR
-    A[("Nguồn<br/>customer_ref<br/>Internal -> Confidential")] --> B["Label registry<br/>versioned decision"]
+    A[("Source<br/>customer_ref<br/>Internal -> Confidential")] --> B["Label registry<br/>versioned decision"]
     B --> C["Data lineage<br/>impact analysis"]
     C --> D[("Warehouse / BI<br/>ACL, view, schema")]
     C --> E[("API / cache<br/>DTO, masking, TTL")]
@@ -446,172 +446,172 @@ flowchart LR
     H --> I
 ~~~
 
-### 12.1. Bảng đánh giá tác động khi nhãn tăng
+### 12.1. Impact assessment table when labels increase
 
-| Vị trí | Câu hỏi kiểm tra | Biện pháp |
+| Location | Verification question | Measure |
 |---|---|---|
-| **Database/view** | Ai đang có quyền bảng/cột? | Rà `GRANT`, row/column policy và tài khoản dịch vụ |
-| **API** | DTO có xuất trường không cần? | Giảm cột, kiểm tra quyền tenant/record, masking |
-| **BI/warehouse** | Người dùng có thể truy vấn trực tiếp hoặc export? | View chuyên biệt, kiểm tra schema allowlist và quyền |
-| **ETL/staging** | Job có lưu dữ liệu nhạy cảm trong tệp tạm? | ACL, encryption, TTL và cleanup |
-| **Queue/DLQ** | Payload mang mã và thiếu metadata nhãn? | Contract, quyền consumer, retention của DLQ |
-| **Search/vector index** | Dữ liệu hoặc ID có thể truy ngược? | Access filter, rà soát index và reindex nếu cần |
-| **Log/APM** | Có giá trị thật hoặc data sample không? | Omit/redact tại nguồn, xử lý dữ liệu cũ theo chính sách |
-| **QA/test** | Có clone dữ liệu thật không? | Ưu tiên dữ liệu giả lập, kiểm soát ngoại lệ và xóa bản sao |
-| **Backup/replica** | Nhãn/ACL và yêu cầu xóa có tồn tại sau restore? | Lifecycle, re-apply policies và restore test |
-| **Vendor/export** | Có bên nhận nào từng có quyền do nhãn cũ? | Review hợp đồng, scope, onward transfer và xử lý bản sao |
+| **Database/view** | Who holds table/column privileges? | Audit `GRANT`, row/column policies, and service accounts |
+| **API** | Does DTO return unneeded fields? | Trim columns, check tenant/record permissions, masking |
+| **BI/warehouse** | Can users query directly or export? | Dedicated views, schema allowlist and permission checks |
+| **ETL/staging** | Do jobs save sensitive data in temp files? | ACLs, encryption, TTL, and cleanup |
+| **Queue/DLQ** | Do payloads carry IDs while lacking label metadata? | Contracts, consumer permissions, DLQ retention |
+| **Search/vector index** | Can data or IDs be reverse-looked up? | Access filters, index audit, and reindex if needed |
+| **Log/APM** | Are real values or data samples present? | Omit/redact at source; handle old data per policy |
+| **QA/test** | Are real data clones present? | Prefer synthetic data, control exceptions, and delete copies |
+| **Backup/replica** | Do labels/ACLs and deletion requests survive restore? | Lifecycle, re-apply policies, and restore tests |
+| **Vendor/export** | Did any recipients hold access under the old label? | Review contracts, scope, onward transfer, and copy handling |
 
-### 12.2. Hạ nhãn không có nghĩa phải gỡ mọi kiểm soát
+### 12.2. Downgrading does not mean stripping all controls
 
-Khi một báo cáo tổng hợp được phê duyệt giảm mức từ Confidential xuống Internal, chính sách vẫn có thể yêu cầu:
+When an aggregate report is approved to drop from Confidential to Internal, policy may still require:
 
-- Chỉ cho phép sử dụng trong **mục đích báo cáo đã duyệt**.
-- Không gửi cho bên nhận bên ngoài nếu chưa có review.
-- Giữ giới hạn retention, bảo vệ tính toàn vẹn và audit.
-- Không cung cấp lại dữ liệu nguồn hoặc khóa JOIN.
-- Ngăn người dùng truy vấn nhóm quá nhỏ hoặc phép tính chênh lệch có thể suy luận.
+- Usage strictly within the **approved reporting purpose**.
+- No external sharing without separate review.
+- Maintaining retention limits, integrity protection, and audits.
+- Providing no source data or JOIN keys.
+- Blocking users from querying tiny groups or differencing calculations that enable inference.
 
-**Classification level** và **quyền sử dụng** là hai chiều riêng. Hạ nhãn không tự động làm dữ liệu trở thành Public.
+**Classification level** and **usage permissions** are two separate dimensions. Downgrading does not automatically make data Public.
 
-### 12.3. Sửa nhãn cho dữ liệu phái sinh
+### 12.3. Fixing labels on derived data
 
-Nếu nguồn đã bị gắn thấp, các sản phẩm tạo từ nguồn có thể đã kế thừa nhãn không đúng. Nhưng không được nâng hoặc hạ **mù quáng**:
+If a source was under-labeled, products built from it may have inherited wrong labels. Yet never raise or lower **blindly**:
 
-- Bản copy nguyên vẹn: thường giữ mức bảo vệ nguồn.
-- Projection chỉ còn trường không nhạy cảm: cần đánh giá nội dung thực tế.
-- JOIN làm tăng khả năng liên kết: có thể cần nâng hơn nhãn nguồn.
-- Aggregation: kiểm tra nhóm nhỏ, suy luận và khả năng kết hợp báo cáo.
-- Tokenization/hash/encryption: không tự hạ nhãn.
-- LLM summary/embedding: phải xem nguy cơ tiết lộ hoặc truy xuất lại thông tin.
+- Exact copy: normally retains source protection tier.
+- Projection leaving only non-sensitive fields: evaluate actual remaining content.
+- JOIN increasing linkability: may require upgrading above source label.
+- Aggregation: check small groups, inference, and cross-report combination.
+- Tokenization/hashing/encryption: never auto-downgrades labels.
+- LLM summaries/embeddings: assess disclosure or retrieval risk.
 
-Thực hiện **impact analysis theo cạnh lineage** trước khi ghi nhãn cho đích, và lưu bằng chứng/ngoại lệ khi kết luận khác quy tắc kế thừa mặc định.
+Perform **lineage-edge impact analysis** before writing destination labels, storing evidence/exceptions whenever conclusions diverge from default inheritance rules.
 
-## 13. Correction và mục đích xử lý, retention, deletion
+## 13. Correction and processing purpose, retention, deletion
 
-Sai nhãn phân loại có thể khiến dữ liệu bị dùng hoặc lưu ngoài phạm vi. Sau correction, cần tách ba đánh giá:
+Misclassification can cause data to be used or stored out of scope. Post-correction, separate three assessments:
 
-| Chiều | Câu hỏi | Hành động có thể cần |
+| Dimension | Question | Possible action needed |
 |---|---|---|
-| **Purpose** | Dữ liệu đang được dùng đúng mục đích đã được phê duyệt không? | Purpose change review nếu có mục đích mới |
-| **Recipient** | Bên nhận/nhà thầu phụ nào có thể đọc và dùng tiếp? | Thu hồi quyền, review luồng chia sẻ hoặc cập nhật contract |
-| **Retention/deletion** | Có bản sao giữ lâu hơn cần thiết hoặc đã hết mục đích? | Điều chỉnh TTL, xóa/ẩn theo chính sách và theo dõi đích |
+| **Purpose** | Is data used strictly for approved purposes? | Purpose-change review if new purpose exists |
+| **Recipient** | Which recipients/subprocessors can still read and use it? | Revoke permissions, review sharing flows, or update contracts |
+| **Retention/deletion** | Are copies kept longer than needed or past end of purpose? | Adjust TTL, delete/hide per policy, and track destinations |
 
-Ví dụ một trường số điện thoại bị gắn Internal rồi đẩy sang hệ thống analytics. Sau khi sửa thành Restricted, không chỉ tăng nhãn ở catalog mà còn phải xem **có cần số điện thoại trong báo cáo hay không**. Nếu không, việc **loại trường khỏi pipeline và xử lý bản sao không cần** có thể an toàn hơn chỉ tăng quyền bảo vệ.
+For example, a phone number field labeled Internal flowed into analytics. After fixing it to Restricted, do not merely raise the catalog label—also examine **whether analytics even needs phone numbers**. If not, **removing the field from the pipeline and handling unneeded copies** can be safer than merely tightening access.
 
-### 13.1. Không dùng thời hạn lưu cố định theo tên nhãn
+### 13.1. Do not use fixed retention periods by label name
 
-Nhãn `Restricted` không có nghĩa tất cả dữ liệu được giữ cùng số ngày. Thời hạn đến từ mục đích, hợp đồng, nghĩa vụ, chính sách và hoàn cảnh thực tế. Correction có thể làm lộ ra các bản sao dư thừa cần xử lý, nhưng không tự xóa dữ liệu phải giữ vì nghĩa vụ hợp lệ.
+A `Restricted` label does not mean all data is kept the same number of days. Durations stem from purpose, contracts, obligations, policies, and real circumstances. Correction may expose surplus copies needing handling, yet must not auto-delete data required under valid obligations.
 
-Khi xóa thông tin, cần theo dõi **primary, replica, cache, search index, vector store, ETL staging, log, export, nhà cung cấp và backup**. Nếu backup không hỗ trợ xóa từng bản ghi ngay, phải có vòng đời và kiểm soát **tái áp yêu cầu xóa/nhãn khi khôi phục**.
+When deleting information, track **primaries, replicas, caches, search indexes, vector stores, ETL staging, logs, exports, vendors, and backups**. Where backups do not support immediate single-record deletion, apply lifecycle rules and **re-apply deletion/label requests upon recovery**.
 
-## 14. Label correction và nguy cơ sự cố bảo mật
+## 14. Label correction and security incident risk
 
-Một **nhãn sai** chưa tự chứng minh rằng dữ liệu đã bị truy cập trái phép. Tuy nhiên, nếu nhãn thấp dẫn đến quyền hoặc chia sẻ quá rộng, có thể cần mở điều tra.
+A **wrong label** does not by itself prove data was accessed without authorization. However, if a low label led to overly broad permissions or sharing, an investigation may be needed.
 
-### 14.1. Ba trạng thái cần phân biệt
+### 14.1. Three states to distinguish
 
-| Trạng thái | Ví dụ | Cách xử lý |
+| State | Example | Handling |
 |---|---|---|
-| **Metadata error, no confirmed exposure** | Cột nhạy cảm mang nhãn thấp, nhưng quyền DB vẫn chặt | Sửa nhãn, xác minh quyền, ghi bằng chứng |
-| **Potential exposure, unconfirmed access** | File nhãn thấp nằm trong bucket có ACL không phù hợp, chưa rõ ai đọc | Containment, điều tra log, không giả định chưa có truy cập |
-| **Confirmed unauthorized access/disclosure** | Audit xác nhận tài khoản không được phép tải dữ liệu | Thực hiện quy trình xử lý sự cố và nghĩa vụ áp dụng, song song correction |
+| **Metadata error, no confirmed exposure** | Sensitive column labeled low yet DB permissions stayed tight | Fix label, verify permissions, log evidence |
+| **Potential exposure, unconfirmed access** | Low-labeled file sat in bucket with improper ACL; readers unknown | Containment, log investigation; do not assume zero access |
+| **Confirmed unauthorized access/disclosure** | Audit confirms unauthorized account downloaded data | Execute incident response and applicable obligations alongside correction |
 
-Không báo “không ai xem dữ liệu” chỉ vì không tìm thấy log nếu nguồn log không bao phủ đầy đủ. Ngược lại, không khẳng định “đã bị đánh cắp” chỉ từ việc thấy nhãn sai.
+Never report "nobody viewed the data" merely because logs show nothing if logging coverage is incomplete. Conversely, never assert "data was stolen" solely from seeing a wrong label.
 
-### 14.2. Nguyên tắc containment khi nâng nhãn
+### 14.2. Containment principles when upgrading labels
 
-- Tạm giới hạn những đường export/ACL nghi gây rủi ro.
-- Bảo toàn bằng chứng thích hợp, tránh tự xóa log điều tra.
-- Xác định trường, bản ghi, khoảng thời gian và các bản sao có khả năng ảnh hưởng.
-- Phối hợp security/privacy/legal khi có dữ liệu cá nhân hoặc nghĩa vụ liên quan.
-- Áp kiểm soát nguồn và downstream, sau đó kiểm thử hồi quy.
-- Cập nhật kết luận khi có chứng cứ mới và ghi rõ độ tin cậy.
+- Temporarily restrict export paths/ACLs suspected of causing risk.
+- Preserve appropriate evidence; avoid deleting investigation logs.
+- Identify affected fields, records, timeframe, and copies.
+- Coordinate security/privacy/legal when personal data or obligations apply.
+- Apply source and downstream controls, then run regression tests.
+- Update conclusions as new evidence arrives and state confidence clearly.
 
-Các nghĩa vụ thông báo và thời hạn cụ thể phụ thuộc quy định/quan hệ áp dụng, không được suy từ mức label đơn thuần.
+Specific notification duties and deadlines depend on applicable regulations/relationships, never inferred from label tier alone.
 
-## 15. Kiểm thử quy trình label correction
+## 15. Testing label correction workflows
 
-Một hệ thống chỉ kiểm tra việc giá trị label trong database đổi thành công vẫn có thể thất bại về bảo mật. Phải kiểm thử **workflow, phân quyền, propagation và enforcement**.
+A system testing only that a database label column flips successfully can still fail security. Test **workflow, authorization, propagation, and enforcement**.
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expectation |
 |---|---|---|
-| **Requester không có quyền duyệt** | User đề nghị Restricted → Internal | Không tự cập nhật nhãn hoặc mở quyền |
-| **Reviewer thiếu thẩm quyền** | Reviewer chỉ duyệt mức Internal nhưng yêu cầu Restricted | Chặn hoặc chuyển cấp có thẩm quyền |
-| **Nâng nhãn khẩn cấp** | DLP tìm secret trong file Internal | Áp bảo vệ tạm phù hợp, mở review và xử lý secret |
-| **Hạ nhãn thiếu evidence** | Chỉ ghi “cho tiện báo cáo” | `needs_evidence` hoặc từ chối |
-| **Reviewer bất đồng** | Data owner và security đánh giá khác | Escalate, giữ nhãn an toàn khi chưa quyết |
-| **Concurrent update** | Hai correction trên cùng asset/version | Không silent overwrite; phát hiện conflict |
-| **Policy update** | Request dùng taxonomy cũ | Revalidate theo policy version hiện tại |
-| **Propagation sau nâng nhãn** | Nguồn lên Restricted, warehouse còn Internal | Phát hiện lệch và chặn quyền không phù hợp |
-| **Dữ liệu phái sinh** | Summary đã bỏ email | Không tự hạ nếu còn ID/linkability |
-| **Export mất metadata** | CSV tải khỏi object store | Registry/manifest và quyền export vẫn có hiệu lực |
-| **API response** | Client không có quyền Restricted | Không nhận payload bản rõ dù UI đã masking |
-| **QA clone** | Snapshot production gắn nhãn mới | Không mở quyền rộng ở test |
-| **Log/APM** | Correction từ Internal lên Restricted | Kiểm tra log quá khứ và ngăn ghi mới |
-| **Restore backup** | Khôi phục snapshot chứa nhãn cũ | Reapply current label/policy và yêu cầu xóa |
-| **Propagation retry** | Consumer timeout giữa chừng | Job idempotent, status không báo verified khi chưa đạt |
-| **Audit immutability** | Reviewer sửa lại lý do sau duyệt | Lưu amendment/version, không xóa lịch sử |
-| **New recipient** | Sau sửa nhãn có vendor mới | Trigger review mục đích/bên nhận |
-| **Close request** | Vẫn còn destination `pending` | Không đánh dấu completed everywhere |
+| **Requester lacks approval rights** | User proposes Restricted → Internal | Cannot self-update label or open permissions |
+| **Reviewer lacks authority** | Reviewer authorized up to Internal yet request is Restricted | Blocked or escalated to authorized tier |
+| **Urgent upgrade** | DLP finds secret in Internal file | Applies appropriate temp protection, opens review, and handles secret |
+| **Downgrade lacks evidence** | States only "for reporting convenience" | `needs_evidence` or rejected |
+| **Reviewers disagree** | Data owner and security evaluate differently | Escalated; holds safe label until decided |
+| **Concurrent update** | Two corrections on same asset/version | No silent overwrite; conflict detected |
+| **Policy update** | Request uses old taxonomy | Revalidates under current policy version |
+| **Post-upgrade propagation** | Source moves to Restricted; warehouse still Internal | Drift detected and improper permissions blocked |
+| **Derived data** | Summary dropped emails | Does not auto-downgrade if IDs/linkability remain |
+| **Export drops metadata** | CSV downloaded from object store | Registry/manifest and export permissions remain effective |
+| **API response** | Client lacks Restricted permissions | Receives no plaintext payload despite UI masking |
+| **QA clone** | Production snapshot gets new label | No broad permissions opened in test |
+| **Log/APM** | Correction from Internal to Restricted | Inspect historical logs and prevent new writes |
+| **Restore backup** | Restores snapshot containing old label | Re-applies current label/policy and deletion requests |
+| **Propagation retry** | Consumer times out mid-way | Idempotent job; status never reports verified prematurely |
+| **Audit immutability** | Reviewer edits rationale post-approval | Stores amendment/version without erasing history |
+| **New recipient** | New vendor appears after label fix | Triggers purpose/recipient review |
+| **Close request** | Destination still `pending` | Never marks completed everywhere |
 
-### 15.1. Kiểm tra trạng thái đúng nghĩa
+### 15.1. Truthful status checks
 
-Cần tách:
+Separate:
 
-- `decision_status = approved`: quyết định đã được phê duyệt.
-- `registry_status = updated`: catalog chính đã cập nhật.
-- `propagation_status = partial`: một số đích chưa đồng bộ.
-- `enforcement_status = unverified`: chưa chứng minh quyền hoặc masking hiệu lực.
-- `closure_status = open`: hồ sơ chưa được đóng hoàn tất.
+- `decision_status = approved`: decision was approved.
+- `registry_status = updated`: primary catalog updated.
+- `propagation_status = partial`: some destinations unsynced.
+- `enforcement_status = unverified`: permissions or masking not yet proven effective.
+- `closure_status = open`: record not yet closed complete.
 
-Tách trạng thái giúp tránh tình huống dashboard hiện “100% labels corrected” chỉ vì hàng metadata đã được ghi, dù hệ thống nhận vẫn cho truy cập sai.
+Separating statuses prevents dashboards showing "100% labels corrected" merely because a metadata row was written while destinations still grant wrong access.
 
-## 16. Biến correction thành vòng phản hồi cải thiện automation
+## 16. Turning corrections into an automation improvement loop
 
-Manual correction tạo dữ liệu hữu ích để nâng chất lượng detector/ML, nhưng cần quản lý **nguồn phản hồi và quyền sử dụng**.
+Manual corrections generate useful feedback to improve detectors/ML, yet **feedback sources and usage permissions** must be governed.
 
-### 16.1. Phân tích nguyên nhân gốc của lỗi
+### 16.1. Root-cause analysis of errors
 
-| Nguyên nhân | Hành động cải thiện |
+| Root cause | Improvement action |
 |---|---|
-| Regex bỏ sót định dạng mới | Bổ sung mẫu, validator và test âm/dương |
-| Regex khớp nhầm mã nghiệp vụ | Tăng kiểm tra ngữ cảnh, schema và nguồn |
-| Model không hiểu thuật ngữ nội bộ | Cập nhật taxonomy và bộ đánh giá có quyền |
-| Mapping cột không chính xác | Sửa lineage, catalog và rule transform |
-| Quy trình hạ nhãn quá lỏng | Tăng điều kiện evidence và tách quyền duyệt |
-| Dữ liệu mới tự xuất do `SELECT *` | Schema allowlist, kiểm thử contract và CI |
-| Nhãn bị mất qua queue/export | Metadata envelope, registry và kiểm tra consumer |
+| Regex misses new format | Add patterns, validators, and positive/negative tests |
+| Regex false-matches business codes | Strengthen context, schema, and source checks |
+| Model misunderstands internal jargon | Update taxonomy and authorized evaluation sets |
+| Inaccurate column mappings | Fix lineage, catalog, and transform rules |
+| Overly lax downgrade workflow | Tighten evidence criteria and split approval rights |
+| New data auto-exported via `SELECT *` | Schema allowlists, contract tests, and CI |
+| Labels lost across queues/exports | Metadata envelopes, registry, and consumer checks |
 
-### 16.2. Không mặc định dùng raw dữ liệu nhạy cảm làm tập train
+### 16.2. Do not blindly use raw sensitive data as training sets
 
-Một quyết định correction có thể chứa tham chiếu đến chat, hợp đồng hoặc secret thật. Việc tái sử dụng những tài liệu đó cho huấn luyện mô hình **là một hoạt động xử lý riêng cần đánh giá mục đích, quyền, bên nhận và retention**.
+A correction decision may reference real chats, contracts, or secrets. Reusing such material for model training **is a separate processing activity requiring assessment of purpose, permissions, recipients, and retention**.
 
-Các lựa chọn an toàn hơn:
+Safer alternatives:
 
-- Lưu **loại lỗi, ngữ cảnh trừu tượng và rule/model version** mà không sao chép giá trị nhạy cảm.
-- Tạo ca kiểm thử giả lập giữ đặc điểm định dạng.
-- Dùng bộ dữ liệu đã biến đổi, tối thiểu hóa và được phê duyệt.
-- Giới hạn người được xem evidence thật khi bắt buộc.
-- Đánh giá rủi ro rò rỉ qua embedding, checkpoint, log và model output.
-- Có cơ chế loại/cập nhật dữ liệu đánh giá khi phạm vi xử lý kết thúc.
+- Store **error categories, abstract context, and rule/model versions** without copying sensitive values.
+- Create synthetic test cases preserving format traits.
+- Use transformed, minimized, approved datasets.
+- Restrict who can view real evidence when strictly necessary.
+- Assess leak risks via embeddings, checkpoints, logs, and model outputs.
+- Maintain mechanisms to remove/update evaluation data when processing scope ends.
 
-### 16.3. Chỉ số đo lường phù hợp
+### 16.3. Appropriate measurement metrics
 
-Có thể theo dõi:
+Track:
 
-- Tỷ lệ correction theo loại lỗi và nguồn dữ liệu.
-- Số correction **nâng** và **hạ**, theo mức tác động.
-- Thời gian từ phát hiện tới containment đối với trường hợp rủi ro cao.
-- Tỷ lệ hồ sơ thiếu evidence, tỷ lệ escalated, tỷ lệ bị từ chối.
-- Tỷ lệ propagation hoàn tất và đã kiểm chứng theo destination.
-- Số lần tái diễn cùng loại lỗi sau rule update.
-- Precision/recall của detector theo loại dữ liệu và bộ test đại diện.
+- Correction rate by error type and data source.
+- Count of **upgrade** vs. **downgrade** corrections by impact tier.
+- Time from detection to containment for high-risk cases.
+- Rate of records missing evidence, escalated, or rejected.
+- Percentage of propagation completed and verified per destination.
+- Recurrence count of the same error type after rule updates.
+- Detector precision/recall by data category and representative test sets.
 
-Không dùng số correction giảm xuống làm bằng chứng duy nhất rằng hệ thống phân loại tốt hơn: số lượng còn bị ảnh hưởng bởi khối lượng dữ liệu được quét, khả năng phát hiện và mức độ chủ động của người báo lỗi.
+Do not use declining correction counts as sole proof that classification improved: counts also reflect scanned volume, detection capability, and user reporting willingness.
 
-## 17. Tình huống thực hành: hiệu chỉnh nhãn cho dữ liệu thương mại
+## 17. Practice scenario: label correction for commerce data
 
-Một nền tảng thương mại lưu:
+A commerce platform stores:
 
 ~~~text
 customers(
@@ -628,86 +628,85 @@ analytics_exports(
 )
 ~~~
 
-Dữ liệu thực tế có thể đã được đưa sang warehouse, hỗ trợ khách hàng, nhà cung cấp thông báo và kho backup.
+Actual data may have flowed to warehouse, customer support, notification providers, and backup stores.
 
-### 17.1. Bốn yêu cầu hiệu chỉnh
+### 17.1. Four correction requests
 
-**Tình huống A — Hạ nhãn mã khách hàng:** một detector gắn `customer_id` là Restricted vì chuỗi có hình thức giống mã định danh đặc biệt. Data owner đề xuất Confidential do trường chỉ là mã nội bộ. Tuy nhiên, mã có thể tra ngược qua bảng `customers`.
+**Scenario A — Downgrade customer code:** a detector tagged `customer_id` Restricted because the string resembles a special identifier. The data owner proposes Confidential since it is just an internal code. However, the code resolves via the `customers` table.
 
-**Tình huống B — Nâng nhãn điều khoản đối tác:** trường `negotiated_discount` đang là Internal trong data catalog. Hợp đồng ghi đây là điều khoản không được tiết lộ; một số báo cáo BI đã có cột này.
+**Scenario B — Upgrade partner terms:** the `negotiated_discount` field is Internal in the data catalog. The contract states these terms are non-disclosable; several BI reports already include this column.
 
-**Tình huống C — Hạ nhãn báo cáo đã tổng hợp:** bảng `monthly_revenue_by_region` không chứa tên/email, chỉ có tháng, vùng, số đơn và tổng doanh thu. Một vài vùng chỉ có một đơn trong tháng.
+**Scenario C — Downgrade aggregated report:** `monthly_revenue_by_region` contains no names/emails—only month, region, order count, and total revenue. A few regions had only one order in a month.
 
-**Tình huống D — Sửa nhãn chat hỗ trợ:** một message chứa dữ liệu liên hệ và ảnh hóa đơn nhưng bộ phân loại tự động chỉ gắn Internal vì text trích xuất từ ảnh thất bại. Transcript đã được gửi đến dịch vụ tóm tắt AI.
+**Scenario D — Fix support chat label:** a message holds contact data and an invoice photo, yet the automated classifier labeled it Internal because image text extraction failed. The transcript was sent to an AI summarization service.
 
-### 17.2. Yêu cầu cho người học
+### 17.2. Learner tasks
 
-1. Với mỗi tình huống, chỉ rõ **asset/scope**, nhãn hiện tại, nhãn đề xuất và lý do cần evidence.
-2. Phân biệt yêu cầu nào là **sửa sai**, yêu cầu nào là **hạ nhãn có điều kiện** và yêu cầu nào cần phân loại lại dựa trên dữ liệu đầu ra.
-3. Xác định những vai trò cần tham gia và điều kiện phê duyệt, đặc biệt với đề nghị hạ nhãn.
-4. Đánh giá tác động tới người nhận, mục đích, quyền đọc, masking và retention.
-5. Viết một `correction_request` YAML cho một tình huống, chỉ dùng ID/metadata giả định.
-6. Vẽ hoặc liệt kê lineage tới ít nhất năm loại đích: API, warehouse, log, backup, nhà cung cấp.
-7. Đề xuất ba bài kiểm thử xác nhận nhãn mới **đã được áp dụng** chứ không chỉ ghi trong catalog.
-8. Mô tả trường hợp cần containment/incident assessment và cách phân biệt sự cố đã xác nhận với nghi vấn.
-9. Đưa ra kế hoạch không dùng dữ liệu thật quá mức trong bộ regression test.
-10. Chỉ định điều kiện để yêu cầu được đóng là **verified**.
+1. For each scenario, specify exact **asset/scope**, current label, proposed label, and why evidence is needed.
+2. Distinguish which request is an **error fix**, which is a **conditional downgrade**, and which needs **reclassification based on output data**.
+3. Identify participating roles and approval conditions, especially for downgrade proposals.
+4. Assess impact on recipients, purpose, read permissions, masking, and retention.
+5. Write one `correction_request` YAML for one scenario using only hypothetical IDs/metadata.
+6. Diagram or list lineage to at least five destination types: API, warehouse, logs, backups, vendors.
+7. Propose three tests confirming the new label **has been enforced**, not merely recorded in the catalog.
+8. Describe cases requiring containment/incident assessment and how to distinguish confirmed incidents from suspicions.
+9. Propose a plan avoiding excessive real data in regression test suites.
+10. Specify conditions under which a request can be closed as **verified**.
 
-### 17.3. Gợi ý đáp án
+### 17.3. Answer hints
 
-| Tình huống | Hướng xử lý có căn cứ | Điểm cần kiểm chứng |
+| Scenario | Evidence-backed handling | Points to verify |
 |---|---|---|
-| **A** | Đánh giá token có thể tra ngược, quyền người nhận và rủi ro nối; không hạ nhãn chỉ vì “mã nội bộ” | Khả năng liên kết, người có quyền bảng tra cứu, dữ liệu phái sinh |
-| **B** | Có cơ sở mạnh để nâng lên Confidential hoặc mức thích hợp theo chính sách; rà luồng BI và exports | Hợp đồng, quyền hiện hành, đã từng phát tán hay chưa, masking/retention |
-| **C** | Có thể đề nghị hạ nhãn cho **báo cáo đầu ra** sau đánh giá rủi ro suy luận nhóm nhỏ và mục đích | Nhóm ít đơn, truy vấn chênh lệch, khóa nối, vị trí lưu |
-| **D** | Giữ bảo vệ thận trọng, đánh giá ảnh và nội dung thực tế, xét nâng nhãn, kiểm tra bên nhận AI | File chưa scan, log prompt/response, provider, quyền và deletion |
+| **A** | Evaluate lookupable tokens, recipient permissions, and join risk; do not downgrade solely as "internal code" | Linkability, who has lookup-table access, derived data |
+| **B** | Strong basis to upgrade to Confidential or policy-appropriate tier; audit BI flows and exports | Contracts, active permissions, whether already distributed, masking/retention |
+| **C** | May propose downgrade for **output report** after small-group inference and purpose review | Low-order cells, differencing queries, join keys, storage locations |
+| **D** | Keep cautious protection, assess photo and actual content, consider upgrade, check AI recipient | Unscanned files, prompt/response logs, provider, permissions, and deletion |
 
-Trong **B**, cần đặc biệt phân biệt “đã có cấu hình BI đọc được” với “đã có người đọc/tải xuống”: điều sau cần bằng chứng. Trong **C**, việc không có tên hoặc email chưa đảm bảo báo cáo không tiết lộ thông tin của người duy nhất trong nhóm. Trong **D**, không thể coi OCR thất bại là bằng chứng ảnh an toàn.
+In **B**, carefully distinguish "BI was configured to read it" from "someone actually read/downloaded it": the latter requires evidence. In **C**, lacking names or emails does not guarantee the report avoids exposing info of a sole individual in a group. In **D**, OCR failure can never serve as evidence that an image is safe.
 
-Một lời giải tốt phải có đủ: **mức nhãn, lý do theo tiêu chí, người duyệt, nguồn bằng chứng, phiên bản, phạm vi downstream, quyền đang áp dụng, trạng thái khắc phục và test xác minh**.
+A strong solution must cover: **label tier, criteria-based rationale, approver, evidence source, version, downstream scope, active permissions, remediation status, and verification tests**.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sửa nhãn theo yêu cầu tiện truy cập | Mở rộng quyền sai mục đích | Tách label correction khỏi access exception |
-| Hạ nhãn dựa vào tên trường | Định danh gián tiếp vẫn có thể nối | Xem context, JOIN và quyền tra cứu |
-| Coi nhãn do người sửa luôn chính xác | Quyết định chủ quan hoặc thiếu chuyên môn | Reviewer có thẩm quyền, bằng chứng và audit |
-| Coi evidence của classifier là kết luận cuối | False positive/negative vẫn xảy ra | Kiểm tra thông tin và nghiệp vụ |
-| Duyệt hạ nhãn rồi tự mở quyền ngay | Chưa kiểm tra mục đích, người nhận và đầu ra | Policy checks độc lập, xác minh điều kiện |
-| Nâng nhãn nhưng không rà quyền cũ | Bản sao vẫn bị đọc ngoài phạm vi | Impact analysis, containment, downstream remediation |
-| Chỉ cập nhật catalog | API/warehouse/export tiếp tục dùng chính sách cũ | Propagation jobs và enforcement tests |
-| Không có version/kiểm soát đồng thời | Nhãn mới bị ghi đè bởi yêu cầu cũ | Expected version, immutable log, idempotency |
-| Xóa lịch sử sau khi sửa sai | Không thể audit hành động đã xảy ra | Giữ event history và thêm amendment |
-| Lưu raw PII/secret trong ticket | Tạo một bản sao nhạy cảm mới | Evidence references, masking, hạn quyền |
-| Coi hash/mã hóa là lý do hạ nhãn | Vẫn có thể tái định danh hoặc giải mã | Đánh giá threat model và khả năng liên kết |
-| Hạ nhãn toàn bộ bảng vì một view an toàn | Nguồn vẫn có dữ liệu nhạy cảm | Nhãn riêng cho output đã được đánh giá |
-| Không xử lý bản sao QA/backup | Dữ liệu cũ tái xuất khi restore | Lifecycle và re-apply current label/deletion |
-| Đánh đồng nhãn sai với đã có sự cố | Báo cáo vượt quá bằng chứng | Phân biệt metadata error, potential exposure và confirmed access |
-| Đóng yêu cầu ngay khi reviewer bấm Approve | Điều kiện/đích chưa được cập nhật | Trạng thái decision, propagation, enforcement và closure riêng |
-| Dùng mọi correction làm dữ liệu huấn luyện | Vượt mục đích, rò rỉ qua bộ train | Review mục đích và dùng test data tối thiểu |
+| Fix labels to make access convenient | Broadens permissions out of purpose | Separate label correction from access exceptions |
+| Downgrade based on field names | Indirect identifiers can still join | Check context, JOINs, and lookup rights |
+| Assume human-fixed labels are always right | Subjective or uninformed decisions | Authorized reviewers, evidence, and audits |
+| Treat classifier evidence as final conclusion | False positives/negatives persist | Verify information and business context |
+| Approve downgrade then auto-open access | Purpose, recipients, and output unverified | Independent policy checks, verify conditions |
+| Upgrade label without checking old permissions | Copies remain read out of scope | Impact analysis, containment, downstream remediation |
+| Update only the catalog | APIs/warehouses/exports keep old policies | Propagation jobs and enforcement tests |
+| No versioning/concurrency controls | New labels overwritten by stale requests | Expected version, immutable logs, idempotency |
+| Delete history after fixing mistakes | Cannot audit past actions | Keep event history and add amendments |
+| Store raw PII/secrets in tickets | Creates a new sensitive copy | Evidence references, masking, access limits |
+| Treat hashing/encryption as downgrade reason | Re-identification or decryption remains possible | Assess threat model and linkability |
+| Downgrade entire table for one safe view | Source still contains sensitive data | Separate label for evaluated output |
+| Ignore QA/backup copies | Old data resurfaces on restore | Lifecycle and re-apply current label/deletion |
+| Equate wrong label with confirmed incident | Reports exceed evidence | Separate metadata error, potential exposure, confirmed access |
+| Close request immediately when reviewer clicks Approve | Conditions/destinations un-updated | Separate decision, propagation, enforcement, closure states |
+| Use every correction as training data | Exceeds purpose, leaks via training sets | Purpose review and minimal test data |
 
-## 19. Checklist trước khi đóng một yêu cầu label correction
+## 19. Checklist before closing a label correction request
 
-- [ ] Asset, scope, phiên bản nhãn hiện tại và nhãn đề nghị được định danh rõ.
-- [ ] Có lý do và bằng chứng tối thiểu theo tiêu chí phân loại của tổ chức.
-- [ ] Đã phân biệt correction, reclassification, declassification và ngoại lệ quyền.
-- [ ] Đã xem khả năng liên kết, suy luận, dữ liệu phái sinh và ngữ cảnh nghiệp vụ.
-- [ ] Reviewer và approver có đúng thẩm quyền, nhất là với hạ nhãn.
-- [ ] Trường hợp rủi ro khẩn cấp có biện pháp bảo vệ tạm thời và phối hợp xử lý.
-- [ ] Không chép raw secret hoặc PII không cần vào ticket/evidence metadata.
-- [ ] Quyết định, người duyệt, lý do, thời điểm và policy/label version được lưu.
-- [ ] Thay đổi đồng thời hoặc đề nghị dựa vào phiên bản cũ được xử lý an toàn.
-- [ ] Inventory và lineage đủ để tìm API, ETL, warehouse, file, log, queue, backup, QA và vendor liên quan.
-- [ ] Các quyền, view, masking, DLP và schema allowlist đã được rà soát và áp dụng.
-- [ ] Việc hạ nhãn không tự mở mục đích hoặc bên nhận chưa được duyệt.
-- [ ] Retention và deletion được rà lại đối với nguồn và bản sao phát sinh.
-- [ ] Dữ liệu phái sinh được đánh giá theo nội dung thực tế, không chỉ copy level.
-- [ ] Có biên bản phân biệt sự cố đã xác nhận với rủi ro phơi lộ chưa rõ.
-- [ ] Từng destination có trạng thái áp dụng và kết quả xác minh riêng.
-- [ ] Có test về quyền truy cập, export, log và khôi phục backup nếu liên quan.
-- [ ] Đã theo dõi nguyên nhân gốc và đưa bài học vào quy tắc phân loại/kiểm thử phù hợp.
-- [ ] Chỉ đóng là `verified` khi các điều kiện/phần khắc phục thiết yếu đã hoàn tất hoặc ngoại lệ còn lại được quản lý rõ.
+- [ ] Asset, scope, current label version, and proposed label clearly identified.
+- [ ] Rationale and minimal evidence exist per organizational classification criteria.
+- [ ] Correction, reclassification, declassification, and permission exceptions distinguished.
+- [ ] Linkability, inference, derived data, and business context examined.
+- [ ] Reviewer and approver hold proper authority, especially for downgrades.
+- [ ] Urgent risk cases have temporary protection measures and coordinated handling.
+- [ ] No raw secrets or unnecessary PII copied into ticket/evidence metadata.
+- [ ] Decision, approver, rationale, timestamp, and policy/label versions stored.
+- [ ] Concurrent changes or proposals resting on old versions handled safely.
+- [ ] Inventory and lineage suffice to find related APIs, ETL, warehouses, files, logs, queues, backups, QA, and vendors.
+- [ ] Permissions, views, masking, DLP, and schema allowlists reviewed and applied.
+- [ ] Downgrades do not automatically open unapproved purposes or recipients.
+- [ ] Retention and deletion re-evaluated for sources and spawned copies.
+- [ ] Derived data assessed by actual content, not merely copying tiers.
+- [ ] Record distinguishes confirmed incidents from unverified exposure risks.
+- [ ] Each destination has its own application status and verification result.
+- [ ] Tests exist for access permissions, exports, logs, and backup restore where relevant.
+- [ ] Root causes tracked and lessons fed back into classification rules/tests.
+- [ ] Closed as `verified` only when essential conditions/remediations complete or residual exceptions are explicitly governed.
 
-**Điểm cần ghi nhớ:** *Label correction* không phải thao tác thay một chữ trong data catalog. Đó là **quyết định có trách nhiệm về mức bảo vệ dữ liệu**, dựa trên tiêu chí và chứng cứ, được ghi phiên bản và thực thi đến mọi luồng chịu ảnh hưởng. Chỉ khi **nhãn đúng, quyền đúng, mục đích đúng và bản sao được quản lý đúng** thì việc hiệu chỉnh mới thực sự làm giảm rủi ro.
-
+**Key takeaway:** *Label correction* is not swapping one word in a data catalog. It is an **accountable decision about data protection tier**, grounded in criteria and evidence, versioned and enforced across every affected flow. Only when **labels are right, permissions are right, purpose is right, and copies are governed right** does correction genuinely reduce risk.

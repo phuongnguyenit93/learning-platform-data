@@ -1,233 +1,233 @@
-# Debugger access: bảo vệ secret khi tiến trình đang chạy
+# Debugger Access: Protecting Secrets in a Running Process
 
-## 1. Debugger access là gì và vì sao ảnh hưởng đến mật khẩu?
+## 1. What is debugger access and why does it affect passwords?
 
-**Debugger access** là khả năng gắn công cụ gỡ lỗi vào một tiến trình đang chạy hoặc khởi động tiến trình dưới quyền điều khiển của debugger để quan sát trạng thái thực thi. Tùy runtime, hệ điều hành và đặc quyền, người có quyền debug có thể **dừng chương trình, xem stack frame, đọc biến trong heap/bộ nhớ native, tạo snapshot**, thậm chí thay đổi dữ liệu hoặc điều khiển luồng thực thi. Đây là năng lực chẩn đoán hữu ích nhưng cũng là một **quyền truy cập rất nhạy cảm** đối với dịch vụ xác thực.
+**Debugger access** is the ability to attach a debugging tool to a running process or launch a process under debugger control to observe execution state. Depending on the runtime, operating system, and privileges, someone with debug rights can **pause the program, inspect stack frames, read variables in heap/native memory, take snapshots**, and even alter data or control execution flow. This is a useful diagnostic capability, yet also a **highly sensitive privilege** for authentication services.
 
-Trong chương **Secret và bộ nhớ** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là học cách lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, sử dụng salt, điều chỉnh chi phí và nâng cấp hash, đồng thời bảo vệ luồng đăng nhập. Debugger access là một phần của **mô hình đe dọa khi hệ thống đang hoạt động**: dù database chỉ lưu Argon2id PHC string, **mật khẩu rõ vẫn cần xuất hiện trong bộ nhớ** đủ lâu để ứng dụng nhận đầu vào và gọi verifier.
+In the **Secrets and Memory** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is to learn how to store and verify passwords against offline guessing threats, distinguish password hashing from general-purpose encryption, compare Argon2id/bcrypt/scrypt/PBKDF2, use salts, tune costs, upgrade hashes, and protect login flows. Debugger access is part of the **runtime threat model**: even if the database stores only an Argon2id PHC string, **the cleartext password still has to exist in memory** long enough for the application to receive input and invoke the verifier.
 
-Ví dụ, đội phát triển phát hiện đăng nhập chậm và bật một debugger cho service production. Khi chương trình tạm dừng tại lệnh gọi `verify_password(candidate, stored_hash)`, giá trị `candidate` có thể nằm trong biến cục bộ, buffer HTTP, string do runtime quản lý hoặc vùng nhớ của thư viện KDF. Người có quyền đọc trạng thái đó có thể thấy một **bí mật thực của người dùng** mà không cần phá Argon2id.
+For example, the dev team sees slow logins and enables a debugger on a production service. When execution pauses at `verify_password(candidate, stored_hash)`, the value of `candidate` may sit in a local variable, HTTP buffer, runtime-managed string, or KDF library memory. Anyone authorized to read that state can see a **real user secret** without breaking Argon2id.
 
-> **Nguyên tắc:** Mã hóa khi truyền, mã hóa khi lưu, salt và password KDF **không bảo đảm bí mật vẫn an toàn trước người đã có quyền đọc bộ nhớ của tiến trình đang xử lý plaintext**. Quyền debug cần được quản lý gần với quyền đọc secret và, ở một số runtime, gần với quyền thực thi mã trong tiến trình.
+> **Principle:** Encryption in transit, encryption at rest, salts, and password KDFs **do not keep secrets safe from someone who already has permission to read the memory of a process handling plaintext**. Debug permissions must be governed closely to secret-read permissions and, in some runtimes, closely to code execution inside the process.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả khả năng và giới hạn của **debugger attach**, breakpoint, debugger từ xa, heap dump, core dump và profiler.
-2. Xác định các điểm mật khẩu, token, pepper và dữ liệu xác thực có thể xuất hiện trong RAM trước, trong và sau một lần verify.
-3. Phân biệt **password verifier**, **salt**, **pepper**, **session/reset token** và khóa mật mã theo mức độ nhạy cảm khi lộ qua memory inspection.
-4. Thiết kế chính sách **không mở debugger tùy tiện ở production**, áp dụng quyền tối thiểu, xác thực mạnh, cấp quyền có thời hạn và kiểm toán.
-5. Đề xuất biện pháp bảo vệ theo Linux/Windows/macOS, container/Kubernetes và Java/Node.js/Python ở mức phù hợp với nền tảng.
-6. Hiểu vì sao **zeroization trong ngôn ngữ có garbage collector không có bảo đảm tuyệt đối**, và những lớp giảm thời gian lưu bí mật trong bộ nhớ.
-7. Xây runbook xử lý sự cố, bài kiểm tra cấu hình và quy trình chẩn đoán **không thu thập bí mật người dùng**.
+1. Describe the capabilities and limits of **debugger attach**, breakpoints, remote debuggers, heap dumps, core dumps, and profilers.
+2. Identify where passwords, tokens, peppers, and authentication data can appear in RAM before, during, and after a verification.
+3. Distinguish **password verifiers**, **salts**, **peppers**, **session/reset tokens**, and cryptographic keys by sensitivity when exposed via memory inspection.
+4. Design policies **disallowing arbitrary debuggers in production**, enforcing least privilege, strong authentication, time-bounded grants, and auditing.
+5. Propose controls across Linux/Windows/macOS, containers/Kubernetes, and Java/Node.js/Python appropriate to each platform.
+6. Understand why **zeroization in garbage-collected languages carries no absolute guarantee**, alongside layers for shrinking secret retention in memory.
+7. Build incident response runbooks, configuration tests, and diagnostic workflows **that do not collect user secrets**.
 
-## 2. Đặt đúng ranh giới tin cậy: ai có thể quan sát tiến trình?
+## 2. Setting trust boundaries right: who can observe a process?
 
-Debugger không tự sinh ra đặc quyền. Nó hoạt động trong phạm vi quyền của tài khoản, kernel, runtime, cơ chế bảo vệ tiến trình và cấu hình triển khai. Nhưng **khi quyền debug đã được cấp**, chương trình thường không còn có thể xem dữ liệu trong bộ nhớ của chính nó là bí mật với người đó.
+A debugger does not invent privileges out of thin air. It operates within the account permissions, kernel, runtime, process protections, and deployment settings. Yet **once debug rights are granted**, a program generally can no longer treat data in its own memory as secret from that actor.
 
-| Tác nhân | Khả năng điển hình | Ý nghĩa đối với secret |
+| Actor | Typical capability | Implication for secrets |
 | --- | --- | --- |
-| Người dùng ứng dụng không đăng nhập | Chỉ tương tác qua HTTP/API công khai | Không nên có quyền debug process server |
-| Nhân viên hỗ trợ có quyền xem log | Xem audit/metrics đã lọc | Không nên tự động có quyền xem heap hoặc raw request |
-| Developer với quyền debug môi trường **dev/test** | Đặt breakpoint, xem dữ liệu giả | Không được dùng mật khẩu/token thật của production |
-| Operator có đặc quyền attach vào **production** | Có thể xem memory/stack/heap tùy OS và policy | Quyền rất nhạy cảm, cần kiểm soát độc lập |
-| Tài khoản service cùng UID, sidecar hoặc container đặc quyền | Có thể tiếp cận process khác nếu cơ chế cách ly cho phép | Cần giới hạn UID, capabilities, namespace, container privileges |
-| Chủ máy, kernel hoặc kẻ đã chiếm quyền quản trị | Có thể có năng lực quan sát bộ nhớ rộng hơn | Giải pháp trong ứng dụng không thể bảo đảm chống lại mọi truy cập đặc quyền |
-| Người có quyền dùng debugger **từ xa** qua cổng inspector/JDWP | Có thể điều khiển/quan sát runtime nếu endpoint không được bảo vệ | Có thể nghiêm trọng hơn “chỉ xem log”: tùy giao thức có nguy cơ thực thi mã |
+| Unauthenticated app user | Interacts only via public HTTP/API | Should never hold server-process debug rights |
+| Support staff with log access | Views filtered audits/metrics | Should not automatically gain heap or raw request visibility |
+| Developer with **dev/test** debug rights | Sets breakpoints, inspects dummy data | Never use real production passwords/tokens |
+| Operator with **production** attach privileges | Can view memory/stack/heap per OS and policy | Highly sensitive privilege requiring independent controls |
+| Same-UID service account, sidecar, or privileged container | Can reach other processes if isolation permits | Restrict UIDs, capabilities, namespaces, container privileges |
+| Host owner, kernel, or compromised admin | Can possess broader memory-observation powers | In-app controls cannot defend against all privileged access |
+| User of a **remote debugger** via inspector/JDWP port | Can control/observe runtime if endpoint is unprotected | Can be worse than “just viewing logs”: protocol may allow code execution |
 
-**Khả năng truy cập phụ thuộc ngữ cảnh.** Ví dụ trên Linux, cùng UID không luôn đồng nghĩa attach được mọi tiến trình: quyền `ptrace`, dumpable flag, chính sách Yama/LSM, namespace và cấu hình hệ thống có thể hạn chế. Ngược lại, chỉ “khác container” không tự chứng minh hai tiến trình được cách ly tuyệt đối nếu dùng chung namespace, host PID, đặc quyền host hoặc cùng user trên một số cấu hình.
+**Access depends on context.** On Linux, for instance, sharing a UID does not always imply attaching to every process: `ptrace` permissions, dumpable flags, Yama/LSM policies, namespaces, and system settings may restrict it. Conversely, merely being “in a different container” does not prove two processes are strictly isolated if they share namespaces, host PID, host privileges, or the same user under certain configs.
 
-### 2.1. Phân loại bề mặt debug
+### 2.1. Categorizing debug surfaces
 
-- **Debugger gắn trực tiếp:** debugger của hệ điều hành hoặc runtime quan sát/điều khiển một PID.
-- **Remote debugging endpoint:** runtime mở giao thức để một client kết nối; sai cấu hình network/auth có thể biến điểm gỡ lỗi thành cổng truy cập đặc quyền.
-- **Memory/heap snapshot:** tệp chứa nhiều đối tượng, chuỗi, buffer hoặc vùng nhớ tại một thời điểm.
-- **Core/crash dump:** dữ liệu bộ nhớ và trạng thái tiến trình khi xảy ra lỗi; có thể được OS, service manager hoặc công cụ crash reporting thu thập.
-- **Profiler, APM, dynamic instrumentation:** công cụ hiệu năng hoặc quan sát có khả năng lấy stack, heap, tham số và đôi khi chèn mã; không phải profiler nào cũng có cùng quyền.
-- **Trình duyệt và ứng dụng khách:** DevTools/client inspector có thể thấy mật khẩu trong DOM hoặc JavaScript memory ở client; không nên đặt bí mật server-side tại đây.
+- **Direct-attach debugger:** OS or runtime debugger inspecting/controlling a PID.
+- **Remote debugging endpoint:** runtime opens a protocol awaiting control connections; network/auth misconfiguration turns debugging into a privileged access port.
+- **Memory/heap snapshot:** file holding live objects, strings, buffers, or memory regions at a point in time.
+- **Core/crash dump:** process memory and state on failure; may be collected by OS, service manager, or crash reporting tools.
+- **Profiler, APM, dynamic instrumentation:** performance or observability tools capable of grabbing stacks, heaps, arguments, and sometimes injecting code; not all profilers carry identical privileges.
+- **Browser and client apps:** DevTools/client inspectors can view passwords in DOM or client JavaScript memory; never put server-side secrets there.
 
-Từng loại có cơ chế cấp quyền và mức rủi ro riêng. **Tắt một cổng debugger không đồng nghĩa tắt mọi con đường lấy dump hoặc attach**.
+Each category has distinct permission models and risk levels. **Closing one debugger port does not automatically turn off all dump or attach paths.**
 
-## 3. Những secret nào có thể xuất hiện trong bộ nhớ?
+## 3. Which secrets can appear in memory?
 
-Một ứng dụng xác thực xử lý nhiều loại dữ liệu với vòng đời khác nhau. Không phải mọi dữ liệu là bí mật như nhau, nhưng đều cần giới hạn mục đích truy cập.
+An authentication app processes multiple data types with different lifespans. Not everything is equally secret, yet all require purpose-bound access limits.
 
-| Loại dữ liệu | Vì sao có thể nằm trong memory | Hậu quả nếu bị đọc |
+| Data type | Why it may reside in memory | Impact if read |
 | --- | --- | --- |
-| **Mật khẩu đang nhập** | Buffer HTTP, framework parser, biến `candidate`, buffer KDF | Có thể đăng nhập nếu mật khẩu còn hiệu lực, hoặc thử ở nơi người dùng tái sử dụng |
-| **Mật khẩu mới khi đổi/reset** | Form, validation, breached-password check, KDF tạo verifier | Có thể chiếm tài khoản ngay sau khi đổi nếu còn đủ điều kiện đăng nhập |
-| **Encoded password verifier** | Query DB trả Argon2id/bcrypt/scrypt/PBKDF2 hash | Cung cấp vật liệu để **dò đoán ngoại tuyến** nếu bị lấy cắp |
-| **Salt** | Một phần của verifier hoặc tham số KDF | Salt thường **không phải secret**, nhưng vẫn là metadata có liên hệ tài khoản |
-| **Pepper hoặc khóa HMAC** | Process lấy khóa từ secret manager, KMS hoặc env/config | Nếu lộ, có thể làm mất lớp bảo vệ bổ sung cho nhiều verifier/token |
-| **Session/access/refresh token** | Tạo, giải mã, xác minh hoặc lưu vào cache | Có thể bị dùng như **bearer credential** khi còn hiệu lực |
-| **Reset token và OTP** | Tiếp nhận/kiểm tra token khôi phục hoặc MFA | Có thể bị lợi dụng trước TTL/điều kiện single-use |
-| **TLS private key hoặc khóa ứng dụng** | Termination, signing/verification hoặc thư viện crypto | Có thể ảnh hưởng nhiều kết nối hoặc phiên, tùy kiến trúc |
-| **DB/KMS/service credential** | Connection pool, client SDK, env hoặc cache | Có thể mở rộng quyền đọc/ghi và dẫn tới mất nhiều dữ liệu |
+| **Entered password** | HTTP buffers, framework parser, `candidate` variable, KDF buffer | Enables login while valid, or credential stuffing where user reused it |
+| **New password on change/reset** | Form, validation, breached-password check, KDF creating verifier | Immediate account takeover after change if login requirements met |
+| **Encoded password verifier** | DB query returns Argon2id/bcrypt/scrypt/PBKDF2 hash | Provides material for **offline guessing** if stolen |
+| **Salt** | Part of verifier or KDF parameters | Salt usually **is not secret**, yet remains account-linked metadata |
+| **Pepper or HMAC key** | Process fetches key from secret manager, KMS, or env/config | If exposed, can negate the extra protection layer for many verifiers/tokens |
+| **Session/access/refresh token** | Created, decrypted, verified, or cached | Can be used as a **bearer credential** while valid |
+| **Reset token and OTP** | Receiving/checking recovery or MFA token | Can be abused before TTL/single-use expiration |
+| **TLS private key or app key** | Termination, signing/verification, or crypto library | Can impact many connections or sessions depending on architecture |
+| **DB/KMS/service credentials** | Connection pools, client SDKs, env, or caches | Can expand read/write access and compromise wide datasets |
 
-**Salt công khai không có nghĩa password hash được phép công khai.** Một password verifier chứa salt, cost và digest là dữ liệu nhạy cảm vì có thể được sao chép để thử ứng viên offline. Ngược lại, việc lộ **mật khẩu rõ** qua debugger có thể bỏ qua hoàn toàn chi phí KDF vì đối phương không cần đoán nữa.
+**Public salts do not make password hashes public.** A password verifier holding salt, cost, and digest is sensitive data because it can be copied to test candidates offline. Conversely, exposing a **cleartext password** via a debugger bypasses KDF cost entirely since the adversary no longer needs to guess.
 
-### 3.1. Secret trong memory khác secret tại rest
+### 3.1. Secrets in memory differ from secrets at rest
 
-| Trạng thái | Ví dụ bảo vệ | Điều biện pháp đó không bảo đảm |
+| State | Protection example | What that control does not guarantee |
 | --- | --- | --- |
-| **Trên đường truyền** | TLS giữa client và service | Sau giải mã, request có thể hiện trong bộ nhớ server/proxy |
-| **Lưu ở DB** | Password KDF + salt, mã hóa storage, phân quyền | Khi verify, service vẫn cần xử lý mật khẩu ứng viên rõ |
-| **Đang sử dụng (in use)** | Giảm thời gian tồn tại, tách quyền debug, dùng KMS/HSM khi phù hợp | Không có bảo đảm mọi byte plaintext không thể đọc bởi admin/kernel |
-| **Trong dump/log/traces** | Hạn chế thu thập, redaction, encryption, retention | Dump đầy đủ có thể chứa nhiều bản sao mà filter log thông thường bỏ sót |
+| **In transit** | TLS between client and service | Post-decryption, requests may appear in server/proxy memory |
+| **Stored in DB** | Password KDF + salt, storage encryption, permissions | During verification, the service still processes cleartext candidate passwords |
+| **In use** | Shorten lifetimes, separate debug rights, use KMS/HSM where fitting | No guarantee plaintext bytes are unreadable to admin/kernel |
+| **In dumps/logs/traces** | Limit capture, redaction, encryption, retention | Full dumps can contain copies missed by normal log filters |
 
-Không coi tính năng **encryption at rest** của đĩa là biện pháp chống người có quyền đọc bộ nhớ của tiến trình đã mở khóa dữ liệu. Tương tự, **constant-time comparison** giảm một số kênh rò rỉ thời gian, không che giá trị trước debugger có quyền đọc memory.
+Do not treat disk **encryption at rest** as defense against someone permitted to read memory of a process that already unlocked the data. Likewise, **constant-time comparison** mitigates certain timing side channels, not hiding values from a debugger reading memory.
 
-## 4. Một mật khẩu đi qua những vùng nhớ nào?
+## 4. Which memory regions does a password pass through?
 
-Một lần đăng nhập điển hình có thể giữ nhiều bản sao tạm của mật khẩu, tùy framework và runtime:
+A typical login can hold multiple temporary copies of the password depending on framework and runtime:
 
 ```mermaid
 flowchart LR
-    A["Client nhập mật khẩu"] --> B["TLS endpoint / proxy"]
+    A["Client enters password"] --> B["TLS endpoint / proxy"]
     B --> C["HTTP body buffer"]
     C --> D["Framework request parser"]
-    D --> E["Ứng dụng: candidate"]
-    E --> F["Password KDF native/library"]
+    D --> E["Application: candidate"]
+    E --> F["Native/library Password KDF"]
     G["DB: encoded verifier"] --> F
-    F --> H["Kết quả verify; MFA và policy"]
-    H --> I["Tạo phiên nếu hợp lệ"]
-    J["Debugger / snapshot có quyền"] -. "Đọc vùng nhớ" .-> C
-    J -. "Xem biến/stack" .-> E
-    J -. "Xem buffer" .-> F
+    F --> H["Verify result; MFA and policy"]
+    H --> I["Issue session if valid"]
+    J["Authorized debugger / snapshot"] -. "Reads memory" .-> C
+    J -. "Inspects vars/stack" .-> E
+    J -. "Inspects buffers" .-> F
 ```
 
-**Cùng một mật khẩu có thể có nhiều biểu diễn hoặc bản sao**: bytes từ network, chuỗi `str` trong Python, `String` trong Java, `string` trong JavaScript, một `byte[]` dùng để encode UTF-8, buffer native của KDF, stack/heap hoặc vùng nhớ do thư viện C quản lý.
+**The same password can have multiple representations or copies:** network bytes, Python `str`, Java `String`, JavaScript `string`, a `byte[]` for UTF-8 encoding, native KDF buffers, stack/heap, or C-managed memory.
 
-Nếu debugger đặt breakpoint ngay trước khi `Argon2id.verify()` chạy, ứng dụng có thể đang giữ `candidate` và `stored_hash` cùng lúc. Tối ưu hóa garbage collector hoặc xóa reference sau verify **không có nghĩa bytes biến mất tức thì khỏi RAM**; runtime và thư viện có thể tạo bản sao, giữ vùng nhớ chưa bị ghi đè hoặc tạo crash dump.
+If a debugger sets a breakpoint right before `Argon2id.verify()` runs, the application can simultaneously hold `candidate` and `stored_hash`. Garbage collector optimizations or dropping references after verify **do not mean bytes vanish instantly from RAM**; runtimes and libraries may allocate copies, leave memory unoverwritten, or emit crash dumps.
 
-### 4.1. Các thời điểm secret có nguy cơ bị quan sát
+### 4.1. Moments when secrets risk observation
 
-1. **Nhận request:** mật khẩu đã được TLS giải mã ở tầng endpoint, có thể trong buffer HTTP hoặc request object.
-2. **Chuẩn hóa/validate:** nếu ứng dụng tạo nhiều chuỗi đã cắt/normalize, secret có thể tồn tại ở nhiều vùng nhớ.
-3. **Verify password:** KDF cần đọc byte ứng viên; khi tạo hash mới có thể cấp thêm RAM/CPU và buffer.
-4. **Sinh session/refresh token:** token mới tồn tại trong memory trước khi gửi về client hoặc lưu digest/trạng thái.
-5. **Xử lý lỗi:** exception formatter, request recorder, debugger hoặc APM có thể vô tình giữ tham chiếu tới dữ liệu nhạy cảm.
-6. **Sau request:** garbage collection, memory allocator, swap, crash dump hoặc bản sao native có thể giữ dấu vết cho đến khi được ghi đè; không mặc định bytes đã mất.
+1. **Receiving request:** the password was decrypted by TLS at the endpoint, sitting in HTTP buffers or request objects.
+2. **Normalization/validation:** if the app creates multiple trimmed/normalized strings, the secret may exist in several memory regions.
+3. **Password verify:** KDF reads candidate bytes; creating a new hash allocates extra RAM/CPU and buffers.
+4. **Issuing session/refresh tokens:** new tokens exist in memory before returning to the client or storing digests/state.
+5. **Error handling:** exception formatters, request recorders, debuggers, or APM may inadvertently retain references to sensitive data.
+6. **Post-request:** garbage collection, memory allocators, swap, crash dumps, or native copies may hold residue until overwritten; never assume bytes are gone.
 
-Điều này không đồng nghĩa mọi hệ thống luôn lưu secret vô thời hạn. **Thời lượng và số bản sao thay đổi theo ngôn ngữ, thư viện, OS, áp lực GC và đường thực thi**; cần thử nghiệm trên kiến trúc thực mà không dùng mật khẩu người dùng thật để quan sát.
+This does not imply every system holds secrets forever. **Duration and copy counts vary by language, libraries, OS, GC pressure, and execution path**; test on your real architecture without using real user passwords to observe.
 
-## 5. Debugger thực sự làm được gì?
+## 5. What can a debugger actually do?
 
-### 5.1. Breakpoint, stack frame và heap inspection
+### 5.1. Breakpoints, stack frames, and heap inspection
 
-Debugger có quyền phù hợp có thể:
+An appropriately privileged debugger can:
 
-- Dừng tiến trình tại một dòng hoặc một sự kiện (breakpoint/exception).
-- Xem biến local, tham số hàm, closure, nội dung object hoặc buffer.
-- Duyệt stack trace để hiểu đường gọi tới KDF hay hệ thống phiên.
-- Tạo snapshot/heap dump chứa các object đang được runtime giữ.
-- Tùy loại debugger, thay đổi giá trị biến, gọi hàm hoặc sửa control flow.
+- Pause a process at a line or event (breakpoint/exception).
+- Inspect local variables, function arguments, closures, object contents, or buffers.
+- Walk stack traces to understand call paths into the KDF or session system.
+- Generate snapshots/heap dumps holding objects retained by the runtime.
+- Depending on the debugger, modify variable values, invoke functions, or alter control flow.
 
-Vì thế **“chỉ cấp quyền debug để xem lỗi” không nhất thiết là quyền chỉ đọc**. Với nhiều debugger hoặc giao thức điều khiển runtime, khả năng gỡ lỗi có thể đi kèm khả năng **thực thi lệnh trong ngữ cảnh tiến trình**. Cần đánh giá chính xác primitive được bật, không tự giả định quyền read-only.
+Hence **“granting debug access just to inspect errors” is not necessarily read-only access**. With many debuggers or runtime control protocols, debugging capability comes with the ability to **execute code in the process context**. Evaluate exact enabled primitives rather than assuming read-only behavior.
 
-### 5.2. Debugger có cần biết mật khẩu trước không?
+### 5.2. Does a debugger need to know the password beforehand?
 
-Không. Nếu biết thời điểm hệ thống xử lý một request thật, một debugger có quyền có thể quan sát giá trị **đang được sử dụng**, thay vì đoán và kiểm tra password hash. Trong tình huống này, tăng Argon2id memory cost hoặc bcrypt work factor **không ngăn lộ plaintext**.
+No. Knowing when the system handles a real request, an authorized debugger can observe the **in-use value** directly instead of guessing against password hashes. In that scenario, increasing Argon2id memory cost or bcrypt work factor **does not stop plaintext exposure**.
 
-Tuy nhiên, không phải cứ mở debugger bất kỳ là truy cập được mọi process trên host: cần quyền attach, namespace/OS policy và thường có hạn chế giữa user hoặc protected process. **Kiểm soát quyền debug ở host/runtime là lớp phòng vệ quan trọng**.
+Still, opening any debugger does not automatically access every process on a host: attach permissions, namespaces/OS policies, and typically user or protected-process boundaries restrict it. **Enforcing host/runtime debug restrictions is a key defensive layer.**
 
-### 5.3. Breakpoint và performance
+### 5.3. Breakpoints and performance
 
-Breakpoint có thể dừng cả thread hoặc nhiều thread, tùy debugger; điều này gây **tăng độ trễ đăng nhập, timeout, lock contention, bỏ lỡ health check** hoặc tạo hiệu ứng DoS. Một thao tác chẩn đoán tưởng như vô hại có thể làm hết hạn reset token/MFA challenge hoặc giữ tài nguyên KDF đang chạy.
+Breakpoints can pause a thread or all threads depending on the debugger, causing **login latency spikes, timeouts, lock contention, missed health checks**, or DoS effects. Seemingly harmless diagnostics can expire reset tokens/MFA challenges or tie up running KDF resources.
 
-Trong production, phải cân nhắc **ảnh hưởng vận hành cùng rủi ro bí mật**, không chỉ yêu cầu “chụp giá trị nhanh rồi gỡ”.
+In production, weigh **operational impact alongside secret exposure risk**, rather than asking to “grab a quick value and detach.”
 
-## 6. Remote debugger: bề mặt đặc biệt nhạy cảm
+## 6. Remote debuggers: an especially sensitive surface
 
-Một số runtime hỗ trợ remote debugging. Khi bật, một endpoint chờ kết nối điều khiển chương trình, thường đi qua TCP/WebSocket hoặc cơ chế transport của VM. Nếu port này bị lộ ra mạng, bị forward thiếu kiểm soát hoặc được mở trên môi trường chung, rủi ro lớn hơn một log debug thông thường.
+Several runtimes support remote debugging. When enabled, an endpoint listens for program-control connections, often over TCP/WebSocket or a VM transport mechanism. If that port leaks to a network, gets carelessly forwarded, or opens in a shared environment, the risk exceeds normal debug logging.
 
-| Runtime/công cụ | Bề mặt cần chú ý | Chính sách production |
+| Runtime/tool | Surface to watch | Production policy |
 | --- | --- | --- |
-| **Node.js Inspector** | `--inspect`, `--inspect-brk`, inspector endpoint | Không bật tùy tiện; không public endpoint; giới hạn khả năng bật và kết nối |
-| **JVM JDWP** | Java Debug Wire Protocol qua agent/debug transport | Không khởi chạy JVM production với remote debug agent trừ thủ tục có kiểm soát |
-| **Python pdb/debugpy và debug console framework** | Interactive debugger/REPL hoặc remote debug transport | Không dùng debug console/remote attach mở cho người ngoài; tách khỏi production |
-| **Native gdb/lldb hoặc process debugger** | Attach trực tiếp theo quyền OS | Bảo vệ `ptrace`, user privileges và quyền host |
-| **Heap dump/profiler Java, .NET, Node.js** | Dump memory/obj graph hoặc runtime diagnostic endpoint | Quản lý quyền thu thập, vị trí lưu và retention như dữ liệu mật |
+| **Node.js Inspector** | `--inspect`, `--inspect-brk`, inspector endpoints | Never enable casually; never expose publicly; restrict enablement and connectivity |
+| **JVM JDWP** | Java Debug Wire Protocol via agent/debug transport | Never launch production JVMs with remote debug agent except under controlled procedure |
+| **Python pdb/debugpy and framework debug consoles** | Interactive debugger/REPL or remote debug transport | Never leave debug consoles/remote attach open externally; isolate from production |
+| **Native gdb/lldb or process debuggers** | Direct OS-level attach | Protect `ptrace`, user privileges, and host access |
+| **Java, .NET, Node.js heap dumps/profilers** | Memory/object graph dumps or runtime diagnostic endpoints | Manage collection permissions, storage paths, and retention like confidential data |
 
-**Tên cờ/config khác nhau theo framework và phiên bản.** Không lấy một snippet bật debug trên blog rồi triển khai vào production chỉ để truy vết lỗi. Đặc biệt, một giao thức debug không có cơ chế xác thực mạnh hoặc chỉ dựa vào mạng nội bộ **không nên được xem là an toàn** nếu không có biện pháp cách ly đúng mức.
+**Flags/config names vary by framework and version.** Never paste a blog snippet enabling debug mode into production just to chase a bug. In particular, debug protocols lacking strong authentication or relying solely on internal networking **should not be deemed safe** without proper isolation.
 
-### 6.1. Đừng xem `localhost` là lá chắn tuyệt đối
+### 6.1. Do not treat `localhost` as an impenetrable shield
 
-Bind debugger ở loopback chỉ giảm phạm vi kết nối trực tiếp từ mạng, **không loại bỏ** nguy cơ từ một người hoặc tiến trình đã có quyền cục bộ, port forwarding, sidecar, môi trường chia sẻ namespace hoặc quy tắc proxy cấu hình sai. Với các giao thức cho phép đánh giá biểu thức hoặc điều khiển runtime, cần coi quyền kết nối **rất nhạy cảm**, ngay cả trên máy phát triển.
+Binding a debugger to loopback reduces direct external network exposure, yet **does not eliminate** threats from local users/processes, port forwarding, sidecars, shared namespaces, or misconfigured proxy rules. For protocols permitting expression evaluation or runtime control, treat connection access as **highly sensitive**, even on developer machines.
 
-Nguyên tắc an toàn hơn ở production là **không bật giao thức debugger nếu không có nhu cầu được phê duyệt**, thay vì phụ thuộc hoàn toàn vào một firewall rule.
+A safer production rule is **not enabling debugger protocols unless an approved need exists**, rather than relying entirely on a firewall rule.
 
-### 6.2. Debugger không phải chức năng hỗ trợ khách hàng
+### 6.2. A debugger is not a customer support feature
 
-Nhân viên hỗ trợ cần truy vết một sự kiện login nên được cấp dashboard/audit có trường an toàn: `flow_id`, mã lỗi, latency KDF, outcome MFA và trạng thái session. Họ **không cần** thấy local variable `candidate_password`, cookie, reset token hoặc pepper.
+Support staff tracing a login event should receive dashboards/audits with safe fields: `flow_id`, error codes, KDF latency, MFA outcome, and session status. They **do not need** to see the local variable `candidate_password`, cookies, reset tokens, or peppers.
 
-Chức năng “Xem request đầy đủ” trong admin panel hoặc hệ thống APM có thể vô tình tương đương một **debugger từ xa về mặt dữ liệu**, dù không mang tên debugger. Cần áp dụng nguyên tắc giảm thiểu dữ liệu tại nguồn.
+A “View full request” feature in an admin panel or APM can inadvertently act like a **data-level remote debugger**, even without the debugger label. Apply data minimization at the source.
 
-## 7. Core dump, heap dump và profiler: bản sao lâu dài của RAM
+## 7. Core dumps, heap dumps, and profilers: long-lived copies of RAM
 
-Debugger attach là hành vi lúc runtime; **memory dump** là kết quả có thể tồn tại hàng ngày hoặc hàng tháng nếu pipeline thu thập không được kiểm soát.
+Debugger attach happens at runtime; **memory dumps** are outputs that can persist for days or months if collection pipelines are uncontrolled.
 
-| Nguồn dữ liệu | Nội dung có thể chứa | Biện pháp phòng vệ |
+| Data source | Potential contents | Defensive controls |
 | --- | --- | --- |
-| **OS core dump** | Vùng nhớ tiến trình, stack và trạng thái khi crash theo cấu hình | Tắt dump không cần thiết, giới hạn quyền/vị trí lưu, retention ngắn |
-| **JVM/Node heap snapshot** | Chuỗi, đối tượng, closure và dữ liệu runtime đang giữ | Không thu heap dump production mặc định; bảo vệ artifact nếu thật sự cần |
-| **Crash reporter** | Stack, minidump, environment và đôi khi request context | Chọn mức thu thập ít nhất, không gửi raw secrets cho bên thứ ba |
-| **APM profiler** | Stack traces, thread state, metadata và đôi khi tham số | Tắt capture tham số/request body nhạy cảm, kiểm soát sampling/quyền |
-| **Container snapshot, VM snapshot, hibernation/swap** | Dấu vết disk/memory tùy tính năng | Mã hóa/giới hạn quyền, áp dụng chính sách backup và xóa |
-| **Debugger session recording** | Dữ liệu quan sát hoặc bản ghi tương tác của phiên debug | Chỉ ghi metadata cần audit, không lưu màn hình/biến có secret nếu tránh được |
+| **OS core dump** | Process memory regions, stacks, and crash state per config | Disable unnecessary dumps, restrict permissions/paths, short retention |
+| **JVM/Node heap snapshot** | Strings, objects, closures, and live runtime data | Do not take production heap dumps by default; protect artifacts when truly needed |
+| **Crash reporter** | Stacks, minidumps, environment, sometimes request context | Select minimal capture level; never ship raw secrets to third parties |
+| **APM profiler** | Stack traces, thread state, metadata, sometimes arguments | Disable capturing sensitive arguments/request bodies; control sampling/permissions |
+| **Container/VM snapshots, hibernation/swap** | Disk/memory traces depending on features | Encrypt/restrict permissions; enforce backup and deletion policies |
+| **Debugger session recordings** | Observed data or interactive logs of debug sessions | Record only audit metadata; avoid saving screens/variables with secrets if avoidable |
 
-**Redact application log không tự redact core dump**. Heap dump thường không có schema field allowlist như log JSON; công cụ chụp dump có thể thu được các object ở nhiều vùng không được dự kiến.
+**Redacting application logs does not automatically redact core dumps.** Heap dumps typically lack JSON field allowlists; dump tools can capture objects across unexpected regions.
 
-### 7.1. Linux và core dumps
+### 7.1. Linux and core dumps
 
-Ở Linux, giới hạn tài nguyên hoặc cấu hình service manager có thể được dùng để giảm core dump:
+On Linux, resource limits or service manager settings can curb core dumps:
 
 ```text
-Ví dụ nguyên tắc cấu hình (không áp dụng máy móc cho mọi môi trường):
+Configuration policy examples (never apply mechanically to every environment):
 
-- Không cho service authentication tạo core dump mặc định.
-- Kiểm soát chính sách core-pattern/systemd-coredump và nơi dump được lưu.
-- Giới hạn quyền truy cập vào dump và thời hạn retention nếu phải thu thập.
-- Không tự động upload dump chứa RAM sang công cụ hỗ trợ thiếu kiểm soát.
+- Disallow authentication services from creating core dumps by default.
+- Control core-pattern/systemd-coredump policies and dump storage paths.
+- Restrict dump read access and retention limits if collection is required.
+- Never auto-upload RAM-bearing dumps to uncontrolled support tools.
 ```
 
-Một thiết lập `ulimit -c 0` trong shell **không nhất thiết điều khiển** tiến trình do service manager/container runtime khởi chạy ở ngữ cảnh khác. Tùy OS, cơ chế crash capture có thể tạo artifact theo chính sách riêng. Cần kiểm thử cấu hình thực tế.
+A shell `ulimit -c 0` **does not necessarily govern** processes started by a service manager/container runtime in another context. Depending on the OS, crash capture mechanisms can emit artifacts under independent policies. Test actual deployed settings.
 
-### 7.2. Đừng xem heap dump là “chỉ metadata”
+### 7.2. Do not treat heap dumps as “metadata only”
 
-Một heap dump có thể chứa mật khẩu `str`/String, chuỗi SQL với tham số nhạy cảm, object request, token, JWT, nội dung header, byte buffer, khóa đã giải mã hoặc dữ liệu hỗ trợ khách hàng. Vì vậy:
+A heap dump can hold `str`/`String` passwords, SQL strings with sensitive parameters, request objects, tokens, JWTs, headers, byte buffers, decrypted keys, or customer support data. Therefore:
 
-1. Chỉ thu dump khi có **chấp thuận, mục đích cụ thể và giới hạn thời gian**.
-2. Ưu tiên bản tái hiện trên **dữ liệu giả** hoặc môi trường staging.
-3. Nếu phải giữ dump production, coi đó là **tài liệu mật**, mã hóa, giới hạn tải xuống, ghi audit của việc xem/xuất, có lịch xóa và cách ứng phó khi lộ.
-4. Không đính dump vào issue tracker/email/chat theo lối tiện tay.
-5. Xem xét ảnh hưởng tới người dùng, hợp đồng dữ liệu và quy trình bảo vệ chứng cứ theo chính sách.
+1. Capture dumps only with **approval, a specific purpose, and time bounds**.
+2. Prefer reproducing with **synthetic data** or in staging environments.
+3. If a production dump must be kept, treat it as **confidential material**: encrypt, restrict downloads, audit views/exports, set a deletion schedule, and plan leak response.
+4. Never attach dumps casually to issue trackers/emails/chats.
+5. Assess user impact, data agreements, and evidence-preservation policies.
 
-## 8. Lớp phòng vệ theo hệ điều hành và container
+## 8. OS and container defensive layers
 
-### 8.1. Linux: `ptrace`, capabilities và phân tách user
+### 8.1. Linux: `ptrace`, capabilities, and user separation
 
-Trên Linux, khả năng gắn debugger native thường liên quan đến quyền `ptrace` và các điều kiện an ninh bổ sung của kernel:
+On Linux, native debugger attach generally ties to `ptrace` permissions and additional kernel security controls:
 
-- Chạy service xác thực bằng **user riêng với quyền tối thiểu**, không chạy root nếu không cần.
-- Tránh chia sẻ UID, PID namespace hoặc quyền debug giữa các workload có mức tin cậy khác nhau.
-- Không cấp **`CAP_SYS_PTRACE`** cho container/service nếu không thực sự cần.
-- Xem xét giới hạn `ptrace` theo policy OS và LSM/Yama, các cờ dumpable và quyền truy cập `/proc` khi phù hợp.
-- Hạn chế khả năng chạy lệnh trên host/pod production; đánh giá quyền `exec`, ephemeral containers và host access.
-- Quan sát những công cụ khác cũng đọc bộ nhớ hoặc thu snapshot; khóa một cơ chế không bảo vệ khỏi host admin/kernel đã bị chiếm.
+- Run authentication services under a **dedicated least-privilege user**, never root unless required.
+- Avoid sharing UIDs, PID namespaces, or debug privileges across workloads of differing trust levels.
+- Never grant **`CAP_SYS_PTRACE`** to containers/services unless genuinely necessary.
+- Evaluate `ptrace` restrictions per OS policy and LSM/Yama, dumpable flags, and `/proc` permissions where appropriate.
+- Restrict command execution on production hosts/pods; review `exec`, ephemeral containers, and host access permissions.
+- Audit other tools that read memory or take snapshots; locking down one mechanism does not stop a compromised host admin/kernel.
 
-**Cảnh báo:** `ptrace_scope`, quyền `/proc`, seccomp và capability behavior phụ thuộc kernel, runtime/container configuration và distribution. Không áp dụng một giá trị ở mức toàn host mà không kiểm tra hệ quả tới giám sát, hỗ trợ sự cố và workload hợp lệ.
+**Warning:** `ptrace_scope`, `/proc` permissions, seccomp, and capability behavior depend on kernel, runtime/container settings, and distribution. Never apply a host-wide setting without checking effects on monitoring, incident support, and legitimate workloads.
 
-### 8.2. Windows/macOS và các runtime khác
+### 8.2. Windows/macOS and other runtimes
 
-Trên **Windows**, debugging có liên quan đến quyền process handle và các đặc quyền như `SeDebugPrivilege`, đồng thời còn có cơ chế bảo vệ tiến trình tùy loại ứng dụng. Trên **macOS**, quyền attach có thể chịu kiểm soát của code signing, hardened runtime, task-for-pid và chính sách hệ thống.
+On **Windows**, debugging involves process handle rights and privileges such as `SeDebugPrivilege`, alongside protected-process mechanisms depending on app type. On **macOS**, attach permissions can be governed by code signing, hardened runtime, `task-for-pid`, and system policies.
 
-Khuyến nghị chung: **giới hạn đặc quyền của operator**, tách user chạy service khỏi tài khoản tương tác, kiểm soát các công cụ tạo dump và kiểm toán quyền truy cập. **Không giả định** rằng mọi OS cung cấp đúng một cơ chế hay một flag “cấm mọi debugger”.
+General recommendation: **limit operator privileges**, separate service accounts from interactive accounts, govern dump-creation tools, and audit access permissions. **Never assume** every OS provides one uniform mechanism or flag that “bans all debuggers.”
 
-### 8.3. Kubernetes: hardening giảm quyền nhưng không xóa mọi rủi ro
+### 8.3. Kubernetes: hardening cuts privileges without removing every risk
 
-Ví dụ cấu hình **minh họa** cho một container dịch vụ xác thực, dùng image không chạy root:
+**Illustrative** Pod configuration for an authentication service container running as non-root:
 
 ```yaml
 apiVersion: v1
@@ -253,50 +253,50 @@ spec:
         - containerPort: 8443
 ```
 
-**Không áp dụng nguyên mẫu này như manifest production**: image, UID, writable directories, probes, admission policy, seccomp và yêu cầu runtime của tổ chức phải được kiểm thử. Mục đích của ví dụ là thể hiện các lớp **không privileged**, giảm capabilities, ngăn privilege escalation và seccomp phù hợp.
+**Do not deploy this template verbatim as a production manifest**: image, UID, writable directories, probes, admission policies, seccomp, and organizational runtime requirements must be tested. The snippet illustrates layers for **non-privileged execution**, dropped capabilities, blocking privilege escalation, and appropriate seccomp.
 
-Những điều cấu hình trên **chưa bảo đảm**:
+What the config above **does not guarantee**:
 
-- RBAC có thể vẫn cho phép một người thêm **ephemeral debug container** hoặc `exec` vào Pod; cần kiểm soát và audit riêng.
-- Host administrator hoặc người có quyền ở node có thể có năng lực quan sát rộng hơn container user.
-- Runtime inspector vẫn có thể bị bật qua biến môi trường/cờ command hoặc port-forward nếu deployment cho phép.
-- Crash dump, telemetry và secret trong env vẫn có thể bị lộ qua những đường khác.
+- RBAC might still let someone attach an **ephemeral debug container** or `exec` into the Pod; govern and audit those separately.
+- Host administrators or node-privileged actors may possess broader visibility than the container user.
+- Runtime inspectors could still be enabled via environment variables/command flags or port-forwarding if deployments permit.
+- Crash dumps, telemetry, and env-var secrets can still leak via other channels.
 
-Cần kết hợp **Kubernetes RBAC, Pod Security Admission/Standards, network policy, image admission, secret controls, audit log và quyền debug có thời hạn**. Không chỉ đặt `privileged: false` rồi tuyên bố bí mật không thể bị đọc.
+Combine **Kubernetes RBAC, Pod Security Admission/Standards, network policies, image admission, secret controls, audit logs, and time-bounded debug rights**. Never set `privileged: false` alone and declare secrets unreadable.
 
-## 9. Giảm thời gian secret tồn tại trong bộ nhớ
+## 9. Reducing secret lifetime in memory
 
-Đây là phòng vệ **giảm thiểu**, không thay thế việc giới hạn quyền debugger. Nguyên tắc là: **ít bản sao hơn, giữ ngắn hơn, không lưu tùy tiện và không chuyển sang telemetry**.
+This is a **mitigation** defense, not a substitute for restricting debugger permissions. The rule is: **fewer copies, shorter retention, no arbitrary persistence, and no shipping to telemetry**.
 
-### 9.1. Hạn chế bản sao và phạm vi tồn tại
+### 9.1. Limit copies and retention scope
 
-- Chỉ xử lý mật khẩu trong **luồng xác thực cần thiết**; tránh lưu vào singleton/global, session cache, message queue hay object sống lâu.
-- Không copy request body đầy đủ sang nhiều middleware, audit hoặc error reporter.
-- Không lưu plaintext trong DB, file tạm, Redis, crash report hoặc log; DB chỉ lưu **verifier KDF có salt và tham số phù hợp**.
-- Sau khi verify/hash xong, **loại reference không còn cần** và tránh đưa mật khẩu vào closure/callback bất đồng bộ kéo dài.
-- Không dùng mật khẩu người dùng làm correlation ID, cache key, metric label hoặc exception message.
-- Không giữ token, password và pepper cùng nhau trong một object “diagnostic context” để tiện debug.
+- Handle passwords only in the **required authentication flow**; avoid storing them in singletons/globals, session caches, message queues, or long-lived objects.
+- Avoid copying full request bodies across multiple middlewares, audit layers, or error reporters.
+- Never store plaintext in DBs, temp files, Redis, crash reports, or logs; DB stores only the **salted, properly parameterized KDF verifier**.
+- After verify/hash completes, **drop unneeded references** and avoid capturing passwords inside long-lived async closures/callbacks.
+- Never use user passwords as correlation IDs, cache keys, metric labels, or exception messages.
+- Never bundle tokens, passwords, and peppers together in a “diagnostic context” object for easy debugging.
 
-Việc giải phóng reference **không đồng nghĩa xóa an toàn từng byte trong memory**. Mục tiêu là giảm cơ hội giữ secret không cần thiết, chứ không phải hứa rằng debugger có quyền sẽ không thể tìm thấy byte nào.
+Dropping references **is not synonymous with securely erasing every byte in memory**. The goal is reducing unnecessary secret retention, not promising an authorized debugger cannot find any bytes.
 
-### 9.2. Zeroization và giới hạn trong ngôn ngữ quản lý bộ nhớ
+### 9.2. Zeroization and limits in managed-memory languages
 
-**Zeroization** là ghi đè vùng nhớ có chứa secret (thường bằng zero) sau khi sử dụng. Khi được thực hiện đúng với vùng nhớ **mutable** dưới quyền kiểm soát của chương trình, kỹ thuật có thể giảm thời gian secret xuất hiện ở vùng đó.
+**Zeroization** overwrites memory holding a secret (usually with zeros) after use. Applied properly to **mutable** memory under program control, it can shorten how long the secret sits in that specific region.
 
-Ví dụ Python minh họa vùng nhớ mutable:
+Python example illustrating mutable memory:
 
 ```python
 def clear_mutable_buffer(buffer: bytearray) -> None:
-    """Best-effort overwrite CHÍNH buffer có thể ghi đè này."""
+    """Best-effort overwrite of THIS exact mutable buffer."""
     if not isinstance(buffer, bytearray):
-        raise TypeError("Cần bytearray có thể thay đổi")
+        raise TypeError("Mutable bytearray required")
     for index in range(len(buffer)):
         buffer[index] = 0
 
 
 demo = bytearray(b"DEMO_ONLY_NOT_A_REAL_SECRET")
 try:
-    # Trong ứng dụng thật, xử lý byte buffer trong phạm vi cần thiết.
+    # In real applications, process the byte buffer only within needed scope.
     assert len(demo) > 0
 finally:
     clear_mutable_buffer(demo)
@@ -304,68 +304,68 @@ finally:
 assert all(value == 0 for value in demo)
 ```
 
-**Không được hiểu quá khả năng của ví dụ:**
+**Do not overread the capability of this example:**
 
-1. Nó chỉ ghi đè **một `bytearray` cụ thể**; string literal chứa dữ liệu mẫu trong bytecode có thể vẫn tồn tại.
-2. Đầu vào thực tế có thể đã có bản sao trong HTTP parser, Python `str`/`bytes` **immutable**, heap allocator, buffer native hoặc snapshot.
-3. Python/runtime không cam kết mọi bản sao đã bị xóa, kể cả sau khi dùng `del` hoặc gọi garbage collector.
-4. Một debugger **đang có quyền attach trong lúc secret còn cần để xử lý** vẫn có thể quan sát secret.
-5. Với hệ thống yêu cầu secret handling mạnh ở native memory, xem xét API/library chuyên dụng có cơ chế **secure memory** và thao tác ghi đè được thiết kế để không bị compiler tối ưu loại bỏ, kèm đánh giá OS/runtime.
+1. It overwrites only **one specific `bytearray`**; bytecode string literals holding the sample data can still persist.
+2. Real inputs may already exist in the HTTP parser, **immutable** Python `str`/`bytes`, heap allocator, native buffers, or snapshots.
+3. Python/the runtime does not promise all copies were erased, even after `del` or invoking the garbage collector.
+4. A debugger **permitted to attach while the secret is still needed for processing** can still observe the secret.
+5. For systems requiring strong native secret handling, evaluate specialized APIs/libraries offering **secure memory** and overwrites designed against compiler elimination, alongside OS/runtime reviews.
 
-Trong C/C++ hoặc thư viện native có thể dùng primitive được thiết kế cho **explicit zeroization**; phải chọn đúng API trên nền tảng, kiểm tra bản sao và hành vi compiler. Không tự viết `memset` rồi mặc định compiler chắc chắn giữ thao tác khi dữ liệu không còn được dùng.
+In C/C++ or native libraries, primitives designed for **explicit zeroization** can be used; pick the right platform API and verify copies and compiler behavior. Never write a plain `memset` and assume the compiler preserves it when data is no longer read afterward.
 
-### 9.3. Memory locking, swap và hibernation
+### 9.3. Memory locking, swap, and hibernation
 
-Một số hệ thống cung cấp API **lock trang nhớ** để giảm nguy cơ swap ra đĩa. Đây là lớp giảm thiểu nếu có nhu cầu và quyền phù hợp, nhưng:
+Some systems provide APIs to **lock memory pages** to curb swap-to-disk risk. This is a mitigation when justified and permitted, yet:
 
-- Memory lock có giới hạn tài nguyên và tác động vận hành.
-- Không ngăn người có quyền đọc process memory đang hoạt động.
-- Không bảo vệ khỏi mọi bản sao trong runtime, crash dump hoặc snapshot.
-- Không tự động áp dụng cho tất cả buffer KDF, HTTP parser và thư viện bên thứ ba.
+- Memory locking has resource limits and operational side effects.
+- Does not block actors authorized to read live process memory.
+- Does not protect against all runtime copies, crash dumps, or snapshots.
+- Does not automatically cover every KDF buffer, HTTP parser, and third-party library.
 
-Vì vậy, **không dùng `mlock` hoặc zeroization như lý do cấp quyền attach rộng rãi**.
+Hence, **never use `mlock` or zeroization as an excuse to grant broad attach permissions**.
 
-## 10. Pepper/KMS: debug ảnh hưởng tới khóa như thế nào?
+## 10. Pepper/KMS: how does debugging affect keys?
 
-Pepper là một **secret toàn hệ thống hoặc theo phiên bản khóa**, khác với salt công khai của từng verifier. Nếu app lấy pepper từ environment/Kubernetes Secret và giữ nó trong memory để xử lý mọi login, debugger có quyền đọc memory có thể nhìn thấy pepper đang hiện diện.
+A pepper is a **system-wide or key-versioned secret**, distinct from per-verifier public salts. If the app loads the pepper from environment variables/Kubernetes Secrets and retains it in memory across logins, an authorized memory debugger can read the resident pepper.
 
-### 10.1. Lựa chọn thiết kế và trade-off
+### 10.1. Design choices and tradeoffs
 
-| Cách dùng pepper/khóa | Điều có lợi | Rủi ro còn lại khi debugger có quyền |
+| Pepper/key approach | Benefit | Residual risk when a debugger has access |
 | --- | --- | --- |
-| Pepper load vào RAM lúc startup, giữ lâu | Hiệu năng đơn giản | Key tồn tại lâu; memory dump có thể lấy được |
-| Pepper đọc theo yêu cầu từ secret manager | Giảm một số đường phát tán và kiểm soát quyền cấp phát | Key vẫn có thể hiện trong RAM khi nhận hoặc sử dụng |
-| KMS/HSM thực hiện **một thao tác mật mã bên trong dịch vụ quản lý khóa** | Một số private key có thể không cần xuất vào app RAM | Debugger vẫn thấy input/output, có thể gọi API theo quyền service và ảnh hưởng flow |
-| Không dùng pepper, chỉ KDF được phê duyệt | Giảm quản lý khóa bổ sung | DB hash lộ vẫn bị thử offline theo cost KDF |
+| Pepper loaded into RAM at startup, kept long-term | Simple performance | Key stays resident long-term; memory dumps can capture it |
+| Pepper read on demand from secret manager | Reduces some spread paths and enforces issuance permissions | Key can still appear in RAM while received or used |
+| KMS/HSM executes **a cryptographic operation inside the key service** | Some private keys never need exporting into app RAM | Debugger still sees inputs/outputs, can call APIs with service rights, and alter flow |
+| No pepper; approved KDF only | Avoids extra key management | Leaked DB hashes remain subject to offline guessing per KDF cost |
 
-**Không phải mọi cơ chế pepper đều thực hiện được hoàn toàn trong KMS/HSM**: Argon2id/bcrypt/scrypt/PBKDF2 và thiết kế HMAC pre-/post-hash có giao diện khác nhau. Phải phân tích kiến trúc thực tế thay vì nói “dùng KMS là pepper chắc chắn không thể bị lộ”.
+**Not every pepper scheme can execute entirely inside a KMS/HSM**: Argon2id/bcrypt/scrypt/PBKDF2 and pre-/post-hash HMAC designs have different interfaces. Analyze the actual architecture instead of saying “using KMS means the pepper can never leak.”
 
-Nếu pepper/key từng có thể bị debugger hoặc dump thu thập, cần đánh giá **phạm vi ảnh hưởng, dữ liệu bị truy cập, phiên bản khóa và cách rotation**. Không thể thay password hash của hàng triệu tài khoản sang pepper mới chỉ bằng sửa một config flag nếu verifier phụ thuộc pepper cũ; phải có phương án tương thích/rehash khi mật khẩu đúng được cung cấp hoặc reset theo chính sách.
+If a pepper/key may have been captured by a debugger or dump, assess **blast radius, accessed data, key versions, and rotation strategy**. You cannot switch millions of account hashes to a new pepper just by flipping a config flag if verifiers depend on the old pepper; plan compatibility/rehashing on valid password entry or policy-driven resets.
 
-### 10.2. Không dùng env var làm “vùng nhớ bí mật”
+### 10.2. Never treat environment variables as “secret memory”
 
-Secret trong biến môi trường có thể xuất hiện trong trạng thái tiến trình, cơ chế chẩn đoán, metadata triển khai hoặc công cụ có quyền thích hợp. Secret manager và quyền truy cập tối thiểu giúp quản lý vòng đời, nhưng **khi một secret được materialize trong process memory, nó vẫn thuộc threat model của debugger**.
+Secrets in environment variables can appear in process state, diagnostic tooling, deployment metadata, or authorized inspection commands. Secret managers and least privilege govern distribution, yet **once a secret materializes in process memory, it enters the debugger's threat model**.
 
-Tránh đặt password, token hoặc key vào **tham số dòng lệnh**, vì nhiều hệ thống và công cụ giám sát có thể hiển thị command line rộng hơn phần memory riêng của process.
+Avoid putting passwords, tokens, or keys into **command-line arguments**, as many systems and monitoring tools expose command lines far more broadly than private process memory.
 
-## 11. Chẩn đoán đăng nhập an toàn không cần đọc password
+## 11. Diagnosing logins safely without reading passwords
 
-Lỗi đăng nhập cần được phân tích nhưng thường **không yêu cầu** thấy plaintext password. Thay vì dừng production process ngay tại `password_verify`, có thể bắt đầu từ dữ liệu đã được thiết kế cho vận hành:
+Login failures need investigation, yet rarely **require** viewing plaintext passwords. Rather than pausing a production process right at `password_verify`, start from operationally designed telemetry:
 
-| Câu hỏi điều tra | Dữ liệu an toàn hơn | Không cần xem |
+| Investigation question | Safer data | What not to inspect |
 | --- | --- | --- |
-| KDF verify chậm ở node nào? | `service`, `instance`, latency histogram, queue depth | Mật khẩu, hash đầy đủ, salt/pepper |
-| Hash format lỗi tăng sau deploy? | Mã định dạng/nhóm thuật toán, policy version, error category | PHC/bcrypt string của tài khoản thật |
-| Có lỗi tạo session sau MFA? | Flow ID, outcome theo bước, exception category đã lọc | OTP, cookie, refresh token |
-| Có brute force/credential stuffing? | Số lần thất bại, throttle, risk flags đã giảm thiểu | Candidate password hay raw request body |
-| Pepper KMS bị gián đoạn? | KMS error class, latency, key version không bí mật | Key material hoặc secret configuration |
-| Rehash bị conflict? | Credential version, CAS outcome, mã lỗi | Mật khẩu mới/cũ hoặc verifier từ DB |
+| Which node has slow KDF verify? | `service`, `instance`, latency histogram, queue depth | Passwords, full hashes, salts/peppers |
+| Did malformed hash errors spike post-deploy? | Format code/algorithm family, policy version, error category | Real accounts' PHC/bcrypt strings |
+| Are session creation errors occurring post-MFA? | Flow ID, step outcomes, filtered exception categories | OTPs, cookies, refresh tokens |
+| Is brute force/credential stuffing happening? | Failure counts, throttles, minimized risk flags | Candidate passwords or raw request bodies |
+| Is the pepper KMS disrupted? | KMS error class, latency, non-secret key version | Key material or secret configuration |
+| Are rehash conflicts occurring? | Credential version, CAS outcome, error codes | New/old passwords or DB verifiers |
 
-Khi cần tái hiện, tạo **dữ liệu giả**, một verifier Argon2id giả và một service staging có cấu hình/độ tải tương đương. Với lỗi timing, queue, memory pressure hoặc format, dữ liệu tổng hợp thường giúp điều tra mà không cần thu bí mật của người dùng.
+When reproduction is needed, use **synthetic data**, a dummy Argon2id verifier, and a staging service matching configuration/load. For timing, queue, memory pressure, or formatting bugs, synthetic data usually isolates the issue without collecting user secrets.
 
-### 11.1. Ví dụ Python: audit sự kiện xác minh mà không đưa secret vào schema
+### 11.1. Python example: auditing verification events without secrets in schema
 
-Đây là **ví dụ tạo event có trường allowlist**, không triển khai đầy đủ API login. Việc thực thi password KDF phải nằm ở tầng riêng, với cơ chế giới hạn tải, xử lý account enumeration và quản lý session phù hợp.
+This is an **allowlist-field event builder example**, not a complete login API. Executing the password KDF belongs in a dedicated layer with load bounds, anti-enumeration handling, and session controls.
 
 ```python
 from dataclasses import asdict, dataclass
@@ -418,7 +418,7 @@ def make_verification_event(
     return asdict(event)
 
 
-# Chỉ dùng flow ID giả, không sử dụng mật khẩu thật trong test.
+# Use only dummy flow ID; never use real passwords in tests.
 sample_event = make_verification_event(
     flow_id="demo-flow-123",
     outcome=VerifyOutcome.MISMATCH,
@@ -431,14 +431,14 @@ assert "pepper" not in sample_event
 assert "token" not in sample_event
 ```
 
-Điểm cốt lõi là **hàm nhận những trường đã được phép**, không nhận `password`, `stored_hash`, exception raw hoặc request body rồi hy vọng logger sẽ tự lọc. Trong production, `flow_id` phải được server phát hành/kiểm tra và quyền đọc audit phải được giới hạn.
+The core point is **accepting only explicitly permitted fields**, never taking `password`, `stored_hash`, raw exceptions, or request bodies hoping a logger filters them later. In production, `flow_id` must be server-issued/validated and audit read access must be restricted.
 
-**Hạn chế của ví dụ:** một event an toàn **không tự bảo vệ cả ứng dụng** nếu web framework, APM, debugger hoặc crash reporter vẫn đang ghi raw request. Cần kiểm tra mọi nơi dữ liệu bí mật có thể chảy qua.
+**Limitation of the example:** a safe event **does not protect the entire app** if the web framework, APM, debugger, or crash reporter still records raw requests. Inspect every channel through which sensitive data can flow.
 
-### 11.2. Quy ước không log secret khi gọi KDF
+### 11.2. Convention for excluding secrets when calling the KDF
 
 ```text
-PSEUDOCODE — không phải endpoint đăng nhập hoàn chỉnh:
+PSEUDOCODE — not a complete login endpoint:
 
 credential = read_password_from_request()
 stored = load_self_describing_verifier(account)
@@ -452,250 +452,250 @@ except VerifierUnavailableOrMalformed:
 finally:
     release_unneeded_references_and_clear_controllable_mutable_buffers()
 
-# Không in credential/stored hay toàn exception/request body.
-# Không coi release/clear là bảo đảm zeroization toàn bộ memory.
-# Chỉ sau KDF verify mới xử lý MFA, policy và việc cấp session.
+# Never print credential/stored or raw exceptions/request bodies.
+# Never treat release/clear as full-memory zeroization.
+# Handle MFA, policy, and session issuance only after KDF verify.
 ```
 
-Với Argon2id/bcrypt/scrypt/PBKDF2, thư viện verify thường tạo hoặc sử dụng bộ nhớ native. Giới hạn độ dài input và **cost metadata** trước khi thực thi để phòng KDF DoS, nhưng không giảm cost chỉ vì debug chậm.
+With Argon2id/bcrypt/scrypt/PBKDF2, verify libraries typically allocate or use native memory. Bound input length and **cost metadata** before execution to prevent KDF DoS, yet never lower cost just because debugging feels slow.
 
-## 12. Quy trình “break-glass” khi thật sự phải debug production
+## 12. “Break-glass” procedure when production debugging is truly unavoidable
 
-**Break-glass** là quy trình cấp quyền đặc biệt, có giám sát và thời hạn rõ ràng khi cách chẩn đoán thông thường không đủ. Đây không phải quyền vĩnh viễn cho toàn đội.
+**Break-glass** is an exceptional, monitored, time-bounded privilege grant used when standard diagnostics fail. It is never permanent access for the whole team.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố production"] --> B["Thử metric, trace đã lọc, logs an toàn"]
-    B --> C{"Có thể tái hiện bằng dữ liệu giả?"}
-    C -- "Có" --> D["Debug trên staging/test, không dùng secret thật"]
-    C -- "Không" --> E["Đánh giá mức cần thiết và phạm vi bí mật"]
-    E --> F["Phê duyệt break-glass, MFA, quyền ít nhất và TTL"]
-    F --> G["Chỉ dùng kênh chẩn đoán được kiểm soát"]
-    G --> H["Audit truy cập, theo dõi lệnh/thao tác ở mức an toàn"]
-    H --> I["Thu hồi quyền, đóng endpoint và xác minh đóng"]
-    I --> J["Đánh giá dữ liệu đã quan sát; xử lý incident và retention"]
+    A["Detect production incident"] --> B["Try metrics, filtered traces, safe logs"]
+    B --> C{"Reproducible with fake data?"}
+    C -- "Yes" --> D["Debug in staging/test, no real secrets"]
+    C -- "No" --> E["Assess necessity and secret exposure scope"]
+    E --> F["Break-glass approval, MFA, least privilege, and TTL"]
+    F --> G["Use controlled diagnostic channel only"]
+    G --> H["Audit access, monitor commands/actions safely"]
+    H --> I["Revoke privileges, close endpoints, verify closure"]
+    I --> J["Assess observed data; handle incident and retention"]
 ```
 
-### 12.1. Checklist phê duyệt trước phiên debug
+### 12.1. Pre-session approval checklist
 
-1. Có **ticket/incident ID**, mục đích cụ thể và lý do phương án metric/trace/staging không đủ.
-2. Xác định ai là người **đề nghị, phê duyệt, thực hiện và giám sát**; áp dụng phân tách vai trò khi mức rủi ro đòi hỏi.
-3. Dùng **SSO/MFA**, access just-in-time và thời gian hết hạn; không cấp root/cluster-admin mặc định.
-4. Hạn chế **workload, namespace, host, container, phiên**, không mở port debug công khai.
-5. Xác định **dữ liệu nào được phép quan sát/thu**: ưu tiên metric, state tổng hợp và giả danh; không xem/copy password, token, pepper.
-6. Có kế hoạch rollback và giới hạn ảnh hưởng vận hành khi breakpoint tạm dừng thread.
-7. Kiểm soát nơi lưu tệp chẩn đoán, quyền tải xuống, chính sách xóa và quy trình incident nếu lộ bí mật.
-8. Ghi audit việc **cấp, sử dụng và thu hồi quyền**, không ghi nội dung mật khẩu/biến nhạy cảm vào chính audit.
+1. Valid **ticket/incident ID**, concrete purpose, and justification for why metrics/traces/staging are insufficient.
+2. Identify **requester, approver, operator, and reviewer**; apply separation of duties when risk requires it.
+3. Enforce **SSO/MFA**, just-in-time access, and expiration; never grant root/cluster-admin by default.
+4. Scope strictly to **workload, namespace, host, container, session**; never open public debug ports.
+5. Define **what data may be observed/collected**: favor metrics, aggregate state, and anonymized views; never read/copy passwords, tokens, or peppers.
+6. Have a rollback plan and bound operational impact when breakpoints pause threads.
+7. Control where diagnostic files land, download permissions, deletion policy, and leak incident workflow.
+8. Audit **granting, usage, and revocation** without logging password/sensitive variable values in the audit itself.
 
-### 12.2. Sau phiên debug
+### 12.2. After the debug session
 
-- Thu hồi quyền debug/exec, token tạm, port-forward và cấu hình inspector; kiểm tra rằng môi trường production **đã trở về trạng thái không bật debug**.
-- Xác định liệu có dump, screenshot, trace hay bản copy nào chứa bí mật; áp dụng retention/xóa theo chính sách.
-- Nếu có khả năng password/token/key đã lộ, đánh giá **rotation/revocation** thích hợp, ảnh hưởng tới user/session và nghĩa vụ thông báo.
-- Không tự động reset mọi mật khẩu chỉ vì một người được cấp debug; phải đánh giá **bằng chứng, phạm vi và rủi ro**. Nhưng cũng không coi “không thấy log bị sao chép” là chứng minh không có truy cập memory.
-- Cập nhật runbook để lần sau có thể chẩn đoán qua **telemetry an toàn hơn**, giảm nhu cầu debugger.
+- Revoke debug/exec access, temporary tokens, port-forwards, and inspector flags; verify production **returned to debug-disabled state**.
+- Determine whether dumps, screenshots, traces, or copies hold secrets; enforce retention/deletion per policy.
+- If passwords/tokens/keys may have been exposed, evaluate appropriate **rotation/revocation**, user/session impact, and notification obligations.
+- Never reset every password automatically just because someone held debug rights; evaluate **evidence, scope, and risk**. Equally, never treat “no copy log observed” as proof memory was never read.
+- Update runbooks so future issues can be diagnosed via **safer telemetry**, lowering debugger demand.
 
-## 13. Khi nghi ngờ debugger bị lạm dụng: phản ứng sự cố
+## 13. When debugger abuse is suspected: incident response
 
-Một endpoint debugger bất ngờ xuất hiện, Pod được cấp `SYS_PTRACE` không đúng chính sách, tiến trình phát sinh core dump không rõ lý do hoặc có phiên admin attach ngoài lịch phê duyệt đều là tín hiệu cần điều tra.
+An unexpected debugger endpoint appearing, a Pod granted `SYS_PTRACE` outside policy, an unexplained core dump, or an unapproved admin attach session are all signals requiring investigation.
 
-### 13.1. Các bước ứng phó ở mức phòng thủ
+### 13.1. Defensive response steps
 
-1. **Kích hoạt quy trình incident** với đội có thẩm quyền; khoanh vùng hệ thống/workload có nguy cơ.
-2. **Hạn chế truy cập mới** tới debugger/diagnostic channel theo cách không xóa bằng chứng không cần thiết.
-3. Bảo toàn audit về thay đổi cấu hình, quyền RBAC, identity của người vận hành, thời điểm kết nối/attach và artifact đã tạo; **không công khai dữ liệu bí mật**.
-4. Xác định loại secret có thể xuất hiện trong memory và **cửa sổ thời gian phơi lộ**: password đang verify, session token, reset token, pepper, service credentials.
-5. Thu hồi hoặc xoay vòng **token/khóa thực sự có nguy cơ**, theo plan không làm đứt xác thực toàn hệ thống một cách tùy tiện; password reset/rehash theo chính sách và đánh giá.
-6. Kiểm tra mở rộng: quyền host/container, remote debug flag, coredump, APM, backup và các bản sao khác.
-7. Cập nhật preventive/detective controls và báo cáo sự cố theo chính sách tổ chức/pháp luật áp dụng.
+1. **Activate incident response** with authorized teams; contain affected systems/workloads.
+2. **Restrict new access** to debugger/diagnostic channels without destroying needed forensic evidence.
+3. Preserve audits of configuration changes, RBAC rights, operator identity, attach/connection timestamps, and generated artifacts; **never expose secret data publicly**.
+4. Identify secrets potentially in memory and the **exposure time window**: passwords mid-verify, session tokens, reset tokens, peppers, service credentials.
+5. Revoke or rotate **truly at-risk tokens/keys** under a plan avoiding arbitrary system-wide auth breakage; handle password resets/rehashes per policy and risk assessment.
+6. Expand checks: host/container permissions, remote debug flags, coredumps, APM, backups, and other copies.
+7. Update preventive/detective controls and report per applicable organizational/legal policies.
 
-### 13.2. Các hậu quả không nên gộp chung
+### 13.2. Do not lump consequences together
 
-| Secret nghi bị lộ | Hướng xem xét |
+| Suspected exposed secret | Action to evaluate |
 | --- | --- |
-| Một **mật khẩu rõ** trong flow | Đánh giá phạm vi user/flow, yêu cầu reset khi phù hợp, cảnh báo và kiểm tra session |
-| Một số **password verifier** | Đánh giá khả năng dò offline, thuật toán/cost, DB/backup exposure và phản ứng credential incident |
-| **Pepper toàn hệ thống** | Xem xét phiên bản khóa, rotation và kế hoạch rehash/migration; có thể ảnh hưởng nhiều account |
-| **Session/refresh token** | Thu hồi/rotate token và session liên quan, kiểm tra dấu hiệu sử dụng bất thường |
-| **KMS/service credential** | Thu hồi/rotate credential, kiểm tra quyền truy cập và audit các thao tác hậu lộ |
-| **Salt** | Thường không phải secret; cần xét liệu lộ salt đi kèm verifier hay dữ liệu account khác |
+| A **cleartext password** in flow | Assess user/flow scope, force reset where warranted, alert and inspect sessions |
+| Some **password verifiers** | Assess offline cracking exposure, algorithm/cost, DB/backup exposure, and credential incident response |
+| **System-wide pepper** | Evaluate key versioning, rotation, and rehash/migration plans; can affect many accounts |
+| **Session/refresh tokens** | Revoke/rotate affected tokens and sessions, inspect for anomalous use |
+| **KMS/service credentials** | Revoke/rotate credentials, review permissions, and audit post-exposure actions |
+| **Salt** | Normally not secret; evaluate whether salt leaked alongside verifiers or other account data |
 
-**Không khẳng định debugger chắc chắn đã đọc bí mật chỉ vì có quyền attach.** Nhưng nếu có bằng chứng dump hoặc access, cũng không thể dựa vào password KDF để phủ nhận nguy cơ plaintext exposure.
+**Do not assert a debugger definitely read secrets merely because attach access existed.** Yet if dump or access evidence exists, you cannot rely on the password KDF to deny plaintext exposure risk.
 
-## 14. Kiểm thử và đánh giá cấu hình
+## 14. Testing and configuration assessment
 
-Không cần truy cập mật khẩu production để kiểm thử bảo vệ memory. Nên dùng **dữ liệu tổng hợp**, cấu hình production-like và bài kiểm tra có phạm vi được phê duyệt.
+Testing memory protections does not require touching production passwords. Use **synthetic data**, production-like configurations, and approved test scopes.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Kịch bản | Kiểm tra cần đạt | Dấu hiệu thất bại |
+| Scenario | Passing check | Failure signal |
 | --- | --- | --- |
-| Production image khởi chạy bình thường | Không bật remote inspector/JDWP/debug console | Cổng debug/flag vẫn xuất hiện |
-| Operator không có quyền debug | Bị từ chối attach/exec/heap dump theo policy | Có thể truy cập process memory hoặc tạo dump trái phép |
-| Quy trình break-glass được phê duyệt | Quyền chỉ cấp đúng scope/TTL, có audit | Quyền không tự hết hạn hoặc thiếu phê duyệt |
-| Pod service không privileged | Không có `CAP_SYS_PTRACE` hoặc host PID tùy policy | Debug capability được cấp ngoài yêu cầu |
-| Gặp crash trong auth service | Không tự xuất core dump chứa secret sang kho rộng | Dump tự gửi vào bucket/ticket công khai |
-| KDF verify trong môi trường test | Dùng mật khẩu giả; không log raw input/verifier | Password hoặc PHC string xuất hiện trong logs/traces |
-| Thực hiện reset thành công | Token đã dùng, password mới chỉ tồn tại khi cần, thông báo sau commit | Reset token/password xuất hiện trong dump/telemetry |
-| Mở APM/profiler | Chỉ thu field được phép và không capture request body | Tool ghi password/OTP/token/header nhạy cảm |
-| Credential/pepper KMS rotate | Key version và đường di trú được kiểm soát | Phải tắt kiểm tra password hoặc ghi key vào log |
-| Disable debugger rồi redeploy | Kiểm tra cấu hình đã được áp trên mọi instance | Một instance cũ tiếp tục bật debug |
-| User/session đồng thời, KDF tải cao | Giới hạn tài nguyên và timeout hợp lý | Breakpoint gây treo pool hoặc bypass rate limiting |
-| Thu hồi quyền tạm sau incident | Thông tin cấp quyền/audit còn, quyền thực thi bị thu hồi | Token/role debug vẫn còn hiệu lực |
+| Production image boots normally | Remote inspector/JDWP/debug console disabled | Debug ports/flags still present |
+| Operator without debug rights | Attach/exec/heap dump denied per policy | Can access process memory or trigger unauthorized dumps |
+| Approved break-glass workflow | Access scoped strictly with TTL and audit | Permissions fail to expire or lack approval |
+| Non-privileged service pod | No `CAP_SYS_PTRACE` or host PID per policy | Debug capability granted unnecessarily |
+| Auth service crash | Does not emit secret-bearing core dumps to broad stores | Dumps auto-shipped to public buckets/tickets |
+| KDF verify in test env | Uses dummy passwords; no raw input/verifier logged | Passwords or PHC strings appear in logs/traces |
+| Successful password reset | Token consumed, new password transient, notification post-commit | Reset token/password appears in dumps/telemetry |
+| APM/profiler enabled | Captures only allowed fields, no request bodies | Tool records passwords/OTPs/tokens/sensitive headers |
+| KMS credential/pepper rotation | Key versions and migration path controlled | Must disable password checks or log keys |
+| Disable debugger and redeploy | Configuration verified across all instances | Stale instance keeps debug enabled |
+| Concurrent users/sessions, heavy KDF load | Resource bounds and timeouts sensible | Breakpoints stall pools or bypass rate limits |
+| Post-incident temp access revocation | Grant/audit records kept, execution rights revoked | Debug token/role remains valid |
 
-### 14.2. Test phát hiện secret đi qua log/telemetry
+### 14.2. Testing to detect secrets traversing logs/telemetry
 
-Trong môi trường **sandbox đã cấp phép**, dùng một chuỗi **canary giả** để kiểm tra đường đi:
+In an **authorized sandbox environment**, use a **synthetic canary** string to trace paths:
 
 ```text
 CANARY_VALUE = "DEMO_ONLY_NOT_A_REAL_PASSWORD"
 
-1. Gửi một request thử nghiệm chứa canary tới service test.
-2. Kiểm tra access logs, app logs, error tracker và traces.
-3. Kiểm tra diagnostic events chỉ có flow_id/outcome/latency bucket.
-4. Giả lập timeout, exception và retry trong KDF/provider/DB.
-5. Nếu canary xuất hiện ở bất kỳ sink nào không được phép:
-   đánh dấu rò rỉ dữ liệu, sửa tại nguồn trước khi triển khai.
+1. Send a test request containing the canary to the test service.
+2. Inspect access logs, app logs, error trackers, and traces.
+3. Verify diagnostic events contain only flow_id/outcome/latency bucket.
+4. Simulate timeouts, exceptions, and retries in KDF/provider/DB.
+5. If the canary appears in any unauthorized sink:
+   flag a data leak and fix at the source before deployment.
 ```
 
-**Không chạy phép thử này với mật khẩu thật hoặc trên production khi chưa được phê duyệt.** Mục tiêu chính là phát hiện thiết kế tự sao chép bí mật sang telemetry; không phải chứng minh một debugger đặc quyền không thể đọc memory.
+**Never run this test with real passwords or in unapproved production.** The primary goal is catching designs that auto-copy secrets into telemetry, not proving a privileged debugger cannot read memory.
 
-### 14.3. Kiểm thử zeroization đúng mức
+### 14.3. Testing zeroization proportionally
 
-Với mã native có secure buffers, có thể kiểm thử rằng vùng nhớ **được quản lý cụ thể** đã được ghi đè sau thao tác và không bị compiler loại bỏ. Với Python/JavaScript/Java, không kết luận “không còn secret trong RAM” chỉ vì một object không còn reference hoặc một `bytearray` đã thành zero.
+For native code with secure buffers, you can verify that **specifically managed memory** was overwritten post-operation and not removed by the compiler. For Python/JavaScript/Java, never conclude “no secrets remain in RAM” merely because an object lost references or a `bytearray` became zeros.
 
-Nếu mục tiêu threat model là chống memory forensic sau crash hoặc máy chủ bị chiếm, hãy đánh giá **native secure memory, protected execution environment, KMS/HSM, isolation, swap/dump policy** và giới hạn của mỗi biện pháp, không dựa vào một unit test GC.
+If your threat model targets post-crash memory forensics or host compromise, evaluate **native secure memory, protected execution environments, KMS/HSM, isolation, and swap/dump policies** alongside each control's limits rather than relying on a GC unit test.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mật khẩu đã hash bằng Argon2id nên debugger không thể thấy plaintext.” | Mật khẩu rõ vẫn cần có mặt khi ứng dụng nhận và verify. |
-| “TLS bảo vệ mật khẩu kể cả sau khi request được giải mã.” | TLS bảo vệ đường truyền; plaintext có thể có trong memory endpoint. |
-| “Chỉ có read-only debugger, không có nguy cơ điều khiển.” | Nhiều debugger/inspector có thể thay đổi trạng thái hoặc thực thi mã. |
-| “Tắt Node inspector nghĩa là không thể dump memory.” | Còn quyền OS/heap diagnostic/crash dump và đường khác. |
-| “Bind debug endpoint ở localhost là đủ.” | Local users, port forwarding và namespace/config vẫn thuộc threat model. |
-| “Pod không privileged thì host admin không đọc được gì.” | Container hardening giúp giảm rủi ro, không vượt được mọi quyền kernel/host. |
-| “Chỉ user root mới có thể attach process.” | Quyền tùy UID, OS policy, capabilities, protected process và namespaces. |
-| “Salt là secret nên chỉ cần giấu salt.” | Salt thường public; password/pepper/token mới cần bảo vệ bí mật, verifier cũng nhạy cảm. |
-| “Password hash trong dump tương đương password rõ.” | Hash hỗ trợ thử offline; plaintext có thể cho phép dùng ngay. |
-| “Pepper ở env nên không nằm trong RAM.” | Environment/config secret có thể nằm trong process memory/diagnostics. |
-| “Dùng KMS nghĩa là memory debugger không còn rủi ro.” | KMS có thể bảo vệ key không xuất ra, nhưng app vẫn xử lý input/output và có quyền gọi service. |
-| “Xóa biến Python bằng `del` đã xóa mật khẩu khỏi RAM.” | Chỉ xóa reference; GC và các bản sao có thể còn. |
-| “Ghi zero vào một `bytearray` xóa mọi bản sao.” | Chỉ ghi đè buffer đó; có thể có immutable/native copies và dump trước đó. |
-| “Chặn core dump bằng `ulimit` ở terminal là đủ cho mọi service.” | Service manager/runtime có thể dùng cấu hình khác; phải kiểm tra thực tế. |
-| “Heap dump chỉ để debug performance, không có PII.” | Có thể chứa chuỗi, tokens và object nhạy cảm. |
-| “APM chỉ thu metrics, không thể làm lộ mật khẩu.” | Một số cấu hình thu request body, exception locals hoặc memory snapshots. |
-| “Debugger trong production chỉ cần xin phép một lần.” | Cần scope, thời hạn, phê duyệt, audit và thu hồi sau mỗi lần. |
-| “Không có log đọc secret nghĩa là không thể đã bị đọc.” | Truy cập memory có thể không được ghi chi tiết; cần điều tra và đánh giá rủi ro. |
-| “Tăng bcrypt/Argon2id cost sẽ bảo vệ khỏi admin đọc process memory.” | KDF chống đoán offline; không làm plaintext vô hình trước debugger. |
-| “Không bao giờ cần debug để vận hành an toàn.” | Có thể cần trong incident hiếm gặp; phải ưu tiên phương án ít nhạy cảm và break-glass có kiểm soát. |
+| “Passwords are hashed with Argon2id so debuggers cannot see plaintext.” | Cleartext passwords still must be present when the app receives and verifies them. |
+| “TLS protects passwords even after the request is decrypted.” | TLS protects transit; plaintext can exist in endpoint memory. |
+| “Read-only debuggers carry no control risk.” | Many debuggers/inspectors can mutate state or execute code. |
+| “Disabling Node inspector means memory cannot be dumped.” | OS/heap diagnostics/crash dumps and other paths still exist. |
+| “Binding debug endpoints to localhost is enough.” | Local users, port forwarding, and namespace/config issues remain in scope. |
+| “Non-privileged pods mean the host admin cannot read anything.” | Container hardening reduces risk; it does not override kernel/host privileges. |
+| “Only root can attach to processes.” | Rights depend on UID, OS policy, capabilities, protected processes, and namespaces. |
+| “Salt is a secret so just hide the salt.” | Salts are usually public; passwords/peppers/tokens need secrecy, and verifiers remain sensitive. |
+| “A password hash in a dump equals a cleartext password.” | Hashes enable offline guessing; plaintext allows immediate use. |
+| “Pepper is in env so it isn't in RAM.” | Environment/config secrets can sit in process memory/diagnostics. |
+| “Using KMS means memory debuggers pose zero risk.” | KMS can keep keys unexported, yet the app handles inputs/outputs and holds service call rights. |
+| “Deleting a Python variable with `del` erases the password from RAM.” | Drops reference only; GC and copies may persist. |
+| “Zeroing one `bytearray` erases all copies.” | Overwrites only that buffer; immutable/native copies and earlier dumps may remain. |
+| “Blocking core dumps via `ulimit` in a terminal covers all services.” | Service managers/runtimes may apply different configs; verify live behavior. |
+| “Heap dumps are only for performance debugging, no PII.” | Can contain strings, tokens, and sensitive objects. |
+| “APM only collects metrics, never leaking passwords.” | Some configs capture request bodies, exception locals, or memory snapshots. |
+| “Production debugging needs approval only once.” | Needs scope, expiration, approval, auditing, and post-session revocation every time. |
+| “No secret-read log proves it couldn't have been read.” | Memory access may go unlogged in detail; investigate and assess risk. |
+| “Raising bcrypt/Argon2id cost stops admins from reading process memory.” | KDF slows offline guessing; it does not make plaintext invisible to debuggers. |
+| “Safe operations never need debugging.” | Rare incidents may require it; prefer less sensitive tools and controlled break-glass. |
 
-## 16. Bài tập tình huống có hướng giải
+## 16. Worked case-study exercises
 
-### Bài 1 — Argon2id và breakpoint
+### Exercise 1 — Argon2id and breakpoints
 
-**Đề:** DB chỉ lưu Argon2id PHC string, nhưng developer có quyền đặt breakpoint trước `verify(candidate, stored_hash)` trên production. Vì sao vẫn có rủi ro lộ mật khẩu?
+**Prompt:** The DB stores only Argon2id PHC strings, yet a developer has permission to set a breakpoint before `verify(candidate, stored_hash)` in production. Why is there still a password leak risk?
 
-**Hướng giải:** `candidate` là mật khẩu người dùng vừa nhập và có thể nằm trong biến local/buffer. Argon2id chỉ làm chậm **đoán mật khẩu từ verifier**, không che plaintext khỏi người đã có quyền đọc memory của service.
+**Solution guide:** `candidate` is the user's newly entered password and may sit in local variables/buffers. Argon2id only slows **guessing passwords from verifiers**; it does not hide plaintext from someone already authorized to read service memory.
 
-### Bài 2 — Debugger chỉ đọc?
+### Exercise 2 — Read-only debugger?
 
-**Đề:** Một đề xuất cấp remote debugger cho support với mô tả “chỉ xem biến, không có quyền admin”. Điều gì cần xác minh trước?
+**Prompt:** A proposal grants a remote debugger to support described as “inspect variables only, no admin rights.” What must be verified first?
 
-**Hướng giải:** Xem giao thức/runtime có thể **evaluate expression, gọi hàm, sửa biến hoặc thực thi mã** không; cơ chế authentication, mạng, thời hạn, audit, đặc quyền host và quy định không xem secret. Nên ưu tiên dashboard có allowlist field thay vì cấp debugger cho support.
+**Solution guide:** Check whether the protocol/runtime allows **evaluating expressions, calling functions, modifying variables, or executing code**; check auth mechanisms, network exposure, TTL, auditing, host privileges, and rules barring viewing secrets. Prefer allowlist-field dashboards over granting debuggers to support.
 
-### Bài 3 — Heap dump gửi qua ticket
+### Exercise 3 — Heap dumps sent via tickets
 
-**Đề:** Khi login bị lỗi, một JVM auth service tạo heap dump và tự đính kèm vào ticket hỗ trợ có quyền đọc rộng. Hãy nêu rủi ro và sửa.
+**Prompt:** When login fails, a JVM auth service generates a heap dump and auto-attaches it to widely readable support tickets. Identify the risks and fix.
 
-**Hướng giải:** Dump có thể chứa password, verifier, token, pepper và request body. Cần ngừng tự động gửi, dùng metrics/staging, phê duyệt riêng khi cần dump, mã hóa và giới hạn quyền/retention, đánh giá những artifact đã bị chia sẻ.
+**Solution guide:** Dumps may contain passwords, verifiers, tokens, peppers, and request bodies. Stop auto-attaching, use metrics/staging, require separate approval when dumps are needed, encrypt and restrict permissions/retention, and assess already-shared artifacts.
 
-### Bài 4 — Một `bytearray` đã zero
+### Exercise 4 — One zeroed `bytearray`
 
-**Đề:** Python code xóa sạch `bytearray` sau verify và tuyên bố “mọi bản sao password đều đã biến mất”. Kết luận đúng không?
+**Prompt:** Python code zeroes a `bytearray` after verify and claims “all copies of the password are gone.” Is that conclusion valid?
 
-**Hướng giải:** Không. Hàm chỉ ghi đè **buffer cụ thể**. Python `str`/`bytes`, HTTP framework, thư viện native hoặc snapshot có thể giữ bản sao. Zeroization là best effort, không thay quyền debug tối thiểu.
+**Solution guide:** No. The function overwrote only **that specific buffer**. Python `str`/`bytes`, the HTTP framework, native libraries, or snapshots may still hold copies. Zeroization is best effort, not a substitute for minimal debug rights.
 
-### Bài 5 — `CAP_SYS_PTRACE` trong container
+### Exercise 5 — `CAP_SYS_PTRACE` in containers
 
-**Đề:** Một đội bật quyền `CAP_SYS_PTRACE` cho mọi Pod để debugger dễ attach khi có sự cố. Vì sao đây là cấu hình rủi ro?
+**Prompt:** A team enables `CAP_SYS_PTRACE` on all Pods so debuggers attach easily during outages. Why is this risky?
 
-**Hướng giải:** Tăng đặc quyền truy cập process memory theo phạm vi kernel/runtime cho phép. Chỉ cấp trong tình huống được phê duyệt với thời hạn và scope nhỏ; bình thường drop capability, tách workload/namespace và kiểm soát RBAC/debug containers.
+**Solution guide:** Increases privileges to access process memory within kernel/runtime scope. Grant only in approved, short-lived, tightly scoped cases; normally drop capabilities, isolate workloads/namespaces, and govern RBAC/debug containers.
 
-### Bài 6 — Pepper lưu trong KMS
+### Exercise 6 — Pepper stored in KMS
 
-**Đề:** Service gọi KMS lấy pepper rồi cache ở biến global để tăng tốc. Có thể kết luận pepper không bao giờ nằm trong RAM của service không?
+**Prompt:** A service calls KMS to fetch a pepper and caches it in a global variable for speed. Can we conclude the pepper never sits in service RAM?
 
-**Hướng giải:** Không. Nếu KMS trả **key material** cho ứng dụng, pepper có thể tồn tại trong RAM, thậm chí rất lâu vì cache. Một thiết kế để KMS/HSM thực hiện thao tác bên trong có thể giảm key export nhưng vẫn cần đánh giá dữ liệu đầu vào, quyền gọi API và failure modes.
+**Solution guide:** No. If KMS returns **key material** to the application, the pepper resides in RAM—potentially very long-term due to caching. Having KMS/HSM run operations internally reduces key export, yet still requires evaluating inputs, API call privileges, and failure modes.
 
-### Bài 7 — Node inspector trên production
+### Exercise 7 — Node inspector in production
 
-**Đề:** Một microservice Node.js được triển khai với `--inspect` và được port-forward khi cần debug. Biện pháp nào nên đặt trước?
+**Prompt:** A Node.js microservice deploys with `--inspect` and is port-forwarded when debugging is needed. What controls should come first?
 
-**Hướng giải:** Ưu tiên **không bật inspector mặc định ở production**; dùng telemetry an toàn/staging. Nếu incident thật sự cần, phê duyệt break-glass, giới hạn scope/TTL/người có quyền, xác minh bind/forward/network và audit; tắt endpoint/thu hồi quyền sau phiên.
+**Solution guide:** Prefer **keeping inspector disabled by default in production**; use safe telemetry/staging. If an incident genuinely requires it, enforce break-glass approval, scope/TTL/authorized users, verify bind/forward/network rules and auditing, and turn off/revoke afterward.
 
-### Bài 8 — Mật khẩu hay password verifier nhạy cảm hơn?
+### Exercise 8 — Password versus password verifier sensitivity
 
-**Đề:** Dump chứa một password rõ và một Argon2id verifier của người khác. Có nên xem hai dữ liệu này có cùng hậu quả?
+**Prompt:** A dump contains one cleartext password and someone else's Argon2id verifier. Should both be treated as having identical consequences?
 
-**Hướng giải:** Không. Password rõ có thể được thử sử dụng trực tiếp, trong khi verifier thường cần **đoán offline** dựa trên KDF/cost. Cả hai là dữ liệu nhạy cảm nhưng mức tác động, phạm vi ứng phó và khả năng lợi dụng khác nhau.
+**Solution guide:** No. A cleartext password can be tried directly, whereas a verifier normally requires **offline guessing** governed by KDF/cost. Both are sensitive data, yet impact, response scope, and immediate exploitability differ.
 
-### Bài 9 — Debugger không mở, nhưng core dump vẫn có
+### Exercise 9 — Debugger closed, yet core dumps remain
 
-**Đề:** Team xác nhận không có port JDWP/inspector mở, nhưng hệ thống vẫn tự tạo core dump khi auth process crash. Việc tắt remote debugger đã giải quyết toàn bộ memory exposure chưa?
+**Prompt:** The team confirms no JDWP/inspector ports are open, yet the system still auto-writes core dumps when the auth process crashes. Did disabling the remote debugger eliminate memory exposure?
 
-**Hướng giải:** Chưa. Core dump có thể sao chép memory ra file. Cần kiểm tra policy của OS/service manager/crash reporter, nơi lưu/retention và quyền đọc dump. Không đồng nhất remote debugger với mọi cơ chế lấy memory.
+**Solution guide:** No. Core dumps can copy memory to files. Check OS/service manager/crash reporter policies, dump paths/retention, and read permissions. Do not equate remote debuggers with every memory-extraction path.
 
-### Bài 10 — Tạo audit cho KDF latency
+### Exercise 10 — Auditing KDF latency
 
-**Đề:** Muốn đo p95 latency Argon2id nhưng kỹ sư định log cả `candidate_password` và PHC hash để biết account nào chậm. Có cách an toàn hơn?
+**Prompt:** Wanting to measure Argon2id p95 latency, an engineer plans to log both `candidate_password` and PHC hash to see which account is slow. Is there a safer way?
 
-**Hướng giải:** Ghi `flow_id`, nhóm thuật toán/cost hoặc policy version, latency bucket, outcome và instance ID theo allowlist; dùng aggregate metrics và test trên dữ liệu giả. Không log password, verifier, pepper, token hay full request.
+**Solution guide:** Record `flow_id`, algorithm family/cost or policy version, latency bucket, outcome, and instance ID via an allowlist; use aggregate metrics and test on synthetic data. Never log passwords, verifiers, peppers, tokens, or full requests.
 
-### Bài 11 — Breakpoint gây timeout MFA
+### Exercise 11 — Breakpoint causing MFA timeouts
 
-**Đề:** Debugger dừng nhiều thread trong production, khiến OTP hết hạn và request login bị treo. Điều gì bị bỏ sót trong quy trình cấp quyền?
+**Prompt:** A debugger pauses multiple threads in production, expiring OTPs and hanging login requests. What was missed in the approval workflow?
 
-**Hướng giải:** Chỉ đánh giá khả năng đọc dữ liệu mà bỏ qua **tác động vận hành**. Cần xác định concurrency, timeout, số user bị ảnh hưởng, hướng rollback, maintenance/traffic isolation và ưu tiên debug staging hoặc trace đã lọc.
+**Solution guide:** It assessed data-read risk while ignoring **operational impact**. Account for concurrency, timeouts, affected user count, rollback, maintenance/traffic isolation, and prefer staging or filtered traces.
 
-### Bài 12 — Ứng phó sau memory snapshot
+### Exercise 12 — Responding after a memory snapshot
 
-**Đề:** Một snapshot có thể đã được một người không có thẩm quyền tải xuống. Trong đó có session token, pepper và password hash. Có nên chỉ thay password hashing cost rồi đóng sự cố?
+**Prompt:** A snapshot may have been downloaded by an unauthorized party. It contained session tokens, a pepper, and password hashes. Should we just change the password hashing cost and close the incident?
 
-**Hướng giải:** Không. Cần điều tra phạm vi và bảo toàn bằng chứng; **thu hồi session/token** liên quan, đánh giá key/pepper rotation, KDF/cost và password rehash/reset strategy; kiểm soát quyền snapshot/dump, audit và quy trình thông báo theo chính sách. Tăng cost không vô hiệu hóa token/pepper đã lộ.
+**Solution guide:** No. Investigate scope and preserve evidence; **revoke affected sessions/tokens**, evaluate key/pepper rotation, KDF/cost, and password rehash/reset strategies; tighten snapshot/dump permissions, audits, and notification workflows per policy. Raising cost does not invalidate already-exposed tokens/peppers.
 
-## 17. Checklist triển khai và tiêu chí hoàn thành
+## 17. Implementation checklist and completion criteria
 
-- [ ] Đã lập bản đồ các nơi password, token, pepper, verifier và KMS credentials có thể xuất hiện trong memory.
-- [ ] Phân biệt rủi ro **plaintext đang xử lý** với rủi ro **verifier bị đánh cắp để đoán offline**.
-- [ ] Production không bật Node inspector, JDWP, debugpy/interactive console hoặc remote debug endpoint nếu không có phê duyệt.
-- [ ] Người dùng support/operator bình thường chỉ có quyền **metrics, logs và audit đã giảm dữ liệu**, không có debugger quyền rộng.
-- [ ] Quyền debug/heap dump được cấp theo **least privilege, MFA, phê duyệt, scope, TTL và audit**.
-- [ ] Đã hạn chế OS process attach theo nền tảng: user isolation, `ptrace`/capabilities/dumpable policy hoặc cơ chế tương đương.
-- [ ] Kubernetes/containers không chạy privileged tùy tiện, không cấp `SYS_PTRACE`; RBAC kiểm soát `exec`, ephemeral containers và host access.
-- [ ] Core dump/heap dump/crash reporter được tắt hoặc kiểm soát chặt trên dịch vụ xử lý secret; nơi lưu có encryption/quyền/retention phù hợp.
-- [ ] Không chứa mật khẩu, verifier, reset/session token hoặc pepper trong logs/traces/APM/request body dumps.
-- [ ] Mật khẩu tồn tại trong luồng xử lý ngắn nhất khả thi, tránh sao chép vào globals, caches và closures lâu dài.
-- [ ] Nếu dùng zeroization, chỉ công bố **phạm vi vùng nhớ được bảo vệ**, không hứa GC xóa mọi bản sao.
-- [ ] KMS/HSM và pepper được triển khai theo threat model, không khẳng định mọi key đều không thể xuất vào RAM.
-- [ ] Giới hạn mật khẩu đầu vào, chi phí và số lượng KDF đồng thời; debugger không làm giảm salt/cost hoặc bỏ MFA.
-- [ ] Có phương án chẩn đoán bằng staging/dữ liệu giả, histogram, status enum và flow ID trước khi cần debugger.
-- [ ] Khi phải debug production, có **break-glass runbook** và kế hoạch thu hồi quyền/đóng endpoint.
-- [ ] Có kiểm thử production-like cho debug flags, OS/container policies, dump retention, log leakage và truy cập trái phép.
-- [ ] Có kế hoạch incident response nếu memory snapshot/secret bị lộ: xác định phạm vi, revoke/rotate đúng loại dữ liệu, kiểm soát bản sao.
-- [ ] Đã đánh giá pháp lý/quyền riêng tư và retention cho những artifact chẩn đoán có thể chứa dữ liệu cá nhân.
+- [ ] Mapped where passwords, tokens, peppers, verifiers, and KMS credentials can appear in memory.
+- [ ] Distinguished **in-flight plaintext** risk from **stolen-verifier offline guessing** risk.
+- [ ] Production disables Node inspector, JDWP, `debugpy`/interactive consoles, and remote debug endpoints unless approved.
+- [ ] Standard support/operators have access only to **metrics, logs, and data-minimized audits**, not broad debuggers.
+- [ ] Debug/heap-dump rights granted via **least privilege, MFA, approval, scope, TTL, and audit**.
+- [ ] Restricted OS process attach per platform: user isolation, `ptrace`/capabilities/dumpable policies, or equivalents.
+- [ ] Kubernetes/containers avoid arbitrary privileged mode and `SYS_PTRACE`; RBAC governs `exec`, ephemeral containers, and host access.
+- [ ] Core dumps/heap dumps/crash reporters disabled or tightly controlled on secret-handling services; storage uses appropriate encryption/permissions/retention.
+- [ ] No passwords, verifiers, reset/session tokens, or peppers in logs/traces/APM/request-body dumps.
+- [ ] Passwords live in processing flows as briefly as practical; avoid copying into globals, caches, and long-lived closures.
+- [ ] If zeroization is used, state only **the covered buffer scope** without promising GC erases all copies.
+- [ ] KMS/HSM and peppers implemented per threat model, without claiming no keys can ever enter RAM.
+- [ ] Bounded input passwords, costs, and concurrent KDFs; debuggers never justify weakening salts/costs or skipping MFA.
+- [ ] Diagnostics via staging/synthetic data, histograms, status enums, and flow IDs prioritized before debuggers.
+- [ ] When production debugging is unavoidable, maintain a **break-glass runbook** and revocation/port-closure plan.
+- [ ] Production-like tests cover debug flags, OS/container policies, dump retention, log leaks, and unauthorized access.
+- [ ] Incident response plan covers memory snapshot/secret leaks: scoping, targeted revocation/rotation, copy containment.
+- [ ] Legal/privacy and retention requirements assessed for diagnostic artifacts potentially holding personal data.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được vì sao **debugger access là một đặc quyền nhạy cảm** đối với hệ thống password hashing: mật khẩu/token/pepper có thể hiện diện trong RAM ngay cả khi DB chỉ lưu KDF verifier, heap/core dump tạo bản sao lâu dài, zeroization trong GC chỉ giảm thiểu được một phần. Bạn cũng thiết kế được các lớp phòng vệ thực tế — không mở remote debugging mặc định, giới hạn quyền OS/container, dùng telemetry đã làm sạch, break-glass có thời hạn và ứng phó khi phát hiện memory exposure — **mà không nhầm lẫn bảo vệ secret trong memory với chống dò đoán offline**.
+**Completion criteria:** You can explain why **debugger access is a sensitive privilege** for password hashing systems: passwords/tokens/peppers can reside in RAM even when the DB holds only KDF verifiers, heap/core dumps create durable copies, and zeroization under GC offers only partial mitigation. You can also design practical defensive layers—keeping remote debugging off by default, restricting OS/container privileges, using sanitized telemetry, time-bounded break-glass, and incident response for memory exposure—**without confusing secret protection in memory with offline guessing resistance**.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý vòng đời secret, phân quyền, luân chuyển và hạn chế lộ dữ liệu.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id/bcrypt/scrypt/PBKDF2, salt, cost và pepper.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi log, kiểm soát quyền và bảo vệ audit.
-- [Linux `ptrace(2)` manual](https://man7.org/linux/man-pages/man2/ptrace.2.html): cơ chế quan sát/điều khiển tiến trình và các kiểm tra quyền.
-- [Linux `core(5)` manual](https://man7.org/linux/man-pages/man5/core.5.html): cấu hình core dump và các điều kiện tạo dump.
-- [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): kiểm soát đặc quyền, capabilities và cấu hình container.
-- [Kubernetes Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): các khả năng debug Pod và ephemeral container cần được quản lý quyền.
-- [Node.js — Debugging](https://nodejs.org/en/learn/command-line/debugging): hướng dẫn/debugging và các lưu ý khi sử dụng Inspector.
-- [Python `pdb` documentation](https://docs.python.org/3/library/pdb.html): debugger tương tác và những khả năng chẩn đoán của runtime.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle management, access control, rotation, and leak mitigation.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id/bcrypt/scrypt/PBKDF2, salts, costs, and peppers.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to exclude from logs, access control, and audit protection.
+- [Linux `ptrace(2)` manual](https://man7.org/linux/man-pages/man2/ptrace.2.html): process observation/control mechanisms and permission checks.
+- [Linux `core(5)` manual](https://man7.org/linux/man-pages/man5/core.5.html): core dump configuration and generation conditions.
+- [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): controlling privileges, capabilities, and container settings.
+- [Kubernetes Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): Pod debugging features and ephemeral containers requiring access governance.
+- [Node.js — Debugging](https://nodejs.org/en/learn/command-line/debugging): debugging guide and caveats when using Inspector.
+- [Python `pdb` documentation](https://docs.python.org/3/library/pdb.html): interactive debugger and runtime diagnostic capabilities.

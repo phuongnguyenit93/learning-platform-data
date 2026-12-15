@@ -1,32 +1,32 @@
-# Object access qua export: Phân quyền đến từng bản ghi và từng trường dữ liệu
+# Object Access via Export: Authorizing Every Record and Every Field
 
-Trong nhiều hệ thống, màn hình danh sách chỉ hiển thị những đối tượng mà người dùng được phép xem. Tuy nhiên, nút **Export CSV/Excel/PDF** có thể gọi một endpoint khác, chạy một truy vấn rộng hơn hoặc tạo tác vụ nền bằng tài khoản dịch vụ có quyền lớn. Khi đó, dữ liệu của người dùng khác hoặc tenant khác có thể bị xuất ra tệp ngay cả khi giao diện đã lọc đúng.
+In many systems, list views display only the objects a user is allowed to see. However, an **Export CSV/Excel/PDF** button may invoke a different endpoint, execute a broader query, or spawn a background job under a highly privileged service account. When that happens, another user's or another tenant's data can be written into the exported file even though the UI filtered the list correctly.
 
-**Object-level authorization khi export** nghĩa là quyền xuất dữ liệu phải được kiểm tra **trên từng đối tượng nằm trong tập kết quả thực tế**, bên cạnh quyền gọi chức năng export, giới hạn tenant, phạm vi các trường và ngữ cảnh thực thi. Một file xuất là **bản sao dữ liệu** có thể tải xuống, chia sẻ hoặc tồn tại sau khi role thay đổi; vì vậy phải bảo vệ cả lúc **yêu cầu export, tạo file và tải file**.
+**Object-level authorization during export** means export permissions must be verified **on every individual object included in the actual result set**, alongside permission to invoke the export feature, tenant limits, allowed fields, and execution context. An exported file is a **copy of the data** that can be downloaded, shared, or survive role changes; therefore, protection is required when **requesting the export, generating the file, and downloading the file**.
 
-Bài này thuộc chương **Object-level** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung kết hợp phân quyền theo **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi ở server, quản lý policy, kiểm toán và kiểm thử lỗi truy cập, đặc biệt là **BOLA/IDOR qua endpoint export**.
+This lesson belongs to the **Object-level** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It integrates authorization across **subject – action – resource – context**, RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access-flaw testing — especially **BOLA/IDOR via export endpoints**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài, bạn có thể:
+Upon completing this lesson, you can:
 
-1. Phân biệt **quyền sử dụng chức năng export** với **quyền đọc từng object** và **quyền xuất từng trường**.
-2. Xác định các object thật thuộc một export: bản ghi, bản ghi liên kết, dữ liệu tổng hợp, file/job kết quả.
-3. Thiết kế truy vấn chỉ xuất dữ liệu thuộc đúng tenant và phạm vi ownership, ACL, role, classification đã được cấp.
-4. Xử lý export theo danh sách ID, điều kiện lọc, export toàn bộ, truy vấn nhiều bảng và export bất đồng bộ.
-5. Giữ quyền an toàn khi role/ACL/tenant thay đổi giữa lúc tạo job, chạy job và tải file.
-6. Kiểm thử BOLA/IDOR, lỗi phân trang, lọc nhầm dữ liệu, file-link enumeration, CSV injection và các đường lỗi PIP/PDP.
+1. Distinguish **permission to use the export function** from **permission to read each object** and **permission to export each field**.
+2. Identify the real objects involved in an export: records, linked records, aggregated data, and resulting files/jobs.
+3. Design queries that export only data within the granted tenant, ownership, ACL, role, and classification scope.
+4. Handle exports by ID list, filter criteria, "all results," multi-table joins, and asynchronous exports.
+5. Maintain authorization safety when roles/ACLs/tenants change between job creation, job execution, and file download.
+6. Test for BOLA/IDOR, pagination bugs, misfiltered data, file-link enumeration, CSV injection, and PIP/PDP failure paths.
 
-## 2. Tại sao export là đường tấn công object-level đặc biệt?
+## 2. Why Export Is a Special Object-Level Attack Surface
 
-Giả sử ứng dụng quản lý báo cáo cho tenant `north` và `south`:
+Suppose an app manages reports for tenants `north` and `south`:
 
-- Alice là `viewer` ở `north`, chỉ xem được báo cáo được chia sẻ cho nhóm của mình.
-- Báo cáo `N-101` thuộc `north` và được chia sẻ với Alice.
-- Báo cáo `N-102` cũng thuộc `north` nhưng chỉ owner được đọc.
-- Báo cáo `S-201` thuộc `south`.
+- Alice is a `viewer` in `north` and can view only reports shared with her team.
+- Report `N-101` belongs to `north` and is shared with Alice.
+- Report `N-102` also belongs to `north` yet is readable only by its owner.
+- Report `S-201` belongs to `south`.
 
-Giao diện `GET /reports` trả đúng duy nhất `N-101`. Nhưng API:
+The UI `GET /reports` properly returns only `N-101`. Yet the API:
 
 ```http
 POST /api/reports/export
@@ -36,90 +36,90 @@ Content-Type: application/json
 {"reportIds":["N-101","N-102","S-201"],"format":"csv"}
 ```
 
-nếu chỉ kiểm tra “Alice có role `viewer`” rồi truy vấn `WHERE id IN (...)`, có thể tạo file chứa cả ba báo cáo. Đây là lỗi **Broken Object Level Authorization (BOLA)**: quyền trên chức năng được kiểm tra sơ sài, còn **quyền trên từng đối tượng** bị bỏ qua.
+if it only checks "Alice has role `viewer`" and queries `WHERE id IN (...)`, can produce a file containing all three reports. This is a **Broken Object Level Authorization (BOLA)** flaw: function-level permission was checked superficially while **per-object permissions** were skipped.
 
-Các đặc điểm làm export có rủi ro cao:
+Characteristics making exports high-risk:
 
-| Đặc điểm | Nguy cơ |
+| Characteristic | Risk |
 |---|---|
-| Tập kết quả lớn, nhiều ID | Một lỗi predicate làm lộ hàng nghìn bản ghi thay vì một |
-| Truy vấn riêng với màn hình list | Filter owner/tenant/visibility bị bỏ qua ở đường export |
-| Dữ liệu gộp từ nhiều bảng | Join kéo theo trường/đối tượng chưa được cấp quyền |
-| File tồn tại lâu hơn request | Người đã mất quyền vẫn có thể tải tệp tạo trước đó |
-| Worker/service account có quyền rộng | Job chạy bằng danh tính hệ thống rồi bỏ qua quyền người yêu cầu |
-| Định dạng CSV/Excel | Ô dữ liệu có thể chứa nội dung nhạy cảm hoặc chuỗi kích hoạt công thức |
-| Link download/object storage | URL lộ hoặc ID job đoán được có thể mở quyền truy cập tệp |
+| Large result sets, many IDs | A single predicate bug leaks thousands of records instead of one |
+| Separate query from list view | Owner/tenant/visibility filters omitted in the export path |
+| Data joined across multiple tables | Joins pull in unauthorized columns or related objects |
+| Files outlive the request | Users who later lose access can still download previously created files |
+| Broadly privileged workers/service accounts | Jobs run under system identity and ignore requester permissions |
+| CSV/Excel formats | Cells can carry sensitive data or formula-triggering strings |
+| Download links / object storage | Leaked URLs or guessable job IDs open file access |
 
-**Ẩn nút Export trên giao diện không thay thế kiểm tra ở server.** Người dùng có thể tự gọi endpoint, thay filter, sửa danh sách ID hoặc truy cập trực tiếp đường download.
+**Hiding the Export button in the UI never replaces server-side checks.** Users can call the endpoint directly, alter filters, edit ID lists, or access download URLs directly.
 
-## 3. Mô hình phân quyền: Ba lớp phải cùng đúng
+## 3. Authorization Model: Three Layers Must All Be Right
 
-Một thiết kế export cần quyết định trên **ít nhất ba lớp**:
+An export design must make decisions across **at least three layers**:
 
-1. **Function-level:** Chủ thể có permission nghiệp vụ `report:export` để yêu cầu tạo file không?
-2. **Object-level:** Từng báo cáo trong file có thuộc tập object mà chủ thể được phép đọc/xuất không?
-3. **Field-level:** Những cột được đưa vào file có được phép xuất không, ví dụ `title` được phép nhưng `customerEmail` hoặc `internalNote` bị hạn chế?
+1. **Function-level:** Does the subject hold business permission `report:export` to request file generation?
+2. **Object-level:** Does every report in the file belong to the set of objects the subject may read/export?
+3. **Field-level:** Are the included columns permitted for export (e.g., `title` allowed while `customerEmail` or `internalNote` is restricted)?
 
-Một yêu cầu có thể được mô tả như sau:
+A request can be described as:
 
 ```text
-Subject: alice (identity từ server, active tenant = north)
+Subject: alice (server-verified identity, active tenant = north)
 Action: report:export
-Requested resource: collection reports, report IDs hoặc filter đã kiểm tra
-Effective resources: tập báo cáo thực mà truy vấn sẽ đưa vào file
-Context: session, assurance/MFA, policy version, mục đích và giới hạn export
+Requested resource: reports collection, validated report IDs or filters
+Effective resources: actual set of reports the query writes into the file
+Context: session, assurance/MFA, policy version, purpose, and export limits
 
-Permit chỉ khi:
-  Có quyền gọi report:export trong đúng tenant
-  AND điều kiện context (nếu có) thỏa
-  AND mỗi bản ghi được đưa vào file đều có quyền đọc/xuất tương ứng
-  AND từng trường được xuất nằm trong field policy
-  AND không có Deny ưu tiên, lỗi dữ liệu bắt buộc hoặc sai tenant
+Permit only when:
+  Authorized to invoke report:export in the exact tenant
+  AND context conditions (if any) hold
+  AND every record written to the file has corresponding read/export permission
+  AND every exported field is permitted by field policy
+  AND no overriding Deny, missing required data, or tenant mismatch exists
 ```
 
-**Permission không thay thế resource policy.** Người có `report:export` có thể vẫn bị từ chối với `N-102` vì không phải owner và không có ACL. Ngược lại, người có `report:read` trên `N-101` không tự có quyền tải dữ liệu hàng loạt nếu `report:export` là permission riêng.
+**Permission does not replace resource policy.** Someone holding `report:export` may still be denied `N-102` because they are neither owner nor ACL grantee. Conversely, holding `report:read` on `N-101` does not automatically grant bulk download rights if `report:export` is a separate permission.
 
-### Bảng quyết định minh họa
+### Illustrative Decision Table
 
-| Tình huống | `report:export` | Quyền trên object | Kết quả |
+| Scenario | `report:export` | Object permission | Result |
 |---|---|---|---|
-| Auditor được cấp export, xem `N-101` | Có | Có | Có thể xuất những trường được phép |
-| Auditor được cấp export, yêu cầu `N-102` private của người khác | Có | Không | Không được đưa `N-102` vào file |
-| Viewer xem được `N-101` nhưng không được export | Không | Có | Từ chối tạo export |
-| Admin tenant `north` chọn `S-201` tenant `south` | Có trong `north` | Sai tenant | Không xuất dữ liệu `south` |
-| Có quyền, nhưng field `customerEmail` cần quyền PII riêng | Có | Có trên report | Không xuất `customerEmail` nếu thiếu field policy |
-| PIP không trả được membership hoặc classification bắt buộc | Chưa xác minh an toàn | Không xác định | **Fail closed**, không tạo file chứa dữ liệu không kiểm chứng |
+| Auditor granted export, views `N-101` | Yes | Yes | May export permitted fields |
+| Auditor granted export, requests another's private `N-102` | Yes | No | Must not include `N-102` in file |
+| Viewer can view `N-101` yet lacks export | No | Yes | Reject export creation |
+| `north` tenant admin selects `south`'s `S-201` | Yes in `north` | Wrong tenant | Never export `south` data |
+| Authorized, yet `customerEmail` requires PII permission | Yes | Yes on report | Omit `customerEmail` if field policy lacks permission |
+| PIP fails to return required membership or classification | Unverified safely | Indeterminate | **Fail closed**; generate no file with unverified data |
 
-## 4. Định nghĩa “object” trong một export
+## 4. Defining the "Object" in an Export
 
-Resource không chỉ là ID xuất hiện trong request. Cần xác định **tất cả đối tượng và quan hệ mà kết quả tiết lộ**.
+The resource is not just the IDs appearing in the request. Identify **all objects and relationships exposed by the output**.
 
-| Kiểu export | Những đối tượng cần xét |
+| Export type | Objects to evaluate |
 |---|---|
-| Export một report | Bản ghi report, những trường report, dữ liệu con được thêm vào |
-| Export các ID do người dùng chọn | Mỗi ID, kể cả ID ở tenant khác hoặc ID không thuộc ACL |
-| Export theo filter, ví dụ “báo cáo tháng 11” | Mọi report thực sự khớp filter **sau khi áp giới hạn quyền** |
-| Export “All results” | Tập dữ liệu đủ quyền, không phải toàn database |
-| Export report cùng comment | Report và từng comment/attachment nếu có chính sách riêng |
-| Export thống kê | Các bản ghi nguồn hoặc tập dữ liệu tạo ra aggregate, chống lộ thông tin qua group/count |
-| Export chạy nền | Tập dữ liệu, job export và file kết quả, mỗi loại có permission/vòng đời riêng |
+| Single report export | Report record, report fields, included child data |
+| User-selected ID export | Each ID, including cross-tenant IDs or IDs lacking ACLs |
+| Filtered export (e.g., "November reports") | Every report matching filters **after applying permission limits** |
+| "All results" export | Authorized subset, never the whole database |
+| Report + comments export | Report and each comment/attachment if separate policies apply |
+| Statistical export | Source records or datasets producing aggregates, preventing group/count leaks |
+| Background export | Source dataset, export job, and output file — each with its own permissions/lifecycle |
 
-Một người được xem report không đương nhiên được tải mọi comment riêng tư, file đính kèm hoặc dữ liệu chủ thể liên quan. Khi export dùng join, mỗi quan hệ cần chính sách rõ: dữ liệu nào kế thừa quyền từ report cha, dữ liệu nào yêu cầu quyền độc lập.
+Permission to view a report does not automatically authorize downloading every private comment, attachment, or linked subject record. When exports use joins, each relationship needs an explicit policy: which data inherits permissions from the parent report, and which requires independent checks.
 
-**Định danh canonical** cần gồm resource type, ID và tenant/namespace khi ID không toàn cục. Nếu nhiều tenant có `reportId=42`, không cache quyết định chỉ theo `42`.
+**Canonical identifiers** must include resource type, ID, and tenant/namespace when IDs are not globally unique. If multiple tenants have `reportId=42`, never cache decisions solely by `42`.
 
-## 5. Lựa chọn ngữ nghĩa khi yêu cầu chứa object không đủ quyền
+## 5. Choosing Semantics When Requests Include Unauthorized Objects
 
-Với danh sách ID do user chọn, có hai phương án chính:
+For a user-selected ID list, there are two main options:
 
-| Chính sách | Hành vi | Khi nào phù hợp |
+| Policy | Behavior | When appropriate |
 |---|---|---|
-| **All-or-nothing** | Một ID không được cấp quyền → từ chối toàn bộ export, không tạo file | Export giao dịch nhạy cảm, tập ID do user chỉ định phải được xử lý trọn vẹn |
-| **Authorized subset** | Chỉ xuất các object được phép; không tiết lộ ID trái quyền | Export kết quả tìm kiếm/danh sách, nơi user hiểu “tất cả dữ liệu tôi có quyền xem” |
+| **All-or-nothing** | One unauthorized ID → reject entire export, generate no file | Sensitive transactional exports where user-specified ID sets must be complete |
+| **Authorized subset** | Export only permitted objects; leak no unauthorized IDs | Search/list result exports where user expects "all data I am allowed to view" |
 
-Cần định nghĩa trước để người dùng hiểu kết quả. Một số hệ thống có chính sách partial success với thống kê số bản ghi được phép, nhưng **thống kê lỗi có thể tiết lộ sự tồn tại của ID ngoài quyền**. Với ID không tìm thấy và ID không được phép, nên giữ thông điệp nhất quán nếu việc phân biệt làm rò rỉ thông tin.
+Define this upfront so users understand outcomes. Some systems use partial success reporting counts of permitted records, yet **error statistics can leak existence of out-of-scope IDs**. Keep responses consistent between nonexistent and unauthorized IDs whenever distinguishing them leaks information.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -129,24 +129,24 @@ Ví dụ:
 }
 ```
 
-Trong chế độ all-or-nothing, server xác minh mọi object trước khi tạo file. Trong chế độ authorized subset, server **lọc từ tập được phép tại nguồn dữ liệu**, không tải cả tenant rồi gửi file toàn bộ. Dù chọn phương án nào, export không được lộ dữ liệu trái quyền.
+In all-or-nothing mode, the server verifies every object before creating the file. In authorized-subset mode, the server **filters from the permitted set at the data source** rather than loading the entire tenant and sending a full dump. Either way, the export must never leak unauthorized data.
 
-## 6. Export query phải giữ cùng ranh giới như API đọc
+## 6. Export Queries Must Maintain the Same Boundaries as Read APIs
 
-Một lỗi rất thường gặp:
+A very common flaw:
 
 ```sql
--- SAI: danh sách ID là dữ liệu do client chọn; role export không đủ.
+-- WRONG: ID list is client-chosen; export role is not enough.
 SELECT id, title, status, customer_email
 FROM reports
 WHERE id IN (:requestedIds);
 ```
 
-Truy vấn không có `tenant_id`, không kiểm tra owner/visibility và còn xuất trường `customer_email`. Thậm chí nếu `GET /reports` đã dùng filter an toàn, endpoint export có query riêng vẫn có thể thiếu các điều kiện ấy.
+This query lacks `tenant_id`, skips owner/visibility checks, and even extracts `customer_email`. Even if `GET /reports` already uses a safe filter, a separate export query can still omit those constraints.
 
-### SQL minh họa với ranh giới object-level
+### Illustrative SQL with Object-Level Boundaries
 
-Giả sử quy tắc cho phép chủ sở hữu hoặc thành viên tenant đọc report chia sẻ cho tenant. Ngoài permission `report:export` đã được PEP/PDP kiểm tra, dữ liệu trong file chỉ lấy từ query có giới hạn:
+Suppose rules allow owners or tenant members reading tenant-visible reports. Beyond PEP/PDP verification of `report:export`, file contents come strictly from scoped queries:
 
 ```sql
 SELECT r.id, r.title, r.status
@@ -160,17 +160,17 @@ WHERE r.tenant_id = :verifiedTenantId
 ORDER BY r.id;
 ```
 
-Ở đây `:verifiedTenantId` và `:verifiedSubjectId` **phải đến từ identity/session đã xác thực**. Danh sách ID được validate, giới hạn độ dài và truyền dưới dạng tham số truy vấn (hoặc bảng tạm đã bind); không ghép trực tiếp chuỗi `IN` từ request. Query chỉ minh họa quyền owner/tenant-share; nếu còn yêu cầu role nhóm, clearance, trạng thái hoặc phân loại, phải bổ sung đúng predicate/kiểm tra tương ứng.
+Here `:verifiedTenantId` and `:verifiedSubjectId` **must come from authenticated identity/session**. The ID list is validated, length-bounded, and passed as bound query parameters (or a bound temp table); never concatenate `IN` clauses from request inputs. This query illustrates owner/tenant-share rules only; if group roles, clearance, status, or classification also apply, add matching predicates/checks.
 
-**Lưu ý thứ tự toán tử SQL:** luôn đặt dấu ngoặc ở biểu thức `owner OR visibility`, tránh lỗi:
+**SQL operator precedence note:** always parenthesize `owner OR visibility` expressions to avoid bugs like:
 
 ```sql
--- SAI: OR có thể khiến record owner thỏa nhánh đầu dù ngoài tenant.
+-- WRONG: OR can match an owner row outside the tenant.
 WHERE tenant_id = :tenantId AND visibility = 'tenant'
    OR owner_id = :subjectId;
 ```
 
-Để kiểm tra visibility theo nhóm/ACL, có thể dùng bảng quan hệ được ràng buộc tenant:
+To check group/ACL visibility, join/query tenant-bound relationship tables:
 
 ```sql
 SELECT r.id, r.title, r.status
@@ -199,32 +199,32 @@ WHERE r.tenant_id = :verifiedTenantId
 ORDER BY r.id;
 ```
 
-Truy vấn trên mô tả một chính sách ví dụ; trong hệ thống thật, điều kiện ACL phải khớp quyết định của PDP, và source role/group membership phải có tính nhất quán đã cam kết. **Row-level security** của database có thể là lớp bảo vệ bổ sung, nhưng không thay thế việc ánh xạ danh tính/tenant đúng và kiểm tra permission `report:export`.
+This query models an illustrative policy; in real systems, ACL predicates must align with PDP decisions, and role/group membership stores must satisfy committed consistency. Database **row-level security** can act as an additional layer, yet never replaces proper identity/tenant mapping and `report:export` verification.
 
-### Kiểm tra số lượng trong all-or-nothing
+### Count Matching in All-or-Nothing Mode
 
-Khi người dùng chọn một tập ID, server có thể so sánh **số định danh khác nhau đã chuẩn hóa** với số bản ghi đủ quyền tìm được. Nếu không khớp, trả lỗi chung và **không phát file**. Không so `rows.length` với số phần tử đầu vào khi các ID bị lặp; không cho biết ID nào tồn tại nhưng bị từ chối.
+When a user selects a set of IDs, the server can compare **the count of distinct canonicalized IDs** with the count of authorized records found. On mismatch, return a generic error and **generate no file**. Never compare `rows.length` against raw input length when duplicate IDs are possible; never reveal which IDs exist yet were denied.
 
-Nếu truy vấn trả kết quả theo nhiều trang hoặc DB đang thay đổi, phải đảm bảo cách snapshot/transaction/kiểm tra nhất quán phù hợp để số lượng và dữ liệu xuất không lệch nhau. Đừng kiểm tra số lượng ở trang đầu rồi tiếp tục xuất không giới hạn ở trang sau.
+If the query spans multiple pages or the DB changes concurrently, use appropriate snapshots/transactions/consistency checks so counts and exported data never diverge. Never check counts on page 1 and stream unboundedly on later pages.
 
-## 7. Quyền ở cấp trường: Được đọc report chưa chắc được export mọi cột
+## 7. Field-Level Permissions: Reading a Report Does Not Grant Exporting All Columns
 
-Export có thể chứa các trường không xuất hiện trên UI:
+Exports may contain fields absent from the UI:
 
-| Trường | Viewer | Auditor có quyền export | Điều kiện phụ |
+| Field | Viewer | Auditor with export permission | Additional conditions |
 |---|---|---|---|
-| `id`, `title`, `status` | Có nếu đọc được object | Có nếu đọc được object | Ranh giới tenant/ACL |
-| `createdAt` | Theo policy | Theo policy | Có thể dùng cho báo cáo |
-| `customerEmail` | Không theo ví dụ | Có điều kiện | Quyền PII, mục đích sử dụng, phạm vi đối tượng |
-| `internalNote` | Không | Không mặc định | Quyền riêng theo phân loại |
-| `tenantId`, `ownerId` | Metadata nội bộ | Có thể dùng trong xử lý nội bộ | Không mặc định xuất ra file |
-| `accessToken`, khóa, secret | Không | Không | Không thuộc dữ liệu được export |
+| `id`, `title`, `status` | Yes if object readable | Yes if object readable | Tenant/ACL boundaries |
+| `createdAt` | Per policy | Per policy | Suitable for reporting |
+| `customerEmail` | No in example | Conditional | PII permission, purpose of use, object scope |
+| `internalNote` | No | Not by default | Dedicated classification permission |
+| `tenantId`, `ownerId` | Internal metadata | Usable in internal processing | Not exported to files by default |
+| `accessToken`, keys, secrets | No | No | Never part of exportable data |
 
-Cần dùng **allowlist cột từ server**, không `SELECT *` rồi loại bớt vài trường ở frontend. Nếu người gọi gửi `{"columns":["title","customerEmail","internalNote"]}`, server phải xác nhận từng cột trong policy, không dùng tên cột do client cung cấp để xây SQL tự do.
+Use a **server-side column allowlist**, never `SELECT *` and stripping a few fields in the frontend. If the caller submits `{"columns":["title","customerEmail","internalNote"]}`, the server must authorize each column against policy and never build SQL dynamically from client-supplied column names.
 
-Với dữ liệu PII, có thể cần ẩn/masking từng phần, tách permission `report:export-sensitive`, kiểm tra purpose và ghi audit theo yêu cầu tổ chức. **Ẩn cột không được phép** phải diễn ra **trước khi file được tạo**, không chỉ sau khi download hoặc trong UI.
+For PII, partial masking, splitting a `report:export-sensitive` permission, purpose checks, and organizational auditing may be required. **Redacting unauthorized columns** must happen **before the file is generated**, not merely post-download or in the UI.
 
-## 8. Quy trình kiểm tra tại PEP, PDP và PIP
+## 8. Enforcement Flow Across PEP, PDP, and PIP
 
 ```mermaid
 sequenceDiagram
@@ -237,46 +237,46 @@ sequenceDiagram
     participant F as File storage
 
     C->>E: POST /reports/export
-    E->>E: Xác thực user, tenant, session; chọn action report:export
-    E->>D: Authorize function-level với context
+    E->>E: Authenticate user, tenant, session; fix action report:export
+    E->>D: Authorize function-level with context
     D->>I: Role, membership, assurance, policy
     I-->>D: Verified attributes
     D-->>E: Permit / Deny / Indeterminate
-    alt Không có Permit
-        E-->>C: Từ chối, không tạo job/file
+    alt No Permit
+        E-->>C: Reject; create no job/file
     else Permit
         E->>E: Validate IDs, filters, columns, policy mode
-        E->>W: Job có scope + subject/tenant, không chứa grant tùy ý
-        W->>D: Recheck quyền theo policy tại lúc chạy
-        W->>I: Resolve objects và các thuộc tính hiện hành
+        E->>W: Job with scope + subject/tenant, no arbitrary grants
+        W->>D: Recheck permissions per policy at runtime
+        W->>I: Resolve objects and current attributes
         I-->>W: Authorized data/scope
-        W->>F: Lưu file riêng tư, hạn dùng có kiểm soát
-        E-->>C: Job ID opaque
+        W->>F: Store private file with controlled expiry
+        E-->>C: Opaque Job ID
         C->>E: GET /exports/:jobId/download
-        E->>D: Authorize chính job/file và quyền tải
-        D-->>E: Permit hoặc từ chối
+        E->>D: Authorize specific job/file and download permission
+        D-->>E: Permit or reject
         alt Permit
-            E->>F: Cấp nội dung/link ngắn hạn
-            E-->>C: File được phép
+            E->>F: Provide content / short-lived link
+            E-->>C: Authorized file
         else Deny
-            E-->>C: Không tiết lộ file
+            E-->>C: Reveal no file
         end
     end
 ```
 
-**PEP** chặn mọi đường vào; **PDP** quyết định theo subject/action/resource/context; **PIP** cung cấp dữ liệu chủ thể, tenant, resource, ACL, classification từ nguồn có thẩm quyền; **PAP** quản lý permission catalog và policy. Với hệ thống dùng PDP tự hỏi PIP, dữ liệu có thể lưu chuyển khác sơ đồ nhưng ranh giới tin cậy không đổi.
+The **PEP** blocks all entry points; the **PDP** decides by subject/action/resource/context; the **PIP** supplies subject, tenant, resource, ACL, and classification from authoritative sources; the **PAP** manages permission catalogs and policies. In architectures where the PDP queries the PIP directly, data flow differs slightly while trust boundaries stay unchanged.
 
-Ba lần kiểm tra có mục đích khác nhau:
+The three checks serve distinct purposes:
 
-- **Tạo job:** người dùng có quyền sử dụng chức năng export trong tenant và context hiện tại không?
-- **Worker tạo file:** tập dữ liệu thực tế và các trường được xuất có nằm trong quyền đang hiệu lực theo mô hình nhất quán được duyệt không?
-- **Download file:** người yêu cầu tải có quyền trên **export job/file** và có còn được nhận kết quả này không?
+- **Job creation:** may the user invoke export in the current tenant and context?
+- **Worker file creation:** are the actual dataset and exported fields within active permissions under the approved consistency model?
+- **File download:** is the downloader authorized for that **export job/file** and still allowed to receive the output?
 
-Không cần mọi hệ thống luôn đánh giá ba lần giống hệt; nhưng phải **định nghĩa rõ thời điểm cấp quyền, chính sách thu hồi và vòng đời file**, đặc biệt với export chạy nền hoặc dữ liệu nhạy cảm.
+Not every system must evaluate all three identically; however, you must **clearly define authorization timing, revocation policy, and file lifecycle**, particularly for background exports or sensitive data.
 
-## 9. Ví dụ TypeScript: Export theo ID với quyền trên từng object
+## 9. TypeScript Example: Per-ID Export with Object-Level Authorization
 
-Đoạn mã sau sử dụng chính sách **all-or-nothing**: chỉ khi subject có permission export và tất cả ID được chọn đều đủ quyền object-level, hệ thống mới chuyển dữ liệu sang bước tạo file. Đây là ví dụ cỡ nhỏ để thấy **điểm kiểm soát bắt buộc**; với dữ liệu lớn, cần đưa predicate vào database và chạy với snapshot/transaction phù hợp như phần tiếp theo.
+The snippet below enforces **all-or-nothing** semantics: only when the subject holds export permission and every selected ID passes object-level checks does data move to file creation. This small-scale example highlights **mandatory checkpoints**; for large datasets, push predicates into the database under appropriate snapshots/transactions as discussed next.
 
 ```ts
 type Role = "viewer" | "editor" | "auditor";
@@ -286,11 +286,11 @@ type Subject = {
   id: string;
   active: boolean;
   sessionValid: boolean;
-  activeTenantId: string; // từ phiên đã xác minh
+  activeTenantId: string; // from verified session
   memberTenants: string[];
   rolesByTenant: Record<string, Role[]>;
   clearance: Classification;
-  mfaVerifiedAtMs?: number; // từ IdP/session authority
+  mfaVerifiedAtMs?: number; // from IdP/session authority
 };
 
 type Report = {
@@ -305,8 +305,8 @@ type Report = {
 };
 
 type ExportRequest = {
-  ids: string[];     // các ID ứng viên từ client, không phải quyền
-  columns: string[]; // mong muốn của client; phải đối chiếu allowlist
+  ids: string[];     // candidate IDs from client, not permissions
+  columns: string[]; // client request; must match allowlist
 };
 
 type ExportResult =
@@ -314,9 +314,9 @@ type ExportResult =
   | { kind: "rejected"; reason: string };
 
 interface ExportRepository {
-  // Truy vấn server phải bind parameters, hạn chế tenant và trả metadata thật.
+  // Server query must bind parameters, scope tenant, and return real metadata.
   findReportsInTenant(tenantId: string, ids: string[]): Promise<Report[]>;
-  // File ban đầu phải private; writer chỉ nhận rows đã kiểm tra.
+  // File must start private; writer receives only verified rows.
   createPrivateExport(
     tenantId: string,
     requesterId: string,
@@ -355,7 +355,7 @@ function selectColumns(
   report: Report,
   columns: readonly ExportColumn[],
 ): Record<string, string> {
-  // Không lấy keys trực tiếp từ object hoặc từ SQL SELECT *.
+  // Never take keys straight from object or SQL SELECT *.
   const allowed: Record<ExportColumn, string> = {
     id: report.id,
     title: report.title,
@@ -378,14 +378,14 @@ async function requestSelectedExport(
   if (!canUseExportFunction(subject, nowMs))
     return reject("export_permission_or_assurance_missing");
 
-  // Chỉ cho những định dạng ID mà ứng dụng hỗ trợ; giới hạn batch.
+  // Permit only app-supported ID formats; cap batch size.
   if (!Array.isArray(request.ids) ||
       request.ids.length < 1 || request.ids.length > 500 ||
       !request.ids.every(id =>
         typeof id === "string" && /^[A-Z]-[0-9]{1,12}$/.test(id)))
     return reject("invalid_selection");
 
-  // Không tạo SQL từ tên cột do client gửi.
+  // Never build SQL from client-sent column names.
   if (!Array.isArray(request.columns) ||
       request.columns.length < 1 ||
       !request.columns.every(c =>
@@ -400,11 +400,11 @@ async function requestSelectedExport(
   try {
     reports = await repo.findReportsInTenant(subject.activeTenantId, ids);
   } catch {
-    // PIP/DB lỗi: không tạo file; không gán quyền mặc định.
+    // PIP/DB error: create no file; assume no default access.
     return reject("source_unavailable");
   }
 
-  // Chặn trường hợp thiếu, lặp hoặc có ID ngoài tenant/ngoài quyền.
+  // Block missing, duplicate, or out-of-tenant/unauthorized IDs.
   const returnedIds = new Set(reports.map(report => report.id));
   if (reports.length !== ids.length ||
       returnedIds.size !== ids.length ||
@@ -412,11 +412,11 @@ async function requestSelectedExport(
       reports.some(report =>
         report.tenantId !== subject.activeTenantId ||
         !canExportReport(subject, report))) {
-    return reject("selection_not_authorized"); // Không nêu ID bị chặn
+    return reject("selection_not_authorized"); // Do not name blocked IDs
   }
 
-  // Trong hệ thống thật: runtime-validate mọi attribute bắt buộc trước đây,
-  // giữ snapshot/transaction nhất quán giữa check và đọc dữ liệu để export.
+  // In real systems: runtime-validate all required attributes beforehand,
+  // and keep a consistent snapshot/transaction between check and export read.
   const rows = reports.map(report => selectColumns(report, columns));
   try {
     const jobId = await repo.createPrivateExport(
@@ -429,39 +429,39 @@ async function requestSelectedExport(
 }
 ```
 
-### Đọc và đánh giá ví dụ
+### Reviewing the Example
 
-- `request.ids` và `request.columns` là **dữ liệu đầu vào chưa đáng tin**, được validate và giới hạn. Identity, role, tenant, MFA và dữ liệu report đến từ nguồn server đã xác minh.
-- `canUseExportFunction` yêu cầu role `auditor` ở **tenant hiện hoạt** và một điều kiện MFA chỉ là **ví dụ**; ứng dụng thật cần kiểm tra permission catalog, token scope, phương thức MFA và chính sách assurance phù hợp.
-- `canExportReport` bảo vệ phạm vi **từng báo cáo**. Subject có thể là auditor nhưng vẫn không được đưa report private của người khác hoặc report restricted khi clearance không đủ vào file.
-- `selectColumns` chỉ xuất bốn trường được phép. Role có thể được mở rộng quyền cột bằng policy riêng, không phải bằng cách dùng `Object.keys(report)` hay truyền trực tiếp body vào câu SQL.
-- So sánh tập ID giúp **all-or-nothing** không tạo file nếu request chọn ID chưa tồn tại/không được phép. Lỗi chung giảm khả năng dò sự tồn tại của object.
-- `createPrivateExport` phải nhận những hàng đã qua kiểm tra và tạo tệp riêng tư; nó không được tự thực hiện lại `SELECT * FROM reports` không ràng buộc.
+- `request.ids` and `request.columns` are **untrusted inputs**, validated and bounded. Identity, roles, tenant, MFA, and report records come from verified server sources.
+- `canUseExportFunction` checks `auditor` in the **active tenant** plus an **illustrative** MFA constraint; real apps must check permission catalogs, token scopes, MFA methods, and assurance policies.
+- `canExportReport` enforces **per-report** scope. Even an auditor cannot include someone else's private report or a restricted report exceeding their clearance.
+- `selectColumns` exports only the four allowed fields. Roles can be granted additional columns via dedicated policy rather than calling `Object.keys(report)` or passing body keys straight into SQL.
+- Set comparison ensures **all-or-nothing** produces no file if any ID is missing or unauthorized. Generic errors hinder object existence probing.
+- `createPrivateExport` must accept verified rows and write a private file; it must never re-run an unconstrained `SELECT * FROM reports`.
 
-**Giới hạn của ví dụ:** Những đối tượng TypeScript đúng kiểu chỉ là giả định; dữ liệu từ database/PIP phải được validate runtime. Nếu response DB có field thiếu, `null` sai schema hay thuộc tính không được xác minh, hệ thống không được coi đó là quyền. Ví dụ giữ rows trong bộ nhớ để minh họa; với export thật cần streaming/batch an toàn, transaction/snapshot hoặc version check phù hợp và kiểm tra policy ở từng phần. Một `catch` đơn thuần không thay thế deadline mạng hoặc cơ chế hủy job.
+**Example limitations:** Well-typed TypeScript objects are only an assumption; database/PIP data must be runtime-validated. If a DB response has missing fields, invalid `null`s, or unverified attributes, the system must never treat that as authorization. The example buffers rows in memory for illustration; real exports need safe streaming/batching, snapshots/transactions or version checks, and per-part policy checks. A bare `catch` does not replace network deadlines or job cancellation.
 
-## 10. Export bất đồng bộ: Quyền phải đi theo vòng đời job
+## 10. Asynchronous Exports: Permissions Must Follow the Job Lifecycle
 
-Export có thể kéo dài vài phút và chạy trong worker. Tình huống:
+Exports can take minutes and run in a worker. Scenario:
 
 ```text
-T1  Alice có report:export và quyền đọc N-101, tạo export job.
-T2  Quản trị viên thu hồi role auditor hoặc ACL của N-101.
-T3  Worker bắt đầu truy vấn database và tạo CSV.
-T4  Alice nhận link download file.
+T1  Alice holds report:export and read access to N-101, creates export job.
+T2  Administrator revokes Alice's auditor role or N-101's ACL.
+T3  Worker starts querying the database and generating CSV.
+T4  Alice receives the file download link.
 ```
 
-Nếu worker chỉ tin một cờ `authorized=true` được ghi tại T1 thì việc thu hồi ở T2 có thể không có tác dụng. Thiết kế cần **quy định thời điểm quyền phải được đảm bảo**:
+If the worker trusts only an `authorized=true` flag saved at T1, the revocation at T2 has no effect. The design must **define when permissions must hold**:
 
-| Mô hình | Ý nghĩa | Điều kiện triển khai |
+| Model | Meaning | Implementation requirements |
 |---|---|---|
-| **Recheck tại lúc chạy** | Worker kiểm tra lại subject, tenant, quyền export và object trước khi lấy dữ liệu | Phù hợp khi yêu cầu quyền còn hiệu lực ở thời điểm tạo file |
-| **Snapshot được ủy quyền** | Tập dữ liệu được chụp tại T1 sau một quyết định hợp lệ | Chỉ dùng khi chính sách cho phép lưu bản sao; cần bảo vệ snapshot, TTL, hủy và quyền tải |
-| **Recheck tại lúc download** | File có thể đã tạo, nhưng người nhận phải có quyền trên job/file và đáp ứng policy tải | Không tự sửa file đã tạo; phải xác định rõ chính sách thu hồi với dữ liệu trong file |
+| **Recheck at execution time** | Worker re-verifies subject, tenant, export permission, and objects before fetching data | Appropriate when permissions must remain valid at file generation |
+| **Authorized snapshot** | Dataset captured at T1 after a valid decision | Use only if policy permits storing copies; protect snapshot, TTL, cancellation, and download rights |
+| **Recheck at download time** | File may exist, yet downloader must hold permission on job/file and satisfy download policy | Cannot retro-edit an already built file; clarify revocation policy for in-file data |
 
-Với dữ liệu nhạy cảm, phương án thường đáng cân nhắc là **kiểm tra tại T1, kiểm tra lại lúc worker bắt đầu/chạy, và kiểm tra quyền lấy file ở T4**. Tuy nhiên, không thể cam kết thu hồi một file mà người dùng **đã tải và sao chép**. Vì vậy phải giới hạn dữ liệu, bảo vệ tệp lưu trữ, đặt thời hạn tồn tại và theo dõi quyền nhận tệp.
+For sensitive data, a strong choice is **checking at T1, rechecking when the worker starts/runs, and checking download permission at T4**. However, you cannot recall a file a user has **already downloaded and copied**. Therefore, minimize exported data, secure stored files, set expiration times, and monitor file retrievals.
 
-### Cấu trúc export job
+### Export Job Structure
 
 ```json
 {
@@ -479,27 +479,27 @@ Với dữ liệu nhạy cảm, phương án thường đáng cân nhắc là **
 }
 ```
 
-`selectionRef` phải trỏ tới dữ liệu đã được validate/lưu ở server, **không phải** một câu SQL do client tự gửi. Không lưu bearer token, mật khẩu hoặc toàn bộ thông tin nhạy cảm vào job payload. Worker nên dùng service identity đủ quyền đọc theo phạm vi được giao, nhưng **phải đánh giá lại quyền của subject yêu cầu** (hoặc một grant được ủy quyền rõ ràng, có thời hạn/phạm vi); không biến service identity có quyền cao thành quyền của Alice.
+`selectionRef` must point to server-validated/stored criteria — **never** a raw SQL clause sent by the client. Never store bearer tokens, passwords, or full sensitive data in job payloads. Workers should use a service identity authorized to read within assigned bounds, yet **must re-evaluate the requester's permissions** (or an explicit time/scope-bounded delegation grant); never elevate Alice to the service identity's high privileges.
 
-### Truy vấn nhiều trang và thay đổi dữ liệu
+### Multi-Page Queries and Mutating Data
 
-Với hàng trăm nghìn bản ghi, worker có thể dùng cursor/keyset pagination. Mỗi trang phải giữ cùng ranh giới tenant/ACL/classification và selection; không chỉ kiểm tra trang đầu rồi bỏ filter ở trang sau. Khi ACL hoặc classification đổi trong lúc stream, hệ thống cần chọn một mô hình nhất quán:
+For hundreds of thousands of rows, workers may use cursor/keyset pagination. Every page must preserve identical tenant/ACL/classification and selection boundaries; never check page 1 and drop filters on later pages. If ACLs or classifications mutate mid-stream, pick a consistent model:
 
-1. **Snapshot transaction** của dữ liệu và thuộc tính quyền trong một nguồn có thể hỗ trợ snapshot phù hợp.
-2. **Phiên bản policy và attribute** gắn với các trang/chunk, đối chiếu và dừng/hủy file nếu vượt cam kết.
-3. **Đánh giá lại theo chunk**, chỉ ghi kết quả đã được cấp quyền trong mô hình quyền hiện hành.
+1. **Snapshot transaction** over data and permission attributes in a store supporting consistent snapshots.
+2. **Policy and attribute versions** attached to pages/chunks, reconciled and aborting/canceling the file if SLAs are breached.
+3. **Per-chunk re-evaluation**, writing only records currently permitted under the active permission model.
 
-Không trộn các trang được kiểm tra theo những tenant/subject khác nhau. Nếu thất bại giữa chừng, **file chưa hoàn tất phải không thể tải** và phải được xóa hoặc chuyển về vùng tạm riêng tư theo thời hạn. Chỉ xuất bản job ở trạng thái `ready` sau khi toàn bộ file đã qua kiểm tra và hoàn tất.
+Never mix pages checked under different tenants/subjects. If a failure occurs midway, **partial files must be undownloadable** and deleted or quarantined privately on schedule. Publish the job as `ready` only once the entire file passes checks and completes.
 
-### Tập dữ liệu lớn không được bypass policy vì hiệu năng
+### Large Datasets Must Never Bypass Policy for Performance
 
-Nếu kiểm tra từng record quá chậm, tối ưu bằng cách **biên dịch chính sách đối tượng thành predicate truy vấn có kiểm chứng**, batching PIP hoặc dùng database row-level security. Sau khi tối ưu vẫn cần integration test chứng minh predicate tương đương với PDP; không thay bằng “user có role auditor nên xuất toàn bộ tenant”.
+If per-record checks are too slow, optimize by **compiling object policies into verified query predicates**, batching PIP lookups, or adding database row-level security. After optimizing, integration tests must prove the predicate matches PDP semantics — never replace it with "user is auditor so export the entire tenant."
 
-## 11. Bảo vệ export job và URL tải file
+## 11. Securing Export Jobs and Download URLs
 
-File export bản thân nó là một **resource mới** cần permission riêng. Ngay cả khi dữ liệu đã lọc đúng, một endpoint download yếu vẫn làm lộ toàn bộ file.
+An exported file is itself a **new resource** needing dedicated permissions. Even when data is filtered properly, a weak download endpoint exposes the entire file.
 
-### Truy vấn job có phạm vi tenant và chủ sở hữu
+### Tenant- and Owner-Scoped Job Lookup
 
 ```sql
 SELECT id, requested_by, tenant_id, object_key, expires_at, status
@@ -511,46 +511,46 @@ WHERE id = :jobId
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Truy vấn này minh họa chính sách **chỉ người tạo job được tải**. Nếu nghiệp vụ cho chia sẻ kết quả, cần một chính sách `export:share`/`export:download` và ACL riêng. **Job ID khó đoán không phải là cơ chế phân quyền**; cả `GET /exports/:jobId` (xem trạng thái) và `GET /exports/:jobId/download` cần kiểm tra quyền thích hợp.
+This query illustrates an **only-job-creator-may-download** policy. If business rules allow sharing results, build a dedicated `export:share`/`export:download` policy and ACL. **Hard-to-guess Job IDs are not an authorization control**; both `GET /exports/:jobId` (status check) and `GET /exports/:jobId/download` require fitting authorization checks.
 
-### Link có chữ ký và object storage
+### Signed Links and Object Storage
 
-- Đặt file ở bucket/container **private**; không tạo file công khai theo tên `report-export-tenant.csv` hoặc dựa vào đường dẫn khó đoán.
-- Chỉ phát **URL ký có thời hạn ngắn** sau khi API xác minh quyền download; hoặc tải qua API proxy có PEP.
-- Bảo vệ `object_key`: không chấp nhận đường dẫn/key do client tùy ý chọn, không cho tải file của job khác.
-- Tránh ghi URL ký vào log, analytics, header referer hoặc nơi chia sẻ không cần thiết; coi nó như khả năng truy cập tạm thời.
-- Cân nhắc mã hóa at rest, thời hạn xóa tệp, giới hạn số lần tải, chống cache ngoài ý muốn, audit và quy trình hủy job/file.
+- Store files in **private** buckets/containers; never publish predictable filenames like `report-export-tenant.csv` or rely on hard-to-guess paths.
+- Issue **short-lived signed URLs** only after the API verifies download permission, or stream through an API proxy with a PEP.
+- Guard `object_key`: reject arbitrary client-chosen paths/keys, and never allow downloading another job's file.
+- Avoid leaking signed URLs into logs, analytics, `Referer` headers, or unnecessary shares; treat them as temporary bearer capabilities.
+- Consider encryption at rest, file deletion TTLs, download count caps, preventing unintended caching, auditing, and job/file cancellation flows.
 
-Một URL ký thường vẫn có thể sử dụng đến hết hạn **dù role bị thu hồi sau khi URL được phát**. Nếu yêu cầu thu hồi tức thời, cần cơ chế kiểm tra tại thời điểm tải hoặc vô hiệu hóa đối tượng/khóa theo thiết kế; không hứa hẹn thu hồi tức thời chỉ bằng việc đổi role.
+A signed URL typically remains usable until expiry **even if roles are revoked after issuance**. When immediate revocation is mandatory, enforce download-time checks or invalidate objects/keys by design; never promise instant revocation from role changes alone.
 
-### Tên tệp và header phản hồi
+### Filenames and Response Headers
 
-Filename từ người dùng hoặc tên báo cáo cần được chuẩn hóa an toàn trước khi đặt trong `Content-Disposition`. Không dùng ký tự điều khiển/đường dẫn từ client để tạo key storage hoặc header; đặt tên file bằng định danh ngẫu nhiên và chỉ dùng tên hiển thị đã được xử lý. Các giá trị báo cáo không được xem là template hay mã thực thi khi sinh file.
+User-supplied filenames or report titles must be safely sanitized before placement in `Content-Disposition`. Never use client control characters or path segments to construct storage keys or headers; name stored files with random identifiers and use sanitized display names only. Never treat report values as templates or executable code during file generation.
 
-## 12. Những rủi ro đặc thù của nội dung file export
+## 12. Specific Risks of Export File Contents
 
-### 12.1. CSV/Spreadsheet formula injection
+### 12.1. CSV/Spreadsheet Formula Injection
 
-Giả sử trường `report.title` do người dùng nhập có nội dung mở đầu bằng ký tự `=`, `+`, `-` hoặc `@`. Một số chương trình bảng tính có thể diễn giải giá trị này như công thức khi người nhận mở CSV. Đôi khi chuỗi có khoảng trắng hoặc ký tự điều khiển ở đầu cũng nguy hiểm tùy chương trình.
+Suppose a user-entered `report.title` starts with `=`, `+`, `-`, or `@`. Some spreadsheet programs interpret these values as formulas when the recipient opens the CSV. Strings beginning with whitespace or control characters can also be dangerous depending on the application.
 
-**CSV escaping thông thường (bao chuỗi bằng dấu ngoặc kép)** chủ yếu bảo vệ cấu trúc cột và dấu phân cách, **không đủ để ngăn thực thi công thức** trong ứng dụng bảng tính. Khi xuất dữ liệu không tin cậy cần chọn biện pháp phù hợp định dạng/người nhận:
+**Standard CSV escaping (wrapping strings in double quotes)** mainly protects column delimiters and structure; it **is insufficient to stop formula execution** in spreadsheet tools. When exporting untrusted data, pick format- and viewer-appropriate protections:
 
-- Với CSV dành cho spreadsheet, xử lý các giá trị có nguy cơ bị coi là công thức theo quy tắc đã kiểm thử với phần mềm mục tiêu (ví dụ biến thành literal text bằng tiền tố thích hợp, đồng thời ghi nhận việc thay đổi cách hiển thị).
-- Nếu tạo XLSX, ghi cột không tin cậy bằng **kiểu string**, không tự tạo ô công thức từ nội dung client.
-- Escape dấu phân cách, ngoặc kép và newline đúng chuẩn CSV; giới hạn kích thước trường và kiểm tra dữ liệu không hợp lệ.
-- Không dùng “lọc ký tự đầu tiên” đơn giản nếu có thể có tab, khoảng trắng, ký tự điều khiển hoặc biến thể mã hóa ở đầu.
+- For CSVs destined for spreadsheets, neutralize formula-like values using rules tested against the target software (e.g., turning them into literal text via an appropriate prefix, while noting display impacts).
+- When generating XLSX, write untrusted columns explicitly with **string cell types**, never creating formula cells from client content.
+- Escape delimiters, quotes, and newlines per CSV standards; cap field sizes and reject invalid data.
+- Never rely on naive "strip leading character" checks when leading tabs, spaces, control characters, or encoded variants may appear.
 
-Đây là lớp **an toàn định dạng đầu ra**, khác với kiểm tra authorization. Một CSV được xử lý an toàn nhưng chứa object ngoài quyền **vẫn là rò rỉ dữ liệu**.
+This is an **output-format safety** layer distinct from authorization. A properly neutralized CSV containing unauthorized objects **is still a data leak**.
 
-### 12.2. Dữ liệu nhạy cảm, metadata và tổng hợp
+### 12.2. Sensitive Data, Metadata, and Aggregates
 
-Tránh export những trường như token, API key, thông tin định danh nhạy cảm, lịch sử thay đổi quyền hoặc dữ liệu nội bộ chỉ vì query dùng `SELECT *`. Dù không chứa trực tiếp nội dung record, số lượng bản ghi, phân nhóm nhỏ hay file tên người sở hữu cũng có thể tiết lộ thông tin. Nếu báo cáo có thống kê theo nhóm ít người, cần đánh giá rủi ro suy diễn và áp chính sách dữ liệu tổng hợp phù hợp.
+Avoid exporting fields like tokens, API keys, sensitive identifiers, permission change histories, or internal-only data simply because a query ran `SELECT *`. Even without direct record contents, record counts, tiny subgroupings, or owner names in filenames can leak information. When reports summarize small cohorts, assess inference risks and apply appropriate aggregation disclosure policies.
 
-### 12.3. File đính kèm, comment và dữ liệu qua JOIN
+### 12.3. Attachments, Comments, and Joined Data
 
-Nếu báo cáo `R42` có comment `C9` hoặc file đính kèm `A3`, quyền đọc report không đương nhiên cấp quyền xuất mọi object con. Hãy xác định policy quan hệ: comment có kế thừa quyền từ report không; attachment có phân loại riêng không; dữ liệu audit có quyền đặc biệt không.
+If report `R42` has comment `C9` or attachment `A3`, reading the report does not automatically authorize exporting all child objects. Define relationship policy: do comments inherit report permissions; do attachments carry separate classifications; does audit data require special permissions?
 
-Một JOIN cũng phải giữ tenant:
+Joins must also preserve tenant boundaries:
 
 ```sql
 SELECT r.id, r.title, c.id AS comment_id, c.body
@@ -560,73 +560,73 @@ JOIN comments c
  AND c.tenant_id = r.tenant_id
 WHERE r.tenant_id = :verifiedTenantId
   AND r.id = :authorizedReportId
-  -- Cần thêm predicate quyền riêng của comment nếu policy không kế thừa.
+  -- Add comment-specific permission predicates if policy does not inherit.
   AND c.visibility = 'tenant';
 ```
 
-Đây **không phải truy vấn hoàn chỉnh để cho phép xuất comment**. `:authorizedReportId` chỉ cho biết report cha đã kiểm tra; comment vẫn có thể cần owner/ACL, classification, role và điều kiện theo tenant riêng. Nếu không chứng minh được chính sách của object con, không đưa nó vào export.
+This is **not a complete query to authorize exporting comments**. `:authorizedReportId` confirms only that the parent report was checked; comments may still require separate owner/ACL, classification, role, and tenant checks. Without proving child-object policy compliance, exclude child objects from the export.
 
-## 13. Đường lỗi, timeout và kiểm toán
+## 13. Failure Paths, Timeouts, and Auditing
 
-Quyết định quyền phải duy trì **deny by default** và **fail closed** cả khi tạo file:
+Authorization decisions must stay **deny by default** and **fail closed** during file generation too:
 
-| Lỗi | Hành vi an toàn |
+| Failure | Safe behavior |
 |---|---|
-| Role/entitlement service timeout | Không coi subject là auditor mặc định; chặn hoặc hủy job |
-| Không xác minh được `tenantId` của một record | Không đưa record vào file; với all-or-nothing thì hủy toàn bộ |
-| Classification thiếu hoặc sai schema | Không mặc định `public`; chặn theo policy |
-| Export query trả nhiều record hơn phạm vi được phép | Dừng, không publish file; điều tra predicate/ACL |
-| File writer lỗi sau khi ghi một phần | Không đánh dấu `ready`; giữ tệp tạm private và dọn dẹp |
-| Download service không kiểm tra được quyền job | Không cấp file/link |
-| Policy version đổi giữa các chunk | Dùng chiến lược consistency đã định, không tùy ý đổi sang quyền rộng hơn |
-| Worker retry sau timeout | Không nhân đôi job/tệp hoặc tự bỏ kiểm tra quyền để “chạy cho xong” |
-| Audit bắt buộc của export nhạy cảm không ghi được | Áp chính sách fail closed đã phê duyệt, tránh xuất không có dấu vết bắt buộc |
+| Role/entitlement service timeout | Never default subject to auditor; block or abort job |
+| Unable to verify `tenantId` of a record | Exclude record from file; abort entire job under all-or-nothing |
+| Missing or malformed classification | Never default to `public`; block per policy |
+| Export query returns more rows than permitted scope | Halt, never publish file; investigate predicate/ACL |
+| File writer fails midway | Never mark `ready`; keep partial file private and clean up |
+| Download service cannot verify job permissions | Provide no file/link |
+| Policy version changes across chunks | Follow defined consistency strategy; never widen permissions silently |
+| Worker retries after timeout | Never duplicate jobs/files or drop checks "just to finish" |
+| Mandatory audit for sensitive export fails to record | Enforce approved fail-closed policy to avoid untracked exports |
 
-Một event audit hữu ích gồm `requestId`, chủ thể đã xác minh, tenant, action `report:export`, selection mode, số record được phép, danh sách loại cột/sensitivity (không cần ghi nội dung), policy version, trạng thái job, thời điểm tạo và tải, quyết định `Permit/Deny/Indeterminate`, mã lý do, mức assurance khi liên quan.
+A useful audit event captures `requestId`, verified subject, tenant, action `report:export`, selection mode, permitted record count, column/sensitivity classes (without logging contents), policy version, job state, creation and download timestamps, decision `Permit/Deny/Indeterminate`, reason codes, and assurance level where relevant.
 
-Audit phải phân biệt rõ **đã cho phép yêu cầu**, **đã tạo file thành công**, **đã phát link** và **đã tải file**. Không gọi một event `Permit` là bằng chứng file đã hoàn tất. Dùng correlation ID xuyên API–PDP–worker–storage, tránh ghi token, signed URL hoặc toàn bộ dữ liệu export vào log.
+Audits must clearly distinguish **request authorized**, **file created successfully**, **link issued**, and **file downloaded**. Never treat a `Permit` event as proof the file completed. Use correlation IDs across API–PDP–worker–storage, avoiding logging tokens, signed URLs, or full exported payloads.
 
-## 14. Ma trận kiểm thử Object access qua export
+## 14. Object Access via Export Test Matrix
 
-Thiết lập môi trường thử nghiệm với hai tenant `north` và `south`. Alice có permission `report:export` và `report:read` trong `north`, được phép đọc `N-101`, không được đọc `N-102` private của Bob. `S-201` thuộc `south`. Trong policy thử nghiệm, export cần MFA gần đây và cột `customerEmail` chỉ dành cho role có quyền PII riêng.
+Set up a test environment with tenants `north` and `south`. Alice holds `report:export` and `report:read` in `north`, may read `N-101`, and may not read Bob's private `N-102`. `S-201` belongs to `south`. In the test policy, export requires recent MFA and `customerEmail` requires a separate PII role.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| X01 | Alice xuất riêng `N-101`, cột cho phép, MFA hợp lệ | Tạo file chỉ chứa `N-101` và các cột được duyệt |
-| X02 | User không có `report:export` nhưng có quyền đọc | Từ chối tạo export |
-| X03 | Alice yêu cầu `N-102` private của Bob | Không xuất object; all-or-nothing từ chối |
-| X04 | Alice chọn `N-101` và `S-201` khác tenant | Không có bản ghi `south`; all-or-nothing từ chối |
-| X05 | Alice chọn ID không tồn tại hoặc ID giả | Không tiết lộ ID nào tồn tại; không tạo file ngoài quyền |
-| X06 | Alice sửa filter `tenantId=south` trong request | Server dùng tenant đã xác minh, không tin filter để cấp quyền |
-| X07 | Alice yêu cầu cột `customerEmail`, `internalNote` | Từ chối cột không có permission, không lộ dữ liệu qua file |
-| X08 | Client thêm trường `role=admin` hoặc `canExport=true` | Không ảnh hưởng đến quyết định cấp quyền |
-| X09 | Export “all results” có report private và cross-tenant | Chỉ gồm authorized subset; không query toàn database |
-| X10 | Export qua JOIN có comment/attachment bị hạn chế | Không đưa object con trái quyền |
-| X11 | Batch gồm ID trùng | Chuẩn hóa tập ID; không đếm sai hoặc bỏ kiểm tra |
-| X12 | Export nhiều trang và ACL đổi trước trang tiếp theo | Tuân thủ mô hình snapshot/version/recheck đã chọn |
-| X13 | Role auditor bị thu hồi khi job còn `queued` | Worker không tiếp tục dựa trên quyền đã hết hiệu lực theo policy |
-| X14 | File ready nhưng user tải bằng tài khoản/tenant khác | Từ chối truy cập job/file, kể cả biết job ID |
-| X15 | Job ID ngẫu nhiên nhưng URL download không có PEP | Integration test phát hiện thiếu authorization |
-| X16 | Signed URL bị dùng sau khi quyền thu hồi | Hành vi theo thời hạn/revocation model đã công bố; không kỳ vọng thu hồi tức thời giả |
-| X17 | PIP timeout hoặc thiếu classification bắt buộc | Fail closed, không publish file |
-| X18 | CSV chứa chuỗi bắt đầu như công thức | File xuất như văn bản an toàn theo định dạng đã chọn |
-| X19 | Export bị lỗi giữa chừng | Không có file partial tải được; cleanup đúng |
-| X20 | Retry job sau timeout | Không bỏ qua policy hoặc tạo nhiều file không kiểm soát |
-| X21 | Count/pagination cho biết số bản ghi ngoài quyền | Không lộ số lượng/metadata ngoài scope |
-| X22 | Hệ thống chỉ kiểm tra role ở UI, bỏ qua endpoint | Gọi HTTP trực tiếp vẫn bị server chặn |
+| X01 | Alice exports only `N-101`, allowed columns, valid MFA | Creates file containing only `N-101` and approved columns |
+| X02 | User lacks `report:export` yet has read permission | Rejects export creation |
+| X03 | Alice requests Bob's private `N-102` | Does not export object; all-or-nothing rejects |
+| X04 | Alice selects `N-101` and cross-tenant `S-201` | Zero `south` records; all-or-nothing rejects |
+| X05 | Alice selects nonexistent or bogus IDs | Leaks not which IDs exist; creates no unauthorized file |
+| X06 | Alice edits `tenantId=south` filter in request | Server uses verified tenant, never trusts filter for access |
+| X07 | Alice requests `customerEmail`, `internalNote` columns | Rejects unpermitted columns; leaks nothing in file |
+| X08 | Client adds `role=admin` or `canExport=true` | No effect on authorization decision |
+| X09 | "All results" export with private and cross-tenant reports | Includes authorized subset only; never dumps whole DB |
+| X10 | Joined export includes restricted comments/attachments | Excludes unauthorized child objects |
+| X11 | Batch contains duplicate IDs | Deduplicates ID set; never miscounts or skips checks |
+| X12 | Multi-page export while ACL changes before next page | Follows chosen snapshot/version/recheck model |
+| X13 | Auditor role revoked while job is `queued` | Worker refuses to proceed on expired permissions per policy |
+| X14 | File ready, another account/tenant attempts download | Denies job/file access even when knowing job ID |
+| X15 | Random job ID yet download URL lacks PEP | Integration test detects missing authorization |
+| X16 | Signed URL used after permission revocation | Behaves per published expiry/revocation model; no false instant-revoke claims |
+| X17 | PIP timeout or missing required classification | Fails closed; publishes no file |
+| X18 | CSV contains formula-prefixed string | Neutralized safely per target format |
+| X19 | Export fails mid-execution | Partial file undownloadable; proper cleanup |
+| X20 | Worker retries job after timeout | Never bypasses policy or creates uncontrolled duplicate files |
+| X21 | Count/pagination reveals unauthorized record count | Leaks no out-of-scope counts/metadata |
+| X22 | System checks role only in UI, skipping endpoint | Direct HTTP call blocked by server |
 
-**Bằng chứng cần thu thập** không chỉ là status code:
+**Evidence to verify** goes beyond HTTP status codes:
 
-- **Database:** kiểm tra số bản ghi được chọn và đúng tenant/owner/ACL/classification.
-- **File:** mở file kết quả, so sánh chính xác từng dòng và từng cột được phép; không có bản ghi hoặc trường trái quyền.
-- **Job/storage:** trạng thái `queued/running/ready/failed`, file partial, TTL, quyền truy cập và cleanup.
-- **Download:** thử user khác, tenant khác, hết hạn, quyền bị thu hồi, ID job đoán được, link lộ.
-- **Audit:** quyết định, số lượng record được xuất, policy version và kết quả tải thực tế đúng; không chứa bí mật.
+- **Database:** inspect selected record counts and matching tenant/owner/ACL/classification.
+- **File:** open output file and verify exact permitted rows and columns; zero unauthorized records or fields.
+- **Job/storage:** `queued/running/ready/failed` states, partial files, TTLs, access controls, and cleanup.
+- **Download:** test different user, different tenant, expired link, revoked permission, guessed job ID, leaked link.
+- **Audit:** decisions, exported record counts, policy versions, and actual download outcomes match without secrets.
 
-### Unit test minh họa cho quyền từng object và all-or-nothing
+### Illustrative Unit Tests for Per-Object Permissions and All-or-Nothing
 
 ```ts
-// Các kiểu và hàm lấy từ ví dụ TypeScript ở mục 9.
+// Types and functions from the Section 9 TypeScript example.
 const NOW = 1_800_000_000_000;
 const alice: Subject = {
   id: "alice", active: true, sessionValid: true,
@@ -655,7 +655,7 @@ expect(canUseExportFunction({
 
 let filesCreated = 0;
 const repo: ExportRepository = {
-  // Fixture cố tình trả một record private cùng tenant để kiểm tra PDP.
+  // Fixture intentionally returns a private same-tenant record to test PDP.
   findReportsInTenant: async (_tenant, ids) =>
     [n101, n102].filter(r => ids.includes(r.id)),
   createPrivateExport: async () => {
@@ -677,13 +677,13 @@ expect(success.kind).toBe("created");
 expect(filesCreated).toBe(1);
 ```
 
-Các `expect` giả định môi trường Jest/Vitest. Ví dụ test đơn vị kiểm tra logic với fixture, chưa chứng minh repository thật lọc đúng tenant hoặc file writer không tự lấy thêm dữ liệu. **Integration test** phải gọi route thật, dùng hai tenant có dữ liệu gần giống nhau, xác minh query/batch, open file, kiểm tra download và thay đổi role trong thời gian job chạy. Nên có test đối chứng thành công để bộ test không “đạt” chỉ vì tất cả export đều bị từ chối.
+These `expect` calls assume Jest/Vitest. Unit tests validate logic against fixtures without proving the real repository filters tenants properly or the file writer omits extra queries. **Integration tests** must call the real route, use two tenants with similar data, verify queries/batches, inspect generated files, test downloads, and mutate roles mid-job. Include positive control tests so a suite cannot "pass" merely because all exports fail.
 
-## 15. Bài tập tình huống: Export khách hàng từ nhiều tenant
+## 15. Case Study: Exporting Customers Across Multiple Tenants
 
-Một ứng dụng SaaS có các tenant `alpha` và `beta`. Người dùng Linh có role `analyst` ở `alpha`, permission `customer:export` và được đọc các khách hàng do nhóm mình phụ trách. Linh không có role tại `beta`. Ở `alpha` có một khách hàng `C10` Linh được xem và một khách hàng `C11` private của nhóm khác; `C99` thuộc `beta`.
+A SaaS app has tenants `alpha` and `beta`. User Linh holds the `analyst` role in `alpha`, permission `customer:export`, and may read customers managed by her team. Linh holds no role in `beta`. In `alpha`, Linh may view customer `C10`, while `C11` is private to another team; `C99` belongs to `beta`.
 
-API mới được viết:
+A new API was written:
 
 ```http
 POST /api/customers/export
@@ -696,32 +696,32 @@ Content-Type: application/json
 }
 ```
 
-Lập trình viên đã kiểm tra role `analyst` nhưng SQL chỉ có `WHERE id IN (...)`. Worker xuất file dưới service account có quyền đọc mọi tenant. File nằm ở storage và người tải chỉ cần biết `jobId`.
+The developer checked the `analyst` role yet wrote `WHERE id IN (...)` in SQL. The worker exports files using a service account permitted to read all tenants. Files sit in storage and downloaders only need `jobId`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những ranh giới quyền nào bị bỏ qua ở API, worker và download?
-2. Permission `customer:export` đã đủ để xuất cả `C11` và `C99` chưa? Vì sao?
-3. Khi Linh chọn các ID không cùng phạm vi, bạn chọn all-or-nothing hay authorized subset? Cần trả response thế nào để không dò được đối tượng ngoài quyền?
-4. Trường `internalRiskNote` nên được kiểm tra ra sao? Điều gì xảy ra nếu writer dùng `SELECT *`?
-5. Nếu quyền analyst của Linh bị thu hồi trong lúc job chạy, bạn sẽ kiểm tra lại ở những thời điểm nào? Một URL có chữ ký phát ra trước khi thu hồi có giới hạn gì?
-6. Hãy đề xuất ít nhất sáu test bao gồm dữ liệu file, cross-tenant, quyền cột, job lifecycle, direct download và lỗi PIP/PDP.
+1. Which authorization boundaries were bypassed in the API, worker, and download endpoint?
+2. Is `customer:export` sufficient to export both `C11` and `C99`? Why or why not?
+3. When Linh selects IDs across scopes, would you pick all-or-nothing or authorized subset? How should responses avoid probing out-of-scope objects?
+4. How should `internalRiskNote` be checked? What happens if the writer uses `SELECT *`?
+5. If Linh's analyst permission is revoked mid-job, at which points would you recheck? What are the limits of a signed URL issued before revocation?
+6. Propose at least six tests covering file contents, cross-tenant access, column permissions, job lifecycle, direct download, and PIP/PDP failures.
 
-**Gợi ý:** Phải kiểm tra quyền dùng export và quyền **trên từng customer** trong đúng tenant, chỉ xuất trường cho phép. Service account chỉ là danh tính hạ tầng, không tự cho phép worker bỏ qua quyền của Linh. File/job có ACL, TTL và điểm kiểm tra download riêng. Khi quyền bị thu hồi, hệ thống cần tuân thủ chính sách độ mới/thu hồi đã xác định; không thể gọi lại một file đã nằm ngoài sự kiểm soát sau khi người dùng tải xuống.
+**Hint:** You must verify both export permission and **per-customer** access within the exact tenant, exporting only allowed fields. A service account is infrastructure identity and never lets the worker bypass Linh's permissions. Jobs/files need their own ACLs, TTLs, and download checks. Upon revocation, follow defined freshness/revocation policies; you cannot recall a file already downloaded outside system control.
 
-## 16. Checklist trước khi triển khai và kết luận
+## 16. Pre-Deployment Checklist and Conclusion
 
-Trước khi đưa một endpoint export vào production, hãy xác nhận:
+Before shipping an export endpoint to production, confirm:
 
-1. Có permission nghiệp vụ export được khai báo rõ, không tự kế thừa từ read/update hoặc từ role có tên “admin”.
-2. PEP bảo vệ endpoint tạo job, worker, endpoint trạng thái và download.
-3. Mọi object có canonical ID/type/tenant và nguồn thuộc tính tin cậy; quyền đối tượng không được suy ra từ danh sách ID client gửi.
-4. Query/row filter phản ánh đúng owner, ACL, group, classification, tenant và các policy Deny áp dụng.
-5. Các cột có allowlist và field-level authorization; không xuất secret hay metadata ngoài quyền.
-6. Quy tắc all-or-nothing/authorized subset, snapshot/recheck và hành vi khi quyền thu hồi được định nghĩa rõ.
-7. Worker dùng phạm vi ủy quyền có kiểm soát, không dùng service account để bypass chính sách của người yêu cầu.
-8. File private, job/download có authorization, signed URL có TTL phù hợp, file partial không thể tải.
-9. Định dạng file xử lý CSV formula injection và escape dữ liệu không tin cậy theo phần mềm đích.
-10. Có test âm tính trên đối tượng, tenant, cột, batch, join, job, download, lỗi mạng, cache và audit.
+1. An explicit export business permission exists, never inherited automatically from read/update or from a role named "admin."
+2. PEP guards job creation, worker execution, status endpoints, and downloads.
+3. Every object has canonical ID/type/tenant and trusted attribute sources; object permissions are never inferred from client-sent ID lists.
+4. Queries/row filters accurately enforce owner, ACL, group, classification, tenant, and applicable Deny rules.
+5. Columns use allowlists and field-level authorization; no secrets or unauthorized metadata exported.
+6. All-or-nothing/authorized-subset semantics, snapshot/recheck rules, and revocation behavior are clearly defined.
+7. Workers operate under controlled delegated scope and never use service accounts to bypass requester policies.
+8. Files are private, jobs/downloads require authorization, signed URLs have proper TTLs, and partial files are undownloadable.
+9. File generation neutralizes CSV formula injection and escapes untrusted data for target viewers.
+10. Negative tests cover objects, tenants, columns, batches, joins, jobs, downloads, network errors, caches, and audits.
 
-**Ghi nhớ:** Object-level access qua export phải được bảo vệ **từ yêu cầu đến file cuối cùng**. Quyền `report:export` chỉ cho phép sử dụng **chức năng**; tập record, trường dữ liệu và file kết quả vẫn cần quyết định riêng trên đúng subject, action, resource, tenant và context. Áp policy ở server, lọc dữ liệu tại nguồn, fail closed khi thiếu thuộc tính, kiểm tra lại khi chạy nền, bảo vệ link download và đối chiếu nội dung file trong kiểm thử là những biện pháp thiết yếu để tránh BOLA/IDOR khi dữ liệu được xuất khỏi ứng dụng.
+**Key takeaway:** Object-level access via export must be protected **from the initial request to the final file**. Holding `report:export` only authorizes the **function**; the record set, fields, and output file still require separate authorization decisions for the exact subject, action, resource, tenant, and context. Enforcing policies server-side, filtering data at the source, failing closed on missing attributes, rechecking during background execution, guarding download links, and inspecting actual file contents in tests are essential to prevent BOLA/IDOR when data leaves the application.

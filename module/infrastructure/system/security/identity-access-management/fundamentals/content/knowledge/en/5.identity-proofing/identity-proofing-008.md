@@ -1,393 +1,393 @@
-# Remote attended proofing: kiểm chứng danh tính từ xa có nhân viên tham gia trực tiếp
+# Remote Attended Proofing: Remote Identity Verification with Live Agent Participation
 
-## 1. Bản chất và mục đích
+## 1. Nature and Purpose
 
-**Remote attended proofing** là hình thức kiểm chứng danh tính trong đó người đăng ký tương tác trực tiếp với nhân viên kiểm chứng qua một phiên video an toàn. Địa điểm và thiết bị của người đăng ký không nằm dưới sự kiểm soát của nhà cung cấp dịch vụ danh tính. Nhân viên quan sát, hướng dẫn và thực hiện các quyết định kiểm chứng trong phạm vi được cho phép, kết hợp với công cụ và nguồn dữ liệu của hệ thống.
+**Remote attended proofing** is a form of identity verification in which the registrant interacts directly with a proofing agent over a secure video session. The registrant's location and device are not under the control of the identity service provider. The agent observes, guides, and executes verification decisions within permitted scope, combined with the system's tools and data sources.
 
-Ví dụ, một nhân viên mới làm việc từ xa cần được cấp tài khoản doanh nghiệp. Người đó dùng thiết bị cá nhân để tham gia phiên kiểm chứng, trình bày bằng chứng danh tính và tương tác với nhân viên phụ trách. Kết quả cần xác lập mối liên hệ đáng tin cậy giữa người đang tham gia và danh tính được khai báo, trước khi gắn authenticator và cấp tài khoản sử dụng.
+For example, a new remote employee needs a corporate account provisioned. That person uses a personal device to join a verification session, present identity evidence, and interact with the assigned agent. The result must establish a trustworthy link between the participating person and the claimed identity before binding an authenticator and provisioning an operational account.
 
-Giá trị của hình thức này nằm ở khả năng quan sát và xử lý tình huống theo thời gian thực: nhân viên có thể yêu cầu điều chỉnh góc giấy tờ, làm rõ thông tin không nhất quán, nhận biết dấu hiệu bị ép buộc hoặc chuyển hồ sơ sang quy trình ngoại lệ. Tuy nhiên, sự hiện diện của con người không tự thay thế việc xác thực bằng chứng, đối chiếu nguồn dữ liệu hoặc bảo vệ kênh thu nhận hình ảnh. [Nguồn: NIST SP 800-63A-4, mục 2.1.2–2.1.3](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-and-enrollment).
+The value of this method lies in real-time observation and situational handling: the agent can ask to adjust document angles, clarify inconsistent details, recognize signs of coercion, or route the application to an exception workflow. However, human presence does not automatically replace evidence validation, data source cross-checking, or protecting the image capture channel. [Source: NIST SP 800-63A-4, Sections 2.1.2–2.1.3](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-and-enrollment).
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), đây là một phương án cho khâu thiết lập hoặc tái kiểm chứng danh tính. Nó liên quan đến cấp phát tài khoản, gắn authenticator, khôi phục và kiểm toán; quyền truy cập sau đó vẫn được quản lý bằng chính sách phân quyền và nguyên tắc ít quyền nhất.
+In an Identity and Access Management (IAM) platform, this is one option for establishing or re-verifying identity. It connects to account provisioning, authenticator binding, recovery, and auditing; subsequent access permissions remain governed by authorization policies and the principle of least privilege.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt remote attended với kiểm chứng tự động, kiểm chứng tại điểm kiểm soát và rà soát video bất đồng bộ.
-- Giải thích vai trò của resolution, validation, verification và enrollment trong một phiên kiểm chứng.
-- Thiết kế luồng có nhân viên mà vẫn bảo vệ được bằng chứng, kết quả và bước gắn authenticator.
-- Nhận biết giới hạn của việc nhìn giấy tờ qua camera và các lớp kiểm soát chống giả mạo hình ảnh.
-- Xử lý gián đoạn, ngoại lệ, quyền riêng tư và quyết định chuyển tuyến mà không tự nâng mức bảo đảm.
+- Distinguish remote attended from automated proofing, checkpoint proofing, and asynchronous video review.
+- Explain the roles of resolution, validation, verification, and enrollment in a proofing session.
+- Design agent-assisted flows that still protect evidence, results, and authenticator binding.
+- Recognize limits of inspecting documents via camera and layered controls against media spoofing.
+- Handle interruptions, exceptions, privacy, and path switches without self-elevating assurance levels.
 
-## 2. Phạm vi tiêu chuẩn và vị trí của mức IAL
+## 2. Standard Scope and Position of IAL
 
-Bài này dùng thuật ngữ và yêu cầu của **NIST SP 800-63A-4**. Cần ghi rõ phiên bản khi xây dựng hồ sơ kỹ thuật vì cách mô tả các mức bảo đảm và hình thức kiểm chứng có thể khác ở tài liệu cũ.
+This lesson uses terminology and requirements from **NIST SP 800-63A-4**. Specify the version when building technical documentation because assurance levels and proofing method descriptions may differ in older editions.
 
-### 2.1. Hai chiều để phân biệt hình thức kiểm chứng
+### 2.1. Two Dimensions Distinguishing Proofing Types
 
-| Hình thức | Địa điểm và thiết bị của người đăng ký | Sự tham gia của nhân viên |
+| Proofing Type | Registrant Location and Device | Agent Involvement |
 | --- | --- | --- |
-| Remote unattended | Không do CSP kiểm soát | Luồng không yêu cầu tương tác với proofing agent hoặc trusted referee; các bước được tự động hóa |
-| Remote attended | Không do CSP kiểm soát | Có phiên video an toàn với proofing agent hoặc trusted referee |
-| On-site unattended | Do CSP kiểm soát, chẳng hạn một kiosk | Người đăng ký làm việc với thiết bị, không yêu cầu nhân viên tham gia |
-| On-site attended | Do CSP kiểm soát | Nhân viên có thể ở cùng địa điểm hoặc tương tác qua kiosk/thiết bị được kiểm soát |
+| Remote unattended | Not controlled by CSP | Flow does not require interacting with a proofing agent or trusted referee; steps are automated |
+| Remote attended | Not controlled by CSP | Has a secure video session with a proofing agent or trusted referee |
+| On-site unattended | Controlled by CSP, such as a kiosk | Registrant works with the device; no agent involvement required |
+| On-site attended | Controlled by CSP | Agent may be co-located or interact via a controlled kiosk/device |
 
-**CSP — Credential Service Provider** là bên chịu trách nhiệm cung cấp dịch vụ danh tính và đáp ứng các yêu cầu kiểm chứng. Việc thuê một nhà cung cấp video hoặc công cụ kiểm tra giấy tờ không tự chuyển hết trách nhiệm đó ra ngoài CSP.
+**CSP — Credential Service Provider** is the party accountable for delivering the identity service and meeting proofing requirements. Contracting a video vendor or document-checking tool does not automatically transfer that accountability outside the CSP.
 
-Một cuộc gọi hỗ trợ sau khi hệ thống tự động bị lỗi không nhất thiết làm toàn bộ hồ sơ trở thành remote attended. Tương tự, tải video lên để nhân viên xem vào ngày hôm sau không phải tương tác trực tiếp trong một phiên remote attended. Nếu kết hợp thu nhận tự động trước cuộc gọi và kiểm tra trực tiếp sau đó, CSP cần mô tả quy trình kết hợp và chứng minh từng phần đáp ứng các yêu cầu tương ứng. [Nguồn: NIST SP 800-63A-4, mục 2.1.3 và 4.2.1](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-types).
+A support call after an automated system fails does not necessarily turn the entire application into remote attended. Likewise, uploading video for an agent to review the next day is not live interaction in a remote attended session. If combining pre-call automated capture with subsequent live checks, the CSP must describe the hybrid flow and demonstrate each part meets corresponding requirements. [Source: NIST SP 800-63A-4, Sections 2.1.3 and 4.2.1](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-types).
 
-### 2.2. Có nhân viên không đồng nghĩa IAL3
+### 2.2. Having an Agent Does Not Mean IAL3
 
-**IAL — Identity Assurance Level** phản ánh mức tin cậy rằng danh tính đã kiểm chứng gắn với đúng con người. Hình thức tiến hành và mức IAL là hai thông tin liên quan nhưng khác nhau.
+**IAL — Identity Assurance Level** reflects confidence that a verified identity binds to the right human being. Execution method and IAL level are two related yet distinct pieces of information.
 
-- Remote attended có thể được dùng trong quy trình IAL1 hoặc IAL2 khi đáp ứng đầy đủ yêu cầu áp dụng.
-- Theo bản 4, IAL3 chỉ được cung cấp dưới hình thức **on-site attended**. Nhân viên có thể ở xa qua kiosk hoặc thiết bị do CSP kiểm soát, nhưng người đăng ký không đơn giản dùng bất kỳ camera cá nhân nào ở nhà để đạt IAL3.
-- Trong bản 4, IAL1 đã có các bước kiểm chứng danh tính; không được lấy mô tả IAL1 chỉ là tự khai của bản trước để giải thích yêu cầu hiện tại.
+- Remote attended may be used in IAL1 or IAL2 workflows when all applicable requirements are satisfied.
+- Under Revision 4, IAL3 is provided only in **on-site attended** form. The agent may be remote via a CSP-controlled kiosk or device, yet the registrant cannot simply use any personal home camera to achieve IAL3.
+- In Revision 4, IAL1 already includes identity proofing steps; do not use the previous edition's description of IAL1 as merely self-asserted to explain current requirements.
 
-Một cuộc gọi kéo dài hơn, có nhiều câu hỏi hơn hoặc được ghi hình đầy đủ không tự nâng IAL. Mức đạt được phụ thuộc bằng chứng, cách validation, cách verification và toàn bộ các kiểm soát của quy trình. [Nguồn: NIST SP 800-63A-4, phần giới thiệu và mục 4](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+A longer call, more questions, or full video recording does not automatically elevate IAL. Achieved levels depend on evidence, validation methods, verification methods, and overall workflow controls. [Source: NIST SP 800-63A-4, Introduction and Section 4](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-### 2.3. Không đồng nhất với xác thực và phân quyền
+### 2.3. Do Not Equate with Authentication and Authorization
 
-| Hoạt động | Câu hỏi cần trả lời |
+| Activity | Question to Answer |
 | --- | --- |
-| Identity proofing | Người đang đăng ký có gắn với danh tính được khai báo không? |
-| Authentication | Người đang đăng nhập có kiểm soát authenticator hợp lệ không? |
-| Federation | Kết quả xác thực và thuộc tính được chuyển từ IdP sang ứng dụng như thế nào? |
-| Authorization | Chủ thể được phép làm gì với tài nguyên cụ thể? |
+| Identity proofing | Does the person registering bind to the claimed identity? |
+| Authentication | Does the person signing in control a valid authenticator? |
+| Federation | How are authentication results and attributes transferred from IdP to app? |
+| Authorization | What is the subject allowed to do with a specific resource? |
 
-Kiểm chứng thành công không tự cấp vai trò quản trị. Một người có danh tính hợp lệ vẫn có thể không thuộc doanh nghiệp, không có hợp đồng đang hiệu lực hoặc không được phép truy cập hệ thống sản xuất. Những quyết định đó cần nguồn thông tin nghiệp vụ và chính sách riêng.
+Passing proofing does not automatically grant administrative roles. Someone with a valid identity may still not belong to the enterprise, lack an active contract, or lack permission to access production systems. Those decisions require separate business data sources and policies.
 
-## 3. Người tham gia và ranh giới trách nhiệm
+## 3. Participants and Responsibility Boundaries
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Applicant | Người yêu cầu được kiểm chứng và đăng ký vào dịch vụ danh tính |
-| Proofing agent | Nhân viên được thẩm tra, đào tạo để kiểm tra bằng chứng và ra các quyết định trong phạm vi cho phép |
-| Trusted referee | Người được đào tạo thêm để xử lý trường hợp không đáp ứng được quy trình kiểm chứng thông thường |
-| Process assistant | Người hỗ trợ phiên dịch, ghi chép hoặc khả năng tiếp cận; không quyết định kết quả kiểm chứng |
-| CSP | Xây dựng quy trình, chọn nguồn và công cụ, bảo vệ dữ liệu, quản lý nhân viên, quyết định và hồ sơ |
-| Relying Party (RP) | Ứng dụng hoặc tổ chức dựa vào kết quả danh tính để cung cấp dịch vụ |
+| Applicant | Person requesting verification and enrollment in the identity service |
+| Proofing agent | Vetted, trained staff inspecting evidence and making decisions within permitted scope |
+| Trusted referee | Staff with additional training to handle cases unable to meet standard proofing flows |
+| Process assistant | Person assisting with translation, note-taking, or accessibility; does not decide proofing outcomes |
+| CSP | Designs workflow, selects sources and tools, protects data, manages staff, decisions, and records |
+| Relying Party (RP) | Application or organization relying on identity results to deliver services |
 
-Một người phiên dịch không phải là người bảo chứng danh tính chỉ vì họ tham gia cuộc gọi. Một proofing agent cũng không mặc nhiên có thẩm quyền xử lý mọi ngoại lệ như trusted referee. Các vai trò phải được phân biệt trong quyền của hệ thống, đào tạo và nhật ký quyết định. [Nguồn: NIST SP 800-63A-4, mục 2.1.2](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-roles).
+An interpreter is not an identity voucher simply by joining the call. A proofing agent also does not inherently hold authority to handle every exception like a trusted referee. Roles must be separated in system permissions, training, and decision logs. [Source: NIST SP 800-63A-4, Section 2.1.2](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-roles).
 
-Nhân viên cần nhìn thấy đủ thông tin để làm việc, nhưng không nhất thiết được tải toàn bộ giấy tờ, sửa mọi thuộc tính hoặc tự cấp quyền ứng dụng. Quyền của nhân viên kiểm chứng là một dạng đặc quyền IAM cần được quản lý, giám sát và thu hồi khi đổi nhiệm vụ.
+Staff need to see enough information to perform their job, yet do not necessarily get to download entire documents, edit arbitrary attributes, or self-grant application permissions. Proofing staff permissions are a form of IAM privilege needing management, monitoring, and revocation upon role change.
 
-## 4. Bốn kết quả phải phân biệt trong một hồ sơ
+## 4. Four Results That Must Be Distinguished in an Application
 
-### 4.1. Identity resolution: phân giải danh tính
+### 4.1. Identity Resolution
 
-Mục tiêu là xác định danh tính khai báo tương ứng với một cá nhân duy nhất trong phạm vi cộng đồng được phục vụ. Hệ thống thu nhận bộ thuộc tính và bằng chứng phù hợp, tìm trường hợp trùng hoặc mâu thuẫn và tránh tạo nhiều tài khoản cho cùng một danh tính do lỗi liên kết.
+The goal is determining that a claimed identity corresponds to a unique individual within the served community. The system collects appropriate attribute sets and evidence, looks for duplicates or conflicts, and avoids creating multiple accounts for the same identity due to linking errors.
 
-Chỉ thấy hai người trùng họ tên không đủ để kết luận họ là một người. Ngược lại, việc người dùng nhập một email mới không chứng minh đó là một danh tính mới. Đối chiếu cần dựa trên các thuộc tính và nguồn đã được quy định trong chính sách.
+Merely seeing two people share a full name is insufficient to conclude they are one person. Conversely, a user entering a new email does not prove it is a new identity. Cross-checking must rely on attributes and sources defined in policy.
 
-### 4.2. Evidence và attribute validation: kiểm tra bằng chứng, thuộc tính
+### 4.2. Evidence and Attribute Validation
 
-Validation cần trả lời hai nhóm câu hỏi:
+Validation must answer two groups of questions:
 
-- Bằng chứng có thật, đúng cấu trúc, không bị sửa trái phép và có giá trị sử dụng theo chính sách không?
-- Các thuộc tính cốt lõi có chính xác khi đối chiếu với nguồn có thẩm quyền hoặc nguồn đáng tin cậy không?
+- Is the evidence genuine, structurally valid, free of unauthorized edits, and usable under policy?
+- Are core attributes accurate when cross-checked against authoritative or trustworthy sources?
 
-OCR chỉ giúp đọc văn bản. Quét được một mã QR hay MRZ không tự chứng minh tài liệu là thật. Nếu bằng chứng có dữ liệu được ký số, cần xác minh chữ ký và nguồn phát hành qua cơ chế tin cậy, không chỉ đọc nội dung được hiển thị.
+OCR only helps read text. Scanning a QR code or MRZ does not automatically prove a document is real. If evidence carries digitally signed data, verify signatures and issuers through trusted mechanisms rather than merely reading displayed content.
 
-### 4.3. Identity verification: liên kết người với bằng chứng
+### 4.3. Identity Verification: Linking the Person to the Evidence
 
-Verification kiểm tra người đang tham gia có phải chủ thể của bằng chứng đã được validation hay không. Trong một phiên remote attended, nhân viên có thể đối chiếu trực quan khuôn mặt với ảnh trên bằng chứng theo phương pháp và loại bằng chứng được chấp nhận. Hệ thống cũng có thể dùng những phương thức phù hợp khác đã được quy định cho IAL mục tiêu.
+Verification checks whether the participant is the subject of the validated evidence. In a remote attended session, an agent may visually compare the face against the photo on the evidence using approved methods and accepted evidence types. The system may also use other appropriate methods prescribed for the target IAL.
 
-Một giấy tờ thật có thể bị đánh cắp. Vì vậy, validation thành công chưa đủ để kết luận verification thành công. Ngược lại, khuôn mặt trông giống ảnh trên một giấy tờ giả không làm giấy tờ đó trở nên hợp lệ.
+A genuine document can be stolen. Hence, validation success is not enough to conclude verification success. Conversely, a face resembling a photo on a forged document does not make that document valid.
 
-### 4.4. Enrollment: đăng ký vào dịch vụ danh tính
+### 4.4. Enrollment: Registering into the Identity Service
 
-Sau khi hoàn tất các bước kiểm chứng, hệ thống thiết lập tài khoản subscriber và liên kết authenticator theo quy trình thích hợp. Cần giữ mối liên hệ giữa người đã kiểm chứng, tài khoản được tạo và authenticator được gắn. Nếu liên kết này sai, kẻ tấn công có thể nhận tài khoản dù bước video đã kiểm tra đúng người.
+After completing proofing steps, the system establishes a subscriber account and binds authenticators via an appropriate workflow. Maintain the link between the verified person, created account, and bound authenticator. If this link breaks, attackers can receive the account even though the video step verified the right person.
 
-[Nguồn: NIST SP 800-63A-4, mục 1.1, 2.1 và 2.4–2.5](https://pages.nist.gov/800-63-4/sp800-63a.html).
+[Source: NIST SP 800-63A-4, Sections 1.1, 2.1, and 2.4–2.5](https://pages.nist.gov/800-63-4/sp800-63a.html).
 
-## 5. Yêu cầu quan trọng cho phiên remote attended
+## 5. Key Requirements for Remote Attended Sessions
 
-Đối với remote attended tại IAL1 và IAL2, NIST đặt ra các yêu cầu riêng bên cạnh yêu cầu chung của từng mức:
+For remote attended at IAL1 and IAL2, NIST sets dedicated requirements alongside general requirements for each level:
 
-1. Trong phiên video, người đăng ký phải ở trong tầm nhìn của nhân viên tại từng bước của quá trình kiểm chứng.
-2. Chất lượng video phải đủ để thực hiện các bước validation và verification cần thiết, chẳng hạn quan sát bằng chứng và đối chiếu người với ảnh.
-3. Nhân viên phải được đào tạo nhận biết thao túng, ép buộc và social engineering.
-4. CSP phải triển khai kiểm soát chống digital injection và nội dung hình ảnh bị sửa đổi theo yêu cầu áp dụng.
-5. Nhân viên phải có cơ chế đánh dấu sự kiện nghi ngờ gian lận để được xử lý.
-6. Nếu ghi hình phiên, CSP phải thông báo và có sự đồng ý trước khi bắt đầu ghi, đồng thời công bố lịch lưu giữ và quy trình xóa video.
+1. During the video session, the registrant must remain in view of the agent at every step of the proofing process.
+2. Video quality must suffice to perform required validation and verification steps, such as inspecting evidence and comparing the person to photos.
+3. Agents must be trained to recognize manipulation, coercion, and social engineering.
+4. The CSP must deploy controls against digital injection and altered visual media per applicable requirements.
+5. Agents must have a mechanism to flag suspected fraud events for handling.
+6. If recording the session, the CSP must notify and obtain consent prior to recording, and publish retention schedules and video deletion procedures.
 
-Ghi hình là một lựa chọn có điều kiện, không phải điều kiện định nghĩa remote attended. Có thể có phiên được quan sát trực tiếp nhưng không lưu toàn bộ video. Ngược lại, một video đã lưu không chứng minh rằng quy trình kiểm chứng đã được thực hiện đầy đủ. [Nguồn: NIST SP 800-63A-4, mục 4.1.8 và 4.2.8](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+Recording is a conditional option, not the defining condition of remote attended. Sessions can be observed live without storing full video. Conversely, a stored video does not prove the full proofing process was executed properly. [Source: NIST SP 800-63A-4, Sections 4.1.8 and 4.2.8](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-Tiêu chí “đủ chất lượng” cần gắn với tác vụ, không chỉ với độ phân giải camera được quảng cáo. Một hình ảnh độ phân giải cao nhưng mất nét, bị lóa hoặc nén mạnh vẫn có thể không cho phép kiểm tra dấu hiệu bảo an. Nhân viên cần quyền tạm dừng, yêu cầu thực hiện lại bước thu nhận hoặc chuyển tuyến khi không đủ điều kiện.
+"Sufficient quality" must tie to the task, not just advertised camera resolution. A high-resolution feed that is out of focus, glared, or heavily compressed may still prevent checking security features. Agents need authority to pause, request recapturing, or switch paths when conditions fall short.
 
-## 6. Luồng triển khai từ chuẩn bị đến đăng ký
+## 6. Implementation Flow from Preparation to Enrollment
 
-### 6.1. Chuẩn bị trước cuộc gọi
+### 6.1. Preparing Before the Call
 
-Giao diện nên giải thích trước các bằng chứng được chấp nhận, yêu cầu về thiết bị, cách bố trí ánh sáng, thời gian dự kiến, hỗ trợ ngôn ngữ và lựa chọn hỗ trợ tiếp cận. Cần thông báo việc thu thập dữ liệu, mục đích sử dụng, việc ghi hình nếu có và cách tìm hỗ trợ khi gặp lỗi.
+The UI should explain upfront accepted evidence, device requirements, lighting setup, expected duration, language support, and accessibility options. Notice must cover data collection, intended usage, recording if applicable, and how to seek support upon error.
 
-Hệ thống tạo một hồ sơ có mã nội bộ và trạng thái rõ ràng. Liên kết tham gia phiên phải được gắn với hồ sơ phù hợp và được bảo vệ khỏi việc sử dụng sai. Một cuộc hẹn hay một URL cuộc gọi không phải bằng chứng danh tính.
+The system creates an application with an internal ID and clear status. Session join links must bind to the appropriate application and be protected against misuse. An appointment or call URL is not identity evidence.
 
-Nếu bằng chứng được thu nhận và validation trước cuộc gọi, kết quả cần gắn với phiên bản bằng chứng cụ thể. Thay tài liệu sau khi validation phải làm mất hiệu lực các kết quả phụ thuộc cần thiết; không để nhân viên kiểm tra một tài liệu trong khi hệ thống phê duyệt dựa trên tài liệu khác.
+If evidence is captured and validated prior to the call, results must bind to specific evidence versions. Replacing documents after validation must invalidate dependent results as needed; never let an agent inspect one document while the system approves based on another.
 
-### 6.2. Thiết lập phiên
+### 6.2. Establishing the Session
 
-Nhân viên kiểm tra người tham gia, chất lượng hình ảnh/âm thanh và sự sẵn sàng của các công cụ. Nếu chính sách có ghi hình, phần thông báo và đồng ý phải hoàn tất trước khi bắt đầu ghi.
+The agent checks the participant, audio/video quality, and tool readiness. If policy includes recording, notice and consent must finish before recording starts.
 
-Phiên cần có ngữ cảnh hồ sơ xác định, kênh trao đổi được bảo vệ và kiểm soát truy cập cho nhân viên. Khi có người hỗ trợ, cần xác định vai trò của họ. Sự có mặt của người hỗ trợ không tự là gian lận, nhưng người đăng ký vẫn phải là chủ thể thực hiện các hành động kiểm chứng theo quy trình.
+Sessions need explicit application contexts, protected communication channels, and staff access controls. When an assistant is present, clarify their role. An assistant's presence is not automatically fraud, yet the registrant must remain the subject performing required verification actions.
 
-### 6.3. Kiểm tra bằng chứng và chủ thể
+### 6.3. Checking Evidence and Subject
 
-Nhân viên hướng dẫn đưa bằng chứng vào vị trí phù hợp, thực hiện các quan sát cần thiết và dùng kết quả kiểm tra của hệ thống. Nếu phương thức yêu cầu so sánh trực quan, nhân viên thực hiện theo phương pháp đã được đào tạo, thay vì chỉ đưa ra nhận xét chung “trông giống”.
+The agent guides placing evidence in suitable positions, performs required observations, and uses system check outputs. If the method requires visual comparison, the agent follows trained methods rather than offering vague impressions like "looks similar".
 
-Hệ thống thực hiện hoặc ghi nhận việc validation thuộc tính qua nguồn được chấp nhận. Nhân viên không nên tự thay việc đối chiếu nguồn bằng câu hỏi kiến thức cá nhân. Theo NIST SP 800-63A-4, knowledge-based verification/authentication không được dùng làm phương pháp identity verification; những câu hỏi mà kẻ đánh cắp dữ liệu có thể trả lời không chứng minh quyền sở hữu bằng chứng. [Nguồn: NIST SP 800-63A-4, mục 2.5](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification).
+The system executes or records attribute validation via accepted sources. Agents should not substitute personal-knowledge questions for source cross-checking. Under NIST SP 800-63A-4, knowledge-based verification/authentication must not be used as an identity verification method; questions someone with breached data can answer do not prove evidence ownership. [Source: NIST SP 800-63A-4, Section 2.5](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification).
 
-### 6.4. Quyết định và bàn giao
+### 6.4. Decision and Handoff
 
-Kết quả cần phân biệt rõ: đạt yêu cầu, cần bổ sung, chờ nguồn dữ liệu, cần xử lý ngoại lệ hoặc không đạt. Nhân viên không nên bị buộc phải chọn “đạt/không đạt” cho mọi lỗi mạng hoặc dịch vụ bên ngoài.
+Outcomes must clearly distinguish: meets requirements, needs supplement, awaiting data source, needs exception handling, or does not meet requirements. Agents should not be forced to pick "pass/fail" for every network glitch or external service outage.
 
-Khi kiểm chứng thành công, CSP gửi thông báo đến địa chỉ đã được validation theo yêu cầu của mức IAL. Ở IAL2 theo bản 4, thông báo dùng địa chỉ bưu chính hoặc số điện thoại đã được validation; chỉ gửi email không đáp ứng yêu cầu thông báo này. Thông báo cần có thông tin giúp người nhận phản đối nếu họ không tham gia sự kiện kiểm chứng. [Nguồn: NIST SP 800-63A-4, mục 3.10 và 4.2.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-notifications-of-identity-proofing).
+Upon proofing success, the CSP sends notice to a validated address per IAL requirements. At IAL2 under Revision 4, notice uses a validated postal address or phone number; sending email alone does not meet this notice requirement. Notices must include info helping recipients dispute the event if they did not participate in the proofing session. [Source: NIST SP 800-63A-4, Sections 3.10 and 4.2.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-notifications-of-identity-proofing).
 
 ```mermaid
 sequenceDiagram
-    actor A as Người đăng ký
-    participant P as Cổng kiểm chứng
-    participant G as Nhân viên kiểm chứng
-    participant V as Dịch vụ validation
-    participant I as Hệ thống tài khoản IAM
-    A->>P: Tạo hồ sơ, nhận hướng dẫn và thông báo dữ liệu
-    P->>P: Tạo mã hồ sơ và ngữ cảnh phiên
-    A->>G: Tham gia phiên video an toàn
-    G->>G: Kiểm tra chất lượng và điều kiện thực hiện
-    A->>P: Trình bày bằng chứng theo quy trình
-    P->>V: Kiểm tra bằng chứng và thuộc tính
-    V-->>P: Trả kết quả có nguồn và trạng thái
-    P-->>G: Hiển thị kết quả cần cho quyết định
-    G->>A: Quan sát, xác minh chủ thể và yêu cầu tương tác phù hợp
-    alt Đáp ứng đầy đủ yêu cầu
-        G->>P: Ghi nhận quyết định và căn cứ
-        P->>I: Chuyển kết quả kiểm chứng đáng tin cậy
-        I->>A: Thực hiện đăng ký và gắn authenticator phù hợp
-        P-->>A: Gửi thông báo kiểm chứng qua kênh đã xác thực
-    else Thiếu dữ kiện hoặc có vấn đề
-        G->>P: Đánh dấu bổ sung, ngoại lệ hoặc nghi ngờ
-        P-->>A: Hướng dẫn bước tiếp theo
+    actor A as Registrant
+    participant P as Proofing Portal
+    participant G as Proofing Agent
+    participant V as Validation Service
+    participant I as IAM Account System
+    A->>P: Create application, receive guidance and data notice
+    P->>P: Generate application ID and session context
+    A->>G: Join secure video session
+    G->>G: Check quality and execution conditions
+    A->>P: Present evidence per workflow
+    P->>V: Validate evidence and attributes
+    V-->>P: Return result with source and status
+    P-->>G: Display results needed for decision
+    G->>A: Observe, verify subject, and request appropriate interaction
+    alt Meets all requirements
+        G->>P: Record decision and rationale
+        P->>I: Transfer trusted proofing result
+        I->>A: Enroll and bind appropriate authenticator
+        P-->>A: Send proofing notice via authenticated channel
+    else Missing facts or issues
+        G->>P: Flag supplement, exception, or suspicion
+        P-->>A: Guide next steps
     end
 ```
 
-Sơ đồ là một luồng triển khai minh họa. Một phần validation có thể diễn ra trước cuộc gọi trong quy trình kết hợp, nhưng các kết quả phải liên kết được với đúng người, bằng chứng và hồ sơ.
+The diagram is an illustrative implementation flow. Some validation may occur pre-call in hybrid workflows, yet results must link cleanly to the right person, evidence, and application.
 
-## 7. Bằng chứng và phương thức verification ở IAL2
+## 7. Evidence and Verification Methods at IAL2
 
-IAL2 là một bối cảnh thường gặp để minh họa remote attended. Theo bản 4, tổ hợp bằng chứng được chấp nhận bao gồm một bằng chứng FAIR cùng một STRONG, hai STRONG hoặc một SUPERIOR. Những nhãn này có yêu cầu cụ thể về nguồn phát hành, đặc tính bằng chứng và khả năng validation; không được gán chỉ dựa trên tên gọi giấy tờ.
+IAL2 is a common context for illustrating remote attended. Under Revision 4, accepted evidence combinations include one FAIR plus one STRONG, two STRONG, or one SUPERIOR piece of evidence. These labels carry specific requirements on issuing source, evidence traits, and validation capability; they cannot be assigned based solely on document titles.
 
-Với quy trình remote attended ở IAL2, CSP phải xác minh quyền sở hữu của người đăng ký đối với **tất cả bằng chứng được trình bày** theo các phương thức được chấp nhận cho từng loại. Chỉ quan sát một giấy tờ rõ nét rồi bỏ qua bằng chứng còn lại là không đủ. [Nguồn: NIST SP 800-63A-4, mục 4.2.2 và 4.2.6](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+For remote attended workflows at IAL2, the CSP must verify the registrant's ownership of **all presented evidence** using accepted methods for each type. Observing only one crisp document and skipping the remaining evidence is insufficient. [Source: NIST SP 800-63A-4, Sections 4.2.2 and 4.2.6](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-| Nội dung | Cách hiểu khi thiết kế |
+| Item | How to Interpret in Design |
 | --- | --- |
-| Validation giấy tờ vật lý | Kiểm tra tính xác thực bằng công nghệ phù hợp hoặc nhân viên được đào tạo; không chỉ đọc họ tên |
-| Validation thuộc tính | Đối chiếu thuộc tính cốt lõi với nguồn có thẩm quyền/đáng tin cậy hoặc dữ liệu có bảo vệ mật mã phù hợp |
-| Verification bằng quan sát | Nhân viên so sánh người tham gia với ảnh trên bằng chứng hoặc trong hồ sơ liên quan, theo quy trình được chấp nhận |
-| Verification bằng sinh trắc tự động | Áp dụng yêu cầu riêng về độ chính xác, PAD, thử nghiệm và dữ liệu sinh trắc |
-| Bằng chứng số | Kiểm tra chữ ký, nguồn phát hành và cơ chế chứng minh kiểm soát; không coi ảnh chụp màn hình ứng dụng là bằng chứng mật mã |
+| Physical document validation | Verify authenticity using appropriate technology or trained staff; not just reading names |
+| Attribute validation | Cross-check core attributes against authoritative/trusted sources or appropriately protected cryptographic data |
+| Verification by observation | Agent compares participant to photos on evidence or in related records per accepted procedures |
+| Automated biometric verification | Apply dedicated requirements on accuracy, PAD, testing, and biometric data |
+| Digital evidence | Verify signatures, issuing sources, and control-proof mechanisms; do not treat app screenshots as cryptographic proof |
 
-Bản 4 có các pathway cho IAL2 gồm Non-Biometric, Biometric và Digital Evidence. Tên **Non-Biometric Pathway** ở đây nói đến việc không dùng so sánh mẫu sinh trắc tự động; pathway này vẫn có thể dùng ảnh khuôn mặt để nhân viên so sánh trực quan. Vì vậy, không được suy ra rằng lựa chọn này không xử lý dữ liệu sinh trắc hoặc không cần đánh giá quyền riêng tư.
+Revision 4 defines IAL2 pathways including Non-Biometric, Biometric, and Digital Evidence. Here, **Non-Biometric Pathway** refers to not using automated biometric template matching; this pathway may still use facial photos for manual agent comparison. Therefore, do not infer that this option processes no biometric data or needs no privacy review.
 
-Nếu có nhiều pathway, CSP phải ghi nhận pathway đã sử dụng và cung cấp thông tin đó cho RP theo cơ chế thích hợp. Các phương thức dựa vào confirmation code cũng có điều kiện riêng về loại bằng chứng và địa chỉ nhận; không thể coi mọi OTP gửi đến một số điện thoại vừa nhập là tương đương nhau. [Nguồn: NIST SP 800-63A-4, mục 4.2.6](https://pages.nist.gov/800-63-4/sp800-63a/ial/#verification-requirements-1).
+Where multiple pathways exist, the CSP must record the pathway used and supply that info to RPs via appropriate mechanisms. Methods relying on confirmation codes also have specific conditions on evidence types and recipient addresses; not every OTP sent to a newly typed phone number is equivalent. [Source: NIST SP 800-63A-4, Section 4.2.6](https://pages.nist.gov/800-63-4/sp800-63a/ial/#verification-requirements-1).
 
-## 8. Chống giả mạo: quan sát trực tiếp là một lớp kiểm soát
+## 8. Anti-Spoofing: Live Observation Is One Control Layer
 
-### 8.1. Các kiểu tấn công cần phân biệt
+### 8.1. Attack Types to Distinguish
 
-| Kiểu tấn công | Ví dụ | Lớp kiểm soát liên quan |
+| Attack Type | Example | Related Control Layer |
 | --- | --- | --- |
-| Bằng chứng giả hoặc bị sửa | Thay ảnh, sửa thông tin, trình bày bản in giả | Validation bằng chứng, kiểm tra đặc điểm bảo an và nguồn |
-| Dùng bằng chứng thật của người khác | Giấy tờ bị đánh cắp hoặc mượn từ người giống mặt | Verification chủ thể, nhân viên được đào tạo và phương thức phù hợp |
-| Presentation attack | Đưa ảnh, màn hình phát lại hoặc vật thể giả trước cảm biến | Kiểm tra hiện diện phù hợp và PAD khi áp dụng |
-| Digital injection | Đưa video/ảnh giả vào luồng thay cho đầu ra camera thật | Bảo vệ đường thu nhận, tín hiệu thiết bị và phân tích nội dung |
-| Deepfake thời gian thực | Thay khuôn mặt hoặc sửa video trực tiếp | Kiểm soát injection, phân tích media, tương tác ngẫu nhiên và xem xét của nhân viên |
-| Ép buộc hoặc social engineering | Người ngoài hướng dẫn câu trả lời, thúc ép nhân viên bỏ bước | Đào tạo, cơ chế đánh dấu và chuyển xử lý an toàn |
-| Thông đồng nội bộ | Nhân viên phê duyệt hồ sơ giả | Phân quyền, kiểm soát nội bộ, rà soát và truy vết quyết định |
+| Forged or altered evidence | Swapping photo, editing info, presenting fake printouts | Evidence validation, checking security features and sources |
+| Using someone else's genuine evidence | Stolen document or borrowed from a lookalike | Subject verification, trained staff, and suitable methods |
+| Presentation attack | Holding photos, replay screens, or fake artifacts before sensors | Suitable liveness checks and PAD where applicable |
+| Digital injection | Feeding fake video/images into stream instead of real camera output | Capture path protection, device signals, and media analysis |
+| Real-time deepfake | Swapping faces or altering live video | Injection controls, media analysis, randomized interaction, and agent review |
+| Coercion or social engineering | Outsider coaching answers, pressuring agent to skip steps | Training, flagging mechanisms, and safe escalation |
+| Insider collusion | Agent approving fraudulent applications | Authorization, internal controls, audits, and decision tracing |
 
-PAD — Presentation Attack Detection — hướng đến phát hiện tấn công trình bày trong quá trình thu nhận sinh trắc. Digital injection có thể xảy ra sau cảm biến, nên một kết quả PAD tốt không tự chứng minh toàn bộ đường đi của video đáng tin cậy.
+PAD — Presentation Attack Detection — aims to detect presentation attacks during biometric capture. Digital injection can happen past the sensor, so a good PAD result does not automatically prove the entire video pipeline is trustworthy.
 
-Tương tự, nêu đúng số giấy tờ không chứng minh người dùng sở hữu giấy tờ đó. Kẻ tấn công có thể đã có dữ liệu từ rò rỉ trước đó. Cần đánh giá từng loại bằng chứng và từng ranh giới tin cậy của hệ thống.
+Likewise, reciting a document number accurately does not prove the user owns that document. Attackers may have obtained data from prior breaches. Evaluate each evidence type and each system trust boundary.
 
-### 8.2. Các lớp bảo vệ theo bản 4
+### 8.2. Protection Layers Under Revision 4
 
-NIST yêu cầu các quy trình từ xa liên quan đến thu nhận hình ảnh, video hoặc sinh trắc phải áp dụng kiểm soát phù hợp để tăng tin cậy rằng media đến từ cảm biến thật, phân tích dấu hiệu sửa đổi và chỉ trao đổi dữ liệu qua kênh được xác thực, bảo vệ. Với remote attended, nhân viên cần được đào tạo nhận biết media bị thao túng và quy trình phải đưa vào các tín hiệu tương tác ngẫu nhiên có con người tham gia.
+NIST requires remote workflows involving image, video, or biometric capture to apply appropriate controls increasing confidence that media originates from genuine sensors, analyzing signs of alteration, and exchanging data only over authenticated, protected channels. For remote attended, agents must be trained to spot manipulated media and workflows must incorporate human-involved randomized interaction cues.
 
-Ví dụ, nhân viên có thể yêu cầu một chuyển động hoặc một thao tác phù hợp với vật thể trong khung hình tại thời điểm không báo trước. Tuy nhiên, yêu cầu chớp mắt hoặc quay đầu không phải bằng chứng tuyệt đối rằng không có deepfake. Những yêu cầu này cần phối hợp với kiểm soát kỹ thuật và phù hợp khả năng thực hiện của người đăng ký. [Nguồn: NIST SP 800-63A-4, mục 3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#digital-injection-prevention-and-forged-media-detection).
+For example, an agent may ask for a movement or interaction fitting an object in frame at an unannounced moment. However, asking to blink or turn heads is not absolute proof against deepfakes. Such requests must combine with technical controls and suit the registrant's capabilities. [Source: NIST SP 800-63A-4, Section 3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#digital-injection-prevention-and-forged-media-detection).
 
-Khi hệ thống dùng công nghệ optical capture để validation giấy tờ, còn có yêu cầu live capture và kiểm tra sự hiện diện của tài liệu. Hình chụp sắc nét được gửi qua email không tự đáp ứng các yêu cầu này. Với bằng chứng có chữ ký số, cần phân biệt việc xác minh bằng mật mã với kiểm tra hình ảnh của giấy tờ vật lý. [Nguồn: NIST SP 800-63A-4, mục 3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-validation-of-physical-evidence).
+When systems use optical capture technology for document validation, live capture and document presence checks are also required. A crisp photo sent over email does not automatically satisfy these requirements. For digitally signed evidence, distinguish cryptographic verification from visual inspection of physical documents. [Source: NIST SP 800-63A-4, Section 3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-validation-of-physical-evidence).
 
-### 8.3. Dấu hiệu cảnh báo không phải kết luận tự động
+### 8.3. Warning Signs Are Not Automatic Conclusions
 
-Video có độ trễ, âm thanh lệch hình hoặc khuôn mặt thiếu chi tiết có thể là tín hiệu cần kiểm tra thêm, nhưng cũng có thể do thiết bị yếu, ánh sáng hoặc mạng. Quy trình nên phân biệt:
+Laggy video, audio-video desync, or lacking facial detail can signal needing extra checks, yet can also stem from weak devices, lighting, or networks. Workflows should distinguish:
 
-- Không đủ chất lượng để đưa ra kết luận.
-- Kết quả kiểm tra cần rà soát thêm.
-- Có dấu hiệu nghi ngờ gian lận.
-- Đã xác nhận hành vi gian lận qua điều tra.
+- Insufficient quality to reach a conclusion.
+- Check result needing further review.
+- Suspected signs of fraud.
+- Fraudulent behavior confirmed via investigation.
 
-Gộp tất cả thành “gian lận” có thể gây khóa tài khoản sai và làm sai số liệu vận hành. Ngược lại, ghi nhận mọi vấn đề là “lỗi mạng” có thể che khuất một mẫu tấn công lặp lại.
+Lumping everything into "fraud" can falsely lock accounts and distort operational metrics. Conversely, logging every issue as "network error" can mask a repeated attack pattern.
 
-## 9. Năng lực và môi trường làm việc của nhân viên
+## 9. Agent Competency and Work Environment
 
-Proofing agent cần được đào tạo cụ thể theo những loại bằng chứng mà CSP chấp nhận: bố cục hợp lệ, dấu hiệu bảo an, dấu hiệu sửa đổi và giới hạn của từng công cụ. Việc kiểm tra khuôn mặt trực quan cũng cần phương pháp và đánh giá năng lực, bao gồm các tình huống người giống nhau, người thân hoặc sinh đôi.
+Proofing agents need targeted training on the evidence types accepted by the CSP: valid layouts, security features, signs of alteration, and tool limitations. Visual facial checks also require methodology and competency evaluation, including lookalikes, relatives, or twins.
 
-NIST yêu cầu đánh giá lại định kỳ năng lực kiểm tra trực quan và có các tài nguyên phù hợp cho nhân viên làm từ xa, như nguồn hình ảnh đủ chất lượng, màn hình phù hợp và công cụ hỗ trợ. Đối với kiểm tra giấy tờ, việc đánh giá lại còn cần đáp ứng thay đổi đáng kể của mối đe dọa. [Nguồn: NIST SP 800-63A-4, mục 3.12–3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires periodic re-evaluation of visual inspection competency and appropriate resources for remote agents, such as sufficient image feeds, suitable displays, and support tools. For document inspection, re-evaluation must also respond to significant shifts in threats. [Source: NIST SP 800-63A-4, Sections 3.12–3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Môi trường làm việc nên hỗ trợ quyết định có căn cứ:
+The work environment should support reasoned decisions:
 
-- Hiển thị từng điều kiện còn thiếu và kết quả nguồn dữ liệu thay vì chỉ một điểm tổng hợp.
-- Cho phép tạm dừng, đánh dấu nghi ngờ và chuyển hồ sơ trong phạm vi thẩm quyền.
-- Giới hạn xuất dữ liệu, tải ảnh và quyền sửa kết quả.
-- Ghi nhận ai xem, ai đánh giá, ai thay đổi và vì sao.
-- Bố trí rà soát bổ sung cho các hồ sơ hoặc ngoại lệ theo mức rủi ro.
+- Display each missing condition and data-source result rather than just one aggregate score.
+- Permit pausing, flagging suspicion, and routing applications within authority scope.
+- Restrict data exports, photo downloads, and result-editing permissions.
+- Log who viewed, evaluated, changed, and why.
+- Arrange supplemental review for applications or exceptions based on risk level.
 
-Rà soát bổ sung là một lựa chọn thiết kế theo chính sách, không có nghĩa mọi hồ sơ remote attended đều bắt buộc hai người phê duyệt. CSP vẫn cần các kiểm soát chống thông đồng nội bộ vì con người có thể bị lừa, bị mua chuộc hoặc sử dụng sai đặc quyền. [Nguồn: NIST SP 800-63A-4, mục 3.2](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#fraud-management).
+Supplemental review is a policy-driven design choice, not a rule requiring two approvers for every remote attended application. CSPs still need anti-insider-collusion controls because humans can be deceived, bribed, or misuse privileges. [Source: NIST SP 800-63A-4, Section 3.2](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#fraud-management).
 
-## 10. Thiết kế trạng thái và xử lý gián đoạn
+## 10. State Design and Handling Interruptions
 
-Một trạng thái `verified = true` đơn lẻ không đủ biểu diễn toàn bộ quy trình. Hồ sơ cần phân biệt bước đã hoàn tất, điều kiện còn thiếu và kết quả có còn giá trị sử dụng không.
-
-```text
-MỚI TẠO
-    -> ĐÃ THU NHẬN BẰNG CHỨNG
-    -> ĐANG VALIDATION
-    -> SẴN SÀNG CHO PHIÊN TRỰC TIẾP
-    -> ĐANG KIỂM CHỨNG QUA VIDEO
-    -> CHỜ QUYẾT ĐỊNH
-    -> KIỂM CHỨNG THÀNH CÔNG
-    -> CHỜ GẮN AUTHENTICATOR
-    -> HOÀN TẤT ĐĂNG KÝ
-
-Nhánh khác tùy tình huống:
-    CẦN BỔ SUNG / TẠM DỪNG / CHUYỂN NGOẠI LỆ / KHÔNG ĐẠT
-```
-
-Đây là mô hình trạng thái minh họa cho triển khai, không phải tập trạng thái chuẩn bắt buộc của NIST. Hệ thống có thể tổ chức khác, miễn bảo vệ được các ranh giới quyết định.
-
-| Sự cố | Cách xử lý hợp lý |
-| --- | --- |
-| Mất video trong lúc cần quan sát | Tạm dừng bước liên quan, ghi nhận và khôi phục điều kiện trước khi tiếp tục |
-| Người đăng ký rời khung hình | Không suy ra các hành động ngoài khung hình đã đáp ứng yêu cầu; thực hiện lại hoặc chuyển tuyến theo quy trình |
-| Dịch vụ nguồn không khả dụng | Giữ trạng thái chờ; không biến “không kiểm tra được” thành “đã đạt” |
-| Tài liệu bị lóa hoặc không đọc được | Hướng dẫn thu nhận lại hoặc dùng phương án được chấp nhận khác |
-| Hồ sơ được chuyển nhân viên | Bàn giao ngữ cảnh có kiểm soát, bảo đảm bước cần tương tác trực tiếp vẫn được thực hiện |
-| Người dùng quay lại ngày khác | Tái lập liên kết với hồ sơ đang dở và kiểm tra điều kiện còn hiệu lực |
-
-Nếu dùng **continuation code** để nối các phiên chưa hoàn tất, cần coi đó là bí mật tạm thời có mục đích riêng. Theo bản 4, mã này có ít nhất 64 bit ngẫu nhiên, được lưu ở dạng băm, giới hạn thử và vô hiệu hóa sau khi dùng. Không thể thay bằng mã hồ sơ tuần tự hoặc chỉ hỏi lại ngày sinh. Thời hạn sử dụng do CSP xác định theo quy trình, không có một thời hạn chung cho mọi continuation code trong tiêu chuẩn. [Nguồn: NIST SP 800-63A-4, mục 3.9](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-continuation-codes).
-
-Continuation code giúp nối hồ sơ, không tự hoàn thành những bước kiểm chứng còn thiếu. Nó cũng khác confirmation code dùng để kiểm tra quyền truy cập một địa chỉ hoặc làm một phần phương thức verification được chấp nhận.
-
-## 11. Ngoại lệ và khả năng tiếp cận
-
-Một người hợp lệ có thể không hoàn tất quy trình thông thường vì thiếu loại giấy tờ được hỗ trợ, mới đổi tên, thiết bị yếu, khó sử dụng camera, khuyết tật hoặc hạn chế ngôn ngữ. Thiết kế tốt cần có quy trình trợ giúp và cơ chế phản hồi, thay vì buộc nhân viên tự nghĩ ra cách bỏ bước.
-
-CSP cần tài liệu hóa xử lý lỗi và ngoại lệ. Trusted referee có thể hỗ trợ những người không đáp ứng được quy trình thường lệ, nhưng vai trò này có yêu cầu đào tạo, căn cứ quyết định và hồ sơ riêng. Một cuộc gọi với nhân viên cấp cao không tự biến thành một quy trình trusted referee hợp lệ. [Nguồn: NIST SP 800-63A-4, mục 3.15](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#exception-and-error-handling).
-
-Các phương án có thể gồm hẹn lại với thiết bị phù hợp, hỗ trợ phiên dịch, dùng tổ hợp bằng chứng khác đã được chấp nhận, áp dụng pathway verification khác hoặc chuyển sang địa điểm do CSP kiểm soát. Mỗi phương án phải được đánh giá để cung cấp mức bảo đảm phù hợp trong tổng thể, thay vì chỉ giúp hồ sơ đi qua màn hình tiếp theo.
-
-Nếu kết quả thực tế không đạt mức mà RP yêu cầu, hệ thống cần thể hiện đúng kết quả và giới hạn dịch vụ. Không gắn nhãn IAL2 chỉ vì đã dùng nhiều thời gian hỗ trợ. Đồng thời, thông báo cho người dùng nên giải thích bước tiếp theo mà không để lộ những chi tiết có thể giúp kẻ tấn công suy ra chính xác dữ liệu nào trong nguồn là đúng.
-
-## 12. Quyền riêng tư, ghi hình và bảo vệ dữ liệu
-
-### 12.1. Thu thập tối thiểu và có mục đích
-
-Phiên kiểm chứng có thể xử lý ảnh giấy tờ, ảnh khuôn mặt, video, giọng nói, địa chỉ và tín hiệu thiết bị. CSP cần đánh giá rủi ro quyền riêng tư, giải thích mục đích thu thập, xác định dữ liệu nào bắt buộc hoặc tùy chọn và giới hạn việc sử dụng.
-
-Không nên yêu cầu người dùng quay toàn bộ nhà ở hoặc cung cấp dữ liệu không liên quan chỉ để tăng cảm giác chắc chắn. Biện pháp bổ sung cần có mục đích, căn cứ rủi ro và giới hạn thu thập rõ ràng.
-
-Nếu dùng sinh trắc, các yêu cầu riêng về thông tin công khai, đồng ý có hiểu biết, bảo vệ, thời hạn lưu và xóa dữ liệu phải được xét. Việc nhân viên so sánh ảnh thủ công không làm ảnh khuôn mặt hết tính nhạy cảm. [Nguồn: NIST SP 800-63A-4, mục 3.3 và 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
-
-### 12.2. Ghi hình có điều kiện
-
-Nếu CSP lựa chọn ghi hình cho mục đích chống và điều tra gian lận, cần thông báo và lấy sự đồng ý trước phiên ghi, công bố lịch lưu giữ và quy trình xóa. Sự đồng ý ghi hình không tự bao gồm đồng ý dùng video để huấn luyện mô hình hoặc chia sẻ cho mục đích khác.
-
-Khi người dùng không đồng ý với một phương án thu thập, quy trình cần hướng dẫn lựa chọn được chính sách cho phép hoặc cách yêu cầu hỗ trợ. Không nên để phần mềm lặng lẽ ghi trước khi hiển thị lựa chọn đồng ý.
-
-### 12.3. Phân tách hồ sơ tác nghiệp và dữ liệu thô
-
-| Nhóm dữ liệu | Mục đích và cách giới hạn |
-| --- | --- |
-| Nhật ký quyết định | Lưu ai quyết định, khi nào, dựa trên chính sách và kết quả nào |
-| Kết quả validation | Lưu trạng thái, nguồn và tham chiếu đủ truy vết; hạn chế sao chép toàn bộ dữ liệu nguồn |
-| Ảnh/video bằng chứng | Lưu trong kho có quyền truy cập và thời hạn phù hợp; tránh đính kèm vào log ứng dụng |
-| Dữ liệu sinh trắc | Quản lý theo mục đích và yêu cầu riêng, kể cả mẫu hoặc template nếu có |
-| Hồ sơ đồng ý | Ghi nhận nội dung thông báo, phiên bản và lựa chọn của người dùng |
-
-Một thiết kế tham khảo là tách kho bằng chứng khỏi cơ sở dữ liệu trạng thái hồ sơ, chỉ cấp quyền xem theo nhiệm vụ và lưu dấu truy cập. Không ghi khóa riêng, cookie hoặc mã xác thực vào hồ sơ video. Nhân viên kiểm chứng không nên yêu cầu người đăng ký tiết lộ mật khẩu hay OTP đăng nhập của một dịch vụ khác; các bước chứng minh kiểm soát tài khoản cần đi qua giao thức và giao diện được thiết kế cho mục đích đó.
-
-## 13. Nối kết quả kiểm chứng với tài khoản và authenticator
-
-Một lỗi nguy hiểm là kiểm chứng đúng người trong video nhưng gửi liên kết gắn authenticator đến địa chỉ tùy ý do một phiên khác thay đổi. Vì vậy, cần bảo vệ cả bước bàn giao sau cuộc gọi.
-
-Theo bản 4, khi gắn authenticator ngoài một phiên bảo vệ duy nhất với người dùng, CSP phải xác nhận sự hiện diện của đúng subscriber bằng continuation code hoặc so sánh với sinh trắc đã thu nhận tại lúc proofing theo quy trình áp dụng. Kênh email thông thường không tự là phương pháp thay thế cho yêu cầu này. [Nguồn: NIST SP 800-63A-4, mục 4.2.12](https://pages.nist.gov/800-63-4/sp800-63a/ial/#initial-authenticator-binding-1).
-
-Thiết kế IAM nên giữ được chuỗi liên kết:
+A single `verified = true` state cannot represent the entire workflow. Applications need to distinguish completed steps, missing conditions, and whether results remain usable.
 
 ```text
-Hồ sơ kiểm chứng
-    -> Bằng chứng và phiên bản đã được xử lý
-    -> Danh tính đã kiểm chứng và mức IAL đạt được
-    -> Tài khoản subscriber đúng
-    -> Authenticator được gắn đúng người
-    -> Chính sách xác thực, cấp quyền và quản lý vòng đời
+CREATED
+    -> EVIDENCE_RECEIVED
+    -> VALIDATING
+    -> READY_FOR_LIVE_SESSION
+    -> VERIFYING_VIA_VIDEO
+    -> PENDING_DECISION
+    -> PROOFING_SUCCEEDED
+    -> AWAITING_AUTHENTICATOR_BINDING
+    -> ENROLLMENT_COMPLETED
+
+Other branches depending on scenario:
+    NEEDS_SUPPLEMENT / PAUSED / ESCALATED_EXCEPTION / FAILED
 ```
 
-Kết quả từ nhà cung cấp bên ngoài cần được tiếp nhận qua giao tiếp phía máy chủ có xác thực, ràng buộc với đúng hồ sơ và bảo vệ khỏi xử lý lặp. Một tham số trên trình duyệt như `proofingPassed=true` không đủ làm căn cứ kích hoạt tài khoản.
+This is an illustrative state model for implementation, not a mandatory NIST state set. Systems may organize differently provided decision boundaries remain protected.
 
-Đối với nhân viên mới, sau proofing còn cần kiểm tra nguồn nhân sự, thời điểm bắt đầu làm việc, người phê duyệt và vai trò được cấp. Đối với khôi phục tài khoản, proofing có thể là một thành phần tái xác lập danh tính; hệ thống vẫn cần xử lý authenticator bị mất, phiên còn hiệu lực và nguy cơ chiếm đoạt. Cuộc gọi thành công không tự thu hồi khóa cũ hoặc các phiên của kẻ tấn công.
-
-Remote attended trong bài này kiểm chứng **con người**. Việc cấp danh tính cho workload, dịch vụ hoặc ứng dụng cần quy trình chủ thể và nguồn tin cậy riêng; không thể thay bằng một cuộc gọi video rồi coi mọi khóa dịch vụ của người đó đã được bảo đảm.
-
-## 14. Ví dụ: cấp tài khoản cho kỹ sư làm việc từ xa
-
-Doanh nghiệp muốn mở tài khoản cho Mai trước ngày bắt đầu làm việc. Chính sách lựa chọn một quy trình remote attended đáp ứng IAL2 và dùng nguồn nhân sự để quyết định quan hệ lao động. Đây là giả định của ví dụ, không phải mức bắt buộc cho mọi nhân viên.
-
-1. Mai nhận hướng dẫn trên cổng chính thức, biết những bằng chứng được chấp nhận và các lựa chọn hỗ trợ. Hồ sơ kiểm chứng được liên kết với yêu cầu onboarding của Mai.
-2. Hệ thống thu nhận tổ hợp bằng chứng phù hợp. Bộ phận kiểm chứng thực hiện validation bằng công cụ và nguồn đã được phê duyệt.
-3. Trong phiên video, nhân viên bảo đảm điều kiện quan sát, kiểm tra những phần thuộc trách nhiệm và verification quyền sở hữu các bằng chứng theo pathway đã chọn.
-4. Khi nguồn hình ảnh bị lóa, nhân viên yêu cầu thực hiện lại bước cần thiết. Nếu vẫn không đủ chất lượng, hồ sơ được hẹn lại hoặc chuyển phương án khác, thay vì chấp nhận cho kịp ngày vào làm.
-5. Sau khi đáp ứng đầy đủ điều kiện, kết quả được ghi nhận cùng người quyết định, pathway, mức IAL và tham chiếu bằng chứng. CSP gửi thông báo kiểm chứng phù hợp.
-6. Mai gắn authenticator trong luồng được bảo vệ. IAM xác nhận trạng thái nhân sự và chỉ cấp nhóm quyền khởi đầu phù hợp với nhiệm vụ.
-7. Quyền truy cập sản xuất, nếu cần, đi qua quy trình phê duyệt riêng và chính sách xác thực mạnh. Dữ liệu bằng chứng được giữ hoặc xóa theo chính sách đã công bố.
-
-Nếu người quản lý gọi cho proofing agent và yêu cầu “cứ đánh dấu đạt, tôi biết người này”, hệ thống phải chuyển yêu cầu qua quy trình có thẩm quyền. Sự quen biết có thể là một thông tin nghiệp vụ, nhưng không tự thay thế các bước và mức bảo đảm đang được yêu cầu.
-
-## 15. Đo chất lượng và đọc đúng kết quả vận hành
-
-| Chỉ số | Ý nghĩa cần theo dõi |
+| Incident | Reasonable Handling |
 | --- | --- |
-| Tỷ lệ hoàn tất | Người dùng có thể đi hết quy trình hay bị bỏ lại giữa chừng |
-| Tỷ lệ thu nhận lại | Điều kiện camera, hướng dẫn hoặc công cụ có gây lỗi lặp không |
-| Thời gian chờ và thời gian xử lý | Năng lực vận hành và trải nghiệm của người dùng |
-| Tỷ lệ chuyển ngoại lệ | Quy trình thông thường có phù hợp với cộng đồng phục vụ không |
-| Kết quả rà soát quyết định | Nhân viên và công cụ có đưa ra quyết định nhất quán không |
-| Gian lận được xác nhận sau đăng ký | Những hồ sơ đã qua có xuất hiện vấn đề mà quy trình bỏ sót không |
-| Khiếu nại và thời gian giải quyết | Người hợp lệ có khả năng sửa lỗi và khôi phục quyền tiếp cận không |
+| Video drops when observation is needed | Pause the affected step, record it, and restore conditions before continuing |
+| Registrant leaves the frame | Do not infer off-camera actions met requirements; redo or switch path per workflow |
+| Source service unavailable | Keep pending status; do not turn "uncheckable" into "passed" |
+| Document glared or unreadable | Guide recapture or use another accepted method |
+| Application transferred between agents | Controlled context handoff ensuring steps needing live interaction still run |
+| User returns another day | Re-establish link to the in-progress application and check remaining validity |
 
-Cần ghi rõ mẫu số và khoảng thời gian của mỗi chỉ số. Tỷ lệ gian lận quan sát thấp không đủ chứng minh hệ thống phát hiện tốt nếu chưa có khả năng điều tra các trường hợp bỏ lọt. Tỷ lệ hoàn tất cao cũng không có giá trị nếu nhân viên thường xuyên bỏ qua điều kiện để đạt chỉ tiêu.
+If using a **continuation code** to link incomplete sessions, treat it as a temporary secret with a specific purpose. Under Revision 4, this code has at least 64 bits of entropy, is stored hashed, rate-limited on attempts, and invalidated after use. It cannot be replaced by sequential application IDs or merely re-asking date of birth. Lifetimes are set by the CSP per workflow; there is no single universal continuation code lifetime in the standard. [Source: NIST SP 800-63A-4, Section 3.9](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-continuation-codes).
 
-Khi dùng thuật toán sinh trắc hoặc phân tích hình ảnh, cần đánh giá trong điều kiện vận hành, với thiết bị và nhóm người dùng thực tế, thay vì chỉ dựa vào một điểm chính xác chung do nhà cung cấp công bố. NIST đặt ra yêu cầu thử nghiệm và theo dõi phù hợp cho những công nghệ này, đồng thời yêu cầu cơ chế xử lý khiếu nại và vấn đề của người đăng ký. [Nguồn: NIST SP 800-63A-4, mục 3.2, 3.6, 3.11–3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+Continuation codes link applications; they do not automatically finish missing proofing steps. They also differ from confirmation codes used to check address access or serve as part of an accepted verification method.
 
-## 16. Các hiểu lầm thường gặp
+## 11. Exceptions and Accessibility
 
-| Nhận định | Cách hiểu đúng |
+A legitimate person may fail standard flows due to lacking supported document types, recent name changes, weak devices, camera difficulties, disabilities, or language barriers. Good design needs help workflows and feedback mechanisms rather than forcing staff to invent ways to skip steps.
+
+CSPs must document error and exception handling. Trusted referees can assist people unable to meet standard flows, yet this role has distinct training, decision-basis, and record requirements. A call with a senior staffer does not automatically become a valid trusted referee workflow. [Source: NIST SP 800-63A-4, Section 3.15](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#exception-and-error-handling).
+
+Options may include rescheduling with suitable devices, providing interpreters, using other accepted evidence combinations, applying different verification pathways, or routing to a CSP-controlled location. Every option must be evaluated to provide appropriate overall assurance, rather than merely pushing the application past the next screen.
+
+If the actual outcome fails to reach the level an RP requires, the system must reflect the true result and limit service. Do not attach an IAL2 label merely because significant support time was spent. Meanwhile, user notices should explain next steps without leaking details that could help attackers deduce exactly which values in sources are correct.
+
+## 12. Privacy, Recording, and Data Protection
+
+### 12.1. Minimal and Purposeful Collection
+
+Verification sessions can process document photos, facial photos, video, voice, addresses, and device signals. CSPs must perform privacy risk assessments, explain collection purposes, clarify mandatory versus optional data, and limit usage.
+
+Do not ask users to pan around their entire home or supply unrelated data just to boost feelings of certainty. Extra measures require clear purpose, risk basis, and collection limits.
+
+When using biometrics, specific requirements for public notice, informed consent, protection, retention limits, and deletion must be evaluated. Manual photo comparison by an agent does not strip facial images of sensitivity. [Source: NIST SP 800-63A-4, Sections 3.3 and 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+
+### 12.2. Conditional Recording
+
+If the CSP elects to record for fraud prevention and investigation, it must notify and obtain consent prior to recording, publish retention schedules, and publish deletion procedures. Recording consent does not automatically include consent to use video for model training or sharing for other purposes.
+
+When users decline a collection option, the workflow must guide policy-permitted choices or how to request support. Software must not silently record before displaying consent choices.
+
+### 12.3. Separating Operational Records from Raw Data
+
+| Data Group | Purpose and Limitation |
 | --- | --- |
-| “Có video call là đã kiểm chứng danh tính.” | Video là kênh tương tác; vẫn cần resolution, validation, verification và quy trình đăng ký phù hợp. |
-| “Có nhân viên nên luôn đạt IAL3.” | Remote attended bằng thiết bị không do CSP kiểm soát không phải mô hình on-site attended cần cho IAL3 ở bản 4. |
-| “Ghi hình toàn bộ là yêu cầu bắt buộc.” | Việc ghi hình là tùy chọn có điều kiện; quan sát trực tiếp và lưu bản ghi là hai việc khác nhau. |
-| “OCR đọc đúng nghĩa là giấy tờ thật.” | Đọc dữ liệu không thay thế kiểm tra tính xác thực của bằng chứng. |
-| “Nhân viên nhìn mặt nên không cần chống deepfake.” | So sánh trực quan vẫn có thể bị media giả hoặc injection đánh lừa. |
-| “Đã yêu cầu chớp mắt thì không thể bị giả mạo.” | Tương tác chỉ là một lớp kiểm soát, không loại trừ mọi tấn công. |
-| “Non-Biometric Pathway không xử lý dữ liệu khuôn mặt.” | Pathway có thể dùng đối chiếu ảnh thủ công; quyền riêng tư vẫn phải được xem xét. |
-| “Mạng kém chứng minh người dùng gian lận.” | Cần phân biệt thiếu chất lượng, tín hiệu nghi ngờ và kết luận điều tra. |
-| “Proofing đạt thì có quyền quản trị.” | Quyền truy cập vẫn phụ thuộc chính sách, tài khoản và phê duyệt nghiệp vụ. |
-| “Có người quản lý xác nhận là được bỏ bước.” | Ngoại lệ cần quy trình, thẩm quyền và hồ sơ riêng. |
+| Decision logs | Store who decided, when, based on which policy and results |
+| Validation results | Store status, source, and traceable references; avoid copying full source data |
+| Evidence photos/video | Store in repositories with suitable access permissions and retention; avoid attaching to app logs |
+| Biometric data | Manage per dedicated purposes and requirements, including samples or templates if any |
+| Consent records | Record notice content, version, and user selection |
 
-Remote attended proofing chỉ tạo ra giá trị khi sự tham gia của nhân viên được đặt trong một quy trình có bằng chứng đáng tin cậy, kênh an toàn, quyết định có căn cứ và bước bàn giao tài khoản được bảo vệ. Phạm vi của kết quả phải được thể hiện đúng để các thành phần IAM tiếp theo sử dụng mà không tự suy ra mức bảo đảm hoặc quyền hạn cao hơn.
+A reference design separates evidence storage from application-state databases, grants view permissions strictly by duty, and logs access. Never record private keys, cookies, or authentication codes in video archives. Proofing agents should not ask registrants to reveal passwords or login OTPs of another service; account-control proof steps must go through protocols and UIs built for that purpose.
 
-## Tài liệu tham khảo
+## 13. Connecting Verification Results to Accounts and Authenticators
 
-- [NIST SP 800-63A-4 — Toàn văn: thuật ngữ, vai trò, hình thức kiểm chứng và quy trình](https://pages.nist.gov/800-63-4/sp800-63a.html).
-- [NIST SP 800-63A-4 — Identity Assurance Level Requirements: bằng chứng, pathway, remote attended và authenticator binding](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
-- [NIST SP 800-63A-4 — Identity Proofing Requirements: quyền riêng tư, kiểm soát media, đào tạo, mã và ngoại lệ](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
-- [NIST — Trang công bố chính thức SP 800-63A-4](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).
+A dangerous flaw is verifying the right person on video yet sending the authenticator-binding link to an arbitrary address altered by another session. Hence, the post-call handoff must also be protected.
+
+Under Revision 4, when binding an authenticator outside a single protected session with the user, the CSP must confirm presence of the right subscriber via a continuation code or comparison against biometrics captured at proofing per applicable workflow. Ordinary email channels do not automatically substitute for this requirement. [Source: NIST SP 800-63A-4, Section 4.2.12](https://pages.nist.gov/800-63-4/sp800-63a/ial/#initial-authenticator-binding-1).
+
+IAM designs should preserve the linkage chain:
+
+```text
+Proofing application
+    -> Processed evidence and version
+    -> Verified identity and achieved IAL
+    -> Right subscriber account
+    -> Authenticator bound to right person
+    -> Authentication, authorization, and lifecycle policies
+```
+
+Results from external providers must be ingested over authenticated server-side interfaces, bound to the exact application, and protected against duplicate processing. A browser parameter like `proofingPassed=true` is insufficient basis to activate an account.
+
+For new employees, after proofing the system must still check HR sources, start dates, approvers, and granted roles. For account recovery, proofing can be one component re-establishing identity; the system still needs to handle lost authenticators, active sessions, and takeover risks. A successful call does not automatically revoke old keys or attacker sessions.
+
+Remote attended in this lesson verifies **human beings**. Provisioning identities for workloads, services, or applications requires separate subject workflows and trust anchors; it cannot be replaced by a video call and treated as guaranteeing all service keys of that person.
+
+## 14. Example: Provisioning an Account for a Remote Engineer
+
+An enterprise wants to open an account for Mai before her start date. Policy selects a remote attended workflow meeting IAL2 and uses HR sources to determine employment relationships. This is the example's assumption, not a mandatory level for every employee.
+
+1. Mai receives instructions on the official portal, learning accepted evidence and support options. The proofing application links to Mai's onboarding request.
+2. The system captures an appropriate evidence combination. The verification team executes validation using approved tools and sources.
+3. During the video session, the agent ensures observation conditions, checks items under their accountability, and verifies ownership of evidence per the chosen pathway.
+4. When a photo feed has glare, the agent asks to redo the necessary step. If quality remains insufficient, the application is rescheduled or switched to another method rather than approving to meet her start date.
+5. Upon satisfying all conditions, the result is recorded with the decider, pathway, IAL level, and evidence references. The CSP sends an appropriate proofing notification.
+6. Mai binds an authenticator in a protected flow. IAM confirms HR status and grants only initial permission groups fitting her duties.
+7. Production access, if needed, passes through separate approval workflows and strong authentication policies. Evidence data is kept or deleted per published policy.
+
+If a manager calls the proofing agent saying "just mark passed, I know this person", the system must route the request through an authorized workflow. Personal acquaintance can be a business input, yet does not automatically replace required steps and assurance levels.
+
+## 15. Measuring Quality and Interpreting Operational Results
+
+| Metric | Meaning to Monitor |
+| --- | --- |
+| Completion rate | Can users finish the workflow or are they stranded midway |
+| Recapture rate | Do camera conditions, instructions, or tools cause repeated errors |
+| Wait and handle times | Operational capacity and user experience |
+| Exception routing rate | Does the standard workflow fit the served community |
+| Decision review results | Do agents and tools make consistent decisions |
+| Post-enrollment confirmed fraud | Did passed applications exhibit issues missed by the workflow |
+| Appeals and resolution time | Can legitimate users fix errors and regain access |
+
+Specify denominators and time windows for every metric. A low observed fraud rate does not prove the system detects well if capacity to investigate misses is lacking. A high completion rate is also meaningless if agents routinely skip conditions to hit quotas.
+
+When using biometric or image-analysis algorithms, evaluate under operational conditions with real devices and user populations, rather than relying solely on one general accuracy score published by a vendor. NIST mandates appropriate testing and monitoring for these technologies, alongside mechanisms to resolve registrant issues and appeals. [Source: NIST SP 800-63A-4, Sections 3.2, 3.6, and 3.11–3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+
+## 16. Common Misconceptions
+
+| Statement | Correct Understanding |
+| --- | --- |
+| "Having a video call means identity is verified." | Video is an interaction channel; resolution, validation, verification, and proper enrollment are still needed. |
+| "Having an agent means it always reaches IAL3." | Remote attended using non-CSP-controlled devices is not the on-site attended model required for IAL3 in Revision 4. |
+| "Full recording is a mandatory requirement." | Recording is conditionally optional; live observation and storing recordings are two distinct things. |
+| "OCR reading accurately means the document is real." | Reading data does not replace checking evidence authenticity. |
+| "Agent looking at face means no anti-deepfake needed." | Visual comparison can still be fooled by fake media or injection. |
+| "Asked to blink so it cannot be spoofed." | Interaction is only one control layer, not ruling out all attacks. |
+| "Non-Biometric Pathway processes no facial data." | The pathway may use manual photo comparison; privacy still must be evaluated. |
+| "Poor network proves the user is committing fraud." | Distinguish insufficient quality, suspicious signals, and investigation conclusions. |
+| "Proofing passed gives admin rights." | Access permissions still depend on policy, account, and business approval. |
+| "Manager confirmation lets you skip steps." | Exceptions need separate workflows, authority, and records. |
+
+Remote attended proofing delivers value only when agent participation sits inside a workflow with trustworthy evidence, secure channels, reasoned decisions, and protected account handoffs. Result scope must be accurately expressed so downstream IAM components use it without inferring higher assurance or privileges.
+
+## References
+
+- [NIST SP 800-63A-4 — Full text: terminology, roles, proofing types, and processes](https://pages.nist.gov/800-63-4/sp800-63a.html).
+- [NIST SP 800-63A-4 — Identity Assurance Level Requirements: evidence, pathways, remote attended, and authenticator binding](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+- [NIST SP 800-63A-4 — Identity Proofing Requirements: privacy, media controls, training, codes, and exceptions](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+- [NIST — Official SP 800-63A-4 Publication Page](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).

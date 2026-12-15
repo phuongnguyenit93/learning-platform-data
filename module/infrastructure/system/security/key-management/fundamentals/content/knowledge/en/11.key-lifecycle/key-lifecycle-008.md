@@ -1,85 +1,85 @@
-# Register key – Đăng ký khóa mật mã vào hệ thống quản lý khóa
+# Register key – Registering cryptographic keys into a key management system
 
-**Register key (đăng ký khóa)** là bước ghi nhận **một khóa đã được tạo hoặc tiếp nhận** vào hệ thống quản lý có thẩm quyền, gắn khóa với **định danh, thuật toán, mục đích sử dụng, chủ sở hữu, nguồn gốc, quyền truy cập và trạng thái vòng đời**. Tùy kiến trúc, bước này còn bao gồm kiểm tra khóa hợp lệ, xác minh **quyền sở hữu private key**, xác thực nguồn nhập, hoặc phê duyệt trước khi cho phép khóa được sử dụng.
+**Register key** is the step of recording **a newly created or received key** into an authoritative management system, binding the key to its **identifier, algorithm, intended usage, owner, provenance, access permissions, and lifecycle state**. Depending on the architecture, this step may also include validating the key, verifying **possession of the private key**, authenticating import provenance, or obtaining approval before allowing the key to be used.
 
-Trong chương **Key lifecycle** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, đăng ký khóa nằm giữa các hoạt động **tạo/tiếp nhận** và **cấp phát/kích hoạt để sử dụng**. Đây là khâu giúp kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán với một vòng đời nhất quán: **tạo → đăng ký/cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**.
+In the **Key lifecycle** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, key registration sits between **generation/intake** and **provisioning/activation for use**. It connects symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing into a consistent lifecycle: **generate → register/provision → store → use → rotate → revoke → destroy**.
 
-> **Cần phân biệt:** Một khóa **đã đăng ký** chưa chắc **được tin cậy**, **được kích hoạt** hoặc **được phép sử dụng**. Có bản ghi trong key registry không tự chứng minh private key do đúng người giữ, public key thuộc đúng danh tính, hoặc khóa có thể dùng cho mọi thao tác mật mã.
+> **Important distinction:** A **registered** key is not necessarily **trusted**, **activated**, or **permitted for use**. Having a record in a key registry does not automatically prove the private key is held by the right party, the public key belongs to the right identity, or the key can be used for all cryptographic operations.
 
-## 1. Đăng ký khóa thực chất là làm gì?
+## 1. What does key registration actually do?
 
-Giả sử hệ thống Payment Service vừa tạo một cặp khóa Ed25519 để ký các sự kiện thanh toán. Nếu chỉ lưu private key trên một máy và gửi public key qua email, các dịch vụ khác khó trả lời:
+Suppose Payment Service just created an Ed25519 key pair to sign payment events. If the private key is merely saved on one machine and the public key sent via email, other services struggle to answer:
 
-- Public key nào đang thuộc Payment Service phiên bản production?
-- Khóa này chỉ dùng để **ký sự kiện** hay có thể dùng để ký **release**?
-- Ai đã phê duyệt việc tạo và đăng ký khóa?
-- Khóa bắt đầu có hiệu lực khi nào; khi nào cần xoay và thu hồi?
-- Khi có hai khóa cũ/mới cùng tồn tại, verifier tìm đúng public key bằng cách nào?
-- Khóa ký có thực sự được bảo vệ trong KMS/HSM, hay có bản sao private key ở nơi khác?
-- Nếu phát hiện lạm dụng quyền ký, những sự kiện nào phụ thuộc vào khóa này?
+- Which public key currently belongs to the production Payment Service?
+- Is this key restricted to **signing events** or can it also sign **releases**?
+- Who approved creating and registering the key?
+- When does the key take effect; when must it rotate and be revoked?
+- When old and new keys coexist, how do verifiers locate the exact right public key?
+- Is the signing key genuinely protected in KMS/HSM, or are there private key copies elsewhere?
+- If signing permission abuse is detected, which events depend on this key?
 
-**Key registration** tạo một bản ghi quản trị đủ thông tin để trả lời các câu hỏi này. Nó không chỉ là thao tác thêm một chuỗi vào database: quy trình phải kiểm tra **độ tin cậy của nguồn dữ liệu và danh tính người yêu cầu**, xác định **quyền sử dụng** rồi đưa khóa vào vòng đời theo chính sách.
+**Key registration** builds an authoritative governance record with enough information to answer these questions. It is not merely inserting a string into a database: the workflow must verify **source data trustworthiness and requester identity**, define **usage permissions**, and place the key into the lifecycle per policy.
 
-### 1.1. Phân biệt register, generate, import và activate
+### 1.1. Distinguishing register, generate, import, and activate
 
-| Hoạt động | Ý nghĩa chính | Có phải cùng một thao tác? |
+| Activity | Primary meaning | Are they the same operation? |
 | --- | --- | --- |
-| **Generate key** | Sinh khóa mới bằng CSPRNG, KMS/HSM hoặc provider phù hợp. | **Không.** Sinh vật liệu khóa không tự tạo bản ghi đăng ký ở mọi hệ thống. |
-| **Register key** | Gắn khóa với định danh, nguồn gốc, owner, usage và chính sách trong registry có thẩm quyền. | Là **bài toán quản trị và liên kết khóa**. |
-| **Import key** | Đưa vật liệu khóa từ ngoài vào một kho/KMS/HSM theo quy trình nhập phù hợp. | Có thể là **một phần** của đăng ký, nhưng rủi ro nhạy cảm hơn vì liên quan key material. |
-| **Publish public key** | Cung cấp public key cho bên xác minh/nhận qua kênh phù hợp. | Không đồng nghĩa khóa đã được **xác thực danh tính** hoặc phê duyệt trong registry. |
-| **Issue certificate** | Một CA ký chứng chỉ liên kết public key với danh tính/thuộc tính đã kiểm chứng theo chính sách. | Khác đăng ký khóa thuần; có thể dùng bản ghi đăng ký làm đầu vào. |
-| **Activate key** | Cho phép khóa thực hiện các thao tác được quy định, như SIGN/VERIFY/ENCRYPT. | Chỉ nên diễn ra sau các kiểm tra và phê duyệt cần thiết. |
-| **Rotate / retire / revoke / destroy** | Thay phiên bản, ngừng tạo mới, thu hồi niềm tin/quyền hoặc hủy vật liệu khóa. | Xảy ra ở các giai đoạn tiếp theo; registry phải theo dõi liên tục. |
+| **Generate key** | Generate fresh key material via CSPRNG, KMS/HSM, or appropriate provider. | **No.** Generating key material does not automatically create a registration record in every system. |
+| **Register key** | Bind a key to identifier, provenance, owner, usage, and policy in an authoritative registry. | It is a **governance and key-binding problem**. |
+| **Import key** | Bring external key material into a vault/KMS/HSM via an appropriate import workflow. | Can be **part** of registration, yet carries higher sensitivity risk because it touches key material. |
+| **Publish public key** | Make a public key available to verifiers/recipients over an appropriate channel. | Does not mean the key has been **identity-authenticated** or approved in the registry. |
+| **Issue certificate** | A CA signs a certificate binding a public key to verified identity/attributes under a policy. | Differs from pure key registration; may take a registration record as input. |
+| **Activate key** | Authorize the key for specified operations such as SIGN/VERIFY/ENCRYPT. | Should occur only after required checks and approvals. |
+| **Rotate / retire / revoke / destroy** | Switch versions, stop new creation, withdraw trust/permissions, or destroy key material. | Occur in later stages; the registry must track continuously. |
 
-Trong một số KMS, thao tác **CreateKey** có thể vừa tạo khóa vừa tạo metadata/quản lý định danh; hệ thống vẫn cần kiểm tra policy và đăng ký **ngữ cảnh nghiệp vụ** của khóa. Không áp đặt một API mang tên **RegisterKey** cho mọi nhà cung cấp.
+In some KMS platforms, **CreateKey** both generates the key and creates identifier metadata; the system still needs to check policy and register the key's **business context**. Do not force an API literally named **RegisterKey** onto every provider.
 
-## 2. Những loại khóa nào cần được đăng ký?
+## 2. Which key types must be registered?
 
-Phạm vi đăng ký phụ thuộc vào kiến trúc, nhưng ít nhất phải quản lý các khóa có ảnh hưởng đến dữ liệu hoặc danh tính lâu dài.
+Registration scope depends on architecture, yet at minimum must govern keys affecting durable data or identities.
 
-| Loại khóa | Ví dụ | Thông tin đăng ký đặc biệt |
+| Key type | Example | Specific registration metadata |
 | --- | --- | --- |
-| **DEK đối xứng** | AES-256-GCM mã hóa tệp/nhóm dữ liệu. | Mục đích, tập dữ liệu/tenant, thuật toán và mode, wrapped DEK, KEK bảo vệ, key version. |
-| **KEK / wrapping key** | Khóa KMS bọc nhiều DEK. | Phạm vi các DEK phụ thuộc, quyền wrap/unwrap, owner và nơi lưu khóa. |
-| **Private/public key pair** | Ed25519 ký sự kiện, RSA-OAEP giải mã, X25519 thỏa thuận khóa. | Thuật toán, key usage, private key custody, public key fingerprint, proof of possession khi cần. |
-| **Khóa MAC** | HMAC-SHA-256 bảo vệ thông điệp liên dịch vụ. | Bên được biết secret, quyền tạo/xác minh MAC, phiên bản và giới hạn chia sẻ. |
-| **Khóa ký release** | Ký manifest hoặc container artifact. | Repository, workflow, môi trường phát hành, kênh trust và phê duyệt. |
-| **Khóa danh tính TLS** | Private key của workload dùng trong chứng chỉ. | Danh tính dịch vụ, chứng chỉ, issuer, phạm vi trust, hạn dùng và chính sách gia hạn. |
-| **Khóa gốc/master key** | Khóa cấp cao trong phân cấp bảo vệ. | Độ nhạy cảm đặc biệt, kiểm soát đa bên, hậu quả hủy và khả năng phục hồi. |
+| **Symmetric DEK** | AES-256-GCM encrypting files/datasets. | Purpose, dataset/tenant, algorithm and mode, wrapped DEK, protecting KEK, key version. |
+| **KEK / wrapping key** | KMS key wrapping multiple DEKs. | Scope of dependent DEKs, wrap/unwrap permissions, owner, and storage location. |
+| **Private/public key pair** | Ed25519 event signing, RSA-OAEP decryption, X25519 key agreement. | Algorithm, key usage, private key custody, public key fingerprint, proof of possession when required. |
+| **MAC key** | HMAC-SHA-256 protecting inter-service messages. | Parties knowing the secret, MAC create/verify rights, version, and sharing bounds. |
+| **Release signing key** | Signing manifests or container artifacts. | Repository, workflow, release environment, trust channel, and approvals. |
+| **TLS identity key** | Workload private key used in certificates. | Service identity, certificate, issuer, trust scope, validity, and renewal policy. |
+| **Root/master key** | Top-level key in a protection hierarchy. | Special sensitivity, multi-party control, destruction impact, and recoverability. |
 
-**Khóa phiên tạm thời** (như một số ephemeral ECDHE private key) không nhất thiết phải có bản ghi riêng trong registry dài hạn. Có thể quản lý chúng bằng giao thức, định danh phiên và kiểm toán phù hợp mà **không lưu private key hoặc shared secret vào hệ thống quản trị**. Đăng ký quá nhiều bí mật ngắn hạn vào registry có thể tăng rủi ro và làm sai mục đích.
+**Ephemeral session keys** (such as certain ephemeral ECDHE private keys) do not necessarily require individual records in a long-term registry. They can be governed through protocol rules, session IDs, and appropriate audits without **persisting private keys or shared secrets into management systems**. Registering excessive short-lived secrets into a registry can raise risk and misuse its purpose.
 
-## 3. Key registry cần lưu những metadata nào?
+## 3. What metadata should a key registry store?
 
-Một bản ghi key registration có thể gồm các nhóm trường:
+A key registration record may include these field groups:
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 | --- | --- | --- |
-| **Định danh** | keyId, version, alias, fingerprint | Chọn đúng đối tượng khóa và phiên bản. |
-| **Loại/thuật toán** | keyType, algorithm, curve, mode, size, usage | Không dùng nhầm khóa ký làm khóa mã hóa. |
-| **Sở hữu/phạm vi** | owner, service, tenant, environment, classification | Ranh giới trách nhiệm, dữ liệu và phân quyền. |
-| **Nguồn gốc** | generatedInKMS, importedBYOK, provider, HSM reference | Biết khóa được tạo/lưu từ đâu; phục vụ đánh giá độ tin cậy. |
-| **Bằng chứng/kiểm tra** | publicKeySPKI, fingerprint, certificate, PoP result, attestation reference | Phát hiện tráo khóa và liên kết khóa với chủ thể theo chính sách. |
-| **Thời gian** | createdAt, registeredAt, notBefore, expiresAt, cryptoperiod | Lập lịch kích hoạt, rotate và đánh giá hết hạn. |
-| **Trạng thái** | registered, active, disabled, compromised, pendingDeletion | Kiểm soát thao tác được phép theo từng giai đoạn. |
-| **Chính sách** | allowedOperations, IAM policy, approvalId, rotationPolicy | Thực thi least privilege và separation of duties. |
-| **Phụ thuộc** | DEK count, wrappedByKeyId, affectedObjects, backups | Xác định hậu quả khi thu hồi hoặc hủy khóa. |
-| **Kiểm toán** | actor, requestId, policyVersion, decision, timestamp | Điều tra ai đã đưa khóa vào hệ thống và tại sao. |
+| **Identification** | keyId, version, alias, fingerprint | Select the exact key object and version. |
+| **Type/algorithm** | keyType, algorithm, curve, mode, size, usage | Prevent using a signing key as an encryption key. |
+| **Ownership/scope** | owner, service, tenant, environment, classification | Boundaries for accountability, data, and authorization. |
+| **Provenance** | generatedInKMS, importedBYOK, provider, HSM reference | Know where the key was generated/stored; supports trust assessment. |
+| **Evidence/checks** | publicKeySPKI, fingerprint, certificate, PoP result, attestation reference | Detect key substitution and bind key to principal per policy. |
+| **Timing** | createdAt, registeredAt, notBefore, expiresAt, cryptoperiod | Schedule activation, rotation, and expiry checks. |
+| **State** | registered, active, disabled, compromised, pendingDeletion | Control permitted operations across stages. |
+| **Policy** | allowedOperations, IAM policy, approvalId, rotationPolicy | Enforce least privilege and separation of duties. |
+| **Dependencies** | DEK count, wrappedByKeyId, affectedObjects, backups | Determine impact when revoking or destroying a key. |
+| **Auditing** | actor, requestId, policyVersion, decision, timestamp | Investigate who introduced the key and why. |
 
-Các tên trường trên là **mô hình minh họa**, không phải schema tiêu chuẩn của một KMS cụ thể. Hệ thống có thể lưu key material ở một nơi và metadata ở nơi khác. Khi đó registry giữ **tham chiếu có kiểm soát** thay vì tự sao chép secret.
+These field names are an **illustrative model**, not a standard schema for a specific KMS. Systems may store key material in one place and metadata elsewhere. In that case, the registry holds **controlled references** instead of duplicating secrets.
 
-### 3.1. Key ID, alias, fingerprint và chứng chỉ khác nhau thế nào?
+### 3.1. How do key ID, alias, fingerprint, and certificate differ?
 
-- **Key ID:** định danh một đối tượng khóa trong hệ thống quản lý. Có thể là UUID hoặc mã định danh do KMS cấp; nó **không tự là bí mật hoặc bằng chứng danh tính**.
-- **Version:** phân biệt các thế hệ vật liệu khóa, đặc biệt khi rotate. Một **alias** có thể trỏ sang phiên bản mới theo thời gian, nên không được dùng alias thay key version khi giải mã dữ liệu lịch sử.
-- **Fingerprint:** giá trị băm của **biểu diễn khóa công khai** đã quy định, ví dụ SHA-256 trên X.509 SubjectPublicKeyInfo DER. Hai hệ thống phải thống nhất **bytes được băm**.
-- **Chứng chỉ X.509:** cấu trúc có public key và các thuộc tính đã được CA chứng thực theo một chính sách. Fingerprint public key và fingerprint **toàn bộ chứng chỉ** thường khác nhau.
-- **kid của JWK/JWKS:** nhãn để chọn khóa trong một tập khóa; **kid không chứng minh issuer, owner hoặc quyền sử dụng**.
+- **Key ID:** identifies a key object inside the management system. It may be a UUID or KMS-assigned identifier; it **is not itself a secret or proof of identity**.
+- **Version:** distinguishes generations of key material, especially during rotation. An **alias** may point to newer versions over time, so never substitute an alias for a key version when decrypting historical data.
+- **Fingerprint:** hash digest of a **specified public key encoding**, such as SHA-256 over X.509 SubjectPublicKeyInfo DER. Both systems must agree on the exact **hashed bytes**.
+- **X.509 certificate:** structure containing a public key and attributes certified by a CA under a policy. The public key fingerprint and the **entire certificate** fingerprint usually differ.
+- **JWK/JWKS `kid`:** label for selecting a key within a key set; **`kid` does not prove issuer, owner, or usage rights**.
 
-Không cho người dùng chọn một keyId giống tên khóa production rồi tự động gán quyền sử dụng. Quyền phải xuất phát từ **danh tính caller đã xác thực** và **policy server-side**.
+Never let a user pick a keyId resembling a production key name and automatically gain usage permissions. Permissions must originate from **authenticated caller identity** and **server-side policy**.
 
-### 3.2. Ví dụ bản ghi đăng ký minh họa
+### 3.2. Illustrative registration record example
 
 ~~~yaml
 keyId: payment-events-sign-2026-02
@@ -104,101 +104,101 @@ status: REGISTERED
 approvalRef: "<trusted-approval-reference>"
 ~~~
 
-Đây là **dữ liệu minh họa, không phải YAML thực tế của bài học hoặc định dạng API chuẩn**. Một khóa chưa được phê duyệt hoặc chưa gắn đúng trust policy có thể được ghi nhận ở trạng thái **REGISTERED** nhưng **không được phép SIGN**.
+This is **illustrative data, not production YAML from the lesson or a standard API format**. A key not yet approved or bound to the proper trust policy can be recorded as **REGISTERED** while **forbidden to SIGN**.
 
-Metadata đăng ký phải được kiểm soát tính toàn vẹn, phân quyền ghi và có lịch sử thay đổi. Không được cho caller sửa **owner, allowedOperations, keyType** hoặc status tùy ý bằng một request cập nhật thông thường.
+Registration metadata must be protected for integrity, write authorization, and change history. Callers must not arbitrarily mutate **owner, allowedOperations, keyType**, or status through an ordinary update request.
 
-## 4. Quy trình đăng ký khóa theo nguyên tắc zero trust
+## 4. Zero-trust key registration workflow
 
-Một workflow điển hình:
+A typical workflow:
 
 ~~~mermaid
 flowchart TD
-    REQUEST["Yêu cầu đăng ký khóa"] --> AUTH["Xác thực caller và kiểm tra quyền register"]
-    AUTH --> ORIGIN["Kiểm tra loại khóa, nguồn gốc và chính sách"]
-    ORIGIN --> VALIDATE["Kiểm tra thuật toán, encoding, key usage, expiry"]
-    VALIDATE --> PROOF["Xác minh quyền sở hữu hoặc bằng chứng nhập khóa"]
-    PROOF --> DUP["Kiểm tra fingerprint/key ID, xung đột và idempotency"]
-    DUP --> RECORD["Ghi metadata, owner, version, trạng thái REGISTERED"]
-    RECORD --> APPROVE{"Phê duyệt/kích hoạt được phép?"}
-    APPROVE -->|Chưa| HOLD["Giữ trạng thái chưa active"]
-    APPROVE -->|Có| ACTIVE["ACTIVE: cho phép thao tác theo policy"]
-    ACTIVE --> AUDIT["Ghi audit; theo dõi rotate/revoke/destroy"]
+    REQUEST["Key registration request"] --> AUTH["Authenticate caller and check register permission"]
+    AUTH --> ORIGIN["Validate key type, provenance, and policy"]
+    ORIGIN --> VALIDATE["Validate algorithm, encoding, key usage, expiry"]
+    VALIDATE --> PROOF["Verify possession or import provenance"]
+    PROOF --> DUP["Check fingerprint/key ID, conflicts, and idempotency"]
+    DUP --> RECORD["Persist metadata, owner, version, REGISTERED state"]
+    RECORD --> APPROVE{"Approval/activation permitted?"}
+    APPROVE -->|Not yet| HOLD["Keep in non-active state"]
+    APPROVE -->|Yes| ACTIVE["ACTIVE: permit operations per policy"]
+    ACTIVE --> AUDIT["Audit; track rotate/revoke/destroy"]
     HOLD --> AUDIT
 ~~~
 
-Các bước cần được thực thi theo **quyền và trạng thái thực tế**. Nếu một bước thất bại, hệ thống phải **từ chối hoặc giữ khóa ở trạng thái chưa hoạt động**, thay vì ghi nhận thành công rồi tự động cấp quyền dùng.
+Steps must be enforced against **real permissions and state**. If any step fails, the system must **reject or hold the key in an inactive state**, rather than recording success and automatically granting usage rights.
 
-### 4.1. Tiếp nhận yêu cầu
+### 4.1. Request intake
 
-- Caller phải được **xác thực**: workload identity, tài khoản có quyền hoặc kênh quản trị được bảo vệ.
-- Xác minh caller **được phép đăng ký loại khóa nào** cho owner/tenant/environment nào.
-- Kiểm tra định dạng bản ghi, loại thuật toán, key usage, kích thước hoặc curve theo allowlist.
-- Tách request **đăng ký public key** khỏi request **nhập private/symmetric key material**: hai đường có rủi ro và API bảo vệ khác nhau.
+- Callers must be **authenticated**: workload identity, privileged account, or protected administrative channel.
+- Verify **which key types** the caller is allowed to register for which owner/tenant/environment.
+- Check record format, algorithm, key usage, size, or curve against an allowlist.
+- Separate **public key registration** requests from **private/symmetric key material import** requests: the two paths carry different risks and protective APIs.
 
-### 4.2. Xác minh nguồn gốc và quyền sở hữu khóa
+### 4.2. Verifying provenance and key possession
 
-Đối với **public key** dùng cho chữ ký, một cơ chế có thể là **Proof of Possession (PoP)**: bên đăng ký ký một challenge mới bằng private key tương ứng, rồi registry xác minh chữ ký bằng public key được gửi.
+For a **public key** used for signatures, one mechanism is **Proof of Possession (PoP)**: the registrant signs a fresh challenge using the corresponding private key, and the registry verifies the signature with the submitted public key.
 
-PoP cho thấy **bên yêu cầu có khả năng dùng private key tương ứng tại thời điểm kiểm tra** (hoặc có quyền gọi một hệ thống ký thay mặt). Tuy nhiên **PoP không tự chứng minh họ được phép đăng ký khóa dưới tên Payment Service hoặc tenant khác**. Registry phải độc lập xác thực caller và quyền gắn khóa với danh tính.
+PoP demonstrates that **the requester can use the corresponding private key at check time** (or holds permission to invoke a signing system on its behalf). However, **PoP alone does not prove they are authorized to register a key under Payment Service or another tenant**. The registry must independently authenticate the caller and permission to bind a key to that identity.
 
-Với **KMS/HSM**, cần kiểm tra nguồn gốc qua metadata đáng tin, chính sách provider và **attestation** nếu có hỗ trợ và có yêu cầu. Không mặc định chỉ cần một chuỗi tự khai **generatedInHSM=true** là đủ chứng minh khóa đã sinh trong HSM.
+With **KMS/HSM**, verify provenance via trusted metadata, provider policies, and **attestation** if supported and required. Never assume a self-declared `generatedInHSM=true` string suffices to prove a key was generated inside an HSM.
 
-### 4.3. Xử lý trùng lặp và tính nhất quán
+### 4.3. Handling duplicates and consistency
 
-- Cùng một public key có thể được gửi đăng ký nhiều lần do retry. Cần xác định **idempotency key**, chính sách duplicate và cách đối chiếu owner/usage/version.
-- Một **fingerprint trùng** không đồng nghĩa mọi metadata đều được phép gộp. Nếu hai chủ thể không liên quan đăng ký cùng public key, đây có thể là **cảnh báo nghiêm trọng** về tái sử dụng khóa hoặc giả mạo danh tính.
-- Khi ghi bản ghi và cấp quyền KMS, phải tránh trạng thái **metadata ghi thành công nhưng ACL chưa áp** hoặc **ACL đã mở nhưng record chưa duyệt**.
-- Key ID/alias có thể được tái sử dụng theo quy tắc từng hệ thống, nhưng **version vật liệu khóa và object identity** cần được lưu không mơ hồ.
+- The same public key may be submitted multiple times due to retries. Define an **idempotency key**, duplicate policy, and rules for matching owner/usage/version.
+- A **duplicate fingerprint** does not mean metadata can simply be merged. If two unrelated principals register the same public key, this can be a **critical alert** for key reuse or identity spoofing.
+- When writing records and granting KMS permissions, avoid states where **metadata succeeds while ACLs fail to apply** or **ACLs open before record approval**.
+- Key IDs/aliases may be reused under system-specific rules, yet **key material versions and object identity** must remain unambiguous.
 
-## 5. Đăng ký public key, private key và secret key có khác nhau
+## 5. Differences in registering public keys, private keys, and secret keys
 
 ### 5.1. Public key registry
 
-Public key có thể được lưu ở dạng SPKI DER/PEM hoặc JWK theo giao thức. Registry cần kiểm tra:
+Public keys may be stored as SPKI DER/PEM or JWK depending on protocol. The registry must verify:
 
-1. **Thuật toán và key usage**: Ed25519 cho VERIFY; X25519 phục vụ key agreement; RSA cần xác định SIGN/DECRYPT và padding ở nơi sử dụng.
-2. **Nguồn tin cậy/owner**: ai có quyền đăng ký khóa cho service hoặc tài khoản?
-3. **Proof of Possession** nếu yêu cầu; chọn challenge mới, hết hạn và dùng một lần.
-4. **Fingerprint và encoding** đúng quy ước.
-5. **Trạng thái hiệu lực** và bản phân phối public key/chứng chỉ.
-6. **Quyền sử dụng**: người có thể lấy public key để verify khác với người được phép ký bằng private key.
+1. **Algorithm and key usage**: Ed25519 for VERIFY; X25519 for key agreement; RSA must define SIGN/DECRYPT and padding at point of use.
+2. **Trust source/owner**: who is allowed to register a key for a service or account?
+3. **Proof of Possession** if required; choose fresh, expiring, single-use challenges.
+4. **Fingerprint and encoding** matching conventions.
+5. **Validity state** and distribution of public key/certificate.
+6. **Usage permissions**: entities allowed to fetch public keys to verify differ from entities allowed to sign with the private key.
 
-Chỉ đăng public key vào JWKS không tự làm nó trở thành khóa đáng tin cho mọi verifier. Consumer cần **issuer/JWKS URL đã được cấu hình, thuật toán cho phép, audience và phạm vi trust**.
+Merely publishing a public key into JWKS does not automatically make it trusted by every verifier. Consumers need a **configured trusted issuer/JWKS URL, allowed algorithms, audience, and trust scope**.
 
-### 5.2. Private key và symmetric key material
+### 5.2. Private keys and symmetric key material
 
-**Private key** và **secret key/KEK/DEK** là dữ liệu cần giữ bí mật. Quy trình đăng ký không được tự yêu cầu caller gửi key material dạng rõ tới một API chung chỉ để lấy fingerprint hoặc metadata.
+**Private keys** and **secret keys/KEKs/DEKs** are data that must remain confidential. Registration workflows must never ask callers to send plaintext key material to a generic API just to compute fingerprints or metadata.
 
-Nếu tổ chức dùng **BYOK (Bring Your Own Key)** hoặc imported key material, cần tuân theo đúng quy trình của KMS/HSM:
+If the organization uses **BYOK (Bring Your Own Key)** or imported key material, follow exact KMS/HSM procedures:
 
-- Xác thực chủ thể được phép nhập và mục đích/thuật toán hỗ trợ.
-- Dùng **cơ chế chuyển khóa được chuẩn hóa** hoặc public wrapping key/chứng chỉ nhập của provider khi sản phẩm yêu cầu.
-- Không xuất key material vào log, ticket, repository hoặc file tạm không được bảo vệ.
-- Kiểm tra thời hạn khóa nhập, khả năng phục hồi, chính sách export và hành vi khi key material hết hạn hoặc bị xóa.
-- Chỉ kích hoạt khi key import thành công, policy được xác nhận và kiểm soát phụ thuộc phù hợp.
+- Authenticate the principal authorized to import and supported purposes/algorithms.
+- Use **standardized key-transfer mechanisms** or the provider's public wrapping key/import certificate when required by the product.
+- Never write key material into logs, tickets, repositories, or unprotected temp files.
+- Check imported key expiration, recoverability, export policies, and behavior when key material expires or is deleted.
+- Activate only after import succeeds, policy is verified, and dependency controls are in place.
 
-Một số dịch vụ có API **ImportKeyMaterial** hoặc đối tượng tương tự; **không có tên thao tác hoặc cơ chế import chung cho mọi nhà cung cấp**. Một khóa được import có thể có quy tắc rotation, expiration và backup khác khóa được sinh nội bộ.
+Some services expose **ImportKeyMaterial** or equivalent objects; **there is no universal import operation name or mechanism across all providers**. Imported keys may have different rotation, expiration, and backup rules from internally generated keys.
 
-### 5.3. Đăng ký DEK dưới envelope encryption
+### 5.3. Registering DEKs under envelope encryption
 
-Một DEK AES-GCM có thể được sinh ngẫu nhiên rồi **wrap dưới KEK** trong KMS/HSM. Ứng dụng lưu:
+An AES-GCM DEK can be randomly generated and **wrapped under a KEK** in KMS/HSM. The application stores:
 
 ~~~text
-Ciphertext của dữ liệu + nonce + tag
+Data ciphertext + nonce + tag
 Wrapped DEK + KEK key ID/version
-DEK logical ID + thuật toán/mode + tenant/object scope
+DEK logical ID + algorithm/mode + tenant/object scope
 ~~~ 
 
-Registry chỉ nên giữ thông tin cần để **truy dấu DEK đang phụ thuộc KEK nào**, chính sách tuổi/thay DEK và vùng dữ liệu. Không nhất thiết lưu **DEK dạng rõ** trong registry. Nếu nhiều DEK cùng được bảo vệ bởi một KEK, bản ghi phụ thuộc giúp tránh **hủy KEK khi còn dữ liệu cần giải mã**.
+The registry should only keep info needed to **trace which KEK a DEK depends on**, DEK age/replacement policy, and data region. It does not need to store **plaintext DEKs** in the registry. When many DEKs are protected by one KEK, dependency records help avoid **destroying a KEK while data still needs decryption**.
 
-**Rotate KEK** có thể dẫn tới **rewrap DEK** mà không cần mã hóa lại bản mã dữ liệu. **Rotate DEK** thường đòi hỏi đánh giá mã hóa lại dữ liệu cũ. Registry phải phân biệt hai loại phiên bản này.
+**Rotating a KEK** can result in **rewrapping DEKs** without re-encrypting data ciphertexts. **Rotating a DEK** typically requires evaluating re-encryption of old data. The registry must distinguish these two version types.
 
-## 6. Java 17: ví dụ đăng ký public key kèm Proof of Possession
+## 6. Java 17: public key registration example with Proof of Possession
 
-Ví dụ dưới đây minh họa một **public-key registry** đơn giản: bên đăng ký chứng minh có khả năng ký bằng private key Ed25519, registry kiểm tra danh tính caller từ một lớp xác thực **giả lập**, gắn key usage và fingerprint rồi tạo bản ghi ở trạng thái **REGISTERED**, chưa cấp quyền ký.
+The example below illustrates a simple **public-key registry**: the registrant proves ability to sign with an Ed25519 private key, the registry checks caller identity from a **mocked** authentication layer, binds key usage and fingerprint, and creates a record in the **REGISTERED** state without granting signing rights yet.
 
-**Đây là demo trong một tiến trình, không phải dịch vụ đăng ký khóa sản xuất.** Production cần authentication thực, lưu challenge có TTL dùng một lần và gắn với session/caller, phân quyền theo tenant, transaction/idempotency, lưu trữ bền vững, audit và hạn chế DoS.
+**This is a single-process demo, not a production key registration service.** Production needs real authentication, single-use challenges with TTL bound to session/caller, tenant authorization, transactions/idempotency, durable storage, auditing, and DoS limits.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -220,7 +220,7 @@ public class KeyRegistrationDemo {
     record RegisteredKey(String id, String owner, String purpose,
                          String algorithm, String fingerprint, String status) {}
 
-    // Demo đồng bộ, đơn giản hóa: chỉ một pending challenge mỗi owner.
+    // Simplified synchronous demo: only one pending challenge per owner.
     static final class Registry {
         private final SecureRandom rng = new SecureRandom();
         private final Map<String, byte[]> pending = new HashMap<>();
@@ -248,7 +248,7 @@ public class KeyRegistrationDemo {
         }
 
         byte[] issueChallenge(String authenticatedOwner) {
-            // Trong production: xác thực caller trước, TTL và anti-replay.
+            // In production: authenticate caller first, TTL, and anti-replay.
             if (!"payment-service-prod".equals(authenticatedOwner)) {
                 throw new SecurityException("Caller is not authorized");
             }
@@ -261,7 +261,7 @@ public class KeyRegistrationDemo {
         RegisteredKey register(
                 String authenticatedOwner, String purpose,
                 PublicKey candidate, byte[] proofSignature) throws Exception {
-            // Lấy challenge server-side và tiêu thụ đúng một lần.
+            // Fetch server-side challenge and consume exactly once.
             byte[] challenge = pending.remove(authenticatedOwner);
             if (challenge == null) {
                 throw new SecurityException("Missing or reused challenge");
@@ -303,7 +303,7 @@ public class KeyRegistrationDemo {
     public static void main(String[] args) throws Exception {
         Registry registry = new Registry();
 
-        // Demo: caller đã được xác thực ở lớp ngoài.
+        // Demo: caller was already authenticated by an outer layer.
         String authenticatedOwner = "payment-service-prod";
         String purpose = "PAYMENT_EVENT_SIGNING";
         KeyPair pair = KeyPairGenerator.getInstance("Ed25519")
@@ -326,180 +326,180 @@ public class KeyRegistrationDemo {
         System.out.println("Public fingerprint: "
                 + registered.fingerprint());
 
-        // Không in private key; REGISTERED chưa đồng nghĩa ACTIVE.
+        // Never print private key; REGISTERED does not mean ACTIVE.
     }
 }
 ~~~
 
-### 6.1. Ví dụ chứng minh được điều gì?
+### 6.1. What does the example demonstrate?
 
-- Challenge ngẫu nhiên do registry phát hành giúp chống việc tái sử dụng một chữ ký đăng ký cũ trong **mô hình đồng bộ đơn giản** của demo.
-- Chữ ký bao phủ **owner, purpose, challenge, public key encoding và version giao thức**; điều này giúp phát hiện việc tráo các trường trong quá trình chứng minh.
-- Registry kiểm tra thuật toán Ed25519, quyền theo một **owner đã được xác thực giả lập**, chữ ký PoP và bản ghi trùng fingerprint.
-- Định danh **key ID** do hệ thống quản lý cấp khác với **fingerprint SHA-256** trên public key.
-- Trạng thái **REGISTERED** chỉ ghi nhận khóa được chấp nhận vào registry; **không tự mở quyền SIGN**.
+- A registry-issued random challenge prevents reusing an old registration signature within the demo's **simple synchronous model**.
+- The signature covers **owner, purpose, challenge, public key encoding, and protocol version**; this detects field tampering during proof.
+- The registry validates Ed25519 algorithm, authorization against a **mocked authenticated owner**, PoP signature, and duplicate fingerprint records.
+- The system-assigned **key ID** differs from the **SHA-256 fingerprint** over the public key.
+- The **REGISTERED** status only records that the key was accepted into the registry; it **does not automatically open SIGN permissions**.
 
-### 6.2. Những gì demo chưa giải quyết
+### 6.2. What the demo does not solve yet
 
-- Không có cơ chế xác thực caller thực, session, tenant authorization, RBAC hoặc phê duyệt nhiều bên.
-- Challenge chỉ nằm trong RAM, không có TTL, chống replay phân tán, quản lý nhiều request đồng thời hoặc xử lý crash/restart.
-- Map trong bộ nhớ không cung cấp transaction, index uniqueness, audit bền vững hoặc cảnh báo khi fingerprint trùng trên các owner.
-- Thao tác PoP chỉ chứng minh **khả năng sử dụng private key**, không chứng minh key material được tạo trong HSM hay không bao giờ được xuất.
-- Code chỉ đăng ký **public key**; tuyệt đối không gửi **private key/DEK/KEK dạng rõ** vào registry theo mẫu này.
-- Không công bố khóa qua PKI/JWKS hoặc triển khai kiểm tra trust tại consumer. Cũng chưa có cơ chế rotate, revoke, disable và destroy.
+- No real caller authentication, sessions, tenant authorization, RBAC, or multi-party approval.
+- Challenges live only in RAM, without TTLs, distributed anti-replay, concurrent request handling, or crash/restart handling.
+- In-memory maps provide no transactions, uniqueness indexes, durable auditing, or alerts when fingerprints collide across owners.
+- PoP only proves **ability to use the private key**, not that key material was generated inside an HSM or was never exported.
+- The code only registers a **public key**; never submit **plaintext private keys/DEKs/KEKs** into a registry following this pattern.
+- Does not publish keys via PKI/JWKS or implement consumer trust checks. Nor does it include rotate, revoke, disable, and destroy mechanisms.
 
-## 7. Đăng ký khóa trong PKI, chứng chỉ và hệ thống xác minh
+## 7. Key registration in PKI, certificates, and verification systems
 
-### 7.1. CSR và quyền kiểm soát private key
+### 7.1. CSR and private key control
 
-Trong **PKI (Public Key Infrastructure)**, một bên có thể tạo **Certificate Signing Request (CSR)** chứa public key và thông tin đề nghị cấp chứng chỉ. CSR thường mang chữ ký để chứng minh khả năng sử dụng private key theo định dạng áp dụng. Tuy nhiên:
+In **PKI (Public Key Infrastructure)**, a party can generate a **Certificate Signing Request (CSR)** containing the public key and certificate request attributes. A CSR normally carries a signature proving ability to use the private key per the applicable format. However:
 
-- **CSR hợp lệ không tự chứng minh danh tính của chủ thể**: CA/RA vẫn phải xác minh tên miền, tổ chức, người dùng hoặc workload theo chính sách.
-- CA ký **chứng chỉ** sau khi các điều kiện phát hành đáp ứng; việc đăng ký key trong nội bộ và việc cấp chứng chỉ là các thao tác khác nhau.
-- Bên nhận sau đó cần kiểm tra **chuỗi tin cậy, định danh, mục đích, thời hạn và trạng thái thu hồi** theo giao thức.
-- Trong mTLS, chứng chỉ client xác thực workload nhưng **không thay thế authorization** đối với tenant hoặc dữ liệu.
+- **A valid CSR does not automatically prove subject identity**: the CA/RA must still verify domain, organization, user, or workload per policy.
+- The CA signs the **certificate** once issuance criteria are met; internal key registration and certificate issuance are distinct operations.
+- Relying parties must subsequently verify **trust chain, identity, purpose, validity period, and revocation status** per protocol.
+- In mTLS, client certificates authenticate workloads yet **do not replace authorization** for tenants or data.
 
-### 7.2. Đăng ký khóa JWT/JWKS
+### 7.2. JWT/JWKS key registration
 
-Một dịch vụ phát hành token có thể đăng ký public key ký với key ID, thuật toán và issuer, sau đó công bố qua **JWKS**. Bên xác minh phải ghim **issuer và nguồn JWKS tin cậy**, áp allowlist thuật toán và kiểm tra token audience/expiry.
+A token-issuing service can register signing public keys with key ID, algorithm, and issuer, then publish via **JWKS**. Verifiers must pin **trusted issuer and JWKS source**, apply algorithm allowlists, and verify token audience/expiry.
 
-**Không tin thuật toán hoặc URL tải khóa chỉ vì chúng xuất hiện trong JWT do client gửi.** Kẻ tấn công có thể cung cấp một public key tự tạo và một chữ ký hợp lệ dưới khóa đó; nếu verifier không gắn khóa với đúng issuer, bản ghi đăng ký không có giá trị phòng vệ.
+**Never trust an algorithm or key-fetch URL simply because it appears in a client-sent JWT header.** An attacker could supply a self-generated public key and a valid signature under that key; if the verifier does not bind keys to the right issuer, registration records offer no defense.
 
-### 7.3. Key attestation và key custody
+### 7.3. Key attestation and key custody
 
-Trong hệ thống dùng HSM hoặc phần cứng an toàn, một số sản phẩm cung cấp **key attestation** hoặc bằng chứng về việc khóa được tạo/lưu trong một ranh giới cụ thể. Khi có nhu cầu tuân thủ, registry có thể liên kết bản ghi key với tham chiếu attestation đã được xác minh theo trust anchor phù hợp.
+In systems using HSMs or secure hardware, some products provide **key attestation** or evidence that a key was generated/stored inside a specific boundary. When compliance requires it, the registry can link key records to attestation references verified against an appropriate trust anchor.
 
-**Attestation không phải một phép chứng minh chung cho mọi loại thiết bị.** Phải kiểm tra loại bằng chứng, chain tin cậy, thời điểm, subject key và chính sách nhà cung cấp. Không suy luận từ tên thiết bị hay metadata tự khai rằng khóa chắc chắn non-exportable.
+**Attestation is not a universal proof across all device types.** Evidence type, trust chain, timestamp, subject key, and provider policies must be inspected. Never infer from device name or self-declared metadata that a key is guaranteed non-exportable.
 
-## 8. Trạng thái đăng ký và vòng đời khóa
+## 8. Registration states and the key lifecycle
 
-Không có một tập trạng thái duy nhất bắt buộc cho mọi KMS. Một hệ thống có thể thiết kế các trạng thái **minh họa**:
+There is no single mandatory state set for every KMS. A system may design **illustrative** states:
 
-| Trạng thái | Ý nghĩa | Thao tác thường cho phép |
+| State | Meaning | Typically permitted operations |
 | --- | --- | --- |
-| **CREATED / IMPORT_PENDING** | Khóa vừa được tạo hoặc đang chờ hoàn tất nhập vật liệu. | Bổ sung dữ liệu nhập và kiểm tra; chưa dùng xử lý production. |
-| **REGISTERED** | Registry đã có định danh, metadata và bằng chứng tối thiểu. | Tra cứu/kiểm tra; có thể chờ phê duyệt. |
-| **ACTIVE** | Khóa đã đáp ứng điều kiện sử dụng theo policy. | Các phép SIGN/VERIFY/ENCRYPT/DECRYPT/WRAP/UNWRAP được cấp riêng tùy key usage. |
-| **SUSPENDED / DISABLED** | Tạm ngừng một số hoặc toàn bộ quyền sử dụng. | Tra cứu/audit; các phép mật mã theo chính sách bị chặn. |
-| **RETIRED** | Ngừng sử dụng cho hoạt động tạo mới, có thể vẫn cần đọc/verify lịch sử. | VERIFY hoặc DECRYPT cũ nếu được phép. |
-| **REVOKED / COMPROMISED** | Khóa không còn đáng tin theo phạm vi và thời điểm xác định. | Hạn chế/từ chối theo policy và quy trình sự cố. |
-| **PENDING_DELETION / DESTROYED** | Đang chờ hủy hoặc đã hủy vật liệu khóa theo bằng chứng. | Chỉ các thao tác kiểm toán/metadata còn phù hợp; không dùng mật mã khi khóa đã hủy. |
+| **CREATED / IMPORT_PENDING** | Key just generated or awaiting material import completion. | Supply import data and validate; not yet used in production. |
+| **REGISTERED** | Registry holds identifier, metadata, and minimum evidence. | Lookup/inspection; may await approval. |
+| **ACTIVE** | Key satisfies usage conditions per policy. | SIGN/VERIFY/ENCRYPT/DECRYPT/WRAP/UNWRAP granted specifically per key usage. |
+| **SUSPENDED / DISABLED** | Temporarily pauses some or all usage permissions. | Lookup/audit; cryptographic operations blocked per policy. |
+| **RETIRED** | Stopped for new creation; may still be needed to read/verify history. | Legacy VERIFY or DECRYPT if permitted. |
+| **REVOKED / COMPROMISED** | Key is no longer trusted within defined scope and timeframe. | Restricted/denied per policy and incident workflow. |
+| **PENDING_DELETION / DESTROYED** | Scheduled for destruction or key material destroyed with evidence. | Only relevant audit/metadata actions; no cryptographic use once destroyed. |
 
-Đây là mô hình **giải thích khái niệm**, không phải trạng thái được trả về bởi bất kỳ KMS nào. **REVOKED** đối với chứng chỉ/public key có thể có ý nghĩa khác với **DISABLED** đối với key material trong KMS. Không tự map chúng thành cùng một cờ boolean.
+This is a **conceptual explanatory model**, not exact states returned by any specific KMS. **REVOKED** for certificates/public keys can mean something different from **DISABLED** for key material in KMS. Never automatically map them to the same boolean flag.
 
 ~~~mermaid
 flowchart LR
     CREATED["CREATED / IMPORT_PENDING"] --> REGISTERED["REGISTERED"]
-    REGISTERED --> APPROVED{"Đủ phê duyệt?"}
-    APPROVED -->|Có| ACTIVE["ACTIVE"]
-    APPROVED -->|Chưa| REGISTERED
-    ACTIVE --> ROTATE["Tạo và đăng ký key version mới"]
-    ROTATE --> RETIRED["RETIRED: key cũ"]
+    REGISTERED --> APPROVED{"Approved?"}
+    APPROVED -->|Yes| ACTIVE["ACTIVE"]
+    APPROVED -->|Not yet| REGISTERED
+    ACTIVE --> ROTATE["Create and register new key version"]
+    ROTATE --> RETIRED["RETIRED: old key"]
     ACTIVE --> DISABLED["DISABLED / REVOKED"]
-    RETIRED --> DESTROY["Destroy khi không còn phụ thuộc"]
+    RETIRED --> DESTROY["Destroy when no dependencies remain"]
     DISABLED --> DESTROY
 ~~~
 
-**Quy tắc thiết kế:** Đăng ký và kích hoạt nên là **hai quyết định có thể kiểm toán riêng** khi mức rủi ro yêu cầu. Không tự động kích hoạt khóa import vào production chỉ vì kiểm tra định dạng đã thành công.
+**Design rule:** Registration and activation should be **two separately auditable decisions** when risk demands. Do not automatically activate an imported key in production simply because format validation succeeded.
 
-## 9. Tình huống thực tế: đăng ký khóa ký sự kiện Payment Service
+## 9. Real-world scenario: registering Payment Service event-signing keys
 
-Một hệ thống gồm **Payment Service**, **Ledger Service** và một **Key Registry/KMS** trung tâm:
+A system consists of **Payment Service**, **Ledger Service**, and a central **Key Registry/KMS**:
 
-### 9.1. Sinh và đăng ký
+### 9.1. Generation and registration
 
-1. Đội bảo mật cấp quyền cho Payment Service tạo **Ed25519 signing key** chỉ trong môi trường production.
-2. Private key được sinh trong KMS/HSM nếu hệ thống hỗ trợ thuật toán và chính sách; hoặc sinh ở môi trường tin cậy và bảo vệ theo cơ chế đã duyệt.
-3. Payment Service gửi yêu cầu đăng ký **public key**, key ID/reference, mục đích **PAYMENT_EVENT_SIGNING** và owner là danh tính workload được xác thực.
-4. Registry kiểm tra policy; dùng PoP, bằng chứng KMS hoặc chứng chỉ theo yêu cầu. Nếu cần phê duyệt, lưu bản ghi ở **REGISTERED**.
-5. Quản trị viên được ủy quyền phê duyệt; hệ thống cập nhật trạng thái **ACTIVE** và công bố public key qua registry/JWKS đáng tin.
-6. Ledger Service nhận key version mới từ nguồn tin cậy và kiểm tra thuật toán/issuer/trust trước khi Verify.
+1. The security team grants Payment Service permission to create an **Ed25519 signing key** in production only.
+2. The private key is generated inside KMS/HSM if the system supports the algorithm and policy; or generated in a trusted environment and protected via an approved mechanism.
+3. Payment Service submits a registration request for the **public key**, key ID/reference, purpose **PAYMENT_EVENT_SIGNING**, and owner set to the authenticated workload identity.
+4. The registry validates policy; uses PoP, KMS evidence, or certificates as required. If approval is needed, stores the record in **REGISTERED**.
+5. An authorized administrator approves; the system updates status to **ACTIVE** and publishes the public key via trusted registry/JWKS.
+6. Ledger Service retrieves the new key version from the trusted source and validates algorithm/issuer/trust before Verifying.
 
-### 9.2. Sử dụng và xoay vòng
+### 9.2. Usage and rotation
 
-1. Payment Service chỉ dùng private key **S1** để ký những sự kiện được cho phép; KMS kiểm tra **quyền SIGN**.
-2. Mỗi sự kiện chứa key ID, version, issuer, audience, transaction ID, tenant và thông tin chống replay trong dữ liệu được ký theo giao thức.
-3. Ledger Service dùng public key S1 đã đăng ký, Verify chữ ký, rồi **kiểm tra quyền nghiệp vụ và event ID** trước khi ghi sổ.
-4. Khi cần rotate, hệ thống tạo **S2**, đăng ký/kiểm tra/duyệt và **công bố public key S2 trước** khi chuyển luồng ký mới.
-5. Trong cửa sổ chuyển tiếp, hệ thống có thể giữ S1 để **xác minh sự kiện cũ còn hợp lệ**, không cho tạo chữ ký mới sau thời điểm retire.
-6. Khi S1 bị lộ, registry cập nhật trạng thái, trust policy và thông báo consumer; cần điều tra mọi chữ ký/sự kiện có thể bị giả trong khoảng ảnh hưởng.
+1. Payment Service uses only private key **S1** to sign permitted events; KMS checks **SIGN permission**.
+2. Each event includes key ID, version, issuer, audience, transaction ID, tenant, and anti-replay data inside the signed payload per protocol.
+3. Ledger Service uses registered public key S1, verifies the signature, then **checks business permissions and event ID** before posting to the ledger.
+4. When rotating, the system creates **S2**, registers/validates/approves, and **publishes public key S2 before** switching new signing traffic.
+5. During the transition window, the system may retain S1 to **verify still-valid old events**, while blocking new signatures after the retirement timestamp.
+6. When S1 is compromised, the registry updates state, trust policy, and notifies consumers; all signatures/events potentially forged during the exposure window must be investigated.
 
-**Không cần private key S1 để xác minh chữ ký lịch sử** về mặt mật mã; cần public key đáng tin và chính sách/bằng chứng thời gian phù hợp. Ngược lại, nếu S1 là private key dùng **giải mã** dữ liệu lịch sử thì hủy sớm có thể khiến dữ liệu không thể khôi phục.
+**Cryptographically, private key S1 is not needed to verify historical signatures**; a trusted public key and appropriate time policy/evidence are needed. Conversely, if S1 is a private key used to **decrypt** historical data, premature destruction can make data unrecoverable.
 
-### 9.3. Nếu key registry bị xâm nhập?
+### 9.3. What if the key registry is compromised?
 
-Kẻ tấn công có quyền sửa mapping từ Payment Service sang public key của họ có thể khiến verifier chấp nhận chữ ký giả nếu hệ thống **mù quáng tin bản ghi hiện tại**. Do đó registry là **thành phần thuộc ranh giới tin cậy**, cần:
+An attacker able to alter the mapping from Payment Service to their own public key can make verifiers accept forged signatures if systems **blindly trust the current record**. Hence, the registry is a **trust-boundary component**, requiring:
 
-- Phân quyền ghi chặt, phê duyệt thay public key/owner và separation of duties.
-- Nhật ký bất biến theo khả năng nền tảng, cảnh báo thay thế fingerprint hoặc trust anchor.
-- Public key/chứng chỉ có nguồn tin cậy và đối soát phiên bản.
-- Cơ chế consumer nhận **thay đổi trust được kiểm soát**, không tự chấp nhận mọi key mới xuất hiện.
-- Phương án rollback trust policy có kiểm soát và xác minh an toàn các bản ghi từng được cấp.
+- Strict write permissions, approvals for public key/owner edits, and separation of duties.
+- Immutable logs per platform capability, alerts on fingerprint or trust-anchor replacements.
+- Trusted origins for public keys/certificates and version reconciliation.
+- Controlled mechanisms for consumers receiving **trust updates**, rather than automatically accepting any newly appearing key.
+- Controlled trust-policy rollback plans and security verification of issued records.
 
-## 10. Rủi ro, kiểm soát truy cập và kiểm toán
+## 10. Risks, access controls, and auditing
 
-| Sai lầm | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Controls |
 | --- | --- | --- |
-| Coi đăng ký public key đồng nghĩa xác thực danh tính | Attacker đăng ký khóa giả dưới tên service khác. | Xác thực caller, owner mapping và PoP/chứng chỉ khi cần. |
-| Chỉ so fingerprint mà không biết nguồn khóa | Không chứng minh public key thuộc đúng owner. | Trust anchor, quy trình phê duyệt và audit đăng ký. |
-| Cho caller tự chọn quyền SIGN/DECRYPT/UNWRAP | Leo thang đặc quyền dùng khóa. | Policy và key usage phía server, tách quyền quản trị/sử dụng. |
-| Import secret key dạng rõ qua endpoint chung | Lộ key material trong đường truyền, log hoặc bộ nhớ. | Dùng cơ chế nhập khóa do KMS/HSM hỗ trợ, wrapped transfer và kênh an toàn. |
-| Lưu private key trong key registry để tiện truy vấn | Tăng bề mặt lộ bí mật và nhầm phạm vi. | Registry giữ metadata/reference; private key ở KMS/HSM hoặc kho chuyên dụng. |
-| Alias thay đổi nhưng không lưu phiên bản khóa | Không unwrap/giải mã được bản mã lịch sử. | Lưu key ID + key version/KEK reference theo ciphertext. |
-| Bỏ bước phê duyệt trước ACTIVE | Khóa chưa được xác thực được dùng production. | Registration gate và activation policy riêng. |
-| PoP challenge dùng lại nhiều lần | Replay hoặc gắn khóa vào ngữ cảnh sai. | Challenge mới, TTL, dùng một lần và ràng buộc owner/purpose. |
-| Không quản lý duplicate fingerprint | Cùng khóa xuất hiện ở nhiều tenant hoặc service. | Kiểm tra trùng lặp, chính sách chia sẻ và cảnh báo rủi ro. |
-| Không theo dõi key dependencies | Hủy KEK hoặc DEK khi còn dữ liệu cần giải mã. | Kiểm kê wrapped DEK, bản mã, backup và retention. |
-| Không đưa registry vào threat model | Kẻ tấn công thay trust mapping để hợp thức hóa chữ ký giả. | Least privilege, phân quyền thay đổi, audit và kiểm tra nguồn trust. |
-| Quên cập nhật consumer khi rotate/revoke | Dịch vụ nhận từ chối khóa mới hoặc tiếp tục tin khóa đã lộ. | Cơ chế phân phối trust có version và giám sát. |
-| Tin rằng khóa non-exportable không thể bị lạm dụng | Kẻ chiếm quyền API Sign/Decrypt vẫn thao tác trái phép. | IAM, giới hạn quyền sử dụng và audit lệnh nhạy cảm. |
-| Log secret hoặc nguyên request chứa private key | Lộ vật liệu khóa ra hệ thống giám sát. | Chỉ ghi key ID/fingerprint/actor/quyết định không nhạy cảm. |
+| Treating public key registration as identity authentication | Attacker registers a fake key under another service's name. | Caller authentication, owner mapping, and PoP/certificates when needed. |
+| Comparing only fingerprints without knowing key provenance | Fails to prove public key belongs to the right owner. | Trust anchors, approval workflows, and registration auditing. |
+| Letting caller self-select SIGN/DECRYPT/UNWRAP permissions | Privilege escalation for key usage. | Server-side policy and key usage; separate admin and usage roles. |
+| Importing plaintext secret keys through a generic endpoint | Key material exposed in transit, logs, or memory. | Use KMS/HSM-supported import, wrapped transfer, and secure channels. |
+| Storing private keys in the key registry for lookup convenience | Expands secret exposure surface and mixes scopes. | Registry stores metadata/references; private keys stay in KMS/HSM or dedicated vaults. |
+| Rotating aliases without storing key versions | Cannot unwrap/decrypt historical ciphertexts. | Store key ID + key version/KEK reference with ciphertexts. |
+| Skipping approval before ACTIVE | Unvalidated key enters production use. | Separate registration gate and activation policy. |
+| Reusing PoP challenges multiple times | Replay or binding keys into wrong context. | Fresh challenge, TTL, single use, bound to owner/purpose. |
+| Not managing duplicate fingerprints | Same key appears across multiple tenants or services. | Duplicate checks, sharing policy, and risk alerts. |
+| Not tracking key dependencies | Destroying a KEK or DEK while data still needs decryption. | Inventory wrapped DEKs, ciphertexts, backups, and retention. |
+| Excluding the registry from the threat model | Attacker alters trust mapping to legitimize forged signatures. | Least privilege, edit authorization, auditing, and trust-source verification. |
+| Forgetting to update consumers on rotate/revoke | Receiving services reject new keys or keep trusting exposed keys. | Versioned trust distribution and monitoring. |
+| Believing non-exportable keys cannot be abused | Adversary hijacking Sign/Decrypt APIs still operates illegitimately. | IAM, usage scoping, and auditing sensitive commands. |
+| Logging secrets or raw requests containing private keys | Leaks key material to monitoring systems. | Log only non-sensitive key ID/fingerprint/actor/decision. |
 
-### 10.1. Những sự kiện audit cần ghi
+### 10.1. Audit events to record
 
-- **RegisterRequested:** actor/workload đã xác thực, owner/tenant, key type, usage, request ID, thời điểm.
-- **ProofVerified / ProofRejected:** phương pháp kiểm tra, kết quả, reason code; không log secret/challenge thô nếu không cần.
-- **KeyRegistered:** key ID, version, fingerprint của public key, nguồn gốc/định danh KMS, policy version.
-- **KeyApproved / Activated:** ai phê duyệt, quyền nào được mở, thời điểm và bằng chứng.
-- **KeyMetadataChanged:** giá trị metadata nhạy cảm được cập nhật theo quy trình nào, bản cũ/mới và lý do.
-- **KeyRotated / Retired / Revoked / Destroyed:** tham chiếu khóa liên quan, phụ thuộc, quyết định và kết quả xác minh.
+- **RegisterRequested:** authenticated actor/workload, owner/tenant, key type, usage, request ID, timestamp.
+- **ProofVerified / ProofRejected:** verification method, result, reason code; avoid logging raw secrets/challenges unnecessarily.
+- **KeyRegistered:** key ID, version, public key fingerprint, KMS provenance/identifier, policy version.
+- **KeyApproved / Activated:** approver, granted permissions, timestamp, and evidence.
+- **KeyMetadataChanged:** which sensitive metadata changed under which workflow, old/new values, and reason.
+- **KeyRotated / Retired / Revoked / Destroyed:** related key references, dependencies, decision, and verification outcomes.
 
-Đặc biệt với thay đổi **owner, trusted signer, key usage, KEK mapping hoặc trạng thái Active**, nên thiết lập giám sát, phân tách nhiệm vụ và cơ chế truy xuất lịch sử để điều tra sự cố.
+Specifically for changes to **owner, trusted signer, key usage, KEK mapping, or Active state**, set up monitoring, separation of duties, and historical lookup mechanisms for incident investigation.
 
-## 11. Checklist thiết kế key registration
+## 11. Key registration design checklist
 
-Trước khi cho một khóa được đăng ký và sử dụng, trả lời:
+Before letting a key be registered and used, answer:
 
-1. **Nguồn gốc:** khóa được sinh ở đâu? Có đủ entropy, thuật toán và mức bảo vệ phù hợp không?
-2. **Danh tính:** ai yêu cầu đăng ký, owner/tenant nào và nguồn xác thực caller là gì?
-3. **Phạm vi:** khóa dùng cho SIGN, VERIFY, ENCRYPT, DECRYPT, WRAP, UNWRAP hay MAC?
-4. **Biểu diễn:** public key SPKI/JWK, chứng chỉ, encoding và key size/curve đã được validate chưa?
-5. **Trust:** proof of possession, chứng chỉ hoặc attestation nào được yêu cầu? Đã xác minh đúng trust anchor chưa?
-6. **Secret handling:** private/symmetric key material có được giữ ngoài registry, tránh log và chuyển qua cơ chế an toàn không?
-7. **Định danh:** key ID, alias và phiên bản vật liệu khóa được quản lý thế nào?
-8. **Xung đột:** xử lý fingerprint trùng, request lặp, concurrent registration và tenant isolation thế nào?
-9. **Phê duyệt:** ai được REGISTER, ai được ACTIVATE và ai được CHANGE POLICY?
-10. **Vòng đời:** khi nào rotate/retire/revoke/destroy; trạng thái có ảnh hưởng đúng quyền API không?
-11. **Phụ thuộc:** DEK nào được bọc bởi KEK này; bản mã, certificate, release hoặc backup nào phụ thuộc?
-12. **Consumer:** các dịch vụ có cập nhật trust khi key mới/thu hồi chưa; có kiểm tra issuer/audience/purpose không?
-13. **Kiểm toán:** có thể truy ra ai đăng ký, thay metadata, cấp quyền và phê duyệt sử dụng khóa không?
-14. **Sự cố:** có thể nhanh chóng vô hiệu hóa key, thu hồi trust, khôi phục mapping và đánh giá phạm vi ảnh hưởng không?
+1. **Provenance:** where was the key generated? Does it have adequate entropy, algorithm, and protection level?
+2. **Identity:** who requested registration, which owner/tenant, and what is the caller authentication source?
+3. **Scope:** is the key for SIGN, VERIFY, ENCRYPT, DECRYPT, WRAP, UNWRAP, or MAC?
+4. **Representation:** are SPKI/JWK public keys, certificates, encodings, and key size/curve validated?
+5. **Trust:** what proof of possession, certificate, or attestation is required? Verified against the right trust anchor?
+6. **Secret handling:** is private/symmetric key material kept outside the registry, out of logs, and transferred via secure mechanisms?
+7. **Identification:** how are key IDs, aliases, and key material versions managed?
+8. **Conflicts:** how are duplicate fingerprints, repeated requests, concurrent registrations, and tenant isolation handled?
+9. **Approvals:** who can REGISTER, who can ACTIVATE, and who can CHANGE POLICY?
+10. **Lifecycle:** when to rotate/retire/revoke/destroy; do states properly constrain API permissions?
+11. **Dependencies:** which DEKs are wrapped by this KEK; which ciphertexts, certificates, releases, or backups depend on it?
+12. **Consumers:** do services update trust on new/revoked keys; do they check issuer/audience/purpose?
+13. **Auditing:** can you trace who registered, modified metadata, granted permissions, and approved key usage?
+14. **Incidents:** can you rapidly disable keys, revoke trust, restore mappings, and assess impact scope?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. **Register key** khác **generate key** và **activate key** ở đâu?
-2. Vì sao một public key nằm trong registry chưa đủ để chứng minh nó thuộc đúng Payment Service?
-3. **Proof of Possession** chứng minh được gì, và **không chứng minh được** điều gì về danh tính người đăng ký?
-4. Key ID, alias, fingerprint và chứng chỉ X.509 có giống nhau không?
-5. Khi đăng ký DEK/KEK, vì sao không nên lưu DEK dạng rõ trong registry?
-6. Quy trình **BYOK/import key material** cần bảo vệ khác đăng ký public key như thế nào?
-7. Vì sao registry nên phân biệt trạng thái REGISTERED và ACTIVE ở môi trường có rủi ro cao?
-8. Cần lưu thông tin phiên bản nào để dữ liệu AES-GCM vẫn giải mã được sau khi rotate KEK?
-9. Một attacker có quyền sửa public key mapping trong registry có thể gây hậu quả gì?
-10. Khi chuyển signing key S1 sang S2, vì sao phải công bố public key S2 trước khi ký mới?
-11. Hủy private key ký có làm cho chữ ký số lịch sử không còn xác minh được bằng public key không?
-12. Nếu một HSM key non-exportable, liệu dịch vụ có quyền gọi Sign không bị kiểm soát có thể lạm dụng khóa không?
-13. Đối với ephemeral ECDHE private keys, có nhất thiết ghi cả key material vào registry bền vững không?
-14. Những trường metadata/audit nào giúp điều tra một thao tác đăng ký khóa gian lận?
+1. How does **Register key** differ from **generate key** and **activate key**?
+2. Why is a public key sitting in a registry insufficient to prove it belongs to Payment Service?
+3. What does **Proof of Possession** prove, and what does it **not prove** about the registrant's identity?
+4. Are key ID, alias, fingerprint, and X.509 certificate the same thing?
+5. When registering DEKs/KEKs, why should plaintext DEKs not be stored in the registry?
+6. How must a **BYOK/import key material** workflow protect differently from public key registration?
+7. Why should a registry separate REGISTERED and ACTIVE states in high-risk environments?
+8. Which version metadata must be stored so AES-GCM data remains decryptable after KEK rotation?
+9. What damage can an attacker cause if they hold permission to edit public key mappings in the registry?
+10. When switching signing key S1 to S2, why must public key S2 be published before new signing?
+11. Does destroying a signing private key render historical digital signatures unverifiable with the public key?
+12. If an HSM key is non-exportable, can a service with uncontrolled Sign API permission still abuse the key?
+13. For ephemeral ECDHE private keys, is it necessary to record key material in a durable registry?
+14. Which metadata/audit fields help investigate a fraudulent key registration operation?
 
-**Ghi nhớ:** **Register key** là bước đưa khóa vào một **hệ thống quản lý và tin cậy có kiểm soát**, không chỉ là lưu một định danh. Để đăng ký an toàn cần **xác thực caller, kiểm tra nguồn gốc và thuật toán, gắn owner/usage/phiên bản, xác minh quyền sở hữu hoặc nguồn khóa khi thích hợp, tách đăng ký khỏi kích hoạt, phân quyền và kiểm toán**. Một key registry tốt giúp KMS/HSM, chữ ký số, mã hóa đối xứng và envelope encryption vận hành nhất quán trong suốt vòng đời khóa, đồng thời giảm rủi ro sử dụng nhầm khóa, giả mạo danh tính và mất dữ liệu khi thu hồi hoặc hủy khóa.
+**Key takeaway:** **Register key** is the step of bringing a key into a **controlled governance and trust system**, not merely saving an identifier. Safe registration requires **authenticating callers, verifying provenance and algorithms, binding owner/usage/version, proving possession or key source when appropriate, separating registration from activation, enforcing permissions, and auditing**. A sound key registry enables KMS/HSM, digital signatures, symmetric encryption, and envelope encryption to operate consistently throughout the key lifecycle while reducing risks of misusing keys, spoofing identities, and losing data upon revocation or destruction.

@@ -1,14 +1,14 @@
-# Content-Type header trong canonical request: bảo vệ cách diễn giải HTTP body bằng HMAC
+# Content-Type Header in Canonical Requests: Protecting HTTP Body Interpretation with HMAC
 
-> **Chương:** Header canonicalization  
-> **Bài học:** Content-Type header  
-> **Bối cảnh:** Xác thực HTTP request bằng HMAC với shared secret. Client và server xây canonical request từ method, URI, signed headers và/hoặc body theo hợp đồng ký, sau đó kiểm signature, chống replay bằng timestamp/nonce, quản lý key rotation và phân quyền. Bài này tập trung vào **cách chọn, chuẩn hóa và ký trường `Content-Type`** để verifier và ứng dụng thực thi cùng một nội dung đã được xác thực.
+> **Chapter:** Header canonicalization  
+> **Lesson:** Content-Type header  
+> **Context:** HTTP request authentication using HMAC with a shared secret. Client and server construct a canonical request from method, URI, signed headers, and/or body per signing contract, then verify signatures, prevent replay via timestamp/nonce, manage key rotation, and enforce authorization. This lesson focuses on **how to select, normalize, and sign the `Content-Type` field** so the verifier and application execute on the same authenticated representation.
 
-## 1. Content-Type là gì và vì sao liên quan đến chữ ký?
+## 1. What Is Content-Type and Why Does It Relate to Signatures?
 
-`Content-Type` là **HTTP field mô tả media type của nội dung biểu diễn** được gửi trong message. Nó thường cho server biết body nên được diễn giải như JSON, plain text, form-urlencoded, multipart hay dữ liệu nhị phân.
+`Content-Type` is an **HTTP field describing the media type of the representation content** sent in a message. It typically informs the server whether the body should be interpreted as JSON, plain text, form-urlencoded, multipart, or binary data.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -18,99 +18,99 @@ Content-Type: application/json
 {"orderId":"ORD-42","amount":100000}
 ```
 
-Nếu API đổi header thành `Content-Type: application/x-www-form-urlencoded` mà giữ nguyên body, backend có thể chọn **parser khác**, từ đó tạo ra hành vi khác hoặc từ chối request. Cùng một byte sequence không bảo đảm cùng một **ngữ nghĩa ứng dụng** dưới hai Content-Type khác nhau.
+If an API changes the header to `Content-Type: application/x-www-form-urlencoded` while keeping the same body, the backend might pick a **different parser**, causing different behavior or rejecting the request. The exact same byte sequence does not guarantee the same **application semantics** under two different Content-Types.
 
-Trong HMAC request authentication, chúng ta muốn chữ ký ràng buộc **đúng những byte và metadata quyết định cách xử lý request**:
+In HMAC request authentication, we want the signature to bind the **exact bytes and metadata determining how the request is processed**:
 
 ```text
 bodyDigest = SHA256(rawBodyBytes)
 
 canonicalRequest = METHOD
                 || canonical URI
-                || canonical signed headers (có content-type)
+                || canonical signed headers (including content-type)
                 || bodyDigest
-                || metadata được ký theo hợp đồng
+                || metadata signed per contract
 
 tag = HMAC-SHA256(sharedSecret, bytesToSign(canonicalRequest))
 ```
 
-Trong hệ thống xử lý POST/PUT/PATCH với body, `Content-Type` thường là một trong những header đáng đưa vào tập **signed headers**, bên cạnh method, URI, body digest, timestamp và nonce.
+In systems handling POST/PUT/PATCH with bodies, `Content-Type` is commonly one of the headers worth putting into the **signed headers** set, alongside method, URI, body digest, timestamp, and nonce.
 
-**Điểm cốt lõi:** Ký body mà **không ký cách backend diễn giải body** có thể để lại một lỗ hổng. Ký Content-Type nhưng **không ký body** cũng không bảo vệ nội dung payload. Hai phần cần được xét cùng nhau.
+**Key point:** Signing the body **without signing how the backend interprets the body** can leave a gap. Signing Content-Type **without signing the body** also fails to protect payload contents. Both must be considered together.
 
-## 2. Cấu trúc của Content-Type
+## 2. Structure of Content-Type
 
-Theo HTTP Semantics, giá trị `Content-Type` có thể là một **media type** và các **parameter**:
+Per HTTP Semantics, a `Content-Type` value consists of a **media type** and **parameters**:
 
 ```text
 Content-Type: type/subtype; parameter=value; parameter2=value2
 ```
 
-Ví dụ:
+Examples:
 
-| Content-Type | Ý nghĩa thường gặp | Điều cần nhớ khi ký |
+| Content-Type | Common meaning | What to remember when signing |
 | --- | --- | --- |
-| `application/json` | Nội dung JSON. | `application/json` không định nghĩa tham số `charset` trong đăng ký của JSON (RFC 8259); nhiều môi trường vẫn nhận dạng `charset=UTF-8`, nhưng hợp đồng ký không nên tự đoán cách xử lý. |
-| `text/plain; charset=utf-8` | Văn bản thuần với charset xác định. | Charset có thể ảnh hưởng cách chuyển body bytes thành text. |
-| `application/x-www-form-urlencoded` | Nội dung form. | Form parser có thể biến `+` thành space và xử lý duplicate key theo quy tắc riêng. |
-| `multipart/form-data; boundary=ABC123` | Body nhiều phần, phân tách bằng boundary. | `boundary` phải khớp với body và có **giá trị phân biệt hoa/thường**. |
-| `application/octet-stream` | Nội dung byte tùy ý. | Không ép byte nhị phân thành text trước khi tính body hash. |
-| `application/problem+json` | Biểu diễn JSON cho problem details. | Dấu `+json` nằm trong subtype; media type cụ thể phải được API cho phép. |
+| `application/json` | JSON content. | `application/json` does not define a `charset` parameter in JSON's registration (RFC 8259); many environments still recognize `charset=UTF-8`, yet a signing contract should not guess handling implicitly. |
+| `text/plain; charset=utf-8` | Plain text with specified charset. | Charset can affect how body bytes decode into text. |
+| `application/x-www-form-urlencoded` | Form content. | Form parsers can turn `+` into spaces and handle duplicate keys per specific rules. |
+| `multipart/form-data; boundary=ABC123` | Multi-part body separated by boundary. | `boundary` must match the body and has a **case-sensitive value**. |
+| `application/octet-stream` | Arbitrary byte content. | Never coerce binary bytes into text before computing body hash. |
+| `application/problem+json` | JSON representation for problem details. | The `+json` suffix is part of subtype; specific media types must be permitted by the API. |
 
-### Tên field và giá trị field là hai chuyện khác nhau
+### Field Name and Field Value Are Two Different Things
 
-- **Tên header** là case-insensitive theo HTTP: `Content-Type`, `content-type` và `CONTENT-TYPE` chỉ cùng một field name.
-- **Media type type/subtype** được so sánh không phân biệt hoa/thường theo quy tắc media type, chẳng hạn `Application/JSON` và `application/json` có cùng type/subtype ở tầng media type.
-- **Tên parameter** cũng thường không phân biệt hoa/thường theo cú pháp media type.
-- **Giá trị parameter** **không được tùy tiện lower-case**. Một số giá trị và cú pháp như multipart `boundary` mang ý nghĩa phân biệt hoa/thường; giá trị có dấu nháy, dấu chấm phẩy hoặc escape cần parser đúng chuẩn.
-- Khoảng trắng quanh dấu `;` và `=`, dấu nháy bao quanh parameter, thứ tự parameter có thể tạo **nhiều biểu diễn khác nhau** mà parser media type đánh giá tương đương, nhưng không có nghĩa ứng dụng được tùy tiện rewrite trước khi ký.
+- **Header name** is case-insensitive in HTTP: `Content-Type`, `content-type`, and `CONTENT-TYPE` refer to the same field name.
+- **Media type `type/subtype`** is compared case-insensitively per media type rules; for instance, `Application/JSON` and `application/json` represent the same type/subtype at the media type layer.
+- **Parameter names** are also generally case-insensitive per media type syntax.
+- **Parameter values** **must not be arbitrarily lowercased**. Some values and syntaxes like multipart `boundary` carry case-sensitive meaning; values containing quotes, semicolons, or escapes require a standards-compliant parser.
+- Whitespace around `;` and `=`, quotes enclosing parameters, and parameter ordering can create **multiple different representations** that media type parsers consider equivalent, which does not mean an application may rewrite them arbitrarily before signing.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: multipart/form-data; boundary=AaB03x
 ```
 
-Nếu một canonicalizer thực hiện `value.toLowerCase(Locale.ROOT)`, nó biến `AaB03x` thành `aab03x`. Khi body dùng boundary gốc, thông tin đã bị thay đổi. Đây không phải một phép canonicalization an toàn.
+If a canonicalizer executes `value.toLowerCase(Locale.ROOT)`, it turns `AaB03x` into `aab03x`. Since the body uses the original boundary, information has been altered. This is not safe canonicalization.
 
-**Không dùng `String.toLowerCase()` trên toàn bộ giá trị Content-Type.** Chuẩn hóa type/subtype hoặc parameter names chỉ được làm **sau khi đã parse cú pháp phù hợp** và khi hợp đồng chứng minh không làm đổi ý nghĩa.
+**Never run `String.toLowerCase()` over the entire Content-Type value.** Normalizing type/subtype or parameter names should only be performed **after proper syntax parsing** and where the contract proves it does not change meaning.
 
-## 3. Canonicalize một HTTP header nghĩa là gì?
+## 3. What Does Canonicalizing an HTTP Header Mean?
 
-Trong HMAC signing contract, **canonical header** là một biểu diễn có quy tắc của các field được đưa vào dữ liệu ký. Ví dụ một hợp đồng tự định nghĩa:
+In an HMAC signing contract, a **canonical header** is a rule-governed representation of fields included in the signed data. Example of a self-defined contract:
 
 ```text
-Tên header:           content-type
-Giá trị đã canonical: application/json
-Dòng được ký:         content-type:application/json
+Header name:      content-type
+Canonical value:  application/json
+Signed line:      content-type:application/json
 ```
 
-Có ba mức cần phân biệt:
+Three levels must be distinguished:
 
-1. **HTTP normalization:** xử lý tên field không phân biệt hoa/thường, những khoảng trắng ngoài field value theo ngữ nghĩa HTTP và cách các phiên bản HTTP biểu diễn headers.
-2. **Media-type normalization:** diễn giải type/subtype và parameter theo cú pháp chuẩn, nếu hợp đồng chọn cách ký **ngữ nghĩa media type** thay vì nguyên biểu diễn đã validate.
-3. **Signing serialization:** quy định chính xác thứ tự field, dấu `:`, `\n`, ký tự cuối dòng, encoding và cách nối với method/URI/body digest.
+1. **HTTP normalization:** handling case-insensitive field names, whitespace outside field values per HTTP semantics, and how HTTP versions represent headers.
+2. **Media-type normalization:** interpreting type/subtype and parameters per standard syntax, if the contract chooses to sign **media type semantics** rather than the validated raw representation.
+3. **Signing serialization:** specifying exact field ordering, `:`, `\n`, line endings, encoding, and concatenation with method/URI/body digest.
 
-Một lỗi phổ biến là cố gắng làm cả ba bằng:
+A common mistake is trying to do all three with:
 
 ```java
 String canonical = rawHeader.trim().toLowerCase();
 ```
 
-Cách này không giải quyết duplicate headers, không hiểu parameter syntax, có thể phá `boundary`, và phụ thuộc ngầm vào thông tin raw đã bị gateway/framework biến đổi.
+This fails to handle duplicate headers, does not understand parameter syntax, can break `boundary`, and implicitly relies on raw data already transformed by gateways/frameworks.
 
-### Hai chiến lược hợp lệ về mặt thiết kế
+### Two Design-Valid Strategies
 
-| Chiến lược | Phương pháp | Ưu điểm | Yêu cầu / đánh đổi |
+| Strategy | Method | Pros | Requirements / trade-offs |
 | --- | --- | --- | --- |
-| **Strict canonical form** | Chỉ nhận đúng một số chuỗi Content-Type đã quy định, ví dụ chính xác `application/json`. | Dễ kiểm toán, ít parser ambiguity, tạo signing bytes ổn định. | Client phải dùng chính xác dạng cho phép; các biến thể hợp lệ khác có thể bị từ chối. |
-| **Grammar-aware semantic normalization** | Parse media type và parameters bằng parser đúng chuẩn; chuẩn hóa **chỉ những thành phần có quy tắc tương đương** rồi serialize một dạng duy nhất. | Hỗ trợ nhiều biểu diễn từ các client/framework. | Phải kiểm soát quoted strings, escape, parameter trùng, charset, boundary và đối chiếu parser backend. |
+| **Strict canonical form** | Accept only an exact list of specified Content-Type strings, e.g., exact `application/json`. | Easy to audit, minimal parser ambiguity, produces stable signing bytes. | Clients must use the exact allowed form; other valid variants may be rejected. |
+| **Grammar-aware semantic normalization** | Parse media type and parameters with a compliant parser; normalize **only components with equivalence rules**, then serialize to one unique form. | Supports diverse representations from clients/frameworks. | Must handle quoted strings, escapes, duplicate parameters, charsets, boundaries, and align with backend parser. |
 
-**Không có một canonical Content-Type duy nhất áp dụng cho mọi API.** Với một API nội bộ chỉ nhận JSON, chọn **strict canonical form** thường đơn giản và ít rủi ro hơn. Với upload multipart hoặc nhiều media type, cần thiết kế sâu hơn, không dùng một hàm lower-case toàn bộ.
+**There is no single canonical Content-Type suitable for every API.** For an internal API accepting only JSON, choosing **strict canonical form** is usually simpler and lower-risk. For multipart uploads or multiple media types, deeper design is needed instead of a blanket lowercase call.
 
-## 4. Trường nào thực sự được ký?
+## 4. Which Fields Are Actually Signed?
 
-Giả sử một client gửi:
+Suppose a client sends:
 
 ```http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -124,26 +124,26 @@ X-Signature: v1=<BASE64URL_HMAC_TAG>
 {"orderId":"ORD-42","amount":100000}
 ```
 
-Đây là ví dụ **giao thức HMAC tùy biến**. Timestamp, nonce và chữ ký là dữ liệu minh họa, không dùng lại trong production.
+This is a **custom HMAC protocol** example. Timestamp, nonce, and signature are illustrative data, not to be reused in production.
 
-Một hợp đồng ký có thể yêu cầu:
+A signing contract might require:
 
-| Thành phần | Cách bảo vệ | Lý do |
+| Component | Protection method | Rationale |
 | --- | --- | --- |
-| `POST` | Ký method đúng theo allowlist. | Không cho dùng tag của một method cho method khác. |
-| `api.example.test` | Ký authority khi nó ảnh hưởng service/tenant. | Ngăn đổi virtual host hoặc đích xử lý không được bảo vệ. |
-| `/v1/orders` và `currency=VND` | Canonicalize và ký path/query. | Ràng buộc endpoint, tài nguyên và tham số. |
-| `content-type:application/json` | **Ký đúng dạng canonical.** | Ràng buộc **parser/representation type** với request. |
-| `x-key-id:merchant-42-k2` | Ký metadata key ID và tra registry. | Ngăn đổi key ID mà không làm thay đổi signing input. |
-| `x-timestamp:...`, `x-nonce:...` | Ký metadata chống replay. | Không cho sửa thông tin freshness/replay. |
-| `SHA256(rawBodyBytes)` | Đưa digest vào canonical request rồi HMAC bảo vệ. | Phát hiện byte body bị sửa. |
-| `X-Signature` | **Không đưa vào chính signing input** của custom scheme này. | Signature là đầu ra HMAC, tránh phụ thuộc vòng. |
+| `POST` | Sign method per allowlist. | Prevent reusing one method's tag for another method. |
+| `api.example.test` | Sign authority when it affects service/tenant. | Prevent switching virtual hosts or unprotected processing targets. |
+| `/v1/orders` and `currency=VND` | Canonicalize and sign path/query. | Bind endpoint, resource, and parameters. |
+| `content-type:application/json` | **Sign exact canonical form.** | Bind **parser/representation type** to request. |
+| `x-key-id:merchant-42-k2` | Sign key ID metadata and look up registry. | Prevent swapping key ID without changing signing input. |
+| `x-timestamp:...`, `x-nonce:...` | Sign anti-replay metadata. | Prevent tampering with freshness/replay data. |
+| `SHA256(rawBodyBytes)` | Include digest in canonical request then protect with HMAC. | Detect altered body bytes. |
+| `X-Signature` | **Excluded from signing input** of this custom scheme. | Signature is the HMAC output, avoiding circular dependency. |
 
-**Một signature đúng trên Content-Type không xác thực bản thân caller nếu không dùng shared secret phù hợp.** Server phải chọn key theo key ID từ registry đáng tin, kiểm trạng thái credential, dựng lại signing input và so sánh tag.
+**A valid signature over Content-Type does not authenticate the caller without an appropriate shared secret.** The server must select the key by key ID from a trusted registry, check credential status, rebuild the signing input, and compare tags.
 
-### Ví dụ canonical request
+### Canonical Request Example
 
-Hợp đồng minh họa `HMAC-SHA256/v1` có dạng:
+The illustrative `HMAC-SHA256/v1` contract takes the form:
 
 ```text
 canonicalRequest =
@@ -160,7 +160,7 @@ bytesToSign = UTF8("HMAC-SHA256/v1\n" + canonicalRequest)
 tagBytes = HMAC-SHA256(secretBytes, bytesToSign)
 ```
 
-Với request mẫu, chuỗi canonical có hình thức:
+For the sample request, the canonical string looks like:
 
 ```text
 POST
@@ -175,114 +175,114 @@ content-type;x-key-id;x-nonce;x-timestamp
 <SHA256_HEX_OF_EXACT_BODY_BYTES>
 ```
 
-`<SHA256_HEX_OF_EXACT_BODY_BYTES>` là placeholder, không phải digest thật. Khi ký phải thay bằng SHA-256 dạng 64 ký tự hex chữ thường của **đúng byte body** sẽ được gửi và xác minh.
+`<SHA256_HEX_OF_EXACT_BODY_BYTES>` is a placeholder, not an actual digest. When signing, replace it with the 64-character lowercase hex SHA-256 of the **exact body bytes** to be sent and verified.
 
-Các dòng nối bằng **LF** (`\n`), không có LF cuối chuỗi; tên header canonical là chữ thường; thứ tự dòng và tên header **được hợp đồng quy định**. Không tự copy hình thức này để nhận mọi dạng URI hoặc mọi media type mà chưa chỉ rõ quy tắc percent-encoding, duplicate query, field whitespace và giá trị được hỗ trợ.
+Lines are joined by **LF** (`\n`), with no trailing LF; canonical header names are lowercase; line order and header names **are specified by the contract**. Do not blindly copy this shape to accept arbitrary URI forms or arbitrary media types without specifying percent-encoding, duplicate queries, field whitespace, and supported values.
 
-## 5. Những lỗi nguy hiểm khi canonicalize Content-Type
+## 5. Dangerous Mistakes When Canonicalizing Content-Type
 
-### 5.1. Không ký Content-Type trong khi body được ký
+### 5.1. Omitting Content-Type While Signing the Body
 
-Giả sử signer chỉ tính:
+Suppose the signer only computes:
 
 ```text
 HMAC(secret, method + path + SHA256(rawBodyBytes))
 ```
 
-nhưng bỏ qua Content-Type. Nếu cùng body bytes được API giải mã theo **nhiều parser** khác nhau tùy Content-Type, attacker có thể sửa header **mà không phá HMAC**.
+omitting Content-Type. If the same body bytes can be decoded by the API via **multiple parsers** depending on Content-Type, an attacker can alter the header **without breaking HMAC**.
 
-Điều này có thể gây thay đổi cách ánh xạ field, validation, default value hoặc xử lý nội dung. Không phải mọi body đều được cả hai parser chấp nhận; rủi ro thực tế phụ thuộc API. Nhưng trong một request auth contract đúng, dữ liệu **quyết định cách thực thi nội dung** không nên được phép thay tùy ý ngoài chữ ký.
+This can change field mapping, validation, default values, or content processing. Not every body is accepted by both parsers; real-world risk depends on the API. Yet in a sound request auth contract, data **governing how content is executed** should not be arbitrarily modifiable outside the signature.
 
-### 5.2. Ký Content-Type nhưng không ký body
+### 5.2. Signing Content-Type Without Signing the Body
 
 ```text
 HMAC(secret, "POST" + "/v1/orders" + "application/json")
 ```
 
-Chữ ký này không ràng buộc `{"amount":100000}`. Attacker có thể thay body (nếu không có bảo vệ khác) mà tag vẫn đúng. **Content-Type và body digest là hai lớp ràng buộc khác nhau.**
+This signature does not bind `{"amount":100000}`. Attackers can alter the body (absent other protections) while the tag stays valid. **Content-Type and body digest are two separate layers of binding.**
 
-### 5.3. Lower-case toàn bộ value
+### 5.3. Lowercasing the Entire Value
 
 ```java
 String unsafe = contentType.toLowerCase();
 ```
 
-Lỗi đặc biệt nghiêm trọng với:
+Especially severe with:
 
 ```text
 multipart/form-data; boundary=Boundary-XYZ
 ```
 
-`Boundary-XYZ` phân biệt chữ hoa/thường và phải khớp delimiter bên trong raw multipart body. Lower-case làm mất thông tin. Ngoài boundary, những parameter khác có thể có giá trị phân biệt chữ hoa/thường theo đăng ký media type.
+`Boundary-XYZ` is case-sensitive and must match the delimiter inside the raw multipart body. Lowercasing destroys information. Beyond boundary, other parameters can have case-sensitive values per media type registrations.
 
-### 5.4. Split theo dấu `;` hoặc `,` bằng chuỗi đơn giản
+### 5.4. Naive String Splitting by `;` or `,`
 
-Ví dụ có parameter quoted string:
+Example with a quoted-string parameter:
 
 ```http
 Content-Type: application/example; profile="part;one"
 ```
 
-`profile` ở đây là parameter minh họa; không phải lời khẳng định media type này được ứng dụng hỗ trợ. Một dấu `;` **bên trong quoted value** không phải dấu phân tách parameter mới. Tương tự, dấu `,` bên trong quoted string không cho phép một bộ parser ngây thơ chia Content-Type thành danh sách nhiều media type.
+`profile` here is an illustrative parameter, not an assertion that this media type is supported by applications. A `;` **inside a quoted value** is not a new parameter separator. Similarly, a `,` inside a quoted string does not allow a naive parser to split Content-Type into a list of multiple media types.
 
-Parser đúng phải hiểu cú pháp token, quoted-string, escaping và ngữ nghĩa parameter. Với hệ thống chỉ nhận JSON, **không cần viết parser tổng quát**; giới hạn cú pháp được hỗ trợ sẽ an toàn hơn.
+A proper parser must understand token syntax, quoted-strings, escaping, and parameter semantics. For a system accepting only JSON, **writing a generic parser is unnecessary**; tightly restricting supported syntax is safer.
 
-### 5.5. Nhận header trùng tên hoặc gộp header mơ hồ
+### 5.5. Accepting Duplicate Header Names or Ambiguous Merging
 
 ```http
 Content-Type: application/json
 content-type: application/x-www-form-urlencoded
 ```
 
-Đây là **hai field có cùng tên xét theo HTTP**, không phải hai tên khác nhau. Một số tầng có thể lấy giá trị đầu, một số lấy cuối hoặc gộp giá trị bằng dấu phẩy.
+These are **two fields with the same name according to HTTP**, not two different names. Some layers may take the first value, some the last, or comma-join values.
 
-`Content-Type` không phải field được thiết kế như một danh sách nhiều media type. Với HMAC request auth, nên **từ chối khi có nhiều lần xuất hiện hoặc nhiều giá trị mơ hồ**, thay vì chọn một giá trị tại verifier nhưng để backend dùng giá trị khác.
+`Content-Type` is not designed as a list of multiple media types. For HMAC request auth, **reject multiple occurrences or ambiguous multi-values**, rather than picking one value at the verifier while letting the backend use another.
 
-**Chú ý:** `request.getHeader("Content-Type")` hoặc `getFirst(...)` thường không đủ để phát hiện duplicate. Phải dùng cách truy cập headers của HTTP adapter cho phép kiểm **toàn bộ lần xuất hiện** hoặc từ chối duplicate tại ingress trước khi dữ liệu bị gộp.
+**Note:** `request.getHeader("Content-Type")` or `getFirst(...)` is usually insufficient to detect duplicates. Use HTTP adapter header access that inspects **all occurrences** or reject duplicates at ingress before merging.
 
-### 5.6. Thêm default Content-Type sau khi ký
+### 5.6. Adding a Default Content-Type After Signing
 
-Một HTTP client library có thể tự gắn `Content-Type: application/json`, thêm `charset` hoặc đổi `application/json` sang một biến thể khác khi serialize request. Nếu client tính HMAC **trước khi** thư viện hoàn thiện request headers, server sẽ thấy signing input khác.
+An HTTP client library might auto-attach `Content-Type: application/json`, append `charset`, or swap `application/json` for a variant when serializing the request. If the client computes HMAC **before** the library finalizes request headers, the server will observe a different signing input.
 
-Nguyên tắc: **đóng băng method, URI, signed headers và body bytes trước khi ký**; sau ký không được chỉnh những trường đó. Nếu thư viện có middleware/interceptor tự sửa headers, đặt signer ở đúng vị trí và có integration test trên request thực tế.
+Principle: **freeze method, URI, signed headers, and body bytes before signing**; after signing, do not modify those fields. If the library uses middleware/interceptors that alter headers, place the signer at the right stage and write integration tests on real requests.
 
-### 5.7. Suy luận Content-Type từ body khi thiếu header
+### 5.7. Inferring Content-Type from Body When Missing
 
-Một POST có body **không bắt buộc** luôn có Content-Type theo mọi trường hợp HTTP. Tuy nhiên, một API có thể **bắt buộc** Content-Type để xác thực an toàn.
+A POST with a body is **not always required** to have a Content-Type in every HTTP scenario. However, an API may **require** Content-Type for secure verification.
 
-Nếu hợp đồng yêu cầu `Content-Type: application/json` mà header thiếu, verifier **phải từ chối**, không tự mặc định JSON rồi ký, trong khi backend dùng rule khác. Nếu API cho phép không có Content-Type, cần quy định rõ một **marker cho trạng thái vắng mặt** và bảo đảm backend hiểu đúng cùng cách.
+If the contract mandates `Content-Type: application/json` and the header is missing, the verifier **must reject**, never defaulting to JSON and signing while the backend applies another rule. If an API allows absent Content-Type, clearly define an **absence marker** and ensure the backend interprets it the exact same way.
 
-## 6. Parameter, charset và multipart boundary
+## 6. Parameters, Charset, and Multipart Boundary
 
-### 6.1. `charset` có thể thay đổi cách giải mã text
+### 6.1. `charset` Can Change Text Decoding
 
-Ví dụ:
+For example:
 
 ```http
 Content-Type: text/plain; charset=utf-8
 ```
 
-và:
+and:
 
 ```http
 Content-Type: text/plain; charset=iso-8859-1
 ```
 
-có thể dẫn tới cách chuyển **cùng một byte sequence** thành text khác nhau. Với một API dùng HMAC, nếu backend hỗ trợ nhiều charset, **charset phải được ràng buộc vào dữ liệu ký theo quy tắc chính xác**.
+can decode the **same byte sequence** into different text. In an HMAC-authenticated API, if the backend supports multiple charsets, **`charset` must be bound into signed data under exact rules**.
 
-Với API chỉ nhận UTF-8, cách đơn giản là định nghĩa **một dạng chuẩn**:
+For an API accepting only UTF-8, the simplest path is defining **one canonical form**:
 
 ```text
 text/plain; charset=utf-8
 ```
 
-và từ chối biến thể ngoài hợp đồng, hoặc parse thành media type + charset rồi serialize theo một quy tắc được hai phía thống nhất.
+and rejecting variants outside the contract, or parsing into media type + charset and serializing per an agreed rule.
 
-**Với JSON:** RFC 8259 không định nghĩa tham số `charset` cho `application/json` và yêu cầu JSON được trao đổi giữa các hệ thống mở dùng UTF-8. Dù một framework có thể chấp nhận `application/json; charset=UTF-8`, hợp đồng ký tùy biến nên quy định có nhận hay từ chối, **không tự coi mọi biến thể là một**.
+**For JSON:** RFC 8259 defines no `charset` parameter for `application/json` and requires JSON exchanged between open systems to use UTF-8. Even though frameworks might accept `application/json; charset=UTF-8`, custom signing contracts should specify whether to accept or reject it, **never automatically treating all variants as identical**.
 
-### 6.2. `boundary` của multipart không phải metadata tùy ý
+### 6.2. Multipart `boundary` Is Not Arbitrary Metadata
 
-Với upload file:
+For file uploads:
 
 ```http
 POST /v1/files HTTP/1.1
@@ -296,29 +296,29 @@ hello
 --AbC_123--
 ```
 
-Ví dụ này giản lược cách hiển thị; multipart hợp lệ trên wire cần CRLF đúng theo định dạng MIME. Ý quan trọng là **boundary trong header phải khớp boundary trong body**. Cả chữ hoa/thường và dấu phân tách đều có thể quyết định parse thành công.
+This example simplifies display; valid multipart on the wire requires proper CRLF per MIME format. The key point is that **the boundary in the header must match the boundary in the body**. Both casing and delimiters can determine parsing success.
 
-Khi ứng dụng ký request multipart:
+When an application signs multipart requests:
 
-- Không lower-case `boundary`.
-- Không tự viết lại boundary sau khi đã hash body.
-- Không parse multipart thành danh sách object rồi serialize lại để tính body hash nếu hợp đồng ký **raw body bytes**.
-- Kiểm charset/nội dung của từng part nếu nghiệp vụ dựa trên chúng; part headers nằm **trong multipart body** nên được body digest bảo vệ về mặt byte.
-- Quy định chính xác Content-Type là giá trị header thực được ký hay là kết quả canonicalization từ parser media type đã được kiểm chứng.
+- Do not lowercase `boundary`.
+- Do not rewrite boundary after hashing the body.
+- Do not parse multipart into an object list and re-serialize to compute body hash if the contract signs **raw body bytes**.
+- Check charsets/contents of each part if business logic relies on them; part headers live **inside the multipart body** and are thus byte-protected by the body digest.
+- Specify clearly whether Content-Type is the raw header value signed or the canonicalized output of a verified media-type parser.
 
-Trong sản phẩm thật, các HTTP multipart client thường **tự sinh boundary**. Vì vậy phải tạo xong body và Content-Type tương ứng **trước khi tính HMAC**, không ký mẫu header với boundary giả rồi để thư viện thay bằng boundary khác.
+In real products, HTTP multipart clients commonly **auto-generate boundaries**. Therefore, finalize both body and corresponding Content-Type **before computing HMAC**, never signing a dummy header with a placeholder boundary and letting the library substitute another boundary.
 
-### 6.3. Parameter trùng và giá trị có dấu nháy
+### 6.3. Duplicate Parameters and Quoted Values
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: text/plain; charset=utf-8; charset=iso-8859-1
 ```
 
-Đây là media type có parameter trùng tên, tạo khả năng diễn giải khác nhau giữa các tầng. Với HMAC, nên **từ chối parameter trùng** theo media type grammar, đặc biệt khi chúng làm thay đổi parser.
+This is a media type with duplicate parameter names, creating room for divergent interpretation across layers. For HMAC, **reject duplicate parameters** per media type grammar, especially when they alter parser behavior.
 
-Các biến thể:
+Variants:
 
 ```text
 text/plain; charset=utf-8
@@ -326,54 +326,54 @@ text/plain;charset=UTF-8
 text/plain; charset="utf-8"
 ```
 
-có thể được một số parser coi tương đương. Nếu hợp đồng ký dùng strict canonical form, chỉ **một dạng** được phép. Nếu hỗ trợ semantic normalization, phải xây parser chính xác và kiểm server/backend áp dụng cùng ngữ nghĩa. Không chỉ xóa dấu nháy hoặc khoảng trắng bằng `replaceAll`.
+may be viewed as equivalent by some parsers. If the signing contract uses strict canonical form, only **one form** is permitted. If supporting semantic normalization, build an exact parser and verify the server/backend applies identical semantics. Do not merely strip quotes or spaces with `replaceAll`.
 
-## 7. Thiết kế hợp đồng `CONTENT-TYPE-V1` nghiêm ngặt
+## 7. Designing a Strict `CONTENT-TYPE-V1` Contract
 
-Để tập trung vào nội dung bài, ta định nghĩa một contract **minh họa** cho API nội bộ. Nó **nghiêm ngặt hơn HTTP nói chung** và không phù hợp nguyên xi với hệ thống cần nhiều media type.
+To stay focused on the lesson, we define an **illustrative** contract for an internal API. It is **stricter than general HTTP** and unsuitable verbatim for systems needing many media types.
 
-Quy tắc:
+Rules:
 
-1. Endpoint được minh họa là `POST /v1/documents` và **bắt buộc có đúng một Content-Type field**.
-2. Tại HTTP ingress, field name được so sánh không phân biệt hoa/thường. **Từ chối mọi lần xuất hiện trùng**; kể cả `Content-Type` và `content-type`.
-3. Không nhận giá trị có dấu phẩy gộp, CR/LF/control character, giá trị rỗng hoặc dài quá giới hạn; không tự chọn phần tử đầu.
-4. Chỉ nhận **ba chuỗi chính xác**:
+1. The illustrated endpoint is `POST /v1/documents` and **requires exactly one Content-Type field**.
+2. At HTTP ingress, field names are compared case-insensitively. **Reject any duplicate occurrences**; including `Content-Type` and `content-type`.
+3. Reject comma-merged values, CR/LF/control characters, empty values, or values exceeding length limits; never pick the first element arbitrarily.
+4. Accept only **three exact strings**:
    - `application/json`,
    - `application/octet-stream`,
    - `text/plain; charset=utf-8`.
-5. Không tự viết lại media type, không lower-case/trim tùy tiện: HTTP adapter phải xác định field value sau khi xử lý cú pháp HTTP phù hợp; ứng dụng so sánh với **canonical allowlist** trên giá trị đó. Biến thể hợp lệ ngoài allowlist bị từ chối.
-6. Dòng canonical có dạng `content-type:<canonical-value>`, không có dấu cách quanh dấu `:`.
-7. Tên `content-type` xuất hiện trong `SIGNED_HEADER_NAMES` với đúng một lần và theo thứ tự mà hợp đồng chỉ định.
-8. Hợp đồng còn ký method, authority, path/query, key ID, timestamp, nonce và SHA-256 của raw body bytes.
-9. `X-Signature` là đầu ra và **không nằm trong chính canonical input**. Signature version được ràng buộc trong `stringToSign`.
-10. Nếu sau này cần `multipart/form-data`, thêm một **hợp đồng có parser và test riêng** thay vì chấp nhận tùy tiện `boundary` trong code hiện tại.
+5. Do not rewrite media types or arbitrarily lowercase/trim: the HTTP adapter must determine the field value after handling appropriate HTTP syntax; the application compares against the **canonical allowlist** on that value. Valid variants outside the allowlist are rejected.
+6. Canonical line format is `content-type:<canonical-value>`, with no spaces around `:`.
+7. The name `content-type` appears in `SIGNED_HEADER_NAMES` exactly once and in the contract-specified order.
+8. The contract also signs method, authority, path/query, key ID, timestamp, nonce, and SHA-256 of raw body bytes.
+9. `X-Signature` is an output and **is not part of the canonical input itself**. Signature version is bound inside `stringToSign`.
+10. If `multipart/form-data` is needed later, add a **contract with its own parser and tests** rather than arbitrarily admitting `boundary` in current code.
 
-| Input HTTP value | `CONTENT-TYPE-V1` | Lý do |
+| Input HTTP value | `CONTENT-TYPE-V1` | Reason |
 | --- | --- | --- |
-| `application/json` | **Chấp nhận** | Đúng dạng canonical đã công bố. |
-| `APPLICATION/JSON` | Từ chối | Dù media type so sánh không phân biệt case, contract yêu cầu một dạng wire canonical. |
-| `application/json; charset=UTF-8` | Từ chối | Contract không cho parameter này; tránh client/backend hiểu khác. |
-| `text/plain; charset=utf-8` | **Chấp nhận** | Dạng chuẩn duy nhất của text/UTF-8. |
-| `text/plain;charset=utf-8` | Từ chối | Không đúng chuỗi canonical (thiếu dấu cách theo contract). |
-| `text/plain; charset="utf-8"` | Từ chối | Biểu diễn quoted nằm ngoài strict allowlist. |
-| `application/octet-stream` | **Chấp nhận** | Cho phép body nhị phân. |
-| `multipart/form-data; boundary=ABC123` | Từ chối | Contract chưa hỗ trợ multipart; phải thiết kế riêng. |
-| `application/json, text/plain` | Từ chối | Content-Type là field đơn trị trong contract. |
-| Header thiếu hoặc lặp hai lần | Từ chối | Không có một giá trị xác định duy nhất để ký và parse. |
+| `application/json` | **Accept** | Matches published canonical form. |
+| `APPLICATION/JSON` | Reject | Although media types compare case-insensitively, contract requires one wire canonical form. |
+| `application/json; charset=UTF-8` | Reject | Contract forbids this parameter; prevents client/backend divergence. |
+| `text/plain; charset=utf-8` | **Accept** | Single canonical form for text/UTF-8. |
+| `text/plain;charset=utf-8` | Reject | Does not match canonical string (missing space per contract). |
+| `text/plain; charset="utf-8"` | Reject | Quoted representation outside strict allowlist. |
+| `application/octet-stream` | **Accept** | Permits binary body. |
+| `multipart/form-data; boundary=ABC123` | Reject | Contract does not yet support multipart; must be designed separately. |
+| `application/json, text/plain` | Reject | Content-Type is a single-valued field in contract. |
+| Missing or repeated header | Reject | No single deterministic value to sign and parse. |
 
-**Vì sao không dùng `trim()` cho mọi giá trị?** Tầng HTTP có thể đã xử lý OWS (optional whitespace) quanh field value theo semantics của HTTP. Contract cần quy định **chính xác lớp nào làm việc đó**. Sau khi nhận một giá trị field đã được adapter chuẩn hóa đúng, code minh họa **không tự sửa thêm**. Tránh tình trạng client ký một chuỗi, verifier tự trim một cách khác, rồi backend parse kiểu khác.
+**Why not use `trim()` on all values?** The HTTP layer may already handle OWS (optional whitespace) around field values per HTTP semantics. The contract must specify **which exact layer does that**. After receiving a field value properly normalized by the adapter, the illustrative code **does not modify it further**. Avoid situations where the client signs one string, the verifier trims differently, and the backend parses another way.
 
-**Vì sao hợp đồng này không tự “cải thiện” mọi Content-Type?** Ưu điểm của strict contract là tính dự đoán. Nó không phải tuyên bố các media type/biểu diễn bị từ chối là không hợp lệ theo HTTP.
+**Why doesn't this contract auto-"improve" every Content-Type?** The advantage of a strict contract is predictability. It does not claim rejected media types/representations are invalid under HTTP.
 
-## 8. Java 17+: ký và xác minh Content-Type theo strict contract
+## 8. Java 17+: Signing and Verifying Content-Type Under Strict Contract
 
-Ví dụ có thể biên dịch trên **Java 17+**, không dùng thư viện ngoài JDK. Nó kiểm:
+The example compiles on **Java 17+** using zero external libraries beyond the JDK. It verifies:
 
-- Chỉ đúng **một Content-Type field value**.
-- Field value phải thuộc allowlist `CONTENT-TYPE-V1`.
-- Canonical request đưa `content-type:<value>` vào signed headers cùng metadata bắt buộc.
-- HMAC-SHA256 ký body digest và header; đổi Content-Type dù **giữ nguyên body bytes** làm tag khác.
-- Duplicate hoặc unsupported Content-Type bị từ chối.
+- Exactly **one Content-Type field value**.
+- The field value belongs to the `CONTENT-TYPE-V1` allowlist.
+- Canonical request puts `content-type:<value>` in signed headers with required metadata.
+- HMAC-SHA256 signs body digest and headers; changing Content-Type even while **keeping body bytes identical** yields a different tag.
+- Duplicate or unsupported Content-Type is rejected.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -396,10 +396,10 @@ public final class SignedContentTypeDemo {
 
     private SignedContentTypeDemo() {}
 
-    // values: TẤT CẢ lần xuất hiện của Content-Type được adapter HTTP
-    // gom theo tên case-insensitive, trước khi chọn giá trị đầu/cuối.
-    // Adapter/ingress phải reject duplicate ngay nếu parser đã gộp
-    // và không còn giữ được số lần xuất hiện gốc.
+    // values: ALL occurrences of Content-Type collected by HTTP adapter
+    // by case-insensitive name, before selecting first/last value.
+    // Adapter/ingress must reject duplicates immediately if parser merged
+    // and lost original occurrence count.
     public static String canonicalContentType(List<String> values) {
         if (values == null || values.size() != 1) {
             throw new IllegalArgumentException(
@@ -423,9 +423,9 @@ public final class SignedContentTypeDemo {
             byte[] rawBody) throws GeneralSecurityException {
 
         String contentType = canonicalContentType(contentTypeValues);
-        // Mô phỏng POST tới route cố định; các giá trị keyId/time/nonce
-        // ở đây là fixture kiểm thử. Production cần validate grammar,
-        // kích thước, path/query và duplicate header ở HTTP boundary.
+        // Simulates POST to fixed route; keyId/time/nonce values here
+        // are test fixtures. Production must validate grammar, sizes,
+        // path/query, and duplicate headers at the HTTP boundary.
         String bodyHash = HEX.formatHex(
                 MessageDigest.getInstance("SHA-256").digest(rawBody));
 
@@ -433,7 +433,7 @@ public final class SignedContentTypeDemo {
                 "POST",
                 "api.example.test",
                 "/v1/documents",
-                "",  // Canonical query rỗng, giữ dòng rỗng theo contract.
+                "",  // Empty canonical query, keep empty line per contract.
                 "content-type:" + contentType,
                 "x-key-id:" + keyId,
                 "x-nonce:" + nonce,
@@ -476,7 +476,7 @@ public final class SignedContentTypeDemo {
                 keyId, timestamp, nonce, body);
         byte[] validTag = sign(secret, jsonCanonical);
 
-        // Server thử dựng lại trên cùng các byte đã xác minh.
+        // Server tries rebuilding over the exact same verified bytes.
         byte[] expectedTag = sign(secret, canonicalRequest(
                 List.of("application/json"),
                 keyId, timestamp, nonce, body));
@@ -484,7 +484,7 @@ public final class SignedContentTypeDemo {
             throw new AssertionError("Valid signature did not match");
         }
 
-        // Body giữ nguyên, nhưng Content-Type đổi -> tag phải khác.
+        // Body unchanged, yet Content-Type changed -> tag must differ.
         byte[] changedTypeTag = sign(secret, canonicalRequest(
                 List.of("text/plain; charset=utf-8"),
                 keyId, timestamp, nonce, body));
@@ -492,7 +492,7 @@ public final class SignedContentTypeDemo {
             throw new AssertionError("Changed Content-Type was accepted");
         }
 
-        // Header trùng hoặc dạng không canonical bị reject.
+        // Duplicate or non-canonical headers are rejected.
         expectRejected(List.of("application/json",
                                "text/plain; charset=utf-8"));
         expectRejected(List.of("APPLICATION/JSON"));
@@ -506,27 +506,27 @@ public final class SignedContentTypeDemo {
 }
 ```
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-**Đây là một thành phần của signing pipeline, không phải HTTP security filter production.** Nó **không** trực tiếp đọc HTTP headers hoặc đảm bảo một framework đã giữ nguyên các header trùng tên. HTTP adapter phải:
+**This is one component of a signing pipeline, not a production HTTP security filter.** It does **not** directly read HTTP headers or ensure a framework preserved duplicate header names. The HTTP adapter must:
 
-- Nhận đúng **toàn bộ Content-Type field occurrences**, không chọn `getFirst` khi chưa kiểm trùng.
-- So tên header không phân biệt chữ hoa/thường, không tạo đường bypass bằng `CONTENT-TYPE` khác case.
-- Reject field có CR/LF, giá trị bị gộp, không hợp lệ ở tầng HTTP trước khi đưa vào ví dụ.
-- Đưa **cùng Content-Type đã xác minh** tới parser nghiệp vụ; không đổi parser sau khi signature đã khớp.
-- Xác minh method/path/query và metadata được ký với cùng hợp đồng.
-- Bảo đảm `rawBody` đúng byte tại điểm xác minh, không phải kết quả serialize lại JSON.
-- Xác minh key ID/timestamp/nonce, credential status, anti-replay và authorization bên ngoài demo.
+- Receive **all Content-Type field occurrences**, never calling `getFirst` before duplicate checks.
+- Compare header names case-insensitively, preventing bypasses via differently cased `CONTENT-TYPE`.
+- Reject CR/LF, merged values, and invalid fields at the HTTP layer before passing to the example.
+- Pass the **exact verified Content-Type** to the business parser; never swap parsers after signature verification.
+- Verify signed method/path/query and metadata under the same contract.
+- Ensure `rawBody` has exact bytes at the verification point, not re-serialized JSON output.
+- Verify key ID/timestamp/nonce, credential status, anti-replay, and authorization outside the demo.
 
-Mã sinh **secret ngẫu nhiên chỉ để test**. Khi xác minh request thật, không được tạo secret mới cho từng request; server phải lấy đúng secret hoặc key handle từ credential registry theo key ID đã kiểm soát.
+The code generates a **random secret solely for testing**. When verifying real requests, never generate a new secret per request; the server must fetch the matching secret or key handle from a credential registry by controlled key ID.
 
-### Vì sao code không tự lowercase tên parameter?
+### Why Doesn't the Code Auto-Lowercase Parameter Names?
 
-Vì `CONTENT-TYPE-V1` cố tình hỗ trợ **ba giá trị literal chính xác**, không triển khai parser media type tổng quát. Nó bảo đảm tính dự đoán trên tập request được phép. Nếu API mở rộng `multipart/form-data` hoặc nhận nhiều biểu diễn tương đương, phải có parser/serializer an toàn và test liên kết với backend, thay vì thêm `toLowerCase` vào code.
+Because `CONTENT-TYPE-V1` deliberately supports **three exact literal values**, without implementing a general media-type parser. It guarantees predictability over allowed requests. If the API expands to `multipart/form-data` or accepts multiple equivalent representations, build a safe parser/serializer and backend-coupled tests, rather than adding `toLowerCase` to the code.
 
-## 9. Content-Type và body bytes qua proxy/gateway
+## 9. Content-Type and Body Bytes Through Proxies/Gateways
 
-Một request HMAC có thể qua nhiều hop:
+An HMAC request can traverse multiple hops:
 
 ```mermaid
 flowchart LR
@@ -538,97 +538,97 @@ flowchart LR
     N["Replay nonce store"] --> V
 ```
 
-Một số biến đổi của gateway/framework:
+Some gateway/framework transformations:
 
-| Thay đổi | HMAC có thể gặp gì? | Quyết định an toàn |
+| Change | What can happen to HMAC? | Safe decision |
 | --- | --- | --- |
-| Header name `Content-Type` thành `content-type` | **Không nên** làm đổi canonical value. | So sánh field name case-insens, ký tên lower-case theo contract. |
-| `application/json` thành `application/json; charset=utf-8` | Strict contract coi là giá trị khác; tag không khớp hoặc reject. | Giữ nguyên signed header hoặc thống nhất semantic normalization có kiểm thử. |
-| Header bị xóa / proxy thêm default | Signing input thay đổi. | Reject khi thiếu hoặc ký tại điểm sau biến đổi được tin cậy theo hợp đồng. |
-| Gateway gộp duplicate Content-Type | Có thể che giấu field mà backend chọn. | Reject duplicate trước khi bị gộp hoặc tại ingress có raw field list. |
-| Proxy đổi `Content-Encoding: gzip` hoặc tự giải nén | Body bytes tại verifier có thể khác byte client hash. | Quy định điểm hash, raw content encoding, ký metadata cần thiết và test end-to-end. |
-| Gateway parse/re-serialize JSON | Khoảng trắng/thứ tự JSON có thể đổi. | Tránh rewrite trước verify nếu hợp đồng ký raw body; không tự coi JSON logic là đủ. |
-| HTTP/1.1 sang HTTP/2 | Khác biểu diễn header trên wire. | Ký semantic fields canonical, không ký raw wire framing. |
-| Middleware gắn Content-Type muộn sau signer | Client gửi khác dữ liệu đã ký. | Ký khi request đã được hoàn thiện. |
-| Upload multipart được tạo lại boundary | Header và body đồng thời đổi. | Ký sau khi multipart body/boundary đã được finalize. |
+| Header name `Content-Type` to `content-type` | **Should not** change canonical value. | Compare field names case-insensitively, sign lowercase name per contract. |
+| `application/json` to `application/json; charset=utf-8` | Strict contract sees different value; tag mismatches or rejects. | Preserve signed header or standardize tested semantic normalization. |
+| Header stripped / proxy adds default | Signing input changes. | Reject when missing or sign post-transform at a contract-trusted point. |
+| Gateway merges duplicate Content-Type | May conceal the field backend picks. | Reject duplicates before merging or at ingress holding raw field list. |
+| Proxy alters `Content-Encoding: gzip` or auto-decompresses | Body bytes at verifier may differ from bytes client hashed. | Specify hash point, raw content encoding, sign needed metadata, and test end-to-end. |
+| Gateway parses/re-serializes JSON | JSON whitespace/field order can change. | Avoid rewrites pre-verify if contract signs raw body; do not rely on logical JSON alone. |
+| HTTP/1.1 to HTTP/2 | Different wire representation of headers. | Sign canonical semantic fields, not raw wire framing. |
+| Middleware attaches Content-Type late post-signer | Client sends different data than signed. | Sign only after request is finalized. |
+| Multipart upload regenerates boundary | Both header and body change. | Sign after multipart body/boundary is finalized. |
 
-**Đặt verifier ở đâu?**
+**Where to place the verifier?**
 
-- **Tại gateway trước khi thay đổi Content-Type/body:** gateway nhìn được dữ liệu cần ký, có thể xác minh rồi chuyển principal qua kênh nội bộ đã xác thực. Gateway phải **xóa header principal do client tự khai** trước khi gắn identity tin cậy và backend không được bị bypass.
-- **Tại service sau gateway:** gateway phải bảo toàn signing input hoặc truyền dữ liệu gốc **qua nguồn tin cậy được xác thực** theo contract. Không dựa vào header `X-Original-Content-Type`/`X-Forwarded-*` do client có thể tự gửi nếu chưa được gateway lọc và bảo vệ.
+- **At the gateway before altering Content-Type/body:** the gateway sees the data to sign, verifies it, and passes the principal over an authenticated internal channel. The gateway must **strip client-declared principal headers** before setting trusted identity, and the backend must not be bypassable.
+- **At the service behind the gateway:** the gateway must preserve signing inputs or pass original data **via a trusted, authenticated source** per contract. Do not rely on `X-Original-Content-Type`/`X-Forwarded-*` headers that clients can send directly unless stripped and protected by the gateway.
 
-**Nguyên tắc hệ thống:** verifier ký một Content-Type nhưng backend dùng một Content-Type khác là một dạng **parser differential**. HMAC chỉ bảo vệ đúng những byte được đưa vào HMAC; nó không tự bảo đảm các tầng diễn giải giống nhau.
+**System principle:** the verifier signing one Content-Type while the backend uses another Content-Type is a form of **parser differential**. HMAC protects only the exact bytes fed into HMAC; it does not automatically ensure every layer interprets them alike.
 
-## 10. Content-Type, Content-Encoding, Accept và body digest: đừng nhầm
+## 10. Content-Type, Content-Encoding, Accept, and Body Digest: Do Not Confuse Them
 
-| Field | Câu hỏi nó trả lời | Liên hệ chữ ký |
+| Field | Question it answers | Signature relationship |
 | --- | --- | --- |
-| `Content-Type` | Nội dung có media type gì, cần parse theo loại nào? | Nên ký nếu ảnh hưởng cách xử lý body. |
-| `Content-Encoding` | Nội dung đã áp dụng content coding như gzip hay chưa? | Nên ràng buộc nếu ảnh hưởng byte hashing/parsing; quy định hash trước/sau decoding. |
-| `Accept` | Client muốn nhận response media type gì? | Tùy hợp đồng; ký nếu nó ảnh hưởng bảo mật/ngữ nghĩa kết quả được trả. |
-| `Content-Length` | Thông tin framing/độ dài ở một số phiên bản HTTP. | Không tự coi là body digest; intermediary có thể đổi framing. |
-| `Transfer-Encoding` | Cách truyền message qua HTTP/1.1 (ví dụ chunked). | Không trộn byte chunk framing vào hash nội dung ứng dụng nếu contract ký message content. |
-| `Content-Disposition` | Metadata disposition; thường gặp trong multipart part headers. | Nếu nằm trong raw multipart body được ký, byte của part headers được bảo vệ qua body digest. |
+| `Content-Type` | What media type is the content, which parser is needed? | Should sign if it affects body handling. |
+| `Content-Encoding` | Has content coding like gzip been applied? | Should bind if affecting byte hashing/parsing; specify pre-/post-decoding hash. |
+| `Accept` | Which response media type does client want? | Contract-dependent; sign if affecting security/semantics of returned result. |
+| `Content-Length` | Framing/length info in certain HTTP versions. | Never treat as body digest; intermediaries can alter framing. |
+| `Transfer-Encoding` | HTTP/1.1 message transmission method (e.g., chunked). | Do not mix chunk framing bytes into application content hash if contract signs message content. |
+| `Content-Disposition` | Disposition metadata; common in multipart part headers. | When inside signed raw multipart body, part header bytes are protected via body digest. |
 
-### Body hash tính trước hay sau giải nén?
+### Compute Body Hash Before or After Decompression?
 
-Không có một đáp án phù hợp cho mọi hệ thống. Hợp đồng phải quy định **representation bytes tại điểm xác minh**:
+No single answer suits every system. The contract must specify **representation bytes at the verification point**:
 
 ```text
 HTTP transfer framing
-     -> message content bytes (có thể vẫn gzip-encoded)
-     -> content decoding (nếu ứng dụng thực hiện)
+     -> message content bytes (may still be gzip-encoded)
+     -> content decoding (if application performs it)
      -> parsed object (JSON, form, multipart,...)
 ```
 
-Nếu client ký **gzip-encoded bytes**, server cũng phải hash đúng **gzip-encoded bytes** trước khi giải nén; nếu client ký **decoded content bytes**, server phải dùng đúng các byte sau decoding và bảo đảm Content-Encoding cũng được ràng buộc, tránh tầng xử lý không nhất quán.
+If the client signs **gzip-encoded bytes**, the server must also hash **gzip-encoded bytes** before decompression; if the client signs **decoded content bytes**, the server must use post-decoding bytes and ensure Content-Encoding is also bound, avoiding inconsistent layers.
 
-Với JSON, không nên parse thành object rồi `toString()`/serialize lại để tính SHA-256 khi hợp đồng là **raw body bytes**. Hai JSON có cùng giá trị logic có thể khác whitespace, field order, Unicode escaping và do đó khác digest.
+For JSON, never parse into objects and `toString()`/re-serialize to compute SHA-256 when the contract specifies **raw body bytes**. Two JSON payloads with identical logical values can differ in whitespace, field order, or Unicode escaping, and hence have different digests.
 
-### Body rỗng và Content-Type vắng mặt
+### Empty Body and Absent Content-Type
 
-`SHA256(empty byte array)` vẫn có digest hợp lệ:
+`SHA256(empty byte array)` still has a valid digest:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Không tự thay bằng chuỗi rỗng nếu contract quy định một dòng SHA-256 digest. Ngược lại, không nên tự chèn Content-Type `application/json` cho body rỗng nếu request không có header mà hợp đồng cho phép vắng mặt. Trong `CONTENT-TYPE-V1` đang học, endpoint yêu cầu **đúng một Content-Type**, kể cả body rỗng; đó là **chính sách API**, không phải quy tắc HTTP phổ quát.
+Never replace it with an empty string if the contract mandates a SHA-256 digest line. Conversely, never auto-insert `Content-Type: application/json` on empty bodies when a request lacks the header and the contract permits absence. In `CONTENT-TYPE-V1` being studied, the endpoint requires **exactly one Content-Type**, even for empty bodies; that is an **API policy**, not a universal HTTP rule.
 
-## 11. Bảo vệ trước replay, key rotation và phân quyền
+## 11. Protecting Against Replay, Key Rotation, and Authorization
 
-Ký Content-Type là **một phần của authentication**, không phải toàn bộ hệ thống HMAC request auth.
+Signing Content-Type is **part of authentication**, not the entire HMAC request auth system.
 
-### 11.1. Timestamp và nonce
+### 11.1. Timestamp and Nonce
 
-Một request có Content-Type, body hash và HMAC tag hợp lệ vẫn có thể bị **phát lại nguyên vẹn**. HMAC là phép tính xác định, không lưu lịch sử sử dụng.
+A request with valid Content-Type, body hash, and HMAC tag can still be **replayed verbatim**. HMAC is deterministic and retains no usage history.
 
-Quy trình server điển hình:
+Typical server flow:
 
-1. Kiểm cú pháp HTTP, Content-Type và các signed headers bắt buộc; từ chối duplicate và kích thước bất hợp lý.
-2. Tra `X-Key-Id` trong registry để tìm **đúng credential**, principal, secret/key handle, trạng thái, version và môi trường.
-3. Kiểm timestamp đã ký nằm trong cửa sổ cho phép, ví dụ `abs(nowSeconds - timestampSeconds) <= 300`.
-4. Dựng canonical request bằng **Content-Type thực đã được validate**, method, URI, signed headers và body digest đúng điểm xác minh.
-5. Dùng `Mac.init(selectedKey)` tính tag, decode/kiểm định dạng tag nhận, so sánh bằng `MessageDigest.isEqual` sau khi kiểm độ dài.
-6. **Chỉ sau chữ ký hợp lệ**, claim `(keyId, nonce)` bằng thao tác **atomic insert-if-absent** trên kho replay chung mọi instance; nonce trùng phải bị từ chối.
-7. Gán principal từ credential registry và kiểm **authorization** cho endpoint, tenant, resource và operation.
-8. Business service parse body bằng **đúng media type đã được bảo vệ**, không tự chuyển parser khác.
+1. Validate HTTP syntax, Content-Type, and required signed headers; reject duplicates and unreasonable sizes.
+2. Look up `X-Key-Id` in the registry to find the **right credential**, principal, secret/key handle, status, version, and environment.
+3. Verify signed timestamp lies within the allowed window, e.g., `abs(nowSeconds - timestampSeconds) <= 300`.
+4. Build the canonical request using the **actual validated Content-Type**, method, URI, signed headers, and body digest at the verification point.
+5. Use `Mac.init(selectedKey)` to compute tag, decode/validate received tag format, compare using `MessageDigest.isEqual` after length check.
+6. **Only after valid signature**, claim `(keyId, nonce)` via **atomic insert-if-absent** on a shared replay store across all instances; duplicate nonces must be rejected.
+7. Assign principal from credential registry and enforce **authorization** for endpoint, tenant, resource, and operation.
+8. Business service parses body using the **exact protected media type**, never switching parsers.
 
-**TTL của nonce** phải bao phủ toàn bộ thời gian request có timestamp ấy còn được chấp nhận. Với cửa sổ đối xứng ±300 giây, request có timestamp tương lai có thể tồn tại hợp lệ gần 600 giây từ lần nhận sớm nhất; TTL chỉ 300 giây kể từ khi claim có thể hết quá sớm.
+**Nonce TTL** must cover the entire interval a request with that timestamp remains accepted. With a symmetric ±300-second window, a future-timestamped request can remain valid for nearly 600 seconds from earliest receipt; a 300-second TTL from claim time can expire too early.
 
-### 11.2. Key rotation và chính sách Content-Type
+### 11.2. Key Rotation and Content-Type Policy
 
-Khi client thay từ `merchant-42-k2` sang `merchant-42-k3`:
+When a client rotates from `merchant-42-k2` to `merchant-42-k3`:
 
-- Server tra đúng key ID, kiểm credential còn hiệu lực và dùng secret tương ứng.
-- Key cũ bị `REVOKED` hoặc `EXPIRED` phải bị từ chối dù HMAC vẫn tính đúng nếu dùng secret cũ.
-- Hợp đồng `CONTENT-TYPE-V1` có thể tiếp tục áp dụng khi chỉ đổi secret; **key version** và **signing contract version** là hai khái niệm khác nhau.
-- Java `Mac.reset()` **không đổi key**; đổi secret phải `init(newKey)` hoặc tạo đối tượng `Mac` mới.
-- Nếu một phiên bản API cho phép thêm media type mới, cần đánh giá thay đổi hợp đồng ký/parser, rollout có kiểm soát, không tự nới rộng giá trị hợp lệ chỉ vì provider HMAC có thể ký bất kỳ byte.
+- Server looks up the exact key ID, checks credential validity, and uses the matching secret.
+- `REVOKED` or `EXPIRED` old keys must be rejected even if HMAC still computes cleanly using the old secret.
+- `CONTENT-TYPE-V1` contract can continue applying when only the secret changes; **key version** and **signing contract version** are distinct concepts.
+- Java `Mac.reset()` **does not change the key**; changing secrets requires `init(newKey)` or a new `Mac` object.
+- If an API version permits adding a new media type, evaluate signing/parser contract changes and perform a controlled rollout, rather than loosely accepting values just because the HMAC provider can sign arbitrary bytes.
 
-### 11.3. Authentication khác authorization
+### 11.3. Authentication Differs from Authorization
 
-Ví dụ merchant A ký hợp lệ:
+Example of merchant A validly signing:
 
 ```http
 POST /v1/merchants/B/orders HTTP/1.1
@@ -638,121 +638,121 @@ X-Key-Id: merchant-A-k3
 {"amount":100000}
 ```
 
-HMAC khớp giúp xác thực credential của A đối với các byte đã ký. Điều đó **không có nghĩa** A được tạo đơn hàng cho B. Authorization phải quyết định principal đã xác thực có quyền với tenant/tài nguyên và hành động không.
+A matching HMAC authenticates A's credential over the signed bytes. It **does not mean** A may create orders for B. Authorization must decide whether the authenticated principal has permission on the tenant/resource and action.
 
-Content-Type canonicalization không cấp quyền, không giải quyết credential bị lộ và không thay cơ chế kiểm soát replay.
+Content-Type canonicalization does not grant permissions, mitigate compromised credentials, or replace replay controls.
 
-## 12. Bộ kiểm thử cho Content-Type trong HMAC request auth
+## 12. Test Suite for Content-Type in HMAC Request Auth
 
-Nên kiểm thử cả **client HTTP library**, **gateway**, **verifier** và **business parser** trên đường ingress thật. Dùng secret/fixture kiểm thử; không log secret production, full signature hoặc body nhạy cảm.
+Test **client HTTP library**, **gateway**, **verifier**, and **business parser** across the real ingress path. Use test secrets/fixtures; never log production secrets, full signatures, or sensitive bodies.
 
-| # | Ca kiểm thử | Kết quả mong đợi |
+| # | Test case | Expected outcome |
 | --- | --- | --- |
-| 1 | `Content-Type: application/json`, body JSON và tag HMAC đúng. | Canonical header `content-type:application/json`, xác thực thành công nếu các điều kiện khác đúng. |
-| 2 | Đổi tên header thành `content-type` nhưng value không đổi. | Tên canonical giống nhau; không làm tag đổi. |
-| 3 | Đổi Content-Type từ JSON sang `text/plain; charset=utf-8` nhưng giữ tag cũ. | Signature mismatch nếu giá trị khác nhưng vẫn thuộc allowlist. |
-| 4 | Đổi sang `application/x-www-form-urlencoded`. | Bị từ chối bởi strict allowlist. |
-| 5 | Đổi thành `APPLICATION/JSON`. | Bị từ chối theo strict contract dù media type có quy tắc case-insensitive. |
-| 6 | Thêm `; charset=UTF-8` sau `application/json`. | Từ chối vì contract không cho parameter đó. |
-| 7 | `text/plain; charset=utf-8`. | Chấp nhận dạng chuẩn. |
-| 8 | `text/plain;charset=utf-8` hoặc quoted charset. | Reject noncanonical representation theo contract. |
-| 9 | Hai `Content-Type` cùng giá trị. | Từ chối duplicate, không chọn giá trị đầu. |
-| 10 | Hai `Content-Type` khác giá trị hoặc khác case tên field. | Từ chối duplicate / parser ambiguity. |
-| 11 | `Content-Type: application/json, text/plain`. | Từ chối giá trị gộp không phải media type đơn hợp lệ. |
-| 12 | Không gửi Content-Type cho endpoint bắt buộc. | Từ chối theo contract, không tự đoán từ body. |
-| 13 | Thay một byte trong JSON body, giữ Content-Type và tag. | Body digest đổi, HMAC không khớp. |
-| 14 | Serialize lại JSON theo thứ tự field khác sau ký. | Raw body bytes khác; HMAC mismatch nếu ký raw bytes. |
-| 15 | Gửi body rỗng với `application/json` và hash empty đúng. | Digest là SHA-256(empty bytes), không bỏ dòng digest. |
-| 16 | HTTP library tự gắn Content-Type sau bước signer. | Test phát hiện mismatch; signer phải chạy sau khi request đã finalize. |
-| 17 | Gateway đổi header thành `application/json; charset=utf-8`. | Strict contract reject/mismatch; không tự chấp nhận fallback. |
-| 18 | Gateway parse lại/giải nén body trước verifier. | Không bỏ kiểm body; xác định điểm hash nhất quán hoặc fail closed. |
-| 19 | Multipart boundary khác case giữa header và body. | Parser/contract phải phát hiện không khớp; không lowercase boundary. |
-| 20 | Multipart header có duplicate `boundary` parameter. | Từ chối theo contract multipart nếu được triển khai. |
-| 21 | Parameter quoted string chứa `;`. | Parser tổng quát không được split ngây thơ; strict contract hiện tại reject unsupported type. |
-| 22 | Chuyển HTTP/1.1 sang HTTP/2 với header name lower-case. | Cùng signing bytes nếu data semantic không đổi và contract hợp lệ. |
-| 23 | Thay method/path/query nhưng giữ Content-Type và tag. | HMAC không khớp khi các trường đó đã được ký. |
-| 24 | Thay timestamp/nonce nhưng giữ tag. | HMAC mismatch; metadata phải được ký. |
-| 25 | Phát lại nguyên request với cùng nonce. | Nonce store atomic từ chối replay dù tag đúng. |
-| 26 | Ký bằng secret B nhưng gửi key ID A. | Authentication thất bại; không gán principal A. |
-| 27 | Dùng credential đã revoke trong giai đoạn key rotation. | Từ chối dù tag toán học có thể đúng với khóa cũ. |
-| 28 | Principal A ký POST hợp lệ đến tài nguyên chỉ B được phép. | Authentication có thể đúng; authorization từ chối. |
-| 29 | Backend có đường bypass HMAC gateway hoặc tin `X-Authenticated-Client` từ client. | Bị chặn bằng ranh giới mạng/nội bộ; gateway phải gỡ header giả. |
-| 30 | Nonce store không khả dụng cho POST nhạy cảm. | Fail closed theo chính sách, không bỏ qua replay prevention. |
+| 1 | `Content-Type: application/json`, JSON body, valid HMAC tag. | Canonical header `content-type:application/json`, auth succeeds if other conditions hold. |
+| 2 | Rename header to `content-type` keeping value identical. | Identical canonical name; tag unchanged. |
+| 3 | Switch Content-Type from JSON to `text/plain; charset=utf-8` keeping old tag. | Signature mismatch when differing value is still allowlisted. |
+| 4 | Switch to `application/x-www-form-urlencoded`. | Rejected by strict allowlist. |
+| 5 | Switch to `APPLICATION/JSON`. | Rejected by strict contract despite media-type case-insensitivity rules. |
+| 6 | Append `; charset=UTF-8` after `application/json`. | Reject because contract disallows that parameter. |
+| 7 | `text/plain; charset=utf-8`. | Accept canonical form. |
+| 8 | `text/plain;charset=utf-8` or quoted charset. | Reject noncanonical representation per contract. |
+| 9 | Two `Content-Type` headers with identical values. | Reject duplicate, do not pick first value. |
+| 10 | Two `Content-Type` headers with different values or different field casing. | Reject duplicate / parser ambiguity. |
+| 11 | `Content-Type: application/json, text/plain`. | Reject merged value that is not a valid single media type. |
+| 12 | Omit Content-Type on required endpoint. | Reject per contract, never guess from body. |
+| 13 | Change one byte in JSON body, keep Content-Type and tag. | Body digest changes, HMAC mismatches. |
+| 14 | Re-serialize JSON in different field order post-signing. | Raw body bytes differ; HMAC mismatches when signing raw bytes. |
+| 15 | Send empty body with `application/json` and valid empty hash. | Digest is SHA-256(empty bytes), do not drop digest line. |
+| 16 | HTTP library attaches Content-Type after signer step. | Test catches mismatch; signer must run after request is finalized. |
+| 17 | Gateway rewrites header to `application/json; charset=utf-8`. | Strict contract rejects/mismatches; never silently fall back. |
+| 18 | Gateway re-parses/decompresses body before verifier. | Never skip body check; establish consistent hash point or fail closed. |
+| 19 | Multipart boundary casing mismatch between header and body. | Parser/contract catches mismatch; never lowercase boundary. |
+| 20 | Multipart header has duplicate `boundary` parameter. | Reject per multipart contract if implemented. |
+| 21 | Quoted string parameter containing `;`. | General parser must not split naively; current strict contract rejects unsupported types. |
+| 22 | Translate HTTP/1.1 to HTTP/2 with lowercase header names. | Identical signing bytes when data semantics remain unchanged and contract holds. |
+| 23 | Alter method/path/query while keeping Content-Type and tag. | HMAC mismatches when those fields are signed. |
+| 24 | Alter timestamp/nonce while keeping tag. | HMAC mismatch; metadata must be signed. |
+| 25 | Replay exact request with same nonce. | Atomic nonce store rejects replay despite valid tag. |
+| 26 | Sign with secret B while sending key ID A. | Authentication fails; never assign principal A. |
+| 27 | Use revoked credential during key rotation. | Reject even if tag is mathematically valid under old key. |
+| 28 | Principal A signs valid POST targeting resource permitted only for B. | Authentication may succeed; authorization rejects. |
+| 29 | Backend has HMAC-gateway bypass path or trusts client-sent `X-Authenticated-Client`. | Blocked by network/internal boundary; gateway must strip fake headers. |
+| 30 | Nonce store unavailable for sensitive POST. | Fail closed per policy, never skip replay prevention. |
 
-### Khi thấy `invalid_signature`, kiểm gì trước?
+### When Seeing `invalid_signature`, What to Check First?
 
-Sử dụng **fixture không chứa dữ liệu nhạy cảm**, so sánh từng lớp:
+Using **non-sensitive fixtures**, compare layer by layer:
 
 ```text
-1. Contract/version và credential được chọn
-2. Method, authority, canonical path và canonical query
-3. Tất cả lần xuất hiện của Content-Type (kể cả tên khác case)
-4. Field value thực tế do client library gửi
-5. Field value sau gateway và tại verifier
-6. Media type/parameter được business parser sử dụng
-7. Các signed headers còn lại, timestamp và nonce
-8. Raw body bytes, Content-Encoding và SHA-256 digest
-9. Thứ tự canonical header lines, LF và signed-header names
+1. Contract/version and selected credential
+2. Method, authority, canonical path, and canonical query
+3. All occurrences of Content-Type (including case variants)
+4. Actual field value sent by client library
+5. Field value after gateway and at verifier
+6. Media type/parameters used by business parser
+7. Remaining signed headers, timestamp, and nonce
+8. Raw body bytes, Content-Encoding, and SHA-256 digest
+9. Canonical header line order, LF, and signed-header names
 10. UTF-8 string-to-sign bytes
-11. HMAC tag thô, Base64URL/hex vận chuyển
+11. Raw HMAC tag, Base64URL/hex transport
 12. Credential status, nonce store, authorization
 ```
 
-Nếu HMAC provider tính đúng test vectors nhưng signature HTTP khác, nguyên nhân thường là **signing input, key, header representation hoặc body bytes**, không phải “SHA-256 sai”. Không sửa lỗi bằng cách **bỏ Content-Type/body khỏi phần được ký** nếu chúng quyết định cách thực thi request.
+If the HMAC provider computes test vectors accurately yet the HTTP signature differs, the root cause is usually **signing input, key, header representation, or body bytes**, not "broken SHA-256". Never resolve errors by **dropping Content-Type/body from the signed portion** if they govern request execution.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Vì sao `Content-Type` thường cần đưa vào signed headers khi ký POST có body?
+**Question 1.** Why does `Content-Type` usually belong in signed headers when signing a POST with a body?
 
-*Đáp án:* Vì Content-Type có thể quyết định parser và ý nghĩa body. Ký body bytes mà không ký cách diễn giải có thể để attacker thay metadata parser mà HMAC không đổi.
+*Answer:* Because Content-Type can govern the parser and body meaning. Signing body bytes without signing interpretation allows attackers to swap parser metadata while keeping HMAC valid.
 
-**Câu 2.** `Content-Type` và `content-type` có phải hai header độc lập không?
+**Question 2.** Are `Content-Type` and `content-type` two independent headers?
 
-*Đáp án:* Không. Tên HTTP field là case-insensitive. Nếu cả hai cùng xuất hiện, đó là duplicate của cùng field name; contract minh họa phải từ chối.
+*Answer:* No. HTTP field names are case-insensitive. If both appear together, that is a duplicate of the same field name; the illustrative contract must reject it.
 
-**Câu 3.** Có nên thực hiện `contentType.toLowerCase()` để canonicalize mọi giá trị không?
+**Question 3.** Should `contentType.toLowerCase()` be called to canonicalize every value?
 
-*Đáp án:* Không. `multipart/form-data` có parameter `boundary` phân biệt hoa/thường; lower-case toàn bộ có thể đổi nội dung. Chỉ chuẩn hóa các thành phần đã parse và biết chắc quy tắc tương đương.
+*Answer:* No. `multipart/form-data` has a case-sensitive `boundary` parameter; lowercasing the whole string alters content. Normalize only parsed components with guaranteed equivalence rules.
 
-**Câu 4.** `application/json` và `APPLICATION/JSON` có cùng media type không? Vì sao strict contract vẫn từ chối dạng thứ hai?
+**Question 4.** Do `application/json` and `APPLICATION/JSON` share the same media type? Why does the strict contract still reject the second form?
 
-*Đáp án:* Type/subtype của media type so sánh không phân biệt hoa/thường. Tuy nhiên, một custom signing contract có quyền yêu cầu **đúng một biểu diễn canonical** để tránh ambiguity; đây là hạn chế của API, không phải luật HTTP chung.
+*Answer:* Media type `type/subtype` compares case-insensitively. However, a custom signing contract has the right to require **one single canonical representation** to avoid ambiguity; this is an API constraint, not a general HTTP law.
 
-**Câu 5.** Body đã được băm SHA-256, vậy có cần ký `Content-Type` không?
+**Question 5.** If the body is already SHA-256 hashed, is signing `Content-Type` still necessary?
 
-*Đáp án:* Nếu Content-Type ảnh hưởng cách backend xử lý thì có. Body digest chỉ bảo vệ byte nội dung khi được HMAC bao phủ; nó không ràng buộc parser metadata bị bỏ qua.
+*Answer:* Yes, if Content-Type affects backend processing. The body digest protects content bytes only when covered by HMAC; it does not bind omitted parser metadata.
 
-**Câu 6.** Vì sao không nên đơn giản `split(";")` để parse Content-Type?
+**Question 6.** Why shouldn't `split(";")` simply be used to parse Content-Type?
 
-*Đáp án:* Dấu chấm phẩy có thể nằm trong quoted parameter value. Parser đúng cần hiểu token/quoted-string/escape hoặc hợp đồng nên giới hạn nghiêm ngặt các giá trị được phép.
+*Answer:* Semicolons can appear inside quoted parameter values. Proper parsers must understand tokens/quoted-strings/escapes, or the contract should strictly constrain allowed values.
 
-**Câu 7.** Content-Type bị thư viện HTTP tự gắn sau khi client ký HMAC thì xử lý thế nào?
+**Question 7.** How should a situation where Content-Type is auto-attached by an HTTP library after the client signs HMAC be resolved?
 
-*Đáp án:* Phải sửa pipeline để hoàn thiện Content-Type và body trước khi ký; không tự bỏ header khỏi signing input để chữa lỗi.
+*Answer:* Fix the pipeline so Content-Type and body are finalized before signing; never drop the header from signing input to patch over the error.
 
-**Câu 8.** Một request HMAC hợp lệ có tự chống replay không?
+**Question 8.** Does a valid HMAC request automatically resist replay?
 
-*Đáp án:* Không. Request cũ giữ tag đúng. Cần signed timestamp/nonce, freshness check, atomic nonce store và TTL đủ bao phủ thời gian hợp lệ.
+*Answer:* No. Old requests retain valid tags. Signed timestamp/nonce, freshness checks, atomic nonce store, and TTL covering the validity period are required.
 
-**Câu 9.** Key rotation từ k2 sang k3 có bắt buộc thay đổi `CONTENT-TYPE-V1` không?
+**Question 9.** Does rotating keys from k2 to k3 require changing `CONTENT-TYPE-V1`?
 
-*Đáp án:* Không nếu chỉ thay secret/credential. Contract version và key version khác nhau; server phải tra đúng credential còn hiệu lực và `Mac.init` bằng key tương ứng.
+*Answer:* No, if only the secret/credential changes. Contract version and key version are separate; the server must look up the valid credential and call `Mac.init` with the corresponding key.
 
-**Câu 10.** Nếu merchant A ký request Content-Type/body hợp lệ nhắm vào tài nguyên merchant B thì có được phép thực thi không?
+**Question 10.** If merchant A signs a request with valid Content-Type/body targeting merchant B's resource, is execution allowed?
 
-*Đáp án:* Không mặc định. HMAC authentication có thể thành công, nhưng authorization phải từ chối nếu A không có quyền trên tài nguyên B.
+*Answer:* Not by default. HMAC authentication may succeed, yet authorization must reject if A lacks permission on B's resource.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Content-Type`, media type và HTTP field semantics.
-- [RFC 6838 – Media Type Specifications and Registration Procedures](https://www.rfc-editor.org/rfc/rfc6838): mô hình media type và parameter.
-- [RFC 8259 – The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): media type `application/json` và quy tắc encoding.
-- [RFC 7578 – Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): multipart boundary và ngữ nghĩa form-data.
-- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chữ ký các thành phần HTTP theo chuẩn, khác hợp đồng custom ở ví dụ.
-- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): tiêu chuẩn các trường digest của nội dung HTTP.
-- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): tính HMAC với JCA/JCE.
-- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 của body và so sánh tag byte.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Content-Type`, media types, and HTTP field semantics.
+- [RFC 6838 – Media Type Specifications and Registration Procedures](https://www.rfc-editor.org/rfc/rfc6838): media type and parameter model.
+- [RFC 8259 – The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): `application/json` media type and encoding rules.
+- [RFC 7578 – Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): multipart boundary and form-data semantics.
+- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standardized signing of HTTP components, distinct from the example's custom contract.
+- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): standard for HTTP content digest fields.
+- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): computing HMAC with JCA/JCE.
+- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): body SHA-256 and tag byte comparison.
 
-**Ghi nhớ:** `Content-Type` không chỉ là một nhãn header: nó có thể quyết định **cách backend hiểu và xử lý body**. Trong HMAC request authentication, cần ràng buộc `Content-Type` vào canonical signed headers khi nó ảnh hưởng nghiệp vụ, bảo vệ **raw body digest**, từ chối duplicate/giá trị mơ hồ và bảo đảm proxy/gateway không làm verifier và business parser dùng hai media type khác nhau. **Không lower-case toàn bộ Content-Type**, đặc biệt với multipart `boundary`. Xác thực chữ ký vẫn phải đi kèm timestamp/nonce chống replay, quản lý shared secret/key rotation và **authorization** độc lập.
+**Remember:** `Content-Type` is not just a header label: it can dictate **how the backend understands and processes the body**. In HMAC request authentication, bind `Content-Type` inside canonical signed headers when it affects business logic, protect the **raw body digest**, reject duplicates/ambiguous values, and ensure proxies/gateways do not cause verifier and business parser to use two different media types. **Do not lowercase the entire Content-Type**, especially with multipart `boundary`. Signature verification must still be paired with timestamp/nonce replay protection, shared secret/key rotation management, and independent **authorization**.

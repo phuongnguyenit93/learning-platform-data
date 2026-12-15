@@ -1,165 +1,165 @@
-# Rủi ro từ thay đổi kiến trúc
+# Risks from Architectural Changes
 
-Một nền tảng học tập trước đây dùng một ứng dụng đơn khối, lưu hồ sơ học viên và điểm trong một cơ sở dữ liệu nội bộ. Nhóm kỹ thuật quyết định tách thành microservices, đưa sự kiện học tập lên message broker, đẩy dữ liệu vào data warehouse và dùng dịch vụ AI bên ngoài để gợi ý lộ trình học. Về hiệu năng, kiến trúc mới có thể tốt hơn. Nhưng trước đây dữ liệu điểm chỉ ở Learning Service, nay nó xuất hiện trong sự kiện, hàng đợi lỗi, log, kho phân tích, feature store và có thể được chuyển tới đối tác. **Mỗi thay đổi đường đi, bản sao, người nhận hoặc mục đích xử lý đều có thể làm thay đổi rủi ro đối với quyền riêng tư — ngay cả khi không phát sinh một cuộc tấn công.**
+A learning platform previously ran as a monolith, storing learner profiles and grades inside one internal database. Engineering decides to split into microservices, emit learning events onto a message broker, push data into a data warehouse, and call an external AI service to recommend study paths. Performance-wise, the new architecture may improve. Yet previously grade data sat solely inside Learning Service; now it appears in events, error queues, logs, analytics stores, feature stores, and possibly partner integrations. **Every change to paths, copies, recipients, or processing purposes can shift privacy risks—even when no cyberattack occurs.**
 
-Bài thuộc chương **Đánh giá rủi ro privacy** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm là **rủi ro từ thay đổi kiến trúc** (*privacy risks introduced by architectural change*): cách phát hiện thay đổi tác động đến dữ liệu cá nhân, mô hình hóa trước/sau, phân tích hậu quả đối với chủ thể dữ liệu, thiết kế kiểm soát và xác định khi nào phải rà soát hoặc cập nhật hồ sơ đánh giá tác động. Bài liên kết với Privacy by Design, giới hạn mục đích, tối thiểu hóa, minh bạch, lawful basis, consent, chia sẻ, lưu giữ, xóa và quyền của chủ thể.
+This lesson belongs to the **Privacy Risk Assessment** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its focus is **privacy risks introduced by architectural change**: detecting changes impacting personal data, before/after modeling, analyzing consequences to data subjects, designing controls, and determining when to review or update impact assessment records. It connects Privacy by Design, purpose limitation, minimization, transparency, lawful basis, consent, sharing, retention, deletion, and subject rights.
 
-> **Luận điểm cốt lõi:** “Không đổi tính năng người dùng thấy” **không có nghĩa** “không đổi hoạt động xử lý dữ liệu cá nhân”. Khi thay kiến trúc, phải hỏi: **dữ liệu gì đi qua ranh giới mới, ai có thể nhìn thấy hoặc sử dụng nó, tồn tại thêm ở đâu/bao lâu, có làm thay đổi mục đích và khả năng thực hiện quyền không, và bằng chứng nào chứng minh các giới hạn vẫn có hiệu lực?**
+> **Core thesis:** “No user-facing feature change” **does not mean** “no change in personal data processing”. When altering architecture, ask: **what data crosses new boundaries, who can view or use it, where/how long else does it persist, does it change purpose or rights execution, and what evidence proves boundaries remain effective?**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Giải thích tại sao một thay đổi kiến trúc kỹ thuật có thể tạo **rủi ro privacy mới** ngay cả khi các chức năng kinh doanh không đổi.
-2. Phân biệt rủi ro an toàn thông tin với rủi ro tới quyền, sự tự chủ và lợi ích của chủ thể dữ liệu.
-3. Lập bản đồ kiến trúc và luồng dữ liệu **trước–sau** thay đổi: nguồn, bản sao, biến đổi, quyền truy cập, nhà nhận, nơi lưu và retention.
-4. Nhận diện rủi ro đặc trưng của microservices, event streaming, data lake, cloud, multi-tenant, SDK, AI/ML, API và hệ thống bên thứ ba.
-5. Xây **trigger rà soát tác động** trước khi triển khai hoặc khi rủi ro hoạt động xử lý thay đổi.
-6. Sử dụng kịch bản rủi ro, thang mức độ ảnh hưởng và khả năng xảy ra một cách thận trọng; phân biệt rủi ro gốc với rủi ro còn lại.
-7. Thiết kế kiểm soát cụ thể: purpose binding, dữ liệu tối thiểu, tenant isolation, schema contracts, retention, xóa xuyên hệ thống, consent gates, audit và đối soát.
-8. Liên kết đánh giá rủi ro vào ADR, pull request, CI/CD, canary, giám sát production và quản trị vendor.
-9. Xây các ca kiểm thử phủ sự kiện cũ, replay, restore, chia sẻ ngoài phạm vi và các tình huống “không có sự cố bảo mật nhưng vẫn có tác động privacy”.
-10. Biết giới hạn của đánh giá tự động: kết quả kỹ thuật hỗ trợ quyết định, **không thay thế** kết luận về luật áp dụng và tác động đối với con người.
+1. Explain why a technical architectural change can introduce **new privacy risks** even while business features remain unchanged.
+2. Distinguish information security risks from risks to data subjects' rights, autonomy, and interests.
+3. Map architecture and data flows **before–after** change: sources, copies, transformations, access rights, recipients, storage locations, and retention.
+4. Identify characteristic risks of microservices, event streaming, data lakes, cloud, multi-tenancy, SDKs, AI/ML, APIs, and third-party systems.
+5. Build **impact review triggers** prior to deployment or when processing risk shifts.
+6. Use risk scenarios, impact scales, and likelihood prudently; separate inherent risk from residual risk.
+7. Design concrete controls: purpose binding, minimal data, tenant isolation, schema contracts, retention, cross-system deletion, consent gates, audit, and reconciliation.
+8. Embed risk assessment into ADRs, pull requests, CI/CD, canaries, production monitoring, and vendor governance.
+9. Write test cases covering stale events, replays, restores, out-of-scope sharing, and “no security breach yet privacy impact exists” situations.
+10. Recognize limits of automated checks: technical checks support decisions yet **do not replace** conclusions on applicable law and human impact.
 
-## 2. Thế nào là một thay đổi kiến trúc có liên quan tới privacy?
+## 2. What Is a Privacy-Relevant Architectural Change?
 
-**Thay đổi kiến trúc** là thay đổi cấu trúc hệ thống, thành phần, quan hệ, luồng dữ liệu, quyền điều khiển hoặc cách vận hành. Nó có thể xảy ra mà không xuất hiện trong giao diện người dùng.
+**Architectural change** is modifying system structure, components, relationships, data flows, control planes, or operations. It can happen without showing up in the UI.
 
-Ví dụ:
+Examples:
 
-| Thay đổi | Điều được quảng bá | Câu hỏi privacy bị bỏ quên |
+| Change | What is touted | Overlooked privacy question |
 | --- | --- | --- |
-| Monolith → microservices | Tăng khả năng mở rộng | Có thêm bản sao, token dịch vụ, event và owner nào? |
-| Đồng bộ REST → event bus | Giảm phụ thuộc dịch vụ | Payload còn trong queue, DLQ, replay và consumer mới bao lâu? |
-| Database → data lake | Phân tích nhanh hơn | Dữ liệu từ nhiều mục đích có bị nối lại và tái sử dụng không? |
-| On-prem → cloud region mới | Giảm chi phí | Vị trí xử lý, bên nhận, quyền quản trị và chuyển dữ liệu có đổi? |
-| Single tenant → multi-tenant | Tiết kiệm vận hành | Có nguy cơ đọc, export hoặc phân tích chéo tổ chức không? |
-| Tích hợp SDK/AI vendor | Ra mắt tính năng nhanh | Dữ liệu được gửi, lưu, tái dùng hoặc suy luận ở đâu? |
-| Thêm cache và search index | Tăng tốc truy vấn | Dữ liệu sửa/xóa có được cập nhật ở bản sao này không? |
-| Bổ sung observability | Dễ chẩn đoán | Log, trace có chứa email, bài nộp hoặc token không? |
-| Thay chính sách backup | Khôi phục tốt hơn | Có tạo thêm bản sao lâu sống và khôi phục trạng thái cũ không? |
+| Monolith → microservices | Better scalability | What new copies, service tokens, events, and owners appear? |
+| Sync REST → event bus | Service decoupling | How long do payloads stay in queues, DLQs, replays, and new consumers? |
+| Database → data lake | Faster analytics | Could data from separate purposes be joined and reused? |
+| On-prem → new cloud region | Lower cost | Do processing location, recipients, admin rights, and data transfers change? |
+| Single-tenant → multi-tenant | Operational savings | Is there risk of cross-org reads, exports, or analytics? |
+| Integrating SDK/AI vendor | Faster feature launch | Where is data sent, stored, reused, or inferred? |
+| Adding caches and search indices | Faster queries | Do edits/deletions update these copies too? |
+| Adding observability | Easier diagnostics | Do logs/traces carry emails, submissions, or tokens? |
+| Changing backup policy | Better recovery | Does it create longer-lived copies and resurrect old states? |
 
-Không phải **mọi** thay đổi kiến trúc đều dẫn tới rủi ro cao hoặc bắt buộc có cùng một thủ tục đánh giá. Bước đầu là **sàng lọc phạm vi thay đổi và tác động**; sau đó quyết định mức đánh giá theo pháp luật, mức rủi ro và quy trình tổ chức.
+Not **every** architectural change causes high risk or mandates identical assessment procedures. The first step is **screening change scope and impact**; then determine assessment depth per law, risk level, and organizational process.
 
-### 2.1. Phân biệt thay đổi nhỏ với thay đổi có ý nghĩa
+### 2.1. Distinguish Minor Changes from Material Ones
 
-Cập nhật giao diện thống kê nhưng không thay nguồn, mục đích, người nhận hoặc quyền có thể có tác động privacy thấp. Ngược lại, một thay đổi chỉ một dòng cấu hình `collectAllEvents: true` có thể phát sinh thu thập trên quy mô lớn. **Số dòng code không đo mức rủi ro privacy.**
+Updating a stats UI without shifting sources, purposes, recipients, or permissions may carry low privacy impact. Conversely, a single config line `collectAllEvents: true` can trigger large-scale collection. **Lines of code do not measure privacy risk.**
 
-## 3. Rủi ro privacy khác gì rủi ro an ninh?
+## 3. How Does Privacy Risk Differ from Security Risk?
 
-**Rủi ro an ninh** thường xem xét mất tính bí mật, toàn vẹn, khả dụng do truy cập, sửa đổi hoặc gián đoạn trái phép. **Rủi ro privacy** rộng hơn: ngay cả xử lý “được phép về mặt kỹ thuật” có thể gây tác động không mong muốn tới cá nhân nếu mục đích, mức thu thập, thời hạn, tính minh bạch hoặc quyền kiểm soát không phù hợp.
+**Security risk** typically examines loss of confidentiality, integrity, and availability from unauthorized access, alteration, or disruption. **Privacy risk** is broader: even “technically authorized” processing can cause unwanted impacts on individuals if purpose, collection volume, duration, transparency, or control mechanisms fall short.
 
-| Tình huống | Có nhất thiết là security incident? | Privacy risk vẫn có thể tồn tại |
+| Situation | Necessarily a security incident? | Privacy risk can still exist |
 | --- | --- | --- |
-| Dữ liệu học viên gửi tới vendor theo API có TLS | Không | Bên nhận/mục đích mới chưa được đánh giá, thông báo thiếu |
-| ETL ghép điểm với hành vi quảng cáo bằng tài khoản dịch vụ hợp lệ | Không | Sử dụng sai mục đích, phân loại và lập hồ sơ ngoài kỳ vọng |
-| Log lưu địa chỉ email và payload nhạy cảm lâu hơn dự kiến | Không cần có kẻ tấn công | Tăng lưu giữ và bề mặt tiếp xúc |
-| Tenant A nhìn thấy điểm Tenant B do lỗi IAM | Có | Đồng thời là vi phạm riêng tư và an ninh |
-| Không thể xóa dữ liệu ở feature store | Không | Quyền của chủ thể không được thực hiện |
-| Mô hình dự đoán sai khiến học viên mất cơ hội học bổng | Có thể không | Quyết định không công bằng, dữ liệu suy luận và thiếu giải thích |
-| Kho dữ liệu mã hóa tốt nhưng mọi nhân viên analytics xem được | Không nhất thiết đã bị tấn công | Quyền truy cập quá rộng so với mục đích |
+| Learner data sent to vendor over TLS API | No | New recipient/purpose unassessed; notice lacking |
+| ETL joins grades with ad behavior using valid service account | No | Purpose misuse, unexpected classification and profiling |
+| Logs store emails and sensitive payloads longer than planned | No attacker needed | Increased retention and exposure surface |
+| Tenant A sees Tenant B grades due to IAM bug | Yes | Simultaneously a privacy and security breach |
+| Cannot delete data in feature store | No | Data subject rights unfulfilled |
+| Model mispredicts, costing learner a scholarship | Possibly no | Unfair decision, inferred data, and missing explanation |
+| Well-encrypted warehouse yet every analytics staffer can view | Not necessarily breached | Access permissions overly broad for purpose |
 
-Hướng dẫn **NIST Privacy Framework** coi quản trị privacy risk là hoạt động bảo vệ cá nhân trong quản trị rủi ro tổ chức; không nên giới hạn danh mục rủi ro vào CVE hay kết quả pentest.
+**NIST Privacy Framework** guidance treats privacy risk management as protecting individuals within organizational risk governance; risk registers must not be limited to CVEs or pentest findings.
 
-## 4. Đặt cá nhân ở trung tâm thay vì chỉ chấm mức tổn thất của công ty
+## 4. Center Individuals Rather Than Scoring Only Company Losses
 
-Một lỗi thường gặp trong đánh giá rủi ro là chỉ hỏi: “Công ty có bị phạt không?” Điều quan trọng hơn là **ai chịu ảnh hưởng và ảnh hưởng như thế nào**.
+A common error in risk assessment is asking only: “Will the company get fined?” What matters more is **who is affected and how**.
 
-Các hậu quả đáng xem xét:
+Consequences worth examining:
 
-- Lộ điểm, hồ sơ sức khỏe, thông tin liên hệ hoặc tài liệu riêng của học viên.
-- Bị theo dõi quá mức hoặc bị liên kết hành vi giữa các ngữ cảnh không mong đợi.
-- Bị suy đoán về khả năng học tập, hoàn cảnh hoặc xu hướng cá nhân.
-- Bị tiếp thị, từ chối cơ hội hoặc đối xử khác biệt từ dữ liệu sai/thiếu.
-- Mất khả năng từ chối, rút đồng ý, truy cập, sửa hoặc xóa.
-- Không biết bên nào nhận dữ liệu hoặc không có kênh phản đối.
-- Dữ liệu của trẻ em hoặc người dễ bị tổn thương bị xử lý ngoài bối cảnh.
-- Bị ảnh hưởng kéo dài vì dữ liệu được sao chép, lưu giữ hoặc khôi phục lại.
+- Exposure of grades, health records, contact info, or private learner files.
+- Excessive tracking or behavioral linkage across unexpected contexts.
+- Inferences about learning ability, personal situation, or traits.
+- Marketing, denied opportunities, or disparate treatment from flawed/incomplete data.
+- Loss of ability to decline, withdraw consent, access, fix, or delete.
+- Unaware who receives data or lacking objection channels.
+- Children's or vulnerable people's data processed out of context.
+- Prolonged impact as data gets copied, retained, or restored back.
 
-Các tác động có thể **phi vật chất**: giảm quyền tự chủ, áp lực, mất riêng tư, tổn hại danh tiếng, khó chứng minh quyền hoặc mất niềm tin. Không nên chấm “thấp” chỉ vì chưa định lượng được tiền.
+Impacts can be **intangible**: reduced autonomy, pressure, lost privacy, reputational harm, difficulty proving rights, or eroded trust. Never score “low” solely because monetary loss is unquantified.
 
-## 5. Cơ sở pháp lý và tài liệu tham chiếu
+## 5. Legal Basis and Reference Documents
 
-### 5.1. Việt Nam: hồ sơ đánh giá tác động xử lý dữ liệu cá nhân
+### 5.1. Vietnam: Personal Data Processing Impact Assessment Dossier
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, có hiệu lực từ **01/01/2026**, quy định về đánh giá tác động xử lý dữ liệu cá nhân tại **Điều 21** và cập nhật hồ sơ tại **Điều 22**, cùng các trường hợp và đối tượng áp dụng.
+**Law on Personal Data Protection No. 91/2025/QH15**, effective **01/01/2026**, regulates personal data processing impact assessment under **Article 21** and dossier updates under **Article 22**, along with applicable cases and entities.
 
-**Nghị định 356/2025/NĐ-CP**, có hiệu lực từ **01/01/2026**, quy định chi tiết tại **Điều 19–20** về nội dung, thủ tục hồ sơ đánh giá tác động và việc cập nhật. Những nội dung quan trọng đối với thay đổi kiến trúc gồm:
+**Decree 356/2025/NĐ-CP**, effective **01/01/2026**, details under **Articles 19–20** the contents, procedures for impact assessment dossiers, and updates. Key aspects relevant to architectural changes include:
 
-- Mô tả **mục đích, loại dữ liệu, hoạt động xử lý và sơ đồ luồng dữ liệu**;
-- Phương án bảo vệ dữ liệu, **sơ đồ thiết kế hệ thống**, cách xin đồng ý khi có liên quan, lưu giữ/xóa/hủy;
-- Đánh giá tuân thủ, ảnh hưởng và rủi ro, hậu quả không mong muốn, biện pháp giảm/loại bỏ;
-- Cập nhật hồ sơ khi có thay đổi theo **những trường hợp và mốc tương ứng của luật/nghị định**.
+- Describing **purposes, data categories, processing activities, and data flow diagrams**;
+- Data protection plans, **system design diagrams**, consent capture methods where relevant, retention/deletion/destruction;
+- Compliance assessment, impacts and risks, unintended consequences, measures to reduce/eliminate;
+- Updating dossiers upon changes according to **corresponding statutory triggers and deadlines**.
 
-Một dự án chuyển từ một DB sang event bus hoặc cloud có thể làm **sơ đồ, bên xử lý, mục đích, luồng, chính sách lưu/xóa hoặc biện pháp bảo vệ trong hồ sơ không còn đúng**. Phải đánh giá có cần cập nhật hồ sơ và thủ tục liên quan, không dùng câu “đây chỉ là thay hạ tầng” để bỏ qua. **Không tự kết luận mọi thay đổi kiến trúc đều có cùng hạn cập nhật**; các trường hợp cập nhật định kỳ hoặc ngay có điều kiện cụ thể.
+A project migrating from a single DB to an event bus or cloud can render **diagrams, processors, purposes, flows, retention/deletion policies, or safeguards in the dossier inaccurate**. Assess whether dossier updates and related procedures are needed, never skipping with “this is just an infra change”. **Do not assume every architectural change carries the exact same update deadline**; periodic vs. immediate update cases have specific statutory conditions.
 
-### 5.2. GDPR: Article 25 và DPIA ở Article 35
+### 5.2. GDPR: Article 25 and DPIA under Article 35
 
-Theo **GDPR**:
+Under **GDPR**:
 
-- **Điều 25** yêu cầu bảo vệ dữ liệu theo thiết kế và theo mặc định.
-- **Điều 35(1)** yêu cầu DPIA **trước khi xử lý** khi một loại hoạt động xử lý có khả năng dẫn đến **rủi ro cao** đối với quyền và tự do của cá nhân, xét bản chất, phạm vi, bối cảnh, mục đích và công nghệ.
-- **Điều 35(7)** nêu thành phần đánh giá, gồm mô tả xử lý, tính cần thiết/tương xứng, rủi ro và biện pháp giảm thiểu.
-- **Điều 35(11)** yêu cầu rà soát khi cần, ít nhất khi rủi ro của hoạt động xử lý thay đổi.
-- **Điều 36** liên quan tham vấn trước với cơ quan giám sát trong điều kiện được quy định; không được thay bằng một bước đánh dấu tùy ý trong Jira.
+- **Article 25** requires data protection by design and by default.
+- **Article 35(1)** requires a DPIA **prior to processing** when a type of processing is likely to result in a **high risk** to individuals' rights and freedoms, considering nature, scope, context, purposes, and new technologies.
+- **Article 35(7)** lists assessment elements: processing description, necessity/proportionality, risks, and mitigation measures.
+- **Article 35(11)** requires review where necessary, at least when processing risk changes.
+- **Article 36** relates to prior consultation with the supervisory authority under prescribed conditions; it cannot be replaced with an arbitrary checkbox in Jira.
 
-DPIA theo GDPR **không đồng nhất về đối tượng, tiêu chí kích hoạt, nội dung hay thủ tục** với hồ sơ đánh giá tác động tại Việt Nam. Với sản phẩm phục vụ nhiều khu vực, cần xác định **luật thực sự áp dụng cho hoạt động nào**.
+A GDPR DPIA **is not identical in scope, triggers, content, or procedure** to Vietnam's impact assessment dossier. Products serving multiple regions must determine **which law actually governs which activity**.
 
-### 5.3. Tài liệu kỹ thuật tham chiếu
+### 5.3. Technical Reference Documents
 
-NIST Privacy Framework là bộ công cụ **tự nguyện** để giúp tổ chức xác định và quản trị rủi ro privacy; không tự mang nghĩa một chứng nhận tuân thủ. Có thể dùng để tổ chức các hoạt động nhận diện, quản trị, kiểm soát, truyền đạt và bảo vệ dữ liệu.
+The NIST Privacy Framework is a **voluntary** toolkit helping organizations identify and govern privacy risk; it does not itself certify compliance. It helps organize identify, govern, control, communicate, and protect functions.
 
-Nội dung bài là hướng dẫn học thuật, kỹ thuật và vận hành; không phải kết luận pháp lý cho một doanh nghiệp cụ thể. Khi triển khai phải đối chiếu nguồn luật, hợp đồng và tính chất hoạt động.
+This lesson is academic, technical, and operational guidance; not legal rulings for a specific firm. Real deployments must verify applicable statutes, contracts, and activity specifics.
 
-## 6. Xác định “đơn vị thay đổi” trước khi đánh giá
+## 6. Define the “Unit of Change” Before Assessing
 
-Không nên dùng tiêu đề pull request làm phạm vi duy nhất. Đánh giá nên xem một **architecture change unit** có cấu trúc:
+Do not use a pull request title as sole scope. Assessment should examine a structured **architecture change unit**:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
 | `changeId` | `ARCH-PRIV-008` |
-| Tính năng/luồng | Cập nhật tiến độ học sang pipeline phân tích |
-| Trước thay đổi | Learning DB nội bộ, API đọc trực tiếp |
-| Sau thay đổi | DB → event broker → ETL → warehouse → model |
-| Mục đích | Báo cáo học tập, có nguy cơ mở rộng sang quảng cáo |
-| Loại dữ liệu | Student ID, course ID, điểm, event thời gian |
-| Nhóm chủ thể | Học viên, gồm trẻ em nếu sản phẩm có |
-| Các bên | Controller, cloud provider, data processor, vendor |
-| Môi trường/khu vực | Production, backup, khu vực xử lý |
-| Chính sách thay đổi | Quyền truy cập, consent, retention, deletion |
-| Các phụ thuộc | SDK, ETL, CRM, BI, quyền DSAR |
-| Người quyết định | Product/data/privacy/security/engineering owner |
+| Feature/flow | Stream learning progress to analytics pipeline |
+| Before change | Internal Learning DB, direct API reads |
+| After change | DB → event broker → ETL → warehouse → model |
+| Purpose | Learning reports, with risk of expanding to ads |
+| Data categories | Student ID, course ID, grades, time events |
+| Subject groups | Learners, including children if product serves them |
+| Parties | Controller, cloud provider, data processor, vendor |
+| Environments/regions | Production, backups, processing regions |
+| Policy changes | Access rights, consent, retention, deletion |
+| Dependencies | SDKs, ETL, CRM, BI, DSAR rights |
+| Decision-makers | Product/data/privacy/security/engineering owners |
 
-**Đơn vị đánh giá phù hợp** thường là **hoạt động xử lý và dữ liệu bị tác động**, không đơn giản là repository, pod hay dịch vụ.
+The **right unit of assessment** is usually **affected processing activities and data**, not simply a repository, pod, or microservice.
 
-### 6.1. Phân biệt *change delta* với hiện trạng
+### 6.1. Distinguish *Change Delta* from Current State
 
-Đánh giá cả:
+Assess:
 
-- **Before:** những gì đã được thiết kế, phê duyệt và đang vận hành;
-- **After:** cách dữ liệu sẽ thực sự đi, nơi lưu và hành động mới;
-- **Delta:** ranh giới, dữ liệu, người nhận, mục đích, thời hạn, quyền và kiểm soát khác đi;
-- **Cumulative impact:** nhiều thay đổi nhỏ kết hợp thành dữ liệu/khả năng xử lý lớn hơn.
+- **Before:** what was designed, approved, and currently runs;
+- **After:** how data will actually flow, where it sits, and new actions;
+- **Delta:** changes in boundaries, data, recipients, purposes, duration, rights, and controls;
+- **Cumulative impact:** multiple small changes combining into larger data/processing power.
 
-Một migration giữ nguyên sơ đồ logic nhưng tăng quyền service account từ một bảng lên toàn warehouse vẫn là **thay đổi rủi ro đáng kể**.
+A migration keeping the exact logical diagram yet expanding a service account from one table to the entire warehouse remains a **material risk change**.
 
-## 7. Vẽ bản đồ luồng dữ liệu trước–sau
+## 7. Mapping Before–After Data Flows
 
-### 7.1. Trước thay đổi
+### 7.1. Before Change
 
 ```mermaid
 flowchart LR
-    U["Học viên"] --> A["Learning Monolith"]
+    U["Learner"] --> A["Learning Monolith"]
     A --> DB[("Learning DB")]
-    DB --> R["Báo cáo nội bộ có giới hạn"]
-    A --> N["Email dịch vụ khi cần"]
+    DB --> R["Restricted internal reports"]
+    A --> N["Transactional email when needed"]
 ```
 
-### 7.2. Sau thay đổi
+### 7.2. After Change
 
 ```mermaid
 flowchart LR
-    U["Học viên"] --> API["Learning API"]
+    U["Learner"] --> API["Learning API"]
     API --> DB[("Learning DB")]
     API --> B["Event Broker"]
     B --> DLQ["Dead-letter Queue"]
@@ -168,89 +168,89 @@ flowchart LR
     WH --> BI["BI Dashboard"]
     WH --> FEAT["Feature Store"]
     FEAT --> AI["AI/ML Service"]
-    AI --> V["External Processor nếu dùng"]
+    AI --> V["External Processor if used"]
     DB --> BACK["Backup / Replica"]
     API --> OBS["Logs / Traces"]
     B --> OBS
     ETL --> OBS
 ```
 
-Không phải tất cả mũi tên trên đều là vi phạm. Nhưng mỗi **nút mới** có thể phát sinh câu hỏi: dữ liệu nào, vì sao cần, ai có quyền, thuộc mục đích gì, giữ bao lâu, có thể xóa và khôi phục thế nào?
+Not every arrow above is a violation. Yet every **new node** raises questions: which data, why needed, who has access, for what purpose, kept how long, how deleted and recovered?
 
-### 7.3. Bảng delta để kiểm tra
+### 7.3. Delta Inspection Table
 
-| Thuộc tính | Trước | Sau | Điều cần đánh giá |
+| Attribute | Before | After | What to assess |
 | --- | --- | --- | --- |
-| Bản sao dữ liệu | DB chính | DB, broker, DLQ, warehouse, cache | Tăng retention và bề mặt tiếp xúc? |
-| Bên nhận | Nội bộ | Nội bộ + processor mới | Vai trò, hợp đồng, minh bạch, vị trí |
-| Mục đích | Theo dõi học | Theo dõi + phân tích + dự đoán | Mở rộng mục đích/lawful basis? |
-| Định danh | Student ID ở backend | ID xuất hiện trong nhiều event | Linkability và rủi ro suy luận? |
-| Quyền truy cập | Nhóm học vụ | Data engineers/analysts/service accounts | Least privilege, tenant separation? |
-| Xóa | DB theo ID | DB + queue + features + warehouse | Xóa/restrict/replay có đầy đủ? |
-| Giám sát | Log API tối thiểu | Distributed traces | Có log payload/PII quá mức? |
+| Data copies | Main DB | DB, broker, DLQ, warehouse, cache | Increases retention and exposure surface? |
+| Recipients | Internal | Internal + new processor | Roles, contracts, transparency, locations |
+| Purposes | Track study | Track + analytics + prediction | Purpose expansion / lawful basis? |
+| Identifiers | Backend student ID | ID appears across many events | Linkability and inference risks? |
+| Access rights | Academic team | Data engineers/analysts/service accounts | Least privilege, tenant isolation? |
+| Deletion | DB by ID | DB + queue + features + warehouse | Are deletion/restriction/replay complete? |
+| Observability | Minimal API logs | Distributed traces | Over-logging payloads/PII? |
 
-**Không đánh giá chỉ từ sơ đồ do kiến trúc sư vẽ.** Xác nhận bằng event schema, cấu hình cloud, quyền, quy tắc ETL và dữ liệu quan sát được trong môi trường thử nghiệm.
+**Do not assess solely from diagrams drawn by architects.** Verify with event schemas, cloud configs, IAM roles, ETL rules, and observed staging data.
 
-## 8. Phân loại trigger thay đổi kiến trúc
+## 8. Classifying Architectural Change Triggers
 
-Các trigger nên tự động chuyển một thay đổi vào bước **privacy impact screening**:
+Triggers should automatically route a change into **privacy impact screening**:
 
-| Trigger | Ví dụ | Câu hỏi cần làm rõ |
+| Trigger | Example | Questions to clarify |
 | --- | --- | --- |
-| Thêm loại dữ liệu | SDK mới thu device ID hoặc location | Có cần, có thông báo và căn cứ phù hợp? |
-| Thêm mục đích | Điểm học được dùng gợi ý việc làm | Mục đích mới có tương thích/được phép không? |
-| Thêm bên nhận | Gửi event sang vendor | Vai trò, hợp đồng, điều kiện chia sẻ? |
-| Đổi khu vực/xuyên biên giới | Bật region backup khác | Nghĩa vụ chuyển dữ liệu và tiếp cận? |
-| Thay cơ chế định danh | Thay email bằng stable global ID | Có tăng liên kết chéo bối cảnh? |
-| Thay topology dữ liệu | Nguồn nội bộ → event bus | Bản sao/consumer/retention mới? |
-| Thay quyền | Service account nhận quyền đọc mọi tenant | Truy cập quá mức và phân lập dữ liệu? |
-| Thay lưu giữ | Chuyển log từ 7 ngày thành 180 ngày | Mục đích, tối thiểu hóa và xóa? |
-| Thay cách chấm/ra quyết định | AI tạo đánh giá học viên | Rủi ro phân loại và quyền giải thích? |
-| Thay cơ chế xóa | Xóa soft-delete thay vì hard-delete | Quyền và retention thực tế có đổi? |
-| Thay kiến trúc backup | Snapshot vùng mới | Restore, bản sao còn sống và vị trí? |
-| Thay nhóm người dùng | Thêm học viên nhỏ tuổi | Điều kiện bảo vệ bổ sung? |
-| Mở rộng quy mô | Từ một lớp sang toàn trường | Phạm vi/tác động/lượng người tăng? |
+| New data type | New SDK captures device ID or location | Needed, disclosed, with proper legal basis? |
+| New purpose | Study grades used for job recommendations | Is new purpose compatible/permitted? |
+| New recipient | Sending events to vendor | Roles, contracts, sharing conditions? |
+| Region/cross-border shift | Enabling backup in another region | Transfer obligations and access shifts? |
+| Identifier change | Replacing email with stable global ID | Increases cross-context linkage? |
+| Data topology shift | Internal store → event bus | New copies/consumers/retention? |
+| Permission change | Service account gets read across all tenants | Over-access and data isolation? |
+| Retention change | Increasing logs from 7 to 180 days | Purpose, minimization, and deletion? |
+| Scoring/decision shift | AI generates learner evaluations | Classification risk and explanation rights? |
+| Deletion shift | Soft-delete instead of hard-delete | Do actual rights and retention change? |
+| Backup architecture shift | New regional snapshots | Restores, surviving copies, and locations? |
+| User group change | Adding minor learners | Extra protective conditions? |
+| Scale expansion | One class → entire school | Scope/impact/headcount surge? |
 
-**Trigger ≠ kết luận đã có rủi ro cao.** Trigger yêu cầu **xem xét có cấu trúc**. Người có trách nhiệm quyết định mức độ, kiểm soát và nghĩa vụ cụ thể.
+**Trigger ≠ high risk conclusion.** A trigger mandates **structured review**. Accountable people decide severity, controls, and concrete obligations.
 
-## 9. Microservices: quyền và dữ liệu phân tán
+## 9. Microservices: Distributed Permissions and Data
 
-Khi tách monolith thành nhiều dịch vụ, có thể phát sinh các dạng rủi ro:
+Splitting a monolith into services can introduce risks:
 
-1. **Quyền dịch vụ mở rộng:** account của Notification Service truy cập trực tiếp Learning DB thay vì đọc một API đã giới hạn dữ liệu.
-2. **Bản sao không được quản trị:** mỗi dịch vụ lưu một bản hồ sơ để tăng tốc.
-3. **Mất context mục đích:** từ API có `purposeId`, payload đi tiếp chỉ còn `studentId`.
-4. **Quên tenant:** một dịch vụ mới không kiểm tra tenant khi đọc ID duy nhất.
-5. **Drift phiên bản:** dịch vụ A đã xử lý rút consent, B còn dùng cache cũ.
-6. **Chuỗi processor:** dịch vụ gọi SDK hoặc vendor mà data map chưa liệt kê.
-7. **Sửa/xóa nửa chừng:** request đi qua nhiều service nhưng chỉ một nơi cập nhật.
+1. **Broadened service permissions:** Notification Service account directly reads Learning DB instead of calling a data-minimized API.
+2. **Ungoverned copies:** each service caches a profile copy for speed.
+3. **Lost purpose context:** API has `purposeId`, downstream payloads retain only `studentId`.
+4. **Forgotten tenants:** a new service omits tenant checks when reading unique IDs.
+5. **Version drift:** Service A processed consent withdrawal; B still reads stale cache.
+6. **Processor chains:** services invoke SDKs or vendors unlisted in data maps.
+7. **Half-baked edits/deletions:** requests cross multiple services yet only one updates.
 
-### 9.1. Kiểm soát
+### 9.1. Controls
 
-- **Data ownership:** xác định source of record và owner của từng data class.
-- **Contract/API allowlist:** chỉ chia sẻ trường cần cho mục đích đã duyệt.
-- **Service identity:** xác thực service-to-service và giới hạn quyền theo hành động/tenant.
-- **Purpose binding:** đưa ngữ cảnh xử lý vào policy enforcement, không chỉ log.
-- **Distributed rights orchestration:** xử lý sửa, hạn chế, xóa và đối soát trên từng đích.
-- **Privacy review cho dependency mới:** mỗi consumer được bổ sung cần được xét dữ liệu/mục đích.
+- **Data ownership:** define source of record and owner per data class.
+- **Contract/API allowlists:** share only fields needed for approved purposes.
+- **Service identity:** authenticate service-to-service and scope permissions per action/tenant.
+- **Purpose binding:** enforce processing context in policy checks, not just logs.
+- **Distributed rights orchestration:** execute edits, restrictions, deletions, and reconciliation at every sink.
+- **Privacy review for new dependencies:** each added consumer gets data/purpose review.
 
-Không dùng số lượng microservice làm chỉ số privacy; quan trọng là **số đường dữ liệu, người có quyền và giới hạn thật**.
+Do not use microservice count as a privacy metric; what counts is **data paths, access holders, and real boundaries**.
 
-## 10. Event streaming: dữ liệu tồn tại ở nơi không ai nhớ
+## 10. Event Streaming: Data Persisting Where Nobody Remembers
 
-Message broker cho phép dịch vụ tách rời, nhưng cũng tạo nhiều vòng đời dữ liệu:
+Message brokers decouple services yet spawn multiple data lifecycles:
 
-- Event được **ghi bền vững** để consumer đọc sau;
-- Retention topic có thể dài hơn mong muốn;
-- Replication tới nhiều vùng hoặc cluster;
-- Dead-letter queue chứa lỗi parse và payload nhạy cảm;
-- Replay/backfill phát lại dữ liệu sau khi chủ thể rút đồng ý hoặc yêu cầu xóa;
-- Consumer mới đọc lại lịch sử cho mục đích chưa được xét;
-- Schema evolution thêm trường cá nhân không cần.
+- Events **persisted durably** for consumers to read later;
+- Topic retention may outlast expectations;
+- Replication across regions or clusters;
+- Dead-letter queues holding parse errors and sensitive payloads;
+- Replays/backfills re-emitting data after subjects withdraw consent or request deletion;
+- New consumers reading history for unassessed purposes;
+- Schema evolution adding unnecessary personal fields.
 
-### 10.1. Phản mẫu và hợp đồng tối thiểu
+### 10.1. Anti-Pattern and Minimal Contract
 
-**Phản mẫu:**
+**Anti-pattern:**
 
 ```json
 {
@@ -263,9 +263,9 @@ Message broker cho phép dịch vụ tách rời, nhưng cũng tạo nhiều vò
 }
 ```
 
-Sự kiện “đã xem bài” hiếm khi cần **họ tên, email và toàn bộ bài làm** cho mọi consumer.
+A “lesson viewed” event rarely needs **full name, email, and entire submission text** for every consumer.
 
-**Ví dụ tối thiểu hơn (giả lập):**
+**More minimal example (synthetic):**
 
 ```json
 {
@@ -280,51 +280,51 @@ Sự kiện “đã xem bài” hiếm khi cần **họ tên, email và toàn b�
 }
 ```
 
-Khi `subjectRef` còn liên kết tới cá nhân, nó vẫn cần bảo vệ. Một mã giả danh **không mặc nhiên là ẩn danh**.
+While `subjectRef` remains linkable to an individual, it still requires protection. A pseudonymous ID **is not automatically anonymous**.
 
-### 10.2. Những câu hỏi kiểm soát event
+### 10.2. Event Control Questions
 
-- Event có thực sự cần lưu định danh cá nhân hay chỉ cần số liệu tổng hợp?
-- Topic, cluster, mirror và DLQ có retention được quản trị không?
-- Consumer ACL có giới hạn đúng mục đích, môi trường và tenant?
-- Schema registry có phát hiện trường dữ liệu nhạy cảm mới?
-- Data subjects có thể yêu cầu tìm, sửa/xóa/hạn chế dữ liệu trong consumer và bản sao không?
-- Replay có kiểm tra quyền và trạng thái có hiệu lực hoặc áp dụng quy tắc loại trừ thích hợp?
-- Có bằng chứng consumer đã cập nhật sau thay đổi chính sách, không chỉ “đã gửi sự kiện”?
+- Do events truly need personal identifiers or just aggregate stats?
+- Are topics, clusters, mirrors, and DLQs under governed retention?
+- Do consumer ACLs restrict exact purpose, environment, and tenant?
+- Does schema registry catch newly added sensitive fields?
+- Can data subjects locate, fix/delete/restrict data in consumers and copies?
+- Do replays check permissions and active states or apply proper exclusion rules?
+- Is there evidence consumers updated after policy shifts, not just “event emitted”?
 
-**Chỉ đặt TTL trên topic không giải quyết các bản sao đã đi vào warehouse, logs, vendor hoặc file export.**
+**Setting TTL on a topic alone does not handle copies already landed in warehouses, logs, vendors, or exports.**
 
-## 11. ETL, warehouse và nguy cơ *purpose drift*
+## 11. ETL, Warehouses, and *Purpose Drift* Risk
 
-Pipeline ETL thường khiến dữ liệu từ mục đích A được dùng cho mục đích B dễ dàng hơn.
+ETL pipelines make repurposing data from Purpose A to Purpose B trivial.
 
-Ví dụ:
+Example:
 
-- Sự kiện học dùng đo tiến độ trong Learning Service;
-- ETL nối chúng với email và lịch sử mua khóa học;
-- BI hiển thị phân khúc học viên theo điểm và tình trạng tài chính;
-- CRM dùng kết quả để gửi quảng cáo;
-- Feature store dùng kết quả cho mô hình tuyển chọn.
+- Study events measure progress in Learning Service;
+- ETL joins them with emails and course purchase history;
+- BI displays learner segments by grades and financial status;
+- CRM uses outputs to send ads;
+- Feature store feeds outputs into selection models.
 
-Dù mỗi bước có account hợp lệ và mã hóa tốt, tổng chuỗi có thể vượt **phạm vi được giải thích, căn cứ xử lý hoặc tính cần thiết**.
+Even if every hop uses valid accounts and encryption, the combined chain can exceed **disclosed scope, legal basis, or necessity**.
 
-### 11.1. Bảng kiểm soát pipeline
+### 11.1. Pipeline Control Table
 
-| Rủi ro | Biện pháp |
+| Risk | Safeguard |
 | --- | --- |
-| Dùng `SELECT *` làm xuất trường mới không cần | Allowlist schema ở source và sink |
-| Join giữa hai mục đích không được đánh giá | Policy cho phép join theo purpose và lineage |
-| Export không có hạn lưu | TTL, data lifecycle, inventory và owner |
-| BI mặc định truy cập toàn tenant | Row-level security và scope theo mục đích |
-| Dữ liệu pseudonym dễ nối lại | Giới hạn mapping, phân quyền và đánh giá linkability |
-| Snapshot phân tích không xử lý xóa | Có pipeline xóa/refresh theo subject và hệ quả |
-| Backfill tái tạo dữ liệu đã bị hạn chế | Điều kiện loại trừ và kiểm tra ở điểm ghi |
-| Mô hình dùng feature sai/bị tranh chấp | Data quality, lineage và khả năng cập nhật |
+| Using `SELECT *` exports unneeded new fields | Schema allowlist at source and sink |
+| Unassessed cross-purpose joins | Policy permitting joins by purpose and lineage |
+| Exports lacking retention limits | TTL, data lifecycle, inventory, and owner |
+| BI defaulting to cross-tenant access | Row-level security and purpose-based scoping |
+| Pseudonymous data easily re-linked | Restrict mapping, permissions, and assess linkability |
+| Analytics snapshots ignoring deletion | Per-subject delete/refresh pipelines and downstream updates |
+| Backfills recreating restricted data | Exclusion conditions and write-time checks |
+| Models using flawed/disputed features | Data quality, lineage, and update capability |
 
-### 11.2. Ví dụ SQL giới hạn trường
+### 11.2. SQL Field-Restriction Example
 
 ```sql
--- Ví dụ giả định: chỉ chọn trường cần cho báo cáo học tập.
+-- Hypothetical example: select only fields needed for learning reports.
 SELECT
     tenant_id,
     scoped_subject_id,
@@ -335,267 +335,267 @@ WHERE tenant_id = :authorized_tenant
   AND processing_purpose = 'learning_progress';
 ```
 
-Điều kiện SQL chỉ là một lớp. Cần có **nguồn `processing_purpose` đáng tin, role của service, hạn chế join và chính sách sink**. Nếu ứng dụng cho client tự đặt purpose, bộ lọc không bảo vệ được gì.
+SQL predicates are just one layer. You need **trusted `processing_purpose` sources, service roles, join restrictions, and sink policies**. If clients supply their own purpose parameter, the filter protects nothing.
 
-## 12. Cloud migration: khu vực lưu, quyền hạ tầng và bản sao ẩn
+## 12. Cloud Migration: Storage Regions, Infra Permissions, and Hidden Copies
 
-Chuyển workload sang cloud hoặc từ vùng này sang vùng khác cần phân biệt:
+Moving workloads to cloud or between regions requires separating:
 
-- **Vị trí lưu**: dữ liệu chính, replica, snapshot, CDN và log;
-- **Vị trí xử lý**: dịch vụ phân tích, hỗ trợ, vận hành hoặc vendor truy cập;
-- **Bên cung cấp**: trách nhiệm của cloud provider và các bên khác;
-- **Quyền quản trị**: service account, support access, break-glass;
-- **Sao lưu và phục hồi**: bản snapshot lưu ở đâu, ai có thể restore;
-- **Bản sao điều tra/log**: telemetry có thể ở hệ thống tập trung vùng khác;
-- **Chuyển dữ liệu ra nước ngoài**: có điều kiện và hồ sơ phải đánh giá riêng theo luật áp dụng khi xảy ra.
+- **Storage locations**: primary data, replicas, snapshots, CDNs, and logs;
+- **Processing locations**: analytics, support, ops, or vendor access;
+- **Providers**: cloud provider vs. other party responsibilities;
+- **Admin rights**: service accounts, support access, break-glass;
+- **Backups and recovery**: where snapshots sit, who can restore;
+- **Diagnostic/log copies**: centralized telemetry possibly sitting in another region;
+- **Cross-border transfers**: separate conditions and records assessed under applicable law when triggered.
 
-### 12.1. Không nhầm region của DB với toàn bộ luồng dữ liệu
+### 12.1. Do Not Confuse DB Region with the Entire Data Flow
 
-DB ở Region A không chứng minh **mọi dữ liệu** ở Region A. Một công cụ observability có thể nhận trace tại Region B; vendor email hoặc AI có thể xử lý ở vùng khác; backup sao chép sang Region C. Cần lập **residency/transfer map theo luồng**, không chỉ chụp cấu hình một database.
+A DB in Region A does not prove **all data** stays in Region A. An observability tool may ingest traces in Region B; email or AI vendors may process elsewhere; backups replicate to Region C. Build a **per-flow residency/transfer map**, not a screenshot of one database setting.
 
-**Không phải cứ dùng cloud là rủi ro cao**, cũng không phải triển khai nội bộ là an toàn tuyệt đối. Đánh giá phải dựa trên dữ liệu, quyền, mục đích, các bên và cơ chế bảo vệ cụ thể.
+**Using cloud is not inherently high risk**, nor is on-prem inherently safe. Assessments must rely on concrete data, permissions, purposes, parties, and safeguards.
 
-## 13. Multi-tenant và thay đổi ranh giới tổ chức
+## 13. Multi-Tenant Shifts and Organizational Boundaries
 
-Thay đổi từ database-per-tenant sang shared database thường tạo rủi ro **cross-tenant data leakage**. Đối với nền tảng học, một học viên có thể thuộc nhiều lớp/trường nhưng dữ liệu mỗi tổ chức có thể có mục đích và quyền khác nhau.
+Moving from database-per-tenant to shared databases raises **cross-tenant data leakage** risks. On a learning platform, one learner may belong to multiple classes/schools while each organization's data holds distinct purposes and rights.
 
-Các điểm phải kiểm tra:
+Checks required:
 
-- Mọi truy vấn có xác thực tenant từ backend hay client có thể tự khai?
-- Row-level security có được kiểm chứng cho cả API và analytics/BI?
-- Cache key có chứa tenant và scope không?
-- Object storage path và signed URL có giới hạn chủ thể/tenant?
-- Event partition hoặc topic có kiểm soát quyền tương ứng?
-- Search index có hỗ trợ tenant isolation?
-- Export và webhook có map đúng tổ chức nhận dữ liệu?
-- Những nhân viên được cấp quyền cross-tenant có mục đích cần thiết và audit không?
+- Do all queries verify tenant on backend, or can clients self-declare?
+- Is row-level security verified for both APIs and analytics/BI?
+- Do cache keys include tenant and scope?
+- Do object storage paths and signed URLs restrict subject/tenant?
+- Do event partitions or topics enforce matching permissions?
+- Do search indices support tenant isolation?
+- Do exports and webhooks map to the exact receiving organization?
+- Do staff with cross-tenant access have genuine need and audits?
 
-Một ID toàn cục không tự cấp quyền truy cập toàn cục. **Khóa định danh và quyền đọc là hai khái niệm khác nhau.**
+A global ID does not grant global read permission. **Identifier keys and read authorization are two distinct concepts.**
 
-## 14. SDK và thư viện bên thứ ba: thay đổi nhỏ có thể thu dữ liệu lớn
+## 14. SDKs and Third-Party Libraries: Small Changes Can Collect Big Data
 
-Thêm một SDK phân tích, crash report, quảng cáo hoặc hỗ trợ có thể:
+Adding an analytics, crash-reporting, ad, or support SDK can:
 
-- Thu device ID, IP, event, URL, nội dung màn hình hoặc session replay;
-- Chạy **trước** màn hình lựa chọn quyền riêng tư;
-- Gửi dữ liệu cho bên nhận chưa có trong data map;
-- Tạo bản ghi riêng có retention và chính sách khác;
-- Tự động cập nhật cấu hình và thay đổi payload;
-- Ghi thông tin nhạy cảm khi người dùng nhập tự do.
+- Capture device IDs, IPs, events, URLs, screen contents, or session replays;
+- Execute **before** privacy choice screens;
+- Send data to recipients missing from data maps;
+- Create separate records with distinct retention and policies;
+- Remote-update configs and alter payloads;
+- Capture sensitive info entered in free text.
 
-### 14.1. Kiểm soát theo lifecycle của SDK
+### 14.1. Lifecycle Controls for SDKs
 
-1. Xác định **mục đích** thực sự và đánh giá căn cứ/điều kiện xử lý.
-2. Kiểm kê **những trường SDK có thể thu**, không chỉ tên vendor.
-3. Chặn khởi tạo hoặc truyền dữ liệu cho mục đích cần lựa chọn chưa hợp lệ.
-4. Thiết lập chế độ tối thiểu dữ liệu và loại trường nhạy cảm.
-5. Kiểm thử payload trên web/mobile ở trạng thái chưa chọn, từ chối, đồng ý, rút.
-6. Quản lý version, cấu hình từ xa, bên nhận, region và retention.
-7. Khi ngừng mục đích hoặc vendor, ngừng thu và xử lý dữ liệu đã tồn tại theo nghĩa vụ.
+1. Define real **purpose** and evaluate legal basis/processing conditions.
+2. Inventory **which fields the SDK can capture**, not just vendor name.
+3. Block initialization or transmission for purposes lacking valid choice.
+4. Enable data-minimization modes and strip sensitive fields.
+5. Test payloads on web/mobile across undecided, declined, consented, and withdrawn states.
+6. Govern versions, remote configs, recipients, regions, and retention.
+7. Upon ending purpose or vendor, halt collection and handle existing data per duties.
 
-**Một cờ consent tại frontend không đủ** nếu SDK gửi event từ auto-init trước khi cờ được kiểm tra.
+**A frontend consent flag fails** if the SDK fires auto-init events before the flag is checked.
 
-## 15. AI/ML và dữ liệu suy luận: rủi ro không chỉ nằm ở input
+## 15. AI/ML and Inferred Data: Risk Does Not Sit Only in Inputs
 
-Thêm mô hình gợi ý hoặc chấm tự động có thể tạo **dữ liệu cá nhân mới** như điểm dự đoán, nhãn khả năng bỏ học hoặc phân nhóm hành vi.
+Adding recommendation or auto-grading models creates **new personal data** like predicted scores, dropout labels, or behavioral segments.
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why important |
 | --- | --- |
-| Mô hình nhận những trường nào? | Có dùng dữ liệu nhạy cảm/không cần thiết? |
-| Đầu ra lưu theo ai? | Feature hoặc score có liên kết tới cá nhân không? |
-| Mục đích suy luận là gì? | Tư vấn học hay quyết định học vụ/quảng cáo? |
-| Bên ngoài nhận prompt, file, embedding nào? | Vendor, quyền và retention phải được đánh giá |
-| Input/output được lưu cho huấn luyện không? | Mục đích thứ cấp cần kiểm tra |
-| Có dữ liệu trẻ em không? | Rủi ro và điều kiện bảo vệ bổ sung |
-| Người học biết và có đường kiểm tra hay sửa không? | Minh bạch, độ chính xác, quyền |
-| Mô hình gây quyết định ảnh hưởng đáng kể? | Có thể phát sinh nghĩa vụ đánh giá đặc biệt theo luật |
+| Which fields enter the model? | Using sensitive/unneeded data? |
+| By whom are outputs stored? | Are features or scores linked to individuals? |
+| What is the inference purpose? | Study advice or academic/advertising decisions? |
+| Which external parties receive prompts, files, embeddings? | Vendors, rights, and retention must be assessed |
+| Are inputs/outputs saved for training? | Secondary purpose needs checking |
+| Is children's data involved? | Added risks and protective conditions |
+| Do learners know and have inspection/correction paths? | Transparency, accuracy, rights |
+| Does the model drive significant decisions? | May trigger special statutory assessment duties |
 
-### 15.1. Sai lầm về embedding
+### 15.1. Misconceptions About Embeddings
 
-Một vector embedding không có tên người dùng vẫn có thể liên kết tới tài liệu cá nhân qua metadata, index hoặc truy vấn tương tự. Nếu chuyển search sang vector database, cần xem:
+An embedding vector lacking a user's name can still link to personal documents via metadata, indices, or similarity queries. When shifting search to a vector database, examine:
 
-- Phạm vi metadata, khóa nối và tenant;
-- Khả năng loại/xóa vector khi tài liệu nguồn bị xóa;
-- Lưu giữ ở index, cache, snapshot và vendor;
-- Khả năng lộ nội dung qua truy vấn hoặc đầu ra sinh;
-- Tái tạo embedding sau backfill;
-- Quyền sử dụng dữ liệu cho mục đích huấn luyện hoặc cải tiến mô hình.
+- Scope of metadata, join keys, and tenants;
+- Ability to drop/delete vectors when source documents are deleted;
+- Persistence in indices, caches, snapshots, and vendors;
+- Content leakage via queries or generated outputs;
+- Embedding regeneration after backfills;
+- Rights to reuse data for model training or improvement.
 
-Không tự khẳng định “đã chuyển sang embedding nên dữ liệu đã ẩn danh”.
+Never claim “converted to embeddings so data is anonymous”.
 
-## 16. Observability, logs và traces: khi công cụ hỗ trợ tạo kho dữ liệu mới
+## 16. Observability, Logs, and Traces: When Support Tools Spawn New Data Stores
 
-Distributed tracing có thể truyền URL, query string, headers, token, email hoặc payload sang một hệ thống trung tâm. Rủi ro dễ bị bỏ qua vì đội phát triển coi log là “không phải dữ liệu sản phẩm”.
+Distributed tracing can carry URLs, query strings, headers, tokens, emails, or payloads to a central store. Risks get missed because developers treat logs as “non-product data”.
 
-**Những câu hỏi cần hỏi:**
+**Questions to ask:**
 
-- Có log body của request chứa bài làm, email, số điện thoại, thông tin sức khỏe không?
-- Trace có chứa `Authorization` hoặc token truy cập?
-- Log có tenant/source purpose và phân quyền xem phù hợp?
-- Retention log có dài hơn mục đích chẩn đoán không?
-- Có processor/vendor tiếp nhận log hoặc công cụ hỗ trợ từ xa?
-- Log lỗi có copy payload sang Slack/ticket/screenshot không?
-- Khi xóa/hạn chế, phần dữ liệu trong log và kho dẫn xuất có được xem xét theo luật và policy không?
+- Do logs capture request bodies holding submissions, emails, phone numbers, health info?
+- Do traces contain `Authorization` or access tokens?
+- Do logs track tenant/source purpose and enforce proper read permissions?
+- Does log retention exceed diagnostic needs?
+- Do processors/vendors receive logs or remote support tools?
+- Do error logs copy payloads into Slack/tickets/screenshots?
+- Upon deletion/restriction, are logs and derived stores reviewed per law and policy?
 
-### 16.1. Redaction trước điểm gửi
+### 16.1. Redaction Before Emission
 
-Ưu tiên **không tạo dữ liệu nhạy cảm** trong log. Nếu cần log kỹ thuật, ghi code lỗi, correlation ID đã bảo vệ, tên service và thông số tối thiểu. Redact sau khi gửi sang vendor có thể đã quá muộn.
+Prefer **not generating sensitive data** in logs. For technical logging, record error codes, protected correlation IDs, service names, and minimal metrics. Redacting after sending to vendors may already be too late.
 
-Test cần giả lập payload có dữ liệu nhạy cảm và kiểm tra **cả trace, error reporting, DLQ và dashboard**, không chỉ logger chính.
+Tests must simulate payloads with sensitive data and check **traces, error reporting, DLQs, and dashboards**, not merely the primary logger.
 
-## 17. Backup, retention và quyền xóa sau thay đổi topology
+## 17. Backups, Retention, and Deletion Rights After Topology Shifts
 
-Thêm snapshot, replica, cache, archive hoặc event replay làm tăng khả năng **dữ liệu tồn tại lâu hơn mục đích** và khó thực hiện quyền.
+Adding snapshots, replicas, caches, archives, or event replays increases the chance **data outlives its purpose** and hinders rights execution.
 
-Ví dụ:
+Example:
 
-- DB chính xóa email theo một yêu cầu hợp lệ;
-- Event cũ còn trong broker, ETL chạy lại;
-- Warehouse tái tạo hàng dữ liệu đã xóa;
-- Snapshot được restore sau sự cố;
-- User vừa đóng tài khoản lại xuất hiện trong CRM.
+- Primary DB deletes email upon a valid request;
+- Old events remain in broker, ETL re-runs;
+- Warehouse recreates deleted data rows;
+- Snapshot restored after an outage;
+- Recently closed user reappears in CRM.
 
-### 17.1. Kiểm soát vòng đời cần có
+### 17.1. Necessary Lifecycle Controls
 
-- Inventory mọi bản sao: production, search, cache, analytics, backup, vendor;
-- Owner và retention cho mỗi bản sao;
-- Phân biệt xóa vật lý, hạn chế xử lý và lưu giữ có căn cứ khác;
-- Xử lý sự kiện cũ và luồng backfill để dữ liệu không hồi sinh;
-- Restore playbook áp dụng lại các quyết định quyền/consent mới hơn snapshot;
-- Đối soát đã gửi yêu cầu với đã thực hiện và đã xác minh;
-- Kênh liên hệ và thông báo trung thực cho chủ thể.
+- Inventory all copies: production, search, caches, analytics, backups, vendors;
+- Owner and retention per copy;
+- Separate physical deletion, processing restriction, and grounded retention;
+- Handle old events and backfills so data does not resurrect;
+- Restore playbooks re-applying rights/consent decisions newer than snapshots;
+- Reconcile requested vs. executed vs. verified;
+- Contact channels and honest feedback to subjects.
 
-Không áp dụng một lệnh `DELETE users` rồi tuyên bố “đã xóa mọi nơi”. Ngược lại, không phải mọi backup đều có thể xóa từng record; cần đánh giá đúng điều kiện và phương án bảo vệ theo luật áp dụng.
+Never run a single `DELETE users` and declare “deleted everywhere”. Conversely, not every backup permits record-level deletion; evaluate exact conditions and safeguards under applicable law.
 
-## 18. Quyền chủ thể khi dữ liệu trở nên phân tán
+## 18. Subject Rights When Data Becomes Distributed
 
-Một thay đổi kiến trúc phải được kiểm tra với ít nhất bốn luồng quyền điển hình:
+An architectural change must be tested across at least four typical rights flows:
 
-| Yêu cầu | Rủi ro kiến trúc | Bài kiểm tra |
+| Request | Architectural risk | Test |
 | --- | --- | --- |
-| Truy cập/cung cấp | Kho mới không được inventory; pseudonym không tìm lại được | Có search plan theo subject, data map và độ tin cậy |
-| Chỉnh sửa | Source đã sửa, cache/model/BI vẫn dùng giá trị cũ | Có lineage, version và reconciliation |
-| Rút đồng ý/phản đối/hạn chế | Queue hoặc SDK tiếp tục xử lý trạng thái cũ | Kiểm tra tại điểm dùng và đồng bộ đúng mục đích |
-| Xóa/kết thúc | Data lake, vendor hoặc replay tái tạo dữ liệu | Có deletion graph, tombstone/retention policy phù hợp và restore test |
+| Access/portability | New stores uninventoried; pseudonyms unfindable | Subject search plan, data map, and reliability |
+| Rectification | Source fixed; cache/model/BI keep stale values | Lineage, versioning, and reconciliation |
+| Withdraw/object/restrict | Queues or SDKs keep processing old states | Point-of-use checks and purpose-aligned sync |
+| Deletion/termination | Data lakes, vendors, or replays recreate data | Deletion graph, proper tombstones/retention, and restore tests |
 
-Quyền và điều kiện của mỗi yêu cầu cần được xác định theo khuôn khổ pháp luật. **Không phải mọi yêu cầu dẫn tới cùng hành động**, nhưng việc chuyển hệ thống không được làm quyền đã có trở nên bất khả thi mà không có đánh giá và biện pháp xử lý.
+Rights and conditions for each request must reflect legal frameworks. Yet migrating architectures must never render existing rights impossible without assessment and mitigations.
 
-### 18.1. Những ràng buộc kiến trúc cần đưa vào thiết kế sớm
+### 18.1. Architectural Constraints to Design Early
 
-- Stable, scoped subject ID và mapping có bảo vệ;
-- Data lineage từ nguồn tới bản sao/dẫn xuất;
-- Cơ chế tìm dữ liệu theo subject và purpose;
-- Khả năng ngừng xử lý tại điểm sử dụng;
-- Cách sửa, xóa, hạn chế và đối soát ở mọi consumer cần thiết;
-- Quản lý thời gian hiệu lực của lựa chọn và phiên bản policy;
-- Vendor API/contract hỗ trợ thực thi quyền;
-- Lưu giữ/backup có kiểm soát.
+- Stable, scoped subject IDs and protected mappings;
+- Data lineage from source to copies/derivatives;
+- Mechanisms to locate data by subject and purpose;
+- Ability to halt processing at point of use;
+- Ways to fix, delete, restrict, and reconcile across needed consumers;
+- Managing choice effective timestamps and policy versions;
+- Vendor APIs/contracts supporting rights execution;
+- Controlled retention/backups.
 
-Nếu một data lake chỉ cho truy vấn theo tháng nhưng không thể xác định dữ liệu theo chủ thể, cần xem rủi ro **trước khi** thiết kế ETL nạp dữ liệu cá nhân vào đó.
+If a data lake supports only monthly queries without locating data by subject, assess that risk **before** designing ETL to ingest personal data there.
 
-## 19. Mô hình hóa kịch bản rủi ro theo *data flow*
+## 19. Modeling Risk Scenarios by *Data Flow*
 
-Để tránh đánh giá quá trừu tượng, mỗi rủi ro nên có **tác nhân, dữ liệu, đường đi, điều kiện, hậu quả và kiểm soát**.
+To avoid overly abstract evaluations, each risk needs **actor, data, path, condition, consequence, and control**.
 
-**Mẫu kịch bản:**
+**Scenario template:**
 
 ```text
-WHEN  [thay đổi kiến trúc/điều kiện xảy ra]
-AND   [điểm kiểm soát bị thiếu hoặc không còn phù hợp]
-THEN  [dữ liệu/hoạt động xử lý có thể vượt phạm vi]
-LEADS TO [tác động cụ thể đối với cá nhân]
-DETECTED BY [bằng chứng/kiểm thử/giám sát]
-MITIGATED BY [kiểm soát và người chịu trách nhiệm]
+WHEN  [architectural change/condition occurs]
+AND   [control point is missing or inadequate]
+THEN  [data/processing activity may exceed scope]
+LEADS TO [specific impact on individuals]
+DETECTED BY [evidence/testing/monitoring]
+MITIGATED BY [controls and accountable owner]
 ```
 
-Ví dụ:
+Example:
 
-> Khi bổ sung consumer Marketing vào topic `LearningProgressUpdated` và topic vẫn chứa điểm chi tiết, nếu broker chỉ kiểm tra quyền đọc topic mà không kiểm soát mục đích, marketing có thể xây phân khúc theo kết quả học **ngoài hoạt động đã được đánh giá**. Hậu quả là học viên bị lập hồ sơ/tiếp thị ngoài kỳ vọng. Giảm rủi ro bằng event theo dữ liệu tối thiểu, consumer approval, policy theo mục đích, quản lý ACL và negative test trước phát hành.
+> When adding a Marketing consumer to the `LearningProgressUpdated` topic while the topic still carries detailed grades, if the broker checks only topic-read permissions without purpose governance, marketing can build segments from grades **outside the assessed activity**. Consequently, learners face unexpected profiling/ad targeting. Mitigate via minimal-data events, consumer approvals, purpose policies, ACL governance, and pre-release negative tests.
 
-### 19.1. Các nhóm kịch bản nên rà soát
+### 19.1. Scenario Categories to Review
 
-1. **Disclosure:** dữ liệu tới người nhận không được phép hoặc người khác.
-2. **Purpose drift:** dữ liệu được dùng cho mục đích thứ cấp không có căn cứ/phạm vi thích hợp.
-3. **Overcollection:** thu nhiều trường hoặc theo dõi quá chi tiết.
-4. **Overretention:** bản sao dữ liệu tồn tại quá thời hạn/tiêu chí.
-5. **Linkability:** ghép các nguồn làm tăng khả năng nhận diện hoặc suy luận.
-6. **Inaccuracy:** dữ liệu sai/lỗi thời dẫn tới quyết định không phù hợp.
-7. **Loss of agency:** không thể biết, chọn, rút, phản đối hoặc thực hiện quyền.
-8. **Exclusion/unfair effect:** dữ liệu dẫn xuất ảnh hưởng cơ hội hoặc quyền lợi.
-9. **Governance gap:** không rõ bên kiểm soát, owner hoặc trách nhiệm vendor.
-10. **Recovery drift:** replay/restore làm quay lại dữ liệu/trạng thái không còn hiệu lực.
+1. **Disclosure:** data reaches unauthorized recipients or other people.
+2. **Purpose drift:** data used for secondary purposes lacking proper basis/scope.
+3. **Overcollection:** capturing extra fields or overly granular tracking.
+4. **Overretention:** copies persist past limits/criteria.
+5. **Linkability:** joining sources raises identification or inference power.
+6. **Inaccuracy:** flawed/stale data drives unsuitable decisions.
+7. **Loss of agency:** unable to know, choose, withdraw, object, or exercise rights.
+8. **Exclusion/unfair effect:** derived data impairs opportunities or benefits.
+9. **Governance gap:** unclear controller, owner, or vendor accountability.
+10. **Recovery drift:** replays/restores bring back invalid data/states.
 
-## 20. Chấm rủi ro: có ích nhưng không thay thế phán đoán
+## 20. Risk Scoring: Helpful Yet No Substitute for Judgment
 
-Có thể dùng một ma trận nội bộ gồm:
+An internal matrix can combine:
 
-- **Likelihood (L)**: khả năng kịch bản xảy ra trong bối cảnh kiểm soát, mức phức tạp và kinh nghiệm vận hành.
-- **Severity (S)**: mức độ tác động tới **quyền, tự do và lợi ích cá nhân**, xét loại dữ liệu, khả năng liên kết, nhóm dễ bị tổn thương, số người và thời gian tác động.
+- **Likelihood (L)**: probability the scenario occurs given controls, complexity, and operational experience.
+- **Severity (S)**: impact on **individual rights, freedoms, and interests**, weighing data types, linkability, vulnerable groups, headcount, and duration.
 
-### 20.1. Ví dụ thang mức 1–5
+### 20.1. Example 1–5 Scale
 
-| Mức | Khả năng xảy ra (L) | Tác động (S) đối với chủ thể |
+| Level | Likelihood (L) | Impact (S) on subjects |
 | --- | --- | --- |
-| 1 | Rất khó trong điều kiện hiện tại, có bằng chứng kiểm soát | Bất tiện ngắn, phạm vi rất hẹp |
-| 2 | Ít xảy ra, cần nhiều điều kiện đồng thời | Tác động hạn chế và có thể khắc phục |
-| 3 | Có thể xảy ra, phụ thuộc quy trình/hệ thống | Ảnh hưởng rõ đến kiểm soát dữ liệu hoặc quyền |
-| 4 | Dễ xảy ra trong một số luồng, điểm kiểm soát yếu | Tác động lớn, kéo dài hoặc tới nhóm dễ bị tổn thương |
-| 5 | Gần như chắc khi gặp luồng nhất định hoặc đã thấy lặp lại | Tổn hại nghiêm trọng/khó khắc phục, ảnh hưởng đáng kể |
+| 1 | Very unlikely under current conditions, with control evidence | Brief inconvenience, very narrow scope |
+| 2 | Unlikely, requires multiple simultaneous conditions | Limited, remediable impact |
+| 3 | Possible, depends on processes/systems | Clear effect on data control or rights |
+| 4 | Likely in certain flows, weak control points | Major, prolonged impact, or hits vulnerable groups |
+| 5 | Near certain in specific flows or observed repeatedly | Severe/hard-to-remediate harm, significant effects |
 
-Cách tính minh họa:
+Illustrative calculation:
 
 ```text
 inherent_score = likelihood_before_controls * severity
 residual_score = likelihood_after_controls  * severity_after_controls
 
-1..4   -> theo dõi thông thường
-5..9   -> cần kế hoạch giảm thiểu/owner
-10..14 -> cần review privacy/security cấp phù hợp
-15..25 -> không phát hành khi chưa xử lý và phê duyệt đúng quy trình
+1..4   -> routine monitoring
+5..9   -> mitigation plan/owner needed
+10..14 -> appropriate privacy/security review needed
+15..25 -> do not release before addressing and proper approval
 ```
 
-**Đây là thang giả định để học đánh giá**, không phải các ngưỡng pháp lý của Việt Nam, GDPR hay NIST. Nhân hai số thứ bậc chỉ để **xếp ưu tiên**, không tạo ra một xác suất chính xác. Nhiều rủi ro ràng buộc nguyên tắc xử lý hoặc ảnh hưởng nghiêm trọng **không thể được “chấp nhận” chỉ vì score thấp**.
+**This is a hypothetical scale for learning assessment**, not statutory thresholds of Vietnam, GDPR, or NIST. Multiplying two ordinal numbers serves solely to **prioritize**, never generating exact probabilities. Many risks involving statutory principles or severe harm **cannot be “accepted” just because a score is low**.
 
-### 20.2. Rủi ro gốc, kiểm soát và rủi ro còn lại
+### 20.2. Inherent Risk, Controls, and Residual Risk
 
-| Kịch bản | L trước | S trước | Kiểm soát đề xuất | L/S còn lại giả định |
+| Scenario | Pre-L | Pre-S | Proposed controls | Hypothetical residual L/S |
 | --- | ---: | ---: | --- | --- |
-| Marketing đọc topic tiến độ chứa điểm | 4 | 4 | Topic purpose-specific, policy ACL, payload allowlist | 2 / 3 |
-| Tenant A xuất dữ liệu B từ shared DB | 3 | 5 | RLS, backend auth, cross-tenant tests | 1 / 5 |
-| DLQ chứa bài nộp vô thời hạn | 4 | 3 | Redaction, TTL, owner, sweep và audit | 2 / 2 |
-| Restore làm hồi sinh hồ sơ đã xóa | 3 | 4 | Rights replay, restore gate, kiểm thử định kỳ | 1 / 3 |
-| Vendor AI giữ prompt ngoài mục đích | 3 | 5 | Data minimization, hợp đồng, cơ chế cấu hình/kiểm chứng | 2 / 4 |
+| Marketing reads progress topic with grades | 4 | 4 | Purpose-specific topics, policy ACLs, payload allowlist | 2 / 3 |
+| Tenant A exports B's data from shared DB | 3 | 5 | RLS, backend auth, cross-tenant tests | 1 / 5 |
+| DLQ holds submissions indefinitely | 4 | 3 | Redaction, TTL, owner, sweep, and audit | 2 / 2 |
+| Restore resurrects deleted profiles | 3 | 4 | Rights replay, restore gate, periodic testing | 1 / 3 |
+| AI vendor keeps prompts beyond purpose | 3 | 5 | Data minimization, contract, config/verification mechanism | 2 / 4 |
 
-Các con số **hoàn toàn minh họa**, phải được thay bằng dữ liệu và phương pháp của tổ chức. Không có biện pháp nào được coi là hiệu quả chỉ vì đã ghi tên trên slide; cần **kiểm chứng vận hành**.
+Numbers are **purely illustrative**, to be replaced by organizational data and methods. No control counts as effective simply from appearing on a slide; **operational verification** is required.
 
-## 21. Kiểm soát Privacy by Design theo các lớp kiến trúc
+## 21. Privacy by Design Controls Across Architectural Layers
 
-| Lớp | Kiểm soát chủ chốt | Bằng chứng |
+| Layer | Key controls | Evidence |
 | --- | --- | --- |
-| Product/purpose | Purpose registry, lawful review, thông báo đúng hoạt động | Hồ sơ mục đích và approval |
-| UI/consent | Lựa chọn theo mục đích, không tự bật hoạt động cần consent | UX và network tests |
-| API/gateway | Identity, tenant/purpose policy, trường dữ liệu tối thiểu | Auth tests, access logs có bảo vệ |
-| Data model | Owner, classification, source of record, retention | Schema review, inventory |
-| Event | Allowlist payload, topic ACL, consumer approval, TTL/DLQ | Schema contract, replay test |
-| ETL/analytics | Lineage, purpose-specific datasets, column/RLS | Pipeline tests, access review |
-| Cloud/IAM | Least privilege, region/transfer map, secret management | IaC diff và review |
-| AI/ML | Giới hạn input, output, mục đích, vendor và quyền | Data card/model assessment |
-| Vendor | Data processing terms, recipient scope, rights cooperation | Hợp đồng, result evidence |
+| Product/purpose | Purpose registry, lawful review, accurate notices | Purpose records and approvals |
+| UI/consent | Per-purpose choice, never auto-enable consent-needing flows | UX and network tests |
+| API/gateway | Identity, tenant/purpose policy, minimal data fields | Auth tests, protected access logs |
+| Data model | Owner, classification, source of record, retention | Schema reviews, inventory |
+| Events | Allowlist payloads, topic ACLs, consumer approvals, TTL/DLQ | Schema contracts, replay tests |
+| ETL/analytics | Lineage, purpose-specific datasets, column/RLS | Pipeline tests, access reviews |
+| Cloud/IAM | Least privilege, region/transfer maps, secret management | IaC diffs and reviews |
+| AI/ML | Limit inputs, outputs, purposes, vendors, and rights | Data cards/model assessments |
+| Vendor | Data processing terms, recipient scope, rights cooperation | Contracts, result evidence |
 | Lifecycle | Deletion/rectification, backup restore, retention | End-to-end rights tests |
-| Observability | Không log payload nhạy cảm, TTL, phân quyền | Log sampling/scan kiểm soát |
-| Operations | Incident response, drift monitoring, owner | Dashboards và runbooks |
+| Observability | Never log sensitive payloads, TTL, permissions | Log sampling/control scans |
+| Operations | Incident response, drift monitoring, owners | Dashboards and runbooks |
 
-**Defense in depth** giúp khi một lớp lỗi không tự động làm toàn bộ luồng vượt phạm vi. Tuy nhiên, không nên thêm nhiều lớp thu log dữ liệu chỉ để chứng minh đã quản trị.
+**Defense in depth** keeps one failing layer from letting the entire flow break boundaries. Still, avoid adding extra data-logging layers just to prove governance.
 
-## 22. Hồ sơ quyết định kiến trúc và hồ sơ đánh giá rủi ro
+## 22. Architecture Decision Records and Risk Assessment Records
 
-Một thay đổi cần có **Architecture Decision Record (ADR)** liên kết với hồ sơ rủi ro privacy. ADR trả lời *vì sao chọn kiến trúc*, còn đánh giá privacy trả lời *tác động tới cá nhân và điều kiện xử lý*.
+A change needs an **Architecture Decision Record (ADR)** linked to its privacy risk dossier. The ADR answers *why this architecture*, while privacy assessment answers *impacts on individuals and processing conditions*.
 
-### 22.1. Mẫu YAML giả lập cho hồ sơ thay đổi
+### 22.1. Hypothetical YAML Template for Change Records
 
 ```yaml
 changeId: ARCH-PRIV-008
-title: "Di chuyển sự kiện học tập sang event bus và warehouse"
+title: "Migrate learning events to event bus and warehouse"
 version: 2
 architectureBefore: "learning-service -> operational-db"
 architectureAfter: "learning-service -> broker -> etl -> warehouse"
@@ -637,11 +637,11 @@ release:
   evidenceRefs: []
 ```
 
-**Không được coi `approved` trong YAML là kết luận hợp lệ nếu không có quy trình phê duyệt thật.** Đây là mẫu học tập. Một hồ sơ pháp lý bắt buộc phải theo biểu mẫu và thủ tục tương ứng của luật áp dụng, không được thay bằng ADR này.
+**Never treat `approved` in YAML as valid without a real approval workflow.** This is an instructional template. Statutory filings must follow exact forms and procedures under applicable law, never substituted with this ADR.
 
-### 22.2. Liên kết evidence
+### 22.2. Linking Evidence
 
-Nên truy vết:
+Trace:
 
 ```text
 Architecture Change
@@ -656,51 +656,51 @@ Architecture Change
   -> Runtime Monitoring / Reassessment
 ```
 
-Mỗi mũi tên là một câu hỏi kiểm chứng. Một thay đổi có thể bị **chặn phát hành** vì thiếu bằng chứng, không chỉ vì phát hiện lỗ hổng đã khai thác.
+Every arrow is a verification question. A change can be **blocked from release** for missing evidence, not just for discovered exploitable flaws.
 
-## 23. Tích hợp đánh giá vào SDLC và CI/CD
+## 23. Integrating Assessment into SDLC and CI/CD
 
-### 23.1. Điểm kiểm soát trước merge
+### 23.1. Pre-Merge Checkpoints
 
-Khi PR thay đổi schema, event, IAM, SDK, cấu hình region hoặc retention, có thể tự động yêu cầu khai báo:
+When a PR alters schemas, events, IAM, SDKs, region configs, or retention, automatically require declarations:
 
-- Có thêm **data class** mới không?
-- Có thêm **purpose** mới hoặc consumer mới không?
-- Có đưa dữ liệu qua ranh giới tổ chức/địa lý không?
-- Có thay đổi quyền dịch vụ hoặc tenant isolation không?
-- Có phát sinh bản sao/TTL/backup mới không?
-- Có ảnh hưởng truy cập, sửa, xóa, hạn chế, phản đối hay đồng ý không?
-- Có cập nhật data map, notice, hợp đồng vendor và đánh giá tác động khi cần không?
+- Added a new **data class**?
+- Added a new **purpose** or new consumer?
+- Moves data across organizational/geographic boundaries?
+- Alters service permissions or tenant isolation?
+- Introduces new copies/TTLs/backups?
+- Affects access, rectification, erasure, restriction, objection, or consent?
+- Updated data maps, notices, vendor contracts, and impact assessments where needed?
 
-Tự động hóa có thể **phát hiện dấu hiệu**; quyết định pháp lý/rủi ro cần owner phù hợp.
+Automation can **detect signals**; legal/risk decisions require proper owners.
 
-### 23.2. Các gate theo vòng đời
+### 23.2. Lifecycle Gates
 
 ```mermaid
 flowchart TD
-    A["Design/ADR + change manifest"] --> B["Data-flow diff và trigger screening"]
-    B --> C{"Có delta liên quan privacy?"}
-    C -->|"Không có, đã chứng minh"| D["Lưu evidence và review theo mức cần"]
-    C -->|"Có hoặc chưa rõ"| E["Privacy risk assessment + legal review"]
-    E --> F["Controls, owners và residual risk"]
+    A["Design/ADR + change manifest"] --> B["Data-flow diff and trigger screening"]
+    B --> C{"Privacy-relevant delta?"}
+    C -->|"None, proven"| D["Store evidence and review as needed"]
+    C -->|"Yes or unclear"| E["Privacy risk assessment + legal review"]
+    E --> F["Controls, owners, and residual risk"]
     F --> G["Schema/IaC/API/DSAR tests"]
-    G --> H{"Điều kiện phát hành đã đạt?"}
-    H -->|"Chưa"| I["Sửa thiết kế, giảm dữ liệu hoặc dừng scope"]
+    G --> H{"Release conditions met?"}
+    H -->|"No"| I["Fix design, minimize data, or cut scope"]
     I --> E
-    H -->|"Có"| J["Phê duyệt / canary / release"]
+    H -->|"Yes"| J["Approve / canary / release"]
     J --> K["Runtime monitoring + drift + incident response"]
-    K --> L{"Có thay đổi rủi ro/mục đích?"}
-    L -->|"Có"| E
-    L -->|"Không"| D
+    K --> L{"Risk/purpose changed?"}
+    L -->|"Yes"| E
+    L -->|"No"| D
 ```
 
-### 23.3. Canary không phải lý do bỏ qua nghĩa vụ trước xử lý
+### 23.3. Canaries Do Not Excuse Pre-Processing Obligations
 
-Có thể dùng canary để kiểm chứng hành vi runtime với dữ liệu thử nghiệm hoặc phạm vi được phép. Nhưng **không dùng dữ liệu cá nhân thật để thử một hoạt động chưa có căn cứ hoặc kiểm soát bắt buộc**. Canary phục vụ xác minh kỹ thuật **sau** khi các điều kiện áp dụng cho hoạt động đó đã được đáp ứng.
+Canaries can verify runtime behavior with synthetic data or permitted scopes. Yet **never use real personal data to test an activity lacking legal basis or mandatory controls**. Canaries serve technical verification **after** conditions for that activity have been met.
 
-## 24. Ví dụ TypeScript: phát hiện delta cần review
+## 24. TypeScript Example: Detecting Deltas Needing Review
 
-Đoạn mã sau chỉ là **screening hỗ trợ**, không tự chấm tuân thủ pháp luật.
+The code below is solely a **screening helper**, not an automated compliance grader.
 
 ```ts
 type ArchitectureManifest = {
@@ -767,16 +767,16 @@ function screenArchitectureChange(
 }
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- Số `ttlDays` không phản ánh đủ chính sách xóa, bản sao và điều kiện lưu trữ.
-- Manifest có thể không đầy đủ hoặc không đúng runtime; cần đối chiếu IaC, code, network flows.
-- Hàm chỉ thấy thay đổi tập hợp, không phát hiện **giảm quyền nhưng làm sai chức năng**, thay recipient giữ tên cũ nhưng đổi vai trò, hoặc ý nghĩa purpose thay đổi dù ID không đổi.
-- Thêm region không tự chứng minh có chuyển dữ liệu xuyên biên giới; đó là **trigger cần xác minh**.
-- Tính khả thi của DSAR và ảnh hưởng tới người dùng không thể suy ra từ manifest đơn giản.
-- Không tự gọi `screenArchitectureChange` từ input client để cho phép phát hành; cần manifest có nguồn và quyền phê duyệt tin cậy.
+- `ttlDays` alone fails to reflect full deletion policies, copies, and storage conditions.
+- Manifests may be incomplete or out of sync with runtime; cross-check IaC, code, network flows.
+- Function sees only set changes, missing **reduced permissions breaking functionality**, swapped recipient roles keeping old names, or purpose drift without ID changes.
+- Adding a region does not prove a cross-border transfer occurs; it is a **trigger to verify**.
+- DSAR feasibility and user impacts cannot be inferred from simple manifests.
+- Never invoke `screenArchitectureChange` on client inputs to authorize release; manifests need trusted provenance and approval permissions.
 
-### 24.1. Kiểm thử Vitest minh họa
+### 24.1. Illustrative Vitest Tests
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -816,298 +816,298 @@ describe("architecture privacy screening", () => {
 
   it("does not manufacture a legal conclusion", () => {
     expect(screenArchitectureChange(before, before)).toEqual([]);
-    // Không có trigger trong manifest không chứng minh
-    // đã kiểm tra mọi hoạt động thực tế.
+    // No triggers in manifest does not prove
+    // all real-world activities were verified.
   });
 });
 ```
 
-Test chỉ chứng minh hàm phát hiện một vài dấu hiệu. Cần thêm **integration tests**, diff event schema, IAM, cấu hình vendor, data map, chính sách quyền và runtime payload.
+Tests prove only that the helper spots a few flags. Add **integration tests**, event schema diffs, IAM, vendor configs, data maps, permission policies, and runtime payload checks.
 
-## 25. Kiểm thử quyền riêng tư sau khi thay kiến trúc
+## 25. Privacy Testing After Architectural Changes
 
-Một đội có thể có 100% unit test pass và không thấy CVE, nhưng vẫn sai dữ liệu/mục đích vì **kiểm thử không quan sát đúng luồng**.
+A team can have 100% passing unit tests and zero CVEs yet still mishandle data/purposes because **tests fail to observe actual flows**.
 
-### 25.1. Ma trận test tình huống
+### 25.1. Scenario Test Matrix
 
-| ID | Thay đổi hoặc sự cố | Kết quả cần chứng minh |
+| ID | Change or incident | Result to prove |
 | --- | --- | --- |
-| ARCH-01 | Tách Learning API thành microservice | Không mở rộng trường hoặc bên nhận ngoài phạm vi |
-| ARCH-02 | Service mới dùng account đọc toàn database | Có least privilege và giới hạn dữ liệu cần thiết |
-| ARCH-03 | Consumer Marketing được thêm vào topic điểm học | Policy chặn purpose không được phê duyệt |
-| ARCH-04 | Event schema bổ sung số điện thoại | Schema/data-review gate phát hiện |
-| ARCH-05 | Topic có TTL mới dài hơn | Trigger retention review và cập nhật hồ sơ khi cần |
-| ARCH-06 | DLQ lưu payload bài làm | Redaction, retention, quyền truy cập và xử lý lỗi |
-| ARCH-07 | Replay event cũ sau rút đồng ý | Không tái tạo xử lý ngoài scope hiệu lực |
-| ARCH-08 | Event đến sai thứ tự | Quyết định quyền/consent mới không bị ghi đè |
-| ARCH-09 | Một consumer xử lý event hai lần | Idempotency, không tạo bản sao vô hạn |
-| ARCH-10 | Analytics nối điểm với email cho quảng cáo | Chỉ thực hiện nếu mục đích/điều kiện được đánh giá |
-| ARCH-11 | Warehouse dùng `SELECT *` | Contract test chặn trường mới ngoài allowlist |
-| ARCH-12 | Bảng phân tích chỉ có pseudonym | Đánh giá khả năng liên kết, không tự coi ẩn danh |
-| ARCH-13 | Tenant A truy vấn dữ liệu B qua BI | Bị chặn và audit thích hợp |
-| ARCH-14 | Cache key thiếu tenant | Test phát hiện dữ liệu chéo tổ chức |
-| ARCH-15 | Object URL thiếu scope/thời hạn | Không cho truy cập trái quyền |
-| ARCH-16 | Thêm cloud region hoặc log sink | Có bản đồ vị trí xử lý và đánh giá luật/chia sẻ |
-| ARCH-17 | Backup được tạo ở vùng mới | Snapshot/retention/restore nằm trong inventory |
-| ARCH-18 | Vendor AI nhận nội dung ticket nhạy cảm | Chặn dữ liệu thừa, đánh giá mục đích và bên nhận |
-| ARCH-19 | Embedding lưu metadata liên kết học viên | Xem là dữ liệu có thể liên kết, bảo vệ phù hợp |
-| ARCH-20 | Model tạo nhãn ảnh hưởng học bổng | Review hậu quả, nguồn, minh bạch và quyền tương ứng |
-| ARCH-21 | SDK quảng cáo tự gửi event trước lựa chọn cần thiết | Không truyền dữ liệu ngoài điều kiện |
-| ARCH-22 | Người dùng tắt tiếp thị sau khi job xếp hàng | Worker kiểm tra trạng thái hiệu lực ở điểm dùng |
-| ARCH-23 | Xóa ở DB nhưng còn trong feature store | Đối soát chưa hoàn tất, khắc phục |
-| ARCH-24 | Restore snapshot trước yêu cầu xóa | Áp dụng lại xử lý quyền mới trước phục vụ |
-| ARCH-25 | Email ở CRM được sửa nhưng event cũ ghi ngược | Version/correction event chặn stale update |
-| ARCH-26 | Trace mới ghi Authorization token | Có redaction trước khi gửi, giám sát và phản ứng |
-| ARCH-27 | Search index giữ hồ sơ đã hạn chế | Kiểm soát sử dụng và cập nhật ở điểm truy vấn |
-| ARCH-28 | Xuất báo cáo cho đối tác mới | Vai trò, mục đích, loại dữ liệu và phạm vi được duyệt |
-| ARCH-29 | Bên nhận xác nhận “đã tiếp nhận” yêu cầu xóa | Không tự coi là đã thực thi/đối soát |
-| ARCH-30 | Một service mới chưa có owner/data map | Gate yêu cầu hoàn thiện inventory |
-| ARCH-31 | Copy UI nói không chia sẻ nhưng có flow mới | Review minh bạch và sửa trước khi xử lý |
-| ARCH-32 | Client gửi `purposeId` giả để vượt policy | Backend xác minh và không dùng mục đích tự khai |
-| ARCH-33 | Học viên là trẻ em và dữ liệu vào feature mới | Đánh giá bảo vệ bổ sung và quyền đại diện |
-| ARCH-34 | Thay đổi kiến trúc được gắn “infra-only” | Diff dữ liệu/ACL/event phát hiện tác động thật |
-| ARCH-35 | CI pass nhưng production vendor ghi dữ liệu ngoài chính sách | Runtime monitoring cảnh báo và dừng flow phù hợp |
-| ARCH-36 | Một nguồn phân tích không có connector DSAR | Đánh giá rủi ro thực thi quyền trước go-live |
-| ARCH-37 | Canary có dữ liệu thật trước khi hoàn tất review | Chặn xử lý chưa đáp ứng điều kiện |
-| ARCH-38 | Event log chứa thông tin người thứ ba trong bài nhóm | Giới hạn, che dữ liệu và tránh tiết lộ |
-| ARCH-39 | Bỏ vendor cũ nhưng snapshot/export còn | Offboarding và retention/rights được kiểm chứng |
-| ARCH-40 | Thêm báo cáo aggregate nhóm rất nhỏ | Đánh giá khả năng tái nhận diện và ngưỡng phù hợp |
+| ARCH-01 | Split Learning API into microservice | No out-of-scope fields or recipients added |
+| ARCH-02 | New service uses full-DB read account | Least privilege and needed-data limits enforced |
+| ARCH-03 | Marketing consumer added to study-grade topic | Policy blocks unapproved purpose |
+| ARCH-04 | Event schema adds phone number | Schema/data-review gate catches it |
+| ARCH-05 | Topic receives longer TTL | Triggers retention review and updates records if needed |
+| ARCH-06 | DLQ stores submission payloads | Redaction, retention, access rights, error handling |
+| ARCH-07 | Replay old events post consent withdrawal | Does not recreate out-of-scope processing |
+| ARCH-08 | Events arrive out of order | Newer rights/consent decisions not overwritten |
+| ARCH-09 | Consumer processes event twice | Idempotency; no unbounded copies created |
+| ARCH-10 | Analytics joins grades with email for ads | Runs only if purpose/conditions assessed |
+| ARCH-11 | Warehouse runs `SELECT *` | Contract test blocks fields outside allowlist |
+| ARCH-12 | Analytics table has pseudonyms only | Linkability assessed, never assumed anonymous |
+| ARCH-13 | Tenant A queries B's data via BI | Blocked and properly audited |
+| ARCH-14 | Cache key omits tenant | Test catches cross-organization data |
+| ARCH-15 | Object URL lacks scope/expiry | Unauthorized access denied |
+| ARCH-16 | Added cloud region or log sink | Processing location map and law/sharing check |
+| ARCH-17 | Backups created in new region | Snapshots/retention/restores inventoried |
+| ARCH-18 | AI vendor receives sensitive tickets | Excess data blocked, purpose and recipient assessed |
+| ARCH-19 | Embeddings store learner-linking metadata | Treated as linkable data, protected properly |
+| ARCH-20 | Model creates scholarship-affecting labels | Consequences, provenance, transparency, and rights reviewed |
+| ARCH-21 | Ad SDK auto-fires events before choice | No transmission outside conditions |
+| ARCH-22 | User disables marketing after job queued | Worker checks active state at execution time |
+| ARCH-23 | Deleted in DB yet remains in feature store | Incomplete reconciliation flagged and fixed |
+| ARCH-24 | Restore snapshot predating deletion request | Re-apply newer rights actions before serving |
+| ARCH-25 | CRM email updated yet old event overwrites | Versioning/correction events block stale updates |
+| ARCH-26 | New trace logs Authorization token | Pre-emission redaction, monitoring, and response |
+| ARCH-27 | Search index keeps restricted profiles | Query-time usage and updates controlled |
+| ARCH-28 | Export report to new partner | Role, purpose, data type, and approved scope |
+| ARCH-29 | Recipient acks “received” deletion request | Never equated to executed/reconciled |
+| ARCH-30 | New service lacks owner/data map | Gate demands inventory completion |
+| ARCH-31 | UI copy says no sharing yet new flow exists | Transparency reviewed and fixed before processing |
+| ARCH-32 | Client sends spoofed `purposeId` to bypass policy | Backend verifies; never trusts self-declared purpose |
+| ARCH-33 | Learners include children and data enters new features | Extra safeguards and representative rights assessed |
+| ARCH-34 | Architectural change labeled “infra-only” | Data/ACL/event diffs catch real impact |
+| ARCH-35 | CI passes yet prod vendor logs out-of-policy data | Runtime monitoring alerts and halts flow |
+| ARCH-36 | Analytics store lacks DSAR connector | Rights execution risk assessed pre-go-live |
+| ARCH-37 | Canary uses real data before review finishes | Processing blocked until conditions met |
+| ARCH-38 | Event log captures third-party info in group work | Restricted, redacted, disclosure avoided |
+| ARCH-39 | Dropped old vendor yet snapshots/exports remain | Offboarding and retention/rights verified |
+| ARCH-40 | Added tiny-group aggregate report | Re-identification potential and thresholds assessed |
 
-**Với mỗi test** phải có điều kiện trước, dữ liệu giả lập, bản kiến trúc/policy, hành động, expected behavior và bằng chứng từ **đích thực thi thật**. Một test chỉ nhìn HTTP 200 không chứng minh consumer, vendor, logs hoặc backup đã tuân thủ.
+**Each test** needs preconditions, synthetic data, architecture/policy spec, action, expected behavior, and evidence from **real execution sinks**. Checking only HTTP 200 proves nothing about consumers, vendors, logs, or backups.
 
-## 26. Case study: monolith → event-driven analytics → AI gợi ý
+## 26. Case Study: Monolith → Event-Driven Analytics → AI Recommendations
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Nền tảng A có khoảng nhiều khóa học và đang muốn cung cấp dashboard tiến độ. Hệ thống cũ:
+Platform A runs many courses and wants a progress dashboard. Legacy system:
 
-- Learning DB giữ bài làm, điểm, danh sách khóa;
-- Một báo cáo nội bộ tổng hợp số học viên hoàn thành;
-- Bộ phận hỗ trợ chỉ xem thông tin được phân quyền;
-- Quyền sửa/xóa được thực hiện tại một workflow đơn giản.
+- Learning DB holds submissions, grades, course lists;
+- One internal report aggregates learner completion counts;
+- Support views only role-authorized info;
+- Edit/delete rights execute via a simple workflow.
 
-Thiết kế mới đề xuất:
+Proposed new design:
 
-1. Phát `LearningEvent` sau mỗi hoạt động.
-2. Gửi toàn bộ event qua broker.
-3. Nạp vào warehouse để BI.
-4. Tạo feature học tập theo cá nhân.
-5. Gửi feature và một phần nội dung ticket tới vendor AI để gợi ý.
-6. Dùng cùng feature cho CRM quảng cáo.
-7. Giữ mọi event “để dễ đào tạo mô hình sau này”.
+1. Emit `LearningEvent` after every activity.
+2. Push all events through a broker.
+3. Ingest into warehouse for BI.
+4. Build per-individual learning features.
+5. Send features and partial ticket contents to an AI vendor for recommendations.
+6. Feed the same features to CRM advertising.
+7. Retain all events “to easily train models later”.
 
-### 26.2. Phân tích theo nhóm rủi ro
+### 26.2. Analysis by Risk Category
 
-| Rủi ro | Điều kiện gây ra | Ảnh hưởng tới chủ thể |
+| Risk | Causing condition | Impact on subjects |
 | --- | --- | --- |
-| Mở rộng mục đích | Gợi ý học + CRM quảng cáo cùng nguồn | Lập hồ sơ ngoài kỳ vọng |
-| Thu thừa | Toàn bộ nội dung ticket trong event | Lộ ngữ cảnh nhạy cảm, xử lý quá mức |
-| Linkability | Student ID ổn định ở mọi pipeline | Ghép học tập, hành vi và liên hệ |
-| Overretention | Giữ event vô thời hạn | Dữ liệu tiếp tục tồn tại sau hết mục đích |
-| Bên nhận mới | Vendor AI | Chia sẻ không được giải thích/đánh giá |
-| Quyền chủ thể | Feature store không hỗ trợ tìm/xóa theo subject | Khó thực hiện yêu cầu xóa/sửa/hạn chế |
-| Observability | Trace log cả prompt/ticket | Bản sao nhạy cảm khác ngoài data map |
-| Replay/restore | Event cũ nạp lại dữ liệu | Dữ liệu đã xử lý quyền bị tái sinh |
-| Bảo vệ trẻ em | Có học viên nhỏ tuổi | Hậu quả nghiêm trọng và yêu cầu bảo vệ bổ sung |
+| Purpose expansion | Study advice + CRM ads share one source | Unexpected profiling |
+| Overcollection | Full ticket text inside events | Sensitive context exposed, excessive processing |
+| Linkability | Stable Student ID across all pipelines | Joins learning, behavior, and contact data |
+| Overretention | Keeping events indefinitely | Data persists past purpose expiration |
+| New recipients | AI vendor | Unexplained/unassessed sharing |
+| Subject rights | Feature store lacks per-subject search/delete | Hard to fulfill delete/fix/restrict requests |
+| Observability | Traces log prompts/tickets | Extra sensitive copies outside data map |
+| Replay/restore | Old events re-ingest data | Rights-processed data resurrected |
+| Children's protection | Minor learners present | Severe consequences and extra protective duties |
 
-### 26.3. Thiết kế lại theo Privacy by Design
+### 26.3. Privacy by Design Redesign
 
-**Phương án đề xuất:**
+**Proposed approach:**
 
-1. Xác định **mục đích riêng** cho dashboard tiến độ, gợi ý học, quảng cáo; đánh giá căn cứ/điều kiện xử lý và sự cần thiết trước.
-2. Dùng event schema **tối thiểu** cho tiến độ: mã chủ thể theo scope, course ID, loại hoạt động và thời gian cần thiết; không đưa toàn ticket vào.
-3. Xây **một luồng aggregate** cho báo cáo lớp và **luồng có định danh** chỉ khi mục đích cần, có quyền phù hợp.
-4. Tạo data lineage từ nguồn, broker, warehouse, feature store, AI tới mọi bên nhận.
-5. Giới hạn vendor AI theo loại dữ liệu, mục đích, retention, quyền và hợp đồng.
-6. **Tách CRM quảng cáo** khỏi gợi ý học; không dùng cùng feature tự động khi chưa có điều kiện và lựa chọn tương ứng.
-7. Định nghĩa TTL, xử lý DLQ và retention cho broker/warehouse/feature, backup và file export.
-8. Có workflow DSAR xuyên hệ thống; áp dụng version, restriction/consent gates ở consumer, backfill và restore.
-9. Thử với dữ liệu giả lập, đánh giá tác động và kiểm chứng payload runtime trước khi bật cho dữ liệu thật.
-10. Rà soát thông báo quyền riêng tư và UI theo đúng những luồng đã được duyệt.
+1. Define **separate purposes** for progress dashboard, study recommendations, ads; assess legal basis/conditions and necessity upfront.
+2. Use a **minimal** progress event schema: scoped subject ID, course ID, activity type, needed timestamp; keep full tickets out.
+3. Build **one aggregate flow** for class reports and an **identifiable flow** only when needed for purpose with proper permissions.
+4. Establish data lineage across sources, broker, warehouse, feature store, AI, and all recipients.
+5. Bound the AI vendor by data types, purposes, retention, rights, and contracts.
+6. **Separate CRM ads** from study recommendations; never auto-share features lacking matching conditions and choice.
+7. Define TTLs, DLQ handling, and retention for broker/warehouse/features, backups, and exports.
+8. Build cross-system DSAR workflows; enforce versions, restriction/consent gates in consumers, backfills, and restores.
+9. Test with synthetic data, assess impact, and verify runtime payloads before enabling real data.
+10. Align privacy notices and UI strictly with approved flows.
 
-### 26.4. Quyết định phát hành
+### 26.4. Release Decision
 
-**Không nên phát hành phạm vi đầy đủ** nếu vẫn còn:
+**Do not ship full scope** if any remain:
 
-- Một consumer chưa rõ mục đích hoặc quyền;
-- Vendor chưa có trách nhiệm/dữ liệu/region được đánh giá;
-- Sự kiện chứa dữ liệu thừa và retention vô thời hạn;
-- Không thể thực hiện quyền trên feature store;
-- Không thể chứng minh SDK/queue/pipeline tuân theo thay đổi lựa chọn;
-- Chưa có kết luận/approval rủi ro cần thiết.
+- A consumer lacking clear purpose or permissions;
+- Vendor lacking assessed liability/data/regions;
+- Events carrying excess fields and infinite retention;
+- Inability to execute rights on feature store;
+- Inability to prove SDK/queue/pipeline honors choice changes;
+- Missing required risk conclusions/approvals.
 
-Có thể **giảm phạm vi** bằng cách chỉ triển khai dashboard tổng hợp không liên kết cá nhân, chưa chuyển dữ liệu cho AI/CRM và chưa tạo feature rủi ro cao, **nếu phương án thu hẹp đã đáp ứng điều kiện áp dụng**. Đây là phương pháp giảm rủi ro bằng kiến trúc, không phải chỉ thêm một policy document.
+Can **reduce scope** by shipping only non-identifying aggregate dashboards while withholding AI/CRM transfers and high-risk features, **provided the narrowed option meets applicable conditions**. That is architectural risk reduction, not merely writing another policy document.
 
-## 27. Giám sát sau phát hành: rủi ro đổi theo thời gian
+## 27. Post-Release Monitoring: Risk Shifts Over Time
 
-Một thiết kế được duyệt hôm nay có thể lệch sau một tháng do consumer mới, SDK update, vendor config hoặc nhu cầu sản phẩm.
+A design approved today can drift a month later via new consumers, SDK updates, vendor configs, or product demands.
 
-### 27.1. Theo dõi drift
+### 27.1. Tracking Drift
 
-- **Schema drift:** trường PII mới xuất hiện trong event/ETL/API.
-- **Recipient drift:** endpoint/bucket/region mới nhận dữ liệu.
-- **Purpose drift:** consumer mới hoặc join giữa các purpose.
-- **Permission drift:** quyền IAM tăng hoặc RLS bị vô hiệu.
-- **Retention drift:** TTL đổi, DLQ tăng, snapshot bị giữ thêm.
-- **Identity drift:** xuất hiện ID toàn cục cho phép nối cross-context.
-- **Rights drift:** tỷ lệ DSAR lỗi tại hệ thống mới; dữ liệu bị hồi sinh.
-- **Documentation drift:** data map, notice, hồ sơ tác động không khớp runtime.
+- **Schema drift:** new PII fields appearing in events/ETL/APIs.
+- **Recipient drift:** new endpoints/buckets/regions receiving data.
+- **Purpose drift:** new consumers or cross-purpose joins.
+- **Permission drift:** IAM permissions rising or RLS disabled.
+- **Retention drift:** TTL altered, DLQ growing, snapshots retained longer.
+- **Identity drift:** global IDs appearing, enabling cross-context joins.
+- **Rights drift:** DSAR failure rate in new systems; data resurrected.
+- **Documentation drift:** data maps, notices, impact records mismatching runtime.
 
-### 27.2. Chỉ số vận hành
+### 27.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| Tỷ lệ thay đổi có privacy screening | Độ bao phủ review | Screening không chứng minh tuân thủ |
-| Số flow chưa có owner/purpose | Lỗ hổng governance | Cần rà soát cả những flow chưa biết |
-| Số trường nhạy cảm ngoài schema allowlist | Phát hiện thu thừa | Cần kiểm tra false positive/negative |
-| Số consumer mới chưa review | Nguy cơ purpose drift | Phải kiểm tra quyền vận hành thật |
-| Số bản sao/quy tắc retention chưa xác minh | Nguy cơ giữ quá hạn | Inventory có thể lỗi thời |
-| Số request quyền chưa đối soát | Khả năng đáp ứng quyền | Không chỉ tính ticket đã đóng |
-| Số lỗi tenant isolation | Tách dữ liệu không đủ | Không chờ tới khi có dữ liệu thật bị lộ |
-| Số lần replay/restore làm hồi sinh dữ liệu | Chất lượng lifecycle | Cần test định kỳ |
-| Tỷ lệ rủi ro còn lại có owner và hạn xử lý | Tính trách nhiệm | Không đồng nghĩa rủi ro đã giảm |
-| Tỷ lệ payload runtime khớp registry | Tính nhất quán dữ liệu/mục đích | Phải kiểm tra mẫu và các môi trường phù hợp |
+| Changes with privacy screening rate | Review coverage | Screening does not prove compliance |
+| Flows lacking owner/purpose | Governance gaps | Must also hunt unknown flows |
+| Sensitive fields outside schema allowlist | Overcollection detection | Check false positives/negatives |
+| Unreviewed new consumers | Purpose drift risk | Verify actual operational permissions |
+| Unverified copies/retention rules | Overretention risk | Inventories can go stale |
+| Unreconciled rights requests | Rights fulfillment capacity | Do not count closed tickets alone |
+| Tenant isolation failures | Insufficient data separation | Do not wait for real data leaks |
+| Replay/restore data resurrections | Lifecycle quality | Test periodically |
+| Residual risks with owners and deadlines | Accountability | Does not mean risk dropped |
+| Runtime payloads matching registry | Data/purpose consistency | Sample across proper environments |
 
-**Đừng đo quá mức hành vi của từng học viên để giám sát privacy.** Ưu tiên metadata kỹ thuật, kiểm thử tổng hợp và sự kiện quản trị có giới hạn.
+**Do not over-monitor individual learner behavior just to monitor privacy.** Prefer technical metadata, synthetic tests, and bounded governance events.
 
-## 28. Khi kiểm soát thất bại: quy trình phản ứng
+## 28. When Controls Fail: Response Workflow
 
-Ví dụ giám sát phát hiện một consumer mới đã nhận điểm học và email cho mục đích không được đánh giá:
+Suppose monitoring detects a new consumer received study grades and emails for an unassessed purpose:
 
-1. **Giới hạn luồng:** vô hiệu consumer/ACL hoặc dừng truyền dữ liệu ngoài scope khi an toàn và phù hợp.
-2. **Bảo toàn bằng chứng tối thiểu:** lưu mốc, schema, endpoint, số bản ghi và phạm vi ảnh hưởng có kiểm soát.
-3. **Xác định sự thật:** những chủ thể, dữ liệu, bên nhận, mục đích và thời gian nào bị ảnh hưởng?
-4. **Đánh giá privacy + security + pháp lý:** có phải sự cố bảo vệ dữ liệu, nghĩa vụ thông báo hay vi phạm điều kiện xử lý không?
-5. **Khắc phục dữ liệu:** ngừng xử lý, xóa/hạn chế/điều phối bên nhận và xử lý bản sao theo quy định.
-6. **Xem quyền chủ thể:** có người yêu cầu rút, phản đối, xóa hoặc sửa bị ảnh hưởng không?
-7. **Sửa gốc kiến trúc:** policy và consumer approval, schema gating, data map, IAM, retention.
-8. **Kiểm thử hồi quy:** tái tạo tình huống với dữ liệu giả lập, kiểm chứng không còn luồng sai.
-9. **Cập nhật đánh giá tác động/hồ sơ nếu áp dụng:** ghi điều kiện, hậu quả và kiểm soát mới.
-10. **Phản hồi/đối soát:** theo dõi biện pháp khắc phục thật, không coi “đã gửi lệnh” là xong.
+1. **Contain flow:** disable consumer/ACL or halt out-of-scope transmission when safe and appropriate.
+2. **Preserve minimal evidence:** log timestamps, schema, endpoint, record counts, and affected scope securely.
+3. **Establish facts:** which subjects, data, recipients, purposes, and timeframes were affected?
+4. **Assess privacy + security + legal:** is it a data protection incident, notification duty, or breach of processing conditions?
+5. **Remediate data:** halt processing, delete/restrict/coordinate recipients, and handle copies per rules.
+6. **Review subject rights:** were people with active withdrawals, objections, deletions, or corrections impacted?
+7. **Fix architectural root cause:** policy and consumer approvals, schema gating, data map, IAM, retention.
+8. **Regression testing:** reproduce with synthetic data, verify bad flow is gone.
+9. **Update impact assessments/records if applicable:** document conditions, consequences, and new controls.
+10. **Feedback/reconciliation:** track actual remediation, never treating “command sent” as done.
 
-**Không giả định mọi phát hiện đều bắt buộc cùng một hình thức hoặc hạn thông báo.** Nghĩa vụ phụ thuộc pháp luật, loại vi phạm, mức rủi ro và trường hợp cụ thể; cần người có trách nhiệm rà soát.
+**Never assume every finding triggers the same notification format or deadline.** Duties depend on law, breach type, risk level, and concrete facts; accountable reviewers must assess.
 
-## 29. Phản mẫu khi đánh giá thay đổi kiến trúc
+## 29. Anti-Patterns in Assessing Architectural Changes
 
-| Phản mẫu | Vì sao nguy hiểm | Hướng đúng hơn |
+| Anti-pattern | Why dangerous | Better approach |
 | --- | --- | --- |
-| “Chỉ thay hạ tầng, không ảnh hưởng privacy” | Thay quyền, vị trí, người nhận và bản sao | Data-flow diff trước–sau |
-| “Có TLS và mã hóa nên được phép dùng dữ liệu” | Security không thay thế purpose/lawful review | Đánh giá căn cứ, mục đích, tính cần thiết |
-| “Tăng retention để dễ debug không cần review” | Giữ dữ liệu vượt mục đích | Quy tắc lưu, owner, hạn và bằng chứng |
-| “DLQ không phải database” | DLQ vẫn giữ payload cá nhân | Inventory, ACL, TTL và redaction |
-| “Pseudonym ID = ẩn danh” | Có thể nối lại cá nhân | Đánh giá linkability và mapping |
-| “Tất cả consumer nội bộ đều được đọc” | Mục đích và quyền khác nhau | Policy theo consumer/purpose |
-| “Cloud region DB là vị trí tất cả dữ liệu” | Log, vendor và backup ở nơi khác | Transfer/residency map |
-| “Thêm AI chỉ cần badge AI” | Input/output/bên nhận có thể đổi | Phân tích dataflow, notice và quyền |
-| “Đã có PIA năm trước nên đủ” | Rủi ro thay đổi, hồ sơ lỗi thời | Reassessment trigger/đối soát |
-| “Score thấp nên bỏ qua luật” | Điều kiện xử lý không quy đổi thành điểm | Compliance review tách biệt |
-| “CI xanh nghĩa là privacy đạt” | Test không quan sát mục đích/vận hành | UX + API + event + vendor + DSAR tests |
-| “Xóa DB là đủ” | Feature, event và backup còn | Deletion graph/restore control |
-| “Vendor xác nhận đã nhận yêu cầu là đã xóa” | Chưa biết thực thi | Evidence và reconciliation |
-| “Tất cả tác động là tiền phạt doanh nghiệp” | Bỏ qua quyền và tổn hại chủ thể | Impact model lấy cá nhân làm trung tâm |
-| “Không có log thì không có dữ liệu” | Có thể mất bằng chứng hoặc thiếu inventory | Giám sát thích hợp, giới hạn kết luận |
+| “Just an infra change, zero privacy impact” | Shifts permissions, locations, recipients, and copies | Before–after data-flow diff |
+| “TLS and encryption exist so data use is allowed” | Security does not replace purpose/lawful review | Assess basis, purpose, necessity |
+| “Extend retention to ease debugging unreviewed” | Keeps data beyond purpose | Retention rules, owners, limits, evidence |
+| “DLQ is not a database” | DLQ still holds personal payloads | Inventory, ACL, TTL, and redaction |
+| “Pseudonym ID = anonymous” | Can link back to individuals | Assess linkability and mapping |
+| “All internal consumers can read” | Purposes and permissions differ | Per-consumer/purpose policy |
+| “Cloud DB region is where all data lives” | Logs, vendors, and backups sit elsewhere | Transfer/residency map |
+| “Adding AI needs just an AI badge” | Inputs/outputs/recipients may change | Dataflow, notice, and rights analysis |
+| “Last year's PIA suffices” | Risk shifts, records go stale | Reassessment triggers/reconciliation |
+| “Low score so skip law” | Processing conditions do not convert to scores | Separate compliance review |
+| “Green CI means privacy passed” | Tests miss purpose/operations | UX + API + event + vendor + DSAR tests |
+| “Deleting DB is enough” | Features, events, and backups remain | Deletion graph/restore controls |
+| “Vendor acked request means deleted” | Execution unconfirmed | Evidence and reconciliation |
+| “All impacts are corporate fines” | Ignores subject rights and harms | Human-centered impact model |
+| “No logs means no data” | May lack evidence or inventory | Proper monitoring, bounded conclusions |
 
-## 30. Checklist trước khi chấp nhận thay đổi kiến trúc
+## 30. Pre-Approval Checklist for Architectural Changes
 
-- [ ] Mô tả rõ **before, after và delta** của hoạt động xử lý dữ liệu cá nhân.
-- [ ] Đã xác định chủ thể, nhóm dễ bị tổn thương, dữ liệu và mức độ nhạy cảm.
-- [ ] Purpose registry, lawful assessment và thông báo phản ánh hoạt động sau thay đổi.
-- [ ] Có trigger để xem yêu cầu hồ sơ đánh giá tác động/cập nhật theo pháp luật áp dụng.
-- [ ] Data flow map và data lineage có mọi đích mới, consumer, processor, vendor và vị trí.
-- [ ] Đã đánh giá việc thêm mục đích, khả năng nối dữ liệu hoặc suy luận cá nhân.
-- [ ] Không thu/đẩy trường dữ liệu ngoài nhu cầu; có schema allowlist.
-- [ ] Service account, tenant isolation, API và IAM được kiểm tra ở backend.
-- [ ] Event/topic/DLQ/replay có scope, quyền, retention và kiểm soát lỗi.
-- [ ] ETL/warehouse/BI/feature store không tự mở rộng mục đích hoặc người đọc.
-- [ ] Log/traces/crash reports không chứa payload nhạy cảm ngoài phạm vi.
-- [ ] Region, chuyển dữ liệu và quyền bên thứ ba được rà soát khi có liên quan.
-- [ ] AI/SDK có kiểm soát input/output, bên nhận và vòng đời dữ liệu.
-- [ ] Có cách thực hiện truy cập, sửa, hạn chế, phản đối, rút và xóa trên các đích mới.
-- [ ] Backup/restore và backfill không phục hồi trạng thái đã bị xử lý quyền.
-- [ ] Risk register có kịch bản cụ thể, ảnh hưởng tới cá nhân, owner, kiểm soát và bằng chứng.
-- [ ] Rủi ro còn lại được xem xét/phê duyệt đúng thẩm quyền, không chỉ gán score.
-- [ ] Có test cross-tenant, purpose drift, payload, consent, vendor và DSAR.
-- [ ] Đã đối chiếu copy UI, privacy notice, hợp đồng và runtime.
-- [ ] Có kế hoạch canary hợp lệ, rollback, giám sát drift và phản ứng sự cố.
-- [ ] Các điểm mù được ghi nhận trung thực, không chấp nhận phát hành khi thiếu điều kiện bắt buộc.
-- [ ] ADR, PIA/DPIA/hồ sơ tương ứng và kiểm soát liên quan đã được cập nhật theo kết quả review.
+- [ ] Clearly described **before, after, and delta** of personal data processing.
+- [ ] Identified subjects, vulnerable groups, data categories, and sensitivity.
+- [ ] Purpose registry, lawful assessment, and notices reflect post-change activities.
+- [ ] Triggers check whether impact assessment filings/updates are required under applicable law.
+- [ ] Data flow map and lineage include every new sink, consumer, processor, vendor, and location.
+- [ ] Evaluated added purposes, data joinability, or personal inference.
+- [ ] No unneeded fields collected/pushed; schema allowlists exist.
+- [ ] Service accounts, tenant isolation, APIs, and IAM verified on backend.
+- [ ] Events/topics/DLQs/replays have scope, permissions, retention, and error controls.
+- [ ] ETL/warehouse/BI/feature store cannot self-expand purposes or readers.
+- [ ] Logs/traces/crash reports omit out-of-scope sensitive payloads.
+- [ ] Regions, data transfers, and third-party rights reviewed where relevant.
+- [ ] AI/SDKs enforce input/output, recipient, and data-lifecycle controls.
+- [ ] Mechanisms exist to execute access, edit, restrict, object, withdraw, and delete at new sinks.
+- [ ] Backups/restores and backfills do not revive rights-processed states.
+- [ ] Risk register contains concrete scenarios, individual impacts, owners, controls, and evidence.
+- [ ] Residual risk reviewed/approved per authority, not merely scored.
+- [ ] Tests cover cross-tenant, purpose drift, payloads, consent, vendors, and DSAR.
+- [ ] Reconciled UI copy, privacy notices, contracts, and runtime.
+- [ ] Valid canary, rollback, drift monitoring, and incident response plans exist.
+- [ ] Blind spots recorded honestly; release blocked when mandatory conditions are missing.
+- [ ] ADR, PIA/DPIA/equivalent records, and controls updated per review findings.
 
-## 31. Câu hỏi tự kiểm tra và bài tập
+## 31. Self-Check Questions and Exercises
 
-### 31.1. Câu hỏi
+### 31.1. Questions
 
-1. Vì sao tách monolith thành microservices có thể làm rủi ro privacy tăng dù giao diện không đổi?
-2. Kể ba kịch bản xử lý dữ liệu **có quyền kỹ thuật** nhưng vẫn có privacy risk.
-3. Phân biệt **thay đổi kiến trúc** với **thay đổi mục đích xử lý**; vì sao có thể liên quan nhau?
-4. Khi chuyển sang event streaming, những bản sao nào thường bị bỏ sót trong data map?
-5. Một topic chứa điểm học được Marketing Service đọc. Câu hỏi về privacy nào cần trả lời trước?
-6. Vì sao mã giả danh ổn định không mặc nhiên làm dữ liệu trở thành ẩn danh?
-7. Chuyển DB sang region mới có chứng minh toàn bộ dữ liệu chỉ ở region đó không? Vì sao?
-8. Khi nào phải rà soát khả năng thực hiện quyền truy cập, sửa, hạn chế và xóa sau thay đổi?
-9. Tại sao một bản backup có thể làm dữ liệu “hồi sinh” và xử lý tình huống ấy thế nào?
-10. GDPR Điều 35 khác gì với khung hồ sơ đánh giá tác động của Việt Nam ở mức nguyên tắc?
-11. Trên thang L × S, vì sao không nên dùng score thấp để tự bỏ qua nghĩa vụ pháp lý?
-12. Chỉ số consent hoặc tỷ lệ test pass có đủ chứng minh một hệ thống minh bạch và có mục đích hợp lệ không?
-13. Một SDK bắt đầu thu dữ liệu khi trang vừa tải, trước lựa chọn người dùng; nên kiểm thử điểm nào?
-14. Đâu là dữ liệu cá nhân có thể được sinh ra từ mô hình AI ngoài input người dùng?
-15. Vai trò của data lineage và purpose registry trong đánh giá thay đổi là gì?
-16. Nếu một vendor chưa xác nhận xóa dữ liệu, có được coi workflow hoàn tất không?
-17. Làm sao phát hiện drift giữa tài liệu đánh giá và dữ liệu thực đang truyền?
-18. Nêu một thay đổi kiến trúc có thể **giảm** rủi ro và cách kiểm chứng mức giảm.
+1. Why can splitting a monolith into microservices raise privacy risk even if UI stays identical?
+2. Give three scenarios of **technically authorized** data processing that still carry privacy risk.
+3. Distinguish **architectural change** from **processing purpose change**; why can they intertwine?
+4. When moving to event streaming, which copies are often missed in data maps?
+5. A topic holding study grades is read by Marketing Service. Which privacy questions must be answered first?
+6. Why does a stable pseudonymous ID not automatically make data anonymous?
+7. Does moving a DB to a new region prove all data sits solely in that region? Why?
+8. When must access, rectification, restriction, and erasure capabilities be reviewed post-change?
+9. Why can a backup cause data “resurrection” and how should that be handled?
+10. How does GDPR Article 35 differ in principle from Vietnam's impact assessment dossier framework?
+11. On an L × S scale, why never use a low score to waive legal obligations?
+12. Do consent metrics or test pass rates suffice to prove a system is transparent and has valid purposes?
+13. An SDK starts collecting on page load before user choice; what should be tested?
+14. What personal data can an AI model generate beyond user inputs?
+15. What roles do data lineage and a purpose registry play in change assessments?
+16. If a vendor has not confirmed data deletion, can the workflow be marked complete?
+17. How do you detect drift between assessment docs and live transmitted data?
+18. Name an architectural change that can **reduce** risk and how to verify the reduction.
 
-### 31.2. Bài tập thực hành
+### 31.2. Practice Exercise
 
-Giả sử một nền tảng học có kiến trúc hiện tại:
+Suppose a learning platform has this current architecture:
 
-- `identity_db` — tài khoản và liên hệ;
-- `learning_db` — bài nộp, điểm, tiến độ;
-- `support_service` — ticket;
-- `notification_service` — gửi lịch học;
-- `backup_archive` — snapshot theo lịch.
+- `identity_db` — accounts and contacts;
+- `learning_db` — submissions, grades, progress;
+- `support_service` — tickets;
+- `notification_service` — sends study reminders;
+- `backup_archive` — scheduled snapshots.
 
-Dự án mới đề xuất:
+Proposed new project:
 
-- Phát event tiến độ lên `event_broker`;
-- Nạp sang `analytics_warehouse` và `feature_store`;
-- Gửi một số feature cho `recommendation_ai_vendor`;
-- Kết nối CRM để tiếp thị khóa học mới;
-- Chuyển backup sang cloud region khác;
-- Tăng retention log từ 14 lên 180 ngày.
+- Publish progress events to `event_broker`;
+- Ingest to `analytics_warehouse` and `feature_store`;
+- Send select features to `recommendation_ai_vendor`;
+- Connect CRM to market new courses;
+- Move backups to another cloud region;
+- Increase log retention from 14 to 180 days.
 
-Hãy thực hiện:
+Perform:
 
-1. Vẽ **hai sơ đồ luồng trước/sau**, đánh dấu hệ thống, vai trò, ranh giới tenant, bên nhận và nơi lưu.
-2. Lập bảng **delta** cho loại dữ liệu, mục đích, bản sao, bên nhận, region, retention và khả năng thực hiện quyền.
-3. Viết ít nhất **sáu risk scenarios** có điều kiện khởi phát, hậu quả **đối với học viên**, khả năng xảy ra, mức độ nghiêm trọng và biện pháp giảm thiểu.
-4. Tách rõ **gợi ý khóa học**, **báo cáo tiến độ** và **quảng cáo CRM**, đánh giá khả năng mở rộng mục đích.
-5. Đề xuất event schema tối thiểu, consumer policy, retention cho DLQ và cơ chế replay tôn trọng quyền.
-6. Thiết kế **deletion/rectification graph** cho DB, warehouse, feature, AI và vendor.
-7. Tạo mẫu **change risk register** cùng trạng thái phê duyệt và các bằng chứng cần có.
-8. Viết ít nhất **mười ca kiểm thử**, gồm cross-tenant, schema field mới, vendor, cloud region, log payload, replay, restore và DSAR.
-9. Nêu phần nào cần đánh giá dưới luật Việt Nam và khi nào cần xem xét DPIA theo GDPR nếu áp dụng, **không coi hai thủ tục là một**.
-10. Đề xuất cách giảm phạm vi phát hành khi không thể xử lý ngay mọi rủi ro.
+1. Draw **two before/after flow diagrams**, marking systems, roles, tenant boundaries, recipients, and storage locations.
+2. Build a **delta** table for data categories, purposes, copies, recipients, regions, retention, and rights execution.
+3. Write at least **six risk scenarios** with triggering conditions, consequences **to learners**, likelihood, severity, and mitigation measures.
+4. Separate **course recommendations**, **progress reports**, and **CRM marketing**, assessing purpose-expansion potential.
+5. Propose minimal event schemas, consumer policies, DLQ retention, and rights-respecting replay mechanisms.
+6. Design a **deletion/rectification graph** covering DB, warehouse, features, AI, and vendor.
+7. Create a sample **change risk register** with approval states and required evidence.
+8. Write at least **ten test cases** covering cross-tenant, new schema fields, vendor, cloud region, log payloads, replay, restore, and DSAR.
+9. State which aspects need review under Vietnamese law and when GDPR DPIA would apply if relevant, **without conflating the two procedures**.
+10. Propose how to narrow release scope when all risks cannot be fixed immediately.
 
-**Tiêu chí đánh giá:** Lời giải tốt cho thấy **dữ liệu và mục đích biến đổi ra sao, rủi ro cụ thể với con người là gì, kiểm soát đặt ở điểm nào, ai chịu trách nhiệm và bằng chứng nào cho phép chấp nhận phát hành**.
+**Evaluation criteria:** Strong solutions show **how data and purposes transform, concrete human risks, where controls sit, who is accountable, and what evidence permits release approval**.
 
-## 32. Ghi nhớ và nguồn tham khảo
+## 32. Key Takeaways and Reference Sources
 
-- **Kiến trúc là quyết định về luồng dữ liệu cá nhân.** Thay vùng lưu, consumer, quyền hoặc cách ghép dữ liệu đều có thể đổi privacy risk.
-- **Không có breach vẫn có privacy harm.** Mục đích thứ cấp, thu thừa và quyết định thiếu công bằng đều cần đánh giá.
-- **Đánh giá before/after, không chỉ nhìn tính năng.** Chú ý bản sao, bên nhận, retention, khu vực, quyền và dữ liệu dẫn xuất.
-- **Rủi ro phải mô tả hậu quả đối với chủ thể**, không chỉ tiền phạt hoặc thời gian downtime.
-- **Privacy by Design** ưu tiên dữ liệu tối thiểu, purpose binding, tenant isolation, kiểm soát event, quyền và vòng đời.
-- **Rủi ro gốc khác rủi ro còn lại**; biện pháp chỉ có giá trị khi có bằng chứng hoạt động.
-- **Đánh giá tác động là hoạt động sống.** Cần trigger rà soát khi rủi ro hoặc hoạt động xử lý thay đổi.
-- **Quy trình pháp lý khác nhau giữa Việt Nam và GDPR.** Phải đánh giá trường hợp và thời hạn cụ thể theo quy định thực sự áp dụng.
+- **Architecture is a decision about personal data flows.** Shifting storage regions, consumers, permissions, or joins can alter privacy risk.
+- **Privacy harm exists without breaches.** Secondary purposes, overcollection, and unfair decisions all require assessment.
+- **Assess before/after, not just features.** Watch copies, recipients, retention, regions, rights, and derived data.
+- **Risks must describe consequences to data subjects**, not just fines or downtime.
+- **Privacy by Design** prioritizes minimal data, purpose binding, tenant isolation, event controls, rights, and lifecycles.
+- **Inherent risk differs from residual risk**; controls only count when backed by operational evidence.
+- **Impact assessment is a living activity.** Need review triggers when risks or processing activities shift.
+- **Legal procedures differ between Vietnam and GDPR.** Evaluate specific cases and timelines under the actually applicable law.
 
-**Nguồn chính thức và khung tham chiếu:**
+**Official sources and reference frameworks:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), đặc biệt Điều 21–22 về đánh giá và cập nhật hồ sơ đánh giá tác động (Cổng văn bản Chính phủ).
-2. [Nghị định số 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160), đặc biệt Điều 19–20 về hồ sơ và cập nhật hồ sơ đánh giá tác động (Cổng văn bản Chính phủ).
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Điều 5, 25, 35–36 (EUR-Lex).
-4. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung tự nguyện giúp tổ chức nhận diện và quản trị privacy risk.
-5. [EDPB — Data Protection Impact Assessment](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/data-protection-impact-assessments-dpia-and-determining_en) — tài liệu hướng dẫn về đánh giá tác động và tiêu chí rủi ro cao khi áp dụng GDPR.
+1. [Law on Personal Data Protection No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), particularly Articles 21–22 on conducting and updating personal data processing impact assessments (Government Legal Portal).
+2. [Decree No. 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160), particularly Articles 19–20 on impact assessment dossiers and dossier updates (Government Legal Portal).
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), particularly Articles 5, 25, 35–36 (EUR-Lex).
+4. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — voluntary framework helping organizations identify and govern privacy risk.
+5. [EDPB — Data Protection Impact Assessment](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/data-protection-impact-assessments-dpia-and-determining_en) — guidance on impact assessments and high-risk criteria where GDPR applies.
 
-Bài học hướng dẫn **đánh giá và thiết kế hệ thống**, không đưa ra phán quyết pháp lý tự động. Từng thay đổi phải được xét theo pháp luật, quy mô, loại dữ liệu, bên nhận, hợp đồng và điều kiện thực tế.
+This lesson teaches **system assessment and design**, not automated legal verdicts. Each change must be weighed against law, scale, data types, recipients, contracts, and real-world conditions.
 
-Khi review một sơ đồ kiến trúc mới, hãy hỏi: **“Sau thay đổi, người nào có thể bị ảnh hưởng bởi dữ liệu đi xa hơn, được giữ lâu hơn, được ghép nhiều hơn hoặc khó kiểm soát hơn — và chúng ta có bằng chứng gì rằng điều đó đã được ngăn ngừa hoặc giảm thiểu?”**
+When reviewing a new architecture diagram, ask: **“After this change, who could be affected by data traveling farther, staying longer, joining more broadly, or becoming harder to control—and what evidence do we have that this has been prevented or mitigated?”**

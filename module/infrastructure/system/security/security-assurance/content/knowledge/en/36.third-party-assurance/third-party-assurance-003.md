@@ -1,139 +1,139 @@
-# Due diligence trong Third-party Assurance: thẩm định nhà cung cấp dựa trên rủi ro và bằng chứng
+# Due diligence in Third-party Assurance: Risk- and evidence-based vendor vetting
 
-## 1. Due diligence là gì và vì sao cần trong Security Assurance?
+## 1. What is due diligence and why is it needed in Security Assurance?
 
-Doanh nghiệp ngày càng dựa vào dịch vụ bên thứ ba: cloud, SaaS, bộ xử lý thanh toán, đối tác hỗ trợ, thư viện phần mềm, nhà cung cấp API và đơn vị vận hành hệ thống. Nhà cung cấp có thể không sở hữu sản phẩm của doanh nghiệp, nhưng lại nắm dữ liệu khách hàng, kết nối mạng, quyền truy cập, mã nguồn hoặc một mắt xích thiết yếu trong quá trình vận hành. Khi bên thứ ba bị tấn công, mất dịch vụ, dùng sai dữ liệu hoặc thay đổi nhà thầu phụ, rủi ro có thể truyền trực tiếp sang tổ chức sử dụng dịch vụ.
+Enterprises increasingly rely on third-party services: cloud, SaaS, payment processors, support partners, software libraries, API providers, and system operators. A vendor may not own the enterprise's product, yet it holds customer data, network connectivity, access privileges, source code, or a critical link in operations. When a third party is breached, suffers an outage, misuses data, or changes subcontractors, risk can propagate directly to the consuming organization.
 
-**Third-party due diligence** là quá trình **thu thập, xác minh và đánh giá có hệ thống thông tin về một đối tác/nhà cung cấp** nhằm ra quyết định có căn cứ trước khi hợp tác và tại các mốc quan trọng trong quan hệ hợp tác. Trong **third-party security assurance**, due diligence tập trung vào mức độ mà bên thứ ba có thể bảo vệ dữ liệu, truy cập, tính toàn vẹn, tính sẵn sàng và nghĩa vụ bảo mật trong **phạm vi dịch vụ thực tế** được thuê.
+**Third-party due diligence** is the process of **systematically gathering, verifying, and evaluating information about a partner/vendor** to make informed decisions prior to engagement and at key lifecycle milestones. In **third-party security assurance**, due diligence focuses on how well the third party can protect data, access, integrity, availability, and security obligations within the **actual scope of services procured**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải chỉ hỏi “nhà cung cấp có ISO 27001/SOC 2 không?”. Người học phải xây dựng **chuỗi chứng cứ** từ phân tích rủi ro, yêu cầu và security controls, đến kiểm tra bằng chứng, đánh giá khoảng trống, quyết định chấp nhận rủi ro, ký kết, thử nghiệm/giám sát và khắc phục phát hiện. Đó là cách chứng minh một chương trình assurance liên tục trong phát triển và vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, the objective is not merely asking "does the vendor have ISO 27001/SOC 2?". Learners must construct an **evidence chain** from risk analysis, requirements, and security controls to evidence inspection, gap assessment, risk-acceptance decisions, contracting, testing/monitoring, and finding remediation. This demonstrates a continuous assurance program across development and operations.
 
-**Ví dụ:** doanh nghiệp lựa chọn SaaS quản lý nhân sự lưu hồ sơ nhân viên và tích hợp SSO. Nhà cung cấp gửi một giấy chứng nhận ISO 27001 còn hiệu lực. Đây là thông tin tích cực, nhưng người đánh giá vẫn phải hỏi: phạm vi chứng nhận có bao gồm dịch vụ SaaS đang mua, vùng xử lý dữ liệu và đơn vị pháp lý ký hợp đồng không? Ai có quyền truy cập production? Bên thứ tư nào vận hành hạ tầng? Khi sự cố xảy ra, ai thông báo, trong thời hạn nào? Dữ liệu có thể xuất và xóa được không?
+**Example:** an enterprise selects an HR SaaS storing employee records with SSO integration. The vendor submits a valid ISO 27001 certificate. This is positive input, yet the assessor must still ask: does the certification scope cover the exact SaaS service purchased, the data processing regions, and the contracting legal entity? Who has production access? Which fourth parties operate the infrastructure? When an incident occurs, who notifies whom and within what timeframe? Can data be exported and deleted?
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt due diligence, risk assessment, onboarding approval, third-party monitoring và audit.
-2. Thiết kế **risk-based due diligence** theo mức nhạy cảm dữ liệu, quyền truy cập và độ trọng yếu dịch vụ.
-3. Đọc và đánh giá giới hạn của questionnaire, SOC report, ISO certificate, penetration-test summary và bằng chứng kỹ thuật.
-4. Nhận diện rủi ro bên thứ tư, shared responsibility, dữ liệu xuyên biên giới, software supply chain và khả năng exit.
-5. Tạo assessment record có control ID, evidence, kết luận, limitation, finding, owner và quyết định có thẩm quyền.
-6. Lập kế hoạch theo dõi liên tục và retest khi nhà cung cấp hoặc cách sử dụng dịch vụ thay đổi.
+1. Distinguish due diligence, risk assessment, onboarding approval, third-party monitoring, and auditing.
+2. Design **risk-based due diligence** tailored to data sensitivity, access privileges, and service criticality.
+3. Read and evaluate limitations of questionnaires, SOC reports, ISO certificates, penetration-test summaries, and technical evidence.
+4. Identify fourth-party risk, shared responsibility, cross-border data flows, software supply chain issues, and exit feasibility.
+5. Produce an assessment record containing control IDs, evidence, conclusions, limitations, findings, owners, and authorized decisions.
+6. Plan continuous monitoring and retesting when the vendor or service usage changes.
 
-## 2. Due diligence khác gì với các hoạt động liên quan?
+## 2. How does due diligence differ from related activities?
 
-| Hoạt động | Câu hỏi chính | Đầu ra tiêu biểu |
+| Activity | Core question | Typical output |
 |---|---|---|
-| **Due diligence** | Trước/đang trong hợp tác, bằng chứng nào cho thấy bên thứ ba phù hợp với mức rủi ro? | Hồ sơ kiểm tra, khoảng trống, đề xuất quyết định |
-| **Inherent risk assessment** | Nếu chưa tính các biện pháp bảo vệ, quan hệ này có thể gây tác động đến đâu? | Mức rủi ro ban đầu, mức kiểm tra cần thực hiện |
-| **Control assessment** | Những kiểm soát cần thiết có hiện diện và hoạt động trong đúng phạm vi không? | Control-by-control findings, đánh giá chất lượng bằng chứng |
-| **Residual risk assessment** | Sau khi xét những kiểm soát được chứng minh, rủi ro còn lại là gì? | Residual risk, biện pháp bổ sung, risk owner |
-| **Procurement/contract approval** | Tổ chức có được phép ký, tích hợp, chia sẻ dữ liệu hoặc đưa dịch vụ vào production không? | Go/Conditional Go/No Go theo thẩm quyền |
-| **Continuous monitoring** | Trong quá trình hợp tác, rủi ro và mức bảo đảm có thay đổi không? | Review định kỳ, trigger-based reassessment, alert/finding |
-| **Audit độc lập** | Quy trình và chứng cứ có phù hợp yêu cầu được kiểm toán không? | Audit workpapers, finding, ý kiến hoặc báo cáo kiểm toán |
+| **Due diligence** | Before/during engagement, what evidence shows the third party fits the risk level? | Assessment record, gaps, decision recommendation |
+| **Inherent risk assessment** | Prior to protective measures, how severe could the impact of this relationship be? | Baseline risk level, required depth of review |
+| **Control assessment** | Are required controls present and operating effectively within the right scope? | Control-by-control findings, evidence quality rating |
+| **Residual risk assessment** | After factoring in proven controls, what risk remains? | Residual risk, supplemental measures, risk owner |
+| **Procurement/contract approval** | Is the organization permitted to sign, integrate, share data, or move to production? | Authorized Go / Conditional Go / No Go decision |
+| **Continuous monitoring** | During the partnership, have risks or assurance levels changed? | Periodic reviews, trigger-based reassessments, alerts/findings |
+| **Independent audit** | Do processes and evidence satisfy auditable criteria? | Audit workpapers, findings, audit opinion or report |
 
-Due diligence **không đồng nghĩa** với việc nhà cung cấp hoàn thành questionnaire; **không thay thế** kiểm thử tích hợp, xác minh cấu hình tenant, review hợp đồng hoặc giám sát sau ký kết. Một báo cáo độc lập hữu ích cũng chỉ có giá trị trong phạm vi, kỳ và control đã kiểm tra.
+Due diligence is **not synonymous** with a vendor completing a questionnaire; it **does not replace** integration testing, tenant configuration verification, contract review, or post-signing monitoring. Even a useful independent report holds value only within its tested scope, period, and controls.
 
-**Trọng tâm:** đánh giá **mối quan hệ sử dụng dịch vụ cụ thể**, không phán xét chung rằng “nhà cung cấp X an toàn” hoặc “không an toàn” trong mọi trường hợp.
+**Core focus:** assess the **specific service-usage relationship**, not make blanket judgments that "Vendor X is secure" or "insecure" in every context.
 
-## 3. Đối tượng, phạm vi và thời điểm thực hiện
+## 3. Subject, scope, and timing of execution
 
-Third party có thể là tổ chức cung ứng hạ tầng, sản phẩm SaaS, dịch vụ chuyên môn, hoạt động gia công hoặc phần mềm tích hợp. Một công ty lớn có thể có nhiều sản phẩm, pháp nhân và môi trường; kiểm tra một sản phẩm không tự động chứng minh tất cả sản phẩm của họ đều đạt.
+A third party may be an infrastructure provider, SaaS product, professional service, outsourcing operation, or integrated software. A large company may have many products, legal entities, and environments; vetting one product does not automatically prove all its products meet requirements.
 
-| Giai đoạn | Vì sao cần due diligence | Câu hỏi trọng tâm |
+| Stage | Why due diligence is needed | Key questions |
 |---|---|---|
-| **Trước shortlist/ký hợp đồng** | Loại sớm rủi ro không chấp nhận được | Có quyền xử lý dữ liệu gì? Phụ thuộc nào? Chứng cứ ban đầu? |
-| **Trước kết nối kỹ thuật** | Tránh mở đường truy cập chưa kiểm soát | SSO/API token/network scope được giới hạn chưa? |
-| **Trước chuyển dữ liệu/production go-live** | Xác nhận control và điều kiện hợp đồng đã sẵn sàng | Evidence đủ mới? CUEC/customer controls đã thực hiện? |
-| **Định kỳ theo mức rủi ro** | Control, sản phẩm, nhân sự và nhà thầu phụ có thể đổi | Báo cáo mới, sự cố, SLA, findings còn mở? |
-| **Khi xảy ra thay đổi lớn** | Một đánh giá trước đây có thể hết hiệu lực | Dữ liệu/vùng xử lý/kiến trúc/subprocessor thay thế? |
-| **Khi có sự cố hay vi phạm nghĩa vụ** | Cần đánh giá lại khả năng kiểm soát và quan hệ tin cậy | Tác động, containment, remedial proof, quyền chấm dứt? |
-| **Trước gia hạn hoặc exit** | Đánh giá rủi ro tiếp tục sử dụng và phụ thuộc nhà cung cấp | Portability, deletion, retention, transition evidence? |
+| **Before shortlisting/signing** | Screen out unacceptable risks early | What data processing rights? Which dependencies? Initial evidence? |
+| **Before technical connection** | Prevent opening uncontrolled access paths | Are SSO/API tokens/network scopes restricted? |
+| **Before data transfer/production go-live** | Confirm controls and contract terms are ready | Is evidence fresh enough? Are CUECs/customer controls implemented? |
+| **Periodically by risk tier** | Controls, products, personnel, and subcontractors evolve | Updated reports, incidents, SLAs, open findings? |
+| **Upon major changes** | Prior assessments may become invalid | Changed data, processing region, architecture, or subprocessor? |
+| **Upon incidents or breaches of duty** | Re-evaluate control effectiveness and trust relationship | Impact, containment, remediation proof, termination rights? |
+| **Before renewal or exit** | Evaluate ongoing usage risk and vendor lock-in | Portability, deletion, retention, transition evidence? |
 
-Một vendor có thể phục vụ hoạt động ít rủi ro ở phòng thử nghiệm nhưng rất trọng yếu khi được đưa vào hệ thống thanh toán production. **Tái phân loại rủi ro** cần diễn ra khi *cách sử dụng* đổi, kể cả nhà cung cấp không thay đổi.
+A vendor might support low-risk work in a test lab yet become critical when introduced into production payment systems. **Risk reclassification** must occur whenever *usage* changes, even if the vendor stays the same.
 
-## 4. Mô hình thẩm định dựa trên rủi ro
+## 4. Risk-based due diligence model
 
-Không nên gửi cùng một questionnaire 300 câu cho mọi nhà cung cấp. Thẩm định cần **tương xứng với mức phơi nhiễm và hậu quả**, có cơ chế nâng độ sâu khi phát hiện rủi ro.
+Do not send the same 300-question survey to every supplier. Due diligence must be **proportional to exposure and consequence**, with escalation paths to deepen review when risks surface.
 
-### 4.1. Các chiều rủi ro cần xem
+### 4.1. Risk dimensions to examine
 
-| Chiều | Câu hỏi phân loại | Dấu hiệu cần kiểm tra kỹ |
+| Dimension | Classification question | Signals requiring deeper review |
 |---|---|---|
-| **Dữ liệu** | Bên thứ ba xử lý loại dữ liệu nào, bao nhiêu, lưu ở đâu? | PII, hồ sơ nhân sự, thông tin tài chính, bí mật kinh doanh |
-| **Truy cập** | Có quyền vào network, cloud account, database, mã nguồn, key, CI/CD không? | Quyền admin, kết nối hai chiều, tài khoản máy dùng chung |
-| **Tính trọng yếu** | Nếu nhà cung cấp ngừng hoạt động, hoạt động kinh doanh bị ảnh hưởng ra sao? | Dịch vụ không có phương án thay thế, RTO/RPO ngắn |
-| **Exposure** | Dịch vụ có Internet-facing hoặc xử lý đầu vào không tin cậy? | API công khai, webhook, file upload, plugin chạy mã |
-| **Regulatory/contractual** | Có nghĩa vụ pháp lý, hợp đồng hoặc hạn chế dữ liệu nào áp dụng? | Data residency, incident notice, quyền audit, lưu/xóa dữ liệu |
-| **Subcontracting** | Có phụ thuộc cloud, support, AI API hoặc bên xử lý phụ nào? | Nhiều lớp subprocessor, thay đổi không thông báo |
-| **Operational maturity** | Control có vận hành ổn định, kiểm thử và phản ứng được không? | Không có owner, control mới triển khai, chưa kiểm chứng |
-| **Concentration/exit** | Có nhiều hoạt động dùng cùng một provider không; thay thế mất bao lâu? | Single point of failure, proprietary export, vendor lock-in |
+| **Data** | What data types, volumes, and storage locations does the third party handle? | PII, HR records, financial information, trade secrets |
+| **Access** | Do they have access to networks, cloud accounts, databases, source code, keys, or CI/CD? | Admin rights, bidirectional connections, shared machine accounts |
+| **Criticality** | If the vendor goes down, how are business operations affected? | Services lacking substitutes, tight RTO/RPO |
+| **Exposure** | Is the service Internet-facing or handling untrusted inputs? | Public APIs, webhooks, file uploads, code-executing plugins |
+| **Regulatory/contractual** | Which legal, contractual, or data restrictions apply? | Data residency, incident notice, audit rights, retention/deletion |
+| **Subcontracting** | Does it rely on cloud hosts, support, AI APIs, or subprocessors? | Multi-layer subprocessors, unannounced changes |
+| **Operational maturity** | Do controls operate consistently, undergo testing, and respond effectively? | Missing owners, newly deployed controls, unverified execution |
+| **Concentration/exit** | Do multiple operations share the same provider; how long would switching take? | Single point of failure, proprietary exports, vendor lock-in |
 
-### 4.2. Inherent risk, control effectiveness và residual risk
+### 4.2. Inherent risk, control effectiveness, and residual risk
 
-- **Inherent risk** là rủi ro xuất phát từ bản chất dịch vụ và cách sử dụng trước khi tính hiệu lực các kiểm soát cụ thể. Nó định hướng mức due diligence cần thực hiện.
-- **Control effectiveness** là mức tin cậy rằng kiểm soát tồn tại, áp dụng đúng phạm vi và vận hành hiệu quả theo bằng chứng.
-- **Residual risk** là rủi ro còn lại sau khi xét những kiểm soát được chứng minh và các biện pháp phía khách hàng.
+- **Inherent risk** is the risk stemming from the nature of the service and usage before factoring in specific control effectiveness. It guides the required depth of due diligence.
+- **Control effectiveness** is the confidence level that a control exists, applies to the exact scope, and operates effectively based on evidence.
+- **Residual risk** is the risk remaining after accounting for proven controls and customer-side measures.
 
-Không đánh đồng “đã có chính sách” với control effectiveness cao. Không hạ residual risk chỉ vì vendor trả lời “Yes” hoặc gửi chứng chỉ không thuộc scope.
+Never equate "a policy exists" with high control effectiveness. Never lower residual risk simply because a vendor answered "Yes" or sent an out-of-scope certificate.
 
-### 4.3. Ví dụ phân tầng
+### 4.3. Tiering example
 
-| Tier | Bối cảnh minh họa | Độ sâu kiểm tra |
+| Tier | Illustrative context | Review depth |
 |---|---|---|
-| **Low** | Công cụ không truy cập dữ liệu/tài sản trọng yếu, dễ thay thế | Intake, kiểm tra cơ bản về phạm vi và điều kiện |
-| **Medium** | SaaS xử lý dữ liệu nội bộ giới hạn, không có quyền đặc biệt | Questionnaire theo control, chính sách, mô tả vận hành, các bằng chứng thích hợp |
-| **High** | Dữ liệu nhạy cảm, production integration hoặc dependency quan trọng | Đối chiếu report độc lập, architecture review, IAM/incident/DR/subprocessor, hợp đồng |
-| **Critical** | Quản lý danh tính, thanh toán, key, hạ tầng trọng yếu hoặc single point of failure | Thẩm định tăng cường, kiểm chứng controls, continuity/exit exercise, risk approval cấp phù hợp |
+| **Low** | Tool with no access to critical data/assets, easily replaceable | Intake, basic scope and terms check |
+| **Medium** | SaaS processing limited internal data, no elevated privileges | Control-mapped questionnaire, policies, operational descriptions, appropriate evidence |
+| **High** | Sensitive data, production integration, or major dependency | Independent report verification, architecture review, IAM/incident/DR/subprocessor review, contract terms |
+| **Critical** | Identity management, payments, keys, core infrastructure, or single point of failure | Enhanced due diligence, control testing/verification, continuity/exit exercises, executive-level risk approval |
 
-Tier là **ví dụ phương pháp**, không phải thang điểm bắt buộc. Một vendor low-risk cũng cần chặn nếu có điều kiện bất hợp pháp hoặc rủi ro không thể chấp nhận. Mức critical không đồng nghĩa đương nhiên không được hợp tác; nó yêu cầu tiêu chí và bằng chứng nghiêm ngặt hơn.
+Tiers are a **methodological example**, not a mandatory scale. Even a low-risk vendor must be blocked if illegal conditions or unacceptable risks exist. Critical tier does not mean automatic rejection; it requires stricter criteria and stronger evidence.
 
-## 5. Luồng due diligence có các cổng quyết định rõ ràng
+## 5. Due diligence workflow with clear decision gates
 
 ```mermaid
 flowchart TD
-  A["Business nhu cầu + vendor intake"] --> B["Xác định dữ liệu, truy cập, dependency"]
+  A["Business need + vendor intake"] --> B["Identify data, access, dependencies"]
   B --> C["Inherent risk tier"]
-  C --> D["Chọn control + bằng chứng cần có"]
-  D --> E["Thu và xác minh evidence"]
+  C --> D["Select controls + required evidence"]
+  D --> E["Collect and verify evidence"]
   E --> F["Control assessment + gap analysis"]
-  F --> G{"Rủi ro còn lại chấp nhận được?"}
-  G -->|"Chưa đủ evidence"| H["Pending / yêu cầu bổ sung"]
-  G -->|"Không"| I["No Go hoặc sửa control"]
-  G -->|"Có điều kiện"| J["Conditional Go + deadlines"]
-  G -->|"Có"| K["Approval / hợp đồng / onboarding"]
+  F --> G{"Residual risk acceptable?"}
+  G -->|"Insufficient evidence"| H["Pending / request supplemental info"]
+  G -->|"No"| I["No Go or remediate controls"]
+  G -->|"Conditionally"| J["Conditional Go + deadlines"]
+  G -->|"Yes"| K["Approval / contract / onboarding"]
   H --> E
   I --> D
-  J --> L["Giám sát điều kiện + retest"]
+  J --> L["Monitor conditions + retest"]
   K --> L
-  L --> M["Review định kỳ / trigger / exit"]
+  L --> M["Periodic review / triggers / exit"]
   M --> B
 ```
 
-**Không nên nhầm:** trạng thái kiểm tra control (PASS/FAIL/INCONCLUSIVE) và **quyết định kinh doanh** (Go/Conditional Go/No Go) là hai trục độc lập. Một control còn FAIL có thể được xử lý bằng risk acceptance đúng thẩm quyền hoặc yêu cầu sửa trước go-live; không được đổi FAIL thành PASS để phù hợp quyết định ký hợp đồng.
+**Avoid confusion:** control test status (PASS/FAIL/INCONCLUSIVE) and **business decision** (Go/Conditional Go/No Go) are two independent axes. A failing control may be handled via authorized risk acceptance or mandatory pre-go-live remediation; never flip FAIL to PASS to fit a contract signing decision.
 
-Ở cổng quyết định, phải biết **ai có quyền phê duyệt ngoại lệ**, tiêu chí *blocking finding* nào không được bỏ qua và điều kiện nào phải hoàn thành **trước khi chia sẻ dữ liệu thật**.
+At decision gates, clarify **who holds authority to approve exceptions**, which *blocking findings* cannot be waived, and which conditions must complete **before sharing real data**.
 
-## 6. Vendor inventory và hồ sơ quan hệ cần có
+## 6. Vendor inventory and required relationship records
 
-Một chương trình không thể đánh giá bên thứ ba đúng nếu không biết mình đang sử dụng những dịch vụ nào. Vendor inventory cần kết nối hồ sơ nhà cung cấp với tài sản, chủ quy trình và luồng dữ liệu thực.
+A program cannot properly assess third parties without knowing which services it uses. The vendor inventory must tie vendor records to assets, process owners, and actual data flows.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `vendor_id`, tên pháp nhân và contact | Tránh nhầm pháp nhân ký hợp đồng với sản phẩm hoặc reseller |
-| `service_id`, product/version/tenant | Xác định đúng dịch vụ và cấu hình được đánh giá |
-| `business_owner`, `technical_owner`, `security_owner` | Người chịu trách nhiệm sử dụng, tích hợp và assurance |
-| `business_processes` và `criticality` | Biết tác động khi gián đoạn |
-| `data_categories`, volume, lifecycle | Xác định yêu cầu confidentiality/privacy/retention |
-| `access_scope`, auth model, privileges | Biết quyền trên API, cloud, network và support |
-| `processing_locations`, hosting region | Đánh giá phạm vi vận hành và nghĩa vụ dữ liệu |
-| `subprocessors` và supply-chain dependency | Nhận diện điểm rủi ro ở bên thứ tư |
-| `contracts`, DPA/terms/SLA, renewal date | Theo dõi điều kiện và thời điểm cần đánh giá lại |
-| `inherent_risk`, `residual_risk`, `assessment_date` | Định hướng kiểm tra và độ mới của chứng cứ |
-| `findings`, `exceptions`, `exit_plan` | Tránh mất theo dõi rủi ro và phụ thuộc dài hạn |
+| `vendor_id`, legal entity name, and contacts | Prevents confusing the contracting legal entity with a product or reseller |
+| `service_id`, product/version/tenant | Identifies the exact service and configuration assessed |
+| `business_owner`, `technical_owner`, `security_owner` | Parties accountable for usage, integration, and assurance |
+| `business_processes` and `criticality` | Establishes outage impact |
+| `data_categories`, volume, lifecycle | Determines confidentiality/privacy/retention requirements |
+| `access_scope`, auth model, privileges | Captures rights across APIs, cloud, network, and support |
+| `processing_locations`, hosting region | Assesses operational footprint and data obligations |
+| `subprocessors` and supply-chain dependencies | Identifies fourth-party risk points |
+| `contracts`, DPA/terms/SLA, renewal date | Tracks terms and reassessment milestones |
+| `inherent_risk`, `residual_risk`, `assessment_date` | Guides review depth and evidence freshness |
+| `findings`, `exceptions`, `exit_plan` | Prevents losing track of risks and long-term lock-in |
 
-### Mẫu intake record
+### Sample intake record
 
 ```yaml
 vendor_id: VND-023
@@ -161,318 +161,318 @@ assessment:
   security_owner: third-party-risk-team
 ```
 
-Đây là **hồ sơ giả định**, không thể dùng thay cho kết quả thẩm định. Các thông tin “requested” phải được theo dõi tới khi có bằng chứng hoặc chuyển thành finding; không tự điền “none” cho những mục vendor chưa cung cấp.
+This is a **fictional record** and cannot substitute for due diligence results. Items marked "requested" must be tracked until evidence arrives or converted into findings; never fill in "none" for items the vendor has not yet supplied.
 
-## 7. Data flow và shared responsibility là trọng tâm
+## 7. Data flows and shared responsibility at the core
 
-Một câu hỏi rất quan trọng là **ai kiểm soát phần nào của đường dữ liệu**. Chẳng hạn doanh nghiệp sử dụng SaaS để lưu hồ sơ, nhà cung cấp phụ thuộc hạ tầng cloud và một subprocessor để gửi thông báo.
+A crucial question is **who controls which segment of the data path**. For example, an enterprise uses a SaaS for records, while the vendor relies on cloud infrastructure and a subprocessor for notifications.
 
 ```mermaid
 flowchart LR
-  U["Người dùng / nhân viên"] --> Id["Identity provider<br/>do khách hàng quản lý"]
+  U["Users / employees"] --> Id["Identity provider<br/>customer-managed"]
   Id --> S["SaaS vendor<br/>app + tenant controls"]
-  S --> DB["Cloud host / database<br/>bên thứ tư"]
+  S --> DB["Cloud host / database<br/>fourth party"]
   S --> N["Notification subprocessor"]
   S --> X["Customer export / exit"]
-  C["Security assurance"] -. "Xác minh quyền & SSO" .-> Id
-  C -. "Thẩm định SaaS" .-> S
+  C["Security assurance"] -. "Verify permissions & SSO" .-> Id
+  C -. "Vet SaaS" .-> S
   C -. "Subprocessor risk" .-> DB
   C -. "Retention/deletion" .-> X
 ```
 
-Cần ghi rõ:
+Explicitly document:
 
-- Dữ liệu nào rời tổ chức, thông qua API nào, được cache/sao lưu ở đâu.
-- Ai sở hữu **IAM**, MFA, access reviews, API tokens, tenant policies, encryption keys, audit logs và deletion request.
-- Ai phát hiện sự cố trên control plane/host và ai phát hiện sai cấu hình tenant/customer integration.
-- Những biện pháp nào phụ thuộc vào khách hàng: bật SSO/MFA, giới hạn quyền, cấu hình retention, truyền sự kiện tới SIEM.
-- Nhà thầu phụ nào có thể tiếp cận dữ liệu, phạm vi hỗ trợ và quyền truy cập phụ thuộc nào.
-- Cơ chế export, backup, legal hold, deletion và kết thúc hợp đồng.
+- Which data leaves the organization, via which APIs, and where it is cached/backed up.
+- Who owns **IAM**, MFA, access reviews, API tokens, tenant policies, encryption keys, audit logs, and deletion requests.
+- Who detects incidents on the control plane/host versus tenant/customer integration misconfigurations.
+- Which measures depend on the customer: enabling SSO/MFA, restricting permissions, configuring retention, forwarding events to SIEM.
+- Which subprocessors can access data, their support scope, and dependent access rights.
+- Mechanisms for export, backup, legal hold, deletion, and contract termination.
 
-**Shared responsibility gap:** vendor có thể có SOC 2 cho hạ tầng ứng dụng, nhưng nếu khách hàng tắt MFA ở tenant hoặc cấp token rộng, control truy cập thực tế vẫn yếu. Các báo cáo độc lập thường có **Complementary User Entity Controls (CUECs)**: những điều kiện phía khách hàng phải thực hiện để các mô tả kiểm soát liên quan vận hành như dự kiến.
+**Shared responsibility gap:** a vendor may hold SOC 2 for application infrastructure, yet if the customer disables tenant MFA or issues overly broad tokens, effective access control remains weak. Independent reports commonly list **Complementary User Entity Controls (CUECs)**: conditions the customer must execute for related control descriptions to operate as intended.
 
-## 8. Xây dựng ma trận kiểm tra security controls
+## 8. Building a security control verification matrix
 
-Một bộ due diligence có cấu trúc nên ánh xạ từng yêu cầu từ rủi ro sang **control**, **evidence**, **phương pháp đánh giá** và **kết luận**.
+A structured due diligence package should map each risk-derived requirement to **control**, **evidence**, **evaluation method**, and **verdict**.
 
-| Control ID | Mục tiêu cần chứng minh | Bằng chứng nên xem |
+| Control ID | Objective to prove | Evidence to inspect |
 |---|---|---|
-| `TP-01 Governance` | Có chủ sở hữu bảo mật, chính sách, kiểm tra độc lập theo phạm vi phù hợp | Policy owner, management review, report độc lập |
-| `TP-02 Identity & access` | Nhân viên/vendor support dùng quyền tối thiểu, xác thực phù hợp, review định kỳ | SSO/MFA, privileged access workflow, review/sample audit |
-| `TP-03 Data protection` | Dữ liệu được mã hóa, phân quyền, lưu/xóa theo cam kết | Encryption design, KMS roles, retention/deletion testing |
-| `TP-04 Network & isolation` | Môi trường/tenant được cách ly và kết nối có kiểm soát | Architecture, segmentation, test summary, exception controls |
-| `TP-05 Secure SDLC` | Có quản lý thay đổi, code review, dependency và bảo vệ pipeline | SDLC policy, sample workflow, SBOM/provenance theo loại sản phẩm |
-| `TP-06 Vulnerability management` | Có phát hiện, phân loại và xử lý lỗ hổng theo SLA/risk | Scan coverage, triage process, remediation evidence, exception |
-| `TP-07 Logging & detection` | Có audit/monitoring cho hành vi trọng yếu và review cảnh báo | Event types, retention, rule testing, alert/runbook evidence |
-| `TP-08 Incident response` | Có quy trình phát hiện, xử lý, phối hợp thông báo và điều tra | IR plan, exercise, incident notification clauses |
-| `TP-09 Continuity & DR` | Dịch vụ có năng lực duy trì/khôi phục theo mục tiêu kinh doanh | BIA/RTO/RPO, backup/restore exercise, continuity plan |
-| `TP-10 Supply chain` | Nhà thầu phụ và thành phần ngoài được quản trị theo rủi ro | Subprocessor register, contracts, flow-down controls |
-| `TP-11 Privacy & data rights` | Mục đích xử lý, dữ liệu, quyền và cơ chế export/deletion phù hợp | DPA, data map, deletion/subject-request workflow |
-| `TP-12 Physical/personnel` | Có kiểm soát truy cập vật lý và nhân sự liên quan | Independent report, facility/personnel control evidence |
-| `TP-13 Customer responsibilities` | Những biện pháp khách hàng phải làm được nêu rõ và thực hiện | CUECs, configuration checklist, integration test |
-| `TP-14 Exit & portability` | Có thể xuất, chuyển và xóa dữ liệu khi chuyển nhà cung cấp | Data export format, exit plan, deletion evidence |
+| `TP-01 Governance` | Security owner, policies, and appropriate independent reviews exist | Policy owner, management reviews, independent reports |
+| `TP-02 Identity & access` | Staff/vendor support use least privilege, strong auth, and periodic reviews | SSO/MFA, privileged access workflows, sample audit reviews |
+| `TP-03 Data protection` | Data is encrypted, access-controlled, and retained/deleted as committed | Encryption design, KMS roles, retention/deletion testing |
+| `TP-04 Network & isolation` | Environments/tenants are isolated with controlled connectivity | Architecture, segmentation, test summaries, exception controls |
+| `TP-05 Secure SDLC` | Change management, code review, dependency checks, and pipeline protection exist | SDLC policy, sample workflows, SBOM/provenance per product type |
+| `TP-06 Vulnerability management` | Vulnerabilities are detected, triaged, and fixed within risk-based SLAs | Scan coverage, triage process, remediation evidence, exceptions |
+| `TP-07 Logging & detection` | Critical events are audited/monitored and alerts reviewed | Event types, retention, rule testing, alert/runbook evidence |
+| `TP-08 Incident response` | Detection, handling, notification coordination, and forensics processes exist | IR plan, exercises, incident notification clauses |
+| `TP-09 Continuity & DR` | Service can maintain/recover operations per business goals | BIA/RTO/RPO, backup/restore exercises, continuity plans |
+| `TP-10 Supply chain` | Subcontractors and external components are governed by risk | Subprocessor register, contracts, flow-down controls |
+| `TP-11 Privacy & data rights` | Processing purposes, data, rights, and export/deletion mechanisms are appropriate | DPA, data map, deletion/subject-request workflows |
+| `TP-12 Physical/personnel` | Relevant physical access and personnel controls exist | Independent reports, facility/personnel control evidence |
+| `TP-13 Customer responsibilities` | Customer-side requirements are clearly specified and implemented | CUECs, configuration checklists, integration tests |
+| `TP-14 Exit & portability` | Data can be exported, migrated, and deleted when switching vendors | Data export formats, exit plans, deletion evidence |
 
-Không phải control nào cũng có cùng mức quan trọng. Với một nhà cung cấp dữ liệu đã mã hóa không có quyền giải mã, trọng tâm khác với managed service có quyền admin. Các yếu tố **in scope / out of scope** cần được business owner và security owner xác nhận.
+Not every control carries equal weight. For a provider holding encrypted data without decryption capability, priorities differ from a managed service holding admin rights. **In-scope / out-of-scope** designations must be confirmed by business and security owners.
 
-## 9. Các loại bằng chứng và trọng lượng đánh giá
+## 9. Evidence types and evaluation weight
 
-| Loại evidence | Điều có thể giúp kiểm tra | Giới hạn |
+| Evidence type | What it helps verify | Limitations |
 |---|---|---|
-| **Vendor questionnaire** | Khảo sát rộng, tìm điểm cần follow-up | Self-attestation; câu trả lời có thể chung chung |
-| **Security policy / procedure** | Thiết kế quản trị và quy trình dự kiến | Không chứng minh thực tế thực thi |
-| **Independent assurance report** | Control trong phạm vi và kỳ được kiểm tra bởi bên độc lập | Có thể không bao gồm service/tenant/region đang dùng |
-| **ISO/IEC 27001 certificate** | ISMS của tổ chức được chứng nhận trong phạm vi ghi trên chứng chỉ | Không phải chứng nhận rằng tất cả dữ liệu/dịch vụ đều không có rủi ro |
-| **SOC 2 report** | Mô tả hệ thống, controls, thử nghiệm/kết quả theo tiêu chí và kỳ tương ứng | Phải đọc scope, exceptions, CUECs, subservice và kỳ |
-| **Penetration-test executive summary** | Có thử nghiệm trên phạm vi kỹ thuật, findings và xử lý | Điểm yếu có thể bị loại trừ; report cũ không đại diện phiên bản mới |
-| **Vulnerability-management evidence** | Quy trình phát hiện/sửa lỗ hổng và thời gian xử lý | KPI aggregate có thể che critical findings chưa khắc phục |
-| **Configuration/export mẫu** | Xác nhận trạng thái có hiệu lực của control cụ thể | Snapshot thời điểm; quyền truy cập/giới hạn cần xác định |
-| **IR/DR exercise result** | Thử khả năng phản ứng, khôi phục và liên lạc | Tabletop không chứng minh actual restore RTO/RPO |
-| **Incident history và remediation** | Học hỏi từ sự cố và chất lượng xử lý sai lệch | Thiếu chi tiết công khai; không thể suy ra tương lai không có sự cố |
-| **Customer-side test** | Xác minh tenant integration, SSO, RBAC, log và export | Chỉ kiểm tra phạm vi khách hàng có quyền quan sát |
+| **Vendor questionnaire** | Broad survey, identifying follow-up items | Self-attestation; answers can be generic |
+| **Security policy / procedure** | Governance design and intended processes | Does not prove actual execution |
+| **Independent assurance report** | Controls in the tested scope and period by an independent party | May exclude the specific service/tenant/region in use |
+| **ISO/IEC 27001 certificate** | Organization's ISMS certified within stated scope | Does not certify all data/services are risk-free |
+| **SOC 2 report** | System description, controls, and test results per stated criteria and period | Must examine scope, exceptions, CUECs, subservices, and period |
+| **Penetration-test executive summary** | Technical scope tested, findings, and remediation | Weaknesses may be excluded; old reports do not represent new versions |
+| **Vulnerability-management evidence** | Discovery/remediation process and fix timelines | Aggregate KPIs can hide unresolved critical findings |
+| **Sample configuration/export** | Confirms active state of a specific control | Point-in-time snapshot; access scopes/limits must be checked |
+| **IR/DR exercise result** | Tests response, recovery, and communication capability | Tabletop exercises do not prove actual restore RTO/RPO |
+| **Incident history and remediation** | Learning from incidents and quality of corrective action | Limited public detail; cannot infer a zero-incident future |
+| **Customer-side test** | Verifies tenant integration, SSO, RBAC, logs, and exports | Tests only what is observable from the customer side |
 
-**Không có một thang “bằng chứng mạnh nhất” bất biến.** Một báo cáo độc lập có chất lượng cao vẫn không chứng minh những control nằm ngoài scope; ngược lại, một phép thử kỹ thuật đúng đối tượng, có timestamp và raw evidence có thể thuyết phục hơn một câu trả lời self-attestation cho control cụ thể. Đánh giá phải căn cứ **relevance, independence, freshness, coverage, traceability và test methodology**.
+**There is no fixed "strongest evidence" ladder.** A high-quality independent report still fails to prove out-of-scope controls; conversely, a well-targeted technical test with timestamps and raw evidence can be more persuasive than a self-attestation for a specific control. Evaluate based on **relevance, independence, freshness, coverage, traceability, and test methodology**.
 
-## 10. Cách đọc SOC 2 và giấy chứng nhận ISO 27001
+## 10. How to read SOC 2 reports and ISO 27001 certificates
 
-### 10.1. SOC 2: Type I và Type II
+### 10.1. SOC 2: Type I and Type II
 
-**SOC 2 Type I** đánh giá việc mô tả hệ thống và thiết kế controls ở một thời điểm nhất định theo tiêu chí áp dụng. **SOC 2 Type II** còn kiểm tra hoạt động của controls trong một khoảng thời gian. Không nên hiểu Type II nghĩa là mọi control luôn hoạt động hoàn hảo: phải đọc kết quả tests, exceptions, hệ thống thuộc phạm vi, ý kiến của kiểm toán viên và trách nhiệm các bên.
+**SOC 2 Type I** evaluates the system description and control design at a single point in time per applicable criteria. **SOC 2 Type II** additionally tests operating effectiveness of controls over a defined period. Do not interpret Type II to mean every control operated flawlessly: read test results, exceptions, in-scope systems, auditor opinions, and party responsibilities.
 
-Đối với một report SOC 2 thực tế, cần kiểm tra:
+For an actual SOC 2 report, verify:
 
-1. **Tên pháp nhân và dịch vụ:** report có bao phủ đúng sản phẩm/tenant/API tích hợp đang mua không?
-2. **Trust Services Criteria và mục tiêu:** nhóm tiêu chí nào nằm trong scope; đừng mặc định tất cả tiêu chí đều đã đánh giá.
-3. **Report period và ngày kết thúc:** có gap đáng kể từ cuối kỳ đến lúc ra quyết định không?
-4. **System description:** regions, boundaries, thay đổi hệ thống, hoạt động outsourcing.
-5. **Subservice organizations:** phương pháp **carve-out** hay **inclusive**, phần nào chưa được kiểm toán trong report chính.
-6. **CUECs và các điều kiện phía khách hàng:** trách nhiệm tenant config, IAM, network, monitoring.
-7. **Test of controls:** nature/timing/extent, deviations, exceptions và management response.
-8. **Qualified opinion/other relevant matters:** ảnh hưởng tới các mệnh đề bảo mật của bên mua.
-9. **Access/confidentiality:** report có điều kiện phân phối; lưu theo NDA và chỉ chia sẻ trong phạm vi cho phép.
+1. **Legal entity and service:** Does the report cover the exact product/tenant/API integration being procured?
+2. **Trust Services Criteria and objectives:** Which criteria are in scope; never assume all criteria were evaluated.
+3. **Report period and end date:** Is there a major gap between period end and decision time?
+4. **System description:** Regions, boundaries, system changes, outsourced operations.
+5. **Subservice organizations:** **Carve-out** versus **inclusive** method—which parts were excluded from the primary report?
+6. **CUECs and customer conditions:** Responsibilities for tenant config, IAM, network, and monitoring.
+7. **Tests of controls:** Nature/timing/extent, deviations, exceptions, and management responses.
+8. **Qualified opinion / other relevant matters:** Impact on the buyer's security assertions.
+9. **Access/confidentiality:** Report distribution terms; store under NDA and share only within authorized channels.
 
-Một **bridge letter** (nếu nhà cung cấp cung cấp) có thể hỗ trợ giải thích giai đoạn sau kỳ báo cáo nhưng không tự thay thế một cuộc kiểm tra độc lập mới. Với gap đáng kể hoặc sự cố/đổi kiến trúc, cần bằng chứng bổ sung phù hợp.
+A **bridge letter** (if provided by the vendor) can help explain the post-report period, yet it does not replace a new independent examination. For significant gaps, incidents, or architectural shifts, obtain appropriate supplemental evidence.
 
 ### 10.2. ISO/IEC 27001
 
-Chứng chỉ ISO/IEC 27001 liên quan đến **Information Security Management System (ISMS)** trong phạm vi được chứng nhận, không phải bảo đảm trực tiếp rằng mọi module phần mềm, region và nhà thầu phụ đều thỏa từng control kỳ vọng của khách hàng.
+An ISO/IEC 27001 certificate applies to an **Information Security Management System (ISMS)** within its certified scope, rather than directly guaranteeing every software module, region, and subcontractor satisfies each customer control expectation.
 
-Kiểm tra tối thiểu: **tổ chức được chứng nhận, phiên bản tiêu chuẩn được ghi, phạm vi, địa điểm, ngày hiệu lực/hết hạn, tổ chức chứng nhận và khả năng xác minh tính hợp lệ**, cùng mối liên hệ với dịch vụ đang mua. Khi phù hợp, xem các phần Statement of Applicability (SoA) hoặc evidence liên quan mà vendor có thể chia sẻ theo quy trình bảo mật.
+Check at minimum: **certified organization, standard version listed, scope, locations, effective/expiration dates, certification body, and validity verification**, along with alignment to the purchased service. Where appropriate, review relevant Statement of Applicability (SoA) sections or supporting control evidence the vendor can share securely.
 
-**Câu hỏi đúng không phải “có ISO không?” mà là “chứng chỉ và bằng chứng này hỗ trợ control nào, của phần dịch vụ nào, tại thời điểm nào?”**
+**The right question is not "do you have ISO?" but "which controls, of which part of the service, at what point in time do this certificate and supporting evidence substantiate?"**
 
-## 11. Đánh giá data protection, privacy và luồng xử lý
+## 11. Assessing data protection, privacy, and processing flows
 
-Trước khi gửi dữ liệu thật cho bên thứ ba, phải hiểu rõ lifecycle của dữ liệu. Cần làm việc với privacy/legal/compliance theo nghĩa vụ và phạm vi pháp lý áp dụng; không tự mặc định một hợp đồng mẫu luôn đủ cho mọi quốc gia hay loại dữ liệu.
+Before sending live data to a third party, understand the full data lifecycle. Work with privacy/legal/compliance per applicable obligations and legal scope; never assume a template contract automatically suffices for every jurisdiction or data class.
 
-### Checklist data lifecycle
+### Data lifecycle checklist
 
-- **Collection/purpose:** mục đích xử lý, loại dữ liệu, dữ liệu được phép nhận, hạn chế tái sử dụng.
-- **Transmission:** kết nối, auth, encryption, TLS và thiết kế webhook/API.
-- **Processing/access:** data residency, role hỗ trợ, temporary access, remote support và event audit.
-- **Storage/backup:** nơi lưu chính và sao lưu, retention, encryption keys, cross-region copy.
-- **Sharing/subprocessor:** bên nhận tiếp theo, mục đích, địa điểm, thông báo/thay đổi.
-- **Deletion/return:** export format, thời gian xóa active/copies/backup, log xác nhận.
-- **Incident handling:** đầu mối, timeline, nội dung thông báo, forensic cooperation và remedial actions.
-- **Training/secondary use:** nếu có tính năng AI/analytics, phải hỏi dữ liệu có được dùng cho mục đích bổ sung nào, quyền cấu hình opt-in/opt-out và phạm vi subprocessor.
+- **Collection/purpose:** processing purpose, data types, authorized inputs, restrictions on secondary reuse.
+- **Transmission:** connectivity, auth, encryption, TLS, and webhook/API design.
+- **Processing/access:** data residency, support roles, temporary access, remote support, and event auditing.
+- **Storage/backup:** primary and backup locations, retention, encryption keys, cross-region replication.
+- **Sharing/subprocessors:** downstream recipients, purpose, locations, notifications/changes.
+- **Deletion/return:** export formats, active/copy/backup deletion timelines, confirmation logs.
+- **Incident handling:** contacts, timelines, notice contents, forensic cooperation, and remediation actions.
+- **Training/secondary use:** if AI/analytics features exist, ask whether data is used for additional purposes, opt-in/opt-out controls, and subprocessor scope.
 
-Không khuyến khích thu mẫu dữ liệu cá nhân hoặc production secrets vào evidence package chỉ để chứng minh quá trình. Có thể yêu cầu bản mô tả kỹ thuật, report độc lập, ảnh có thông tin được che và bài test bằng dữ liệu giả; bản gốc nhạy cảm phải được lưu ở nơi có phân quyền phù hợp.
+Avoid pulling samples of personal data or production secrets into evidence packages merely to document the review. Request technical descriptions, independent reports, redacted screenshots, and synthetic-data tests; sensitive originals must remain in appropriately restricted repositories.
 
-## 12. Access assurance: tích hợp nhà cung cấp một cách an toàn
+## 12. Access assurance: integrating vendors securely
 
-Vendor due diligence cần đánh giá **cả năng lực vendor lẫn cấu hình tích hợp phía khách hàng**.
+Vendor due diligence must assess **both vendor capability and customer-side integration configuration**.
 
-| Tình huống tích hợp | Câu hỏi kiểm soát | Bằng chứng phù hợp |
+| Integration scenario | Control question | Appropriate evidence |
 |---|---|---|
-| SaaS đăng nhập qua SSO | Có enforce MFA ở identity provider, kiểm soát session và offboarding? | Tenant configuration, identity logs, negative test |
-| Vendor support vào hệ thống nội bộ | Có just-in-time/scoped access, approval, logging, expiry? | Privileged access records, expiry/disable test |
-| API service account | Scope/token lifetime/rate limit và rotation có phù hợp? | API scopes, secret store, audit, revoked-token test |
-| Network integration | Có allowlist/tunnel/mTLS theo thiết kế? | Data-flow diagram, firewall/mesh policy, connection test |
-| SCM/CI/CD access | Bên thứ ba có khả năng sửa mã nguồn, pipeline hoặc artifact? | Repo permissions, branch protection, signing/provenance |
-| Data export/import | Có bảo toàn tính toàn vẹn, mapping và audit không? | Transfer record, checksum, import reconciliation |
-| Shared admin accounts | Có khó truy trách nhiệm và cấp quyền quá rộng? | Account inventory, phân quyền cá nhân, access review |
+| SaaS login via SSO | Is MFA enforced at the identity provider, with session controls and offboarding? | Tenant configuration, identity logs, negative test |
+| Vendor support accessing internal systems | Is there just-in-time/scoped access, approval, logging, and expiration? | Privileged access records, expiry/disable test |
+| API service accounts | Are scopes, token lifetimes, rate limits, and rotation appropriate? | API scopes, secret store, audit logs, revoked-token test |
+| Network integration | Are allowlists/tunnels/mTLS enforced as designed? | Data-flow diagram, firewall/mesh policies, connection test |
+| SCM/CI/CD access | Can the third party alter source code, pipelines, or artifacts? | Repo permissions, branch protection, signing/provenance |
+| Data export/import | Are integrity, mapping, and audit preserved? | Transfer records, checksums, import reconciliation |
+| Shared admin accounts | Do they obscure accountability and grant excessive privileges? | Account inventory, individual RBAC, access reviews |
 
-**Dấu hiệu red flag:** nhà cung cấp yêu cầu quyền admin toàn cloud account “cho tiện”, không hỗ trợ giới hạn scope, muốn lưu credential tĩnh trong ticket, không thể liệt kê audit events hoặc không có cách thu hồi token/phiên khi chấm dứt. Những vấn đề này không nhất thiết phải dẫn đến No Go ngay lập tức, nhưng cần finding và điều kiện xử lý phù hợp trước khi mở quyền thực tế.
+**Red flags:** the vendor demands full cloud-account admin rights "for convenience", lacks scope restrictions, wants static credentials stored in tickets, cannot enumerate audit events, or lacks a way to revoke tokens/sessions upon exit. These issues do not automatically mandate an immediate No Go, but they require findings and remediation conditions prior to granting live access.
 
-## 13. Software supply chain và nhà cung cấp thành phần phần mềm
+## 13. Software supply chain and software component providers
 
-Một thư viện open-source, SDK, image hoặc dịch vụ quản lý mã nguồn có thể tạo rủi ro chuỗi cung ứng dù không nhận dữ liệu cá nhân trực tiếp.
+An open-source library, SDK, container image, or source-code hosting service can introduce supply-chain risk even without directly receiving personal data.
 
-Những câu hỏi due diligence phù hợp gồm:
+Relevant due diligence questions include:
 
-- Ai phát hành và bảo trì artifact, nguồn tải và phương pháp xác minh tính toàn vẹn?
-- Có **SBOM** hoặc danh mục dependency đủ hữu ích cho quản lý lỗ hổng không?
-- Có cơ chế provenance, ký artifact, review source, kiểm soát build pipeline hoặc release approval?
-- Vendor có chính sách thông báo lỗ hổng, triage, cập nhật/cấp bản vá và vòng đời phiên bản không?
-- Thành phần có chạy với quyền đặc biệt, có khả năng thực thi mã tùy ý hoặc truy cập môi trường production không?
-- Nhà cung cấp có phụ thuộc các package maintainer, runner, registry, plugin hay dịch vụ bên thứ tư nào?
-- Có khả năng pin phiên bản/digest, rollback và đánh giá ảnh hưởng khi dependency bị compromise?
+- Who publishes and maintains the artifact, from what download source, and with what integrity verification?
+- Is an **SBOM** or dependency inventory available and usable for vulnerability management?
+- Are provenance, artifact signing, source reviews, build pipeline protections, and release approvals in place?
+- Does the vendor maintain vulnerability disclosure, triage, patching/updates, and version lifecycle policies?
+- Does the component run with elevated privileges, arbitrary code execution capability, or access to production environments?
+- Does the vendor rely on upstream package maintainers, runners, registries, plugins, or fourth-party services?
+- Can you pin versions/digests, roll back, and assess blast radius if a dependency is compromised?
 
-SBOM giúp **nhận diện thành phần**, không tự chứng minh chúng an toàn hoặc không có lỗ hổng. Ký image/chứng thực provenance giúp xác minh nguồn và quy trình theo thiết kế, không tự chứng minh mã không có lỗi. Với dịch vụ chỉ bán API/SaaS, yêu cầu source code hoặc pentest exploit chi tiết có thể không phù hợp và gây rủi ro tiết lộ; ưu tiên chứng cứ có mục tiêu, report tóm tắt và cơ chế review dưới NDA.
+An SBOM helps **identify components**; it does not prove they are secure or vulnerability-free. Image signing/provenance attestations verify origin and build workflow per design, without proving the code is bug-free. For API/SaaS-only services, demanding source code or detailed pentest exploits may be inappropriate and create disclosure risk; prioritize targeted evidence, executive summaries, and NDA-covered review mechanisms.
 
-## 14. Fourth-party và concentration risk
+## 14. Fourth-party and concentration risk
 
-**Fourth party** thường chỉ các bên cung cấp dịch vụ cho third party, như hosting cloud, nhà cung cấp AI API, công ty hỗ trợ, công ty xử lý gửi email. Tổ chức sử dụng dịch vụ có thể không có quan hệ hợp đồng trực tiếp với bên thứ tư nhưng vẫn chịu tác động khi họ gián đoạn hoặc làm lộ dữ liệu.
+**Fourth parties** generally refer to entities providing services to a third party, such as cloud hosting, AI API providers, support firms, or email processors. The consuming organization may have no direct contract with fourth parties yet still suffer impact if they fail or leak data.
 
-### Các câu hỏi cần hỏi vendor
+### Questions to ask the vendor
 
-1. Những subprocessor/subservice nào truy cập dữ liệu hoặc hỗ trợ vận hành dịch vụ đã chọn?
-2. Mỗi bên xử lý loại dữ liệu, tại đâu, với mục đích gì và theo hạn lưu nào?
-3. Những cam kết bảo mật/riêng tư/khả năng phục hồi nào được áp dụng xuống hợp đồng bên dưới?
-4. Vendor có cơ chế due diligence, monitoring và thông báo thay đổi subprocessor không?
-5. Khi bên thứ tư có sự cố, ai phát hiện, ai thông báo khách hàng và ai chịu trách nhiệm khắc phục?
-6. Có nhà cung cấp chung khiến **multiple vendors** của khách hàng cùng chịu ảnh hưởng một lỗi không?
-7. Có chiến lược thay thế, backup, export hoặc phương án continuity nếu một nhà cung cấp chính ngừng dịch vụ?
+1. Which subprocessors/subservices access data or support operations of the selected service?
+2. Which data categories does each handle, where, for what purpose, and under what retention limits?
+3. What security/privacy/resilience commitments flow down into subordinate contracts?
+4. Does the vendor conduct subprocessor due diligence, monitoring, and change notifications?
+5. When a fourth party suffers an incident, who detects it, who notifies the customer, and who owns remediation?
+6. Does a shared upstream provider expose **multiple customer vendors** to the same single fault?
+7. Are alternatives, backups, exports, or continuity plans ready if a primary upstream provider fails?
 
-Ví dụ, hai nhà cung cấp SaaS nhìn có vẻ độc lập nhưng đều dùng chung một nền tảng identity hoặc cloud region. Điều này tạo **concentration risk** mà điểm thẩm định từng vendor riêng lẻ có thể không thể hiện.
+For example, two seemingly independent SaaS vendors may both depend on the same identity platform or cloud region. This creates **concentration risk** invisible in isolated single-vendor scores.
 
-Khi vendor không thể công khai toàn bộ subprocessor vì bảo mật hoặc hợp đồng, cần đánh giá liệu các báo cáo độc lập, điều khoản thông báo, phân loại dữ liệu và biện pháp bù trừ có đủ theo risk tier hay chưa. Đừng tự coi “chưa được tiết lộ” là “không có”.
+When a vendor cannot disclose all subprocessors for security or contractual reasons, assess whether independent reports, notice clauses, data classification, and compensating controls suffice for the risk tier. Never treat "undisclosed" as "none".
 
-## 15. Xác minh quality, freshness và applicability của evidence
+## 15. Verifying evidence quality, freshness, and applicability
 
-Một tệp được vendor gửi có thể là thật nhưng **không đủ để chứng minh control hiện hành**. Có thể đánh giá chất lượng theo các chiều:
+A vendor-submitted file may be authentic yet **insufficient to prove current controls**. Assess quality across these dimensions:
 
-| Chiều | Câu hỏi | Dấu hiệu không đạt |
+| Dimension | Question | Failure indicator |
 |---|---|---|
-| **Authenticity** | Ai phát hành, có thể xác minh nguồn/phiên bản không? | Screenshot không nguồn, certificate không xác minh |
-| **Relevance** | Tài liệu nói tới đúng control cần đánh giá? | Chứng nhận quản trị chung dùng thay proof API auth |
-| **Scope** | Đúng product, region, legal entity, tenant, môi trường? | Report chỉ bao phủ dịch vụ khác |
-| **Freshness** | Kỳ báo cáo và trạng thái hiện tại còn phù hợp? | Report trước lần đổi kiến trúc lớn |
-| **Depth** | Có test/observation hay chỉ policy? | Vendor trả lời “Yes” không kèm kiểm tra |
-| **Independence** | Bên đánh giá có độc lập và đủ thẩm quyền? | Self-attestation bị gọi là audit độc lập |
-| **Completeness** | Có exceptions, exclusions, CUECs, pending remediation? | Chỉ gửi trang chứng nhận, bỏ phần qualified opinion |
-| **Traceability** | Có control mapping, timestamp, source, artifact ref? | Không thể liên hệ lại với claim |
-| **Confidentiality** | Có NDA và quyền truy cập thích hợp? | Gửi report chứa bí mật vào kênh công khai |
+| **Authenticity** | Who issued it, and can source/version be verified? | Unattributed screenshots, unverifiable certificates |
+| **Relevance** | Does the document address the exact control under review? | Generic governance cert used instead of API auth proof |
+| **Scope** | Does it match the product, region, legal entity, tenant, and environment? | Report covers a different service |
+| **Freshness** | Are the reporting period and current state still valid? | Report predates a major architectural overhaul |
+| **Depth** | Are there tests/observations, or just policy statements? | Vendor answers "Yes" without verification |
+| **Independence** | Is the evaluator independent and qualified? | Self-attestation presented as an independent audit |
+| **Completeness** | Are exceptions, exclusions, CUECs, and pending fixes included? | Sending only a certificate cover page, omitting qualified opinions |
+| **Traceability** | Are control mappings, timestamps, sources, and artifact refs present? | Cannot trace back to the claim |
+| **Confidentiality** | Are NDAs and appropriate access controls applied? | Sending reports containing secrets over public channels |
 
-Một **evidence gap** có thể dẫn tới `INCONCLUSIVE` cho control, đồng thời khiến residual risk chưa thể giảm. Không kết luận `PASS` dựa trên suy đoán rằng vendor “chắc có” biện pháp vì họ là công ty lớn.
+An **evidence gap** may yield `INCONCLUSIVE` for a control while preventing residual risk reduction. Never record `PASS` based on an assumption that a vendor "surely has" controls because they are a large enterprise.
 
-Nếu báo cáo nói hệ thống có pen test nhưng không nêu scope và thời điểm, có thể yêu cầu **executive summary đã được phép chia sẻ**, remediation status, coverage của dịch vụ và ngày thử. Không yêu cầu tài liệu chứa credential, chain-of-exploitation hoặc dữ liệu nhạy cảm ngoài nhu cầu thẩm định.
+If a report states the system underwent a pentest without stating scope and date, request an **authorized executive summary**, remediation status, service coverage, and test dates. Do not request artifacts containing credentials, exploit chains, or sensitive data beyond due diligence needs.
 
-## 16. Cách đọc finding và tổ chức remediation
+## 16. Reading findings and organizing remediation
 
-Một kết quả due diligence thường bao gồm các điểm cần cải thiện, không phải chỉ một “điểm nhà cung cấp”. Findings cần được tách theo **control, phạm vi, bằng chứng và mức rủi ro**.
+Due diligence outcomes typically consist of specific areas for improvement rather than a single "vendor score". Findings must be separated by **control, scope, evidence, and risk level**.
 
-### Thông tin tối thiểu của finding
+### Minimum finding fields
 
 - **Finding ID**, vendor/service ID, control ID, asset/data scope.
-- **Requirement:** tiêu chí có thể đánh giá, nguồn từ BIA/policy/hợp đồng.
-- **Observation:** dữ liệu thực và thời điểm, nguyên nhân đã biết/chưa biết.
-- **Impact:** kịch bản rủi ro, phạm vi khách hàng, xác suất/tác động được đánh giá.
-- **Root cause:** khi có đủ evidence, không tự khẳng định nguyên nhân từ một dấu hiệu.
-- **Remediation:** hoạt động vendor/customer phải làm, owner, deadline, mốc xác minh.
-- **Compensating controls:** biện pháp bổ sung và bằng chứng hiệu lực, không chỉ lời hứa.
-- **Risk decision:** người phê duyệt, thời hạn, lý do và trigger review.
-- **Retest:** bằng chứng mới, kết luận sau sửa và ai xác nhận closure.
+- **Requirement:** evaluable criterion sourced from BIA/policy/contract.
+- **Observation:** actual data and timestamp, known/unknown causes.
+- **Impact:** risk scenario, affected customer scope, assessed likelihood/impact.
+- **Root cause:** only when supported by evidence; do not assert root cause from a single symptom.
+- **Remediation:** required vendor/customer actions, owner, deadline, verification milestone.
+- **Compensating controls:** supplemental measures and effectiveness evidence, not just promises.
+- **Risk decision:** approver, expiration, rationale, and review triggers.
+- **Retest:** new evidence, post-fix verdict, and who signed off closure.
 
-### Các lựa chọn xử lý rủi ro
+### Risk treatment options
 
-| Quyết định | Khi phù hợp | Điều phải giữ rõ |
+| Decision | When appropriate | What must be preserved |
 |---|---|---|
-| **Remediate before go-live** | Thiếu control bắt buộc hoặc rủi ro không chấp nhận | Không cấp quyền/chuyển dữ liệu trước khi sửa |
-| **Compensate** | Có thể giảm rủi ro bằng biện pháp phía khách hàng | Owner và test của biện pháp bù trừ |
-| **Conditional approval** | Khoảng trống có thể xử lý theo thời hạn/điều kiện | Điều kiện binding, milestones, review trigger |
-| **Formal risk acceptance** | Rủi ro trong thẩm quyền và thời hạn chấp nhận | Không đổi `FAIL` thành `PASS` |
-| **Alternative supplier/design** | Không có khả năng kiểm soát đủ hoặc quá phụ thuộc | Đánh giá nhà cung cấp/phương án thay thế |
-| **Reject/No Go** | Vi phạm điều kiện không thể chấp nhận hoặc không cung cấp chứng cứ bắt buộc | Nêu rõ blocking criteria, quyết định có thẩm quyền |
+| **Remediate before go-live** | Mandatory control missing or unacceptable risk | Do not grant access or transfer data before fixing |
+| **Compensate** | Risk can be reduced using customer-side measures | Owner and testing of compensating controls |
+| **Conditional approval** | Gaps can be addressed within defined timelines/conditions | Binding conditions, milestones, review triggers |
+| **Formal risk acceptance** | Risk within authorized appetite and time bounds | Never convert `FAIL` to `PASS` |
+| **Alternative supplier/design** | Insufficient control or excessive dependency | Evaluation of alternate vendors/designs |
+| **Reject/No Go** | Unacceptable blocker violations or failure to supply mandatory evidence | Clearly state blocking criteria and authorized decision |
 
-Không đóng finding bằng một email “fixed” nếu tiêu chí yêu cầu chứng minh hành vi. Ví dụ finding về notification quá hạn phải có lần thử phù hợp với thời hạn đã duyệt, không chỉ chính sách vendor cập nhật.
+Never close a finding based on an email saying "fixed" when criteria require behavioral proof. For example, a finding regarding overdue incident notification requires a test demonstrating compliance with approved timelines, not merely an updated vendor policy.
 
-## 17. Contractual assurance: chuyển yêu cầu thành trách nhiệm có thể thực thi
+## 17. Contractual assurance: turning requirements into enforceable obligations
 
-Thẩm định kỹ thuật không thể tách khỏi điều khoản pháp lý/hợp đồng. Cần phối hợp người phụ trách pháp lý và mua sắm; điều khoản tùy dịch vụ, rủi ro và yêu cầu pháp luật áp dụng. Danh sách dưới đây là **các chủ đề cần xem**, không phải mẫu điều khoản pháp lý áp dụng cho mọi nơi.
+Technical vetting cannot be separated from legal/contractual terms. Coordinate with legal and procurement; clauses depend on service, risk, and applicable law. The list below outlines **topics to examine**, not universal legal templates.
 
-| Nhóm điều khoản | Cần xác định | Ví dụ evidence/điểm kiểm tra |
+| Clause group | What to specify | Example evidence/checkpoint |
 |---|---|---|
-| **Security requirements** | Baseline và phạm vi control mà vendor cam kết | Security schedule, service description |
-| **Data processing/privacy** | Mục đích, loại dữ liệu, vai trò, subprocessor và quy định liên quan | DPA/annex, data flow và approved locations |
-| **Access & confidentiality** | Bảo mật dữ liệu, support access, least privilege, thời hạn | Access policy, auditability, staff obligations |
-| **Incident notice & cooperation** | Trigger, thời hạn, nội dung, đầu mối và hỗ trợ điều tra | Playbook, escalation test, contact roster |
-| **Audit/assurance rights** | Quyền yêu cầu report, chứng cứ bổ sung, audit hợp lý | Contract clause, report delivery workflow |
-| **Vulnerability/remediation** | Nghĩa vụ xử lý, escalation và thông báo lỗ hổng quan trọng | SLA, tickets, remediation verification |
-| **Availability/BC/DR** | SLA, continuity commitments, scope RTO/RPO, sự kiện loại trừ | BIA mapping, DR summary, exercise |
-| **Change/subprocessors** | Điều kiện thông báo, chấp thuận và khả năng phản đối khi có thay đổi | Subprocessor notification mechanism |
-| **Exit/data return/deletion** | Format, thời hạn, backup retention, chứng nhận xóa, hỗ trợ chuyển | Exit plan, export/deletion test |
-| **Liability/termination** | Hậu quả vi phạm nghĩa vụ và điều kiện chấm dứt | Legal review, risk decision |
+| **Security requirements** | Baseline and control scope committed by vendor | Security schedule, service description |
+| **Data processing/privacy** | Purpose, data categories, roles, subprocessors, and relevant rules | DPA/annex, data flows, and approved locations |
+| **Access & confidentiality** | Data protection, support access, least privilege, duration | Access policy, auditability, staff obligations |
+| **Incident notice & cooperation** | Triggers, timelines, contents, contacts, and investigative support | Playbook, escalation test, contact roster |
+| **Audit/assurance rights** | Rights to request reports, supplemental evidence, reasonable audits | Contract clause, report delivery workflow |
+| **Vulnerability/remediation** | Remediation duties, escalation, and critical vulnerability notices | SLAs, tickets, remediation verification |
+| **Availability/BC/DR** | SLAs, continuity commitments, RTO/RPO scope, exclusions | BIA mapping, DR summary, exercises |
+| **Change/subprocessors** | Notice, consent, and objection rights upon changes | Subprocessor notification mechanism |
+| **Exit/data return/deletion** | Formats, timelines, backup retention, deletion attestation, transition support | Exit plan, export/deletion tests |
+| **Liability/termination** | Consequences of breach and termination rights | Legal review, risk decision |
 
-**Không dùng SLA availability để suy ra RPO:** SLA 99,9% uptime không nói dữ liệu có bị mất hay không. “Vendor sẽ thông báo sự cố” cũng cần làm rõ **sự kiện nào kích hoạt thông báo, lúc bắt đầu tính thời gian, tuyến liên lạc và trách nhiệm hai bên**.
+**Do not infer RPO from an availability SLA:** a 99.9% uptime SLA says nothing about whether data can be lost. "Vendor will notify of incidents" also requires defining **which events trigger notice, when the clock starts, communication paths, and bilateral duties**.
 
-Đặc biệt với dữ liệu nhạy cảm, phải kiểm tra yêu cầu bảo vệ cả **backup, bản sao, log, môi trường support và dữ liệu còn lưu sau chấm dứt**.
+Especially for sensitive data, verify protection requirements across **backups, copies, logs, support environments, and post-termination retained data**.
 
-## 18. Trách nhiệm hai bên: vendor không gánh thay cấu hình khách hàng
+## 18. Bilateral responsibilities: vendors do not carry customer configurations
 
-Ví dụ ma trận trách nhiệm khi sử dụng SaaS:
+Example responsibility matrix for SaaS usage:
 
-| Control | Nhà cung cấp | Khách hàng | Bằng chứng kết hợp |
+| Control | Vendor | Customer | Combined evidence |
 |---|---|---|---|
-| Bảo mật hạ tầng dịch vụ | Vận hành platform, host và patching theo cam kết | Chọn dịch vụ phù hợp và theo dõi báo cáo | Independent report, service scope |
-| Tenant SSO/MFA | Cung cấp khả năng integration | Cấu hình identity, group/role, offboarding | Vendor docs + tenant configuration test |
-| Logging | Sinh và cho truy cập audit events theo gói dịch vụ | Bật export, bảo vệ log, giám sát cảnh báo | Event catalog + SIEM ingestion test |
-| Data encryption | Bảo vệ dữ liệu ở lớp vendor theo thiết kế | Chọn key mode và cấu hình bổ sung nếu có | Encryption design + tenant config |
-| Quyền API integration | Cung cấp scopes và token lifecycle | Cấp quyền tối thiểu, rotation/revoke | API permissions + negative tests |
-| Incident response | Điều tra và thông báo ảnh hưởng ở phía vendor | Triage tác động, đáp ứng thông báo cho bên liên quan | IR plans + escalation and case evidence |
-| Business continuity | Khôi phục dịch vụ theo cam kết | Thiết kế phương án thủ công/exit, bảo vệ dữ liệu xuất | DR report + customer exercise |
-| Data deletion | Thực hiện xóa theo điều khoản và giới hạn lưu | Gửi yêu cầu đúng quyền, kiểm chứng export và revocation | Deletion record + validation |
+| Service infrastructure security | Operates platform, hosts, and patching per commitment | Selects appropriate service and monitors reports | Independent reports, service scope |
+| Tenant SSO/MFA | Provides integration capability | Configures identity, groups/roles, offboarding | Vendor docs + tenant configuration test |
+| Logging | Generates and exposes audit events per service tier | Enables export, protects logs, monitors alerts | Event catalog + SIEM ingestion test |
+| Data encryption | Protects data at vendor layer per design | Selects key modes and supplemental config if offered | Encryption design + tenant config |
+| API integration permissions | Provides scopes and token lifecycle | Grants least privilege, rotation/revocation | API permissions + negative tests |
+| Incident response | Investigates and notifies impact on vendor side | Triages impact, handles downstream stakeholder notices | IR plans + escalation and case evidence |
+| Business continuity | Recovers service per commitment | Designs manual/exit fallbacks, protects exported data | DR report + customer exercise |
+| Data deletion | Executes deletion per terms and retention limits | Submits authorized requests, validates export and revocation | Deletion records + validation |
 
-Mức chia sẻ trách nhiệm thay đổi theo mô hình IaaS/PaaS/SaaS và hợp đồng. Không nên “đẩy hết” trách nhiệm bảo mật cho vendor hoặc tuyên bố khách hàng không cần kiểm tra vì vendor có chứng nhận.
+Shared responsibility varies across IaaS/PaaS/SaaS models and contracts. Never "offload" all security responsibility onto the vendor or claim the customer needs no checks simply because the vendor holds certifications.
 
-## 19. Giám sát liên tục và điều kiện đánh giá lại
+## 19. Continuous monitoring and reassessment conditions
 
-Due diligence ban đầu là **baseline rủi ro**, không phải giấy chứng nhận vô thời hạn. Cần theo dõi các thay đổi có thể làm yếu những điều đã kiểm tra.
+Initial due diligence is a **risk baseline**, not an indefinite certificate. Monitor changes that could weaken previously verified controls.
 
 ### Trigger-based reassessment
 
-- Sự cố bảo mật trọng yếu hoặc sự cố availability ảnh hưởng dịch vụ thuê.
-- Vendor thay pháp nhân, chủ sở hữu hoặc subprocessor có quyền truy cập dữ liệu.
-- Tăng phân loại dữ liệu, volume, region hoặc quyền admin/integration.
-- SOC report mới có ngoại lệ hoặc chứng chỉ không còn hiệu lực.
-- Tăng critical vulnerabilities, remediation quá hạn hoặc incident communication không đúng cam kết.
-- Thay dịch vụ, API, kiến trúc, crypto/key model hoặc SDLC/hosting.
-- Kết quả DR/BC testing không đạt, SLA suy giảm hoặc exit risk tăng.
-- Đến thời điểm gia hạn hợp đồng, review định kỳ hoặc thay đổi nghĩa vụ pháp lý.
+- Material security incident or availability outage impacting the leased service.
+- Vendor changes legal entity, ownership, or subprocessors with data access.
+- Increases in data classification, volume, regions, or admin/integration privileges.
+- New SOC report shows exceptions or certificates expire.
+- Spike in critical vulnerabilities, overdue remediation, or missed incident communication SLAs.
+- Changes to service, APIs, architecture, crypto/key models, or SDLC/hosting.
+- Failed DR/BC testing, SLA degradation, or rising exit risk.
+- Contract renewal milestones, periodic reviews, or changing legal obligations.
 
-**Monitoring không chỉ là hỏi lại questionnaire.** Cần xem các nguồn quan sát thực tế: quyền tenant, audit events, SLA, incident notices, control reports, findings, lịch thử continuity và khả năng export dữ liệu.
+**Monitoring is more than re-sending questionnaires.** Examine observable operational sources: tenant permissions, audit events, SLAs, incident notices, control reports, findings, continuity test schedules, and data export readiness.
 
-### Các khoảng thời gian phải tách biệt
+### Timeframes that must remain distinct
 
-- Ngày/kỳ của **evidence** từ vendor.
-- Ngày **assessor review** và decision.
-- Ngày **control được triển khai/kiểm thử**.
-- Ngày **exception hết hạn**.
-- Mốc **contract renewal** và trigger thay đổi.
+- Date/period of **evidence** from the vendor.
+- Date of **assessor review** and decision.
+- Date *controls were implemented/tested*.
+- Date **exceptions expire**.
+- Dates for **contract renewal** and change triggers.
 
-Không dùng bằng chứng cũ để tuyên bố trạng thái hiện tại nếu sau đó nhà cung cấp đã thay kiến trúc lớn; phải đánh giá độ mới và mức ảnh hưởng.
+Never use old evidence to claim current posture if the vendor subsequently underwent major architectural changes; evaluate freshness and impact.
 
-## 20. Mô hình kết luận và coverage của due diligence
+## 20. Conclusion models and due diligence coverage
 
-Một chương trình assurance cần tách **kết luận control** với **kết luận quan hệ hợp tác**.
+An assurance program must separate **control conclusions** from **relationship decisions**.
 
-| Kết quả control | Dùng khi | Hành động |
+| Control result | Used when | Action |
 |---|---|---|
-| `PASS` | Trong phạm vi, có evidence đáng tin, đủ mới và đạt tiêu chí | Lưu evidence và review trigger |
-| `FAIL` | Có chứng cứ rõ ràng rằng control không đạt yêu cầu | Finding, xử lý, risk decision, retest |
-| `INCONCLUSIVE` | Thiếu tài liệu, sai scope, dữ liệu hết hạn hoặc không thể xác minh | Yêu cầu evidence bổ sung, không tự ghi PASS |
-| `NOT_APPLICABLE` | Không áp dụng theo dịch vụ/luồng dữ liệu đã xác định và được duyệt | Ghi lý do, scope và người duyệt khi cần |
-| **Exception/risk accepted** | Có người có thẩm quyền chấp nhận rủi ro có thời hạn | Giữ nguyên measured status, theo dõi exception riêng |
+| `PASS` | In scope, backed by credible and fresh evidence meeting criteria | Archive evidence and review triggers |
+| `FAIL` | Clear evidence that the control fails requirements | Finding, remediation, risk decision, retest |
+| `INCONCLUSIVE` | Missing docs, mismatched scope, expired data, or unverifiable | Request supplemental evidence; never auto-mark PASS |
+| `NOT_APPLICABLE` | Inapplicable per confirmed and approved service/data flow | Record rationale, scope, and approver as needed |
+| **Exception/risk accepted** | Authorized person accepts risk for a bounded time | Keep measured status unchanged; track exception separately |
 
-| Quyết định quan hệ | Ý nghĩa |
+| Relationship decision | Meaning |
 |---|---|
-| **GO** | Đủ điều kiện onboarding theo bộ requirements đã duyệt |
-| **CONDITIONAL GO** | Có điều kiện cụ thể, phạm vi sử dụng giới hạn và các mốc/owner theo dõi |
-| **PENDING** | Chưa đủ dữ liệu hoặc approval; chưa nên tự động tiến hành bước bị kiểm soát |
-| **NO GO** | Không đáp ứng tiêu chí blocking hoặc rủi ro vượt thẩm quyền chấp nhận |
+| **GO** | Meets onboarding eligibility per approved requirements |
+| **CONDITIONAL GO** | Specific conditions, restricted usage scope, and tracked milestones/owners |
+| **PENDING** | Insufficient data or approval; do not proceed automatically with gated steps |
+| **NO GO** | Fails blocking criteria or risk exceeds approval authority |
 
-### Coverage cần mẫu số rõ
+### Coverage requires explicit denominators
 
-Giả sử có **20 nhà cung cấp High/Critical** cần review trong chu kỳ. Trong đó:
+Suppose **20 High/Critical vendors** require review in a cycle. Among them:
 
-- 12 nhà cung cấp đã được đánh giá và có kết luận hợp lệ trong hạn.
-- 8 nhà cung cấp chưa đủ review/evidence.
-- Trong 12 nhà cung cấp đã review, 9 có thể được phê duyệt theo điều kiện hiện hành; 3 có findings cần quyết định tiếp.
+- 12 vendors completed assessment with valid, current conclusions.
+- 8 vendors lack sufficient review/evidence.
+- Among the 12 reviewed, 9 are eligible for approval under current conditions; 3 have findings needing further decisions.
 
-Coverage review hợp lệ là **12/20 = 60%**. Tỷ lệ “9/12 = 75%” là phần có thể phê duyệt **trong nhóm đã được review**, không phải “75% mọi nhà cung cấp High/Critical đã an toàn”. Cần công bố riêng điều kiện Conditional Go, findings, exceptions và tuổi của bằng chứng.
+Valid review coverage is **12/20 = 60%**. The rate "9/12 = 75%" represents eligibility **within the reviewed group**, not "75% of all High/Critical vendors are secure". Report Conditional Go terms, findings, exceptions, and evidence age separately.
 
-## 21. Hồ sơ assessment mẫu có thể audit
+## 21. Sample auditable assessment record
 
-Một assessment có giá trị cần liên kết **control → expectation → evidence → observation → kết luận → quyết định/risk owner**. Mẫu sau là **dữ liệu giả định**, không phản ánh đánh giá một vendor có thật.
+A valuable assessment links **control → expectation → evidence → observation → conclusion → decision/risk owner**. The template below uses **fictional data**, not an assessment of a real vendor.
 
 ```yaml
 assessment_id: tp-assurance-20261128-003
@@ -535,110 +535,110 @@ follow_up:
   evidence_manifest: "secure-evidence/VND-023/sha256-manifest.txt"
 ```
 
-Không thể thay `INCONCLUSIVE` thành `PASS` chỉ vì vendor cam kết sẽ cung cấp chứng cứ sau ký. Nếu tổ chức quyết định **Conditional Go**, cần chỉ rõ control và loại dữ liệu nào được sử dụng tạm, điều kiện nào chưa được phép, ai chấp nhận rủi ro và thời điểm hết hạn.
+Never change `INCONCLUSIVE` to `PASS` simply because the vendor promises post-signing evidence. If the organization chooses **Conditional Go**, specify which controls and data types are temporarily permitted, what remains prohibited, who accepts the risk, and when it expires.
 
-### Evidence register riêng
+### Dedicated evidence register
 
-| Metadata | Vì sao cần |
+| Metadata | Why it is needed |
 |---|---|
-| Vendor/service/legal entity và scope | Biết đối tượng chính xác |
-| Evidence ID, source, date/period, document version | Biết tài liệu từ đâu và còn mới hay không |
-| Control ID và expected criterion | Dùng đúng bằng chứng cho đúng claim |
-| Reviewer, reviewed_at, methodology | Cho phép tái lập đánh giá |
-| Exceptions/exclusions/CUECs | Không bỏ sót phần bên mua phải thực hiện |
-| Result, uncertainty và limitations | Phân biệt thiếu chứng cứ với FAIL thật |
-| Raw evidence location, access classification, checksum | Truy xuất và bảo vệ tính toàn vẹn |
-| Finding/decision/approval và expiry | Theo dõi rủi ro có thẩm quyền |
-| Reassessment trigger và retest record | Khép vòng assurance liên tục |
+| Vendor/service/legal entity and scope | Pinpoints the exact subject |
+| Evidence ID, source, date/period, document version | Establishes provenance and freshness |
+| Control ID and expected criterion | Matches the right evidence to the right claim |
+| Reviewer, reviewed_at, methodology | Enables assessment reproducibility |
+| Exceptions/exclusions/CUECs | Prevents missing buyer-side duties |
+| Result, uncertainty, and limitations | Distinguishes missing evidence from true FAIL |
+| Raw evidence location, access classification, checksum | Ensures retrieval and integrity protection |
+| Finding/decision/approval and expiry | Tracks authorized risk decisions |
+| Reassessment trigger and retest record | Closes the continuous assurance loop |
 
-**Chống lộ dữ liệu từ chính hồ sơ:** SOC reports, architecture, pentest summaries, hợp đồng, subprocessor details và chứng cứ kiểm toán có thể chứa thông tin thương mại/bảo mật nhạy cảm. Lưu trong kho phân quyền, tách bản public/redacted, tuân thủ NDA, retention và log truy cập. Hash giúp phát hiện thay đổi khi manifest được bảo vệ, không chứng minh tài liệu là xác thực nếu nguồn đã sai.
+**Preventing leaks from the records themselves:** SOC reports, architectures, pentest summaries, contracts, subprocessor details, and audit artifacts can hold sensitive commercial/security data. Store in access-controlled repositories, segregate public/redacted copies, enforce NDAs, retention, and access logs. Hashes detect tampering when manifests are protected, though they do not prove authenticity if the original source is wrong.
 
-## 22. Tình huống thực tế giả định: có SOC 2 nhưng chưa đủ để GO
+## 22. Hypothetical case study: SOC 2 present, yet insufficient for GO
 
-**Bối cảnh:** doanh nghiệp muốn ký dịch vụ SaaS làm kho hồ sơ khách hàng, đồng bộ dữ liệu qua API và cấp quyền support truy cập khi có lỗi. Dịch vụ dự kiến hoạt động trong production. Nhà cung cấp cung cấp một báo cáo SOC 2 Type II của tập đoàn và tuyên bố “compliant”, nhưng có các thông tin sau.
+**Context:** an enterprise wants to procure a SaaS as a customer record store, syncing data via API and granting support access for troubleshooting. The service is slated for production. The vendor supplies a corporate SOC 2 Type II report and declares itself "compliant", yet the following facts emerge.
 
-| Quan sát | Phân tích due diligence | Kết luận sơ bộ |
+| Observation | Due diligence analysis | Preliminary conclusion |
 |---|---|---|
-| SOC 2 Type II có kỳ kiểm tra rõ nhưng scope chỉ nêu sản phẩm A, không nêu sản phẩm B định mua | Không chứng minh trực tiếp controls của sản phẩm B | `INCONCLUSIVE` cho các control phụ thuộc report |
-| API support yêu cầu token có quyền đọc/ghi toàn bộ hồ sơ, không rõ expiry | Quyền vượt mục đích; cần thu hẹp API scope và expiry | `FAIL` nếu baseline cấm credential quá rộng |
-| Vendor công bố subprocessor hosting nhưng chưa cho biết subprocessor phân tích dữ liệu | Không thể hoàn thành data flow/processing assessment | `INCONCLUSIVE`; yêu cầu thông tin |
-| Có mô tả backup hằng ngày, không có restore/RPO test đối với sản phẩm B | Không chứng minh đáp ứng continuity mục tiêu | `INCONCLUSIVE` cho khả năng phục hồi cụ thể |
-| Hợp đồng có điều khoản bảo mật chung nhưng chưa xác định incident notice trigger và tuyến nhận | Thiếu nghĩa vụ có thể thực thi theo control đã duyệt | `FAIL` hoặc blocker tùy yêu cầu |
+| SOC 2 Type II has a clear audit window, but scope names Product A rather than Product B being purchased | Does not directly prove controls for Product B | `INCONCLUSIVE` for report-dependent controls |
+| Support API requires a token with read/write access to all records, no expiry specified | Privilege exceeds purpose; API scope and expiry must be narrowed | `FAIL` if baseline prohibits overly broad credentials |
+| Vendor discloses hosting subprocessor but omits analytics subprocessor | Cannot complete data-flow/processing assessment | `INCONCLUSIVE`; request details |
+| Daily backups described, no restore/RPO test for Product B | Continuity targets unproven | `INCONCLUSIVE` for specific recovery capability |
+| Contract has generic security clauses without defined incident notice triggers and contact paths | Lacks enforceable duties per approved controls | `FAIL` or blocker depending on requirements |
 
-**Quy trình xử lý:** business owner và security owner thống nhất hệ thống thuộc tier High. Người đánh giá yêu cầu **bổ sung báo cáo/statement cho đúng sản phẩm, sơ đồ dữ liệu, subprocessor list, cơ chế token scope, incident terms, DR test summary**. Nếu vendor không hỗ trợ scope hạn chế, nhóm kiến trúc cân nhắc proxy/token broker phía khách hàng hoặc sản phẩm khác; mọi compensating control phải được kiểm thử.
+**Handling workflow:** the business owner and security owner classify the system as High tier. The assessor requests **product-specific reports/statements, data-flow diagrams, subprocessor lists, token scoping mechanisms, incident terms, and DR test summaries**. If the vendor cannot support scoped tokens, architecture evaluates a customer-side proxy/token broker or an alternative product; any compensating control must be tested.
 
-**Quyết định:** `PENDING`/không kết nối production data cho tới khi các blocking criteria được giải quyết hoặc quyết định chấp nhận rủi ro thuộc thẩm quyền được ghi rõ. Một chứng nhận “đúng pháp nhân, đúng kỳ” vẫn không hỗ trợ control nằm ngoài phạm vi được mô tả.
+**Decision:** `PENDING` / deny production data connection until blocking criteria are resolved or authorized risk acceptance is formally documented. Even a report with "accurate legal entity and period" does not substantiate controls outside the described scope.
 
-**Retest:** sau khi sửa, xác minh token không thể truy cập hồ sơ ngoài scope, khả năng revoke, report/data-flow mới, thử export/deletion trên dữ liệu giả và kiểm tra route thông báo sự cố trong phạm vi được phép. Lưu raw evidence, người đánh giá, thời điểm và version. Không đóng finding chỉ vì vendor gửi thư xác nhận chung.
+**Retest:** post-remediation, verify tokens cannot access out-of-scope records, verify revocation, review updated reports/data flows, test export/deletion on synthetic data, and verify incident notification routes within authorized scope. Archive raw evidence, assessor, timestamps, and versions. Never close findings based merely on a generic vendor confirmation letter.
 
-## 23. Những lỗi due diligence thường gặp
+## 23. Common due diligence mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 |---|---|---|
-| Đồng nhất ISO/SOC với “an toàn tuyệt đối” | Bỏ qua scope, exceptions, CUECs và thời hạn | Đối chiếu từng claim với report/control |
-| Chỉ thu questionnaire | Self-attestation không có kiểm chứng | Yêu cầu evidence phù hợp mức rủi ro |
-| Không hiểu service/data flow | Chọn sai baseline và không nhận diện quyền | Intake và architecture/data mapping |
-| Chấm vendor chứ không chấm từng dịch vụ | Report của sản phẩm khác bị dùng để suy ra PASS | Service ID/legal entity/region/tenant scope |
-| Bỏ qua fourth party | Không biết nơi dữ liệu lưu hoặc phụ thuộc hệ thống | Subprocessor/supply-chain review |
-| Cho phép API admin khi chưa kiểm tra | Tạo đường lateral movement và dữ liệu lộ | Least privilege, integration test, revocation |
-| Trộn inherent và residual risk | Rủi ro bị giảm vì câu trả lời “Yes” | Chỉ giảm khi có control evidence đủ tin cậy |
-| Đánh `INCONCLUSIVE` thành `PASS` | Che khoảng trống bảo đảm | Pending review và explicit decision gate |
-| Gộp exceptions vào score đẹp | Không thấy blocking control FAIL | Control-specific finding/decision |
-| Dùng SOC report cũ sau migration lớn | Đánh giá sai trạng thái hiện hành | Review freshness và trigger reassessment |
-| Không xét CUECs | Khách hàng không bật biện pháp cần thiết | Shared-responsibility matrix, tenant tests |
-| Ký hợp đồng trước khi chốt incident/exit | Không có nghĩa vụ xử lý hoặc quyền lấy dữ liệu | Procurement/legal review trước go-live |
-| Không thử data export/deletion | Vendor lock-in và dữ liệu còn lưu | Exit exercise và bằng chứng xóa |
-| Chỉ review một lần | Control đổi mà không phát hiện | Review theo rủi ro và sự kiện kích hoạt |
-| Lưu report nhạy cảm ở nơi công khai | Assurance gây lộ thông tin | Kho evidence có quyền và NDA |
-| Đóng finding khi vendor nói “fixed” | Không biết biện pháp đã hoạt động | Retest với criteria và raw evidence |
+| Equating ISO/SOC with "absolute security" | Overlooks scope, exceptions, CUECs, and expirations | Map each claim to report/control details |
+| Collecting questionnaires only | Unverified self-attestations | Require evidence commensurate with risk |
+| Not understanding service/data flows | Wrong baseline and missed permissions | Intake and architecture/data mapping |
+| Scoring the vendor rather than each service | Another product's report used to infer PASS | Scope by service ID/legal entity/region/tenant |
+| Ignoring fourth parties | Unknown data storage or system dependencies | Subprocessor/supply-chain review |
+| Allowing admin APIs prior to review | Creates lateral movement and leak paths | Least privilege, integration testing, revocation |
+| Mixing inherent and residual risk | Risk lowered by "Yes" answers | Reduce only with credible control evidence |
+| Marking `INCONCLUSIVE` as `PASS` | Masks assurance gaps | Pending review and explicit decision gates |
+| Hiding exceptions inside pretty scores | Blocking control FAILs go unseen | Control-specific findings/decisions |
+| Reusing old SOC reports after major migrations | Misjudges current posture | Review freshness and trigger reassessments |
+| Ignoring CUECs | Customer fails to enable required safeguards | Shared-responsibility matrix, tenant tests |
+| Signing contracts before locking incident/exit terms | Lacks remediation duties or data extraction rights | Procurement/legal review before go-live |
+| Skipping data export/deletion tests | Vendor lock-in and lingering data | Exit exercises and deletion evidence |
+| Reviewing only once | Control drift goes undetected | Risk-based and event-triggered reviews |
+| Storing sensitive reports in public folders | Assurance artifacts cause leaks | Access-controlled evidence repository and NDAs |
+| Closing findings when vendor says "fixed" | Unverified whether control works | Retest against criteria with raw evidence |
 
-## 24. Bài tập thực hành: thẩm định nhà cung cấp cho nền tảng học tập
+## 24. Hands-on exercise: vendor due diligence for a learning platform
 
-Một công ty vận hành **nền tảng học trực tuyến** muốn dùng ba dịch vụ ngoài:
+A company operating an **online learning platform** wants to adopt three external services:
 
-- **Nhà cung cấp A:** gửi email giao dịch, nhận địa chỉ email và một số metadata của thông báo, không có quyền truy cập production database.
-- **Nhà cung cấp B:** chấm bài bằng API, nhận nội dung câu trả lời và có thể trả lại điểm; cần xem xét độ nhạy cảm dữ liệu, lưu trữ và việc sử dụng dữ liệu để cải tiến mô hình.
-- **Nhà cung cấp C:** managed database có quyền vận hành hạ tầng chứa kết quả học tập và các đơn hàng; ngừng dịch vụ ảnh hưởng trực tiếp tới sản phẩm.
+- **Vendor A:** sends transactional emails, receives email addresses and notification metadata, no access to the production database.
+- **Vendor B:** grades assignments via API, receives answer content and returns scores; requires reviewing data sensitivity, retention, and use of data for model improvement.
+- **Vendor C:** managed database operating infrastructure storing learning results and orders; downtime directly disrupts the product.
 
-Doanh nghiệp có baseline yêu cầu MFA và least privilege cho tài khoản support, mã hóa dữ liệu, incident notification theo điều kiện đã duyệt, quản lý subprocessor, hỗ trợ export/delete và kiểm thử khôi phục cho dịch vụ trọng yếu.
+The company's baseline mandates MFA and least privilege for support accounts, data encryption, incident notification per approved terms, subprocessor management, export/delete support, and recovery testing for critical services.
 
-### Yêu cầu học viên
+### Learner tasks
 
-1. Lập **vendor-service inventory** cho ba dịch vụ, xác định business owner, luồng dữ liệu, phạm vi quyền, phụ thuộc và criticality.
-2. Phân tier inherent risk và giải thích vì sao một bên xử lý ít dữ liệu nhưng có quyền kỹ thuật cao vẫn có thể rủi ro lớn.
-3. Lập **control-evidence matrix**: mỗi dịch vụ cần chứng cứ nào, ở mức độ nào, và control nào không áp dụng có lý do.
-4. Soạn câu hỏi follow-up khi A chỉ gửi questionnaire, B cung cấp chứng nhận đúng pháp nhân nhưng chưa rõ mục đích sử dụng dữ liệu, C có report Type II nhưng DR test không bao phủ region đang dùng.
-5. Đánh giá **shared responsibility**: SSO, API scopes, audit export, database encryption keys, data retention và revoke khi chấm dứt.
-6. Đề xuất **Go/Conditional Go/Pending/No Go** cho từng mối quan hệ, ghi quyền quyết định và điều kiện trước khi gửi production data.
-7. Xây dựng finding có owner/deadline, phương án giảm rủi ro, retest và lịch đánh giá lại theo thay đổi.
-8. Thiết kế một **exit test**: xuất dữ liệu mẫu, kiểm chứng định dạng/đầy đủ, thu hồi API token và xác nhận cơ chế xóa.
+1. Build a **vendor-service inventory** for all three services, identifying business owners, data flows, access scopes, dependencies, and criticality.
+2. Assign inherent risk tiers and explain why a party handling little data yet holding high technical privileges can still pose major risk.
+3. Build a **control-evidence matrix**: specify which evidence each service requires, to what depth, and any controls justified as not applicable.
+4. Draft follow-up questions where A sends only a questionnaire, B provides a valid legal-entity certificate with unclear data-use purposes, and C holds a Type II report whose DR test excludes the active region.
+5. Evaluate **shared responsibility**: SSO, API scopes, audit exports, database encryption keys, data retention, and termination revocation.
+6. Recommend **Go / Conditional Go / Pending / No Go** per relationship, documenting decision authority and preconditions before sending production data.
+7. Draft a finding with owner/deadline, risk-reduction plan, retest, and change-triggered reassessment schedule.
+8. Design an **exit test**: export sample data, verify format/completeness, revoke API tokens, and validate deletion mechanisms.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Điều gì phân biệt inherent risk với residual risk trong một nhà cung cấp SaaS?
-- Vì sao SOC 2 Type II của sản phẩm A không tự chứng minh sản phẩm B đã được kiểm tra?
-- CUEC là gì và vì sao nó quan trọng đối với khách hàng?
-- Một giấy chứng nhận ISO/IEC 27001 có thể chứng minh điều gì, và không thể chứng minh điều gì?
-- Khi vendor trả lời “không có subprocessor” nhưng không có evidence về data flow, nên kết luận ra sao?
-- Nhà cung cấp có DR plan nhưng chưa thực hiện restore test có đủ để kết luận RPO đạt không?
-- Khi nào cần đánh giá lại due diligence dù hợp đồng chưa hết hạn?
-- Vì sao `CONDITIONAL GO` và `PASS` của một control không đồng nghĩa?
-- Có thể làm gì để kiểm tra năng lực bảo mật mà không yêu cầu vendor chia sẻ bí mật, token hoặc pentest exploit đầy đủ?
-- Tại sao data portability, deletion và điều kiện rời nhà cung cấp cần được xem **trước khi ký hợp đồng**?
+- What distinguishes inherent risk from residual risk in a SaaS vendor?
+- Why does a SOC 2 Type II report for Product A not prove Product B was tested?
+- What is a CUEC and why does it matter to the customer?
+- What can an ISO/IEC 27001 certificate prove, and what can it not prove?
+- When a vendor answers "no subprocessors" without data-flow evidence, what conclusion should be drawn?
+- Is a vendor having a DR plan without a restore test sufficient to conclude RPO is met?
+- When must due diligence be reassessed even if the contract has not expired?
+- Why are `CONDITIONAL GO` and a control's `PASS` not synonymous?
+- How can security capability be verified without requiring the vendor to share secrets, tokens, or full pentest exploits?
+- Why must data portability, deletion, and exit conditions be reviewed **before signing a contract**?
 
-## 25. Checklist bàn giao một hồ sơ due diligence đáng tin cậy
+## 25. Checklist for delivering a credible due diligence file
 
-Trước khi trình duyệt hoặc cho phép tích hợp production, người đánh giá phải trả lời được:
+Before submitting for approval or permitting production integration, the assessor must be able to answer:
 
-- **Đã biết đúng đối tượng chưa?** Pháp nhân, service/product, tenant, region, dữ liệu, access và quy trình kinh doanh.
-- **Risk tier có căn cứ không?** Tác động, dữ liệu, quyền, availability, legal obligations, dependency và concentration risk.
-- **Evidence có đúng scope/đủ mới không?** Questionnaire, SOC report, ISO certificate, technical artifacts và các exclusions.
-- **Các control trọng yếu đã được đánh giá riêng chưa?** IAM, encryption, vulnerability, audit, IR, BC/DR, privacy, subprocessor, SDLC, exit.
-- **CUECs và customer controls đã được thực hiện chưa?** Tenant config, SSO/MFA, API scopes, log export và incident runbooks.
-- **Findings/uncertainties rõ ràng chưa?** PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE có lý do và bằng chứng phù hợp.
-- **Quyết định có đúng thẩm quyền không?** Go/Conditional Go/Pending/No Go, blocking criteria, exception owner và hạn.
-- **Điều khoản hợp đồng đã phản ánh rủi ro chưa?** Incident, audit, subcontractor, data rights, continuity và termination/exit.
-- **Hồ sơ có thể audit lại không?** Control mapping, evidence IDs, report periods, assessor, thời điểm, raw refs và bảo vệ dữ liệu.
-- **Đã lên lịch monitoring/retest chưa?** Sự cố, chuyển dữ liệu, đổi subprocessor, tăng quyền, thay kiến trúc, gia hạn và exit.
+- **Is the exact subject identified?** Legal entity, service/product, tenant, region, data, access, and business processes.
+- **Is the risk tier justified?** Impact, data, access, availability, legal obligations, dependencies, and concentration risk.
+- **Is evidence in scope and fresh?** Questionnaires, SOC reports, ISO certificates, technical artifacts, and exclusions.
+- **Were critical controls assessed individually?** IAM, encryption, vulnerability, audit, IR, BC/DR, privacy, subprocessors, SDLC, exit.
+- **Are CUECs and customer controls implemented?** Tenant config, SSO/MFA, API scopes, log exports, and incident runbooks.
+- **Are findings/uncertainties clear?** PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE with rationale and proper evidence.
+- **Is the decision properly authorized?** Go/Conditional Go/Pending/No Go, blocking criteria, exception owner, and expiration.
+- **Do contract clauses reflect risk?** Incident, audit, subcontractors, data rights, continuity, and termination/exit.
+- **Is the record auditable?** Control mappings, evidence IDs, report periods, assessor, timestamps, raw refs, and data protection.
+- **Are monitoring/retests scheduled?** Incidents, data transfers, subprocessor changes, privilege increases, architecture shifts, renewals, and exits.
 
-**Due diligence trong third-party assurance** không phải cuộc thi thu nhiều tài liệu hay chọn nhà cung cấp có nhiều logo chứng nhận. Đó là hoạt động **ra quyết định dựa trên rủi ro, phạm vi cụ thể và bằng chứng kiểm tra được**, nơi các khoảng trống và ngoại lệ được ghi nhận minh bạch, trách nhiệm đôi bên rõ ràng và kết quả được đánh giá lại khi điều kiện sử dụng thay đổi. Bằng cách đó, tổ chức có cơ sở chứng minh security controls của chuỗi cung ứng đóng góp vào mục tiêu bảo mật trong suốt vòng đời phát triển và vận hành.
+**Due diligence in third-party assurance** is neither a contest to hoard documents nor choosing vendors with the most certification logos. It is an activity of **making decisions grounded in risk, specific scope, and verifiable evidence**, where gaps and exceptions are transparently documented, bilateral responsibilities are clear, and outcomes are re-evaluated as usage conditions evolve. In doing so, the organization establishes grounds to demonstrate that supply-chain security controls contribute to security objectives throughout development and operations.

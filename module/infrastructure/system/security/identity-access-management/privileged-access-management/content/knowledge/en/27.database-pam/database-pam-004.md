@@ -1,59 +1,59 @@
 # DML privilege
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định quyền đọc và thay đổi dữ liệu cần thiết cho một nhiệm vụ.
-- Phân biệt quyền theo bảng, cột, hàng và quyền nghiệp vụ.
-- Cấp quyền qua role có phạm vi rõ, tránh quyền sở hữu và khả năng cấp tiếp không cần thiết.
-- Kiểm tra quyền hiệu lực, tác động của truy vấn và giới hạn của việc thu hồi.
-- Thiết kế quy trình PAM cho truy cập DML tạm thời và lưu bằng chứng phù hợp.
+- Determine the data read and modification privileges needed for a task.
+- Distinguish table-level, column-level, row-level, and business-level privileges.
+- Grant privileges through well-scoped roles, avoiding unnecessary ownership and delegation capabilities.
+- Verify effective privileges, query impact, and revocation boundaries.
+- Design a PAM workflow for temporary DML access and retain appropriate evidence.
 
-## 1. DML privilege là gì?
+## 1. What is DML privilege?
 
-**DML privilege** là quyền thực hiện thao tác với dữ liệu trong cơ sở dữ liệu. Các thao tác điển hình gồm thêm, sửa và xóa hàng; quyền đọc thường được xem xét cùng nhóm này khi thiết kế truy cập dữ liệu.
+**DML privilege** is the authority to perform operations on data inside a database. Typical operations include inserting, updating, and deleting rows; read privilege is usually reviewed alongside this group when designing data access.
 
-Tên gọi và cách phân loại SELECT có thể khác giữa tài liệu, chẳng hạn tách thành truy vấn dữ liệu. Trong bài học, điều quan trọng là quyền thực tế: ai được đọc hoặc thay đổi dữ liệu nào, bằng cách nào và trong điều kiện nào.
+Terminology and the classification of SELECT may vary across documentation, such as separating it out as data querying. In this lesson, what matters is effective privilege: who can read or alter which data, how, and under what conditions.
 
-Bài dùng PostgreSQL 18 để minh họa cú pháp. Các nguyên tắc PAM có thể áp dụng rộng hơn, nhưng không nên sao chép nguyên cú pháp hoặc giả định quyền sang một hệ quản trị khác.
+This lesson uses PostgreSQL 18 to illustrate syntax. PAM principles apply more broadly, but exact syntax or privilege assumptions should not be copied verbatim onto another database management system.
 
-### 1.1. Có quyền DML không đồng nghĩa có quyền quản trị cấu trúc
+### 1.1. Having DML privilege does not equal structural administration privilege
 
-Một người có UPDATE trên bảng không vì thế được phép thay định nghĩa bảng hoặc quản trị danh tính. Ngược lại, nếu họ sở hữu đối tượng hoặc có một vai trò quản trị khác, phạm vi thực tế có thể rộng hơn nhiều quyền DML được nhìn thấy.
+Having UPDATE on a table does not grant permission to alter table definitions or administer identities. Conversely, if someone owns an object or holds another administrative role, effective scope may be much broader than the visible DML privileges.
 
-Cần tách:
+Separate:
 
-- Quyền thao tác dữ liệu.
-- Quyền định nghĩa và thay đổi cấu trúc.
-- Quyền quản lý người dùng, role và cấp quyền.
-- Quyền sở hữu.
-- Quyền qua function, procedure, view hoặc cơ chế đặc biệt.
+- Data manipulation privileges.
+- Structure definition and modification privileges.
+- User, role, and privilege management privileges.
+- Ownership privileges.
+- Privileges via functions, procedures, views, or special mechanisms.
 
-### 1.2. Quyền dữ liệu vẫn có thể là đặc quyền rất mạnh
+### 1.2. Data privileges can still be very powerful privileges
 
-Một tài khoản không phải DBA vẫn có thể gây hậu quả lớn nếu được sửa số dư, đổi trạng thái thanh toán, xóa lịch sử hoặc đọc toàn bộ thông tin khách hàng.
+A non-DBA account can still cause severe consequences if permitted to alter balances, change payment statuses, delete history, or read all customer information.
 
-Đánh giá rủi ro phải dựa trên dữ liệu và hậu quả nghiệp vụ, không chỉ tên role. Role có tên support hoặc read-only không tự chứng minh phạm vi an toàn.
+Risk assessment must be based on data and business consequences, not merely role names. A role named support or read-only does not by itself prove a safe scope.
 
-## 2. Các quyền thường gặp
+## 2. Common privileges
 
-| Quyền hoặc thao tác | Khả năng cần kiểm soát | Rủi ro điển hình |
+| Privilege or operation | Capability to control | Typical risk |
 |---|---|---|
-| SELECT | Đọc dữ liệu được phép | Lộ dữ liệu hoặc thu thập diện rộng |
-| INSERT | Thêm hàng hoặc gán giá trị cho cột được phép | Tạo giao dịch hoặc bản ghi không hợp lệ về nghiệp vụ |
-| UPDATE | Sửa dữ liệu ở phạm vi được phép | Đổi số tiền, chủ sở hữu hoặc trạng thái |
-| DELETE | Xóa hàng | Mất dữ liệu và tác động quan hệ phụ thuộc |
-| MERGE | Chọn hành động thêm/sửa/xóa theo điều kiện | Khó đánh giá nếu chỉ nhìn tên một câu lệnh |
-| TRUNCATE | Thao tác toàn bảng theo quyền riêng của engine | Tác động diện rộng, không tương đương DELETE có điều kiện |
+| SELECT | Read permitted data | Data exposure or broad harvesting |
+| INSERT | Add rows or assign values to permitted columns | Creating business-invalid transactions or records |
+| UPDATE | Modify data within permitted scope | Changing amounts, owners, or statuses |
+| DELETE | Remove rows | Data loss and dependent relation impacts |
+| MERGE | Conditionally choose insert/update/delete actions | Hard to assess if looking only at a single statement name |
+| TRUNCATE | Whole-table operation per engine-specific privilege | Broad impact, not equivalent to conditional DELETE |
 
-PostgreSQL cho phép cấp một số quyền ở mức cột và phân biệt TRUNCATE với DELETE. Cú pháp GRANT cũng tách quyền đối tượng khỏi membership của role. [PostgreSQL 18: GRANT](https://www.postgresql.org/docs/18/sql-grant.html).
+PostgreSQL allows granting certain privileges at the column level and distinguishes TRUNCATE from DELETE. GRANT syntax also separates object privileges from role membership. [PostgreSQL 18: GRANT](https://www.postgresql.org/docs/18/sql-grant.html).
 
-### 2.1. Một câu lệnh có thể cần nhiều quyền
+### 2.1. One statement may require multiple privileges
 
-Trong PostgreSQL, UPDATE cần quyền trên cột được sửa và quyền SELECT đối với cột được đọc trong biểu thức hoặc điều kiện. [PostgreSQL 18: UPDATE](https://www.postgresql.org/docs/18/sql-update.html).
+In PostgreSQL, UPDATE requires privilege on the column being modified and SELECT privilege for columns read in expressions or conditions. [PostgreSQL 18: UPDATE](https://www.postgresql.org/docs/18/sql-update.html).
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE payments.invoice
@@ -62,87 +62,87 @@ WHERE invoice_id = 1001
   AND status = 'pending';
 ~~~
 
-Đây là ví dụ cú pháp, không phải lệnh dành cho cơ sở dữ liệu thật trong workspace. Cần xét cả quyền sửa status lẫn quyền đọc các cột tham gia điều kiện.
+This is a syntax example, not a command intended for a real database in the workspace. Both privilege to update status and privilege to read columns participating in the condition must be considered.
 
-Không xử lý mọi lỗi quyền bằng cách cấp SELECT hoặc UPDATE toàn bộ schema. Hãy xác định câu lệnh thực tế và phạm vi dữ liệu cần dùng.
+Do not resolve every privilege error by granting SELECT or UPDATE on the entire schema. Identify the actual statement and required data scope.
 
-### 2.2. MERGE không phải đường tránh phân quyền
+### 2.2. MERGE is not an authorization bypass
 
-Trong PostgreSQL, không có một quyền MERGE riêng thay cho mọi quyền thành phần. Quyền cần thiết phụ thuộc các hành động và cột được dùng trong câu lệnh. [PostgreSQL 18: MERGE](https://www.postgresql.org/docs/18/sql-merge.html).
+In PostgreSQL, there is no standalone MERGE privilege replacing constituent privileges. Required privileges depend on the actions and columns used in the statement. [PostgreSQL 18: MERGE](https://www.postgresql.org/docs/18/sql-merge.html).
 
-Khi đánh giá một công cụ đồng bộ hoặc upsert, cần xem nó có thể thêm, sửa hay xóa gì; không chỉ xem tên thao tác trên giao diện.
+When evaluating a sync or upsert tool, inspect what it can insert, update, or delete; do not look only at the UI action name.
 
-## 3. Phân quyền theo bốn chiều
+## 3. Authorizing across four dimensions
 
-### 3.1. Bảng và đối tượng
+### 3.1. Table and object
 
-Xác định bảng, view hoặc đối tượng cụ thể. Tránh dùng quyền trên toàn schema khi nhiệm vụ chỉ cần một bảng.
+Identify specific tables, views, or objects. Avoid schema-wide privileges when a task needs only one table.
 
-Cùng tên bảng ở hai database hoặc hai schema có thể có mức nhạy cảm khác nhau. Kế hoạch cần ghi định danh đích đầy đủ, môi trường và owner dữ liệu.
+Identically named tables in two databases or two schemas can have different sensitivity levels. The plan must record full target identifiers, environment, and data owner.
 
-### 3.2. Cột
+### 3.2. Column
 
-Không phải mọi người sửa dữ liệu đều cần sửa mọi cột.
+Not everyone modifying data needs to modify every column.
 
-Ví dụ, nhân viên hỗ trợ có thể cần sửa ghi chú nhưng không được đổi số tiền hoặc tenant của bản ghi. Quyền mức cột giúp giảm phạm vi thao tác trực tiếp, nhưng phải kiểm tra các đường quyền rộng hơn còn tồn tại.
+For example, support staff may need to edit notes without being permitted to alter amounts or a record's tenant. Column-level privileges reduce direct operational scope, but broader remaining privilege paths must still be checked.
 
-### 3.3. Hàng
+### 3.3. Row
 
-Quyền UPDATE theo bảng hoặc cột không tự tạo một điều kiện tenant. Nếu cần giới hạn hàng, phải có cơ chế phù hợp ở database hoặc một đường thực thi được kiểm soát đủ chặt.
+Table- or column-level UPDATE privilege does not automatically create a tenant condition. If row limits are required, an appropriate mechanism must exist at the database or a tightly controlled execution path.
 
-Một hướng dẫn “nhớ thêm WHERE tenant_id = ...” chỉ là quy trình nếu người dùng vẫn có thể gửi SQL khác.
+An instruction to "remember to add WHERE tenant_id = ..." is only procedural if the user can still send arbitrary SQL.
 
-### 3.4. Điều kiện nghiệp vụ
+### 3.4. Business conditions
 
-Quyền trên cột status không tự quy định trạng thái nào được phép chuyển sang trạng thái nào. Quyền INSERT không tự chứng minh hồ sơ đã được phê duyệt.
+Privilege on a status column does not automatically specify which state transitions are permitted. INSERT privilege does not prove a record has been approved.
 
-Những ràng buộc như hạn mức, phân tách người tạo/người duyệt hoặc trạng thái giao dịch cần cơ chế nghiệp vụ riêng. Có thể thực thi bằng constraint, workflow, procedure hoặc lớp ứng dụng theo thiết kế, nhưng phải xác định đúng nơi chịu trách nhiệm.
+Constraints such as monetary limits, creator/approver separation, or transaction states require dedicated business enforcement. These may be enforced via constraints, workflows, procedures, or the application layer per design, but the responsible layer must be explicitly identified.
 
-## 4. Kiểm kê quyền hiệu lực
+## 4. Inventorying effective privileges
 
-Trước khi cấp thêm quyền, cần biết danh tính đang có gì qua mọi đường:
+Before granting more privileges, know what an identity already has across all paths:
 
-- Grant trực tiếp.
-- Role được kế thừa.
-- Khả năng chuyển vai trò.
-- Membership quản trị hoặc quyền sở hữu.
-- Quyền được cấp cho PUBLIC theo loại đối tượng và cấu hình.
-- View hoặc routine có thể truy cập dữ liệu thay người gọi.
-- Credential của ứng dụng hoặc công cụ đang được dùng chung.
+- Direct grants.
+- Inherited roles.
+- Role-switching capability.
+- Administrative membership or ownership.
+- Privileges granted to PUBLIC depending on object type and configuration.
+- Views or routines that can access data on the caller's behalf.
+- Shared credentials of applications or tools.
 
-Trong PostgreSQL, role membership có thể cho dùng quyền qua INHERIT hoặc SET ROLE tùy tùy chọn và chuỗi membership. [PostgreSQL 18: Role Membership](https://www.postgresql.org/docs/18/role-membership.html).
+In PostgreSQL, role membership can grant privileges via INHERIT or SET ROLE depending on options and membership chains. [PostgreSQL 18: Role Membership](https://www.postgresql.org/docs/18/role-membership.html).
 
-### 4.1. Một role hẹp không trừ quyền rộng cũ
+### 4.1. A narrow role does not subtract old broad privileges
 
-Nếu một người đã có UPDATE toàn bảng qua role A, cấp thêm role B chỉ sửa note không làm mất khả năng sửa amount.
+If someone already has table-wide UPDATE through role A, granting role B that only updates notes does not remove the ability to update amount.
 
-Tương tự, việc không cấp DELETE cho role mới không chứng minh người dùng không thể xóa dữ liệu qua một role khác hoặc routine được phép gọi.
+Similarly, omitting DELETE from a new role does not prove the user cannot delete data via another role or a callable routine.
 
-### 4.2. Tách owner khỏi người vận hành DML
+### 4.2. Separate owners from DML operators
 
-Quyền sở hữu có khả năng quản lý đối tượng vượt quá nhu cầu dữ liệu thông thường. Không nên cho tài khoản hỗ trợ hoặc tài khoản ứng dụng sở hữu mọi bảng chỉ để tránh lỗi permission denied.
+Ownership carries object-management capabilities beyond normal data needs. Support accounts or application accounts should not own all tables merely to avoid permission denied errors.
 
-Một thiết kế thường tách owner triển khai, role ứng dụng và role vận hành. Cách thực thi cụ thể phụ thuộc hệ quản trị và quy trình triển khai.
+A typical design separates deployment owner, application role, and operational role. Concrete implementation depends on the database management system and deployment process.
 
-### 4.3. Tài khoản con người khác tài khoản ứng dụng
+### 4.3. Human accounts differ from application accounts
 
-Tài khoản ứng dụng cần quyền phù hợp với chức năng và vòng đời dịch vụ. Người vận hành cần danh tính cá nhân để quy trách nhiệm.
+Application accounts need privileges matching service functionality and lifecycle. Operators need individual identities for accountability.
 
-Nếu người dùng đăng nhập bằng credential ứng dụng chung, audit database có thể chỉ thấy ứng dụng. Việc bảo quản credential trong vault không tự khôi phục được danh tính người thao tác.
+If a human logs in using a shared application credential, database audit may see only the application. Storing credentials in a vault does not recover the acting human identity.
 
-## 5. Ví dụ phòng lab: role DML có giới hạn
+## 5. Lab example: restricted DML role
 
-Các câu lệnh dưới đây là tài liệu minh họa cho một database lab trống với dữ liệu giả. Chúng chưa được thực thi lên hệ thống nào.
+The statements below are illustrative material for an empty lab database with dummy data. They have not been executed against any system.
 
-Giả định:
+Assumptions:
 
-- Người chuẩn bị lab có thẩm quyền tạo schema, bảng và role.
-- Role DML không phải owner, superuser hoặc role vượt kiểm soát hàng.
-- Không có grant khác mở rộng quyền ngoài ví dụ.
-- example_operator là login cá nhân thử nghiệm đã tồn tại, được quản lý riêng.
-- Bài không tạo hoặc phân phối mật khẩu.
+- The lab preparer has authority to create schemas, tables, and roles.
+- The DML role is not an owner, superuser, or row-control-bypassing role.
+- No other grants broaden privileges beyond the example.
+- example_operator is an existing test individual login, managed separately.
+- This lesson does not create or distribute passwords.
 
-### 5.1. Chuẩn bị đối tượng
+### 5.1. Prepare objects
 
 ~~~sql
 CREATE SCHEMA pam_lab;
@@ -162,11 +162,11 @@ VALUES
     (2001, 84, 75.00, 'pending', 'lab tenant 84');
 ~~~
 
-Bảng dùng id do người tạo bản ghi cung cấp để ví dụ không phụ thuộc sequence.
+The table uses caller-supplied ids so the example does not depend on sequences.
 
-Constraint số tiền dương và tập trạng thái chỉ bảo vệ một phần tính hợp lệ. Chúng không chứng minh một khoản điều chỉnh đã được người có thẩm quyền duyệt.
+Positive-amount and status-set constraints protect only partial validity. They do not prove an adjustment was approved by an authorized person.
 
-### 5.2. Tạo role chứa quyền
+### 5.2. Create the privilege-holding role
 
 ~~~sql
 CREATE ROLE pam_adjustment_operator NOLOGIN;
@@ -186,11 +186,11 @@ ON TABLE pam_lab.adjustment
 TO pam_adjustment_operator;
 ~~~
 
-Role được phép đọc bảng, thêm bản ghi và sửa hai cột. Ví dụ không cấp DELETE, TRUNCATE, quyền sửa amount, ownership hoặc WITH GRANT OPTION.
+The role is permitted to read the table, insert records, and update two columns. The example does not grant DELETE, TRUNCATE, amount updates, ownership, or WITH GRANT OPTION.
 
-Đây vẫn là quyền đáng kể. SELECT cho phép đọc những hàng cơ chế hàng cho phép; INSERT cho phép gán các cột đã liệt kê, bao gồm số tiền và tenant nếu chưa có giới hạn bổ sung.
+This remains a significant privilege. SELECT permits reading rows allowed by row mechanisms; INSERT permits setting the listed columns, including amount and tenant unless additional restrictions exist.
 
-### 5.3. Gắn với login thử nghiệm
+### 5.3. Attach to test login
 
 ~~~sql
 GRANT pam_adjustment_operator
@@ -198,17 +198,17 @@ TO example_operator
 WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 ~~~
 
-Ví dụ yêu cầu chuyển role khi dùng quyền và không cấp khả năng quản trị membership đó. Điều này không tự giới hạn thời gian; hệ thống quản lý quyền phải chịu trách nhiệm cấp và thu hồi theo cửa sổ đã duyệt.
+The example requires switching roles when using the privilege and does not grant administrative capability over that membership. This does not automatically bound time; the privilege management system must handle granting and revoking per the approved window.
 
-Tài khoản thử nghiệm vẫn phải được kiểm tra các nguồn quyền khác. Một login đang có quyền owner không trở thành danh tính least privilege chỉ vì vừa nhận membership này.
+The test account must still be checked for other privilege sources. A login holding owner privileges does not become a least-privilege identity merely by receiving this membership.
 
-## 6. Thêm giới hạn hàng theo tenant
+## 6. Adding tenant row restrictions
 
-PostgreSQL hỗ trợ Row-Level Security để hạn chế hàng được đọc hoặc sửa theo policy. Chủ sở hữu bảng, superuser và role BYPASSRLS cần được xét riêng; TRUNCATE không chịu lọc hàng theo RLS. [PostgreSQL 18: Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
+PostgreSQL supports Row-Level Security to restrict rows read or modified by policy. Table owners, superusers, and BYPASSRLS roles must be evaluated separately; TRUNCATE does not undergo RLS row filtering. [PostgreSQL 18: Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
 
-### 6.1. Policy đơn giản cho dữ liệu lab
+### 6.1. Simple policy for lab data
 
-Người có thẩm quyền trên bảng có thể thiết lập:
+Someone with authority over the table can configure:
 
 ~~~sql
 ALTER TABLE pam_lab.adjustment
@@ -222,30 +222,30 @@ USING (tenant_id = 42)
 WITH CHECK (tenant_id = 42);
 ~~~
 
-Policy dùng tenant cố định để minh họa, không phải thiết kế danh tính đa tenant hoàn chỉnh.
+The policy uses a fixed tenant for illustration, not a complete multi-tenant identity design.
 
-- USING giới hạn những hàng có thể được sử dụng theo policy.
-- WITH CHECK giới hạn dữ liệu hàng mới hoặc hàng sau thay đổi tương ứng.
-- Policy không tự cấp thêm DELETE nếu role chưa có quyền DELETE.
-- Cần kiểm thử bằng danh tính không sở hữu bảng và không có khả năng vượt RLS.
+- USING restricts which rows can be accessed under the policy.
+- WITH CHECK restricts data for new rows or rows after corresponding modifications.
+- The policy does not automatically grant DELETE if the role lacks DELETE privilege.
+- Must be tested with an identity that does not own the table and cannot bypass RLS.
 
-### 6.2. Kiểm tra policy tổng hợp
+### 6.2. Inspect combined policies
 
-Nếu tồn tại policy hoặc role khác, kết quả có thể khác ví dụ. Cần kiểm kê những policy đang áp dụng và cách chúng kết hợp.
+If other policies or roles exist, outcomes may differ from the example. Inventory all active policies and how they combine.
 
-Không kiểm thử bằng owner rồi kết luận policy hỏng hoặc đúng mà bỏ qua đường bypass của owner. Cũng không xem FORCE ROW LEVEL SECURITY là cách ngăn mọi người có quyền quản lý bảng thay đổi chính sách.
+Do not test as owner and conclude a policy is broken or working while ignoring owner bypass paths. Nor treat FORCE ROW LEVEL SECURITY as a way to stop anyone with table-management privileges from changing policies.
 
-### 6.3. Không tin tenant do client tùy ý khai
+### 6.3. Do not trust client-supplied tenants
 
-Trong hệ thống thực, tenant cần được ràng buộc với danh tính và ngữ cảnh đã được xác minh. Nếu người gọi có thể tự đặt một biến phiên để chọn tenant khác mà không có kiểm tra, policy dựa trên biến đó có thể không tạo ranh giới mong muốn.
+In a real system, tenant must be bound to a verified identity and context. If a caller can set a session variable themselves to select another tenant without validation, a policy relying on that variable may not create the intended boundary.
 
-Thiết kế cần xác định ai được gán ngữ cảnh, có thể thay đổi lúc nào và connection pool có xóa ngữ cảnh cũ khi chuyển người dùng hay không.
+Design must specify who sets context, when it can change, and whether connection pools clear old context when switching users.
 
-## 7. Kiểm tra quyền và kết quả trong lab
+## 7. Verifying privileges and results in the lab
 
-### 7.1. Xác nhận danh tính hiện tại
+### 7.1. Confirm current identity
 
-Đăng nhập bằng example_operator, sau đó:
+Log in as example_operator, then:
 
 ~~~sql
 SET ROLE pam_adjustment_operator;
@@ -253,9 +253,9 @@ SET ROLE pam_adjustment_operator;
 SELECT session_user, current_user;
 ~~~
 
-Cần biết ai xác thực ban đầu và role nào đang là ngữ cảnh thực thi. Không chỉ nhìn tên người đăng nhập trên giao diện công cụ.
+Know who authenticated initially and which role is the active execution context. Do not look only at the login name shown in a tool UI.
 
-### 7.2. Kiểm tra quyền cột và quyền bảng
+### 7.2. Check column and table privileges
 
 ~~~sql
 SELECT
@@ -278,13 +278,13 @@ SELECT
     ) AS can_delete;
 ~~~
 
-Trong giả định lab sạch, mong muốn là note được sửa, amount không được sửa và DELETE không được cấp.
+Under clean lab assumptions, the expectation is that note is updatable, amount is not updatable, and DELETE is not granted.
 
-PostgreSQL cung cấp các hàm kiểm tra quyền và thông tin phiên như trong ví dụ. [System Information Functions](https://www.postgresql.org/docs/18/functions-info.html).
+PostgreSQL provides privilege-checking and session-information functions as shown in the example. [System Information Functions](https://www.postgresql.org/docs/18/functions-info.html).
 
-Các hàm này không tự chứng minh mọi hàng đều truy cập được hoặc nghiệp vụ đã cho phép. Quyền đối tượng và policy hàng cần được kiểm tra riêng.
+These functions do not prove every row is accessible or that business logic permits the action. Object privileges and row policies must be checked separately.
 
-### 7.3. Kiểm tra khả năng đọc hàng
+### 7.3. Verify row read capability
 
 ~~~sql
 SELECT id, tenant_id, amount, status
@@ -292,11 +292,11 @@ FROM pam_lab.adjustment
 ORDER BY id;
 ~~~
 
-Với policy lab và danh tính phù hợp, chỉ dữ liệu tenant 42 được hiển thị. Nếu thấy tenant 84, cần xem lại danh tính, ownership, thuộc tính bypass, policy và các nguồn quyền liên quan.
+With the lab policy and appropriate identity, only tenant 42 data is displayed. If tenant 84 appears, review identity, ownership, bypass attributes, policies, and related privilege sources.
 
-Không dùng dữ liệu khách hàng thật để kiểm tra khả năng lọc trong môi trường học.
+Do not use real customer data to test filtering in a learning environment.
 
-### 7.4. Thử thay đổi được phép trong transaction lab
+### 7.4. Test permitted modification in a lab transaction
 
 ~~~sql
 BEGIN;
@@ -312,321 +312,321 @@ RETURNING id, tenant_id, status, note;
 ROLLBACK;
 ~~~
 
-Ví dụ dùng ROLLBACK để không giữ thay đổi trong bài thử. Ở môi trường thật, quyết định commit hoặc rollback phải theo kế hoạch đã duyệt.
+The example uses ROLLBACK to avoid persisting changes during the test. In real environments, commit or rollback decisions must follow an approved plan.
 
-Điều kiện trạng thái giúp phát hiện dữ liệu không còn ở trạng thái mong đợi. Nếu không có hàng nào được cập nhật, cần chẩn đoán nguyên nhân thay vì tự bỏ điều kiện và chạy lại.
+The status condition helps detect when data is no longer in the expected state. If zero rows are updated, diagnose the cause rather than dropping the condition and re-running.
 
-### 7.5. Kiểm tra từ chối
+### 7.5. Denial testing
 
-Trong các ca lab riêng, cần xác minh:
+In separate lab cases, verify:
 
-- Không sửa được amount bằng quyền role này.
-- Không DELETE được hàng.
-- Không TRUNCATE được bảng.
-- Không thêm được hàng có tenant_id khác 42.
-- Không đọc hoặc sửa được hàng tenant khác qua đường đã thiết kế.
+- Cannot update amount under this role's privileges.
+- Cannot DELETE rows.
+- Cannot TRUNCATE the table.
+- Cannot insert rows with tenant_id other than 42.
+- Cannot read or modify another tenant's rows via the designed path.
 
-Các câu lệnh dự kiến gây lỗi nên được chạy trong ca riêng. Nếu một statement lỗi trong transaction PostgreSQL, cần xử lý trạng thái transaction trước khi chạy tiếp; đừng trộn nhiều phép thử rồi hiểu sai lỗi tiếp theo.
+Statements expected to error should be run in separate cases. If a statement fails inside a PostgreSQL transaction, handle transaction state before continuing; do not mix multiple tests and misinterpret subsequent errors.
 
-## 8. Quyền SQL không thay thế quyền nghiệp vụ
+## 8. SQL privileges do not replace business authorization
 
-### 8.1. Một cột có thể chứa nhiều mức hậu quả
+### 8.1. One column can carry multiple impact levels
 
-Nếu người dùng được UPDATE status, họ có thể có khả năng đổi trực tiếp từ pending sang reviewed trong phạm vi SQL cho phép. Cơ sở dữ liệu không tự biết người đó đã đọc hồ sơ hay có phê duyệt độc lập.
+If a user is permitted to UPDATE status, they may be able to change directly from pending to reviewed within SQL limits. The database does not automatically know whether that person reviewed the record or obtained independent approval.
 
-Một yêu cầu nghiệp vụ chặt hơn có thể là:
+Stricter business requirements might include:
 
-- Chỉ sửa đúng bản ghi được duyệt.
-- Chỉ khi trạng thái hiện tại phù hợp.
-- Chỉ trong một khoảng thời gian.
-- Có người duyệt khác người thực hiện.
-- Có hạn mức giá trị.
-- Có kiểm tra dữ liệu liên quan.
-- Không được sửa những hồ sơ đang bị giữ lại.
+- Only update the specific approved record.
+- Only when current state is appropriate.
+- Only within a specific time window.
+- With an approver distinct from the executor.
+- With value caps.
+- With validation against related data.
+- Disallowing edits on records under hold.
 
-Những điều kiện này phải được thực thi bởi một thiết kế cụ thể, không chỉ nằm trong ghi chú ticket.
+These conditions must be enforced by a concrete design, not merely written in ticket notes.
 
-### 8.2. Khi nên dùng đường thao tác chuyên biệt
+### 8.2. When to use a specialized operation path
 
-Với hành động hậu quả cao, có thể cho người dùng gọi một tác vụ hoặc routine đã được kiểm soát thay vì cho UPDATE trực tiếp.
+For high-consequence actions, users can call a controlled task or routine rather than receiving direct UPDATE privilege.
 
-Đường đó cần kiểm tra danh tính, tham số, phạm vi và trạng thái. Nếu đồng thời vẫn giữ quyền DML trực tiếp đủ rộng, người dùng có thể bỏ qua workflow.
+That path must validate identity, parameters, scope, and state. If broad direct DML privileges remain simultaneously, users can bypass the workflow.
 
-### 8.3. Routine có quyền cao cần được bảo vệ
+### 8.3. High-privilege routines must be protected
 
-Trong PostgreSQL, SECURITY DEFINER thay đổi ngữ cảnh quyền thực thi theo owner của function. Thiết kế phải xem xét owner, quyền EXECUTE, tên đối tượng, search_path và cách xử lý đầu vào. [CREATE FUNCTION và SECURITY DEFINER](https://www.postgresql.org/docs/18/sql-createfunction.html).
+In PostgreSQL, SECURITY DEFINER changes the execution privilege context to the function owner. Design must examine owner, EXECUTE privilege, object names, search_path, and input handling. [CREATE FUNCTION and SECURITY DEFINER](https://www.postgresql.org/docs/18/sql-createfunction.html).
 
-Một function nhận SQL tùy ý rồi chạy bằng quyền mạnh có thể làm mất ý nghĩa của role DML hẹp.
+A function accepting arbitrary SQL and running it with strong privileges can defeat a narrow DML role.
 
-Không khẳng định tài khoản là chỉ đọc toàn hệ thống chỉ vì nó không có UPDATE trực tiếp trên bảng. Cần xét những routine và đường thực thi khác mà nó được phép gọi.
+Do not assert an account is system-wide read-only merely because it lacks direct UPDATE on tables. Consider the routines and other execution paths it is permitted to call.
 
-## 9. Giới hạn số hàng, giao dịch và thay đổi đồng thời
+## 9. Row limits, transactions, and concurrent changes
 
-### 9.1. GRANT không phải hạn mức số hàng
+### 9.1. GRANT is not a row-count cap
 
-Quyền UPDATE trên một cột không tự giới hạn một hàng mỗi lần. Nếu người dùng được gửi SQL trực tiếp, họ có thể viết điều kiện rộng hơn trong phạm vi hàng được phép.
+UPDATE privilege on a column does not limit updates to one row at a time. If users can submit direct SQL, they can write broader conditions within permitted rows.
 
-Giới hạn số lượng, tập ID được duyệt và điều kiện nghiệp vụ cần được thực thi trong workflow hoặc cơ chế đích phù hợp.
+Quantity caps, approved ID sets, and business conditions must be enforced in the workflow or appropriate target mechanism.
 
-### 9.2. Bản xem trước có thể cũ
+### 9.2. Previews can go stale
 
-Đếm số hàng trước khi sửa rồi thực hiện sau đó không bảo đảm cùng một tập dữ liệu. Các transaction khác có thể tạo hoặc thay đổi hàng giữa hai thời điểm.
+Counting rows before updating and executing afterward does not guarantee the same dataset. Other transactions can insert or change rows between the two moments.
 
-Tùy nhiệm vụ, cần dùng điều kiện trạng thái, phiên bản, khóa hoặc mức cô lập phù hợp. Không sao chép một giải pháp khóa cho mọi trường hợp vì nó có thể tạo chờ đợi và gián đoạn.
+Depending on the task, use state conditions, versioning, locking, or appropriate isolation levels. Do not copy one locking approach for every case because it can cause waits and disruptions.
 
-### 9.3. Transaction không giải quyết mọi hậu quả
+### 9.3. Transactions do not solve every consequence
 
-Transaction hỗ trợ kiểm soát trạng thái trong cơ sở dữ liệu theo khả năng của engine. Nhưng tác dụng phụ bên ngoài hoặc công việc được hệ thống khác nhận có thể có vòng đời riêng.
+Transactions help control database state according to engine capabilities. However, external side effects or work picked up by other systems may have independent lifecycles.
 
-Cần biết trigger, routine và tích hợp liên quan làm gì trước khi kết luận ROLLBACK sẽ đảo ngược mọi hậu quả.
+Know what triggers, routines, and related integrations do before concluding ROLLBACK will reverse all consequences.
 
-### 9.4. Số hàng thay đổi chưa chứng minh dữ liệu đúng
+### 9.4. Affected row count does not prove data correctness
 
-Cập nhật một hàng có thể vẫn là cập nhật sai khách hàng hoặc sai trạng thái. Bằng chứng cần kiểm tra cả định danh, điều kiện và kết quả nghiệp vụ.
+Updating one row can still mean updating the wrong customer or wrong status. Evidence must check identifiers, conditions, and business outcomes.
 
-Một phản hồi “statement executed” cũng không tự chứng minh transaction đã commit. Khi client mất kết nối gần thời điểm commit, có thể cần đối soát trạng thái trước khi retry.
+A "statement executed" response also does not prove the transaction committed. When a client loses connection near commit time, state reconciliation may be required before retrying.
 
-## 10. Phụ thuộc ngoài bảng được cấp quyền
+## 10. Dependencies outside the granted table
 
-### 10.1. Schema, sequence và đối tượng hỗ trợ
+### 10.1. Schemas, sequences, and supporting objects
 
-Quyền trên bảng không tự bao gồm mọi quyền trên đối tượng phụ thuộc. Ví dụ, một default dùng sequence có thể đòi xem xét quyền sequence riêng theo cách triển khai.
+Table privileges do not automatically include all privileges on dependent objects. For instance, a default using a sequence may require inspecting sequence privileges separately depending on implementation.
 
-Khi xử lý lỗi, kiểm tra đối tượng cần dùng thực tế. Tránh cấp ALL cho mọi bảng và sequence chỉ vì một đường INSERT chưa hoạt động.
+When troubleshooting errors, check the actual objects needed. Avoid granting ALL on all tables and sequences just because one INSERT path fails.
 
-USAGE trên schema cho phép tìm và dùng đối tượng theo quyền tương ứng; nó không đồng nghĩa CREATE đối tượng hoặc SELECT mọi bảng.
+USAGE on a schema allows looking up and using objects per their respective privileges; it does not mean CREATE objects or SELECT all tables.
 
-### 10.2. Trigger và quan hệ dữ liệu
+### 10.2. Triggers and data relationships
 
-Một DML trên bảng có thể kích hoạt trigger hoặc tác động đến dữ liệu liên quan tùy định nghĩa, ràng buộc và quyền thực thi.
+DML on a table can fire triggers or affect related data depending on definitions, constraints, and execution privileges.
 
-Kế hoạch thay đổi cần biết những tác động đó. Không chỉ xem bảng xuất hiện đầu tiên trong câu lệnh rồi bỏ qua ảnh hưởng đến bảng khác.
+Change plans must account for those effects. Do not inspect only the first table appearing in the statement and ignore impacts on other tables.
 
-### 10.3. View và function
+### 10.3. Views and functions
 
-Một view hoặc function có thể cung cấp một đường truy cập khác tới dữ liệu. Cần đánh giá ngữ nghĩa bảo mật cụ thể thay vì mặc định quyền trực tiếp trên bảng giải thích mọi quyền hiệu lực.
+A view or function can provide an alternative access path to data. Evaluate specific security semantics rather than assuming direct table privileges explain all effective privileges.
 
-Những đối tượng được thiết kế để che cột hoặc giới hạn thao tác cũng phải được kiểm tra quyền thay đổi định nghĩa và quyền truy cập đường gốc.
+Objects designed to mask columns or restrict operations must also be checked for definition-modification privileges and access to underlying paths.
 
-## 11. Quyền mới và đối tượng tạo trong tương lai
+## 11. New privileges and future objects
 
-Một lần cấp trên tất cả bảng hiện có trong schema không tự giải thích quyền của bảng được tạo sau đó. Ngược lại, default privileges quá rộng có thể âm thầm cấp thêm dữ liệu mới cho role cũ.
+A single grant on all existing tables in a schema does not explain privileges on tables created afterward. Conversely, overly broad default privileges can silently grant access to new data to old roles.
 
-PostgreSQL ALTER DEFAULT PRIVILEGES tác động tới đối tượng được tạo trong tương lai và không sửa grant của đối tượng đã tồn tại; cần xét role tạo đối tượng và phạm vi cấu hình. [ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html).
+PostgreSQL ALTER DEFAULT PRIVILEGES affects objects created in the future and does not alter grants of existing objects; consider the object-creating role and configuration scope. [ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html).
 
-### 11.1. Migration là một sự kiện thay đổi quyền
+### 11.1. Migration is a privilege-change event
 
-Khi thêm bảng mới hoặc thay cột, cần hỏi:
+When adding a new table or altering columns, ask:
 
-- Ai sở hữu đối tượng?
-- Role nào nhận quyền mặc định?
-- Bảng có cùng mức nhạy cảm với các bảng cũ không?
-- Policy hàng và đường routine đã được thiết lập chưa?
-- Có khoảng thời gian đối tượng tồn tại với quyền không mong muốn không?
+- Who owns the object?
+- Which roles receive default privileges?
+- Does the table have the same sensitivity as older tables?
+- Have row policies and routine paths been configured?
+- Is there an interval where the object exists with unintended privileges?
 
-Không chỉ kiểm tra ứng dụng chạy được sau migration. Cần kiểm tra cả các truy cập cố ý không cho phép.
+Do not check only that the application runs after migration. Also check intentionally disallowed accesses.
 
-### 11.2. Tránh cấp rộng để giảm công bảo trì
+### 11.2. Avoid broad grants just to save maintenance effort
 
-Quyền “mọi bảng hiện tại và tương lai” có thể phù hợp một số vai trò được tin cậy, nhưng phải là quyết định có chủ đích. Nó không nên là mặc định cho mọi tài khoản hỗ trợ hoặc báo cáo.
+A privilege on "all current and future tables" may fit certain trusted roles, but must be an intentional decision. It should not be the default for every support or reporting account.
 
-## 12. Thiết kế PAM cho DML tạm thời
+## 12. PAM design for temporary DML
 
-Một yêu cầu cấp DML nên chứa:
+A DML grant request should include:
 
-| Nội dung | Câu hỏi |
+| Item | Question |
 |---|---|
-| Danh tính | Ai thực hiện và ai chịu trách nhiệm? |
-| Đích | Database, schema, bảng và môi trường nào? |
-| Quyền | Đọc, thêm, sửa hoặc xóa gì? |
-| Cột và hàng | Cột nào, tenant nào, tập đối tượng nào? |
-| Nghiệp vụ | Điều kiện trạng thái, hạn mức và phê duyệt nào? |
-| Thời hạn | Khi nào được cấp, gia hạn và kết thúc? |
-| Phiên | Những connection và transaction nào cần theo dõi? |
-| Bằng chứng | Kết quả cấp, thao tác, commit và readback nào? |
-| Phục hồi | Có thể rollback, bù trừ hoặc khôi phục bằng cách nào? |
+| Identity | Who executes and who is accountable? |
+| Target | Which database, schema, table, and environment? |
+| Privilege | Read, insert, update, or delete what? |
+| Columns and rows | Which columns, which tenant, which object set? |
+| Business rules | Which state conditions, caps, and approvals? |
+| Duration | When granted, renewed, and terminated? |
+| Session | Which connections and transactions must be tracked? |
+| Evidence | Which grant, operation, commit, and readback results? |
+| Recovery | How can it be rolled back, compensated, or restored? |
 
-### 12.1. Cấp bằng role hoặc danh tính có vòng đời
+### 12.1. Grant via lifecycle-managed role or identity
 
-Có thể cấp membership tạm thời hoặc một danh tính dành cho yêu cầu theo khả năng hệ thống. Khi dùng credential, cần bảo vệ bằng vault hoặc cơ chế cấp phù hợp.
+Temporary membership or a per-request identity can be granted according to system capabilities. When using credentials, protect them via a vault or appropriate issuance mechanism.
 
-Không lấy việc credential có thời hạn làm bằng chứng rằng mọi phiên đang mở và quyền được cấp đã tự kết thúc.
+Do not take credential expiration as proof that all open sessions and granted privileges have automatically ended.
 
-### 12.2. Không cấp khả năng phân quyền tiếp nếu không cần
+### 12.2. Do not grant delegation capability unnecessarily
 
-WITH GRANT OPTION trên đối tượng và khả năng quản trị membership là những quyền cần được xét riêng. Người làm một thay đổi dữ liệu thường không cần cấp quyền cho người khác.
+WITH GRANT OPTION on objects and membership administration capability are privileges that require separate review. Someone making a data change normally does not need to grant privileges to others.
 
-Nếu có nhu cầu đặc biệt, phải theo dõi quyền phát sinh và cách thu hồi cả chuỗi liên quan.
+If a special need exists, track resulting grants and how to revoke the entire associated chain.
 
-### 12.3. Theo dõi ngữ cảnh connection pool
+### 12.3. Track connection pool context
 
-Nếu nhiều người dùng chung một pool, audit database có thể chỉ nhìn thấy principal của pool. Cần một cơ chế liên kết danh tính và yêu cầu có thể tin cậy.
+If multiple users share a pool, database audit may see only the pool's principal. A trustworthy mechanism to link identity and request is required.
 
-Trường tên ứng dụng hoặc mã yêu cầu do client tự khai có thể hữu ích cho tương quan nhưng không tự là chứng cứ xác thực người dùng.
+Client-supplied application name or request ID fields can help correlation but are not themselves proof of user authentication.
 
-## 13. Thu hồi và xác minh truy cập kết thúc
+## 13. Revocation and verifying access termination
 
-Ví dụ thu hồi membership trong lab, do người có thẩm quyền thực hiện:
+Lab membership revocation example, executed by an authorized person:
 
 ~~~sql
 REVOKE pam_adjustment_operator
 FROM example_operator;
 ~~~
 
-Đây là thao tác loại bỏ một đường membership, không phải cam kết xóa mọi quyền của example_operator.
+This operation removes one membership path; it is not a promise that all privileges of example_operator have disappeared.
 
-### 13.1. Kiểm tra các nguồn quyền khác
+### 13.1. Check other privilege sources
 
-Cần xét grant trực tiếp, role khác, ownership, PUBLIC và routine được phép gọi. Nếu có quyền cấp tiếp, phải đối soát những grant phát sinh.
+Inspect direct grants, other roles, ownership, PUBLIC, and callable routines. If delegation privilege existed, reconcile resulting grants.
 
-Trong PostgreSQL, REVOKE xử lý quyền hoặc membership được chỉ định; các quyền nhận qua nguồn khác và phụ thuộc của grant cần được xem xét. Không dùng CASCADE tùy tiện mà chưa đánh giá tác động. [PostgreSQL 18: REVOKE](https://www.postgresql.org/docs/18/sql-revoke.html).
+In PostgreSQL, REVOKE handles specified privileges or memberships; privileges received via other sources and grant dependencies must be reviewed. Do not use CASCADE casually without evaluating impact. [PostgreSQL 18: REVOKE](https://www.postgresql.org/docs/18/sql-revoke.html).
 
-### 13.2. Phiên đang có quyền cần được kiểm tra riêng
+### 13.2. Active sessions with privileges need separate inspection
 
-Không suy từ việc thu hồi membership hoặc đổi mật khẩu rằng mọi connection đã biến mất. Đặc biệt, một phiên đã đổi ngữ cảnh role hoặc đang thực hiện câu lệnh cần được xử lý theo hành vi thực tế của hệ quản trị.
+Do not infer from revoking membership or changing a password that all connections have vanished. In particular, a session that has switched role context or is executing statements must be handled according to actual database behavior.
 
-Phải xác định khi nào cần đóng connection, dừng statement hoặc xử lý transaction. Những biện pháp đó có thể ảnh hưởng lock, công việc đang chạy và tính nhất quán.
+Determine when to close connections, stop statements, or handle transactions. Such measures can affect locks, running work, and consistency.
 
-### 13.3. Thu hồi không hoàn tác commit
+### 13.3. Revocation does not undo commits
 
-Dữ liệu đã commit vẫn tồn tại sau khi quyền người thực hiện bị thu hồi. Bản sao đã xuất không tự bị thu hồi.
+Committed data remains after the executor's privileges are revoked. Exported copies are not automatically recalled.
 
-Phục hồi cần một quyết định riêng: hoàn nguyên, bù trừ, khôi phục hoặc xử lý hậu quả. Không khôi phục dữ liệu một cách mù quáng nếu những giao dịch hợp lệ khác đã thay đổi cùng đối tượng.
+Recovery requires a separate decision: revert, compensate, restore, or remediate consequences. Do not blindly restore data if other legitimate transactions modified the same objects afterward.
 
-### 13.4. Kiểm tra sau thu hồi
+### 13.4. Post-revocation verification
 
-Nên xác minh bằng ngữ cảnh danh tính phù hợp:
+Verify under the appropriate identity context:
 
-- Không thể nhận lại quyền qua đường đã đóng.
-- Không còn quyền DML ngoài chính sách từ các nguồn còn lại.
-- Phiên và transaction liên quan có trạng thái rõ.
-- Không còn grant hoặc credential phát sinh chưa xử lý.
-- Trạng thái dữ liệu cuối đã được đối chiếu.
+- Cannot re-acquire privileges via the closed path.
+- No out-of-policy DML privileges remain from other sources.
+- Related sessions and transactions have clear states.
+- No unhandled derived grants or credentials remain.
+- Final data state has been reconciled.
 
-## 14. Audit và bằng chứng DML
+## 14. DML audit and evidence
 
-### 14.1. Những gì cần liên kết
+### 14.1. What must be linked
 
-- Người yêu cầu và người phê duyệt.
-- Danh tính database, role hiệu lực và phiên.
-- Database, schema và đối tượng.
-- Loại thao tác và phạm vi được phép.
-- Mốc bắt đầu, phản hồi, commit hoặc rollback.
-- Kết quả kiểm tra dữ liệu.
-- Sự kiện cấp và thu hồi.
-- Ngoại lệ còn mở.
+- Requester and approver.
+- Database identity, effective role, and session.
+- Database, schema, and object.
+- Operation type and permitted scope.
+- Start, response, commit, or rollback timestamps.
+- Data verification results.
+- Grant and revocation events.
+- Open exceptions.
 
-Không mặc định mọi hệ quản trị ghi đủ những trường này. Phải cấu hình và kiểm thử nguồn audit phù hợp.
+Do not assume every database management system logs all these fields. Audit sources must be configured and tested appropriately.
 
-### 14.2. Bảo vệ dữ liệu trong log
+### 14.2. Protecting data in logs
 
-SQL có thể chứa thông tin khách hàng, token hoặc giá trị nghiệp vụ nhạy cảm trong literal và tham số. Ghi toàn bộ statement hoặc kết quả không phải lúc nào cũng phù hợp.
+SQL can contain customer details, tokens, or sensitive business values in literals and parameters. Logging full statements or results is not always appropriate.
 
-Có thể cần kết hợp mẫu truy vấn, metadata phiên, mã công việc, định danh đối tượng được phép lưu và kết quả đã làm sạch. Cần đủ dữ kiện để điều tra nhưng không tạo kho dữ liệu nhạy cảm mới ngoài kiểm soát.
+It may be necessary to combine query templates, session metadata, job IDs, storable object identifiers, and sanitized results. Retain enough facts for investigation without creating an uncontrolled new sensitive data store.
 
-### 14.3. Audit thành công khác với xác minh nghiệp vụ
+### 14.3. Audit success differs from business verification
 
-Một log cho biết UPDATE được chấp nhận chưa chứng minh người dùng sửa đúng giá trị hoặc commit đã được xác nhận sau sự cố mạng.
+A log indicating UPDATE was accepted does not prove the user updated the right value or that commit was confirmed after a network incident.
 
-Người hoặc hệ thống xác minh cần đối chiếu kết quả với kế hoạch. Nếu dữ kiện chưa đủ, báo cáo nên ghi chưa đối soát thay vì đoán thành công hoặc chạy lại ngay.
+The verifier or system must reconcile results against the plan. If facts are insufficient, the report should record unreconciled rather than guessing success or immediately re-running.
 
-## 15. Tình huống: sửa ghi chú nhưng vô tình có quyền sửa tiền
+## 15. Scenario: updating notes while accidentally holding privilege to update money
 
-Một tài khoản hỗ trợ được cấp role mới chỉ sửa note. Tuy nhiên, tài khoản đã là thành viên của một role cũ có UPDATE toàn bảng.
+A support account is granted a new role only for updating notes. However, the account was already a member of an old role with table-wide UPDATE.
 
-### 15.1. Vì sao thiết kế nhìn có vẻ đúng nhưng vẫn hở?
+### 15.1. Why does the design look right yet remain exposed?
 
-Người quản trị chỉ kiểm tra manifest grant mới, không kiểm tra toàn bộ quyền hiệu lực. Role hẹp không loại bỏ role rộng.
+The administrator inspected only the new grant manifest, not total effective privileges. A narrow role does not eliminate a broad role.
 
-Trong cùng hệ thống, một routine được phép gọi cũng có thể tạo đường sửa dữ liệu ngoài dự kiến nếu không được kiểm kê.
+Within the same system, a callable routine can also create an unexpected data-modification path if uninventoried.
 
-### 15.2. Cách xử lý
+### 15.2. Remediation
 
-1. Kiểm kê mọi nguồn quyền của tài khoản.
-2. Xác minh quyền cột bằng ngữ cảnh thật.
-3. Loại bỏ hoặc điều chỉnh đường rộng không còn cần thiết theo kế hoạch.
-4. Rà soát routine và quyền sở hữu liên quan.
-5. Kiểm thử tác vụ được phép và tác vụ phải bị từ chối.
-6. Theo dõi thay đổi quyền sau migration hoặc thay membership.
-7. Lưu bằng chứng trạng thái cuối, không chỉ câu GRANT mới.
+1. Inventory all privilege sources for the account.
+2. Verify column privileges under the real context.
+3. Remove or adjust unnecessary broad paths per plan.
+4. Review related routines and ownership.
+5. Test allowed tasks and tasks that must be denied.
+6. Monitor privilege changes after migrations or membership edits.
+7. Retain evidence of final state, not just the new GRANT statement.
 
-### 15.3. Nếu đã có thay đổi sai
+### 15.3. If incorrect changes already occurred
 
-Không dừng ở việc thu hồi role. Cần xác định những bản ghi đã bị tác động, transaction nào đã commit và hậu quả nghiệp vụ.
+Do not stop at revoking the role. Identify affected records, which transactions committed, and business impact.
 
-Phương án phục hồi cần tính tới thay đổi hợp lệ diễn ra sau đó, thay vì chép lại toàn bộ một bản dữ liệu cũ.
+The recovery plan must account for subsequent legitimate changes rather than overwriting with an entire old data copy.
 
-## 16. Ma trận kiểm thử
+## 16. Test matrix
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test case | Result to verify |
 |---|---|
-| Đọc cột được phép | Thành công trong phạm vi dự kiến |
-| Đọc dữ liệu ngoài tenant | Bị giới hạn bởi cơ chế thực thi đã chọn |
-| Sửa note | Được phép theo kế hoạch |
-| Sửa amount | Bị từ chối nếu không được cấp qua đường nào khác |
-| Thêm hàng đúng tenant | Theo đúng quyền và policy |
-| Thêm hàng sai tenant | Không vượt giới hạn hàng |
-| DELETE hoặc TRUNCATE | Không được phép nếu nằm ngoài nhu cầu |
-| Gọi routine | Không tạo đường vượt phạm vi ngoài thiết kế |
-| Dùng role khác | Không còn quyền rộng bị bỏ sót |
-| Hết cửa sổ JIT | Có bằng chứng về quyền và phiên còn lại |
-| Timeout gần commit | Đối soát trước retry |
-| Tạo bảng mới | Default privileges và policy phù hợp |
-| Ghi log câu lệnh | Không làm lộ dữ liệu ngoài nơi được phép |
+| Read permitted columns | Succeeds within expected scope |
+| Read data outside tenant | Restricted by chosen enforcement mechanism |
+| Update note | Permitted per plan |
+| Update amount | Denied if not granted via another path |
+| Insert row for right tenant | Matches privilege and policy |
+| Insert row for wrong tenant | Cannot bypass row restriction |
+| DELETE or TRUNCATE | Disallowed if outside need |
+| Call routine | Creates no out-of-design scope bypass |
+| Use another role | No overlooked broad privileges remain |
+| JIT window expires | Evidence exists for remaining privileges and sessions |
+| Timeout near commit | Reconcile before retry |
+| Create new table | Default privileges and policies match |
+| Statement logging | Does not expose data outside permitted locations |
 
-Kiểm thử từ chối có giá trị ngang kiểm thử thành công. Các phép thử cần dùng dữ liệu giả hoặc đối tượng được phê duyệt.
+Denial tests carry equal value to success tests. Tests must use dummy data or approved objects.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Cấp ALL cho tiện | Thêm quyền ngoài DML cần thiết | Liệt kê quyền và đối tượng |
-| Coi USAGE schema là quyền mọi bảng | Hiểu sai phạm vi | Kiểm tra từng lớp quyền |
-| Chỉ xem grant trực tiếp | Bỏ sót role và ownership | Kiểm kê quyền hiệu lực |
-| Quyền cột hẹp nhưng giữ quyền bảng rộng | Giới hạn cột không đạt mục tiêu | Xử lý nguồn quyền rộng |
-| Yêu cầu người dùng tự thêm WHERE tenant | Giới hạn chỉ nằm trong hướng dẫn | Dùng cơ chế hàng hoặc workflow phù hợp |
-| Coi RLS bảo vệ khỏi mọi owner/superuser | Bỏ sót đường bypass | Kiểm thử đúng danh tính và quyền quản lý |
-| Nghĩ UPDATE status là phê duyệt nghiệp vụ | Bỏ qua phân tách trách nhiệm | Kiểm soát chuyển trạng thái |
-| Không xét trigger/routine | Thiếu ảnh hưởng gián tiếp | Rà soát đường thực thi |
-| Chỉ đổi password để kết thúc quyền | Có thể còn phiên và nguồn quyền khác | Xác minh quyền và connection |
-| Retry khi không rõ commit | Có thể ghi trùng hoặc sai trạng thái | Đối soát và chống lặp theo nghiệp vụ |
-| Log toàn bộ dữ liệu để kiểm toán | Tạo nguồn lộ mới | Lưu bằng chứng tối thiểu cần thiết |
-| Thu hồi xong thì đóng hồ sơ | Bỏ quên dữ liệu đã commit | Xác minh kết quả và hậu quả |
+| Granting ALL for convenience | Adds privileges beyond needed DML | List exact privileges and objects |
+| Treating schema USAGE as privilege on all tables | Misunderstands scope | Check each privilege layer |
+| Checking only direct grants | Misses roles and ownership | Inventory effective privileges |
+| Narrow column privileges while keeping broad table privileges | Column restriction fails objective | Address broad privilege source |
+| Asking users to manually add WHERE tenant | Restriction exists only in instructions | Use appropriate row mechanism or workflow |
+| Assuming RLS protects against all owners/superusers | Misses bypass paths | Test with right identities and administrative privileges |
+| Thinking UPDATE status equals business approval | Bypasses separation of duties | Control state transitions |
+| Ignoring triggers/routines | Misses indirect impact | Review execution paths |
+| Only changing password to end privileges | Sessions and other privilege sources may remain | Verify privileges and connections |
+| Retrying when commit is unclear | May double-write or corrupt state | Reconcile and deduplicate per business logic |
+| Logging full data for audit | Creates new exposure source | Store minimum necessary evidence |
+| Closing record immediately after revoke | Ignores already-committed data | Verify outcomes and consequences |
 
-## 18. Thực hành
+## 18. Practice
 
-### Bài tập 1: Thiết kế role hỗ trợ
+### Exercise 1: Designing a support role
 
-Một nhóm chỉ cần đọc mã hồ sơ, trạng thái và sửa ghi chú. Họ không được sửa số tiền hoặc xóa dữ liệu.
+A team only needs to read record IDs, statuses, and edit notes. They must not edit monetary amounts or delete data.
 
-Hãy lập ma trận quyền theo bảng và cột. Nêu các nguồn quyền khác phải kiểm tra để role hẹp có hiệu lực thực tế.
+Build a table- and column-level privilege matrix. List other privilege sources that must be inspected for the narrow role to be effectively enforced.
 
-### Bài tập 2: Giới hạn tenant
+### Exercise 2: Tenant restriction
 
-Một người dùng có UPDATE trên cột note nhưng chỉ được thao tác tenant 42.
+A user has UPDATE on the note column but may only operate on tenant 42.
 
-Hãy giải thích vì sao quyền cột chưa đủ. Thiết kế kiểm thử policy hàng bằng danh tính không phải owner và nêu rủi ro nếu tenant được lấy từ dữ liệu client tự khai.
+Explain why column privileges are insufficient. Design a row-policy test using a non-owner identity and state the risks if tenant is taken from client-supplied data.
 
-### Bài tập 3: Cửa sổ DML tạm thời
+### Exercise 3: Temporary DML window
 
-Một tài khoản được cấp membership trong 20 phút. Sau khi thu hồi, vẫn còn connection mở và một transaction chưa xác định kết quả.
+An account is granted membership for 20 minutes. After revocation, an open connection and a transaction with an undetermined outcome remain.
 
-Hãy viết runbook ngăn cấp mới, đánh giá phiên, xử lý transaction và xác minh quyền. Không mặc định đổi mật khẩu sẽ giải quyết toàn bộ.
+Write a runbook to block new issuance, evaluate sessions, handle the transaction, and verify privileges. Do not assume changing the password solves everything.
 
-### Bài tập 4: Mất phản hồi commit
+### Exercise 4: Lost commit response
 
-Một công cụ báo timeout ngay khi gửi COMMIT cho tác vụ điều chỉnh dữ liệu.
+A tool reports a timeout immediately upon sending COMMIT for a data-adjustment task.
 
-Hãy xác định bằng chứng cần có trước khi retry, cách đối soát và cách dùng định danh nghiệp vụ để giảm nguy cơ thực hiện hai lần.
+Identify the evidence needed before retrying, how to reconcile, and how to use business identifiers to reduce the risk of duplicate execution.
 
-### Bài tập 5: Kiểm tra sau migration
+### Exercise 5: Post-migration inspection
 
-Một bảng nhạy cảm mới được tạo trong schema mà role báo cáo trước đây được cấp quyền rộng.
+A new sensitive table is created in a schema where a reporting role was previously granted broad privileges.
 
-Hãy đánh giá default privileges, owner, quyền hiện có, policy hàng và khả năng truy cập qua view hoặc routine. Nêu ca từ chối cần kiểm thử.
+Evaluate default privileges, owner, existing grants, row policies, and accessibility via views or routines. List denial cases to test.
 
-## 19. Điểm cần ghi nhớ
+## 19. Key takeaways
 
-DML privilege phải được thiết kế theo dữ liệu và nhiệm vụ: đúng đối tượng, đúng cột, đúng hàng và đúng điều kiện nghiệp vụ. Quyền SQL chỉ là một phần của hệ thống kiểm soát, không tự tạo quy trình phê duyệt hoặc hạn mức.
+DML privilege must be designed around data and task: right object, right column, right row, and right business conditions. SQL privileges are only one part of the control system, and do not automatically create approval workflows or caps.
 
-PAM cần quản lý cả danh tính, nguồn quyền, thời hạn, phiên và bằng chứng kết quả. Một lần thu hồi hoàn tất phải được xác minh bằng quyền hiệu lực và trạng thái dữ liệu cuối cùng, đồng thời xử lý những truy cập hoặc hậu quả đã phát sinh.
+PAM must manage identity, privilege sources, duration, sessions, and outcome evidence. A complete revocation must be verified via effective privileges and final data state, while addressing any accesses or consequences that have already occurred.

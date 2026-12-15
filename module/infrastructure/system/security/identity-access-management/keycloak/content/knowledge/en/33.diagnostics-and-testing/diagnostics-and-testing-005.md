@@ -1,410 +1,410 @@
-# Vòng lặp đăng nhập do cookie, hostname hoặc chính sách trình duyệt
+# Login loop due to cookies, hostname, or browser policies
 
-## 1. Nhận diện đúng một vòng lặp đăng nhập
+## 1. Identifying a login loop accurately
 
-Một vòng lặp đăng nhập xảy ra khi trình duyệt liên tục đi qua những bước như:
+A login loop occurs when the browser repeatedly cycles through steps like:
 
 ```text
-Ứng dụng → Keycloak → callback ứng dụng → ứng dụng → Keycloak → ...
+Application → Keycloak → application callback → application → Keycloak → ...
 ```
 
-Người dùng có thể vừa nhập mật khẩu và MFA thành công nhưng vẫn bị đưa trở lại trang đăng nhập. Trong một trường hợp khác, người dùng không nhìn thấy màn hình đăng nhập mà chỉ thấy trang tải lại hoặc nhiều cửa sổ chuyển hướng liên tiếp.
+The user may have just entered their password and completed MFA successfully, yet still gets sent back to the login page. In another case, the user never sees the login screen and only sees the page reload or multiple consecutive redirects.
 
-Vòng lặp là triệu chứng. Các nguyên nhân khác nhau có thể tạo ra hình thức giống nhau:
+A loop is a symptom. Different root causes can produce the same outward pattern:
 
-- Cookie không được lưu hoặc không được gửi ở bước cần thiết.
-- URL công khai, callback và hostname bị trộn giữa nhiều địa chỉ.
-- Trình duyệt chặn hoạt động trong iframe hoặc ngữ cảnh bên thứ ba.
-- Ứng dụng không tìm thấy giao dịch đăng nhập hoặc phiên vừa tạo.
-- Token bị từ chối, sau đó ứng dụng tự khởi động lại đăng nhập vô hạn.
+- Cookies are not stored or not sent on a required step.
+- Public URLs, callbacks, and hostnames are mixed across multiple addresses.
+- The browser blocks operations inside an iframe or third-party context.
+- The application cannot find the login transaction or newly created session.
+- Tokens are rejected, causing the application to endlessly restart login.
 
-Bài học tập trung vào cookie, hostname và chính sách trình duyệt, đồng thời chỉ ra các nhánh cần tách khỏi chúng. Mục tiêu là tìm bước đầu tiên mà trạng thái mong đợi bị mất, sau đó sửa đúng cấu hình hoặc hành vi ứng dụng.
+This lesson focuses on cookies, hostnames, and browser policies, while pointing out branches to separate from them. The goal is to find the first step where expected state is lost, then fix the exact configuration or application behavior.
 
-Các ví dụ dùng OIDC Authorization Code Flow để mô tả đường đi phổ biến. Những nguyên tắc về cookie, hostname và ngữ cảnh trình duyệt cũng hữu ích khi Keycloak phục vụ các ứng dụng hoặc nhà cung cấp danh tính khác.
+Examples use the OIDC Authorization Code Flow to illustrate common paths. Principles regarding cookies, hostnames, and browser contexts also apply when Keycloak serves other applications or identity providers.
 
-## 2. Ba loại trạng thái không được nhầm lẫn
+## 2. Three types of state that must not be confused
 
-Một lần đăng nhập thường liên quan đến nhiều trạng thái độc lập:
+A single login typically involves multiple independent states:
 
-| Trạng thái | Do bên nào quản lý? | Mục đích |
+| State | Managed by? | Purpose |
 |---|---|---|
-| Phiên đăng nhập ở Keycloak | Keycloak và cookie thuộc phạm vi của Keycloak | Nhận biết phiên SSO và trạng thái xác thực liên quan |
-| Giao dịch đăng nhập của ứng dụng | Ứng dụng hoặc thư viện OIDC của ứng dụng | Liên kết callback với yêu cầu đã khởi tạo, bảo vệ bằng `state`, `nonce`, PKCE theo luồng |
-| Phiên đăng nhập cục bộ của ứng dụng | Ứng dụng, cookie và kho phiên tương ứng | Nhận biết người dùng sau khi xử lý callback thành công |
+| Keycloak login session | Keycloak and Keycloak-scoped cookies | Track SSO session and related authentication state |
+| Application login transaction | Application or its OIDC library | Bind callback to initiated request, protected by `state`, `nonce`, PKCE per flow |
+| Application local session | Application, its cookies, and corresponding session store | Recognize user after successful callback processing |
 
-Ứng dụng có thể lưu một số trạng thái trong bộ nhớ, cookie hoặc storage tùy kiến trúc. Không giả định mọi ứng dụng đều dùng cùng một cách.
+Applications may store some states in memory, cookies, or web storage depending on architecture. Do not assume all applications use the same approach.
 
-Một phiên SSO của Keycloak vẫn có thể hoàn toàn hợp lệ trong khi ứng dụng mất cookie phiên của chính nó. Khi đó, mỗi lần quay lại Keycloak có thể lập tức đăng nhập thành công rồi quay về ứng dụng; vòng lặp diễn ra rất nhanh.
+A Keycloak SSO session can remain completely valid while the application loses its own session cookie. In that case, each return to Keycloak may immediately succeed and bounce back to the application; the loop happens very rapidly.
 
-Ngược lại, ứng dụng có thể còn phiên cục bộ nhưng một kiểm tra SSO ẩn không nhìn thấy cookie của Keycloak. Nếu ứng dụng xử lý kết quả này bằng cách liên tục khởi động lại đăng nhập, người dùng vẫn gặp vòng lặp.
+Conversely, the application might still hold a local session while a hidden SSO check cannot see Keycloak's cookie. If the application handles that outcome by repeatedly restarting login, users still experience a loop.
 
-Không kết luận “cookie Keycloak bị lỗi” chỉ từ việc URL Keycloak xuất hiện nhiều lần.
+Do not conclude "Keycloak cookies are broken" solely because the Keycloak URL appears repeatedly.
 
-## 3. Luồng chuẩn và điểm cần giữ trạng thái
+## 3. Standard flow and where state must be preserved
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng
+    participant B as Browser
+    participant A as Application
     participant K as Keycloak
-    B->>A: Mở trang cần đăng nhập
-    A-->>B: Tạo giao dịch và chuyển tới authorization endpoint
-    B->>K: Yêu cầu đăng nhập
-    K-->>B: Xác thực, tạo hoặc dùng phiên SSO
-    K-->>B: Chuyển về callback với authorization code
-    B->>A: Gọi callback theo ngữ cảnh trình duyệt
-    A->>A: Kiểm tra giao dịch, state và điều kiện liên quan
-    A->>K: Đổi code lấy token theo luồng được cấu hình
-    K-->>A: Token hoặc lỗi
-    A-->>B: Tạo phiên ứng dụng và chuyển tới trang đích
-    B->>A: Gửi cookie phiên ứng dụng
-    A-->>B: Nội dung đã đăng nhập
+    B->>A: Open protected page
+    A-->>B: Create transaction and redirect to authorization endpoint
+    B->>K: Login request
+    K-->>B: Authenticate, create or reuse SSO session
+    K-->>B: Redirect to callback with authorization code
+    B->>A: Call callback in browser context
+    A->>A: Verify transaction, state, and related conditions
+    A->>K: Exchange code for tokens per configured flow
+    K-->>A: Tokens or error
+    A-->>B: Create application session and redirect to target page
+    B->>A: Send application session cookie
+    A-->>B: Authenticated content
 ```
 
-Điểm cần kiểm tra không chỉ là Keycloak chấp nhận mật khẩu. Cần xác định:
+What needs checking is not just whether Keycloak accepts the password. You must determine:
 
-1. Ứng dụng có giữ được giao dịch ban đầu đến lúc callback không?
-2. Callback có đến đúng host, scheme, path và instance có thể đọc trạng thái không?
-3. Ứng dụng có đổi code và xác thực token thành công không?
-4. Cookie phiên ứng dụng có được trình duyệt chấp nhận không?
-5. Request đến trang đích có gửi lại cookie đó không?
-6. Server có giải được cookie hoặc tìm được phiên tương ứng không?
+1. Does the application preserve the initial transaction until callback?
+2. Does the callback reach the right host, scheme, path, and instance able to read state?
+3. Does the application exchange the code and validate tokens successfully?
+4. Does the browser accept the application session cookie?
+5. Does the request to the target page send that cookie back?
+6. Can the server decode the cookie or look up the corresponding session?
 
-Trong ứng dụng chạy chủ yếu trong trình duyệt, một số bước do client thực hiện. Vẫn giữ cách phân tích theo trạng thái và ranh giới tin cậy; chỉ thay thành phần chịu trách nhiệm.
+In browser-heavy applications, some steps are handled client-side. Keep the same state- and trust-boundary analysis; only the responsible component changes.
 
-## 4. Thu thập dấu vết có giới hạn
+## 4. Capturing bounded traces
 
-Dùng công cụ mạng và lưu trữ của trình duyệt, bật chế độ giữ lịch sử request qua các lần chuyển trang. Tái hiện đúng một lần lỗi bằng tài khoản thử nghiệm, rồi dừng vòng lặp để dễ phân tích.
+Use browser network and storage tools, enabling preserve-log across page navigations. Reproduce the failure once cleanly using a test account, then stop the loop for easier analysis.
 
-Ghi lại:
+Record:
 
-- Trình duyệt, phiên bản, chế độ thường hay riêng tư và các thiết lập quyền riêng tư liên quan.
-- URL ứng dụng bắt đầu, URL Keycloak và URL callback.
-- Chuỗi request, status và header `Location` của các redirect.
-- Response nào đặt cookie, thuộc host/path nào và có thuộc tính gì.
-- Trình duyệt có thông báo cookie bị chặn hoặc loại bỏ không.
-- Request nào đáng lẽ phải gửi cookie nhưng không có.
-- Lỗi đầu tiên trong console và log ứng dụng/Keycloak ở cùng khoảng thời gian.
-- Tình trạng chỉ xảy ra ở một người dùng, một tenant, một trình duyệt hay mọi người dùng.
+- Browser, version, normal vs. private mode, and relevant privacy settings.
+- Starting application URL, Keycloak URL, and callback URL.
+- Request sequence, HTTP status codes, and `Location` headers of redirects.
+- Which responses set cookies, for which host/path, and with what attributes.
+- Whether the browser flags cookies as blocked or dropped.
+- Which requests should have sent cookies but did not.
+- First error in console and application/Keycloak logs in the same time window.
+- Whether the issue affects one user, one tenant, one browser, or all users.
 
-Cookie, authorization code, token và thông tin xác thực là dữ liệu nhạy cảm. HAR hoặc ảnh chụp màn hình có thể chứa chúng trong header, URL và nội dung response. Chỉ chia sẻ bản đã làm sạch bằng cơ chế phù hợp, với thời gian lưu giới hạn.
+Cookies, authorization codes, tokens, and authentication details are sensitive data. HAR files or screenshots may contain them in headers, URLs, and response bodies. Share only sanitized artifacts via appropriate channels, with limited retention.
 
-Không bật log toàn bộ token hoặc cookie chỉ để tìm một lỗi trạng thái. Thường chỉ cần tên cookie, thuộc tính, mã lỗi, mã giao dịch đã được thiết kế cho quan sát và thời điểm tương ứng.
+Do not enable logging of full tokens or cookies just to find a state bug. Usually, cookie names, attributes, error codes, observability-safe transaction IDs, and timestamps are sufficient.
 
-### 4.1. Tìm chu kỳ ngắn nhất
+### 4.1. Finding the shortest cycle
 
-Thay vì đọc hàng trăm request, tìm chu kỳ lặp ngắn nhất:
+Instead of reading hundreds of requests, find the shortest repeating cycle:
 
 ```text
 GET /protected
-302 tới Keycloak
-302 về /callback
-302 tới /protected
-302 tới Keycloak
+302 to Keycloak
+302 back to /callback
+302 to /protected
+302 to Keycloak
 ```
 
-Đặt câu hỏi: vì sao request `/protected` thứ hai vẫn bị coi là chưa đăng nhập?
+Ask: why is the second `/protected` request still treated as unauthenticated?
 
-Nếu chu kỳ chủ yếu nằm bên trong Keycloak hoặc giữa Keycloak và một nhà cung cấp danh tính, hướng điều tra sẽ khác. Khi đó cần theo dấu giao dịch xác thực, cookie của các bên và cấu hình broker, thay vì chỉ kiểm tra phiên ứng dụng.
+If the cycle mainly stays inside Keycloak or between Keycloak and an identity provider, the investigation direction changes. In that case, trace authentication transactions, each party's cookies, and broker configuration instead of only inspecting the application session.
 
-## 5. Cookie được gửi theo những điều kiện nào?
+## 5. Under what conditions are cookies sent?
 
-Một response có `Set-Cookie` không bảo đảm cookie đã được lưu. Cookie được lưu cũng không bảo đảm nó sẽ được gửi trên mọi request.
+A response containing `Set-Cookie` does not guarantee the cookie was stored. A stored cookie also does not guarantee it will be sent on every request.
 
-| Thuộc tính hoặc điều kiện | Vai trò khi chẩn đoán |
+| Attribute or condition | Diagnostic role |
 |---|---|
-| Host và `Domain` | Xác định host nào có thể nhận cookie theo quy tắc cookie |
-| `Path` | Giới hạn đường dẫn mà trình duyệt gửi cookie |
-| `Secure` | Cookie chỉ được gửi qua kết nối an toàn theo quy tắc trình duyệt |
-| `HttpOnly` | Hạn chế JavaScript đọc cookie; không ngăn trình duyệt gửi cookie hợp lệ |
-| `SameSite` | Kiểm soát việc gửi cookie theo quan hệ site và ngữ cảnh request |
-| `Max-Age` hoặc `Expires` | Ảnh hưởng thời gian tồn tại |
-| Chính sách trình duyệt | Có thể chặn, phân vùng hoặc giới hạn lưu trữ theo ngữ cảnh |
-| Cookie trùng tên | Có thể làm server nhận nhiều giá trị với path/domain khác nhau |
+| Host and `Domain` | Determines which hosts can receive the cookie per cookie rules |
+| `Path` | Restricts the paths on which the browser sends the cookie |
+| `Secure` | Cookie is only sent over secure connections per browser rules |
+| `HttpOnly` | Restricts JavaScript from reading the cookie; does not prevent browser sending valid cookies |
+| `SameSite` | Controls cookie transmission based on site relationship and request context |
+| `Max-Age` or `Expires` | Affects lifetime |
+| Browser policies | May block, partition, or limit storage by context |
+| Duplicate cookie names | Can cause server to receive multiple values across different paths/domains |
 
-Cookie chỉ có host, không có thuộc tính `Domain`, thường có phạm vi host đã tạo ra nó. Cookie của `login.example.com` không tự trở thành cookie của `portal.example.com`.
+A host-only cookie, without a `Domain` attribute, is normally scoped to the host that created it. A cookie for `login.example.com` does not automatically become a cookie for `portal.example.com`.
 
-Đây là hành vi bình thường. Keycloak và ứng dụng thường giữ cookie riêng ở host riêng; không cần chia sẻ cookie phiên Keycloak với ứng dụng để OIDC hoạt động.
+This is normal behavior. Keycloak and applications normally keep separate cookies on separate hosts; Keycloak session cookies do not need to be shared with applications for OIDC to work.
 
-`Path` hỗ trợ lựa chọn request được gửi cookie, nhưng không nên được coi là ranh giới bảo mật đầy đủ giữa các ứng dụng không tin cậy trên cùng origin.
+`Path` helps select which requests receive a cookie, but must not be relied upon as a complete security boundary between untrusted applications on the same origin.
 
-## 6. Same-site và same-origin là hai khái niệm khác nhau
+## 6. Same-site and same-origin are different concepts
 
-**Origin** được xác định bởi scheme, host và cổng. **Site** trong các chính sách cookie hiện đại dựa trên scheme và miền đăng ký theo quy tắc của trình duyệt, không chỉ bằng phép so sánh tên host.
+**Origin** is defined by scheme, host, and port. **Site** in modern cookie policies relies on scheme and registrable domain per browser rules, not simple hostname comparison.
 
-Ví dụ đơn giản với miền `example.com`:
+Simple examples using domain `example.com`:
 
-| Cặp URL | Quan hệ thường gặp |
+| URL pair | Typical relationship |
 |---|---|
-| `https://portal.example.com` và `https://login.example.com` | Khác origin, có thể cùng site |
-| `https://portal.example.com` và `https://login.identity.example` | Khác origin và khác site |
-| `http://portal.example.com` và `https://portal.example.com` | Khác origin; khác scheme có thể khiến ngữ cảnh bị xem là khác site |
-| Hai cổng khác nhau trên cùng scheme và host | Khác origin; cổng không phải tiêu chí phân tách site theo cùng cách |
+| `https://portal.example.com` and `https://login.example.com` | Cross-origin, potentially same-site |
+| `https://portal.example.com` and `https://login.identity.example` | Cross-origin and cross-site |
+| `http://portal.example.com` and `https://portal.example.com` | Cross-origin; scheme difference can cause context to be treated as cross-site |
+| Two different ports on same scheme and host | Cross-origin; port is not a site separator in the same way |
 
-Quy tắc miền công cộng và môi trường triển khai cụ thể có thể làm một cách suy luận theo hậu tố chuỗi bị sai. Khi chẩn đoán, dựa vào ngữ cảnh và thông báo thực tế của trình duyệt.
+Public suffix rules and specific deployment environments can make simple string-suffix reasoning inaccurate. When diagnosing, rely on the actual browser context and warnings.
 
 ### 6.1. `SameSite=Lax`
 
-Cookie Lax thường có thể được gửi trong điều hướng cấp cao phù hợp, chẳng hạn điều hướng GET từ site khác. Nó không được gửi trong mọi request nhúng hoặc mọi POST từ site khác.
+Lax cookies can usually be sent in eligible top-level navigations, such as a cross-site GET navigation. They are not sent in all embedded requests or all cross-site POSTs.
 
-Một callback OIDC dùng query response trên điều hướng GET có đặc điểm khác callback dùng `form_post` trên POST. Nếu cookie giữ giao dịch đăng nhập của ứng dụng không được gửi ở callback POST khác site, ứng dụng có thể báo mất `state` hoặc không tìm thấy giao dịch.
+An OIDC callback using query response over a GET navigation behaves differently from a callback using `form_post` over POST. If the cookie holding the application's login transaction is omitted on a cross-site POST callback, the application may report missing `state` or transaction not found.
 
-Không dựa vào ngoại lệ hoặc hành vi tạm thời của một trình duyệt để bảo đảm quy trình xác thực.
+Do not rely on temporary browser exceptions to guarantee authentication flows.
 
 ### 6.2. `SameSite=Strict`
 
-Strict giới hạn nhiều hơn khi request đến từ site khác. Một ứng dụng có thể không nhận được cookie cần thiết ngay trong lần quay về từ nhà cung cấp danh tính.
+Strict is more restrictive when requests originate cross-site. An application might not receive necessary cookies immediately upon returning from the identity provider.
 
-Việc Strict có phù hợp không phải được đánh giá theo đúng loại cookie và luồng. Áp dụng Strict cho mọi cookie không tự động làm một luồng OIDC an toàn và hoạt động đúng.
+Whether Strict is appropriate must be evaluated per cookie type and flow. Applying Strict to every cookie does not automatically make an OIDC flow both secure and functional.
 
 ### 6.3. `SameSite=None; Secure`
 
-None cho phép cookie tham gia các ngữ cảnh khác site theo cơ chế cookie, nhưng các trình duyệt phổ biến yêu cầu kết hợp với Secure. Chính sách chặn cookie bên thứ ba vẫn có thể ngăn cookie hoạt động trong iframe.
+None allows cookies to participate in cross-site contexts per cookie mechanics, but major browsers require pairing it with Secure. Third-party cookie blocking policies can still stop cookies from working inside iframes.
 
-Không đổi toàn bộ cookie thành None để “chữa nhanh”. Cần xác định cookie nào cần đi qua ngữ cảnh nào, duy trì bảo vệ CSRF và tuân theo cách cấu hình được phần mềm hỗ trợ.
+Do not flip all cookies to None as a "quick fix." Identify which cookie needs to cross which context, preserve CSRF defenses, and follow software-supported configuration options.
 
-## 7. Phân biệt chuyển hướng cấp cao với iframe ẩn
+## 7. Distinguishing top-level redirects from hidden iframes
 
-Một ứng dụng có thể kiểm tra phiên SSO bằng iframe hoặc một cơ chế chạy ngầm. Trong ngữ cảnh khác site, cookie của Keycloak có thể bị trình duyệt xem là cookie bên thứ ba.
+An application may check the SSO session using an iframe or background mechanism. In cross-site contexts, Keycloak cookies may be treated by the browser as third-party cookies.
 
-Kết quả thường gặp:
+Common outcome:
 
 ```text
-Đăng nhập bằng cửa sổ chính: thành công
-Kiểm tra phiên trong iframe: không nhìn thấy phiên
-Ứng dụng coi kết quả đó là phải đăng nhập lại
-Ứng dụng lặp lại cùng kiểm tra sau khi quay về
+Main window login: succeeds
+Session check in iframe: sees no session
+Application treats result as requiring re-login
+Application repeats same check after returning
 ```
 
-Đây không nhất thiết là mất phiên Keycloak. Cookie có thể tồn tại và hoạt động trong điều hướng cấp cao, nhưng không được gửi trong iframe.
+This is not necessarily a lost Keycloak session. The cookie may exist and work in top-level navigations while being blocked in iframes.
 
-Khi thử nghiệm:
+When testing:
 
-1. Tách luồng đăng nhập tương tác cấp cao khỏi kiểm tra SSO ẩn.
-2. Quan sát cookie có bị chặn trong iframe không.
-3. Kiểm tra cách ứng dụng xử lý kết quả “không xác định” hoặc “không có phiên” từ cơ chế ngầm.
-4. Kiểm tra hành vi fallback được thư viện OIDC hoặc adapter đang dùng hỗ trợ.
-5. Bảo đảm fallback không tự gọi lại chính thao tác thất bại vô hạn.
+1. Separate interactive top-level login from hidden SSO checks.
+2. Observe whether cookies are blocked in the iframe.
+3. Check how the application handles an "unknown" or "no session" result from the background check.
+4. Inspect fallback behaviors supported by the OIDC library or adapter in use.
+5. Ensure the fallback does not endlessly invoke the same failing operation.
 
-Nếu không thể dựa vào cookie bên thứ ba, thiết kế trải nghiệm đăng nhập bằng cơ chế cấp cao được hỗ trợ hoặc một kiến trúc phù hợp hơn. Không yêu cầu mọi người dùng tắt bảo vệ trình duyệt làm điều kiện vận hành lâu dài.
+If third-party cookies cannot be relied upon, design the login experience using supported top-level mechanisms or a better-suited architecture. Do not require all users to disable browser protections as a permanent operating condition.
 
-Cookie được phân vùng cũng không tự khôi phục mô hình SSO xuyên site cũ. Tính tương thích phụ thuộc trình duyệt, ngữ cảnh phân vùng và khả năng của phần mềm; không tự thêm thuộc tính cookie qua proxy rồi coi vấn đề đã được giải quyết.
+Partitioned cookies also do not automatically restore legacy cross-site SSO patterns. Compatibility depends on browser, partitioning context, and software capabilities; do not inject cookie attributes at a proxy and assume the problem is solved.
 
-## 8. Hostname không nhất quán làm mất trạng thái như thế nào?
+## 8. How inconsistent hostnames lose state
 
-Giả sử ứng dụng bắt đầu ở:
+Suppose the application starts on:
 
 ```text
 https://portal.example.com
 ```
 
-nhưng callback quay về:
+but the callback returns to:
 
 ```text
 https://portal-internal.example.net/callback
 ```
 
-Nếu cookie giao dịch chỉ thuộc `portal.example.com`, callback không có cookie cần thiết. Ứng dụng có thể không xác minh được giao dịch và lại khởi động đăng nhập.
+If the transaction cookie belongs only to `portal.example.com`, the callback lacks the needed cookie. The application may fail to validate the transaction and restart login.
 
-Một trường hợp khác:
-
-```text
-Keycloak ban đầu: https://sso.example.com
-Một redirect sau đó: http://keycloak:8080
-```
-
-Hostname hoặc scheme thay đổi khiến cookie, origin, URL quay về và chính sách bảo mật không còn khớp. Thậm chí trình duyệt không truy cập được host nội bộ.
-
-Cần đối chiếu nhất quán:
-
-- URL công khai của Keycloak.
-- URL công khai của ứng dụng.
-- Redirect URI thực tế được gửi và callback được tiếp nhận.
-- Hostname, scheme, port và path trong từng `Location`.
-- Cấu hình proxy headers mà cả Keycloak và ứng dụng sử dụng.
-- Context path công khai so với rewrite của proxy.
-
-Keycloak và ứng dụng đều có thể nằm sau proxy. Sửa hostname Keycloak không tự sửa việc ứng dụng tạo callback bằng scheme hoặc host nội bộ.
-
-### 8.1. Hostname chuẩn và các alias
-
-Một hệ thống có thể có nhiều alias DNS nhưng cookie host-only và cấu hình OIDC vẫn gắn với URL cụ thể. Chọn URL chuẩn cho từng bên và định tuyến nhất quán theo thiết kế.
-
-Không mở rộng `Domain` của cookie ra miền cha chỉ để che việc người dùng qua lại giữa nhiều hostname. Việc đó có thể làm phạm vi nhận cookie rộng hơn và không giải quyết các lỗi issuer, callback hoặc origin đi kèm.
-
-## 9. Lỗi Secure và nhận biết HTTPS sau proxy
-
-Trong mô hình TLS kết thúc ở proxy, backend có thể chỉ nhìn thấy kết nối HTTP. Nếu ứng dụng không biết người dùng bên ngoài đang dùng HTTPS, nó có thể:
-
-- Sinh redirect HTTP thay vì HTTPS.
-- Tạo cookie với thuộc tính không phù hợp.
-- Từ chối một yêu cầu vì origin hoặc URL không khớp.
-- Chuyển qua lại giữa hai URL có scheme khác nhau.
-
-Proxy cần cung cấp thông tin chuyển tiếp đúng và backend chỉ nên tin các proxy được cho phép. Tên tùy chọn cấu hình phụ thuộc phiên bản và phần mềm; xác nhận trên đúng bản triển khai.
-
-Không sửa bằng cách bỏ Secure trên cookie xác thực. Cookie xác thực qua HTTP làm suy yếu bảo vệ phiên và cũng không bảo đảm tương thích với quy tắc SameSite.
-
-Cần kiểm tra cả response bên ngoài mà trình duyệt nhận được. Một proxy có thể đang viết lại `Set-Cookie`, `Location`, Domain hoặc Path ngoài dự kiến. So sánh hành vi ở các lớp có kiểm soát để xác định nơi giá trị bị thay đổi.
-
-Nếu chính sách trình duyệt thông báo cookie bị từ chối vì yêu cầu Secure hoặc vì URL không an toàn, đó là một bằng chứng trực tiếp cần xử lý; không nên tiếp tục tăng thời hạn phiên để tìm cách khắc phục.
-
-## 10. Path, cookie cũ và cấu hình được di chuyển
-
-Sau khi chuyển ứng dụng hoặc Keycloak từ root sang một prefix như `/auth`, cookie cũ có thể có Path khác với request mới. Ngược lại, một cookie mới bị đặt Path quá hẹp có thể không đến được callback hoặc tài nguyên cần phiên.
-
-Cookie cùng tên nhưng khác Domain hoặc Path có thể cùng tồn tại. Khi trình duyệt gửi nhiều giá trị cùng tên, cách server phân tích có thể làm hành vi khó hiểu, đặc biệt sau một cuộc chuyển đổi hostname/path.
-
-Quy trình kiểm tra:
-
-1. Liệt kê cookie liên quan theo tên, host/domain và path, không sao chép giá trị bí mật.
-2. Xác định response nào đang tạo hoặc xóa từng cookie.
-3. Đối chiếu với host/path của callback và trang đích.
-4. Kiểm tra proxy có viết lại thuộc tính cookie không.
-5. Khi thử xóa cookie, chỉ xóa phạm vi cần thiết và ghi nhận kết quả.
-
-Nếu xóa cookie giúp đăng nhập một lần nhưng lỗi quay lại, nguyên nhân có thể vẫn đang tạo cookie sai hoặc trùng. Xóa cookie là phép thử để thu hẹp giả thuyết, không thay thế việc sửa cấu hình.
-
-Các tên cookie và vai trò chi tiết có thể thay đổi giữa phiên bản Keycloak hoặc thư viện ứng dụng. Không tự sửa cookie bằng JavaScript hoặc proxy chỉ dựa trên một bài hướng dẫn cho bản khác.
-
-## 11. Phân loại vòng lặp theo dấu vết mạng
-
-| Chu kỳ quan sát | Bước cần điều tra trước |
-|---|---|
-| Keycloak yêu cầu nhập lại thông tin liên tục trước khi callback | Cookie/giao dịch Keycloak, hostname, proxy hoặc luồng xác thực |
-| Callback báo thiếu hoặc sai state rồi quay về đăng nhập | Trạng thái giao dịch của ứng dụng, cookie callback, ngữ cảnh SameSite |
-| Callback thành công, trang đích lại coi là chưa đăng nhập | Cookie phiên ứng dụng, kho phiên, khóa bảo vệ cookie, cụm ứng dụng |
-| Chỉ lỗi khi kiểm tra SSO trong iframe | Chính sách cookie bên thứ ba, iframe và hành vi fallback |
-| Ứng dụng đã nhận token nhưng API trả lỗi rồi chuyển login | Xác thực token, audience, issuer, thời hạn hoặc phân quyền |
-| URL đổi qua lại giữa HTTP/HTTPS hoặc hai host | URL công khai, proxy headers và chuẩn hóa hostname |
-| Chỉ lỗi không đều sau khi chuyển nút | Cấu hình cụm, chia sẻ trạng thái, khóa và định tuyến |
-
-Đặc biệt, API trả 403 do thiếu quyền không nên bị ứng dụng diễn giải thành “cần đăng nhập lại” vô hạn. Đăng nhập lại không tạo thêm quyền mà chính sách không cấp.
-
-Tương tự, một token bị từ chối vì issuer sai cần sửa hợp đồng tin cậy và URL phát hành; thay đổi cookie không giải quyết được nguyên nhân đó.
-
-## 12. Trạng thái ứng dụng bị mất dù cookie được gửi
-
-Nếu request đã có cookie phù hợp mà server vẫn không nhận ra người dùng, hãy rời nhánh “trình duyệt không gửi cookie” và kiểm tra phía server.
-
-Ví dụ:
-
-- Ứng dụng dùng kho phiên trong bộ nhớ một nút nhưng callback hoặc trang đích sang nút khác.
-- Các nút có khóa bảo vệ cookie khác nhau nên không giải được dữ liệu của nhau.
-- Kho phiên dùng chung không sẵn sàng hoặc bản ghi hết hạn quá sớm.
-- Cấu hình cookie/session khác nhau giữa các bản triển khai.
-- Giao dịch OIDC bị tiêu thụ, hết hạn hoặc ghi đè khi người dùng mở nhiều tab.
-
-Sticky session có thể ảnh hưởng đường định tuyến, nhưng không thay thế thiết kế chia sẻ trạng thái hoặc khóa theo yêu cầu kiến trúc. Cũng không nên thêm sticky session một cách ngẫu nhiên để che sự không đồng nhất chưa hiểu rõ.
-
-Đối với Keycloak nhiều nút, kiểm tra trạng thái cụm, cấu hình tương đồng và các cơ chế được bản triển khai yêu cầu. Không mặc định mọi lỗi khi chuyển nút đều do thiếu cookie.
-
-Đồng hồ lệch cũng có thể gây lỗi thời hạn giao dịch hoặc token. Khi cookie đã được gửi đúng và lỗi nói về thời gian, đối chiếu đồng hồ và chính sách thời hạn thay vì tiếp tục sửa Domain.
-
-## 13. Ba tình huống thực tế
-
-### 13.1. Callback POST không có cookie giao dịch
-
-**Dấu hiệu:** Keycloak xác thực thành công; callback ứng dụng nhận POST từ site khác; log báo không tìm thấy giao dịch hoặc không xác minh được state. Sau đó ứng dụng tự bắt đầu đăng nhập lại.
-
-**Bằng chứng cần tìm:** Cookie giao dịch tồn tại trước khi rời ứng dụng nhưng không được gửi ở callback; công cụ trình duyệt cho biết lý do liên quan SameSite hoặc ngữ cảnh request.
-
-**Hướng xử lý:** Cấu hình cookie giao dịch và response mode theo cách thư viện hỗ trợ, bảo đảm tương thích với luồng và vẫn giữ kiểm tra state, nonce, PKCE theo yêu cầu. Không tắt kiểm tra state để tiếp nhận callback thiếu liên kết.
-
-### 13.2. Phiên ứng dụng được tạo trên hostname khác
-
-**Dấu hiệu:** Callback chạy trên `app.example.com`, nhưng redirect cuối quay sang `www.app.example.com`. Cookie phiên chỉ thuộc host đầu tiên. Trang đích lại yêu cầu đăng nhập.
-
-**Bằng chứng cần tìm:** `Set-Cookie` ở callback, cookie host-only và `Location` chuyển sang host khác; request trang đích không có cookie phiên.
-
-**Hướng xử lý:** Thống nhất hostname chuẩn và cách ứng dụng xây dựng URL công khai. Kiểm tra lại redirect URI hợp lệ. Không tự động mở rộng phạm vi cookie mà chưa đánh giá lý do tồn tại hai host và ảnh hưởng bảo mật.
-
-### 13.3. SSO ẩn thất bại trong trình duyệt chặn bên thứ ba
-
-**Dấu hiệu:** Đăng nhập tương tác thành công; sau khi tải ứng dụng, một iframe kiểm tra SSO không nhận ra phiên. Ứng dụng lại điều hướng đăng nhập và chu kỳ lặp lại.
-
-**Bằng chứng cần tìm:** Cookie Keycloak được gửi khi điều hướng cấp cao nhưng bị chặn trong iframe khác site; vòng lặp bắt đầu từ handler của kiểm tra SSO ẩn.
-
-**Hướng xử lý:** Dùng hành vi fallback được hỗ trợ, giới hạn việc tự động thử lại và thiết kế đăng nhập phù hợp với môi trường không có cookie bên thứ ba. Không yêu cầu người dùng tắt bảo vệ trình duyệt như giải pháp mặc định.
-
-## 14. Quy trình sửa có kiểm chứng
-
-Thực hiện từng thay đổi theo giả thuyết đã có bằng chứng:
-
-1. Chọn một môi trường và tài khoản thử nghiệm đại diện.
-2. Ghi chuỗi redirect và bước đầu tiên mất trạng thái.
-3. Xác định loại trạng thái: Keycloak, giao dịch ứng dụng hay phiên ứng dụng.
-4. Kiểm tra cookie được đặt, được lưu và được gửi theo từng bước.
-5. Đối chiếu host, scheme, port, path và ngữ cảnh same-site/third-party.
-6. Nếu cookie được gửi đúng, kiểm tra log và trạng thái phía server.
-7. Sửa nguyên nhân trong cấu hình được quản lý, rồi kiểm tra artifact/cấu hình thực sự có hiệu lực.
-8. Chạy lại luồng bình thường, luồng lỗi và các trình duyệt thuộc phạm vi hỗ trợ.
-9. Xác nhận vòng lặp đã dừng mà các kiểm tra bảo mật vẫn hoạt động.
-
-Tránh cùng lúc đổi SameSite, tắt HTTPS, mở rộng redirect URI và tăng thời hạn phiên. Khi nhiều biến cùng thay đổi, khó biết nguyên nhân và khó đánh giá tác động.
-
-Ứng dụng cũng cần xử lý thất bại hữu hạn. Sau một lỗi giao dịch hoặc token không thể phục hồi, hiển thị lỗi phù hợp và cho người dùng bắt đầu lại có chủ đích, thay vì tự gửi họ vào một chu kỳ vô hạn.
-
-## 15. Ma trận kiểm thử sau khi sửa
-
-| Trường hợp | Điều cần xác nhận |
-|---|---|
-| Đăng nhập lần đầu | Callback được liên kết đúng và phiên ứng dụng được nhận biết |
-| Đã có phiên SSO | Ứng dụng hoàn tất luồng mà không lặp |
-| Phiên ứng dụng hết hạn, phiên Keycloak còn | Tạo lại phiên theo thiết kế và không mắc vòng lặp |
-| Phiên Keycloak hết hạn | Người dùng được xác thực lại theo chính sách |
-| Trình duyệt chặn cookie bên thứ ba | Fallback hoạt động hoặc hiển thị trạng thái rõ ràng |
-| Chế độ riêng tư | Hành vi phù hợp với phạm vi hỗ trợ và không tự lặp vô hạn |
-| OIDC callback GET/POST được dùng trong hệ thống | Cookie và kiểm tra giao dịch đúng với từng ngữ cảnh |
-| Nhiều tab hoặc quay lại trang cũ | Giao dịch cũ bị xử lý an toàn; không làm hỏng luồng mới |
-| Đổi nút ứng dụng hoặc Keycloak | Phiên và giao dịch được xử lý theo kiến trúc cụm |
-| Người dùng thiếu quyền API | Nhận kết quả từ chối phù hợp, không bị đưa đi login vô hạn |
-| Đăng xuất rồi đăng nhập lại | Cookie và phiên được quản lý theo chính sách đã chọn |
-| Hostname/path ngoài chuẩn | Định tuyến hoặc từ chối theo thiết kế, không làm mất trạng thái ngoài ý muốn |
-
-Nếu hệ thống có nhiều tenant hoặc nhiều nhà cung cấp danh tính, chọn thêm trường hợp đại diện cho các cấu hình khác nhau. Một phép thử trên một client cùng site không chứng minh luồng khác site hoặc broker bên ngoài cũng hoạt động.
-
-## 16. Những cách khắc phục cần tránh
-
-- Tắt kiểm tra state hoặc nonce để bỏ qua lỗi callback.
-- Bỏ Secure hoặc dùng HTTP cho phiên xác thực vì HTTPS phía backend chưa được cấu hình đúng.
-- Đặt mọi cookie thành `SameSite=None` mà không phân tích ngữ cảnh.
-- Cho mọi subdomain dùng chung cookie phiên để che sự thay đổi hostname.
-- Mở redirect URI bằng mẫu quá rộng để nhận mọi callback.
-- Tin header chuyển tiếp từ mọi nguồn không có ranh giới proxy.
-- Coi xóa cookie hoặc tắt chính sách trình duyệt là giải pháp vận hành lâu dài.
-- Chuyển mọi lỗi 401/403 thành một lần đăng nhập mới.
-- Dùng tên và hành vi cookie của một bản Keycloak khác mà không xác minh.
-
-Các cách này có thể làm triệu chứng thay đổi nhưng phá hỏng cơ chế liên kết giao dịch hoặc mở rộng phạm vi tin cậy ngoài dự kiến.
-
-## 17. Bài tập chẩn đoán
-
-Một cổng đối tác ở `https://portal.company.example` sử dụng Keycloak ở `https://identity.provider.example`. Đăng nhập trên cửa sổ chính thành công. Ngay khi cổng tải xong, nó gọi kiểm tra SSO trong iframe, nhận kết quả không có phiên và tự chuyển tới đăng nhập. Người dùng quay về cổng rồi chu kỳ lặp lại.
-
-Dữ liệu quan sát:
+Another case:
 
 ```text
-1. Cookie phiên Keycloak tồn tại.
-2. Cookie đó được gửi trong điều hướng cấp cao tới Keycloak.
-3. Cookie không được gửi trong iframe của cổng.
-4. Phiên ứng dụng được tạo thành công sau callback.
-5. Vòng lặp bắt đầu từ xử lý kết quả kiểm tra SSO ẩn.
+Initial Keycloak: https://sso.example.com
+Subsequent redirect: http://keycloak:8080
 ```
 
-Hãy giải thích:
+Changing hostname or scheme causes cookies, origins, return URLs, and security policies to mismatch. The browser may not even be able to reach the internal host.
 
-1. Vì sao không nên kết luận người dùng mất phiên Keycloak?
-2. Chính sách trình duyệt nào phù hợp với các dấu hiệu trên?
-3. Cookie nào cần kiểm tra trước: cookie phiên Keycloak hay cookie phiên ứng dụng?
-4. Ứng dụng nên xử lý trường hợp không thể kiểm tra SSO ẩn như thế nào?
-5. Kiểm thử nào chứng minh giải pháp hoạt động khi cookie bên thứ ba bị chặn?
-6. Vì sao tắt kiểm tra state hoặc đổi issuer không giải quyết đúng nguyên nhân?
+Verify consistently:
 
-Một hướng giải quyết phù hợp là ngừng coi kết quả kiểm tra ẩn thất bại như tín hiệu phải đăng nhập lại vô hạn, áp dụng fallback được hỗ trợ và giữ đầy đủ kiểm tra giao dịch. Sau đó kiểm thử riêng luồng cấp cao và luồng kiểm tra phiên trong môi trường trình duyệt mục tiêu.
+- Keycloak's public URL.
+- The application's public URL.
+- Actual sent redirect URI and received callback.
+- Hostname, scheme, port, and path in every `Location`.
+- Proxy header configurations used by both Keycloak and the application.
+- Public context path versus proxy rewrites.
 
-## 18. Nguyên tắc ghi nhớ
+Both Keycloak and the application may sit behind a proxy. Fixing Keycloak's hostname does not automatically fix an application building callbacks with an internal scheme or host.
 
-Một lần xác thực thành công ở Keycloak chưa bảo đảm ứng dụng giữ được giao dịch và phiên của mình. Để tìm vòng lặp, cần lần theo chuỗi redirect đến đúng bước đầu tiên mất trạng thái.
+### 8.1. Canonical hostname and aliases
 
-Hãy kiểm tra riêng việc cookie được đặt, được lưu và được gửi; đối chiếu hostname, scheme, path và ngữ cảnh trình duyệt. Khi cookie đã đến đúng nơi, tiếp tục kiểm tra trạng thái phía server và cách ứng dụng xử lý lỗi. Cách tiếp cận này giúp sửa nguyên nhân mà vẫn giữ các ranh giới bảo mật của luồng đăng nhập.
+A system may have multiple DNS aliases, yet host-only cookies and OIDC configs remain tied to specific URLs. Choose a canonical URL for each party and route consistently by design.
+
+Do not widen cookie `Domain` to a parent domain just to mask users bouncing between hostnames. That can widen cookie exposure without resolving accompanying issuer, callback, or origin mismatches.
+
+## 9. Secure flag errors and HTTPS awareness behind a proxy
+
+In TLS-termination-at-proxy models, the backend may only see HTTP connections. If the application is unaware external users are on HTTPS, it may:
+
+- Emit HTTP redirects instead of HTTPS.
+- Set cookies with unsuitable attributes.
+- Reject a request due to origin or URL mismatch.
+- Ping-pong between two URLs with different schemes.
+
+The proxy must supply accurate forwarding info and the backend must trust only authorized proxies. Configuration option names depend on version and software; verify against the exact deployment.
+
+Do not fix this by removing Secure from authentication cookies. Authentication cookies over HTTP weaken session protection and do not guarantee compatibility with SameSite rules.
+
+Inspect external responses received by the browser as well. A proxy might unexpectedly rewrite `Set-Cookie`, `Location`, Domain, or Path. Compare behavior across layers in a controlled manner to pinpoint where values change.
+
+If browser policies report a cookie was rejected due to Secure requirements or an insecure URL, that is direct evidence to fix; do not keep extending session timeouts looking for relief.
+
+## 10. Path, stale cookies, and migrated configurations
+
+After moving an application or Keycloak from root to a prefix like `/auth`, old cookies may carry a different Path than new requests. Conversely, a new cookie set with an overly narrow Path may fail to reach the callback or session-protected resources.
+
+Cookies with the same name but different Domain or Path can coexist. When the browser sends multiple values with the same name, server parsing can behave confusingly, especially after a hostname/path migration.
+
+Inspection workflow:
+
+1. List relevant cookies by name, host/domain, and path without copying secret values.
+2. Identify which response creates or clears each cookie.
+3. Compare against the callback and target page host/path.
+4. Check whether a proxy rewrites cookie attributes.
+5. When testing cookie clearing, clear only the needed scope and record results.
+
+If clearing cookies lets login succeed once before the bug returns, something may still be writing incorrect or duplicate cookies. Clearing cookies is a test to narrow a hypothesis, not a substitute for fixing configuration.
+
+Exact cookie names and detailed roles can change across Keycloak versions or app libraries. Do not manually alter cookies via JavaScript or proxies based solely on a guide for a different version.
+
+## 11. Classifying loops from network traces
+
+| Observed cycle | Step to investigate first |
+|---|---|
+| Keycloak repeatedly prompts for credentials before callback | Keycloak cookies/transaction, hostname, proxy, or authentication flow |
+| Callback reports missing/wrong state and redirects back to login | Application transaction state, callback cookies, SameSite context |
+| Callback succeeds, target page treats user as unauthenticated | Application session cookie, session store, cookie protection keys, app cluster |
+| Fails only on iframe SSO check | Third-party cookie policy, iframe, and fallback behavior |
+| App received token, API errors trigger login redirect | Token validation, audience, issuer, expiration, or authorization |
+| URL alternates between HTTP/HTTPS or two hosts | Public URL, proxy headers, and hostname canonicalization |
+| Fails intermittently after switching nodes | Cluster config, state sharing, keys, and routing |
+
+In particular, an API returning 403 due to missing permissions must not be interpreted by the application as "need to re-login" infinitely. Re-logging in does not create permissions policy has not granted.
+
+Similarly, a token rejected due to wrong issuer requires fixing the trust contract and issuing URL; changing cookies will not solve that cause.
+
+## 12. Application state lost even when cookie is sent
+
+If the request already carries the appropriate cookie yet the server still fails to recognize the user, leave the "browser is not sending cookies" branch and inspect server-side.
+
+Examples:
+
+- Application uses single-node in-memory session storage, while callback and target page hit different nodes.
+- Nodes have mismatched cookie protection keys and cannot decrypt each other's cookies.
+- Shared session store is unavailable or records expire prematurely.
+- Cookie/session configuration differs across deployment rollouts.
+- OIDC transaction was consumed, expired, or overwritten when the user opened multiple tabs.
+
+Sticky sessions can affect routing paths, but do not substitute for state-sharing or key design required by the architecture. Nor should sticky sessions be slapped on blindly to hide poorly understood inconsistencies.
+
+For multi-node Keycloak, verify cluster status, configuration parity, and mechanisms required by the deployment. Do not assume every node-switching failure is a missing cookie.
+
+Clock skew can also cause transaction or token expiration errors. When cookies are sent properly and errors mention timing, inspect clocks and lifetime policies instead of editing Domain further.
+
+## 13. Three real-world scenarios
+
+### 13.1. POST callback lacks transaction cookie
+
+**Symptom:** Keycloak authenticates successfully; app callback receives a cross-site POST; logs report transaction not found or state unverifiable. The application then restarts login automatically.
+
+**Evidence to seek:** Transaction cookie existed before leaving the app but was omitted on callback; browser devtools indicate a SameSite or request-context reason.
+
+**Resolution:** Configure transaction cookies and response mode as supported by the library, ensuring compatibility with the flow while keeping state, nonce, and PKCE checks intact. Do not disable state checks to accept unbound callbacks.
+
+### 13.2. Application session created on a different hostname
+
+**Symptom:** Callback runs on `app.example.com`, but the final redirect sends the user to `www.app.example.com`. The session cookie belongs only to the first host. The target page prompts for login again.
+
+**Evidence to seek:** `Set-Cookie` on callback, host-only cookie, and `Location` redirecting to another host; request to target page lacks the session cookie.
+
+**Resolution:** Unify the canonical hostname and how the application constructs public URLs. Re-check valid redirect URIs. Do not automatically widen cookie scope without evaluating why two hosts exist and security impacts.
+
+### 13.3. Hidden SSO fails in browsers blocking third-party cookies
+
+**Symptom:** Interactive login succeeds; once the app loads, an SSO-check iframe fails to see the session. The app redirects back to login and the cycle repeats.
+
+**Evidence to seek:** Keycloak cookie is sent on top-level navigation to Keycloak but blocked inside cross-site iframe; the loop starts from the hidden SSO check handler.
+
+**Resolution:** Use supported fallback behavior, bound automatic retries, and design login suitable for environments without third-party cookies. Do not tell users to turn off browser protections as a default solution.
+
+## 14. Verified remediation workflow
+
+Apply one change at a time following an evidence-backed hypothesis:
+
+1. Pick a representative environment and test account.
+2. Record the redirect chain and the first step where state is lost.
+3. Identify the state category: Keycloak, app transaction, or app session.
+4. Check cookies being set, stored, and sent at each step.
+5. Compare host, scheme, port, path, and same-site/third-party context.
+6. If cookies are sent properly, inspect server-side logs and state.
+7. Fix the root cause in managed config, then verify effective runtime config/artifacts.
+8. Re-run happy path, error paths, and supported browsers.
+9. Confirm the loop stopped while security checks remain active.
+
+Avoid changing SameSite, disabling HTTPS, widening redirect URIs, and extending session lifetimes simultaneously. When multiple variables change together, it is hard to tell the root cause and evaluate impact.
+
+Applications also need bounded failure handling. After an unrecoverable transaction or token error, display an actionable error and let the user intentionally restart rather than trapping them in an infinite cycle.
+
+## 15. Post-fix test matrix
+
+| Case | What to confirm |
+|---|---|
+| First-time login | Callback binds properly and app session is recognized |
+| Existing SSO session | App completes flow without looping |
+| App session expired, Keycloak session active | Re-establishes session per design without looping |
+| Keycloak session expired | User re-authenticates per policy |
+| Browser blocking third-party cookies | Fallback works or clear state is displayed |
+| Private browsing mode | Behavior fits supported scope without infinite self-loop |
+| OIDC GET/POST callbacks used in system | Cookies and transaction checks work in each context |
+| Multiple tabs or hitting back to old page | Old transactions handled safely; does not break new flow |
+| Switching app or Keycloak nodes | Sessions and transactions handled per cluster architecture |
+| User lacking API permissions | Receives proper denial, not routed into infinite login |
+| Logout then login again | Cookies and sessions managed per chosen policy |
+| Non-canonical hostname/path | Routed or rejected by design, no unintended state loss |
+
+If the system has multiple tenants or identity providers, include representative cases across distinct configurations. Passing on a single same-site client does not prove cross-site flows or external brokers also work.
+
+## 16. Workarounds to avoid
+
+- Disabling state or nonce checks to bypass callback errors.
+- Dropping Secure or using HTTP for auth sessions because backend HTTPS is misconfigured.
+- Setting all cookies to `SameSite=None` without analyzing context.
+- Sharing session cookies across all subdomains to mask hostname changes.
+- Opening redirect URIs with overly broad patterns to accept any callback.
+- Trusting forwarding headers from any source without a proxy boundary.
+- Treating clearing cookies or disabling browser policies as a long-term operational fix.
+- Turning every 401/403 error into a new login attempt.
+- Relying on cookie names and behaviors from another Keycloak version without verifying.
+
+These approaches may alter symptoms while breaking transaction binding or widening trust boundaries unintentionally.
+
+## 17. Diagnostic exercise
+
+A partner portal at `https://portal.company.example` uses Keycloak at `https://identity.provider.example`. Main-window login succeeds. As soon as the portal loads, it runs an SSO check in an iframe, gets a no-session result, and redirects to login. The user returns to the portal and the cycle repeats.
+
+Observed data:
+
+```text
+1. Keycloak session cookie exists.
+2. That cookie is sent during top-level navigation to Keycloak.
+3. The cookie is omitted inside the portal's iframe.
+4. Application session was created successfully after callback.
+5. The loop originates from handling the hidden SSO check result.
+```
+
+Explain:
+
+1. Why should you not conclude the user lost their Keycloak session?
+2. Which browser policy fits the symptoms above?
+3. Which cookie should be checked first: Keycloak session cookie or app session cookie?
+4. How should the application handle being unable to run a hidden SSO check?
+5. Which test proves the fix works when third-party cookies are blocked?
+6. Why do disabling state checks or changing the issuer fail to fix the root cause?
+
+An appropriate resolution stops treating failed hidden checks as a signal for infinite re-login, applies supported fallback behavior, and retains full transaction checks. Then separately test top-level flow and session checking in target browser environments.
+
+## 18. Key principle to remember
+
+Successful authentication at Keycloak does not guarantee the application preserved its transaction and session. To locate a loop, trace the redirect chain to the exact first step where state is lost.
+
+Separately check whether cookies are set, stored, and sent; compare hostname, scheme, path, and browser context. Once cookies arrive at the right place, check server-side state and error handling. This approach fixes root causes while preserving the login flow's security boundaries.

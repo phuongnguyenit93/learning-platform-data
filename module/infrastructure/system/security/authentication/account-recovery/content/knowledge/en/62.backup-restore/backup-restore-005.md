@@ -1,85 +1,85 @@
 # Restore replay protection
 
-## 1. Vì sao restore có thể làm sống lại quyền truy cập cũ?
+## 1. Why can a restore revive old access privileges?
 
-Bản sao lưu ghi lại một trạng thái đã tồn tại trong quá khứ. Khi đưa trạng thái đó trở lại hệ thống, những thay đổi xảy ra sau thời điểm sao lưu có thể biến mất khỏi dữ liệu được phục hồi. Với dữ liệu thông thường, điều này có thể là mất một bản chỉnh sửa. Với dữ liệu bảo mật, nó có thể là làm sống lại một quyền đã bị thu hồi.
+A backup records a state that existed in the past. When bringing that state back into the system, changes occurring after the backup timestamp can disappear from the restored data. For ordinary data, this might mean losing an edit. For security data, it can mean reviving a revoked privilege.
 
-Ví dụ, một recovery token được tạo lúc 09:00, nằm trong backup lúc 09:02 và được dùng lúc 09:05. Nếu restore bản backup đó lúc 09:08, cờ `usedAt` có thể trở lại rỗng. Token vẫn còn trong thời hạn, nên một bộ kiểm tra chỉ nhìn dữ liệu đã restore có thể chấp nhận nó lần thứ hai.
+For example, a recovery token is created at 09:00, included in a backup at 09:02, and used at 09:05. If that backup is restored at 09:08, the `usedAt` flag may revert to empty. The token is still within its validity period, so a checker looking only at restored data could accept it a second time.
 
-**Restore replay protection** là tập cơ chế ngăn việc khôi phục trạng thái cũ làm các lệnh, token, bằng chứng hoặc quyền truy cập cũ được sử dụng lại ngoài ý định. Cơ chế này cần bảo vệ cả việc thực hiện một lệnh restore lặp và những tác động bảo mật được tái phát sau restore.
+**Restore replay protection** is the set of mechanisms preventing restoration of old state from causing old commands, tokens, evidence, or access privileges to be reused unintentionally. This mechanism must protect against both executing a duplicate restore command and re-triggering security side effects after restoration.
 
-Trong account recovery, yêu cầu quan trọng là: phục hồi dữ liệu không được tự động phục hồi hiệu lực của mọi phiên, yếu tố xác thực, quyết định phê duyệt và liên kết recovery từng tồn tại trong dữ liệu đó.
+In account recovery, the critical requirement is: restoring data must not automatically restore the validity of every session, authentication factor, approval decision, and recovery link that once existed in that data.
 
-## 2. Những dạng replay cần phân biệt
+## 2. Types of replay to distinguish
 
-| Dạng replay | Ví dụ | Rủi ro |
-|---|---|---|
-| Lặp lệnh restore | Operator gửi lại cùng yêu cầu sau timeout | Áp dụng snapshot hai lần hoặc ghi đè dữ liệu mới |
-| Rollback trạng thái dùng một lần | Token đã dùng lại trở thành chưa dùng | Thực hiện recovery thêm lần nữa |
-| Khôi phục phiên cũ | Session hoặc refresh token đã thu hồi xuất hiện lại | Kẻ giữ phiên cũ lấy lại quyền truy cập |
-| Khôi phục credential cũ | Hash mật khẩu hoặc MFA đã thay được đưa về bản cũ | Bí mật từng bị lộ lại được chấp nhận khi đăng nhập |
-| Phát lại công việc | Queue, outbox hoặc job cũ được đọc lại | Gửi lại liên kết, thực thi quyết định hoặc đổi trạng thái lần nữa |
-| Phát lại phê duyệt | Approval cũ lại trông như chưa được dùng | Cho phép một thao tác không còn đúng nội dung hoặc thời điểm |
+| Replay type | Example | Risk |
+| --- | --- | --- |
+| Repeated restore command | Operator resends the same request after a timeout | Applying a snapshot twice or overwriting newer data |
+| Rollback of one-time state | A used token becomes unused again | Performing recovery an additional time |
+| Restoring old sessions | Revoked sessions or refresh tokens reappear | Holders of old sessions regain access |
+| Restoring old credentials | Changed password hash or MFA reverts to an old version | Previously compromised secrets are accepted on login |
+| Replaying background work | Old queue, outbox, or jobs get read again | Resending links, executing decisions, or changing state again |
+| Replaying approvals | An old approval looks unused again | Permitting an operation no longer matching content or timing |
 
-Các dạng này có liên quan nhưng không được giải quyết bằng một cờ chung. Idempotency của lệnh restore không tự ngăn token cũ được dùng lại. Thu hồi session sau restore cũng không tự ngăn đăng nhập mới bằng mật khẩu cũ đã được phục hồi.
+These types are related but are not solved by a single shared flag. Idempotency of the restore command does not automatically stop old tokens from being reused. Revoking sessions after restore also does not automatically stop new logins using a restored old password.
 
-## 3. Chữ ký và mã hóa backup chưa đủ chống rollback
+## 3. Backup signatures and encryption are not enough to prevent rollback
 
-Một backup có chữ ký hợp lệ có thể chứng minh nội dung khớp với bản đã được bên có khóa ký tạo ra. Mã hóa có thể bảo vệ tính bí mật của backup. Cả hai đều không tự chứng minh đó là trạng thái bảo mật hiện tại hoặc trạng thái an toàn để kích hoạt.
+A backup with a valid signature can prove its contents match what the holder of the signing key produced. Encryption can protect the confidentiality of the backup. Neither by itself proves it is the current security state or a safe state to activate.
 
-Một snapshot cũ vẫn có thể hợp lệ về chữ ký trong khi chứa token chưa dùng, phiên chưa thu hồi và quyền đã bị xóa sau đó. Chọn bản mới nhất hiện thấy trong thư mục cũng không phải kiểm soát đầy đủ nếu danh sách hoặc metadata có thể bị rollback cùng hệ thống.
+An old snapshot can still have a valid signature while containing unused tokens, unrevoked sessions, and privileges deleted afterward. Picking the newest copy visible in a directory is also not an adequate control if the listing or metadata can be rolled back with the system.
 
-Restore cần trả lời thêm:
+Restore must additionally answer:
 
-- Snapshot nào và phiên bản đối tượng nào được phép dùng?
-- Phạm vi nào được phục hồi, vào môi trường nào?
-- Những thay đổi bảo mật nào sau snapshot vẫn phải được giữ hiệu lực?
-- Nguồn nào cung cấp trạng thái hiện tại mà restore không được ghi đè?
-- Điều kiện nào phải đạt trước khi mở lại đọc dữ liệu, đăng nhập và thao tác nhạy cảm?
+- Which snapshot and which object versions are authorized for use?
+- What scope is being restored, into which environment?
+- Which security changes after the snapshot must remain in force?
+- Which source provides current state that restore must not overwrite?
+- Which conditions must be met before reopening data reads, login, and sensitive operations?
 
-Hash hoặc chữ ký của snapshot là một đầu vào của quyết định, không phải toàn bộ quyết định.
+The snapshot's hash or signature is one input to the decision, not the entire decision.
 
-## 4. Đặt các bất biến bảo mật trước khi thiết kế
+## 4. Establish security invariants before designing
 
-Một thiết kế có thể bắt đầu từ các bất biến sau:
+A design can start from the following invariants:
 
-1. Token hoặc bằng chứng thuộc ngữ cảnh bảo mật cũ không được tự có hiệu lực trong ngữ cảnh mới.
-2. Thu hồi đã có hiệu lực không bị mất chỉ vì restore một kho dữ liệu cũ.
-3. Không phát hành quyền mới dựa trên credential hoặc approval cũ chưa được đối soát.
-4. Lệnh restore gắn với snapshot, môi trường, phạm vi và kế hoạch cụ thể.
-5. Một lần thử xử lý lại không tự tạo thêm một lần thay đổi nghiệp vụ.
-6. Công việc cũ phải được kiểm tra tại nơi thực hiện tác động, không chỉ ở bộ điều phối.
-7. Khi không xác minh được trạng thái bảo mật bắt buộc, hệ thống chưa mở lại thao tác liên quan.
+1. Tokens or evidence from an old security context must not automatically become valid in the new context.
+2. Active revocations are not lost merely because an old data store is restored.
+3. No new privileges are issued based on unreconciled old credentials or approvals.
+4. Restore commands bind to a specific snapshot, environment, scope, and plan.
+5. A processing retry does not automatically produce another business state change.
+6. Old jobs must be checked where side effects execute, not only in the orchestrator.
+7. When mandatory security state cannot be verified, the system does not reopen related operations.
 
-Những bất biến này giúp tránh một giải pháp chỉ xử lý token trong bảng recovery nhưng bỏ qua refresh token, job gửi liên kết hoặc mật khẩu bị rollback.
+These invariants help avoid a solution that only handles tokens in the recovery table while overlooking refresh tokens, link-sending jobs, or rolled-back passwords.
 
-## 5. Tách miền restore khỏi trạng thái chống rollback
+## 5. Separate the restore domain from anti-rollback state
 
-Nếu cờ đã dùng, danh sách thu hồi, số phiên bản bảo mật và dữ liệu nghiệp vụ đều nằm trong cùng snapshot rồi cùng bị restore, tất cả có thể quay về quá khứ. Hệ thống cần một nguồn trạng thái chống rollback có ranh giới khác với phạm vi được phục hồi.
+If used flags, revocation lists, security version numbers, and business data all sit in the same snapshot and get restored together, everything can travel back to the past. The system needs an anti-rollback state source with a boundary distinct from the restored scope.
 
-Nguồn này có thể là một control plane, một kho trạng thái bảo mật hoặc một dịch vụ có cơ chế bảo vệ độc lập phù hợp. Điều quan trọng không phải tên công nghệ mà là contract:
+This source may be a control plane, a security state store, or a service with suitable independent protections. What matters is not the technology name, but the contract:
 
-- Restore dữ liệu ứng dụng không được tự hạ trạng thái ở nguồn này.
-- Quyền ghi được giới hạn và có audit.
-- Cách xử lý sự cố của chính nguồn này được định nghĩa rõ.
-- Các thành phần phát hành và kiểm tra quyền thực sự tham chiếu trạng thái đó.
+- Restoring application data must not automatically downgrade state in this source.
+- Write access is restricted and audited.
+- Incident handling for this source itself is explicitly defined.
+- Components issuing and checking privileges actually consult that state.
 
-| Trạng thái | Mục đích | Rủi ro nếu bị restore cùng dữ liệu cũ |
-|---|---|---|
-| Restore operation registry | Nhận diện lệnh đã nhận, đang chạy hoặc đã hoàn tất | Cùng lệnh có thể được coi như mới |
-| Security generation hiện hành | Phân biệt quyền cũ và ngữ cảnh được chấp nhận hiện tại | Token cũ lại khớp ngữ cảnh |
-| Credential hoặc revocation authority | Giữ quyết định thay thế và thu hồi có hiệu lực | Bí mật cũ có thể được dùng lại |
-| Fencing state | Ngăn worker cũ tiếp tục gây tác động | Worker trước restore vẫn ghi dữ liệu |
+| State | Purpose | Risk if restored together with old data |
+| --- | --- | --- |
+| Restore operation registry | Identify commands received, running, or completed | The same command may be treated as new |
+| Current security generation | Distinguish old privileges from currently accepted context | Old tokens match the context again |
+| Credential or revocation authority | Keep replacement and revocation decisions in force | Old secrets can be reused |
+| Fencing state | Prevent old workers from continuing to cause side effects | Pre-restore workers still write data |
 
-Một kho “bên ngoài” nhưng được phục hồi đồng thời từ cùng một mốc mà không có kiểm soát bổ sung chưa tạo ra khả năng chống rollback. Phải xét cả quy trình vận hành và quyền của operator, không chỉ vị trí máy chủ.
+An "external" store that is restored simultaneously from the same point without additional controls does not create anti-rollback capability. Both operational procedures and operator permissions must be considered, not just server placement.
 
-Nếu không còn nguồn trạng thái hiện tại đáng tin cậy, cần một quy trình tái thiết lập bảo mật được cho phép, có phạm vi và kiểm soát rõ. Không mặc định coi trạng thái cũ nhất còn đọc được là đúng.
+If no trustworthy current state source remains, an authorized security re-establishment procedure with explicit scope and controls is required. Never default to treating the oldest readable state as correct.
 
-## 6. Security generation để vô hiệu hóa quyền cũ
+## 6. Security generations to invalidate old privileges
 
-Một kỹ thuật thường hữu ích là gắn thông tin xác thực ngắn hạn với một **security generation** do nguồn đáng tin cậy quản lý. Trước khi mở lại hệ thống sau restore, tạo hoặc kích hoạt generation mới cho phạm vi bị ảnh hưởng.
+A commonly useful technique is binding short-lived credentials to a **security generation** managed by a trusted source. Before reopening the system after restore, create or activate a new generation for the affected scope.
 
-Ví dụ token hoặc bản ghi phiên có thể tham chiếu:
+For example, a token or session record can reference:
 
 ```text
 subjectReference
@@ -91,45 +91,45 @@ expiresAt
 tokenIdentifier
 ```
 
-Máy chủ chỉ chấp nhận khi generation của quyền khớp generation hiện hành cho đúng phạm vi, ngoài các kiểm tra khác như chữ ký, mục đích, thời hạn và trạng thái dùng một lần.
+The server accepts it only when the privilege's generation matches the current generation for the exact scope, in addition to other checks such as signature, purpose, expiration, and one-time state.
 
-Có hai kiểu biểu diễn cần phân biệt:
+Two representations must be distinguished:
 
-- **Số thế hệ tăng:** cần bảo đảm không bị hạ hoặc tái sử dụng khi restore.
-- **Định danh thế hệ mới, không tái sử dụng:** có thể so khớp bằng với thế hệ đang hoạt động; không cần diễn giải thứ tự lớn nhỏ của định danh.
+- **Monotonic generation number:** must be guaranteed never to be downgraded or reused on restore.
+- **Fresh, non-reused generation identifier:** can be equality-matched against the active generation; no ordering comparison is needed on the identifier.
 
-Không tăng một số chỉ nằm trong cơ sở dữ liệu vừa restore rồi cho rằng đã chống rollback. Giá trị đó có thể trùng với một thế hệ từng được sử dụng sau snapshot. Nguồn quản lý phải bảo đảm không tái kích hoạt ngữ cảnh cũ ngoài ý định.
+Do not increment a number stored solely in the newly restored database and assume rollback protection is achieved. That value could collide with a generation already used after the snapshot. The managing source must guarantee old contexts are never reactivated unintentionally.
 
-Generation có thể áp dụng ở cấp dịch vụ, tenant hoặc tài khoản tùy phạm vi restore và kiến trúc. Phạm vi hẹp giảm gián đoạn nhưng đòi hỏi định tuyến kiểm tra chính xác. Phạm vi rộng đơn giản hơn nhưng có thể buộc nhiều người đăng nhập lại. Đây là lựa chọn kiến trúc cần được xác định trước.
+Generations can apply at the service, tenant, or account level depending on restore scope and architecture. Narrow scope reduces disruption but requires accurate check routing. Broad scope is simpler but may force many users to log in again. This is an architectural choice that must be decided upfront.
 
-## 7. Generation không thay thế mọi kiểm tra
+## 7. Generations do not replace all checks
 
-Một generation mới giúp từ chối session hoặc token cũ nếu mọi nơi xác thực đều kiểm tra đúng. Nó không tự làm dữ liệu credential được restore trở nên đúng.
+A new generation rejects old sessions or tokens if every verification point checks it properly. It does not automatically make restored credential data accurate.
 
-Giả sử người dùng đã đổi mật khẩu từ P1 sang P2 sau snapshot. Snapshot chứa hash của P1. Sau restore, nếu dịch vụ đăng nhập vẫn kiểm tra P1 rồi phát hành token thuộc generation mới, kẻ biết P1 vẫn đăng nhập được. Generation mới chỉ bảo vệ token cũ, không bảo vệ quyết định phát hành token mới sai căn cứ.
+Suppose a user changed their password from P1 to P2 after the snapshot. The snapshot contains P1's hash. After restore, if the login service still checks P1 and then issues tokens under the new generation, someone knowing P1 can still log in. A new generation only protects against old tokens, not against issuing new tokens on invalid grounds.
 
-Do đó cần tách:
+Therefore, separate:
 
-1. **Kiểm tra quyền đã phát hành:** token, session và proof hiện có có được tiếp tục dùng không?
-2. **Kiểm tra căn cứ phát hành mới:** mật khẩu, yếu tố xác thực, trạng thái tài khoản và approval nào được tin ở thời điểm hiện tại?
+1. **Checking issued privileges:** may existing tokens, sessions, and proofs continue to be used?
+2. **Checking grounds for new issuance:** which passwords, authentication factors, account states, and approvals are trusted right now?
 
-Trước khi cho phép đăng nhập hoặc recovery mới, hệ thống cần đối soát credential với nguồn có thẩm quyền hiện tại, áp dụng các thay đổi bảo mật đã được ghi nhận sau snapshot, hoặc yêu cầu tái xác minh theo một quy trình an toàn được định nghĩa.
+Before allowing logins or new recoveries, the system must reconcile credentials against the current authoritative source, apply security changes recorded after the snapshot, or require re-verification through a defined secure workflow.
 
-Không dùng chính yếu tố cũ đang nghi ngờ bị rollback làm bằng chứng duy nhất để tái kích hoạt tài khoản. Đối với MFA/passkey và các yếu tố khác, cần xác định cái nào đã bị thu hồi hoặc thay thế; không tự chuyển mọi bản ghi từ backup thành enrollment đang hoạt động.
+Do not use an old factor suspected of rollback as the sole proof to reactivate an account. For MFA/passkeys and other factors, determine which were revoked or replaced; do not automatically turn every record from backup into an active enrollment.
 
-## 8. Token dùng một lần: phải chống cả rollback và cạnh tranh
+## 8. One-time tokens: must protect against both rollback and races
 
-Một token recovery cần kiểm tra ít nhất mục đích, đối tượng, thời hạn, ngữ cảnh bảo mật và trạng thái tiêu thụ. Sau restore, bộ kiểm tra còn cần biết trạng thái tiêu thụ có bị lùi về quá khứ hay không.
+A recovery token must check at least purpose, audience, expiration, security context, and consumption state. After restore, the verifier must also know whether consumption state was rolled back into the past.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Vô hiệu hóa toàn bộ token thuộc generation cũ trong phạm vi bị ảnh hưởng.
-- Giữ một sổ tiêu thụ hoặc trạng thái thu hồi có khả năng chống rollback theo thiết kế.
-- Kết hợp hai cách nếu cần phạm vi chọn lọc và khả năng đối soát.
+- Invalidating all tokens belonging to old generations in the affected scope.
+- Maintaining a consumption ledger or revocation state that is anti-rollback by design.
+- Combining both approaches if selective scope and reconciliation capability are needed.
 
-Thời hạn token là một lớp giới hạn, không thay cho cơ chế này. Một token bị phục hồi có thể vẫn chưa hết hạn. Thời gian phải được đánh giá từ nguồn thời gian hiện tại đáng tin cậy, không từ đồng hồ hoặc trạng thái thời gian bị kéo về mốc snapshot.
+Token expiration is a bounding layer, not a substitute for this mechanism. A restored token may still be unexpired. Time must be evaluated from a trusted current time source, not from a clock or time state pulled back to the snapshot timestamp.
 
-Pseudocode minh họa điều kiện kiểm tra:
+Pseudocode illustrating check conditions:
 
 ```java
 RecoveryResult consumeRecoveryToken(TokenInput input) {
@@ -147,7 +147,7 @@ RecoveryResult consumeRecoveryToken(TokenInput input) {
         require(record.isUnused());
         require(record.caseVersion() == token.expectedCaseVersion());
 
-        // Cơ chế thực thi phải bảo đảm context chưa bị fence hoặc thay thế.
+        // Execution mechanism must ensure context has not been fenced or replaced.
         executionFence.requireCurrentAtCommit(context);
         record.markConsumed(trustedClock.now());
         RecoveryResult result = recovery.applyAuthorizedTransition(record);
@@ -157,13 +157,13 @@ RecoveryResult consumeRecoveryToken(TokenInput input) {
 }
 ```
 
-Đây là mô hình kiểm soát, không phải mã triển khai đầy đủ. Đọc context trước transaction rồi so sánh một lần không tự ngăn cuộc đua với thay đổi generation. Cần cơ chế fencing hoặc điểm quyết định nguyên tử phù hợp với nơi thực hiện tác động.
+This is a control model, not complete implementation code. Reading the context before the transaction and comparing once does not by itself prevent races against generation changes. Fencing or an atomic decision point aligned with where side effects take place is needed.
 
-Tương tự, việc tiêu thụ token và thay đổi recovery cần được phối hợp an toàn. Nếu dùng sổ tiêu thụ ở một dịch vụ khác, phải thiết kế trạng thái đặt chỗ, retry và kết quả chưa rõ; không giả định hai kho dữ liệu cùng nằm trong một transaction.
+Similarly, token consumption and recovery state transitions must be coordinated safely. If using a consumption ledger in a different service, design reservation states, retries, and unknown outcomes; never assume two data stores share a single transaction.
 
-## 9. Lệnh restore phải có phạm vi và idempotency
+## 9. Restore commands must be scoped and idempotent
 
-Bản thân lệnh restore là một thao tác đặc quyền. Một yêu cầu hợp lệ cần được ràng buộc với:
+The restore command itself is a privileged operation. A valid request must be bound to:
 
 ```text
 restoreOperationId
@@ -180,122 +180,122 @@ createdAt
 expiresAt
 ```
 
-Không chỉ dùng tên tệp như `latest-backup` vì đối tượng phía sau có thể thay đổi. Cần nhận diện phiên bản snapshot thực sự đã được kiểm tra và phê duyệt.
+Do not use only a filename like `latest-backup` because the underlying object can change. Identify the actual snapshot version that was inspected and approved.
 
-Idempotency cần có khóa và fingerprint nội dung. Nếu cùng operation ID được gửi lại với snapshot hoặc phạm vi khác, hệ thống phải từ chối xung đột. Nếu lệnh đã hoàn tất, trả trạng thái đã lưu theo quyền của người gọi thay vì tự thực hiện lại.
+Idempotency requires a key and content fingerprint. If the same operation ID is resent with a different snapshot or scope, the system must reject the conflict. If the command has already completed, return the stored status per the caller's permissions instead of executing again.
 
-Một operation ở trạng thái đang chạy sau khi worker gặp lỗi cần được tiếp tục hoặc đối soát theo cùng quy trình. Không xóa bản ghi operation rồi tạo lại để né kiểm tra lặp.
+An operation left in a running state after a worker failure should be resumed or reconciled under the same workflow. Never delete the operation record and recreate it to bypass duplicate checks.
 
-Sổ operation phải nằm ngoài phần trạng thái có thể bị chính lệnh đó rollback, hoặc có cơ chế bảo vệ tương đương. Nếu restore làm mất bản ghi rằng một lệnh đã chạy, bộ chống lặp sẽ không còn căn cứ.
+The operation ledger must sit outside state that the command itself can roll back, or have equivalent protection. If restoring erases the record that a command already ran, deduplication loses its basis.
 
-## 10. Đóng cổng, fence worker cũ và mở lại theo giai đoạn
+## 10. Close gates, fence old workers, and reopen in phases
 
-Trong quá trình restore, người dùng và worker cũ không nên tiếp tục thực thi thao tác trên trạng thái đang bị thay thế. Có thể cần đóng các điểm ghi, điểm phát hành token và các consumer có tác động nhạy cảm.
+During restoration, users and old workers must not continue executing operations on state being replaced. Write paths, token issuance paths, and sensitive side-effecting consumers may need to be closed.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận và ghi lệnh restore được phép] --> B[Đóng cổng và fence phạm vi bị ảnh hưởng]
-    B --> C[Dừng hoặc cô lập worker, queue và điểm phát hành quyền]
-    C --> D[Restore snapshot đã xác định vào vùng kiểm soát]
-    D --> E[Đối soát credential, thu hồi và trạng thái bảo mật hiện tại]
-    E --> F[Thiết lập generation mới và ràng buộc thực thi]
-    F --> G[Phân loại job, outbox và approval được phục hồi]
-    G --> H{Đủ điều kiện kích hoạt?}
-    H -->|Chưa đủ| I[Giữ giới hạn và xử lý phần chưa rõ]
-    H -->|Đủ| J[Mở lại theo phạm vi đã xác nhận]
+    A[Receive and record authorized restore command] --> B[Close gates and fence affected scope]
+    B --> C[Stop or isolate workers, queues, and privilege issuers]
+    C --> D[Restore identified snapshot into controlled zone]
+    D --> E[Reconcile credentials, revocations, and current security state]
+    E --> F[Establish new generation and execution constraints]
+    F --> G[Classify restored jobs, outbox, and approvals]
+    G --> H{Ready for activation?}
+    H -->|Not yet| I[Keep restricted and resolve unknowns]
+    H -->|Ready| J[Reopen for confirmed scope]
 ```
 
-Cổng kiểm soát không nên chỉ là một cờ trong database đang bị restore. Nếu snapshot đặt cờ đó trở lại `OPEN`, hệ thống có thể tự mở trước khi hoàn tất đối soát. Control plane hoặc cơ chế triển khai cần giữ quyền quyết định kích hoạt độc lập phù hợp.
+Control gates should not be merely a flag inside the database being restored. If the snapshot sets that flag back to `OPEN`, the system could reopen before reconciliation completes. The control plane or deployment mechanism must retain appropriate independent activation authority.
 
-Fencing mạnh hơn việc gửi thông báo “hãy dừng”. Một worker cũ có thể mất kết nối, bỏ lỡ thông báo hoặc đang giữ lệnh trong bộ nhớ. Nơi nhận ghi hoặc thực hiện tác động phải từ chối ngữ cảnh thực thi cũ theo cơ chế đã thiết kế.
+Fencing is stronger than sending a "please stop" notification. An old worker may be disconnected, miss the message, or hold commands in memory. Destinations accepting writes or executing side effects must reject stale execution contexts per the designed mechanism.
 
-Nếu hệ thống dùng cache generation hoặc revocation, phải xử lý độ trễ cache trước khi mở lại. Phát một sự kiện invalidation chưa bảo đảm mọi validator đã áp dụng; điều kiện kích hoạt cần phản ánh mức nhất quán mà hệ thống yêu cầu.
+If the system uses generation or revocation caches, handle cache lag before reopening. Emitting an invalidation event does not guarantee every validator has applied it; activation criteria must reflect the consistency level the system requires.
 
-## 11. Đừng phát lại queue, outbox và job cũ một cách mù quáng
+## 11. Do not replay queues, outboxes, and old jobs blindly
 
-Snapshot có thể chứa một outbox event đã được gửi sau thời điểm backup nhưng chưa được đánh dấu trong bản snapshot. Khi restore, relay có thể gửi lại. Queue riêng cũng có thể giữ những lệnh cũ trong khi database quay về trạng thái khác.
+A snapshot may contain an outbox event sent after backup time but not yet marked sent in that snapshot. On restore, a relay could resend it. Separate queues can also hold old commands while the database reverts to a different state.
 
-Mỗi công việc cần được phân loại theo mục đích:
+Each job must be classified by purpose:
 
-| Công việc | Cách đánh giá sau restore |
-|---|---|
-| Tạo lại một search index | Có thể chạy lại nếu chỉ tạo bản chiếu và không mở rộng quyền |
-| Gửi email chứa liên kết recovery | Không tự gửi lại bí mật cũ; kiểm tra mục đích, generation và trạng thái hồ sơ |
-| Thực thi approval để thay MFA | Kiểm tra lại đề xuất, quyền, thời hạn và ngữ cảnh hiện hành |
-| Thu hồi phiên | Cần tránh việc replay cũ ghi đè hoặc làm yếu trạng thái thu hồi mới |
-| Di chuyển dữ liệu tài khoản | Đối soát kết quả và idempotency theo từng bước |
+| Job | How to evaluate after restore |
+| --- | --- |
+| Rebuild a search index | Can rerun if it only builds projections and does not expand privileges |
+| Send email containing recovery link | Do not auto-resend old secrets; check purpose, generation, and case status |
+| Execute approval to replace MFA | Re-verify proposal, permissions, expiration, and current context |
+| Revoke session | Avoid letting old replays overwrite or weaken newer revocation state |
+| Migrate account data | Reconcile outcomes and idempotency step by step |
 
-Một consumer không nên tin lệnh chỉ vì nó đến từ queue nội bộ. Lệnh cần có phạm vi, phiên bản, ngữ cảnh bảo mật và thông tin để nơi thực thi kiểm tra trạng thái hiện tại.
+A consumer should not trust a command simply because it came from an internal queue. Commands need scope, version, security context, and information for the executor to verify current state.
 
-Các sự kiện trước restore có thể vẫn cần được giữ cho audit. Giữ để điều tra không có nghĩa đưa chúng vào consumer nghiệp vụ để thực hiện tác động lần nữa. Replay cho phân tích và replay để thực thi phải có ranh giới rõ.
+Pre-restore events may still need to be retained for audit. Retaining for investigation does not mean feeding them back into business consumers to execute side effects again. Replay for analysis and replay for execution must have a clear boundary.
 
-Hàng đợi lỗi hoặc dead-letter cũng cần được xem xét. Một operator đưa toàn bộ bản tin cũ trở lại queue sau restore có thể tái kích hoạt những thao tác đã bị vô hiệu hóa, dù luồng chính đã được bảo vệ.
+Error or dead-letter queues also require attention. An operator pushing all old messages back into a queue after restore can reactivate disabled operations even if the main path was protected.
 
-## 12. Approval và bằng chứng identity proofing sau restore
+## 12. Approvals and identity proofing evidence after restore
 
-Một approval có thể đã được dùng, hết hạn hoặc không còn đúng với nội dung đề xuất. Snapshot cũ có thể làm những trạng thái này biến mất.
+An approval may have been used, expired, or no longer match the proposal contents. An old snapshot can make those states vanish.
 
-Trước khi dùng lại approval hoặc kết quả proofing, hệ thống cần xác nhận:
+Before reusing an approval or proofing result, the system must confirm:
 
-- Đúng hồ sơ, tài khoản đích và mục đích.
-- Đúng phiên bản đề xuất và digest nội dung.
-- Thời hạn và trạng thái sử dụng còn hợp lệ theo nguồn hiện hành.
-- Reviewer có thẩm quyền tại điểm quyết định theo chính sách.
-- Không có quyết định từ chối, tạm giữ hoặc thu hồi mới hơn phải được áp dụng.
-- Bằng chứng còn có thể được tin sau sự cố dẫn tới restore.
+- Correct case, target account, and purpose.
+- Correct proposal version and content digest.
+- Expiration and usage state still valid per current source.
+- Reviewer had authority at decision time per policy.
+- No newer rejection, hold, or revocation applies.
+- Evidence can still be trusted after the incident that led to restore.
 
-Nếu không thể xác nhận, có thể cần hủy vòng recovery đang chờ và bắt đầu lại bằng một luồng xác minh được phép. Không suy ra “đã có approve trong backup” đồng nghĩa hiện tại được phát hành một token mới.
+If unable to confirm, it may be necessary to cancel pending recovery rounds and restart with an authorized verification flow. Never infer "approved in backup" means a new token may be issued now.
 
-Đặc biệt, cấp token mới thuộc generation mới dựa trên approval cũ bị rollback vẫn là một lỗi phát hành. Chống token replay tại endpoint không sửa được lỗi này nếu nguồn cấp token đã tin sai căn cứ.
+In particular, issuing a new token in the new generation based on a rolled-back old approval is still an issuance flaw. Token replay protection at endpoints does not fix this flaw if the token issuer trusted invalid grounds.
 
-## 13. Credential, khóa và trạng thái thu hồi
+## 13. Credentials, keys, and revocation state
 
-Một kế hoạch restore cần kiểm kê những loại dữ liệu bảo mật thực sự nằm trong backup:
+A restore plan must inventory which security data types actually reside in the backup:
 
-- Hash mật khẩu và metadata thay đổi mật khẩu.
-- Enrollment MFA/passkey và trạng thái hoạt động.
-- Session, refresh token và thông tin thiết bị tin cậy.
-- Recovery codes, token recovery và trạng thái tiêu thụ.
-- Tham chiếu khóa ký, khóa giải mã và trạng thái vô hiệu hóa khóa.
-- Role, membership và những quyết định thu hồi quyền.
+- Password hashes and password change metadata.
+- MFA/passkey enrollments and active state.
+- Sessions, refresh tokens, and trusted device info.
+- Recovery codes, recovery tokens, and consumption state.
+- Signing key references, decryption keys, and key invalidation state.
+- Roles, memberships, and privilege revocation decisions.
 
-Nếu khóa ký cũ xuất hiện trở lại hoặc trạng thái tin cậy khóa bị rollback, hệ thống có thể chấp nhận token mà chính sách hiện tại đã không còn cho phép. Trạng thái chấp nhận khóa cần được đối soát với nguồn có thẩm quyền; việc đọc được một khóa từ backup không phải lý do để kích hoạt nó.
+If an old signing key reappears or key trust state is rolled back, the system can accept tokens current policy no longer permits. Key acceptance state must be reconciled against an authoritative source; reading a key from backup is not a reason to activate it.
 
-Không phải mọi restore đều cần thay toàn bộ khóa. Quyết định phụ thuộc phạm vi sự cố, nguy cơ lộ khóa và chính sách. Điều bắt buộc về mặt thiết kế là không tự đảo ngược quyết định thu hồi hoặc thay thế đã có hiệu lực.
+Not every restore requires rotating all keys. Decisions depend on incident scope, key exposure risk, and policy. What is mandatory by design is never automatically reversing active revocation or replacement decisions.
 
-Với credential người dùng, có thể cần giữ dữ liệu bảo mật hiện tại ngoài phạm vi restore nghiệp vụ, áp lại lịch sử thay đổi đáng tin cậy hoặc đặt tài khoản vào trạng thái cần tái xác minh. Mỗi cách có giới hạn và yêu cầu dữ liệu riêng; không có một cờ generation thay thế mọi bước.
+For user credentials, it may be necessary to keep current security data outside the business restore scope, reapply trusted change history, or place accounts into a re-verification-required state. Each option has its own limits and data requirements; no single generation flag replaces every step.
 
-## 14. Hai lần restore liên tiếp và rollback của chính cơ chế bảo vệ
+## 14. Two consecutive restores and rollback of the protection mechanism itself
 
-Giả sử lần restore thứ nhất chuyển từ generation G7 sang G8. Sau đó có một lần restore khác từ snapshot còn cũ hơn. Nếu quy trình lấy generation trong snapshot rồi cộng một, nó có thể tạo lại G7 hoặc G8 đã từng được dùng.
+Suppose the first restore transitions from generation G7 to G8. Later, another restore occurs from an even older snapshot. If the workflow takes the generation in the snapshot and adds one, it could recreate G7 or G8 which were already used.
 
-Nguồn quản lý generation phải ngăn tái sử dụng ngoài ý định. Với số tăng, cần bảo đảm giá trị mới lớn hơn mốc đã được chấp nhận trong nguồn chống rollback. Với định danh thế hệ mới, cần bảo đảm duy nhất và chỉ chấp nhận định danh đang hiện hành cho phạm vi đó.
+The generation management source must prevent unintended reuse. For monotonic numbers, ensure new values exceed the watermark already accepted in the anti-rollback source. For fresh generation identifiers, ensure uniqueness and accept only the currently active identifier for that scope.
 
-Tương tự, sổ operation, trạng thái thu hồi và fencing không được tự hạ khi khôi phục control plane. Quy trình khôi phục những thành phần này phải xét một miền tin cậy và khả năng phục hồi riêng, không sao chép cơ chế của dữ liệu nghiệp vụ một cách máy móc.
+Similarly, the operation ledger, revocation state, and fencing must not be downgraded when restoring the control plane. Restoring those components must address a distinct trust domain and recoverability model, not mechanically copy the business data mechanism.
 
-Nếu các nguồn hiện hành bị mất hoặc mâu thuẫn, trạng thái đúng có thể là chưa đủ điều kiện mở lại. Cần tái thiết lập quyền và ngữ cảnh theo quy trình được cho phép, thay vì chọn tùy ý một bản sao rồi tuyên bố mọi thu hồi vẫn được bảo toàn.
+If current authoritative sources are lost or conflicting, the right state may be ineligible to reopen yet. Privileges and contexts must be re-established through authorized procedures, rather than arbitrarily picking a copy and claiming all revocations remain intact.
 
-## 15. Timeline minh họa một token bị làm sống lại
+## 15. Timeline illustrating a revived token
 
-| Thời điểm | Sự kiện | Trạng thái liên quan |
-|---|---|---|
-| T0 | Phát hành token R thuộc G7 | Token chưa dùng, có thời hạn |
-| T1 | Tạo snapshot S | Snapshot chứa R chưa dùng |
-| T2 | R được tiêu thụ, mật khẩu được thay | R không còn được dùng; credential cũ bị thay |
-| T3 | Hệ thống gặp sự cố | Cần restore dữ liệu từ S |
-| T4 | Restore trong phạm vi đang đóng | Database có thể lại chứa R chưa dùng và credential cũ |
-| T5 | Đối soát bảo mật, thiết lập G8 | R thuộc G7 bị từ chối; căn cứ đăng nhập mới cũng được xử lý |
-| T6 | Mở lại sau khi đạt điều kiện | Chỉ quyền và căn cứ hiện hành được chấp nhận |
+| Time | Event | Related state |
+| --- | --- | --- |
+| T0 | Token R issued under G7 | Token unused, valid expiration |
+| T1 | Snapshot S created | Snapshot contains unused R |
+| T2 | R consumed, password changed | R no longer usable; old credential replaced |
+| T3 | System suffers outage | Needs data restore from S |
+| T4 | Restored within closed scope | Database may again contain unused R and old credential |
+| T5 | Security reconciled, G8 established | R under G7 rejected; new login grounds also handled |
+| T6 | Reopened after meeting conditions | Only current privileges and grounds accepted |
 
-Nếu chỉ thêm G8 nhưng bỏ qua credential cũ tại T5, kẻ biết mật khẩu cũ có thể đăng nhập và nhận token mới thuộc G8. Nếu chỉ sửa credential nhưng bỏ qua token R, kẻ giữ R có thể chạy lại recovery. Cả đường kiểm tra quyền cũ và đường phát hành quyền mới đều phải được bảo vệ.
+If only G8 is added at T5 while ignoring the old credential, someone knowing the old password can log in and obtain a new token under G8. If only the credential is fixed while ignoring token R, someone holding R can rerun recovery. Both old-privilege verification paths and new-privilege issuance paths must be protected.
 
-Nếu một worker từ trước T3 vẫn giữ lệnh thay MFA trong bộ nhớ, generation hoặc fence của lệnh đó cần được kiểm tra ở nơi thực hiện tác động. Việc đóng giao diện tại T4 không tự dừng worker này.
+If a worker from before T3 still holds an MFA-change command in memory, that command's generation or fence must be checked where side effects execute. Closing the UI at T4 does not automatically stop that worker.
 
-## 16. Audit và đối soát sau restore
+## 16. Audit and post-restore reconciliation
 
-Audit cần phân biệt lệnh restore, các lần thử thực thi và thời điểm kích hoạt ngữ cảnh bảo mật mới. Các sự kiện minh họa gồm:
+Audits must distinguish the restore command, execution attempts, and the moment a new security context is activated. Illustrative events include:
 
 ```text
 RESTORE_COMMAND_ACCEPTED
@@ -308,42 +308,42 @@ RESTORE_SCOPE_REOPENED
 STALE_SECURITY_CONTEXT_REJECTED
 ```
 
-Thông tin hữu ích gồm operation reference, snapshot reference và phiên bản, phạm vi đích, actor có thẩm quyền, approval reference, generation cũ và mới, kết quả từng thành phần cùng các trạng thái còn chưa rõ.
+Useful fields include operation reference, snapshot reference and version, target scope, authoritative actor, approval reference, old and new generations, component-level results, and remaining unknown states.
 
-Không ghi raw token, recovery code, cookie hoặc bí mật credential vào audit. Định danh sự kiện và tham chiếu kế hoạch phải không thể dùng như quyền truy cập.
+Never log raw tokens, recovery codes, cookies, or credential secrets in audit records. Event identifiers and plan references must not be usable as access grants.
 
-Đối soát có thể kiểm tra token cũ bị từ chối theo ngữ cảnh, không còn điểm phát hành dùng dữ liệu bảo mật chưa được xác nhận, công việc cũ được phân loại và trạng thái thu hồi có hiệu lực ở những nơi bắt buộc. Một báo cáo rằng snapshot đã giải nén thành công chưa chứng minh những điều này.
+Reconciliation can verify that old tokens are rejected by context, no issuance paths use unconfirmed security data, old jobs are classified, and revocation states are enforced where required. A report that a snapshot unpacked cleanly does not prove any of these.
 
-Tần suất từ chối ngữ cảnh cũ có thể tăng ngay sau restore do client hoặc worker hợp lệ retry. Đây là tín hiệu cần quan sát trong ngữ cảnh, không tự chứng minh có tấn công. Cần phân biệt retry dự kiến với những mẫu phát lại có chủ đích.
+Rejections of stale contexts may spike immediately after restore due to legitimate client or worker retries. This is a signal to observe in context, not automatic proof of an attack. Expected retries must be distinguished from deliberate replay patterns.
 
-## 17. Những giới hạn cần thiết kế rõ
+## 17. Limitations that must be explicitly designed
 
-Chống replay dựa vào những giả định phải được kiểm soát trong vận hành:
+Replay protection relies on assumptions that must be controlled in operations:
 
-- Tất cả điểm xác nhận quyền nhạy cảm đều áp dụng generation hoặc cơ chế tương đương.
-- Control plane và nguồn thu hồi không bị rollback cùng miền dữ liệu mà không có quy trình riêng.
-- Cache và kết nối dài được xử lý theo mức trễ cho phép.
-- Worker, consumer và dịch vụ bên ngoài có ranh giới thực thi đủ để chặn ngữ cảnh cũ.
-- Thời gian, policy và dữ liệu credential được đối soát trước khi cấp quyền mới.
-- Các tác động đã xảy ra trước khi đóng cổng được xác định và xử lý riêng.
+- All sensitive privilege verification points enforce generations or an equivalent mechanism.
+- The control plane and revocation sources are not rolled back with the data domain without a dedicated procedure.
+- Caches and long-lived connections are handled within acceptable lag bounds.
+- Workers, consumers, and external services have execution boundaries sufficient to block old contexts.
+- Time, policies, and credential data are reconciled before granting new privileges.
+- Side effects that occurred before gate closure are identified and handled separately.
 
-Một fence không thể làm tác động đã commit trước đó trở thành chưa từng xảy ra. Nếu một email chứa bí mật đã được gửi hoặc dữ liệu đã bị tải, cần ứng phó với hậu quả thực tế, không chỉ tăng generation.
+A fence cannot undo a side effect committed beforehand. If an email containing a secret was already sent or data was already downloaded, respond to the actual impact rather than just incrementing the generation.
 
-Tương tự, không nên hứa “exactly once” cho toàn bộ restore qua nhiều hệ thống chỉ vì có idempotency key. Thiết kế cần mô tả trạng thái bền vững, những bước có thể thử lại, cách xác định kết quả và những phần cần đối soát khi phản hồi bị mất.
+Similarly, do not promise "exactly once" across an entire multi-system restore just because an idempotency key exists. The design must describe durable states, retryable steps, how results are determined, and which parts require reconciliation when responses are lost.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Vì sao nguy hiểm? | Hướng thiết kế phù hợp |
-|---|---|---|
-| Backup có chữ ký nên được kích hoạt ngay | Tính toàn vẹn không chứng minh trạng thái bảo mật mới nhất | Đối soát trạng thái và kiểm soát kích hoạt |
-| Cờ usedAt nằm trong snapshot là đủ | Restore có thể làm mất trạng thái đã dùng | Generation mới hoặc sổ tiêu thụ chống rollback |
-| Chỉ đợi token hết hạn | Token phục hồi có thể vẫn còn hạn | Kiểm tra ngữ cảnh, mục đích và trạng thái tiêu thụ |
-| Tăng generation trong database vừa restore | Có thể tái sử dụng ngữ cảnh từng có hiệu lực | Nguồn quản lý không bị rollback cùng phạm vi |
-| Thu hồi session nhưng tin mật khẩu cũ | Kẻ tấn công đăng nhập mới và nhận quyền mới | Đối soát căn cứ phát hành, không chỉ token đã cấp |
-| Cờ mở cổng nằm trong snapshot | Restore có thể tự mở hệ thống quá sớm | Cổng kiểm soát ở ranh giới độc lập phù hợp |
-| Dừng worker bằng thông báo | Worker bỏ lỡ thông báo vẫn gây tác động | Fencing được kiểm tra tại nơi thực thi |
-| Requeue toàn bộ outbox cũ | Lệnh và liên kết cũ được thực hiện lại | Phân loại công việc, kiểm tra ngữ cảnh và idempotency |
-| Approval cũ phát token G mới | Token mới hợp lệ nhưng được cấp sai căn cứ | Kiểm tra lại phiên bản, trạng thái và thẩm quyền approval |
-| Restore registry cũng bị rollback | Cùng operation lại được nhận như mới | Bảo vệ trạng thái operation ngoài miền rollback tương ứng |
+| Mistake | Why dangerous? | Appropriate design direction |
+| --- | --- | --- |
+| Signed backup activated immediately | Integrity does not prove latest security state | Reconcile state and control activation |
+| `usedAt` flag inside snapshot treated as sufficient | Restore can erase the used state | New generation or anti-rollback consumption ledger |
+| Only waiting for token expiration | Recovery tokens may still be unexpired | Check context, purpose, and consumption state |
+| Incrementing generation inside the restored database | Can reuse contexts that were once valid | Managing source outside rollback scope |
+| Revoking sessions while trusting old passwords | Attackers log in fresh and obtain new privileges | Reconcile issuance grounds, not only issued tokens |
+| Gate-open flag inside the snapshot | Restore can automatically reopen the system too early | Control gates at an appropriate independent boundary |
+| Stopping workers via notification | Workers missing the message still cause side effects | Fencing checked at the execution point |
+| Requeuing the entire old outbox | Old commands and links execute again | Classify jobs, check context and idempotency |
+| Old approval issuing a new G token | Valid new token issued on invalid grounds | Re-verify approval version, state, and authority |
+| Restore registry also rolled back | Same command accepted again as new | Protect operation state outside its rollback domain |
 
-Restore replay protection cần giữ được sự khác biệt giữa dữ liệu quá khứ và quyền đang được chấp nhận hiện tại. Trong account recovery, một lần phục hồi an toàn phải bảo vệ cả token cũ, căn cứ cấp quyền mới và những công việc đang chờ, rồi chỉ mở lại phạm vi đã được đối soát theo ngữ cảnh bảo mật hiện hành.
+Restore replay protection must preserve the distinction between past data and currently accepted privileges. In account recovery, a safe restore must protect old tokens, new-privilege issuance grounds, and pending jobs, then reopen only scopes reconciled against the current security context.

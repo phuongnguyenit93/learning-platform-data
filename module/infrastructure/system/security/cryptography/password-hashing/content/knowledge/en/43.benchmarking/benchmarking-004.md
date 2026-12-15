@@ -1,65 +1,65 @@
-# Benchmark concurrency
+# Concurrency Benchmarking
 
-Password hashing cần chủ đích tiêu tốn CPU và, với Argon2id hoặc scrypt, cả bộ nhớ. Một phép đo chạy tuần tự chỉ cho biết một request đơn lẻ mất bao lâu; nó không cho biết dịch vụ xác thực sẽ hoạt động thế nào khi hàng chục hoặc hàng trăm request cùng xác minh mật khẩu. **Benchmark concurrency** đo hiệu năng và mức sử dụng tài nguyên khi nhiều phép hash/verify chạy đồng thời, từ đó tìm ra vùng tải mà hệ thống vẫn giữ được throughput, tail latency và độ ổn định.
+Password hashing intentionally consumes CPU and, with Argon2id or scrypt, memory as well. A sequential measurement only reveals how long a single isolated request takes; it does not tell you how the authentication service behaves when dozens or hundreds of requests verify passwords simultaneously. **Concurrency benchmarking** measures performance and resource consumption when multiple hash/verify operations run concurrently, identifying the load region where the system maintains throughput, tail latency, and stability.
 
-Bài **“Benchmark concurrency”** thuộc chương **Benchmark** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Nội dung hướng dẫn phân biệt concurrency của request với parallelism nội bộ của KDF, thiết kế benchmark lặp lại được, chọn mức đồng thời, đo CPU/RAM/memory bandwidth, đọc p50/p95/p99, phát hiện saturation và áp dụng kết quả vào cấu hình worker pool/admission control cho Argon2id, bcrypt, scrypt và PBKDF2.
+The **“Concurrency Benchmarking”** lesson belongs to the **Benchmarking** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. It covers distinguishing request concurrency from internal KDF parallelism, designing repeatable benchmarks, choosing concurrency levels, measuring CPU/RAM/memory bandwidth, reading p50/p95/p99, detecting saturation, and applying findings to configure worker pools and admission control for Argon2id, bcrypt, scrypt, and PBKDF2.
 
-> **Nguyên tắc:** Benchmark phải dùng đúng thuật toán, tham số, thư viện, runtime và giới hạn tài nguyên dự kiến triển khai. Tăng concurrency cho đến khi throughput tăng chậm hoặc latency/tài nguyên vượt ngưỡng; vùng vận hành an toàn thường nằm dưới điểm saturation và phải được xác nhận bằng tải đại diện.
+> **Principle:** Benchmarks must use the exact algorithm, parameters, libraries, runtime, and resource limits intended for deployment. Ramp concurrency until throughput gains flatten or latency/resources cross thresholds; the safe operating region typically sits below the saturation point and must be confirmed with representative load.
 
-## 1. Benchmark concurrency đo điều gì?
+## 1. What Does Concurrency Benchmarking Measure?
 
-Benchmark concurrency trả lời:
+Concurrency benchmarking answers:
 
-- Một instance xử lý được bao nhiêu phép KDF đồng thời?
-- Throughput tăng thế nào khi tăng số request chạy cùng lúc?
-- RAM tăng theo concurrency ra sao với Argon2id và scrypt?
-- CPU có bão hòa, bị throttling hoặc tranh chấp giữa các worker không?
-- p95/p99 latency tăng ở mức tải nào?
-- Worker pool hoặc semaphore nên giới hạn bao nhiêu phép KDF?
-- Một profile KDF có còn đáp ứng SLO khi chạy cùng các profile legacy không?
+- How many KDF operations can one instance process simultaneously?
+- How does throughput scale as concurrent requests increase?
+- How does RAM grow with concurrency for Argon2id and scrypt?
+- Does CPU saturate, get throttled, or experience worker contention?
+- At what load level do p95/p99 latencies spike?
+- How many KDF operations should the worker pool or semaphore allow?
+- Does a KDF profile still meet its SLO when running alongside legacy profiles?
 
-### 1.1. Ba khái niệm cần phân biệt
+### 1.1. Three Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Request concurrency | Số request đang được xử lý đồng thời | 40 HTTP login requests in-flight |
-| KDF concurrency | Số phép hash/verify password thực sự đang chạy | 24 Argon2id verify operations |
-| KDF parallelism | Số lane/worker nội bộ một phép KDF có thể sử dụng | Argon2id parameter `p=2` |
+| Request concurrency | Number of requests currently being handled concurrently | 40 HTTP login requests in-flight |
+| KDF concurrency | Number of password hash/verify operations actually executing | 24 Argon2id verify operations |
+| KDF parallelism | Number of internal lanes/workers a single KDF op can use | Argon2id parameter `p=2` |
 
-Một request có thể đang chờ DB hoặc rate limiter mà chưa chạy KDF. Ngược lại, một request đăng nhập thành công cần rehash có thể chạy verify rồi hash mới trong cùng luồng. Vì vậy, request concurrency và KDF concurrency không luôn bằng nhau.
+A request may be waiting on the DB or rate limiter without executing KDF yet. Conversely, a successful login requiring rehash may run verify and then a new hash in the same flow. Thus, request concurrency and KDF concurrency are not always equal.
 
-### 1.2. Parallelism nội bộ không phải số request
+### 1.2. Internal Parallelism Is Not Request Count
 
-Argon2id có tham số parallelism `p` mô tả mức song song nội bộ của một phép tính. Nếu một server chạy `C` phép Argon2id độc lập, mỗi phép dùng `p` lane, tổng số lane/worker có thể được thư viện lập lịch có thể xấp xỉ `C × p`, nhưng số thread thực tế còn phụ thuộc implementation và runtime.
+Argon2id has a parallelism parameter `p` describing internal parallelism of one computation. If a server runs `C` independent Argon2id operations, each using `p` lanes, total lanes/workers scheduled by the library can be roughly `C × p`, though actual threads depend on the implementation and runtime.
 
-Không nhầm:
+Do not confuse them:
 
-- Tăng `p` thay đổi cách một phép KDF sử dụng CPU.
-- Tăng concurrency `C` chạy nhiều phép KDF độc lập cùng lúc.
-- Tăng cả hai có thể làm oversubscription, memory pressure và tail latency tăng.
+- Increasing `p` changes how a single KDF operation uses CPU.
+- Increasing concurrency `C` runs multiple independent KDF operations simultaneously.
+- Increasing both can drive up oversubscription, memory pressure, and tail latency.
 
-Với bcrypt và PBKDF2, thường không có tham số parallelism nội bộ tương đương Argon2id; concurrency chủ yếu đến từ nhiều phép hash/verify độc lập và thread/worker pool của ứng dụng.
+For bcrypt and PBKDF2, there is usually no internal parallelism parameter equivalent to Argon2id; concurrency primarily comes from independent hash/verify operations and the application's thread/worker pool.
 
-## 2. Vì sao benchmark tuần tự không đủ?
+## 2. Why Sequential Benchmarking Is Insufficient
 
-Giả sử một phép Argon2id verify mất 180 ms khi chạy một mình. Không thể kết luận 8 phép đồng thời sẽ hoàn tất trong 180 ms hoặc throughput sẽ là 8/0,18 = 44,4 phép/giây. Khi chạy cùng lúc:
+Suppose one Argon2id verify takes 180 ms when running alone. You cannot conclude 8 concurrent operations will finish in 180 ms or that throughput will be 8 / 0.18 = 44.4 ops/s. When executing simultaneously:
 
-- CPU scheduler chia thời gian giữa các worker.
-- Các phép KDF tranh chấp cache và memory bandwidth.
-- RAM working set tăng gần theo số phép memory-hard đang chạy.
-- Runtime/native library có thể tạo thêm thread.
-- Container có thể bị CPU throttling hoặc memory pressure.
-- Database, limiter và logging cùng cạnh tranh tài nguyên.
+- The CPU scheduler time-slices across workers.
+- KDF operations contend for cache and memory bandwidth.
+- RAM working set grows roughly with the number of active memory-hard ops.
+- The runtime/native library may spawn extra threads.
+- Containers may hit CPU throttling or memory pressure.
+- Database, limiter, and logging also compete for resources.
 
-Vì thế, throughput có thể tăng ít hơn tuyến tính, còn p95/p99 latency có thể tăng nhanh khi hệ thống gần saturation.
+Consequently, throughput can scale sub-linearly while p95/p99 latency climbs rapidly as the system nears saturation.
 
-### 2.1. Một phép chạy lâu hơn không nhất thiết throughput thấp hơn
+### 2.1. Longer Individual Ops Do Not Necessarily Mean Lower Throughput
 
-Concurrency cao có thể làm latency của từng phép tăng, nhưng vẫn tăng tổng số phép hoàn tất mỗi giây cho tới khi tài nguyên bão hòa. Mục tiêu không phải làm từng phép nhanh nhất trong mọi điều kiện; mục tiêu là chọn vùng concurrency cân bằng **throughput, tail latency, RAM và CPU**.
+Higher concurrency can raise per-operation latency while still increasing total operations completed per second until resources saturate. The goal is not making every individual operation fastest under all conditions; the goal is selecting a concurrency region balancing **throughput, tail latency, RAM, and CPU**.
 
-### 2.2. Ví dụ trực quan
+### 2.2. Visual Example
 
-Giả sử một benchmark thu được số liệu giả định sau:
+Suppose a benchmark collects the following hypothetical data:
 
 | KDF concurrency | Throughput | p50 latency | p99 latency |
 | ---: | ---: | ---: | ---: |
@@ -68,333 +68,333 @@ Giả sử một benchmark thu được số liệu giả định sau:
 | 4 | 16 ops/s | 240 ms | 330 ms |
 | 8 | 25 ops/s | 310 ms | 560 ms |
 | 12 | 27 ops/s | 445 ms | 920 ms |
-| 16 | 27,5 ops/s | 590 ms | 1.400 ms |
+| 16 | 27.5 ops/s | 590 ms | 1,400 ms |
 
-Đây chỉ là dữ liệu minh họa. Từ concurrency 8 lên 16, throughput gần như không tăng nhưng latency xấu đi rõ rệt. Điểm 8 hoặc thấp hơn có thể là vùng vận hành đáng xem xét nếu SLO yêu cầu p99 thấp; quyết định cuối cùng phải dựa trên tải và giới hạn production.
+This is illustrative data only. From concurrency 8 to 16, throughput barely rises while latency degrades sharply. Level 8 or lower may be an operating point worth examining if the SLO requires low p99; the final decision must rest on production load and limits.
 
-## 3. Workload nào cần benchmark?
+## 3. What Workloads Need Benchmarking?
 
-Không chỉ benchmark một password cố định và một loại KDF. Dịch vụ thật có thể xác minh nhiều thế hệ hash, thực hiện rehash hoặc xử lý account không tồn tại.
+Do not benchmark only one fixed password and one KDF type. A real service may verify multiple hash generations, perform rehashes, or handle non-existent accounts.
 
-### 3.1. Các loại operation
+### 3.1. Operation Types
 
-| Operation | Công việc KDF | Ghi chú |
+| Operation | KDF Work | Notes |
 | --- | --- | --- |
-| Hash password mới | Hash | Signup, password change, reset |
-| Verify password đúng | Verify | Login thành công |
-| Verify password sai | Verify | Vẫn phải chạy KDF trước khi kết luận mismatch |
-| Rehash-on-login | Verify + hash mới | Chỉ sau khi password cũ MATCH |
-| Dummy verify | Verify một hash giả đã chuẩn bị | Có thể dùng trong chính sách chống timing enumeration |
-| Legacy verify | Verify hash bcrypt/scrypt/PBKDF2 hoặc profile cũ | Cần benchmark riêng |
+| Hash new password | Hash | Signup, password change, reset |
+| Verify correct password | Verify | Successful login |
+| Verify wrong password | Verify | Must still execute KDF before concluding mismatch |
+| Rehash-on-login | Verify + new hash | Only after old password MATCHES |
+| Dummy verify | Verify a pre-prepared fake hash | May be used in anti-timing-enumeration policy |
+| Legacy verify | Verify bcrypt/scrypt/PBKDF2 or old profile | Needs separate benchmarking |
 
-### 3.2. Workload mix thực tế
+### 3.2. Realistic Workload Mix
 
-Ví dụ workload test:
+Example test workload:
 
-- 75% login verify bằng Argon2id profile hiện tại.
-- 15% verify bcrypt/PBKDF2 legacy.
-- 5% login thành công cần rehash.
-- 3% signup hoặc reset tạo hash mới.
+- 75% login verify with current Argon2id profile.
+- 15% legacy bcrypt/PBKDF2 verify.
+- 5% successful login requiring rehash.
+- 3% signup or reset creating a new hash.
 - 2% password mismatch.
 
-Các tỷ lệ này chỉ minh họa. Hãy lấy aggregate từ telemetry an toàn, loại bỏ dữ liệu định danh và không ghi password/hash vào benchmark input hoặc report.
+These proportions are illustrative only. Derive aggregates from safe telemetry, strip identifying data, and never record passwords/hashes in benchmark inputs or reports.
 
-### 3.3. Hash và verify phải đo riêng
+### 3.3. Hash and Verify Must Be Measured Separately
 
-Không mặc định hash và verify có cùng performance. Một số thư viện dùng cùng KDF core, nhưng API, encoding, allocation, salt generation hoặc cách parse encoded hash có thể khác.
+Do not assume hash and verify have identical performance. Some libraries share the KDF core, but APIs, encoding, allocation, salt generation, or encoded-hash parsing can differ.
 
-Đo riêng:
+Measure separately:
 
-- Hash mới theo profile mục tiêu.
-- Verify hash được tạo từ chính thư viện/format dự kiến.
-- Verify từng profile legacy.
-- Rehash path bao gồm verify, hash mới và cập nhật DB/CAS.
-- End-to-end login nếu cần đánh giá trải nghiệm.
+- New hash under target profile.
+- Verify of hashes produced by the intended library/format.
+- Verify for each legacy profile.
+- Rehash path including verify, new hash, and DB/CAS update.
+- End-to-end login if assessing user experience.
 
-### 3.4. Password input trong benchmark
+### 3.4. Password Inputs in Benchmarks
 
-Dùng password giả được tạo cho test. Độ dài input nên bao phủ các nhóm phù hợp với policy: ngắn hợp lệ, passphrase dài, Unicode và trường hợp gần giới hạn kỹ thuật. Không dùng password người dùng thật.
+Use synthetic passwords generated for testing. Input lengths should cover policy-appropriate classes: valid short, long passphrases, Unicode, and cases near technical limits. Never use real user passwords.
 
-Với bcrypt, cần đưa behavior giới hạn input dài vào test; nhiều implementation chỉ xử lý tối đa 72 byte theo semantics riêng. Không để benchmark vô tình đo một wrapper pre-hash khác production.
+For bcrypt, include long-input boundary behavior in tests; many implementations process at most 72 bytes with specific semantics. Ensure the benchmark does not accidentally measure a pre-hash wrapper that differs from production.
 
-## 4. Các chỉ số phải thu thập
+## 4. Metrics That Must Be Collected
 
 ### 4.1. Throughput
 
-Throughput là số KDF operation hoàn tất trong một đơn vị thời gian:
+Throughput is completed KDF operations per unit time:
 
 \[
 X=\frac{\text{completed KDF operations}}{\text{measurement duration}}.
 \]
 
-Đếm operation hoàn tất, không chỉ request đã nhận hoặc worker đã bắt đầu. Tách success, mismatch, error và rejection.
+Count completed operations, not merely received requests or started workers. Separate successes, mismatches, errors, and rejections.
 
-### 4.2. Latency percentiles
+### 4.2. Latency Percentiles
 
-Đo phân bố latency thay vì chỉ đo mean:
+Measure the latency distribution rather than only the mean:
 
-- **p50:** một nửa operation hoàn tất không chậm hơn giá trị này.
-- **p95:** 95% operation hoàn tất không chậm hơn giá trị này.
-- **p99:** 99% operation hoàn tất không chậm hơn giá trị này.
-- **Max:** giá trị lớn nhất trong mẫu, nhạy với outlier và sample size.
+- **p50:** half of operations finish no slower than this value.
+- **p95:** 95% of operations finish no slower than this value.
+- **p99:** 99% of operations finish no slower than this value.
+- **Max:** largest sample value, sensitive to outliers and sample size.
 
-Với login, p95/p99 thường quan trọng vì một số request chậm có thể làm người dùng retry, gây thêm tải và tạo vòng lặp quá tải.
+For login, p95/p99 often matter because slow requests can trigger user retries, amplifying load into an overload feedback loop.
 
 ### 4.3. CPU
 
-Thu thập:
+Collect:
 
-- CPU utilization tổng và theo process/container.
-- CPU time cho KDF worker.
-- CPU throttling và quota.
-- Run queue/context switching nếu có thể.
-- CPU frequency/thermal throttling trên môi trường benchmark.
+- Total and per-process/container CPU utilization.
+- CPU time for KDF workers.
+- CPU throttling and quotas.
+- Run queue/context switching where available.
+- CPU frequency/thermal throttling in the benchmark environment.
 
-CPU 100% không luôn có nghĩa throughput tốt; có thể là oversubscription, spin, contention hoặc worker làm việc không hiệu quả.
+100% CPU does not always mean good throughput; it can reflect oversubscription, spinning, contention, or workers doing unproductive work.
 
 ### 4.4. Memory
 
-Thu thập:
+Collect:
 
-- RSS/working set của process.
-- Container/cgroup memory usage và limit.
-- Peak memory trong suốt bài test.
-- Swap/page faults nếu môi trường cho phép.
-- OOM kill và allocation failure.
+- Process RSS/working set.
+- Container/cgroup memory usage and limit.
+- Peak memory throughout the test.
+- Swap/page faults if allowed by the environment.
+- OOM kills and allocation failures.
 
-Argon2id/scrypt có thể làm RAM tăng đáng kể khi concurrency tăng. Không chỉ đo memory sau khi test kết thúc vì peak có thể đã xảy ra giữa bài test.
+Argon2id/scrypt can push RAM up substantially as concurrency rises. Do not measure memory only after the test finishes, as the peak may have occurred mid-test.
 
-### 4.5. Queue và admission
+### 4.5. Queue and Admission
 
-Nếu ứng dụng có semaphore/worker pool, đo:
+If the application uses a semaphore/worker pool, measure:
 
-- Số phép KDF in-flight.
+- In-flight KDF count.
 - Queue depth.
 - Queue wait p50/p95/p99.
-- Timeout, reject và admission failure.
-- Thời gian từ HTTP request đến lúc bắt đầu KDF.
+- Timeouts, rejections, and admission failures.
+- Elapsed time from HTTP request arrival until KDF starts.
 
-Tách queue wait khỏi KDF execution latency để biết bottleneck nằm ở admission hay ở thuật toán.
+Separate queue wait from KDF execution latency to determine whether the bottleneck lies in admission or the algorithm.
 
-## 5. Đo concurrency theo từng bước
+## 5. Stepwise Concurrency Measurement
 
-Không nhảy ngay từ concurrency 1 lên một giá trị lớn. Tăng theo các nấc có kiểm soát, quan sát throughput, latency và memory.
+Do not jump straight from concurrency 1 to a huge number. Step up in controlled increments while observing throughput, latency, and memory.
 
-### 5.1. Ma trận mức đồng thời
+### 5.1. Concurrency Matrix
 
-Một ma trận khởi đầu có thể là:
+An initial matrix might be:
 
-| Run | KDF concurrency mục tiêu |
+| Run | Target KDF Concurrency |
 | --- | ---: |
 | Baseline | 1 |
 | Low | 2 |
 | Moderate | 4 |
 | Medium | 8 |
 | High | 12 |
-| Stress | 16 hoặc theo giới hạn môi trường test |
+| Stress | 16 or per test environment limit |
 
-Các giá trị này không phải khuyến nghị production. Nếu mỗi phép Argon2id dùng nhiều RAM, có thể phải bắt đầu thấp hơn; nếu bcrypt/PBKDF2 CPU-bound, số concurrency cần dựa trên CPU cores và benchmark.
+These numbers are not production recommendations. If each Argon2id op uses significant RAM, you may need to start lower; if bcrypt/PBKDF2 is CPU-bound, base concurrency on CPU cores and measurements.
 
-### 5.2. Tăng concurrency có kiểm soát
+### 5.2. Controlled Concurrency Ramp
 
-Ở mỗi mức:
+At each level:
 
-1. Khởi động hệ thống và warm-up.
-2. Chạy một workload cố định trong khoảng đo đủ dài.
-3. Thu throughput, p50/p95/p99, CPU, peak RSS, queue và lỗi.
-4. Lặp lại để đánh giá độ biến thiên.
-5. Chỉ tăng mức tiếp theo khi không vi phạm memory safety hoặc giới hạn vận hành.
-6. Dừng khi throughput gần như không tăng, tail latency vượt SLO hoặc tài nguyên tiến sát limit.
+1. Start the system and warm up.
+2. Run a fixed workload over a sufficiently long measurement window.
+3. Collect throughput, p50/p95/p99, CPU, peak RSS, queue stats, and errors.
+4. Repeat to assess variance.
+5. Only advance to the next level when no memory safety or operational limits are violated.
+6. Stop when throughput barely increases, tail latency exceeds SLO, or resources approach limits.
 
-Không tiếp tục tăng concurrency sau OOM chỉ để tìm “đỉnh” cao hơn. Đặt giới hạn test và dừng an toàn trước ngưỡng có thể làm hỏng máy/cluster.
+Do not keep raising concurrency after OOM just to look for a higher “peak.” Set test limits and stop safely before thresholds that could break the host/cluster.
 
-### 5.3. Chạy warm-up và measurement phase riêng
+### 5.3. Separate Warm-Up and Measurement Phases
 
-Tách:
+Separate:
 
-- **Startup:** nạp runtime/native library, tạo pool và kết nối.
-- **Warm-up:** làm nóng code path/cache/JIT nếu runtime có.
-- **Measurement:** thu mẫu ổn định.
-- **Cool-down:** đợi backlog hoàn tất và ghi nhận lỗi còn lại.
+- **Startup:** loading runtime/native libraries, initializing pools and connections.
+- **Warm-up:** warming code paths/caches/JIT if the runtime uses one.
+- **Measurement:** collecting steady-state samples.
+- **Cool-down:** waiting for backlog completion and recording remaining errors.
 
-Không gộp startup latency vào KDF latency nếu mục tiêu là đo phép KDF. Nhưng với benchmark end-to-end cold start hoặc autoscaling, startup cần được đo thành một kịch bản riêng.
+Do not fold startup latency into KDF latency if the goal is measuring KDF operations. However, for end-to-end cold-start or autoscaling benchmarks, measure startup as a distinct scenario.
 
-### 5.4. Lặp lại và báo độ biến thiên
+### 5.4. Repeat and Report Variance
 
-Chạy nhiều lần trong điều kiện tương đương. Nếu throughput hoặc p99 dao động mạnh, tìm nguyên nhân như noisy neighbor, CPU frequency, GC, memory pressure hoặc load generator. Báo median và khoảng biến thiên giữa các run, không chỉ chọn lần đẹp nhất.
+Run multiple trials under equivalent conditions. If throughput or p99 swings widely, identify causes such as noisy neighbors, CPU frequency, GC, memory pressure, or the load generator. Report the median and spread across runs rather than cherry-picking the best run.
 
-## 6. Concurrency và RAM của Argon2id
+## 6. Concurrency and RAM in Argon2id
 
-Argon2id là KDF memory-hard. Khi mỗi phép verify yêu cầu một vùng nhớ lớn, số phép chạy đồng thời quyết định working set tổng.
+Argon2id is a memory-hard KDF. Because each verification demands a large memory region, concurrent count determines the total working set.
 
-### 6.1. Ước lượng bộ nhớ
+### 6.1. Memory Estimation
 
-Nếu profile dùng `m` KiB, working memory theo tham số cho một phép xấp xỉ:
+If a profile uses `m` KiB, the parameter-defined working memory per op is roughly:
 
 \[
 M_{\mathrm{one}}\approx\frac{m}{1024}\ \text{MiB}.
 \]
 
-Với `C` phép độc lập chạy đồng thời:
+For `C` independent concurrent operations:
 
 \[
 M_{\mathrm{KDF}}\approx C\times M_{\mathrm{one}}.
 \]
 
-Ví dụ profile dùng `m=65536 KiB` tương đương khoảng 64 MiB cho mỗi phép. Nếu concurrency là 12, working memory theo tham số xấp xỉ 768 MiB. RSS tiến trình thực tế còn có allocator, runtime, worker stack, buffers và các dịch vụ khác.
+For example, `m=65536 KiB` equals roughly 64 MiB per op. At concurrency 12, parameter working memory is roughly 768 MiB. Actual process RSS also includes allocator, runtime, worker stacks, buffers, and other services.
 
-### 6.2. Ma trận memory
+### 6.2. Memory Matrix
 
-| Argon2id concurrency | Working memory nếu mỗi phép ~64 MiB |
+| Argon2id Concurrency | Working Memory if ~64 MiB per Op |
 | ---: | ---: |
 | 1 | 64 MiB |
 | 2 | 128 MiB |
 | 4 | 256 MiB |
 | 8 | 512 MiB |
 | 12 | 768 MiB |
-| 16 | 1.024 MiB |
-| 24 | 1.536 MiB |
-| 32 | 2.048 MiB |
+| 16 | 1,024 MiB |
+| 24 | 1,536 MiB |
+| 32 | 2,048 MiB |
 
-Đây là phép nhân working memory danh nghĩa. Không đặt semaphore bằng RAM tổng chia cho 64 MiB vì sẽ không còn chỗ cho OS/runtime và các workload khác.
+This is a nominal working-memory multiplication. Do not set a semaphore equal to total RAM divided by 64 MiB because no space will remain for the OS/runtime and other workloads.
 
-### 6.3. Phân biệt concurrency và Argon2 parallelism
+### 6.3. Distinguish Concurrency and Argon2 Parallelism
 
-Hai biến cần điều chỉnh độc lập trong benchmark:
+Two variables must be tuned independently in benchmarks:
 
-- `C`: số phép Argon2id độc lập đang chạy.
-- `p`: số lane/parallelism nội bộ của mỗi phép.
+- `C`: number of independent Argon2id operations running.
+- `p`: number of internal lanes/parallelism per operation.
 
-Ví dụ so sánh:
+Comparison example:
 
-| Kịch bản | Phép KDF đồng thời | `p` mỗi phép | Ý nghĩa |
+| Scenario | Concurrent KDF Ops | `p` per Op | Meaning |
 | --- | ---: | ---: | --- |
-| A | 8 | 1 | Nhiều phép, mỗi phép ít lane |
-| B | 8 | 2 | Cùng số phép, tăng lane nội bộ |
-| C | 4 | 2 | Ít phép hơn nhưng mỗi phép nhiều lane |
-| D | 16 | 1 | Nhiều phép độc lập, cần RAM cao hơn |
+| A | 8 | 1 | Many ops, fewer lanes each |
+| B | 8 | 2 | Same op count, increased internal lanes |
+| C | 4 | 2 | Fewer ops, more lanes per op |
+| D | 16 | 1 | Many independent ops, higher RAM needed |
 
-Các kịch bản này có thể có throughput, latency và CPU scheduling rất khác. Không suy ra kịch bản B có số thread chính xác gấp đôi A; thư viện có thể dùng pool nội bộ hoặc cách lập lịch khác.
+These scenarios can exhibit very different throughput, latency, and CPU scheduling. Do not assume Scenario B spawns exactly twice as many threads as A; libraries may use internal pools or different scheduling.
 
-### 6.4. Kiểm tra memory pressure
+### 6.4. Check Memory Pressure
 
-Khi concurrency tăng, quan sát:
+As concurrency rises, monitor:
 
-- Peak RSS và container working set.
-- Page fault, swap và memory reclaim.
-- Allocation latency hoặc lỗi cấp phát.
-- OOM kill/restart.
-- p99 KDF latency khi memory bandwidth bị tranh chấp.
+- Peak RSS and container working set.
+- Page faults, swap, and memory reclaim.
+- Allocation latency or allocation errors.
+- OOM kills/restarts.
+- p99 KDF latency under memory-bandwidth contention.
 
-Nếu RAM gần limit, throughput có thể giảm trước khi tiến trình bị OOM do memory reclaim và paging. Benchmark phải dừng ở giới hạn an toàn đã đặt.
+When RAM approaches its limit, throughput can drop before OOM due to memory reclaim and paging. Benchmarks must halt at pre-set safety boundaries.
 
-## 7. Concurrency cho scrypt, bcrypt và PBKDF2
+## 7. Concurrency for scrypt, bcrypt, and PBKDF2
 
 ### 7.1. Scrypt
 
-Scrypt cũng memory-hard. Working memory chính cho một ROMix instance thường tỷ lệ với:
+Scrypt is also memory-hard. Primary working memory for a ROMix instance generally scales as:
 
 \[
 M\approx128Nr\ \text{bytes}.
 \]
 
-Trong đó `N`, `r` và `p` là tham số cost/parallelization. Tổng memory và mức song song thực tế phụ thuộc implementation; `p` có thể làm nhiều ROMix work chạy đồng thời hoặc tuần tự. Đo peak RSS ở từng mức concurrency thay vì giả định một hệ số cố định.
+Where `N`, `r`, and `p` are cost/parallelization parameters. Actual total memory and parallelism depend on implementation; `p` may run multiple ROMix blocks concurrently or sequentially. Measure peak RSS at each concurrency level rather than assuming a fixed factor.
 
-Benchmark nên bao gồm:
+Benchmarks should include:
 
-- Một profile scrypt cố định và hợp lệ.
-- Nhiều giá trị concurrency độc lập.
-- Mức `p` dự kiến dùng trong production.
-- Peak RSS, CPU, throughput và p99.
-- Trường hợp nhiều profile legacy cùng tồn tại.
+- A fixed, valid scrypt profile.
+- Multiple independent concurrency levels.
+- The `p` level intended for production.
+- Peak RSS, CPU, throughput, and p99.
+- Coexisting legacy profiles.
 
 ### 7.2. Bcrypt
 
-Bcrypt chủ yếu tạo tải CPU. Cost tăng một đơn vị thường làm công việc tăng gần gấp đôi theo định nghĩa bcrypt. Khi tăng concurrency:
+Bcrypt primarily generates CPU load. Incrementing cost by one unit roughly doubles work by bcrypt's definition. As concurrency grows:
 
-- CPU utilization có thể tăng đến giới hạn core/quota.
-- Worker oversubscription làm context switch và p99 tăng.
-- Throughput có thể đạt plateau khi CPU đã bão hòa.
-- Các tác vụ ứng dụng khác có thể bị đói CPU.
+- CPU utilization can rise up to core/quota limits.
+- Worker oversubscription increases context switches and p99.
+- Throughput may plateau once CPU saturates.
+- Other application tasks can face CPU starvation.
 
-Benchmark từng cost profile legacy và profile mới. Không chỉ benchmark cost mục tiêu nếu database còn nhiều record cost khác.
+Benchmark each legacy cost profile as well as the new profile. Do not benchmark only the target cost if the database still contains many records at other costs.
 
 ### 7.3. PBKDF2-HMAC
 
-PBKDF2 chủ yếu tiêu thụ CPU theo số iterations và PRF. Khi tăng concurrency, đo:
+PBKDF2 primarily consumes CPU proportional to iteration count and PRF. As concurrency rises, measure:
 
 - CPU time/operation.
-- Throughput theo iterations.
-- CPU throttling và run queue.
-- Tail latency khi các worker cạnh tranh.
-- Ảnh hưởng của hardware acceleration nếu môi trường có hỗ trợ.
+- Throughput by iteration count.
+- CPU throttling and run queue.
+- Tail latency under worker contention.
+- Effect of hardware acceleration if supported by the environment.
 
-### 7.4. So sánh resource profile
+### 7.4. Resource Profile Comparison
 
-| KDF | Tài nguyên thường chi phối | Chỉ số quan trọng khi tăng concurrency |
+| KDF | Typically Dominant Resource | Key Metrics When Scaling Concurrency |
 | --- | --- | --- |
 | Argon2id | RAM, CPU, memory bandwidth | Peak RSS, p95/p99, throughput, OOM |
 | scrypt | RAM, CPU | Peak RSS, p95/p99, throughput |
-| bcrypt | CPU | CPU saturation, context switch, throughput |
+| bcrypt | CPU | CPU saturation, context switches, throughput |
 | PBKDF2-HMAC | CPU | CPU time, throughput, throttling |
 
-Đây là đặc tính tổng quát, không phải quy tắc tuyệt đối. Implementation, tham số, phần cứng và runtime có thể làm bottleneck khác đi.
+These are general traits, not absolute rules. Implementations, parameters, hardware, and runtimes can shift the bottleneck.
 
-## 8. CPU, memory bandwidth, cache và NUMA
+## 8. CPU, Memory Bandwidth, Cache, and NUMA
 
-### 8.1. CPU utilization không kể hết câu chuyện
+### 8.1. CPU Utilization Does Not Tell the Whole Story
 
-CPU-bound KDF như bcrypt/PBKDF2 có thể làm core bận liên tục. Nhưng một benchmark CPU 100% có thể phản ánh:
+CPU-bound KDFs like bcrypt/PBKDF2 can keep cores continuously busy. However, 100% CPU in a benchmark can indicate:
 
-- Throughput hữu ích cao.
-- Quá nhiều worker tranh chấp CPU.
-- Context switching lớn.
-- Thread nội bộ bị oversubscribe.
-- CPU quota/throttling của container.
+- High useful throughput.
+- Too many workers contending for CPU.
+- Heavy context switching.
+- Oversubscribed internal threads.
+- Container CPU quota/throttling.
 
-Đọc CPU utilization cùng throughput, p99, run queue và throttling.
+Read CPU utilization alongside throughput, p99, run queue, and throttling.
 
-### 8.2. Memory bandwidth
+### 8.2. Memory Bandwidth
 
-Argon2id và scrypt truy cập vùng nhớ lớn. Nhiều phép chạy cùng lúc có thể tranh chấp memory bandwidth và cache. Dù còn RAM, throughput vẫn có thể không tăng tuyến tính vì memory controller đã gần bão hòa.
+Argon2id and scrypt access large memory regions. Multiple simultaneous runs can contend for memory bandwidth and cache. Even with free RAM remaining, throughput may stop scaling linearly because the memory controller nears saturation.
 
-Quan sát:
+Observe:
 
-- Throughput khi concurrency tăng.
-- p95/p99 khi memory working set vượt cache.
-- Memory bandwidth counters nếu phần cứng/công cụ hỗ trợ.
-- NUMA locality và remote memory access.
+- Throughput as concurrency rises.
+- p95/p99 once working sets exceed cache.
+- Memory bandwidth counters if supported by hardware/tools.
+- NUMA locality and remote memory access.
 
-Không lấy CPU core count làm dự báo duy nhất cho KDF memory-hard.
+Do not use CPU core count as the sole predictor for memory-hard KDFs.
 
-### 8.3. Cache effects
+### 8.3. Cache Effects
 
-Một benchmark lặp đi lặp lại trên cùng một input có thể tạo điều kiện cache khác workload thật. KDF có working set lớn, nhưng allocator, salt generation, encoded hash parsing và code path vẫn có thể chịu ảnh hưởng cache.
+Repeatedly benchmarking on the exact same input can create cache conditions unlike real workloads. KDFs have large working sets, yet allocators, salt generation, encoded hash parsing, and code paths can still be cache-sensitive.
 
-Dùng test fixtures đa dạng và không giả định cùng một password/salt sẽ đại diện cho mọi người dùng. Tuy nhiên, không cần tạo password thật hay ghi credential vào log.
+Use diverse test fixtures and do not assume one password/salt represents all users. Still, never use real passwords or log credentials.
 
 ### 8.4. NUMA
 
-Trên máy nhiều socket/NUMA node, memory được gắn với các node phần cứng. Worker chạy trên CPU ở node này nhưng cấp phát hoặc truy cập memory ở node khác có thể có latency/bandwidth khác.
+On multi-socket/NUMA machines, memory is attached to hardware nodes. A worker running on a CPU on one node while allocating or accessing memory on another node can experience different latency/bandwidth.
 
-Benchmark nên ghi:
+Benchmarks should record:
 
-- CPU affinity và NUMA topology.
-- Container CPU/memory placement nếu được cấu hình.
+- CPU affinity and NUMA topology.
+- Container CPU/memory placement if configured.
 - First-touch/allocation behavior.
-- Kết quả khi worker được pin và không pin (nếu môi trường production tương ứng).
+- Results with workers pinned vs. unpinned (if matching production).
 
-Không pin thread một cách tùy tiện rồi coi kết quả là đại diện production. Chỉ thay affinity khi hiểu rõ scheduler và deployment topology.
+Do not arbitrarily pin threads and treat those numbers as representative of production. Only change affinity when you understand the scheduler and deployment topology.
 
-## 9. Fixed concurrency và fixed arrival rate
+## 9. Fixed Concurrency vs. Fixed Arrival Rate
 
-Hai cách tạo tải trả lời hai câu hỏi khác nhau.
+Two load-generation models answer different questions.
 
-### 9.1. Fixed concurrency (closed-loop)
+### 9.1. Fixed Concurrency (Closed-Loop)
 
-Load generator giữ một số worker cố định. Khi một operation hoàn tất, worker đó gửi operation tiếp theo. Đây là cách dễ kiểm soát số operation đồng thời và hữu ích để tìm throughput tại từng concurrency.
+The load generator maintains a fixed number of workers. Once an operation finishes, that worker submits the next one. This makes controlling concurrent operations easy and helps find throughput at each concurrency level.
 
-Ví dụ:
+Example:
 
 ```text
 workers = 8
@@ -404,21 +404,21 @@ repeat until duration elapsed:
     submit next operation
 ```
 
-Ưu điểm:
+Pros:
 
-- Dễ đặt giới hạn concurrency.
-- Phù hợp khảo sát throughput theo nấc.
-- Dễ xác định vùng plateau.
+- Easy to cap concurrency.
+- Suited for stepping through throughput curves.
+- Easy to locate the plateau region.
 
-Hạn chế:
+Cons:
 
-- Khi server chậm, load generator tự giảm tốc.
-- Có thể che backlog/latency mà một hệ thống nhận arrival rate cố định sẽ gặp.
-- Nếu không ghi latency đúng cách, có nguy cơ coordinated omission.
+- When the server slows down, the load generator automatically slows down.
+- Can mask backlogs/latencies experienced by a system receiving a fixed arrival rate.
+- Risk of coordinated omission if latency is not recorded carefully.
 
-### 9.2. Fixed arrival rate (open-loop)
+### 9.2. Fixed Arrival Rate (Open-Loop)
 
-Load generator phát request theo lịch đến định trước, bất kể request trước đã hoàn tất hay chưa. Cách này gần với câu hỏi “nếu hệ thống nhận 100 KDF/s, điều gì xảy ra?”.
+The load generator issues requests on a pre-scheduled arrival cadence regardless of whether previous requests have completed. This directly tests “what happens if the system receives 100 KDF/s?”.
 
 ```text
 target_arrival_rate = 100 operations/second
@@ -429,133 +429,133 @@ record:
     queue_wait and end_to_end_latency
 ```
 
-Ưu điểm:
+Pros:
 
-- Mô phỏng arrival rate mục tiêu.
-- Phát hiện queue growth và overload.
-- Giúp đo SLO dưới tải ổn định hoặc burst.
+- Models target arrival rates.
+- Exposes queue growth and overload.
+- Measures SLOs under steady load or bursts.
 
-Hạn chế:
+Cons:
 
-- Phải giới hạn backlog của load generator.
-- Cần ghi rõ request bị drop/reject/timeout.
-- Cần bảo đảm load generator đủ mạnh để phát tải.
+- Must bound the load generator's backlog.
+- Must explicitly record dropped/rejected/timed-out requests.
+- Must ensure the load generator has enough capacity to emit the target load.
 
-### 9.3. Dùng cả hai
+### 9.3. Use Both
 
-Một quy trình tốt:
+A solid workflow:
 
-1. Fixed concurrency để dựng đường cong throughput/latency.
-2. Chọn vùng concurrency ứng viên dưới saturation.
-3. Fixed arrival rate để xác minh ở tải dự kiến và burst.
-4. Failure test để xem hệ thống còn giữ SLO khi mất node hoặc dependency.
+1. Fixed concurrency to map the throughput/latency curve.
+2. Select candidate concurrency levels below saturation.
+3. Fixed arrival rate to verify at expected load and bursts.
+4. Failure testing to verify SLO adherence upon node or dependency loss.
 
-Không dùng kết quả closed-loop duy nhất để khẳng định hệ thống chịu được một arrival rate production cố định.
+Never rely solely on closed-loop results to claim a system sustains a fixed production arrival rate.
 
-## 10. Coordinated omission và cách tránh
+## 10. Coordinated Omission and How to Avoid It
 
-Coordinated omission xảy ra khi load generator ngừng gửi request trong lúc hệ thống chậm, khiến các khoảng thời gian lẽ ra phải có request đến không được tính vào histogram. Kết quả có thể làm latency trông tốt hơn thực tế.
+Coordinated omission occurs when a load generator pauses sending requests while the system slows down, causing intervals where requests should have arrived to go unrecorded in the histogram. The result can make latency appear artificially better than reality.
 
-Ví dụ, nếu client chỉ gửi request mới sau khi request cũ hoàn tất, khi server chậm từ 200 ms lên 2 giây, số request phát ra giảm. Histogram chỉ chứa các request đã được gửi, không phản ánh toàn bộ độ trễ mà một lịch arrival cố định sẽ tạo ra.
+For instance, if a client only sends a new request after the previous one completes, when the server slows from 200 ms to 2 seconds, fewer requests are sent. The histogram only reflects sent requests, failing to capture the delays a fixed arrival schedule would incur.
 
-### 10.1. Biện pháp
+### 10.1. Mitigations
 
-- Dùng open-loop/arrival-rate generator cho kiểm tra SLO.
-- Ghi scheduled arrival time và actual completion time.
-- Đếm dropped, rejected, timed-out và not-sent requests.
-- Dùng histogram có correction phù hợp nếu công cụ hỗ trợ.
-- Theo dõi queue depth và queue wait.
-- Không loại bỏ outlier mà không ghi rõ quy tắc.
+- Use an open-loop/arrival-rate generator for SLO verification.
+- Record scheduled arrival time and actual completion time.
+- Count dropped, rejected, timed-out, and unsent requests.
+- Use corrected histograms where supported by the tool.
+- Track queue depth and queue wait.
+- Do not strip outliers without an explicit rule.
 
-### 10.2. Không để load generator thành bottleneck
+### 10.2. Prevent the Load Generator from Becoming the Bottleneck
 
-Một load generator duy nhất có thể cạn CPU/network trước auth service. Khi đó throughput đo được là giới hạn của generator.
+A single load generator can exhaust CPU/network before the auth service does. Measured throughput then reflects the generator's ceiling.
 
-Kiểm tra:
+Check:
 
-- CPU/RAM/network của generator.
-- Số connection và file descriptors.
-- Client-side queue và scheduler delay.
-- Có cần nhiều generator hoặc phân phối tải không.
-- Đồng bộ thời gian giữa generator và server.
+- Generator CPU/RAM/network.
+- Connection counts and file descriptors.
+- Client-side queueing and scheduler delays.
+- Whether multiple generators or distributed load are needed.
+- Clock synchronization between generator and server.
 
-## 11. Thiết kế benchmark có thể tái lập
+## 11. Designing Reproducible Benchmarks
 
-Mỗi benchmark phải ghi đủ bối cảnh để người khác lặp lại và so sánh được.
+Every benchmark must document enough context for others to repeat and compare it.
 
-### 11.1. Cố định môi trường
+### 11.1. Pin the Environment
 
-Ghi lại:
+Record:
 
-- CPU model, số core/vCPU và memory.
-- OS/kernel, container runtime và cgroup limits.
+- CPU model, core/vCPU count, and memory.
+- OS/kernel, container runtime, and cgroup limits.
 - Runtime/language version.
-- KDF library/version và native backend.
+- KDF library/version and native backend.
 - Hash scheme/profile/parameters.
-- Worker pool, semaphore và thread settings.
-- CPU quota/affinity, NUMA placement nếu liên quan.
-- Database/Redis/KMS dependencies nếu benchmark end-to-end.
+- Worker pool, semaphore, and thread settings.
+- CPU quota/affinity and NUMA placement if relevant.
+- Database/Redis/KMS dependencies if measuring end-to-end.
 
-### 11.2. Cố định workload
+### 11.2. Pin the Workload
 
-Ghi:
+Record:
 
-- Hash hay verify.
-- Password input length/character classes (dùng dữ liệu giả).
-- Hash profile và tỷ lệ scheme legacy.
+- Hash or verify.
+- Password input length/character classes (using synthetic data).
+- Hash profile and legacy scheme proportions.
 - Operation mix.
-- Concurrency hoặc arrival rate.
-- Warm-up, measurement duration và số lần lặp.
+- Concurrency or arrival rate.
+- Warm-up, measurement duration, and repetition count.
 - Timeout/retry/reject policy.
 
-### 11.3. Cố định điều kiện đo
+### 11.3. Pin Measurement Conditions
 
-- Chạy trong môi trường không có workload cạnh tranh không kiểm soát.
-- Theo dõi nhiệt độ/frequency scaling nếu phần cứng bị ảnh hưởng.
-- Không chạy nhiều benchmark KDF chồng lấn trên cùng node.
-- Ghi nhận các lần chạy bị nhiễu và lý do loại khỏi so sánh.
-- Dùng cùng cách tính latency/throughput giữa các phiên bản.
+- Run in an environment free of uncontrolled competing workloads.
+- Monitor temperature/frequency scaling if hardware is susceptible.
+- Do not run overlapping KDF benchmarks on the same node.
+- Flag noisy runs and document exclusion reasons.
+- Compute latency/throughput identically across versions.
 
-### 11.4. Báo cáo phải tách kết quả và giả định
+### 11.4. Reports Must Separate Measured Results from Estimates
 
-Không trộn số đo thực với số ước lượng. Mỗi bảng cần chỉ rõ:
+Never mix real measurements with projections. Every table must clearly distinguish:
 
-- Giá trị đo trực tiếp.
-- Công thức suy ra.
-- Giả định và giới hạn.
-- Phiên bản môi trường.
-- Thời điểm chạy và người chịu trách nhiệm.
+- Directly measured values.
+- Derived formulas.
+- Assumptions and limits.
+- Environment version.
+- Run timestamp and accountable owner.
 
-## 12. Benchmark worker pool và semaphore của ứng dụng
+## 12. Benchmarking Application Worker Pools and Semaphores
 
-Benchmark KDF library trực tiếp cho biết giới hạn thuật toán trên máy. Nhưng ứng dụng thật còn có worker pool, semaphore, queue, request timeout và dependency. Cần đo cả hai lớp.
+Benchmarking the KDF library directly shows algorithm limits on the machine. Real applications also have worker pools, semaphores, queues, request timeouts, and dependencies. Measure both layers.
 
-### 12.1. Library microbenchmark
+### 12.1. Library Microbenchmark
 
-Mục đích:
+Purpose:
 
-- Đo hash/verify thuần với input và profile cố định.
-- So sánh các mức concurrency độc lập.
-- Đo RAM/CPU của KDF.
-- Tìm saturation của thư viện/phần cứng.
+- Measure pure hash/verify with fixed inputs and profiles.
+- Compare independent concurrency levels.
+- Measure KDF RAM/CPU.
+- Locate library/hardware saturation.
 
-Không bao gồm DB, HTTP, rate limiter hoặc session store.
+Excludes DB, HTTP, rate limiter, or session store.
 
-### 12.2. Application benchmark
+### 12.2. Application Benchmark
 
-Mục đích:
+Purpose:
 
-- Đo thời gian từ khi request vào tới khi trả response.
-- Đo queue wait và semaphore admission.
-- Xác minh timeout, retry, reject và cancellation.
-- Đo tương tác DB/Redis/KMS và worker pool.
-- Kiểm tra request không giữ DB connection trong suốt KDF nếu thiết kế không cần.
+- Measure elapsed time from request entry to response return.
+- Measure queue wait and semaphore admission.
+- Verify timeouts, retries, rejections, and cancellations.
+- Measure DB/Redis/KMS and worker pool interactions.
+- Verify requests do not hold a DB connection throughout KDF execution unless required by design.
 
-Kết quả application benchmark thường thấp hơn microbenchmark vì có thêm overhead. Sự khác biệt này là thông tin hữu ích, không phải sai số cần xóa bỏ.
+Application benchmark results are typically lower than microbenchmarks due to added overhead. That gap is valuable information, not an error to eliminate.
 
-### 12.3. Pseudocode semaphore
+### 12.3. Semaphore Pseudocode
 
-Ví dụ minh họa logic admission, không gắn với một thư viện cụ thể:
+Illustrative admission logic, independent of any specific library:
 
 ```text
 async function verifyWithAdmission(encodedHash, password):
@@ -569,17 +569,17 @@ async function verifyWithAdmission(encodedHash, password):
         kdfSemaphore.release(permit)
 ```
 
-Trong ứng dụng thực:
+In real applications:
 
-- Semaphore phải giới hạn đúng resource profile, không chỉ số HTTP handler.
-- Timeout admission và timeout request cần phối hợp.
-- Permit phải được release cả khi exception/cancellation.
-- Không giữ permit trong lúc chờ DB/MFA nếu KDF chưa chạy.
-- Không để cancellation bỏ dở native KDF rồi giải phóng permit quá sớm khi phép tính vẫn đang chạy.
+- The semaphore must bound the right resource profile, not just HTTP handlers.
+- Admission timeouts and request timeouts must coordinate.
+- Permits must be released on exceptions/cancellations as well.
+- Do not hold a permit while awaiting DB/MFA when KDF is not running.
+- Do not let cancellation abandon a native KDF and release the permit prematurely while the computation is still running.
 
-### 12.4. Queue wait và KDF duration phải tách biệt
+### 12.4. Queue Wait and KDF Duration Must Be Separated
 
-Ví dụ:
+Example:
 
 \[
 T_{\mathrm{total}}=
@@ -590,174 +590,174 @@ T_{\mathrm{DB}}+
 T_{\mathrm{response}}.
 \]
 
-Nếu login latency tăng nhưng `T_KDF` ổn định và `T_queue` tăng, vấn đề là admission/concurrency. Nếu cả KDF duration tăng khi concurrency tăng, có thể đã tới contention/saturation của CPU/RAM. Nếu DB time tăng, cần xem connection pool/lock/replica.
+If login latency rises while `T_KDF` stays flat and `T_queue` grows, the bottleneck is admission/concurrency. If `T_KDF` itself increases with concurrency, CPU/RAM contention or saturation may have been reached. If DB time climbs, inspect connection pools/locks/replicas.
 
-## 13. Xác định saturation knee
+## 13. Identifying the Saturation Knee
 
-**Saturation knee** là vùng mà tăng thêm concurrency chỉ mang lại rất ít throughput nhưng làm latency hoặc tài nguyên tăng nhanh.
+The **saturation knee** is the region where adding further concurrency yields minimal throughput gains while rapidly inflating latency or resource usage.
 
-### 13.1. Đường cong throughput
+### 13.1. Throughput Curve
 
-Một dạng hành vi thường gặp:
+A typical progression:
 
-1. **Low concurrency:** thêm worker làm throughput tăng gần tuyến tính.
-2. **Approaching saturation:** throughput vẫn tăng nhưng ít hơn mức tăng concurrency.
-3. **Saturation:** throughput gần plateau; p95/p99 tăng nhanh.
-4. **Overload:** queue, timeout, memory pressure hoặc throttling tăng; throughput có thể giảm.
+1. **Low concurrency:** adding workers increases throughput nearly linearly.
+2. **Approaching saturation:** throughput still rises, but less than the concurrency increase.
+3. **Saturation:** throughput nearly plateaus; p95/p99 rise quickly.
+4. **Overload:** queueing, timeouts, memory pressure, or throttling spike; throughput may drop.
 
-Không có một con số concurrency cố định cho mọi máy. Điểm knee phụ thuộc KDF profile, hardware, runtime và workload mix.
+There is no fixed concurrency number across machines. The knee depends on KDF profile, hardware, runtime, and workload mix.
 
-### 13.2. Dấu hiệu nhận biết
+### 13.2. Warning Signs
 
-- Throughput tăng rất ít khi concurrency tăng một nấc.
-- p95/p99 tăng nhanh hơn p50.
-- CPU throttling hoặc run queue tăng.
-- RAM/working set tiến sát limit.
-- Memory bandwidth/cache contention rõ hơn.
-- Queue wait tăng trong khi KDF service time cũng tăng.
-- Error, timeout, rejection hoặc OOM xuất hiện.
+- Throughput barely grows after stepping concurrency up.
+- p95/p99 grow faster than p50.
+- CPU throttling or run queue grows.
+- RAM/working set nears its limit.
+- Memory bandwidth/cache contention intensifies.
+- Queue wait rises while KDF service time also rises.
+- Errors, timeouts, rejections, or OOM appear.
 
-### 13.3. Chọn concurrency vận hành
+### 13.3. Choosing Operational Concurrency
 
-Không nhất thiết chọn đúng điểm knee. Thường chọn một mức thấp hơn để có headroom cho burst và dependency. Mức cuối cùng phải đáp ứng:
+You do not necessarily pick the exact knee. Usually pick a lower level to preserve headroom for bursts and dependencies. The final level must satisfy:
 
-- SLO latency ở arrival rate mục tiêu.
-- RAM/CPU budget trong cả failure scenario.
-- Không có OOM, swap storm hoặc sustained throttling.
-- Queue wait và reject nằm trong policy.
-- Throughput còn dư cho migration/recovery workload đã dự báo.
+- Latency SLO at target arrival rate.
+- RAM/CPU budget even under failure scenarios.
+- Zero OOMs, swap storms, or sustained throttling.
+- Queue wait and rejections within policy.
+- Spare throughput for anticipated migration/recovery workloads.
 
-### 13.4. Ví dụ đọc kết quả
+### 13.4. Example of Interpreting Results
 
-Giả sử:
+Suppose:
 
 | Concurrency | Throughput | p99 | Peak RSS |
 | ---: | ---: | ---: | ---: |
 | 4 | 18 ops/s | 310 ms | 420 MiB |
 | 8 | 31 ops/s | 520 ms | 760 MiB |
-| 12 | 35 ops/s | 940 ms | 1.100 MiB |
-| 16 | 36 ops/s | 1.650 ms | 1.470 MiB |
+| 12 | 35 ops/s | 940 ms | 1,100 MiB |
+| 16 | 36 ops/s | 1,650 ms | 1,470 MiB |
 
-Từ 12 lên 16, throughput chỉ tăng 1 ops/s trong khi p99 tăng mạnh và RAM gần giới hạn. Nếu SLO p99 là 1 giây, concurrency 12 đã sát ngưỡng; concurrency 8 có thể là lựa chọn ban đầu an toàn hơn. Các số này chỉ là ví dụ, không phải benchmark của một phần cứng cụ thể.
+From 12 to 16, throughput increases by only 1 ops/s while p99 jumps sharply and RAM approaches limits. If the p99 SLO is 1 second, concurrency 12 is already on the edge; concurrency 8 may be a safer initial choice. These figures are illustrative only, not benchmarks of specific hardware.
 
-## 14. Benchmark hỗn hợp và legacy profile
+## 14. Mixed Benchmarks and Legacy Profiles
 
-Trong quá trình migration, hệ thống thường verify nhiều scheme và cost profile. Benchmark chỉ Argon2id mới có thể bỏ sót tải legacy.
+During migration, systems commonly verify multiple schemes and cost profiles. Benchmarking only the new Argon2id profile can miss legacy load.
 
-### 14.1. Tách theo scheme và profile
+### 14.1. Break Down by Scheme and Profile
 
-Ghi kết quả theo:
+Record results by:
 
 - Scheme: Argon2id, bcrypt, scrypt, PBKDF2.
-- Profile ID/version hữu hạn.
+- Bounded profile ID/version.
 - Operation: hash, verify, rehash.
 - Outcome: success, mismatch, error.
 - Concurrency/arrival-rate level.
 
-Không dùng hash string hoặc account ID làm dimension. Profile ID là metadata do ứng dụng kiểm soát, không phải giá trị tùy ý từ người dùng.
+Never use raw hash strings or account IDs as dimensions. Profile ID is application-controlled metadata, not arbitrary user input.
 
-### 14.2. Legacy profile có thể làm latency không đồng nhất
+### 14.2. Legacy Profiles Can Cause Heterogeneous Latency
 
-Ví dụ một cluster có:
+Suppose a cluster holds:
 
-- Argon2id profile hiện tại.
-- Argon2id profile cũ với memory thấp hơn.
-- bcrypt cost cũ.
-- PBKDF2 iterations cao.
+- Current Argon2id profile.
+- Older Argon2id profile with lower memory.
+- Legacy bcrypt cost.
+- High-iteration PBKDF2.
 
-Các profile này có thể có service time và RAM khác nhau. Nếu dùng một semaphore chung, một nhóm operation có thể chiếm permit quá lâu hoặc một profile memory-heavy làm giảm concurrency của profile khác.
+These profiles can have differing service times and RAM footprints. Sharing one semaphore may allow one group of operations to hold permits too long, or a memory-heavy profile to starve concurrency for others.
 
-Có thể cân nhắc:
+Consider:
 
-- Một semaphore chung với giới hạn tổng tài nguyên.
-- Pool riêng cho profile memory-heavy và CPU-heavy.
-- Weighted admission theo resource cost.
-- Giới hạn riêng cho rehash/bulk operations.
+- A shared semaphore capped by total resource limits.
+- Separate pools for memory-heavy and CPU-heavy profiles.
+- Weighted admission based on resource cost.
+- Separate caps for rehash/bulk operations.
 
-Không tạo pool riêng đến mức tổng concurrency vượt RAM/CPU node. Tổng budget vẫn phải được quản lý ở cấp instance/cluster.
+Never size separate pools so that combined concurrency exceeds node RAM/CPU. Total budgets must still be enforced at the instance/cluster level.
 
-### 14.3. Benchmark rehash path
+### 14.3. Benchmarking the Rehash Path
 
-Rehash-on-login bao gồm verify hash cũ và hash theo profile mới. Cần đo:
+Rehash-on-login includes verifying the old hash and hashing under the new profile. Measure:
 
-- Thời gian verify legacy.
-- Thời gian hash mới.
-- Tổng latency của login rehash.
-- Peak RAM khi verify và hash chạy tuần tự hay song song.
-- CAS/database update và conflict.
-- Tỷ lệ record cần nâng trong workload.
+- Legacy verify duration.
+- New hash duration.
+- Total rehash-login latency.
+- Peak RAM when verify and new hash run sequentially vs. in parallel.
+- CAS/database update and conflicts.
+- Share of records needing upgrade in the workload.
 
-Nếu verify và hash mới chạy tuần tự, working memory peak có thể gần mức lớn hơn của hai operation cộng overhead; nếu ứng dụng vô tình chạy song song, peak có thể gần tổng hai working set. Benchmark code path thực tế để xác định.
+If verify and new hash run sequentially, peak working memory roughly equals the larger of the two operations plus overhead; if the application accidentally runs them in parallel, peak memory can approach the sum of both working sets. Benchmark the actual code path to be sure.
 
-### 14.4. Không chạy rehash song song một cách vô ý
+### 14.4. Do Not Run Rehashes in Parallel Unintentionally
 
-Một request rehash có thể giữ hai KDF permit nếu implementation chạy verify và hash đồng thời. Điều này có thể làm tăng peak memory. Thông thường chỉ cần hash mới **sau khi verify thành công**, và có thể chạy tuần tự để giảm peak. Nếu có lý do tối ưu song song, phải đo và giới hạn riêng.
+A rehash request can hold two KDF permits if the implementation runs verify and new hash concurrently, inflating peak memory. Normally, the new hash is only needed **after verification succeeds**, and running sequentially lowers peak memory. If parallel optimization is attempted for a specific reason, measure and bound it separately.
 
-## 15. Lập lịch benchmark an toàn
+## 15. Scheduling Benchmarks Safely
 
-Benchmark concurrency có thể làm cạn tài nguyên. Chạy có kiểm soát để tránh ảnh hưởng hệ thống khác.
+Concurrency benchmarks can exhaust resources. Run them under control to avoid impacting other systems.
 
-### 15.1. Môi trường
+### 15.1. Environment
 
-- Ưu tiên môi trường benchmark/staging cô lập có cấu hình tương đương production.
-- Không chạy stress test trên production nếu chưa có kế hoạch được phê duyệt.
-- Dùng dữ liệu giả, account test và hash test.
-- Đặt memory/CPU quota và giới hạn concurrency của load generator.
-- Có người theo dõi OOM, queue, latency và dependency.
+- Prefer an isolated benchmark/staging environment matching production specs.
+- Do not run stress tests on production without an approved plan.
+- Use synthetic data, test accounts, and test hashes.
+- Set memory/CPU quotas and load generator concurrency limits.
+- Have an observer watching OOM, queues, latency, and dependencies.
 
-### 15.2. Giới hạn dừng
+### 15.2. Stop Conditions
 
-Trước khi chạy, đặt điều kiện dừng:
+Before running, set stop criteria:
 
-- RAM chạm ngưỡng an toàn đã định.
-- OOM kill hoặc allocation failure.
-- p99 vượt ngưỡng test.
-- CPU throttling kéo dài.
-- Queue vượt giới hạn hoặc request timeout tăng nhanh.
-- Load generator hoặc dependency bị bão hòa.
+- RAM reaches the defined safety threshold.
+- OOM kill or allocation failure occurs.
+- p99 crosses the test threshold.
+- Sustained CPU throttling occurs.
+- Queue exceeds limits or request timeouts spike.
+- Load generator or dependencies saturate.
 
-Dừng bài test không đồng nghĩa test thất bại; đó là một điểm dữ liệu về giới hạn an toàn.
+Stopping a test does not mean the test failed; it yields a valuable data point on safe limits.
 
-### 15.3. Dọn dẹp sau test
+### 15.3. Post-Test Cleanup
 
-- Chờ các phép KDF đang chạy kết thúc hoặc xác nhận worker đã dừng.
-- Xóa test account/data theo lifecycle.
-- Không để benchmark artifact chứa password hoặc encoded hash thật.
-- Lưu report, cấu hình và phiên bản môi trường.
-- Khôi phục quota/feature flags nếu test dùng cấu hình tạm.
+- Wait for in-flight KDF operations to finish or confirm workers have stopped.
+- Remove test accounts/data per lifecycle policy.
+- Ensure no benchmark artifact retains real passwords or encoded hashes.
+- Save the report, configuration, and environment versions.
+- Restore quotas/feature flags if temporary test settings were used.
 
-## 16. Phân tích kết quả và đưa ra quyết định
+## 16. Analyzing Results and Making Decisions
 
-### 16.1. Đọc theo thứ tự
+### 16.1. Read in Order
 
-1. **Tính hợp lệ của test:** load generator có phát đúng arrival rate không? Có request bị bỏ không?
-2. **Throughput:** số KDF hoàn tất/s có tăng theo concurrency không?
-3. **Latency:** p50/p95/p99 có còn trong SLO không?
-4. **Memory:** peak RSS và working set còn headroom không?
-5. **CPU:** saturation/throttling/context switching có xảy ra không?
-6. **Queue:** queue wait có tăng nhanh hoặc vượt deadline không?
-7. **Dependencies:** DB/Redis/KMS/session có trở thành bottleneck không?
-8. **Correctness:** verify success/mismatch, rehash và error path vẫn đúng không?
+1. **Test validity:** did the load generator deliver the target arrival rate? Were requests dropped?
+2. **Throughput:** did completed KDFs/s increase with concurrency?
+3. **Latency:** are p50/p95/p99 still within SLO?
+4. **Memory:** do peak RSS and working set retain headroom?
+5. **CPU:** did saturation/throttling/context switching occur?
+6. **Queue:** did queue wait rise rapidly or exceed deadlines?
+7. **Dependencies:** did DB/Redis/KMS/session become bottlenecks?
+8. **Correctness:** did verify success/mismatch, rehash, and error paths behave properly?
 
-### 16.2. Quyết định sau benchmark
+### 16.2. Post-Benchmark Decisions
 
-| Quan sát | Hướng xử lý |
+| Observation | Action |
 | --- | --- |
-| Throughput tăng, p99 ổn định, RAM còn dư | Có thể thử nấc concurrency tiếp theo |
-| Throughput plateau, p99 tăng | Chọn vùng dưới saturation knee |
-| RAM tăng tuyến tính và gần limit | Giảm concurrency hoặc tăng memory capacity; không tự hạ KDF cost |
-| CPU throttling cao | Kiểm tra CPU quota, worker count và instance size |
-| Queue wait cao, KDF duration ổn định | Tăng admission capacity có kiểm chứng hoặc scale-out |
-| KDF duration tăng mạnh theo concurrency | CPU/memory contention; giới hạn concurrency |
-| DB time cao, KDF time ổn định | Tối ưu pool/transaction/dependency |
-| Legacy profile chiếm tải lớn | Lập kế hoạch migration có giới hạn và đo riêng |
-| OOM hoặc allocation failure | Dừng test, giảm concurrency và điều tra memory budget |
+| Throughput rises, p99 stable, RAM has headroom | Can test the next concurrency step |
+| Throughput plateaus, p99 rises | Choose region below saturation knee |
+| RAM climbs linearly near limit | Lower concurrency or add memory capacity; do not unilaterally cut KDF cost |
+| High CPU throttling | Inspect CPU quota, worker count, and instance size |
+| High queue wait, stable KDF duration | Increase verified admission capacity or scale out |
+| KDF duration jumps sharply with concurrency | CPU/memory contention; cap concurrency |
+| High DB time, stable KDF time | Optimize pools/transactions/dependencies |
+| Legacy profiles dominate load | Plan bounded migration and measure separately |
+| OOM or allocation failure | Abort test, reduce concurrency, and investigate memory budget |
 
-### 16.3. Không so hai benchmark khác điều kiện
+### 16.3. Do Not Compare Benchmarks Under Different Conditions
 
-Không so throughput giữa hai phiên bản nếu khác:
+Do not compare throughput between two versions if any of these differ:
 
-- CPU model hoặc vCPU quota.
+- CPU model or vCPU quota.
 - Memory limit.
 - Runtime/library version.
 - KDF parameters.
@@ -765,11 +765,11 @@ Không so throughput giữa hai phiên bản nếu khác:
 - Warm-up/sample duration.
 - Workload mix.
 
-Nếu buộc phải so, ghi rõ khác biệt và không kết luận rằng thuật toán/library mới tốt hơn chỉ từ một con số.
+If comparison is unavoidable, document the differences clearly and never conclude a new algorithm/library is superior from a single number.
 
-## 17. Mẫu báo cáo benchmark concurrency
+## 17. Concurrency Benchmark Report Template
 
-Một báo cáo ngắn nhưng đủ tái lập có thể dùng cấu trúc:
+A concise yet reproducible report can follow this structure:
 
 ```yaml
 benchmark:
@@ -810,235 +810,235 @@ benchmark:
     candidate_safe_concurrency: pending-review
 ```
 
-Các giá trị `measured-value`, `pending-review` và thông tin phần cứng phải được thay bằng dữ liệu thực. Không đưa password, encoded hash, salt, token hoặc account identifier vào báo cáo.
+Replace `measured-value`, `pending-review`, and hardware info with real data. Never include passwords, encoded hashes, salts, tokens, or account identifiers in reports.
 
-## 18. Ma trận benchmark khuyến nghị
+## 18. Recommended Benchmark Matrix
 
-Một chương trình benchmark có thể chia thành các nhóm sau:
+A benchmarking program can be grouped as follows:
 
-| Nhóm | Biến thay đổi | Giữ cố định | Mục đích |
+| Group | Variable Changed | Held Constant | Purpose |
 | --- | --- | --- | --- |
-| Baseline | Concurrency = 1 | KDF profile, runtime, input | Đo cost đơn lẻ |
-| Concurrency sweep | 1, 2, 4, 8, ... | Profile, workload, hardware | Dựng throughput/latency curve |
-| Memory profile | Argon2id `m` hoặc scrypt `N/r` theo policy | Concurrency có kiểm soát | Đánh giá RAM và memory pressure |
-| Parallelism sweep | Argon2id `p` | Số KDF độc lập | Tách ảnh hưởng lane nội bộ |
-| CPU profile | bcrypt cost/PBKDF2 iterations | Worker pool và hardware | Đánh giá CPU saturation |
-| Mixed legacy | Tỷ lệ scheme/profile | Tổng arrival rate | Đánh giá migration mix |
-| Rehash path | Tỷ lệ account cần rehash | Traffic mix | Đo verify + hash + CAS |
-| Open-loop | Arrival rate và burst | Profile, environment | Xác minh SLO và queue |
-| Failure | Mất worker/node/dependency | Workload đại diện | Xác minh headroom và graceful degradation |
+| Baseline | Concurrency = 1 | KDF profile, runtime, input | Measure single-op cost |
+| Concurrency sweep | 1, 2, 4, 8, ... | Profile, workload, hardware | Plot throughput/latency curve |
+| Memory profile | Argon2id `m` or scrypt `N/r` per policy | Controlled concurrency | Evaluate RAM and memory pressure |
+| Parallelism sweep | Argon2id `p` | Independent KDF count | Isolate internal lane impact |
+| CPU profile | bcrypt cost/PBKDF2 iterations | Worker pool and hardware | Evaluate CPU saturation |
+| Mixed legacy | Scheme/profile proportions | Total arrival rate | Evaluate migration mix |
+| Rehash path | Share of accounts needing rehash | Traffic mix | Measure verify + hash + CAS |
+| Open-loop | Arrival rate and bursts | Profile, environment | Verify SLO and queueing |
+| Failure | Worker/node/dependency loss | Representative workload | Verify headroom and graceful degradation |
 
-### 18.1. Cấu trúc một run
+### 18.1. Structure of a Run
 
-Mỗi run cần có:
+Every run should have:
 
-1. ID duy nhất và cấu hình đã version hóa.
-2. Kiểm tra môi trường và resource limit.
+1. Unique ID and versioned configuration.
+2. Environment and resource-limit verification.
 3. Warm-up.
 4. Measurement phase.
-5. Cool-down và chờ queue drain có giới hạn.
-6. Thu metrics và lỗi.
-7. Kiểm tra correctness bằng test account.
-8. Lưu report và kết luận.
+5. Cool-down and bounded queue drain.
+6. Collection of metrics and errors.
+7. Correctness check via test accounts.
+8. Report archival and conclusion.
 
-### 18.2. Thay một biến mỗi lần
+### 18.2. Change One Variable at a Time
 
-Khi tìm nguyên nhân, thay một biến chính mỗi run. Ví dụ nếu cùng lúc đổi `m`, `t`, `p` và concurrency, sẽ khó biết yếu tố nào làm p99 tăng hoặc RAM vượt ngưỡng. Sau khi hiểu từng biến, chạy workload tổng hợp để xác minh tương tác.
+When diagnosing root causes, vary one primary parameter per run. For example, changing `m`, `t`, `p`, and concurrency simultaneously makes it hard to identify what caused p99 to spike or RAM to exceed thresholds. Once individual variables are understood, run combined workloads to verify interactions.
 
-### 18.3. Không trộn cold start và steady state
+### 18.3. Do Not Mix Cold Start and Steady State
 
-Benchmark steady state và benchmark cold start trả lời hai câu hỏi khác nhau:
+Steady-state and cold-start benchmarks answer two distinct questions:
 
-- Steady state: throughput/latency khi worker pool đã sẵn sàng.
-- Cold start: thời gian instance mới phục vụ request đầu tiên, gồm startup, KMS/client init và warm-up.
+- Steady state: throughput/latency once the worker pool is warm.
+- Cold start: time for a new instance to serve its first request, including startup, KMS/client init, and warm-up.
 
-Ghi hai kết quả riêng. Autoscaling có thể phụ thuộc cold-start delay ngay cả khi steady-state KDF capacity rất tốt.
+Record both separately. Autoscaling responsiveness can hinge on cold-start delay even when steady-state KDF capacity is strong.
 
-## 19. Ví dụ phân tích benchmark
+## 19. Example Benchmark Analysis
 
-Giả sử một đội đo profile Argon2id cố định trên staging. Kết quả giả định:
+Suppose a team measures a fixed Argon2id profile on staging. Hypothetical results:
 
 | Concurrency | Throughput ops/s | p50 ms | p95 ms | p99 ms | Peak RSS MiB |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5,0 | 190 | 198 | 205 | 120 |
-| 2 | 9,4 | 205 | 225 | 245 | 190 |
-| 4 | 16,2 | 235 | 290 | 330 | 330 |
-| 8 | 25,1 | 305 | 470 | 560 | 610 |
-| 12 | 27,0 | 430 | 780 | 920 | 890 |
-| 16 | 27,4 | 570 | 1.180 | 1.400 | 1.170 |
+| 1 | 5.0 | 190 | 198 | 205 | 120 |
+| 2 | 9.4 | 205 | 225 | 245 | 190 |
+| 4 | 16.2 | 235 | 290 | 330 | 330 |
+| 8 | 25.1 | 305 | 470 | 560 | 610 |
+| 12 | 27.0 | 430 | 780 | 920 | 890 |
+| 16 | 27.4 | 570 | 1,180 | 1,400 | 1,170 |
 
-Các số liệu là ví dụ để thực hành phân tích, không phải kết quả benchmark thật hoặc profile khuyến nghị.
+These figures are an analytical exercise, not real benchmark results or a recommended profile.
 
-### 19.1. Nhận xét
+### 19.1. Observations
 
-- Throughput tăng từ concurrency 1 đến 8 khá rõ.
-- Từ 8 lên 12, throughput tăng ít hơn trong khi p99 tăng đáng kể.
-- Từ 12 lên 16, throughput gần plateau, p99 vượt 1 giây.
-- Peak RSS tăng theo concurrency và cần đối chiếu memory limit/headroom.
+- Throughput rises substantially from concurrency 1 to 8.
+- From 8 to 12, throughput grows less while p99 climbs noticeably.
+- From 12 to 16, throughput nearly plateaus and p99 exceeds 1 second.
+- Peak RSS scales with concurrency and must be checked against memory limits/headroom.
 
-### 19.2. Đề xuất có điều kiện
+### 19.2. Conditional Recommendation
 
-Nếu SLO p99 là 700 ms và memory budget cho phép 610 MiB cộng overhead, concurrency 8 là ứng viên cần kiểm tra bằng fixed-arrival-rate test. Không chốt production chỉ từ bảng closed-loop này. Tiếp tục kiểm tra:
+If the p99 SLO is 700 ms and the memory budget allows 610 MiB plus overhead, concurrency 8 is a candidate to test via fixed-arrival-rate load testing. Do not lock in production from this closed-loop table alone. Proceed to verify:
 
-- Arrival rate peak và burst.
-- Rehash/legacy workload.
+- Peak arrival rates and bursts.
+- Rehash/legacy workloads.
 - N-1 capacity.
 - DB/Redis/KMS latency.
-- CPU throttling và queue wait.
+- CPU throttling and queue wait.
 
-### 19.3. Khi kết quả không như dự đoán
+### 19.3. When Results Defy Expectations
 
-Nếu throughput giảm khi concurrency tăng:
+If throughput drops as concurrency rises:
 
-1. Kiểm tra load generator có đủ capacity.
-2. Kiểm tra CPU quota/throttling.
-3. Kiểm tra memory reclaim, swap và OOM.
-4. Kiểm tra worker pool có tạo thread quá nhiều.
-5. Kiểm tra lock contention, allocator và native library.
-6. Kiểm tra benchmark có chạy đồng thời với workload khác không.
+1. Check whether the load generator has enough capacity.
+2. Check CPU quotas/throttling.
+3. Check memory reclaim, swap, and OOM.
+4. Check whether the worker pool spawns too many threads.
+5. Check lock contention, allocator, and native library behavior.
+6. Check whether the benchmark ran alongside competing workloads.
 
-Không kết luận thuật toán kém chỉ từ một lần chạy bị nhiễu.
+Do not conclude an algorithm is poor based on a single noisy run.
 
-## 20. Những lỗi thường gặp khi benchmark concurrency
+## 20. Common Mistakes in Concurrency Benchmarking
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ benchmark concurrency 1 | Không biết saturation khi có tải | Sweep nhiều mức đồng thời |
-| Nhầm Argon2id `p` với request concurrency | Dự báo sai worker/CPU | Đo độc lập `C` và `p` |
-| Chỉ đo throughput | Bỏ qua p99 và trải nghiệm login | Đo histogram latency |
-| Chỉ đo CPU | Bỏ qua RAM/memory bandwidth | Đo RSS, working set và memory pressure |
-| Dùng fixed concurrency duy nhất | Có thể che coordinated omission | Bổ sung fixed arrival rate |
-| Load generator yếu | Kết quả phản ánh generator | Đo tài nguyên generator hoặc phân tán tải |
-| Dùng cùng một password thật | Lộ credential và workload thiếu đại diện | Dùng fixture tổng hợp |
-| Chỉ benchmark Argon2id mới | Bỏ qua legacy profile | Test mixed workload |
-| Không đo rehash path | Đánh giá thấp KDF work/login | Đo verify + hash + CAS |
-| Chạy benchmark chồng lấn | Nhiễu kết quả | Cô lập node/run |
-| Tăng concurrency tới OOM | Có thể làm hỏng môi trường | Đặt stop conditions |
-| So sánh khác phần cứng/runtime | Kết luận sai | Chuẩn hóa môi trường |
-| Chỉ chọn lần chạy tốt nhất | Che độ biến thiên | Lặp lại và báo khoảng dao động |
-| Bỏ request timeout/drop | Latency trông tốt giả tạo | Đếm toàn bộ scheduled arrivals |
-| Queue vô hạn trong harness | Load generator tự hết RAM | Bounded queue và deadline |
-| Rehash chạy song song không giới hạn | Peak memory tăng bất ngờ | Tuần tự hóa hoặc admission weighted |
-| Không lưu cấu hình run | Không thể tái lập | Version hóa benchmark manifest |
+| Benchmarking only concurrency 1 | Blind to saturation under load | Sweep multiple concurrency levels |
+| Confusing Argon2id `p` with request concurrency | Mispredicts workers/CPU | Measure `C` and `p` independently |
+| Measuring only throughput | Misses p99 and login UX | Measure latency histograms |
+| Measuring only CPU | Misses RAM/memory bandwidth | Measure RSS, working set, and memory pressure |
+| Using fixed concurrency exclusively | Can hide coordinated omission | Add fixed arrival rate tests |
+| Weak load generator | Results reflect generator limits | Measure generator resources or distribute load |
+| Using one real password | Leaks credentials and unrepresentative workload | Use synthetic fixtures |
+| Benchmarking only new Argon2id | Ignores legacy profiles | Test mixed workloads |
+| Omitting rehash path | Underestimates KDF work per login | Measure verify + hash + CAS |
+| Overlapping benchmarks | Noisy results | Isolate nodes/runs |
+| Ramping concurrency until OOM | Can damage environment | Set stop conditions |
+| Comparing across differing hardware/runtimes | Wrong conclusions | Standardize environment |
+| Picking only the best run | Hides variance | Repeat and report spread |
+| Dropping timed-out/dropped requests | Artificially rosy latency | Count all scheduled arrivals |
+| Unbounded queue in harness | Load generator runs out of RAM | Bounded queues and deadlines |
+| Running parallel rehashes unboundedly | Unexpected memory spikes | Serialize or weighted admission |
+| Failing to save run config | Irreproducible | Version benchmark manifests |
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercises
 
-### Tình huống A: Argon2id p=1 nhanh hơn p=4 ở concurrency cao
+### Scenario A: Argon2id `p=1` Outperforms `p=4` at High Concurrency
 
-Benchmark thấy p=4 có latency đơn lẻ thấp hơn nhưng throughput cluster giảm khi 16 phép cùng chạy.
+Benchmarks show `p=4` has lower single-operation latency, yet cluster throughput drops when 16 operations run simultaneously.
 
-**Phân tích:** Parallelism nội bộ có thể tăng cạnh tranh CPU và oversubscription khi nhiều phép KDF độc lập cùng chạy. Đo các cặp `C`/`p`, xem thread count, CPU quota và p99; chọn cấu hình dựa trên workload concurrency thực tế.
+**Analysis:** Internal parallelism can increase CPU contention and oversubscription when many independent KDFs run concurrently. Measure `(C, p)` pairs, inspect thread counts, CPU quotas, and p99; select settings based on realistic workload concurrency.
 
-### Tình huống B: Throughput tăng nhưng p99 vượt SLO
+### Scenario B: Throughput Rises While p99 Exceeds SLO
 
-Tăng concurrency từ 8 lên 12 làm throughput tăng 10%, nhưng p99 tăng gấp đôi.
+Stepping concurrency from 8 to 12 increases throughput by 10%, but p99 doubles.
 
-**Phân tích:** Throughput không phải chỉ số duy nhất. Nếu SLO p99 bị vi phạm, vùng 12 không phù hợp dù tổng ops/s cao hơn. Chọn concurrency thấp hơn hoặc scale-out sau khi kiểm tra dependencies.
+**Analysis:** Throughput is not the sole metric. If the p99 SLO is breached, level 12 is unsuitable despite higher total ops/s. Choose a lower concurrency or scale out after checking dependencies.
 
-### Tình huống C: Peak RSS cao hơn phép tính m × C
+### Scenario C: Peak RSS Exceeds `m × C`
 
-Ước lượng Argon2id là 8 × 64 MiB, nhưng RSS đo được cao hơn đáng kể.
+Argon2id estimate is `8 × 64 MiB`, yet measured RSS is substantially higher.
 
-**Phân tích:** Công thức chỉ ước lượng working memory KDF. RSS còn runtime, allocator, worker stack, buffers, library overhead và dịch vụ khác. Đo peak RSS/cgroup và cộng headroom; không dùng phép nhân lý thuyết làm limit cuối.
+**Analysis:** The formula only estimates KDF working memory. RSS also includes runtime, allocator, worker stacks, buffers, library overhead, and other services. Measure peak RSS/cgroup and add headroom; never use theoretical multiplication as the final cap.
 
-### Tình huống D: Closed-loop báo latency tốt nhưng production timeout
+### Scenario D: Closed-Loop Shows Good Latency, Production Times Out
 
-Benchmark dùng 20 worker cố định. Production có arrival rate cố định và burst nên queue tăng.
+Benchmark used 20 fixed workers. Production faces fixed arrival rates and bursts, causing queues to build.
 
-**Phân tích:** Closed-loop tự giảm tốc khi server chậm. Bổ sung open-loop arrival-rate test, đo queue, dropped/rejected và coordinated omission.
+**Analysis:** Closed-loop generators self-throttle when the server slows. Add open-loop arrival-rate tests and measure queue wait, drops/rejects, and coordinated omission.
 
-### Tình huống E: Legacy PBKDF2 làm CPU tăng
+### Scenario E: Legacy PBKDF2 Spikes CPU
 
-Argon2id benchmark đạt SLO nhưng sau rollout, một nhóm account PBKDF2 iterations cao khiến CPU tăng.
+Argon2id benchmarks met the SLO, yet after rollout, a cohort of high-iteration PBKDF2 accounts drives up CPU.
 
-**Phân tích:** Mixed workload chưa được đo. Tách scheme/profile, benchmark verify legacy và tính tỷ lệ record; migration có admission riêng.
+**Analysis:** Mixed workloads were not measured. Separate schemes/profiles, benchmark legacy verifications, factor in record proportions, and assign separate admission limits to migration.
 
-### Tình huống F: Rehash làm peak memory tăng gấp đôi
+### Scenario F: Rehash Doubles Peak Memory
 
-Code gọi verify và hash mới trong hai task song song sau khi login.
+Code invokes verify and new hash in two parallel tasks after login.
 
-**Phân tích:** Hai KDF có thể giữ working set cùng lúc. Chạy tuần tự sau MATCH nếu phù hợp, hoặc giữ hai permit/weighted budget và benchmark peak memory.
+**Analysis:** Both KDFs can hold working sets simultaneously. Execute sequentially after a MATCH where appropriate, or reserve two permits/weighted budget and benchmark peak memory.
 
-### Tình huống G: Benchmark generator là bottleneck
+### Scenario G: Load Generator Is the Bottleneck
 
-Server CPU còn 40%, nhưng throughput không tăng dù concurrency load generator đã đạt giới hạn.
+Server CPU sits at 40%, yet throughput stops rising as load-generator concurrency maxes out.
 
-**Phân tích:** Kiểm tra CPU/network/connection pool phía generator, phân phối load qua nhiều generator và xác nhận arrival timestamps. Không tăng capacity server dựa trên số liệu generator-bounded.
+**Analysis:** Inspect generator CPU/network/connection pools, distribute load across multiple generators, and verify arrival timestamps. Never scale server capacity based on generator-bounded metrics.
 
-### Tình huống H: Một benchmark run bị nhiễu
+### Scenario H: A Noisy Benchmark Run
 
-Một run có p99 cao bất thường trong lúc node khác đang chạy compaction.
+One run exhibits abnormally high p99 while another process runs compaction on the host.
 
-**Phân tích:** Ghi nhận co-tenancy và loại run khỏi so sánh chỉ khi có tiêu chí loại được định trước. Chạy lại trong môi trường cô lập; không xóa kết quả nhiễu khỏi lịch sử báo cáo.
+**Analysis:** Document co-tenancy and exclude the run from comparisons only under predefined exclusion criteria. Re-run in an isolated environment; retain noisy results in historical logs rather than deleting them.
 
-### Tình huống I: Queue wait cao nhưng KDF duration ổn định
+### Scenario I: High Queue Wait, Stable KDF Duration
 
-KDF mất 200 ms như cũ nhưng login p99 tăng lên 2 giây.
+KDF still takes 200 ms, yet login p99 jumps to 2 seconds.
 
-**Phân tích:** Bottleneck là admission/queue hoặc worker pool. Đo queue wait riêng, xem semaphore limit và arrival rate; điều chỉnh concurrency/scale sau khi xác nhận memory/CPU headroom.
+**Analysis:** The bottleneck is admission/queueing or the worker pool. Measure queue wait separately, inspect semaphore limits and arrival rates, and adjust concurrency/scaling after verifying memory/CPU headroom.
 
-### Tình huống J: Memory-hard KDF làm swap tăng
+### Scenario J: Memory-Hard KDF Increases Swapping
 
-RAM còn trên dashboard nhưng swap/page fault tăng và p99 kéo dài.
+Dashboard still shows free RAM, yet swap/page faults rise and p99 stretches out.
 
-**Phân tích:** Memory pressure có thể xuất hiện trước OOM. Kiểm tra cgroup working set, reclaim, page faults và memory bandwidth; giảm in-flight concurrency hoặc cấp memory phù hợp.
+**Analysis:** Memory pressure can emerge before OOM. Inspect cgroup working set, reclaim, page faults, and memory bandwidth; lower in-flight concurrency or provision adequate memory.
 
-## 22. Ma trận kiểm thử và tiêu chí hoàn tất
+## 22. Test Matrix and Acceptance Criteria
 
-| Kịch bản | Kiểm tra | Kết quả mong đợi |
+| Scenario | Check | Expected Outcome |
 | --- | --- | --- |
-| KDF concurrency 1 | Baseline hash/verify | Có p50/p95/p99, throughput và RSS |
-| Concurrency sweep | 2, 4, 8, ... | Xác định plateau/knee an toàn |
-| Argon2id `p` sweep | Nhiều lane nội bộ | Phân biệt ảnh hưởng p và C |
-| Scrypt concurrency | N/r/p profile | RAM/CPU và p99 được đo |
-| bcrypt/PBKDF2 concurrency | Cost/iterations legacy | CPU saturation được nhận diện |
-| Fixed arrival rate | Tải ổn định và burst | Queue/drop/reject được ghi đầy đủ |
-| Rehash mixed workload | Verify legacy + hash mới | Peak RAM và p99 trong budget |
-| Memory pressure | Tiến gần ngưỡng dừng | Test dừng an toàn, không OOM ngoài dự kiến |
-| CPU quota | Throttling | Kết quả ghi nhận quota thực |
-| Generator saturation | Generator CPU/network | Không nhầm giới hạn generator với server |
-| Application path | Semaphore/DB/session | Queue wait và dependency time tách biệt |
-| Correctness | Password đúng/sai | Outcome xác minh chính xác |
-| Privacy | Logs/APM/report | Không có password/hash/salt/token |
-| Repeatability | Chạy lặp lại | Có manifest và độ biến thiên |
+| KDF concurrency 1 | Baseline hash/verify | p50/p95/p99, throughput, and RSS recorded |
+| Concurrency sweep | 2, 4, 8, ... | Safe plateau/knee identified |
+| Argon2id `p` sweep | Varying internal lanes | `p` vs. `C` impacts distinguished |
+| Scrypt concurrency | N/r/p profile | RAM/CPU and p99 measured |
+| bcrypt/PBKDF2 concurrency | Legacy cost/iterations | CPU saturation identified |
+| Fixed arrival rate | Steady load and bursts | Queue/drops/rejects fully recorded |
+| Rehash mixed workload | Verify legacy + new hash | Peak RAM and p99 within budget |
+| Memory pressure | Approaching stop threshold | Test halts safely without unexpected OOM |
+| CPU quota | Throttling | Results reflect actual quota |
+| Generator saturation | Generator CPU/network | Generator limits not mistaken for server limits |
+| Application path | Semaphore/DB/session | Queue wait and dependency time isolated |
+| Correctness | Correct/wrong passwords | Verification outcomes accurate |
+| Privacy | Logs/APM/reports | No passwords/hashes/salts/tokens |
+| Repeatability | Repeated runs | Manifest and variance recorded |
 
-### 22.1. Acceptance checklist cho một benchmark run
+### 22.1. Acceptance Checklist for a Benchmark Run
 
-- [ ] Đúng thư viện, runtime, KDF scheme và profile.
-- [ ] Đã ghi CPU, RAM, container quota và phiên bản môi trường.
-- [ ] Dùng dữ liệu giả, không có credential production.
-- [ ] Đã phân biệt request concurrency, KDF concurrency và KDF parallelism.
-- [ ] Có warm-up, measurement và repetitions.
-- [ ] Đo throughput, p50/p95/p99, CPU, peak RSS, queue và errors.
-- [ ] Có fixed-concurrency sweep.
-- [ ] Có fixed-arrival-rate test ở mức tải dự kiến.
-- [ ] Ghi scheduled, completed, rejected, timeout và dropped requests.
-- [ ] Đã test mixed legacy profile và rehash path nếu hệ thống có.
-- [ ] Có stop conditions và không vượt giới hạn an toàn.
-- [ ] Load generator không phải bottleneck.
-- [ ] Báo cáo tách số đo thực với số ước lượng.
-- [ ] Có kết luận saturation knee và concurrency ứng viên kèm giới hạn.
-- [ ] Không chứa password, encoded hash, salt, token hoặc account ID.
+- [ ] Correct libraries, runtime, KDF scheme, and profile.
+- [ ] CPU, RAM, container quotas, and environment versions recorded.
+- [ ] Synthetic data used, no production credentials.
+- [ ] Request concurrency, KDF concurrency, and KDF parallelism distinguished.
+- [ ] Warm-up, measurement, and repetitions included.
+- [ ] Throughput, p50/p95/p99, CPU, peak RSS, queueing, and errors measured.
+- [ ] Fixed-concurrency sweep executed.
+- [ ] Fixed-arrival-rate test executed at expected load.
+- [ ] Scheduled, completed, rejected, timed-out, and dropped requests recorded.
+- [ ] Mixed legacy profiles and rehash paths tested if applicable.
+- [ ] Stop conditions defined and safety boundaries respected.
+- [ ] Load generator is not the bottleneck.
+- [ ] Report separates measured values from estimates.
+- [ ] Saturation knee and candidate concurrency concluded alongside limits.
+- [ ] Contains no passwords, encoded hashes, salts, tokens, or account IDs.
 
-## 23. Checklist triển khai Benchmark concurrency
+## 23. Concurrency Benchmarking Implementation Checklist
 
-- [ ] Xác định mục tiêu benchmark: KDF library, application path hay end-to-end login.
-- [ ] Chọn operation: hash, verify, mismatch, rehash hoặc workload mix.
-- [ ] Ghi rõ Argon2id m/t/p, scrypt N/r/p, bcrypt cost hoặc PBKDF2 PRF/iterations.
-- [ ] Phân biệt concurrency của request, KDF operation và parallelism nội bộ.
-- [ ] Bắt đầu ở mức đồng thời thấp và tăng theo nấc có kiểm soát.
-- [ ] Đo throughput, p50/p95/p99, CPU, RAM/peak RSS, queue wait và errors.
-- [ ] Kiểm tra memory bandwidth, cache/NUMA và CPU throttling nếu có liên quan.
-- [ ] Dùng fixed concurrency để tìm saturation knee.
-- [ ] Dùng fixed arrival rate để xác minh SLO và tránh coordinated omission.
-- [ ] Benchmark từng scheme/profile legacy và workload rehash.
-- [ ] Tách queue wait, KDF execution, DB time và end-to-end latency.
-- [ ] Đặt semaphore/bounded queue theo resource budget, không chỉ số thread.
-- [ ] Đặt điều kiện dừng trước OOM, sustained throttling hoặc p99 quá ngưỡng.
-- [ ] Cô lập benchmark khỏi production và workload không kiểm soát.
-- [ ] Dùng test data tổng hợp; không ghi password/hash/token.
-- [ ] Lưu manifest, phiên bản runtime/library, hardware và kết quả lặp.
-- [ ] Chọn concurrency vận hành dưới saturation knee và xác minh bằng load test.
-- [ ] Re-run sau thay đổi KDF parameters, library, runtime hoặc instance class.
+- [ ] Define benchmark target: KDF library, application path, or end-to-end login.
+- [ ] Select operation: hash, verify, mismatch, rehash, or workload mix.
+- [ ] Specify Argon2id `m/t/p`, scrypt `N/r/p`, bcrypt cost, or PBKDF2 PRF/iterations.
+- [ ] Distinguish request concurrency, KDF operation concurrency, and internal parallelism.
+- [ ] Start at low concurrency and step up in controlled increments.
+- [ ] Measure throughput, p50/p95/p99, CPU, RAM/peak RSS, queue wait, and errors.
+- [ ] Inspect memory bandwidth, cache/NUMA, and CPU throttling where relevant.
+- [ ] Use fixed concurrency to locate the saturation knee.
+- [ ] Use fixed arrival rate to verify SLOs and avoid coordinated omission.
+- [ ] Benchmark each legacy scheme/profile and rehash workload.
+- [ ] Separate queue wait, KDF execution, DB time, and end-to-end latency.
+- [ ] Size semaphores/bounded queues by resource budgets, not thread counts alone.
+- [ ] Set stop conditions prior to OOM, sustained throttling, or p99 breach.
+- [ ] Isolate benchmarks from production and uncontrolled workloads.
+- [ ] Use synthetic test data; never log passwords/hashes/tokens.
+- [ ] Archive manifest, runtime/library versions, hardware, and repeat results.
+- [ ] Select operational concurrency below the saturation knee and verify with load tests.
+- [ ] Re-run after changes to KDF parameters, libraries, runtimes, or instance classes.
 
-**Kết luận:** **Benchmark concurrency** phải đo cả số phép KDF độc lập và mức song song nội bộ của thuật toán. Với Argon2id/scrypt, RAM và memory bandwidth có thể giới hạn concurrency trước CPU; với bcrypt/PBKDF2, CPU contention và throttling thường cần được chú ý. Dùng **concurrency sweep** để tìm saturation knee, **arrival-rate test** để xác minh SLO, và đo p50/p95/p99 cùng throughput, peak RSS, queue wait và lỗi. Kết quả chỉ có giá trị khi workload, môi trường và điều kiện đo được ghi lại đầy đủ; từ đó mới chọn được worker pool và admission limit giữ hiệu năng ổn định mà không làm suy yếu work factor bảo vệ mật khẩu.
+**Conclusion:** **Concurrency benchmarking** must measure both independent KDF operation counts and internal algorithmic parallelism. For Argon2id/scrypt, RAM and memory bandwidth can bound concurrency before CPU; for bcrypt/PBKDF2, CPU contention and throttling typically need close attention. Use **concurrency sweeps** to locate the saturation knee, **arrival-rate tests** to verify SLOs, and measure p50/p95/p99 alongside throughput, peak RSS, queue wait, and errors. Results are only valid when workloads, environments, and measurement conditions are fully documented—enabling selection of worker pools and admission limits that maintain steady performance without weakening password-hashing work factors.

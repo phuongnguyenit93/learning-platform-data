@@ -1,226 +1,226 @@
-# Evidence request: yêu cầu bằng chứng kiểm toán rõ phạm vi, có thể xác minh
+# Evidence Requests: Scoping and Specifying Verifiable Audit Evidence
 
-## 1. Evidence request là gì và dùng để làm gì?
+## 1. What Is an Evidence Request and What Is It Used For?
 
-**Evidence request** là một yêu cầu có cấu trúc nhằm thu thập tài liệu, bản ghi, cấu hình hoặc kết quả kiểm thử để **xác minh một tuyên bố cụ thể về thiết kế hoặc hoạt động của kiểm soát**. Trong hoạt động audit và security assurance, yêu cầu này phải nêu đủ **mục tiêu kiểm tra, phạm vi, thời kỳ, đối tượng, người cung cấp, định dạng, mức bảo vệ dữ liệu và tiêu chí chấp nhận** để người nhận hiểu chính xác phải chứng minh điều gì.
+An **evidence request** is a structured request to gather documents, records, configurations, or test results in order to **verify a specific claim regarding the design or operation of a control**. In audit and security assurance activities, the request must specify the **test objective, scope, period, subject, provider, format, data protection level, and acceptance criteria** so the recipient knows exactly what must be demonstrated.
 
-Trong chương **Audit và evidence** thuộc module **SECURITY_SECURITY_ASSURANCE**, evidence request là cầu nối giữa mục tiêu bảo mật, rủi ro, security controls, kiểm thử, audit và việc khắc phục phát hiện. Mục tiêu của module là xây dựng cách **đánh giá có bằng chứng rằng hệ thống đáp ứng các yêu cầu bảo mật**, rồi duy trì việc đánh giá đó trong phát triển và vận hành. Vì vậy, viết request tốt cũng là một kỹ năng kỹ thuật: nó quyết định liệu bằng chứng nhận được có đủ để đưa ra kết luận đáng tin hay không.
+In the **Audit and Evidence** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the evidence request bridges security objectives, risks, security controls, testing, auditing, and finding remediation. The module's goal is to build a discipline of **evidence-based evaluation that systems meet security requirements**, and sustain that evaluation across development and operations. Writing a solid request is therefore a technical skill: it determines whether the evidence received is sufficient to support a reliable conclusion.
 
-Ví dụ, một yêu cầu mơ hồ như “gửi ảnh chụp cấu hình MFA” có thể chỉ nhận được một màn hình thể hiện **MFA hiện đang bật**, trong khi điều cần xác minh là **mọi tài khoản quản trị production đã chịu chính sách MFA trong toàn bộ ba tháng đánh giá, có theo dõi ngoại lệ và được xử lý khi sai lệch**. Để kiểm tra tuyên bố đó, cần xác định đầy đủ population, cấu hình chính sách, các thay đổi trong kỳ, phạm vi loại trừ và kết quả vận hành liên quan.
+For example, a vague request like "send a screenshot of MFA settings" might only yield a screen showing **MFA is currently enabled**, whereas what needs verification is **that all production administrative accounts were subject to MFA policy throughout the entire three-month review period, with tracked exceptions and remediation upon deviations**. Testing that statement requires defining the full population, policy configuration, in-period changes, exclusion scope, and relevant operational records.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **evidence request**, bằng chứng được cung cấp, kết quả kiểm tra và audit finding.
-- Viết yêu cầu có thể thực thi cho cả **design effectiveness** và **operating effectiveness** của security control.
-- Thu thập đúng **population, thời kỳ, thời điểm, nguồn, provenance và ngoại lệ**.
-- Kiểm tra tính phù hợp, đầy đủ, tin cậy và bảo mật của bằng chứng; đưa ra quyết định chấp nhận, làm rõ hoặc yêu cầu bổ sung.
-- Quản lý vòng đời yêu cầu, quá hạn, phát hiện, kết quả khắc phục và khả năng tái kiểm toán.
+- Distinguish **evidence requests**, supplied evidence, test results, and audit findings.
+- Write actionable requests covering both **design effectiveness** and **operating effectiveness** of security controls.
+- Collect accurate **population, period, point-in-time, source, provenance, and exceptions**.
+- Evaluate evidence relevance, completeness, reliability, and confidentiality; decide to accept, clarify, or request supplements.
+- Manage the request lifecycle, overdue items, findings, remediation outcomes, and re-auditability.
 
-## 2. Một evidence request nằm ở đâu trong chuỗi assurance?
+## 2. Where Does an Evidence Request Sit in the Assurance Chain?
 
-Một chuỗi kiểm chứng điển hình là:
+A typical verification chain looks like this:
 
 ```mermaid
 flowchart LR
-    A["Rủi ro và mục tiêu bảo mật"] --> B["Yêu cầu/Control"]
-    B --> C["Assertion cần kiểm chứng"]
+    A["Risks and security objectives"] --> B["Requirements/Control"]
+    B --> C["Assertion to verify"]
     C --> D["Evidence request"]
-    D --> E["Bằng chứng từ nguồn có thẩm quyền"]
-    E --> F["Kiểm tra chất lượng và thử nghiệm"]
-    F --> G{"Đủ cơ sở kết luận?"}
-    G -->|Có| H["Kết luận giới hạn theo phạm vi"]
-    G -->|Không| I["Làm rõ, bổ sung hoặc ghi gap/finding"]
+    D --> E["Evidence from authoritative source"]
+    E --> F["Quality checks and testing"]
+    F --> G{"Sufficient basis to conclude?"}
+    G -->|Yes| H["Scoped conclusion"]
+    G -->|No| I["Clarify, supplement, or record gap/finding"]
     I --> D
-    H --> J["Lưu hồ sơ, theo dõi kỳ sau"]
+    H --> J["Retain records, track next period"]
 ```
 
-**Assertion** là một phát biểu cần được chứng minh hoặc bác bỏ. Chẳng hạn:
+An **assertion** is a statement that must be proven or disproven. For example:
 
-> “Mọi tài khoản quản trị có quyền truy cập production thuộc phạm vi được xác thực bằng MFA theo chính sách đã phê duyệt trong kỳ kiểm tra.”
+> "All administrative accounts with in-scope production access are authenticated with MFA per approved policy during the test period."
 
-Bằng chứng có thể gồm export IAM/SSO, danh sách tài khoản privileged, cấu hình enforcement, log thay đổi chính sách, danh sách ngoại lệ được phê duyệt, và kiểm tra mẫu các trường hợp thực tế. Một ảnh chụp màn hình của một tài khoản chưa đủ chứng minh assertion có từ **“mọi”**.
+Evidence may include IAM/SSO exports, privileged account lists, enforcement configurations, policy change logs, approved exception lists, and sample operational checks. A screenshot of a single account cannot prove an assertion containing **"all."**
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to Answer |
 |---|---|
-| **Control objective** | Mục tiêu nào cần đạt? |
-| **Control description** | Ai thực hiện kiểm soát gì, với tần suất và phạm vi nào? |
-| **Assertion** | Câu tuyên bố có thể kiểm tra, ví dụ “mọi”, “trong 90 ngày”, “trước cấp quyền” |
-| **Evidence request** | Cần nhận dữ liệu nào để xác minh? |
-| **Evidence item** | Bản ghi/file/đường dẫn thực tế được cung cấp |
-| **Testing procedure** | Dùng bằng chứng kiểm tra điều kiện gì và như thế nào? |
-| **Test result** | Các điều kiện đạt, không đạt hoặc chưa xác định |
-| **Finding / exception** | Khoảng trống, sai lệch hoặc hạn chế cần theo dõi |
-| **Remediation / retest** | Biện pháp sửa và kiểm chứng sau sửa |
+| **Control objective** | What objective must be achieved? |
+| **Control description** | Who performs what control, at what frequency and scope? |
+| **Assertion** | Verifiable statement—e.g., "all," "within 90 days," "prior to grant" |
+| **Evidence request** | What data must be received to verify it? |
+| **Evidence item** | Actual record/file/path provided |
+| **Testing procedure** | What conditions are checked using the evidence, and how? |
+| **Test result** | Passing, failing, or inconclusive conditions |
+| **Finding / exception** | Gaps, deviations, or limitations requiring follow-up |
+| **Remediation / retest** | Fix measures and post-fix verification |
 
-Không đánh đồng việc **người nhận đã nộp file** với việc **kiểm soát đã đạt**. Việc gửi đủ file chỉ là một bước của quy trình; sau đó phải xem bằng chứng nói gì và có đủ độ tin cậy cho kết luận hay không.
+Never equate **the recipient having uploaded files** with **the control passing**. Submitting files is only one workflow step; next comes evaluating what the evidence actually says and whether it is reliable enough for a conclusion.
 
-## 3. Phân biệt bằng chứng thiết kế và bằng chứng vận hành
+## 3. Distinguishing Design Evidence and Operating Evidence
 
-Một kiểm soát có thể được **thiết kế hợp lý** nhưng **không hoạt động đúng trong thực tế**.
+A control can be **soundly designed** yet **fail to operate properly in practice**.
 
-| Loại bằng chứng | Mục đích | Ví dụ | Giới hạn cần chú ý |
+| Evidence Type | Purpose | Examples | Limitations to Watch |
 |---|---|---|---|
-| **Design evidence** | Xác nhận quy định, cấu hình hoặc quy trình được định nghĩa phù hợp với yêu cầu | Chính sách MFA; sơ đồ luồng phê duyệt quyền; cấu hình backup | Không chứng minh người vận hành luôn thực hiện đúng |
-| **Implementation evidence** | Xác nhận kiểm soát được triển khai ở tài sản và hệ thống cụ thể | Export policy thực tế, tài nguyên SIEM, danh sách hệ thống được áp dụng | Có thể chỉ phản ánh một thời điểm |
-| **Operating evidence** | Xác nhận kiểm soát đã hoạt động trong kỳ | Nhật ký phê duyệt, kết quả tác vụ hằng ngày, log cảnh báo, hồ sơ triage, restore tests | Phải kiểm tra tính đầy đủ, ngoại lệ, tần suất và thời kỳ |
-| **Monitoring evidence** | Cho thấy có giám sát sai lệch hoặc thất bại | Dashboard nguồn log, cảnh báo drift, ticket khắc phục | Dashboard “xanh” không tự chứng minh mọi trường hợp đều đạt |
-| **Remediation evidence** | Xác nhận phát hiện đã được xử lý và kiểm thử lại | Ticket có thay đổi cấu hình, kết quả test, phê duyệt đóng finding | Ticket trạng thái “Done” chưa chứng minh lỗi đã hết |
+| **Design evidence** | Confirms rules, configs, or processes are defined to meet requirements | MFA policy; access approval flow diagram; backup configuration | Does not prove operators consistently follow it |
+| **Implementation evidence** | Confirms controls are deployed on specific assets and systems | Exported active policies, SIEM resources, list of covered systems | May reflect only a single point in time |
+| **Operating evidence** | Confirms controls operated during the period | Approval logs, daily job outputs, alert logs, triage records, restore tests | Must verify completeness, exceptions, cadence, and period |
+| **Monitoring evidence** | Shows deviations or failures are tracked | Log-source dashboards, drift alerts, remediation tickets | A "green" dashboard does not prove every case conforms |
+| **Remediation evidence** | Confirms findings were fixed and retested | Tickets with config changes, test results, finding closure approvals | Ticket status "Done" does not prove the defect is resolved |
 
-Ví dụ kiểm soát “quyền của nhân viên nghỉ việc được thu hồi trong thời hạn đã phê duyệt” cần thêm **danh sách người nghỉ việc đầy đủ, timestamp kết thúc quyền, hệ thống thuộc phạm vi và từng kết quả xử lý**. Chính sách HR hoặc SOP thu hồi quyền chỉ nói tổ chức *muốn thực hiện điều gì*.
+For instance, the control "departing employees' access is revoked within the approved deadline" also requires **the complete list of leavers, access termination timestamps, in-scope systems, and individual execution outcomes**. HR policies or offboarding SOPs only state what the organization *intends to do*.
 
-Một request có thể cần nhiều loại bằng chứng; nên tách thành các mục rõ ràng để người cung cấp không nhầm “một file bất kỳ” là đã hoàn tất yêu cầu.
+A single request may require multiple evidence types; break them into clear items so providers do not mistake "any single file" for completing the request.
 
-## 4. Những thông tin tối thiểu phải có trong request
+## 4. Minimum Information Required in a Request
 
-Một request hữu ích thường gồm các trường sau:
+A useful request typically includes the following fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `request_id` | Định danh bền vững, dùng cho trao đổi và audit trail | `EVR-IAM-0042` |
-| `audit_id` / `engagement_id` | Kỳ hoặc phạm vi đánh giá | `AUD-2026-Q4` |
-| `risk_control_ref` | Liên kết rủi ro, mục tiêu và control | `CTRL-IAM-07` |
-| `assertion` | Phát biểu được kiểm tra | “MFA được enforce với tài khoản privileged” |
-| `scope` | Hệ thống, tenant, khu vực, account, môi trường | “Production tenant A và B” |
-| `period_start`, `period_end` | Thời kỳ vận hành cần bằng chứng | “01/09 đến 30/11/2026, UTC” |
-| `as_of` | Mốc chụp trạng thái nếu là kiểm tra tại một thời điểm | “30/11/2026 23:59:59 UTC” |
-| `population_definition` | Tập đối tượng phải bao phủ và nguồn xác định | “Toàn bộ privileged identities” |
-| `required_items` | Danh sách bằng chứng và các trường bắt buộc | Export policy, user roles, exceptions, change log |
-| `collection_method` | Cách xuất dữ liệu, bộ lọc, truy vấn hoặc nguồn hệ thống | “Export trực tiếp từ IdP console/API” |
-| `acceptance_criteria` | Cách người kiểm tra đánh giá đủ/chưa đủ | “Đối chiếu được mọi đối tượng và mốc thời gian” |
-| `owner` | Ai chịu trách nhiệm trả lời | “IAM operations owner” |
-| `requester`, `reviewer` | Ai yêu cầu và ai có quyền nghiệm thu | “Security Assurance reviewer” |
-| `due_at` | Thời hạn phản hồi theo thỏa thuận | “03/12/2026 17:00 ICT” |
-| `classification` / `delivery_channel` | Cách bảo vệ và chuyển bằng chứng | Kho được phân quyền, không gửi token qua email |
-| `exception_process` | Cách trả lời khi không thể cung cấp hoặc chưa đạt | “Nêu lý do, scope, rủi ro, owner và ETA” |
+| `request_id` | Durable identifier for communication and audit trail | `EVR-IAM-0042` |
+| `audit_id` / `engagement_id` | Assessment cycle or scope | `AUD-2026-Q4` |
+| `risk_control_ref` | Link to risk, objective, and control | `CTRL-IAM-07` |
+| `assertion` | Statement being verified | "MFA is enforced for privileged accounts" |
+| `scope` | Systems, tenants, regions, accounts, environments | "Production tenants A and B" |
+| `period_start`, `period_end` | Operating period requiring evidence | "2026-09-01 to 2026-11-30, UTC" |
+| `as_of` | Snapshot timestamp if point-in-time check | "2026-11-30 23:59:59 UTC" |
+| `population_definition` | Subject set to cover and authoritative source | "All privileged identities" |
+| `required_items` | List of artifacts and mandatory fields | Policy export, user roles, exceptions, change logs |
+| `collection_method` | How to extract data, filters, queries, or source system | "Direct export from IdP console/API" |
+| `acceptance_criteria` | How the assessor decides sufficient/insufficient | "All subjects and timestamps reconcilable" |
+| `owner` | Who is accountable for responding | "IAM operations owner" |
+| `requester`, `reviewer` | Who requests and who has acceptance authority | "Security Assurance reviewer" |
+| `due_at` | Agreed response deadline | "2026-12-03 17:00 ICT" |
+| `classification` / `delivery_channel` | How evidence is protected and transmitted | Role-restricted vault; no tokens via email |
+| `exception_process` | How to respond if unable to provide or non-conforming | "State reason, scope, risk, owner, and ETA" |
 
-Không phải mọi request đều cần một biểu mẫu dài; một yêu cầu cho kiểm tra nhỏ có thể gọn hơn. Nhưng các thuộc tính **mục tiêu, phạm vi, mốc thời gian, dữ liệu cần có, người chịu trách nhiệm và tiêu chí đủ** luôn phải được diễn đạt rõ.
+Not every request needs a lengthy form; a small check can be concise. However, **objective, scope, timeframes, required data, accountable owner, and sufficiency criteria** must always be explicit.
 
-### 4.1. Các câu chữ dễ gây hiểu nhầm
+### 4.1. Wording That Causes Confusion vs. Clear Wording
 
-| Yêu cầu yếu | Yêu cầu rõ hơn |
+| Weak Request | Clearer Request |
 |---|---|
-| “Gửi log tháng này.” | “Xuất log thay đổi quyền administrator từ tenant production A trong khoảng 01/11 00:00 đến 30/11 23:59 UTC, kèm event ID, actor, target, outcome, event time và query/filter đã dùng.” |
-| “Chụp màn hình backup.” | “Cung cấp chính sách backup hiện hành, danh mục job cho cơ sở dữ liệu giao dịch, lịch sử job trong kỳ và kết quả restore test gần nhất có timestamp, dữ liệu kiểm tra và RPO/RTO đo được.” |
-| “Gửi tài liệu access control.” | “Cung cấp quy trình phê duyệt quyền và tập đầy đủ các lần cấp quyền production thuộc kỳ, gồm người yêu cầu, người duyệt, thời điểm phê duyệt và thời điểm cấp.” |
-| “Chứng minh MFA tuân thủ.” | “Xuất population tài khoản đặc quyền, policy/scope MFA và các ngoại lệ có thời hạn; đối chiếu trường hợp không chịu policy hoặc không đủ dữ liệu trong kỳ.” |
-| “Cho biết có phát hiện sự cố không.” | “Gửi trạng thái nguồn log bắt buộc, các detection rule được bật, kết quả thử cảnh báo và hồ sơ phản hồi mẫu trong kỳ theo phạm vi hệ thống.” |
+| "Send this month's logs." | "Export admin permission change logs from production tenant A from Nov 1 00:00 to Nov 30 23:59 UTC, including event ID, actor, target, outcome, event time, and the query/filter used." |
+| "Send backup screenshots." | "Provide current backup policy, job catalog for transactional databases, in-period job history, and the latest restore test results with timestamps, test dataset, and measured RPO/RTO." |
+| "Send access control docs." | "Provide the access approval procedure and the full set of production grants in period, including requester, approver, approval timestamp, and grant timestamp." |
+| "Prove MFA compliance." | "Export the privileged account population, MFA policy/scope, and time-bound exceptions; reconcile cases not governed by policy or lacking in-period data." |
+| "Let us know if incidents were detected." | "Send mandatory log source status, enabled detection rules, alert test results, and sample in-period response records across in-scope systems." |
 
-Yêu cầu rõ giúp giảm vòng hỏi đáp, nhưng phải cân bằng với **data minimization**. Chỉ xin trường và thời kỳ cần thiết cho kiểm chứng; không yêu cầu trọn cơ sở dữ liệu chứa dữ liệu nhạy cảm khi có thể kiểm tra qua metadata hoặc mẫu phù hợp.
+Clear requests cut down back-and-forth, yet must balance with **data minimization**. Ask only for fields and periods needed for verification; do not demand an entire database containing sensitive data when metadata or appropriate samples suffice.
 
-## 5. Chốt scope trước khi thu thập
+## 5. Lock Scope Before Collecting
 
-Mỗi evidence request phải đóng khung ba loại phạm vi:
+Every evidence request must frame three types of scope:
 
-1. **Organizational scope:** công ty/đơn vị, chủ quy trình, môi trường production hoặc test, region, cloud account, tenant, nhà cung cấp hoặc ứng dụng liên quan.
-2. **Control scope:** chính sách, hành động, đối tượng và tần suất cụ thể. Ví dụ, kiểm soát “thu hồi quyền truy cập privileged” khác với “thu hồi mọi tài khoản ứng dụng”.
-3. **Temporal scope:** kiểm tra *tại thời điểm* (*point-in-time*) hay *trong một thời kỳ* (*period-of-time*), cách tính mốc và dữ liệu đến muộn.
+1. **Organizational scope:** company/unit, process owner, production or test environment, region, cloud account, tenant, vendor, or application.
+2. **Control scope:** specific policy, action, subjects, and frequency. For instance, "revoke privileged access" differs from "revoke all application accounts."
+3. **Temporal scope:** *point-in-time* check versus *period-of-time* check, boundary rules, and late-arriving data.
 
-Nếu kiểm tra yêu cầu diễn ra trong quý III nhưng nhận ảnh chụp hôm nay, ảnh chụp chỉ hỗ trợ trạng thái hiện tại, chưa chứng minh gì về các thay đổi đã xảy ra trong quý III. Khi không thể lấy dữ liệu lịch sử, ghi rõ **giới hạn bằng chứng** và điều chỉnh kết luận tương ứng.
+If checking a requirement over Q3 but receiving today's screenshot, the screenshot supports current posture only and proves nothing about changes during Q3. When historical data cannot be obtained, state the **evidence limitation** and adjust conclusions accordingly.
 
-### 5.1. Point-in-time và period-of-time
+### 5.1. Point-in-Time and Period-of-Time
 
-| Loại kiểm tra | Đề bài | Bằng chứng thường cần |
+| Check Type | Scenario | Evidence Typically Needed |
 |---|---|---|
-| **Point-in-time** | Tại thời điểm T, tất cả bucket production có bật một policy bảo vệ? | Inventory tại T, export policy tại T, dữ liệu xác nhận đầy đủ phạm vi |
-| **Period-of-time** | Trong khoảng T1–T2, mọi lần cấp quyền đã được phê duyệt trước khi cấp? | Population các thay đổi toàn kỳ, log phê duyệt, timestamp, hồ sơ ngoại lệ |
-| **Event-driven** | Khi có cảnh báo mức cao, đội trực có triage trong SLA đã định? | Toàn bộ alert thuộc phạm vi, case/ack timestamps, quy tắc SLA |
-| **Recurring control** | Tác vụ kiểm tra backup hằng ngày có chạy và xử lý thất bại đúng hạn? | Lịch job và thực thi theo ngày, sự kiện lỗi, ticket xử lý, kết quả kiểm tra |
+| **Point-in-time** | At timestamp T, do all production buckets enable a protection policy? | Inventory at T, policy export at T, scope completeness data |
+| **Period-of-time** | Over T1–T2, were all grants approved prior to provisioning? | Full-period change population, approval logs, timestamps, exception records |
+| **Event-driven** | When a high-severity alert fires, does on-call triage within SLA? | All in-scope alerts, case/ack timestamps, SLA rules |
+| **Recurring control** | Do daily backup verification jobs run and handle failures on time? | Daily job schedules and runs, failure events, remediation tickets, verification results |
 
-Cần chọn ranh giới thời gian **rõ múi giờ và bao gồm/exclude**. Thực hành hữu ích khi dùng query là biểu diễn khoảng nửa mở `[start, end)`, chẳng hạn từ `2026-09-01T00:00:00Z` đến trước `2026-12-01T00:00:00Z`. Cách này tránh tranh cãi về dấu giây cuối ngày.
+Choose time boundaries **explicitly with timezone and inclusion/exclusion rules**. A useful query practice is representing half-open intervals `[start, end)`, such as from `2026-09-01T00:00:00Z` to strictly before `2026-12-01T00:00:00Z`. This avoids end-of-day boundary ambiguity.
 
-## 6. Vòng đời một evidence request
+## 6. Lifecycle of an Evidence Request
 
 ```mermaid
 flowchart TD
-    A["Soạn request theo objective/control"] --> B["Review phạm vi và độ nhạy"]
-    B --> C["Gửi đến owner; ghi due date"]
-    C --> D{"Owner đã hiểu và nhận?"}
-    D -->|Chưa| E["Làm rõ, chia nhỏ, đổi owner đúng thẩm quyền"]
+    A["Draft request per objective/control"] --> B["Review scope and sensitivity"]
+    B --> C["Send to owner; set due date"]
+    C --> D{"Owner understands and accepts?"}
+    D -->|No| E["Clarify, split, or reassign to rightful owner"]
     E --> C
-    D -->|Rồi| F["Thu thập, bảo vệ và nộp evidence"]
-    F --> G["Kiểm tra nguồn, phạm vi, thời kỳ và đầy đủ"]
-    G --> H{"Bằng chứng có thể dùng?"}
-    H -->|Chưa| I["Yêu cầu bổ sung hoặc ghi giới hạn"]
+    D -->|Yes| F["Collect, protect, and submit evidence"]
+    F --> G["Verify source, scope, period, and completeness"]
+    G --> H{"Evidence usable?"}
+    H -->|No| I["Request supplement or record limitation"]
     I --> F
-    H -->|Có| J["Thử kiểm soát theo thủ tục"]
-    J --> K{"Kết quả"}
-    K -->|Đạt trong scope| L["Chấp nhận bằng chứng, lưu kết luận"]
-    K -->|Sai lệch| M["Finding, chủ sở hữu, hành động, retest"]
-    K -->|Chưa thể kết luận| N["Gap/limitation và bước tiếp theo"]
-    M --> O["Lưu hồ sơ kỳ đánh giá"]
+    H -->|Yes| J["Test control per procedure"]
+    J --> K{"Outcome"}
+    K -->|Conforms in scope| L["Accept evidence, record conclusion"]
+    K -->|Deviation| M["Finding, owner, action, retest"]
+    K -->|Inconclusive| N["Gap/limitation and next steps"]
+    M --> O["Archive assessment period records"]
     N --> O
     L --> O
 ```
 
-Trạng thái theo dõi request có thể gồm:
+Request tracking statuses may include:
 
-- `draft`: yêu cầu chưa được duyệt để gửi.
-- `sent`: đã gửi đến đầu mối chịu trách nhiệm.
-- `acknowledged`: người nhận đã xác nhận phạm vi, thời hạn hoặc cần làm rõ.
-- `in_progress`: đang thu thập và rà soát nội bộ.
-- `submitted`: đã có một hoặc nhiều evidence item, chờ kiểm tra.
-- `clarification_required`: thông tin chưa rõ hoặc không đủ.
-- `accepted`: bằng chứng đã đáp ứng tiêu chí nghiệm thu của request.
-- `closed_with_gap`: request kết thúc với giới hạn/thiếu bằng chứng có ghi nhận.
-- `cancelled_or_superseded`: request không còn phù hợp hoặc được thay bằng request khác có liên kết lịch sử.
+- `draft`: request not yet approved to send.
+- `sent`: dispatched to accountable point of contact.
+- `acknowledged`: recipient confirmed scope, deadline, or requested clarification.
+- `in_progress`: collecting and internally reviewing.
+- `submitted`: one or more evidence items uploaded, awaiting review.
+- `clarification_required`: information unclear or insufficient.
+- `accepted`: evidence satisfies the request's acceptance criteria.
+- `closed_with_gap`: request closed with documented evidence gap/limitation.
+- `cancelled_or_superseded`: request obsolete or replaced by another linked request.
 
-**`accepted` là trạng thái của bằng chứng đối với yêu cầu thu thập, không phải kết quả “control effective”.** Sau khi chấp nhận bằng chứng, người kiểm tra vẫn có thể phát hiện kiểm soát không đạt. Vì vậy, nên tách trạng thái **evidence fulfillment** và **control test result** trong tracker.
+**`accepted` is the status of the evidence relative to the collection request, not a "control effective" verdict.** Even after accepting evidence, testing may reveal the control failed. Therefore, track **evidence fulfillment** separately from **control test result**.
 
-## 7. Ai viết, ai trả lời, ai đánh giá?
+## 7. Who Writes, Who Responds, Who Evaluates?
 
-Đối với một request liên quan kiểm soát bảo mật, trách nhiệm thường được chia như sau:
+For a security control request, responsibilities are typically divided as follows:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Requester / Auditor / Assurance analyst** | Định nghĩa assertion, scope, evidence items, thủ tục đánh giá và tiêu chí đủ |
-| **Control owner** | Giải thích thiết kế kiểm soát, chấp nhận trách nhiệm vận hành và phản hồi finding |
-| **Evidence provider / System owner** | Xuất dữ liệu từ nguồn, giải thích phương pháp, nêu giới hạn và xác nhận nguồn |
-| **Security/IAM/SRE/Data/HR owner** | Cung cấp dữ liệu chuyên môn và giải thích mapping, timestamp, ngoại lệ |
-| **Evidence coordinator / Audit PMO** | Theo dõi hạn, câu hỏi, trạng thái, version, nơi lưu và các request chưa có owner |
-| **Legal / Privacy / Compliance** | Hướng dẫn giới hạn chia sẻ, nghĩa vụ bảo mật và xử lý dữ liệu theo phạm vi |
-| **Independent reviewer** | Kiểm tra tính nhất quán của kết luận, mức độ đủ của mẫu và ngoại lệ |
-| **Risk owner / management** | Quyết định đối với khoảng trống, kế hoạch khắc phục hoặc chấp nhận rủi ro đúng thẩm quyền |
+| **Requester / Auditor / Assurance analyst** | Defines assertion, scope, evidence items, test procedure, and sufficiency criteria |
+| **Control owner** | Explains control design, accepts operational accountability, and responds to findings |
+| **Evidence provider / System owner** | Exports data from source, explains extraction method, notes limits, confirms provenance |
+| **Security/IAM/SRE/Data/HR owner** | Supplies domain data and explains mappings, timestamps, and exceptions |
+| **Evidence coordinator / Audit PMO** | Tracks due dates, questions, statuses, versions, storage locations, and unowned requests |
+| **Legal / Privacy / Compliance** | Advises on sharing limits, confidentiality duties, and in-scope data handling |
+| **Independent reviewer** | Verifies conclusion consistency, sample sufficiency, and exceptions |
+| **Risk owner / management** | Decides on gaps, remediation plans, or authorized risk acceptance |
 
-Một kiểm soát có thể do Security vận hành nhưng bằng chứng nằm trong HR, IdP và SIEM. Request cần **chỉ định một owner điều phối** và các bên cung cấp thành phần. Không gửi một yêu cầu lớn tới nhiều nhóm với kỳ vọng họ tự đoán ai chịu trách nhiệm.
+A control may be operated by Security while evidence sits in HR, IdP, and SIEM. The request must **assign one coordinating owner** alongside component providers. Never broadcast a massive request to multiple teams expecting them to guess who owns it.
 
-Nếu người kiểm tra đồng thời là người cấu hình kiểm soát, cần có **rà soát độc lập phù hợp với mô hình quản trị**; tối thiểu nên giữ dấu vết kiểm tra để người khác có thể tái hiện kết luận.
+If the tester is also the person who configured the control, enforce **independent review appropriate to the governance model**; at minimum, preserve an inspection trail so another party can reproduce the conclusion.
 
-## 8. Từ câu hỏi kiểm toán đến danh sách bằng chứng cụ thể
+## 8. From Audit Question to Concrete Evidence List
 
-Một cách thiết kế theo từng tầng:
+A layered design approach:
 
-1. **Mục tiêu bảo mật:** ví dụ tài khoản có quyền quản trị không được truy cập trái phép.
-2. **Control:** chính sách MFA bắt buộc cho privileged identities và giám sát ngoại lệ.
-3. **Assertion:** mọi privileged identity trong production thuộc kỳ đều chịu enforcement, ngoại lệ được phê duyệt và xử lý đúng quy tắc.
-4. **Population:** toàn bộ danh tính có hoặc đã có quyền privileged trong kỳ; bao gồm tài khoản dịch vụ, tài khoản emergency và quyền theo nhóm nếu nằm trong chính sách.
-5. **Evidence items:** export privileged assignments, cấu hình IdP, log thay đổi, ngoại lệ, bằng chứng thử policy.
-6. **Testing:** đối chiếu population với scope policy, kiểm tra lỗ hổng, thử một số mẫu và xử lý ngoại lệ.
-7. **Kết luận:** đạt trong phạm vi, có sai lệch hoặc chưa đủ bằng chứng; nêu độ bao phủ và giới hạn.
+1. **Security objective:** e.g., accounts with admin privileges must not be accessed unauthorizedly.
+2. **Control:** mandatory MFA policy for privileged identities and exception monitoring.
+3. **Assertion:** all production privileged identities in period are governed by enforcement, with exceptions approved and handled per rules.
+4. **Population:** all identities holding or having held privileged rights during the period; includes service accounts, emergency accounts, and group-inherited rights if within policy.
+5. **Evidence items:** privileged assignments export, IdP config, change logs, exceptions, policy test evidence.
+6. **Testing:** reconcile population against policy scope, inspect gaps, test sample cases, and verify exceptions.
+7. **Conclusion:** conforms within scope, deviation found, or insufficient evidence; state coverage and limitations.
 
-Lợi ích của cách này là **mọi file đều có lý do tồn tại**. Không yêu cầu cả bộ hình chụp dashboard nếu chỉ cần một cấu hình có thể xuất và một tập log để kiểm tra.
+The benefit of this approach is that **every file has a clear reason to exist**. Do not demand a suite of dashboard screenshots when an exportable config and log set suffice for verification.
 
-### 8.1. Chọn dạng bằng chứng thích hợp
+### 8.1. Selecting the Right Evidence Format
 
-| Mục tiêu kiểm tra | Dạng evidence phù hợp | Khi nào ảnh chụp màn hình không đủ? |
+| Test Objective | Appropriate Evidence Format | When Are Screenshots Insufficient? |
 |---|---|---|
-| Cấu hình policy hiện hành | Export cấu hình có timestamp, resource ID, nguồn | Khi phải chứng minh phạm vi tất cả resources hoặc lịch sử thay đổi |
-| Cấp quyền được phê duyệt | Population ticket + workflow approval + IAM change logs | Khi screenshot chỉ thể hiện một ticket đẹp |
-| Quy trình làm hàng ngày | Log job toàn kỳ, lịch chạy, kết quả thất bại và xử lý | Khi ảnh chỉ hiện trạng thái job cuối cùng |
-| Backup phục hồi được | Kết quả restore exercise, checkpoint, RPO/RTO và kiểm thử nghiệp vụ | Khi ảnh “Backup completed” không chứng minh restore |
-| Cảnh báo được phản hồi | Alert population, case timeline, log ack/escalation | Khi dashboard chỉ cho số cảnh báo đã đóng |
-| Xóa dữ liệu đúng hạn | Lifecycle config, population hết hạn, log thực thi, hold và ngoại lệ | Khi màn hình chỉ cho biết rule đã được bật |
+| Current policy configuration | Config export with timestamp, resource ID, source | When proving coverage across all resources or change history |
+| Approved permission grants | Ticket population + workflow approvals + IAM change logs | When a screenshot shows just one tidy ticket |
+| Daily operational process | Full-period job logs, schedule, failure outcomes, handling | When an image shows only the latest job status |
+| Recoverable backups | Restore exercise outputs, checkpoints, RPO/RTO, business validation | When "Backup completed" fails to prove restore |
+| Alert response | Alert population, case timelines, ack/escalation logs | When a dashboard shows only closed-alert counts |
+| Timely data deletion | Lifecycle config, expired population, execution logs, holds/exceptions | When a screen shows only that a rule is enabled |
 
-Ảnh chụp vẫn có giá trị khi **không thể export**, dùng để ghi lại trạng thái hoặc hỗ trợ giải thích. Nhưng cần có **định danh màn hình, môi trường, thời gian, tài khoản/nguồn, phạm vi và phương pháp** để hạn chế khả năng hiểu nhầm.
+Screenshots still hold value when **export is impossible**, to capture UI state or aid explanation. However, include **screen identifier, environment, timestamp, account/source, scope, and method** to limit misinterpretation.
 
-## 9. Mẫu evidence request có cấu trúc
+## 9. Structured Evidence Request Template
 
-Dưới đây là ví dụ **đặc tả yêu cầu dạng YAML để con người đọc và kiểm tra**, không phải API hay schema bắt buộc của công cụ GRC.
+Below is a **human-readable YAML request specification**, not a mandatory GRC tool API or schema.
 
 ```yaml
 request_id: EVR-IAM-0042
 audit_id: AUD-2026-Q4
 control_ref: CTRL-IAM-07
-title: "Xac minh MFA cho tai khoan privileged production"
+title: "Verify MFA for production privileged accounts"
 requester: security-assurance
 control_owner: identity-security
 evidence_provider: idp-operations
@@ -228,11 +228,11 @@ reviewer: independent-assurance-reviewer
 status: sent
 
 objective: >
-  Xac minh cac privileged identities trong production
-  duoc ap dung MFA policy theo yeu cau da phe duyet.
+  Verify that production privileged identities are governed
+  by MFA policy per approved requirements.
 assertion: >
-  Moi privileged identity thuoc population trong ky
-  co policy enforcement va ngoai le duoc theo doi.
+  Every privileged identity in the in-period population has
+  policy enforcement and tracked exceptions.
 scope:
   environments: [production]
   tenants: [tenant-a, tenant-b]
@@ -298,186 +298,186 @@ review:
   result: pending
 ```
 
-Các ID và mốc thời gian là **giả định**, dùng để mô tả cách soạn yêu cầu. Tài khoản privileged và chính sách MFA có thể cần loại trừ một số tài khoản kỹ thuật theo kiến trúc; nếu loại trừ, phải xác nhận **căn cứ và kiểm soát bù**, không tự bỏ qua nhóm tài khoản khó đo.
+All IDs and timestamps are **hypothetical**, illustrating how to draft a request. Privileged accounts and MFA policies may require excluding certain technical accounts per architecture; if excluded, verify **justification and compensating controls** rather than silently dropping hard-to-measure accounts.
 
-Không tự coi trường `source_system` trong file người cung cấp điền là xác minh độc lập. Khi cần độ bảo đảm cao, người kiểm tra có thể cần đối chiếu export với **nguồn có thẩm quyền** hoặc trực tiếp quan sát quy trình xuất.
+Never treat a provider-filled `source_system` field as independent verification. When higher assurance is required, cross-check exports against **authoritative sources** or directly observe extraction.
 
-## 10. Nguồn bằng chứng, provenance và khả năng tái lập
+## 10. Evidence Sources, Provenance, and Reproducibility
 
-**Provenance** mô tả bằng chứng xuất phát từ đâu và đã đi qua các bước nào. Một file CSV hoặc PDF chỉ thực sự hữu ích khi biết:
+**Provenance** describes where evidence originated and every step it passed through. A CSV or PDF file is genuinely useful only when you know:
 
-- Hệ thống nguồn, tenant/account, environment và quyền của người xuất.
-- Thời điểm dữ liệu được tạo, thời điểm xuất và mốc thời gian được lọc.
-- Câu truy vấn, bộ lọc, phương pháp lấy dữ liệu, giới hạn phân trang và khả năng cắt ngắn.
-- Kiểu dữ liệu, schema và ý nghĩa trường quan trọng; định nghĩa các mã trạng thái.
-- Cách dữ liệu được chuyển đổi, sắp xếp, redaction, gộp và liệu có xóa bớt hàng/cột.
-- ID hồ sơ nguồn hoặc cách đối chiếu lại một record đã chọn.
-- Nơi lưu, người được truy cập, lịch sử thay đổi và thời gian lưu giữ bằng chứng.
+- Source system, tenant/account, environment, and exporter's permissions.
+- Data generation timestamp, export timestamp, and filtered time window.
+- Query, filters, retrieval method, pagination limits, and potential truncation.
+- Data types, schema, and meaning of key fields; definitions of status codes.
+- How data was transformed, sorted, redacted, merged, and whether rows/columns were removed.
+- Source record IDs or how to reconcile back to a selected record.
+- Storage location, access list, change history, and retention duration.
 
-Có sự khác biệt đáng kể giữa:
+There is a major difference between:
 
-1. **Export trực tiếp** từ nguồn được quản trị với query/filter cụ thể và kết quả có thể tái tạo.
-2. **Báo cáo tổng hợp** do công cụ bên thứ ba tạo ra từ nguồn với logic biến đổi đã được giải thích.
-3. **Bảng nhập thủ công** do nhân viên tự tạo hoặc chỉnh sửa mà không có nguồn đối chiếu.
+1. **Direct export** from a governed source with explicit query/filter and reproducible output.
+2. **Summary report** generated by a third-party tool from a source with documented transformation logic.
+3. **Manual spreadsheet** created or edited by staff without reconcilable source backing.
 
-Loại thứ ba không nhất thiết vô giá trị; ví dụ biên bản phỏng vấn hay xác nhận công việc thủ công là bằng chứng phù hợp cho một số khẳng định. Nhưng khi assertion liên quan **mọi lần cấp quyền trong kỳ**, cần kiểm tra thêm tính đầy đủ của population và nguồn hệ thống.
+The third type is not necessarily worthless; for example, interview notes or manual sign-off confirmations are appropriate evidence for certain claims. However, when an assertion covers **all permission grants in a period**, population completeness and source systems must be verified.
 
-### 10.1. Tính toàn vẹn khác tính xác thực
+### 10.1. Integrity Differs from Authenticity
 
-Có thể tạo hash SHA-256 cho file bằng chứng sau khi thu thập, chẳng hạn dùng PowerShell:
+You can generate a SHA-256 hash for an evidence file post-collection, for example using PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath ".\privileged-users.csv"
 ```
 
-Hash giúp so sánh các lần kiểm tra nhằm phát hiện file có thay đổi **kể từ lúc tính hash**. Nó **không tự chứng minh** file được xuất từ hệ thống thật, query đúng hoặc dữ liệu ban đầu không bị thay đổi. Cần kết hợp hồ sơ nguồn, quyền hạn, cách thu thập và audit trail.
+Hashing helps compare checks to detect whether a file changed **since the hash was computed**. It **does not prove** the file came from the real system, used the right query, or that original data was unaltered. Combine hashes with source records, permissions, collection methods, and audit trails.
 
-Với yêu cầu có mức bảo đảm cao, có thể dùng chữ ký số, kho bảo vệ chống sửa/xóa hoặc cơ chế niêm phong theo quy trình. Những cơ chế này cũng phải được kiểm tra đúng phạm vi và cấu hình thực tế.
+For high-assurance needs, use digital signatures, append-only/tamper-resistant repositories, or procedural sealing. These mechanisms must likewise be verified for proper scope and actual configuration.
 
-## 11. Population: bằng chứng về “toàn bộ” trước khi chọn mẫu
+## 11. Population: Evidence of the "Whole" Before Sampling
 
-Một trong những lỗi kiểm toán phổ biến là **chọn mẫu từ tập dữ liệu chưa chắc đầy đủ**. Ví dụ, yêu cầu kiểm tra các lần cấp quyền production trong ba tháng nhưng đội cung cấp chỉ trích xuất ticket đã đóng. Các lần cấp quyền ngoài ticket hoặc ticket đang mở có thể bị loại khỏi tập, làm tỷ lệ tuân thủ trông đẹp hơn thực tế.
+One of the most common audit errors is **sampling from a dataset not verified as complete**. For instance, requesting production grants over three months yet receiving only closed tickets omits out-of-ticket grants or open tickets, artificially inflating apparent compliance.
 
-Quy trình hợp lý:
+Sound workflow:
 
-1. **Định nghĩa universe/population:** đối tượng nào *đáng lẽ phải có mặt*, dựa trên tiêu chí và kỳ.
-2. **Chọn nguồn có thẩm quyền:** change log IAM, HR event, CMDB, cloud audit hoặc danh mục kiểm soát tương ứng.
-3. **Đối chiếu nguồn:** so tổng số, ID, ngày và phạm vi với hệ thống độc lập khi hợp lý.
-4. **Kiểm tra completeness:** phân trang, filter, time window, dữ liệu đến muộn, các event bị bỏ do API limit và duplicate.
-5. **Giữ population snapshot:** lưu query, timestamp, số hàng, định nghĩa và nguồn.
-6. **Chọn mẫu có lý do:** random, trọng yếu, theo rủi ro hoặc kết hợp; ghi method và seed nếu áp dụng.
-7. **Truy vết mẫu ngược:** từ từng sample tới bản ghi nguồn và dữ liệu giải thích.
+1. **Define universe/population:** what subjects *ought to be present*, based on criteria and period.
+2. **Select authoritative source:** IAM change logs, HR events, CMDB, cloud audits, or corresponding control catalogs.
+3. **Reconcile sources:** compare totals, IDs, dates, and scope against independent systems where reasonable.
+4. **Verify completeness:** pagination, filters, time windows, late-arriving data, API-limit drops, and duplicates.
+5. **Preserve population snapshot:** save query, timestamp, row count, definition, and source.
+6. **Sample with rationale:** random, materiality-based, risk-based, or hybrid; record method and seed where applicable.
+7. **Trace samples backward:** from each sample to source records and supporting data.
 
-**Một population đầy đủ không đồng nghĩa kiểm soát hiệu quả**; nó chỉ giúp người kiểm tra có cơ sở kiểm tra. Ngược lại, một tập 10 mẫu đều đạt cũng không tự chứng minh “100% tài khoản” đều đạt.
+**A complete population does not equal an effective control**; it merely provides the basis to test. Conversely, 10 passing samples do not prove "100% of accounts" conform.
 
-### 11.1. Ví dụ kiểm tra độ phủ population
+### 11.1. Population Coverage Check Example
 
-Giả sử nguồn IAM ghi **240 thay đổi quyền privileged** trong quý, nhưng tracker phê duyệt chỉ có **228 bản ghi** đối chiếu được. Khoảng chênh **12 thay đổi** cần được làm rõ: có thể là thao tác tự động hợp lệ, dữ liệu bị lọc, ticket missing hoặc thay đổi chưa phê duyệt.
+Suppose the IAM source records **240 privileged permission changes** in the quarter, yet the approval tracker matches only **228 records**. The gap of **12 changes** must be clarified: they could be valid automation actions, filtered data, missing tickets, or unapproved changes.
 
-Không kết luận 228/228 = 100% đạt. Tỷ lệ khớp ban đầu chỉ là:
+Do not conclude 228/228 = 100% compliant. Initial match rate is:
 
 \[
 \frac{228}{240}\times100\% = 95\%
 \]
 
-Và **5% chưa đối chiếu** là tập cần xử lý, không phải tự động kết luận vi phạm. Khi đã hiểu 12 trường hợp, mới xác định trường hợp nào thuộc control, có ngoại lệ hợp lệ hay thể hiện sai lệch.
+And the **unreconciled 5%** is an item requiring investigation, not an automatic violation. Only after understanding those 12 cases can you determine which are in-control, valid exceptions, or deviations.
 
-### 11.2. Sampling có giới hạn gì?
+### 11.2. What Are the Limits of Sampling?
 
-Nếu population gồm hàng nghìn dòng, kiểm tra mẫu là cách phù hợp cho một số thủ tục. Tuy nhiên, cần công bố:
+When a population contains thousands of rows, sampling is appropriate for certain procedures. Still, disclose:
 
-- Phạm vi và kích thước population.
-- Tiêu chí chọn mẫu và cách khống chế thiên lệch.
-- Định nghĩa thế nào là một sai lệch.
-- Khả năng phát hiện sai lệch với cách chọn mẫu đã dùng.
-- Giới hạn khi suy diễn từ mẫu sang tổng thể.
+- Population scope and size.
+- Sample selection criteria and bias controls.
+- Definition of a deviation.
+- Error-detection power of the chosen sampling approach.
+- Limitations when extrapolating from sample to population.
 
-Một phép thử chọn theo rủi ro có thể ưu tiên **tài khoản privileged, hành động ngoài giờ, emergency change, log failed job**, nhưng kết quả chủ yếu phản ánh các trường hợp được chọn. Nếu muốn suy diễn theo thống kê, cần phương pháp lấy mẫu và diễn giải phù hợp, không tùy ý gọi vài mẫu được chọn bằng tay là “đại diện thống kê”.
+A risk-based test may prioritize **privileged accounts, off-hours actions, emergency changes, failed job logs**, yet results primarily reflect the chosen cases. If statistical inference is required, use valid sampling and interpretation methods rather than calling a handful of hand-picked samples "statistically representative."
 
-## 12. Chất lượng bằng chứng và tiêu chí chấp nhận
+## 12. Evidence Quality and Acceptance Criteria
 
-Một evidence item tốt thường phải đáp ứng đồng thời nhiều thuộc tính:
+A strong evidence item typically satisfies multiple attributes simultaneously:
 
-| Thuộc tính | Cách xác minh | Dấu hiệu chưa đủ |
+| Attribute | Verification Check | Insufficient Sign |
 |---|---|---|
-| **Relevance — phù hợp** | Liên hệ trực tiếp với assertion và control | Chính sách liên quan nhưng không nói đến hành vi cần kiểm tra |
-| **Completeness — đầy đủ** | Bao phủ population, period, nguồn, trường và ngoại lệ | Thiếu tenant, chỉ xuất các record thành công |
-| **Accuracy — chính xác** | Thông tin khớp nguồn, timestamp và định nghĩa | Mapping ID sai, dữ liệu bị cắt ngắn |
-| **Reliability — đáng tin** | Nguồn phù hợp, quy trình thu thập rõ, có thể kiểm chứng | Bảng nhập thủ công không có nguồn đối chiếu |
-| **Timeliness — đúng thời điểm** | Bằng chứng phản ánh mốc hoặc toàn kỳ yêu cầu | Ảnh chụp hiện tại để chứng minh quý trước |
-| **Integrity — toàn vẹn** | Có kiểm soát thay đổi, xác nhận checksum/manifest nếu cần | File bị chỉnh sau xuất nhưng không có lịch sử |
-| **Traceability — truy vết** | Có ID record, query/filter, owner và nguồn | Không thể mở lại record gốc |
-| **Confidentiality — bảo mật** | Dữ liệu được tối thiểu hóa và bảo vệ đúng quyền | File chứa token hoặc danh sách khách hàng gửi kênh công khai |
-| **Understandability — dễ hiểu** | Có glossary, schema, giải thích ký hiệu và phạm vi | Cột `status=2` không có tài liệu ý nghĩa |
+| **Relevance** | Directly tied to assertion and control | Policy mentions topic but omits tested behavior |
+| **Completeness** | Covers population, period, sources, fields, and exceptions | Missing tenant; exports only successful records |
+| **Accuracy** | Matches source, timestamps, and definitions | Wrong ID mapping; truncated data |
+| **Reliability** | Authoritative source, clear collection process, verifiable | Manual spreadsheet lacking source cross-checks |
+| **Timeliness** | Reflects requested timestamp or full period | Current snapshot used to prove last quarter |
+| **Integrity** | Change-controlled, checksum/manifest verified if needed | File edited post-export with no history |
+| **Traceability** | Includes record IDs, query/filter, owner, and source | Cannot navigate back to original record |
+| **Confidentiality** | Minimized data protected with proper permissions | File contains tokens or customer lists sent publicly |
+| **Understandability** | Includes glossary, schema, code meanings, and scope | Column `status=2` lacks documentation |
 
-Người kiểm tra có thể dùng một bảng quyết định:
+Reviewers can apply a decision table:
 
-| Tình trạng | Cách phản hồi |
+| Situation | Response |
 |---|---|
-| Đúng nguồn, đủ phạm vi, có metadata, có thể dùng | **Accept for testing**; vẫn phải thực hiện thủ tục kiểm tra |
-| Thiếu trường hoặc timestamp nhưng có thể bổ sung | **Clarification / supplementary evidence** với lý do cụ thể |
-| Không bao phủ population hoặc kỳ yêu cầu | **Reject as insufficient** hoặc chấp nhận một phần có giới hạn rõ |
-| Nguồn không truy vết được hoặc nghi đã bị sửa | **Validate provenance** và yêu cầu xuất lại độc lập |
-| Bằng chứng cho thấy kiểm soát có sai lệch | **Evidence accepted, test failed**; ghi finding/exception |
-| Hệ thống không thể cung cấp dữ liệu lịch sử | **Evidence gap / scope limitation**, đánh giá ảnh hưởng và bước tiếp theo |
-| Thu thập sẽ làm lộ dữ liệu vượt yêu cầu | **Điều chỉnh phương thức**, redaction hoặc kiểm tra tại chỗ có kiểm soát |
+| Correct source, full scope, metadata present, usable | **Accept for testing**; still must execute test procedure |
+| Missing fields or timestamps but supplementable | **Clarification / supplementary evidence** with explicit reason |
+| Fails to cover population or required period | **Reject as insufficient** or partially accept with explicit limits |
+| Untraceable source or suspected tampering | **Validate provenance** and request independent re-export |
+| Evidence reveals control deviation | **Evidence accepted, test failed**; log finding/exception |
+| System cannot produce historical data | **Evidence gap / scope limitation**; assess impact and next steps |
+| Collection would expose excessive sensitive data | **Adjust method**, redact, or perform controlled on-site inspection |
 
-Việc yêu cầu bổ sung phải **nêu cụ thể thiếu gì, vì sao cần và cách đáp ứng tối thiểu**, tránh phản hồi mơ hồ “chưa đủ bằng chứng” gây lặp vòng trao đổi.
+Supplemental requests must **state specifically what is missing, why it is needed, and the minimum acceptable response**, avoiding vague rejections like "not enough evidence" that cause endless back-and-forth.
 
-## 13. Ví dụ 1 — Evidence request cho cấp và thu hồi quyền
+## 13. Example 1 — Evidence Request for Provisioning and Revocation
 
-**Control objective:** người không còn làm việc hoặc không còn đảm nhiệm vai trò phải mất quyền truy cập theo thời hạn được chủ quy trình phê duyệt.
+**Control objective:** individuals who leave or change roles lose access within process-owner-approved deadlines.
 
-**Assertion trong kỳ:** với tất cả nhân sự thuộc sự kiện offboarding trong quý IV, quyền ứng dụng production nằm trong phạm vi đã được thu hồi theo quy tắc thời gian; sai lệch có điều tra và xử lý.
+**In-period assertion:** for all personnel in Q4 offboarding events, in-scope production application access was revoked within timing rules; deviations were investigated and resolved.
 
-Một request có thể yêu cầu:
+A request may ask for:
 
-| Item | Yêu cầu | Mục đích |
+| Item | Requirement | Purpose |
 |---|---|---|
-| **E1 — HR events** | Population người nghỉ việc/đổi vai trò: employee ID, effective time, event type, phạm vi | Định nghĩa universe từ nguồn có thẩm quyền |
-| **E2 — Access inventory** | Ánh xạ user → application/role, quyền privileged, account liên quan | Biết phải thu hồi quyền nào |
-| **E3 — Deprovisioning events** | Action, target, timestamp, status, event ID, request/ticket ID | Kiểm tra đã thực hiện và thời gian |
-| **E4 — Workflow approvals / exceptions** | Quy tắc SLA, phê duyệt ngoại lệ, thời gian và người duyệt | Đối chiếu hợp lệ và xử lý sai lệch |
-| **E5 — Monitoring / reconciliation** | Report quyền còn tồn sau offboarding, alert và ticket xử lý | Kiểm tra giám sát hoạt động liên tục |
+| **E1 — HR events** | Leaver/role-change population: employee ID, effective time, event type, scope | Defines universe from authoritative source |
+| **E2 — Access inventory** | User → application/role mapping, privileged rights, linked accounts | Identifies which permissions needed revocation |
+| **E3 — Deprovisioning events** | Action, target, timestamp, status, event ID, request/ticket ID | Verifies execution and timing |
+| **E4 — Workflow approvals / exceptions** | SLA rules, exception approvals, timestamps, and approvers | Validates legitimacy and handles deviations |
+| **E5 — Monitoring / reconciliation** | Post-offboarding lingering-access reports, alerts, and resolution tickets | Verifies continuous monitoring operates |
 
-Thủ tục kiểm tra có thể tính **độ trễ thu hồi** là thời gian từ mốc hiệu lực đã quy định đến khi quyền đã thực sự bị vô hiệu hóa, sau khi xác định các mốc tin cậy. Không được dùng thời gian đóng ticket làm thay thời gian thu hồi quyền nếu ticket có thể được đóng trước/sau sự kiện kỹ thuật.
+Testing may calculate **revocation lag** as elapsed time from defined effective timestamp to actual technical revocation once reliable timestamps are established. Never substitute ticket closure time for technical revocation time if tickets can close before or after the actual system change.
 
-Nếu có tài khoản chia sẻ hoặc tài khoản dịch vụ không ánh xạ trực tiếp với một nhân viên, request phải bổ sung cách đánh giá quyền và người chịu trách nhiệm. Không tự loại khỏi phạm vi chỉ vì mapping khó.
+For shared accounts or service accounts not mapped directly to a single employee, include how permissions and ownership are reviewed. Never drop them from scope merely because mapping is complex.
 
-## 14. Ví dụ 2 — Evidence request cho backup và khả năng restore
+## 14. Example 2 — Evidence Request for Backups and Restorability
 
-**Control objective:** dữ liệu giao dịch trọng yếu có thể khôi phục trong RTO/RPO được phê duyệt.
+**Control objective:** critical transactional data can be recovered within approved RTO/RPO.
 
-Chỉ yêu cầu lịch sử backup job là thiếu vì một job “success” không chắc restore được. Bộ evidence nên gồm:
+Requesting backup job history alone is insufficient because a "success" job might not restore cleanly. The evidence set should include:
 
-1. **BIA/requirements:** hệ thống, dữ liệu, RTO/RPO và người phê duyệt.
-2. **Backup policy/config:** phạm vi job, điểm lưu, chu kỳ, retention, bảo vệ trước xóa và quyền.
-3. **Population job trong kỳ:** các lần chạy dự kiến, thực tế, lỗi, thời gian hoàn thành, mốc dữ liệu có thể khôi phục.
-4. **Restore exercise:** dữ liệu được phục hồi, môi trường đích, thời điểm bắt đầu/kết thúc, checkpoint, bản kiểm tra tính nhất quán và kết quả nghiệp vụ.
-5. **Exception/remediation:** trường hợp job lỗi, restore test không đạt hoặc thiếu log; ticket, owner và kết quả thử lại.
+1. **BIA/requirements:** systems, data, RTO/RPO, and approvers.
+2. **Backup policy/config:** job scope, storage targets, schedule, retention, deletion protection, and permissions.
+3. **In-period job population:** scheduled runs, actual runs, failures, completion times, recoverable data checkpoints.
+4. **Restore exercises:** restored dataset, target environment, start/end times, checkpoints, consistency test records, and business validation.
+5. **Exceptions/remediation:** failed jobs, failed restore tests, or missing logs; tickets, owners, and retest results.
 
-Ví dụ diễn tập bắt đầu lúc **10:00 UTC**, dữ liệu nhất quán mới nhất phục hồi về **09:50 UTC** và nghiệp vụ hoạt động đủ năng lực lúc **12:20 UTC**. Nếu RPO yêu cầu 5 phút, RTO yêu cầu 3 giờ, thì **RPO không đạt (lùi 10 phút)** và **RTO đạt (2 giờ 20 phút)** trong phạm vi diễn tập. Request phải nêu từ đầu những timestamp và phép thử nào cần ghi để người đánh giá không phải suy ra kết quả bằng cảm tính.
+Suppose a drill starts at **10:00 UTC**, latest consistent data restores to **09:50 UTC**, and business operations resume full capacity at **12:20 UTC**. If required RPO is 5 minutes and RTO is 3 hours, then **RPO fails (10-minute lag)** and **RTO passes (2 hours 20 minutes)** within the drill scope. The request must specify upfront which timestamps and verification tests must be captured so assessors do not guess.
 
-## 15. Ví dụ 3 — Evidence request cho detection và incident response
+## 15. Example 3 — Evidence Request for Detection and Incident Response
 
-**Control objective:** cảnh báo bảo mật quan trọng được tạo, tiếp nhận và xử lý theo quy trình.
+**Control objective:** critical security alerts are generated, triaged, and handled per procedure.
 
-Bộ evidence gợi ý:
+Suggested evidence set:
 
-| Nhóm | Evidence cụ thể | Điều cần kiểm tra |
+| Group | Specific Evidence | What to Verify |
 |---|---|---|
-| **Phạm vi telemetry** | Danh mục nguồn log phải giám sát, trạng thái agent, ingest lag và gap | Có quan sát được các hệ thống mục tiêu không? |
-| **Detection rules** | Rule ID/version, trạng thái enabled, lịch thay đổi, test fixture | Rule hoạt động và có khả năng phát hiện hành vi đã xác định không? |
-| **Alert population** | Toàn bộ alert thuộc severity/scope trong kỳ, event ID, created_at | Universe đã đầy đủ, không chỉ chọn alert đã đóng |
-| **Case / triage** | Acknowledge, priority, analyst, escalation, timeline, closure reason | Triage đúng hạn và có căn cứ không? |
-| **Exceptions** | Alert lỗi, suppression, downtime, test fail, phê duyệt thay đổi | Sai lệch được ghi và xử lý thế nào? |
-| **Operational validation** | Kết quả thử end-to-end tạo sự kiện → alert → case | Trình tự thật hoạt động trong kịch bản kiểm thử không? |
+| **Telemetry scope** | Mandatory log source catalog, agent health, ingest lag, and gaps | Are target systems actually observable? |
+| **Detection rules** | Rule ID/version, enabled status, change history, test fixtures | Are rules active and capable of detecting defined behaviors? |
+| **Alert population** | All in-scope/in-severity alerts during period, event ID, `created_at` | Is universe complete, not just closed alerts? |
+| **Case / triage** | Acknowledge, priority, analyst, escalation, timeline, closure reason | Was triage timely and justified? |
+| **Exceptions** | Broken alerts, suppressions, downtime, failed tests, change approvals | How were deviations logged and handled? |
+| **Operational validation** | End-to-end test results creating event → alert → case | Does the real chain work in test scenarios? |
 
-Nếu không có cảnh báo nào trong kỳ, **“0 alerts” không tự chứng minh hệ thống an toàn hoặc rule hiệu quả**. Có thể cần bằng chứng về độ phủ nguồn, health của rule, kết quả thử có kiểm soát và các biến thể chưa được bao phủ. Request tốt được thiết kế để phân biệt **không có hành vi** với **không quan sát được hành vi**.
+If zero alerts occurred during the period, **"0 alerts" does not by itself prove the system is safe or rules are effective**. Evidence of source coverage, rule health, controlled test outputs, and uncovered variants may be required. Good requests distinguish **no malicious behavior** from **unobserved behavior**.
 
-## 16. Xử lý bằng chứng nhạy cảm và nguyên tắc tối thiểu hóa
+## 16. Handling Sensitive Evidence and Data Minimization
 
-Evidence request có thể liên quan danh tính nhân viên, dữ liệu khách hàng, thông tin nội bộ, sơ đồ mạng, cấu hình bảo mật, lỗ hổng và chứng cứ điều tra. Quy trình chia sẻ cần đáp ứng yêu cầu bảo mật và riêng tư của tổ chức.
+Evidence requests can touch employee identities, customer data, internal details, network diagrams, security configs, vulnerabilities, and investigation records. Sharing workflows must meet organizational security and privacy obligations.
 
-Các nguyên tắc:
+Principles:
 
-- **Chỉ thu thập phần cần thiết.** Ưu tiên ID, metadata, trạng thái và timestamp khi có thể kiểm chứng mà không xem nội dung nhạy cảm.
-- **Không đưa secrets** như mật khẩu, access token, private key, session cookie, connection string chứa credential hay dữ liệu nhạy cảm không liên quan vào evidence repository.
-- **Phân loại trước khi chia sẻ** và dùng kênh được phê duyệt có quyền theo vai trò; hạn chế link công khai và quyền download quá rộng.
-- **Redaction có kiểm soát:** ghi trường bị che, phương pháp và lý do. Redaction không được làm mất các trường bắt buộc để đối chiếu hoặc khiến sample không thể kiểm tra.
-- **Mã hóa và retention:** bảo vệ khi truyền/lưu, quy định thời hạn giữ và cách xóa evidence theo nghĩa vụ, xử lý hold khi có căn cứ.
-- **Tách dữ liệu nguồn và bản làm việc:** giữ provenance và bản sao kiểm tra; tránh sửa trực tiếp record gốc.
-- **Bảo đảm người đánh giá được ủy quyền.** Với dữ liệu không thể chuyển giao, cân nhắc kiểm tra tại chỗ, truy cập giới hạn thời gian, session ghi nhận hoặc attestation bổ sung theo mức rủi ro.
+- **Collect only what is necessary.** Prefer IDs, metadata, statuses, and timestamps when verification does not require inspecting sensitive payloads.
+- **Exclude secrets** such as passwords, access tokens, private keys, session cookies, connection strings with credentials, or irrelevant sensitive data from the evidence repository.
+- **Classify prior to sharing** and use approved role-restricted channels; limit public links and overly broad download permissions.
+- **Controlled redaction:** record redacted fields, method, and reason. Redaction must not strip fields required for reconciliation or render samples untestable.
+- **Encryption and retention:** protect in transit/at rest; enforce retention limits and deletion procedures per obligations, applying legal holds when warranted.
+- **Separate source data from working copies:** preserve provenance and inspection copies; avoid editing original records directly.
+- **Verify assessor authorization.** Where data cannot be transferred, consider on-site inspection, time-bound access, recorded sessions, or supplemental attestations commensurate with risk.
 
-**Redaction không phải lúc nào cũng đồng nghĩa ẩn danh.** ID giả danh vẫn có thể được liên kết ngược khi có dữ liệu bổ sung. Bởi vậy, quyền truy cập và mục đích sử dụng vẫn phải được quản lý.
+**Redaction does not always equal anonymization.** Pseudonymous IDs can still be re-linked with auxiliary data. Access permissions and usage restrictions must still be governed.
 
-Với bằng chứng liên quan điều tra hoặc khả năng dùng trong thủ tục pháp lý, quy trình bảo quản và **chain of custody** có thể cần nghiêm ngặt hơn so với bằng chứng audit vận hành thông thường. Việc áp dụng cụ thể phụ thuộc nghĩa vụ và rủi ro của trường hợp.
+For evidence tied to investigations or potential legal proceedings, preservation procedures and **chain of custody** may need stricter controls than routine operational audits. Specific application depends on obligations and case risk.
 
-## 17. Đóng gói evidence: manifest và audit trail
+## 17. Packaging Evidence: Manifests and Audit Trails
 
-Một gói evidence không nên chỉ là một thư mục nhiều file có tên như `final2_latest.csv`. Nên có **manifest** kết nối request, evidence item, nguồn, version và trạng thái kiểm tra.
+An evidence package should never be a folder full of files named `final2_latest.csv`. Include a **manifest** linking requests, evidence items, sources, versions, and inspection statuses.
 
-Ví dụ CSV mô tả (dữ liệu giả định):
+Descriptive CSV example (hypothetical data):
 
 ```csv
 request_id,item_id,file_name,source_system,exported_at_utc,period_start_utc,period_end_utc,sha256_ref
@@ -486,159 +486,159 @@ EVR-IAM-0042,E2,mfa-policies.json,idp,2026-12-02T08:10:00Z,2026-09-01T00:00:00Z,
 EVR-IAM-0042,E3,approved-exceptions.csv,grc,2026-12-02T08:20:00Z,2026-09-01T00:00:00Z,2026-12-01T00:00:00Z,hash-record-E3
 ```
 
-Trong hệ thống thực cần lưu **giá trị hash thực** nếu sử dụng checksum; `hash-record-E1` chỉ là nhãn minh họa, không phải digest SHA-256. Manifest có thể thêm người xuất, người review, query, tổng số hàng, mức phân loại, vị trí lưu, version và lịch sử thay đổi.
+In real systems, store **actual hash values** when using checksums; `hash-record-E1` is merely an illustrative label, not a SHA-256 digest. Manifests may add exporter, reviewer, query, row count, classification, storage path, version, and change history.
 
-Audit trail của request nên ghi:
+The request audit trail should record:
 
-- Ai tạo và phê duyệt request, nội dung ban đầu và những lần đổi scope.
-- Ai xác nhận, cung cấp hoặc từ chối cung cấp bằng chứng; timestamp và giải thích.
-- Bằng chứng nào được nộp lúc nào, file/version nào thay thế file nào, nguồn và phương thức thu thập.
-- Ai đã kiểm tra, điểm nào chưa đủ, request bổ sung nào và kết quả cuối.
-- Khi có finding: mã finding, mức ảnh hưởng, hành động, owner, hạn, phê duyệt và retest.
+- Who created and approved the request, initial content, and scope changes.
+- Who acknowledged, supplied, or declined to supply evidence; timestamps and explanations.
+- Which evidence was submitted when, which file/version superseded which, source, and collection method.
+- Who inspected it, what was insufficient, supplemental requests, and final outcome.
+- When findings arise: finding ID, severity, action, owner, due date, approvals, and retest.
 
-**Không ghi đè âm thầm bản đã nộp**: khi xuất lại, giữ version, lý do và liên kết, để người đánh giá có thể hiểu vì sao hai bản khác nhau.
+**Never silently overwrite prior submissions**: when re-exporting, preserve versions, reasons, and links so assessors understand why two copies differ.
 
-## 18. Tổ chức tracker để điều phối nhiều request
+## 18. Organizing a Tracker to Coordinate Multiple Requests
 
-Một tracker có thể liên kết nhiều người và nhiều đợt kiểm toán. Các trường tối thiểu:
+A tracker coordinates multiple stakeholders and audit cycles. Minimum fields:
 
-| Nhóm | Các trường |
+| Group | Fields |
 |---|---|
-| Định danh | Audit ID, request ID, control ID, priority, scope |
-| Điều phối | Requester, control owner, evidence provider, reviewer |
-| Tiến độ | Status, sent date, acknowledgement, due date, last update |
-| Evidence | Item IDs, source, version, received_at, classification, location |
-| Chất lượng | Coverage, completeness, clarification count, reviewer decision |
-| Kết quả | Test ID, pass/fail/inconclusive, finding ID |
-| Khắc phục | Remediation owner, deadline, risk decision, retest status |
-| Lịch sử | Ai sửa, lúc nào, field nào thay đổi, lý do |
+| Identification | Audit ID, request ID, control ID, priority, scope |
+| Coordination | Requester, control owner, evidence provider, reviewer |
+| Progress | Status, sent date, acknowledgement, due date, last update |
+| Evidence | Item IDs, source, version, `received_at`, classification, location |
+| Quality | Coverage, completeness, clarification count, reviewer decision |
+| Results | Test ID, pass/fail/inconclusive, finding ID |
+| Remediation | Remediation owner, deadline, risk decision, retest status |
+| History | Who edited, when, which field changed, reason |
 
-Ví dụ quy tắc vận hành:
+Example operational rules:
 
-1. Request quá hạn mà chưa nhận ack → gửi thông báo đúng người điều phối.
-2. Evidence được nộp → kiểm tra malware và bảo mật qua quy trình phù hợp trước khi mở/nhập hệ thống.
-3. Reviewer đánh dấu thiếu population → tạo clarification ghi trường thiếu và hạn.
-4. Request được accepted → giao kiểm thử; không tự động đóng finding.
-5. Finding được sửa → mở retest liên kết đến **kiểm soát và phiên bản chứng cứ mới**, không sửa kết quả lịch sử.
+1. Request overdue without acknowledgement → notify coordinating owner.
+2. Evidence submitted → run malware and security checks per procedure before opening/ingesting.
+3. Reviewer flags missing population → issue clarification specifying missing fields and deadline.
+4. Request `accepted` → route to testing; do not automatically close findings.
+5. Finding fixed → open retest linked to **new control state and evidence version**, without altering historical results.
 
-Có thể tự động hóa những bước này bằng workflow/GRC/ticketing, nhưng **quy tắc nghiệm thu phải được con người kiểm tra và được ghi rõ**. Lỗi cấu hình tự động phân loại evidence accepted có thể gây sai lệch kết quả ở quy mô lớn.
+These steps can be automated via workflow/GRC/ticketing tools, provided **acceptance rules are human-verified and documented**. Misconfigured automation marking evidence accepted can skew results at scale.
 
-## 19. Khi không có bằng chứng hoặc không thể cung cấp
+## 19. When Evidence Is Missing or Cannot Be Provided
 
-Không có bằng chứng là một tình huống cần ghi nhận trung thực, nhưng **chưa đủ để kết luận ngay kiểm soát đã không hoạt động**. Phân biệt:
+Missing evidence must be recorded candidly, yet **is not immediately enough to conclude the control failed to operate**. Distinguish:
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | Resolution |
 |---|---|---|
-| Không thực hiện kiểm soát | Không có hoạt động theo yêu cầu | Ghi sai lệch kiểm soát, đánh giá rủi ro và khắc phục |
-| Kiểm soát đã hoạt động nhưng không lưu evidence | Hoạt động có thể đã diễn ra nhưng không thể tái kiểm tra đầy đủ | Ghi evidence gap, thiết kế ghi nhận liên tục, giới hạn kết luận kỳ cũ |
-| Log đã hết retention | Dữ liệu lịch sử không còn | Xác minh chính sách retention, xem nguồn bù và ảnh hưởng assurance |
-| Không truy cập được nguồn do lỗi hệ thống | Thu thập bị chặn tạm thời | Ghi nguyên nhân, owner, lịch khôi phục/thu thập lại |
-| Dữ liệu chứa thông tin hạn chế | Không thể chia sẻ nguyên bản | Dùng redaction, remote review hoặc quy trình tiếp cận hạn chế |
-| Evidence không thuộc phạm vi | Control không áp dụng cho tài sản/quy trình được xét | Ghi căn cứ `not_applicable`, người phê duyệt, tránh bỏ qua âm thầm |
-| Không rõ owner | Thiếu trách nhiệm thu thập | Điều phối xác nhận system/control owner, escalation hợp lý |
-| Có phần evidence đã nộp | Chỉ một phần assertion được kiểm chứng | Chấp nhận có điều kiện, nêu thiếu gì và không kết luận quá phạm vi |
+| Control was not executed | Required activity did not occur | Log control deviation, assess risk, and remediate |
+| Control operated but evidence was not retained | Activity may have happened, yet cannot be fully re-verified | Record evidence gap, design continuous capture, scope out historical claim |
+| Logs expired past retention | Historical data no longer exists | Verify retention policy, check compensating sources and assurance impact |
+| Source inaccessible due to system failure | Collection temporarily blocked | Record cause, owner, recovery/re-collection schedule |
+| Data contains restricted info | Cannot share raw copy | Use redaction, remote review, or restricted inspection procedure |
+| Evidence out of scope | Control does not apply to examined asset/process | Record `not_applicable` basis, approver; avoid silent omission |
+| Unclear owner | Unassigned collection accountability | Coordinate confirming system/control owner, escalate reasonably |
+| Partial evidence submitted | Only part of assertion verified | Conditionally accept, disclose what is missing, do not conclude beyond scope |
 
-Một phản hồi “không thể cung cấp” tốt nên nêu **mục nào thiếu, vì sao, các nguồn thay thế đã kiểm tra, mức ảnh hưởng, người chịu trách nhiệm và thời điểm xem lại**. Không chế tạo dữ liệu, tự tạo biên bản lùi ngày hoặc dùng ảnh chụp hiện tại để làm như có bằng chứng lịch sử.
+A good "unable to provide" response specifies **which item is missing, why, alternative sources checked, impact level, accountable owner, and review date**. Never fabricate data, backdate minutes, or submit today's screenshot as historical evidence.
 
-### 19.1. Khi nào yêu cầu phải tạo finding?
+### 19.1. When Must a Request Trigger a Finding?
 
-Khi bằng chứng cho thấy một sai lệch so với yêu cầu kiểm soát, người đánh giá ghi **điều kiện thực tế, tiêu chí, phạm vi, nguyên nhân nếu biết, ảnh hưởng, bằng chứng và hành động cần thiết**. Khi bằng chứng thiếu, có thể ghi riêng một **assurance limitation / evidence gap**; mức độ nghiêm trọng phụ thuộc rủi ro, nghĩa vụ và khả năng xác minh qua nguồn khác.
+When evidence demonstrates a deviation from control requirements, the assessor documents **actual condition, criterion, scope, known cause, impact, evidence, and required action**. When evidence is missing, log a separate **assurance limitation / evidence gap**; severity depends on risk, obligations, and alternative verification possibilities.
 
-Không mọi request bị quá hạn đều tương đương một lỗi kỹ thuật bảo mật. Nhưng quá hạn nhiều lần, thiếu chủ sở hữu hoặc không còn khả năng xuất log kiểm tra có thể cho thấy **lỗi quy trình assurance** cần xử lý.
+Not every overdue request equals a technical security failure. However, repeated delays, missing owners, or inability to export audit logs can indicate an **assurance process failure** requiring remediation.
 
-## 20. Case study: kiểm chứng MFA của tài khoản quản trị
+## 20. Case Study: Verifying MFA for Administrative Accounts
 
-**Bối cảnh giả định:** hệ thống identity vận hành hai tenant production. Assertion là “mọi tài khoản có quyền privileged đều nằm trong phạm vi enforcement MFA theo yêu cầu được phê duyệt trong quý III/2026”.
+**Hypothetical context:** the identity system operates two production tenants. Assertion: "all accounts with privileged permissions are within MFA enforcement scope per approved requirements during Q3/2026."
 
-Reviewer ban đầu chỉ nhận một screenshot hiện tại thể hiện “Conditional Access: Enabled”. Điều này chưa đủ vì:
+The reviewer initially receives only a current screenshot showing "Conditional Access: Enabled." This is insufficient because:
 
-- Không biết policy áp dụng tới **tenant nào** và **role/nhóm nào**.
-- Không có **population** danh tính privileged trong quý.
-- Không biết policy có bị tắt hoặc sửa trong kỳ hay không.
-- Không có danh sách ngoại lệ hoặc kết quả xử lý trường hợp không áp dụng.
-- Ảnh không có phương pháp kiểm tra nào chứng minh enforcement thực tế.
+- Unclear **which tenants** and **which roles/groups** the policy covers.
+- No **population** of privileged identities during the quarter.
+- Unknown whether the policy was disabled or modified mid-period.
+- No list of exceptions or handling of non-applicable cases.
+- Screenshot provides no test proving actual enforcement.
 
-Reviewer tạo request bổ sung theo bốn item:
+The reviewer issues a supplemental request with four items:
 
-| Item | Nội dung cần cung cấp | Kết quả dự kiến kiểm tra |
+| Item | Required Content | Expected Verification |
 |---|---|---|
-| **E1** | Lịch sử privileged assignments của hai tenant trong quý | Định nghĩa population và mốc mỗi tài khoản có quyền |
-| **E2** | Policy MFA, scope, exclusion và thay đổi cấu hình trong kỳ | Xem enforcement có áp dụng cho từng đối tượng và thời gian |
-| **E3** | Audit log/monitoring phản ánh thay đổi và trạng thái policy | Phát hiện giai đoạn policy bị tắt hoặc drift |
-| **E4** | Ngoại lệ được duyệt, thời hạn và kiểm soát bù | Xác minh ngoại lệ có căn cứ, không bỏ lọt |
+| **E1** | Privileged assignment history for both tenants in the quarter | Defines population and timeframes each account held privileges |
+| **E2** | MFA policies, scope, exclusions, and in-period config changes | Verifies enforcement applies per subject and timestamp |
+| **E3** | Audit logs/monitoring reflecting policy changes and status | Detects intervals where policy was disabled or drifted |
+| **E4** | Approved exceptions, expirations, and compensating controls | Verifies exceptions are justified and none slipped through |
 
-Giả sử population được đối chiếu có **26 danh tính** đã có quyền privileged trong kỳ. Kiểm tra phát hiện **24 danh tính** nằm trong policy được enforce; một danh tính emergency có ngoại lệ được phê duyệt với kiểm soát bù, một tài khoản dịch vụ **chưa có bằng chứng** thuộc policy hay được quản lý bằng biện pháp tương đương.
+Suppose reconciled population reveals **26 identities** held privileged rights during the quarter. Inspection shows **24 identities** covered by enforced policy; one emergency identity holds an approved exception with compensating controls; one service account **lacks evidence** of policy coverage or equivalent controls.
 
-Kết luận đúng phải phân biệt:
+An accurate conclusion distinguishes:
 
-- **24 danh tính:** có bằng chứng hỗ trợ việc áp dụng theo scope đã kiểm tra.
-- **1 danh tính:** ngoại lệ hợp lệ cần được đánh giá hiệu lực, mức bảo vệ bù và điều kiện phê duyệt.
-- **1 danh tính:** evidence gap hoặc sai lệch tiềm năng cần làm rõ, không tự tuyên bố đạt.
-- **Toàn kỳ:** còn phải kiểm tra chính sách và sự thay đổi theo thời gian, không chỉ trạng thái hiện tại.
+- **24 identities:** evidence supports enforcement within inspected scope.
+- **1 identity:** valid exception requiring evaluation of effectiveness, compensating protection, and approval conditions.
+- **1 identity:** evidence gap or potential deviation requiring clarification, not automatic pass.
+- **Full period:** policy stability and in-period changes must still be verified, not just current status.
 
-Nếu control cho phép ngoại lệ có phê duyệt và biện pháp bù, reviewer có thể xem trường hợp đó phù hợp theo **tiêu chí đã được duyệt**, nhưng vẫn phải xác định tài khoản dịch vụ không bị che khuất chỉ vì cơ chế MFA người dùng không trực tiếp áp dụng được.
+If the control allows approved exceptions with compensating measures, the reviewer may treat that case as conforming under **approved criteria**, while still ensuring service accounts are not overlooked merely because human MFA does not directly apply to them.
 
-**Ý nghĩa assurance:** request đầy đủ chuyển kết luận từ “đã bật MFA” sang **“đã xác định population, đánh giá scope, theo dõi ngoại lệ và chỉ ra tài khoản chưa có bằng chứng”**. Đây là kết quả có ích dù chưa đạt trạng thái hoàn toàn tuân thủ.
+**Assurance value:** a thorough request upgrades the conclusion from "MFA is enabled" to **"population identified, scope evaluated, exceptions tracked, and unverified account flagged."** This is a valuable outcome even prior to achieving 100% compliance.
 
-## 21. Đo hiệu quả quy trình evidence request
+## 21. Measuring Evidence Request Process Effectiveness
 
-| Chỉ số | Cách hiểu | Cảnh báo khi diễn giải |
+| Metric | Interpretation | Caution When Interpreting |
 |---|---|---|
-| **On-time submission rate** | Tỷ lệ request nộp đúng hạn theo kế hoạch | Đúng hạn không có nghĩa đúng/đủ |
-| **First-pass acceptance** | Tỷ lệ evidence đủ tiêu chí ngay lần đầu | Có thể tăng giả tạo nếu tiêu chí bị hạ thấp |
-| **Clarification cycles** | Số vòng hỏi bổ sung mỗi request | Cần phân biệt request viết mơ hồ và dữ liệu nguồn thiếu |
-| **Population coverage** | Phần population xác định được, theo phạm vi thực tế | Mẫu số phải có nguồn; không suy rộng ngoài phạm vi quan sát |
-| **Evidence age / freshness** | Tuổi bằng chứng so với mốc đánh giá | Hạn thời gian khác nhau theo control |
-| **Reproducibility rate** | Tỷ lệ mẫu có thể đối chiếu lại nguồn/query | Khó áp dụng giống nhau với phỏng vấn và tài liệu thủ công |
-| **Missing-owner backlog** | Số request chưa có chủ chịu trách nhiệm | Chỉ số governance, không tự kết luận control fail |
-| **Late critical requests** | Yêu cầu trọng yếu đang quá hạn và mức ảnh hưởng | Cần ưu tiên theo rủi ro, không chỉ số ngày |
-| **Evidence gap/finding closure** | Tốc độ xử lý khoảng trống và kiểm thử lại | “Đóng ticket” khác “retest đạt” |
-| **Sensitive-data handling exceptions** | Sự kiện cung cấp evidence qua kênh sai hoặc chứa thông tin cấm | Cần khắc phục ngay theo tính nghiêm trọng |
+| **On-time submission rate** | Share of requests submitted by planned deadline | On-time does not mean accurate or complete |
+| **First-pass acceptance** | Share of evidence meeting criteria on first submission | Can be artificially inflated if criteria are weakened |
+| **Clarification cycles** | Average follow-up rounds per request | Distinguish vague requests from missing source data |
+| **Population coverage** | Share of population identified within actual scope | Denominator must be sourced; do not extrapolate beyond observed scope |
+| **Evidence age / freshness** | Age of evidence relative to evaluation timestamp | Acceptable age varies by control |
+| **Reproducibility rate** | Share of samples reconcilable back to source/query | Harder to apply uniformly to interviews and manual docs |
+| **Missing-owner backlog** | Requests lacking accountable owner | Governance metric; does not prove control failure |
+| **Late critical requests** | Overdue critical requests and their impact | Prioritize by risk, not merely days overdue |
+| **Evidence gap/finding closure** | Speed of resolving gaps and retesting | "Ticket closed" differs from "retest passed" |
+| **Sensitive-data handling exceptions** | Incidents of sending evidence via wrong channel or with banned data | Remediate promptly per severity |
 
-Không tối ưu bằng cách **giảm mọi request xuống một screenshot** để tăng first-pass acceptance. Chất lượng chương trình phải được xem qua **độ tin cậy, mức độ bao phủ và khả năng tái kiểm tra**.
+Never optimize by **reducing every request to a screenshot** to boost first-pass acceptance. Program quality must be judged by **reliability, coverage, and re-auditability**.
 
-## 22. Lỗi thường gặp và biện pháp khắc phục
+## 22. Common Pitfalls and Remedies
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| “Gửi mọi tài liệu liên quan” | Thu nhiều dữ liệu thừa, không biết đánh giá gì | Bắt đầu từ assertion và tiêu chí nghiệm thu |
-| Không xác định kỳ và scope | Evidence hiện tại bị dùng để suy ra lịch sử | Ghi thời kỳ, tenant/account, environment, UTC |
-| Chỉ xin mẫu mà không biết population | Chọn mẫu thiên lệch, bỏ sót ngoại lệ | Yêu cầu universe có nguồn và đối chiếu trước |
-| Chỉ nhận screenshot dashboard | Không chứng minh completeness hoặc kết quả bên dưới | Thêm export/query, record ID và nguồn |
-| Quên log các thay đổi chính sách | Trạng thái cuối kỳ che các giai đoạn không tuân thủ | Xin change history và kiểm tra ranh giới thời gian |
-| Không phân biệt evidence accepted và test passed | Kết luận đạt chỉ vì có file nộp | Tách workflow nhận file và thủ tục kiểm thử |
-| Redact hết trường định danh | Không thể join population, policy và exception | Thiết kế pseudonym/token map được kiểm soát nếu cần |
-| Yêu cầu cả token hoặc dữ liệu khách hàng | Rò rỉ thông tin nhạy cảm, vượt mục đích | Tối thiểu hóa, bảo mật kênh, dùng metadata |
-| Không ghi query/filter | Không tái hiện được kết quả hoặc phát hiện lọc sai | Lưu query, timestamp, exporter, source và row count |
-| Ghi đè evidence khi cập nhật | Mất lịch sử, khó giải thích thay đổi | Version hóa và manifest |
-| Coi thiếu evidence là đã thực hiện đúng | Lỗ hổng assurance bị che | Ghi gap, tìm nguồn khác, điều chỉnh kết luận |
-| Coi thiếu evidence luôn là control fail | Có thể kết luận sai bản chất | Phân biệt operational failure và evidence limitation |
-| Không gắn owner, deadline và escalation | Request tồn đọng, không ai phản hồi | Tracker và phân công rõ |
-| Chỉ đo tỷ lệ nộp đúng hạn | Bằng chứng kém chất lượng vẫn được ghi thành công | Đo cả coverage, quality và retest |
+| "Send all relevant docs" | Collects noise; unclear what to evaluate | Start from assertions and acceptance criteria |
+| Failing to specify period and scope | Current evidence used to infer history | Specify period, tenant/account, environment, UTC |
+| Requesting only samples without knowing population | Biased sampling, missed exceptions | Require sourced universe and reconcile first |
+| Accepting dashboard screenshots alone | Fails to prove completeness or underlying outcomes | Require exports/queries, record IDs, and sources |
+| Forgetting policy change history | Period-end state masks non-compliant intervals | Request change history and check time boundaries |
+| Confusing evidence accepted with test passed | Concludes compliance merely because files arrived | Separate intake workflow from test procedures |
+| Redacting all identifier fields | Cannot join population, policies, and exceptions | Design controlled pseudonym/token maps where needed |
+| Requesting tokens or raw customer data | Sensitive data exposure exceeding purpose | Minimize data, secure channels, use metadata |
+| Omitting queries/filters | Cannot reproduce results or detect faulty filtering | Store query, timestamp, exporter, source, and row count |
+| Overwriting updated evidence | Loses history, obscures changes | Version files and maintain manifests |
+| Treating missing evidence as compliant execution | Masks assurance gaps | Record gap, seek alternative sources, adjust conclusion |
+| Treating missing evidence always as control failure | May misclassify operational vs. evidence issues | Separate operational failure from evidence limitation |
+| Omitting owner, deadline, and escalation | Stalled requests with no response | Maintain tracker and explicit assignments |
+| Measuring only on-time submission | Poor-quality evidence counted as success | Measure coverage, quality, and retests |
 
-## 23. Bài thực hành: soạn evidence request cho kiểm soát thay đổi production
+## 23. Practice Exercise: Drafting an Evidence Request for Production Change Control
 
-**Bối cảnh giả định:** tổ chức yêu cầu mọi thay đổi production có tác động bảo mật phải được phê duyệt trước khi triển khai; thay đổi khẩn cấp được xử lý theo cơ chế riêng có hậu kiểm. Kiểm toán muốn đánh giá ba tháng gần nhất trên ứng dụng API và nền tảng IAM.
+**Hypothetical context:** an organization requires all security-impacting production changes to be approved prior to deployment; emergency changes follow a dedicated post-approval review mechanism. An audit aims to evaluate the past three months across the API application and IAM platform.
 
-Hãy xây một evidence request có cấu trúc:
+Build a structured evidence request:
 
-1. Xác định **control objective**, assertion và tiêu chí thành công cụ thể cho thay đổi thường và thay đổi khẩn cấp.
-2. Định nghĩa kỳ kiểm tra dưới dạng `[start, end)` theo UTC; liệt kê hệ thống nguồn và owner.
-3. Xác định **population** bằng triển khai thực tế (deployment audit/change log), tránh chỉ lấy những ticket có phê duyệt.
-4. Viết danh sách evidence items: danh mục thay đổi, deployment timestamp, người triển khai, phê duyệt, phân loại emergency, hậu kiểm và ngoại lệ.
-5. Mô tả trường cần để đối chiếu `deployment_id` ↔ `change_request_id` ↔ `approval_id` và cách xử lý lần deploy không có ticket.
-6. Chọn cách lấy mẫu, có lý do ưu tiên thay đổi privilege/IAM và thay đổi ngoài giờ; ghi giới hạn khi suy rộng kết quả.
-7. Thiết kế metadata/provenance và cách bảo vệ evidence có thể chứa cấu hình nhạy cảm.
-8. Đưa ra ít nhất bốn tiêu chí nghiệm thu: tính đầy đủ, kỳ, timestamp, khả năng tái hiện, cùng quy tắc yêu cầu bổ sung.
-9. Lập bảng kết quả cho tình huống giả định: 70 deployment từ log, chỉ 66 có ticket, 2 trong số đó là emergency đã hậu kiểm, 4 chưa đối chiếu. Nêu điều gì **chưa thể kết luận** và cần tìm thêm bằng chứng nào.
-10. Mô tả kết quả phản hồi khi một trường hợp không được phê duyệt đúng quy tắc, gồm finding, owner, action, hạn và retest.
+1. Define the **control objective**, assertion, and concrete success criteria for standard and emergency changes.
+2. Define the inspection period as `[start, end)` in UTC; list source systems and owners.
+3. Define **population** using actual deployments (deployment audit/change logs), avoiding reliance solely on approved tickets.
+4. Write the list of evidence items: change catalog, deployment timestamps, deployers, approvals, emergency flags, post-implementation reviews, and exceptions.
+5. Specify fields needed to join `deployment_id` ↔ `change_request_id` ↔ `approval_id` and how to handle deployments lacking tickets.
+6. Choose a sampling approach with rationale prioritizing privilege/IAM changes and off-hours changes; document extrapolation limits.
+7. Design metadata/provenance and protection controls for evidence that may contain sensitive configs.
+8. Define at least four acceptance criteria: completeness, period, timestamps, reproducibility, plus rules for requesting supplements.
+9. Build a results table for a hypothetical outcome: 70 deployments in logs, only 66 with tickets, 2 of which are emergency changes with post-review, and 4 unreconciled. State what remains **inconclusive** and what additional evidence to seek.
+10. Describe the response when one case lacks proper approval, including finding, owner, action, due date, and retest.
 
-**Tiêu chí đạt:** request đủ cụ thể để một kỹ sư khác xuất dữ liệu đúng phạm vi mà không phải đoán; người đánh giá có population rõ, evidence có provenance, tiêu chí kiểm tra và cơ chế xử lý ngoại lệ; kết quả phân biệt **đã nộp bằng chứng**, **đã đánh giá** và **kiểm soát đạt hay không**.
+**Passing standard:** the request is specific enough for another engineer to export the exact scope without guessing; the assessor has a clear population, evidence with provenance, inspection criteria, and exception handling; outcomes distinguish **evidence submitted**, **assessed**, and **control conforming or not**.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Một evidence request có giá trị khi biến một khẳng định kiểm soát thành **đầu vào kiểm thử cụ thể, an toàn và có thể truy vết**:
+An evidence request delivers value when it turns a control claim into **specific, safe, and traceable test inputs**:
 
-**Rủi ro/mục tiêu → control → assertion → scope + population + thời kỳ → yêu cầu bằng chứng có nguồn → kiểm tra chất lượng → thử nghiệm → kết luận có giới hạn → finding/khắc phục.**
+**Risk/objective → control → assertion → scope + population + period → sourced evidence request → quality review → testing → scoped conclusion → finding/remediation.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chất lượng evidence request quyết định chất lượng nhiều kết luận audit. Một request chính xác không bảo đảm kiểm soát luôn đạt, nhưng bảo đảm người đánh giá **biết mình đang kiểm tra điều gì, nhận chứng cứ nào, thiếu gì, và vì sao kết luận có hoặc chưa có đủ cơ sở**.
+In **SECURITY_SECURITY_ASSURANCE**, evidence request quality shapes the quality of many audit conclusions. A precise request does not guarantee controls always pass, yet ensures the assessor **knows what is being checked, what evidence was received, what is missing, and why conclusions are or are not adequately supported**.

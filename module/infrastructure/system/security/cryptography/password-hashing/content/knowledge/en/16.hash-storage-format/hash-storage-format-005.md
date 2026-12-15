@@ -1,21 +1,21 @@
 # Hash encoding
 
-**Hash encoding** là cách biểu diễn và đóng gói kết quả **password hashing** để lưu trữ, trao đổi nội bộ và xác minh về sau. Kết quả tính toán của một hàm mật mã thường là **dãy byte**; cơ sở dữ liệu hoặc thư viện xác thực lại có thể yêu cầu một **chuỗi ký tự**. Một thiết kế đúng không chỉ biến byte thành chữ: nó còn phải giữ được **thuật toán, phiên bản, tham số chi phí, salt và hash** để hệ thống có thể xác minh mật khẩu cũ và nâng cấp an toàn.
+**Hash encoding** is the way **password hashing** results are represented and packaged for storage, internal exchange, and future verification. The output of a cryptographic computation is typically a **sequence of bytes**, whereas databases or authentication libraries may require a **character string**. A sound design does not merely turn bytes into characters: it must also preserve the **algorithm, version, cost parameters, salt, and hash** so the system can verify legacy passwords and upgrade safely.
 
-Bài này thuộc chương **Định dạng lưu trữ** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu là hiểu sự khác nhau giữa *hashing*, *encoding* và *encryption*; cách đọc các định dạng Argon2id, bcrypt và những dạng lưu scrypt/PBKDF2; thực hành với API thư viện; tránh sai lệch khi lưu trong database, di trú và bảo vệ luồng đăng nhập.
+This lesson belongs to the **Hash Storage Format** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The goal is to understand the differences among *hashing*, *encoding*, and *encryption*; how to read Argon2id, bcrypt, and scrypt/PBKDF2 storage forms; practice with library APIs; and avoid mismatches during database storage, migration, and login flow protection.
 
-> **Nguyên tắc cốt lõi:** **Encoding không làm hash an toàn hơn.** Base64, hex và các cú pháp chứa ký tự `$` chỉ là cách **biểu diễn dữ liệu**. An toàn khi lưu mật khẩu đến từ **mật khẩu khó đoán, salt ngẫu nhiên riêng, thuật toán password hashing chuyên dụng và work factor phù hợp**, cộng với việc bảo vệ database và luồng xác thực.
+> **Core principle:** **Encoding does not make a hash more secure.** Base64, hex, and syntaxes containing `$` characters are merely ways to **represent data**. Security in password storage comes from **hard-to-guess passwords, unique random salts, dedicated password hashing algorithms, and appropriate work factors**, combined with database and authentication flow protection.
 
-## 1. Ba khái niệm rất dễ bị nhầm
+## 1. Three concepts very easily confused
 
-| Khái niệm | Đầu vào và đầu ra | Có thể lấy lại dữ liệu gốc không? | Ví dụ |
+| Concept | Input and output | Can the original data be recovered? | Examples |
 | --- | --- | --- | --- |
-| **Encoding** (mã hóa biểu diễn) | Byte ⇄ chuỗi theo một quy ước | **Có**, nếu giữ nguyên chuỗi hợp lệ và biết quy tắc | Hex, Base64, Base64url |
-| **Encryption** (mã hóa bảo mật) | Bản rõ + khóa + tham số → bản mã | **Có**, khi có khóa và cơ chế giải mã thích hợp | AES-GCM với nonce và quản lý khóa đúng |
-| **Cryptographic hashing** (băm mật mã) | Dữ liệu → digest | Không có thao tác giải ngược chuẩn | SHA-256, MD5 |
-| **Password hashing/KDF** | Mật khẩu + salt + work factor → kết quả dẫn xuất | Không giải ngược; xác minh bằng cách thử một mật khẩu ứng viên | Argon2id, scrypt, bcrypt, PBKDF2-HMAC |
+| **Encoding** (representational encoding) | Bytes ⇄ string per a convention | **Yes**, if the valid string is preserved and the rule is known | Hex, Base64, Base64url |
+| **Encryption** (confidentiality encryption) | Plaintext + key + parameters → ciphertext | **Yes**, given the key and proper decryption mechanism | AES-GCM with proper nonce and key management |
+| **Cryptographic hashing** | Data → digest | No standard inverse operation | SHA-256, MD5 |
+| **Password hashing/KDF** | Password + salt + work factor → derived output | Not reversed; verified by testing a candidate password | Argon2id, scrypt, bcrypt, PBKDF2-HMAC |
 
-Một dãy byte `digest` có thể được mã hóa thành chuỗi hex:
+A byte sequence `digest` can be encoded into a hex string:
 
 ```text
 digest bytes:       0x0a 0xff 0x20
@@ -23,74 +23,74 @@ hex encoding:       0aff20
 Base64 encoding:    Cv8g
 ```
 
-Hai chuỗi `0aff20` và `Cv8g` chỉ là **hai cách hiển thị cùng ba byte**. Không có mật khẩu nào được bảo vệ thêm nhờ chọn cách hiển thị dài hoặc khó đọc hơn. Nếu dữ liệu lưu chứa hash mật khẩu bị đánh cắp, đối thủ có thể giải mã phần biểu diễn này để tiếp tục đoán mật khẩu ngoại tuyến.
+The two strings `0aff20` and `Cv8g` are simply **two ways of displaying the same three bytes**. No password receives extra protection by choosing a longer or harder-to-read display format. If stored password hash data is stolen, an adversary can decode this representation layer and proceed with offline password guessing.
 
-**Lưu ý về từ “hash encoding”:** trong ngữ cảnh password storage, thuật ngữ này đôi khi được dùng để chỉ **toàn bộ chuỗi hash tự mô tả**, không chỉ hex/Base64 của digest. Hai tầng này cần được phân biệt:
+**Note on the term “hash encoding”:** in password storage contexts, this term is sometimes used to refer to the **entire self-describing hash string**, not just the hex/Base64 encoding of the digest. These two layers should be distinguished:
 
-1. **Byte-to-text encoding:** biến salt và digest từ byte sang ký tự.
-2. **Serialization/record format:** gói thuật toán, tham số, salt và digest vào một cấu trúc có thể lưu và kiểm tra về sau.
+1. **Byte-to-text encoding:** converting salt and digest from bytes into characters.
+2. **Serialization/record format:** packaging the algorithm, parameters, salt, and digest into a structure that can be stored and checked later.
 
-## 2. Vì sao không chỉ lưu phần digest?
+## 2. Why not store only the digest?
 
-Giả sử một người đăng ký bằng Argon2id. Để xác minh chính xác sau một năm, hệ thống cần biết **đã tạo hash bằng công thức nào**, với **salt và tham số nào**. Nếu chỉ lưu 32 byte kết quả, nhiều thông tin quan trọng có thể bị mất.
+Suppose a user registers with Argon2id. To verify accurately a year later, the system needs to know **which formula created the hash**, with **which salt and parameters**. If only the 32 output bytes are stored, critical information is lost.
 
 ```text
-Không đủ thông tin:
-  users.password_hash = <chỉ digest>
+Insufficient information:
+  users.password_hash = <digest only>
 
-Thông tin cần thiết cho mỗi bản ghi:
+Information required for each record:
   algorithm          = argon2id
   algorithm_version  = ...
   parameters         = memory cost, time cost, parallelism
-  salt               = dãy byte sinh ngẫu nhiên khi tạo hash
-  digest             = kết quả băm tương ứng
-  format_version     = phiên bản schema khi cần
+  salt               = randomly generated byte sequence at hash creation
+  digest             = corresponding hash output
+  format_version     = schema version when needed
 ```
 
-Đối với một thuật toán, có thể lưu các trường này trong **một chuỗi đã chuẩn hóa** hoặc **những cột riêng có schema rõ ràng**. Điều quan trọng là phải giữ nguyên đủ thông tin và xác định chính xác cách giải mã.
+For an algorithm, these fields can be stored in a **standardized string** or in **separate columns with an explicit schema**. What matters is preserving all required information and precisely specifying how to decode it.
 
-### Một bản ghi xác thực điển hình
+### A typical authentication record
 
-| Thành phần | Ý nghĩa | Có cần giữ bí mật? | Có cần để verify/rehash? |
+| Component | Meaning | Must be kept secret? | Needed for verify/rehash? |
 | --- | --- | --- | --- |
-| Định danh thuật toán | Chẳng hạn Argon2id hoặc scrypt | Không | Có |
-| Phiên bản thuật toán/format | Phân biệt biến thể/serialization nếu có | Không | Có khi định dạng hỗ trợ |
-| Tham số chi phí | Argon2id: `m,t,p`; scrypt: `N,r,p`; bcrypt: `cost`; PBKDF2: iterations/PRF | Không | Có |
-| Salt | Giá trị ngẫu nhiên riêng cho lần tạo hash | **Không** | Có |
-| Digest/hash | Kết quả password hashing | Không phải bản rõ, nhưng cần bảo vệ truy cập | Có |
-| Pepper (nếu áp dụng) | Bí mật bổ sung theo thiết kế được đánh giá | **Có** | Có thể cần theo giao thức, nhưng **không lưu chung với DB hash** |
+| Algorithm identifier | Such as Argon2id or scrypt | No | Yes |
+| Algorithm/format version | Distinguishes variant/serialization if present | No | Yes when supported by the format |
+| Cost parameters | Argon2id: `m,t,p`; scrypt: `N,r,p`; bcrypt: `cost`; PBKDF2: iterations/PRF | No | Yes |
+| Salt | Unique random value for that hash creation | **No** | Yes |
+| Digest/hash | Password hashing output | Not plaintext, yet requires access protection | Yes |
+| Pepper (if applied) | Additional secret per a reviewed design | **Yes** | May be needed per protocol, but **never store alongside the hash DB** |
 
-Không nên thêm mật khẩu bản rõ, mật khẩu đã mã hóa có thể giải ngược hoặc token đăng nhập vào bản ghi hash. **Salt công khai** là một đặc tính bình thường; **hash không phải dữ liệu vô hại** vì người lấy được nó có thể thực hiện tấn công đoán mật khẩu ngoại tuyến.
+Do not add plaintext passwords, decryptable encrypted passwords, or login tokens to the hash record. A **public salt** is normal; a **hash is not harmless data** because anyone who obtains it can mount an offline password guessing attack.
 
-## 3. Những dạng biểu diễn byte thường gặp
+## 3. Common byte representations
 
 ### 3.1. Hex
 
-Mỗi byte được biểu diễn bằng hai ký tự thuộc `0–9` và `a–f`; ví dụ `b"\x01\xab"` trở thành `01ab`. Ưu điểm là đơn giản, dễ quan sát trong công cụ debug. Nhược điểm là kích thước text **gấp đôi** số byte.
+Each byte is represented by two characters from `0–9` and `a–f`; for instance, `b"\x01\xab"` becomes `01ab`. The advantage is simplicity and readability in debugging tools. The drawback is that the text size is **twice** the byte count.
 
-Nếu 32 byte digest được chuyển sang hex, nó thành 64 ký tự, **không có nghĩa** kết quả chứa 64 byte dữ liệu mới. Chuỗi hex có thể viết chữ hoa hoặc chữ thường; cần quy ước rõ cách chuẩn hóa nếu dùng định dạng tự thiết kế.
+If a 32-byte digest is converted to hex, it becomes 64 characters, which **does not mean** the result holds 64 bytes of new data. Hex strings can be uppercase or lowercase; establish a clear normalization convention if designing a custom format.
 
 ### 3.2. Base64
 
-Base64 biểu diễn dữ liệu nhị phân bằng một bảng 64 ký tự; chuỗi có thể chứa `+`, `/` và dấu `=` dùng để padding tùy biến thể. Nó thường ngắn hơn hex cho cùng dữ liệu, nhưng **không mã hóa bảo mật**.
+Base64 represents binary data using a 64-character table; strings may contain `+`, `/`, and `=` used for padding depending on the variant. It is generally shorter than hex for the same data, but **provides no security encryption**.
 
-Ví dụ 16 byte salt thường thành **24 ký tự Base64 có padding**; 32 byte digest thường thành **44 ký tự Base64 có padding**. Độ dài biểu diễn có thể thay đổi tùy việc bỏ padding hoặc chọn bảng ký tự khác.
+For example, a 16-byte salt typically becomes **24 padded Base64 characters**; a 32-byte digest typically becomes **44 padded Base64 characters**. Encoded length varies depending on whether padding is omitted or a different alphabet is chosen.
 
-### 3.3. Base64url và các biến thể chuyên dụng
+### 3.3. Base64url and specialized variants
 
-**Base64url** thay một số ký tự để phù hợp hơn với URL hoặc JSON token; việc có bỏ dấu `=` cuối chuỗi hay không phụ thuộc giao thức. **bcrypt dùng bảng ký tự Base64 riêng** trong encoding của nó; không thể mặc định dùng hàm Base64 tiêu chuẩn để giải mã một đoạn bcrypt.
+**Base64url** swaps certain characters to better fit URLs or JSON tokens; whether trailing `=` padding is dropped depends on the protocol. **bcrypt uses its own Base64 character table** in its encoding; you cannot assume a standard Base64 function can decode a bcrypt segment.
 
-Trong các chuỗi **PHC** của Argon2, các trường salt/hash thường được biểu diễn bằng Base64 **không padding** theo quy ước format; không tự thêm hoặc xóa ký tự để “sửa lỗi” nếu chưa hiểu parser của thư viện. Chọn đúng **định dạng của thư viện đang dùng**, không suy đoán theo tên chung “Base64”.
+In Argon2 **PHC** strings, salt and hash fields are typically encoded in **unpadded** Base64 per the format convention; do not manually add or remove characters to “fix errors” without understanding the library's parser. Pick the exact **format of the library in use**, rather than guessing from the generic label “Base64”.
 
-| Dạng | Giải mã lại byte gốc được không? | Điểm cần chú ý |
+| Form | Decodable back to original bytes? | Key points |
 | --- | --- | --- |
-| Hex | Có | Dùng hai ký tự cho mỗi byte; khác biệt chữ hoa/chữ thường khi lưu text |
-| Base64 chuẩn | Có | `+`, `/`, padding `=` tùy trường hợp |
-| Base64url | Có | `-`, `_` và quy tắc padding có thể khác |
-| bcrypt custom Base64 | Có khi theo **đúng parser bcrypt** | Không thay bằng Base64 tiêu chuẩn |
-| PHC encoded field | Có khi theo **đúng format thư viện** | Cần bảo toàn thuật toán/phiên bản và cấu trúc toàn chuỗi |
+| Hex | Yes | Uses two characters per byte; uppercase/lowercase differences in text storage |
+| Standard Base64 | Yes | `+`, `/`, optional `=` padding |
+| Base64url | Yes | `-`, `_`, and padding rules may differ |
+| bcrypt custom Base64 | Yes when using the **exact bcrypt parser** | Do not substitute standard Base64 |
+| PHC encoded field | Yes when using the **exact library format** | Must preserve algorithm/version and overall string structure |
 
-### 3.4. Ví dụ Python: round-trip, không có bí mật thực
+### 3.4. Python example: round-trip, no real secrecy
 
 ```python
 import base64
@@ -107,55 +107,55 @@ assert hex_text == "01abfe00"
 assert b64_text == "Aav+AA=="
 ```
 
-Lời gọi `decode` biến chuỗi trở lại **byte đã có**, không “giải mã mật khẩu”. Dùng `validate=True` với Base64 chuẩn giúp phát hiện nhiều loại ký tự không hợp lệ thay vì âm thầm bỏ qua.
+Calling `decode` turns the string back into **existing bytes**, not “decrypting a password”. Using `validate=True` with standard Base64 catches many invalid characters instead of silently ignoring them.
 
-## 4. PHC string: một ví dụ về định dạng hash tự mô tả
+## 4. PHC string: an example of a self-describing hash format
 
-Nhiều thư viện Argon2 trả về chuỗi theo **PHC string format**. Một giá trị minh họa:
+Many Argon2 libraries return a string in the **PHC string format**. An illustrative value:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ```
 
-**Đây chỉ là sơ đồ cấu trúc**, không phải hash thực để đưa vào hàm verify. Các phần thường có ý nghĩa:
+**This is only a structural diagram**, not a real hash to pass to a verify function. The segments typically mean:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `$argon2id` | Định danh biến thể Argon2id |
-| `$v=19` | Mã phiên bản thuật toán thường gặp |
-| `$m=65536,t=3,p=1` | Bộ nhớ 65.536 KiB (64 MiB), số lượt 3, parallelism 1 |
-| `$<salt-base64>` | Salt đã dùng khi tạo hash; thường ở dạng Base64 không padding |
-| `$<hash-base64>` | Kết quả dẫn xuất của cùng mật khẩu/salt/tham số |
+| `$argon2id` | Argon2id variant identifier |
+| `$v=19` | Common algorithm version code |
+| `$m=65536,t=3,p=1` | 65,536 KiB memory (64 MiB), 3 passes, parallelism 1 |
+| `$<salt-base64>` | Salt used when creating the hash; typically unpadded Base64 |
+| `$<hash-base64>` | Derived output for that password/salt/parameter combination |
 
-**Không lưu riêng đoạn cuối sau dấu `$` rồi bỏ các phần trước.** Nếu lưu nguyên chuỗi do thư viện trả về, khi xác minh hệ thống có thể biết hash đó dùng tham số gì, kể cả khi phiên bản thư viện hoặc chính sách hiện tại đã thay đổi.
+**Do not slice off and store only the final segment after `$`, discarding the preceding parts.** By storing the exact string returned by the library, the system can tell during verification which parameters that hash used, even when the library version or current policy has changed.
 
-### 4.1. PHC không đồng nghĩa Base64 của toàn chuỗi
+### 4.1. PHC does not mean Base64 of the entire string
 
-Chuỗi PHC bao gồm **ký tự phân tách và metadata dạng văn bản**, chứ không chỉ một bản Base64 của digest. Khi bạn đem toàn chuỗi PHC đi Base64 thêm lần nữa, điều đó chỉ tạo một **lớp encoding bên ngoài không cần thiết**. Nó không làm tăng mức bảo mật và gây phức tạp khi truy vấn/di trú. Nếu phải encode để vận chuyển qua một kênh đặc biệt, cần định nghĩa giao thức rõ và giải mã đối xứng trước khi verify.
+A PHC string includes **delimiters and text metadata**, not merely a Base64 encoding of a digest. Base64-encoding the entire PHC string a second time just adds an **unnecessary outer encoding layer**. It adds no security and complicates querying and migration. If encoding is required to traverse a special transport channel, define the protocol explicitly and decode symmetrically before verification.
 
-### 4.2. PHC không phải định dạng phổ quát cho mọi thuật toán
+### 4.2. PHC is not a universal format for every algorithm
 
-Không nên ép mọi loại hash vào cùng một parser Argon2. Dù các chuỗi có dấu `$`, ngữ pháp, bảng ký tự và ý nghĩa tham số có thể khác nhau. Dựa vào **API xác minh tương ứng với thuật toán cụ thể**, được quản lý bằng danh sách format cho phép.
+Do not force every hash type into the same Argon2 parser. Even when strings contain `$` signs, grammars, character alphabets, and parameter meanings differ. Rely on the **verification API corresponding to the specific algorithm**, governed by an allowlist of permitted formats.
 
-## 5. Các định dạng hash của những thuật toán khác
+## 5. Hash formats of other algorithms
 
 ### 5.1. bcrypt
 
-Một chuỗi bcrypt thường có hình thức:
+A bcrypt string typically looks like:
 
 ```text
-$2b$12$<22-ký-tự-salt><31-ký-tự-hash>
+$2b$12$<22-char-salt><31-char-hash>
 ```
 
-Đây là cách minh họa cấu trúc: `2b` là một định danh phiên bản phổ biến, `12` là cost, tiếp đến là các ký tự salt và hash được mã hóa theo quy ước của bcrypt. Chuỗi bcrypt hoàn chỉnh thường dài **60 ký tự** đối với những biến thể thông dụng.
+This illustrates the structure: `2b` is a common version identifier, `12` is the cost, followed by the salt and hash characters encoded per bcrypt's convention. A complete bcrypt string is typically **60 characters** long for common variants.
 
-Đừng tách 22 ký tự salt và 31 ký tự digest rồi đưa vào decoder Base64 chuẩn của Python: bcrypt sử dụng **bảng ký tự riêng** và cách đóng gói theo đặc tả/triển khai. Hãy để thư viện bcrypt làm việc với **toàn chuỗi**. Ngoài encoding, cần chú ý rằng nhiều triển khai bcrypt có giới hạn đầu vào khoảng **72 byte**, không phải 72 ký tự Unicode.
+Do not extract the 22 salt characters and 31 digest characters and pass them to Python's standard Base64 decoder: bcrypt uses a **custom character set** and packing specified by its implementation. Let the bcrypt library operate on the **entire string**. Beyond encoding, note that many bcrypt implementations have an input limit of about **72 bytes**, not 72 Unicode characters.
 
 ### 5.2. scrypt
 
-scrypt là thuật toán có tham số `N, r, p`, salt và độ dài đầu ra, nhưng **không phải tất cả thư viện scrypt đều trả một chuỗi chung giống nhau**. Ví dụ `hashlib.scrypt` trong Python trả về **byte dẫn xuất**, không tự sinh salt hoặc tự lưu `N/r/p`.
+scrypt is an algorithm with parameters `N, r, p`, a salt, and an output length, yet **not all scrypt libraries return the same unified string**. For example, Python's `hashlib.scrypt` returns **derived bytes** without generating a salt or storing `N/r/p`.
 
-Một ứng dụng có thể lưu record được phiên bản hóa (ví dụ mô tả, **không phải định dạng chuẩn liên hệ thống**):
+An application can store a versioned record (descriptive example, **not a cross-system standard format**):
 
 ```json
 {
@@ -165,38 +165,38 @@ Một ứng dụng có thể lưu record được phiên bản hóa (ví dụ m�
   "r": 8,
   "p": 1,
   "dklen": 32,
-  "salt_b64": "<base64-của-salt>",
-  "hash_b64": "<base64-của-digest>"
+  "salt_b64": "<base64-of-salt>",
+  "hash_b64": "<base64-of-digest>"
 }
 ```
 
-Khi thiết kế format mới, cần xác định encoding, phiên bản, giới hạn giá trị các tham số, so sánh digest và chính sách rehash; ưu tiên một framework/thư viện được duy trì có định dạng rõ ràng thay vì tự sáng tạo cú pháp không kiểm thử.
+When designing a new format, specify encoding, version, parameter bounds, digest comparison, and rehash policy; prefer a maintained framework/library with a clear format over inventing an untested syntax.
 
 ### 5.3. PBKDF2-HMAC
 
-PBKDF2 cần biết **hàm PRF** (ví dụ HMAC-SHA-256), **số vòng lặp**, **salt** và **độ dài digest**. Một số framework, chẳng hạn Django, dùng format riêng với các trường như:
+PBKDF2 requires knowing the **PRF** (e.g., HMAC-SHA-256), **iteration count**, **salt**, and **digest length**. Some frameworks, such as Django, use a dedicated format with fields like:
 
 ```text
 pbkdf2_sha256$<iterations>$<salt>$<hash>
 ```
 
-Các thành phần minh họa này là format **framework-specific**, không phải một chuỗi chuẩn bắt buộc cho mọi hệ thống PBKDF2. Đừng giả định mọi trường `salt` đều là Base64: trong một số framework salt vốn là chuỗi ký tự được sinh theo quy tắc riêng.
+These illustrative components are a **framework-specific** format, not a mandatory standard string across all PBKDF2 systems. Do not assume every `salt` field is Base64: in some frameworks, the salt is a character string generated by custom rules.
 
-### 5.4. Bảng đối chiếu format
+### 5.4. Format comparison table
 
-| Thuật toán | Chuỗi/record thường gặp | Thông tin cần giữ | Cách xác minh |
+| Algorithm | Common string/record | Information to retain | How to verify |
 | --- | --- | --- | --- |
-| Argon2id | PHC string `$argon2id$...` | Phiên bản, `m/t/p`, salt, hash | `PasswordHasher.verify` hoặc tương đương |
-| bcrypt | `$2b$...` và các phiên bản được thư viện hỗ trợ | Identifier, cost, salt/hash dạng bcrypt | API bcrypt hoặc framework tương ứng |
-| scrypt | Chuỗi riêng của thư viện hoặc cột/JSON có phiên bản | `N/r/p`, salt, `dklen`, digest | API scrypt + parser/verify đã được kiểm thử |
-| PBKDF2-HMAC | Format framework hoặc record có metadata | PRF, iterations, salt, digest | Framework verify hoặc PBKDF2 + so sánh thích hợp |
-| MD5/SHA-256 thuần | Có thể chỉ hex digest | Không đủ thành phần bảo vệ mật khẩu hiện đại | **Chỉ xử lý trong luồng di trú legacy được kiểm soát** |
+| Argon2id | PHC string `$argon2id$...` | Version, `m/t/p`, salt, hash | `PasswordHasher.verify` or equivalent |
+| bcrypt | `$2b$...` and library-supported versions | Identifier, cost, bcrypt-encoded salt/hash | bcrypt API or framework equivalent |
+| scrypt | Library-specific string or versioned columns/JSON | `N/r/p`, salt, `dklen`, digest | scrypt API + tested parser/verifier |
+| PBKDF2-HMAC | Framework format or metadata-bearing record | PRF, iterations, salt, digest | Framework verify or PBKDF2 + proper comparison |
+| Plain MD5/SHA-256 | Possibly hex digest only | Lacks components for modern password protection | **Handle only inside a controlled legacy migration flow** |
 
-Không nên phân loại thuật toán **chỉ bằng độ dài hash**: chuỗi 32 hex không chứng minh chắc chắn là MD5, 64 hex không chứng minh PBKDF2 hay SHA-256 thuần, và bản ghi bị cắt ngắn có thể đánh lừa parser. Định dạng cần có **định danh và phiên bản đã xác nhận**.
+Do not classify algorithms **by hash length alone**: a 32-char hex string does not prove MD5, 64 hex chars do not prove PBKDF2 or plain SHA-256, and truncated records can fool a parser. The format must carry a **confirmed identifier and version**.
 
-## 6. Thực hành với thư viện Argon2id: giữ nguyên encoded hash
+## 6. Practicing with an Argon2id library: keeping the encoded hash intact
 
-Ví dụ Python sử dụng `argon2-cffi` (`python -m pip install argon2-cffi`). Các tham số chỉ **minh họa**, cần benchmark trước khi sử dụng trong production.
+Python example using `argon2-cffi` (`python -m pip install argon2-cffi`). Parameters are **illustrative only** and must be benchmarked before production use.
 
 ```python
 from argon2 import PasswordHasher
@@ -206,16 +206,16 @@ from argon2.low_level import Type
 
 policy = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: 64 MiB cho một phép băm
+    memory_cost=65536,  # KiB: 64 MiB per hash operation
     time_cost=3,
     parallelism=1,
-    salt_len=16,        # byte
-    hash_len=32,        # byte
+    salt_len=16,        # bytes
+    hash_len=32,        # bytes
 )
 
 
 def create_encoded_hash(password: str) -> str:
-    # API tạo salt mới và tự đóng gói format PHC.
+    # API generates a new salt and packages the PHC format automatically.
     return policy.hash(password)
 
 
@@ -232,17 +232,17 @@ encoded_b = create_encoded_hash(example)
 
 assert encoded_a.startswith("$argon2id$")
 assert encoded_b.startswith("$argon2id$")
-assert encoded_a != encoded_b  # salt ngẫu nhiên mới
+assert encoded_a != encoded_b  # fresh random salt
 assert verify_encoded_hash(example, encoded_a)
 assert verify_encoded_hash(example, encoded_b)
 assert not verify_encoded_hash("different", encoded_a)
 ```
 
-Trong thực tế, hãy lưu nguyên `encoded_a` (hoặc `encoded_b`) dưới dạng text không bị biến đổi. Khi xác minh **không tạo salt mới** và **không gọi `hash(password)` rồi so sánh hai chuỗi**: hash mới khác vì salt mới. Hàm `verify` trích xuất đúng salt/tham số từ chuỗi đã lưu để thử ứng viên.
+In practice, store `encoded_a` (or `encoded_b`) verbatim as unmodified text. During verification, **do not generate a new salt** and **do not call `hash(password)` to compare two strings**: a new hash differs because of its new salt. The `verify` function extracts the exact salt/parameters from the stored string to test the candidate.
 
-**Không** xuất giá trị thật của `encoded_a` ra log/tracing/analytics để chứng minh code chạy. Hash đã encode vẫn là đầu vào cho cracking ngoại tuyến nếu bị sao chép. Chỉ cần kiểm tra thuộc tính và kết quả verify bằng dữ liệu giả.
+**Never** emit real values of `encoded_a` into logs/tracing/analytics to prove code works. An encoded hash remains input for offline cracking if copied. Test properties and verification outcomes using dummy data only.
 
-### 6.1. Rehash khi chính sách đã thay đổi
+### 6.1. Rehashing when policy changes
 
 ```python
 def verify_and_plan_rehash(
@@ -254,18 +254,18 @@ def verify_and_plan_rehash(
         return False, None
 
     if policy.check_needs_rehash(stored):
-        # Tạo salt mới và encoded hash với tham số hiện tại.
+        # Generate a new salt and encoded hash with current parameters.
         return True, policy.hash(password)
     return True, None
 ```
 
-Không sửa `m/t/p` **ngay trên chuỗi đã lưu** để nâng chi phí; hash cũ được tính bằng các tham số cũ, nên thay metadata làm phép verify thất bại. Cần xác minh bằng salt/tham số cũ, rồi tạo hash mới từ **mật khẩu vừa xác minh đúng**. Khi ghi vào DB, nên dùng **compare-and-swap**: chỉ cập nhật nếu hash hiện còn bằng chuỗi đã đọc, tránh ghi đè lần đổi mật khẩu ở request song song.
+Do not edit `m/t/p` **in place on the stored string** to raise the cost; the old hash was computed with the old parameters, so altering metadata breaks verification. You must verify with the stored salt/parameters, then generate a new hash from the **newly verified password**. When writing to the DB, use **compare-and-swap**: update only if the current hash still matches the read string, avoiding overwriting a password change from a concurrent request.
 
-`check_needs_rehash` của `argon2-cffi` dành cho hash Argon2 tương thích mà thư viện hỗ trợ; **không dùng nó để xác minh bcrypt, scrypt hoặc PBKDF2**. Để di trú đa thuật toán, cần điều phối verifier theo định dạng được phép, sau đó hash mới bằng thuật toán hiện hành.
+`argon2-cffi`'s `check_needs_rehash` applies to compatible Argon2 hashes supported by the library; **do not use it to verify bcrypt, scrypt, or PBKDF2**. For multi-algorithm migration, dispatch the verifier by allowed format, then compute a new hash with the current algorithm.
 
-## 7. Nếu thư viện chỉ trả byte: record có phiên bản và Base64
+## 7. When a library returns only bytes: versioned records and Base64
 
-Trường hợp phải dùng API dẫn xuất byte như `hashlib.pbkdf2_hmac`, ứng dụng cần tự lưu metadata. Ví dụ dưới đây minh họa **cách encoding và xác minh nhất quán**, không khuyến khích tự xây một framework password hashing mới.
+When forced to use a byte-derivation API like `hashlib.pbkdf2_hmac`, the application must store metadata itself. The example below illustrates **consistent encoding and verification**, not an endorsement of building a custom password hashing framework from scratch.
 
 ```python
 import base64
@@ -274,7 +274,7 @@ import hmac
 import secrets
 
 
-# CHỈ LÀ VÍ DỤ CHO BÀI HỌC, không phải mức bảo mật khuyến nghị.
+# LESSON EXAMPLE ONLY, not a recommended security level.
 CURRENT_ITERATIONS = 600_000
 VALID_LEGACY_ITERATIONS = {400_000, 600_000}
 SALT_BYTES = 16
@@ -320,7 +320,7 @@ def verify_record(password: str, record: dict[str, object]) -> bool:
             return False
 
         iterations = record.get("iterations")
-        # Chặn giá trị không hợp lệ hoặc gây DoS; không ép kiểu tự do.
+        # Reject invalid or DoS-inducing values; do not coerce types loosely.
         if type(iterations) is not int:
             return False
         if iterations not in VALID_LEGACY_ITERATIONS:
@@ -348,180 +348,180 @@ assert verify_record("only-demo-secret", demo)
 assert not verify_record("incorrect", demo)
 ```
 
-Đoạn code dùng **hai chính sách iterations được phép** để minh họa rằng verifier có thể hỗ trợ format cũ khi di trú nhưng không chấp nhận bất kỳ con số nào. Các số minh họa **không phải hướng dẫn tham số chuẩn hiện hành**. Với hệ thống thật, cần dựa vào hướng dẫn cập nhật, benchmark CPU/RAM/độ trễ, kiểm soát phiên bản và ưu tiên API password hashing cấp cao.
+The code uses **two permitted iteration policies** to illustrate that a verifier can support legacy formats during migration without accepting arbitrary numbers. The illustrative numbers **are not current parameter guidance**. In real systems, rely on updated guidance, CPU/RAM/latency benchmarks, version control, and prefer high-level password hashing APIs.
 
-Phần code cũng cố ý giới hạn kích thước chuỗi Base64 trước khi decode, kiểm tra độ dài đầu ra và dùng `hmac.compare_digest`. Chúng bảo vệ khỏi một số lỗi xử lý record, nhưng **không thay thế** việc bảo vệ tính toàn vẹn dữ liệu trong DB hoặc kiểm soát tấn công trực tuyến.
+The snippet also intentionally caps Base64 string lengths before decoding, validates output lengths, and uses `hmac.compare_digest`. These protect against certain record-handling bugs, but **do not replace** protecting DB data integrity or controlling online attacks.
 
-### 7.1. Dấu hiệu không nên tự viết parser
+### 7.1. Signs you should not write your own parser
 
-Nếu một thư viện có sẵn `verify(encoded_hash, password)`, đừng tách chuỗi bằng `split("$")` rồi dùng decoder Base64 của riêng mình. Những định dạng như bcrypt có bảng ký tự và quy tắc độc lập; Argon2 có version, tham số, các biến thể và encoding được thư viện định nghĩa. Parser tự viết dễ dẫn đến sai lệch Unicode, bypass policy, lỗi do input bị cắt ngắn hoặc chi phí tài nguyên không kiểm soát.
+If a library provides `verify(encoded_hash, password)`, do not split strings on `split("$")` and apply your own Base64 decoder. Formats like bcrypt have independent alphabets and rules; Argon2 has library-defined versions, parameters, variants, and encodings. Hand-rolled parsers easily lead to Unicode mismatches, policy bypasses, truncated-input bugs, or uncontrolled resource consumption.
 
-Ví dụ PBKDF2 ở trên mang tính giáo dục cho trường hợp **API thấp không có record format**. Trong ứng dụng sản xuất, một wrapper/framework được duy trì thường giúp giảm lỗi và nâng cấp dễ hơn.
+The PBKDF2 example above is pedagogical for a **low-level API without a record format**. In production applications, a maintained wrapper/framework generally reduces bugs and simplifies upgrades.
 
-## 8. Các lỗi lưu trữ khiến encoded hash không còn đúng
+## 8. Storage bugs that corrupt encoded hashes
 
-Encoding còn là **vấn đề độ bền dữ liệu và toàn vẹn**. Chọn thuật toán đúng nhưng lưu chuỗi sai vẫn có thể làm người dùng không thể đăng nhập hoặc tạo rủi ro bảo mật.
+Encoding is also a **data durability and integrity issue**. Picking the right algorithm while storing strings improperly can still lock users out or create security risks.
 
-| Lỗi lưu trữ | Hậu quả | Cách phòng tránh |
+| Storage bug | Consequence | Prevention |
 | --- | --- | --- |
-| Cột DB quá ngắn | Chuỗi hash bị cắt, mất tham số hoặc digest; xác minh thất bại | Dành dung lượng cột đủ cho các format hiện tại **và dự kiến nâng cấp**; kiểm tra length trước/sau ghi |
-| Dùng `CHAR(n)` có thêm khoảng trắng cuối | Chuỗi có thể bị padding hoặc bị xử lý khác nhau giữa driver | Ưu tiên kiểu text/varchar phù hợp và đọc nguyên vẹn byte ký tự |
-| Collation không phân biệt hoa/thường | Hai chuỗi Base64 khác nhau có thể bị xem như bằng nhau trong thao tác so sánh của DB | Sử dụng collation phân biệt chính xác ký tự hoặc kiểu nhị phân khi đối chiếu hash |
-| Tự chuyển hash sang chữ thường | Base64, bcrypt/PHC có phân biệt hoa/thường, hash có thể bị hỏng | Không gọi `lower()`/`upper()` trên toàn encoded hash |
-| Tự `trim()` hoặc xóa ký tự `$` | Phá cấu trúc định dạng | Lưu **nguyên chuỗi** từ API |
-| Giải mã bcrypt bằng Base64 chuẩn | Trích xuất sai byte vì khác bảng ký tự/packing | Gọi đúng parser/verifier bcrypt |
-| Chỉ lưu digest, không lưu metadata | Không biết salt, chi phí, thuật toán cũ; không verify đúng | Lưu format tự mô tả hoặc record có schema đầy đủ |
-| Không ghi phiên bản format | Không phân biệt format lịch sử khi nâng cấp | Dùng identifier và phiên bản cho bản ghi tự thiết kế |
-| Tự suy luận algorithm theo chiều dài | Có thể kiểm tra sai thuật toán hoặc cho phép downgrade | Gán định danh đáng tin cậy, dùng allowlist các scheme |
-| Đưa encoded hash vào log | Tạo thêm bản sao cho cracking offline | Loại bỏ khỏi request log/debug/trace/analytics |
+| DB column too short | Hash string gets truncated, losing parameters or digest; verification fails | Provision column capacity for current formats **and planned upgrades**; check length before/after write |
+| Using `CHAR(n)` adding trailing spaces | Strings may be padded or handled inconsistently across drivers | Prefer suitable text/varchar types and read character bytes intact |
+| Case-insensitive collation | Two different Base64 strings may be treated as equal in DB comparisons | Use exact case-sensitive collation or binary types when comparing hashes |
+| Lowercasing hashes | Base64, bcrypt/PHC are case-sensitive; hashes break | Never call `lower()`/`upper()` on an encoded hash |
+| Calling `trim()` or stripping `$` characters | Breaks format structure | Store the **exact string** from the API |
+| Decoding bcrypt with standard Base64 | Extracts wrong bytes due to different alphabet/packing | Call the proper bcrypt parser/verifier |
+| Storing only the digest without metadata | Old salt, cost, and algorithm unknown; cannot verify properly | Store a self-describing format or complete schema record |
+| Omitting format version | Cannot distinguish historical formats during upgrades | Use identifiers and versions for custom-designed records |
+| Inferring algorithm from length | Can misroute verification or allow downgrades | Assign trusted identifiers and use a scheme allowlist |
+| Logging encoded hashes | Creates extra copies for offline cracking | Strip from request/debug/trace/analytics logs |
 
-### 8.1. Độ dài cột nên là bao nhiêu?
+### 8.1. How wide should the column be?
 
-Không có một độ dài cột **phổ quát** cho mọi encoded password hash. Bcrypt thường có chuỗi 60 ký tự, nhưng Argon2id có độ dài tùy `salt_len`, `hash_len` và số chữ số của các tham số; các format scrypt/PBKDF2 cũng khác nhau.
+There is no **universal** column length for all encoded password hashes. Bcrypt typically produces 60-character strings, whereas Argon2id length varies with `salt_len`, `hash_len`, and parameter digit counts; scrypt/PBKDF2 formats vary too.
 
-Một trường text có dung lượng đủ rộng, chẳng hạn được đội phát triển quyết định dựa trên **giới hạn độ dài thực tế của tất cả scheme được hỗ trợ**, thường thuận tiện hơn kiểu cột vừa khít một định dạng. Cần kiểm tra ranh giới ở **byte và ký tự**, cách driver mã hóa text, và giới hạn do ORM/schema áp đặt. Đừng đưa ra quy tắc rằng “mọi password hash đều dài 60” rồi đặt cột đó cho Argon2id.
+A text field with ample capacity—chosen by the engineering team based on the **practical maximum length across all supported schemes**—is usually better than a column sized tightly to one format. Check **byte and character** boundaries, driver text encoding, and ORM/schema limits. Never assume “every password hash is 60 characters long” and size an Argon2id column accordingly.
 
-### 8.2. So sánh hash trong database hay trong thư viện?
+### 8.2. Compare hashes in the database or in the library?
 
-Tại bước đăng nhập, cơ sở dữ liệu dùng tên đăng nhập/ID để lấy **encoded hash**. Thư viện xác minh nhận **mật khẩu vừa nhập** và encoded hash, rồi thực hiện các phép tính an toàn. Đừng thực hiện xác thực bằng truy vấn kiểu:
+At login, the database looks up the **encoded hash** by username/ID. The verification library takes the **entered password** and the encoded hash, then executes the verification computation safely. Never authenticate using a query like:
 
 ```sql
--- Không dùng truy vấn này để xác minh mật khẩu:
+-- Do not use this query to verify a password:
 SELECT account_id
 FROM users
 WHERE login = :login
   AND password_hash = :newly_calculated_hash;
 ```
 
-Nếu `newly_calculated_hash` được tạo bằng cách hash lại mật khẩu với salt mới, nó sẽ thường khác chuỗi lưu. Việc để DB tự so hash cũng không giải quyết đúng việc trích salt/chi phí hay bảo vệ timing. Đọc bản ghi, dùng API verify trong ứng dụng hoặc framework xác thực đã được kiểm chứng.
+If `newly_calculated_hash` was computed by hashing the password with a new salt, it will generally differ from the stored string. Letting the DB compare hashes also fails to extract salts/costs properly or provide timing protection. Fetch the record and use a vetted verification API in the application or authentication framework.
 
-Một ngoại lệ khác là **cập nhật có điều kiện** khi rehash: so sánh `old_encoded_hash` trong mệnh đề `WHERE` của câu `UPDATE` nhằm tránh ghi đè thay đổi đồng thời. Đó là thao tác kiểm soát **tính nhất quán dữ liệu**, không phải thao tác kiểm tra mật khẩu.
+A different case is **conditional updates** during rehash: comparing `old_encoded_hash` in the `WHERE` clause of an `UPDATE` statement prevents overwriting concurrent changes. That is a **data consistency** check, not a password verification check.
 
-## 9. Parsing an toàn và ranh giới tin cậy
+## 9. Safe parsing and trust boundaries
 
-Hash được lưu trong DB thường do máy chủ tạo, nhưng **không nên mặc định dữ liệu đó không thể sai hoặc bị sửa**. Các sự cố import, migration, khôi phục backup, thao tác thủ công hoặc một lỗ hổng khác có thể đưa chuỗi bất thường vào cột hash.
+Hashes stored in the DB are usually server-generated, yet **you must not assume that data can never be malformed or altered**. Import bugs, migrations, backup restores, manual edits, or another vulnerability can introduce anomalous strings into the hash column.
 
-Cần xây dựng chính sách nhận dạng format và giới hạn tài nguyên:
+Build a format recognition and resource-limiting policy:
 
-1. **Allowlist thuật toán:** chấp nhận Argon2id và các scheme lịch sử thật sự được phê duyệt; không tự chọn một “fallback” yếu khi parser lỗi.
-2. **Allowlist phiên bản:** định dạng hoặc biến thể phải được thư viện và kế hoạch migration hỗ trợ; từ chối phiên bản lạ bằng phản hồi an toàn.
-3. **Giới hạn tham số chi phí:** chuỗi hash có `m` rất lớn hoặc `N` phi lý có thể làm verify cấp phát RAM quá mức; bảo vệ metadata và thực hiện kiểm soát trước khi tính nặng, ưu tiên khả năng của thư viện/framework.
-4. **Giới hạn tổng độ dài và cấu trúc:** không cho phép chuỗi dài vô hạn, Base64 phi chuẩn hoặc field thiếu/trùng gây parser mơ hồ.
-5. **Không chấp nhận algorithm từ request tùy ý:** logic chọn verifier phải dựa trên dữ liệu account đáng tin cậy và những format đã được phê duyệt.
-6. **Thông điệp lỗi nhất quán cho người dùng:** hash bị hỏng hoặc thuật toán không được hỗ trợ nên được giám sát nội bộ nhưng phản hồi login không tiết lộ chi tiết nhạy cảm.
+1. **Algorithm allowlist:** accept Argon2id and genuinely approved historical schemes; do not fall back to a weak option when parsing fails.
+2. **Version allowlist:** formats or variants must be supported by the library and migration plan; reject unfamiliar versions with a safe response.
+3. **Cost parameter bounds:** hash strings with huge `m` or unreasonable `N` can force verification to allocate excessive RAM; guard metadata and enforce checks before heavy computation, favoring library/framework protections.
+4. **Total length and structural limits:** disallow unbounded strings, non-standard Base64, or missing/duplicate fields that make parsing ambiguous.
+5. **Never accept algorithm choices from arbitrary requests:** verifier selection logic must rely on trusted account records and approved formats.
+6. **Consistent user-facing error messages:** corrupted hashes or unsupported algorithms should be monitored internally while login responses reveal no sensitive details.
 
-Đừng viết một “universal parser” tự động thử mọi thuật toán cho tới khi một thuật toán trả kết quả đúng. Hành vi đó dễ mở rộng bề mặt tấn công, tạo lỗ hổng downgrade và giữ các scheme yếu sống lâu hơn dự kiến.
+Never write a “universal parser” that tries every algorithm in turn until one returns true. That expands the attack surface, introduces downgrade vulnerabilities, and keeps weak schemes alive longer than intended.
 
-### 9.1. Nhận diện định dạng không đồng nghĩa xác minh mật khẩu
+### 9.1. Recognizing a format does not mean verifying a password
 
-Nhìn thấy chuỗi bắt đầu bằng `$argon2id$` chỉ gợi ý **cú pháp**, không chứng minh hash hợp lệ hoặc đã được tính đúng. Một bản ghi có thể bị cắt hoặc có tham số sai. Chỉ một API verify phù hợp thực sự kiểm tra được mật khẩu ứng viên; đồng thời phải giới hạn đầu vào dữ liệu và chi phí để tránh DoS.
+Seeing a string start with `$argon2id$` only hints at **syntax**; it does not prove the hash is valid or properly computed. A record could be truncated or carry bad parameters. Only an appropriate verify API actually checks the candidate password; meanwhile, bound input data and costs to prevent DoS.
 
-### 9.2. Unicode, text encoding và mật khẩu đầu vào
+### 9.2. Unicode, text encoding, and input passwords
 
-**Encoding của chuỗi hash lưu trữ** và **encoding của mật khẩu người dùng** là hai chủ đề khác nhau. Bản thân PHC string thường gồm ký tự ASCII; mật khẩu có thể chứa dấu tiếng Việt, emoji, khoảng trắng và nhiều code point.
+**The encoding of a stored hash string** and **the encoding of a user's password** are two distinct topics. A PHC string itself typically consists of ASCII characters; passwords may include Vietnamese diacritics, emojis, spaces, and various code points.
 
-- Chuyển mật khẩu sang byte theo một chính sách nhất quán giữa đăng ký và đăng nhập, chẳng hạn UTF-8 nếu API yêu cầu byte.
-- Không tự ý `strip()`, viết thường, bỏ dấu hay chuẩn hóa Unicode trên một nhánh xử lý mà nhánh khác không thực hiện.
-- Nếu có chính sách Unicode normalization, phải được thiết kế, ghi rõ và áp dụng nhất quán; thay đổi về sau có thể gây lỗi xác thực cho mật khẩu cũ.
-- Đối với bcrypt, phân biệt **số byte sau encoding** với số ký tự hiển thị; một số triển khai giới hạn đầu vào ở khoảng 72 byte và có thể xử lý dài vượt giới hạn khác nhau.
+- Convert passwords to bytes using a consistent policy between registration and login, such as UTF-8 when an API expects bytes.
+- Never apply `strip()`, lowercasing, accent removal, or Unicode normalization in one code path and omit it in another.
+- If a Unicode normalization policy exists, design, document, and apply it consistently; changing it later can break verification for legacy passwords.
+- For bcrypt, distinguish **encoded byte count** from visible character count; some implementations cap inputs at around 72 bytes and may handle longer inputs differently.
 
-Tuy encoding không phải hàm mật mã, lỗi encoding mật khẩu có thể khiến hệ thống băm **một dãy byte khác** và từ chối mật khẩu đúng.
+Although encoding is not a cryptographic function, password encoding bugs can cause the system to hash **a different byte sequence** and reject valid passwords.
 
-## 10. Nâng cấp hash không làm mất tính tương thích
+## 10. Upgrading hashes without breaking compatibility
 
-Mục đích quan trọng nhất của format tự mô tả là hỗ trợ **thay đổi thuật toán hoặc work factor theo thời gian**.
+The primary purpose of self-describing formats is supporting **algorithm or work factor changes over time**.
 
 ```mermaid
 flowchart TD
-    A[Nhận mật khẩu qua kết nối an toàn] --> B[Giới hạn request, tra tài khoản]
-    B --> C[Đọc encoded hash đã lưu]
-    C --> D{Scheme/format được phép?}
-    D -->|Không| E[Từ chối hoặc hướng dẫn khôi phục, log mã lỗi an toàn]
-    D -->|Có| F[Verify bằng đúng thư viện và tham số đã lưu]
-    F --> G{Mật khẩu đúng?}
-    G -->|Không| H[Phản hồi thất bại chung]
-    G -->|Có| I{Cần nâng cấp thuật toán/chi phí?}
-    I -->|Có| J[Tạo hash mới từ mật khẩu vừa nhập với salt mới]
-    J --> K[Cập nhật có điều kiện, tránh ghi đè mật khẩu mới]
-    K --> L[Kiểm soát trạng thái tài khoản và MFA]
-    I -->|Không| L
-    L --> M[Cấp phiên theo chính sách]
+    A[Receive password over secure connection] --> B[Rate-limit request, look up account]
+    B --> C[Read stored encoded hash]
+    C --> D{Scheme/format permitted?}
+    D -->|No| E[Reject or guide recovery, log safe error code]
+    D -->|Yes| F[Verify with exact library and stored parameters]
+    F --> G{Password correct?}
+    G -->|No| H[Generic failure response]
+    G -->|Yes| I{Algorithm/cost upgrade needed?}
+    I -->|Yes| J[Create new hash from entered password with new salt]
+    J --> K[Conditional update, avoid overwriting newer password]
+    K --> L[Check account status and MFA]
+    I -->|No| L
+    L --> M[Issue session per policy]
 ```
 
-Giả sử bản ghi cũ dùng `bcrypt` nhưng chính sách hiện hành là `Argon2id`:
+Suppose a legacy record uses `bcrypt` while current policy mandates `Argon2id`:
 
-1. Lấy encoded hash bcrypt cũ **nguyên vẹn** từ DB.
-2. Dùng **thư viện bcrypt** để xác minh mật khẩu vừa nhập; không lấy chuỗi bcrypt làm mật khẩu để hash lần hai.
-3. Khi xác minh thành công, tạo **Argon2id PHC string mới** từ chính mật khẩu vừa nhập với salt mới.
-4. Cập nhật **đồng thời** định danh thuật toán và encoded hash, bằng compare-and-swap kiểm tra giá trị cũ.
-5. Với tài khoản không đăng nhập lâu hoặc format cũ không thể xác minh an toàn, dùng quy trình **reset mật khẩu**.
+1. Fetch the old bcrypt encoded hash **intact** from the DB.
+2. Use the **bcrypt library** to verify the newly entered password; never treat the bcrypt string itself as a password to hash a second time.
+3. Upon successful verification, compute a **new Argon2id PHC string** from the entered password with a new salt.
+4. Update the algorithm identifier and encoded hash **together**, using compare-and-swap against the old value.
+5. For accounts that rarely log in or old formats that cannot be verified safely, use a **password reset** workflow.
 
-**Không** thay tiền tố `$2b$` thành `$argon2id$`, không nâng giá trị `t` trong chuỗi Argon2id mà giữ digest cũ, và không xóa salt cũ trước khi verify. Đổi cách biểu diễn không phải nâng cấp mật mã.
+**Never** replace `$2b$` with `$argon2id$`, bump `t` in an Argon2id string while keeping the old digest, or discard the old salt before verifying. Changing representation is not a cryptographic upgrade.
 
-Nếu một bảng hash cũ đã bị rò rỉ, việc tạo hash mới **không thu hồi** bản sao bị đánh cắp. Đánh giá sự cố, đặt lại mật khẩu hoặc buộc MFA có thể cần thiết tùy tình huống.
+If an old hash table has already been leaked, generating new hashes **does not revoke** the stolen copy. Incident assessment, forced password resets, or mandatory MFA may be necessary depending on the situation.
 
-### 10.1. Quan sát việc nâng cấp mà không log hash
+### 10.1. Observing upgrades without logging hashes
 
-Những chỉ số vận hành hữu ích: số tài khoản theo scheme/phiên bản, tỉ lệ rehash thành công, lỗi parsing, thời gian verify p50/p95/p99, RAM/CPU đỉnh, số lần đồng thời và lỗi OOM. Có thể tổng hợp số lượng bằng metadata mà **không xuất mật khẩu, salt, hash hoặc token** ra công cụ quan sát.
+Useful operational metrics: account counts by scheme/version, rehash success rate, parsing error rate, p50/p95/p99 verification latency, peak RAM/CPU, concurrency levels, and OOM errors. Counts can be aggregated by metadata without **emitting passwords, salts, hashes, or tokens** to observability tools.
 
-## 11. Tình huống thực hành
+## 11. Practical scenarios
 
-### Tình huống A: cùng mật khẩu nhưng hai encoded hash khác nhau
+### Scenario A: same password produces two different encoded hashes
 
-Hai lần gọi `PasswordHasher.hash("same-secret")` trả hai chuỗi PHC không giống nhau. Nhóm phát triển nghi ngờ encoding có lỗi.
+Two calls to `PasswordHasher.hash("same-secret")` return two distinct PHC strings. Developers suspect an encoding bug.
 
-**Phân tích:** Đây là hành vi đúng khi mỗi lần tạo hash sinh **salt ngẫu nhiên mới**. Kết quả nên khác, nhưng cả hai phải được `verify` bằng cùng mật khẩu thành công. Không đặt salt cố định để làm chuỗi hash giống nhau.
+**Analysis:** This is the expected behavior when each hash creation generates a **new random salt**. Outputs should differ, yet both must pass `verify` with the same password. Never fix the salt to make hash strings match.
 
-### Tình huống B: cột `VARCHAR(60)` khi chuyển từ bcrypt sang Argon2id
+### Scenario B: `VARCHAR(60)` column when migrating from bcrypt to Argon2id
 
-Ứng dụng trước đây chỉ lưu bcrypt 60 ký tự; nay bắt đầu lưu PHC Argon2id dài hơn. Login của một số tài khoản mới thất bại.
+The application previously stored only 60-character bcrypt strings and now begins saving longer Argon2id PHC strings. Logins fail for several new accounts.
 
-**Phân tích:** Trường `VARCHAR(60)` có thể **không đủ chỗ** cho PHC string, dẫn đến lỗi ghi hoặc cắt ngắn. Phải kiểm thử schema/ORM/driver, tăng dung lượng phù hợp với tất cả định dạng dự kiến, và bảo đảm các ứng dụng không âm thầm rút ngắn chuỗi.
+**Analysis:** A `VARCHAR(60)` field may **lack space** for PHC strings, causing write failures or truncation. Test the schema/ORM/driver, expand capacity for all planned formats, and ensure applications do not silently shorten strings.
 
-### Tình huống C: decoder Base64 tiêu chuẩn cho bcrypt
+### Scenario C: standard Base64 decoder used on bcrypt
 
-Một lập trình viên lấy 53 ký tự cuối của bcrypt rồi dùng `base64.b64decode` để trích salt và hash.
+A developer takes the last 53 characters of a bcrypt string and runs `base64.b64decode` to extract the salt and hash.
 
-**Phân tích:** bcrypt sử dụng alphabet và quy tắc đóng gói riêng. Không được giải mã hoặc phân tích bcrypt bằng parser Base64 chuẩn; dùng API bcrypt để verify toàn chuỗi.
+**Analysis:** bcrypt uses a custom alphabet and packing rules. Never decode or parse bcrypt with a standard Base64 parser; use the bcrypt API to verify the complete string.
 
-### Tình huống D: chỉnh `m=65536` thành `m=131072`
+### Scenario D: editing `m=65536` to `m=131072`
 
-Nhóm muốn tăng memory cost của mọi hash Argon2id bằng cách dùng câu lệnh SQL thay `m=65536` bằng `m=131072`, không tính lại hash.
+A team wants to raise the memory cost of all Argon2id hashes via an SQL statement replacing `m=65536` with `m=131072` without recomputing hashes.
 
-**Phân tích:** Sai. Hash đã tính bằng `m` cũ, dữ liệu mới không tương thích. Chỉ rehash từ mật khẩu vừa xác minh đúng, dùng salt mới và chính sách mới, rồi cập nhật an toàn.
+**Analysis:** Wrong. The hashes were computed with the old `m`, so the new metadata is incompatible. Rehash only from a validly verified password, using a new salt and current policy, and update safely.
 
-### Tình huống E: cùng salt lưu dưới hai biểu diễn
+### Scenario E: same salt stored in two representations
 
-Một salt nhị phân được lưu Base64, nhưng code verify lại chuyển **chuỗi Base64 thành UTF-8 byte** và dùng trực tiếp làm salt thay vì giải mã Base64.
+A binary salt is stored in Base64, yet verification code converts the **Base64 string to UTF-8 bytes** and passes it directly as the salt instead of Base64-decoding it.
 
-**Phân tích:** Đây là hai dãy byte khác nhau; dù cùng mật khẩu và tham số, digest sẽ không khớp. Định nghĩa một format chuẩn, giải mã trước khi đưa vào KDF, và dùng phép thử round-trip.
+**Analysis:** Those are two different byte sequences; even with the same password and parameters, the digest will not match. Define a single canonical format, decode before feeding into the KDF, and run round-trip tests.
 
-### Tình huống F: database dùng collation không phân biệt hoa/thường
+### Scenario F: database uses a case-insensitive collation
 
-Một bảng chứa encoded hash được dùng trong câu lệnh cập nhật compare-and-swap. DB so sánh chuỗi không phân biệt chữ hoa/thường; hai chuỗi Base64 khác nhau chỉ ở `A` và `a` có thể được coi bằng nhau.
+A table holding encoded hashes is used in a compare-and-swap update. The DB compares strings case-insensitively; two Base64 strings differing only in `A` vs. `a` may be treated as equal.
 
-**Phân tích:** Encoding Base64 phân biệt hoa/thường. Khi so sánh encoded hash để kiểm soát ghi đồng thời cần so sánh **đúng ký tự/byte**, bằng collation nhị phân hoặc cơ chế tương đương. Mật khẩu vẫn phải được verify bằng thư viện, không bằng phép so sánh text của DB.
+**Analysis:** Base64 encoding is case-sensitive. When comparing encoded hashes for concurrency control, compare **exact characters/bytes** using a binary collation or equivalent mechanism. Passwords must still be verified by the library, not by DB text comparisons.
 
-### Tình huống G: format scrypt tự thiết kế không có phiên bản
+### Scenario G: custom scrypt format without versioning
 
-Ứng dụng lưu `salt_b64` và `hash_b64`, không lưu `N/r/p`. Sau một lần nâng cấp thư viện, login của tài khoản cũ thất bại.
+An application stores `salt_b64` and `hash_b64`, omitting `N/r/p`. After a library upgrade, legacy account logins fail.
 
-**Phân tích:** Thiếu metadata khiến ứng dụng không biết cấu hình đã dùng. Cần lưu schema có phiên bản, thuật toán, tham số chi phí và salt; các bản ghi cũ không thể xác minh an toàn phải đi qua quy trình khôi phục hoặc di trú có căn cứ.
+**Analysis:** Missing metadata leaves the application unable to tell which configuration was used. Store a versioned schema, algorithm, cost parameters, and salt; legacy records that cannot be safely verified must go through a recovery or documented migration path.
 
-## 12. Checklist thiết kế hash encoding
+## 12. Hash encoding design checklist
 
-- [ ] Phân biệt **password hashing, encryption và text encoding**; không xem Base64/hex là lớp bảo mật.
-- [ ] Lưu **đủ thuật toán, phiên bản/format, work factor, salt và digest** cho mỗi bản ghi.
-- [ ] Nếu thư viện cung cấp encoded hash tự mô tả, giữ **nguyên chuỗi** và xác minh bằng API tương ứng.
-- [ ] Không tự giải mã bcrypt bằng Base64 chuẩn, không tùy ý sửa PHC string hoặc hạ chữ thường các ký tự.
-- [ ] Salt được sinh ngẫu nhiên riêng ở lúc tạo hash, không sinh mới khi verify.
-- [ ] Độ dài cột/kiểu dữ liệu hỗ trợ cả định dạng hiện tại và kế hoạch nâng cấp, không cắt ngắn chuỗi.
-- [ ] Collation và phép so sánh cập nhật DB phải bảo toàn chính xác từng byte/ký tự có phân biệt hoa–thường.
-- [ ] Parser/algorithm routing chỉ chấp nhận scheme/phiên bản/tham số đã được phê duyệt; giới hạn kích thước và tài nguyên để tránh DoS.
-- [ ] Mật khẩu đầu vào được xử lý Unicode/byte nhất quán; không trim hay chuyển đổi âm thầm.
-- [ ] Rehash chỉ sau khi verify đúng, sinh salt mới và cập nhật có điều kiện để không ghi đè lần đổi mật khẩu đồng thời.
-- [ ] Có chính sách di trú legacy và reset cho tài khoản không thể xác minh bằng format cũ.
-- [ ] Không log mật khẩu, encoded hash, pepper hoặc token; bảo vệ DB và bản sao lưu khỏi truy cập trái phép.
-- [ ] Đo độ trễ và RAM/CPU của thuật toán trên hạ tầng thực khi thay đổi work factor; theo dõi tỉ lệ format cũ còn lại.
+- [ ] Distinguish **password hashing, encryption, and text encoding**; never treat Base64/hex as a security layer.
+- [ ] Store **full algorithm, version/format, work factor, salt, and digest** for every record.
+- [ ] When a library provides self-describing encoded hashes, keep the **exact string** and verify with the corresponding API.
+- [ ] Never decode bcrypt with standard Base64, arbitrarily edit PHC strings, or lowercase characters.
+- [ ] Generate a fresh random salt at hash creation, never at verification time.
+- [ ] Column lengths/types support both current formats and planned upgrades without truncating strings.
+- [ ] DB collations and update comparisons preserve exact case-sensitive byte/character equality.
+- [ ] Parser/algorithm routing accepts only approved schemes/versions/parameters; bound size and resources to prevent DoS.
+- [ ] Handle Unicode/bytes on input passwords consistently; no silent trimming or conversions.
+- [ ] Rehash only after valid verification, generating a new salt and updating conditionally to avoid overwriting concurrent password changes.
+- [ ] Maintain a legacy migration policy and a reset flow for accounts unverifiable under legacy formats.
+- [ ] Never log passwords, encoded hashes, peppers, or tokens; protect DBs and backups from unauthorized access.
+- [ ] Measure algorithm latency and RAM/CPU on real infrastructure when tuning work factors; track remaining legacy format ratios.
 
-**Kết luận:** *Hash encoding* là nền tảng vận hành của password storage chứ không phải cơ chế làm mật khẩu mạnh hơn. Một hệ thống có thể dùng Argon2id rất tốt nhưng vẫn thất bại nếu **cắt ngắn PHC string, làm sai Base64, bỏ salt/tham số hoặc phân tích định dạng bằng parser không phù hợp**. Hãy lưu đúng **encoded hash và metadata** do thư viện đáng tin cậy tạo, xác minh với API của chính thuật toán, bảo vệ giá trị lưu trữ, và nâng cấp hash theo chính sách chi phí qua rehash an toàn.
+**Conclusion:** *Hash encoding* is the operational foundation of password storage, not a mechanism that strengthens passwords by itself. A system can adopt Argon2id properly yet still fail if it **truncates PHC strings, mishandles Base64, drops salts/parameters, or parses formats with an improper parser**. Store the exact **encoded hashes and metadata** generated by a trusted library, verify with the algorithm's own API, protect stored values, and upgrade hashes under cost policies via safe rehashing.

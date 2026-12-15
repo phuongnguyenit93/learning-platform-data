@@ -1,76 +1,76 @@
-# Control objective và implementation
+# Control Objectives and Implementation
 
-Control objective (mục tiêu kiểm soát) mô tả kết quả bảo mật mà tổ chức cần đạt để giảm một rủi ro đã xác định. Implementation (cách triển khai) mô tả các chính sách, quy trình, con người và công nghệ được dùng để đạt kết quả đó. Trong quản lý khóa mật mã, mục tiêu có thể là chỉ workload được phê duyệt mới sử dụng key cho đúng purpose; implementation có thể gồm KMS policy, workload identity, HSM boundary, approval workflow, audit event và kiểm thử quyền.
+A **control objective** describes the security outcome an organization must achieve to mitigate an identified risk. **Implementation** describes the policies, processes, people, and technologies used to achieve that outcome. In cryptographic key management, an objective might require that only approved workloads use a key for its assigned purpose; implementation may comprise KMS policies, workload identity, HSM boundaries, approval workflows, audit events, and permission tests.
 
-Hai khái niệm này liên quan nhưng không thể thay thế nhau. Một yêu cầu tiêu chuẩn như “quản lý vòng đời khóa” chưa tự nói rõ hệ thống phải dùng sản phẩm KMS nào. Ngược lại, việc triển khai một KMS hoặc HSM chưa chứng minh tổ chức đã đạt mục tiêu kiểm soát: policy có thể quá rộng, key không có owner, backup chưa được thử restore hoặc audit không phát hiện được operation bất thường.
+These two concepts are connected yet not interchangeable. A standard requirement like "manage the key lifecycle" does not prescribe which KMS product to deploy. Conversely, deploying a KMS or HSM does not prove the organization achieved the control objective: policies might be overly broad, keys may lack owners, backups might fail to restore, or audits might miss anomalous operations.
 
-Assurance là hoạt động thu thập và đánh giá bằng chứng để xác định control được thiết kế phù hợp, đã triển khai và vận hành hiệu quả. Một chương trình assurance tốt nối được chuỗi **rủi ro → mục tiêu kiểm soát → hoạt động kiểm soát → implementation → evidence → test → kết luận**. Bài học này áp dụng chuỗi đó vào key management, giải thích cách ánh xạ tiêu chuẩn, xây control matrix, chọn bằng chứng, kiểm tra hiệu lực và quản lý ngoại lệ.
+Assurance is the activity of collecting and evaluating evidence to verify that controls are properly designed, implemented, and operating effectively. A sound assurance program links the chain **risk → control objective → control activities → implementation → evidence → testing → conclusion**. This lesson applies that chain to key management, explaining how to map standards, build control matrices, select evidence, test effectiveness, and govern exceptions.
 
-## 1. Control objective là gì?
+## 1. What is a Control Objective?
 
-Control objective mô tả trạng thái cần đạt để xử lý một rủi ro. Nó phải đủ rõ để có thể đánh giá đạt hay không đạt, nhưng không phụ thuộc quá sớm vào một sản phẩm hoặc công nghệ cụ thể.
+A control objective states the target condition required to mitigate a risk. It must be specific enough to evaluate pass/fail without locking prematurely into one vendor or technology.
 
-Ví dụ mục tiêu: “Chỉ principal được xác thực và được cấp quyền rõ ràng mới có thể thực hiện cryptographic operation trên key đúng purpose; mọi operation nhạy cảm có thể truy vết tới principal và key version.”
+Example objective: "Only authenticated and explicitly authorized principals may invoke cryptographic operations on a key for its designated purpose; all sensitive operations must be attributable to principal and key version."
 
-Mục tiêu này gắn với các rủi ro như:
+This objective addresses risks such as:
 
-- Key bị dùng bởi workload hoặc nhân sự không được phép.
-- Một principal có quyền decrypt, sign, export và delete rộng hơn nhu cầu.
-- Không xác định được ai đã sử dụng key khi xảy ra sự cố.
-- Key bị dùng sai tenant, environment hoặc purpose.
-- Quyền cũ còn hiệu lực sau khi workload hoặc nhân sự rời hệ thống.
+- Keys used by unauthorized workloads or personnel.
+- Principals holding broader decrypt, sign, export, and delete rights than needed.
+- Inability to identify who used a key during an incident.
+- Keys misused across tenants, environments, or purposes.
+- Stale permissions remaining active after workloads or personnel depart.
 
-Một control objective tốt thường có các đặc điểm:
+A well-crafted control objective typically exhibits these traits:
 
-- **Risk-linked:** chỉ ra rủi ro hoặc hậu quả cần giảm.
-- **Outcome-oriented:** mô tả kết quả mong muốn thay vì chỉ liệt kê công cụ.
-- **Testable:** có thể định nghĩa tiêu chí đạt, không đạt và bằng chứng.
-- **Scoped:** xác định hệ thống, key class, environment, tenant hoặc quy trình áp dụng.
-- **Owned:** có người chịu trách nhiệm và người phê duyệt.
-- **Reviewable:** có chu kỳ xem xét khi rủi ro, tiêu chuẩn hoặc kiến trúc thay đổi.
+- **Risk-linked:** identifies the risk or consequence being mitigated.
+- **Outcome-oriented:** describes the desired result rather than listing tools.
+- **Testable:** allows defining pass criteria, fail criteria, and evidence.
+- **Scoped:** specifies systems, key classes, environments, tenants, or processes.
+- **Owned:** assigns an accountable owner and approver.
+- **Reviewable:** has a review cadence as risks, standards, or architectures change.
 
-Không nên viết mục tiêu mơ hồ như “bảo vệ key tốt”, “dùng mã hóa an toàn” hoặc “tuân thủ tiêu chuẩn”. Những câu này không xác định được hành vi cần kiểm soát, phạm vi hay cách kiểm chứng.
+Avoid vague objectives like "protect keys well," "use secure encryption," or "comply with standards." Such phrasing defines neither controlled behavior, scope, nor verification criteria.
 
-## 2. Implementation là gì?
+## 2. What is Implementation?
 
-Implementation là tập hợp hoạt động cụ thể được triển khai để đạt control objective. Nó có thể gồm nhiều lớp:
+Implementation is the concrete set of measures deployed to fulfill a control objective. It typically spans multiple layers:
 
-| Lớp | Ví dụ trong key management |
+| Layer | Examples in Key Management |
 |---|---|
-| Governance | Key management policy, owner, classification, cryptoperiod, approval và exception process |
-| Process | Key generation, provisioning, access review, rotation, backup, recovery, revocation và destruction workflow |
-| People | Key custodian, administrator, auditor, approver, recovery operator và separation of duties |
-| Identity/access | Workload identity, MFA, RBAC/ABAC, least privilege, default deny và temporary grant |
-| Technology | KMS, HSM, protected keystore, Secret Manager, cryptographic library và secure random generator |
-| Monitoring | KMS/HSM audit, SIEM alert, key inventory, expiry monitoring và anomaly detection |
-| Assurance | Unit/integration tests, configuration review, access recertification, restore drill và audit sampling |
+| Governance | Key management policy, ownership, classification, cryptoperiods, approvals, and exception workflows |
+| Process | Key generation, provisioning, access reviews, rotation, backup, recovery, revocation, and destruction workflows |
+| People | Key custodians, administrators, auditors, approvers, recovery operators, and separation of duties |
+| Identity/access | Workload identity, MFA, RBAC/ABAC, least privilege, default deny, and temporary grants |
+| Technology | KMS, HSM, protected keystores, Secret Manager, cryptographic libraries, and secure random generators |
+| Monitoring | KMS/HSM auditing, SIEM alerts, key inventories, expiry monitoring, and anomaly detection |
+| Assurance | Unit/integration tests, config reviews, access recertification, restore drills, and audit sampling |
 
-Một objective thường cần nhiều implementation cùng phối hợp. Ví dụ KMS policy có thể giới hạn quyền decrypt, nhưng quy trình onboarding vẫn phải cấp đúng workload identity; inventory phải xác định key owner; audit phải lưu operation; và kiểm thử phải chứng minh request ngoài scope bị deny.
+One objective generally relies on multiple implementation layers working together. For example, a KMS policy may restrict `Decrypt`, yet onboarding must still provision proper workload identities, inventory must assign key owners, audits must record operations, and tests must prove out-of-scope requests fail.
 
-Implementation không nhất thiết là một sản phẩm. Một tổ chức có thể đạt mục tiêu bằng KMS cloud, HSM on-premises, keystore được bảo vệ hoặc kết hợp, miễn là giải pháp đáp ứng yêu cầu rủi ro, tiêu chuẩn và assurance đã xác định.
+Implementation is not a single product. An organization may fulfill an objective using cloud KMS, on-premises HSMs, protected keystores, or a hybrid—provided the solution meets defined risk, standard, and assurance criteria.
 
-## 3. Phân biệt tiêu chuẩn, requirement, objective, control và evidence
+## 3. Distinguishing Standards, Requirements, Objectives, Controls, and Evidence
 
-Các tài liệu assurance thường dùng thuật ngữ gần nhau. Nên phân biệt rõ để tránh coi việc trích dẫn một điều khoản là bằng chứng triển khai.
+Assurance documents often use closely related terms. Distinguish them clearly to avoid mistaking a cited clause for proof of implementation.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Element | Question Answered | Example |
 |---|---|---|
-| Standard/framework | Tổ chức tham chiếu bộ yêu cầu hoặc hướng dẫn nào? | ISO/IEC 27001, NIST SP 800-53, PCI DSS |
-| Requirement/control reference | Điều khoản hoặc control nào liên quan? | Control về sử dụng mật mã hoặc quản lý cryptographic keys |
-| Risk | Điều gì có thể xảy ra và ảnh hưởng ra sao? | Attacker dùng key để giải mã dữ liệu production |
-| Control objective | Kết quả nào phải đạt để giảm risk? | Chỉ workload được duyệt mới được decrypt trong đúng scope |
-| Control activity | Tổ chức thực hiện hoạt động nào? | Cấp quyền theo key/action, review định kỳ, alert operation bất thường |
-| Implementation | Hoạt động được triển khai bằng cách nào? | KMS key policy, workload identity, access review workflow, SIEM rule |
-| Evidence | Bằng chứng nào cho thấy control tồn tại và hoạt động? | Policy export, access review record, KMS audit, test report |
-| Assurance test | Bằng cách nào đánh giá evidence? | Reperform negative test, sample operation, inspect approval và audit trail |
+| Standard/framework | Which rulebook or guidance does the organization reference? | ISO/IEC 27001, NIST SP 800-53, PCI DSS |
+| Requirement/control reference | Which clause or control applies? | Control on use of cryptography or cryptographic key management |
+| Risk | What could happen and with what impact? | Attacker uses a key to decrypt production data |
+| Control objective | What outcome must be achieved to reduce risk? | Only approved workloads decrypt within exact scope |
+| Control activity | Which activities does the organization execute? | Per-key/action authorization, periodic reviews, anomalous-operation alerts |
+| Implementation | How are activities deployed? | KMS key policies, workload identity, access review workflows, SIEM rules |
+| Evidence | Which records prove the control exists and operates? | Policy exports, access review records, KMS audits, test reports |
+| Assurance test | How is evidence evaluated? | Reperform negative tests, sample operations, inspect approvals and audit trails |
 
-Một requirement có thể được hỗ trợ bởi nhiều control. Một control cũng có thể hỗ trợ nhiều requirement. Không nên ép quan hệ một-một nếu rủi ro và implementation thực tế không như vậy.
+One requirement may be supported by multiple controls, and one control may satisfy multiple requirements. Avoid forcing artificial one-to-one mappings when real risks and implementations do not align that way.
 
-Các nguồn tham chiếu cũng không có cùng tính chất. ISO/IEC 27001 đặt yêu cầu cho ISMS; ISO/IEC 27002 là hướng dẫn control. NIST SP 800-57 là khuyến nghị kỹ thuật; NIST SP 800-53 là catalog control cần tailoring theo hệ thống. FIPS 140-3 đặt yêu cầu validation cho cryptographic module trong phạm vi áp dụng. PCI DSS là standard áp dụng cho môi trường nằm trong scope thanh toán. SOC 2 là engagement/report dựa trên Trust Services Criteria được chọn. Việc một tài liệu có control liên quan không tự làm tài liệu đó trở thành nghĩa vụ pháp lý hoặc hợp đồng của mọi tổ chức.
+Reference sources also differ in nature. ISO/IEC 27001 establishes ISMS requirements; ISO/IEC 27002 provides control guidance. NIST SP 800-57 offers technical recommendations; NIST SP 800-53 provides a control catalog requiring system tailoring. FIPS 140-3 specifies validation requirements for cryptographic modules within scope. PCI DSS applies to in-scope payment environments. SOC 2 is an engagement/report over selected Trust Services Criteria. Having a related control in a framework does not automatically make that framework a legal or contractual mandate for every organization.
 
-## 4. Traceability từ rủi ro tới assurance
+## 4. Traceability from Risk to Assurance
 
-Traceability giúp auditor, security architect và service owner lần theo lý do một control tồn tại và cách chứng minh nó hoạt động.
+Traceability enables auditors, security architects, and service owners to follow why a control exists and how its operation is proven.
 
 ```mermaid
 flowchart TD
@@ -84,369 +84,369 @@ flowchart TD
     H --> I[Management review and continuous improvement]
 ```
 
-Ví dụ: tài sản là dữ liệu khách hàng được mã hóa bằng envelope encryption; threat là workload bị compromise; risk là attacker dùng workload identity để unwrap DEK. Objective là chỉ workload được duyệt mới unwrap DEK cho đúng tenant. Control activities gồm default deny, context binding, access review và monitoring. Implementation gồm KMS policy, IAM role, encryption context, SIEM rule và runbook. Evidence gồm policy version, grant list, KMS audit event, access review record và negative test. Assurance test kiểm tra cả cấu hình lẫn một request sai tenant phải bị từ chối.
+Example: the asset is customer data protected with envelope encryption; the threat is a compromised workload; the risk is an attacker using workload identity to unwrap DEKs. The objective is that only approved workloads unwrap DEKs for their assigned tenant. Control activities include default deny, context binding, access reviews, and monitoring. Implementation covers KMS policies, IAM roles, encryption context, SIEM rules, and runbooks. Evidence covers policy versions, grant listings, KMS audit events, access review records, and negative tests. Assurance tests inspect both configurations and confirm cross-tenant requests fail.
 
-Nếu thiếu một mắt xích, assurance bị yếu: không có risk thì control có thể không cần thiết; không có objective thì khó đánh giá implementation; không có evidence thì chỉ còn lời khẳng định; không có test thì chưa biết evidence chứng minh điều gì.
+Missing any link weakens assurance: without risk, controls may be unnecessary; without objectives, implementations are hard to judge; without evidence, claims remain assertions; without testing, what the evidence actually proves stays unknown.
 
-## 5. Control objective cần cụ thể đến mức nào?
+## 5. How Specific Must a Control Objective Be?
 
-Objective phải đủ cụ thể để đo lường nhưng không nên mô tả toàn bộ câu lệnh cấu hình. Có thể dùng cấu trúc:
+Objectives must be measurable without dictating exact configuration syntax. A useful template is:
 
-> Đối với [phạm vi/tài sản], [đối tượng chịu trách nhiệm] bảo đảm [kết quả bảo mật] bằng [nguyên tắc/điều kiện], được kiểm chứng qua [bằng chứng/tần suất].
+> For [scope/asset], [accountable party] ensures [security outcome] via [principle/condition], verified through [evidence/cadence].
 
-Ví dụ:
+Examples:
 
-- “Mọi production key có owner, purpose, classification và lifecycle state được ghi trong inventory có kiểm soát; owner xác nhận tính chính xác ít nhất mỗi quý và khi có thay đổi trọng yếu.”
-- “Chỉ workload identity được phê duyệt mới được gọi operation phù hợp với purpose của key; request thiếu identity, resource hoặc context phải bị deny.”
-- “Key backup có thể khôi phục trong RTO đã duyệt; quy trình restore được kiểm thử định kỳ trong môi trường cô lập.”
-- “Mọi thay đổi policy, grant, alias và key state trên production được gắn với approval và có audit trail bảo vệ integrity.”
+- "Every production key has an owner, purpose, classification, and lifecycle state recorded in a controlled inventory; owners confirm accuracy at least quarterly and upon material changes."
+- "Only approved workload identities may invoke operations aligned with a key's purpose; requests missing valid identity, resource, or context must be denied."
+- "Key backups are recoverable within approved RTO; restore procedures are tested periodically in an isolated environment."
+- "All policy, grant, alias, and key-state changes in production are tied to approvals and recorded in an integrity-protected audit trail."
 
-Các câu trên có thể được đo bằng inventory coverage, policy test, restore drill và audit sampling. Nếu objective chứa từ như “định kỳ”, “nhanh”, “an toàn” hoặc “đầy đủ”, hãy định nghĩa tiêu chí trong control specification hoặc standard nội bộ.
+These statements can be measured via inventory coverage, policy tests, restore drills, and audit sampling. If an objective uses terms like "periodically," "timely," "securely," or "completely," define concrete thresholds inside control specifications or internal standards.
 
-## 6. Control design và operating effectiveness
+## 6. Control Design vs. Operating Effectiveness
 
-Assurance thường đánh giá ít nhất hai câu hỏi khác nhau.
+Assurance typically evaluates at least two distinct questions:
 
-- **Design effectiveness:** nếu control được thực hiện đúng như mô tả, nó có đủ khả năng xử lý risk không?
-- **Operating effectiveness:** control có thực sự được thực hiện nhất quán trong khoảng thời gian được đánh giá không?
+- **Design effectiveness:** if the control operates as described, is it capable of mitigating the risk?
+- **Operating effectiveness:** did the control consistently operate as intended across the evaluated period?
 
-Ví dụ, policy quy định chỉ `orders-api` được `Decrypt` trên Orders KEK có thể có design hợp lý. Nhưng nếu policy thực tế còn grant cho role cũ, operating effectiveness không đạt. Ngược lại, access review có thể được thực hiện đúng lịch nhưng objective thiết kế quá yếu vì reviewer chỉ xác nhận role name mà không xem operation/resource scope.
+For instance, a policy restricting `Decrypt` on the Orders KEK solely to `orders-api` may be well designed. Yet if the live policy still grants an obsolete role, operating effectiveness fails. Conversely, an access review may run on schedule yet have weak design if reviewers approve role names without inspecting operation/resource scope.
 
-| Đánh giá | Câu hỏi | Bằng chứng/test gợi ý |
+| Assessment | Question | Suggested Evidence/Test |
 |---|---|---|
-| Design | Control có xử lý đúng threat và phạm vi? | Risk assessment, policy design, architecture, role matrix |
-| Implementation | Cấu hình/procedure có được triển khai? | KMS policy, HSM configuration, workflow, identity binding |
-| Operation | Control có chạy đúng trong thời gian? | Event logs, approval records, access review, rotation history |
-| Outcome | Risk có được giảm tới mức chấp nhận? | Negative tests, incident trends, restore tests, anomaly results |
+| Design | Does the control address the right threat and scope? | Risk assessment, policy design, architecture, role matrix |
+| Implementation | Are configurations/procedures deployed? | KMS policies, HSM configs, workflows, identity bindings |
+| Operation | Did the control run properly over time? | Event logs, approval records, access reviews, rotation history |
+| Outcome | Was risk reduced to an acceptable level? | Negative tests, incident trends, restore tests, anomaly outcomes |
 
-Không kết luận design tốt chỉ vì một test pass. Không kết luận operating effectiveness chỉ từ policy snapshot tại một thời điểm; cần evidence xuyên suốt giai đoạn và sample phù hợp.
+Never declare design sound from one passing test. Never declare operating effectiveness from a point-in-time policy snapshot alone; evaluate evidence across the entire period with appropriate sampling.
 
-## 7. Viết control specification có thể kiểm toán
+## 7. Writing an Auditable Control Specification
 
-Một control specification nên ghi tối thiểu:
+A control specification should record at minimum:
 
-| Trường | Nội dung cần xác định |
+| Field | Required Content |
 |---|---|
-| Control ID | Mã định danh ổn định và duy nhất |
-| Control objective | Kết quả/risk outcome cần đạt |
-| Risk reference | Risk ID, threat, impact và residual risk |
-| Scope | Module, system, key class, environment, tenant và exclusion |
-| Control activity | Việc phải thực hiện, điều kiện và trình tự |
-| Control type | Preventive, detective, corrective hoặc compensating; manual/automated |
-| Owner/operator | Người chịu trách nhiệm và người thực hiện |
-| Frequency/trigger | Liên tục, theo event, hàng ngày, hàng quý hoặc khi có thay đổi |
-| Implementation reference | Policy, workflow, service, configuration hoặc runbook |
-| Evidence source | Log, ticket, report, inventory, test result hoặc attestation |
-| Success criteria | Điều kiện PASS/FAIL và ngưỡng chấp nhận |
-| Exception handling | Quy trình phê duyệt, expiry, compensating control và review |
-| Retention | Thời gian lưu evidence theo policy và nghĩa vụ áp dụng |
-| Review date | Ngày đánh giá và trigger cần xem xét lại |
+| Control ID | Stable, unique identifier |
+| Control objective | Target risk/security outcome |
+| Risk reference | Risk ID, threat, impact, and residual risk |
+| Scope | Modules, systems, key classes, environments, tenants, and exclusions |
+| Control activity | Required actions, conditions, and sequence |
+| Control type | Preventive, detective, corrective, or compensating; manual/automated |
+| Owner/operator | Accountable owner and executing operator |
+| Frequency/trigger | Continuous, event-driven, daily, quarterly, or upon change |
+| Implementation reference | Policies, workflows, services, configurations, or runbooks |
+| Evidence source | Logs, tickets, reports, inventories, test results, or attestations |
+| Success criteria | PASS/FAIL conditions and acceptance thresholds |
+| Exception handling | Approval workflow, expiration, compensating controls, and review |
+| Retention | Evidence retention period per policy and obligations |
+| Review date | Scheduled review date and reassessment triggers |
 
-Control ID không nên chứa tên sản phẩm để tránh phải đổi ID khi thay vendor. Implementation reference có thể trỏ tới nhiều hệ thống và phiên bản cấu hình.
+Avoid embedding vendor product names inside Control IDs so IDs remain stable across vendor migrations. Implementation references may point to multiple systems and config versions.
 
-## 8. Phân loại control theo mục đích
+## 8. Classifying Controls by Purpose
 
-Một control có thể thuộc nhiều loại, nhưng phân loại giúp hiểu nó ngăn, phát hiện hay khắc phục điều gì.
+A control may span categories, yet classification clarifies whether it prevents, detects, or corrects issues.
 
-| Loại | Mục đích | Ví dụ key management |
+| Type | Purpose | Key Management Examples |
 |---|---|---|
-| Preventive | Ngăn hành vi/rủi ro xảy ra | Default deny, least privilege, non-exportable key, dual control |
-| Detective | Phát hiện sự kiện hoặc sai lệch | KMS audit alert, key expiry monitoring, access review exception |
-| Corrective | Khôi phục trạng thái sau lỗi | Restore backup, revoke grant, rewrap DEK, recover HSM partition |
-| Deterrent | Làm giảm động cơ hoặc khả năng lạm dụng | Audit có truy vết, approval và disciplinary policy |
-| Compensating | Giảm risk khi control chính chưa khả thi | Network isolation + short-lived identity khi KMS policy feature chưa hỗ trợ điều kiện cần |
-| Manual | Con người thực hiện hoặc phê duyệt | HSM key ceremony, dual approval, quarterly review |
-| Automated | Hệ thống thực hiện theo rule | Rotation scheduler, policy enforcement, expiry alert |
+| Preventive | Prevent undesirable actions/risks | Default deny, least privilege, non-exportable keys, dual control |
+| Detective | Detect events or deviations | KMS audit alerts, key expiry monitoring, access review exceptions |
+| Corrective | Restore state after failure | Restore backups, revoke grants, rewrap DEKs, recover HSM partitions |
+| Deterrent | Discourage abuse or misconduct | Attributable auditing, approvals, and disciplinary policies |
+| Compensating | Reduce risk when primary control is infeasible | Network isolation + short-lived identities when KMS policy lacks needed condition |
+| Manual | Human execution or approval | HSM key ceremonies, dual approvals, quarterly reviews |
+| Automated | System-enforced rules | Rotation schedulers, policy enforcement, expiry alerts |
 
-Compensating control không nên được dùng như miễn trừ lâu dài. Phải ghi rõ risk còn lại, lý do control chính chưa triển khai được, owner, expiry và kế hoạch thay thế.
+Compensating controls must not become permanent exemptions. Document residual risk, why the primary control cannot yet be deployed, owner, expiration, and replacement plans.
 
-## 9. Xây dựng control objective cho từng giai đoạn key lifecycle
+## 9. Building Control Objectives Across Key Lifecycle Phases
 
-Một chương trình assurance phải bao phủ vòng đời khóa, không chỉ khâu lưu trữ.
+An assurance program must cover the entire key lifecycle, not just storage.
 
-| Giai đoạn | Control objective | Implementation có thể dùng |
+| Phase | Control Objective | Potential Implementations |
 |---|---|---|
-| Planning | Mỗi key có purpose, owner, classification và requirement xác định trước khi tạo | Key inventory, request workflow, design approval |
-| Generation | Key được tạo bằng thuật toán/độ dài phù hợp và nguồn ngẫu nhiên tin cậy | KMS/HSM generation, approved provider, entropy validation |
-| Import | Key import được xác thực nguồn gốc và bảo vệ trong quá trình chuyển | Import ceremony, wrapping, dual control, integrity check |
-| Distribution | Chỉ consumer được duyệt nhận key hoặc handle cần thiết | Workload identity, Secret Manager, KMS API, secure provisioning |
-| Storage | Key material được bảo vệ khỏi truy cập trái phép và sao chép không kiểm soát | HSM, KMS, protected keystore, access boundary |
-| Use | Operation được giới hạn theo principal, action, resource và context | Key policy, RBAC/ABAC, encryption context, application authorization |
-| Rotation | Key được thay đúng cryptoperiod và consumer chuyển version có kiểm soát | Scheduler, versioning, rewrap/re-encryption workflow |
-| Backup/recovery | Key và metadata cần thiết có thể phục hồi trong mục tiêu đã duyệt | Backup/replication, quorum, restore drill, recovery runbook |
-| Revocation/disable | Key hoặc quyền bị thu hồi kịp thời khi hết purpose hoặc compromise | Disable, revoke grants, certificate revocation, identity shutdown |
-| Destruction | Key bị hủy theo approval và không còn dependency hợp lệ | Deletion workflow, zeroization, evidence, retention review |
-| Audit/monitoring | Key operation và thay đổi control plane có thể truy vết và phát hiện | Immutable audit, SIEM, alert, periodic review |
+| Planning | Every key has defined purpose, owner, classification, and requirements prior to creation | Key inventory, request workflow, design approvals |
+| Generation | Keys are created using approved algorithms/lengths and trusted random sources | KMS/HSM generation, approved providers, entropy validation |
+| Import | Imported keys have verified origin and protection during transit | Import ceremony, wrapping, dual control, integrity checks |
+| Distribution | Only approved consumers receive required keys or handles | Workload identity, Secret Manager, KMS APIs, secure provisioning |
+| Storage | Key material is protected from unauthorized access and uncontrolled copying | HSM, KMS, protected keystores, access boundaries |
+| Use | Operations are bounded by principal, action, resource, and context | Key policies, RBAC/ABAC, encryption context, app authorization |
+| Rotation | Keys rotate per cryptoperiod and consumers transition cleanly | Schedulers, versioning, rewrap/re-encryption workflows |
+| Backup/recovery | Keys and required metadata recover within approved targets | Backups/replication, quorums, restore drills, recovery runbooks |
+| Revocation/disable | Keys or access are revoked promptly upon end of purpose or compromise | Disable, grant revocation, certificate revocation, identity shutdown |
+| Destruction | Keys are destroyed with approvals once no valid dependencies remain | Deletion workflows, zeroization, evidence, retention reviews |
+| Audit/monitoring | Key operations and control-plane changes are traceable and detectable | Immutable audits, SIEM, alerts, periodic reviews |
 
-Các objective phải tính đến loại key. Private signing key, DEK, KEK, HMAC key và CA root key có purpose, recovery và destruction semantics khác nhau; không áp một control specification chung mà không phân biệt.
+Objectives must account for key types. Private signing keys, DEKs, KEKs, HMAC keys, and CA root keys carry different purposes, recovery needs, and destruction semantics; never apply one uniform control specification indiscriminately.
 
-## 10. Ví dụ control matrix cho KMS/HSM
+## 10. Example Control Matrix for KMS/HSM
 
-Control matrix ánh xạ objective tới implementation và evidence. Đây là ví dụ mẫu để tổ chức điều chỉnh theo threat model, tiêu chuẩn và kiến trúc thực tế.
+A control matrix maps objectives to implementations and evidence. Tailor this sample matrix to your threat model, standards, and actual architecture.
 
-| ID | Objective | Implementation | Evidence chính | Assurance test |
+| ID | Objective | Implementation | Primary Evidence | Assurance Test |
 |---|---|---|---|---|
-| KM-01 | Key có owner, purpose và classification | Inventory + provisioning workflow | Inventory export, approved request | Sample key đối chiếu owner/purpose và consumer |
-| KM-02 | Key được tạo bằng cơ chế được duyệt | KMS/HSM generation policy | Key metadata, provider configuration | Inspect algorithm/size/provider và test generation path |
-| KM-03 | Chỉ principal được duyệt mới dùng key | Default-deny policy, workload identity | Policy/grant snapshot, KMS audit | Positive/negative authorization tests |
-| KM-04 | Key material không bị export ngoài policy | Non-exportable attribute, HSM boundary | HSM object attributes, policy, vendor evidence | Attempt export bằng test role và xác nhận deny |
-| KM-05 | Rotation không làm mất khả năng đọc dữ liệu | Versioning, rewrap/re-encryption workflow | Rotation event, consumer version report | Decrypt canary trước/sau rotation |
-| KM-06 | Backup có thể phục hồi | Backup/replica + restore procedure | Backup manifest, restore report | Reperform isolated restore và đo RTO |
-| KM-07 | Quyền quản trị và sử dụng được tách | Role separation, dual control | Role matrix, approval, IAM audit | Sample privileged user và kiểm tra conflict |
-| KM-08 | Key abuse được phát hiện | KMS/HSM audit + SIEM rules | Detection config, alert records | Inject test events và kiểm tra alert/routing |
-| KM-09 | Key hết purpose được retire/destroy có kiểm soát | Dependency check, approval, deletion workflow | Destruction ticket, audit event | Sample destruction và xác minh evidence |
-| KM-10 | Control được review khi risk/architecture đổi | Periodic review/change management | Review minutes, change records | Trace change tới control re-assessment |
+| KM-01 | Keys have owners, purposes, and classifications | Inventory + provisioning workflow | Inventory export, approved requests | Sample keys and verify owner/purpose and consumers |
+| KM-02 | Keys are generated via approved mechanisms | KMS/HSM generation policy | Key metadata, provider configs | Inspect algorithm/size/provider and test generation path |
+| KM-03 | Only approved principals use keys | Default-deny policy, workload identity | Policy/grant snapshots, KMS audits | Positive/negative authorization tests |
+| KM-04 | Key material is not exported outside policy | Non-exportable attributes, HSM boundary | HSM object attributes, policies, vendor evidence | Attempt export with test role and verify deny |
+| KM-05 | Rotation preserves data readability | Versioning, rewrap/re-encryption workflow | Rotation events, consumer version reports | Decrypt canaries before/after rotation |
+| KM-06 | Backups are recoverable | Backups/replicas + restore procedure | Backup manifests, restore reports | Reperform isolated restore and measure RTO |
+| KM-07 | Admin and usage duties are separated | Role separation, dual control | Role matrices, approvals, IAM audits | Sample privileged users and check conflicts |
+| KM-08 | Key abuse is detected | KMS/HSM audits + SIEM rules | Detection configs, alert records | Inject test events and verify alerts/routing |
+| KM-09 | Keys past purpose are retired/destroyed cleanly | Dependency checks, approvals, deletion workflow | Destruction tickets, audit events | Sample destructions and verify evidence |
+| KM-10 | Controls are reviewed when risk/architecture shifts | Periodic reviews/change management | Review minutes, change records | Trace changes to control reassessments |
 
-Một dòng matrix có thể được hỗ trợ bởi nhiều control activity. Ví dụ KM-03 cần cả identity lifecycle, KMS policy, resource scope, context validation và monitoring. Đừng đánh dấu PASS chỉ vì có một policy file.
+A single matrix row may rely on multiple control activities. For example, KM-03 requires identity lifecycle, KMS policy, resource scoping, context validation, and monitoring. Never mark PASS merely because one policy file exists.
 
-## 11. Ánh xạ với ISO/IEC 27001 và ISO/IEC 27002
+## 11. Mapping to ISO/IEC 27001 and ISO/IEC 27002
 
-ISO/IEC 27001 là tiêu chuẩn yêu cầu cho hệ thống quản lý an toàn thông tin (ISMS); ISO/IEC 27002 cung cấp hướng dẫn triển khai các control. Với quản lý khóa, control tham chiếu quan trọng trong Annex A của ISO/IEC 27001:2022 là **A.8.24 – Use of cryptography**. Các control liên quan khác có thể bao gồm access control, identity management, authentication information, access rights, logging, monitoring, backup, change management và supplier security.
+ISO/IEC 27001 sets requirements for an Information Security Management System (ISMS); ISO/IEC 27002 provides implementation guidance for controls. For key management, the primary reference control in Annex A of ISO/IEC 27001:2022 is **A.8.24 – Use of cryptography**. Related controls may cover access control, identity management, authentication information, access rights, logging, monitoring, backup, change management, and supplier security.
 
-Không nên hiểu A.8.24 là yêu cầu bắt buộc mua KMS hoặc HSM. Tổ chức cần xác định policy sử dụng mật mã, trách nhiệm quản lý key, bảo vệ key trong suốt lifecycle và implementation phù hợp với risk treatment. Việc control nào được áp dụng phải được thể hiện trong Statement of Applicability (SoA) cùng lý do áp dụng/loại trừ theo ISMS.
+Do not interpret A.8.24 as a mandate to buy a specific KMS or HSM. Organizations must establish cryptographic usage policies, key management responsibilities, lifecycle key protection, and implementations aligned with risk treatment. Control applicability must be recorded in the Statement of Applicability (SoA) with justifications for inclusion or exclusion under the ISMS.
 
-Ví dụ ánh xạ:
+Example mapping:
 
-| Chủ đề | Objective nội bộ | Implementation/evidence có thể dùng |
+| Topic | Internal Objective | Possible Implementations/Evidence |
 |---|---|---|
-| Use of cryptography | Mật mã và key được dùng theo policy, purpose và lifecycle được duyệt | Cryptographic standard, key inventory, algorithm profile, rotation record |
-| Access control/identity | Chỉ principal phù hợp được truy cập key | IAM policy, workload identity, access review, deny test |
-| Logging/monitoring | Operation và thay đổi key có thể truy vết | KMS/HSM audit, SIEM alert, retention configuration |
-| Backup | Key backup và recovery đáp ứng mục tiêu liên tục | Backup policy, restore drill, RTO evidence |
-| Change management | Thay policy/key/algorithm có review và approval | Change ticket, diff, approval, deployment audit |
-| Supplier security | Dịch vụ KMS/HSM bên ngoài được đánh giá phù hợp | Due diligence, contract/SLA, assurance report, shared responsibility mapping |
+| Use of cryptography | Cryptography and keys follow approved policies, purposes, and lifecycles | Cryptographic standards, key inventories, algorithm profiles, rotation records |
+| Access control/identity | Only suitable principals access keys | IAM policies, workload identities, access reviews, deny tests |
+| Logging/monitoring | Key operations and changes are traceable | KMS/HSM audits, SIEM alerts, retention configurations |
+| Backup | Key backups and recovery satisfy continuity goals | Backup policies, restore drills, RTO evidence |
+| Change management | Policy/key/algorithm changes undergo review and approval | Change tickets, diffs, approvals, deployment audits |
+| Supplier security | External KMS/HSM services are properly assessed | Due diligence, contracts/SLAs, assurance reports, shared responsibility maps |
 
-ISO yêu cầu tổ chức vận hành ISMS dựa trên phạm vi, risk assessment, risk treatment và SoA. Một mapping bảng control không tự chứng minh chứng nhận ISO; auditor đánh giá hệ thống quản lý và bằng chứng thực tế trong phạm vi chứng nhận.
+ISO requires operating an ISMS grounded in scope, risk assessment, risk treatment, and an SoA. A control mapping table alone does not prove ISO certification; auditors evaluate the management system and actual evidence across the certified scope.
 
-## 12. Ánh xạ với NIST SP 800-57 và NIST SP 800-53
+## 12. Mapping to NIST SP 800-57 and NIST SP 800-53
 
-NIST SP 800-57, đặc biệt Part 1 Rev. 5, cung cấp khuyến nghị quản lý key, bao gồm key types, purpose, protection, cryptoperiod, backup, compromise và lifecycle. Các phần khác có thể cung cấp hướng dẫn bổ sung cho loại key hoặc cơ chế cụ thể. Tài liệu này hữu ích khi xây cryptographic key management policy và key inventory.
+NIST SP 800-57, particularly Part 1 Rev. 5, provides key management recommendations covering key types, purpose, protection, cryptoperiods, backups, compromise, and lifecycle. Other parts offer specialized guidance for specific key types or mechanisms. It is valuable when drafting cryptographic key management policies and inventories.
 
-NIST SP 800-53 Rev. 5 là catalog security/privacy controls. Một số control family có thể liên quan:
+NIST SP 800-53 Rev. 5 is a catalog of security/privacy controls. Relevant control families include:
 
-| Control reference | Mối liên hệ với key management |
+| Control Reference | Relationship to Key Management |
 |---|---|
-| AC – Access Control | Giới hạn principal, role và operation được phép |
-| IA – Identification and Authentication | Xác thực user/workload trước khi dùng key |
-| AU – Audit and Accountability | Ghi nhận operation, thay đổi policy và actor |
-| CM – Configuration Management | Kiểm soát key policy, provider config và thay đổi |
-| CP – Contingency Planning | Backup, recovery, alternate processing và restore test |
-| SC-12 – Cryptographic Key Establishment and Management | Thiết lập và quản lý cryptographic key |
-| SC-13 – Cryptographic Protection | Sử dụng cơ chế mật mã phù hợp để bảo vệ thông tin |
-| SI – System and Information Integrity | Phát hiện, giám sát và xử lý thay đổi hoặc hoạt động bất thường |
+| AC – Access Control | Restricting authorized principals, roles, and operations |
+| IA – Identification and Authentication | Authenticating users/workloads prior to key usage |
+| AU – Audit and Accountability | Recording operations, policy changes, and actors |
+| CM – Configuration Management | Controlling key policies, provider configs, and changes |
+| CP – Contingency Planning | Backups, recovery, alternate processing, and restore tests |
+| SC-12 – Cryptographic Key Establishment and Management | Establishing and managing cryptographic keys |
+| SC-13 – Cryptographic Protection | Using appropriate cryptographic mechanisms to protect information |
+| SI – System and Information Integrity | Detecting, monitoring, and handling anomalous changes or activities |
 
-NIST SP 800-57 giúp giải thích khía cạnh key lifecycle; SP 800-53 giúp tổ chức hóa các control về access, audit, contingency và cryptographic management. Khi mapping, phải dùng đúng revision, tailoring, system categorization và control enhancements được chọn. Không khẳng định một implementation cụ thể là bắt buộc chỉ vì một control reference được liệt kê.
+NIST SP 800-57 clarifies key lifecycle mechanics; SP 800-53 organizes controls across access, auditing, contingency, and cryptographic management. When mapping, apply the exact revision, tailoring, system categorization, and selected control enhancements. Never assert a specific implementation is mandatory solely because a control reference appears in a list.
 
-## 13. FIPS 140-3 và assurance cho cryptographic module
+## 13. FIPS 140-3 and Cryptographic Module Assurance
 
-FIPS 140-3 xác định yêu cầu bảo mật đối với cryptographic module, gồm các lĩnh vực như module specification, interfaces, roles/services/authentication, software/firmware security, operating environment, physical security, sensitive security parameter management, self-tests, lifecycle assurance và mitigation of other attacks.
+FIPS 140-3 defines security requirements for cryptographic modules across areas such as module specification, interfaces, roles/services/authentication, software/firmware security, operating environment, physical security, sensitive security parameter management, self-tests, lifecycle assurance, and mitigation of other attacks.
 
-Điểm quan trọng: **chứng nhận cryptographic module không đồng nghĩa toàn bộ hệ thống key management đã an toàn hoặc tuân thủ mọi tiêu chuẩn**. Module validation chỉ áp dụng cho module, phiên bản, configuration và operational environment được chứng nhận. Cách triển khai của tổ chức vẫn phải dùng module đúng validated configuration và đáp ứng access control, key lifecycle, audit, backup/recovery, application integration và operational procedures.
+Crucial point: **cryptographic module certification does not mean the entire key management system is secure or compliant with every standard**. Module validation applies strictly to the certified module, version, configuration, and operational environment. Organizational deployments must still operate the module in its validated configuration while satisfying access control, key lifecycle, auditing, backup/recovery, application integration, and operational procedures.
 
-Khi đánh giá vendor/HSM/KMS, xác minh:
+When assessing a vendor/HSM/KMS, verify:
 
-- Certificate validation number và trạng thái validation phù hợp.
-- Tên module, version, hardware/firmware/software boundary.
-- Approved mode hoặc operational mode cần dùng.
-- Platform/environment và configuration nằm trong security policy của module.
-- Algorithm/service được phép trong mode đó.
-- Cách module được tích hợp với ứng dụng, network, IAM và audit.
-- Trách nhiệm của customer so với provider theo shared responsibility.
+- Validation certificate number and active validation status.
+- Module name, version, and hardware/firmware/software boundary.
+- Required approved or operational mode.
+- Platforms/environments and configurations covered in the module's security policy.
+- Algorithms/services permitted inside that mode.
+- How the module integrates with applications, networks, IAM, and auditing.
+- Customer responsibilities versus provider responsibilities under shared responsibility.
 
-Không suy luận rằng mọi key được tạo bởi một cloud KMS đều tự động có cùng mức assurance. Cần xem đúng dịch vụ, region, key type, module boundary và chứng cứ validation áp dụng.
+Never assume every key created in a cloud KMS automatically shares identical assurance. Check exact service, region, key type, module boundary, and applicable validation evidence.
 
-## 14. Ánh xạ với PCI DSS
+## 14. Mapping to PCI DSS
 
-PCI DSS đặt yêu cầu bảo vệ account data và cryptographic key trong môi trường có dữ liệu thẻ. Requirement 3 liên quan tới bảo vệ stored account data và quản lý cryptographic key; các yêu cầu cụ thể về key management bao gồm chính sách, quy trình, custodian, bảo vệ key, thay/retire key và kiểm soát quyền truy cập theo phiên bản tiêu chuẩn áp dụng.
+PCI DSS sets requirements for protecting account data and cryptographic keys in cardholder data environments. Requirement 3 addresses protecting stored account data and managing cryptographic keys; specific key management requirements cover policies, procedures, custodians, key protection, key replacement/retirement, and access control per the applicable standard version.
 
-Khi xây control objective, cần chuyển requirement thành kết quả có thể kiểm chứng, ví dụ:
+When crafting control objectives, translate requirements into verifiable outcomes, such as:
 
-- Key dùng bảo vệ account data có owner/custodian và lifecycle được tài liệu hóa.
-- Cleartext key chỉ được truy cập bởi số lượng custodian tối thiểu cần thiết.
-- Key-encrypting key được bảo vệ ở mức tương xứng và được tách biệt theo policy.
-- Key được thay khi tới cryptoperiod hoặc có dấu hiệu compromise.
-- Manual cleartext key handling có split knowledge/dual control khi requirement áp dụng.
-- Key backup, storage và distribution không mở rộng quyền truy cập ngoài scope.
+- Keys protecting account data have documented owners/custodians and lifecycles.
+- Cleartext keys are accessible strictly to the minimum required custodians.
+- Key-encrypting keys receive commensurate protection and policy-driven separation.
+- Keys are replaced at cryptoperiod end or upon suspected compromise.
+- Manual cleartext key handling enforces split knowledge/dual control where required.
+- Key backups, storage, and distribution do not widen access outside scope.
 
-Implementation có thể gồm HSM/KMS, key ceremony, M-of-N, dual control, access log, rotation procedure và evidence của custodian. Cần xác định đúng scope cardholder data environment, service provider responsibility và phiên bản PCI DSS mà assessor đang đánh giá. Không dùng một checklist cũ thay cho requirement chính thức hiện hành.
+Implementations may use HSM/KMS, key ceremonies, M-of-N, dual control, access logs, rotation procedures, and custodian records. Accurately define the cardholder data environment scope, service provider responsibilities, and PCI DSS version under assessment. Never use an outdated checklist in place of current official requirements.
 
-## 15. SOC 2 và các framework assurance khác
+## 15. SOC 2 and Other Assurance Frameworks
 
-SOC 2 là báo cáo attestation dựa trên Trust Services Criteria được chọn và scope của engagement; nó không phải một danh sách cấu hình KMS duy nhất. Key management thường được xem xét trong bối cảnh security, availability, confidentiality hoặc privacy tùy scope và commitments.
+SOC 2 is an attestation report over selected Trust Services Criteria and engagement scope; it is not a single KMS configuration checklist. Key management is typically reviewed under security, availability, confidentiality, or privacy depending on scope and commitments.
 
-Control objective có thể mô tả cách tổ chức bảo vệ key, giới hạn truy cập, theo dõi operation, xử lý rotation và phục hồi khi sự cố. Evidence có thể gồm policy, access review, KMS audit, incident ticket, restore test và vendor assurance. Auditor đánh giá control theo criteria áp dụng và khoảng thời gian review.
+Control objectives can describe how the organization protects keys, limits access, monitors operations, manages rotation, and recovers from incidents. Evidence may include policies, access reviews, KMS audits, incident tickets, restore tests, and vendor assurances. Auditors evaluate controls against applicable criteria across the review window.
 
-NIST CSF, CIS Controls, cloud security benchmark và yêu cầu hợp đồng cũng có thể được dùng làm nguồn tham chiếu. Mỗi framework có mục tiêu, mức độ chi tiết và cách đánh giá khác nhau. Mapping nên ghi rõ framework/version, requirement reference, applicability và evidence; tránh tuyên bố “đã compliant” chỉ từ một bảng đối chiếu nội bộ.
+NIST CSF, CIS Controls, cloud security benchmarks, and contractual mandates may also serve as reference sources. Each framework differs in purpose, granularity, and assessment methodology. Mappings must record framework/version, requirement reference, applicability, and evidence; avoid claiming "compliance" based purely on an internal spreadsheet.
 
-## 16. Một control có thể hỗ trợ nhiều framework
+## 16. One Control Can Support Multiple Frameworks
 
-Tổ chức thường có nhiều nghĩa vụ chồng lấn. Thay vì tạo một implementation riêng cho mỗi tiêu chuẩn, có thể xây một control nền tảng dùng chung và ánh xạ tới nhiều requirement, miễn là scope và tiêu chí từng requirement đều được đáp ứng.
+Organizations frequently face overlapping obligations. Rather than building separate implementations per standard, build shared foundational controls and map them to multiple requirements—provided every requirement's scope and criteria are met.
 
-Ví dụ control “Key access is restricted and reviewed” có thể hỗ trợ access control trong ISO, AC/IA/AU trong NIST và yêu cầu key access trong PCI DSS. Tuy nhiên, evidence cần bổ sung theo từng framework: SoA/risk treatment cho ISO, control implementation statement và assessment procedure cho NIST, custodian/dual-control evidence cho PCI nếu áp dụng.
+For example, the control "Key access is restricted and reviewed" can support ISO access controls, NIST AC/IA/AU, and PCI DSS key access rules. However, tailored evidence may still be needed per framework: SoA/risk treatment for ISO, control implementation statements and assessment procedures for NIST, and custodian/dual-control records for PCI where applicable.
 
-Một control chung không có nghĩa mọi framework có cùng test. Một auditor có thể sample quyền truy cập theo quý; một assessor khác có thể kiểm tra split knowledge trong manual key ceremony. Hãy giữ traceability giữa common control và framework-specific test procedure.
+A shared control does not mean every framework runs identical tests. One auditor may sample quarterly access reviews; another assessor may examine split knowledge in manual key ceremonies. Maintain traceability between common controls and framework-specific test procedures.
 
-## 17. Evidence: bằng chứng nào chứng minh control?
+## 17. Evidence: Which Records Prove the Control?
 
-Evidence cần chứng minh một assertion cụ thể. Chọn evidence dựa trên control objective và test, không chọn chỉ vì hệ thống dễ export báo cáo.
+Evidence must substantiate a specific assertion. Select evidence based on control objectives and tests—not merely because a system easily exports a report.
 
-| Control/assertion | Evidence phù hợp |
+| Control/Assertion | Suitable Evidence |
 |---|---|
-| Key inventory đầy đủ | Inventory snapshot, reconciliation với KMS/HSM account, owner attestation |
-| Access policy đúng | Policy export/version, grant list, IAM binding, approved change |
-| Key được tạo đúng profile | Key metadata, provider/module configuration, generation audit event |
-| Non-exportability được enforce | HSM attributes, module security policy, denied export test, vendor validation evidence |
-| Rotation được thực hiện | Rotation history, key version, consumer migration report, canary decrypt/verify test |
-| Backup có thể phục hồi | Backup manifest, restore report, quorum record, measured RTO |
-| Access được review | Reviewer, population, sample, decisions, removals và closure evidence |
-| Operation được giám sát | KMS/HSM audit sample, SIEM rule/config, alert test và incident disposition |
-| Key bị destroy theo policy | Approval, dependency check, state transition, destruction evidence |
+| Key inventory is complete | Inventory snapshots, reconciliations with KMS/HSM accounts, owner attestations |
+| Access policies are accurate | Policy exports/versions, grant lists, IAM bindings, approved changes |
+| Keys follow generation profiles | Key metadata, provider/module configs, generation audit events |
+| Non-exportability is enforced | HSM attributes, module security policies, denied export tests, vendor validation evidence |
+| Rotation occurred | Rotation history, key versions, consumer migration reports, canary decrypt/verify tests |
+| Backups are recoverable | Backup manifests, restore reports, quorum records, measured RTO |
+| Access is reviewed | Reviewers, population, samples, decisions, removals, and closure evidence |
+| Operations are monitored | KMS/HSM audit samples, SIEM rules/configs, alert tests, and incident dispositions |
+| Keys are destroyed per policy | Approvals, dependency checks, state transitions, destruction evidence |
 
-Evidence cần có nguồn gốc, thời điểm, scope, owner và tính toàn vẹn. Một screenshot đơn lẻ thường yếu hơn export có timestamp, query reproducible và audit record. Một policy snapshot chứng minh cấu hình tại một thời điểm, không tự chứng minh nó đã giữ nguyên suốt kỳ kiểm toán.
+Evidence requires provenance, timestamps, scope, owners, and integrity. A single screenshot is generally weaker than timestamped exports, reproducible queries, and audit records. A policy snapshot proves point-in-time configuration, not continuous compliance across an audit period.
 
-## 18. Chất lượng evidence
+## 18. Evidence Quality
 
-Đánh giá evidence theo các thuộc tính:
+Evaluate evidence across these attributes:
 
-- **Relevant:** trực tiếp hỗ trợ assertion/control đang được test.
-- **Reliable:** đến từ nguồn có quyền và integrity phù hợp.
-- **Complete:** bao phủ toàn bộ population hoặc sample được xác định.
-- **Timely:** nằm trong thời kỳ cần đánh giá và có timestamp rõ.
-- **Traceable:** liên kết được tới control ID, system, key, actor và change/request ID.
-- **Reproducible:** người đánh giá có thể lặp lại query/test hoặc kiểm tra nguồn.
-- **Protected:** không làm lộ raw key, password, PIN, plaintext DEK hoặc secret khác.
+- **Relevant:** directly supports the assertion/control under test.
+- **Reliable:** comes from an authoritative source with proper integrity.
+- **Complete:** spans the full population or defined sample.
+- **Timely:** falls within the assessment period with clear timestamps.
+- **Traceable:** links to control ID, system, key, actor, and change/request ID.
+- **Reproducible:** assessors can repeat queries/tests or inspect sources.
+- **Protected:** never leaks raw keys, passwords, PINs, plaintext DEKs, or other secrets.
 
-Không nên đưa private key, recovery share hoặc plaintext key vào evidence pack. Có thể chứng minh non-exportability bằng configuration, module attestation và negative test đã được kiểm soát; không cần export key để “chứng minh” nó tồn tại.
+Never include private keys, recovery shares, or plaintext keys inside evidence packs. Prove non-exportability via configurations, module attestations, and controlled negative tests; never export a key to "prove" it exists.
 
-## 19. Thiết kế test procedure cho assurance
+## 19. Designing Assurance Test Procedures
 
-Một test procedure cần nêu rõ assertion, population, sample method, expected result và cách xử lý exception.
+A test procedure must state the assertion, population, sampling method, expected outcome, and exception handling.
 
-Ví dụ test access control cho production KEK:
+Example access control test for production KEKs:
 
-1. Lấy population key từ inventory và reconcile với KMS/HSM để phát hiện key bị bỏ sót.
-2. Chọn sample theo key sensitivity, tenant, environment và operation risk.
-3. Thu policy, grants, principal binding và owner approval của từng key.
-4. Đối chiếu từng principal/action/resource với approved access matrix.
-5. Kiểm tra role conflict: workload có quyền thay policy, export hoặc schedule deletion ngoài nhu cầu không.
-6. Reperform negative test bằng test principal hoặc test key để xác nhận action/resource/context ngoài scope bị deny.
-7. Sample audit event để xác nhận operation được ghi actor, key ID/version, result và request ID.
-8. Ghi exception, owner, remediation, expiry và residual risk.
+1. Pull key population from inventory and reconcile against KMS/HSM to spot missing keys.
+2. Select samples based on key sensitivity, tenant, environment, and operation risk.
+3. Collect policies, grants, principal bindings, and owner approvals per key.
+4. Compare each principal/action/resource against the approved access matrix.
+5. Check role conflicts: do workloads hold unapproved policy-change, export, or schedule-deletion rights?
+6. Reperform negative tests using test principals or test keys to confirm out-of-scope actions/resources/contexts are denied.
+7. Sample audit events to confirm operations log actor, key ID/version, outcome, and request ID.
+8. Record exceptions, owners, remediations, expirations, and residual risks.
 
-Không chạy negative test destructive trên production key. Dùng test key, simulator hoặc môi trường được phê duyệt; xác minh policy production qua read-only evidence nếu không có test path an toàn.
+Never run destructive negative tests on live production keys. Use test keys, simulators, or approved environments; verify production policies via read-only evidence when safe test paths do not exist.
 
-## 20. Kiểm tra population và sampling
+## 20. Checking Population and Sampling
 
-Một control có thể áp dụng cho hàng nghìn key và nhiều service. Nếu population không đầy đủ, sampling không có ý nghĩa.
+A single control may govern thousands of keys and services. If the population is incomplete, sampling is meaningless.
 
-Trước khi chọn sample:
+Before selecting samples:
 
-- Xác định nguồn population chính: KMS accounts/projects, HSM partitions, keystores, Secret Manager hoặc key inventory.
-- Reconcile inventory với nguồn kỹ thuật để tìm key chưa đăng ký.
-- Xác định unit of analysis: key, principal, operation, access review, rotation event hay restore test.
-- Phân tầng theo risk: production vs non-production, data class, key purpose, exportability, tenant và provider.
-- Xác định kỳ kiểm toán và thời điểm control được kỳ vọng chạy.
-- Ghi sample method, size, random/targeted selection và lý do chọn.
-- Kiểm tra toàn bộ population cho control critical nếu automated query khả thi.
+- Identify authoritative population sources: KMS accounts/projects, HSM partitions, keystores, Secret Manager, or key inventories.
+- Reconcile inventory with technical sources to uncover unregistered keys.
+- Define the unit of analysis: keys, principals, operations, access reviews, rotation events, or restore tests.
+- Stratify by risk: production vs. non-production, data class, key purpose, exportability, tenant, and provider.
+- Define the audit period and expected control execution times.
+- Record sampling methodology, sample size, random/targeted selection, and selection rationale.
+- Test 100% of critical-control populations if automated queries make it feasible.
 
-Sample targeted giúp tập trung vào key quan trọng nhưng không chứng minh population-wide completeness. Kết luận phải phản ánh phương pháp và giới hạn sample.
+Targeted sampling focuses on high-value keys yet does not prove population-wide completeness. Conclusions must explicitly reflect the sampling method and limits.
 
-## 21. Control owner và trách nhiệm
+## 21. Control Owners and Responsibilities
 
-Mỗi control cần owner chịu trách nhiệm về hiệu lực, ngay cả khi implementation do nhiều team vận hành.
+Every control needs an accountable owner for effectiveness, even when implementation spans multiple operating teams.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 |---|---|
-| Control owner | Định nghĩa objective, scope, frequency, evidence và remediation |
-| Key owner | Chịu trách nhiệm purpose, classification, consumer và lifecycle của key |
-| Platform/KMS operator | Vận hành KMS/HSM, policy, availability và backup |
-| Application owner | Tích hợp key, xử lý secret, reload, rotation và application audit |
-| Security architect | Đánh giá threat model, crypto policy, separation of duties và exception |
-| Control operator | Thực hiện access review, approval, restore drill hoặc monitoring |
-| Evidence custodian | Bảo quản evidence, access và retention |
-| Independent assessor/auditor | Đánh giá thiết kế/vận hành theo scope và criteria |
+| Control owner | Define objective, scope, frequency, evidence, and remediation |
+| Key owner | Accountable for purpose, classification, consumers, and key lifecycle |
+| Platform/KMS operator | Operate KMS/HSM, policies, availability, and backups |
+| Application owner | Integrate keys, handle secrets, reloads, rotation, and application audits |
+| Security architect | Review threat models, crypto policies, separation of duties, and exceptions |
+| Control operator | Execute access reviews, approvals, restore drills, or monitoring |
+| Evidence custodian | Preserve evidence, access controls, and retention |
+| Independent assessor/auditor | Evaluate design/operation against scope and criteria |
 
-Một team có thể giữ nhiều vai trò, nhưng thao tác nhạy cảm như key ceremony, policy change, backup restore hoặc destruction có thể cần dual control. RACI phải chỉ ra ai accountable, responsible, consulted và informed.
+One team may wear multiple hats, yet sensitive operations—such as key ceremonies, policy changes, backup restores, or destruction—may require dual control. A RACI matrix should clarify who is accountable, responsible, consulted, and informed.
 
-## 22. Metrics và tiêu chí hiệu lực
+## 22. Metrics and Effectiveness Criteria
 
-Control cần có tiêu chí đánh giá. Ví dụ:
+Controls require clear evaluation criteria. Examples:
 
-| Metric | Ý nghĩa | Ví dụ tiêu chí |
+| Metric | Meaning | Example Criterion |
 |---|---|---|
-| Inventory coverage | Tỷ lệ key có owner/purpose/state | 100% production key có metadata bắt buộc |
-| Unapproved principal count | Principal không nằm trong access matrix | 0 quyền không được duyệt |
-| Access review completion | Review được hoàn thành đúng hạn | 100% review đến hạn được owner xác nhận |
-| Rotation compliance | Key tới hạn đã rotation | Theo cryptoperiod và exception được duyệt |
-| Restore test success | Backup phục hồi thành công | Đạt RTO/RPO trong test scope |
-| Audit coverage | Operation quan trọng có audit | Không có khoảng trống event ngoài SLA |
-| Alert response | Alert critical/high được acknowledge/contain | Theo SLA của incident policy |
-| Exception aging | Ngoại lệ còn hiệu lực | Không có exception quá hạn chưa xử lý |
+| Inventory coverage | Percentage of keys with owner/purpose/state | 100% of production keys carry required metadata |
+| Unapproved principal count | Principals outside access matrix | 0 unapproved permissions |
+| Access review completion | Reviews finished on schedule | 100% of due reviews certified by owners |
+| Rotation compliance | Due keys rotated | Meets cryptoperiods and approved exceptions |
+| Restore test success | Backups recover cleanly | Meets RTO/RPO within test scope |
+| Audit coverage | Critical operations audited | No event gaps exceeding SLA |
+| Alert response | Critical/high alerts acknowledged/contained | Meets incident policy SLAs |
+| Exception aging | Active exceptions | Zero overdue unresolved exceptions |
 
-Metric không tự chứng minh control hiệu quả. Ví dụ rotation compliance 100% không có ý nghĩa nếu key được rotate nhưng consumer vẫn dùng version cũ hoặc key material không được bảo vệ. Cần kết hợp metric với test outcome và evidence.
+Metrics alone do not prove control effectiveness. A 100% rotation metric is meaningless if keys rotated yet consumers kept using old versions or key material remained unprotected. Combine metrics with test outcomes and evidence.
 
-## 23. Quản lý exception và compensating control
+## 23. Managing Exceptions and Compensating Controls
 
-Không phải mọi môi trường đều có thể triển khai control mục tiêu ngay lập tức. Legacy HSM, vendor API hoặc yêu cầu uptime có thể tạo exception. Exception phải được quản lý có thời hạn.
+Not every environment can deploy target controls immediately. Legacy HSMs, vendor APIs, or uptime mandates may create exceptions. Exceptions must be strictly time-bound.
 
-Một exception record cần có:
+An exception record must include:
 
-- Control ID và objective bị ảnh hưởng.
-- Scope chính xác: key, system, environment, tenant và consumer.
-- Lý do không thể đáp ứng control chính.
-- Risk assessment và residual risk.
-- Compensating controls đang áp dụng.
-- Owner chịu trách nhiệm và approver có thẩm quyền.
-- Ngày bắt đầu, expiry, review frequency và remediation milestone.
-- Điều kiện đóng hoặc thu hồi exception.
+- Affected Control ID and objective.
+- Exact scope: keys, systems, environments, tenants, and consumers.
+- Rationale why the primary control cannot be met.
+- Risk assessment and residual risk.
+- Compensating controls in place.
+- Accountable owner and authorized approver.
+- Start date, expiration, review cadence, and remediation milestones.
+- Closure or revocation conditions.
 
-Ví dụ: ứng dụng legacy chưa hỗ trợ HSM remote signing. Compensating control có thể là keystore riêng trên host hardened, filesystem ACL, workload identity giới hạn, key access monitoring, short-lived operator access và migration deadline. Đây không tương đương non-exportable HSM key; residual risk phải được chấp nhận rõ.
+Example: a legacy app lacks HSM remote signing support. Compensating controls might include a dedicated keystore on a hardened host, filesystem ACLs, scoped workload identity, key access monitoring, short-lived operator access, and a migration deadline. This is not equivalent to a non-exportable HSM key; residual risk must be explicitly accepted.
 
-Không biến exception không thời hạn thành implementation mặc định. Khi kiến trúc hoặc vendor capability thay đổi, phải đánh giá lại khả năng loại bỏ compensating control.
+Never let indefinite exceptions become standard implementation. Re-evaluate opportunities to retire compensating controls whenever architectures or vendor capabilities evolve.
 
-## 24. Assurance với cloud KMS và shared responsibility
+## 24. Assurance for Cloud KMS and Shared Responsibility
 
-Khi dùng cloud KMS, provider và customer chia sẻ trách nhiệm. Provider có thể chịu trách nhiệm vận hành hạ tầng/module, còn customer chịu trách nhiệm key policy, IAM, workload identity, data classification, application integration, logging destination, rotation design và incident response tùy dịch vụ.
+With cloud KMS, provider and customer share responsibilities. The provider typically operates underlying infrastructure/modules, while the customer manages key policies, IAM, workload identities, data classification, application integration, logging destinations, rotation design, and incident response depending on the service.
 
-Assurance cần xác định:
+Assurance must identify:
 
-- Phần nào provider quản lý và phần nào customer cấu hình.
-- Dịch vụ/region/key type nào nằm trong scope báo cáo hoặc validation.
-- Attestation/report có đúng thời kỳ và legal entity không.
-- Control provider được dùng làm complementary user entity controls (CUECs) nào.
-- Customer đã triển khai các CUEC cần thiết chưa.
-- KMS audit được bật, lưu và giám sát ở phía customer ra sao.
-- Provider support, key deletion, region recovery và account closure được xử lý thế nào.
+- What the provider manages versus what the customer configures.
+- Which services/regions/key types fall within reports or validation scopes.
+- Whether attestations/reports cover the right timeframe and legal entity.
+- Which provider controls depend on Complementary User Entity Controls (CUECs).
+- Whether the customer has implemented required CUECs.
+- How KMS auditing is enabled, stored, and monitored on the customer side.
+- How provider support, key deletion, regional recovery, and account closure are handled.
 
-Không lấy chứng chỉ hoặc báo cáo assurance chung của cloud provider làm bằng chứng duy nhất cho toàn bộ key management. Phải đối chiếu đúng dịch vụ, configuration, region, responsibility và customer controls.
+Never use a cloud provider's generic certificate or assurance report as sole proof for overall key management. Reconcile exact services, configurations, regions, responsibilities, and customer controls.
 
-## 25. Ví dụ: một objective, nhiều implementation
+## 25. Example: One Objective, Multiple Implementations
 
-Objective: “Key dùng mã hóa dữ liệu production chỉ được sử dụng bởi workload được phê duyệt và đúng tenant.”
+Objective: "Keys encrypting production data may only be used by approved workloads for the right tenant."
 
-Implementation có thể gồm:
+Implementation may comprise:
 
-1. KMS key riêng hoặc key hierarchy theo data domain/tenant.
-2. Workload identity riêng cho từng service.
-3. Default-deny policy chỉ allow `GenerateDataKey`/`Decrypt` đúng key và operation.
-4. Encryption context ràng buộc tenant, application và purpose.
-5. Application authorization xác minh tenant từ nguồn tin cậy.
-6. KMS audit event được gửi tới log account độc lập.
-7. SIEM phát hiện cross-tenant pattern hoặc decrypt burst.
-8. Access review xác nhận principal còn thuộc owner/service.
-9. Negative test chứng minh tenant khác bị deny.
+1. Dedicated KMS keys or key hierarchy per data domain/tenant.
+2. Distinct workload identity per service.
+3. Default-deny policies allowing `GenerateDataKey`/`Decrypt` strictly for the right key and operation.
+4. Encryption context binding tenant, application, and purpose.
+5. Application authorization verifying tenant from a trusted source.
+6. KMS audit events shipped to an independent log account.
+7. SIEM detecting cross-tenant patterns or decrypt bursts.
+8. Access reviews confirming principals still belong to owners/services.
+9. Negative tests proving cross-tenant calls are denied.
 
-Evidence gồm key policy/version, workload binding, context schema, access review, KMS audit, SIEM test, negative test result và change approval. Nếu một implementation thay đổi, objective có thể vẫn được đáp ứng bằng cách khác; nhưng phải đánh giá lại evidence và test procedure.
+Evidence includes key policy/versions, workload bindings, context schemas, access reviews, KMS audits, SIEM tests, negative test results, and change approvals. If one implementation layer changes, the objective might still be met differently—requiring re-evaluation of evidence and test procedures.
 
-## 26. Ví dụ: objective không đạt dù đã có HSM
+## 26. Example: Objective Fails Despite Using an HSM
 
-Một tổ chức dùng HSM để giữ private signing key. Key object được đặt non-extractable và HSM đã có validation phù hợp. Tuy nhiên, một signing service có quyền `Sign` cho mọi artifact và không kiểm tra release approval. Attacker chiếm service có thể yêu cầu HSM ký artifact độc hại mà không cần export private key.
+An organization uses an HSM to hold a private signing key. The key object is marked non-extractable and the HSM carries valid certification. However, a signing service holds `Sign` permission for all artifacts without checking release approvals. An attacker compromising that service can compel the HSM to sign malicious artifacts without ever exporting the private key.
 
-Control objective thực tế là bảo đảm chỉ artifact đã được duyệt mới được ký bởi signing key production. HSM non-extractability chỉ xử lý một phần risk là key extraction; nó không kiểm soát business authorization cho từng signing request.
+The true control objective is ensuring only approved artifacts are signed by the production signing key. HSM non-extractability mitigates only key extraction risk—it does not enforce business authorization on individual signing requests.
 
-Implementation bổ sung gồm workload identity riêng, policy scope, approval verification, artifact provenance, request signing context, rate/anomaly monitoring và audit correlation. Assurance test phải thử cả export deny lẫn sign request không có approval phải bị từ chối. Ví dụ này cho thấy một technology control có thể rất mạnh nhưng không bao phủ toàn bộ objective.
+Additional implementations include dedicated workload identity, policy scoping, approval verification, artifact provenance, request signing context, rate/anomaly monitoring, and audit correlation. Assurance tests must verify both export denial and denial of unapproved signing requests. This demonstrates how a strong technical control can still fall short of covering the full objective.
 
-## 27. Ví dụ control specification
+## 27. Example Control Specification
 
 ```yaml
 control_id: KM-ACCESS-003
@@ -481,11 +481,11 @@ review:
   frequency: quarterly
 ```
 
-Đây là schema nội bộ minh họa, không phải cấu hình KMS có thể nạp trực tiếp. Một control specification thật cần thêm scope chi tiết, evidence retention, exception process, test sampling và approval reference.
+This is an illustrative internal schema, not a directly loadable KMS config. Production control specifications also require granular scope, evidence retention, exception workflows, test sampling, and approval references.
 
-## 28. Ví dụ Java: phát evidence metadata mà không lộ key
+## 28. Java Example: Emitting Evidence Metadata Without Leaking Keys
 
-Ứng dụng có thể phát một record metadata để liên kết operation với control và test. Không đưa key bytes, plaintext hoặc secret vào evidence.
+Applications can emit metadata records linking operations to controls and tests. Never include key bytes, plaintext, or secrets in evidence.
 
 ```java
 import java.time.Instant;
@@ -507,87 +507,87 @@ public interface EvidencePublisher {
 }
 ```
 
-Record này chỉ là metadata envelope. `actorRef`, `keyId`, `policyVersion` và `requestId` phải được lấy từ nguồn đã xác thực; publisher cần bảo đảm authentication, integrity, retry, retention và audit. Nếu evidence sink không khả dụng, application phải theo control design đã phê duyệt: operation có thể bị block, queue an toàn hoặc phát alert; không tự bỏ audit mà không ghi nhận.
+This record is strictly a metadata envelope. `actorRef`, `keyId`, `policyVersion`, and `requestId` must come from authenticated sources; publishers must guarantee authentication, integrity, retries, retention, and auditing. If the evidence sink is unavailable, applications must follow approved control design—blocking operations, safely queuing, or alerting—never silently dropping audits unrecorded.
 
-Ví dụ dùng Java record, cần Java 16 trở lên.
+This example uses a Java record and requires Java 16 or higher.
 
-## 29. Quản lý thay đổi control và tiêu chuẩn
+## 29. Managing Control and Standard Changes
 
-Control objective cần được xem xét lại khi:
+Control objectives must be reviewed when:
 
-- Có key type hoặc purpose mới.
-- Chuyển từ self-managed HSM sang cloud KMS hoặc ngược lại.
-- Thay KMS provider, region, account hoặc cryptographic module.
-- Thay algorithm, key size, provider hoặc cryptoperiod.
-- Có incident, audit finding hoặc threat mới.
-- Thay đổi data classification, tenant model hoặc legal requirement.
-- Framework/standard được cập nhật hoặc phạm vi chứng nhận thay đổi.
-- Vendor đổi shared responsibility, service feature hoặc assurance report.
+- New key types or purposes emerge.
+- Migrating from self-managed HSMs to cloud KMS or vice versa.
+- Changing KMS providers, regions, accounts, or cryptographic modules.
+- Changing algorithms, key sizes, providers, or cryptoperiods.
+- Incidents, audit findings, or new threats occur.
+- Data classifications, tenant models, or legal mandates change.
+- Frameworks/standards update or certification scope shifts.
+- Vendors modify shared responsibilities, service features, or assurance reports.
 
-Change assessment cần xác định control ID bị ảnh hưởng, objective còn phù hợp không, implementation/evidence có thay đổi không, test procedure nào phải chạy lại và ai phê duyệt. Không chỉ cập nhật bảng mapping tiêu chuẩn mà bỏ qua cấu hình và vận hành thực tế.
+Change assessments must identify affected Control IDs, whether objectives remain valid, whether implementations/evidence changed, which test procedures must rerun, and who approves. Never update compliance mapping spreadsheets while ignoring live configurations and operations.
 
-## 30. Lỗi thường gặp khi làm standards and assurance
+## 30. Common Mistakes in Standards and Assurance
 
-- **Coi tiêu chuẩn là implementation:** trích điều khoản không chứng minh control đã chạy.
-- **Coi có KMS/HSM là đạt objective:** công nghệ không tự bảo đảm policy, lifecycle và monitoring.
-- **Objective quá mơ hồ:** không thể xác định PASS/FAIL hoặc evidence.
-- **Objective gắn với một sản phẩm:** thay vendor làm control mất ý nghĩa hoặc phải viết lại không cần thiết.
-- **Mapping một-một máy móc:** bỏ qua nhiều control cùng hỗ trợ một requirement.
-- **Chỉ đánh giá design:** không kiểm tra operating effectiveness trong kỳ.
-- **Dùng screenshot làm bằng chứng duy nhất:** thiếu population, timestamp, integrity và traceability.
-- **Inventory không đầy đủ:** sample không đại diện cho toàn bộ key population.
-- **Không xác định control owner:** finding không có người chịu trách nhiệm remediation.
-- **Exception không expiry:** compensating control trở thành lỗ hổng vĩnh viễn.
-- **Dùng provider report chung:** không kiểm tra service, region, module version và CUEC.
-- **Đưa secret vào evidence:** tạo thêm rủi ro lộ key trong audit package.
-- **Đếm metric thay cho hiệu lực:** số lần rotation hoặc review không chứng minh kết quả bảo mật.
-- **Không kiểm tra negative path:** chỉ xác minh người được phép, không xác minh người ngoài scope bị deny.
-- **Không cập nhật mapping sau change:** control documentation lệch khỏi implementation thực tế.
+- **Treating standards as implementations:** citing a clause does not prove a control ran.
+- **Assuming KMS/HSM presence satisfies objectives:** technology alone does not enforce policy, lifecycle, or monitoring.
+- **Overly vague objectives:** cannot evaluate PASS/FAIL or specify evidence.
+- **Vendor-locked objectives:** switching vendors breaks control naming or forces unnecessary rewrites.
+- **Mechanical one-to-one mapping:** ignores multiple controls supporting one requirement.
+- **Evaluating design only:** skips checking operating effectiveness across the period.
+- **Using screenshots as sole evidence:** lacks population completeness, timestamps, integrity, and traceability.
+- **Incomplete inventories:** sampling fails to represent the true key population.
+- **Missing control owners:** findings lack accountable remediation owners.
+- **Unexpiring exceptions:** compensating controls turn into permanent gaps.
+- **Relying on generic provider reports:** skips verifying exact service, region, module version, and CUECs.
+- **Including secrets in evidence:** introduces key-exposure risk inside audit packages.
+- **Counting metrics instead of effectiveness:** rotation or review counts alone do not prove security outcomes.
+- **Skipping negative paths:** verifies permitted users yet fails to verify out-of-scope actors are denied.
+- **Stale mappings after changes:** control docs diverge from live implementations.
 
-## 31. Checklist xây control objective và implementation
+## 31. Checklist for Building Control Objectives and Implementation
 
-- [ ] Risk statement xác định asset, threat, likelihood/impact và hậu quả.
-- [ ] Control objective mô tả outcome, scope và tiêu chí có thể kiểm chứng.
-- [ ] Objective không bị khóa vào một sản phẩm hoặc vendor.
-- [ ] Control activity xác định preventive/detective/corrective và manual/automated.
-- [ ] Owner, operator, approver và evidence custodian được phân vai.
-- [ ] Implementation bao phủ people, process, identity, technology và monitoring.
-- [ ] Key lifecycle được bao phủ từ planning/generation tới destruction.
-- [ ] Control matrix nối objective, implementation, evidence và test.
-- [ ] Framework/version/reference và applicability được ghi rõ.
-- [ ] ISO SoA/risk treatment, NIST tailoring, FIPS module scope hoặc PCI scope được đánh giá đúng khi áp dụng.
-- [ ] Provider responsibility và customer/CUEC được xác định cho cloud KMS/HSM.
-- [ ] Evidence có nguồn gốc, timestamp, scope, integrity, retention và traceability.
-- [ ] Evidence không chứa raw key, password, PIN, plaintext DEK hoặc recovery share.
-- [ ] Design effectiveness và operating effectiveness được đánh giá riêng.
-- [ ] Population completeness và sampling method được ghi nhận.
-- [ ] Positive và negative tests kiểm chứng implementation thực tế.
-- [ ] Metrics có ngưỡng, owner và cách xử lý khi không đạt.
-- [ ] Exception có residual risk, compensating control, approver và expiry.
-- [ ] Control được re-assess sau incident, architecture/standard/vendor change.
-- [ ] Findings có remediation owner, due date, retest và closure evidence.
+- [ ] Risk statements identify asset, threat, likelihood/impact, and consequences.
+- [ ] Control objectives state outcomes, scope, and verifiable criteria.
+- [ ] Objectives remain independent of specific products or vendors.
+- [ ] Control activities classify preventive/detective/corrective and manual/automated.
+- [ ] Roles separate owner, operator, approver, and evidence custodian.
+- [ ] Implementation spans people, processes, identity, technology, and monitoring.
+- [ ] Key lifecycle is covered from planning/generation through destruction.
+- [ ] Control matrix links objectives, implementations, evidence, and tests.
+- [ ] Frameworks, versions, references, and applicability are clearly recorded.
+- [ ] ISO SoA/risk treatment, NIST tailoring, FIPS module scope, or PCI scope are properly evaluated where applicable.
+- [ ] Provider responsibilities and customer/CUEC duties are defined for cloud KMS/HSM.
+- [ ] Evidence includes provenance, timestamps, scope, integrity, retention, and traceability.
+- [ ] Evidence excludes raw keys, passwords, PINs, plaintext DEKs, or recovery shares.
+- [ ] Design effectiveness and operating effectiveness are evaluated separately.
+- [ ] Population completeness and sampling methods are documented.
+- [ ] Positive and negative tests verify real implementations.
+- [ ] Metrics have thresholds, owners, and escalation actions on misses.
+- [ ] Exceptions include residual risk, compensating controls, approvers, and expirations.
+- [ ] Controls are reassessed following incidents, architecture/standard/vendor changes.
+- [ ] Findings include remediation owners, due dates, retests, and closure evidence.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. Control objective khác implementation như thế nào?
-2. Vì sao có KMS/HSM không tự chứng minh key management đã an toàn?
-3. Một control objective tốt cần những đặc điểm nào?
-4. Phân biệt standard, requirement, risk, objective, activity, implementation và evidence.
-5. Traceability giúp assurance như thế nào?
-6. Design effectiveness khác operating effectiveness ở đâu?
-7. Một control specification cần ghi những trường nào?
-8. Preventive, detective, corrective và compensating control khác nhau thế nào?
-9. Vì sao control objective phải bao phủ toàn bộ key lifecycle?
-10. Control matrix nối objective, implementation, evidence và test ra sao?
-11. ISO/IEC 27001 A.8.24 liên quan gì tới use of cryptography và key management?
-12. NIST SP 800-57 khác NIST SP 800-53 ở mục đích sử dụng như thế nào?
-13. Vì sao FIPS 140-3 module validation không chứng minh toàn bộ hệ thống KMS tuân thủ?
-14. PCI DSS key management có thể cần những evidence nào về custodian và dual control?
-15. Vì sao SOC 2 không phải một cấu hình KMS prescriptive?
-16. Một evidence tốt cần các thuộc tính relevance, reliability và traceability nào?
-17. Làm thế nào xác minh population key trước khi sampling?
-18. Exception cần có expiry và compensating control vì sao?
-19. Cloud KMS assurance cần kiểm tra shared responsibility và CUEC thế nào?
-20. Khi đổi provider hoặc thuật toán, những control/evidence/test nào phải được đánh giá lại?
+1. How does a control objective differ from an implementation?
+2. Why doesn't deploying a KMS/HSM automatically prove key management is secure?
+3. What characteristics make a strong control objective?
+4. Distinguish standard, requirement, risk, objective, activity, implementation, and evidence.
+5. How does traceability strengthen assurance?
+6. How does design effectiveness differ from operating effectiveness?
+7. Which fields should a control specification include?
+8. How do preventive, detective, corrective, and compensating controls differ?
+9. Why must control objectives span the entire key lifecycle?
+10. How does a control matrix connect objectives, implementations, evidence, and tests?
+11. How does ISO/IEC 27001 A.8.24 relate to use of cryptography and key management?
+12. How do NIST SP 800-57 and NIST SP 800-53 differ in intended usage?
+13. Why doesn't FIPS 140-3 module validation certify an entire KMS deployment?
+14. What custodian and dual-control evidence might PCI DSS key management require?
+15. Why isn't SOC 2 a prescriptive KMS configuration checklist?
+16. What do relevance, reliability, and traceability mean for strong evidence?
+17. How do you verify key population completeness prior to sampling?
+18. Why must exceptions include expirations and compensating controls?
+19. How must cloud KMS assurance verify shared responsibility and CUECs?
+20. When switching providers or algorithms, which controls, evidence, and tests must be reassessed?
 
-Control objective xác định kết quả bảo mật cần đạt; implementation biến kết quả đó thành hoạt động có thể vận hành; assurance kiểm tra bằng chứng cho thấy hoạt động thực sự đạt mục tiêu. Khi trace được từ risk tới objective, control, implementation, evidence và test, tổ chức có thể ánh xạ tiêu chuẩn một cách nhất quán, đánh giá đúng hiệu lực và cải thiện key management mà không nhầm sự hiện diện của công nghệ với mức độ bảo đảm.
+Control objectives define the security outcomes to achieve; implementations translate those outcomes into operational reality; assurance examines evidence proving activities actually achieve objectives. By tracing cleanly from risk to objectives, controls, implementations, evidence, and tests, organizations can map standards consistently, accurately gauge effectiveness, and improve key management without mistaking technology presence for assurance.

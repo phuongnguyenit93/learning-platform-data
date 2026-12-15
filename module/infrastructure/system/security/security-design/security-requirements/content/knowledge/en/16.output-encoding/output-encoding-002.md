@@ -1,162 +1,162 @@
-# Contextual encoding — Mã hóa đầu ra theo đúng ngữ cảnh
+# Contextual encoding — Output encoding tailored to the exact context
 
-## 1. Một giá trị không có một bản “an toàn cho mọi nơi”
+## 1. A value does not have a single "safe everywhere" form
 
-Giả sử người dùng có tên hiển thị:
+Suppose a user has the display name:
 
 ~~~text
 Lan & Minh <Ops>
 ~~~
 
-Đây có thể là dữ liệu hoàn toàn hợp lệ. Khi ứng dụng đưa tên vào nội dung HTML, ký tự `<` không được làm trình duyệt hiểu phần tiếp theo là một thẻ. Khi đưa tên vào một thuộc tính có dấu nháy, dấu nháy trong dữ liệu không được kết thúc thuộc tính. Nếu dùng tên làm giá trị tham số URL, dấu `&` không được tách thành tham số mới.
+This can be completely valid data. When the application places the name into HTML content, the `<` character must not cause the browser to interpret what follows as a tag. When placing the name into a quoted attribute, quotation marks in the data must not terminate the attribute. If the name is used as a URL parameter value, `&` must not split it into a new parameter.
 
-**Contextual encoding** là chọn cách biểu diễn dữ liệu phù hợp với **ngữ cảnh cú pháp thực sự nhận nó**, để dữ liệu tiếp tục được hiểu là giá trị thay vì thay đổi cấu trúc của tài liệu hoặc mã.
+**Contextual encoding** means choosing a data representation matching the **actual syntactic context receiving it**, so the data continues to be interpreted as a value rather than altering the structure of the document or code.
 
-Cùng một tên hiển thị có thể đi tới nhiều nơi:
+The same display name can travel to multiple places:
 
-| Nơi sử dụng | Dữ liệu cần giữ vai trò gì? |
+| Usage location | What role must the data maintain? |
 | --- | --- |
-| Nội dung một `span` trong HTML | Text |
-| Thuộc tính `title` của phần tử | Giá trị thuộc tính thông thường |
-| Tham số `q` của liên kết tìm kiếm | Một giá trị tham số URL |
-| Response JSON | Một JSON string |
-| DOM được cập nhật sau khi tải trang | Text hoặc giá trị property |
-| String trong mã JavaScript được nhúng vào HTML | Dữ liệu trong một string và trong tài liệu HTML bao ngoài |
+| Content of a `span` in HTML | Text |
+| Element's `title` attribute | Ordinary attribute value |
+| `q` parameter of a search link | A URL parameter value |
+| JSON response | A JSON string |
+| DOM updated after page load | Text or property value |
+| String in JavaScript code embedded in HTML | Data inside a string and inside the enclosing HTML document |
 
-Không nên tạo một biến `safeName` rồi dùng nó cho tất cả những nơi này. Tính phù hợp phụ thuộc nơi sử dụng, không chỉ phụ thuộc nguồn dữ liệu.
+Do not create a `safeName` variable and use it across all of these places. Suitability depends on the usage location, not merely the data source.
 
-Trong thiết kế yêu cầu bảo mật, câu “encode toàn bộ output” cần được cụ thể hóa thành danh mục điểm xuất, ngữ cảnh, cơ chế thực thi và tiêu chí nghiệm thu. OWASP khuyến nghị chọn bảo vệ theo nơi dữ liệu được dùng: API xử lý text, output encoding đúng ngữ cảnh hoặc sanitization nếu sản phẩm thật sự nhận HTML. [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
+In security requirements design, the phrase "encode all output" must be specified into an inventory of output points, contexts, enforcement mechanisms, and acceptance criteria. OWASP recommends choosing protection based on where data is used: text-handling APIs, context-appropriate output encoding, or sanitization if the product genuinely accepts HTML. [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 
-Các trang, trường dữ liệu và mã yêu cầu trong bài là ví dụ thiết kế, không phải cấu hình bắt buộc của mọi framework.
+Pages, data fields, and requirement IDs in this lesson are design examples, not mandatory configurations for every framework.
 
-## 2. Xác định ngữ cảnh từ điểm xuất, không từ tên trường
+## 2. Identify the context from the output point, not the field name
 
-Muốn chọn encoder, trước hết cần biết thành phần nào sẽ diễn giải giá trị. Một trường tên là `description` vẫn có thể được đưa vào text HTML, một thuộc tính hoặc một đoạn mã JavaScript.
+To choose an encoder, you must first know which component will interpret the value. A field named `description` could still be placed into HTML text, an attribute, or a snippet of JavaScript code.
 
-Có thể mô tả một điểm xuất bằng bốn thông tin:
+An output point can be described by four pieces of information:
 
 ~~~text
-Nguồn giá trị:
-    displayName từ hồ sơ người dùng.
+Value source:
+    displayName from user profile.
 
-Vị trí chèn:
-    Nội dung của span có tên và cấu trúc cố định.
+Insertion position:
+    Content of a span with a fixed name and structure.
 
-Thành phần diễn giải:
+Interpreting component:
     HTML parser.
 
-Cơ chế:
-    Autoescape cho HTML text hoặc HTML-content encoder.
+Mechanism:
+    Autoescape for HTML text or HTML-content encoder.
 ~~~
 
-Đổi vị trí chèn sang `title="..."` làm hợp đồng thay đổi. Đổi sang `onclick="..."` lại đưa thêm ngữ cảnh mã JavaScript. Một encoder dành cho thuộc tính text thông thường không vì thế trở thành giải pháp cho event handler.
+Changing the insertion position to `title="..."` changes the contract. Changing to `onclick="..."` introduces a JavaScript code context. An encoder for ordinary text attributes does not thereby become a solution for event handlers.
 
-Bảng phân loại thực hành:
+Practical classification table:
 
-| Ngữ cảnh | Cách tiếp cận phù hợp | Điều không được suy ra |
+| Context | Appropriate approach | What must not be inferred |
 | --- | --- | --- |
-| Text giữa các thẻ HTML thông thường | Autoescape hoặc HTML text encoding | Không tự áp dụng cho script, style hoặc raw markup |
-| Giá trị thuộc tính text có quote, tên cố định | Attribute encoding khi tạo HTML source | Không xác nhận URL hay an toàn của event handler |
-| Một thành phần URL | URL builder hoặc component encoding | Không xác nhận toàn URL được phép truy cập |
-| URL nằm trong HTML attribute | Xây URL đúng hợp đồng, rồi bảo vệ attribute bao ngoài | Không dùng một bước để thay cả hai ngữ cảnh |
-| Dữ liệu trong JavaScript source | Tránh nhúng nếu có thể; nếu cần dùng cơ chế chuyên biệt đúng vị trí | Không chấp nhận mã, tên biến hoặc biểu thức tùy ý |
-| Style động | Giá trị có kiểu/allowlist, tên property cố định | Không coi encoder là bộ kiểm tra toàn CSS |
-| DOM text runtime | API tạo text/value phù hợp | Không cần pre-encode thành HTML entity |
-| Nội dung HTML do người dùng soạn | Sanitizer theo chính sách và sink chuyên biệt | Không coi mọi string là HTML đáng tin |
+| Text between ordinary HTML tags | Autoescape or HTML text encoding | Does not automatically apply to script, style, or raw markup |
+| Quoted text attribute value, fixed name | Attribute encoding when generating HTML source | Does not validate URLs or event handler safety |
+| A URL component | URL builder or component encoding | Does not confirm the full URL is permitted to access |
+| URL inside an HTML attribute | Build URL per contract, then protect enclosing attribute | Do not use a single step to replace both contexts |
+| Data inside JavaScript source | Avoid embedding if possible; if needed use a specialized mechanism for that exact position | Do not accept arbitrary code, variable names, or expressions |
+| Dynamic style | Typed/allowlisted values, fixed property name | Do not treat an encoder as a validator for all CSS |
+| Runtime DOM text | Appropriate text/value creation API | No need to pre-encode into HTML entities |
+| User-authored HTML content | Policy-based sanitizer and dedicated sink | Do not treat any string as trusted HTML |
 
-Bảng này là bản đồ lựa chọn, không phải một hàm `encode(value, contextName)` mà caller được tự gán context tùy ý. Nhóm cần kiểm soát vị trí sử dụng và cách truyền dữ liệu trong thiết kế.
+This table is a selection map, not an `encode(value, contextName)` function where callers arbitrarily label contexts. The team must control the usage position and how data is passed in the design.
 
-## 3. Tách dữ liệu nghiệp vụ khỏi biểu diễn đầu ra
+## 3. Separate business data from output representation
 
-Một cách tổ chức rõ ràng là:
+A clean way to organize this is:
 
 ~~~mermaid
 flowchart LR
-    A[Dữ liệu nghiệp vụ đã kiểm tra] --> B[HTML renderer]
+    A[Validated business data] --> B[HTML renderer]
     A --> C[JSON serializer]
     A --> D[URL builder]
-    B --> E[HTML text hoặc attribute đúng ngữ cảnh]
-    C --> F[Response JSON]
-    D --> G[URL theo hợp đồng]
-    F --> H[Client nhận giá trị]
-    H --> I[DOM text hoặc property phù hợp]
+    B --> E[Context-appropriate HTML text or attribute]
+    C --> F[JSON response]
+    D --> G[Contract-compliant URL]
+    F --> H[Client receives value]
+    H --> I[Appropriate DOM text or property]
 ~~~
 
-Dữ liệu nghiệp vụ không nên được lưu mặc định dưới dạng đã HTML-encode chỉ vì hôm nay nó được hiển thị trên web. Ngày mai cùng dữ liệu có thể được dùng trong JSON, email văn bản hoặc một ứng dụng khác.
+Business data should not be stored HTML-encoded by default just because it is displayed on the web today. Tomorrow the same data may be used in JSON, plain-text email, or another application.
 
-Với tên `Lan & Minh <Ops>`, lưu ngay `Lan &amp; Minh &lt;Ops&gt;` làm các consumer không biết đó là tên nguyên bản hay một biểu diễn dành cho HTML. Consumer tiếp theo có thể encode lần nữa hoặc decode ngoài ý định.
+With the name `Lan & Minh <Ops>`, storing `Lan &amp; Minh &lt;Ops&gt;` immediately leaves consumers unsure whether it is the original name or an HTML-targeted representation. Downstream consumers might encode it again or decode it unintentionally.
 
-Đặc tả nên phân biệt:
+The specification should distinguish:
 
-- Dữ liệu văn bản theo hợp đồng đầu vào.
-- HTML source đã được tạo cho một vị trí xác định.
-- URL hoặc thành phần URL.
+- Text data conforming to the input contract.
+- HTML source generated for a specific position.
+- URL or URL component.
 - JSON document.
-- HTML fragment đã được sanitizer xử lý theo chính sách riêng.
+- HTML fragment processed by a sanitizer under a dedicated policy.
 
-Không đặt nhãn “trusted” chỉ vì string đã đi qua một encoder. Ví dụ, một string phù hợp làm HTML text vẫn không được đưa vào `innerHTML` như một cách cấp quyền tạo markup tùy ý.
+Do not label a string "trusted" merely because it passed through an encoder. For instance, a string suitable for HTML text must still not be passed to `innerHTML` as a way to grant arbitrary markup creation.
 
-Charset cũng là một quyết định khác. UTF-8 quy định cách biểu diễn ký tự thành byte; HTML output encoding quy định cách các ký tự tham gia cú pháp HTML. Dùng UTF-8 không tự ngăn ký tự `<` trở thành phần mở đầu của markup.
+Charset is also a separate decision. UTF-8 defines how characters are represented as bytes; HTML output encoding defines how characters participate in HTML syntax. Using UTF-8 does not automatically prevent `<` from starting markup.
 
-Base64 hay URL encoding cũng không tạo ra một trạng thái “an toàn vĩnh viễn”. Sau khi decode, giá trị vẫn cần được dùng đúng ngữ cảnh ở điểm xuất cuối.
+Base64 or URL encoding also does not create a "permanently safe" state. After decoding, the value still needs to be used in the proper context at the final output point.
 
-## 4. HTML text: giữ văn bản là văn bản
+## 4. HTML text: keep text as text
 
-Giả sử trang hồ sơ chỉ muốn hiển thị tên trong một phần tử cố định:
+Suppose the profile page only needs to display the name inside a fixed element:
 
 ~~~html
-<p class="display-name">VỊ_TRÍ_DỮ_LIỆU</p>
+<p class="display-name">DATA_POSITION</p>
 ~~~
 
-Với dữ liệu `Lan & Minh <Ops>`, HTML source có thể có dạng:
+For the data `Lan & Minh <Ops>`, the HTML source might look like:
 
 ~~~html
 <p class="display-name">Lan &amp; Minh &lt;Ops&gt;</p>
 ~~~
 
-Trình duyệt hiển thị tên với dấu `&` và dấu ngoặc góc như văn bản. Không có phần tử `Ops` được tạo từ tên.
+The browser displays the name with the `&` and angle brackets as text. No `Ops` element is created from the name.
 
-Điểm cần nghiệm thu là **ngữ nghĩa sau parse**: text đúng và cấu trúc DOM không bị dữ liệu thay đổi. Không nhất thiết bắt buộc mọi encoder dùng cùng một cách viết entity nếu các cách đó tương đương trong ngữ cảnh đã chọn.
+The acceptance criterion is **post-parse semantics**: accurate text and a DOM structure unaltered by data. It is not necessary to force every encoder to produce the exact same entity spelling if the variants are equivalent in the chosen context.
 
-Trong Java, OWASP Java Encoder cung cấp các API theo ngữ cảnh như `Encode.forHtmlContent` cho text HTML và `Encode.forHtmlAttribute` cho thuộc tính text có quote. Thư viện không thay thế việc xác định đúng ngữ cảnh hoặc chính sách dữ liệu. [OWASP Java Encoder](https://owasp.org/projects/java-encoder).
+In Java, OWASP Java Encoder provides context-specific APIs such as `Encode.forHtmlContent` for HTML text and `Encode.forHtmlAttribute` for quoted text attributes. The library does not replace identifying the proper context or data policy. [OWASP Java Encoder](https://owasp.org/projects/java-encoder).
 
-Nếu template engine đã autoescape đúng cho vị trí này, truyền dữ liệu nguyên bản cho nó. Không HTML-encode trước ở service rồi tiếp tục để template engine encode lần nữa.
+If the template engine already autoescapes properly for this position, pass the original data to it. Do not pre-HTML-encode in the service and then let the template engine encode it a second time.
 
-Yêu cầu minh họa:
+Illustrative requirement:
 
-> Tên hiển thị phải được render như text trong phần tử cố định. Các ký tự có ý nghĩa cú pháp HTML không được tạo phần tử hoặc thuộc tính mới. Trình bày phải bảo toàn nội dung hợp lệ mà không encode hai lần.
+> The display name must be rendered as text inside a fixed element. Characters with HTML syntactic meaning must not create new elements or attributes. Rendering must preserve valid content without double encoding.
 
-Không dùng một danh sách từ khóa “đáng ngờ” để thay cơ chế này. Tên có dấu nháy, dấu `&` hoặc một đoạn văn bản giống thẻ vẫn có thể là dữ liệu hợp lệ.
+Do not use a list of "suspicious" keywords to replace this mechanism. Names with quotes, `&`, or tag-like text can still be valid data.
 
-## 5. Thuộc tính HTML: quote và loại thuộc tính đều quan trọng
+## 5. HTML attributes: both quoting and attribute type matter
 
-Đối với thuộc tính thông thường:
+For ordinary attributes:
 
 ~~~html
-<input type="text" value="VỊ_TRÍ_DỮ_LIỆU">
+<input type="text" value="DATA_POSITION">
 ~~~
 
-Tên phần tử và tên thuộc tính do ứng dụng quyết định. Dữ liệu chỉ được đi vào giá trị đã được bao bởi dấu nháy và xử lý theo hợp đồng attribute.
+The element name and attribute name are determined by the application. Data enters only the quoted value and is handled under the attribute contract.
 
-Một đầu vào có dấu `"` không được kết thúc `value` và mở một thuộc tính khác. Việc bảo vệ cần áp dụng trước khi tạo HTML source, không đợi trình duyệt sửa tài liệu hỏng.
+An input containing `"` must not terminate `value` and open another attribute. Protection must be applied before generating HTML source, rather than waiting for the browser to repair malformed documents.
 
-HTML có quy tắc cú pháp khác nhau cho giá trị thuộc tính được quote và không được quote. Do đó, thiết kế nên yêu cầu giá trị động luôn có quote thay vì dựa vào tập ký tự tình cờ của input. [WHATWG HTML — Attributes](https://html.spec.whatwg.org/multipage/syntax.html#attributes-2).
+HTML has different syntax rules for quoted and unquoted attribute values. Therefore, the design should require dynamic values to always be quoted instead of relying on accidental character sets of the input. [WHATWG HTML — Attributes](https://html.spec.whatwg.org/multipage/syntax.html#attributes-2).
 
-Tuy nhiên, không phải mọi attribute đều là text vô hại:
+However, not every attribute is harmless text:
 
-| Thuộc tính | Ngữ cảnh hoặc yêu cầu bổ sung |
+| Attribute | Context or additional requirement |
 | --- | --- |
-| `title` | Text thông thường |
-| `value` trên input text | Giá trị điều khiển theo hợp đồng của input |
-| `href` | URL cần có chính sách scheme/destination thích hợp |
-| `style` | Nội dung CSS, không chỉ một string HTML |
-| `onclick` và các event handler | Mã JavaScript |
-| `srcdoc` | Một tài liệu HTML khác |
-| Tên thuộc tính do client chọn | Có thể thay đổi ý nghĩa của toàn phần tử |
+| `title` | Ordinary text |
+| `value` on text input | Value controlled by the input's contract |
+| `href` | URL requiring an appropriate scheme/destination policy |
+| `style` | CSS content, not merely an HTML string |
+| `onclick` and event handlers | JavaScript code |
+| `srcdoc` | Another HTML document |
+| Client-chosen attribute name | Can change the meaning of the entire element |
 
-Không nhận tên thuộc tính tùy ý từ request rồi cho rằng attribute encoder đã bảo vệ mọi hành vi. Một API như `setAttribute` với tên `title` cố định khác hẳn việc cho dữ liệu quyết định tên thuộc tính.
+Do not accept arbitrary attribute names from a request and assume an attribute encoder protects all behaviors. An API like `setAttribute` with a fixed `title` name is completely different from letting data decide the attribute name.
 
-Ở phía client, gán giá trị runtime cho thuộc tính text thông thường không phải là tạo lại HTML source. Ví dụ:
+On the client side, assigning a runtime value to an ordinary text attribute is not regenerating HTML source. For example:
 
 ~~~javascript
 const input = document.querySelector("#display-name");
@@ -164,32 +164,32 @@ input.value = profile.displayName;
 input.setAttribute("title", profile.displayName);
 ~~~
 
-Với các phần tử đúng theo hợp đồng trang, API nhận giá trị trực tiếp. Không pre-encode `profile.displayName` thành entity HTML trước khi gán; làm như vậy có thể khiến người dùng nhìn thấy chính text `&amp;`.
+For elements conforming to the page contract, these APIs accept the value directly. Do not pre-encode `profile.displayName` into HTML entities before assignment; doing so may cause the user to see literal `&amp;` text.
 
-## 6. URL: bảo vệ thành phần và kiểm tra ý nghĩa
+## 6. URLs: protect components and validate semantics
 
-Giả sử trang hồ sơ có liên kết tìm kiếm theo tên:
+Suppose the profile page has a search-by-name link:
 
 ~~~text
-/search?q=<giá trị tên>&page=1
+/search?q=<name value>&page=1
 ~~~
 
-Nếu nối trực tiếp tên `A&B` vào URL, dấu `&` có thể bị hiểu là ranh giới tham số thay vì một phần của `q`.
+If the name `A&B` is concatenated directly into the URL, the `&` may be interpreted as a parameter delimiter rather than part of `q`.
 
-Quy trình cần tách rõ:
+The workflow must clearly separate:
 
-1. Đưa dữ liệu nguyên bản vào đúng thành phần URL.
-2. Dùng builder hoặc encoder phù hợp cho thành phần đó.
-3. Bảo đảm URL tổng thể tuân chính sách ứng dụng.
-4. Nếu đưa URL vào HTML source, bảo vệ tiếp ngữ cảnh attribute bao ngoài.
+1. Passing raw data into the exact URL component.
+2. Using an appropriate builder or encoder for that component.
+3. Ensuring the overall URL complies with application policy.
+4. If placing the URL into HTML source, protecting the enclosing attribute context as well.
 
-Với một path tìm kiếm cố định của cùng ứng dụng, Java có thể xây giá trị query bằng `Encode.forUriComponent`. Không đưa toàn bộ URL vào component encoder vì như vậy các dấu phân cách có cấu trúc cũng bị coi là dữ liệu.
+With a fixed search path within the same application, Java can construct the query value using `Encode.forUriComponent`. Do not pass the entire URL into a component encoder because structural delimiters would also be treated as data.
 
-Khi client cung cấp **toàn URL**, cần kiểm tra scheme, destination và những thành phần ứng dụng quan tâm. HTML attribute encoding không biến một scheme bị cấm thành được phép. Parse thành công cũng chưa phải quyết định cho phép điều hướng.
+When the client supplies the **entire URL**, validate the scheme, destination, and components the application cares about. HTML attribute encoding does not turn a prohibited scheme into an allowed one. Successful parsing alone is not a decision to permit navigation.
 
-Không đánh đồng `java.net.URLEncoder` với một encoder cho mọi vị trí URL. API này thực hiện `application/x-www-form-urlencoded` và biểu diễn dấu cách bằng `+`; phải dùng nó theo hợp đồng form/query tương ứng, không mặc định cho path hoặc toàn URL. [Java SE 21 — URLEncoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLEncoder.html).
+Do not equate `java.net.URLEncoder` with an encoder for every URL position. This API implements `application/x-www-form-urlencoded` and represents spaces as `+`; it must be used according to the corresponding form/query contract, not by default for paths or entire URLs. [Java SE 21 — URLEncoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLEncoder.html).
 
-Ở phía trình duyệt, có thể dùng URL API với origin và path do ứng dụng quyết định:
+On the browser side, the URL API can be used with an application-controlled origin and path:
 
 ~~~javascript
 const link = document.querySelector("#search-name");
@@ -200,15 +200,15 @@ url.searchParams.set("page", "1");
 link.href = url.toString();
 ~~~
 
-`searchParams.set` nhận giá trị tham số, không cần caller gọi `encodeURIComponent` trước. URLSearchParams có hợp đồng parse/serialize riêng trong URL Standard. [WHATWG URL — URLSearchParams](https://url.spec.whatwg.org/#interface-urlsearchparams).
+`searchParams.set` accepts the parameter value; the caller does not need to call `encodeURIComponent` first. `URLSearchParams` has its own parse/serialize contract in the URL Standard. [WHATWG URL — URLSearchParams](https://url.spec.whatwg.org/#interface-urlsearchparams).
 
-Đoạn code trên gán URL qua DOM property, không chèn URL vào HTML source. Vì vậy, không thêm một bước HTML entity encoding trước `link.href`.
+The code above assigns the URL via a DOM property, not by inserting the URL into HTML source. Therefore, do not add an HTML entity encoding step before `link.href`.
 
-Yêu cầu URL của ví dụ chỉ cho liên kết tới đường tìm kiếm cố định. Nó không phải một validator tái sử dụng cho mọi redirect, tải file hoặc URL mà máy chủ sẽ truy cập.
+The example's URL requirement is solely for links to a fixed search path. It is not a reusable validator for every redirect, file download, or server-fetched URL.
 
-## 7. Minh họa Java cho hai ngữ cảnh HTML và một URL lồng nhau
+## 7. Java illustration for two HTML contexts and one nested URL
 
-Đoạn code dưới đây minh họa renderer tạo HTML source trực tiếp. Template chứa tên thẻ, thuộc tính, path và các dấu phân cách cố định; dữ liệu chỉ đi vào những vị trí đã xác định.
+The code below illustrates a renderer generating HTML source directly. The template contains fixed tag names, attributes, path, and delimiters; data enters only designated positions.
 
 ~~~java
 import java.util.Objects;
@@ -232,51 +232,51 @@ public final class ProfileHtmlRenderer {
                 + "\">"
                 + "<a href=\""
                 + Encode.forHtmlAttribute(searchUrl)
-                + "\">Tìm theo tên</a>";
+                + "\">Search by name</a>";
     }
 }
 ~~~
 
-Ở đây có ba mục tiêu khác nhau:
+Here there are three distinct targets:
 
-- `displayName` trong `p` là HTML text.
-- `displayName` trong `value` là giá trị attribute có quote.
-- `displayName` trong `q` là URL component; URL đã ghép được xử lý tiếp cho HTML attribute.
+- `displayName` inside `p` is HTML text.
+- `displayName` inside `value` is a quoted attribute value.
+- `displayName` inside `q` is a URL component; the assembled URL is then handled for the HTML attribute.
 
-Hướng dẫn sử dụng chính thức của Java Encoder có các API String/Writer và ví dụ xây URL component rồi bảo vệ attribute bên ngoài. Nó cũng lưu ý tránh double escaping khi framework đã thực hiện bước HTML tương ứng. [OWASP Java Encoder — Usage](https://github.com/OWASP/owasp-java-encoder/blob/main/docs/usage.md).
+The official Java Encoder usage guide provides String/Writer APIs and examples of building a URL component and then protecting the outer attribute. It also notes avoiding double escaping when the framework already performs the corresponding HTML step. [OWASP Java Encoder — Usage](https://github.com/OWASP/owasp-java-encoder/blob/main/docs/usage.md).
 
-Renderer này trả một biểu diễn HTML cho vị trí đã chốt, không trả dữ liệu nghiệp vụ để đưa tiếp vào một template autoescape khác. Nếu kiến trúc dùng template engine, lựa chọn thông thường là để engine thực hiện HTML encoding ở điểm render, còn dữ liệu đầu vào vẫn có kiểu và nguồn rõ ràng.
+This renderer returns an HTML representation for a fixed position, not business data to pass into another autoescaping template. If the architecture uses a template engine, the typical choice is to let the engine perform HTML encoding at the render point, while input data maintains a clear type and source.
 
-Không lấy toàn bộ kết quả renderer rồi dùng nó để làm JavaScript string, CSS source hoặc một thuộc tính khác. Chuyển sang điểm xuất mới sẽ tạo một hợp đồng mới.
+Do not take the entire renderer output and use it as a JavaScript string, CSS source, or another attribute. Moving to a new output point creates a new contract.
 
-Đoạn code chỉ minh họa encoding. Việc kiểm tra quyền xem hồ sơ, giới hạn độ dài tên, HTTP headers và cách dữ liệu được lấy từ service thuộc các yêu cầu riêng.
+The code only illustrates encoding. Profile view authorization, name length limits, HTTP headers, and how data is fetched from services belong to separate requirements.
 
-## 8. JavaScript và JSON: đừng bỏ quên HTML bao ngoài
+## 8. JavaScript and JSON: do not forget the enclosing HTML
 
-Một string được đưa vào mã JavaScript có những ký tự có ý nghĩa riêng như dấu quote và backslash. Nếu mã JavaScript ấy lại nằm trong `script` của tài liệu HTML, còn có HTML parser ở lớp ngoài.
+A string placed into JavaScript code has characters with special syntactic meaning such as quotes and backslashes. If that JavaScript code resides inside a `script` element of an HTML document, there is also an outer HTML parser layer.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~html
 <script>
-  const displayName = "VỊ_TRÍ_DỮ_LIỆU";
+  const displayName = "DATA_POSITION";
 </script>
 ~~~
 
-Một serializer hoặc encoder chỉ phù hợp với JavaScript resource độc lập chưa chắc bảo vệ đúng khi kết quả được nhúng vào HTML. Chuỗi đóng `script` là một ví dụ cần xét tại lớp HTML, dù trông như dữ liệu string đối với ngôn ngữ bên trong.
+A serializer or encoder suitable only for a standalone JavaScript resource does not necessarily protect properly when the result is embedded in HTML. A closing `script` sequence is an example that must be considered at the HTML layer, even though it looks like string data to the inner language.
 
-HTML Standard mô tả riêng các hạn chế của nội dung `script` và các chuỗi đặc biệt mà HTML parser xử lý. Do đó, không suy ra rằng bảo vệ quote JavaScript là đã bảo vệ toàn bộ cấu trúc tài liệu. [WHATWG HTML — Restrictions for contents of script elements](https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements).
+The HTML Standard separately describes restrictions on `script` contents and special sequences processed by the HTML parser. Therefore, do not infer that protecting JavaScript quotes protects the entire document structure. [WHATWG HTML — Restrictions for contents of script elements](https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements).
 
-Một thiết kế dễ giữ ranh giới hơn là:
+A design with easier-to-maintain boundaries is:
 
 ~~~text
-HTML chứa cấu trúc trang và JavaScript cố định.
-    → JavaScript lấy dữ liệu từ endpoint JSON.
-    → JSON parser tạo các giá trị.
-    → Giá trị được gán vào text/property phù hợp.
+HTML contains page structure and fixed JavaScript.
+    → JavaScript fetches data from a JSON endpoint.
+    → JSON parser creates values.
+    → Values are assigned to appropriate text/properties.
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~javascript
 async function loadProfile() {
@@ -297,48 +297,48 @@ async function loadProfile() {
 }
 ~~~
 
-Endpoint phải serialize một JSON document theo hợp đồng và trả media type phù hợp. Không HTML-encode mọi string trong JSON chỉ vì client sau đó hiển thị nó trên web. Client vẫn phải chọn sink đúng khi sử dụng giá trị đã parse.
+The endpoint must serialize a JSON document per contract and return the appropriate media type. Do not HTML-encode every string in JSON just because the client will later display it on the web. The client must still choose the right sink when using parsed values.
 
-Nếu kiến trúc bắt buộc nhúng string vào inline script, dùng cơ chế được thư viện hoặc framework công bố cho **vị trí đó**, giữ code và dấu quote cố định. Không cho dữ liệu làm tên biến, biểu thức, một đoạn mã hoặc event handler.
+If the architecture requires embedding a string into an inline script, use the mechanism documented by the library or framework for **that exact position**, keeping code and quotes fixed. Do not allow data to become variable names, expressions, code snippets, or event handlers.
 
-Tương tự, một JSON document hợp lệ được đặt trong `script type="application/json"` vẫn chịu cách HTML parser xác định biên phần tử. Cần serializer hỗ trợ an toàn khi nhúng HTML hoặc một phương án truyền dữ liệu khác; `type="application/json"` không loại bỏ lớp HTML.
+Similarly, a valid JSON document placed inside `script type="application/json"` is still subject to how the HTML parser determines element boundaries. A serializer supporting safe HTML embedding or an alternative data-passing approach is required; `type="application/json"` does not remove the HTML layer.
 
-Tài liệu Java Encoder phân biệt JavaScript trong script block, event attribute, resource độc lập và JSON string, đồng thời nêu rõ giới hạn của mỗi hợp đồng. Không thay thế chúng bằng một hàm encode “JavaScript chung” do dự án tự đoán. [OWASP Java Encoder — Output contexts and boundaries](https://github.com/OWASP/owasp-java-encoder/blob/main/docs/contexts.md).
+The Java Encoder documentation distinguishes JavaScript inside script blocks, event attributes, standalone resources, and JSON strings, and states the limits of each contract. Do not replace them with a project-guessed "generic JavaScript" encode function. [OWASP Java Encoder — Output contexts and boundaries](https://github.com/OWASP/owasp-java-encoder/blob/main/docs/contexts.md).
 
-## 9. DOM runtime: tạo text khác với tạo HTML source
+## 9. Runtime DOM: creating text differs from generating HTML source
 
-Khi JavaScript đã có một string runtime, có thể tránh HTML parser bằng cách gán vào text của phần tử thông thường:
+When JavaScript already has a runtime string, it can avoid the HTML parser by assigning to the text of an ordinary element:
 
 ~~~javascript
 const label = document.querySelector("#profile-name");
 label.textContent = profile.displayName;
 ~~~
 
-DOM Standard quy định thao tác đặt text content cho Element theo việc tạo text node và thay nội dung con, không phải parse string như HTML source. [WHATWG DOM — textContent](https://dom.spec.whatwg.org/#dom-node-textcontent).
+The DOM Standard defines setting text content on an Element as creating a text node and replacing child content, not parsing the string as HTML source. [WHATWG DOM — textContent](https://dom.spec.whatwg.org/#dom-node-textcontent).
 
-Điều này khác:
+This differs from:
 
 ~~~javascript
 label.innerHTML = profile.displayName;
 ~~~
 
-Lệnh thứ hai yêu cầu trình duyệt diễn giải giá trị như HTML. Nếu mục tiêu chỉ là hiển thị tên, nó mở một ngữ cảnh không cần thiết.
+The second statement instructs the browser to interpret the value as HTML. If the goal is solely displaying a name, it opens an unnecessary context.
 
-Không gọi `textContent` là “HTML encoder”. API này đặt text trực tiếp; pre-encode rồi gán sẽ làm dữ liệu bị hiển thị khác ý định.
+Do not call `textContent` an "HTML encoder." This API sets text directly; pre-encoding before assignment causes data to render differently than intended.
 
-Phạm vi của khẳng định cũng quan trọng. `textContent` của một `span` chứa tên hiển thị khác với đặt text vào một phần tử `script` hoặc `style` có ý nghĩa thực thi riêng. Thiết kế cần cố định loại phần tử và mục đích sử dụng, không chỉ kiểm tra tên API.
+The scope of the claim also matters. Setting `textContent` of a `span` holding a display name differs from putting text into a `script` or `style` element with execution semantics. The design must fix the element type and intended use, not merely check the API name.
 
-Một giá trị đọc từ `textContent` rồi đưa sang `innerHTML` lại gặp một điểm xuất khác. Việc nó từng đi qua text node không cấp cho nó quyền làm HTML ở bước sau.
+A value read from `textContent` and then passed to `innerHTML` encounters a different output point. Having passed through a text node does not grant it permission to be HTML in a subsequent step.
 
-Yêu cầu minh họa:
+Illustrative requirement:
 
-> Các cập nhật hồ sơ phía client phải sử dụng text node hoặc property dữ liệu đã phê duyệt. Không dùng API parse HTML để hiển thị trường chỉ có ý nghĩa văn bản. Không decode entity rồi đưa lại vào sink HTML.
+> Client-side profile updates must use approved text nodes or data properties. Do not use HTML-parsing APIs to display fields that have purely textual meaning. Do not decode entities and pass them back into an HTML sink.
 
-## 10. CSS, event handler và những vị trí nên tránh dữ liệu tự do
+## 10. CSS, event handlers, and positions to avoid freeform data
 
-Contextual encoding không có nghĩa mọi vị trí đều nên nhận dữ liệu tùy ý nếu tìm được một encoder.
+Contextual encoding does not mean every position should accept arbitrary data if an encoder can be found.
 
-Với trạng thái hồ sơ, thay vì nhận CSS source do client gửi, có thể ánh xạ một tập trạng thái sang class cố định:
+For profile status, instead of accepting client-sent CSS source, a set of statuses can be mapped to fixed classes:
 
 ~~~javascript
 const statusClasses = {
@@ -355,11 +355,11 @@ document.querySelector("#profile-status").className =
         "status " + statusClass;
 ~~~
 
-Dữ liệu chọn một giá trị trong tập do ứng dụng quản lý; nó không quyết định selector, property name hoặc declaration CSS.
+Data selects a value from an application-managed set; it does not decide selectors, property names, or CSS declarations.
 
-Nếu có giá trị style động, cần hợp đồng riêng cho từng property: ví dụ số nguyên trong một khoảng rồi ứng dụng tự thêm đơn vị đã chọn. Một encoder dành cho CSS string không phải validator cho độ rộng, toàn bộ `style` hoặc URL trong CSS.
+If dynamic style values exist, a dedicated contract per property is needed: e.g., an integer within a range with the application appending the chosen unit. A CSS string encoder is not a validator for widths, an entire `style`, or URLs inside CSS.
 
-Đối với hành vi click, giữ handler là code cố định:
+For click behavior, keep the handler as fixed code:
 
 ~~~javascript
 document.querySelector("#show-profile").addEventListener(
@@ -368,163 +368,163 @@ document.querySelector("#show-profile").addEventListener(
 );
 ~~~
 
-Không tạo source event handler bằng cách nối dữ liệu vào `onclick`. Truyền giá trị vào một hàm đã viết sẵn giúp tách dữ liệu khỏi mã; hàm được gọi vẫn phải có hợp đồng và kiểm soát riêng.
+Do not build event handler source by concatenating data into `onclick`. Passing a value into a pre-written function separates data from code; the called function must still have its own contract and controls.
 
-Các vị trí khác cần hạn chế hoặc có xử lý chuyên biệt gồm tên thẻ, tên thuộc tính, comment HTML, tài liệu `srcdoc` và các đoạn code tùy ý. Không chấp nhận một yêu cầu “hỗ trợ encode mọi vị trí” mà chưa xác định parser và mục đích thực tế.
+Other positions requiring restriction or specialized handling include tag names, attribute names, HTML comments, `srcdoc` documents, and arbitrary code snippets. Do not accept a requirement to "support encoding for any position" without specifying the actual parser and purpose.
 
-Đối với URL trong CSS, còn phải quyết định scheme và destination được phép. Đổi thành một API CSSOM không tự xác nhận URL đó phù hợp với chính sách sản phẩm.
+For URLs in CSS, allowed schemes and destinations must also be decided. Switching to a CSSOM API does not automatically validate that the URL fits product policy.
 
-## 11. Sanitization và encoding phục vụ hai mục tiêu khác nhau
+## 11. Sanitization and encoding serve two different goals
 
-Giả sử người dùng nhập:
+Suppose a user enters:
 
 ~~~html
-<strong>Thông báo</strong>
+<strong>Notice</strong>
 ~~~
 
-Nếu trường là **văn bản thuần**, encoding để hiển thị toàn bộ ký tự là phù hợp. Người xem có thể thấy chính nội dung giống một thẻ.
+If the field is **plain text**, encoding to display all characters is appropriate. The viewer can see the exact tag-like content.
 
-Nếu trường là **nội dung HTML được sản phẩm hỗ trợ**, mục tiêu có thể là cho phép chữ đậm nhưng loại bỏ cấu trúc hoặc khả năng không được chấp thuận. Khi đó cần sanitizer theo chính sách HTML, không chỉ output encoding.
+If the field is **product-supported HTML content**, the goal may be allowing bold text while stripping unapproved structures or capabilities. In that case, an HTML-policy sanitizer is needed, not just output encoding.
 
-Hai hợp đồng cần tách:
+The two contracts must be separated:
 
-| Hợp đồng | Điều người dùng được cung cấp | Cách trình bày |
+| Contract | What the user provides | How it is presented |
 | --- | --- | --- |
-| Plain text | String theo chính sách dữ liệu | Text, không tạo markup từ input |
-| Rich text HTML | Một tập markup được sản phẩm cho phép | HTML đã qua sanitizer theo chính sách và sink chuyên biệt |
+| Plain text | String per data policy | Text, creating no markup from input |
+| Rich text HTML | A product-permitted subset of markup | HTML passed through policy-based sanitizer and dedicated sink |
 
-Không tắt autoescape cho một trường chỉ vì tên của nó là `descriptionHtml`. Cần có bằng chứng trường đã qua luồng xử lý phù hợp và không bị nối thêm nội dung chưa xử lý trước khi render.
+Do not disable autoescape for a field just because its name is `descriptionHtml`. Evidence is needed that the field passed through the proper processing pipeline and has not had unprocessed content concatenated prior to rendering.
 
-Một HTML fragment đã qua sanitizer cũng không vì thế dùng được làm JavaScript string hoặc attribute tùy ý. Khi đổi ngữ cảnh, phải xét hợp đồng mới.
+Nor does a sanitized HTML fragment thereby become usable as a JavaScript string or arbitrary attribute. When the context changes, a new contract must be evaluated.
 
-Đối với plain text, không dùng sanitizer để xóa dấu ngoặc góc rồi gọi đó là bảo toàn dữ liệu. Xóa markup và hiển thị markup như text là hai hành vi sản phẩm khác nhau.
+For plain text, do not use a sanitizer to strip angle brackets and call that preserving data. Stripping markup and displaying markup as text are two different product behaviors.
 
-Các bước kiểm tra quyền xem dữ liệu và kiểm soát nội dung nghiệp vụ vẫn độc lập. Encoding ngăn dữ liệu thay đổi cú pháp ở điểm xuất, không xác nhận người xem được phép nhận dữ liệu ấy.
+Authorization checks to view data and business content controls remain independent. Encoding prevents data from altering syntax at the output point; it does not confirm the viewer is authorized to receive that data.
 
-## 12. Encode đúng điểm và tránh double encoding
+## 12. Encode at the right point and avoid double encoding
 
-Một giá trị thường đi qua service, mapper, cache, template và JavaScript. Nếu mỗi tầng đều “encode cho chắc”, kết quả có thể bị thay đổi nhiều lần:
+A value often flows through services, mappers, caches, templates, and JavaScript. If every layer "encodes just to be safe," the result may be altered multiple times:
 
 ~~~text
-Giá trị nghiệp vụ:
+Business value:
     A & B
 
-Một lần HTML encoding:
+Single HTML encoding:
     A &amp; B
 
-HTML encoding lần nữa:
+Second HTML encoding:
     A &amp;amp; B
 ~~~
 
-Trong ví dụ này, người dùng có thể nhìn thấy `A &amp; B` thay vì `A & B` sau khi HTML được parse.
+In this example, the user may see `A &amp; B` instead of `A & B` after HTML parsing.
 
-Cũng cần phân biệt double encoding với việc bảo vệ **hai ngữ cảnh lồng nhau**:
+One must also distinguish double encoding from protecting **two nested contexts**:
 
 ~~~text
-Sai:
-    HTML encode → HTML encode lại cùng một vị trí.
+Wrong:
+    HTML encode → HTML encode the same position again.
 
-Có chủ đích:
-    Encode giá trị tham số URL
-    → xây URL bằng dấu phân cách cố định
-    → encode URL cho attribute HTML bao ngoài.
+Intentional:
+    Encode URL parameter value
+    → build URL using fixed delimiters
+    → encode URL for enclosing HTML attribute.
 ~~~
 
-Thứ tự của trường hợp lồng nhau đi từ giá trị của ngôn ngữ bên trong tới biểu diễn của lớp bao ngoài. Không đảo thứ tự theo cảm tính.
+The order for nested cases moves from the inner language's value to the outer layer's representation. Do not reverse the order intuitively.
 
-Một global response filter thường không biết từng byte đang thuộc HTML text, JSON, URL hay JavaScript. Vì vậy, “encode toàn response tại một chỗ” có thể vừa bỏ sót context vừa phá dữ liệu.
+A global response filter typically does not know which bytes belong to HTML text, JSON, URLs, or JavaScript. Therefore, "encoding the whole response in one place" can both miss contexts and corrupt data.
 
-Thiết kế nên đặt ownership rõ:
+The design should establish clear ownership:
 
-| Tầng | Trách nhiệm minh họa |
+| Layer | Illustrative responsibility |
 | --- | --- |
-| Domain/service | Giá trị nghiệp vụ và quyền truy cập, không đánh dấu mọi string là HTML-safe |
-| URL builder | Xây và kiểm tra URL theo chính sách |
-| HTML template/renderer | Encoding tại các vị trí HTML được giao |
-| JSON serializer | Tạo tài liệu JSON đúng hợp đồng |
-| Client component | Chọn text/property/sink đúng với giá trị nhận được |
-| Rich text renderer | Chỉ nhận artifact phù hợp từ sanitizer theo chính sách |
+| Domain/service | Business values and access control; do not mark arbitrary strings as HTML-safe |
+| URL builder | Build and validate URLs per policy |
+| HTML template/renderer | Encoding at designated HTML positions |
+| JSON serializer | Create JSON documents conforming to contract |
+| Client component | Choose text/property/sink matching the received value |
+| Rich text renderer | Accept only appropriate artifacts from policy-based sanitizer |
 
-Nếu một framework cung cấp cơ chế “raw”, “safe HTML” hoặc bypass tương đương, mỗi chỗ sử dụng cần có lý do và nguồn dữ liệu rõ ràng. Không dùng chúng để sửa nhanh tình trạng double encoding mà chưa tìm được tầng đã encode sai.
+If a framework provides "raw," "safe HTML," or equivalent bypass mechanisms, every usage must have a clear justification and data source. Do not use them to quickly patch double encoding without identifying the layer that encoded erroneously.
 
-## 13. Chuyển thiết kế thành yêu cầu bảo mật
+## 13. Translating design into security requirements
 
-Một bộ yêu cầu cho trang hồ sơ minh họa:
+An illustrative requirement set for the profile page:
 
-| ID | Yêu cầu | Rủi ro được xử lý | Bằng chứng nghiệm thu |
+| ID | Requirement | Risk addressed | Acceptance evidence |
 | --- | --- | --- | --- |
-| CTX-001 | Mọi điểm xuất của trường người dùng có context được xác định | Dùng nhầm cơ chế | Mapping field → sink → parser → cơ chế |
-| CTX-002 | Tên hiển thị trong HTML là text | Tạo markup từ dữ liệu | DOM text đúng, không thêm phần tử từ tên |
-| CTX-003 | Attribute text có tên cố định và giá trị được quote/encode khi tạo HTML | Thoát giá trị attribute | Input có quote không tạo thuộc tính mới |
-| CTX-004 | URL component được xây riêng khỏi cấu trúc URL | Tách tham số ngoài ý định | Query nhận đúng giá trị ban đầu, không thêm tham số |
-| CTX-005 | URL tổng thể tuân chính sách điều hướng | Chấp nhận scheme/destination ngoài phạm vi | URL không được phép bị từ chối hoặc không render thành link |
-| CTX-006 | Không nhúng text người dùng thành JavaScript code | Dữ liệu trở thành mã | Script/handler cố định, dữ liệu đi qua kênh dữ liệu |
-| CTX-007 | JSON được serialize và truyền theo đúng hợp đồng | Dùng HTML encoding thay serialization | JSON parse được và bảo toàn giá trị |
-| CTX-008 | Cập nhật DOM text không dùng HTML-parsing sink | DOM injection | Component dùng text/value đã phê duyệt |
-| CTX-009 | CSS động theo tập giá trị hoặc kiểu cho phép | Thay đổi CSS ngoài ý định | Không nhận selector/declaration tùy ý |
-| CTX-010 | Rich text có luồng sanitizer riêng | Cấp quyền HTML cho string thường | Plain text và artifact rich text không bị dùng lẫn |
-| CTX-011 | Không double encode hoặc decode rồi đưa vào sink mới không bảo vệ | Sai hiển thị hoặc tái diễn giải | Ca ký tự đặc biệt bảo toàn qua các consumer |
-| CTX-012 | Đổi sink hoặc template cần cập nhật hợp đồng encoding | Mất bảo vệ khi refactor | Mapping và ca hồi quy được cập nhật |
+| CTX-001 | Every output point of user fields has an identified context | Using wrong mechanism | Mapping field → sink → parser → mechanism |
+| CTX-002 | Display name in HTML is text | Markup creation from data | Accurate DOM text, no elements added from name |
+| CTX-003 | Text attributes have fixed names and quoted/encoded values when generating HTML | Breaking out of attribute value | Input with quotes creates no new attributes |
+| CTX-004 | URL components are built separately from URL structure | Unintended parameter splitting | Query receives exact original value, no added parameters |
+| CTX-005 | Overall URLs comply with navigation policy | Accepting out-of-scope schemes/destinations | Disallowed URLs rejected or not rendered as links |
+| CTX-006 | Do not embed user text as JavaScript code | Data becoming code | Fixed script/handler, data flows via data channel |
+| CTX-007 | JSON is serialized and transmitted per contract | Using HTML encoding instead of serialization | JSON parses and preserves values |
+| CTX-008 | DOM text updates do not use HTML-parsing sinks | DOM injection | Components use approved text/value sinks |
+| CTX-009 | Dynamic CSS follows allowed value sets or types | Unintended CSS alteration | No arbitrary selectors/declarations accepted |
+| CTX-010 | Rich text has a dedicated sanitizer flow | Granting HTML capability to plain strings | Plain text and rich text artifacts are not mixed |
+| CTX-011 | Do not double encode or decode into an unprotected new sink | Display corruption or re-interpretation | Special character cases preserved across consumers |
+| CTX-012 | Changing sink or template requires updating the encoding contract | Loss of protection during refactoring | Mapping and regression cases updated |
 
-Trong mapping CTX-001, “nguồn là database” chưa đủ để đánh dấu dữ liệu an toàn. Cần xét ai có thể ghi và ngữ cảnh hiện tại sử dụng giá trị.
+In the CTX-001 mapping, "source is database" is insufficient to mark data safe. One must consider who can write and the current context consuming the value.
 
-Không nghiệm thu chỉ bằng việc có thư viện encoder trong dependency. Cần chứng minh từng điểm xuất thật sự gọi cơ chế đúng hoặc được framework bảo vệ đúng cách.
+Do not accept the requirement merely by having an encoder library in dependencies. Each output point must be proven to actually invoke the right mechanism or be properly protected by the framework.
 
-Nếu cùng một trường xuất hiện trong trang HTML người dùng và trang quản trị, cả hai đều thuộc phạm vi. Stored content có thể gây tác động lớn hơn ở giao diện quyền cao nếu nơi đó dùng sink khác.
+If the same field appears on a user HTML page and an admin page, both are in scope. Stored content can have greater impact in a high-privilege UI if that location uses a different sink.
 
-## 14. Tiêu chí nghiệm thu theo ngữ nghĩa sau parse
+## 14. Acceptance criteria based on post-parse semantics
 
-Bảng dưới đây mô tả các ca kiểm thử cần thiết cho ví dụ, không phải kết quả đã chạy:
+The table below describes required test cases for the example, not executed results:
 
-| Ca | Dữ liệu hoặc điều kiện | Kết quả mong đợi |
+| Case | Data or condition | Expected outcome |
 | --- | --- | --- |
-| T01 | `Lan & Minh <Ops>` trong tên | Text hiển thị đúng; không tạo phần tử Ops |
-| T02 | Tên có `"`, `'` và `&` | Không thoát attribute; giá trị DOM đúng |
-| T03 | Chuỗi `<b id="encoding-canary">x</b>` ở trường plain text | Không tạo phần tử b từ dữ liệu |
-| T04 | Input nguyên bản là text `&lt;b&gt;` | Hiển thị đúng các ký tự nguyên bản; không tự decode thành markup |
-| T05 | Tên tiếng Việt và emoji hợp lệ | Không lỗi charset hoặc mất nội dung ngoài chính sách |
-| T06 | Query chứa `A&B+C #x/?` | Server nhận một giá trị q đúng ý định; không thêm tham số từ dữ liệu |
-| T07 | URL hoàn chỉnh có scheme ngoài chính sách | Không biến thành liên kết được cho phép chỉ vì đã encode |
-| T08 | Giá trị title có quote và dấu lớn/nhỏ | Một attribute title cố định, không có attribute mới |
-| T09 | Client gán tên qua textContent | Text đúng; không nhìn thấy entity do pre-encode thừa |
-| T10 | JSON chứa quote, backslash và newline hợp lệ | Serializer/parser bảo toàn giá trị string |
-| T11 | Dữ liệu có chuỗi giống đóng script trong kênh nhúng được hỗ trợ | Không kết thúc sai phần tử script hoặc đổi cấu trúc trang |
-| T12 | Thay đổi client từ textContent sang innerHTML | Ca hồi quy phải phát hiện sai hợp đồng |
-| T13 | Trạng thái style không thuộc tập cho phép | Dùng fallback đã chốt, không tạo CSS source từ input |
-| T14 | Rich text hợp lệ theo chính sách | Định dạng được cho phép hiển thị đúng qua luồng sanitizer |
-| T15 | Plain text đi qua service/cache/template | Không bị HTML-encode nhiều lần |
-| T16 | Giá trị đã hiển thị được đọc rồi dùng ở vị trí khác | Điểm xuất mới vẫn áp dụng hợp đồng tương ứng |
-| T17 | Cùng dữ liệu ở trang quản trị | Bảo vệ đúng sink của trang quản trị |
-| T18 | Một cơ chế bypass autoescape xuất hiện khi refactor | Có đánh giá nguồn và bằng chứng cho mục đích sử dụng |
+| T01 | `Lan & Minh <Ops>` in name | Text displays accurately; no `Ops` element created |
+| T02 | Name with `"`, `'` and `&` | Does not break out of attribute; accurate DOM value |
+| T03 | String `<b id="encoding-canary">x</b>` in plain text field | Does not create `b` element from data |
+| T04 | Original input is literal text `&lt;b&gt;` | Displays exact original characters; does not auto-decode into markup |
+| T05 | Valid Vietnamese name and emoji | No charset corruption or out-of-policy content loss |
+| T06 | Query containing `A&B+C #x/?` | Server receives intended single `q` value; no added parameters from data |
+| T07 | Complete URL with out-of-policy scheme | Does not become an allowed link merely because it was encoded |
+| T08 | `title` value with quotes and angle brackets | Single fixed `title` attribute, no new attributes |
+| T09 | Client assigns name via `textContent` | Accurate text; no entities visible from redundant pre-encoding |
+| T10 | JSON containing valid quotes, backslashes, and newlines | Serializer/parser preserves string value |
+| T11 | Data with script-closing-like sequence in supported embed channel | Does not prematurely end `script` element or alter page structure |
+| T12 | Client changed from `textContent` to `innerHTML` | Regression test must detect contract violation |
+| T13 | Style status outside allowed set | Uses agreed fallback, creates no CSS source from input |
+| T14 | Policy-compliant rich text | Permitted formatting renders properly via sanitizer flow |
+| T15 | Plain text passing through service/cache/template | Not HTML-encoded multiple times |
+| T16 | Rendered value read back and used elsewhere | New output point still applies its matching contract |
+| T17 | Same data on admin page | Protected properly at admin page's sink |
+| T18 | Autoescape bypass mechanism appears during refactoring | Has source evaluation and evidence for intended usage |
 
-Các ca có markup có thể dùng phần tử canary vô hại để quan sát việc DOM bị thay đổi, không cần thực thi mã hoặc tác động lên tài khoản thật.
+Markup cases can use a harmless canary element to observe DOM modification without executing code or affecting real accounts.
 
-Với HTML text, nên kiểm tra text content và cấu trúc DOM. Với attribute, kiểm tra cả giá trị và danh sách attribute. Với URL, parse liên kết và kiểm tra tập tham số cùng giá trị sau giải mã. Những bằng chứng này mạnh hơn việc tìm một chuỗi entity trong response.
+For HTML text, inspect text content and DOM structure. For attributes, inspect both value and attribute list. For URLs, parse the link and inspect the parameter set and post-decode values. Such evidence is stronger than searching for an entity string in the response.
 
-Không cố định test vào một dạng escape duy nhất nếu thư viện cho phép nhiều biểu diễn tương đương. Ngược lại, nếu sản phẩm phụ thuộc byte chính xác cho cache hoặc chữ ký, hợp đồng đó cần được quản lý riêng khi nâng thư viện.
+Do not lock tests onto a single escape format if the library allows multiple equivalent representations. Conversely, if the product relies on exact bytes for caching or signatures, that contract must be managed separately when upgrading libraries.
 
-CSP hoặc cơ chế giảm tác động khác có thể hỗ trợ phòng vệ, nhưng một ca chỉ “không thấy mã chạy vì bị policy chặn” chưa chứng minh encoding đã giữ nguyên cấu trúc. Cần quan sát ranh giới dữ liệu và parser.
+CSP or other mitigation controls can support defense, but a case where "no code ran because policy blocked it" does not prove encoding preserved structure. Data boundaries and parser behavior must be observed.
 
-## 15. Những phản mẫu làm mất ranh giới ngữ cảnh
+## 15. Anti-patterns that break context boundaries
 
-**Một hàm escape duy nhất cho mọi đầu ra.** Tên hàm không cho biết nó bảo vệ HTML text, attribute, JavaScript hay URL.
+**A single escape function for all outputs.** The function name does not indicate whether it protects HTML text, attributes, JavaScript, or URLs.
 
-**Encode ngay khi nhận input rồi lưu như dữ liệu chuẩn.** Các consumer mất thông tin về giá trị nguyên bản và mục đích biểu diễn.
+**Encode at input and store as canonical data.** Consumers lose information about the original value and representation intent.
 
-**Cho rằng URL đã HTML-encode là URL được phép.** Cú pháp attribute và chính sách điều hướng là hai quyết định khác nhau.
+**Assume an HTML-encoded URL is a permitted URL.** Attribute syntax and navigation policy are two distinct decisions.
 
-**Dùng JSON serializer rồi chèn thẳng vào mọi script block.** JSON đúng không tự giải quyết lớp HTML bao ngoài.
+**Use a JSON serializer and insert straight into any script block.** Valid JSON does not automatically resolve the outer HTML layer.
 
-**Pre-encode trước textContent.** API tạo text không cần dữ liệu ở dạng HTML source.
+**Pre-encode before `textContent`.** Text-creation APIs do not want data as HTML source.
 
-**Dùng attribute encoder cho event handler.** Giá trị có thêm ngữ cảnh JavaScript và hành vi thực thi.
+**Use an attribute encoder for event handlers.** The value carries an additional JavaScript context and execution behavior.
 
-**Dùng CSS string encoder cho cả declaration hoặc số đo tùy ý.** Ngữ cảnh nhỏ mà encoder hỗ trợ không đại diện toàn ngôn ngữ CSS.
+**Use a CSS string encoder for entire declarations or arbitrary measurements.** The narrow context supported by the encoder does not represent the entire CSS language.
 
-**Tắt autoescape để sửa một lỗi hiển thị.** Có thể đang bỏ bảo vệ ở điểm xuất thay vì sửa tầng encode hai lần.
+**Disable autoescape to fix a display bug.** You may be removing output protection instead of fixing the layer that double-encoded.
 
-**Tin dữ liệu vì đã được một màn hình khác render an toàn.** Đổi vị trí sử dụng làm thay đổi hợp đồng.
+**Trust data because another screen rendered it safely.** Changing the usage location changes the contract.
 
-**Decode ở client rồi đưa vào HTML sink.** Bước decode có thể làm dữ liệu gặp parser dưới một biểu diễn mới mà chưa được bảo vệ.
+**Decode on the client and pass into an HTML sink.** Decoding may expose data to the parser in a new representation without protection.
 
-Contextual encoding bắt đầu từ câu hỏi: giá trị sắp được thành phần nào diễn giải, trong vị trí cú pháp nào? Yêu cầu bảo mật cần giữ câu trả lời đó cụ thể cho từng điểm xuất, đồng thời bảo toàn dữ liệu hợp lệ và tách encoding khỏi quyền truy cập, chính sách URL, sanitization và kiểm tra nghiệp vụ.
+Contextual encoding begins with the question: which component is about to interpret this value, and in which syntactic position? Security requirements must keep that answer concrete for every output point while preserving valid data and separating encoding from authorization, URL policy, sanitization, and business validation.

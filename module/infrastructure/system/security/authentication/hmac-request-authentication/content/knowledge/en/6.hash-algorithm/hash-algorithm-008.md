@@ -1,101 +1,101 @@
-# Algorithm name trong Hash algorithm của HMAC request authentication
+# Algorithm Name in Hash Algorithm for HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Hash algorithm**, thuật ngữ **Algorithm name** chỉ tên dùng để nhận diện thuật toán mật mã trong cấu hình, mã nguồn Java và hợp đồng ký HTTP request. Việc đặt đúng tên có ảnh hưởng trực tiếp đến khả năng tương thích: Java dùng `"SHA-256"` để yêu cầu một hàm băm, nhưng dùng `"HmacSHA256"` để yêu cầu HMAC trên SHA-256. Hợp đồng HTTP lại có thể gọi cùng cơ chế đó là `HMAC-SHA256` hoặc `hmac-sha256-v1`.
+In the **Hash algorithm** chapter, the term **Algorithm name** refers to the name used to identify a cryptographic algorithm in configuration, Java source code, and HTTP request signing contracts. Getting the exact name right directly affects interoperability: Java uses `"SHA-256"` to request a hash function, whereas it uses `"HmacSHA256"` to request HMAC over SHA-256. Meanwhile, an HTTP contract might call that same mechanism `HMAC-SHA256` or `hmac-sha256-v1`.
 
-Bài học nằm trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module này xây dựng xác thực HTTP request bằng shared secret và canonical request bao gồm phương thức, URI, header hoặc body theo hợp đồng ký; người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử qua proxy/gateway và tách bạch authentication với authorization. **Algorithm name** là một phần nhỏ nhưng thiết yếu: nếu client và server không thống nhất thuật toán, định dạng dữ liệu và tên dùng ở mỗi lớp, chữ ký sẽ không tương thích hoặc hệ thống có thể chấp nhận thuật toán ngoài chính sách.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module builds HTTP request authentication using a shared secret and canonical request containing method, URI, headers, or body per a signing contract; learners practice signature verification, replay protection with timestamp/nonce, key rotation, proxy/gateway testing, and separating authentication from authorization. **Algorithm name** is a small yet critical piece: if client and server do not agree on the algorithm, data format, and exact name used at each layer, signatures become incompatible or the system may accept out-of-policy algorithms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **hash algorithm**, **HMAC algorithm**, tên chuẩn trong **Java JCA/JCE**, và tên/phiên bản trong **giao thức HTTP**.
-- Chọn đúng `MessageDigest.getInstance("SHA-256")`, `Mac.getInstance("HmacSHA256")` và `new SecretKeySpec(rawKey, "HmacSHA256")`.
-- Định nghĩa cách ánh xạ một nhãn thuật toán trên wire sang thuật toán được server cho phép, ràng buộc nó với client, key ID và phiên bản hợp đồng ký.
-- Nhận biết lỗi mismatch do thuật toán, charset, định dạng chữ ký, canonical request hoặc proxy, thay vì kết luận mọi lỗi chữ ký đều do sai secret.
-- Viết và kiểm thử quy trình ký/xác minh với HMAC-SHA256, đồng thời kiểm tra timestamp, nonce, key rotation và authorization ở tầng ứng dụng.
+- Distinguish a **hash algorithm**, an **HMAC algorithm**, standard **Java JCA/JCE** names, and **HTTP protocol** names/versions.
+- Choose `MessageDigest.getInstance("SHA-256")`, `Mac.getInstance("HmacSHA256")`, and `new SecretKeySpec(rawKey, "HmacSHA256")` accurately.
+- Define how a wire algorithm label maps to a server-approved algorithm, binding it to client, key ID, and signing contract version.
+- Diagnose mismatch failures caused by algorithm, charset, signature encoding, canonical request, or proxy issues instead of blaming every error on a wrong secret.
+- Write and test a signing/verification flow with HMAC-SHA256 alongside application-layer timestamp, nonce, key rotation, and authorization checks.
 
-## 1. Vì sao phải phân biệt các lớp tên thuật toán?
+## 1. Why Distinguish the Layers of Algorithm Names?
 
-Chữ `SHA-256` thường xuất hiện ở nhiều vị trí trong một hệ thống, nhưng **không phải chỗ nào cũng dùng cùng một tên hoặc cùng một API**.
+The text `SHA-256` appears in many places in a system, yet **not every layer uses the same name or the same API**.
 
-| Lớp | Ví dụ tên | Chức năng |
+| Layer | Example name | Function |
 | --- | --- | --- |
-| **Hash function** | `SHA-256` | Băm byte đầu vào thành 32 byte digest, không dùng khóa. |
-| **HMAC construction** | `HMAC-SHA256` | Mã xác thực thông điệp bằng **shared secret** và hàm băm SHA-256. |
-| **Java `MessageDigest` algorithm** | `"SHA-256"` | Tên truyền vào `MessageDigest.getInstance(...)` để băm body. |
-| **Java `Mac` algorithm** | `"HmacSHA256"` | Tên truyền vào `Mac.getInstance(...)` để tính HMAC có khóa. |
-| **Java `SecretKeySpec` algorithm** | `"HmacSHA256"` | Tên mô tả loại secret key tương ứng với `Mac` đang sử dụng. |
-| **Nhãn hợp đồng ký (wire/protocol label)** | `hmac-sha256-v1` | Tên do API định nghĩa, gắn với một hợp đồng ký cụ thể; không mặc nhiên là tên JCA. |
-| **Key ID** | `hmac-key-2026-11` | Xác định **phiên bản khóa** được cấp cho client; không phải tên thuật toán. |
+| **Hash function** | `SHA-256` | Hashes input bytes into a 32-byte digest with no key. |
+| **HMAC construction** | `HMAC-SHA256` | Message authentication code using a **shared secret** and SHA-256. |
+| **Java `MessageDigest` algorithm** | `"SHA-256"` | Name passed to `MessageDigest.getInstance(...)` to hash a body. |
+| **Java `Mac` algorithm** | `"HmacSHA256"` | Name passed to `Mac.getInstance(...)` to compute a keyed HMAC. |
+| **Java `SecretKeySpec` algorithm** | `"HmacSHA256"` | Name describing the secret key type matching the `Mac` used. |
+| **Signing contract label (wire/protocol label)** | `hmac-sha256-v1` | API-defined label bound to a specific signing contract; not automatically a JCA name. |
+| **Key ID** | `hmac-key-2026-11` | Identifies a **key version** provisioned to a client; not an algorithm name. |
 
-Cùng thuật toán HMAC-SHA256 có thể được mô tả theo các kiểu chữ khác nhau ở tài liệu và HTTP, nhưng **chuỗi cần truyền vào JCA nên dùng tên chuẩn mà API/provider hỗ trợ**, ví dụ `HmacSHA256`. Không lấy nguyên chuỗi `HMAC-SHA256` từ header rồi giả định `Mac.getInstance(...)` chắc chắn chấp nhận: một số provider có alias, nhưng alias không phải hợp đồng tương thích được bảo đảm giữa mọi môi trường.
+The same HMAC-SHA256 algorithm may be written in different casings/formats across docs and HTTP, yet **the string passed to JCA should use the standard name supported by the API/provider**, e.g., `HmacSHA256`. Never take `HMAC-SHA256` verbatim from a header and assume `Mac.getInstance(...)` accepts it everywhere: some providers define aliases, but aliases are not a guaranteed cross-environment compatibility contract.
 
-### 1.1. Hash không khóa và MAC có khóa là hai phép toán khác nhau
+### 1.1. Unkeyed Hash and Keyed MAC Are Different Operations
 
 ```text
 digestBytes = SHA-256(bodyBytes)
 macBytes    = HMAC-SHA256(sharedSecretBytes, canonicalRequestBytes)
 ```
 
-Cả hai đều cho kết quả 32 byte trong trường hợp này, nhưng **không có ý nghĩa bảo mật như nhau**:
+Both produce 32 bytes here, yet **carry different security semantics**:
 
-- `SHA-256(body)` giúp đối chiếu byte body trong canonical request; bất kỳ ai thấy body cũng tự tính được digest.
-- `HMAC-SHA256(key, canonicalRequest)` giúp server kiểm tra bên gửi có biết shared secret và các trường **được ký** có bị sửa hay không.
-- Hash body **không phải chữ ký**. Nếu API chỉ đối chiếu `SHA-256(body)` với header mà không xác minh HMAC, một bên tấn công có thể đổi cả body lẫn hash.
-- Không thay HMAC bằng cách tự ghép `SHA-256(secret || message)` hay `SHA-256(message || secret)`. Đó không phải HMAC, có thể mang lỗi cấu trúc/length-extension tùy cách thiết kế và không cung cấp cùng bảo đảm của thuật toán chuẩn.
+- `SHA-256(body)` checks body bytes inside the canonical request; anyone seeing the body can recompute the digest.
+- `HMAC-SHA256(key, canonicalRequest)` lets the server verify the sender knows the shared secret and that **signed** fields were not altered.
+- A body hash **is not a signature**. If an API only checks `SHA-256(body)` against a header without verifying HMAC, an attacker can modify both the body and the hash.
+- Never replace HMAC by concatenating `SHA-256(secret || message)` or `SHA-256(message || secret)`. That is not HMAC, may suffer from structural/length-extension flaws depending on design, and lacks standard HMAC guarantees.
 
-Tương tự, `SHA256withRSA` là tên của **thuật toán chữ ký số** trong API `Signature`, không phải thuật toán `MessageDigest` hoặc `Mac`. Mỗi kiểu primitive có interface và cách quản lý khóa khác nhau.
+Likewise, `SHA256withRSA` is a **digital signature algorithm** name for the `Signature` API, not a `MessageDigest` or `Mac` algorithm. Each primitive class has its own interface and key management.
 
-### 1.2. Tên được chọn ở đâu?
+### 1.2. Where Is the Name Chosen?
 
-Có ba nơi thường xuất hiện lựa chọn thuật toán:
+Algorithm selection appears in three places:
 
-1. **Quy ước tích hợp:** client và server đồng ý dùng `HMAC-SHA256` với canonical request phiên bản `v1`.
-2. **Chính sách phía server:** registry quy định credential nào được phép dùng thuật toán nào tại audience/API nào.
-3. **Mã Java:** sau khi đã biết thuật toán hợp lệ từ chính sách, ứng dụng gọi `Mac.getInstance("HmacSHA256")` và `SecretKeySpec(rawSecret, "HmacSHA256")`.
+1. **Integration agreement:** client and server agree on `HMAC-SHA256` with canonical request version `v1`.
+2. **Server-side policy:** a registry defines which credential may use which algorithm on which audience/API.
+3. **Java code:** once the valid algorithm is known from policy, the application calls `Mac.getInstance("HmacSHA256")` and `SecretKeySpec(rawSecret, "HmacSHA256")`.
 
-Client **không được tự nâng hoặc hạ cấp thuật toán** chỉ bằng cách gửi một header. Mọi tên thuật toán phía HTTP lúc đầu đều là dữ liệu chưa đáng tin và phải được đối chiếu với một danh sách cho phép do server quản lý.
+Clients **must never upgrade or downgrade algorithms** merely by sending a header. Every HTTP-level algorithm label starts as untrusted input and must be matched against a server-managed allowlist.
 
-## 2. Những algorithm name phổ biến trong Java
+## 2. Common Algorithm Names in Java
 
-Với JCA/JCE, chuỗi tên thuật toán được phân theo dịch vụ/provider. Ví dụ sau dùng tên phổ biến trong JDK hiện đại:
+In JCA/JCE, algorithm name strings are grouped by service/provider. The examples below use standard names in modern JDKs:
 
-| Mục đích | `MessageDigest.getInstance(...)` | `Mac.getInstance(...)` | Gợi ý dùng cho HMAC request |
+| Purpose | `MessageDigest.getInstance(...)` | `Mac.getInstance(...)` | Guidance for HMAC requests |
 | --- | --- | --- | --- |
-| SHA-256 | `"SHA-256"` | `"HmacSHA256"` | **Khuyến nghị mặc định** cho tích hợp mới nếu hệ thống thống nhất hỗ trợ. |
-| SHA-384 | `"SHA-384"` | `"HmacSHA384"` | Hợp lệ khi đã có yêu cầu/hợp đồng dùng thuật toán này. |
-| SHA-512 | `"SHA-512"` | `"HmacSHA512"` | Hợp lệ nhưng MAC dài 64 byte; cần đồng bộ định dạng và chi phí. |
-| SHA-1 | `"SHA-1"` | `"HmacSHA1"` | Di sản; tránh dùng khi thiết kế mới. Hạn chế collision của SHA-1 không đồng nghĩa tự động có thể giả mạo HMAC-SHA1, nhưng không nên tạo phụ thuộc mới vào nó. |
-| MD5 | `"MD5"` | `"HmacMD5"` | Di sản; không chọn cho tích hợp mới. |
-| SHA3-256 | `"SHA3-256"` | `"HmacSHA3-256"`, **nếu provider hỗ trợ** | Chỉ dùng sau khi xác nhận khả dụng và client/server tương thích. |
+| SHA-256 | `"SHA-256"` | `"HmacSHA256"` | **Recommended default** for new integrations when consistently supported. |
+| SHA-384 | `"SHA-384"` | `"HmacSHA384"` | Valid when requirements or contracts mandate it. |
+| SHA-512 | `"SHA-512"` | `"HmacSHA512"` | Valid, though MAC is 64 bytes; align formatting and cost. |
+| SHA-1 | `"SHA-1"` | `"HmacSHA1"` | Legacy; avoid in new designs. SHA-1 collision weaknesses do not automatically break HMAC-SHA1, yet new dependencies should be avoided. |
+| MD5 | `"MD5"` | `"HmacMD5"` | Legacy; do not select for new integrations. |
+| SHA3-256 | `"SHA3-256"` | `"HmacSHA3-256"`, **if provider supports it** | Use only after confirming availability and client/server compatibility. |
 
-Tên trong bảng là **tên dịch vụ Java**, không phải các chuỗi buộc phải xuất hiện trên HTTP wire. Một HMAC-SHA512 tạo 64 byte MAC; nếu dùng Base64URL không padding, dạng biểu diễn dài 86 ký tự, trong khi HMAC-SHA256 là 32 byte và 43 ký tự. Thay tên thuật toán mà không đổi cấu hình validator sẽ gây lỗi.
+Names in this table are **Java service names**, not strings forced onto the HTTP wire. HMAC-SHA512 outputs a 64-byte MAC; in unpadded Base64URL that is 86 characters, versus 32 bytes and 43 characters for HMAC-SHA256. Swapping algorithm names without updating validators causes failures.
 
-**Lưu ý về portability:** sự sẵn có của thuật toán phụ thuộc JDK, provider đã cài và chính sách runtime (ví dụ chế độ tuân thủ trong môi trường cụ thể). Không suy ra khả dụng chỉ từ việc có thể viết tên trong mã nguồn; hãy xác minh các thuật toán cần dùng lúc khởi động hoặc bằng kiểm thử tích hợp.
+**Portability note:** algorithm availability depends on JDK, installed providers, and runtime policy (such as compliance modes in specific environments). Never infer availability merely because a name compiles in source code; verify required algorithms at startup or via integration tests.
 
-### 2.1. Ba câu lệnh dễ nhầm nhất
+### 2.1. Three Easily Confused Statements
 
 ```java
 import java.security.MessageDigest;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-// SHA-256: hash không khóa, thường dùng cho body:
+// SHA-256: unkeyed hash, typically used for the body:
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 
-// HMAC-SHA256: MAC cần shared secret:
+// HMAC-SHA256: MAC requiring a shared secret:
 Mac mac = Mac.getInstance("HmacSHA256");
 
-// Đưa raw secret key bytes vào JCA Mac:
+// Supply raw secret key bytes to JCA Mac:
 SecretKeySpec keySpec = new SecretKeySpec(rawSecret, "HmacSHA256");
 mac.init(keySpec);
 ```
 
-Các API sử dụng **những loại input khác nhau**. `MessageDigest` không thể thay thế `Mac` nếu mục tiêu là chứng minh bên gửi nắm giữ secret. `SecretKeySpec` cũng không tự băm hay ký, nó chỉ biểu diễn raw key bytes.
+These APIs take **different kinds of inputs**. `MessageDigest` cannot substitute for `Mac` when proving the sender holds a secret. `SecretKeySpec` performs neither hashing nor signing—it only wraps raw key bytes.
 
-### 2.2. Tên thuật toán và tên provider
+### 2.2. Algorithm Name vs. Provider Name
 
-`Mac.getInstance("HmacSHA256")` yêu cầu JCA tìm implementation phù hợp trong các provider được cài. Provider có thể là implementation mặc định của JDK hoặc provider chuyên biệt tùy môi trường.
+`Mac.getInstance("HmacSHA256")` asks JCA to locate an implementation among installed providers. The provider may be the JDK default or a specialized provider depending on environment.
 
 ```java
 import java.security.Provider;
@@ -106,60 +106,60 @@ Provider provider = mac.getProvider();
 System.out.println("MAC provider: " + provider.getName());
 ```
 
-Thông tin provider giúp điều tra khi hai môi trường hỗ trợ tên/alias khác nhau. Không dùng provider name làm phần của canonical request trừ khi một hợp đồng đặc biệt thực sự yêu cầu; một giao thức chuẩn hóa HMAC-SHA256 phải có kết quả MAC **giống nhau về byte** ở mọi implementation đúng thuật toán, dù provider Java khác nhau.
+Provider information aids debugging when environments support different names/aliases. Do not include the provider name in the canonical request unless an unusual contract explicitly requires it; a standardized HMAC-SHA256 protocol must produce **byte-identical** MACs across any compliant implementation regardless of Java provider.
 
-Lỗi thường gặp:
+Common exceptions:
 
-- `NoSuchAlgorithmException`: thuật toán không tồn tại hoặc không được provider hiện có cung cấp.
-- `InvalidKeyException`: khóa cung cấp cho `Mac.init(...)` không phù hợp hoặc bị provider từ chối.
-- Chữ ký khác nhau dù không có exception: hai phía có thể dùng **byte secret**, body, canonical request hoặc encoding khác nhau.
+- `NoSuchAlgorithmException`: algorithm does not exist or is not supplied by current providers.
+- `InvalidKeyException`: key passed to `Mac.init(...)` is unsuitable or rejected by the provider.
+- Differing signatures with no exception: the two sides may differ in **secret bytes**, body, canonical request, or encoding.
 
-Đừng tự động fallback sang `HmacSHA1` hay một algorithm mặc định khi `HmacSHA256` không dùng được. Với xác thực bảo mật, **fail closed** và báo lỗi cấu hình/khởi động là lựa chọn phù hợp.
+Never automatically fall back to `HmacSHA1` or some default algorithm when `HmacSHA256` is unavailable. For security authentication, **fail closed** and report a configuration/startup error.
 
-## 3. Cách chọn algorithm name cho một giao thức HMAC HTTP
+## 3. Choosing Algorithm Names for an HTTP HMAC Protocol
 
-Một hợp đồng ký có thể xác định thuật toán theo hai cách chính:
+A signing contract can determine the algorithm in two main ways:
 
-- **Thuật toán cố định cho cả phiên bản API:** ví dụ mọi credential thuộc `v1` dùng HMAC-SHA256, nên không cần client chọn lại thuật toán.
-- **Có trường chỉ định thuật toán trong header:** ví dụ `X-Signature-Algorithm: hmac-sha256-v1`. Server phải kiểm tra cú pháp, ánh xạ vào danh sách cho phép và đối chiếu chính sách credential trước khi sử dụng.
+- **Fixed algorithm for the entire API version:** e.g., every `v1` credential uses HMAC-SHA256, so clients do not select an algorithm per request.
+- **Explicit algorithm field in a header:** e.g., `X-Signature-Algorithm: hmac-sha256-v1`. The server must validate syntax, map it against an allowlist, and cross-check credential policy before use.
 
-Đối với khóa HMAC request auth do một tổ chức quản lý, **cố định thuật toán hoặc pin theo credential + version thường đơn giản và an toàn hơn**. Giao thức đa thuật toán chỉ cần khi có kế hoạch chuyển đổi và khả năng kiểm tra downgrade chặt chẽ.
+For organization-managed HMAC request auth keys, **fixing the algorithm or pinning per credential + version is simpler and safer**. Multi-algorithm protocols are needed only during migrations with strict anti-downgrade checks.
 
-### 3.1. Ví dụ bảng ánh xạ nhãn giao thức sang tên Java
+### 3.1. Example Mapping from Wire Label to Java Name
 
-Giả sử server quy định:
+Suppose the server specifies:
 
-| Trường | Giá trị | Tác dụng |
+| Field | Value | Role |
 | --- | --- | --- |
-| Nhãn trong header | `hmac-sha256-v1` | Giá trị **chính xác** server chấp nhận cho hợp đồng `v1`. |
-| Nhãn trong canonical request | `HMAC-SHA256` | Trường đầu của dữ liệu ký, cố định bởi hợp đồng. |
-| Phiên bản canonical request | `v1` | Trường thứ hai của dữ liệu ký, dùng để khóa cách nối/chuẩn hóa trường. |
-| Java MAC algorithm | `HmacSHA256` | Truyền vào `Mac.getInstance` và `SecretKeySpec`. |
-| Java body digest | `SHA-256` | Truyền vào `MessageDigest.getInstance` để hash body. |
-| Credential key ID | `hmac-key-2026-11` | Chỉ định secret cụ thể của client, không được dùng làm algorithm name. |
-| Audience | `payments-api-prod` | Chỉ đúng API nhận request đã ký. |
+| Wire header label | `hmac-sha256-v1` | **Exact** value accepted by the server for the `v1` contract. |
+| Label in canonical request | `HMAC-SHA256` | First field of signed data, fixed by contract. |
+| Canonical request version | `v1` | Second field of signed data, locking field joining/normalization rules. |
+| Java MAC algorithm | `HmacSHA256` | Passed to `Mac.getInstance` and `SecretKeySpec`. |
+| Java body digest | `SHA-256` | Passed to `MessageDigest.getInstance` to hash the body. |
+| Credential key ID | `hmac-key-2026-11` | Identifies a specific client secret; never used as an algorithm name. |
+| Audience | `payments-api-prod` | Identifies the exact target API receiving the signed request. |
 
-Khi request đến, server có thể xem header để xác định nó **tuyên bố** dùng giao thức gì. Tuy nhiên, server chỉ chấp nhận `hmac-sha256-v1` nếu credential, audience và endpoint thực sự cho phép hợp đồng đó. Server không nên xây dựng `Mac.getInstance(request.getHeader("X-Signature-Algorithm"))`.
+When a request arrives, the server may inspect the header to see what protocol it **claims** to use. However, the server accepts `hmac-sha256-v1` only if the credential, audience, and endpoint actually allow it. Never call `Mac.getInstance(request.getHeader("X-Signature-Algorithm"))`.
 
-### 3.2. Ngăn algorithm confusion và downgrade
+### 3.2. Preventing Algorithm Confusion and Downgrade
 
-**Algorithm confusion** xảy ra khi các thành phần diễn giải cùng một tên theo cách khác nhau, chẳng hạn client ký HMAC-SHA256 còn server hiểu chuỗi từ header là tên SHA-256 không khóa, hoặc server dùng fallback quá rộng. **Downgrade** xảy ra khi client hoặc attacker có thể khiến server chấp nhận thuật toán yếu hơn chính sách đã quy định.
+**Algorithm confusion** happens when components interpret the same name differently—for example, a client signs HMAC-SHA256 while the server interprets a header string as unkeyed SHA-256, or uses overly broad fallback. **Downgrade** happens when a client or attacker forces the server to accept a weaker algorithm than policy specifies.
 
-Các biện pháp:
+Countermeasures:
 
-1. **Whitelist chính xác** tên hợp đồng và thuật toán theo phiên bản; không dùng `contains("SHA")`, tiền tố mơ hồ hoặc tự chọn algorithm từ header tùy ý.
-2. **Pin theo credential:** server biết key ID nào, client ID nào, audience nào được dùng hợp đồng nào. Không chấp nhận `none`, thuật toán không khóa hoặc một thuật toán MAC yếu ngoài chính sách.
-3. **Ký nhãn thuật toán/phiên bản**, hoặc dùng các giá trị cố định trong canonical request và kiểm tra header tương ứng đúng chính xác. Khi chuyển đổi nhiều thuật toán, phải bảo đảm nhãn đang được xác minh cũng là thành phần được bảo vệ bằng MAC.
-4. **Tách các key theo thuật toán/mục đích** nếu có nhu cầu chạy song song giao thức khác nhau; không tái dùng một shared secret tùy tiện cho những mục đích ký khác nhau.
-5. **Từ chối lỗi rõ ràng trong nội bộ**, trả phản hồi xác thực tiết chế ra bên ngoài, thay vì tự chuyển xuống thuật toán cũ.
+1. **Exact allowlist** of contract names and algorithms per version; avoid `contains("SHA")`, ambiguous prefixes, or arbitrary header-driven selection.
+2. **Pin per credential:** the server tracks which key ID, client ID, and audience may use which contract. Reject `none`, unkeyed hashes, or weak out-of-policy MACs.
+3. **Sign the algorithm/version label**, or pin fixed values inside the canonical request and check that the corresponding header matches exactly. During multi-algorithm transitions, ensure the verified label is itself protected by the MAC.
+4. **Isolate keys by algorithm/purpose** when running distinct protocols in parallel; never reuse one shared secret arbitrarily across unrelated signing purposes.
+5. **Reject clearly in internal logs** while returning restrained external auth errors, rather than silently retrying legacy algorithms.
 
-Ví dụ, thay `X-Signature-Algorithm: hmac-sha256-v1` bằng `none` trong request phải dẫn tới từ chối, không làm server bỏ qua `Mac.init` hoặc so sánh MAC.
+For example, changing `X-Signature-Algorithm: hmac-sha256-v1` to `none` in a request must cause rejection, never cause the server to skip `Mac.init` or MAC comparison.
 
-## 4. Hợp đồng canonical request dùng HMAC-SHA256
+## 4. Canonical Request Contract Using HMAC-SHA256
 
-**Không tồn tại một canonical request HMAC dùng chung cho mọi HTTP API.** Client và server phải ghi rõ byte được ký, thứ tự trường, charset, quy tắc URI, header và body. Dưới đây là **hợp đồng minh họa** có ràng buộc algorithm name; khi tích hợp API thật, phải dùng hợp đồng đã được API đó công bố.
+**There is no single universal HTTP HMAC canonical request.** Client and server must document exact signed bytes, field order, charset, URI rules, headers, and body. Below is an **illustrative contract** binding the algorithm name; when integrating a real API, follow that API's published contract.
 
-Request mẫu:
+Sample request:
 
 ```http
 POST /v1/payments?merchant=merchant-42&dryRun=false HTTP/1.1
@@ -176,7 +176,7 @@ X-Signature: <base64url-hmac>
 {"amount":120000,"currency":"VND"}
 ```
 
-Canonical request gồm **11 dòng** UTF-8, phân tách bằng ký tự LF (`\n`), **không có LF cuối**:
+Canonical request consisting of **11 UTF-8 lines**, separated by LF (`\n`), **no trailing LF**:
 
 ```text
 HMAC-SHA256
@@ -192,52 +192,52 @@ application/json
 BuwLne8MqjqxIunYbVKmsw
 ```
 
-Các giá trị `<...>` chỉ là placeholder để giải thích, không phải chữ ký hoặc hash thật. Timestamp trên là giá trị cố định cho minh họa; trong request thực tế phải dùng epoch seconds hiện tại.
+`<...>` values are explanatory placeholders, not real signatures or hashes. The timestamp above is fixed for illustration; live requests must use current epoch seconds.
 
-**Ý nghĩa từng trường:**
+**Meaning of each field:**
 
-| Dòng | Nội dung | Vì sao ký? |
+| Line | Content | Why sign it? |
 | --- | --- | --- |
-| 1 | `HMAC-SHA256` | Chốt thuật toán theo hợp đồng; header thuật toán phải tương thích với nhãn này. |
-| 2 | `v1` | Chốt phiên bản canonicalization. |
-| 3 | `payments-api-prod` | Ràng buộc audience, tránh chuyển nguyên chữ ký sang dịch vụ khác. |
-| 4 | `orders-service-prod` | Ràng buộc định danh client được khai trong request. |
-| 5 | `hmac-key-2026-11` | Ràng buộc credential cụ thể. |
-| 6 | `POST` | Bảo vệ method HTTP. |
-| 7 | Raw path + query | Bảo vệ endpoint và tham số cùng **thứ tự thực tế**. |
-| 8 | `application/json` | Bảo vệ header Content-Type theo quy tắc chuẩn hóa đã công bố. |
-| 9 | Base64URL(SHA-256(body bytes)) | Bảo vệ byte body thực nhận bằng cách đưa digest vào phần có MAC. |
-| 10 | Epoch seconds | Cho phép server kiểm tra khoảng thời gian nhận request. |
-| 11 | Nonce ngẫu nhiên | Giúp phát hiện request đã được dùng, khi server có nonce store nguyên tử. |
+| 1 | `HMAC-SHA256` | Locks the algorithm per contract; algorithm header must match this label. |
+| 2 | `v1` | Locks the canonicalization version. |
+| 3 | `payments-api-prod` | Binds audience, preventing cross-service signature replay. |
+| 4 | `orders-service-prod` | Binds the declared client identity. |
+| 5 | `hmac-key-2026-11` | Binds the specific credential. |
+| 6 | `POST` | Protects the HTTP method. |
+| 7 | Raw path + query | Protects endpoint and parameters in **actual order**. |
+| 8 | `application/json` | Protects Content-Type per published normalization rule. |
+| 9 | Base64URL(SHA-256(body bytes)) | Protects received body bytes by feeding their digest into the MAC-covered data. |
+| 10 | Epoch seconds | Enables server-side freshness window checks. |
+| 11 | Random nonce | Detects reused requests when paired with an atomic server nonce store. |
 
-Quy ước thực thi **bắt buộc của hợp đồng mẫu**:
+**Mandatory rules of this sample contract:**
 
-- Method là chữ hoa ASCII; raw target bắt đầu bằng `/` và gồm path + query đúng dạng tại điểm xác minh. Giữ nguyên `%2F` khác `/`, `%20` khác `+`, thứ tự tham số query và key lặp.
-- `Content-Type` chỉ bỏ ASCII space/tab hai đầu; thiếu header thì dùng chuỗi rỗng. Từ chối header ký bị lặp hoặc có cú pháp mơ hồ. Không gộp header theo thói quen của framework nếu hợp đồng không nói rõ.
-- Byte body được tính SHA-256 **trước khi parse/serialize JSON**, giải nén hoặc thay đổi encoding. Hợp đồng này chỉ nhận `Content-Encoding` vắng mặt hoặc `identity`.
-- Header `X-Content-SHA256` phải bằng body hash server tự tính; digest này cũng được đưa vào canonical string. `X-Signature` không nằm trong dữ liệu ký.
-- Timestamp là Unix epoch **giây** ở UTC; nonce được sinh ngẫu nhiên tối thiểu 128 bit và có cú pháp/giới hạn độ dài. Cấm CR/LF trong các trường canonical, giới hạn kích thước request.
-- `X-Signature-Algorithm` phải chính xác `hmac-sha256-v1` và policy của key phải cho phép nó. Chuỗi này **không phải** tên đưa trực tiếp vào Java `Mac.getInstance(...)`. Thuật toán và phiên bản tương ứng được cố định bằng **hai dòng đầu** của canonical request.
-- Audience là giá trị cố định, đáng tin cậy từ cấu hình server/API đích; không tin một giá trị audience tùy ý trong header do client gửi.
+- Method is ASCII uppercase; raw target starts with `/` and includes path + query exactly as seen at the verification boundary. Keep `%2F` distinct from `/`, `%20` distinct from `+`, and preserve query order and duplicate keys.
+- `Content-Type` trims only leading/trailing ASCII spaces/tabs; if absent, use an empty string. Reject duplicate or syntactically ambiguous signed headers. Never silently merge headers per framework defaults unless the contract specifies so.
+- Body bytes are hashed with SHA-256 **before JSON parsing/re-serialization**, decompression, or re-encoding. This contract allows `Content-Encoding` only when absent or `identity`.
+- Header `X-Content-SHA256` must match the server's computed body hash, and that digest is included in the canonical string. `X-Signature` is excluded from signed data.
+- Timestamp is UTC Unix epoch **seconds**; nonce is randomly generated with at least 128 bits and bounded syntax/length. Forbid CR/LF inside canonical fields and bound total request size.
+- `X-Signature-Algorithm` must equal exact `hmac-sha256-v1`, and key policy must allow it. This string is **not** passed directly to Java `Mac.getInstance(...)`. Algorithm and version are locked by the **first two lines** of the canonical request.
+- Audience is a fixed trusted value from server/target-API config; never trust an arbitrary client-supplied audience header.
 
-Nếu một bên dùng Java `HmacSHA256` còn bên kia dùng thư viện HMAC-SHA256 của ngôn ngữ khác, MAC **vẫn phải bằng nhau** khi raw secret và canonical request bytes bằng nhau. Ngược lại, dù cả hai cùng dùng JCA `HmacSHA256`, khác dấu xuống dòng, query hay JSON body thì chữ ký vẫn khác.
+If one side uses Java `HmacSHA256` and the other uses an HMAC-SHA256 library in another language, their MACs **must still match** when raw secrets and canonical request bytes match. Conversely, even if both use JCA `HmacSHA256`, differing line endings, queries, or JSON bodies yield different signatures.
 
-### 4.1. Vì sao vừa có body hash vừa có HMAC?
+### 4.1. Why Have Both a Body Hash and HMAC?
 
-`SHA-256(bodyBytes)` được dùng để rút gọn phần body có thể lớn thành một digest 32 byte. HMAC sau đó ký chuỗi chứa digest đó và các trường HTTP khác. Cách này giúp quy tắc canonical ổn định mà vẫn phát hiện thay đổi nội dung request.
+`SHA-256(bodyBytes)` condenses a potentially large body into a fixed 32-byte digest. HMAC then signs the string containing that digest and the other HTTP fields. This keeps canonical formatting stable while detecting any payload changes.
 
-Điểm tin cậy nằm ở **HMAC trên canonical request**, không phải SHA-256 riêng lẻ. Kẻ tấn công có thể thay body và tính lại body hash, nhưng **không thể tạo MAC hợp lệ** nếu không có shared secret, dưới giả định HMAC an toàn và key chưa lộ.
+Trust rests on **HMAC over the canonical request**, not on SHA-256 alone. An attacker can modify the body and recompute the body hash, but **cannot produce a valid MAC** without the shared secret, assuming HMAC is sound and the key is uncompromised.
 
-## 5. Ví dụ Java 17+: tên thuật toán từ body hash đến signature
+## 5. Java 17+ Example: Algorithm Names from Body Hash to Signature
 
-Đoạn chương trình sau có thể đặt trong `AlgorithmNameDemo.java` và chạy với JDK 17+. Nó minh họa chính xác những chuỗi tên cần dùng:
+The program below can be placed in `AlgorithmNameDemo.java` and run on JDK 17+. It demonstrates the exact name strings required:
 
-- `"SHA-256"` → `MessageDigest` để hash body.
-- `"HmacSHA256"` → `Mac` và `SecretKeySpec` để ký.
-- `"HMAC-SHA256"`, `"v1"` → canonical request theo hợp đồng.
-- `"hmac-sha256-v1"` → nhãn giao thức được chấp nhận.
+- `"SHA-256"` → `MessageDigest` for body hashing.
+- `"HmacSHA256"` → `Mac` and `SecretKeySpec` for signing.
+- `"HMAC-SHA256"`, `"v1"` → canonical request per contract.
+- `"hmac-sha256-v1"` → accepted wire protocol label.
 
-Chương trình mô phỏng cả client và server cùng giữ secret cho mục đích học tập. Một adapter HTTP production vẫn phải tự đọc byte request gốc, validate header độc nhất/giới hạn, tìm secret từ registry, kiểm tra timestamp/nonce và kiểm tra quyền.
+The program simulates client and server sharing a secret for learning purposes. A production HTTP adapter must still read raw request bytes directly, validate single-valued headers and bounds, fetch secrets from a registry, verify timestamp/nonce, and enforce authorization.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -311,7 +311,7 @@ public final class AlgorithmNameDemo {
         if (!r.method().matches("[A-Z]+") || !r.rawTarget().startsWith("/")) {
             throw new IllegalArgumentException("Invalid method/raw target");
         }
-        return String.join("\n", fields); // Chính xác 11 dòng, không LF cuối.
+        return String.join("\n", fields); // Exactly 11 lines, no trailing LF.
     }
 
     private static byte[] hmac(byte[] rawKey, String canonical)
@@ -334,7 +334,7 @@ public final class AlgorithmNameDemo {
             RequestToSign received, SignedHeaders headers, byte[] rawKey)
             throws GeneralSecurityException {
         if (headers == null || !WIRE_ALGORITHM.equals(headers.algorithm())) {
-            return false; // Không cho client chọn/fallback thuật toán.
+            return false; // Disallow client algorithm choice/fallback.
         }
         if (headers.contentSha256() == null
                 || headers.signature() == null) {
@@ -345,7 +345,7 @@ public final class AlgorithmNameDemo {
             if (!bodyHash.equals(headers.contentSha256())) {
                 return false;
             }
-            // HMAC-SHA256 = 32 byte = 43 ký tự Base64URL không padding.
+            // HMAC-SHA256 = 32 bytes = 43 unpadded Base64URL chars.
             if (!headers.signature().matches("[A-Za-z0-9_-]{43}")) {
                 return false;
             }
@@ -367,7 +367,7 @@ public final class AlgorithmNameDemo {
             throws GeneralSecurityException {
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
-        // Mô phỏng hai bản sao đã được cấp phát qua kênh an toàn.
+        // Simulate two copies provisioned via secure channel.
         byte[] clientKey = Arrays.copyOf(secret, secret.length);
         byte[] serverKey = Arrays.copyOf(secret, secret.length);
 
@@ -407,7 +407,7 @@ public final class AlgorithmNameDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Valid: true
@@ -415,34 +415,34 @@ Modified URI accepted: false
 Downgrade accepted: false
 ```
 
-**Giải thích:** `sign(...)` tính SHA-256 của body, xây dựng canonical string, sau đó tính HMAC bằng `Mac` đã được khởi tạo với raw secret key. `verify(...)` không chấp nhận tên thuật toán ngoài chính sách; tính lại body hash từ body thực nhận, dựng lại canonical và so sánh **byte MAC** bằng `MessageDigest.isEqual`. Đây là mô phỏng phép ký/xác minh đã được truyền cùng một cấu trúc dữ liệu; hệ thống thực phải lấy các trường từ HTTP request thực tế và tìm secret theo `(clientId, keyId)`.
+**Explanation:** `sign(...)` hashes the body with SHA-256, builds the canonical string, and computes HMAC via a `Mac` initialized with the raw secret key. `verify(...)` rejects out-of-policy algorithm names, recomputes the body hash from received body bytes, rebuilds the canonical string, and compares **MAC bytes** with `MessageDigest.isEqual`. This simulates signing/verifying over the same data structure; real systems extract fields from actual HTTP requests and look up secrets by `(clientId, keyId)`.
 
-Các biến chứa secret được cố gắng xóa ở cuối demo; Java/JVM/provider có thể giữ bản sao trong bộ nhớ. Không xem `Arrays.fill` là bảo đảm đã xóa toàn bộ key, và không dùng secret thật trong log, source code hoặc test fixture công khai.
+The secret arrays are zeroed at the end of the demo; Java/JVM/providers may still retain copies in memory. Never rely on `Arrays.fill` as a guarantee of full key erasure, and never put real secrets in logs, source code, or public test fixtures.
 
-### 5.1. Bất biến quan trọng của chương trình
+### 5.1. Key Invariant of the Program
 
-Với **cùng byte secret và cùng byte canonical request**, kết quả HMAC-SHA256 phải như nhau ở mọi provider tuân thủ thuật toán. Với cùng hợp đồng nhưng khác byte URI, body, header, timestamp hoặc nonce được ký, MAC phải khác với xác suất áp đảo.
+Given **the same secret bytes and the same canonical request bytes**, HMAC-SHA256 must produce identical bytes across all compliant algorithm implementations. Under the same contract, changing any signed URI, body, header, timestamp, or nonce byte must produce a different MAC with overwhelming probability.
 
-Nếu đổi `JCA_MAC_ALGORITHM` từ `HmacSHA256` sang `HmacSHA512`, đó **không chỉ là đổi tên**: MAC đổi từ 32 sang 64 byte, định dạng kiểm tra/encoding phải đổi, các client khác phải cùng cập nhật, và hợp đồng wire cũng cần version/policy mới. Không sửa hằng số đơn lẻ trong một phía rồi kỳ vọng tích hợp tiếp tục hoạt động.
+Changing `JCA_MAC_ALGORITHM` from `HmacSHA256` to `HmacSHA512` is **not merely renaming**: the MAC grows from 32 to 64 bytes, validator formats/encodings must change, clients must update together, and the wire contract needs a new version/policy. Never change a single constant on one side and expect integration to keep working.
 
-## 6. Test vector: tách lỗi algorithm name khỏi lỗi HTTP
+## 6. Test Vectors: Separating Algorithm Name Errors from HTTP Errors
 
-Khi xác minh HMAC thất bại, nên kiểm tra **thuật toán cơ bản** trước rồi mới kiểm tra canonical HTTP. Test vector cố định giúp tách hai lớp lỗi.
+When HMAC verification fails, validate the **core algorithm** first, then inspect HTTP canonicalization. Fixed test vectors cleanly separate the two layers.
 
-### 6.1. SHA-256 đơn thuần
+### 6.1. Plain SHA-256
 
-Với byte ASCII của chuỗi `abc`:
+For the ASCII bytes of `"abc"`:
 
 ```text
 SHA-256("abc") =
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
 
-Có thể xác minh bằng `MessageDigest.getInstance("SHA-256")` và định dạng hex. Kết quả là **digest không khóa**, không phải chữ ký HMAC.
+Verify using `MessageDigest.getInstance("SHA-256")` and hex formatting. The output is an **unkeyed digest**, not an HMAC signature.
 
-### 6.2. HMAC-SHA256 theo RFC 4231
+### 6.2. HMAC-SHA256 per RFC 4231
 
-Test case 1 của RFC 4231 dùng khóa 20 byte `0x0b` và thông điệp ASCII `Hi There`. Kết quả HMAC-SHA256 mong đợi:
+RFC 4231 Test Case 1 uses a 20-byte `0x0b` key and ASCII message `Hi There`. Expected HMAC-SHA256:
 
 ```text
 b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
@@ -457,7 +457,7 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-byte[] testKey = new byte[20]; // Chỉ cho test vector, không phải key mới.
+byte[] testKey = new byte[20]; // Test vector only, not a production key.
 Arrays.fill(testKey, (byte) 0x0b);
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(testKey, "HmacSHA256"));
@@ -469,145 +469,144 @@ String expected =
 System.out.println(actual.equals(expected)); // true
 ```
 
-Đây là phép kiểm tra **JCA/HMAC** độc lập. Nó chưa kiểm tra URI, body hash, timestamp, nonce hay key registry. Nếu test vector HMAC đúng nhưng chữ ký HTTP sai, kiểm tra raw secret, canonical bytes và wire format trước khi đổi provider/thuật toán.
+This is a standalone **JCA/HMAC** check. It does not test URI, body hash, timestamp, nonce, or key registry. If the HMAC test vector passes yet HTTP signatures fail, check raw secret, canonical bytes, and wire formatting before changing providers or algorithms.
 
-### 6.3. Định dạng MAC là một phần khác của hợp đồng
+### 6.3. MAC Encoding Is Another Part of the Contract
 
-Ví dụ cùng MAC 32 byte có thể được mã hóa thành:
+The same 32-byte MAC can be encoded as:
 
-- **Hex**: 64 ký tự hex, thường dùng trong tài liệu/test vector.
-- **Base64 chuẩn**: 44 ký tự, thường kết thúc với một ký tự `=` padding.
-- **Base64URL không padding**: 43 ký tự, dùng các ký tự `A-Z`, `a-z`, `0-9`, `-`, `_`.
+- **Hex**: 64 hex characters, common in documentation/test vectors.
+- **Standard Base64**: 44 characters, typically ending with one `=` padding character.
+- **Unpadded Base64URL**: 43 characters using `A-Z`, `a-z`, `0-9`, `-`, `_`.
 
-Ba chuỗi văn bản này có thể biểu diễn **cùng byte MAC**, nhưng server phải biết chính xác định dạng được phép theo hợp đồng. Không so sánh chuỗi hex và Base64URL như thể chúng tương đương. Khi kiểm tra MAC, decode định dạng chuẩn đã công bố rồi so sánh **byte**.
+All three text strings can represent **the exact same MAC bytes**, yet the server must enforce the single format published in the contract. Never compare hex and Base64URL strings as if equivalent. When checking a MAC, decode the specified format and compare **bytes**.
 
-## 7. Lựa chọn thuật toán và chính sách key rotation
+## 7. Algorithm Selection and Key Rotation Policy
 
-Thuật toán được pin theo credential giúp server phân biệt **đổi khóa** với **đổi thuật toán**:
+Pinning the algorithm per credential lets the server distinguish **key rotation** from **algorithm migration**:
 
-| Tình huống | Client ID | Key ID | Algorithm name | Hành động |
+| Scenario | Client ID | Key ID | Algorithm name | Action |
 | --- | --- | --- | --- | --- |
-| Đang hoạt động | `orders-service-prod` | `k-2026-09` | `hmac-sha256-v1` | Xác minh với secret tương ứng khi key còn hiệu lực. |
-| Rotation bình thường | `orders-service-prod` | `k-2026-11` | `hmac-sha256-v1` | Cấp secret mới độc lập, giữ nguyên thuật toán. |
-| Migration thuật toán có kiểm soát | `orders-service-prod` | `k-next` | `hmac-sha512-v2`, **nếu đã được thiết kế** | Định nghĩa canonical mới, phép MAC mới, test vector mới và policy mới. |
-| Key cũ bị thu hồi | `orders-service-prod` | `k-2026-09` | `hmac-sha256-v1` | **Từ chối**, dù HMAC tính bằng secret cũ có thể vẫn khớp. |
+| Active | `orders-service-prod` | `k-2026-09` | `hmac-sha256-v1` | Verify with matching secret while key is valid. |
+| Normal rotation | `orders-service-prod` | `k-2026-11` | `hmac-sha256-v1` | Provision independent new secret; keep same algorithm. |
+| Controlled algorithm migration | `orders-service-prod` | `k-next` | `hmac-sha512-v2`, **if designed** | Define new canonical layout, MAC operation, test vectors, and policy. |
+| Old key revoked | `orders-service-prod` | `k-2026-09` | `hmac-sha256-v1` | **Reject**, even if HMAC with old secret still matches. |
 
-`hmac-sha512-v2` trong bảng chỉ là một ví dụ **tên hợp đồng giả định**. Nó **không tự trở thành chuẩn** hay được server chấp nhận trừ khi hệ thống triển khai và công bố đầy đủ hợp đồng v2.
+`hmac-sha512-v2` in the table is merely a **hypothetical contract label**. It does **not become valid** or accepted by the server unless the system fully implements and publishes a v2 contract.
 
-Khi cần chuyển đổi thuật toán:
+When migrating algorithms:
 
-1. Tạo hợp đồng **version mới**, xác định algorithm wire label, tên JCA, canonical fields, digest body, format signature, timestamp/nonce và test vector.
-2. Phát hành credential mới, tốt nhất có secret mới độc lập với key cũ; ràng buộc key với client, audience và algorithm/version được cấp.
-3. Chạy song song hai hợp đồng trong khoảng chuyển tiếp **có giới hạn**, và yêu cầu mỗi request chọn key/version được cho phép. Server không đoán thuật toán bằng cách thử hàng loạt MAC khác nhau cho đến khi có cái khớp.
-4. Quan sát tỷ lệ sử dụng từng key/algorithm, chuyển client sang bản mới rồi thu hồi key/hợp đồng cũ.
-5. Không dùng fallback khi tên thuật toán client yêu cầu không khớp chính sách, ngay cả khi hệ thống đang migration.
+1. Create a **new contract version** specifying wire algorithm label, JCA name, canonical fields, body digest, signature format, timestamp/nonce, and test vectors.
+2. Issue new credentials, ideally with independent new secrets; bind each key to client, audience, and allowed algorithm/version.
+3. Run both contracts concurrently for a **bounded transition window**, requiring each request to select an allowed key/version. Never guess algorithms by trying multiple MACs until one matches.
+4. Track usage ratios per key/algorithm, migrate clients to the new version, then revoke old keys/contracts.
+5. Never fall back when a client's requested algorithm label violates policy, even during an active migration.
 
-**Rotation secret** thường giữ nguyên algorithm name; **migration algorithm** làm thay đổi hợp đồng ký. Đây là hai hoạt động khác nhau, có thể phối hợp nhưng cần được quản lý tách bạch để tránh gián đoạn và downgrade.
+**Secret rotation** generally keeps the same algorithm name; **algorithm migration** changes the signing contract. They are distinct operations that can be coordinated, yet must be managed separately to avoid outages and downgrades.
 
-## 8. Algorithm name trong luồng xác minh HTTP hoàn chỉnh
+## 8. Algorithm Name Inside the Full HTTP Verification Flow
 
-Hàm JCA chỉ kiểm tra **phần mật mã**. Server cần thực hiện cả một chuỗi bước trước khi chấp nhận request.
+JCA functions check only **the cryptographic part**. The server must run a full pipeline before accepting any request.
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến"] --> B["Kiểm tra size, cú pháp và header trùng"]
-    B --> C["Đọc clientId/keyId, protocol algorithm label"]
-    C --> D["Đối chiếu algorithm whitelist + registry + audience"]
-    D -->|Sai hoặc không có key| X["401: từ chối xác thực"]
-    D -->|Hợp lệ| E["Kiểm tra timestamp trong cửa sổ"]
-    E -->|Không hợp lệ| X
-    E -->|Hợp lệ| F["Dựng body hash + canonical request từ byte thực nhận"]
-    F --> G["JCA Mac với secret đúng và thuật toán đã pin"]
-    G --> H{"MAC khớp?"}
-    H -->|Không| X
-    H -->|Có| I["Claim nonce nguyên tử trong kho dùng chung"]
-    I -->|Trùng hoặc store không khả dụng| X
-    I -->|Thành công| J["Tạo authenticated client principal từ registry"]
-    J --> K{"Được phép thao tác resource/tenant?"}
-    K -->|Không| Y["403: từ chối phân quyền"]
-    K -->|Có| Z["Xử lý nghiệp vụ"]
+    A["HTTP request arrives"] --> B["Check size, syntax, and duplicate headers"]
+    B --> C["Read clientId/keyId and protocol algorithm label"]
+    C --> D["Check algorithm allowlist + registry + audience"]
+    D -->|Invalid or missing key| X["401: reject authentication"]
+    D -->|Valid| E["Check timestamp within window"]
+    E -->|Invalid| X
+    E -->|Valid| F["Build body hash + canonical request from received bytes"]
+    F --> G["JCA Mac with exact secret and pinned algorithm"]
+    G --> H{"MAC matches?"}
+    H -->|No| X
+    H -->|Yes| I["Atomically claim nonce in shared store"]
+    I -->|Duplicate or store unavailable| X
+    I -->|Success| J["Create authenticated client principal from registry"]
+    J --> K{"Authorized for resource/tenant?"}
+    K -->|No| Y["403: deny authorization"]
+    K -->|Yes| Z["Execute business logic"]
 ```
 
-Trước khi MAC hợp lệ, `clientId`, `keyId` và algorithm label chỉ là **dữ liệu tự khai** để server tra cứu, không phải một principal đã xác thực. Sau kiểm tra MAC và nonce, server mới tạo principal với scope/tenant từ registry đáng tin cậy.
+Before MAC verification succeeds, `clientId`, `keyId`, and algorithm label are merely **self-asserted lookup inputs**, not an authenticated principal. Only after MAC and nonce checks succeed does the server create a principal with scope/tenant from the trusted registry.
 
-### 8.1. Timestamp và nonce là nhiệm vụ của ứng dụng
+### 8.1. Timestamp and Nonce Are Application Responsibilities
 
-Giả sử hợp đồng cho timestamp lệch **±300 giây** với đồng hồ server. Ngoài kiểm tra thời gian, server cần:
+Suppose the contract permits timestamps within **±300 seconds** of server time. Beyond checking time bounds, the server must ensure:
 
-- Nonce đủ ngẫu nhiên (ví dụ ít nhất 128 bit), kiểm tra cú pháp và giới hạn chiều dài.
-- Trường timestamp và nonce **đều nằm trong dữ liệu HMAC đã ký**, không dùng một timestamp/nonce độc lập dễ bị sửa.
-- Kho lưu nonce có thao tác **put-if-absent nguyên tử**, dùng chung giữa các node, khóa theo phạm vi như `(audience, clientId, keyId, nonce)`.
-- TTL lưu nonce bao phủ khoảng thời gian request còn có thể hợp lệ; với cửa sổ ±300 giây có thể dùng khoảng **610 giây kể từ lúc claim** để có một biên an toàn.
-- Nếu nonce store không khả dụng, không bỏ qua kiểm tra để request nhạy cảm tiếp tục đi qua theo mặc định.
+- Nonces have sufficient randomness (e.g., at least 128 bits), validated syntax, and bounded length.
+- Both timestamp and nonce **appear inside the HMAC-signed data**, rather than relying on unsigned metadata easily tampered with.
+- The nonce store supports **atomic put-if-absent**, shared across all nodes, scoped to keys such as `(audience, clientId, keyId, nonce)`.
+- Nonce TTL covers the full window a request may stay valid; for ±300 seconds, roughly **610 seconds from claim time** provides a safety margin.
+- If the nonce store is unavailable, do not skip the check and allow sensitive requests through by default.
 
-HMAC không tự chống replay. Một request cũ với MAC chuẩn và algorithm name đúng vẫn có thể được gửi lại nếu không có nonce store.
+HMAC does not prevent replay on its own. An old request with a valid MAC and valid algorithm name can still be replayed without a nonce store.
 
-### 8.2. Authentication khác authorization
+### 8.2. Authentication vs. Authorization
 
-Chữ ký hợp lệ chỉ xác thực request theo credential đã đăng ký. Ví dụ `orders-service-prod` ký HMAC-SHA256 đúng nhưng yêu cầu tạo thanh toán thuộc tenant `merchant-99`, trong khi registry chỉ cấp tenant `merchant-42`: **authentication thành công, authorization phải từ chối 403**. Nếu key bị thu hồi hoặc MAC sai, request bị từ chối ở bước xác thực (ví dụ 401), trước khi xét quyền.
+A valid signature authenticates the request against a registered credential. For example, `orders-service-prod` produces a valid HMAC-SHA256 signature yet requests creating a payment for tenant `merchant-99` while the registry authorizes only `merchant-42`: **authentication passes, authorization must deny with 403**. If the key is revoked or MAC fails, reject at authentication (e.g., 401) before evaluating permissions.
 
-Tên thuật toán không truyền tải vai trò hay phạm vi quyền. `X-Signature-Algorithm: hmac-sha256-v1` không nói gì về việc client có `payments:create` hay được xem dữ liệu của tenant nào.
+An algorithm name conveys no roles or permissions. `X-Signature-Algorithm: hmac-sha256-v1` says nothing about whether a client holds `payments:create` or which tenant's data it may access.
 
-## 9. Lỗi do proxy/gateway thường bị nhầm thành lỗi thuật toán
+## 9. Proxy/Gateway Bugs Commonly Mistaken for Algorithm Errors
 
-Khi đi qua CDN, load balancer, reverse proxy hoặc API gateway, các trường đã ký có thể bị thay đổi mà không hề đổi `HmacSHA256`.
+Traversing a CDN, load balancer, reverse proxy, or API gateway can alter signed fields without touching `HmacSHA256`.
 
-| Sự cố | Tình huống | Điều cần kiểm tra |
+| Issue | Scenario | What to check |
 | --- | --- | --- |
-| Rewrite URI | Client ký `/public/payments`, backend xác minh `/internal/payments`. | Điểm lấy raw target và nơi xác minh (trước/sau rewrite). |
-| Chuẩn hóa query | Proxy đổi thứ tự `a=1&b=2` thành `b=2&a=1`. | Hợp đồng ký raw query có giữ thứ tự hay không. |
-| Decode percent-encoding | `%2F` bị đổi thành `/`, `%20` thành `+`. | Byte path/query gốc và cách framework cung cấp URI. |
-| Biến đổi JSON/body | Middleware tự serialize lại JSON hoặc giải nén payload. | Hash body có được tính trên **byte trước biến đổi** không. |
-| Chuẩn hóa header | Gateway bổ sung charset vào Content-Type hoặc gộp header lặp. | Các header đã ký có cùng giá trị/cú pháp trên hai phía không. |
-| Khác charset | Một bên ký UTF-8, bên kia dùng charset mặc định của máy. | Dùng `StandardCharsets.UTF_8` và byte cố định. |
-| Chọn nhầm credential | Gateway chuyển request tới môi trường khác; keyId tồn tại nhưng audience khác. | Registry, audience và binding thuật toán/key theo môi trường. |
-| Header principal bị giả mạo | Client ngoài tự gửi `X-Authenticated-Client`. | Gateway phải xóa header nội bộ, truyền principal qua kênh tin cậy sau khi xác minh. |
+| URI rewrite | Client signs `/public/payments`; backend verifies `/internal/payments`. | Where raw target is read and where verification runs (before/after rewrite). |
+| Query normalization | Proxy reorders `a=1&b=2` to `b=2&a=1`. | Whether the contract signs raw query preserving order. |
+| Percent-encoding decode | `%2F` turns into `/`, `%20` into `+`. | Original path/query bytes and how the framework exposes the URI. |
+| JSON/body mutation | Middleware re-serializes JSON or decompresses payload. | Whether body hash runs on **pre-transform bytes**. |
+| Header normalization | Gateway adds charset to Content-Type or merges duplicate headers. | Whether signed headers match identically in value/syntax on both sides. |
+| Charset mismatch | One side signs UTF-8; the other uses host default charset. | Explicitly use `StandardCharsets.UTF_8` and fixed bytes. |
+| Wrong credential selected | Gateway routes to another environment; keyId exists under another audience. | Registry, audience, and per-environment algorithm/key binding. |
+| Spoofed principal header | External client injects `X-Authenticated-Client`. | Gateway must strip internal headers and pass principal over a trusted channel after verify. |
 
-Không thay thuật toán hoặc secret chỉ vì MAC mismatch. Hãy đối chiếu từng lớp theo thứ tự: raw key **byte**, digest body, canonical request **byte**, JCA algorithm, encoding chữ ký và các biến đổi trên đường đi. Các giá trị cần debug phải được ẩn/redact khi có secret hoặc dữ liệu nhạy cảm.
+Never change algorithms or secrets just because of a MAC mismatch. Inspect layers in order: raw key **bytes**, body digest, canonical request **bytes**, JCA algorithm, signature encoding, and transit mutations. Redact secrets or sensitive data in debug logs.
 
-## 10. Ma trận kiểm thử tên thuật toán và HMAC request
+## 10. Test Matrix for Algorithm Names and HMAC Requests
 
-| Test case | Kết quả mong đợi | Điểm được kiểm chứng |
+| Test case | Expected result | What it proves |
 | --- | --- | --- |
-| `MessageDigest("SHA-256")` với `"abc"` | Khớp digest SHA-256 đã biết. | Chọn đúng tên hàm băm và encoding. |
-| `Mac("HmacSHA256")` với RFC 4231 case 1 | Khớp test vector HMAC-SHA256. | Provider/SecretKeySpec/Mac đúng thuật toán. |
-| Dùng `"SHA-256"` thay cho `"HmacSHA256"` trong `Mac` | Không được coi là implementation hợp lệ; API thường báo không có thuật toán. | Phân biệt digest và MAC algorithm. |
-| Hai phía dùng cùng raw key và canonical bytes | MAC trùng nhau. | Hợp đồng đồng nhất qua ngôn ngữ/provider. |
-| Đổi header thuật toán thành `none` | Từ chối, không bỏ qua MAC. | Whitelist và chống downgrade. |
-| Đổi thuật toán wire nhưng không đổi key policy | Từ chối. | Thuật toán được pin theo key/version. |
-| Đổi `clientId` hoặc `keyId` sau ký | Từ chối. | Hai trường thuộc canonical và đúng registry. |
-| Thay một byte trong method, URI, Content-Type hoặc body | Từ chối. | Tính toàn vẹn của trường được ký. |
-| Thử signature Base64URL có padding/sai độ dài | Từ chối nếu hợp đồng yêu cầu đúng 43 ký tự không padding. | Format chữ ký được kiểm tra. |
-| Dùng key cũ sau khi bị thu hồi | Từ chối dù MAC về mặt toán học khớp. | Key rotation/revocation. |
-| Replay cùng timestamp/nonce trên hai node | Tối đa một request claim nonce thành công. | Kho nonce nguyên tử. |
-| Chữ ký hợp lệ nhưng tenant không được cấp | Trả 403. | Phân biệt authentication/authorization. |
-| Gateway rewrite path trước khi xác minh | Test phát hiện mismatch hoặc xác minh đúng trust boundary. | Tính nhất quán end-to-end. |
-| Provider Java thiếu thuật toán đã cấu hình | Báo lỗi và fail closed; không tự fallback sang thuật toán yếu. | Chính sách thuật toán khi deploy. |
+| `MessageDigest("SHA-256")` on `"abc"` | Matches known SHA-256 digest. | Correct hash function name and encoding. |
+| `Mac("HmacSHA256")` on RFC 4231 case 1 | Matches HMAC-SHA256 test vector. | Correct provider/SecretKeySpec/Mac algorithm. |
+| Pass `"SHA-256"` instead of `"HmacSHA256"` to `Mac` | Rejected as invalid/unavailable MAC algorithm. | Separation of digest and MAC algorithms. |
+| Both sides use identical raw key and canonical bytes | Identical MACs. | Consistent contract across languages/providers. |
+| Change algorithm header to `none` | Rejected; never skips MAC. | Allowlist and anti-downgrade. |
+| Change wire algorithm without changing key policy | Rejected. | Algorithm pinned by key/version. |
+| Modify `clientId` or `keyId` after signing | Rejected. | Both fields covered in canonical data and registry. |
+| Flip one byte in method, URI, Content-Type, or body | Rejected. | Integrity of signed fields. |
+| Submit Base64URL signature with padding/wrong length | Rejected if contract mandates 43 unpadded chars. | Signature format validation. |
+| Use old key after revocation | Rejected even though MAC matches mathematically. | Key rotation/revocation. |
+| Replay identical timestamp/nonce to two nodes | At most one request claims nonce. | Atomic nonce store. |
+| Valid signature targeting unassigned tenant | Returns 403. | Separation of authentication and authorization. |
+| Gateway rewrites path before verification | Test detects mismatch or verifies at right boundary. | End-to-end consistency. |
+| Java provider lacks configured algorithm | Fails closed with config error; no weak fallback. | Deployment algorithm policy. |
 
-Khi có nhiều SDK (Java, Go, Node.js), nên phát hành một **bộ test vector liên ngôn ngữ** gồm secret giả, method, raw path/query, Content-Type, **byte body**, timestamp, nonce, canonical request, digest, MAC bytes và dạng biểu diễn chữ ký. Cách này giúp tìm ra nhầm lẫn tên thuật toán hoặc định dạng rất nhanh.
+When maintaining multiple SDKs (Java, Go, Node.js), publish a **cross-language test vector suite** containing a dummy secret, method, raw path/query, Content-Type, **body bytes**, timestamp, nonce, canonical request, digest, raw MAC bytes, and encoded signature. This exposes algorithm-name or formatting mismatches immediately.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Xây dựng API giả lập `POST /v1/payments` dùng `HMAC-SHA256`:
+Build a mock `POST /v1/payments` API using `HMAC-SHA256`:
 
-1. Định nghĩa hợp đồng `v1` với nhãn HTTP `hmac-sha256-v1`, body digest `SHA-256`, JCA MAC `HmacSHA256`, canonical request 11 dòng và chữ ký Base64URL không padding.
-2. Sinh secret 32 byte ngẫu nhiên bằng `SecureRandom` và cấp cho hai phía qua kho cấu hình bí mật cho môi trường thực hành. Phân biệt client ID, key ID và secret bytes.
-3. Viết một Java signer dùng `MessageDigest` để băm byte body và `Mac` + `SecretKeySpec` để tạo MAC; tạo test vector có cả byte UTF-8, raw URI có percent-encoding và query trùng key.
-4. Viết server verifier tự dựng canonical từ HTTP request thực nhận; tra đúng `(clientId, keyId)` và audience; từ chối thuật toán không thuộc whitelist hoặc không khớp key policy.
-5. Bổ sung timestamp/nonce đã ký và nonce store nguyên tử. Gửi hai request đồng thời có cùng nonce để xác nhận chỉ một request được chấp nhận.
-6. Thêm key ID thứ hai, thực hiện rotation với secret mới; sau đó thu hồi key cũ. Nếu thử chuyển từ `hmac-sha256-v1` sang một hợp đồng giả định `v2`, hãy mô tả chính xác tất cả thành phần cần thay đổi trước khi triển khai.
-7. Thử gateway rewrite URI hoặc middleware serialize lại body, kiểm tra điểm lấy canonical string. Kết thúc bằng request ký hợp lệ nhưng thiếu quyền trên tenant để xác nhận server từ chối ở tầng authorization.
+1. Define contract `v1` with HTTP label `hmac-sha256-v1`, body digest `SHA-256`, JCA MAC `HmacSHA256`, 11-line canonical request, and unpadded Base64URL signatures.
+2. Generate a random 32-byte secret with `SecureRandom` and provision it to both sides via a lab secret store. Distinguish client ID, key ID, and secret bytes.
+3. Write a Java signer using `MessageDigest` for body bytes and `Mac` + `SecretKeySpec` for the MAC; create test vectors with UTF-8 bytes, percent-encoded raw URIs, and duplicate query keys.
+4. Write a server verifier that builds the canonical string from received HTTP requests, looks up `(clientId, keyId)` and audience, and rejects algorithms not on the allowlist or mismatched with key policy.
+5. Add signed timestamp/nonce and an atomic nonce store. Send two concurrent requests with the same nonce to confirm at most one succeeds.
+6. Add a second key ID, rotate with a new secret, and revoke the old key. When migrating from `hmac-sha256-v1` to a hypothetical `v2` contract, list every component that must change before deployment.
+7. Test a gateway rewriting URIs or middleware re-serializing bodies, verifying where canonical strings are captured. End with a validly signed request lacking tenant permission to confirm the server denies at authorization.
 
-**Tự đánh giá:** Vì sao `SHA-256` và `HmacSHA256` không được hoán đổi trong JCA? Thuật toán được chỉ định ở header có đủ để server tin và chạy nó không? Thay đổi cách biểu diễn MAC từ hex sang Base64URL có làm thay thuật toán không? Tại sao `keyId` không phải algorithm name? Nếu cùng dùng `HmacSHA256` mà chữ ký vẫn khác, cần kiểm tra những byte nào? Vì sao chữ ký đúng không đồng nghĩa request được phép thực hiện?
+**Self-assessment:** Why are `SHA-256` and `HmacSHA256` not interchangeable in JCA? Is a header-declared algorithm enough for the server to trust and run it? Does changing MAC representation from hex to Base64URL change the algorithm? Why is `keyId` not an algorithm name? If both sides use `HmacSHA256` yet signatures differ, which bytes should you inspect? Why does a valid signature not imply the request is authorized to execute?
 
-## 12. Nguồn tài liệu kỹ thuật
+## 12. Technical References
 
-- **Java Security Standard Algorithm Names**: các tên thuật toán chuẩn dùng trong `MessageDigest`, `Mac`, `Signature` và các service JCA khác.
-- **Java SE API — `java.security.MessageDigest`**: API digest không khóa.
-- **Java SE API — `javax.crypto.Mac` và `javax.crypto.spec.SecretKeySpec`**: tạo/khởi tạo MAC, biểu diễn khóa và lấy kết quả.
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication**: cách HMAC kết hợp khóa và hàm băm.
-- **RFC 4231 — Test Vectors for HMAC-SHA**: test vector HMAC-SHA256/HMAC-SHA512 giúp kiểm chứng implementation.
-- **RFC 4648 — Base Encodings**: hex/Base64/Base64URL là định dạng biểu diễn, không phải thuật toán mật mã.
+- **Java Security Standard Algorithm Names**: standard names used across `MessageDigest`, `Mac`, `Signature`, and other JCA services.
+- **Java SE API — `java.security.MessageDigest`**: unkeyed digest API.
+- **Java SE API — `javax.crypto.Mac` and `javax.crypto.spec.SecretKeySpec`**: creating/initializing MACs, representing keys, and computing outputs.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication**: how HMAC combines keys and hash functions.
+- **RFC 4231 — Test Vectors for HMAC-SHA**: HMAC-SHA256/HMAC-SHA512 vectors for verifying implementations.
+- **RFC 4648 — Base Encodings**: hex/Base64/Base64URL as encoding formats, not cryptographic algorithms.
 
-**Algorithm name** cần được hiểu theo đúng tầng: **`SHA-256` là hàm băm, `HmacSHA256` là tên Java cho MAC có khóa, còn `hmac-sha256-v1` là nhãn của hợp đồng ký do API định nghĩa**. Một hệ thống HMAC request authentication an toàn chốt rõ ánh xạ này, ký đúng canonical bytes, dùng credential phù hợp, chống replay và kiểm tra quyền riêng sau khi xác thực.
-
+**Algorithm names** must be understood per layer: **`SHA-256` is the hash function, `HmacSHA256` is the Java name for the keyed MAC, and `hmac-sha256-v1` is the API's signing contract label**. A secure HMAC request authentication system fixes this mapping, signs exact canonical bytes, enforces proper credentials, prevents replay, and performs separate authorization after authentication.

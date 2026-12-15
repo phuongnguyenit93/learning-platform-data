@@ -1,506 +1,506 @@
-# Phân biệt OTP sinh trên thiết bị với mã được gửi qua kênh khác
+# Distinguishing Device-Generated OTPs from Channel-Delivered Codes
 
-Khi một dịch vụ yêu cầu nhập mã sáu chữ số, người dùng có thể lấy mã từ ứng dụng xác thực, tin nhắn SMS, email hoặc cuộc gọi. Các màn hình trông gần giống nhau, nhưng **nguồn tạo mã, cách chứng minh quyền kiểm soát, phụ thuộc hạ tầng và rủi ro an ninh khác nhau đáng kể**.
+When a service asks for a six-digit code, users might pull it from an authenticator app, an SMS message, an email, or a phone call. The input screens look nearly identical, yet **where the code is generated, what control it proves, infrastructure dependencies, and security risks differ substantially**.
 
-**OTP** (*one-time password*, mã dùng một lần) mô tả tính chất của **mã được dùng để xác thực**, không tự nói mã được sinh ở đâu, chuyển qua kênh nào hay có tạo thành xác thực đa yếu tố (MFA) hay không. Bài học này làm rõ sự khác biệt giữa **mã do bộ xác thực sinh tại thiết bị** và **mã do dịch vụ tạo rồi gửi tới một địa chỉ/kênh liên lạc**; từ đó đánh giá mức bảo đảm của từng phương án.
+**OTP** (*one-time password*) describes a property of **the code used for authentication**—it does not by itself state where the code was generated, how it traveled, or whether it forms multi-factor authentication (MFA). This lesson clarifies the difference between **codes generated on the device by an authenticator** and **codes created by the service and sent to a communication address/channel**, enabling accurate assessment of each option's assurance level.
 
-Nội dung thuộc lĩnh vực **an toàn thông tin và xác thực đa yếu tố nói chung**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hoặc sản phẩm cụ thể.
+This content belongs to **general information security and multi-factor authentication**, independent of any specific programming language, operating system, or product.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **OTP, authenticator, verifier, kênh xác thực chính và kênh nhận mã phụ**.
-2. Giải thích cơ chế sinh mã **HOTP/TOTP tại thiết bị** và cơ chế **mã ngẫu nhiên do máy chủ tạo rồi gửi**.
-3. Nhận diện bằng chứng được xác minh trong từng trường hợp, tránh nhầm **mã đúng = sở hữu duy nhất một điện thoại**.
-4. So sánh khả năng hoạt động ngoại tuyến, phụ thuộc mạng, khả năng sao chép seed, SIM swap, chiếm email và phishing.
-5. Phân tích khi nào mật khẩu kết hợp một phương thức OTP có thể tạo hai nhóm yếu tố và khi nào chỉ là **hai bước hoặc hai kênh**.
-6. Đặt yêu cầu bảo mật cho phát hành, xác minh, giới hạn thử, chống phát lại, đăng ký, thu hồi và khôi phục phương thức OTP.
-7. Lựa chọn phương thức phù hợp với rủi ro tài khoản, khả năng sử dụng và chính sách bảo đảm xác thực.
+1. Distinguish **OTP, authenticator, verifier, primary authentication channel, and secondary code-delivery channel**.
+2. Explain **device-side HOTP/TOTP generation** versus **server-generated random code delivery**.
+3. Identify the exact evidence verified in each case, avoiding the mistake of equating **valid code = sole possession of one phone**.
+4. Compare offline capability, network reliance, seed copying, SIM swap, email compromise, and phishing.
+5. Analyze when a password plus an OTP method forms two factor categories versus merely **two steps or two channels**.
+6. Specify security controls for issuance, verification, attempt limits, replay prevention, enrollment, revocation, and recovery of OTP methods.
+7. Choose a method suited to account risk, usability, and authentication assurance policy.
 
-## 2. Năm khái niệm cần tách biệt
+## 2. Five Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **OTP** | Mã nào được trình và chỉ được chấp nhận trong điều kiện một lần/hạn định? | Sáu hoặc tám chữ số |
-| **Nguồn tạo mã** | Bên nào thực sự tính hoặc phát hành mã? | Authenticator TOTP hoặc dịch vụ xác thực |
-| **Authenticator** | Bí mật/thiết bị/cơ chế nào cung cấp bằng chứng? | Ứng dụng giữ seed, khóa phần cứng, quyền nhận SMS |
-| **Kênh truyền** | Mã hoặc thông báo đi theo con đường nào? | Hiển thị cục bộ, SMS, email, cuộc gọi, kết nối ứng dụng |
-| **Verifier** | Bên nào quyết định mã hợp lệ cho tài khoản và yêu cầu nào? | Dịch vụ xác thực của hệ thống |
+| **OTP** | What code is presented and accepted under single-use/bounded conditions? | Six or eight digits |
+| **Code generator** | Who actually computes or issues the code? | TOTP authenticator or authentication service |
+| **Authenticator** | Which secret/device/mechanism supplies the proof? | App holding seed, hardware key, SMS reception control |
+| **Transport channel** | Which path does the code or prompt travel? | Local display, SMS, email, voice call, app connection |
+| **Verifier** | Who decides whether the code is valid for which account and request? | System's verification service |
 
-**Một mã xuất hiện trên điện thoại không nhất thiết do điện thoại tạo ra.** Ứng dụng TOTP có thể tự tính mã từ seed đã đăng ký. Trong khi đó, ứng dụng nhắn tin chỉ **hiển thị SMS được gửi đến**, còn mã có thể do máy chủ tạo trước đó.
+**A code appearing on a phone was not necessarily generated by the phone.** A TOTP app can compute codes locally from a registered seed. Meanwhile, a messaging app merely **displays an incoming SMS**, whereas the code was generated earlier by the server.
 
-Tương tự, **hai kênh không tự tạo thành hai yếu tố**: một mật khẩu đăng nhập và một mã gửi email có thể cùng phụ thuộc vào một hộp thư hoặc một bí mật bị lộ.
+Similarly, **two channels do not automatically make two factors**: a login password and an emailed code can both depend on one mailbox or a single leaked secret.
 
-### 2.1. Hai luồng thường bị gọi chung là “OTP”
+### 2.1. Two Flows Often Lumped Together as “OTP”
 
 ~~~text
-LUỒNG A — Mã được sinh trong authenticator
+FLOW A — Code generated inside the authenticator
 
-       Thiết bị người dùng                    Dịch vụ
-       (giữ secret K)                         (xác minh theo K)
+       User Device                            Service
+       (holds secret K)                       (verifies against K)
             |                                      |
-   Tính OTP từ K và thời gian/bộ đếm               |
+   Compute OTP from K and time/counter             |
             |                                      |
-            +--------- người dùng nhập mã -------->|
+            +--------- user enters code ---------->|
                                                    |
-                                          So khớp + kiểm tra dùng lại
+                                          Match + reuse check
 
-LUỒNG B — Mã được dịch vụ tạo rồi gửi
+FLOW B — Code generated by the service and sent
 
-            Dịch vụ                           Kênh nhận phụ
+            Service                          Secondary Channel
                 |                                  |
-       Sinh mã ngẫu nhiên R                        |
-                +----- gửi R qua SMS/email ------->|
+       Generate random code R                      |
+                +----- send R via SMS/email ------>|
                                                    |
-   Người dùng đọc R và nhập ở luồng đăng nhập chính |
+   User reads R and enters in primary login flow   |
                 |<---------------------------------+
                 |
-       Đối chiếu R và trạng thái yêu cầu
+       Verify R and request state
 ~~~
 
-Luồng B có thể dùng một kênh ngoài luồng đăng nhập chính (*out-of-band*) nếu nó đáp ứng các yêu cầu của cơ chế xác thực ngoài băng đang áp dụng. Tuy nhiên, **gửi qua một kênh khác không mặc nhiên đủ điều kiện là authenticator sở hữu độc lập theo mọi tiêu chuẩn**.
+Flow B can use a channel outside the primary login flow (*out-of-band*) if it meets applicable out-of-band authentication requirements. However, **sending over another channel does not automatically qualify as an independent possession authenticator under every standard**.
 
-## 3. Loại A: OTP sinh trên thiết bị từ bí mật đã đăng ký
+## 3. Type A: Device-Generated OTP from a Registered Secret
 
-Hai dạng tiêu biểu là **HOTP** (*HMAC-based One-Time Password*) và **TOTP** (*Time-based One-Time Password*).
+Two representative forms are **HOTP** (*HMAC-based One-Time Password*) and **TOTP** (*Time-based One-Time Password*).
 
-### 3.1. Đăng ký bí mật gốc
+### 3.1. Registering the Underlying Secret
 
-Trước khi nhận mã, thiết bị và dịch vụ cần có thông tin bí mật liên quan đến cùng tài khoản:
+Before generating codes, device and service must establish secret material tied to the same account:
 
-1. Dịch vụ cấp một **seed/bí mật gốc K** đủ ngẫu nhiên cho lần đăng ký authenticator.
-2. Người dùng đưa K vào ứng dụng hoặc thiết bị xác thực qua một quy trình được bảo vệ; thường bằng QR chứa dữ liệu thiết lập.
-3. Dịch vụ lưu K hoặc bảo quản khả năng xác minh tương đương.
-4. Authenticator sử dụng K để sinh mã, thông thường **không cần nhận mã mới từ máy chủ mỗi lần đăng nhập**.
+1. Service issues a sufficiently random **seed / root secret K** for that authenticator enrollment.
+2. User provisions K into the authenticator app or hardware via a protected workflow, typically a QR containing setup data.
+3. Service stores K or retains equivalent verification capability.
+4. Authenticator uses K to generate codes, generally **without needing new codes from the server on each login**.
 
-Seed khác mã OTP: **mã hiển thị có thời hạn**, còn seed có thể dùng để tạo nhiều mã trong tương lai. Vì vậy QR hoặc URI chứa seed là **bí mật nhạy cảm**, không phải “ảnh để lưu kỷ niệm”.
+Seeds differ from OTP codes: **displayed codes are temporary**, while a seed can produce many future codes. Thus, a QR or URI holding a seed is a **sensitive secret**, not a “souvenir image”.
 
-### 3.2. HOTP dựa trên bộ đếm
+### 3.2. Counter-Based HOTP
 
-HOTP dùng khóa bí mật K và một giá trị bộ đếm C. Mô hình đơn giản:
+HOTP uses a secret key K and a counter value C. Simplified model:
 
 \[
 \operatorname{HOTP}(K,C)=\operatorname{Truncate}(\operatorname{HMAC}(K,C))
 \]
 
-Hàm `Truncate` trong công thức khái quát biểu thị các bước rút gọn và định dạng mã theo đặc tả; công thức không phải một triển khai hoàn chỉnh.
+`Truncate` in this conceptual formula denotes the specification's truncation and formatting steps; it is not a complete implementation.
 
-- Authenticator tăng bộ đếm theo cách sử dụng của nó.
-- Verifier theo dõi trạng thái bộ đếm và có thể cho phép một khoảng đồng bộ phù hợp.
-- Nếu hai phía lệch bộ đếm, mã đúng trên thiết bị vẫn có thể bị từ chối.
-- **Sao chép K** vẫn có thể tạo một bộ sinh mã khác; dùng bộ đếm không làm K không thể sao chép.
+- The authenticator increments the counter per its usage behavior.
+- The verifier tracks counter state and may permit a suitable sync range.
+- If the two sides drift in counter state, even a valid code on the device can be rejected.
+- **Copying K** still creates a clone code generator; using a counter does not make K uncopiable.
 
-### 3.3. TOTP dựa trên thời gian
+### 3.3. Time-Based TOTP
 
-TOTP sử dụng bí mật K và một bộ đếm suy ra từ thời gian:
+TOTP uses secret K and a counter derived from time:
 
 \[
 \operatorname{TOTP}(K,t)=\operatorname{HOTP}
 \left(K,\left\lfloor\frac{t-T_0}{X}\right\rfloor\right)
 \]
 
-Trong đó \(X\) là độ dài bước thời gian, \(T_0\) là mốc quy ước. Một bước thời gian **30 giây** thường gặp, nhưng không nên mặc định mọi dịch vụ dùng đúng giá trị hoặc cửa sổ chấp nhận giống nhau.
+Where \(X\) is the time step length and \(T_0\) is the reference epoch. A **30-second** time step is common, though one should not assume every service uses the exact same duration or acceptance window.
 
-Điểm vận hành:
+Operational points:
 
-- Mã được tính **cục bộ** từ seed và đồng hồ; sau khi đăng ký, ứng dụng TOTP thường **không cần SMS, dữ liệu di động hay mạng Internet** để tạo mã.
-- Thiết bị phải có thời gian tương đối đúng; đồng hồ lệch quá giới hạn của verifier sẽ gây thất bại.
-- Verifier thường chấp nhận một cửa sổ thời gian nhỏ để xử lý sai số, đồng thời phải giới hạn lần thử và chống dùng lại khi phù hợp.
-- Cùng một seed và cùng bước thời gian có thể sinh **cùng mã trên nhiều bản sao authenticator**.
+- Codes are computed **locally** from the seed and clock; post-enrollment, a TOTP app generally **needs no SMS, mobile data, or Internet** to generate codes.
+- The device must keep reasonably accurate time; clock skew beyond the verifier's tolerance causes failures.
+- The verifier usually allows a narrow time window for skew while enforcing attempt limits and reuse prevention as appropriate.
+- The same seed and same time step produce **the same code on multiple copies of the authenticator**.
 
-### 3.4. Đang chứng minh điều gì?
+### 3.4. What Is Actually Being Proven?
 
-Một mã HOTP/TOTP hợp lệ chủ yếu chứng minh bên trình mã có khả năng **tạo hoặc nhận mã tương ứng với seed đã đăng ký**. Nó **không chứng minh độc quyền sở hữu chiếc điện thoại ban đầu**.
+A valid HOTP/TOTP code primarily proves the submitter can **compute or obtain codes matching the registered seed**. It **does not prove exclusive possession of the original physical phone**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Điện thoại A ── Seed K ──> mã 357219
-Điện thoại B ── Seed K ──> mã 357219
+Phone A ── Seed K ──> code 357219
+Phone B ── Seed K ──> code 357219
 
-Verifier nhận mã 357219
--> Không thể chỉ dựa vào mã để phân biệt A hay B
+Verifier receives code 357219
+-> Cannot tell A apart from B from the code alone
 ~~~
 
-Các chữ số là minh họa, không phải mã thật. Rủi ro sao chép xuất hiện khi seed bị lộ qua QR, kho sao lưu, đồng bộ hoặc thiết bị bị xâm nhập. Không kết luận mọi ứng dụng TOTP đều cho xuất seed: đặc tính bảo vệ phụ thuộc sản phẩm và thiết bị.
+Digits are illustrative, not real codes. Cloning risk arises if the seed leaks via QR, backups, sync, or device compromise. Do not assume all TOTP apps allow exporting seeds: protection characteristics depend on the product and device.
 
-## 4. Loại B: mã do dịch vụ tạo và gửi tới kênh khác
+## 4. Type B: Codes Generated by the Service and Sent Over Another Channel
 
-Ở dạng này, mã không được thiết bị người dùng tính từ seed HOTP/TOTP đã đăng ký. Dịch vụ thường:
+In this model, the user's device does not compute the code from a registered HOTP/TOTP seed. Instead, the service typically:
 
-1. Tạo một **mã ngẫu nhiên** cho yêu cầu xác thực cụ thể.
-2. Gắn mã với tài khoản, giao dịch/phiên và thời điểm hết hạn.
-3. Gửi mã qua **điểm nhận đã đăng ký hoặc được xác minh**: SMS, thoại hoặc email, tùy chính sách.
-4. Nhận mã người dùng nhập ở giao diện chính và kiểm tra tính hợp lệ, thời hạn, số lần thử và trạng thái đã sử dụng.
+1. Generates a **random code** for a specific authentication request.
+2. Binds the code to the account, transaction/session, and expiration time.
+3. Sends the code to a **registered or verified destination**: SMS, voice, or email, per policy.
+4. Receives the code typed by the user in the primary UI and checks validity, expiration, attempts, and consumed status.
 
 ~~~text
-Người dùng trên trang đăng nhập
+User on login page
             |
             v
-   Dịch vụ nhận yêu cầu mã
+   Service gets code request
             |
             v
-    Sinh mã ngẫu nhiên R
+    Generate random code R
             |
        +----+-----+
        |          |
        v          v
-      SMS       Email / thoại
+      SMS       Email / voice
        |          |
        +----+-----+
             |
-  Người dùng nhận, đọc R
+  User receives, reads R
             |
             v
-  Nhập lại ở trang đăng nhập
+  Re-enter on login page
             |
             v
-  Verifier kiểm tra đúng yêu cầu
+  Verifier checks exact request
 ~~~
 
-**Khác biệt cốt lõi:** thiết bị nhận mã đóng vai trò **điểm tiếp nhận/hiển thị**, không nhất thiết là nơi tạo mã. Bằng chứng mà verifier kiểm tra là khả năng trình đúng **mã đã được phát hành cho địa chỉ/kênh đó**, không phải bằng chứng rằng người dùng đang sở hữu một thiết bị vật lý duy nhất.
+**Core distinction:** the receiving device acts as a **reception/display endpoint**, not necessarily the code generator. What the verifier checks is the ability to present the **code issued to that address/channel**, not proof that the user possesses one unique physical device.
 
 ### 4.1. SMS OTP
 
-Mã được dịch vụ gửi tới **số điện thoại** thông qua hạ tầng viễn thông. Một số mô hình sử dụng SMS như kênh ngoài băng thuộc yếu tố sở hữu, nhưng đây là **phương thức có hạn chế bảo mật**:
+The service sends codes to a **phone number** via telecom infrastructure. Some models use SMS as an out-of-band channel under the possession factor, yet it is a **security-restricted method**:
 
-- **SIM swap/port-out:** kẻ tấn công có thể chiếm quyền nhận tin mà không cầm điện thoại gốc.
-- Tin nhắn có thể được **chuyển tiếp, đồng bộ hoặc hiển thị trên màn hình khóa**.
-- Việc giao mã phụ thuộc vào nhà mạng, vùng phủ sóng, chính sách chặn tin và tốc độ gửi.
-- Mã có thể bị lừa nhập vào trang giả và **chuyển tiếp trong thời gian còn hiệu lực**.
-- Đổi số điện thoại là thay đổi nhạy cảm, cần xác minh lại và thông báo.
+- **SIM swap/port-out:** attackers can hijack message reception without holding the original phone.
+- Messages can be **forwarded, synced, or displayed on lock screens**.
+- Delivery relies on carriers, coverage, filtering rules, and delivery speed.
+- Codes can be phished on fake pages and **relayed while still valid**.
+- Changing a phone number is a sensitive change requiring reauthentication and notifications.
 
-Không nên hứa rằng “nhận được SMS” tương đương “thiết bị đã đăng ký không thể bị nhân bản”. Theo các khung tiêu chuẩn nghiêm ngặt, dùng mạng điện thoại công cộng có thể chịu hạn chế hoặc yêu cầu kiểm soát bổ sung.
+Never promise that “receiving SMS” equals “the registered device cannot be cloned”. Under strict assurance frameworks, using public telephone networks carries restrictions or demands extra controls.
 
-### 4.2. Mã qua cuộc gọi thoại
+### 4.2. Voice Call Codes
 
-Máy chủ hoặc dịch vụ gọi đọc mã qua số đã đăng ký. Về bản chất đây vẫn là **mã được phát qua hạ tầng viễn thông**, không phải TOTP sinh cục bộ.
+The server or service calls and reads the code aloud to the registered number. Fundamentally, this remains a **code issued over telecom infrastructure**, not locally generated TOTP.
 
-Ưu điểm là có thể hữu ích với người dùng khó nhận SMS hoặc cần phương án tiếp cận khác. Rủi ro bao gồm chuyển tiếp cuộc gọi, chiếm quyền số, hộp thư thoại và các vấn đề kênh viễn thông tương tự. **Không mặc định cuộc gọi thoại có bảo đảm cao hơn SMS.**
+A benefit is usability for users who struggle with SMS or need accessibility alternatives. Risks include call forwarding, number hijacking, voicemail interception, and similar telecom issues. **Do not assume voice calls provide higher assurance than SMS.**
 
 ### 4.3. Email OTP
 
-Dịch vụ sinh mã rồi gửi đến hộp thư. Quy trình này chứng minh người nhập mã có quyền **truy cập hoặc nhận được nội dung email đó** tại thời điểm xác minh.
+The service generates a code and sends it to a mailbox. This proves the submitter can **access or receive that email's contents** at verification time.
 
-Nhưng email có thể:
+Yet email can be:
 
-- Được mở từ cùng phiên và thiết bị với ứng dụng chính.
-- Dùng lại cùng mật khẩu đã bị lộ.
-- Là **kênh đặt lại mật khẩu** hoặc đổi yếu tố của chính tài khoản đang xác thực.
-- Được chuyển tiếp tự động hoặc đồng bộ tới nhiều thiết bị.
+- Open in the same session and device as the primary app.
+- Protected by the exact same leaked password.
+- The **password-reset channel** or factor-recovery path for the very account being authenticated.
+- Auto-forwarded or synced to multiple devices.
 
-Vì vậy **không tự công nhận mã email là yếu tố sở hữu độc lập đạt mức bảo đảm MFA cao**. Nó có thể hữu ích cho xác nhận địa chỉ email, liên kết đăng nhập hoặc kiểm tra rủi ro thấp, nhưng giá trị assurance phải được đánh giá theo luồng và tiêu chuẩn áp dụng.
+Hence, **never automatically recognize email codes as an independent possession factor reaching high MFA assurance**. It can serve address verification, login links, or low-risk checks, but assurance must be evaluated against the full flow and applicable standards.
 
-### 4.4. Push và email link không phải luôn là OTP
+### 4.4. Push Prompts and Email Magic Links Are Not Always OTPs
 
-Một thông báo **Approve/Deny** có thể dùng xác nhận push nhưng **không có mã OTP để nhập**. Một **magic link** email có thể chứa token đăng nhập thay vì mã số. Chúng là những **cơ chế xác thực hoặc cấp phiên riêng**, cần đánh giá authenticator, binding, replay, phishing và recovery của chính cơ chế đó; không gom mọi thứ “được gửi sang ứng dụng khác” thành HOTP/TOTP.
+An **Approve/Deny** prompt can perform push confirmation **without an OTP to type**. An email **magic link** can hold a login token instead of digits. These are **distinct authentication or session-granting mechanisms** whose binding, replay, phishing, and recovery must be evaluated individually—do not lump everything “sent to another app” into HOTP/TOTP.
 
-## 5. Bảng so sánh trực tiếp
+## 5. Direct Comparison Table
 
-| Tiêu chí | HOTP/TOTP sinh cục bộ | Mã dịch vụ tạo và gửi qua kênh phụ |
+| Criterion | Locally Generated HOTP/TOTP | Service-Generated Code Sent via Secondary Channel |
 | --- | --- | --- |
-| **Ai tạo mã?** | Authenticator tính từ seed và counter/thời gian | Máy chủ/dịch vụ phát hành mã cho yêu cầu |
-| **Bí mật gốc trên thiết bị?** | Có seed/khả năng sinh mã đã đăng ký | Không nhất thiết có seed OTP; dựa vào quyền nhận tin |
-| **Mạng trên thiết bị lúc lấy mã** | Thường không cần cho TOTP/HOTP sau enrollment | Cần kênh nhận hoạt động: SMS/thoại/email |
-| **Lệch đồng hồ** | Quan trọng với TOTP | Không ảnh hưởng việc tính mã ở thiết bị, nhưng mã vẫn có hạn |
-| **Lệch bộ đếm** | Quan trọng với HOTP | Không áp dụng theo cách HOTP |
-| **Nguy cơ sao chép** | Seed K bị lộ cho phép tạo mã trong tương lai | Mã có thể bị đọc/chuyển tiếp; điểm nhận có thể bị chiếm |
-| **Phụ thuộc bên trung gian** | Không cần nhà mạng để tạo mã; vẫn cần dịch vụ xác minh | Phụ thuộc nhà mạng/nhà cung cấp email hoặc kênh giao |
-| **Trì hoãn nhận mã** | Chủ yếu liên quan mở ứng dụng/đồng hồ | Tin nhắn có thể đến muộn hoặc bị chặn |
-| **Kháng phishing theo mặc định** | **Không** với mã nhập tay | **Không** với mã nhập tay |
-| **Khi mất thiết bị/địa chỉ nhận** | Cần authenticator dự phòng hoặc recovery | Cần khôi phục/đổi điểm nhận có kiểm soát |
-| **Rủi ro phía verifier** | Phải bảo vệ seed hoặc năng lực xác minh tương đương | Phải bảo vệ mã đang phát hành, trạng thái yêu cầu và hạ tầng gửi |
+| **Who generates the code?** | Authenticator computes from seed and counter/time | Server/service issues code for request |
+| **Root secret on device?** | Has registered seed/generation capability | Does not necessarily hold OTP seed; relies on message reception |
+| **Network on device when getting code** | Usually none needed post-enrollment for TOTP/HOTP | Needs working delivery channel: SMS/voice/email |
+| **Clock skew** | Critical for TOTP | Does not affect device generation, though code still expires |
+| **Counter drift** | Critical for HOTP | Not applicable in HOTP sense |
+| **Cloning risk** | Exposed seed K enables future codes | Code can be read/relayed; receiving endpoint can be hijacked |
+| **Third-party dependency** | No carrier needed to generate code; service still needed to verify | Depends on mobile carrier/email provider or delivery channel |
+| **Delivery delay** | Mainly opening app / clock accuracy | Messages can arrive late or get blocked |
+| **Phishing-resistant by default** | **No** for manually typed codes | **No** for manually typed codes |
+| **On losing device/address** | Needs backup authenticator or recovery | Needs controlled channel recovery/update |
+| **Verifier-side risk** | Must protect seeds and sync logic | Must protect active issued codes, request state, and delivery pipeline |
 
-**Điểm giống:** mã ngắn đều cần xác minh an toàn, giới hạn lần thử, hạn dùng phù hợp và kiểm soát phát lại. **Điểm khác:** một bên dựa trên **seed đã chia sẻ trước**, bên kia dựa trên **bí mật mới được phát hành qua kênh nhận**.
+**Similarities:** short codes all require secure verification, attempt limits, proper expiration, and replay controls. **Differences:** one relies on a **pre-shared seed**, the other on a **fresh secret delivered to a receiving channel**.
 
-## 6. Cùng nhập sáu chữ số nhưng bằng chứng không giống nhau
+## 6. Same Six Digits, Different Evidence
 
-Giả sử trang đăng nhập hiển thị ô “Nhập mã xác nhận”. Ba người dùng nhận mã theo cách khác nhau:
+Suppose a login page shows “Enter verification code”. Three users obtain codes differently:
 
-| Người dùng | Nguồn mã | Điều được kiểm tra |
+| User | Code Source | What Is Actually Checked |
 | --- | --- | --- |
-| A | TOTP trong authenticator đã đăng ký | Khả năng trình mã theo seed K và bước thời gian |
-| B | SMS do dịch vụ gửi | Khả năng truy cập mã được gửi đến số đã đăng ký |
-| C | Email do dịch vụ gửi | Khả năng truy cập hộp thư hoặc mã đã được gửi tới hộp thư |
+| A | TOTP in registered authenticator | Ability to present code matching seed K and time step |
+| B | SMS sent by service | Ability to access code sent to registered number |
+| C | Email sent by service | Ability to access mailbox or message delivered there |
 
-Không thể nhìn vào **độ dài mã, màu giao diện hay số bước** để kết luận ba luồng có mức bảo đảm như nhau.
+You cannot look at **code length, UI colors, or step count** and conclude the three flows offer identical assurance.
 
-### 6.1. “Mã ở điện thoại” không đồng nghĩa “điện thoại tự sinh mã”
+### 6.1. “Code on Phone” Does Not Mean “Phone Generated the Code”
 
-Ứng dụng nhắn tin có thể hiển thị mã đã được dịch vụ tạo. Trong khi đó ứng dụng xác thực TOTP tính mã từ seed trong thiết bị. Một ứng dụng của nhà cung cấp còn có thể **nhận push** để người dùng phê duyệt; đó lại là một giao thức khác. Cần phân loại **theo nguồn bí mật và cách verifier kiểm tra**, không theo vị trí người dùng nhìn thấy mã.
+A messaging app can display a code created by the service. Meanwhile, a TOTP authenticator computes the code from a device-held seed. A provider app might also **receive a push notification** for approval; that is yet another protocol. Classify **by secret source and verifier check**, not by where the user sees digits.
 
-### 6.2. “Kênh khác” không đồng nghĩa “yếu tố khác”
+### 6.2. “Different Channel” Does Not Mean “Different Factor”
 
-Email và SMS là các kênh khác nhau, nhưng nếu một tài khoản email có thể khôi phục số điện thoại, hoặc email được mở trên cùng một phiên đã bị chiếm, **sự khác biệt kênh không đủ chứng minh tính độc lập**.
+Email and SMS are distinct channels, yet if an email account can reset the phone number, or email is open inside an already-hijacked session, **channel separation alone fails to prove independence**.
 
-Tương tự, hai mã được gửi đến hai địa chỉ email không tự tạo thành “xác thực hai yếu tố”. MFA phải đánh giá **nhóm bằng chứng thực sự được verifier kiểm tra** cùng các đường bị vượt qua.
+Likewise, two codes sent to two email addresses do not automatically create “two-factor authentication”. MFA evaluation must examine **the actual factor categories checked by the verifier** along with bypass paths.
 
-## 7. Mã một lần có thực sự không thể phát lại?
+## 7. Can a One-Time Password Actually Be Replayed?
 
-Tên “one-time” là yêu cầu thiết kế, **không phải thuộc tính tự phát sinh chỉ vì mã đổi sau mỗi 30 giây**.
+The name “one-time” is a design requirement, **not an automatic property just because the code changes every 30 seconds**.
 
-### 7.1. Với HOTP/TOTP
+### 7.1. For HOTP/TOTP
 
-- **HOTP:** verifier phải quản lý bộ đếm/cửa sổ chấp nhận và cập nhật trạng thái đúng khi một mã được dùng; xử lý lệch bộ đếm phải giới hạn.
-- **TOTP:** verifier phải giới hạn sai lệch thời gian; những bước thời gian được chấp nhận rộng hơn đồng nghĩa nhiều mã hợp lệ hơn trong một khoảng.
-- Khi chính sách yêu cầu một OTP chỉ được chấp nhận **một lần**, cần theo dõi trạng thái đã dùng để không chấp nhận lại cùng bằng chứng trong cửa sổ còn hiệu lực.
-- Cần **rate limiting, khóa/chờ có kiểm soát** và cơ chế xử lý thử sai để chống đoán mã ngắn.
+- **HOTP:** verifier must manage counters/acceptance windows and update state cleanly upon use; counter-drift tolerance must stay bounded.
+- **TOTP:** verifier must bound clock skew; wider accepted steps mean more valid codes over a period.
+- When policy requires an OTP to be accepted **only once**, track used state so the same proof is never re-accepted within its validity window.
+- **Rate limiting, controlled lockouts/delays**, and anti-guessing rules are required to protect short codes.
 
-Một hệ thống chấp nhận cùng mã TOTP nhiều lần trong cùng cửa sổ có thể làm suy yếu ý nghĩa “dùng một lần”, ngay cả khi đồng hồ và công thức đúng.
+A system accepting the same TOTP multiple times in one window weakens the meaning of “one-time”, even if clocks and formulas are accurate.
 
-### 7.2. Với mã máy chủ gửi
+### 7.2. For Server-Sent Codes
 
-Mỗi mã cần có dữ liệu trạng thái rõ ràng:
+Each code needs explicit state tracking:
 
 ~~~text
 Account / request identifier
         |
-        +-- Code được tạo bởi bộ sinh số ngẫu nhiên an toàn
-        +-- Ngày phát hành / thời điểm hết hạn
-        +-- Số lần thử còn lại và giới hạn gửi lại
-        +-- Kênh hoặc điểm nhận đã đăng ký
-        +-- Trạng thái: pending / consumed / expired / revoked
-        +-- Mục đích: login / step-up / thay authenticator
+        +-- Code generated by secure random generator
+        +-- Issued timestamp / expiration timestamp
+        +-- Remaining attempts and resend limit
+        +-- Registered channel or destination
+        +-- State: pending / consumed / expired / revoked
+        +-- Purpose: login / step-up / replace authenticator
 ~~~
 
-Khi xác minh thành công, hệ thống cần **đánh dấu mã/yêu cầu đã sử dụng một cách nhất quán**, không cho cùng mã tái sử dụng trong một phiên khác. Mã phải được sinh bằng nguồn ngẫu nhiên phù hợp với bảo mật; không dùng số tăng tuần tự hoặc mã đoán được từ thời gian hiện tại.
+On verification success, the system must **mark the code/request used consistently**, preventing reuse in another session. Codes must come from a cryptographically suitable RNG; never use sequential numbers or values predictable from current time.
 
-**Không gửi lại cùng một mã quá nhiều lần vô hạn** hay cho phép người dùng đổi kênh nhận mà không xác minh. Các yêu cầu cấp mới cần có giới hạn gửi, cơ chế chống spam và chính sách vô hiệu mã cũ rõ ràng.
+**Never resend the same code indefinitely** or allow switching destination channels without verification. Re-issuance needs send caps, anti-spam controls, and clear old-code invalidation rules.
 
-## 8. OTP và phishing: hai loại mã đều có thể bị chuyển tiếp
+## 8. OTP and Phishing: Both Types Can Be Relayed
 
-Ví dụ người dùng bị dẫn tới trang đăng nhập giả. Kẻ tấn công yêu cầu mật khẩu và một OTP, sau đó **chuyển tiếp ngay** mã vừa nhận tới dịch vụ thật trong thời gian mã còn hợp lệ.
+Suppose a user is lured to a fake login page. An attacker prompts for password and OTP, then **immediately relays** the received code to the real service while it remains valid.
 
 ~~~text
-Người dùng -> Trang giả -> Dịch vụ thật
-        |          |             |
-        | mật khẩu |             |
-        |--------->|------------>|
-        | OTP      |             |
-        |--------->|------------>|
-        |          |        Xác thực có thể đạt
-        |          |        nếu không có bảo vệ bổ sung
+User -> Fake Site -> Real Service
+        |       |            |
+        | pwd   |            |
+        |------>|----------->|
+        | OTP   |            |
+        |------>|----------->|
+        |       |      Auth may succeed
+        |       |      without extra defenses
 ~~~
 
-Sơ đồ chỉ minh họa rủi ro ở mức khái niệm, không phải hướng dẫn thực hiện tấn công.
+The diagram illustrates risk conceptually, not attack instructions.
 
-Cả **TOTP nhập tay** lẫn **SMS/email OTP nhập tay** đều không tự ràng buộc mã với tên miền hoặc origin của ứng dụng thật. Vì vậy:
+Both **manually entered TOTP** and **manually entered SMS/email OTP** fail to bind the code to the real app's domain or origin. Therefore:
 
-- **Thời hạn ngắn** giúp giảm cửa sổ mã bị dùng, nhưng không ngăn chuyển tiếp thời gian thực.
-- **Thiết bị nhận mã tách riêng** giúp giảm một số đường chiếm bí mật, nhưng người dùng vẫn có thể nhập mã vào trang giả.
-- **MFA vẫn hữu ích** trước các kiểu lộ mật khẩu đơn lẻ; chỉ không nên đánh đồng nó với **phishing-resistant authentication**.
+- **Short lifetimes** shrink the usage window yet do not stop real-time relay.
+- **A separate receiving device** mitigates some secret-theft vectors, yet users can still type codes into fake sites.
+- **MFA remains valuable** against standalone password leaks; just never equate it with **phishing-resistant authentication**.
 
-Với tài khoản cần khả năng kháng phishing cao, nên cân nhắc **bộ xác thực mật mã có ràng buộc dịch vụ**, chẳng hạn triển khai FIDO2/WebAuthn đúng cách, cùng kiểm soát recovery và phiên đăng nhập.
+For accounts needing strong phishing defense, consider **service-bound cryptographic authenticators**, such as properly deployed FIDO2/WebAuthn, alongside recovery and session controls.
 
-## 9. Độc lập yếu tố: phải xét nơi mất kiểm soát
+## 9. Factor Independence: Look at Single Points of Compromise
 
-| Tình huống | Vấn đề chung | Hướng đánh giá |
+| Situation | Shared Weakness | Assessment Guidance |
+|---|---|---|
+| Password + TOTP, seed stored in same password manager | One vault breach exposes both | Separate or harden vaults; audit syncing |
+| Password + SMS on login phone | Compromised device sees UI and incoming texts | Endpoint protection, session limits, stronger factors |
+| Password + email OTP, email uses same password | One secret opens both services | Do not assume two independent factors |
+| Password + TOTP on separate device | Adds physical boundary | Still check phishing, seed backups, and recovery |
+| Login via single emailed code | Only one code-checking mechanism | Do not call MFA absent another factor |
+| Password + signed security key | Knowledge plus private-key possession | Verify RP/origin, UP/UV, key protection, and recovery |
+
+**MFA classification and failure independence are two different questions.** Two factor categories can reside on the same phone, yet a single compromised vault or fully owned device elevates correlated risk.
+
+## 10. Enrolling TOTP vs. Registering a Delivery Channel
+
+### 10.1. TOTP: Protecting the Seed at Enrollment
+
+Workflow should include:
+
+1. Strongly verify the user requesting enrollment or authenticator swap.
+2. Issue a **unique, random seed**, protect setup QR/URI, and exclude from logs.
+3. Require a test code proving the authenticator was configured.
+4. Bind the authenticator to the right account; record audit trails and send alerts.
+5. Support revocation/re-enrollment if seed exposure is suspected.
+
+**Copying a seed-bearing QR creates a cloned authenticator.** If a seed leaks, merely changing the password **does not** strip cloning capability; the old seed must be revoked and a new one enrolled per policy.
+
+### 10.2. Sent Codes: Protecting the Receiving Destination
+
+Key priorities are **verifying and governing the destination**:
+
+- Does the phone number or email genuinely belong under the user's control?
+- Does changing phone/email require reauthentication and alerting the old channel?
+- Are caps enforced on changes, code sends, and code guesses?
+- Are there signs of recent SIM swap or suspicious recovery requests, if signals are lawfully obtainable?
+- Does any account/recovery session let someone swap destinations without a stronger factor?
+
+**Key difference:** when switching phones with TOTP, the user must restore/re-enroll the authenticator. With SMS, changing **handsets while keeping the number** can keep codes arriving via valid SIM/eSIM transfer—showing **the phone number, not the old hardware, is the trusted endpoint**.
+
+## 11. Outages, Lost Devices, Slow Codes: Handling the Right Failure Mode
+
+| Symptom | Device-Generated OTP | Sent Code |
 | --- | --- | --- |
-| Mật khẩu + TOTP, seed lưu cùng kho mật khẩu | Một lần chiếm kho có thể cung cấp cả hai | Phân tách hoặc tăng bảo vệ kho; kiểm tra đồng bộ |
-| Mật khẩu + SMS trên điện thoại đăng nhập | Thiết bị bị chiếm có thể tác động giao diện và mã nhận | Bảo vệ endpoint, giới hạn phiên và cân nhắc phương thức mạnh hơn |
-| Mật khẩu + email OTP, email dùng cùng mật khẩu | Một bí mật có thể mở hai dịch vụ | Không mặc định công nhận hai yếu tố độc lập |
-| Mật khẩu + TOTP trên thiết bị riêng | Có thêm ranh giới vật lý | Vẫn kiểm tra phishing, seed backup và recovery |
-| Đăng nhập bằng một mã email duy nhất | Chỉ có một cơ chế kiểm tra mã | Không tự gọi là MFA nếu thiếu bằng chứng khác |
-| Mật khẩu + khóa bảo mật có chữ ký | Kiến thức và năng lực dùng private key | Kiểm tra RP/origin, UP/UV, bảo vệ khóa và recovery |
+| No mobile data / Wi-Fi | TOTP usually still displays codes once set up | Email/app needs connectivity; SMS/voice needs telecom signal |
+| Code not appearing | Check app, seed, clock/counter | Check destination, signal coverage, spam filters, delivery logs |
+| Code rejected | Clock skew, counter drift, wrong seed, reuse, expired step | Code expired, reused, old request, sent to other channel |
+| Phone replaced | Must migrate/re-enroll authenticator securely | If keeping number/email control, may keep receiving via channel |
+| Complete loss of access | Use backup authenticator or recovery workflow | Recover number/mailbox or update destination after verification |
+| Current code suspected exposed | Restrict session/window, investigate, don't enter on untrusted sites | Cancel request, issue new code per policy, inspect destination |
+| Seed/destination suspected long-term compromised | **Revoke seed, re-enroll** | Secure/change destination, revoke sessions, check account recovery |
 
-**Phân loại MFA và tính độc lập trước tấn công là hai câu hỏi khác nhau.** Hai nhóm yếu tố có thể tồn tại trên cùng điện thoại, nhưng một kho bí mật hoặc một thiết bị bị chiếm toàn quyền sẽ làm rủi ro tương quan tăng lên.
+**Do not fix every error by resending codes repeatedly**: that fuels spam, old/new code confusion, and social engineering opportunities. Separate routine operational glitches from compromise indicators.
 
-## 10. Đăng ký TOTP và đăng ký kênh nhận mã
+## 12. Designing Secure Verifiers for Both Models
 
-### 10.1. TOTP: bảo vệ seed khi enrollment
+General principles:
 
-Quy trình nên có:
+1. **Enforce exact purpose.** A login code must not automatically authorize deleting factors or changing recovery details when policy demands stronger verification.
+2. **Bind to exact account/request.** Never validate a code “somewhere” and grant access to a different account.
+3. **Limit time or counter** matching code type and risk.
+4. **Stop replay and guessing** via consumption state, attempt limits, and monitoring.
+5. **Protect secrets.** Never print seeds, active codes, tokens, or full credentials in logs/tickets.
+6. **Manage sessions post-login.** Initial MFA never replaces session revocation and step-up for sensitive actions.
+7. **Guard enrollment/recovery changes.** Never let a weak channel strip strong factors.
 
-1. Xác minh người yêu cầu đăng ký hoặc thay authenticator đủ mạnh.
-2. Cấp **seed riêng, ngẫu nhiên**, bảo vệ QR/URI thiết lập và không lưu trong log.
-3. Yêu cầu mã thử để chứng minh authenticator đã được cấu hình.
-4. Gắn authenticator với đúng tài khoản; lưu dấu vết và thông báo phù hợp.
-5. Có cách thu hồi/tái đăng ký khi nghi seed bị lộ.
+### 12.1. Differences in Verification Data
 
-**Sao chép QR chứa seed có thể tạo bản sao authenticator**. Nếu nghi seed đã rò rỉ, việc đổi riêng mật khẩu **không** làm mất năng lực sinh OTP của bản sao; cần thu hồi seed cũ và đăng ký seed mới theo chính sách.
-
-### 10.2. Mã gửi: bảo vệ địa chỉ nhận
-
-Điều quan trọng là **xác minh và quản lý điểm nhận**:
-
-- Số điện thoại hoặc email có thực sự thuộc quyền kiểm soát của người dùng không?
-- Thay số/email có yêu cầu xác thực lại và cảnh báo tới kênh cũ không?
-- Có hạn chế số lần thay đổi, gửi mã và thử mã không?
-- Có dấu hiệu số điện thoại vừa được chuyển SIM hoặc yêu cầu recovery đáng ngờ không, nếu hệ thống có thể thu thập tín hiệu đó hợp pháp?
-- Có tài khoản/phiên khôi phục nào cho phép thay điểm nhận mà không cần yếu tố mạnh hơn không?
-
-**Khác biệt:** khi thay điện thoại có cài TOTP, người dùng cần khôi phục/đăng ký authenticator. Với SMS, khi thay **máy nhưng giữ nguyên số** có thể vẫn nhận mã qua SIM/eSIM sau chuyển đổi hợp lệ; nhưng điều này cũng cho thấy **số điện thoại, không phải phần cứng cũ, là điểm nhận được tin cậy**.
-
-## 11. Mất mạng, mất máy, chậm mã: xử lý đúng loại lỗi
-
-| Triệu chứng | Với OTP sinh trên thiết bị | Với mã được gửi |
+| Aspect | HOTP/TOTP | Service-Issued Code |
 | --- | --- | --- |
-| Không có dữ liệu di động/Wi-Fi | TOTP thường vẫn hiện mã nếu đã thiết lập | Email/app cần kết nối; SMS/thoại cần dịch vụ viễn thông tương ứng |
-| Không nhận thấy mã | Kiểm tra ứng dụng, seed, đồng hồ/bộ đếm | Kiểm tra điểm nhận, vùng phủ sóng, lọc thư, trạng thái gửi |
-| Mã bị từ chối | Đồng hồ lệch, bộ đếm lệch, sai seed, dùng lại, hết bước | Mã hết hạn, dùng lại, thuộc yêu cầu cũ, gửi tới kênh khác |
-| Đổi điện thoại | Cần chuyển/đăng ký lại authenticator an toàn | Nếu giữ quyền số/email, có thể tiếp tục nhận qua kênh |
-| Mất hoàn toàn quyền truy cập | Dùng authenticator dự phòng hoặc quy trình recovery | Khôi phục số/hộp thư hoặc cập nhật điểm nhận sau xác minh |
-| Nghi bị lộ mã hiện tại | Hạn chế phiên/cửa sổ, điều tra, không nhập lại ở nơi lạ | Hủy yêu cầu, tạo mã mới theo policy và kiểm tra điểm nhận |
-| Nghi seed/điểm nhận bị chiếm lâu dài | **Thu hồi seed, đăng ký lại** | Bảo vệ/đổi điểm nhận, thu hồi phiên và kiểm tra account recovery |
+| Verifier must retain | Seed/verification material; time or counter | Code or secure verifier, expiry, request ID |
+| Matching criteria | Matches seed, time/counter, unused state | Matches request, code, expiration, consumed state |
+| Issuing fresh codes | Typically no code sent per session | Generate fresh random code and send per policy |
+| Infrastructure focus | Seed vault and sync logic | Delivery channel, issuance state, code storage |
 
-**Không giải quyết mọi lỗi bằng cách gửi mã thêm nhiều lần**: điều đó có thể làm tăng spam, nhầm mã cũ/mới và cơ hội xã hội hóa tấn công. Cần phân biệt lỗi vận hành thông thường với dấu hiệu chiếm quyền.
+Codes with small value spaces (e.g., six digits) **must not be stored like strong passwords assuming an unkeyed hash stops offline brute force if the DB leaks**. Protect verification data appropriately, such as with a system-guarded keyed verifier, enforcing server-side expiration and attempt budgets.
 
-## 12. Thiết kế verifier an toàn cho cả hai loại
+### 12.2. Error Responses Must Not Over-Disclose
 
-Những nguyên tắc chung:
+Messages like “No such account”, “Number not registered”, or “Three guesses left” risk account enumeration or aid attackers if poorly controlled. Balance **helpful error messages for users** against **identity protection and attempt limits**; avoid printing full phone numbers/emails unnecessarily.
 
-1. **Xác định đúng mục đích.** Mã cho đăng nhập không nên tự được chấp nhận để xóa yếu tố hoặc đổi thông tin khôi phục khi chính sách yêu cầu xác minh mạnh hơn.
-2. **Ràng buộc với đúng tài khoản/yêu cầu.** Không kiểm tra mã “đúng ở đâu đó” rồi cấp phiên cho tài khoản khác.
-3. **Giới hạn thời gian hoặc bộ đếm** theo đúng loại mã và rủi ro.
-4. **Chống phát lại và đoán mã** bằng trạng thái xác minh, giới hạn lượt thử và giám sát.
-5. **Bảo vệ bí mật.** Không in seed, mã còn hiệu lực, token hoặc thông tin xác thực đầy đủ vào log/ticket.
-6. **Quản lý phiên sau đăng nhập.** MFA ở bước đầu không thay thế thu hồi phiên và xác thực lại cho tác vụ nhạy cảm.
-7. **Bảo vệ thay đổi enrollment/recovery.** Không để một kênh yếu xóa hết các yếu tố mạnh.
+## 13. Practical Examples: Three Flows, Three Different Conclusions
 
-### 12.1. Khác biệt ở dữ liệu xác minh
+### Scenario A — Employee Has No Cellular Signal
 
-| Nội dung | HOTP/TOTP | Mã do dịch vụ phát hành |
+An employee enrolled TOTP on a phone, then enters an area with no Internet or cellular reception. The app can still **compute codes from its seed and clock**; if the clock is accurate, codes work when another login device reaches the service.
+
+**Conclusion:** “no signal” does not explain TOTP failing to generate codes. Inspect device clock, enrollment state, and validation window before switching methods.
+
+### Scenario B — Text Arrives on a New Phone
+
+A user legally transfers their phone number to a new handset and continues receiving SMS OTPs. The service verifies codes sent to the registered number, yet **proves nothing about continued possession of the old phone**.
+
+**Conclusion:** SMS verifies access to that channel/number at receipt time; protections around number changes and SIM transfers directly determine assurance.
+
+### Scenario C — Mailbox Also Handles Password Resets
+
+A service requires a password and then emails a code to a mailbox accessible with the same leaked password or a hijacked session. Email is also the password-reset channel.
+
+**Conclusion:** two steps do not guarantee two independent factors. Audit mailbox hijack paths and recovery rather than claiming “strong MFA” just because a code was emailed.
+
+## 14. Choosing Methods by Risk and Need
+
+| Need | Selection Direction | Conditions to Check |
 | --- | --- | --- |
-| Verifier cần giữ | Seed/bộ xác minh liên quan; thời gian hoặc bộ đếm | Mã hoặc biểu diễn xác minh an toàn, expiry, request ID |
-| Điều kiện đối chiếu | Đúng theo seed, thời gian/bộ đếm, trạng thái đã dùng | Đúng yêu cầu, mã, thời hạn, trạng thái consumed |
-| Cấp mã mới | Thông thường không gửi mã mỗi phiên | Tạo mã ngẫu nhiên mới và gửi theo policy |
-| Bảo vệ hạ tầng | Kho seed và logic đồng bộ | Kênh gửi, trạng thái phát hành và lưu mã |
+| Easy deployment with offline capability | Registered TOTP | Seed protection, clock accuracy, device recovery |
+| Dedicated hardware independent of personal phones | Hardware HOTP/TOTP token | Seed/device security, counters, replacements |
+| Users without authenticator apps yet | SMS/voice as policy-governed transition | Telecom security limits, SIM swap |
+| Email confirmation or low-risk support flows | Controlled email code or link | Do not treat as high-assurance independent possession factor |
+| High-value or privileged accounts | Prefer phishing-resistant cryptographic authenticators | Service binding, UV/key protection, recovery, device hygiene |
+| Users needing special accessibility | Provide managed alternative methods | Avoid turning support into weak bypass |
 
-Mã có không gian giá trị nhỏ (ví dụ sáu chữ số) **không nên được lưu như mật khẩu mạnh thông thường rồi giả định phép băm không khóa đủ ngăn đoán ngoại tuyến khi kho dữ liệu lộ**. Hãy dùng phương án bảo vệ dữ liệu xác minh phù hợp, chẳng hạn cơ chế keyed verifier do hệ thống bảo vệ, và bảo đảm hạn dùng/ngân sách thử tại server.
+This is a **decision framework**, not an absolute security ranking. A poorly implemented authenticator or weak recovery path can undermine theoretically stronger code generation.
 
-### 12.2. Phản hồi lỗi không nên tiết lộ quá nhiều
+## 15. Checklist for Reviewing a “Verification Code” System
 
-Thông báo như “Không có tài khoản”, “Số này chưa đăng ký”, “Mã còn ba lần thử” có thể tạo rủi ro dò tài khoản hoặc hỗ trợ người tấn công nếu thiết kế thiếu kiểm soát. Cân bằng **thông báo đủ cho người dùng sửa lỗi** với **bảo vệ định danh và giới hạn thử**; tránh in số điện thoại/email đầy đủ khi không cần thiết.
+Before labeling a system **“MFA”**, **“out-of-band authentication”**, or **“high assurance”**, verify:
 
-## 13. Ví dụ thực tế: ba luồng và ba kết luận khác nhau
+- [ ] **Who generates** the code: authenticator or service?
+- [ ] Is there a **registered seed/key** on the device? Who can copy it?
+- [ ] If delivered, is the **channel** SMS, voice, email, or another app?
+- [ ] Does the verifier prove control of a **dedicated authenticator** or merely mailbox/number access?
+- [ ] Is another genuine factor checked, or only sequential screens?
+- [ ] Are codes bounded by **expiration, attempts, request scope, and single-use**?
+- [ ] Are defenses against **phishing code relay** in place, or is this limitation explicitly documented?
+- [ ] Do enrollment, phone/email updates, and **account recovery** enforce strong reauthentication?
+- [ ] Do fallback options avoid lowering target assurance?
+- [ ] Post-login, are sessions/tokens and sensitive actions protected?
+- [ ] Do audit logs and alerts operate **without exposing codes, seeds, or sensitive data**?
+- [ ] Does policy align with **applicable standards and versions**, not just method names?
 
-### Tình huống A — Nhân viên không có sóng điện thoại
+## 16. Applied Exercises
 
-Nhân viên đã đăng ký TOTP trên điện thoại, nhưng đang ở khu vực không có Internet hoặc sóng di động. Ứng dụng vẫn có thể **tính mã từ seed và đồng hồ**; nếu đồng hồ đúng, mã có thể được dùng khi thiết bị đăng nhập khác kết nối được tới dịch vụ.
+### Exercise 1 — Classify Code Sources
 
-**Kết luận:** “không có sóng” không tự giải thích việc TOTP không sinh mã. Hãy kiểm tra đồng hồ, trạng thái đăng ký và cửa sổ xác minh trước khi yêu cầu thay phương thức.
+For each case, note **who generates the code**, **delivery/display channel**, **what the verifier checks**, and **primary risk**:
 
-### Tình huống B — Tin nhắn đến trên điện thoại mới
+1. Six digits rotate inside a TOTP app even in airplane mode.
+2. Service sends an SMS code after password entry.
+3. Service sends a code to the registered email.
+4. Hardware HOTP token advances its counter on each button press.
+5. App shows an Approve button with no digits to type.
 
-Người dùng chuyển số điện thoại hợp lệ sang máy mới và vẫn nhận được SMS OTP. Dịch vụ xác minh mã gửi tới số đã đăng ký, nhưng **không hề chứng minh máy cũ còn được sở hữu**.
+**Hint:** Case 5 is not necessarily an OTP; analyze the dedicated push confirmation protocol separately.
 
-**Kết luận:** SMS xác minh quyền truy cập kênh/số ở thời điểm nhận; việc bảo vệ thay số và chuyển SIM ảnh hưởng trực tiếp mức bảo đảm.
+### Exercise 2 — Analyze Real Factors
 
-### Tình huống C — Hộp thư đồng thời dùng để reset mật khẩu
+An app requires a password plus an emailed code; the user uses the same password to open email. Answer:
 
-Dịch vụ yêu cầu mật khẩu, sau đó gửi mã đến email có thể được truy cập bằng chính mật khẩu bị lộ hoặc một phiên đã bị chiếm. Email cũng là kênh đặt lại mật khẩu.
+- Are there two **steps**?
+- Is there sufficient evidence for two **independent factor categories**?
+- Which paths can a single password leak compromise?
+- What change improves account protection?
 
-**Kết luận:** hai bước không bảo đảm hai yếu tố độc lập. Cần đánh giá đường chiếm hộp thư và recovery, tránh tuyên bố “MFA mạnh” chỉ vì mã được gửi qua email.
+### Exercise 3 — Review Verifier Security
 
-## 14. Chọn phương thức theo rủi ro và nhu cầu
+A TOTP system accepts codes across a wide multi-step window and permits reusing the same code repeatedly. An SMS system accepts codes from old login requests.
 
-| Nhu cầu | Hướng lựa chọn | Điều kiện cần xem |
-| --- | --- | --- |
-| Dễ triển khai với khả năng dùng ngoại tuyến | TOTP đã đăng ký | Bảo vệ seed, clock, khôi phục thiết bị |
-| Thiết bị chuyên dụng không phụ thuộc ứng dụng điện thoại | Token HOTP/TOTP phần cứng | Bảo vệ seed/thiết bị, counter và thay thế |
-| Người dùng chưa cài authenticator | SMS/thoại có thể là phương án chuyển tiếp theo chính sách | Giới hạn bảo mật của mạng điện thoại, SIM swap |
-| Xác nhận email hoặc hỗ trợ luồng rủi ro thấp | Mã hoặc liên kết email có kiểm soát | Không tự xem là yếu tố sở hữu độc lập cao |
-| Tài khoản giá trị cao hoặc đặc quyền | Ưu tiên authenticator mật mã kháng phishing | Ràng buộc dịch vụ, UV/bảo vệ khóa, recovery và thiết bị |
-| Người dùng cần khả năng tiếp cận đặc biệt | Cung cấp phương án thay thế được quản lý | Tránh biến hỗ trợ thành đường bypass yếu |
+Identify the design flaw in each system and propose test criteria for **expiration, consumed state, rate limiting, and request binding** in an authorized lab environment.
 
-Đây là **khung ra quyết định**, không phải xếp hạng bảo mật tuyệt đối. Một authenticator được triển khai sai hoặc có recovery quá yếu có thể kém an toàn dù cơ chế tạo mã trên lý thuyết mạnh hơn.
+### Exercise 4 — Build a Selection Matrix
 
-## 15. Checklist đánh giá một hệ thống “gửi mã xác thực”
+Design a policy for three groups: consumer users, internal employees, and admin accounts. For each group, state **preferred method, fallback method, residual weaknesses, and recovery workflow**.
 
-Trước khi gắn nhãn **“MFA”**, **“out-of-band authentication”** hoặc **“đáp ứng mức bảo đảm cao”**, hãy xác minh:
+### Exercise 5 — Lost-Device Scenario
 
-- [ ] Mã **do ai tạo**: authenticator hay dịch vụ?
-- [ ] Có **seed/khóa đã đăng ký** trên thiết bị không? Ai có thể sao chép nó?
-- [ ] Nếu gửi mã, **kênh nhận** là SMS, thoại, email hay ứng dụng khác?
-- [ ] Verifier chứng minh được quyền kiểm soát **authenticator riêng** hay chỉ xác minh quyền truy cập hộp thư/số?
-- [ ] Có yếu tố nào khác thực sự được kiểm tra hay chỉ nhiều màn hình liên tiếp?
-- [ ] Mã có được giới hạn **hạn dùng, lượt thử, phạm vi yêu cầu và dùng lại** không?
-- [ ] Có biện pháp chống **phishing chuyển tiếp mã**, hoặc đã nêu rõ đây là hạn chế?
-- [ ] Đăng ký, đổi điện thoại/số/email và **khôi phục tài khoản** có được xác minh lại đủ mạnh không?
-- [ ] Có phương án dự phòng không làm giảm mức bảo đảm mục tiêu?
-- [ ] Sau đăng nhập, phiên/token và các tác vụ nhạy cảm có được bảo vệ không?
-- [ ] Có ghi audit/cảnh báo nhưng **không lộ mã, seed hoặc thông tin nhạy cảm** không?
-- [ ] Chính sách có đối chiếu với **tiêu chuẩn và phiên bản áp dụng**, thay vì chỉ dựa vào tên phương thức?
+A user loses the phone holding TOTP while retaining email access and a registered backup method. Draft a recovery plan **without exposing seeds**, verifying the requester, revoking the old seed as needed, and auditing events.
 
-## 16. Bài tập vận dụng
+## 17. Self-Check Questions
 
-### Bài 1 — Phân loại nguồn mã
+**Q:** Does a TOTP app need the server to push a new code every 30 seconds?
 
-Với mỗi trường hợp, ghi **ai tạo mã**, **kênh nhận/hiển thị**, **điều verifier kiểm tra** và **rủi ro chính**:
+**A:** No. Post-enrollment, the authenticator usually computes codes from seed and clock; the verifier checks using seed and time as well. Exact interval depends on configuration.
 
-1. Sáu số thay đổi trong ứng dụng TOTP dù điện thoại bật chế độ máy bay.
-2. Mã do dịch vụ gửi SMS sau khi người dùng nhập mật khẩu.
-3. Mã do dịch vụ gửi đến email đã đăng ký.
-4. Một token phần cứng HOTP tăng bộ đếm sau mỗi lần bấm.
-5. Ứng dụng hiện nút Approve nhưng không có mã để nhập.
+**Q:** If a user changes phones yet still receives SMS at the old number, what does that prove?
 
-**Gợi ý:** trường hợp 5 không nhất thiết là OTP; phải phân tích giao thức xác nhận push riêng.
+**A:** They control message reception at that number at verification time; it does not prove the original physical phone remains in their possession.
 
-### Bài 2 — Phân tích yếu tố thực sự
+**Q:** Why doesn't sharing a six-digit format make two methods equivalent?
 
-Một ứng dụng yêu cầu mật khẩu và mã gửi email; người dùng dùng cùng mật khẩu để mở email. Hãy trả lời:
+**A:** Because generation mechanism, underlying secrets, transport channels, protections, network dependencies, and compromise paths differ.
 
-- Có hai **bước** không?
-- Có bằng chứng đủ để kết luận hai **nhóm yếu tố độc lập** không?
-- Một lần lộ mật khẩu có thể ảnh hưởng những đường nào?
-- Thay đổi nào giúp bảo vệ tài khoản tốt hơn?
+**Q:** Can a TOTP app generate codes without network access?
 
-### Bài 3 — Rà soát bảo mật verifier
+**A:** Generally yes, once enrolled and equipped with a working clock. Sending the code to the service to finish login still requires network connectivity on the login device.
 
-Một hệ thống TOTP chấp nhận mã trong cửa sổ nhiều bước thời gian và cho nhập lại cùng mã nhiều lần. Một hệ thống SMS chấp nhận mã của yêu cầu đăng nhập cũ.
+**Q:** Does email OTP plus password automatically create independent MFA?
 
-Hãy chỉ ra nguyên nhân thiết kế của từng hệ thống và đề xuất tiêu chí thử nghiệm **hạn dùng, trạng thái đã dùng, rate limiting và ràng buộc yêu cầu** trong môi trường lab được phép.
+**A:** No. Mailbox security, factors guarding the mailbox, and password-reset paths must be evaluated; two channels or two steps do not automatically prove two factors.
 
-### Bài 4 — Xây ma trận lựa chọn
+**Q:** How does TOTP seed cloning differ from SMS SIM hijacking?
 
-Thiết kế một chính sách cho ba nhóm: người dùng phổ thông, nhân viên nội bộ và tài khoản quản trị. Với mỗi nhóm, nêu **phương thức ưu tiên, phương thức dự phòng, điểm yếu còn lại và quy trình phục hồi**.
+**A:** With TOTP, a copied seed computes future codes; with SMS, hijacking number/channel reception redirects server-sent codes elsewhere. Revocation and defense steps also differ.
 
-### Bài 5 — Tình huống mất thiết bị
+**Q:** Does single-use OTP inherently block phishing?
 
-Người dùng mất điện thoại chứa TOTP nhưng còn quyền truy cập email và một phương thức dự phòng đã đăng ký. Hãy lập kế hoạch khôi phục **không tiết lộ seed**, có xác minh người yêu cầu, thu hồi seed cũ nếu cần và lưu audit.
+**A:** No. Manually entered codes can be phished and relayed while valid. Proper anti-phishing defenses are needed where risk demands them.
 
-## 17. Câu hỏi tự kiểm tra
+**Q:** Is changing the password alone enough when a TOTP seed leaks?
 
-**Hỏi:** Mã hiển thị trong ứng dụng TOTP có cần được máy chủ gửi về mỗi 30 giây không?
+**A:** No. Old seeds/authenticators must be revoked and re-enrolled securely, alongside checking sessions and other potentially leaked secrets.
 
-**Đáp:** Không. Sau enrollment, authenticator thường tự tính mã từ seed và đồng hồ; verifier cũng có khả năng kiểm tra theo seed và thời gian. Chu kỳ thực tế phụ thuộc cấu hình.
+## 18. Summary
 
-**Hỏi:** Nếu người dùng đổi điện thoại mà vẫn nhận SMS ở số cũ, điều đó chứng minh gì?
+Two **one-time password** models are frequently confused:
 
-**Đáp:** Họ có quyền nhận mã ở số đó tại thời điểm xác minh; không chứng minh chiếc điện thoại vật lý ban đầu vẫn được kiểm soát.
+1. **Device-generated HOTP/TOTP:** the authenticator holds a registered secret and computes codes from counter/time; requires seed protection, sync handling, and anti-replay.
+2. **Service-generated delivered codes:** the service generates a code for a specific request and sends it over SMS, voice, or email; requires protecting delivery channels, destinations, expiration, and code state.
 
-**Hỏi:** Vì sao cùng độ dài sáu chữ số không có nghĩa hai phương thức tương đương?
+Both can strengthen login security in appropriate contexts, yet **neither inherently resists phishing** nor **guarantees two independent factors**. Specifically, SMS carries telecom risks, email risks shared passwords/recovery, and TOTP risks seed cloning.
 
-**Đáp:** Vì cách tạo mã, bí mật nền tảng, kênh truyền, cách bảo vệ, phụ thuộc mạng và đường chiếm quyền khác nhau.
-
-**Hỏi:** Không có mạng, ứng dụng TOTP có thể sinh mã không?
-
-**Đáp:** Thường có, nếu đã được đăng ký và thiết bị có đồng hồ hoạt động phù hợp. Việc gửi mã tới dịch vụ để hoàn tất đăng nhập vẫn cần một kết nối thích hợp ở thiết bị đăng nhập.
-
-**Hỏi:** Email OTP kết hợp mật khẩu có tự động tạo MFA độc lập không?
-
-**Đáp:** Không. Cần đánh giá hộp thư, các yếu tố bảo vệ hộp thư và đường đặt lại mật khẩu; hai kênh hoặc hai bước không tự chứng minh hai yếu tố.
-
-**Hỏi:** TOTP bị sao chép seed khác gì SMS bị chuyển SIM?
-
-**Đáp:** Với TOTP, bản sao seed có thể tính những mã tương lai; với SMS, thay đổi quyền nhận số/kênh có thể làm mã do máy chủ gửi tới nơi khác. Biện pháp thu hồi và bảo vệ cũng khác nhau.
-
-**Hỏi:** OTP chỉ dùng một lần có tự chống phishing không?
-
-**Đáp:** Không. Mã nhập tay có thể bị lừa lấy và chuyển tiếp khi còn hiệu lực. Cần bảo vệ chống phishing phù hợp nếu rủi ro yêu cầu.
-
-**Hỏi:** Chỉ đổi mật khẩu có đủ khi seed TOTP bị lộ không?
-
-**Đáp:** Không. Cần thu hồi seed/bộ xác thực cũ và đăng ký lại an toàn, đồng thời kiểm tra phiên và khả năng lộ các bí mật khác.
-
-## 18. Tổng kết
-
-Có hai mô hình **mã dùng một lần** thường bị nhầm:
-
-1. **HOTP/TOTP sinh trên thiết bị:** authenticator giữ bí mật đã đăng ký và tự tính mã từ bộ đếm/thời gian; cần bảo vệ seed và xử lý đồng bộ, dùng lại mã.
-2. **Mã do dịch vụ tạo rồi gửi:** dịch vụ sinh mã cho một yêu cầu cụ thể, chuyển qua SMS, thoại hoặc email; cần bảo vệ kênh nhận, điểm nhận, hạn dùng và trạng thái của mã.
-
-Cả hai có thể cải thiện bảo vệ đăng nhập trong bối cảnh phù hợp, nhưng **không tự kháng phishing** và **không tự bảo đảm hai yếu tố độc lập**. Đặc biệt, SMS có rủi ro kênh viễn thông, email có rủi ro cùng mật khẩu/recovery, còn TOTP có rủi ro seed bị sao chép.
-
-**Ghi nhớ:** **Phân biệt nơi mã được tạo, nơi mã được nhận và bằng chứng verifier thực sự kiểm tra.** Một mã xuất hiện trên điện thoại không nhất thiết do điện thoại tạo ra; một mã được gửi qua kênh phụ không nhất thiết là yếu tố mới. Muốn đánh giá mức bảo đảm MFA đúng, phải xét **nguồn bí mật, tính độc lập, chống phát lại, phishing, đăng ký/thay thế và khôi phục**, không chỉ đếm số lần nhập mã.
+**Remember:** **Separate where a code is generated, where it is received, and what proof the verifier actually checks.** A code on a phone wasn't necessarily made by the phone; a code over a secondary channel isn't necessarily a new factor. Accurate MFA assurance assessment requires examining **secret source, independence, replay protection, phishing, enrollment/replacement, and recovery**, not merely counting code prompts.

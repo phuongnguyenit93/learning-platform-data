@@ -1,10 +1,10 @@
-# Column-level security — Bảo vệ quyền truy cập ở cấp cột dữ liệu
+# Column-level security — Protecting access at the data column level
 
-> **Chương:** Data access  
+> **Chapter:** Data access  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Quyền đọc một bản ghi **không đồng nghĩa** quyền đọc tất cả cột của bản ghi đó; quyền chỉnh sửa một trường **không đồng nghĩa** quyền cập nhật mọi thuộc tính. **Column-level security (CLS)** ràng buộc quyền đọc và ghi theo từng cột/nhóm cột, kết hợp **row-level, object-level, tenant-level authorization** và thực thi ở server.
+> **Focus:** Permission to read a record **does not imply** permission to read every column of that record; permission to edit one field **does not imply** permission to update every attribute. **Column-level security (CLS)** binds read and write access per column or column group, working alongside **row-level, object-level, and tenant-level authorization** enforced on the server.
 
-Một ứng dụng quản lý nhân sự có bản ghi:
+An HR application holds a record:
 
 ~~~json
 {
@@ -20,42 +20,42 @@ Một ứng dụng quản lý nhân sự có bản ghi:
 }
 ~~~
 
-Một đồng nghiệp có thể được xem tên, phòng ban và email công việc, nhưng **không được tự động xem lương, email cá nhân hoặc ghi chú điều tra**. Một quản lý được cập nhật phòng ban của cấp dưới cũng không mặc nhiên được sửa lương, role, tenant hoặc trạng thái tài khoản.
+A teammate may be permitted to view display name, department, and work email, yet **must not automatically view salary, personal email, or investigation notes**. A manager authorized to update a subordinate's department likewise is not automatically permitted to modify salary, role, tenant, or account status.
 
-Nếu API dùng:
+If the API does:
 
 ~~~ts
-// SAI: thiếu field-level authorization.
+// WRONG: missing field-level authorization.
 const employee = await employeeRepo.findById(req.params.id);
 return res.json(employee);
 ~~~
 
-hoặc:
+or:
 
 ~~~ts
-// SAI: client có thể mass-assign role, salary, owner...
+// WRONG: client can mass-assign role, salary, owner...
 await employeeRepo.update(req.params.id, req.body);
 ~~~
 
-thì hệ thống có thể gặp **excessive data exposure**, **mass assignment** và **broken authorization**, dù người dùng đã đăng nhập và bản ghi nằm trong tenant hợp lệ.
+the system can suffer from **excessive data exposure**, **mass assignment**, and **broken authorization**, even when the user is logged in and the record belongs to a valid tenant.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Định nghĩa CLS và phân biệt với **row-level security (RLS)**, object-level, tenant-level và field-level authorization ở API.
-- Thiết kế ma trận quyền **đọc/ghi riêng theo cột**, vai trò, chủ thể, tài nguyên và ngữ cảnh.
-- Phân loại dữ liệu nhạy cảm, lập permission catalog và áp dụng nguyên tắc least privilege.
-- Thực hành PostgreSQL `GRANT SELECT(column)`, `GRANT UPDATE(column)`, views và phối hợp RLS.
-- Hiểu giới hạn của database column privileges khi end users đi qua cùng application DB role.
-- Thực thi **projection allowlist**, DTO input allowlist, conditional writes, field mask/redaction và audit ở server.
-- Ngăn rò qua `SELECT *`, ORM, GraphQL, search, export, cache, analytics, errors và aggregates.
-- Xử lý chính sách động RBAC/ABAC, purpose, consent, revoke, policy cache và lỗi hệ thống.
-- Xây dựng kiểm thử chứng minh cột cấm **không bị đọc, ghi, trả về hoặc suy luận trái phép**.
+- Define CLS and distinguish it from **row-level security (RLS)**, object-level, tenant-level, and API field-level authorization.
+- Design a permission matrix with **separate read/write permissions per column**, role, subject, resource, and context.
+- Classify sensitive data, establish a permission catalog, and apply the principle of least privilege.
+- Practice PostgreSQL `GRANT SELECT(column)`, `GRANT UPDATE(column)`, views, and integration with RLS.
+- Understand the limits of database column privileges when end users share a single application DB role.
+- Enforce **projection allowlists**, input DTO allowlists, conditional writes, field masking/redaction, and auditing on the server.
+- Prevent leaks through `SELECT *`, ORMs, GraphQL, search, exports, caches, analytics, errors, and aggregates.
+- Handle dynamic RBAC/ABAC policies, purpose, consent, revocation, policy caching, and system failures.
+- Build tests proving prohibited columns **cannot be read, written, returned, or inferred without authorization**.
 
-## 1. Column-level security là gì?
+## 1. What is column-level security?
 
-**Column-level security** kiểm soát ai được **SELECT/đọc**, **INSERT/khởi tạo**, **UPDATE/thay đổi** hoặc nhận dữ liệu của **một cột cụ thể**.
+**Column-level security** controls who may **SELECT/read**, **INSERT/initialize**, **UPDATE/modify**, or receive the data of **a specific column**.
 
 ~~~text
 Employee record e42
@@ -68,31 +68,31 @@ Employee record e42
   mfa_recovery_codes     -> never expose as raw stored secret
 ~~~
 
-CLS trả lời:
+CLS answers:
 
-1. Actor có được xem nhân viên `e42` không?
-2. Với `e42`, actor có được xem `salary_minor` không?
-3. Actor được **sửa** `salary_minor` hay chỉ đọc?
-4. Actor được đọc `personal_email` cho mục đích hiện tại không?
-5. Nếu actor gọi export, có được xuất cột đó ra file không?
-6. Khi dữ liệu đến cache/event/log, cột nhạy cảm có còn bị bảo vệ không?
+1. May the actor view employee `e42`?
+2. For `e42`, may the actor view `salary_minor`?
+3. May the actor **edit** `salary_minor` or only read it?
+4. May the actor read `personal_email` for the current purpose?
+5. If the actor invokes an export, may that column be exported to a file?
+6. When data reaches caches, events, or logs, are sensitive columns still protected?
 
-**Quyền trên hàng và quyền trên cột là hai chiều độc lập:** được đọc bản ghi chưa chắc đọc được mọi cột; được quyền xem cột lương chưa chắc được xem lương của mọi nhân viên.
+**Row permissions and column permissions are two independent dimensions:** being permitted to read a record does not guarantee reading every column; being permitted to view the salary column does not guarantee viewing every employee's salary.
 
-## 2. Phân biệt row-, object-, tenant- và column-level
+## 2. Distinguishing row-, object-, tenant-, and column-level
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Authentication | Chủ thể là ai? | User u17 đã xác thực |
-| Function-level | Được gọi chức năng gì? | `employee.viewProfile` |
-| Tenant-level | Được sử dụng tenant nào? | u17 active trong t1 |
-| Row-level | Được truy cập hàng nào? | Chỉ nhân sự thuộc scope đã được ủy quyền |
-| Object-level | Được tác động đối tượng nào? | `employee:e42` nhưng không phải `e44` |
-| Column-level | Cột nào được đọc/ghi? | Đọc `work_email`, không đọc `salary_minor` |
-| Context-aware | Khi nào/vì sao? | Payroll task được duyệt, session assurance |
-| Data-layer | Hạn chế thực thi ở đâu? | Query projection, DB grants/RLS, guarded writes |
+| Authentication | Who is the subject? | User `u17` is authenticated |
+| Function-level | Which function may be invoked? | `employee.viewProfile` |
+| Tenant-level | Which tenant may be used? | `u17` is active in `t1` |
+| Row-level | Which rows may be accessed? | Only personnel within authorized scope |
+| Object-level | Which object may be acted upon? | `employee:e42` but not `e44` |
+| Column-level | Which columns may be read/written? | Read `work_email`, not `salary_minor` |
+| Context-aware | When / why? | Approved payroll task, session assurance |
+| Data-layer | Where are constraints enforced? | Query projection, DB grants/RLS, guarded writes |
 
-Một quyết định:
+A decision:
 
 ~~~text
 ALLOW_READ(user, employee, column, context) =
@@ -103,52 +103,52 @@ ALLOW_READ(user, employee, column, context) =
   AND noExplicitDeny(user, employee, column, context)
 ~~~
 
-Không chỉ kiểm `employee.read` chung rồi trả toàn bộ object.
+Do not merely check a coarse `employee.read` and return the entire object.
 
-## 3. Ví dụ SaaS hai tenant
+## 3. Two-tenant SaaS example
 
-Giả sử:
+Suppose:
 
 ~~~text
 Tenant t1:
   employee e42: Engineering, owner u42, salary 85m
   employee e43: Finance, owner u43, salary 90m
   u17: Engineering team member
-  u18: HR analyst, chỉ được xem payroll scope được phân công
-  u19: payroll approver, được sửa salary nếu workflow hợp lệ
-  u20: security investigator, đọc note trên case được phân công
+  u18: HR analyst, only permitted to view assigned payroll scope
+  u19: payroll approver, permitted to update salary if workflow is valid
+  u20: security investigator, reads notes on assigned cases
 
 Tenant t2:
   employee e44: owner u44, salary 95m
-  u17: không có membership t2
+  u17: has no t2 membership
 ~~~
 
-Các quyền mẫu:
+Sample permissions:
 
-- `u17` được xem danh bạ của `e42`, không xem lương, email cá nhân hoặc investigation notes.
-- `u18` có `employee.salary.read` với một tập nhân viên t1 được phê duyệt; **không tự có salary.update**.
-- `u19` có `employee.salary.update` nếu payroll workflow đã approve, nhưng không tự đọc investigation notes.
-- `u20` có `employee.investigationNote.read` cho case được phân công, không tự được xem salary.
-- Không user t1 nào được dùng ID đoán được để đọc `e44@t2`.
-- MFA recovery secrets không được trả thô qua profile API của bất kỳ role nào.
+- `u17` may view `e42`'s directory info, not salary, personal email, or investigation notes.
+- `u18` has `employee.salary.read` for an approved set of `t1` employees; **does not automatically have `salary.update`**.
+- `u19` has `employee.salary.update` if the payroll workflow is approved, but does not automatically read investigation notes.
+- `u20` has `employee.investigationNote.read` for assigned cases, and does not automatically view salary.
+- No `t1` user may use guessable IDs to read `e44@t2`.
+- Raw MFA recovery secrets are never returned via profile APIs for any role.
 
-| Cột / thao tác | u17 teammate | u18 HR analyst | u19 approver | u20 investigator |
+| Column / operation | u17 teammate | u18 HR analyst | u19 approver | u20 investigator |
 |---|---|---|---|---|
-| `display_name` đọc trong scope | Có | Có | Có | Theo case |
-| `work_email` đọc trong scope | Có | Có | Có | Theo case |
-| `personal_email` đọc | Không | Theo purpose | Không mặc định | Theo case |
-| `salary_minor` đọc | Không | Theo HR scope | Theo workflow | Không |
-| `salary_minor` sửa | Không | Không | Chỉ khi approved | Không |
-| `bank_account_last4` đọc | Không | Theo payroll purpose | Theo nhu cầu | Không |
-| `investigation_note` đọc | Không | Không | Không | Theo case |
-| `tenant_id` sửa | Không | Không | Không | Không |
-| MFA recovery codes đọc raw | Không | Không | Không | Không |
+| `display_name` read in scope | Yes | Yes | Yes | Per case |
+| `work_email` read in scope | Yes | Yes | Yes | Per case |
+| `personal_email` read | No | Per purpose | Not by default | Per case |
+| `salary_minor` read | No | Per HR scope | Per workflow | No |
+| `salary_minor` edit | No | No | Only when approved | No |
+| `bank_account_last4` read | No | Per payroll purpose | As needed | No |
+| `investigation_note` read | No | No | No | Per case |
+| `tenant_id` edit | No | No | No | No |
+| MFA recovery codes raw read | No | No | No | No |
 
-Các ô “Có” **luôn phụ thuộc quyền trên hàng/object/tenant**, không phải toàn tenant hoặc toàn bảng.
+Every "Yes" cell **always depends on row/object/tenant permissions**, never the entire tenant or entire table.
 
-## 4. Thiết kế permission theo action và cột
+## 4. Designing permissions by action and column
 
-Một permission catalog:
+A permission catalog:
 
 ~~~text
 employee.directory.read
@@ -164,7 +164,7 @@ employee.payroll.export
 employee.sensitiveFields.breakGlass
 ~~~
 
-Các permission **đọc và ghi tách biệt**:
+**Read and write permissions are separated**:
 
 ~~~text
 read(employee.salary) != update(employee.salary)
@@ -172,7 +172,7 @@ update(employee.department) != update(employee.role)
 read(employee.profile) != export(employee.payroll)
 ~~~
 
-Một PDP input:
+A PDP input:
 
 ~~~json
 {
@@ -191,13 +191,13 @@ Một PDP input:
 }
 ~~~
 
-**Không tin `purpose` hoặc `caseId` chỉ vì client gửi chuỗi này.** Server cần xác minh workflow/approval còn hiệu lực, gắn actor/tenant/resource/action.
+**Never trust `purpose` or `caseId` merely because the client sent those strings.** The server must verify an active workflow/approval bound to the actor, tenant, resource, and action.
 
-## 5. PEP/PDP/PIP/PAP và enforcement
+## 5. PEP/PDP/PIP/PAP and enforcement
 
 ~~~mermaid
 flowchart TD
-    A[Client yêu cầu xem/sửa employee] --> B[PEP authenticate and map action]
+    A[Client requests to view/edit employee] --> B[PEP authenticate and map action]
     B --> C[PIP: tenant, object, column classification]
     D[PAP: field policy, RBAC ABAC version] --> E[PDP: decide row, column, context]
     C --> E
@@ -209,93 +209,93 @@ flowchart TD
     G --> J
 ~~~
 
-- **PEP:** API handler, GraphQL resolver, service, worker hoặc repository chặn đường truy cập dữ liệu.
-- **PDP:** Tính PERMIT/DENY cho subject/action/resource/column/context, trả obligations về masking/redaction nếu được policy định nghĩa.
-- **PIP:** Role, group, membership, case assignment, classification, consent/approval, object state.
-- **PAP:** Quản lý permission catalog, policy version, approvals và revoke.
-- **Data layer:** Query chính xác columns, SELECT/INSERT/UPDATE có guard, không chỉ ẩn field trên frontend.
-- **Audit:** Ghi quyền và kết quả thực thi, tránh ghi giá trị bí mật/lương.
+- **PEP:** API handler, GraphQL resolver, service, worker, or repository gating the data access path.
+- **PDP:** Computes PERMIT/DENY per subject/action/resource/column/context, returning masking/redaction obligations if defined by policy.
+- **PIP:** Roles, groups, memberships, case assignments, classification, consent/approvals, object state.
+- **PAP:** Manages permission catalog, policy versions, approvals, and revocations.
+- **Data layer:** Queries exact columns and executes guarded SELECT/INSERT/UPDATE, rather than hiding fields only on the frontend.
+- **Audit:** Logs decisions and enforcement outcomes while avoiding logging raw secrets or salaries.
 
-**Không để PEP đưa dữ liệu bí mật vào response rồi trông chờ frontend tự lọc.**
+**Never let the PEP place secret data into a response and rely on the frontend to filter it out.**
 
-## 6. Phân loại dữ liệu để thiết kế column policy
+## 6. Classifying data to design column policies
 
-| Classification | Ví dụ | Chính sách gợi ý |
+| Classification | Examples | Suggested policy |
 |---|---|---|
-| Public | Public profile display name | Được xem khi resource/API scope phù hợp |
+| Public | Public profile display name | Viewable within appropriate resource/API scope |
 | Internal | Work email, department | Authenticated + tenant/object scope |
 | Confidential | Personal email, address | Role/purpose/need-to-know |
 | Restricted | Salary, fraud notes, compensation decisions | Narrow roles, approval, audit |
-| Secret | Reset token, MFA recovery secret, API credentials | Không trả raw qua generic API; secret manager/workflow riêng |
+| Secret | Reset tokens, MFA recovery secrets, API credentials | Never returned raw via generic APIs; dedicated secret manager/workflow |
 
-**Classification không tự cấp quyền:** `salary_minor` là restricted vẫn cần rule nêu ai được xem/sửa, vì sao và trong phạm vi tài nguyên nào.
+**Classification does not grant permissions by itself:** `salary_minor` being restricted still requires rules stating who may view/edit it, why, and on which resources.
 
-Quyết định có thể chịu ảnh hưởng của:
+Decisions may be influenced by:
 
 - Role (`hr_analyst`, payroll approver, investigator).
-- Relation với employee/case/project.
-- Purpose và approval đã được server xác minh.
-- Mức nhạy cảm, consent/retention và điều kiện pháp lý liên quan.
-- Trạng thái nhân viên, case, incident hoặc legal hold.
-- Session assurance/MFA/time window theo policy.
-- Explicit deny và Separation of Duties (SoD).
+- Relationship to the employee, case, or project.
+- Server-verified purpose and approval.
+- Sensitivity level, consent/retention, and applicable legal constraints.
+- Status of the employee, case, incident, or legal hold.
+- Session assurance/MFA/time window per policy.
+- Explicit deny and Separation of Duties (SoD).
 
-**Một role `HR` không tự cho đọc lương trong mọi tenant.**
+**An `HR` role does not automatically allow reading salaries across all tenants.**
 
-## 7. Database column privilege khác API field-level authorization
+## 7. Database column privileges differ from API field-level authorization
 
-**DB column privileges** kiểm một **database role** có thể trực tiếp SELECT/INSERT/UPDATE cột nào.
+**DB column privileges** control which columns a **database role** can directly SELECT/INSERT/UPDATE.
 
-**API field-level authorization** kiểm một **end user/service actor** được xem hay sửa field nào trên resource nào, theo business policy.
+**API field-level authorization** controls which fields an **end user/service actor** may view or edit on which resource, according to business policy.
 
-Giả sử mọi request từ u17, u18, u19 đi qua một pool PostgreSQL role:
+Suppose requests from u17, u18, and u19 all pass through one pooled PostgreSQL role:
 
 ~~~text
 Database sees: app_runtime
 Business identities: user u17, u18, u19
 ~~~
 
-Nếu role `app_runtime` được `GRANT SELECT(salary_minor)` để phục vụ HR endpoint, database **không tự phân biệt u17 với u18**. Một controller lỗi dùng cùng role vẫn có thể đọc lương cho u17 nếu thiếu PEP/PDP/guard đúng.
+If `app_runtime` is granted `GRANT SELECT(salary_minor)` to serve an HR endpoint, the database **cannot automatically distinguish u17 from u18**. A buggy controller using the same role could still read salary for u17 if proper PEP/PDP/guards are missing.
 
-Các lớp nên kết hợp:
+Layers to combine:
 
-1. PEP/PDP kiểm actor/action/tenant/object/column.
-2. Repository dùng projection và allowlisted updates.
-3. Tách DB roles theo chức năng/service khi khả thi.
-4. RLS/guarded SQL bảo vệ tenant/row.
-5. Views, column privileges, restricted roles làm defense in depth.
-6. Output serializer/DTO tiếp tục thực thi chính sách API.
-7. Kiểm permissions của worker, BI/admin tools, không chỉ HTTP routes.
+1. PEP/PDP checks actor/action/tenant/object/column.
+2. Repository uses projections and allowlisted updates.
+3. Split DB roles by function/service where feasible.
+4. RLS/guarded SQL protects tenant/row scope.
+5. Views, column privileges, and restricted roles serve as defense in depth.
+6. Output serializers/DTOs continue enforcing API policy.
+7. Check permissions of workers and BI/admin tools, not just HTTP routes.
 
-**Không thể suy “DB đã có column GRANT nên mọi API user được bảo vệ”.**
+**Never infer "the DB already has column GRANTs, so every API user is protected."**
 
-## 8. Bảo vệ xuyên nhiều lớp
+## 8. Defense across multiple layers
 
 ~~~text
 Frontend:
-  Ẩn field/button không được phép -> trải nghiệm
-  KHÔNG là ranh giới bảo mật.
+  Hide unauthorized fields/buttons -> UX only
+  NOT a security boundary.
 
 HTTP/GraphQL/gRPC:
   Authenticate + PDP per actor, action, object, field.
-  Bắt buộc ở server.
+  Mandatory on the server.
 
 Repository:
   Explicit SELECT columns + guarded UPDATE fields.
-  Ngăn query rộng, field injection và TOCTOU.
+  Prevent broad queries, field injection, and TOCTOU.
 
 Database:
-  Least-privilege role, column GRANTs,
-  RLS + constraints + views/functions nếu phù hợp.
+  Least-privilege roles, column GRANTs,
+  RLS + constraints + views/functions where appropriate.
 
 Search/cache/export/warehouse:
-  Authorized row/field projection theo mỗi consumer.
-  Không để dữ liệu dẫn xuất thành đường bypass.
+  Authorized row/field projections per consumer.
+  Prevent derived data from becoming a bypass path.
 ~~~
 
-Một request được quyền đọc profile không được làm hệ thống log cả salary, đưa full employee entity vào cache công khai hoặc gửi full payload trong SSE notification. Ranh giới quyền phải theo dữ liệu đến mọi kênh tiêu thụ.
+A request authorized to read a profile must not cause the system to log the entire salary, cache the full employee entity publicly, or emit the full payload in an SSE notification. Permission boundaries must follow the data to every consumption channel.
 
-## 9. Schema PostgreSQL cho ví dụ nhân sự
+## 9. PostgreSQL schema for the HR example
 
 ~~~sql
 CREATE TABLE public.employee_profiles (
@@ -317,14 +317,14 @@ CREATE INDEX employee_profiles_by_department
   ON public.employee_profiles (tenant_id, department);
 ~~~
 
-- Composite primary key giúp tránh joins/foreign keys lệch tenant khi được dùng nhất quán.
-- `salary_minor` là số nguyên đơn vị tiền nhỏ nhất; cần định nghĩa currency/scale.
-- `classification` có thể phản ánh sensitivity của object, **không thay classification riêng của column**.
-- `version` hỗ trợ optimistic concurrency cho updates.
-- DDL bảng chưa tạo authorization: vẫn cần DB roles, RLS, permission/constraints.
-- Không lưu raw MFA codes trong generic employee table.
+- A composite primary key helps avoid cross-tenant joins/foreign keys when used consistently.
+- `salary_minor` is an integer in minor currency units; currency/scale must be defined.
+- `classification` can reflect object sensitivity, **but does not replace per-column classification**.
+- `version` supports optimistic concurrency for updates.
+- Table DDL does not create authorization: DB roles, RLS, and permission/constraint logic are still needed.
+- Never store raw MFA codes in a generic employee table.
 
-Có thể tách bảng theo độ nhạy:
+Tables can be split by sensitivity:
 
 ~~~text
 employee_directory
@@ -334,14 +334,14 @@ employee_investigation_records
 identity_credentials / secret manager
 ~~~
 
-**Tách bảng không tự bảo vệ** nếu service vẫn JOIN rồi trả tất cả, nhưng giúp tách DB privileges, service ownership và giới hạn `SELECT *`.
+**Splitting tables does not protect by itself** if a service still JOINs and returns everything, but it helps separate DB privileges, service ownership, and curb `SELECT *`.
 
-## 10. SQL: column-level GRANT trên PostgreSQL
+## 10. SQL: column-level GRANTs in PostgreSQL
 
-Các DB roles theo chức năng:
+Functional DB roles:
 
 ~~~sql
--- Do migration/admin role thực hiện.
+-- Executed by migration/admin role.
 CREATE ROLE directory_reader NOLOGIN;
 CREATE ROLE hr_salary_reader NOLOGIN;
 CREATE ROLE payroll_salary_writer NOLOGIN;
@@ -349,11 +349,11 @@ CREATE ROLE payroll_salary_writer NOLOGIN;
 GRANT USAGE ON SCHEMA public
 TO directory_reader, hr_salary_reader, payroll_salary_writer;
 
--- Ngăn quyền mặc định trên bảng cho PUBLIC.
+-- Prevent default table privileges for PUBLIC.
 REVOKE ALL PRIVILEGES
 ON TABLE public.employee_profiles FROM PUBLIC;
 
--- Chỉ những cột danh bạ cần đọc.
+-- Only the directory columns needed for reading.
 GRANT SELECT (
   tenant_id,
   employee_id,
@@ -363,7 +363,7 @@ GRANT SELECT (
 ) ON TABLE public.employee_profiles
 TO directory_reader;
 
--- Reader lương chỉ đọc cột phù hợp chức năng.
+-- Salary reader only reads columns matching its function.
 GRANT SELECT (
   tenant_id,
   employee_id,
@@ -371,7 +371,7 @@ GRANT SELECT (
 ) ON TABLE public.employee_profiles
 TO hr_salary_reader;
 
--- Writer cần nhận diện hàng/version và cập nhật cột hẹp.
+-- Writer needs row/version identifiers and updates narrow columns.
 GRANT SELECT (
   tenant_id,
   employee_id,
@@ -386,74 +386,74 @@ GRANT UPDATE (
 TO payroll_salary_writer;
 ~~~
 
-Kết quả kỳ vọng **nếu role thực sự chỉ có các grants nêu trên**:
+Expected outcomes **if the roles truly hold only the grants above**:
 
 ~~~sql
--- Thực thi bằng directory_reader.
+-- Executed as directory_reader.
 SELECT employee_id, display_name, work_email
 FROM public.employee_profiles;
--- Các cột này có thể được SELECT theo quyền cột,
--- song vẫn chịu RLS/row scope.
+-- These columns can be SELECTed per column grants,
+-- while still subject to RLS/row scope.
 
 SELECT employee_id, salary_minor
 FROM public.employee_profiles;
--- Permission denied nếu thiếu quyền salary_minor.
+-- Permission denied because salary_minor privilege is missing.
 ~~~
 
-**Lưu ý các điều dễ sai:**
+**Common pitfalls to watch:**
 
-- `GRANT SELECT(column)`/`UPDATE(column)` cấp quyền cho **DB role**, không cho mỗi HTTP user.
-- Nếu role còn **table-level SELECT**, quyền cột riêng không làm bảng bị hạn chế theo kiểu deny.
-- PostgreSQL kiểm quyền cho các cột được tham chiếu trong `WHERE`, `ORDER BY`, `JOIN` hoặc `RETURNING`, không chỉ cột hiện ra.
-- `SELECT *` thường yêu cầu quyền đọc các cột được expand; nên tránh trong code nhạy cảm dù DB có thể chặn.
-- `REVOKE ... FROM PUBLIC` không gỡ grants qua role khác; phải audit **effective privileges**.
-- `GRANT UPDATE(salary_minor)` không kiểm user được sửa salary của **employee nào**.
-- Role writer không nên có `DELETE`, `TRUNCATE` hoặc table owner privileges nếu không cần.
-- Quyền database không thay approval, SoD, tenant, resource và session policies.
+- `GRANT SELECT(column)`/`UPDATE(column)` grants access to a **DB role**, not individual HTTP users.
+- If a role still holds **table-level SELECT**, omitting a column grant does not deny it.
+- PostgreSQL checks privileges for columns referenced in `WHERE`, `ORDER BY`, `JOIN`, or `RETURNING`, not only the output list.
+- `SELECT *` generally requires read privileges on all expanded columns; avoid it in sensitive code even if the DB blocks it.
+- `REVOKE ... FROM PUBLIC` does not remove grants inherited via other roles; audit **effective privileges**.
+- `GRANT UPDATE(salary_minor)` does not control **which employee's** salary a user may edit.
+- Writer roles should not hold `DELETE`, `TRUNCATE`, or table-owner privileges unless needed.
+- Database privileges do not replace approval, SoD, tenant, resource, and session policies.
 
-### INSERT và DELETE không cùng semantics
+### INSERT and DELETE do not share the same semantics
 
-PostgreSQL có column-specific privileges cho `SELECT`, `INSERT` và `UPDATE`. Tuy nhiên một command tạo employee phải đặt tenant/owner từ server context; được INSERT một cột không có nghĩa client được tự khai giá trị cột đó.
+PostgreSQL supports column-specific privileges for `SELECT`, `INSERT`, and `UPDATE`. However, an employee-creation command must populate tenant/owner from server context; having INSERT on a column does not mean the client may self-assert that value.
 
-`DELETE` là thao tác trên **hàng**, không phải “xóa cột”; cần DELETE grant và row/action policy riêng. `TRUNCATE` là thao tác ở mức bảng, không được lọc theo RLS như DELETE, nên không cấp cho runtime role thông thường.
+`DELETE` is a **row-level** operation, not "deleting a column"; it requires a DELETE grant and row/action policy. `TRUNCATE` is table-wide and does not filter via RLS like DELETE, so never grant it to normal runtime roles.
 
-## 11. Quyền hiệu lực là tập hợp các GRANT
+## 11. Effective privileges are the union of GRANTs
 
-Một DBA viết:
+A DBA writes:
 
 ~~~sql
 REVOKE SELECT (salary_minor)
 ON TABLE public.employee_profiles FROM directory_reader;
 ~~~
 
-**Chưa chắc ngăn directory_reader đọc salary** nếu role còn kế thừa table-level `GRANT SELECT ON employee_profiles` hoặc membership có quyền rộng.
+**This may fail to block `directory_reader` from reading salary** if the role still inherits table-level `GRANT SELECT ON employee_profiles` or holds a broader role membership.
 
-Hiệu lực có thể đến từ:
+Effective privileges can come from:
 
 ~~~text
-GRANT trực tiếp trên table
-GRANT trực tiếp trên column
+Direct table-level GRANT
+Direct column-level GRANT
 Role membership / inherited privileges
-GRANT cho PUBLIC
+GRANT to PUBLIC
 Owner/superuser/privileged execution
-View/function chạy với owner/definer privileges
+Views/functions executing with owner/definer privileges
 ~~~
 
-Do đó:
+Therefore:
 
-1. Tạo runtime roles riêng theo trách nhiệm.
-2. Tránh table-level SELECT rộng khi mục tiêu là hạn chế cột.
-3. Dùng DB introspection và thử truy vấn bằng **runtime role thật**.
-4. Review default privileges và grants sau schema migrations.
-5. Kiểm views/functions/materialized views/reporting roles có thể chứa lại salary.
-6. Không dùng migration owner/superuser để test CLS.
-7. Ghi rõ service nào dùng role nào; không dùng một DB role toàn quyền cho mọi API.
+1. Create separate runtime roles by responsibility.
+2. Avoid broad table-level SELECT when the goal is column restriction.
+3. Use DB introspection and test queries under the **actual runtime role**.
+4. Review default privileges and grants after schema migrations.
+5. Inspect views, functions, materialized views, and reporting roles that might re-expose salary.
+6. Never use the migration owner or superuser to test CLS.
+7. Document which service uses which role; never share one all-privileged DB role across every API.
 
-**`REVOKE` không phải explicit deny của business policy**. Nếu role còn quyền qua một grant khác, quyền có thể vẫn hiệu lực.
+**`REVOKE` is not a business-policy explicit deny.** If a role retains permission via another grant, access remains effective.
 
-## 12. RLS và column privileges: hai trục đồng thời
+## 12. RLS and column privileges: two orthogonal axes
 
-**Row-Level Security (RLS)** giới hạn **hàng**, còn column privileges giới hạn **cột**:
+**Row-Level Security (RLS)** restricts **rows**, while column privileges restrict **columns**:
 
 ~~~text
 directory_reader:
@@ -467,7 +467,7 @@ Effective data:
   authorized rows intersect authorized columns
 ~~~
 
-Một RLS policy tenant:
+A tenant RLS policy:
 
 ~~~sql
 ALTER TABLE public.employee_profiles ENABLE ROW LEVEL SECURITY;
@@ -483,14 +483,14 @@ USING (
 );
 ~~~
 
-**Caveats quan trọng:**
+**Critical caveats:**
 
-- `app.tenant_id` phải do server xác minh rồi đặt trên **đúng transaction/connection**; user không được tự chọn tenant authority.
-- Runtime role không là superuser hoặc có `BYPASSRLS`; tránh table owner privileges.
-- Tenant-only RLS vẫn có thể cho role thấy **mọi rows cùng tenant**, nên cần object-level guards.
-- Nhiều **permissive policies** cùng command/role có thể kết hợp bằng **OR**, không tự thành tenant AND owner.
-- RLS ở DB role không tự xét mỗi user HTTP khi cùng dùng app role.
-- Custom GUC có thể bị thay nếu attacker chạy SQL tùy ý dưới app role; dùng như defense in depth.
+- `app.tenant_id` must be verified by the server and set on **the exact transaction/connection**; users must not choose tenant authority themselves.
+- Runtime roles must not be superuser or have `BYPASSRLS`; avoid table-owner privileges.
+- Tenant-only RLS can still let a role view **all rows in the same tenant**, so object-level guards are still needed.
+- Multiple **permissive policies** on the same command/role combine with **OR**, rather than automatically becoming tenant AND owner.
+- DB-role RLS does not distinguish individual HTTP users sharing an app role.
+- Custom GUCs can be overwritten if an attacker runs arbitrary SQL under the app role; treat them as defense in depth.
 
 ### Transaction-local tenant context
 
@@ -510,14 +510,14 @@ async function withTrustedTenant<T>(
 }
 ~~~
 
-`true` đặt setting trong transaction. `set_config` và truy vấn phải cùng connection; commit/rollback không để context của t1 rò sang t2 khi pool dùng lại connection.
+`true` scopes the setting to the transaction. `set_config` and the queries must share the same connection; commit/rollback prevents `t1` context from leaking to `t2` when connections are pooled.
 
-## 13. Database views: chỉ xuất cột cần, nhưng phải review privileges và RLS
+## 13. Database views: project only needed columns, but review privileges and RLS
 
-Một view danh bạ:
+A directory view:
 
 ~~~sql
--- Một cách thay thế cho app role đọc trực tiếp bảng gốc.
+-- Alternative to letting an app role read the base table directly.
 CREATE VIEW public.employee_directory_view AS
 SELECT tenant_id, employee_id, display_name,
        department, work_email
@@ -527,20 +527,20 @@ GRANT SELECT ON public.employee_directory_view
 TO directory_reader;
 ~~~
 
-View chỉ chứa các cột đã liệt kê. Nhưng:
+The view contains only the listed columns. However:
 
-- View **không thu hồi** quyền caller đang có trên bảng gốc. Nếu muốn view là đường duy nhất, cần review và hạn chế base-table grants theo kiến trúc.
-- Trong PostgreSQL, views có các semantics về privileges/RLS của owner hoặc invoker tùy phiên bản/cấu hình. Không mặc định RLS của caller áp y hệt qua view.
-- Tùy phiên bản, các tùy chọn như `security_invoker` và `security_barrier` ảnh hưởng cách xác thực/quá trình truy vấn, không tự bảo đảm field/tenant policies.
-- View bảo vệ **cột được trả** nhưng không tự kiểm user được đọc **hàng nhân viên nào**.
-- View với điều kiện tenant lấy từ body/URL chưa chắc đủ nếu không xác minh actor/tenant.
-- `SECURITY DEFINER` stored functions cần được review owner, `search_path`, `EXECUTE` grants và dynamic SQL.
+- A view **does not revoke** privileges the caller already holds on the base table. If the view is meant to be the sole access path, audit and restrict base-table grants accordingly.
+- In PostgreSQL, views carry owner or invoker privilege/RLS semantics depending on version and configuration. Do not assume caller RLS automatically applies identically through a view.
+- Depending on version, options such as `security_invoker` and `security_barrier` affect how validation and query plans execute, and do not by themselves guarantee field/tenant policies.
+- Views protect **returned columns**, not **which employee rows** a user may read.
+- Views filtering on tenant values from request bodies/URLs are insufficient without verifying actor/tenant.
+- `SECURITY DEFINER` stored functions require review of owner, `search_path`, `EXECUTE` grants, and dynamic SQL.
 
-**View hoặc column grants là các thiết kế có thể kết hợp/điều chỉnh**, không cần dùng mọi cơ chế đồng thời nếu quyền hiệu lực và các đường truy cập đã được bảo vệ.
+**Views and column grants can be combined or adapted**, without needing every mechanism simultaneously once effective privileges and all access paths are secured.
 
-## 14. Query projection: chỉ đọc cột cho chức năng
+## 14. Query projection: read only the columns needed for the operation
 
-Một API danh bạ:
+A directory API:
 
 ~~~sql
 -- $1 trustedTenantId, $2 employeeId
@@ -550,16 +550,16 @@ FROM public.employee_profiles
 WHERE tenant_id = $1 AND employee_id = $2;
 ~~~
 
-Tốt hơn `SELECT *`, nhưng **chưa đủ object-level authorization** nếu không phải ai ở t1 cũng được đọc e42. Cần PDP/guard về owner/team/ACL.
+Better than `SELECT *`, yet **insufficient for object-level authorization** if not everyone in `t1` may read `e42`. Add a PDP/guard for owner, team, or ACL.
 
-Một ORM projection minh họa:
+An illustrative ORM projection:
 
 ~~~ts
 const directory = await db.employeeProfile.findFirst({
   where: {
     tenantId: trustedTenantId,
     employeeId: requestedEmployeeId
-    // Thêm object scope theo policy.
+    // Add object scope per policy.
   },
   select: {
     employeeId: true,
@@ -576,7 +576,7 @@ return http(200, directory);
 Anti-pattern:
 
 ~~~ts
-// SAI: full entity có salary/privateNote.
+// WRONG: full entity includes salary/privateNote.
 const employee = await db.employeeProfile.findUnique({
   where: { employeeId: requestedEmployeeId }
 });
@@ -584,9 +584,9 @@ logger.info("employee", employee);
 return employee;
 ~~~
 
-Ngay cả khi serializer xóa salary khỏi HTTP response, salary có thể đã vào log/cache/error reporting. **Projection sớm** giảm dữ liệu nằm trong memory và trong các bản sao không kiểm soát.
+Even if a serializer strips salary from the HTTP response, salary may already have entered logs, caches, or error reporting. **Early projection** limits sensitive data in memory and uncontrolled copies.
 
-### Truy vấn salary có guard riêng
+### Guarded salary query
 
 ~~~sql
 -- $1 tenantId, $2 employeeId, $3 authenticated HR actorId
@@ -604,47 +604,47 @@ WHERE e.tenant_id = $1
   );
 ~~~
 
-Đây là **guard theo object minh họa**; service PEP vẫn phải kiểm permission `employee.salary.read`, membership/purpose/approval nếu policy yêu cầu. Không dùng SQL này với actor ID tự khai.
+This is an **illustrative object guard**; the service PEP must still check `employee.salary.read`, membership, purpose, and approval if policy requires them. Never run this SQL with a self-asserted actor ID.
 
-## 15. Masking, redaction và transformation khác quyền đọc raw
+## 15. Masking, redaction, and transformation differ from raw read permission
 
-| Kết quả PDP | Ví dụ | Ý nghĩa |
+| PDP outcome | Example | Meaning |
 |---|---|---|
-| `DENY` | Omit `salaryMinor` | Actor không có quyền |
-| `MASK` | `"****1234"` | Chỉ thấy một phần số tài khoản |
-| `TRANSFORM` | Salary band thay exact salary | Chỉ được xem khoảng |
-| `AGGREGATE` | Tổng payroll nhóm đã kiểm ngưỡng | Chỉ có quyền báo cáo tổng |
-| `PERMIT_RAW` | Salary exact | Đủ permission/approval |
+| `DENY` | Omit `salaryMinor` | Actor lacks permission |
+| `MASK` | `"****1234"` | Sees only partial account number |
+| `TRANSFORM` | Salary band instead of exact salary | Permitted to see range only |
+| `AGGREGATE` | Threshold-checked group payroll sum | Permitted only for aggregate reporting |
+| `PERMIT_RAW` | Exact salary | Sufficient permission/approval |
 
-**Masking không thay authorization**: nếu actor không được biết tài khoản ngân hàng tồn tại thì trả `"****1234"` vẫn có thể lộ thông tin.
+**Masking does not replace authorization**: if an actor is not permitted to know a bank account exists, returning `"****1234"` still leaks information.
 
-### Omit và null khác nhau
+### Omission differs from `null`
 
 ~~~json
 {"displayName":"An","workEmail":"an@example.invalid"}
 ~~~
 
-so với:
+versus:
 
 ~~~json
 {"displayName":"An","salaryMinor":null}
 ~~~
 
-`null` có thể mang nghĩa “giá trị chưa có”, “không được xem” hoặc “giá trị thực NULL”. API phải định nghĩa output contract rõ, tránh error/redaction metadata làm lộ sự tồn tại của cột nhạy cảm.
+`null` can be interpreted as "no value present," "not authorized to view," or "actual NULL value." The API must define a clear output contract and avoid error or redaction metadata that leaks the existence of sensitive columns.
 
-### Masking và encryption không đồng nhất
+### Masking is not the same as encryption
 
-- **Encryption at rest** bảo vệ dữ liệu lưu trữ nhưng không tự phân quyền một truy vấn đã giải mã.
-- **Transport TLS** bảo vệ mạng nhưng không chứng minh user được xem salary.
-- **Masking** giảm độ chi tiết output, không loại bỏ bản raw trong logs/DB.
-- **Tokenization/secret manager** hạn chế việc lấy giá trị gốc nhưng vẫn cần quyền giải token.
-- **CLS** quyết định khi nào, cho ai và ở mức nào được đọc/ghi/biến đổi.
+- **Encryption at rest** protects stored data, but does not authorize queries once decrypted.
+- **Transport TLS** protects the network, not whether a user may view salary.
+- **Masking** reduces output granularity, without removing raw values from logs or the DB.
+- **Tokenization/secret managers** restrict raw value retrieval, yet still require permission to detokenize.
+- **CLS** governs when, for whom, and at what level data may be read, written, or transformed.
 
-Không dùng lý do “cột đã mã hóa” để trả tất cả ciphertext hoặc decryption keys cho mọi service.
+Never use "the column is encrypted" as an excuse to return ciphertexts or decryption keys to every service.
 
-## 16. TypeScript: mô hình actor, column và nguồn ngữ cảnh
+## 16. TypeScript: modeling actor, column, and context sources
 
-Một ví dụ PDP mô phỏng các business fields:
+An example PDP modeling business fields:
 
 ~~~ts
 type ReadableColumn =
@@ -697,11 +697,11 @@ function permit(reasonCode: string): Decision {
 const POLICY_VERSION = "employee-column-v4";
 ~~~
 
-`Actor` đến từ authentication, `EmployeeResource` đến từ tenant-scoped PIP/DB. Các Boolean trong `VerifiedAccessContext` **là kết quả server đáng tin**, không phải flags từ request JSON.
+`Actor` comes from authentication, and `EmployeeResource` comes from a tenant-scoped PIP/DB. The booleans in `VerifiedAccessContext` **are trusted server outputs**, not flags from request JSON.
 
-Ví dụ `hasApprovedHrAssignment` phải được xác minh là assignment cho **u18, e42, tenant t1**, đúng mục đích và còn hiệu lực. Không cache một Boolean u18 được xem salary rồi reuse cho employee e43.
+For example, `hasApprovedHrAssignment` must be verified specifically for **u18, e42, tenant t1**, the right purpose, and active validity. Never cache a boolean that `u18` can read salary and reuse it for employee `e43`.
 
-## 17. TypeScript: PDP đọc từng cột
+## 17. TypeScript: per-column read PDP
 
 ~~~ts
 function decideReadColumn(
@@ -760,21 +760,21 @@ function decideReadColumn(
 }
 ~~~
 
-TypeScript union giúp tránh field lạ trong code được type-check. **Runtime requests vẫn cần parse/allowlist**, vì JSON đầu vào không tuân TypeScript. Nếu thêm field mới mà không có rule, policy phải **deny by default**; không thêm default `permit`.
+TypeScript unions prevent unknown fields in type-checked code. **Runtime requests still require parsing/allowlisting**, because incoming JSON does not obey TypeScript types. If a new field is added without a rule, the policy must **deny by default**; never add a default `permit`.
 
-### Không sử dụng quyền cột sai đối tượng
+### Never apply column permissions to the wrong object
 
-Một user được xem salary của e42 qua HR approval không vì thế được xem salary của e43. Tương tự, một `investigationNote` thuộc case khác không được tiết lộ chỉ vì actor có role investigator. Resource- và context-binding là bắt buộc.
+A user permitted to view `e42`'s salary via an HR approval does not thereby gain access to `e43`'s salary. Likewise, an `investigationNote` from another case must not be exposed simply because the actor holds the investigator role. Resource and context binding are mandatory.
 
-## 18. TypeScript: kiểm field list do client yêu cầu
+## 18. TypeScript: validating client-requested field lists
 
-Client có thể gọi:
+A client may send:
 
 ~~~json
 {"fields":["displayName","workEmail","salaryMinor"]}
 ~~~
 
-Server parse field catalog, rồi kiểm PDP cho **từng field**:
+The server parses against a field catalog, then runs the PDP for **each field**:
 
 ~~~ts
 const FIELD_CATALOG = [
@@ -823,17 +823,17 @@ function authorizeRequestedColumns(
 }
 ~~~
 
-Ví dụ chọn **strict mode**: nếu client yêu cầu field cấm thì từ chối toàn bộ request. Một API có thể chọn **partial projection**, chỉ trả allowed fields, nhưng cần contract rõ về missing fields và không leak metadata qua lý do bị omit.
+This example picks **strict mode**: if the client requests a prohibited field, the entire request is rejected. An API may instead choose **partial projection**, returning only allowed fields, provided the contract clearly defines omitted fields and avoids leaking metadata in omission reasons.
 
-**Không ghép tên cột do client gửi trực tiếp vào SQL**. SQL parameters dùng cho **giá trị**, không thay an toàn được identifiers. Query builder cần map field đã authorize sang tên cột cố định từ allowlist server; không dùng một chuỗi `SELECT <client-provided-columns> FROM ...`.
+**Never concatenate client-sent column names directly into SQL.** SQL parameters bind **values**, not identifiers safely. The query builder must map authorized fields to fixed column names from a server allowlist; never construct `SELECT <client-provided-columns> FROM ...`.
 
-### Cẩn thận với TypeScript cast
+### Watch TypeScript casts
 
-Cast `value as ReadableColumn` trong ví dụ chỉ an toàn vì đã kiểm catalog. Nếu code bỏ bước `names.has(value)`, cast **không validate runtime** và không phải biện pháp bảo mật.
+The cast `value as ReadableColumn` in the example is only safe because the catalog check ran first. Without `names.has(value)`, a TypeScript cast **performs no runtime validation** and is not a security control.
 
-## 19. Write permissions: ngăn mass assignment
+## 19. Write permissions: preventing mass assignment
 
-Một endpoint chung nguy hiểm:
+A dangerous generic endpoint:
 
 ~~~http
 PATCH /api/tenants/t1/employees/e42
@@ -848,19 +848,19 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu server dùng:
+If the server runs:
 
 ~~~ts
-// SAI: những thuộc tính nhạy cảm do client chọn.
+// WRONG: sensitive attributes chosen by the client.
 await db.employeeProfile.update({
   where: { employeeId: req.params.employeeId },
   data: req.body
 });
 ~~~
 
-thì permission `employee.department.update` có thể bị nâng thành thay salary/tenant/role. **Validation input shape không thay kiểm quyền từng field**, nhưng strict allowlist giúp không có field trái ý len vào write.
+then an `employee.department.update` permission can be abused to alter salary, tenant, or role. **Input shape validation does not replace per-field authorization**, though strict allowlists ensure unauthorized fields cannot slip into writes.
 
-### Tách command theo business action
+### Separate commands by business action
 
 ~~~text
 PATCH /employees/:id/display-name
@@ -879,7 +879,7 @@ POST /payroll/salary-changes/:requestId/apply
   permission: employee.salary.update
 ~~~
 
-Đây không bắt buộc là số lượng endpoints phải có, nhưng **business actions phải riêng**, không dùng một generic `employee.write` để sửa mọi cột.
+This does not dictate an exact endpoint count, but **business actions must be distinct** rather than using one generic `employee.write` to update any column.
 
 ### Strict DTO + explicit mapping
 
@@ -921,11 +921,11 @@ function parseSalaryChangeInput(
 }
 ~~~
 
-DTO không có `tenantId`, `employeeId`, `actorId`, `role` hoặc `salaryApproved` do client được tùy ý khai. Server lấy tenant/actor từ authentication và employee ID từ route rồi **resolve resource thật**.
+The DTO omits `tenantId`, `employeeId`, `actorId`, `role`, or self-asserted `salaryApproved`. The server obtains tenant/actor from authentication and employee ID from the route, then **resolves the real resource**.
 
-## 20. PDP cho updateSalary khác readSalary
+## 20. PDP for `updateSalary` differs from `readSalary`
 
-Một actor được đọc salary **không tự có quyền sửa**.
+An actor permitted to read salary **does not automatically have permission to update it**.
 
 ~~~ts
 type VerifiedSalaryUpdateContext = {
@@ -957,15 +957,15 @@ function decideSalaryUpdate(
 }
 ~~~
 
-Các flags ở đây là **PIP outputs đã xác minh và ràng employee, amount, actor, tenant, approval ID và time**. Nếu không, client có thể đưa approval của e42 để cập nhật e43 hoặc đưa salary ngoài số đã duyệt.
+These flags are **verified PIP outputs bound to employee, amount, actor, tenant, approval ID, and time**. Otherwise, a client could submit `e42`'s approval to update `e43`, or supply a salary outside the approved amount.
 
-### Phân biệt người yêu cầu và người duyệt
+### Separate requester and approver
 
-Trong workflow thay lương, `requester` và `approver` có thể phải là hai người khác nhau theo SoD. Actor áp dụng thay đổi cũng có thể cần danh tính khác, tùy policy. Không lấy `approvedBy` hoặc `isApproved=true` trong body làm bằng chứng; dùng approval record có integrity và trạng thái được quản lý ở server.
+In salary-change workflows, `requester` and `approver` may need to be two distinct individuals under SoD. The actor applying the change may also need to be distinct, per policy. Never take `approvedBy` or `isApproved=true` from the body as proof; use an integrity-protected, server-managed approval record.
 
-## 21. SQL: guarded UPDATE đúng cột và đúng đối tượng
+## 21. SQL: guarded UPDATE for the exact column and object
 
-Giả sử `salary_change_approvals` lưu bằng chứng approval từ quy trình có thẩm quyền. Một guard minh họa:
+Suppose `salary_change_approvals` stores approval evidence from an authoritative workflow. An illustrative guard:
 
 ~~~sql
 -- $1 tenantId trusted
@@ -1001,64 +1001,64 @@ WHERE e.tenant_id = $1
 RETURNING e.employee_id, e.version;
 ~~~
 
-Điểm tốt:
+Good properties:
 
-- Câu `UPDATE` chỉ sửa `salary_minor` và `version`, không sửa `owner`/`tenant`/`department`.
-- Tenant/employee/version/membership/approval đều được kiểm.
-- Approval phải khớp **employee và amount**.
-- Nếu `RETURNING` không có hàng, **không báo APPLIED**.
-- Không trả raw salary trong `RETURNING` khi writer không có permission đọc salary.
-- `expectedVersion` giúp ngăn stale updates sau khi object đổi.
+- The `UPDATE` only modifies `salary_minor` and `version`, not `owner`, `tenant`, or `department`.
+- Tenant, employee, version, membership, and approval are all checked.
+- Approval must match **both employee and amount**.
+- If `RETURNING` yields no rows, **never report APPLIED**.
+- Do not return raw salary in `RETURNING` when the writer lacks salary read permission.
+- `expectedVersion` prevents stale updates after the object changes.
 
-**Chú ý:** SQL là **giải thích guarded write**, chưa đủ quy trình production. Nó giả định database privileges, RLS `UPDATE` policy, schema và các bảng grant đã được cấu hình tương thích. Ví dụ RLS mục 12 chỉ có SELECT policy; muốn chạy UPDATE phải có policy UPDATE/`USING`/`WITH CHECK` phù hợp. Không tắt RLS hoặc dùng superuser để né việc thiếu policy.
+**Note:** This SQL **illustrates a guarded write** and is not a complete production workflow. It assumes compatible database privileges, RLS `UPDATE` policies, schemas, and grant tables are configured. For instance, the RLS example in section 12 only had a SELECT policy; running UPDATE requires an appropriate UPDATE policy with `USING`/`WITH CHECK`. Never disable RLS or use superuser to bypass missing policies.
 
-### One-time approval phải được tiêu thụ nguyên tử
+### One-time approvals must be consumed atomically
 
-Kiểm `a.used_at IS NULL` trong `EXISTS` **không tự tiêu thụ approval**. Nếu approval chỉ dùng một lần, phải:
+Checking `a.used_at IS NULL` inside `EXISTS` **does not consume the approval**. If an approval is single-use, you must:
 
 ~~~text
 BEGIN TRANSACTION
   1. Lock approval row (SELECT ... FOR UPDATE)
-     và kiểm actor/action/tenant/employee/amount/expiry.
-  2. Lock hoặc guarded UPDATE employee theo version.
-  3. Update approval used_at / status consumed
-     có điều kiện, kiểm affected rows.
-  4. Ghi audit và outbox.
-COMMIT nếu mọi bước đạt; ngược lại ROLLBACK.
+     and verify actor/action/tenant/employee/amount/expiry.
+  2. Lock or guarded-UPDATE employee by version.
+  3. Conditionally update approval used_at / consumed status
+     and verify affected rows.
+  4. Write audit and outbox.
+COMMIT if all steps succeed; otherwise ROLLBACK.
 ~~~
 
-Bảo đảm concurrency còn phụ thuộc isolation/locking và membership revocation policy. Không giả một câu `UPDATE` có `EXISTS` tự giải quyết mọi race với role/approval ở bảng khác hoặc service khác.
+Concurrency guarantees also depend on isolation/locking and membership revocation policies. Never assume a single `UPDATE` with `EXISTS` resolves all races against roles/approvals in other tables or services.
 
-## 22. TOCTOU, optimistic concurrency và thu hồi quyền
+## 22. TOCTOU, optimistic concurrency, and permission revocation
 
-Race:
+Race condition:
 
 ~~~text
-T0: u19 có salary.update trên e42, workflow approved.
+T0: u19 has salary.update on e42, workflow approved.
 T1: PDP PERMIT.
-T2: Approval bị revoke hoặc e42 chuyển tenant/owner.
-T3: Repository UPDATE salary WHERE employee_id=e42.
-T4: Ghi trái điều kiện quyền hiện hành.
+T2: Approval is revoked or e42 moves tenant/owner.
+T3: Repository runs UPDATE salary WHERE employee_id=e42.
+T4: Write commits contrary to live permissions.
 ~~~
 
-Biện pháp:
+Mitigations:
 
-1. Tenant/employee/action/approval/state/version có mặt trong guarded write.
-2. Dùng `expectedVersion`, xử lý `CONFLICT` khi stale.
-3. Với nhiều rows liên quan, transaction/locks và isolation phù hợp.
-4. Nếu PDP ở service khác, xác định consistency/revision của permission và approval.
-5. Không giữ cached PERMIT salary.update quá lâu hoặc dùng nó cho employee khác.
-6. Role/approval/membership revoke phải ảnh hưởng đến writes trong SLA được xác định.
-7. Approval one-time phải được consume nguyên tử với update.
-8. Audit tách policy decision và enforcement outcome.
-9. Side effects qua email/queue cần outbox/idempotent consumer.
-10. Nếu không đủ dữ kiện, fail closed; không fallback generic UPDATE.
+1. Include tenant, employee, action, approval, state, and version in the guarded write.
+2. Use `expectedVersion` and return `CONFLICT` when stale.
+3. Across multiple related rows, use appropriate transactions, locks, and isolation levels.
+4. When the PDP runs in another service, define permission and approval consistency/revisions.
+5. Never cache `salary.update` PERMITs too long or reuse them for other employees.
+6. Role/approval/membership revocations must affect writes within a defined SLA.
+7. One-time approvals must be consumed atomically with the update.
+8. Audits separate policy decisions from enforcement outcomes.
+9. Email/queue side effects require outboxes and idempotent consumers.
+10. When facts are insufficient, fail closed; never fall back to a generic UPDATE.
 
-Không đồng nhất **một câu SQL có WHERE** với bảo đảm toàn bộ authorization đã nhất quán giữa nhiều dịch vụ. Mức consistency cần tương xứng với độ nhạy và hậu quả thao tác.
+Do not equate **a SQL query with a WHERE clause** with cross-service authorization consistency. Consistency guarantees must match the operation's sensitivity and impact.
 
-## 23. Indirect leakage: WHERE, ORDER BY và COUNT cũng là truy cập
+## 23. Indirect leakage: WHERE, ORDER BY, and COUNT are also access
 
-API có thể không trả `salary_minor` nhưng vẫn tiết lộ qua:
+An API might omit `salary_minor` from output yet still leak it via:
 
 ~~~http
 GET /employees?salaryMin=80000000
@@ -1066,20 +1066,20 @@ GET /employees?sortBy=salaryMinor
 GET /employees?department=Engineering&salaryMax=90000000
 ~~~
 
-Các đường suy luận:
+Inference paths:
 
-- Lọc theo salary làm lộ ai vượt một ngưỡng.
-- Sắp xếp theo salary tiết lộ thứ hạng dù không trả giá trị.
-- Đếm kết quả với nhiều ngưỡng cho phép ước tính salary.
-- `DISTINCT`/`GROUP BY`/facets có thể làm lộ distribution.
-- Error message với điều kiện salary có thể tiết lộ sự tồn tại của field.
-- Derived field `highIncomeFlag` có thể phản ánh dữ liệu cấm.
+- Filtering by salary reveals who exceeds a threshold.
+- Sorting by salary reveals ranking without returning values.
+- Counting results across multiple thresholds allows estimating salaries.
+- `DISTINCT`/`GROUP BY`/facets can expose distributions.
+- Error messages involving salary conditions can reveal field existence.
+- A derived `highIncomeFlag` field can reflect restricted data.
 
-**Server phải authorize việc dùng cột cho filter, sort, group và predicate**, không chỉ fields trong JSON response.
+**The server must authorize using columns in filters, sorts, groupings, and predicates**, not only in JSON response fields.
 
-Trong PostgreSQL, một query tham chiếu salary trong `WHERE` hoặc `ORDER BY` thường cần quyền `SELECT` trên salary column. Nhưng nếu ứng dụng dùng chung app DB role có quyền salary để phục vụ HR, public endpoint lỗi có thể dùng cùng role để lộ kết quả lọc. Business PEP/PDP vẫn bắt buộc.
+In PostgreSQL, a query referencing salary in `WHERE` or `ORDER BY` normally requires `SELECT` privilege on the salary column. However, if the application shares an app DB role that has salary access for HR, a buggy public endpoint using the same role can leak filtered results. Business PEP/PDP checks remain mandatory.
 
-### Allowlist sort/filter
+### Allowlist sorting and filtering
 
 ~~~ts
 const DIRECTORY_SORTS = [
@@ -1093,9 +1093,9 @@ function isAllowedDirectorySort(raw: unknown): boolean {
 }
 ~~~
 
-Không cho user danh bạ chọn `salaryMinor` làm sort chỉ vì kết quả không có salary field. Với user chỉ được đọc salary của một phần employee, sort theo salary trên **toàn tập** cũng có thể leak thứ tự của các rows không được phép.
+Never allow a directory user to choose `salaryMinor` as a sort key merely because the response omits the salary field. For users allowed to read salaries of only a subset of employees, sorting by salary over **the full set** can still leak the ordering of unauthorized rows.
 
-## 24. Aggregate/reporting cũng có thể tiết lộ dữ liệu
+## 24. Aggregates and reporting can also disclose data
 
 ~~~sql
 SELECT department,
@@ -1105,22 +1105,22 @@ WHERE tenant_id = $1
 GROUP BY department;
 ~~~
 
-Nếu nhóm chỉ có một người, average salary chính là salary. Ngay cả nhóm lớn, nhiều query với bộ lọc khác nhau có thể suy ra salary của cá nhân.
+If a group contains only one person, the average salary is that person's salary. Even in larger groups, multiple queries with slightly different filters can isolate an individual's salary.
 
-Cần chính sách riêng cho:
+Dedicated policies are needed for:
 
-1. `employee.payroll.aggregateRead` và `employee.payroll.export`.
-2. Row/tenant/department scope trước khi aggregate.
-3. Quyền sử dụng salary trong filter/sort/group.
-4. Minimum group-size thresholds và suppress small groups khi cần.
-5. Kiểm drill-down và differencing attacks khi query lặp với biến thể nhỏ.
-6. Giới hạn precision, granularity, filters và query budget.
-7. Với trường hợp nhạy cảm, có thể cần privacy techniques bổ sung; chỉ dùng group-size threshold không bảo đảm chống mọi suy luận.
-8. Audit query scope/results sensitivity, không log giá trị salary raw.
+1. `employee.payroll.aggregateRead` and `employee.payroll.export`.
+2. Row/tenant/department scoping before aggregation.
+3. Permission to use salary in filters, sorts, and groupings.
+4. Minimum group-size thresholds and small-group suppression where required.
+5. Defenses against drill-down and differencing attacks via repeated small variations.
+6. Limiting precision, granularity, filters, and query budgets.
+7. For sensitive cases, additional privacy techniques; group-size thresholds alone do not prevent all inference.
+8. Auditing query scope and result sensitivity without logging raw salary values.
 
-**Aggregate là dữ liệu dẫn xuất cần phân quyền**, không mặc định public chỉ vì không trả một hàng nhân viên thô.
+**Aggregates are derived data requiring authorization**, not public by default merely because individual employee rows are omitted.
 
-## 25. ORM, GraphQL và nested field authorization
+## 25. ORMs, GraphQL, and nested field authorization
 
 ~~~graphql
 query Employee {
@@ -1133,18 +1133,18 @@ query Employee {
 }
 ~~~
 
-Nếu resolver `employee` chỉ check object-level `employee.read` rồi trả full ORM entity, nested field resolvers có thể làm lộ các cột nhạy cảm.
+If the `employee` resolver checks only object-level `employee.read` and returns the full ORM entity, nested field resolvers can expose sensitive columns.
 
-Cần:
+Requirements:
 
-- Kiểm quyền **từng field** hoặc dùng policy-aware projection layer ở server.
-- Không dùng DataLoader/cache full entity chung giữa actor/tenant/field scope khác nhau.
-- Áp policy với fragments, aliases, variables, nested lists, relations và mutation response fields.
-- Không coi field ẩn khỏi UI/schema là security boundary; client có thể tự viết query.
-- Không prefetch `salaryMinor` rồi ghi vào log trước khi field resolver từ chối.
-- Với GraphQL subscriptions/events, recheck field-level output khi phát từng update.
+- Check permissions **per field** or use a policy-aware server projection layer.
+- Never share full-entity DataLoaders/caches across different actors, tenants, or field scopes.
+- Enforce policy across fragments, aliases, variables, nested lists, relations, and mutation return fields.
+- Never treat hiding a field from UI or schema docs as a security boundary; clients can write arbitrary queries.
+- Never prefetch `salaryMinor` and log it before a field resolver denies access.
+- For GraphQL subscriptions/events, recheck field-level output on every emitted update.
 
-Một query aliases:
+An aliased query:
 
 ~~~graphql
 query {
@@ -1153,11 +1153,11 @@ query {
 }
 ~~~
 
-Dù `a` và `b` trỏ cùng employee, phần `b` vẫn cần `employee.salary.read` trên e42. Nếu dùng GraphQL error/null cho field cấm, bảo vệ không để message tiết lộ giá trị hoặc resource existence ngoài quyền.
+Even though `a` and `b` target the same employee, `b` still requires `employee.salary.read` on `e42`. If using GraphQL errors or nulls for forbidden fields, ensure messages do not disclose values or unauthorized resource existence.
 
-## 26. JSONB và derived fields vẫn phải có policy
+## 26. JSONB and derived fields still require policies
 
-Một cột `metadata jsonb` chứa:
+A `metadata jsonb` column holding:
 
 ~~~json
 {
@@ -1167,9 +1167,9 @@ Một cột `metadata jsonb` chứa:
 }
 ~~~
 
-DB `GRANT SELECT(metadata)` là quyền trên **toàn cột JSONB**, không tự cấp quyền khác nhau cho `publicNote` và `fraudCaseId`. Cần tách private keys sang bảng/cột riêng hoặc project JSON qua query/view/function và áp field policy tại API.
+A DB `GRANT SELECT(metadata)` applies to **the entire JSONB column**, not separately to `publicNote` vs. `fraudCaseId`. Move private keys to separate tables/columns or project JSON via queries/views/functions and enforce field policies at the API.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT employee_id,
@@ -1180,9 +1180,9 @@ FROM employee_extended
 WHERE tenant_id = $1 AND employee_id = $2;
 ~~~
 
-Projection chỉ là lớp output; phải bổ sung row/object authorization và review quyền database trên `metadata`. Không nhận JSON path tùy ý từ client để bypass field policy.
+Projection is only an output layer; supplement it with row/object authorization and DB privilege reviews on `metadata`. Never accept arbitrary JSON paths from clients to bypass field policies.
 
-### Derived fields có độ nhạy riêng
+### Derived fields carry their own sensitivity
 
 ~~~text
 salaryBand          = derive(salaryMinor)
@@ -1191,11 +1191,11 @@ highIncomeFlag      = salaryMinor > threshold
 bankAccountLast4    = mask(bankAccountNumber)
 ~~~
 
-Các giá trị này có thể lộ thông tin dù raw salary/account number không xuất hiện. Đánh giá **quyền đối với derived output**, không mặc định cho phép chỉ vì field name khác cột gốc.
+These values can disclose sensitive facts even without raw salary or full account numbers. Evaluate **permissions on derived outputs**, rather than assuming safety because the field name differs from the source column.
 
-## 27. Search index, cache, object storage và logs
+## 27. Search indexes, caches, object storage, and logs
 
-Một luồng dữ liệu có thể đi xa hơn bảng PostgreSQL:
+Data flows can extend well beyond PostgreSQL tables:
 
 ~~~text
 PostgreSQL HR tables
@@ -1207,23 +1207,23 @@ PostgreSQL HR tables
   -> observability traces/logs
 ~~~
 
-CLS phải theo data scope trên mọi đường:
+CLS must follow data scope across every path:
 
-**Search index:** Không index salary/privateNote vào một search index public. Search hits, facets, autocomplete, suggestions và count đều có thể làm lộ field. Nếu index lag ACL revocation, recheck trước khi hiển thị dữ liệu nhạy cảm.
+**Search indexes:** Do not index salary or private notes into a shared public search index. Search hits, facets, autocomplete, suggestions, and counts can all leak fields. If index ACL updates lag revocation, recheck before displaying sensitive data.
 
-**Cache:** Cache key/data cần xét actor/tenant/resource/field projection/policy revision; không tái sử dụng full HR entity từ u18 cho u17. Invalidate sau role/ACL/purpose/classification changes.
+**Caches:** Cache keys and payloads must account for actor, tenant, resource, field projection, and policy revision; never reuse `u18`'s full HR entity for `u17`. Invalidate on role, ACL, purpose, or classification changes.
 
-**Events:** `employee.salaryChanged` không được phát salary raw cho mọi subscriber. Cần per-recipient event permission và projection; `eventType`/`changedFields`/employee ID cũng có thể là metadata nhạy cảm.
+**Events:** `employee.salaryChanged` must not broadcast raw salaries to all subscribers. Enforce per-recipient event permissions and projections; `eventType`, `changedFields`, and employee IDs can also be sensitive metadata.
 
-**Exports:** CSV/Excel/PDF/report cần action riêng và allowlist fields, không tự suy từ quyền đọc UI. File tạm/private links cần bảo vệ, TTL và quyền xem/download phù hợp.
+**Exports:** CSV/Excel/PDF/reports need separate actions and field allowlists rather than inheriting UI read access. Temporary files and private download links require protection, TTLs, and access checks.
 
-**Warehouse:** PostgreSQL RLS và column GRANT không tự áp lên bản sao analytics. BI dashboard/datasets phải có row/column policies và functional service accounts riêng.
+**Warehouses:** PostgreSQL RLS and column GRANTs do not automatically carry over to analytics replicas. BI dashboards and datasets need their own row/column policies and functional service accounts.
 
-**Logs/traces:** Không ghi full ORM entities, raw salary, tokens, decryption keys, investigative notes hoặc SQL bind values nhạy cảm. Audit giữ metadata đủ truy vết mà không trở thành kho secrets thứ hai.
+**Logs/traces:** Never log full ORM entities, raw salaries, tokens, decryption keys, investigation notes, or sensitive SQL bind values. Audits retain enough metadata for traceability without becoming a secondary secrets store.
 
-## 28. Worker và export bất đồng bộ
+## 28. Asynchronous workers and exports
 
-Một job:
+A job:
 
 ~~~json
 {
@@ -1235,64 +1235,64 @@ Một job:
 }
 ~~~
 
-`202 Accepted`/`QUEUED` **không chứng minh mọi field trong job đã được cấp quyền**.
+`202 Accepted`/`QUEUED` **does not prove every field in the job was authorized**.
 
-Worker cần:
+The worker must:
 
-1. Verify producer/job provenance và requester/delegated grant.
-2. Check action `employee.payroll.export`.
-3. Resolve đúng tập employees theo tenant và object scope.
-4. Authorize từng field/row hoặc tập hợp đã được chứng minh hợp lệ.
-5. Recheck expiry/role/purpose tại execution theo policy, hoặc dùng committed authorization artifact có provenance, scope, TTL và revoke semantics rõ.
-6. Giới hạn số hàng/cột, batch size, concurrency và sensitive export rate.
-7. Lưu export trong storage riêng, download URL chỉ cấp theo permission.
-8. Ghi audit job/fields/scope/commit outcome, không log raw salary.
-9. Dọn file tạm và quản lý link expiry/revocation.
-10. Không chạy worker bằng DB superuser/owner chỉ để bỏ qua grants.
+1. Verify producer/job provenance and requester/delegated grants.
+2. Check the `employee.payroll.export` action.
+3. Resolve the exact employee set within tenant and object scope.
+4. Authorize each field/row or the proven-valid set.
+5. Recheck expiry, role, and purpose at execution per policy, or use a committed authorization artifact with clear provenance, scope, TTL, and revocation semantics.
+6. Limit row/column counts, batch sizes, concurrency, and sensitive export rates.
+7. Store exports in private storage, issuing download URLs only upon permission checks.
+8. Audit job, fields, scope, and commit outcome without logging raw salaries.
+9. Clean up temporary files and manage link expiry/revocation.
+10. Never run workers as DB superuser/owner merely to skip grants.
 
-**Confused deputy:** Worker có DB role mạnh bị user ít quyền lợi dụng để export lương cả tenant nếu nó tin body `fields=["salaryMinor"]`. Worker phải áp per-field policy giống API đồng bộ.
+**Confused deputy:** A worker with a broad DB role can be tricked by a low-privilege user into exporting the entire tenant's salaries if it trusts `fields=["salaryMinor"]` from the payload. Workers must enforce per-field policies just like synchronous APIs.
 
-### Bulk update
+### Bulk updates
 
-Một bulk salary update phải kiểm actor/action/tenant/employee/approval/version **cho từng item**. Với all-or-nothing, thiếu quyền một employee phải rollback cả lô. Với partial, chỉ item được phép có thể APPLIED, response không tiết lộ tài nguyên ngoài scope. Không dùng một PDP PERMIT của item đầu cho mọi items.
+A bulk salary update must verify actor, action, tenant, employee, approval, and version **for every item**. Under all-or-nothing semantics, lacking permission on one employee must roll back the entire batch. Under partial semantics, only authorized items are APPLIED, and the response must not disclose out-of-scope resources. Never reuse the first item's PDP PERMIT for all items.
 
-## 29. Policy cache, revocation và fail-closed
+## 29. Policy caches, revocation, and fail-closed behavior
 
-Cache quá rộng:
+An overly broad cache:
 
 ~~~text
 canRead[u18] = true
 canRead[hr_analyst] = true
 ~~~
 
-không chứa tenant, resource, column, action hoặc purpose.
+omits tenant, resource, column, action, and purpose.
 
-Một cache key/snapshot có thể cần:
+A cache key/snapshot may require:
 
 ~~~text
 actor/service identity
 tenantId + employeeId
 column + action (read/write/export)
 policy version + role/membership/ACL revision
-purpose/approval/case assignment khi cần
+purpose/approval/case assignment when required
 classification + relevant session context + expiry
 ~~~
 
-**Cache key đủ không thay invalidation.** Nếu u18 mất HR assignment mà cache salary PERMIT còn sống, response mới có thể lộ dữ liệu. Quyền nhạy cảm cần recheck sát query/commit và SLA revoke rõ.
+**Sufficient cache keys do not replace invalidation.** If `u18` loses the HR assignment while a salary PERMIT cache remains live, a subsequent response could leak data. Sensitive permissions need near-query/commit rechecks and clear revocation SLAs.
 
-Khi PDP/PIP unavailable:
+When the PDP or PIP is unavailable:
 
-- Không fallback `SELECT *` để “giữ ứng dụng hoạt động”.
-- Không trả full entity rồi nhờ UI ẩn field.
-- Trả error/403/503 hoặc partial-error theo contract, nhưng không phát field cấm.
-- Không dùng cached ALLOW đã stale ngoài consistency policy.
-- Audit ERROR/NOT_APPLIED và metrics, không log sensitive values.
+- Never fall back to `SELECT *` to "keep the app running."
+- Never return full entities hoping the UI hides fields.
+- Return an error, 403, 503, or partial error per contract, never emitting forbidden fields.
+- Never serve stale cached ALLOWs beyond the consistency policy.
+- Audit ERROR/NOT_APPLIED and metrics without logging sensitive values.
 
-**Deny by default áp cho cả column**: một field mới chưa có rule phải bị từ chối, không tự cấp cho mọi role.
+**Deny by default applies to columns too**: a newly added field without a policy rule must be denied, not automatically exposed to every role.
 
-## 30. Audit theo field: decision khác enforcement outcome
+## 30. Per-field auditing: decision vs. enforcement outcome
 
-Một sự kiện đọc field:
+A field-read event:
 
 ~~~json
 {
@@ -1310,7 +1310,7 @@ Một sự kiện đọc field:
 }
 ~~~
 
-Một yêu cầu ghi được PDP cho phép nhưng không commit:
+A write request permitted by the PDP that did not commit:
 
 ~~~json
 {
@@ -1327,135 +1327,135 @@ Một yêu cầu ghi được PDP cho phép nhưng không commit:
 }
 ~~~
 
-**PERMIT là quyết định chính sách; APPLIED/RETURNED là hiệu ứng thực.** Repository có thể trả 0 rows vì version/state/ACL đã đổi; không được báo thành công dựa chỉ vào PDP.
+**PERMIT is the policy decision; APPLIED/RETURNED is the actual enforcement effect.** The repository may return 0 rows because version, state, or ACL changed; never report success based solely on the PDP.
 
-Audit nên ghi request ID, actor/service identity, tenant/resource, cột/action, policy/version, reason code phù hợp, approval ID/provenance và outcome, nhưng **không ghi old/new salary, personal email, investigation note hoặc raw secrets**. Dùng data minimization, retention, quyền xem audit và correlation ID.
+Audits should record request ID, actor/service identity, tenant/resource, column/action, policy/version, appropriate reason codes, approval ID/provenance, and outcome, **never old/new salaries, personal emails, investigation notes, or raw secrets**. Apply data minimization, retention, audit access controls, and correlation IDs.
 
-Đối với bulk/export, audit số lượng rows/fields theo phạm vi được phép, không tự động in danh sách đầy đủ các field values. Nếu audit data có thể tiết lộ sự tồn tại của e44@t2, quyền xem log cũng phải tenant/object-scoped.
+For bulk/export operations, audit row/field counts within authorized scope rather than printing full field value lists. If audit records could disclose the existence of `e44@t2`, log access must also be tenant- and object-scoped.
 
-## 31. Kịch bản tấn công và phòng vệ
+## 31. Attack and defense scenarios
 
-### A. SELECT * rồi serialize đầy đủ
+### A. `SELECT *` followed by full serialization
 
 ~~~ts
 const employee = await repo.findById("e42");
 res.json(employee);
 ~~~
 
-User có permission `employee.directory.read` nhưng nhận thêm salary/personal notes. **Phòng vệ:** Projection allowlist ở repository và field-aware serializer; negative test response JSON/bytes/logs.
+A user with `employee.directory.read` also receives salary and personal notes. **Defense:** Projection allowlists in repositories and field-aware serializers; negative tests on response JSON, bytes, and logs.
 
-### B. Role HR nhưng cross-tenant
+### B. HR role used cross-tenant
 
 ~~~http
 GET /tenants/t2/employees/e44?fields=salaryMinor
 Cookie: session=u18@t1
 ~~~
 
-Role HR thuộc t1 không có giá trị mặc định ở t2. **Phòng vệ:** Tenant context từ authentication/membership, object tenant từ DB, PEP/PDP kiểm role/resource và query guard.
+An HR role in `t1` has no default authority in `t2`. **Defense:** Derive tenant context from authn/membership, resource tenant from DB, enforce PEP/PDP role/resource checks, and guard queries.
 
-### C. Mass assignment salary và tenant
+### C. Mass assignment of salary and tenant
 
 ~~~json
 {"department":"Engineering","salaryMinor":1,"tenantId":"t2"}
 ~~~
 
-Endpoint `department.update` có thể bị nâng quyền nếu ORM nhận cả body. **Phòng vệ:** Strict DTO, explicit mapping, business action riêng và conditional UPDATE cột hẹp.
+A `department.update` endpoint can be escalated if the ORM accepts the entire body. **Defense:** Strict DTOs, explicit mapping, separate business actions, and narrow conditional column UPDATEs.
 
-### D. Employee có quyền đọc object nhưng không có salary
+### D. Employee has object read access without salary access
 
-Một user xem e42 và thêm query parameter `includeSalary=true`. Nếu server chỉ kiểm `employee.read`, salary bị lộ. **Phòng vệ:** Permission `employee.salary.read` độc lập, field catalog/response projection.
+A user views `e42` and adds `?includeSalary=true`. If the server only checks `employee.read`, salary leaks. **Defense:** Independent `employee.salary.read` permission, field catalogs, and response projections.
 
-### E. Salary inference qua lọc và sắp xếp
+### E. Salary inference via filtering and sorting
 
 ~~~http
 GET /employees?salaryMin=84000000&salaryMax=86000000
 ~~~
 
-Response chỉ có employee IDs nhưng vẫn tiết lộ ai nằm trong salary band. **Phòng vệ:** Kiểm quyền sử dụng cột trong predicate/filter/sort/aggregate, không chỉ quyền đọc raw value.
+The response only contains employee IDs, yet reveals who falls in that salary band. **Defense:** Authorize column usage in predicates, filters, sorts, and aggregates—not only raw output values.
 
-### F. Column GRANT nhưng table-level SELECT kế thừa
+### F. Column GRANT undermined by inherited table-level SELECT
 
-`directory_reader` thiếu direct salary grant nhưng kế thừa `employee_profiles SELECT` qua role cha. **Phòng vệ:** Kiểm effective privileges trên runtime role, revoke grants rộng/role inheritance và regression tests.
+`directory_reader` lacks a direct salary grant, yet inherits `employee_profiles SELECT` from a parent role. **Defense:** Audit effective privileges on runtime roles, revoke broad grants/role inheritance, and run regression tests.
 
-### G. View vô tình bypass row policy
+### G. View accidentally bypasses row policy
 
-Một view do database owner tạo trả salary hoặc row vượt scope vì caller/RLS semantics không như giả định. **Phòng vệ:** Review view owner, RLS behavior, `security_invoker`/`security_barrier` khi thích hợp, query logic và test role runtime thực.
+A view created by a database owner returns salaries or out-of-scope rows because caller/RLS semantics differ from assumptions. **Defense:** Review view owners, RLS behavior, `security_invoker`/`security_barrier` where applicable, query logic, and test with real runtime roles.
 
-### H. GraphQL nested field bỏ PDP
+### H. GraphQL nested field skips PDP
 
-Parent resolver `employee(id)` có object permission, nhưng `Employee.salaryMinor` resolver trả thẳng ORM property. **Phòng vệ:** PDP per field hoặc policy-aware projection, tests aliases/fragments/nested relations.
+Parent resolver `employee(id)` checks object permission, yet `Employee.salaryMinor` returns the raw ORM property. **Defense:** Per-field PDP checks or policy-aware projections; test aliases, fragments, and nested relations.
 
-### I. Cache HR reused cho teammate
+### I. HR cache reused for a teammate
 
-Cache key chỉ `employee:e42` chứa full profile từ u18; u17 đọc lại cache và thấy salary. **Phòng vệ:** Cache theo projection/actor/tenant/policy revision hoặc cache chỉ các dữ liệu non-sensitive phù hợp, invalidation.
+A cache key `employee:e42` holds `u18`'s full profile; `u17` reads the cache and sees salary. **Defense:** Partition cache keys by projection, actor, tenant, and policy revision, or cache only appropriate non-sensitive data with invalidation.
 
-### J. Export worker dùng DB role toàn quyền
+### J. Export worker uses an all-privileged DB role
 
-Worker nhận body `fields=["salaryMinor"]` và xuất mọi người t1 vì tin request đã qua gateway. **Phòng vệ:** Job provenance, action export riêng, authorization từng field/row, runtime DB role hạn chế và kiểm lúc execution.
+The worker trusts `fields=["salaryMinor"]` in the job body and exports everyone in `t1` because the request passed the gateway. **Defense:** Job provenance, dedicated export action, per-field/row authorization, restricted runtime DB role, and execution-time rechecks.
 
-### K. Secrets trong error/log
+### K. Secrets in errors and logs
 
-API trả dữ liệu đã lọc, nhưng exception handler log full ORM object hoặc serializes query parameters chứa salary/private email. **Phòng vệ:** Safe logging, redaction ở source, tránh đọc data không cần, kiểm tracing/observability.
+The API returns filtered data, yet an exception handler logs the full ORM object or serializes query parameters containing salaries or private emails. **Defense:** Safe logging, redaction at source, avoid loading unneeded data, and audit tracing/observability.
 
-### L. Approval bị sử dụng lặp
+### L. Approval reused multiple times
 
-Hai requests cùng approval ID update salary e42 hai lần hoặc dùng approval e42 cho e43. **Phòng vệ:** Approval ràng tenant/employee/amount, one-time consumption trong transaction, expectedVersion, idempotency.
+Two requests with the same approval ID update `e42`'s salary twice, or apply `e42`'s approval to `e43`. **Defense:** Bind approvals to tenant/employee/amount, consume single-use approvals atomically in a transaction, use `expectedVersion`, and enforce idempotency.
 
-## 32. Ma trận kiểm thử Column-level security
+## 32. Column-level security test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| u17 đọc display name e42 đúng team | Trả field được phép |
-| u17 đọc salary e42 qua REST | DENY/omit, không leak |
-| u17 đọc personal email e42 | DENY/omit theo policy |
-| u18 HR đọc salary e42 có assignment hợp lệ | Có thể PERMIT |
-| u18 HR đọc salary e43 không có assignment | DENY |
-| u18 có salary.read nhưng gọi salary.update | DENY |
-| u19 có approved salary.update e42 | Có thể update đúng cột |
-| u19 sửa salary không có approval | 0 rows/DENY |
-| u19 thay salary khác approved amount | DENY |
-| u19 dùng approval e42 cho e43 | DENY |
-| u19 dùng approval đã consumed/expired | DENY |
-| u17 đọc e44 thuộc t2 | Không trả object/field |
-| u17 đoán e44 UUID | Không bypass BOLA |
-| u17 gọi `?fields=salaryMinor` | Không trả salary |
-| u17 gọi `?includeSensitive=true` | Không tăng permission |
-| u17 PATCH department kèm salaryMinor | Reject/không sửa salary |
-| u17 PATCH role/tenantId qua profile endpoint | Reject/không sửa |
-| u17 gửi JSON key lạ trong write DTO | Reject strict schema |
-| `SELECT *` bằng directory_reader | DB chặn cột ngoài grant |
-| directory_reader SELECT salaryMinor | Permission denied nếu không có inherited grant |
-| hr_salary_reader query department khi thiếu privilege | DB chặn cột chưa cấp |
-| Payroll DB role thử DELETE/TRUNCATE | Không có quyền |
-| DB role có table-level SELECT inherited | Config/privilege test phát hiện |
-| RLS tenant context chưa set | Fail closed |
-| RLS tenant=t1 cố đọc e44@t2 | Không trả row |
-| RLS policy OR làm mở quyền | Regression test phát hiện |
-| Query Salary WHERE không có SELECT privilege | Database chặn |
-| App DB role rộng nhưng public API salary filter | PEP chặn inference |
-| Sort salary của rows actor không được đọc lương | DENY/không leak thứ tự |
-| Count/AVG nhóm chỉ một employee | Theo aggregate privacy policy |
-| Differential queries có nguy cơ suy luận | Quota/cohort/threshold controls |
-| GraphQL aliases truy vấn salaryMinor | Resolver bảo vệ |
-| GraphQL fragments/nested relations | Không bypass field authz |
-| JSONB raw metadata với restricted keys | Không trả keys cấm |
-| Derived `highIncomeFlag` | Có permission output riêng |
-| Cache HR entity trả cho teammate | Không cross-actor data leak |
-| Search autocomplete trên salary/private fields | Không lộ |
-| Event stream employee salary changed | Không phát raw salary trái quyền |
-| CSV export thiếu permission payroll.export | DENY |
-| Export worker nhận fields client tự khai | Không coi là grant |
-| Worker role có quyền DB rộng | Architectural test phát hiện |
-| API response omit salary nhưng logs chứa raw salary | Log test phát hiện |
-| Salary UPDATE expectedVersion stale | CONFLICT/0 rows |
-| Approval bị reuse hai transactions đồng thời | Không consume hai lần |
-| Role/approval revoke sau PDP PERMIT | Không ghi ngoài consistency policy |
-| DB affectedRows=0 nhưng PDP PERMIT | Audit NOT_APPLIED |
-| PDP/PIP timeout | Fail closed |
-| Policy chưa có rule cho column mới | DENY mặc định |
-| Audit user không đủ quyền xem salary log | Không lộ sensitive values |
+| `u17` reads `e42`'s `displayName` within team | Returns allowed fields |
+| `u17` reads `e42`'s salary via REST | DENY/omit, no leak |
+| `u17` reads `e42`'s personal email | DENY/omit per policy |
+| `u18` HR reads `e42` salary with valid assignment | Can PERMIT |
+| `u18` HR reads `e43` salary without assignment | DENY |
+| `u18` has `salary.read` and calls `salary.update` | DENY |
+| `u19` has approved `salary.update` on `e42` | Updates allowed columns |
+| `u19` edits salary without approval | 0 rows / DENY |
+| `u19` changes salary to unapproved amount | DENY |
+| `u19` uses `e42` approval for `e43` | DENY |
+| `u19` uses consumed/expired approval | DENY |
+| `u17` reads `e44` in `t2` | Returns no object/field |
+| `u17` guesses `e44` UUID | Does not bypass BOLA |
+| `u17` sends `?fields=salaryMinor` | Does not return salary |
+| `u17` sends `?includeSensitive=true` | Does not elevate permissions |
+| `u17` PATCHes department with `salaryMinor` | Rejects / does not modify salary |
+| `u17` PATCHes role/`tenantId` via profile endpoint | Rejects / does not modify |
+| `u17` sends unknown JSON key in write DTO | Rejects via strict schema |
+| `SELECT *` as `directory_reader` | DB blocks out-of-grant columns |
+| `directory_reader` SELECTs `salaryMinor` | Permission denied unless inherited grant exists |
+| `hr_salary_reader` queries `department` without privilege | DB blocks ungranted column |
+| Payroll DB role attempts DELETE/TRUNCATE | Lacks permission |
+| DB role has inherited table-level SELECT | Config/privilege test flags it |
+| RLS tenant context unset | Fails closed |
+| RLS `tenant=t1` attempts reading `e44@t2` | Returns no rows |
+| Permissive RLS OR widens access | Regression test flags it |
+| Salary WHERE query without SELECT privilege | Blocked by database |
+| Broad app DB role on public API with salary filter | PEP blocks inference |
+| Sort by salary on rows actor cannot read salary for | DENY / does not leak order |
+| Count/AVG on a single-employee group | Enforces aggregate privacy policy |
+| Differential queries with inference risk | Quota/cohort/threshold controls |
+| GraphQL aliases querying `salaryMinor` | Protected by resolver |
+| GraphQL fragments/nested relations | Do not bypass field authz |
+| Raw JSONB metadata with restricted keys | Does not return forbidden keys |
+| Derived `highIncomeFlag` | Requires dedicated output permission |
+| Cached HR entity served to teammate | No cross-actor data leak |
+| Search autocomplete over salary/private fields | No exposure |
+| Employee salary changed event stream | Does not emit raw salary without authorization |
+| CSV export lacking `payroll.export` permission | DENY |
+| Export worker receives client-supplied `fields` | Not treated as a grant |
+| Worker role holds broad DB privileges | Architectural test flags it |
+| API omits salary while logs contain raw salary | Log test flags it |
+| Salary UPDATE with stale `expectedVersion` | CONFLICT / 0 rows |
+| Approval reused in two concurrent transactions | Cannot be consumed twice |
+| Role/approval revoked after PDP PERMIT | Does not commit outside consistency policy |
+| DB `affectedRows=0` despite PDP PERMIT | Audit records NOT_APPLIED |
+| PDP/PIP timeout | Fails closed |
+| Policy lacks rule for new column | Default DENY |
+| Audit viewer lacks permission for salary logs | No sensitive values leaked |
 
-### Unit test minh họa
+### Illustrative unit test
 
 ~~~ts
 const actor: Actor = {
@@ -1508,11 +1508,11 @@ expect(decideReadColumn(
 ).effect).toBe("DENY");
 ~~~
 
-Đây là **pseudocode test theo policy**; test production phải chạy dưới DB roles thực, kiểm REST/GraphQL/export/worker, response bytes, logs/cache, concurrency/approval và role/tenant membership. **Chỉ mock PDP DENY không chứng minh mọi đường đọc/ghi đã được bảo vệ.**
+This is **policy-level test pseudocode**; production tests must run under real DB roles and verify REST, GraphQL, exports, workers, response bytes, logs/caches, concurrency/approvals, and role/tenant memberships. **Mocking PDP DENY alone does not prove all read/write paths are protected.**
 
-## 33. Bài tập thực hành
+## 33. Hands-on exercise
 
-Áp dụng dữ liệu ở mục 3:
+Apply the data from section 3:
 
 ~~~text
 Employee e42: tenant t1, department Engineering,
@@ -1521,131 +1521,126 @@ Employee e43: tenant t1, department Finance,
               salary=90m, owner=u43.
 Employee e44: tenant t2, salary=95m.
 
-u17: member Engineering t1, directory reader.
-u18: HR analyst t1, được duyệt salary.read e42,
-     không có assignment e43.
-u19: payroll approver t1, có approval thay salary e42
-     thành 87m, approval chưa consumed.
-u20: investigator case42, chỉ được xem
-     investigationNote trong case42.
+u17: Engineering member t1, directory reader.
+u18: HR analyst t1, approved salary.read for e42,
+     no assignment for e43.
+u19: payroll approver t1, has unconsumed approval to change
+     e42 salary to 87m.
+u20: case42 investigator, only allowed to view
+     investigationNote within case42.
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. `u17` đọc `displayName` của e42 có được không?
-2. `u17` đọc `salaryMinor` của e42 có được không?
-3. Vì sao được đọc một row chưa có quyền trên mọi column?
-4. `u18` có `salary.read` của e42, có được sửa salary e42 không?
-5. `u18` có được đọc salary e43 cùng tenant khi thiếu assignment không?
-6. `u18` có được dùng URL `/tenants/t2/employees/e44` để đọc salary không?
-7. Database role `directory_reader` có column `SELECT(display_name)`, có thể đọc salary nhờ đó không?
-8. Nếu role này còn table-level SELECT từ role cha, điều gì thay đổi?
-9. `REVOKE SELECT(salary_minor)` có chắc là explicit deny khi còn inherited grants không?
-10. Nếu DB role `app_runtime` được đọc salary phục vụ HR, tại sao API còn cần PDP?
-11. Một view chỉ chứa danh bạ có chắc RLS của user cuối áp đúng không?
-12. `RLS tenant=t1` có chứng minh u18 được đọc salary mọi nhân viên t1 không?
-13. Vì sao `SELECT *` và full-entity logs nguy hiểm dù response đã lọc?
-14. `u17` gửi `?fields=salaryMinor` nên được xử lý ra sao?
-15. Có được nối raw `fields` từ request vào SQL SELECT clause không?
-16. User không có salary.read có được dùng `sortBy=salaryMinor` không?
-17. Vì sao `AVG(salaryMinor)` trên nhóm một người làm lộ salary?
-18. Một JSONB column chứa `salaryAdjustmentReason` có cần kiểm quyền từng key không?
-19. `salaryBand`/`highIncomeFlag` có thể mặc định public vì không trả raw salary không?
-20. API trả `salaryMinor:null` có thể làm client hiểu nhầm điều gì?
-21. Mask bốn số cuối của bank account có thay full authorization không?
-22. Encryption at rest có tự ngăn một authorized DB role xem plaintext ở app không?
-23. `u19` PATCH department kèm `salaryMinor=1` có thể được ORM nhận không?
-24. Approval thay salary e42 thành 87m có dùng cho e43 không?
-25. Nếu approval e42 đã consumed, `u19` được dùng lại không?
-26. Nếu version e42 đổi sau PDP PERMIT, SQL guarded update nên làm gì?
-27. DB UPDATE trả 0 rows mà PDP PERMIT, audit nên ghi gì?
-28. Export worker dùng service role rộng và tin `fields` từ client có nguy cơ gì?
-29. Nếu u18 bị revoke HR assignment nhưng cached ALLOW vẫn còn, cần xử lý thế nào?
-30. Tại sao phải kiểm cả GraphQL, search, aggregate, cache và audit logs?
-31. Nếu một column mới được thêm mà chưa có policy, mặc định thế nào?
-32. Vì sao negative integration tests phải chạy bằng runtime database roles thật?
+1. May `u17` read `e42`'s `displayName`?
+2. May `u17` read `e42`'s `salaryMinor`?
+3. Why does permission to read a row not grant permission on every column?
+4. `u18` has `salary.read` for `e42`; may `u18` edit `e42`'s salary?
+5. May `u18` read `e43`'s salary in the same tenant without an assignment?
+6. May `u18` use `/tenants/t2/employees/e44` to read salary?
+7. Database role `directory_reader` has column `SELECT(display_name)`; can it read salary through that?
+8. If this role also inherits table-level SELECT from a parent role, what changes?
+9. Does `REVOKE SELECT(salary_minor)` act as an explicit deny if inherited grants remain?
+10. If DB role `app_runtime` can read salary to serve HR, why does the API still need a PDP?
+11. Does a view containing only directory columns guarantee end-user RLS applies correctly?
+12. Does `RLS tenant=t1` prove `u18` can read every `t1` employee's salary?
+13. Why are `SELECT *` and full-entity logs dangerous even when the HTTP response is filtered?
+14. How should `u17` sending `?fields=salaryMinor` be handled?
+15. May raw `fields` from the request be concatenated into a SQL SELECT clause?
+16. May a user without `salary.read` use `sortBy=salaryMinor`?
+17. Why does `AVG(salaryMinor)` over a single-person group leak salary?
+18. Does a JSONB column holding `salaryAdjustmentReason` require per-key authorization?
+19. Can `salaryBand`/`highIncomeFlag` be public by default because raw salary is omitted?
+20. What can `salaryMinor:null` mislead a client into inferring?
+21. Does masking the last four digits of a bank account replace full authorization?
+22. Does encryption at rest stop an authorized DB role from seeing plaintext in the app?
+23. Should `u19` PATCHing department with `salaryMinor=1` be accepted by the ORM?
+24. Can an approval to change `e42`'s salary to 87m be used for `e43`?
+25. If `e42`'s approval is already consumed, may `u19` reuse it?
+26. If `e42`'s version changed after PDP PERMIT, what should the SQL guarded update do?
+27. If DB UPDATE returns 0 rows despite PDP PERMIT, what should the audit record?
+28. What risk arises if an export worker uses a broad service role and trusts client `fields`?
+29. If `u18`'s HR assignment is revoked while a cached ALLOW remains, how must it be handled?
+30. Why must GraphQL, search, aggregates, caches, and audit logs all be checked?
+31. If a new column is added without a policy yet, what is the default?
+32. Why must negative integration tests run under real runtime database roles?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **Có thể PERMIT** khi đúng object/team/tenant policy.
-2. **Không**, `employee.salary.read` là quyền riêng.
-3. Row scope chỉ chọn tài nguyên; column scope chọn thuộc tính được đọc/ghi.
-4. **Không**, salary.read khác salary.update.
-5. **Không**, HR assignment phải gắn đúng employee/tenant/purpose.
-6. **Không**, u18 chỉ được cấp quyền t1.
-7. Không, phải có quyền salary column riêng và row policy phù hợp.
-8. Table-level SELECT có thể mở quyền đọc salary, cần kiểm effective grants.
-9. Không; grants kế thừa/role membership còn có thể cấp lại quyền.
-10. Database thấy app_runtime, không tự phân biệt user HTTP u17/u18.
-11. Không; phải review view owner/invoker và RLS semantics thực tế.
-12. Không; RLS tenant-only thiếu object/column business policy.
-13. Full entity đã vào memory/log/cache trước khi response bị lọc.
-14. Reject hoặc omit theo field contract, tuyệt đối không trả salary.
-15. Không, identifiers phải được server allowlist/map cố định.
-16. Không nếu salary sort làm lộ rank của rows không được phép.
-17. Trung bình của nhóm một người chính là lương người đó.
-18. Có; quyền trên JSONB column không tự khác nhau theo key.
-19. Không; derived outputs vẫn có sensitivity/inference risk.
-20. `null` có thể là không có dữ liệu hoặc không có quyền; cần contract rõ.
-21. Không; masking là một mức dữ liệu được policy cho phép, không thay authorization.
-22. Không; khi app/DB giải mã, quyền business vẫn cần enforce.
-23. Không; strict DTO và update column allowlist phải chặn.
-24. Không; approval phải ràng employee, tenant, amount và action.
-25. Không; approval one-time phải được consume nguyên tử.
-26. Không ghi stale, trả CONFLICT/NOT_APPLIED và re-evaluate nếu cần.
-27. Decision PERMIT, enforcement CONFLICT hoặc NOT_APPLIED, affectedRows 0.
-28. Confused deputy, lộ salary hàng loạt và vượt tenant/column scope.
-29. Invalidate/revision-aware recheck theo revoke SLA, không dùng cached final ALLOW vô hạn.
-30. Chúng là các đường khác có thể làm lộ cùng column hoặc derived data.
-31. **DENY by default** cho đến khi có permission/policy rõ.
-32. Mock PDP hoặc chạy superuser không kiểm được privilege/RLS thực tế.
+1. **Can PERMIT** when object/team/tenant policy is met.
+2. **No**, `employee.salary.read` is a separate permission.
+3. Row scope selects the resource; column scope selects readable/writable attributes.
+4. **No**, `salary.read` differs from `salary.update`.
+5. **No**, an HR assignment must bind to the exact employee, tenant, and purpose.
+6. **No**, `u18` is only authorized in `t1`.
+7. No; separate salary column privileges and matching row policies are required.
+8. Table-level SELECT can open salary reads; effective grants must be inspected.
+9. No; inherited grants and role memberships can still provide the privilege.
+10. The database sees `app_runtime` and cannot distinguish HTTP users `u17` and `u18` on its own.
+11. No; view owner/invoker and actual RLS semantics must be reviewed.
+12. No; tenant-only RLS lacks object and column business policies.
+13. The full entity already entered memory, logs, or caches before response filtering.
+14. Reject or omit per field contract; never return salary.
+15. No; identifiers must come from a fixed server allowlist/mapping.
+16. No, if salary sorting exposes the ranking of unauthorized rows.
+17. The average of a one-person group is that person's salary.
+18. Yes; privileges on a JSONB column do not automatically differentiate keys.
+19. No; derived outputs still carry sensitivity and inference risk.
+20. `null` could mean missing data or lack of permission; a clear contract is needed.
+21. No; masking is a policy-approved representation, not a substitute for authorization.
+22. No; once the app/DB decrypts data, business permissions must still be enforced.
+23. No; strict DTOs and update column allowlists must block it.
+24. No; approvals must bind employee, tenant, amount, and action.
+25. No; single-use approvals must be consumed atomically.
+26. Do not commit stale writes; return CONFLICT/NOT_APPLIED and re-evaluate if appropriate.
+27. Decision PERMIT, enforcement CONFLICT or NOT_APPLIED, `affectedRows` 0.
+28. Confused deputy, mass salary exposure, and tenant/column scope bypass.
+29. Invalidate or do revision-aware rechecks per revocation SLA; never serve cached final ALLOW indefinitely.
+30. They are alternative channels capable of exposing the same column or derived data.
+31. **DENY by default** until an explicit permission/policy exists.
+32. Mocking the PDP or running as superuser does not test real DB privileges or RLS.
 
-## 34. Checklist triển khai Column-level security
+## 34. Column-level security implementation checklist
 
-- [ ] Đã lập danh mục cột nhạy cảm và classification/purpose phù hợp.
-- [ ] Phân biệt function, tenant, row/object và column permissions.
-- [ ] Quyền `read`, `insert`, `update`, `delete` và `export` được xác định riêng.
-- [ ] Permission catalog dùng business actions rõ thay wildcard `employee.*`.
-- [ ] Actor/tenant/resource/context lấy từ authentication và PIP/DB có thẩm quyền.
-- [ ] PEP/PDP kiểm object, column và context trước truy vấn/side effect.
-- [ ] Có deny-by-default cho field mới, unknown action và PDP/PIP failure.
-- [ ] Query SELECT explicit fields, không `SELECT *` ở đường nhạy cảm.
-- [ ] Response DTO/serializer chỉ trả fields được phép.
-- [ ] ORM `select`, eager loading/nested relations và GraphQL resolvers tuân field policy.
-- [ ] Strict input DTO và allowlisted UPDATE/INSERT fields chặn mass assignment.
-- [ ] Client không thể sửa `tenantId`, `ownerId`, `role` qua endpoint generic.
-- [ ] Salary/payroll update có business action/approval/SoD riêng.
-- [ ] Approval có scope actor/tenant/resource/amount/time và consumption đúng transaction.
-- [ ] Guarded SQL có tenant/object/state/version/permission predicates và `RETURNING`.
-- [ ] Kiểm affected rows, không báo APPLIED khi UPDATE không commit.
-- [ ] Transaction/revision/locking giải quyết TOCTOU theo mức rủi ro.
-- [ ] Database roles tách theo chức năng, không dùng superuser runtime.
-- [ ] Column `GRANT SELECT/INSERT/UPDATE` được cấp đúng cột và review inherited privileges.
-- [ ] Table-level grants, PUBLIC, role membership và default privileges đã kiểm.
-- [ ] Views/functions có owner/invoker/RLS semantics đã kiểm, không bypass.
-- [ ] RLS bảo vệ tenant/row bổ sung CLS, không tự thay object-level policy.
-- [ ] DB context tenant truyền từ server trong đúng transaction/connection.
-- [ ] DB SELECT/UPDATE permissions được test bằng runtime role thực.
-- [ ] SQL parameterized; dynamic column identifiers phải lấy từ server allowlist.
-- [ ] `WHERE`, `ORDER BY`, `GROUP BY`, filters/count/aggregates có field policy.
-- [ ] Reporting/aggregation kiểm cohort, threshold/inference/rate limits theo risk.
-- [ ] JSONB keys và computed/derived fields có policy nhạy cảm riêng.
-- [ ] Masking/redaction được policy cho phép, không xem như quyền đọc raw.
-- [ ] Encryption, tokenization và secret manager không bị coi là thay thế CLS.
-- [ ] Search index, Redis cache và background event payload không lộ field cấm.
-- [ ] CSV/Excel/PDF exports dùng row/field scope và permission riêng.
-- [ ] Worker/queue/job kiểm requester/provenance/expiry và field list khi execute.
-- [ ] Warehouse/BI/replicas/backups được kiểm quyền row/column độc lập.
-- [ ] Audit quyết định và enforcement outcome, không log raw salary/secrets.
-- [ ] Revoke và policy changes invalidate permission cache theo SLA.
-- [ ] Unit tests có PERMIT/DENY per field, tenant, role, purpose, classification.
-- [ ] Integration tests kiểm REST/GraphQL/worker/export/cache/DB role/audit.
-- [ ] Negative tests thử mass assignment, `SELECT *`, GraphQL alias, salary sort và report inference.
-- [ ] Không dùng “đã ẩn cột trên frontend” làm bằng chứng an toàn.
+- [ ] Sensitive columns cataloged with appropriate classifications and purposes.
+- [ ] Function, tenant, row/object, and column permissions distinguished.
+- [ ] `read`, `insert`, `update`, `delete`, and `export` permissions defined separately.
+- [ ] Permission catalog uses explicit business actions rather than wildcards like `employee.*`.
+- [ ] Actor, tenant, resource, and context sourced from authentication and authoritative PIP/DB.
+- [ ] PEP/PDP checks object, column, and context before queries or side effects.
+- [ ] Deny-by-default enforced for new fields, unknown actions, and PDP/PIP failures.
+- [ ] Queries SELECT explicit fields; no `SELECT *` on sensitive paths.
+- [ ] Response DTOs/serializers return only authorized fields.
+- [ ] ORM `select`, eager loading/nested relations, and GraphQL resolvers obey field policies.
+- [ ] Strict input DTOs and allowlisted UPDATE/INSERT fields prevent mass assignment.
+- [ ] Clients cannot modify `tenantId`, `ownerId`, or `role` through generic endpoints.
+- [ ] Salary/payroll updates have dedicated business actions, approvals, and SoD.
+- [ ] Approvals are scoped by actor/tenant/resource/amount/time and consumed atomically in transactions.
+- [ ] Guarded SQL includes tenant/object/state/version/permission predicates and `RETURNING`.
+- [ ] Affected row counts checked; never report APPLIED when UPDATE did not commit.
+- [ ] Transactions, revisions, or locks address TOCTOU commensurate with risk.
+- [ ] Database roles separated by function; no superuser in runtime.
+- [ ] Column `GRANT SELECT/INSERT/UPDATE` issued for exact columns with inherited privileges reviewed.
+- [ ] Table-level grants, PUBLIC, role memberships, and default privileges audited.
+- [ ] Views/functions reviewed for owner/invoker/RLS semantics with no bypasses.
+- [ ] RLS protects tenant/row alongside CLS without replacing object-level policy.
+- [ ] DB tenant context passed from server within the exact transaction/connection.
+- [ ] DB SELECT/UPDATE privileges tested using real runtime roles.
+- [ ] SQL is parameterized; dynamic column identifiers come only from server allowlists.
+- [ ] `WHERE`, `ORDER BY`, `GROUP BY`, filters, counts, and aggregates governed by field policies.
+- [ ] Reporting/aggregation checks cohorts, thresholds, inference, and rate limits per risk.
+- [ ] JSONB keys and computed/derived fields have dedicated sensitivity policies.
+- [ ] Masking/redaction authorized by policy, not treated as raw read access.
+- [ ] Encryption, tokenization, and secret managers not treated as replacements for CLS.
+- [ ] Search indexes, Redis caches, and background event payloads do not leak forbidden fields.
+- [ ] CSV/Excel/PDF exports enforce row/field scope and dedicated export permissions.
+- [ ] Workers/queues/jobs verify requester, provenance, expiry, and field list at execution.
+- [ ] Warehouses, BI, replicas, and backups enforce independent row/column controls.
+- [ ] Decisions and enforcement outcomes audited without logging raw salaries or secrets.
+- [ ] Revocations and policy changes invalidate permission caches within SLA.
+- [ ] Unit tests cover PERMIT/DENY per field, tenant, role, purpose, and classification.
+- [ ] Integration tests cover REST, GraphQL, workers, exports, caches, DB roles, and audits.
+- [ ] Negative tests exercise mass assignment, `SELECT *`, GraphQL aliases, salary sorting, and report inference.
+- [ ] "Field hidden on the frontend" never used as security evidence.
 
-**Điểm ghi nhớ:** **Column-level security là phân quyền theo từng cột/field, không chỉ theo một bảng hay một bản ghi.** Một actor phải có **đúng quyền trên object, tenant, action và cột**, được thực thi ở server và data layer. **Database column GRANT, RLS, API projection, guarded writes và field-aware serialization** bổ sung cho nhau; không lớp nào đơn lẻ thay được business authorization. Cần bảo vệ cả dữ liệu dẫn xuất, search/export/cache/log, đồng thời phân biệt **PERMIT của chính sách** với **kết quả đọc/ghi thực tế**.
-
-
-
-
-
+**Key takeaway:** **Column-level security is per-column/field authorization, not merely per-table or per-record.** An actor must hold **valid permissions for the object, tenant, action, and column**, enforced across the server and data layer. **Database column GRANTs, RLS, API projections, guarded writes, and field-aware serialization** complement one another; no single layer alone replaces business authorization. Derived data, search, exports, caches, and logs must all be protected, while clearly distinguishing **policy PERMIT** from **actual read/write outcomes**.

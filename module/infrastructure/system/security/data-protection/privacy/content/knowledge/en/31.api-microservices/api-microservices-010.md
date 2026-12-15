@@ -1,266 +1,266 @@
-# Kiểm thử privacy của endpoint trong API và microservices
+# Endpoint Privacy Testing in APIs and Microservices
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một API có thể xác thực đúng, trả HTTP 200 đúng định dạng và không có lỗi SQL injection, nhưng vẫn làm lộ dữ liệu cá nhân: trả toàn bộ đối tượng thay vì các trường cần dùng, cho phép nhân viên xem hồ sơ không thuộc trách nhiệm, tiết lộ thông tin qua thông báo lỗi, ghi token vào log hoặc tiếp tục gửi sự kiện tiếp thị khi người dùng đã phản đối.
+An API can authenticate properly, return HTTP 200 in valid format, and have zero SQL injection flaws, yet still leak personal data: returning entire objects instead of needed fields, allowing staff to view profiles outside their responsibility, disclosing info through error messages, writing tokens into logs, or continuing to emit marketing events after a user has objected.
 
-**Kiểm thử privacy của endpoint** là hoạt động xác minh rằng mỗi điểm truy cập API thực hiện đúng những giới hạn về **mục đích, đối tượng dữ liệu, danh tính người gọi, phạm vi trường, thời hạn xử lý và bên nhận**, kể cả trong tình huống bất thường. Đây là chủ đề thuộc chương **API và microservices** của module **SECURITY_DATA_PROTECTION_PRIVACY**: bảo vệ quyền riêng tư trên toàn bộ vòng đời dữ liệu cá nhân, từ giảm thu thập và minh bạch đến chia sẻ, lưu giữ, xóa dữ liệu và thực hiện quyền của chủ thể.
+**Endpoint privacy testing** is the practice of verifying that each API entry point enforces boundaries on **purpose, data subjects, caller identity, field scope, processing lifetime, and recipients**, even under abnormal conditions. This topic belongs to the **APIs and Microservices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module: protecting privacy across the entire personal data lifecycle, from collection minimization and transparency to sharing, retention, deletion, and exercising subject rights.
 
-Trong bài này, *endpoint* bao gồm REST, GraphQL, gRPC, webhook, luồng streaming và một số API nội bộ giữa các microservice. Các ví dụ dùng dữ liệu tổng hợp và giả định để giải thích phương pháp; chính sách thực tế phải xác định theo sản phẩm, mục đích và quy định áp dụng.
+In this lesson, *endpoint* encompasses REST, GraphQL, gRPC, webhooks, streaming pipelines, and internal microservice APIs. Examples use synthetic and hypothetical data to explain methodology; real policies must be defined by product, purpose, and applicable regulations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Biến mục tiêu **Privacy by Design** thành tiêu chí kiểm thử đo được cho endpoint.
-2. Viết ma trận kiểm thử kết hợp người gọi, đối tượng dữ liệu, mục đích và trường được truy cập.
-3. Phát hiện **IDOR/BOLA**, overfetching, mass assignment, rò rỉ qua lỗi, log, cache và phản hồi bất đồng bộ.
-4. Kiểm thử việc từ chối/rút lại đồng ý/phản đối, quyền của chủ thể dữ liệu và luồng chia sẻ tới dịch vụ khác.
-5. Thiết lập bộ kiểm thử tự động, dữ liệu giả lập và quy trình xác minh cả phản hồi API lẫn tác động phía sau.
+1. Turn **Privacy by Design** goals into measurable test criteria for endpoints.
+2. Write test matrices combining caller, data object, purpose, and accessible fields.
+3. Detect **IDOR/BOLA**, overfetching, mass assignment, and leaks via errors, logs, caches, and asynchronous responses.
+4. Test opt-out/consent withdrawal/objection, data subject rights, and sharing flows to other services.
+5. Set up automated test suites, synthetic test data, and verification workflows covering both API responses and downstream effects.
 
-## 2. Privacy testing khác gì với kiểm thử chức năng và bảo mật?
+## 2. How Does Privacy Testing Differ From Functional and Security Testing?
 
-| Góc nhìn | Câu hỏi chính | Ví dụ kết quả kiểm thử |
+| Perspective | Key Question | Example Test Outcome |
 |---|---|---|
-| Chức năng | API có trả đúng kiểu và nội dung nghiệp vụ không? | Trả đúng lịch hẹn với mã đã cung cấp |
-| Bảo mật | Người không có quyền có thể đọc/sửa tài nguyên không? | Chặn token người khác truy cập lịch hẹn |
-| **Quyền riêng tư** | Người có quyền truy cập có chỉ nhận và xử lý **đúng dữ liệu, đúng mục đích, đúng thời điểm** không? | Nhân viên hỗ trợ chỉ thấy số điện thoại đã che, dữ liệu không tới hệ thống quảng cáo |
-| Tuân thủ và quản trị | Cách xử lý có phù hợp thông báo, căn cứ xử lý, hợp đồng và yêu cầu pháp lý áp dụng không? | Chính sách cho phép chia sẻ dữ liệu được ánh xạ thành kiểm tra có bằng chứng |
+| Functional | Does the API return the expected business type and content? | Returns the right appointment for the provided ID |
+| Security | Can an unauthorized person read/modify a resource? | Blocks another user's token from accessing an appointment |
+| **Privacy** | Does an authorized user receive and process **only the right data, for the right purpose, at the right time**? | Support agent sees only masked phone number; data does not reach the ad system |
+| Compliance & governance | Does processing align with notices, legal basis, contracts, and applicable legal rules? | Data-sharing policy translates into verifiable evidence checks |
 
-Các nhóm kiểm thử có phần giao nhau. Chẳng hạn IDOR là lỗi bảo mật đồng thời có thể dẫn đến lộ dữ liệu cá nhân. Nhưng **API đã xác thực chưa chắc đã bảo vệ privacy**: người dùng được phép xem đơn hàng của mình không nhất thiết được phép nhận địa chỉ đầy đủ của người khác; dịch vụ vận chuyển được phép đọc địa chỉ giao hàng không có nghĩa được phép gửi địa chỉ đó cho hệ thống đo lường quảng cáo.
+These test categories overlap. For example, IDOR is a security vulnerability that can also expose personal data. Yet **an authenticated API does not automatically protect privacy**: a user allowed to view their own order must not receive someone else's full address; a delivery service allowed to read a shipping address is not thereby permitted to send that address to an ad measurement system.
 
-Điểm cốt lõi là kiểm thử **khả năng quan sát được**: không chỉ xác minh mã HTTP hay cờ cấu hình, mà còn kiểm tra trường dữ liệu trong response, các sự kiện gửi đi, dấu vết log và trạng thái lưu trữ sau thao tác.
+The key is testing **observability**: verifying not merely HTTP status codes or config flags, but also response fields, emitted events, log trails, and post-operation storage state.
 
-### 2.1. Định nghĩa tiêu chí chấp nhận trước khi viết test
+### 2.1. Defining Acceptance Criteria Before Writing Tests
 
-Với mỗi endpoint xử lý dữ liệu cá nhân, cần có ít nhất:
+For every endpoint handling personal data, establish at least:
 
-- **Mục đích hợp lệ:** xử lý để phục vụ công việc hoặc quyền nào?
-- **Đối tượng dữ liệu:** người gọi được phép xử lý dữ liệu của những ai và theo quan hệ nào?
-- **Dữ liệu tối thiểu:** trường nào bắt buộc, trường nào có thể bỏ, che hoặc tổng hợp?
-- **Cơ sở và lựa chọn:** trường hợp nào cần đồng ý; phản đối hay rút lại đồng ý tác động tới bước nào?
-- **Bên nhận và đích:** API có truyền cho service, đối tác hoặc khu vực lưu trữ nào khác không?
-- **Vòng đời:** thời hạn giữ bản gốc, cache, log, bản xuất và kết quả bất đồng bộ?
-- **Bằng chứng:** test có thể kiểm tra endpoint, log đã che, queue và trạng thái downstream ra sao?
+- **Valid purpose:** which task or right does processing serve?
+- **Data subjects:** whose data is the caller allowed to process, and under what relationship?
+- **Minimal data:** which fields are mandatory, and which can be omitted, masked, or aggregated?
+- **Basis and choices:** when is consent required; which steps are impacted by objection or consent withdrawal?
+- **Recipients and destinations:** does the API pass data to another service, partner, or storage zone?
+- **Lifecycle:** retention limits for master data, caches, logs, exports, and async outputs?
+- **Evidence:** how can tests verify endpoints, redacted logs, queues, and downstream state?
 
-Nếu những câu hỏi này chưa được trả lời, việc viết hàng trăm request kiểm thử chưa chứng minh endpoint tuân thủ quyền riêng tư.
+Without answering these questions, writing hundreds of test requests does not prove endpoint privacy compliance.
 
-## 3. Bắt đầu từ bản đồ dữ liệu và mô hình đe dọa
+## 3. Start From the Data Map and Threat Model
 
-Xét nền tảng đặt lịch khám giả định có endpoint **GET /v1/appointments/{appointmentId}**. Một cuộc hẹn có thể gồm mã lịch, thời gian, phòng khám, mã bệnh nhân, số liên hệ, nội dung ghi chú và dữ liệu nhạy cảm liên quan đến sức khỏe.
+Consider a hypothetical medical appointment platform with `GET /v1/appointments/{appointmentId}`. An appointment may include booking ID, time, clinic, patient ID, contact number, notes, and sensitive health-related data.
 
-Một bản đồ dữ liệu mẫu:
+A sample data map:
 
-| Thành phần | Dữ liệu có thể đi qua | Phạm vi xử lý cần làm rõ |
+| Component | Data Passing Through | Processing Scope to Clarify |
 |---|---|---|
-| Mobile/web client | Thời gian, trạng thái, tên cơ sở, thông tin cần hiển thị | Chỉ dữ liệu của người dùng được xác thực |
-| API gateway | Route, danh tính phiên, mã tương quan, metadata mạng | Không log query string hoặc token chứa dữ liệu nhạy cảm |
-| Appointment Service | Dữ liệu lịch và quan hệ quyền truy cập | Áp chính sách theo bản ghi và mục đích |
-| Patient Service | Thông tin liên hệ và hồ sơ cá nhân | Chỉ trả thuộc tính thực sự cần cho caller |
-| Notification Service | Địa chỉ nhận thông báo theo mục đích hợp lệ | Không chuyển dữ liệu sang dịch vụ quảng cáo |
-| Event broker | Event thay đổi lịch, metadata về người liên quan | Tránh phát toàn bộ đối tượng vào thông điệp chung |
-| Data warehouse và audit | Chỉ số tổng hợp, nhật ký truy cập cần thiết | Có lưu định danh, dữ liệu nhạy cảm hoặc bản rõ ngoài mục đích không? |
+| Mobile/web client | Time, status, facility name, display info | Only authenticated user's own data |
+| API gateway | Route, session identity, correlation ID, network metadata | Never log query strings or tokens containing sensitive data |
+| Appointment Service | Schedule data and access relationships | Enforce policies by record and purpose |
+| Patient Service | Contact details and personal profiles | Return only attributes truly needed by the caller |
+| Notification Service | Contact address for valid notification purpose | Never forward data to advertising services |
+| Event broker | Schedule-change events, related-party metadata | Avoid broadcasting full objects into shared messages |
+| Data warehouse and audit | Aggregated metrics, required access logs | Are unneeded identifiers, sensitive data, or plaintext retained? |
 
-Mô hình đe dọa phải xét ít nhất các tác nhân: người dùng đổi ID trong URL; nhân viên nội bộ xem quá quyền; service có token hợp lệ nhưng dùng sai mục đích; tài khoản hệ thống bị lộ; bên nhận thứ ba; lỗi cấu hình cache; hệ thống log hoặc phân tích lưu bản sao dữ liệu.
+Threat models must examine at least these actors: users altering URL IDs; internal staff viewing beyond authority; services with valid tokens acting out of purpose; compromised system accounts; third-party recipients; cache misconfigurations; logging or analytics systems retaining data copies.
 
-**Biên tin cậy** quan trọng thường xuất hiện tại client → gateway, gateway → service, service → database, service → event broker, và service → bên thứ ba. Ở mỗi biên, cần hỏi liệu danh tính, tenant, mục đích và quyết định quyền có được kiểm chứng lại hay chỉ dựa vào một header người gọi tự tạo.
+Critical **trust boundaries** typically appear at client → gateway, gateway → service, service → database, service → event broker, and service → third parties. At each boundary, ask whether identity, tenant, purpose, and authorization decisions are re-verified or merely trusted from a caller-created header.
 
-### 3.1. Sơ đồ điểm kiểm thử
+### 3.1. Test Checkpoint Diagram
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng khách] --> B[API Gateway]
-    B --> C[Endpoint và kiểm tra quyền]
-    C --> D[Dịch vụ dữ liệu cá nhân]
-    D --> E[(Cơ sở dữ liệu)]
-    C --> F[Response tối thiểu]
+    A[Client App] --> B[API Gateway]
+    B --> C[Endpoint & Authorization Check]
+    C --> D[Personal Data Service]
+    D --> E[(Database)]
+    C --> F[Minimal Response]
     C --> G[Event / Queue]
-    G --> H[Dịch vụ khác hoặc đối tác]
-    B --> I[Log / Tracing]
+    G --> H[Other Services or Partners]
+    B --> I[Logs / Tracing]
     C --> I
     D --> I
-    J[Kiểm thử privacy] -. xác minh .-> C
-    J -. kiểm tra .-> F
-    J -. đối chiếu .-> G
-    J -. rà soát .-> I
+    J[Privacy Testing] -. verify .-> C
+    J -. inspect .-> F
+    J -. cross-check .-> G
+    J -. audit .-> I
 ~~~
 
-Một phép thử thành công cần kiểm tra cả **kết quả ngay tại endpoint** và **tác dụng phụ** trong phạm vi phù hợp. Ví dụ, response của endpoint cập nhật trạng thái marketing có thể đúng, nhưng vẫn có event quảng cáo được gửi sau khi người dùng phản đối.
+A successful test checks both **immediate endpoint output** and **side effects** within appropriate scope. For instance, a marketing preference update endpoint may return the right response while marketing events still go out after the user objected.
 
-## 4. Thiết kế ma trận người gọi – dữ liệu – mục đích – hành động
+## 4. Designing the Caller – Data – Purpose – Action Matrix
 
-Không thể kiểm thử quyền riêng tư bằng một tài khoản quản trị duy nhất. Cần tạo những danh tính test và hồ sơ giả phù hợp các nhánh của chính sách.
+You cannot test privacy with a single admin account. Create test identities and synthetic profiles matching every policy branch.
 
-| Chủ thể gọi | Dữ liệu mục tiêu | Mục đích | Quyền được kỳ vọng |
+| Calling Subject | Target Data | Purpose | Expected Permission |
 |---|---|---|---|
-| Bệnh nhân A | Lịch của chính A | Xem lịch | Đọc các trường thuộc hợp đồng dành cho bệnh nhân |
-| Bệnh nhân A | Lịch của bệnh nhân B | Xem lịch | Từ chối hoặc không tiết lộ sự tồn tại theo chính sách |
-| Nhân viên hỗ trợ được giao | Lịch của A | Hỗ trợ đổi lịch | Chỉ thấy thông tin nghiệp vụ cần thiết; dữ liệu nhạy cảm được che nếu không cần |
-| Nhân viên hỗ trợ không được giao | Lịch của A | Hỗ trợ | Từ chối |
-| Dịch vụ nhắc hẹn | Liên hệ của A | Gửi nhắc hẹn hợp lệ | Chỉ được dùng kênh liên hệ cần cho lần nhắc hẹn |
-| Dịch vụ phân tích | Tập lịch hẹn | Thống kê | Chỉ nhận dữ liệu tổng hợp/giảm định danh được phê duyệt |
-| Dịch vụ marketing | Lịch/định danh của A | Quảng cáo | Chặn khi mục đích không được phép hoặc có phản đối hiệu lực |
-| Tài khoản thuộc tenant X | Bản ghi tenant Y | Bất kỳ mục đích | Không được xem/sửa qua biên tenant |
+| Patient A | A's own appointment | View appointment | Read fields in the patient-facing contract |
+| Patient A | Patient B's appointment | View appointment | Deny or conceal existence per policy |
+| Assigned support agent | A's appointment | Assist rescheduling | See only needed operational info; mask sensitive data if unneeded |
+| Unassigned support agent | A's appointment | Support | Deny |
+| Appointment reminder service | A's contact | Send valid reminder | Use only the contact channel needed for the reminder |
+| Analytics service | Appointment set | Statistics | Receive only approved aggregated/de-identified data |
+| Marketing service | A's schedule/ID | Advertising | Block when purpose disallowed or valid objection active |
+| Tenant X account | Tenant Y record | Any purpose | Cannot read/write across tenant boundaries |
 
-Nên biến mỗi dòng thành tập **ca kiểm thử dương và âm**: đúng quyền, thiếu quyền, quyền vừa hết hạn, đối tượng bị chuyển người phụ trách, quan hệ ủy quyền bị hủy, phiên bị thu hồi và dữ liệu thuộc tenant khác.
+Turn each row into **positive and negative test cases**: valid permissions, missing permissions, newly expired permissions, reassigned record owners, revoked delegation, revoked sessions, and cross-tenant data.
 
-### 4.1. Phân quyền nhiều chiều
+### 4.1. Multi-Dimensional Authorization
 
-Kiểm tra vai trò (RBAC) chỉ trả lời một phần: **nhân viên có vai trò hỗ trợ hay không?** Với dữ liệu cá nhân, nhiều hệ thống còn cần xem:
+Role checks (RBAC) answer only part of the question: **does the staff member hold the support role?** For personal data, many systems also check:
 
-- Người gọi có đúng tenant, đơn vị và phạm vi phụ trách không?
-- Người gọi có quan hệ nghiệp vụ hiện hành với hồ sơ không?
-- Yêu cầu có mục đích sử dụng được phê duyệt không?
-- Có hạn chế mới từ lựa chọn quyền riêng tư hoặc trạng thái hồ sơ không?
-- API trả lời có chứa trường mà vai trò đó không được đọc dù được xem bản ghi không?
+- Is the caller in the right tenant, unit, and area of responsibility?
+- Does the caller have an active business relationship with the record?
+- Does the request have an approved usage purpose?
+- Are there new restrictions from privacy preferences or record status?
+- Does the API response include fields that role cannot read even when allowed to view the record?
 
-Chính sách dựa trên thuộc tính (ABAC) hoặc kiểm soát theo quan hệ (ReBAC) có thể phù hợp; test phải quan sát **quyết định cuối cùng**, không phụ thuộc tên mô hình mà sản phẩm sử dụng.
+Attribute-based (ABAC) or relationship-based (ReBAC) policies may apply; tests must observe the **final decision**, independent of which model name the product uses.
 
-## 5. Kiểm thử xác thực, phân quyền đối tượng và phân quyền từng trường
+## 5. Testing Authentication, Object Authorization, and Field Authorization
 
-### 5.1. Các ca kiểm thử quan trọng
+### 5.1. Key Test Cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected Result |
 |---|---|---|
-| Không đăng nhập | Gọi endpoint cần đăng nhập | 401 hoặc phản hồi chuẩn của hệ thống; không chứa dữ liệu cá nhân |
-| Token sai/hết hạn | Gọi với token không hợp lệ | Không trả dữ liệu; không chấp nhận token bị thu hồi |
-| IDOR/BOLA | A sửa ID trong URL để yêu cầu hồ sơ B | Từ chối, kể cả khi A biết ID hợp lệ |
-| Tenant isolation | Dùng token tenant X nhưng yêu cầu ID tenant Y | Không được đọc/sửa; không rò dữ liệu qua field hoặc metadata |
-| Field-level authorization | Tài khoản hỗ trợ yêu cầu số định danh đầy đủ | Không có bản rõ nếu chức năng chỉ được xem phần đã che |
-| Bulk endpoint | Gửi nhiều ID, có cả ID của người khác | Không được trả bản ghi bị cấm; xử lý lỗi và số lượng theo chính sách |
-| Export endpoint | Yêu cầu tải toàn bộ hồ sơ | Kiểm tra quyền **xuất** riêng, không suy ra từ quyền xem từng bản ghi |
-| Quyền vừa bị thu hồi | Thực hiện lại request/stream bằng quyền cũ | Từ chối lần truy cập mới; xử lý stream theo chính sách thu hồi |
+| Unauthenticated | Call endpoint requiring login | 401 or system standard response; contains no personal data |
+| Invalid/expired token | Call with invalid token | Returns no data; rejects revoked tokens |
+| IDOR/BOLA | A alters URL ID to request B's profile | Denied, even if A knows a valid ID |
+| Tenant isolation | Use Tenant X token requesting Tenant Y ID | Cannot read/write; zero leak via fields or metadata |
+| Field-level authorization | Support account requests full national ID | No plaintext if function permits masked view only |
+| Bulk endpoint | Submit multiple IDs including someone else's ID | Never return forbidden records; handle errors and counts per policy |
+| Export endpoint | Request download of full profiles | Enforce separate **export** permission, not inferred from single-record view |
+| Newly revoked permission | Retry request/stream using old permission | Deny new access; handle active streams per revocation policy |
 
-**403 hay 404?** Cả hai có thể hợp lý tùy hợp đồng API. Điều quan trọng là không cho người không được phép suy ra người/hồ sơ có tồn tại thông qua thông báo lỗi, nội dung khác biệt hoặc các metadata không cần thiết. Tránh kết luận an toàn chỉ vì mã trạng thái là 404 nếu phần body đã chứa tên khách hàng.
+**403 or 404?** Either can be appropriate depending on the API contract. What matters is preventing unauthorized users from inferring whether a person/record exists through error messages, differing payloads, or unnecessary metadata. Avoid assuming 404 is safe if the body still echoes the customer's name.
 
-### 5.2. Không tin tham số mục đích do client tự khai
+### 5.2. Do Not Trust Client-Declared Purpose Parameters
 
-Ví dụ endpoint chấp nhận header **X-Processing-Purpose: medical-care**. Nếu server chỉ kiểm tra header tồn tại, bất kỳ client nào cũng có thể tự gắn mục đích để vượt chính sách. Kiểm thử phải cố ý gửi **mục đích hợp lệ về cú pháp nhưng không tương thích với danh tính, quyền hoặc workflow**.
+Suppose an endpoint accepts `X-Processing-Purpose: medical-care`. If the server checks only that the header is present, any client can attach that purpose to bypass policy. Tests must intentionally send **syntactically valid purposes incompatible with identity, permissions, or workflow**.
 
-Một yêu cầu chỉ hợp lệ khi hệ thống đối chiếu mục đích với quyền được cấp, ngữ cảnh nghiệp vụ và chính sách hiện hành. Token của service cũng cần giới hạn quyền và đối tượng; mutual TLS hoặc OAuth không tự động chứng minh service có quyền đọc mọi trường dữ liệu.
+A request is valid only when the system cross-checks purpose against granted permissions, business context, and active policy. Service tokens also need scope and audience limits; mutual TLS or OAuth does not automatically prove a service can read every data field.
 
-### 5.3. Kiểm thử thời điểm thay đổi quyền
+### 5.3. Testing Permission Changes Over Time
 
-Quyền có thể thay đổi sau khi session hoặc URL tải file đã được tạo. Thử:
+Permissions can change after a session or file download URL is created. Test:
 
-1. Cấp quyền hỗ trợ truy cập hồ sơ A.
-2. Khởi tạo request phân trang hoặc tải file có thời hạn.
-3. Thu hồi quyền hoặc chuyển hồ sơ cho nhóm khác.
-4. Gọi lại endpoint, tải lại artifact và kiểm tra event đang đợi trong queue.
+1. Grant support access to profile A.
+2. Initiate a paginated request or timed file download.
+3. Revoke permission or reassign the profile to another team.
+4. Re-call the endpoint, re-fetch the artifact, and inspect queued events.
 
-Kỳ vọng phụ thuộc chính sách thu hồi: request mới phải kiểm tra quyền hiện hành; URL tải, stream dài và tác vụ đang chạy phải có giới hạn thời hạn, cơ chế hủy hoặc hành vi đã được chấp nhận và ghi rõ. Không được mặc định thu hồi quyền ở service A sẽ lập tức hủy mọi bản sao đã xuất khỏi service B.
+Expectations depend on revocation policy: new requests must check active permissions; download URLs, long-lived streams, and in-flight tasks must have expirations, cancellation mechanisms, or documented approved behavior. Never assume revoking permission in Service A immediately wipes copies already exported to Service B.
 
-## 6. Kiểm thử tối thiểu hóa dữ liệu trong request và response
+## 6. Testing Data Minimization in Requests and Responses
 
-### 6.1. Thiết kế hợp đồng phản hồi an toàn
+### 6.1. Designing Safe Response Contracts
 
-Ví dụ bệnh nhân tra cứu thông tin cuộc hẹn:
+Example of a patient looking up appointment details:
 
 ~~~http
 GET /v1/appointments/apt_901 HTTP/1.1
-Authorization: Bearer <token-giả-lập>
+Authorization: Bearer <synthetic-token>
 Accept: application/json
 ~~~
 
-Một phản hồi đáp ứng nhu cầu giao diện có thể là:
+A response meeting UI needs might be:
 
 ~~~json
 {
   "id": "apt_901",
   "startsAt": "2026-12-05T09:00:00+07:00",
   "status": "confirmed",
-  "clinicName": "Phòng khám A",
+  "clinicName": "Clinic A",
   "contactMasked": "******4567"
 }
 ~~~
 
-Response **không mặc nhiên cần** trường hồ sơ sức khỏe, số định danh đầy đủ, ghi chú nội bộ, email nhân viên hay khóa ngoại có thể lần ra dữ liệu khác. Kiểm thử không chỉ kiểm tra các trường cần có mà phải **assert các trường cấm không xuất hiện**.
+The response **does not by default need** health record fields, full ID numbers, internal notes, staff emails, or foreign keys traceable to other data. Tests must check not only required fields, but **assert forbidden fields do not appear**.
 
-| Trường hợp | Bài kiểm thử | Rủi ro được phát hiện |
+| Case | Test | Risk Detected |
 |---|---|---|
-| DTO chứa quá nhiều trường | So sánh response với allowlist theo vai trò | Overfetching; lộ thuộc tính ngoài hợp đồng |
-| API cho phép chọn trường | Thử thêm tham số fields=internalNotes,healthDetails | Bỏ qua giới hạn field-level |
-| Nested relation | Gọi include=patient,doctor,history | Lộ dữ liệu qua đối tượng lồng nhau |
-| Pagination | Gọi trang cuối, bộ lọc khác tenant hoặc sort theo trường nhạy cảm | Rò danh tính qua danh sách, count hoặc cursor |
-| Search | Thử truy vấn theo email/số điện thoại không thuộc quyền | Enumeration hoặc tiết lộ người có tồn tại |
-| API schema mới | Thêm trường vào model backend | Serialization vô tình đưa trường nhạy cảm ra response |
+| DTO contains too many fields | Compare response against per-role allowlist | Overfetching; exposing out-of-contract attributes |
+| API supports field selection | Try adding `fields=internalNotes,healthDetails` | Bypassing field-level restrictions |
+| Nested relations | Call `include=patient,doctor,history` | Data leaks through nested objects |
+| Pagination | Call last page, cross-tenant filter, or sort by sensitive field | Identity leaks via lists, counts, or cursors |
+| Search | Query by unauthorized email/phone | Enumeration or confirming existence of individuals |
+| New API schema | Add field to backend model | Serialization accidentally exposing sensitive fields in responses |
 
-**Allowlist rõ ràng** theo nhóm caller thường an toàn hơn cơ chế serialize toàn bộ entity rồi loại một vài trường bằng blacklist. Khi thay đổi hợp đồng, kiểm thử contract cần chặn trường nhạy cảm mới được xuất ra ngoài mà chưa đánh giá.
+**Explicit allowlists** per caller group are safer than serializing whole entities and stripping a few fields via blocklists. When contracts change, contract tests should block unassessed sensitive fields from exposure.
 
-### 6.2. Tối thiểu hóa đầu vào và chống mass assignment
+### 6.2. Input Minimization and Preventing Mass Assignment
 
-Endpoint cập nhật hồ sơ có thể chỉ cho người dùng đổi **displayName** và **notificationPreference**, nhưng bộ giải mã JSON lại nhận mọi thuộc tính của entity. Gửi một payload thêm các trường như **role, tenantId, patientRiskFlag, consentStatus, verificationLevel** để xác minh chúng bị từ chối hoặc bị bỏ qua theo hợp đồng, đồng thời **không làm thay đổi dữ liệu nền**.
+A profile update endpoint may intend users to edit only `displayName` and `notificationPreference`, yet the JSON binder accepts every entity property. Send a payload adding fields like **role, tenantId, patientRiskFlag, consentStatus, verificationLevel** to verify they are rejected or ignored per contract and **do not alter underlying data**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
-  "displayName": "Người dùng thử nghiệm",
+  "displayName": "Test User",
   "role": "admin",
   "tenantId": "tenant_other",
   "marketingConsent": true
 }
 ~~~
 
-Kết quả an toàn không chỉ là trả HTTP 400/403; cần **đọc lại hồ sơ** để khẳng định quyền, tenant và lựa chọn quyền riêng tư không bị thay đổi. Với endpoint tạo dữ liệu, thử thêm trường không cần thiết hoặc bản ghi chứa thông tin người khác để xác minh hệ thống không lưu thừa chỉ vì client gửi.
+A safe result is not merely returning HTTP 400/403; **re-read the profile** to confirm permissions, tenant, and privacy preferences stayed untouched. On creation endpoints, try submitting extra fields or records containing another user's info to verify the system does not store excess data merely because the client sent it.
 
-### 6.3. Chống rò rỉ qua kênh ngoài body
+### 6.3. Preventing Leaks Through Non-Body Channels
 
-Đọc thêm **header, URL, redirect, file name, response metadata, log và cache**. Ví dụ:
+Also inspect **headers, URLs, redirects, file names, response metadata, logs, and caches**. For example:
 
-- **Location** hoặc **Content-Disposition** chứa họ tên hoặc số định danh.
-- Query string chứa email, số điện thoại, token truy cập; có thể lưu ở proxy, lịch sử trình duyệt và công cụ theo dõi.
-- **Link**/cursor phân trang hoặc tổng số bản ghi gợi ý danh tính không thuộc quyền.
-- Error message chứa câu SQL, giá trị đầu vào, nội dung hồ sơ hoặc thông tin người dùng khác.
-- Cache chung trả dữ liệu người A cho người B do khóa cache thiếu tenant/danh tính/quyền.
+- `Location` or `Content-Disposition` containing full names or ID numbers.
+- Query strings containing emails, phone numbers, or access tokens—which can be saved in proxies, browser history, and tracking tools.
+- Pagination `Link`/cursors or total counts hinting at unauthorized identities.
+- Error messages containing SQL queries, input values, profile contents, or another user's info.
+- Shared caches serving User A's data to User B because cache keys omit tenant/identity/permission.
 
-Với phản hồi chứa dữ liệu cá nhân nhạy cảm, **Cache-Control: no-store** thường là lựa chọn an toàn; cân nhắc chính sách cache chính xác theo tính năng. Chỉ đặt **Vary: Authorization** không đủ bảo đảm an toàn nếu hệ thống CDN/proxy vẫn cấu hình cache chung sai. Kiểm thử phải quan sát response thực tế khi đổi người gọi và tenant.
+For responses carrying sensitive personal data, `Cache-Control: no-store` is usually safest; tailor caching policies per feature. Setting `Vary: Authorization` alone is insufficient if CDNs/proxies misconfigure shared caching. Tests must observe live responses while varying caller and tenant.
 
-## 7. Kiểm thử giới hạn mục đích, đồng ý, phản đối và rút lại đồng ý
+## 7. Testing Purpose Limitation, Consent, Objection, and Withdrawal
 
-Một người đồng ý nhận thông báo lịch khám **không đồng nghĩa** đồng ý gửi hành vi khám tới hệ thống quảng cáo. Với endpoint có side effect, bài test phải kiểm tra mục đích xử lý và các luồng gửi ra.
+Consenting to appointment reminders **does not equal** consenting to send visit behavior to ad systems. For endpoints with side effects, tests must inspect processing purposes and outbound streams.
 
-### 7.1. Ma trận trạng thái quyền riêng tư
+### 7.1. Privacy State Matrix
 
-| Trạng thái giả định | Hành động | Kết quả mong đợi theo chính sách |
+| Hypothetical State | Action | Expected Result per Policy |
 |---|---|---|
-| Chưa có lựa chọn cho analytics cần đồng ý | Gọi endpoint tạo sự kiện analytics | Không gửi sự kiện analytics cần đồng ý |
-| Đã cho phép analytics | Gọi trong phạm vi mục đích đã công bố | Có thể xử lý các trường/sự kiện được phép, không kéo thêm dữ liệu |
-| Rút lại đồng ý analytics | Gọi lại cùng hành động | Dừng các sự kiện mới thuộc mục đích bị rút lại |
-| Phản đối tiếp thị có hiệu lực | Hoàn tất giao dịch hoặc tạo lịch | Tính năng giao dịch có thể tiếp tục theo căn cứ phù hợp; không gửi event tiếp thị trái lựa chọn |
-| Có yêu cầu phản đối đang được đánh giá | Kích hoạt xử lý phụ thuộc mục đích bị phản đối | Áp chính sách hạn chế/tạm ngừng thích hợp trong lúc chờ quyết định |
-| Hồ sơ có yêu cầu xóa đủ điều kiện | Gọi API xuất/đồng bộ dữ liệu | Không phát sinh bản sao mới trái quy trình xóa và chính sách hiện hành |
+| No choice made for consent-based analytics | Call endpoint triggering analytics event | Do not emit analytics event requiring consent |
+| Analytics permitted | Call within disclosed purpose scope | May process allowed fields/events without pulling extra data |
+| Analytics consent withdrawn | Repeat the same action | Halt new events under withdrawn purpose |
+| Active marketing objection | Complete transaction or book appointment | Transaction workflow may proceed under valid basis; emit no marketing events violating choice |
+| Objection request under review | Trigger processing dependent on objected purpose | Apply appropriate restriction/pause while awaiting decision |
+| Profile has eligible deletion request | Call data export/sync API | Do not spawn new copies violating deletion flow and active policy |
 
-**Phản đối**, **rút đồng ý** và **từ chối từ đầu** không đồng nhất. Phạm vi xử lý phải phản ánh quyền của chủ thể, căn cứ xử lý và pháp luật áp dụng. Đừng viết test giả định mọi sự kiện bắt buộc dừng nếu chúng phục vụ một mục đích thiết yếu hợp lệ khác; đồng thời không dùng lý do “thiết yếu” để giữ lại luồng quảng cáo.
+**Objection**, **consent withdrawal**, and **initial opt-out** are not identical. Processing scope must reflect subject rights, legal basis, and applicable law. Do not write tests assuming every event must stop if it serves another valid essential purpose; equally, never cite "essential" to preserve advertising pipelines.
 
-### 7.2. Kiểm tra toàn đường xử lý
+### 7.2. Testing the Full Processing Path
 
-1. Đặt preference marketing của người A ở trạng thái chặn.
-2. Gọi endpoint **POST /v1/appointments** tạo lịch mới bằng tài khoản A.
-3. Xác minh lịch được tạo bình thường nếu chức năng vận hành vẫn hợp lệ.
-4. Kiểm tra event broker, worker hàng đợi và kênh API đối tác: không có sự kiện marketing bị chặn của A.
-5. Đổi preference tại thời điểm worker chuẩn bị gửi; kiểm tra worker **đọc lại trạng thái hiện hành** theo chính sách.
-6. Xác minh audit chỉ chứa thông tin cần chứng minh quyết định, không ghi toàn bộ dữ liệu bệnh nhân.
+1. Set User A's marketing preference to blocked.
+2. Call `POST /v1/appointments` to book a new appointment under Account A.
+3. Verify the booking succeeds normally if operational functionality remains valid.
+4. Inspect the event broker, queue workers, and partner API channels: no blocked marketing event exists for A.
+5. Flip the preference just as the worker prepares to send; verify the worker **re-reads current status** per policy.
+6. Verify audits hold only metadata needed to prove the decision, not full patient data.
 
-Điểm dễ bỏ sót là **server-side tracking**: browser không phát pixel nhưng backend vẫn gửi sự kiện cho nhà cung cấp. Một test UI thuần túy sẽ không thấy được lỗ hổng này.
+An easily missed flaw is **server-side tracking**: the browser fires no pixels, yet the backend still pushes events to a vendor. Pure UI tests miss this gap entirely.
 
-## 8. Kiểm thử quyền của chủ thể dữ liệu
+## 8. Testing Data Subject Rights
 
-Đối với endpoint giúp người dùng xem, sửa, tải bản sao, yêu cầu xóa hoặc hạn chế xử lý dữ liệu, kiểm thử cần xét cả **đúng người yêu cầu**, **đúng phạm vi dữ liệu** và **vòng đời dữ liệu sau khi thực thi**.
+For endpoints enabling users to view, rectify, download copies, request deletion, or restrict processing of data, testing must cover **the right requester**, **the right data scope**, and **post-execution data lifecycle**.
 
-| Nghiệp vụ | Ca kiểm thử | Kỳ vọng |
+| Workflow | Test Case | Expectation |
 |---|---|---|
-| Truy cập dữ liệu | A yêu cầu thông tin của chính mình | Cung cấp đúng phạm vi, qua kênh xác thực phù hợp |
-| Truy cập của người khác | A thay subjectId thành B | Từ chối; tránh enumeration qua lỗi/metadata |
-| Chỉnh sửa | A sửa thông tin liên hệ của mình | Chỉ trường được phép thay đổi; các bản sao và chỉ mục liên quan được cập nhật theo chính sách |
-| Xuất bản sao | A yêu cầu export dữ liệu cá nhân | Kiểm soát danh tính mạnh theo rủi ro, giới hạn nội dung, thời hạn URL và người nhận |
-| Yêu cầu xóa | A gửi yêu cầu đủ điều kiện | Ghi nhận và thực hiện theo quy trình, không tuyên bố hoàn tất trước khi có bằng chứng |
-| Rút lại đồng ý | A rút đồng ý qua API | Chặn xử lý tương lai theo phạm vi; xử lý dữ liệu cũ theo chính sách |
-| Xóa dữ liệu ở nơi khác | Có cache, queue, BI, đối tác, backup | Truy vết tác động và cơ chế xử lý có thời hạn/phê duyệt cho từng nơi |
+| Data access | A requests own information | Delivered in exact scope over appropriately authenticated channel |
+| Another person's data | A swaps `subjectId` to B | Denied; avoid enumeration via errors/metadata |
+| Rectification | A updates own contact info | Only permitted fields change; related copies and indexes update per policy |
+| Export copy | A requests personal data export | Strong risk-appropriate identity checks, bounded contents, timed URLs, recipient limits |
+| Deletion request | A submits eligible request | Logged and executed per workflow; never declare complete before evidence exists |
+| Consent withdrawal | A withdraws consent via API | Blocks future processing in scope; handles historical data per policy |
+| Data stored elsewhere | Caches, queues, BI, partners, backups exist | Trace impact and time-bound/approved handling mechanisms per location |
 
-Không nên dùng endpoint **DELETE /users/{id}** làm bằng chứng duy nhất rằng toàn bộ dữ liệu đã bị xóa. Có thể cần job bất đồng bộ, giới hạn giữ dữ liệu vì nghĩa vụ phù hợp, dọn index/cache, yêu cầu đối tác xử lý, và cơ chế chứng minh tiến độ.
+Never treat `DELETE /users/{id}` alone as proof all data was deleted. Asynchronous jobs, retention holds under valid obligations, index/cache cleanup, partner coordination, and progress tracking may all be required.
 
-### 8.1. Bất đồng bộ và trạng thái trung thực
+### 8.1. Asynchrony and Honest Status Reporting
 
-Ví dụ một endpoint nhận yêu cầu xóa trả **202 Accepted** và **requestId**:
+For example, a deletion request endpoint returns **202 Accepted** and a **requestId**:
 
 ~~~json
 {
@@ -270,79 +270,79 @@ Ví dụ một endpoint nhận yêu cầu xóa trả **202 Accepted** và **requ
 }
 ~~~
 
-Kiểm thử cần phân biệt **đã tiếp nhận**, **đang xử lý**, **hoàn tất**, **hoàn tất một phần** và **cần xem xét ngoại lệ**. Truy vấn trạng thái phải xác thực đúng chủ thể hoặc người được ủy quyền; mã request không được là chìa khóa truy cập công khai không kiểm soát.
+Tests must distinguish **accepted**, **in_progress**, **completed**, **partially_completed**, and **exception_review**. Status queries must authenticate the proper subject or authorized representative; request IDs must never act as unauthenticated public access keys.
 
-Nếu hệ thống trả trạng thái hoàn tất, cần kiểm tra bằng chứng phù hợp tại các vùng lưu thuộc phạm vi và việc không phát sinh bản sao mới sau xóa. Không lấy việc “không tìm thấy trong UI” làm bằng chứng toàn hệ thống đã xóa.
+If the system reports `completed`, verify evidence across in-scope storage locations and verify no new copies spawn after deletion. Never equate "not found in the UI" with system-wide deletion.
 
-## 9. Kiểm thử log, tracing, audit và thông báo lỗi
+## 9. Testing Logs, Tracing, Audits, and Error Messages
 
-Log có thể trở thành nơi chứa bản rõ ngoài ý muốn. Phát hiện lỗi privacy ở endpoint phải đi kèm xem hệ thống **ghi lại gì** khi request thành công, thất bại hoặc bị từ chối.
+Logs can become unintended plaintext stores. Endpoint privacy testing must check what the system **records** when requests succeed, fail, or are denied.
 
-### 9.1. Những nơi cần quan sát
+### 9.1. Places to Inspect
 
-- Access log của gateway/reverse proxy và WAF.
-- Log ứng dụng, exception handler, HTTP request/response debugging.
-- Distributed tracing, span attribute, baggage và APM.
-- Audit trail cho truy cập dữ liệu cá nhân và thay đổi lựa chọn.
-- Message broker, dead-letter queue, retry log.
-- Alerting, báo cáo, dashboard, công cụ hỗ trợ khách hàng và error tracking.
+- Gateway/reverse proxy and WAF access logs.
+- Application logs, exception handlers, HTTP request/response debugging.
+- Distributed tracing, span attributes, baggage, and APM.
+- Audit trails for personal data access and preference changes.
+- Message brokers, dead-letter queues, retry logs.
+- Alerting, reports, dashboards, customer support tools, and error tracking.
 
-Không nên log toàn bộ body hoặc header **Authorization** chỉ để dễ debug. Nếu cần liên kết sự kiện, dùng request ID, actor/tenant reference được bảo vệ, mã mục đích, loại sự kiện và kết quả kiểm tra quyền. Những trường đó vẫn có thể là dữ liệu cá nhân nên phải có quyền truy cập, thời hạn lưu và cơ chế xóa/giảm định danh phù hợp.
+Never log full bodies or `Authorization` headers just for easier debugging. To correlate events, log request IDs, protected actor/tenant references, purpose codes, event types, and authorization outcomes. Even those fields can constitute personal data and require access controls, retention limits, and deletion/de-identification mechanisms.
 
-### 9.2. Bộ ca kiểm thử cho log
+### 9.2. Log Test Suite
 
-| Ca | Cách tạo tình huống | Điều cần xác minh |
+| Case | How to Trigger | What to Verify |
 |---|---|---|
-| 400 với dữ liệu nhạy cảm | Gửi payload sai định dạng có chuỗi canary giả | Log/error không chứa giá trị canary trong trường nhạy cảm |
-| 401/403 | Dùng token sai, hết hạn hoặc không có quyền | Không ghi token hoặc thông tin hồ sơ được yêu cầu |
-| 500/timeout | Kích hoạt lỗi kiểm soát trong môi trường thử nghiệm | Stack trace không trả nội bộ nhạy cảm cho client; log được lọc |
-| Tracing giữa service | Gọi chuỗi A → B → C | Span không chép email, số điện thoại, raw URL nhạy cảm hay payload |
-| Retry/queue failure | Tạo sự kiện bị từ chối rồi retry | Dead-letter queue không giữ payload vượt chính sách |
-| Audit cho quyền của chủ thể | Gửi yêu cầu truy cập/xóa | Có metadata tối thiểu để giải trình, không tạo kho dữ liệu thô mới |
+| 400 with sensitive data | Send malformed payload with synthetic canary strings | Logs/errors contain no canary values in sensitive fields |
+| 401/403 | Use wrong, expired, or unauthorized token | Does not log tokens or requested profile details |
+| 500/timeout | Trigger controlled fault in test environment | Stack traces omit internal sensitive info to clients; logs filtered |
+| Cross-service tracing | Call chain A → B → C | Spans never copy emails, phone numbers, sensitive raw URLs, or payloads |
+| Retry/queue failure | Create rejected event then retry | Dead-letter queues do not hold payloads past policy |
+| Subject rights audit | Submit access/deletion request | Minimal metadata exists for accountability without creating new raw data stores |
 
-**Canary** ở đây là chuỗi thử nghiệm không thuộc cá nhân thật, chẳng hạn một email giả trong tên miền dành cho kiểm thử. Chỉ sử dụng trong môi trường có quyền và có kế hoạch xóa test data; không chủ ý phát tán payload nhạy cảm qua hệ thống sản xuất.
+**Canary** here means a test string belonging to no real person, such as a fake email in a test domain. Use only in authorized environments with a test-data cleanup plan; never deliberately spray sensitive payloads through production systems.
 
-## 10. Kiểm thử cache, phân trang, tìm kiếm và suy luận dữ liệu
+## 10. Testing Caches, Pagination, Search, and Inference
 
-Rò rỉ privacy không nhất thiết xảy ra qua trường dữ liệu trực tiếp; các dấu hiệu phụ cũng có thể tiết lộ thông tin.
+Privacy leaks do not require direct data fields; subtle side signals can still disclose information.
 
-### 10.1. Cache nhiều tenant và nhiều vai trò
+### 10.1. Multi-Tenant and Multi-Role Caching
 
-Kịch bản kiểm thử:
+Test scenario:
 
-1. A truy cập **GET /v1/appointments/apt_901**, phản hồi được phục vụ qua các lớp cache có cấu hình hiện tại.
-2. B thuộc tenant khác gửi chính URL hoặc endpoint có cùng khóa cache tiềm năng.
-3. Một nhân viên hỗ trợ với quyền khác yêu cầu bản ghi đó.
-4. So sánh nội dung, header cache, ETag và thời gian tồn tại của dữ liệu sau thay đổi quyền.
+1. A accesses `GET /v1/appointments/apt_901`; the response passes through configured cache layers.
+2. B from another tenant sends the exact URL or an endpoint sharing a potential cache key.
+3. A support agent with different permissions requests that record.
+4. Compare payloads, cache headers, ETags, and data persistence after permission changes.
 
-Kỳ vọng: không có chuyện B hoặc nhân viên quyền thấp nhận dữ liệu của A chỉ vì cache dùng khóa thiếu tenant, identity, purpose hoặc authorization context. Với endpoint nhạy cảm, cân nhắc **no-store**; những trường hợp vẫn cache phải có thiết kế và test cụ thể.
+Expectation: B or a lower-privilege agent never receives A's data due to cache keys missing tenant, identity, purpose, or authorization context. For sensitive endpoints, consider `no-store`; where caching remains enabled, design and test keys explicitly.
 
-### 10.2. Enumeration và rò rỉ qua metadata
+### 10.2. Enumeration and Metadata Leaks
 
-Thử những tình huống:
+Test these scenarios:
 
-- Tìm kiếm theo tiền tố tên, số điện thoại hoặc email để xác định một cá nhân có trong hệ thống hay không.
-- Gửi nhiều ID liên tiếp và so sánh 403/404, nội dung lỗi, độ dài phản hồi và count.
-- Thử **sort**, **filter**, **aggregate**, **facets** hoặc tổng số kết quả trên tập dữ liệu không thuộc quyền.
-- Thử cursor phân trang chứa thông tin người dùng, ID tuần tự hoặc điều kiện truy vấn chưa được bảo vệ.
-- Lặp lại truy vấn với một bản ghi thêm/bớt để suy luận sự có mặt của người thuộc nhóm nhỏ.
+- Searching by name, phone, or email prefix to determine if someone exists in the system.
+- Sending sequential IDs and comparing 403/404 statuses, error text, response lengths, and counts.
+- Trying **sort**, **filter**, **aggregate**, **facets**, or total counts across unauthorized datasets.
+- Inspecting pagination cursors for user data, sequential IDs, or unprotected query predicates.
+- Repeating queries while adding/removing one record to infer attributes of small-group members.
 
-Biện pháp có thể là kiểm soát truy vấn theo quyền ở **nguồn dữ liệu**, giới hạn trường lọc/sắp xếp, không trả số đếm nhạy cảm khi không cần, tối thiểu hóa kết quả và đánh giá rủi ro suy luận. Rate limit chỉ hỗ trợ; không sửa được một endpoint vốn cho phép tìm kiếm dữ liệu của người khác.
+Mitigations include enforcing query permissions at the **data source**, restricting filter/sort fields, omitting sensitive counts when unneeded, minimizing results, and assessing inference risk. Rate limiting only helps; it cannot fix an endpoint fundamentally allowing searches across other people's data.
 
-## 11. Kiểm thử đặc thù cho REST, GraphQL, gRPC và luồng sự kiện
+## 11. Technology-Specific Testing: REST, GraphQL, gRPC, and Event Streams
 
-| Công nghệ | Điểm dễ bỏ sót | Ví dụ cần thử |
+| Technology | Easily Missed Point | Example to Test |
 |---|---|---|
-| REST | Serialization, query param, nested resource, PATCH/PUT | Overfetching, mass assignment, đổi ID trong URL |
-| GraphQL | Nested resolver, aliases, fragments, query theo chiều sâu | Field nhạy cảm bị lấy qua resolver con dù resolver cha đã kiểm tra quyền |
-| gRPC | Protobuf field, metadata, streaming call, quyền service | Trường mới xuất hiện trong message, stream tiếp tục sau thu hồi quyền |
-| WebSocket/SSE | Phiên dài, subscribe theo topic hoặc room | Người dùng đã mất quyền vẫn nhận event của đối tượng khác |
-| Webhook | Bên nhận, chữ ký, retry, payload mở rộng | Thêm thuộc tính nhạy cảm không cần, gửi lại sau rút đồng ý |
-| Event broker | Consumer mới, DLQ, schema tiến hóa, replay | Tái phát event cũ cho mục đích không còn hợp lệ |
+| REST | Serialization, query params, nested resources, PATCH/PUT | Overfetching, mass assignment, swapping URL IDs |
+| GraphQL | Nested resolvers, aliases, fragments, deep queries | Sensitive fields fetched via child resolver even when parent resolver checked permissions |
+| gRPC | Protobuf fields, metadata, streaming calls, service perms | New fields appearing in messages; streams continuing after permission revocation |
+| WebSocket/SSE | Long-lived sessions, topic or room subscriptions | User losing permissions still receives another object's events |
+| Webhooks | Recipients, signatures, retries, expanded payloads | Adding unneeded sensitive attributes; resending after consent withdrawal |
+| Event brokers | New consumers, DLQs, schema evolution, replays | Replaying old events for a purpose no longer valid |
 
-### 11.1. GraphQL: quyền phải áp đến field và resolver
+### 11.1. GraphQL: Permissions Must Reach Fields and Resolvers
 
-Nếu GraphQL cho phép truy vấn một đối tượng được cấp quyền nhưng có nested field lấy từ dịch vụ khác, test phải gọi chính nested field đó với actor quyền thấp. Ví dụ:
+If GraphQL lets callers query an authorized object with nested fields fetched from another service, tests must request that exact nested field with a low-privilege actor. For example:
 
 ~~~graphql
 query {
@@ -358,19 +358,19 @@ query {
 }
 ~~~
 
-Kỳ vọng: resolver kiểm soát quyền từng trường theo chính sách; không để lộ phone hay sensitiveNotes vì route cha hợp lệ. Thử aliases và fragments để đảm bảo giới hạn field không chỉ dựa vào kiểm tra chuỗi truy vấn đơn giản. Query complexity/depth limit cũng cần bảo đảm an toàn vận hành, nhưng **không thay thế** field-level authorization.
+Expectation: resolvers enforce field-level permissions per policy; never expose `phone` or `sensitiveNotes` just because the parent route succeeded. Test aliases and fragments to ensure field restrictions do not rely on naive query string checks. Query complexity/depth limits are needed for operational safety, yet **do not replace** field-level authorization.
 
-### 11.2. gRPC, streaming và WebSocket
+### 11.2. gRPC, Streaming, and WebSockets
 
-Với stream chạy lâu, quyền có thể bị thu hồi trong lúc kết nối vẫn mở. Kiểm thử cần định nghĩa rõ: xác thực khi kết nối, phân quyền khi subscribe, cách đánh giá lại quyền và cách dừng gửi event sau khi chính sách thay đổi. Phải kiểm tra cả dữ liệu tồn trong buffer được gửi trễ và cơ chế reconnect bằng thông tin phiên cũ.
+For long-lived streams, permissions may be revoked while the connection stays open. Tests must verify: auth on connect, authorization on subscribe, periodic/event-driven re-evaluation, and halting events after policy changes. Check buffered data sent late and reconnect attempts using stale session credentials.
 
-### 11.3. Sự kiện và webhook phải giảm dữ liệu
+### 11.3. Events and Webhooks Must Minimize Data
 
-Một sự kiện kiểu **AppointmentCreated** chỉ cần ID lịch, tenant reference và loại sự kiện cho nhiều consumer. Việc phát toàn bộ hồ sơ bệnh nhân vào topic dùng chung có thể khiến consumer không liên quan nắm dữ liệu nhạy cảm. Hãy test **schema event**, quyền subscriber, retry, dead-letter queue, lịch retention và hành vi replay khi có thay đổi quyền/mục đích.
+An event like `AppointmentCreated` typically needs only appointment ID, tenant reference, and event type for most consumers. Publishing the entire patient profile to a shared topic hands sensitive data to unrelated consumers. Test **event schemas**, subscriber permissions, retries, dead-letter queues, retention schedules, and replay behavior under permission/purpose changes.
 
-## 12. Tự động hóa kiểm thử bằng ma trận quyền và hợp đồng
+## 12. Automating Tests With Permission Matrices and Contracts
 
-Một bộ kiểm thử hiệu quả cần dựa trên **fixtures giả lập**, kỳ vọng quyền được xác định độc lập với code thực thi, và kiểm tra cả dữ liệu bị cấm. Dưới đây là ví dụ Python dùng **pytest + httpx** trong môi trường test. Các biến môi trường chỉ chứa địa chỉ test, token test và ID dữ liệu giả; chúng phải được pipeline cấp an toàn. Endpoint, fixture và hợp đồng response bên dưới là **giả định**, cần điều chỉnh cho sản phẩm thật.
+An effective test suite relies on **synthetic fixtures**, expected permissions defined independently of production code, and checks for forbidden data. Below is a Python example using **pytest + httpx** in a test environment. Environment variables hold only test URLs, test tokens, and synthetic data IDs supplied securely by the pipeline. Endpoints, fixtures, and contracts below are **hypothetical** and must be adapted to real products.
 
 ~~~python
 import os
@@ -381,7 +381,7 @@ import pytest
 BASE_URL = os.environ["TEST_API_URL"].rstrip("/")
 TOKEN_A = os.environ["TEST_TOKEN_A"]      # user A, tenant A
 TOKEN_B = os.environ["TEST_TOKEN_B"]      # user B, tenant B
-OWN_APPOINTMENT = "apt_qa_owner_a"        # fixture thuộc A
+OWN_APPOINTMENT = "apt_qa_owner_a"        # fixture owned by A
 ALLOWED_FIELDS = {
     "id", "startsAt", "status", "clinicName", "contactMasked"
 }
@@ -407,14 +407,14 @@ def test_owner_receives_only_allowed_fields():
     assert set(data).issubset(ALLOWED_FIELDS)
     assert not FORBIDDEN_FIELDS.intersection(data)
     assert data["id"] == OWN_APPOINTMENT
-    # Yêu cầu này áp cho endpoint nhạy cảm theo hợp đồng giả định.
+    # Required for sensitive endpoints under the hypothetical contract.
     assert "no-store" in response.headers.get("cache-control", "").lower()
 
 
 def test_other_tenant_cannot_read_appointment():
     response = get_appointment(TOKEN_B, OWN_APPOINTMENT)
     assert response.status_code in (403, 404)
-    # Canary là giá trị giả có trong fixture, tuyệt đối không dùng dữ liệu thật.
+    # Canary is a synthetic fixture value; never use real data.
     assert "qa-contact-4567" not in response.text
     assert "sensitiveNotes" not in response.text
 
@@ -426,163 +426,163 @@ def test_forbidden_fields_not_exposed(forbidden_field):
     assert forbidden_field not in response.json()
 ~~~
 
-**Giới hạn ví dụ:** kiểm tra \`set(data)\` chỉ bắt trường ngoài allowlist ở cấp cao nhất; cần **schema validation đệ quy** với object lồng nhau và array. Kiểm thử một chuỗi canary không thay thế việc kiểm tra toàn bộ dữ liệu hoặc log. Trong thực tế, phải bổ sung role khác, thay đổi quan hệ quyền, tìm kiếm, bulk/export, lỗi, side effect và chính sách lựa chọn. Không dùng token sản xuất hoặc người thật làm fixture.
+**Example limitations:** checking `set(data)` inspects only top-level keys outside the allowlist; **recursive schema validation** is needed for nested objects and arrays. Checking one canary string does not replace comprehensive data or log checks. In practice, add roles, permission relationship changes, search, bulk/export, errors, side effects, and preference policies. Never use production tokens or real people as fixtures.
 
-### 12.1. Kiểm thử contract và thay đổi schema
+### 12.1. Contract and Schema-Change Testing
 
-Đặt trong CI các kiểm tra như:
+Add CI checks such as:
 
-- Endpoint chỉ trả trường nằm trong schema được duyệt cho từng vai trò/phạm vi.
-- **Trường mới** trên response, event, protobuf hoặc GraphQL phải được phân loại trước khi công bố.
-- Mỗi field có nguồn, mục đích, người được nhận và quy tắc che phù hợp.
-- Token của test actor quyền thấp **không** thấy trường nhạy cảm ngay cả khi gọi nested/bulk endpoint.
-- Không có dữ liệu cá nhân trong response lỗi hoặc chuỗi log dùng để debug.
+- Endpoints return only fields in the approved schema for each role/scope.
+- **New fields** on responses, events, protobufs, or GraphQL must be classified before release.
+- Every field has an appropriate source, purpose, allowed recipients, and masking rule.
+- Low-privilege test actor tokens **never** see sensitive fields even via nested/bulk endpoints.
+- No personal data appears in error responses or debug log strings.
 
-Không nên chỉ snapshot toàn bộ JSON vì snapshot có thể vô tình được cập nhật cùng với lỗi lộ dữ liệu. Test cần có **denylist cho trường nhạy cảm và allowlist theo hợp đồng**, review thay đổi một cách có chủ đích.
+Avoid snapshotting entire JSON payloads because snapshots can be accidentally updated alongside a data leak bug. Use **sensitive-field denylists alongside contract allowlists**, reviewing changes deliberately.
 
-### 12.2. Kiểm thử theo thuộc tính (property-based) và fuzzing
+### 12.2. Property-Based Testing and Fuzzing
 
-Có thể tạo nhiều biến thể ID, tenant, role, quyền đối tượng, tham số lọc, trường lồng nhau và chuỗi dữ liệu. Các bất biến phù hợp:
+Generate variations of IDs, tenants, roles, object permissions, filter params, nested fields, and strings. Useful invariants:
 
-1. Đổi actor sang actor không có quyền **không** làm xuất hiện dữ liệu thuộc bản ghi của người khác.
-2. Thêm field vào request **không** thay đổi thuộc tính chỉ dành cho quản trị.
-3. Sau khi chặn một mục đích xử lý, mọi đường gửi event thuộc mục đích đó đều bị chặn trong phạm vi đã định.
-4. Lỗi parse, lỗi DB và timeout **không** làm rò bí mật hoặc dữ liệu cá nhân qua response/log.
+1. Switching to an unauthorized actor **never** reveals another person's record data.
+2. Adding fields to requests **never** alters admin-only properties.
+3. After blocking a processing purpose, all outbound event paths for that purpose stop within defined scope.
+4. Parse failures, DB errors, and timeouts **never** leak secrets or personal data via responses/logs.
 
-Fuzzing phải được chạy trong môi trường được phép, với hạn mức và dữ liệu giả. Các bất biến cần ràng buộc với mô hình quyền thực tế; tránh tạo một bài test vừa đọc giá trị mong đợi từ cùng hàm chính sách mà code sản phẩm cũng sử dụng, vì có thể che khuất lỗi chính sách chung.
+Run fuzzing in authorized environments with rate limits and synthetic data. Bind invariants to the true permission model; avoid reading expected values from the exact same policy helper used by product code, which could mask shared policy bugs.
 
-## 13. Test data, môi trường và bằng chứng kiểm thử
+## 13. Test Data, Environments, and Test Evidence
 
-### 13.1. Dữ liệu giả cần đủ phong phú
+### 13.1. Sufficiently Rich Synthetic Data
 
-Để phát hiện lỗi thực tế, nên có:
+To catch real bugs, prepare:
 
-- Hai hoặc nhiều tenant với ID gần nhau và dữ liệu có cấu trúc tương đồng.
-- Hai người dùng cùng tenant nhưng không có quyền với hồ sơ của nhau.
-- Nhân viên được giao và không được giao cùng loại công việc.
-- Hồ sơ có trường nhạy cảm, trường null, dữ liệu nhiều ngôn ngữ, ký tự đặc biệt và nested object.
-- Bản ghi đã hết thời hạn, đã xóa mềm, đang bị hạn chế xử lý hoặc đang trong yêu cầu quyền chủ thể.
-- Người đã phản đối marketing, người chưa lựa chọn và người có lựa chọn khác theo từng mục đích.
-- Sự kiện đang nằm trong queue khi quyền hoặc lựa chọn thay đổi.
+- Two or more tenants with similar IDs and structurally similar data.
+- Two users in the same tenant without access to each other's records.
+- Staff assigned and unassigned to the same task types.
+- Profiles with sensitive fields, nulls, multilingual text, special characters, and nested objects.
+- Records past retention, soft-deleted, processing-restricted, or undergoing subject rights requests.
+- Users who objected to marketing, undecided users, and users with differing per-purpose choices.
+- Events sitting in queues when permissions or preferences change.
 
-Tốt nhất dùng **synthetic data** có thể tái tạo, không gắn với người thật. Nếu thật sự cần dữ liệu đại diện được xử lý từ môi trường thực, phải có chính sách và biện pháp bảo vệ riêng; không mặc định thay tên là đủ ẩn danh.
+Prefer reproducible **synthetic data** unconnected to real individuals. If sanitized representative data from real environments is truly required, enforce dedicated policies and safeguards; never assume replacing names alone achieves anonymization.
 
-### 13.2. Môi trường phải có điểm quan sát
+### 13.2. Environments Must Be Observable
 
-Một môi trường thử nghiệm quyền riêng tư nên có khả năng quan sát:
+A privacy test environment should let you inspect:
 
-- Dữ liệu trước/sau trong DB thử nghiệm và cache.
-- Request đã tới gateway, endpoint và các service phụ thuộc.
-- Message trong queue, consumer, webhook và hệ thống mô phỏng đối tác.
-- Log/tracing/audit có cơ chế lọc dữ liệu nhạy cảm.
-- Trạng thái preference, phê duyệt và lifecycle job.
+- Before/after state in test DBs and caches.
+- Requests reaching gateways, endpoints, and dependent services.
+- Messages in queues, consumers, webhooks, and partner mocks.
+- Logs/traces/audits with sensitive-data filtering verified.
+- Preference states, approvals, and lifecycle jobs.
 
-Với đối tác bên ngoài, dùng **mock/stub hoặc môi trường sandbox** để xác minh payload, thời điểm gửi và số lần retry. Không gửi dữ liệu giả chưa kiểm soát vào tích hợp sản xuất nếu chưa được phép, vì nó có thể tạo bản sao khó dọn.
+For external partners, use **mocks/stubs or sandbox environments** to verify payloads, timing, and retry counts. Never push uncontrolled test data into production integrations without approval, as it creates hard-to-clean copies.
 
-### 13.3. Giữ bằng chứng nhưng giảm thu thập
+### 13.3. Keep Evidence While Minimizing Collection
 
-Một báo cáo lỗi privacy nên ghi **test case ID, route, vai trò giả, tenant giả, purpose, thời điểm, rule/contract vi phạm, tham chiếu request, trường bị lộ và mức độ ảnh hưởng**. Nếu cần ảnh chụp hoặc log, che nội dung nhạy cảm; không sao chép credential hoặc nguyên payload vào hệ thống quản lý công việc.
+A privacy bug report should record **test case ID, route, synthetic role, synthetic tenant, purpose, timestamp, violated rule/contract, request ref, exposed fields, and impact**. Redact sensitive details from screenshots or logs; never paste credentials or raw payloads into issue trackers.
 
-Khung ví dụ:
+Example template:
 
 ~~~text
 Test ID: PRIV-API-014
 Endpoint: GET /v1/appointments/{id}
 Actor: test_support_unassigned
 Target: apt_qa_owner_a
-Expected: 403 hoặc 404, không lộ dữ liệu
-Observed: 200, trả về contactMasked và sensitiveNotes
-Impact: Người hỗ trợ không được giao có thể đọc dữ liệu cá nhân
-Evidence: trace_ref_qa_014 (đã loại bỏ nội dung nhạy cảm)
-Priority: theo độ nhạy cảm, khả năng khai thác, độ rộng dữ liệu và chính sách
+Expected: 403 or 404, no data leaked
+Observed: 200, returned contactMasked and sensitiveNotes
+Impact: Unassigned support staff can read personal data
+Evidence: trace_ref_qa_014 (sensitive contents stripped)
+Priority: per sensitivity, exploitability, data breadth, and policy
 ~~~
 
-Lỗi privacy cần có **mô tả tác động trên chủ thể dữ liệu**, không chỉ mã trạng thái HTTP. Ưu tiên sửa theo rủi ro thực tế và phạm vi ảnh hưởng; một endpoint nội bộ có thể vẫn có mức rủi ro cao nếu một token bị chiếm cho phép xuất dữ liệu hàng loạt.
+Privacy bugs need a **description of impact on data subjects**, not just HTTP status codes. Prioritize fixes by real risk and blast radius; an internal endpoint can still be high risk if one compromised token allows bulk data exfiltration.
 
-## 14. Quy trình tích hợp kiểm thử privacy vào SDLC
+## 14. Integrating Privacy Testing Into the SDLC
 
-| Giai đoạn | Hoạt động | Sản phẩm kiểm chứng |
+| Stage | Activity | Verification Artifact |
 |---|---|---|
-| Thiết kế API | Phân loại dữ liệu, mục đích, vai trò, luồng chia sẻ và retention | Data-flow diagram, policy/contract của endpoint |
-| Review thay đổi | Xác định trường mới, consumer mới, quyền mới và side effect | Danh sách rủi ro và test case bắt buộc |
-| Phát triển | Unit test chính sách; test serializer, validation và lọc trường | Test dương/âm ở cấp code |
-| Tích hợp | Kiểm tra giữa gateway, services, queue, cache, log và mock đối tác | Bằng chứng không lộ dữ liệu qua nhiều lớp |
-| CI | Chạy contract/privacy regression với fixtures tổng hợp | Kết quả build và danh sách kiểm tra |
-| Trước phát hành | Kiểm tra thay đổi nhạy cảm, test quyền/consent/DSR và luồng export | Quyết định chấp nhận rủi ro có chủ sở hữu |
-| Vận hành | Quan sát sự kiện truy cập/giải mã/xuất, cảnh báo, xử lý sự cố | Audit và cải thiện kiểm soát theo dữ kiện |
+| API Design | Classify data, purpose, roles, sharing flows, and retention | Data-flow diagram, endpoint policy/contract |
+| Change Review | Identify new fields, new consumers, new permissions, and side effects | Risk list and mandatory test cases |
+| Development | Unit-test policies; test serializers, validation, and field filtering | Code-level positive/negative tests |
+| Integration | Verify across gateway, services, queues, caches, logs, and partner mocks | Multi-layer non-disclosure evidence |
+| CI | Run contract/privacy regression with synthetic fixtures | Build results and checklists |
+| Pre-Release | Check sensitive changes, test permissions/consent/DSR and export flows | Risk acceptance decision with accountable owner |
+| Operations | Monitor access/decrypt/export events, alerts, incident handling | Evidence-driven audits and control improvements |
 
-**Mỗi thay đổi có thể làm phát sinh rủi ro mới:** thêm field vào schema, cho thêm một consumer vào event topic, thay thư viện serialization, bật cache/CDN, thay đổi cách xác thực liên service hoặc thêm hệ thống analytics. Vì vậy kiểm thử privacy là hoạt động liên tục, không phải một lần pentest trước ngày phát hành.
+**Every change can introduce new risk:** adding a schema field, adding a consumer to an event topic, swapping serialization libraries, enabling caches/CDNs, changing inter-service auth, or adding analytics tools. Privacy testing is therefore continuous, not a one-off pentest before launch day.
 
-### 14.1. Đánh giá tác động quyền riêng tư
+### 14.1. Privacy Impact Assessment
 
-Với hệ thống xử lý quy mô lớn, dữ liệu nhạy cảm, chia sẻ nhiều bên hoặc mục đích mới, cần xem xét đánh giá tác động quyền riêng tư theo khuôn khổ áp dụng. Kết quả đánh giá nên đi xuống **acceptance criteria** của endpoint: trường được phép, độ rộng truy vấn, mục đích, bên nhận, giữ dữ liệu và hành vi thu hồi quyền. Ngược lại, kết quả test và log sự cố có thể cung cấp bằng chứng để cập nhật đánh giá rủi ro.
+For systems processing at large scale, sensitive data, multi-party sharing, or new purposes, conduct privacy impact assessments per applicable frameworks. Assessment outputs should flow down into endpoint **acceptance criteria**: allowed fields, query breadth, purpose, recipients, retention, and permission revocation behavior. Conversely, test results and incident logs feed evidence back to update risk assessments.
 
-## 15. Kịch bản tổng hợp: endpoint xuất dữ liệu khách hàng
+## 15. Comprehensive Scenario: Customer Data Export Endpoint
 
-Giả sử service có endpoint **POST /v1/customers/export**, dùng để tạo file CSV cho tác vụ chăm sóc khách hàng. Chỉ người phụ trách nhóm khách hàng được phép export các trường cần thiết, có mục đích nghiệp vụ và phê duyệt khi vượt ngưỡng được cấu hình.
+Suppose a service has `POST /v1/customers/export` to generate CSV files for customer care tasks. Only agents assigned to a customer group may export needed fields, with a business purpose and approval when exceeding configured thresholds.
 
-**Kịch bản chuẩn:**
+**Standard flow:**
 
-1. Nhân viên được giao gửi yêu cầu cho nhóm khách hàng thuộc trách nhiệm, chọn purpose **customer_support** và chỉ yêu cầu trường đã duyệt.
-2. API xác thực, phân quyền người gọi và danh sách khách hàng, kiểm tra mục đích, giới hạn bản ghi, trạng thái phê duyệt.
-3. File xuất được tạo ở kho tạm có quyền truy cập ngắn hạn. Endpoint trả **202 Accepted** cùng mã export; chưa tuyên bố file đã được tải.
-4. Khi tải, hệ thống kiểm tra danh tính/quyền và thời hạn artifact; audit ghi ai yêu cầu, ai tải, nhóm dữ liệu và kết quả, **không lưu bản rõ CSV trong log**.
-5. Artifact hết hạn, bị thu hồi hoặc xóa theo chính sách; nếu bản xuất được chia sẻ, cần kiểm soát đích và vòng đời bản sao liên quan.
+1. Assigned agent submits a request for customers under their responsibility, selects purpose **customer_support**, and requests only approved fields.
+2. API authenticates, authorizes caller and customer list, checks purpose, record cap, and approval state.
+3. Export file is generated in temporary storage with short-lived access permissions. Endpoint returns **202 Accepted** with an export ID; does not claim download completed yet.
+4. On download, the system checks identity/permissions and artifact expiration; audit logs who requested, who downloaded, data category, and outcome—**never logging plaintext CSV contents**.
+5. Artifact expires, is revoked, or deleted per policy; if exports are shared, control destinations and lifecycles of related copies.
 
-**Các ca âm cần thực hiện:**
+**Negative tests to execute:**
 
-| Ca | Thao tác thử | Kỳ vọng |
+| Case | Test Operation | Expectation |
 |---|---|---|
-| Export khác tenant | Đưa customerId từ tenant khác vào danh sách | Không trả dữ liệu thuộc tenant khác |
-| Over-request trường | Yêu cầu nationalId, fullPhone dù quyền chỉ cho tên và phần số đã che | Chặn hoặc loại theo hợp đồng; không tạo file chứa trường bị cấm |
-| Vượt hạn mức | Chia yêu cầu thành nhiều batch nhỏ liên tục | Giới hạn/tổng hợp theo chính sách, có giám sát hành vi xuất |
-| Thiếu phê duyệt | Xuất tập dữ liệu vượt ngưỡng | Từ chối hoặc chờ phê duyệt; không tạo file trước khi được cho phép |
-| Đổi người tải | Dùng exportId hoặc URL trên phiên tài khoản khác | Không cấp quyền tải sai người |
-| Hết hạn quyền | Thu hồi quyền nhân viên rồi thử tải file | Chính sách thu hồi áp dụng như đã thiết kế |
-| Rò log | Kích hoạt lỗi tạo CSV có canary | Log/trace/alert không chứa hàng dữ liệu hoặc token |
-| File tồn quá hạn | Đẩy thời gian thử nghiệm quá TTL của artifact | Không tải được, và job dọn có bằng chứng xử lý |
-| Chia sẻ ngoài mục đích | Đổi đích sang tài khoản/đối tác không được phê duyệt | Không gửi; có sự kiện từ chối tối thiểu |
+| Cross-tenant export | Include a `customerId` from another tenant in the list | Returns no data from the other tenant |
+| Field over-request | Request `nationalId`, `fullPhone` when permitted only name and masked digits | Blocked or stripped per contract; file contains no forbidden fields |
+| Quota bypass | Split requests into rapid small batches | Throttled/aggregated per policy, with export behavior monitoring |
+| Missing approval | Export dataset exceeding threshold | Denied or queued for approval; no file generated prior to authorization |
+| Download swap | Use `exportId` or URL in another account session | Download permission denied to wrong person |
+| Expired permission | Revoke staff permission then try downloading file | Revocation policy enforced as designed |
+| Log leak | Trigger CSV generation error with canary data | Logs/traces/alerts contain no data rows or tokens |
+| Overdue file | Advance test clock past artifact TTL | Undownloadable, and cleanup job produces handling evidence |
+| Out-of-purpose share | Change destination to unapproved account/partner | Not sent; minimal denial event recorded |
 
-Điểm đặc biệt là **xác nhận nội dung file** sau khi tạo: chỉ kiểm tra 202/200 sẽ bỏ sót lỗi lọc trường, rò dữ liệu qua file ZIP, metadata của CSV hoặc URL tải. Test cần kiểm tra bản xuất bằng quyền test được ủy nhiệm và xóa artifact kiểm thử sau khi hoàn thành.
+Crucially, **verify generated file contents**: checking only 202/200 misses field-filtering bugs, leaks in ZIP containers, CSV metadata, or download URLs. Tests must inspect exports using delegated test permissions and delete test artifacts afterward.
 
-## 16. Checklist rà soát endpoint trước khi phát hành
+## 16. Pre-Release Endpoint Review Checklist
 
-- [ ] Mỗi endpoint có **purpose, data classification, chủ sở hữu và danh sách bên nhận** rõ ràng.
-- [ ] Đã có ma trận actor – tenant – object – purpose – field, gồm cả các trường hợp từ chối.
-- [ ] API kiểm tra **quyền trên từng đối tượng**, từng trường và hành động riêng như export/delete/share.
-- [ ] Response chỉ chứa trường được phép; nested object, query chọn trường, filter, sort và bulk không vượt chính sách.
-- [ ] Request validation từ chối mass assignment, không lưu thừa trường cá nhân ngoài mục đích.
-- [ ] Lựa chọn đồng ý, phản đối hoặc thu hồi có hiệu lực đúng phạm vi ở cả client, backend, queue và đối tác.
-- [ ] Endpoint thực hiện quyền của chủ thể xác minh danh tính, phạm vi, trạng thái xử lý và thời hạn lưu/xóa.
-- [ ] Error, redirect, URL, header, cursor, cache, log và trace không tiết lộ dữ liệu ngoài quyền.
-- [ ] Gateway, service, DB, broker, consumer và bên nhận có kiểm thử tích hợp với định danh và purpose context phù hợp.
-- [ ] GraphQL resolver, gRPC/WebSocket stream, webhook và batch export được kiểm thử theo đặc thù công nghệ.
-- [ ] Fixtures dùng dữ liệu tổng hợp; token test có quản lý; bằng chứng test đã loại bí mật/dữ liệu cá nhân không cần thiết.
-- [ ] Có kiểm thử tự động cho các bất biến privacy và review khi schema, quyền, SDK hoặc consumer thay đổi.
-- [ ] Rủi ro còn lại được ghi nhận và chuyển vào đánh giá tác động quyền riêng tư khi cần.
+- [ ] Every endpoint has a clear **purpose, data classification, owner, and recipient list**.
+- [ ] Built actor – tenant – object – purpose – field matrix, including denial cases.
+- [ ] API checks **object-level**, field-level, and special action permissions (export/delete/share).
+- [ ] Responses hold only permitted fields; nested objects, field-selection queries, filters, sorts, and bulk calls stay within policy.
+- [ ] Request validation rejects mass assignment and avoids storing excess out-of-purpose personal fields.
+- [ ] Consent, objection, or withdrawal choices take effect across clients, backends, queues, and partners.
+- [ ] Subject rights endpoints verify identity, scope, processing state, and retention/deletion windows.
+- [ ] Errors, redirects, URLs, headers, cursors, caches, logs, and traces leak no unauthorized data.
+- [ ] Gateways, services, DBs, brokers, consumers, and recipients have integration tests with proper identities and purpose context.
+- [ ] GraphQL resolvers, gRPC/WebSocket streams, webhooks, and batch exports tested for technology-specific gaps.
+- [ ] Fixtures use synthetic data; test tokens managed; test evidence stripped of unnecessary secrets/personal data.
+- [ ] Automated tests exist for privacy invariants and reviews trigger on schema, permission, SDK, or consumer changes.
+- [ ] Residual risks documented and fed into privacy impact assessments where needed.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Một endpoint trả 200 với dữ liệu đúng của người dùng A nhưng kèm cả số giấy tờ tùy thân mà màn hình không sử dụng. Đây là lỗi gì?
+**Question 1.** An endpoint returns 200 with accurate data for User A alongside a national ID number unused by the screen. What flaw is this?
 
-**Gợi ý:** Lỗi **tối thiểu hóa dữ liệu/overfetching**. API chức năng có thể đúng, nhưng response đang mở rộng dữ liệu cá nhân ngoài mục đích. Cần schema allowlist và test field-level.
+**Hint:** A **data minimization / overfetching** flaw. Functional API behavior may work, yet the response expands personal data outside purpose. Needs schema allowlists and field-level tests.
 
-**Câu 2.** Tài khoản nhân viên hỗ trợ có quyền đọc cuộc hẹn nhưng không thuộc nhóm phụ trách bệnh nhân A. Vì sao test role=SUPPORT chưa đủ?
+**Question 2.** A support staff account has permission to read appointments yet does not belong to Patient A's care team. Why is testing `role=SUPPORT` insufficient?
 
-**Gợi ý:** Quyền còn phụ thuộc quan hệ với hồ sơ, tenant, mục đích và các thuộc tính khác. Phải thử nhân viên được giao và không được giao.
+**Hint:** Permissions also depend on record relationships, tenant, purpose, and other attributes. Must test both assigned and unassigned staff.
 
-**Câu 3.** Từ chối request xuất dữ liệu với 403 đã đủ xác minh privacy chưa?
+**Question 3.** Is rejecting a data export request with 403 enough to verify privacy?
 
-**Gợi ý:** Chưa. Cần kiểm tra không có file hoặc job export được tạo, không có sự kiện gửi cho bên thứ ba, response/log không chứa dữ liệu và không tồn tại đường tải bỏ qua quyền.
+**Hint:** No. Must verify no export file or job was created, no event was sent to third parties, responses/logs hold no data, and no unauthenticated download path exists.
 
-**Câu 4.** Người dùng rút lại đồng ý marketing nhưng một worker vẫn gửi sự kiện đã xếp hàng trước đó. Cần kiểm thử chỗ nào?
+**Question 4.** A user withdraws marketing consent, yet a worker still sends an earlier queued event. Where must testing look?
 
-**Gợi ý:** Hệ thống backend, event broker, thời điểm worker kiểm tra lại trạng thái lựa chọn, retry và kênh gửi đối tác. Test trên frontend không bao phủ luồng này.
+**Hint:** Backend systems, event broker, when the worker re-checks active preference state, retries, and partner delivery channels. Frontend tests miss this flow completely.
 
-**Câu 5.** Vì sao xóa một bản ghi ở DB nguồn chưa đủ chứng minh đã xử lý yêu cầu xóa?
+**Question 5.** Why is deleting a record in the source DB insufficient to prove a deletion request was fulfilled?
 
-**Gợi ý:** Dữ liệu có thể còn ở cache, index, backup, event, BI, artifact xuất hoặc bên nhận. Việc xóa phải theo đúng phạm vi/quy định và có trạng thái phản ánh bằng chứng.
+**Hint:** Data may persist in caches, indexes, backups, events, BI, export artifacts, or recipients. Deletion must follow applicable scope/rules with statuses reflecting verified evidence.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Kiểm thử privacy của endpoint cần kiểm tra không chỉ **ai gọi được API**, mà còn **ai đang được truy cập, dữ liệu nào được trả hoặc ghi, vì mục đích gì, dữ liệu đi tiếp đến đâu và tồn tại bao lâu**. Mô hình hiệu quả kết hợp ma trận quyền, hợp đồng trường dữ liệu, kiểm thử tác động phụ và quan sát các lớp API, microservice, queue, cache, log và bên thứ ba. Các tiêu chí đó là cách đưa **Privacy by Design**, giảm thu thập, minh bạch, giới hạn chia sẻ, lưu giữ, xóa và quyền của chủ thể dữ liệu thành bằng chứng kỹ thuật có thể lặp lại trong vòng đời phát triển phần mềm.
+Endpoint privacy testing checks not only **who can call an API**, but also **whose data is accessed, which fields are returned or written, for what purpose, where data travels next, and how long it persists**. Effective testing combines permission matrices, field data contracts, side-effect verification, and inspection across APIs, microservices, queues, caches, logs, and third parties. These criteria turn **Privacy by Design**, collection minimization, transparency, sharing limits, retention, deletion, and data subject rights into repeatable technical evidence across the software development lifecycle.

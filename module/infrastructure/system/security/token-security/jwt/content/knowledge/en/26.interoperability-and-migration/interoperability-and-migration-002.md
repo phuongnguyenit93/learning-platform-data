@@ -1,36 +1,36 @@
-# Khác biệt về NumericDate, kiểu JSON và xử lý giá trị thiếu
+# Differences in NumericDate, JSON Types, and Missing Value Handling
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Liên thông và di trú  
-> **Phạm vi:** Khác biệt giữa các implementation khi serialize, parse và xác minh NumericDate, JSON types và claims không hiện diện; tập trung vào hợp đồng liên thông đa ngôn ngữ, không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Interoperability and Migration  
+> **Scope:** Differences across implementations when serializing, parsing, and verifying NumericDate, JSON types, and absent claims; focused on a language-agnostic interoperability contract independent of Java, Spring, or any specific framework.
 
-Hai hệ thống có thể cùng tuân thủ định dạng JWT nhưng vẫn không hiểu token giống nhau. Một bên ghi thời gian theo millisecond, bên kia hiểu là second; một bên tự chuyển chuỗi số thành number, bên kia từ chối; một bên coi null giống claim bị thiếu, bên kia báo lỗi; một bên nhận aud dạng chuỗi, bên kia chỉ nhận mảng. Các khác biệt này gây lỗi xác thực ngẫu nhiên, mở rộng cửa sổ chấp nhận token hoặc tạo ra hành vi không nhất quán giữa gateway và resource server.
+Two systems can both comply with the JWT format yet still fail to interpret tokens identically. One side writes timestamps in milliseconds while the other reads them as seconds; one coerces numeric strings into numbers while the other rejects them; one treats `null` the same as a missing claim while the other raises an error; one accepts `aud` as a string while the other accepts only arrays. These discrepancies cause intermittent authentication failures, widen token acceptance windows, or create inconsistent behavior between gateways and resource servers.
 
-Muốn liên thông ổn định, cần định nghĩa một **token profile và JSON contract cụ thể**. Contract phải nói rõ claim nào bắt buộc, kiểu dữ liệu nào được chấp nhận, đơn vị thời gian, precision, leeway, cách xử lý giá trị thiếu/null, quy tắc audience và hành vi với JSON không rõ ràng. Đừng dựa vào coercion ngầm hoặc default của từng runtime.
+Reliable interoperability requires defining a concrete **token profile and JSON contract**. The contract must specify which claims are required, which data types are accepted, time units, precision, leeway, handling of missing/`null` values, audience rules, and behavior for ambiguous JSON. Never rely on implicit coercion or runtime defaults.
 
-## 1. NumericDate trong JWT
+## 1. NumericDate in JWT
 
-### 1.1. Đơn vị và epoch
+### 1.1. Unit and Epoch
 
-RFC 7519 định nghĩa **NumericDate** là số giây kể từ Unix epoch tại **1970-01-01T00:00:00Z**, không tính leap seconds. Giá trị là JSON number.
+RFC 7519 defines **NumericDate** as the number of seconds since the Unix epoch at **1970-01-01T00:00:00Z**, ignoring leap seconds. The value is a JSON number.
 
-Các claim thời gian thường gặp:
+Common time claims:
 
-| Claim | Ý nghĩa | Kiểu theo JWT |
+| Claim | Meaning | Type per JWT |
 |---|---|---|
-| **exp** | Thời điểm token hết hạn | NumericDate |
-| **nbf** | Thời điểm sớm nhất token được chấp nhận | NumericDate |
-| **iat** | Thời điểm token được phát hành | NumericDate |
+| **exp** | Time at which the token expires | NumericDate |
+| **nbf** | Earliest time at which the token is accepted | NumericDate |
+| **iat** | Time at which the token was issued | NumericDate |
 
-NumericDate không phải:
+NumericDate is not:
 
 - Unix milliseconds.
-- Unix microseconds hoặc nanoseconds.
-- Chuỗi ngày giờ ISO 8601.
-- Giờ địa phương có timezone.
-- Số giây kể từ một epoch tự định nghĩa của ứng dụng.
+- Unix microseconds or nanoseconds.
+- An ISO 8601 date-time string.
+- Local time with a timezone offset.
+- Seconds since a custom application-defined epoch.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -40,11 +40,11 @@ Ví dụ JSON:
 }
 ~~~
 
-Các giá trị trên là giây kể từ Unix epoch và chỉ dùng minh họa.
+The values above are seconds since the Unix epoch and are for illustration only.
 
-### 1.2. Fractional seconds được phép
+### 1.2. Fractional Seconds Are Permitted
 
-NumericDate có thể là số có phần thập phân. Ví dụ:
+NumericDate may be a number with a fractional part. Example:
 
 ~~~json
 {
@@ -53,22 +53,22 @@ NumericDate có thể là số có phần thập phân. Ví dụ:
 }
 ~~~
 
-Một số implementation chỉ hỗ trợ số nguyên giây; một số khác giữ phần thập phân hoặc chuyển về millisecond. Để liên thông, issuer và verifier phải thống nhất precision.
+Some implementations only support integer seconds; others preserve the fractional part or convert to milliseconds. For interoperability, issuer and verifier must agree on precision.
 
-Nếu không có nhu cầu nghiệp vụ về độ chính xác dưới giây, integer seconds thường đơn giản hơn và giảm khác biệt giữa parser. Đây là lựa chọn profile để tăng khả năng tương thích, không phải khẳng định rằng RFC cấm fractional NumericDate.
+If there is no business need for sub-second precision, integer seconds are usually simpler and reduce differences across parsers. This is a profile choice to improve compatibility, not a claim that the RFC forbids fractional NumericDate.
 
-Nếu fractional seconds được sử dụng:
+If fractional seconds are used:
 
-- Giữ precision trong suốt quá trình parse, so sánh và serialize.
-- Không làm tròn sớm ở một thành phần nhưng giữ phần lẻ ở thành phần khác.
-- Xác định rõ cách xử lý tại boundary.
-- Có test với giá trị ngay dưới, đúng tại và ngay trên thời điểm hết hạn/bắt đầu hiệu lực.
+- Preserve precision throughout parsing, comparison, and serialization.
+- Do not round early in one component while keeping the fractional part in another.
+- Define boundary handling explicitly.
+- Test with values just below, exactly at, and just above expiration/validity boundaries.
 
-### 1.3. JSON number không đồng nghĩa mọi runtime có cùng kiểu số
+### 1.3. JSON Number Does Not Mean Every Runtime Has the Same Numeric Type
 
-JSON có một loại giá trị number. Runtime có thể ánh xạ nó thành integer, decimal, floating-point hoặc kiểu số tổng quát tùy cú pháp và thư viện parse.
+JSON has a single `number` value type. Runtimes may map it to integer, decimal, floating-point, or a generic numeric type depending on syntax and parsing library.
 
-Các biểu diễn sau đều là JSON number:
+All of the following representations are valid JSON numbers:
 
 ~~~json
 {
@@ -78,89 +78,89 @@ Các biểu diễn sau đều là JSON number:
 }
 ~~~
 
-Chúng có thể biểu diễn cùng giá trị toán học nhưng được parser đưa vào các kiểu nội bộ khác nhau. Contract cần quy định parser phải chấp nhận JSON number hợp lệ và không tự chuyển một JSON string thành number.
+They can represent the same mathematical value while being placed into different internal types by parsers. The contract must require parsers to accept valid JSON numbers and not automatically convert a JSON string into a number.
 
-### 1.4. Phân biệt seconds và milliseconds
+### 1.4. Distinguishing Seconds and Milliseconds
 
-| Giá trị | Ý nghĩa dự định | Có phải NumericDate đúng đơn vị? |
+| Value | Intended meaning | Is it a valid NumericDate in the right unit? |
 |---:|---|---|
-| 1700000000 | Unix seconds | Có |
-| 1700000000000 | Unix milliseconds | Không |
-| 1700000000000000 | Unix microseconds | Không |
-| 1700000000000000000 | Unix nanoseconds | Không |
+| 1700000000 | Unix seconds | Yes |
+| 1700000000000 | Unix milliseconds | No |
+| 1700000000000000 | Unix microseconds | No |
+| 1700000000000000000 | Unix nanoseconds | No |
 
-Nếu issuer dùng millisecond nhưng verifier hiểu là second, token có thể được coi là hết hạn ở một thời điểm rất xa trong tương lai. Nếu issuer dùng second nhưng verifier chia tiếp cho 1000, token có thể bị coi là hết hạn từ lâu.
+If an issuer uses milliseconds but a verifier interprets them as seconds, the token may be treated as expiring far in the future. If an issuer uses seconds but a verifier divides again by 1000, the token may be treated as long expired.
 
-Không thể phát hiện chắc chắn đơn vị chỉ bằng cách đoán độ lớn của con số. Một giá trị lớn có thể là sai đơn vị, nhưng việc tự động chia hoặc nhân để “sửa” sẽ khiến verifier chấp nhận dữ liệu ngoài contract. Hãy từ chối hoặc xử lý qua một migration path có kiểm soát.
+Unit cannot be reliably detected simply by guessing the magnitude of a number. A large value might be the wrong unit, but automatically dividing or multiplying to "fix" it causes the verifier to accept out-of-contract data. Reject it or handle it through a controlled migration path.
 
-## 2. Precision, range và giới hạn biểu diễn số
+## 2. Precision, Range, and Numeric Representation Limits
 
-### 2.1. Số nguyên an toàn trong floating-point
+### 2.1. Safe Integers in Floating-Point
 
-Một số runtime dùng IEEE 754 binary64 cho JSON number. Kiểu này biểu diễn chính xác mọi số nguyên trong khoảng an toàn đến \(2^{53}-1\), nhưng không biểu diễn chính xác mọi số nguyên lớn hơn.
+Some runtimes use IEEE 754 binary64 for JSON numbers. This type represents all integers accurately in the safe range up to \(2^{53}-1\), but cannot represent every larger integer exactly.
 
-Unix seconds hiện đại nằm rất xa giới hạn này. Tuy nhiên, timestamp ở đơn vị microsecond/nanosecond hoặc giá trị bất thường rất lớn có thể vượt miền biểu diễn chính xác.
+Modern Unix seconds are far below this limit. However, timestamps in microseconds/nanoseconds or unusually large values can exceed the exact representation range.
 
-Rủi ro:
+Risks:
 
-- Hai timestamp khác nhau bị làm tròn thành cùng một giá trị.
-- So sánh exp/nbf lệch ở boundary.
-- Một giá trị bị parse khác nhau giữa hai runtime.
-- Serializer ghi lại số đã bị thay đổi do precision loss.
+- Two distinct timestamps round to the same value.
+- `exp`/`nbf` comparisons diverge at boundaries.
+- A value is parsed differently between two runtimes.
+- A serializer writes back a number altered by precision loss.
 
-Contract nên giới hạn NumericDate trong miền thời gian nghiệp vụ cần thiết và yêu cầu xử lý số ngoài miền một cách rõ ràng.
+The contract should bound NumericDate within the required business time range and specify explicit handling for out-of-range numbers.
 
-### 2.2. Overflow ở kiểu số nguyên hẹp
+### 2.2. Overflow in Narrow Integer Types
 
-Một implementation có thể lưu NumericDate vào signed 32-bit integer. Unix seconds vượt giới hạn **2147483647** vào năm 2038 sẽ gây overflow nếu không được xử lý.
+An implementation may store NumericDate in a signed 32-bit integer. Unix seconds exceeding the **2147483647** limit in year 2038 will overflow if unhandled.
 
-Không chỉ kiểm tra năm 2038. Cần kiểm tra:
+Do not check only for the year 2038. Also check for:
 
-- Giá trị lớn hơn miền kiểu số đích.
-- Giá trị âm.
-- Giá trị có phần thập phân khi kiểu đích chỉ nhận integer.
-- Phép nhân seconds × 1000 khi chuyển sang millisecond.
-- Phép cộng exp + leeway có thể overflow.
+- Values larger than the target numeric type's range.
+- Negative values.
+- Values with a fractional part when the target type accepts only integers.
+- Multiplication `seconds × 1000` when converting to milliseconds.
+- Addition `exp + leeway` that may overflow.
 
-Sử dụng kiểu số đủ rộng hoặc decimal/time representation phù hợp, kèm kiểm tra range trước khi chuyển đổi.
+Use sufficiently wide numeric types or appropriate decimal/time representations, paired with range checks before conversion.
 
-### 2.3. Giá trị âm
+### 2.3. Negative Values
 
-NumericDate là số giây tương đối với epoch; về mặt biểu diễn, số âm chỉ thời điểm trước epoch. Một profile access token hiện đại thường không có lý do phát hành exp âm, nhưng parser không nên tự suy đoán mọi số âm là lỗi cú pháp.
+NumericDate is the number of seconds relative to the epoch; representationally, negative numbers indicate points in time before the epoch. A modern access token profile normally has no reason to issue a negative `exp`, but a parser should not assume every negative number is a syntax error.
 
-Phân biệt:
+Distinguish between:
 
-- Giá trị có cú pháp/kiểu NumericDate hợp lệ.
-- Giá trị nằm trong miền mà profile cho phép.
-- Giá trị thời gian có hợp lệ với chính sách exp/nbf/iat hay không.
+- A value with valid NumericDate syntax/type.
+- A value within the range permitted by the profile.
+- Whether the time value is valid under the `exp`/`nbf`/`iat` policy.
 
-Một exp âm thường đã hết hạn đối với thời điểm hiện tại và sẽ bị từ chối ở bước time validation. Nếu profile cấm timestamp âm, quy định đó phải được ghi rõ.
+A negative `exp` is already expired relative to the current time and will be rejected during time validation. If the profile forbids negative timestamps, that rule must be documented explicitly.
 
-### 2.4. Không làm tròn trước khi xác minh
+### 2.4. Do Not Round Before Verification
 
-Ví dụ exp có phần thập phân:
+Suppose `exp` has a fractional part:
 
 \[
 exp = 1700000000.5
 \]
 
-Nếu một verifier cắt xuống 1700000000, còn verifier khác giữ 1700000000.5, hai bên có thể đưa ra quyết định khác nhau trong nửa giây quanh boundary.
+If one verifier truncates down to `1700000000` while another keeps `1700000000.5`, the two sides can reach different decisions during the half-second around the boundary.
 
-Để liên thông:
+For interoperability:
 
-- Chọn precision chung.
-- Không truncate/round trước khi so sánh.
-- Xác định leeway cùng đơn vị.
-- Không chuyển đổi qua nhiều kiểu số không cần thiết.
-- Test đúng equality và epsilon theo precision được hỗ trợ.
+- Choose a shared precision.
+- Do not truncate/round before comparison.
+- Define leeway in the same unit.
+- Avoid unnecessary conversions across multiple numeric types.
+- Test exact equality and epsilon according to the supported precision.
 
-## 3. JSON type của claims
+## 3. JSON Types of Claims
 
-### 3.1. Không tự ép kiểu
+### 3.1. No Implicit Type Coercion
 
-JSON phân biệt rõ number, string, boolean, null, array và object. Một claim có kiểu được chuẩn/profile quy định phải được kiểm tra đúng kiểu đó.
+JSON clearly distinguishes number, string, boolean, null, array, and object. A claim whose type is defined by a standard or profile must be validated against that exact type.
 
-Ví dụ các giá trị sau không tương đương:
+For example, the following values are not equivalent:
 
 ~~~json
 {
@@ -173,39 +173,39 @@ Ví dụ các giá trị sau không tương đương:
 }
 ~~~
 
-Chỉ exp_number là JSON number phù hợp kiểu NumericDate. Không tự parse exp_string, không chuyển false thành 0 và không lấy phần tử đầu của array.
+Only `exp_number` is a JSON number matching NumericDate. Do not parse `exp_string`, do not convert `false` to `0`, and do not take the first element of an array.
 
-### 3.2. Kiểu claim thường gặp
+### 3.2. Common Claim Types
 
-| Claim | Kiểu chuẩn thường dùng | Ví dụ |
+| Claim | Common standard type | Example |
 |---|---|---|
-| **iss** | StringOrURI (JSON string) | "https://id.example.com" |
-| **sub** | StringOrURI (JSON string) | "user-42" |
-| **aud** | StringOrURI hoặc array StringOrURI | "orders-api" hoặc ["orders-api","billing-api"] |
-| **exp** | NumericDate (JSON number) | 1700000300 |
-| **nbf** | NumericDate (JSON number) | 1700000000 |
-| **iat** | NumericDate (JSON number) | 1700000000 |
-| **jti** | StringOrURI (JSON string) | "token-7f19" |
+| **iss** | StringOrURI (JSON string) | `"https://id.example.com"` |
+| **sub** | StringOrURI (JSON string) | `"user-42"` |
+| **aud** | StringOrURI or array of StringOrURI | `"orders-api"` or `["orders-api","billing-api"]` |
+| **exp** | NumericDate (JSON number) | `1700000300` |
+| **nbf** | NumericDate (JSON number) | `1700000000` |
+| **iat** | NumericDate (JSON number) | `1700000000` |
+| **jti** | StringOrURI (JSON string) | `"token-7f19"` |
 
-Các claim riêng của ứng dụng cần có schema riêng: tên, kiểu, tính bắt buộc, namespace và semantics. Không dùng một claim lúc là string, lúc là number chỉ vì runtime có thể tự chuyển đổi.
+Application-specific claims require their own schema: name, type, requiredness, namespace, and semantics. Never use a claim sometimes as a string and sometimes as a number simply because the runtime can auto-convert it.
 
-### 3.3. String không được chuẩn hóa tùy tiện
+### 3.3. Do Not Normalize Strings Arbitrarily
 
-Với issuer và audience, phép so sánh phải theo semantics của profile. JWT định nghĩa StringOrURI và phép so sánh string có phân biệt chữ hoa/thường; không tự lowercase, trim khoảng trắng hoặc normalize URI theo suy đoán.
+For issuer and audience, comparison must follow profile semantics. JWT defines `StringOrURI` and case-sensitive string comparison; do not automatically lowercase, trim whitespace, or normalize URIs speculatively.
 
-Ví dụ:
+For example:
 
-- https://id.example.com khác https://ID.example.com nếu so sánh chuỗi theo quy tắc JWT.
-- orders-api khác Orders-API.
-- Không bỏ dấu slash cuối hoặc tự giải mã percent-encoding để biến hai giá trị thành một.
+- `https://id.example.com` differs from `https://ID.example.com` under JWT string comparison rules.
+- `orders-api` differs from `Orders-API`.
+- Do not strip trailing slashes or decode percent-encoding to treat two distinct values as one.
 
-Issuer và audience phải được cấu hình thống nhất ở cả bên phát hành và bên xác minh.
+Issuer and audience must be configured identically on both the issuing side and the verifying side.
 
-## 4. Giá trị thiếu, null, zero và empty
+## 4. Missing Values, `null`, Zero, and Empty
 
-### 4.1. Bốn trạng thái không được đánh đồng
+### 4.1. Four States That Must Not Be Conflated
 
-Một JSON object có thể thể hiện các trạng thái khác nhau:
+A JSON object can express different states:
 
 ~~~json
 {}
@@ -223,47 +223,47 @@ Một JSON object có thể thể hiện các trạng thái khác nhau:
 {"exp": ""}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Trạng thái | Nghĩa dữ liệu | Xử lý với claim NumericDate |
+| State | Data meaning | Handling for a NumericDate claim |
 |---|---|---|
-| Không có member | Claim absent | Chấp nhận chỉ khi profile cho phép thiếu |
-| null | Member có mặt với giá trị null | Sai kiểu; không tự coi là absent |
-| 0 | NumericDate bằng epoch | JSON number hợp lệ; đánh giá theo time policy |
-| Chuỗi rỗng | String rỗng | Sai kiểu |
+| Member absent | Claim absent | Accept only if the profile allows it to be omitted |
+| `null` | Member present with value `null` | Wrong type; do not treat as absent |
+| `0` | NumericDate equal to epoch | Valid JSON number; evaluate under time policy |
+| Empty string | Empty string | Wrong type |
 
-false, [] và {} cũng không tương đương với absent. Chúng là các giá trị JSON có kiểu cụ thể và phải bị từ chối nếu không phù hợp claim.
+`false`, `[]`, and `{}` are likewise not equivalent to absent. They are JSON values with specific types and must be rejected if incompatible with the claim.
 
-### 4.2. Registered claims không tự động bắt buộc trong mọi JWT
+### 4.2. Registered Claims Are Not Automatically Mandatory in Every JWT
 
-RFC 7519 mô tả registered claims nhưng không bắt buộc mọi JWT phải chứa tất cả các claim đó. Việc claim nào bắt buộc phụ thuộc token profile và contract.
+RFC 7519 describes registered claims but does not require every JWT to contain all of them. Which claims are mandatory depends on the token profile and contract.
 
-Ví dụ:
+For example:
 
-- Một profile có thể yêu cầu exp, iat, iss và aud.
-- Một token nghiệp vụ khác có thể chỉ yêu cầu một tập claims riêng.
-- nbf có thể vắng mặt nếu token có hiệu lực ngay khi được phát hành.
+- One profile may require `exp`, `iat`, `iss`, and `aud`.
+- Another business token may require only a custom claim set.
+- `nbf` may be absent if the token takes effect immediately upon issuance.
 
-Verifier phải kiểm tra required claims theo profile. Nếu exp bắt buộc mà token không có exp, phải từ chối; không tự gán một thời hạn mặc định.
+The verifier must enforce required claims according to the profile. If `exp` is required and the token lacks `exp`, reject it; do not assign a default lifetime.
 
-### 4.3. Absent khác null
+### 4.3. Absent Differs from `null`
 
-Nếu issuer không có giá trị cho claim optional, cách rõ ràng thường là không serialize member đó. Ghi null có nghĩa member hiện diện nhưng không có giá trị JSON thông thường; với claim có kiểu cụ thể như NumericDate, đây là dữ liệu sai kiểu.
+If the issuer has no value for an optional claim, the clean approach is usually to omit serializing that member. Writing `null` means the member is present without a normal JSON value; for a typed claim such as NumericDate, this is invalid data type.
 
-Không dùng null để biểu diễn “không giới hạn thời hạn” nếu contract không định nghĩa semantics này. Với access token, thiếu exp hoặc exp null có thể dẫn tới hành vi nguy hiểm nếu một verifier bỏ qua kiểm tra còn verifier khác từ chối.
+Do not use `null` to represent "no expiration" unless the contract explicitly defines those semantics. For access tokens, missing `exp` or `null` `exp` can cause dangerous discrepancies if one verifier skips the check while another rejects it.
 
-### 4.4. Zero là giá trị, không phải trạng thái thiếu
+### 4.4. Zero Is a Value, Not a Missing State
 
-Các kiểm tra dựa trên truthiness dễ gây lỗi:
+Checks based on truthiness are error-prone:
 
 ~~~text
 if not claims.exp:
     treat exp as missing
 ~~~
 
-Logic này có thể coi exp: 0 như không có claim. Tương tự, nbf: 0 hoặc iat: 0 cũng là số hợp lệ về kiểu dù thường không phù hợp token hiện đại.
+This logic can treat `exp: 0` as if the claim were missing. Similarly, `nbf: 0` or `iat: 0` are type-valid numbers even if inappropriate for modern tokens.
 
-Phải kiểm tra sự hiện diện của member tách biệt với kiểm tra giá trị:
+Check member presence separately from value validation:
 
 ~~~text
 if claim "exp" is absent:
@@ -274,25 +274,25 @@ else:
     evaluate expiration
 ~~~
 
-Không dùng truthiness để quyết định claim có tồn tại hay không.
+Never use truthiness to decide whether a claim exists.
 
-### 4.5. Empty string, empty array và empty object
+### 4.5. Empty String, Empty Array, and Empty Object
 
-Giá trị rỗng vẫn là giá trị có mặt:
+An empty value is still a present value:
 
-- iss: "" không phải issuer hợp lệ theo contract.
-- sub: "" cần bị từ chối nếu profile yêu cầu subject không rỗng.
-- aud: [] không xác định recipient nào; verifier không nên chấp nhận như audience match.
-- scope: "" không tương đương scope bị thiếu nếu profile có semantics khác nhau.
-- {} trong claim riêng không thể được coi là absent nếu schema không cho phép.
+- `iss: ""` is not a valid issuer under the contract.
+- `sub: ""` must be rejected if the profile requires a non-empty subject.
+- `aud: []` identifies no recipient; verifiers must not accept it as an audience match.
+- `scope: ""` is not equivalent to a missing `scope` if the profile gives them different semantics.
+- `{}` in a custom claim cannot be treated as absent unless the schema allows it.
 
-Định nghĩa rõ empty có hợp lệ không cho từng claim; không áp dụng một quy tắc chung cho mọi JSON member.
+Explicitly define whether empty values are valid for each claim; do not apply one blanket rule to all JSON members.
 
-## 5. Audience dạng string và array
+## 5. Audience as String vs. Array
 
-### 5.1. Hai dạng biểu diễn hợp lệ
+### 5.1. Two Valid Representations
 
-JWT cho phép aud là một StringOrURI hoặc một array chứa StringOrURI:
+JWT allows `aud` to be either a `StringOrURI` or an array of `StringOrURI`:
 
 ~~~json
 {
@@ -309,23 +309,23 @@ JWT cho phép aud là một StringOrURI hoặc một array chứa StringOrURI:
 }
 ~~~
 
-Một verifier chỉ nhận string có thể từ chối token hợp lệ dùng array. Một verifier chỉ nhận array có thể từ chối token hợp lệ dùng string. Contract liên thông nên xác định rõ có hỗ trợ cả hai dạng theo JWT hay giới hạn một dạng theo profile.
+A verifier accepting only strings may reject valid tokens using arrays. A verifier accepting only arrays may reject valid tokens using strings. The interoperability contract should state clearly whether both forms are supported per JWT or restricted to one form by profile.
 
-### 5.2. Cách kiểm tra audience
+### 5.2. How to Validate Audience
 
-Nếu resource server có audience mong đợi https://api.example.com:
+If the resource server has expected audience `https://api.example.com`:
 
-- Với aud dạng string, so sánh giá trị string theo quy tắc chính xác.
-- Với aud dạng array, kiểm tra có ít nhất một phần tử khớp audience được phép.
-- Không coi array là một string bằng cách nối các phần tử.
-- Không chấp nhận chỉ vì một phần tử có prefix giống audience.
-- Không tự normalize host, path hoặc case ngoài contract.
+- For string `aud`, compare the string value using exact matching rules.
+- For array `aud`, verify that at least one element matches an allowed audience.
+- Do not treat an array as a string by joining its elements.
+- Do not accept simply because an element shares a prefix with the audience.
+- Do not normalize host, path, or case outside the contract.
 
-Nếu profile yêu cầu audience cụ thể, thiếu aud hoặc aud không khớp phải bị từ chối.
+If the profile requires a specific audience, missing `aud` or non-matching `aud` must be rejected.
 
-### 5.3. Kiểm tra kiểu và phần tử array
+### 5.3. Checking Type and Array Elements
 
-Các trường hợp:
+Cases:
 
 ~~~json
 {"aud": 42}
@@ -343,19 +343,19 @@ Các trường hợp:
 {"aud": []}
 ~~~
 
-Không tự chuyển số thành string, bỏ qua phần tử sai kiểu rồi tiếp tục hoặc coi null/empty array là không giới hạn audience. Nếu profile yêu cầu array StringOrURI, phần tử sai kiểu làm token không hợp lệ.
+Do not coerce numbers into strings, skip mistyped elements and continue, or treat `null`/empty array as unrestricted audience. If the profile requires an array of `StringOrURI`, a mistyped element makes the token invalid.
 
-### 5.4. Audience không phải scope
+### 5.4. Audience Is Not Scope
 
-Audience trả lời token dành cho resource server nào. Scope/permission mô tả loại hành động được phép. Token có audience đúng nhưng thiếu scope vẫn phải bị từ chối ở authorization. Token có scope phù hợp nhưng audience sai cũng phải bị từ chối trước đó.
+Audience answers which resource server the token is intended for. Scope/permission describes which actions are allowed. A token with the right audience but lacking the scope must still be rejected at authorization. A token with the right scope but wrong audience must be rejected even earlier.
 
-Không dùng một claim thay thế claim còn lại.
+Never use one claim as a substitute for the other.
 
-## 6. JSON parser khác nhau và nguy cơ parser differential
+## 6. Different JSON Parsers and Parser Differential Risks
 
-### 6.1. Duplicate member names
+### 6.1. Duplicate Member Names
 
-JSON có thể chứa member trùng tên, ví dụ:
+JSON may contain duplicate member names, for example:
 
 ~~~json
 {
@@ -365,75 +365,75 @@ JSON có thể chứa member trùng tên, ví dụ:
 }
 ~~~
 
-RFC 7519 yêu cầu parser JWT phải từ chối object có claim name trùng hoặc dùng quy tắc giữ member xuất hiện cuối cùng như mô tả trong chuẩn. Các parser có thể có hành vi khác nhau nếu một bên giữ giá trị đầu, bên kia giữ giá trị cuối.
+RFC 7519 requires JWT parsers to either reject objects with duplicate claim names or apply the last-member-wins rule described in the standard. Parsers can diverge if one keeps the first value and another keeps the last.
 
-Đối với hệ thống mới, nên từ chối duplicate member ở các vị trí bảo mật để giảm ambiguity. Với hệ thống hiện hữu, cần kiểm tra hành vi của mọi parser tham gia trước khi thay đổi.
+For new systems, reject duplicate members in security-sensitive positions to eliminate ambiguity. For existing systems, verify the behavior of all participating parsers before making changes.
 
-Các member nhạy cảm cần test:
+Sensitive members to test:
 
-- alg, kid, typ trong JOSE header.
-- iss, aud, exp, nbf, iat, sub, jti trong claims.
-- Claim riêng dùng cho role, tenant, scope hoặc delegation.
+- `alg`, `kid`, `typ` in the JOSE header.
+- `iss`, `aud`, `exp`, `nbf`, `iat`, `sub`, `jti` in claims.
+- Custom claims used for roles, tenant, scope, or delegation.
 
-### 6.2. Thứ tự member và whitespace
+### 6.2. Member Order and Whitespace
 
-JSON object không mang semantics dựa trên thứ tự member. Tuy nhiên, JWS ký trên byte của encoded protected header và payload, không ký trên một object JSON trừu tượng.
+JSON objects carry no semantics based on member order. However, JWS signs over the bytes of the encoded protected header and payload, not over an abstract JSON object.
 
-Vì vậy:
+Therefore:
 
-- Hai payload JSON có member order khác nhau có thể mang cùng dữ liệu logic nhưng tạo signing input khác nhau.
-- Thay whitespace hoặc reserialize payload trước khi verify sẽ làm thay đổi bytes và chữ ký không còn khớp.
-- Verifier phải xác minh compact token gốc theo signing input gốc.
-- Không decode JSON rồi serialize lại trước khi xác minh chữ ký.
+- Two JSON payloads with different member order can carry the same logical data yet produce different signing inputs.
+- Changing whitespace or re-serializing the payload before verification alters the bytes, and the signature will no longer match.
+- The verifier must verify the original compact token against the original signing input.
+- Never decode JSON and re-serialize it before verifying the signature.
 
-Interoperability không có nghĩa mọi implementation phải serialize JSON giống hệt nhau; nó có nghĩa mỗi bên hiểu đúng token đã được ký theo byte sequence của nó.
+Interoperability does not mean every implementation must serialize JSON identically; it means each side correctly interprets the signed token according to its byte sequence.
 
-### 6.3. Unicode và tên claim
+### 6.3. Unicode and Claim Names
 
-Tên claim và string values phải được xử lý theo quy tắc JSON/JWT. Không tự chuẩn hóa Unicode hoặc đổi chữ hoa/thường ở một lớp mà lớp khác không làm tương tự.
+Claim names and string values must be processed according to JSON/JWT rules. Do not perform Unicode normalization or case folding at one layer when another layer does not do the same.
 
-Với claim định danh như iss, sub và aud:
+For identifier claims like `iss`, `sub`, and `aud`:
 
-- So sánh theo semantics của profile.
-- Tránh tạo hai biểu diễn gần giống nhưng khác code point.
-- Nếu ứng dụng yêu cầu normalization, thực hiện ở nơi phát hành và lưu định danh theo một contract thống nhất.
-- Không tự normalize dữ liệu token trước khi kiểm tra chữ ký.
+- Compare according to profile semantics.
+- Avoid creating two visually similar representations with different code points.
+- If the application requires normalization, perform it at issuance time and store identifiers under one consistent contract.
+- Never normalize token data before checking the signature.
 
-### 6.4. JSON number và parser coercion
+### 6.4. JSON Numbers and Parser Coercion
 
-Các parser có thể:
+Parsers may:
 
-- Phân biệt integer và decimal.
-- Parse exponent notation thành floating-point.
-- Chuyển số lớn thành floating-point mất precision.
-- JSON number có leading zero ngoài dạng số 0 phải bị từ chối theo grammar JSON; parser permissive chấp nhận extension này sẽ tạo khác biệt liên thông.
-- Chuyển kiểu tự động khi ánh xạ vào model.
+- Distinguish integers from decimals.
+- Parse exponent notation into floating-point.
+- Convert large integers into floating-point with precision loss.
+- JSON numbers with leading zeros (other than `0` itself) must be rejected under the JSON grammar; permissive parsers accepting this extension create interoperability differentials.
+- Automatically coerce types when binding to a model.
 
-Không để một parser permissive chấp nhận token mà validator downstream hiểu khác. Hãy test bằng token có JSON number edge cases và xác minh các thành phần đưa ra cùng kết quả.
+Do not let a permissive parser accept a token that downstream validators interpret differently. Test with tokens containing JSON number edge cases and verify all components produce the same outcome.
 
-## 7. Claim schema và profile contract
+## 7. Claim Schema and Profile Contract
 
-### 7.1. Lập schema cho từng token profile
+### 7.1. Defining a Schema for Each Token Profile
 
-Một contract nên định nghĩa:
+A contract should define:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Profile ID | Tên/phiên bản token profile |
-| Issuer | Issuer chính xác được tin cậy |
-| Audience | Resource server hoặc recipient được phép |
-| Required claims | Các claim bắt buộc |
-| Optional claims | Claim có thể vắng mặt |
-| Claim types | JSON type cho từng claim |
+| Profile ID | Name/version of the token profile |
+| Issuer | Exact trusted issuer |
+| Audience | Allowed resource server or recipient |
+| Required claims | Mandatory claims |
+| Optional claims | Claims that may be absent |
+| Claim types | JSON type for each claim |
 | NumericDate unit | Unix seconds |
-| NumericDate precision | Integer seconds hoặc fractional policy |
-| Time policy | exp/nbf/iat, leeway, max age |
-| Null policy | Null có bị từ chối hay có semantics riêng |
-| Duplicate policy | Từ chối duplicate member hoặc quy tắc thống nhất |
-| Unknown claims | Bỏ qua, giữ lại hay từ chối theo profile |
-| Versioning | Cách thay đổi contract an toàn |
+| NumericDate precision | Integer seconds or fractional policy |
+| Time policy | `exp`/`nbf`/`iat`, leeway, max age |
+| Null policy | Whether `null` is rejected or has specific semantics |
+| Duplicate policy | Reject duplicate members or apply a uniform rule |
+| Unknown claims | Ignore, preserve, or reject per profile |
+| Versioning | How to evolve the contract safely |
 
-### 7.2. Ví dụ contract khái niệm
+### 7.2. Conceptual Contract Example
 
 ~~~yaml
 token_profile:
@@ -469,23 +469,23 @@ time_policy:
   max_token_age_seconds: 900
 ~~~
 
-Đây là ví dụ contract nội bộ, không phải schema RFC. max_supported_epoch_seconds, leeway và max age phải được chọn theo vòng đời hệ thống. Việc profile chọn integer seconds là một ràng buộc liên thông bổ sung.
+This is an internal contract example, not an RFC schema. `max_supported_epoch_seconds`, leeway, and max age must be chosen according to the system lifecycle. Choosing integer seconds in the profile is an additional interoperability constraint.
 
-### 7.3. Unknown claim và forward compatibility
+### 7.3. Unknown Claims and Forward Compatibility
 
-JWT cho phép ứng dụng định nghĩa private claims. Verifier thường có thể bỏ qua claim không biết nếu profile không yêu cầu xử lý; tuy nhiên:
+JWT allows applications to define private claims. Verifiers can usually ignore unknown claims if the profile does not require processing them; however:
 
-- Claim bắt buộc không được thiếu.
-- Claim dùng để quyết định quyền phải có schema rõ.
-- Không suy diễn quyền từ claim không được định nghĩa.
-- Thay đổi kiểu claim phải được xem là thay đổi contract.
-- Unknown critical JOSE header không được bỏ qua nếu chuẩn yêu cầu xử lý.
+- Required claims must not be missing.
+- Claims used for authorization decisions must have an explicit schema.
+- Never infer permissions from undefined claims.
+- Changing a claim's type must be treated as a contract change.
+- Unknown critical JOSE headers must not be ignored when the standard requires handling them.
 
-Phân biệt unknown application claim với critical header parameter; chúng không có cùng semantics.
+Distinguish unknown application claims from critical header parameters; they do not share the same semantics.
 
-## 8. Pseudocode xác minh liên thông
+## 8. Interoperable Verification Pseudocode
 
-### 8.1. Kiểm tra member presence và JSON type
+### 8.1. Checking Member Presence and JSON Type
 
 ~~~text
 validateNumericDateClaim(claims, name, required, policy):
@@ -511,7 +511,7 @@ validateNumericDateClaim(claims, name, required, policy):
     return validated NumericDate
 ~~~
 
-### 8.2. Xác minh thời gian
+### 8.2. Time Validation
 
 ~~~text
 validateTimes(claims, now, profile):
@@ -538,9 +538,9 @@ validateTimes(claims, now, profile):
     validate profile-specific relations among iat, nbf and exp
 ~~~
 
-Pseudocode minh họa leeway và policy ứng dụng. Ranh giới equality phải được định nghĩa và kiểm thử thống nhất; không sao chép các biểu thức này mà bỏ qua semantics của thư viện đang dùng.
+The pseudocode illustrates leeway and application policy. Equality boundaries must be defined and tested consistently; do not copy these expressions without accounting for the semantics of the library in use.
 
-### 8.3. Xác minh audience
+### 8.3. Audience Validation
 
 ~~~text
 validateAudience(aud, expectedAudiences):
@@ -559,199 +559,199 @@ validateAudience(aud, expectedAudiences):
     accept audience check only if an exact allowed value matches
 ~~~
 
-Đây là logic khái niệm cho contract cho phép cả hai dạng aud. Nếu profile giới hạn một dạng cụ thể, validator phải áp dụng giới hạn đó.
+This is conceptual logic for a contract allowing both `aud` forms. If the profile restricts `aud` to one specific form, the validator must enforce that restriction.
 
-## 9. Khác biệt liên thông thường gặp giữa các implementation
+## 9. Common Interoperability Discrepancies Between Implementations
 
-| Khác biệt | Hành vi bên A | Hành vi bên B | Cách xử lý |
+| Discrepancy | Side A behavior | Side B behavior | Mitigation |
 |---|---|---|---|
-| NumericDate unit | Ghi millisecond | Đọc second | Contract thống nhất Unix seconds |
-| Fractional seconds | Giữ decimal | Cắt integer | Chọn precision chung và test boundary |
-| JSON number | Integer/decimal parser | Binary64 parser | Giới hạn range và kiểm tra precision |
-| String number | Tự coercion | Từ chối | Không coercion; sai type phải reject |
-| Missing exp | Bỏ qua | Yêu cầu exp | Profile xác định required claims |
-| exp null | Coi như absent | Báo lỗi | Null không thay thế absent |
-| exp zero | Truthiness coi như thiếu | Đánh giá là epoch | Kiểm tra presence riêng giá trị |
-| aud string | Chấp nhận | Chỉ nhận array | Contract xác định union type hoặc dạng giới hạn |
-| aud array | Match phần tử | So sánh toàn mảng như chuỗi | Match từng recipient chính xác |
-| Duplicate iss | Lấy member đầu | Lấy member cuối | Từ chối duplicate hoặc thống nhất chuẩn |
-| Large timestamp | Integer 64-bit | Integer 32-bit | Chọn miền số chung đủ rộng |
-| Unicode string | Normalize | So sánh nguyên dạng | Không tự normalize; thống nhất semantics |
-| Whitespace JSON | Parse rồi reserialize | Verify byte gốc | Verify compact token gốc, không reserialize |
-| Leeway | 60 giây | 0 giây | Một policy thống nhất và đo skew |
+| NumericDate unit | Writes milliseconds | Reads seconds | Contract standardizes on Unix seconds |
+| Fractional seconds | Keeps decimal | Truncates to integer | Choose shared precision and test boundaries |
+| JSON number | Integer/decimal parser | Binary64 parser | Bound range and validate precision |
+| String number | Auto-coerces | Rejects | No coercion; wrong type must reject |
+| Missing `exp` | Skips check | Requires `exp` | Profile defines required claims |
+| `exp` `null` | Treats as absent | Reports error | `null` does not substitute for absent |
+| `exp` zero | Truthiness treats as missing | Evaluates as epoch | Check presence separately from value |
+| `aud` string | Accepts | Accepts only arrays | Contract defines union type or restricted form |
+| `aud` array | Matches elements | Compares whole array as string | Match each recipient exactly |
+| Duplicate `iss` | Takes first member | Takes last member | Reject duplicates or align on standard |
+| Large timestamp | 64-bit integer | 32-bit integer | Choose sufficiently wide shared numeric range |
+| Unicode string | Normalizes | Compares verbatim | Do not auto-normalize; agree on semantics |
+| JSON whitespace | Parses then re-serializes | Verifies original bytes | Verify original compact token, never re-serialize |
+| Leeway | 60 seconds | 0 seconds | Single unified policy and measure skew |
 
-## 10. Quy trình di trú contract an toàn
+## 10. Safe Contract Migration Procedure
 
-### 10.1. Inventory token đang phát hành
+### 10.1. Inventory Issued Tokens
 
-Trước khi thay đổi validator, thống kê từ dữ liệu đã redacted hoặc test corpus:
+Before changing validators, gather statistics from redacted data or a test corpus:
 
-- Các issuer và token profile.
-- Claim nào đang có mặt.
-- Tỷ lệ thiếu exp/iat/nbf.
-- NumericDate có phải second hay millisecond.
-- Có fractional values không.
-- aud đang là string hay array.
-- Có claim sai kiểu, null hoặc duplicate không.
-- Các thư viện/runtime đang phát hành và xác minh token.
+- Issuers and token profiles.
+- Which claims are present.
+- Rate of missing `exp`/`iat`/`nbf`.
+- Whether NumericDate is in seconds or milliseconds.
+- Whether fractional values appear.
+- Whether `aud` is a string or an array.
+- Whether mistyped, `null`, or duplicate claims exist.
+- Libraries/runtimes issuing and verifying tokens.
 
-Không thu thập raw token production vào spreadsheet hoặc tài liệu migration. Có thể phân tích metadata đã redacted hoặc dùng test fixture được tạo lại.
+Do not collect raw production tokens into spreadsheets or migration documents. Analyze redacted metadata or use reconstructed test fixtures.
 
-### 10.2. Định nghĩa canonical profile
+### 10.2. Define the Canonical Profile
 
-Chọn một contract mới có:
+Choose a new contract specifying:
 
 - Required/optional claims.
-- JSON types chính xác.
+- Exact JSON types.
 - NumericDate unit/precision/range.
 - Null/missing policy.
 - Audience semantics.
 - Duplicate member policy.
-- Leeway và clock policy.
+- Leeway and clock policy.
 - Token type/version.
 
-Ghi contract thành tài liệu có version và chia sẻ cho mọi producer/consumer.
+Document the contract as a versioned specification and share it with all producers and consumers.
 
-### 10.3. Tạo conformance corpus
+### 10.3. Create a Conformance Corpus
 
-Tạo một bộ token fixture bao gồm:
+Build a token fixture suite including:
 
-- Token hợp lệ canonical.
-- Token hợp lệ có aud string và array nếu profile hỗ trợ cả hai.
-- Boundary exp/nbf.
-- Fractional NumericDate nếu được hỗ trợ.
-- Missing/null/zero/wrong type.
-- Large number và seconds/milliseconds.
-- Duplicate member và malformed JSON.
-- Issuer/audience/profile mismatch.
+- Canonical valid tokens.
+- Valid tokens with string and array `aud` if the profile supports both.
+- `exp`/`nbf` boundaries.
+- Fractional NumericDate if supported.
+- Missing/`null`/zero/wrong type.
+- Large numbers and seconds vs. milliseconds.
+- Duplicate members and malformed JSON.
+- Issuer/audience/profile mismatches.
 
-Mỗi implementation chạy cùng bộ corpus và tạo kết quả tương đương. Lưu kết quả theo phiên bản thư viện/runtime để phát hiện regression.
+Every implementation runs the same corpus and produces equivalent results. Record results by library/runtime version to catch regressions.
 
-### 10.4. Rollout theo producer trước, consumer sau
+### 10.4. Roll Out Producers First, Consumers Second
 
-Một cách triển khai an toàn:
+A safe rollout approach:
 
-1. Công bố canonical profile và bộ test.
-2. Cập nhật producer để phát hành token theo profile mới.
-3. Cập nhật consumer để xác minh strict theo profile mới.
-4. Trong giai đoạn chuyển tiếp, nếu cần hỗ trợ token cũ, tạo profile legacy riêng với điều kiện, issuer và thời hạn rõ.
-5. Không nới lỏng validator mới cho tất cả token chỉ để tương thích dữ liệu cũ.
-6. Theo dõi tỷ lệ token legacy, sai kiểu và timestamp bất thường.
-7. Ngừng profile legacy sau thời hạn migration đã công bố.
+1. Publish the canonical profile and test suite.
+2. Update producers to issue tokens conforming to the new profile.
+3. Update consumers to validate strictly against the new profile.
+4. During the transition phase, if legacy tokens must be supported, create a separate legacy profile with explicit conditions, issuer, and end date.
+5. Never relax the new validator for all tokens just for legacy data compatibility.
+6. Monitor rates of legacy tokens, mistyped claims, and anomalous timestamps.
+7. Retire the legacy profile after the published migration deadline.
 
-Không tự sửa token cũ bằng cách chuyển millisecond sang second hoặc coercion string trong verifier production. Nếu cần migration, thực hiện qua issuer/flow phát hành lại token mới hoặc adapter có phạm vi hẹp và thời hạn kết thúc rõ.
+Never silently patch old tokens by converting milliseconds to seconds or coercing strings inside production verifiers. If migration is needed, do it via token re-issuance at the issuer/flow or a narrowly scoped adapter with a clear end date.
 
-### 10.5. Tránh dual parser ambiguity
+### 10.5. Avoid Dual-Parser Ambiguity
 
-Trong rollout, không để cùng một endpoint thử nhiều parser/semantics một cách tùy tiện cho đến khi một parser chấp nhận. Hãy chọn profile dựa trên trust context đã cấu hình, rồi xác minh bằng một semantics xác định.
+During rollout, never let a single endpoint try multiple parsers/semantics arbitrarily until one accepts. Select the profile based on configured trust context, then verify with one deterministic semantics.
 
-Nếu phải hỗ trợ nhiều phiên bản:
+If multiple versions must be supported:
 
-- Phân biệt bằng issuer, audience, typ hoặc version claim đã được xác minh theo contract.
-- Không dùng claim chưa xác minh để mở rộng trust.
-- Không để legacy parser chấp nhận thuật toán hoặc key type mà profile mới cấm.
-- Ghi rõ ngày kết thúc hỗ trợ.
+- Distinguish them by verified issuer, audience, `typ`, or version claim per the contract.
+- Never use unverified claims to expand trust.
+- Never allow a legacy parser to accept algorithms or key types forbidden by the new profile.
+- Record an explicit end-of-support date.
 
-## 11. Ma trận kiểm thử NumericDate và JSON types
+## 11. NumericDate and JSON Types Test Matrix
 
-| ID | Input/tình huống | Kết quả mong đợi |
+| ID | Input/scenario | Expected outcome |
 |---|---|---|
-| I01 | exp là JSON number integer seconds, còn hạn | Chấp nhận time check |
-| I02 | exp là millisecond timestamp | Từ chối theo profile; không tự chia |
-| I03 | exp là string "1700000000" | Từ chối sai JSON type |
-| I04 | exp là null | Từ chối null cho NumericDate |
-| I05 | exp là boolean false | Từ chối sai type |
-| I06 | exp là array/object | Từ chối sai type |
-| I07 | exp absent nhưng profile yêu cầu | Từ chối missing required claim |
-| I08 | exp absent và profile cho phép optional | Bỏ qua exp check theo contract |
-| I09 | exp = 0 | Nhận diện là number hiện diện; đánh giá theo thời gian |
-| I10 | exp là fractional seconds | Chấp nhận hoặc từ chối đúng precision policy |
-| I11 | exp dùng exponent notation hợp lệ | Parse cùng semantics JSON number |
-| I12 | exp vượt miền số hỗ trợ | Từ chối có kiểm soát |
-| I13 | exp gây overflow kiểu integer hẹp | Từ chối, không wraparound |
-| I14 | exp ở gần giới hạn năm 2038 | Không overflow trong representation |
-| I15 | nbf absent | Xử lý theo optional/required policy |
-| I16 | nbf null | Từ chối sai type |
-| I17 | iat ở tương lai vượt tolerance | Từ chối theo future-time policy |
-| I18 | iat vượt maximum age | Từ chối theo profile |
-| I19 | aud là string khớp | Chấp nhận audience check |
-| I20 | aud là array có một phần tử khớp | Chấp nhận nếu profile hỗ trợ array |
-| I21 | aud là number hoặc null | Từ chối sai type |
-| I22 | aud array chứa phần tử không phải string | Từ chối |
-| I23 | aud là empty array | Từ chối vì không xác định recipient hợp lệ |
-| I24 | iss khác case hoặc khác chuỗi cấu hình | Từ chối exact issuer mismatch |
-| I25 | Duplicate exp/iss/aud | Từ chối theo duplicate policy |
-| I26 | JSON member order/whitespace thay đổi sau khi ký | Chữ ký phải được xác minh trên bytes gốc; reserialize rồi verify phải thất bại |
-| I27 | Claim name có case khác | Không coi là cùng claim |
-| I28 | Token có unknown optional private claim | Xử lý theo forward-compatibility policy |
-| I29 | Token có claim bắt buộc nhưng sai type | Từ chối |
-| I30 | Gateway và API parse cùng fixture | Kết quả type/time/audience nhất quán |
-| I31 | Issuer cũ phát milliseconds trong giai đoạn migration | Legacy profile chỉ chấp nhận nếu được cấu hình rõ và có thời hạn |
-| I32 | Legacy adapter tự chuyển đơn vị cho mọi issuer | Test phải FAIL; không có coercion toàn cục |
+| I01 | `exp` is JSON number integer seconds, unexpired | Pass time check |
+| I02 | `exp` is millisecond timestamp | Reject per profile; do not auto-divide |
+| I03 | `exp` is string `"1700000000"` | Reject wrong JSON type |
+| I04 | `exp` is `null` | Reject `null` for NumericDate |
+| I05 | `exp` is boolean `false` | Reject wrong type |
+| I06 | `exp` is array/object | Reject wrong type |
+| I07 | `exp` absent when profile requires it | Reject missing required claim |
+| I08 | `exp` absent and profile allows optional | Skip `exp` check per contract |
+| I09 | `exp = 0` | Recognize as present number; evaluate against time |
+| I10 | `exp` is fractional seconds | Accept or reject per precision policy |
+| I11 | `exp` uses valid exponent notation | Parse with same JSON number semantics |
+| I12 | `exp` exceeds supported numeric range | Reject cleanly |
+| I13 | `exp` overflows narrow integer type | Reject, no wraparound |
+| I14 | `exp` near year 2038 limit | No overflow in representation |
+| I15 | `nbf` absent | Handle per optional/required policy |
+| I16 | `nbf` `null` | Reject wrong type |
+| I17 | `iat` in the future beyond tolerance | Reject per future-time policy |
+| I18 | `iat` exceeds maximum age | Reject per profile |
+| I19 | `aud` is matching string | Pass audience check |
+| I20 | `aud` is array with one matching element | Accept if profile supports array |
+| I21 | `aud` is number or `null` | Reject wrong type |
+| I22 | `aud` array contains non-string element | Reject |
+| I23 | `aud` is empty array | Reject as no valid recipient specified |
+| I24 | `iss` differs in case or differs from configured string | Reject exact issuer mismatch |
+| I25 | Duplicate `exp`/`iss`/`aud` | Reject per duplicate policy |
+| I26 | JSON member order/whitespace altered after signing | Signature must be verified on original bytes; re-serialize then verify must fail |
+| I27 | Claim name with different case | Do not treat as the same claim |
+| I28 | Token has unknown optional private claim | Handle per forward-compatibility policy |
+| I29 | Token has required claim with wrong type | Reject |
+| I30 | Gateway and API parse same fixture | Consistent type/time/audience results |
+| I31 | Legacy issuer emits milliseconds during migration | Legacy profile accepts only if explicitly configured and time-bounded |
+| I32 | Legacy adapter auto-converts units for all issuers | Test must FAIL; no global coercion |
 
-## 12. Những lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng milliseconds trong JWT | Verifier hiểu token còn hạn quá lâu hoặc sai thời điểm | Phát NumericDate bằng seconds |
-| Ép string thành number | Parser khác nhau cho kết quả khác | Strict JSON type validation |
-| Coi null như absent | Token sai schema có thể vượt validation | Phân biệt member presence và null |
-| Dùng truthiness để kiểm tra claim | Giá trị zero bị coi như thiếu | Kiểm tra presence riêng |
-| Dùng integer 32-bit | Overflow khi timestamp vượt miền | Kiểu số đủ rộng và range check |
-| Cắt fractional seconds | Boundary lệch giữa verifier | Precision contract và không truncate sớm |
-| Bỏ qua aud array | Từ chối token hợp lệ hoặc kiểm tra sai recipient | Hỗ trợ union type theo contract |
-| Chuyển array thành string | Audience semantics sai | So sánh từng phần tử |
-| Lowercase issuer/audience | Mở rộng trust không đúng | Exact comparison theo profile |
-| Parser lấy duplicate member khác nhau | Gateway và API bất đồng | Reject duplicate và dùng parser thống nhất |
-| Reserialize JSON trước verify | Signing input thay đổi | Verify token bytes nguyên gốc |
-| Không định nghĩa required claims | Một bên chấp nhận token thiếu exp, bên kia từ chối | Profile versioned |
-| Coercion để tương thích legacy vô thời hạn | Duy trì dữ liệu mơ hồ | Migration profile có thời hạn |
+| Using milliseconds in JWT | Verifier treats token as valid far too long or at wrong time | Issue NumericDate in seconds |
+| Coercing string to number | Different parsers yield different outcomes | Strict JSON type validation |
+| Treating `null` as absent | Schema-invalid tokens pass validation | Distinguish member presence from `null` |
+| Using truthiness to check claim | Zero values treated as missing | Check presence separately |
+| Using 32-bit integer | Overflow when timestamp exceeds range | Wide numeric type and range check |
+| Truncating fractional seconds | Boundary divergence across verifiers | Precision contract and no early truncation |
+| Ignoring `aud` array | Rejects valid tokens or checks recipient wrongly | Support union type per contract |
+| Converting array to string | Broken audience semantics | Compare each element |
+| Lowercasing issuer/audience | Improperly expands trust | Exact comparison per profile |
+| Parsers picking different duplicate members | Gateway and API disagree | Reject duplicates and use consistent parser |
+| Re-serializing JSON before verify | Alters signing input | Verify original token bytes |
+| Not defining required claims | One side accepts missing `exp`, another rejects | Versioned profile |
+| Coercion for indefinite legacy compatibility | Preserves ambiguous data | Time-bounded migration profile |
 
-## 13. Checklist liên thông và di trú
+## 13. Interoperability and Migration Checklist
 
 **NumericDate**
 
-- [ ] Dùng Unix epoch seconds theo UTC.
-- [ ] Ghi rõ integer hay fractional seconds.
-- [ ] Có giới hạn range và precision.
-- [ ] Không tự chuyển milliseconds/microseconds.
-- [ ] Không overflow khi chuyển đổi hoặc cộng leeway.
-- [ ] Test boundary exp/nbf/iat và clock tolerance.
+- [ ] Use UTC Unix epoch seconds.
+- [ ] Specify integer vs. fractional seconds explicitly.
+- [ ] Define range and precision bounds.
+- [ ] Do not auto-convert milliseconds/microseconds.
+- [ ] Prevent overflow when converting or adding leeway.
+- [ ] Test `exp`/`nbf`/`iat` boundaries and clock tolerance.
 
-**JSON types và claims**
+**JSON types and claims**
 
-- [ ] Schema quy định kiểu cho từng claim.
-- [ ] Không coercion string/boolean/null thành number.
-- [ ] Phân biệt absent, null, zero và empty.
-- [ ] Required claims được xác định theo profile.
-- [ ] aud string/array được xử lý theo contract.
-- [ ] iss, sub, aud được so sánh đúng semantics.
-- [ ] Duplicate member có policy nhất quán.
+- [ ] Schema defines types for each claim.
+- [ ] No coercion of string/boolean/null to number.
+- [ ] Distinguish absent, `null`, zero, and empty.
+- [ ] Required claims defined per profile.
+- [ ] `aud` string/array handled per contract.
+- [ ] `iss`, `sub`, `aud` compared per exact semantics.
+- [ ] Consistent duplicate member policy.
 
-**Parser và chữ ký**
+**Parser and signature**
 
-- [ ] Verify compact token gốc, không reserialize trước khi verify.
-- [ ] Parser có semantics rõ cho number, duplicate member và Unicode.
-- [ ] Gateway, issuer và resource server dùng cùng conformance corpus.
-- [ ] Claims chưa xác minh không được dùng để cấp quyền.
+- [ ] Verify original compact token; never re-serialize before verifying.
+- [ ] Parser has explicit semantics for numbers, duplicate members, and Unicode.
+- [ ] Gateway, issuer, and resource server use the same conformance corpus.
+- [ ] Unverified claims are never used to grant permissions.
 
-**Di trú**
+**Migration**
 
-- [ ] Inventory token legacy đã được redacted.
-- [ ] Canonical profile có version và owner.
-- [ ] Legacy profile có phạm vi, telemetry và ngày kết thúc.
-- [ ] Không có coercion/fallback toàn cục.
-- [ ] Producer/consumer được rollout theo kế hoạch.
-- [ ] Có regression suite chạy sau khi nâng cấp thư viện.
+- [ ] Legacy token inventory is redacted.
+- [ ] Canonical profile has version and owner.
+- [ ] Legacy profile has scope, telemetry, and end date.
+- [ ] No global coercion or fallback.
+- [ ] Producer/consumer rollout follows a plan.
+- [ ] Regression suite runs after library upgrades.
 
-**Điều cần nhớ:** Liên thông JWT phụ thuộc vào việc các bên hiểu cùng một JSON contract. NumericDate dùng giây; JSON number không phải string; absent khác null, zero và empty; aud có thể là string hoặc array theo JWT semantics; duplicate member và precision có thể tạo parser differential. Hãy định nghĩa profile có version, xác minh kiểu nghiêm ngặt, giữ nguyên bytes token khi verify và dùng conformance corpus chung trước khi di trú.
+**Key takeaway:** JWT interoperability depends on all parties understanding the same JSON contract. NumericDate uses seconds; JSON numbers are not strings; absent differs from `null`, zero, and empty; `aud` may be a string or an array per JWT semantics; duplicate members and precision can introduce parser differentials. Define a versioned profile, enforce strict type validation, preserve exact token bytes during verification, and validate against a shared conformance corpus before migrating.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT), Sections 2, 4.1 and 7.2](https://www.rfc-editor.org/rfc/rfc7519): NumericDate, registered claims, audience và parsing JWT.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON number, object member names, string và interoperability.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Validation theo profile, issuer/audience và parser considerations.
-- [RFC 9068 — JSON Web Token Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Ví dụ contract access token với required claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): Signing input và xác minh trên representation gốc.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): Timestamp văn bản để phân biệt với NumericDate.
-- [RFC 5905 — Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905): Đồng bộ thời gian cho các hệ thống phân tán.
+- [RFC 7519 — JSON Web Token (JWT), Sections 2, 4.1 and 7.2](https://www.rfc-editor.org/rfc/rfc7519): NumericDate, registered claims, audience, and parsing JWTs.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON numbers, object member names, strings, and interoperability.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): profile-based validation, issuer/audience, and parser considerations.
+- [RFC 9068 — JSON Web Token Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): example access token contract with required claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input and verification on the original representation.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): textual timestamps to contrast with NumericDate.
+- [RFC 5905 — Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905): time synchronization for distributed systems.

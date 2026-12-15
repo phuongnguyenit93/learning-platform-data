@@ -1,71 +1,71 @@
-# Điểm cuối thu hồi token
+# Token Revocation Endpoint
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Revocation** của học phần **Token Security Fundamentals**, **điểm cuối thu hồi token** (*token revocation endpoint*) là một giao diện của **Authorization Server (AS)** để OAuth Client thông báo rằng một access token hoặc refresh token **không còn nên được sử dụng**. Đặc tả nền tảng là **RFC 7009 — OAuth 2.0 Token Revocation**.
+In the **Revocation** chapter of the **Token Security Fundamentals** module, the **token revocation endpoint** is an interface of the **Authorization Server (AS)** that allows an OAuth Client to notify it that an access token or refresh token **should no longer be used**. The foundational specification is **RFC 7009 — OAuth 2.0 Token Revocation**.
 
-Điểm khó nhất của chủ đề không phải chỉ là gửi một HTTP POST. Cần phân biệt **thu hồi token tại AS**, **khả năng Resource Server (RS) nhận biết trạng thái đó**, **thu hồi authorization grant**, **đăng xuất phiên** và **vòng đời của token đã phát hành**. Nếu một API chỉ kiểm tra chữ ký JWT và trường `exp`, yêu cầu revocation thành công tại AS **không mặc nhiên** khiến JWT ấy bị từ chối ngay tại API.
+The hardest part of this topic is not simply sending an HTTP POST. You must distinguish **revoking a token at the AS**, **whether the Resource Server (RS) can observe that state**, **revoking the authorization grant**, **logging out a session**, and **the lifecycle of already issued tokens**. If an API only verifies a JWT signature and the `exp` field, a successful revocation request at the AS **does not automatically** cause that JWT to be rejected immediately at the API.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò **revocation endpoint** và phân biệt nó với **token endpoint**, **introspection endpoint** và **OIDC logout**.
-2. Viết request chuẩn RFC 7009 bằng **HTTP POST** với `token` và `token_type_hint`, kèm xác thực OAuth Client phù hợp.
-3. Giải thích vì sao RFC 7009 trả **HTTP 200** cho cả token đã được thu hồi thành công và token không hợp lệ/không tồn tại, sau khi các kiểm tra cần thiết đã qua.
-4. Phân biệt phạm vi tác động khi thu hồi **refresh token**, **access token**, **token family**, **authorization grant** hoặc vô hiệu hóa **client credential**.
-5. Phân tích thu hồi **opaque token** bằng trạng thái tập trung/introspection và **JWT access token** bằng TTL, denylist hoặc kiểm tra state.
-6. Xây dựng phương án **cache, propagation, concurrency, retry, refresh rotation và xử lý token bị đánh cắp/phát lại**.
-7. Triển khai ví dụ Java/Spring Security, kiểm thử các lỗi xác thực Client, sai owner/tenant/scope và xử lý logout hoặc ngắt kết nối ứng dụng.
+1. Describe the role of the **revocation endpoint** and distinguish it from the **token endpoint**, **introspection endpoint**, and **OIDC logout**.
+2. Construct an RFC 7009-compliant request using **HTTP POST** with `token` and `token_type_hint`, accompanied by appropriate OAuth Client authentication.
+3. Explain why RFC 7009 returns **HTTP 200** for both successfully revoked tokens and invalid/non-existent tokens, once the required checks have passed.
+4. Distinguish the scope of impact when revoking a **refresh token**, **access token**, **token family**, or **authorization grant**, or when disabling a **client credential**.
+5. Analyze revocation of **opaque tokens** using centralized state/introspection and **JWT access tokens** using TTL, a denylist, or state checks.
+6. Design strategies for **caching, propagation, concurrency, retries, refresh rotation, and handling stolen/replayed tokens**.
+7. Implement Java/Spring Security examples, test Client authentication failures and wrong owner/tenant/scope cases, and handle logout or application disconnection.
 
-## 1. Thu hồi token là gì?
+## 1. What Is Token Revocation?
 
-Trong OAuth 2.0, **access token** cho Client quyền truy cập Resource Server trong một phạm vi và thời hạn được cấp. **Refresh token** cho Client khả năng yêu cầu access token mới tại Authorization Server nếu grant và policy vẫn hợp lệ.
+In OAuth 2.0, an **access token** grants a Client permission to access a Resource Server within an approved scope and lifetime. A **refresh token** gives the Client the ability to request a new access token from the Authorization Server if the grant and policy remain valid.
 
-Khi người dùng ngắt kết nối một ứng dụng, một thiết bị bị mất, hoặc Client muốn bỏ quyền không còn dùng, chỉ **xóa token khỏi bộ nhớ Client** là chưa đủ nếu token vẫn còn được bên khác giữ. Token revocation là cơ chế **thông báo cho AS vô hiệu hóa token** theo hợp đồng OAuth.
+When a user disconnects an application, a device is lost, or a Client wants to relinquish permissions it no longer uses, simply **deleting the token from the Client's memory** is insufficient if a copy of the token is still held elsewhere. Token revocation is the mechanism for **notifying the AS to invalidate a token** under the OAuth contract.
 
 ~~~text
 User:                user-123
 Client:              spend-insights-web
 Authorization Server: https://auth.example.test
 Resource Server:      orders-api
-Grant:                user đồng ý orders:read
+Grant:                user consents to orders:read
 
-Access token A:       token dùng để gọi Orders API, TTL 10 phút
-Refresh token R:      credential dùng để xin access token mới
+Access token A:       token used to call Orders API, 10-minute TTL
+Refresh token R:      credential used to obtain a new access token
 
-User chọn "Ngắt kết nối":
-  -> Client/AS xử lý thu hồi R và grant liên quan
-  -> Có thể cần thu hồi A hoặc kiểm tra trạng thái tại RS
-  -> Client xóa token/session local
+User selects "Disconnect":
+  -> Client/AS processes revocation of R and the related grant
+  -> May need to revoke A or check status at the RS
+  -> Client deletes local tokens/session
 ~~~
 
-**Từ "đã thu hồi" phải luôn gắn với chủ thể và mức hiệu lực cụ thể.** Token R bị AS đánh dấu revoked không tự chứng minh mọi bản sao access token A đã bị tất cả Resource Server từ chối ngay tức thì.
+**The term "revoked" must always be tied to a specific subject and enforcement level.** Marking token R as revoked at the AS does not by itself prove that every copy of access token A is immediately rejected by all Resource Servers.
 
-### Thu hồi token so với hết hạn tự nhiên
+### Token Revocation vs. Natural Expiration
 
-| Cơ chế | Kích hoạt | Ý nghĩa |
+| Mechanism | Trigger | Meaning |
 |---|---|---|
-| **Hết hạn `exp`/TTL** | Đồng hồ đạt thời hạn token. | Token không được chấp nhận sau hạn, theo clock-skew policy. |
-| **Token revocation (RFC 7009)** | Client gửi token tới AS để yêu cầu vô hiệu hóa. | AS invalidates token/grant liên quan theo chính sách và khả năng hỗ trợ. |
-| **Grant revocation** | User/admin/AS hủy ủy quyền gốc. | Không còn được cấp token mới dựa trên grant bị hủy. |
-| **Refresh-token rotation** | Mỗi lần dùng refresh token phát token mới và vô hiệu bản trước. | Giảm khả năng lạm dụng token bị sao chép; reuse có thể kích hoạt thu hồi family. |
-| **JWT signing key revocation** | Khóa ký AS bị lộ hoặc bị ngừng tin. | Ảnh hưởng những JWT được ký bằng khóa đó, có thể rộng hơn một user/Client. |
-| **Logout** | Kết thúc session của user tại Client hoặc OP. | Không mặc nhiên tương đương thu hồi mọi token OAuth. |
+| **`exp`/TTL expiration** | The clock reaches the token's expiration time. | The token is not accepted after expiration, subject to clock-skew policy. |
+| **Token revocation (RFC 7009)** | The Client sends the token to the AS to request invalidation. | The AS invalidates the token/related grant according to its policy and supported capabilities. |
+| **Grant revocation** | The user/admin/AS cancels the underlying authorization. | New tokens can no longer be issued based on the canceled grant. |
+| **Refresh-token rotation** | Each use of a refresh token issues a new token and invalidates the previous one. | Reduces the abuse window of a copied token; reuse can trigger family revocation. |
+| **JWT signing key revocation** | The AS signing key is compromised or distrusted. | Affects all JWTs signed by that key, potentially broader than a single user/Client. |
+| **Logout** | Ends the user's session at the Client or OP. | Not automatically equivalent to revoking all OAuth tokens. |
 
-## 2. Ai gọi endpoint và ai phải kiểm tra?
+## 2. Who Calls the Endpoint and Who Must Verify?
 
-### Các vai trò
+### Roles
 
-| Vai trò | Ví dụ | Trách nhiệm |
+| Role | Example | Responsibility |
 |---|---|---|
-| **Resource Owner** | `user-123` | Có thể yêu cầu ngắt quyền theo UI quản lý ứng dụng đã kết nối. |
-| **OAuth Client** | `spend-insights-web` | Lưu token an toàn, gọi revocation endpoint cho token thuộc Client, xóa trạng thái local. |
-| **Authorization Server (AS)** | `auth.example.test` | Xác thực Client theo yêu cầu, kiểm tra token thuộc Client, vô hiệu hóa token/grant trong phạm vi phù hợp. |
-| **Resource Server (RS)** | `orders-api` | Xác minh token mỗi request và nhận biết revocation nếu kiến trúc yêu cầu. |
-| **Tenant administrator** | Admin tenant A | Có thể revoke Client/grant/sessions theo chính sách quản trị. |
+| **Resource Owner** | `user-123` | May request permission removal through a connected-apps management UI. |
+| **OAuth Client** | `spend-insights-web` | Stores tokens securely, calls the revocation endpoint for tokens belonging to the Client, and clears local state. |
+| **Authorization Server (AS)** | `auth.example.test` | Authenticates the Client as required, verifies token ownership by the Client, and invalidates the token/grant within the appropriate scope. |
+| **Resource Server (RS)** | `orders-api` | Verifies the token on each request and observes revocation state if required by the architecture. |
+| **Tenant administrator** | Admin of tenant A | May revoke Clients/grants/sessions according to administrative policy. |
 
-Một **Client không tự quyền thu hồi token của bất kỳ Client nào khác** chỉ vì biết `client_id`. AS phải kiểm tra credential của confidential client khi áp dụng và **ràng buộc token với Client được phép yêu cầu thu hồi**.
+A **Client does not have the right to revoke any other Client's tokens** merely by knowing `client_id`. The AS must verify the credentials of confidential clients where applicable and **bind the token to the Client authorized to request revocation**.
 
-### Đường đi điển hình
+### Typical Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -73,54 +73,54 @@ sequenceDiagram
     participant C as OAuth Client / BFF
     participant AS as Authorization Server
     participant RS as Orders API
-    U->>C: Chọn Ngắt kết nối
-    C->>C: Chặn dùng token mới trong session này
+    U->>C: Select Disconnect
+    C->>C: Block new token usage in this session
     C->>AS: POST /revoke token=R + client authentication
-    AS->>AS: Xác minh Client, token và quan hệ grant
-    AS->>AS: Vô hiệu R; cập nhật tokens liên quan theo policy
-    AS-->>C: HTTP 200 khi đã xử lý hợp lệ
-    C->>C: Xóa token, hủy local authorized-client state/session
-    C-->>U: Trạng thái ngắt kết nối và hướng dẫn thích hợp
-    Note over C,RS: JWT access token cũ có thể còn hiệu lực nếu RS chỉ xác minh offline
-    C->>RS: Nếu có ai dùng bản sao A còn hạn
-    RS->>RS: Verify chữ ký/exp và revocation state nếu có
-    RS-->>C: Kết quả phụ thuộc cơ chế RS nhận trạng thái thu hồi
+    AS->>AS: Verify Client, token, and grant relationship
+    AS->>AS: Invalidate R; update related tokens per policy
+    AS-->>C: HTTP 200 when validly processed
+    C->>C: Delete tokens, destroy local authorized-client state/session
+    C-->>U: Disconnected status and appropriate guidance
+    Note over C,RS: Old JWT access token may remain valid if RS only verifies offline
+    C->>RS: If someone uses an unexpired copy of A
+    RS->>RS: Verify signature/exp and revocation state if available
+    RS-->>C: Outcome depends on how RS receives revocation state
 ~~~
 
-Trong triển khai thật, thứ tự **chặn phiên local, remote revoke và xóa dữ liệu local** cần được thiết kế để không tiếp tục sử dụng token khi user đã yêu cầu ngắt kết nối, nhưng cũng không làm mất mọi khả năng xử lý sự cố nếu remote revocation đang thất bại.
+In a real implementation, the order of **blocking the local session, performing remote revocation, and deleting local data** must be designed so that tokens are not continually used once the user has requested disconnection, while also not losing the ability to handle incidents if remote revocation is currently failing.
 
-## 3. Phân biệt các endpoint thường bị nhầm
+## 3. Distinguishing Commonly Confused Endpoints
 
-| Endpoint/chức năng | Request ví dụ | Kết quả chính |
+| Endpoint/Function | Example Request | Primary Result |
 |---|---|---|
-| **Authorization endpoint** | `GET /authorize` qua browser theo flow. | User authentication/consent, phát code hoặc kết quả authorization. |
-| **Token endpoint** | `POST /token` với `authorization_code`/`refresh_token`/`client_credentials`. | Cấp access token và có thể refresh/ID token. |
-| **Revocation endpoint (RFC 7009)** | `POST /revoke`, form `token=...`. | AS vô hiệu token phù hợp, có thể ảnh hưởng grant/tokens liên quan. |
-| **Introspection endpoint (RFC 7662)** | `POST /introspect` với `token=...`, RS xác thực theo policy. | Trả metadata/trạng thái token, thường có `active`. |
-| **OIDC logout** | RP-initiated, front-/back-channel logout nếu hỗ trợ. | Kết thúc/đồng bộ phiên xác thực, không luôn là revocation token. |
-| **Connected-app management** | UI tài khoản “Thu hồi ứng dụng”. | Phát sinh hành động admin/user-side để hủy grant, sessions/tokens theo thiết kế AS. |
+| **Authorization endpoint** | `GET /authorize` via browser per flow. | User authentication/consent, issuing a code or authorization response. |
+| **Token endpoint** | `POST /token` with `authorization_code`/`refresh_token`/`client_credentials`. | Issues an access token and possibly a refresh/ID token. |
+| **Revocation endpoint (RFC 7009)** | `POST /revoke`, form `token=...`. | AS invalidates the appropriate token, possibly affecting related grants/tokens. |
+| **Introspection endpoint (RFC 7662)** | `POST /introspect` with `token=...`, RS authenticates per policy. | Returns token metadata/status, typically including `active`. |
+| **OIDC logout** | RP-initiated, front-/back-channel logout if supported. | Ends/synchronizes authentication sessions; not always OAuth token revocation. |
+| **Connected-app management** | Account UI "Revoke app". | Triggers an admin/user-side action to cancel grants and sessions/tokens per AS design. |
 
-**Revocation là thao tác làm mất hiệu lực; introspection là thao tác hỏi trạng thái.** Gọi introspection không tự thu hồi token, và gửi revocation request không tự trả về thông tin user/scope/audience như một introspection response.
+**Revocation is an operation that invalidates; introspection is an operation that queries status.** Calling introspection does not itself revoke a token, and sending a revocation request does not return user/scope/audience details like an introspection response.
 
-### Chức năng nào xử lý loại token nào?
+### Which Function Handles Which Token Type?
 
 ~~~text
 Client -> AS token endpoint:
   client_credentials / authorization_code / refresh_token
-  => xin token
+  => request token
 
 Client -> AS revocation endpoint:
   token=<ACCESS_OR_REFRESH_TOKEN>
-  => xin vô hiệu token
+  => request token invalidation
 
 Resource Server -> AS introspection endpoint:
   token=<OPAQUE_OR_SUPPORTED_TOKEN>
-  => xác minh trạng thái và metadata nếu AS cho phép
+  => verify status and metadata if AS permits
 ~~~
 
-## 4. Tìm revocation endpoint từ đâu?
+## 4. Where Is the Revocation Endpoint Discovered?
 
-Client không nên suy đoán tùy ý rằng mọi AS đều sử dụng `/revoke`. Trong **OAuth 2.0 Authorization Server Metadata (RFC 8414)**, một AS có thể công bố:
+Clients should not arbitrarily assume every AS uses `/revoke`. In **OAuth 2.0 Authorization Server Metadata (RFC 8414)**, an AS may publish:
 
 ~~~json
 {
@@ -134,32 +134,32 @@ Client không nên suy đoán tùy ý rằng mọi AS đều sử dụng `/revok
 }
 ~~~
 
-Đây là **metadata minh họa**, không phải cấu hình của một nhà cung cấp cụ thể. Nơi đặt metadata và những trường có mặt tùy AS/profile; một số môi trường cấu hình endpoint thủ công theo hợp đồng đáng tin. Không lấy URL endpoint từ JWT `iss` **chưa xác minh** hoặc request do browser/Client khác gửi để tự động POST token nhạy cảm.
+This is **illustrative metadata**, not a specific provider's configuration. Where metadata lives and which fields are present depend on the AS/profile; some environments configure endpoints manually under a trusted contract. Do not take an endpoint URL from an **unverified** JWT `iss` or from a request sent by a browser/other Client to automatically POST sensitive tokens.
 
-### Các yêu cầu về nguồn tin cậy
+### Trust Source Requirements
 
-1. Xác định **trusted issuer** của AS qua cấu hình/onboarding an toàn.
-2. Lấy endpoint từ metadata **đã được kiểm tra issuer/TLS** hoặc từ cấu hình do vận hành phê duyệt.
-3. Yêu cầu HTTPS, xác minh chain và hostname của TLS certificate.
-4. Không gửi token/client secret tới endpoint do user tự truyền vào query parameter.
-5. Không tự theo redirect 301/302/307/308 đến host lạ khi gửi secret/token; API client nên ràng buộc điểm cuối.
-6. Chỉ dùng phương thức client authentication phù hợp registration và metadata, không suy từ chuỗi tên endpoint.
+1. Identify the AS's **trusted issuer** via secure configuration/onboarding.
+2. Retrieve the endpoint from **issuer/TLS-verified** metadata or operationally approved configuration.
+3. Require HTTPS, verifying the TLS certificate chain and hostname.
+4. Do not send tokens/client secrets to an endpoint passed by the user in a query parameter.
+5. Do not automatically follow 301/302/307/308 redirects to an unknown host when sending secrets/tokens; the API client should pin the endpoint.
+6. Only use a client authentication method matching registration and metadata, without inferring it from the endpoint path string.
 
-**Rủi ro SSRF và credential exfiltration:** nếu một URL do attacker kiểm soát được dùng làm revocation endpoint, Client có thể vô tình gửi **refresh token còn hiệu lực và client secret** tới server attacker.
+**SSRF and credential exfiltration risk:** if an attacker-controlled URL is used as the revocation endpoint, the Client may inadvertently send **valid refresh tokens and client secrets** to the attacker's server.
 
-## 5. HTTP request chuẩn RFC 7009
+## 5. Standard RFC 7009 HTTP Request
 
-### Nội dung tối thiểu
+### Minimum Contents
 
-Client gửi **HTTP POST** đến revocation endpoint với body **`application/x-www-form-urlencoded`** chứa:
+The Client sends an **HTTP POST** to the revocation endpoint with an **`application/x-www-form-urlencoded`** body containing:
 
-| Tham số | Bắt buộc? | Ý nghĩa |
+| Parameter | Required? | Meaning |
 |---|---|---|
-| **`token`** | **Có**. | Chuỗi token mà Client yêu cầu thu hồi; có thể là refresh/access token theo AS. |
-| **`token_type_hint`** | Không. | Gợi ý loại token, thường `refresh_token` hoặc `access_token`, hỗ trợ AS tra cứu nhanh hơn. |
-| **Client authentication** | Theo client type/AS policy. | Confidential Client xác thực theo registration; public Client không có shared secret đáng tin. |
+| **`token`** | **Yes**. | The token string the Client requests to revoke; may be a refresh/access token per the AS. |
+| **`token_type_hint`** | No. | Hint about the token type, typically `refresh_token` or `access_token`, helping the AS look it up faster. |
+| **Client authentication** | Per client type/AS policy. | Confidential Clients authenticate per registration; public Clients do not have a trustworthy shared secret. |
 
-### Ví dụ thu hồi refresh token
+### Refresh Token Revocation Example
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -171,11 +171,11 @@ Accept: application/json
 token=<URL_FORM_ENCODED_REFRESH_TOKEN>&token_type_hint=refresh_token
 ~~~
 
-Toàn bộ request phải chạy qua **HTTPS**. Chuỗi ở ngoặc nhọn là **placeholder**, không phải credential thật.
+The entire request must run over **HTTPS**. Strings in angle brackets are **placeholders**, not real credentials.
 
-Với `client_secret_basic`, HTTP Basic sử dụng **Base64 chuẩn** trên `client_id:client_secret` sau khi **form-encode từng giá trị theo RFC 6749 `2.3.1`**, không phải Base64URL và không phải mã hóa bí mật. Dùng thư viện OAuth/HTTP đáng tin để tránh encode sai. Không log `Authorization` header.
+With `client_secret_basic`, HTTP Basic uses **standard Base64** over `client_id:client_secret` after **form-encoding each value per RFC 6749 `2.3.1`**, not Base64URL and not secret encryption. Use a trusted OAuth/HTTP library to avoid encoding mistakes. Never log the `Authorization` header.
 
-### Ví dụ thu hồi access token
+### Access Token Revocation Example
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -186,63 +186,63 @@ Content-Type: application/x-www-form-urlencoded
 token=<URL_FORM_ENCODED_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-Việc gửi access token vào revocation endpoint **không bảo đảm** server hỗ trợ access-token revocation; RFC 7009 yêu cầu hỗ trợ refresh token revocation, còn hỗ trợ access token revocation là **SHOULD** và cần xem khả năng của AS.
+Sending an access token to the revocation endpoint **does not guarantee** the server supports access-token revocation; RFC 7009 requires support for refresh token revocation, whereas support for access token revocation is **SHOULD**, and you must check the AS's capabilities.
 
-### Những anti-pattern cần tránh
+### Anti-Patterns to Avoid
 
 ~~~text
 GET /revoke?token=<REFRESH_TOKEN>
 GET /revoke?client_secret=<SECRET>&token=<TOKEN>
-POST body JSON {"token": "..."} khi AS chỉ hỗ trợ RFC 7009 form encoding
-POST token=<TOKEN> tới URL do user/request cung cấp
-Gửi "Authorization: Bearer <ACCESS_TOKEN>" tới RS và xem đó là revoke
-Lưu full token hoặc Basic header trong audit log để debug
+POST JSON body {"token": "..."} when AS only supports RFC 7009 form encoding
+POST token=<TOKEN> to a URL supplied by user/request
+Send "Authorization: Bearer <ACCESS_TOKEN>" to RS and treat that as revoke
+Store full tokens or Basic headers in audit logs for debugging
 ~~~
 
-RFC 7009 có mô tả hỗ trợ cross-origin/JSONP tùy chọn ở phần riêng cho các môi trường lịch sử, nhưng **không nên lấy đó làm lý do thiết kế endpoint GET chứa secret/token**. Với triển khai hiện đại, ưu tiên **POST form qua HTTPS** và không để token xuất hiện trong URL.
+RFC 7009 mentions optional cross-origin/JSONP support in a separate section for legacy environments, but **this should not be used as an excuse to design a GET endpoint containing secrets/tokens**. For modern deployments, prefer **form POST over HTTPS** and never place tokens in URLs.
 
-## 6. AS phải kiểm tra Client và quan hệ sở hữu token
+## 6. The AS Must Verify the Client and Token Ownership
 
-**Client authentication** và **authorization để revoke token** là hai câu hỏi khác nhau.
+**Client authentication** and **authorization to revoke a token** are two different questions.
 
-### Confidential client
+### Confidential Client
 
-Một BFF hoặc backend confidential client có thể dùng:
+A BFF or backend confidential client may use:
 
-- `client_secret_basic` theo đăng ký.
-- `private_key_jwt` khi AS hỗ trợ và đã đăng ký.
-- mTLS client authentication hoặc phương thức mạnh hơn theo chính sách.
+- `client_secret_basic` per registration.
+- `private_key_jwt` when supported by the AS and registered.
+- mTLS client authentication or stronger methods per policy.
 
-AS phải kiểm tra **client credential** đúng trước khi xử lý quyền của Client trên token. Một confidential Client đã bị vô hiệu secret không được tiếp tục revoke/xin token dưới danh tính cũ mà không có cơ chế nhận dạng phù hợp.
+The AS must verify the **client credential** properly before evaluating the Client's right over the token. A confidential Client whose secret has been disabled must not continue revoking/requesting tokens under its old identity without a valid identification mechanism.
 
-### Public client
+### Public Client
 
-SPA/native app thông thường không thể bảo vệ một shared client secret. Với public client, `client_id` là **định danh** chứ **không phải bằng chứng xác thực**. AS phải áp dụng quy tắc token binding/client association và chính sách revocation tương ứng; đừng tin người dùng chỉ biết client ID có quyền thu hồi token của người khác.
+SPAs/native apps normally cannot protect a shared client secret. For a public client, `client_id` is an **identifier**, **not proof of authentication**. The AS must apply token binding/client association rules and corresponding revocation policies; never trust someone to revoke another user's token merely because they know a client ID.
 
-### Token không thuộc Client
+### Token Does Not Belong to the Client
 
 ~~~text
 Client A: spend-insights-web
 Client B: reports-worker
 
-Refresh token Rb được AS cấp cho Client B.
-Client A xác thực hợp lệ và gửi Rb tới /revoke.
+Refresh token Rb was issued by the AS to Client B.
+Client A authenticates validly and sends Rb to /revoke.
 
-=> AS phải kiểm tra Rb thuộc Client nào và không cho A
-   thu hồi tùy ý token của B chỉ vì A biết một chuỗi.
+=> The AS must check which Client owns Rb and prevent A
+   from arbitrarily revoking B's token just because A knows a string.
 ~~~
 
-Phản hồi lỗi chính xác cho trường hợp không đúng Client tùy quy tắc bảo mật và AS; RFC 7009 yêu cầu kiểm tra token được cấp cho Client yêu cầu thu hồi. **Không dùng cơ chế trả lỗi để làm lộ thông tin tồn tại của token** cho bên không có quyền.
+The exact error response for a mismatched Client depends on security rules and the AS; RFC 7009 requires verifying that the token was issued to the Client requesting revocation. **Do not use error responses to leak token existence** to unauthorized callers.
 
-### Một xác thực Client hợp lệ chưa đủ cấp scope
+### Valid Client Authentication Does Not Grant Scope
 
-Nếu BFF thu hồi token của mình, hành động đó không cho BFF quyền truy cập token của tenant khác hoặc cấp thêm `payments:refund`. AS vẫn áp dụng client registration, grant policy và ranh giới tenant trong toàn bộ vòng đời authorization.
+If a BFF revokes its own token, that action does not grant the BFF access to another tenant's tokens or grant additional `payments:refund` scope. The AS still enforces client registration, grant policy, and tenant boundaries throughout the authorization lifecycle.
 
-## 7. Phản hồi thành công: vì sao HTTP 200 cả với token không hợp lệ?
+## 7. Success Response: Why HTTP 200 Even for Invalid Tokens?
 
-Một đặc điểm quan trọng của **RFC 7009** là:
+A key characteristic of **RFC 7009** is:
 
-> Sau các kiểm tra Client/request cần thiết, AS trả **HTTP 200** nếu token được thu hồi thành công **hoặc** token được trình không hợp lệ.
+> After required Client/request checks, the AS returns **HTTP 200** if the token was successfully revoked **or** if the presented token is invalid.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -250,45 +250,45 @@ Cache-Control: no-store
 Pragma: no-cache
 ~~~
 
-Phản hồi thành công **không cần body chứa claims** hay danh tính token. Việc trả cùng kết quả cho token đã hết hạn/không tồn tại giúp **giảm rò rỉ thông tin qua truy vấn xem token có tồn tại không**.
+A success response **does not need a body containing claims** or token identity. Returning the same result for expired/non-existent tokens helps **reduce information leakage via probing whether a token exists**.
 
-### Các trường hợp khác nhau nhưng cùng 200
+### Different Situations Returning the Same 200
 
-| Tình huống | Phản hồi revocation điển hình |
+| Situation | Typical Revocation Response |
 |---|---|
-| Token R đang active, request hợp lệ và được phép revoke | **200 OK** sau khi AS thực hiện revocation. |
-| Token R đã bị revoke trước đó | **200 OK** sau khi xử lý phù hợp. |
-| Token R đã hết hạn/không còn hợp lệ | **200 OK** khi các kiểm tra request/Client đã qua. |
-| Chuỗi token không tồn tại trong hệ thống | **200 OK** trong ngữ cảnh request được phép xử lý. |
+| Token R is active, request is valid and permitted to revoke | **200 OK** after the AS performs revocation. |
+| Token R was already revoked previously | **200 OK** after appropriate processing. |
+| Token R is expired/no longer valid | **200 OK** once request/Client checks pass. |
+| Token string does not exist in the system | **200 OK** within an authorized request context. |
 
-**Không diễn giải 200 là “token trước đây chắc chắn tồn tại”**, hoặc “mọi RS đã ngừng chấp nhận access token này”. 200 nói về **kết quả xử lý yêu cầu ở AS**, không phải báo cáo trạng thái phân tán của tất cả hệ thống.
+**Do not interpret 200 as "the token definitely existed previously"**, or "every RS has immediately stopped accepting this access token." 200 describes **the outcome of handling the request at the AS**, not a distributed status report of all systems.
 
-### Idempotency theo ý nghĩa API
+### API-Level Idempotency
 
-Một Client có thể gửi lại revocation request khi mạng lỗi hoặc không nhận được response. Nếu token đã bị vô hiệu, xử lý yêu cầu lần nữa không cần làm nó hợp lệ trở lại.
+A Client may resend a revocation request when the network fails or no response is received. If the token has already been invalidated, processing the request again must not make it valid again.
 
 ~~~text
-POST revoke(R) -> AS xử lý nhưng response bị mất
-POST revoke(R) -> token R đã revoked / invalid
-HTTP 200        -> Client có thể hoàn tất cleanup
+POST revoke(R) -> AS processes it, but response is lost
+POST revoke(R) -> token R is already revoked / invalid
+HTTP 200        -> Client can complete cleanup
 ~~~
 
-Tuy nhiên, **không retry vô hạn**, và không dùng `200 OK` để giả định đã hoàn tất **các tác dụng phụ cross-service** khi AS/RS có propagation delay.
+However, **do not retry infinitely**, and do not use `200 OK` to assume **cross-service side effects** have completed when there is AS/RS propagation delay.
 
-## 8. Lỗi và `unsupported_token_type`
+## 8. Errors and `unsupported_token_type`
 
-### Những lỗi quan trọng
+### Important Errors
 
-| Lỗi/tình huống | Kết quả theo giao thức/chính sách | Hành động Client |
+| Error/Situation | Protocol/Policy Outcome | Client Action |
 |---|---|---|
-| Missing `token` hoặc body sai định dạng | OAuth error như `invalid_request`. | Sửa request, không retry mù. |
-| Client authentication sai | `invalid_client` hoặc lỗi xác thực tương ứng. | Kiểm tra registration, secret/key/certificate; không bỏ xác thực. |
-| Token thuộc Client khác | AS từ chối theo quy tắc client-token association. | Không cố revoke token của bên khác. |
-| Token type không được endpoint hỗ trợ | **`unsupported_token_type`** (RFC 7009). | Xem khả năng AS/policy, không giả định access token đã bị revoke. |
-| Token không tồn tại/hết hạn/đã revoked | **200 OK** sau kiểm tra thích hợp. | Kết thúc cleanup local nếu không còn yêu cầu khác. |
-| Rate limit/AS unavailable | HTTP 429/5xx hoặc timeout tùy triển khai. | Bounded retry/backoff, theo dõi trạng thái không chắc chắn. |
+| Missing `token` or malformed body | OAuth error such as `invalid_request`. | Fix the request; do not retry blindly. |
+| Invalid client authentication | `invalid_client` or corresponding auth error. | Check registration, secret/key/certificate; do not drop authentication. |
+| Token belongs to another Client | AS rejects per client-token association rules. | Do not attempt to revoke another party's token. |
+| Token type unsupported by endpoint | **`unsupported_token_type`** (RFC 7009). | Check AS capabilities/policy; do not assume the access token was revoked. |
+| Non-existent/expired/already-revoked token | **200 OK** after appropriate checks. | Finish local cleanup if no other actions remain. |
+| Rate limit/AS unavailable | HTTP 429/5xx or timeout depending on implementation. | Bounded retry/backoff; track uncertain status. |
 
-### Ví dụ khi loại token không được hỗ trợ
+### Example When Token Type Is Unsupported
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -300,102 +300,102 @@ Cache-Control: no-store
 }
 ~~~
 
-**`unsupported_token_type` không chỉ vì Client gửi một `token_type_hint` lạ.** `token_type_hint` chỉ là **gợi ý tra cứu**, không phải nguồn xác định loại token chính thức. AS có thể bỏ qua hint và xác định loại thực dựa trên kho token/issuer.
+**`unsupported_token_type` is not triggered solely because the Client sent an unfamiliar `token_type_hint`.** `token_type_hint` is only a **lookup hint**, not an authoritative source for token type. The AS may ignore the hint and determine the actual type based on its token store/issuer.
 
-### Một lỗi bảo mật cần tránh
+### A Security Mistake to Avoid
 
 ~~~text
-SAI:
-  "Token có tồn tại và thuộc user-123, nhưng Client không đủ quyền"
-  "Refresh token này còn 30 ngày"
+WRONG:
+  "Token exists and belongs to user-123, but Client lacks permission"
+  "This refresh token still has 30 days left"
 
-ĐÚNG:
-  Trả lỗi xác thực/ủy quyền phù hợp mà không tiết lộ
-  trạng thái chi tiết của credential cho caller trái phép.
+RIGHT:
+  Return an appropriate authentication/authorization error without disclosing
+  detailed credential state to an unauthorized caller.
 ~~~
 
-Thông điệp lỗi không nên chứa raw token, client secret, token owner hay dữ liệu cá nhân.
+Error messages should not contain raw tokens, client secrets, token owners, or personal data.
 
-## 9. `token_type_hint` là gợi ý, không phải nguồn chân lý
+## 9. `token_type_hint` Is a Hint, Not a Source of Truth
 
-RFC 7009 cho phép Client gửi:
+RFC 7009 allows the Client to send:
 
 ~~~text
 token_type_hint=refresh_token
 token_type_hint=access_token
 ~~~
 
-Mục đích: giúp AS có thể **chọn kho tra cứu phù hợp trước**. Khi hint sai, AS **không được lấy hint làm bằng chứng xác thực** và có thể tìm ở loại token khác theo cách triển khai/phạm vi hỗ trợ.
+Purpose: to help the AS **select the appropriate store to search first**. When the hint is wrong, the AS **must not treat the hint as authentication proof** and may search other token types according to its implementation/support scope.
 
-### Ví dụ
+### Example
 
 ~~~text
 Actual token:      refresh token R
 Client's hint:     access_token
 
 AS:
-  xác thực client
-  tra cứu token theo quy tắc an toàn
-  xác định loại thực là refresh
-  xử lý revocation theo loại thực, nếu hỗ trợ và được phép
+  authenticate client
+  look up token following safe rules
+  determine actual type is refresh
+  process revocation according to actual type, if supported and permitted
 ~~~
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Xác định token type chỉ theo hint | Có thể xử lý sai kho, nhầm policy hoặc báo trạng thái sai. |
-| Coi `access_token` hint chứng minh request được quyền revoke mọi access token | Bỏ qua association với Client/grant. |
-| In hint và raw token vào log | Tăng rủi ro credential leakage. |
-| Trả thông tin nội bộ chi tiết cho hint sai | Gợi ý cách đoán token type/state. |
+| Determining token type solely from the hint | May check the wrong store, apply the wrong policy, or misreport status. |
+| Treating `access_token` hint as proof the request may revoke any access token | Bypasses Client/grant association. |
+| Printing the hint and raw token into logs | Increases credential leakage risk. |
+| Returning detailed internal info on a wrong hint | Gives clues for guessing token type/state. |
 
-### Token format không phải token purpose
+### Token Format Is Not Token Purpose
 
-Một token có ba phần giống JWT **không tự chứng minh nó là access token**, và một chuỗi opaque **không chắc chắn là refresh token**. AS phải biết loại token dựa trên phát hành/trạng thái; RS chỉ chấp nhận **access token đúng profile và audience**, không chấp nhận refresh/ID token làm bearer credential cho API.
+A three-part JWT-like token **does not by itself prove it is an access token**, and an opaque string **is not necessarily a refresh token**. The AS must know the token type based on issuance/state; the RS must only accept **access tokens with the right profile and audience**, never accepting refresh/ID tokens as bearer credentials for an API.
 
-## 10. Thu hồi refresh token và access token tác động khác nhau
+## 10. Revoking a Refresh Token vs. an Access Token Has Different Effects
 
-### Revoking refresh token
+### Revoking a Refresh Token
 
-Refresh token là credential dùng để duy trì quyền xin access token mới; do đó thu hồi R thường:
+A refresh token is a credential used to retain the ability to request new access tokens; therefore revoking R typically:
 
-1. Chặn việc dùng **R** tại token endpoint từ lần refresh tiếp theo.
-2. Có thể ảnh hưởng token/grant liên quan theo cơ chế và chính sách AS.
-3. Nếu AS hỗ trợ access token revocation, **RFC 7009 khuyến nghị (`SHOULD`)** AS cũng vô hiệu hóa access tokens dựa trên cùng authorization grant khi refresh token được revoke.
+1. Blocks using **R** at the token endpoint starting from the next refresh attempt.
+2. May affect related tokens/grants depending on the AS's mechanisms and policy.
+3. If the AS supports access token revocation, **RFC 7009 recommends (`SHOULD`)** that the AS also invalidate access tokens issued under the same authorization grant when a refresh token is revoked.
 
-### Revoking access token
+### Revoking an Access Token
 
-Thu hồi A nhằm chặn **token A** được RS chấp nhận theo cơ chế của AS/RS. Theo RFC 7009, khi access token được revoke, AS **MAY** thu hồi refresh token liên quan.
+Revoking A aims to stop **token A** from being accepted by RSs according to the AS/RS mechanism. Under RFC 7009, when an access token is revoked, the AS **MAY** revoke the related refresh token.
 
-| Token được gửi tới /revoke | Tác động được kỳ vọng | Điều không được mặc định |
+| Token Sent to /revoke | Expected Impact | What Must Not Be Assumed |
 |---|---|---|
-| **Refresh token R** | R không thể đổi token mới sau khi revoke có hiệu lực. | Mọi JWT access token đã cấp lập tức chết ở RS offline. |
-| **Access token A** | A bị vô hiệu nếu AS hỗ trợ access-token revocation và RS thực thi trạng thái đó. | Refresh token R và mọi token khác luôn bị revoke. |
-| **Token R đã rotated** | Xử lý theo trạng thái token family và reuse policy. | Chỉ gọi revoke R cũ là chắc chắn revoke token R mới đang giữ bởi attacker. |
-| **Grant cấp quyền cho Client** | Có thể chặn cả family/authorization dựa trên chính sách. | Logout của Client hoặc dữ liệu đã tải về tự biến mất. |
+| **Refresh token R** | R cannot be exchanged for new tokens once revocation takes effect. | Every already-issued JWT access token immediately dies at offline RSs. |
+| **Access token A** | A is invalidated if the AS supports access-token revocation and RSs enforce that state. | Refresh token R and all other tokens are always revoked too. |
+| **Already-rotated token R** | Handled according to token family state and reuse policy. | Simply revoking old R guarantees the new R held by an attacker is revoked. |
+| **Grant authorizing the Client** | May block the entire family/authorization based on policy. | Client logout or previously downloaded data disappears automatically. |
 
-### Sơ đồ quan hệ
+### Relationship Diagram
 
 ~~~mermaid
 flowchart TD
-    G["Authorization grant cho user/client/resource/scope"] --> R["Refresh token R"]
+    G["Authorization grant for user/client/resource/scope"] --> R["Refresh token R"]
     G --> A1["Access token A1"]
-    R --> A2["Access token A2 sau refresh"]
-    R --> R2["Refresh token R2 sau rotation"]
+    R --> A2["Access token A2 after refresh"]
+    R --> R2["Refresh token R2 after rotation"]
     R2 --> A3["Access token A3"]
-    X["Revocation event"] --> P{"Chính sách AS"}
-    P -->|Revoke R hoặc token family| R
-    P -->|Có thể cascade| A1
-    P -->|Có thể cascade| A2
-    P -->|Có thể cascade| R2
-    P -->|Có thể cascade| A3
+    X["Revocation event"] --> P{"AS policy"}
+    P -->|Revoke R or token family| R
+    P -->|May cascade| A1
+    P -->|May cascade| A2
+    P -->|May cascade| R2
+    P -->|May cascade| A3
 ~~~
 
-**Cascade cụ thể không giống nhau ở mọi AS.** Khi thiết kế disconnect, phải biết hệ thống thu hồi **một token**, **một family** hay **một grant**, và resource servers nhận biết thay đổi trong bao lâu.
+**The exact cascade differs across AS implementations.** When designing disconnection, you must know whether the system revokes **one token**, **a family**, or **a grant**, and how quickly resource servers observe the change.
 
-## 11. Opaque access token: revocation và introspection
+## 11. Opaque Access Tokens: Revocation and Introspection
 
-Với **opaque access token**, chuỗi token không tự mang đầy đủ claims để RS xác minh offline. AS có thể lưu trạng thái phát hành và thu hồi trong một kho đáng tin.
+With an **opaque access token**, the token string does not carry sufficient self-contained claims for the RS to verify offline. The AS can store issuance and revocation state in a trusted store.
 
-### Luồng introspection
+### Introspection Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -404,18 +404,18 @@ sequenceDiagram
     participant RS as Resource Server
     C->>RS: GET /orders, Bearer opaque token A
     RS->>AS: POST /introspect token=A + RS auth
-    AS-->>RS: active=true, iss/client/aud/scope/exp theo hợp đồng
-    RS->>RS: Kiểm tra audience/scope/tenant/owner
-    RS-->>C: Trả dữ liệu nếu được phép
+    AS-->>RS: active=true, iss/client/aud/scope/exp per contract
+    RS->>RS: Check audience/scope/tenant/owner
+    RS-->>C: Return data if permitted
     C->>AS: POST /revoke token=A + client auth
-    AS->>AS: Đánh dấu A revoked
-    C->>RS: Dùng lại token A
-    RS->>AS: POST /introspect token=A nếu cache không che trạng thái
+    AS->>AS: Mark A revoked
+    C->>RS: Reuse token A
+    RS->>AS: POST /introspect token=A if cache does not mask state
     AS-->>RS: active=false
-    RS-->>C: Từ chối request
+    RS-->>C: Reject request
 ~~~
 
-### Response introspection minh họa
+### Illustrative Introspection Response
 
 ~~~json
 {
@@ -423,11 +423,11 @@ sequenceDiagram
 }
 ~~~
 
-**`active=false` là kết quả introspection**, **không phải body response của revocation endpoint**. AS có thể giấu thông tin token trong introspection nếu token không hợp lệ hoặc caller không đủ quyền.
+**`active=false` is an introspection result**, **not the response body of the revocation endpoint**. The AS may withhold token information in introspection if the token is invalid or the caller lacks authorization.
 
-### Tác động của cache
+### Cache Impact
 
-Nếu RS cache `active=true` trong 60 giây, AS revocation thành công tại T0 không đảm bảo RS biết token bị revoke ngay tại T0. Cửa sổ độ trễ phụ thuộc:
+If an RS caches `active=true` for 60 seconds, a successful AS revocation at T0 does not guarantee the RS knows the token is revoked immediately at T0. The delay window depends on:
 
 ~~~text
 revocation propagation latency
@@ -437,15 +437,15 @@ revocation propagation latency
      + request processing delay
 ~~~
 
-Đây là mô hình khái niệm, **không phải công thức SLA cố định**. Với endpoint có rủi ro cao, có thể giảm cache TTL, kiểm tra trạng thái trực tiếp hoặc sử dụng event-driven invalidation theo thiết kế.
+This is a conceptual model, **not a fixed SLA formula**. For high-risk endpoints, you can shorten the cache TTL, check state directly, or use event-driven invalidation by design.
 
-### Nhược điểm cần đánh đổi
+### Trade-Offs
 
-Introspection làm RS phụ thuộc nhiều hơn vào AS/network. Nếu AS tạm lỗi, RS cần **quy tắc rõ ràng cho availability vs security**: không tự động bỏ qua token validation hoặc chấp nhận mọi token vì introspection thất bại.
+Introspection makes the RS more dependent on the AS and network. If the AS is temporarily unavailable, the RS needs **explicit rules for availability vs. security**: never automatically bypass token validation or accept all tokens because introspection failed.
 
-## 12. JWT access token: vì sao ký đúng vẫn có thể bị revoke?
+## 12. JWT Access Tokens: Why Can a Validly Signed Token Still Be Revoked?
 
-Một JWT access token có thể chứa:
+A JWT access token may contain:
 
 ~~~json
 {
@@ -460,17 +460,17 @@ Một JWT access token có thể chứa:
 }
 ~~~
 
-Đây là payload **minh họa**, không phải JWT được ký có thể dùng thật. Nếu RS chỉ kiểm tra **signature, issuer, audience, time và scope**, token vẫn có thể được chấp nhận tới hạn `exp` **dù AS đã đánh dấu grant revoked**.
+This is an **illustrative** payload, not a real signed JWT. If the RS only verifies **signature, issuer, audience, time, and scope**, the token may still be accepted until `exp` **even after the AS marks the grant revoked**.
 
-### Ba thiết kế phổ biến
+### Three Common Designs
 
-| Thiết kế | Cách xử lý revocation | Đánh đổi |
+| Design | How Revocation Is Handled | Trade-Offs |
 |---|---|---|
-| **JWT TTL ngắn + không tra state** | Token đã cấp hết giá trị theo `exp`; việc revoke chủ yếu chặn refresh/cấp mới. | Đơn giản, độ trễ thấp nhưng có cửa sổ token cũ còn dùng được. |
-| **JWT + denylist/jti/token fingerprint** | RS kiểm tra JWT hợp lệ rồi tra trạng thái revoke của token/grant. | Phản ứng nhanh hơn, đổi lại storage/cache/synchronization. |
-| **JWT + introspection/status check** | RS hỏi AS hoặc một nguồn trạng thái đáng tin khi cần. | Kiểm soát thời gian thực hơn, tốn network và cần availability policy. |
+| **Short-TTL JWT + no state lookup** | Issued tokens expire by `exp`; revocation mainly blocks refresh/new issuance. | Simple, low latency, but leaves a window where old tokens still work. |
+| **JWT + denylist/`jti`/token fingerprint** | RS validates the JWT and then checks revocation state of the token/grant. | Faster reaction, at the cost of storage/cache/synchronization. |
+| **JWT + introspection/status check** | RS queries the AS or a trusted state source when needed. | Closer to real-time control, adds network cost and requires an availability policy. |
 
-### Denylist theo `jti`
+### `jti`-Based Denylist
 
 ~~~text
 Trusted JWT:
@@ -483,17 +483,17 @@ Revocation store:
   revoked[(issuer, jti)] = expires_at
 
 RS check:
-  1. Verify signature, issuer, audience, token type và exp/nbf
-  2. Kiểm tra revoked[(issuer, jti)]
-  3. Kiểm tra scope, subject, tenant và quyền trên object
-  4. Deny nếu revoked hoặc authorization không đủ
+  1. Verify signature, issuer, audience, token type, and exp/nbf
+  2. Check revoked[(issuer, jti)]
+  3. Check scope, subject, tenant, and object permissions
+  4. Deny if revoked or authorization is insufficient
 ~~~
 
-**Đừng lấy `jti` từ JWT chưa được verify làm bằng chứng token thật.** Nếu token issuer không đảm bảo `jti` duy nhất/đúng profile, hệ thống có thể dùng **hash token có chủ đích**, grant ID hoặc token version kết hợp identity để tránh collision. Denylist phải lưu đủ lâu đến khi token tương ứng hết hạn, và không cần giữ token plaintext.
+**Do not take `jti` from an unverified JWT as proof of a real token.** If the token issuer does not guarantee unique/profile-compliant `jti` values, the system can use an **intentional token hash**, grant ID, or token version combined with identity to avoid collisions. The denylist must retain entries long enough until the corresponding token expires, without storing plaintext tokens.
 
-### Grant version / subject version
+### Grant Version / Subject Version
 
-Một mô hình khác là dùng **security version** ở phía AS/RS:
+Another pattern uses a **security version** on the AS/RS side:
 
 ~~~text
 JWT grant_version = 7
@@ -501,28 +501,28 @@ Current grant_version for (user-123, client, tenant, resource) = 8
 => Reject token version 7
 ~~~
 
-Thiết kế này cần lookup trạng thái đáng tin và xử lý concurrency/cache, **không mặc định có trong RFC 7009**. Version này phải được định nghĩa rõ theo grant/client/tenant thay vì một biến global gây logout nhầm toàn tổ chức.
+This design requires trusted state lookups and handling concurrency/caching; it is **not built into RFC 7009 by default**. The version must be clearly scoped by grant/client/tenant rather than a global variable that accidentally logs out an entire organization.
 
-## 13. Refresh token rotation, reuse detection và thu hồi token family
+## 13. Refresh Token Rotation, Reuse Detection, and Token Family Revocation
 
-**Refresh token rotation** giảm khả năng sử dụng lâu dài một refresh token bị sao chép:
+**Refresh token rotation** reduces the long-term usability of a copied refresh token:
 
 ~~~text
 Token R1 active
 
-Client hợp lệ gửi R1 -> AS trả A2 và R2
-AS đánh dấu R1 consumed/revoked
+Legitimate client sends R1 -> AS returns A2 and R2
+AS marks R1 consumed/revoked
 
-Attacker gửi lại R1:
-  => Phát hiện reuse hoặc replay theo chính sách AS
-  => Có thể thu hồi R2/token family và yêu cầu user kết nối lại
+Attacker resends R1:
+  => Reuse or replay detected per AS policy
+  => May revoke R2/token family and require user to reconnect
 ~~~
 
-### Vì sao chỉ revoke R1 có thể chưa đủ?
+### Why Revoking Only R1 May Not Be Enough
 
-Nếu attacker đã kịp dùng R1 để nhận R2 trước Client hợp lệ, R1 đã hết hiệu lực nhưng **R2 mới là credential nguy hiểm**. Một yêu cầu revoke đối với **R1 cũ** không nên được xem là đã vô hiệu hóa mọi descendant trừ khi AS có **token-family lineage/reuse policy** tương ứng.
+If an attacker already managed to exchange R1 for R2 before the legitimate Client did, R1 is already invalidated, yet **the new R2 is the dangerous credential**. A revocation request for **the old R1** should not be assumed to invalidate all descendants unless the AS implements a corresponding **token-family lineage/reuse policy**.
 
-### State machine minh họa
+### Illustrative State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -535,57 +535,57 @@ stateDiagram-v2
     FamilyRevoked --> [*]
 ~~~
 
-### Các điều kiện cần xem
+### Conditions to Consider
 
-1. **Atomic rotation:** hai refresh request đồng thời không được tạo hai nhánh token family ngoài ý muốn.
-2. **Reuse signal:** phân biệt lỗi mạng/retry với credential theft trong phạm vi policy, không biến retry hợp lệ thành cơ hội attacker dùng lại vô hạn.
-3. **Client binding:** refresh token không được dùng bởi Client khác.
-4. **Sender-constraining:** public client cần refresh token rotation hoặc sender-constraining theo BCP/profile áp dụng.
-5. **Grant revoke:** user/admin ngắt quyền cần xác định và thu hồi credential family phù hợp, không chỉ bản sao đang nằm trong một tab.
-6. **Audit:** sự kiện rotation/reuse có client/grant/token family ID **không phải raw refresh token**.
+1. **Atomic rotation:** two concurrent refresh requests must not create two unintended branches of a token family.
+2. **Reuse signal:** distinguish network errors/retries from credential theft within policy bounds, without turning legitimate retries into an opportunity for unlimited attacker reuse.
+3. **Client binding:** a refresh token must not be usable by another Client.
+4. **Sender-constraining:** public clients require refresh token rotation or sender-constraining per applicable BCP/profiles.
+5. **Grant revocation:** when a user/admin revokes access, identify and revoke the appropriate credential family, not merely a copy sitting in a single tab.
+6. **Audit:** rotation/reuse events include client/grant/token family IDs, **not raw refresh tokens**.
 
-Refresh token có độ nhạy cảm đặc biệt vì nó dùng để **xin access token mới**. Không gửi refresh token tới RS và không lưu nó dưới dạng log hoặc query URL.
+Refresh tokens are especially sensitive because they are used to **obtain new access tokens**. Never send a refresh token to an RS and never store it in logs or URL query strings.
 
-## 14. Logout, disconnect, revoke và delete token không giống nhau
+## 14. Logout, Disconnect, Revoke, and Delete Token Are Not the Same
 
-### Bốn hành động độc lập
+### Four Independent Actions
 
-| Người dùng/chương trình làm gì? | Tác động trực tiếp | Điều không được mặc định |
+| What the User/Program Does | Direct Impact | What Must Not Be Assumed |
 |---|---|---|
-| **Xóa access token local** | Client không còn dùng bản sao ấy trong trạng thái hiện tại. | Token ở attacker hoặc browser khác tự bị AS vô hiệu. |
-| **Logout ở Client/BFF** | Kết thúc phiên ứng dụng, xóa cookie/session và state phù hợp. | Refresh token tại AS tự bị revoke. |
-| **Logout ở OpenID Provider (OIDC)** | Kết thúc phiên đăng nhập OP theo luồng hỗ trợ. | Mọi access token của mọi Client tự bị thu hồi. |
-| **Revoke token tại AS (RFC 7009)** | Vô hiệu token được trình và token/grant liên quan theo chính sách. | Mọi JWT offline đã cấp bị từ chối tức thời. |
-| **Disconnect ứng dụng đã kết nối** | Thường hủy grant và tài nguyên phiên/refresh token tương ứng. | Client phải xóa dữ liệu đã tải trước đó nếu chưa có cơ chế thực thi. |
+| **Delete local access token** | The Client no longer uses that copy in its current state. | Copies held by an attacker or another browser are automatically invalidated by the AS. |
+| **Logout at Client/BFF** | Ends the application session, clearing appropriate cookies/sessions and state. | The refresh token at the AS is automatically revoked. |
+| **Logout at OpenID Provider (OIDC)** | Ends the OP login session per the supported flow. | All access tokens across all Clients are automatically revoked. |
+| **Revoke token at AS (RFC 7009)** | Invalidates the presented token and related tokens/grants per policy. | All already-issued offline JWTs are immediately rejected. |
+| **Disconnect connected app** | Typically cancels the grant and corresponding session resources/refresh tokens. | The Client must delete previously downloaded data if no enforcement mechanism exists. |
 
-### Logout BFF nên thực hiện những gì?
+### What Should a BFF Logout Perform?
 
 ~~~text
-User click "Disconnect":
-  1. Đánh dấu local connection không còn được sử dụng.
-  2. Xác định refresh/access token cần revoke từ token store an toàn.
-  3. Gửi yêu cầu revoke đến AS bằng client auth đúng.
-  4. Xử lý response, timeout hoặc lỗi xác thực.
-  5. Xóa/hủy local tokens + session/cookie theo policy.
-  6. Nếu remote revoke chưa chắc thành công:
-     ghi trạng thái sự cố an toàn, retry bounded qua job có kiểm soát,
-     không tiếp tục dùng token cho API.
-  7. Nếu yêu cầu thu hồi access token ngay, kiểm tra RS state/denylist.
+User clicks "Disconnect":
+  1. Mark the local connection as no longer usable.
+  2. Identify refresh/access tokens to revoke from the secure token store.
+  3. Send the revocation request to the AS with proper client auth.
+  4. Handle the response, timeout, or authentication error.
+  5. Delete/destroy local tokens + session/cookie per policy.
+  6. If remote revocation outcome is uncertain:
+     record incident state safely, perform bounded retry via controlled job,
+     do not continue using the token for APIs.
+  7. If immediate access-token revocation is required, verify RS state/denylist.
 ~~~
 
-**Không được nói “tất cả token đã bị thu hồi” nếu chỉ xóa cache phía Client.** UI nên phân biệt “Đã ngắt kết nối tại ứng dụng này” với “AS đã xác nhận revocation” và thông tin giới hạn hiệu lực nếu còn.
+**Never state "all tokens have been revoked" if only the Client-side cache was cleared.** The UI should distinguish "Disconnected in this application" from "AS confirmed revocation" and communicate any remaining validity bounds if applicable.
 
-## 15. Endpoint revocation không phải quyền của Resource Server
+## 15. A Revocation Endpoint Is Not a Resource Server Responsibility
 
-Một Resource Server không nên tự thay thế AS bằng cách cung cấp endpoint kiểu:
+A Resource Server should not replace the AS by exposing an endpoint like:
 
 ~~~text
 POST /orders/revoke?access_token=...
 ~~~
 
-rồi gọi đó là RFC 7009 nếu nó không thực hiện hợp đồng OAuth tại AS. RS có thể có **API nội bộ để vô hiệu token/session** hoặc nhận sự kiện thu hồi, nhưng **revocation endpoint chuẩn là chức năng của AS**.
+and calling it RFC 7009 if it does not fulfill the OAuth contract at the AS. An RS may have an **internal API to invalidate tokens/sessions** or receive revocation events, but **the standard revocation endpoint is an AS function**.
 
-### Hợp đồng RS đối với token đã revoked
+### RS Contract for Revoked Tokens
 
 ~~~text
 Request:
@@ -599,56 +599,56 @@ RS:
   -> reject when token inactive/revoked/unauthorized
 ~~~
 
-Ví dụ, token có `aud=orders-api`, `scope=orders:read`, `sub=user-123` vẫn **không cho quyền đọc order của tenant-b** nếu dữ liệu thuộc tenant khác. Revocation hỗ trợ vòng đời credential, còn phân quyền object là trách nhiệm riêng của RS.
+For example, a token with `aud=orders-api`, `scope=orders:read`, `sub=user-123` still **does not grant permission to read an order of tenant-b** if the data belongs to a different tenant. Revocation supports credential lifecycle, whereas object-level authorization is a separate RS responsibility.
 
-## 16. Bảo mật revocation endpoint
+## 16. Securing the Revocation Endpoint
 
-Revocation endpoint **nhận credential nhạy cảm**. Bảo mật của nó cần tương xứng với token endpoint.
+The revocation endpoint **receives sensitive credentials**. Its security must be commensurate with the token endpoint.
 
-### Transport và HTTP
+### Transport and HTTP
 
-- Dùng **HTTPS/TLS** với xác minh server certificate.
-- Dùng **POST form**, không đặt token/client secret trong query string, URL path hoặc browser history.
-- Không ghi token, Authorization header hoặc request body đầy đủ vào access log/tracing/APM.
-- Giới hạn request body size, token length và thời gian xử lý; chống request flooding.
-- Không cho server **follow arbitrary redirect** khi gửi token/secret sang host khác.
-- Chỉ nhận dạng Client bằng phương thức hợp lệ theo registration; `client_id` không phải secret.
-- Dùng `Cache-Control: no-store` cho response phù hợp, tránh cache thông tin không cần thiết.
+- Use **HTTPS/TLS** with server certificate verification.
+- Use **form POST**; never place tokens/client secrets in query strings, URL paths, or browser history.
+- Do not write tokens, Authorization headers, or full request bodies to access logs/tracing/APM.
+- Limit request body size, token length, and processing time; protect against request flooding.
+- Do not allow the server to **follow arbitrary redirects** when sending tokens/secrets to another host.
+- Identify the Client only using a valid registered method; `client_id` is not a secret.
+- Use `Cache-Control: no-store` on appropriate responses to avoid unnecessary caching of information.
 
-### CORS và CSRF
+### CORS and CSRF
 
-RFC 7009 có nêu khả năng hỗ trợ các kiểu **cross-origin clients** tùy triển khai. Tuy nhiên:
+RFC 7009 mentions optional support for **cross-origin clients** depending on implementation. However:
 
-- **CORS không phải cơ chế authentication** và không chứng minh caller được revoke token.
-- Không mở `Access-Control-Allow-Origin: *` cùng credentialed cookies/headers để mọi website gửi yêu cầu nhạy cảm.
-- Với confidential BFF, secret nên ở backend và browser gọi **BFF API** trong phiên đã bảo vệ, không gửi client secret trực tiếp từ JavaScript.
-- Một endpoint AS nhận **client authentication/token trong body** có threat model CSRF khác trang quản lý tài khoản dựa trên cookie; nếu có browser cookie/session mutation, phải phân tích CSRF riêng.
-- Không tắt CSRF protection trên **UI “Ngắt kết nối”** của user chỉ vì remote revocation endpoint dùng POST.
+- **CORS is not an authentication mechanism** and does not prove the caller is authorized to revoke a token.
+- Do not open `Access-Control-Allow-Origin: *` alongside credentialed cookies/headers allowing arbitrary websites to send sensitive requests.
+- With a confidential BFF, secrets belong on the backend and the browser calls the **BFF API** within a protected session, never sending client secrets directly from JavaScript.
+- An AS endpoint accepting **client authentication/tokens in the body** has a different CSRF threat model than a cookie-based account management page; if browser cookie/session mutations occur, analyze CSRF separately.
+- Do not disable CSRF protection on the user's **"Disconnect" UI** just because the remote revocation endpoint uses POST.
 
-### Abuse và enumeration
+### Abuse and Enumeration
 
 ~~~text
-Attacker mục tiêu:
-  thử hàng triệu chuỗi token và đo:
-  - token có tồn tại hay không
-  - token thuộc Client nào
-  - token type, account, scope và lifetime
+Attacker goal:
+  try millions of token strings and measure:
+  - whether the token exists
+  - which Client owns the token
+  - token type, account, scope, and lifetime
 
-Phòng vệ:
-  200 đồng nhất cho invalid token theo RFC 7009 sau kiểm tra phù hợp
+Defenses:
+  uniform 200 for invalid tokens per RFC 7009 after appropriate checks
   client authentication/association
-  giới hạn tốc độ, độ dài, tài nguyên lookup
-  audit với metadata không nhạy cảm
-  không lộ token state trong thông báo lỗi
+  rate limits, length limits, lookup resource caps
+  auditing with non-sensitive metadata
+  no leaking of token state in error messages
 ~~~
 
-Thời gian xử lý cũng có thể lộ thông tin nếu phân nhánh quá khác biệt; cân nhắc thiết kế lookup và timing phù hợp rủi ro, không phải lúc nào cũng cần cố định thời gian toàn bộ HTTP request.
+Processing time can also leak information if branches differ too noticeably; consider lookup design and timing appropriate to the risk, though constant-time across an entire HTTP request is not always required.
 
-## 17. Java: gọi RFC 7009 revocation endpoint an toàn
+## 17. Java: Calling the RFC 7009 Revocation Endpoint Safely
 
-Đoạn Java dưới đây minh họa một **confidential backend** sử dụng JDK HTTP Client. Secret được **truyền từ cấu hình runtime/secret manager**, không hardcode. Endpoint được lấy từ **trusted issuer configuration**, không được lấy từ input user.
+The Java snippet below illustrates a **confidential backend** using the JDK HTTP Client. The secret is **passed from runtime configuration/secret manager**, not hardcoded. The endpoint comes from **trusted issuer configuration**, never from user input.
 
-### Ví dụ Java 17+
+### Java 17+ Example
 
 ~~~java
 import java.io.IOException;
@@ -725,7 +725,7 @@ final class OAuthTokenRevoker {
 }
 ~~~
 
-### Cách gọi từ backend
+### Calling from the Backend
 
 ~~~java
 // Values must be provisioned by trusted application configuration.
@@ -748,23 +748,23 @@ if (status == 200) {
 }
 ~~~
 
-Đoạn gọi trên là **mã minh họa**, giả định các object `runtimeConfig`, `secretManager`, `serverSideTokenStore` và `incidentTracker` đã được hệ thống cung cấp. Trình tự xử lý session/cleanup/remote failure phải theo kiến trúc ứng dụng; không coi đây là một service sản xuất hoàn chỉnh.
+The snippet above is **illustrative code**, assuming `runtimeConfig`, `secretManager`, `serverSideTokenStore`, and `incidentTracker` are provided by the system. The sequence for session/cleanup/remote failure handling must match your application architecture; do not treat this as a complete production service.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-1. **Không đưa client secret/token vào log**, kể cả exception context hoặc HTTP wire debug.
-2. Có thể cần client authentication khác `client_secret_basic` như `private_key_jwt` hoặc mTLS; khi đó **không dùng Basic**.
-3. Dữ liệu secret ở `String` có thể tồn tại trong memory lâu hơn mong muốn; lựa chọn thư viện/secret manager cần phù hợp threat model.
-4. URL phải được **allowlist từ issuer metadata/cấu hình đáng tin**. Kiểm tra `https` riêng lẻ không ngăn gửi token tới host attacker có HTTPS.
-5. HTTP client ở ví dụ không follow redirect; request timeout/IOException là **trạng thái chưa rõ AS đã revoke hay chưa**, không đồng nghĩa thất bại chắc chắn.
-6. Chỉ kiểm tra `200` chưa bảo đảm mọi RS đã áp dụng revocation; cần observability và chính sách propagation riêng.
-7. Trong code production, ưu tiên **OAuth2 client library** có hỗ trợ revocation/method đã đăng ký hơn việc tự lắp request và Basic header.
+1. **Never put client secrets/tokens in logs**, including exception contexts or HTTP wire debug output.
+2. Client authentication other than `client_secret_basic`, such as `private_key_jwt` or mTLS, may be required; in that case, **do not use Basic**.
+3. Secret data in a `String` may remain in memory longer than desired; library/secret manager choices must fit the threat model.
+4. The URL must be **allowlisted from trusted issuer metadata/configuration**. Checking `https` alone does not prevent sending tokens to an attacker's HTTPS host.
+5. The HTTP client in the example does not follow redirects; a request timeout/IOException leaves **whether the AS revoked the token uncertain**, rather than definitely failed.
+6. Checking only `200` does not guarantee every RS has applied revocation; separate observability and propagation policies are needed.
+7. In production code, prefer an **OAuth2 client library** that supports revocation and the registered authentication method rather than hand-rolling requests and Basic headers.
 
-## 18. Spring Security: xóa local authorized client không phải remote revoke
+## 18. Spring Security: Deleting a Local Authorized Client Is Not Remote Revocation
 
-Trong Spring Security OAuth2 Client, **`OAuth2AuthorizedClientService`** hoặc repository liên quan có thể quản lý access/refresh token của Client. Xóa authorized-client record local **không đồng nghĩa gọi RFC 7009 revocation endpoint**.
+In Spring Security OAuth2 Client, **`OAuth2AuthorizedClientService`** or a related repository may manage a Client's access/refresh tokens. Deleting a local authorized-client record **does not call the RFC 7009 revocation endpoint**.
 
-### Ví dụ xóa trạng thái local
+### Example of Deleting Local State
 
 ~~~java
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
@@ -783,21 +783,21 @@ final class AuthorizedClientCleanup {
 }
 ~~~
 
-**`removeAuthorizedClient` chỉ xóa bản ghi local trong service đó**. Nếu refresh token vẫn active ở AS và tồn tại bản sao bên khác, nó có thể tiếp tục bị lạm dụng. Để disconnect đúng mục tiêu:
+**`removeAuthorizedClient` only deletes the local record in that service**. If the refresh token remains active at the AS and a copy exists elsewhere, it can still be abused. To disconnect properly:
 
 ~~~text
-AS remote revocation (RFC 7009) + xử lý lỗi/timeout
+AS remote revocation (RFC 7009) + error/timeout handling
           ↓
 local authorized-client/session cleanup
           ↓
-chính sách thông báo và chặn dùng token
+notification and token-usage blocking policy
           ↓
-RS revocation/TTL enforcement theo kiến trúc
+RS revocation/TTL enforcement per architecture
 ~~~
 
-### Spring Resource Server với opaque token
+### Spring Resource Server with Opaque Tokens
 
-Nếu API sử dụng introspection, Spring Boot có thể cấu hình (ví dụ cấu trúc Spring Security):
+If the API uses introspection, Spring Boot can be configured as follows (illustrative Spring Security structure):
 
 ~~~yaml
 spring:
@@ -810,9 +810,9 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ~~~
 
-`${INTROSPECTION_CLIENT_SECRET}` chỉ là **placeholder lấy secret từ môi trường/secret manager**, không phải giá trị để commit. **Introspection client** là principal được AS cho phép hỏi token state, không phải bản sao của OAuth Client đang sử dụng token.
+`${INTROSPECTION_CLIENT_SECRET}` is only a **placeholder injecting the secret from the environment/secret manager**, not a value to commit. The **introspection client** is a principal authorized by the AS to query token state, not a copy of the OAuth Client using the token.
 
-### Nếu dùng JWT Resource Server
+### If Using a JWT Resource Server
 
 ~~~yaml
 spring:
@@ -823,11 +823,11 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-Issuer configuration hỗ trợ xác minh chữ ký/issuer theo framework; **không tự bổ sung revocation denylist** và không thể suy audience đúng cho mọi API nếu chưa cấu hình validator thích hợp. Với JWT, cần chủ động thiết kế `aud`, token type, scope, tenant và cơ chế revocation state nếu yêu cầu thu hồi nhanh.
+Issuer configuration helps the framework verify signatures/issuer; it **does not automatically add a revocation denylist** and cannot infer the right audience for every API without configuring an appropriate validator. With JWTs, actively design `aud`, token type, scope, tenant, and a revocation-state mechanism if rapid revocation is required.
 
-## 19. AS xử lý revocation request: pseudocode
+## 19. AS Handling of a Revocation Request: Pseudocode
 
-Đây là **mô hình thuật toán cấp cao** cho Authorization Server, không phải implementation đủ để tự xây hệ thống token. Mỗi AS có cách lưu token, grant, refresh family và quyền Client khác nhau.
+This is a **high-level algorithmic model** for an Authorization Server, not a complete implementation for building a token system from scratch. Each AS stores tokens, grants, refresh families, and Client permissions differently.
 
 ~~~text
 revokeToken(request):
@@ -866,85 +866,85 @@ revokeToken(request):
     return HTTP 200
 ~~~
 
-### Những chỗ dễ sai
+### Common Pitfalls
 
-- AS phải **xác thực và kiểm tra client-token association** trước khi làm lộ trạng thái token.
-- `token_type_hint` chỉ gợi ý cách tra cứu; **không cho phép ép loại token hoặc bypass policy**.
-- Cần xử lý **đồng thời**: revoke và refresh có thể xảy ra cùng lúc; thứ tự commit/locking/atomic update phải được định nghĩa.
-- **Không mở rộng** revocation từ một Client sang grant của Client khác vì trùng user hoặc token prefix.
-- Không lưu raw token không cần thiết; có thể dùng token hash/verifier, key quản lý riêng.
-- Phản hồi **200** không cần mô tả token existed/revoked để tránh enumeration.
-- Không “gửi sự kiện revoke xong” rồi coi mọi RS đã áp dụng nếu sự kiện chỉ được queue; cần quản lý eventual consistency và failure.
+- The AS must **authenticate and verify client-token association** before disclosing token state.
+- `token_type_hint` only suggests how to look up the token; **never allow it to force a token type or bypass policy**.
+- **Concurrency** must be handled: revoke and refresh can happen simultaneously; commit ordering/locking/atomic updates must be defined.
+- **Do not expand** revocation from one Client to another Client's grant due to matching user or token prefix.
+- Avoid storing raw tokens unnecessarily; use a token hash/verifier with separately managed keys.
+- A **200** response need not describe whether the token existed/was revoked, preventing enumeration.
+- Do not "send a revoke event" and assume every RS has applied it if the event was only queued; manage eventual consistency and failures.
 
-## 20. Race conditions, cache và propagation
+## 20. Race Conditions, Caching, and Propagation
 
-Revocation thường diễn ra trong hệ thống phân tán:
+Revocation typically occurs in a distributed system:
 
 ~~~text
-T0: User chọn disconnect
-T1: Client gửi POST /revoke(R1)
-T2: AS primary store đánh dấu R1 revoked
-T3: Replica/edge cache chưa nhận thay đổi
-T4: Một refresh request hoặc API request song song xuất hiện
-T5: Mọi thành phần hội tụ về trạng thái revoked
+T0: User chooses disconnect
+T1: Client sends POST /revoke(R1)
+T2: AS primary store marks R1 revoked
+T3: Replicas/edge caches have not yet received the change
+T4: A parallel refresh request or API request arrives
+T5: All components converge to the revoked state
 ~~~
 
-### Các cuộc đua quan trọng
+### Critical Races
 
-| Race | Nguy cơ | Giảm rủi ro |
+| Race | Risk | Mitigation |
 |---|---|---|
-| **Refresh vs revoke** | R1 được dùng đồng thời với revoke, phát R2 sau khi user muốn ngắt quyền. | Transaction/locking/version check atomically trên grant/family. |
-| **Two revoke requests** | Trùng xử lý hoặc ghi log sai “already revoked error”. | Idempotent state, 200 cho token invalid. |
-| **Opaque introspection cache** | RS dùng `active=true` cũ sau AS revoke. | TTL nhỏ cho dữ liệu nhạy cảm, push invalidation khi cần. |
-| **JWT offline verification** | RS tiếp tục tin signature/`exp`. | TTL ngắn hoặc denylist/grant version/state check. |
-| **Multiple AS nodes** | Node A revoked nhưng node B vẫn nhận refresh token. | Shared authoritative state/consistent update. |
-| **Token store cleanup** | Xóa token row quá sớm làm mất lineage/forensic. | Retention và tombstone phù hợp, không lưu token plaintext thừa. |
-| **Network timeout** | Client không biết AS đã xử lý chưa. | Retry có giới hạn, correlation ID, không fail-open. |
+| **Refresh vs. revoke** | R1 is used concurrently with revoke, issuing R2 after the user intended to cut off access. | Atomic transaction/locking/version check on the grant/family. |
+| **Two revoke requests** | Duplicate processing or mislogging an "already revoked error". | Idempotent state; 200 for invalid tokens. |
+| **Opaque introspection cache** | RS uses stale `active=true` after AS revocation. | Small TTL for sensitive data; push invalidation when needed. |
+| **JWT offline verification** | RS continues trusting signature/`exp`. | Short TTL or denylist/grant version/state check. |
+| **Multiple AS nodes** | Node A revoked, but node B still accepts the refresh token. | Shared authoritative state/consistent updates. |
+| **Token store cleanup** | Deleting token rows too early loses lineage/forensic data. | Appropriate retention and tombstones without storing unnecessary plaintext tokens. |
+| **Network timeout** | Client does not know whether AS processed the request. | Bounded retries, correlation IDs, never fail-open. |
 
-### "Thu hồi ngay lập tức" phải có định nghĩa đo được
+### "Immediate Revocation" Must Have a Measurable Definition
 
-Nếu nghiệp vụ yêu cầu revoke trong 5 giây, cần xác định:
+If the business requires revocation within 5 seconds, specify:
 
-- Mốc bắt đầu: user bấm, Client gửi, hay AS commit?
-- Mốc kết thúc: AS không cấp refresh, tất cả RS từ chối access token, hay cả hai?
-- Cách đo: synthetic test qua từng region/edge cache và log trạng thái an toàn.
-- Các kênh ngoại lệ: offline device, network partition, JWT tự xác minh, cache TTL dài.
+- Start point: user click, Client send, or AS commit?
+- End point: AS stops issuing refreshes, all RSs reject the access token, or both?
+- Measurement method: synthetic tests across regions/edge caches and safe status logging.
+- Exception channels: offline devices, network partitions, self-verifying JWTs, long cache TTLs.
 
-Không công bố SLA “thu hồi tức thời” nếu kiến trúc dựa trên JWT offline còn hạn vài phút.
+Do not advertise an "instant revocation" SLA if the architecture relies on offline JWTs valid for several minutes.
 
-## 21. Revoke trong BFF, SPA, native và Client Credentials
+## 21. Revocation in BFF, SPA, Native, and Client Credentials
 
 ### BFF (Backend for Frontend)
 
-BFF có thể giữ access/refresh token **phía server**, browser chỉ giữ session cookie `HttpOnly; Secure; SameSite`. Khi user disconnect:
+A BFF can hold access/refresh tokens **server-side**, while the browser only holds an `HttpOnly; Secure; SameSite` session cookie. When the user disconnects:
 
-1. BFF nhận thao tác user trong phiên đã xác thực và CSRF-protected.
-2. BFF xác định token/grant thuộc **đúng account, tenant và Client**.
-3. BFF gọi AS revocation endpoint với client authentication thích hợp.
-4. BFF hủy session/local authorized-client state, không gửi refresh token tới browser.
-5. BFF xử lý remote timeout/RS propagation theo chính sách.
+1. The BFF receives the user action within an authenticated, CSRF-protected session.
+2. The BFF identifies the token/grant belonging to the **correct account, tenant, and Client**.
+3. The BFF calls the AS revocation endpoint using appropriate client authentication.
+4. The BFF destroys the session/local authorized-client state without sending the refresh token to the browser.
+5. The BFF handles remote timeouts/RS propagation per policy.
 
-**HttpOnly không ngăn XSS thực hiện request trong phiên**, và SameSite không thay CSRF protection trên endpoint disconnect.
+**HttpOnly does not prevent XSS from making requests within the session**, and SameSite does not replace CSRF protection on the disconnect endpoint.
 
-### SPA/public browser Client
+### SPA / Public Browser Client
 
-SPA thường là **public client**, không giữ client secret lâu dài. Nếu AS hỗ trợ revocation từ public client, cần tuân thủ policy, CORS và token association. Một số kiến trúc đưa revocation qua BFF/Token Handler để tránh JavaScript phải giữ refresh token trong browser.
+An SPA is typically a **public client** and cannot hold a long-lived client secret. If the AS supports revocation from public clients, adhere to policy, CORS, and token association rules. Some architectures route revocation through a BFF/Token Handler to avoid holding refresh tokens in browser JavaScript.
 
-Không nhúng `client_secret` vào bundle và giả rằng việc minify/obfuscate sẽ bảo vệ credential.
+Never embed `client_secret` in a bundle and assume minification/obfuscation protects the credential.
 
-### Mobile/native Client
+### Mobile / Native Client
 
-Native Client dùng storage được nền tảng hỗ trợ để giữ token, ngừng sử dụng token ngay khi user logout. Nếu có mạng, gọi revocation endpoint theo registration và xóa credential local; nếu offline, lưu ý việc hủy local token **không chắc** đã vô hiệu bản sao trên AS, cần kế hoạch đồng bộ.
+A native Client uses platform-backed storage to hold tokens and stops using them immediately upon user logout. If online, it calls the revocation endpoint per registration and deletes local credentials; if offline, note that destroying local tokens **does not guarantee** copies at the AS are invalidated, so a sync plan is needed.
 
-### Client Credentials grant
+### Client Credentials Grant
 
-Trong grant `client_credentials`, Client thường chỉ nhận access token. **RFC 6749 khuyến nghị (`SHOULD NOT`)** không cấp refresh token cho loại grant này. Nếu muốn hủy token service, có thể revoke access token **nếu AS hỗ trợ** và áp dụng policy; muốn ngăn xin token mới, cần **vô hiệu Client registration/credential hoặc policy**.
+In the `client_credentials` grant, the Client normally receives only an access token. **RFC 6749 recommends (`SHOULD NOT`)** not issuing a refresh token for this grant type. To invalidate a service token, revoke the access token **if the AS supports it** and apply policy; to prevent obtaining new tokens, **disable the Client registration/credential or policy**.
 
-**Thu hồi một access token không tự vô hiệu client secret**. Service còn credential hợp lệ có thể xin token khác trong quyền được phép, nên khóa Client/secret nếu phát hiện compromised workload.
+**Revoking a single access token does not invalidate the client secret.** A service with valid credentials can request another token within its allowed permissions, so lock the Client/secret if a compromised workload is detected.
 
-## 22. Multi-tenant và giới hạn quyền thu hồi
+## 22. Multi-Tenant and Revocation Permission Boundaries
 
-Giả sử AS quản lý hai tenant:
+Suppose an AS manages two tenants:
 
 ~~~text
 Tenant A:
@@ -954,59 +954,59 @@ Tenant A:
     refresh token = RA
 
 Tenant B:
-    user-123 (cùng identifier được mapping khác)
+    user-123 (same identifier mapped separately)
     client = reports-web
     grant = reports:export
     refresh token = RB
 ~~~
 
-### Những giới hạn cần thực thi
+### Boundaries to Enforce
 
-1. **User/Client/tenant/grant là những chiều khác nhau**; không revoke nhầm tenant B chỉ vì cùng `user_id` dạng chuỗi.
-2. Admin tenant A không có quyền ngắt grant của tenant B nếu policy không cấp rõ.
-3. Credential của Client A không được dùng để thao tác token Client B.
-4. RS kiểm tra **tenant của dữ liệu thật**, không tin header `X-Tenant-Id` do caller tự khai.
-5. Token family, denylist và audit cần namespace theo **trusted issuer, client, subject/tenant, grant** thích hợp.
-6. Nếu muốn “revoke all user sessions”, xác định rõ **phạm vi**: chỉ một Client, một tenant, một thiết bị hay toàn bộ identity provider.
+1. **User/Client/tenant/grant are distinct dimensions**; do not mistakenly revoke tenant B just because the string `user_id` matches.
+2. A tenant A admin does not have permission to terminate tenant B's grants unless policy explicitly grants it.
+3. Client A's credentials must not be usable to act on Client B's tokens.
+4. The RS checks the **tenant of the actual data**, never trusting a caller-supplied `X-Tenant-Id` header.
+5. Token families, denylists, and audits must be namespaced by **trusted issuer, client, subject/tenant, and grant** appropriately.
+6. For "revoke all user sessions," clearly define the **scope**: one Client, one tenant, one device, or the entire identity provider.
 
-### Ví dụ sai phạm quyền tại API
+### Example Authorization Violation at the API
 
 ~~~text
-Revocation thành công đối với grant user-123 / tenant-a.
-Một access token khác của tenant-b vẫn còn hạn.
+Revocation succeeded for grant user-123 / tenant-a.
+Another access token for tenant-b is still valid.
 
-RS không được:
-  nhận token tenant-b để đọc dữ liệu tenant-a;
-  coi user-123 có quyền mọi tenant;
-  lược bỏ object authorization vì token còn active.
+The RS must NOT:
+  accept tenant-b's token to read tenant-a's data;
+  treat user-123 as authorized across all tenants;
+  skip object authorization because the token is still active.
 ~~~
 
-## 23. DPoP, mTLS và replay: revocation không thay proof-of-possession
+## 23. DPoP, mTLS, and Replay: Revocation Does Not Replace Proof-of-Possession
 
-**Bearer access token** bị sao chép có thể bị attacker sử dụng trong thời gian còn hiệu lực, đúng audience/scope và không bị RS từ chối. Revocation giảm thời gian lạm dụng **nếu RS nhận biết đủ sớm**, nhưng không ngăn mọi lần phát lại trước khi trạng thái được cập nhật.
+A copied **bearer access token** can be used by an attacker while it remains valid, has the right audience/scope, and is not rejected by the RS. Revocation reduces the window of abuse **if the RS learns about it early enough**, but it cannot stop replays before the state updates.
 
-### Các lớp bảo vệ
+### Defense Layers
 
-| Cơ chế | Điểm bảo vệ | Không tự giải quyết |
+| Mechanism | Protection Provided | Does Not Solve by Itself |
 |---|---|---|
-| **Revocation** | Hủy hiệu lực token/grant trong AS/RS state. | Attacker dùng token trước khi revoke kịp lan truyền. |
-| **TTL ngắn** | Giảm cửa sổ bearer replay. | Không thu hồi tức thời token chưa hết hạn. |
-| **DPoP (RFC 9449)** | Access token ràng buộc với khóa proof và request. | Script/malware vẫn có thể dùng khóa trên thiết bị bị chiếm. |
-| **mTLS-bound access token (RFC 8705)** | Token ràng buộc với chứng chỉ Client tại RS. | Private key/certificate bị chiếm hoặc TLS termination lỗi. |
-| **Scope/audience** | Hạn chế API và hành động được phép. | Không xác minh owner/tenant của từng object. |
-| **Object authorization** | Quyền trên bản ghi và ngữ cảnh nghiệp vụ. | Credential không bị đánh cắp. |
+| **Revocation** | Invalidates the token/grant in AS/RS state. | Attacker using the token before revocation propagates. |
+| **Short TTL** | Shrinks the bearer replay window. | Immediately revoking an unexpired token. |
+| **DPoP (RFC 9449)** | Binds the access token to a proof key and request. | Scripts/malware using the key on a compromised device. |
+| **mTLS-bound access token (RFC 8705)** | Binds the token to the Client certificate at the RS. | Compromised private key/certificate or flawed TLS termination. |
+| **Scope/audience** | Restricts allowed APIs and actions. | Verifying owner/tenant of individual objects. |
+| **Object authorization** | Permissions on records and business context. | Preventing stolen credential use within those rights. |
 
-### Token binding có giúp revoke dễ hơn?
+### Does Token Binding Make Revocation Easier?
 
-Sender-constraining giảm giá trị của **bản sao token không đi cùng khóa**, nhưng **không thay revocation** khi user mất quyền, thiết bị bị mất, private key bị lộ hoặc Client bị vô hiệu. Nếu attacker có cả token và khả năng ký proof, cần thu hồi token/grant/key theo mức rủi ro.
+Sender-constraining reduces the value of **a stolen token copy without its key**, yet it **does not replace revocation** when a user loses access, a device is lost, a private key is exposed, or a Client is disabled. If an attacker obtains both the token and signing capability, token/grant/key revocation is needed per risk level.
 
-### DPoP không dùng `jti` theo cùng một nghĩa
+### DPoP Does Not Use `jti` in the Same Sense
 
-JWT access token có thể có `jti` để định danh token. DPoP proof cũng có `jti` riêng để chống phát lại proof. **Hai giá trị này không cùng mục đích**; denylist access token không được nhầm với replay cache của DPoP proof.
+A JWT access token may have a `jti` to identify the token. A DPoP proof also has its own `jti` to prevent proof replay. **These two values do not serve the same purpose**; an access token denylist must not be confused with a DPoP proof replay cache.
 
-## 24. Quan sát vận hành và incident response
+## 24. Operational Observability and Incident Response
 
-### Trường audit nên có
+### Recommended Audit Fields
 
 ~~~json
 {
@@ -1022,171 +1022,171 @@ JWT access token có thể có `jti` để định danh token. DPoP proof cũng 
 }
 ~~~
 
-Đây là **mẫu audit minh họa**. Không ghi:
+This is an **illustrative audit sample**. Never log:
 
 ~~~text
 access_token=<SECRET>
 refresh_token=<SECRET>
 Authorization: Basic <CLIENT_CREDENTIALS>
 Authorization: Bearer <ACCESS_TOKEN>
-raw token hash có thể bị sử dụng như credential trong hệ thống yếu
-session cookie, PKCE verifier, private key
+raw token hashes that could be used as credentials in weak systems
+session cookies, PKCE verifiers, private keys
 ~~~
 
-Một token fingerprint **không thể dùng để xác thực** hoặc một định danh grant nội bộ có thể phục vụ điều tra theo chính sách bảo vệ dữ liệu. Không ghi raw token chỉ để dễ tra cứu.
+A token fingerprint **that cannot be used to authenticate** or an internal grant identifier can support investigations under data protection policies. Do not log raw tokens just for easier lookup.
 
-### Metric hữu ích
+### Useful Metrics
 
-| Metric/sự kiện | Ý nghĩa |
+| Metric/Event | Meaning |
 |---|---|
-| `revocation_requests_total` theo Client/issuer/result | Phát hiện spike, retry loop hoặc Client lỗi. |
-| `revocation_client_auth_failures` | Có thể là secret rotation sai hoặc attacker thử credential. |
-| `revocation_unsupported_type` | Client sai token type hoặc AS không hỗ trợ capability mong đợi. |
-| `revocation_processing_latency` | Đo phản hồi AS, chưa phải latency RS propagation. |
-| `revocation_propagation_delay` | Đo thời gian RS bắt đầu từ chối token sau commit. |
-| `refresh_token_reuse_detected` | Tín hiệu token family có thể bị sao chép/phát lại. |
-| `introspection_active_after_revoke` | Tìm cache/replica còn cho `active=true`. |
+| `revocation_requests_total` by Client/issuer/result | Detects spikes, retry loops, or broken Clients. |
+| `revocation_client_auth_failures` | May indicate broken secret rotation or credential probing. |
+| `revocation_unsupported_type` | Client sending the wrong token type or AS lacking expected capability. |
+| `revocation_processing_latency` | Measures AS response time, not RS propagation latency. |
+| `revocation_propagation_delay` | Measures time until RSs begin rejecting the token after commit. |
+| `refresh_token_reuse_detected` | Signal that a token family may have been copied/replayed. |
+| `introspection_active_after_revoke` | Finds caches/replicas still returning `active=true`. |
 
-### Khi nghi token bị lộ
+### When Token Compromise Is Suspected
 
-1. Xác định **token loại gì**, Client/grant/tenant/audience/scope nào bị ảnh hưởng.
-2. **Revoke credential thích hợp**: refresh token/family, access token hoặc grant; khóa Client credential nếu Client bị chiếm.
-3. Kiểm tra **các token mới đã cấp** trong thời gian attacker có credential.
-4. Điều tra access logs tại RS ở mức metadata an toàn, không xuất full tokens.
-5. Nếu dùng JWT offline, kích hoạt denylist/TTL/permission checks theo kế hoạch, không tuyên bố lập tức vô hiệu.
-6. Nếu lộ khóa ký AS, đây là **sự cố signing key**, ảnh hưởng rộng hơn một token; cần rotation/trust-cache invalidation.
-7. Thông báo user/admin phù hợp, sửa nguồn lộ, kiểm thử không còn quyền trái phép.
+1. Identify **what token type** and which Client/grant/tenant/audience/scopes are affected.
+2. **Revoke the appropriate credentials**: refresh token/family, access token, or grant; lock Client credentials if the Client is compromised.
+3. Check **newly issued tokens** during the period the attacker held the credential.
+4. Investigate RS access logs at a safe metadata level without outputting full tokens.
+5. If using offline JWTs, activate denylist/TTL/permission checks as planned; do not declare immediate invalidation falsely.
+6. If the AS signing key is compromised, this is a **signing key incident**, affecting more than a single token; execute rotation/trust-cache invalidation.
+7. Notify appropriate users/admins, fix the leak vector, and verify unauthorized access is gone.
 
-## 25. Ma trận kiểm thử revocation endpoint
+## 25. Revocation Endpoint Test Matrix
 
-Giả sử Client `spend-insights-web` là confidential client dùng `client_secret_basic`, được cấp grant `orders:read` cho `orders-api`, có refresh token R và access token A. AS hỗ trợ refresh-token revocation, còn access-token revocation phụ thuộc cấu hình.
+Assume Client `spend-insights-web` is a confidential client using `client_secret_basic`, granted `orders:read` for `orders-api`, holding refresh token R and access token A. The AS supports refresh-token revocation, while access-token revocation depends on configuration.
 
-| Kịch bản | Kết quả kỳ vọng | Nội dung kiểm chứng |
+| Scenario | Expected Outcome | What Is Verified |
 |---|---|---|
-| POST revoke R với client auth đúng | **200 OK** và R không còn dùng refresh được. | Luồng chuẩn RFC 7009. |
-| POST revoke R lần hai | **200 OK** nếu request hợp lệ. | Idempotent invalid token handling. |
-| POST token random không tồn tại, client auth hợp lệ | **200 OK**. | Không token enumeration. |
-| POST token đã hết hạn | **200 OK** theo quy tắc invalid token. | Không lộ token state. |
-| POST thiếu field `token` | OAuth request error, ví dụ `invalid_request`. | Form validation. |
-| POST request JSON thay vì form | Từ chối hoặc xử lý theo hợp đồng AS; không mặc định chấp nhận. | RFC 7009 content type. |
-| GET revoke với token trong URL | Không được triển khai làm API revocation thông thường. | Không lộ token qua URL. |
-| Không dùng HTTPS | Từ chối thiết kế/request; Client không gửi token. | Transport security. |
-| Client secret sai hoặc credential bị revoke | AS từ chối client authentication. | `invalid_client` handling. |
-| Client A cố revoke token Client B | AS từ chối theo association/authorization policy. | Client-token binding. |
-| Public Client chỉ gửi `client_id` | AS áp dụng chính sách public client, không coi ID là secret. | Public-client treatment. |
-| Hint `refresh_token` đúng với R | AS có thể dùng lookup tối ưu. | Hint performance. |
-| Hint `access_token` sai với R | AS không xem hint là quyền/loại token đáng tin. | Hint robustness. |
-| Loại token không được AS hỗ trợ revocation | Trả `unsupported_token_type` khi thích hợp. | Capability negotiation. |
-| Revoke access token A khi AS hỗ trợ | A bị đánh dấu revoked theo backend. | Access token revocation. |
-| Revoke access token A khi AS không hỗ trợ | Lỗi/capability phù hợp; không báo mọi RS đã chặn. | Honest unsupported handling. |
-| Revoke R rồi Client cố refresh R | AS từ chối refresh, thường `invalid_grant`. | Refresh lifecycle. |
-| Revocation R và refresh R đồng thời | Không phát R2 trái grant state. | Atomic race safety. |
-| Refresh token rotation R1 → R2, attacker reuse R1 | AS xử lý reuse/family policy phù hợp. | Replay detection. |
-| Attacker đã có R2, chỉ revoke R1 cũ | Test xác định có revoke family hay không. | Token lineage. |
-| Token R revoked, RS cache `active=true` của A | Đánh giá thời gian A còn được chấp nhận. | Cache propagation. |
-| JWT A còn hạn, RS chỉ verify offline | A có thể vẫn được nhận; test ghi giới hạn. | JWT revocation realism. |
-| JWT A có `jti` trong denylist | RS từ chối dù signature/exp hợp lệ. | Revocation state. |
-| Token `aud=billing-api` trình Orders | RS từ chối. | Audience validation. |
-| Token thiếu `orders:read` dùng đọc đơn | RS từ chối. | Scope authorization. |
-| Token đúng scope nhưng order tenant khác | RS từ chối. | Object/tenant authorization. |
-| OIDC ID token được gửi /revoke rồi dùng làm API token | AS/RS xử lý đúng loại token; không chấp nhận ID token làm access. | Token purpose separation. |
-| Client Credentials token A bị revoke, secret còn hiệu lực | Client có thể xin token mới theo policy. | Revocation khác client disable. |
-| User logout Client mà không remote revoke R | Không tuyên bố AS đã revoke R. | Local vs remote cleanup. |
-| User disconnect và remote revoke timeout | Không tiếp tục dùng token; theo dõi trạng thái chưa rõ, retry có giới hạn. | Uncertain result handling. |
-| AS 503, Client tự bỏ auth để thử revoke | Không được phép fail open. | Availability vs security. |
-| AS POST phản hồi redirect tới host lạ | Client không follow khi mang credential. | Exfiltration prevention. |
-| Tracing chứa raw `token` hoặc Basic header | Test fail, cần redaction/incident. | Secret logging. |
-| Nhiều revoke requests token random | AS rate-limit, không làm lộ token state. | Enumeration/DoS protection. |
-| Two tenants cùng subject string | Grant/token family không bị trộn tenant. | Isolation. |
-| Admin tenant A revoke grant tenant B | Bị chặn nếu thiếu quyền cross-tenant. | Admin policy. |
-| User revoke toàn bộ connected app | Kiểm tra phạm vi tất cả grants/families mong muốn. | Grant lifecycle. |
-| Key ký JWT bị lộ nhưng chỉ revoke một token | Incident vẫn tồn tại; cần key trust response. | Key compromise scope. |
+| POST revoke R with valid client auth | **200 OK** and R can no longer refresh. | Standard RFC 7009 flow. |
+| POST revoke R a second time | **200 OK** if request is valid. | Idempotent invalid token handling. |
+| POST random non-existent token, valid client auth | **200 OK**. | No token enumeration. |
+| POST expired token | **200 OK** per invalid-token rules. | No token state leakage. |
+| POST missing `token` field | OAuth request error, e.g. `invalid_request`. | Form validation. |
+| POST JSON request instead of form | Rejected or handled per AS contract; not accepted by default. | RFC 7009 content type. |
+| GET revoke with token in URL | Not implemented as a normal revocation API. | No token leakage via URL. |
+| Without HTTPS | Rejected by design/request; Client does not send token. | Transport security. |
+| Wrong client secret or revoked credential | AS rejects client authentication. | `invalid_client` handling. |
+| Client A attempts to revoke Client B's token | AS rejects per association/authorization policy. | Client-token binding. |
+| Public Client sends only `client_id` | AS applies public client policy, never treats ID as secret. | Public-client treatment. |
+| Correct `refresh_token` hint for R | AS may use optimized lookup. | Hint performance. |
+| Wrong `access_token` hint for R | AS does not treat hint as trusted permission/token type. | Hint robustness. |
+| Token type unsupported for revocation by AS | Returns `unsupported_token_type` when appropriate. | Capability negotiation. |
+| Revoke access token A when AS supports it | A is marked revoked per backend. | Access token revocation. |
+| Revoke access token A when AS does not support it | Appropriate error/capability response; do not report all RSs blocked it. | Honest unsupported handling. |
+| Revoke R then Client tries to refresh R | AS rejects refresh, typically `invalid_grant`. | Refresh lifecycle. |
+| Simultaneous revoke R and refresh R | Does not issue R2 violating grant state. | Atomic race safety. |
+| Refresh token rotation R1 → R2, attacker reuses R1 | AS enforces appropriate reuse/family policy. | Replay detection. |
+| Attacker holds R2, only old R1 is revoked | Test verifies whether the family is revoked. | Token lineage. |
+| Token R revoked, RS caches `active=true` for A | Evaluate how long A remains accepted. | Cache propagation. |
+| Unexpired JWT A, RS only verifies offline | A may still be accepted; test documents the limit. | JWT revocation realism. |
+| JWT A has `jti` on denylist | RS rejects despite valid signature/exp. | Revocation state. |
+| Token `aud=billing-api` presented to Orders | RS rejects. | Audience validation. |
+| Token lacking `orders:read` used to read orders | RS rejects. | Scope authorization. |
+| Token has right scope but order belongs to another tenant | RS rejects. | Object/tenant authorization. |
+| OIDC ID token sent to /revoke then used as API token | AS/RS handles token types properly; ID token rejected as access token. | Token purpose separation. |
+| Client Credentials token A revoked, secret still valid | Client can request a new token per policy. | Revocation differs from client disable. |
+| User logs out of Client without remote revoke of R | Do not claim AS revoked R. | Local vs. remote cleanup. |
+| User disconnects and remote revoke times out | Stop using token; track uncertain status, bounded retry. | Uncertain result handling. |
+| AS 503, Client drops auth to retry revoke | Fail-open not permitted. | Availability vs. security. |
+| AS POST responds with redirect to unknown host | Client does not follow while carrying credentials. | Exfiltration prevention. |
+| Tracing contains raw `token` or Basic header | Test fails; requires redaction/incident response. | Secret logging. |
+| High-rate revoke requests with random tokens | AS rate-limits without leaking token state. | Enumeration/DoS protection. |
+| Two tenants share the same subject string | Grants/token families are not mixed across tenants. | Isolation. |
+| Admin of tenant A revokes tenant B grant | Blocked if lacking cross-tenant rights. | Admin policy. |
+| User revokes entire connected app | Verify scope covers all expected grants/families. | Grant lifecycle. |
+| JWT signing key compromised, only one token revoked | Incident persists; key trust response required. | Key compromise scope. |
 
-**Một kết quả HTTP 200 từ /revoke không đủ chứng minh end-to-end.** Cần kiểm tra **token endpoint có chặn refresh**, **RS có từ chối access token theo SLA**, **grant/family nào bị ảnh hưởng** và **Client không còn giữ credential**.
+**An HTTP 200 result from `/revoke` is not sufficient end-to-end proof.** You must verify **the token endpoint blocks refresh**, **RSs reject access tokens within SLA**, **which grant/family is affected**, and **the Client no longer retains credentials**.
 
-## 26. Tình huống tự luyện
+## 26. Practice Scenarios
 
-**Tình huống A — Token không tồn tại nhưng endpoint trả 200.** Client gửi token ngẫu nhiên, nhận HTTP 200. Có phải lỗi bảo mật vì AS không báo “token not found”?
+**Scenario A — Token does not exist, yet the endpoint returns 200.** A Client sends a random token and gets HTTP 200. Is it a security bug that the AS did not report "token not found"?
 
-**Giải thích:** Không. RFC 7009 quy định phản hồi thành công/invalid token đồng nhất sau các kiểm tra thích hợp để tránh làm lộ sự tồn tại của token.
+**Explanation:** No. RFC 7009 specifies a uniform success/invalid-token response after appropriate checks to avoid disclosing token existence.
 
-**Tình huống B — Secret đúng nhưng token Client khác.** BFF A có client secret hợp lệ và biết refresh token của B. Có thể revoke R của B?
+**Scenario B — Valid secret, but another Client's token.** BFF A has a valid client secret and knows B's refresh token. Can it revoke B's R?
 
-**Giải thích:** AS phải xác minh token thuộc Client yêu cầu. Việc biết một chuỗi và xác thực là A không trao quyền thao tác credential của B.
+**Explanation:** The AS must verify the token belongs to the requesting Client. Knowing a string and authenticating as A does not grant permission to act on B's credentials.
 
-**Tình huống C — User logout nhưng token vẫn hoạt động.** BFF chỉ xóa session cookie. Attacker vẫn cầm access token. Tại sao API còn nhận?
+**Scenario C — User logs out, yet the token still works.** The BFF only deleted the session cookie. An attacker still holds the access token. Why does the API still accept it?
 
-**Giải thích:** Logout local không đồng nghĩa revoke token ở AS/RS. Access token bearer còn hạn có thể tiếp tục được chấp nhận nếu RS chưa có trạng thái revoke hoặc sender binding.
+**Explanation:** Local logout does not mean revoking tokens at the AS/RS. An unexpired bearer access token can continue to be accepted if the RS lacks revocation state or sender binding.
 
-**Tình huống D — JWT còn 8 phút.** AS revoke R thành công, Orders API chỉ verify chữ ký và `exp` của JWT A. A có chết ngay không?
+**Scenario D — JWT still has 8 minutes left.** The AS successfully revokes R; Orders API only verifies signature and `exp` on JWT A. Does A die immediately?
 
-**Giải thích:** Không mặc định. Cần JWT TTL ngắn, denylist/introspection hoặc RS state check để chặn sớm; nếu không, A có thể sống đến `exp`.
+**Explanation:** Not by default. Short JWT TTLs, a denylist/introspection, or RS state checks are needed to block it early; otherwise, A can survive until `exp`.
 
-**Tình huống E — Hint sai.** Refresh token R được gửi với `token_type_hint=access_token`. AS có thể tin hint để đánh dấu access token thay vì xác định loại thực?
+**Scenario E — Wrong hint.** Refresh token R is sent with `token_type_hint=access_token`. May the AS trust the hint and treat it as an access token instead of determining the real type?
 
-**Giải thích:** Không. Hint chỉ giúp lookup; loại token và association phải dựa trên trạng thái đáng tin.
+**Explanation:** No. The hint only assists lookup; token type and association must rely on trusted state.
 
-**Tình huống F — Unsupported access-token revocation.** AS hỗ trợ revoke refresh token nhưng không access token; Client gửi access token. Phải làm gì?
+**Scenario F — Unsupported access-token revocation.** The AS supports revoking refresh tokens but not access tokens; the Client sends an access token. What should happen?
 
-**Giải thích:** Hệ thống cần xử lý capability/lỗi như `unsupported_token_type`; không tuyên bố đã hủy A. Nếu cần chặn ngay, phải dùng chính sách/RS mechanisms khác hoặc chọn kiến trúc hỗ trợ.
+**Explanation:** The system must handle capabilities/errors such as `unsupported_token_type`; never claim A was destroyed. If immediate blocking is needed, use other policies/RS mechanisms or choose a supporting architecture.
 
-**Tình huống G — R1 đã bị rotate.** Attacker có R2, user chỉ yêu cầu revoke R1 cũ. Làm sao bảo đảm attacker không tiếp tục refresh?
+**Scenario G — R1 was already rotated.** The attacker has R2, and the user only requests revocation of the old R1. How do we ensure the attacker cannot keep refreshing?
 
-**Giải thích:** AS cần nhận dạng **grant/token family** và chính sách revoke/reuse phù hợp. Chỉ revoke một token cũ có thể không ảnh hưởng R2 nếu không có lineage.
+**Explanation:** The AS must identify the **grant/token family** and apply appropriate revocation/reuse policies. Revoking only an old token may not affect R2 without lineage tracking.
 
-**Tình huống H — HTTP 200 nhưng introspection còn active.** User revoke A lúc T0, RS cache `active=true` tới T0+60s. Đây là vấn đề gì?
+**Scenario H — HTTP 200, yet introspection still returns active.** User revokes A at T0, while the RS caches `active=true` until T0+60s. What is this issue?
 
-**Giải thích:** **Propagation/cache delay**. Hệ thống phải xác định TTL/cache invalidation và SLA; không dùng kết quả 200 để hứa tức thời khi RS còn cache.
+**Explanation:** **Propagation/cache delay**. The system must define TTL/cache invalidation and SLAs; do not use a 200 result to promise immediacy while the RS still caches.
 
-**Tình huống I — Client Credentials compromised.** Worker bị lộ secret và access token. Team chỉ gọi /revoke với access token cũ. Đã an toàn chưa?
+**Scenario I — Client Credentials compromised.** A worker leaked its secret and access token. The team only called `/revoke` on the old access token. Is it safe yet?
 
-**Giải thích:** Chưa. Secret còn hiệu lực cho attacker xin token mới. Phải rotate/disable client credential và điều tra token/grant liên quan.
+**Explanation:** Not yet. A still-valid secret lets the attacker obtain new tokens. You must rotate/disable the client credential and investigate related tokens/grants.
 
-**Tình huống J — Token chứa dữ liệu tenant B.** RS nhận token đúng issuer/audience/scope nhưng user chỉ có quyền tenant A. Revocation có thay quyền đối tượng không?
+**Scenario J — Token accessing tenant B data.** The RS receives a token with valid issuer/audience/scope, yet the user only has access to tenant A. Does revocation replace object permissions?
 
-**Giải thích:** Không. RS phải kiểm tra tenant/owner và dữ liệu thật dù token chưa revoked.
+**Explanation:** No. The RS must verify tenant/owner and actual data permissions even when the token is not revoked.
 
-**Tình huống K — Endpoint được Client lấy từ URL người dùng nhập.** Một form cho admin nhập `revocation_endpoint` rồi backend POST refresh token vào đó. Rủi ro?
+**Scenario K — Endpoint taken from a user-supplied URL.** A form lets an admin enter `revocation_endpoint`, and the backend POSTs the refresh token there. What is the risk?
 
-**Giải thích:** Credential exfiltration/SSRF. Endpoint phải đến từ trusted issuer metadata/cấu hình đã kiểm tra; không gửi secret/token sang URL không tin cậy.
+**Explanation:** Credential exfiltration/SSRF. The endpoint must come from verified trusted issuer metadata/configuration; never send secrets/tokens to an untrusted URL.
 
-**Tình huống L — Xóa token local trước khi revoke.** Client xóa vĩnh viễn R khỏi mọi storage rồi mới cố gọi AS. Điều gì xảy ra nếu không còn bản sao?
+**Scenario L — Deleting local token before revoking.** The Client permanently deletes R from all storage before calling the AS. What happens if no copy remains?
 
-**Giải thích:** Client có thể không còn giá trị R để trình tới revocation endpoint. Cần thiết kế thứ tự xử lý, kết thúc session an toàn ngay, và xử lý remote revoke/failure mà không giữ token lâu dài ngoài kiểm soát.
+**Explanation:** The Client may no longer have the value of R to present to the revocation endpoint. Design the processing order so the session is stopped safely right away, and remote revocation/failure is handled without keeping tokens around indefinitely out of control.
 
-**Tình huống M — Revoke trả timeout.** Server đã thực hiện revoke nhưng mạng làm mất response. Có được retry?
+**Scenario M — Revoke times out.** The server executed the revocation, but the network dropped the response. Can we retry?
 
-**Giải thích:** Có thể retry có giới hạn theo RFC behavior của invalid token, nhưng cần tránh request storm và luôn coi kết quả remote chưa chắc chắn cho tới khi có xác nhận phù hợp.
+**Explanation:** Bounded retries are safe given RFC invalid-token behavior, while avoiding request storms and always treating the remote outcome as uncertain until confirmed appropriately.
 
-**Tình huống N — OIDC logout có cần revoke?** User đăng xuất khỏi OP. Có phải mọi OAuth access/refresh token của mọi RP tự vô hiệu?
+**Scenario N — Does OIDC logout require revocation?** A user logs out of the OP. Are all OAuth access/refresh tokens of all RPs automatically invalidated?
 
-**Giải thích:** Không mặc định. OIDC logout và OAuth token revocation là cơ chế riêng; thiết kế hệ thống quyết định liên kết chúng như thế nào.
+**Explanation:** Not by default. OIDC logout and OAuth token revocation are separate mechanisms; system design determines how they are linked.
 
-## Checklist triển khai điểm cuối thu hồi token
+## Token Revocation Endpoint Implementation Checklist
 
-1. **Hiểu endpoint:** RFC 7009 là yêu cầu Client gửi tới AS để revoke token, khác introspection/token endpoint và logout.
-2. **Trusted issuer/endpoint:** cấu hình hoặc lấy từ metadata RFC 8414 đã kiểm tra, HTTPS/TLS, không chấp nhận URL do user tự khai.
-3. **Đúng request:** POST `application/x-www-form-urlencoded`, `token` bắt buộc, `token_type_hint` tùy chọn.
-4. **Client authentication:** confidential Client dùng method đã đăng ký; public Client không coi `client_id` là bí mật; kiểm tra token thuộc Client.
-5. **Đúng response semantics:** HTTP 200 cho token revoked/invalid sau kiểm tra phù hợp; xử lý `invalid_client`, `invalid_request`, `unsupported_token_type` đúng mục đích.
-6. **Phân biệt token types:** refresh/access/ID/opaque/JWT, không dùng refresh token trực tiếp tại RS và không coi hint là nguồn chân lý.
-7. **Định nghĩa cascade:** revoke một token, token family hay grant; refresh → access revocation theo capability và policy.
-8. **Refresh rotation và reuse:** quản lý lineage, atomic state, revoke descendants theo policy, cảnh báo token theft/replay.
-9. **JWT offline:** TTL ngắn và denylist/grant version/introspection khi cần chặn sớm; không hứa revocation tức thời nếu chỉ verify `exp`.
-10. **Opaque introspection:** kiểm tra `active`, cache TTL, error handling và RS authorization.
-11. **Bảo vệ transport/secrets:** không log request/Authorization/credential, không gửi token trong URL, chống redirect SSRF/exfiltration.
-12. **Quản lý cache/propagation:** xác định SLA và đo thời điểm RS thực sự từ chối token; xử lý concurrency và network partition.
-13. **Logout/disconnect đúng nghĩa:** chặn local session sử dụng token, remote revoke, cleanup, bounded retry nếu không chắc chắn, thông báo giới hạn hiệu lực.
-14. **Least privilege/multi-tenant:** token association, scope/audience và grant theo Client/user/tenant; admin chỉ revoke đúng phạm vi.
-15. **RS luôn phân quyền:** trusted issuer, signature/introspection, audience, token type, exp/nbf, scope, sender proof và object/tenant authorization.
-16. **Incident response:** lộ refresh token/bearer token/client credential/private signing key là các mức độ khác nhau, xử lý phù hợp.
-17. **Test cả đường thất bại:** token invalid/revoked, sai Client, hint sai, unsupported type, 429/503/timeout, race/rotation, JWT cache, mixed tenant và bearer replay.
+1. **Understand the endpoint:** RFC 7009 is a Client-to-AS request to revoke a token, distinct from introspection/token endpoints and logout.
+2. **Trusted issuer/endpoint:** Configured or fetched from verified RFC 8414 metadata, HTTPS/TLS, never accepting user-supplied URLs.
+3. **Correct request:** POST `application/x-www-form-urlencoded`, `token` required, `token_type_hint` optional.
+4. **Client authentication:** Confidential Clients use their registered method; public Clients do not treat `client_id` as a secret; verify token ownership by Client.
+5. **Correct response semantics:** HTTP 200 for revoked/invalid tokens after appropriate checks; handle `invalid_client`, `invalid_request`, `unsupported_token_type` properly.
+6. **Distinguish token types:** Refresh/access/ID/opaque/JWT; never use refresh tokens directly at RSs and never treat hints as truth.
+7. **Define cascades:** Revoke a single token, token family, or grant; refresh → access revocation per capability and policy.
+8. **Refresh rotation and reuse:** Manage lineage, atomic state, revoke descendants per policy, and alert on token theft/replay.
+9. **Offline JWTs:** Short TTL and denylist/grant version/introspection when early blocking is required; never promise instant revocation if only checking `exp`.
+10. **Opaque introspection:** Check `active`, cache TTL, error handling, and RS authorization.
+11. **Protect transport/secrets:** Never log requests/Authorization/credentials, never send tokens in URLs, and prevent redirect SSRF/exfiltration.
+12. **Manage caching/propagation:** Define SLAs and measure when RSs actually reject tokens; handle concurrency and network partitions.
+13. **True logout/disconnect:** Block local session token use, perform remote revocation, clean up, bounded retry if uncertain, and communicate validity limits.
+14. **Least privilege/multi-tenant:** Token association, scope/audience, and grants per Client/user/tenant; admins only revoke within their authorized scope.
+15. **RS always authorizes:** Trusted issuer, signature/introspection, audience, token type, exp/nbf, scope, sender proof, and object/tenant authorization.
+16. **Incident response:** Exposed refresh tokens, bearer tokens, client credentials, and private signing keys carry different blast radii—respond accordingly.
+17. **Test failure paths:** Invalid/revoked tokens, wrong Client, wrong hint, unsupported type, 429/503/timeout, rotation races, JWT caches, mixed tenants, and bearer replay.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Revocation endpoint (RFC 7009)** nhận **POST form** với `token` và `token_type_hint` tùy chọn, qua HTTPS và với **client authentication/association** đúng chính sách. AS phản hồi **200 OK** cho token được revoke hoặc invalid nhằm tránh token enumeration; khi không hỗ trợ một loại token, có thể trả **`unsupported_token_type`**. Thu hồi **refresh token** chủ yếu chặn xin token mới và có thể lan sang grant/access token theo khả năng AS; thu hồi **access token** không mặc định thu hồi refresh token hay vô hiệu client secret. **JWT tự xác minh offline có thể vẫn được RS chấp nhận tới `exp` nếu thiếu denylist/introspection/state check**. Vì thế một hệ thống an toàn phải kết hợp **token storage, refresh rotation/reuse detection, issuer/audience/scope, cơ chế RS nhận trạng thái revoke, client credential lifecycle và object-level authorization**. Logout, disconnect, revocation và token expiration **không phải cùng một thao tác**.
+**The revocation endpoint (RFC 7009)** accepts a **form POST** with `token` and an optional `token_type_hint`, over HTTPS and with policy-compliant **client authentication/association**. The AS responds **200 OK** for revoked or invalid tokens to avoid token enumeration; when a token type is unsupported, it may return **`unsupported_token_type`**. Revoking a **refresh token** primarily blocks requesting new tokens and may cascade to the grant/access tokens depending on AS capability; revoking an **access token** does not by default revoke the refresh token or disable the client secret. **Offline self-verifying JWTs can still be accepted by an RS until `exp` without a denylist/introspection/state check.** Therefore, a secure system must combine **token storage, refresh rotation/reuse detection, issuer/audience/scope validation, an RS revocation-state mechanism, client credential lifecycle management, and object-level authorization**. Logout, disconnect, revocation, and token expiration **are not the same operation**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009)
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)

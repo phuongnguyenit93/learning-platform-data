@@ -1,145 +1,145 @@
-# Ghi nhớ trình duyệt: điều kiện ràng buộc, thời hạn và thu hồi
+# Browser Remembering: Binding Conditions, Lifetimes, and Revocation
 
-Một người dùng đăng nhập bằng mật khẩu và khóa bảo mật, sau đó chọn **“Ghi nhớ trình duyệt này”**. Những lần đăng nhập tiếp theo trên cùng trình duyệt có thể không bị hỏi lại yếu tố bổ sung trong một thời gian. Nhưng nếu người dùng đăng xuất, đổi mật khẩu, mất máy tính hoặc kẻ tấn công sao chép dữ liệu trình duyệt thì sự tin cậy ấy còn được phép sử dụng không? Nếu tài khoản có quyền quản trị, liệu cookie ghi nhớ có đủ để thay thế yêu cầu xác thực chống phishing?
+A user signs in with a password and security key, then checks **"Remember this browser."** Subsequent logins on the same browser may skip additional factor prompts for a while. Yet if the user logs out, changes their password, loses their laptop, or an attacker copies browser data, should that trust remain usable? If the account holds admin rights, is a remembering cookie enough to replace phishing-resistant authentication requirements?
 
-Để trả lời, phải hiểu **ghi nhớ trình duyệt là một quyết định tin cậy có điều kiện và có vòng đời riêng**, không phải một phép xác thực đa yếu tố mới. Nó chỉ nên giảm số lần người dùng phải thực hiện thử thách trong những ngữ cảnh mà chính sách cho phép. Thiết kế thiếu ràng buộc, không có hạn dùng hoặc không thể thu hồi sẽ tạo ra một đường bỏ qua MFA kéo dài.
+To answer, you must understand that **browser remembering is a conditional trust decision with its own lifecycle**, not a new multi-factor authentication check. It should only reduce how often the user completes challenges in contexts allowed by policy. Designs lacking bindings, expiration, or revocation create a prolonged MFA bypass path.
 
-Bài thuộc chương **Phiên xác thực và liên kết định danh**, mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` với mục tiêu hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan. Nội dung nói về **bảo mật chung**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hoặc nhà cung cấp danh tính.
+This lesson belongs to the **Authentication Sessions and Identity Federation** chapter, module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aimed at understanding the nature of multi-factor authentication and related factors. The content addresses **general security**, independent of programming languages, operating systems, or identity providers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cookie **ghi nhớ trình duyệt**, cookie **phiên đăng nhập**, credential MFA và trạng thái **thiết bị được quản lý**.
-2. Xác định những điều kiện cần thiết để cấp và sử dụng lại sự tin cậy: đúng tài khoản, dịch vụ, mục đích, phương thức và ngữ cảnh rủi ro.
-3. Thiết kế hạn dùng tuyệt đối, hạn không hoạt động, quy tắc gia hạn và cơ chế thu hồi phía máy chủ.
-4. Giải thích vì sao bản sao cookie ghi nhớ có thể làm tăng rủi ro khi mật khẩu bị lộ và vì sao IP/User-Agent không phải bằng chứng sở hữu thiết bị.
-5. Kết hợp ghi nhớ trình duyệt với **xác thực tăng cường (step-up)**, đăng nhập liên kết **IdP/RP** và quản lý phiên/token.
-6. Kiểm thử, giám sát và ứng cứu khi trình duyệt được ghi nhớ bị mất quyền kiểm soát.
+1. Distinguish **browser-remembering cookies**, **login session cookies**, MFA credentials, and **managed device** status.
+2. Identify the conditions needed to issue and reuse trust: right account, service, purpose, method, and risk context.
+3. Design absolute lifetimes, inactivity lifetimes, renewal rules, and server-side revocation mechanisms.
+4. Explain why copying a remembering cookie increases risk when passwords leak and why IP/User-Agent are not proof of device possession.
+5. Combine browser remembering with **step-up authentication**, **IdP/RP** federated login, and session/token management.
+6. Test, monitor, and respond when a remembered browser loses control.
 
-## 1. “Ghi nhớ trình duyệt” thực chất ghi nhớ điều gì?
+## 1. What Does "Remember This Browser" Actually Remember?
 
-Khi người dùng hoàn thành một lần đăng nhập đủ mạnh và đồng ý ghi nhớ, dịch vụ có thể cấp **dấu hiệu tin cậy cho một client** (*remembered-browser marker*). Lần đăng nhập sau, dịch vụ kiểm tra dấu hiệu này rồi quyết định có cần yêu cầu yếu tố bổ sung nữa không.
+When a user completes a sufficiently strong login and opts into remembering, the service can issue a **trust marker for a client** (*remembered-browser marker*). On subsequent logins, the service checks this marker and decides whether to skip prompting an additional factor.
 
-Đây thường là cơ chế **miễn hoặc giảm lời nhắc MFA theo chính sách**, không phải bằng chứng rằng một người đã xác minh lại ngay lúc đó.
+This is usually a mechanism to **exempt or reduce MFA prompts per policy**, not proof that a person just re-verified right now.
 
-| Đối tượng | Mục đích | Vì sao không được đánh đồng? |
+| Entity | Purpose | Why it must not be equated? |
 | --- | --- | --- |
-| **Cookie phiên đăng nhập** | Duy trì phiên truy cập đã được cấp quyền | Phiên có thể hết hạn hoặc bị thu hồi độc lập với dấu hiệu ghi nhớ |
-| **Cookie/token ghi nhớ trình duyệt** | Nhận biết client từng được chấp nhận để quyết định có giảm yêu cầu thử thách hay không | Không tự cấp quyền truy cập tài nguyên và không tự chứng minh danh tính hiện tại |
-| **Credential FIDO2/WebAuthn** | Cung cấp bằng chứng mật mã bằng khóa riêng gắn với bên xác thực | Có cơ chế ràng buộc RP ID/origin và xác minh riêng, không chỉ là cookie đánh dấu |
-| **Thiết bị được MDM quản lý** | Chứng minh trạng thái quản trị/tuân thủ theo hệ thống tổ chức | MDM không mặc nhiên xác minh người đang sử dụng hoặc lần MFA hiện tại |
-| **Tín hiệu “thiết bị quen thuộc”** | Hỗ trợ quyết định theo rủi ro qua lịch sử và thuộc tính client | Không phải một yếu tố sở hữu độc lập, dễ sai hoặc bị giả |
-| **“Remember me” giữ đăng nhập** | Duy trì trạng thái đăng nhập lâu hơn theo chính sách | Khác hẳn quyết định có hỏi MFA ở lần đăng nhập mới hay không |
+| **Login session cookie** | Maintains an already-authorized access session | Sessions can expire or be revoked independently of the remembering marker |
+| **Browser-remembering cookie/token** | Recognizes a previously accepted client to decide whether to reduce challenges | Does not grant resource access itself and does not prove current identity |
+| **FIDO2/WebAuthn credential** | Provides cryptographic proof via private key bound to relying party | Has RP ID/origin binding and dedicated verification, unlike a simple marker cookie |
+| **MDM-managed device** | Proves management/compliance status per org systems | MDM does not inherently verify the active user or current MFA event |
+| **"Familiar device" signal** | Aids risk-based decisions via history and client traits | Not an independent possession factor; error-prone or spoofable |
+| **"Remember me" keep-signed-in** | Maintains login state longer per policy | Fundamentally different from whether MFA is prompted on a fresh sign-in |
 
-**Ví dụ:** Người dùng chọn “Ghi nhớ trình duyệt trong một thời gian” rồi nhấn Đăng xuất. Cookie phiên có thể bị hủy, còn cookie ghi nhớ có thể vẫn tồn tại **nếu đó là thiết kế công khai của dịch vụ**. Trong lần đăng nhập mới, họ vẫn phải thực hiện những bước xác thực còn lại; ghi nhớ không phải mật khẩu hay access token.
+**Example:** A user chooses "Remember browser for a while" and then clicks Log out. The session cookie may be destroyed while the remembering cookie persists **if that is the service's transparent design**. On a fresh login, they still must complete remaining authentication steps; remembering is neither a password nor an access token.
 
-Một số sản phẩm gọi chung là *trusted device*, *remembered device* hoặc *MFA remembered browser*. Khi đánh giá, cần đọc chính xác **dữ liệu nào được cấp, kiểm tra lúc nào và quyền nào được miễn**. Tên trên giao diện không chứng minh đã có ràng buộc phần cứng.
+Some products generically call this *trusted device*, *remembered device*, or *MFA remembered browser*. When evaluating, read closely **which data is issued, when it is checked, and which prompts are skipped**. A UI label does not prove hardware binding exists.
 
-## 2. Một luồng ghi nhớ trình duyệt hợp lệ
+## 2. A Valid Browser-Remembering Flow
 
-Luồng cơ bản có hai thời điểm: **cấp trạng thái ghi nhớ** và **sử dụng lại** trạng thái đó.
+The basic flow has two moments: **issuing remembering state** and **reusing** that state.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant V as Dịch vụ xác thực
-    participant R as Kho trạng thái ghi nhớ
-    U->>B: Đăng nhập mới
-    B->>V: Bằng chứng đăng nhập ban đầu
-    V->>U: Yêu cầu MFA theo chính sách
-    U->>V: Hoàn thành MFA
-    V->>V: Kiểm chứng đủ phương thức và ngữ cảnh
-    U->>B: Chọn ghi nhớ trình duyệt
-    B->>V: Yêu cầu đăng ký client được ghi nhớ
-    V->>R: Lưu account, scope, hạn dùng và trạng thái
-    V-->>B: Cookie ghi nhớ được bảo vệ
-    Note over U,R: Lần đăng nhập sau
-    B->>V: Đăng nhập ban đầu + cookie ghi nhớ
-    V->>R: Tra record, kiểm tra scope/hạn/rủi ro
-    alt Đủ điều kiện giảm lời nhắc
-      V-->>B: Hoàn tất luồng theo chính sách được phép
-    else Không đủ điều kiện
-      V-->>U: Yêu cầu MFA bình thường hoặc từ chối
+    participant U as User
+    participant B as Browser
+    participant V as Auth Service
+    participant R as Remembering Store
+    U->>B: New login
+    B->>V: Primary login evidence
+    V->>U: Prompt MFA per policy
+    U->>V: Complete MFA
+    V->>V: Verify sufficient method and context
+    U->>B: Opt to remember browser
+    B->>V: Request registering remembered client
+    V->>R: Save account, scope, expiry, and state
+    V-->>B: Protected remembering cookie
+    Note over U,R: Next login
+    B->>V: Primary login + remembering cookie
+    V->>R: Lookup record, check scope/expiry/risk
+    alt Meets prompt-reduction conditions
+      V-->>B: Complete flow per permitted policy
+    else Conditions unmet
+      V-->>U: Prompt normal MFA or deny
     end
 ```
 
-Điểm quan trọng là dịch vụ vẫn phải **định danh và xác minh tài khoản bằng bước đăng nhập được yêu cầu**. Cookie ghi nhớ được xét **sau khi biết đang xác thực tài khoản nào**; không dùng giá trị cookie do client gửi để tự ý chuyển sang một tài khoản khác.
+The crucial point is that the service must still **identify and verify the account via the required primary login step**. The remembering cookie is evaluated **after knowing which account is authenticating**; never let a client-sent cookie value switch to another account on its own.
 
-### Khi nào mới được cấp trạng thái ghi nhớ?
+### When May Remembering State Be Issued?
 
-Các điều kiện nên có:
+Conditions that should hold:
 
-1. Người dùng đã **hoàn thành xác thực đạt chính sách**; không cấp marker chỉ sau bước nhập tên đăng nhập.
-2. Có **ý định rõ ràng** nếu giao diện cung cấp lựa chọn ghi nhớ, đặc biệt đối với thiết bị cá nhân so với máy dùng chung.
-3. Tài khoản, phương thức và loại client được **chính sách cho phép** ghi nhớ.
-4. Không có dấu hiệu nghiêm trọng như phiên đáng ngờ, yếu tố vừa bị thu hồi hoặc đang trong quy trình recovery chưa hoàn tất.
-5. Marker được cấp **chỉ cho mục đích cho phép giảm yêu cầu MFA trong tương lai**, không cấp quyền cao hơn hoặc miễn xác thực lại khi thực hiện thao tác nhạy cảm.
-6. Bản ghi có thời điểm tạo, hạn dùng, trạng thái và khả năng thu hồi.
+1. The user **completed authentication meeting policy**; never issue a marker after merely entering a username.
+2. **Explicit intent** if the UI offers a remembering option, especially for personal devices vs. shared computers.
+3. The account, method, and client type are **permitted by policy** to be remembered.
+4. No severe signals exist, such as a suspicious session, recently revoked factor, or an incomplete recovery flow.
+5. The marker is issued **solely to allow reducing future MFA prompts**, granting no higher privileges or exemption from reauthentication during sensitive operations.
+6. The record has creation time, expiration, status, and revocation capability.
 
-Nếu hệ thống cấp marker trước khi MFA thành công, một kẻ chỉ có mật khẩu có thể tạo trạng thái “đã tin cậy” mà không vượt qua yếu tố thứ hai.
+If a system issues the marker before MFA succeeds, an attacker holding only a password could establish a "trusted" state without passing the second factor.
 
-## 3. Ràng buộc: tài khoản, trình duyệt, dịch vụ và mục đích
+## 3. Bindings: Account, Browser, Service, and Purpose
 
-Một dấu hiệu ghi nhớ chỉ an toàn trong **phạm vi đã được chấp thuận**. Những mối ràng buộc cần được giữ ở phía đáng tin cậy:
+A remembering marker is safe only within its **approved scope**. Bindings that must be held on the trusted side:
 
-| Ràng buộc | Ví dụ | Lỗi nếu không kiểm tra |
+| Binding | Example | Failure if unchecked |
 | --- | --- | --- |
-| **Tài khoản** | `account-A` | Cookie của A bị dùng để giảm MFA cho tài khoản B |
-| **Tenant/realm** | Đơn vị tổ chức X | Trust marker bị tái sử dụng qua tổ chức khác |
-| **Dịch vụ/RP hoặc IdP** | Cổng đăng nhập định danh Z | Một ứng dụng tự nhận quyền miễn MFA cho mọi ứng dụng khác |
-| **Browser/client registration** | Bản ghi client được ghi nhớ có ID riêng | Không thể thu hồi chính xác một client |
-| **Mục đích** | Giảm lời nhắc ở lần đăng nhập thường lệ | Dùng marker thay thế step-up khi đổi MFA hoặc tạo API key |
-| **Mức xác thực trước khi cấp** | MFA đã xác minh theo chính sách lúc đăng ký | Tạo marker từ luồng recovery yếu rồi mặc định được tin cậy lâu dài |
-| **Thời hạn** | Thời điểm tạo, hết hạn tuyệt đối, tùy chọn hạn không sử dụng | Miễn lời nhắc vô thời hạn |
-| **Trạng thái và thế hệ bảo mật** | Active/revoked; phiên bản chính sách bảo mật tài khoản | Sau thay MFA hoặc báo mất máy, marker cũ vẫn được chấp nhận |
-| **Tín hiệu rủi ro hiện tại** | Tài khoản có dấu hiệu bị chiếm hoặc môi trường đáng ngờ | Tin tưởng mù quáng marker trong sự cố |
+| **Account** | `account-A` | A's cookie used to skip MFA for account B |
+| **Tenant/realm** | Org unit X | Trust marker reused across another organization |
+| **Service/RP or IdP** | Identity login portal Z | One app claims authority to exempt MFA across every other app |
+| **Browser/client registration** | Remembered client record with own ID | Cannot revoke one specific client precisely |
+| **Purpose** | Reduce prompts on routine logins | Marker used in place of step-up when changing MFA or creating API keys |
+| **Auth level prior to issuance** | Policy-verified MFA at enrollment time | Weak recovery flow creates marker trusted long-term by default |
+| **Lifetime** | Creation time, absolute expiry, optional inactivity expiry | Infinite prompt exemption |
+| **Status and security generation** | Active/revoked; account security policy version | Old marker stays accepted after MFA change or lost-laptop report |
+| **Current risk signals** | Account shows takeover signs or suspicious environment | Blindly trusting marker during an incident |
 
-Không nhất thiết gói tất cả những trường này vào cookie. Một kiến trúc dễ quản lý là **cookie chỉ mang token ngẫu nhiên khó đoán**, còn ràng buộc thực sự nằm trong bản ghi có thể kiểm tra và thu hồi phía máy chủ.
+You do not need to stuff all these fields into the cookie. A manageable architecture has the **cookie carry only an unguessable random token**, while actual bindings live in a server-side verifiable and revocable record.
 
-### “Ràng buộc trình duyệt” mạnh đến đâu?
+### How Strong Is "Browser Binding"?
 
-Với cookie thông thường, trình duyệt được nhận ra chủ yếu bằng việc **nó giữ giá trị cookie**. Nếu người khác sao chép được cookie còn hợp lệ, dịch vụ có thể khó phân biệt đó là browser gốc. Đây là **dấu hiệu sở hữu bearer token**, không phải ràng buộc mật mã không thể chuyển.
+With ordinary cookies, a browser is recognized mainly because **it holds the cookie value**. If someone copies a still-valid cookie, the service may struggle to tell it apart from the original browser. This is **bearer token possession**, not non-transferable cryptographic binding.
 
-Các tín hiệu như IP, User-Agent, múi giờ hoặc kích thước màn hình có thể hỗ trợ đánh giá bất thường, nhưng:
+Signals like IP, User-Agent, timezone, or screen size can help detect anomalies, yet:
 
-- IP đổi hợp lệ khi người dùng chuyển mạng, dùng VPN hoặc mạng di động.
-- User-Agent và nhiều thuộc tính trình duyệt có thể trùng nhau hoặc bị làm giả.
-- Browser fingerprint có thể gây vấn đề riêng tư và phân biệt sai người dùng.
-- Ràng buộc cứng vào các đặc điểm ấy có thể gây khóa nhầm mà vẫn không chống được kẻ tấn công có quyền cao trên thiết bị.
+- IPs legitimately change when switching networks, using VPNs, or on cellular.
+- User-Agent and many browser properties can collide or be spoofed.
+- Browser fingerprinting raises privacy concerns and misidentifies users.
+- Hard-binding to those traits causes false lockouts while failing to stop attackers with high privileges on the device.
 
-Nếu mức bảo đảm đòi **chứng minh kiểm soát thiết bị bằng mật mã**, cần đánh giá cơ chế khóa và bằng chứng phù hợp được hỗ trợ trong kiến trúc. **Cookie ghi nhớ thông thường không tự biến thành passkey hoặc sender-constrained credential.**
+If the assurance level demands **cryptographic proof of device control**, evaluate appropriate key and evidence mechanisms supported in the architecture. **Ordinary remembering cookies do not turn into passkeys or sender-constrained credentials.**
 
-## 4. Thiết kế cookie và bản ghi phía máy chủ
+## 4. Cookie and Server-Side Record Design
 
-### 4.1. Cookie minh họa
+### 4.1. Illustrative Cookie
 
 ```http
 Set-Cookie: __Host-remember_mfa=<opaque-random-token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=<policy-seconds>
 ```
 
-Đây là **mẫu cú pháp**, không phải giá trị có thể sử dụng trực tiếp. Khi áp dụng tiền tố `__Host-`, trình duyệt hỗ trợ yêu cầu `Secure`, `Path=/` và **không có thuộc tính `Domain`**. Cookie phải được cấp qua HTTPS. Các thuộc tính:
+This is a **syntax template**, not a value usable verbatim. When applying the `__Host-` prefix, supporting browsers enforce `Secure`, `Path=/`, and **no `Domain` attribute**. Cookies must be issued over HTTPS. Attributes:
 
-| Cơ chế | Tác dụng | Giới hạn |
+| Mechanism | Effect | Limitation |
 | --- | --- | --- |
-| `Secure` | Chỉ gửi cookie trên kết nối an toàn theo hành vi trình duyệt | Không ngăn mã độc tại endpoint |
-| `HttpOnly` | Script web thông thường không đọc trực tiếp được cookie | XSS có thể gây hành động trong ngữ cảnh hợp lệ và không chống được mọi extension/malware |
-| `SameSite=Lax` hoặc `Strict` | Giảm một số cách gửi cookie trong ngữ cảnh cross-site | Không thay thế toàn bộ biện pháp CSRF hoặc chống XSS |
-| Host-only cookie, tiền tố `__Host-` | Hạn chế phạm vi và một số nguy cơ tác động từ subdomain | Không tạo ràng buộc vật lý với laptop |
-| `Max-Age`/`Expires` | Giới hạn việc client giữ/gửi cookie | Máy chủ **vẫn phải** cưỡng chế hạn dùng và thu hồi |
+| `Secure` | Sent only over secure connections per browser behavior | Does not stop malware at the endpoint |
+| `HttpOnly` | Ordinary web scripts cannot read cookie directly | XSS can still act in valid context; does not stop all extensions/malware |
+| `SameSite=Lax` or `Strict` | Reduces some cross-site cookie sending scenarios | Does not replace all CSRF or anti-XSS controls |
+| Host-only cookie, `__Host-` prefix | Limits scope and certain subdomain risks | Creates no physical binding to the laptop |
+| `Max-Age`/`Expires` | Limits client holding/sending cookie | Server **must still** enforce expiration and revocation |
 
-Không đặt marker vào **URL/query string**, analytics, log hoặc ticket; đây là giá trị có thể làm giảm yêu cầu MFA nếu bị lộ. Không để nó được đọc tự do bởi script khi không cần thiết.
+Never place markers in **URLs/query strings**, analytics, logs, or tickets; this value can weaken MFA prompts if leaked. Keep it unreadable by scripts unless strictly necessary.
 
-### 4.2. Mẫu bản ghi máy chủ
+### 4.2. Server-Side Record Template
 
 ```yaml
-# Mô hình dữ liệu khái niệm; KHÔNG phải cấu hình của sản phẩm cụ thể
+# Conceptual data model; NOT a specific product's configuration
 record_id: remember-842
 account_id: account-A
 tenant_id: organization-X
 issuer_scope: identity-service-Z
-client_label: "Laptop cá nhân"
+client_label: "Personal Laptop"
 token_verifier: "<protected-token-verification-value>"
 issued_after: "verified-mfa-event-id"
 issued_at: "server-time"
@@ -152,283 +152,283 @@ revoked_at: null
 revocation_reason: null
 ```
 
-Các tên trường là minh họa; không ghi token gốc vào `token_verifier`. Một lựa chọn là cấp **token ngẫu nhiên đủ entropy**, lưu phía máy chủ giá trị băm/dẫn xuất được bảo vệ để so sánh, giữ bản gốc chỉ ở cookie. Khóa bí mật dùng cho HMAC khi áp dụng cũng phải được bảo vệ. Giá trị `client_label` chỉ để người dùng nhận diện, **không phải bằng chứng thiết bị đáng tin**.
+Field names are illustrative; never store the raw token in `token_verifier`. One option is issuing a **sufficiently high-entropy random token**, storing a protected hash/derived verifier server-side for comparison while keeping the raw value only in the cookie. Any secret key used for HMAC where applicable must also be protected. `client_label` is solely for user recognition, **not trusted device evidence**.
 
-### 4.3. Một marker khác một session ID
+### 4.3. A Marker Differs from a Session ID
 
-Không nên sử dụng **cùng một bí mật** làm cả session ID lẫn remembered-browser token. Hai loại có vòng đời và quyền khác nhau:
+Do not use the **exact same secret** as both a session ID and a remembered-browser token. Both have different lifecycles and authorities:
 
-- Session ID cho phép sử dụng phiên hiện tại; bị đánh cắp có thể dẫn tới chiếm phiên.
-- Remembered-browser marker chỉ được kiểm tra **trong quy trình xác thực** để quyết định có hỏi lại yếu tố bổ sung không.
-- Việc đăng xuất có thể hủy session mà **không hủy marker**, hoặc hủy cả hai nếu người dùng chọn “Quên thiết bị này”; phải quy định rõ.
+- A session ID authorizes using the active session; theft can cause session hijacking.
+- A remembered-browser marker is checked **only during authentication** to decide whether to prompt an extra factor.
+- Logging out may destroy the session while **keeping the marker**, or destroy both if the user picks "Forget this device"—this must be clearly defined.
 
-Nếu marker một mình có thể mở tài khoản mà không cần bằng chứng xác thực khác, nó thực chất đã trở thành **credential đăng nhập**, không còn là một lựa chọn giảm lời nhắc MFA đơn thuần. Khi đó mô hình bảo vệ và đánh giá phải thay đổi tương ứng.
+If a marker alone can open an account without other authentication evidence, it has effectively become a **login credential**, no longer a simple MFA prompt reducer. Its protection model and assessment must change accordingly.
 
-## 5. Quy trình quyết định ở lần đăng nhập tiếp theo
+## 5. Decision Flow on the Next Sign-In
 
-Giả sử người dùng đăng nhập tài khoản A với một phương thức chính được phép. Sau đó trình duyệt gửi thêm cookie ghi nhớ.
-
-```text
-1. Xác minh bước đăng nhập bắt buộc và xác định account A.
-2. Đọc cookie ghi nhớ, tra bản ghi phía máy chủ.
-3. Kiểm tra marker còn hiệu lực, chưa thu hồi, đúng account/tenant/RP.
-4. Kiểm tra hạn dùng tuyệt đối, hạn không hoạt động và phiên bản bảo mật.
-5. Xem hành động đăng nhập và mức rủi ro hiện tại có cho phép giảm lời nhắc MFA không.
-6. Nếu mọi điều kiện đạt:
-       chỉ áp dụng sự giảm lời nhắc mà chính sách cho phép;
-       ghi chính xác mức/phương thức thực sự được kiểm tra.
-   Ngược lại:
-       yêu cầu MFA bình thường hoặc từ chối theo rủi ro.
-7. Chỉ tạo session khi toàn bộ điều kiện xác thực và phân quyền đạt.
-```
-
-**Điểm tinh tế:** nếu lần đăng nhập mới chỉ kiểm tra mật khẩu và marker được phép bỏ qua một lời nhắc OTP, không được tùy tiện tuyên bố rằng người dùng vừa thực hiện **một lần MFA mới đạt cùng mức bảo đảm với khóa FIDO2**. Mức bảo đảm, yêu cầu xác thực lại và tuyên bố gửi tới ứng dụng liên kết phải phản ánh chính sách thực tế.
-
-### Ma trận quyết định ví dụ
-
-| Điều kiện tại thời điểm đăng nhập | Có thể giảm lời nhắc MFA? | Ghi chú |
-| --- | --- | --- |
-| Marker hợp lệ, account đúng, rủi ro thấp, chính sách cho phép | **Có thể** | Không tự miễn kiểm tra mật khẩu/bằng chứng chính |
-| Marker của tài khoản A được gửi trong luồng tài khoản B | **Không** | Bắt buộc ràng buộc account |
-| Marker hết hạn hoặc bị thu hồi | **Không** | Không “khôi phục” bản ghi chỉ vì client vẫn có cookie |
-| Dùng trình duyệt lạ không có marker | **Không theo cơ chế ghi nhớ** | Thực hiện MFA theo chính sách thông thường |
-| Đổi email khôi phục, gỡ passkey, tạo API key đặc quyền | **Không thay thế step-up** | Cần xác thực đủ mạnh và đủ mới theo hành động |
-| Có tín hiệu chiếm tài khoản/thiết bị | **Không hoặc cần kiểm tra bổ sung** | Có thể thu hồi marker và phiên |
-| Tài khoản thuộc nhóm cấm ghi nhớ, ví dụ một số quyền quản trị | **Không** | Ngay cả khi cookie đã tồn tại từ trước |
-| IdP đã ghi nhớ browser, RP có yêu cầu mức bảo đảm cao hơn | **Không tự động** | RP kiểm tra kết quả liên kết và policy của mình |
-
-Không nên triển khai logic bằng một cờ `remembered=true` do browser tự khai trong JSON. Trạng thái phải được **kiểm tra từ chứng cứ có bảo vệ và bản ghi đáng tin**.
-
-## 6. Thời hạn: ba đồng hồ phải tách biệt
-
-Với remembered browser, tối thiểu cần phân biệt:
-
-| Đồng hồ | Bắt đầu | Câu hỏi |
-| --- | --- | --- |
-| **Absolute lifetime của marker** | Từ lúc cấp marker | Qua mốc này có còn được dùng để giảm MFA không? |
-| **Inactivity lifetime của marker** (nếu áp dụng) | Từ lần sử dụng hợp lệ được tính theo chính sách | Marker lâu không dùng có bị hết hiệu lực sớm không? |
-| **Authentication freshness** | Từ lần xác thực thực sự đạt mức yêu cầu | Người dùng có cần xác thực lại cho hành động hiện tại không? |
-
-Thêm vào đó là **idle timeout và absolute timeout của phiên đăng nhập**, hoàn toàn có thể khác hạn dùng của marker.
-
-### Ví dụ thời gian
-
-Một chính sách thử nghiệm có thể chọn **hạn tuyệt đối 14 ngày** và **hạn không dùng 7 ngày** cho marker của tài khoản thường; thao tác thay MFA vẫn yêu cầu xác thực lại theo chính sách. Hai con số chỉ **minh họa**, **không phải khuyến nghị chuẩn áp dụng cho mọi dịch vụ**.
+Suppose the user signs into Account A using an allowed primary method, and the browser also sends a remembering cookie.
 
 ```text
-Ngày 01   Người dùng hoàn tất MFA, chọn ghi nhớ.
-Ngày 05   Đăng nhập lại; marker hợp lệ nếu đủ các điều kiện khác.
-Ngày 09   Marker có thể vẫn hợp lệ theo hạn tuyệt đối
-          và mốc hoạt động gần nhất, tùy quy tắc inactivity.
-Ngày 15   Marker không được dùng vì đã vượt hạn tuyệt đối.
+1. Verify mandatory primary sign-in step and identify account A.
+2. Read remembering cookie, look up server-side record.
+3. Check marker is valid, unrevoked, matches account/tenant/RP.
+4. Check absolute expiry, inactivity expiry, and security version.
+5. Evaluate whether login action and current risk allow reducing MFA prompt.
+6. If all conditions pass:
+       apply ONLY the prompt reduction permitted by policy;
+       accurately record the level/methods actually verified.
+   Otherwise:
+       require normal MFA or deny per risk.
+7. Create session only when all authentication and authorization checks pass.
 ```
 
-Thậm chí ngay **ngày 05**, nếu người dùng muốn xóa passkey hoặc đổi quyền quản trị, vẫn có thể cần **step-up**. Hạn 14 ngày của marker không có nghĩa MFA ngày 01 được coi là mới cho mọi thao tác đến ngày 14.
+**Subtle point:** if a fresh login checked only a password and a marker allowed skipping an OTP prompt, never arbitrarily declare that the user just completed **a fresh MFA event equal in assurance to a FIDO2 key**. Assurance level, reauthentication checks, and claims sent to federated apps must reflect actual policy.
 
-### 6.1. Không làm mới vô hạn
+### Example Decision Matrix
 
-Nếu mỗi lần nhận cookie, dịch vụ đặt `absolute_expires_at = now + 14 ngày`, người dùng hoặc kẻ chiếm marker có thể duy trì ngoại lệ rất lâu. Đây không còn là **hạn tuyệt đối**.
+| Condition at login time | Can reduce MFA prompt? | Notes |
+| --- | --- | --- |
+| Valid marker, matching account, low risk, policy permits | **Potentially** | Does not exempt checking password/primary proof |
+| Account A's marker sent in Account B's flow | **No** | Mandatory account binding |
+| Marker expired or revoked | **No** | Never "revive" record merely because client holds cookie |
+| Unfamiliar browser without marker | **Not via remembering** | Perform MFA per standard policy |
+| Change recovery email, remove passkey, create privileged API key | **Never replaces step-up** | Needs strong enough and fresh enough auth per action |
+| Signs of account/device compromise | **No or extra checks needed** | May revoke markers and sessions |
+| Account belongs to remembering-prohibited group (e.g., certain admin roles) | **No** | Even if a pre-existing cookie exists |
+| IdP remembered browser while RP requires higher assurance | **Not automatically** | RP checks federated result and its own policy |
 
-Quy tắc tốt hơn:
+Never implement this logic using a `remembered=true` JSON flag asserted by the browser itself. State must be **verified from protected evidence and trusted records**.
 
-- **Absolute expiry cố định** từ lúc cấp, không kéo dài chỉ vì sử dụng thường lệ.
-- Nếu có **idle expiry**, chỉ cập nhật theo một loại hoạt động đã định nghĩa, không nhờ mọi request nền.
-- **Gia hạn hoặc cấp marker mới** phải dựa trên sự kiện xác thực lại đáp ứng chính sách và sự đồng ý/điều kiện phù hợp.
-- Ngưỡng ngắn hơn hoặc **không cho ghi nhớ** ở tài khoản/hành động rủi ro cao.
+## 6. Lifetimes: Three Clocks Must Stay Separate
 
-Không có một ngưỡng số ngày cố định bảo đảm an toàn cho mọi hệ thống. Cần cân bằng rủi ro, khả năng sử dụng, quy định và mức/thuộc tính xác thực bắt buộc.
+For remembered browsers, separate at least:
 
-### 6.2. Hết hạn thực thi phía dịch vụ
+| Clock | Starts | Question |
+| --- | --- | --- |
+| **Marker absolute lifetime** | From marker issuance | Past this anchor, can it still reduce MFA? |
+| **Marker inactivity lifetime** (if used) | From valid policy-counted use | Does an unused marker expire early? |
+| **Authentication freshness** | From actual auth meeting required level | Must user reauthenticate for the current action? |
 
-Xóa cookie khi `Max-Age` hết hạn giúp browser ngừng gửi nó. Nhưng thời gian phía browser có thể không được tin như nguồn quyết định. Khi nhận token, verifier phải đối chiếu **thời điểm hết hạn do máy chủ lưu**, cả khi token vẫn xuất hiện từ browser đã bị can thiệp.
+On top of these are **idle timeout and absolute timeout of the login session**, which may differ completely from marker lifetimes.
 
-Tương tự, **xóa cookie ở máy người dùng không thu hồi bản sao đã bị lấy**. Cần trạng thái thu hồi server-side.
+### Timing Example
 
-## 7. Thu hồi: hủy sự tin cậy tại nguồn xác minh
+An experimental policy might pick a **14-day absolute limit** and **7-day inactivity limit** for regular accounts' markers; MFA changes still require reauthentication per policy. Both numbers are **illustrative only**, **not standard recommendations for every service**.
 
-Một bản ghi ghi nhớ cần có trạng thái như:
+```text
+Day 01   User completes MFA, opts into remembering.
+Day 05   Logs in again; marker valid if other conditions pass.
+Day 09   Marker may still be valid per absolute limit
+         and recent activity anchor, depending on inactivity rules.
+Day 15   Marker disallowed because absolute limit passed.
+```
+
+Even on **Day 05**, if the user wants to delete a passkey or alter admin rights, **step-up** may still be required. A 14-day marker limit does not mean Day 01 MFA stays fresh for every operation until Day 14.
+
+### 6.1. No Infinite Renewal
+
+If every time the service receives the cookie it sets `absolute_expires_at = now + 14 days`, a user or marker thief could perpetuate the exemption indefinitely. That is no longer an **absolute limit**.
+
+Better rules:
+
+- **Fixed absolute expiry** from issuance, never extended solely by routine use.
+- If **idle expiry** is used, update only on defined activity types, not every background request.
+- **Renewing or issuing a new marker** must rest on a policy-compliant reauthentication event and explicit consent/conditions.
+- Shorter thresholds or **disallowing remembering** on high-risk accounts/actions.
+
+No fixed day count guarantees safety for every system. Balance risk, usability, regulations, and mandatory auth levels/properties.
+
+### 6.2. Server-Side Expiration Enforcement
+
+Deleting a cookie when `Max-Age` expires stops a normal browser from sending it. Yet browser time cannot be trusted as the authoritative source. Upon receiving a token, the verifier must check the **server-stored expiration timestamp**, even if the token still arrives from a tampered browser.
+
+Likewise, **deleting cookies on the user's machine does not revoke a stolen copy**. Server-side revocation status is required.
+
+## 7. Revocation: Destroying Trust at the Verification Source
+
+A remembering record needs lifecycle states such as:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Bắt đầu đăng ký
-    Pending --> Active: Xác thực đủ mạnh và đồng ý
-    Pending --> Cancelled: Hủy hoặc không đạt
-    Active --> Expired: Hết hạn theo máy chủ
-    Active --> Revoked: Người dùng/chính sách/ứng cứu
-    Active --> Active: Dùng hợp lệ trong scope
+    [*] --> Pending: Registration started
+    Pending --> Active: Strong enough auth and consent
+    Pending --> Cancelled: Cancelled or unmet
+    Active --> Expired: Expired per server
+    Active --> Revoked: User/policy/incident response
+    Active --> Active: Valid use within scope
     Expired --> [*]
     Revoked --> [*]
     Cancelled --> [*]
 ```
 
-**Revoked** hoặc **Expired** là trạng thái không còn được phép sử dụng. Khi muốn ghi nhớ lại, phải tạo **bản ghi/token mới** qua luồng đủ điều kiện; không chỉ đổi nhãn của token cũ đã nghi lộ thành `Active`.
+**Revoked** or **Expired** are terminal states barring further use. To remember again, issue a **new record/token** via a qualifying flow; never flip an old suspected-exposed token back to `Active`.
 
-### Các sự kiện nên thu hồi hoặc đánh giá thu hồi
+### Events That Should Revoke or Evaluate Revocation
 
-| Sự kiện | Hành động tương ứng |
+| Event | Corresponding action |
 | --- | --- |
-| Người dùng chọn **“Quên trình duyệt này”** | Thu hồi bản ghi tương ứng ở verifier, xóa cookie phía client nếu có thể |
-| Người dùng chọn **“Quên tất cả trình duyệt”** | Thu hồi mọi remembered-browser record nằm trong phạm vi tài khoản/tenant |
-| Mất hoặc bị đánh cắp máy | Thu hồi marker liên quan và đánh giá phiên/credential trên thiết bị |
-| Có dấu hiệu cookie marker bị lộ | Thu hồi marker/token family bị nghi lộ; điều tra nguồn rò rỉ |
-| Đổi mật khẩu hoặc phương thức MFA | Theo chính sách, thu hồi hoặc yêu cầu thiết lập lại marker, nhất là sau sự cố |
-| Người dùng bị khóa hoặc chấm dứt quyền | Chặn đăng nhập, thu hồi marker/phiên/tokens trong phạm vi |
-| Chính sách không còn cho ghi nhớ tài khoản đặc quyền | Không chấp nhận marker cũ chỉ vì nó chưa hết TTL |
-| Phát hiện dùng marker bất thường | Tăng kiểm tra, tạm chặn hoặc thu hồi theo mức rủi ro |
-| Thu hồi quyền hoặc chuyển tenant | Marker không được sử dụng ngoài account/tenant và phiên bản policy phù hợp |
+| User selects **"Forget this browser"** | Revoke matching record at verifier, clear client cookie if possible |
+| User selects **"Forget all browsers"** | Revoke all remembered-browser records in account/tenant scope |
+| Machine lost or stolen | Revoke related markers and assess sessions/credentials on the device |
+| Signs marker cookie was exposed | Revoke suspected marker/token family; investigate leak vector |
+| Password or MFA method changed | Per policy, revoke or require re-establishing markers, especially post-incident |
+| User locked or offboarded | Block login, revoke markers/sessions/tokens in scope |
+| Policy stops allowing remembering for privileged accounts | Reject old markers even if TTL has not elapsed |
+| Anomalous marker usage detected | Tighten checks, temporarily block, or revoke per risk |
+| Privileges revoked or tenant switched | Marker must not work outside valid account/tenant and policy version |
 
-Không phải mọi lần đổi mật khẩu đều bắt buộc thu hồi theo cùng một cách cho mọi dịch vụ; điều đó phải được **quy định rõ**. Nhưng trong sự cố chiếm tài khoản, chỉ đổi mật khẩu mà giữ marker và phiên đáng ngờ có thể không cắt hết đường truy cập.
+Not every password change requires identical revocation across every service; that must be **clearly specified**. Yet during an account takeover incident, changing only the password while leaving suspicious markers and sessions alive may fail to cut off access.
 
-### Hai cách thu hồi ở phía máy chủ
+### Two Server-Side Revocation Approaches
 
-**Theo từng bản ghi:** đánh dấu record `revoked_at`, `status`, hoặc xóa khả năng xác minh token. Có thể cho phép người dùng xem danh sách browser tin cậy và hủy đúng một mục.
+**Per-record:** mark `revoked_at`, `status`, or delete token verification material. Lets users view a list of trusted browsers and revoke one specific entry.
 
-**Theo thế hệ bảo mật của tài khoản:** gắn marker với một `security_version` hoặc mốc thay đổi lớn. Khi cần vô hiệu toàn bộ dấu hiệu cũ, tăng phiên bản và yêu cầu so khớp trên mỗi lần dùng. Cách này tiện cho ứng cứu hàng loạt nhưng không thay thế việc thu hồi từng bản ghi khi cần.
+**By account security generation:** bind markers to a `security_version` or major change milestone. To invalidate all old markers in bulk, increment the version and require matching on every use. Convenient for mass incident response, though it does not replace single-record revocation when needed.
 
-Dù chọn cách nào, **nơi quyết định miễn MFA phải kiểm tra trạng thái hiện tại**, không chỉ giải mã một cookie có chữ ký rồi bỏ qua danh sách thu hồi.
+Regardless of approach, **the decision point exempting MFA must check current state**, rather than merely verifying a signed cookie and skipping revocation lists.
 
-### Lưu ý về token tự chứa
+### Note on Self-Contained Tokens
 
-Nếu marker là một token tự chứa chỉ được kiểm tra chữ ký và `exp`, dịch vụ có thể **không thu hồi được ngay một marker riêng lẻ** nếu không bổ sung trạng thái kiểm tra hoặc cơ chế tương đương. Vì vậy với chức năng có yêu cầu **thu hồi tức thời**, token dạng opaque gắn record máy chủ hoặc thiết kế kiểm tra trạng thái thường thuận tiện hơn.
+If a marker is a self-contained token verified solely by signature and `exp`, the service may **lack immediate single-marker revocation** without adding state checks or equivalent mechanisms. Therefore, for features requiring **immediate revocation**, opaque tokens backed by server records or stateful verification designs are often more practical.
 
-Khi có cache và nhiều nút xác minh, cần định nghĩa **độ trễ thu hồi chấp nhận được**, nhất là tài khoản đặc quyền. Nếu hệ thống tuyên bố “thu hồi ngay”, các API/điểm kiểm tra liên quan phải có bằng chứng không tiếp tục chấp nhận marker cũ qua cache quá hạn.
+When caches and multiple verifier nodes exist, define **acceptable revocation latency**, especially for privileged accounts. If the system claims "instant revocation," relevant APIs/verification points must demonstrate they do not keep accepting old markers from stale caches.
 
-## 8. Ghi nhớ trình duyệt, đăng xuất và các loại phiên
+## 8. Browser Remembering, Logout, and Session Types
 
-**Đăng xuất** và **quên trình duyệt** là hai thao tác khác nhau:
+**Logging out** and **forgetting a browser** are two different actions:
 
 ```text
 Logout:
-  Kết thúc phiên ứng dụng đang dùng.
-  Marker ghi nhớ có thể còn theo chính sách minh bạch.
+  Ends the active application session.
+  Remembering marker may remain per transparent policy.
 
 Forget this browser:
-  Thu hồi marker của client đã ghi nhớ.
-  Có thể đồng thời kết thúc phiên hiện tại nếu chính sách yêu cầu.
+  Revokes the remembered client's marker.
+  May also end the current session if policy requires.
 
 Report lost/stolen device:
-  Thu hồi marker và đánh giá tất cả credential, session, refresh token
-  và quyền truy cập gắn với thiết bị theo rủi ro.
+  Revokes markers and evaluates all credentials, sessions, refresh tokens,
+  and device-bound access per risk.
 ```
 
-Hệ thống nên giải thích rõ cho người dùng **“Đăng xuất” có giữ trạng thái ghi nhớ hay không** và cung cấp cách loại bỏ trạng thái ấy. Trên máy dùng chung, nên hạn chế hoặc không cung cấp lựa chọn ghi nhớ.
+The system should clearly explain to users **whether "Log out" preserves remembering state** and provide a way to clear it. On shared computers, restrict or withhold the remembering option.
 
-### Phiên và token không tự mất hiệu lực khi marker bị thu hồi
+### Sessions and Tokens Do Not Auto-Expire When Markers Are Revoked
 
-Giả sử người dùng đã có cookie phiên `S` và một marker ghi nhớ `R`. Thu hồi `R` có thể ngăn lần đăng nhập sau được miễn MFA, nhưng không tự hủy `S`. Nếu máy bị mất hoặc có dấu hiệu chiếm tài khoản, cần xem xét:
+Suppose a user holds session cookie `S` and remembering marker `R`. Revoking `R` stops future logins from skipping MFA, yet does not automatically destroy `S`. If a laptop is lost or takeover is suspected, review:
 
-- Session cookies/IDs còn sống.
-- Refresh tokens có thể xin access token mới.
-- Access tokens đã cấp và thời điểm hết hạn/khả năng thu hồi.
-- Trình xác thực MFA và passkeys đã đăng ký.
-- Các phiên riêng của những ứng dụng liên kết.
+- Live session cookies/IDs.
+- Refresh tokens capable of minting new access tokens.
+- Issued access tokens, their expirations, and revocation capabilities.
+- Enrolled MFA authenticators and passkeys.
+- Separate sessions at federated applications.
 
-**Quản lý marker, quản lý credential và quản lý phiên là ba sổ cái bảo mật khác nhau.** Runbook sự cố phải chỉ ra rõ loại nào được thu hồi.
+**Marker management, credential management, and session management are three distinct security ledgers.** Incident runbooks must specify clearly which ones get revoked.
 
-## 9. Trong đăng nhập liên kết: IdP nhớ browser, RP tin điều gì?
+## 9. In Federated Login: IdP Remembers Browser, What Does the RP Trust?
 
-Một người có thể đăng nhập ứng dụng A qua **Identity Provider (IdP)**. IdP lưu cookie ghi nhớ browser để quyết định có yêu cầu MFA ở lần xác thực sau không; ứng dụng A (**Relying Party — RP**) nhận kết quả xác thực liên kết.
+A user may log into App A via an **Identity Provider (IdP)**. The IdP saves a browser-remembering cookie to decide whether to prompt MFA on future logins; App A (**Relying Party — RP**) receives the federated authentication result.
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt"] -->|"Đăng nhập"| IDP["IdP: xác thực và kiểm tra remembered browser"]
-    IDP -->|"Kết quả liên kết đã bảo vệ"| RP1["Ứng dụng A / RP"]
-    IDP -->|"Kết quả liên kết đã bảo vệ"| RP2["Ứng dụng B / RP"]
-    RP1 -->|"Phiên ứng dụng A"| B
-    RP2 -->|"Phiên ứng dụng B"| B
+    B["Browser"] -->|"Log in"| IDP["IdP: authenticate and check remembered browser"]
+    IDP -->|"Protected federated result"| RP1["App A / RP"]
+    IDP -->|"Protected federated result"| RP2["App B / RP"]
+    RP1 -->|"App A session"| B
+    RP2 -->|"App B session"| B
 ```
 
-Cần tách rõ:
+Separate clearly:
 
-1. **IdP quyết định** việc ghi nhớ client có cho phép giảm lời nhắc MFA trong IdP hay không.
-2. **RP quyết định** có chấp nhận mức, phương thức và độ mới xác thực mà IdP báo cáo cho **tài nguyên của mình** hay không.
-3. Mỗi RP có thể giữ **phiên riêng**, không tự biến mất khi IdP xóa marker.
+1. **The IdP decides** whether client remembering reduces MFA prompts inside the IdP.
+2. **The RP decides** whether to accept the authentication level, method, and freshness reported by the IdP for **its own resources**.
+3. Each RP may retain its **own session**, which does not vanish when the IdP deletes a marker.
 
-### OIDC: tránh khẳng định sai về lần MFA mới
+### OIDC: Avoid False Claims About Fresh MFA
 
-Trong OpenID Connect có những claim/tham số liên quan:
+In OpenID Connect, relevant claims/parameters include:
 
-| Trường | Ý nghĩa sử dụng |
+| Field | Intended usage |
 | --- | --- |
-| `auth_time` | Thời điểm người dùng được xác thực tại OP theo ngữ nghĩa OIDC |
-| `acr` | Lớp/ngữ cảnh xác thực được OP báo cáo theo thỏa thuận |
-| `amr` | Những phương thức xác thực được báo cáo, nếu có |
-| `max_age` | Yêu cầu độ mới tối đa của xác thực từ phía client/RP |
-| `prompt=login` | Yêu cầu OP xác thực lại theo ngữ nghĩa giao thức |
+| `auth_time` | Time the user authenticated at the OP per OIDC semantics |
+| `acr` | Authentication context/class reported by OP per agreement |
+| `amr` | Reported authentication methods, if present |
+| `max_age` | Maximum acceptable authentication age requested by client/RP |
+| `prompt=login` | Requests OP to reauthenticate per protocol semantics |
 
-Nếu IdP chỉ dùng marker để bỏ qua lời nhắc MFA, **không được tự báo rằng một yếu tố MFA mới đã được thực hiện** nếu thực tế không có. RP cần kiểm tra **claims đã xác minh và ý nghĩa hợp đồng với IdP**, nhất là với tài nguyên yêu cầu phishing-resistant MFA hoặc xác thực rất gần đây.
+If the IdP merely used a marker to skip an MFA prompt, **it must not falsely claim a fresh MFA factor just executed** if none actually did. The RP must verify **validated claims and contractual meaning with the IdP**, especially for resources needing phishing-resistant MFA or very recent authentication.
 
-Phát một ID token mới **không làm thời điểm xác thực MFA cũ trở nên mới**. `iat` (thời điểm phát token) không thể tùy tiện thay `auth_time`. Tương tự, RP gửi `acr_values` mong muốn không có nghĩa mức ấy đã đạt; phải kiểm chứng kết quả thực tế.
+Issuing a new ID token **does not make an old MFA timestamp fresh**. `iat` (token issuance time) cannot arbitrarily replace `auth_time`. Likewise, an RP sending desired `acr_values` does not prove that level was achieved; actual returned results must be verified.
 
-### IdP thu hồi marker có tự đăng xuất các RP không?
+### Does IdP Revoking a Marker Log Out RPs Automatically?
 
-**Không mặc nhiên.** Việc IdP không còn nhớ browser ảnh hưởng những quyết định xác thực ở IdP trong tương lai, còn phiên A/B đã cấp có thể tiếp tục theo chính sách RP. Nếu có yêu cầu cắt quyền ngay khi xảy ra sự cố, phải dùng cơ chế logout/revocation liên kết phù hợp hoặc thu hồi riêng các phiên RP.
+**Not by default.** The IdP forgetting a browser affects future authentication decisions at the IdP, while already-issued sessions at A/B may persist per RP policy. If immediate access cutoff is needed during an incident, use appropriate federated logout/revocation mechanisms or revoke RP sessions directly.
 
-## 10. Step-up và quyền đặc biệt không được dùng marker thay thế
+## 10. Step-Up and Special Privileges Cannot Be Substituted by Markers
 
-Một tài khoản có thể được giảm lời nhắc MFA khi đăng nhập thông thường nhưng vẫn cần bằng chứng mới cho hành động nhạy cảm.
+An account might receive fewer MFA prompts during routine logins while still needing fresh evidence for sensitive actions.
 
-### Ví dụ chính sách phân tầng
+### Tiered Policy Example
 
-| Hành động | Có thể dùng trạng thái ghi nhớ? | Kiểm tra bắt buộc |
+| Action | Can remembering state be used? | Mandatory checks |
 | --- | --- | --- |
-| Đăng nhập lại ở mức rủi ro thấp | Có thể, nếu chính sách cho phép | Bước xác thực còn lại, account/scope, hạn dùng, trạng thái và rủi ro |
-| Xem thông tin thông thường | Không phải điều kiện quyền | Session và authorization hợp lệ |
-| Đổi mật khẩu hoặc email khôi phục | Không thay step-up | Xác thực lại đủ mới, đúng mức và đúng account |
-| Thêm/gỡ passkey hoặc OTP | Không thay step-up | Kiểm soát đăng ký yếu tố, scope và cảnh báo |
-| Tạo khóa API đặc quyền | Không nếu chính sách đòi phishing-resistant | Bằng chứng xác thực đạt mức/độ mới và kiểm tra quyền |
-| Giao dịch rủi ro cao | Không thay phê duyệt giao dịch | Kiểm tra dữ liệu và ý định cho đúng hành động |
+| Re-login at low risk | Potentially, if policy permits | Remaining auth steps, account/scope, expiry, status, and risk |
+| View routine info | Not a permission criterion | Valid session and authorization |
+| Change password or recovery email | Never replaces step-up | Fresh enough reauth, right level, and right account |
+| Add/remove passkey or OTP | Never replaces step-up | Factor-enrollment controls, scope, and alerts |
+| Create privileged API key | No if policy requires phishing-resistant | Auth proof meeting level/freshness and permission check |
+| High-risk transaction | Never replaces transaction approval | Verify data and intent for that exact action |
 
-Một marker từng được cấp sau MFA mạnh **không phải chứng cứ rằng người dùng vừa chạm khóa bảo mật hoặc vừa xác minh sinh trắc**. Không được lấy `remember_mfa=true` để tạo một `auth_time` mới hoặc nâng mức ACR mà không có quy trình xác minh thật sự.
+A marker issued earlier after strong MFA **is not evidence that the user just tapped a security key or verified biometrics**. Never use `remember_mfa=true` to forge a new `auth_time` or elevate ACR without a real verification ceremony.
 
-Hệ thống phải cưỡng chế điều này tại **backend/API**, không chỉ ẩn nút khi người dùng chưa step-up.
+The system must enforce this on the **backend/API**, not merely by hiding buttons when the user has not stepped up.
 
-## 11. Những đường tấn công chính
+## 11. Primary Attack Vectors
 
-| Kịch bản | Hệ quả | Phòng vệ |
+| Scenario | Consequence | Defense |
 | --- | --- | --- |
-| Mật khẩu bị lộ và cookie ghi nhớ cũng bị sao chép | Kẻ tấn công có thể cố vượt qua lời nhắc MFA theo chính sách | Bảo vệ marker, giám sát, thu hồi, áp MFA lại khi rủi ro tăng |
-| Marker bị lấy qua malware/extension hoặc dữ liệu profile | Một client khác có thể bị xem là đã được ghi nhớ | Quản trị endpoint, hạn dùng, kiểm tra rủi ro, không xem cookie là device binding mạnh |
-| XSS trong dịch vụ | Có thể lạm dụng phiên hoặc các hành động browser được phép | Chống XSS, `HttpOnly` phù hợp, step-up cho thao tác nhạy cảm |
-| CSRF trong luồng bật ghi nhớ | Trình duyệt bị khiến bật chính sách không đúng ý định | Bảo vệ hành động đổi trạng thái, kiểm tra ngữ cảnh và yêu cầu xác thực đủ mới |
-| Marker tài khoản A dùng cho B | Giảm MFA sai tài khoản | Ràng buộc account và tenant tại verifier |
-| Cookie thiếu giới hạn host/domain | Subdomain có thể làm tăng bề mặt tác động cookie | Host-only, tiền tố `__Host-` khi phù hợp, HTTPS |
-| Marker sống vô hạn do sliding expiry | Bypass tồn tại lâu hơn kỳ vọng | Absolute TTL không gia hạn tự động, re-enroll qua xác thực mới |
-| Marker bị thu hồi nhưng cache chưa cập nhật | Lời nhắc MFA vẫn bị bỏ qua | Kiểm tra hiệu lực/revocation, thiết kế nhất quán và đo độ trễ |
-| Client mạo danh User-Agent/IP cũ | Vượt qua điều kiện nhận diện yếu | Không dựa chỉ vào fingerprint/IP; yêu cầu bằng chứng có bảo vệ |
-| Mất laptop, chỉ xóa browser khỏi UI | Session/refresh token vẫn có thể hoạt động | Thu hồi marker **và** xử lý phiên/credential liên quan |
-| Luồng khôi phục yếu tự bật ghi nhớ | Tạo trạng thái miễn MFA sau recovery chưa đủ mạnh | Chỉ cấp marker sau xác thực đạt chính sách, có kiểm tra rủi ro |
-| IdP giảm prompt nhưng RP vẫn cần mức cao | RP chấp nhận mức không đủ | Kiểm chứng ACR/AMR/auth_time theo hợp đồng, yêu cầu step-up khi cần |
+| Password leaked and remembering cookie copied | Attacker may try bypassing MFA prompts per policy | Protect markers, monitor, revoke, re-prompt MFA as risk rises |
+| Marker stolen via malware/extension or profile data | Another client may appear remembered | Endpoint control, expirations, risk checks; never treat cookies as strong device binding |
+| XSS in the service | Can abuse sessions or permitted browser actions | Anti-XSS, proper `HttpOnly`, step-up for sensitive actions |
+| CSRF on remember-enabling endpoint | Browser tricked into enabling unintended trust | Protect state-changing actions, check context, require fresh enough auth |
+| Account A's marker used for B | Reduces MFA on wrong account | Bind account and tenant at verifier |
+| Cookie lacks host/domain restriction | Subdomains widen cookie attack surface | Host-only, `__Host-` prefix where appropriate, HTTPS |
+| Marker lives indefinitely due to sliding expiry | Bypass persists longer than expected | Fixed absolute TTL without auto-extension; re-enroll via fresh auth |
+| Marker revoked yet cache is stale | MFA prompts keep getting skipped | Validity/revocation checks, consistent design, measure latency |
+| Client spoofs old User-Agent/IP | Defeats weak identification checks | Do not rely solely on fingerprint/IP; require protected evidence |
+| Lost laptop, only removed browser from UI | Sessions/refresh tokens may remain active | Revoke marker **and** handle related sessions/credentials |
+| Weak recovery flow auto-enables remembering | Creates MFA-exempt state post-weak-recovery | Issue markers only after policy-compliant auth with risk checks |
+| IdP reduces prompt while RP still needs high level | RP accepts insufficient assurance | Verify ACR/AMR/auth_time per contract, require step-up when needed |
 
-**Không có một cookie flag nào chặn được mọi cách chiếm phiên hoặc chiếm thiết bị.** Thuộc tính cookie, cấu trúc token, bảo vệ ứng dụng, endpoint và quy trình recovery phải bổ trợ nhau.
+**No single cookie flag blocks every session or device takeover method.** Cookie attributes, token structure, app protections, endpoints, and recovery workflows must reinforce each other.
 
-## 12. Quy trình thu hồi khi có sự cố
+## 12. Incident Revocation Workflow
 
-Giả sử người dùng báo mất máy tính từng được ghi nhớ:
+Suppose a user reports losing a laptop that had been remembered:
 
-1. **Xác định đúng tài khoản và client đăng ký:** dựa vào record ID, thời điểm tạo, mô tả và tín hiệu liên quan; không yêu cầu người dùng gửi cookie/token qua email.
-2. **Xác minh quyền yêu cầu qua kênh phù hợp:** nhất là nếu sự cố có dấu hiệu chiếm tài khoản.
-3. **Thu hồi marker tại verifier**; nếu token có thể đã bị lộ, không chỉ xóa cookie trên máy cũ.
-4. **Đánh giá các phiên, refresh tokens và access tokens** của thiết bị/ứng dụng theo phạm vi rủi ro; thu hồi nếu cần.
-5. **Kiểm tra trình xác thực đã đăng ký:** passkey, TOTP, push, thiết bị đồng bộ, recovery codes và những thay đổi trái phép.
-6. **Xử lý nguyên nhân:** thiết bị thất lạc, malware, extension, XSS, log hoặc dịch vụ bên thứ ba làm lộ dữ liệu.
-7. **Cho xác thực lại an toàn** sau khi xử lý rủi ro; không tự cấp marker mới như một phần của recovery yếu.
-8. **Xác minh hiệu lực thu hồi:** token cũ không còn được dùng để giảm MFA; các phiên cần chấm dứt thực sự bị từ chối.
-9. **Ghi audit và thông báo** theo chính sách, tránh lưu giá trị bí mật hoặc thông tin thiết bị vượt nhu cầu.
+1. **Identify exact account and client registration:** via record ID, creation time, description, and related signals; never ask users to email cookies/tokens.
+2. **Verify requester authority via appropriate channel:** especially if the incident suggests account takeover.
+3. **Revoke marker at verifier**; if tokens might be exposed, do not merely clear cookies on the old machine.
+4. **Evaluate sessions, refresh tokens, and access tokens** for the device/apps per risk scope; revoke as needed.
+5. **Audit registered authenticators:** passkeys, TOTP, push, synced devices, recovery codes, and any unauthorized changes.
+6. **Remediate root cause:** lost device, malware, extension, XSS, logs, or data-leaking third-party services.
+7. **Require secure reauthentication** after addressing risk; never auto-issue a new marker as part of weak recovery.
+8. **Verify revocation effectiveness:** old tokens can no longer reduce MFA; terminated sessions are genuinely rejected.
+9. **Log audit and notify** per policy, avoiding storing secrets or unnecessary device details.
 
-### Thu hồi “một browser” và “tất cả browser”
+### Revoking "One Browser" vs. "All Browsers"
 
-Hai thao tác có ảnh hưởng khác nhau:
+Both actions have different impacts:
 
-- **Một browser:** ít gián đoạn hơn, phù hợp khi người dùng nhận diện được mục cụ thể và không nghi chiếm toàn tài khoản.
-- **Tất cả browser:** cần khi không biết marker nào bị lộ, khi cơ chế cấp phát bị xâm phạm hoặc theo quy tắc xử lý thay đổi bảo mật nghiêm trọng.
+- **One browser:** less disruptive, suitable when the user identifies a specific entry without suspected full account compromise.
+- **All browsers:** needed when it is unclear which marker leaked, when issuance infrastructure was compromised, or per severe security-change rules.
 
-Với tài khoản đặc quyền, tổ chức có thể **không cho ghi nhớ ngay từ đầu** để giảm diện tích quản trị và rủi ro bypass.
+For privileged accounts, organizations can **disallow remembering altogether** to shrink the administrative surface and bypass risk.
 
-## 13. Chính sách mẫu ở mức khái niệm
+## 13. Conceptual Policy Template
 
 ```yaml
-# Ví dụ chính sách độc lập sản phẩm; KHÔNG phải cấu hình dùng trực tiếp
+# Product-agnostic policy example; NOT a drop-in configuration
 remembered_browser_policy:
   default: disabled_for_privileged_accounts
   eligibility:
@@ -442,8 +442,8 @@ remembered_browser_policy:
     purpose: low_risk_login_prompt_reduction_only
     server_side_verification: true
   lifetime:
-    absolute_limit_days: 14   # minh họa, không phải ngưỡng chuẩn
-    idle_limit_days: 7        # tùy chọn minh họa
+    absolute_limit_days: 14   # illustrative, not a normative threshold
+    idle_limit_days: 7        # optional illustrative
     renew_only_after_fresh_approved_authentication: true
   revocation:
     allow_individual_and_all_clients: true
@@ -458,9 +458,9 @@ remembered_browser_policy:
     never_log_raw_marker_or_session_tokens: true
 ```
 
-Giá trị `14` và `7` chỉ phục vụ **minh họa cách tách thời hạn**, không được coi là thông số mặc định an toàn cho mọi ứng dụng. Hãy điều chỉnh theo chính sách tổ chức, yêu cầu pháp lý/tiêu chuẩn và mô hình rủi ro.
+Values `14` and `7` solely **illustrate separating lifetimes** and must not be treated as safe defaults for every app. Tune according to organizational policy, legal/standard requirements, and risk models.
 
-### Các quyết định phải được cưỡng chế phía đáng tin
+### Decisions Must Be Enforced on the Trusted Side
 
 ```text
 allow_prompt_reduction =
@@ -471,164 +471,164 @@ allow_prompt_reduction =
     AND policy_allows_remembering_for_this_user_and_login
     AND current_risk_does_not_require_full_mfa
 
-Sau khi kiểm tra:
-    - Nếu đúng: giảm prompt CHỈ trong phạm vi chính sách đã cho phép.
-    - Nếu sai: thực hiện xác thực bình thường hoặc chặn theo rủi ro.
-    - Luôn kiểm tra quyền và mức xác thực của các hành động tiếp theo.
+After checking:
+    - If true: reduce prompt ONLY within policy-permitted scope.
+    - If false: perform normal authentication or block per risk.
+    - Always verify permissions and auth level for subsequent actions.
 ```
 
-Một cấu hình YAML hoặc một checkbox trong dashboard **không chứng minh được** verifier đang thực thi những điều kiện ấy. Phải kiểm thử phản hồi thật của hệ thống.
+A YAML file or dashboard checkbox **does not prove** the verifier enforces these checks. Actual system responses must be tested.
 
-## 14. Kiểm thử từ góc nhìn phòng thủ
+## 14. Testing from a Defensive Perspective
 
-Thử nghiệm chỉ dùng **tài khoản, trình duyệt và token thử được phép**. Không sao chép cookie của người dùng thật để kiểm tra.
+Tests must use **authorized test accounts, browsers, and tokens**. Never copy real users' cookies for testing.
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Chọn ghi nhớ trước khi MFA hoàn tất | Không được cấp marker hoạt động |
-| Hoàn tất MFA và opt-in hợp lệ | Cấp marker có scope, hạn dùng, trạng thái và record kiểm toán |
-| Đăng nhập lần sau bằng cùng browser, account đúng, rủi ro thấp | Chỉ giảm lời nhắc trong phạm vi chính sách cho phép |
-| Dùng marker của A cho account B hoặc tenant khác | Không được giảm MFA |
-| Dùng marker ngoài dịch vụ/IdP được cấp | Không được áp trust ngoài scope |
-| Dùng marker hết hạn tuyệt đối | Bị từ chối dù client vẫn còn cookie |
-| Tạo request liên tục sau hạn tuyệt đối | Không thể kéo dài marker vô hạn |
-| Marker không dùng vượt inactivity limit | Bị hết hiệu lực theo quy tắc đã công bố |
-| Người dùng chọn “Quên browser” | Server từ chối marker cũ; kiểm chứng không chỉ xóa UI |
-| Thu hồi tất cả browser | Không còn marker cũ nào giảm MFA cho account |
-| Đổi MFA khi chính sách yêu cầu thu hồi marker | Marker cũ không được tiếp tục dùng |
-| Đăng xuất khỏi phiên hiện tại | Hủy phiên đúng; marker xử lý theo tùy chọn và chính sách minh bạch |
-| Phiên/token bị thu hồi nhưng marker còn | Marker không tự hồi sinh phiên đã thu hồi |
-| Browser ghi nhớ cố thay mật khẩu/gỡ FIDO2 | Vẫn bị yêu cầu step-up đủ mạnh và đủ mới |
-| Account đặc quyền có marker tồn tại từ trước | Không được miễn yêu cầu nếu chính sách mới cấm ghi nhớ |
-| Marker bị thu hồi khi nhiều máy chủ đang xử lý | Không được tiếp tục dùng vượt giới hạn nhất quán/thu hồi đã công bố |
-| IdP trả token mới nhưng không có MFA mới | RP không tự nhận `iat` là thời điểm MFA và không suy mức quá khả năng |
-| Cookie/token xuất hiện trong log, telemetry hoặc support ticket | Kiểm thử phát hiện và xử lý rò rỉ; không để raw secrets được lưu |
+| Select remember before MFA finishes | No active marker issued |
+| Complete MFA and valid opt-in | Issues marker with scope, expiry, status, and audit record |
+| Next login with same browser, right account, low risk | Reduces prompts only within policy-permitted scope |
+| Use A's marker for account B or another tenant | MFA is not reduced |
+| Use marker outside issued service/IdP | Trust is not applied out of scope |
+| Use marker past absolute expiry | Rejected even though client still holds cookie |
+| Send continuous requests past absolute expiry | Cannot extend marker indefinitely |
+| Marker unused beyond inactivity limit | Invalidated per published rules |
+| User clicks "Forget browser" | Server rejects old marker; verified beyond UI deletion |
+| Revoke all browsers | No old markers reduce MFA for the account |
+| Change MFA when policy demands marker revocation | Old markers cannot continue working |
+| Log out of current session | Destroys session properly; marker handled per option and transparent policy |
+| Session/token revoked while marker remains | Marker does not auto-revive revoked session |
+| Remembered browser tries changing password/removing FIDO2 | Still requires strong enough and fresh enough step-up |
+| Privileged account holds pre-existing marker | Receives no exemption if new policy forbids remembering |
+| Marker revoked while multiple servers process requests | Cannot remain usable beyond published consistency/revocation SLA |
+| IdP returns new token without fresh MFA | RP does not treat `iat` as MFA time or over-infer assurance |
+| Cookie/token appears in logs, telemetry, or support tickets | Tests detect and remediate leaks; no raw secrets stored |
 
-### Kiểm thử cạnh tranh và đồng bộ trạng thái
+### Concurrency and State-Synchronization Testing
 
-Đặc biệt với hệ thống nhiều nút:
+Especially for multi-node systems:
 
-- Thu hồi record trong lúc request đang thực hiện có làm lời nhắc bị bỏ qua ngoài chính sách không?
-- Cập nhật `security_version` có được mọi điểm xác minh kiểm tra không?
-- Thao tác cấp/gia hạn marker có tự tạo hai bản ghi ngoài dự kiến khi retry không?
-- Thiết bị offline lâu ngày quay lại có còn dùng marker đã hết hạn hoặc đã thu hồi không?
+- Does revoking a record mid-request let a prompt be skipped outside policy?
+- Do all verification points check updated `security_version`?
+- Do retries on issuing/renewing a marker spawn two unexpected records?
+- Can an offline device returning after a long absence still use an expired or revoked marker?
 
-Yêu cầu về **tính nhất quán và thời điểm hiệu lực thu hồi** cần rõ ràng; không nên chỉ test trên một máy chủ ở môi trường phát triển.
+Requirements on **consistency and revocation effective time** must be clear; never test only on a single development server.
 
-## 15. Khả năng tiếp cận, tính minh bạch và quyền riêng tư
+## 15. Accessibility, Transparency, and Privacy
 
-Ghi nhớ browser có thể giúp người dùng giảm số lần thực hiện các thao tác MFA khó khăn, nhưng không nên là **cách duy nhất** để họ đăng nhập thuận tiện.
+Remembering browsers can help users reduce repetitive difficult MFA interactions, yet should never be the **only path** to convenient sign-in.
 
-Thiết kế nên:
+Design should:
 
-- Thông báo rõ **thiết bị nào được ghi nhớ, trong bao lâu và điều gì vẫn cần MFA**.
-- Hạn chế ghi nhớ ở máy công cộng hoặc dùng chung; tránh mặc định bật khi người dùng không nhận biết.
-- Cung cấp giao diện **xem, đổi tên và thu hồi** những client được ghi nhớ, có thể kèm thời điểm tạo/sử dụng và mô tả gần đúng.
-- Không buộc người dùng tiết lộ tình trạng sức khỏe hoặc dữ liệu cá nhân nhạy cảm để nhận phương thức MFA thay thế.
-- Cho phép phương thức xác thực mạnh khác đủ bảo đảm nếu người dùng không thể dùng một dạng sinh trắc.
-- Không dùng fingerprinting xâm lấn vượt quá mục đích đã công bố; giới hạn retention, quyền truy cập và theo quy định riêng tư.
+- Clearly state **which device is remembered, for how long, and what still needs MFA**.
+- Restrict remembering on public or shared machines; avoid enabling by default without user awareness.
+- Provide UI to **view, rename, and revoke** remembered clients, optionally showing creation/last-used times and approximate descriptions.
+- Never force users to disclose health conditions or sensitive personal data to receive alternative MFA methods.
+- Allow another sufficiently assured strong authentication method if users cannot use a form of biometrics.
+- Avoid invasive fingerprinting exceeding published purposes; restrict retention, access, and comply with privacy regulations.
 
-Một nhãn kiểu “Chrome trên Windows” **có thể không chính xác**, vì lấy từ metadata có thể bị giả hoặc thay đổi. Hiển thị nó để người dùng dễ nhận diện, không trình bày như chứng nhận thiết bị vật lý.
+A label like "Chrome on Windows" **may be inaccurate**, as it comes from spoofable or mutable metadata. Display it for user convenience, never as physical device certification.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Ngộ nhận hoặc lỗi thiết kế | Hệ quả | Cách hiểu đúng |
+| Misconception or design flaw | Consequence | Correct understanding |
 | --- | --- | --- |
-| “Ghi nhớ browser chính là MFA” | Tin một bearer cookie như yếu tố độc lập | Nó là quyết định giảm challenge theo chính sách |
-| Marker dùng thay password và session token | Trở thành credential đăng nhập không được bảo vệ tương xứng | Phân tách purpose và quyền của từng token |
-| Không ràng buộc account/tenant | Trạng thái tin cậy bị áp chéo | Kiểm tra ràng buộc tại verifier |
-| IP/User-Agent giống nhau nên chắc là cùng máy | Sai lệch, dễ giả và gây khóa nhầm | Chỉ dùng làm tín hiệu rủi ro |
-| Mỗi lần sử dụng gia hạn absolute TTL | Miễn MFA kéo dài vô hạn | Hạn tuyệt đối cố định, gia hạn sau xác thực thích hợp |
-| Chỉ dựa vào `Max-Age` phía browser | Marker sao chép vẫn có thể được gửi | Cưỡng chế hạn phía máy chủ |
-| Xóa marker khỏi giao diện nhưng không vô hiệu tại verifier | Token cũ vẫn dùng được | Server-side revocation và hậu kiểm |
-| Thu hồi marker là xong xử lý mất laptop | Session/refresh token vẫn sống | Đánh giá toàn bộ quyền truy cập liên quan |
-| `HttpOnly` bảo vệ trước mọi malware | Endpoint bị chiếm có thể lạm dụng phiên | Phòng thủ nhiều lớp |
-| Chọn remember trên máy dùng chung mà không cảnh báo | Người khác có thể hưởng lợi từ miễn prompt | Hạn chế, giải thích và có nút quên browser |
-| IdP nhớ browser thì RP chắc đã MFA mới | Tuyên bố sai độ mới/mức bảo đảm | RP kiểm chứng `auth_time`, `acr`, `amr` theo thỏa thuận |
-| Marker cho phép gỡ passkey | Đường hạ cấp bảo vệ | Step-up/action authorization riêng |
+| "Remembering a browser IS MFA" | Trusts a bearer cookie as an independent factor | It is a policy-based challenge-reduction decision |
+| Marker used instead of password and session token | Becomes an under-protected login credential | Separate purpose and authority of each token |
+| Missing account/tenant binding | Trust state applies cross-account | Enforce bindings at verifier |
+| Matching IP/User-Agent guarantees same machine | Error-prone, spoofable, causes false lockouts | Use only as risk signals |
+| Every use extends absolute TTL | MFA exemption stretches indefinitely | Fixed absolute expiry; renew via proper auth |
+| Relying solely on browser `Max-Age` | Copied marker can still be sent | Enforce expiration on the server |
+| Removing marker from UI without invalidating at verifier | Old token keeps working | Server-side revocation and verification |
+| Revoking marker finishes lost-laptop response | Sessions/refresh tokens stay alive | Review all related access permissions |
+| `HttpOnly` stops all malware | Compromised endpoint can still abuse session | Defense in depth |
+| Enabling remember on shared PCs without warning | Next user benefits from skipped prompts | Restrict, explain, and provide forget-browser button |
+| IdP remembers browser so RP has fresh MFA | False claims of freshness/assurance | RP verifies `auth_time`, `acr`, `amr` per agreement |
+| Marker allows removing passkeys | Protection downgrade path | Separate step-up/action authorization |
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-**Câu 1.** Người dùng bật “Ghi nhớ trình duyệt” ngay sau khi nhập mật khẩu nhưng trước khi hoàn thành MFA. Bản ghi có nên hoạt động không?
+**Question 1.** A user enables "Remember this browser" right after entering a password but before completing MFA. Should the record become active?
 
-**Đáp án gợi ý:** Không. Chỉ cấp marker sau sự kiện xác thực đã được kiểm chứng và đáp ứng chính sách cho phép ghi nhớ.
+**Suggested answer:** No. Issue markers only after a verified authentication event satisfying remembering policy.
 
-**Câu 2.** Browser có cookie ghi nhớ của tài khoản A. Người dùng đăng nhập tài khoản B trên cùng browser. Có thể bỏ qua MFA cho B không?
+**Question 2.** A browser holds a remembering cookie for Account A. The user logs into Account B on the same browser. Can MFA be skipped for B?
 
-**Đáp án gợi ý:** Không. Record phải ràng buộc với đúng account/tenant; sự có mặt của cookie không đủ.
+**Suggested answer:** No. Records must bind to the exact account/tenant; cookie presence alone is insufficient.
 
-**Câu 3.** Marker có hạn tuyệt đối 14 ngày, nhưng server mỗi lần dùng lại cộng thêm 14 ngày. Đây có phải hạn tuyệt đối?
+**Question 3.** A marker has a 14-day absolute limit, yet the server adds 14 days on every use. Is this an absolute limit?
 
-**Đáp án gợi ý:** Không. Đó là gia hạn trượt, có thể kéo dài không giới hạn. Hạn tuyệt đối cần mốc cố định; gia hạn yêu cầu quy trình đăng ký/xác thực lại theo chính sách.
+**Suggested answer:** No. That is sliding extension, capable of stretching without bound. Absolute limits need a fixed anchor; renewal requires re-registration/reauthentication per policy.
 
-**Câu 4.** Người dùng bấm “Quên trình duyệt”, giao diện xóa cookie nhưng server vẫn chấp nhận một bản sao thử nghiệm của token cũ. Thu hồi đã hoàn tất chưa?
+**Question 4.** A user clicks "Forget browser"; the UI deletes the cookie, yet the server still accepts a test copy of the old token. Is revocation complete?
 
-**Đáp án gợi ý:** Chưa. Verifier phải ngừng chấp nhận marker bị thu hồi, bất kể browser gửi lại giá trị gì.
+**Suggested answer:** Not yet. The verifier must stop accepting revoked markers regardless of what the browser sends.
 
-**Câu 5.** Một tài khoản quản trị yêu cầu xác thực chống phishing mới trước khi tạo API key. Cookie ghi nhớ được cấp sau lần WebAuthn từ nhiều ngày trước có đủ không?
+**Question 5.** An admin account requires fresh phishing-resistant auth before creating an API key. Does a remembering cookie issued after WebAuthn days ago suffice?
 
-**Đáp án gợi ý:** Không mặc nhiên. Marker không chứng minh WebAuthn vừa diễn ra; backend phải kiểm tra mức, độ mới và quyền của hành động.
+**Suggested answer:** Not inherently. Markers do not prove WebAuthn just happened; backend must check level, freshness, and action permissions.
 
-**Câu 6.** Người dùng mất laptop. Nhân viên hỗ trợ chỉ xóa remembered-browser record. Đã xử lý mọi quyền truy cập chưa?
+**Question 6.** A user loses a laptop. Support staff only deletes the remembered-browser record. Has all access been handled?
 
-**Đáp án gợi ý:** Chưa chắc. Cần đánh giá session, refresh/access tokens, passkey, các trình xác thực và ứng dụng đã đăng nhập trên laptop.
+**Suggested answer:** Not necessarily. Evaluate sessions, refresh/access tokens, passkeys, authenticators, and apps logged in on that laptop.
 
-**Câu 7.** Tài khoản IdP đã thu hồi marker nhưng ứng dụng RP vẫn cho xem dashboard bằng cookie phiên cũ. Đây có mặc nhiên là lỗi thực thi MFA không?
+**Question 7.** An IdP account revoked a marker, yet an RP app still shows the dashboard using an old session cookie. Is this inherently an MFA enforcement bug?
 
-**Đáp án gợi ý:** Không nhất thiết. IdP marker và phiên RP độc lập; phải đối chiếu yêu cầu logout/revocation của hệ thống rồi xử lý các phiên phù hợp.
+**Suggested answer:** Not necessarily. IdP markers and RP sessions are independent; verify system logout/revocation requirements and handle sessions accordingly.
 
-**Câu 8.** Một IdP cấp ID token mới sau khi tin browser được ghi nhớ. RP dùng `iat` của token mới để tuyên bố người dùng vừa thực hiện FIDO2. Đúng không?
+**Question 8.** An IdP issues a new ID token after trusting a remembered browser. The RP uses the new token's `iat` to declare the user just ran FIDO2. Correct?
 
-**Đáp án gợi ý:** Không. `iat` là thời điểm phát token; phải xác minh `auth_time`, mức/method thực tế và hợp đồng IdP–RP.
+**Suggested answer:** No. `iat` is token issuance time; verify `auth_time`, actual level/methods, and the IdP–RP contract.
 
-**Câu 9.** Hệ thống xem User-Agent và IP như hai bí mật bảo vệ marker. Vì sao chưa đủ?
+**Question 9.** A system treats User-Agent and IP as two secrets protecting a marker. Why is this insufficient?
 
-**Đáp án gợi ý:** Chúng không phải bằng chứng mật mã độc lập, có thể thay đổi hoặc bị giả. Dùng như tín hiệu rủi ro, không thay cơ chế token/binding được bảo vệ.
+**Suggested answer:** They are not independent cryptographic proofs and can change or be spoofed. Use as risk signals, not substitutes for protected tokens/bindings.
 
-**Câu 10.** Người dùng đăng xuất trên máy dùng chung và nghĩ rằng không còn được ghi nhớ. Nhưng lần đăng nhập sau không bị hỏi MFA. Cần sửa gì?
+**Question 10.** A user logs out on a shared PC assuming they are no longer remembered, yet the next login skips MFA. What needs fixing?
 
-**Đáp án gợi ý:** Chính sách và giao diện phải giải thích sự khác biệt giữa logout và forget browser, đồng thời có khả năng thu hồi marker dễ dùng; máy dùng chung nên hạn chế ghi nhớ.
+**Suggested answer:** Policies and UI must explain the difference between logout and forget-browser, offer easy marker revocation, and restrict remembering on shared machines.
 
-## 18. Checklist đánh giá triển khai
+## 18. Implementation Review Checklist
 
-| Nhóm | Câu hỏi cần xác minh |
+| Area | Verification question |
 | --- | --- |
-| **Ý nghĩa** | Remembered browser chỉ giảm prompt hay đã trở thành credential đăng nhập? |
-| **Điều kiện cấp** | Có xác thực đạt chính sách và lựa chọn người dùng trước khi cấp không? |
-| **Account/tenant** | Marker có bị áp chéo sang người hoặc tổ chức khác không? |
-| **Service scope** | Tin cậy có giới hạn ở đúng IdP/RP được phép không? |
-| **Purpose** | Marker có bị dùng thay step-up hoặc quyền quản trị không? |
-| **Token** | Ngẫu nhiên đủ mạnh, cookie bảo vệ, không lộ trong URL/log không? |
-| **Browser binding** | Có thừa nhận giới hạn của bearer cookie và IP/User-Agent không? |
-| **TTL** | Absolute TTL, inactivity và renewal được định nghĩa và cưỡng chế phía server không? |
-| **Thu hồi** | Có revoke từng record, toàn tài khoản và kiểm tra hiệu lực không? |
-| **Phiên** | Logout, forget browser và thu hồi token có phân biệt rõ không? |
-| **SSO** | IdP/RP phân vai, mức/độ mới thực tế được kiểm tra khi cần không? |
-| **Rủi ro** | Có yêu cầu MFA lại khi mất máy, đổi yếu tố hoặc phát hiện bất thường không? |
-| **Khả năng tiếp cận** | Người không thể dùng phương thức chính có đường thay thế đủ bảo đảm không? |
-| **Audit** | Ghi thời điểm cấp/dùng/thu hồi mà không giữ bí mật thô không? |
-| **Kiểm thử** | Có thử chéo account, hết hạn, bản sao token, thu hồi, API và cache không? |
+| **Semantics** | Does browser remembering only reduce prompts or has it become a login credential? |
+| **Issuance conditions** | Are policy-compliant auth and user choice required before issuing? |
+| **Account/tenant** | Can a marker cross over to another user or organization? |
+| **Service scope** | Is trust restricted to exact authorized IdP/RP? |
+| **Purpose** | Can markers replace step-up or admin privileges? |
+| **Token** | Sufficiently random, cookie protected, absent from URLs/logs? |
+| **Browser binding** | Are limits of bearer cookies and IP/User-Agent acknowledged? |
+| **TTL** | Are absolute TTL, inactivity, and renewal defined and server-enforced? |
+| **Revocation** | Can single records and whole accounts be revoked and verified effective? |
+| **Sessions** | Are logout, forget browser, and token revocation clearly separated? |
+| **SSO** | Are IdP/RP roles separated and actual level/freshness verified when needed? |
+| **Risk** | Is MFA re-prompted on lost device, factor change, or anomalies? |
+| **Accessibility** | Do users unable to use primary methods have assured alternatives? |
+| **Audit** | Are issuance/use/expiry/revocation logged without raw secrets? |
+| **Testing** | Tested cross-account, expiry, token copies, revocation, APIs, and caches? |
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-1. **Ghi nhớ trình duyệt là một ngoại lệ theo ngữ cảnh đối với lời nhắc MFA**, không mặc nhiên là một yếu tố MFA mới hoặc một phiên đăng nhập.
-2. **Chỉ cấp marker sau xác thực đạt chính sách**, có kiểm soát ý định người dùng và tình trạng rủi ro.
-3. **Ràng buộc account, tenant, dịch vụ, mục đích và thời hạn** ở phía đáng tin, không tin một cờ do browser tự khai.
-4. **Cookie thông thường có thể bị sao chép**; IP và User-Agent không thay được ràng buộc thiết bị bằng mật mã.
-5. **Hạn tuyệt đối phải thật sự tuyệt đối**, không gia hạn vô thời hạn theo mỗi lượt sử dụng. Hạn của marker khác hạn phiên và độ mới xác thực.
-6. **Thu hồi phải có hiệu lực tại verifier**. Xóa cookie hoặc ẩn browser khỏi UI không làm mất hiệu lực một bản sao marker ở nơi khác.
-7. **Thu hồi marker không tự thu hồi phiên, refresh token hay passkey**. Khi có sự cố, phải kiểm tra toàn bộ đường truy cập liên quan.
-8. **IdP và RP có vòng đời riêng**; ghi nhớ browser tại IdP không chứng minh RP vừa nhận một lần MFA mới.
-9. **Thao tác nhạy cảm vẫn cần mức/độ mới, step-up và authorization phù hợp**, dù browser được ghi nhớ.
+1. **Browser remembering is a contextual exception for MFA prompts**, not inherently a new MFA factor or a login session.
+2. **Issue markers only after policy-compliant authentication**, checking user intent and risk status.
+3. **Bind account, tenant, service, purpose, and lifetime** on the trusted side, never trusting browser-asserted flags.
+4. **Ordinary cookies can be copied**; IP and User-Agent cannot replace cryptographic device binding.
+5. **Absolute limits must be genuinely absolute**, never extended indefinitely per use. Marker lifetimes differ from session lifetimes and auth freshness.
+6. **Revocation must take effect at the verifier.** Deleting cookies or hiding browsers in UI does not invalidate a copied marker elsewhere.
+7. **Revoking a marker does not automatically revoke sessions, refresh tokens, or passkeys.** During incidents, inspect every related access path.
+8. **IdP and RP have distinct lifecycles**; remembering a browser at the IdP does not prove the RP just received fresh MFA.
+9. **Sensitive operations still require right level/freshness, step-up, and authorization**, even on a remembered browser.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): các khái niệm trình xác thực, phiên, xác thực lại và mức bảo đảm.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): quản lý MFA, thiết bị tin cậy, recovery và phòng lạm dụng.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie, session IDs, hết hạn và thu hồi.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại cho hành động nhạy cảm.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, `acr`, `amr`, `max_age` và thông tin xác thực liên kết.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie): thuộc tính cookie, `SameSite` và tiền tố `__Host-`.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): phân biệt trình xác thực khóa công khai với dấu hiệu tin cậy trên browser.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticators, sessions, reauthentication, and assurance levels.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA management, trusted devices, recovery, and abuse prevention.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookies, session IDs, expiration, and revocation.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication for sensitive actions.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, `acr`, `amr`, `max_age`, and federated auth details.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie): cookie attributes, `SameSite`, and `__Host-` prefix.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): distinguishing public-key authenticators from browser trust markers.
 
-Những con số ngày/giờ trong bài là **ví dụ minh họa**. Chính sách thực tế phải dựa trên rủi ro tài khoản, mức bảo đảm yêu cầu, khả năng thu hồi của hệ thống và quy định hiện hành; không có một cấu hình “Remember this browser” an toàn cho mọi ứng dụng.
+Day/hour numbers in this lesson are **illustrative examples**. Actual policies must rest on account risk, required assurance levels, system revocation capabilities, and applicable regulations; no single "Remember this browser" setting is safe for all applications.

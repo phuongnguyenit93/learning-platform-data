@@ -1,417 +1,417 @@
-# Abuse case
+# Abuse Case
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Abuse case** là kịch bản mô tả cách một chủ thể cố ý sử dụng, kết hợp hoặc làm sai lệch chức năng của hệ thống để đạt một kết quả không được phép. Chủ thể đó có thể chưa đăng nhập, có tài khoản hợp lệ, có quyền nội bộ hoặc kiểm soát một danh tính dịch vụ.
+An **abuse case** is a scenario describing how an actor deliberately uses, combines, or distorts system functionality to achieve an unauthorized outcome. That actor may be unauthenticated, hold a legitimate account, hold internal privileges, or control a service identity.
 
-Trong **threat modeling**, abuse case giúp nối hành vi cụ thể với tài sản bị ảnh hưởng và hậu quả nghiệp vụ. Trong thiết kế yêu cầu bảo mật, nó phải dẫn tới câu trả lời rõ ràng: hệ thống cần ngăn, giới hạn, phát hiện hoặc xử lý hành vi đó như thế nào, và kiểm chứng bằng cách nào?
+In **threat modeling**, abuse cases connect concrete behaviors with affected assets and business consequences. In security requirements design, they must yield clear answers: how must the system prevent, limit, detect, or handle that behavior, and how is it verified?
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt luồng sử dụng hợp lệ với mục tiêu lạm dụng.
-- Viết abuse case có phạm vi, chủ thể, điều kiện, bước đi và hậu quả.
-- Nhận diện lạm dụng logic nghiệp vụ, quyền, dữ liệu và tài nguyên.
-- Chuyển abuse case thành yêu cầu bảo mật đo được.
-- Thiết kế kiểm thử cả hành vi bị cấm lẫn hành vi hợp lệ cần được giữ.
-- Gắn kịch bản với risk owner, chủ sở hữu kiểm soát, bằng chứng và sự kiện rà soát lại.
+- Distinguish valid usage flows from abusive objectives.
+- Write abuse cases with scope, actor, preconditions, steps, and consequences.
+- Identify abuse of business logic, privileges, data, and resources.
+- Translate abuse cases into measurable security requirements.
+- Design tests covering both forbidden behaviors and valid behaviors that must remain working.
+- Link scenarios to risk owners, control owners, evidence, and review triggers.
 
-Các chức năng, ngưỡng và thời hạn trong bài thuộc một hệ thống giả định. Chúng không phải quy tắc dùng chung cho mọi sản phẩm.
+Features, thresholds, and durations in this lesson belong to a hypothetical system. They are not universal rules for every product.
 
-## 2. Nhận diện một abuse case hữu ích
+## 2. Recognizing a Useful Abuse Case
 
-### 2.1. Điểm xuất phát là mục tiêu lạm dụng
+### 2.1. The Starting Point Is an Abusive Objective
 
-Một mô tả như “API có lỗ hổng” chưa nói rõ chủ thể muốn đạt điều gì hoặc tài sản nào bị hại.
+A statement like "the API has a vulnerability" does not explain what the actor wants to achieve or which asset is harmed.
 
-Một abuse case rõ hơn:
+A clearer abuse case:
 
-> Người có tài khoản hợp lệ muốn giữ phần lớn chỗ của một khóa học mà không mua, bằng cách tạo và gia hạn giữ chỗ liên tục, khiến người khác không thể đăng ký.
+> A legitimate account holder wants to hold most seats in a course without purchasing them by repeatedly creating and extending reservations, preventing others from enrolling.
 
-Kịch bản này có:
+This scenario has:
 
-- Chủ thể và năng lực ban đầu: tài khoản có thể gọi chức năng giữ chỗ.
-- Mục tiêu: chiếm dụng tài nguyên để cản trở người khác.
-- Chức năng bị sử dụng: tạo và duy trì giữ chỗ.
-- Hậu quả: chỗ không được phân bổ công bằng và khả năng đăng ký bị giảm.
-- Các điều kiện cần xác minh: giới hạn số giữ chỗ, thời hạn và cách gia hạn.
+- Actor and initial capability: an account able to call the reservation function.
+- Objective: monopolize resources to block others.
+- Exploited function: creating and maintaining holds.
+- Consequence: seats are not allocated fairly and enrollment availability drops.
+- Conditions to verify: hold count limits, expiration, and renewal rules.
 
-Không phải abuse case nào cũng cần một lỗi cú pháp hoặc lỗi thư viện. Từng yêu cầu có thể hợp lệ về định dạng nhưng chuỗi hành vi vẫn gây hậu quả không được phép.
+Not every abuse case requires a syntax bug or library flaw. Individual requests can be syntactically valid while the sequence produces an unauthorized outcome.
 
-### 2.2. Những khái niệm gần nhau
+### 2.2. Related Concepts
 
-Trong bài, các khái niệm được sử dụng theo cách sau:
+In this lesson, terms are used as follows:
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| Use case | Mục tiêu và luồng sử dụng được cho phép | Học viên đăng ký, thanh toán và nhận chỗ |
-| Luồng lỗi | Hệ thống xử lý một điều kiện không thành công | Thanh toán bị từ chối hoặc khóa đã hết chỗ |
-| Abuse case | Mục tiêu lạm dụng và cách cố ý đạt kết quả không được phép | Chiếm giữ chỗ hoặc dùng quyền xem để sửa dữ liệu |
-| Kịch bản đe dọa | Điều kiện có thể làm hại tài sản, có thể gồm cả sự kiện không do chủ ý | Kho dữ liệu mất hoặc thông điệp kết quả bị giả |
-| Kiểm thử âm | Phép thử một điều kiện bị cấm hoặc không hợp lệ | Tài khoản A yêu cầu hồ sơ của B và bị từ chối |
-| Cây tấn công | Phân rã một mục tiêu thành nhiều đường có thể đạt mục tiêu | Chiếm chỗ qua một tài khoản, nhiều tài khoản hoặc quyền quản trị |
+| Use case | Permitted goal and usage flow | Learner enrolls, pays, and receives a seat |
+| Error flow | System handling of an unsuccessful condition | Payment declined or course is full |
+| Abuse case | Abusive goal and deliberate way to achieve an unauthorized outcome | Hoarding holds or using read access to alter data |
+| Threat scenario | Conditions capable of harming assets, possibly including unintentional events | Data store lost or result message forged |
+| Negative test | Test of a forbidden or invalid condition | Account A requests B's record and is denied |
+| Attack tree | Decomposing an objective into multiple paths to reach it | Hoarding seats via one account, multiple accounts, or admin privileges |
 
-Một abuse case có thể tạo ra nhiều kiểm thử âm. Một kiểm thử đổi mã bản ghi không thay thế toàn bộ kịch bản nếu còn đường xuất tệp, tác vụ nền hoặc quyền quản trị.
+One abuse case can yield multiple negative tests. A single test swapping a record ID does not replace the full scenario if export paths, background jobs, or admin privileges also exist.
 
-Thuật ngữ và biểu mẫu có thể khác giữa các nhóm. Điều cần thống nhất là nội dung kịch bản và cách nó liên kết với yêu cầu, không phải chỉ tên gọi.
+Terminology and templates may vary across teams. What must align is scenario substance and requirement linkage, not merely labels.
 
-### 2.3. Không đồng nhất hành vi bất thường với lạm dụng
+### 2.3. Do Not Equate Anomalous Behavior with Abuse
 
-Một học viên gửi lại vì mạng yếu không nhất thiết đang gây hại. Một đơn vị tổ chức tạo nhiều đăng ký có thể đang thực hiện công việc được cho phép.
+A learner retrying due to poor connectivity is not necessarily attacking. An organizational unit creating many enrollments may be performing authorized work.
 
-Abuse case mô tả mục tiêu không được phép để thiết kế và kiểm chứng. Khi vận hành, hệ thống cần dựa vào chính sách, tín hiệu và quy trình phù hợp để phản ứng, thay vì kết luận ý đồ chỉ từ một lần thao tác lỗi hoặc một con số bất thường.
+Abuse cases describe disallowed objectives for design and verification. In operations, systems must respond based on appropriate policies, signals, and processes rather than inferring intent from a single failed action or an unusual count.
 
-Yêu cầu bảo mật phải bảo vệ cả người dùng hợp lệ. Ví dụ, giới hạn giữ chỗ cần cho phép người dùng xem lại trạng thái và nhận thông báo rõ ràng khi yêu cầu bị từ chối.
+Security requirements must also protect valid users. For instance, hold limits should still let users view status and receive clear notices when requests are denied.
 
-## 3. Xác định use case và quy tắc nghiệp vụ trước
+## 3. Define Use Cases and Business Rules First
 
-Bài học dùng một cổng đăng ký khóa học trả phí, phục vụ nhiều đơn vị tổ chức. Mỗi khóa có số chỗ giới hạn. Ví dụ chỉ xét đăng ký cá nhân, không xét mua chỗ theo nhóm.
+This lesson uses a paid course-enrollment portal serving multiple organizations. Each course has limited seats. The example covers individual enrollment only, excluding group seat purchases.
 
-### 3.1. Use case hợp lệ: đăng ký một chỗ
+### 3.1. Valid Use Case: Enrolling for One Seat
 
-**UC-01 — Đăng ký khóa học**
+**UC-01 — Course Enrollment**
 
-- Học viên đăng nhập và chọn khóa đang mở.
-- Hệ thống kiểm tra điều kiện tham gia và số chỗ.
-- Một chỗ được giữ tạm trong 5 phút.
-- Học viên thực hiện thanh toán theo thông tin do máy chủ xác định.
-- Hệ thống xác minh kết quả thanh toán và quyền sử dụng giữ chỗ.
-- Khi các điều kiện đều đạt, đăng ký chuyển sang trạng thái được xác nhận.
-- Học viên chỉ xem được hồ sơ đăng ký của mình.
+- Learner signs in and selects an open course.
+- System checks eligibility and seat availability.
+- One seat is temporarily held for 5 minutes.
+- Learner completes payment using server-determined details.
+- System verifies payment result and entitlement to use the hold.
+- When all conditions pass, enrollment transitions to confirmed.
+- Learner views only their own enrollment records.
 
-Nhân viên của đơn vị tổ chức có thể xử lý dữ liệu theo quyền được cấp, nhưng quyền phải giới hạn theo chức năng và đơn vị. Quyền hỗ trợ không mặc nhiên gồm quyền sửa trạng thái thanh toán.
+Organization staff may process data per granted privileges, restricted by function and unit. Support permissions do not implicitly include editing payment status.
 
-### 3.2. Các quy tắc giả định đã được thống nhất
+### 3.2. Agreed Hypothetical Business Rules
 
-| Mã | Quy tắc nghiệp vụ của ví dụ |
+| ID | Example Business Rule |
 | --- | --- |
-| BR-01 | Tổng chỗ đã xác nhận và giữ chỗ còn hiệu lực không vượt sức chứa khóa |
-| BR-02 | Một tài khoản có tối đa một giữ chỗ còn hiệu lực cho cùng một khóa và tối đa hai giữ chỗ trên toàn hệ thống |
-| BR-03 | Giữ chỗ thông thường hết hiệu lực sau 5 phút tính từ lúc tạo phía máy chủ; xem lại hoặc gửi lại cùng yêu cầu không kéo dài mốc |
-| BR-04 | Mã giảm giá thuộc chương trình ví dụ chỉ được một lần sử dụng thành công cho mỗi tài khoản và phải tuân thủ giới hạn toàn chương trình |
-| BR-05 | Trạng thái đã thanh toán chỉ được ghi từ kết quả giao dịch đã được xác minh và khớp đăng ký |
-| BR-06 | Người học chỉ đọc được đăng ký của mình; nhân viên chỉ thao tác trong phạm vi đơn vị và quyền được cấp |
-| BR-07 | Nếu thanh toán thành công đến sau khi giữ chỗ hết hạn, không được tự xác nhận thêm chỗ khi đã hết sức chứa; phải chuyển quy trình đối soát hoặc xử lý đã được phê duyệt |
+| BR-01 | Confirmed seats plus active holds never exceed course capacity |
+| BR-02 | An account may hold at most one active reservation for the same course and two active reservations system-wide |
+| BR-03 | Standard holds expire 5 minutes after server-side creation; viewing or resending the same request does not extend the deadline |
+| BR-04 | Example promo codes allow only one successful use per account and must obey program-wide caps |
+| BR-05 | Paid status is recorded only from verified transaction results matching the enrollment |
+| BR-06 | Learners read only their own enrollments; staff operate only within granted unit and permissions |
+| BR-07 | If a successful payment arrives after hold expiration, do not auto-confirm extra seats once capacity is full; route to an approved reconciliation or handling workflow |
 
-Quy tắc về một tài khoản không chứng minh một cá nhân không thể dùng nhiều tài khoản. Đây là giới hạn cần phản ánh trong rủi ro còn lại.
+A per-account rule does not stop one individual from using multiple accounts. Reflect that limitation in residual risk.
 
-BR-07 cần được thiết kế cùng luồng thanh toán. Không được bỏ qua giao dịch đã thu tiền chỉ vì giữ chỗ hết hạn. Trạng thái, người chịu trách nhiệm và phương án xử lý người mua phải được xác định.
+BR-07 must be designed alongside payment flows. Never ignore a settled payment merely because a hold expired. State, owner, and customer-handling procedures must be defined.
 
-### 3.3. Tài sản và điều kiện cần bảo vệ
+### 3.3. Assets and Conditions to Protect
 
-| Tài sản | Điều cần bảo vệ |
+| Asset | Condition to Protect |
 | --- | --- |
-| Chỗ của khóa học | Không vượt sức chứa và không bị giữ vô hạn qua thao tác thông thường |
-| Đăng ký của học viên | Đúng chủ thể, đúng khóa, đúng trạng thái |
-| Giá và ưu đãi | Do máy chủ xác định theo phiên bản, điều kiện và giới hạn đã chấp thuận |
-| Trạng thái thanh toán | Không được giả, áp dụng nhầm hoặc xử lý lặp |
-| Dữ liệu học viên | Không đọc hoặc xuất ngoài phạm vi |
-| Quyền nhân viên và dịch vụ | Không vượt chức năng hoặc đơn vị được giao |
-| Dấu vết nghiệp vụ | Truy được yêu cầu, chuyển trạng thái, chủ thể và kết quả |
-| Dữ liệu phục hồi | Không đưa đăng ký hoặc thanh toán về trạng thái gây xử lý sai |
+| Course seats | Never exceed capacity or be held indefinitely via normal actions |
+| Learner enrollments | Exact principal, exact course, exact state |
+| Pricing and discounts | Server-determined per approved version, eligibility, and caps |
+| Payment status | Never forged, misapplied, or double-counted |
+| Learner data | Never read or exported out of scope |
+| Staff and service privileges | Never exceed assigned function or unit |
+| Business audit trail | Traceable requests, state transitions, principals, and outcomes |
+| Recovery data | Never revert enrollments or payments to states causing misprocessing |
 
-Nêu rõ tài sản giúp tránh viết một danh sách hành vi xấu không biết cần ưu tiên hoặc kiểm chứng ở đâu.
+Naming assets prevents writing a list of bad behaviors without knowing where to prioritize or verify.
 
-## 4. Cấu trúc một abuse case
+## 4. Structure of an Abuse Case
 
-Không bắt buộc dùng một công cụ hoặc ký pháp riêng. Một mẫu đủ dùng có thể gồm:
+No specific tool or notation is mandatory. A practical template includes:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Định danh, tên | Mã ổn định và mục tiêu lạm dụng ngắn gọn |
-| Use case liên quan | Chức năng hoặc luồng hợp lệ bị tác động |
-| Tài sản, quy tắc | Giá trị và điều kiện bị đe dọa |
-| Chủ thể | Quyền, khả năng tiếp cận và tài nguyên ban đầu |
-| Mục tiêu lạm dụng | Kết quả không được phép mà chủ thể muốn đạt |
-| Tiền điều kiện | Điều phải tồn tại để bắt đầu, có đánh dấu giả định |
-| Luồng lạm dụng | Các bước qua thành phần hoặc ranh giới tin cậy |
-| Biến thể | Gửi lại, đồng thời, tác vụ nền, nhiều danh tính hoặc đường quản trị |
-| Kết quả thành công của chủ thể | Dấu hiệu mục tiêu lạm dụng đã đạt |
-| Hành vi phòng vệ mong đợi | Điểm ngăn, giới hạn, phát hiện và ứng phó |
-| Rủi ro và người chịu trách nhiệm | Căn cứ ưu tiên, risk owner và control owner |
-| Yêu cầu, kiểm thử, bằng chứng | Liên kết từ kịch bản tới xác nhận kết quả |
-| Điểm chưa biết, rà soát | Giả định cần xác minh và sự kiện phải cập nhật |
+| ID and name | Stable code and concise abusive goal |
+| Related use case | Valid function or flow impacted |
+| Assets and rules | Value and conditions threatened |
+| Actor | Initial privileges, reachability, and resources |
+| Abusive goal | Unauthorized outcome the actor seeks |
+| Preconditions | Conditions required to begin, with assumptions marked |
+| Abuse flow | Steps crossing components or trust boundaries |
+| Variants | Retries, concurrency, background jobs, multiple identities, or admin paths |
+| Actor success outcome | Indicator the abusive goal succeeded |
+| Desired defensive behavior | Prevention, limits, detection, and response points |
+| Risk and owners | Prioritization basis, risk owner, and control owner |
+| Requirements, tests, evidence | Links from scenario to verified outcomes |
+| Unknowns, review triggers | Assumptions needing verification and events requiring updates |
 
-### 4.1. Phân biệt tiền điều kiện với điểm yếu giả định
+### 4.1. Separating Preconditions from Assumed Weaknesses
 
-“Người dùng có tài khoản” có thể là tiền điều kiện đã biết. “Hệ thống cho gia hạn vô hạn” có thể chỉ là giả thuyết cần kiểm tra.
+"User has an account" may be a known precondition. "System allows infinite extensions" may only be a hypothesis to test.
 
-Nếu gộp hai loại thông tin, nhóm có thể vô tình ghi một giả thuyết thành lỗi đã được xác nhận.
+Merging both types of information risks documenting a hypothesis as a confirmed flaw.
 
-Ví dụ:
+Example:
 
-> Tiền điều kiện: chủ thể có tài khoản được phép giữ chỗ.  
-> Giả thuyết cần xác minh: gọi lại chức năng giữ chỗ có làm đặt lại mốc hết hạn không?
+> Precondition: actor holds an account allowed to create holds.  
+> Hypothesis to verify: calling the hold endpoint again resets the expiration timestamp?
 
-Khi chưa có bằng chứng, phải giữ trạng thái cần xác minh và chỉ định người phụ trách.
+Until evidence exists, keep status as needing verification and assign an owner.
 
-### 4.2. Viết luồng ở mức đủ để tìm điểm kiểm soát
+### 4.2. Writing Flows Detailed Enough to Locate Checkpoints
 
-Luồng cần nêu hành động, thành phần, trạng thái và dữ liệu liên quan. Không cần biến bài mô tả thành mã tự động hóa lạm dụng.
+Flows must state actions, components, state, and data involved. Avoid turning descriptions into automated exploit scripts.
 
-Mục tiêu là để người thiết kế chỉ ra được:
+The goal is helping designers pinpoint:
 
-- Quyết định nào đang tin dữ liệu không đúng nguồn.
-- Quyền nào cần được kiểm tra.
-- Thời điểm nào có thể xuất hiện tranh chấp.
-- Trạng thái nào không được chuyển.
-- Bằng chứng nào cần tồn tại sau khi ngăn hoặc xử lý.
+- Which decision trusts data from the wrong source.
+- Which privilege must be checked.
+- When race conditions can arise.
+- Which state transitions must be forbidden.
+- What evidence must exist after blocking or handling.
 
-## 5. Abuse case đầy đủ: chiếm dụng giữ chỗ
+## 5. Complete Abuse Case: Reservation Hoarding
 
-### 5.1. Hồ sơ AB-01
+### 5.1. Record AB-01
 
-**Tên:** duy trì chỗ không mua để cản trở đăng ký.
+**Name:** holding unpaid seats to block enrollment.
 
-**Use case liên quan:** UC-01.
+**Related use case:** UC-01.
 
-**Tài sản:** sức chứa khóa học, khả năng đăng ký và sự công bằng phân bổ tài nguyên.
+**Assets:** course capacity, enrollment availability, and fair resource allocation.
 
-**Chủ thể:** người có một hoặc nhiều tài khoản, có quyền gọi chức năng giữ chỗ thông thường. Không giả định người này có quyền quản trị.
+**Actor:** person with one or more accounts authorized to invoke normal reservation actions. Not assumed to hold admin privileges.
 
-**Mục tiêu lạm dụng:** làm nhiều chỗ liên tục không thể mua bởi người dùng khác mà không hoàn tất giao dịch.
+**Abusive goal:** keep many seats continuously unpurchasable by others without completing payment.
 
-**Tiền điều kiện:** khóa đang mở, còn chỗ và tài khoản đủ điều kiện gửi yêu cầu.
+**Preconditions:** course is open, seats remain, and account is eligible to submit requests.
 
-**Giả thuyết cần xác minh:**
+**Hypotheses to verify:**
 
-- Gửi lại yêu cầu có thể tạo thêm giữ chỗ.
-- Xem lại hoặc cập nhật có thể đặt lại mốc hết hạn.
-- Giới hạn được kiểm tra riêng ở mỗi tiến trình nên có thể bị vượt khi đồng thời.
-- Giới hạn chỉ theo tài khoản có thể không đủ trước nhiều tài khoản.
+- Resending requests might create extra holds.
+- Viewing or updating might reset expiration.
+- Limits checked separately per process might be bypassed under concurrency.
+- Per-account limits may be insufficient against multiple accounts.
 
-**Luồng lạm dụng chính:**
+**Main abuse flow:**
 
-1. Chủ thể tạo một giữ chỗ hợp lệ.
-2. Chủ thể gửi lại hoặc tạo yêu cầu liên quan trước lúc hết hạn.
-3. Nếu hệ thống đặt lại mốc hoặc cấp thêm chỗ, chủ thể duy trì phần tài nguyên đó.
-4. Chủ thể lặp lại mà không hoàn tất thanh toán.
-5. Người dùng hợp lệ khác không thấy chỗ hoặc không thể giữ chỗ.
+1. Actor creates one valid hold.
+2. Actor resends or submits a related request before expiration.
+3. If the system resets the timer or grants extra seats, the actor retains those resources.
+4. Actor repeats without completing payment.
+5. Valid users see no seats or cannot create holds.
 
-**Biến thể:**
+**Variants:**
 
-- Nhiều yêu cầu đồng thời vượt qua cùng một lần kiểm tra số lượng.
-- Đổi kênh giao diện nhưng cùng gọi các đường máy chủ khác nhau.
-- Hủy rồi tạo lại để tránh chính sách giới hạn.
-- Dùng nhiều tài khoản để phân tán hành vi.
-- Tận dụng trường hợp thanh toán không rõ kết quả để giữ tài nguyên lâu hơn.
+- Concurrent requests passing the same count check.
+- Switching UI channels to hit different server endpoints.
+- Canceling and recreating to evade limit policies.
+- Using multiple accounts to distribute activity.
+- Exploiting ambiguous payment outcomes to hold resources longer.
 
-**Điều kiện chủ thể đạt mục tiêu:** chiếm dụng tài nguyên vượt giới hạn được chấp thuận hoặc duy trì tác động kéo dài làm giảm khả năng đăng ký của người khác.
+**Condition where actor achieves goal:** monopolizing resources beyond approved limits or sustaining prolonged degradation of others' enrollment ability.
 
-**Kết quả phòng vệ mong đợi:** gửi lại không tạo thêm chỗ hoặc gia hạn; giới hạn và sức chứa được kiểm tra nhất quán; giữ chỗ hết hiệu lực đúng quy tắc; hành vi tổng hợp bất thường có tín hiệu để xem xét.
+**Desired defensive outcome:** retries neither create extra seats nor extend deadlines; limits and capacity stay consistent; holds expire strictly per rules; anomalous aggregate activity emits review signals.
 
-### 5.2. Điểm kiểm soát trong luồng
+### 5.2. Control Points in the Flow
 
 ```mermaid
 flowchart LR
-    U["Tài khoản gửi yêu cầu"] --> A["API xác thực và kiểm tra phạm vi"]
-    A --> L["Kiểm tra giới hạn và yêu cầu lặp"]
-    L --> S["Phối hợp cấp chỗ và lưu mốc hết hạn"]
-    S --> R["Trả trạng thái giữ chỗ"]
-    R --> V["Xem lại hoặc gửi lại"]
+    U["Account sends request"] --> A["API authenticates and checks scope"]
+    A --> L["Check limits and duplicate requests"]
+    L --> S["Coordinate seat allocation and store expiry"]
+    S --> R["Return hold status"]
+    R --> V["View or resend"]
     V --> A
-    S --> E["Hết hiệu lực theo thời gian máy chủ"]
+    S --> E["Expire by server clock"]
 ```
 
-Vòng quay lại không được tự đặt lại thời hạn. Trạng thái đọc lại phải phản ánh cùng giữ chỗ hoặc quyết định mới theo chính sách, không tạo lợi ích chỉ vì lặp yêu cầu.
+Looping back must never reset expiration. Re-reading status must reflect the existing hold or a fresh decision per policy, yielding no advantage from repeating requests.
 
-### 5.3. Giới hạn của biện pháp và rủi ro còn lại
+### 5.3. Control Limits and Residual Risk
 
-Giới hạn một giữ chỗ mỗi tài khoản cho cùng khóa ngăn một số biến thể. Nó không tự chứng minh chống được việc một người tạo nhiều tài khoản.
+Capping one hold per account per course blocks several variants. It does not prove protection against one individual creating multiple accounts.
 
-Tương tự:
+Similarly:
 
-- Giới hạn theo địa chỉ mạng có thể ảnh hưởng nhiều người dùng hợp lệ dùng chung mạng.
-- Chỉ giới hạn ở giao diện không bao phủ API.
-- Thêm một bước xác nhận không thay thế kiểm tra sức chứa và trạng thái.
-- Cảnh báo chỉ có giá trị vận hành khi có người tiếp nhận và cách xử lý.
+- IP-based limits can impact many legitimate users sharing networks.
+- UI-only limits fail to cover APIs.
+- Adding an extra confirmation step does not replace capacity and state checks.
+- Alerts hold operational value only when someone receives and handles them.
 
-Risk owner cần quyết định mức lạm dụng còn chấp nhận được, điều kiện xem xét thêm và tác động tới người dùng hợp lệ. Không tuyên bố đã loại bỏ toàn bộ lạm dụng chỉ vì một phép thử trên một tài khoản bị chặn.
+The risk owner must decide acceptable abuse levels, review conditions, and impact on valid users. Never claim all abuse is eliminated merely because a single-account test was blocked.
 
-## 6. Các abuse case liên quan
+## 6. Related Abuse Cases
 
-| Mã | Mục tiêu lạm dụng | Chủ thể và điều kiện cần xét | Tài sản hoặc quy tắc bị ảnh hưởng |
+| ID | Abusive Goal | Actor and Conditions to Examine | Affected Assets or Rules |
 | --- | --- | --- | --- |
-| AB-01 | Chiếm giữ chỗ không mua | Tài khoản thường; có thể gửi lặp hoặc phân tán hành vi | Sức chứa, BR-01 tới BR-03 |
-| AB-02 | Dùng ưu đãi nhiều lần | Tài khoản đủ điều kiện tạo nhiều đăng ký hoặc xử lý đồng thời | Giá, hạn mức ưu đãi, BR-04 |
-| AB-03 | Đọc hoặc tải hồ sơ người khác | Người đăng nhập biết hoặc đoán được mã đăng ký | Dữ liệu học viên, BR-06 |
-| AB-04 | Nhận chỗ mà chưa trả đúng tiền | Người dùng sửa giá, trạng thái phía khách hoặc giả thông báo kết quả | Thanh toán, BR-05 và BR-07 |
-| AB-05 | Dùng quyền hỗ trợ để sửa trạng thái ngoài nhiệm vụ | Nhân viên có quyền hạn chế hoặc quyền cũ chưa được xử lý đúng | Phân quyền, trạng thái đăng ký, dấu vết |
-| AB-06 | Che giấu thay đổi hoặc thu thập dữ liệu qua đường phụ | Người có quyền xem log, tải bản xuất hoặc dùng công cụ quản trị | Dữ liệu và tính toàn vẹn bằng chứng |
+| AB-01 | Hoard unpaid holds | Regular account; may repeat or distribute behavior | Capacity, BR-01 to BR-03 |
+| AB-02 | Reuse discounts repeatedly | Account able to start multiple enrollments or run concurrently | Pricing, promo caps, BR-04 |
+| AB-03 | Read or download others' records | Signed-in user who knows or guesses enrollment IDs | Learner data, BR-06 |
+| AB-04 | Obtain seats without paying full price | User altering price, client state, or spoofing result callbacks | Payments, BR-05 and BR-07 |
+| AB-05 | Use support privileges to alter status out of scope | Staff with limited rights or stale unrevoked privileges | Authorization, enrollment state, audit trail |
+| AB-06 | Hide changes or harvest data via side paths | Principal able to view logs, export files, or use admin tools | Data and evidence integrity |
 
-### 6.1. AB-02: dùng ưu đãi lặp qua xử lý đồng thời
+### 6.1. AB-02: Reusing Discounts via Concurrency
 
-Luồng cần xét:
+Flow to examine:
 
-1. Hai đăng ký cùng kiểm tra rằng tài khoản chưa sử dụng mã.
-2. Cả hai tính giá ưu đãi.
-3. Cả hai tiếp tục tới thanh toán.
-4. Nếu việc kiểm tra và ghi nhận quyền sử dụng không được phối hợp, tài khoản có thể hưởng ưu đãi vượt chính sách.
+1. Two enrollments both check that the account has not used the code.
+2. Both compute the discounted price.
+3. Both proceed to payment.
+4. If checking and recording usage rights are uncoordinated, the account gains discounts exceeding policy.
 
-Điểm kiểm soát không chỉ nằm ở câu lệnh “mã còn hiệu lực”. Cần định nghĩa giữ quyền sử dụng, chốt sử dụng, hủy và đối soát khi kết quả thanh toán chưa rõ.
+Control points do not reside solely in "is code valid." Define reserving usage rights, finalizing usage, canceling, and reconciling ambiguous payment outcomes.
 
-Không tự giải phóng quyền ưu đãi chỉ vì một phản hồi bị mất. Nhà cung cấp có thể đã nhận thanh toán.
+Never auto-release discount entitlement merely because a response was lost. The provider may already have captured payment.
 
-### 6.2. AB-03: truy cập ngoài phạm vi
+### 6.2. AB-03: Out-of-Scope Access
 
-Người dùng có thể gọi API trực tiếp hoặc lấy liên kết tải từ một nguồn khác. Quyền xem giao diện không thay thế quyền trên từng bản ghi và tệp.
+Users can call APIs directly or obtain download links elsewhere. UI visibility permissions do not replace record- and file-level authorization.
 
-Mã khó đoán làm giảm một số cách tìm bản ghi nhưng không thay thế kiểm tra quyền. Hệ thống vẫn phải xử lý đúng khi chủ thể đã có mã hợp lệ của hồ sơ người khác.
+Unguessable IDs deter some discovery methods yet never replace authorization checks. The system must behave properly even when an actor holds another record's valid ID.
 
-### 6.3. AB-04: lạm dụng trạng thái thanh toán
+### 6.3. AB-04: Abusing Payment State
 
-Kịch bản có thể gồm:
+Scenarios may include:
 
-- Gửi một giá thấp hơn từ phía khách.
-- Gửi trường tự nhận đã thanh toán.
-- Gửi thông báo không đến từ nhà cung cấp.
-- Dùng kết quả của giao dịch khác.
-- Gửi lại cùng sự kiện để nhận thêm chỗ.
-- Thanh toán thành công đến muộn sau khi giữ chỗ đã hết hiệu lực.
+- Sending a lower price from the client.
+- Sending a self-asserted paid status field.
+- Sending callbacks not originating from the provider.
+- Reusing outcomes from another transaction.
+- Replaying the same event to receive extra seats.
+- Valid payment arriving late after hold expiration.
 
-Yêu cầu phải phân biệt **đã nhận thông báo**, **đã xác minh thanh toán** và **đã xác nhận đăng ký**. Ba trạng thái này không tự động đồng nghĩa với nhau.
+Requirements must separate **notification received**, **payment verified**, and **enrollment confirmed**. These three states are not automatically equivalent.
 
-## 7. Chuyển abuse case thành yêu cầu bảo mật
+## 7. Translating Abuse Cases into Security Requirements
 
-### 7.1. Xác định điều kiện không được vi phạm
+### 7.1. Identify Invariant Conditions
 
-Mỗi abuse case cần nối tới điều kiện cần bảo vệ.
+Each abuse case must connect to a condition needing protection.
 
-Ví dụ:
+Examples:
 
-| Abuse case | Điều kiện cần giữ |
+| Abuse Case | Condition to Preserve |
 | --- | --- |
-| AB-01 | Gửi lại không tăng chỗ hoặc kéo dài thời hạn trái quy tắc |
-| AB-02 | Không vượt số lần sử dụng của tài khoản hoặc hạn mức chương trình |
-| AB-03 | Chỉ chủ thể được cấp quyền nhận dữ liệu |
-| AB-04 | Chỉ kết quả đã xác minh, đúng giao dịch mới ảnh hưởng trạng thái; không vượt sức chứa |
-| AB-05 | Quyền được kiểm tra theo hành động, đơn vị và trạng thái ở mọi đường ghi |
-| AB-06 | Dấu vết không bị chủ thể thực hiện sửa tùy ý; đường phụ không lộ dữ liệu |
+| AB-01 | Retries do not increase seats or extend deadlines unlawfully |
+| AB-02 | Do not exceed per-account usage limits or program caps |
+| AB-03 | Only authorized principals receive data |
+| AB-04 | Only verified results matching the exact transaction affect state; capacity never exceeded |
+| AB-05 | Permissions checked by action, unit, and state on every write path |
+| AB-06 | Trails cannot be arbitrarily altered by actors; side paths do not leak data |
 
-Sau đó mới lựa chọn kiểm soát. Không chọn sẵn một công cụ rồi cố gắn mọi kịch bản vào công cụ đó.
+Only then select controls. Never pick a tool upfront and force every scenario into it.
 
-### 7.2. Bộ yêu cầu minh họa
+### 7.2. Illustrative Requirement Set
 
-Các giới hạn ở bảng là chính sách giả định của ví dụ, cần được xác nhận trước khi dùng thực tế.
+Table limits are hypothetical example policies requiring confirmation before real use.
 
-| Mã | Yêu cầu bảo mật | Tiêu chí chấp nhận |
+| ID | Security Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| SR-AB-01 | Mọi lượt đọc, tải hoặc sửa đăng ký phải xác thực chủ thể và kiểm tra quyền phía máy chủ theo đối tượng, đơn vị và hành động | Tài khoản A dùng mã hoặc URL hồ sơ B không nhận nội dung; nhân viên không thao tác ngoài đơn vị hoặc quyền được cấp |
-| SR-AB-02 | Mốc hết hiệu lực của giữ chỗ thông thường phải được máy chủ ghi khi tạo; đọc lại và gửi lại cùng yêu cầu không đặt lại mốc 5 phút | Thử nhiều lượt đọc và gửi lại; tại hoặc sau mốc hết hạn, giữ chỗ không còn được coi là còn hiệu lực |
-| SR-AB-03 | Việc cấp chỗ phải bảo đảm BR-01 và BR-02 cả khi xử lý đồng thời, qua API hoặc tác vụ nền | Nhiều yêu cầu tranh chỗ cuối không tạo tổng đã xác nhận và giữ chỗ còn hiệu lực vượt sức chứa; không cấp hai giữ chỗ trái BR-02 |
-| SR-AB-04 | Một tài khoản trong ví dụ không tạo thành công quá 5 giữ chỗ mới trong 10 phút trượt; đọc hoặc gửi lại cùng định danh logic không tính thành giữ chỗ mới | Thử tại biên cửa sổ, gửi đồng thời và đổi kênh; yêu cầu vượt giới hạn bị từ chối có thông báo rõ, không làm mất giữ chỗ hợp lệ |
-| SR-AB-05 | Quyền dùng mã giảm giá phải được giữ và chốt nhất quán theo tài khoản và toàn chương trình; trạng thái chưa rõ phải được đối soát | Hai đăng ký đồng thời không nhận lợi ích vượt giới hạn; thử mất phản hồi thanh toán không làm giải phóng sai quyền sử dụng |
-| SR-AB-06 | Giá phải được máy chủ tính từ điều kiện và phiên bản đã chấp thuận; kết quả thanh toán phải xác minh nguồn, định danh, số tiền và tiền tệ | Sửa giá hoặc trạng thái phía khách không tạo đăng ký đã trả tiền; thông báo giả, sai giao dịch hoặc sai số tiền không được áp dụng |
-| SR-AB-07 | Mỗi giao dịch và sự kiện thanh toán chỉ có một hiệu lực nghiệp vụ tương ứng; kết quả đến muộn không tự vượt sức chứa | Gửi lại, đảo thứ tự và chạy đồng thời không tạo thêm chỗ; khi giữ chỗ đã hết và khóa hết chỗ, giao dịch được chuyển xử lý theo BR-07 |
-| SR-AB-08 | Nhân viên thực hiện thay đổi trạng thái được bảo vệ phải có quyền hiện tại và đáp ứng xác thực đa yếu tố theo vai trò; đường quản trị và nhập nội bộ phải áp dụng cùng quy tắc | Người chỉ có quyền hỗ trợ, sai đơn vị, thiếu điều kiện xác thực hoặc quyền đã bị thu hồi không sửa được trạng thái |
-| SR-AB-09 | Thao tác giữ chỗ, ưu đãi, thanh toán và thay đổi đặc quyền phải tạo sự kiện liên kết; không ghi thông tin xác thực hoặc toàn bộ dữ liệu học viên không cần thiết | Đối chiếu chủ thể, thời gian, đối tượng, hành động, kết quả và mã liên kết; giá trị giả bị cấm không xuất hiện trong log thuộc phạm vi thử |
-| SR-AB-10 | Người dùng nghiệp vụ và danh tính tác vụ không được sửa hoặc xóa bằng chứng kiểm toán ngoài quyền đã định; log, bản xuất và backup phải có quyền, bảo vệ truyền và lưu phù hợp | Thử sửa dấu vết hoặc đọc dữ liệu bằng vai trò ngoài phạm vi bị từ chối; kiểm tra cấu hình và quyền sử dụng khóa |
-| SR-AB-11 | Sau phục hồi, phải đối chiếu trạng thái giữ chỗ, sử dụng ưu đãi và thanh toán trước khi mở lại các đường có thể gây cấp trùng; diễn tập mất kho chính hoàn tất trong 4 giờ theo phạm vi đã xác nhận | Khôi phục dữ liệu cũ có giao dịch đã thực hiện; không cấp thêm chỗ hoặc ưu đãi sai và không bỏ qua giao dịch chưa rõ |
-| SR-AB-12 | Nếu trong 10 phút một khóa có ít nhất 20 giữ chỗ kết thúc và từ 80% trong số đó hết hạn không thanh toán, phải phát tín hiệu xem xét trong 60 giây sau khi đủ điều kiện | Dùng chuỗi sự kiện giả để kiểm tra biên và thời gian; có người tiếp nhận; tín hiệu không tự xóa đăng ký đã xác nhận |
+| SR-AB-01 | Every enrollment read, download, or edit must authenticate the principal and enforce server-side checks by object, unit, and action | Account A using B's record ID or URL receives no content; staff cannot act outside granted unit or privileges |
+| SR-AB-02 | Expiration of standard holds must be recorded server-side at creation; reads and retries with the same request do not reset the 5-minute deadline | Test repeated reads and retries; at or past expiry, the hold is no longer treated as active |
+| SR-AB-03 | Seat allocation must enforce BR-01 and BR-02 even under concurrency, across APIs or background jobs | Concurrent requests racing for the last seat cannot push confirmed plus active holds past capacity; no duplicate holds violating BR-02 |
+| SR-AB-04 | An account in this example may create at most 5 new holds in a rolling 10-minute window; reads or retries with the same logical ID do not count as new holds | Test window boundaries, concurrency, and channel switching; over-limit requests reject clearly without dropping valid holds |
+| SR-AB-05 | Promo code entitlement must be reserved and finalized consistently per account and program-wide; unknown states must reconcile | Two concurrent enrollments cannot exceed benefit limits; simulating lost payment responses does not wrongly release usage rights |
+| SR-AB-06 | Price must be computed server-side from approved conditions and versions; payment outcomes must verify origin, ID, amount, and currency | Client-altered prices or states never create paid enrollments; forged, wrong-transaction, or wrong-amount callbacks are ignored |
+| SR-AB-07 | Each payment transaction and event produces at most one corresponding business effect; late results never automatically exceed capacity | Retries, out-of-order arrivals, and concurrency add no extra seats; expired holds on full courses route per BR-07 |
+| SR-AB-08 | Staff performing protected state changes must hold current permissions and role-required MFA; admin and internal import paths enforce identical rules | Support-only roles, wrong units, missing auth conditions, or revoked permissions cannot alter state |
+| SR-AB-09 | Hold, promo, payment, and privilege operations must emit correlated events; omit credentials and unnecessary full learner data | Reconcile actor, time, object, action, outcome, and correlation ID; forbidden canary values absent from logs within test scope |
+| SR-AB-10 | Business users and job identities must not edit or delete audit evidence outside policy; logs, exports, and backups have appropriate permissions, transit, and storage protections | Attempts by out-of-scope roles to alter trails or read data fail; verify configs and key-usage rights |
+| SR-AB-11 | Post-recovery, reconcile hold, promo-usage, and payment states before reopening paths capable of duplicate issuance; primary-store loss drill completes within 4 hours per confirmed scope | Restore stale data with executed transactions; no erroneous extra seats or promos issued and no skipping unknown transactions |
+| SR-AB-12 | If within 10 minutes one course sees at least 20 holds finish and 80% or more expire unpaid, emit a review signal within 60 seconds of threshold satisfaction | Use synthetic event streams to verify boundaries and timing; an owner receives signals; signals do not auto-delete confirmed enrollments |
 
-SR-AB-04 chỉ giới hạn theo tài khoản. SR-AB-12 bổ sung quan sát ở mức khóa để tìm một số hành vi phân tán. Hai yêu cầu vẫn không chứng minh đã nhận diện mọi trường hợp nhiều tài khoản cùng một chủ thể.
+SR-AB-04 caps only by account. SR-AB-12 adds course-level monitoring to spot some distributed behaviors. Neither proves all multi-account abuse by one person is detected.
 
-Ở SR-AB-02, hiệu lực logic được xác định bằng mốc thời gian, không phụ thuộc việc tác vụ dọn dữ liệu đã chạy hay chưa. Một hàng còn trong kho không đồng nghĩa còn được phép chiếm chỗ.
+In SR-AB-02, logical validity is governed by timestamps, independent of whether cleanup jobs have run. A row still sitting in storage does not mean it still holds a seat.
 
-Ở SR-AB-06 và SR-AB-07, giao thức xác minh và khả năng nhận diện giao dịch của nhà cung cấp là đầu vào phải được xác nhận. Không dùng một trường `status` do phía khách gửi làm bằng chứng.
+In SR-AB-06 and SR-AB-07, provider verification protocols and transaction identification are inputs requiring confirmation. Never accept a client-supplied `status` field as evidence.
 
-### 7.3. Yêu cầu cần có chủ sở hữu và đường quyết định
+### 7.3. Requirements Need Owners and Decision Paths
 
-Risk owner theo dõi rủi ro đối với hoạt động đăng ký và tác động tới người học. Chủ sở hữu kiểm soát có thể khác nhau:
+The risk owner tracks risks to enrollment operations and learner impact. Control owners may vary:
 
-- Nhóm dịch vụ quản lý cấp chỗ, quyền và trạng thái.
-- Nhóm thanh toán quản lý tích hợp và đối soát.
-- Nhóm danh tính quản lý tài khoản, nhân viên và xác thực.
-- Nhóm vận hành quản lý log, cảnh báo và phục hồi.
-- Người kiểm thử hoặc xác minh thu thập bằng chứng theo phạm vi.
+- Service team owns seat allocation, permissions, and states.
+- Payments team owns integration and reconciliation.
+- Identity team owns accounts, staff, and authentication.
+- Operations team owns logs, alerts, and recovery.
+- Testers or verifiers gather evidence within scope.
 
-Một abuse case có thể cần nhiều nhóm thực hiện. Cần có đầu mối điều phối để các yêu cầu không rơi vào khoảng trống giữa các nhóm.
+One abuse case can span multiple teams. A coordinator is required so requirements do not fall between team boundaries.
 
-### 7.4. Kiểm soát phòng ngừa, phát hiện và phục hồi
+### 7.4. Preventive, Detective, and Recovery Controls
 
-Ví dụ với AB-01:
+Example for AB-01:
 
-- **Phòng ngừa và giới hạn:** giữ đúng thời hạn, chống tạo trùng, giới hạn cấp chỗ.
-- **Phát hiện:** quan sát tỷ lệ giữ chỗ hết hạn và tín hiệu phân tán.
-- **Ứng phó:** người vận hành xem xét, áp dụng hành động trong thẩm quyền và hỗ trợ người dùng bị ảnh hưởng.
-- **Phục hồi:** khôi phục trạng thái đúng nếu có lỗi dữ liệu hoặc triển khai sai.
+- **Prevention and limits:** enforce strict expiry, deduplicate, cap hold allocation.
+- **Detection:** monitor hold-expiration ratios and distributed signals.
+- **Response:** operators review, act within authority, and assist affected users.
+- **Recovery:** restore accurate state after data errors or bad deployments.
 
-Một cảnh báo sau khi hết chỗ không tương đương ngăn được việc cấp vượt sức chứa. Các nhóm kiểm soát có mục đích khác nhau và cần được đặc tả riêng.
+An alert after seats run out does not equal preventing over-allocation. Control categories serve distinct purposes and require separate specifications.
 
-## 8. Từ abuse case tới kiểm thử
+## 8. From Abuse Cases to Testing
 
-### 8.1. Kiểm thử phải thể hiện hành vi và trạng thái
+### 8.1. Tests Must Capture Behavior and State
 
-Một kiểm thử nên nêu:
+A test should specify:
 
-- Danh tính, quyền và dữ liệu giả ban đầu.
-- Trạng thái hệ thống và thời gian kiểm soát được.
-- Chuỗi hành động của chủ thể.
-- Điểm cần xen kẽ khi thử đồng thời.
-- Kết quả bị cấm không được xuất hiện.
-- Hành vi hợp lệ vẫn phải hoạt động.
-- Dấu vết và trạng thái cần đối chiếu.
+- Initial mock identities, permissions, and data.
+- System state and controllable timestamps.
+- Actor's action sequence.
+- Interleaving points for concurrency tests.
+- Forbidden outcomes that must not appear.
+- Valid behaviors that must continue working.
+- Trails and states to reconcile.
 
-Không chỉ kiểm tra mã phản hồi. Một yêu cầu có thể trả lỗi nhưng đã cấp thêm chỗ hoặc ghi nhận ưu đãi sai trước đó.
+Never check only response codes. A request can return an error after already allocating an extra seat or recording a promo wrongly.
 
-### 8.2. Ma trận kiểm thử minh họa
+### 8.2. Illustrative Test Matrix
 
-| Tình huống | Kết quả mong đợi | Yêu cầu liên quan |
+| Scenario | Expected Outcome | Related Requirements |
 | --- | --- | --- |
-| Học viên đủ điều kiện giữ một chỗ hợp lệ | Nhận đúng một giữ chỗ và mốc hết hạn cố định | SR-AB-02, SR-AB-03 |
-| Gửi lại cùng định danh logic do mạng yếu | Không tạo thêm chỗ, không đặt lại thời hạn | SR-AB-02 tới SR-AB-04 |
-| Đọc trạng thái nhiều lần trước hết hạn | Cùng mốc hết hạn; không có gia hạn ngầm | SR-AB-02 |
-| Yêu cầu tại đúng mốc hết hạn | Không coi giữ chỗ cũ là còn hiệu lực | SR-AB-02 |
-| Hai yêu cầu tranh chỗ cuối cùng | Không cấp vượt sức chứa | SR-AB-03 |
-| Một tài khoản tạo nhiều giữ chỗ qua các đường khác nhau | Không vượt BR-02 và giới hạn tạo mới | SR-AB-03, SR-AB-04 |
-| Người dùng hợp lệ dùng chung mạng với người khác | Không bị kết luận cùng một chủ thể chỉ vì chung địa chỉ mạng | Thiết kế phản ứng của AB-01 |
-| Hai đăng ký đồng thời dùng cùng quyền ưu đãi | Không hưởng lợi vượt số lần hoặc hạn mức | SR-AB-05 |
-| Người A đọc API hoặc tải tệp của B | Không nhận nội dung ngoài quyền | SR-AB-01 |
-| Phía khách sửa giá hoặc tự gửi trạng thái đã trả tiền | Không xác nhận đăng ký từ dữ liệu đó | SR-AB-06 |
-| Gửi thông báo thanh toán giả, sai giao dịch hoặc lặp | Không cập nhật sai và không cấp thêm chỗ | SR-AB-06, SR-AB-07 |
-| Thanh toán hợp lệ đến muộn khi chỗ đã được cấp cho người khác | Không vượt sức chứa; tạo trạng thái xử lý theo BR-07 | SR-AB-07 |
-| Nhân viên hỗ trợ thử sửa trạng thái thanh toán | Bị từ chối nếu không có quyền tương ứng | SR-AB-08 |
-| Đường lỗi chứa giá trị nhạy cảm giả có dấu nhận diện | Không xuất hiện tại đầu ra log bị cấm trong phạm vi thử | SR-AB-09 |
-| Danh tính nghiệp vụ sửa hoặc xóa dấu vết | Bị từ chối theo quyền đã định | SR-AB-10 |
-| Phục hồi bản cũ có giao dịch và ưu đãi đã được sử dụng | Không cấp lại sai, đối soát các trạng thái liên quan trước mở đường ghi | SR-AB-11 |
-| Đủ ngưỡng cảnh báo giữ chỗ hết hạn | Tạo tín hiệu đúng thời gian, có người nhận và không tự kết luận ý đồ | SR-AB-12 |
+| Eligible learner reserves one valid seat | Receives exactly one hold with fixed expiration | SR-AB-02, SR-AB-03 |
+| Resends same logical ID due to weak network | No extra seat created, deadline not reset | SR-AB-02 to SR-AB-04 |
+| Reads status multiple times before expiry | Same expiration timestamp; no silent extension | SR-AB-02 |
+| Request at exact expiration timestamp | Old hold no longer treated as active | SR-AB-02 |
+| Two requests race for final seat | Capacity not exceeded | SR-AB-03 |
+| One account creates holds across different paths | Neither BR-02 nor creation rate limit exceeded | SR-AB-03, SR-AB-04 |
+| Valid users sharing a network with others | Not flagged as one actor solely by shared IP | AB-01 response design |
+| Two concurrent enrollments use same promo entitlement | Benefit not gained beyond count or cap | SR-AB-05 |
+| User A reads B's API record or downloads B's file | Receives no unauthorized content | SR-AB-01 |
+| Client alters price or sends paid status | Does not confirm enrollment from client data | SR-AB-06 |
+| Sends forged, mismatched, or duplicate payment callback | No bad update and no extra seats issued | SR-AB-06, SR-AB-07 |
+| Valid payment arrives late when seat went to another | Capacity not exceeded; routed per BR-07 | SR-AB-07 |
+| Support staff attempts altering payment status | Rejected if lacking exact permission | SR-AB-08 |
+| Error path carries tagged mock sensitive values | Absent from forbidden log outputs in test scope | SR-AB-09 |
+| Business identity tries modifying or deleting trails | Denied per defined permissions | SR-AB-10 |
+| Restoring stale backup with executed payments and promos | No wrongful re-issuance; related states reconciled before opening writes | SR-AB-11 |
+| Hold-expiry alert threshold satisfied | Emits timely signal to recipient without auto-judging intent | SR-AB-12 |
 
-Với SR-AB-12, cần quy định cách tính cửa sổ theo thời điểm sự kiện và xử lý sự kiện đến muộn. Trong phép thử minh họa, thời hạn 60 giây được đo từ khi hệ thống đã nhận đủ sự kiện để xác định điều kiện. Không yêu cầu hệ thống biết những sự kiện chưa được tiếp nhận.
+For SR-AB-12, define event-time windowing and late-event handling. In the illustrative test, the 60-second deadline is measured once the system has received enough events to establish the condition. Systems are not expected to know unreceived events.
 
-Cần thử cả biên không đạt và đạt: 19 giữ chỗ kết thúc chưa đạt điều kiện số lượng; 20 giữ chỗ kết thúc với 16 trường hợp hết hạn không thanh toán đạt ngưỡng 80%.
+Test both sides of boundaries: 19 completed holds fail the count check; 20 completed holds with 16 unpaid expirations meet the 80% threshold.
 
-### 8.3. Ví dụ chuỗi thời gian quan trọng
+### 8.3. Example Critical Timeline
 
-Một phép thử cho AB-04 và BR-07:
+A test for AB-04 and BR-07:
 
-1. Tại thời điểm T0, học viên A giữ chỗ cuối cùng, có hạn đến T0 cộng 5 phút.
-2. Đến mốc hết hạn, giữ chỗ không còn được coi là còn hiệu lực.
-3. Học viên B giữ chỗ và đăng ký thành công theo chính sách.
-4. Hệ thống nhận kết quả thanh toán hợp lệ cho A sau đó.
-5. Hệ thống xác minh giao dịch, nhưng không tự tạo thêm chỗ vượt sức chứa.
-6. Trường hợp của A được đưa vào trạng thái đối soát hoặc xử lý đã được chấp thuận, có thông tin để người phụ trách thực hiện.
+1. At T0, learner A holds the last seat, expiring at T0 + 5 minutes.
+2. Upon expiry, the hold is no longer active.
+3. Learner B reserves and successfully enrolls per policy.
+4. System later receives valid payment confirmation for A.
+5. System verifies the transaction without creating an over-capacity seat.
+6. A's case moves to reconciliation or approved handling state with details for an owner to act.
 
-Phép thử phải kiểm tra cả dữ liệu đăng ký, giao dịch, sức chứa, thông báo người dùng và dấu vết. Chỉ kiểm tra “callback đã được nhận” không đủ.
+Tests must inspect enrollment records, transactions, capacity, user notices, and trails. Checking only "callback received" is insufficient.
 
-Tình huống đến muộn có thể xảy ra không do chủ ý. Abuse case giúp nhìn thấy cách một chủ thể có thể tận dụng nó, còn yêu cầu được thiết kế đúng sẽ bảo vệ cả trường hợp lỗi thông thường.
+Late arrivals can happen unintentionally. Abuse cases show how an actor might exploit them, while properly designed requirements protect normal error cases too.
 
-### 8.4. Tránh kết luận vượt quá bằng chứng
+### 8.4. Avoid Conclusions Exceeding Evidence
 
-Nếu mới kiểm thử một tài khoản, không khẳng định đã xử lý xong biến thể nhiều tài khoản. Nếu mới thử một API, không suy ra bản xuất hoặc đường quản trị cũng an toàn.
+Testing one account does not prove multi-account variants are solved. Testing one API does not make exports or admin routes safe.
 
-Một gói bằng chứng cần có:
+An evidence package needs:
 
-- Mã abuse case, yêu cầu và kiểm thử.
-- Phiên bản phần mềm, cấu hình, chính sách và môi trường.
-- Dữ liệu giả, quyền và điều kiện thời gian.
-- Kết quả thực tế và đối chiếu trạng thái.
-- Những phần chưa thử hoặc còn giả định.
-- Người thực hiện và người rà soát theo mức đảm bảo được yêu cầu.
+- Abuse case, requirement, and test IDs.
+- Software version, configuration, policy, and environment.
+- Mock data, permissions, and timing conditions.
+- Actual results and state comparisons.
+- Untested portions or remaining assumptions.
+- Executor and reviewer per required assurance level.
 
-Các kịch bản có hậu quả lớn có thể cần rà soát thiết kế, kiểm thử tích hợp, lỗi, đồng thời và xác minh độc lập theo chính sách. Số lượng kiểm thử đơn lẻ không tự tạo ra độ tin cậy cần thiết.
+High-consequence scenarios may require design reviews, integration tests, fault injection, concurrency tests, and independent verification per policy. Mere test counts do not automatically create needed confidence.
 
-## 9. Ví dụ hồ sơ abuse case có truy vết
+## 9. Example Traceable Abuse Case Record
 
-Đoạn YAML dưới đây là mẫu học tập cho một kịch bản đang được phân tích. Nó không khẳng định một sản phẩm đã có điểm yếu hoặc đã đạt yêu cầu:
+The YAML below is a learning sample for a scenario under analysis. It does not assert a product has a flaw or meets requirements:
 
 ```yaml
 abuseCaseId: AB-01
@@ -428,7 +428,7 @@ actor:
     - concurrent-requests
     - multiple-accounts
 
-abuseGoal: "Giữ chỗ mà không mua để cản trở người khác đăng ký."
+abuseGoal: "Hold seats without buying to block others from enrolling."
 
 assetReferences:
   - course-capacity
@@ -440,17 +440,17 @@ businessRuleReferences:
   - BR-03
 
 preconditions:
-  - "Khóa đang mở và còn chỗ."
-  - "Tài khoản đủ điều kiện gửi yêu cầu giữ chỗ."
+  - "Course is open and seats remain."
+  - "Account is eligible to submit hold requests."
 
 hypothesesToVerify:
-  - "Gửi lại có thể đặt lại mốc hết hạn."
-  - "Giới hạn có thể không nhất quán khi xử lý đồng thời."
+  - "Retries might reset expiration."
+  - "Limits might be inconsistent under concurrency."
 
 desiredDefensiveOutcome:
-  - "Gửi lại không tạo thêm chỗ hoặc kéo dài thời hạn."
-  - "Giới hạn và sức chứa giữ đúng qua mọi đường cấp chỗ."
-  - "Có tín hiệu để xem xét một số hành vi phân tán."
+  - "Retries do not create extra seats or extend deadlines."
+  - "Limits and capacity hold across all seat-allocation paths."
+  - "Signals exist to review certain distributed behaviors."
 
 risk:
   riskId: R-REG-HOARDING
@@ -470,8 +470,8 @@ verificationReferences:
   - TC-REG-AGGREGATE-SIGNAL
 
 residualConcerns:
-  - "Giới hạn theo tài khoản không chứng minh giới hạn theo cá nhân."
-  - "Tín hiệu giữ chỗ hết hạn có thể xuất hiện khi thanh toán gặp sự cố."
+  - "Per-account limits do not prove per-person limits."
+  - "Hold-expiration signals may fire during payment outages."
 
 reviewTriggers:
   - reservation-policy-change
@@ -480,125 +480,125 @@ reviewTriggers:
   - payment-flow-change
 ```
 
-Hồ sơ cần được cập nhật bằng kết quả đánh giá, người thực hiện, bằng chứng và quyết định. Một mã tham chiếu kiểm thử chưa có kết quả không được coi là bằng chứng đã đạt.
+Update the record with assessment outcomes, executor, evidence, and decisions. Unexecuted test IDs do not count as passing evidence.
 
-Không lưu thông tin xác thực hoặc dữ liệu học viên thật trong hồ sơ nếu không có nhu cầu và quyền phù hợp. Bản thân hồ sơ có thể chứa chi tiết hệ thống cần được hạn chế truy cập.
+Do not store real credentials or learner data in records without valid need and authorization. Records themselves may expose system internals requiring access restrictions.
 
-## 10. Ưu tiên, quyết định và duy trì abuse case
+## 10. Prioritizing, Deciding, and Maintaining Abuse Cases
 
-### 10.1. Ưu tiên theo hậu quả và điều kiện xảy ra
+### 10.1. Prioritize by Consequences and Conditions
 
-Không xếp hạng chỉ theo mức độ dễ viết hoặc số lượng bước.
+Never rank merely by ease of writing or step count.
 
-Cần xem:
+Consider:
 
-- Tài sản và số người có thể bị ảnh hưởng.
-- Thiệt hại tài chính, tiết lộ dữ liệu hoặc gián đoạn.
-- Quyền và nguồn lực chủ thể cần có.
-- Mức tiếp xúc và khả năng lặp, tự động hóa hoặc phân tán.
-- Kiểm soát hiện có cùng bằng chứng.
-- Khả năng phát hiện, giới hạn và phục hồi.
-- Những giả định hoặc thông tin còn thiếu.
+- Assets and number of affected people.
+- Financial loss, data exposure, or disruption.
+- Required privileges and actor resources.
+- Exposure and ease of repetition, automation, or distribution.
+- Existing controls with evidence.
+- Detection, containment, and recovery capability.
+- Missing assumptions or information.
 
-AB-03 có thể nghiêm trọng ngay cả khi chỉ cần một yêu cầu. AB-01 có thể tạo ảnh hưởng lớn qua nhiều thao tác riêng lẻ hợp lệ. Không dùng số bước làm đại diện cho rủi ro.
+AB-03 can be severe even in a single request. AB-01 can cause major impact through many individually valid steps. Never use step count as a proxy for risk.
 
-### 10.2. Chọn kết quả xử lý rõ ràng
+### 10.2. Choosing Clear Treatment Outcomes
 
-Với mỗi abuse case, cần quyết định:
+For each abuse case, decide:
 
-- Bổ sung hoặc sửa yêu cầu.
-- Giảm phạm vi, tạm dừng hoặc thay luồng có nguy cơ.
-- Xác minh thêm trước khi kết luận.
-- Chấp nhận rủi ro còn lại trong đúng thẩm quyền, điều kiện và thời hạn.
-- Chuyển cấp khi vượt phạm vi quyết định.
+- Add or revise requirements.
+- Narrow scope, pause, or redesign risky flows.
+- Verify further before concluding.
+- Accept residual risk with proper authority, conditions, and expiration.
+- Escalate when exceeding decision scope.
 
-“Đã có giới hạn” là mô tả một kiểm soát, chưa phải quyết định đủ. Phải biết giới hạn xử lý biến thể nào, bằng chứng gì và phần còn lại được quản lý ra sao.
+"A limit exists" describes a control, not a complete decision. Know which variants it covers, what evidence exists, and how the remainder is governed.
 
-Nếu một yêu cầu bắt buộc chưa đạt, cần xử lý theo nguồn yêu cầu và thẩm quyền cho phép. Không dùng việc chấp nhận một abuse case làm cách tự miễn mọi yêu cầu.
+If a mandatory requirement fails, address it via governing requirement owners and exception authority. Never use abuse-case acceptance to silently waive mandatory requirements.
 
-### 10.3. Những thay đổi buộc phải xem xét lại
+### 10.3. Changes Requiring Re-Review
 
-| Thay đổi | Abuse case hoặc giả định cần rà soát |
+| Change | Abuse Cases or Assumptions to Review |
 | --- | --- |
-| Thêm đăng ký theo nhóm | Giới hạn theo tài khoản, số chỗ mỗi yêu cầu và phân biệt sử dụng hợp lệ |
-| Thêm ứng dụng di động hoặc API đối tác | Bao phủ đường giữ chỗ, quyền và giới hạn |
-| Thay chính sách thời hạn | Mốc hết hiệu lực, tính chỗ còn lại và xử lý thanh toán muộn |
-| Thêm ưu đãi hoặc ghép nhiều ưu đãi | Số lần dùng, hạn mức, giá và trạng thái giữ quyền |
-| Thay nhà cung cấp thanh toán | Xác minh nguồn, nhận diện giao dịch, trùng lặp và đối soát |
-| Thay mô hình nhân viên hoặc đơn vị | Quyền theo chức năng, đối tượng và tổ chức |
-| Đổi nơi lưu log, bản xuất hoặc backup | Quyền đọc, thời hạn, bảo vệ dữ liệu và phục hồi |
-| Phát hiện sự cố hoặc kiểm thử trái giả định | Hiệu quả kiểm soát và rủi ro còn lại |
+| Adding group enrollment | Per-account limits, seats per request, distinguishing valid use |
+| Adding mobile app or partner API | Coverage of hold routes, permissions, and limits |
+| Changing expiration policy | Expiry timestamps, remaining seat calculation, late-payment handling |
+| Adding promos or stacking promos | Usage counts, caps, pricing, and entitlement holds |
+| Changing payment provider | Origin checks, transaction IDs, deduplication, and reconciliation |
+| Changing staff or unit models | Permissions by function, object, and organization |
+| Changing log, export, or backup stores | Read rights, retention, data protection, and recovery |
+| Incidents or tests contradicting assumptions | Control effectiveness and residual risk |
 
-Abuse case nên gắn với phiên bản kiến trúc, use case và tập quy tắc nghiệp vụ. Khi use case hợp lệ thay đổi, giới hạn cũ có thể cản trở công việc hoặc không còn đủ bảo vệ.
+Tie abuse cases to architecture versions, use cases, and business rule sets. When valid use cases evolve, old limits can hinder legitimate work or fail to protect new flows.
 
-### 10.4. Những chỉ số có thể hỗ trợ
+### 10.4. Supporting Metrics
 
-Ví dụ:
+Example:
 
-> Tỷ lệ abuse case có quyết định xử lý = số abuse case trong phạm vi có phương án, người chịu trách nhiệm và trạng thái quyết định rõ / tổng số abuse case đã ghi nhận trong cùng phiên bản.
+> Ratio of abuse cases with treatment decisions = in-scope abuse cases with plan, owner, and clear decision status / total recorded abuse cases in the same version.
 
-Có thể theo dõi thêm:
+Track additionally:
 
-- Yêu cầu phát sinh chưa có người phụ trách.
-- Kịch bản chưa có bằng chứng kiểm thử.
-- Giả định chưa xác minh quá hạn.
-- Ngoại lệ hoặc quyết định đã hết hiệu lực.
-- Biến thể mới xuất hiện qua vận hành.
+- Derived requirements lacking owners.
+- Scenarios lacking test evidence.
+- Overdue unverified assumptions.
+- Expired exceptions or decisions.
+- New variants emerging in operations.
 
-Những chỉ số này phản ánh quản lý các kịch bản đã biết. Chúng không chứng minh hệ thống đã nhận diện mọi cách lạm dụng.
+These metrics reflect management of known scenarios. They do not prove the system has identified every possible form of abuse.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết abuse case như một tên lỗi | Không biết mục tiêu và hậu quả | Nêu chủ thể, mục tiêu, điều kiện, luồng và tài sản |
-| Chỉ xét người chưa đăng nhập | Bỏ sót lạm dụng tài khoản và quyền hợp lệ | Xét người dùng, nhân viên, đối tác và danh tính dịch vụ |
-| Coi mọi lỗi người dùng là lạm dụng | Gây phản ứng quá mức với người dùng hợp lệ | Phân biệt tín hiệu, ý đồ giả định và hành vi cần xử lý |
-| Chỉ kiểm tra từng yêu cầu riêng lẻ | Bỏ sót gửi lại, đồng thời và chuỗi nhiều bước | Kiểm thử trạng thái và thứ tự hành động |
-| Chỉ đặt giới hạn trên giao diện | API hoặc tác vụ khác bỏ qua kiểm soát | Thực thi ở phía máy chủ trên mọi đường liên quan |
-| Dùng một địa chỉ mạng làm một người | Có thể chặn nhầm hoặc bỏ sót phân tán | Đánh giá nguồn tín hiệu và giới hạn của phép suy luận |
-| Chỉ kiểm tra quyền theo vai trò | Có thể đọc sai hồ sơ hoặc đơn vị | Kiểm tra thêm đối tượng, quan hệ và trạng thái |
-| Tin trạng thái do phía khách gửi | Có thể xác nhận thanh toán giả | Xác minh bằng nguồn và nội dung giao dịch |
-| Hết hạn giữ chỗ thì bỏ qua thanh toán đến muộn | Mất dấu tiền và gây tranh chấp | Có trạng thái đối soát và quy trình xử lý |
-| Phát hiện bất thường rồi tự xóa đăng ký hợp lệ | Gây thiệt hại cho người dùng | Quy định phản ứng theo thẩm quyền và bằng chứng |
-| Kiểm thử trả lỗi nhưng không xem dữ liệu | Bỏ sót thay đổi đã xảy ra | Đối chiếu trạng thái, tài nguyên và dấu vết |
-| Đóng kịch bản khi ticket hoàn tất | Chưa biết kiểm soát có hiệu quả | Chờ bằng chứng và quyết định rủi ro còn lại |
+| Writing abuse cases as bug names | Unclear goal and consequences | State actor, goal, preconditions, flow, and assets |
+| Considering only unauthenticated users | Misses valid-account and valid-privilege abuse | Include users, staff, partners, and service identities |
+| Treating every user error as abuse | Overreacts against legitimate users | Separate signals, assumed intent, and actionable behaviors |
+| Testing only individual requests | Misses retries, concurrency, and multi-step chains | Test state and action ordering |
+| Placing limits only in UI | APIs or other jobs bypass controls | Enforce server-side across all relevant paths |
+| Treating one IP as one person | Blocks valid users or misses distributed actors | Evaluate signal sources and inference limits |
+| Checking permissions only by role | Can read wrong records or units | Check object, relationship, and state too |
+| Trusting client-sent status | Enables forged payment confirmations | Verify by transaction origin and content |
+| Ignoring late payments after hold expiry | Loses track of money and causes disputes | Maintain reconciliation states and handling workflow |
+| Auto-deleting valid enrollments on anomalies | Harms legitimate users | Define responses per authority and evidence |
+| Checking error responses without checking data | Misses changes committed beforehand | Reconcile state, resources, and trails |
+| Closing scenarios when tickets finish | Unclear whether controls work | Wait for evidence and residual risk decisions |
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercise
 
-Một chương trình giảm giá cho phép mỗi tài khoản hưởng ưu đãi một lần. Người dùng có thể mở hai đăng ký ở hai cửa sổ.
+A promotional campaign lets each account claim a discount once. Users can open two enrollments in two windows.
 
-Hệ thống hiện kiểm tra “chưa dùng mã” khi hiển thị giá. Khi thanh toán hoàn tất mới ghi nhận đã dùng. Thông báo thanh toán có thể được gửi lại. Nếu mất phản hồi trong thời gian chờ, hệ thống cho tạo một giao dịch mới và log toàn bộ thông tin đăng ký.
+Currently, the system checks "code unused" when displaying prices, and records usage only after payment completes. Payment callbacks can be retried. If a response times out during waiting, the system allows creating a new transaction and logs full enrollment details.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết một use case hợp lệ và hai abuse case liên quan.
-2. Nêu tài sản, mục tiêu chủ thể, tiền điều kiện và giả thuyết cần xác minh.
-3. Xác định ba điều kiện không được vi phạm.
-4. Viết ba yêu cầu bảo mật có tiêu chí chấp nhận.
-5. Đề xuất phép thử đồng thời, gửi lại và mất phản hồi.
-6. Nêu một rủi ro còn lại mà giới hạn theo tài khoản chưa xử lý được.
+1. Write one valid use case and two related abuse cases.
+2. Identify assets, actor goal, preconditions, and hypotheses to verify.
+3. Define three invariant conditions.
+4. Write three security requirements with acceptance criteria.
+5. Propose tests for concurrency, retries, and lost responses.
+6. State one residual risk that per-account limits do not address.
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- Use case hợp lệ là dùng ưu đãi theo đúng điều kiện rồi thanh toán cho một đăng ký.
-- Một abuse case là tạo hai đăng ký cùng được áp dụng ưu đãi trước khi quyền sử dụng được chốt. Abuse case khác là tận dụng xử lý kết quả trùng hoặc chưa rõ để nhận thêm lợi ích.
-- Cần bảo vệ số lần hưởng ưu đãi, hạn mức chương trình, tính đúng đắn thanh toán và dữ liệu đăng ký.
-- Việc giữ và chốt quyền sử dụng phải được phối hợp ở phía máy chủ. Hai đăng ký đồng thời không cùng nhận lợi ích vượt quy tắc.
-- Mỗi giao dịch và sự kiện cần nhận diện ổn định, liên kết đúng đăng ký và có một hiệu lực nghiệp vụ tương ứng.
-- Mất phản hồi không chứng minh thanh toán chưa xảy ra. Cần đối soát trước khi quyết định giải phóng quyền hoặc tạo giao dịch thay thế.
-- Log cần đủ liên kết để điều tra nhưng không chứa toàn bộ dữ liệu hoặc thông tin xác thực không cần thiết.
-- Một người có nhiều tài khoản là biến thể khác. Chỉ thực thi quy tắc “mỗi tài khoản” không chứng minh đã giới hạn “mỗi cá nhân”.
+- The valid use case is claiming an eligible discount and paying for one enrollment.
+- One abuse case creates two enrollments both receiving the discount before usage is finalized. Another exploits duplicate or ambiguous payment outcomes for extra benefit.
+- Protect discount usage counts, program caps, payment correctness, and enrollment data.
+- Reserving and finalizing discount rights must be coordinated server-side. Concurrent enrollments must not violate rules.
+- Every transaction and event needs a stable ID, exact enrollment binding, and single business effect.
+- A lost response does not prove payment did not occur. Reconcile before releasing rights or creating replacement transactions.
+- Logs need enough correlation for investigation without storing full payloads or unnecessary credentials.
+- One person owning multiple accounts is another variant. Enforcing "per account" does not prove "per individual."
 
-## 13. Sản phẩm đầu ra của bài học
+## 13. Lesson Outputs
 
-Với một chức năng cụ thể, người học cần tạo được:
+For a concrete feature, learners should produce:
 
-1. Use case hợp lệ và các quy tắc nghiệp vụ được xác nhận.
-2. Abuse case có mục tiêu, chủ thể, điều kiện, luồng, biến thể và hậu quả.
-3. Liên kết từ abuse case tới tài sản và rủi ro.
-4. Yêu cầu bảo mật có chủ sở hữu và tiêu chí chấp nhận.
-5. Ma trận kiểm thử gồm đường bị cấm, đồng thời, lỗi và hành vi hợp lệ.
-6. Hồ sơ bằng chứng, rủi ro còn lại, quyết định và điều kiện rà soát.
+1. Valid use cases and confirmed business rules.
+2. Abuse cases with goal, actor, preconditions, flow, variants, and consequences.
+3. Links from abuse cases to assets and risks.
+4. Security requirements with owners and acceptance criteria.
+5. Test matrix covering forbidden paths, concurrency, errors, and valid behavior.
+6. Records of evidence, residual risks, decisions, and review triggers.
 
-Kết quả phải trả lời được: **ai có thể lạm dụng chức năng để đạt điều gì, điều kiện nào cho phép điều đó xảy ra, hệ thống phải phản ứng ra sao và dùng bằng chứng gì để xác nhận phản ứng đúng mà vẫn phục vụ người dùng hợp lệ**.
+The output must answer: **who can abuse the feature to achieve what, which conditions allow it, how the system must respond, and what evidence confirms the right response while still serving valid users**.

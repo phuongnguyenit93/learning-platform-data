@@ -1,88 +1,88 @@
-# IAST data flow — theo dấu dữ liệu chưa tin cậy trong runtime để phát hiện injection
+# IAST data flow — tracking untrusted data at runtime to detect injection
 
-> **Chương:** DevSecOps  
-> **Bài học:** IAST data flow  
-> **Mô-đun:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
-> **Phạm vi:** Interactive Application Security Testing (IAST), instrumented runtime data flow, taint tracking, source–propagation–sanitizer–sink, kiểm thử và vận hành trong CI/CD. Nội dung tập trung vào phát hiện và khắc phục các lỗ hổng injection: SQL/NoSQL, OS command, LDAP, XPath/XQuery, template, XSS, path/URL, logging và những ranh giới sử dụng dữ liệu trong ứng dụng có LLM/tool.
+> **Chapter:** DevSecOps  
+> **Lesson:** IAST data flow  
+> **Module:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
+> **Scope:** Interactive Application Security Testing (IAST), instrumented runtime data flow, taint tracking, source–propagation–sanitizer–sink, testing and operations in CI/CD. Content focuses on detecting and remediating injection vulnerabilities: SQL/NoSQL, OS command, LDAP, XPath/XQuery, template, XSS, path/URL, logging, and data usage boundaries in applications with LLMs/tools.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **IAST (Interactive Application Security Testing)** và ý nghĩa của **data flow** trong một ứng dụng đang chạy.
-2. Phân biệt IAST với **SAST**, **DAST**, kiểm thử đơn vị, fuzzing, code review và **RASP**.
-3. Nhận diện **sources**, **propagators**, **validators**, **sanitizers/encoders**, **sinks** và **trust boundaries**.
-4. Diễn giải một trace taint từ HTTP input tới SQL/NoSQL, shell, HTML/DOM, LDAP/XPath hoặc template engine; đánh giá vì sao một data flow có hoặc không dẫn đến injection.
-5. Hiểu IAST instrument bytecode/runtime/framework theo cách nào ở mức khái niệm, không nhầm với giải pháp chỉ dùng log hoặc chỉ thu HTTP traffic.
-6. Thiết kế **test traffic có coverage** để kích hoạt các nhánh và sinks cần đo; không mặc định agent có thể nhìn thấy code path chưa chạy.
-7. Phân biệt finding có bằng chứng và false positive/false negative do sanitizer models, data-flow propagation, framework/version, reflection hoặc unsupported sinks.
-8. Bảo vệ dữ liệu và hiệu năng khi chạy IAST: privacy, secrets, sampling, test tenant, agent access, overhead, build parity và công tác vận hành.
-9. Đưa IAST vào quy trình **DevSecOps**: CI integration, triage, ownership, regression, severity, rollout và metrics.
-10. Dùng các ví dụ, sơ đồ, test harness, finding template và checklist để review một deployment IAST thực tế.
+1. Explain **IAST (Interactive Application Security Testing)** and what **data flow** means in a running application.
+2. Distinguish IAST from **SAST**, **DAST**, unit testing, fuzzing, code review, and **RASP**.
+3. Identify **sources**, **propagators**, **validators**, **sanitizers/encoders**, **sinks**, and **trust boundaries**.
+4. Interpret a taint trace from HTTP input to SQL/NoSQL, shell, HTML/DOM, LDAP/XPath, or template engines; evaluate why a data flow does or does not lead to injection.
+5. Understand conceptually how IAST instruments bytecode/runtime/frameworks, without confusing it with log-only or HTTP-traffic-capture-only solutions.
+6. Design **test traffic with coverage** to trigger the branches and sinks needing measurement; never assume an agent can see unexecuted code paths.
+7. Distinguish evidence-backed findings from false positives/false negatives caused by sanitizer models, data-flow propagation, framework/version differences, reflection, or unsupported sinks.
+8. Protect data and performance when running IAST: privacy, secrets, sampling, test tenants, agent access, overhead, build parity, and operations.
+9. Integrate IAST into **DevSecOps** workflows: CI integration, triage, ownership, regression, severity, rollout, and metrics.
+10. Use examples, diagrams, test harnesses, finding templates, and checklists to review a real IAST deployment.
 
-## 1. IAST là gì?
+## 1. What is IAST?
 
-**IAST — Interactive Application Security Testing** là phương pháp kiểm tra bảo mật ứng dụng **khi ứng dụng đang chạy và được tương tác/kiểm thử**, thường bằng cách instrument runtime, framework hoặc thư viện để quan sát luồng thực thi và dữ liệu đi tới các API nhạy cảm.
+**IAST — Interactive Application Security Testing** is a method for testing application security **while the application is running and being interacted with/tested**, usually by instrumenting the runtime, framework, or libraries to observe execution flow and data reaching sensitive APIs.
 
-Trong bối cảnh injection, IAST cố gắng trả lời:
+In the context of injection, IAST seeks to answer:
 
-> “Dữ liệu mà caller không hoàn toàn kiểm soát được có đi qua những phép biến đổi nào và cuối cùng được truyền đến một API có thể hiểu nó như lệnh, truy vấn hoặc cú pháp thực thi không?”
+> "Which transformations does caller-uncontrolled data pass through, and is it eventually passed to an API that may interpret it as commands, queries, or executable syntax?"
 
-Một IAST agent có thể nắm:
+An IAST agent can capture:
 
-- HTTP entry point hoặc nguồn dữ liệu chưa tin cậy.
-- Function/call stack và bước truyền dữ liệu.
-- Những phép nối chuỗi, parsing, decoding hoặc formatting có ảnh hưởng tới giá trị.
-- Library/API sinh query, process, HTML, template hoặc URL.
-- Bằng chứng framework có dùng **prepared/bound arguments**, encoder hay sanitizer thích hợp không.
-- File/line liên quan, test transaction và điều kiện thực thi, tùy instrumenter hỗ trợ.
+- HTTP entry points or untrusted data sources.
+- Function/call stacks and data propagation steps.
+- String concatenation, parsing, decoding, or formatting operations affecting the value.
+- Libraries/APIs generating queries, processes, HTML, templates, or URLs.
+- Evidence of whether the framework uses **prepared/bound arguments**, encoders, or appropriate sanitizers.
+- Relevant file/line, test transaction, and execution conditions, depending on instrumenter support.
 
-**IAST không nhất thiết tự động tạo dữ liệu tấn công.** Nhiều hệ thống IAST cần test suite, browser automation, API checks hoặc người kiểm thử tạo traffic để chạy code paths; IAST quan sát những đường được kích hoạt.
+**IAST does not necessarily generate attack data automatically.** Many IAST systems rely on test suites, browser automation, API checks, or testers generating traffic to exercise code paths; IAST observes the triggered paths.
 
-## 2. “Data flow” trong IAST là gì?
+## 2. What is "Data flow" in IAST?
 
-**Data flow** là hành trình một giá trị đi qua chương trình:
+**Data flow** is the journey of a value through a program:
 
 ```text
-source (dữ liệu chưa tin cậy)
-  → biến / property / parser / helper
-  → transformation hoặc sanitizer
+source (untrusted data)
+  → variable / property / parser / helper
+  → transformation or sanitizer
   → function/service/middleware
-  → sink (API có ngữ nghĩa nhạy cảm)
+  → sink (API with sensitive semantics)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 HTTP GET /search?q=...
   → request.query["q"]
   → String(q)
-  → build "SELECT ..." bằng nối chuỗi
+  → build "SELECT ..." via string concatenation
   → db.query(fullQuery)
 ```
 
-Nếu `q` đi trực tiếp vào **SQL source text**, interpreter SQL có thể xem dữ liệu đó là một phần cú pháp truy vấn. Nếu query dùng parameterized values theo API hỗ trợ, luồng dữ liệu vẫn tồn tại nhưng **không nhất thiết còn SQL injection tại sink đó**.
+If `q` goes directly into **SQL source text**, the SQL interpreter may treat that data as part of the query syntax. If the query uses parameterized values via supported APIs, the data flow still exists, yet **there is not necessarily SQL injection at that sink**.
 
-Mục tiêu IAST là có **bằng chứng runtime** cho đường từ source tới sink và nhận biết **biện pháp bảo vệ có hiệu lực trong context hay không**.
+IAST's goal is obtaining **runtime evidence** for the path from source to sink and recognizing **whether effective context-specific protection is in place**.
 
-## 3. Source, propagation, sanitizer và sink
+## 3. Source, propagation, sanitizer, and sink
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Source** | Điểm nhập dữ liệu có độ tin cậy thấp | Query params, body, headers, cookie, webhook |
-| **Taint label** | Nhãn “có thể bị caller điều khiển” | Input từ `req.query.name` |
-| **Propagation** | Truyền/copy/ghép dữ liệu tainted qua code | Assignment, concat, format, collections |
-| **Transformation** | Thay giá trị hoặc biểu diễn | URL decode, lowercase, trim, JSON parse |
-| **Validation** | Ràng buộc loại/grammar/semantic range | Allowlist enum, UUID parser |
-| **Sanitizer/encoder** | Biến đổi theo ngữ cảnh để ngăn data thành cú pháp | HTML text escaping, LDAP filter escaping |
-| **Safe API** | Tách cấu trúc lệnh khỏi dữ liệu | Prepared SQL, typed query builder |
-| **Sink** | API diễn giải giá trị trong grammar/ngữ cảnh có rủi ro | SQL engine, shell, DOM HTML, template compiler |
-| **Trust boundary** | Ranh giới giữa dữ liệu và quyền/diễn giải | HTTP→SQL, document→template, model→tool |
-| **IAST finding** | Đường nguy cơ cùng bằng chứng và điều kiện | Query value được ghép vào SQL source |
+| **Source** | Low-trust data ingestion point | Query params, body, headers, cookies, webhooks |
+| **Taint label** | Label meaning "potentially caller-controlled" | Input from `req.query.name` |
+| **Propagation** | Passing/copying/combining tainted data through code | Assignment, concat, format, collections |
+| **Transformation** | Changing value or representation | URL decode, lowercase, trim, JSON parse |
+| **Validation** | Enforcing type/grammar/semantic constraints | Enum allowlist, UUID parser |
+| **Sanitizer/encoder** | Context-specific transform preventing data from becoming syntax | HTML text escaping, LDAP filter escaping |
+| **Safe API** | Separating command structure from data | Prepared SQL, typed query builder |
+| **Sink** | API interpreting values in a risky grammar/context | SQL engine, shell, DOM HTML, template compiler |
+| **Trust boundary** | Boundary between data and privilege/interpretation | HTTP→SQL, document→template, model→tool |
+| **IAST finding** | Risk path with evidence and conditions | Query value concatenated into SQL source |
 
-**Không phải transformation nào cũng là sanitizer.** `trim()`, `lowercase()`, `String()` hoặc JSON serialization không tự chống SQL injection, XSS hay command injection.
+**Not every transformation is a sanitizer.** `trim()`, `lowercase()`, `String()`, or JSON serialization does not automatically prevent SQL injection, XSS, or command injection.
 
-## 4. Mô hình tổng quát IAST ở runtime
+## 4. General runtime IAST model
 
 ```mermaid
 flowchart TD
@@ -102,92 +102,92 @@ flowchart TD
   M[Privacy + sampling + access controls] --> H
 ```
 
-Các bước:
+Steps:
 
-1. App được chạy với các hooks/instrumentation tương thích.
-2. Test gửi request và kích hoạt routes/branches.
-3. Agent xác định hoặc gắn nhãn dữ liệu từ nguồn chưa tin cậy.
-4. Agent theo dõi propagation trong phạm vi framework/runtime được instrument.
-5. Khi dữ liệu tới sink, agent kiểm sink rule/context và các guards được biết.
-6. Engine tạo finding hoặc evidence record, kèm route và code path nếu đủ dữ liệu.
-7. Developer triage, sửa gốc, chạy lại regression.
+1. The app runs with compatible hooks/instrumentation.
+2. Tests send requests and trigger routes/branches.
+3. The agent identifies or tags data from untrusted sources.
+4. The agent tracks propagation within the instrumented framework/runtime scope.
+5. When data reaches a sink, the agent checks sink rules/context and known guards.
+6. The engine generates a finding or evidence record, including route and code path if data suffices.
+7. Developers triage, fix root causes, and rerun regressions.
 
-**Không thấy finding không chứng minh code an toàn**: có thể route chưa được chạy, agent không quan sát loại taint/sink đó, hoặc configuration không đúng.
+**Seeing no findings does not prove code is safe**: the route may not have run, the agent may not observe that taint/sink type, or configuration may be wrong.
 
-## 5. IAST khác SAST, DAST và RASP thế nào?
+## 5. How does IAST differ from SAST, DAST, and RASP?
 
-| Phương pháp | Dữ liệu chính | Điểm mạnh | Giới hạn |
+| Method | Primary data | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **SAST** | Source/bytecode, control/data-flow tĩnh | Có thể kiểm nhiều nhánh không cần chạy | Có thể thiếu runtime context, false positives |
-| **DAST** | HTTP/browser interaction từ ngoài | Thấy hành vi hệ thống deployed | Có thể khó xác định code line hoặc data propagation |
-| **IAST** | Runtime-instrumented execution khi test | Theo dấu source→sink thực; stack và framework context | Chỉ thấy đường được kích hoạt và hooks hỗ trợ |
-| **RASP** | Runtime security instrumentation khi app phục vụ traffic | Có thể phát hiện/ngăn một số hành vi trong runtime | Tính năng block/overhead tùy giải pháp; khác mục tiêu test |
-| **Fuzzing** | Sinh biến thể input vào parser/API | Khám phá edge cases | Không tự chứng minh exploitability nếu thiếu oracle |
-| **Code review** | Con người hiểu kiến trúc/semantic | Bắt business logic, authorization, unsupported paths | Tốn thời gian, phụ thuộc phạm vi và chuyên môn |
+| **SAST** | Source/bytecode, static control/data-flow | Can inspect many branches without execution | May lack runtime context; false positives |
+| **DAST** | External HTTP/browser interaction | Sees behavior of deployed system | Can struggle to pinpoint code lines or data propagation |
+| **IAST** | Runtime-instrumented execution during tests | Tracks real source→sink; stack and framework context | Only sees triggered paths and supported hooks |
+| **RASP** | Runtime security instrumentation serving live traffic | Can detect/block certain behaviors at runtime | Blocking/overhead depends on product; different goal than testing |
+| **Fuzzing** | Generating input variants into parsers/APIs | Uncovers edge cases | Cannot prove exploitability without an oracle |
+| **Code review** | Human architectural/semantic understanding | Catches business logic, authorization, unsupported paths | Time-consuming; depends on scope and expertise |
 
-**IAST có thể dùng cùng kỹ thuật instrumentation với RASP**, nhưng IAST chủ yếu phục vụ **kiểm thử/phát hiện**, còn RASP tập trung bảo vệ/giám sát trong khi app hoạt động. Sản phẩm có thể kết hợp hai chức năng; phải xem cấu hình thực.
+**IAST may share instrumentation techniques with RASP**, yet IAST primarily serves **testing/detection**, whereas RASP focuses on protection/monitoring while the app serves traffic. A product may combine both capabilities; inspect actual configuration.
 
-## 6. IAST không phải máy quét “tự hiểu mọi code”
+## 6. IAST is not a scanner that "automatically understands all code"
 
-Đôi khi có hiểu lầm: “Cài agent vào app là phát hiện mọi injection.” Không chính xác vì:
+There is sometimes a misconception: "Install the agent and it catches every injection." That is inaccurate because:
 
-- Route chưa chạy thì agent khó quan sát execution path đó.
-- Một callback/worker async có thể nằm ngoài scope agent.
-- Có thể thiếu hooks cho thư viện/driver tự viết hoặc native code.
-- Data taint có thể bị mất ở serialization, reflection, native method, subprocess hoặc external service boundary.
-- Một sink không được instrument sẽ không tạo trace phù hợp.
-- Rule/sanitizer model có thể sai với phiên bản framework hoặc context.
-- Một data flow nhìn nguy hiểm nhưng actually safe vì allowlist/type/permission mà agent không hiểu.
-- Một data flow chưa từng bị attacker kiểm soát nhưng agent gắn nhãn quá rộng.
-- Chỉ thấy tainted input đến sink không đồng nghĩa payload đã thực sự thực thi.
+- Unexecuted routes are difficult for the agent to observe.
+- Async callbacks/workers may sit outside agent scope.
+- Hooks may be missing for custom libraries/drivers or native code.
+- Data taint can be lost across serialization, reflection, native methods, subprocesses, or external service boundaries.
+- An uninstrumented sink will not produce an appropriate trace.
+- Rule/sanitizer models may be wrong for a framework version or context.
+- A data flow looks dangerous yet is actually safe due to allowlists/types/permissions the agent does not understand.
+- A data flow was never attacker-controlled yet the agent tagged too broadly.
+- Simply seeing tainted input reach a sink does not mean a payload actually executed.
 
-**IAST là một nguồn bằng chứng mạnh, không là bằng chứng hoàn tất coverage.** Kết hợp source review, SAST, DAST, tests và threat modeling.
+**IAST is a strong source of evidence, not proof of complete coverage.** Combine source review, SAST, DAST, tests, and threat modeling.
 
-## 7. Bốn câu hỏi của một finding IAST có chất lượng
+## 7. Four questions for a quality IAST finding
 
-Với bất kỳ finding nào, hỏi:
+For any finding, ask:
 
-1. **Source:** Attacker/user bên ngoài có thể kiểm soát giá trị nào, trong điều kiện quyền nào?
-2. **Path:** Giá trị đi qua transformations và functions nào tới sink?
-3. **Sink:** Interpreter nào nhận nó, ở **đúng ngữ cảnh** gì (SQL value, SQL identifier, shell argv, HTML text, JS source...)?
-4. **Control:** Validation, safe API, encoding hoặc authorization nào đã được áp, có đúng tại sink không?
+1. **Source:** Which value can an external attacker/user control, and under what privilege conditions?
+2. **Path:** Through which transformations and functions does the value pass to the sink?
+3. **Sink:** Which interpreter receives it, and in **what exact context** (SQL value, SQL identifier, shell argv, HTML text, JS source...)?
+4. **Control:** Which validation, safe API, encoding, or authorization was applied, and does it match the sink?
 
-Sau đó mới đánh giá:
+Only then assess:
 
-- **Reachability:** Route/branch có chạy thật trong triển khai?
-- **Impact:** Có thể đổi câu truy vấn, thực thi code, XSS, SSRF hay chỉ lỗi parser?
-- **Privilege:** Cần role đặc biệt hay public?
-- **Exploitability:** Có test tái hiện với dữ liệu giả, không gây hại?
-- **Mitigation:** Framework/version có escape/bind đúng không?
-- **Scope:** Single tenant hay cross-tenant, read-only hay write?
+- **Reachability:** Does the route/branch actually run in deployment?
+- **Impact:** Can it alter queries, execute code, cause XSS, SSRF, or just a parser error?
+- **Privilege:** Requires a special role or public?
+- **Exploitability:** Is there a reproducible test with harmless synthetic data?
+- **Mitigation:** Does the framework/version escape/bind properly?
+- **Scope:** Single-tenant or cross-tenant, read-only or write?
 
-**Không kết luận “Critical SQLi” chỉ từ một tainted parameter xuất hiện trong query log.**
+**Never conclude "Critical SQLi" solely from a tainted parameter appearing in a query log.**
 
-## 8. Request sources phổ biến trong ứng dụng web
+## 8. Common request sources in web applications
 
-Nguồn được gắn taint có thể bao gồm:
+Tagged sources can include:
 
-| Source | Ví dụ | Lưu ý |
+| Source | Example | Note |
 | --- | --- | --- |
-| Query | `req.query.q` | Array/object coercion khác nhau theo parser |
-| Route/path params | `req.params.id` | Có thể đã URL-decoded |
+| Query | `req.query.q` | Array/object coercion varies by parser |
+| Route/path params | `req.params.id` | May already be URL-decoded |
 | Body JSON/form | `req.body.filter` | Nested object/operator risk |
-| Cookies | `Cookie: theme=...` | Cookie tự khai được nếu không cryptographically protected |
-| Headers | `User-Agent`, `Referer` | Client hoàn toàn có thể tùy biến |
-| Upload metadata | Original filename, content type | Không dùng filename làm storage key |
-| Upload content | Text/XML/CSV/ZIP/PDF | Parser, path và stored injection |
-| Webhooks | External JSON/XML | Signature xác minh nguồn, không biến nội dung thành policy |
+| Cookies | `Cookie: theme=...` | Self-editable if not cryptographically protected |
+| Headers | `User-Agent`, `Referer` | Fully customizable by client |
+| Upload metadata | Original filename, content type | Never use filename as storage key |
+| Upload content | Text/XML/CSV/ZIP/PDF | Parser, path, and stored injection |
+| Webhooks | External JSON/XML | Signature verifies origin, does not turn content into policy |
 | GraphQL variables | `variables.search` | Query/resolver context |
-| WebSocket/SSE | Event fields | Stateful flow, nhiều requests/messages |
-| Environment/config | Deployment data | Có nguồn kiểm soát riêng, không mặc định user-tainted |
-| Database value | Text do user từng lưu | Second-order/stored injection |
+| WebSocket/SSE | Event fields | Stateful flow, multiple requests/messages |
+| Environment/config | Deployment data | Separate control source, not user-tainted by default |
+| Database value | Text previously saved by user | Second-order/stored injection |
 | Tool/API response | HTTP body, stderr | Downstream taint/trust semantics |
 
-Một số IAST agents tập trung taint **HTTP ingress**, không tự theo dõi mọi database/external input. Review coverage/configuration cụ thể trước khi diễn giải số liệu.
+Some IAST agents focus taint on **HTTP ingress**, without automatically tracking every database/external input. Review exact coverage/configuration before interpreting metrics.
 
-## 9. Taint propagation trong string operations
+## 9. Taint propagation in string operations
 
-Ví dụ:
+Example:
 
 ```javascript
 const input = String(req.query.q ?? "");
@@ -195,60 +195,60 @@ const trimmed = input.trim();
 const label = "Search for: " + trimmed;
 ```
 
-Dù có `String`, `trim` và nối với constant text, dữ liệu chưa tin cậy vẫn nằm trong `label`.
+Despite `String`, `trim`, and concatenation with constant text, untrusted data remains inside `label`.
 
-Các propagation operations cần chú ý:
+Propagation operations to watch:
 
-- Copy/assignment, return value.
+- Copy/assignment, return values.
 - String concat, interpolation, formatting.
 - `substring`, `split`, `join`, regex replace.
-- Collections/maps/objects và destructuring.
+- Collections/maps/objects and destructuring.
 - JSON parse/stringify, XML parsing.
-- URL encoding/decoding và Unicode normalization.
-- Promise/callback/async context.
-- Templating helper, serializer, ORM query builder.
-- Conversion qua bytes và character encodings.
-- Queue, file, cache hoặc database round-trip.
+- URL encoding/decoding and Unicode normalization.
+- Promise/callback/async contexts.
+- Templating helpers, serializers, ORM query builders.
+- Conversions across bytes and character encodings.
+- Queue, file, cache, or database round-trips.
 
-**Taint tracking phải dựa vào implementation của agent**, không suy rằng mọi biến thể trên đều được instrument. Khi thiếu support, có thể thấy trace bị đứt mà input vẫn chưa an toàn.
+**Taint tracking depends on the agent's implementation**; do not infer all of the above variants are instrumented. When support is missing, traces may break while input remains unsafe.
 
-## 10. Sanitizer không phải “xóa mọi taint”
+## 10. Sanitizers do not "erase all taint"
 
-Tùy mục tiêu, một encoder có thể làm value an toàn cho **một sink cụ thể**:
+Depending on the goal, an encoder can make a value safe for **one specific sink**:
 
-- HTML text encoder bảo vệ text node.
-- HTML quoted-attribute encoder bảo vệ attribute value, nhưng URL attributes còn cần policy.
-- SQL bound value bảo vệ SQL **value** context, không bind table/column names.
-- LDAP filter escaping khác LDAP DN escaping.
-- URL encoder giúp đúng URI component grammar, không cho quyền fetch URL tùy ý.
-- Regex validation có thể ràng buộc input grammar, không mặc định bảo vệ shell/SQL.
-- JSON string escaping không bảo đảm an toàn khi nhúng vào HTML `<script>`.
+- An HTML text encoder protects text nodes.
+- An HTML quoted-attribute encoder protects attribute values, yet URL attributes still need policy.
+- A SQL bound value protects SQL **value** context, not table/column names.
+- LDAP filter escaping differs from LDAP DN escaping.
+- A URL encoder satisfies URI component grammar, without granting permission to fetch arbitrary URLs.
+- Regex validation constrains input grammar, without automatically protecting shell/SQL.
+- JSON string escaping does not guarantee safety when embedded inside HTML `<script>`.
 
-Không nên để IAST rule gắn `sanitizeAll()` là “safe” cho mọi sink.
+Do not let IAST rules mark `sanitizeAll()` as "safe" for every sink.
 
-### Cặp sink đối lập
+### Contrasting sink pairs
 
 ```text
 input = "<b>hello</b>"
 
 HTML text:
-  escapeHTMLText(input) -> hiển thị text an toàn
+  escapeHTMLText(input) -> displays text safely
 
 JavaScript source:
-  escapeHTMLText(input) -> không phải một JS source encoder
+  escapeHTMLText(input) -> not a JS source encoder
 
 SQL value:
   preparedQuery("... WHERE name = ?", [input])
-  -> dữ liệu không thành SQL grammar
+  -> data does not become SQL grammar
 ```
 
-**An toàn được chứng minh theo context và API thực**, không theo tên một helper.
+**Safety is proven by context and the actual API**, not by a helper's name.
 
-## 11. Trust boundary phải được xác định bằng nghiệp vụ
+## 11. Trust boundaries must be defined by business logic
 
-Một biến chưa hẳn untrusted chỉ vì nó từng đến từ request, và một biến không hẳn trusted chỉ vì lấy từ DB.
+A variable is not automatically untrusted just because it came from a request, nor automatically trusted just because it was fetched from a DB.
 
-Ví dụ:
+Example:
 
 ```text
 request.sort = "newest"
@@ -257,9 +257,9 @@ request.sort = "newest"
   → build ORDER BY created_at
 ```
 
-Ở đây chuỗi identifier được chọn từ constant allowlist do developer sở hữu.
+Here the identifier string is chosen from a developer-owned constant allowlist.
 
-Ngược lại:
+Conversely:
 
 ```text
 DB.comment = "<untrusted text originally supplied by user>"
@@ -267,63 +267,63 @@ DB.comment = "<untrusted text originally supplied by user>"
   → raw HTML concatenation
 ```
 
-Dù dữ liệu đến từ DB, nó vẫn chưa được tin để làm HTML source.
+Even though the data comes from the DB, it is still untrusted to serve as HTML source.
 
-IAST có thể không biết origin lâu dài của database value nếu taint labels không vượt persistence boundary. **Đừng coi absence of taint là proof of trust**.
+IAST may not know the long-term origin of a database value if taint labels do not cross persistence boundaries. **Never treat absence of taint as proof of trust.**
 
-## 12. Runtime evidence và source trace không phải một thứ
+## 12. Runtime evidence and source traces are not the same thing
 
-Một trace có thể có nhiều mức chi tiết:
+A trace can have multiple levels of detail:
 
-| Mức | Bằng chứng | Diễn giải |
+| Level | Evidence | Interpretation |
 | --- | --- | --- |
-| Source observed | HTTP value nhận từ `q` | Input có thể đã vào app |
-| Tainted call observed | `db.query` nhận string liên quan `q` | Data flow khả nghi |
-| Query structure observed | Raw SQL text chứa user-derived fragment | Nguy cơ SQL source injection |
-| Safe binding observed | `db.execute(sql, [value])` | Value có thể đã được bound an toàn |
-| Policy observed | URL host allowlist/AuthZ check | Có control, phải xác minh semantics |
-| Runtime effect observed | DOM node mới, query altered, process spawned | Bằng chứng mạnh hơn về impact |
-| Protected outcome | Operation denied/exception safe | Control có thể đã hoạt động |
+| Source observed | HTTP value received from `q` | Input may have entered app |
+| Tainted call observed | `db.query` receives string related to `q` | Suspicious data flow |
+| Query structure observed | Raw SQL text contains user-derived fragment | Risk of SQL source injection |
+| Safe binding observed | `db.execute(sql, [value])` | Value may have been safely bound |
+| Policy observed | URL host allowlist/AuthZ check | Control exists; must verify semantics |
+| Runtime effect observed | New DOM node, altered query, spawned process | Stronger evidence of impact |
+| Protected outcome | Operation denied/safe exception | Control may have worked |
 
-Không nhất thiết IAST vendor nào cũng ghi tất cả các mức. Điều quan trọng là **triage dựa trên evidence thật**, không lấp chỗ trống bằng giả thuyết.
+Not every IAST vendor records all levels. What matters is **triaging based on real evidence**, not filling gaps with hypotheses.
 
-## 13. Khi nào finding là actionable?
+## 13. When is a finding actionable?
 
-Một finding nên dẫn tới sửa code nếu có:
+A finding should lead to a code fix if it has:
 
-- Endpoint/source cụ thể.
-- Call stack hoặc file/function sink.
-- Cơ chế data enters interpreter.
+- Specific endpoint/source.
+- Call stack or sink file/function.
+- Mechanism by which data enters the interpreter.
 - Missing/ineffective guard.
-- Reproducer trong môi trường test.
-- Root cause fix được đề xuất.
-- Severity có cơ sở từ impact và privileges.
-- Owner của route/component.
-- Test bảo vệ regression sau khi sửa.
+- Reproducer in a test environment.
+- Proposed root-cause fix.
+- Severity grounded in impact and privileges.
+- Route/component owner.
+- Regression test protecting after the fix.
 
-Một cảnh báo chỉ ghi “Untrusted input used” không đủ để phân loại injection; đó có thể là **candidate cần điều tra**, không phải lỗ hổng confirmed.
+An alert saying only "Untrusted input used" is insufficient to classify injection; it may be a **candidate needing investigation**, not a confirmed vulnerability.
 
-## 14. Các phép đo cần ghi khi chạy IAST
+## 14. Metrics to record when running IAST
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- Số routes/endpoints đã được test **có instrument**.
-- Tỷ lệ test cases kích hoạt thành công entry points mục tiêu.
-- Số unique sensitive sink callsites được quan sát.
-- Số findings mới, reopened, fixed, accepted risks.
-- Số findings có source→sink trace và code ownership.
+- Number of tested routes/endpoints **with instrumentation**.
+- Ratio of test cases successfully exercising target entry points.
+- Number of unique sensitive sink callsites observed.
+- Counts of new, reopened, fixed, and accepted-risk findings.
+- Number of findings with source→sink traces and code ownership.
 - Time to triage/fix, change failure rate.
-- False positive rate theo rule/runtime version.
+- False-positive rate by rule/runtime version.
 - Agent overhead (CPU, memory, latency), crash/compatibility issues.
-- Số unsupported sinks/libraries được ghi nhận.
-- Phân bố test contexts theo AuthN/roles/tenants.
-- Tỷ lệ regression tests pass trước và sau patch.
+- Number of unsupported sinks/libraries noted.
+- Distribution of test contexts across AuthN/roles/tenants.
+- Pass rate of regression tests before and after patches.
 
-Không nên coi **số lượng requests**, **số MB trace** hoặc **không có findings** là coverage bảo mật đầy đủ. Sử dụng nhiều metrics và ghi rõ denominator.
+Do not treat **request count**, **MB of traces**, or **zero findings** as complete security coverage. Use multiple metrics and state the denominator clearly.
 
-## 15. IAST data flow là một lát cắt của DevSecOps
+## 15. IAST data flow is one slice of DevSecOps
 
-Một pipeline mẫu:
+Sample pipeline:
 
 ```mermaid
 flowchart LR
@@ -341,14 +341,14 @@ flowchart LR
   K --> A
 ```
 
-IAST phù hợp tại nơi ứng dụng **đang chạy với test traffic kiểm soát được**. Nếu chỉ cài agent trong build artifact nhưng không thực thi tests, coverage thường rất hạn chế.
+IAST fits where the application **is running under controlled test traffic**. Installing an agent into a build artifact without executing tests yields very limited coverage.
 
-## 16. SQL injection: nhìn rõ giá trị được ghép vào query hay bind thành tham số
+## 16. SQL injection: clearly distinguishing concatenated query values vs bound parameters
 
-Với một endpoint tìm kiếm:
+For a search endpoint:
 
 ```javascript
-// KHÔNG AN TOÀN: q được dùng để tạo SQL source text.
+// UNSAFE: q is used to build SQL source text.
 app.get("/search", async (req, res) => {
   const q = String(req.query.q ?? "");
   const rows = await db.unsafeQuery(
@@ -358,7 +358,7 @@ app.get("/search", async (req, res) => {
 });
 ```
 
-Dữ liệu truyền:
+Data flow:
 
 ```text
 HTTP query.q
@@ -367,9 +367,9 @@ HTTP query.q
   → db.unsafeQuery(fullStatement)
 ```
 
-Điểm IAST cần nhận ra: **một phần của SQL statement text được xây từ nguồn chưa tin cậy**.
+What IAST must recognize: **part of the SQL statement text is built from an untrusted source**.
 
-Cách sửa:
+Fix:
 
 ```javascript
 app.get("/search", async (req, res) => {
@@ -382,15 +382,15 @@ app.get("/search", async (req, res) => {
 });
 ```
 
-**Placeholder syntax thay đổi theo driver** (ví dụ PostgreSQL thường `$1`, thư viện MySQL/SQLite có cách khác). Ví dụ này chỉ minh họa prepared/bound values; cần dùng API của adapter thật.
+**Placeholder syntax varies by driver** (for example PostgreSQL typically uses `$1`, MySQL/SQLite libraries differ). This example only illustrates prepared/bound values; use the real adapter's API.
 
-### Quan sát ở IAST
+### Observation in IAST
 
-Một trace “q đến database” **không đủ để báo lỗi**. Value vẫn đến database trong trường hợp parameter binding an toàn. Agent phải phân biệt **query structure** với **bound parameters** hoặc reviewer kiểm code/query telemetry.
+A trace "q reaches the database" **is not enough to flag a bug**. Values still reach the database in safe parameter binding. The agent must distinguish **query structure** from **bound parameters**, or the reviewer must inspect code/query telemetry.
 
-## 17. Dynamic SQL structure: khi giá trị không thể bind identifier
+## 17. Dynamic SQL structure: when values cannot bind identifiers
 
-Một sorting endpoint:
+A sorting endpoint:
 
 ```javascript
 const sort = String(req.query.sort ?? "recent");
@@ -398,9 +398,9 @@ const sql = "SELECT id FROM items ORDER BY " + sort;
 await db.query(sql);
 ```
 
-Raw user input quyết định SQL identifier/expression. Một prepared statement **không thường bind table/column/keyword name như value**.
+Raw user input dictates the SQL identifier/expression. A prepared statement **cannot normally bind table/column/keyword names like values**.
 
-Cách dùng mapping constant:
+Using a constant mapping:
 
 ```javascript
 const SORT_COLUMNS = new Map([
@@ -417,45 +417,45 @@ const rows = await db.query(
 );
 ```
 
-Ở đây statement source vẫn có string concatenation nhưng `column` chỉ lấy từ constant allowlist. IAST có thể báo cảnh báo nếu mô hình propagation không hiểu lựa chọn trusted constant, và reviewer cần **đọc code trước khi kết luận**.
+Here statement source still uses string concatenation, yet `column` comes strictly from a constant allowlist. IAST may raise an alert if the propagation model does not understand trusted constant selection, so reviewers must **read the code before concluding**.
 
-**Đánh giá tính an toàn bằng tập giá trị có thể tới sink**, không chỉ có dấu `+` hay không.
+**Judge safety by the set of values that can reach the sink**, not merely whether `+` is present.
 
-## 18. SQL/ORM: query builder vẫn có raw escape hatch
+## 18. SQL/ORM: query builders still have raw escape hatches
 
-ORM và query builders có thể giúp parameterization nhưng nhiều thư viện có API raw:
+ORMs and query builders help with parameterization, yet many libraries expose raw APIs:
 
 ```text
-repository.findByName(name)             → thường bind value
-query.where("name = ?", [name])         → dùng placeholder nếu đúng driver
-query.orderByRaw(userSort)              → cần review
-query.raw("... " + requestValue)        → cần review
+repository.findByName(name)             → typically binds value
+query.where("name = ?", [name])         → uses placeholder if right driver
+query.orderByRaw(userSort)              → needs review
+query.raw("... " + requestValue)        → needs review
 ```
 
-Các câu hỏi IAST/code review:
+IAST/code review questions:
 
-- Value có được đưa vào bind parameter array/typed API không?
-- Raw fragments có nhận request/body/filter config chưa tin cậy không?
-- Một query template được cache hoặc sinh từ file/document do user thay đổi không?
-- Bulk update/delete có tenant/AuthZ scope không?
-- Error messages có lộ raw query/bind values ra HTTP/log viewer?
-- Driver wrapper/custom function có được agent instrument không?
-- Transpiled or generated code có ảnh hưởng source map/stack của finding?
+- Are values placed into a bind parameter array/typed API?
+- Do raw fragments accept untrusted request/body/filter config?
+- Is a query template cached or generated from user-modifiable files/documents?
+- Do bulk updates/deletes carry tenant/AuthZ scoping?
+- Do error messages leak raw queries/bind values to HTTP/log viewers?
+- Are driver wrappers/custom functions instrumented by the agent?
+- Does transpiled or generated code affect source maps/stacks in findings?
 
-**Không coi tất cả ORM data flow là safe**; nhưng cũng không gắn tất cả query builder calls là SQL injection.
+**Do not treat all ORM data flows as safe**; equally, do not flag all query builder calls as SQL injection.
 
-## 19. NoSQL injection: data object có thể đổi vai trò thành operator
+## 19. NoSQL injection: data objects can switch roles into operators
 
-Một API nhận JSON body:
+An API receiving a JSON body:
 
 ```javascript
-// KHÔNG NÊN: truyền thẳng object chưa kiểm schema vào query.
+// DO NOT: pass an unvalidated schema object straight into the query.
 const account = await users.findOne(req.body.filter);
 ```
 
-Tainted value ở đây không nhất thiết là **string**; có thể là object có key/operator mà query engine diễn giải.
+Here the tainted value is not necessarily a **string**; it can be an object with keys/operators interpreted by the query engine.
 
-Một thiết kế explicit:
+An explicit design:
 
 ```javascript
 const input = req.body;
@@ -472,24 +472,24 @@ const account = await users.findOne({
 
 ### IAST data-flow nuance
 
-Agent phải có **structural taint model** cho objects và Mongo/NoSQL driver APIs; chỉ theo dõi strings có thể bỏ lọt operator/key injection. Reviewer cần kiểm:
+The agent needs a **structural taint model** for objects and Mongo/NoSQL driver APIs; tracking only strings can miss operator/key injection. Reviewers must verify:
 
-- User có kiểm soát query **shape** không?
-- Có schema strict và từ chối unknown fields không?
-- Có tập operators/filters được phép nếu nghiệp vụ cần tìm kiếm động không?
-- Có object-level access scope không?
+- Can the user control query **shape**?
+- Is there a strict schema rejecting unknown fields?
+- Is there a permitted set of operators/filters if dynamic search is required by business logic?
+- Is object-level access scoping enforced?
 
-Input schema và AuthZ là hai control khác nhau. Một username hợp lệ về regex vẫn có thể thuộc tài khoản ngoài quyền.
+Input schema and AuthZ are two distinct controls. A regex-valid username can still belong to an unauthorized account.
 
-## 20. OS command injection: shell source khác argv arguments
+## 20. OS command injection: shell source vs argv arguments
 
-Một đường nguy hiểm:
+A dangerous path:
 
 ```python
 import subprocess
 
 def list_files(user_pattern: str):
-    # KHÔNG AN TOÀN: ghép dữ liệu vào shell command source.
+    # UNSAFE: concatenating data into shell command source.
     return subprocess.check_output(
         "some-tool --find " + user_pattern,
         shell=True,
@@ -497,9 +497,9 @@ def list_files(user_pattern: str):
     )
 ```
 
-IAST cần phân biệt `shell=True`/shell command string với typed process runner.
+IAST must distinguish `shell=True`/shell command strings from typed process runners.
 
-Hướng thiết kế tốt:
+Good design direction:
 
 ```python
 import subprocess
@@ -526,66 +526,66 @@ def run_report(preset: str) -> str:
     return result.stdout[:2048]
 ```
 
-**Lưu ý:** Executable/path trong ví dụ là môi trường giả định, cần tồn tại và được phép thực thi khi chạy integration test. `shell=False` làm giảm shell injection nhưng **không tự chống argument injection** nếu argv cho user chọn flags, không chống path traversal/TOCTOU và không cấp quyền chạy command. Vì vậy dùng constant allowlist, working directory và sandbox.
+**Note:** Executable/path in the example is an assumed environment, which must exist and be executable during integration tests. `shell=False` reduces shell injection, yet **does not automatically prevent argument injection** if argv lets users choose flags, does not prevent path traversal/TOCTOU, and does not grant permission to run the command. Hence use constant allowlists, working directories, and sandboxes.
 
-Một IAST agent cần biết process API và loại arguments; “taint đến `subprocess.run`” không tự là lỗi nếu taint nằm trong một filename data argument được xử lý an toàn theo contract.
+An IAST agent must understand the process API and argument types; "taint reaches `subprocess.run`" is not automatically a bug if taint is in a filename data argument handled safely per contract.
 
-## 21. LDAP injection: filter context và DN context khác nhau
+## 21. LDAP injection: filter context and DN context differ
 
-Một filter builder sai:
+A flawed filter builder:
 
 ```text
 (&(objectClass=person)(uid=<raw-user-input>))
 ```
 
-Nếu raw value chèn vào grammar của LDAP filter, có rủi ro thay đổi query semantics.
+If raw values inject into LDAP filter grammar, there is risk of altering query semantics.
 
-IAST cần quan sát:
+IAST needs to observe:
 
-- Input user đến filter source hay bound/escaped value?
-- API có phân biệt **LDAP filter** (RFC 4515) và **DN** (RFC 4514) không?
-- User có thể thay base DN, attributes, search scope hoặc filter structure không?
-- Escape có diễn ra **đúng context và đúng thứ tự** không?
-- Backend authorization/least privilege có giới hạn dữ liệu search được không?
+- Does user input reach the filter source or a bound/escaped value?
+- Does the API distinguish **LDAP filters** (RFC 4515) from **DNs** (RFC 4514)?
+- Can users change base DN, attributes, search scope, or filter structure?
+- Does escaping happen in the **right context and right order**?
+- Does backend authorization/least privilege restrict searchable data?
 
-**Không đánh đồng LDAP escaping với HTML escaping**, và không tự viết escaping bằng replace một vài ký tự.
+**Never equate LDAP escaping with HTML escaping**, and do not hand-roll escaping by replacing a few characters.
 
-Một IAST product có thể thiếu hook cho client LDAP chuyên biệt; ghi limitation và thêm unit/integration tests cho LDAP query builder.
+An IAST product may lack hooks for specialized LDAP clients; document the limitation and add unit/integration tests for the LDAP query builder.
 
-## 22. XPath/XQuery injection: expression source phải tách khỏi dữ liệu
+## 22. XPath/XQuery injection: expression source must stay separate from data
 
-Tương tự SQL, XPath/XQuery cho phép expressions có cấu trúc:
+Like SQL, XPath/XQuery supports structured expressions:
 
 ```text
 //user[name = <unsafe-expression-construction>]
 ```
 
-Nếu application nối chuỗi chưa tin cậy thành biểu thức, parser có thể diễn giải cú pháp ngoài ý định. Hướng vững hơn:
+If the application concatenates untrusted strings into expressions, the parser can interpret unintended syntax. Stronger approach:
 
-- Parameter/variable binding nếu XPath engine hỗ trợ.
-- Fixed expression source do developer sở hữu.
-- Allowlist path/query structure khi cần dynamic selection.
-- XML parser được cấu hình chống XXE.
-- Chặn input độ sâu/kích thước vượt cap.
-- Kiểm document/resource authorization sau truy vấn.
+- Parameter/variable binding if supported by the XPath engine.
+- Fixed developer-owned expression source.
+- Allowlisted path/query structures when dynamic selection is needed.
+- XML parser configured against XXE.
+- Reject inputs exceeding depth/size caps.
+- Verify document/resource authorization after the query.
 
-**IAST có thể bắt được data flow tới API compile/evaluate expression**, nhưng phải biết framework XPath cụ thể và loại value có được bind hay ghép source.
+**IAST can catch data flow to expression compile/evaluate APIs**, provided it knows the specific XPath framework and whether values are bound or concatenated into source.
 
-## 23. Template injection: data trở thành template source
+## 23. Template injection: data becoming template source
 
-Một đường rủi ro:
+A risky path:
 
 ```python
-# KHÔNG AN TOÀN khi raw_content do user kiểm soát:
+# UNSAFE when raw_content is user-controlled:
 template = template_engine.from_string(
     "<h2>" + raw_content + "</h2>"
 )
 return template.render(context)
 ```
 
-Nếu engine biên dịch source này, user data có thể được hiểu như template syntax.
+If the engine compiles this source, user data can be interpreted as template syntax.
 
-Tách source và data:
+Separate source and data:
 
 ```python
 # Trusted template source:
@@ -593,30 +593,30 @@ template = template_engine.get_template("preview.html")
 return template.render({"content": raw_content})
 ```
 
-Dù vậy, HTML autoescape phải bật đúng context; `|safe`/raw HTML escape hatch có thể gây XSS.
+Even then, HTML autoescape must be enabled for the right context; `|safe`/raw HTML escape hatches can still cause XSS.
 
-IAST cần theo dấu:
+IAST needs to trace:
 
-- `raw_content` đến template compile API hay chỉ tới context binding?
-- Template engine có sandbox/allowlist nếu ứng dụng cho phép user-authored templates không?
-- Helper functions, object capabilities, filesystem/network có bị expose không?
-- Có bypass tương tự `render_template_string`/`evaluate` không?
-- Output được browser parse như HTML/JS/CSS ở đâu?
+- Does `raw_content` reach a template compile API or only context binding?
+- Does the template engine have sandbox/allowlists if the app allows user-authored templates?
+- Are helper functions, object capabilities, filesystem/network exposed?
+- Are there equivalent bypasses like `render_template_string`/`evaluate`?
+- Where is output parsed by the browser as HTML/JS/CSS?
 
-**Template source an toàn không bảo đảm output ở mọi context đều được encode đúng.**
+**A safe template source does not guarantee output is properly encoded across every context.**
 
-## 24. Reflected XSS: sink HTML phải được đánh giá tại output context
+## 24. Reflected XSS: HTML sinks must be evaluated at the output context
 
 Server code:
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 res.type("html").send(
   "<p>Search: " + String(req.query.q ?? "") + "</p>"
 );
 ```
 
-Dòng dữ liệu:
+Data flow:
 
 ```text
 req.query.q
@@ -626,34 +626,34 @@ req.query.q
   → browser HTML parser
 ```
 
-Fix bằng template engine autoescape hoặc client `textContent`; với HTML output, phải encode theo **HTML text/quoted attribute context**. Không dùng generic encoding chung cho JS source/URL/CSS.
+Fix via template engine autoescape or client `textContent`; for HTML output, encode for **HTML text/quoted attribute contexts**. Do not apply a generic encoding across JS source/URL/CSS.
 
 ### IAST limitation
 
-Agent trong server có thể quan sát `res.send` nhưng **không nhất thiết thấy browser DOM execution**. Một trace server-side giúp tìm reflected output risk; browser automation/DAST có thể xác minh DOM và CSP/browser behavior.
+A server-side agent can observe `res.send` yet **does not necessarily see browser DOM execution**. A server-side trace helps locate reflected output risk; browser automation/DAST can verify DOM and CSP/browser behavior.
 
-**HTTP response chứa input chưa đủ kết luận XSS** nếu output là JSON/plain text hay được escape theo đúng context.
+**An HTTP response containing input is insufficient to conclude XSS** if output is JSON/plain text or properly escaped for context.
 
-## 25. DOM XSS: phía client có thể nằm ngoài IAST server-agent
+## 25. DOM XSS: client-side paths may sit outside server IAST agents
 
-Một frontend:
+A frontend:
 
 ```javascript
 const q = new URLSearchParams(location.search).get("q") ?? "";
 document.querySelector("#results").innerHTML = q;
 ```
 
-Source và sink đều ở browser. Nếu IAST chỉ instrument Java/JVM hoặc Node backend, **luồng này có thể hoàn toàn vô hình với agent**.
+Both source and sink live in the browser. If IAST only instruments Java/JVM or Node backends, **this flow can be completely invisible to the agent**.
 
-Phòng vệ:
+Defense:
 
 ```javascript
 document.querySelector("#results").textContent = q;
 ```
 
-Với URL attributes, kiểm scheme/destination; với rich HTML, sanitizer có allowlist và DOM tests. Để đo DOM XSS, cần browser-focused scanning/DOM taint instrumentation hoặc tests; IAST vendor có thể có phần hỗ trợ frontend, nhưng không mặc định.
+For URL attributes, check scheme/destination; for rich HTML, use an allowlisted sanitizer and DOM tests. To measure DOM XSS, browser-focused scanning/DOM taint instrumentation or tests are needed; an IAST vendor may have partial frontend support, so never assume it.
 
-## 26. Stored XSS và second-order injection: taint có thể đứt ở DB
+## 26. Stored XSS and second-order injection: taint can break at the DB
 
 ```mermaid
 flowchart LR
@@ -666,30 +666,30 @@ flowchart LR
   F -->|Raw HTML| H[Potential stored XSS]
 ```
 
-Nếu IAST gắn taint ở `POST` rồi kết thúc request, taint label có thể **không tồn tại** khi `GET` ở request khác đọc DB record. Đây là giới hạn phổ biến nếu agent không hỗ trợ propagation qua storage/database.
+If IAST tags taint on `POST` and ends with the request, the taint label may **not exist** when `GET` in a separate request reads the DB record. This is a common limitation when an agent does not support propagation across storage/databases.
 
-Cách bổ sung:
+How to supplement:
 
-1. Dùng test fixtures lưu markup-like data giả.
-2. Gọi route reader/admin view trong isolated test tenant.
-3. Quan sát data được đưa vào HTML/raw DOM sink hay text binding.
-4. Dùng browser DOM assertion, không chỉ server response string.
-5. Review provenance của DB fields từ user input.
-6. Cân nhắc cấu hình persistence taint nếu product hỗ trợ, nhưng có privacy/overhead implications.
+1. Use test fixtures storing synthetic markup-like data.
+2. Call the reader/admin view route in an isolated test tenant.
+3. Observe whether data enters an HTML/raw DOM sink or text binding.
+4. Use browser DOM assertions, not just server response strings.
+5. Review provenance of DB fields originating from user input.
+6. Consider enabling persistence taint if supported by the product, mindful of privacy/overhead implications.
 
-**Stored input không tự thành trusted chỉ vì đã nằm trong database.**
+**Stored input does not become trusted merely because it sits in a database.**
 
-## 27. Path traversal và filename: sink là filesystem API
+## 27. Path traversal and filenames: sink is the filesystem API
 
-Sources thường gặp:
+Common sources:
 
 - Uploaded `originalFilename`.
-- URL/path parameter.
-- Archive entry name.
-- User-selected export path.
-- Client-supplied object key.
+- URL/path parameters.
+- Archive entry names.
+- User-selected export paths.
+- Client-supplied object keys.
 
-Một rủi ro:
+A risk:
 
 ```python
 from pathlib import Path
@@ -697,84 +697,84 @@ from pathlib import Path
 BASE = Path("/srv/private-uploads")
 
 def unsafe_open(name: str):
-    # KHÔNG AN TOÀN: raw name có thể điều khiển path.
+    # UNSAFE: raw name can control path.
     return (BASE / name).read_bytes()
 ```
 
-Biện pháp vững hơn:
+Stronger measures:
 
-- Sinh opaque storage key từ server; tách original filename làm metadata.
-- Authorize file ID/resource theo principal/tenant.
-- Dùng filesystem APIs hỗ trợ directory handle/symlink/race protection.
-- Không chỉ kiểm `startswith` trên chuỗi.
-- Validate canonical/normalized path theo platform và API thật.
-- Không tự percent-decode nhiều lần sau path validation.
-- Giới hạn kích thước file, zip extraction depth và output root.
+- Generate opaque storage keys server-side; keep original filename as metadata.
+- Authorize file ID/resource per principal/tenant.
+- Use filesystem APIs supporting directory handles/symlink/race protection.
+- Never rely solely on string `startswith` checks.
+- Validate canonical/normalized paths per platform and real API.
+- Never percent-decode multiple times after path validation.
+- Bound file sizes, zip extraction depth, and output root.
 
-IAST agent cần instrument filesystem APIs, không suy mọi tainted filename đã tạo path traversal exploit; xem root containment và AuthZ.
+IAST agents must instrument filesystem APIs without inferring every tainted filename is a path traversal exploit; verify root containment and AuthZ.
 
-## 28. SSRF và URL-based sinks: parsing, DNS và redirects
+## 28. SSRF and URL-based sinks: parsing, DNS, and redirects
 
-Một ứng dụng nhận URL rồi gọi HTTP client:
+An application accepts a URL and calls an HTTP client:
 
 ```javascript
-// CẦN REVIEW: raw user URL được dùng trong outbound fetch.
+// NEEDS REVIEW: raw user URL used in outbound fetch.
 const response = await fetch(req.body.url);
 ```
 
-Rủi ro không chỉ là cú pháp URL. Phải xác minh:
+Risk is not just URL syntax. Must verify:
 
 - Allowed schemes, hostnames, ports.
-- IPv4/IPv6 và DNS resolution tới private/link-local/internal networks.
+- IPv4/IPv6 and DNS resolution to private/link-local/internal networks.
 - Redirect target checks.
-- DNS rebind/time-of-check–time-of-use mitigation.
-- Egress network policy.
-- Credentials, headers và sensitive tokens không tự đi kèm.
+- DNS rebinding/time-of-check–time-of-use mitigation.
+- Egress network policies.
+- Credentials, headers, and sensitive tokens not forwarded automatically.
 - Response size/time/redirect depth limits.
-- Resource/request ownership và business intent.
+- Resource/request ownership and business intent.
 
-IAST có thể thấy user-derived URL đến HTTP client, nhưng **không tự biết toàn bộ network egress guardrails của deployment**. Kết hợp integration testing với network policy.
+IAST can see a user-derived URL reaching the HTTP client, yet **cannot automatically see all network egress guardrails of the deployment**. Combine integration testing with network policy.
 
-## 29. HTTP header và CRLF injection: sink là response protocol
+## 29. HTTP header and CRLF injection: sink is the response protocol
 
-Một app có thể gán `Location`, `Content-Disposition` hoặc custom headers từ input. Nếu API chấp nhận CR/LF hoặc parsing khác nhau giữa layers, giá trị có thể thay cấu trúc response.
+An app may set `Location`, `Content-Disposition`, or custom headers from input. If the API accepts CR/LF or parsing differs across layers, values can alter response structure.
 
-IAST cần kiểm:
+IAST should check:
 
-- Source có đi vào header value raw không?
-- Framework/header builder có reject invalid characters không?
-- URL redirect có allowlist policy không?
-- Filename trong `Content-Disposition` có format/encoding đúng không?
-- Proxy/gateway có decode value hoặc tạo error page mới không?
-- Tests có query values `%0D`/`%0A`, literal CR/LF, quotes trong môi trường test không?
+- Does a source flow raw into a header value?
+- Does the framework/header builder reject invalid characters?
+- Does URL redirect have an allowlist policy?
+- Is the filename in `Content-Disposition` properly formatted/encoded?
+- Does a proxy/gateway decode values or generate a new error page?
+- Do tests include query values `%0D`/`%0A`, literal CR/LF, and quotes in a test environment?
 
-**HTML escaping không bảo vệ HTTP headers**. Kiểm theo header grammar/URL policy và dùng framework safe header APIs.
+**HTML escaping does not protect HTTP headers.** Validate against header grammar/URL policy and use framework safe header APIs.
 
-## 30. Logging/CSV injection: từ input sang hệ thống phân tích
+## 30. Logging/CSV injection: from input to analysis systems
 
-Một chương trình log:
+A program logs:
 
 ```javascript
-// KHÔNG NÊN: raw input được nối vào text log.
+// DO NOT: raw input concatenated into text logs.
 logger.info("Bad filter: " + req.query.filter);
 ```
 
-Với CR/LF/control chars, raw text logs có thể bị chia dòng hoặc làm sai người đọc. Một JSON structured logger có thể giúp giữ field framing, nhưng nếu log viewer lấy raw field đưa vào `innerHTML` hoặc export sang CSV, nguy cơ stored injection vẫn tồn tại.
+With CR/LF/control chars, raw text logs can split lines or mislead readers. A JSON structured logger helps preserve field framing, yet if a log viewer passes raw fields into `innerHTML` or exports to CSV, stored injection risks remain.
 
-IAST có thể xem logging API là sink nếu rule pack hỗ trợ; nhiều agents tập trung SQL/XSS/command hơn, vì vậy cần **code review theo downstream sink**.
+IAST can treat logging APIs as sinks if the rule pack supports them; many agents focus more on SQL/XSS/command, so **code review by downstream sink** is needed.
 
-Kiểm thử:
+Testing:
 
-- Event type/severity/tenant/actor do server tạo.
-- Không log raw credentials/PII/SQL parameter values.
-- Field size cap và redaction.
-- Log viewer escape text.
-- CSV export có spreadsheet formula policy.
-- AI incident summarizer coi raw log contents là untrusted evidence.
+- Event type/severity/tenant/actor are server-generated.
+- Never log raw credentials/PII/SQL parameter values.
+- Field size caps and redaction.
+- Log viewer escapes text.
+- CSV export enforces spreadsheet formula policy.
+- AI incident summarizers treat raw log contents as untrusted evidence.
 
-## 31. Prompt injection trong chuỗi tool/LLM không giống mọi IAST taint sink
+## 31. Prompt injection in LLM/tool chains is unlike typical IAST taint sinks
 
-Một model có thể đọc tài liệu ngoài:
+A model may read external documents:
 
 ```text
 document body (untrusted)
@@ -785,61 +785,61 @@ document body (untrusted)
   → executor
 ```
 
-**IAST truyền thống** thường instrument framework/runtime APIs, không tự hiểu “LLM đã làm theo chỉ thị trong tài liệu”. Do đó:
+**Traditional IAST** typically instruments framework/runtime APIs and does not inherently understand "the LLM obeyed an instruction inside a document." Therefore:
 
-- IAST vẫn hữu ích tại executor: SQL query, network fetch, OS process, file writes.
-- Cần riêng prompt-injection evaluation, provenance tracking và policy tests cho model/tool boundary.
-- Tool name, arguments, principal và tenant scope phải được validate ở backend.
-- Không coi model-proposed request là authorization.
-- Dữ liệu ngoài không được thay system/developer policy hoặc quyết định side effects.
-- Detection ở mô hình không thay guardrails có tính quyết định.
+- IAST remains useful at executors: SQL queries, network fetches, OS processes, file writes.
+- Separate prompt-injection evaluations, provenance tracking, and policy tests are required for the model/tool boundary.
+- Tool names, arguments, principals, and tenant scopes must be validated backend-side.
+- Never treat a model-proposed request as authorization.
+- External data must not alter system/developer policy or decide side effects.
+- Model-level detection does not replace deterministic guardrails.
 
-Nếu một công cụ IAST công bố hỗ trợ LLM/tool calls, kiểm **thực sự instrument điểm nào** (model requests, tool router, downstream APIs) và evidence/policy scope; không suy từ tên sản phẩm.
+If an IAST tool claims LLM/tool-call support, check **which exact points it instruments** (model requests, tool router, downstream APIs) and its evidence/policy scope; do not infer from product branding.
 
-## 32. Một sink có thể an toàn cho một context nhưng nguy hiểm cho context khác
+## 32. A sink can be safe for one context yet dangerous for another
 
-Bảng định hướng:
+Orientation table:
 
-| Data flow | Sink/grammar | Control cần tìm |
+| Data flow | Sink/grammar | Control to look for |
 | --- | --- | --- |
 | `name` → SQL value | SQL prepared execution | Bound parameter |
-| `sort` → SQL column | SQL identifier grammar | Mapping tới constants |
+| `sort` → SQL column | SQL identifier grammar | Mapping to constants |
 | `filter` → Mongo query | NoSQL operator/object | Strict schema + typed query |
 | `filename` → filesystem path | OS filesystem/path | Server key, containment, AuthZ |
 | `term` → HTML text | Browser HTML text | Autoescape/`textContent` |
-| `html` → DOM raw sink | Browser HTML parser | Trusted source hoặc sanitizer |
+| `html` → DOM raw sink | Browser HTML parser | Trusted source or sanitizer |
 | `url` → outbound request | HTTP client/network | Scheme/host/IP/redirect/egress policy |
-| `arg` → shell command | Shell source | Không build shell string; safe argv |
-| `arg` → argv option | Executable argument parser | Enum/allowlist/option separator nếu phù hợp |
+| `arg` → shell command | Shell source | No shell string; safe argv |
+| `arg` → argv option | Executable argument parser | Enum/allowlist/option separator if applicable |
 | `value` → LDAP filter | LDAP filter grammar | Context-specific escaping |
-| `value` → LDAP DN | DN grammar | DN escaping khác filter |
+| `value` → LDAP DN | DN grammar | DN escaping differs from filter |
 | `value` → XPath | XPath expression | Variable binding/fixed source |
 | `content` → template compiler | Template expression | Trusted source/data binding |
 | `text` → log viewer | JSON/HTML | Structured log + DOM text |
 | `text` → CSV export | CSV + spreadsheet | CSV quoting + formula policy |
 | `modelOutput` → tool | Typed operation | AuthN/AuthZ/approval/action policy |
 
-**Không dùng một global sanitizer để “xóa taint”.** Tìm **đúng phép bảo vệ tại đúng sink**.
+**Never use one global sanitizer to "clear taint".** Look for **the right protection at the right sink**.
 
-## 33. Các mô hình instrumentation IAST thường gặp
+## 33. Common IAST instrumentation models
 
-IAST có thể được triển khai bằng nhiều kỹ thuật:
+IAST can be implemented via several techniques:
 
-- **Language runtime/bytecode instrumentation:** Hook methods trong JVM/CLR hoặc runtime hỗ trợ để theo dõi sources/sinks và propagators.
-- **Framework/library hooks:** Quan sát HTTP router, DB driver, template engine, process runner, XML parser, logging.
-- **Application agent/SDK:** Thêm agent vào tiến trình ứng dụng và gửi trace/rule events đến analysis service.
-- **Test-framework integration:** Liên kết request/test case với data-flow observations, đôi khi bật detection theo phiên test.
-- **Hybrid:** Kết hợp runtime hooks, proxy traffic, browser instrumentation hoặc static metadata.
+- **Language runtime/bytecode instrumentation:** Hook methods in JVM/CLR or supported runtimes to monitor sources/sinks and propagators.
+- **Framework/library hooks:** Observe HTTP routers, DB drivers, template engines, process runners, XML parsers, logging.
+- **Application agent/SDK:** Attach an agent to the app process and send trace/rule events to an analysis service.
+- **Test-framework integration:** Correlate requests/test cases with data-flow observations, sometimes enabling detection per test session.
+- **Hybrid:** Combine runtime hooks, proxy traffic, browser instrumentation, or static metadata.
 
-Mỗi phương pháp có trade-offs về độ phủ, overhead, privacy và khả năng tương thích.
+Each approach carries trade-offs in coverage, overhead, privacy, and compatibility.
 
-**Instrumentation không phải lúc nào là APM.** APM đo latency/transactions/error rates; IAST cần hiểu **nguồn dữ liệu và sink semantics** để phát hiện injection. Một distributed trace có spans không đồng nghĩa có taint tracking.
+**Instrumentation is not always APM.** APM measures latency/transactions/error rates; IAST must understand **data provenance and sink semantics** to detect injection. Distributed traces with spans do not imply taint tracking.
 
-## 34. Taint label ở runtime có thể được theo dõi theo những mức nào?
+## 34. Granularity levels for tracking runtime taint labels
 
-Một số IAST engine theo dõi “tainted/untrusted” ở mức object/string; một số khác có thể theo dõi **phần ký tự** trong chuỗi, ví dụ value đã ghép với constant.
+Some IAST engines track "tainted/untrusted" at the object/string level; others track **character ranges** within strings, such as values concatenated with constants.
 
-Minh họa:
+Illustration:
 
 ```text
 SQL = "SELECT * FROM users WHERE name='" + input + "'"
@@ -848,69 +848,69 @@ Position:
   [trusted constant][tainted segment][trusted constant]
 ```
 
-**Range-aware taint** có thể giúp phân biệt phần nào trong statement là dữ liệu chưa tin cậy. Nhưng:
+**Range-aware taint** helps distinguish which part of a statement is untrusted data. However:
 
-- String builder có thể mất provenance tùy hook support.
-- Charset encode/decode tạo byte arrays khác object.
-- Native libs/FFI không nhất thiết truyền taint đúng.
-- Cached/persisted data có thể không giữ label.
-- Hashing, numeric conversion, enums có semantics khác string propagation.
-- Một sanitization step có thể loại rủi ro cho một sink nhưng không cho sink khác.
+- String builders may lose provenance depending on hook support.
+- Charset encode/decode creates byte arrays distinct from string objects.
+- Native libs/FFI do not necessarily propagate taint properly.
+- Cached/persisted data may not retain labels.
+- Hashing, numeric conversion, and enums have different semantics from string propagation.
+- A sanitization step may eliminate risk for one sink but not another.
 
-Không tự suy loại taint granularity từ một ảnh trace đẹp. Kiểm vendor/runtime, supported libraries và positive/negative fixtures.
+Do not infer taint granularity from a nice trace graphic. Verify vendor/runtime, supported libraries, and positive/negative fixtures.
 
-## 35. Coverage: “code chạy” khác “dữ liệu đến sink”
+## 35. Coverage: "code executed" differs from "data reached sink"
 
-Có ít nhất ba cấp coverage:
+There are at least three coverage levels:
 
-1. **Route executed:** Một request chạm endpoint.
-2. **Branch/function executed:** Logic liên quan được chạy, kể cả error path.
-3. **Security-sensitive data-flow executed:** Untrusted value đi qua source và reach sink trong branch đó.
+1. **Route executed:** a request hits the endpoint.
+2. **Branch/function executed:** relevant logic runs, including error paths.
+3. **Security-sensitive data-flow executed:** an untrusted value passes through the source and reaches the sink in that branch.
 
-Ví dụ một test chỉ gọi `GET /reports` khi không có filters có thể phủ route nhưng **không kích hoạt raw dynamic filter builder** ở nhánh lỗi.
+For example, a test calling `GET /reports` without filters covers the route yet **never triggers the raw dynamic filter builder** in an error/optional branch.
 
-IAST cần test traffic đủ:
+IAST needs adequate test traffic covering:
 
 - Success and failure paths.
-- Logged-in và anonymous roles.
-- Admin/reporting routes nếu scope cho phép.
+- Logged-in and anonymous roles.
+- Admin/reporting routes if in scope.
 - Query/body combinations.
-- Nested filters và dynamic structure options.
-- File upload/download, batch, webhook, async jobs.
+- Nested filters and dynamic structure options.
+- File upload/download, batch, webhooks, async jobs.
 - Locale/encoding variants.
-- Feature flags và fallback paths.
-- Redis/cache hit/miss, DB errors và retry behavior.
+- Feature flags and fallback paths.
+- Redis/cache hits/misses, DB errors, and retry behavior.
 
-**Coverage nên gắn với risk-bearing flows, không chỉ con số endpoint count.**
+**Coverage should tie to risk-bearing flows, not just endpoint counts.**
 
-## 36. Test traffic tạo bởi ai?
+## 36. Who generates test traffic?
 
-IAST engine thường **không đồng nghĩa với một test generator**. Các nguồn traffic có thể là:
+An IAST engine usually **is not a test generator**. Traffic sources can be:
 
-| Traffic producer | Phù hợp cho | Cần kiểm |
+| Traffic producer | Best suited for | What to check |
 | --- | --- | --- |
-| Unit/integration tests | Adapter/service behavior | Có chạy cùng instrumented process không? |
-| API contract tests | REST/GraphQL paths | Auth, payload, content type, errors |
+| Unit/integration tests | Adapter/service behavior | Runs in the same instrumented process? |
+| API contract tests | REST/GraphQL paths | Auth, payloads, content types, errors |
 | Browser E2E tests | UI + DOM + server routes | Login, hydration, rich content |
-| DAST crawler/scanner | Khám phá input surfaces | Test environment và rate limits |
-| Fuzzer | Boundaries, encodings, parser states | Resource budgets và deterministic oracle |
-| Synthetic traffic scripts | Rare workflow, scheduled jobs | No real external side effects |
-| Manual QA | Complex business journeys | Reproducibility và session tagging |
+| DAST crawler/scanner | Discovering input surfaces | Test environment and rate limits |
+| Fuzzer | Boundaries, encodings, parser states | Resource budgets and deterministic oracles |
+| Synthetic traffic scripts | Rare workflows, scheduled jobs | No real external side effects |
+| Manual QA | Complex business journeys | Reproducibility and session tagging |
 | Replay of sanitized traffic | Representative branch behavior | Privacy, replay permissions, idempotency |
 
-Nếu không có test traffic, IAST agent chỉ quan sát rất ít đường. Không nên tạo traffic phá hoại hoặc thử trên production ngoài phạm vi được phép.
+Without test traffic, the IAST agent observes very few paths. Never generate destructive traffic or test against production outside authorized scope.
 
-## 37. Gắn test case với IAST finding
+## 37. Correlating test cases with IAST findings
 
-Một finding có giá trị hơn nếu biết:
+A finding is more actionable if it records:
 
 - Test ID.
 - Build/revision ID.
 - Endpoint/operation ID.
-- Authenticated test role (không cần username thật).
+- Authenticated test role (no real username needed).
 - Request correlation ID.
 - Agent/runtime version.
-- Source field name (không log raw value).
+- Source field name (without logging raw value).
 - Sink class/method.
 - Stack/source location.
 - Guard evidence.
@@ -918,7 +918,7 @@ Một finding có giá trị hơn nếu biết:
 - Timestamp/environment.
 - Finding fingerprint.
 
-Một schema **minh họa** (không phải format của vendor cụ thể):
+An **illustrative** schema (not a specific vendor format):
 
 ```json
 {
@@ -942,48 +942,48 @@ Một schema **minh họa** (không phải format của vendor cụ thể):
 }
 ```
 
-**Không suy từ field `severity=high` rằng exploit đã được xác nhận.** Severity cần review theo ảnh hưởng và khả năng khai thác.
+**Do not infer from `severity=high` that an exploit is confirmed.** Severity requires reviewing impact and exploitability.
 
-## 38. Correlation ID và distributed tracing
+## 38. Correlation IDs and distributed tracing
 
-Một request có thể đi:
+A request can travel:
 
 ```text
 Ingress → API → job queue → worker → database/template
 ```
 
-IAST agent ở API service **không tự quan sát** các hàm chạy trong worker process. Correlation giúp gắn sự kiện cùng workflow, nhưng:
+An IAST agent in the API service **does not automatically observe** functions executing in the worker process. Correlation links events within the same workflow, but:
 
-- Trace ID không chứng minh taint vượt service.
-- Một value đã serialize/deserialize có thể mất taint label.
-- Worker có thể dùng service account khác và permission khác.
-- Queue message fields cần schema/ACL riêng.
-- API trace có thể kết thúc trước khi job error xuất hiện.
-- Không nên dùng raw client-provided trace ID làm trusted identity.
+- A trace ID does not prove taint crossed services.
+- Serialized/deserialized values may lose taint labels.
+- The worker may run under a different service account and privileges.
+- Queue message fields need separate schemas/ACLs.
+- The API trace may finish before a job error occurs.
+- Never use raw client-provided trace IDs as trusted identity.
 
-Một multi-service IAST deployment phải ghi rõ **instrumented services** và **blind spots**, không suy “distributed trace xuyên suốt” là data-flow provenance xuyên suốt.
+A multi-service IAST deployment must explicitly document **instrumented services** and **blind spots**, never treating "end-to-end distributed trace" as end-to-end data-flow provenance.
 
-## 39. Framework, runtime và library compatibility
+## 39. Framework, runtime, and library compatibility
 
-Trước khi bật IAST, kiểm:
+Before enabling IAST, check:
 
-- JVM/CLR/Node/Python/Go runtime và supported versions.
-- Web framework: routing, body parser, template layer.
-- SQL/NoSQL driver và ORM versions.
-- Process execution, LDAP/XPath/XML and HTTP client APIs.
+- JVM/CLR/Node/Python/Go runtime and supported versions.
+- Web frameworks: routing, body parsers, template layers.
+- SQL/NoSQL drivers and ORM versions.
+- Process execution, LDAP/XPath/XML, and HTTP client APIs.
 - Native extensions/FFI.
 - Async execution patterns, promises, coroutines, thread pools.
 - Streaming/parsers, reactive pipelines.
 - Containers/serverless/short-lived processes.
 - Encryption/compression/serialization boundaries.
-- Agent compatibility với profiler/APM/coverage instrumentation khác.
-- Release notes/known limitations của agent theo phiên bản.
+- Agent compatibility with other profilers/APM/coverage instrumentation.
+- Agent release notes/known limitations for the exact version.
 
-**Không dựa vào tên framework chung chung**. Một major version đổi handler/driver có thể khiến hooks không còn nhận đúng source hoặc sink.
+**Do not rely on generic framework names.** A major version changing handlers/drivers can break hooks from recognizing sources or sinks properly.
 
-## 40. Instrumentation startup và deployment parity
+## 40. Instrumentation startup and deployment parity
 
-Một mô hình an toàn trong test environment:
+A safe pattern in a test environment:
 
 ```text
 Build application artifact
@@ -995,199 +995,199 @@ Build application artifact
   → disable/remove agent when pipeline ends
 ```
 
-Không tự đặt environment variables giả mang tên một sản phẩm IAST rồi coi là cấu hình chuẩn. Cách attach agent khác nhau tùy runtime/vendor:
+Do not invent fake environment variables named after an IAST product and treat them as standard configuration. Agent attachment differs by runtime/vendor:
 
-- JVM agent arg hoặc profiler API.
+- JVM agent arg or profiler API.
 - Container init/instrumentation injection.
 - Runtime startup module/SDK.
 - Framework plugin/agent instrumentation.
-- Kubernetes admission/controller injection nếu được tổ chức phê duyệt.
+- Kubernetes admission/controller injection if organizationally approved.
 
-Cần xác minh build hash, startup flags, config source, network egress và data ownership. Một agent “được cài” nhưng không hook được DB driver là test chưa đạt chuẩn.
+Verify build hashes, startup flags, config sources, network egress, and data ownership. An "installed" agent that fails to hook the DB driver is an invalid test setup.
 
-## 41. Container/Kubernetes: những điểm vận hành cần đo
+## 41. Containers/Kubernetes: operational aspects to measure
 
-Khi đưa IAST vào staging Kubernetes:
+When deploying IAST to staging Kubernetes:
 
-- Image digest của app giống artifact dự kiến release.
-- Agent version được pin và tương thích.
-- Giới hạn CPU/memory, tránh OOMKilled do instrumentation.
-- Số replicas/canary đủ để test repeatable.
-- Readiness/liveness/startup probes không biến agent failure thành loop.
-- Egress tới collector theo allowlist và TLS.
-- Agent credentials từ secret manager, không hardcode trong manifest.
-- RBAC tối thiểu, không yêu cầu quyền cluster-wide không cần thiết.
-- Pod logs và collector retention/redaction theo data policy.
-- Rollout/rollback plan khi latency tăng hoặc agent không tương thích.
-- Trace/finding metadata có build/service identity rõ.
-- Không để IAST instrumentation của tenant này thấy raw payload tenant khác ngoài quyền.
+- App image digest matches the artifact slated for release.
+- Agent version is pinned and compatible.
+- CPU/memory limits prevent instrumentation-induced OOMKilled.
+- Replica/canary counts support repeatable tests.
+- Readiness/liveness/startup probes do not turn agent failures into crash loops.
+- Egress to collector follows allowlists and TLS.
+- Agent credentials come from a secret manager, not hardcoded in manifests.
+- Least-privilege RBAC without unnecessary cluster-wide permissions.
+- Pod logs and collector retention/redaction follow data policy.
+- Rollout/rollback plan exists if latency spikes or the agent is incompatible.
+- Trace/finding metadata carries clear build/service identity.
+- Prevent one tenant's IAST instrumentation from seeing another tenant's raw payloads without authorization.
 
-**Không nên biến IAST test thành một deployment production toàn cluster chỉ để lấy số lượng findings**. Chọn staging/scope, đo overhead và đánh giá nguy cơ.
+**Do not turn an IAST test into a cluster-wide production deployment just to collect finding counts.** Choose staging/scope, measure overhead, and assess risks.
 
-## 42. Performance overhead: những gì phải đo
+## 42. Performance overhead: what must be measured
 
-Instrumentation có chi phí:
+Instrumentation has costs:
 
-- CPU tăng khi intercept nhiều methods.
-- Memory cho taint labels, stack buffers, trace queues.
-- Latency request tăng.
-- Garbage collection hoặc object allocation tăng.
+- Higher CPU from intercepting many methods.
+- Memory for taint labels, stack buffers, trace queues.
+- Increased request latency.
+- Increased garbage collection or object allocation.
 - Startup time.
-- Throughput giảm khi high cardinality.
-- Extra network traffic tới collector.
-- Disk usage khi local buffering.
-- Overhead tăng theo payload length/depth hoặc enabled rules.
-- Tương tác với JIT/runtime compilation và APM agents.
+- Throughput drop under high cardinality.
+- Extra network traffic to the collector.
+- Disk usage for local buffering.
+- Overhead scaling with payload length/depth or enabled rules.
+- Interactions with JIT/runtime compilation and APM agents.
 
-Đo trên:
+Measure across:
 
-| Metric | Baseline no IAST | With IAST |
+| Metric | Baseline without IAST | With IAST |
 | --- | --- | --- |
-| P50/P95/P99 latency | Đo bằng load test có kiểm soát | Đo cùng traffic |
-| CPU usage | Cùng build và resources | So delta |
-| Memory/GC | Cùng container limits | So delta |
-| Throughput | Cùng concurrency | So delta |
-| Error/crash rate | Baseline | Quan sát regression |
-| Startup time | Baseline | Quan sát impact |
-| Collector egress | Không agent | Bounded telemetry |
-| Findings completeness | Baseline không có IAST | Known positive/negative fixtures |
+| P50/P95/P99 latency | Measured via controlled load test | Measured on identical traffic |
+| CPU usage | Same build and resources | Compare delta |
+| Memory/GC | Same container limits | Compare delta |
+| Throughput | Same concurrency | Compare delta |
+| Error/crash rate | Baseline | Observe regressions |
+| Startup time | Baseline | Observe impact |
+| Collector egress | No agent | Bounded telemetry |
+| Findings completeness | Baseline without IAST | Known positive/negative fixtures |
 
-**Không có một con số overhead chung** cho mọi agent/framework/workload. Đặt SLO và điều kiện rollback theo hệ thống thực.
+**There is no single universal overhead number** across agents/frameworks/workloads. Set SLOs and rollback conditions based on the real system.
 
-## 43. Privacy: data-flow evidence có thể chứa dữ liệu nhạy cảm
+## 43. Privacy: data-flow evidence can contain sensitive data
 
-Một trace chi tiết có thể ghi:
+A detailed trace can record:
 
 - Raw HTTP query/body.
-- Cookies hoặc Authorization header.
-- SQL bind parameters và user email.
+- Cookies or Authorization headers.
+- SQL bind parameters and user emails.
 - File paths/usernames.
-- Source code snippets nội bộ.
+- Internal source code snippets.
 - Database URLs/hostnames.
-- Stack traces chứa tên service và modules.
-- Tool output/LLM prompts có PII.
+- Stack traces with service and module names.
+- Tool outputs/LLM prompts containing PII.
 
-Thực hiện:
+Practices:
 
-1. Chọn **metadata-first**; hạn chế raw payload capture.
-2. Redact field-level trước transmission và storage.
-3. Encrypt telemetry in transit/at rest.
-4. Collector tenant/team isolation và RBAC.
-5. Retention ngắn phù hợp điều tra và yêu cầu pháp lý.
-6. Log access audit và export permissions.
-7. Data residency và third-party vendor review khi cần.
-8. Không đưa secret thật vào fuzz/IAST test fixtures.
-9. Kiểm APM/proxy/log cùng capture raw data ngoài IAST.
-10. Delete/rotate canary artifacts sau test.
+1. Prefer **metadata-first**; limit raw payload capture.
+2. Redact at the field level before transmission and storage.
+3. Encrypt telemetry in transit and at rest.
+4. Collector tenant/team isolation and RBAC.
+5. Short retention suited to investigation and legal requirements.
+6. Log access audits and export permissions.
+7. Data residency and third-party vendor reviews when needed.
+8. Never put real secrets into fuzz/IAST test fixtures.
+9. Check whether APM/proxies/logs also capture raw data outside IAST.
+10. Delete/rotate canary artifacts after tests.
 
-**Một công cụ bảo mật không được biến thành kênh thu thập secrets ngoài phạm vi.**
+**A security tool must not become an unauthorized secret-collection channel.**
 
-## 44. Redaction và privacy có thể làm mất bằng chứng
+## 44. Redaction and privacy can obscure evidence
 
-Nếu mọi input đều bị thay bằng `[REDACTED]` trước khi agent đánh dấu taint, trace có thể không còn chứng minh **giá trị nào đến sink**. Ngược lại, thu đủ raw string để chứng minh path có thể vi phạm privacy.
+If every input is replaced with `[REDACTED]` before the agent tags taint, the trace may no longer prove **which value reached the sink**. Conversely, collecting full raw strings to prove paths may violate privacy.
 
-Giải pháp thường là:
+Typical solutions:
 
-- Taint labels/provenance IDs thay vì full values.
-- Field names, types, lengths, encode/context labels.
-- Hashed or sampled values **không dùng như fingerprint nhận diện cá nhân** nếu không có chính sách.
-- Synthetic test corpus có ID xác định và không có PII.
-- Selective short-lived evidence capture trong isolated lab.
-- Cross-check source/sink IDs với request ID.
-- Restricted access cho forensic traces chi tiết.
+- Taint labels/provenance IDs instead of full values.
+- Field names, types, lengths, encoding/context labels.
+- Hashed or sampled values **not used as personal identifying fingerprints** without policy.
+- Synthetic test corpora with deterministic IDs and zero PII.
+- Selective short-lived evidence capture in an isolated lab.
+- Cross-checking source/sink IDs against request IDs.
+- Restricted access for detailed forensic traces.
 
-**Thiết kế kiểm chứng bảo mật và bảo mật dữ liệu phải được cân bằng ngay từ đầu**, không đợi có incident.
+**Security verification and data privacy must be balanced by design from the start**, not after an incident.
 
-## 45. Rule tuning: false positives và false negatives
+## 45. Rule tuning: false positives and false negatives
 
-### False positive có thể xảy ra khi
+### False positives can occur when
 
-- Input đi tới SQL driver nhưng dưới dạng **bound value**.
-- Sorting identifier lấy từ trusted constant map.
-- Raw HTML sink chỉ nhận trusted static markup.
-- URL đã qua strict destination allowlist tại nơi khác.
-- Runtime taint propagation quá rộng, không phân biệt field source và field do server tạo.
-- Agent không hiểu sanitizer hoặc framework escaping.
-- Test fixture dùng payload marker giả nhưng không có attacker reachability.
+- Input reaches a SQL driver as a **bound value**.
+- Sorting identifiers come from a trusted constant map.
+- A raw HTML sink only receives trusted static markup.
+- A URL already passed a strict destination allowlist elsewhere.
+- Runtime taint propagation is overly broad, failing to distinguish source fields from server-generated fields.
+- The agent fails to recognize a sanitizer or framework escaping.
+- A test fixture uses a synthetic marker payload without attacker reachability.
 
-### False negative có thể xảy ra khi
+### False negatives can occur when
 
-- Route chưa được test.
-- Data được gửi sang worker/service không instrument.
-- IAST hook không hỗ trợ driver/custom wrapper.
-- Taint label mất sau serialization/byte conversion/storage.
-- DOM XSS chỉ có ở frontend mà agent server-side không đo.
-- XSS chỉ xuất hiện sau HTML/JS reparse.
-- Một sanitizer được model là trusted nhưng thực tế sai output context.
-- Native/FFI/process or reflection path không được quan sát.
+- A route has not been tested.
+- Data is sent to an uninstrumented worker/service.
+- IAST hooks do not support a driver/custom wrapper.
+- Taint labels are lost after serialization/byte conversion/storage.
+- DOM XSS exists only on the frontend while server-side agents cannot observe it.
+- XSS only emerges after HTML/JS reparsing.
+- A sanitizer is modeled as trusted while actually targeting the wrong output context.
+- Native/FFI/process or reflection paths are unobserved.
 
-**Rule tuning phải giữ cả negative và positive regression fixtures**. Đừng whitelist cả module chỉ để dashboard “sạch”.
+**Rule tuning must keep both negative and positive regression fixtures.** Never whitelist an entire module just to make the dashboard "clean".
 
-## 46. Finding fingerprint và deduplication
+## 46. Finding fingerprints and deduplication
 
-Một testcase có thể chạy 1.000 requests và tạo 1.000 trace events cho **một root cause**.
+A test case may run 1,000 requests and produce 1,000 trace events for **one root cause**.
 
-Fingerprint nên gắn với:
+Fingerprints should bind to:
 
 - Rule ID/category.
-- Source type và normalized field identity.
-- Sink callsite hoặc stable source location.
+- Source type and normalized field identity.
+- Sink callsite or stable source location.
 - Application/module/service ID.
 - Relevant code path/call stack abstraction.
-- Build/version và remediation state.
+- Build/version and remediation state.
 
-Không dùng raw user input làm fingerprint vì privacy/high cardinality. Nhưng **cũng không gộp quá mức** các findings khác context: một method có thể được gọi cả với bound params và raw dynamic source ở branch khác.
+Never use raw user input in fingerprints due to privacy/high cardinality. Yet **do not over-merge** findings from different contexts: one method might be called with bound params in one branch and raw dynamic source in another.
 
-### “Đã sửa” phải dựa trên gì?
+### What must "Fixed" be based on?
 
-- Code change sửa root cause.
-- Regression test kích hoạt đúng path và sink.
-- IAST rescan với cùng test coverage và agent rules.
-- Không tái xuất hiện flow thiếu protection.
-- Tests xác nhận chức năng vẫn đúng.
+- Code change fixing the root cause.
+- Regression test exercising the exact path and sink.
+- IAST rescan with the same test coverage and agent rules.
+- Flow without protection no longer reappears.
+- Tests confirm functionality still works.
 
-**Finding biến mất vì test không còn chạy hoặc agent bị tắt không phải bằng chứng remediation.**
+**A finding disappearing because the test stopped running or the agent was disabled is not proof of remediation.**
 
-## 47. Severity: từ data flow đến risk
+## 47. Severity: from data flow to risk
 
-IAST thường có rule severity, nhưng tổ chức nên hiệu chỉnh theo:
+IAST usually attaches rule severity, yet organizations should calibrate by:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Exposure | Endpoint public, authenticated hay internal? |
-| Reachability | Attacker có thể điều khiển source tới sink không? |
-| Sink | SQL, shell, HTML, template hay logging? |
-| Guard | Parameterization, encoding, allowlist có hiệu lực? |
-| Privilege | Process/DB/tool đang chạy quyền gì? |
-| Data scope | Có PII/secrets/cross-tenant data? |
-| Exploit path | Có input có thể biến thành executable grammar không? |
-| Evidence | Taint trace, code line, test reproduction hay đoán? |
-| Mitigation | Sandbox, CSP, WAF, egress controls—mức bảo vệ thực? |
+| Exposure | Is the endpoint public, authenticated, or internal? |
+| Reachability | Can an attacker control the source to the sink? |
+| Sink | SQL, shell, HTML, template, or logging? |
+| Guard | Are parameterization, encoding, allowlists effective? |
+| Privilege | What privileges does the process/DB/tool run under? |
+| Data scope | Is PII/secrets/cross-tenant data involved? |
+| Exploit path | Can input become executable grammar? |
+| Evidence | Taint trace, code line, test reproducer, or guess? |
+| Mitigation | Sandbox, CSP, WAF, egress controls — real protection level? |
 | Business impact | Confidentiality, integrity, availability? |
 
-**Risk scoring không nên chỉ sao chép vendor severity**. Ví dụ reflected text đã được HTML escape không nên được ưu tiên như command source từ unauthenticated request.
+**Risk scoring must not blindly copy vendor severity.** For example, HTML-escaped reflected text should not be prioritized alongside an unauthenticated command source.
 
-## 48. Giới hạn của IAST đối với logic nghiệp vụ và quyền
+## 48. Limitations of IAST for business logic and authorization
 
-IAST có thể quan sát nhiều sink nhưng vẫn bỏ sót:
+IAST can observe many sinks yet still miss:
 
 - IDOR/tenant-scoped authorization logic.
-- Insecure approval flow.
+- Insecure approval flows.
 - Business workflow manipulation.
 - Weak password reset/account recovery.
-- Role escalation qua logic.
-- Data leakage do chọn sai SQL query **không phải injection**.
-- Incorrect rate limiting hoặc replay behavior.
+- Logic-based role escalation.
+- Data leaks from choosing the wrong SQL query **that is not injection**.
+- Incorrect rate limiting or replay behavior.
 - LLM tool consent/purpose confusion.
-- Authorization trong stored/async requests.
+- Authorization in stored/async requests.
 
-Đây là lý do IAST phải kết hợp **unit/integration security tests, object-level AuthZ checks và manual threat modeling**. Không phủ định giá trị IAST: nó cung cấp những chứng cứ runtime đáng chú ý cho interpreter-boundary risks, nhưng không thay mọi lớp kiểm thử khác.
+That is why IAST must combine with **unit/integration security tests, object-level AuthZ checks, and manual threat modeling**. Without diminishing IAST's value: it supplies notable runtime evidence for interpreter-boundary risks, yet does not replace all other testing layers.
 
-## 49. Một mô hình taint nhỏ để hiểu khái niệm (không phải IAST agent)
+## 49. A tiny taint model to grasp the concept (not an IAST agent)
 
-Trước khi dùng sản phẩm thực, hãy hiểu một value có thể mang **nhãn nguồn** qua các hàm.
+Before using real products, understand how a value can carry **source labels** across functions.
 
-Ví dụ Python tự viết **chỉ dùng trong bài học**:
+Self-contained Python example **for lesson illustration only**:
 
 ```python
 from dataclasses import dataclass
@@ -1223,13 +1223,13 @@ assert inspect_sql_statement(statement) == {
 }
 ```
 
-**Quan trọng:** Đây chỉ là một mô phỏng minh họa. Nó không instrument Python/SQL runtime, không tự phát hiện sanitizers, không theo taint qua all built-ins, và không phân biệt SQL source với bound parameter nếu không được lập mô hình. Không dùng nó làm security scanner.
+**Important:** This is only an illustrative simulation. It does not instrument the Python/SQL runtime, does not auto-detect sanitizers, does not track taint through all built-ins, and does not separate SQL source from bound parameters unless modeled. Never use it as a security scanner.
 
-Mô phỏng cho thấy data-flow reasoning có hai phần: **giá trị** và **nguồn gốc có thẩm quyền**. IAST agent thực phải giải quyết việc truyền nhãn qua rất nhiều API, threads, libraries và sinks.
+The simulation shows data-flow reasoning has two parts: **value** and **authoritative provenance**. Real IAST agents must solve label propagation across huge numbers of APIs, threads, libraries, and sinks.
 
-## 50. Tại sao không thể “chỉ kiểm có taint ở sink”?
+## 50. Why can't we "just check for taint at the sink"?
 
-Một API database an toàn vẫn nhận giá trị từ người dùng:
+A safe database API still receives user values:
 
 ```python
 def search_user(conn, name: str):
@@ -1239,7 +1239,7 @@ def search_user(conn, name: str):
     )
 ```
 
-Dữ liệu `name` vẫn tới DB driver. Bất biến thực là:
+The `name` data still reaches the DB driver. The real invariant is:
 
 ```text
 SQL grammar is server-owned,
@@ -1247,25 +1247,25 @@ user-provided name is a bound value,
 so user text cannot modify SQL parse structure.
 ```
 
-Một taint oracle thô:
+A naive taint oracle:
 
 ```text
 if tainted_input_reaches_database: flag SQLi
 ```
 
-sẽ báo sai. Cần phân biệt:
+will false-positive. We must distinguish:
 
-- Tainted value trong **query statement source**.
-- Tainted value ở **bound parameter**.
-- Dynamic identifier lấy từ **server allowlist**.
-- Driver tự interpolation không an toàn dù API nhìn giống placeholder.
-- Stored procedure hoặc raw function nội bộ lại nối SQL.
+- Tainted value inside **query statement source**.
+- Tainted value in a **bound parameter**.
+- Dynamic identifier drawn from a **server allowlist**.
+- Drivers doing unsafe internal interpolation despite placeholder-like APIs.
+- Stored procedures or internal raw functions still concatenating SQL.
 
-**IAST findings tốt phải kết hợp data flow và semantic model của sink API.**
+**Quality IAST findings must combine data flow with a semantic model of the sink API.**
 
-## 51. Pytest: bắt regression SQL binding bằng test double
+## 51. Pytest: catching SQL binding regressions with a test double
 
-Đây là một test deterministic không cần IAST vendor hay database thật, dùng để **bổ trợ** finding IAST.
+This is a deterministic test requiring no IAST vendor or real database, used to **complement** IAST findings.
 
 ```python
 class RecordingDatabase:
@@ -1294,13 +1294,13 @@ def test_raw_name_cannot_change_query_shape():
     assert parameters == (value,)
 ```
 
-Test này chứng minh code **truyền query template cố định và bound arguments** theo interface `execute(sql, params)`. Để xác minh driver thực thi prepared query đúng, cần một integration test dùng driver/DB phiên bản sẽ triển khai. Với PostgreSQL, placeholder và method khác, không copy `?` một cách máy móc.
+This test proves the code **passes a fixed query template and bound arguments** per the `execute(sql, params)` interface. To verify the driver executes prepared queries properly, an integration test using the deployed driver/DB version is required. For PostgreSQL, placeholders and methods differ; do not blindly copy `?`.
 
-Một finding IAST ở `db.execute` cần đọc **parameter propagation** trước khi báo SQL injection.
+An IAST finding on `db.execute` must inspect **parameter propagation** before reporting SQL injection.
 
-## 52. Node/Express + Supertest: đường HTTP thực cho dữ liệu tìm kiếm
+## 52. Node/Express + Supertest: real HTTP path for search data
 
-Ví dụ Express tạo route và truyền input vào repository:
+Express example creating a route and passing input to a repository:
 
 ```javascript
 import express from "express";
@@ -1325,7 +1325,7 @@ export function buildApp(repository) {
   });
 
   app.use((error, _req, res, _next) => {
-    // Public error không chứa stack/error message.
+    // Public errors must not contain stack/error messages.
     res.status(500).json({ code: "INTERNAL_ERROR" });
   });
 
@@ -1333,7 +1333,7 @@ export function buildApp(repository) {
 }
 ```
 
-Repository thật dùng parameterized query và tenant/permission filters phù hợp. Test harness có thể tạo mock:
+The real repository uses parameterized queries and appropriate tenant/permission filters. The test harness can mock it:
 
 ```javascript
 import request from "supertest";
@@ -1341,7 +1341,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 
 describe("search data flow", () => {
-  it("chuyển đúng input data tới repository", async () => {
+  it("forwards exact input data to repository", async () => {
     const received = [];
     const app = buildApp({
       findByName: async value => {
@@ -1360,7 +1360,7 @@ describe("search data flow", () => {
     expect(response.body).toEqual({ rows: [] });
   });
 
-  it("từ chối input vượt size cap", async () => {
+  it("rejects input exceeding size cap", async () => {
     const app = buildApp({
       findByName: async () => {
         throw new Error("Unexpected DB call");
@@ -1376,11 +1376,11 @@ describe("search data flow", () => {
 });
 ```
 
-**IAST setup thực:** Test runner phải gửi request tới **process chạy với instrumentation**, không chỉ tạo một app mock trong cùng test process nếu agent được gắn ở staging service khác. Test này minh họa **API contract/data propagation**; nó không chứng minh IAST agent đã attach hay SQL sink đã thực thi.
+**Real IAST setup:** The test runner must send requests to the **process running with instrumentation**, not just instantiate a mock app inside the test process if the agent is attached to a separate staging service. This test illustrates **API contract/data propagation**; it does not prove an IAST agent was attached or an SQL sink executed.
 
-## 53. Java/Spring Boot: data flow từ request tới parameterized repository
+## 53. Java/Spring Boot: data flow from request to parameterized repository
 
-Một controller minh họa:
+Illustrative controller:
 
 ```java
 @RestController
@@ -1405,7 +1405,7 @@ class ItemController {
 }
 ```
 
-Repository dùng JDBC `PreparedStatement` với **fixed query**:
+Repository using JDBC `PreparedStatement` with a **fixed query**:
 
 ```java
 List<ItemSummary> searchByName(String q) {
@@ -1420,13 +1420,13 @@ List<ItemSummary> searchByName(String q) {
 }
 ```
 
-**Giới hạn ví dụ:** Các đoạn code giả định có imports, `ItemRepository`, `ItemSummary`, dependency injection và error response mapping trong ứng dụng. Cần thêm tenant-specific AuthZ nếu danh sách items không public. Không đưa raw `ResponseStatusException` message hoặc driver error ra HTML error page.
+**Example limitations:** Snippets assume imports, `ItemRepository`, `ItemSummary`, dependency injection, and error response mapping in the application. Tenant-specific AuthZ must be added if item lists are not public. Do not render raw `ResponseStatusException` messages or driver errors onto HTML error pages.
 
-Khi chạy IAST trên JVM, quan sát repository/JDBC calls và xác minh hook có phân biệt bound arguments.
+When running IAST on the JVM, observe repository/JDBC calls and verify hooks distinguish bound arguments.
 
-## 54. Django: ORM parameterization và raw escape hatches
+## 54. Django: ORM parameterization and raw escape hatches
 
-Một Django view:
+A Django view:
 
 ```python
 from django.http import JsonResponse
@@ -1446,20 +1446,20 @@ def search_items(request):
     return JsonResponse({"rows": rows})
 ```
 
-Ở đây model `Item`/imports cần được khai báo. Django ORM xây query với bind variables trong những API thông thường; nhưng IAST/QA vẫn cần xem:
+Here the `Item` model and imports must be defined. Django ORM builds queries with bind variables in standard APIs; however IAST/QA must still check:
 
-- Có dùng `raw()`/`RawSQL`/custom expressions không?
-- Có dynamic query composition từ JSON objects không?
-- AuthZ/tenant scoping có đúng không?
-- Error page/templates có autoescape không?
-- Driver/framework/agent support có đủ để capture SQL sink?
-- Querysets có được thực thi ở worker/background path khác test hay không?
+- Are `raw()`/`RawSQL`/custom expressions used?
+- Is there dynamic query composition from JSON objects?
+- Are AuthZ/tenant scoping correct?
+- Do error pages/templates have autoescape?
+- Is driver/framework/agent support sufficient to capture the SQL sink?
+- Are querysets executed in a worker/background path distinct from tests?
 
-**Không nên thêm `html.escape(q)` trước query** để “chống SQLi”; nó làm đổi dữ liệu và không phải SQL parameterization. Encode output khi xuất HTML theo đúng context.
+**Never add `html.escape(q)` before a query** to "prevent SQLi"; it corrupts data and is not SQL parameterization. Encode output when rendering HTML for the exact context.
 
-## 55. Go: data flow qua `database/sql` và `QueryContext`
+## 55. Go: data flow through `database/sql` and `QueryContext`
 
-Một function:
+A function:
 
 ```go
 package data
@@ -1480,21 +1480,21 @@ func FindItem(
 }
 ```
 
-Điểm cần kiểm:
+Points to check:
 
-- Placeholder syntax tương thích driver.
+- Placeholder syntax compatible with the driver.
 - Database account least privilege.
-- Row-level/tenant authorization riêng nếu cần.
+- Separate row-level/tenant authorization if needed.
 - Timeouts/context cancellation.
-- Dynamic column/table names chỉ lấy từ constants.
-- Test runner thực thi path này trong instrumented process.
-- IAST tooling có instrument `database/sql`/driver này không? Đừng mặc định mọi agent hỗ trợ Go.
+- Dynamic column/table names drawn strictly from constants.
+- Test runner executes this path inside an instrumented process.
+- Does IAST tooling instrument `database/sql`/this driver? Never assume every agent supports Go.
 
-**Không chuyển query thành `fmt.Sprintf("... %s ...", name)`** nếu `name` là raw user value.
+**Never turn the query into `fmt.Sprintf("... %s ...", name)`** if `name` is a raw user value.
 
-## 56. JavaScript DOM: test đúng sink ở browser, không trông chờ server IAST
+## 56. JavaScript DOM: test the real sink in the browser, do not rely on server IAST
 
-Với frontend:
+For the frontend:
 
 ```javascript
 export function renderSearchTerm(root, raw) {
@@ -1521,9 +1521,9 @@ describe("DOM sink safety", () => {
 });
 ```
 
-**Đây là test cho client DOM semantics**, không là kết quả IAST server. Nếu có vendor IAST chỉ instrument backend, hãy đưa test DOM/browser vào bộ kiểm tra bổ sung và không đánh dấu frontend XSS “covered by IAST” khi không có instrumentation tương ứng.
+**This tests client DOM semantics**, not server IAST results. If the IAST vendor only instruments the backend, include DOM/browser tests in a complementary suite and never mark frontend XSS "covered by IAST" without corresponding instrumentation.
 
-## 57. Browser E2E test: reflected input từ route và DOM cuối
+## 57. Browser E2E test: reflected input from route to final DOM
 
 Playwright E2E concept:
 
@@ -1546,22 +1546,22 @@ test("search query is rendered as literal text", async ({ page }) => {
 });
 ```
 
-Test project phải có route/UI fixture đúng. Chạy với **backend instrumented** nếu muốn IAST thu HTTP traces; Playwright riêng chỉ kiểm browser outcome.
+The test project must have the matching route/UI fixture. Run against an **instrumented backend** if you want IAST to collect HTTP traces; Playwright alone only checks browser outcomes.
 
-Cần thử:
+Test:
 
-- Server render và client hydration.
-- Error response path.
+- Server render and client hydration.
+- Error response paths.
 - Query/hash/URL changes.
-- Admin view chứa stored text.
-- Trường attribute URL policy (không chỉ text).
-- CSP/Trusted Types behavior nếu có.
+- Admin views displaying stored text.
+- URL attribute policies (not just text).
+- CSP/Trusted Types behavior if present.
 
-**Không dùng một payload “không popup” để chứng minh mọi XSS contexts đều an toàn**.
+**Do not use a single "no popup" payload to prove all XSS contexts are safe.**
 
-## 58. Malformed/encoded input để kích hoạt sanitizer và parser branches
+## 58. Malformed/encoded inputs to exercise sanitizer and parser branches
 
-Corpus nên bao gồm:
+The corpus should include:
 
 - Plain ASCII baseline.
 - Quotes, angle brackets, ampersands.
@@ -1570,23 +1570,23 @@ Corpus nên bao gồm:
 - Malformed percent syntax.
 - Valid/invalid UTF-8 bytes.
 - JSON nested types, unknown fields.
-- HTTP CR/LF trong safe test fixtures.
-- SQL-like marker text trong string value.
-- NoSQL operator-like objects bị schema reject.
-- Filenames/path segments và ZIP entry names.
-- Template delimiters như literal text.
+- HTTP CR/LF in safe test fixtures.
+- SQL-like marker text inside string values.
+- NoSQL operator-like objects rejected by schema.
+- Filenames/path segments and ZIP entry names.
+- Template delimiters as literal text.
 - LDAP filter/DN grammar characters.
-- Tool arguments bắt đầu bằng hyphen.
+- Tool arguments starting with a hyphen.
 - Boundary lengths (max−1/max/max+1).
-- Invalid content types và parser errors.
+- Invalid content types and parser errors.
 
-Mục đích không phải chạy payload phá hoại, mà **kích hoạt đường kiểm soát và xác minh sink semantics**.
+The purpose is not running destructive payloads, but **triggering validation paths and verifying sink semantics**.
 
-IAST agent có thể thấy các giá trị này đi qua decoder/validator; nếu rule chỉ dựa vào một signature kiểu “dấu nháy trong SQL”, dễ gây cả false positives lẫn false negatives.
+An IAST agent can watch these values pass through decoders/validators; if a rule relies purely on a naive signature like "quote in SQL", it easily produces both false positives and false negatives.
 
-## 59. Negative test quan trọng ngang positive test
+## 59. Negative tests matter as much as positive tests
 
-Một IAST rule cho SQLi cần:
+An IAST rule for SQLi needs:
 
 ### Positive fixture
 
@@ -1602,20 +1602,20 @@ untrusted input → prepared bound parameter → SQL execution API
 Expected: no SQLi finding at that sink
 ```
 
-Các negative cases khác:
+Other negative cases:
 
 - Enum sort → trusted constant column name.
-- HTML text interpolation được framework escape đúng.
-- Source value được validate thành integer bounds trước arithmetic use.
-- Process argv constant flags, user data field được validate.
-- URL destination do server chọn từ allowlist.
-- Template source file constant, user text chỉ là data binding.
+- HTML text interpolation properly escaped by the framework.
+- Source value validated to bounded integer before arithmetic use.
+- Process argv constant flags, validated user data field.
+- URL destination selected by the server from an allowlist.
+- Constant template source file, user text solely as data binding.
 
-Nếu rule/agent vẫn báo lỗi ở negative fixtures, cần triage model hoặc cấu hình; **không bỏ suppression toàn bộ sink category** vì sẽ che findings thật.
+If the rule/agent still flags negative fixtures, triage the model or configuration; **never suppress an entire sink category** because doing so hides real findings.
 
-## 60. Assertion “agent attached” và “sink observed”
+## 60. "Agent attached" and "sink observed" assertions
 
-Một pipeline IAST tốt có các **health assertions riêng**, chẳng hạn:
+A solid IAST pipeline has **explicit health assertions**, such as:
 
 ```text
 Instrumentation status:
@@ -1636,21 +1636,21 @@ Security status:
   required authorization tests pass
 ```
 
-Nếu agent không attach hoặc collector down, không nên xuất report `0 vulnerabilities` rồi auto-pass.
+If the agent fails to attach or the collector is down, never emit `0 vulnerabilities` and auto-pass.
 
-### Phân biệt lỗi hạ tầng với lỗ hổng
+### Distinguishing infrastructure failures from vulnerabilities
 
-- **Agent unhealthy:** Coverage invalid/scan incomplete.
-- **Test failed before exercising endpoint:** Flow not covered.
-- **Finding produced:** Cần triage severity/evidence.
-- **Finding absent with healthy coverage:** Chỉ là negative observation với phạm vi đã test.
-- **Rule unsupported:** Không kết luận loại lỗ hổng đó đã được kiểm.
+- **Agent unhealthy:** coverage invalid/scan incomplete.
+- **Test failed before exercising endpoint:** flow not covered.
+- **Finding produced:** needs severity/evidence triage.
+- **Finding absent with healthy coverage:** negative observation only within tested scope.
+- **Rule unsupported:** never conclude that vulnerability class was checked.
 
-**Một release gate tốt phải có trạng thái `INCOMPLETE`**, không ép mọi failure thành `PASS` hoặc `VULNERABLE`.
+**A sound release gate must have an `INCOMPLETE` state**, never forcing every failure into `PASS` or `VULNERABLE`.
 
-## 61. Một cấu trúc CI/CD không gắn tên sản phẩm
+## 61. A vendor-neutral CI/CD structure
 
-Ví dụ một pipeline conceptual:
+Conceptual pipeline example:
 
 ```yaml
 stages:
@@ -1677,50 +1677,50 @@ tasks:
     command: "Remove test data and stop instrumentation resources"
 ```
 
-**Đây là YAML mô tả quy trình, không phải syntax của GitHub Actions/GitLab CI/Jenkins hay vendor IAST**. Khi triển khai thật, ánh xạ sang runner/CD platform đang dùng; không chạy các string `command` như shell commands.
+**This YAML describes a workflow concept, not syntax for GitHub Actions/GitLab CI/Jenkins or an IAST vendor.** In real deployment, map to your runner/CD platform; do not execute those `command` strings as shell commands.
 
-Quan trọng hơn format:
+More important than format:
 
-- Phải biết **app build nào** được test.
-- Test environment có IAST agent thật.
-- Có thể kiểm health và coverage.
-- Findings được triage/fingerprint/owner.
-- Release decision tách scanner failure với vulnerability.
-- Cleanup và data protection diễn ra dù tests fail.
+- Know **which app build** is tested.
+- The test environment has a real IAST agent.
+- Health and coverage can be verified.
+- Findings are triaged/fingerprinted/assigned owners.
+- Release decisions separate scanner failures from vulnerabilities.
+- Cleanup and data protection occur even if tests fail.
 
-## 62. Một ma trận test gate theo trạng thái
+## 62. A state-based test gate matrix
 
 | IAST health | Required coverage | Finding risk | Gate |
 | --- | --- | --- | --- |
-| Healthy | Đủ | Không có finding mới phải chặn | PASS |
-| Healthy | Đủ | Có finding xác minh thuộc policy block | BLOCK |
-| Healthy | Thiếu | Không có finding | INCOMPLETE |
-| Unhealthy | Bất kỳ | Bất kỳ | INCOMPLETE |
-| Healthy | Đủ | Finding chưa triage | REVIEW theo policy |
-| Healthy | Đủ | False positive đã có rationale còn hợp lệ | PASS_WITH_EXCEPTION nếu policy cho phép |
-| Healthy | Đủ | Known finding accepted risk có hạn | PASS_WITH_EXCEPTION nếu policy cho phép |
+| Healthy | Sufficient | No new blocking findings | PASS |
+| Healthy | Sufficient | Confirmed policy-blocking finding | BLOCK |
+| Healthy | Insufficient | No findings | INCOMPLETE |
+| Unhealthy | Any | Any | INCOMPLETE |
+| Healthy | Sufficient | Untriaged finding | REVIEW per policy |
+| Healthy | Sufficient | False positive with valid rationale | PASS_WITH_EXCEPTION if policy permits |
+| Healthy | Sufficient | Known finding with time-bound accepted risk | PASS_WITH_EXCEPTION if policy permits |
 
-Các trạng thái minh họa, không phải API response của công cụ cụ thể. Với **policy-gating severity**, tổ chức nên có review/owner và thời hạn accepted risk; không tự auto-dismiss vì scanner bận hoặc thiếu coverage.
+Statuses are illustrative, not a specific tool's API response. For **policy-gating severities**, organizations should require review/owner and expiration for accepted risks; never auto-dismiss because a scanner was busy or lacked coverage.
 
 ## 63. Progressive rollout: PR → nightly → pre-release
 
-Một cách cân bằng tốc độ và coverage:
+Balancing speed and coverage:
 
-| Lịch chạy | Bộ test | Mục tiêu |
+| Schedule | Test suite | Goal |
 | --- | --- | --- |
-| Mỗi PR | Unit/integration + nhỏ số flows trọng yếu | Regression nhanh |
-| Nightly | API/browser suite rộng hơn, encoded inputs | Phủ nhiều branches |
-| Trước release | Staging instrumented với app/proxy config gần thật | Đánh giá đúng build và flows |
-| Sau driver/framework upgrade | Known positive/negative and compatibility fixtures | Phát hiện lost hooks |
-| Sau incident | Minimized reproducer + targeted suite | Ngăn lại root cause |
+| Every PR | Unit/integration + small set of critical flows | Fast regression |
+| Nightly | Broader API/browser suite, encoded inputs | Cover more branches |
+| Pre-release | Instrumented staging with near-real app/proxy config | Validate exact build and flows |
+| After driver/framework upgrade | Known positive/negative and compatibility fixtures | Detect lost hooks |
+| Post-incident | Minimized reproducer + targeted suite | Prevent root-cause recurrence |
 
-Không nên chỉ đợi pentest cuối kỳ. Một finding có thể được phát hiện sớm khi nó vừa đi vào codebase; mapping route/sink→owner giúp fix nhanh hơn.
+Do not wait solely for end-of-cycle pentests. Findings can be caught early as they enter the codebase; mapping routes/sinks→owners speeds up remediation.
 
-**IAST làm tốt khi tham gia một hệ thống kiểm thử chủ động, không phải chạy tự phát không có người triage.**
+**IAST works best as part of an active testing system, not run ad hoc with nobody triaging.**
 
-## 64. Finding lifecycle và ownership
+## 64. Finding lifecycle and ownership
 
-Một finding đi qua:
+A finding moves through:
 
 ```mermaid
 stateDiagram-v2
@@ -1739,24 +1739,24 @@ stateDiagram-v2
   Closed --> [*]
 ```
 
-Mọi trạng thái cần evidence:
+Every state requires evidence:
 
-- **Observed:** Tool tạo trace.
-- **Confirmed:** Reviewer xác minh reachable source→unsafe sink.
-- **Fixed:** Code change đã implement.
-- **ReTest:** Same path được chạy với agent khỏe.
-- **Closed:** Regression và controls pass.
-- **FalsePositive:** Lý do cụ thể, code/version context.
-- **NeedsMoreCoverage:** Chưa đủ data để kết luận.
-- **Accepted risk:** Có owner, scope, hạn và business approval nếu chính sách cho phép.
+- **Observed:** tool emitted a trace.
+- **Confirmed:** reviewer verified reachable source→unsafe sink.
+- **Fixed:** code change implemented.
+- **ReTest:** same path exercised with a healthy agent.
+- **Closed:** regression and controls pass.
+- **FalsePositive:** specific rationale, code/version context.
+- **NeedsMoreCoverage:** insufficient data to conclude.
+- **Accepted risk:** owner, scope, expiry, and business approval if policy permits.
 
-**Đừng đóng finding chỉ vì nó không xuất hiện trong lần scan kế tiếp** nếu test path chưa chạy.
+**Never close a finding merely because it disappeared in the next scan** if the test path did not execute.
 
-## 65. Case study 1: IAST nhìn thấy SQLi ở nhánh sort chưa được test
+## 65. Case study 1: IAST spots SQLi in an untested sort branch
 
-### Bối cảnh
+### Context
 
-Một API tìm kiếm mặc định dùng query builder an toàn, nhưng lựa chọn `sort=custom` đi vào raw SQL builder.
+A search API uses a safe query builder by default, but `sort=custom` enters a raw SQL builder.
 
 ```text
 GET /api/search?sort=recent
@@ -1768,28 +1768,28 @@ GET /api/search?sort=custom&expr=<value>
   → SQL driver
 ```
 
-Nếu integration tests chỉ gửi `sort=recent`, IAST không quan sát nhánh thứ hai.
+If integration tests only send `sort=recent`, IAST never observes the second branch.
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Tìm route và test case kích hoạt `sort=custom`.
-2. Xác minh principal có thể gọi nhánh đó không.
-3. Ghi source `expr`, propagation và sink query builder.
-4. Kiểm raw input có vào SQL **source text** không.
-5. Không dùng payload phá hoại hoặc DB production; sử dụng marker/fixture giả.
-6. Sửa bằng map supported sort keys sang trusted columns/expressions.
-7. Đặt fixed template query và bind các **values** riêng.
-8. Chạy lại IAST trên **cả hai nhánh**.
-9. Thêm negative fixtures cho allowed enum và positive fixtures cho raw source.
-10. Kiểm query authorization/tenant scope vẫn đúng.
+1. Find the route and test case triggering `sort=custom`.
+2. Verify whether a principal can reach that branch.
+3. Record source `expr`, propagation, and query builder sink.
+4. Check whether raw input enters SQL **source text**.
+5. Do not use destructive payloads or production DBs; use synthetic markers/fixtures.
+6. Fix by mapping supported sort keys to trusted columns/expressions.
+7. Use a fixed template query and bind **values** separately.
+8. Rerun IAST across **both branches**.
+9. Add negative fixtures for the allowed enum and positive fixtures for raw source.
+10. Verify query authorization/tenant scope still holds.
 
-**Kết luận:** Một trace IAST có thể rất hữu ích, nhưng chỉ khi test traffic chạm đúng code path và reviewer phân biệt SQL statement source với bound values.
+**Conclusion:** An IAST trace can be very helpful, but only when test traffic hits the exact code path and reviewers distinguish SQL statement source from bound values.
 
-## 66. Case study 2: ORM có raw API và false confidence
+## 66. Case study 2: ORM with raw APIs and false confidence
 
-### Bối cảnh
+### Context
 
-Một nhóm chuyển sang ORM và cho rằng mọi truy vấn đã parameterized. Nhưng một báo cáo hỗ trợ dynamic filters dùng raw fragment API:
+A team adopts an ORM and assumes all queries are parameterized. Yet a report supporting dynamic filters uses a raw fragment API:
 
 ```text
 request.filters
@@ -1798,27 +1798,27 @@ request.filters
   → ORM execution
 ```
 
-### Điều cần xác minh
+### What to verify
 
-- Raw function nhận query structure hay data?
-- User có chọn operator/column/table names không?
-- Có strict allowlist cho fields/operators?
-- Các values có được bind không?
-- Agent có instrument ORM layer **và** DB driver không?
-- Row-level tenant authorization có được áp độc lập không?
-- Có test fixture cho nested filter objects không?
+- Does the raw function take query structure or data?
+- Can the user pick operator/column/table names?
+- Is there a strict allowlist for fields/operators?
+- Are values bound?
+- Does the agent instrument both the ORM layer **and** DB driver?
+- Is row-level tenant authorization applied independently?
+- Are there test fixtures for nested filter objects?
 
-### Sửa
+### Fix
 
-Chỉ cho phép known filter schema, map operators sang trusted constants, bind values, giới hạn array/depth và không truyền raw query string. Với reporting engine cho phép users tự viết query, cần **môi trường/quyền chạy riêng**, không coi đó là API tìm kiếm bình thường.
+Allow only a known filter schema, map operators to trusted constants, bind values, cap arrays/depth, and never pass raw query strings. For reporting engines letting users write queries, use a **separate runtime environment/privileges**, rather than treating it like a normal search API.
 
-**Kết luận:** Framework/ORM abstractions giảm rủi ro, nhưng raw escape hatches vẫn là nơi IAST và code review cần ưu tiên.
+**Conclusion:** Framework/ORM abstractions reduce risk, yet raw escape hatches remain top priorities for IAST and code review.
 
-## 67. Case study 3: NoSQL query object bị user kiểm soát
+## 67. Case study 3: User-controlled NoSQL query object
 
-### Bối cảnh
+### Context
 
-Một search endpoint nhận JSON `filter`, sau đó truyền nguyên object vào Mongo/NoSQL query API.
+A search endpoint accepts JSON `filter`, then passes the entire object into a Mongo/NoSQL query API.
 
 ### Data flow
 
@@ -1829,39 +1829,39 @@ HTTP POST /api/accounts/search
   → collection.find(filter)
 ```
 
-Nếu chỉ theo dõi string taint, agent có thể bỏ lọt **operator keys và cấu trúc object**.
+If tracking only string taint, an agent may miss **operator keys and object structure**.
 
-### Test và fix
+### Testing and fix
 
-- Dùng fixtures với nested objects/unknown fields, không dùng dữ liệu thật.
-- Schema chỉ cho phép đúng fields, types và operators cần thiết.
-- Xây query object do code sở hữu từ parsed fields.
-- Không nhận request body làm raw query.
-- Enforce tenant/ownership scope trong query.
-- Hạn chế depth, array count, query cost/timeout.
-- So IAST report với static review để xem structured taint có được support không.
-- Thêm tests để raw unexpected keys không tới query engine.
+- Use fixtures with nested objects/unknown fields, never real data.
+- Schema allows only exact required fields, types, and operators.
+- Build a code-owned query object from parsed fields.
+- Never accept the request body as a raw query.
+- Enforce tenant/ownership scope in the query.
+- Cap depth, array count, query cost/timeout.
+- Compare IAST reports with static review to verify whether structured taint is supported.
+- Add tests ensuring unexpected raw keys never reach the query engine.
 
-**Kết luận:** Dòng dữ liệu nguy hiểm có thể là **object structure**, không chỉ chuỗi chứa ký tự giống câu lệnh.
+**Conclusion:** Dangerous data flows can be **object structures**, not just strings containing command-like characters.
 
-## 68. Case study 4: Reflected XSS được nhìn thấy nhưng browser behavior chưa được xác minh
+## 68. Case study 4: Reflected XSS seen on server, browser behavior unverified
 
-### Bối cảnh
+### Context
 
-IAST server-side đánh dấu một query value được nối vào `res.send` với `text/html`. Nó báo source→HTML sink.
+Server-side IAST flags a query value concatenated into `res.send` with `text/html`. It reports source→HTML sink.
 
-### Triage cần phân biệt
+### Triage must distinguish
 
-- Response HTML có quote/escape đúng không?
-- Input đi vào HTML **text**, attribute, script, style hay URL context?
-- Template engine có autoescape/hardening không?
-- `Content-Type` có đúng HTML hay JSON?
-- Browser có tạo DOM nodes ngoài ý định khi nhận test value không?
-- CSP/Trusted Types có enforce và giảm exploit path không?
-- Input có thể được người khác/victim nhìn thấy không?
-- Có client hydration đưa chuỗi qua `innerHTML` lần nữa không?
+- Is the response HTML properly quoted/escaped?
+- Does input enter HTML **text**, attribute, script, style, or URL context?
+- Does the template engine have autoescape/hardening?
+- Is `Content-Type` actually HTML or JSON?
+- Does the browser create unintended DOM nodes when given the test value?
+- Are CSP/Trusted Types enforced and reducing the exploit path?
+- Can input be viewed by another user/victim?
+- Does client hydration pass the string through `innerHTML` again?
 
-### Bổ sung bằng test
+### Supplement with tests
 
 ```javascript
 import { test, expect } from "@playwright/test";
@@ -1877,37 +1877,37 @@ test("search input stays plain text", async ({ page }) => {
 });
 ```
 
-**Kết luận:** Runtime source→sink trace là bằng chứng tốt, nhưng phải xác minh output context và browser DOM để kết luận reflected XSS có thực sự hiện diện.
+**Conclusion:** A runtime source→sink trace is good evidence, yet output context and browser DOM must be verified to conclude reflected XSS is actually present.
 
-## 69. Case study 5: Stored XSS không xuất hiện trong IAST trace
+## 69. Case study 5: Stored XSS absent from IAST trace
 
-### Bối cảnh
+### Context
 
-Người dùng gửi một comment chứa text giống HTML; comment được lưu database. Một ngày sau admin mở dashboard có raw HTML renderer. Agent chỉ theo dõi HTTP request lúc ghi comment, không giữ taint qua DB.
+A user submits a comment containing HTML-like text; the comment is saved to the database. A day later an admin opens a dashboard with a raw HTML renderer. The agent only tracked the HTTP request during comment write and did not preserve taint through the DB.
 
-### Phân tích
+### Analysis
 
-- `POST /comments`: source tainted, sink DB insert **có parameterization an toàn**.
-- `GET /admin/comments`: DB query trả string, agent không nhận biết nguồn gốc chưa tin cậy.
-- `innerHTML` ở client: có thể không nằm trong server instrumentation.
+- `POST /comments`: tainted source, DB insert sink **has safe parameterization**.
+- `GET /admin/comments`: DB query returns string; agent does not recognize untrusted origin.
+- Client `innerHTML`: may sit outside server instrumentation.
 
-### Bổ sung kiểm tra
+### Additional verification
 
-1. Test seed comment data với markup-like text.
-2. Gọi admin UI bằng test account có quyền.
-3. Verify DOM text không tạo elements ngoài ý định.
-4. Kiểm `data-*`, template `safe`/`raw` hoặc component raw HTML escapes.
-5. Kiểm tenant-level access khác nhau.
-6. Triage DB values theo **provenance của field**, không theo taint label hiện tại.
-7. Thêm stored-XSS/second-order regression trong E2E suite.
+1. Seed test comment data with markup-like text.
+2. Open admin UI with an authorized test account.
+3. Verify DOM text creates no unintended elements.
+4. Check `data-*`, template `safe`/`raw`, or component raw HTML escapes.
+5. Check different tenant-level access.
+6. Triage DB values by **field provenance**, not current taint label.
+7. Add stored-XSS/second-order regressions in the E2E suite.
 
-**Kết luận:** IAST không có finding có thể vì **mất taint khi qua storage boundary**. Đây không phải bằng chứng field an toàn.
+**Conclusion:** IAST having no finding can result from **taint loss across a storage boundary**. This is not proof the field is safe.
 
-## 70. Case study 6: Command injection candidate ở process runner
+## 70. Case study 6: Command injection candidate in a process runner
 
-### Bối cảnh
+### Context
 
-Một file-processing service gọi tool convert document. Filename từ user được truyền tới wrapper.
+A file-processing service invokes a document conversion tool. A user-supplied filename is passed to a wrapper.
 
 ```text
 HTTP upload metadata
@@ -1916,51 +1916,51 @@ HTTP upload metadata
   → external process
 ```
 
-Một IAST rule báo “tainted value passed to command execution.”
+An IAST rule reports "tainted value passed to command execution."
 
 ### Triage
 
-- Có dùng shell string hay argv array?
-- Executable path do code kiểm soát không?
-- User có thể chọn options bắt đầu bằng hyphen không?
-- Output path có được tạo bởi server và sandbox không?
-- Working directory, temp filesystem và symlink behavior?
+- Is a shell string or argv array used?
+- Is the executable path code-controlled?
+- Can the user select options starting with a hyphen?
+- Is the output path server-generated and sandboxed?
+- What are working directory, temp filesystem, and symlink behaviors?
 - Timeout, CPU/memory/file size limits?
-- Tool có privilege/network access gì?
-- Còn đường lỗi stderr chứa filename tới HTML/log viewer không?
+- What privileges/network access does the tool hold?
+- Is there an error path exposing stderr with filename to HTML/log viewers?
 
 ### Fix strategy
 
-Đổi interface sang `convert_document(file_id, preset_enum)`, dùng server-generated storage key, fixed executable/argv, option allowlist và process sandbox. Không coi `shell=False` là giải pháp duy nhất nếu downstream executable có argument injection hoặc xử lý path nguy hiểm.
+Change the interface to `convert_document(file_id, preset_enum)`, use server-generated storage keys, fixed executable/argv, option allowlists, and process sandboxes. Do not treat `shell=False` as the sole fix if the downstream executable allows argument injection or unsafe path handling.
 
-**Kết luận:** Cần biết ý nghĩa của arguments, không chỉ có tainted string trong API call.
+**Conclusion:** Argument semantics matter, not just whether a tainted string appears in the API call.
 
-## 71. Case study 7: SSRF candidate đi tới HTTP client
+## 71. Case study 7: SSRF candidate reaching HTTP client
 
-### Bối cảnh
+### Context
 
-Một ứng dụng tạo preview từ URL mà user nhập. Agent thấy `request.body.url` truyền tới HTTP client.
+An app generates previews from a user-supplied URL. The agent sees `request.body.url` passed to the HTTP client.
 
-### Điều tra
+### Investigation
 
-- URL parse/canonicalize ở đâu?
-- Scheme/host/port allowlist có áp không?
-- DNS resolution và IP destination checks có xảy ra tại connect time không?
-- Redirects có được kiểm lại không?
-- Network egress policy chặn private/internal destinations?
-- HTTP client có tự thêm credentials hoặc privileged headers?
-- Có hạn chế response size, redirects, timeout, proxy behavior?
-- Có auth/authorization để user được dùng chức năng preview?
+- Where does URL parsing/canonicalization occur?
+- Are scheme/host/port allowlists enforced?
+- Do DNS resolution and destination IP checks happen at connect time?
+- Are redirects revalidated?
+- Does network egress policy block private/internal destinations?
+- Does the HTTP client attach credentials or privileged headers automatically?
+- Are response size, redirects, timeouts, and proxy behavior restricted?
+- Are auth/authorization checks applied before allowing preview usage?
 
-### Kết luận
+### Conclusion
 
-IAST **data flow tới HTTP client** là tín hiệu review phù hợp, nhưng SSRF exploitability cần evidence network/destination policy. Một domain allowlist đúng kết hợp egress control có thể làm route an toàn; một regex URL đơn giản chưa đủ.
+IAST **data flow to an HTTP client** is an appropriate review signal, yet SSRF exploitability requires evidence of network/destination policy. A sound domain allowlist paired with egress controls can make a route safe; a simple URL regex is insufficient.
 
-## 72. Case study 8: False positive vì mapping constant
+## 72. Case study 8: False positive from constant mapping
 
-### Bối cảnh
+### Context
 
-IAST thấy raw request `sort` được dùng để quyết định column trong query string và đánh dấu dynamic SQL.
+IAST sees raw request `sort` used to choose a column in a query string and flags dynamic SQL.
 
 Code:
 
@@ -1975,68 +1975,68 @@ const sql = "SELECT id FROM reports ORDER BY " + column;
 
 ### Review
 
-- Tập output của `column` chỉ gồm trusted constants.
-- User không tự chọn arbitrary SQL expression.
-- Không có đường khác mutate Map sau đó.
-- Query values ở các filters còn cần binding.
-- Test `sort` unknown/special values nên chọn fallback an toàn.
-- Taint engine có thể gắn nhãn kết quả mapping do phụ thuộc control flow.
+- Output set of `column` consists solely of trusted constants.
+- Users cannot choose an arbitrary SQL expression.
+- No other path mutates the Map afterward.
+- Query values in filters still need binding.
+- Testing unknown/special `sort` values safely selects the fallback.
+- The taint engine may label the mapping output due to control-flow dependency.
 
-**Kết luận:** Có data dependency không đồng nghĩa string source chứa dữ liệu của attacker. Ghi rationale false positive cụ thể và giữ regression/allowlist logic, không xóa toàn bộ rule SQLi.
+**Conclusion:** Data dependency does not equate to attacker-controlled string source. Record the specific false-positive rationale and preserve regression/allowlist logic rather than deleting the entire SQLi rule.
 
-## 73. Case study 9: IAST collector mất kết nối nhưng dashboard “không có finding”
+## 73. Case study 9: IAST collector disconnected yet dashboard shows "no findings"
 
-### Bối cảnh
+### Context
 
-Nightly suite chạy xanh, IAST dashboard không có cảnh báo. Sau đó phát hiện agent đã không gửi trace vì collector network policy thay đổi.
-
-### Root cause
-
-- Pipeline chỉ kiểm test exit code.
-- Không có agent health assertion.
-- Không xác minh known-positive fixture/rule coverage.
-- Zero finding bị diễn giải như zero vulnerability.
-- Alert collector failure không đi tới security owner.
-
-### Fix
-
-1. CI phải kiểm agent initialized và collector reachable.
-2. Kiểm trace count/coverage với known-safe synthetic test cases.
-3. Khi không nhận expected instrumentation evidence, trả `INCOMPLETE`.
-4. Không auto-unblock release trong trạng thái không quan sát được.
-5. Alert owner của security scanning infrastructure.
-6. Version/pin agent, config và trusted network endpoints.
-7. Chạy lại test sau khi agent phục hồi.
-8. Không báo cáo `0 findings` như một đánh giá bảo mật hoàn chỉnh.
-
-**Kết luận:** Health và coverage là tiền đề để diễn giải kết quả IAST.
-
-## 74. Case study 10: Data-flow evidence làm lộ thông tin nhạy cảm
-
-### Bối cảnh
-
-Để điều tra SQLi, một team bật capture đầy đủ SQL bind parameters. Traces gửi tới một dashboard rộng quyền, bao gồm email và token giả trong fixtures, có nguy cơ tương tự với real users nếu áp production.
+The nightly suite passes green and the IAST dashboard has zero alerts. Later it is discovered the agent stopped sending traces after a collector network policy change.
 
 ### Root cause
 
-- Raw evidence capture không có data classification.
-- Collector access/retention không tương ứng nhạy cảm.
-- Trace metadata và payload bị trộn.
-- APM/IAST agents ghi trùng dữ liệu.
+- The pipeline only checked test exit codes.
+- No agent health assertions existed.
+- Known-positive fixtures/rule coverage were never verified.
+- Zero findings was interpreted as zero vulnerabilities.
+- Collector failure alerts never reached the security owner.
 
 ### Fix
 
-- Tối thiểu hóa raw values và chỉ giữ source field names, types, lengths, callsite IDs.
-- Dùng synthetic canary fixtures.
-- Tách restricted forensic sampling, TTL và approval.
-- Redaction/filtering trước export.
-- RBAC/tenant isolation, encryption và access audit.
-- Không gửi real tokens/PII vào CI artifacts.
-- Test xem dữ liệu raw có lọt vào alert/ticket/CSV/LLM summarizer không.
+1. CI must verify the agent initialized and the collector is reachable.
+2. Verify trace count/coverage using known-safe synthetic test cases.
+3. When expected instrumentation evidence is absent, return `INCOMPLETE`.
+4. Never auto-unblock releases in an unobservable state.
+5. Alert the security scanning infrastructure owner.
+6. Version/pin agent, config, and trusted network endpoints.
+7. Rerun tests after agent recovery.
+8. Never report `0 findings` as a complete security evaluation.
 
-**Kết luận:** IAST được thiết kế để tăng an toàn, nhưng **telemetry của chính nó là tài sản cần bảo vệ**.
+**Conclusion:** Health and coverage are prerequisites for interpreting IAST results.
 
-## 75. Mẫu báo cáo finding IAST có thể hành động
+## 74. Case study 10: Data-flow evidence exposes sensitive data
+
+### Context
+
+To investigate SQLi, a team enabled full capture of SQL bind parameters. Traces went to a broad-access dashboard containing emails and synthetic tokens from fixtures—posing a comparable risk to real users if applied in production.
+
+### Root cause
+
+- Raw evidence capture lacked data classification.
+- Collector access/retention did not match sensitivity.
+- Trace metadata and payloads were mixed.
+- APM/IAST agents duplicated sensitive data.
+
+### Fix
+
+- Minimize raw values and retain only source field names, types, lengths, callsite IDs.
+- Use synthetic canary fixtures.
+- Separate restricted forensic sampling with TTL and approval.
+- Redact/filter before export.
+- RBAC/tenant isolation, encryption, and access auditing.
+- Never send real tokens/PII into CI artifacts.
+- Test that raw data does not leak into alerts/tickets/CSVs/LLM summarizers.
+
+**Conclusion:** IAST is built to improve safety, yet **its own telemetry is an asset that must be protected**.
+
+## 75. Actionable IAST finding report template
 
 ```text
 Finding ID: IAST-SQL-014
@@ -2081,282 +2081,271 @@ State:
   Confirmed / needs implementation
 ```
 
-Mẫu này là **case giả định**, không phải kết quả kiểm thử một hệ thống thật.
+This template is a **hypothetical case**, not test results from a real system.
 
-**Phải phân biệt điều đã quan sát với điều dự đoán:** “Query text có user-derived fragment” có thể là bằng chứng, còn “attacker đã đọc được toàn bộ database” chỉ nói nếu có bằng chứng thực.
+**Distinguish observed facts from predictions:** "Query text contains a user-derived fragment" can be evidence, whereas "an attacker read the entire database" may only be stated with real evidence.
 
-## 76. Quy trình thực hành IAST data-flow từ đầu đến cuối
+## 76. End-to-end IAST data-flow operational workflow
 
-Một quy trình có thể kiểm toán:
+An auditable workflow:
 
-### Bước 1 — Xác định mục tiêu bảo mật
+### Step 1 — Define security objectives
 
-- Ứng dụng nào, version/build nào?
-- Route/API nào có rủi ro injection lớn?
-- Sinks nào: SQL/NoSQL, shell, template, HTML, LDAP/XPath, URL?
-- Có workers/queues, browser DOM hoặc RAG/tool flows ngoài instrumentation không?
-- Các dữ liệu và quyền nào phải được bảo vệ?
+- Which application, version/build?
+- Which routes/APIs have major injection risks?
+- Which sinks: SQL/NoSQL, shell, template, HTML, LDAP/XPath, URL?
+- Are there workers/queues, browser DOM, or RAG/tool flows outside instrumentation?
+- Which data and privileges must be protected?
 
-### Bước 2 — Thiết kế lab an toàn
+### Step 2 — Design a safe lab
 
-- Chọn staging/isolated test environment có approval.
+- Select approved staging/isolated test environment.
 - Synthetic accounts/tenant separation.
-- Test database, fake external endpoints và mock process side effects.
-- Không ghi secret thật vào fixtures.
-- Resource/time/network limits, cleanup và access control.
-- Pin app build, runtime, agent, driver versions.
+- Test database, fake external endpoints, and mocked process side effects.
+- Never put real secrets in fixtures.
+- Resource/time/network limits, cleanup, and access control.
+- Pin app build, runtime, agent, and driver versions.
 
-### Bước 3 — Instrument và xác minh health
+### Step 3 — Instrument and verify health
 
-- Cài/attach agent bằng cơ chế được hỗ trợ.
-- Xác nhận startup hooks, collector connectivity và permissions.
-- Xác nhận expected source/sink rule coverage.
-- Chạy **known-positive** và **known-negative** synthetic fixtures.
-- Ghi process IDs/build/agent version.
-- Nếu health fail: **không diễn giải zero findings là PASS**.
+- Install/attach the agent via a supported mechanism.
+- Verify startup hooks, collector connectivity, and permissions.
+- Verify expected source/sink rule coverage.
+- Run **known-positive** and **known-negative** synthetic fixtures.
+- Record process IDs/build/agent version.
+- If health fails: **never interpret zero findings as PASS**.
 
-### Bước 4 — Chạy test traffic có mục tiêu
+### Step 4 — Execute targeted test traffic
 
-- API positive và rejection paths.
+- Positive and rejection API paths.
 - Query/route/body/header/upload inputs.
 - Different roles/tenants.
 - Dynamic SQL/NoSQL filters, template rendering, file/URL processing.
-- Browser/DOM flows và async jobs nếu nằm trong scope.
-- Input data bounded và không gây DoS.
+- Browser/DOM flows and async jobs if in scope.
+- Bounded input data causing no DoS.
 
-### Bước 5 — Thu trace và đối chiếu
+### Step 5 — Collect traces and correlate
 
-- Nối test ID/request ID với finding.
-- Xác định source, transforms, sink và controls.
-- Xem taint có vượt DB/queue/HTTP boundaries không.
-- Kiểm sink grammar thực, không chỉ method name.
-- Ghi các paths chưa chạy hoặc không instrument.
+- Link test ID/request ID to findings.
+- Identify source, transforms, sink, and controls.
+- Check whether taint crosses DB/queue/HTTP boundaries.
+- Inspect real sink grammar, not just method names.
+- Document unexecuted or uninstrumented paths.
 
-### Bước 6 — Triage và sửa
+### Step 6 — Triage and fix
 
-- Kiểm reachability/attacker control.
-- Phân biệt value binding với raw statement source.
-- Xem encoder/sanitizer theo context.
-- Xác minh AuthZ và resource/data scope.
-- Sửa bằng safe APIs, allowlists, output encoding, scoped tools.
-- Dùng test fixture và proof ngoài production.
+- Check reachability/attacker control.
+- Distinguish value binding from raw statement source.
+- Check encoders/sanitizers by context.
+- Verify AuthZ and resource/data scope.
+- Fix via safe APIs, allowlists, output encoding, scoped tools.
+- Use test fixtures and proofs outside production.
 
-### Bước 7 — Regression và release decision
+### Step 7 — Regression and release decision
 
-- Chạy lại cùng path và cùng test role.
-- IAST agent healthy, sink observed và flow được khắc phục.
+- Rerun the exact path with the same test role.
+- IAST agent healthy, sink observed, and flow remediated.
 - Unit/integration/browser tests pass.
-- Scanner failures được đánh dấu incomplete, không auto-pass.
-- Findings còn lại có owner, severity, SLA và risk exception hợp lệ.
-- Dọn test accounts/data và stop instrumentation tài nguyên.
+- Scanner failures marked incomplete, never auto-pass.
+- Remaining findings have owners, severity, SLAs, and valid risk exceptions.
+- Clean up test accounts/data and stop instrumentation resources.
 
-**Thành công không phải “IAST scanner chạy xanh”**, mà là **rủi ro xác định được, hành động khắc phục được, tests tái hiện được và coverage được nói đúng phạm vi**.
+**Success is not "the IAST scanner turned green"**, but **identified risks, actionable fixes, reproducible tests, and accurately stated coverage**.
 
-## 77. Một bộ tiêu chí đánh giá chất lượng IAST data flow
+## 77. Evaluation criteria for IAST data-flow quality
 
-| Tiêu chí | Câu hỏi xác minh |
+| Criterion | Verification question |
 | --- | --- |
-| Runtime coverage | Đúng process, build và endpoints được instrument không? |
-| Source modeling | Query/body/headers/cookies/file/DB objects có được theo dõi? |
-| Propagation | Assignment/concat/encoding/async/storage có giữ taint? |
-| Sink precision | Phân biệt SQL text/bound value, shell/argv, HTML/DOM? |
-| Sanitizer modeling | Hiểu đúng encoder theo context và allowlists? |
-| Triage fidelity | Có stack/source location và test correlation? |
-| False-positive handling | Có reason/suppression scope cụ thể? |
-| False-negative visibility | Unsupported APIs và untested paths có được nêu? |
-| Framework support | Supported versions/ORM/driver/plugin được xác nhận? |
-| Performance | Overhead trong SLO đã đo với traffic tương đương? |
-| Privacy | Telemetry không chứa secret/PII ngoài policy? |
-| CI integration | Có gate riêng cho HEALTH/INCOMPLETE/FINDINGS? |
-| Ownership | Findings tới đúng nhóm code với SLA/triage? |
-| Remediation | Regression chạy cùng source→sink path? |
-| Operational safety | Rollout/rollback, quota và cleanup rõ? |
+| Runtime coverage | Are the exact process, build, and endpoints instrumented? |
+| Source modeling | Are query/body/headers/cookies/file/DB objects tracked? |
+| Propagation | Do assignment/concat/encoding/async/storage retain taint? |
+| Sink precision | Distinguishes SQL text/bound value, shell/argv, HTML/DOM? |
+| Sanitizer modeling | Understands context-specific encoders and allowlists? |
+| Triage fidelity | Includes stack/source location and test correlation? |
+| False-positive handling | Includes rationale and narrow suppression scope? |
+| False-negative visibility | Are unsupported APIs and untested paths surfaced? |
+| Framework support | Are supported versions/ORMs/drivers/plugins verified? |
+| Performance | Is overhead within SLO measured on comparable traffic? |
+| Privacy | Is telemetry free of secrets/PII outside policy? |
+| CI integration | Are there distinct gates for HEALTH/INCOMPLETE/FINDINGS? |
+| Ownership | Do findings reach the right code team with SLA/triage? |
+| Remediation | Do regressions re-exercise the exact source→sink path? |
+| Operational safety | Are rollout/rollback, quotas, and cleanup clear? |
 
-### Không đồng nhất các con số
+### Do not conflate numbers
 
-- **0 findings** không chứng minh mọi sinks an toàn.
-- **100% tested routes** không chứng minh mọi branches/sensitive data flows đã chạy.
-- **Agent attached** không chứng minh mọi drivers/hooks hoạt động.
-- **False positive thấp** không chứng minh false negatives thấp.
-- **Một data-flow graph đẹp** không tự chứng minh exploitability.
-- **Unauthenticated test pass** không bảo đảm authenticated/admin paths.
-- **IAST thấy SQLi** không đồng nghĩa người dùng đã truy cập được data ngoài quyền.
+- **0 findings** does not prove all sinks are safe.
+- **100% tested routes** does not prove all branches/sensitive data flows executed.
+- **Agent attached** does not prove all drivers/hooks work.
+- **Low false positives** does not prove low false negatives.
+- **A pretty data-flow graph** does not prove exploitability.
+- **Unauthenticated tests passing** does not secure authenticated/admin paths.
+- **IAST spotting SQLi** does not prove users accessed unauthorized data.
 
-Đặt metrics cạnh **phạm vi, thời điểm, agent version và test evidence**.
+Place metrics alongside **scope, timestamp, agent version, and test evidence**.
 
-## 78. Những hiểu lầm phổ biến về IAST
+## 78. Common misconceptions about IAST
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “IAST quét hết code mà không cần test.” | Cần thực thi paths để quan sát runtime |
-| “IAST là DAST scanner có thêm tên code.” | IAST dựa trên instrumentation/data flow ở app runtime |
-| “Có distributed tracing nghĩa có taint tracking.” | Trace spans không tự mang source/sink semantics |
-| “Agent thấy taint ở SQL nghĩa SQLi.” | Phải phân biệt raw SQL source và bound values |
-| “Prepared queries làm taint biến mất.” | Giá trị untrusted vẫn tới DB nhưng nằm trong parameter context |
-| “ORM luôn safe.” | Raw SQL/fragments và query structure vẫn cần review |
-| “Một regex input validation luôn là sanitizer.” | Phụ thuộc grammar, normalization và sink |
-| “HTML escaping bảo vệ shell, SQL, URL.” | Mỗi interpreter/context có API bảo vệ riêng |
-| “`shell=False` bảo vệ mọi process calls.” | Còn argument injection/options/paths/privileges |
-| “DB data tự trusted.” | Stored/second-order taint vẫn tồn tại |
-| “Server IAST thấy hết DOM XSS.” | Browser-only sources/sinks có thể nằm ngoài scope |
-| “IAST bắt mọi SSRF.” | Network/DNS/redirect policy không luôn quan sát được |
-| “IAST bắt prompt injection tự nhiên.” | Model authority confusion cần evaluation và tool policy riêng |
-| “Một runtime agent có thể quan sát worker khác.” | Service/process boundary có thể làm mất taint |
-| “Không có finding nghĩa không có lỗ hổng.” | Có thể thiếu coverage/hooks/rules |
-| “False positive = không cần test.” | Cần documented guard/reproducer để classify |
-| “Sửa một regex là đủ.” | Sửa bằng safe API/validation theo context |
-| “Disable instrumentation mà report vẫn xanh là OK.” | Scanner unhealthy phải là INCOMPLETE |
-| “IAST có thể chạy production mọi lúc.” | Cần privacy/performance/approval và vendor scope |
-| “Log raw request giúp trace tốt hơn nên luôn chấp nhận.” | Có thể gây lộ secrets, PII và tạo new sinks |
-| “Scanner severity là độ nghiêm trọng cuối cùng.” | Phải đánh giá reachability, AuthZ, impact |
-| “Số lượng findings càng nhiều càng tốt.” | Precision, coverage và remediation quan trọng |
-| “Build được scan khác build release cũng được.” | Cần build/config parity và traceability |
-| “Chỉ test happy path là đủ.” | Error, async, admin, nested/encoded flows cũng cần |
-| “Finding biến mất nghĩa đã fix.” | Phải xác minh same path/sink vẫn được chạy |
-| “Chỉ cần CI xanh là security hoàn tất.” | IAST là một lớp trong DevSecOps |
+| "IAST scans all code without tests." | Requires executing paths to observe runtime |
+| "IAST is a DAST scanner with code line numbers." | IAST relies on runtime instrumentation/data flow inside the app |
+| "Distributed tracing means taint tracking." | Trace spans do not automatically carry source/sink semantics |
+| "Agent sees taint at SQL means SQLi." | Must separate raw SQL source from bound values |
+| "Prepared queries make taint vanish." | Untrusted values still reach DB, but inside parameter context |
+| "ORMs are always safe." | Raw SQL/fragments and query structures still require review |
+| "A regex input validation is always a sanitizer." | Depends on grammar, normalization, and sink |
+| "HTML escaping protects shell, SQL, URL." | Each interpreter/context requires its own safe API |
+| "`shell=False` protects all process calls." | Argument injection/options/paths/privileges remain |
+| "DB data is automatically trusted." | Stored/second-order taint still exists |
+| "Server IAST sees all DOM XSS." | Browser-only sources/sinks can sit outside scope |
+| "IAST catches all SSRF." | Network/DNS/redirect policies are not always observable |
+| "IAST catches prompt injection out of the box." | Model authority confusion requires dedicated evaluation and tool policy |
+| "One runtime agent observes another worker." | Service/process boundaries can drop taint |
+| "No findings means no vulnerabilities." | Coverage/hooks/rules may be missing |
+| "False positive = no test needed." | Needs documented guard/reproducer to classify |
+| "Fixing a regex is enough." | Fix using context-appropriate safe APIs/validation |
+| "Disabling instrumentation while report stays green is OK." | Unhealthy scanner must be INCOMPLETE |
+| "IAST can run in production anytime." | Requires privacy/performance/approval and vendor scope |
+| "Logging raw requests helps tracing so always enable it." | Can expose secrets, PII, and create new sinks |
+| "Scanner severity is final severity." | Must assess reachability, AuthZ, impact |
+| "More findings is always better." | Precision, coverage, and remediation matter |
+| "Scanning a different build from release is fine." | Needs build/config parity and traceability |
+| "Testing the happy path is enough." | Error, async, admin, nested/encoded flows are needed too |
+| "Finding disappeared means fixed." | Must confirm the same path/sink actually executed |
+| "Green CI means security is complete." | IAST is one layer in DevSecOps |
 
-## 79. Checklist IAST data-flow khi triển khai
+## 79. Deployment checklist for IAST data-flow
 
-### Scope và kiến trúc
+### Scope and architecture
 
-- [ ] Đã xác định ứng dụng, environment, build digest và runtime versions?
-- [ ] Đã liệt kê các endpoints/workflows có rủi ro injection?
-- [ ] Đã lập source inventory: HTTP, browser, file, DB, queue, external API, AI tool?
-- [ ] Đã lập sink inventory: SQL/NoSQL, shell/argv, LDAP/XPath, template, HTML/DOM, URL, log?
-- [ ] Đã phân biệt ranh giới trust/authorization với data-flow?
-- [ ] Đã ghi rõ services, workers, browser paths nằm ngoài instrumentation?
-- [ ] Đã phân loại sensitive data và tool privileges theo tenant/user?
-- [ ] Có owner của từng API/module/sink để triage?
+- [ ] Application, environment, build digest, and runtime versions identified?
+- [ ] Endpoints/workflows with injection risk listed?
+- [ ] Source inventory built: HTTP, browser, file, DB, queue, external API, AI tool?
+- [ ] Sink inventory built: SQL/NoSQL, shell/argv, LDAP/XPath, template, HTML/DOM, URL, log?
+- [ ] Trust/authorization boundaries separated from data-flow?
+- [ ] Services, workers, and browser paths outside instrumentation documented?
+- [ ] Sensitive data and tool privileges classified by tenant/user?
+- [ ] Owners assigned for each API/module/sink for triage?
 
-### Instrumentation và coverage
+### Instrumentation and coverage
 
-- [ ] IAST agent/SDK tương thích framework/runtime/driver versions thật?
-- [ ] Agent hooks được load và collector nhận telemetry?
-- [ ] Security tests thực sự chạy trên **instrumented process**?
-- [ ] Có known-positive fixtures cho những sinks quan trọng?
-- [ ] Có known-negative fixtures (prepared bind, constant allowlist, text render)?
-- [ ] Route/branch/error paths và async jobs có coverage cần thiết?
-- [ ] Browser-only DOM XSS có test bổ sung nếu server agent không nhìn thấy?
-- [ ] Storage/cache/queue/service boundaries có được ghi là limitations?
-- [ ] Có trace/test IDs, source field, sink callsite, agent/build version?
-- [ ] Unsupported libraries/sinks không bị đánh dấu “covered”?
-- [ ] Không có finding khi agent unhealthy không được coi PASS?
-- [ ] Build và proxy/security configs giống deployment mục tiêu ở mức thích hợp?
+- [ ] IAST agent/SDK compatible with real framework/runtime/driver versions?
+- [ ] Agent hooks loaded and collector receiving telemetry?
+- [ ] Security tests actually run on the **instrumented process**?
+- [ ] Known-positive fixtures exist for critical sinks?
+- [ ] Known-negative fixtures exist (prepared bind, constant allowlist, text render)?
+- [ ] Route/branch/error paths and async jobs have needed coverage?
+- [ ] Browser-only DOM XSS has supplemental tests if invisible to server agent?
+- [ ] Storage/cache/queue/service boundaries documented as limitations?
+- [ ] Traces/test IDs, source fields, sink callsites, agent/build versions recorded?
+- [ ] Unsupported libraries/sinks not marked as "covered"?
+- [ ] Zero findings when agent is unhealthy never treated as PASS?
+- [ ] Build and proxy/security configs match target deployment appropriately?
 
 ### Injection semantics
 
-- [ ] SQL findings phân biệt bound parameters với raw statement source?
-- [ ] Dynamic SQL columns/tables/sort fields có map trusted constants?
-- [ ] NoSQL objects/operators có strict schema, unknown fields được chặn?
-- [ ] Shell/OS process dùng fixed executable/argv và option/path allowlist?
-- [ ] LDAP filter vs DN escaping được phân biệt theo đúng grammar?
-- [ ] XPath/XQuery expression không ghép raw user input thành source?
-- [ ] Template source và template data có ranh giới rõ?
-- [ ] HTML text/attribute/script/style/URL contexts có encoder và safe API phù hợp?
-- [ ] Stored/second-order paths qua DB có tests riêng?
-- [ ] Filesystem path containment/AuthZ/symlink risks được đánh giá?
-- [ ] SSRF có scheme/host/redirect/DNS/IP/egress policy thực?
-- [ ] Headers/CRLF/log viewer/CSV export có downstream sink tests?
-- [ ] LLM/tool outputs không được coi là authorized instructions?
-- [ ] AuthN/AuthZ/object-level checks vẫn độc lập với IAST findings?
+- [ ] SQL findings distinguish bound parameters from raw statement source?
+- [ ] Dynamic SQL columns/tables/sort fields map to trusted constants?
+- [ ] NoSQL objects/operators have strict schemas, unknown fields blocked?
+- [ ] Shell/OS processes use fixed executable/argv and option/path allowlists?
+- [ ] LDAP filter vs DN escaping distinguished per exact grammar?
+- [ ] XPath/XQuery expressions do not concatenate raw user input into source?
+- [ ] Template source and template data have a clear boundary?
+- [ ] HTML text/attribute/script/style/URL contexts have suitable encoders and safe APIs?
+- [ ] Stored/second-order paths via DB have dedicated tests?
+- [ ] Filesystem path containment/AuthZ/symlink risks assessed?
+- [ ] SSRF has real scheme/host/redirect/DNS/IP/egress policies?
+- [ ] Headers/CRLF/log viewer/CSV exports have downstream sink tests?
+- [ ] LLM/tool outputs never treated as authorized instructions?
+- [ ] AuthN/AuthZ/object-level checks remain independent of IAST findings?
 
-### Privacy, performance và vận hành
+### Privacy, performance, and operations
 
-- [ ] Có consent/approval và scope cho instrumented staging/production?
-- [ ] Không dùng credentials/dữ liệu khách hàng thật trong test fixtures?
-- [ ] Raw request/bind parameters/stack/source snippets được redaction theo policy?
-- [ ] Collector dùng TLS/encryption, RBAC, tenant isolation, retention?
-- [ ] Có access audit và data deletion/cleanup cho telemetry?
-- [ ] Agent/collector network egress chỉ tới destinations được phép?
-- [ ] App/agent version được pin; startup/memory/CPU/SLO đo baseline/delta?
-- [ ] Agent failure không gây vòng restart/availability incident?
-- [ ] Có timeout/resource budgets cho requests/fuzzing/tests?
-- [ ] Metrics/log labels không lấy raw input tạo high cardinality?
-- [ ] Có rollback và process để tắt instrumentation an toàn khi cần?
-- [ ] APM/proxy/log/error-reporting không nhân đôi dữ liệu nhạy cảm?
+- [ ] Consent/approval and scope exist for instrumented staging/production?
+- [ ] No real credentials/customer data in test fixtures?
+- [ ] Raw requests/bind parameters/stacks/source snippets redacted per policy?
+- [ ] Collector uses TLS/encryption, RBAC, tenant isolation, retention?
+- [ ] Access audits and data deletion/cleanup exist for telemetry?
+- [ ] Agent/collector network egress restricted to approved destinations?
+- [ ] App/agent versions pinned; startup/memory/CPU/SLO baseline/delta measured?
+- [ ] Agent failures do not trigger restart loops/availability incidents?
+- [ ] Timeouts/resource budgets exist for requests/fuzzing/tests?
+- [ ] Metric/log labels do not ingest raw inputs causing high cardinality?
+- [ ] Rollback and process exist to safely disable instrumentation when needed?
+- [ ] APM/proxy/log/error-reporting do not duplicate sensitive data?
 
-### Findings, CI và release
+### Findings, CI, and release
 
-- [ ] Finding có source→transforms→sink và code/test correlation?
-- [ ] Severity được review theo reachability, guard, privileges và impact?
-- [ ] False positives có chứng cứ và suppression scope hẹp?
-- [ ] Không whitelist cả rule/module để dashboard “xanh”?
-- [ ] Finding fingerprint dựa trên callsite/rule chứ không raw payload?
-- [ ] Có phân biệt observed, confirmed, fixed, retested, accepted risk?
-- [ ] Gate có PASS/BLOCK/INCOMPLETE/REVIEW phù hợp?
-- [ ] Scanner unhealthy hoặc coverage thiếu **không auto-pass**?
-- [ ] Fix dùng safe API/allowlist/output encoding, không chỉ che message?
-- [ ] Regression test lại cùng source→sink path với agent khỏe?
-- [ ] User/tenant/auth scenarios và error paths có negative tests?
-- [ ] Các findings chưa fix có owner/SLA/risk decision?
-- [ ] CI cleanup luôn chạy để xóa test fixtures và temporary artifacts?
-- [ ] Khi nâng runtime/driver/agent, có compatibility regression suite?
-- [ ] Không tự chạy thử payload phá hoại trên production ngoài phạm vi được phép?
+- [ ] Findings show source→transforms→sink and code/test correlation?
+- [ ] Severity reviewed by reachability, guards, privileges, and impact?
+- [ ] False positives have evidence and narrow suppression scope?
+- [ ] Entire rules/modules not whitelisted just for a "green" dashboard?
+- [ ] Finding fingerprints based on callsite/rule rather than raw payloads?
+- [ ] Observed, confirmed, fixed, retested, and accepted risk states distinguished?
+- [ ] Gate supports appropriate PASS/BLOCK/INCOMPLETE/REVIEW outcomes?
+- [ ] Unhealthy scanner or missing coverage **never auto-passes**?
+- [ ] Fixes use safe APIs/allowlists/output encoding, not just hiding messages?
+- [ ] Regressions re-test the exact source→sink path with a healthy agent?
+- [ ] User/tenant/auth scenarios and error paths have negative tests?
+- [ ] Unfixed findings have owner/SLA/risk decision?
+- [ ] CI cleanup always runs to remove test fixtures and temporary artifacts?
+- [ ] Compatibility regression suite runs when upgrading runtime/driver/agent?
+- [ ] Never run destructive test payloads on production outside authorized scope?
 
-## 80. Từ điển thuật ngữ
+## 80. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **IAST** | Interactive Application Security Testing, kiểm thử bảo mật có runtime instrumentation |
-| **Instrumentation** | Gắn hooks/sensors vào runtime/framework/API calls |
-| **Runtime** | Ứng dụng và các thư viện khi đang thực thi |
-| **Data flow** | Hành trình dữ liệu qua functions/transforms tới sink |
-| **Source** | Nguồn dữ liệu có thể bị ảnh hưởng bởi attacker/caller |
-| **Taint** | Nhãn/metadata cho biết dữ liệu chưa tin cậy |
-| **Propagation** | Truyền taint qua phép xử lý dữ liệu |
-| **Sanitizer** | Biến đổi dữ liệu để giảm rủi ro trong một context |
-| **Encoder** | Biểu diễn dữ liệu phù hợp grammar của sink |
-| **Validator** | Kiểm type/format/range/schema/semantic constraints |
-| **Sink** | API/điểm dữ liệu được diễn giải trong ngữ cảnh nhạy cảm |
-| **Trust boundary** | Ranh giới giữa dữ liệu/nguồn và quyền/diễn giải |
-| **SAST** | Static Application Security Testing, kiểm mã/bytecode không cần chạy |
-| **DAST** | Dynamic Application Security Testing, kiểm thử ứng dụng qua interface khi chạy |
-| **RASP** | Runtime Application Self-Protection, bảo vệ ở runtime |
-| **SQL parameter binding** | Tách SQL value khỏi statement grammar |
-| **Prepared statement** | Query template được chuẩn bị để bind parameters |
-| **Raw query** | API cho phép truyền query source, cần review nguồn |
-| **Stored injection** | Dữ liệu lưu trước rồi bị interpreter sử dụng lại |
-| **Second-order injection** | Injection diễn ra sau một hoặc nhiều bước xử lý/lưu trữ |
-| **False positive** | Finding cảnh báo nguy cơ không tồn tại trong context thật |
-| **False negative** | Lỗi có thật nhưng công cụ không phát hiện |
-| **Coverage** | Phạm vi routes/branches/sensitive flows thực sự được kiểm |
-| **Evidence** | Trace/test/code/callsite minh họa kết luận |
-| **Finding fingerprint** | Khóa nhóm những cảnh báo cùng root cause |
-| **Triage** | Đánh giá evidence, reachability, severity và owner |
-| **Regression test** | Kiểm thử giữ cho lỗi không tái xuất hiện sau fix |
+| **IAST** | Interactive Application Security Testing, security testing with runtime instrumentation |
+| **Instrumentation** | Attaching hooks/sensors to runtime/framework/API calls |
+| **Runtime** | The application and libraries while executing |
+| **Data flow** | Journey of data through functions/transforms to a sink |
+| **Source** | Data origin potentially influenced by an attacker/caller |
+| **Taint** | Label/metadata indicating untrusted data |
+| **Propagation** | Carrying taint across data-processing operations |
+| **Sanitizer** | Transforming data to reduce risk in a specific context |
+| **Encoder** | Representing data safely for a sink's grammar |
+| **Validator** | Enforcing type/format/range/schema/semantic constraints |
+| **Sink** | API/point where data is interpreted in a sensitive context |
+| **Trust boundary** | Boundary between data/source and privilege/interpretation |
+| **SAST** | Static Application Security Testing, inspecting code/bytecode without running it |
+| **DAST** | Dynamic Application Security Testing, testing a running app via its interfaces |
+| **RASP** | Runtime Application Self-Protection, runtime defense |
+| **SQL parameter binding** | Separating SQL values from statement grammar |
+| **Prepared statement** | Pre-compiled query template for binding parameters |
+| **Raw query** | API accepting query source strings, requiring source review |
+| **Stored injection** | Data saved earlier then reused by an interpreter |
+| **Second-order injection** | Injection occurring after one or more processing/storage steps |
+| **False positive** | Finding warning of a risk that does not exist in real context |
+| **False negative** | Real flaw that the tool fails to detect |
+| **Coverage** | Scope of routes/branches/sensitive flows actually tested |
+| **Evidence** | Trace/test/code/callsite substantiating a conclusion |
+| **Finding fingerprint** | Key grouping alerts with the same root cause |
+| **Triage** | Assessing evidence, reachability, severity, and ownership |
+| **Regression test** | Test ensuring a fixed bug does not return |
 | **CI/CD** | Continuous Integration/Delivery/Deployment |
-| **Least privilege** | Chỉ cấp quyền tối thiểu cần thiết |
-| **AuthN** | Authentication: xác định chủ thể |
-| **AuthZ** | Authorization: quyền action trên resource |
-| **INCOMPLETE** | Kết quả kiểm thử chưa đủ dữ liệu/coverage để kết luận |
-| **SLO** | Service Level Objective cho hiệu năng/độ tin cậy |
+| **Least privilege** | Granting only the minimum required permissions |
+| **AuthN** | Authentication: verifying the principal |
+| **AuthZ** | Authorization: permission to perform an action on a resource |
+| **INCOMPLETE** | Test result lacking sufficient data/coverage to conclude |
+| **SLO** | Service Level Objective for performance/reliability |
 
-## 81. Ghi nhớ
+## 81. Takeaways
 
-**IAST data flow** là việc dùng quan sát trong **runtime được instrument** để xác định **dữ liệu chưa tin cậy đến từ đâu, được biến đổi thế nào, đi qua API nào và có được truyền vào sink trong ngữ cảnh an toàn hay không**.
+**IAST data flow** uses observation inside an **instrumented runtime** to determine **where untrusted data originates, how it is transformed, which APIs it traverses, and whether it enters sinks in a safe context**.
 
-Mười nguyên tắc quan trọng:
+Ten key principles:
 
-1. **IAST là interactive:** Cần ứng dụng chạy và tests kích hoạt đúng đường code.
-2. **Theo dấu source→sink:** Không chỉ nhìn HTTP status hay stack trace đơn lẻ.
-3. **Taint không đồng nghĩa lỗ hổng:** Bound SQL values và escaped HTML text vẫn có thể chứa dữ liệu chưa tin cậy nhưng an toàn tại sink.
-4. **Sanitizer theo context:** SQL parameterization khác HTML encoding, LDAP escaping, URL policy và shell argument validation.
-5. **Nhận diện blind spots:** Async services, DB persistence, browser DOM, native code và unsupported libraries có thể làm mất taint.
-6. **Không đọc dashboard như chân lý:** Finding phải được triage; zero finding chỉ có ý nghĩa khi health/coverage đủ.
-7. **Sửa ở gốc:** Loại raw interpreter source, dùng typed APIs, allowlists và AuthZ theo resource.
-8. **Chạy IAST an toàn:** Staging có quyền, synthetic data, privacy controls, performance budget và cleanup.
-9. **Tích hợp DevSecOps có trách nhiệm:** Correlate test→trace, fingerprint, owner, severity, CI gate và re-test cùng path.
-10. **Bổ trợ bằng nhiều lớp:** SAST, DAST/browser tests, fuzzing, manual review, monitoring và model/tool policy tests.
+1. **IAST is interactive:** requires a running app and tests exercising the exact code paths.
+2. **Trace source→sink:** do not look solely at HTTP status codes or isolated stack traces.
+3. **Taint does not equal vulnerability:** bound SQL values and escaped HTML text still carry untrusted data safely at the sink.
+4. **Sanitizers are context-specific:** SQL parameterization differs from HTML encoding, LDAP escaping, URL policy, and shell argument validation.
+5. **Recognize blind spots:** async services, DB persistence, browser DOM, native code, and unsupported libraries can drop taint.
+6. **Do not read dashboards as absolute truth:** findings must be triaged; zero findings only matters when health/coverage are sufficient.
+7. **Fix at the root:** eliminate raw interpreter sources, use typed APIs, allowlists, and per-resource AuthZ.
+8. **Run IAST safely:** authorized staging, synthetic data, privacy controls, performance budgets, and cleanup.
+9. **Integrate DevSecOps responsibly:** correlate test→trace, fingerprint, assign owners, calibrate severity, enforce CI gates, and re-test the same path.
+10. **Layer complementary defenses:** SAST, DAST/browser tests, fuzzing, manual review, monitoring, and model/tool policy tests.
 
-**Bất biến quan trọng nhất:** **Nếu một giá trị chưa tin cậy đi vào SQL/NoSQL, OS process, LDAP/XPath, template, HTML/DOM, filesystem, URL hoặc tool executor, hệ thống phải chứng minh rằng giá trị vẫn chỉ là dữ liệu theo đúng API/ngữ cảnh và quyền đã kiểm. IAST giúp tìm bằng chứng runtime cho ranh giới này, nhưng sự an toàn phải được bảo đảm bằng code, policy và kiểm thử đầy đủ—không phải chỉ bằng việc cài một agent.**
-
-
-
-
-
-
-
-
-
-
-
+**Most important invariant:** **Whenever an untrusted value enters SQL/NoSQL, OS processes, LDAP/XPath, templates, HTML/DOM, filesystems, URLs, or tool executors, the system must prove the value stays strictly data per the exact API/context and verified privileges. IAST helps gather runtime evidence for this boundary, yet safety must be guaranteed by code, policy, and thorough testing—not merely by installing an agent.**

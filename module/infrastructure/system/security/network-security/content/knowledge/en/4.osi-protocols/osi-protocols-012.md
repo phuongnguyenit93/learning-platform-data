@@ -1,100 +1,100 @@
-# Đọc packet theo lớp để tìm nguyên nhân lỗi
+# Reading Packets Layer by Layer to Find Root Causes
 
-Khi một ứng dụng báo “không kết nối được”, nguyên nhân có thể nằm ở liên kết vật lý, VLAN, tuyến IP, DNS, firewall, bắt tay TCP, đàm phán TLS hoặc chính ứng dụng. Nếu thấy một dòng `connection timed out` rồi lập tức kết luận “máy chủ hỏng”, người vận hành rất dễ xử lý sai tầng.
+When an application reports "cannot connect," the root cause may sit at the physical link, VLAN, IP route, DNS, firewall, TCP handshake, TLS negotiation, or the application itself. Seeing `connection timed out` and immediately concluding "the server is down" easily leads operators to troubleshoot the wrong layer.
 
-**Đọc packet theo lớp** là phương pháp quan sát lưu lượng mạng để trả lời: dữ liệu đã đi qua những bước nào, bên nào có phản hồi, lỗi xuất hiện từ lớp nào, và bằng chứng nào còn thiếu. Mô hình OSI cung cấp khung phân tích, nhưng khi làm việc với packet thật cần đối chiếu với các giao thức TCP/IP và kiến trúc triển khai.
+**Reading packets layer by layer** is a method of inspecting network traffic to answer: which steps did the data complete, who replied, at which layer did failure appear, and what evidence is still missing? The OSI model offers an analytical framework, though real packet work must map onto TCP/IP protocols and actual deployment architectures.
 
-Trong module **SECURITY_NETWORK_SECURITY**, kỹ năng này phục vụ cả chẩn đoán lẫn bảo mật: xác minh phân đoạn mạng và firewall/VPN, phân tích lưu lượng, đối chiếu cảnh báo IDS/IPS, phát hiện dịch vụ bị lộ, kiểm tra bảo vệ DNS và điều tra kết nối trong hạ tầng cloud.
+In the **SECURITY_NETWORK_SECURITY** module, this skill supports both troubleshooting and security: verifying network segmentation and firewalls/VPNs, analyzing traffic, triaging IDS/IPS alerts, spotting exposed services, checking DNS protections, and investigating cloud connectivity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt điều **quan sát trực tiếp** từ packet với **giả thuyết** về căn nguyên.
-- Đọc Ethernet, ARP/NDP, IP, ICMP, TCP, UDP, DNS, TLS và HTTP để khoanh vùng lỗi.
-- Nhận diện tình huống mất đường truyền, sai route, DNS thất bại, TCP bị từ chối/timeout, lỗi TLS và lỗi ứng dụng.
-- Sử dụng `tcpdump` và bộ lọc Wireshark để liên hệ dữ liệu ở các lớp, bao gồm khi có NAT, proxy, VPN hoặc QUIC.
-- Viết báo cáo xử lý sự cố gắn với bằng chứng và bước xác minh cụ thể.
+- Distinguish **direct observations** in packets from **hypotheses** about root causes.
+- Read Ethernet, ARP/NDP, IP, ICMP, TCP, UDP, DNS, TLS, and HTTP to isolate faults.
+- Recognize link loss, routing errors, DNS failures, TCP refusals/timeouts, TLS errors, and application errors.
+- Use `tcpdump` and Wireshark filters to correlate cross-layer data, including across NAT, proxies, VPNs, or QUIC.
+- Write incident reports grounded in concrete evidence and verification steps.
 
-## 1. Nhìn packet theo nguyên tắc đóng gói
+## 1. Viewing Packets Through Encapsulation
 
-Một ứng dụng gửi dữ liệu qua IP thường dựa vào header vận chuyển (TCP/UDP), header IP và header của công nghệ đường truyền (Ethernet, Wi-Fi...). Phía nhận tháo từng lớp để đưa dữ liệu vào ứng dụng.
+An application sending data over IP relies on transport headers (TCP/UDP), IP headers, and link-technology headers (Ethernet, Wi-Fi, etc.). The receiver strips each layer to deliver payload to the application.
 
 ```text
-Ví dụ HTTPS qua TCP và Ethernet
+Example: HTTPS over TCP and Ethernet
 
 Ethernet frame
 └── IP packet (IPv4/IPv6)
     └── TCP segment
         └── TLS record
-            └── HTTP data (đã mã hóa trên đường truyền)
+            └── HTTP data (encrypted on the wire)
 ```
 
-Hình trên chỉ mô tả cấu trúc khái niệm: một TCP segment có thể chứa một phần hoặc nhiều phần của TLS record; một HTTP request có thể trải trên nhiều packet. **Một packet không bằng một request.** Công cụ như Wireshark thường phải ghép lại luồng TCP và giải mã giao thức (khi đủ điều kiện) mới nhận diện được thông điệp cấp cao.
+This illustrates conceptual structure: one TCP segment may hold part or multiple parts of TLS records, and one HTTP request may span multiple packets. **One packet does not equal one request.** Tools like Wireshark often must reassemble TCP streams and decrypt protocols (when authorized and possible) to recognize high-level messages.
 
-### 1.1. Bảng tra cứu nhanh các lớp OSI
+### 1.1. Quick Reference Across OSI Layers
 
-| Lớp | Dấu hiệu cần đọc | Dữ liệu/công cụ | Giới hạn |
+| Layer | Signals to Read | Data / Tools | Limitations |
 |---|---|---|---|
-| **1. Physical** | Link up/down, cáp/sóng, tốc độ, lỗi vật lý | NIC/switch/AP counters, log thiết bị | Pcap thông thường không chứng minh chất lượng cáp; NIC có thể bỏ frame hỏng trước khi bắt. |
-| **2. Data Link** | MAC, VLAN, ARP, next hop, switching | Ethernet header, 802.1Q, ARP, NDP | Bắt trên host có thể không thấy VLAN tag do offload; MAC thay đổi ở từng chặng routed. |
-| **3. Network** | IP nguồn/đích, route, TTL/Hop Limit, ICMP, MTU | IPv4/IPv6, ICMP/ICMPv6, traceroute | Một điểm bắt gói thường không xác định được chính xác hop làm rơi gói. |
-| **4. Transport** | Port, TCP handshake, retransmission, RST, flow control; UDP datagram | TCP/UDP header, sequence/ACK/window | TCP thành công không chứng minh TLS/ứng dụng thành công. |
-| **5–6. Session/Presentation** | Thiết lập phiên, biểu diễn và bảo vệ dữ liệu | TLS handshake, alert, certificate/log | TLS 1.3 mã hóa phần lớn handshake sau ServerHello; không ánh xạ hoàn hảo một lớp OSI. |
-| **7. Application** | Tên miền, request/response, status, logic nghiệp vụ | DNS, HTTP, log ứng dụng | Payload mã hóa thường không quan sát được trong pcap thụ động. |
+| **1. Physical** | Link up/down, cable/radio, speed, physical errors | NIC/switch/AP counters, device logs | Standard pcaps do not prove cable quality; NICs may drop bad frames before capture. |
+| **2. Data Link** | MAC, VLAN, ARP, next hop, switching | Ethernet header, 802.1Q, ARP, NDP | Host captures may hide VLAN tags due to offload; MACs change on each routed hop. |
+| **3. Network** | Source/dest IP, route, TTL/Hop Limit, ICMP, MTU | IPv4/IPv6, ICMP/ICMPv6, traceroute | A single capture point usually cannot pinpoint which hop dropped a packet. |
+| **4. Transport** | Ports, TCP handshake, retransmissions, RST, flow control; UDP datagrams | TCP/UDP headers, sequence/ACK/window | TCP success does not prove TLS or application success. |
+| **5–6. Session/Presentation** | Session setup, data representation, protection | TLS handshake, alerts, certificates/logs | TLS 1.3 encrypts most handshake messages after ServerHello; does not map neatly to one OSI layer. |
+| **7. Application** | Domain names, request/response, status, business logic | DNS, HTTP, application logs | Encrypted payloads are normally unreadable in passive pcaps. |
 
-Trong triển khai TCP/IP, các giao thức thường được nhóm theo **link → internet → transport → application**; OSI là mô hình khái niệm, không phải khuôn ép mọi giao thức vào đúng một lớp. Khi điều tra, hãy đọc **header thực sự xuất hiện** và xác minh giao thức đã dùng.
+In TCP/IP deployments, protocols are typically grouped as **link → internet → transport → application**; OSI is a conceptual model, not a rigid box forcing every protocol into one layer. When investigating, inspect the **actual headers present** and confirm which protocols are used.
 
-### 1.2. Bốn câu hỏi trước khi phân tích
+### 1.2. Four Questions Before Analyzing
 
-1. **Ai giao tiếp với ai?** Ghi rõ client, DNS resolver, default gateway, VPN, proxy/load balancer và server; xác định IPv4 hay IPv6.
-2. **Bắt packet ở đâu?** Trên client, server, firewall, điểm mirror, trước hay sau NAT? Một điểm đo không phản ánh toàn bộ mạng.
-3. **Khi nào?** Ghi khoảng thời gian và múi giờ; đồng bộ đồng hồ nếu so sánh capture ở hai đầu.
-4. **Luồng thành công mong đợi ra sao?** Ví dụ DNS → TCP `443` → TLS → HTTP, hoặc DNS → QUIC/UDP `443` → HTTP/3.
+1. **Who is talking to whom?** Record client, DNS resolver, default gateway, VPN, proxy/load balancer, and server; note IPv4 vs. IPv6.
+2. **Where was the capture taken?** Client, server, firewall, mirror port, pre- or post-NAT? One vantage point never shows the entire network.
+3. **When?** Record time window and time zone; synchronize clocks when comparing captures at both ends.
+4. **What does the expected healthy flow look like?** E.g., DNS → TCP `443` → TLS → HTTP, or DNS → QUIC/UDP `443` → HTTP/3.
 
-Không có bối cảnh này, một gói `RST`, mã DNS `NXDOMAIN`, hay khoảng trống trong file pcap có thể bị diễn giải sai.
+Without this context, a `RST` packet, a DNS `NXDOMAIN`, or a gap in a pcap file can be misread.
 
-## 2. Quy trình khoanh vùng lỗi theo lớp
+## 2. Layer-by-Layer Fault Isolation Workflow
 
-Xuất phát từ **triệu chứng tái hiện được**, quan sát bước đầu tiên khác với dự kiến rồi thu thêm bằng chứng ở lớp và vị trí phù hợp.
+Start from a **reproducible symptom**, spot the first step that diverges from expectation, and gather further evidence at the relevant layer and location.
 
 ```mermaid
 flowchart TD
-    A[Xác định client, đích, thời gian, điểm bắt gói] --> B{Link và next hop có hoạt động?}
-    B -- Chưa --> B1[Kiểm tra interface, VLAN, ARP/NDP, route]
-    B -- Có --> C{Ứng dụng cần phân giải tên?}
-    C -- Có --> D{DNS trả kết quả phù hợp?}
-    D -- Không --> D1[Kiểm tra resolver, DNS policy, response code]
-    D -- Có --> E[Đọc luồng TCP hoặc UDP]
-    C -- Không --> E
-    E --> F{Transport có tiến triển?}
-    F -- Không --> F1[Kiểm tra listener, ACL, firewall, NAT, đường về]
-    F -- Có --> G{TLS hoặc bảo mật phiên hoàn tất?}
-    G -- Không --> G1[Kiểm tra SNI, certificate, trust, mTLS, phiên bản]
-    G -- Có --> H{Ứng dụng phản hồi đúng?}
-    H -- Không --> H1[Kiểm tra HTTP/app logs, proxy, upstream]
-    H -- Có --> I[Đối chiếu thời gian đáp ứng và triệu chứng]
+    A[Identify client, target, time, capture point] --> B{Link and next hop working?}
+    B -- No --> B1[Check interface, VLAN, ARP/NDP, routes]
+    B -- Yes --> C{Does app need name resolution?}
+    C -- Yes --> D{DNS returns valid answer?}
+    D -- No --> D1[Check resolver, DNS policy, response code]
+    D -- Yes --> E[Inspect TCP or UDP flow]
+    C -- No --> E
+    E --> F{Does transport progress?}
+    F -- No --> F1[Check listener, ACL, firewall, NAT, return path]
+    F -- Yes --> G{TLS or session security completes?}
+    G -- No --> G1[Check SNI, certificate, trust, mTLS, version]
+    G -- Yes --> H{Application responds properly?}
+    H -- No --> H1[Check HTTP/app logs, proxy, upstream]
+    H -- Yes --> I[Correlate response timing and symptom]
 ```
 
-Đây là sơ đồ điều tra, không phải một chuỗi giao thức bắt buộc. DNS có thể chạy trên HTTPS/TLS; QUIC không dùng TCP handshake; proxy có thể tách kết nối client–proxy và proxy–server. Cần điều chỉnh theo kiến trúc thực tế.
+This is an investigative flow, not a mandatory fixed protocol order. DNS can run over HTTPS/TLS; QUIC skips TCP handshakes; proxies split client–proxy and proxy–server connections. Adapt to the real architecture.
 
-Một kết luận chất lượng cao thường có bốn phần:
+A high-quality finding typically has four parts:
 
-> **Quan sát:** Client gửi SYN ba lần, không thấy SYN-ACK/RST trong capture ở client.
+> **Observation:** Client sent SYN three times; no SYN-ACK or RST appeared in the client capture.
 >
-> **Suy luận được hỗ trợ:** Client chưa quan sát được phản hồi bắt tay TCP.
+> **Supported inference:** Client did not observe a TCP handshake response.
 >
-> **Giả thuyết:** Gói có thể bị lọc, sai đường đi/đường về, hoặc đích không phản hồi.
+> **Hypothesis:** Packets may be filtered, misrouted forward/return, or target is unresponsive.
 >
-> **Kiểm chứng:** Bắt gói cùng thời điểm ở phía server và đối chiếu route, firewall/flow log.
+> **Verification:** Capture concurrently on the server side and check routes and firewall/flow logs.
 
-Không nên nhảy thẳng từ “không thấy SYN-ACK” đến “firewall chắc chắn chặn”.
+Never jump straight from "no SYN-ACK seen" to "the firewall definitely blocked it."
 
-## 3. Lớp 1–2: Ethernet, VLAN, ARP và NDP
+## 3. Layers 1–2: Ethernet, VLAN, ARP, and NDP
 
-### 3.1. Khi không thấy packet
+### 3.1. When No Packets Appear
 
-Link vật lý không hoạt động có thể khiến **không có frame nào** trong capture. Ngược lại, capture trống còn có thể do bắt sai interface, capture filter quá hẹp hoặc SPAN bị thiếu gói. Trước tiên kiểm tra trạng thái NIC, cổng switch, log AP Wi-Fi, CRC/error counters, gói bị drop và tình trạng liên kết.
+A dead physical link can leave **zero frames** in a capture. Conversely, an empty capture can also result from capturing on the wrong interface, an overly narrow capture filter, or an overloaded SPAN port dropping packets. First check NIC status, switch ports, Wi-Fi AP logs, CRC/error counters, drop counts, and link state.
 
-Ethernet frame thông thường có MAC đích, MAC nguồn và EtherType:
+A standard Ethernet frame carries Destination MAC, Source MAC, and EtherType:
 
 ```text
 Destination MAC      Source MAC             EtherType
@@ -103,365 +103,365 @@ Destination MAC      Source MAC             EtherType
                                              0x0806 (ARP)
 ```
 
-Trong mạng 802.1Q, tag VLAN mang VLAN ID. Sai VLAN hoặc port mode có thể làm ARP không đến đúng broadcast domain. Tuy nhiên **không thấy VLAN tag trên pcap của host không chứng minh mạng không có VLAN**: NIC hoặc driver có thể xử lý tag trước điểm bắt gói.
+In 802.1Q networks, VLAN tags carry the VLAN ID. Wrong VLANs or port modes prevent ARP from reaching the intended broadcast domain. However, **seeing no VLAN tag in a host pcap does not prove the network lacks VLANs**: the NIC or driver may strip tags before the capture point.
 
-### 3.2. ARP trong IPv4
+### 3.2. ARP in IPv4
 
-Giả sử `192.0.2.10/24` cần liên hệ `192.0.2.20` cùng subnet:
+Suppose `192.0.2.10/24` needs to reach `192.0.2.20` on the same subnet:
 
 ```text
 ARP Request: Who has 192.0.2.20? Tell 192.0.2.10
 ARP Reply:   192.0.2.20 is at aa:bb:cc:dd:ee:ff
 ```
 
-Nếu chỉ thấy request lặp lại mà không có reply, điều đó gợi ý vấn đề phân giải MAC, host đích, VLAN/chuyển mạch, chính sách lớp 2, hoặc capture không thấy chiều về. **Không thể kết luận hỏng cáp chỉ từ một ARP request thiếu reply.**
+Repeated requests without replies point to MAC resolution, target host state, VLAN/switching, Layer 2 policy, or a capture missing return traffic. **You cannot conclude a broken cable solely from an unanswered ARP request.**
 
-Với IP đích **khác subnet**, host thường ARP tìm **MAC của default gateway/next hop**, không phải MAC của server xa. Vì vậy, một ARP tới gateway là hoàn toàn bình thường khi người dùng truy cập website ngoài subnet.
+For a destination IP **in another subnet**, a host normally ARPs for the **default gateway/next-hop MAC**, not the distant server's MAC. Seeing ARP for the gateway when opening an external website is completely normal.
 
-### 3.3. Neighbor Discovery của IPv6
+### 3.3. IPv6 Neighbor Discovery
 
-IPv6 không dùng ARP. NDP sử dụng ICMPv6, gồm Neighbor Solicitation (NS) và Neighbor Advertisement (NA), để tìm neighbor/next hop. Nếu NS lặp lại và không có NA, kiểm tra VLAN, địa chỉ IPv6, neighbor cache và firewall/ACL lớp 2/3. Chặn ICMPv6 bừa bãi có thể phá NDP và Path MTU Discovery.
+IPv6 does not use ARP. NDP relies on ICMPv6—including Neighbor Solicitation (NS) and Neighbor Advertisement (NA)—to resolve neighbors/next hops. If NS repeats without NA, inspect VLANs, IPv6 addresses, neighbor cache, and L2/L3 firewalls/ACLs. Blindly dropping ICMPv6 breaks NDP and Path MTU Discovery.
 
-| Dấu hiệu | Giả thuyết khả thi | Bước tiếp theo |
+| Signal | Plausible Hypothesis | Next Step |
 |---|---|---|
-Interface link down | Lỗi vật lý, Wi-Fi association, driver | Kiểm tra NIC, switch/AP log, cáp/sóng. |
-ARP request liên tục không thấy reply | Host/vlan/next hop hoặc điểm capture có vấn đề | Đối chiếu IP/mask, ARP/MAC table, VLAN, hai đầu. |
-ARP reply có MAC lạ | Thiết bị đổi MAC, dự phòng gateway, giả mạo ARP hoặc cấu hình sai | Kiểm tra bảng MAC hợp lệ và sự kiện cấu hình; chưa mặc định có tấn công. |
-IPv6 NS lặp lại, không thấy NA | Neighbor chưa được phân giải | Kiểm tra ICMPv6/NDP, neighbor cache và mạng lớp 2. |
+| Interface link down | Physical fault, Wi-Fi association, driver | Check NIC, switch/AP logs, cabling/radio. |
+| Repeated ARP requests, no reply | Target/VLAN/next hop or capture issue | Check IP/mask, ARP/MAC tables, VLANs, both ends. |
+| ARP reply shows unexpected MAC | Device MAC change, gateway redundancy, ARP spoofing, or misconfig | Audit valid MAC tables and config events; do not assume attack immediately. |
+| Repeated IPv6 NS, no NA | Neighbor unresolved | Inspect ICMPv6/NDP, neighbor cache, Layer 2 link. |
 
-## 4. Lớp 3: IP, routing, ICMP và MTU
+## 4. Layer 3: IP, Routing, ICMP, and MTU
 
-Trong IPv4, header có source/destination IP, TTL, Protocol, trường phân mảnh; trong IPv6 là source/destination, Hop Limit, Next Header và có thể có extension headers. Các trường quan trọng:
+IPv4 headers carry source/dest IP, TTL, Protocol, and fragmentation fields; IPv6 carries source/dest IP, Hop Limit, Next Header, and optional extension headers. Key checks:
 
-- **IP nguồn/đích:** Có đúng host, địa chỉ sau DNS và phiên bản IP mong đợi không? Có NAT/SNAT/DNAT không?
-- **Protocol/Next Header:** IPv4 `6` thường biểu thị TCP, `17` UDP, `1` ICMP; với IPv6, cần đi qua extension headers khi có.
-- **TTL/Hop Limit:** Giảm qua router; khi hết có thể sinh ICMP Time Exceeded. TTL đơn lẻ không nói được chính xác số hop còn lại vì giá trị khởi tạo không cố định.
-- **ICMP/ICMPv6:** Destination Unreachable, Time Exceeded và các thông báo cần cho chẩn đoán.
-- **MTU và fragmentation:** Các packet lớn có thể bị loại khi không thể chuyển theo kích thước đường đi.
+- **Source/Destination IP:** Do they match expected hosts, DNS answers, and IP versions? Is NAT/SNAT/DNAT involved?
+- **Protocol/Next Header:** IPv4 `6` indicates TCP, `17` UDP, `1` ICMP; for IPv6, follow any extension headers.
+- **TTL/Hop Limit:** Decrements across routers; reaching zero can trigger ICMP Time Exceeded. A single observed TTL does not reveal exact remaining or traversed hops because starting values vary.
+- **ICMP/ICMPv6:** Destination Unreachable, Time Exceeded, and diagnostic error signals.
+- **MTU and fragmentation:** Oversized packets may be dropped when unable to traverse path MTUs.
 
-**Routing bất đối xứng** khiến request và response có đường đi khác nhau. Một thiết bị chỉ thấy chiều đi chưa chứng minh phía kia không gửi chiều về; stateful firewall cũng có thể chặn response nếu phiên không được nhận diện ở đúng đường.
+**Asymmetric routing** sends requests and responses over different paths. Observing only outbound traffic at one appliance does not prove the peer failed to reply; stateful firewalls may also drop return traffic if they never saw the forward flow.
 
-### 4.1. Hiện tượng Path MTU black hole
+### 4.1. Path MTU Black Hole Phenomenon
 
-Giả sử TCP handshake thành công, request nhỏ hoạt động nhưng các trao đổi lớn treo. Một giả thuyết là packet quá MTU của tunnel/VPN hoặc đường truyền. Với IPv4 có cờ DF, router có thể báo ICMP “Fragmentation needed”; IPv6 router có thể gửi ICMPv6 “Packet Too Big”. Nếu thông báo cần thiết bị chặn, máy gửi không điều chỉnh được kích thước theo đường đi.
+Suppose a TCP handshake succeeds and small requests work, yet large exchanges hang. One hypothesis is packets exceeding a tunnel/VPN or link MTU. With IPv4 DF set, routers may send ICMP "Fragmentation needed"; IPv6 routers may send ICMPv6 "Packet Too Big." If those notices are filtered, the sender cannot adapt packet sizes to the path.
 
-Cần đối chiếu kích thước packet, ICMP/ICMPv6, MTU của interface/tunnel, TCP MSS và hành vi ứng dụng khi gửi kích thước khác nhau. **Thấy TCP retransmission không đủ để kết luận lỗi MTU**.
+Correlate packet sizes, ICMP/ICMPv6, interface/tunnel MTUs, TCP MSS, and app behavior across payload sizes. **Seeing TCP retransmissions alone does not prove an MTU fault.**
 
-## 5. Lớp 4: đọc TCP đúng trình tự
+## 5. Layer 4: Reading TCP in Sequence
 
-### 5.1. Nhận dạng luồng bằng 5-tuple
+### 5.1. Identifying Flows by 5-Tuple
 
-Một luồng TCP thường được nhận diện bằng:
+A TCP flow is typically identified by:
 
 ```text
 (protocol, source IP, source port, destination IP, destination port)
 (TCP, 192.0.2.10, 53124, 198.51.100.20, 443)
 ```
 
-Ở chiều phản hồi, source và destination đảo vai. Khi đi qua NAT, tuple có thể bị thay đổi; hãy đối chiếu thời gian, bảng NAT/conntrack, TCP sequence và những thông tin liên quan thay vì chỉ so IP/port nguyên dạng ở hai chặng.
+In the reverse direction, source and destination swap roles. Across NAT, tuples can change; correlate timestamps, NAT/conntrack tables, TCP sequence numbers, and metadata rather than assuming unchanged IPs/ports across hops.
 
-### 5.2. Bắt tay TCP ba bước
+### 5.2. TCP Three-Way Handshake
 
 ```text
 T0  client:53124 → server:443   SYN       seq=x
 T1  server:443  → client:53124  SYN,ACK   seq=y ack=x+1
 T2  client:53124 → server:443   ACK       ack=y+1
-T3  client:53124 → server:443   TLS / dữ liệu ứng dụng
+T3  client:53124 → server:443   TLS / application data
 ```
 
-Wireshark thường hiển thị **relative sequence number**, có thể bắt đầu từ `0` trong giao diện; đó không phải sequence number tuyệt đối trên dây. Ba bước TCP thành công chứng minh transport đã thiết lập theo góc nhìn quan sát, **chưa chứng minh TLS hay ứng dụng hoạt động**.
+Wireshark often displays **relative sequence numbers**, starting at `0` in the UI rather than absolute wire values. Three completed TCP steps prove transport setup from the capture's vantage point—**not that TLS or the application works**.
 
-| Mẫu trong pcap | Diễn giải hợp lý | Điều cần kiểm tra |
+| Pattern in Pcap | Reasonable Interpretation | What to Check |
 |---|---|---|
-Nhiều SYN, không có SYN-ACK/RST | Chưa thấy phản hồi TCP tại điểm bắt | Sai IP/route, lọc gói, host không phản hồi, đường về; so hai đầu. |
-SYN → RST hoặc RST,ACK | Kết nối bị từ chối/reset | Có listener? Bind IP nào? Host firewall reject? Middlebox tạo RST? |
-Server gửi SYN-ACK nhưng client không thấy | Có thể mất trên đường về | Route chiều về, NAT, stateful firewall, VPN. |
-Handshake xong rồi chờ mãi | Lỗi có thể thuộc giao thức cấp cao hoặc nghẽn dữ liệu | TLS, framing, server processing, window/timeout. |
-TCP Retransmission / Duplicate ACK | Có dấu hiệu truyền lại/nhận gói bất thường | RTT, sequence/ACK, reordering, packet loss/capture loss. |
-TCP Zero Window | Bên nhận thông báo cửa sổ bằng 0 | Buffer đầy hoặc ứng dụng đọc chậm. |
-FIN/ACK | Một bên đóng TCP có trật tự | Xem lý do ứng dụng đóng. |
-RST | Kết nối bị reset | Xác định bên gửi và gói ngay trước reset; có thể do thiết bị trung gian. |
+| Multiple SYNs, no SYN-ACK/RST | No TCP response seen at capture point | Wrong IP/route, filtering, unresponsive host, return path; compare both ends. |
+| SYN → RST or RST,ACK | Connection refused/reset | Is listener up? Bound IP? Host firewall reject? Middlebox injecting RST? |
+| Server sends SYN-ACK, client misses it | Likely lost on return path | Return route, NAT, stateful firewall, VPN. |
+| Handshake completes, then stalls | Fault may be higher protocol or data stall | TLS, framing, server processing, window/timeouts. |
+| TCP Retransmission / Duplicate ACK | Signs of retransmission/abnormal arrival | RTT, seq/ack, reordering, packet or capture loss. |
+| TCP Zero Window | Receiver advertises zero window | Full buffer or slow-reading application. |
+| FIN/ACK | One peer closes TCP cleanly | Check why the application closed. |
+| RST | Connection aborted | Identify sender and preceding packet; could be a middlebox. |
 
-Khi server nhận SYN và trả SYN-ACK nhưng client không nhận, vấn đề **có thể nằm ở đường về**. Khi client thấy RST, đó là dấu hiệu từ chối ở tầng TCP, song RST có thể do host đích hoặc thiết bị trung gian, không thể quy mọi RST cho ứng dụng.
+When the server receives SYN and sends SYN-ACK yet the client never sees it, the fault **may lie on the return path**. A client seeing RST sees a TCP-layer rejection, though either the destination host or an intermediate device can send RST—never blame every RST on the application.
 
-### 5.3. UDP không có bắt tay TCP
+### 5.3. UDP Has No TCP Handshake
 
-DNS truyền thống, NTP và QUIC thường dùng UDP. UDP giữ ranh giới datagram, không có SYN/SYN-ACK và không tự bảo đảm truyền lại, đúng thứ tự hay nhận đủ. Phân tích UDP cần đọc IP/port, thời gian, chiều gửi/nhận, độ dài datagram và mã giao thức ứng dụng. Một socket UDP có thể dùng `connect` để đặt đối tác mặc định, nhưng thao tác đó không tạo TCP handshake.
+Traditional DNS, NTP, and QUIC use UDP. UDP preserves datagram boundaries, has no SYN/SYN-ACK, and does not guarantee retransmission, ordering, or delivery. Analyzing UDP requires checking IPs/ports, timing, direction, datagram length, and upper-layer protocol codes. A UDP socket can call `connect` to set a default peer, which creates no TCP-like handshake on the wire.
 
-Nếu gửi UDP không có phản hồi, có thể do firewall, host không có dịch vụ, ứng dụng bỏ qua request không hợp lệ hoặc capture thiếu chiều về. ICMP Port Unreachable có thể gợi ý không có endpoint hay một chính sách từ chối; không nhận ICMP **không chứng minh UDP port đang mở**.
+Silent UDP sends may stem from firewalls, missing services, apps ignoring malformed requests, or captures missing return traffic. ICMP Port Unreachable suggests no listener or an active reject policy; receiving no ICMP **does not prove a UDP port is open**.
 
-HTTP/3 chạy trên **QUIC/UDP**, thường port `443`. Nếu chỉ lọc `tcp.port == 443`, bạn sẽ bỏ sót HTTP/3. Hãy kiểm tra thêm `udp.port == 443` và các trường QUIC nếu Wireshark nhận diện được.
+HTTP/3 runs on **QUIC/UDP**, usually port `443`. Filtering only `tcp.port == 443` misses HTTP/3. Also inspect `udp.port == 443` and QUIC fields when recognized by Wireshark.
 
-## 6. Lớp ứng dụng: DNS, TLS, HTTP
+## 6. Application Layer: DNS, TLS, HTTP
 
-### 6.1. DNS: phân biệt tên sai và đường mạng sai
+### 6.1. DNS: Distinguishing Bad Names from Bad Network Paths
 
-Với DNS không mã hóa, cần đọc:
+For unencrypted DNS, inspect:
 
-- **QNAME và QTYPE:** ứng dụng đang hỏi đúng tên chưa; `A` hay `AAAA`?
-- **Transaction ID, endpoint, thời gian:** ghép truy vấn/phản hồi phù hợp.
-- **RCODE:** `NOERROR`, `NXDOMAIN`, `SERVFAIL`...
-- **Answer:** Địa chỉ nào được trả về; `TTL` của bản ghi là bao nhiêu?
-- **Resolver:** Client hỏi DNS server nội bộ hay ngoài Internet?
+- **QNAME and QTYPE:** Is the app querying the expected name; `A` or `AAAA`?
+- **Transaction ID, endpoints, timing:** Match queries to corresponding replies.
+- **RCODE:** `NOERROR`, `NXDOMAIN`, `SERVFAIL`, etc.
+- **Answer:** Which addresses returned, and what is the record `TTL`?
+- **Resolver:** Is the client querying an internal DNS server or an external one?
 
-`NXDOMAIN` báo tên không tồn tại theo phản hồi DNS; `SERVFAIL` báo không xử lý thành công; `NOERROR` nhưng không có câu trả lời phù hợp **không đồng nghĩa NXDOMAIN**. Hãy kiểm tra search domain, cache, split-horizon DNS và khác biệt giữa A/AAAA. Một ứng dụng dùng IPv6 trước có thể gặp lỗi riêng dù IPv4 vẫn hoạt động.
+`NXDOMAIN` reports a nonexistent name per DNS; `SERVFAIL` indicates resolution failure; `NOERROR` with an empty answer **is not NXDOMAIN**. Check search domains, caches, split-horizon DNS, and A vs. AAAA differences. A dual-stack app preferring IPv6 can fail independently even while IPv4 works.
 
-DNS có thể dùng UDP/TCP `53`, **DNS-over-TLS** hoặc **DNS-over-HTTPS**. Với DNS mã hóa, tên truy vấn thường không hiện trong capture thụ động; cần log từ resolver hoặc endpoint được cấp quyền quan sát.
+DNS may use UDP/TCP `53`, **DNS-over-TLS**, or **DNS-over-HTTPS**. With encrypted DNS, query names do not appear in passive captures; inspect authorized resolver or endpoint logs instead.
 
-### 6.2. TLS: TCP thành công nhưng kênh bảo mật vẫn thất bại
+### 6.2. TLS: TCP Succeeds Yet the Secure Channel Still Fails
 
-Sau TCP handshake, client có thể gửi TLS ClientHello với phiên bản/cipher suites/extensions; SNI thường giúp định tuyến virtual host. Server đàm phán và gửi các thông điệp bắt tay; nếu điều kiện không phù hợp, phiên có thể bị hủy.
+After the TCP handshake, the client typically sends a TLS ClientHello with version, cipher suites, and extensions; SNI usually routes virtual hosts. The server negotiates and responds; mismatches abort the session.
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation Focus |
 |---|---|
-TLS alert hoặc đóng sớm | TLS versions, cipher suites, server policy, gateway, log lỗi. |
-Certificate không được tin cậy | CA, chain, hostname, thời hạn và đồng hồ hệ thống. |
-Virtual host sai | Hostname client, SNI, cấu hình reverse proxy/LB. |
-Mutual TLS thất bại | Client certificate, CA của server, chính sách mTLS, hạn dùng. |
-TCP và TLS được xác nhận tốt nhưng ứng dụng treo | HTTP framing, upstream, app logs, timeout. |
+| TLS alert or early close | TLS versions, cipher suites, server policy, gateway, error logs. |
+| Untrusted certificate | CA, chain, hostname, validity dates, system clock. |
+| Wrong virtual host | Client hostname, SNI, reverse proxy / LB config. |
+| Mutual TLS failure | Client certificate, server trust CA, mTLS policy, expiration. |
+| TCP and TLS healthy, app hangs | HTTP framing, upstream, app logs, timeouts. |
 
-**Giới hạn quan sát:** TLS 1.3 mã hóa phần lớn thông điệp handshake sau ServerHello, gồm certificate; SNI có thể được bảo vệ bằng ECH. Capture thụ động thường không đủ để xác nhận chi tiết certificate, lỗi xác thực hoặc HTTP status. Dùng thêm lỗi từ client, log endpoint/proxy và dữ liệu được giải mã hợp lệ khi có quyền.
+**Visibility limits:** TLS 1.3 encrypts most handshake messages after ServerHello, including certificates; SNI may be protected by ECH. Passive captures often cannot verify certificate details, auth errors, or HTTP status codes. Supplement with client errors, endpoint/proxy logs, and authorized decrypted captures.
 
-### 6.3. HTTP status là dấu hiệu tầng ứng dụng
+### 6.3. HTTP Status Codes as Application Signals
 
-| Status | Diễn giải thường gặp | Gợi ý điều tra |
+| Status | Common Meaning | Investigation Hints |
 |---|---|---|
-| `301`/`302` | Chuyển hướng | `Location`, hostname, vòng lặp redirect. |
-| `401` | Thiếu hoặc sai thông tin xác thực | Token, challenge, identity provider. |
-| `403` | Từ chối theo chính sách | Phân quyền, WAF, API policy. |
-| `404` | Không tìm thấy tài nguyên | URL, routing, virtual host. |
-| `429` | Giới hạn tốc độ | Rate limit, quota. |
-| `502` | Proxy/gateway gặp vấn đề khi làm việc với upstream | Proxy log, backend health và đường proxy–backend. |
-| `503` | Dịch vụ tạm thời không sẵn sàng | Capacity, backend health, bảo trì. |
-| `504` | Gateway chờ upstream quá lâu | Timeout, hiệu năng/backend network. |
+| `301`/`302` | Redirect | `Location`, hostname, redirect loops. |
+| `401` | Missing or invalid credentials | Token, challenge, identity provider. |
+| `403` | Denied by policy | Authorization, WAF, API policy. |
+| `404` | Resource not found | URL, routing, virtual host. |
+| `429` | Rate limited | Rate limits, quotas. |
+| `502` | Proxy/gateway had trouble reaching upstream | Proxy logs, backend health, proxy–backend link. |
+| `503` | Service temporarily unavailable | Capacity, backend health, maintenance. |
+| `504` | Gateway timed out waiting on upstream | Timeouts, backend performance/network. |
 
-Một phản hồi `502/504` chỉ xác nhận **thành phần trả HTTP** đã có phản hồi đến client; không chứng minh server cuối cùng đã nhận request. Với HTTPS, HTTP/2 hoặc HTTP/3, status có thể bị mã hóa và không hiển thị trong pcap nếu chưa giải mã.
+A `502/504` only confirms **the HTTP-responding component** answered the client; it does not prove the final backend ever received the request. Over HTTPS, HTTP/2, or HTTP/3, status codes are encrypted and invisible in pcaps without decryption.
 
-## 7. Bắt và lọc traffic bằng tcpdump, Wireshark
+## 7. Capturing and Filtering Traffic with tcpdump and Wireshark
 
-Chỉ bắt gói trên máy/mạng **được phép kiểm tra**. Pcap có thể chứa IP nội bộ, token, cookie và thông tin cá nhân; hãy giới hạn thời gian, phạm vi, quyền truy cập file.
+Capture only on hosts/networks you are **authorized to test**. Pcaps can hold internal IPs, tokens, cookies, and personal data; limit duration, scope, and file permissions.
 
-### 7.1. Ví dụ tcpdump trên Linux
+### 7.1. Linux tcpdump Examples
 
-Thay `eth0` bằng interface thực tế; `198.51.100.20` là địa chỉ IPv4 dành cho tài liệu:
+Replace `eth0` with the real interface; `198.51.100.20` is a documentation IPv4 address:
 
 ```bash
-# Xem các interface có thể capture
+# List available capture interfaces
 sudo tcpdump -D
 
-# Xem TCP và UDP 443 của một máy, bỏ phân giải tên/port
+# Watch TCP and UDP 443 for one host without name/port resolution
 sudo tcpdump -i eth0 -nn \
   'host 198.51.100.20 and (tcp port 443 or udp port 443)'
 
-# Ghi pcap để phân tích bằng Wireshark
+# Write pcap for Wireshark inspection
 sudo tcpdump -i eth0 -nn -s 0 -w network-issue.pcap \
   'host 198.51.100.20 and (tcp port 443 or udp port 443)'
 
-# DNS truyền thống
+# Traditional DNS
 sudo tcpdump -i eth0 -nn -s 0 'port 53'
 
-# ARP lớp 2
+# Layer 2 ARP
 sudo tcpdump -i eth0 -nn -e arp
 ```
 
-`-nn` ngăn phân giải tên khi hiển thị; `-s 0` yêu cầu bắt đủ độ dài frame mà interface capture cung cấp; `-w` ghi file. Đây là **capture filter** theo cú pháp libpcap/BPF, chỉ giữ packet thỏa điều kiện trong lúc bắt. Bộ lọc quá hẹp dễ bỏ sót ARP, DNS, ICMP, IPv6, QUIC hoặc các kết nối upstream; nếu chưa rõ nguyên nhân, chọn phạm vi đủ rộng có kiểm soát rồi phân tích sâu sau.
+`-nn` disables name/port lookups; `-s 0` captures full packet length provided by the interface; `-w` writes to file. These are libpcap/BPF **capture filters**, discarding non-matching packets during capture. Overly narrow filters easily drop ARP, DNS, ICMP, IPv6, QUIC, or upstream flows; when root cause is unclear, capture a controlled wider scope and filter afterward.
 
-### 7.2. Wireshark display filters
+### 7.2. Wireshark Display Filters
 
-Mở file pcap trong Wireshark và dùng **display filter** để xem packet đã bắt. Display filter không khôi phục packet bị loại bởi capture filter.
+Open a pcap in Wireshark and apply **display filters** to inspect captured packets. Display filters cannot recover packets excluded by capture filters.
 
-| Mục tiêu | Display filter |
+| Goal | Display Filter |
 |---|---|
-| IP IPv4 xuất hiện ở bất kỳ chiều nào | `ip.addr == 198.51.100.20` |
-| IPv6 cụ thể | `ipv6.addr == 2001:db8::20` |
+| IPv4 address in either direction | `ip.addr == 198.51.100.20` |
+| Specific IPv6 address | `ipv6.addr == 2001:db8::20` |
 | TCP port 443 | `tcp.port == 443` |
-| UDP port 443/QUIC | `udp.port == 443` |
-| DNS được dissector nhận diện | `dns` |
-| SYN chưa có ACK | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
+| UDP port 443 / QUIC | `udp.port == 443` |
+| DNS recognized by dissector | `dns` |
+| SYN without ACK | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
 | TCP reset | `tcp.flags.reset == 1` |
-| TCP retransmission được Wireshark gợi ý | `tcp.analysis.retransmission` |
-| TLS ClientHello được nhận diện | `tls.handshake.type == 1` |
+| Wireshark-flagged TCP retransmission | `tcp.analysis.retransmission` |
+| Dissected TLS ClientHello | `tls.handshake.type == 1` |
 | ICMPv4 | `icmp` |
 | ICMPv6 | `icmpv6` |
-| HTTP rõ nội dung, nếu có | `http` |
+| Cleartext HTTP, if any | `http` |
 
-Tên trường và khả năng nhận diện phụ thuộc phiên bản Wireshark/dissector. Không thấy `http` trong capture HTTPS là bình thường khi payload mã hóa.
+Field names and dissection depend on Wireshark/dissector versions. Seeing no `http` in an HTTPS capture is normal when payloads are encrypted.
 
-Hướng đọc một packet:
+Packet reading workflow:
 
-1. Chọn frame theo thời gian, IP và luồng liên quan.
-2. Trong **Packet Details**, mở từ **Frame → Ethernet → IP → TCP/UDP → giao thức ứng dụng**.
-3. Kiểm tra source/destination, độ dài, flags, ports, sequence/ack, các trường trả lời của DNS/TLS/HTTP nếu quan sát được.
-4. Sử dụng **Follow TCP Stream** hoặc tính năng follow stream tương ứng để đọc theo ngữ cảnh. Dữ liệu có thể vẫn là ciphertext.
-5. Xem **Conversations**, **Endpoints**, **Expert Information** và biểu đồ thời gian. Cảnh báo của công cụ là điểm khởi đầu điều tra, không tự nó chứng minh căn nguyên.
+1. Select frames by timestamp, IP, and related flow.
+2. In **Packet Details**, drill down **Frame → Ethernet → IP → TCP/UDP → Application protocol**.
+3. Check source/dest, lengths, flags, ports, seq/ack, and visible DNS/TLS/HTTP fields.
+4. Use **Follow TCP Stream** or equivalent stream view for context. Content may still be ciphertext.
+5. Check **Conversations**, **Endpoints**, **Expert Information**, and I/O graphs. Tool warnings are starting leads, not standalone proof of root cause.
 
-### 7.3. Chọn đúng vị trí capture
+### 7.3. Choosing the Right Capture Point
 
 ```text
 Client ── Switch/Wi-Fi ── Firewall/VPN ── NAT ── Load balancer ── App server
    A                             B                        C           D
 ```
 
-- **A (client):** xác nhận client gửi gì, nhận gì; tốt cho DNS, SYN, ClientHello.
-- **B (firewall/VPN):** so sánh trước/sau policy, NAT/tunnel, hướng đi và hướng về.
-- **C (load balancer):** phân biệt kết nối từ client với kết nối tới upstream; proxy có thể thay đổi địa chỉ và chấm dứt TLS.
-- **D (server):** chứng minh packet đã đến host/network namespace và server có trả lời hay không.
+- **A (client):** verifies what the client sends and receives; ideal for DNS, SYN, ClientHello.
+- **B (firewall/VPN):** compares pre/post-policy, NAT/tunneling, forward and return paths.
+- **C (load balancer):** separates client-side connections from upstream connections; proxies rewrite addresses and terminate TLS.
+- **D (server):** proves packets reached the host/network namespace and shows whether the server replied.
 
-Capture trên interface `any`, trong container hay tại SPAN/mirror có thể có thông tin link-layer khác capture trực tiếp trên interface Ethernet. Cần xác định rõ **interface, network namespace và điểm trước/sau NAT**.
+Captures on `any`, inside containers, or on SPAN/mirror ports can expose different link-layer info than direct Ethernet NIC captures. Always note **interface, network namespace, and pre/post-NAT position**.
 
-## 8. Phân tích một phiên HTTPS thành công
+## 8. Analyzing a Successful HTTPS Session
 
-Giả sử client `192.0.2.10` truy cập `https://app.example.test/health`; resolver trả A record `198.51.100.20`. Tất cả địa chỉ và tên miền dưới đây dùng cho minh họa.
+Suppose client `192.0.2.10` visits `https://app.example.test/health`; the resolver returns A record `198.51.100.20`. All addresses and domains below are illustrative.
 
-| Bước | Quan sát | Tầng | Có thể kết luận |
+| Step | Observation | Layer | Supported Conclusion |
 |---|---|---|---|
-| 1 | DNS query `A app.example.test` | Application trên UDP/TCP hoặc cơ chế DNS tương ứng | Client hỏi tên miền. |
-| 2 | DNS response `NOERROR, A 198.51.100.20` | Application | Resolver trả IP; chưa chứng minh IP đúng với kiến trúc dự kiến. |
-| 3 | `192.0.2.10:53124 → 198.51.100.20:443 SYN` | IP/TCP | Client bắt đầu kết nối TCP. |
-| 4 | `198.51.100.20:443 → 192.0.2.10:53124 SYN,ACK` | IP/TCP | Có phản hồi bắt tay từ endpoint hoặc thành phần trung gian mang địa chỉ đó. |
-| 5 | Client gửi `ACK` | TCP | Handshake ba bước hoàn tất theo capture. |
-| 6 | ClientHello, ServerHello, những bản tin TLS tiếp theo | TLS | Hai bên đàm phán bảo mật; cần xác nhận handshake hoàn tất và ứng dụng trao đổi được. |
-| 7 | HTTP request và `200 OK` từ log hoặc phiên đã giải mã | HTTP | Request tương ứng được phục vụ thành công. |
+| 1 | DNS query `A app.example.test` | Application over UDP/TCP or matching DNS transport | Client queried the domain name. |
+| 2 | DNS response `NOERROR, A 198.51.100.20` | Application | Resolver returned an IP; does not yet prove it matches intended architecture. |
+| 3 | `192.0.2.10:53124 → 198.51.100.20:443 SYN` | IP/TCP | Client initiated TCP connection. |
+| 4 | `198.51.100.20:443 → 192.0.2.10:53124 SYN,ACK` | IP/TCP | Handshake reply came from an endpoint or middlebox using that IP. |
+| 5 | Client sends `ACK` | TCP | Three-way handshake completed per capture. |
+| 6 | ClientHello, ServerHello, subsequent TLS records | TLS | Peers negotiated security; confirm handshake completion and app exchange. |
+| 7 | HTTP request and `200 OK` from logs or decrypted session | HTTP | The corresponding request succeeded. |
 
-Từ packet TLS mã hóa ở bước 6, **không được tự viết “HTTP 200”** khi chưa có log hay dữ liệu giải mã làm bằng chứng.
+From encrypted TLS packets at step 6, **never write "HTTP 200"** without logs or decrypted evidence.
 
-Nếu reverse proxy trả `200`, cần lưu ý đó có thể là **kết quả của proxy** chứ không phải chứng cứ backend cụ thể đã nhận request. HTTP keep-alive và HTTP/2 multiplexing còn cho phép nhiều request đi trên một TCP connection; không thể luôn ánh xạ mỗi kết nối với đúng một request.
+If a reverse proxy returns `200`, note that could be **served by the proxy** rather than proof a specific backend received the request. HTTP keep-alive and HTTP/2 multiplexing also carry multiple requests over one TCP connection; you cannot always map one connection to one request.
 
-## 9. Các ca chẩn đoán thực tế
+## 9. Real-World Diagnostic Cases
 
-### Ca 1: `Connection refused` ngay khi mở TCP
+### Case 1: Immediate `Connection refused` on TCP Open
 
-**Ngữ cảnh:** Client `10.0.1.9` thử đến dịch vụ nội bộ `10.0.2.15:8443`.
+**Context:** Client `10.0.1.9` tries internal service `10.0.2.15:8443`.
 
 ```text
 10:00:00.000  10.0.1.9:54010  → 10.0.2.15:8443  SYN
 10:00:00.002  10.0.2.15:8443 → 10.0.1.9:54010   RST,ACK
 ```
 
-**Quan sát:** Có phản hồi reset ngay sau SYN. **Suy luận:** TCP bị từ chối/reset trước khi đến TLS/HTTP. **Chưa chắc** service tắt: firewall có thể chủ động reject hoặc middlebox có thể gửi RST.
+**Observation:** Immediate reset right after SYN. **Inference:** TCP rejected/reset before reaching TLS/HTTP. **Not certain** the service is down: a host firewall may actively reject or a middlebox may send RST.
 
-Kiểm chứng trên server: chương trình có `LISTEN` tại port `8443` không, đã `bind` IP nào (`127.0.0.1` hay IP mạng), firewall có policy reject không, server có nhận SYN ở capture riêng không? Nếu không có listener, sửa cấu hình/start dịch vụ trong phạm vi được phép; nếu policy đúng đang chặn, giữ nguyên chính sách và xác minh nhu cầu truy cập trước khi sửa.
+Verify on server: is a process `LISTEN`ing on port `8443`, which IP is it bound to (`127.0.0.1` vs. network IP), does the firewall reject, and does a server-side capture see SYN? If no listener exists, fix config/start service within authorized scope; if an intentional policy blocks it, keep the policy and validate business need before changing rules.
 
-### Ca 2: SYN gửi đi nhưng kết nối timeout
+### Case 2: SYN Sent, Connection Times Out
 
-**Ngữ cảnh:** Sau khi đổi rule phân đoạn/cloud security group, ứng dụng không nối được database `10.20.30.40:5432`.
+**Context:** After modifying segmentation/cloud security group rules, the app cannot reach database `10.20.30.40:5432`.
 
 ```text
 11:01:00.000  client:55002 → db:5432  SYN
 11:01:01.030  client:55002 → db:5432  SYN retransmission
 11:01:03.080  client:55002 → db:5432  SYN retransmission
-# Không thấy SYN-ACK hoặc RST trong capture tại client
+# No SYN-ACK or RST seen in client capture
 ```
 
-**Quan sát:** Client thử mở TCP nhiều lần mà không nhận phản hồi tại điểm đo. **Giả thuyết:** Lọc gói, sai route/đường về, đích không phản hồi hoặc điểm capture thiếu gói.
+**Observation:** Client attempted TCP repeatedly with no response at the measurement point. **Hypothesis:** Packet filtering, bad forward/return route, silent target, or incomplete capture.
 
-Kiểm tra có thứ tự: (1) DNS và route/VPN client; (2) server có thấy SYN ở cùng thời điểm? (3) nếu không, đối chiếu firewall flow log, security group, network ACL, NAT; (4) nếu server thấy SYN và gửi SYN-ACK, điều tra đường về/stateful filtering; (5) nếu server nhận SYN nhưng không trả lời, kiểm tra host firewall và TCP stack. **Không mở public port `5432` chỉ để thử kết nối**: cần giữ phân đoạn mạng và giới hạn nguồn được phép.
+Check methodically: (1) DNS and client route/VPN; (2) does the server see SYN at the same timestamp? (3) if not, inspect firewall flow logs, security groups, network ACLs, NAT; (4) if server sees SYN and replies SYN-ACK, inspect return path/stateful filtering; (5) if server receives SYN silently, inspect host firewall and TCP stack. **Never open port `5432` publicly just to test**: preserve segmentation and restrict allowed sources.
 
-### Ca 3: Client có TLS nhưng nhận HTTP `502`
+### Case 3: Client Establishes TLS, Receives HTTP `502`
 
-**Ngữ cảnh:** Reverse proxy trên HTTPS trả `502`; backend dự kiến là `10.0.3.15:8080`.
+**Context:** HTTPS reverse proxy returns `502`; expected backend is `10.0.3.15:8080`.
 
-| Điểm đo | Bằng chứng | Hướng kết luận |
+| Measurement Point | Evidence | Direction of Conclusion |
 |---|---|---|
-| Client → proxy | TCP/TLS hoạt động; log client/proxy xác nhận HTTP `502` | Client đã liên hệ được proxy. |
-| Proxy → backend | Proxy log báo lỗi kết nối tới `10.0.3.15:8080` | Cần kiểm tra đoạn proxy–backend. |
-| Backend | Không có listener `8080` hoặc policy từ chối | Giải thích vì sao proxy không dùng được upstream. |
+| Client → proxy | TCP/TLS succeeds; client/proxy logs confirm HTTP `502` | Client reached the proxy cleanly. |
+| Proxy → backend | Proxy logs report error connecting to `10.0.3.15:8080` | Inspect the proxy–backend segment. |
+| Backend | No listener on `8080` or policy denial | Explains why proxy could not reach upstream. |
 
-Chỉ pcap phía client thường **không đủ** để kết luận backend dừng hay firewall chặn; cần log proxy và bằng chứng phía upstream. Một `502` là phản hồi tầng HTTP, **không phải** lỗi TCP handshake trên kết nối client–proxy.
+Client-side pcaps alone are **usually insufficient** to prove whether the backend crashed or a firewall blocked it; gather proxy logs and upstream evidence. A `502` is an HTTP-layer response, **not** a client–proxy TCP handshake error.
 
-### Ca 4: Sau khi bật VPN, gói nhỏ được, request lớn treo
+### Case 4: After Enabling VPN, Small Packets Work, Large Requests Hang
 
-**Ngữ cảnh:** TCP handshake hoàn tất, request nhỏ chạy bình thường nhưng response lớn timeout. Có TCP retransmission cho các packet lớn; một điểm đo thấy ICMP “Fragmentation needed” hoặc ICMPv6 “Packet Too Big”.
+**Context:** TCP handshake finishes and small requests succeed, yet large responses time out. TCP retransmissions appear on large packets; one capture shows ICMP "Fragmentation needed" or ICMPv6 "Packet Too Big."
 
-**Giả thuyết:** MTU của tunnel thấp hơn kỳ vọng, encapsulation overhead, hoặc cơ chế PMTU discovery không nhận được thông báo cần thiết. Đối chiếu kích thước packet trước/sau VPN, MTU/MSS, ICMP, log tunnel và thử payload nhiều kích thước có kiểm soát trên hệ thống được phép. **Không nên chỉ tắt ICMP hoặc giảm MTU tùy tiện** trước khi tìm được giới hạn thực tế.
+**Hypothesis:** Tunnel MTU is lower than expected, encapsulation overhead exists, or PMTU discovery is missing needed notices. Correlate pre/post-VPN packet sizes, MTU/MSS, ICMP, tunnel logs, and controlled payload size tests on authorized hosts. **Avoid blindly disabling ICMP or lowering MTU arbitrarily** before identifying the real limit.
 
-### Ca 5: Website đôi lúc truy cập được, đôi lúc lỗi do IPv6
+### Case 5: Website Works Intermittently Due to IPv6
 
-**Ngữ cảnh:** DNS trả cả A và AAAA. Client chọn IPv6 và nhận timeout; thử IPv4 thì thành công.
+**Context:** DNS returns both A and AAAA records. Client picks IPv6 and times out; forcing IPv4 succeeds.
 
-Kiểm tra tên và hai bản ghi DNS, route IPv6, Neighbor Discovery, ICMPv6, firewall IPv6, listener IPv6 và hành vi chọn địa chỉ của client. Không nên kết luận “DNS hỏng” chỉ vì A record tốt còn kết nối thực tế dùng AAAA. Đây là ví dụ quan trọng cho thấy **lớp 7 (DNS) có thể đưa client sang một đường đi lớp 3 hoàn toàn khác**.
+Check the domain and both DNS records, IPv6 routes, Neighbor Discovery, ICMPv6, IPv6 firewalls, IPv6 listeners, and client address selection. Do not declare "DNS is broken" just because A works while connections fail on AAAA. This illustrates how **Layer 7 (DNS) can steer clients onto an entirely different Layer 3 path**.
 
-## 10. Những bẫy đọc pcap gây chẩn đoán sai
+## 10. Pcap Reading Traps That Cause Misdiagnosis
 
-### 10.1. “Không thấy” khác “không có”
+### 10.1. "Not Seen" Differs from "Did Not Happen"
 
-Thiếu packet trong pcap có thể do capture sai interface, capture filter loại mất, thiết bị mirror bỏ gói, lưu lượng đi trên IPv6/QUIC, đường về bất đối xứng, hoặc máy capture không theo kịp. Hãy ghi rõ **“không quan sát thấy tại điểm A trong khoảng B”** và kiểm chứng ở điểm khác.
+Missing packets in a pcap can stem from wrong capture interfaces, strict capture filters, overloaded mirror ports, IPv6/QUIC paths, asymmetric return routes, or capture buffer drops. Always state **"not observed at point A during window B"** and verify at another point.
 
-### 10.2. Checksum sai do offload
+### 10.2. Bad Checksums Due to Offload
 
-NIC offload như checksum offload, TSO, GSO, GRO hoặc LRO có thể làm packet hiển thị trên host khác frame trên wire. Trong capture trước khi NIC tính checksum, Wireshark có thể báo “bad checksum” dù kết nối hoạt động bình thường; kích thước segment hiển thị cũng có thể không phải kích thước thật ngoài mạng. Muốn kết luận lỗi checksum, đối chiếu capture ngoài host, chỉ số NIC và cấu hình offload.
+NIC offloads such as checksum offload, TSO, GSO, GRO, or LRO make host captures look different from wire frames. Captured before the NIC computes checksums, Wireshark may flag "bad checksum" despite healthy traffic; displayed segment sizes may also exceed wire MTU. Confirm real checksum errors using off-host captures, NIC counters, and offload settings.
 
-### 10.3. Retransmission là dấu hiệu, chưa phải căn nguyên
+### 10.3. Retransmissions Are Symptoms, Not Root Causes
 
-TCP retransmission có thể đến từ mất gói, reordering, RTT biến động, congestion hoặc lỗi quan sát. Cần xét sequence/ack, SACK, window, thời gian và packet ở hai đầu trước khi tuyên bố nguyên nhân là packet loss ở một switch.
+TCP retransmissions can result from packet loss, reordering, jittering RTT, congestion, or capture artifacts. Inspect seq/ack, SACK, windows, timestamps, and captures from both ends before blaming packet loss on a switch.
 
-### 10.4. NAT, proxy và tunnel thay đổi góc nhìn
+### 10.4. NAT, Proxies, and Tunnels Shift Perspective
 
-NAT đổi địa chỉ và có thể đổi port. Reverse proxy tạo hai kết nối độc lập. VPN có packet bên trong (inner) và packet được encapsulate bên ngoài (outer). Cloud load balancer/service mesh có thể chấm dứt TLS rồi tạo TLS session khác. Hãy đối chiếu thời gian, request ID, NAT/conntrack log và từng chặng, thay vì kỳ vọng 5-tuple không đổi khắp hệ thống.
+NAT rewrites addresses and often ports. Reverse proxies split traffic into two independent connections. VPNs wrap inner packets inside outer packets. Cloud load balancers/service meshes may terminate TLS and start a fresh TLS session. Match timestamps, request IDs, NAT/conntrack logs, and hops rather than expecting an unchanged 5-tuple end to end.
 
-### 10.5. Mã hóa che dữ liệu tầng ứng dụng
+### 10.5. Encryption Hides Application-Layer Data
 
-TLS, QUIC và DNS-over-HTTPS bảo vệ nội dung. Có thể quan sát thời gian, IP/port và một phần handshake; không được mặc định thấy URL, HTTP status, token, nội dung DNS hay certificate khi đang mã hóa. Dùng client error, access log hoặc công cụ ở endpoint và chỉ giải mã khi có quyền.
+TLS, QUIC, and DNS-over-HTTPS protect payloads. Timing, IPs/ports, and partial handshake metadata remain visible; do not expect URLs, HTTP statuses, tokens, DNS contents, or encrypted certificates in passive pcaps. Use client errors, access logs, or endpoint tools, and decrypt only when authorized.
 
-## 11. Kết hợp packet với phòng vệ mạng nhiều lớp
+## 11. Pairing Packets with Layered Network Defenses
 
-- **Firewall và phân đoạn:** Đối chiếu luồng trước/sau rule; phân biệt silent drop, reject và dịch vụ thật sự không lắng nghe. Chỉ mở những kết nối cần thiết theo nguồn, đích, protocol và port.
-- **IDS/IPS:** Phân tích TCP flags, reset, chuỗi request hoặc lưu lượng bất thường; so cảnh báo với pcap, tài sản liên quan và log để tránh false positive. IDS thụ động khác IPS có thể chặn lưu lượng.
-- **VPN:** Bắt ở cả phía trong/ngoài tunnel khi khả thi, kiểm tra route, MTU, NAT và firewall của tunnel.
-- **DNS security:** So bản ghi trả lời, chính sách resolver và dấu hiệu domain bất thường; với DNS mã hóa cần thêm log endpoint/resolver hợp lệ.
-- **Wi-Fi:** Lỗi trong TCP capture có thể bắt nguồn từ sóng/association/roaming; cần thêm log AP hoặc capture 802.11 ở điểm phù hợp.
-- **Cloud/container:** Security group, ACL, route table, network policy, ingress/egress, service mesh, node/pod namespace và SNAT đều có thể thay đổi con đường packet tới ứng dụng.
+- **Firewalls and segmentation:** Compare flows before and after rules; distinguish silent drops, rejects, and unlistening services. Permit only necessary flows by source, destination, protocol, and port.
+- **IDS/IPS:** Inspect TCP flags, resets, request sequences, and traffic anomalies; correlate alerts with pcaps, asset context, and logs to reduce false positives. Passive IDS differs from blocking IPS.
+- **VPN:** Capture inside and outside tunnels when feasible; check routes, MTU, NAT, and tunnel firewall policies.
+- **DNS security:** Review returned records, resolver policies, and anomalous domain queries; for encrypted DNS, add authorized endpoint/resolver logs.
+- **Wi-Fi:** TCP capture anomalies may trace back to RF interference, association, or roaming; pair with AP logs or 802.11 captures where appropriate.
+- **Cloud/containers:** Security groups, ACLs, route tables, network policies, ingress/egress, service meshes, node/pod namespaces, and SNAT all reshape packet paths.
 
-Cảnh báo của IDS/IPS **không đồng nghĩa** xâm nhập thành công; ngược lại, không có alert không chứng minh mạng an toàn. Packet phải được đánh giá cùng chính sách, danh tính tài sản, trạng thái ứng dụng và bối cảnh mối đe dọa.
+An IDS/IPS alert **does not equal** a successful breach; conversely, zero alerts does not prove the network is safe. Evaluate packets alongside policies, asset identities, app state, and threat context.
 
-### 11.1. Lưu bằng chứng có trách nhiệm
+### 11.1. Responsible Evidence Handling
 
-- Ghi người đo, hệ thống, interface, vị trí, thời gian và phạm vi được phép.
-- Giới hạn capture theo thời gian và mục tiêu; tránh thu dữ liệu nhạy cảm không cần thiết.
-- Bảo vệ file pcap/log theo quyền truy cập và chính sách lưu trữ; có thể chứa token, cookie và dữ liệu khách hàng.
-- Khi chia sẻ mẫu, ẩn dữ liệu nhạy cảm phù hợp; nếu là điều tra sự cố bảo mật, giữ bản chứng cứ gốc theo quy trình.
+- Record operator, system, interface, capture location, time window, and authorized scope.
+- Bound captures by duration and target; avoid collecting unnecessary sensitive data.
+- Protect pcap/log files with strict access control and retention policies; they may contain tokens, cookies, and customer data.
+- Redact sensitive values when sharing samples; for security incident response, preserve original evidence per chain-of-custody procedures.
 
-## 12. Mẫu báo cáo điều tra bằng packet
+## 12. Packet Investigation Report Template
 
-| Mục | Ví dụ |
+| Item | Example |
 |---|---|
-| Triệu chứng | Client không truy cập được `https://service.example.test`; timeout sau 5 giây. |
-| Thời gian | 14:00–14:02 ngày điều tra, UTC+7; đồng hồ đã đồng bộ. |
-| Các endpoint | Client `10.0.1.20`, server `10.0.2.30`, TCP `443`. |
-| Điểm bắt | Client `eth0`, server `eth0`, firewall flow log. |
-| Lớp 2/3 | ARP tới gateway thành công; route tới đích tồn tại. |
-| Lớp 4 | Client gửi 3 SYN, không có SYN-ACK/RST tại client; server không thấy SYN trong cùng cửa sổ thời gian. |
-| Kết luận được hỗ trợ | Chưa xác nhận packet tới server; cần định vị chặng gây mất gói. |
-| Hành động tiếp | Đối chiếu firewall/ACL/VPN và capture ở điểm trung gian. |
-| Đánh giá sau xử lý | Ghi thay đổi, thử TCP handshake, TLS và response ứng dụng; xác nhận policy vẫn đúng. |
+| Symptom | Client cannot reach `https://service.example.test`; times out after 5 seconds. |
+| Time window | 14:00–14:02 on investigation date, UTC+7; clocks synchronized. |
+| Endpoints | Client `10.0.1.20`, server `10.0.2.30`, TCP `443`. |
+| Capture points | Client `eth0`, server `eth0`, firewall flow logs. |
+| Layers 2/3 | ARP to gateway succeeds; route to target exists. |
+| Layer 4 | Client sent 3 SYNs with no SYN-ACK/RST at client; server saw no SYN in the same window. |
+| Supported conclusion | Packets not confirmed reaching server; need to isolate drop hop. |
+| Next action | Check firewalls/ACLs/VPN and capture at intermediate hops. |
+| Post-fix validation | Log change, verify TCP handshake, TLS, and app response; confirm policy remains intact. |
 
-Viết “gói bị chặn ở firewall X” chỉ khi có bằng chứng phù hợp từ firewall/capture; nếu không, hãy ghi **“nghi vấn chặn hoặc mất gói giữa các điểm đo”**.
+Write "packets blocked at firewall X" only with direct evidence from firewall logs or bracketing captures; otherwise write **"suspected drop or packet loss between measurement points."**
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Tình huống A.** DNS trả `NOERROR` và A record. TCP SYN tới địa chỉ này nhận RST ngay. Có chắc lỗi nằm ở DNS không?
+**Scenario A.** DNS returns `NOERROR` and an A record. A TCP SYN to that IP immediately receives RST. Is the fault definitely in DNS?
 
-**Đáp án gợi ý:** Chưa. Cần xác minh IP trả về đúng mục tiêu, nhưng RST cho thấy kết nối bị từ chối/reset ở tầng TCP hoặc thiết bị trung gian. Kiểm tra listener, bind address, host firewall và capture server.
+**Suggested answer:** Not yet. Verify the returned IP matches the intended target, though RST indicates rejection/reset at TCP or a middlebox. Check listeners, bind addresses, host firewalls, and server-side captures.
 
-**Tình huống B.** Pcap HTTPS có đủ 3 bước TCP, rồi TLS records và FIN. Có thể kết luận ứng dụng trả HTTP `500` không?
+**Scenario B.** An HTTPS pcap shows all 3 TCP handshake steps, TLS records, and FIN. Can you conclude the app returned HTTP `500`?
 
-**Đáp án gợi ý:** Không. Dữ liệu HTTP có thể được mã hóa và chưa có status trong bằng chứng. Dùng log endpoint/proxy hoặc phiên giải mã hợp lệ.
+**Suggested answer:** No. HTTP data is encrypted and no status code appears in the evidence. Check endpoint/proxy logs or authorized decrypted sessions.
 
-**Tình huống C.** Sau bật HTTP/3, filter `tcp.port == 443` không thấy request dù website truy cập được. Vì sao?
+**Scenario C.** After enabling HTTP/3, filtering `tcp.port == 443` shows no requests even though the website loads. Why?
 
-**Đáp án gợi ý:** HTTP/3 đi qua QUIC/UDP. Kiểm tra thêm `udp.port == 443`, khả năng nhận diện QUIC và vị trí capture.
+**Suggested answer:** HTTP/3 travels over QUIC/UDP. Also check `udp.port == 443`, QUIC dissection, and capture placement.
 
-**Tình huống D.** IPv6 Neighbor Solicitation lặp lại mà không thấy Neighbor Advertisement. Nên tìm ARP Reply hay thay certificate TLS?
+**Scenario D.** IPv6 Neighbor Solicitation repeats without Neighbor Advertisement. Should you search for ARP Replies or replace the TLS certificate?
 
-**Đáp án gợi ý:** Không. Cần kiểm tra NDP/ICMPv6, VLAN, neighbor và IPv6 network path trước khi xét TLS.
+**Suggested answer:** Neither. Inspect NDP/ICMPv6, VLANs, neighbors, and the IPv6 network path before considering TLS.
 
-## 14. Checklist ghi nhớ
+## 14. Key Checklist
 
-1. Xác định **client, server, giao thức, thời điểm và điểm bắt** trước khi diễn giải gói tin.
-2. Bắt đầu từ lỗi quan sát rồi khoanh vùng: link/ARP/NDP → IP/route/ICMP → TCP/UDP → DNS/TLS/HTTP theo giao thức thực tế.
-3. Dùng ít nhất hai nguồn khi kết luận về một chặng mạng: capture hai phía, flow log, log ứng dụng, NIC counters hoặc cấu hình thiết bị.
-4. Phân biệt **triệu chứng** với **căn nguyên**: RST không chắc do ứng dụng; timeout không chắc do firewall; retransmission không chắc do hỏng đường truyền.
-5. Tính tới NAT, proxy, offload, bất đối xứng, IPv6 và mã hóa trước khi so sánh dữ liệu.
-6. Chỉ đề xuất thay đổi sau khi có giả thuyết kiểm chứng được; xác nhận lại cả **đường mạng, TLS/xác thực và kết quả ứng dụng**.
+1. Establish **client, server, protocol, timestamps, and capture point** before interpreting packets.
+2. Start from observed symptoms and narrow down: link/ARP/NDP → IP/route/ICMP → TCP/UDP → DNS/TLS/HTTP per actual stack.
+3. Require at least two sources when concluding about a network hop: two-sided captures, flow logs, app logs, NIC counters, or device configs.
+4. Separate **symptoms** from **root causes**: RST doesn't prove app fault; timeout doesn't prove firewall block; retransmission doesn't prove bad cable.
+5. Account for NAT, proxies, offloads, asymmetry, IPv6, and encryption before comparing captures.
+6. Propose changes only from testable hypotheses; re-verify **network path, TLS/auth, and application outcome** afterward.
 
-Đọc packet theo lớp là cách biến sự cố mơ hồ thành **chuỗi bằng chứng có thể kiểm tra**. Đây là nền tảng để điều tra xâm nhập, xác nhận hiệu lực firewall/VPN, xử lý DNS và xây dựng kiến trúc mạng an toàn.
+Reading packets layer by layer turns vague outages into a **verifiable chain of evidence**. It is foundational for intrusion investigation, validating firewall/VPN controls, troubleshooting DNS, and building secure network architectures.

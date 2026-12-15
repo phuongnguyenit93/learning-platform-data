@@ -1,149 +1,149 @@
-# Authorization trong vòng đời request
+# Authorization in the Request Lifecycle
 
-Trong một hệ thống có nhiều người dùng, **authentication (xác thực)** trả lời câu hỏi *“Ai đang gửi request?”*, còn **authorization (phân quyền, quyết định cấp quyền)** trả lời câu hỏi *“Chủ thể đó có được thực hiện hành động này trên tài nguyên này, trong ngữ cảnh hiện tại không?”*. Đăng nhập thành công chỉ cung cấp danh tính; nó không bảo đảm người dùng được xem mọi tài liệu, thay đổi mọi cấu hình hay truy cập dữ liệu của tenant khác.
+In a multi-user system, **authentication** answers the question *"Who is sending the request?"*, while **authorization** answers *"Is that subject allowed to perform this action on this resource, in the current context?"* A successful login only establishes identity; it does not guarantee a user can view every document, change every setting, or access another tenant's data.
 
-Authorization không phải một lần kiểm tra duy nhất ở đầu request. Một request có thể cần kiểm tra quyền gọi chức năng, quyền đối với **đúng đối tượng** được truy cập và phạm vi dữ liệu mà câu truy vấn được phép đọc hoặc sửa. Bài học này đi theo vòng đời một HTTP request từ lúc đến server đến khi trả response, minh họa bằng API quản lý tài liệu của một ứng dụng SaaS đa tenant.
+Authorization is not a single check at the beginning of a request. A single request may require checking permission to invoke the function, permission on the **specific object** being accessed, and the data scope the query is permitted to read or modify. This lesson follows an HTTP request lifecycle from the moment it reaches the server until a response is returned, illustrated using a document management API in a multi-tenant SaaS application.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các bước authentication, xây dựng ngữ cảnh tin cậy, authorization, truy vấn dữ liệu, thực thi và ghi kiểm toán trong một request.
-- Mô hình hóa quyết định cấp quyền bằng **subject – action – resource – context** và phân biệt kiểm tra chức năng với kiểm tra theo đối tượng.
-- Kết hợp **RBAC** (vai trò), **ABAC** (thuộc tính), quyền sở hữu và ranh giới **tenant** ở phía server.
-- Chọn cách phản hồi khi bị từ chối, áp dụng nguyên tắc **deny by default**, giảm rò rỉ thông tin và tránh các lỗ hổng như BOLA/IDOR.
-- Thiết kế kiểm thử để chứng minh việc thực thi phân quyền nhất quán tại API và tầng dữ liệu.
+- Identify the stages of authentication, building a trusted context, authorization, data querying, enforcement, and audit logging within a request.
+- Model authorization decisions using **subject – action – resource – context** and distinguish function-level checks from object-level checks.
+- Combine **RBAC** (roles), **ABAC** (attributes), ownership, and **tenant** boundaries on the server side.
+- Choose appropriate denial responses, apply **deny by default**, reduce information disclosure, and avoid vulnerabilities like BOLA/IDOR.
+- Design tests proving consistent authorization enforcement at both the API and data layers.
 
-## 1. Từ request đến quyết định cấp quyền
+## 1. From Request to Authorization Decision
 
-Xét request:
+Consider the request:
 
 ```http
 GET /api/tenants/t-42/documents/doc-900
 Authorization: Bearer <access-token>
 ```
 
-Server cần xác minh **người gửi là ai**, người đó có **thuộc tenant `t-42`** hay không, vai trò của họ cho phép **đọc tài liệu** không, và tài liệu `doc-900` có thuộc tenant đó cũng như có đáp ứng chính sách riêng tư hay không. Chỉ kiểm tra access token hợp lệ là chưa đủ.
+The server must verify **who the sender is**, whether they **belong to tenant `t-42`**, whether their role permits **reading documents**, and whether document `doc-900` belongs to that tenant and satisfies privacy policies. Checking only that the access token is valid is insufficient.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **Subject (chủ thể)** | Danh tính yêu cầu hành động; có thể là người dùng, dịch vụ, API client | Người dùng `u-17` |
-| **Action (hành động)** | Thao tác cần thực hiện, dùng tên quyền nhất quán với chính sách | `document:read`, `document:update` |
-| **Resource (tài nguyên)** | Đúng đối tượng hay tập đối tượng mà hành động tác động | Tài liệu `doc-900` |
-| **Context (ngữ cảnh)** | Các yếu tố liên quan đến quyết định, được kiểm chứng từ nguồn thích hợp | Tenant hiện hành, tư cách thành viên, trạng thái tài liệu |
+| **Subject** | The identity requesting the action; can be a user, service, or API client | User `u-17` |
+| **Action** | Operation to perform, using permission names aligned with policy | `document:read`, `document:update` |
+| **Resource** | The exact object or collection the action targets | Document `doc-900` |
+| **Context** | Decision-relevant factors verified from appropriate sources | Active tenant, membership, document status |
 
-Một mô hình tư duy hữu ích là:
+A helpful mental model is:
 
 ```text
 Decision = Policy(subject, action, resource, context)
 Decision ∈ {ALLOW, DENY}
 ```
 
-Trong thực tế, bộ máy chính sách có thể trả thêm lý do, các nghĩa vụ cần thực hiện hoặc trạng thái lỗi. Tuy vậy, **khi không đủ thông tin để chứng minh quyền truy cập, kết quả an toàn mặc định là từ chối**. Không nên coi việc tìm không thấy chính sách hoặc lỗi dịch vụ phân quyền là `ALLOW`.
+In practice, a policy engine may also return reasons, obligations to execute, or error states. However, **when there is insufficient information to prove access rights, the safe default outcome is deny**. Never treat a missing policy or an authorization service failure as `ALLOW`.
 
-### Luồng xử lý tổng quát
+### Overall Processing Flow
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["Router / gateway: nhận diện endpoint"]
-    B --> C{"Xác thực danh tính hợp lệ?"}
-    C -- "Không" --> U["401 Unauthorized"]
-    C -- "Có" --> D["Tạo subject và ngữ cảnh tin cậy"]
-    D --> E["Xác định action và tenant"]
-    E --> F{"Được gọi chức năng trong tenant?"}
-    F -- "Không" --> V["403 Forbidden"]
-    F -- "Có" --> G["Truy vấn tài nguyên có giới hạn tenant"]
-    G --> H{"Tài nguyên tồn tại trong phạm vi?"}
-    H -- "Không" --> N["404 Not Found"]
-    H -- "Có" --> I{"Chính sách đối tượng/thuộc tính cho phép?"}
-    I -- "Không" --> V
-    I -- "Có" --> J["Đọc hoặc thay đổi dữ liệu có ràng buộc quyền"]
-    J --> K["Trả response với dữ liệu được phép"]
-    U --> L["Ghi nhận sự kiện phù hợp"]
+    A["Client sends HTTP request"] --> B["Router / gateway: identify endpoint"]
+    B --> C{"Valid identity authenticated?"}
+    C -- "No" --> U["401 Unauthorized"]
+    C -- "Yes" --> D["Build subject and trusted context"]
+    D --> E["Determine action and tenant"]
+    E --> F{"Allowed to call function in tenant?"}
+    F -- "No" --> V["403 Forbidden"]
+    F -- "Yes" --> G["Query resource with tenant scope"]
+    G --> H{"Resource exists in scope?"}
+    H -- "No" --> N["404 Not Found"]
+    H -- "Yes" --> I{"Object/attribute policy allows?"}
+    I -- "No" --> V
+    I -- "Yes" --> J["Read or modify data with permission guards"]
+    J --> K["Return response with permitted data"]
+    U --> L["Record appropriate event"]
     V --> L
     N --> L
     K --> L
 ```
 
-Sơ đồ trình bày một cách triển khai phổ biến, không phải thứ tự cứng cho mọi API. Ví dụ, API liệt kê đối tượng có thể dùng chính sách phân quyền để *lọc ngay trong câu truy vấn*, thay vì tải tất cả đối tượng rồi kiểm tra từng cái. Điều quan trọng là **mọi đường đi đến dữ liệu hoặc thao tác nhạy cảm đều phải đi qua điểm thực thi chính sách thích hợp**.
+The diagram shows a common implementation, not a rigid order for every API. For example, a list API can apply authorization policy to *filter directly inside the database query* rather than loading every object and checking them one by one. What matters is that **every path to data or sensitive operations passes through the proper policy enforcement point**.
 
-## 2. Các điểm kiểm soát trong vòng đời request
+## 2. Checkpoints in the Request Lifecycle
 
-### Bước 1: Nhận request và xác định thao tác
+### Step 1: Receive Request and Identify the Operation
 
-Router ánh xạ phương thức và đường dẫn thành chức năng. Server nên gán một action có nghĩa nghiệp vụ như `document:read`, `document:publish` hoặc `member:invite` thay vì suy quyền hoàn toàn từ HTTP verb: một request `POST` có thể tạo tài liệu, phê duyệt tài liệu hoặc mời người dùng, mỗi thao tác có chính sách khác nhau.
+The router maps the method and path to a handler. The server should assign a business-meaningful action such as `document:read`, `document:publish`, or `member:invite` instead of inferring permissions purely from the HTTP verb: a `POST` request could create a document, approve a document, or invite a user, each governed by different policies.
 
-Ở bước này, gateway có thể áp dụng giới hạn kích thước request, kiểm tra định dạng và các quy tắc bảo vệ chung. Nhưng **kiểm tra tại gateway không thay thế kiểm tra quyền đối với dữ liệu nghiệp vụ**: gateway thường không biết người sở hữu tài liệu hoặc trạng thái của bản ghi trong cơ sở dữ liệu.
+At this step, a gateway may apply request size limits, format validation, and general protections. However, **gateway checks do not replace business-data authorization**: gateways typically do not know who owns a document or the state of a database record.
 
-### Bước 2: Authentication để có danh tính đáng tin cậy
+### Step 2: Authentication to Establish a Trusted Identity
 
-Server xác minh session, JWT, API key hoặc cơ chế xác thực đã được cấu hình. Với JWT, phải kiểm tra chữ ký và các điều kiện cần thiết như issuer, audience, thời hạn; với session, tra cứu trạng thái và hiệu lực. Nếu xác thực thất bại hoặc request yêu cầu đăng nhập mà chưa có thông tin xác thực, trả `401 Unauthorized` (thường kèm cơ chế challenge phù hợp).
+The server verifies the session, JWT, API key, or configured authentication mechanism. For JWTs, verify the signature and required claims such as issuer, audience, and expiration; for sessions, look up state and validity. If authentication fails or a login-required request lacks credentials, return `401 Unauthorized` (typically with an appropriate challenge).
 
-Kết quả của bước này là một **principal/subject** có danh tính đã được xác minh. Tuy nhiên:
+This step produces a **principal/subject** with a verified identity. Keep in mind:
 
-- `userId` lấy từ session/token hợp lệ có thể dùng làm định danh chủ thể.
-- `tenantId` trong URL hoặc header là **đầu vào do client chọn**, không tự chứng minh quyền tham gia tenant đó.
-- Role hay scope trong token chỉ dùng được nếu hệ thống tin cậy issuer, hiểu chính xác phạm vi áp dụng và chấp nhận độ trễ cập nhật quyền. Các quyền dễ thay đổi hoặc cần thu hồi ngay có thể phải tra cứu trạng thái hiện hành.
+- `userId` from a valid session/token can serve as the subject identifier.
+- `tenantId` in the URL or header is **client-selected input**, not proof of membership in that tenant.
+- Roles or scopes in a token are usable only if the system trusts the issuer, understands their exact scope, and accepts permission-update latency. Frequently changing or immediately revocable permissions may require checking current state.
 
-### Bước 3: Tạo ngữ cảnh authorization
+### Step 3: Build the Authorization Context
 
-Sau khi xác thực, server kết hợp dữ liệu đã kiểm chứng: user ID, tư cách thành viên của tenant, role trong **tenant cụ thể**, scope của client, chính sách tổ chức, và những thuộc tính cần thiết khác. Không lấy vai trò người dùng từ request body, không tin header `X-User-Role: admin` do client tự gắn.
+After authentication, the server assembles verified data: user ID, tenant membership, role in the **specific tenant**, client scopes, organization policies, and other needed attributes. Never take user roles from the request body, and never trust a client-supplied header like `X-User-Role: admin`.
 
-Ví dụ cùng người dùng `u-17` có thể là `admin` trong tenant `t-42` nhưng chỉ là `viewer` trong tenant `t-99`. Role luôn cần gắn với **phạm vi**; một role toàn cục vô tình áp dụng cho mọi tenant là sai khác nguy hiểm.
+For example, the same user `u-17` can be `admin` in tenant `t-42` yet only `viewer` in tenant `t-99`. Roles must always bind to a **scope**; a global role accidentally applied across all tenants is a dangerous flaw.
 
-### Bước 4: Kiểm tra quyền gọi chức năng
+### Step 4: Check Function-Level Authorization
 
-Tại controller, middleware hoặc service, **Policy Enforcement Point (PEP)** yêu cầu kiểm tra quyền cho action đã xác định. **Policy Decision Point (PDP)** trả quyết định bằng cách áp dụng chính sách đã cấu hình lên subject, action, resource và context.
+In the controller, middleware, or service, the **Policy Enforcement Point (PEP)** requests an authorization check for the identified action. The **Policy Decision Point (PDP)** returns a decision by applying configured policies to subject, action, resource, and context.
 
-Ví dụ, thao tác `document:publish` yêu cầu role `editor` hoặc `admin` trong tenant, trong khi `document:read` có thể cho phép `viewer`. Nếu chủ thể không có quyền gọi chức năng, dừng trước khi chạy tác vụ. Đây là lớp kiểm soát hữu ích chống **BFLA** (Broken Function Level Authorization), tức gọi trực tiếp endpoint mà vai trò của mình không được phép dùng.
+For instance, `document:publish` requires role `editor` or `admin` in the tenant, whereas `document:read` may allow `viewer`. If the subject lacks permission to invoke the function, abort before running business work. This layer helps prevent **BFLA** (Broken Function Level Authorization), where callers invoke endpoints directly that their role is not permitted to use.
 
-### Bước 5: Xác minh đúng tài nguyên và ranh giới tenant
+### Step 5: Verify the Exact Resource and Tenant Boundary
 
-Quyền gọi chức năng chưa có nghĩa là được phép thao tác trên **mọi** bản ghi. Server phải nạp tài nguyên với ràng buộc tenant và đánh giá thuộc tính của chính tài nguyên đó: owner, người được chia sẻ, phân loại dữ liệu, trạng thái workflow, quan hệ với đối tượng cha, v.v.
+Permission to invoke a function does not mean permission to act on **every** record. The server must load the resource with tenant constraints and evaluate the resource's own attributes: owner, shared recipients, data classification, workflow status, parent-object relationships, and so on.
 
-Ví dụ, `editor` được cập nhật tài liệu do mình tạo nhưng không được sửa tài liệu đã khóa, hoặc `viewer` chỉ được đọc tài liệu công khai trong tenant. Với đường dẫn lồng nhau như `/projects/{projectId}/documents/{documentId}`, cần chứng minh tài liệu **thực sự thuộc project** đó; việc project và document cùng tồn tại riêng lẻ không đủ.
+For example, an `editor` may update documents they created but not locked documents, or a `viewer` may read only tenant-public documents. For nested paths such as `/projects/{projectId}/documents/{documentId}`, prove that the document **actually belongs to that project**; both project and document existing independently is not enough.
 
-Đây là nơi ngăn **BOLA** (Broken Object Level Authorization), thường được gọi là **IDOR**: đổi ID trong URL để đọc hoặc sửa đối tượng không thuộc quyền của mình.
+This is where **BOLA** (Broken Object Level Authorization), commonly called **IDOR**, is prevented: tampering with an ID in the URL to read or modify an unauthorized object.
 
-### Bước 6: Áp dụng giới hạn quyền tại tầng truy vấn và thao tác
+### Step 6: Enforce Permission Limits at the Query and Mutation Layer
 
-Với API danh sách, phân quyền phải tác động đến **tập kết quả**: chỉ truy vấn các bản ghi mà subject được phép xem, kết hợp tenant, ownership, chia sẻ và thuộc tính khác. Không tải mọi tài liệu của hệ thống rồi dựa vào frontend để ẩn những hàng không được xem.
+For list APIs, authorization must shape the **result set**: query only records the subject is allowed to view, combining tenant, ownership, sharing, and other attributes. Never load all system documents and rely on the frontend to hide unauthorized rows.
 
-Với thao tác ghi, hãy lặp lại các ràng buộc quan trọng trong câu lệnh cập nhật hoặc trong transaction. Việc kiểm tra owner rồi cập nhật bằng ID duy nhất ở một thời điểm sau đó có thể gặp **TOCTOU** (time-of-check to time-of-use): owner, trạng thái hoặc quyền thay đổi giữa lúc kiểm tra và lúc ghi. Có thể dùng transaction, khóa bản ghi, điều kiện `WHERE` và/hoặc optimistic locking tùy tính chất nghiệp vụ.
+For write operations, repeat critical constraints in the update statement or within a transaction. Checking the owner and then updating by ID alone later can suffer from **TOCTOU** (time-of-check to time-of-use): owner, state, or permissions may change between check and write. Use transactions, record locks, `WHERE` predicates, and/or optimistic locking as appropriate for the business flow.
 
-### Bước 7: Trả response và ghi kiểm toán
+### Step 7: Return Response and Record Audit Logs
 
-Response chỉ chứa các trường được phép lộ. Việc được xem một tài liệu không đương nhiên cho phép xem giá trị nhạy cảm như internal notes, secret hoặc danh sách quyền quản trị. Với operation thất bại, response nên nhất quán để giảm tiết lộ sự tồn tại của tài nguyên.
+Responses should contain only permitted fields. Permission to view a document does not automatically permit seeing sensitive fields such as internal notes, secrets, or administrative permission lists. For failed operations, responses should be consistent to minimize leaking resource existence.
 
-Log kiểm toán có thể ghi `actorId`, `tenantId`, `action`, loại và định danh resource, kết quả `ALLOW/DENY`, thời điểm, request/correlation ID, phiên bản policy và lý do ở mức phù hợp. Không ghi access token, mật khẩu, nội dung nhạy cảm hoặc dữ liệu cá nhân không cần thiết. **Audit là khả năng truy vết quyết định, không phải cơ chế cấp quyền**; ghi log không sửa được một endpoint thiếu kiểm tra.
+Audit logs can record `actorId`, `tenantId`, `action`, resource type and ID, `ALLOW/DENY` outcome, timestamp, request/correlation ID, policy version, and an appropriate reason. Do not log access tokens, passwords, sensitive content, or unnecessary personal data. **Auditing provides decision traceability, not an authorization mechanism**; logging does not fix an endpoint missing checks.
 
-## 3. Kết hợp RBAC, ABAC và quyền theo đối tượng
+## 3. Combining RBAC, ABAC, and Object-Level Permissions
 
-Các mô hình thường phối hợp trong cùng request:
+Models often work together within the same request:
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control layer | Question | Example |
 | --- | --- | --- |
-| **RBAC** | Vai trò của chủ thể có quyền thực hiện action không? | `viewer` có `document:read`, không có `document:publish` |
-| **Tenant boundary** | Chủ thể có quyền trong tenant và tài nguyên có thuộc tenant đó không? | Người dùng thuộc `t-42` không được đọc dữ liệu `t-99` |
-| **Object-level / ownership** | Chủ thể có quan hệ được phép với đúng tài nguyên không? | Chỉ owner hoặc người được chia sẻ được xem bản nháp riêng tư |
-| **ABAC** | Thuộc tính của chủ thể, tài nguyên và ngữ cảnh có thỏa policy không? | Chỉ sửa khi `document.status = draft` và có quyền sửa |
+| **RBAC** | Does the subject's role permit the action? | `viewer` has `document:read`, not `document:publish` |
+| **Tenant boundary** | Does the subject have access in the tenant, and does the resource belong to that tenant? | User in `t-42` cannot read data in `t-99` |
+| **Object-level / ownership** | Does the subject have an allowed relationship to the exact resource? | Only the owner or shared users can view private drafts |
+| **ABAC** | Do attributes of subject, resource, and context satisfy policy? | Editable only when `document.status = draft` and edit permission holds |
 
-Chẳng hạn, quyết định cập nhật một tài liệu có thể được mô tả như sau:
+For example, the decision to update a document can be expressed as:
 
 ```text
-ALLOW document:update khi đồng thời:
-  subject là thành viên đang hoạt động của resource.tenantId
-  subject có role editor hoặc admin trong tenant đó
-  resource.status là draft
-  và (subject là owner hoặc được cấp quyền edit trên resource)
-Nếu bất kỳ điều kiện bắt buộc nào không thỏa: DENY.
+ALLOW document:update when simultaneously:
+  subject is an active member of resource.tenantId
+  subject has role editor or admin in that tenant
+  resource.status is draft
+  and (subject is owner or granted edit permission on resource)
+If any mandatory condition fails: DENY.
 ```
 
-Chính sách thực tế có thể khác ví dụ, nhưng các điều kiện phải **rõ ràng, có thể kiểm thử và cùng được áp dụng trên mọi điểm vào**: REST endpoint, GraphQL resolver, background job, admin API hoặc message consumer. Một worker nền dùng service identity cũng cần được cấp đúng quyền và phạm vi thao tác; không nên mặc định chạy với quyền vượt mọi tenant.
+Real policies may differ from this example, but conditions must be **explicit, testable, and consistently applied across every entry point**: REST endpoints, GraphQL resolvers, background jobs, admin APIs, and message consumers. A background worker using a service identity must also be granted only the right permissions and scope; it should not run by default with privileges spanning all tenants.
 
-## 4. Ví dụ triển khai phía server
+## 4. Server-Side Implementation Example
 
-Ví dụ sau dùng mã minh họa gần với TypeScript để làm rõ trách nhiệm từng lớp, không phụ thuộc một framework hoặc ORM cụ thể. API: `GET /api/tenants/:tenantId/documents/:documentId`. Giả sử authentication middleware đã xác minh token và tải subject cùng membership từ nguồn tin cậy.
+The following example uses TypeScript-like illustrative code to clarify each layer's responsibility without tying to a specific framework or ORM. API: `GET /api/tenants/:tenantId/documents/:documentId`. Assume authentication middleware has already verified the token and loaded the subject and memberships from a trusted source.
 
 ```ts
 type Role = "viewer" | "editor" | "admin";
@@ -173,12 +173,12 @@ function hasPermission(role: Role, action: "document:read"): boolean {
 }
 
 async function getDocument(req: Request, res: Response) {
-  // requireSubject chỉ trả subject đã xác thực; nếu không có, báo 401.
+  // requireSubject returns only an authenticated subject; otherwise raises 401.
   const subject: Subject = requireSubject(req);
-  const tenantId = req.params.tenantId;          // input, chưa đáng tin
-  const documentId = req.params.documentId;      // input, chưa đáng tin
+  const tenantId = req.params.tenantId;          // untrusted input
+  const documentId = req.params.documentId;      // untrusted input
 
-  // Role chỉ có hiệu lực trong tenant mà người dùng thật sự thuộc về.
+  // Role is valid only within a tenant the user actually belongs to.
   const membership = subject.memberships.find(
     m => m.tenantId === tenantId && m.active
   );
@@ -186,18 +186,18 @@ async function getDocument(req: Request, res: Response) {
     throw new ForbiddenError();                   // 403
   }
 
-  // Truy vấn luôn giới hạn tenant; chọn chỉ những trường cần trả về.
+  // Queries always scope by tenant; select only fields that need to be returned.
   const document: Document | null = await documentRepository.findOne({
     id: documentId,
     tenantId,
   });
   if (!document) throw new NotFoundError();       // 404
 
-  // Chính sách cụ thể cho object: private chỉ owner hoặc tenant admin.
+  // Object-specific policy: private only for owner or tenant admin.
   const canReadPrivate =
     document.ownerId === subject.userId || membership.role === "admin";
   if (document.visibility === "private" && !canReadPrivate) {
-    throw new NotFoundError();                    // che sự tồn tại nếu policy yêu cầu
+    throw new NotFoundError();                    // hide existence if policy requires
   }
 
   audit.record({
@@ -215,13 +215,13 @@ async function getDocument(req: Request, res: Response) {
 }
 ```
 
-Ở đây `documentRepository.findOne({ id, tenantId })` được hiểu là truy vấn **đồng thời cả hai điều kiện** ở database. Phương thức repository, exception, cách ghi audit và kiểu `Request/Response` chỉ mang tính minh họa. Trong ứng dụng thật, một lớp xử lý lỗi chung nên trả mã trạng thái nhất quán và ghi log cả các trường hợp bị từ chối mà không làm rò dữ liệu nhạy cảm.
+Here `documentRepository.findOne({ id, tenantId })` represents querying with **both conditions simultaneously** in the database. Repository methods, exceptions, audit recording, and `Request/Response` types are purely illustrative. In a real app, a shared error handler should return consistent status codes and log denied cases too without leaking sensitive data.
 
-Để tránh nhầm lẫn giữa việc tải tài nguyên và cấp quyền, có thể tách mã thành `loadResourceWithinTenant`, `authorize(subject, action, resource, context)` và `execute`. Điểm cốt lõi là **service xử lý nghiệp vụ phải thực thi các bất biến về quyền**, kể cả khi có thêm endpoint mới không đi qua middleware cũ.
+To avoid mixing resource loading with authorization, you can separate code into `loadResourceWithinTenant`, `authorize(subject, action, resource, context)`, and `execute`. The core point is that **business services must enforce permission invariants**, even when new endpoints are added that bypass old middleware.
 
-### Vì sao truy vấn phải giới hạn tenant?
+### Why Must Queries Scope by Tenant?
 
-Đoạn truy vấn an toàn về ranh giới tenant:
+A tenant-safe query:
 
 ```sql
 SELECT id, tenant_id, owner_id, visibility, title, body
@@ -230,9 +230,9 @@ WHERE id = :document_id
   AND tenant_id = :tenant_id;
 ```
 
-Nếu chỉ truy vấn `WHERE id = :document_id` rồi mặc định tài liệu thuộc tenant trên URL, một người dùng có quyền trong `t-42` có thể truy xuất nhầm tài liệu `t-99` khi thay ID. Với API tìm kiếm, đếm, export, thống kê, phân trang và truy vấn các bảng liên quan, cùng nguyên tắc lọc theo phạm vi quyền phải được áp dụng nhất quán. **Không nên chỉ lọc danh sách hiển thị nhưng bỏ sót aggregate hoặc export**.
+If you query only `WHERE id = :document_id` and assume the document belongs to the tenant in the URL, a user authorized in `t-42` could accidentally retrieve a `t-99` document by swapping the ID. For search, count, export, analytics, pagination, and related-table queries, the same permission-scoping principle must be applied consistently. **Never filter only the visible list while forgetting aggregates or exports.**
 
-Đối với cập nhật, nên ràng buộc cả quyền nghiệp vụ và trạng thái khi ghi:
+For updates, bind both business permissions and state at write time:
 
 ```sql
 UPDATE documents
@@ -245,86 +245,86 @@ WHERE id = :document_id
   AND version = :expected_version;
 ```
 
-Ví dụ này minh họa policy “owner được sửa bản nháp” và optimistic locking. Nếu số dòng cập nhật bằng `0`, server cần xác định cách phản hồi phù hợp với nghiệp vụ (`404`, `403` hoặc `409`) mà không tiết lộ tài nguyên ngoài quyền. Lệnh SQL chỉ là **một phần** của bảo vệ: trước đó vẫn phải chứng minh quyền hành động/role, tư cách thành viên tenant và kiểm tra trường dữ liệu đầu vào được phép thay đổi.
+This example illustrates an "owner may edit drafts" policy and optimistic locking. If the affected row count is `0`, the server must choose an appropriate business response (`404`, `403`, or `409`) without revealing unauthorized resources. The SQL statement is only **part** of the defense: prior steps must still prove action/role permission, tenant membership, and validate which fields are allowed to change.
 
-## 5. Mã lỗi và giới hạn thông tin trả về
+## 5. Status Codes and Limiting Returned Information
 
-| Tình huống | Mã HTTP thường dùng | Lưu ý |
+| Scenario | Common HTTP code | Notes |
 | --- | --- | --- |
-| Chưa có hoặc không có thông tin xác thực hợp lệ cho tài nguyên yêu cầu đăng nhập | **401 Unauthorized** | Đây là lỗi **authentication**, dù tên HTTP status gây nhầm lẫn |
-| Đã xác thực nhưng không có quyền thực hiện action | **403 Forbidden** | Không xác thực lại là cách giải quyết mặc định |
-| Đối tượng không tồn tại trong phạm vi mà người gọi được phép nhìn thấy | **404 Not Found** | Có thể dùng để tránh tiết lộ đối tượng bị cấm truy cập |
-| Thao tác ghi gặp xung đột phiên bản/trạng thái | **409 Conflict** (hoặc mã phù hợp) | Chỉ khi đủ cơ sở để công khai thông tin xung đột |
-| Được phép thực hiện và xử lý thành công | **200 / 201 / 204** tùy thao tác | Trả đúng dữ liệu và trường được phép xem |
+| Missing or invalid authentication for a login-required resource | **401 Unauthorized** | This is an **authentication** error despite the confusing HTTP status name |
+| Authenticated, but lacks permission to perform the action | **403 Forbidden** | Re-authenticating is not the default resolution |
+| Object does not exist within the scope the caller is allowed to see | **404 Not Found** | Can be used to avoid disclosing forbidden objects |
+| Write operation encounters a version/state conflict | **409 Conflict** (or suitable code) | Only when exposing conflict info is warranted |
+| Allowed and processed successfully | **200 / 201 / 204** depending on operation | Return only permitted data and fields |
 
-Không có quy tắc rằng mọi trường hợp thiếu quyền đều phải trả `404`. Hãy có chính sách thống nhất giữa API và loại tài nguyên. Tránh trả thông báo như “Document doc-900 exists but belongs to another tenant” cho chủ thể chưa được phép biết thông tin đó.
+There is no rule requiring every authorization failure to return `404`. Establish a consistent policy across APIs and resource types. Avoid returning messages like "Document doc-900 exists but belongs to another tenant" to subjects not allowed to know that fact.
 
-## 6. Các lỗ hổng xuất hiện khi bỏ sót một điểm kiểm tra
+## 6. Vulnerabilities That Appear When a Checkpoint Is Skipped
 
-| Sai sót | Kịch bản khai thác | Cách phòng ngừa |
+| Mistake | Exploitation scenario | Prevention |
 | --- | --- | --- |
-| **Chỉ kiểm tra đăng nhập** | Bất kỳ user đăng nhập nào cũng gọi được API quản trị | Kiểm tra action/permission ở phía server |
-| **BOLA / IDOR** | Thay `documentId` để đọc tài liệu người khác | Authorization trên đúng object; query theo tenant, owner, chia sẻ |
-| **BFLA** | `viewer` gọi thẳng endpoint `publish` dù UI đã ẩn nút | Kiểm tra quyền nghiệp vụ tại endpoint/service |
-| **Vượt tenant** | User ở tenant A gửi đường dẫn hoặc header tenant B | Kiểm tra membership theo tenant; scoping tại DB và quan hệ liên quan |
-| **Tin role/owner từ client** | Gửi body `role=admin` hoặc `ownerId` giả | Lấy quyền từ nguồn tin cậy; chỉ cho phép sửa trường đã được cấp quyền |
-| **Mass assignment** | Request cập nhật lẫn `isAdmin`, `tenantId` hoặc `ownerId` | Whitelist trường cập nhật và phân quyền riêng cho trường nhạy cảm |
-| **Lọc ở giao diện** | UI ẩn dữ liệu, nhưng API trả toàn bộ danh sách | Lọc tại server và database |
-| **Bỏ qua kiểm tra khi có cache/job** | Cache dùng chung key; background worker xử lý mọi tenant | Đưa identity/tenant và policy vào ranh giới cache; phân quyền cả luồng nền |
-| **Dùng quyền đã cũ** | Role bị thu hồi nhưng token/cache vẫn cho phép | Xác định thời hạn hiệu lực, invalidation và tra cứu lại khi cần |
+| **Checking only login** | Any logged-in user can call admin APIs | Check action/permission on the server |
+| **BOLA / IDOR** | Swap `documentId` to read someone else's document | Object-level authorization; query by tenant, owner, and sharing |
+| **BFLA** | `viewer` calls `publish` directly despite hidden UI button | Check business permissions at endpoint/service |
+| **Cross-tenant access** | Tenant A user sends tenant B path or header | Check membership per tenant; DB scoping and related relations |
+| **Trusting client role/owner** | Send fake `role=admin` or `ownerId` in body | Fetch permissions from trusted sources; allow editing only granted fields |
+| **Mass assignment** | Update request includes `isAdmin`, `tenantId`, or `ownerId` | Whitelist editable fields and authorize sensitive fields separately |
+| **UI-only filtering** | UI hides rows, but API returns full list | Filter on the server and database |
+| **Skipping checks with caches/jobs** | Shared cache keys; background worker processes all tenants | Include identity/tenant and policy in cache keys; authorize background flows |
+| **Using stale permissions** | Role revoked while token/cache still permits | Define validity TTLs, invalidation, and re-lookups as needed |
 
-**Defense in depth:** middleware giúp loại sớm các request không hợp lệ; service hiểu action nghiệp vụ; repository hoặc database bảo đảm truy vấn không vượt ranh giới dữ liệu. Một số hệ thống còn dùng Row Level Security (RLS) để tăng lớp bảo vệ, nhưng vẫn phải cấu hình database session/tenant context đúng cách và kiểm thử mọi đường truy cập.
+**Defense in depth:** middleware rejects invalid requests early; services understand business actions; repositories or databases ensure queries never cross data boundaries. Some systems also use Row Level Security (RLS) as an extra defense layer, though database session/tenant context must still be configured properly and all access paths tested.
 
-## 7. Quản lý chính sách và trách nhiệm của từng lớp
+## 7. Policy Governance and Layer Responsibilities
 
-Chính sách phân quyền nên có nguồn định nghĩa rõ ràng và có thể review. Tránh rải khắp mã nguồn các điều kiện khó theo dõi như `if (role === "admin")` ở nhiều controller với ý nghĩa khác nhau. Một bảng quyền hoặc policy engine tập trung có thể giúp sử dụng thống nhất tên action, role, resource, tenant và điều kiện ABAC.
+Authorization policies should have a clear, reviewable source of truth. Avoid scattering hard-to-follow checks like `if (role === "admin")` across controllers with differing meanings. A centralized permission table or policy engine helps keep action, role, resource, tenant, and ABAC condition definitions uniform.
 
-Phân tách trách nhiệm thường gặp:
+Common separation of responsibilities:
 
-1. **Authentication component:** xác minh danh tính, session/token và cung cấp subject tin cậy.
-2. **PEP ở API/service:** xác định action, tạo yêu cầu kiểm tra quyền và **thực sự chặn** request bị từ chối.
-3. **PDP/policy layer:** trả quyết định dựa trên chính sách hiện hành và thuộc tính liên quan.
-4. **Repository/database:** áp dụng scoping, kiểm tra điều kiện truy vấn/ghi, đảm bảo bất biến về dữ liệu.
-5. **Audit/observability:** ghi nhận quyết định, chính sách được dùng và dữ liệu chẩn đoán phù hợp.
+1. **Authentication component:** verifies identity and session/token, providing a trusted subject.
+2. **PEP at API/service:** identifies the action, requests a permission check, and **actually blocks** denied requests.
+3. **PDP / policy layer:** returns decisions based on active policy and relevant attributes.
+4. **Repository / database:** applies scoping, enforces query/write predicates, and upholds data invariants.
+5. **Audit / observability:** records decisions, applied policy versions, and appropriate diagnostics.
 
-Khi thay đổi policy, cần có owner, review, version, kế hoạch triển khai/rollback và thử nghiệm trên trường hợp được phép lẫn bị từ chối. Cơ chế cache quyết định `ALLOW` phải cân nhắc **subject, tenant, action, resource, phiên bản policy và thời gian hiệu lực**, đặc biệt khi quyền có thể bị thu hồi. Khi PDP hoặc nguồn thuộc tính lỗi, hệ thống phải có phương án xử lý an toàn; không được âm thầm cấp quyền.
+Policy changes need owners, reviews, versioning, rollout/rollback plans, and testing on both allowed and denied cases. Caching `ALLOW` decisions must account for **subject, tenant, action, resource, policy version, and expiration**, especially when permissions can be revoked. When the PDP or an attribute source fails, the system must fail safely; never silently grant access.
 
-## 8. Kiểm thử authorization theo đường đi của request
+## 8. Testing Authorization Along the Request Path
 
-Kiểm thử trực tiếp API, sử dụng danh tính và dữ liệu của ít nhất hai tenant. Chỉ kiểm thử màn hình “không thấy nút sửa” sẽ không phát hiện các endpoint thiếu PEP. Ví dụ dữ liệu:
+Test APIs directly using identities and data from at least two tenants. Testing only that "the Edit button is hidden" will miss endpoints lacking a PEP. Example fixture data:
 
-- Tenant A: user `alice` là `editor`; tài liệu `A-1` do Alice sở hữu, `A-2` là bản nháp riêng tư của `bob`.
-- Tenant B: user `charlie` là `admin`; tài liệu `B-1` thuộc tenant B.
-- `alice` **không** là thành viên tenant B; `bob` không cấp quyền xem `A-2` cho Alice.
+- Tenant A: user `alice` is an `editor`; document `A-1` is owned by Alice; `A-2` is `bob`'s private draft.
+- Tenant B: user `charlie` is an `admin`; document `B-1` belongs to tenant B.
+- `alice` is **not** a member of tenant B; `bob` has not granted Alice read access to `A-2`.
 
-| Ca kiểm thử | Request / điều kiện | Kỳ vọng |
+| Test case | Request / condition | Expectation |
 | --- | --- | --- |
-| Chưa đăng nhập | GET tài liệu cần xác thực, không có session/token | `401` |
-| Đúng tenant, được phép đọc | Alice GET `A-1` | Cho phép; chỉ trả trường hợp lệ |
-| Sai tenant trong URL | Alice GET `/tenants/B/documents/B-1` | Từ chối; không trả nội dung B |
-| Đánh tráo ID khác tenant | Alice GET `/tenants/A/documents/B-1` | Không tìm thấy trong phạm vi A; không trả dữ liệu B |
-| Sai quyền đối tượng | Alice GET `A-2` | Từ chối/ẩn tồn tại theo policy |
-| Sai quyền chức năng | `viewer` gọi endpoint publish | `403`; trạng thái tài liệu không đổi |
-| Quyền bị thu hồi | Hủy membership rồi gửi request mới | Từ chối theo yêu cầu hiệu lực của hệ thống |
-| Ghi bị cạnh tranh | Đối tượng đổi trạng thái/version trước UPDATE | Không ghi vượt điều kiện; xử lý xung đột phù hợp |
-| Lọc tập dữ liệu | Alice gọi list/search/export/count | Không lộ bản ghi hoặc số liệu ngoài phạm vi được phép |
-| Tự nâng quyền | Body chứa `role=admin` hoặc `tenantId=B` | Không thay đổi quyền hay ranh giới tenant |
+| Unauthenticated | GET auth-required document without session/token | `401` |
+| Right tenant, permitted read | Alice GETs `A-1` | Allowed; returns only valid fields |
+| Wrong tenant in URL | Alice GETs `/tenants/B/documents/B-1` | Denied; no B content returned |
+| Swapped cross-tenant ID | Alice GETs `/tenants/A/documents/B-1` | Not found within A scope; no B data returned |
+| Wrong object permission | Alice GETs `A-2` | Denied / existence hidden per policy |
+| Wrong function permission | `viewer` calls publish endpoint | `403`; document state unchanged |
+| Revoked permission | Remove membership then send new request | Denied per system freshness requirements |
+| Concurrent write | Object changes state/version before UPDATE | No write bypasses predicates; conflict handled cleanly |
+| Collection filtering | Alice calls list/search/export/count | No records or metrics outside permitted scope |
+| Self-escalation | Body contains `role=admin` or `tenantId=B` | Does not alter permissions or tenant boundary |
 
-Với mỗi ca bị từ chối, kiểm tra **cả HTTP response lẫn trạng thái dữ liệu**: không có bản ghi bị sửa, tác vụ nền không được phát đi, thông tin nhạy cảm không xuất hiện trong response hoặc log. Kiểm tra thêm mọi phiên bản endpoint, đường gọi nội bộ, API batch và trường hợp resource cha/con không khớp.
+For every denied case, inspect **both the HTTP response and data state**: no records modified, no background jobs dispatched, and no sensitive info appearing in responses or logs. Also test all API versions, internal call paths, batch APIs, and mismatched parent/child resources.
 
-Có thể thực hiện kiểm thử kiểu **đổi subject × action × resource × tenant × trạng thái** để phát hiện thiếu lớp kiểm soát. Từ các điều kiện policy, sinh ít nhất một phép thử `ALLOW` và một phép thử `DENY` cho từng ràng buộc; luôn có ca không có quyền hay dữ liệu không tồn tại để xác nhận nguyên tắc deny by default.
+You can run matrix testing across **subject × action × resource × tenant × state** to uncover missing control layers. From policy conditions, derive at least one `ALLOW` test and one `DENY` test per constraint; always include missing-permission and non-existent-data cases to verify deny-by-default behavior.
 
-## 9. Checklist khi thiết kế một endpoint mới
+## 9. Checklist When Designing a New Endpoint
 
-- Endpoint thực hiện **action nghiệp vụ** nào và action ấy được định nghĩa ở đâu?
-- Subject đã qua authentication chưa? Tenant và role được xác nhận từ nguồn tin cậy nào?
-- Chính sách cần kiểm tra role, quyền đối tượng, quan hệ owner, trạng thái và thuộc tính nào?
-- Mọi truy vấn (đọc, cập nhật, tìm kiếm, thống kê, export) có ràng buộc tenant và phạm vi dữ liệu không?
-- Kiểm tra quyền và thao tác ghi có chịu rủi ro TOCTOU không? Cần transaction hoặc điều kiện ghi nào?
-- Khi bị từ chối, API trả lỗi nhất quán và không làm lộ tài nguyên ngoài quyền chứ?
-- Có kiểm thử chéo tenant, đổi ID, gọi trực tiếp API, quyền bị thu hồi và đường xử lý nền không?
-- Quyết định cho phép/từ chối có thể được truy vết mà không ghi lộ bí mật không?
+- Which **business action** does the endpoint perform, and where is that action defined?
+- Has the subject passed authentication? From which trusted source are tenant and role verified?
+- Which role, object permissions, owner relationships, status, and attributes must the policy check?
+- Do all queries (read, update, search, analytics, export) enforce tenant and data scoping?
+- Are permission checks and writes exposed to TOCTOU risks? Which transactions or write predicates are needed?
+- On denial, does the API return consistent errors without disclosing unauthorized resources?
+- Are cross-tenant access, ID tampering, direct API calls, revoked permissions, and background paths tested?
+- Can allow/deny decisions be traced without logging secrets?
 
-## Tổng kết
+## Summary
 
-Trong vòng đời request, authentication xác lập danh tính; authorization liên tục ràng buộc **chủ thể – hành động – tài nguyên – ngữ cảnh** vào một quyết định có thể thực thi và kiểm thử. Một thiết kế an toàn cần kiểm soát quyền **ở server**, kiểm tra **đúng đối tượng**, giới hạn **đúng tenant** và bảo vệ cả câu lệnh **đọc lẫn ghi**. RBAC giúp quyết định ai được gọi chức năng; ABAC, quan hệ owner và phạm vi tenant hoàn thiện quyết định cho từng tài nguyên cụ thể. Khi không chứng minh được quyền truy cập, hãy từ chối và ghi nhận sự kiện phù hợp.
+In the request lifecycle, authentication establishes identity; authorization continuously binds **subject – action – resource – context** into an enforceable, testable decision. A secure design enforces permissions **on the server**, checks the **exact object**, restricts to the **right tenant**, and protects both **reads and writes**. RBAC helps decide who may call a function; ABAC, owner relationships, and tenant scope complete the decision for each specific resource. Whenever access cannot be proven, deny it and record an appropriate event.

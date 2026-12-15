@@ -1,111 +1,111 @@
-# Signature metadata
+# Signature Metadata
 
-Trong xác thực HTTP request bằng HMAC, **signature metadata** là tập thông tin đi kèm request để server biết **chữ ký được tạo theo hợp đồng nào, dùng credential nào và có còn hợp lệ theo thời gian hay không**. Các trường như `keyId`, phiên bản giao thức, thuật toán, timestamp, nonce, phạm vi header được ký và chữ ký thường được đặt trong HTTP header hoặc một cấu trúc xác thực có định dạng rõ ràng.
+In HMAC HTTP request authentication, **signature metadata** is the set of accompanying fields on a request that tell the server **which contract the signature was created under, which credential was used, and whether it remains valid in time**. Fields such as `keyId`, protocol version, algorithm, timestamp, nonce, signed header scope, and signature are typically placed in HTTP headers or a well-defined authentication structure.
 
-Tuy nhiên, sự hiện diện của metadata **chưa chứng minh request đã được xác thực**. Kẻ gửi request có thể tự khai bất kỳ `keyId`, timestamp hay tên thuật toán nào. Server chỉ được tin các thông tin đó sau khi **kiểm tra cấu trúc, tra cứu khóa tin cậy, tái tạo canonical request và xác minh HMAC**, sau đó kiểm tra freshness/replay và quyền truy cập.
+However, the presence of metadata **does not prove the request is authenticated**. A sender can claim any `keyId`, timestamp, or algorithm name. The server may trust those claims only after **validating structure, looking up a trusted key, reconstructing the canonical request, and verifying HMAC**, followed by freshness/replay and authorization checks.
 
-Bài học thuộc chương **Request signature** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Nội dung tập trung vào cách thiết kế, truyền, chuẩn hóa và kiểm tra signature metadata trong mô hình client–server sử dụng shared secret. Hợp đồng ký có thể bao gồm HTTP method, URI, header hoặc body; ví dụ bên dưới dùng HMAC-SHA256 và một cấu trúc metadata cụ thể để làm rõ toàn bộ luồng.
+This lesson belongs to the **Request signature** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The content focuses on designing, transporting, normalizing, and validating signature metadata in a client–server model using a shared secret. The signing contract may cover HTTP method, URI, headers, or body; examples below use HMAC-SHA256 and a concrete metadata layout to clarify the entire flow.
 
-> **Nguyên tắc:** Signature metadata là dữ liệu do caller cung cấp để server **xác minh** request. Metadata cần được ràng buộc mật mã với canonical request và đối chiếu với chính sách **do server quản lý**. Không được lấy thông tin caller tự khai làm danh tính hoặc quyền truy cập trước bước xác minh.
+> **Principle:** Signature metadata is caller-supplied data used by the server to **verify** a request. Metadata must be cryptographically bound to the canonical request and checked against **server-managed** policies. Never treat caller-asserted metadata as identity or permissions prior to verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **metadata của chữ ký** với **chữ ký**, **shared secret**, **canonical request** và **principal** đã xác thực.
-2. Giải thích vai trò của `keyId`, `signature version`, `algorithm`, `created`, `expires`, `nonce`, `signed headers`, `audience` và `body digest`.
-3. Xây dựng hợp đồng truyền metadata đủ tường minh để các HTTP client/framework khác nhau cho kết quả giống nhau.
-4. Chỉ ra trường metadata nào phải được đưa vào chuỗi ký, trường nào do server suy ra và vì sao không thể ký chính giá trị chữ ký theo cách thông thường.
-5. Thiết kế trình tự parse, kiểm tra khóa, tính HMAC, timestamp/nonce, key rotation và phân quyền.
-6. Kiểm tra metadata khi request đi qua proxy/gateway, bị thay header, header trùng, đổi thuật toán hoặc replay.
-7. Viết mã Java xác minh metadata có cấu trúc chặt chẽ và lập ma trận kiểm thử dương/âm.
+1. Distinguish **signature metadata** from **signature**, **shared secret**, **canonical request**, and authenticated **principal**.
+2. Explain the roles of `keyId`, `signature version`, `algorithm`, `created`, `expires`, `nonce`, `signed headers`, `audience`, and `body digest`.
+3. Build a metadata transport contract explicit enough for different HTTP clients/frameworks to produce identical results.
+4. Identify which metadata fields must enter the signed string, which are server-derived, and why the signature value itself cannot normally be signed.
+5. Design the sequence for parsing, key checks, HMAC computation, timestamp/nonce, key rotation, and authorization.
+6. Test metadata when requests pass through proxies/gateways, undergo header modifications, contain duplicate headers, switch algorithms, or are replayed.
+7. Write Java code that strictly verifies structured metadata and construct a positive/negative test matrix.
 
-## 2. Signature metadata là gì?
+## 2. What Is Signature Metadata?
 
-Ở cấp HTTP, một request được ký có thể gồm ba phần logic:
+At the HTTP level, a signed request can be viewed in three logical parts:
 
 ~~~text
 HTTP request
-  ├─ Dữ liệu yêu cầu
-  │    method, URI, query, headers nghiệp vụ, raw body
+  ├─ Request data
+  │    method, URI, query, business headers, raw body
   ├─ Signature metadata
   │    version, keyId, algorithm policy, created/expires, nonce,
-  │    signedHeaders/audience nếu hợp đồng sử dụng
+  │    signedHeaders/audience if used by contract
   └─ Signature value
        HMAC-SHA256(secret, canonicalRequestBytes)
 ~~~
 
-**Dữ liệu yêu cầu** xác định hành động mà server được yêu cầu thực hiện. **Metadata** giúp chọn đúng contract, credential và kiểm tra tính mới. **Signature value** là kết quả mật mã do client tính.
+**Request data** specifies the action the server is asked to perform. **Metadata** selects the right contract, credential, and freshness checks. **Signature value** is the cryptographic result computed by the client.
 
-Một metadata field có thể mang hai vai trò:
+A metadata field can serve two roles:
 
-- Là **dữ liệu điều khiển bước xác minh**, chẳng hạn `keyId` dùng để tìm secret.
-- Là **nội dung cần được bảo vệ bởi chữ ký**, chẳng hạn timestamp, nonce, key ID và version nếu việc sửa chúng làm thay đổi ý nghĩa giao thức.
+- **Verification control input**, such as `keyId` used to locate the secret.
+- **Content protected by the signature**, such as timestamp, nonce, key ID, and version whenever altering them changes protocol semantics.
 
-Điều này không mâu thuẫn: server cần đọc một số field *trước khi* có thể xác minh chữ ký, nhưng phải coi giá trị đã đọc là **chưa đáng tin** cho đến khi HMAC khớp và các điều kiện khác thành công.
+This is not contradictory: the server must read certain fields *before* it can verify the signature, yet must treat the read values as **untrusted** until HMAC matches and all other checks pass.
 
-### 2.1. Phân biệt các khái niệm
+### 2.1. Distinguishing key concepts
 
-| Khái niệm | Bản chất | Vai trò |
+| Concept | Nature | Role |
 | --- | --- | --- |
-| `keyId` | Định danh credential, thường không bí mật | Chọn key record và secret để xác minh |
-| Shared secret | Khóa bí mật dùng chung giữa client và verifier | Đầu vào mật mã của HMAC |
-| Canonical request | Dãy byte chuẩn hóa từ request và metadata đã định nghĩa | Nội dung được HMAC bảo vệ |
-| Signature | Tag HMAC tạo từ secret và canonical bytes | Bên nhận tính lại và so sánh |
-| Authenticated principal | Danh tính tin cậy server tạo sau xác thực thành công | Đầu vào cho authorization |
-| Authorization policy | Quyền theo principal, action, resource, tenant | Quyết định có thực thi nghiệp vụ hay không |
-| Replay state | Bản ghi nonce/request đã chấp nhận | Phát hiện request cũ gửi lại |
+| `keyId` | Credential identifier, usually non-secret | Selects the key record and secret for verification |
+| Shared secret | Secret key shared between client and verifier | Cryptographic input to HMAC |
+| Canonical request | Normalized byte sequence from request and defined metadata | Content protected by HMAC |
+| Signature | HMAC tag computed from secret and canonical bytes | Recomputed and compared by receiver |
+| Authenticated principal | Trusted identity created by server after successful authentication | Input to authorization |
+| Authorization policy | Permissions by principal, action, resource, tenant | Decides whether business logic executes |
+| Replay state | Record of previously accepted nonces/requests | Detects replayed old requests |
 
-Một `keyId` hợp lệ về cú pháp, hoặc một key record tìm thấy trong database, **không tương đương** với một request có chữ ký hợp lệ.
+A syntactically valid `keyId`, or a key record found in the database, **does not equal** a request with a valid signature.
 
-## 3. Những trường signature metadata thường gặp
+## 3. Common Signature Metadata Fields
 
-| Trường logic | Ví dụ | Mục đích | Ghi chú an toàn |
+| Logical field | Example | Purpose | Security notes |
 | --- | --- | --- | --- |
-| **Protocol/signature version** | `v1` | Chọn phiên bản canonicalization và định dạng thông điệp | Phải được ràng buộc vào chữ ký; server chỉ hỗ trợ phiên bản cho phép |
-| **Key identifier** | `partner-a-k3` | Chọn secret và principal mapping ở server | Không phải secret; tra cứu exact match, kiểm tra trạng thái/đích sử dụng |
-| **Algorithm** | `hmac-sha256` | Cho biết thuật toán được hỗ trợ theo contract | Không được để client tự chọn thuật toán tùy ý hoặc `none` |
-| **Created timestamp** | `1790000000` | Giới hạn tuổi request và hỗ trợ chống replay | Quy định Unix seconds hay milliseconds; được ký |
-| **Expiration** | `1790000300` | Mốc hết hiệu lực rõ ràng của chữ ký | Được ký; giới hạn thời gian sống tối đa ở server |
-| **Request nonce** | `6bfb21974a08417199273b09ca49a3ec` | Nhận diện mỗi request mới | Được ký; store dùng chung phải ngăn trùng bằng thao tác nguyên tử |
-| **Signed headers / components** | `content-type;x-key-id;...` | Công bố những phần HTTP được bao phủ | Server phải có tập field bắt buộc; không cho caller tự bỏ trường quan trọng |
-| **Audience / service identifier** | `orders-api` | Ràng buộc request với dịch vụ nhận dự kiến | Phải được ký hoặc được ràng buộc bởi contract/key record tin cậy |
-| **Content digest** | `SHA-256(rawBody)` | Ràng buộc body lớn vào canonical request | Bản thân digest không có khóa; chỉ an toàn khi nằm trong HMAC |
-| **Signature value** | `Base64URL(HMAC bytes)` | Giá trị server so sánh với tag tự tính | Không phải secret dài hạn; không đưa chính giá trị này vào chuỗi ký |
+| **Protocol/signature version** | `v1` | Selects canonicalization version and message format | Must be bound into signature; server permits allowed versions only |
+| **Key identifier** | `partner-a-k3` | Selects secret and principal mapping on server | Not a secret; exact-match lookup, validate status/intended audience |
+| **Algorithm** | `hmac-sha256` | Indicates algorithm supported per contract | Never let client pick arbitrary algorithms or `none` |
+| **Created timestamp** | `1790000000` | Bounds request age and aids anti-replay | Specify Unix seconds vs. milliseconds; must be signed |
+| **Expiration** | `1790000300` | Explicit expiry deadline of the signature | Must be signed; cap maximum lifetime server-side |
+| **Request nonce** | `6bfb21974a08417199273b09ca49a3ec` | Identifies each fresh request | Must be signed; shared store prevents duplicates atomically |
+| **Signed headers / components** | `content-type;x-key-id;...` | Declares which HTTP parts are covered | Server must enforce mandatory fields; disallow dropping critical fields |
+| **Audience / service identifier** | `orders-api` | Binds request to intended receiving service | Must be signed or bound via trusted contract/key record |
+| **Content digest** | `SHA-256(rawBody)` | Binds large bodies into canonical request | Digest alone is unkeyed; secure only inside HMAC |
+| **Signature value** | `Base64URL(HMAC bytes)` | Value compared against server-computed tag | Not a long-term secret; exclude this value from signed string |
 
-Không phải mọi giao thức HMAC đều dùng đủ các trường trên. **Tập trường chính xác phải do contract quy định**; không thể ghép ngẫu nhiên metadata từ hai kiểu ký rồi mong hai phía xác minh giống nhau.
+Not every HMAC protocol uses all fields above. **The exact field set must be fixed by contract**; you cannot mix metadata from two signing styles and expect both sides to verify identically.
 
-### 3.1. Metadata cố định và metadata tùy chọn
+### 3.1. Fixed metadata vs. optional metadata
 
-Một protocol đơn giản có thể **cố định thuật toán, encoding và tập signed components** trong phiên bản `v1`, nên không cần gửi cả ba thông tin trên mỗi request. Một protocol linh hoạt hơn có thể truyền `algorithm` hoặc `signedHeaders`, nhưng **server vẫn phải kiểm tra chúng theo whitelist và tập bắt buộc**.
+A simple protocol can **fix the algorithm, encoding, and signed components list** inside version `v1`, avoiding sending all three per request. A more flexible protocol may pass `algorithm` or `signedHeaders`, yet **the server must still validate them against an allowlist and a mandatory set**.
 
-Ví dụ, cho phép caller gửi:
+For example, letting the caller send:
 
 ~~~http
 X-Signed-Headers: x-key-id;x-signature-created
 ~~~
 
-và vì thế bỏ method, path hoặc body khỏi chữ ký là nguy hiểm nếu các trường bị bỏ ảnh hưởng đến handler. Metadata chỉ có ý nghĩa khi nó đi kèm **chính sách xác minh tối thiểu không thể bị client hạ thấp**.
+and consequently omitting method, path, or body from the signature is dangerous if omitted fields affect the handler. Metadata is meaningful only when backed by **a minimum verification policy that the client cannot downgrade**.
 
-## 4. Một hợp đồng signature metadata hoàn chỉnh
+## 4. A Complete Signature Metadata Contract
 
-Để tránh ví dụ mơ hồ, bài học chọn **một contract minh họa** với các quyết định sau:
+To avoid vague examples, this lesson picks **one illustrative contract** with the following decisions:
 
 - Signature protocol: `HMAC-HTTP-V1`.
-- Thuật toán: **HMAC-SHA256**, được cố định trong contract và key record phía server.
-- Chữ ký: **32 byte**, mã hóa Base64URL **không padding** thành **43 ký tự**.
-- `created` và `expires`: số nguyên Unix time **tính theo giây**, dạng thập phân ASCII không có số 0 thừa.
-- `nonce`: 16 byte ngẫu nhiên, encode thành **32 ký tự hex chữ thường**; unique trong phạm vi credential và cửa sổ chấp nhận.
-- `keyId`: định danh ASCII chính xác với format được quy định.
-- Body digest: **SHA-256 của đúng raw body bytes**, viết thành **64 ký tự hex chữ thường**.
-- Audience: một ID dịch vụ ổn định `orders-api` do server cấu hình.
-- Canonical text: UTF-8, các dòng được nối bằng **LF**, **không có LF cuối**.
-- Các trường đã ký: method, canonical path, canonical query, audience, content type, key ID, version, created, expires, nonce và body digest.
-- Trạng thái khóa, thời gian hiệu lực, quyền và audience của credential được tra cứu từ key registry do server quản lý.
+- Algorithm: **HMAC-SHA256**, fixed in the contract and server-side key record.
+- Signature: **32 bytes**, encoded as **unpadded** Base64URL into **43 characters**.
+- `created` and `expires`: Unix time integers **in seconds**, ASCII decimal with no leading zeros.
+- `nonce`: 16 random bytes, encoded as **32 lowercase hex characters**; unique within credential scope and acceptance window.
+- `keyId`: exact ASCII identifier with a defined format.
+- Body digest: **SHA-256 of exact raw body bytes**, written as **64 lowercase hex characters**.
+- Audience: a stable server-configured service ID `orders-api`.
+- Canonical text: UTF-8, lines joined with **LF**, **no trailing LF**.
+- Signed fields: method, canonical path, canonical query, audience, content type, key ID, version, created, expires, nonce, and body digest.
+- Key status, validity window, permissions, and audience of the credential are looked up from a server-managed key registry.
 
-Các lựa chọn này là **hợp đồng ví dụ của bài học**, không phải chuẩn mặc định cho mọi hệ thống HTTP HMAC.
+These choices are **this lesson's illustrative contract**, not a universal default for every HTTP HMAC system.
 
-### 4.1. Request minh họa
+### 4.1. Illustrative request
 
 ~~~http
 POST /v1/orders?currency=VND&sku=A%2BB HTTP/1.1
@@ -121,13 +121,13 @@ X-Signature: <43-character-base64url-tag>
 {"sku":"A+B","quantity":2}
 ~~~
 
-`<43-character-base64url-tag>` là placeholder; chỉ client có secret mới tính được tag thực tế. Timestamp chỉ phục vụ minh họa, **không dùng request này làm dữ liệu xác thực hiện hành**.
+`<43-character-base64url-tag>` is a placeholder; only a client holding the secret can compute the real tag. Timestamps are for illustration only; **do not use this request as live authentication data**.
 
-Ở ví dụ này, client không gửi `X-Signature-Algorithm` hoặc `X-Signed-Headers`. Thuật toán và danh sách thành phần ký đã **được cố định bởi v1**, loại bỏ một lựa chọn dễ bị lợi dụng để hạ thấp bảo mật.
+In this example, the client sends neither `X-Signature-Algorithm` nor `X-Signed-Headers`. Both algorithm and signed component list are **fixed by v1**, eliminating an option easily abused to weaken security.
 
-### 4.2. Canonical request được ký
+### 4.2. Signed canonical request
 
-Giả sử path/query và `Content-Type` đã được chuẩn hóa chính xác theo contract, canonical text tương ứng là:
+Assuming path/query and `Content-Type` are normalized strictly per contract, the corresponding canonical text is:
 
 ~~~text
 HMAC-HTTP-V1
@@ -144,9 +144,9 @@ x-signature-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Phải thay `<64-lowercase-hex-characters>` bằng SHA-256 thật của byte UTF-8 trong body ví dụ. Canonical string có **12 dòng** và **không thêm ký tự xuống dòng cuối**. Khi contract cho phép query trùng tên hoặc header nhiều giá trị, cách giải quyết phải được định nghĩa riêng; tuyệt đối không giả định mỗi thư viện HTTP xử lý giống nhau.
+`<64-lowercase-hex-characters>` must be replaced with the actual SHA-256 of the UTF-8 bytes in the example body. The canonical string has **12 lines** and **no trailing newline**. When a contract allows duplicate query names or multi-valued headers, resolution rules must be explicitly defined; never assume all HTTP libraries handle them alike.
 
-Phía client tính:
+Client side computes:
 
 ~~~text
 rawBodyBytes     = exact bytes used as HTTP body
@@ -156,46 +156,46 @@ tagBytes         = HMAC-SHA256(K_mac, canonicalBytes)
 signatureHeader  = Base64UrlWithoutPadding(tagBytes)
 ~~~
 
-Phía server cần tạo lại **đúng các byte đó** từ request được nhận tại ranh giới xác minh đã chọn.
+Server side must reconstruct **those exact same bytes** from the request received at the chosen verification boundary.
 
-### 4.3. Vì sao metadata phải xuất hiện trong canonical request?
+### 4.3. Why must metadata appear in the canonical request?
 
-Giả sử attacker sửa `X-Signature-Expires` để kéo dài hạn dùng, hoặc sửa `X-Key-Id` để chuyển sang credential khác, nhưng giữ nguyên `X-Signature`. Nếu các field trên được ký, canonical bytes thay đổi, nên HMAC không còn khớp.
+Suppose an attacker modifies `X-Signature-Expires` to extend validity, or alters `X-Key-Id` to switch to another credential, while keeping `X-Signature` unchanged. Because those fields are signed, canonical bytes change, so HMAC no longer matches.
 
-Tương tự, thay `X-Signature-Nonce` nhằm né replay store cũng làm tag không hợp lệ. Nếu server cho phép thay nonce hoặc timestamp **mà không thay đổi dữ liệu được HMAC**, lớp chống replay có thể bị vô hiệu hóa.
+Likewise, altering `X-Signature-Nonce` to evade the replay store invalidates the tag. If the server permits changing nonce or timestamp **without changing HMAC-protected data**, the anti-replay layer can be bypassed.
 
-**Chú ý điểm khác biệt:** `X-Signature` được **so sánh**, nhưng thường **không được đưa vào chính canonical text tạo ra nó**, vì sẽ tạo phụ thuộc vòng. Những metadata còn lại có ảnh hưởng đến ý nghĩa xác thực cần được ký. Danh tính principal và quyền vẫn lấy từ registry phía server, chứ không lấy từ giá trị tự khai của caller.
+**Note the distinction:** `X-Signature` is **compared**, yet normally **not placed inside the canonical text that produces it**, as that creates a circular dependency. All other metadata affecting authentication semantics should be signed. Principal identity and permissions are still drawn from the server-side registry, never from caller-claimed values.
 
-## 5. Version và algorithm: chống nhầm lẫn giao thức
+## 5. Version and Algorithm: Preventing Protocol Confusion
 
-### 5.1. Signature version dùng để làm gì?
+### 5.1. What is signature version used for?
 
-Một trường `X-Signature-Version: v1` nên xác định tập quy tắc đủ rộng:
+An `X-Signature-Version: v1` field should define a sufficiently comprehensive rule set:
 
-1. Thuật toán MAC và kiểu encoding signature.
-2. Tập field bắt buộc đưa vào canonical request.
-3. Thứ tự các field, ký tự phân cách, UTF-8 và cách xử lý chuỗi rỗng.
-4. Quy tắc xử lý URI, percent-encoding, query trùng, header lặp, khoảng trắng.
-5. Định dạng timestamp, nonce, digest body và mốc hết hạn.
-6. Cách chọn audience và ràng buộc credential với chính sách verifier.
+1. MAC algorithm and signature encoding format.
+2. Mandatory field set included in the canonical request.
+3. Field ordering, delimiters, UTF-8, and empty-string handling.
+4. Rules for URI, percent-encoding, duplicate queries, duplicate headers, and whitespace.
+5. Timestamp, nonce, body digest, and expiration formats.
+6. How audience is selected and how credentials bind to verifier policy.
 
-Vì vậy, tăng version không chỉ là đổi tên header. Nếu `v2` thay đổi cách ký URL hoặc body digest, client/verifier phải cùng nâng cấp và kiểm thử tương thích.
+Thus, bumping a version is not merely renaming a header. If `v2` changes URL signing or body digests, client and verifier must upgrade together and test compatibility.
 
-### 5.2. Algorithm do ai lựa chọn?
+### 5.2. Who chooses the algorithm?
 
-**Server cần giữ quyền quyết định thuật toán nào được chấp nhận cho credential và version.** Một header tự khai như:
+**The server must retain authority over which algorithms are accepted for a credential and version.** A self-asserted header such as:
 
 ~~~http
 X-Signature-Algorithm: none
 ~~~
 
-không thể là cơ sở để bỏ xác minh. Ngay cả khi client gửi `hmac-sha1` hoặc một lựa chọn yếu hơn có cú pháp hợp lệ, server phải đối chiếu chính sách và từ chối nếu không được cấp.
+cannot serve as grounds to skip verification. Even if a client sends `hmac-sha1` or a syntactically valid weaker choice, the server must check policy and reject it if unapproved.
 
-Nếu contract muốn truyền algorithm metadata, cần **ký giá trị algorithm đó** và kiểm tra rằng nó khớp với algorithm đã cấu hình trong key registry. Tuy nhiên, “đã ký algorithm” cũng chưa đủ: vì bên có secret có thể ký một giá trị yếu hơn, server không được tự động cho phép bất kỳ thuật toán nào người gọi chọn.
+If a contract chooses to transmit algorithm metadata, it must **sign that algorithm value** and verify it matches the algorithm configured in the key registry. Still, "signed algorithm" alone is insufficient: someone holding a secret could sign a weaker value, so the server must never automatically accept whatever algorithm the caller picks.
 
-### 5.3. Không đoán thuật toán theo độ dài chữ ký
+### 5.3. Never guess the algorithm from signature length
 
-HMAC-SHA256 có tag đầy đủ 32 byte, HMAC-SHA384 có 48 byte, nhưng không nên viết:
+HMAC-SHA256 has a full 32-byte tag and HMAC-SHA384 has 48 bytes, yet you should never write:
 
 ~~~text
 if signatureLength == 32:
@@ -204,29 +204,29 @@ else if signatureLength == 48:
     algorithm = HmacSHA384
 ~~~
 
-Cách đó trộn hai bước “chọn contract” và “xác minh tag”, khiến chính sách khó kiểm soát. Luồng đúng: **version + key record server-side → algorithm hợp lệ → expected tag length/encoding → verify**.
+That conflates "contract selection" with "tag verification," making policy hard to enforce. Proper flow: **version + server-side key record → allowed algorithm → expected tag length/encoding → verify**.
 
-### 5.4. Signed headers là một chính sách
+### 5.4. Signed headers is a policy
 
-Nếu giao thức truyền danh sách `signedHeaders`, mỗi tên header cần được chuẩn hóa và danh sách phải có thứ tự/định dạng duy nhất. Tối thiểu server phải áp dụng **mandatory signed components** do chính sách quy định, không cho bỏ method/path/body digest hoặc freshness metadata.
+If a protocol transmits a `signedHeaders` list, each header name must be normalized and the list must have a unique ordering/format. At minimum, the server must enforce policy-defined **mandatory signed components**, disallowing omission of method/path/body digest or freshness metadata.
 
-Một phương án an toàn và dễ kiểm thử là **v1 quy định danh sách cố định**, không để request tự điều chỉnh. Khi cần thêm header nghiệp vụ quan trọng, thiết kế thay đổi protocol version, thay vì âm thầm thêm một trường mà client chưa ký.
+A safer, easier-to-test approach is **fixing the list in v1**, disallowing per-request caller adjustments. When adding a critical business header, design a protocol version change rather than silently adding a field that clients are not yet signing.
 
-## 6. Key ID là metadata tra cứu, không phải danh tính được chứng thực
+## 6. Key ID Is Lookup Metadata, Not an Authenticated Identity
 
-`X-Key-Id` giúp server chọn secret để tính lại HMAC:
+`X-Key-Id` helps the server pick the secret to recompute HMAC:
 
 ~~~mermaid
 flowchart LR
-    R[Request metadata] --> I[Đọc keyId]
+    R[Request metadata] --> I[Read keyId]
     I --> K[(Key registry)]
     K --> M[Key record: secretRef, status, principal, audience]
-    M --> V[Verify HMAC và freshness]
-    V --> P[Principal tin cậy]
+    M --> V[Verify HMAC and freshness]
+    V --> P[Trusted principal]
     P --> A[Authorization]
 ~~~
 
-Một key record ví dụ:
+An example key record:
 
 ~~~yaml
 keyId: partner-a-k3
@@ -241,35 +241,35 @@ scope:
   - orders:create
 ~~~
 
-Đây là mẫu mô tả metadata **phía server**, không phải dữ liệu gửi trực tiếp từ client. `secretRef` là tham chiếu tới secret manager chứ không chứa secret thật.
+This represents **server-side** metadata, not data sent directly by the client. `secretRef` references a secret manager rather than containing the real secret.
 
-Quy trình đúng:
+Correct workflow:
 
-1. Đọc `keyId` và kiểm tra cú pháp/độ dài; chỉ cho **một giá trị duy nhất**.
-2. Tra cứu exact match trong registry theo namespace do server quy định.
-3. Xác minh key record còn hiệu lực, không bị thu hồi, đúng algorithm/version và audience.
-4. Lấy secret tương ứng từ nguồn tin cậy để tính HMAC.
-5. Chỉ khi HMAC và freshness/replay hợp lệ, tạo principal từ `principalId` của key record.
-6. Phân quyền theo action/resource/tenant bằng chính sách phía server.
+1. Read `keyId` and check syntax/length; allow **a single value only**.
+2. Exact-match lookup in the registry within a server-defined namespace.
+3. Verify the key record is active, unrevoked, and matches algorithm/version and audience.
+4. Retrieve the corresponding secret from a trusted source to compute HMAC.
+5. Only when HMAC and freshness/replay pass, create a principal from the key record's `principalId`.
+6. Authorize action/resource/tenant against server-side policy.
 
-Không suy principal từ prefix như `partner-a-` trong key ID, hoặc từ header `X-User-Id`/`X-Tenant-Id` do caller tự khai. Một client có secret hợp lệ có thể cố tình ký một request vượt quyền; MAC đúng không tự cấp quyền.
+Never derive a principal from a prefix like `partner-a-` in the key ID, or from caller-supplied headers like `X-User-Id`/`X-Tenant-Id`. A client holding a valid secret may deliberately sign an unauthorized request; a valid MAC does not grant permissions.
 
-## 7. Timestamp, expiration và nonce: metadata chống replay
+## 7. Timestamp, Expiration, and Nonce: Anti-Replay Metadata
 
-HMAC kiểm tra tính toàn vẹn của message, nhưng **một request đã ký vẫn có thể bị phát lại nguyên vẹn**. Signature metadata thường cung cấp `created`, `expires` và `nonce` để server thực hiện lớp kiểm soát riêng.
+HMAC verifies message integrity, yet **a signed request can still be replayed intact**. Signature metadata commonly provides `created`, `expires`, and `nonce` so the server can enforce a separate anti-replay layer.
 
-### 7.1. Created/expires được kiểm tra như thế nào?
+### 7.1. How are created/expires checked?
 
-Giả sử contract v1 quy định:
+Suppose the v1 contract specifies:
 
 ~~~text
-created = Unix seconds, số nguyên thập phân không dấu
-expires = Unix seconds, số nguyên thập phân không dấu
+created = Unix seconds, unsigned decimal integer
+expires = Unix seconds, unsigned decimal integer
 maxLifetime = 300 seconds
 maxFutureSkew = 30 seconds
 ~~~
 
-Server có thể yêu cầu:
+The server can require:
 
 ~~~text
 created <= expires
@@ -278,71 +278,71 @@ created <= serverNow + maxFutureSkew
 serverNow <= expires
 ~~~
 
-Cần dùng phép toán số nguyên tránh overflow và có quy tắc xử lý cụ thể ở biên. Nếu contract không cho duration bằng 0, dùng `created < expires`. Hệ thống phải kiểm tra thời hạn được phép sử dụng của **credential** riêng với thời hạn của **request**: chữ ký còn trong 5 phút nhưng key đã bị thu hồi thì vẫn bị từ chối.
+Use integer arithmetic avoiding overflow and define explicit boundary behavior. If the contract disallows zero duration, require `created < expires`. The system must check **credential** validity lifetime independently of **request** lifetime: a signature within its 5-minute window is still rejected if the key has been revoked.
 
-Ví dụ: nếu `created` ghi theo **milliseconds** trong khi server hiểu **seconds**, request có thể bị từ chối hàng loạt. Contract phải quy định rõ đơn vị, timezone (Unix epoch là mốc UTC), format decimal và chính sách clock skew.
+For example, if `created` is sent in **milliseconds** while the server expects **seconds**, requests may fail en masse. The contract must specify unit, timezone (Unix epoch is UTC), decimal format, and clock skew policy.
 
-### 7.2. Có timestamp chưa có nghĩa đã chống replay
+### 7.2. Having a timestamp does not mean replay is prevented
 
-Một attacker có thể gửi lại request nguyên vẹn trong cửa sổ 5 phút. Chữ ký, created và expires vẫn đúng. `X-Signature-Nonce` cần được server ghi nhận một cách an toàn:
+An attacker can resend the request verbatim within the 5-minute window. Signature, created, and expires remain valid. `X-Signature-Nonce` must be recorded safely by the server:
 
 ~~~text
 replayKey = "hmac:" + audience + ":" + keyId + ":" + nonce
 
 putIfAbsent(replayKey, acceptedUntil)   // atomic
-  -> new:  tiếp tục xử lý
-  -> seen: từ chối replay
+  -> new:  continue processing
+  -> seen: reject replay
 ~~~
 
-**Điều kiện quan trọng:**
+**Important conditions:**
 
-- Client tạo nonce bằng CSPRNG, ví dụ 128 bit ngẫu nhiên mã hóa hex.
-- Nonce nằm trong canonical request và được HMAC bảo vệ.
-- Store phải **dùng chung giữa các verifier instance**, hỗ trợ ghi nếu chưa có theo thao tác nguyên tử. Kiểm tra rồi ghi tách rời sẽ có race.
-- TTL phải che phủ **mọi thời điểm request còn có thể được chấp nhận**. Với expires, có thể tính thời hạn lưu đến hết mốc chấp nhận cộng biên đồng hồ phù hợp; không xóa nonce sớm khi request vẫn còn hạn.
-- Không ghi nonce vào store **trước khi xác minh HMAC**, tránh attacker tự chọn nonce để làm bẩn/bão hòa store.
-- Khi replay store mất kết nối, API nhạy cảm phải thực thi chính sách **fail closed** hoặc phương án đã được thiết kế an toàn, không âm thầm cho qua mọi nonce.
+- Client generates the nonce with a CSPRNG, e.g., 128 random bits hex-encoded.
+- Nonce resides in the canonical request and is protected by HMAC.
+- Store must be **shared across verifier instances**, supporting atomic insert-if-absent. Separate read-then-write is vulnerable to race conditions.
+- TTL must cover **the entire window during which the request could still be accepted**. With `expires`, compute retention up to the acceptance deadline plus appropriate clock margin; never evict nonces while requests remain valid.
+- Never write nonces to the store **before verifying HMAC**, preventing attackers from filling/polluting the store with forged signatures.
+- When the replay store loses connectivity, sensitive APIs must enforce a **fail-closed** policy or safely designed alternative, never silently passing all nonces.
 
-### 7.3. Nonce và idempotency giải quyết hai vấn đề khác nhau
+### 7.3. Nonce and idempotency solve two different problems
 
-Giả sử client gửi `POST /payments`, bị timeout và retry:
+Suppose a client sends `POST /payments`, hits a timeout, and retries:
 
-- Gửi lại **cùng signed request**: nonce trùng, replay gate phải từ chối bản sau.
-- Tạo **request mới với timestamp/nonce/chữ ký mới**, nhưng cùng lệnh thanh toán: cả hai có thể hợp lệ ở lớp HMAC.
+- Resending **the exact same signed request**: duplicate nonce, replay gate must reject the second copy.
+- Creating **a new request with a fresh timestamp/nonce/signature**, yet the same payment command: both can pass the HMAC layer.
 
-Vì vậy, giao dịch thanh toán/đơn hàng cần thêm **idempotency key hoặc event ID** được ràng buộc với request/principal, cùng lưu trạng thái nghiệp vụ để tránh thực thi lặp. Nonce chặn **replay của signed request**; idempotency chặn **tác động nghiệp vụ lặp**.
+Therefore, payment/order transactions require an additional **idempotency key or event ID** bound to the request/principal, paired with durable business-state tracking to prevent duplicate execution. Nonce blocks **replay of a signed request**; idempotency blocks **duplicate business side effects**.
 
-## 8. Signed headers và body digest: metadata về phạm vi được bảo vệ
+## 8. Signed Headers and Body Digest: Metadata on Protected Scope
 
-### 8.1. Không thể ký “một phần tùy ý” mà vẫn kỳ vọng bảo vệ toàn request
+### 8.1. You cannot sign "an arbitrary subset" and expect whole-request protection
 
-Giả sử server ký **chỉ body**:
+Suppose the server signs **only the body**:
 
 ~~~text
 HMAC(secret, SHA256(body))
 ~~~
 
-Nếu method và path không được ký, attacker có thể giữ body/signature nhưng đổi `POST /v1/orders` sang endpoint khác mà handler hiểu theo ý nghĩa khác. Do đó, phải bảo vệ những trường quyết định **đích đến và hành động**.
+If method and path are unsigned, an attacker can keep body/signature and change `POST /v1/orders` to another endpoint that the handler interprets differently. Thus, fields deciding **destination and action** must be protected.
 
-Một số phần quan trọng:
+Important parts include:
 
-- HTTP method và target URI.
-- Query parameters ảnh hưởng đến target, tenant hoặc tham số nghiệp vụ.
-- Header `Content-Type` nếu parser khác nhau theo MIME type.
-- Key ID, signature version, created/expires, nonce và audience.
-- Body digest từ **đúng raw bytes** mà handler xử lý, hoặc canonical representation được protocol định nghĩa.
-- Header ảnh hưởng quyền như tenant, idempotency, người dùng ủy quyền hoặc routing; tốt hơn là lấy principal từ server nếu được.
+- HTTP method and target URI.
+- Query parameters affecting target, tenant, or business parameters.
+- `Content-Type` header if parsing varies by MIME type.
+- Key ID, signature version, created/expires, nonce, and audience.
+- Body digest of the **exact raw bytes** processed by the handler, or a protocol-defined canonical representation.
+- Permission-affecting headers such as tenant, idempotency, delegated user, or routing; preferably derive principal server-side when possible.
 
-### 8.2. Digest body không phải MAC
+### 8.2. Body digest is not a MAC
 
 ~~~text
 bodyDigest = SHA-256(rawBodyBytes)
 mac = HMAC-SHA256(secret, canonicalTextWithBodyDigest)
 ~~~
 
-Kẻ tấn công có thể tự tính một SHA-256 mới cho body đã sửa. Giá trị digest chỉ có ý nghĩa toàn vẹn có khóa khi nó được **đặt trong canonical request đã được HMAC ký**.
+An attacker can compute a new SHA-256 for a tampered body themselves. A digest provides keyed integrity only when **placed inside the HMAC-signed canonical request**.
 
-Nếu body là JSON, các biểu diễn sau có thể biểu thị cùng dữ liệu nhưng có byte khác:
+If the body is JSON, these representations convey identical data yet have different bytes:
 
 ~~~json
 {"sku":"A+B","quantity":2}
@@ -352,34 +352,34 @@ Nếu body là JSON, các biểu diễn sau có thể biểu thị cùng dữ li
 {"quantity":2,"sku":"A+B"}
 ~~~
 
-Vì vậy, nếu ký raw body digest thì client phải gửi **chính byte body đã hash** và verifier phải hash byte tương ứng tại điểm xác minh. Không nên parse rồi serialize JSON trước khi kiểm tra trừ khi protocol định nghĩa một chuẩn canonical JSON riêng được triển khai nhất quán.
+Therefore, when signing a raw body digest, the client must send the **exact body bytes that were hashed** and the verifier must hash the corresponding bytes at the verification point. Avoid parsing and re-serializing JSON before checking unless the protocol defines a dedicated canonical JSON standard implemented identically on both sides.
 
-### 8.3. Header lặp, thiếu hoặc tự đổi dấu cách
+### 8.3. Duplicate, missing, or whitespace-altered headers
 
-HTTP cho phép header name không phân biệt chữ hoa/thường, nhưng các framework/proxy có thể xử lý giá trị lặp khác nhau. Ví dụ:
+HTTP header names are case-insensitive, yet frameworks/proxies may handle duplicate values differently. For example:
 
 ~~~http
 X-Key-Id: partner-a-k3
 X-Key-Id: partner-b-k7
 ~~~
 
-Nếu verifier chọn giá trị đầu còn middleware định tuyến hoặc principal layer chọn giá trị cuối, có thể xuất hiện **parser differential**. Cách đơn giản là contract yêu cầu một giá trị duy nhất, từ chối header trùng và header chứa biểu diễn mơ hồ. Không mặc nhiên kết luận `request.getHeader(name)` đã phát hiện được mọi trường hợp lặp.
+If the verifier picks the first value while routing or principal middleware picks the last, a **parser differential** arises. The simple approach is a contract requiring a single unique value, rejecting duplicate headers and ambiguous representations. Never assume `request.getHeader(name)` catches every duplicate case.
 
-Tương tự, header `X-Signature-Created` có cả `1790000000` và `1790000300` phải bị từ chối. Không parse “giá trị nào cũng được” hoặc âm thầm trim/trộn nếu điều đó không có trong contract.
+Likewise, `X-Signature-Created` containing both `1790000000` and `1790000300` must be rejected. Never parse "whichever value works" or silently trim/merge if not specified by contract.
 
-## 9. Java 17: kiểm tra metadata và HMAC-SHA256
+## 9. Java 17: Validating Metadata and HMAC-SHA256
 
-Để triển khai, nên **tách parse metadata**, **canonicalize request**, **verify HMAC** và **authorize** thành những bước có hợp đồng rõ. Ví dụ sau dùng Java JCA để xác minh một protocol `v1` đơn giản như mục 4.
+For implementation, **separate metadata parsing**, **request canonicalization**, **HMAC verification**, and **authorization** into steps with clear contracts. The example below uses Java JCA to verify a simple `v1` protocol like Section 4.
 
-### 9.1. Đọc đúng một giá trị header
+### 9.1. Reading exactly one header value
 
-Interface ở ví dụ yêu cầu adapter HTTP bên ngoài trả về **toàn bộ các giá trị** của header cùng tên. Adapter cần tự phát hiện request chứa các tên header khác case, header đã bị proxy gộp, ký tự điều khiển hoặc encoding bất thường.
+The example interface requires the outer HTTP adapter to return **all values** of a header sharing the same name. The adapter must itself detect requests containing mixed-case duplicate names, proxy-merged headers, control characters, or malformed encodings.
 
 ~~~java
 import java.util.List;
 
 public interface HeaderValues {
-    // name là lowercase; adapter phải trả về mọi giá trị của header này.
+    // name is lowercase; adapter must return all values for this header.
     List<String> values(String lowercaseName);
 }
 
@@ -405,11 +405,11 @@ public final class SignatureHeaderReader {
 }
 ~~~
 
-Đây là **hợp đồng của adapter**, chưa phải cách parse wire HTTP hoàn chỉnh. Gateway/backend cần cùng quy tắc với duplicate headers và phải từ chối các giá trị bị gộp không xác định được ranh giới. Mỗi field còn phải được validate theo **format riêng**, không chỉ kiểm tra nonempty.
+This is an **adapter contract**, not complete wire HTTP parsing. Gateway and backend must enforce identical duplicate-header rules and reject merged values with unclear boundaries. Each field must also be validated against its **own format**, not merely non-emptiness.
 
-### 9.2. Parse metadata có format cố định
+### 9.2. Parsing fixed-format metadata
 
-Code dưới đây cố định version và cú pháp của `keyId`, `created/expires`, `nonce` và chữ ký. Nó không tra secret hay đọc thời gian thực; caller chịu trách nhiệm kiểm tra freshness và key registry.
+The code below fixes version and syntax for `keyId`, `created/expires`, `nonce`, and signature. It does not look up secrets or read real-time clocks; the caller is responsible for freshness and key registry checks.
 
 ~~~java
 import java.util.regex.Pattern;
@@ -468,9 +468,9 @@ public record SignatureMetadata(
 }
 ~~~
 
-Quy ước ở đây yêu cầu **nonce hex chữ thường** và signature Base64URL không padding. Với format chữ ký khác, cần đổi version/contract và bộ kiểm thử; không nới lỏng parser tùy ý sau khi đưa vào production.
+The convention here requires a **lowercase hex nonce** and an unpadded Base64URL signature. For different signature formats, update the version/contract and test suite; never loosen the parser arbitrarily once in production.
 
-### 9.3. Kiểm tra thời gian và xác minh tag
+### 9.3. Checking time windows and verifying the tag
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -492,7 +492,7 @@ public final class SignatureV1Crypto {
         long created = meta.created();
         long expires = meta.expires();
 
-        // Giới hạn Unix seconds vào miền không âm và kiểm tra phép trừ an toàn.
+        // Restrict Unix seconds to non-negative domain and check subtraction safely.
         if (created < 0 || expires < created
                 || maxLifetimeSeconds < 1 || maxFutureSkewSeconds < 0) {
             return false;
@@ -501,7 +501,7 @@ public final class SignatureV1Crypto {
             return false;
         }
 
-        // Viết lại để không cộng now + skew gây overflow.
+        // Rewritten to avoid overflow from adding now + skew.
         if (created > serverNowSeconds
                 && created - serverNowSeconds > maxFutureSkewSeconds) {
             return false;
@@ -517,8 +517,8 @@ public final class SignatureV1Crypto {
         return HexFormat.of().formatHex(hash);
     }
 
-    // method/path/query/contentType đã được canonicalize đúng contract.
-    // Chúng không được chứa LF hoặc CR và phải có encoding thống nhất.
+    // method/path/query/contentType are already canonicalized per contract.
+    // They must not contain LF or CR and must have consistent encoding.
     public static byte[] canonicalBytes(
             SignatureMetadata meta,
             String method,
@@ -548,7 +548,7 @@ public final class SignatureV1Crypto {
             SecretKey hmacKey, byte[] canonicalBytes, String presented)
             throws GeneralSecurityException {
 
-        // Đã xác thực format 43 ký tự ở bước parse metadata.
+        // 43-char format already validated in metadata parsing step.
         byte[] supplied;
         try {
             supplied = Base64.getUrlDecoder().decode(presented);
@@ -571,35 +571,35 @@ public final class SignatureV1Crypto {
 }
 ~~~
 
-**Giới hạn của ví dụ Java:**
+**Limitations of the Java example:**
 
-- `canonicalBytes` nhận path/query/content type **đã được chuẩn hóa ở một lớp khác**, theo đúng quy tắc đã ký. Các tham số đầu vào đó **không được chứa CR/LF**; phương thức và path/query phải được kiểm tra bằng parser đáng tin.
-- `validTimeWindow` minh họa logic expiry trong miền timestamp thực tế. Ở production cần áp dụng giới hạn timestamp được hỗ trợ, đồng bộ đồng hồ, policy time skew và xử lý số học overflow nếu cho phép timestamp gần giới hạn `long`. Ngoài ra cần kiểm tra thời hạn của **khóa**.
-- `verifyTag` chỉ xác minh MAC. Nó **không** tra key record, chống replay, tạo principal hoặc kiểm tra quyền.
-- Signature là dữ liệu public của request, nhưng có thể bị attacker dùng để replay; không tự động log toàn bộ chữ ký/nonce/request nhạy cảm.
-- Các exception/response phải được ánh xạ thành lỗi xác thực thống nhất; không trả thông tin chi tiết về secret hay trạng thái key ID cho bên ngoài.
+- `canonicalBytes` accepts path/query/content type **already normalized by another layer** per signed rules. Those input parameters **must not contain CR/LF**; method and path/query must be validated by a trusted parser.
+- `validTimeWindow` illustrates expiry logic in the practical timestamp range. Production systems must enforce supported timestamp bounds, clock sync, time skew policy, and overflow-safe arithmetic if timestamps near `long` limits are allowed. You must also check **key** expiration.
+- `verifyTag` only verifies the MAC. It **does not** look up key records, prevent replay, create principals, or check permissions.
+- Although the signature is public request data, an attacker can use it for replay; do not automatically log full signatures, nonces, or sensitive requests.
+- Exceptions/responses must map to uniform authentication errors; do not return detailed hints about secrets or key ID status externally.
 
-### 9.4. Luồng tích hợp vào server
+### 9.4. Server integration flow
 
 ~~~text
-1. Kiểm tra request size, method, URI và header structure
-2. Đọc chính xác một bộ signature metadata và validate format
-3. Từ keyId -> key record (secret, principal, status, audience, algorithm)
-4. Kiểm tra key còn hiệu lực và contract v1 được phép cho credential
-5. Kiểm tra created/expires theo đồng hồ và policy server
-6. Canonicalize cùng method/path/query/header/body bytes client đã ký
-7. Tính HMAC-SHA256 và so sánh với chữ ký đã nhận
-8. Ghi (audience, keyId, nonce) bằng thao tác nguyên tử nếu chưa tồn tại
-9. Tạo principal tin cậy từ key record
-10. Authorize principal đối với action/resource/tenant
-11. Kiểm tra idempotency và nghiệp vụ trước khi thực thi
+1. Validate request size, method, URI, and header structure
+2. Read exactly one set of signature metadata and validate format
+3. Map keyId -> key record (secret, principal, status, audience, algorithm)
+4. Verify key is valid and contract v1 is permitted for the credential
+5. Validate created/expires against server clock and policy
+6. Canonicalize the exact method/path/query/headers/body bytes signed by client
+7. Compute HMAC-SHA256 and compare against received signature
+8. Atomically insert (audience, keyId, nonce) if absent
+9. Create trusted principal from key record
+10. Authorize principal for action/resource/tenant
+11. Enforce idempotency and business validation before execution
 ~~~
 
-Tùy hệ thống, một số kiểm tra quyền sơ bộ có thể thực hiện trước khi xử lý body lớn; nhưng tuyệt đối **không thực hiện tác động nghiệp vụ** trước khi đã xác thực và phân quyền đầy đủ.
+Depending on the system, some preliminary checks may occur before buffering large bodies; however, **never execute business side effects** before full authentication and authorization succeed.
 
-## 10. Metadata trong quá trình key rotation
+## 10. Metadata During Key Rotation
 
-Một client thường giữ **nhiều credential version** trong khoảng chuyển khóa:
+A client commonly holds **multiple credential versions** during key transition:
 
 ~~~text
 clientId: partner-a
@@ -609,29 +609,29 @@ keyId: partner-a-k2  -> secret v2, RETIRING
 keyId: partner-a-k3  -> secret v3, ACTIVE
 ~~~
 
-`X-Key-Id` là metadata giúp verifier chọn **đúng một record**. Quy trình thường gồm:
+`X-Key-Id` is the metadata helping the verifier pick **exactly one record**. The process typically consists of:
 
-1. Cấp `keyId` mới, secret mới và record với cùng principal/audience được xét duyệt.
-2. Phân phối secret an toàn cho client; triển khai record mới đến các verifier.
-3. Client chuyển sang gửi `X-Key-Id: partner-a-k3` và ký bằng secret v3.
-4. Server chấp nhận k2/k3 trong khoảng chuyển tiếp hữu hạn theo trạng thái riêng của mỗi khóa; quan sát tần suất dùng key ID.
-5. Hết thời gian chuyển tiếp, thu hồi k2 và vô hiệu hóa cache ở mọi node.
-6. Nếu nghi lộ secret, ưu tiên thu hồi ngay theo quy trình ứng phó; không duy trì overlap thông thường.
+1. Issue a new `keyId`, new secret, and record with the approved principal/audience.
+2. Distribute the secret securely to the client; deploy the new record to all verifiers.
+3. Client switches to sending `X-Key-Id: partner-a-k3` and signing with secret v3.
+4. Server accepts k2/k3 during a bounded overlap window per each key's status; monitor key ID usage rates.
+5. Past the transition window, revoke k2 and invalidate caches across all nodes.
+6. On suspected secret compromise, prioritize immediate revocation per incident response; do not maintain a normal overlap window.
 
-**Một thay đổi quan trọng:** Nếu key ID bị đổi nhưng chữ ký vẫn giữ từ secret cũ, verifier phải từ chối. Khi rotation, **metadata mới phải được ký cùng canonical request mới**.
+**An important change:** If the key ID is updated while the signature is still computed from the old secret, the verifier must reject it. During rotation, **new metadata must be signed with the new canonical request**.
 
-Không nên thay secret dưới cùng một `keyId` rồi yêu cầu server “thử cả hai khóa đến khi HMAC đúng”. Cách đó làm mơ hồ credential, giảm khả năng truy vết và tạo lỗi đồng bộ cache.
+Never rotate secrets under the same `keyId` and ask the server to "try both keys until HMAC matches." That obscures credentials, reduces traceability, and causes cache synchronization bugs.
 
-### 10.1. Thu hồi khóa và thời hạn của chữ ký
+### 10.1. Key revocation and signature expiration
 
-Đừng nhầm hai loại hết hạn:
+Do not confuse two distinct expirations:
 
-- `X-Signature-Expires`: request cụ thể hết hạn.
-- `keyRecord.acceptUntil` hoặc trạng thái `REVOKED`: credential dùng để ký bị giới hạn hoặc thu hồi.
+- `X-Signature-Expires`: a specific request expires.
+- `keyRecord.acceptUntil` or status `REVOKED`: the signing credential itself is time-bounded or revoked.
 
-Ngay cả khi `X-Signature-Expires` chưa tới, request ký bằng key đã bị thu hồi **phải bị từ chối theo chính sách thu hồi**. Cache key record cần có cơ chế invalidation/TTL phù hợp, nếu không verifier có thể còn chấp nhận key cũ.
+Even if `X-Signature-Expires` has not passed, a request signed by a revoked key **must be rejected per revocation policy**. Key record caches need proper invalidation/TTL, otherwise verifiers may continue accepting retired keys.
 
-## 11. Proxy/gateway: metadata có thể bị biến đổi
+## 11. Proxy/Gateway: Metadata Can Be Transformed
 
 ~~~mermaid
 sequenceDiagram
@@ -642,41 +642,41 @@ sequenceDiagram
     participant A as Authorization
 
     C->>G: HTTPS + signature metadata + raw body
-    Note over G: Có thể terminate TLS/rewrite request
-    G->>V: Forward theo contract
+    Note over G: May terminate TLS / rewrite request
+    G->>V: Forward per contract
     V->>V: Parse metadata, key lookup, canonicalize
-    V->>V: Verify signature và freshness
+    V->>V: Verify signature and freshness
     V->>N: Atomic putIfAbsent(keyId, nonce)
-    N-->>V: Nonce mới hoặc trùng
+    N-->>V: Fresh or duplicate nonce
     V->>A: Trusted principal + request
     A-->>V: Allow / deny
     V-->>C: HTTP response
 ~~~
 
-Những tình huống đặc biệt:
+Special scenarios:
 
-| Tình huống | Tác động lên signature metadata | Biện pháp |
+| Scenario | Impact on signature metadata | Mitigation |
 | --- | --- | --- |
-| Gateway bỏ `X-Key-Id` | Verifier không thể chọn secret | Cấu hình forward header cần thiết và test tích hợp |
-| Gateway sửa `X-Signature-Created` | HMAC sai hoặc freshness bị diễn giải khác | Không đổi signed metadata; từ chối header mơ hồ |
-| Gateway gộp header lặp | Hai phía có thể đọc key ID/nonce khác nhau | Từ chối duplicates ngay ở ranh giới HTTP tin cậy |
-| Gateway rewrite path/query | Canonical bytes server khác client | Chốt điểm xác minh và URI contract, test end-to-end |
-| Gateway parse/serialize body | Body hash đổi dù nội dung JSON tương đương | Ký và xác minh đúng raw bytes hoặc chuẩn canonical JSON được định nghĩa |
-| Gateway thay `Host` | Đích nội bộ khác authority bên ngoài | Ràng buộc audience ổn định hoặc authority theo policy |
-| Gateway retry request | Cùng nonce có thể bị phát lại | Replay store dùng chung; idempotency nghiệp vụ riêng |
-| Gateway gửi header principal | Backend có thể tin nhầm dữ liệu caller tự khai | Gateway xóa header định danh ngoài rồi thiết lập principal qua kênh tin cậy |
-| Các region lệch cache key | Rotation/revocation cho kết quả không nhất quán | Quản lý hiệu lực credential và cache invalidation xuyên vùng |
+| Gateway drops `X-Key-Id` | Verifier cannot pick the secret | Configure header forwarding and run integration tests |
+| Gateway alters `X-Signature-Created` | HMAC fails or freshness interpreted differently | Never alter signed metadata; reject ambiguous headers |
+| Gateway merges duplicate headers | Two sides may read different key IDs/nonces | Reject duplicates right at the trusted HTTP boundary |
+| Gateway rewrites path/query | Server canonical bytes differ from client | Lock verification point and URI contract; test end-to-end |
+| Gateway parses/serializes body | Body hash changes despite equivalent JSON | Sign and verify exact raw bytes or a defined canonical JSON standard |
+| Gateway changes `Host` | Internal destination differs from external authority | Bind stable audience or policy-governed authority |
+| Gateway retries request | Same nonce may be replayed | Shared replay store; separate business idempotency |
+| Gateway forwards principal header | Backend may mistakenly trust caller-claimed data | Gateway strips external identity headers, sets principal over trusted link |
+| Regions have skewed key caches | Rotation/revocation yields inconsistent results | Manage credential validity and cross-region cache invalidation |
 
-### 11.1. Xác minh ở gateway hay backend?
+### 11.1. Verify at the gateway or backend?
 
-- **Verifier ở gateway:** gateway kiểm tra signature metadata trên request ở ranh giới thống nhất, tạo principal. Backend chỉ được tin principal qua kết nối/kênh được bảo vệ và từ gateway đã xác thực. Gateway phải loại header `X-Authenticated-Principal` do Internet tự gửi trước khi tạo header nội bộ mới.
-- **Verifier ở backend:** hợp đồng canonical phải mô tả request **sau những biến đổi cho phép** của proxy, hoặc gateway phải giữ nguyên những byte/trường đã ký. Không xác minh dựa trên URI khác URI mà router dùng để chọn handler.
+- **Verifier at gateway:** gateway validates signature metadata at a unified edge boundary and derives the principal. The backend must trust that principal only over a protected connection/channel from an authenticated gateway. The gateway must strip external Internet-sent `X-Authenticated-Principal` headers before adding the internal header.
+- **Verifier at backend:** the canonical contract must describe the request **after permitted proxy transformations**, or the gateway must preserve signed bytes/fields verbatim. Never verify on a URI different from the one the router uses to select the handler.
 
-Ở cả hai cách, `X-Forwarded-*`/`Forwarded` do client Internet tự gửi không được coi là nguồn tin mặc định. Cần xây chuỗi tin cậy rõ ràng từ các proxy được phép và test với request mơ hồ như `%2F`, query trùng tên, header trùng, khoảng trắng khác nhau.
+In both designs, Internet-sent `X-Forwarded-*`/`Forwarded` headers must not be treated as trusted sources by default. Establish an explicit chain of trust from authorized proxies and test ambiguous inputs like `%2F`, duplicate query parameters, duplicate headers, and differing whitespace.
 
-## 12. Phân biệt xác thực chữ ký với phân quyền
+## 12. Distinguishing Signature Authentication from Authorization
 
-Ví dụ một credential có `keyId = partner-a-k3` được liên kết với principal `partner-a-service` thuộc `tenant-A`. Client ký hợp lệ request:
+Suppose a credential with `keyId = partner-a-k3` maps to principal `partner-a-service` belonging to `tenant-A`. The client validly signs the request:
 
 ~~~http
 DELETE /v1/tenants/tenant-B/orders/order-912 HTTP/1.1
@@ -688,110 +688,110 @@ X-Signature-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-tag-for-this-request>
 ~~~
 
-Nếu client thực sự có secret A, HMAC có thể đúng, timestamp/nonce mới cũng có thể hợp lệ. Nhưng principal tenant A **không mặc nhiên có quyền xóa order của tenant B**.
+If the client truly holds secret A, HMAC can pass and the fresh timestamp/nonce can also pass. Yet tenant A's principal **does not automatically have permission to delete tenant B's order**.
 
-**Authentication** trả lời: “Request này có chữ ký khớp credential nào và còn hợp lệ theo contract không?”. **Authorization** trả lời: “Principal đó có được phép làm action này trên resource này trong tenant này không?”. Signature metadata không thay thế scope, RBAC/ABAC, kiểm tra ownership, hạn mức hoặc kiểm tra hợp lệ nghiệp vụ.
+**Authentication** answers: "Does this request carry a valid signature for a credential and conform to the contract?" **Authorization** answers: "Is that principal allowed to perform this action on this resource in this tenant?" Signature metadata does not replace scopes, RBAC/ABAC, ownership checks, quotas, or business validation.
 
-Ngay cả khi client đưa `X-Tenant-Id: tenant-B` vào metadata rồi ký nó, sự kiện “client có thể ký trường tenant-B” vẫn **không tạo ra quyền tenant-B**. Policy phía server phải quyết định dựa trên principal đã xác thực.
+Even if the client puts `X-Tenant-Id: tenant-B` into metadata and signs it, the fact that "the client could sign tenant-B" **never grants permission for tenant-B**. Server-side policy must decide based on the authenticated principal.
 
-## 13. Các lỗi thiết kế signature metadata thường gặp
+## 13. Common Signature Metadata Design Mistakes
 
-### 13.1. Metadata không được ký
+### 13.1. Unsigned metadata
 
-`created`, `expires`, `nonce` và `keyId` được parse nhưng không nằm trong canonical bytes. Attacker có thể sửa chúng để tác động tới freshness hoặc chọn secret mà không thay đổi MAC. Thiết kế phải ràng buộc mọi metadata làm thay đổi ý nghĩa giao thức; ví dụ contract ở mục 4 ký tất cả.
+`created`, `expires`, `nonce`, and `keyId` are parsed yet omitted from canonical bytes. Attackers can modify them to alter freshness or secret selection without changing the MAC. Designs must bind all metadata affecting protocol meaning; for instance, Section 4's contract signs all of them.
 
-### 13.2. Chấp nhận thuật toán do request tự chọn
+### 13.2. Accepting request-chosen algorithms
 
-Một header `X-Signature-Algorithm: none` hoặc tự chọn thuật toán cũ có thể làm hạ chuẩn xác thực nếu server không kiểm tra chính sách. Khóa thuật toán theo version/key record, không dùng trực tiếp giá trị do caller gửi.
+An `X-Signature-Algorithm: none` header or choosing a legacy algorithm can downgrade authentication if the server fails to enforce policy. Lock the algorithm via version/key record; never use caller-sent values directly.
 
-### 13.3. Tự tin tưởng signedHeaders list
+### 13.3. Blindly trusting a signedHeaders list
 
-Nếu verifier chấp nhận bất kỳ danh sách nào client tự khai, client có thể ký chỉ timestamp mà bỏ body, path hoặc action. Server phải định nghĩa thành phần bắt buộc và kiểm tra danh sách đúng protocol.
+If the verifier accepts any client-supplied list, a client can sign only the timestamp while omitting body, path, or action. The server must define mandatory components and validate the list against the protocol.
 
-### 13.4. Header trùng hoặc nhiều cách decode
+### 13.4. Duplicate headers or multiple decoding paths
 
-`X-Key-Id` lặp, header chứa CR/LF, Unicode kỳ lạ hoặc hai cách percent-decode URI có thể khiến verifier và handler hiểu khác nhau. Cần validate cấu trúc và từ chối đầu vào mơ hồ trước khi ký/xác minh.
+Duplicate `X-Key-Id`, headers containing CR/LF, odd Unicode, or two ways to percent-decode URIs can cause verifier and handler to interpret differently. Validate structure and reject ambiguous inputs before signing/verifying.
 
-### 13.5. Timestamp có chữ ký nhưng không có nonce store
+### 13.5. Signed timestamp without a nonce store
 
-Trong cửa sổ còn hạn, kẻ lấy được signed request có thể gửi lại nhiều lần. Phải có replay store nguyên tử dùng chung và TTL che phủ toàn thời gian chấp nhận.
+Within the valid window, anyone capturing a signed request can replay it repeatedly. You need a shared atomic replay store with a TTL covering the full acceptance period.
 
-### 13.6. Nonce store ghi trước bước MAC
+### 13.6. Recording nonces before MAC verification
 
-Attacker không có secret vẫn có thể gửi hàng triệu nonce giả, gây lấp bộ nhớ hoặc chặn request hợp lệ nếu namespace bị đoán. Chỉ đánh dấu nonce khi request đã vượt qua xác minh MAC và kiểm tra freshness.
+An attacker lacking the secret can flood millions of fake nonces, exhausting memory or blocking valid requests if namespaces are predictable. Mark a nonce only after the request passes MAC verification and freshness checks.
 
-### 13.7. Ký body qua serializer khác body thực gửi
+### 13.7. Signing a body via a serializer different from actual wire bytes
 
-Hai bản JSON tương đương ngữ nghĩa có thể khác byte. Bên ký và bên nhận cần cùng raw body representation; đặc biệt kiểm thử middleware/Gateway thực tế.
+Two semantically equivalent JSON payloads can differ in bytes. Signer and receiver must share the exact raw body representation; test thoroughly with actual middleware/gateways.
 
-### 13.8. Lấy quyền từ key ID hoặc header tự khai
+### 13.8. Deriving permissions from key ID or self-asserted headers
 
-`keyId` là đường dẫn tra credential; sau xác thực phải lấy principal và permissions từ registry phía server. Không suy quyền từ prefix tên hoặc từ body/header có nội dung do client tự quyết.
+`keyId` is a credential lookup path; after authentication, obtain principal and permissions from the server-side registry. Never infer permissions from naming prefixes or client-controlled body/header contents.
 
-### 13.9. Lộ metadata và secret qua log
+### 13.9. Leaking metadata and secrets in logs
 
-Key ID, nonce, signature và các signed headers có thể xuất hiện trong trace/log. Dù key ID thường không bí mật, **signature có thể bị dùng để replay trong cửa sổ thời gian**, nên tránh ghi toàn bộ signed request và secret vào log mở. Audit nên lưu ID đã được chuẩn hóa, mã lỗi và thông tin đủ điều tra với retention/access control phù hợp.
+Key ID, nonce, signature, and signed headers may appear in traces/logs. Even though key ID is usually non-secret, **signatures can be replayed within the time window**, so avoid logging full signed requests and secrets in open logs. Audits should record normalized IDs, error codes, and sufficient investigative detail with proper retention/access controls.
 
-### 13.10. Không ràng buộc audience
+### 13.10. Failing to bind audience
 
-Một credential chung cho nhiều dịch vụ có thể khiến request ký cho `orders-api` được chuyển sang `billing-api` nếu path và field trùng ý nghĩa. Ràng buộc audience/service ID bằng contract được ký và metadata credential do server quản lý; tránh chia sẻ secret trên nhiều dịch vụ nếu không cần.
+A single credential shared across multiple services can let a request signed for `orders-api` be replayed against `billing-api` if paths and fields share meaning. Bind audience/service ID in the signed contract and server-managed credential metadata; avoid sharing secrets across services unnecessarily.
 
-## 14. Ma trận kiểm thử signature metadata
+## 14. Signature Metadata Test Matrix
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| Request đúng | Version, keyId, timestamp, nonce, body/signature phù hợp | MAC đúng, freshness mới; tiếp tục authorization |
-| Thiếu version | Bỏ `X-Signature-Version` | Từ chối theo v1 |
-| Version lạ | Đổi `v1` sang `v9` | Từ chối; không fallback mù quáng |
-| Key ID không tồn tại | Gửi ID cú pháp hợp lệ nhưng không có record | Lỗi xác thực tổng quát |
-| Đổi key ID sau khi ký | `partner-a-k3` thành ID khác | Từ chối |
-| Algorithm downgrade | Thêm `alg=none` hoặc đề nghị MAC yếu | Không ảnh hưởng policy; từ chối nếu contract không cho |
-| Timestamp sai đơn vị | Gửi milliseconds thay seconds | Từ chối do format/window |
-| Timestamp tương lai | `created` vượt ngưỡng cho phép | Từ chối |
-| Hạn sống quá dài | `expires-created > maxLifetime` | Từ chối dù MAC đúng |
-| Hết hạn | `serverNow > expires` | Từ chối |
-| Đổi expires sau khi ký | Tăng expires, giữ signature cũ | Từ chối do MAC sai |
-| Đổi nonce sau khi ký | Thay `X-Signature-Nonce` | Từ chối do MAC sai |
-| Replay nguyên request | Gửi hai lần cùng nonce | Chỉ bản đầu được qua replay gate |
-| Replay đồng thời | Hai request cùng nonce đến nhiều node | Tối đa một request qua store atomically |
-| Nonce store unavailable | Mô phỏng mất kết nối | Không bypass replay policy an toàn |
-| Header key ID trùng | Hai `X-Key-Id` hoặc khác case | Từ chối input mơ hồ |
-| Header signature trùng | Hai `X-Signature` | Từ chối |
-| Signature sai encoding | Dấu `=` không cho phép, ký tự không phải Base64URL | Từ chối |
-| Signature sai độ dài | Ít hơn 32 byte hoặc hơn 32 byte | Từ chối theo v1 |
-| Đổi body | Sửa một byte trong JSON | Từ chối MAC |
-| Đổi method/path/query | Sửa trường được ký | Từ chối MAC |
-| Signed headers không đủ | Bỏ body/header bắt buộc trong biến thể cho client chọn | Từ chối theo tập bắt buộc |
-| Key bị thu hồi | MAC đúng bằng secret cũ | Từ chối do trạng thái key |
-| Key rotate overlap | Cả k2/k3 có record đang được cho phép | Mỗi ID xác minh bằng đúng secret của nó |
-| Cache revocation | Thu hồi key trong registry và thử ở các node | Không chấp nhận quá thời hạn revoke policy |
-| Audience sai | Credential orders dùng cho billing | Từ chối dù có thể tạo MAC |
-| Gateway rewrite | Proxy đổi path/query/body trong tuyến thực tế | Verifier/handler thống nhất ý nghĩa hoặc từ chối |
-| Header principal giả | Caller thêm `X-Authenticated-Principal: admin` | Không ảnh hưởng principal do verifier tạo |
-| Đúng chữ ký, sai tenant | Partner A sửa dữ liệu tenant B | Authentication có thể đúng, authorization từ chối |
-| Retry nghiệp vụ | Request mới nonce mới nhưng cùng event/order ID | Idempotency không cho thực hiện lặp |
+| Valid request | Matching version, keyId, timestamp, nonce, body/signature | Valid MAC, fresh; proceeds to authorization |
+| Missing version | Omit `X-Signature-Version` | Rejected under v1 |
+| Unknown version | Change `v1` to `v9` | Rejected; no blind fallback |
+| Non-existent key ID | Syntactically valid ID with no record | Generic authentication error |
+| Key ID changed after signing | `partner-a-k3` changed to another ID | Rejected |
+| Algorithm downgrade | Add `alg=none` or propose weak MAC | Does not affect policy; rejected if disallowed by contract |
+| Wrong timestamp unit | Send milliseconds instead of seconds | Rejected for format/window |
+| Future timestamp | `created` exceeds allowed skew | Rejected |
+| Lifetime too long | `expires-created > maxLifetime` | Rejected even if MAC is valid |
+| Expired | `serverNow > expires` | Rejected |
+| Expires altered after signing | Increase expires, keep old signature | Rejected due to MAC mismatch |
+| Nonce altered after signing | Change `X-Signature-Nonce` | Rejected due to MAC mismatch |
+| Verbatim replay | Send same nonce twice | Only first copy passes replay gate |
+| Concurrent replay | Two requests with same nonce hit multiple nodes | At most one passes store atomically |
+| Nonce store unavailable | Simulate disconnect | Never safely bypass replay policy |
+| Duplicate key ID header | Two `X-Key-Id` headers or differing case | Reject ambiguous input |
+| Duplicate signature header | Two `X-Signature` headers | Rejected |
+| Wrong signature encoding | Disallowed `=`, non-Base64URL chars | Rejected |
+| Wrong signature length | Fewer or more than 32 bytes | Rejected under v1 |
+| Body altered | Change one byte in JSON | Rejected by MAC |
+| Method/path/query altered | Change signed field | Rejected by MAC |
+| Insufficient signed headers | Omit mandatory body/header in client-selectable variant | Rejected per mandatory set |
+| Revoked key | Valid MAC with old secret | Rejected due to key status |
+| Key rotate overlap | Both k2/k3 have permitted records | Each ID verifies with its own secret |
+| Revocation cache | Revoke key in registry and test across nodes | Not accepted past revocation policy window |
+| Wrong audience | Orders credential used against billing | Rejected even if MAC computes |
+| Gateway rewrite | Proxy alters path/query/body along live route | Verifier/handler share semantics or reject |
+| Spoofed principal header | Caller adds `X-Authenticated-Principal: admin` | Does not affect verifier-created principal |
+| Valid signature, wrong tenant | Partner A modifies tenant B data | Authentication may pass, authorization denies |
+| Business retry | New request, fresh nonce, same event/order ID | Idempotency prevents duplicate execution |
 
-Kiểm thử nên xác nhận **chuỗi byte canonical kỳ vọng**, **key ID/algorithm đã chọn**, **request được xử lý bởi handler nào** và **kết quả authorization**. Nếu chỉ test `HMAC(secret, text)` trong unit test sẽ bỏ sót nhiều lỗi signature metadata phát sinh ở HTTP parser và proxy.
+Tests should verify **expected canonical byte sequences**, **selected key ID/algorithm**, **which handler processed the request**, and **authorization outcome**. Testing only `HMAC(secret, text)` in unit tests misses many signature metadata bugs arising in HTTP parsers and proxies.
 
-## 15. Tình huống thực tế: ký callback cập nhật đơn hàng
+## 15. Real-World Scenario: Signing Order-Update Callbacks
 
-Một nền tảng thương mại điện tử nhận callback từ nhiều đối tác. Mỗi đối tác được cấp credential HMAC; một callback đi qua API gateway trước khi đến service đơn hàng.
+An e-commerce platform receives callbacks from multiple partners. Each partner holds an HMAC credential; callbacks pass through an API gateway before reaching the order service.
 
-**Tình huống A: đối tác dùng sai đồng hồ.** Client gửi created theo milliseconds, server mong seconds. Signature có thể khớp nếu cả client và server ký đúng chuỗi đó, nhưng freshness phải từ chối theo contract. Đội vận hành cần metric cho `invalid_timestamp` và hướng dẫn đồng bộ đồng hồ, không tự nới cửa sổ lên nhiều ngày.
+**Scenario A: partner clock is wrong.** The client sends `created` in milliseconds while the server expects seconds. The signature may match if both sides sign that string, yet freshness must reject per contract. Operations needs metrics for `invalid_timestamp` and clock-sync guidance rather than widening the window to days.
 
-**Tình huống B: đối tác thay version.** Client cũ ký theo v1 nhưng đặt `X-Signature-Version: v2`. Server phải chọn v2 một cách có kiểm soát và MAC sẽ không khớp, hoặc từ chối do credential chưa cho phép v2. Không “thử mọi phiên bản” để tìm cái nào khớp.
+**Scenario B: partner swaps version.** An old client signs per v1 yet sets `X-Signature-Version: v2`. The server must select v2 deterministically and MAC fails, or reject because the credential is not allowed to use v2. Never "try every version" to see which matches.
 
-**Tình huống C: gateway retry callback.** Request thứ hai giữ nguyên nonce và chữ ký. Replay store đã ghi nonce từ lần đầu nên bản thứ hai bị từ chối; nếu đối tác retry với nonce mới, event ID trong body và idempotency store đảm bảo không cập nhật trùng.
+**Scenario C: gateway retries callback.** The second request keeps the same nonce and signature. Because the replay store recorded the nonce on the first attempt, the second is rejected; if the partner retries with a fresh nonce, the body's event ID and idempotency store prevent duplicate updates.
 
-**Tình huống D: key rotation.** Partner A chuyển từ `partner-a-k2` sang `partner-a-k3`, trong khoảng overlap cả hai record tồn tại. Verifier chọn một key record theo key ID, kiểm tra trạng thái và đúng principal, không dò mọi secret. Sau khi k2 bị thu hồi, request dùng k2 phải bị từ chối kể cả expires còn thời gian.
+**Scenario D: key rotation.** Partner A switches from `partner-a-k2` to `partner-a-k3`; during overlap both records exist. The verifier picks one key record by key ID, checks status and principal, without probing every secret. Once k2 is revoked, requests using k2 must be rejected even if `expires` has not elapsed.
 
-**Tình huống E: vượt quyền tenant.** Partner A có MAC đúng nhưng body chứa `tenantId=tenant-B`. Phân quyền dựa trên principal/tenant phía server từ chối. Một chữ ký hợp lệ bảo vệ sự toàn vẹn của lời **yêu cầu**, không cấp quyền thực hiện nội dung yêu cầu.
+**Scenario E: cross-tenant escalation.** Partner A has a valid MAC yet the body contains `tenantId=tenant-B`. Server-side principal/tenant authorization denies it. A valid signature protects the integrity of the **request**, not the authority to execute its contents.
 
-## 16. Bài tập tự thực hành
+## 16. Self-Practice Exercises
 
-### Bài tập 1: Thiết kế contract
+### Exercise 1: Contract design
 
-Hãy định nghĩa một contract ký HMAC cho endpoint:
+Define an HMAC signing contract for the endpoint:
 
 ~~~http
 POST /v1/transactions?channel=partner HTTP/1.1
@@ -800,48 +800,48 @@ Content-Type: application/json
 {"transactionId":"tx-01","amount":120000}
 ~~~
 
-Nêu rõ các metadata field, cách encode signature, khóa/canonical version, query normalization, signed headers, raw body digest và cách server tìm principal. So sánh hai cách: contract cố định signed components và contract cho client gửi danh sách `signedHeaders`.
+Specify metadata fields, signature encoding, key/canonical version, query normalization, signed headers, raw body digest, and how the server resolves the principal. Compare two designs: fixed signed components contract vs. client-sent `signedHeaders` list.
 
-### Bài tập 2: Chống replay
+### Exercise 2: Anti-replay
 
-Giả sử v1 cho phép request sống tối đa 5 phút, đồng hồ client có thể lệch trước server 30 giây. Thiết kế kiểm tra created/expires và cách tính TTL replay key sao cho nonce không bị xóa khi chữ ký còn được chấp nhận. Giải thích vì sao cache local trên mỗi instance không đủ trong cluster.
+Suppose v1 permits a maximum request lifetime of 5 minutes, and client clocks may skew up to 30 seconds ahead of the server. Design `created/expires` validation and replay key TTL calculation so nonces are never evicted while signatures remain acceptable. Explain why per-instance local caches are insufficient in a cluster.
 
-### Bài tập 3: Kiểm thử gateway
+### Exercise 3: Gateway testing
 
-Thiết lập giả lập client → reverse proxy → verifier. Gửi lần lượt request có query trùng, path `%2F`, header `X-Key-Id` lặp, JSON body thay đổi khoảng trắng và request được retry. Ghi lại canonical bytes và đảm bảo handler cuối cùng không xử lý một request khác ý nghĩa với request đã xác minh.
+Set up a simulated client → reverse proxy → verifier flow. Sequentially send requests with duplicate queries, `%2F` paths, duplicate `X-Key-Id` headers, JSON bodies with altered whitespace, and retried requests. Record canonical bytes and confirm the final handler never processes a request semantically different from what was verified.
 
-### Bài tập 4: Kiểm tra quyền
+### Exercise 4: Permission checks
 
-Một `keyId` của tenant A có MAC đúng khi gọi `DELETE /v1/tenants/B/orders/1`. Hãy chỉ ra phần nào **authentication** cần xác minh, phần nào **authorization** phải từ chối và thông tin tenant nào được coi là nguồn sự thật.
+A `keyId` belonging to tenant A produces a valid MAC when calling `DELETE /v1/tenants/B/orders/1`. Identify which part **authentication** must verify, which part **authorization** must deny, and which tenant source is treated as the source of truth.
 
-## 17. Checklist triển khai signature metadata
+## 17. Signature Metadata Implementation Checklist
 
-- [ ] Chỉ định protocol/version rõ ràng, có bộ quy tắc canonical request nhất quán.
-- [ ] Key ID là định danh credential; secret/algorithm/status/audience/principal được quản lý phía server.
-- [ ] Không dùng thuật toán hoặc signed components do caller tự chọn mà không có whitelist/chính sách bắt buộc.
-- [ ] Mỗi metadata field có tên header, format, encoding, giới hạn độ dài và quy tắc duplicate riêng.
-- [ ] Created/expires/nonce/key ID/version có ảnh hưởng xác thực được ràng buộc vào HMAC.
-- [ ] Chữ ký được so sánh sau decode/kiểm tra đúng encoding và tag length; giá trị signature không nằm trong canonical bytes.
-- [ ] Canonical request bao gồm method, URI, audience, header và body digest đủ bảo vệ ý nghĩa request.
-- [ ] Timestamp/expiry theo đơn vị thống nhất; nonce ngẫu nhiên mạnh, lưu nguyên tử ở shared store với TTL che phủ cửa sổ.
-- [ ] Retry và idempotency được xử lý độc lập với nonce chống replay.
-- [ ] Key rotation cấp key ID mới, có giới hạn overlap, revoke và cache invalidation.
-- [ ] Gateway, proxy và handler thống nhất URI/header/body; header principal tự khai bị loại bỏ ở ranh giới tin cậy.
-- [ ] HTTPS/TLS bảo vệ kết nối; log tránh lộ secret, plaintext nhạy cảm hoặc full signed request có thể replay.
-- [ ] Phân quyền dựa trên principal/action/resource/tenant phía server trước khi xử lý nghiệp vụ.
-- [ ] Có positive/negative tests cho version, key ID, thời gian, nonce, encoding, body, proxy, rotation và quyền.
+- [ ] Specify explicit protocol/version with a consistent canonical request rule set.
+- [ ] Key ID is a credential identifier; secret/algorithm/status/audience/principal are managed server-side.
+- [ ] Never use caller-chosen algorithms or signed components without an allowlist/enforced policy.
+- [ ] Every metadata field has its own header name, format, encoding, length limit, and duplicate rule.
+- [ ] Authentication-relevant `created`/`expires`/nonce/key ID/version are bound into HMAC.
+- [ ] Signature is compared after decoding/validating exact encoding and tag length; signature value is excluded from canonical bytes.
+- [ ] Canonical request covers method, URI, audience, headers, and body digest sufficiently to protect request intent.
+- [ ] Timestamp/expiry use uniform units; strong random nonce is stored atomically in a shared store with window-covering TTL.
+- [ ] Retries and idempotency are handled independently of anti-replay nonces.
+- [ ] Key rotation issues new key IDs with bounded overlap, revocation, and cache invalidation.
+- [ ] Gateway, proxy, and handler agree on URI/headers/body; self-asserted principal headers are stripped at trust boundaries.
+- [ ] HTTPS/TLS protects connections; logs avoid exposing secrets, sensitive plaintext, or full replayable signed requests.
+- [ ] Server-side authorization checks principal/action/resource/tenant before business execution.
+- [ ] Positive/negative tests cover version, key ID, time, nonce, encoding, body, proxy, rotation, and permissions.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Signature metadata có phải chữ ký không?** Không. Metadata mô tả cách xác minh và bối cảnh; chữ ký là MAC tag được tính từ secret và canonical bytes.
-2. **`keyId` đúng có đồng nghĩa client đã xác thực không?** Không. Server phải xác minh tag với secret của key ID và kiểm tra freshness.
-3. **Tại sao phải ký `created`, `expires` và `nonce`?** Để việc sửa các giá trị chống replay làm chữ ký không hợp lệ.
-4. **Tại sao thường không ký chính `X-Signature`?** Vì signature là kết quả của phép tính trên canonical request; đưa giá trị kết quả vào chính thông điệp tạo nó tạo phụ thuộc vòng.
-5. **Version có thể chỉ đổi tên từ `v1` sang `v2` không?** Không nên. Version phải ràng buộc bộ quy tắc, thuật toán, encoding và các thành phần ký.
-6. **Nếu client tự bỏ `path` khỏi signedHeaders mà HMAC vẫn đúng thì request có an toàn không?** Không, nếu path ảnh hưởng handler. Server phải bắt buộc ký thành phần liên quan tới mục tiêu bảo vệ.
-7. **Vì sao timestamp và expiry không thay nonce store?** Vì cùng signed request có thể bị gửi lại nhiều lần trước khi expires.
-8. **Vì sao ký body digest chưa đủ chống gian lận tenant?** Body có thể chứa yêu cầu vượt quyền nhưng vẫn được client có secret ký hợp lệ. Authorization phải kiểm tra quyền phía server.
-9. **Vì sao proxy có thể làm signature sai?** Vì proxy thay path, query, header hoặc raw body, tạo canonical bytes khác client đã ký.
-10. **Làm sao cập nhật secret trong key rotation mà không gây nhầm lẫn?** Cấp key ID mới, lưu record riêng, chuyển client, quan sát overlap và thu hồi ID cũ có kiểm soát.
+1. **Is signature metadata the signature?** No. Metadata describes how to verify and provides context; the signature is the MAC tag computed from secret and canonical bytes.
+2. **Does a valid `keyId` mean the client is authenticated?** No. The server must verify the tag with that key ID's secret and check freshness.
+3. **Why must `created`, `expires`, and `nonce` be signed?** So that tampering with anti-replay values invalidates the signature.
+4. **Why is `X-Signature` itself normally omitted from signing?** Because the signature is the output computed over the canonical request; including the output inside its own input creates a circular dependency.
+5. **Can a version bump merely rename `v1` to `v2`?** It should not. Version must bind rule sets, algorithms, encoding, and signed components.
+6. **If a client drops `path` from `signedHeaders` and HMAC still passes, is the request safe?** No, if path affects the handler. The server must require signing components relevant to the protection goal.
+7. **Why don't timestamp and expiry replace a nonce store?** Because the same signed request can be replayed multiple times before `expires`.
+8. **Why isn't signing the body digest enough to prevent cross-tenant fraud?** The body can contain an unauthorized request yet still be validly signed by a client holding a secret. Authorization must check permissions server-side.
+9. **Why can proxies cause signature mismatches?** Because proxies alter paths, queries, headers, or raw bodies, yielding canonical bytes different from what the client signed.
+10. **How do you update a secret during key rotation without confusion?** Issue a new key ID, store a separate record, migrate the client, monitor overlap, and perform controlled revocation of the old ID.
 
-**Kết luận:** **Signature metadata** xác định credential, contract, thời gian sống, nonce và phạm vi được ký của một HTTP request. Thiết kế đúng đòi hỏi metadata được parse chặt chẽ, phần ảnh hưởng bảo mật được ràng buộc vào canonical HMAC, các chính sách thuật toán/khóa nằm ở server, replay được ngăn bằng store nguyên tử và principal được kiểm tra quyền trước nghiệp vụ. Chỉ từ sự hiện diện của một bộ header chữ ký, server chưa thể kết luận request hợp lệ hoặc được phép thực hiện.
+**Conclusion:** **Signature metadata** identifies the credential, contract, lifetime, nonce, and signed scope of an HTTP request. Proper design requires strict metadata parsing, binding security-relevant parts into the canonical HMAC, keeping algorithm/key policies server-side, preventing replay with an atomic store, and authorizing the principal before business logic. From the mere presence of signature headers alone, the server cannot conclude a request is valid or permitted to execute.

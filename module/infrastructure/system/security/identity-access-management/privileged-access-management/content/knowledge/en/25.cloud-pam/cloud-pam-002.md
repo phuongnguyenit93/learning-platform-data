@@ -1,219 +1,219 @@
 # Cloud organization administrator
 
-## 1. Quản trị cấp tổ chức là một đặc quyền có phạm vi ảnh hưởng rộng
+## 1. Organization-Level Administration Is a Privilege with Broad Impact
 
-Cloud organization administrator là người hoặc danh tính tự động được giao quyền quản trị một phần hoặc toàn bộ cấu trúc tổ chức trên nền tảng đám mây. Công việc có thể bao gồm quản lý hệ thống phân cấp tài nguyên, thiết lập chính sách chung, phân quyền quản trị hoặc cấu hình tích hợp dịch vụ ở phạm vi lớn.
+A cloud organization administrator is a human or automated identity entrusted with administering part or all of an organizational structure on a cloud platform. Duties may include managing the resource hierarchy, setting global policies, delegating administrative rights, or configuring service integrations at large scale.
 
-Đây là cách gọi theo chức năng. Không có một role “organization administrator” chung cho mọi nhà cung cấp với cùng tập quyền.
+This is a functional label. There is no single "organization administrator" role across all providers with an identical set of permissions.
 
-Điểm nhạy cảm của quyền này là **một thay đổi ở tầng quản trị có thể tác động tới nhiều môi trường phía dưới**, ngay cả khi người thực hiện không trực tiếp đăng nhập vào máy chủ hoặc đọc dữ liệu ứng dụng.
+The sensitive nature of this privilege is that **a change at the administrative layer can affect many underlying environments**, even when the operator never signs into a server or reads application data directly.
 
-Ví dụ:
+For example:
 
-- Thay đổi nhóm được cấp quyền ở cấp cao có thể mở rộng quyền truy cập xuống nhiều đơn vị.
-- Di chuyển một đơn vị tài nguyên có thể làm thay đổi những chính sách được kế thừa.
-- Thay cấu hình liên kết danh tính có thể cho một nguồn mới yêu cầu quyền quản trị.
-- Cấp quyền cho một danh tính tự động có thể tạo đường truy cập lâu dài sau khi phiên quản trị đã kết thúc.
-- Thay cấu hình thu thập nhật ký có thể làm giảm khả năng quan sát của đội an ninh.
+- Changing a group granted permissions at a high level can expand access down into multiple units.
+- Moving a resource unit can alter which policies are inherited.
+- Changing identity federation configuration can allow a new source to request administrative permissions.
+- Granting permissions to an automated identity can create a long-lived access path after the administrative session has ended.
+- Changing log collection settings can reduce the security team's visibility.
 
-Trong PAM, cần kiểm soát không chỉ credential dùng để đăng nhập mà cả **khả năng thay đổi cách toàn bộ hệ thống cấp và thực thi quyền**.
+In PAM, it is necessary to control not only login credentials, but also **the ability to change how the entire system grants and enforces permissions**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Xác định phạm vi thực tế của chức năng quản trị cấp tổ chức.
-2. Phân biệt quản trị danh tính, tài nguyên, chính sách và dữ liệu.
-3. Thiết kế phân quyền theo least privilege, JIT, JEA và tách nhiệm vụ.
-4. Thực hiện thay đổi cấp tổ chức với phạm vi, bằng chứng và đường phục hồi rõ ràng.
-5. Kiểm chứng việc kết thúc quyền, phát hiện quyền phát sinh và xử lý sự cố phù hợp.
+1. Identify the actual scope of an organization-level administrative function.
+2. Distinguish identity administration, resource administration, policy administration, and data access.
+3. Design permission delegation following least privilege, JIT, JEA, and separation of duties.
+4. Execute organization-level changes with clear scope, evidence, and recovery paths.
+5. Verify access termination, detect newly created permissions, and handle incidents appropriately.
 
-## 2. Xác định chính xác đang quản trị đối tượng nào
+## 2. Identifying Exactly Which Object Is Being Administered
 
-### 2.1. Phải có định danh phạm vi
+### 2.1. Scope Must Have a Stable Identifier
 
-Một tên hiển thị như “Production Organization” không đủ để xác định đích thao tác. Hai môi trường có thể dùng cùng tên, hoặc một tài khoản có thể truy cập nhiều tenant và organization.
+A display name such as "Production Organization" is not enough to identify the target of an operation. Two environments can share the same name, or one account can access multiple tenants and organizations.
 
-Mỗi yêu cầu quyền cần gắn với định danh ổn định của đối tượng thực tế:
+Every access request must bind to a stable identifier of the actual object:
 
-| Đối tượng | Câu hỏi phải trả lời |
+| Object | Question to Answer |
 |---|---|
-| Organization hoặc tenant | Đang thao tác trong miền quản trị nào? |
-| Account, subscription hoặc project | Đơn vị tài nguyên nào nằm trong phạm vi? |
-| OU, management group hoặc folder | Đối tượng đang thuộc nhánh quản trị nào? |
-| Principal | Người hoặc workload nào có quyền? |
-| Role hoặc permission set | Những hành động nào được cấp? |
-| Policy | Chính sách nào sẽ được sửa, ở điểm gắn nào? |
-| Identity provider | Nguồn nào có thể xác thực hoặc cấp danh tính? |
-| Dịch vụ tích hợp | Tích hợp có thể làm gì và ở những đơn vị nào? |
+| Organization or tenant | Which administrative domain is being operated on? |
+| Account, subscription, or project | Which resource unit is in scope? |
+| OU, management group, or folder | Which governance branch does the object belong to? |
+| Principal | Which human or workload holds the permission? |
+| Role or permission set | Which actions are granted? |
+| Policy | Which policy will be modified, and at which attachment point? |
+| Identity provider | Which source can authenticate or issue identities? |
+| Integrated service | What can the integration do, and in which units? |
 
-Các tên đối tượng trong bảng không phải ánh xạ tương đương tuyệt đối giữa các nền tảng. Khi làm việc cần dùng đúng mô hình tài nguyên của nhà cung cấp đang sử dụng.
+The object names in the table are not exact 1:1 mappings across platforms. In practice, you must use the resource model of the specific provider in use.
 
-### 2.2. Phân biệt người được giao trách nhiệm và quyền kỹ thuật
+### 2.2. Distinguish Assigned Responsibility from Technical Permissions
 
-Một người giữ chức danh “cloud organization administrator” trong công ty có thể chỉ được giao:
+Someone holding the job title "cloud organization administrator" in a company may only be assigned to:
 
-- Xem cấu trúc và lập báo cáo.
-- Quản lý một nhánh môi trường thử nghiệm.
-- Đề xuất chính sách nhưng không có quyền áp dụng.
-- Quản lý IAM nhưng không được sửa chính sách bảo mật chung.
-- Thực hiện thay đổi ở cấp tổ chức theo từng lần kích hoạt.
+- View structure and produce reports.
+- Manage a test environment branch.
+- Propose policies without permission to apply them.
+- Administer IAM without modifying organization-wide security policies.
+- Execute organization-level changes per approved activation.
 
-Không nên biến chức danh thành một role kỹ thuật có toàn bộ quyền thường trực. Cần đi từ nhiệm vụ cụ thể đến permission, scope và điều kiện thực thi.
+Do not turn a job title into a technical role with permanent all-encompassing permissions. Derive permissions, scope, and execution conditions from the specific task.
 
-### 2.3. Các kiểu “root” không giống nhau
+### 2.3. Different Types of "Root" Are Not the Same
 
-Từ root có thể chỉ tài khoản đặc biệt, điểm gốc của cây tổ chức hoặc phạm vi gán quyền ở tầng cao nhất.
+The term root can refer to a special account, the root node of an organization tree, or the highest-level permission assignment scope.
 
-Một nút gốc trong cây tài nguyên không phải là một người dùng. Quyền quản trị một tổ chức cũng không tự đồng nghĩa với việc nắm credential của tài khoản root.
+A root node in a resource tree is not a user. Having permission to administer an organization is not synonymous with holding the root account's credentials.
 
-Sự nhầm lẫn này dễ dẫn tới các kết luận sai như:
+Confusing these concepts easily leads to false conclusions such as:
 
-- Ai quản trị cấu trúc cũng là người có mọi quyền dữ liệu.
-- Có chính sách ở root thì mọi tài khoản đều chắc chắn bị giới hạn như nhau.
-- Chỉ tài khoản root mới là đặc quyền đáng kiểm soát.
-- Một cơ chế khẩn cấp có thể vượt mọi chính sách từ chối.
+- Anyone who administers the hierarchy automatically holds all data permissions.
+- Having a policy at the root guarantees every account is restricted identically.
+- Only the root account is a privilege worth controlling.
+- An emergency mechanism can bypass every deny policy.
 
-Cần xác định đúng đối tượng và cơ chế đánh giá quyền, thay vì suy luận từ tên.
+Identify the exact object and permission evaluation mechanism rather than inferring from names.
 
-## 3. Ba mô hình nền tảng cần phân biệt
+## 3. Three Platform Models to Distinguish
 
 ### 3.1. AWS Organizations
 
-AWS phân biệt management account với member account. Management account nên chỉ phục vụ những nhiệm vụ cần phạm vi đó; AWS khuyến nghị hạn chế người truy cập, tránh đặt workload thông thường tại đây và ủy quyền công việc ra ngoài khi dịch vụ hỗ trợ. [AWS — Best practices for the management account](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html).
+AWS distinguishes the management account from member accounts. The management account should only serve tasks that require that scope; AWS recommends restricting access, avoiding normal workloads there, and delegating administration outward where services support it. [AWS — Best practices for the management account](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html).
 
-Service control policy, hay SCP, là giới hạn quyền chứ không tự cấp quyền. SCP không giới hạn user và role trong management account. Vì vậy, gắn SCP ở organization root không có nghĩa đã bảo vệ management account bằng cùng cơ chế. Cần đọc cả phạm vi áp dụng và các ngoại lệ của SCP. [AWS — Service control policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html).
+A service control policy, or SCP, limits permissions rather than granting them. SCPs do not restrict users and roles in the management account. Therefore, attaching an SCP at the organization root does not mean the management account is protected by the same mechanism. You must examine both applicability scope and SCP exceptions. [AWS — Service control policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html).
 
-Trong kiểm kê PAM, cần phân biệt quyền thao tác Organizations, quyền IAM trong từng account và những đường truy cập liên tài khoản. Không gom chúng thành một nhãn “admin AWS”.
+In a PAM inventory, distinguish Organizations operations, IAM permissions within each account, and cross-account access paths. Do not lump them under a single "AWS admin" label.
 
-### 3.2. Microsoft Entra ID và Azure
+### 3.2. Microsoft Entra ID and Azure
 
-Quản trị Microsoft Entra ID và quản trị tài nguyên Azure là hai hệ thống phân quyền riêng. Global Administrator có cơ chế nâng quyền để nhận User Access Administrator tại root scope `/`, từ đó có thể quản lý việc cấp quyền trên các subscription và management group của tenant. [Microsoft Learn — Elevate access](https://learn.microsoft.com/en-us/azure/role-based-access-control/elevate-access-global-admin).
+Microsoft Entra ID administration and Azure resource administration are two separate authorization systems. A Global Administrator has a mechanism to elevate access to receive User Access Administrator at the root scope `/`, enabling management of role assignments across the tenant's subscriptions and management groups. [Microsoft Learn — Elevate access](https://learn.microsoft.com/en-us/azure/role-based-access-control/elevate-access-global-admin).
 
-Microsoft lưu ý rằng ngừng kích hoạt Global Administrator qua PIM không tự đặt lại trạng thái nâng quyền này. Vì vậy, quy trình kết thúc cần xử lý riêng quyền đã nâng tại root scope. [Microsoft Learn — Remove elevated access](https://learn.microsoft.com/en-us/azure/role-based-access-control/elevate-access-global-admin).
+Microsoft notes that deactivating Global Administrator via PIM does not automatically reset this elevated access state. Therefore, the termination process must separately remove the elevated assignment at the root scope. [Microsoft Learn — Remove elevated access](https://learn.microsoft.com/en-us/azure/role-based-access-control/elevate-access-global-admin).
 
-Bài học quản trị là phải kiểm kê các miền quyền và những cầu nối giữa chúng, không giả định hết hạn một role sẽ xóa mọi quyền được tạo từ role đó.
+The governance lesson is to inventory permission domains and the bridges between them, rather than assuming expiring one role erases all privileges created from it.
 
 ### 3.3. Google Cloud
 
-Google Cloud có organization resource, folder và project. Organization Administrator là role IAM cụ thể; Organization Policy Administrator là một role khác để quản lý các ràng buộc cấu hình qua Organization Policy. Không suy ra mọi người quản trị tổ chức đều có cùng hai tập quyền này. [Google Cloud — Access control for organization resources](https://docs.cloud.google.com/resource-manager/docs/access-control-org).
+Google Cloud has organization resources, folders, and projects. Organization Administrator is a specific IAM role; Organization Policy Administrator is a separate role for managing configuration constraints via Organization Policy. Do not infer that every organization administrator holds both permission sets. [Google Cloud — Access control for organization resources](https://docs.cloud.google.com/resource-manager/docs/access-control-org).
 
-Google cũng phân biệt tài khoản super administrator của Google Workspace hoặc Cloud Identity với việc giao role Organization Administrator cho user hoặc group quản trị cloud. [Google Cloud — Set up an organization resource](https://docs.cloud.google.com/resource-manager/docs/creating-managing-organization).
+Google also distinguishes a Google Workspace or Cloud Identity super administrator account from assigning the Organization Administrator role to cloud administration users or groups. [Google Cloud — Set up an organization resource](https://docs.cloud.google.com/resource-manager/docs/creating-managing-organization).
 
-Khi rà soát, cần đọc những role thực tế đã được gán, phạm vi gán và đường quản trị danh tính liên quan. Tên nhóm nội bộ không thay thế được việc xác minh các quyền đó.
+During review, inspect actual granted roles, assignment scopes, and related identity administration paths. Internal group names do not replace verifying those permissions.
 
-### 3.4. Điều chung và điều không thể đồng nhất
+### 3.4. What Is Shared and What Cannot Be Unified
 
-Điều chung là quyền ở tầng cao có thể thay đổi cách nhiều tài nguyên được quản trị. Điều khác nhau nằm ở mô hình phân cấp, hệ thống danh tính, loại chính sách, ngoại lệ và cơ chế cấp quyền.
+What is shared is that high-level privileges can alter how many resources are governed. What differs lies in hierarchy models, identity systems, policy types, exceptions, and grant mechanisms.
 
-Không viết một công thức đánh giá IAM duy nhất rồi áp cho cả ba nền tảng. Cần kiểm chứng riêng các tình huống allow, deny, inheritance, điều kiện và danh tính dịch vụ trên hệ thống thực tế.
+Do not write a single IAM evaluation formula and apply it across all three platforms. Verify allow, deny, inheritance, conditions, and service identities separately on the real system.
 
-## 4. Tách các miền đặc quyền
+## 4. Separating Privilege Domains
 
-### 4.1. Quản trị cấu trúc
+### 4.1. Structure Administration
 
-Nhóm quyền này liên quan đến tạo đơn vị quản trị, thay quan hệ cha–con, di chuyển hoặc quản lý vòng đời tài nguyên.
+This permission group involves creating administrative units, changing parent–child relationships, moving units, or managing resource lifecycles.
 
-Một thay đổi cấu trúc không chỉ có tác động tổ chức. Nó có thể làm thay đổi chính sách kế thừa, khả năng quan sát hoặc phạm vi của các công cụ quản trị.
+A structural change does not only have organizational impact. It can change inherited policies, visibility, or the scope of administrative tools.
 
-### 4.2. Quản trị IAM
+### 4.2. IAM Administration
 
-Nhóm quyền này liên quan đến gán role, sửa policy cấp quyền, quản lý group hoặc thay cách một principal có thể yêu cầu quyền.
+This permission group involves assigning roles, modifying permission policies, managing groups, or changing how a principal can request permissions.
 
-Người có quyền cấp quyền rộng có thể không đang có quyền đọc dữ liệu, nhưng có khả năng tạo một đường để nhận quyền đó. Trong PAM cần ghi nhận đường gián tiếp này.
+Someone with broad permission-granting rights might not currently have data read permissions, yet still has the ability to create a path to obtain them. PAM must record this indirect path.
 
-### 4.3. Quản trị guardrail
+### 4.3. Guardrail Administration
 
-Guardrail là cách gọi chung cho những giới hạn hoặc yêu cầu quản trị. Mỗi nền tảng hiện thực bằng các loại chính sách khác nhau.
+Guardrail is a general term for governance constraints or requirements. Each platform implements them with different policy types.
 
-Quyền sửa guardrail có thể:
+Permission to modify guardrails can:
 
-- Mở rộng những hành động mà danh tính phía dưới có thể thực hiện.
-- Làm gián đoạn những workflow đang hoạt động.
-- Cho phép cấu hình tài nguyên ngoài chuẩn.
-- Làm mất một lớp kiểm soát mà đội vận hành đang dựa vào.
+- Expand the actions underlying identities can perform.
+- Disrupt running workflows.
+- Permit non-compliant resource configurations.
+- Remove a control layer that operations teams rely on.
 
-Một guardrail cho phép hành động không nhất thiết tự cấp quyền thực hiện hành động đó. Cũng không thể giả định mọi guardrail đều áp dụng cho mọi principal.
+A guardrail allowing an action does not necessarily grant permission to perform that action. Nor can you assume every guardrail applies to every principal.
 
-### 4.4. Quản trị danh tính nguồn
+### 4.4. Source Identity Administration
 
-Quản trị identity provider, federation, nhóm đồng bộ hoặc tài khoản khôi phục có thể tạo đường tới quyền cloud.
+Administering identity providers, federation, synced groups, or recovery accounts can create a path to cloud privileges.
 
-Ví dụ, nếu một nhóm được gán quyền tổ chức, người có quyền thêm thành viên vào nhóm có thể tác động tới quyền truy cập thực tế. Chỉ rà soát role trên cloud mà bỏ qua người quản lý membership sẽ thiếu một phần quan trọng.
+For example, if a group is assigned organization permissions, anyone able to add members to that group can influence effective access. Reviewing only cloud roles while ignoring group membership managers leaves a major blind spot.
 
-### 4.5. Quản trị logging và tích hợp
+### 4.5. Logging and Integration Administration
 
-Quyền cấu hình thu thập log, điểm lưu trữ, retention, khóa bảo vệ hoặc dịch vụ tích hợp có thể ảnh hưởng tới khả năng phát hiện và điều tra.
+Permissions to configure log collection, storage destinations, retention, protection locks, or integrated services can impact detection and investigation capabilities.
 
-Cần phân biệt quyền cấu hình nguồn log với quyền xóa bản ghi đã lưu. Việc tách hai quyền này có ích nhưng phải kiểm chứng trên kiến trúc cụ thể.
+Distinguish permission to configure log sources from permission to delete stored records. Separating these two permissions is useful, though it must be verified against the specific architecture.
 
-### 4.6. Quyền dữ liệu
+### 4.6. Data Permissions
 
-Đọc cơ sở dữ liệu, tải object hoặc giải mã nội dung là một miền quyền khác.
+Reading databases, downloading objects, or decrypting content is a distinct privilege domain.
 
-Không mặc định quyền quản trị cấp tổ chức tự cấp mọi quyền dữ liệu. Tuy nhiên, cần đánh giá liệu quyền quản trị đó có thể dùng để cấp quyền dữ liệu, thay danh tính workload hoặc thay cấu hình truy cập hay không.
+Do not assume organization-level administration automatically grants all data permissions. However, assess whether that administrative privilege can be used to grant data permissions, alter workload identities, or modify access configurations.
 
-| Miền | Ví dụ nhiệm vụ | Rủi ro chính |
+| Domain | Example Task | Primary Risk |
 |---|---|---|
-| Cấu trúc | Di chuyển đơn vị tài nguyên | Đổi chính sách kế thừa |
-| IAM | Gán role cho principal | Tạo đường đặc quyền mới |
-| Guardrail | Sửa giới hạn cấu hình | Mở rộng hoặc làm gián đoạn hoạt động |
-| Danh tính nguồn | Sửa federation hoặc nhóm | Đưa danh tính mới vào miền tin cậy |
-| Logging | Thay đường thu thập log | Giảm bằng chứng và khả năng quan sát |
-| Dữ liệu | Đọc hoặc giải mã nội dung | Tác động trực tiếp tới dữ liệu nhạy cảm |
+| Structure | Moving a resource unit | Alters inherited policies |
+| IAM | Assigning a role to a principal | Creates new privilege paths |
+| Guardrail | Modifying configuration constraints | Expands scope or disrupts operations |
+| Source identity | Modifying federation or groups | Introduces new identities into the trust domain |
+| Logging | Changing log collection paths | Reduces evidence and visibility |
+| Data | Reading or decrypting content | Direct impact on sensitive data |
 
-## 5. Xác định blast radius trước khi cấp quyền
+## 5. Determining Blast Radius Before Granting Access
 
-Blast radius là phạm vi có thể bị tác động nếu quyền bị sử dụng sai hoặc credential bị lộ.
+Blast radius is the scope that can be impacted if permissions are misused or credentials are compromised.
 
-Không đánh giá chỉ bằng số permission. Một permission sửa policy ở cấp cao có thể quan trọng hơn nhiều permission đọc trạng thái ở một project thử nghiệm.
+Do not assess solely by permission count. One high-level policy modification permission can matter far more than dozens of read-status permissions in a test project.
 
-### 5.1. Các chiều cần phân tích
+### 5.1. Dimensions to Analyze
 
-- Có bao nhiêu nhánh và đơn vị tài nguyên chịu ảnh hưởng?
-- Có production, dữ liệu nhạy cảm hoặc hệ thống khôi phục trong phạm vi không?
-- Có thể tự cấp thêm quyền hoặc cấp cho principal khác không?
-- Có thể thay đổi nguồn danh tính được tin cậy không?
-- Có thể tắt hoặc chuyển hướng audit không?
-- Có thể di chuyển tài nguyên sang phạm vi có kiểm soát khác không?
-- Có thể tạo workload thực thi bằng danh tính mạnh hơn không?
-- Những thay đổi nào tồn tại sau khi phiên kết thúc?
+- How many branches and resource units are affected?
+- Are production, sensitive data, or recovery systems in scope?
+- Can the holder grant additional permissions to themselves or other principals?
+- Can trusted identity sources be changed?
+- Can auditing be disabled or redirected?
+- Can resources be moved to a scope with different controls?
+- Can workloads be created that execute under a stronger identity?
+- Which changes persist after the session ends?
 
-### 5.2. Quyền gián tiếp là một phần của phạm vi
+### 5.2. Indirect Privileges Are Part of the Scope
 
 ```mermaid
 flowchart TD
-    A["Danh tính quản trị cấp tổ chức"] --> I["Sửa quan hệ cấp quyền"]
-    A --> H["Thay cấu trúc quản trị"]
-    A --> G["Thay guardrail"]
+    A["Organization-level admin identity"] --> I["Modify permission relationships"]
+    A --> H["Alter governance hierarchy"]
+    A --> G["Modify guardrails"]
     I --> P["Production"]
-    I --> S["Dịch vụ an ninh"]
+    I --> S["Security services"]
     H --> P
-    H --> D["Môi trường phát triển"]
+    H --> D["Development environment"]
     G --> P
     G --> D
 ```
 
-Sơ đồ mô tả những đường ảnh hưởng cần đánh giá, không khẳng định một role cụ thể trên mọi nền tảng đều có toàn bộ các khả năng này.
+The diagram illustrates impact paths to assess, not an assertion that a specific role on every platform holds all of these capabilities.
 
-### 5.3. Đường vòng qua automation
+### 5.3. Bypass Paths via Automation
 
-Một người không có quyền tổ chức trực tiếp có thể sửa mã hoặc cấu hình pipeline đang dùng danh tính đặc quyền.
+Someone without direct organization permissions may be able to modify code or pipeline configurations that use a privileged identity.
 
-Vì vậy, danh mục truy cập còn cần bao gồm:
+Therefore, the access inventory must also cover:
 
-- Ai sửa được repository chính sách.
-- Ai thay được workflow triển khai.
-- Ai thay biến cấu hình hoặc identity binding của pipeline.
-- Ai phê duyệt chạy pipeline.
-- Ai sửa được cơ chế cấp quyền JIT.
-- Ai có thể truy cập credential của hệ thống tự động.
+- Who can modify policy repositories.
+- Who can alter deployment workflows.
+- Who can change pipeline configuration variables or identity bindings.
+- Who approves pipeline runs.
+- Who can modify the JIT granting mechanism.
+- Who can access credentials of automated systems.
 
-PAM phải bao phủ cả hệ thống cấp và sử dụng quyền, không chỉ màn hình đăng nhập cloud.
+PAM must cover both the granting system and the consuming system, not just the cloud sign-in screen.
 
-## 6. Kiểm kê trước khi áp dụng kiểm soát
+## 6. Inventorying Before Applying Controls
 
-Một bản kiểm kê hữu ích cần phản ánh quyền thực tế và đường đạt được quyền.
+A useful inventory must reflect actual permissions and the paths to obtain them.
 
 ```yaml
 privileged_access_reference: ORG-ACCESS-DEMO-01
@@ -246,78 +246,78 @@ risk:
   persistent_changes_possible: true
 ```
 
-Đây là schema minh họa cho kiểm kê nội bộ, không phải cấu hình của nhà cung cấp cloud.
+This is an illustrative schema for internal inventory, not a cloud provider configuration.
 
-Cần phân biệt:
+Distinguish:
 
-- **Eligible**: có khả năng yêu cầu hoặc kích hoạt quyền theo điều kiện.
-- **Active**: quyền đang được kích hoạt hoặc đã gán.
-- **Standing**: quyền tồn tại thường trực.
-- **Effective**: khả năng thực hiện hành động sau khi xét cơ chế thực thi liên quan.
+- **Eligible**: able to request or activate permission under conditions.
+- **Active**: permission is currently activated or assigned.
+- **Standing**: permission exists permanently.
+- **Effective**: actual ability to perform an action after evaluating relevant enforcement mechanisms.
 
-Các nhãn này cần được ánh xạ tới dữ liệu thực tế. Một người được ghi “eligible” trong bảng nội bộ nhưng vẫn có role thường trực qua group khác chưa được kiểm soát đúng.
+These labels must map to real data. Someone listed as "eligible" in an internal spreadsheet may still hold a permanent role through another unmanaged group.
 
-### 6.1. Những trường hợp dễ bị bỏ sót
+### 6.1. Easily Overlooked Cases
 
-- Quyền kế thừa từ tầng cao.
-- Nhóm lồng nhau hoặc nhóm đồng bộ từ hệ thống khác.
-- Tài khoản ngoài tổ chức được cấp quyền.
-- Service principal, service account hoặc workload liên kết.
-- Principal đã đổi tên nhưng vẫn giữ cùng định danh.
-- Role tùy chỉnh có quyền gần tương đương role quản trị.
-- Credential cũ của một hệ thống cấp quyền đã ngừng dùng.
-- Quyền tạo hoặc thay đổi principal có thể truy cập tổ chức.
+- Permissions inherited from higher levels.
+- Nested groups or groups synced from another system.
+- External accounts granted permissions.
+- Service principals, service accounts, or federated workloads.
+- Principals that were renamed while keeping the same identifier.
+- Custom roles with permissions nearly equivalent to admin roles.
+- Legacy credentials of a decommissioned provisioning system.
+- Permissions to create or modify principals that can access the organization.
 
-Khi thiếu dữ liệu, cần đánh dấu khoảng trống. Không ghi “không có quyền” chỉ vì một công cụ kiểm kê không thấy đường cấp quyền đó.
+When data is missing, flag the gap. Never record "no access" just because an inventory tool failed to see that grant path.
 
-## 7. Thiết kế least privilege theo nhiệm vụ
+## 7. Designing Task-Based Least Privilege
 
-### 7.1. Bắt đầu từ công việc nhỏ nhất
+### 7.1. Start from the Smallest Task
 
-Thay vì yêu cầu “quản trị toàn tổ chức”, hãy diễn đạt công việc:
+Instead of requesting "administer the whole organization," state the task:
 
-> Di chuyển một đơn vị thử nghiệm đã xác định từ nhánh Sandbox sang nhánh Staging, sau khi kiểm chứng chính sách kế thừa ở đích.
+> Move an identified test unit from the Sandbox branch to the Staging branch, after verifying inherited policies at the destination.
 
-Từ đó xác định những hành động đọc, thay đổi và kiểm chứng cần thiết. Quyền cấp ở phạm vi nhỏ hơn nên được ưu tiên khi cơ chế nền tảng hỗ trợ.
+From there, determine the required read, change, and verification actions. Permissions granted at a smaller scope should be preferred whenever platform mechanisms support it.
 
-Không phải permission nào cũng có thể giới hạn tới cùng một loại resource. Nếu một API chỉ hỗ trợ scope rộng, cần ghi rõ giới hạn đó và bổ sung kiểm soát phù hợp thay vì mô tả sai rằng đã có ràng buộc kỹ thuật.
+Not every permission can be scoped down to the same resource type. If an API only supports a broad scope, document that limitation and add appropriate compensating controls instead of falsely describing it as technically constrained.
 
-### 7.2. Chia vai trò theo trách nhiệm
+### 7.2. Split Roles by Responsibility
 
-Một mô hình tổ chức có thể phân công:
+An organizational model might divide responsibilities as follows:
 
-| Vai trò chức năng | Công việc chính | Ranh giới cần giữ |
+| Functional Role | Primary Work | Boundaries to Maintain |
 |---|---|---|
-| Người xem cấu trúc | Kiểm kê và phân tích | Không sửa cấu trúc hoặc policy |
-| Người đề xuất chính sách | Soạn thay đổi | Không tự phê duyệt và áp dụng |
-| Người thực thi thay đổi | Áp dụng bản đã duyệt | Không tự mở rộng nội dung |
-| Người quản trị danh tính | Quản lý nguồn và vòng đời danh tính | Không mặc định được cấp mọi quyền cloud |
-| Người giám sát | Theo dõi sự kiện, kiểm tra kết quả | Không tự xóa bằng chứng |
-| Người khôi phục khẩn cấp | Phục hồi theo runbook | Chỉ kích hoạt trong điều kiện đã định nghĩa |
+| Hierarchy viewer | Inventory and analysis | Cannot modify hierarchy or policies |
+| Policy proposer | Draft changes | Cannot self-approve and apply |
+| Change executor | Apply approved change | Cannot expand content on their own |
+| Identity administrator | Manage identity sources and lifecycle | Not granted all cloud permissions by default |
+| Monitor / auditor | Track events, verify results | Cannot delete evidence |
+| Emergency responder | Recover per runbook | Activated only under defined conditions |
 
-Đây là phân công trách nhiệm. Để có tách nhiệm vụ thực sự, quyền kỹ thuật và các hệ thống upstream phải không cho một người dễ dàng tự vượt ranh giới.
+This is an assignment of responsibilities. For genuine separation of duties, technical permissions and upstream systems must prevent one person from easily bypassing boundaries.
 
-### 7.3. Tránh tự phê duyệt qua một đường khác
+### 7.3. Avoid Self-Approval via Another Path
 
-Một người có thể không được tự bấm phê duyệt nhưng lại sửa được danh sách approver hoặc cấu hình broker.
+Someone may be blocked from clicking approve themselves, yet still be able to edit the approver list or broker configuration.
 
-Khi đó, điều kiện “người yêu cầu khác người duyệt” chưa đủ. Cần xét ai quản trị:
+In that case, "requester differs from approver" is insufficient. Evaluate who administers:
 
-- Nhóm người đủ điều kiện yêu cầu.
-- Nhóm approver.
-- Chính sách cấp quyền.
-- Danh tính thực thi.
-- Nơi lưu bằng chứng và cấu hình cảnh báo.
+- The eligible requester group.
+- The approver group.
+- The granting policy.
+- The execution identity.
+- Evidence storage and alert settings.
 
-Không phải mọi tổ chức đều cần cùng một mức tách nhiệm vụ. Mức kiểm soát nên tương ứng phạm vi tác động của thay đổi.
+Not every organization needs the same level of separation of duties. Control rigor should match the impact scope of the change.
 
-## 8. JIT và JEA ở cấp tổ chức
+## 8. JIT and JEA at the Organization Level
 
-JIT giới hạn thời gian quyền được kích hoạt. JEA giới hạn công việc được thực hiện. Hai yêu cầu cần được thiết kế riêng.
+JIT limits when permissions are active. JEA limits what tasks can be performed. Both requirements must be designed separately.
 
-Một phiên 15 phút với quyền thay mọi policy vẫn có phạm vi hành động rất rộng. Ngược lại, một workflow chỉ được đổi một cấu hình nhưng được chạy vô hạn từ principal bị bỏ quên vẫn có rủi ro vòng đời.
+A 15-minute session with permission to alter every policy still has a huge action scope. Conversely, a workflow restricted to changing a single setting but runnable indefinitely by a forgotten principal still carries lifecycle risk.
 
-### 8.1. Nội dung yêu cầu quyền
+### 8.1. Access Request Contents
 
 ```yaml
 request_reference: CHANGE-DEMO-731
@@ -348,148 +348,148 @@ verification:
   recovery_plan_reference: RECOVERY-DEMO-12
 ```
 
-Tên operation và capability là mô tả nội bộ của ví dụ. Chúng không phải tên permission thật của AWS, Azure hoặc Google Cloud.
+Operation and capability names are illustrative internal descriptions. They are not real permission names from AWS, Azure, or Google Cloud.
 
-### 8.2. Kiểm tra trước khi kích hoạt
+### 8.2. Pre-Activation Checks
 
-Cần xác minh:
+Verify:
 
-1. Requester là danh tính hiện hành và đúng đối tượng đủ điều kiện.
-2. Tổ chức đích và resource khớp bản thay đổi được duyệt.
-3. Phạm vi và thời hạn không vượt nội dung phê duyệt.
-4. Cơ chế xác thực tăng cường phù hợp đã được đáp ứng.
-5. Không vi phạm tách nhiệm vụ.
-6. Audit và cảnh báo cho loại thao tác này đang hoạt động.
-7. Đường phục hồi phù hợp còn sử dụng được.
-8. Không có thay đổi đồng thời khiến baseline phê duyệt đã lỗi thời.
+1. The requester is an active identity and an eligible subject.
+2. The target organization and resource match the approved change.
+3. Scope and duration do not exceed the approved content.
+4. Appropriate step-up authentication requirements have been satisfied.
+5. Separation of duties is not violated.
+6. Auditing and alerting for this operation type are active.
+7. An appropriate recovery path remains usable.
+8. No concurrent changes have made the approved baseline stale.
 
-Không coi việc có mã change là đủ. Phê duyệt phải gắn với đúng nội dung thay đổi và người thực hiện.
+Do not treat merely having a change ID as sufficient. Approval must bind to the exact change content and executor.
 
-### 8.3. Chọn cách thực thi JEA
+### 8.3. Choosing How to Enforce JEA
 
-Có thể dùng role hẹp, điều kiện được nền tảng hỗ trợ hoặc workflow được kiểm soát chỉ thực hiện bản thay đổi đã duyệt.
+You can use narrow roles, platform-supported conditions, or controlled workflows that execute only the approved change.
 
-Nếu API không cho giới hạn chính xác resource hoặc loại thay đổi, workflow có thể bổ sung ràng buộc ở phía tổ chức. Tuy nhiên, cần kiểm soát ai có thể gọi API trực tiếp bằng danh tính thực thi.
+If the API does not allow restricting the exact resource or change type, a workflow can enforce organizational constraints. However, you must control who can invoke the API directly using the execution identity.
 
-Một pipeline kiểm tra input nhưng để người yêu cầu lấy credential đặc quyền rồi gọi ngoài pipeline sẽ không giữ được giới hạn dự kiến.
+A pipeline that validates inputs yet allows the requester to extract privileged credentials and call APIs outside the pipeline will not preserve the intended boundaries.
 
-## 9. Quy trình thay đổi cấp tổ chức
+## 9. Organization-Level Change Workflow
 
 ```mermaid
 flowchart LR
-    A["Xác định đích và baseline"] --> B["Phân tích phạm vi tác động"]
-    B --> C["Phê duyệt bản thay đổi"]
-    C --> D["Kích hoạt quyền có thời hạn"]
-    D --> E["Áp dụng thay đổi đã duyệt"]
-    E --> F["Đọc lại trạng thái thực tế"]
-    F --> G["Kiểm chứng tác động và đường truy cập"]
-    G --> H["Kết thúc quyền và rà soát quyền phát sinh"]
+    A["Identify target and baseline"] --> B["Analyze blast radius"]
+    B --> C["Approve change plan"]
+    C --> D["Activate time-bound access"]
+    D --> E["Apply approved change"]
+    E --> F["Read back actual state"]
+    F --> G["Verify impact and access paths"]
+    G --> H["Terminate access and review spawned permissions"]
 ```
 
-### 9.1. Chụp baseline có thể đối chiếu
+### 9.1. Capture a Comparable Baseline
 
-Trước khi sửa cần biết trạng thái đang có:
+Before making edits, capture the current state:
 
-- Định danh và quan hệ cha–con.
-- Policy hoặc binding hiện tại.
-- Những đối tượng chịu kế thừa.
-- Phiên bản, revision hoặc thông tin kiểm soát đồng thời nếu API hỗ trợ.
-- Những ngoại lệ đang được chấp thuận.
-- Những workflow có thể bị tác động.
-- Chủ sở hữu và người liên hệ khi có sự cố.
+- Identifiers and parent–child relationships.
+- Current policies or bindings.
+- Objects affected by inheritance.
+- Version, revision, or concurrency control details if supported by the API.
+- Active approved exceptions.
+- Workflows that could be affected.
+- Owners and incident contacts.
 
-Baseline không cần chứa credential hoặc sao chép dữ liệu nghiệp vụ. Chỉ thu thập thông tin cần cho quyết định và phục hồi.
+The baseline does not need to contain credentials or copies of business data. Collect only what is needed for decision-making and recovery.
 
-### 9.2. Phân tích trạng thái sau thay đổi
+### 9.2. Analyze Post-Change State
 
-Đối với thay đổi cấu trúc, cần đánh giá chính sách ở cả nguồn và đích. Không chỉ kiểm tra API có cho phép di chuyển.
+For structural changes, evaluate policies at both source and destination. Do not merely check whether the API permits the move.
 
-Đối với policy, cần hiểu thay đổi thêm, bớt hoặc sửa điều kiện ảnh hưởng tới ai. Một policy ngắn hơn không nhất thiết có phạm vi nhỏ hơn.
+For policies, understand who is affected by added, removed, or modified conditions. A shorter policy does not necessarily have a smaller scope.
 
-Đối với IAM, cần đánh giá các quyền gián tiếp như tạo credential, sửa trust hoặc quản lý danh tính có thể nhận role.
+For IAM, evaluate indirect privileges such as credential creation, trust modification, or managing identities that can assume roles.
 
-### 9.3. Kiểm thử phạm vi hẹp khi phù hợp
+### 9.3. Test in a Narrow Scope When Appropriate
 
-Có thể kiểm thử với môi trường đại diện, mô phỏng chính sách nếu công cụ hỗ trợ hoặc áp dụng theo giai đoạn.
+You can test in a representative environment, use policy simulation if supported by tooling, or roll out in phases.
 
-Kết quả mô phỏng là bằng chứng hỗ trợ, không thay thế mọi kiểm chứng runtime. Công cụ có thể không mô hình hóa đầy đủ những điều kiện, dịch vụ hoặc đường truy cập mà hệ thống đang sử dụng.
+Simulation results are supporting evidence, not a replacement for all runtime verification. Tools may not fully model every condition, service, or access path in active use.
 
-Không tự động coi “API cập nhật thành công” là “thay đổi đúng về bảo mật và nghiệp vụ”.
+Never equate "API update succeeded" with "the change is correct for security and the business."
 
-### 9.4. Áp dụng với kiểm soát thay đổi đồng thời
+### 9.4. Apply with Concurrency Controls
 
-Nếu API hỗ trợ revision, ETag hoặc cơ chế tương tự, dùng chúng để tránh ghi đè một thay đổi khác đã xuất hiện sau phê duyệt.
+If the API supports revisions, ETags, or similar mechanisms, use them to avoid overwriting another change that appeared after approval.
 
-Nếu phát hiện baseline đã thay đổi, cần so sánh lại. Không âm thầm thay toàn bộ policy hiện tại bằng bản snapshot cũ.
+If baseline drift is detected, re-compare. Never silently overwrite the entire current policy with an old snapshot.
 
-Với workflow tự động, cần giới hạn các tham số đích và nội dung theo bản đã duyệt. Thay resource hoặc phạm vi giữa lúc phê duyệt và thực thi phải dẫn tới đánh giá lại.
+For automated workflows, constrain target parameters and content to the approved version. Changing resources or scope between approval and execution must trigger re-evaluation.
 
-### 9.5. Đọc lại ở nguồn có thẩm quyền
+### 9.5. Read Back from an Authoritative Source
 
-Sau apply cần kiểm tra:
+After applying, check:
 
-- Đối tượng nào thực sự đã đổi.
-- Cấu hình hiện tại có khớp thay đổi được duyệt không.
-- Chính sách hiệu lực có đúng kỳ vọng không.
-- Đường truy cập cần có vẫn hoạt động.
-- Những đường cần bị chặn đã bị chặn.
-- Log có ghi đúng actor, đích và kết quả không.
+- Which objects actually changed.
+- Whether current configuration matches the approved change.
+- Whether effective policies match expectations.
+- Whether required access paths still work.
+- Whether paths intended to be blocked are actually blocked.
+- Whether logs record the right actor, target, and outcome.
 
-Một số thay đổi cần thời gian lan truyền. Khi đó cần ghi nhận khoảng chờ và kết quả quan sát, không giả định mọi nơi đã đồng bộ ngay.
+Some changes require propagation time. Record the wait window and observed results rather than assuming everywhere is synchronized immediately.
 
-## 10. Tình huống: di chuyển một đơn vị tài nguyên
+## 10. Scenario: Moving a Resource Unit
 
-Một đơn vị thử nghiệm chứa workload tích hợp đang nằm trong nhánh Sandbox. Nhóm vận hành muốn chuyển nó sang nhánh Staging để dùng quy trình chuẩn bị phát hành.
+A test unit containing integration workloads currently sits in the Sandbox branch. The operations team wants to move it to the Staging branch to use release-preparation workflows.
 
-### 10.1. Phân tích trước khi di chuyển
+### 10.1. Pre-Move Analysis
 
-Cần xác định những khác biệt liên quan, chẳng hạn:
+Identify relevant differences, such as:
 
-- Role hoặc policy được kế thừa từ hai nhánh.
-- Những giới hạn về dịch vụ, vị trí hoặc cấu hình tài nguyên.
-- Quyền của pipeline triển khai.
-- Cấu hình giám sát và kiểm kê có phụ thuộc vị trí trong cây không.
-- Tích hợp an ninh nào có thể thay đổi phạm vi.
-- Điều kiện đưa tài nguyên quay lại hoặc khôi phục cấu hình.
+- Roles or policies inherited from both branches.
+- Constraints on services, locations, or resource configurations.
+- Deployment pipeline permissions.
+- Whether monitoring and inventory configurations depend on tree placement.
+- Which security integrations might change scope.
+- Conditions for reverting the unit or restoring configuration.
 
-Đây là các câu hỏi phân tích, không phải khẳng định mọi nền tảng đều thay đổi tất cả các mục trên khi di chuyển.
+These are analytical questions, not a claim that every platform alters all of these items upon a move.
 
-### 10.2. Một giả định không đủ
+### 10.2. An Insufficient Assumption
 
-> “Cả hai nhánh đều thuộc cùng organization nên quyền truy cập sẽ không đổi.”
+> "Both branches belong to the same organization, so access permissions will not change."
 
-Cùng organization không chứng minh cùng chính sách hiệu lực. Nhánh đích có thể có role kế thừa hoặc giới hạn khác.
+Being in the same organization does not prove the same effective policy applies. The destination branch may have different inherited roles or constraints.
 
-Cần so sánh trạng thái hiệu lực của workload và các principal liên quan, thay vì chỉ so sánh tên organization.
+Compare the effective state of the workload and relevant principals rather than comparing only the organization name.
 
-### 10.3. Kết quả cần chứng minh
+### 10.3. Outcomes to Prove
 
-Sau di chuyển, có thể cần bằng chứng rằng:
+After moving, evidence may be needed that:
 
-- Đơn vị đã thuộc đúng parent được duyệt.
-- Pipeline hợp lệ vẫn triển khai được theo phạm vi cần thiết.
-- Principal không được phép không nhận quyền mới ngoài dự kiến.
-- Các hành động cần hạn chế vẫn bị chặn.
-- Telemetry của đơn vị vẫn được thu thập.
-- Không xuất hiện quyền tạm thời còn sót từ quá trình xử lý.
+- The unit is under the approved parent.
+- Legitimate pipelines can still deploy within required scope.
+- Unauthorized principals did not gain unexpected new permissions.
+- Restricted actions remain blocked.
+- Telemetry from the unit is still being collected.
+- No temporary permissions from the operation remain behind.
 
-Nếu có lỗi, việc đưa đơn vị trở lại vị trí cũ chưa chắc khôi phục mọi thay đổi khác phát sinh trong khoảng đó. Cần đọc lại trạng thái và xử lý theo từng loại cấu hình.
+If an error occurs, moving the unit back to its old location may not undo all other changes that occurred in the interim. Read back state and remediate by configuration type.
 
-## 11. Bằng chứng kiểm toán phải bao phủ control plane
+## 11. Audit Evidence Must Cover the Control Plane
 
-Ghi hình một phiên trình duyệt có thể bổ sung ngữ cảnh, nhưng không bao phủ đầy đủ lời gọi CLI, API hoặc pipeline tự động.
+Recording a browser session can add context, but does not fully cover CLI calls, APIs, or automated pipelines.
 
-Bằng chứng nên liên kết được:
+Evidence should correlate:
 
-1. Yêu cầu và nội dung phê duyệt.
-2. Principal được kích hoạt hoặc nhận credential.
-3. Phiên, lần thực thi hoặc chuỗi ủy quyền phù hợp.
-4. API thay đổi đối tượng tổ chức.
-5. Trạng thái trước và sau.
-6. Kết quả kiểm chứng.
-7. Việc kết thúc quyền và xử lý quyền phát sinh.
+1. Request and approval content.
+2. Principal activated or issued credentials.
+3. Session, execution run, or applicable delegation chain.
+4. API modifying the organization object.
+5. Before and after state.
+6. Verification results.
+7. Access termination and handling of spawned permissions.
 
-### 11.1. Bản ghi sự kiện minh họa
+### 11.1. Illustrative Event Record
 
 ```yaml
 event_reference: EVENT-DEMO-904
@@ -523,232 +523,232 @@ correlation:
   workflow_run_reference: RUN-DEMO-316
 ```
 
-`api_outcome: success` và `verification_state: pending` cùng tồn tại là hợp lý. API đã nhận thay đổi nhưng người vận hành chưa hoàn thành kiểm chứng hậu quả.
+`api_outcome: success` and `verification_state: pending` coexisting makes sense. The API accepted the change, while the operator has not yet finished verifying its consequences.
 
-### 11.2. Giữ danh tính gốc và danh tính hiệu lực
+### 11.2. Preserve Both Original and Effective Identities
 
-Khi dùng federation, role tạm thời hoặc impersonation, sự kiện có thể chứa một danh tính phiên thay vì tên cá nhân.
+When using federation, temporary roles, or impersonation, events may contain a session identity instead of an individual's name.
 
-Cần biết cách liên kết về principal gốc bằng những trường thực tế của nền tảng. Không giả định một tên session do người gọi tự chọn luôn là bằng chứng đáng tin cậy về con người.
+Know how to trace back to the original principal using authoritative platform fields. Do not assume a caller-chosen session name is always reliable proof of the human behind it.
 
-Nếu thiếu chuỗi liên kết, ghi rõ giới hạn. Không bổ sung actor bằng phỏng đoán rồi coi là dữ liệu gốc.
+If the correlation chain is missing, document the limitation. Never fill in an actor by guessing and treat it as primary data.
 
-### 11.3. Bảo vệ bằng chứng
+### 11.3. Protect the Evidence
 
-Người được cấp quyền thay đổi tổ chức không nên dễ dàng sửa hoặc xóa toàn bộ bằng chứng của chính mình.
+Someone granted permission to modify the organization should not easily modify or delete all of their own evidence.
 
-Có thể tách quyền quản lý nguồn log, nơi nhận log và cơ chế bảo vệ dữ liệu theo kiến trúc được chọn. Cần kiểm chứng những quyền nào vẫn có thể thay retention, khóa, destination hoặc đường thu thập.
+You can separate permissions over log sources, log destinations, and data protection mechanisms according to the chosen architecture. Verify which permissions can still change retention, keys, destinations, or collection pipelines.
 
-Không gọi một kho log là bất biến chỉ vì người vận hành thông thường không có quyền xóa. Phải hiểu đúng cơ chế và ranh giới quản trị của kho đó.
+Do not call a log store immutable just because normal operators lack delete rights. Understand the exact mechanisms and administrative boundaries of that store.
 
-## 12. Kết thúc JIT và quyền còn tồn tại
+## 12. Ending JIT and Persistent Permissions
 
-### 12.1. Có nhiều lớp cần kết thúc
+### 12.1. Multiple Layers to Terminate
 
-| Lớp | Câu hỏi kiểm chứng |
+| Layer | Verification Question |
 |---|---|
-| Điều kiện đủ để yêu cầu quyền | Người đó còn có thể kích hoạt lại không? |
-| Role đang active | Assignment hoặc activation đã hết hiệu lực chưa? |
-| Token hoặc phiên | Credential đã cấp còn được đích chấp nhận không? |
-| Job đang chạy | Có thể tiếp tục gọi API sau khi cửa sổ kết thúc không? |
-| Role mới được tạo | Có quyền thường trực nào được cấp trong phiên không? |
-| Chính sách hoặc cấu trúc | Thay đổi có tồn tại và đúng phê duyệt không? |
-| Danh tính mới | Có principal, trust hoặc credential mới cần rà soát không? |
+| Eligibility to request access | Can the user re-activate? |
+| Active role | Have the assignment or activation expired? |
+| Tokens or sessions | Are issued credentials still accepted by the target? |
+| Running jobs | Can they keep calling APIs after the window ends? |
+| Newly created roles | Were any permanent permissions granted during the session? |
+| Policies or structure | Do changes persist and match approval? |
+| New identities | Are there new principals, trusts, or credentials to review? |
 
-Việc hết hạn một activation chỉ xử lý được những lớp mà cơ chế đó thật sự quản lý.
+Expiring an activation only handles the layers that mechanism actually manages.
 
-### 12.2. Quyền tạo ra có thể sống lâu hơn quyền tạo nó
+### 12.2. Created Permissions Can Outlive the Access That Created Them
 
-Một quản trị viên được cấp quyền 20 phút có thể tạo một assignment thường trực trong phút thứ 5. Assignment mới có thể không tự biến mất khi 20 phút kết thúc.
+An administrator granted 20 minutes of access can create a permanent assignment at minute 5. The new assignment may not disappear automatically when the 20 minutes end.
 
-Điều tương tự có thể xảy ra với trust, credential hoặc tích hợp được tạo trong phiên, tùy nền tảng và quyền được cấp.
+The same can occur with trusts, credentials, or integrations created during the session, depending on the platform and granted permissions.
 
-Vì vậy, kế hoạch hậu kiểm cần so sánh những thay đổi phát sinh với nội dung phê duyệt. Không chỉ kiểm tra principal ban đầu đã mất role.
+Therefore, post-check plans must compare spawned changes against approved content. Do not only check that the original principal lost the role.
 
-### 12.3. Xác minh ở đích
+### 12.3. Verify at the Target
 
-Sau khi kết thúc, cần thử những đường truy cập phù hợp để xác nhận hiệu lực thực tế:
+After closure, test appropriate access paths to confirm actual enforcement:
 
-- Không xin được phiên mới ngoài điều kiện cho phép.
-- Credential cũ bị chặn theo cơ chế và thời điểm đã thiết kế.
-- Quyền nâng thêm không còn nếu không được phê duyệt giữ lại.
-- Job hoặc pipeline tuân theo hợp đồng vòng đời.
-- Không còn assignment tạm thời ngoài danh mục được chấp thuận.
+- New sessions cannot be requested outside allowed conditions.
+- Old credentials are blocked according to the designed mechanism and timing.
+- Elevated privileges no longer exist unless approved to persist.
+- Jobs or pipelines obey lifecycle contracts.
+- No temporary assignments remain outside the approved catalog.
 
-Việc revoke có thể bị ảnh hưởng bởi cache, thời gian lan truyền và kiểu credential. Phải ghi nhận hành vi đo được thay vì khẳng định hiệu lực tức thời cho mọi nền tảng.
+Revocation can be affected by caches, propagation delays, and credential types. Record measured behavior instead of asserting instant effectiveness for every platform.
 
-## 13. Quản trị bằng mã và danh tính tự động
+## 13. Policy-as-Code and Automated Identities
 
-Chính sách tổ chức thường được quản lý qua repository và pipeline. Cách này hỗ trợ review và lưu lịch sử, nhưng không tự bảo đảm least privilege.
+Organization policies are often managed via repositories and pipelines. This supports code review and history, but does not automatically guarantee least privilege.
 
-### 13.1. Cả pipeline là một đường đặc quyền
+### 13.1. The Pipeline Itself Is a Privileged Path
 
-Cần kiểm soát:
+Control:
 
-- Quyền sửa mã và cấu hình workflow.
-- Quyền phê duyệt và chạy bản thay đổi.
-- Điều kiện mà workload được nhận credential.
-- Organization hoặc tenant đích.
-- Quyền của principal thực thi.
-- Những trường đầu vào có thể làm thay đổi scope.
-- Log của lần chạy và artifact phê duyệt.
+- Permissions to modify code and workflow definitions.
+- Permissions to approve and run changes.
+- Conditions under which workloads receive credentials.
+- Target organization or tenant.
+- Permissions of the execution principal.
+- Input fields that can alter scope.
+- Run logs and approval artifacts.
 
-Nếu bất kỳ nhánh mã nào cũng có thể nhận danh tính quản trị cấp tổ chức, một bước phê duyệt ở giao diện có thể không đủ giữ ranh giới.
+If any code branch can obtain an organization-level administrative identity, a UI approval button may not hold the boundary.
 
-### 13.2. Không dùng một danh tính cho mọi môi trường
+### 13.2. Do Not Use One Identity for All Environments
 
-Nếu một pipeline thử nghiệm dùng cùng danh tính có quyền thay policy production, sự cố ở workflow thử nghiệm có thể mở đường sang production.
+If a test pipeline uses the same identity permitted to alter production policies, an issue in a test workflow can open a path to production.
 
-Nên phân tách danh tính và phạm vi theo nhiệm vụ khi mô hình nền tảng hỗ trợ. Quyền thay chính sách cấp tổ chức cần được giới hạn vào những workflow thực sự cần.
+Separate identities and scopes by task wherever the platform model supports it. Permission to modify organization-level policies should be restricted to workflows that genuinely require it.
 
-### 13.3. Credential ngắn hạn vẫn cần quyền hẹp
+### 13.3. Short-Lived Credentials Still Need Narrow Permissions
 
-Thay key dài hạn bằng credential ngắn hạn làm thay đổi cách quản lý vòng đời credential. Nó không tự làm giảm quyền của danh tính thực thi.
+Replacing long-lived keys with short-lived credentials changes how credential lifecycle is managed. It does not automatically reduce the execution identity's permissions.
 
-Cần đồng thời kiểm soát ai được nhận credential, có thể nhận cho principal nào và principal đó thực hiện được những thao tác gì.
+Simultaneously control who can obtain credentials, for which principals they can obtain them, and what actions those principals can perform.
 
-### 13.4. Tránh rollback ghi đè thay đổi hợp lệ khác
+### 13.4. Avoid Rollbacks That Overwrite Other Valid Changes
 
-Nếu phát hiện policy lỗi, không lấy một snapshot cũ rồi ghi đè toàn bộ mà không so sánh trạng thái hiện tại.
+If a faulty policy is found, do not grab an old snapshot and blindly overwrite everything without comparing current state.
 
-Một khôi phục phù hợp cần xác định thay đổi nào thuộc lần chạy, có thay đổi đồng thời nào khác và API hỗ trợ điều kiện phiên bản nào.
+A proper recovery identifies which changes belonged to the run, whether concurrent changes occurred, and which versioning controls the API supports.
 
-“Quay về baseline” là mục tiêu cần chứng minh, không phải giấy phép xóa mọi cấu hình mới xuất hiện sau baseline.
+"Revert to baseline" is a goal to prove, not a license to wipe out every valid configuration introduced since the baseline.
 
-## 14. Break-glass và khả năng phục hồi
+## 14. Break-Glass and Resilience
 
-Quyền cấp tổ chức có thể cần thiết để sửa chính hệ thống phân quyền hoặc danh tính. Vì vậy, đường khôi phục phải được thiết kế trước khi có sự cố.
+Organization-level privileges may be needed to repair the authorization or identity system itself. Therefore, recovery paths must be designed before an incident strikes.
 
-### 14.1. Những phụ thuộc cần xác định
+### 14.1. Dependencies to Identify
 
-- Nếu identity provider ngừng hoạt động thì ai có thể khôi phục?
-- Nếu broker JIT hoặc PIM có lỗi thì quy trình nào còn dùng được?
-- Nếu một policy chặn người vận hành thì principal khôi phục có bị chặn tương tự không?
-- Credential và phương tiện xác thực khẩn cấp được bảo quản ở đâu?
-- Ai có thẩm quyền kích hoạt khi một người phụ trách vắng mặt?
-- Có kênh liên hệ với nhà cung cấp và bằng chứng sở hữu cần thiết không?
+- If the identity provider goes down, who can recover?
+- If the JIT broker or PIM fails, which workflow remains usable?
+- If a policy blocks operators, is the recovery principal similarly blocked?
+- Where are emergency credentials and authentication factors stored?
+- Who has authority to activate when a primary custodian is unavailable?
+- Are provider support contacts and required ownership proof available?
 
-Không giả định một tài khoản mang tên emergency hoặc root sẽ vượt được mọi deny. Khả năng thực tế phải được xác minh theo nền tảng và chính sách đang áp dụng.
+Never assume an account named emergency or root bypasses every deny. Actual capability must be verified against the platform and active policies.
 
-### 14.2. Tránh khôi phục phụ thuộc hoàn toàn vào thành phần đang hỏng
+### 14.2. Avoid Recovery Depending Entirely on the Failing Component
 
-Ví dụ, nếu mọi phương tiện lấy credential khẩn cấp đều yêu cầu cùng identity provider đang ngừng hoạt động, đường khôi phục có thể không sử dụng được.
+For example, if every method to retrieve emergency credentials requires the exact identity provider that is down, the recovery path may be unusable.
 
-Cần cân bằng khả năng phục hồi với bảo vệ credential, giám sát việc sử dụng và trách nhiệm của người giữ quyền. Không chia sẻ credential khẩn cấp rộng rãi chỉ để tránh phụ thuộc cá nhân.
+Balance resilience with credential protection, usage monitoring, and custodian accountability. Do not distribute emergency credentials broadly just to avoid individual dependency.
 
-### 14.3. Diễn tập có phạm vi
+### 14.3. Scoped Drills
 
-Một cuộc diễn tập nên xác minh khả năng xác thực, thẩm quyền, truy cập đúng phạm vi và luồng thông báo mà không cần tạo thay đổi nguy hiểm trên production.
+A drill should verify authentication capability, authority, access to the right scope, and notification flows without making dangerous changes in production.
 
-Nếu diễn tập có tạo quyền hoặc ngoại lệ tạm thời, phải kiểm chứng việc thu hồi và lưu kết quả. Kết luận “đăng nhập được” chưa đủ chứng minh có thể phục hồi sự cố dự kiến.
+If the drill creates temporary permissions or exceptions, verify revocation and store the results. Concluding "able to sign in" is not enough to prove the planned incident can be recovered.
 
-## 15. Phát hiện và xử lý sử dụng bất thường
+## 15. Detecting and Responding to Anomalous Usage
 
-### 15.1. Những tín hiệu đáng quan tâm
+### 15.1. Signals Worth Monitoring
 
-Có thể xây dựng phát hiện cho:
+Detections can be built for:
 
-- Cấp quyền quản trị cấp cao cho principal mới.
-- Thêm thành viên vào nhóm được cấp quyền tổ chức.
-- Đổi identity provider hoặc điều kiện federation.
-- Sửa guardrail ngoài cửa sổ thay đổi.
-- Di chuyển đơn vị tài nguyên không khớp bản đã duyệt.
-- Thay cấu hình logging, retention hoặc destination.
-- Tạo credential hoặc trust mới trong phiên đặc quyền.
-- Kích hoạt quyền liên tục hoặc vượt nhiệm vụ thường gặp.
-- Hoạt động sau khi quyền được thông báo đã thu hồi.
-- Một người yêu cầu, phê duyệt và thực thi qua nhiều danh tính liên quan.
+- Granting high-level administrative permissions to a new principal.
+- Adding members to groups granted organization permissions.
+- Changing identity providers or federation conditions.
+- Modifying guardrails outside change windows.
+- Moving resource units inconsistent with approved plans.
+- Altering logging, retention, or destination settings.
+- Creating new credentials or trusts during a privileged session.
+- Repeated activations or usage beyond routine tasks.
+- Activity occurring after permissions were reported as revoked.
+- One person requesting, approving, and executing across multiple linked identities.
 
-Mỗi tín hiệu cần được đối chiếu với danh tính, phạm vi và dữ liệu thay đổi. Một rollout được duyệt có thể tạo nhiều sự kiện; không chỉ dựa vào số lượng để kết luận.
+Each signal must be correlated with identity, scope, and change data. An approved rollout can generate many events; do not rely solely on volume to draw conclusions.
 
-### 15.2. Ưu tiên theo khả năng thay đổi miền tin cậy
+### 15.2. Prioritize by Trust-Domain Impact
 
-Một thao tác đọc cấu trúc có thể là hoạt động kiểm kê. Một thay đổi nguồn federation hoặc cấp role ở tầng cao có thể tạo đường tiếp cận mới.
+Reading hierarchy structure may be inventory activity. Modifying a federation source or granting a high-level role can open a new access path.
 
-Khi ưu tiên điều tra, cần xét principal mới có thể làm gì tiếp theo và những ranh giới nào đã thay đổi, không chỉ mức độ hiếm của API.
+When prioritizing investigations, examine what the new principal can do next and which boundaries changed, not just how rare the API call is.
 
-### 15.3. Khi nghi ngờ danh tính quản trị bị xâm nhập
+### 15.3. When Compromised Admin Identity Is Suspected
 
-Các bước điều tra có thể gồm:
+Investigation steps may include:
 
-1. Xác minh principal gốc, phiên và đường nhận quyền.
-2. Ngăn nhận quyền mới bằng cơ chế phù hợp.
-3. Xác định token hoặc phiên đang tồn tại.
-4. Bảo quản log và trạng thái liên quan.
-5. Rà soát assignment, group, trust và credential phát sinh.
-6. Kiểm tra cấu trúc, guardrail và logging đã bị sửa.
-7. Đánh giá tác động tới những đơn vị phía dưới.
-8. Khôi phục theo phạm vi đã xác định và xác minh kết quả.
+1. Verify original principal, session, and path used to obtain access.
+2. Block new privilege acquisition via appropriate mechanisms.
+3. Identify existing tokens or sessions.
+4. Preserve relevant logs and state.
+5. Review spawned assignments, groups, trusts, and credentials.
+6. Check modified hierarchy, guardrails, and logging.
+7. Assess impact on downstream units.
+8. Recover within the identified scope and verify outcomes.
 
-Containment phải cân nhắc đường khôi phục còn lại. Vô hiệu hóa đồng loạt mọi principal quản trị mà không xác định ai còn quyền sửa hệ thống có thể làm khó việc ứng phó.
+Containment must account for remaining recovery paths. Disabling every administrative principal en masse without knowing who still has permission to fix the system can hinder response.
 
-Kết thúc credential ban đầu chưa đủ nếu một đường truy cập khác đã được tạo thành công.
+Terminating the initial credential is insufficient if another access path was successfully created.
 
-## 16. Kiểm chứng mô hình PAM cấp tổ chức
+## 16. Verifying Organization-Level PAM Controls
 
-Những kiểm chứng sau nên thực hiện với môi trường và đối tượng thử nghiệm được phép.
+The following checks should be conducted in authorized test environments and objects.
 
-| Nội dung | Tình huống | Bằng chứng cần có |
+| Topic | Scenario | Required Evidence |
 |---|---|---|
-| Định danh đích | Chọn sai organization hoặc tenant | Workflow từ chối trước khi áp dụng |
-| Phạm vi quyền | Người chỉ được quản lý một nhánh thao tác ngoài nhánh | Bị chặn tại nơi thực thi |
-| Tách nhiệm vụ | Người yêu cầu tự sửa nội dung sau phê duyệt | Phê duyệt cũ không còn dùng cho nội dung mới |
-| Membership | Thêm người vào nhóm quản trị | Có audit, phê duyệt và đánh giá quyền thực tế |
-| JIT | Gọi trước, trong và sau cửa sổ được cấp | Hành vi khớp chính sách thời gian |
-| Quyền phát sinh | Tạo assignment tạm thời trong phiên | Hậu kiểm phát hiện và xử lý đúng hợp đồng |
-| Kế thừa | Di chuyển đơn vị thử nghiệm giữa hai nhánh | So sánh được chính sách hiệu lực trước và sau |
-| Đồng thời | Baseline đổi sau phê duyệt | Không ghi đè mù cấu hình mới |
-| Automation | Thay scope bằng input pipeline | Không thể mở rộng ngoài bản đã duyệt |
-| Logging | Thử thay đường log bằng principal bị giới hạn | Bị chặn hoặc có kiểm soát đúng thiết kế |
-| Thu hồi | Credential còn tồn tại sau khi bỏ activation | Đo được hiệu lực thực tế ở đích |
-| Phục hồi | Thành phần danh tính chính không khả dụng | Đường khôi phục đúng phạm vi vẫn dùng được |
+| Target identity | Wrong organization or tenant selected | Workflow rejects before applying |
+| Permission scope | User permitted only one branch acts outside it | Blocked at enforcement point |
+| Separation of duties | Requester alters content after approval | Old approval no longer valid for new content |
+| Membership | Adding user to admin group | Audited, approved, and evaluated for effective access |
+| JIT | Calls before, during, and after granted window | Behavior matches time policy |
+| Spawned permissions | Creating temporary assignment during session | Post-check detects and handles per contract |
+| Inheritance | Moving test unit between two branches | Before and after effective policies compared |
+| Concurrency | Baseline changes after approval | Does not blindly overwrite newer configuration |
+| Automation | Altering scope via pipeline input | Cannot expand beyond approved plan |
+| Logging | Attempting to alter log path with limited principal | Blocked or controlled as designed |
+| Revocation | Credentials still exist after removing activation | Actual enforcement measured at target |
+| Recovery | Primary identity component unavailable | Scoped recovery path remains usable |
 
-Không cần kiểm thử bằng cách khóa toàn bộ tổ chức thật. Mục tiêu là chọn tình huống đại diện có tác động thấp nhưng đủ chứng minh ranh giới.
+Testing does not require locking out the entire real organization. The goal is choosing low-impact representative scenarios that sufficiently prove boundaries.
 
-Khi báo cáo kết quả, cần nêu đối tượng, loại credential, thời điểm và nguồn bằng chứng. Một nhãn PASS không mô tả được mức độ bao phủ.
+When reporting results, specify target objects, credential types, timestamps, and evidence sources. A PASS label alone does not describe coverage.
 
-## 17. Bài tập phân tích
+## 17. Analysis Exercise
 
-Một công ty dùng nhóm `Cloud-Org-Admins` để cấp quyền quản trị cấp cao. Các thành viên làm việc qua SSO và phải kích hoạt quyền trong 30 phút.
+A company uses the `Cloud-Org-Admins` group to grant high-level administrative permissions. Members sign in via SSO and must activate permissions for 30 minutes.
 
-Nhóm vận hành cho rằng thiết kế đã an toàn vì quyền tự hết hạn. Tuy nhiên:
+The operations team believes the design is secure because permissions expire automatically. However:
 
-- Trưởng nhóm hỗ trợ có thể tự thêm thành viên vào nhóm đủ điều kiện.
-- Pipeline thử nghiệm có thể chạy bằng cùng danh tính thực thi thay đổi cấp tổ chức.
-- Người đang có quyền có thể tạo một assignment thường trực cho principal khác.
-- Hệ thống chỉ lưu log đăng nhập và ảnh chụp phiên trình duyệt.
-- Chưa có kiểm chứng token và job sau khi activation hết hạn.
-- Kế hoạch phục hồi yêu cầu đăng nhập qua chính SSO đang cần được khôi phục.
+- The support team lead can add members to the eligible group themselves.
+- A test pipeline can run under the same identity that applies organization-level changes.
+- An active operator can create a permanent assignment for another principal.
+- The system stores only sign-in logs and browser session screenshots.
+- Tokens and jobs have not been verified after activation expiration.
+- The recovery plan requires signing in through the very SSO system that needs recovery.
 
-Hãy trả lời:
+Answer:
 
-1. Những đường tới đặc quyền nào chưa được quản lý đầy đủ?
-2. Thời hạn 30 phút đang kiểm soát phần nào và bỏ sót phần nào?
-3. Cần tách nhiệm vụ ở những hệ thống nào?
-4. Bằng chứng nào còn thiếu để biết đã thay đổi gì?
-5. Làm thế nào xác nhận kết thúc quyền thực sự?
-6. Đường khôi phục có phụ thuộc vòng tròn không?
+1. Which paths to privilege are not adequately managed?
+2. What does the 30-minute limit control, and what does it miss?
+3. Across which systems is separation of duties needed?
+4. What evidence is missing to know what actually changed?
+5. How can actual access termination be confirmed?
+6. Does the recovery path have a circular dependency?
 
-### Hướng phân tích
+### Analysis Guide
 
-Nhóm quản lý membership và pipeline đều là đường tới quyền cấp tổ chức. Chúng cần được kiểm kê và ràng buộc theo nhiệm vụ, không chỉ xem danh sách role đang active.
+Group membership management and pipelines are both paths to organization-level privileges. They must be inventoried and constrained by task, rather than looking only at the active role list.
 
-Thời hạn activation không tự xử lý assignment mới, credential khác, policy đã sửa hoặc job đã khởi tạo. Cần phân biệt vòng đời quyền ban đầu với những khả năng và trạng thái mà quyền đó đã tạo.
+Activation expiration does not automatically handle new assignments, other credentials, modified policies, or initiated jobs. Distinguish the initial permission's lifecycle from capabilities and states it created.
 
-Tách nhiệm vụ phải xét việc quản lý nhóm đủ điều kiện, approver, broker và mã pipeline. Chỉ tách nút “request” với nút “approve” không đủ nếu cùng một người sửa được toàn bộ cấu hình nền.
+Separation of duties must cover management of eligible groups, approvers, brokers, and pipeline code. Separating only the "request" and "approve" buttons is insufficient if one person can modify the entire underlying configuration.
 
-Log đăng nhập và ghi hình không thay thế control-plane audit. Cần sự kiện API, danh tính gốc, principal hiệu lực, đối tượng, trạng thái trước–sau và bản thay đổi đã được duyệt.
+Sign-in logs and session recordings do not replace control-plane audit. You need API events, original identities, effective principals, targets, before–after state, and approved changes.
 
-Kết thúc quyền cần được kiểm chứng bằng hành vi tại hệ thống đích và rà soát quyền phát sinh. Nếu chỉ ghi “activation expired”, chưa thể kết luận mọi đường truy cập đều đã bị chặn.
+Access termination must be verified via behavior at the target system and review of spawned permissions. Recording only "activation expired" cannot prove all access paths are blocked.
 
-Đường khôi phục đang phụ thuộc vào thành phần cần sửa. Cần thiết kế một phương án được bảo vệ và diễn tập, phù hợp cơ chế thực tế của nhà cung cấp và tổ chức.
+The recovery path depends on the component that needs repair. Design a protected and rehearsed plan aligned with actual provider and organizational mechanisms.
 
-## 18. Những điểm cần nhớ
+## 18. Key Points to Remember
 
-Cloud organization administrator là chức năng quản trị có thể tác động tới cấu trúc, quyền truy cập và các cơ chế kiểm soát của nhiều môi trường.
+Cloud organization administrator is an administrative function capable of impacting the structure, access permissions, and controls of many environments.
 
-Cần xác định chính xác organization hoặc tenant, role, phạm vi và đường nhận quyền. Không đồng nhất management account, Global Administrator, Organization Administrator, tài khoản root và quyền dữ liệu.
+Precisely identify the organization or tenant, role, scope, and paths to privilege. Do not equate management account, Global Administrator, Organization Administrator, root account, and data permissions.
 
-Một mô hình PAM phù hợp kết hợp kiểm kê đường đặc quyền, chia quyền theo nhiệm vụ, kích hoạt có thời hạn, thực thi phạm vi, tách nhiệm vụ và bằng chứng control plane.
+An appropriate PAM model combines inventorying privileged paths, scoping permissions by task, time-bound activation, scope enforcement, separation of duties, and control-plane evidence.
 
-Với thay đổi cấp tổ chức, hoàn thành không chỉ là API trả về thành công. Cần đọc lại trạng thái, kiểm chứng ảnh hưởng kế thừa, kết thúc quyền và xác nhận không để lại đường đặc quyền ngoài phê duyệt.
+For organization-level changes, completion is not merely an API returning success. Read back state, verify inheritance effects, terminate access, and confirm no unapproved privileged paths remain.

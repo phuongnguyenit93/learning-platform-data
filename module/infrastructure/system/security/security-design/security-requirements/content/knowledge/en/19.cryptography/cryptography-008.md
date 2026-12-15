@@ -1,141 +1,141 @@
-# Key derivation
+# Key Derivation
 
-## 1. Dẫn xuất khóa cần giải quyết vấn đề nào?
+## 1. What Problem Does Key Derivation Need to Solve?
 
-Một ứng dụng có thể cần tạo khóa mã hóa từ mật khẩu người dùng, hoặc tạo nhiều khóa có mục đích khác nhau từ một bí mật gốc được quản lý. Hai tình huống đều được gọi là **key derivation**, nhưng có nguồn đầu vào và yêu cầu bảo mật khác nhau.
+An application may need to generate an encryption key from a user's password, or derive multiple keys with different purposes from a managed root secret. Both scenarios are called **key derivation**, yet they have different input sources and security requirements.
 
-**Key Derivation Function**, viết tắt là **KDF**, là cơ chế tạo vật liệu khóa từ bí mật đầu vào cùng những tham số được xác định. Đầu ra phải phù hợp với cách sử dụng dự kiến, còn toàn bộ quá trình phải giữ đúng các giả định về entropy, ngữ cảnh và vòng đời bí mật.
+A **Key Derivation Function**, abbreviated **KDF**, is a mechanism that generates key material from an input secret along with specified parameters. Outputs must fit the intended usage, while the entire process must preserve assumptions about entropy, context, and secret lifecycle.
 
-Trong thiết kế yêu cầu bảo mật, câu “hash mật khẩu để lấy khóa” hoặc “dùng HKDF” chưa đủ. Cần trả lời:
+In security requirements design, saying "hash the password to get a key" or "use HKDF" is insufficient. One must answer:
 
-1. Bí mật đầu vào được tạo thế nào và bên tấn công có thể đoán nó đến mức nào?
-2. Mục tiêu là làm tốn chi phí đoán mật khẩu hay tách khóa từ một nguồn bí mật mạnh?
-3. Salt, tham số chi phí và ngữ cảnh có ý nghĩa gì trong profile đã chọn?
-4. Khóa đầu ra được dùng cho đúng một vai trò hay bị dùng lại cho nhiều mục đích?
-5. Những dữ liệu nào phải giữ để dẫn xuất lại và phục hồi dữ liệu?
-6. Nếu bí mật gốc bị lộ, đổi mật khẩu hoặc thay profile, hệ thống chuyển đổi ra sao?
+1. How is the input secret generated, and to what extent can an attacker guess it?
+2. Is the goal to make password guessing expensive or to separate keys from a strong secret source?
+3. What meaning do salt, cost parameters, and context carry in the chosen profile?
+4. Is the output key used for exactly one role or reused across multiple purposes?
+5. Which data must be retained to re-derive and recover data?
+6. If the root secret is exposed, the password changes, or the profile changes, how does the system transition?
 
-Kết quả cần đạt là một hợp đồng có thể triển khai và kiểm chứng, không chỉ một lời gọi thư viện cho ra một mảng byte đủ dài.
+The target result is an implementable and verifiable contract, not just a library call yielding a byte array of sufficient length.
 
-## 2. Hai nhóm KDF phải được phân biệt
+## 2. Two KDF Groups That Must Be Distinguished
 
-| Nguồn đầu vào | Vấn đề chính | Hướng thiết kế |
+| Input source | Main problem | Design direction |
 | --- | --- | --- |
-| Mật khẩu do con người chọn | Đầu vào có thể thuộc một tập dễ đoán, bị thử offline | Password-based KDF có salt và chi phí phù hợp |
-| Bí mật ngẫu nhiên có entropy cao | Cần chuẩn hóa hoặc tách vật liệu cho các mục đích | KDF theo giao thức/profile như HKDF |
-| Bí mật được thiết lập qua giao thức trao đổi khóa | Cần chuyển bí mật chung thành khóa sử dụng được và gắn với ngữ cảnh | Dùng KDF đúng đặc tả giao thức đã chọn |
-| Giá trị công khai như email, user ID hoặc timestamp | Không có bí mật đầu vào để bảo vệ | Không thể biến thành khóa bí mật chỉ bằng một KDF công khai |
+| Human-chosen password | Input may belong to a guessable set tested offline | Password-based KDF with appropriate salt and cost |
+| High-entropy random secret | Need to normalize or split material across purposes | Protocol/profile-based KDF such as HKDF |
+| Secret established via key exchange protocol | Need to turn shared secret into usable keys bound to context | Use KDF matching the exact chosen protocol spec |
+| Public values like email, user ID, or timestamp | No input secret to protect | Cannot turn into a secret key merely with a public KDF |
 
-Một chuỗi dài không nhất thiết có entropy cao. Base64 của một mật khẩu ngắn vẫn mang giới hạn của mật khẩu đó. Một UUID hoặc định danh do hệ thống cấp cũng không được tự mặc định là nguồn khóa có thuộc tính mật mã phù hợp.
+A long string does not necessarily have high entropy. Base64 of a short password still carries that password's limits. A UUID or system-issued identifier must also not be assumed by default to be a key source with suitable cryptographic properties.
 
-### Độ dài đầu ra không phải entropy của đầu vào
+### Output Length Is Not Input Entropy
 
-Nếu người dùng chọn mật khẩu từ một tập nhỏ, việc tạo ra 32 byte không làm bên tấn công phải thử mọi khả năng của một khóa ngẫu nhiên 256 bit. Họ có thể thử các mật khẩu ứng viên rồi chạy cùng quy trình dẫn xuất.
+If a user picks a password from a small set, producing 32 bytes does not force an attacker to search all possibilities of a random 256-bit key. They can try candidate passwords and run the exact same derivation procedure.
 
-Tương tự, kéo dài khóa gốc yếu thành nhiều khóa dài không tạo ra bí mật mới độc lập với nguồn ban đầu. Yêu cầu về nguồn entropy phải được đặt trước yêu cầu về độ dài đầu ra.
+Similarly, stretching a weak root key into multiple long keys does not create new secrets independent of the original source. Input entropy requirements must be placed ahead of output length requirements.
 
-## 3. Mô hình đe dọa tối thiểu
+## 3. Minimal Threat Model
 
-Giả sử ứng dụng lưu một kho tài liệu được mở bằng mật khẩu và có một dịch vụ khác tách khóa theo mục đích từ root secret. Nhóm thiết kế nên phân tích ít nhất:
+Suppose an application stores a password-unlocked document vault and another service derives purpose-specific keys from a root secret. The design team should analyze at least:
 
-| Năng lực giả định của bên tấn công | Câu hỏi cần trả lời |
+| Assumed attacker capability | Question to answer |
 | --- | --- |
-| Lấy được ciphertext cùng salt và metadata | Chi phí đoán mật khẩu offline là bao nhiêu trong mô hình đã đánh giá? |
-| Sửa metadata KDF | Có thể ép dùng profile yếu hơn hoặc gây tiêu thụ tài nguyên quá mức không? |
-| Lấy được một khóa con | Nó có bị dùng lại cho chức năng khác hoặc cho phép mở rộng phạm vi không? |
-| Lấy được root secret | Phạm vi khóa có thể dẫn xuất và dữ liệu bị ảnh hưởng là gì? |
-| Biết hoặc chọn tenant ID/context | Giá trị công khai có thể làm thay quyết định quyền sử dụng khóa không? |
-| Giữ một bản dữ liệu cũ | Profile và bí mật nào còn cho phép khôi phục nó? |
-| Gây nhiều request dẫn xuất đồng thời | Bộ nhớ, CPU và hàng đợi có bị vượt ngân sách không? |
+| Obtains ciphertext with salt and metadata | What is the offline password guessing cost under the evaluated model? |
+| Alters KDF metadata | Can they force a weaker profile or trigger excessive resource consumption? |
+| Obtains a child key | Can it be reused for another function or allow scope expansion? |
+| Obtains the root secret | What is the scope of derivable keys and affected data? |
+| Knows or chooses tenant ID/context | Can public values alter key usage authorization decisions? |
+| Holds an old data copy | Which profiles and secrets still permit recovering it? |
+| Triggers many concurrent derivation requests | Are memory, CPU, and queues pushed over budget? |
 
-Không chỉ mô tả “KDF chống brute force”. Với một nguồn mật khẩu, điều cần đo là chi phí mỗi lần thử và giới hạn thực tế của mật khẩu. Với một nguồn mạnh, điều cần kiểm tra có thể chủ yếu là tách ngữ cảnh, quản lý root và độ đúng của implementation.
+Do not merely describe "KDF resists brute force." For a password source, what needs measuring is cost per attempt and practical password limits. For a strong source, what needs verifying may primarily be context separation, root management, and implementation correctness.
 
-## 4. Password-based KDF: tăng chi phí đoán, không xóa được rủi ro đoán
+## 4. Password-Based KDF: Increasing Guessing Cost Without Eliminating Guessing Risk
 
-Một password-based KDF nhận mật khẩu và các tham số để tạo giá trị dẫn xuất. Profile phải chọn cơ chế phù hợp, thay vì dùng một phép hash nhanh đơn lẻ hoặc tự lặp hash theo công thức riêng.
+A password-based KDF takes a password and parameters to produce a derived value. Profiles must choose a suitable mechanism rather than using a single fast hash or iterating hashes under a custom formula.
 
-PBKDF2 mô hình hóa mật khẩu, salt, iteration count, PRF và độ dài đầu ra; các tham số này được trình bày tại [RFC 8018, mục 5.2](https://www.rfc-editor.org/rfc/rfc8018#section-5.2). Nếu chọn PBKDF2, PRF và tham số phải được chỉ rõ, không phụ thuộc một giá trị mặc định không ai kiểm soát.
+PBKDF2 models password, salt, iteration count, PRF, and output length; these parameters are presented in [RFC 8018, section 5.2](https://www.rfc-editor.org/rfc/rfc8018#section-5.2). If PBKDF2 is chosen, PRF and parameters must be explicitly specified rather than relying on an unmonitored default.
 
-Argon2 là một họ hàm memory-hard. Với một profile dùng Argon2id, cần xác định biến thể, phiên bản, ngân sách bộ nhớ, số pass, mức song song và độ dài đầu ra. [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106) mô tả các tham số và test vector của họ hàm này.
+Argon2 is a memory-hard function family. For a profile using Argon2id, variant, version, memory budget, pass count, parallelism, and output length must be specified. [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106) describes the parameters and test vectors for this function family.
 
-Không nên chọn một hàm chỉ vì nó có trong runtime đang dùng. Cũng không chọn chi phí thật thấp chỉ để một endpoint chạy nhanh trong thử nghiệm đơn người dùng.
+Do not pick a function solely because it exists in the current runtime. Nor pick an ultra-low cost merely so an endpoint runs quickly during single-user testing.
 
-### Profile phải được hiệu chỉnh trên môi trường thật
+### Profiles Must Be Calibrated on the Real Environment
 
-[OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) nhấn mạnh việc cân bằng work factor với năng lực hệ thống và đánh giá chi phí trên hạ tầng phù hợp. Các khuyến nghị tham số có thể thay đổi; dự án cần quản lý profile và chu kỳ đánh giá thay vì chép một con số cũ thành cam kết vô thời hạn.
+[OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) emphasizes balancing work factors with system capacity and evaluating costs on appropriate infrastructure. Parameter recommendations can change; projects must manage profiles and review cycles rather than copying an old number as an indefinite commitment.
 
-Trong thiết kế dự án, việc hiệu chỉnh nên nêu:
+In project design, calibration should state:
 
-- Tập thiết bị hoặc máy chủ phải hỗ trợ.
-- Độ trễ mục tiêu của tác vụ hợp lệ.
-- Ngân sách bộ nhớ và CPU cho mỗi tác vụ.
-- Số tác vụ đồng thời và hành vi khi hàng đợi đầy.
-- Giới hạn request và biện pháp chống lạm dụng trực tuyến.
-- Người chịu trách nhiệm đánh giá lại khi hạ tầng hoặc threat model đổi.
+- The set of devices or servers that must be supported.
+- Target latency for legitimate operations.
+- Memory and CPU budget per operation.
+- Concurrent operation count and behavior when queues are full.
+- Request limits and online anti-abuse measures.
+- Who is responsible for re-evaluating when infrastructure or threat models change.
 
-Không có một bộ tham số tối ưu cho mọi server, điện thoại và client trong trình duyệt. Một profile chỉ được chấp nhận khi đáp ứng cả mức bảo vệ đã chọn và điều kiện vận hành cụ thể.
+There is no single optimal parameter set for every server, mobile phone, and in-browser client. A profile is accepted only when it satisfies both the chosen protection level and concrete operational conditions.
 
-### Offline và online là hai tình huống khác nhau
+### Offline and Online Are Two Different Scenarios
 
-Rate limiting endpoint giúp giảm một số cách thử trực tuyến. Nó không giới hạn máy tính của người đã lấy được bản mã và metadata rồi thử mật khẩu offline.
+Endpoint rate limiting helps reduce certain online attempts. It does not limit the hardware of someone who already obtained ciphertext and metadata and tests passwords offline.
 
-Nếu định dạng mã hóa có cơ chế xác minh kết quả, bên thử có thể dùng cơ chế đó để biết một mật khẩu ứng viên có phù hợp hay không. KDF làm tăng chi phí của quá trình thử, nhưng không làm một mật khẩu dễ đoán tự trở thành an toàn.
+If the encrypted format has a result-verification mechanism, an attacker can use that mechanism to tell whether a candidate password matches. KDFs increase the cost of that testing process, yet do not automatically make an easily guessed password secure.
 
-Nếu hệ thống thêm một bí mật server riêng vào thiết kế, cần mô tả tác động của bí mật đó lên quyền truy cập, backup, phục hồi và sự cố. Không gọi nó là salt rồi giả định thuộc tính giống salt công khai.
+If the system adds a separate server secret to the design, describe that secret's impact on access control, backups, recovery, and incidents. Do not call it a salt and assume properties identical to a public salt.
 
-## 5. Salt, context và nonce không có cùng vai trò
+## 5. Salt, Context, and Nonce Do Not Share the Same Role
 
-| Giá trị | Vai trò trong thiết kế | Điều không nên nhầm |
+| Value | Role in design | What should not be confused |
 | --- | --- | --- |
-| Password | Bí mật có thể cần làm chậm việc đoán | Không phải khóa ngẫu nhiên chỉ vì đã encode |
-| Root secret hoặc IKM | Nguồn bí mật cho một KDF theo profile | Không được thay bằng định danh công khai |
-| Salt của password-based KDF | Phân tách các lần dẫn xuất, chống tái sử dụng phép tính giữa những bản có salt khác | Không phải bí mật thay cho mật khẩu |
-| Salt trong HKDF | Đầu vào của bước Extract theo đặc tả/profile | Không áp nguyên mọi quy tắc password salt cho mọi giao thức HKDF |
-| Context hoặc info | Gắn khóa với mục đích và ngữ cảnh | Không tự tạo quyền truy cập hoặc entropy bí mật |
-| Nonce/IV của mã hóa | Tham số của cơ chế mã hóa sử dụng khóa | Salt KDF không tự đáp ứng quy tắc nonce của cipher |
-| Bí mật bổ sung của server | Một thành phần bí mật riêng nếu thiết kế có dùng | Không được lưu và quản lý như metadata công khai |
+| Password | Secret that may need guessing slowdown | Not a random key merely because it was encoded |
+| Root secret or IKM | Secret source for a profile-based KDF | Must not be replaced by a public identifier |
+| Password-based KDF salt | Separates derivations, preventing computation reuse across differently salted records | Not a secret replacing the password |
+| Salt in HKDF | Input to the Extract step per spec/profile | Do not apply all password-salt rules verbatim to every HKDF protocol |
+| Context or info | Binds key to purpose and context | Does not create access permissions or secret entropy on its own |
+| Encryption nonce/IV | Parameter of the encryption mechanism using the key | KDF salt does not automatically satisfy cipher nonce rules |
+| Additional server secret | Separate secret component if the design uses one | Must not be stored and managed like public metadata |
 
-Đối với profile password-based của dự án, nên xác định cách tạo salt bằng nguồn ngẫu nhiên mật mã phù hợp, độ dài và phạm vi tạo mới. Salt thường cần được lưu cùng metadata để có thể tái tạo khóa; việc nó không cần giữ bí mật không làm tính toàn vẹn của metadata trở nên không quan trọng.
+For the project's password-based profile, specify how salts are generated using a suitable cryptographic random source, their length, and regeneration scope. Salts usually must be stored alongside metadata so keys can be re-derived; not needing to be secret does not make metadata integrity unimportant.
 
-Không dùng cùng một salt cố định cho mọi kho người dùng chỉ để đơn giản hóa database. Không dùng user ID làm một giá trị thay thế ngẫu nhiên mà không có cơ sở của profile. Khi tạo một đối tượng mã hóa độc lập mới, quy tắc tạo salt phải được thực thi theo hợp đồng đã chọn.
+Do not use the same fixed salt across the entire user store just to simplify the database. Do not use user ID as a random substitute without profile basis. When creating a new independent encrypted object, salt generation rules must be enforced per the chosen contract.
 
-Trong một giao thức đã quy định salt HKDF cụ thể hoặc cách xử lý khi không có salt, implementation phải theo giao thức đó. Không tự sửa tham số trên một phía rồi mong các bên vẫn dẫn xuất cùng kết quả.
+In a protocol specifying a concrete HKDF salt or handling when salt is absent, implementations must follow that protocol. Do not alter parameters on one side and expect both parties to derive identical outputs.
 
-## 6. HKDF và giới hạn của nó
+## 6. HKDF and Its Limits
 
-HKDF có hai bước Extract và Expand. Extract tạo PRK từ IKM cùng salt; Expand tạo vật liệu đầu ra theo PRK, info và độ dài. `info` hỗ trợ ràng buộc ngữ cảnh. HKDF không được thiết kế để làm chậm việc đoán mật khẩu; nó không tăng entropy vốn có của đầu vào. [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) mô tả rõ sự khác biệt này.
+HKDF has two steps: Extract and Expand. Extract produces a PRK from IKM and salt; Expand produces output material based on PRK, info, and length. `info` supports context binding. HKDF is not designed to slow down password guessing; it does not increase the inherent entropy of its inputs. [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) clearly describes this distinction.
 
-Công thức khái niệm:
+Conceptual formulas:
 
 ```text
 PRK = HKDF-Extract(salt, IKM)
 OKM = HKDF-Expand(PRK, info, L)
 ```
 
-`L` là số byte của vật liệu đầu ra trong biểu diễn này. Với HKDF, đầu ra có giới hạn theo kích thước hash; profile phải kiểm tra giới hạn của cơ chế và thư viện, không chỉ kiểm tra `L > 0`.
+`L` is the byte count of output material in this representation. With HKDF, output is bounded by hash size; profiles must enforce mechanism and library limits, not merely check `L > 0`.
 
-Không thay password-based KDF bằng HKDF chỉ vì HKDF tạo được khóa đúng kích thước. Nếu thiết kế bắt đầu từ mật khẩu, có thể cần một bước password-based được kiểm soát trước khi tiếp tục tách các khóa theo mục đích, nhưng toàn bộ composition phải thuộc một profile được xác định.
+Do not replace a password-based KDF with HKDF merely because HKDF produces keys of the right size. If a design starts from a password, a controlled password-based step may be required before splitting keys by purpose, and the entire composition must belong to a defined profile.
 
-Đối với bí mật từ trao đổi khóa, KDF cũng không tự xác thực peer hoặc sửa một giao thức trao đổi không an toàn. Những kiểm tra về khóa công khai và danh tính phải thuộc giao thức cùng thư viện đã chọn.
+For secrets from key exchange, a KDF also does not authenticate peers or fix an insecure exchange protocol on its own. Public key and identity checks must belong to the chosen protocol and library.
 
-## 7. Domain separation: tách khóa theo mục đích rõ ràng
+## 7. Domain Separation: Splitting Keys by Clear Purpose
 
-Giả sử dịch vụ cần một khóa bảo vệ nội dung và một khóa khác cho một chức năng MAC độc lập. Không nên dùng trực tiếp cùng một mảng byte cho cả hai chỉ vì cùng có độ dài chấp nhận được.
+Suppose a service needs one key to protect content and another key for an independent MAC function. The exact same byte array should not be used directly for both merely because both accept that length.
 
-Một lịch dẫn xuất minh họa có thể là:
+An illustrative derivation schedule might be:
 
 ```text
-Root secret được quản lý
-    → bước dẫn xuất được profile cho phép
+Managed root secret
+    → profile-permitted derivation step
         ├── context: document-encryption / suite-A / version-1
         └── context: event-authentication / suite-B / version-1
 ```
 
-Đây là ví dụ phân tách mục đích, không phải yêu cầu phải tự ghép mã hóa với MAC thay cho một primitive AEAD phù hợp. Những khóa nào thực sự cần tồn tại phải do kiến trúc quyết định.
+This is an example of purpose separation, not a requirement to stitch encryption and MAC yourself instead of using an appropriate AEAD primitive. Which keys actually need to exist must be decided by the architecture.
 
-### Context phải có cấu trúc không mơ hồ
+### Context Must Have an Unambiguous Structure
 
-Ví dụ một context logic:
+Example logical context:
 
 ```text
 encode_fields(
@@ -148,55 +148,55 @@ encode_fields(
 )
 ```
 
-`encode_fields` biểu thị một cách mã hóa trường đã được định nghĩa và quản lý phiên bản. Nó không phải lời khuyên nối các chuỗi tùy ý bằng một ký tự phân cách.
+`encode_fields` represents a defined and version-managed field encoding method. It is not advice to concatenate strings arbitrarily with a delimiter character.
 
-Yêu cầu cần xác định:
+Requirements must specify:
 
-- Tên và thứ tự trường hoặc một định dạng chuẩn hóa tương ứng.
-- Đơn vị, kiểu và giới hạn độ dài của từng trường.
-- Cách xử lý trường vắng mặt so với trường rỗng.
-- Cách biểu diễn chuỗi và số.
-- Những trường nào có nguồn gốc từ trạng thái có thẩm quyền.
-- Cách thay đổi version mà không vô tình tái sử dụng cùng ngữ cảnh cho mục đích khác.
+- Field names and order or a corresponding canonicalization format.
+- Units, types, and length limits of each field.
+- Handling of absent fields versus empty fields.
+- How strings and numbers are represented.
+- Which fields originate from authoritative state.
+- How versions change without accidentally reusing the same context for another purpose.
 
-Đừng dựa vào việc “hai JSON trông giống nhau” nếu cách serialization không được cố định cho thao tác mật mã. Thứ tự, encoding và quy tắc chuẩn hóa phải tạo ra cùng byte ở các implementation cần tương tác.
+Do not rely on "two JSON objects looking alike" if serialization is not fixed for cryptographic operations. Ordering, encoding, and normalization rules must yield identical bytes across interoperating implementations.
 
-### Đổi độ dài không phải một cơ chế tách mục đích độc lập
+### Changing Length Is Not an Independent Purpose-Separation Mechanism
 
-Với HKDF-Expand giữ cùng PRK và info, thay `L` có thể tạo các đầu ra có quan hệ tiền tố. Vì vậy, không nên lấy 16 byte cho mục đích A và 32 byte cho mục đích B với cùng mọi đầu vào rồi coi đó là hai miền độc lập.
+With HKDF-Expand keeping identical PRK and info, changing `L` can yield prefix-related outputs. Therefore, one should not take 16 bytes for purpose A and 32 bytes for purpose B with identical inputs and treat them as two independent domains.
 
-Đặc tả của dự án nên dùng nhãn mục đích khác nhau và đưa các thuộc tính cần thiết vào context theo lịch dẫn xuất đã chọn. Độ dài khóa là một tham số của profile, không thay thế nhãn sử dụng.
+Project specifications should use distinct purpose labels and include necessary attributes in context per the chosen derivation schedule. Key length is a profile parameter, not a replacement for usage labels.
 
-## 8. Khóa con không tự tạo ranh giới phân quyền
+## 8. Child Keys Do Not Automatically Create Authorization Boundaries
 
-Một hệ thống nhiều tenant có thể dẫn xuất khóa theo tenant ID. Điều đó không có nghĩa người biết tenant ID được phép yêu cầu khóa tương ứng.
+A multi-tenant system may derive keys by tenant ID. That does not mean anyone knowing a tenant ID is permitted to request the corresponding key.
 
-Luồng xử lý phải kiểm tra danh tính và quyền trên tài nguyên trước khi quyết định ngữ cảnh được phép. Không lấy một giá trị từ body request làm nguồn có thẩm quyền cho quyền sử dụng root secret.
+The processing flow must check identity and resource permissions before deciding which context is permitted. Do not take a value from the request body as an authoritative source for root-secret usage permissions.
 
-Ví dụ:
+Example:
 
 ```text
-Request của chủ thể A
-    → xác minh danh tính và quyền với tài nguyên
-    → xác định tenant từ trạng thái có thẩm quyền
-    → chọn profile và nguồn bí mật được phép
-    → tạo context đúng mục đích
-    → dẫn xuất và sử dụng khóa trong phạm vi tác vụ
+Request from principal A
+    → verify identity and resource permissions
+    → determine tenant from authoritative state
+    → select permitted profile and secret source
+    → construct exact-purpose context
+    → derive and use key within task scope
 ```
 
-### Root quyết định phạm vi ảnh hưởng
+### The Root Determines Blast Radius
 
-Nếu cùng một root có thể tạo khóa cho nhiều tenant, chiếm được root hoặc quyền sử dụng root quá rộng có thể ảnh hưởng nhiều tenant. Một nhãn tenant khác nhau hỗ trợ phân tách ngữ cảnh, nhưng không biến một root chung thành các bí mật gốc hoàn toàn độc lập.
+If the same root can generate keys for multiple tenants, compromising the root or overly broad root-usage permissions can affect multiple tenants. Distinct tenant labels aid context separation, yet do not turn a shared root into completely independent root secrets.
 
-Nếu yêu cầu cần thu hồi, xóa hoặc giao quyền quản lý riêng từng tenant, phải kiểm tra cây khóa có đáp ứng được mục tiêu đó hay không. Có thể cần những ranh giới vật liệu khóa hoặc chính sách sử dụng riêng thay vì chỉ thêm tenant ID vào context.
+If requirements call for per-tenant revocation, deletion, or delegated administration, verify whether the key tree satisfies that goal. Separate key material boundaries or usage policies may be needed instead of merely adding tenant ID to context.
 
-Tương tự, không dùng một khóa con vừa làm khóa mã hóa vừa làm root tự do cho các tác vụ khác. Vai trò và phạm vi dẫn xuất tiếp phải được định nghĩa, nếu kiến trúc thực sự cần một cây khóa nhiều cấp.
+Similarly, do not use a single child key as both an encryption key and an unconstrained root for other tasks. Roles and further derivation scopes must be defined if the architecture genuinely requires a multi-level key tree.
 
-## 9. Metadata dẫn xuất là một phần của định dạng dữ liệu
+## 9. Derivation Metadata Is Part of the Data Format
 
-Để đọc lại một đối tượng được bảo vệ bằng mật khẩu, ứng dụng có thể cần salt, profile ID và những tham số liên quan. Để dẫn xuất từ root được quản lý, nó có thể cần root version, context version cùng danh mục profile.
+To read back a password-protected object, the application may need salt, profile ID, and related parameters. To derive from a managed root, it may need root version, context version, and profile catalog.
 
-Một metadata minh họa:
+Illustrative metadata:
 
 ```json
 {
@@ -209,40 +209,40 @@ Một metadata minh họa:
 }
 ```
 
-Đây là một định dạng giả định. Các placeholder không phải giá trị mật mã thật. Profile ID phải ánh xạ tới một tập tham số cụ thể, được quản lý và giữ đủ lâu cho nhu cầu đọc dữ liệu.
+This is a hypothetical format. Placeholders are not real cryptographic values. `kdfProfile` must map to a concrete parameter set managed and retained long enough for data reading needs.
 
-### Không tin tham số chỉ vì chúng nằm trong file của ứng dụng
+### Do Not Trust Parameters Merely Because They Sit in an Application File
 
-Một bản lưu bị sửa có thể yêu cầu số vòng lặp rất lớn, bộ nhớ vượt ngân sách hoặc độ dài đầu ra không hợp lý. Cần kiểm tra cấu trúc, kiểu, kích thước và giới hạn chính sách trước khi chạy thao tác tốn tài nguyên.
+A tampered stored record could demand huge iteration counts, over-budget memory, or unreasonable output lengths. Structure, types, sizes, and policy bounds must be validated before running resource-intensive operations.
 
-Ngược lại, nếu cho bên gọi chọn số vòng lặp thấp hoặc profile yếu tùy ý, hệ thống có thể tạo dữ liệu mới không đạt chính sách. Profile cho ghi mới và profile được phép đọc dữ liệu cũ nên được quản lý riêng.
+Conversely, letting callers arbitrarily choose low iteration counts or weak profiles can let the system create new data failing policy. Profiles for new writes and profiles permitted for reading legacy data should be managed separately.
 
-Nếu metadata được xác thực cùng ciphertext, việc xác minh đó có thể chỉ diễn ra sau khi đã dẫn xuất được khóa. Do đó, kiểm tra giới hạn trước KDF vẫn cần thiết; không thể trông chờ một bước xác thực ở cuối bảo vệ mọi chi phí trước đó.
+If metadata is authenticated alongside ciphertext, that verification may happen only after deriving the key. Thus, pre-KDF bounds checks remain necessary; one cannot rely on an authentication step at the end to protect against all prior cost.
 
-### Metadata công khai vẫn có thể nhạy cảm
+### Public Metadata Can Still Be Sensitive
 
-Salt và nhãn mục đích thường không phải secret, nhưng context có thể chứa thông tin về tenant, đối tượng hoặc người dùng. Chỉ đưa những giá trị cần thiết vào định dạng và xem xét nơi chúng sẽ được lưu hoặc ghi log.
+Salts and purpose labels are usually non-secret, yet context can contain information about tenants, objects, or users. Include only necessary values in the format and examine where they will be stored or logged.
 
-Không nhét mật khẩu, root secret hay khóa đầu ra vào metadata để tiện debug hoặc phục hồi.
+Do not stuff passwords, root secrets, or output keys into metadata for debugging or recovery convenience.
 
-## 10. Hợp đồng mật khẩu và tính tương tác giữa implementation
+## 10. Password Contracts and Cross-Implementation Interoperability
 
-Một KDF làm việc trên biểu diễn đầu vào xác định. Hai chương trình nhận cùng chuỗi hiển thị nhưng chuyển sang byte khác nhau có thể tạo khóa khác nhau.
+A KDF operates on a deterministic input representation. Two programs receiving the same displayed string yet converting it to different bytes can produce different keys.
 
-Yêu cầu nên nêu rõ:
+Requirements should explicitly state:
 
-1. Dữ liệu đầu vào là byte hay chuỗi theo giao diện nào.
-2. Encoding và quy tắc Unicode mà giao thức lựa chọn.
-3. Có chuẩn hóa hay không, và version nào quyết định hành vi đó.
-4. Có cho phép ký tự NUL hoặc các chuỗi không hợp lệ theo giao diện không.
-5. Giới hạn độ dài tính bằng ký tự, code unit hay byte.
-6. Không trim, đổi hoa/thường hoặc cắt bớt âm thầm.
+1. Whether input data is bytes or strings per interface.
+2. Which encoding and Unicode rules the protocol selects.
+3. Whether normalization occurs, and which version governs that behavior.
+4. Whether NUL characters or invalid sequences are permitted per interface.
+5. Whether length limits count characters, code units, or bytes.
+6. No silent trimming, case folding, or truncation.
 
-Không tự chuẩn hóa mật khẩu sau một lần nâng phiên bản thư viện nếu hành vi cũ chưa làm vậy. Điều này có thể làm người dùng không mở được dữ liệu dù họ nhập mật khẩu mà họ vẫn sử dụng trước đó.
+Do not start normalizing passwords after a library version upgrade if legacy behavior did not. Doing so can prevent users from unlocking data even when entering the password they always used.
 
-Trong Java, API như `PBEKeySpec` có quy tắc về mảng ký tự, bản sao nội bộ và `clearPassword()`. Chi tiết phải được hiểu theo [tài liệu PBEKeySpec của Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html), cơ chế PBE và provider được chọn; không suy rằng mọi cơ chế luôn diễn giải ký tự giống nhau.
+In Java, APIs such as `PBEKeySpec` have rules regarding character arrays, internal copies, and `clearPassword()`. Details must be understood per [Java PBEKeySpec documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html), the PBE mechanism, and the chosen provider; do not assume all mechanisms always interpret characters identically.
 
-Ví dụ điểm tích hợp về mặt hình dạng API:
+API-shape integration example:
 
 ```text
 PBEKeySpec(
@@ -253,15 +253,15 @@ PBEKeySpec(
 )
 ```
 
-Đây không phải một cấu hình PBKDF2 hoàn chỉnh: còn cần PRF, provider, policy và nơi sử dụng kết quả. Cũng cần chú ý tên tham số tính bằng bit ở giao diện này khác với byte trong nhiều đặc tả và API khác. Khóa 32 byte tương ứng 256 bit, không phải 32 bit.
+This is not a complete PBKDF2 configuration: PRF, provider, policy, and output usage are still needed. Also note that parameter names in bits on this interface differ from bytes in many other specifications and APIs. A 32-byte key corresponds to 256 bits, not 32 bits.
 
-Các test vector chuẩn và vector riêng của định dạng dự án giúp phát hiện lỗi encoding, đơn vị và phiên bản. Việc hai chương trình đều tạo ra một kết quả dài 32 byte không đủ chứng minh chúng tương tác đúng.
+Standard test vectors and project-format-specific vectors help catch encoding, unit, and version bugs. Two programs both producing a 32-byte output do not prove they interoperate properly.
 
-## 11. Hai luồng xử lý minh họa
+## 11. Two Illustrative Processing Flows
 
-Mã giả dưới đây mô tả trách nhiệm, không phải implementation mật mã để thay cho thư viện được duyệt.
+The pseudocode below describes responsibilities, not cryptographic implementations replacing approved libraries.
 
-### 11.1. Tạo một kho được mở bằng mật khẩu
+### 11.1. Creating a Password-Unlocked Vault
 
 ```text
 createVault(identity, password, plaintext):
@@ -285,9 +285,9 @@ createVault(identity, password, plaintext):
         releaseSensitiveMaterialAccordingToRuntimeCapabilities()
 ```
 
-Profile có thể chọn mã hóa trực tiếp bằng khóa phù hợp hoặc dùng khóa dẫn xuất để bảo vệ một DEK ngẫu nhiên. Hai mô hình có ảnh hưởng khác nhau tới đổi mật khẩu và khối lượng dữ liệu phải mã hóa lại.
+Profiles may choose to encrypt directly with an appropriate key or use the derived key to protect a random DEK. The two models affect password changes and the volume of data requiring re-encryption differently.
 
-### 11.2. Dẫn xuất khóa từ root cho một tác vụ dịch vụ
+### 11.2. Deriving a Key from Root for a Service Operation
 
 ```text
 usePurposeKey(identity, resourceRef, operation):
@@ -304,223 +304,223 @@ usePurposeKey(identity, resourceRef, operation):
         releaseSensitiveMaterialAccordingToRuntimeCapabilities()
 ```
 
-Trong một triển khai, root có thể được sử dụng qua dịch vụ hoặc phần cứng thay vì đưa vật liệu rõ vào ứng dụng. Yêu cầu phải nói đúng khả năng của cơ chế được chọn, không hứa rằng mọi KMS đều thực hiện cùng một loại KDF hoặc cùng một giao diện.
+In a deployment, the root may be used through a service or hardware instead of bringing plaintext material into the application. Requirements must accurately reflect the chosen mechanism's capabilities rather than promising every KMS implements the same KDF type or identical interface.
 
-Ở cả hai luồng, lỗi dẫn xuất không được khiến hệ thống chuyển sang khóa cố định, mật khẩu rút ngắn hoặc một thuật toán yếu hơn để tiếp tục xử lý.
+In both flows, derivation failures must never cause the system to switch to a fixed key, truncated password, or weaker algorithm to continue processing.
 
-## 12. Quản lý tài nguyên là một phần của yêu cầu KDF
+## 12. Resource Management Is Part of KDF Requirements
 
-Một cơ chế làm tốn CPU/bộ nhớ có chủ đích cũng cần được bảo vệ khỏi lạm dụng tài nguyên của hệ thống.
+A mechanism designed to consume CPU/memory intentionally also needs protection against system resource abuse.
 
-Đối với profile dùng mật khẩu, dự án nên quy định:
+For password-using profiles, the project should specify:
 
-- Tập profile và bộ tham số được phép.
-- Trần bộ nhớ, số pass/iteration và độ dài đầu ra có thể chấp nhận khi đọc.
-- Giới hạn kích thước đầu vào và cách xử lý dữ liệu sai cấu trúc.
-- Số tác vụ đồng thời, ngân sách hàng đợi và hành vi từ chối khi quá tải.
-- Chính sách rate limit hoặc điều kiện truy cập cho đường gọi trực tuyến.
-- Cách đo độ trễ trên những thiết bị thuộc phạm vi hỗ trợ.
+- Allowed set of profiles and parameter sets.
+- Acceptable memory ceilings, pass/iteration counts, and output lengths on read.
+- Input size limits and handling of malformed data.
+- Concurrent operation counts, queue budgets, and overload rejection behavior.
+- Rate-limiting policies or access conditions for online call paths.
+- How latency is measured across supported devices.
 
-Đừng cho một giá trị metadata yêu cầu cấp phát hàng gigabyte trước khi được kiểm tra. Cũng không giảm chi phí xuống dưới chính sách một cách tự động khi server bận; điều đó thay đổi thuộc tính bảo mật của dữ liệu được tạo.
+Never let a metadata value request gigabyte allocations before validation. Nor automatically lower cost below policy when the server is busy; doing so alters the security properties of generated data.
 
-Nếu dùng cache kết quả dẫn xuất để giảm độ trễ, cache đang giữ vật liệu nhạy cảm. Cần xác định phạm vi, thời gian sống, quyền truy cập và ảnh hưởng khi mật khẩu hoặc quyền sử dụng root thay đổi.
+If caching derived outputs to reduce latency, the cache holds sensitive material. Define scope, lifetime, access permissions, and effects when passwords or root usage permissions change.
 
-Độ trễ KDF không phải một cơ chế xác thực caller. Một bên đã có quyền gọi endpoint vẫn cần chịu các giới hạn thích hợp; một request chờ lâu không tự trở thành đáng tin.
+KDF latency is not a caller authentication mechanism. A party already permitted to call an endpoint still needs appropriate limits; a slow request does not automatically become trustworthy.
 
-## 13. Không dùng verifier mật khẩu làm khóa mã hóa
+## 13. Never Use Password Verifiers as Encryption Keys
 
-Giá trị lưu để kiểm tra đăng nhập và khóa dùng để mở dữ liệu có mục đích khác nhau. Không nên lấy trực tiếp giá trị password verifier trong database làm khóa mã hóa vì tiện tái sử dụng.
+Values stored to verify logins and keys used to unlock data serve different purposes. Never take the database password verifier directly as an encryption key out of reuse convenience.
 
-Nếu một bên lấy được database verifier, thiết kế như vậy có thể biến chính giá trị lưu đó thành vật liệu mở dữ liệu, thay vì vẫn phải có bí mật người dùng theo mục tiêu ban đầu.
+If a party obtains the database verifier, such a design turns that stored value itself into data-unlocking material rather than still requiring the user's secret as originally intended.
 
-Nếu một sản phẩm cần cả đăng nhập lẫn giải mã dựa trên mật khẩu, kiến trúc phải quy định rõ cách tách các mục đích, salt/profile tương ứng và các bí mật nào từng thành phần thực sự biết. Không tự ghép một hash đăng nhập với một cipher rồi mặc định đã có một hệ thống kho mật khẩu an toàn.
+If a product needs both password-based login and decryption, the architecture must clearly specify how purposes, corresponding salts/profiles, and secrets actually known to each component are separated. Do not stitch a login hash together with a cipher yourself and assume you have a secure password vault system.
 
-Việc cùng mật khẩu tạo ra các giá trị khác nhau theo profile cũng không xóa rủi ro từ chính mật khẩu ấy. Nếu một đường khác để lộ một verifier yếu hơn giúp tìm được mật khẩu, dữ liệu dùng cùng mật khẩu có thể tiếp tục bị ảnh hưởng.
+Deriving different values from the same password by profile also does not erase risks from the password itself. If another path exposes a weaker verifier allowing password recovery, data using the same password may continue to be affected.
 
-## 14. Đổi mật khẩu, nâng profile và khả năng phục hồi
+## 14. Password Changes, Profile Upgrades, and Recoverability
 
-### Đổi mật khẩu không chỉ là sửa metadata
+### Changing Passwords Is Not Just Editing Metadata
 
-Nếu dữ liệu được mã hóa trực tiếp bằng khóa dẫn xuất từ mật khẩu cũ, mật khẩu mới tạo ra vật liệu khác. Không thể chỉ ghi đè salt hoặc profile ID rồi kỳ vọng ciphertext cũ tự mở được.
+If data is encrypted directly with a key derived from the old password, a new password produces different material. One cannot merely overwrite salt or profile ID and expect old ciphertext to open automatically.
 
-Một mô hình dùng DEK ngẫu nhiên được bảo vệ bằng khóa từ mật khẩu có thể cần rewrap DEK thay vì mã hóa lại toàn bộ dữ liệu. Tuy nhiên, việc này vẫn cần quyền, kiểm tra kết quả, tính nhất quán và phục hồi khi lỗi giữa chừng.
+A model using a random DEK protected by a password-derived key may only need to rewrap the DEK instead of re-encrypting all data. However, this still requires authorization, output checks, consistency, and mid-failure recovery.
 
-### Nâng tham số phải có migration
+### Raising Parameters Requires Migration
 
-Khi nâng profile password-based, cần xác định lúc nào có đủ bí mật để chuyển dữ liệu, những đối tượng nào còn profile cũ và cách theo dõi hoàn tất. Với kho mã hóa phía người dùng, server có thể không tự thực hiện được nếu không có mật khẩu hoặc một cơ chế khôi phục khác đã thiết kế.
+When upgrading a password-based profile, determine when sufficient secrets exist to migrate data, which objects remain on old profiles, and how completion is tracked. For user-side encrypted vaults, the server may be unable to migrate automatically without the password or another designed recovery mechanism.
 
-Không suy từ việc đã nâng cấu hình ghi mới rằng dữ liệu cũ đã được chuyển. Profile đọc cũ cần thời hạn hỗ trợ và chính sách rõ, không một nhánh fallback vô thời hạn chấp nhận mọi tham số yếu.
+Do not infer from upgrading write configuration that old data has moved. Legacy read profiles need clear support timelines and policies, not an indefinite fallback branch accepting any weak parameter.
 
-### Quên mật khẩu và reset tài khoản
+### Forgot Password and Account Reset
 
-Reset credential đăng nhập không tự khôi phục khóa mà người dùng không còn biết. Nếu yêu cầu sản phẩm cần phục hồi dữ liệu sau khi quên mật khẩu, phải có một kiến trúc khôi phục riêng cùng mô hình đe dọa và quyền hạn tương ứng.
+Resetting a login credential does not automatically recover keys the user no longer knows. If product requirements demand data recovery after forgetting a password, a separate recovery architecture with its own threat model and authorities is needed.
 
-Khả năng khôi phục có thể đồng thời tạo thêm chủ thể có thể mở dữ liệu. Đó là quyết định thiết kế phải được thể hiện trung thực, không thể hứa vừa không ai khác có khả năng giải mã vừa luôn reset được mà không có phụ thuộc bí mật nào.
+Recoverability may simultaneously introduce another principal capable of opening data. That is a design decision that must be stated honestly; one cannot promise both that nobody else can decrypt and that everything is always resettable with no secret dependencies.
 
-## 15. Root bị lộ, thu hồi và giới hạn của dẫn xuất tất định
+## 15. Root Compromise, Revocation, and Limits of Deterministic Derivation
 
-Đối với một lịch dẫn xuất tất định, giữ nguyên bí mật gốc và các đầu vào cần thiết cho phép tạo lại cùng vật liệu theo profile. Đây là điều hữu ích cho khả năng tái tạo, nhưng có hệ quả về thu hồi và xóa.
+For a deterministic derivation schedule, keeping the same root secret and required inputs allows regenerating identical material per profile. That helps reproducibility, yet carries consequences for revocation and deletion.
 
-### Đổi label không xử lý việc lộ root
+### Changing a Label Does Not Fix Root Compromise
 
-Nếu bên tấn công đã có root cùng profile, việc đổi `version-1` thành `version-2` trong context công khai không tự tạo một bí mật mới ngoài khả năng của họ. Khi root bị lộ, phương án xử lý phải xét thay nguồn bí mật và dữ liệu đã được bảo vệ dưới nguồn cũ.
+If an adversary already holds the root and profile, changing `version-1` to `version-2` in public context does not automatically produce a new secret beyond their reach. When a root is compromised, remediation must consider replacing the secret source and data protected under the old source.
 
-Không mô tả việc tăng một số version như rotation vật liệu bí mật nếu root không thay đổi. Tên gọi trong vận hành cần phản ánh thao tác thực tế.
+Do not describe incrementing a version number as rotating secret material if the root did not change. Operational terminology must reflect the actual operation.
 
-### Xóa khóa con chưa chắc làm dữ liệu không thể mở lại
+### Deleting Child Keys Does Not Guarantee Data Cannot Be Reopened
 
-Nếu root và ngữ cảnh vẫn tồn tại, việc xóa một bản khóa con trong cache hoặc database có thể không ngăn việc dẫn xuất lại. Một yêu cầu xóa khả năng giải mã phải xét toàn bộ nguồn bí mật và bản sao có thể tái tạo vật liệu đó.
+If the root and context still exist, deleting a child key copy in cache or database may not prevent re-derivation. A requirement to erase decryption capability must examine all secret sources and copies capable of regenerating that material.
 
-Nếu nhiều đối tượng chung một root, không được mặc định có thể hủy riêng một đối tượng bằng cách hủy root mà không ảnh hưởng các đối tượng khác. Cấu trúc khóa cần phù hợp đơn vị thu hồi và retention của sản phẩm.
+If multiple objects share one root, do not assume an individual object can be destroyed by destroying the root without affecting other objects. Key structure must match the product's revocation and retention units.
 
-### Không tự có forward secrecy
+### No Automatic Forward Secrecy
 
-Một thiết kế giữ root lâu dài cùng metadata lịch sử có thể cho phép tái tạo khóa cũ khi root bị lộ. Việc thêm ngày tháng hoặc request ID công khai vào context không tự tạo forward secrecy.
+A design retaining a long-lived root alongside historical metadata can allow regenerating old keys if the root is compromised. Adding public dates or request IDs into context does not automatically create forward secrecy.
 
-Nếu mục tiêu cần giới hạn tác động tới dữ liệu lịch sử, phải có thiết kế vòng đời bí mật phù hợp và bằng chứng riêng. Không gán thuộc tính đó cho KDF chỉ vì các khóa đầu ra khác nhau.
+If the goal is limiting impact on historical data, an appropriate secret lifecycle design and separate evidence are required. Do not attribute that property to a KDF merely because output keys differ.
 
-## 16. Bảo vệ vật liệu và thông tin chẩn đoán
+## 16. Protecting Key Material and Diagnostic Information
 
-Mật khẩu, root, PRK và khóa dẫn xuất đều là vật liệu cần bảo vệ theo vai trò của chúng. Không log đầu vào/đầu ra để so sánh hai implementation trong môi trường dùng bí mật thật.
+Passwords, roots, PRKs, and derived keys are all material needing protection matching their roles. Do not log inputs/outputs to compare two implementations in environments using real secrets.
 
-Những yêu cầu vận hành nên bao gồm:
+Operational requirements should include:
 
-- Không lưu mật khẩu hoặc root cùng ciphertext dưới dạng có thể sử dụng trực tiếp ngoài chính sách.
-- Chỉ giữ vật liệu dẫn xuất trong phạm vi tác vụ hoặc cache được phê duyệt.
-- Không dùng mảng hoặc object chứa khóa làm nội dung thông báo lỗi.
-- Bảo vệ heap dump, crash dump, trace và công cụ hỗ trợ có thể chụp bộ nhớ.
-- Dọn các bản sao theo khả năng runtime, không hứa xóa mọi bản sao nếu không có cơ sở.
-- Ghi mã profile, phiên bản và kết quả theo cách không làm lộ bí mật.
+- Do not store passwords or roots alongside ciphertext in directly usable form outside policy.
+- Retain derived material only within task scope or approved caches.
+- Do not include key-holding arrays or objects in error message contents.
+- Protect heap dumps, crash dumps, traces, and support tools capable of capturing memory.
+- Clean up copies per runtime capability without claiming every copy is erased if unsubstantiated.
+- Record profile codes, versions, and outcomes without exposing secrets.
 
-Thông báo công khai nên đủ để client xử lý lỗi mà không tiết lộ khóa hoặc chi tiết nội bộ. Cần phân biệt trong kênh chẩn đoán được bảo vệ những tình huống như profile không hỗ trợ, tham số vượt giới hạn, nguồn khóa không khả dụng và dữ liệu không vượt qua xác minh.
+Public messages should suffice for clients to handle errors without revealing keys or internal details. Protected diagnostic channels must distinguish situations such as unsupported profile, out-of-bounds parameters, unavailable key source, and data failing verification.
 
-Không dùng việc ứng dụng trả cùng một thông báo chung làm bằng chứng rằng đã xử lý mọi kênh rò rỉ hoặc mọi vấn đề về chi phí. Tính quan sát và giới hạn tài nguyên vẫn phải được kiểm tra riêng.
+Do not use the application returning a single generic message as proof that all leakage channels or cost issues are solved. Observability and resource limits must still be verified separately.
 
-## 17. Mẫu yêu cầu bảo mật có thể nghiệm thu
+## 17. Verifiable Security Requirements Template
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| KDF-01 | Mỗi trường hợp dẫn xuất được phân loại theo nguồn bí mật và mục đích sử dụng | Inventory chỉ rõ password-based, root-based hoặc profile giao thức |
-| KDF-02 | KDF, tham số, encoding và độ dài có profile được quản lý phiên bản | Cấu hình và implementation ánh xạ tới cùng một tập quy tắc cụ thể |
-| KDF-03 | Password-based profile có salt và chi phí được chọn theo chính sách, được đo trên môi trường hỗ trợ | Báo cáo hiệu chỉnh, độ trễ và giới hạn đồng thời phù hợp |
-| KDF-04 | Không dùng HKDF hoặc hash nhanh như cơ chế làm chậm đoán mật khẩu | Đối chiếu nguồn đầu vào và đường dẫn xuất thực tế |
-| KDF-05 | Các mục đích sử dụng khóa được tách bằng lịch dẫn xuất rõ ràng | Kiểm tra nhãn, context, vai trò khóa và các đường sử dụng |
-| KDF-06 | Context có encoding không mơ hồ và lấy giá trị quyền hạn từ nguồn có thẩm quyền | Vector tương tác và thử thay tenant/purpose từ request |
-| KDF-07 | Metadata được parse có giới hạn trước thao tác tốn tài nguyên | Thử bộ nhớ, iteration và độ dài vượt ngưỡng mà không cấp phát không kiểm soát |
-| KDF-08 | Profile ghi mới và khả năng đọc legacy được quản lý riêng, không có downgrade tùy ý | Thử profile yếu, profile lạ và migration dữ liệu cũ |
-| KDF-09 | Đổi mật khẩu, đổi root và nâng profile có kế hoạch chuyển dữ liệu nhất quán | Kiểm tra đọc trước/sau thay đổi, lỗi giữa chừng và dữ liệu tồn đọng |
-| KDF-10 | Root và khóa dẫn xuất không vượt phạm vi quyền, môi trường hoặc thời gian giữ đã định | Kiểm tra quyền gọi, cache, kênh log và dữ liệu chẩn đoán |
-| KDF-11 | Yêu cầu thu hồi/xóa xét khả năng tái tạo từ root và bản sao | Phân tích cây khóa, retention và phép thử với vật liệu tổng hợp |
-| KDF-12 | Độ đúng được đối chiếu bằng vector phù hợp, không chỉ round-trip nội bộ | Kết quả khớp vector độc lập và giao tiếp giữa các implementation cần hỗ trợ |
+| KDF-01 | Every derivation use case is classified by secret source and usage purpose | Inventory clearly specifying password-based, root-based, or protocol profile |
+| KDF-02 | KDF, parameters, encoding, and lengths have a version-managed profile | Configurations and implementations map to the exact same rule set |
+| KDF-03 | Password-based profiles have policy-chosen salts and costs benchmarked on supported environments | Calibration report, latency, and appropriate concurrency limits |
+| KDF-04 | HKDF or fast hashes are never used as password-guessing slowdown mechanisms | Cross-check input sources and actual derivation paths |
+| KDF-05 | Key usage purposes are separated by a clear derivation schedule | Inspect labels, contexts, key roles, and usage paths |
+| KDF-06 | Context has unambiguous encoding and draws authoritative values from authoritative sources | Interop vectors and attempts to alter tenant/purpose from requests |
+| KDF-07 | Metadata undergoes bounded parsing before resource-intensive operations | Testing memory, iterations, and lengths over thresholds without unbounded allocation |
+| KDF-08 | New-write profiles and legacy read capabilities are managed separately without arbitrary downgrades | Testing weak profiles, unknown profiles, and legacy data migration |
+| KDF-09 | Password changes, root changes, and profile upgrades have consistent data-transition plans | Pre/post-change reads, mid-flight failures, and backlog checks |
+| KDF-10 | Roots and derived keys never exceed defined permission scopes, environments, or retention durations | Inspect call permissions, caches, log channels, and diagnostic data |
+| KDF-11 | Revocation/deletion requirements account for regeneration from roots and copies | Key tree analysis, retention, and tests with synthetic material |
+| KDF-12 | Correctness is cross-checked with appropriate vectors, not solely internal round-trips | Matching independent vectors and interop across required implementations |
 
-Các yêu cầu là ví dụ của dự án. Tập profile, nguồn entropy, ngưỡng tài nguyên và owner phải được điền bằng quyết định cụ thể trước khi dùng làm gate chính thức.
+Requirements are project examples. Profiles, entropy sources, resource thresholds, and owners must be populated with concrete decisions before serving as official gates.
 
-## 18. Kịch bản chấp nhận minh họa
+## 18. Illustrative Acceptance Scenarios
 
-### 18.1. Tái tạo kết quả đúng profile
-
-```text
-Given:
-  Có vector kiểm thử tổng hợp với đầu vào và tham số đã xác định.
-  Implementation sử dụng profile tương ứng.
-
-When:
-  Dẫn xuất theo encoding và đơn vị đã công bố.
-
-Then:
-  Đầu ra khớp giá trị kỳ vọng của vector.
-  Không chỉ kiểm tra bằng chính implementation tạo dữ liệu ban đầu.
-  Không ghi bí mật thật để làm bằng chứng.
-```
-
-### 18.2. Phân tách mục đích
+### 18.1. Reproducing Outputs Accurately per Profile
 
 ```text
 Given:
-  Cùng một root kiểm thử được phép dùng cho hai mục đích theo lịch đã duyệt.
-  Hai purpose context được mã hóa theo profile.
+  A synthetic test vector with defined inputs and parameters.
+  The implementation uses the corresponding profile.
 
 When:
-  Dẫn xuất và sử dụng khóa theo từng mục đích.
+  Deriving per published encoding and units.
 
 Then:
-  Mỗi thao tác dùng đúng nhánh và loại khóa đã quy định.
-  Không tái sử dụng cùng output trực tiếp cho vai trò khác.
-  Có kiểm tra cấu trúc context, không chỉ quan sát hai chuỗi đầu ra khác nhau.
+  Output matches the vector's expected value.
+  Verified not solely by the same implementation that generated initial data.
+  No real secrets recorded as evidence.
 ```
 
-### 18.3. Tham số metadata gây tải
+### 18.2. Purpose Separation
 
 ```text
 Given:
-  Một bản dữ liệu kiểm thử có metadata vượt giới hạn policy.
+  The same test root permitted for two purposes under an approved schedule.
+  Two purpose contexts encoded per profile.
 
 When:
-  Hệ thống thử mở bản đó.
+  Deriving and using keys per purpose.
 
 Then:
-  Request bị từ chối có kiểm soát trước tác vụ KDF vượt ngân sách.
-  Không tự giảm tham số rồi tiếp tục như một lần thành công.
-  Response và log không chứa password, root hoặc output key.
+  Each operation uses the exact specified branch and key type.
+  The same output is never reused directly for another role.
+  Context structure is verified, not merely observing two different output strings.
 ```
 
-### 18.4. Đổi mật khẩu
+### 18.3. Load-Inducing Metadata Parameters
 
 ```text
 Given:
-  Kho kiểm thử đang được bảo vệ theo profile hiện hành.
-  Người dùng được phép thực hiện luồng đổi mật khẩu.
+  A test data record with metadata exceeding policy limits.
 
 When:
-  Chuyển bảo vệ sang mật khẩu mới theo thiết kế.
+  The system attempts to open that record.
 
 Then:
-  Dữ liệu vẫn khôi phục đúng bằng ngữ cảnh mới sau khi thay đổi hoàn tất.
-  Có hành vi nhất quán nếu lỗi xảy ra giữa chừng.
-  Không chỉ thay salt/profile metadata mà bỏ qua vật liệu bảo vệ dữ liệu.
+  The request is rejected in a controlled manner before over-budget KDF work.
+  Parameters are never lowered automatically to continue as a success.
+  Responses and logs contain no password, root, or output key.
 ```
 
-### 18.5. Root bị thay đổi sau sự cố
+### 18.4. Changing Password
 
 ```text
 Given:
-  Root kiểm thử cũ được xem là đã lộ trong mô hình diễn tập.
-  Có kế hoạch thay nguồn bí mật và chuyển dữ liệu.
+  A test vault protected under the current profile.
+  An authorized user executes the password change flow.
 
 When:
-  Thực hiện quy trình chuyển đổi trong môi trường được phép.
+  Transitioning protection to the new password per design.
 
 Then:
-  Không coi một label mới dưới root cũ là đã xử lý xong sự cố.
-  Báo cáo phân biệt dữ liệu mới, dữ liệu cũ và những bản sao còn liên quan.
-  Mục tiêu thu hồi/khôi phục được đánh giá theo đúng phạm vi.
+  Data still recovers accurately under the new context after completion.
+  Consistent behavior if an error occurs mid-way.
+  Never merely swap salt/profile metadata while ignoring data-protecting material.
 ```
 
-## 19. Ma trận kiểm chứng nên chuẩn bị
+### 18.5. Root Replaced After Incident
 
-| Nhóm kiểm chứng | Điều cần xác nhận |
+```text
+Given:
+  The old test root is treated as exposed in a drill scenario.
+  A plan exists to replace the secret source and migrate data.
+
+When:
+  Executing the transition procedure in an authorized environment.
+
+Then:
+  A new label under the old root is never considered incident remediation complete.
+  Reports distinguish new data, old data, and remaining related copies.
+  Revocation/recovery objectives are evaluated against exact scope.
+```
+
+## 19. Verification Matrix to Prepare
+
+| Verification group | What to confirm |
 | --- | --- |
-| Vector chuẩn hoặc vector độc lập | Thuật toán, tham số và encoding được triển khai đúng |
-| Bit so với byte | Không tạo khóa sai kích thước vì nhầm đơn vị |
-| Mật khẩu Unicode, khoảng trắng và ký tự đặc biệt | Không trim, cắt hoặc đổi biểu diễn ngoài hợp đồng |
-| Salt mới và salt đã lưu | Cấp phát, lưu và tái tạo đúng theo profile |
-| Purpose, tenant, algorithm và version | Context tách đúng miền và không bị request tự quyết định quyền |
-| Metadata hỏng hoặc profile không biết | Từ chối có giới hạn, không fallback hash/khóa cố định |
-| Tham số rất lớn hoặc quá yếu | Trần tài nguyên và policy cho ghi/đọc được thực thi |
-| Nhiều request đồng thời | CPU, bộ nhớ và hàng đợi giữ trong ngân sách đã duyệt |
-| Đổi password/root/profile | Dữ liệu và metadata chuyển nhất quán, có xử lý lỗi từng phần |
-| Backup và môi trường khôi phục | Giữ đủ profile, tham số và bí mật được phép để mở dữ liệu |
-| Cache và log | Không lộ hoặc giữ vật liệu vượt phạm vi đã công bố |
-| Thu hồi và xóa | Không bỏ sót khả năng tái tạo từ nguồn bí mật còn tồn tại |
+| Standard or independent vectors | Algorithm, parameters, and encoding are implemented accurately |
+| Bits versus bytes | No wrong-sized keys due to unit confusion |
+| Unicode passwords, whitespace, and special chars | No trimming, truncation, or representation changes outside contract |
+| Fresh salts and stored salts | Allocated, stored, and reproduced accurately per profile |
+| Purpose, tenant, algorithm, and version | Context separates domains properly and requests cannot self-authorize |
+| Corrupted metadata or unknown profile | Bounded rejection; no fallback to fixed hashes/keys |
+| Huge or overly weak parameters | Resource ceilings and write/read policies enforced |
+| Many concurrent requests | CPU, memory, and queues stay within approved budgets |
+| Password/root/profile changes | Data and metadata transition consistently with partial-failure handling |
+| Backups and recovery environments | Retain required profiles, parameters, and authorized secrets to open data |
+| Caches and logs | Do not expose or retain material beyond published scope |
+| Revocation and deletion | Do not overlook regeneration capability from surviving secret sources |
 
-Một phép thử encrypt–decrypt bằng cùng một hàm KDF có thể thành công ngay cả khi cả hai phía cùng mắc một lỗi encoding. Vì vậy, round-trip là một bằng chứng hữu ích nhưng chưa thay được vector và kiểm tra tương tác độc lập.
+An encrypt–decrypt test using the same KDF function can succeed even when both sides share an encoding bug. Thus, round-trips are useful evidence yet do not replace independent vectors and interoperability checks.
 
-Việc hai context tạo hai output khác nhau cũng chưa phải một chứng minh đầy đủ về tách khóa. Cần kiểm tra thiết kế, thuật toán được chọn, nguồn bí mật và cách implementation dùng các đầu ra.
+Two contexts producing two differing outputs also do not constitute full proof of key separation. Design, chosen algorithm, secret sources, and how implementations consume outputs must all be inspected.
 
-## 20. Duy trì yêu cầu theo vòng đời mật mã
+## 20. Maintaining Requirements Across the Cryptographic Lifecycle
 
-Khi thêm một mục đích sử dụng khóa, nhóm cần mở rộng lịch dẫn xuất theo quy tắc có phiên bản thay vì tái sử dụng một output đang có. Khi thay thư viện hoặc provider, cần giữ tương thích với những bản dữ liệu thuộc thời gian lưu giữ.
+When adding a key usage purpose, the team must extend the derivation schedule under versioned rules rather than reusing an existing output. When swapping libraries or providers, maintain compatibility with data within its retention period.
 
-Khi đổi chính sách mật khẩu hoặc hiệu chỉnh chi phí, cần phân biệt cấu hình ghi mới với dữ liệu đã tồn tại. Khi lên kế hoạch thu hồi hoặc xóa, cần kiểm tra bí mật nào vẫn có khả năng tái tạo khóa chứ không chỉ nhìn các key object đã được lưu.
+When changing password policies or adjusting costs, distinguish new-write configurations from existing data. When planning revocation or deletion, inspect which secrets can still regenerate keys rather than looking solely at stored key objects.
 
-Thiết kế key derivation đạt mục tiêu khi nguồn bí mật phù hợp với cơ chế, các mục đích được phân tách rõ, tham số được kiểm soát và khả năng phục hồi được mô tả trung thực. KDF tạo vật liệu khóa theo giả định đã chọn; entropy, quyền sử dụng, quản lý root và vòng đời dữ liệu vẫn phải được bảo đảm bởi toàn bộ thiết kế.
+Key derivation design meets its objective when secret sources match the mechanism, purposes are cleanly separated, parameters are controlled, and recoverability is described honestly. KDFs produce key material under chosen assumptions; entropy, usage permissions, root management, and data lifecycles must still be safeguarded by the entire design.

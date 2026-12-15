@@ -1,153 +1,153 @@
-# Password storage: Lưu trữ mật khẩu an toàn trong IAM
+# Password Storage: Securely Storing Passwords in IAM
 
-## 1. Password storage là gì?
+## 1. What Is Password Storage?
 
-**Password storage** là tập hợp các cơ chế và quy trình dùng để lưu **dữ liệu kiểm chứng mật khẩu** (*password verifier*) sao cho hệ thống có thể xác thực người dùng khi họ đăng nhập mà không cần giữ bản rõ của mật khẩu. Trong ứng dụng dùng mật khẩu cục bộ, máy chủ thường lưu **kết quả của một thuật toán băm mật khẩu chuyên dụng** (*password hashing/key derivation function — KDF*) cùng thông tin cần thiết để kiểm chứng, chứ không lưu mật khẩu có thể đọc lại.
+**Password storage** is the set of mechanisms and procedures used to store **password verification data** (*password verifiers*) so a system can authenticate users when they sign in without retaining the password in plaintext. In applications using local passwords, the server typically stores **the output of a dedicated password hashing algorithm** (*password hashing / key derivation function — KDF*) along with the metadata needed for verification, rather than storing a readable password.
 
-Giả sử nhân viên An đặt mật khẩu cho tài khoản portal. Khi đăng ký, portal sử dụng thuật toán như Argon2id với **salt ngẫu nhiên riêng** và tham số chi phí phù hợp để tạo bản ghi kiểm chứng. Khi An đăng nhập, portal áp dụng đúng thuật toán/tham số cho mật khẩu vừa nhập rồi so sánh bằng hàm kiểm chứng của thư viện. Người vận hành cơ sở dữ liệu không cần, và không nên có khả năng xem lại mật khẩu An đã chọn.
+Suppose employee An sets a password for a portal account. At registration, the portal uses an algorithm such as Argon2id with a **unique random salt** and suitable cost parameters to create a verification record. When An signs in, the portal applies the same algorithm/parameters to the submitted password and compares using the library's verification function. Database operators do not need—and must not be able—to read back the password An chose.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, lưu trữ mật khẩu là một phần của kiến trúc **Identity and Access Management (IAM)** xuyên suốt **Joiner–Mover–Leaver (JML)**. Nó liên quan đến bước đăng ký phương tiện xác thực, thay đổi và khôi phục credential, tích hợp **IdP/SSO**, cấp phát tài khoản qua **SCIM**, kiểm soát quyền bằng **RBAC/ABAC**, quản lý tài khoản dịch vụ, kiểm toán và thu hồi các đường truy cập tồn dư.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, password storage is part of the **Identity and Access Management (IAM)** architecture spanning **Joiner–Mover–Leaver (JML)**. It connects authentication factor registration, credential changes and recovery, **IdP/SSO** integration, **SCIM** account provisioning, **RBAC/ABAC** authorization, service account management, auditing, and revoking residual access paths.
 
-Bài học tập trung vào **bảo vệ password verifier ở phía hệ thống lưu trữ**, không chỉ vào việc chọn mật khẩu mạnh. Sau bài, người học có thể giải thích vì sao không lưu mật khẩu dạng rõ hoặc dùng SHA-256 thuần, phân biệt **salt** với **pepper**, lựa chọn KDF phù hợp, thiết kế schema và luồng lưu/xác minh, nâng cấp hash cũ, xử lý sự cố rò rỉ và đưa chính sách lưu trữ mật khẩu vào vòng đời IAM.
+This lesson focuses on **protecting password verifiers on the storage system side**, not solely on choosing strong passwords. Afterward, learners will be able to explain why plaintext or plain SHA-256 must not be stored, distinguish **salt** from **pepper**, choose an appropriate KDF, design storage/verification schemas and flows, upgrade legacy hashes, handle leak incidents, and integrate password storage policies into the IAM lifecycle.
 
-> Mục tiêu an toàn không phải biến mật khẩu thành một chuỗi “không ai nhìn hiểu”, mà là làm cho việc khôi phục mật khẩu từ dữ liệu bị đánh cắp **tốn kém nhất có thể**, đồng thời quản lý đúng quyền truy cập, bí mật hệ thống và các phương thức xác thực thay thế.
+> The security goal is not to turn a password into a string "no one can visually understand," but to make recovering passwords from stolen data **as expensive as possible**, while properly governing access rights, system secrets, and alternative authentication methods.
 
-## 2. Mô hình đe dọa: hệ thống cần chống những gì?
+## 2. Threat Model: What Must the System Defend Against?
 
-Password storage phải được thiết kế với giả định **cơ sở dữ liệu chứa password verifier có thể bị lộ** do SQL injection, lỗi phân quyền, sao lưu bị đánh cắp, tài khoản vận hành bị chiếm hoặc bản dump dữ liệu bị công bố.
+Password storage must be designed assuming **the database holding password verifiers can be exposed** via SQL injection, misconfigured permissions, stolen backups, compromised operator accounts, or leaked data dumps.
 
-| Kịch bản | Kẻ tấn công có gì? | Tại sao cách lưu quan trọng? |
-| --- | --- | --- |
-| Rò rỉ bảng người dùng | Username, salt, hash và tham số | Kẻ tấn công có thể thử đoán mật khẩu **ngoại tuyến** không chịu rate limit của endpoint đăng nhập |
-| Rò rỉ bản sao lưu | Dữ liệu credential lịch sử | Password verifier cũ có thể vẫn có ích nếu người dùng tái sử dụng mật khẩu |
-| Rò rỉ mã nguồn | Thuật toán, cấu hình và logic xác minh | Thuật toán không được coi là bí mật; an toàn dựa vào thiết kế, salt và bí mật bảo vệ đúng nơi |
-| Lộ cả cơ sở dữ liệu lẫn secret/pepper | Hash và khóa bổ sung | Tác dụng phòng vệ của pepper có thể mất; cần kế hoạch ứng phó và xoay vòng |
-| Chiếm quyền máy chủ xác thực | Có thể quan sát dữ liệu trong bộ nhớ hoặc lệnh xác minh | Hashing không tự chống được máy chủ đang bị kiểm soát hoàn toàn |
-| Credential stuffing trực tuyến | Danh sách mật khẩu lộ từ nơi khác | Password hashing **không thay thế** MFA, rate limiting, phát hiện đăng nhập bất thường |
-| Người dùng bị lừa nhập mật khẩu | Mật khẩu rõ tại trang giả | KDF ở server không chống phishing; cần MFA chống phishing và phương thức như passkey |
+| Scenario | What Does the Attacker Obtain? | Why Storage Matters |
+|---|---|---|
+| User table breach | Usernames, salts, hashes, and parameters | Attacker can guess passwords **offline**, free from login endpoint rate limits |
+| Backup leak | Historical credential data | Old password verifiers may still help if users reuse passwords |
+| Source code leak | Algorithm, configuration, and verification logic | Algorithms must not be treated as secrets; security rests on design, salts, and properly protected secrets |
+| Both database and secret/pepper leaked | Hashes and the supplementary key | Pepper's defensive effect may be lost; requires response and rotation plans |
+| Auth server compromise | Can observe data in memory or verification calls | Hashing alone cannot defeat a fully compromised server |
+| Online credential stuffing | Password lists leaked from elsewhere | Password hashing **does not replace** MFA, rate limiting, or anomalous login detection |
+| User phished | Plaintext password entered on fake page | Server-side KDF does not stop phishing; requires phishing-resistant MFA and methods like passkeys |
 
-**Password hashing giúp giảm hậu quả khi dữ liệu verifier bị lộ**, đặc biệt với tấn công đoán mật khẩu ngoại tuyến. Nhưng nó không giải quyết mọi lớp rủi ro: phishing, đánh cắp session, lỗi authorization hoặc việc người dùng tái sử dụng mật khẩu vẫn cần kiểm soát riêng.
+**Password hashing reduces the fallout when verifier data leaks**, especially against offline password guessing. Yet it does not solve every risk layer: phishing, session theft, authorization bugs, and password reuse still require dedicated controls.
 
-### Phân biệt tấn công trực tuyến và ngoại tuyến
+### Distinguishing Online and Offline Attacks
 
-Ở tấn công **trực tuyến**, kẻ xấu phải gửi yêu cầu đăng nhập đến hệ thống; có thể bị giới hạn tốc độ, cảnh báo, MFA hoặc khóa theo rủi ro. Ở tấn công **ngoại tuyến**, kẻ xấu đã lấy được hash và có thể thử nhiều ứng viên trên phần cứng của mình; rate limit trên API đăng nhập **không còn tác dụng**. Do đó password hashing cần **chi phí tính toán và bộ nhớ cố ý cao**, cùng salt riêng cho từng verifier.
+In an **online** attack, adversaries must send login requests to the system; they face rate limits, alerts, MFA, or risk-based locks. In an **offline** attack, adversaries already hold the hashes and can test candidates on their own hardware; login API rate limits **no longer apply**. Therefore, password hashing requires **intentionally high computational and memory cost**, plus a unique salt per verifier.
 
-## 3. Vì sao không lưu plaintext, mã hóa thông thường hoặc hash nhanh?
+## 3. Why Not Store Plaintext, Standard Encryption, or Fast Hashes?
 
-### 3.1 Plaintext và mã hóa có thể đảo ngược
+### 3.1 Plaintext and Reversible Encryption
 
-Lưu `password = "P@ssword..."` dưới dạng rõ khiến bất kỳ người nào đọc được bảng, bản sao lưu hoặc log đều nhìn thấy mật khẩu. Dùng **Base64, hex, ROT13 hoặc một phép biến đổi định dạng** không phải bảo vệ mật khẩu: đây là biểu diễn có thể đảo lại trực tiếp.
+Storing `password = "P@ssword..."` in plaintext lets anyone reading the table, backup, or logs see the password. Using **Base64, hex, ROT13, or a formatting transform** is not password protection: these are directly reversible encodings.
 
-**Mã hóa đối xứng** bằng một khóa cũng không phải lựa chọn mặc định để lưu mật khẩu đăng nhập. Máy chủ có khóa có thể giải mã toàn bộ mật khẩu; nếu khóa bị lộ, nhiều tài khoản bị ảnh hưởng ngay lập tức. Mã hóa dữ liệu ở mức ổ đĩa hoặc database vẫn cần thiết để bảo vệ hạ tầng, nhưng **không thay thế băm mật khẩu** trong cột verifier.
+**Symmetric encryption** with a single key is also not the default choice for storing login passwords. A server holding the key can decrypt every password; if the key leaks, all accounts are immediately exposed. Disk-level or database-level encryption remains necessary for infrastructure protection, yet **does not replace password hashing** in the verifier column.
 
-Một **trình quản lý mật khẩu** cần giải mã bí mật để người dùng sử dụng là trường hợp nghiệp vụ khác: nó bảo vệ kho bí mật bằng mật mã với mô hình khóa và phân quyền riêng. Đừng dùng lý do “password manager có thể giải mã” để biện minh việc ứng dụng xác thực lưu mật khẩu người dùng có thể giải mã.
+A **password manager** that must decrypt secrets for a user is a different business case: it protects a secret vault cryptographically with its own key model and access controls. Never cite "password managers can decrypt" to justify an authenticating application storing decryptable user passwords.
 
-### 3.2 Vì sao SHA-256, SHA-1 hoặc MD5 thuần không phù hợp?
+### 3.2 Why Are Plain SHA-256, SHA-1, or MD5 Unsuitable?
 
-Các hàm băm mật mã tổng quát như SHA-256 được thiết kế để chạy **nhanh**, phù hợp nhiều mục đích kiểm tra toàn vẹn và chữ ký nhưng **không phù hợp sử dụng đơn độc để bảo vệ mật khẩu**. Tốc độ cao giúp kẻ tấn công thử nhiều ứng viên nhanh khi có hash.
+General-purpose cryptographic hash functions like SHA-256 are designed to run **fast**, making them suitable for integrity checks and signatures, yet **unsuitable on their own for protecting passwords**. High speed enables attackers to test huge numbers of candidates rapidly once hashes are obtained.
 
-Ví dụ khái niệm cần tránh:
+Conceptual patterns to avoid:
 
 ```text
-# KHÔNG dùng làm password storage
+# DO NOT use for password storage
 stored = SHA256(password)
-# Cũng KHÔNG đủ:
+# ALSO insufficient:
 stored = SHA256(salt || password)
 ```
 
-Thêm salt vào hash nhanh có thể ngăn dùng một bảng hash chung cho mọi người nhưng **không làm phép thử mật khẩu đủ đắt**. Cần một thuật toán **password hashing/KDF** được thiết kế cho mật khẩu, có tham số chi phí điều chỉnh được.
+Adding a salt to a fast hash prevents a single shared lookup table across users, but **does not make testing a password sufficiently expensive**. A purpose-built **password hashing/KDF** algorithm with tunable cost parameters is required.
 
-### 3.3 Hash một chiều không có nghĩa mật khẩu không thể bị đoán
+### 3.3 One-Way Hashing Does Not Mean Passwords Cannot Be Guessed
 
-Không có phép “giải mã ngược” trực tiếp cho một hash mật mã được thiết kế tốt, nhưng kẻ tấn công có thể đoán ứng viên: tính KDF của từng mật khẩu thử với salt/tham số đã biết rồi so kết quả. Vì vậy, độ mạnh của mật khẩu, khả năng chống mật khẩu đã bị lộ và chi phí của KDF đều quan trọng.
+There is no direct "reverse decryption" for a well-designed cryptographic hash, yet attackers can guess candidates: compute the KDF for each trial password with the known salt/parameters and compare results. Thus, password strength, compromised-password blocking, and KDF cost all matter.
 
-## 4. Salt: ngẫu nhiên, riêng từng mật khẩu và được lưu cùng hash
+## 4. Salt: Random, Unique per Password, and Stored Alongside the Hash
 
-**Salt** là một giá trị ngẫu nhiên được sinh bằng bộ tạo số ngẫu nhiên mật mã (CSPRNG), dùng làm đầu vào cùng mật khẩu khi băm. Mỗi password verifier phải có salt riêng; khi đổi mật khẩu hoặc thiết lập verifier mới, tạo salt mới.
+A **salt** is a random value generated by a cryptographically secure pseudorandom number generator (CSPRNG), used as input alongside the password during hashing. Every password verifier must have its own unique salt; when changing a password or creating a new verifier, generate a fresh salt.
 
-Salt mang lại những lợi ích thiết yếu:
+Salts deliver essential benefits:
 
-1. Hai người dùng chọn cùng mật khẩu thường không có kết quả verifier giống nhau.
-2. Kẻ tấn công không thể dùng một bảng tính sẵn chung cho tất cả salt.
-3. Muốn thử cùng một ứng viên trên nhiều account, kẻ tấn công phải tính riêng cho từng salt.
-4. Việc thay đổi mật khẩu có thể tạo verifier độc lập với bản cũ.
+1. Two users choosing the same password will not normally produce identical verifiers.
+2. Attackers cannot use a single precomputed table across all salts.
+3. To test the same candidate across multiple accounts, the attacker must compute separately for each salt.
+4. Changing a password produces an independent verifier from the old one.
 
-**Salt không cần bí mật.** Nó thường được lưu ngay trong chuỗi kết quả do thư viện password hashing tạo. Điều cần đảm bảo là salt **khó đoán trước do được sinh ngẫu nhiên đúng cách**, đủ dài theo yêu cầu thuật toán/thư viện và **không tái sử dụng có chủ đích** cho nhiều verifier.
+**A salt does not need to be secret.** It is typically embedded directly in the output string produced by the password hashing library. What matters is that the salt is **unpredictable due to proper random generation**, long enough per algorithm/library requirements, and **never intentionally reused** across multiple verifiers.
 
-### Những lựa chọn sai
+### Bad Choices
 
-- Dùng username hoặc email làm salt: hai giá trị này có thể dự đoán, thay đổi và không đảm bảo ngẫu nhiên.
-- Dùng cùng một salt cấu hình cho toàn bộ người dùng: khiến lợi thế salt riêng biến mất.
-- Tự tạo salt bằng timestamp, `Math.random()` hoặc mã tăng dần: không đảm bảo tính ngẫu nhiên mật mã.
-- Cố “giấu salt” trong một bảng riêng như thể salt là khóa bí mật: không giải quyết trọng tâm bảo vệ.
-- Dùng salt cố định để kiểm tra người dùng có đặt cùng mật khẩu hay không: việc so sánh password giữa người dùng không phải mục tiêu của cơ chế lưu trữ.
+- Using username or email as salt: both are predictable, mutable, and lack randomness.
+- Using one static configured salt for all users: nullifies the benefit of per-verifier separation.
+- Generating salts from timestamps, `Math.random()`, or incrementing IDs: lacks cryptographic randomness.
+- Trying to "hide the salt" in a separate table as if it were a secret key: misses the real protection focus.
+- Using a fixed salt to check whether users chose the same password: comparing passwords across users is not a goal of storage mechanisms.
 
-Nên dùng thư viện có chức năng **hash password** và **verify password** để quản lý đúng salt và định dạng thay vì tự ghép chuỗi theo cách riêng.
+Use a library offering **hash password** and **verify password** functions to manage salts and formatting properly rather than assembling strings manually.
 
-## 5. Chọn thuật toán password hashing/KDF
+## 5. Choosing a Password Hashing/KDF Algorithm
 
-Các thuật toán khác nhau về mức sử dụng CPU, bộ nhớ, khả năng chống tấn công phần cứng và yêu cầu tương thích. Lựa chọn phải phù hợp hệ thống, khuyến nghị an ninh đang áp dụng, chính sách tuân thủ và **được đo trên hạ tầng thật**.
+Algorithms differ in CPU usage, memory usage, hardware-attack resistance, and compatibility requirements. Selection must fit the system, applicable security recommendations, compliance policies, and **be benchmarked on real infrastructure**.
 
-| Thuật toán | Tính chất | Khi nào cân nhắc | Lưu ý |
-| --- | --- | --- | --- |
-| **Argon2id** | KDF có thể cấu hình chi phí bộ nhớ, thời gian và song song; kết hợp đặc tính chống một số dạng tấn công side-channel của các biến thể Argon2 | Lựa chọn ưu tiên trong nhiều hệ thống mới không bị ràng buộc đặc biệt | Chọn tham số đủ mạnh nhưng phù hợp tài nguyên máy chủ; dùng thư viện được duy trì |
-| **scrypt** | KDF có yêu cầu bộ nhớ đáng kể, với tham số chi phí điều chỉnh được | Hệ thống không hỗ trợ Argon2id nhưng có scrypt chất lượng tốt | Cần cấu hình bộ nhớ/CPU phù hợp; tránh chọn thông số gây quá tải |
-| **bcrypt** | Password hashing lâu đời, có tham số cost cho CPU | Hệ thống legacy, môi trường có thư viện bcrypt được bảo trì | Một số triển khai chỉ xử lý tối đa **72 byte đầu vào**; phải kiểm tra hành vi thư viện, encoding và tránh cắt mật khẩu âm thầm |
-| **PBKDF2-HMAC** | KDF tiêu chuẩn dựa trên số vòng lặp HMAC, chủ yếu chi phí CPU | Môi trường có yêu cầu tuân thủ hoặc hạ tầng hỗ trợ PBKDF2 | Chọn số vòng theo khuyến nghị phù hợp và nâng cấp khi cần; kém memory-hard hơn Argon2id/scrypt |
-| **MD5/SHA-1/SHA-256 thuần** | Hàm băm nhanh | **Không dùng trực tiếp để lưu mật khẩu mới** | Salt hoặc nhiều vòng tự chế không biến nó thành một thiết kế KDF đã được đánh giá |
+| Algorithm | Characteristics | When to Consider | Notes |
+|---|---|---|---|
+| **Argon2id** | KDF with configurable memory, time, and parallelism costs; combines resistance properties against certain side-channel attacks from Argon2 variants | Preferred choice in many new systems without special constraints | Choose parameters strong enough yet suited to server resources; use maintained libraries |
+| **scrypt** | Memory-intensive KDF with tunable cost parameters | Systems lacking Argon2id support that have quality scrypt | Configure memory/CPU carefully; avoid settings causing resource exhaustion |
+| **bcrypt** | Long-standing password hash with a CPU cost factor | Legacy systems, environments with maintained bcrypt libraries | Some implementations process at most **72 input bytes**; verify library behavior, encoding, and avoid silent password truncation |
+| **PBKDF2-HMAC** | Standard KDF based on HMAC iteration counts, primarily CPU cost | Environments with compliance mandates or infrastructure supporting PBKDF2 | Choose iteration counts per current recommendations and upgrade as needed; less memory-hard than Argon2id/scrypt |
+| **Plain MD5/SHA-1/SHA-256** | Fast hash functions | **Never use directly for storing new passwords** | Hand-rolled salts or iteration loops do not turn them into a vetted KDF design |
 
-**Argon2id thường là lựa chọn hợp lý cho hệ thống mới**, nhưng không nên sao chép tham số từ ví dụ rồi tuyên bố đã an toàn. Đánh giá cần xét tốc độ đăng nhập bình thường, thời gian xác minh dưới tải lớn, bộ nhớ mỗi worker, số yêu cầu đồng thời, cấu hình container, quy trình tăng tham số và nguy cơ từ chối dịch vụ (DoS).
+**Argon2id is often a reasonable choice for new systems**, but never copy parameters from an example and declare the system secure. Evaluation must examine normal sign-in latency, verification time under peak load, memory per worker, concurrent request counts, container configuration, parameter upgrade procedures, and denial-of-service (DoS) risk.
 
-### Argon2id có những tham số nào?
+### What Parameters Does Argon2id Have?
 
-- **Memory cost (`m`)**: lượng bộ nhớ cho mỗi phép hash; góp phần làm tăng chi phí thử đoán ngoại tuyến.
-- **Time cost (`t`)**: số lượt xử lý hoặc pass theo thiết kế thuật toán.
-- **Parallelism (`p`)**: mức song song và cách sử dụng tài nguyên.
-- **Salt**: dữ liệu ngẫu nhiên độc lập cho verifier.
-- **Output length**: độ dài kết quả theo yêu cầu định dạng/triển khai.
+- **Memory cost (`m`)**: amount of memory per hash operation; helps raise the cost of offline guessing.
+- **Time cost (`t`)**: number of iterations or passes per algorithm design.
+- **Parallelism (`p`)**: degree of parallelism and resource utilization.
+- **Salt**: independent random data for the verifier.
+- **Output length**: digest length per format/implementation requirements.
 
-Không chỉ nhìn vào `t` mà bỏ qua `m`. Một phép hash quá rẻ khi đo trên phần cứng thật có thể dễ bị thử hàng loạt; ngược lại, mỗi phép hash quá tốn bộ nhớ trên hệ thống phục vụ nhiều kết nối có thể khiến máy chủ cạn tài nguyên khi bị dồn yêu cầu đăng nhập.
+Do not look solely at `t` while neglecting `m`. Hashing that is too cheap on real hardware can be guessed in bulk; conversely, excessive memory per hash on high-concurrency servers can exhaust resources during login spikes.
 
-### Trường hợp bcrypt và mật khẩu Unicode
+### The Case of bcrypt and Unicode Passwords
 
-Một số bcrypt implementation truyền thống giới hạn đầu vào ở 72 byte; **72 byte không tương đương 72 ký tự Unicode**. Nếu thư viện cắt đầu vào mà không báo lỗi, các mật khẩu khác nhau chỉ ở phần sau giới hạn có thể được xác minh như nhau. Phải kiểm tra tài liệu và hành vi chính xác của thư viện; nên có chiến lược tương thích hoặc nâng cấp sang Argon2id/scrypt. Không tự giải quyết bằng cách băm nhanh mật khẩu rồi đẩy kết quả tùy ý vào bcrypt nếu chưa đánh giá toàn bộ thiết kế, vì có những rủi ro về encoding, byte đặc biệt và tương thích.
+Many traditional bcrypt implementations cap input at 72 bytes; **72 bytes does not equal 72 Unicode characters**. If a library truncates input without raising an error, passwords differing only past the limit can verify identically. Check exact library documentation and behavior; maintain compatibility or a migration strategy to Argon2id/scrypt. Never solve this arbitrarily by pre-hashing with a fast hash and feeding that into bcrypt without evaluating the full design, as risks around encoding, special bytes, and compatibility apply.
 
-## 6. Pepper là gì, khác salt thế nào?
+## 6. What Is a Pepper, and How Does It Differ from a Salt?
 
-**Pepper** là một bí mật hệ thống bổ sung cho cơ chế băm mật khẩu, được quản lý **ngoài cơ sở dữ liệu chứa verifier**, chẳng hạn trong secret manager, KMS hoặc HSM. Nếu kẻ tấn công chỉ lấy được database, pepper chưa bị lộ có thể làm tăng khó khăn khi thử đoán hash ngoại tuyến.
+A **pepper** is an optional system-level secret supplementing password hashing, managed **outside the database holding verifiers**—for example, in a secret manager, KMS, or HSM. If an attacker obtains only the database, an uncompromised pepper can increase the difficulty of offline guessing.
 
-| Thuộc tính | Salt | Pepper |
-| --- | --- | --- |
-| Tính bí mật | Không cần bí mật | **Phải được giữ bí mật** |
-| Phạm vi | Thường riêng cho từng password verifier | Có thể dùng cho một nhóm verifier theo thiết kế và phiên bản khóa |
-| Nơi lưu | Có thể nằm trong chuỗi hash | Hệ thống quản lý secret/tầng bảo mật riêng, không chung bảng hash |
-| Cách tạo | Ngẫu nhiên bằng CSPRNG, đủ dài | Khóa ngẫu nhiên đủ mạnh, có chính sách truy cập và luân chuyển |
-| Khi bị lộ | Salt lộ là bình thường | Mất thêm lớp phòng vệ; cần đánh giá tác động và xoay vòng |
-| Khi đổi | Tạo lại khi tạo verifier mới | Phải có kế hoạch luân chuyển và tương thích dữ liệu cũ |
+| Property | Salt | Pepper |
+|---|---|---|
+| Secrecy | Does not need to be secret | **Must be kept secret** |
+| Scope | Usually unique per password verifier | May apply to a group of verifiers per design and key version |
+| Storage location | Can reside inside the hash string | Separate secret management / security tier, not in the hash table |
+| Generation | Random via CSPRNG, sufficiently long | Strong random key with access and rotation policies |
+| If exposed | Salt exposure is normal | Loses the extra defense layer; assess impact and rotate |
+| When changed | Regenerated whenever a new verifier is created | Requires a rotation plan and backward compatibility for old data |
 
-Pepper **không thay thế salt hay KDF**. Cách kết hợp pepper với verifier cần dựa trên mẫu đã được đánh giá, ví dụ dùng cơ chế HMAC có khóa trên kết quả KDF theo thiết kế, hoặc phương thức được thư viện/kiến trúc chấp thuận. **Không nên tự nối chuỗi mật khẩu, pepper và salt theo một công thức tùy tiện** rồi coi đó là tiêu chuẩn.
+A pepper **never replaces a salt or a KDF**. Combining a pepper with a verifier should follow vetted patterns—for example, keyed HMAC over the KDF output per design, or methods approved by the library/architecture. **Never concatenate password, pepper, and salt using an ad-hoc formula** and treat it as a standard.
 
-### Thử thách khi xoay vòng pepper
+### Challenges When Rotating a Pepper
 
-Nếu một verifier phụ thuộc vào pepper cũ và hệ thống không giữ mật khẩu rõ của người dùng, chỉ thay pepper trong cấu hình **không đủ để tự tính lại toàn bộ hash**. Các phương án có thể gồm:
+If a verifier depends on an old pepper and the system does not keep plaintext user passwords, merely changing the pepper in configuration **cannot recompute all hashes automatically**. Options can include:
 
-- Hỗ trợ `pepperKeyId` và giai đoạn chuyển tiếp có kiểm soát khi người dùng đăng nhập thành công.
-- Yêu cầu đặt lại mật khẩu với nhóm tài khoản không còn khả năng kiểm chứng an toàn.
-- Khẩn cấp vô hiệu hóa hoặc buộc reset tùy mức độ lộ và chính sách.
+- Supporting a `pepperKeyId` and a controlled transition period when users sign in successfully.
+- Requiring password resets for accounts that can no longer be safely verified.
+- Emergency deactivation or forced reset depending on leak severity and policy.
 
-Việc giữ nhiều khóa cũ để xác minh phải có giới hạn và bảo vệ; pepper bị nghi lộ không nên được giữ vô thời hạn chỉ để tránh quy trình reset.
+Retaining multiple old keys for verification must be bounded and protected; a suspected-compromised pepper must not be kept indefinitely just to avoid a reset flow.
 
-## 7. Lưu những gì trong cơ sở dữ liệu?
+## 7. What Should Be Stored in the Database?
 
-Một record phù hợp thường chỉ cần một **định danh account ổn định** và **verifier có metadata**: thuật toán, phiên bản, thông số, salt và kết quả. Thư viện Argon2id thường có thể tạo chuỗi theo kiểu định dạng PHC, chẳng hạn:
+A proper record typically needs only a **stable account identifier** and a **verifier with metadata**: algorithm, version, parameters, salt, and output. Argon2id libraries commonly produce PHC-formatted strings, e.g.:
 
 ```text
 $argon2id$v=19$m=<memory>,t=<passes>,p=<parallelism>$<salt-encoded>$<hash-encoded>
 ```
 
-Chuỗi trên là **mẫu cú pháp**, không phải hash hợp lệ để chạy. Trong triển khai, hãy lưu nguyên đầu ra của thư viện và dùng hàm `verify` tương ứng. Không tự ghép hoặc sửa format nếu thư viện không cam kết tương thích.
+The string above is a **syntax template**, not a runnable valid hash. In implementations, store the library's full output verbatim and use its corresponding `verify` function. Never parse or rewrite formats manually if the library does not guarantee compatibility.
 
-Ví dụ bảng dữ liệu tối giản:
+Minimal database table example:
 
 ```sql
 CREATE TABLE local_password_verifiers (
@@ -159,49 +159,49 @@ CREATE TABLE local_password_verifiers (
 );
 ```
 
-Đây chỉ là **schema minh họa**. Độ dài cột, kiểu timestamp, ràng buộc khóa và quy tắc lưu vết cần tuân theo database và thư viện cụ thể. Nếu chuỗi hash đã mã hóa thuật toán/tham số, trường `hash_scheme_version` có thể dùng làm metadata quản trị chứ không nhất thiết phải lặp đầy đủ thông tin. Không trộn `password_hash` với `reset_token`, `api_key` hay `session_token` vào một cột credential chung.
+This is solely an **illustrative schema**. Column lengths, timestamp types, key constraints, and audit fields must match the specific database and library. If the hash string already encodes algorithm/parameters, `hash_scheme_version` can serve as governance metadata without duplicating every detail. Never mix `password_hash`, `reset_token`, `api_key`, and `session_token` into a single generic credential column.
 
-### Điều không nên lưu
+### What Must Not Be Stored
 
-- Mật khẩu bản rõ, kể cả “tạm thời trong vài ngày”.
-- Mật khẩu mã hóa có thể giải mã hàng loạt chỉ để kiểm tra đăng nhập.
-- Mật khẩu hoặc mã OTP trong request/response log, APM trace, metrics label, message queue hay lỗi exception.
-- Danh sách mật khẩu cũ dạng rõ để chống tái sử dụng.
-- Pepper trong cùng database backup với các verifier mà nó bảo vệ.
-- Ảnh chụp giấy tờ định danh, token truy cập hoặc private key bên cạnh verifier khi không cần thiết.
+- Plaintext passwords, even "temporarily for a few days."
+- Passwords encrypted for bulk decryption just to check logins.
+- Passwords or OTP codes in request/response logs, APM traces, metrics labels, message queues, or exception traces.
+- Plaintext historical password lists to block reuse.
+- Pepper inside the same database backup as the verifiers it protects.
+- Identity document photos, access tokens, or private keys alongside verifiers unnecessarily.
 
-Nếu kiểm tra lịch sử mật khẩu, cần thiết kế cơ chế xác minh các password verifier lịch sử bằng phương pháp phù hợp, bảo vệ dữ liệu và giới hạn lưu giữ; không lưu bản rõ để so sánh.
+If checking password history, design verification against historical password verifiers using appropriate methods, data protection, and bounded retention; never store plaintext for comparison.
 
-## 8. Luồng đăng ký và lưu mật khẩu
+## 8. Registration and Password Storage Flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng tạo/đổi mật khẩu"] --> B["HTTPS, kiểm tra account và quyền thao tác"]
-    B --> C["Kiểm tra chính sách: độ dài, mật khẩu đã lộ, giới hạn hợp lý"]
-    C --> D{"Dữ liệu đạt điều kiện?"}
-    D -->|Không| X["Trả lỗi an toàn, không ghi mật khẩu vào log"]
-    D -->|Có| E["Sinh salt mới bằng CSPRNG"]
-    E --> F["Password hashing/KDF với tham số được phê duyệt"]
-    F --> G["Lưu hash + metadata; không lưu plaintext"]
-    G --> H["Ghi audit sự kiện credential; không ghi secret"]
-    H --> I["Thông báo thay đổi, đánh giá phiên/credential cũ"]
+    A["User creates/changes password"] --> B["HTTPS, verify account and action authority"]
+    B --> C["Check policy: length, breached passwords, reasonable limits"]
+    C --> D{"Input meets conditions?"}
+    D -->|No| X["Return safe error, never log password"]
+    D -->|Yes| E["Generate fresh salt via CSPRNG"]
+    E --> F["Password hashing/KDF with approved parameters"]
+    F --> G["Store hash + metadata; no plaintext"]
+    G --> H["Write credential audit event; no secrets"]
+    H --> I["Notify of change, evaluate old sessions/credentials"]
 ```
 
-**Trước khi băm**, ứng dụng phải xác minh người yêu cầu có quyền tạo/thay password verifier cho account. Với Joiner, việc đăng ký credential cần liên kết đúng người đã được kiểm chứng theo chính sách; với đổi mật khẩu, có thể yêu cầu xác thực lại hoặc step-up; với khôi phục, cần quy trình recovery đã phê duyệt.
+**Before hashing**, the application must verify the requester is authorized to create/replace the password verifier for that account. For Joiner, credential enrollment must link to the right person verified per policy; for password changes, re-authentication or step-up may be required; for recovery, an approved recovery workflow is required.
 
-### Đầu vào và xử lý chuỗi
+### Input and String Handling
 
-Mật khẩu có thể chứa Unicode, khoảng trắng, ký tự không in được và nhiều byte cho một ký tự hiển thị. Hệ thống cần:
+Passwords may contain Unicode, spaces, non-printable characters, and multi-byte representations per visible character. Systems must:
 
-1. Chọn quy tắc encoding (thường UTF-8) nhất quán giữa **hash** và **verify**.
-2. Tôn trọng chính sách chuẩn hóa nếu được áp dụng, hiểu rằng chuẩn hóa có thể làm hai chuỗi khác nhau thành cùng giá trị.
-3. Không tự ý `trim()`, `toLowerCase()`, cắt ký tự hoặc biến đổi mật khẩu khác với quy tắc đã công bố và kiểm thử.
-4. Giới hạn kích thước đầu vào hợp lý để phòng DoS nhưng tránh giới hạn quá thấp hoặc cắt thầm mật khẩu dài.
-5. Không đưa plaintext vào telemetry, error reporting hay hàng đợi xử lý bất đồng bộ không cần thiết.
+1. Choose an encoding rule (usually UTF-8) consistent between **hash** and **verify**.
+2. Respect normalization policies if applied, understanding normalization can make two distinct sequences equal.
+3. Never silently `trim()`, `toLowerCase()`, truncate, or alter passwords outside published and tested rules.
+4. Enforce reasonable maximum input sizes to prevent DoS while avoiding overly low caps or silent truncation of long passwords.
+5. Keep plaintext out of telemetry, error reporting, or unnecessary asynchronous queues.
 
-**Validation độ dài và các giới hạn** không đồng nghĩa việc ép người dùng phải thêm ký tự đặc biệt và thay mật khẩu mỗi 30 ngày. Chính sách nên ưu tiên độ dài, chống mật khẩu phổ biến/đã lộ và hỗ trợ password manager, đồng thời đáp ứng yêu cầu hiện hành của tổ chức.
+**Length and limit validation** does not mean forcing special characters and 30-day rotations. Policy should prioritize length, blocking common/compromised passwords, and supporting password managers, while meeting current organizational mandates.
 
-### Pseudocode lưu verifier
+### Verifier Storage Pseudocode
 
 ```text
 registerOrChangePassword(actor, accountId, candidate):
@@ -229,83 +229,83 @@ registerOrChangePassword(actor, accountId, candidate):
     return SUCCESS
 ```
 
-Đây là **giả mã mô tả các trách nhiệm**; API `hash(..., pepper=...)` không phải chữ ký chung của các thư viện. Trong thực tế, nên sử dụng SDK đáng tin cậy, bảo vệ bộ nhớ/secret trong phạm vi hỗ trợ và tách logic pepper nếu thư viện không hỗ trợ trực tiếp.
+This is **pseudocode describing responsibilities**; `hash(..., pepper=...)` is not a universal library signature. In practice, use trusted SDKs, protect memory/secrets within platform capabilities, and handle pepper logic separately if the library lacks direct support.
 
-## 9. Luồng xác minh mật khẩu lúc đăng nhập
+## 9. Password Verification Flow at Sign-In
 
-Khi người dùng đăng nhập, hệ thống lấy verifier của account và dùng hàm `verify(candidate, storedVerifier)` do thư viện cung cấp. Nó đọc thuật toán/tham số/salt của verifier, thực hiện phép kiểm tra tương ứng rồi trả kết quả an toàn.
+When a user signs in, the system fetches the account's verifier and invokes the library-provided `verify(candidate, storedVerifier)` function. It parses the algorithm/parameters/salt from the verifier, computes the check accordingly, and returns a safe result.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
-    participant A as Ứng dụng
-    participant V as Credential verifier
-    participant D as Kho password hash
-    U->>A: Gửi định danh + mật khẩu qua TLS
-    A->>A: Kiểm tra throttling và account policy
-    A->>D: Tìm verifier theo account ID
+    participant U as User
+    participant A as Application
+    participant V as Credential Verifier
+    participant D as Password Hash Store
+    U->>A: Submit identifier + password over TLS
+    A->>A: Check throttling and account policy
+    A->>D: Look up verifier by account ID
     D-->>A: Encoded hash + metadata
     A->>V: Verify(candidate, stored verifier)
     V-->>A: Match / no match
-    A->>A: Kiểm tra MFA và tình trạng JML
-    A-->>U: Phiên hợp lệ hoặc từ chối an toàn
+    A->>A: Check MFA and JML state
+    A-->>U: Valid session or safe rejection
 ```
 
-**Không cần giải mã hash.** Hệ thống chỉ tính và so sánh trong quy trình kiểm chứng được thiết kế. Với thư viện phù hợp, không nên tự viết phép so sánh chuỗi hash bằng `==` nếu có hàm `verify` chuẩn; thư viện sẽ xử lý format, salt, tham số và cách so sánh theo thiết kế của nó.
+**No hash decryption is needed.** The system computes and compares inside a designed verification routine. With a proper library, never hand-write `==` string comparisons on hashes when a standard `verify` function exists; the library handles format, salt, parameters, and comparison per its design.
 
-### Kiểm soát chống tấn công online
+### Online Attack Controls
 
-- Giới hạn tốc độ theo account, nguồn và dấu hiệu tấn công; tránh cho kẻ xấu lợi dụng cơ chế khóa để từ chối dịch vụ với người dùng hợp lệ.
-- Thông báo lỗi đăng nhập không để lộ quá mức việc account có tồn tại hoặc trạng thái cụ thể.
-- MFA phù hợp, đặc biệt với quyền đặc biệt; ưu tiên yếu tố chống phishing khi cần.
-- Đánh giá tình trạng account/identity từ nguồn có thẩm quyền, không chỉ hash match; người đã Leaver vẫn không được tạo phiên mới.
-- Đặt giới hạn tài nguyên cho công đoạn KDF, giám sát hàng đợi và bất thường để chống DoS.
-- Xử lý account không tồn tại theo hướng tránh chênh lệch phản hồi có thể dùng để dò username; biện pháp như kiểm chứng một **dummy verifier** được hiệu chỉnh phù hợp có thể giúp cân bằng đường xử lý, nhưng không thay thế giám sát và rate limiting.
+- Rate limit by account, source, and attack signals; avoid letting adversaries weaponize lockouts to DoS legitimate users.
+- Login error messages must not overly disclose account existence or specific status.
+- Enforce appropriate MFA, especially for privileged rights; prioritize phishing-resistant factors where needed.
+- Evaluate account/identity state from authoritative sources, not just hash matches; Leavers must still be prevented from creating new sessions.
+- Enforce resource caps on KDF execution, monitoring queues and anomalies to resist DoS.
+- Handle non-existent accounts so response differences cannot enumerate usernames; measures like verifying a suitably calibrated **dummy verifier** can help balance execution paths, though they do not replace monitoring and rate limiting.
 
-### Tài nguyên tính toán và độ trễ
+### Computational Resources and Latency
 
-Cố ý dùng KDF tốn tài nguyên không có nghĩa để bất kỳ client nào tiêu thụ vô hạn CPU/RAM. Định lượng số request đồng thời tối đa, phân bổ bộ nhớ cho mỗi worker và khả năng xử lý khi có đợt tấn công. Tham số phải được **benchmark dưới tải**, có ngưỡng giới hạn và kế hoạch điều chỉnh theo thay đổi hạ tầng.
+Intentionally using an expensive KDF does not mean letting any client consume unbounded CPU/RAM. Quantify max concurrent requests, memory allocation per worker, and capacity under attack waves. Parameters must be **benchmarked under load**, with concurrency limits and tuning plans as infrastructure changes.
 
-## 10. Password storage liên hệ thế nào với IdP, SSO và SCIM?
+## 10. How Does Password Storage Relate to IdP, SSO, and SCIM?
 
-Không phải ứng dụng nào cũng nên có bảng password verifier riêng. Kiến trúc IAM hiện đại thường **tập trung xác thực tại IdP** và để ứng dụng tin kết quả theo giao thức như OIDC hoặc SAML.
+Not every application should maintain its own password verifier table. Modern IAM architectures generally **centralize authentication at the IdP** and have applications trust outcomes via protocols like OIDC or SAML.
 
-| Thành phần | Có cần lưu password verifier người dùng? | Trách nhiệm liên quan |
-| --- | --- | --- |
-| **IdP có đăng nhập bằng mật khẩu** | Thường có, nếu chính IdP quản lý mật khẩu | Băm, kiểm tra, đăng ký/khôi phục, MFA và khóa account |
-| **Ứng dụng dùng SSO hoàn toàn** | Thường **không cần** lưu mật khẩu cho user SSO | Kiểm tra token/assertion hợp lệ, liên kết account và authorization |
-| **Ứng dụng có tài khoản local fallback** | Có thể cần nếu còn cơ chế đăng nhập local | Bảo vệ verifier riêng; giảm/kiểm soát đường đăng nhập dự phòng |
-| **SCIM service provider** | Không phải lúc nào; phụ thuộc cơ chế đăng nhập đích | Đồng bộ User/Group/trạng thái, không mặc nhiên nhận hoặc xuất mật khẩu |
-| **IGA** | Thường không cần lưu password của nhân viên chỉ để quản trị quyền | Phê duyệt, governance, JML, kiểm toán, điều phối provisioning |
-| **API resource server** | Không cần mật khẩu người dùng nếu nhận access token hợp lệ | Kiểm tra token và RBAC/ABAC theo tài nguyên |
+| Component | Needs to Store User Password Verifiers? | Related Responsibilities |
+|---|---|---|
+| **IdP with password sign-in** | Usually yes, if the IdP itself manages passwords | Hashing, verification, enrollment/recovery, MFA, and account locking |
+| **Fully SSO-enabled application** | Usually **no** need to store passwords for SSO users | Verify valid tokens/assertions, correlate accounts, and enforce authorization |
+| **App with local fallback accounts** | May need to if local sign-in persists | Protect separate verifiers; reduce/govern fallback login paths |
+| **SCIM service provider** | Not always; depends on target sign-in mechanism | Sync Users/Groups/states; do not blindly receive or export passwords |
+| **IGA** | Usually does not need employee passwords solely to govern access | Approvals, governance, JML, auditing, provisioning orchestration |
+| **API resource server** | Does not need user passwords when receiving valid access tokens | Validate tokens and enforce RBAC/ABAC on resources |
 
-**SCIM không phải giao thức đăng nhập.** SCIM có mô hình quản lý tài nguyên danh tính, nhưng việc dùng một khả năng thuộc tính mật khẩu ở một tích hợp (nếu hỗ trợ và được thiết kế an toàn) không phải lý do phát tán password thật đến nhiều ứng dụng. Tích hợp SSO nên tránh mô hình mỗi hệ thống đích phải nhận cùng một mật khẩu người dùng.
+**SCIM is not a sign-in protocol.** SCIM models identity resource management, yet password-attribute capability in an integration (if supported and securely designed) is no excuse to broadcast real passwords to multiple applications. SSO integrations should avoid forcing every target system to receive the same user password.
 
-**OIDC/SAML** chủ yếu truyền kết quả xác thực qua ranh giới tin cậy, không yêu cầu ứng dụng tiếp nhận biết mật khẩu. Tổ chức vẫn phải bảo vệ session, refresh token, quyền cục bộ và những account không đi qua IdP trung tâm.
+**OIDC/SAML** primarily convey authentication outcomes across trust boundaries without requiring relying apps to know passwords. Organizations must still protect sessions, refresh tokens, local permissions, and accounts bypassing the central IdP.
 
-### Trách nhiệm khi IdP xác thực thành công
+### Responsibilities When the IdP Authenticates Successfully
 
-Token hợp lệ chỉ phản ánh một kết quả xác thực trong phạm vi issuer, audience, thời hạn và chính sách. Nó **không tự chứng minh** người dùng còn thuộc bộ phận hiện tại hoặc được đọc dữ liệu nhạy cảm. Ứng dụng vẫn phải kiểm tra **RBAC/ABAC, tenant isolation, contract status** và xử lý phiên/token cũ khi quyền thay đổi.
+A valid token reflects only an authentication result within issuer, audience, lifetime, and policy scope. It **does not automatically prove** the user still belongs to their current department or may read sensitive data. Applications must still check **RBAC/ABAC, tenant isolation, contract status**, and handle stale sessions/tokens when permissions change.
 
-## 11. Chính sách mật khẩu và nâng cấp thuật toán theo thời gian
+## 11. Password Policy and Algorithm Upgrades Over Time
 
-Một hệ thống sẽ tồn tại lâu hơn vòng đời của một cấu hình KDF. Do đó nên coi tham số và thuật toán như **cấu hình có phiên bản**, có lịch đánh giá chứ không phải giá trị cố định vĩnh viễn.
+A system outlives the lifespan of any single KDF configuration. Parameters and algorithms should therefore be treated as **versioned configuration** with review schedules, not permanent static values.
 
-### Khi nào cần rehash?
+### When Is Rehashing Needed?
 
-Có thể cần **rehash** khi:
+**Rehashing** may be needed when:
 
-- Thuật toán cũ không còn đáp ứng mức bảo vệ yêu cầu, chẳng hạn từng dùng hash nhanh hoặc một cấu hình quá yếu.
-- Cấu hình Argon2id/scrypt/PBKDF2 được nâng cấp vì phần cứng và năng lực vận hành thay đổi.
-- Thay đổi phiên bản định dạng/metadata hoặc quy trình pepper theo kế hoạch.
-- Người dùng đặt mật khẩu mới hoặc đăng nhập thành công với verifier cũ và hệ thống có thể chuyển đổi an toàn.
+- An old algorithm no longer meets required protection levels, such as an earlier fast hash or an overly weak configuration.
+- Argon2id/scrypt/PBKDF2 settings are upgraded as hardware and operational capacity evolve.
+- Format/metadata versions or pepper procedures change per plan.
+- The user sets a new password or signs in successfully against an old verifier and the system can safely upgrade it.
 
-**Rehash cần mật khẩu ứng viên được cung cấp trong một quy trình đáng tin cậy.** Không thể lấy một hash cũ rồi “băm thêm một lần” và coi đó luôn tương đương với việc tạo mới password verifier bằng KDF tốt hơn trên chính mật khẩu. Đặc biệt, cách xếp lớp đơn giản có thể giữ nguyên rủi ro của tầng cũ và làm phức tạp migration.
+**Rehashing requires a candidate password supplied in a trusted workflow.** You cannot take an old hash and "hash it one more time" and treat it as equivalent to generating a fresh password verifier with a better KDF on the password itself. In particular, naive wrapping can preserve flaws of the old tier and complicate migrations.
 
-### Nâng cấp khi đăng nhập (*opportunistic rehash*)
+### Opportunistic Rehash at Sign-In
 
-Một chiến lược triển khai thường dùng:
+A common implementation strategy:
 
 ```text
 authenticateAndMaybeUpgrade(accountId, candidate):
@@ -329,192 +329,192 @@ authenticateAndMaybeUpgrade(accountId, candidate):
     return AUTHENTICATED
 ```
 
-Chỉ rehash sau **xác minh mật khẩu thành công**, kiểm soát quyền cập nhật, giữ trạng thái cạnh tranh an toàn và không ghi plaintext. `compare-and-swap` hoặc cơ chế tương tự giúp tránh ghi đè khi người dùng đổi mật khẩu đồng thời với một yêu cầu đăng nhập cũ.
+Rehash only after **successful password verification**, enforcing update authorization, maintaining safe concurrency state, and without logging plaintext. `compare-and-swap` or an equivalent mechanism prevents overwriting if the user changes their password concurrently with an older login request.
 
-### Tài khoản không đăng nhập và hash rất cũ
+### Dormant Accounts and Very Old Hashes
 
-Nếu người dùng không đăng nhập trong thời gian dài, migration lúc đăng nhập không chạy. Cần chính sách **yêu cầu reset ở lần tới, vô hiệu hóa tài khoản không còn cần hoặc theo dõi ngoại lệ**. Không giữ mãi verifier yếu của account đặc quyền chỉ vì chủ tài khoản ít sử dụng.
+If a user does not sign in for a long period, login-time migration never runs. Establish a policy to **require a reset at next login, disable unneeded accounts, or track exceptions**. Never retain weak verifiers on privileged accounts indefinitely merely because the owner rarely signs in.
 
-## 12. Migrating từ hệ thống legacy
+## 12. Migrating from Legacy Systems
 
-Nhiều doanh nghiệp tích hợp ứng dụng cũ đã lưu verifier theo MD5, SHA-1, bcrypt cấu hình yếu hoặc một định dạng tự chế. Di chuyển an toàn cần bắt đầu từ **kiểm kê tình trạng thật**, không chuyển cả cột mật khẩu sang nơi mới rồi mặc nhiên coi như đã hiện đại hóa.
+Many enterprises integrate older apps storing MD5, SHA-1, weakly configured bcrypt, or custom formats. Safe migration begins with **inventorying real state**, not copying an entire password column to a new system and calling it modernized.
 
-| Tình trạng legacy | Phương án xử lý | Cần tránh |
-| --- | --- | --- |
-| Plaintext/reversible encrypted password | Xem là rủi ro cao, loại bỏ khả năng đọc lại, thiết lập KDF mới qua quy trình an toàn và đánh giá phản ứng sự cố | Di chuyển plaintext sang nhiều hệ thống đích |
-| Hash nhanh có salt | Xác minh theo thuật toán cũ trong giai đoạn được kiểm soát, tạo verifier mới với mật khẩu người dùng nhập đúng lúc | Giữ thuật toán yếu làm cơ chế mặc định vĩnh viễn |
-| Bcrypt với giới hạn đầu vào | Xem hành vi thư viện và dấu vết mật khẩu có thể đã bị cắt; lên kế hoạch chuyển đổi phù hợp | Giả định mọi chuỗi Unicode dài đều được băm đầy đủ |
-| PBKDF2/bcrypt còn dùng được nhưng cost thấp | Đánh giá tham số, áp dụng rehash dần hoặc reset theo chính sách | Tăng cost tùy tiện trên verifier cũ mà không hiểu format |
-| Không rõ thuật toán/format | Cách ly, điều tra và xây dựng đường reset có kiểm chứng | Đoán format và thử nghiệm trực tiếp lên dữ liệu sản xuất |
-| SSO hoàn toàn, không có mật khẩu local | Không tạo password storage mới; quản lý account liên kết và phiên | Buộc user SSO tạo mật khẩu cục bộ không cần thiết |
+| Legacy State | Handling Option | What to Avoid |
+|---|---|---|
+| Plaintext / reversibly encrypted passwords | Treat as high risk, eliminate readability, establish new KDF via secure workflow, assess incident response | Migrating plaintext across multiple target systems |
+| Salted fast hash | Verify against legacy algorithm within a controlled window; generate new verifier when valid users supply passwords | Keeping the weak algorithm permanently as default |
+| Bcrypt with input limits | Inspect library behavior and potential truncated passwords; plan proper transition | Assuming all long Unicode strings were hashed in full |
+| Usable PBKDF2/bcrypt with low cost | Evaluate parameters, apply gradual rehash or policy-driven reset | Arbitrarily raising cost on old verifiers without understanding format |
+| Unknown algorithm/format | Isolate, investigate, and build a verified reset path | Guessing formats and experimenting directly on production data |
+| Full SSO, no local password | Do not build new password storage; manage linked accounts and sessions | Forcing SSO users to create unnecessary local passwords |
 
-**Đừng tự động đổi mật khẩu toàn bộ người dùng bằng một mật khẩu mặc định giống nhau** để tiện di chuyển. Nếu cần reset, sử dụng quy trình tạo credential mới có kênh khôi phục và kiểm tra danh tính phù hợp.
+**Never bulk-reset all users to the same default password** for migration convenience. If resets are needed, use a new-credential setup workflow with verified recovery channels and identity checks.
 
-### Kế hoạch cutover
+### Cutover Plan
 
-1. Kiểm kê các nơi có thể chứa mật khẩu hoặc verifier: IdP, ứng dụng local, export, backup và hệ thống support.
-2. Xác định thuật toán/định dạng và ràng buộc kỹ thuật; không đọc plaintext trừ khi thực sự có căn cứ/ủy quyền và biện pháp bảo vệ đặc biệt.
-3. Chọn KDF, policy và thư viện tiêu chuẩn, kiểm tra tương thích Unicode và mật khẩu dài.
-4. Xây dựng luồng verify legacy có giới hạn và rehash hoặc reset với người dùng.
-5. Dùng telemetry an toàn để theo dõi tỷ lệ chuyển đổi mà không ghi bí mật.
-6. Giảm dần số account chỉ còn verifier legacy; hết hạn cửa sổ chuyển đổi và loại bỏ đường kiểm chứng cũ.
-7. Đối soát tài khoản và quyền JML, đặc biệt những account đã leaver không được kích hoạt lại trong migration.
+1. Inventory everywhere passwords or verifiers may reside: IdP, local apps, exports, backups, and support tools.
+2. Identify algorithms/formats and technical constraints; do not read plaintext unless genuinely justified, authorized, and specially safeguarded.
+3. Choose standard KDF, policy, and libraries; test Unicode and long-password compatibility.
+4. Build a bounded legacy verification flow with rehashing or user resets.
+5. Use safe telemetry to track migration rates without logging secrets.
+6. Gradually shrink accounts holding only legacy verifiers; expire the transition window and retire legacy verification paths.
+7. Reconcile JML accounts and permissions, especially ensuring Leaver accounts are never reactivated during migration.
 
-## 13. Reset mật khẩu, đổi mật khẩu và khôi phục tài khoản
+## 13. Password Reset, Password Change, and Account Recovery
 
-**Password reset** thường diễn ra khi người dùng quên mật khẩu hoặc không còn phương tiện xác thực. **Password change** thường do người dùng đã xác thực chủ động thực hiện. Hai quy trình có mức độ rủi ro và bước kiểm tra khác nhau.
+**Password reset** typically occurs when a user forgets their password or loses authentication factors. **Password change** is typically initiated proactively by an authenticated user. The two flows carry distinct risk levels and verification steps.
 
-### Khi người dùng đổi mật khẩu
+### When Users Change Passwords
 
-Nên yêu cầu một tín hiệu xác thực đủ mạnh theo rủi ro, kiểm tra chính sách mật khẩu mới, tạo salt mới và verifier mới. Sau đó, tổ chức cần cân nhắc **vô hiệu hóa các phiên/refresh token** liên quan hoặc yêu cầu đăng nhập lại ở những nơi cần thiết; việc thay password verifier không tự hủy tất cả token đã phát.
+Require a sufficiently strong authentication signal matching risk, check new password policy, generate a fresh salt and new verifier. Afterward, consider **invalidating related sessions/refresh tokens** or requiring re-authentication where needed; updating the password verifier does not automatically destroy all issued tokens.
 
-### Khi người dùng quên mật khẩu
+### When Users Forget Passwords
 
-Một luồng recovery an toàn thường gồm:
+A secure recovery flow typically:
 
-- Nhận yêu cầu mà không tiết lộ quá mức account có tồn tại.
-- Sử dụng kênh hoặc phương thức khôi phục đã đăng ký từ trước, hoặc tái kiểm tra danh tính theo mức rủi ro.
-- Phát **reset token** ngẫu nhiên, phạm vi một tài khoản/thao tác, có thời hạn và tốt nhất dùng một lần.
-- Lưu token khôi phục bằng **dạng kiểm chứng bảo vệ phù hợp**, không lưu token bản rõ có thể dùng ngay; bảo vệ kênh truyền.
-- Khi dùng token hợp lệ, cho đặt mật khẩu mới và tạo verifier mới; vô hiệu hóa token/đường khôi phục đã sử dụng.
-- Thông báo sự kiện và xử lý phiên/credential theo chính sách, ghi audit mà không ghi mật khẩu hoặc token.
+- Accepts requests without overly disclosing whether an account exists.
+- Uses a pre-registered recovery channel or method, or re-proofs identity per risk level.
+- Issues a random **reset token** scoped to one account/action, time-limited, and ideally single-use.
+- Stores recovery tokens in an **appropriately protected verification form**, never plaintext ready for immediate replay; protects transit channels.
+- Upon valid token redemption, allows setting a new password and creates a new verifier; invalidates consumed tokens/recovery paths.
+- Notifies of the event, handles sessions/credentials per policy, and writes audits without passwords or tokens.
 
-Không gửi “mật khẩu cũ” qua email: một hệ thống lưu password verifier đúng cách **không thể đọc lại mật khẩu cũ**. Việc helpdesk yêu cầu người dùng cung cấp mật khẩu cũng không phải bước xác minh danh tính phù hợp.
+Never email the "old password": a system storing password verifiers properly **cannot read back the old password**. Having Helpdesk ask users to supply their password is likewise not an appropriate identity verification step.
 
-**Khôi phục tài khoản là đường vòng có thể làm suy yếu MFA.** Nếu một tài khoản dùng passkey chống phishing nhưng bất kỳ người nào biết ngày sinh và số nhân viên đều đặt lại mật khẩu được, tổng thể hệ thống không đạt mức bảo vệ như mong muốn.
+**Account recovery is a bypass path that can weaken MFA.** If an account uses a phishing-resistant passkey yet anyone knowing a birthdate and employee ID can reset the password, the overall system fails its intended protection level.
 
-## 14. Password storage trong vòng đời Joiner–Mover–Leaver
+## 14. Password Storage in the Joiner–Mover–Leaver Lifecycle
 
-### Joiner: thiết lập verifier đúng chủ thể
+### Joiner: Establishing Verifiers for the Right Subject
 
-Ở bước Joiner, HRIS/nguồn hợp đồng xác nhận quan hệ nghiệp vụ, IAM cấp định danh chuẩn, còn **identity proofing/enrollment** đảm bảo phương tiện xác thực gắn với người đúng. Nếu IdP quản lý mật khẩu, ứng dụng SSO không cần tạo password riêng. Nếu buộc dùng account local, cần quy trình khởi tạo có quyền kiểm soát, truyền an toàn và lưu verifier bằng KDF ngay từ đầu.
+At Joiner, the HRIS/contract source confirms the business relationship, IAM assigns canonical identifiers, and **identity proofing/enrollment** ensures authenticators bind to the right person. If the IdP manages passwords, SSO apps do not need separate passwords. Where local accounts are mandatory, use a controlled initialization flow, secure transit, and KDF verifier storage from day one.
 
-Không nên cấp “mật khẩu mặc định của phòng ban” dùng chung cho mọi Joiner. Nếu có mật khẩu khởi tạo tạm theo hệ thống cũ, phải tạo riêng, giới hạn sử dụng, yêu cầu thay theo quy trình và ưu tiên loại bỏ mô hình đó khi có lựa chọn tốt hơn.
+Avoid issuing a shared "department default password" to every Joiner. Any legacy temporary initial password must be unique, usage-limited, required to change per workflow, and prioritized for retirement when better options exist.
 
-### Mover: không phải lúc nào cũng cần đổi mật khẩu
+### Mover: Password Change Is Not Always Required
 
-Khi nhân viên chuyển bộ phận, phần quan trọng là **đánh giá lại RBAC/ABAC, quyền đặc quyền, phương thức MFA và các phiên hiện tại**. Thay đổi phòng ban **không tự yêu cầu đổi mật khẩu** nếu không có nghi ngờ lộ, yêu cầu chính sách hoặc thay đổi trong trách nhiệm quản lý credential.
+When an employee transfers departments, the priority is **re-evaluating RBAC/ABAC, privileged rights, MFA methods, and active sessions**. Department transfers **do not automatically require a password change** unless there is suspected compromise, policy mandate, or a change in credential stewardship.
 
-Tuy nhiên, chuyển sang vai trò quản trị nhạy cảm có thể yêu cầu bước xác thực mạnh hơn, passkey/khóa bảo mật hoặc tách tài khoản đặc quyền; tổ chức cần tránh tái sử dụng một mật khẩu cho nhiều account quản trị.
+However, moving to a sensitive administrative role may require stronger factors, passkeys/security keys, or separate privileged accounts; avoid reusing one password across multiple admin accounts.
 
-### Leaver: vô hiệu hóa đường đăng nhập và xử lý verifier
+### Leaver: Disabling Login Paths and Handling Verifiers
 
-Khi HRIS, sponsor hoặc nguồn hợp đồng xác nhận Leaver, IdP/ứng dụng phải **chặn quyền đăng nhập theo thời điểm được duyệt**, đồng thời xử lý session, refresh token, API key, tài khoản cục bộ và quyền còn tồn dư theo khả năng từng hệ thống.
+When the HRIS, sponsor, or contract source confirms a Leaver, the IdP/applications must **block login capability at the approved effective time**, while handling sessions, refresh tokens, API keys, local accounts, and residual permissions according to each system's capability.
 
-Có nên xóa ngay cột `password_hash` hay giữ account ở trạng thái disabled? Điều này phụ thuộc chính sách dữ liệu, quy trình rehire, nghĩa vụ lưu giữ, điều kiện ứng dụng và yêu cầu kiểm toán. **Việc giữ verifier để phục vụ một quy trình hợp pháp không đồng nghĩa cho phép xác thực**: hệ thống phải kiểm tra lifecycle status và không tạo phiên cho account không còn hợp lệ. Khi không còn căn cứ giữ credential, cần hủy hoặc xóa theo quy trình đã xác định.
+Should the `password_hash` column be deleted immediately or the account kept disabled? That depends on data policy, rehire workflows, retention obligations, app constraints, and audit requirements. **Retaining a verifier for a lawful process does not permit authentication**: systems must verify lifecycle status and refuse new sessions for ineligible accounts. When no basis remains to retain credentials, destroy or delete them per defined procedures.
 
-**Không đánh đồng `passwordHash` đã bị xóa với quyền ứng dụng đã bị thu hồi.** Một phiên hoặc token đã phát trước Leaver có thể vẫn được chấp nhận nếu ứng dụng không kiểm tra trạng thái hiện tại. Cần kết hợp deprovisioning qua SCIM/API, token/session policy và reconciliation.
+**Do not equate a deleted `passwordHash` with revoked application access.** A session or token issued before Leaver may still be accepted if apps do not check current state. Combine deprovisioning via SCIM/API, token/session policies, and reconciliation.
 
 ### Rehire
 
-Nếu nhân viên quay lại, cần xác minh quan hệ mới, xem xét lại việc liên kết identity/account và **đăng ký hoặc xác minh lại phương tiện đăng nhập** theo chính sách. Không tự khôi phục toàn bộ quyền, reset link, nhóm hoặc kênh recovery cũ chỉ vì email giống nhau.
+If an employee returns, verify the new relationship, re-check identity/account correlation, and **re-enroll or re-verify authentication factors** per policy. Never automatically restore old permissions, reset links, groups, or recovery channels simply because an email matches.
 
-## 15. Service account, API key và bí mật máy–máy
+## 15. Service Accounts, API Keys, and Machine-to-Machine Secrets
 
-**Service account/workload identity** thường không đăng nhập tương tác như nhân viên. Nếu một công việc tự động cần gọi API, nên ưu tiên **managed identity, workload federation, OAuth 2.0, mTLS hoặc token ngắn hạn** khi kiến trúc và sản phẩm hỗ trợ, thay vì gán một mật khẩu người dùng dùng chung cho nhiều dịch vụ.
+**Service accounts/workload identities** do not usually sign in interactively like employees. If an automated job needs to call an API, prefer **managed identities, workload federation, OAuth 2.0, mTLS, or short-lived tokens** when architecture and products support them, rather than assigning a shared human password across services.
 
-Có hai tình huống phải phân biệt:
+Two scenarios must be distinguished:
 
-1. **Ứng dụng xác minh mật khẩu người dùng:** lưu password verifier một chiều bằng KDF. Ứng dụng **không cần đọc lại** mật khẩu.
-2. **Dịch vụ cần sử dụng secret để đăng nhập hệ thống khác:** nó có thể cần truy xuất bí mật để trình cho bên nhận. Đây là bài toán **secret management**, thường đòi hỏi vault/KMS, mã hóa, phân quyền, audit, rotation và hạn sử dụng; không thể thay một secret cần sử dụng bằng hash một chiều trong mọi trường hợp.
+1. **Application verifying human passwords:** stores a one-way password verifier via a KDF. The application **never needs to read back** the password.
+2. **Service needing a secret to log into another system:** it may need to retrieve the secret to present to the recipient. This is a **secret management** problem, typically requiring a vault/KMS, encryption, access control, auditing, rotation, and expiration; a secret that must be presented cannot always be replaced by a one-way hash.
 
-Ví dụ dịch vụ `svc-invoice-export` đang dùng mật khẩu static của một hệ thống legacy. Hệ thống cần đăng ký owner, mục đích, thời hạn và quyền tối thiểu; cất bí mật trong secret manager, không hardcode trong repository hoặc biến môi trường bị ghi ra log, và lên kế hoạch thay bằng phương thức có credential ngắn hạn khi khả thi.
+For example, the `svc-invoice-export` service uses a static password for a legacy system. The system must register owner, purpose, expiration, and least privilege; store the secret in a secret manager, never hardcode it in repositories or logged environment variables, and plan migration to short-lived credentials when feasible.
 
-**Leaver của kỹ sư tạo service account không nhất thiết là Leaver của dịch vụ.** IAM phải chuyển giao owner, rà soát quyền và thông tin xác thực. Khi chính workload ngừng, hệ thống cần thu hồi secret, token, chứng chỉ và quyền, đồng thời đối soát đường truy cập còn lại.
+**The Leaver event of an engineer who created a service account is not automatically a Leaver of the service.** IAM must transfer ownership, review permissions and credentials. When the workload itself retires, revoke secrets, tokens, certificates, and permissions, and reconcile any remaining access paths.
 
-## 16. Bảo vệ verifier trong hạ tầng và vận hành
+## 16. Protecting Verifiers in Infrastructure and Operations
 
-Một thuật toán băm tốt có thể bị vô hiệu hóa lợi thế nếu cả hệ thống lưu trữ thiếu kiểm soát.
+A strong hashing algorithm loses its advantage if the storage system lacks surrounding controls.
 
-| Lớp kiểm soát | Mục tiêu | Biện pháp |
-| --- | --- | --- |
-| **Truy cập database** | Giới hạn người có thể đọc hoặc sửa verifier | Tài khoản DB đặc quyền tối thiểu, phân tách vai trò vận hành và audit |
-| **Bảo vệ backup** | Không để bản sao cũ lộ dữ liệu | Mã hóa, phân quyền, retention, xóa đúng hạn, kiểm tra restore an toàn |
-| **Pepper/secret manager** | Tách bí mật bổ sung khỏi hash DB | KMS/HSM/vault, truy cập theo workload identity, key version và rotation |
-| **Logging/observability** | Không rò rỉ input hay secret qua công cụ phụ | Redaction, kiểm thử log trong lỗi, phân quyền APM và trace |
-| **Kết nối** | Bảo vệ plaintext khi đăng nhập/đổi mật khẩu | TLS, chống downgrade, cấu hình endpoint và cookie an toàn |
-| **Ứng dụng** | Tránh đọc/sửa verifier trái phép | Parameterized query, authz của thao tác đổi/reset, kiểm soát service endpoint |
-| **Tài nguyên KDF** | Cân bằng độ khó brute force với dịch vụ ổn định | Benchmark, giới hạn concurrency, throttling, cảnh báo DoS |
-| **Kiểm toán** | Truy được hành động đối với credential | Ghi actor, `identityId`, thời điểm, loại thay đổi, kết quả; không ghi bí mật |
-| **Sao lưu hệ thống legacy** | Loại bỏ verifier yếu và bản xuất dữ liệu cũ | Inventory, thời hạn di chuyển và quy trình xóa an toàn |
+| Control Layer | Goal | Measures |
+|---|---|---|
+| **Database access** | Restrict who can read or alter verifiers | Least-privilege DB accounts, operational role separation, and auditing |
+| **Backup protection** | Prevent old copies from leaking data | Encryption, access controls, retention, timely deletion, secure restore tests |
+| **Pepper/secret manager** | Separate supplementary secrets from hash DB | KMS/HSM/vault, workload-identity access, key versions, and rotation |
+| **Logging/observability** | Keep inputs and secrets out of auxiliary tools | Redaction, error-log testing, APM and trace access controls |
+| **Transport** | Protect plaintext during login/password changes | TLS, anti-downgrade, secure endpoint and cookie settings |
+| **Application** | Prevent unauthorized reading/editing of verifiers | Parameterized queries, authz on change/reset actions, service endpoint controls |
+| **KDF resources** | Balance brute-force cost with service stability | Benchmarking, concurrency limits, throttling, DoS alerting |
+| **Auditing** | Trace actions on credentials | Log actor, `identityId`, timestamp, change type, outcome; never log secrets |
+| **Legacy system copies** | Eliminate weak verifiers and stale data exports | Inventory, migration deadlines, and secure deletion workflows |
 
-Cần ngăn nhân viên hỗ trợ hoặc ứng dụng khác có quyền truy cập thẳng cột `password_hash` nếu không có mục đích vận hành hợp lệ. **Hash vẫn là dữ liệu nhạy cảm về xác thực**: nó có thể bị khai thác offline và hỗ trợ chiếm account nếu người dùng chọn mật khẩu yếu.
+Prevent support staff or unrelated applications from directly querying the `password_hash` column without a valid operational purpose. **Hashes remain sensitive authentication data**: they can be exploited offline to compromise accounts if users chose weak passwords.
 
-### Credential stuffing và password spray không được giải quyết bởi hashing
+### Credential Stuffing and Password Spraying Are Not Solved by Hashing
 
-Khi kẻ tấn công **đã biết mật khẩu đúng** từ rò rỉ nơi khác, hệ thống hash an toàn vẫn xác minh mật khẩu đó là đúng. Phải bổ sung **MFA chống phishing, kiểm tra mật khẩu đã lộ, rate limiting và phát hiện bất thường**. Không nên coi nâng tham số Argon2id là biện pháp đủ để chống mọi tấn công trực tuyến.
+When an attacker **already knows the correct password** from another leak, a securely hashed system still verifies that password as matching. Pair it with **phishing-resistant MFA, breached-password checks, rate limiting, and anomaly detection**. Do not treat raising Argon2id parameters as sufficient defense against all online attacks.
 
-## 17. Ứng phó khi password verifier bị lộ
+## 17. Responding When Password Verifiers Are Exposed
 
-Nếu phát hiện bảng hash, backup hoặc hệ thống password storage bị truy cập trái phép, cần đánh giá và hành động theo quy trình ứng phó sự cố.
+If unauthorized access to hash tables, backups, or password storage systems is detected, evaluate and act per incident response procedures.
 
-1. **Khoanh vùng:** xác định nguồn rò rỉ, dữ liệu nào bị lộ, thuật toán, tham số, salt, pepper và hệ thống liên quan; bảo toàn bằng chứng an toàn.
-2. **Đánh giá mức độ phơi nhiễm:** hash legacy nhanh và mật khẩu yếu làm rủi ro đoán cao hơn; pepper còn an toàn hay không ảnh hưởng đáng kể nhưng không loại bỏ rủi ro hoàn toàn.
-3. **Ngăn tiếp diễn:** vá lỗ hổng, thu hồi credential quản trị/connector bị lộ, giới hạn quyền DB, quản lý sao lưu và endpoint.
-4. **Quyết định reset/rotation:** buộc người dùng bị ảnh hưởng đặt lại mật khẩu hoặc áp biện pháp bổ sung theo mức độ; xử lý phiên/token và phương thức recovery nếu có nguy cơ.
-5. **Thông báo và hỗ trợ:** thực hiện nghĩa vụ thông báo theo pháp luật/chính sách áp dụng; giúp người dùng phát hiện tái sử dụng mật khẩu và dùng password manager/MFA.
-6. **Nâng cấp thiết kế:** cập nhật KDF/param, quản lý pepper, giới hạn quyền và chất lượng log; kiểm tra cả các bản sao/verifier cũ.
-7. **Đối soát IAM:** xác nhận account đặc quyền, guest, danh tính leaver và service account không còn đường truy cập bất thường.
+1. **Contain:** identify the leak source, exposed data, algorithms, parameters, salts, peppers, and affected systems; preserve evidence safely.
+2. **Assess exposure severity:** fast legacy hashes and weak passwords raise guessing risk; whether a pepper remained safe significantly affects exposure yet does not eliminate risk entirely.
+3. **Stop ongoing access:** patch vulnerabilities, revoke exposed admin/connector credentials, tighten DB permissions, secure backups and endpoints.
+4. **Decide reset/rotation:** force affected users to reset passwords or apply additional controls per severity; address sessions/tokens and recovery methods if at risk.
+5. **Notify and assist:** fulfill legal/policy notification duties; help users identify password reuse and adopt password managers/MFA.
+6. **Upgrade design:** update KDF/parameters, pepper management, access boundaries, and log hygiene; inspect old copies/verifiers too.
+7. **IAM reconciliation:** verify privileged, guest, Leaver, and service accounts retain no anomalous access paths.
 
-**Không tuyên bố “hash đã được salt nên rò rỉ không sao”.** Salt giúp chống bảng tính sẵn và tấn công theo nhiều account, không loại bỏ rủi ro mật khẩu ngắn, phổ biến hoặc bị tái sử dụng. Cũng không thể tự khẳng định pepper còn an toàn nếu máy chủ xử lý pepper bị chiếm.
+**Never declare "hashes were salted so the leak doesn't matter."** Salts thwart precomputed tables and cross-account attacks, yet do not eliminate the risk of short, common, or reused passwords. Nor can a pepper be assumed safe if the server handling it was compromised.
 
-## 18. Tình huống thực tế: từ ứng dụng legacy sang SSO
+## 18. Real-World Scenario: From Legacy App to SSO
 
-Một doanh nghiệp đang có ứng dụng quản lý ticket với bảng `users(password_md5)`. Công ty chuẩn hóa IAM qua IdP với SSO và muốn chuyển ứng dụng sang OIDC. Đồng thời có nhân viên mới, người đổi bộ phận và người đã nghỉ việc.
+An enterprise runs a ticketing app with a `users(password_md5)` table. The company standardizes IAM via an IdP with SSO and wants to migrate the app to OIDC. Meanwhile, there are new hires, department transfers, and departures.
 
-**Giai đoạn khảo sát.** Đội IAM xác nhận cột verifier đang dùng MD5 thuần và một số bản sao lưu còn chứa dữ liệu cũ. Đây là rủi ro vì MD5 rất nhanh khi thử đoán offline. Họ không tìm cách giải mã để gửi mật khẩu cũ sang IdP mới.
+**Discovery phase.** The IAM team confirms the verifier column uses plain MD5 and some backups retain older data. This is risky because MD5 is fast for offline guessing. They do not attempt to decrypt or extract old passwords to push into the new IdP.
 
-**Giai đoạn chuyển đổi.** Ứng dụng nhận xác thực từ IdP theo OIDC, ánh xạ tài khoản theo khóa ổn định được kiểm chứng. Người dùng đăng ký phương tiện xác thực mới tại IdP qua quy trình có đủ mức tin cậy. Những người vẫn cần đăng nhập local trong cửa sổ chuyển đổi phải dùng cơ chế KDF phù hợp; đường legacy chỉ có thời hạn và được giám sát. Khi SSO hoàn tất, ứng dụng không tạo mới mật khẩu local không cần thiết.
+**Transition phase.** The app receives authentication from the IdP via OIDC, mapping accounts on a verified stable key. Users enroll new authentication factors at the IdP through a high-trust workflow. Users still needing local login during the transition window must use a proper KDF; legacy paths are time-boxed and monitored. Once SSO completes, the app stops creating unnecessary local passwords.
 
-**Joiner.** Nhân viên mới được HRIS xác nhận và proofing theo chính sách. IAM/IdP tạo danh tính và phương tiện đăng nhập; ứng dụng ticket được cấp account qua SCIM/API hoặc liên kết qua SSO. Không tồn tại “mật khẩu chung cho toàn bộ nhân viên mới”.
+**Joiner.** New hires are confirmed by HRIS and proofed per policy. IAM/IdP create identities and login methods; the ticketing app receives accounts via SCIM/API or links via SSO. There is no "shared password for all new hires."
 
-**Mover.** Nhân viên từ support sang kiểm toán; IGA cập nhật quyền từ `ticket-edit` sang `ticket-audit-read`. IdP tiếp tục xác thực nhưng ứng dụng kiểm tra quyền mới, xử lý session/claim cũ theo rủi ro. Không ép thay mật khẩu nếu không có lý do riêng về credential.
+**Mover.** An employee moves from support to audit; IGA updates permissions from `ticket-edit` to `ticket-audit-read`. The IdP keeps authenticating while the app enforces the new permissions and handles old sessions/claims by risk. Passwords are not forced to change without a credential-specific reason.
 
-**Leaver.** HRIS phát sự kiện chấm dứt. IdP và ứng dụng chặn đăng nhập, thu hồi quyền và đối soát phiên/token. Cột password verifier legacy còn tồn tại trong một bản backup cũ được đưa vào kế hoạch retention và xử lý rủi ro; việc khóa IdP không cho phép bỏ qua account local đang có đường login dự phòng.
+**Leaver.** HRIS emits a termination event. IdP and apps block logins, revoke permissions, and reconcile sessions/tokens. Legacy verifier columns in old backups enter a retention and risk-handling plan; disabling the IdP never excuses ignoring local fallback logins.
 
-**Kết quả mong muốn:** nơi phải quản lý mật khẩu sẽ lưu verifier bằng KDF đáng tin cậy; ứng dụng đã dùng SSO không cần giữ mật khẩu riêng; mọi đường xác thực và phân quyền được kiểm soát theo JML. Cả dữ liệu đang hoạt động lẫn verifier trong hệ thống legacy/bản sao lưu được xử lý có trách nhiệm.
+**Desired outcome:** wherever passwords must be managed, verifiers use a trustworthy KDF; SSO-enabled apps keep no separate passwords; all authentication and authorization paths follow JML. Both active data and verifiers in legacy systems/backups are handled responsibly.
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-**Sai lầm 1 — “Đã băm SHA-256 là an toàn”.** Hash nhanh không phù hợp làm password verifier; dùng KDF chuyên dụng như Argon2id với salt và tham số được đánh giá.
+**Mistake 1 — "It's hashed with SHA-256 so it's safe."** Fast hashes are unsuitable as password verifiers; use a dedicated KDF like Argon2id with unique salts and evaluated parameters.
 
-**Sai lầm 2 — Dùng một salt chung hoặc salt lấy từ email.** Salt phải được sinh ngẫu nhiên riêng cho verifier, không chỉ là chuỗi có vẻ độc đáo.
+**Mistake 2 — Using a shared salt or an email-derived salt.** Salts must be randomly generated per verifier, not merely strings that look unique.
 
-**Sai lầm 3 — Lưu pepper cạnh hash hoặc hardcode trong source.** Bí mật bổ sung phải được bảo vệ ở hệ thống riêng, có quyền truy cập và kế hoạch luân chuyển.
+**Mistake 3 — Storing a pepper next to hashes or hardcoding it in source.** Supplementary secrets must be protected in a separate system with access controls and a rotation plan.
 
-**Sai lầm 4 — Đặt cost KDF cao nhất mà không benchmark.** Có thể gây cạn RAM/CPU khi nhiều request đồng thời, tạo cơ hội DoS.
+**Mistake 4 — Setting KDF cost to maximum without benchmarking.** Can exhaust RAM/CPU under concurrent load, creating DoS opportunities.
 
-**Sai lầm 5 — Cắt mật khẩu dài để vừa giới hạn bcrypt mà không thông báo.** Có thể khiến các chuỗi khác nhau xác minh như nhau, nhất là với Unicode nhiều byte.
+**Mistake 5 — Silently truncating long passwords to fit bcrypt limits.** Can cause distinct strings to verify identically, especially with multi-byte Unicode.
 
-**Sai lầm 6 — Tự “mã hóa mật khẩu” và giữ khóa giải mã cùng DB.** Nếu bị lộ cả hai, attacker đọc lại được mật khẩu hàng loạt.
+**Mistake 6 — Custom "password encryption" keeping the decryption key in the same DB.** If both leak, attackers recover passwords en masse.
 
-**Sai lầm 7 — Gửi mật khẩu trong log, email hoặc sự kiện SCIM.** Secret bị nhân bản ra nhiều vùng truy cập, làm tăng hậu quả khi một nơi bị lộ.
+**Mistake 7 — Sending passwords in logs, emails, or SCIM events.** Secrets replicate into multiple access zones, amplifying blast radius if one leaks.
 
-**Sai lầm 8 — Chỉ reset mật khẩu mà bỏ qua session/token hiện hành.** Những phiên đang tồn tại có thể vẫn dùng được sau khi verifier thay đổi.
+**Mistake 8 — Only resetting passwords while ignoring active sessions/tokens.** Existing sessions can remain usable after the verifier changes.
 
-**Sai lầm 9 — Coi login SSO thành công là quyền tài nguyên vẫn hợp lệ.** Quyền phải được kiểm tra bằng RBAC/ABAC; Mover/Leaver có thể thay đổi quyền giữa các lần đăng nhập.
+**Mistake 9 — Treating a successful SSO login as proof that resource permissions are still valid.** Permissions must be enforced via RBAC/ABAC; Mover/Leaver can change rights between logins.
 
-**Sai lầm 10 — Dùng password hashing một chiều cho secret mà dịch vụ cần gửi lại khi gọi API.** Đây là bài toán secret management, cần kho bí mật và chiến lược giảm phụ thuộc credential tĩnh.
+**Mistake 10 — Using one-way password hashing for secrets a service must present to call APIs.** That is a secret-management problem requiring a vault and a strategy to reduce static credentials.
 
-**Sai lầm 11 — Mở lại credential cũ khi rehire chỉ vì cùng email.** Phải xác minh liên kết danh tính và kiểm soát phương thức khôi phục trước khi kích hoạt.
+**Mistake 11 — Reopening old credentials on rehire solely because the email matches.** Must verify identity linkage and govern recovery methods before activation.
 
-## 20. Checklist thiết kế Password storage trong hệ thống IAM
+## 20. Password Storage Design Checklist in an IAM System
 
-1. **Phạm vi:** ứng dụng thực sự cần xác minh mật khẩu local hay có thể dùng IdP/SSO và không lưu verifier riêng?
-2. **Thuật toán:** đã chọn KDF được duy trì, với cấu hình đo được trên phần cứng và mức đồng thời thực tế chưa?
-3. **Salt:** được tạo riêng bằng CSPRNG và quản lý qua thư viện chuẩn hay chưa?
-4. **Pepper:** nếu dùng, secret được tách khỏi DB, có quyền tối thiểu và quy trình xoay vòng/ứng phó lộ khóa chưa?
-5. **Định dạng:** bản ghi có thuật toán, tham số, salt và hash phù hợp, hỗ trợ đọc và nâng cấp từng verifier không?
-6. **Đầu vào:** mật khẩu được truyền qua TLS, xử lý Unicode/độ dài nhất quán, không cắt thầm, không rò qua telemetry chưa?
-7. **Chính sách:** đã hỗ trợ mật khẩu dài, kiểm tra mật khẩu đã bị lộ, hạn chế đoán trực tuyến và MFA phù hợp chưa?
-8. **Đăng ký/đổi:** chỉ actor có thẩm quyền được tạo/thay verifier; có step-up/re-auth và ghi log không chứa bí mật chưa?
-9. **Recovery:** reset token có scope, hạn sử dụng, khả năng dùng một lần, bảo vệ lưu trữ và quy trình proofing phù hợp chưa?
-10. **Xác minh:** dùng hàm `verify` của thư viện, hạn chế rò timing/user enumeration và kiểm soát tài nguyên KDF chưa?
-11. **Migration:** có kế hoạch xử lý verifier MD5/SHA/legacy, opportunistic rehash và tài khoản lâu không đăng nhập chưa?
-12. **JML:** Joiner gắn credential đúng người; Mover cập nhật chính sách; Leaver chặn session, token và local login theo trạng thái nguồn chưa?
-13. **SCIM/SSO:** có ngăn phân tán password tới các ứng dụng không cần giữ mật khẩu và đối soát quyền cục bộ không?
-14. **Tài khoản dịch vụ:** đã tách password verifier của con người khỏi secret cần dùng cho M2M, có owner và rotation chưa?
-15. **Dữ liệu/backup:** hash, pepper, bản sao, log và các hệ thống cũ có retention, mã hóa, phân quyền và cơ chế xóa phù hợp không?
-16. **Sự cố:** có khả năng xác định verifier nào bị lộ, buộc reset, thu hồi phiên, nâng cấp KDF và theo dõi kết quả không?
+1. **Scope:** Does the app truly need local password verification, or can it use IdP/SSO without storing verifiers?
+2. **Algorithm:** Has a maintained KDF been selected with settings benchmarked on real hardware and concurrency?
+3. **Salt:** Generated uniquely via CSPRNG and managed through standard libraries?
+4. **Pepper:** If used, is the secret isolated from the DB with least privilege and rotation/compromise procedures?
+5. **Format:** Do records store algorithm, parameters, salt, and hash properly, supporting per-verifier reads and upgrades?
+6. **Input:** Are passwords sent over TLS, handled consistently for Unicode/length, never silently truncated, and kept out of telemetry?
+7. **Policy:** Are long passwords supported, breached passwords blocked, online guessing throttled, and MFA enforced appropriately?
+8. **Registration/change:** Can only authorized actors create/replace verifiers, with step-up/re-auth and secret-free logging?
+9. **Recovery:** Do reset tokens have proper scope, expiry, single-use semantics, protected storage, and proofing?
+10. **Verification:** Does verification use library `verify` functions, curb timing/enumeration leaks, and bound KDF resources?
+11. **Migration:** Is there a plan for MD5/SHA/legacy verifiers, opportunistic rehashing, and dormant accounts?
+12. **JML:** Do Joiners bind credentials to the right person, Movers update policies, and Leavers block sessions, tokens, and local logins per authoritative state?
+13. **SCIM/SSO:** Are passwords prevented from scattering to apps that don't need them, and are local permissions reconciled?
+14. **Service accounts:** Are human password verifiers separated from M2M presentation secrets, with owners and rotation?
+15. **Data/backups:** Do hashes, peppers, replicas, logs, and legacy systems have suitable retention, encryption, permissions, and deletion?
+16. **Incidents:** Can the team identify which verifiers leaked, force resets, revoke sessions, upgrade KDFs, and track outcomes?
 
-**Password storage an toàn bắt đầu từ việc không cần biết lại mật khẩu người dùng.** Thay vì lưu bản rõ hoặc hàm hash nhanh, hệ thống sử dụng password hashing/KDF với salt riêng và tham số phù hợp, có thể bổ sung pepper được quản lý độc lập. Khi kết hợp với kiểm soát nhập liệu, quy trình đổi/reset, IdP/SSO, MFA, RBAC/ABAC, provisioning và sự kiện Joiner–Mover–Leaver, IAM mới có thể giảm thiểu rủi ro khi dữ liệu verifier bị lộ **và** thu hồi hiệu quả các đường truy cập không còn hợp lệ.
+**Secure password storage starts with not needing to know users' passwords again.** Instead of storing plaintext or fast hashes, systems use a password hashing/KDF with unique salts and proper parameters, optionally complemented by an independently managed pepper. Combined with input controls, change/reset workflows, IdP/SSO, MFA, RBAC/ABAC, provisioning, and Joiner–Mover–Leaver events, IAM can minimize fallout when verifier data leaks **and** effectively revoke access paths that are no longer valid.

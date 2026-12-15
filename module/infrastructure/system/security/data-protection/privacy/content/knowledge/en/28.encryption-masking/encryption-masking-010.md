@@ -1,148 +1,148 @@
-# Kiểm thử dữ liệu nhạy cảm bị lộ
+# Testing for Sensitive Data Exposure
 
-Ứng dụng có thể mã hóa cơ sở dữ liệu, dùng HTTPS và che một phần số điện thoại trên giao diện nhưng vẫn làm lộ dữ liệu nhạy cảm qua API, log, thông báo lỗi, bản xuất CSV hoặc công cụ phân tích. Vì vậy, **kiểm thử rò rỉ dữ liệu** cần xem xét toàn bộ đường đi của dữ liệu, từ lúc được thu thập, xử lý, hiển thị, chia sẻ cho tới khi lưu giữ và xóa.
+An application may encrypt its database, use HTTPS, and partially mask phone numbers in the UI yet still leak sensitive data through APIs, logs, error messages, CSV exports, or analytics tools. Therefore, **data leak testing** must examine the entire data path, from collection, processing, display, and sharing through retention and deletion.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, chủ đề này gắn trực tiếp với tư duy **Privacy by Design**: xác định mục đích sử dụng, giảm thu thập, giới hạn người nhận, minh bạch với chủ thể dữ liệu và bảo vệ dữ liệu trong toàn bộ vòng đời. Kiểm thử giúp xác nhận các cam kết đó có được thực thi ở từng ranh giới truy cập hay không.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this topic connects directly to **Privacy by Design**: defining usage purposes, minimizing collection, limiting recipients, maintaining transparency with data subjects, and protecting data across its entire lifecycle. Testing verifies whether those commitments are enforced at every access boundary.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện dữ liệu và đường truyền có nguy cơ làm lộ thông tin cá nhân, thông tin nhạy cảm hoặc bí mật xác thực.
-- Thiết kế tình huống kiểm thử cho mã hóa, che giấu, phân quyền, API, log, báo cáo và dữ liệu xuất.
-- Dùng **dữ liệu giả lập có dấu nhận diện (canary)** để tìm đường rò rỉ mà không đưa dữ liệu thật vào môi trường kiểm thử.
-- Phân biệt kết quả kiểm tra theo mẫu với bằng chứng bảo vệ thực tế; giảm bỏ sót và báo động giả.
-- Ghi nhận, phân loại và xử lý phát hiện theo mức độ ảnh hưởng đến quyền riêng tư.
+- Identify data and channels at risk of exposing personal data, sensitive information, or authentication secrets.
+- Design test scenarios for encryption, masking, authorization, APIs, logs, reports, and data exports.
+- Use **synthetic data with recognizable markers (canaries)** to trace leak paths without putting real data into test environments.
+- Distinguish pattern-matching checks from real protection evidence; reduce false negatives and false positives.
+- Record, triage, and remediate findings by privacy impact severity.
 
-## 1. Hiểu đúng “dữ liệu nhạy cảm bị lộ”
+## 1. Understanding "Sensitive Data Exposure" Correctly
 
-Một dữ liệu được coi là **bị lộ trong bối cảnh kiểm thử** khi người, hệ thống, vai trò hoặc kênh **không được phép** có thể nhìn thấy, suy ra, tải xuống hay tiếp tục truy cập dữ liệu vượt quá mục đích sử dụng đã được phê duyệt. Dữ liệu không nhất thiết phải xuất hiện trên Internet công khai mới tạo thành sự cố: một nhân viên hỗ trợ nhìn thấy thông tin thanh toán đầy đủ dù chỉ cần bốn chữ số cuối cũng là tín hiệu phải điều tra.
+Data is considered **exposed in a testing context** when an **unauthorized** person, system, role, or channel can view, infer, download, or continue accessing data beyond approved usage purposes. Data does not need to appear on the public Internet to constitute an incident: a support agent seeing full payment details when only the last four digits are needed is a signal requiring investigation.
 
-Ví dụ về những nhóm cần được xem xét:
+Examples of categories to review:
 
-| Nhóm | Ví dụ | Rủi ro nếu lộ |
+| Category | Examples | Risk if exposed |
 | --- | --- | --- |
-| Định danh cá nhân | Họ tên đi kèm mã khách hàng, email, số điện thoại, số giấy tờ định danh | Nhận dạng, liên hệ trái phép, giả mạo |
-| Dữ liệu cá nhân có tính riêng tư cao | Thông tin sức khỏe, vị trí chính xác, dữ liệu sinh trắc học, thông tin tài chính, dữ liệu của trẻ em | Tổn hại riêng tư, phân biệt đối xử, gian lận |
-| Thông tin xác thực | Mật khẩu, access token, refresh token, API key, khóa mã hóa | Chiếm quyền truy cập, mở rộng sự cố |
-| Dữ liệu có thể liên kết | Định danh thiết bị, mã giả danh ổn định, lịch sử sự kiện có dấu thời gian chi tiết | Theo dõi và tái nhận dạng |
-| Dữ liệu suy ra | Nhóm khách hàng, điểm rủi ro, kết quả dự đoán, thuộc tính rút ra từ hành vi | Tiết lộ thông tin riêng tư dù không chứa định danh trực tiếp |
+| Personal identifiers | Full name with customer ID, email, phone number, national ID number | Identification, unauthorized contact, impersonation |
+| High-privacy personal data | Health info, precise location, biometric data, financial info, children's data | Privacy harm, discrimination, fraud |
+| Authentication secrets | Passwords, access tokens, refresh tokens, API keys, encryption keys | Account/access takeover, incident expansion |
+| Linkable data | Device identifiers, consistent pseudonyms, event histories with detailed timestamps | Tracking and re-identification |
+| Inferred data | Customer segments, risk scores, predictions, behavior-derived attributes | Disclosing private information even without direct identifiers |
 
-Mức độ “nhạy cảm” phụ thuộc vào ngữ cảnh, nội dung và quy định áp dụng. Một chuỗi riêng lẻ có thể ít rủi ro, nhưng khi ghép với thời gian, vị trí và thông tin khác có thể nhận dạng một người. Do đó không nên dựa vào tên cột hoặc danh sách mẫu cố định để kết luận dữ liệu an toàn.
+What counts as "sensitive" depends on context, content, and applicable regulations. A single string may carry low risk alone, yet when joined with timestamps, location, and other info can identify a person. Therefore, never rely solely on column names or fixed keyword lists to conclude data is safe.
 
-### Bốn câu hỏi cốt lõi cho mỗi phép thử
+### Four Core Questions for Every Test
 
-1. **Dữ liệu nào?** Trường nào là bí mật, dữ liệu cá nhân, dữ liệu gần định danh hoặc dẫn xuất nhạy cảm?
-2. **Ai được thấy?** Chủ thể, người hỗ trợ, nhà phân tích, đối tác, người dùng chưa xác thực hay hệ thống quan sát?
-3. **Được thấy ở mức nào?** Đầy đủ, che một phần, mã giả, thống kê tổng hợp hay hoàn toàn không được xuất hiện?
-4. **Qua kênh nào và trong bao lâu?** UI, API, log, hàng đợi, bộ nhớ đệm, bộ lưu trữ, tệp tải xuống, sao lưu, email và thời hạn xóa?
+1. **Which data?** Which fields are secrets, personal data, quasi-identifiers, or sensitive derivations?
+2. **Who may see it?** Data subject, support agent, analyst, partner, unauthenticated user, or observability system?
+3. **At what detail level?** Full, partially masked, pseudonymized, aggregated statistics, or completely absent?
+4. **Through which channels and for how long?** UI, API, logs, queues, caches, storage, downloads, backups, emails, and deletion deadlines?
 
-Một phép thử đúng phải nêu rõ **người nhận – bối cảnh – dữ liệu – kết quả mong đợi**. Ví dụ: “Nhân viên hỗ trợ chỉ thấy bốn chữ số cuối của số điện thoại trong màn hình xử lý yêu cầu và trong JSON mà màn hình gọi; không nhận toàn bộ số để che ở trình duyệt.”
+A sound test must specify **recipient – context – data – expected result**. Example: "Support agents see only the last four digits of phone numbers on the ticket screen and in the JSON called by that screen; never receiving the full number to mask in the browser."
 
-## 2. Mã hóa và che giấu bảo vệ những ranh giới khác nhau
+## 2. Encryption and Masking Protect Different Boundaries
 
-Mã hóa và che giấu dữ liệu thường được dùng cùng nhau nhưng giải quyết các vấn đề khác nhau.
+Encryption and data masking are often used together, yet solve different problems.
 
-| Biện pháp | Chức năng chính | Cần kiểm thử điều gì? | Không thể tự bảo đảm điều gì? |
+| Measure | Primary function | What must be tested? | What can it not guarantee on its own? |
 | --- | --- | --- | --- |
-| **Mã hóa khi truyền** (TLS) | Giảm khả năng đọc trộm nội dung trên đường truyền | Kết nối và giao thức được yêu cầu, chứng chỉ hợp lệ, không có endpoint truyền dữ liệu nhạy cảm qua HTTP không bảo vệ | Phía nhận hợp lệ vẫn có thể ghi log hoặc trả dữ liệu quá mức |
-| **Mã hóa khi lưu** | Bảo vệ dữ liệu lưu trữ trước một số kiểu truy cập trái phép vào đĩa, bản sao hoặc thiết bị | Dữ liệu và bản sao lưu thuộc phạm vi mã hóa, khóa được quản lý, phân quyền giải mã hợp lý | Người hoặc ứng dụng có quyền giải mã vẫn có thể xem dữ liệu gốc |
-| **Mã hóa ở cấp trường** | Bảo vệ trường cụ thể trong tầng ứng dụng hoặc kho dữ liệu | Quyền giải mã, vòng đời khóa, dữ liệu không bị lộ sau giải mã ở các đầu ra | Không thay thế phân quyền nghiệp vụ |
-| **Che giấu dữ liệu** (masking/redaction) | Giảm thông tin được hiển thị hoặc truyền cho người nhận | Dữ liệu ở **phản hồi API, bản xuất, log** đã được che hoặc loại bỏ đúng quy tắc | Chỉ che bằng CSS/JavaScript vẫn có thể để nguyên giá trị trong phản hồi mạng |
-| **Tokenization/giả danh hóa** | Thay định danh bằng mã tham chiếu để giới hạn chia sẻ trực tiếp | Kho ánh xạ, khả năng đảo ngược và khả năng liên kết được bảo vệ | Mã ổn định vẫn có thể theo dõi một người |
-| **Tổng hợp và giảm độ chi tiết** | Trả số liệu ở mức nhóm thay vì từng cá nhân | Không thể lộ nhóm quá nhỏ hoặc suy ngược qua nhiều bảng | Một báo cáo tổng hợp không tự động trở thành dữ liệu ẩn danh |
+| **Encryption in transit** (TLS) | Reduces eavesdropping on network paths | Required connections and protocols, valid certificates, no endpoints transmitting sensitive data over unprotected HTTP | Authorized recipients can still log or return excessive data |
+| **Encryption at rest** | Protects stored data against certain unauthorized access to disks, copies, or devices | Data and backups are within encryption scope, keys are managed, decryption permissions are sound | Users or apps with decryption permission can still view raw data |
+| **Field-level encryption** | Protects specific fields at the application layer or data store | Decryption permissions, key lifecycle, no post-decryption leaks in outputs | Does not replace business authorization |
+| **Data masking / redaction** | Reduces info displayed or transmitted to recipients | Data in **API responses, exports, and logs** is masked or stripped per rules | Masking solely via CSS/JavaScript can still leave raw values in network responses |
+| **Tokenization / pseudonymization** | Replaces identifiers with references to limit direct sharing | Mapping vault, reversibility, and linkability are protected | Consistent codes can still track an individual |
+| **Aggregation and granularity reduction** | Returns metrics at group level rather than individual level | Small groups cannot be exposed or inferred across tables | An aggregated report does not automatically become anonymous data |
 
-**Nguyên tắc kiểm thử:** nơi nào dữ liệu được **giải mã**, **biến đổi**, **ghi nhận**, **xuất** hoặc **chuyển cho vai trò khác**, nơi đó phải có phép thử quyền riêng tư phù hợp.
+**Testing principle:** wherever data is **decrypted**, **transformed**, **logged**, **exported**, or **handed off to another role**, commensurate privacy tests must exist.
 
-Ví dụ, cơ sở dữ liệu được mã hóa ở trạng thái lưu không chứng minh rằng API đọc hồ sơ an toàn. API vẫn có thể gửi nguyên số giấy tờ định danh cho tài khoản không đủ quyền. Ngược lại, dữ liệu được che trên giao diện chưa đủ nếu nội dung JSON, thuộc tính HTML, log trình duyệt hoặc tệp tải xuống vẫn chứa giá trị gốc.
+For example, a database encrypted at rest does not prove the profile-reading API is safe. The API can still send raw ID numbers to under-privileged accounts. Conversely, data masked on the UI is insufficient if JSON bodies, HTML attributes, browser logs, or downloaded files still hold original values.
 
-## 3. Lập bản đồ đường đi dữ liệu và các điểm có thể lộ
+## 3. Mapping Data Paths and Potential Leak Points
 
-Để tránh chỉ kiểm tra trang hiển thị, hãy bắt đầu với luồng dữ liệu thực tế:
+To avoid testing only the visible page, start from the actual data flow:
 
 ~~~mermaid
 flowchart LR
-    A[Thu thập dữ liệu] --> B[API tiếp nhận]
-    B --> C[(Kho dữ liệu được bảo vệ)]
-    C --> D[Ứng dụng xử lý và giải mã có kiểm soát]
-    D --> E[API trả kết quả]
-    D --> F[Log và giám sát]
-    D --> G[Phân tích và báo cáo]
-    E --> H[Giao diện và ứng dụng khách]
-    G --> I[Xuất tệp và chia sẻ đối tác]
-    C --> J[Sao lưu và lưu trữ dài hạn]
+    A[Data collection] --> B[Intake API]
+    B --> C[(Protected data store)]
+    C --> D[App processing and controlled decryption]
+    D --> E[API returning results]
+    D --> F[Logs and monitoring]
+    D --> G[Analytics and reporting]
+    E --> H[UI and client apps]
+    G --> I[File exports and partner sharing]
+    C --> J[Backups and long-term storage]
 ~~~
 
-Đặt kiểm tra ở cả **đường đi chính** và **đường đi phụ**:
+Place checks on both **primary paths** and **secondary paths**:
 
-| Điểm kiểm tra | Câu hỏi phải trả lời | Phép thử tiêu biểu |
+| Checkpoint | Question to answer | Representative tests |
 | --- | --- | --- |
-| Biểu mẫu, ứng dụng khách | Dữ liệu nhập có được thu thập tối thiểu và gửi qua kênh bảo vệ không? | Kiểm tra payload gửi đi, điều kiện thông báo/đồng ý và giao thức |
-| API nội bộ/công khai | Có trả trường nhạy cảm cho vai trò không được phép không? | Thử vai trò, trường lồng nhau, phân trang, tìm kiếm, endpoint cũ |
-| UI | Có che dữ liệu đúng vai trò và tránh đưa giá trị gốc vào HTML/JavaScript không? | So sánh giao diện với phản hồi API và dữ liệu trình duyệt được tạo ra |
-| Log, APM, tracing | Giá trị gốc có bị ghi vào sự kiện, thẻ tag, breadcrumb, payload hoặc lỗi không? | Gửi sự kiện dùng canary rồi tìm trên toàn bộ đường log và trace |
-| Cơ sở dữ liệu, kho đối tượng | Người không có quyền có đọc được bản ghi rõ hoặc giải mã không? | Kiểm tra quyền, cấu hình mã hóa, tài khoản dịch vụ và đường đọc |
-| Tác vụ nền, hàng đợi | Tin nhắn có chứa dữ liệu không cần thiết, tồn đọng hoặc bị đưa vào dead-letter queue không? | Kiểm tra mẫu payload, quyền, thời hạn lưu và retry |
-| Export, báo cáo, chia sẻ | Có đưa nguyên dữ liệu cá nhân sang CSV, Excel, JSON, email hoặc đối tác không? | Kiểm tra tệp thực tế, metadata, ô ẩn, tab phụ và quyền tải |
-| Cache, sao lưu, bản tạm | Khi thu hồi quyền hoặc xóa dữ liệu, bản sao có còn xuất hiện ngoài chính sách không? | Kiểm tra vô hiệu hóa cache, lưu giữ, vòng đời sao lưu và hạn chế phục hồi |
+| Forms, client apps | Is input collected minimally and sent over protected channels? | Inspect outbound payloads, notice/consent conditions, and protocols |
+| Internal / public APIs | Are sensitive fields returned to unauthorized roles? | Test roles, nested fields, pagination, search, legacy endpoints |
+| UI | Is data masked per role and kept out of HTML/JavaScript? | Compare UI against API responses and browser-generated data |
+| Logs, APM, tracing | Are raw values written to events, tags, breadcrumbs, payloads, or errors? | Trigger events using canaries and search across all log and trace paths |
+| Databases, object stores | Can unauthorized principals read plaintext records or decrypt? | Check permissions, encryption config, service accounts, and read paths |
+| Background jobs, queues | Do messages carry unneeded data, linger, or land in dead-letter queues? | Check sample payloads, permissions, TTLs, and retries |
+| Exports, reports, sharing | Is raw personal data pushed to CSV, Excel, JSON, emails, or partners? | Inspect actual files, metadata, hidden cells, extra tabs, and download rights |
+| Caches, backups, temp files | When permissions are revoked or data is deleted, do copies persist outside policy? | Test cache invalidation, retention, backup lifecycles, and restore limits |
 
-Các hệ thống có thể chấp nhận **mức độ hiển thị khác nhau cho từng bên nhận**. Vì vậy, quy tắc chặn dữ liệu phải xuất phát từ hợp đồng API và mô hình quyền, thay vì quy tắc “không bao giờ có trường email” áp dụng cho mọi luồng.
+Systems may permit **different visibility levels per recipient**. Thus, data blocking rules should stem from API contracts and permission models rather than a blanket "never include the email field" rule across every flow.
 
-## 4. Thiết kế bộ dữ liệu kiểm thử an toàn
+## 4. Designing Safe Test Datasets
 
-**Không đưa dữ liệu cá nhân thật vào bài test để cố tình tạo rò rỉ.** Dùng hồ sơ hư cấu, các giá trị minh họa và môi trường đã được phê duyệt. Chuẩn bị dữ liệu đủ đặc trưng để phát hiện lộ lọt qua nhiều định dạng.
+**Never put real personal data into tests just to induce leaks.** Use fictional profiles, illustrative values, and approved environments. Prepare data distinctive enough to detect leaks across multiple formats.
 
-Ví dụ cho một tài khoản thử nghiệm do nhóm kiểm thử kiểm soát:
+Example for a test account controlled by the QA team:
 
 ~~~json
 {
   "test_subject_id": "qa-subject-042",
   "email": "privacy-canary-042@example.invalid",
   "phone": "000-555-0142",
-  "address": "DIA_CHI_GIA_LAP_042",
+  "address": "SIMULATED_ADDRESS_042",
   "private_note": "CANARY_PRIVATE_NOTE_042",
   "test_token": "FAKE_TEST_TOKEN_CANARY_042"
 }
 ~~~
 
-Các giá trị này là **giả lập**, không được dùng làm thông tin đăng nhập thật. Tên miền .invalid giúp thể hiện rõ email mẫu không phải địa chỉ nhận thư thực tế. Nếu thử định dạng số giấy tờ hoặc số điện thoại của một quốc gia, hãy sử dụng dải/giá trị dành cho thử nghiệm khi có, tránh trùng một người thật.
+These values are **synthetic** and must never serve as real credentials. The `.invalid` domain clarifies that sample emails are not real mail addresses. When testing national ID or phone formats, use reserved testing ranges/values where available to avoid colliding with real people.
 
-### Cách dùng canary
+### How to Use Canaries
 
-1. **Gắn dấu có thể nhận ra:** tạo chuỗi khác nhau cho email, địa chỉ, ghi chú; không dùng bí mật thật.
-2. **Nạp vào đường đi được phép:** tạo hồ sơ thử trong môi trường kiểm thử, hoặc một tài khoản thử nghiệm đã được phê duyệt trong phạm vi kiểm thử production hạn chế.
-3. **Kích hoạt nghiệp vụ cần kiểm tra:** xem trang chi tiết, tìm kiếm, cập nhật, xuất báo cáo, phát sinh lỗi có kiểm soát.
-4. **Tìm dấu vết ở điểm nhận:** phản hồi mạng, tệp tải, log, trace, sự kiện phân tích, cache hay dữ liệu chia sẻ.
-5. **Thu thập bằng chứng tối thiểu:** ghi tên hệ thống, đường đi, vai trò, phiên bản, thời điểm và vị trí xuất hiện; hạn chế sao chép nguyên giá trị nhạy cảm vào ticket.
-6. **Dọn dữ liệu và xác nhận vòng đời:** gỡ test fixture đúng quy trình, tính đến bản tạm và thời hạn xóa sao lưu.
+1. **Assign recognizable markers:** create distinct strings for email, address, and notes; never use real secrets.
+2. **Inject into permitted paths:** create test profiles in test environments, or an approved test account in a tightly scoped production check.
+3. **Exercise target workflows:** view detail pages, search, update, export reports, trigger controlled errors.
+4. **Search for traces at sinks:** network responses, downloaded files, logs, traces, analytics events, caches, or shared data.
+5. **Collect minimal evidence:** record system name, path, role, version, timestamp, and location of appearance; avoid copying raw sensitive values into tickets.
+6. **Clean up data and verify lifecycle:** tear down test fixtures per procedure, accounting for temp files and backup expiration.
 
-**Chú ý:** không gửi canary vào hệ thống bên ngoài hoặc môi trường production khi chưa được phép; không bật chế độ ghi toàn bộ request/response chứa dữ liệu cá nhân chỉ để phục vụ phép thử.
+**Caution:** do not send canaries into external systems or production without authorization; do not enable full request/response logging containing personal data merely to run tests.
 
-## 5. Ví dụ: kiểm thử hồ sơ khách hàng theo vai trò
+## 5. Example: Testing Customer Profiles by Role
 
-Giả sử dịch vụ có các trường email, phone, shipping_address, payment_last4 và support_note. Tổ chức quy định:
+Suppose a service holds fields `email`, `phone`, `shipping_address`, `payment_last4`, and `support_note`. The organization specifies:
 
-- **Chính chủ đã xác thực:** có thể xem và cập nhật một số trường dữ liệu của mình sau khi hệ thống xác minh quyền; các bí mật xác thực không được trả ngược.
-- **Nhân viên hỗ trợ:** chỉ thấy số điện thoại được che, bốn số cuối của phương tiện thanh toán và dữ liệu tối thiểu cần xử lý yêu cầu; không xem ghi chú riêng tư ngoài phạm vi.
-- **Nhà phân tích:** chỉ nhận số liệu tổng hợp đã đánh giá rủi ro, không nhận bản ghi hồ sơ.
-- **Khách chưa đăng nhập:** không thể lấy hồ sơ cá nhân từ endpoint riêng tư.
+- **Authenticated owner:** can view and update certain personal fields after permission verification; auth secrets are never returned.
+- **Support agent:** sees only masked phone number, last four digits of payment method, and minimal data needed to handle the ticket; cannot see out-of-scope private notes.
+- **Analyst:** receives only risk-assessed aggregated metrics, no profile records.
+- **Unauthenticated visitor:** cannot fetch personal profiles from private endpoints.
 
-Ma trận kiểm thử minh họa:
+Illustrative test matrix:
 
-| Mã | Tình huống | Kết quả cần xác minh |
+| ID | Scenario | Outcome to verify |
 | --- | --- | --- |
-| PII-01 | Khách chưa đăng nhập gọi API hồ sơ | Bị từ chối phù hợp, phản hồi lỗi không kèm dữ liệu riêng tư |
-| PII-02 | Người dùng A xem hồ sơ của B | Không trả thông tin của B; phân quyền kiểm tra ở server |
-| PII-03 | Chủ tài khoản xem hồ sơ của mình | Chỉ trả trường cần cho chức năng và có quyền; không trả mật khẩu, token hoặc khóa |
-| PII-04 | Hỗ trợ xem thông tin liên hệ | Số điện thoại/email được che theo chính sách ngay trong API, không chỉ ở UI |
-| PII-05 | Nhà phân tích tải báo cáo | Không có email, định danh cá nhân hoặc nhóm thống kê quá nhỏ theo tiêu chí phát hành |
-| PII-06 | Ứng dụng gặp lỗi xác thực hoặc xác thực dữ liệu | Log và lỗi trả về không chứa mật khẩu, token, ghi chú riêng tư hoặc toàn bộ request |
-| PII-07 | Tải CSV, sử dụng endpoint v1, phân trang và lọc | Quy tắc hạn chế trường nhất quán trên mọi dạng truy xuất |
-| PII-08 | Thu hồi quyền/đóng tài khoản | Phiên, cache và quyền tải không tiếp tục cấp dữ liệu ngoài thời hạn cho phép |
-| PII-09 | Người có quyền kiểm tra bản sao lưu | Quyền truy cập/giải mã và cơ chế lưu giữ đúng thiết kế |
-| PII-10 | Dữ liệu tới hệ thống giám sát hoặc nhà cung cấp | Trường nhạy cảm được loại bỏ/che trước khi gửi; phạm vi chia sẻ phù hợp |
+| PII-01 | Unauthenticated visitor calls profile API | Properly rejected; error response includes no private data |
+| PII-02 | User A views User B's profile | Returns none of B's info; authorization enforced on server |
+| PII-03 | Account owner views own profile | Returns only fields needed for feature and authorized; no passwords, tokens, or keys |
+| PII-04 | Support views contact info | Phone/email masked per policy right in the API, not just UI |
+| PII-05 | Analyst downloads report | No emails, personal identifiers, or overly small statistical groups per release criteria |
+| PII-06 | App encounters auth or validation errors | Logs and returned errors contain no passwords, tokens, private notes, or full requests |
+| PII-07 | Download CSV, use v1 endpoints, pagination, and filtering | Field restriction rules remain consistent across every retrieval form |
+| PII-08 | Revoke permissions / close account | Sessions, caches, and download rights stop providing data beyond allowed window |
+| PII-09 | Authorized user inspects backups | Access/decryption permissions and retention mechanisms match design |
+| PII-10 | Data goes to monitoring systems or vendors | Sensitive fields are stripped/masked prior to sending; sharing scope is appropriate |
 
-### Ví dụ phản hồi: che ở phía server
+### Response Example: Server-Side Masking
 
-Giả sử nhân viên hỗ trợ được phép nhìn số điện thoại kết thúc bằng 0142. Đầu ra **của API** có thể là:
+Suppose support agents are allowed to see phone numbers ending in `0142`. The **API** output could be:
 
 ~~~json
 {
@@ -152,16 +152,16 @@ Giả sử nhân viên hỗ trợ được phép nhìn số điện thoại kế
 }
 ~~~
 
-Các trường như phone_full, access_token, support_note_private không nên tồn tại trong payload nếu vai trò đó không được phép đọc. Nếu API trả toàn bộ số rồi ứng dụng khách gọi hàm maskPhone(), dữ liệu gốc đã đến trình duyệt và có thể thấy trong phản hồi mạng hoặc mã JavaScript. Đó vẫn là phát hiện cần sửa.
+Fields like `phone_full`, `access_token`, and `support_note_private` must not appear in the payload if that role lacks read permission. If the API returns the full number and the client invokes `maskPhone()`, raw data has already reached the browser and is visible in network responses or JavaScript. That remains a finding requiring remediation.
 
-## 6. Tự động hóa kiểm tra cấu trúc và dấu dữ liệu bị lộ
+## 6. Automating Structure and Leak Marker Checks
 
-Kiểm tra tự động nên có ít nhất hai lớp:
+Automated checks should have at least two layers:
 
-1. **Kiểm tra theo hợp đồng dữ liệu:** các trường nhạy cảm bị cấm không được xuất hiện trong phản hồi cho vai trò đã chỉ định.
-2. **Kiểm tra theo giá trị canary:** giá trị giả lập không được xuất hiện ở đầu ra, kể cả khi bị đặt dưới tên trường mới hoặc lồng trong cấu trúc khác.
+1. **Data contract checks:** forbidden sensitive fields must not appear in responses for designated roles.
+2. **Canary value checks:** synthetic values must not appear in outputs, even under renamed fields or nested inside other structures.
 
-Đoạn mã sau minh họa cách kiểm tra JSON bằng pytest. api_client, sample_user và support_auth là các fixture do dự án cung cấp; không tự động dùng được nếu chưa xây dựng bộ test tích hợp.
+The snippet below illustrates JSON checking using `pytest`. `api_client`, `sample_user`, and `support_auth` are project-provided fixtures; it does not run standalone without building integration tests.
 
 ~~~python
 import json
@@ -177,7 +177,7 @@ FORBIDDEN_PUBLIC_KEYS = {
 }
 
 def find_forbidden_keys(value, path="$"):
-    """Tìm khóa không được phép, kể cả trong object/array lồng nhau."""
+    """Find disallowed keys, including inside nested objects/arrays."""
     found = []
     if isinstance(value, dict):
         for key, child in value.items():
@@ -195,7 +195,7 @@ def test_public_profile_has_no_private_fields(api_client, sample_user):
     assert response.status_code == 200
     payload = response.json()
 
-    # Chỉ thông báo vị trí trường; không ghi nguyên phản hồi vào lỗi test.
+    # Report field paths only; never dump full responses into test errors.
     forbidden = find_forbidden_keys(payload)
     assert not forbidden, f"Sensitive keys found at: {forbidden}"
 
@@ -217,18 +217,18 @@ def test_support_api_masks_phone(api_client, sample_user, support_auth):
     assert sample_user.raw_phone not in json.dumps(payload)
 ~~~
 
-**Giới hạn của đoạn mã:** tên trường khác nhau (mobileNumber, contact.phone) có thể lọt qua bộ cấm nếu không cập nhật hợp đồng; dữ liệu có thể được mã hóa biểu diễn, cắt đoạn hoặc nằm trong tệp nhị phân; giá trị ở nested metadata có thể bị bỏ sót nếu test không lấy đủ phản hồi. Vì vậy, phép thử này **không chứng minh không có rò rỉ**. Cần bổ sung test theo schema, kiểm tra dữ liệu thực tế ở từng điểm xuất và đánh giá thủ công khi cần.
+**Limitations of the snippet:** different field names (`mobileNumber`, `contact.phone`) can slip past allow/block lists if contracts aren't updated; data may be encoded, chunked, or inside binary files; values in nested metadata may be missed if tests don't cover all responses. Thus, this test **does not prove absence of leaks**. Supplement with schema tests, actual output checks at each export point, and manual review where needed.
 
-### Kiểm thử log và telemetry
+### Testing Logs and Telemetry
 
-Sau khi kích hoạt một luồng xử lý với canary:
+After triggering a workflow with canaries:
 
-- Truy vấn log ứng dụng, log truy cập, APM/traces, log gateway, hàng đợi lỗi và công cụ phân tích sự kiện nơi đội kiểm thử có quyền hợp lệ.
-- Kiểm tra cả **message**, **structured attributes**, **stack trace**, **URL query string**, header, tag và breadcrumb; một hệ thống lọc message nhưng bỏ qua attributes vẫn có thể làm lộ dữ liệu.
-- Xác minh chức năng redaction chạy **trước khi dữ liệu ra khỏi miền tin cậy**, kể cả khi phát sinh lỗi.
-- Đừng xuất toàn bộ log chứa dữ liệu thật về máy cá nhân để “grep cho tiện”. Dùng công cụ tìm kiếm đã được phân quyền và chỉ lưu vị trí bằng chứng tối thiểu.
+- Query application logs, access logs, APM/traces, gateway logs, error queues, and event analytics tools where QA holds valid permissions.
+- Check **messages**, **structured attributes**, **stack traces**, **URL query strings**, headers, tags, and breadcrumbs; a system filtering messages while ignoring attributes can still leak data.
+- Verify redaction runs **before data leaves the trust domain**, even when errors occur.
+- Never dump raw logs containing real data onto personal machines for "easy grepping." Use permissioned search tools and record only minimal evidence locations.
 
-Ví dụ phép thử log trong phạm vi một đơn vị xử lý (chỉ dùng chuỗi giả):
+Example log test scoped to a processing unit (using synthetic strings only):
 
 ~~~python
 def test_invalid_input_does_not_log_private_note(
@@ -239,118 +239,118 @@ def test_invalid_input_does_not_log_private_note(
 
     service.process_invalid_request(synthetic_request)
 
-    # Kiểm tra text log tại tầng hiện tại; vẫn phải kiểm tra sink phía sau.
+    # Checks log text at current layer; downstream sinks still need checking.
     text = "\n".join(record.getMessage() for record in caplog.records)
     assert canary not in text, "Private note leaked into application logs"
 ~~~
 
-Lưu ý caplog.records ở ví dụ chỉ bao phủ logger trong phạm vi test. Nó không thể thay thế phép kiểm tra agent giám sát, proxy, collector, dead-letter queue hoặc nhà cung cấp telemetry ở môi trường tích hợp.
+Note that `caplog.records` in the example covers only the logger within test scope. It cannot replace testing monitoring agents, proxies, collectors, dead-letter queues, or telemetry providers in integrated environments.
 
-### Phát hiện theo mẫu: hữu ích nhưng không đủ
+### Pattern-Based Detection: Useful, Yet Insufficient
 
-Các công cụ DLP/secret scanning có thể phát hiện định dạng email, số giấy tờ, token hoặc khóa. Chúng hỗ trợ rà soát diện rộng nhưng có hai giới hạn lớn:
+DLP / secret scanning tools can detect email patterns, ID numbers, tokens, or keys. They aid broad scanning yet have two major limits:
 
-- **False positive:** chuỗi trông giống email hay thẻ thanh toán có thể chỉ là dữ liệu thử hoặc văn bản không nhạy cảm.
-- **False negative:** dữ liệu nhạy cảm có định dạng lạ, đã chia nhỏ, mã hóa biểu diễn hoặc là thông tin suy ra có thể không khớp biểu thức mẫu.
+- **False positives:** strings resembling emails or payment cards may just be test data or non-sensitive text.
+- **False negatives:** sensitive data with unusual formats, split across fields, encoded, or inferred may not match pattern expressions.
 
-Vì vậy, hãy kết hợp **luật theo schema và phân quyền**, **canary**, **công cụ quét mẫu**, và **kiểm tra theo bối cảnh nghiệp vụ**. Đặt mức ưu tiên xử lý theo mức độ phơi lộ và tác động, không chỉ theo số lượng chuỗi khớp mẫu.
+Therefore, combine **schema and permission rules**, **canaries**, **pattern scanners**, and **business-context testing**. Prioritize remediation by exposure scope and impact, not merely pattern-match counts.
 
-## 7. Kiểm thử các trường hợp dễ bị bỏ qua
+## 7. Testing Easily Overlooked Cases
 
-### 7.1. Lỗi và các nhánh xử lý bất thường
+### 7.1. Errors and Abnormal Branches
 
-Kiểm tra lỗi xác thực, dữ liệu đầu vào sai, timeout, retry, truy vấn thất bại và lỗi dịch vụ phụ trợ. Đường đi bình thường có thể được che dữ liệu, nhưng một hàm xử lý exception lại in nguyên request body hoặc đối tượng người dùng. Các bài test nên xác minh cả phản hồi lỗi trả cho người gọi lẫn log nội bộ.
+Test authentication errors, invalid inputs, timeouts, retries, failed queries, and downstream service failures. Happy paths may mask data properly while an exception handler prints the entire request body or user object. Tests should verify both error responses returned to callers and internal logs.
 
-### 7.2. Vai trò, quyền truy cập và quyền bị thu hồi
+### 7.2. Roles, Permissions, and Revoked Access
 
-Kiểm tra tính nhất quán giữa các phương thức GET, POST, tìm kiếm, xuất tệp, job nền và endpoint cũ. Khi người dùng đổi vai trò hoặc bị thu hồi quyền, cache và đường tải báo cáo phải phản ánh quyền mới đúng thời điểm theo thiết kế. Chỉ ẩn nút trong UI không tạo ra kiểm soát truy cập ở server.
+Test consistency across GET, POST, search, file exports, background jobs, and legacy endpoints. When a user changes roles or has permissions revoked, caches and report download paths must reflect updated permissions on time as designed. Simply hiding UI buttons creates no server-side access control.
 
-### 7.3. Phản hồi API và trình duyệt
+### 7.3. API Responses and Browsers
 
-Ngoài nội dung hiển thị, xem dữ liệu trong phản hồi mạng, state được lưu tại trình duyệt, HTML được tạo phía server và cơ chế lưu cache. Đảm bảo dữ liệu nhạy cảm không bị đưa vào URL, đặc biệt query string có thể được ghi lại tại nhiều tầng. Kiểm tra chính sách lưu cache cho trang hoặc phản hồi cá nhân theo nhu cầu nghiệp vụ.
+Beyond visible content, inspect data in network responses, browser-stored state, server-rendered HTML, and caching behavior. Ensure sensitive data never enters URLs, especially query strings that get logged at multiple layers. Verify caching policies on personal pages or responses per business needs.
 
-### 7.4. Bản xuất và dữ liệu phân tích
+### 7.4. Exports and Analytics Data
 
-CSV/Excel/PDF/JSON export có thể chứa cột ngoài màn hình, worksheet ẩn, metadata hoặc bản ghi thô. Một dashboard được che đúng không có nghĩa endpoint xuất tệp cũng đúng. Kiểm tra các tệp được tạo thực tế cho từng vai trò, kể cả truy vấn lọc và báo cáo chạy theo lịch.
+CSV/Excel/PDF/JSON exports may contain off-screen columns, hidden worksheets, metadata, or raw records. A properly masked dashboard does not mean export endpoints are also safe. Inspect actual generated files for each role, including filtered queries and scheduled reports.
 
-### 7.5. Dữ liệu trung gian, môi trường thử nghiệm và sao lưu
+### 7.5. Intermediate Data, Test Environments, and Backups
 
-Sao chép cơ sở dữ liệu production sang môi trường phát triển có thể tạo một điểm lộ mới nếu chưa giảm hoặc biến đổi dữ liệu thích hợp. Kiểm thử quyền truy cập kho dữ liệu, cấu hình mã hóa, vòng đời khóa, bản snapshot, tệp tạm và chính sách lưu giữ. Việc xóa trong dữ liệu hoạt động có thể khác với thời gian hết hạn của bản sao lưu; phải ghi rõ chính sách và kiểm tra đường khôi phục.
+Copying production databases into development creates a new exposure point unless data is appropriately minimized or transformed. Test data store access permissions, encryption configs, key lifecycles, snapshots, temp files, and retention policies. Live deletion may differ from backup expiration; document policies clearly and test restore paths.
 
-### 7.6. Dữ liệu có thể suy ra
+### 7.6. Inferable Data
 
-Khi API không trả trực tiếp thông tin cá nhân, thông tin vẫn có thể lộ qua chênh lệch số đếm, nhóm quá nhỏ, tín hiệu tồn tại tài khoản hoặc sự khác biệt phản hồi theo trạng thái riêng tư. Với báo cáo thống kê, nên đánh giá khả năng **liên kết**, **nhận diện cá thể** và **suy luận** qua nhiều lần truy vấn. Giảm độ hạt, gộp nhóm và kiểm soát truy vấn có thể cần thiết bên cạnh masking.
+When APIs do not return personal info directly, info can still leak through count differences, overly small groups, account-existence signals, or response differences based on private states. For statistical reports, assess **linkability**, **singling out**, and **inference** across repeated queries. Coarsening granularity, grouping, and query controls may be needed alongside masking.
 
-## 8. Kiểm thử trong quy trình phát triển và vận hành
+## 8. Testing Across Development and Operations
 
-Các phép kiểm tra nên được thiết kế theo lớp để phát hiện lỗi sớm và xác minh ở môi trường thực tế:
+Checks should be layered to catch bugs early and verify in real environments:
 
-| Giai đoạn | Kiểm tra phù hợp | Tiêu chí qua |
+| Stage | Appropriate check | Pass criterion |
 | --- | --- | --- |
-| Thiết kế | Ma trận phân loại dữ liệu, mục đích, quyền xem, sơ đồ luồng dữ liệu và đánh giá tác động nếu cần | Có yêu cầu cụ thể về trường được phép xuất ở từng vai trò |
-| Unit test | Hàm masking, serialization, loại trường nhạy cảm, xử lý lỗi, redaction | Giá trị kiểm thử không xuất hiện ở output bị cấm |
-| Integration test | API + phân quyền + logging + hàng đợi + exporter | Chính sách giữ nguyên qua các thành phần và nhánh lỗi |
-| End-to-end test | UI, network response, file tải xuống và kết quả chia sẻ | Dữ liệu gốc không lọt tới vai trò/kênh không được phép |
-| Pipeline CI/CD | Schema checks, secret scanning, test regression | Không phát hành khi vi phạm chính sách nghiêm trọng chưa được xử lý |
-| Kiểm tra vận hành | DLP/quan sát có kiểm soát, rà soát quyền, định kỳ thử canary, kiểm tra backup/retention | Có cảnh báo, chủ sở hữu, bằng chứng và quy trình khắc phục |
+| Design | Data classification matrix, purposes, view rights, data flow diagrams, and impact assessments if needed | Specific requirements on fields permitted per role |
+| Unit tests | Masking functions, serialization, sensitive field stripping, error handling, redaction | Test values do not appear in disallowed outputs |
+| Integration tests | API + authorization + logging + queues + exporters | Policies hold across components and error branches |
+| End-to-end tests | UI, network responses, downloaded files, and sharing outputs | Raw data never leaks to unauthorized roles/channels |
+| CI/CD pipeline | Schema checks, secret scanning, regression tests | Block release when critical policy violations remain unresolved |
+| Operational checks | Controlled DLP/observability, permission reviews, periodic canary tests, backup/retention checks | Alerts, owners, evidence, and remediation workflows exist |
 
-Nên có **bộ trường nhạy cảm và quy tắc phát hành dùng chung** cho API, báo cáo và xuất tệp. Khi thêm một trường mới, bộ kiểm thử phải được cập nhật cùng thay đổi dữ liệu. Một trường customerRiskScore được bổ sung sau này vẫn cần đánh giá quyền riêng tư dù không nằm trong danh sách PII quen thuộc.
+Maintain a **shared catalog of sensitive fields and release rules** across APIs, reports, and file exports. When adding a new field, update test suites alongside data changes. A newly added `customerRiskScore` field still requires privacy review even if not on familiar PII lists.
 
-### Tiêu chí đánh giá kết quả
+### Criteria for Evaluating Results
 
-Một test được coi là **PASS** khi đầu ra quan sát được phù hợp với yêu cầu quyền, mức che giấu và mục đích dữ liệu đã mô tả. Một lần quét không phát hiện mẫu nhạy cảm chỉ là **không phát hiện trong phạm vi đã quét**, không phải bằng chứng tuyệt đối rằng hệ thống an toàn.
+A test is deemed **PASS** when observed outputs match specified permissions, masking levels, and data purposes. A scan finding no sensitive patterns only means **none detected within scanned scope**, not absolute proof the system is safe.
 
-Có thể theo dõi các chỉ số: số đường dữ liệu đã kiểm tra so với danh mục, tỷ lệ test đi qua từng vai trò, số phát hiện mức nghiêm trọng theo đường xuất, thời gian khắc phục, số lỗi tái xuất hiện. Tránh diễn giải “0 mẫu khớp regex” thành “0 nguy cơ rò rỉ”.
+Trackable metrics include: number of data paths tested versus inventory, test pass rate per role, critical findings per export path, remediation time, and recurrence count. Avoid interpreting "0 regex matches" as "0 leak risk."
 
-## 9. Xử lý khi phát hiện dữ liệu bị lộ
+## 9. Handling Discovered Data Exposure
 
-Khi test tìm thấy canary hoặc dữ liệu thật tại điểm không được phép, ưu tiên ghi nhận bằng chứng tối thiểu và bảo vệ người bị ảnh hưởng. Không đưa dữ liệu thô vào báo cáo lỗi mở rộng quyền xem.
+When tests find canaries or real data at unauthorized points, prioritize recording minimal evidence and protecting affected individuals. Never paste raw data into bug reports with broad visibility.
 
-1. **Xác định phạm vi:** dữ liệu gì, kênh nào, ai có thể truy cập, thời gian có thể tồn tại, có bản sao hay bên thứ ba nhận không.
-2. **Giảm phơi lộ:** giới hạn truy cập hoặc ngừng đường xuất lỗi theo quy trình ứng phó; tránh xóa bằng chứng cần thiết cho điều tra.
-3. **Phân loại tác động:** thông tin xác thực có thể cần thu hồi/đổi khóa; dữ liệu cá nhân cần đánh giá khả năng nhận dạng, số chủ thể và mức độ ảnh hưởng.
-4. **Sửa nguyên nhân gốc:** sửa phân quyền phía server, serializer, bộ lọc log, job xuất, cấu hình mã hóa hoặc đường chia sẻ sai; kiểm tra cả các endpoint tương đương.
-5. **Kiểm thử lại:** chạy regression với canary, xác minh đường chính, nhánh lỗi, log, cache, các bản xuất liên quan và quyền theo vai trò.
-6. **Thực hiện trách nhiệm riêng tư:** phối hợp bộ phận phụ trách bảo mật/quyền riêng tư để đánh giá thông báo sự cố, quyền của chủ thể, xóa hoặc hạn chế bản sao, và nghĩa vụ theo quy định áp dụng.
+1. **Determine scope:** what data, which channel, who could access it, possible exposure duration, and whether copies or third parties received it.
+2. **Reduce exposure:** restrict access or halt faulty export paths per incident response procedures; avoid destroying evidence needed for investigation.
+3. **Classify impact:** credentials may require key revocation/rotation; personal data requires assessing identifiability, affected subject counts, and impact severity.
+4. **Fix root cause:** fix server-side authorization, serializers, log filters, export jobs, encryption configs, or faulty sharing paths; check equivalent endpoints too.
+5. **Re-test:** run regression tests with canaries, verifying primary paths, error branches, logs, caches, related exports, and role permissions.
+6. **Fulfill privacy responsibilities:** coordinate with security/privacy teams to assess incident notification, data subject rights, copy deletion/restriction, and obligations under applicable regulations.
 
-Ví dụ về ghi nhận phát hiện mà không chép dữ liệu cá nhân:
+Example of logging a finding without copying personal data:
 
-| Thuộc tính ticket | Giá trị minh họa |
+| Ticket attribute | Illustrative value |
 | --- | --- |
-| Mã phát hiện | PII-LOG-018 |
-| Điểm xuất | Trace attribute của dịch vụ xử lý hồ sơ |
-| Dữ liệu | Trường private_note của tài khoản canary |
-| Vai trò/kênh | Nhà cung cấp giám sát có quyền nhận telemetry nhưng không được nhận nội dung ghi chú |
-| Bằng chứng | Mã truy vết đã hạn chế truy cập, thời điểm, môi trường và kết quả tìm dấu canary |
-| Khắc phục cần xác minh | Loại trường trước khi gửi telemetry, bổ sung regression test và kiểm tra các nhánh lỗi |
+| Finding ID | PII-LOG-018 |
+| Leak point | Trace attribute of profile-processing service |
+| Data | `private_note` field of canary account |
+| Role / channel | Monitoring vendor permitted telemetry but not note content |
+| Evidence | Access-restricted trace ID, timestamp, environment, and canary search outcome |
+| Fix to verify | Strip field before sending telemetry, add regression test, and check error branches |
 
-Việc ưu tiên khắc phục phụ thuộc vào **phạm vi người nhận**, **độ nhạy**, **khả năng khai thác**, **thời gian phơi lộ** và **khả năng tiếp tục truy cập**. Phát hiện ở môi trường thử nghiệm có dữ liệu giả có thể có tác động thấp hơn sự cố trên dữ liệu thật, nhưng vẫn cho thấy một lỗi thiết kế cần được sửa.
+Remediation priority depends on **recipient scope**, **sensitivity**, **exploitability**, **exposure duration**, and **continued accessibility**. Findings in test environments using fake data may carry lower impact than incidents on real data, yet still indicate a design flaw needing fixing.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-**Tình huống:** hệ thống chăm sóc khách hàng hiển thị trên UI số điện thoại dạng *******0142. Nhân viên hỗ trợ mở DevTools và thấy phản hồi API chứa trường phone_raw. Hệ thống cũng lưu nguyên request khi API gặp lỗi. Báo cáo hàng ngày được xuất thành CSV cho đối tác phân tích.
+**Scenario:** a customer care system shows phone numbers on the UI as `*******0142`. Support agents open DevTools and see the API response contains `phone_raw`. The system also saves full requests when APIs error out. Daily reports are exported as CSV to an analytics partner.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Có bao nhiêu điểm có nguy cơ lộ dữ liệu? Vì sao che trên UI chưa đủ?
-2. Cần thêm các ca kiểm thử nào cho API bình thường, API lỗi, log và CSV export?
-3. Nếu nhân viên hỗ trợ chỉ cần bốn chữ số cuối, payload nào phù hợp hơn?
-4. Với đối tác chỉ cần số lượng yêu cầu theo ngày và vùng, tại sao cần loại bỏ phone_raw và các mã có thể liên kết?
-5. Làm thế nào dùng canary và bằng chứng tối thiểu để kiểm tra lại sau khi sửa?
+1. How many potential data leak points exist? Why is UI masking insufficient?
+2. Which test cases should be added for normal APIs, error APIs, logs, and CSV exports?
+3. If support agents need only the last four digits, what payload is more appropriate?
+4. For a partner needing only request counts by day and region, why strip `phone_raw` and linkable IDs?
+5. How can canaries and minimal evidence be used to re-test after fixing?
 
-**Gợi ý đối chiếu:** ít nhất ba đường xuất cần rà soát là phản hồi API, log lỗi và CSV. API cho hỗ trợ nên chỉ chứa dữ liệu được phép, ví dụ phone_masked; luồng log phải redaction trước khi chuyển đến nơi lưu/giám sát; CSV của đối tác nên chứa các chỉ số tổng hợp tối thiểu đã kiểm tra rủi ro. Cần test cả giá trị giả lập lẫn hợp đồng trường theo vai trò, và kiểm tra đầu ra thực tế ở từng điểm.
+**Reference check:** at least three export paths needing review are API responses, error logs, and CSVs. The support API should include only permitted data, e.g., `phone_masked`; log pipelines must redact before reaching storage/monitoring; partner CSVs should contain risk-checked minimal aggregates. Test both synthetic values and role-based field contracts, inspecting actual outputs at every point.
 
-## 11. Danh sách kiểm tra trước khi chấp nhận phát hành
+## 11. Pre-Release Acceptance Checklist
 
-- [ ] Mục đích xử lý, dữ liệu tối thiểu, mức độ nhạy cảm và vai trò được phép đã được xác định.
-- [ ] Có ma trận kiểm thử quyền cho chính chủ, hỗ trợ, nhà phân tích, đối tác và người chưa xác thực.
-- [ ] Giá trị gốc không đến UI/API/exports của vai trò không được phép; che giấu được thực hiện trước ranh giới chia sẻ.
-- [ ] Đã kiểm tra mã hóa khi truyền/lưu, quyền giải mã và quản lý khóa phù hợp với yêu cầu kỹ thuật.
-- [ ] Các luồng lỗi, log, APM, tracing, queue, cache, bản xuất và backup được rà soát theo phạm vi.
-- [ ] Dữ liệu kiểm thử là dữ liệu giả lập/canary; kết quả test và ticket không làm phát sinh điểm lộ mới.
-- [ ] Có kiểm tra theo schema và theo dấu canary, kèm quy trình đánh giá false positive và false negative.
-- [ ] Quyền bị thu hồi và việc xóa/lưu giữ dữ liệu được kiểm tra theo chính sách áp dụng.
-- [ ] Lỗi phát hiện được sửa tại nguyên nhân gốc, có regression test và xác minh trên đường xuất thực tế.
-- [ ] Có chủ sở hữu phê duyệt, phạm vi kiểm thử rõ ràng và kế hoạch đánh giá lại khi hệ thống hoặc bên nhận thay đổi.
+- [ ] Processing purposes, minimal data, sensitivity levels, and authorized roles are defined.
+- [ ] Permission test matrix covers owners, support, analysts, partners, and unauthenticated users.
+- [ ] Raw values never reach UI/API/exports of unauthorized roles; masking happens prior to sharing boundaries.
+- [ ] Encryption in transit/at rest, decryption permissions, and key management meet technical requirements.
+- [ ] Error flows, logs, APM, tracing, queues, caches, exports, and backups are reviewed within scope.
+- [ ] Test data uses synthetic/canary values; test results and tickets create no new leak points.
+- [ ] Schema-based and canary-based checks exist alongside procedures for evaluating false positives and false negatives.
+- [ ] Revoked permissions and data deletion/retention are verified under applicable policies.
+- [ ] Discovered flaws are fixed at root cause with regression tests and verified on actual output paths.
+- [ ] Approving owners, clear test scope, and re-evaluation plans exist when systems or recipients change.
 
-**Ghi nhớ:** kiểm thử dữ liệu nhạy cảm bị lộ không chỉ là tìm chuỗi giống email hay xác nhận cơ sở dữ liệu đã bật mã hóa. Mục tiêu là chứng minh, trong phạm vi đã kiểm tra, rằng **mỗi người và mỗi hệ thống chỉ nhận đúng phần dữ liệu cần thiết**, trên những kênh được bảo vệ, với thời gian truy cập và lưu giữ phù hợp. Đó là cách biến nguyên tắc bảo vệ quyền riêng tư thành tiêu chí chất lượng kiểm thử có thể kiểm chứng.
+**Takeaway:** testing for sensitive data exposure is not merely hunting for email-like strings or confirming the database has encryption enabled. The goal is demonstrating, within tested scope, that **each person and each system receives only the exact data needed**, over protected channels, with appropriate access durations and retention. That is how privacy principles become verifiable quality testing criteria.

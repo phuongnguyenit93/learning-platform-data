@@ -1,127 +1,127 @@
-# Điều kiện xác thực dựa trên người dùng hoặc ngữ cảnh
+# User-Based or Context-Based Authentication Conditions
 
-Một hệ thống có thể cần yêu cầu xác thực khác nhau cho người quản trị, nhân viên thông thường, ứng dụng nhạy cảm hoặc một lần truy cập có dấu hiệu bất thường. Keycloak hỗ trợ các điều kiện trong authentication flow để lựa chọn bước tiếp theo. Tuy nhiên, chất lượng của chính sách phụ thuộc cả dữ liệu đầu vào, vị trí điều kiện và hành vi khi không đủ thông tin.
+A system may need different authentication requirements for administrators, regular staff, sensitive applications, or access attempts showing anomalous signals. Keycloak supports conditions inside authentication flows to select subsequent steps. However, policy quality depends on input data, condition placement, and behavior when information is insufficient.
 
-Câu hỏi cần giải quyết không chỉ là “điều kiện có trả về đúng không”, mà còn là “ai có quyền làm dữ liệu đó trở thành đúng” và “đường đăng nhập nào có thể không đi qua điều kiện”. Bài này hướng dẫn thiết kế và kiểm chứng các quyết định đó ở cấp nền tảng quản lý danh tính, áp dụng cho ứng dụng ở mọi ngôn ngữ và framework.
+The problem to solve is not just "does the condition return true," but also "who has authority to make that data true" and "which login paths might bypass the condition." This lesson guides designing and verifying those decisions at the identity management platform layer, applicable to applications in any language or framework.
 
-## 1. Mô tả một điều kiện bằng đủ năm thành phần
+## 1. Describe a Condition Using All Five Components
 
-Một chính sách dễ kiểm tra cần nêu rõ:
-
-```text
-Đối tượng → Dữ liệu đầu vào → Nguồn có thẩm quyền
-          → Thời điểm đánh giá → Hành động khi khớp hoặc không khớp
-```
-
-Ví dụ:
+A testable policy should clearly state:
 
 ```text
-Đối tượng:
-  Người dùng truy cập cổng quản trị của nền tảng học tập
-
-Dữ liệu:
-  Role security-sensitive và mức xác thực còn hiệu lực
-
-Nguồn:
-  Role do quản trị viên được ủy quyền quản lý;
-  mức xác thực do Keycloak xác lập theo flow đã kiểm chứng
-
-Thời điểm:
-  Sau khi đã nhận diện người dùng, trước khi hoàn tất
-  yêu cầu xác thực cần bảo vệ
-
-Hành động:
-  Yêu cầu phương thức bổ sung nếu chưa đủ bảo đảm;
-  không cho hoàn tất nếu yêu cầu bắt buộc chưa được đáp ứng
+Subject → Input data → Authoritative source
+        → Evaluation time → Action on match or mismatch
 ```
 
-So sánh với câu “người có role thì hiện OTP”: câu ngắn này chưa nói role ở realm nào, được gán bởi ai, người chưa đăng ký OTP xử lý ra sao và phiên SSO cũ có được dùng để bỏ qua bước đó không.
+Example:
 
-## 2. Tách dữ liệu người dùng khỏi ngữ cảnh yêu cầu
+```text
+Subject:
+  Users accessing the learning platform admin portal
 
-| Nhóm đầu vào | Ví dụ | Điều cần xác minh |
+Data:
+  Role security-sensitive and valid authentication level
+
+Source:
+  Role managed by authorized administrators;
+  authentication level established by Keycloak per verified flow
+
+Timing:
+  After user identification, before completing
+  the protected authentication request
+
+Action:
+  Require additional method if assurance is insufficient;
+  do not allow completion if mandatory requirement is unmet
+```
+
+Compare this with "users with the role get OTP": the short sentence fails to specify which realm the role belongs to, who assigns it, how un-enrolled users are handled, and whether an old SSO session can skip that step.
+
+## 2. Separate User Data from Request Context
+
+| Input Group | Example | What to Verify |
 |---|---|---|
-| Hồ sơ danh tính | Role, thuộc tính chính sách, dữ liệu nhóm | Ai có quyền ghi, cập nhật từ nguồn nào? |
-| Trạng thái credential | Đã đăng ký OTP, có khóa bảo mật | Có đang xét khả năng dùng hay bằng chứng đã sử dụng? |
-| Kết quả xác thực | Credential đã dùng, subflow trước thành công | Kết quả thuộc lần xác thực và phạm vi nào? |
-| Ngữ cảnh client | Client, client scope, mức xác thực được yêu cầu | Phần nào cố định trong cấu hình, phần nào do caller chọn? |
-| Ngữ cảnh kết nối | Địa chỉ mạng, header do proxy cung cấp | Có bảo vệ đường truyền và nguồn tạo dữ liệu không? |
-| Phiên hiện có | SSO, mức bảo đảm và độ mới của lần xác thực | Có còn đáp ứng chính sách của lần truy cập này không? |
+| Identity profile | Role, policy attribute, group data | Who has write permission, updated from which source? |
+| Credential state | OTP enrolled, has security key | Checking availability or proof of actual use? |
+| Authentication outcome | Credential used, prior subflow succeeded | Which authentication attempt and scope does the outcome belong to? |
+| Client context | Client, client scope, requested authentication level | What is fixed in config vs. chosen by caller? |
+| Connection context | Network address, proxy-supplied headers | Are transport path and data-producing source protected? |
+| Existing session | SSO, assurance level, and authentication freshness | Does it still satisfy this access attempt's policy? |
 
-Không có một thang điểm tin cậy chung chỉ dựa vào tên trường. Một thuộc tính nằm trong database Keycloak vẫn có thể do người dùng tự sửa. Một header mang tên “trusted” vẫn có thể do client gửi nếu proxy không kiểm soát nó.
+There is no universal trust score based solely on field names. An attribute stored in the Keycloak database can still be user-editable. A header named "trusted" can still be sent by the client if the proxy fails to sanitize it.
 
-Trong hệ thống nhiều tenant, định danh đầu vào cần có phạm vi. Role cùng tên ở hai realm không tự đại diện cho cùng một chính sách; email giống nhau cũng không phải cơ sở để trộn trạng thái xác thực của hai danh tính.
+In multi-tenant systems, input identifiers require scope. Roles with the same name in two realms do not automatically represent the same policy; matching emails are likewise no basis for mixing authentication states of two identities.
 
-## 3. Những điều kiện Keycloak cung cấp
+## 3. Conditions Provided by Keycloak
 
-Các điều kiện được tài liệu quản trị mô tả gồm:
+Conditions described in admin documentation include:
 
-| Điều kiện | Loại thông tin xét |
+| Condition | Information Evaluated |
 |---|---|
-| `Condition - User Role` | Role của người dùng |
-| `Condition - User Attribute` | Thuộc tính người dùng; có tùy chọn xét thuộc tính nhóm |
-| `Condition - User Configured` | Việc cấu hình các authenticator liên quan cho người dùng |
-| `Condition - client scope` | Client scope hiệu lực của yêu cầu |
-| `Condition - sub-flow executed` | Kết quả của một subflow trước |
-| `Condition - credential` | Loại credential đã hoặc chưa được dùng |
-| `Conditional - Level Of Authentication` | Mức xác thực và khả năng dùng lại theo chính sách step-up |
+| `Condition - User Role` | User's role |
+| `Condition - User Attribute` | User attribute; optional group attribute check |
+| `Condition - User Configured` | Whether related authenticators are configured for the user |
+| `Condition - client scope` | Effective client scope of the request |
+| `Condition - sub-flow executed` | Outcome of a previous subflow |
+| `Condition - credential` | Credential type used or not used |
+| `Conditional - Level Of Authentication` | Authentication level and reusability per step-up policy |
 
-Danh sách và tùy chọn phải đối chiếu bản Keycloak đang dùng. Xem [Conditions in conditional flows](https://www.keycloak.org/docs/latest/server_admin/).
+Lists and options must be checked against the deployed Keycloak version. See [Conditions in conditional flows](https://www.keycloak.org/docs/latest/server_admin/).
 
-Các condition không thay cho authenticator thực hiện xác thực. Trong một conditional subflow, các condition cùng tham gia quyết định có bật phần thực thi hay không. Vì vậy, việc kiểm tra “có role” không tự chứng minh người dùng đã đáp ứng mật khẩu, OTP hay passkey.
+Conditions do not replace authenticators that perform authentication. Inside a conditional subflow, conditions jointly decide whether to enable the execution portion. Thus, checking "has role" does not prove the user satisfied password, OTP, or passkey.
 
-## 4. “Không khớp” có thể là bỏ qua bước, không phải từ chối
+## 4. "No Match" May Skip a Step, Not Deny Access
 
-Một conditional subflow hoạt động như REQUIRED khi tất cả condition đúng; nếu có condition sai thì cả subflow bị bỏ qua như DISABLED. Đây là ngữ nghĩa cần nhớ khi xây dựng chính sách. Xem [quy tắc xử lý điều kiện của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+A conditional subflow behaves as REQUIRED when all conditions are true; if any condition is false, the whole subflow is skipped as DISABLED. Remember this semantics when building policies. See [Keycloak condition processing rules](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ví dụ:
+Example:
 
 ```text
-MFA cho tài khoản nhạy cảm                      CONDITIONAL
+MFA for sensitive accounts                      CONDITIONAL
 ├─ Condition - User Role                       REQUIRED
 │  role = security-sensitive
-└─ Bước xác thực bổ sung                        REQUIRED
+└─ Additional authentication step              REQUIRED
 ```
 
-Nếu tài khoản không có role, cấu trúc này bỏ bước xác thực bổ sung. Nó không tự từ chối tài khoản đó đăng nhập.
+If an account lacks the role, this structure skips the additional authentication step. It does not automatically deny that account from logging in.
 
-Vì vậy, hai ý định sau phải được thiết kế khác nhau:
+Therefore, these two intents must be designed differently:
 
-- Người có role A cần MFA; người khác dùng chính sách cơ bản.
-- Chỉ người có role A mới được tiếp tục đăng nhập trong phạm vi này.
+- Users with role A need MFA; others use the baseline policy.
+- Only users with role A may proceed with login in this scope.
 
-Nếu cần từ chối, phải có hành vi từ chối rõ ràng và kiểm thử nó. Không dựa vào một condition điều khiển MFA để thay kiểm tra quyền tại ứng dụng hoặc API.
+If denial is needed, implement explicit deny behavior and test it. Do not rely on an MFA-controlling condition to replace authorization checks at the application or API.
 
-## 5. Điều kiện theo role: bảo đảm nguồn gán role
+## 5. Role-Based Conditions: Secure the Role Assignment Source
 
-Role phù hợp để thể hiện một phân loại chính sách khi quyền quản lý role được kiểm soát. Ví dụ, đội vận hành tạo role `security-sensitive` cho người có thể xuất dữ liệu diện rộng hoặc cấu hình tenant.
+Roles are suitable for expressing policy classification when role management permissions are controlled. For example, operations creates a `security-sensitive` role for users who can bulk-export data or configure tenants.
 
-Trước khi dùng role để bật yêu cầu xác thực, hãy xác định:
+Before using a role to trigger an authentication requirement, verify:
 
-1. Role là realm role hay client role; đang tham chiếu đúng phạm vi chưa?
-2. Role được gán trực tiếp, qua nhóm hoặc từ một nguồn danh tính khác?
-3. Ai có quyền thêm, gỡ hoặc thay đổi đường gán role?
-4. Khi điều chỉnh role, phiên cũ và yêu cầu đang diễn ra được xử lý thế nào?
-5. Điều kiện được chạy sau bước đã xác định đúng user chưa?
+1. Is the role a realm role or client role; is the right scope referenced?
+2. Is the role assigned directly, via groups, or from another identity source?
+3. Who has permission to add, remove, or alter the role assignment path?
+4. When adjusting roles, how are old sessions and in-flight requests handled?
+5. Does the condition run after the step that accurately identifies the user?
 
-Một tài khoản thiếu role do lỗi đồng bộ có thể bỏ qua MFA dù flow hoạt động đúng theo dữ liệu đang có. Vì vậy, cần kiểm thử cả tính đúng của dữ liệu phân loại, không chỉ của cây flow.
+An account missing a role due to a sync error can skip MFA even while the flow behaves accurately for the available data. Thus, test classification data accuracy as well as the flow tree.
 
-### Đừng dùng việc chưa đăng ký làm miễn trừ
+### Do Not Use Lack of Enrollment as an Exemption
 
-Nếu chính sách yêu cầu MFA cho mọi tài khoản có role `security-sensitive`, thêm điều kiện “đã cấu hình OTP” vào cùng conditional subflow có thể gây sai ý định:
+If policy requires MFA for all accounts with role `security-sensitive`, adding an "OTP configured" condition to the same conditional subflow can break intent:
 
 ```text
-role nhạy cảm = đúng
-đã đăng ký OTP = sai
-→ không phải mọi condition đều đúng
-→ subflow bị bỏ qua
+sensitive role = true
+OTP enrolled = false
+→ not all conditions are true
+→ subflow is skipped
 ```
 
-Đường chưa có credential cần đưa người dùng đến quy trình đăng ký hoặc một kết quả từ chối theo chính sách. Nó không nên trở thành đường đăng nhập chỉ với yếu tố cơ bản khi MFA là bắt buộc.
+The path without credentials should direct users to enrollment or a policy-defined denial. It should not become a basic-factor-only login path when MFA is mandatory.
 
-## 6. Điều kiện theo thuộc tính: ai ghi được dữ liệu quyết định?
+## 6. Attribute-Based Conditions: Who Can Write the Deciding Data?
 
-Giả sử một tổ chức dùng thuộc tính `auth_policy`:
+Suppose an organization uses an attribute `auth_policy`:
 
 ```text
 standard
@@ -129,250 +129,250 @@ strong
 restricted
 ```
 
-Đây là ví dụ thiết kế dữ liệu, không phải thuộc tính đặc biệt có sẵn mà Keycloak tự hiểu.
+This is a data design example, not a special built-in attribute Keycloak automatically understands.
 
-Nếu người dùng có thể sửa `auth_policy` qua trang hồ sơ, họ có thể tác động vào quyết định xác thực. Lưu trường đó trong Keycloak chưa đủ; cần kiểm tra quyền chỉnh sửa, registration, required action, đồng bộ thư mục và mapper từ IdP.
+If users can edit `auth_policy` via a profile page, they can influence authentication decisions. Storing that field in Keycloak is not enough; check edit permissions, registration, required actions, directory sync, and IdP mappers.
 
-Một hợp đồng dữ liệu nên có dạng:
+A data contract should look like:
 
-| Thuộc tính hợp đồng | Ví dụ chính sách |
+| Contract Property | Policy Example |
 |---|---|
-| Chủ sở hữu dữ liệu | Bộ phận quản lý danh tính |
-| Bên được ghi | Quản trị viên được ủy quyền hoặc nguồn đồng bộ đã xác thực |
-| Giá trị hợp lệ | Danh sách giá trị rõ ràng |
-| Thiếu hoặc không hợp lệ | Áp dụng kết quả dự phòng đã quy định |
-| Kiểm toán | Lưu ai thay đổi, thời điểm và lý do |
-| Phạm vi | Realm và đối tượng người dùng tương ứng |
+| Data owner | Identity management team |
+| Authorized writers | Authorized administrators or verified sync source |
+| Valid values | Explicit list of values |
+| Missing or invalid | Apply specified fallback outcome |
+| Audit | Record who changed it, when, and why |
+| Scope | Relevant realm and target user population |
 
-Cần phân biệt “không phải strong” với “đã được xác nhận là standard”. Một giá trị bị thiếu có thể do sự cố đồng bộ, không phải một miễn trừ đã được phê duyệt.
+Distinguish "not strong" from "confirmed standard." A missing value might result from a sync failure, not an approved exemption.
 
-Nếu bật xét thuộc tính nhóm, phải kiểm tra người dùng thuộc nhiều nhóm và các giá trị có thể xung đột. Không tự giả định luôn có một nhóm thắng theo thứ tự mong muốn; đối chiếu đúng hành vi của condition và cấu hình thực tế.
+If enabling group attribute evaluation, test users belonging to multiple groups with potentially conflicting values. Do not assume one group always wins in a desired order; verify against actual condition behavior and configuration.
 
-## 7. Điều kiện theo client scope: yêu cầu thêm bảo đảm hay tự chọn bỏ bảo đảm?
+## 7. Client Scope Conditions: Requesting Extra Assurance vs. Opting Out of Protection
 
-Keycloak phân biệt scope mặc định và scope tùy chọn. Với `Condition - client scope`, một optional scope phải được client yêu cầu thì điều kiện tương ứng mới khớp; default scope được áp dụng theo cấu hình. Xem [mô tả điều kiện client scope](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak distinguishes default scopes from optional scopes. With `Condition - client scope`, an optional scope must be requested by the client for the corresponding condition to match; default scopes apply per configuration. See [client scope condition description](https://www.keycloak.org/docs/latest/server_admin/).
 
-Giả sử ứng dụng cho phép yêu cầu:
+Suppose an application allows requesting:
 
 ```text
 scope=openid sensitive-operation
 ```
 
-Điều kiện có thể dùng scope `sensitive-operation` để chọn đường xác thực mạnh hơn. Nhưng nếu cùng client còn có thể đăng nhập mà bỏ scope này, cần trả lời: kết quả xác thực yếu hơn có được phép gọi thao tác nhạy cảm không?
+A condition can use scope `sensitive-operation` to select a stronger authentication path. But if the same client can also log in omitting this scope, answer: is a weaker authentication result allowed to invoke sensitive operations?
 
-Một thiết kế sai là:
+A flawed design is:
 
 ```text
-Có scope → yêu cầu MFA
-Không scope → không yêu cầu MFA
-API nhạy cảm → chấp nhận mọi token của client
+With scope → require MFA
+Without scope → no MFA required
+Sensitive API → accepts any token from the client
 ```
 
-Trong thiết kế đó, caller có thể không xin scope mà vẫn lấy token được API chấp nhận. Điều kiện đã hoạt động đúng nhưng chính sách đầu cuối bị thiếu bước kiểm tra.
+In that design, a caller can omit the scope and obtain a token the API still accepts. The condition worked properly, yet the end-to-end policy is missing an enforcement check.
 
-Một thiết kế đầy đủ cần nối hai trách nhiệm:
+A complete design connects both responsibilities:
 
 ```text
 Keycloak:
-  thực hiện và ghi nhận mức xác thực đáp ứng chính sách
+  enforces and records the authentication level meeting policy
 
-Ứng dụng hoặc API:
-  chỉ cho thao tác nhạy cảm khi bằng chứng và quyền thích hợp
-  thật sự có trong ngữ cảnh đã được xác minh
+Application or API:
+  only permits sensitive operations when appropriate proof and permissions
+  are genuinely present in the verified context
 ```
 
-Scope request có thể là tín hiệu để yêu cầu bảo đảm cao hơn, không nên tự nó là chứng nhận rằng bảo đảm đã đạt. Với yêu cầu bắt buộc cho toàn bộ một client, cân nhắc cấu hình hoặc chính sách cố định cho client thay vì chỉ dựa vào một tham số tùy chọn mà caller có thể bỏ.
+A requested scope can signal a need for higher assurance, not certify itself that assurance was achieved. For requirements mandatory across an entire client, consider fixed client configurations or policies rather than relying solely on an optional parameter callers can drop.
 
-## 8. Ngữ cảnh kết nối: chỉ tin dữ liệu có đường đi được bảo vệ
+## 8. Connection Context: Only Trust Data Along Protected Paths
 
-Một chính sách có thể muốn tăng yêu cầu khi truy cập từ ngoài mạng doanh nghiệp. Tuy nhiên, IP, header, user-agent hoặc tên thiết bị không có cùng mức độ tin cậy.
+A policy might want to heighten requirements when accessing from outside the corporate network. However, IP, headers, user-agent, or device names do not share the same trust level.
 
 ```mermaid
 flowchart LR
-    C[Browser hoặc client] --> P[Reverse proxy kiểm soát đầu vào]
+    C[Browser or client] --> P[Reverse proxy controlling inbound input]
     P --> K[Keycloak]
-    C -. đường đi trực tiếp cần được kiểm soát .-> K
-    P --> H[Đặt hoặc ghi đè header ngữ cảnh]
+    C -. direct path must be controlled .-> K
+    P --> H[Set or overwrite context headers]
     H --> K
 ```
 
-Để dùng header do hạ tầng cung cấp, cần bảo đảm client không giữ quyền tự khai báo cùng header. Proxy phải kiểm soát dữ liệu đi vào, và đường truy cập trực tiếp tới Keycloak không được làm mất giả định tin cậy của chính sách. Tham khảo [cấu hình reverse proxy của Keycloak](https://www.keycloak.org/server/reverseproxy).
+To use infrastructure-supplied headers, ensure clients cannot retain self-asserted values for the same header. The proxy must sanitize incoming data, and direct paths to Keycloak must not undermine the policy's trust assumptions. Refer to [Keycloak reverse proxy configuration](https://www.keycloak.org/server/reverseproxy).
 
-Một ví dụ rủi ro về mặt thiết kế là miễn OTP nếu request có:
+A risky design example is waiving OTP if the request includes:
 
 ```http
 X-Company-Trusted: true
 ```
 
-Nếu client tự gửi được giá trị đó và nó được chuyển nguyên đến Keycloak, điều kiện đang xét lời khai của client chứ không phải kết quả kiểm tra của hạ tầng.
+If clients can send that value themselves and it passes unchanged to Keycloak, the condition evaluates a client claim rather than an infrastructure verification result.
 
-### Phân biệt condition subflow với Conditional OTP authenticator
+### Distinguish Conditional Subflows from Conditional OTP Authenticator
 
-Một authenticator có thể tự cung cấp quy tắc yêu cầu hoặc bỏ OTP dựa trên dữ liệu hỗ trợ. Nó không phải cùng một đối tượng với conditional subflow chứa các condition execution. Khi cấu hình, kiểm tra đúng loại thành phần, thứ tự quy tắc và hành vi dự phòng.
+An authenticator can provide its own rules to require or skip OTP based on supported data. It is not the same object as a conditional subflow containing condition executions. When configuring, verify exact component type, rule order, and fallback behavior.
 
-Hướng dẫn nâng cấp Keycloak 26.8.1 mô tả việc quy tắc **Skip OTP for Header** kiểm tra reverse proxy mode và nguồn proxy tin cậy; quy tắc **Force OTP for Header** có hướng xử lý khác. Đây là ví dụ cụ thể cho thấy cần đọc hành vi của đúng phiên bản, không dựa vào cấu hình từ bản cũ. Xem [thay đổi Conditional OTP theo header](https://www.keycloak.org/docs/26.8.1/upgrading/).
+The Keycloak 26.8.1 upgrading guide notes that **Skip OTP for Header** rules check reverse proxy mode and trusted proxy sources; **Force OTP for Header** has a different direction of handling. This is a concrete example showing why you must read behavior for the exact version rather than relying on old-version settings. See [Conditional OTP header changes](https://www.keycloak.org/docs/26.8.1/upgrading/).
 
-Không suy ra mọi loại header đều đã được làm sạch chỉ vì bật `proxy-headers`. Phải xác định header nào do thành phần nào tạo, ghi đè ra sao và Keycloak thực sự nhận giá trị gì.
+Do not assume every header type is sanitized simply because `proxy-headers` is enabled. Determine which component creates which header, how it overwrites them, and what value Keycloak actually receives.
 
-### IP chỉ là một tín hiệu
+### IP Is Only a Signal
 
-NAT, VPN hoặc thay đổi mạng có thể làm địa chỉ quan sát khác với vị trí hay thiết bị thực. “Từ mạng nội bộ” không tự chứng minh người dùng đã dùng yếu tố chống giả mạo tốt hơn. Nếu dùng tín hiệu mạng để giảm yêu cầu, cần có tiêu chí và kiểm chứng cụ thể; nếu không đủ tin cậy, dùng nó để yêu cầu thêm xác minh thường dễ bảo vệ hơn việc miễn bước bắt buộc.
+NAT, VPNs, or network changes can make observed addresses differ from physical location or device. "From internal network" does not prove the user used a more phishing-resistant factor. If using network signals to relax requirements, establish strict criteria and verification; if insufficiently trustworthy, using them to require extra verification is usually easier to defend than waiving mandatory steps.
 
-Không mặc định Keycloak có sẵn mọi phép tính rủi ro, nhận diện thiết bị hay kiểm tra địa lý. Trước khi thiết kế một điều kiện, kiểm kê đúng tính năng được hỗ trợ và hệ thống cung cấp dữ liệu tương ứng.
+Do not assume Keycloak includes built-in risk scoring, device fingerprinting, or geolocation checks. Before designing a condition, inventory exact supported features and the systems providing the corresponding data.
 
-## 9. Phân biệt “đã đăng ký”, “đã dùng” và “vẫn còn đủ mới”
+## 9. Distinguish "Enrolled," "Used," and "Still Fresh"
 
-Ba câu hỏi này có thể cho ba câu trả lời khác nhau:
+These three questions can yield three different answers:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Người dùng có credential không? | Đã đăng ký một khóa bảo mật |
-| Lần xác thực này dùng credential nào? | Đăng nhập bằng mật khẩu thay vì khóa đó |
-| Bằng chứng còn đáp ứng độ mới không? | Đã dùng MFA nhưng cách đây quá lâu cho thao tác hiện tại |
+| Does the user have the credential? | Enrolled a security key |
+| Which credential did this authentication use? | Logged in with password instead of that key |
+| Does the proof still satisfy freshness? | Used MFA, but too long ago for the current operation |
 
-`Condition - User Configured` thuộc loại kiểm tra khả năng được cấu hình; `Condition - credential` thuộc loại kiểm tra credential đã dùng trong quá trình xác thực. `Condition - sub-flow executed` xét kết quả subflow trước. Không thay thế ba loại dữ kiện này bằng nhau.
+`Condition - User Configured` checks configured availability; `Condition - credential` checks credentials used during authentication. `Condition - sub-flow executed` evaluates prior subflow outcomes. Do not substitute these three types of facts for one another.
 
-Nếu dùng kết quả subflow trước, việc đổi tên hoặc tái cấu trúc flow có thể làm thay đổi liên kết mà chính sách đang dựa vào. Cần cập nhật và kiểm thử các điều kiện phụ thuộc cùng với thay đổi cây.
+If relying on prior subflow outcomes, renaming or restructuring flows can break links the policy depends on. Dependent conditions must be updated and tested alongside tree changes.
 
-Trong hệ thống có broker, việc người dùng chọn “đăng nhập doanh nghiệp” chưa đủ để kết luận họ đã dùng MFA ở IdP. Cần hợp đồng về mức bảo đảm, kiểm tra thông điệp và ánh xạ kết quả phù hợp. Tên provider là thông tin định tuyến, không tự là bằng chứng phương thức xác thực.
+In brokered systems, a user picking "enterprise login" is insufficient to conclude they used MFA at the IdP. You need assurance contracts, message verification, and proper result mapping. Provider name is routing metadata, not proof of authentication method.
 
-## 10. SSO và step-up: điều kiện phải nằm trên đường thực thi phù hợp
+## 10. SSO and Step-Up: Conditions Must Sit on the Right Execution Path
 
-Một người có phiên SSO hợp lệ có thể đi qua đường khác với người vừa mở browser mới. Nếu condition nằm trong một nhánh biểu mẫu bị Cookie thành công bỏ qua, condition đó có thể không được đánh giá trong lần truy cập này.
+Someone with a valid SSO session may take a different path than someone opening a fresh browser. If a condition lies inside a forms branch bypassed by a succeeding Cookie, that condition may not be evaluated on this visit.
 
-Mô hình suy nghĩ nên là:
+The mental model should be:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu xác thực] --> B[Nhận diện người dùng từ SSO hoặc cách tương tác]
-    B --> C[Đọc dữ liệu và ngữ cảnh được tin cậy]
-    C --> D{Đủ dữ liệu và đủ bảo đảm?}
-    D -->|Cần thêm bằng chứng| E[Thực hiện bước xác thực bổ sung]
-    D -->|Không thể đáp ứng chính sách| F[Từ chối theo quy tắc đã định]
-    D -->|Đã đáp ứng| G[Hoàn tất và ghi nhận kết quả]
+    A[Authentication request] --> B[Identify user via SSO or interactive means]
+    B --> C[Read trusted data and context]
+    C --> D{Sufficient data and assurance?}
+    D -->|Need extra proof| E[Execute additional authentication step]
+    D -->|Cannot satisfy policy| F[Deny per defined rule]
+    D -->|Satisfied| G[Complete and record outcome]
     E --> G
-    G --> H[Ứng dụng xác minh và kiểm tra quyền]
+    G --> H[Application verifies and checks authorization]
 ```
 
-Sơ đồ này mô tả ý định, không phải cây flow để import nguyên văn. Cần chuyển nó sang cấu trúc được Keycloak hỗ trợ, gồm cách dùng lại phiên và điều kiện mức xác thực thích hợp.
+This diagram describes intent, not a flow tree to import verbatim. It must be translated into structures supported by Keycloak, including session reuse and appropriate authentication level conditions.
 
-OIDC định nghĩa `acr` cho lớp ngữ cảnh xác thực, `amr` cho các phương thức đã dùng và `auth_time` cho thời điểm xác thực. Không tự coi các giá trị là có mặt hoặc mang cùng nghĩa ở mọi triển khai; hai phía phải thống nhất hợp đồng và xác minh token. Xem [các claim ngữ cảnh trong OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+OIDC defines `acr` for authentication context class, `amr` for methods used, and `auth_time` for authentication timestamp. Do not assume these values are automatically present or carry identical meaning across all deployments; both sides must agree on the contract and validate tokens. See [context claims in OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-Một nhãn LoA không tự tạo bảo đảm. Flow, cấu hình ánh xạ và việc ứng dụng kiểm tra kết quả phải cùng thể hiện ý nghĩa của mức đó. Token mới phát hành cũng không tự chứng minh người dùng vừa thực hiện lại một yếu tố; cần phân biệt thời điểm phát hành với thời điểm và ngữ cảnh xác thực.
+An LoA label does not create assurance by itself. The flow, mapping configuration, and application verification must together express that level's meaning. A newly issued token also does not prove the user just re-verified a factor; distinguish issuance time from authentication time and context.
 
-## 11. Kết hợp nhiều điều kiện và xử lý dữ liệu không xác định
+## 11. Combining Multiple Conditions and Handling Unknown Data
 
-Trong một conditional subflow, nhiều condition cùng khớp mới bật phần thực thi. Do đó, yêu cầu:
+Inside a conditional subflow, multiple conditions must all match to activate execution. Thus, the requirement:
 
 ```text
-Có role nhạy cảm VÀ đang yêu cầu thao tác đặc biệt
+Has sensitive role AND requesting special operation
 ```
 
-khác với:
+differs from:
 
 ```text
-Có role nhạy cảm HOẶC đang yêu cầu thao tác đặc biệt
+Has sensitive role OR requesting special operation
 ```
 
-Viết bảng quyết định trước khi cấu hình giúp phát hiện nhầm lẫn:
+Writing a decision table before configuring helps catch confusion:
 
-| Role nhạy cảm | Thao tác đặc biệt | Chính sách AND | Chính sách OR |
+| Sensitive Role | Special Operation | AND Policy | OR Policy |
 |---|---|---|---|
-| Không | Không | Không bật bước bổ sung | Không bật bước bổ sung |
-| Có | Không | Không bật | Bật |
-| Không | Có | Không bật | Bật |
-| Có | Có | Bật | Bật |
+| No | No | Do not enable extra step | Do not enable extra step |
+| Yes | No | Do not enable | Enable |
+| No | Yes | Do not enable | Enable |
+| Yes | Yes | Enable | Enable |
 
-Nếu các yêu cầu là độc lập, hai subflow thực thi cùng một yếu tố có thể làm người dùng bị hỏi lặp. Nếu cố gộp chúng sai cách, một trường hợp cần bảo vệ lại bị bỏ qua. Hãy thiết kế đúng phép kết hợp bằng các thành phần hỗ trợ, rồi kiểm thử cả ngữ nghĩa bảo mật lẫn trải nghiệm.
+If requirements are independent, two subflows executing the same factor can prompt the user twice. Merging them improperly can skip a case needing protection. Design the exact combination using supported components, then test both security semantics and user experience.
 
-### Dữ liệu không có khác dữ liệu cho kết quả an toàn
+### Missing Data Differs from Safe-Result Data
 
-Một bộ đánh giá chính sách có thể cần phân biệt ba trạng thái khái niệm:
+A policy evaluator may conceptually need to distinguish three states:
 
 ```text
-khớp
-không khớp
-không xác định hoặc dữ liệu lỗi
+match
+no match
+unknown or data error
 ```
 
-Đây là mô hình thiết kế, không khẳng định mọi condition Keycloak có giao diện ba trạng thái. Nếu thành phần chỉ trả về đúng/sai, phải biết dữ liệu thiếu hoặc lỗi được chuyển thành trạng thái nào và điều đó có vô tình tắt bước bắt buộc không.
+This is a design model, not a claim that every Keycloak condition presents a three-state UI. If a component only returns true/false, know which state missing or erroneous data maps to and whether that accidentally turns off a mandatory step.
 
-Ví dụ, dịch vụ ngữ cảnh không phản hồi không nên tự được hiểu là “thiết bị đã được quản lý”. Chính sách có thể yêu cầu thêm xác minh hoặc từ chối; lựa chọn nào cũng cần được quyết định trước theo phạm vi sử dụng.
+For instance, an unresponsive context service should not automatically mean "device is managed." Policy may demand extra verification or denial; whichever choice is made must be decided upfront per usage scope.
 
-## 12. Chính sách mẫu cho nền tảng học tập
+## 12. Sample Policy for the Learning Platform
 
-Giả sử nền tảng có cổng học viên và cổng quản trị. Đội thiết kế chọn những quy tắc minh họa:
+Suppose the platform has a learner portal and an admin portal. The design team selects illustrative rules:
 
-| Đầu vào | Nguồn quản lý | Hành vi chính sách |
+| Input | Managing Source | Policy Behavior |
 |---|---|---|
-| Người có role quản trị dữ liệu | Quản trị danh tính được ủy quyền | Yêu cầu mức xác thực mạnh trước thao tác quản trị |
-| Truy cập chức năng xuất dữ liệu diện rộng | Cấu hình ứng dụng/API và yêu cầu xác thực liên quan | Bảo đảm điều kiện mạnh không thể bị bỏ bằng cách xóa optional scope |
-| Người dùng có phương thức mạnh đã đăng ký | Kho credential | Cho phép dùng phương thức nếu phù hợp; không coi việc đăng ký là đã dùng |
-| Thuộc tính chính sách bị thiếu | Nguồn đồng bộ hoặc hồ sơ | Không suy ra miễn xác thực; dùng kết quả dự phòng |
-| Header ngữ cảnh không xác minh được nguồn | Đường hạ tầng | Không sử dụng để giảm yêu cầu |
-| Phiên SSO chưa đủ mức hoặc quá cũ | Trạng thái xác thực đã kiểm chứng | Thực hiện step-up theo chính sách |
+| User has data-admin role | Authorized identity admin | Require strong authentication level before admin operations |
+| Access bulk data export feature | App/API config and related auth requests | Ensure strong condition cannot be bypassed by omitting optional scope |
+| User has strong method enrolled | Credential store | Allow using method if appropriate; do not treat enrollment as use |
+| Policy attribute missing | Sync source or profile | Do not infer auth exemption; apply fallback outcome |
+| Context header of unverified source | Infrastructure path | Do not use to lower requirements |
+| SSO session lacks level or is too old | Verified auth state | Perform step-up per policy |
 
-Các quy tắc là quyết định sản phẩm và kiến trúc, không phải mặc định có sẵn. Đội triển khai cần ghi rõ từng quy tắc được thực hiện bằng flow, client policy, cấu hình ứng dụng hay kiểm tra ở API.
+The rules are product and architecture decisions, not built-in defaults. Implementation teams must document whether each rule is enforced by flow, client policy, application config, or API checks.
 
-Một bản ghi quyết định có thể chứa:
+A decision record may contain:
 
 ```text
-Mã chính sách: data-export-auth-v1
-Đối tượng: thao tác xuất dữ liệu diện rộng của tenant
-Đầu vào tin cậy: issuer, client, user phân loại, mức xác thực
-Không dùng làm miễn trừ: thuộc tính do user sửa, header client tự gửi
-Dữ liệu thiếu: yêu cầu thêm xác minh hoặc từ chối theo ca đã định
-Kết quả cần kiểm chứng: ứng dụng chỉ chấp nhận ngữ cảnh đáp ứng chính sách
+Policy ID: data-export-auth-v1
+Subject: tenant bulk data export operation
+Trusted inputs: issuer, client, user classification, auth level
+Do not use as exemptions: user-editable attributes, client-sent headers
+Missing data: require extra verification or deny per defined cases
+Result to verify: application only accepts contexts meeting policy
 ```
 
-Giữ định danh tenant trong việc quyết định quyền dữ liệu. Đạt mức xác thực mạnh chứng minh thêm về lần xác thực, không cấp quyền đọc dữ liệu của tenant khác.
+Preserve tenant identity in data authorization decisions. Achieving a strong authentication level proves more about the authentication event, not permission to read another tenant's data.
 
-## 13. Triển khai và quan sát quyết định
+## 13. Rollout and Observing Decisions
 
-Trước khi áp dụng, sao chép hoặc tạo flow thử nghiệm theo quy trình quản lý cấu hình của hệ thống. Xác nhận đúng binding, override của client và các đường login qua IdP; một condition đúng ở flow chưa được chọn sẽ không tác động đến yêu cầu thực tế.
+Before applying, copy or create a test flow per the system's configuration management process. Confirm exact bindings, client overrides, and IdP login paths; a correct condition in an unselected flow will not affect real requests.
 
-Mỗi thay đổi nên có:
+Each change should have:
 
-- Chính sách bằng ngôn ngữ nghiệp vụ và bảng quyết định.
-- Cây flow có cấp cha, requirement và cấu hình condition.
-- Hợp đồng nguồn dữ liệu và quyền ghi từng trường.
-- Danh sách client, realm, provider và loại phiên thuộc phạm vi.
-- Kết quả kiểm thử dương, âm và các ca dữ liệu thiếu.
-- Cách quay về cấu hình trước nếu đường đăng nhập thiết yếu bị gián đoạn.
+- Policy stated in business language and a decision table.
+- Flow tree showing parents, requirements, and condition configurations.
+- Data source contract and write permissions per field.
+- List of in-scope clients, realms, providers, and session types.
+- Positive, negative, and missing-data test results.
+- How to roll back to prior config if essential login paths are disrupted.
 
-Log cần cho biết chính sách nào được áp dụng, điều kiện nào khớp, bước nào được yêu cầu và kết quả cuối. Chỉ lưu dữ liệu đủ phục vụ điều tra; không ghi OTP, cookie, token hoặc toàn bộ hồ sơ người dùng vào log quyết định.
+Logs should indicate which policy applied, which conditions matched, which steps were required, and the final outcome. Store only enough data for investigation; do not log OTPs, cookies, tokens, or entire user profiles in decision logs.
 
-Khi một điều kiện dựa vào dữ liệu được đồng bộ, ghi thêm độ mới hoặc phiên bản dữ liệu thích hợp. Điều đó giúp phân biệt “flow dùng sai logic” với “flow dùng đúng logic trên dữ liệu chưa được cập nhật”.
+When a condition relies on synced data, record appropriate data freshness or version. This helps distinguish "flow used wrong logic" from "flow ran right logic on stale data."
 
-## 14. Ma trận kiểm thử cần bao phủ khả năng né điều kiện
+## 14. Test Matrix Covering Condition Bypass Vectors
 
-| Ca thử | Điều phải chứng minh |
+| Test Case | What Must Be Proven |
 |---|---|
-| User có và không có role | Hai nhánh đáp ứng đúng bảng quyết định |
-| Role gán qua các đường quản lý khác nhau | Dữ liệu hiệu lực đúng phạm vi và chủ thể |
-| Thuộc tính đúng, sai, thiếu, nhiều giá trị | Không tạo miễn trừ ngoài ý định |
-| User thử sửa thuộc tính chính sách | Quyền ghi không cho tự giảm yêu cầu |
-| Optional scope có và không có | Không bỏ qua bảo vệ thao tác nhạy cảm bằng cách bỏ scope |
-| Header hợp lệ qua proxy | Quyết định dựa vào nguồn hạ tầng được kiểm soát |
-| Client tự chèn header hoặc đi đường khác | Không được miễn xác thực nhờ giá trị tự khai báo |
-| Có credential nhưng không dùng trong lần này | Không nhầm enrollment với bằng chứng xác thực |
-| Phiên SSO hợp lệ nhưng mức chưa đủ | Step-up vẫn xảy ra đúng phạm vi |
-| Phiên có mức đủ nhưng quá độ mới cho phép | Không tái sử dụng vượt chính sách |
-| Login trực tiếp và login qua broker | Cùng yêu cầu bảo đảm được đáp ứng theo thiết kế |
-| Dữ liệu hoặc hệ thống ngữ cảnh lỗi | Kết quả dự phòng không vô tình tắt bảo vệ |
+| User with and without role | Both branches match decision table |
+| Roles assigned via different admin paths | Effective data matches scope and subject |
+| Valid, invalid, missing, multi-valued attributes | Creates no unintended exemptions |
+| User attempts editing policy attribute | Write permissions prevent self-lowering requirements |
+| Optional scope present and absent | Sensitive operation protection cannot be skipped by dropping scope |
+| Valid header via proxy | Decision relies on controlled infrastructure source |
+| Client injects header or takes alternate route | No auth waiver from self-asserted values |
+| Has credential but did not use it this time | Does not confuse enrollment with authentication proof |
+| Valid SSO session with insufficient level | Step-up still happens in right scope |
+| Session has sufficient level but exceeds allowed age | Not reused beyond policy |
+| Direct login and brokered login | Same assurance requirements met per design |
+| Failing data or context system | Fallback outcome does not silently disable protection |
 
-Với ca quan trọng, kiểm tra tới ứng dụng hoặc API được bảo vệ. Việc đã nhìn thấy challenge chỉ xác nhận một phần luồng; cần xác minh kết quả phát hành, ngữ cảnh mà ứng dụng chấp nhận và quyền tài nguyên sau đó.
+For critical cases, test through to the protected application or API. Seeing a challenge only confirms part of the flow; verify the issued result, context accepted by the app, and subsequent resource permissions.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercise
 
-Cổng quản trị bỏ OTP khi thuộc tính `managed_device=true` hoặc khi có header `X-Company-Trusted: true`. Người dùng có thể sửa thuộc tính qua hồ sơ. Reverse proxy chuyển nguyên header do browser gửi. Ngoài ra, nhánh conditional chỉ nằm trong biểu mẫu nên một phiên SSO hợp lệ có thể không đi qua nhánh đó.
+An admin portal waives OTP when attribute `managed_device=true` or when header `X-Company-Trusted: true` is present. Users can edit attributes via their profile. The reverse proxy forwards headers sent by browsers untouched. Furthermore, the conditional branch sits only inside Forms, so a valid SSO session can bypass that branch.
 
-Hãy xác định ba vấn đề độc lập.
+Identify three independent issues.
 
-Một lời giải phù hợp là:
+A sound answer is:
 
-1. Thuộc tính miễn xác thực do người dùng tự sửa không phải bằng chứng thiết bị được quản lý. Cần xác định nguồn có thẩm quyền và bảo vệ quyền ghi.
-2. Header được chuyển nguyên từ caller không chứng minh đã qua một bước kiểm tra của hạ tầng. Cần kiểm soát nguồn, ghi đè và các đường truy cập tương ứng.
-3. Điều kiện chỉ có hiệu lực trên đường thực sự đi qua nó. Cần đặt chính sách ở cấu trúc phù hợp với việc dùng lại SSO và kiểm tra cả trường hợp có cookie.
+1. A user-editable exemption attribute is not proof of a managed device. An authoritative source must be defined and write permissions protected.
+2. A header forwarded untouched from callers does not prove an infrastructure check passed. Source control, overwriting, and access paths must be secured.
+3. Conditions only take effect on paths that actually traverse them. Policy must be placed in a structure compatible with SSO reuse and tested with cookies present.
 
-Sau khi sửa, vẫn phải thử yêu cầu có và không có dữ liệu ngữ cảnh, thử dữ liệu bị giả mạo và kiểm tra quyền tại cổng quản trị. Một điều kiện có cú pháp đúng chỉ trở thành kiểm soát hữu ích khi nguồn dữ liệu và toàn bộ đường thực thi cùng đáp ứng ý định chính sách.
+After fixing, still test requests with and without context data, test spoofed data, and check permissions at the admin portal. A syntactically valid condition only becomes an effective control when data sources and all execution paths jointly satisfy policy intent.

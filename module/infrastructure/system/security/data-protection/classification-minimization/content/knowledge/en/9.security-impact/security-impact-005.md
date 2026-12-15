@@ -1,324 +1,324 @@
-# Privacy impact: đánh giá tác động tới quyền riêng tư trong vòng đời dữ liệu
+# Privacy impact: assessing impact on privacy across the data lifecycle
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích **privacy impact** (tác động tới quyền riêng tư) và phân biệt tác động tới con người với rủi ro an ninh thông tin hoặc thiệt hại kinh doanh của tổ chức.
-2. Xác định các tác động có thể phát sinh từ **thu thập, sử dụng, kết hợp, suy luận, chia sẻ, lưu giữ và xóa dữ liệu**, kể cả khi hệ thống hoạt động đúng thiết kế và không bị tấn công.
-3. Phân tích một kịch bản rủi ro theo chuỗi **hoạt động xử lý → điều kiện dẫn tới rủi ro → người chịu ảnh hưởng → hậu quả → kiểm soát**.
-4. Thiết kế đánh giá tác động có cấu trúc dựa trên data inventory/data map, mục đích xử lý, tính cần thiết, độ nhạy, khả năng nhận diện và phạm vi bên nhận.
-5. Ưu tiên các biện pháp giảm thiểu bằng **data minimization, classification, labeling, masking, quyền truy cập, hạn chế chia sẻ, retention, xóa và kiểm soát các bản sao**.
-6. Xác định điều kiện cần đánh giá lại và cách kiểm thử **hiệu quả thực tế** của kiểm soát sau khi triển khai.
+1. Explain **privacy impact** and distinguish impacts on people from information security risks or organizational business losses.
+2. Identify impacts arising from **collecting, using, combining, inferring, sharing, retaining, and deleting data**, even when the system operates as designed and suffers no attack.
+3. Analyze a risk scenario along the chain **processing activity → risk-inducing conditions → affected individuals → consequences → controls**.
+4. Design a structured impact assessment grounded in data inventory/data maps, processing purpose, necessity, sensitivity, identifiability, and recipient scope.
+5. Prioritize mitigations using **data minimization, classification, labeling, masking, access controls, sharing limits, retention, deletion, and copy controls**.
+6. Define triggers for reassessment and methods to test the **actual effectiveness** of controls after deployment.
 
-> **Thông điệp chính:** Dữ liệu được mã hóa, không bị rò rỉ và chỉ có nhân viên được cấp quyền truy cập **vẫn có thể gây tác động xấu tới quyền riêng tư** nếu tổ chức thu thập quá nhiều, dùng sai mục đích, suy luận quá sâu, chia sẻ quá rộng hoặc lưu quá lâu.
+> **Key message:** Data that is encrypted, unbreached, and accessed only by authorized staff **can still cause adverse privacy impacts** if an organization collects too much, repurposes it improperly, infers too deeply, shares too broadly, or retains it too long.
 
-Bài học thuộc nhóm **Tác động bảo mật** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu của module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích/phạm vi chia sẻ tới masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Security Impact** group of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's goal is designing data classification and minimization policies spanning inventory, sensitivity labeling, purpose/sharing scope definition, masking, retention, deletion, and protection of logs, copies, and test data throughout the entire lifecycle.
 
-## 1. Privacy impact là gì?
+## 1. What is privacy impact?
 
-**Privacy impact** là những ảnh hưởng thực tế hoặc có thể xảy ra đối với **quyền riêng tư, quyền kiểm soát thông tin và lợi ích của cá nhân hoặc nhóm người** do một hoạt động xử lý dữ liệu tạo ra.
+**Privacy impact** refers to the actual or potential effects on **privacy, informational control, and the rights or interests of individuals or groups** resulting from a data processing activity.
 
-Tác động có thể xuất hiện trong cả hai tình huống:
+Impacts can arise in both situations:
 
-- **Xử lý không mong muốn hoặc có sự cố:** người không có quyền xem hồ sơ, dữ liệu bị chia sẻ nhầm, thông tin cá nhân bị rò rỉ, bản sao tồn tại ngoài phạm vi kiểm soát.
-- **Xử lý theo đúng chức năng đã lập trình:** hệ thống theo dõi hành vi quá chi tiết, dùng địa chỉ giao hàng để lập hồ sơ tiếp thị không phù hợp, kết hợp nhiều nguồn để suy luận đặc điểm nhạy cảm, hoặc đưa người dùng vào nhóm rủi ro mà họ không được thông tin đầy đủ.
+- **Unintended processing or incidents:** unauthorized staff viewing records, accidental data sharing, personal data leaks, copies existing outside controlled boundaries.
+- **Processing operating exactly as programmed:** tracking behavior in excessive detail, using delivery addresses for inappropriate marketing profiling, combining sources to infer sensitive traits, or placing users into risk buckets without adequate transparency.
 
-Ở tình huống thứ hai, hệ thống có thể **không có lỗ hổng kỹ thuật** nhưng thiết kế xử lý vẫn tạo tác động quyền riêng tư. Vì vậy, privacy impact không thể đánh giá chỉ bằng việc kiểm tra tường lửa, mã hóa hoặc đăng nhập.
+In the second case, the system may have **zero technical vulnerabilities** yet its processing design still creates privacy impact. Consequently, privacy impact cannot be evaluated merely by checking firewalls, encryption, or login controls.
 
-### 1.1. Ai và điều gì có thể bị ảnh hưởng?
+### 1.1. Who and what can be affected?
 
-Các hậu quả cần xem xét tùy bối cảnh:
+Consequences to examine depending on context:
 
-- **Mất kiểm soát thông tin:** dữ liệu bị dùng hoặc công bố vượt phạm vi người liên quan có thể kỳ vọng.
-- **Theo dõi và suy luận quá mức:** hành vi, vị trí, thói quen hoặc mối quan hệ bị liên kết thành hồ sơ chi tiết.
-- **Phân biệt đối xử hoặc đối xử bất lợi:** dữ liệu hay mô hình suy luận dẫn tới quyết định thiếu công bằng, từ chối dịch vụ hoặc lựa chọn sai nhóm hỗ trợ.
-- **Tổn hại kinh tế và danh tiếng:** dữ liệu bị lợi dụng để lừa đảo, mạo danh, gây mất cơ hội hoặc gây hiểu lầm.
-- **Tác động an toàn cá nhân:** lộ địa chỉ, vị trí hoặc tình trạng của người dễ bị tổn thương.
-- **Tác động tâm lý và quyền tự chủ:** người liên quan thay đổi hành vi vì cảm giác bị theo dõi, không hiểu hoặc khó kiểm soát cách thông tin được dùng.
-- **Không thể khắc phục dễ dàng:** thông tin đã lan truyền nhiều nơi, bị kết hợp với nguồn khác, hoặc dữ liệu suy luận được giữ lâu sau khi mục đích ban đầu kết thúc.
+- **Loss of control over information:** data is used or disclosed beyond what individuals could reasonably expect.
+- **Excessive tracking and inference:** behaviors, locations, habits, or relationships are linked into detailed profiles.
+- **Discrimination or adverse treatment:** data or inference models lead to unfair decisions, service denial, or misdirected support eligibility.
+- **Economic and reputational harm:** data is exploited for fraud, impersonation, lost opportunities, or misrepresentation.
+- **Personal safety impact:** exposing the address, location, or status of vulnerable individuals.
+- **Psychological and autonomy impact:** individuals alter behavior from feeling surveilled, uninformed, or unable to control how their data is used.
+- **Irreversibility:** information spreads across multiple parties, merges with external datasets, or inferred attributes persist long after the initial purpose ends.
 
-Một người có thể bị ảnh hưởng dù dữ liệu không ghi tên đầy đủ. Mã thiết bị, lịch sử vị trí, pseudonymous ID, nhóm nhỏ và dấu hiệu hành vi có thể đủ để **liên kết hoặc nhận diện lại** trong hoàn cảnh cụ thể.
+An individual can be impacted even without a full name present. Device IDs, location history, pseudonymous IDs, small groups, and behavioral patterns can suffice for **linkage or re-identification** in concrete circumstances.
 
-### 1.2. Không chỉ xem tác động của một bản ghi
+### 1.2. Do not look only at a single record's impact
 
-Cùng một trường có thể gây tác động khác nhau:
+The same field can create different impacts:
 
-| Ngữ cảnh xử lý | Tác động riêng tư cần xem |
+| Processing context | Privacy impact to examine |
 |---|---|
-| Một địa chỉ giao cho đúng đơn và đúng đối tác | Lộ nơi ở hoặc thông tin liên hệ nếu quyền/phạm vi bị sai |
-| Địa chỉ của hàng trăm nghìn khách được xuất thành file | Rủi ro lan truyền, kết hợp và khai thác hàng loạt |
-| Vị trí thiết bị được thu theo từng giây | Khả năng suy luận lịch trình, nơi ở, nơi làm việc hoặc thói quen |
-| Email được gửi thông báo giao đơn | Phạm vi mục đích và quyền truy cập dữ liệu liên hệ |
-| Email từ đơn hàng được dùng để phân loại hồ sơ tiếp thị | Thay đổi mục đích, kỳ vọng và tác động tới quyền tự chủ |
-| Báo cáo tổng số khách theo quận | Có thể ít rủi ro hơn, nhưng vẫn phải xem nhóm nhỏ hoặc dữ liệu hiếm |
-| Bảng đã bỏ tên nhưng còn mã ổn định và lịch sử chi tiết | Khả năng nối với nguồn khác hoặc tái nhận diện |
+| One address delivered for the exact order and partner | Exposure of home location or contact details if permissions/scope fail |
+| Addresses of hundreds of thousands of customers exported to a file | Risk of spread, combination, and bulk exploitation |
+| Device location collected every second | Ability to infer schedules, home, workplace, or routines |
+| Email used to send order delivery updates | Purpose scope and access privileges to contact data |
+| Order email used to segment marketing profiles | Shift in purpose, expectations, and impact on autonomy |
+| Report counting total customers by district | Potentially lower risk, yet small groups or rare attributes still need review |
+| Table with names stripped but stable IDs and rich history retained | Linkability to external sources or re-identification |
 
-**Số lượng, độ chính xác, thời gian, bối cảnh và khả năng kết hợp** đều có thể làm tăng privacy impact mà không thay đổi tên trường dữ liệu.
+**Volume, precision, duration, context, and combinability** can all elevate privacy impact without changing a single field name.
 
-## 2. Phân biệt privacy impact, security impact và compliance impact
+## 2. Distinguishing privacy impact, security impact, and compliance impact
 
-Các khái niệm liên quan nhưng không thay thế nhau.
+These concepts relate but do not substitute for one another.
 
-| Góc nhìn | Đối tượng chính | Câu hỏi | Ví dụ |
+| Perspective | Primary subject | Question | Example |
 |---|---|---|---|
-| **Privacy impact** | Người có dữ liệu, nhóm chịu ảnh hưởng và quyền riêng tư | Hoạt động xử lý có thể gây hậu quả gì cho con người? | Theo dõi quá mức, sử dụng sai mục đích, suy luận nhạy cảm |
-| **Security impact** | Tính bí mật, toàn vẹn và sẵn sàng của tài sản/hệ thống | Điều gì xảy ra nếu dữ liệu bị lộ, sửa, hủy hoặc gián đoạn? | Lộ khóa, mất quyền truy cập, sửa bản ghi trái phép |
-| **Compliance/legal impact** | Trách nhiệm và nghĩa vụ của tổ chức | Hoạt động có đáp ứng điều kiện, quy định và chính sách áp dụng? | Thiếu căn cứ xử lý, không tuân thủ thời hạn lưu |
-| **Business impact** | Doanh thu, vận hành, uy tín của tổ chức | Tổ chức có thể tổn thất gì? | Mất khách, ngừng dịch vụ, chi phí khắc phục |
+| **Privacy impact** | Data subjects, affected groups, and privacy rights | What consequences can the processing activity cause for people? | Excessive tracking, purpose misuse, sensitive inference |
+| **Security impact** | Confidentiality, integrity, and availability of assets/systems | What happens if data is leaked, altered, destroyed, or disrupted? | Key compromise, loss of access, unauthorized record edits |
+| **Compliance/legal impact** | Organizational duties and legal responsibilities | Does the activity meet applicable conditions, laws, and policies? | Missing processing basis, non-compliance with retention limits |
+| **Business impact** | Revenue, operations, organizational reputation | What losses might the organization suffer? | Customer churn, service downtime, remediation cost |
 
-Các tác động **có thể đồng thời tồn tại**. Ví dụ, một bản sao hồ sơ bị lộ có thể gây mất bí mật (security), quấy rối hoặc mạo danh người dùng (privacy), vi phạm nghĩa vụ (compliance) và tổn hại uy tín (business).
+These impacts **can coexist**. For instance, an exposed copy of profiles can cause confidentiality loss (security), harassment or impersonation of users (privacy), breach of obligations (compliance), and brand damage (business).
 
-Tuy nhiên, không được lấy **thiệt hại tài chính của doanh nghiệp** làm thước đo duy nhất cho mức nghiêm trọng của tác động tới cá nhân. Một hồ sơ ít giá trị kinh doanh có thể cực kỳ nhạy cảm đối với người được ghi trong đó.
+However, never use **financial loss to the enterprise** as the sole yardstick for severity to individuals. A record of modest commercial value can be acutely sensitive to the person described in it.
 
-### 2.1. Tại sao bảo mật tốt chưa đồng nghĩa privacy impact thấp?
+### 2.1. Why good security does not automatically mean low privacy impact
 
-Giả sử công ty mã hóa toàn bộ lịch sử vị trí người dùng, chỉ cho phép một dịch vụ nội bộ đọc, và không có sự cố truy cập trái phép. Dịch vụ đó vẫn có thể **tạo hồ sơ di chuyển chi tiết nhiều năm** để suy luận thói quen mà mục đích ban đầu không cần.
+Suppose a company encrypts all user location history, restricts reads to a single internal service, and suffers zero unauthorized access incidents. That service can still **build multi-year detailed movement profiles** to infer habits unnecessary for the original purpose.
 
-- Kiểm soát bảo mật có thể giúp ngăn người ngoài đọc dữ liệu.
-- Nhưng **tần suất thu, mục đích, độ chính xác, thời gian lưu và mức độ suy luận** vẫn cần đánh giá riêng.
-- Giải pháp có thể là **không thu vị trí liên tục**, chỉ xử lý khi người dùng sử dụng tính năng và giảm dữ liệu dẫn xuất.
+- Security controls help stop outsiders from reading the data.
+- Yet **collection frequency, purpose, precision, retention duration, and inference depth** still require independent evaluation.
+- The fix may be **not collecting continuous location**, processing only when the user invokes the feature, and minimizing derived data.
 
-Do đó, privacy-by-design cần bắt đầu **trước khi dữ liệu được tạo và thu thập**, chứ không chỉ sau khi database đã hình thành.
+Thus, privacy-by-design must start **before data is created and collected**, not only after the database already exists.
 
-## 3. Những yếu tố làm tăng privacy impact
+## 3. Factors that increase privacy impact
 
-### 3.1. Loại và tính nhạy cảm của dữ liệu
+### 3.1. Data type and sensitivity
 
-Hồ sơ sức khỏe, thông tin định danh, địa chỉ chi tiết, vị trí liên tục, nội dung trao đổi riêng, bí mật xác thực và những dữ liệu có thể gây hậu quả nặng khi lộ thường cần xem xét kỹ.
+Health records, identity documents, street addresses, continuous location, private communications, authentication secrets, and data causing severe harm upon exposure always warrant scrutiny.
 
-Tuy nhiên, **không có công thức “cột X = tác động cao trong mọi trường hợp”**. Một mã tham chiếu tưởng vô hại có thể trở nên rất nhạy cảm nếu ai có mã cũng mở được hồ sơ. Dữ liệu đã được công bố cho một mục đích cũng chưa chắc phù hợp để kết hợp với các dữ liệu khác.
+However, **there is no universal formula “column X = high impact in all cases.”** A seemingly harmless reference ID can become highly sensitive if anyone holding the ID can open a full profile. Data already published for one purpose is not automatically suitable for joining with other datasets.
 
-### 3.2. Số lượng và mức độ bao phủ
+### 3.2. Volume and coverage
 
-Tập dữ liệu lớn có thể ảnh hưởng tới nhiều người. Hệ thống giám sát rộng khắp còn có thể gây tác động tới những người **không chủ động sử dụng dịch vụ** nhưng bị thu thập dữ liệu liên quan.
+Large datasets can affect many people. Pervasive monitoring systems can even affect people **not actively using the service** whose related data is captured.
 
-Phạm vi lớn không tự đồng nghĩa mỗi người đều bị tác động nghiêm trọng. Phải đánh giá **cả mức hại cho từng người và quy mô người bị ảnh hưởng**.
+Large scale does not mean every individual suffers severe harm, nor does small scale guarantee low harm. Assess **both severity per individual and number of affected people**.
 
-### 3.3. Khả năng liên kết và suy luận
+### 3.3. Linkability and inference
 
-Thông tin có thể có nguy cơ cao khi:
+Information carries elevated risk when:
 
-1. Nhiều nguồn được **JOIN** theo ID người dùng/thiết bị.
-2. Dữ liệu hiếm hoặc thời điểm/vị trí chính xác cho phép nhận diện lại.
-3. Thuật toán suy ra trạng thái, hành vi hoặc thuộc tính nhạy cảm chưa từng được cung cấp trực tiếp.
-4. Một tập dữ liệu **pseudonymized** vẫn nối được với bảng ánh xạ hoặc dữ liệu bên ngoài.
+1. Multiple sources are **JOINed** by user/device ID.
+2. Rare values or precise timestamps/locations allow re-identification.
+3. Algorithms infer states, behaviors, or sensitive attributes never directly provided.
+4. A **pseudonymized** dataset remains linkable to a mapping table or external data.
 
-**Dữ liệu dẫn xuất cũng phải được đánh giá tác động**, không chỉ dữ liệu thô.
+**Derived data must undergo impact assessment**, not just raw inputs.
 
-### 3.4. Mục đích, kỳ vọng và quyền lựa chọn
+### 3.4. Purpose, expectations, and choice
 
-Một địa chỉ được dùng để giao đơn theo yêu cầu khác với việc dùng chính địa chỉ đó để lập hồ sơ quảng cáo hoặc phân tích hành vi gia đình. Cùng một tập dữ liệu có thể thay đổi tác động khi **purpose** thay đổi.
+An address used to deliver a requested order differs from using that same address for ad targeting or household profiling. The exact same dataset changes impact when **purpose** changes.
 
-Cần xem người liên quan có thể hiểu mục đích, có được thông tin phù hợp, có khả năng thực hiện các quyền hoặc lựa chọn theo điều kiện áp dụng, và cách xử lý có gây bất ngờ đáng kể không.
+Examine whether individuals can understand the purpose, receive appropriate notice, exercise applicable rights or choices, and whether the processing creates significant surprise.
 
-### 3.5. Đối tượng chịu ảnh hưởng
+### 3.5. Affected population
 
-Có thể cần chú ý thêm các nhóm dễ bị tổn thương hoặc có ít khả năng tự bảo vệ; ví dụ trẻ em, người đang cần hỗ trợ khẩn cấp hoặc những người có thể gặp nguy hiểm nếu địa chỉ bị lộ.
+Vulnerable groups or those less able to protect themselves—such as children, people needing emergency aid, or individuals endangered if their address leaks—may require extra care.
 
-Không tự suy luận mức nhạy cảm của một người từ nhãn nhân khẩu học. Nên xem **bối cảnh, hậu quả cụ thể, quyền và lợi ích thực tế** thay vì áp một kết luận cố định cho mọi thành viên của một nhóm.
+Do not deduce a person's sensitivity level solely from demographic labels. Examine **context, concrete consequences, and actual rights and interests** instead of applying blanket assumptions to every member of a group.
 
-### 3.6. Số người nhận và thời gian tồn tại
+### 3.6. Recipient count and persistence duration
 
-Dữ liệu được dùng bởi một dịch vụ hạn chế khác với dữ liệu được nhân sang email, BI, công cụ log, bản sao lưu, SaaS, tập dữ liệu thử và notebook cá nhân. Mỗi bên nhận mới tạo đường truy cập và vòng đời riêng.
+Data used by one restricted service differs from data replicated to email, BI, logging tools, backups, SaaS vendors, test datasets, and personal notebooks. Every new recipient introduces its own access path and lifecycle.
 
-Tương tự, một giá trị cần trong vài phút nhưng tồn tại nhiều năm có thể tạo tác động không cần thiết, ngay cả khi hệ thống chưa từng bị tấn công.
+Likewise, a value needed for minutes yet retained for years creates unnecessary impact even if the system is never attacked.
 
-## 4. Privacy impact không phải lúc nào cũng bắt nguồn từ data breach
+## 4. Privacy impact does not always stem from a data breach
 
-Có thể phân loại **kịch bản tác động** theo hoạt động xử lý:
+**Impact scenarios** can be categorized by processing activity:
 
-| Loại kịch bản | Ví dụ | Câu hỏi phân tích |
+| Scenario type | Example | Analytical question |
 |---|---|---|
-| **Over-collection** | Yêu cầu ngày sinh, địa chỉ và liên hệ khi chỉ cần tạo giỏ hàng | Nếu bỏ trường, nghiệp vụ có thất bại không? |
-| **Purpose creep** | Dùng dữ liệu giao hàng để chấm điểm hoặc quảng cáo cá nhân | Mục đích mới có được xác định, đánh giá và cho phép không? |
-| **Over-sharing** | Gửi toàn bộ customer object cho bên vận chuyển | Bên nhận có cần từng trường và từng bản ghi không? |
-| **Excessive retention** | Giữ log chứa địa chỉ suốt nhiều năm | Khi nào dữ liệu hết cần cho mục đích? |
-| **Secondary inference** | Ghép đơn hàng, vị trí, tìm kiếm để suy luận đời sống cá nhân | Dữ liệu kết hợp tạo thông tin mới nào? |
-| **Unauthorized access** | Nhân viên xem hồ sơ ngoài nhiệm vụ | Quyền theo mục đích và bản ghi có được thực thi? |
-| **Data leakage** | Trace chứa token, ghi chú khách hoặc địa chỉ | Có bản sao dữ liệu ở log/monitoring không? |
-| **Re-identification** | Báo cáo nhóm rất nhỏ bị nối với thông tin công khai | Đã đánh giá kích thước nhóm và liên kết nguồn chưa? |
-| **Inaccurate processing** | Hồ sơ sai dẫn tới từ chối hỗ trợ hoặc giao nhầm | Dữ liệu sai có hậu quả gì, có cơ chế sửa không? |
-| **Opaque decisions** | Mô hình xếp hạng cá nhân mà người liên quan khó hiểu/khó phản hồi | Ai bị ảnh hưởng, tiêu chí và quy trình giám sát là gì? |
+| **Over-collection** | Asking for date of birth, address, and phone just to create a cart | If the field is dropped, does the business step fail? |
+| **Purpose creep** | Using delivery data for scoring or personalized ads | Has the new purpose been defined, assessed, and permitted? |
+| **Over-sharing** | Sending the entire customer object to a shipping carrier | Does the recipient need every field and every record? |
+| **Excessive retention** | Keeping address-bearing logs for years | When is the data no longer needed for its purpose? |
+| **Secondary inference** | Joining orders, locations, and searches to infer private life details | What new information does combining sources create? |
+| **Unauthorized access** | Staff viewing records outside assigned tasks | Are purpose- and record-level permissions enforced? |
+| **Data leakage** | Traces containing tokens, customer notes, or addresses | Are data copies landing in logs/monitoring? |
+| **Re-identification** | Tiny-group reports linked with public info | Have group sizes and external linkability been evaluated? |
+| **Inaccurate processing** | Corrupted profiles causing denied support or misdelivery | What harm does wrong data cause, and is there a correction flow? |
+| **Opaque decisions** | Personal ranking models hard for individuals to understand or contest | Who is affected, what are the criteria, and how is oversight performed? |
 
-Những kịch bản này có thể chồng lấn. Với mỗi trường hợp, cần ghi **nguyên nhân gốc, sự kiện hoặc cách dùng dữ liệu, bên chịu ảnh hưởng và hậu quả**. Tránh kết luận “không có lỗ hổng CVE thì không có privacy risk”.
+These scenarios can overlap. For each case, document **root cause, event or usage pattern, affected parties, and consequences**. Avoid concluding “no CVE means no privacy risk.”
 
-## 5. Từ data inventory đến bản đồ tác động
+## 5. From data inventory to impact map
 
-Một đánh giá không thể đáng tin cậy nếu không biết dữ liệu đi đâu. Bắt đầu với **data map** cho luồng xử lý được đề xuất.
+An assessment cannot be trusted without knowing where data goes. Start with a **data map** for the proposed processing flow.
 
-### 5.1. Những thành phần cần kiểm kê
+### 5.1. Components to inventory
 
-| Thành phần | Nội dung cần ghi nhận |
+| Component | Details to record |
 |---|---|
-| **Asset và field** | Tên logic, loại dữ liệu, nguồn, mức phân loại, owner |
-| **Collection point** | API, form, SDK, import, file upload, tác vụ nền |
-| **Purpose** | Mục đích cụ thể, đầu ra và điều kiện xử lý đã được đánh giá |
-| **Processing activity** | Đọc, biến đổi, kết hợp, suy luận, chuyển tiếp, xóa |
-| **Recipient** | Dịch vụ nội bộ, nhóm nghiệp vụ, đối tác, nhà cung cấp |
-| **Storage** | Database, object storage, cache, queue, BI, log, backup, test |
-| **Data lineage** | Từ trường nguồn đến kết quả dẫn xuất và bản xuất |
-| **Retention** | Chính sách giữ, mốc bắt đầu tính, ngoại lệ, điểm xóa |
-| **Controls** | IAM, masking, encryption, pseudonymization, audit, allowlist |
-| **Evidence** | API schema, event contract, cấu hình, log kiểm thử, quyết định phê duyệt |
+| **Asset and field** | Logical name, data category, source, classification level, owner |
+| **Collection point** | API, form, SDK, import, file upload, background job |
+| **Purpose** | Specific purpose, outputs, and evaluated processing conditions |
+| **Processing activity** | Read, transform, combine, infer, forward, delete |
+| **Recipient** | Internal services, business teams, partners, vendors |
+| **Storage** | Databases, object storage, caches, queues, BI, logs, backups, tests |
+| **Data lineage** | From source fields to derived results and exports |
+| **Retention** | Retention policy, start trigger, exceptions, deletion points |
+| **Controls** | IAM, masking, encryption, pseudonymization, audit, allowlists |
+| **Evidence** | API schemas, event contracts, configs, test logs, approval decisions |
 
-Không ghi giá trị cá nhân hoặc bí mật thật vào bản đồ. Dùng **asset ID, danh mục và tham chiếu chính sách**.
+Do not record real personal values or secrets in the map. Use **asset IDs, categories, and policy references**.
 
-### 5.2. Luồng ví dụ của một đơn hàng
+### 5.2. Example order flow
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] -->|"Thông tin đặt hàng cần thiết"| A["Checkout API"]
+    U["Customer"] -->|"Required checkout info"| A["Checkout API"]
     A --> O["Order Service"]
     O --> DB[("Orders Database")]
-    O -->|"Payload giao hàng tối thiểu"| F["Fulfillment Service"]
-    F -->|"Thông tin cho đúng đơn"| V["Đối tác giao hàng"]
-    O -->|"Sự kiện kỹ thuật đã lọc"| L[("Log/Trace")]
-    DB -->|"Trường cần tổng hợp"| G["Aggregation Job"]
-    G -->|"Báo cáo đã review"| BI[("Warehouse/BI")]
-    DB -->|"Snapshot có chính sách"| B[("Backup")]
+    O -->|"Minimum delivery payload"| F["Fulfillment Service"]
+    F -->|"Info for assigned order"| V["Delivery Partner"]
+    O -->|"Filtered technical events"| L[("Log/Trace")]
+    DB -->|"Fields needed for aggregation"| G["Aggregation Job"]
+    G -->|"Reviewed reports"| BI[("Warehouse/BI")]
+    DB -->|"Policy-bound snapshots"| B[("Backup")]
     S["Synthetic Data Generator"] --> T[("Test Environment")]
 ~~~
 
-Mỗi cạnh cần được xác minh theo **field allowlist, mục đích, độ nhạy, bên nhận, quyền, hạn lưu**. Một mũi tên ghi “kết nối API” không đủ để đánh giá tác động vì không biết bên nhận đang nhận **mã đơn** hay **toàn bộ địa chỉ, điện thoại và ghi chú khách hàng**.
+Each edge must be verified for **field allowlists, purpose, sensitivity, recipient, permissions, and retention limits**. An arrow labeled “API connection” is insufficient because it hides whether the recipient gets an **order ID** or **full addresses, phone numbers, and customer notes**.
 
-Khi phát hiện đường dữ liệu thực tế khác sơ đồ, đánh dấu và điều tra trước khi kết luận tác động thấp.
+When real data paths diverge from the diagram, flag and investigate before concluding low impact.
 
-## 6. Quy trình đánh giá privacy impact theo từng bước
+## 6. Step-by-step privacy impact assessment workflow
 
-Một quy trình có thể áp dụng cho thay đổi tính năng, tích hợp mới, dự án phân tích hoặc toàn bộ hệ thống.
+A process applicable to feature changes, new integrations, analytics projects, or entire systems.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục đích, phạm vi, người chịu ảnh hưởng"] --> B["Kiểm kê dữ liệu và lập data map"]
-    B --> C["Xác định kịch bản privacy impact"]
-    C --> D["Đánh giá mức hại và khả năng xảy ra"]
-    D --> E["Kiểm tra necessity và phương án ít dữ liệu"]
-    E --> F["Thiết kế biện pháp kiểm soát cụ thể"]
-    F --> G["Ước lượng tác động còn lại"]
-    G --> H{"Đủ điều kiện và chấp nhận được?"}
-    H -- "Không" --> I["Thiết kế lại, loại bỏ cách dùng hoặc chuyển phê duyệt"]
+    A["Define purpose, scope, affected people"] --> B["Inventory data and build data map"]
+    B --> C["Identify privacy impact scenarios"]
+    C --> D["Assess severity and likelihood"]
+    D --> E["Test necessity and lower-data alternatives"]
+    E --> F["Design concrete controls"]
+    F --> G["Estimate residual impact"]
+    G --> H{"Conditions met and acceptable?"}
+    H -- "No" --> I["Redesign, drop usage, or escalate for decision"]
     I --> E
-    H -- "Có, với phê duyệt" --> J["Ghi quyết định, triển khai và kiểm thử"]
-    J --> K["Giám sát, rà soát khi có thay đổi"]
+    H -- "Yes, with approval" --> J["Record decision, implement, and test"]
+    J --> K["Monitor and review on changes"]
     K --> C
 ~~~
 
-### Bước 1 — Mô tả hệ thống và mục đích
+### Step 1 — Describe the system and purpose
 
-Viết rõ chức năng tạo kết quả gì, ai được lợi, nhóm người bị ảnh hưởng, nguồn dữ liệu, môi trường và thời gian xử lý.
+State clearly what the feature outputs, who benefits, which populations are affected, data sources, environments, and processing duration.
 
-Ví dụ cụ thể: **“Gửi thông báo trạng thái giao hàng tới người nhận của đơn đang xử lý qua một kênh đã được chọn.”**
+Specific example: **“Send delivery status notifications to the recipient of an active order through a selected channel.”**
 
-Mô tả quá rộng: **“Dùng dữ liệu khách hàng để cải thiện sản phẩm.”** Câu này chưa cho phép xác định trường nào cần và hậu quả riêng tư nào cần đánh giá.
+Overly broad description: **“Use customer data to improve products.”** This prevents identifying which fields are needed or which privacy consequences to evaluate.
 
-### Bước 2 — Lập danh sách hoạt động và luồng dữ liệu
+### Step 2 — List processing activities and data flows
 
-Liệt kê cả luồng chính và luồng phụ: frontend, API, database, event, ETL, BI, đối tác, monitoring, backup, staging và dữ liệu test. Kiểm tra mức chi tiết theo **field/dataset/recipient**, tránh chỉ ghi “customer data”.
+Catalog both primary and secondary flows: frontend, APIs, databases, events, ETL, BI, partners, monitoring, backups, staging, and test data. Inspect granularity at **field/dataset/recipient** level rather than writing “customer data.”
 
-### Bước 3 — Xác định kịch bản tác động tới người liên quan
+### Step 3 — Identify impact scenarios for affected individuals
 
-Mỗi kịch bản nên dùng mẫu:
+Each scenario should follow the pattern:
 
-> **Do [hoạt động/điều kiện], [dữ liệu] có thể [bị xử lý/tiết lộ/suy luận sai], dẫn tới [hậu quả cụ thể] đối với [người/nhóm chịu ảnh hưởng].**
+> **Because of [activity/condition], [data] may be [processed/disclosed/inferred wrongly], leading to [concrete consequence] for [affected person/group].**
 
-Ví dụ:
+Example:
 
-> Do ứng dụng ghi request body đầy đủ khi lỗi, địa chỉ và số điện thoại khách có thể nằm trong hệ thống log có người đọc rộng hơn, làm tăng nguy cơ lộ nơi ở và bị quấy rối.
+> Because the application logs full request bodies on error, customer addresses and phone numbers can end up in a log store with broader read access, increasing the risk of home-address exposure and harassment.
 
-Một kịch bản khác **không cần có rò rỉ**:
+Another scenario **requiring no breach**:
 
-> Do dịch vụ tổng hợp liên tục vị trí cá nhân để tạo chỉ số theo quận, hệ thống có thể suy luận lịch trình đi lại chi tiết ngoài nhu cầu báo cáo, gây mất quyền kiểm soát thông tin và cảm giác bị theo dõi.
+> Because the service continuously aggregates personal locations to compute district metrics, the system can infer detailed travel schedules beyond reporting needs, eroding informational control and creating a sense of surveillance.
 
-### Bước 4 — Ước lượng mức hại và khả năng xảy ra
+### Step 4 — Estimate harm severity and likelihood
 
-Đánh giá **tác động tới người có dữ liệu**, không chỉ chi phí tổ chức. Dùng định nghĩa mức hại nhất quán và ghi bằng chứng, giả định, sự không chắc chắn.
+Evaluate **impact on data subjects**, not only organizational costs. Use consistent severity definitions and record evidence, assumptions, and uncertainty.
 
-Khả năng xảy ra có thể xét **tần suất xử lý, mức quyền, quy mô, độ phức tạp luồng, lỗi đã biết, khả năng kiểm soát** và cách hoạt động được thiết kế. Với hành vi xử lý đang diễn ra theo thiết kế, câu hỏi không phải “có khả năng hệ thống thu dữ liệu không?” mà là **tác động và mức độ phơi lộ sẽ diễn ra như thế nào**.
+Likelihood can weigh **processing frequency, privilege levels, scale, flow complexity, known bugs, control capability**, and how operations are designed. For ongoing processing operating as designed, the question is not “might the system collect data?” but **how the impact and exposure will unfold**.
 
-### Bước 5 — Giảm dữ liệu tại nguồn
+### Step 5 — Reduce data at the source
 
-Thử các phương án theo thứ tự có ích:
+Attempt options in order of effectiveness:
 
-1. **Không thu** trường không cần.
-2. **Thu khi cần** thay vì thu trước mọi người.
-3. **Giảm độ chi tiết** hoặc tần suất.
-4. **Dùng kết quả thay dữ liệu gốc:** cờ đủ điều kiện, mã tham chiếu, số liệu tổng hợp.
-5. **Chỉ chuyển phần cần cho bên nhận:** projection/allowlist.
-6. **Hạn chế xem bản rõ** bằng masking và phân quyền.
-7. **Giảm thời gian giữ và bản sao** theo purpose/retention.
-8. **Bảo vệ phần còn thực sự cần** bằng biện pháp kỹ thuật, vận hành và kiểm toán.
+1. **Do not collect** unneeded fields.
+2. **Collect just-in-time** instead of upfront from everyone.
+3. **Reduce granularity** or frequency.
+4. **Use outcomes instead of raw data:** eligibility flags, reference IDs, aggregated figures.
+5. **Forward only what recipients need:** projections/allowlists.
+6. **Limit plaintext visibility** via masking and access control.
+7. **Shrink retention and copies** per purpose/retention rules.
+8. **Protect what remains truly necessary** using technical, operational, and audit safeguards.
 
-Mã hóa hoặc masking rất hữu ích, nhưng **không thay thế việc chứng minh dữ liệu cần tồn tại**.
+Encryption or masking helps, yet **never substitutes for proving the data needs to exist**.
 
-### Bước 6 — Tính tác động còn lại và quyết định
+### Step 6 — Determine residual impact and decide
 
-Sau khi đã đề xuất kiểm soát, đánh giá **residual risk**: kịch bản nào vẫn có thể gây hại, mức độ nào, ai chấp nhận hoặc yêu cầu thiết kế lại. Quyết định phải có owner, thời hạn rà soát và điều kiện rõ.
+After proposing controls, evaluate **residual risk**: which scenarios can still cause harm, at what level, and who accepts it or demands redesign. Decisions require an owner, review date, and explicit conditions.
 
-Nếu rủi ro hoặc điều kiện xử lý chưa đáp ứng, kết quả phù hợp có thể là **không triển khai luồng dự kiến**, chứ không phải tự điều chỉnh điểm số đến khi “đủ xanh”.
+If risks or processing conditions are unmet, the right outcome may be **not launching the proposed flow**, rather than tweaking scores until “green enough.”
 
-### Bước 7 — Kiểm thử, giám sát, cập nhật
+### Step 7 — Test, monitor, update
 
-Kiểm tra payload, quyền, log, bản sao, retention và cách hệ thống thực thi trên đường đi thật. Rà soát khi thay đổi dữ liệu, thuật toán, bên nhận, mục đích, khu vực, quy mô hoặc quyền.
+Verify payloads, permissions, logs, copies, retention, and live enforcement paths. Reassess when changing data, algorithms, recipients, purposes, regions, scale, or permissions.
 
-## 7. Ma trận đánh giá privacy impact minh họa
+## 7. Illustrative privacy impact assessment matrix
 
-Có thể dùng thang **severity** và **likelihood** để ưu tiên kiểm soát. Đây là **công cụ nội bộ minh họa**, không phải thang pháp lý bắt buộc hoặc cách định lượng khách quan mọi hậu quả.
+**Severity** and **likelihood** scales can help prioritize controls. This is an **illustrative internal tool**, not a mandatory legal scale or objective quantification of all harms.
 
-### 7.1. Mức độ nghiêm trọng của hậu quả
+### 7.1. Consequence severity levels
 
-| Severity | Định nghĩa minh họa | Ví dụ |
+| Severity | Illustrative definition | Example |
 |---|---|---|
-| **1 — Thấp** | Phiền toái ngắn hạn, ảnh hưởng hạn chế và dễ khắc phục | Một thông báo hiển thị sai nội dung không nhạy cảm |
-| **2 — Trung bình** | Xâm phạm quyền riêng tư đáng kể nhưng có thể giảm/khắc phục tương đối | Thông tin liên hệ bị xem không đúng nhiệm vụ trong phạm vi nhỏ |
-| **3 — Cao** | Tổn hại lớn về quyền riêng tư, kinh tế, uy tín hoặc cơ hội | Liên kết hồ sơ chi tiết gây bất lợi cho nhiều người |
-| **4 — Rất cao** | Có thể gây hậu quả nghiêm trọng, kéo dài, khó đảo ngược hoặc đe dọa an toàn | Lộ vị trí người cần được bảo vệ; quyết định sai gây mất quyền lợi thiết yếu |
+| **1 — Low** | Short-term inconvenience, limited and easily reversible impact | A notification displays wrong non-sensitive text |
+| **2 — Moderate** | Noticeable privacy intrusion that is relatively reducible/reversible | Contact details viewed out of role in a small scope |
+| **3 — High** | Major privacy, financial, reputational, or opportunity harm | Detailed profile linkage causing disadvantage to many people |
+| **4 — Very high** | Potentially grave, prolonged, hard-to-reverse, or safety-threatening harm | Exposing a protected person's location; wrong decision stripping essential benefits |
 
-Không gán mức chỉ theo giá trị tài sản của doanh nghiệp. Xem **độ nặng cho cá nhân**, kể cả trường hợp ít người nhưng hậu quả rất lớn.
+Never score solely by enterprise asset value. Weigh **severity to individuals**, including cases affecting few people with severe consequences.
 
-### 7.2. Khả năng phát sinh
+### 7.2. Likelihood of occurrence
 
-| Likelihood | Mô tả minh họa |
+| Likelihood | Illustrative description |
 |---|---|
-| **1 — Hiếm** | Kịch bản cần nhiều điều kiện bất thường, có bằng chứng kiểm soát mạnh |
-| **2 — Có thể** | Có đường xảy ra hợp lý, các kiểm soát hiện tại giảm đáng kể khả năng |
-| **3 — Khả năng cao** | Điều kiện thường xuất hiện hoặc kiểm soát chưa đầy đủ |
-| **4 — Gần như chắc chắn/đang xảy ra** | Xử lý theo thiết kế hoặc dấu vết cho thấy kịch bản đang xuất hiện |
+| **1 — Rare** | Scenario requires multiple unusual conditions, backed by strong verified controls |
+| **2 — Possible** | Plausible pathway exists; current controls substantially reduce probability |
+| **3 — Likely** | Conditions occur frequently or controls remain incomplete |
+| **4 — Near certain / ongoing** | Designed processing behavior or evidence shows the scenario is actively occurring |
 
-### 7.3. Dùng điểm để sắp xếp, không để che giấu hậu quả
+### 7.3. Use scores to rank, not to obscure harm
 
-Một bảng triage có thể tính:
+A triage sheet can calculate:
 
-**Risk score minh họa = Severity × Likelihood**.
+**Illustrative risk score = Severity × Likelihood.**
 
-| Điểm | Hướng ưu tiên minh họa |
+| Score | Illustrative prioritization direction |
 |---|---|
-| **1–3** | Ghi nhận và duy trì kiểm soát |
-| **4–7** | Cần kế hoạch giảm thiểu có owner và hạn review |
-| **8–11** | Ưu tiên thiết kế lại hoặc kiểm soát bổ sung trước khi mở rộng |
-| **12–16** | Không tự triển khai; yêu cầu quyết định ở cấp phù hợp và kiểm tra điều kiện |
+| **1–3** | Record and maintain controls |
+| **4–7** | Requires mitigation plan with owner and review deadline |
+| **8–11** | Prioritize redesign or added controls before scaling |
+| **12–16** | Do not launch autonomously; require appropriate-level decision and condition checks |
 
-**Cảnh báo:** phép nhân chỉ hỗ trợ xếp thứ tự tương đối. Severity và likelihood là thang thứ bậc; không được coi kết quả là xác suất định lượng chính xác. Có thể cần **escalate mọi trường hợp Severity=4** ngay cả khi likelihood thấp, tùy chính sách. Không “lấy trung bình” để làm mờ một tác động đặc biệt nghiêm trọng.
+**Warning:** Multiplication only supports relative ordering. Severity and likelihood are ordinal scales; never treat products as precise quantitative probabilities. Policy may require **escalating every Severity=4 case** regardless of low likelihood. Never “average out” scores to mask a particularly severe harm.
 
-Nếu kịch bản có nhiều hậu quả, ghi **từng hậu quả** hoặc giải thích cách chọn mức tổng. Sau giảm thiểu, ghi lại mức **trước kiểm soát**, **sau kiểm soát**, bằng chứng và những phần còn chưa chắc chắn.
+If a scenario produces multiple harms, record **each consequence** or explain how the overall rating was chosen. After mitigation, document **pre-control** and **post-control** levels, evidence, and remaining uncertainties.
 
-## 8. Kết hợp privacy impact với classification và data labeling
+## 8. Combining privacy impact with classification and data labeling
 
-**Classification** giúp xác định mức bảo vệ. **Privacy impact** giúp thấy hậu quả tới người liên quan của **cách dữ liệu đang được dùng**. Hai hoạt động tác động qua lại nhưng không đồng nhất.
+**Classification** defines protection tiers. **Privacy impact** reveals consequences to individuals from **how data is being used**. The two interact without being identical.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Data category** | Dữ liệu thuộc loại nào? | PERSONAL_LOCATION |
-| **Classification** | Cần bảo vệ ở mức nào theo rủi ro? | CONFIDENTIAL/HIGHLY_SENSITIVE tùy chính sách và bối cảnh |
-| **Purpose** | Vì sao và trong điều kiện nào được xử lý? | PHYSICAL_DELIVERY |
-| **Necessity** | Trường có thực sự cần cho purpose này? | CONDITIONAL nếu giao tận nhà |
-| **Privacy impact** | Xử lý có thể ảnh hưởng thế nào tới người có dữ liệu? | Lộ nơi ở, theo dõi, dùng lại sai mục đích |
-| **Handling policy** | Ai được xem, chuyển, lưu và xóa thế nào? | View theo đơn, masking, allowlist, retention |
-| **Evidence/review** | Quyết định có được kiểm chứng và còn hiệu lực? | Assessment ID, owner, policy version |
+| **Data category** | What kind of data is it? | PERSONAL_LOCATION |
+| **Classification** | What protection tier does risk demand? | CONFIDENTIAL/HIGHLY_SENSITIVE per policy and context |
+| **Purpose** | Why and under what conditions is it processed? | PHYSICAL_DELIVERY |
+| **Necessity** | Is the field truly required for this purpose? | CONDITIONAL if home delivery |
+| **Privacy impact** | How can processing affect the data subject? | Home exposure, tracking, secondary misuse |
+| **Handling policy** | Who views, transfers, stores, and deletes it, and how? | Per-order view, masking, allowlist, retention |
+| **Evidence/review** | Is the decision verified and still valid? | Assessment ID, owner, policy version |
 
-Một trường **PUBLIC** đã được phát hành hợp lệ vẫn có thể tạo privacy impact mới khi kết hợp để theo dõi cá nhân. Ngược lại, dữ liệu **HIGHLY_SENSITIVE** không nhất thiết xuất hiện trong mọi hệ thống liên quan nếu nghiệp vụ có thể hoạt động với **kết quả tổng hợp hoặc mã tham chiếu**.
+A **PUBLIC** field validly released can still create new privacy impact when combined to track individuals. Conversely, **HIGHLY_SENSITIVE** data need not appear in every connected system if business logic can run on **aggregates or reference IDs**.
 
-### 8.1. Ví dụ metadata có thể truy vết
+### 8.1. Traceable metadata example
 
 ~~~yaml
 asset_id: sales.orders.shipping_address
@@ -344,265 +344,265 @@ privacy_impact_review:
 retention_policy_id: RET_ORDER_ADDRESS_V1
 ~~~
 
-Đây là **metadata minh họa**, không phải schema bắt buộc hoặc quyết định được phê duyệt trong thực tế. Các mã phải tham chiếu tới hồ sơ và chính sách thực sự. Không đưa **địa chỉ thật**, token hoặc bí mật vào nhãn.
+This is **illustrative metadata**, not a mandatory schema or approved live decision. Codes must reference actual records and policies. Never put **real addresses**, tokens, or secrets into labels.
 
-### 8.2. Vì sao nhãn không đủ?
+### 8.2. Why labels alone are insufficient
 
-Một cột đã được gắn **CONFIDENTIAL** nhưng nếu event gửi cả cột đó tới hệ thống báo cáo không cần bản rõ, **over-sharing vẫn xảy ra**. Cần liên kết nhãn với **purpose, recipient, allowed operations, field projection** và kiểm thử payload.
+Even if a column is tagged **CONFIDENTIAL**, **over-sharing still occurs** if an event sends that column to a reporting system that does not need plaintext. Tie labels to **purpose, recipient, allowed operations, and field projections**, and test actual payloads.
 
-Khi dữ liệu được biến đổi, hãy đánh giá lại tập dẫn xuất: việc tổng hợp có giảm khả năng nhận diện không; nhóm nhỏ có gây suy luận không; và kết quả đang phục vụ mục đích nào.
+When data is transformed, reassess derived sets: did aggregation reduce identifiability, do small groups permit inference, and which purpose does the output serve?
 
-## 9. Privacy impact và data minimization
+## 9. Privacy impact and data minimization
 
-Tối thiểu hóa xử lý trực tiếp một số nguyên nhân gốc của privacy impact.
+Minimization directly addresses several root causes of privacy impact.
 
-| Chiều tối thiểu hóa | Giảm tác động bằng cách nào? | Cần tránh |
+| Minimization dimension | How it reduces impact | What to avoid |
 |---|---|---|
-| **Loại dữ liệu** | Không thu trường không cần | “Có thể hữu ích sau này” |
-| **Độ chi tiết** | Chỉ giữ mức vùng thay địa chỉ cụ thể khi đủ dùng | Giữ dữ liệu thô rồi chỉ che trên dashboard |
-| **Số người/bản ghi** | Chỉ truy vấn đối tượng trong nhiệm vụ | Quét toàn bộ khách hàng mỗi lần xử lý |
-| **Thời điểm và tần suất** | Thu khi cần, không theo dõi liên tục | SDK tự gửi nhiều sự kiện ngoài mục đích |
-| **Mục đích** | Giới hạn cách dùng đã được đánh giá | Tái sử dụng tự động vì cùng database |
-| **Người nhận** | Chỉ chuyển field theo hợp đồng/tác vụ | Gửi toàn bộ customer object cho mọi consumer |
-| **Khả năng nhìn thấy** | Masking hoặc view theo mục đích | Chỉ ẩn trên UI còn export/SQL vẫn có bản rõ |
-| **Thời hạn** | Xóa hoặc hạn chế khi mục đích kết thúc | Retention vô thời hạn “để debug” |
-| **Bản sao** | Giảm log, cache, queue, backup, test copy | Không kiểm kê bản sao và dữ liệu dẫn xuất |
+| **Data types** | Do not collect unneeded fields | “Might be useful later” |
+| **Granularity** | Keep zone level instead of exact address when sufficient | Storing raw data and only hiding it on dashboards |
+| **People/records** | Query only subjects within the task | Scanning all customers on every operation |
+| **Timing and frequency** | Collect when needed, avoid continuous tracking | SDKs auto-emitting out-of-purpose events |
+| **Purpose** | Constrain to evaluated uses | Automatic reuse just because it shares a database |
+| **Recipients** | Forward only contracted/task fields | Sending full customer objects to every consumer |
+| **Visibility** | Masking or purpose-scoped views | Hiding on UI while exports/SQL still expose plaintext |
+| **Duration** | Delete or restrict when purpose ends | Indefinite retention “for debugging” |
+| **Copies** | Trim logs, caches, queues, backups, test copies | Uninventoried copies and derived datasets |
 
-### 9.1. Necessary data không có nghĩa là “được phép làm mọi thứ”
+### 9.1. Necessary data does not mean “permitted for everything”
 
-Một địa chỉ có thể cần cho giao hàng nhưng không cần cho marketing. Nếu một mục đích xử lý có căn cứ phù hợp, từng trường vẫn phải được đánh giá theo **necessity, độ chi tiết, phạm vi và thời gian**.
+An address may be necessary for shipping yet unnecessary for marketing. Even when a processing purpose has a valid basis, each field must be checked for **necessity, granularity, scope, and duration**.
 
-Một kỹ thuật hữu ích là đặt câu hỏi **“Nếu bỏ trường này, bước nghiệp vụ cụ thể nào thất bại?”** Nếu không chứng minh được nhu cầu hoặc có phương án ít dữ liệu hơn phù hợp, không nên tự động thu hoặc chuyển.
+A useful check is asking **“If this field is removed, which concrete business step fails?”** Absent proven need or when a lower-data alternative works, do not collect or forward by default.
 
-### 9.2. Mục đích có thay đổi thì tác động có thể đổi
+### 9.2. Purpose changes can change impact
 
-Ví dụ hệ thống đã thu email để gửi thông báo đơn. Nhóm analytics sau đó muốn ghép email với hành vi trang web để suy ra khách có nguy cơ rời bỏ.
+Suppose the system collected emails for order notifications. Analytics later wants to join emails with web behavior to predict churn risk.
 
-Dù email vẫn nằm trong cùng database, **mục đích, người nhận, mức suy luận và hậu quả** đã đổi. Cần đánh giá lại:
+Although the email sits in the same database, **purpose, recipients, inference depth, and consequences** have changed. Re-evaluate:
 
-- Điều kiện cho phép xử lý theo quy định/chính sách áp dụng.
-- Necessary data: có thể dùng số liệu tổng hợp thay danh sách cá nhân?
-- Phân loại và khả năng liên kết của dataset mới.
-- Quyền truy cập, dữ liệu đầu ra, retention và cách xóa.
-- Tác động tới người bị phân loại và cơ chế xử lý dữ liệu sai.
+- Processing conditions under applicable laws/policies.
+- Necessary data: can aggregated metrics replace individual lists?
+- Classification and linkability of the new dataset.
+- Access permissions, outputs, retention, and deletion path.
+- Impacts on profiled individuals and mechanisms to fix wrong data.
 
-## 10. Ví dụ chi tiết: quyền riêng tư trong phân tích giao hàng
+## 10. Detailed example: privacy in delivery analytics
 
-Giả sử một nền tảng thương mại điện tử dự định triển khai tính năng **“tối ưu tuyến giao và báo cáo hiệu quả vận chuyển”**. Đội sản phẩm đề xuất thu:
+Suppose an e-commerce platform plans a feature for **“delivery route optimization and shipping performance reporting.”** The product team proposes collecting:
 
-- Địa chỉ giao đầy đủ, số điện thoại, email, mã đơn.
-- Vị trí GPS thiết bị của khách **mỗi phút** trong nhiều ngày.
-- Trạng thái giao và thời điểm giao.
-- Ghi chú hỗ trợ khách hàng.
-- Lịch sử các đơn mua trước đó.
+- Full shipping address, phone number, email, order ID.
+- Customer device GPS location **every minute** across multiple days.
+- Delivery status and delivery timestamp.
+- Customer support notes.
+- Past purchase history.
 
-Kết quả mà doanh nghiệp thực sự cần là: **tỷ lệ giao trễ theo quận và khung giờ**, cùng **tuyến giao được đề xuất cho đội vận chuyển**.
+What the business actually needs is: **late-delivery rate by district and time slot**, plus **suggested delivery routes for the carrier fleet**.
 
-### 10.1. Phân tích trường dữ liệu theo kết quả
+### 10.1. Field-by-field analysis against outcomes
 
-| Trường | Báo cáo tỷ lệ trễ theo vùng/giờ | Tạo tuyến giao cho đơn hiện tại | Nhận định |
+| Field | Late-rate report by zone/hour | Route generation for active order | Assessment |
 |---|---|---|---|
-| order_id | Không nhất thiết trong kết quả cuối | Cần mã tham chiếu đơn | Không xuất danh tính ngoài mục đích |
-| delivery_status | Cần trạng thái đã chuẩn hóa | Cần trạng thái giao | Giới hạn bản ghi/kỳ |
-| delivery_timestamp | Có thể cần khung giờ | Có thể cần mốc giao | Giảm độ chính xác khi kết quả chỉ theo khung |
-| exact_shipping_address | Không cần trong kết quả tổng hợp; có thể dùng để suy ra vùng tại boundary | Có thể cần cho tác vụ giao đúng nơi | Bản rõ chỉ ở môi trường/quyền cần thiết |
-| contact_channel | Không cần | Chỉ khi giao nhận cần liên hệ | Không đưa vào báo cáo |
-| customer_device_gps_history | Không có lý do rõ với đầu ra đã nêu | Không mặc định cần; xét cách thiết kế tuyến dựa trên điểm giao | Nên loại khỏi đề xuất ban đầu |
-| support_notes | Không cần | Chỉ dùng ghi chú giao hàng thực sự liên quan nếu có | Tránh lưu/chuyển ghi chú hỗ trợ nguyên văn |
-| full_purchase_history | Không cần | Không cần cho tuyến giao của một đơn | Loại khỏi luồng mới |
+| order_id | Not necessarily in final output | Needed as order reference | Do not export identity out of purpose |
+| delivery_status | Standardized status needed | Delivery status needed | Scope records/period |
+| delivery_timestamp | Hour bucket may suffice | Delivery window may suffice | Coarsen precision when output uses buckets |
+| exact_shipping_address | Not needed in aggregates; may derive zone at boundary | May be needed to deliver to right door | Keep plaintext only in authorized scope/env |
+| contact_channel | Not needed | Only if courier needs to contact | Omit from reports |
+| customer_device_gps_history | No clear justification for stated outputs | Not needed by default; design routes around drop-off points | Drop from initial proposal |
+| support_notes | Not needed | Only truly relevant delivery instructions if any | Avoid storing/forwarding verbatim support notes |
+| full_purchase_history | Not needed | Not needed for routing a single order | Exclude from new flow |
 
-**Điểm học quan trọng:** nếu đầu ra chỉ cần địa bàn và mốc thời gian, việc thu GPS từng phút là một **kịch bản privacy impact rõ ràng**, ngay cả khi dữ liệu được mã hóa.
+**Key takeaway:** If outputs only need zone and time window, collecting minute-by-minute GPS is an **obvious privacy impact scenario**, even if encrypted.
 
-### 10.2. Kịch bản rủi ro và tác động
+### 10.2. Risk scenarios and impacts
 
-| ID | Kịch bản | Người chịu ảnh hưởng | Hậu quả có thể xảy ra |
+| ID | Scenario | Affected parties | Potential consequences |
 |---|---|---|---|
-| PI-01 | Thu lịch sử GPS liên tục không cần cho báo cáo | Khách hàng | Theo dõi hành vi và suy luận đời sống riêng |
-| PI-02 | Event chuyển địa chỉ, email, điện thoại cho mọi consumer | Khách hàng | Mở rộng người nhận, nguy cơ sử dụng sai và lộ thông tin liên hệ |
-| PI-03 | Báo cáo theo vùng có nhóm quá nhỏ | Người ở vùng hiếm | Có thể nhận diện/ngầm suy ra đơn hàng của cá nhân |
-| PI-04 | Log lỗi lưu request body có địa chỉ | Khách hàng | Dữ liệu tồn tại ở kho log có quyền/hạn giữ khác |
-| PI-05 | Dùng toàn bộ đơn thật cho thử nghiệm | Khách hàng | Dữ liệu lan sang môi trường nhiều người truy cập |
-| PI-06 | Đối tác giữ địa chỉ sau khi kết thúc nhiệm vụ | Người nhận hàng | Dữ liệu lưu vượt nhu cầu và khó kiểm soát |
-| PI-07 | Quy tắc phân vùng sai khiến quyết định phân bổ hỗ trợ/giao sai | Khách hàng hoặc người nhận | Bị xử lý bất lợi hoặc dịch vụ không đúng |
+| PI-01 | Continuous GPS history collected unnecessarily for reporting | Customers | Behavioral tracking and private life inference |
+| PI-02 | Events broadcast address, email, phone to all consumers | Customers | Expanded recipients, misuse risk, and contact exposure |
+| PI-03 | Zone reports contain overly small groups | People in rare zones | Possible identification or implicit inference of individual orders |
+| PI-04 | Error logs store request bodies with addresses | Customers | Data persists in log store with different access/retention |
+| PI-05 | Real orders used wholesale for testing | Customers | Data spreads to broadly accessed environments |
+| PI-06 | Partner retains addresses after task completion | Recipients | Data kept beyond need and hard to control |
+| PI-07 | Buggy zoning rules distort support/delivery allocation | Customers or recipients | Unfavorable treatment or wrong service delivery |
 
-### 10.3. Bảng điểm minh họa trước kiểm soát
+### 10.3. Illustrative pre-control scoring table
 
-Bảng sau chỉ minh họa phương pháp xếp thứ tự, **không phải đánh giá rủi ro đã kiểm chứng của một hệ thống thực**:
+This table only illustrates ranking methodology, **not a verified risk assessment of a real system**:
 
-| ID | Severity | Likelihood | Điểm minh họa | Cần làm |
+| ID | Severity | Likelihood | Illustrative score | Action needed |
 |---|---|---|---|---|
-| PI-01 | 3 | 4 | 12 | Loại bỏ GPS liên tục nếu không chứng minh được necessity |
-| PI-02 | 3 | 3 | 9 | Thiết kế projection theo consumer và ACL topic |
-| PI-03 | 3 | 2 | 6 | Kiểm tra ngưỡng nhóm nhỏ và rủi ro nối dữ liệu |
-| PI-04 | 3 | 3 | 9 | Redaction và loại request body, kiểm tra log sink |
-| PI-05 | 3 | 3 | 9 | Synthetic test data và giới hạn ngoại lệ |
-| PI-06 | 3 | 2 | 6 | Quy định retention/xóa tại bên nhận, kiểm chứng |
-| PI-07 | 2 | 3 | 6 | Kiểm thử chất lượng và quy trình sửa khi dữ liệu sai |
+| PI-01 | 3 | 4 | 12 | Drop continuous GPS unless necessity is proven |
+| PI-02 | 3 | 3 | 9 | Design per-consumer projections and topic ACLs |
+| PI-03 | 3 | 2 | 6 | Check small-group thresholds and linkage risk |
+| PI-04 | 3 | 3 | 9 | Redact/drop request bodies, verify log sinks |
+| PI-05 | 3 | 3 | 9 | Synthetic test data and limit exceptions |
+| PI-06 | 3 | 2 | 6 | Define recipient retention/deletion, verify |
+| PI-07 | 2 | 3 | 6 | Quality testing and error correction workflow |
 
-Các điểm trên là **giả định phục vụ bài tập**, không phải thước đo thống kê. Một kịch bản có hậu quả an toàn cá nhân nghiêm trọng có thể được nâng Severity=4 tùy bối cảnh. Cần xem rủi ro đối với từng cá nhân và nhóm dễ bị ảnh hưởng.
+Scores are **hypothetical for exercise purposes**, not statistical measures. A scenario carrying severe personal safety consequences may warrant Severity=4 depending on context. Evaluate risk to specific individuals and vulnerable groups.
 
-### 10.4. Thiết kế giảm tác động
+### 10.4. Impact-reducing design
 
-1. **Dừng đề xuất thu GPS liên tục** cho mục đích báo cáo theo quận/khung giờ.
-2. Tách hai mục đích: **DELIVERY_EXECUTION** (giao từng đơn) và **DELIVERY_OPERATIONS_REPORT** (thống kê).
-3. Chỉ dùng địa chỉ bản rõ trong vùng xử lý có quyền để xác định nơi giao hoặc suy ra vùng; không xuất bản rõ sang BI khi không cần.
-4. **Tổng hợp và đánh giá nhóm nhỏ** trước khi chia sẻ báo cáo.
-5. Cho mỗi consumer **một event schema tối thiểu**, không phát toàn bộ customer object.
-6. Thay request body trong log bằng mã lỗi, route, thời gian và trace ID.
-7. Dùng **synthetic data** trong thử nghiệm; kiểm soát mọi ngoại lệ sao chép production.
-8. Đặt retention và cơ chế xóa cho địa chỉ ở nguồn, bản sao, đối tác và tập dẫn xuất.
-9. Kiểm tra **residual impact** sau triển khai: còn khả năng nối report với cá nhân không, có đường truy vấn bảng nguồn không, ai được xuất file?
+1. **Cancel the continuous GPS collection proposal** for district/hour-slot reporting.
+2. Separate two purposes: **DELIVERY_EXECUTION** (per-order delivery) and **DELIVERY_OPERATIONS_REPORT** (statistics).
+3. Use plaintext addresses only inside an authorized processing zone to dispatch or derive the district; do not export plaintext to BI unnecessarily.
+4. **Aggregate and assess small groups** before sharing reports.
+5. Give each consumer **a minimal event schema**, never publishing full customer objects.
+6. Replace request bodies in logs with error codes, routes, timestamps, and trace IDs.
+7. Use **synthetic data** in tests; govern any exception copying production.
+8. Set retention and deletion mechanisms for addresses across source, copies, partners, and derived sets.
+9. Verify **residual impact** post-deployment: can reports still link to individuals, are source tables queryable, who can export files?
 
-Điểm số sau kiểm soát chỉ được cập nhật khi có **bằng chứng thực thi**, không giảm điểm vì một biện pháp mới chỉ đang nằm trên kế hoạch.
+Post-control scores may only be updated with **execution evidence**, never lowered merely because a measure is still on a roadmap.
 
-## 11. Privacy impact assessment (PIA) và DPIA
+## 11. Privacy impact assessment (PIA) and DPIA
 
-**Privacy Impact Assessment (PIA)** là cách tiếp cận đánh giá có cấu trúc nhằm phát hiện và xử lý tác động tới quyền riêng tư của một hệ thống hoặc hoạt động xử lý. Tùy tổ chức, PIA có thể là một quy trình quản trị, một biểu mẫu hoặc tài liệu đánh giá nhiều bước.
+**Privacy Impact Assessment (PIA)** is a structured approach to identify and address privacy impacts of a system or processing activity. Depending on the organization, a PIA may be a governance workflow, form, or multi-step review document.
 
-**Data Protection Impact Assessment (DPIA)** là thuật ngữ được dùng trong những khuôn khổ pháp luật nhất định, chẳng hạn GDPR, với yêu cầu và điều kiện áp dụng cụ thể. Không tự gọi mọi bảng chấm điểm privacy là **DPIA đã đáp ứng pháp luật**.
+**Data Protection Impact Assessment (DPIA)** is a term used in specific legal frameworks, such as GDPR, with concrete statutory requirements and triggers. Never call any internal privacy checklist a **legally compliant DPIA**.
 
-### 11.1. Điểm giống và khác
+### 11.1. Similarities and differences
 
-| Khía cạnh | PIA theo quy trình tổ chức | DPIA theo khuôn khổ áp dụng |
+| Aspect | Organizational PIA | Framework-specific DPIA |
 |---|---|---|
-| Mục tiêu | Xem tác động và đưa biện pháp giảm thiểu vào thiết kế | Đánh giá tác động theo các yêu cầu pháp luật cụ thể |
-| Thời điểm | Nên bắt đầu trước khi chốt kiến trúc/thu dữ liệu | Tuân thủ thời điểm bắt buộc nếu thuộc phạm vi quy định |
-| Đầu vào | Mục đích, data map, tác động, biện pháp và bên chịu ảnh hưởng | Nội dung theo quy định liên quan, bao gồm các yếu tố bắt buộc |
-| Người duyệt | Chủ sản phẩm, data owner, security/privacy theo quy trình | Vai trò và thẩm quyền theo khuôn khổ pháp luật áp dụng |
-| Đầu ra | Kịch bản, đánh giá, quyết định, kiểm soát, review | Hồ sơ và bước tuân thủ tương ứng |
-| Khi nào phải làm? | Theo policy và tiêu chí rủi ro tổ chức | Theo điều kiện kích hoạt quy định, không chỉ theo tên dự án |
+| Goal | Spot impacts and build mitigations into design | Assess impact per specific legal requirements |
+| Timing | Should begin before locking architecture/collection | Must meet statutory timing if in regulatory scope |
+| Inputs | Purpose, data map, impacts, safeguards, affected parties | Elements mandated by applicable law |
+| Approvers | Product owner, data owner, security/privacy per workflow | Roles and authorities under applicable legal framework |
+| Outputs | Scenarios, ratings, decisions, controls, reviews | Formal compliance documentation and steps |
+| When required? | Per organizational policy and risk criteria | Per legal trigger conditions, not project name |
 
-Một dự án có mục đích tốt và bộ phận bảo mật đồng ý vẫn có thể **chưa đáp ứng nghĩa vụ DPIA** nếu luật áp dụng yêu cầu thủ tục riêng. Ngược lại, không phải mọi thay đổi nhỏ đều đòi một thủ tục pháp lý giống nhau.
+A well-intentioned project approved by security can still **fail DPIA obligations** if applicable law mandates specific procedures. Conversely, not every minor change demands identical legal formalities.
 
-### 11.2. Khi nào nên kích hoạt đánh giá sâu hơn?
+### 11.2. When to trigger deeper assessment
 
-Các dấu hiệu cần chuyển tới người phụ trách privacy/compliance hoặc đánh giá tác động chuyên sâu tùy yêu cầu áp dụng:
+Signals to escalate to privacy/compliance leads or conduct deeper impact review depending on applicable requirements:
 
-- Xử lý lượng lớn dữ liệu có mức nhạy cảm cao.
-- Theo dõi, quan sát hoặc phân tích hành vi có hệ thống.
-- Kết hợp nhiều nguồn tạo hồ sơ hoặc thuộc tính suy luận mới.
-- Đánh giá/chấm điểm cá nhân ảnh hưởng tới cơ hội, quyền lợi hoặc dịch vụ.
-- Xử lý liên quan tới trẻ em hoặc người trong hoàn cảnh dễ bị tổn thương.
-- Dùng công nghệ mới có rủi ro chưa rõ.
-- Công bố, chia sẻ rộng hoặc chuyển sang bên nhận/môi trường mới.
-- Khó xóa hoặc khó kiểm soát dữ liệu khi mục đích kết thúc.
+- Processing large volumes of highly sensitive data.
+- Systematic monitoring, observation, or behavioral analysis.
+- Combining multiple sources to build profiles or infer new attributes.
+- Evaluating/scoring individuals affecting opportunities, entitlements, or services.
+- Processing involving children or people in vulnerable situations.
+- Using new technologies with unclear risks.
+- Public release, broad sharing, or transfer to new recipients/environments.
+- Difficulty deleting or controlling data once purpose ends.
 
-Đây là **dấu hiệu đánh giá**, không phải danh sách khẳng định nghĩa vụ DPIA phát sinh tại mọi quốc gia. Kết luận về pháp lý cần dựa vào quy định áp dụng và hồ sơ cụ thể.
+These are **screening indicators**, not a claim that legal DPIA duties trigger identically in every country. Legal determinations must rest on applicable laws and concrete records.
 
-### 11.3. Không làm PIA chỉ để ký tên
+### 11.3. Do not treat PIA as a rubber-stamp sign-off
 
-PIA có giá trị khi có khả năng **thay đổi thiết kế**: bỏ trường không cần, chọn dữ liệu tổng hợp, đổi data contract, giới hạn quyền hoặc từ chối một cách xử lý không đủ điều kiện.
+A PIA has value when it can **change design**: dropping unneeded fields, choosing aggregates, altering data contracts, restricting privileges, or rejecting unqualified processing.
 
-Một PIA được điền sau khi dữ liệu đã lan sang nhiều hệ thống sẽ khó ngăn privacy impact; vì vậy cần đưa đánh giá sớm vào **product discovery, architecture review và quy trình thay đổi**.
+A PIA filled out after data has already spread across multiple systems rarely stops privacy impact; therefore embed assessments early in **product discovery, architecture review, and change management**.
 
-## 12. Biện pháp giảm privacy impact theo vòng đời dữ liệu
+## 12. Mitigating privacy impact across the data lifecycle
 
-### 12.1. Thu thập
+### 12.1. Collection
 
-- Thiết kế form/API chỉ yêu cầu trường thực sự cần theo tính năng.
-- Thu **đúng lúc cần**, không lấy địa chỉ hoặc dữ liệu nhạy cảm từ mọi người khi chưa có nghiệp vụ sử dụng.
-- Đánh giá SDK, cookie, telemetry và dữ liệu được suy luận tự động.
-- Giới hạn trường tự do và file upload; người dùng có thể đưa thêm thông tin không dự kiến.
-- Áp kiểm soát ở phía server, vì ẩn field trên UI không ngăn API nhận dữ liệu ngoài hợp đồng.
+- Design forms/APIs to request only fields genuinely needed by the feature.
+- Collect **just when needed**, avoiding collecting addresses or sensitive info upfront before a business use exists.
+- Audit SDKs, cookies, telemetry, and auto-inferred data.
+- Constrain free-text fields and file uploads; users may submit unexpected personal info.
+- Enforce checks server-side, since hiding UI fields does not stop APIs from accepting extra payload fields.
 
-### 12.2. Xử lý, suy luận và quyền truy cập
+### 12.2. Processing, inference, and access privileges
 
-- Phân tách mục đích và thao tác; không cấp quyền đọc toàn bộ dữ liệu chỉ vì hệ thống có cùng owner.
-- Giới hạn tài khoản theo nhiệm vụ, bản ghi, thời gian và môi trường.
-- Dùng view đã masking, kết quả xác minh hoặc tổng hợp nếu không cần bản rõ.
-- Rà soát đầu ra thuật toán, khả năng suy luận nhạy cảm và hậu quả khi dữ liệu sai.
-- Kiểm tra kênh SQL/BI/export/job nền chứ không chỉ API chính.
+- Separate purposes and actions; never grant read access to all data merely because systems share an owner.
+- Scope accounts by task, record, duration, and environment.
+- Use masked views, verification results, or aggregates where plaintext is unnecessary.
+- Review algorithm outputs, sensitive inference potential, and consequences of inaccurate data.
+- Inspect SQL/BI/export/background-job channels, not only the primary API.
 
-### 12.3. Chia sẻ và bên thứ ba
+### 12.3. Sharing and third parties
 
-- Xác định mỗi bên nhận, purpose, field allowlist, vai trò và khả năng dùng lại.
-- Kiểm tra hợp đồng, điều kiện xử lý và kiểm soát thực tế theo phạm vi áp dụng.
-- Không cho phép đối tác được giao một nhiệm vụ tự dùng dữ liệu cho mục đích mới.
-- Xem log, backup, vùng lưu và thời hạn giữ của bên nhận.
-- Có cơ chế xem lại khi đối tác hoặc payload thay đổi.
+- Document each recipient, purpose, field allowlist, role, and reuse limits.
+- Verify contracts, processing terms, and actual controls within applicable scope.
+- Prohibit a partner hired for one task from repurposing data for new uses.
+- Inspect recipient logs, backups, storage regions, and retention periods.
+- Enforce re-review when partners or payloads change.
 
-### 12.4. Retention và xóa
+### 12.4. Retention and deletion
 
-- Quy định mốc bắt đầu và kết thúc nhu cầu cho từng mục đích.
-- Phân biệt **đang dùng**, **giữ hạn chế vì căn cứ riêng**, **cần xóa/giảm nhận diện** và **ngoại lệ tạm giữ hợp lệ**.
-- Có tác vụ thực thi xóa, theo dõi thất bại và cơ chế kiểm chứng.
-- Xác định vòng đời của cache, queue, log, export, analytics, backup và test.
-- Với backup, xử lý theo chu kỳ giữ và quy trình ngăn dữ liệu đã hết căn cứ bị tái sử dụng sau restore.
+- Define start and end triggers of need for each purpose.
+- Distinguish **active use**, **restricted retention under separate basis**, **deletion/de-identification required**, and **valid temporary holds**.
+- Implement deletion execution jobs, failure monitoring, and verification.
+- Define lifecycles for caches, queues, logs, exports, analytics, backups, and tests.
+- For backups, manage retention cycles and restore procedures preventing expired data from re-entering active use.
 
-**Không tự đặt số ngày retention** nếu chưa biết loại dữ liệu, mục đích và nghĩa vụ áp dụng. Nhãn retention không tự xóa dữ liệu.
+**Do not invent retention day counts** without knowing data type, purpose, and applicable obligations. A retention label alone does not delete data.
 
-### 12.5. Log, sự kiện và monitoring
+### 12.5. Logs, events, and monitoring
 
-Một event hoặc log có thể làm **lan truyền dữ liệu cá nhân ngoài các dịch vụ nghiệp vụ chính**. Cần:
+An event or log can **spread personal data outside core business services**. Ensure:
 
-- Không ghi password, private key, access token hoặc nội dung hồ sơ không cần.
-- Không log request/response body nguyên văn theo mặc định.
-- Ghi metadata kỹ thuật phù hợp như route chuẩn hóa, trạng thái, mã lỗi và trace ID.
-- Kiểm soát truy cập và export log, TTL, redaction trên nhiều tầng.
-- Kiểm thử cả lỗi, retry, dead-letter queue và trace đính kèm.
+- Never log passwords, private keys, access tokens, or unneeded record contents.
+- Never log verbatim request/response bodies by default.
+- Record suitable technical metadata like normalized route, status, error code, and trace ID.
+- Control log access and exports, TTLs, and multi-layer redaction.
+- Test error paths, retries, dead-letter queues, and attached traces.
 
-Đừng biến **audit để giải trình** thành lý do sao chép toàn bộ bản rõ của dữ liệu nhạy cảm vào nơi có phạm vi người xem rộng.
+Do not turn **auditability for accountability** into an excuse to copy plaintext sensitive data into broadly viewable stores.
 
-### 12.6. Test và backup
+### 12.6. Tests and backups
 
-Dùng dữ liệu tổng hợp nhân tạo hoặc giảm khả năng nhận diện, với trường hợp biên thực sự cần để test. Nếu cần dùng dữ liệu production, phải đánh giá mục đích, điều kiện, quyền, môi trường và cách xóa; việc copy database vì tiện không phải bằng chứng necessity.
+Use synthetic data or de-identified data for edge cases truly needing test coverage. If production data is ever needed, evaluate purpose, conditions, permissions, environment, and deletion; copying a DB for convenience is not proof of necessity.
 
-Backup cũng chứa dữ liệu và có thể phát sinh tác động khi bị đọc hoặc phục hồi sai. Bảo vệ quyền restore, mã hóa, thời hạn, danh sách bản sao và việc áp lại các quyết định xóa/hạn chế sau phục hồi.
+Backups also contain data and create impact if read or restored improperly. Protect restore privileges, encryption, retention periods, copy inventories, and post-restore reapplication of deletion/restriction decisions.
 
-## 13. Privacy impact trong AI và dữ liệu dẫn xuất
+## 13. Privacy impact in AI and derived data
 
-Một hệ thống AI có thể tạo tác động quyền riêng tư ở nhiều điểm hơn dữ liệu nguồn ban đầu:
+An AI system can create privacy impacts at more points than the original source data:
 
-| Điểm | Câu hỏi privacy impact |
+| Point | Privacy impact question |
 |---|---|
-| **Training dataset** | Có dùng dữ liệu ngoài mục đích, nhạy cảm hoặc không cần? |
-| **Prompt/input** | Có đưa dữ liệu cá nhân bản rõ tới nhà cung cấp hoặc log không? |
-| **Embedding/vector store** | Có thể liên kết hoặc suy luận lại thông tin cá nhân không? |
-| **Feature engineering** | Các trường kết hợp có tạo thuộc tính nhạy cảm mới không? |
-| **Model output** | Kết quả có tiết lộ, đoán sai hoặc gây bất lợi cho cá nhân không? |
-| **Evaluation logs** | Prompt, ground truth, nhãn và phản hồi có được giữ quá nhu cầu không? |
-| **Model artifacts** | Checkpoint hoặc đầu ra có khả năng tiết lộ dữ liệu huấn luyện không? |
-| **Third-party processing** | Ai nhận, được dùng lại vào mục đích gì, giữ bao lâu? |
+| **Training dataset** | Is out-of-purpose, sensitive, or unnecessary data being used? |
+| **Prompt/input** | Is plaintext personal data sent to providers or logged? |
+| **Embedding/vector store** | Can personal information be linked or reconstructed? |
+| **Feature engineering** | Do combined fields generate new sensitive attributes? |
+| **Model output** | Can outputs leak, mispredict, or disadvantage individuals? |
+| **Evaluation logs** | Are prompts, ground truth, labels, and feedback kept longer than needed? |
+| **Model artifacts** | Could checkpoints or outputs leak training data? |
+| **Third-party processing** | Who receives data, what can they reuse it for, how long is it kept? |
 
-**Embedding và pseudonymized ID không mặc nhiên là dữ liệu ẩn danh.** Cần đánh giá khả năng liên kết nguồn, truy vấn suy luận và cách dữ liệu được tái sử dụng.
+**Embeddings and pseudonymized IDs are not inherently anonymous.** Assess source linkability, inference queries, and data reuse.
 
-### 13.1. Một ví dụ về dùng sai mục đích
+### 13.1. Example of purpose misuse
 
-Dịch vụ hỗ trợ khách hàng giữ nội dung ticket để giải quyết yêu cầu. Nhóm AI muốn lấy **toàn bộ lịch sử ticket** để huấn luyện mô hình phân loại cảm xúc.
+A customer support service retains ticket text to resolve requests. An AI team wants **all historical tickets** to train a sentiment classifier.
 
-Tác động tiềm năng:
+Potential impacts:
 
-- Người dùng có thể đã đưa địa chỉ, thông tin tài chính hoặc tình trạng riêng tư trong ticket.
-- Phân tích cảm xúc có thể tạo **thuộc tính suy luận** vượt mục đích giải quyết vấn đề.
-- Dữ liệu có thể chuyển sang bên xử lý mới và được giữ trong checkpoint hoặc log.
-- Một mô hình có thể gán nhãn sai và gây tác động trong xử lý yêu cầu.
+- Users may have typed addresses, financial details, or private circumstances into tickets.
+- Sentiment scoring can produce **inferred attributes** beyond resolving the ticket.
+- Data may move to new processors and persist in checkpoints or logs.
+- A misclassifying model can harm how future tickets are handled.
 
-Phương án thiết kế cần đánh giá: mục đích có đủ điều kiện không, có thể dùng **mẫu tổng hợp đã loại nội dung nhạy cảm** hoặc synthetic data không, quyền truy cập của nhóm AI, retention, yêu cầu kiểm thử đầu ra và cơ chế xóa theo chính sách.
+Design review must check: is the purpose qualified, can **sanitized synthetic/scrubbed samples** work instead, AI team access permissions, retention, output testing, and policy-compliant deletion.
 
-## 14. Metadata và báo cáo privacy impact có thể kiểm toán
+## 14. Auditable privacy impact metadata and reporting
 
-Báo cáo nên đủ cấu trúc để một reviewer hiểu **vì sao có kết luận và hệ thống phải làm gì**.
+Reports should be structured enough for a reviewer to trace **why conclusions were reached and what the system must do**.
 
-### 14.1. Trường hồ sơ đề xuất
+### 14.1. Recommended record fields
 
-| Nhóm thông tin | Nội dung |
+| Information group | Contents |
 |---|---|
-| Assessment ID / version | Mã và phiên bản đánh giá |
-| System / change ID | Tính năng, hệ thống hoặc thay đổi được xem |
-| Purpose and legal review | Mục đích và tham chiếu hồ sơ điều kiện xử lý theo quy định áp dụng |
-| Affected persons | Nhóm người liên quan, bối cảnh và phạm vi |
-| Data map | Asset, trường, nguồn, lưu giữ, bên nhận, lineage |
-| Data classification | Loại dữ liệu, mức nhạy cảm, tập dẫn xuất |
-| Risk scenarios | Hoạt động, nguyên nhân, hậu quả, người chịu ảnh hưởng |
-| Inherent risk | Severity, likelihood, giả định trước kiểm soát |
-| Mitigations | Biện pháp cụ thể, system owner, tài liệu/hợp đồng |
-| Residual risk | Mức sau kiểm soát, bằng chứng và điều chưa chắc chắn |
-| Decision | Phê duyệt, yêu cầu sửa hoặc không triển khai |
-| Retention/deletion | Mốc giữ/xóa và các bản sao |
-| Review trigger | Các thay đổi kích hoạt đánh giá lại |
-| Validation | Test case, dấu vết triển khai và kết quả |
+| Assessment ID / version | Identifier and revision of the assessment |
+| System / change ID | Feature, system, or change under review |
+| Purpose and legal review | Purpose and reference to processing-condition records under applicable law |
+| Affected persons | Relevant groups, context, and scope |
+| Data map | Assets, fields, sources, storage, recipients, lineage |
+| Data classification | Data categories, sensitivity tiers, derived sets |
+| Risk scenarios | Activities, causes, consequences, affected individuals |
+| Inherent risk | Pre-control severity, likelihood, assumptions |
+| Mitigations | Concrete measures, system owners, docs/contracts |
+| Residual risk | Post-control rating, evidence, and remaining uncertainties |
+| Decision | Approve, require redesign, or block deployment |
+| Retention/deletion | Keep/delete milestones and copies |
+| Review trigger | Changes triggering reassessment |
+| Validation | Test cases, implementation traces, and results |
 
-### 14.2. Ví dụ hồ sơ kịch bản bằng YAML
+### 14.2. Sample scenario record in YAML
 
 ~~~yaml
 assessment_id: PIA_EXAMPLE_DELIVERY_2026_01
@@ -615,7 +615,7 @@ data_assets:
   - sales.orders.delivery_timestamp
 scenario:
   id: PI_03
-  description: "Báo cáo vùng có nhóm nhỏ có thể tiết lộ thông tin của cá nhân"
+  description: "Zone reports with small groups may expose individual information"
   impact_type: RE_IDENTIFICATION
   inherent_severity: 3
   inherent_likelihood: 2
@@ -635,11 +635,11 @@ review_triggers:
   - PURPOSE_CHANGE
 ~~~
 
-Đây là cấu trúc **minh họa**; nó chưa phải một PIA/DPIA có giá trị phê duyệt pháp lý. Nếu bằng chứng kiểm thử chưa có, phải giữ trạng thái tương ứng thay vì ghi residual risk đã thấp.
+This structure is **illustrative**; it is not a legally approved PIA/DPIA. Until test evidence exists, preserve the corresponding pending status instead of claiming low residual risk.
 
-## 15. Kiểm thử để chứng minh giảm privacy impact
+## 15. Testing to prove privacy impact reduction
 
-### 15.1. Kiểm thử thu thập và payload
+### 15.1. Collection and payload tests
 
 ~~~text
 GIVEN fulfillment_method = DIGITAL
@@ -652,7 +652,7 @@ THEN  payload contains only approved reporting fields
 AND   contains no email, phone or exact shipping address
 ~~~
 
-### 15.2. Kiểm thử quyền, masking và mục đích
+### 15.2. Permission, masking, and purpose tests
 
 ~~~text
 GIVEN actor = reporting_service
@@ -666,7 +666,7 @@ WHEN  actor requests an unassigned order
 THEN  access is denied
 ~~~
 
-### 15.3. Kiểm thử luồng phụ và retention
+### 15.3. Secondary flow and retention tests
 
 ~~~text
 GIVEN a test request contains controlled fake contact markers
@@ -679,108 +679,108 @@ THEN  processing and exports for that purpose stop
 AND   data copies follow the approved retention/deletion policy
 ~~~
 
-Khi kiểm tra log, không dùng số điện thoại hoặc token production thật làm dấu kiểm thử. Dùng chuỗi giả có thể nhận diện trong môi trường thử được kiểm soát.
+When testing logs, never use real production phone numbers or tokens as markers. Use identifiable synthetic strings in controlled test environments.
 
-### 15.4. Kiểm thử dữ liệu dẫn xuất
+### 15.4. Derived data tests
 
-- Tạo báo cáo với nhóm rất nhỏ và xem có khả năng suy luận về người cụ thể không.
-- Kiểm tra dataset sau JOIN được phân loại lại và chỉ chia sẻ theo mục đích mới đã đánh giá.
-- Kiểm tra job BI không thể lấy thêm cột raw chỉ bằng một câu SQL khác.
-- Kiểm tra quyền truy cập và khả năng export của các bảng tổng hợp có dữ liệu nhạy cảm.
-- Kiểm tra khi restore backup, các hạn chế truy cập và quy tắc xử lý dữ liệu hết hạn vẫn được áp dụng.
+- Generate reports with very small groups and verify whether specific individuals can be inferred.
+- Verify post-JOIN datasets are reclassified and shared only under newly assessed purposes.
+- Verify BI jobs cannot pull extra raw columns simply via an altered SQL query.
+- Verify access permissions and export capabilities on aggregated tables derived from sensitive data.
+- Verify after backup restore that access restrictions and expiry rules remain enforced.
 
-## 16. Chỉ số giám sát và trách nhiệm
+## 16. Monitoring metrics and accountability
 
-| Chỉ số | Ý nghĩa và cách dùng |
+| Metric | Meaning and usage |
 |---|---|
-| Tỷ lệ thay đổi có screening privacy impact trước triển khai | Khả năng phát hiện sớm các luồng rủi ro |
-| Tỷ lệ field có purpose và necessity decision | Mức độ giải trình lý do thu/dùng |
-| Số luồng dữ liệu không có bên nhận/owner được xác minh | Khoảng trống trong data map |
-| Số field ngoài allowlist xuất hiện trong event/export | Dấu hiệu chia sẻ quá nhu cầu |
-| Số dữ liệu nhạy cảm xuất hiện ở log/test | Dấu hiệu lan truyền ngoài thiết kế |
-| Tỷ lệ hành động giảm thiểu có test evidence | Mức hiệu lực của biện pháp đã đề xuất |
-| Tỷ lệ hoàn thành retention/deletion và xử lý lỗi | Khả năng kết thúc vòng đời |
-| Số đánh giá phải mở lại do thay purpose/recipient | Chất lượng quản trị thay đổi |
-| Số kịch bản residual risk chưa có owner | Khoảng trống quyết định |
+| Share of changes with pre-launch privacy impact screening | Early detection capability for risky flows |
+| Share of fields with purpose and necessity decisions | Accountability for why data is collected/used |
+| Data flows missing verified recipient/owner | Gaps in the data map |
+| Out-of-allowlist fields appearing in events/exports | Indicator of over-sharing |
+| Sensitive data appearing in logs/tests | Indicator of unintended spread |
+| Share of mitigations backed by test evidence | Actual effectiveness of proposed measures |
+| Retention/deletion completion and error-handling rate | Lifecycle closure capability |
+| Assessments reopened due to purpose/recipient changes | Change governance quality |
+| Residual risk scenarios lacking an owner | Decision accountability gaps |
 
-Không dùng số lượng biểu mẫu đã ký hoặc điểm số trung bình làm thước đo duy nhất. Chất lượng privacy-by-design được thể hiện ở **dữ liệu thực tế được giảm đi**, đường truy cập được giới hạn, tác động được kiểm soát và bằng chứng thực thi có thể đối chiếu.
+Do not use signed form counts or average scores as the sole metric. Quality of privacy-by-design shows in **actual data reduced**, narrowed access paths, controlled impacts, and verifiable execution evidence.
 
-### 16.1. Ai chịu trách nhiệm?
+### 16.1. Who is responsible?
 
-| Vai trò | Nhiệm vụ trong đánh giá |
+| Role | Responsibility in assessment |
 |---|---|
-| **Product/Business owner** | Mô tả mục đích, lợi ích, quy trình và phương án thay thế |
-| **Data owner** | Xác định phạm vi dữ liệu, classification, bên nhận và quyết định xử lý |
-| **Privacy/Compliance/Legal** | Xem điều kiện xử lý, tác động tới quyền và các thủ tục bắt buộc theo khuôn khổ áp dụng |
-| **Security** | Đánh giá kỹ thuật, truy cập, dữ liệu nhạy cảm và khả năng rò rỉ |
-| **Engineering/Data platform** | Thiết kế hạn chế thu, luồng, chính sách truy cập, masking, retention/xóa |
-| **Data steward** | Kiểm kê, metadata, nhãn, lineage, chất lượng thông tin |
-| **System/Vendor owner** | Xác nhận cách hệ thống và bên nhận thực sự xử lý/lưu dữ liệu |
+| **Product/Business owner** | Describe purpose, benefits, workflows, and lower-data alternatives |
+| **Data owner** | Define data scope, classification, recipients, and processing decisions |
+| **Privacy/Compliance/Legal** | Review processing conditions, rights impact, and mandatory procedures under applicable frameworks |
+| **Security** | Assess technical controls, access, sensitive data, and leakage risks |
+| **Engineering/Data platform** | Implement collection limits, flows, access policies, masking, retention/deletion |
+| **Data steward** | Maintain inventory, metadata, labels, lineage, information quality |
+| **System/Vendor owner** | Confirm how systems and recipients actually process/store data |
 
-Các vai trò có thể gộp hoặc chia tùy tổ chức; trách nhiệm pháp lý thực tế còn phụ thuộc quy định áp dụng. Phải có người **chấp nhận hoặc từ chối residual risk theo thẩm quyền**, không để kỹ sư tự chọn trạng thái APPROVED vì tính năng đã hoàn thành.
+Roles can be combined or split per organization; actual legal liability also depends on applicable law. Someone with proper authority must **accept or reject residual risk**—never let engineers mark APPROVED merely because coding finished.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix it |
 |---|---|---|
-| Đồng nhất privacy impact với data breach | Bỏ sót theo dõi, suy luận, dùng sai mục đích | Xem cả hoạt động bình thường và sự cố |
-| Chỉ tính chi phí cho doanh nghiệp | Không phản ánh tổn hại cá nhân | Đánh giá hậu quả cho người liên quan |
-| Chỉ kiểm tra tên trường “nhạy cảm” | Bỏ qua ghép nguồn, ID ổn định và dữ liệu dẫn xuất | Xem data map, lineage và khả năng liên kết |
-| Có encryption nên cho phép giữ mọi dữ liệu | Encryption không làm dữ liệu bớt cần hay mất tác động suy luận | Tối thiểu hóa ngay từ nguồn |
-| Dùng masking UI làm biện pháp duy nhất | API, SQL, export và log có thể vẫn chứa bản rõ | Field projection và quyền tại server/điểm dữ liệu |
-| Bỏ qua người nhận thứ ba | Đường lan truyền và retention không còn kiểm soát | Kiểm kê từng recipient và payload |
-| Xem dữ liệu đã tổng hợp luôn vô danh | Nhóm nhỏ và nối nguồn có thể nhận diện lại | Đánh giá trước khi phát hành |
-| Gắn classification rồi coi như PIA xong | Nhãn không mô tả toàn bộ tác động xử lý | Ghi kịch bản, hậu quả, kiểm soát và quyết định |
-| Chấm điểm xong nhưng không đổi thiết kế | Tác động vẫn tồn tại trong hệ thống | Gắn action với owner, test và mốc kiểm chứng |
-| Hạ điểm vì control mới “đang lên kế hoạch” | Residual risk không có bằng chứng | Chỉ cập nhật dựa trên kết quả triển khai |
-| Giữ dữ liệu vì “biết đâu hữu ích” | Tăng thời gian và khả năng sử dụng ngoài mục đích | Retention theo mục đích và xóa có kiểm chứng |
-| Copy production vào QA | Nhân bản dữ liệu thật ra môi trường rộng quyền | Synthetic data và ngoại lệ có đánh giá |
-| Quên AI prompt, embedding và checkpoint | Tập dẫn xuất mới có thể giữ thông tin nhạy cảm | Kiểm kê và kiểm tra privacy impact riêng |
-| Không rà soát khi tính năng thay đổi | Đánh giá nhanh chóng lỗi thời | Review trigger dựa trên purpose, dữ liệu và recipient |
+| Equating privacy impact with data breaches | Misses surveillance, inference, and purpose misuse | Examine both normal operations and incidents |
+| Counting only enterprise costs | Fails to reflect harm to individuals | Assess consequences for data subjects |
+| Checking only “sensitive” field names | Misses source joins, stable IDs, and derived data | Inspect data maps, lineage, and linkability |
+| Allowing keeping everything because of encryption | Encryption neither makes data necessary nor stops inference harm | Minimize right at the source |
+| Relying on UI masking as the sole safeguard | APIs, SQL, exports, and logs may still hold plaintext | Enforce field projections and permissions at server/datastore |
+| Ignoring third-party recipients | Downstream spread and retention go unmonitored | Inventory every recipient and payload |
+| Treating aggregated data as always anonymous | Small groups and source joins can re-identify | Assess before release |
+| Assigning classification and treating PIA as done | Labels do not describe full processing impacts | Document scenarios, consequences, controls, and decisions |
+| Scoring without changing design | Impact remains inside the system | Link actions to owners, tests, and verification milestones |
+| Lowering scores for “planned” controls | Residual risk lacks evidence | Update only based on verified implementation |
+| Retaining data “just in case it's useful” | Increases duration and out-of-purpose exposure | Purpose-based retention and verified deletion |
+| Copying production into QA | Replicates real data to broader-access environments | Synthetic data and reviewed exceptions |
+| Forgetting AI prompts, embeddings, and checkpoints | New derived artifacts can retain sensitive info | Inventory and run dedicated privacy impact checks |
+| Not reviewing when features change | Assessments rapidly go stale | Trigger reviews on purpose, data, and recipient changes |
 
-## 18. Bài tập thực hành
+## 18. Practical exercise
 
-Một tổ chức triển khai ứng dụng **đặt lịch tư vấn từ xa**. Đề xuất ban đầu thu họ tên, email, số điện thoại, khu vực cư trú, nội dung yêu cầu, lịch sử truy cập, vị trí GPS liên tục và ghi âm mọi buổi tư vấn. Bên cung cấp muốn:
+An organization launches a **remote consultation booking** app. The initial proposal collects full name, email, phone number, residential area, request details, access history, continuous GPS location, and audio recordings of every session. The provider wants to:
 
-1. **Xác nhận và nhắc lịch** cho người dùng.
-2. **Tổng hợp số lượt tư vấn** theo khu vực/tháng.
-3. **Huấn luyện mô hình AI** từ toàn bộ ghi âm và nội dung yêu cầu để dự đoán nhu cầu tư vấn tương lai.
-4. **Gỡ lỗi kỹ thuật** bằng log API chứa request body.
+1. **Confirm and remind** users of appointments.
+2. **Aggregate consultation counts** by region/month.
+3. **Train an AI model** on all recordings and request details to predict future consultation demand.
+4. **Debug technical issues** using API logs containing request bodies.
 
-### Yêu cầu
+### Requirements
 
-1. Viết purpose statement rõ ràng cho từng mục đích. Mục đích nào cần được đánh giá riêng thay vì gộp?
-2. Chỉ ra ít nhất **sáu kịch bản privacy impact** có thể xảy ra, bao gồm cả kịch bản **không có lộ lọt dữ liệu**.
-3. Xác định trường REQUIRED, CONDITIONAL và NOT_NECESSARY theo từng mục đích. Lý giải trường nào có thể thay bằng kết quả tổng hợp hoặc thông tin ít chi tiết hơn.
-4. Đề xuất classification và biện pháp bảo vệ cho nội dung yêu cầu, ghi âm và log.
-5. Xây bảng severity/likelihood cho ba kịch bản và nêu rõ giả định.
-6. Thiết kế các hành động giảm thiểu và hai bài kiểm thử thực thi.
-7. Mô tả data map phải có những nút/bản sao nào và nơi cần xem retention/xóa.
+1. Write clear purpose statements for each purpose. Which purposes must be assessed separately rather than bundled?
+2. Identify at least **six plausible privacy impact scenarios**, including scenarios **with no data breach**.
+3. Classify fields as REQUIRED, CONDITIONAL, or NOT_NECESSARY per purpose. Explain which fields can be replaced by aggregates or coarser info.
+4. Propose classification and safeguards for request details, audio recordings, and logs.
+5. Build a severity/likelihood table for three scenarios and explicitly state assumptions.
+6. Design mitigations and two executable tests.
+7. Describe which nodes/copies the data map must include and where retention/deletion must be checked.
 
-### 18.1. Hướng giải tham khảo
+### 18.1. Reference solution guide
 
-**Mục đích nhắc lịch:** chỉ cần định danh lịch hẹn, thời gian và **một kênh liên lạc phù hợp**. Email, số điện thoại có thể là các lựa chọn có điều kiện. Không tự động cần GPS liên tục, ghi âm hoặc toàn bộ nội dung yêu cầu.
+**Reminder purpose:** only needs appointment ID, time, and **one suitable contact channel**. Email and phone can be conditional choices. Does not automatically need continuous GPS, audio recordings, or full request details.
 
-**Mục đích thống kê:** có thể chỉ cần khu vực đã chuẩn hóa, tháng và số lượt. Không cần đưa email hoặc nội dung tư vấn bản rõ vào báo cáo. Nhóm ít người cần đánh giá nguy cơ suy luận lại danh tính.
+**Statistics purpose:** may need only normalized region, month, and counts. Do not put emails or plaintext consultation details into reports. Small-count groups need re-identification risk evaluation.
 
-**Mục đích huấn luyện AI:** là hoạt động khác với cung cấp buổi tư vấn, phải đánh giá điều kiện xử lý, quyền, tác động, bên nhận, tập dữ liệu tối thiểu và khả năng dùng dữ liệu giả/đã giảm nhận diện. Không cho phép mặc định đưa toàn bộ ghi âm sang pipeline mới.
+**AI training purpose:** is distinct from delivering the consultation session; requires evaluating processing conditions, permissions, impacts, recipients, minimum datasets, and suitability of synthetic/de-identified data. Do not allow piping all recordings into a new pipeline by default.
 
-**Mục đích chẩn đoán kỹ thuật:** log nên ghi metadata như route, mã lỗi, thời gian, trace ID, không chứa body nhạy cảm nếu không có lý do/kiểm soát riêng.
+**Technical diagnostics purpose:** logs should record metadata like route, error code, timestamp, and trace ID, avoiding sensitive bodies absent dedicated justification and controls.
 
-Ví dụ sáu kịch bản:
+Example six scenarios:
 
-| Kịch bản | Tác động có thể xảy ra |
+| Scenario | Potential impact |
 |---|---|
-| GPS liên tục dù lịch hẹn không cần | Theo dõi và suy luận lịch trình cá nhân |
-| Ghi âm mặc định mọi buổi | Thu dữ liệu có nội dung nhạy cảm và kéo dài thời gian tồn tại |
-| Huấn luyện AI từ ghi âm không được đánh giá riêng | Thay mục đích, suy luận nhạy cảm và lan truyền qua nhà cung cấp |
-| Log giữ nội dung yêu cầu | Bản sao nhạy cảm ở nơi quyền truy cập rộng hơn |
-| Báo cáo theo vùng quá nhỏ | Nhận diện hoặc suy luận đặc điểm của người tham gia |
-| Quên xóa bản ghi ở backup/test | Dữ liệu tồn tại sau khi nhu cầu đã kết thúc |
+| Continuous GPS even though booking does not need it | Tracking and inferring personal schedules |
+| Default audio recording of every session | Capturing sensitive content and extending persistence |
+| AI training from recordings without separate review | Purpose shift, sensitive inference, and vendor spread |
+| Logs retaining request contents | Sensitive copy where read permissions are broader |
+| Overly small regional report groups | Identifying or inferring participant traits |
+| Forgetting deletion in backups/tests | Data persists after need ends |
 
-**Giảm thiểu ưu tiên:** không thu GPS liên tục; xem ghi âm có thật cần không và điều kiện áp dụng; thu nội dung yêu cầu ở mức cần thiết; tách mục đích AI; tổng hợp số liệu; lọc log; kiểm tra backup và test; định nghĩa retention theo mục đích.
+**Priority mitigations:** drop continuous GPS; evaluate whether audio recording is genuinely needed and under what conditions; collect request details only as needed; separate the AI purpose; aggregate metrics; scrub logs; check backups and tests; define purpose-bound retention.
 
-**Kiểm thử mẫu:**
+**Sample tests:**
 
 ~~~text
 GIVEN purpose = APPOINTMENT_REMINDER
@@ -792,24 +792,24 @@ WHEN  success and error requests are processed
 THEN  the fake note does not appear in log sinks or public error output
 ~~~
 
-Với bài tập thực tế, học viên phải bổ sung **bằng chứng điều kiện xử lý**, phân quyền, owner, khoảng thời gian và người nhận; không thể kết luận một hoạt động được phép chỉ dựa vào việc cho điểm rủi ro thấp.
+In real exercises, learners must add **processing condition evidence**, access controls, owners, time bounds, and recipients; an activity cannot be deemed permissible merely from a low risk score.
 
-## 19. Checklist đánh giá Privacy impact
+## 19. Privacy impact assessment checklist
 
-- [ ] Đã xác định mục đích, hoạt động xử lý, nhóm người bị ảnh hưởng và kết quả cần đạt.
-- [ ] Có data inventory/data map bao phủ nguồn, field, API, service, lưu trữ, event, log, backup, test và bên nhận.
-- [ ] Đã xem cả tác động khi hệ thống hoạt động đúng thiết kế và khi có lỗi/sự cố.
-- [ ] Đã xem khả năng tái nhận diện, kết hợp nguồn, suy luận và dữ liệu dẫn xuất.
-- [ ] Từng kịch bản ghi rõ hoạt động, hậu quả với con người, giả định và mức độ không chắc chắn.
-- [ ] Đã đánh giá necessity cho từng field theo purpose, operation, recipient, độ chi tiết và thời gian.
-- [ ] Đã kiểm tra điều kiện xử lý, các thủ tục privacy/compliance có thể cần và người phê duyệt.
-- [ ] Classification, labeling, access, masking và sharing được nối với quyết định xử lý cụ thể.
-- [ ] Đã ưu tiên không thu/giảm dữ liệu trước khi dựa vào mã hóa hoặc masking.
-- [ ] Mỗi kiểm soát có owner, môi trường thực thi và bằng chứng kiểm thử.
-- [ ] Residual risk được đánh giá **sau** khi xác minh biện pháp, không chỉ sau khi ghi kế hoạch.
-- [ ] Retention, xóa, ngoại lệ, cache, queue, log, backup và restore đã được rà soát.
-- [ ] Có kiểm thử luồng phụ, dữ liệu thừa, quyền ngoài mục đích và dữ liệu dẫn xuất.
-- [ ] Có review trigger khi đổi mục đích, bên nhận, loại dữ liệu, AI/analytics, mô hình quyền hoặc thời hạn.
-- [ ] Có hồ sơ quyết định rõ ràng: chấp nhận với điều kiện, yêu cầu thiết kế lại hoặc không triển khai.
+- [ ] Defined purpose, processing activities, affected groups, and intended outcomes.
+- [ ] Data inventory/data map covers sources, fields, APIs, services, storage, events, logs, backups, tests, and recipients.
+- [ ] Considered both normal designed behavior and error/incident scenarios.
+- [ ] Evaluated re-identifiability, source combination, inference, and derived data.
+- [ ] Each scenario records activity, human consequences, assumptions, and uncertainty.
+- [ ] Assessed field-level necessity across purpose, operation, recipient, granularity, and duration.
+- [ ] Checked processing conditions, potentially required privacy/compliance procedures, and approvers.
+- [ ] Linked classification, labeling, access, masking, and sharing to concrete handling decisions.
+- [ ] Prioritized non-collection/data reduction before relying on encryption or masking.
+- [ ] Every control has an owner, enforcement point, and test evidence.
+- [ ] Residual risk evaluated **after** verifying safeguards, not merely after writing a plan.
+- [ ] Reviewed retention, deletion, exceptions, caches, queues, logs, backups, and restores.
+- [ ] Tests cover secondary flows, excess fields, out-of-purpose access, and derived data.
+- [ ] Review triggers exist for changes in purpose, recipients, data types, AI/analytics, permission models, or retention.
+- [ ] Clear decision record: approved with conditions, redesign required, or blocked from launch.
 
-**Kết luận:** **Privacy impact** là đánh giá tác động của **toàn bộ cách dữ liệu được xử lý lên con người**, không chỉ kiểm tra sự cố lộ lọt. Phân loại và gắn nhãn giúp nhận diện nơi cần bảo vệ; data minimization và thiết kế theo mục đích giúp **giảm sự cần thiết phải có dữ liệu nhạy cảm**; masking, quyền truy cập, chia sẻ có giới hạn, retention, xóa và kiểm thử giúp giảm tác động còn lại. Một đánh giá có giá trị phải dẫn tới **quyết định thiết kế và bằng chứng thực thi**, rồi được xem lại khi hệ thống thay đổi.
+**Conclusion:** **Privacy impact** evaluates how **the entirety of data handling affects people**, not merely breach events. Classification and labeling identify where protection is needed; data minimization and purpose-driven design **reduce the need to hold sensitive data**; masking, access control, bounded sharing, retention, deletion, and testing reduce residual impact. A worthwhile assessment drives **concrete design decisions and execution evidence**, then gets revisited whenever the system changes.

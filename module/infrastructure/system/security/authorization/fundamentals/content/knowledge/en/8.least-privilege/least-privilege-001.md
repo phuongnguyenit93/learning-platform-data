@@ -1,26 +1,26 @@
-# Minimum necessary permission: cấp đúng lượng quyền tối thiểu cần thiết
+# Minimum necessary permission: granting the exact minimum permissions required
 
-## Mục tiêu học tập
+## Learning objectives
 
-**Minimum necessary permission** là cách áp dụng nguyên tắc **least privilege** (đặc quyền tối thiểu): mỗi người dùng, tài khoản dịch vụ hoặc tiến trình chỉ được cấp **những quyền cần thiết để thực hiện nhiệm vụ được giao**, trong **phạm vi tài nguyên phù hợp** và **thời gian cần thiết**. Khi nhiệm vụ thay đổi hoặc kết thúc, quyền phải được điều chỉnh hay thu hồi.
+**Minimum necessary permission** is the application of the principle of **least privilege**: each user, service account, or process is granted only **the permissions needed to perform an assigned task**, within **the appropriate resource scope** and for **the required duration**. When the task changes or ends, the permissions must be adjusted or revoked.
 
-Ví dụ, người chấm bài cần xem bài nộp và ghi điểm cho các khóa học mình phụ trách. Người đó **không vì thế được phép** xuất bảng điểm của toàn bộ tenant, sửa role của giảng viên khác, xóa khóa học hay đọc dữ liệu của tenant bên cạnh. Mỗi quyền phát sinh thêm đều mở rộng khả năng lạm dụng, thiệt hại khi tài khoản bị chiếm đoạt và phạm vi lỗi khi ứng dụng có lỗ hổng.
+For example, a grader needs to view submissions and record grades for the courses they are assigned to. That person **is not thereby allowed** to export gradebooks for the entire tenant, modify other instructors' roles, delete courses, or read data from a neighboring tenant. Every additional permission expands the potential for abuse, the blast radius if an account is compromised, and the scope of impact when an application has a vulnerability.
 
-Sau khi học bài này, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích “quyền tối thiểu cần thiết” và phân biệt với nguyên tắc **mặc định từ chối**, xác thực danh tính và phân tách nhiệm vụ.
-2. Đánh giá quyền dựa trên **subject, action, resource, context**, thay vì chỉ hỏi “người dùng có role gì?”.
-3. Thiết kế quyền tối thiểu theo **hành động, đối tượng, tenant, dữ liệu, điều kiện và thời hạn** bằng RBAC kết hợp ABAC.
-4. Áp dụng giới hạn quyền tại server cho API, truy vấn danh sách, tác vụ nền và tài khoản dịch vụ.
-5. Xây dựng quy trình cấp/thu hồi quyền, kiểm toán và kiểm thử để phát hiện cấp quyền quá rộng hoặc thiếu thực thi.
+1. Explain "minimum necessary permission" and distinguish it from **deny by default**, identity authentication, and separation of duties.
+2. Evaluate permissions based on **subject, action, resource, and context**, rather than simply asking "what role does the user have?".
+3. Design least-privilege access across **actions, objects, tenants, data, conditions, and time bounds** using RBAC combined with ABAC.
+4. Enforce permission boundaries on the server for APIs, list queries, background tasks, and service accounts.
+5. Establish processes for granting/revoking permissions, auditing, and testing to detect over-broad grants or missing enforcement.
 
-## 1. “Minimum necessary” có nghĩa là gì?
+## 1. What does "minimum necessary" mean?
 
-Nguyên tắc có thể diễn đạt thành câu hỏi:
+The principle can be framed as a question:
 
-> Với công việc **cụ thể đang được thực hiện**, chủ thể cần được phép **làm chính xác những hành động nào**, **với những tài nguyên nào**, **trong điều kiện và khoảng thời gian nào**?
+> For the **specific task currently being performed**, **which exact actions** does the subject need to be allowed to take, **on which resources**, **under what conditions and within what time window**?
 
-Một permission thường được mô hình hóa bằng tập điều kiện:
+A permission is often modeled as a set of conditions:
 
 ```text
 Permission = (action, resource scope, conditions)
@@ -29,71 +29,71 @@ Grant      = (subject/role, permission, validity, delegation rules)
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-Một số hệ thống dùng permission như chuỗi `course:update`, số khác định nghĩa permission có kèm scope hoặc policy. Dù cách biểu diễn khác nhau, câu hỏi trọng tâm vẫn là **quyền ấy cho phép tác động gì lên dữ liệu nào**.
+Some systems represent a permission as a string like `course:update`, while others define permissions with attached scopes or policies. Regardless of the representation, the core question remains **what impact that permission allows on which data**.
 
-Ví dụ cần cấp quyền cho trợ giảng An ở tenant A:
+Suppose we need to grant permissions to teaching assistant An in tenant A:
 
-| Phương án cấp quyền | Đánh giá |
+| Grant option | Assessment |
 | --- | --- |
-| `platform_admin` trên toàn hệ thống | Quá rộng: cho quyền vượt tenant và nhiệm vụ |
-| `tenant_admin` của A | Vẫn quá rộng: có thể quản lý thành viên, cài đặt, role |
-| `teacher` toàn bộ tenant A | Có thể quá rộng nếu An chỉ phụ trách một khóa học |
-| `submission:read` và `submission:grade` ở `course-42` của tenant A | Phù hợp hơn với việc chấm bài, nếu đó đúng là công việc được giao |
-| Cũng cấp `grades:export_all` và `membership:assign_role` | Không cần cho công việc chấm bài thông thường |
+| `platform_admin` system-wide | Too broad: grants cross-tenant and out-of-scope permissions |
+| `tenant_admin` of A | Still too broad: can manage members, settings, and roles |
+| `teacher` across all of tenant A | May be too broad if An is only assigned to one course |
+| `submission:read` and `submission:grade` on `course-42` in tenant A | Better suited to grading, provided that matches the assigned task |
+| Also granting `grades:export_all` and `membership:assign_role` | Unnecessary for routine grading work |
 
-**Quyền tối thiểu không phải “càng ít quyền càng tốt bằng mọi giá”.** Một chính sách quá hẹp có thể khiến công việc hợp lệ không thực hiện được. Mục tiêu là **đủ quyền để hoàn thành nhiệm vụ được phê duyệt, nhưng không có khả năng thừa**.
+**Least privilege does not mean "as few permissions as possible at all costs."** An overly narrow policy can prevent legitimate work from being done. The goal is **enough permission to complete the approved task, without excess capability**.
 
-### Vì sao cần nguyên tắc này?
+### Why is this principle needed?
 
-- **Giảm phạm vi thiệt hại:** tài khoản trợ giảng bị chiếm đoạt chỉ tác động tới tài nguyên được giao thay vì toàn bộ tenant.
-- **Giảm lỗi phân quyền:** một chức năng mới không vô tình kế thừa các quyền quản trị không liên quan.
-- **Tăng khả năng kiểm toán:** dễ giải thích vì sao một vai trò cần permission nào.
-- **Thuận lợi khi thu hồi:** có thể gỡ một quyền hoặc một phạm vi mà không phải khóa toàn bộ tài khoản.
-- **Giảm quyền tồn dư:** người chuyển nhóm hoặc kết thúc dự án không giữ mãi đặc quyền từ nhiệm vụ cũ.
+- **Reduce blast radius:** a compromised teaching assistant account only affects the assigned resources rather than the entire tenant.
+- **Reduce authorization bugs:** a new feature does not accidentally inherit unrelated administrative permissions.
+- **Improve auditability:** it is easy to explain why a role needs each permission.
+- **Simplify revocation:** a single permission or scope can be removed without locking the entire account.
+- **Reduce residual privilege:** someone who switches teams or finishes a project does not retain privileges from past tasks forever.
 
-Đây là một nguyên tắc thiết kế, không phải bảo đảm rằng không còn lỗ hổng. Một permission nhỏ vẫn có thể bị lạm dụng nếu API thực thi sai, bỏ qua tenant hoặc trả quá nhiều trường dữ liệu.
+This is a design principle, not a guarantee that no vulnerabilities remain. Even a narrow permission can be abused if an API enforces it improperly, skips tenant checks, or returns too many data fields.
 
-## 2. Phân biệt least privilege với các khái niệm liên quan
+## 2. Distinguishing least privilege from related concepts
 
-| Khái niệm | Câu hỏi chính | Quan hệ với quyền tối thiểu |
+| Concept | Core question | Relationship to minimum necessary permission |
 | --- | --- | --- |
-| **Authentication** | Ai đang gửi yêu cầu? | Xác minh danh tính, nhưng không quyết định được phép làm gì |
-| **Authorization** | Subject có được thực hiện action trên resource trong context này không? | Là nơi chính sách quyền tối thiểu được đánh giá |
-| **Least privilege** | Tập quyền được cấp và sử dụng có đúng mức cần thiết không? | Nguyên tắc thiết kế và vận hành quyền |
-| **Deny by default** | Nếu không tìm thấy cho phép hợp lệ, hệ thống làm gì? | Từ chối mặc định giúp không tự mở quyền thiếu khai báo |
-| **Separation of duties** | Những bước nhạy cảm nào phải được thực hiện bởi các chủ thể độc lập? | Ngăn một người đồng thời có các năng lực gây xung đột |
-| **Need to know** | Chủ thể có cần biết dữ liệu cụ thể để làm việc không? | Là một tiêu chí quan trọng khi giới hạn quyền đọc |
-| **Defense in depth** | Có những lớp bảo vệ nào khi một lớp sai? | PEP, transaction guard, row-level security, audit hỗ trợ quyền tối thiểu |
+| **Authentication** | Who is sending the request? | Verifies identity, but does not decide what actions are allowed |
+| **Authorization** | Is the subject allowed to perform this action on this resource in this context? | Where minimum necessary permission policies are evaluated |
+| **Least privilege** | Is the set of granted and used permissions strictly what is needed? | Design and operational principle for permissions |
+| **Deny by default** | If no valid allow rule is found, what does the system do? | Denying by default prevents undeclared permissions from opening automatically |
+| **Separation of duties** | Which sensitive steps must be performed by independent subjects? | Prevents one person from simultaneously holding conflicting capabilities |
+| **Need to know** | Does the subject need to know specific data to do their job? | An important criterion when restricting read permissions |
+| **Defense in depth** | What protective layers exist if one layer fails? | PEP, transaction guards, row-level security, and auditing support least privilege |
 
-Ví dụ: yêu cầu MFA làm tăng mức bảo đảm **authentication** cho một admin action nhưng không thay thế kiểm tra `membership:assign_role`. Một người đã qua MFA vẫn không được tự cấp role toàn hệ thống nếu chính sách không cho phép. Tương tự, áp dụng `deny by default` giúp ngăn action mới tự được phép, nhưng vẫn phải bảo đảm các role đã cấp không quá rộng.
+For example, requiring MFA strengthens **authentication** assurance for an admin action, but does not replace checking `membership:assign_role`. Someone who has passed MFA still must not be allowed to assign system-wide roles to themselves if policy forbids it. Similarly, applying `deny by default` prevents new actions from being automatically permitted, yet you still must ensure existing granted roles are not overly broad.
 
-## 3. Sáu chiều cần thu hẹp của một permission
+## 3. Six dimensions for narrowing a permission
 
-Một hệ thống chỉ quy định “role editor có action update” chưa chắc đã thực hiện least privilege. Để biết quyền thật sự nhỏ đến đâu, cần xét đồng thời nhiều chiều:
+A system that merely states "the editor role has the update action" has not necessarily implemented least privilege. To know how narrow a permission truly is, multiple dimensions must be considered together:
 
-| Chiều giới hạn | Câu hỏi | Ví dụ giới hạn tối thiểu |
+| Constraint dimension | Question | Least-privilege example |
 | --- | --- | --- |
-| **Action** | Được làm thao tác nào? | `document:comment` thay vì `document:delete` |
-| **Resource/object** | Được tác động tới đối tượng nào? | Chỉ `doc-42` hoặc tài liệu được phân công |
-| **Tenant/namespace** | Được làm trong tổ chức/phạm vi nào? | Tenant A, không phải mọi tenant |
-| **Dữ liệu/field** | Được nhìn thấy hoặc thay đổi trường nào? | Xem điểm tổng hợp, không xuất email và điểm từng học viên |
-| **Context/điều kiện** | Khi nào yêu cầu hợp lệ? | Chỉ sửa bản nháp; MFA gần đây khi xuất dữ liệu nhạy cảm |
-| **Thời hạn** | Quyền có hiệu lực bao lâu? | Trong kỳ đánh giá, hết hiệu lực sau ngày được phê duyệt |
+| **Action** | Which operation is allowed? | `document:comment` instead of `document:delete` |
+| **Resource/object** | Which object may be acted upon? | Only `doc-42` or assigned documents |
+| **Tenant/namespace** | Within which organization/scope? | Tenant A, not every tenant |
+| **Data/field** | Which fields may be viewed or modified? | View aggregate grades, not export individual student emails and scores |
+| **Context/conditions** | When is the request valid? | Only edit drafts; recent MFA for exporting sensitive data |
+| **Time bound** | How long is the permission valid? | During the grading period, expiring after the approved date |
 
-Các chiều này **phải được đánh giá cùng nhau**. Quyền `course:update` chỉ với `course-42` có thể vẫn quá rộng nếu API cho sửa cả `ownerId` hoặc `status`. Quyền `grades:export` trong tenant A vẫn có thể quá rộng nếu không giới hạn khóa học mà người dùng phụ trách.
+These dimensions **must be evaluated together**. A `course:update` permission scoped only to `course-42` can still be too broad if the API allows modifying `ownerId` or `status`. A `grades:export` permission in tenant A can still be too broad if it is not restricted to the courses the user is responsible for.
 
-### Ví dụ: ba cấp độ cấp quyền
+### Example: three levels of granting permissions
 
-Giả sử trợ giảng cần nhập nhận xét cho bài nộp của khóa học `course-42`:
+Suppose a teaching assistant needs to enter comments on submissions in `course-42`:
 
 ```text
-Cấp quá rộng:
+Granted too broadly:
   { action: "*", resource: "*", tenant: "*" }
 
-Ít rộng hơn nhưng chưa đạt:
+Narrower, but still insufficient:
   { action: "submission:*", resource: "tenant-A/*" }
 
-Phù hợp với nhiệm vụ:
+Matched to the task:
   { action: "submission:comment",
     resource: "course-42/submissions/*",
     tenant: "tenant-A",
@@ -101,40 +101,40 @@ Phù hợp với nhiệm vụ:
     expiresAt: "2027-01-31T23:59:59Z" }
 ```
 
-Đây là một **mẫu policy minh họa**, không phải cú pháp chuẩn áp dụng được trực tiếp cho mọi policy engine. Trong thực tế, ngày hết hạn, membership, quan hệ phân công và phạm vi tài nguyên cần được quản lý bằng nguồn dữ liệu tin cậy.
+This is an **illustrative policy pattern**, not a standard syntax applicable directly to every policy engine. In practice, expiration dates, membership, assignment relationships, and resource scopes must be managed from trusted data sources.
 
-## 4. Xác định quyền tối thiểu từ công việc thực tế
+## 4. Deriving least privilege from real tasks
 
-Hãy bắt đầu bằng **nhiệm vụ nghiệp vụ**, không bắt đầu bằng danh sách role có sẵn.
+Start from **business tasks**, not from an existing list of roles.
 
-Ví dụ một nền tảng học tập nhiều tenant có các công việc:
+For example, consider a multi-tenant learning platform with the following tasks:
 
-| Công việc | Action cần thiết | Tài nguyên/phạm vi phù hợp | Quyền không cần kèm theo |
+| Task | Required actions | Appropriate resource/scope | Unnecessary accompanying permissions |
 | --- | --- | --- | --- |
-| Người học xem bài đã được cấp | `course:read`, `lesson:read` | Khóa học đã đăng ký và bài được phát hành | `course:update`, `student:export_all` |
-| Trợ giảng nhận xét bài | `submission:read`, `submission:comment` | Bài nộp của lớp được giao | `submission:delete`, `membership:assign_role` |
-| Giảng viên chấm điểm | `submission:read`, `submission:grade` | Khóa học được phân công, bài ở trạng thái hợp lệ | `grades:export_all`, `tenant:update_settings` |
-| Người phụ trách xuất bản | `course:publish` | Khóa học trong tenant, đã được duyệt | `course:delete`, `policy:update` |
-| Nhân viên học vụ xuất báo cáo | `report:export` | Dataset, khoảng thời gian và các cột được phép | `system:read_all`, `membership:assign_role` |
-| Quản trị viên tenant mời thành viên | `membership:invite` | Tenant mình quản trị | `platform:manage_tenants`, `policy:publish_global` |
+| Learner views assigned lessons | `course:read`, `lesson:read` | Enrolled courses and published lessons | `course:update`, `student:export_all` |
+| Teaching assistant comments on submissions | `submission:read`, `submission:comment` | Submissions of assigned classes | `submission:delete`, `membership:assign_role` |
+| Instructor grades submissions | `submission:read`, `submission:grade` | Assigned courses, submissions in valid status | `grades:export_all`, `tenant:update_settings` |
+| Publication lead publishes course | `course:publish` | Approved courses within the tenant | `course:delete`, `policy:update` |
+| Academic staff exports reports | `report:export` | Permitted dataset, time range, and columns | `system:read_all`, `membership:assign_role` |
+| Tenant admin invites members | `membership:invite` | Only the tenant they administer | `platform:manage_tenants`, `policy:publish_global` |
 
-Việc đặt tên action theo cấu trúc `resource:verb` giúp trao đổi dễ hơn, nhưng chỉ có tác dụng khi được định nghĩa và dùng nhất quán ở tất cả đường thực thi.
+Naming actions in the `resource:verb` format makes communication easier, but it only works when actions are defined and used consistently across all execution paths.
 
-### Tách action khi hậu quả khác nhau
+### Split actions when consequences differ
 
-Không nên mặc định rằng có `read` thì có `export`, có `update` thì có `publish` hoặc có `invite` thì có `assign_role`.
+Do not assume that having `read` implies `export`, having `update` implies `publish`, or having `invite` implies `assign_role`.
 
-Ví dụ hành động `grades:read_summary` chỉ trả điểm trung bình của lớp; `grades:export_individual` trả danh sách điểm từng người. Hai quyền này khác hẳn nhau về phạm vi dữ liệu. Cũng vậy, `course:update_content` khác `course:change_owner` dù cả hai đều ghi dữ liệu.
+For example, `grades:read_summary` only returns the class average, whereas `grades:export_individual` returns every student's individual score list. Those two permissions differ dramatically in data exposure. Likewise, `course:update_content` differs from `course:change_owner`, even though both write data.
 
-Nên tách action khi có khác biệt về **nhóm người được phép, mức độ nhạy cảm, quy trình phê duyệt, phạm vi dữ liệu hoặc tác động nghiệp vụ**. Tránh chia action theo từng nút bấm thuần UI nếu chúng thật sự đại diện cùng một năng lực nghiệp vụ.
+Split actions when there are differences in **authorized audience, sensitivity level, approval workflow, data scope, or business impact**. Avoid creating separate actions for pure UI buttons if they genuinely represent the same business capability.
 
-## 5. RBAC là nền, ABAC và quyền cấp đối tượng là bộ giới hạn
+## 5. RBAC as the baseline; ABAC and object-level permissions as constraints
 
-### 5.1. RBAC giới hạn tập action theo vai trò
+### 5.1. RBAC restricts action sets by role
 
-**Role-Based Access Control (RBAC)** ánh xạ vai trò sang tập permission có ý nghĩa nghiệp vụ.
+**Role-Based Access Control (RBAC)** maps roles to business-meaningful permission sets.
 
-Ví dụ:
+Example:
 
 ```yaml
 roles:
@@ -151,13 +151,13 @@ roles:
     - membership:assign_limited_role
 ```
 
-Đây là cấu hình minh họa. Quyền `tenant_admin` được giới hạn ở hai action đã liệt kê, **không tự động bao gồm quyền global admin**. Các role khác nhau có thể cùng được cấp một action trong phạm vi khác nhau.
+This is an illustrative configuration. `tenant_admin` is restricted to the two listed actions and **does not automatically include global admin privileges**. Different roles can be granted the same action under different scopes.
 
-### 5.2. Role phải có phạm vi tenant
+### 5.2. Roles must be tenant-scoped
 
-Với hệ thống nhiều tenant, An có thể là `editor` của tenant A nhưng chỉ là `viewer` của tenant B. Nếu ứng dụng lưu và kiểm tra đơn giản `isEditor = true` ở cấp toàn tài khoản, An có thể vô tình sửa khóa học tenant B.
+In a multi-tenant system, An may be an `editor` in tenant A but only a `viewer` in tenant B. If the application stores and checks a simple account-wide flag `isEditor = true`, An could accidentally modify courses in tenant B.
 
-Nên biểu diễn membership theo phạm vi:
+Membership should be represented with scope:
 
 ```text
 subject u-17:
@@ -165,57 +165,57 @@ subject u-17:
   tenant-B -> roles: [viewer]
 ```
 
-Khi kiểm tra `course:update` trên `course-42`, server xác minh khóa học thuộc tenant A và lấy role của **u-17 trong tenant A**. Không dùng role của tenant khác để cấp quyền.
+When checking `course:update` on `course-42`, the server verifies that the course belongs to tenant A and retrieves **u-17's roles within tenant A**. Never use roles from another tenant to grant access.
 
-### 5.3. ABAC giới hạn theo thuộc tính và ngữ cảnh
+### 5.3. ABAC restricts by attributes and context
 
-**Attribute-Based Access Control (ABAC)** bổ sung điều kiện từ subject, resource, action và context.
+**Attribute-Based Access Control (ABAC)** adds conditions from the subject, resource, action, and context.
 
-Ví dụ `course:update` chỉ được phép khi:
+For example, `course:update` is permitted only when:
 
 ```text
-subject thuộc tenant của course
-AND subject có role editor trong tenant đó
+subject belongs to the course's tenant
+AND subject has role editor in that tenant
 AND course.ownerId == subject.id
 AND course.status == "draft"
 AND action == "course:update"
 ```
 
-RBAC cho phép editor *có thể được xét* quyền cập nhật; ABAC ràng buộc việc cập nhật vào đúng **đối tượng, chủ sở hữu và trạng thái**. Thay một trong các điều kiện thành sai thì từ chối.
+RBAC allows an editor to *be considered* for update access; ABAC binds the update to the exact **object, owner, and status**. If any one condition evaluates to false, deny the request.
 
-### 5.4. Quyền cấp đối tượng không thể thay thế bằng quyền của loại tài nguyên
+### 5.4. Object-level permissions cannot be replaced by resource-type permissions
 
-Trong cùng tenant A, An sở hữu `doc-42` còn Bình sở hữu `doc-43`. Quyền `document:update` của An chưa đủ để sửa tài liệu của Bình nếu chính sách yêu cầu owner.
+Within the same tenant A, An owns `doc-42` and Binh owns `doc-43`. An's `document:update` permission is not enough to edit Binh's document if the policy requires ownership.
 
-Các quan hệ như owner, collaborator, manager, reviewer hoặc thành viên một nhóm dự án cần được kiểm tra trên **resource thực tế**, bằng dữ liệu backend tin cậy. Thiếu bước này dễ gây **Broken Object Level Authorization (BOLA/IDOR)**: kẻ tấn công thay ID để truy cập đối tượng không được phép.
+Relationships such as owner, collaborator, manager, reviewer, or project team member must be checked on the **actual resource**, using trusted backend data. Skipping this step easily causes **Broken Object Level Authorization (BOLA/IDOR)**: an attacker changes an ID to access an unauthorized object.
 
-## 6. “Đúng mức” khi truy cập tài nguyên chưa có sẵn
+## 6. "Right-sized" access for resources that do not yet exist
 
-Least privilege cũng áp dụng cho **tài nguyên logic/virtual resource** và các hành động tạo mới. Ví dụ giảng viên muốn tạo một khóa học, lúc đó chưa có `courseId`. Thay vì cấp quyền tạo mọi khóa học, hệ thống đánh giá:
+Least privilege also applies to **logical/virtual resources** and creation actions. For example, an instructor wants to create a course when no `courseId` exists yet. Instead of granting permission to create any course anywhere, the system evaluates:
 
 ```text
-subject = giảng viên u-17, thuộc tenant A
+subject = instructor u-17, member of tenant A
 action = course:create
 resource = course_collection(tenant=A, department=dept-3)
 context = { visibility: "private" }
 
-Permit nếu u-17 được tạo trong dept-3 thuộc tenant A
+Permit if u-17 is allowed to create within dept-3 in tenant A
 ```
 
-Sau khi tạo, quyền được áp dụng theo resource vừa sinh ra, chẳng hạn chỉ được sửa nội dung ở trạng thái draft. **Quyền tạo không mặc nhiên cấp quyền xuất bản, chuyển sở hữu hoặc xóa tất cả đối tượng cùng loại.**
+After creation, permissions apply to the newly created resource—for example, allowing content edits only while in `draft` status. **Create permission does not implicitly grant permission to publish, transfer ownership, or delete all objects of the same type.**
 
-Với các báo cáo tổng hợp hoặc tập kết quả tìm kiếm, quyền gọi `report:export` hay `document:list` cũng phải được giới hạn **tập hàng, cột và tenant**. Quyết định cho phép gọi API không có nghĩa được xuất mọi bản ghi phía sau.
+For aggregate reports or search result sets, permission to invoke `report:export` or `document:list` must also be restricted by **rows, columns, and tenant**. Permission to call an API endpoint does not mean permission to export every underlying record.
 
-## 7. Ví dụ thực thi quyền tối thiểu tại server
+## 7. Server-side least-privilege enforcement example
 
-Xét chính sách:
+Consider this policy:
 
-- `viewer` được đọc khóa học đã xuất bản trong tenant.
-- `editor` được đọc khóa học trong phạm vi được giao và chỉ sửa **bản nháp mình sở hữu**.
-- `publisher` được xuất bản khóa học **đã phê duyệt** trong tenant.
-- Không role nào trong ví dụ tự có quyền gán role người khác, xuất điểm hay chuyển khóa học sang tenant khác.
+- `viewer` may read published courses within the tenant.
+- `editor` may read assigned courses and only edit **drafts they own**.
+- `publisher` may publish **approved** courses within the tenant.
+- None of the roles in this example automatically hold permissions to assign roles to others, export grades, or move a course to another tenant.
 
-### 7.1. PDP: hàm ra quyết định riêng
+### 7.1. PDP: dedicated decision function
 
 ```ts
 type Role = "viewer" | "editor" | "publisher";
@@ -223,7 +223,7 @@ type Action = "course:read" | "course:update" | "course:publish";
 
 type Principal = {
   userId: string;
-  tenantId: string; // Membership và tenant đã được backend xác minh.
+  tenantId: string; // Membership and tenant verified by backend.
   roles: ReadonlySet<Role>;
   assignedCourseIds: ReadonlySet<string>;
 };
@@ -268,14 +268,14 @@ function canPerform(
 }
 ```
 
-Hàm `canPerform` là **Policy Decision Point (PDP)** minh họa: nó chỉ đưa ra quyết định, không thay đổi dữ liệu. Role theo tenant và danh sách khóa học được giao phải đến từ nguồn tin cậy; không nhận các trường đó từ client để làm bằng chứng quyền.
+The `canPerform` function is an illustrative **Policy Decision Point (PDP)**: it only produces a decision and never mutates data. Tenant-scoped roles and assigned course lists must come from trusted sources; never accept those fields from the client as proof of authority.
 
-Cách mô hình hóa trong ví dụ không phải một quy tắc phổ quát. Nếu ứng dụng muốn giảng viên xem mọi khóa học mình phụ trách, kể cả đã xuất bản, chính sách cần được viết rõ để phản ánh điều đó. **Least privilege phải phù hợp với nghiệp vụ đã phê duyệt**, không phải một bảng role ngẫu nhiên.
+The modeling in this example is not a universal rule. If an application wants instructors to view all courses they teach, including published ones, the policy must explicitly reflect that requirement. **Least privilege must match approved business requirements**, not an arbitrary role table.
 
-### 7.2. PEP: chặn trước khi thực thi và giữ scope
+### 7.2. PEP: intercept before execution and preserve scope
 
 ```ts
-// Các interface repository/request/response/audit là giả định minh họa.
+// Repository/request/response/audit interfaces are illustrative placeholders.
 async function updateCourse(
   req: RequestContext,
   res: ResponseContext,
@@ -300,13 +300,13 @@ async function updateCourse(
     return res.sendStatus(403);
   }
 
-  // Chỉ cho sửa title/description, không cho truyền ownerId,
-  // tenantId, status, role hay các trường bảo mật khác.
+  // Only allow editing title/description; reject ownerId,
+  // tenantId, status, role, or other security-sensitive fields.
   const patch = validateEditableCourseFields(req.body);
 
-  // Repository PHẢI kiểm tra membership hiện tại, owner,
-  // tenant, status và version ở thời điểm ghi trong một
-  // transaction hoặc thao tác cập nhật có điều kiện tương đương.
+  // The repository MUST verify current membership, owner,
+  // tenant, status, and version at write time inside a
+  // transaction or equivalent conditional update.
   const outcome = await courseRepository.updateWithGuards({
     actorId: subject.userId,
     tenantId,
@@ -331,21 +331,21 @@ async function updateCourse(
 }
 ```
 
-Điểm quan trọng của ví dụ:
+Key takeaways from this example:
 
-1. **Subject** được xác thực, tenant được xác minh; client không thể tự nhận mình là admin qua body.
-2. **Action** gắn với handler: cập nhật là `course:update`, không cho client gửi `action="course:read"` để né kiểm tra.
-3. **Resource** được tải đúng tenant, owner và trạng thái, bảo vệ ở cấp đối tượng.
-4. **PEP (Policy Enforcement Point)** chỉ cho chạy khi PDP trả `Permit`.
-5. **Payload** được giới hạn trường; quyền sửa nội dung không bao gồm quyền chuyển owner hay xuất bản.
-6. **Điểm ghi** cần bảo vệ khi role/tài nguyên đổi giữa lúc kiểm tra và lúc cập nhật (TOCTOU).
-7. **Audit** phân biệt quyết định cho phép với thao tác thực sự đã áp dụng.
+1. **Subject** is authenticated and tenant is verified; the client cannot claim admin status in the body.
+2. **Action** is bound to the handler: updating is `course:update`, preventing a client from sending `action="course:read"` to bypass checks.
+3. **Resource** is loaded with matching tenant, owner, and status, providing object-level protection.
+4. **PEP (Policy Enforcement Point)** executes only when the PDP returns `Permit`.
+5. **Payload** is field-restricted; permission to edit content does not include changing the owner or publishing.
+6. **Write point** must guard against role or resource changes between the check and the update (TOCTOU).
+7. **Audit** distinguishes between the authorization decision and the actual applied operation.
 
-Lưu ý: `updateWithGuards` là một **hợp đồng thực thi**, không phải bằng chứng an toàn chỉ vì tên hàm. Repository phải hiện thực kiểm tra trong transaction, dùng guard đáng tin cậy hoặc cơ chế khóa/phiên bản phù hợp. Nếu không kiểm tra lại role, trạng thái và tenant ở điểm ghi, một request đã được cho phép lúc trước vẫn có thể ghi khi quyền hoặc tài nguyên đã đổi.
+Note: `updateWithGuards` is an **enforcement contract**, not proof of security just because of its name. The repository must actually implement the checks inside a transaction, using reliable guards or appropriate locking/versioning mechanisms. Without rechecking role, status, and tenant at the write point, a previously authorized request could still write after permissions or resource state have changed.
 
-### 7.3. Giới hạn cả truy vấn danh sách và cột dữ liệu
+### 7.3. Restrict both list queries and data columns
 
-Nếu người dùng được gọi `course:list` trong tenant A, đừng trả mọi khóa học của mọi tenant rồi nhờ frontend ẩn bớt. Một truy vấn minh họa cho danh mục khóa học đã xuất bản:
+If a user is allowed to call `course:list` in tenant A, do not return all courses across all tenants and rely on the frontend to hide them. An illustrative query for a catalog of published courses:
 
 ```sql
 SELECT id, title, published_at
@@ -356,40 +356,40 @@ ORDER BY published_at DESC
 LIMIT :page_size;
 ```
 
-`:trusted_tenant_id` phải đến từ context đã xác minh, được truyền bằng parameter; không chắp chuỗi SQL tùy ý từ request. Những khóa học không công khai, các trường như ghi chú nội bộ hoặc danh sách học viên cần chính sách khác. Với người dùng được xem khóa học riêng theo owner/assignment, bộ lọc phải phản ánh chính xác quan hệ đó.
+`:trusted_tenant_id` must come from a verified context and be passed as a parameter; never concatenate arbitrary SQL from the request. Non-public courses and fields such as internal notes or student rosters require separate policies. For users allowed to view private courses by ownership or assignment, the filter must accurately reflect that relationship.
 
-**Danh sách, tìm kiếm, tổng số, xuất CSV, GraphQL và API đọc từng ID phải cùng ranh giới quyền**. Chặn endpoint detail nhưng để list trả tài liệu private vẫn là vi phạm least privilege.
+**List endpoints, search, counts, CSV exports, GraphQL, and single-ID read APIs must share the exact same permission boundaries.** Blocking the detail endpoint while letting the list endpoint return private records still violates least privilege.
 
-## 8. Least privilege cho service account và tác vụ nền
+## 8. Least privilege for service accounts and background jobs
 
-Nguyên tắc cũng áp dụng cho **non-human principal**: backend service, job theo lịch, hệ thống tích hợp, agent vận hành và tài khoản máy.
+The principle also applies to **non-human principals**: backend services, scheduled jobs, integration systems, operational agents, and machine accounts.
 
-Ví dụ một job hằng đêm chỉ cần tạo thống kê ghi danh ở tenant A:
+For example, a nightly job only needs to generate enrollment statistics for tenant A:
 
-| Cách cấp quyền | Hệ quả |
+| Grant approach | Consequence |
 | --- | --- |
-| Dùng service account có quyền quản trị database mọi tenant | Quá rộng; một lỗi truy vấn có thể đọc hoặc xóa dữ liệu ngoài phạm vi |
-| Cho job quyền `SELECT` toàn bộ bảng và nhận tenantId từ payload tùy ý | Rủi ro đọc chéo tenant nếu job bị lợi dụng |
-| Service identity riêng, chỉ được đọc bảng/cột cần dùng, với ràng buộc tenant A hoặc scope đã ủy quyền | Thu hẹp ảnh hưởng của lộ credential hoặc lỗi lập trình |
+| Use a service account with database admin privileges across all tenants | Too broad; a single query bug can read or delete out-of-scope data |
+| Grant the job `SELECT` on entire tables and accept arbitrary `tenantId` from the payload | Risk of cross-tenant reads if the job is abused |
+| Dedicated service identity allowed to read only required tables/columns, bound to tenant A or authorized scope | Limits the impact of credential leaks or coding bugs |
 
-Nên thiết kế:
+Recommended design practices:
 
-- **Danh tính riêng theo workload:** tránh chia sẻ một credential global cho nhiều dịch vụ có nhiệm vụ khác nhau.
-- **Quyền trên dữ liệu:** đọc đúng bảng, cột, hàng cần thiết; không cấp `DROP`/`DELETE` nếu chỉ tạo báo cáo.
-- **Thời hạn/thu hồi:** credential hoặc token ngắn hạn khi khả thi, luân chuyển và thu hồi theo vòng đời job.
-- **Nguồn ủy quyền:** nếu job làm thay người dùng, lưu actor, tenant, action và scope đã được xác minh; không tin boolean `isAuthorized=true` trong payload.
-- **Kiểm tra tại worker:** khi chạy trễ, cân nhắc đánh giá lại quyền hoặc dùng ủy nhiệm giới hạn với thời hạn rõ ràng.
-- **Đường download:** quyền tạo báo cáo không mặc nhiên cho phép bất kỳ ai có ID tải tệp được sinh ra.
+- **Per-workload identity:** avoid sharing a single global credential across multiple services with different responsibilities.
+- **Data permissions:** read only the necessary tables, columns, and rows; do not grant `DROP`/`DELETE` if the job only generates reports.
+- **Expiration/revocation:** use short-lived credentials or tokens whenever feasible, rotating and revoking them according to the job lifecycle.
+- **Authorization source:** if a job acts on behalf of a user, record the verified actor, tenant, action, and scope; never trust a boolean `isAuthorized=true` in the payload.
+- **Worker-side checks:** for delayed execution, consider re-evaluating permissions or using narrowly scoped delegation with explicit expiration.
+- **Download paths:** permission to generate a report does not implicitly allow anyone holding an ID to download the generated file.
 
-Điều quan trọng là tránh **confused deputy**: dịch vụ có quyền mạnh bị người dùng quyền yếu lợi dụng để hành động ngoài thẩm quyền. PEP ở API và worker phải giữ cùng scope, kể cả khi job có quyền hạ tầng rộng hơn người yêu cầu.
+Crucially, prevent the **confused deputy** problem: a high-privilege service being tricked by a low-privilege user into acting beyond their authority. PEPs in both the API and the worker must preserve the same scope, even when the job possesses broader infrastructure privileges than the requester.
 
-## 9. Quyền tối thiểu về thời gian: JIT, tạm thời và thu hồi
+## 9. Time-bound least privilege: JIT, temporary grants, and revocation
 
-Quyền được cấp đúng hôm nay có thể trở nên thừa vào ngày mai. Vì vậy, least privilege cần **quản lý vòng đời**, không chỉ xét permission lúc cấp lần đầu.
+Permissions granted appropriately today can become excessive tomorrow. Therefore, least privilege requires **lifecycle management**, not just an initial grant review.
 
-### Quyền có thời hạn
+### Time-bound permissions
 
-Khi An cần xuất báo cáo trong một tuần để kiểm tra dữ liệu, có thể cấp:
+When An needs to export a report for one week to reconcile data, you can grant:
 
 ```text
 subject   = user-17
@@ -397,136 +397,136 @@ action    = report:export
 resource  = enrollment_summary@tenant-A
 validFrom = 2026-11-28T00:00:00Z
 expiresAt = 2026-12-05T00:00:00Z
-reason    = "Đối soát ghi danh tuần này"
+reason    = "Weekly enrollment reconciliation"
 ```
 
-Ngày và phạm vi là ví dụ. Sau `expiresAt`, PDP/PEP phải thực sự từ chối action, không chỉ hiển thị “hết hạn” trên giao diện. Thời điểm so sánh nên lấy từ server và nhất quán với cách lưu timestamp, múi giờ và cách cache quyền.
+The dates and scope are illustrative. After `expiresAt`, the PDP/PEP must actually reject the action, not merely display "expired" in the UI. The comparison timestamp should come from the server and be consistent with timestamp storage, time zones, and permission caching.
 
 ### Just-in-time (JIT) access
 
-**JIT** là mô hình cấp hoặc kích hoạt đặc quyền trong khoảng thời gian ngắn **khi nhiệm vụ phát sinh**, đôi khi đi kèm phê duyệt và xác thực mạnh. Ví dụ kỹ sư vận hành được nâng quyền xoay khóa trong 30 phút, sau đó quyền tự hết hạn. JIT giảm thời gian đặc quyền tồn tại thường trực nhưng vẫn cần hạn chế **action, tài nguyên và phạm vi**.
+**JIT** is a model that grants or activates privileges for a short duration **when a task arises**, sometimes paired with approval and strong authentication. For example, an operations engineer elevates privileges to rotate keys for 30 minutes, after which access expires automatically. JIT reduces standing privilege exposure, but still requires restricting **actions, resources, and scope**.
 
-Một quyền JIT `platform:*` toàn hệ thống trong 30 phút vẫn quá rộng nếu công việc chỉ yêu cầu `system:rotate_specific_key`.
+A system-wide `platform:*` JIT grant for 30 minutes is still far too broad if the task only requires `system:rotate_specific_key`.
 
-### Thu hồi khi thay đổi công việc
+### Revoking when job responsibilities change
 
-Các sự kiện nên kích hoạt xem lại quyền:
+Events that should trigger a permission review:
 
-- Nhân viên đổi nhóm, rời dự án hoặc nghỉ việc.
-- Giảng viên không còn phụ trách khóa học.
-- Tenant membership bị gỡ hoặc vai trò thay đổi.
-- Nhà cung cấp/integration hết hợp đồng.
-- Service account không còn được dùng.
-- Quyền tạm thời/JIT hết hạn hoặc yêu cầu hỗ trợ đã đóng.
+- An employee changes teams, leaves a project, or exits the organization.
+- An instructor is no longer assigned to a course.
+- Tenant membership is removed or roles change.
+- A vendor/integration contract ends.
+- A service account is decommissioned.
+- A temporary/JIT grant expires or a support ticket closes.
 
-**Role và permission đã bị thu hồi không nên tiếp tục có hiệu lực chỉ vì token hoặc cache còn cũ.** Cần có mô hình hết hạn, invalidation, kiểm tra membership hiện tại hoặc cơ chế tương đương phù hợp độ nhạy của action.
+**Revoked roles and permissions must not remain effective simply because a token or cache entry is stale.** You need expiration, invalidation, current-membership checks, or an equivalent mechanism suited to the sensitivity of the action.
 
-## 10. Admin action và nguyên tắc không tự nâng quyền
+## 10. Admin actions and the no-self-escalation rule
 
-Hành động quản trị có khả năng thay đổi quyền nên cần một policy tối thiểu riêng.
+Administrative actions capable of altering permissions require their own least-privilege policy.
 
-Giả sử admin tenant A chỉ có trách nhiệm mời thành viên và gán role thấp hơn. Không nên cấp:
+Suppose a tenant A admin is only responsible for inviting members and assigning lower-tier roles. You should not grant:
 
 ```text
-membership:assign_any_role trên mọi tenant
+membership:assign_any_role across all tenants
 policy:update_global
 platform_admin:create
 audit:delete
 ```
 
-Thay vào đó, có thể cấp:
+Instead, you can grant:
 
 ```text
-membership:invite trên tenant A
-membership:assign_role trên tenant A
-  AND target thuộc tenant A
-  AND newRole thuộc {viewer, editor}
-  AND actor không được tự nâng quyền
-  AND không được chỉnh sửa membership admin được bảo vệ
-  AND MFA đủ mới (nếu policy yêu cầu)
+membership:invite on tenant A
+membership:assign_role on tenant A
+  AND target belongs to tenant A
+  AND newRole in {viewer, editor}
+  AND actor cannot elevate self
+  AND cannot modify protected admin memberships
+  AND recent MFA (if required by policy)
 ```
 
-Điều kiện chính sách phải được thực thi trên server với membership thực tế từ backend, không tin `targetTenantId` hoặc `newRole` chưa kiểm tra do client gửi.
+Policy conditions must be enforced on the server against real backend membership data, never trusting unverified `targetTenantId` or `newRole` values sent by the client.
 
-Với thao tác rất nhạy cảm như `policy:publish_global`, có thể dùng **phê duyệt độc lập (two-person rule)** hoặc phân tách trách nhiệm: người đề xuất không tự phê duyệt chính đề xuất của mình. Trong sự cố, cơ chế `break-glass` có thể được dùng có kiểm soát với phạm vi, lý do, thời hạn và audit rõ ràng, không trở thành quyền thường trực.
+For highly sensitive operations like `policy:publish_global`, use **independent approval (two-person rule)** or separation of duties: the proposer cannot approve their own proposal. During incidents, a `break-glass` mechanism can be used in a controlled manner with explicit scope, justification, expiration, and audit logging, never becoming a standing privilege.
 
-## 11. Quy trình thiết kế và quản trị quyền tối thiểu
+## 11. Process for designing and governing least privilege
 
-Một quy trình vận hành thực tế:
+A practical operational workflow:
 
-1. **Kiểm kê công việc và tác động:** ai làm nhiệm vụ nào, dữ liệu nhạy cảm ra sao, hành động nào có thể ảnh hưởng người khác.
-2. **Liệt kê action có ý nghĩa nghiệp vụ:** tách `read`, `update`, `delete`, `publish`, `export`, `assign_role` khi hậu quả khác nhau.
-3. **Xác định scope tối thiểu:** tenant, nhóm, khóa học, tài liệu, hàng/cột, đối tượng được phân công.
-4. **Bổ sung điều kiện ABAC và thời hạn:** owner, trạng thái, MFA, phê duyệt, ngày hết hạn và quan hệ được ủy quyền.
-5. **Gán role/permission và điểm thực thi:** chuẩn hóa qua PAP, kiểm tra tại PEP ở API/service/DB/worker, dùng PIP tin cậy.
-6. **Đánh giá bằng ma trận tình huống:** cả trường hợp được phép lẫn cố tình vượt tenant, đổi ID, đổi action, giấu UI.
-7. **Theo dõi và rà soát định kỳ:** audit những quyền được sử dụng, quyền ít dùng, quyền vượt trách nhiệm và yêu cầu hết hạn; thu hồi sau khi công việc hoàn tất.
+1. **Inventory tasks and impact:** who performs which task, how sensitive is the data, and which actions can affect others.
+2. **Enumerate business-meaningful actions:** separate `read`, `update`, `delete`, `publish`, `export`, and `assign_role` when consequences differ.
+3. **Define minimum scope:** tenant, group, course, document, rows/columns, and assigned objects.
+4. **Add ABAC conditions and time bounds:** owner, status, MFA, approval, expiration dates, and delegated relationships.
+5. **Assign roles/permissions and enforcement points:** standardize via PAP, enforce at PEPs across API/service/DB/worker, and rely on trusted PIPs.
+6. **Evaluate with a scenario matrix:** test both permitted cases and intentional cross-tenant, ID-tampering, action-switching, and UI-bypass attempts.
+7. **Monitor and review periodically:** audit used permissions, rarely used permissions, over-scoped grants, and expiration requirements; revoke once work is complete.
 
-### Một bản ghi quyền nên giải thích được “vì sao cần quyền này”
+### A permission record should explain "why this permission is needed"
 
-Một permission grant có thể lưu các trường:
+A permission grant can store the following fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `subjectId` hoặc `roleId` | Xác định ai nhận quyền |
-| `action` | Khả năng được cấp |
-| `resourceScope`, `tenantId` | Phạm vi được phép |
-| `conditions` | Owner, trạng thái, MFA, điều kiện phê duyệt |
-| `validFrom` và `expiresAt` | Hiệu lực thời gian |
-| `grantedBy`, `approvedBy` | Trách nhiệm cấp và phê duyệt khi cần |
-| `reason`, `ticketId` | Lý do nghiệp vụ có thể đối soát |
-| `policyVersion` | Chính sách được áp dụng |
-| `revokedAt` | Trạng thái thu hồi |
+| `subjectId` or `roleId` | Identifies who receives the permission |
+| `action` | Capability granted |
+| `resourceScope`, `tenantId` | Permitted scope |
+| `conditions` | Owner, status, MFA, approval conditions |
+| `validFrom` and `expiresAt` | Time validity window |
+| `grantedBy`, `approvedBy` | Accountability for granting and approving when required |
+| `reason`, `ticketId` | Reconcilable business justification |
+| `policyVersion` | Policy version applied |
+| `revokedAt` | Revocation state |
 
-Không bắt buộc lưu mọi trường trong cùng một bảng; mục tiêu là các quyết định quyền có thể giải thích, kiểm tra và thu hồi được.
+It is not mandatory to store every field in a single table; the goal is that permission decisions are explainable, auditable, and revocable.
 
-### Cẩn trọng với quyền “không được sử dụng”
+### Be careful with "unused" permissions
 
-Một quyền không xuất hiện trong log một thời gian có thể là quyền dư, nhưng cũng có thể cần cho sự cố hiếm gặp. Số lần sử dụng là dữ kiện để **đánh giá lại**, không tự động là bằng chứng rằng quyền phải bị xóa. Cần đối chiếu với trách nhiệm nghiệp vụ, quy trình phê duyệt và kế hoạch khẩn cấp.
+A permission that has not appeared in logs for a while may be excessive, or it may be needed for rare incident response. Usage count is a signal to **re-evaluate**, not automatic proof that the permission must be deleted. Cross-check against business responsibilities, approval workflows, and contingency plans.
 
-## 12. Các lỗi thường gặp khi áp dụng least privilege
+## 12. Common mistakes when applying least privilege
 
-### 12.1. Tất cả nhân viên cùng có role rộng
+### 12.1. Giving all staff a broad role
 
-Để tránh hỗ trợ từng nhóm, hệ thống cấp `tenant_admin` cho toàn bộ giảng viên. Mọi người có khả năng gán role, mời người khác hoặc thay cấu hình dù chỉ cần sửa khóa học. Cần tách role theo nhiệm vụ và giới hạn scope.
+To avoid managing per-team permissions, a system grants `tenant_admin` to every instructor. Everyone can assign roles, invite users, or alter settings even though they only need to edit courses. Separate roles by responsibility and restrict scope.
 
-### 12.2. Dùng wildcard để “đón đầu” tính năng tương lai
+### 12.2. Using wildcards to "future-proof" upcoming features
 
-Policy `course:*` cho phép cả những action mới như `course:delete_all` nếu engine diễn giải wildcard bao trùm. Khi thêm chức năng mới, người dùng tự nhiên có thêm quyền dù chưa phê duyệt. Nên quản lý danh mục action rõ, hạn chế wildcard và đặt mặc định từ chối.
+A `course:*` policy permits new actions like `course:delete_all` if the engine interprets the wildcard broadly. When a new feature ships, users automatically gain unapproved capabilities. Maintain an explicit action catalog, restrict wildcards, and default to deny.
 
-### 12.3. Có role hợp lệ nhưng sai tenant hoặc object
+### 12.3. Valid role, wrong tenant or object
 
-`editor` của A sửa tài liệu B do endpoint chỉ kiểm tra `role === "editor"`. Để giữ least privilege, phải xét resource cụ thể và membership trong tenant tương ứng.
+An `editor` from A modifies a document in B because the endpoint only checks `role === "editor"`. To preserve least privilege, evaluate the specific resource and membership in the corresponding tenant.
 
-### 12.4. Có quyền xem nhưng được sửa trường nhạy cảm
+### 12.4. Read/edit access allowing modification of sensitive fields
 
-API `PATCH /courses/:id` cho phép người được sửa nội dung thay cả `ownerId` hoặc `status`. Dù action `course:update` được cấp đúng, **payload chưa được giới hạn**, tạo đường leo thang quyền. Cần whitelist field và action riêng cho xuất bản/chuyển chủ sở hữu.
+`PATCH /courses/:id` lets a content editor also modify `ownerId` or `status`. Even if `course:update` was properly granted, **the payload is unrestricted**, creating a privilege escalation path. Enforce a field allowlist and separate actions for publishing or ownership transfer.
 
-### 12.5. Quyền tạo job được dùng để đọc toàn bộ dữ liệu
+### 12.5. Job creation permission used to read all data
 
-Người dùng được yêu cầu báo cáo tenant A, nhưng worker dùng credential đọc tất cả tenant. Cần truyền scope đã xác minh, áp giới hạn vào SQL/job và kiểm tra quyền khi tải file.
+A user is allowed to request a tenant A report, but the worker uses credentials that read every tenant. Pass a verified scope, enforce limits in SQL/jobs, and check permissions when downloading files.
 
-### 12.6. Quyền đã thu hồi nhưng cache/token vẫn cho phép
+### 12.6. Revoked permissions still accepted due to cache/tokens
 
-Role cũ còn hiệu lực quá lâu trong cache hoặc credential dài hạn. Với action nhạy cảm, cần thời gian sống phù hợp, cơ chế thu hồi và đánh giá lại tại điểm thực thi khi cần.
+Old roles remain valid too long in caches or long-lived credentials. For sensitive actions, use appropriate lifetimes, revocation mechanisms, and re-evaluation at the enforcement point when needed.
 
-### 12.7. Kiểm tra quyền trên frontend
+### 12.7. Checking permissions only on the frontend
 
-Frontend ẩn nút “Xuất dữ liệu” nhưng API vẫn trả CSV khi gọi trực tiếp. PEP phải hoạt động trên server; UI chỉ là hỗ trợ hiển thị.
+The frontend hides the "Export data" button, yet the API still returns the CSV when called directly. The PEP must run on the server; the UI only assists presentation.
 
-### 12.8. Giảm quyền trên giấy tờ nhưng bỏ qua đường truy cập phụ
+### 12.8. Narrowing permissions on paper while leaving side paths unprotected
 
-REST API kiểm tra quyền, còn GraphQL resolver, service nội bộ, webhook, batch endpoint hoặc job nền không kiểm tra. Least privilege đòi hỏi **mọi đường thực thi** có thể chạm dữ liệu phải giữ cùng giới hạn.
+REST APIs check permissions, while GraphQL resolvers, internal services, webhooks, batch endpoints, or background jobs skip checks. Least privilege requires **every execution path** that touches data to uphold the same boundaries.
 
-### 12.9. Coi xác thực mạnh là quyền quản trị
+### 12.9. Treating strong authentication as administrative authorization
 
-Người dùng hoàn thành MFA rồi được thực hiện `membership:assign_role` vì mã kiểm tra chỉ xem `mfaPassed`. MFA là bằng chứng xác thực, không thay permission và resource scope.
+A user completes MFA and is allowed to perform `membership:assign_role` because the check only looks at `mfaPassed`. MFA is authentication evidence; it does not replace permissions and resource scope.
 
-## 13. Audit và kiểm thử quyền tối thiểu
+## 13. Auditing and testing least privilege
 
-Audit nên giúp trả lời **ai đã yêu cầu action nào, trên tài nguyên và tenant nào, quyết định cấp quyền ra sao, và thao tác có thực sự thành công không**.
+Audits should answer **who requested which action, on which resource and tenant, what authorization decision was made, and whether the operation actually succeeded**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -543,76 +543,76 @@ Ví dụ:
 }
 ```
 
-Log nên bảo vệ tính toàn vẹn, hạn chế quyền xem và thời gian lưu; không ghi access token, mật khẩu, khóa bí mật hoặc nội dung cá nhân không cần thiết. Nếu PDP trả `Permit` nhưng transaction bị xung đột, audit phải phân biệt **quyết định** với **kết quả thực thi**, không báo cập nhật thành công khi chưa ghi.
+Protect log integrity, restrict read access, and enforce retention periods; never log access tokens, passwords, secret keys, or unnecessary personal data. If the PDP returns `Permit` but the transaction hits a conflict, the audit log must distinguish the **decision** from the **execution outcome**, never reporting a successful update when nothing was written.
 
-### 13.1. Ma trận kiểm thử theo subject–action–resource–context
+### 13.1. Subject–action–resource–context test matrix
 
-Giả sử chính sách ở phần 7:
+Assume the policy from Section 7:
 
-| Subject | Action | Resource/context | Quyết định kỳ vọng |
+| Subject | Action | Resource/context | Expected decision |
 | --- | --- | --- | --- |
-| Editor tenant A, đúng owner | `course:update` | Khóa học A ở trạng thái `draft` | `Permit` |
-| Editor tenant A, không phải owner | `course:update` | Khóa học A ở trạng thái `draft` | `Deny` |
-| Editor tenant A, đúng owner | `course:update` | Khóa học A đã `published` | `Deny` |
-| Editor tenant A | `course:update` | Khóa học thuộc tenant B | `Deny` |
-| Publisher tenant A | `course:publish` | Khóa học A đã `approved` | `Permit` |
-| Publisher tenant A | `course:publish` | Khóa học A chưa được duyệt | `Deny` |
-| Viewer tenant A | `course:update` | Khóa học A bất kỳ | `Deny` |
-| Anonymous | `course:update` | Bất kỳ khóa học nào | `Deny` |
-| Editor tenant A | `membership:assign_role` | Thành viên của tenant A | `Deny` |
-| Người dùng vừa bị thu hồi role | `course:update` | Tài nguyên trước đây được phép | `Deny` theo quy tắc thu hồi |
+| Tenant A editor, actual owner | `course:update` | Tenant A course in `draft` status | `Permit` |
+| Tenant A editor, not owner | `course:update` | Tenant A course in `draft` status | `Deny` |
+| Tenant A editor, actual owner | `course:update` | Tenant A course already `published` | `Deny` |
+| Tenant A editor | `course:update` | Course belonging to tenant B | `Deny` |
+| Tenant A publisher | `course:publish` | Tenant A course in `approved` status | `Permit` |
+| Tenant A publisher | `course:publish` | Tenant A course not yet approved | `Deny` |
+| Tenant A viewer | `course:update` | Any tenant A course | `Deny` |
+| Anonymous | `course:update` | Any course | `Deny` |
+| Tenant A editor | `membership:assign_role` | Member of tenant A | `Deny` |
+| User whose role was just revoked | `course:update` | Previously permitted resource | `Deny` per revocation rules |
 
-### 13.2. Hai tầng kiểm thử khác nhau
+### 13.2. Two distinct testing layers
 
-**Unit/PDP test:** truyền các bộ subject–action–resource–context vào hàm policy, khẳng định kết quả chính xác. Kiểm tra trường hợp role thiếu, sai tenant, sai owner, trạng thái mới, permission hết hạn, policy không áp dụng và lỗi đánh giá.
+**Unit/PDP tests:** pass subject–action–resource–context tuples into the policy function and assert the exact result. Test missing roles, wrong tenants, wrong owners, new statuses, expired permissions, non-applicable policies, and evaluation errors.
 
-**Integration/PEP test:** gửi request HTTP hoặc gọi job thực, kiểm tra **trạng thái database, file đầu ra, sự kiện, email và audit** sau khi request bị từ chối. Nếu chỉ assert status HTTP `403` nhưng database đã bị ghi trước đó, kiểm thử chưa chứng minh an toàn.
+**Integration/PEP tests:** send real HTTP requests or invoke real jobs, then verify **database state, output files, emitted events, emails, and audit logs** after a denied request. Asserting only HTTP `403` when the database was already modified beforehand does not prove safety.
 
-Ví dụ đặc tả:
+Example specification:
 
 ```text
-Given: editor u-17 thuộc tenant A, course-42 là bản nháp của u-17
-When:  u-17 sửa title bằng PATCH /courses/course-42
-Then:  request được phép và chỉ title thay đổi
-And:   ownerId, tenantId, status giữ nguyên
+Given: editor u-17 in tenant A, course-42 is a draft owned by u-17
+When:  u-17 edits title via PATCH /courses/course-42
+Then:  request is permitted and only title changes
+And:   ownerId, tenantId, and status remain unchanged
 
-Given: editor u-17 thuộc tenant A, course-43 thuộc tenant B
-When:  u-17 PATCH /courses/course-43 và gửi tenantId=A trong body
-Then:  API từ chối hoặc che giấu resource
-And:   course-43 trong B không thay đổi
+Given: editor u-17 in tenant A, course-43 belongs to tenant B
+When:  u-17 calls PATCH /courses/course-43 and sends tenantId=A in body
+Then:  API denies or hides the resource
+And:   course-43 in B remains unchanged
 
-Given: editor u-17 thuộc tenant A, course-42 là bản nháp của u-17
-When:  u-17 gửi thêm "status":"published" trong payload
-Then:  request bị từ chối hoặc trường đó không được chấp nhận
-And:   status course-42 vẫn là draft
+Given: editor u-17 in tenant A, course-42 is a draft owned by u-17
+When:  u-17 also sends "status":"published" in payload
+Then:  request is rejected or that field is ignored
+And:   course-42 status remains draft
 
-Given: publisher u-20 không còn role publisher
-When:  u-20 cố publish bằng token/cache role cũ
-Then:  server từ chối theo quy tắc thu hồi đã xác định
-And:   không phát sự kiện CoursePublished
+Given: publisher u-20 no longer has the publisher role
+When:  u-20 tries to publish using an old token/cached role
+Then:  server denies per defined revocation rules
+And:   no CoursePublished event is emitted
 
-Given: worker tạo báo cáo cho tenant A
-When:  nguồn dữ liệu chứa cả bản ghi tenant A và tenant B
-Then:  file kết quả chỉ có hàng/cột đã được cấp của tenant A
+Given: worker generates a report for tenant A
+When:  data source contains records from both tenant A and tenant B
+Then:  output file contains only authorized rows/columns for tenant A
 ```
 
-Đừng quên kiểm thử **quyền quá rộng** trong các hoạt động hàng loạt, export, bản ghi bị chia sẻ, cached policy, job chạy chậm và service account. Nên kiểm tra các action mới được thêm mặc định bị từ chối cho tới khi được phê duyệt theo role/scope.
+Do not forget to test for **over-broad permissions** in bulk operations, exports, shared records, cached policies, delayed jobs, and service accounts. Verify that newly added actions are denied by default until explicitly approved for a role/scope.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Một nền tảng đào tạo có bốn vai trò: `student`, `teaching_assistant`, `teacher` và `tenant_admin`. Trợ giảng Mai được giao chấm nhận xét (không quyết định điểm cuối cùng) trong `course-42` thuộc tenant A trong hai tháng. Giảng viên Long chịu trách nhiệm phê duyệt điểm và xuất bản kết quả. Tenant admin có thể mời thành viên nhưng không được thay chính sách toàn hệ thống.
+A learning platform has four roles: `student`, `teaching_assistant`, `teacher`, and `tenant_admin`. Teaching assistant Mai is assigned to leave feedback comments (not decide final grades) in `course-42` in tenant A for two months. Instructor Long is responsible for approving grades and publishing results. The tenant admin can invite members but cannot change system-wide policies.
 
-Hãy thực hiện:
+Complete the following tasks:
 
-1. Liệt kê tối đa những action Mai thật sự cần; giải thích vì sao không cấp `submission:grade_final`, `grades:export_all` hay `membership:assign_role`.
-2. Biểu diễn grant của Mai với scope `tenant-A/course-42`, quan hệ được phân công, action cụ thể và ngày hết hạn.
-3. Thiết kế RBAC cho Mai và Long, đồng thời dùng ABAC để giới hạn đúng khóa học, trạng thái bài nộp và thời gian hiệu lực.
-4. Chỉ ra PEP trên API nhận xét, API chấm điểm, API xuất báo cáo, worker nền và câu truy vấn dữ liệu; bảo đảm không có đường vòng cho Mai.
-5. Lập ít nhất sáu ca kiểm thử: đúng khóa học, sai khóa học, sai tenant, cố chấm điểm cuối cùng, permission hết hạn, trực tiếp gọi API export và trường hợp role bị thu hồi giữa hai bước xử lý.
-6. Đề xuất một cách định kỳ rà soát grant, phát hiện quyền thừa và ghi audit quyết định/ thao tác thực tế.
+1. List the minimal set of actions Mai truly needs; explain why `submission:grade_final`, `grades:export_all`, and `membership:assign_role` should not be granted.
+2. Express Mai's grant with scope `tenant-A/course-42`, assignment relationship, specific actions, and expiration date.
+3. Design RBAC for Mai and Long while using ABAC to restrict the exact course, submission status, and validity window.
+4. Identify the PEP on the comment API, grading API, report export API, background worker, and data queries; ensure Mai has no bypass paths.
+5. Write at least six test cases: right course, wrong course, wrong tenant, attempting final grading, expired permission, calling the export API directly, and role revocation between two processing steps.
+6. Propose a periodic process to review grants, detect excessive permissions, and audit both decisions and actual operations.
 
-**Câu hỏi tự đánh giá:** Nếu Mai chỉ có quyền `submission:comment` ở `course-42`, nhưng API cho phép Mai đổi `grade` của bài nộp bằng payload phụ, thiết kế còn thiếu gì? Thiếu **kiểm soát trường được ghi và tách action nghiệp vụ** tại PEP, dù bản ghi permission ban đầu đã khá hẹp.
+**Self-check question:** If Mai only has `submission:comment` on `course-42`, yet the API lets Mai alter a submission's `grade` via an extra payload field, what is missing from the design? It lacks **write-field control and business action separation** at the PEP, even though the initial permission grant record was fairly narrow.
 
-## Ghi nhớ
+## Key takeaways
 
-**Minimum necessary permission** là cấp **đủ quyền để hoàn thành nhiệm vụ được giao và chỉ trong phạm vi cần thiết**: đúng action, đúng đối tượng, đúng tenant, đúng hàng/cột dữ liệu, đúng điều kiện và đúng thời hạn. RBAC xác định nhóm quyền cơ bản; ABAC và quan hệ trên từng resource thu hẹp quyết định. Xác thực, admin role, token hoặc UI không tự chứng minh quyền. Hệ thống phải thực thi policy ở server, giới hạn truy vấn và job, thu hồi quyền khi nhiệm vụ kết thúc, đồng thời kiểm thử được rằng **mọi thao tác trái quyền đều bị chặn trước khi làm thay đổi hoặc lộ dữ liệu**.
+**Minimum necessary permission** means granting **enough permission to complete the assigned task and only within the necessary scope**: the right action, right object, right tenant, right data rows/columns, right conditions, and right duration. RBAC defines baseline permission groups; ABAC and per-resource relationships narrow the decision. Authentication, admin roles, tokens, or UI state do not prove authorization on their own. The system must enforce policies on the server, constrain queries and jobs, revoke permissions when tasks end, and verify through testing that **every unauthorized operation is blocked before modifying or exposing data**.

@@ -1,62 +1,62 @@
-# Session test: kiểm thử an toàn vòng đời phiên
+# Session test: testing session lifecycle security
 
-> **Chương:** Testing  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào kiểm thử session: xác minh phiên được tạo, duy trì, gia hạn, hết hạn, thu hồi và truyền giữa các node đúng policy; kiểm tra cookie/browser behavior, chống session fixation và CSRF; đồng thời bảo đảm user hoặc workload không thể dùng phiên để vượt qua authorization boundary.
+> **Chapter:** Testing  
+> **Scope:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson focuses on session testing: verifying that sessions are created, maintained, renewed, expired, revoked, and propagated across nodes per policy; testing cookie/browser behavior, session fixation and CSRF defenses; and ensuring neither users nor workloads can use a session to cross authorization boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xây dựng threat model và test strategy cho session-based authentication.
-2. Phân biệt unit, integration, contract, browser end-to-end, security và resilience test.
-3. Kiểm thử session creation, rotation, idle timeout, absolute timeout và termination.
-4. Xác minh cookie flags, session fixation protection và CSRF controls.
-5. Kiểm thử concurrent sessions, multi-device behavior và session limits.
-6. Kiểm thử logout, administrative revoke, credential reset và revocation propagation.
-7. Xác minh session store consistency, failover và behavior khi cache/database lỗi.
-8. Kiểm tra authentication freshness, step-up và authorization theo resource/tenant.
-9. Dùng Java/Spring Security, MockMvc và browser automation để kiểm thử session.
-10. Thiết kế test data, clock, test isolation và ma trận regression an toàn.
+1. Build a threat model and test strategy for session-based authentication.
+2. Distinguish unit, integration, contract, browser end-to-end, security, and resilience tests.
+3. Test session creation, rotation, idle timeout, absolute timeout, and termination.
+4. Verify cookie flags, session fixation protection, and CSRF controls.
+5. Test concurrent sessions, multi-device behavior, and session limits.
+6. Test logout, administrative revocation, credential resets, and revocation propagation.
+7. Verify session store consistency, failover, and behavior when caches/databases fail.
+8. Check authentication freshness, step-up, and resource/tenant authorization.
+9. Use Java/Spring Security, MockMvc, and browser automation to test sessions.
+10. Design test data, clocks, test isolation, and safe regression matrices.
 
-## 2. Vì sao cần kiểm thử session riêng?
+## 2. Why test sessions separately?
 
-Authentication có thể xác minh credential đúng nhưng vẫn tạo hoặc quản lý session sai. Một session không được rotate sau login có thể mở đường cho session fixation. Logout có thể chỉ xóa cookie ở browser trong khi server vẫn chấp nhận session cũ. Một node có thể nhận revoke event chậm và tiếp tục chấp nhận phiên đã bị thu hồi.
+Authentication may verify credentials properly yet still create or manage sessions improperly. A session not rotated after login can open the door to session fixation. Logout might only clear the browser cookie while the server keeps accepting the old session. One node might receive revocation events late and keep accepting a revoked session.
 
-Session test kiểm tra toàn bộ vòng đời:
+Session testing covers the entire lifecycle:
 
-- Session được tạo sau khi authentication và các factor bắt buộc hoàn tất.
-- Session ID được thay đổi ở trust transition quan trọng.
-- Cookie được phát hành với thuộc tính bảo mật đúng.
-- Idle timeout và absolute timeout được thực thi.
-- Session không được dùng sau logout, revoke hoặc account disable theo policy.
-- Session state nhất quán giữa các instance.
-- Step-up không vô tình tạo quyền lâu dài ngoài phạm vi.
-- Request dùng session hợp lệ vẫn phải qua authorization.
+- Sessions are created after authentication and required factors complete.
+- Session IDs change at critical trust transitions.
+- Cookies are issued with proper security attributes.
+- Idle timeouts and absolute timeouts are enforced.
+- Sessions cannot be used after logout, revocation, or account disabling per policy.
+- Session state remains consistent across instances.
+- Step-up authentication does not unintentionally grant long-lived privileges out of scope.
+- Requests carrying valid sessions must still pass authorization.
 
-Một test chỉ xác minh response login là 200 chưa đủ. Cần kiểm tra cookie, server-side state và request tiếp theo dùng session đó.
+A test checking only that the login response returns 200 is insufficient. Cookies, server-side state, and subsequent requests using that session must be tested.
 
-## 3. Threat model và test scope
+## 3. Threat model and test scope
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Session identifier/cookie.
-- Authentication context và assurance level.
-- Account, tenant và resource authorization.
-- CSRF token và browser origin context.
-- Session store, cache và revocation state.
-- Refresh token hoặc token gắn với session.
-- Device/session metadata và concurrent session policy.
+- Session identifiers/cookies.
+- Authentication context and assurance level.
+- Account, tenant, and resource authorization.
+- CSRF tokens and browser origin context.
+- Session stores, caches, and revocation state.
+- Refresh tokens or tokens bound to sessions.
+- Device/session metadata and concurrent session policies.
 
-Attacker có thể:
+Attackers may:
 
-- Biết hoặc cố định session ID trước khi nạn nhân đăng nhập.
-- Đánh cắp cookie qua XSS, malware hoặc endpoint compromise.
-- Gửi request cross-site để browser tự đính kèm cookie.
-- Replay session đã logout hoặc revoke.
-- Dùng session ở node khác sau khi failover.
-- Khai thác race giữa logout, refresh và request đang chạy.
-- Thay đổi object ID để đọc dữ liệu user/tenant khác.
-- Dựa vào clock drift hoặc cache stale để kéo dài session.
+- Learn or fixate a session ID before the victim logs in.
+- Steal cookies via XSS, malware, or endpoint compromise.
+- Send cross-site requests so browsers automatically attach cookies.
+- Replay logged-out or revoked sessions.
+- Use a session on another node after failover.
+- Exploit races between logout, refresh, and in-flight requests.
+- Alter object IDs to read another user's or tenant's data.
+- Rely on clock drift or stale caches to prolong sessions.
 
 ~~~mermaid
 flowchart TD
@@ -73,152 +73,152 @@ flowchart TD
     X -.-> F
 ~~~
 
-Phạm vi kiểm thử phải bao gồm cả happy path và negative path. Test không chỉ chứng minh người dùng hợp lệ truy cập được mà còn chứng minh session cũ, sai scope, sai tenant hoặc bị thu hồi đều bị từ chối.
+Test scope must cover both happy paths and negative paths. Tests must not only prove that legitimate users gain access, but also prove that old, out-of-scope, cross-tenant, or revoked sessions are rejected.
 
-## 4. Phân tầng test strategy
+## 4. Layering the test strategy
 
-| Loại test | Phạm vi | Ví dụ |
+| Test type | Scope | Example |
 |---|---|---|
-| Unit test | State machine, expiry calculation, policy | Session hết hạn khi vượt absolute deadline |
-| Component test | Session service/repository | Revoke ghi marker và tăng security version |
-| Integration test | Application + session store + security filter | Cookie login được xác minh qua request tiếp theo |
-| Contract test | Browser/client và server behavior | Cookie attributes, redirect, logout contract |
-| End-to-end test | Browser thật và nhiều bước | Login, step-up, access, logout |
+| Unit test | State machine, expiry calculation, policy | Session expires once past absolute deadline |
+| Component test | Session service/repository | Revoke writes marker and increments security version |
+| Integration test | Application + session store + security filter | Login cookie is verified on subsequent requests |
+| Contract test | Browser/client and server behavior | Cookie attributes, redirects, logout contract |
+| End-to-end test | Real browser and multiple steps | Login, step-up, access, logout |
 | Security test | Attack scenarios | Fixation, CSRF, replay, cross-tenant access |
-| Resilience test | Node/store/network failures | Revoke propagation sau Redis failover |
-| Performance test | Load và contention | Session lookup p95/p99, concurrent login |
+| Resilience test | Node/store/network failures | Revoke propagation after Redis failover |
+| Performance test | Load and contention | Session lookup p95/p99, concurrent logins |
 
-Unit test nhanh và phù hợp với logic deterministic. Integration test cần thiết cho filter chain, cookie serialization và shared store. Browser test cần dùng cho SameSite, Secure, redirect và behavior thực tế của cookie jar. Không cố mô phỏng mọi browser behavior chỉ bằng MockMvc.
+Unit tests are fast and well suited for deterministic logic. Integration tests are essential for filter chains, cookie serialization, and shared stores. Browser tests are needed for `SameSite`, `Secure`, redirects, and real cookie-jar behavior. Do not attempt to simulate all browser behavior with MockMvc alone.
 
-## 5. Xác định contract của session trước khi viết test
+## 5. Defining the session contract before writing tests
 
-Mỗi hệ thống cần tài liệu hóa:
+Every system must document:
 
-- Khi nào session được tạo?
-- Session ID có rotate sau login không?
-- Session ID có rotate sau privilege elevation không?
-- Cookie name, Domain, Path, Secure, HttpOnly và SameSite là gì?
-- Idle timeout và absolute timeout là bao lâu?
-- Request nào được tính là activity?
-- Có sliding expiration không?
-- Có giới hạn concurrent sessions không?
-- Logout kết thúc một session hay tất cả session?
-- Password/MFA reset ảnh hưởng những session nào?
-- Revoke propagation tối đa bao lâu?
-- Session có được chia sẻ giữa subdomain/application không?
-- Khi store lỗi, request được xử lý thế nào?
+- When is a session created?
+- Does the session ID rotate after login?
+- Does the session ID rotate after privilege elevation?
+- What are the cookie name, `Domain`, `Path`, `Secure`, `HttpOnly`, and `SameSite`?
+- What are the idle timeout and absolute timeout?
+- Which requests count as activity?
+- Is sliding expiration enabled?
+- Is there a concurrent session limit?
+- Does logout terminate a single session or all sessions?
+- Which sessions are affected by password/MFA resets?
+- What is the maximum revocation propagation time?
+- Are sessions shared across subdomains/applications?
+- When the store fails, how are requests handled?
 
-Test cần dùng giá trị từ contract của môi trường test. Không hard-code assumption như mọi hệ thống đều cho phép nhiều session hoặc logout luôn revoke mọi thiết bị.
+Tests should pull values from the test environment's contract. Do not hard-code assumptions such as every system allowing multiple sessions or logout always revoking all devices.
 
-## 6. Session creation và authentication gate
+## 6. Session creation and authentication gate
 
-Các kiểm thử cơ bản:
+Fundamental checks:
 
-1. Anonymous request không tự tạo authenticated session.
-2. Password sai không tạo session authenticated.
-3. MFA bắt buộc chưa hoàn tất thì không có authenticated session đầy đủ.
-4. Passkey assertion sai origin/RP ID/signature không tạo session.
-5. Account disabled/locked không nhận session theo policy.
-6. Login thành công tạo session mới có trạng thái và principal đúng.
-7. Session không chứa password, OTP hoặc raw credential.
-8. Session principal được lấy từ authentication result đáng tin, không từ request body.
+1. Anonymous requests do not automatically create authenticated sessions.
+2. Wrong passwords do not create authenticated sessions.
+3. Incomplete mandatory MFA grants no full authenticated session.
+4. Passkey assertions with wrong origin/RP ID/signature create no session.
+5. Disabled/locked accounts receive no session per policy.
+6. Successful login creates a new session with the right state and principal.
+7. Sessions contain no passwords, OTPs, or raw credentials.
+8. Session principals come from trusted authentication results, not request bodies.
 
-Nếu framework tạo một anonymous session cho CSRF hoặc request state, phân biệt anonymous/pre-authentication session với authenticated session. Test không được nhầm hai loại.
+If the framework creates an anonymous session for CSRF or request state, distinguish anonymous/pre-authentication sessions from authenticated sessions. Tests must not confuse the two.
 
-### Authentication transaction chưa hoàn tất
+### Incomplete authentication transactions
 
-Với MFA flow nhiều bước, session pre-authentication chỉ nên chứa trạng thái cần thiết để tiếp tục challenge. Nó không được có quyền truy cập như session đã hoàn tất MFA.
+For multi-step MFA flows, a pre-authentication session should contain only the state needed to continue the challenge. It must not possess access privileges equivalent to an MFA-completed session.
 
-Kiểm tra:
+Verify:
 
-- Pre-auth session chỉ gọi được challenge/verify endpoints phù hợp.
-- Không truy cập API dữ liệu hoặc chức năng admin.
-- Challenge hết hạn thì pre-auth state không thể tiếp tục.
-- Challenge chỉ được dùng theo quy tắc one-time.
-- Hoàn tất MFA tạo hoặc nâng session theo contract.
-- Session ID được rotate ở ranh giới cần thiết để chống fixation.
+- Pre-auth sessions can call only appropriate challenge/verify endpoints.
+- They cannot access data APIs or admin functions.
+- Once the challenge expires, pre-auth state cannot proceed.
+- Challenges obey one-time use rules.
+- Completing MFA creates or upgrades the session per contract.
+- Session IDs rotate at necessary boundaries to prevent fixation.
 
 ## 7. Session fixation
 
-Session fixation xảy ra khi attacker biết hoặc kiểm soát session identifier trước khi nạn nhân đăng nhập, sau đó lợi dụng việc ứng dụng giữ nguyên identifier sau authentication.
+Session fixation occurs when an attacker knows or controls a session identifier before the victim logs in and then exploits the application preserving that same identifier after authentication.
 
 Test:
 
-1. Tạo anonymous/pre-auth session.
-2. Ghi nhận session ID trước login.
-3. Hoàn tất login.
-4. Xác minh session ID mới khác ID cũ theo contract.
-5. Gửi request bằng ID cũ và xác minh không có authenticated access.
-6. Kiểm tra rotation không làm mất CSRF/authentication state cần thiết.
+1. Create an anonymous/pre-auth session.
+2. Record the session ID before login.
+3. Complete login.
+4. Verify the new session ID differs from the old ID per contract.
+5. Send a request with the old ID and verify there is no authenticated access.
+6. Check that rotation does not break required CSRF/authentication state.
 
-Các transition có thể cần rotate:
+Transitions that may require rotation:
 
 - Anonymous → authenticated.
 - Password-only → MFA-complete.
 - User → elevated/admin session.
-- Reauthentication hoặc account switch.
+- Reauthentication or account switching.
 
-Không nhất thiết rotate ở mọi request. Rotation quá thường xuyên có thể gây lỗi concurrency và trải nghiệm; cần xác định đúng trust boundary.
+Rotating on every request is not strictly necessary. Overly frequent rotation can introduce concurrency bugs and UX issues; identify the right trust boundaries.
 
 ## 8. Cookie security attributes
 
-Với browser session cookie, kiểm tra:
+For browser session cookies, verify:
 
-| Thuộc tính | Kỳ vọng và ý nghĩa |
+| Attribute | Expectation and meaning |
 |---|---|
-| Secure | Chỉ gửi qua HTTPS |
-| HttpOnly | JavaScript không đọc trực tiếp cookie |
-| SameSite | Giảm cookie gửi trong cross-site context theo policy |
-| Path | Giới hạn path gửi cookie |
-| Domain | Không mở rộng cookie tới subdomain không cần thiết |
-| Max-Age/Expires | Phù hợp session lifetime và persistence policy |
-| Prefix | Có thể dùng __Host- hoặc __Secure- theo điều kiện hỗ trợ |
+| `Secure` | Sent only over HTTPS |
+| `HttpOnly` | JavaScript cannot read the cookie directly |
+| `SameSite` | Reduces cross-site cookie transmission per policy |
+| `Path` | Restricts the path receiving the cookie |
+| `Domain` | Does not widen the cookie to unnecessary subdomains |
+| `Max-Age`/`Expires` | Matches session lifetime and persistence policy |
+| Prefix | May use `__Host-` or `__Secure-` where supported |
 
-Ví dụ cookie:
+Example cookie:
 
 ~~~http
 Set-Cookie: __Host-SESSION=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Với __Host- cookie, cần Secure, Path=/ và không có Domain attribute. Browser sẽ áp dụng quy tắc prefix; test cần xác minh header thực tế và behavior của browser hỗ trợ.
+For `__Host-` cookies, `Secure`, `Path=/`, and no `Domain` attribute are required. Browsers enforce prefix rules; tests must verify actual headers and supported browser behavior.
 
-Không ghi cookie value vào test report. Test có thể kiểm tra tên, flags và sự hiện diện của cookie mà không lưu giá trị vào artifact.
+Never write cookie values into test reports. Tests can verify cookie names, flags, and presence without saving raw values into artifacts.
 
-### SameSite và cross-site flow
+### SameSite and cross-site flows
 
-SameSite=Lax/Strict/None có tác động khác nhau tới OAuth/OIDC callback, SAML POST binding và embedded flow. Nếu cần SameSite=None, cookie phải Secure trong browser hiện đại. Test browser thật cần xác minh callback hoạt động nhưng CSRF protection vẫn được giữ.
+`SameSite=Lax`/`Strict`/`None` differently affect OAuth/OIDC callbacks, SAML POST bindings, and embedded flows. If `SameSite=None` is needed, the cookie must be `Secure` in modern browsers. Real browser tests must confirm callbacks work while CSRF protection remains intact.
 
-Không giảm SameSite hoặc bỏ CSRF token chỉ để làm một integration test pass. Sửa test client hoặc cấu hình callback theo contract.
+Do not relax `SameSite` or drop CSRF tokens merely to make an integration test pass. Fix the test client or callback configuration per contract.
 
 ## 9. CSRF protection
 
-Với cookie-based authentication, browser tự gửi cookie theo request phù hợp. Attacker có thể dụ user truy cập trang khác để gửi request thay user.
+With cookie-based authentication, browsers automatically send cookies on matching requests. An attacker can lure a user to another site to trigger requests on the user's behalf.
 
 Test:
 
-- State-changing request thiếu CSRF token bị từ chối.
-- Token sai hoặc token của session khác bị từ chối.
-- Token hợp lệ với session hiện tại được chấp nhận.
-- GET/HEAD không thực hiện side effect nghiệp vụ.
-- Origin/Referer validation hoạt động theo policy.
-- Login CSRF và logout CSRF được xem xét.
-- JSON content type hoặc custom header không bị coi là bảo vệ duy nhất.
+- State-changing requests missing a CSRF token are rejected.
+- Wrong tokens or tokens from another session are rejected.
+- Valid tokens matching the current session are accepted.
+- `GET`/`HEAD` perform no business side effects.
+- `Origin`/`Referer` validation operates per policy.
+- Login CSRF and logout CSRF are addressed.
+- JSON content types or custom headers are not relied upon as the sole protection.
 
-SameSite là defense-in-depth, không thay toàn bộ CSRF defense cho mọi ứng dụng. Bearer token gửi qua Authorization header có threat model khác cookie tự động gửi; cần test đúng client transport.
+`SameSite` is defense-in-depth, not a complete replacement for CSRF protection across all applications. Bearer tokens sent via the `Authorization` header have a different threat model than auto-sent cookies; test the appropriate client transport.
 
-## 10. Idle timeout và absolute timeout
+## 10. Idle timeout and absolute timeout
 
-Test timeout phải deterministic, không dựa vào sleep dài:
+Timeout tests must be deterministic, not reliant on long sleeps:
 
-- Session hoạt động trước idle deadline.
-- Session bị từ chối sau idle deadline.
-- Activity hợp lệ cập nhật idle deadline nếu sliding expiration được bật.
-- Activity không kéo dài absolute deadline.
-- Session pre-authentication có timeout riêng.
-- Session step-up pending hết hạn đúng thời gian.
-- Clock skew không làm session sống lâu ngoài policy.
+- Sessions remain active before the idle deadline.
+- Sessions are rejected after the idle deadline.
+- Valid activity updates the idle deadline when sliding expiration is enabled.
+- Activity never extends the absolute deadline.
+- Pre-authentication sessions have their own timeouts.
+- Pending step-up sessions expire on time.
+- Clock skew does not keep sessions alive beyond policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 created_at = 10:00
@@ -232,216 +232,216 @@ no activity -> expires at 10:35
 continuous activity cannot move absolute deadline beyond 14:00
 ~~~
 
-Sử dụng Clock abstraction trong code để test boundary trước, đúng và sau deadline. Integration test cần kiểm tra TTL/store behavior thực tế vì unit test không chứng minh Redis/database expiry đúng.
+Use a `Clock` abstraction in code to test boundaries before, at, and after deadlines. Integration tests must verify actual store TTL/expiry behavior because unit tests do not prove Redis/database expiration works properly.
 
-## 11. Session renewal và rolling expiration
+## 11. Session renewal and rolling expiration
 
-Rolling expiration cập nhật idle deadline khi có activity đủ điều kiện. Cần kiểm tra:
+Rolling expiration updates the idle deadline upon qualifying activity. Verify:
 
-- Chỉ request hợp lệ được tính là activity.
-- Health check, polling nền hoặc attacker request không giữ session sống vô hạn ngoài policy.
-- Concurrent request không ghi đè deadline mới bằng timestamp cũ.
-- Renewal không vượt absolute lifetime.
-- Session refresh không làm mất principal, CSRF state hoặc authentication context.
-- Renewal sau revoke bị từ chối.
-- Cookie Max-Age/Expires được cập nhật đúng khi policy yêu cầu.
+- Only valid requests count as activity.
+- Health checks, background polling, or attacker requests cannot keep sessions alive indefinitely beyond policy.
+- Concurrent requests do not overwrite a newer deadline with an older timestamp.
+- Renewal never exceeds the absolute lifetime.
+- Session refresh does not drop the principal, CSRF state, or authentication context.
+- Renewal after revocation is rejected.
+- Cookie `Max-Age`/`Expires` updates properly when required by policy.
 
-Không phải mọi endpoint đều cần kéo dài session. Một request đọc static resource hoặc telemetry có thể không nên được coi là user activity.
+Not every endpoint should extend a session. Reading static resources or telemetry endpoints may not qualify as user activity.
 
-## 12. Logout và session termination
+## 12. Logout and session termination
 
-Logout cần kiểm thử ở cả browser và server:
+Logout must be tested on both browser and server:
 
-- Browser xóa cookie hoặc nhận cookie hết hạn.
-- Server-side session bị invalidate/revoke.
-- Cookie cũ không thể dùng lại.
-- Request đang chạy có behavior được định nghĩa.
-- Back button không làm dữ liệu protected có thể truy cập lại từ server.
-- Logout endpoint có CSRF protection khi dùng cookie.
-- Logout idempotent theo contract.
-- Logout không vô tình xóa session của user khác do shared cookie scope.
+- Browser deletes the cookie or receives an expired cookie.
+- Server-side session is invalidated/revoked.
+- Old cookies cannot be reused.
+- In-flight requests have defined behavior.
+- The back button does not allow protected data to be re-fetched from the server.
+- Logout endpoints have CSRF protection when using cookies.
+- Logout is idempotent per contract.
+- Logout does not accidentally clear another user's session due to shared cookie scope.
 
-### Single-session và global logout
+### Single-session vs. global logout
 
-Phân biệt:
+Distinguish:
 
-- Logout thiết bị/phiên hiện tại.
-- Logout mọi phiên của user.
-- Admin revoke một session cụ thể.
-- Revoke toàn bộ session sau password/MFA reset.
-- Revoke theo incident hoặc account disable.
+- Logging out the current device/session.
+- Logging out all sessions of a user.
+- Admin revoking a specific session.
+- Revoking all sessions after password/MFA reset.
+- Revoking due to incidents or account disabling.
 
-Test từng semantics riêng. Không giả định một thao tác logout có hiệu lực trên mọi RP/IdP nếu federation logout không được triển khai.
+Test each semantic separately. Do not assume a single logout action takes effect across all RPs/IdPs unless federation logout is implemented.
 
-## 13. Revocation và propagation trong distributed system
+## 13. Revocation and propagation in distributed systems
 
-Trong nhiều node, session có thể được cache cục bộ. Revoke event cần tới mọi node trước khi session cũ bị chấp nhận quá giới hạn.
+Across multiple nodes, sessions may be cached locally. Revocation events must reach all nodes before old sessions continue to be accepted past limits.
 
 Test:
 
-1. Tạo session qua node A.
-2. Dùng cùng session qua node B.
-3. Revoke tại node A hoặc central session service.
-4. Chờ event propagation theo SLO.
-5. Gửi lại request qua tất cả node.
-6. Xác minh mọi node từ chối session.
-7. Kiểm tra cache invalidation và store version.
-8. Restart/failover một node và xác minh session cũ vẫn bị từ chối.
+1. Create a session via node A.
+2. Use the same session via node B.
+3. Revoke at node A or the central session service.
+4. Wait for event propagation per SLO.
+5. Resend requests through all nodes.
+6. Verify every node rejects the session.
+7. Inspect cache invalidation and store versions.
+8. Restart/fail over a node and verify the old session remains rejected.
 
-Đo thời gian từ revoke commit tới lần từ chối cuối cùng. Không chỉ kiểm tra node đã phát event.
+Measure time from revocation commit to the final rejection. Do not check only the node that emitted the event.
 
-### Revocation race
+### Revocation races
 
-Kiểm thử race giữa:
+Test races between:
 
-- Request nghiệp vụ và logout.
-- Refresh session và revoke.
-- Password reset và session renewal.
-- Admin revoke và node failover.
-- Concurrent requests cập nhật last-access timestamp.
+- Business requests and logout.
+- Session refresh and revocation.
+- Password reset and session renewal.
+- Admin revocation and node failover.
+- Concurrent requests updating last-access timestamps.
 
-Định nghĩa điểm commit và linearization semantics. Với thao tác nhạy cảm, nếu quyền hoặc session state thay đổi trước commit, service có thể cần recheck hoặc optimistic version validation.
+Define commit points and linearization semantics. For sensitive operations, if permissions or session state change before commit, services may need rechecks or optimistic version validation.
 
-## 14. Concurrent sessions và multi-device policy
+## 14. Concurrent sessions and multi-device policies
 
-Nếu sản phẩm giới hạn số session, kiểm thử:
+If the product limits session counts, test:
 
-- Login thiết bị mới khi chưa đạt limit.
-- Login vượt limit.
-- Policy từ chối session mới hoặc revoke session cũ theo contract.
-- Hai login đồng thời không vượt limit do race.
-- Logout một thiết bị không ảnh hưởng thiết bị khác.
-- Global logout kết thúc tất cả phiên.
-- Session theo client type/device có metadata phù hợp.
-- Device label không được dùng làm identity proof.
+- New device login when under the limit.
+- Login exceeding the limit.
+- Policy rejecting the new session or revoking the old session per contract.
+- Two concurrent logins do not exceed the limit due to races.
+- Logging out one device does not affect other devices.
+- Global logout terminates all sessions.
+- Sessions carry appropriate client-type/device metadata.
+- Device labels are not used as identity proof.
 
-Quota cần được enforce atomically trong session store/service. Một test tuần tự không phát hiện race khi hai request đồng thời cùng đọc số session hiện tại.
+Quotas must be enforced atomically in the session store/service. Sequential tests miss races where two concurrent requests both read the current session count.
 
 ### Device binding
 
-Nếu session gắn với device posture hoặc key, test:
+If sessions bind to device posture or keys, test:
 
-- Proof-of-possession đúng được chấp nhận.
-- Key/device bị revoke thì session không tiếp tục dùng binding cũ.
-- Clone cookie sang device khác bị xử lý theo policy.
-- Device metadata không được tin chỉ vì client tự gửi.
-- Device re-enrollment cần xác minh identity và audit.
+- Valid proof-of-possession is accepted.
+- Revoked keys/devices cannot keep using old bindings.
+- Cloning cookies to another device is handled per policy.
+- Device metadata is not trusted simply because the client sent it.
+- Device re-enrollment requires identity verification and auditing.
 
-## 15. Authentication freshness và step-up
+## 15. Authentication freshness and step-up
 
-Session có thể hợp lệ nhưng authentication đã quá cũ cho thao tác nhạy cảm.
+A session may be valid yet have authentication too stale for sensitive actions.
 
 Test:
 
-- Endpoint thông thường chấp nhận session còn hiệu lực.
-- Endpoint nhạy cảm yêu cầu auth_time trong freshness window.
-- Session password-only không được coi là MFA-complete.
-- Step-up thành công cập nhật assurance context theo contract.
-- Step-up không thay đổi subject/tenant.
-- Step-up thất bại không nâng quyền.
-- Step-up grant chỉ áp dụng action/resource được chỉ định nếu policy yêu cầu.
-- Session sau step-up được rotate nếu cần.
-- Revoke trong lúc step-up pending khiến challenge không thể nâng session cũ.
+- Regular endpoints accept valid sessions.
+- Sensitive endpoints require `auth_time` within the freshness window.
+- Password-only sessions are not treated as MFA-complete.
+- Successful step-up updates the assurance context per contract.
+- Step-up does not change subject/tenant.
+- Failed step-up does not elevate privileges.
+- Step-up grants apply only to specified actions/resources if required by policy.
+- Sessions after step-up rotate if required.
+- Revocation during pending step-up prevents the challenge from elevating the old session.
 
-Không suy ra assurance chỉ từ việc có nhiều factor metadata. Dùng issuer/policy semantics đã được xác định.
+Do not infer assurance solely from having multiple factor metadata entries. Rely on defined issuer/policy semantics.
 
-## 16. Authorization với session hợp lệ
+## 16. Authorization with a valid session
 
-Session hợp lệ chỉ xác minh principal/context. Nó không tự cho phép truy cập mọi resource.
+A valid session only verifies the principal/context. It does not automatically allow access to all resources.
 
-Test object-level:
+Object-level tests:
 
-- User A đọc resource của A được phép theo policy.
-- User A đọc resource của B bị từ chối.
-- User thuộc tenant A không truy cập tenant B.
-- Role viewer không thực hiện update/delete.
-- Session admin cần step-up/freshness cho action đặc quyền.
-- Account bị disable hoặc membership bị thu hồi thì quyền giảm theo SLA.
-- Client không thể thay principal, role hoặc tenant bằng request body/header.
+- User A reading User A's resource is allowed per policy.
+- User A reading User B's resource is denied.
+- User in tenant A cannot access tenant B.
+- Viewer role cannot perform updates/deletes.
+- Admin session requires step-up/freshness for privileged actions.
+- Disabled accounts or revoked memberships lose access within SLA.
+- Clients cannot alter principal, role, or tenant via request body/headers.
 
-Kiểm thử IDOR/BOLA bằng cách thay resource ID, kể cả ID dạng UUID khó đoán. Test phải xác minh không có side effect và response không tiết lộ dữ liệu ngoài phạm vi.
+Test IDOR/BOLA by swapping resource IDs, including hard-to-guess UUIDs. Tests must verify zero side effects and that responses leak no out-of-scope data.
 
-## 17. Session store và distributed cache tests
+## 17. Session store and distributed cache tests
 
-Integration test cần kiểm tra store thực tế hoặc container tương thích:
+Integration tests must verify real stores or compatible containers:
 
-- Create/read/update/delete session.
-- TTL và expiry precision.
-- Concurrent update.
-- Serialization compatibility giữa phiên bản app.
-- Failover và reconnect.
+- Create/read/update/delete sessions.
+- TTL and expiry precision.
+- Concurrent updates.
+- Serialization compatibility across app versions.
+- Failover and reconnect.
 - Eviction behavior.
 - Replication lag.
 - Cache invalidation.
-- Security version/revocation marker.
+- Security versions/revocation markers.
 
-Test với in-memory mock không chứng minh behavior của Redis hoặc database. Dùng Testcontainers hoặc môi trường integration riêng cho semantics quan trọng.
+Tests using in-memory mocks do not prove Redis or database behavior. Use Testcontainers or dedicated integration environments for critical semantics.
 
 ### Failure behavior
 
-Khi session store unavailable:
+When the session store is unavailable:
 
-- Không tự tạo session authenticated local không được quản lý.
-- Không chấp nhận session chỉ vì cache stale nếu vượt policy.
-- Không bỏ qua revocation check cho action nhạy cảm.
-- Trả lỗi/degraded response nhất quán.
-- Circuit breaker và timeout ngăn request treo.
-- Recovery sau reconnect không hồi sinh session đã revoke.
+- Do not create unmanaged local authenticated sessions.
+- Do not accept sessions solely from stale caches beyond policy.
+- Do not skip revocation checks for sensitive actions.
+- Return consistent error/degraded responses.
+- Circuit breakers and timeouts prevent hanging requests.
+- Recovery after reconnect does not resurrect revoked sessions.
 
-## 18. Token-backed session và refresh
+## 18. Token-backed sessions and refresh
 
-Một số hệ thống dùng opaque session handle, JWT access token hoặc refresh token family. Test cần phân biệt:
+Some systems use opaque session handles, JWT access tokens, or refresh token families. Tests must distinguish:
 
-- Session cookie và server-side session state.
-- Access token expiry và session lifetime.
+- Session cookies vs. server-side session state.
+- Access token expiry vs. session lifetime.
 - Refresh token rotation.
 - Reuse detection.
 - Token revocation/introspection.
-- Audience và scope.
-- Logout local so với RP/IdP logout.
+- Audience and scope.
+- Local logout vs. RP/IdP logout.
 
 Test:
 
-- Access token hết hạn bị từ chối.
-- Refresh token hợp lệ được rotate đúng.
-- Refresh token cũ bị reuse được phát hiện theo policy.
-- Revoke session có ảnh hưởng refresh token family theo contract.
-- Token audience sai không được dùng như session cho service khác.
-- Clock skew không làm token được chấp nhận quá giới hạn.
+- Expired access tokens are rejected.
+- Valid refresh tokens rotate properly.
+- Reused old refresh tokens are detected per policy.
+- Session revocation affects refresh token families per contract.
+- Tokens with wrong audiences cannot serve as sessions for other services.
+- Clock skew does not allow tokens to be accepted beyond limits.
 
-Không giả định xóa browser cookie sẽ thu hồi JWT đã phát hành ở resource server. Cần test cơ chế revoke/version/introspection thực tế.
+Do not assume deleting browser cookies revokes already-issued JWTs at resource servers. Test actual revocation/version/introspection mechanisms.
 
 ## 19. Browser end-to-end testing
 
-Browser test cần xác minh behavior thật của cookie và redirect:
+Browser tests must verify real cookie and redirect behavior:
 
-- Login form và redirect.
-- Cookie flags và domain/path.
-- SameSite behavior qua cross-site callback.
+- Login forms and redirects.
+- Cookie flags and domain/path.
+- `SameSite` behavior across cross-site callbacks.
 - Session ID rotation.
 - CSRF token lifecycle.
-- Logout và cookie deletion.
+- Logout and cookie deletion.
 - Multi-tab behavior.
-- Concurrent request khi session renew/revoke.
-- Back button và cached page behavior.
+- Concurrent requests during session renewal/revocation.
+- Back button and cached page behavior.
 
-Dùng test account và environment riêng. Không lưu cookie jar hoặc HAR chứa token/session vào artifact công khai. Nếu test framework tạo video/screenshot/network trace, phải kiểm tra redaction và access policy.
+Use dedicated test accounts and environments. Never store cookie jars or HAR files containing tokens/sessions in public artifacts. If test frameworks capture videos/screenshots/network traces, verify redaction and access policies.
 
-Browser automation không chứng minh mọi browser/version hoạt động giống nhau. Chọn browser matrix dựa trên support policy và các flow có cross-site behavior.
+Browser automation does not prove all browsers/versions behave identically. Select a browser matrix based on support policy and flows involving cross-site behavior.
 
-## 20. Test clock và deterministic expiry
+## 20. Test clocks and deterministic expiry
 
-Không dùng sleep dài trong unit test để chờ session hết hạn. Thay vào đó:
+Do not use long sleeps in unit tests to wait for session expiration. Instead:
 
-- Inject Clock vào session service.
-- Dùng fixed/mutable clock để đi qua deadline.
-- Kiểm tra instant ngay trước deadline.
-- Kiểm tra đúng tại deadline theo semantics đã định.
-- Kiểm tra ngay sau deadline.
-- Tách wall clock và monotonic duration clock.
-- Integration test kiểm tra TTL thật của store.
+- Inject `Clock` into the session service.
+- Use a fixed/mutable clock to advance past deadlines.
+- Test the instant right before the deadline.
+- Test exactly at the deadline per defined semantics.
+- Test immediately after the deadline.
+- Separate wall clocks from monotonic duration clocks.
+- Integration tests verify real store TTLs.
 
-Ví dụ:
+Example:
 
 ~~~java
 class SessionExpiryPolicy {
@@ -466,11 +466,11 @@ class SessionExpiryPolicy {
 }
 ~~~
 
-Ví dụ dùng quy tắc deadline inclusive: tại thời điểm bằng deadline, session đã hết hạn. Nếu hệ thống chọn semantics khác, điều chỉnh code và boundary test đồng bộ.
+The example uses an inclusive deadline rule: at the exact deadline timestamp, the session is expired. If the system chooses different semantics, adjust code and boundary tests accordingly.
 
-## 21. Java/Spring: kiểm thử login và session bằng MockMvc
+## 21. Java/Spring: testing login and sessions with MockMvc
 
-Ví dụ minh họa kiểm tra session fixation và cookie contract trong Spring Security. Endpoint, cookie name và cấu hình cần khớp ứng dụng thực tế.
+Example illustrating testing session fixation and cookie contracts in Spring Security. Endpoints, cookie names, and configurations must match the actual application.
 
 ~~~java
 @SpringBootTest
@@ -498,9 +498,9 @@ class SessionLoginIntegrationTest {
 }
 ~~~
 
-Đây là khung minh họa; form login, CSRF và session strategy có thể cần thiết lập thêm trong test. Với Spring Security, session fixation protection có thể đổi session ID hoặc tạo session mới tùy container/configuration. Test nên xác minh behavior contract chứ không giả định implementation cụ thể.
+This is an illustrative skeleton; form login, CSRF, and session strategies may require additional test setup. With Spring Security, session fixation protection may change the session ID or create a new session depending on container/configuration. Tests should verify the behavior contract rather than assuming a specific implementation.
 
-### Kiểm tra cookie flags
+### Checking cookie flags
 
 ~~~java
 @Test
@@ -520,9 +520,9 @@ void sessionCookieHasSecureAttributes() throws Exception {
 }
 ~~~
 
-Trong môi trường test HTTP, Secure cookie có thể không được browser gửi lại. Dùng HTTPS test setup hoặc browser test phù hợp. Không bỏ Secure chỉ để MockMvc thuận tiện.
+In HTTP test environments, `Secure` cookies may not be sent back by browsers. Use an HTTPS test setup or appropriate browser tests. Never drop `Secure` just for MockMvc convenience.
 
-## 22. Java/Spring: kiểm thử logout và revoke
+## 22. Java/Spring: testing logout and revocation
 
 ~~~java
 @SpringBootTest
@@ -547,11 +547,11 @@ class SessionLogoutIntegrationTest {
 }
 ~~~
 
-authenticatedSessionFor là helper test cần tạo session qua flow authentication thực hoặc fixture được kiểm soát. Nếu chỉ thêm SecurityContext giả vào session, test phải xác minh session repository và logout handler thực sự dùng đúng key/configuration.
+`authenticatedSessionFor` is a test helper that should create sessions via a real authentication flow or controlled fixture. If merely injecting a fake `SecurityContext` into the session, tests must verify that the session repository and logout handler actually use the right keys/configuration.
 
-Với distributed session, chạy test qua nhiều application instance và shared store; một MockMvc instance đơn lẻ không kiểm chứng propagation.
+For distributed sessions, run tests across multiple application instances and a shared store; a single MockMvc instance does not verify propagation.
 
-## 23. Java/Spring: kiểm thử CSRF và authorization
+## 23. Java/Spring: testing CSRF and authorization
 
 ~~~java
 @Test
@@ -574,176 +574,176 @@ void userCannotReadAnotherUsersResource() throws Exception {
 }
 ~~~
 
-Status 403/404 phụ thuộc API contract và cách tránh resource enumeration. Ngoài response, kiểm tra database không bị thay đổi và không có side effect. CSRF test cần chạy với security filter chain thật.
+Status 403/404 depends on the API contract and resource enumeration protections. Beyond the response, verify the database is unmodified and no side effects occurred. CSRF tests must run with the real security filter chain.
 
-## 24. Test data và isolation
+## 24. Test data and isolation
 
-Session test dễ flaky nếu dùng chung account, cookie hoặc store:
+Session tests easily turn flaky when sharing accounts, cookies, or stores:
 
-- Mỗi test tạo user/session riêng hoặc namespace riêng.
-- Cleanup session sau test.
-- Không dùng production credential.
-- Không chia sẻ static session ID.
-- Reset test clock và store state.
-- Tách test chạy song song theo tenant/namespace.
-- Dùng deterministic key/fixture chỉ trong test environment.
-- Không log cookie/token trong failure output.
-- Mask secret trong screenshots, HAR và CI artifacts.
+- Each test creates its own user/session or isolated namespace.
+- Clean up sessions after tests.
+- Never use production credentials.
+- Never share static session IDs.
+- Reset test clocks and store states.
+- Isolate parallel tests by tenant/namespace.
+- Use deterministic keys/fixtures only in test environments.
+- Never log cookies/tokens in failure output.
+- Mask secrets in screenshots, HARs, and CI artifacts.
 
-Test isolation cần kiểm tra cả distributed store. Một test logout global không được làm thất bại test khác vì dùng chung account.
+Test isolation must extend to distributed stores. A global logout test must not break another test by sharing the same account.
 
-## 25. Performance và concurrency testing
+## 25. Performance and concurrency testing
 
-Session validation thường nằm trên hot path của API. Kiểm thử:
+Session validation typically sits on the API hot path. Test:
 
-- Throughput lookup ở tải bình thường và peak.
+- Lookup throughput under normal and peak loads.
 - p95/p99 latency.
-- Concurrent login và session creation.
-- Concurrent renewal/update.
-- Concurrent logout và business request.
+- Concurrent login and session creation.
+- Concurrent renewal/updates.
+- Concurrent logout and business requests.
 - Revocation event fan-out.
-- Session store saturation và connection pool.
+- Session store saturation and connection pools.
 - Expired session cleanup throughput.
 - Memory/storage growth.
 
-Load test không dùng credential thật hoặc tạo hàng triệu account thật. Dùng synthetic identity, test key và giới hạn blast radius.
+Load tests must not use real credentials or create millions of real accounts. Use synthetic identities, test keys, and bounded blast radius.
 
-Kiểm tra retry không tạo duplicate session hoặc token family. Nếu session creation là side effect có idempotency contract, test duplicate request và timeout sau commit.
+Verify retries do not create duplicate sessions or token families. If session creation is a side effect with an idempotency contract, test duplicate requests and post-commit timeouts.
 
 ## 26. Security regression cases
 
-Một regression suite tối thiểu nên bao gồm:
+A minimum regression suite should cover:
 
-- Session ID không giữ nguyên qua login.
-- Cookie flags không bị mất sau deploy.
-- CSRF protection không bị disable.
+- Session IDs are not preserved across login.
+- Cookie flags are not lost after deployment.
+- CSRF protection is not disabled.
 - Logout invalidates server-side state.
-- Revoked session bị từ chối trên mọi node.
-- Idle/absolute timeout không bị kéo dài ngoài policy.
-- Account disable/password reset có hiệu lực đúng SLA.
-- Step-up không nâng session sai subject hoặc tenant.
-- Object-level authorization luôn được kiểm tra.
-- Session không được tạo trước MFA bắt buộc.
-- Session store outage không fail open.
-- Browser back/cache không làm lộ dữ liệu protected.
+- Revoked sessions are rejected across all nodes.
+- Idle/absolute timeouts cannot be extended beyond policy.
+- Account disabling/password resets take effect within SLA.
+- Step-up does not elevate sessions for the wrong subject or tenant.
+- Object-level authorization is always checked.
+- Sessions are not created before mandatory MFA.
+- Session store outages do not fail-open.
+- Browser back/cache does not expose protected data.
 
-Mỗi security regression nên có test tái hiện lỗi và assertion cho cả response lẫn state/side effect.
+Each security regression should have a reproduction test and assertions for both responses and state/side effects.
 
-## 27. Ma trận kiểm thử session
+## 27. Session testing matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Anonymous truy cập protected endpoint | Bị yêu cầu authentication |
-| Login password hợp lệ | Session authenticated được tạo |
-| Password sai | Không tạo authenticated session |
-| MFA bắt buộc chưa hoàn tất | Chỉ pre-auth state, không có quyền protected |
-| MFA hoàn tất | Session đạt assurance theo policy |
-| Passkey origin/RP ID sai | Không tạo session |
-| Login sau anonymous session | Session ID rotate |
-| Dùng session ID cũ sau login | Không có authenticated access |
-| Cookie Secure/HttpOnly/SameSite | Header và browser behavior đúng contract |
-| Cross-site state-changing request thiếu CSRF | Bị từ chối |
-| CSRF token của session khác | Bị từ chối |
-| Activity trước idle deadline | Session còn hiệu lực |
-| Activity sau idle deadline | Session bị từ chối |
-| Activity liên tục qua absolute deadline | Session vẫn hết hạn |
-| Renewal sau revoke | Bị từ chối |
-| Logout hiện tại | Cookie và server-side state bị invalidate |
-| Replay cookie sau logout | Bị từ chối |
-| Global logout | Mọi session theo scope bị revoke |
-| Password reset | Session cũ bị xử lý theo policy |
-| Account disable | Session không tiếp tục được chấp nhận |
-| Concurrent login vượt session limit | Policy xử lý atomically |
-| Logout một device | Session device khác giữ trạng thái theo contract |
-| Revoke trên node A, request qua node B | Node B từ chối trong revoke SLO |
-| Node restart sau revoke | Không hồi sinh session cũ |
-| Session store unavailable | Fail/degraded theo policy, không fail open |
-| Stale replica promoted | Revocation/security version được reconcile |
-| JWT hết hạn | Request bị từ chối |
-| Refresh token reuse | Detection/revocation theo policy |
-| Token audience sai | Bị từ chối |
-| Session hợp lệ nhưng object thuộc user khác | Authorization từ chối |
-| Session hợp lệ nhưng tenant khác | Authorization từ chối |
-| Step-up grant sai resource/action | Không được dùng cho action khác |
-| Browser back sau logout | Protected data không được tải lại từ server |
-| Session ID xuất hiện trong metric/log | Secret/identifier scan phát hiện |
-| Concurrent renewal và logout | Kết quả tuân theo ordering/commit policy |
-| Clock boundary | Expiry chính xác trước/tại/sau deadline |
-| Cookie SameSite trong OIDC/SAML callback | Callback hoạt động và CSRF controls vẫn có hiệu lực |
-| Test chạy song song | Session và store state không rò giữa test |
+| Anonymous accesses protected endpoint | Prompted for authentication |
+| Valid password login | Authenticated session created |
+| Wrong password | No authenticated session created |
+| Mandatory MFA incomplete | Only pre-auth state, no protected privileges |
+| MFA completed | Session reaches policy assurance |
+| Wrong passkey origin/RP ID | No session created |
+| Login after anonymous session | Session ID rotates |
+| Reuse old session ID after login | No authenticated access |
+| `Secure`/`HttpOnly`/`SameSite` cookies | Headers and browser behavior match contract |
+| Cross-site state-changing request missing CSRF | Rejected |
+| CSRF token from another session | Rejected |
+| Activity before idle deadline | Session remains valid |
+| Activity after idle deadline | Session rejected |
+| Continuous activity past absolute deadline | Session still expires |
+| Renewal after revocation | Rejected |
+| Current-session logout | Cookie and server-side state invalidated |
+| Cookie replay after logout | Rejected |
+| Global logout | All scoped sessions revoked |
+| Password reset | Old sessions handled per policy |
+| Account disable | Session no longer accepted |
+| Concurrent logins exceeding session limit | Policy enforced atomically |
+| Logout on one device | Other device sessions preserve state per contract |
+| Revoke on node A, request via node B | Node B rejects within revoke SLO |
+| Node restart after revocation | Old session not resurrected |
+| Session store unavailable | Fail/degraded per policy, no fail-open |
+| Stale replica promoted | Revocation/security version reconciled |
+| Expired JWT | Request rejected |
+| Refresh token reuse | Detection/revocation per policy |
+| Wrong token audience | Rejected |
+| Valid session, object belongs to another user | Authorization denies |
+| Valid session, different tenant | Authorization denies |
+| Step-up grant wrong resource/action | Cannot be used for other actions |
+| Browser back after logout | Protected data not reloaded from server |
+| Session ID appears in metrics/logs | Secret/identifier scan detects |
+| Concurrent renewal and logout | Outcome follows ordering/commit policy |
+| Clock boundary | Accurate expiry before/at/after deadline |
+| Cookie `SameSite` in OIDC/SAML callbacks | Callbacks work and CSRF controls remain effective |
+| Parallel test execution | Session and store state do not leak across tests |
 
-Ma trận cần được điều chỉnh theo contract cụ thể, nhưng các nhóm fixation, cookie, CSRF, timeout, revoke, distributed consistency và authorization không nên bị bỏ qua.
+The matrix should be tailored to the specific contract, but fixation, cookies, CSRF, timeouts, revocation, distributed consistency, and authorization categories must never be skipped.
 
-## 28. Tình huống phân tích
+## 28. Scenario analysis
 
-### Tình huống A: logout chỉ xóa cookie
+### Scenario A: logout only deletes the cookie
 
-Browser nhận response logout và xóa cookie. Attacker vẫn giữ bản sao cookie cũ và request tới API thành công.
+The browser receives the logout response and deletes the cookie. An attacker holding a copy of the old cookie sends API requests and succeeds.
 
-**Phân tích:** Logout chưa invalidate server-side session. Test cần replay cookie cũ sau logout và xác minh bị từ chối trên mọi node.
+**Analysis:** Logout failed to invalidate the server-side session. Tests must replay the old cookie after logout and verify rejection across all nodes.
 
-### Tình huống B: login giữ nguyên session ID
+### Scenario B: login preserves the session ID
 
-Ứng dụng tạo anonymous session trước login và tiếp tục dùng ID đó sau khi password/MFA thành công.
+The application creates an anonymous session before login and keeps using that ID after password/MFA succeeds.
 
-**Phân tích:** Session fixation. Bổ sung session fixation protection và test ID rotation ở các trust transition.
+**Analysis:** Session fixation. Add session fixation protection and test ID rotation at trust transitions.
 
-### Tình huống C: session không hết hạn khi user hoạt động liên tục
+### Scenario C: session never expires while user stays active
 
-Idle timeout được reset mỗi request nhưng absolute timeout không được thực thi.
+Idle timeout resets on every request, yet absolute timeout is never enforced.
 
-**Phân tích:** Sliding expiration đã vô tình biến thành session lifetime vô hạn. Test clock phải xác minh absolute deadline không dịch chuyển.
+**Analysis:** Sliding expiration unintentionally became an infinite session lifetime. Clock tests must prove the absolute deadline never shifts.
 
-### Tình huống D: revoke không lan tới node khác
+### Scenario D: revocation fails to reach other nodes
 
-Node A ghi revoke nhưng node B giữ cache cũ và tiếp tục chấp nhận session.
+Node A writes the revocation, yet Node B retains a stale cache and keeps accepting the session.
 
-**Phân tích:** Cần shared revocation state, event propagation, cache invalidation và test failover/restart. Đo revoke latency tới lần từ chối cuối cùng.
+**Analysis:** Requires shared revocation state, event propagation, cache invalidation, and failover/restart tests. Measure revocation latency until final rejection.
 
-### Tình huống E: CSRF bị tắt để test login pass
+### Scenario E: CSRF disabled to make login tests pass
 
-Một integration test bỏ CSRF filter vì request POST bị 403.
+An integration test disables the CSRF filter because POST requests returned 403.
 
-**Phân tích:** Test đã né security control. Dùng CSRF token/helper phù hợp và giữ filter chain thật trong integration test.
+**Analysis:** The test bypassed a security control. Use proper CSRF tokens/helpers and keep the real filter chain in integration tests.
 
-### Tình huống F: user A đọc được resource của user B
+### Scenario F: User A reads User B's resources
 
-Session của A hợp lệ và API trả resource theo ID mà không kiểm tra owner.
+A's session is valid and the API returns resources by ID without checking ownership.
 
-**Phân tích:** Authentication pass nhưng object-level authorization fail. Thêm test đổi resource ID và xác minh không có dữ liệu/side effect ngoài quyền.
+**Analysis:** Authentication passed, yet object-level authorization failed. Add tests swapping resource IDs and verifying zero out-of-scope data or side effects.
 
-## 29. Quy trình xây dựng session test suite
+## 29. Process for building a session test suite
 
-Trước khi phát hành session implementation, hãy xác định:
+Before releasing a session implementation, determine:
 
-1. Session contract, state machine và source of truth là gì?
-2. Pre-authentication và authenticated session được phân biệt ra sao?
-3. Session ID rotate ở trust transition nào?
-4. Cookie attributes và browser matrix nào cần kiểm tra?
-5. CSRF protection được kiểm thử trên state-changing request thế nào?
-6. Idle, absolute và pre-auth timeout có test clock deterministic không?
-7. Logout, single-session revoke và global revoke có semantics rõ không?
-8. Concurrent session limit được enforce nguyên tử không?
-9. Revocation propagation có test multi-node và failover không?
-10. Session store outage/stale replica có fail safe không?
-11. Authentication freshness và step-up được ràng buộc với action/resource không?
-12. Authorization object/tenant có negative test không?
-13. Cookie/token/session identifier có bị ghi vào test artifacts không?
-14. Test isolation có an toàn khi chạy parallel không?
-15. Performance/chaos test có blast radius và rollback plan không?
-16. Regression suite có được chạy trong CI trước release không?
+1. What are the session contract, state machine, and source of truth?
+2. How are pre-authentication and authenticated sessions distinguished?
+3. At which trust transitions does the session ID rotate?
+4. Which cookie attributes and browser matrix need verification?
+5. How is CSRF protection tested on state-changing requests?
+6. Do idle, absolute, and pre-auth timeouts have deterministic clock tests?
+7. Do logout, single-session revocation, and global revocation have explicit semantics?
+8. Are concurrent session limits enforced atomically?
+9. Does revocation propagation have multi-node and failover tests?
+10. Do session store outages/stale replicas fail safely?
+11. Are authentication freshness and step-up bound to actions/resources?
+12. Do object/tenant authorizations have negative tests?
+13. Are cookies/tokens/session identifiers written into test artifacts?
+14. Is test isolation safe under parallel execution?
+15. Do performance/chaos tests have blast-radius limits and rollback plans?
+16. Does the regression suite run in CI before release?
 
-## 30. Ghi nhớ trọng tâm
+## 30. Key takeaways
 
-- **Kiểm thử session phải đi qua toàn bộ lifecycle.** Tạo, rotate, sử dụng, renew, expire, logout và revoke.
-- **Login success chưa chứng minh session an toàn.** Kiểm tra cookie, server-side state và request tiếp theo.
-- **Session fixation, CSRF và cookie flags là nhóm test thiết yếu.**
-- **Idle timeout không thay absolute timeout.** Activity không được kéo dài phiên vô hạn.
-- **Logout phải vô hiệu hóa session theo server-side contract.** Xóa cookie ở browser chưa đủ.
-- **Distributed revocation cần test trên nhiều node và sau failover.** Đo thời gian tới khi node cuối cùng từ chối phiên cũ.
-- **Session hợp lệ vẫn cần authorization.** Test IDOR/BOLA, tenant isolation và action-specific permission.
-- **Test clock và test store đúng cách.** Unit mock không thay integration test Redis/database và browser thật.
-- **Không để test artifact chứa cookie/token.** Screenshots, HAR, trace và CI log cũng là dữ liệu cần bảo vệ.
-- **Một test chỉ đạt khi security outcome đúng.** Hệ thống trả response thành công nhưng cho phép session cũ hoặc truy cập sai tenant là test thất bại.
+- **Session testing must span the entire lifecycle.** Creation, rotation, usage, renewal, expiration, logout, and revocation.
+- **Login success does not prove session security.** Inspect cookies, server-side state, and subsequent requests.
+- **Session fixation, CSRF, and cookie flags are essential test categories.**
+- **Idle timeout does not replace absolute timeout.** Activity must not extend sessions indefinitely.
+- **Logout must invalidate sessions per server-side contract.** Clearing browser cookies alone is insufficient.
+- **Distributed revocation requires multi-node and post-failover tests.** Measure time until the last node rejects the old session.
+- **Valid sessions still require authorization.** Test IDOR/BOLA, tenant isolation, and action-specific permissions.
+- **Use test clocks and test stores properly.** Unit mocks do not replace Redis/database integration tests and real browsers.
+- **Keep test artifacts free of cookies/tokens.** Screenshots, HARs, traces, and CI logs are also data requiring protection.
+- **A test passes only when the security outcome is right.** Returning a success response while permitting stale sessions or cross-tenant access is a test failure.
 
-Session test tốt chứng minh phiên được tạo đúng sau authentication, chỉ tồn tại trong thời hạn và phạm vi được phép, có thể thu hồi nhất quán trên toàn hệ thống, và không biến một principal hợp lệ thành quyền truy cập vượt mức. Kết hợp unit, integration, browser, security và resilience test giúp phát hiện lỗi ở cả protocol, framework, browser và distributed state.
+Good session testing proves that sessions are created properly after authentication, exist only within authorized lifetimes and scopes, revoke consistently across the system, and never turn a valid principal into excessive access. Combining unit, integration, browser, security, and resilience tests uncovers flaws across protocols, frameworks, browsers, and distributed state.

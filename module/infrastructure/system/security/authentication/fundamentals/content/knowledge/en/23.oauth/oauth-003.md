@@ -1,240 +1,240 @@
-# Client — Vai trò và bảo vệ OAuth client
+# Client — Role and Protection of the OAuth Client
 
-Trong OAuth 2.0, **client** là ứng dụng hoặc thành phần phần mềm yêu cầu authorization server cấp quyền truy cập tài nguyên. Client có thể hoạt động thay mặt người dùng (ví dụ ứng dụng quản lý lịch truy cập lịch cá nhân) hoặc thay mặt chính workload của nó (ví dụ dịch vụ đồng bộ gọi API nội bộ). Client là một thành phần trong giao thức cấp quyền; nó không đồng nghĩa với người dùng, resource owner hay resource server.
+In OAuth 2.0, a **client** is an application or software component that requests an authorization server to grant access to resources. A client can act on behalf of a user (for example, a calendar app accessing a personal calendar) or on behalf of its own workload (for example, a sync service calling an internal API). The client is a component in the authorization protocol; it is not synonymous with the user, the resource owner, or the resource server.
 
-Một OAuth client có **client identifier (client_id)** để authorization server nhận diện cấu hình ứng dụng. Tùy loại client, nó có thể phải chứng minh danh tính ở token endpoint bằng client authentication. Tuy nhiên, **client authentication không chứng minh người dùng đã đăng nhập** và cũng không tự cấp quyền truy cập dữ liệu. Việc người dùng cấp quyền, loại grant, scope, audience, consent và policy của resource server vẫn phải được xử lý riêng.
+An OAuth client has a **client identifier (client_id)** so the authorization server can identify the application configuration. Depending on the client type, it may have to prove its identity at the token endpoint using client authentication. However, **client authentication does not prove a user has signed in** and does not by itself grant data access permissions. User permission granting, grant types, scopes, audiences, consent, and resource server policies must still be handled separately.
 
-Bài học này thuộc chương **OAuth** trong nền tảng authentication, nơi người học tìm hiểu credential, token, phiên, liên kết danh tính và ranh giới tin cậy. Trọng tâm ở đây là hiểu client là ai trong giao thức, phân loại public/confidential client, đăng ký redirect URI, chọn phương thức xác thực client và bảo vệ token trong toàn bộ vòng đời.
+This lesson belongs to the **OAuth** chapter in authentication fundamentals, where learners study credentials, tokens, sessions, identity linking, and trust boundaries. The focus here is understanding who the client is in the protocol, classifying public/confidential clients, registering redirect URIs, choosing client authentication methods, and protecting tokens throughout their entire lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò client, resource owner, authorization server và resource server.
-2. Phân biệt client_id, client secret, client authentication, user authentication và authorization grant.
-3. Phân loại confidential client, public client, browser-based app, native app và machine-to-machine client.
-4. Chọn phương thức xác thực client phù hợp với khả năng giữ bí mật của môi trường chạy.
-5. Thiết kế client registration, redirect URI, grant type, response type, scope và token endpoint authentication method.
-6. Mô tả Authorization Code Flow + PKCE và trách nhiệm của client trong từng bước.
-7. Bảo vệ access token, refresh token, client secret và private key khỏi lộ lọt.
-8. Nhận diện lỗi như redirect URI quá rộng, client impersonation, mix-up, secret nhúng trong ứng dụng công khai và token leakage.
-9. Viết bộ kiểm thử để chứng minh client chỉ nhận token theo đúng client registration và quyền đã được cấp.
+1. Explain the roles of client, resource owner, authorization server, and resource server.
+2. Distinguish client_id, client secret, client authentication, user authentication, and authorization grant.
+3. Classify confidential clients, public clients, browser-based apps, native apps, and machine-to-machine clients.
+4. Select a client authentication method suited to the runtime environment's ability to keep secrets.
+5. Design client registration, redirect URIs, grant types, response types, scopes, and token endpoint authentication methods.
+6. Describe Authorization Code Flow + PKCE and the client's responsibilities at each step.
+7. Protect access tokens, refresh tokens, client secrets, and private keys from leakage.
+8. Identify flaws such as overly broad redirect URIs, client impersonation, mix-up, secrets embedded in public apps, and token leakage.
+9. Write a test suite proving a client only receives tokens matching its registration and granted permissions.
 
-## 2. Các vai trò trong OAuth
+## 2. Roles in OAuth
 
-OAuth 2.0 xác định các vai trò giao thức; trong một hệ thống thực tế, một ứng dụng có thể đồng thời chứa nhiều thành phần nhưng cần phân biệt trách nhiệm logic.
+OAuth 2.0 defines protocol roles; in a real system, a single application may contain multiple components simultaneously, but logical responsibilities must remain distinct.
 
-| Vai trò | Ý nghĩa | Ví dụ StudyHub |
+| Role | Meaning | StudyHub Example |
 | --- | --- | --- |
-| **Resource owner** | Chủ thể có quyền cấp quyền truy cập tài nguyên được bảo vệ; thường là người dùng | Học viên cho phép ứng dụng lịch đọc danh sách khóa học của mình. |
-| **Client** | Ứng dụng yêu cầu quyền truy cập resource server | Ứng dụng lịch StudyHub Calendar. |
-| **Authorization server** | Xác thực resource owner, thu thập consent/chính sách và phát hành token | Campus Authorization Service. |
-| **Resource server** | API lưu giữ hoặc cung cấp tài nguyên được bảo vệ, kiểm tra access token | StudyHub Course API. |
+| **Resource owner** | Entity with authority to grant access to protected resources; usually a user | A student allows a calendar app to read their course list. |
+| **Client** | Application requesting access to a resource server | StudyHub Calendar app. |
+| **Authorization server** | Authenticates the resource owner, collects consent/policy, and issues tokens | Campus Authorization Service. |
+| **Resource server** | API holding or serving protected resources, validating access tokens | StudyHub Course API. |
 
 ~~~mermaid
 flowchart LR
-    U["Resource owner"] -->|"Đăng nhập / consent"| AS["Authorization server"]
+    U["Resource owner"] -->|"Sign in / consent"| AS["Authorization server"]
     C["OAuth client"] -->|"Authorization request"| AS
     AS -->|"Authorization code / tokens"| C
     C -->|"Access token"| RS["Resource server"]
     RS --> DATA[("Protected resource")]
 ~~~
 
-**Client không phải authorization server.** Client khởi tạo request, nhận authorization code/token và gọi API. Authorization server quyết định có cấp token hay không. Resource server quyết định token có đủ điều kiện truy cập tài nguyên cụ thể hay không.
+**The client is not the authorization server.** The client initiates requests, receives authorization codes/tokens, and calls APIs. The authorization server decides whether to issue tokens. The resource server decides whether the token qualifies to access a specific resource.
 
-### 2.1. Client có thể hoạt động thay mặt ai?
+### 2.1. On Whose Behalf Can a Client Act?
 
-Có hai bối cảnh phổ biến:
+There are two common contexts:
 
-- **Delegated access:** client yêu cầu quyền thay mặt người dùng. Ví dụ người dùng cấp cho ứng dụng quản lý tài liệu quyền đọc file của họ. Authorization server cần xác thực người dùng và áp dụng consent/policy.
-- **Client/service access:** client yêu cầu token cho chính workload của nó, không có người dùng tương tác trực tiếp. Ví dụ batch service gọi API đồng bộ. Client có thể dùng Client Credentials grant nếu phù hợp và được cho phép.
+- **Delegated access:** the client requests permissions on behalf of a user. For example, a user grants a document management app permission to read their files. The authorization server must authenticate the user and apply consent/policy.
+- **Client/service access:** the client requests a token for its own workload without direct user interaction. For example, a batch service calling a sync API. The client may use the Client Credentials grant if appropriate and permitted.
 
-Không được nhầm delegated access với service identity. Một token đại diện người dùng và một token đại diện workload có subject, scope, audience, audit và quyền khác nhau.
+Do not confuse delegated access with service identity. A token representing a user and a token representing a workload have different subjects, scopes, audiences, audits, and permissions.
 
-## 3. Client identifier không phải client secret
+## 3. Client Identifier Is Not a Client Secret
 
-Khi đăng ký client, authorization server cấp hoặc chấp nhận một **client_id**. Đây là định danh dùng trong authorization request và token request. Nó thường không được xem là bí mật; người dùng có thể nhìn thấy nó trong URL authorize hoặc ứng dụng công khai.
+When registering a client, the authorization server issues or accepts a **client_id**. This is the identifier used in authorization requests and token requests. It is generally not considered secret; users can see it in the authorize URL or in public applications.
 
-**Client secret** là credential chỉ phù hợp với confidential client có thể giữ bí mật ở môi trường server-side được kiểm soát. Nếu secret nằm trong JavaScript, mobile binary, desktop package hoặc repository công khai, người dùng/attacker có thể trích xuất nó. Một secret nhúng trong ứng dụng phân phối cho nhiều người không còn là bằng chứng xác thực client đáng tin.
+**Client secret** is a credential suitable only for confidential clients able to keep secrets in a controlled server-side environment. If a secret resides in JavaScript, a mobile binary, a desktop package, or a public repository, users/attackers can extract it. A secret embedded in an application distributed to many people is no longer trustworthy proof of client authentication.
 
-| Giá trị | Mục đích | Có cần bí mật? | Ai có thể giữ? |
+| Value | Purpose | Must Be Kept Secret? | Who Can Hold It? |
 | --- | --- | --- | --- |
-| client_id | Nhận diện client registration | Thường không | Mọi loại client. |
-| client_secret | Xác thực confidential client theo phương thức đã đăng ký | Có | Backend/service có nơi lưu secret an toàn. |
-| Private key | Ký client assertion hoặc chứng minh sở hữu khóa | Có | HSM/KMS hoặc secure key store của confidential client. |
-| Redirect URI | Đích callback được đăng ký | Không phải secret | Client và authorization server; phải khớp policy. |
-| Access token | Gọi resource server theo scope/audience | Có | Client, lưu trong bộ nhớ hoặc kho được bảo vệ phù hợp. |
-| Refresh token | Xin access token mới | Rất nhạy cảm | Chỉ client được cấp; lưu trữ và xoay vòng theo policy. |
+| client_id | Identifies client registration | Usually no | Any client type. |
+| client_secret | Authenticates a confidential client per registered method | Yes | Backend/service with secure secret storage. |
+| Private key | Signs client assertions or proves key possession | Yes | HSM/KMS or secure key store of a confidential client. |
+| Redirect URI | Registered callback target | Not a secret | Client and authorization server; must match policy. |
+| Access token | Calls resource server per scope/audience | Yes | Client, stored in memory or an appropriately protected store. |
+| Refresh token | Requests new access tokens | Highly sensitive | Only the issued client; stored and rotated per policy. |
 
-**Client ID không cấp quyền.** Attacker biết client_id không có nghĩa họ có thể lấy token hoặc truy cập API. Nhưng cấu hình client sai, redirect URI lỏng hoặc thiếu PKCE có thể biến một định danh công khai thành điểm hỗ trợ tấn công.
+**Client ID does not grant permissions.** Knowing `client_id` does not mean an attacker can obtain tokens or access APIs. However, misconfigured clients, loose redirect URIs, or missing PKCE can turn a public identifier into an aid for attacks.
 
-## 4. Phân loại client: public và confidential
+## 4. Client Classification: Public and Confidential
 
-Phân loại dựa trên khả năng giữ credential bí mật trong môi trường triển khai, không dựa trên việc ứng dụng có giao diện hay không.
+Classification is based on the ability to keep secret credentials in the deployment environment, not on whether the application has a UI.
 
-### 4.1. Confidential client
+### 4.1. Confidential Client
 
-Confidential client có thể giữ credential bí mật và chứng minh danh tính với authorization server. Ví dụ:
+A confidential client can keep secret credentials and prove its identity to the authorization server. Examples:
 
-- Backend web application chạy trên server do tổ chức kiểm soát.
-- API gateway hoặc service backend có secret store/KMS.
-- Workload server-to-server có private key hoặc chứng chỉ được quản lý.
+- Backend web application running on organization-controlled servers.
+- API gateway or backend service with a secret store/KMS.
+- Server-to-server workload with a managed private key or certificate.
 
-Các kiểm soát thường cần:
-- Client authentication tại token endpoint bằng phương thức đã đăng ký.
-- Secret/private key không nằm trong source code, image hoặc log.
-- Least privilege cho grant, scope và audience.
-- Rotation, expiration, revocation và audit cho client credential.
-- Phân tách credential theo environment và workload.
+Controls typically needed:
+- Client authentication at the token endpoint using the registered method.
+- Secrets/private keys kept out of source code, images, and logs.
+- Least privilege for grants, scopes, and audiences.
+- Rotation, expiration, revocation, and auditing for client credentials.
+- Separation of credentials by environment and workload.
 
-### 4.2. Public client
+### 4.2. Public Client
 
-Public client chạy trong môi trường mà người dùng hoặc attacker có thể kiểm tra và trích xuất mã/cấu hình, nên không thể giữ client secret chung một cách đáng tin cậy. Ví dụ:
+A public client runs in an environment where users or attackers can inspect and extract code/configuration, so it cannot reliably hold a shared client secret. Examples:
 
-- Single-page application (SPA) chạy trong browser.
+- Single-page application (SPA) running in a browser.
 - Native mobile application.
-- Desktop application được phân phối tới thiết bị người dùng.
+- Desktop application distributed to user devices.
 
-Các kiểm soát thường cần:
-- Không nhúng client secret như thể đó là bí mật.
-- Dùng Authorization Code Flow với PKCE.
-- Đăng ký redirect URI chính xác và kiểm tra đúng response.
-- Bảo vệ refresh token bằng rotation/reuse detection hoặc sender-constraining theo yêu cầu bảo mật hiện hành.
-- Dùng secure storage của nền tảng cho token trên mobile/desktop.
-- Hạn chế scope và thời hạn token.
+Controls typically needed:
+- Never embed a client secret as if it were secret.
+- Use Authorization Code Flow with PKCE.
+- Register exact redirect URIs and properly validate responses.
+- Protect refresh tokens via rotation/reuse detection or sender-constraining per current security requirements.
+- Use platform secure storage for tokens on mobile/desktop.
+- Limit token scopes and lifetimes.
 
-| Đặc điểm | Confidential client | Public client |
+| Characteristic | Confidential Client | Public Client |
 | --- | --- | --- |
-| Có thể giữ client secret? | Có, nếu môi trường và vận hành được kiểm soát | Không thể tin cậy secret nhúng trong bản phân phối |
-| Ví dụ | Server-side web app, backend service | SPA, mobile, desktop app |
-| Client authentication | Có thể dùng client secret, private_key_jwt, mTLS hoặc phương thức được đăng ký | Thường không dùng client secret; có thể dùng PKCE và sender-constraining |
-| PKCE | Nên dùng cho authorization code flow | Bắt buộc trong thiết kế hiện đại theo best practice |
-| Nơi giữ token | Server-side token/session store | Browser/mobile secure storage hoặc BFF |
-| Rủi ro nổi bật | Lộ secret/private key, quyền backend quá rộng | XSS, thiết bị bị chiếm, token theft, redirect và custom scheme |
+| Can keep client secret? | Yes, if environment and operations are controlled | Cannot rely on secrets embedded in distributed builds |
+| Examples | Server-side web app, backend service | SPA, mobile, desktop app |
+| Client authentication | Can use client secret, private_key_jwt, mTLS, or registered method | Typically no client secret; can use PKCE and sender-constraining |
+| PKCE | Recommended for authorization code flow | Mandatory in modern designs per best practice |
+| Where tokens are kept | Server-side token/session store | Browser/mobile secure storage or BFF |
+| Notable risks | Secret/private key exposure, overly broad backend permissions | XSS, compromised device, token theft, redirects, and custom schemes |
 
-**Có giao diện không đồng nghĩa public; không có giao diện không đồng nghĩa confidential.** Một SPA có thể gọi backend BFF; trong mô hình đó BFF là confidential client, còn SPA là browser client tương tác với BFF. Phải phân loại từng thành phần thực sự nói chuyện với authorization server.
+**Having a UI does not mean public; lacking a UI does not mean confidential.** An SPA might call a backend BFF; in that model the BFF is the confidential client, while the SPA is a browser client interacting with the BFF. Classify each component that actually talks to the authorization server.
 
-## 5. Đăng ký OAuth client
+## 5. OAuth Client Registration
 
-Client registration là quá trình thiết lập cấu hình để authorization server biết client nào được phép sử dụng giao thức và trong phạm vi nào. Có thể là đăng ký tĩnh bởi quản trị viên, quy trình onboarding của tổ chức hoặc Dynamic Client Registration khi authorization server hỗ trợ và kiểm soát chặt.
+Client registration is the process of establishing configuration so the authorization server knows which clients may use the protocol and within what bounds. It can be static registration by an administrator, an organizational onboarding process, or Dynamic Client Registration when supported and tightly controlled by the authorization server.
 
-Metadata client thường gồm:
+Client metadata typically includes:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 | --- | --- |
-| client_id | Định danh client. |
-| client_name | Tên hiển thị để người dùng nhận biết khi consent. |
-| redirect_uris | Danh sách callback URI được phép. |
-| grant_types | Các grant client được phép dùng. |
-| response_types | Các loại authorization response được hỗ trợ. |
-| token_endpoint_auth_method | Phương thức client authentication tại token endpoint. |
-| scope/policy | Phạm vi quyền client có thể yêu cầu; authorization server vẫn áp grant/consent. |
-| application_type | Loại ứng dụng, ví dụ web hoặc native theo profile. |
-| contacts/owner | Nhóm chịu trách nhiệm, thông tin vận hành. |
-| software_statement / policy reference | Bằng chứng/metadata bổ sung nếu quy trình onboarding yêu cầu. |
+| client_id | Client identifier. |
+| client_name | Display name for user recognition during consent. |
+| redirect_uris | List of permitted callback URIs. |
+| grant_types | Grants the client is allowed to use. |
+| response_types | Supported authorization response types. |
+| token_endpoint_auth_method | Client authentication method at the token endpoint. |
+| scope/policy | Permission range the client may request; authorization server still applies grant/consent. |
+| application_type | Application type, such as web or native per profile. |
+| contacts/owner | Responsible team, operational contact information. |
+| software_statement / policy reference | Additional evidence/metadata if required by the onboarding workflow. |
 
-Không cấp tất cả grant type cho mọi client. Một SPA không cần Client Credentials grant chỉ vì server hỗ trợ nó. Một service integration không cần quyền đăng nhập người dùng nếu chỉ gọi API nội bộ.
+Do not grant all grant types to every client. An SPA does not need the Client Credentials grant just because the server supports it. A service integration does not need user sign-in permissions if it only calls internal APIs.
 
-### 5.1. Quản lý môi trường và tenant
+### 5.1. Environment and Tenant Management
 
-Tách client registration giữa development, staging và production. Redirect URI, token audience, client credential và scope của production phải được quản lý độc lập. Nếu một nền tảng multi-tenant dùng client chung, phải xác định tenant nào được phép, cách ràng buộc tenant trong authorization request và token, và ai được quyền thay đổi cấu hình.
+Separate client registrations across development, staging, and production. Production redirect URIs, token audiences, client credentials, and scopes must be managed independently. If a multi-tenant platform shares a client, determine which tenants are allowed, how the tenant is bound in authorization requests and tokens, and who is authorized to change configuration.
 
-Không lấy tenant_id, client_id hoặc redirect URI từ dữ liệu client gửi rồi tin trực tiếp. Server phải tra cứu registration và policy đã được phê duyệt.
+Never take `tenant_id`, `client_id`, or `redirect_uri` from client-sent data and trust it directly. The server must look up approved registrations and policies.
 
-## 6. Redirect URI là ranh giới bảo mật
+## 6. Redirect URI Is a Security Boundary
 
-Authorization server chuyển authorization response về redirect URI của client. Nếu URI quá rộng hoặc có thể bị thao túng, authorization code hoặc token có thể bị gửi tới attacker.
+The authorization server forwards the authorization response to the client's redirect URI. If the URI is overly broad or manipulable, authorization codes or tokens can be sent to an attacker.
 
-Ví dụ cấu hình an toàn hơn:
-- Đăng ký https://app.studyhub.example/oauth/callback.
-- So khớp redirect URI theo quy tắc exact matching với URI đã đăng ký, trừ các ngoại lệ chuẩn cho native loopback redirect.
-- Không chấp nhận wildcard domain, open redirect hoặc URI do request tùy ý chỉ định.
-- Không dùng redirect endpoint có tham số next/return_to tùy ý để chuyển code sang domain khác.
-- Bảo vệ callback khỏi bị ghi log code/token; dùng TLS và hạn chế dữ liệu query.
-- Với native app, dùng claimed HTTPS links/universal links hoặc loopback redirect phù hợp profile; tránh custom URI scheme không có biện pháp bảo vệ khi có thể bị app khác chiếm.
+Examples of safer configuration:
+- Register `https://app.studyhub.example/oauth/callback`.
+- Match redirect URIs using exact matching against registered URIs, aside from standard exceptions for native loopback redirects.
+- Reject domain wildcards, open redirects, or arbitrary request-specified URIs.
+- Do not use redirect endpoints with arbitrary `next`/`return_to` parameters to forward codes to another domain.
+- Protect callbacks from logging codes/tokens; use TLS and minimize query data.
+- For native apps, use claimed HTTPS links/universal links or loopback redirects per profile; avoid unprotected custom URI schemes where another app might hijack them.
 
-### 6.1. Vì sao wildcard nguy hiểm?
+### 6.1. Why Are Wildcards Dangerous?
 
-Nếu server cho phép mọi URI dưới *.studyhub.example, một subdomain yếu hoặc bị chiếm có thể trở thành nơi nhận authorization response. Nếu endpoint callback tự chuyển hướng theo return_to không kiểm soát, attacker có thể dùng nó làm open redirect.
+If the server allows any URI under `*.studyhub.example`, a weak or compromised subdomain can become the destination for authorization responses. If the callback endpoint redirects based on an uncontrolled `return_to`, an attacker can use it as an open redirect.
 
-Redirect URI cần được gắn với client registration. Không được coi một URI hợp lệ của client A là hợp lệ cho client B.
+Redirect URIs must be bound to the client registration. A valid URI for client A must never be treated as valid for client B.
 
-## 7. Client trong Authorization Code Flow + PKCE
+## 7. Client in Authorization Code Flow + PKCE
 
-Đây là luồng thường được khuyến nghị cho web, mobile và native app. Client tạo PKCE verifier/challenge, gửi authorization request tới authorization server, nhận code tại callback rồi đổi code tại token endpoint.
+This is the generally recommended flow for web, mobile, and native apps. The client generates a PKCE verifier/challenge, sends an authorization request to the authorization server, receives a code at the callback, and exchanges the code at the token endpoint.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as OAuth Client
     participant B as Browser
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>C: Tạo state, nonce (nếu OIDC), code_verifier
-    C->>C: Tính code_challenge = BASE64URL(SHA256(verifier))
-    C->>B: Mở authorization request
+    C->>C: Generate state, nonce (if OIDC), code_verifier
+    C->>C: Compute code_challenge = BASE64URL(SHA256(verifier))
+    C->>B: Open authorization request
     B->>AS: client_id, redirect_uri, scope, state, code_challenge
-    AS->>U: Xác thực và yêu cầu consent theo policy
-    U-->>AS: Hoàn tất
-    AS-->>B: Redirect callback với authorization code + state
-    B-->>C: Client nhận callback
-    C->>C: Kiểm tra state và transaction
-    C->>AS: POST token endpoint với code + code_verifier
-    AS->>AS: Kiểm tra code, client, redirect URI và PKCE
-    AS-->>C: Access token (và refresh token nếu được cấp)
-    C->>RS: API request với access token
+    AS->>U: Authenticate and request consent per policy
+    U-->>AS: Complete
+    AS-->>B: Redirect callback with authorization code + state
+    B-->>C: Client receives callback
+    C->>C: Verify state and transaction
+    C->>AS: POST token endpoint with code + code_verifier
+    AS->>AS: Validate code, client, redirect URI, and PKCE
+    AS-->>C: Access token (and refresh token if issued)
+    C->>RS: API request with access token
     RS-->>C: Resource response
 ~~~
 
-### 7.1. Trách nhiệm của client
+### 7.1. Client Responsibilities
 
-1. Tạo giá trị ngẫu nhiên state để liên kết callback với giao dịch đã khởi tạo và giảm CSRF/login CSRF.
-2. Với OIDC, tạo nonce và kiểm tra claim tương ứng trong ID token.
-3. Tạo PKCE code_verifier đủ ngẫu nhiên; dùng S256 để tạo code_challenge.
-4. Dùng redirect URI đã đăng ký và lưu nó trong giao dịch đang chờ.
-5. Kiểm tra state, issuer/authorization server và các điều kiện callback trước khi đổi code.
-6. Gửi code tới token endpoint của đúng issuer, cùng code_verifier và client authentication nếu là confidential client.
-7. Xác minh ID token theo OIDC nếu client dùng OIDC; không suy ra danh tính chỉ từ access token.
-8. Lưu token ở nơi phù hợp, áp scope/audience đúng và tránh log token.
+1. Generate a random `state` value to bind the callback to the initiated transaction and mitigate CSRF/login CSRF.
+2. With OIDC, generate `nonce` and verify the corresponding claim in the ID token.
+3. Generate a sufficiently random PKCE `code_verifier`; use `S256` to derive `code_challenge`.
+4. Use a registered redirect URI and store it in the pending transaction.
+5. Validate `state`, issuer/authorization server, and callback conditions before exchanging the code.
+6. Send the code to the exact issuer's token endpoint, along with `code_verifier` and client authentication if confidential.
+7. Verify the ID token per OIDC if the client uses OIDC; do not infer identity from the access token alone.
+8. Store tokens in an appropriate location, apply proper scope/audience, and avoid logging tokens.
 
-PKCE ràng buộc authorization code với client giữ verifier. Nó giảm rủi ro code bị chặn hoặc bị dùng bởi client khác, nhưng không thay thế redirect URI chính xác, state, issuer validation, client authentication khi cần hoặc bảo vệ token sau khi cấp.
+PKCE binds the authorization code to the client holding the verifier. It reduces the risk of codes being intercepted or used by another client, but it does not replace exact redirect URIs, state, issuer validation, client authentication where required, or protecting tokens after issuance.
 
-### 7.2. Client không được tự tin vào callback
+### 7.2. Clients Must Not Blindly Trust Callbacks
 
-Callback là dữ liệu đến qua browser/front channel. Client cần đối chiếu state với giao dịch đã tạo, xử lý lỗi authorization response, kiểm tra issuer nếu hỗ trợ nhiều authorization server và không đổi code với endpoint do callback chỉ định tùy ý.
+Callbacks arrive via the browser/front channel. The client must match `state` against the created transaction, handle authorization error responses, verify the issuer if supporting multiple authorization servers, and never exchange the code with an arbitrary endpoint indicated by the callback.
 
-Không đưa client secret hoặc PKCE verifier vào URL. Không lưu code trong analytics, browser history dài hạn hoặc log reverse proxy. Sau khi hoàn tất callback, điều hướng tới URL nội bộ sạch để giảm lưu vết.
+Never put client secrets or PKCE verifiers in URLs. Do not store codes in analytics, long-lived browser history, or reverse proxy logs. After completing the callback, navigate to a clean internal URL to reduce trace retention.
 
-## 8. Client authentication tại token endpoint
+## 8. Client Authentication at the Token Endpoint
 
-Client authentication là cách confidential client chứng minh danh tính của **ứng dụng** khi gọi token endpoint. Nó khác với user authentication diễn ra tại authorization endpoint.
+Client authentication is how a confidential client proves the **application's** identity when calling the token endpoint. It is distinct from user authentication occurring at the authorization endpoint.
 
-Các phương thức thường gặp:
+Common methods:
 
-| Phương thức | Cách hoạt động | Cân nhắc |
+| Method | How It Works | Considerations |
 | --- | --- | --- |
-| client_secret_basic | Gửi client ID/secret qua HTTP Basic trong TLS | Dễ tích hợp; secret cần được bảo vệ và rotation. |
-| client_secret_post | Gửi client ID/secret trong body form | Chỉ dùng khi được hỗ trợ/đăng ký; tránh log body và ưu tiên phương thức phù hợp hơn theo policy. |
-| private_key_jwt | Client ký JWT assertion bằng private key; authorization server xác minh bằng public key đã đăng ký | Tránh chia sẻ secret đối xứng; cần bảo vệ private key, kiểm tra iss, sub, aud, exp, jti và replay. |
-| tls_client_auth / mTLS | Client chứng minh sở hữu private key của chứng chỉ TLS | Phù hợp môi trường có PKI/quản lý chứng chỉ; cần rotation và mapping certificate-client. |
-| none | Không client authentication tại token endpoint | Thường dùng với public client; cần PKCE và các kiểm soát phù hợp. |
+| client_secret_basic | Sends client ID/secret via HTTP Basic over TLS | Easy to integrate; secret needs protection and rotation. |
+| client_secret_post | Sends client ID/secret in form body | Use only when supported/registered; avoid logging bodies and prefer stronger methods per policy. |
+| private_key_jwt | Client signs a JWT assertion with its private key; authorization server verifies with registered public key | Avoids sharing symmetric secrets; must protect private key and validate iss, sub, aud, exp, jti, and replay. |
+| tls_client_auth / mTLS | Client proves possession of a TLS certificate's private key | Suitable for environments with PKI/certificate management; requires rotation and certificate-client mapping. |
+| none | No client authentication at the token endpoint | Typically used for public clients; requires PKCE and appropriate controls. |
 
-Không bật nhiều phương thức mà không có lý do. Client và authorization server phải thống nhất phương thức đã đăng ký; server không nên tự hạ xuống phương thức yếu hơn nếu client authentication thất bại.
+Do not enable multiple methods without reason. The client and authorization server must agree on the registered method; the server must not automatically downgrade to a weaker method if client authentication fails.
 
-### 8.1. private_key_jwt cần ràng buộc gì?
+### 8.1. What Must `private_key_jwt` Bind?
 
-JWT client assertion thường có:
-- iss và sub là client identifier theo profile.
-- aud trỏ đúng authorization server/token endpoint theo yêu cầu.
-- exp ngắn.
-- jti duy nhất để giảm replay.
-- Chữ ký bằng private key đã đăng ký cho client.
+A JWT client assertion typically includes:
+- `iss` and `sub` set to the client identifier per profile.
+- `aud` pointing to the exact authorization server/token endpoint as required.
+- Short `exp`.
+- Unique `jti` to mitigate replay.
+- Signature using the private key registered for the client.
 
-Authorization server phải kiểm tra chữ ký, issuer/subject, audience, thời gian, thuật toán được phép và chống replay jti theo policy. Không nhận public key hoặc JWKS URL tùy ý từ assertion mà không có nguồn tin cậy.
+The authorization server must verify the signature, issuer/subject, audience, timestamps, permitted algorithms, and `jti` replay protection per policy. Never accept an arbitrary public key or JWKS URL from the assertion without a trusted source.
 
-## 9. Client Credentials grant cho workload
+## 9. Client Credentials Grant for Workloads
 
-Client Credentials grant dùng khi client yêu cầu token cho chính nó, thường trong service-to-service, không có resource owner tương tác ở thời điểm cấp token.
+The Client Credentials grant is used when a client requests a token for itself, typically in service-to-service communication, with no interactive resource owner at token issuance time.
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -246,171 +246,171 @@ grant_type=client_credentials&
 scope=course.sync
 ~~~
 
-Authorization server xác thực client, kiểm tra grant và scope được phép, rồi cấp access token đại diện cho client/workload. Không nên phát refresh token cho Client Credentials grant theo thiết kế OAuth phổ biến; workload thường xin access token mới bằng client authentication khi cần.
+The authorization server authenticates the client, checks permitted grants and scopes, and issues an access token representing the client/workload. Refresh tokens should not be issued for the Client Credentials grant per standard OAuth design; workloads typically request a new access token via client authentication when needed.
 
-Ví dụ:
-- course-sync-worker gọi API đồng bộ danh sách khóa học.
-- Token có audience course-api và scope course.sync.
-- Resource server kiểm tra token và chỉ cho phép thao tác đồng bộ được cấp.
-- Audit ghi workload/client ID, không gán request cho một người dùng không có mặt.
+Example:
+- `course-sync-worker` calls the course list sync API.
+- The token has audience `course-api` and scope `course.sync`.
+- The resource server validates the token and only allows the granted sync operation.
+- Audits record the workload/client ID, without attributing the request to an absent user.
 
-Không dùng Client Credentials để giả lập người dùng hoặc bỏ qua consent. Nếu workload cần hành động thay mặt user, cần mô hình delegation phù hợp thay vì gán token service thành user token.
+Never use Client Credentials to impersonate a user or bypass consent. If a workload needs to act on behalf of a user, use an appropriate delegation model rather than treating a service token as a user token.
 
-## 10. Token và session ở phía client
+## 10. Tokens and Sessions on the Client Side
 
-Sau khi nhận token, client phải bảo vệ chúng theo loại ứng dụng:
+After receiving tokens, the client must protect them according to the application type:
 
-- **Backend web app/BFF:** ưu tiên giữ access/refresh token phía server; browser chỉ giữ session cookie được bảo vệ.
-- **SPA:** cân nhắc BFF để giảm token dài hạn trong JavaScript. Nếu SPA trực tiếp dùng OAuth, cần đánh giá XSS, memory/storage, refresh token rotation hoặc sender constraint và lifetime ngắn.
-- **Mobile/native:** dùng secure storage của hệ điều hành, tránh file cấu hình/log/backup không an toàn; mở authorization request qua external user-agent theo best practice.
-- **Workload:** dùng secret manager, KMS/HSM, workload identity hoặc client certificate; hạn chế credential chia sẻ.
+- **Backend web app/BFF:** prefer keeping access/refresh tokens server-side; the browser holds only a protected session cookie.
+- **SPA:** consider a BFF to minimize long-lived tokens in JavaScript. If the SPA uses OAuth directly, evaluate XSS, memory/storage, refresh token rotation or sender constraints, and short lifetimes.
+- **Mobile/native:** use OS secure storage, avoiding insecure config files/logs/backups; open authorization requests via an external user-agent per best practices.
+- **Workload:** use a secret manager, KMS/HSM, workload identity, or client certificates; limit shared credentials.
 
-Client không nên:
-- Lưu access/refresh token trong URL.
-- Ghi token vào console, crash log, telemetry hoặc ticket.
-- Dùng một token cho nhiều resource server không đúng audience.
-- Giữ refresh token lâu hơn grant hoặc không có rotation/revocation policy.
-- Để token tự quyết định quyền mà không có kiểm tra authorization phía resource server.
+Clients should not:
+- Store access/refresh tokens in URLs.
+- Log tokens to console, crash logs, telemetry, or tickets.
+- Reuse one token across multiple resource servers with mismatched audiences.
+- Retain refresh tokens longer than the grant or without rotation/revocation policies.
+- Let tokens alone decide permissions without resource server authorization checks.
 
-## 11. Scope, audience và consent
+## 11. Scope, Audience, and Consent
 
-Client có thể yêu cầu scope, nhưng authorization server quyết định phạm vi được cấp theo registration, consent và policy. Resource server phải kiểm tra scope/audience phù hợp với API.
+Clients can request scopes, but the authorization server decides the granted scope based on registration, consent, and policy. The resource server must check the scope/audience appropriate for the API.
 
-Ví dụ:
-- profile.read: đọc hồ sơ cơ bản.
-- course.read: đọc danh sách khóa học.
-- course.sync: đồng bộ dữ liệu dành cho workload.
-- grades.write: quyền nhạy cảm, có thể yêu cầu consent/admin approval và step-up.
+Examples:
+- `profile.read`: read basic profile.
+- `course.read`: read course list.
+- `course.sync`: sync data intended for workloads.
+- `grades.write`: sensitive permission, may require consent/admin approval and step-up.
 
-Không yêu cầu scope rộng như * hoặc quyền quản trị chỉ vì client muốn đơn giản hóa code. Client cần xin đúng quyền cần thiết, hiển thị mục đích dễ hiểu và xử lý trường hợp người dùng từ chối một phần quyền.
+Do not request broad scopes like `*` or admin permissions just because the client wants simpler code. The client must ask for only the permissions needed, display clear purposes, and handle partial permission denials.
 
-**Scope không thay thế authorization đầy đủ.** API còn cần kiểm tra subject, tenant, quan hệ với resource, trạng thái tài khoản, role nội bộ và điều kiện nghiệp vụ. Client không thể tự quyết định rằng người dùng được sửa mọi điểm chỉ vì đã nhận token.
+**Scope does not replace full authorization.** APIs must also check subject, tenant, relationship to the resource, account status, internal roles, and business conditions. A client cannot unilaterally decide a user may edit everything simply because a token was received.
 
-## 12. Client đa authorization server và issuer mix-up
+## 12. Multi-Authorization-Server Clients and Issuer Mix-Up
 
-Một client có thể hỗ trợ nhiều authorization server, ví dụ đăng nhập qua trường học hoặc đối tác. Nếu không ràng buộc issuer theo giao dịch, client có thể gửi code tới nhầm token endpoint hoặc chấp nhận response từ server không mong đợi.
+A client may support multiple authorization servers, such as signing in via schools or partners. Without binding the issuer per transaction, the client could send a code to the wrong token endpoint or accept responses from an unexpected server.
 
-Kiểm soát:
-- Lưu issuer/authorization server đã chọn trong transaction server-side.
-- Ghim authorization endpoint, token endpoint, metadata và JWKS theo issuer được phê duyệt.
-- Xác minh issuer trong authorization response khi profile hỗ trợ (ví dụ iss parameter theo RFC 9207).
-- Không dùng dữ liệu callback để tự chọn token endpoint.
-- Kiểm tra ID token iss và aud trong OIDC.
-- Phân tách client registration và redirect URI theo provider/tenant khi cần.
+Controls:
+- Store the selected issuer/authorization server in a server-side transaction.
+- Pin authorization endpoint, token endpoint, metadata, and JWKS to approved issuers.
+- Verify the issuer in the authorization response when the profile supports it (such as the `iss` parameter per RFC 9207).
+- Never use callback data to dynamically select the token endpoint.
+- Check ID token `iss` and `aud` in OIDC.
+- Separate client registrations and redirect URIs per provider/tenant when necessary.
 
 ~~~mermaid
 flowchart TD
-    A["Client khởi tạo login"] --> B["Chọn issuer từ allowlist"]
-    B --> C["Lưu issuer + state + redirect URI trong transaction"]
-    C --> D["Redirect tới authorization endpoint đã ghim"]
+    A["Client initiates login"] --> B["Select issuer from allowlist"]
+    B --> C["Store issuer + state + redirect URI in transaction"]
+    C --> D["Redirect to pinned authorization endpoint"]
     D --> E["Callback"]
-    E --> F{"Issuer/state khớp transaction?"}
-    F -->|Không| G["Từ chối, không đổi code"]
-    F -->|Có| H["Đổi code tại token endpoint đã ghim"]
-    H --> I["Xác minh token theo issuer/client"]
+    E --> F{"Issuer/state match transaction?"}
+    F -->|No| G["Reject, do not exchange code"]
+    F -->|Yes| H["Exchange code at pinned token endpoint"]
+    H --> I["Validate token against issuer/client"]
 ~~~
 
-Issuer mix-up có thể dẫn đến code/token bị gửi sai nơi hoặc nhầm danh tính. PKCE là bảo vệ quan trọng nhưng không nên xem nó thay thế toàn bộ issuer binding và response validation trong client đa IdP.
+Issuer mix-up can lead to codes/tokens being sent to the wrong place or identity confusion. PKCE is an important protection, but it should not be viewed as replacing full issuer binding and response validation in multi-IdP clients.
 
-## 13. Threat model: các lỗi thường gặp của OAuth client
+## 13. Threat Model: Common OAuth Client Flaws
 
-| Đe dọa/lỗi | Nguyên nhân | Hậu quả | Kiểm soát |
+| Threat/Flaw | Cause | Consequence | Control |
 | --- | --- | --- | --- |
-| **Client secret nhúng trong SPA/mobile** | Nhầm public client là confidential | Attacker trích xuất secret và giả client | Không nhúng secret; dùng PKCE và thiết kế public client. |
-| **Redirect URI wildcard** | Cho phép domain/path quá rộng | Code/token có thể bị chuyển tới endpoint attacker | Exact matching, allowlist và không có open redirect. |
-| **Authorization code interception** | Code lộ qua browser/log/custom scheme | Attacker thử đổi code | PKCE S256, redirect an toàn, code ngắn hạn và một lần. |
-| **CSRF/login CSRF** | Không ràng buộc callback với request | Nạn nhân bị gắn nhầm account/session | state, transaction binding và cookie/CSRF controls phù hợp. |
-| **Issuer mix-up** | Client đa IdP không ghim issuer | Code/token gửi tới sai server | Issuer binding, response issuer validation và endpoint cố định. |
-| **Token leakage** | Log, URL, localStorage, crash report | Attacker dùng bearer token | Redaction, secure storage, BFF, TLS và lifetime phù hợp. |
-| **Client impersonation** | Secret yếu, dùng chung hoặc bị lộ | Attacker giả confidential client | private_key_jwt/mTLS khi phù hợp, rotation, audit và secret manager. |
-| **Over-scoping** | Client xin quyền quá rộng | Blast radius lớn nếu token bị lộ | Least privilege, consent rõ, resource/audience restriction. |
-| **Refresh token replay** | Token dài hạn bị đánh cắp, không có rotation/binding | Attacker duy trì quyền truy cập | Rotation/reuse detection hoặc sender-constraining theo loại client. |
-| **Public client giả client authentication** | Server tin client_secret nhúng trong app | Bảo vệ giả tạo, dễ impersonate | Đăng ký đúng public client, PKCE và kiểm soát grant. |
-| **Open redirect sau callback** | return_to tùy ý | Rò rỉ code/token hoặc chuyển hướng phishing | Allowlist destination nội bộ, loại bỏ redirect tùy ý. |
-| **Client registration takeover** | Quy trình onboarding/redirect URI thay đổi yếu | Attacker thêm endpoint hoặc credential | Owner verification, phê duyệt, audit và quản trị metadata. |
+| **Client secret embedded in SPA/mobile** | Treating a public client as confidential | Attacker extracts secret and spoofs client | Do not embed secrets; use PKCE and public client design. |
+| **Wildcard redirect URI** | Allowing overly broad domains/paths | Code/token can be routed to attacker endpoint | Exact matching, allowlist, and no open redirects. |
+| **Authorization code interception** | Code exposed via browser/logs/custom scheme | Attacker attempts to exchange code | PKCE S256, safe redirects, short-lived single-use codes. |
+| **CSRF/login CSRF** | Not binding callback to request | Victim bound to wrong account/session | state, transaction binding, and appropriate cookie/CSRF controls. |
+| **Issuer mix-up** | Multi-IdP client fails to pin issuer | Code/token sent to wrong server | Issuer binding, response issuer validation, and fixed endpoints. |
+| **Token leakage** | Logs, URLs, localStorage, crash reports | Attacker uses bearer token | Redaction, secure storage, BFF, TLS, and appropriate lifetimes. |
+| **Client impersonation** | Weak, shared, or exposed secret | Attacker impersonates confidential client | private_key_jwt/mTLS when appropriate, rotation, audit, and secret manager. |
+| **Over-scoping** | Client asks for overly broad permissions | Large blast radius if token leaks | Least privilege, clear consent, resource/audience restriction. |
+| **Refresh token replay** | Long-lived token stolen without rotation/binding | Attacker maintains access | Rotation/reuse detection or sender-constraining per client type. |
+| **Public client faking client authentication** | Server trusts client_secret embedded in app | False sense of security, easy impersonation | Proper public client registration, PKCE, and grant controls. |
+| **Open redirect after callback** | Arbitrary return_to | Code/token leakage or phishing redirect | Internal destination allowlist, eliminate arbitrary redirects. |
+| **Client registration takeover** | Weak onboarding/redirect URI modification flow | Attacker adds endpoint or credential | Owner verification, approval, audit, and metadata governance. |
 
-## 14. Bài thực hành: đăng ký hai OAuth client cho StudyHub
+## 14. Lab Exercise: Registering Two OAuth Clients for StudyHub
 
-**Bối cảnh:** StudyHub có hai ứng dụng:
-- studyhub-web: web backend/BFF xử lý đăng nhập học viên và gọi Course API thay mặt người dùng.
-- course-sync-worker: workload chạy định kỳ đồng bộ danh sách khóa học, không có người dùng tương tác.
+**Context:** StudyHub has two applications:
+- `studyhub-web`: web backend/BFF handling student sign-in and calling the Course API on behalf of users.
+- `course-sync-worker`: scheduled workload syncing the course catalog without an interactive user.
 
-### 14.1. Thiết kế client registration
+### 14.1. Client Registration Design
 
-Hãy lập bảng:
+Create a table:
 
-| Thuộc tính | studyhub-web | course-sync-worker |
+| Attribute | studyhub-web | course-sync-worker |
 | --- | --- | --- |
-| Loại client | Confidential (BFF backend) | Confidential workload |
+| Client type | Confidential (BFF backend) | Confidential workload |
 | Grant | Authorization Code + PKCE | Client Credentials |
-| Redirect URI | Callback HTTPS cố định | Không cần redirect URI |
-| Client authentication | private_key_jwt hoặc mTLS/secret theo policy | private_key_jwt hoặc mTLS |
+| Redirect URI | Fixed HTTPS callback | No redirect URI needed |
+| Client authentication | private_key_jwt or mTLS/secret per policy | private_key_jwt or mTLS |
 | Token audience | Course API | Course API |
 | Scope | course.read, profile.read | course.sync |
-| Token storage | Server-side token/session store | Secret manager/KMS và runtime memory |
+| Token storage | Server-side token/session store | Secret manager/KMS and runtime memory |
 | Owner | Web platform team | Integration platform team |
-| Rotation/revocation | Theo client credential/token grant lifecycle | Theo workload credential lifecycle |
+| Rotation/revocation | Per client credential/token grant lifecycle | Per workload credential lifecycle |
 
-Đây là một cấu hình mẫu; phương thức cụ thể phải phù hợp hạ tầng, khả năng quản lý khóa và policy của authorization server.
+This is a sample configuration; specific methods must match infrastructure, key management capabilities, and authorization server policies.
 
-### 14.2. Bộ ca kiểm thử chấp nhận
+### 14.2. Acceptance Test Suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Client gửi đúng client_id và redirect URI đã đăng ký | Authorization request được xử lý theo policy. |
-| Client gửi redirect URI khác một ký tự | Từ chối nếu không thuộc ngoại lệ native được chuẩn cho phép. |
-| Public SPA gửi client_secret nhúng trong bundle | Server không coi secret đó là bằng chứng confidential client đáng tin. |
-| Authorization code được đổi mà thiếu/wrong PKCE verifier | Token endpoint từ chối. |
-| Callback có state sai | Client từ chối, không đổi code. |
-| Client A dùng authorization code của client B | Từ chối do code/client binding. |
-| Client secret hết hạn/revoked | Client authentication thất bại; không cấp token. |
-| private_key_jwt có audience sai hoặc jti replay | Token endpoint từ chối. |
-| Client Credentials xin scope ngoài allowlist | Từ chối hoặc chỉ cấp scope được phép theo policy. |
-| Token audience không phải Course API | Resource server từ chối. |
-| Client đa IdP nhận callback issuer không khớp transaction | Từ chối và không gửi code tới endpoint khác. |
-| Refresh token bị replay | Authorization server áp reuse detection/revocation policy. |
-| Client logout/revoke grant | Refresh token/grant được thu hồi theo phạm vi đã định. |
-| Client bị decommission | Credential, grant và redirect URI không còn được chấp nhận. |
-| Client credential xuất hiện trong log | Kiểm thử thất bại; log pipeline phải redact. |
+| Client sends exact registered client_id and redirect URI | Authorization request processed per policy. |
+| Client sends redirect URI differing by one character | Rejected unless covered by standard-permitted native exceptions. |
+| Public SPA sends client_secret embedded in bundle | Server does not treat that secret as trustworthy confidential client proof. |
+| Authorization code exchanged with missing/wrong PKCE verifier | Token endpoint rejects. |
+| Callback has wrong state | Client rejects, does not exchange code. |
+| Client A uses Client B's authorization code | Rejected due to code/client binding. |
+| Client secret expired/revoked | Client authentication fails; no token issued. |
+| private_key_jwt has wrong audience or jti replay | Token endpoint rejects. |
+| Client Credentials requests scope outside allowlist | Rejected or only permitted scopes granted per policy. |
+| Token audience is not Course API | Resource server rejects. |
+| Multi-IdP client receives callback issuer mismatching transaction | Rejected and code not sent to another endpoint. |
+| Refresh token replayed | Authorization server applies reuse detection/revocation policy. |
+| Client logout/revokes grant | Refresh token/grant revoked within defined scope. |
+| Client decommissioned | Credentials, grants, and redirect URIs no longer accepted. |
+| Client credential appears in logs | Test fails; log pipeline must redact. |
 
-### 14.3. Câu hỏi tự đánh giá
+### 14.3. Self-Assessment Questions
 
-1. Client khác resource owner và resource server như thế nào?
-2. Vì sao client_id không phải secret?
-3. Khi nào client được phân loại confidential, khi nào là public?
-4. Vì sao không thể giấu client secret trong SPA hoặc mobile binary?
-5. PKCE bảo vệ authorization code khỏi kiểu tấn công nào?
-6. Vì sao redirect URI cần exact matching?
-7. Client authentication khác user authentication ở điểm nào?
-8. Khi nào dùng Client Credentials grant và token đại diện cho ai?
-9. Scope và audience khác nhau như thế nào?
-10. Client đa IdP cần ràng buộc issuer để tránh lỗi gì?
+1. How does a client differ from a resource owner and a resource server?
+2. Why is client_id not a secret?
+3. When is a client classified as confidential, and when is it public?
+4. Why cannot a client secret be hidden inside an SPA or mobile binary?
+5. What type of attack does PKCE protect authorization codes against?
+6. Why do redirect URIs require exact matching?
+7. How does client authentication differ from user authentication?
+8. When is the Client Credentials grant used, and whom does the token represent?
+9. How do scope and audience differ?
+10. Why do multi-IdP clients need issuer binding?
 
-**Tiêu chí hoàn thành:** Người học có thể vẽ đúng vai trò client trong OAuth, phân loại ứng dụng theo khả năng giữ bí mật, thiết kế registration/redirect/authentication method, giải thích PKCE và chứng minh bằng test rằng client không thể lấy token ngoài grant, scope, audience và issuer đã được cấp.
+**Completion criteria:** Learners can accurately diagram the client's role in OAuth, classify applications by secret-keeping capability, design registration/redirect/authentication methods, explain PKCE, and prove through tests that a client cannot obtain tokens outside granted grants, scopes, audiences, and issuers.
 
-## 15. Vận hành và quản trị client
+## 15. Client Operations and Governance
 
-Một client registration là tài sản bảo mật có vòng đời. Cần:
-- Có owner/team chịu trách nhiệm và contact xử lý sự cố.
-- Lưu metadata đã phê duyệt, grant, redirect URI, scope, environment và phương thức client authentication.
-- Theo dõi ngày tạo, lần sử dụng, thời hạn credential, lần rotation và lần review gần nhất.
-- Cảnh báo client không có owner, redirect URI cũ, scope rộng hoặc credential sắp hết hạn.
-- Có quy trình thay đổi redirect URI, thêm grant, thay public key/certificate và thu hồi client.
-- Tách quyền người phát triển khỏi quyền phê duyệt client production.
-- Ghi audit ai thay đổi metadata, ai cấp credential và ai revoke client.
-- Xóa/disable registration khi ứng dụng ngừng hoạt động; không để callback cũ tiếp tục được tin.
+A client registration is a security asset with a lifecycle. Requirements:
+- Assign an accountable owner/team and incident contact.
+- Record approved metadata, grants, redirect URIs, scopes, environments, and client authentication methods.
+- Track creation date, last used, credential expiration, last rotation, and last review.
+- Alert on ownerless clients, stale redirect URIs, broad scopes, or soon-to-expire credentials.
+- Have procedures for changing redirect URIs, adding grants, replacing public keys/certificates, and revoking clients.
+- Separate developer permissions from production client approval permissions.
+- Audit who modifies metadata, issues credentials, and revokes clients.
+- Remove/disable registrations when applications retire; do not leave old callbacks trusted.
 
-Khi xoay client secret hoặc private key, có thể cần giai đoạn overlap có giới hạn cho confidential client; phải kiểm tra mọi instance đã dùng credential mới rồi thu hồi credential cũ. Nếu credential bị compromise, revoke khẩn cấp thay vì chờ hết overlap.
+When rotating client secrets or private keys, a bounded overlap period may be needed for confidential clients; verify all instances have adopted the new credential before revoking the old one. If a credential is compromised, perform an emergency revocation rather than waiting for the overlap to expire.
 
-## 16. Tài liệu nên đọc tiếp
+## 16. Further Reading
 
-- **RFC 6749 — OAuth 2.0 Authorization Framework**: vai trò client, resource owner, authorization server, resource server và grant.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: PKCE, redirect URI, public client, refresh token và bảo vệ flow.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE)**: code verifier và code challenge.
-- **RFC 7591 — OAuth 2.0 Dynamic Client Registration**: đăng ký client động khi hệ thống hỗ trợ.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens**: mTLS cho client và token ràng buộc chứng chỉ.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants**: JWT bearer assertion, bao gồm client authentication bằng JWT.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification**: nhận diện issuer trong authorization response.
-- **OWASP OAuth 2.0 Cheat Sheet và ASVS**: biến cấu hình client thành kiểm soát và tiêu chí kiểm thử.
+- **RFC 6749 — OAuth 2.0 Authorization Framework**: client, resource owner, authorization server, resource server roles, and grants.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: PKCE, redirect URIs, public clients, refresh tokens, and flow protection.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE)**: code verifier and code challenge.
+- **RFC 7591 — OAuth 2.0 Dynamic Client Registration**: dynamic client registration where supported.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens**: client mTLS and certificate-bound tokens.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants**: JWT bearer assertions, including JWT client authentication.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification**: identifying issuer in authorization responses.
+- **OWASP OAuth 2.0 Cheat Sheet and ASVS**: translating client configuration into controls and test criteria.
 
-Khi triển khai thật, hãy xác định rõ client chạy ở đâu, ai kiểm soát runtime, secret/private key có thể được bảo vệ tới mức nào, authorization server hỗ trợ phương thức nào và API nào sẽ nhận token. **Một OAuth client an toàn phải được nhận diện đúng, chỉ dùng grant đã đăng ký, giữ credential trong môi trường phù hợp và không được tự mở rộng quyền mà authorization server cấp.**
+In real deployments, clearly identify where the client runs, who controls the runtime, how well secrets/private keys can be protected, which methods the authorization server supports, and which APIs will receive tokens. **A secure OAuth client must be properly identified, use only registered grants, keep credentials in appropriate environments, and never unilaterally expand permissions issued by the authorization server.**

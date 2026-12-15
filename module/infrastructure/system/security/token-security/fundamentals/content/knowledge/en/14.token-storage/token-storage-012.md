@@ -1,200 +1,200 @@
-# Chọn storage theo threat model
+# Choosing Token Storage Based on Your Threat Model
 
-Một nhóm phát triển muốn giữ OAuth access token trong `localStorage` để ứng dụng không mất phiên khi người dùng tải lại trang. Nhóm khác chọn cookie `HttpOnly` và cho rằng như vậy đã “chống XSS hoàn toàn”. Một ứng dụng di động đặt refresh token trong tệp cấu hình để dễ sao lưu. Một backend lại lưu refresh token trong database nhưng để cả khóa giải mã ở cùng tài khoản dịch vụ. **Không có lựa chọn nào có thể đánh giá đúng chỉ bằng tên nơi lưu**: cần biết token mang quyền gì, ai có thể đọc hoặc sử dụng nó, kênh tấn công nào tồn tại và cần duy trì phiên bao lâu.
+One engineering team wants to keep OAuth access tokens in `localStorage` so the app stays logged in across page reloads. Another chooses `HttpOnly` cookies believing that makes them "completely immune to XSS." A mobile app places refresh tokens in a config file for convenient backups. A backend stores refresh tokens in a database alongside the decryption key under the same service account. **No option can be evaluated fairly by storage name alone**: you must know what privileges the token holds, who can read or invoke it, which attack channels exist, and how long sessions must last.
 
-Trong chương **Token storage** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học này hướng dẫn **chọn nơi lưu token dựa trên threat model** — mô hình tài sản, đối thủ, khả năng tấn công, ranh giới tin cậy, hậu quả và biện pháp kiểm soát. Phạm vi bao gồm JWT/opaque access token, refresh token, OIDC ID token, session cookie, các lựa chọn browser, mobile, backend và service-to-service. Việc lưu trữ phải kết hợp với phát hành, xác minh `iss`/`aud`/`scope`/`exp`, thu hồi và bảo vệ khỏi token theft/replay; **storage không thay thế token validation hoặc authorization**.
+In the **Token storage** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson guides you through **choosing token storage from a threat model**—modeling assets, adversaries, attack capabilities, trust boundaries, impacts, and controls. Scope covers JWT/opaque access tokens, refresh tokens, OIDC ID tokens, session cookies, and browser, mobile, backend, and service-to-service options. Storage must pair with issuance, `iss`/`aud`/`scope`/`exp` validation, revocation, and theft/replay defenses; **storage never replaces token validation or authorization**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập threat model cụ thể trước khi chọn memory, Web Storage, cookie, BFF, OS credential store hoặc backend secret store.
-- So sánh khả năng **đọc trộm (exfiltration)** và **lạm dụng phiên/token tại chỗ (session riding)** khi gặp XSS, CSRF, thiết bị bị chiếm quyền hoặc server compromise.
-- Thiết kế **browser chỉ giữ session cookie** còn access/refresh token ở BFF, và hiểu vì sao vẫn phải chống CSRF/XSS.
-- Chọn storage phù hợp cho **native mobile**, **CLI/desktop**, **backend confidential client** và **machine-to-machine**.
-- Áp dụng giảm thiểu như TTL ngắn, refresh token rotation, sender-constrained tokens, key management, access control, auditing và revocation.
-- Biện luận quyết định bằng risk matrix, nêu rõ giả định và **rủi ro còn lại** thay vì tuyên bố một nơi lưu “an toàn tuyệt đối”.
+- Build a concrete threat model before picking memory, Web Storage, cookies, BFF, OS credential stores, or backend secret stores.
+- Compare **credential exfiltration** against **in-place session abuse (session riding)** under XSS, CSRF, device compromise, or server compromise.
+- Design a **browser holding only a session cookie** while access/refresh tokens stay in a BFF, and explain why CSRF/XSS defenses remain necessary.
+- Choose storage suited to **native mobile**, **CLI/desktop**, **confidential backend clients**, and **machine-to-machine** workloads.
+- Apply mitigations such as short TTLs, refresh token rotation, sender-constrained tokens, key management, access controls, auditing, and revocation.
+- Justify choices with a risk matrix stating explicit assumptions and **residual risks** instead of claiming any storage is "100% secure."
 
-## 1. Định nghĩa đúng “token storage”
+## 1. Defining "Token Storage" Properly
 
-**Token storage** là tập hợp cơ chế giữ credential trong quá trình token được nhận, sử dụng, làm mới và hủy. Nó không chỉ là câu hỏi “ghi token vào bảng nào”, mà còn liên quan:
+**Token storage** encompasses the mechanisms holding credentials across receipt, usage, renewal, and destruction. It is not just "which table holds the token," but also involves:
 
-1. **Storage at rest:** token có được ghi xuống đĩa, database, browser storage, Keychain/Keystore hay vault?
-2. **Storage in memory:** token tồn tại trong process/JavaScript heap bao lâu, service nào có quyền truy cập?
-3. **In transit:** token đi qua TLS, proxy, gateway, logs, event bus hoặc tracing nào?
-4. **Usage boundary:** thành phần nào được phép gửi token tới AS/token endpoint hay resource server?
-5. **Lifecycle:** expiry, refresh, rotation, logout, revoke, restore từ backup và dọn dẹp token cũ.
+1. **Storage at rest:** is the token written to disk, a database, browser storage, Keychain/Keystore, or a vault?
+2. **Storage in memory:** how long does the token live in process/JavaScript heaps, and which services can access it?
+3. **In transit:** which TLS links, proxies, gateways, logs, event buses, or traces does the token cross?
+4. **Usage boundary:** which component is allowed to send the token to the AS/token endpoint or resource server?
+5. **Lifecycle:** expiration, refresh, rotation, logout, revocation, backup restore, and purging stale tokens.
 
-### 1.1. Bốn credential thường bị trộn lẫn
+### 1.1. Four Credentials Often Confused
 
-| Credential | Bên nhận đúng | Vai trò | Độ nhạy cảm khi lưu |
+| Credential | Intended Recipient | Role | Storage Sensitivity |
 | --- | --- | --- | --- |
-| **OAuth access token** | Resource server/API đúng audience | Xin thực hiện thao tác theo scope/policy | Bản sao bearer token có thể được dùng lại trước khi hết hạn/thu hồi |
-| **OAuth refresh token** | Authorization server/token endpoint | Xin access token mới trong phạm vi grant | Thường nhạy cảm hơn do khả năng duy trì quyền lâu hơn |
-| **OIDC ID token** | OIDC client/Relying Party | Xác minh kết quả đăng nhập và ngữ cảnh danh tính | Có claims danh tính/PII; **không dùng làm access token cho API** |
-| **Session cookie ứng dụng** | Chính web backend/BFF | Duy trì phiên web độc lập với OAuth token | Cũng là credential nhạy cảm, thường có tính chất bearer |
+| **OAuth access token** | Resource server/API with matching audience | Requests operations per scope/policy | Copied bearer tokens can be replayed until expired or revoked |
+| **OAuth refresh token** | Authorization server/token endpoint | Mints fresh access tokens within grant bounds | Usually more sensitive due to extended privilege renewal |
+| **OIDC ID token** | OIDC client/Relying Party | Verifies login outcome and identity context | Contains identity/PII claims; **never use as an API access token** |
+| **Application session cookie** | Web backend/BFF itself | Maintains web session independent of OAuth tokens | Also a sensitive credential, usually bearer-like |
 
-Không kết luận rằng **JWT cần một kiểu storage, opaque token cần kiểu khác**. Một JWT ký có payload dễ đọc nhưng cùng là bearer secret như opaque token nếu được dùng làm access token. Opaque không tự bảo vệ khỏi bị sao chép; JWT signature không ngăn người khác **sử dụng bản sao còn hiệu lực**.
+Never conclude that **JWTs need one storage type and opaque tokens need another**. A signed JWT has a readable payload yet acts as a bearer secret just like an opaque access token. Opaque tokens are not safe from copying; JWT signatures do not stop someone else from **using an unexpired copy**.
 
-Đồng thời, **token type quyết định nơi được sử dụng**: refresh token không đưa tới Orders API; access token không đưa vào `id_token` của OIDC client; session cookie của BFF không được tự coi là access token cho downstream.
+At the same time, **token type dictates where it may be used**: refresh tokens never go to Orders API; access tokens never belong in an OIDC client's `id_token`; BFF session cookies must not be treated directly as downstream access tokens.
 
-## 2. Threat model: chọn chỗ lưu sau khi hiểu tài sản và kẻ tấn công
+## 2. Threat Modeling: Pick Storage After Understanding Assets and Adversaries
 
-**Threat model** mô tả hệ thống nào cần bảo vệ, đối thủ có khả năng gì, ranh giới tin cậy nào bị vượt qua và hậu quả ra sao. Thay vì bắt đầu bằng “dùng localStorage hay cookie?”, hãy đi qua sáu bước.
+A **threat model** defines what needs protecting, what adversaries can do, which trust boundaries could be crossed, and what the impact looks like. Instead of starting with "localStorage or cookie?", walk through six steps.
 
-### Bước 1 — Liệt kê tài sản
+### Step 1 — Enumerate Assets
 
-Ví dụ của ứng dụng Orders:
+Example for an Orders application:
 
-- Access token có `aud=orders-api`, `scope=orders.read`, TTL vài phút.
-- Refresh token cho confidential BFF, có thể xin access token mới cho grant người dùng.
-- Client secret/private key và encryption key phía backend.
-- Session cookie ràng buộc browser với phiên BFF.
-- Dữ liệu đơn hàng, thông tin người dùng, tenant membership và audit logs.
+- Access token with `aud=orders-api`, `scope=orders.read`, TTL of a few minutes.
+- Refresh token for a confidential BFF, able to request fresh access tokens for the user's grant.
+- Backend client secret/private key and encryption keys.
+- Session cookie binding the browser to the BFF session.
+- Order data, user info, tenant memberships, and audit logs.
 
-**Giá trị tài sản tùy phạm vi quyền.** Một access token chỉ đọc hồ sơ công khai khác với token `payments.refund` có thể dùng để chuyển tiền, dù cả hai đều là chuỗi bearer.
+**Asset value depends on privilege scope.** An access token limited to reading public profiles differs drastically from a `payments.refund` token capable of moving money, even though both are bearer strings.
 
-### Bước 2 — Vẽ đường đi của credential và trust boundaries
+### Step 2 — Map Credential Paths and Trust Boundaries
 
 ```mermaid
 flowchart LR
-    U[Browser / người dùng] -->|Session cookie qua HTTPS| BFF[BFF web backend]
-    BFF -->|Access token đúng audience| API[Orders API]
+    U[Browser / user] -->|Session cookie over HTTPS| BFF[BFF web backend]
+    BFF -->|Access token with right audience| API[Orders API]
     BFF <-->|Refresh grant, client authentication| AS[Authorization server]
-    BFF <-->|Đọc/ghi token mã hóa| STORE[(Credential store)]
-    BFF -->|Decrypt qua quyền hạn chế| KMS[KMS / secret service]
-    API -->|Xác minh JWT hoặc introspection| AS
+    BFF <-->|Read/write encrypted tokens| STORE[(Credential store)]
+    BFF -->|Decrypt under restricted permissions| KMS[KMS / secret service]
+    API -->|Verify JWT or introspection| AS
     API --> DB[(Business data / policy)]
 ```
 
-Ranh giới cần đánh dấu:
+Boundaries to mark:
 
-- **Browser ↔ BFF:** browser không nhất thiết phải sở hữu OAuth access/refresh token; nó có thể chỉ giữ session cookie.
-- **BFF ↔ token store/KMS:** không phải mọi service hoặc user có quyền đọc database đều có quyền giải mã token.
-- **BFF ↔ AS:** chỉ client đã đăng ký, đúng authentication method và grant mới được refresh.
-- **Client/BFF ↔ API:** access token phải đúng issuer, audience, scope, thời hạn và quyền trên đối tượng.
-- **API/gateway ↔ logging/monitoring:** log/trace không được biến thành nơi lưu bản sao token.
+- **Browser ↔ BFF:** the browser does not need to own OAuth access/refresh tokens; it can hold only a session cookie.
+- **BFF ↔ token store/KMS:** not every service or user with DB read access should have permission to decrypt tokens.
+- **BFF ↔ AS:** only registered clients with valid authentication and grants may refresh.
+- **Client/BFF ↔ API:** access tokens must pass issuer, audience, scope, lifetime, and object-level permission checks.
+- **API/gateway ↔ logging/monitoring:** logs/traces must never become secondary token stores.
 
-Nếu ứng dụng là SPA thuần hoặc mobile, sơ đồ sẽ khác: browser/device có thể giữ access token trực tiếp. Mô hình đe dọa phải ghi nhận thay đổi **ai sở hữu credential**.
+If the app is a pure SPA or mobile app, the map changes: the browser/device holds access tokens directly. The threat model must reflect that change in **who possesses the credential**.
 
-### Bước 3 — Nêu năng lực đối thủ, không chỉ tên tấn công
+### Step 3 — State Adversary Capabilities, Not Just Attack Names
 
-| Đối thủ có thể… | Token/storage có thể bị ảnh hưởng | Điều cần hỏi |
+| Adversary Can… | Tokens/Storage Potentially Affected | Question to Ask |
 | --- | --- | --- |
-| Chạy JavaScript do XSS trong origin ứng dụng | Memory, `localStorage`, `sessionStorage`, IndexedDB; sử dụng cookie phiên thông qua browser | Có thể **đọc token** hay **thực hiện request cùng phiên**? |
-| Dụ browser gửi request từ một site khác | Cookie tự động đính kèm nếu thuộc phạm vi được phép | Có CSRF protection và kiểm tra origin/intent? |
-| Đọc browser profile, extension độc hại hoặc thiết bị bị chiếm | Browser storage, token trong memory, cookies tùy quyền | Có thể sao chép secret ra thiết bị khác? |
-| Đọc filesystem/app backup trên thiết bị | Tệp, DB cục bộ, secret được backup | Có OS encryption và chính sách backup? |
-| Đọc log/trace hoặc thông tin trong URL | Access/refresh token vô tình bị ghi lại | Có redaction, hạn chế quyền và retention? |
-| Khai thác lỗi backend/SQL injection | Server credential store, session mapping | Quyền DB, encryption key, process identity đã tách chưa? |
-| Chiếm workload hoặc service account | Token trong RAM, secret manager, credential cache | Egress và scope của workload có giới hạn? |
-| Lấy một bản sao bearer token còn hiệu lực | Mọi vị trí nếu token bị lộ | TTL, audience, scope, revoke và sender constraint ra sao? |
+| Execute JavaScript via XSS in app origin | Memory, `localStorage`, `sessionStorage`, IndexedDB; drive session cookies via browser | Can they **extract the token** or **issue in-session requests**? |
+| Trick browser into sending requests from another site | Cookies auto-attached when scope matches | Are CSRF defenses and origin/intent checks in place? |
+| Read browser profile, malicious extension, or compromised device | Browser storage, in-memory tokens, cookies per privileges | Can secrets be copied to another device? |
+| Read device filesystem/app backups | Files, local DBs, backed-up secrets | Are OS encryption and backup policies enforced? |
+| Read logs/traces or URL contents | Accidentally recorded access/refresh tokens | Are redaction, access restrictions, and retention applied? |
+| Exploit backend bugs/SQL injection | Server credential stores, session mappings | Are DB rights, encryption keys, and process identities separated? |
+| Compromise a workload or service account | RAM tokens, secret managers, credential caches | Are workload egress and scopes constrained? |
+| Obtain a copy of a valid bearer token | Any location if leaked | What are TTL, audience, scope, revocation, and sender constraints? |
 
-**Cùng tên “XSS” nhưng hậu quả khác nhau**: JavaScript độc hại có thể đọc `localStorage` để mang token ra nơi khác; với cookie `HttpOnly`, script thường không thể đọc giá trị cookie trực tiếp, nhưng **vẫn có thể gửi request trong phiên** nếu ứng dụng và quyền browser cho phép. Nói “HttpOnly chống XSS hoàn toàn” là sai.
+**Same name "XSS," different consequences:** malicious JavaScript can read `localStorage` and take the token elsewhere; with `HttpOnly` cookies, scripts usually cannot read the cookie string directly, yet **can still issue in-session requests** if app/browser permissions allow. Claiming "HttpOnly stops XSS completely" is false.
 
-### Bước 4 — Ước lượng tác động
+### Step 4 — Estimate Impact
 
-Hậu quả của việc lộ token phụ thuộc vào:
+The consequence of a token leak depends on:
 
-- **Scope:** `orders.read`, `orders.write` hay `payments.refund`?
-- **Audience:** một API hay nhiều resource servers?
-- **Time window:** access token ngắn hạn hay refresh token nhiều ngày?
-- **Sender binding:** bearer thuần hay DPoP/mTLS phù hợp?
-- **Đối tượng:** một user, một tenant hay client có quyền toàn hệ thống?
-- **Cơ chế thu hồi:** có thể revoke/denylist/introspect nhanh không?
-- **Dữ liệu:** thông tin công khai, PII, tài sản tài chính hay vận hành nội bộ?
+- **Scope:** `orders.read`, `orders.write`, or `payments.refund`?
+- **Audience:** one API or multiple resource servers?
+- **Time window:** short-lived access token or multi-day refresh token?
+- **Sender binding:** pure bearer or DPoP/mTLS where suitable?
+- **Subject:** one user, one tenant, or a system-wide client?
+- **Revocation:** how fast can you revoke/denylist/introspect?
+- **Data:** public info, PII, financial assets, or internal operations?
 
-### Bước 5 — Chọn kiểm soát và storage
+### Step 5 — Select Controls and Storage
 
-Một quyết định có thể gồm **nhiều lớp**: access token trong memory backend, refresh token trong DB mã hóa, encryption key qua KMS, browser chỉ có session cookie và API sử dụng audience/scope/object policy. Không cần ép tất cả credential vào một nơi.
+A sound choice often spans **multiple layers**: access tokens in backend memory, refresh tokens in an encrypted DB, encryption keys via KMS, session cookies in the browser, and audience/scope/object policies on APIs. Not all credentials have to sit in one place.
 
-### Bước 6 — Ghi rõ rủi ro còn lại
+### Step 6 — Document Residual Risks
 
-Ví dụ: dùng BFF giảm việc **browser JavaScript lấy trực tiếp OAuth refresh token**; tuy nhiên nếu kẻ tấn công chiếm được phiên browser, có XSS hoặc RCE tại BFF, họ vẫn có thể lạm dụng quyền cho phép. Rủi ro còn lại cần được nêu trong tài liệu kiến trúc và kiểm thử, không ẩn đi sau nhãn “secure”.
+For instance, a BFF prevents **browser JavaScript from directly grabbing OAuth refresh tokens**; however, if an attacker hijacks the browser session, finds XSS, or gets RCE on the BFF, they can still abuse granted privileges. Residual risks belong explicitly in architecture docs and test plans, never hidden behind a "secure" label.
 
-## 3. Những tính chất cần so sánh khi chọn storage
+## 3. Properties to Compare When Selecting Storage
 
-Không có một trục “an toàn ↔ không an toàn” đủ mô tả mọi lựa chọn. Cần phân biệt:
+A single "secure ↔ insecure" axis cannot describe storage choices. Compare:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| **Độ bền (persistence)** | Token còn sau reload, restart, reboot? | `localStorage` bền hơn JS memory |
-| **Khả năng JS đọc** | Script trong cùng origin có thể lấy chuỗi token không? | `HttpOnly` cookie chặn JS đọc trực tiếp |
-| **Tự động gửi** | Browser có tự đính credential vào request không? | Cookies được gửi theo domain/path/site policy |
-| **Phạm vi chia sẻ** | Một tab, một origin, một user profile, một backend instance? | `localStorage` chia sẻ theo origin trong browser |
-| **Khả năng lấy trộm khi mất thiết bị** | Credential có bị lấy từ disk/backup không? | Mobile OS credential store có cơ chế bảo vệ chuyên biệt |
-| **Quyền runtime** | Process hoặc service nào có thể sử dụng secret? | Backend service account có thể đọc token store |
-| **Khả năng thu hồi** | Có thể vô hiệu token bị lộ nhanh đến mức nào? | Opaque introspection vs JWT offline TTL |
-| **Khả năng điều tra** | Log có đủ nhận diện phiên/token mà không lộ secret không? | Audit theo ID/fingerprint được bảo vệ |
+| **Persistence** | Does the token survive reloads, restarts, reboots? | `localStorage` persists longer than JS memory |
+| **JS readability** | Can same-origin scripts read the token string? | `HttpOnly` cookies block direct JS reading |
+| **Auto-submission** | Does the browser automatically attach the credential to requests? | Cookies attach per domain/path/site policy |
+| **Sharing scope** | Single tab, origin, user profile, or backend instance? | `localStorage` shares across tabs per origin |
+| **Theft on lost device** | Can credentials be extracted from disk/backups? | Mobile OS credential stores apply dedicated hardware/OS protections |
+| **Runtime privileges** | Which process or service can use the secret? | Backend service accounts can read the token store |
+| **Revocability** | How quickly can a leaked token be invalidated? | Opaque introspection vs. offline JWT TTL |
+| **Auditability** | Can logs identify sessions/tokens without leaking secrets? | Auditing via protected IDs/fingerprints |
 
-**Lưu bền** giúp trải nghiệm nhưng kéo dài thời gian credential tồn tại trên thiết bị. **Lưu trong memory** giảm dấu vết trên disk nhưng không loại XSS và có thể ảnh hưởng UX khi reload. **Cookie HttpOnly** giảm khả năng đọc trộm token bằng JS nhưng thêm vấn đề CSRF/session management. Cần tối ưu theo threat model thực tế.
+**Persistence** improves UX yet extends credential exposure windows on devices. **In-memory storage** shrinks on-disk footprints without eliminating XSS and impacts reload UX. **`HttpOnly` cookies** curb JS token extraction while adding CSRF/session management duties. Optimize for your actual threat model.
 
-## 4. So sánh storage dành cho browser
+## 4. Comparing Browser Storage Options
 
-| Vị trí | Persistence | JavaScript cùng origin có đọc trực tiếp? | Có tự gửi với request? | Mối đe dọa nổi bật |
+| Location | Persistence | Directly Readable by Same-Origin JS? | Auto-Sent on Requests? | Prominent Threats |
 | --- | --- | --- | --- | --- |
-| **JavaScript memory** | Thường mất khi reload/tab đóng | **Có** nếu script có quyền truy cập biến/context tương ứng | Không, app tự thêm `Authorization` | XSS có thể đọc/sử dụng; reload mất phiên |
-| **`sessionStorage`** | Thường theo tab/page session | **Có** | Không | XSS, browser profile/restore, tab lifecycle |
-| **`localStorage`** | Giữ qua reload và nhiều lần mở app | **Có** | Không | XSS exfiltration, persistence của token bị lộ |
-| **IndexedDB** | Lưu bền dữ liệu có cấu trúc theo origin | **Có**, qua APIs và quyền origin | Không | XSS/extension, logic ứng dụng bị lạm dụng |
-| **Service Worker / Web Worker memory** | Theo vòng đời worker; có thể bị dừng | Không luôn đọc trực tiếp từ window nếu thiết kế cô lập đúng | Worker/ứng dụng có thể dùng token | XSS có thể lạm dụng messaging/API; worker code bị thay hoặc gửi token |
-| **Cookie đọc được bằng JS** | Theo `Max-Age`/`Expires` | **Có** nếu không `HttpOnly` | **Có** theo cookie policy | Cả exfiltration do XSS và CSRF |
-| **Cookie `HttpOnly`** | Theo vòng đời cookie | **Không đọc trực tiếp** qua `document.cookie` | **Có** theo cookie policy | CSRF, session riding bằng XSS, cookie theft ngoài JS |
-| **BFF: token ở server, browser chỉ giữ cookie phiên `HttpOnly`** | Theo session policy | Không đọc OAuth token trực tiếp | Cookie phiên được browser gửi tới BFF | BFF compromise, CSRF/XSS gửi lệnh hợp lệ, session theft |
+| **JavaScript memory** | Usually lost on reload/tab close | **Yes** if script can reach the variable/context | No, app adds `Authorization` | XSS can read/use it; reloads lose session |
+| **`sessionStorage`** | Usually per tab/page session | **Yes** | No | XSS, browser profile/restore, tab lifecycles |
+| **`localStorage`** | Survives reloads and browser restarts | **Yes** | No | XSS exfiltration, persistence of leaked tokens |
+| **IndexedDB** | Persistent structured origin storage | **Yes**, via origin APIs and permissions | No | XSS/extensions, abuse of app logic |
+| **Service Worker / Web Worker memory** | Tied to worker lifecycle; can be killed | Not always readable directly from window if isolated cleanly | Worker/app can use token | XSS can abuse messaging/APIs; worker tampering or leaks |
+| **JS-readable cookie** | Per `Max-Age`/`Expires` | **Yes** if lacking `HttpOnly` | **Yes** per cookie policy | Both XSS exfiltration and CSRF |
+| **`HttpOnly` cookie** | Per cookie lifetime | **Not directly readable** via `document.cookie` | **Yes** per cookie policy | CSRF, XSS session riding, off-JS cookie theft |
+| **BFF: tokens on server, browser holds `HttpOnly` session cookie** | Per session policy | Cannot read OAuth tokens directly | Browser sends session cookie to BFF | BFF compromise, CSRF/XSS sending valid commands, session theft |
 
-**Lưu ý:** “JS cùng origin đọc được” nghĩa là một script độc hại chạy trong ngữ cảnh đủ quyền có thể truy cập storage API; không nhất thiết token là biến global. Worker giúp thay đổi ranh giới truy cập nhưng **không phải lớp ngăn mọi hậu quả của XSS**.
+**Note:** "Readable by same-origin JS" means malicious scripts running with origin privileges can invoke storage APIs—tokens don't have to be global variables. Workers shift access boundaries yet **do not stop all XSS consequences**.
 
-### 4.1. Vì sao `localStorage` bị cảnh báo thường xuyên?
+### 4.1. Why Is `localStorage` Frequently Warned Against?
 
-Ví dụ SPA lưu token:
+Example SPA storing tokens:
 
 ```javascript
-// Chỉ minh họa anti-pattern: KHÔNG xem đây là khuyến nghị.
+// Illustrates an anti-pattern only: DO NOT treat as a recommendation.
 localStorage.setItem("refresh_token", refreshToken);
 ```
 
-Nếu ứng dụng bị XSS:
+If the application has XSS:
 
 ```javascript
-// MÃ GIẢ nguy cơ: script chạy cùng origin có thể đọc dữ liệu lưu.
+// PSEUDOCODE risk illustration: same-origin scripts can read stored data.
 const stolen = localStorage.getItem("refresh_token");
-// Attacker có thể tìm cách chuyển bí mật ra ngoài.
+// Attacker may attempt exfiltrating the secret externally.
 ```
 
-Trong mô hình bearer, **bản sao refresh token** có thể duy trì truy cập lâu hơn access token nếu AS cho phép. Dù AS dùng rotation, việc lộ refresh token vẫn là sự cố; rotation giúp giảm và phát hiện một số tình huống replay, không làm việc lưu token qua XSS trở nên an toàn.
+Under bearer semantics, **a copied refresh token** can sustain access far longer than an access token if the AS permits. Even with rotation, a leaked refresh token remains an incident; rotation detects and limits certain replay cases rather than making XSS-accessible storage safe.
 
-**Nhưng thay `localStorage` bằng memory không “chữa” XSS**: script độc hại có thể gọi API trong cùng phiên, hook các hàm lấy token hoặc sử dụng giao diện ứng dụng; một số kiến trúc memory giảm khả năng lấy bí mật để dùng lâu dài ở nơi khác nhưng không ngăn lạm dụng tại chỗ.
+**Replacing `localStorage` with memory does not "cure" XSS either:** malicious scripts can still invoke APIs in the active session, hook token-fetching functions, or manipulate the UI; memory designs curb long-term off-device extraction without stopping in-place abuse.
 
-## 5. Cây quyết định theo kiến trúc và nguy cơ
+## 5. Decision Tree by Architecture and Risk
 
 ```mermaid
 flowchart TD
-    START[Ứng dụng cần giữ OAuth token?] --> BACKEND{Có backend đáng tin quản lý phiên?}
-    BACKEND -->|Có| BFF[Ưu tiên đánh giá BFF: token phía server, cookie phiên browser]
-    BACKEND -->|Không| DEVICE{Ứng dụng chạy ở đâu?}
-    DEVICE -->|Browser SPA| SPA[Giảm scope/TTL, cân nhắc memory và OAuth SDK; hạn chế refresh token]
-    DEVICE -->|Mobile/native| MOBILE[OS Keychain/Keystore, token lifetime và thiết bị]
-    DEVICE -->|Desktop/CLI| CLI[OS credential store hoặc secret store phù hợp]
-    BFF --> BT{Có refresh token?}
-    BT -->|Có| STORE[Kho token server mã hóa + KMS/RBAC + rotation/revocation]
-    BT -->|Không| SESSION[Quản lý session và access-token cache ngắn hạn]
-    SPA --> THREATS[Đánh giá XSS, token exfiltration, mất tab và refresh policy]
+    START[Does the app need to hold OAuth tokens?] --> BACKEND{Trusted backend managing sessions?}
+    BACKEND -->|Yes| BFF[Evaluate BFF first: server-side tokens, browser session cookie]
+    BACKEND -->|No| DEVICE{Where does the app run?}
+    DEVICE -->|Browser SPA| SPA[Minimize scope/TTL, consider memory and OAuth SDK; avoid refresh tokens]
+    DEVICE -->|Mobile/native| MOBILE[OS Keychain/Keystore, token lifetime, and device policies]
+    DEVICE -->|Desktop/CLI| CLI[OS credential store or suitable secret store]
+    BFF --> BT{Refresh tokens present?}
+    BT -->|Yes| STORE[Encrypted server token store + KMS/RBAC + rotation/revocation]
+    BT -->|No| SESSION[Manage sessions and short-lived access-token cache]
+    SPA --> THREATS[Assess XSS, token exfiltration, tab loss, and refresh policy]
     MOBILE --> THREATS
     CLI --> THREATS
-    STORE --> FINAL[Kiểm issuer, audience, scope, expiry, policy và rủi ro còn lại]
+    STORE --> FINAL[Enforce issuer, audience, scope, expiry, policy, and residual risks]
     SESSION --> FINAL
     THREATS --> FINAL
 ```
 
-Đây là **hướng dẫn ra quyết định**, không phải chuẩn bắt buộc. Có trường hợp SPA thuần buộc cần OAuth token trên browser; có trường hợp mobile cần truy cập offline; có service chỉ dùng Client Credentials không hề cần refresh token. Quyết định phải xuất phát từ tài sản, hành vi và khả năng attacker, không từ sở thích framework.
+This is a **decision guide**, not a rigid mandate. Pure SPAs occasionally must hold OAuth tokens in the browser; mobile apps need offline access; services using Client Credentials need no refresh tokens at all. Decisions must stem from assets, behavior, and adversary capabilities—not framework preferences.
 
-## 6. Browser SPA: memory, Web Storage và service worker
+## 6. Browser SPAs: Memory, Web Storage, and Service Workers
 
-### 6.1. Access token trong memory
+### 6.1. Access Tokens in Memory
 
-SPA có thể nhận access token qua Authorization Code + PKCE rồi giữ token trong memory, chỉ thêm header Bearer khi cần gọi API:
+An SPA can receive an access token via Authorization Code + PKCE, hold it in memory, and attach Bearer headers only when calling APIs:
 
 ```javascript
-// Minh họa tối giản: token đến từ OAuth SDK đã xác minh flow.
-// Không có localStorage/sessionStorage trong ví dụ này.
+// Minimal illustration: token comes from a flow-verified OAuth SDK.
+// No localStorage/sessionStorage in this example.
 let currentAccessToken = null;
 
 export function setAccessToken(token) {
@@ -202,7 +202,7 @@ export function setAccessToken(token) {
 }
 
 export async function getOwnOrders() {
-  if (!currentAccessToken) throw new Error("Cần phiên OAuth hợp lệ");
+  if (!currentAccessToken) throw new Error("Valid OAuth session required");
   return fetch("https://api.example.com/orders", {
     headers: {
       Authorization: "Bearer " + currentAccessToken,
@@ -212,49 +212,49 @@ export async function getOwnOrders() {
 }
 ```
 
-Đây là ví dụ về **vị trí lưu và cách gửi token**, không phải một OAuth SDK hoàn chỉnh: cần giải quyết PKCE, `state`, issuer/client, token renewal, CORS, error handling, consent, logout và bảo vệ XSS theo kiến trúc. Biến trong module không hiển thị trực tiếp như `window.token`, nhưng **script cùng origin có quyền thực thi có thể lạm dụng chức năng sử dụng token**. Không xuất token vào logs, URL hoặc analytics.
+This illustrates **storage location and header attachment**, not a full OAuth SDK: you still need PKCE, `state`, issuer/client validation, token renewal, CORS, error handling, consent, logout, and XSS defenses. Module-scoped variables avoid direct exposure like `window.token`, yet **same-origin scripts with execution can abuse token-using functions**. Never emit tokens to logs, URLs, or analytics.
 
-Ưu điểm: token thường mất khi reload/restart tab, hạn chế persistence. Nhược điểm: phải xử lý lại authentication/refresh phù hợp, nhiều tab không tự đồng bộ; XSS vẫn là nguy cơ đáng kể.
+Pros: tokens generally disappear on reload/tab close, limiting persistence. Cons: must handle re-authentication/refresh gracefully, tabs do not auto-sync, and XSS remains a major threat.
 
-### 6.2. `sessionStorage` và `localStorage` khác nhau ra sao?
+### 6.2. How Do `sessionStorage` and `localStorage` Differ?
 
-- `sessionStorage` gắn với page session/tab theo mô hình browser; không phải “vùng bí mật an toàn trước XSS”. Tab duplication và session restore có những hành vi cần kiểm tra trên trình duyệt mục tiêu.
-- `localStorage` tồn tại lâu hơn và các script có quyền trong cùng origin có thể đọc, khiến một refresh token bị trộm có khả năng duy trì tác động lâu.
-- **IndexedDB** cho phép nhiều dữ liệu và transaction hơn, **không tự là secure enclave**. XSS có thể truy cập database nếu có đủ quyền origin.
+- `sessionStorage` binds to a page session/tab under browser rules; it is not an "XSS-proof secret area." Tab duplication and session restore behaviors must be tested on target browsers.
+- `localStorage` persists longer and same-origin scripts with access can read it, letting a stolen refresh token sustain long-lived impact.
+- **IndexedDB** handles richer data and transactions, yet is **not a secure enclave**. XSS can read the database with origin privileges.
 
-Không dùng “mã hóa token rồi lưu vào `localStorage`” như giải pháp chung nếu **khóa giải mã cũng được giữ trong cùng JavaScript/origin**: attacker kiểm soát JS có thể lấy khóa hoặc yêu cầu ứng dụng giải mã/sử dụng token. Mã hóa có giá trị khi khóa được bảo vệ ở **ranh giới độc lập**, nhưng không biến origin bị XSS thành môi trường đáng tin.
+Never adopt "encrypt tokens and store in `localStorage`" as a general solution if **the decryption key lives in the same JavaScript/origin**: an attacker controlling JS can extract the key or invoke app decryption/usage paths. Encryption helps when keys stay behind an **independent boundary**, yet cannot make an XSS-compromised origin trustworthy.
 
-### 6.3. Web Worker/Service Worker có giải quyết hoàn toàn không?
+### 6.3. Do Web Workers / Service Workers Solve Everything?
 
-Worker có thể giúp cô lập một số state khỏi window JavaScript khi dùng message protocol có kiểm soát. Tuy nhiên:
+Workers can isolate some state from window JavaScript using controlled message protocols. However:
 
-- Script độc hại có thể **gửi message hợp lệ** yêu cầu worker gọi API hoặc tạo proof theo quyền có sẵn.
-- Worker script và logic message validation có thể bị khai thác; đừng chấp nhận message chỉ vì nó đến từ ứng dụng “cùng origin” mà không kiểm soát lệnh, data flow và action.
-- Service Worker có lifecycle, update và persistence khác window; không nên giả định memory của worker luôn tồn tại.
-- Việc dùng worker **không thay authorization tại API**, CSP, kiểm soát nguồn script hay refresh token policy.
+- Malicious scripts can **send valid messages** asking the worker to call APIs or generate proofs within existing privileges.
+- Worker scripts and message validation logic can be exploited; never trust messages solely because they come from "same-origin" code without validating commands, data flows, and actions.
+- Service Workers have distinct lifecycles, updates, and persistence; never assume worker memory always survives.
+- Workers **do not replace API authorization**, CSP, script-source controls, or refresh token policies.
 
-Một worker là **lớp cô lập bổ sung** trong thiết kế được kiểm thử, không phải nơi lưu bảo mật tuyệt đối.
+A worker is **one extra isolation layer** inside a tested design, never an absolute vault.
 
-### 6.4. Public client và refresh token
+### 6.4. Public Clients and Refresh Tokens
 
-SPA hoạt động ở browser là **public OAuth client**, không thể bảo vệ client secret như backend confidential client. Khi AS cấp refresh token cho public client, OAuth Security BCP yêu cầu có cơ chế **refresh token rotation hoặc sender-constrained refresh token** để phát hiện/hạn chế replay theo điều kiện áp dụng. AS cũng cần lifetime, inactivity policy, quyền scope/resource và revocation phù hợp.
+A browser SPA is a **public OAuth client**, unable to guard client secrets like a confidential backend. When an AS issues refresh tokens to public clients, OAuth Security BCP requires **refresh token rotation or sender-constrained refresh tokens** to detect/mitigate replay under applicable rules. The AS must also enforce lifetimes, inactivity policies, scope/resource limits, and revocation.
 
-Điểm này **không làm `localStorage` trở nên an toàn trước XSS**. Khi yêu cầu bảo mật cao, cân nhắc BFF để giữ refresh token ngoài browser; nếu không thể, phải chấp nhận và ghi nhận rủi ro còn lại, kết hợp XSS hardening, permission tối thiểu và giới hạn phiên.
+None of this **makes `localStorage` safe from XSS**. Under strict security needs, consider a BFF to keep refresh tokens out of the browser; if infeasible, accept and document residual risks alongside XSS hardening, least privilege, and session bounds.
 
-## 7. Cookie `HttpOnly`: bảo vệ đọc trộm nhưng không chặn session riding
+## 7. `HttpOnly` Cookies: Stops Raw Reading, Not Session Riding
 
-Cookie `HttpOnly` được browser quản lý và tự đính kèm cho request phù hợp với host/path, `SameSite`, `Secure` và chính sách cookie. JavaScript thông thường không thể đọc trực tiếp giá trị cookie `HttpOnly` qua `document.cookie`, giúp giảm nguy cơ **trích xuất cookie qua XSS kiểu đọc chuỗi**.
+`HttpOnly` cookies are managed by the browser and auto-attached to requests matching host/path, `SameSite`, `Secure`, and cookie policies. Standard JavaScript cannot read `HttpOnly` cookie values via `document.cookie`, curbing **XSS string-extraction theft**.
 
-Tuy nhiên, nếu attacker có XSS trong trang ứng dụng, họ có thể **khiến browser gửi request mà cookie được đính kèm**. Nên cần phân biệt hai mục tiêu:
+However, if an attacker achieves XSS inside the app page, they can **make the browser send requests with the cookie attached**. Distinguish two goals:
 
-1. **Chống exfiltration**: ngăn script lấy secret ra khỏi browser để dùng ở thiết bị khác.
-2. **Chống session riding/action abuse**: ngăn script/người dùng từ nguồn không đáng tin kích hoạt hành động trong một phiên hợp lệ.
+1. **Preventing exfiltration:** stopping scripts from stealing secrets out of the browser for off-device use.
+2. **Preventing session riding / action abuse:** stopping untrusted scripts/origins from triggering actions within a valid session.
 
-`HttpOnly` cải thiện mục tiêu thứ nhất trong nhiều trường hợp, **không giải quyết một mình mục tiêu thứ hai**.
+`HttpOnly` helps with the first goal in many cases, **never solving the second goal alone**.
 
-### 7.1. Cookie phiên dành cho BFF
+### 7.1. Session Cookies for a BFF
 
-Ví dụ header khi backend thiết lập **một session identifier ngẫu nhiên**, **không phải OAuth refresh token**:
+Example header when a backend sets a **random session identifier**, **not an OAuth refresh token**:
 
 ```http
 HTTP/1.1 200 OK
@@ -262,37 +262,37 @@ Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSi
 Cache-Control: no-store
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `__Host-` prefix yêu cầu cookie được đặt qua nguồn `Secure`, có `Path=/` và **không có thuộc tính `Domain`** trên browser hỗ trợ prefix; giúp hạn chế một số rủi ro cookie injection/phạm vi miền.
-- `Secure` giới hạn gửi qua HTTPS trong điều kiện hỗ trợ; vẫn phải áp dụng HTTPS/TLS đúng và kiểm soát subdomain.
-- `HttpOnly` cản JS đọc trực tiếp session ID.
-- `SameSite=Lax` giúp giảm một số CSRF cross-site, **không thay thế CSRF protection** cho mutation hoặc trường hợp cùng site khác origin.
-- `Path=/` làm cookie có thể được gửi trên mọi đường dẫn phù hợp của host; phải thiết kế route và session boundary cho đúng.
-- Không khai báo `Domain` để dùng **host-only cookie** thay vì chia cho mọi subdomain không cần thiết.
+- `__Host-` prefix requires `Secure`, `Path=/`, and **no `Domain` attribute** in supporting browsers, curbing cookie injection and overly broad domain scoping.
+- `Secure` restricts sending to HTTPS where supported; proper HTTPS/TLS and subdomain controls remain mandatory.
+- `HttpOnly` prevents direct JS reads of the session ID.
+- `SameSite=Lax` curbs certain cross-site CSRF vectors without **replacing CSRF protection** on mutations or same-site cross-origin cases.
+- `Path=/` makes cookies attach across matching host paths; design routes and session boundaries properly.
+- Omit `Domain` to keep cookies **host-only** rather than exposing them to unneeded subdomains.
 
-`SameSite=Strict` có thể giảm thêm một số ngữ cảnh cross-site nhưng ảnh hưởng đăng nhập/điều hướng; `SameSite=None; Secure` thường chỉ phù hợp khi thực sự cần cross-site cookie và phải có kiểm soát CSRF/trust rõ ràng. Chọn theo trải nghiệm và threat model, không copy một cấu hình cho mọi sản phẩm.
+`SameSite=Strict` blocks more cross-site contexts at the cost of login/navigation friction; `SameSite=None; Secure` fits only genuine cross-site cookie needs paired with strict CSRF/trust controls. Pick based on UX and threat model rather than copying one config everywhere.
 
-### 7.2. Cookie chứa access/refresh token khác cookie phiên
+### 7.2. Cookies Carrying Access/Refresh Tokens Differ from Session Cookies
 
-Nếu server đặt **OAuth access token hoặc refresh token trực tiếp trong cookie**, browser vẫn giữ credential OAuth, chỉ là JS không đọc trực tiếp khi `HttpOnly`. Điều này khác BFF lưu token server-side và chỉ cấp **session identifier không mang quyền OAuth độc lập**.
+When a server places **OAuth access or refresh tokens directly in cookies**, the browser still holds OAuth credentials—`HttpOnly` merely hides them from direct JS reads. This differs from a BFF storing tokens server-side and issuing only a **session identifier carrying no standalone OAuth authority**.
 
-Với BFF, thường **nên giữ refresh/access token ở server**, vì nếu browser chỉ giữ session ID và phiên được thu hồi, backend có thể cắt đường sử dụng token; ranh giới log/tracing và scope kiểm soát cũng rõ hơn. Cookie phiên vẫn là credential cần bảo vệ.
+With a BFF, **keep refresh/access tokens server-side**: when a browser holds only a session ID and that session is revoked, the backend cuts off token usage cleanly, with clearer log/tracing boundaries and scope controls. Session cookies remain sensitive credentials requiring protection.
 
-### 7.3. Session fixation và cookie theft
+### 7.3. Session Fixation and Cookie Theft
 
-Cookie `HttpOnly` không tự ngăn:
+`HttpOnly` cookies do not automatically stop:
 
-- Session ID bị cố định trước đăng nhập (session fixation).
-- Cookie bị lấy bởi extension độc hại, malware, lỗ hổng browser hoặc thiết bị bị chiếm.
-- Session hijacking qua TLS/proxy/redirect cấu hình sai.
-- XSS gọi API trong cùng phiên mà không cần đọc cookie.
+- Pre-authentication fixed session IDs (session fixation).
+- Cookie theft via malicious extensions, malware, browser exploits, or device compromise.
+- Session hijacking across misconfigured TLS/proxies/redirects.
+- Same-session API calls from XSS without reading the cookie.
 
-Backend phải **rotate session ID sau authentication**, áp dụng session expiry/idle timeout, revoke khi logout, kiểm tra bảo mật theo rủi ro và bảo vệ cả đường chuyển tiếp cookie.
+Backends must **rotate session IDs after authentication**, enforce session expiry/idle timeouts, revoke on logout, apply risk checks, and secure cookie transport paths.
 
-## 8. BFF: chuyển OAuth token ra khỏi browser
+## 8. BFF: Moving OAuth Tokens Out of the Browser
 
-**Backend-for-Frontend (BFF)** là lựa chọn đáng cân nhắc khi ứng dụng web cần bảo vệ access/refresh token khỏi JavaScript của browser và có khả năng vận hành backend tin cậy.
+A **Backend-for-Frontend (BFF)** is well worth considering when web apps must shield access/refresh tokens from browser JavaScript and can run a trusted backend.
 
 ```mermaid
 sequenceDiagram
@@ -301,40 +301,40 @@ sequenceDiagram
     participant AS as Authorization server
     participant STORE as Encrypted token store
     participant API as Orders API
-    USER->>BFF: Đăng nhập qua UI
+    USER->>BFF: Sign in via UI
     BFF->>AS: OAuth/OIDC Authorization Code + PKCE + client authentication
-    AS-->>BFF: Access/refresh tokens theo policy
-    BFF->>STORE: Lưu tokens theo grant/phiên an toàn
-    BFF-->>USER: Set-Cookie session HttpOnly/Secure
+    AS-->>BFF: Access/refresh tokens per policy
+    BFF->>STORE: Store tokens securely per grant/session
+    BFF-->>USER: Set-Cookie HttpOnly/Secure session
     USER->>BFF: GET /api/orders + session cookie
-    BFF->>STORE: Tra token gắn với session đã xác minh
-    BFF->>API: Bearer access token đúng audience/scope
-    API-->>BFF: Chỉ trả dữ liệu user/tenant được phép
-    BFF-->>USER: JSON dữ liệu được phép
+    BFF->>STORE: Look up token bound to verified session
+    BFF->>API: Bearer access token with right audience/scope
+    API-->>BFF: Return only user/tenant-authorized data
+    BFF-->>USER: Authorized JSON data
 ```
 
-### 8.1. BFF có những lợi ích gì?
+### 8.1. What Are the Benefits of a BFF?
 
-- Browser JavaScript **không trực tiếp nhận chuỗi OAuth refresh token**.
-- Backend có thể giữ client authentication credential và refresh token trong kho mã hóa.
-- Token được cấp riêng cho API/resource, tránh phát access token đến nhiều tab/browser origins.
-- Có điểm trung tâm để refresh, rotate, revoke và audit; dễ thực thi policy chống retry race.
-- Browser có thể dùng session cookie ngắn hạn, thay vì cần lưu token OAuth để qua reload.
+- Browser JavaScript **never directly receives OAuth refresh token strings**.
+- Backend keeps client authentication credentials and refresh tokens inside an encrypted store.
+- Tokens stay scoped to specific APIs/resources, avoiding broadcasting access tokens across browser tabs/origins.
+- Central control point for refresh, rotation, revocation, and auditing; easier enforcement against retry races.
+- Browsers can rely on short-lived session cookies instead of persisting OAuth tokens across reloads.
 
-### 8.2. BFF có rủi ro gì?
+### 8.2. What Are the Risks of a BFF?
 
-- BFF trở thành mục tiêu giá trị cao: RCE/SSRF, dependency vulnerability, lỗi quyền DB hoặc secret manager có thể làm lộ nhiều token.
-- Browser bị XSS vẫn có thể **sử dụng các endpoint của BFF** với quyền phiên hiện có. Backend phải kiểm policy/CSRF, không biến thành proxy cho URL bất kỳ.
-- Nếu backend có API `/proxy?url=...` cho client tự chọn đích, dễ tạo **confused deputy/SSRF và leak Bearer token sang host khác**. Chỉ cho phép upstream đã cấu hình và token đúng audience.
-- Nếu session store ánh xạ sai giữa session và grant, có thể tạo lỗi IDOR cho token người dùng/tenant khác.
-- Khi token refresh xảy ra song song ở nhiều instance, phải kiểm soát **single-flight, rotation và state consistency**.
+- The BFF becomes a high-value target: RCE/SSRF, dependency flaws, or DB/secret-manager misconfigurations can expose many tokens.
+- An XSS-compromised browser can still **call BFF endpoints** under the active session. Backends must enforce policy/CSRF checks and never act as open proxies for arbitrary URLs.
+- Exposing `/proxy?url=...` with client-chosen destinations invites **confused deputy/SSRF and Bearer token leaks** to attacker hosts. Allow only preconfigured upstreams with matching token audiences.
+- Mismatched session-to-grant mappings in the session store create IDOR bugs leaking another user's/tenant's tokens.
+- Concurrent token refreshes across multiple instances require **single-flight, rotation, and state consistency**.
 
-**BFF giảm một loại rủi ro, không loại bỏ threat model.** Nó đổi nơi tập trung bí mật từ browser sang server, nên yêu cầu bảo vệ backend và vận hành tương xứng.
+**A BFF shifts risk rather than eliminating the threat model.** It moves secrets from the browser to the server, demanding matching backend security and operations.
 
-### 8.3. Ví dụ Java-style pseudocode
+### 8.3. Java-Style Pseudocode Example
 
 ```java
-// PSEUDOCODE - tên API và lớp minh họa, không phải framework cụ thể.
+// PSEUDOCODE - illustrative API and class names, not a specific framework.
 HttpResponse getOrders(HttpRequest request) {
     Session session = sessionService.verifyCookie(
         request.cookie("__Host-session")
@@ -343,7 +343,7 @@ HttpResponse getOrders(HttpRequest request) {
         return unauthorized();
     }
 
-    // Grant ID lấy từ session đã xác minh, KHÔNG từ request body/query.
+    // Grant ID comes from verified session, NEVER from request body/query.
     CredentialHandle handle = credentialStore.lookupForSession(
         session.grantId(), session.userId()
     );
@@ -353,41 +353,41 @@ HttpResponse getOrders(HttpRequest request) {
         Set.of("orders.read")
     );
 
-    // Chỉ gửi token cho Orders API đã cấu hình, không theo URL tùy ý.
+    // Send token only to configured Orders API, never arbitrary URLs.
     OrdersResponse result = ordersClient.getOwnOrders(token.value());
     return ok(result.allowedFieldsFor(session.userId()));
 }
 ```
 
-Trong triển khai thật, `tokenManager` phải bảo vệ refresh token, phân quyền access-token cache theo grant/client/audience/scope, chặn concurrency, kiểm AS token response và không ghi token vào log. Resource server **vẫn tự xác minh access token và quyền trên dữ liệu**, không tin BFF đơn thuần vì là backend nội bộ.
+In production, `tokenManager` must protect refresh tokens, partition access-token caches by grant/client/audience/scope, serialize concurrent refreshes, validate AS token responses, and never log tokens. Resource servers **still validate access tokens and data permissions themselves**, never trusting a BFF blindly just because it is an internal backend.
 
-## 9. CSRF, XSS và CORS: ba cơ chế khác nhau
+## 9. CSRF, XSS, and CORS: Three Different Mechanisms
 
-**Chọn storage sai vì đánh đồng XSS với CSRF** là lỗi phổ biến:
+**Picking the wrong storage because XSS and CSRF are conflated** is a common mistake:
 
-| Khả năng tấn công | Lưu Bearer access token trong JS memory | Cookie phiên `HttpOnly` + BFF |
+| Attack Capability | Bearer Access Token in JS Memory | `HttpOnly` Session Cookie + BFF |
 | --- | --- | --- |
-| XSS đọc trực tiếp OAuth token | Có thể, tùy kiến trúc JS và quyền script | Browser không được gửi OAuth token, giảm rủi ro trích xuất trực tiếp |
-| XSS gọi API bằng phiên hiện tại | Có thể | Vẫn có thể nếu script được thực thi trong cùng origin |
-| CSRF cross-site gửi request tự động mang credential | Khó hơn nếu cần JS tự thêm Bearer token mà attacker không có | Cần kiểm soát vì cookie có thể tự đính kèm |
-| XSS thay đổi dữ liệu ứng dụng | Có thể | Có thể |
-| CORS chặn script origin khác đọc response | Phụ thuộc chính sách CORS | Phụ thuộc chính sách CORS; không phải lớp authentication |
+| XSS reads raw OAuth token | Possible depending on JS architecture and script privileges | Browser never receives OAuth tokens, reducing direct extraction |
+| XSS calls APIs using active session | Possible | Still possible if scripts run in the same origin |
+| Cross-site CSRF auto-sends credentials | Harder when JS must attach Bearer tokens unavailable to attacker | Must defend because cookies can attach automatically |
+| XSS alters application data | Possible | Possible |
+| CORS blocks cross-origin scripts from reading responses | Depends on CORS policy | Depends on CORS policy; not an authentication layer |
 
-### 9.1. Chống CSRF cho BFF
+### 9.1. Defending BFFs Against CSRF
 
-Với mutation endpoints, kết hợp các biện pháp tùy kiến trúc:
+On mutation endpoints, combine controls per architecture:
 
-1. Cookie `SameSite` phù hợp và không mở rộng `Domain` quá mức.
-2. **CSRF token** được server ràng buộc với session (synchronizer token hoặc signed double-submit đúng thiết kế).
-3. Kiểm `Origin`/`Referer` hoặc Fetch Metadata (`Sec-Fetch-Site`) theo chính sách, với xử lý fallback và browser compatibility rõ ràng.
-4. Chặn thay đổi trạng thái qua `GET`; yêu cầu phương thức và `Content-Type` phù hợp cho mutation.
-5. CORS allowlist chính xác, không phản chiếu mọi origin khi dùng credentials.
-6. Authorization tại backend cho từng hành động và đối tượng.
+1. Appropriate `SameSite` cookie flags without over-broadening `Domain`.
+2. Server-bound **CSRF tokens** (synchronizer token or properly designed signed double-submit).
+3. `Origin`/`Referer` or Fetch Metadata (`Sec-Fetch-Site`) validation per policy with explicit fallback and browser compatibility handling.
+4. Block state mutations via `GET`; require appropriate HTTP methods and `Content-Type` on mutations.
+5. Exact CORS allowlists—never reflect arbitrary origins with credentials enabled.
+6. Backend authorization on every action and object.
 
-Ví dụ JavaScript gọi một BFF cùng origin, với CSRF token do **server phát và gắn với session** theo thiết kế:
+Example JavaScript calling a same-origin BFF with a **server-issued, session-bound** CSRF token per design:
 
 ```javascript
-// Ví dụ minh họa BFF session + CSRF: không có OAuth token trong JS.
+// Illustrates BFF session + CSRF: zero OAuth tokens in JS.
 await fetch("/api/orders/42/cancel", {
   method: "POST",
   credentials: "same-origin",
@@ -399,80 +399,80 @@ await fetch("/api/orders/42/cancel", {
 });
 ```
 
-CSRF token được JavaScript đọc **không chống XSS**: script độc hại trong cùng origin có thể lấy nó hoặc gửi request. Nó bảo vệ tình huống **cross-site request forgery** khi attacker **không có script cùng origin**. Mỗi biện pháp xử lý một kiểu attacker khác nhau.
+A JS-readable CSRF token **does not stop XSS**: same-origin malicious scripts can read it or issue requests. It protects against **cross-site request forgery** when the attacker **lacks same-origin script execution**. Each control addresses a different adversary.
 
-### 9.2. CORS không bảo vệ một bearer token bị đánh cắp
+### 9.2. CORS Does Not Protect a Stolen Bearer Token
 
-CORS là **chính sách của browser** quy định script từ origin nào được đọc response của một origin khác. Non-browser HTTP client hoặc attacker đang có bearer token có thể gửi request trực tiếp tới API **không phụ thuộc CORS**. API phải xác minh chữ ký/trạng thái token, audience, scope và quyền dữ liệu dù CORS được cấu hình nghiêm.
+CORS is a **browser policy** governing which origins' scripts may read responses from another origin. Non-browser HTTP clients or attackers holding a stolen bearer token can hit APIs directly **bypassing CORS completely**. APIs must verify signatures/status, audience, scope, and data permissions regardless of strict CORS settings.
 
-### 9.3. Bảo vệ khỏi XSS không phụ thuộc storage
+### 9.3. XSS Defenses Independent of Storage
 
-Ưu tiên:
+Prioritize:
 
-- Escape/encode output theo ngữ cảnh HTML/JS/URL; tránh đưa dữ liệu không tin vào sink nguy hiểm.
-- Content Security Policy (CSP) phù hợp, hạn chế inline script và script sources, cân nhắc Trusted Types khi nền tảng hỗ trợ.
-- Kiểm soát dependency, script bên thứ ba, DOM APIs và các chỗ render HTML.
-- Không đưa token vào DOM, HTML attributes, URL, console, source maps hoặc telemetry.
-- Duy trì security tests với payload XSS thực tế, không chỉ xem ứng dụng có CSP header.
+- Context-aware output escaping/encoding (HTML/JS/URL); never feed untrusted input into dangerous sinks.
+- Strong Content Security Policy (CSP) restricting inline scripts and script origins; consider Trusted Types where supported.
+- Audits/controls on dependencies, third-party scripts, DOM APIs, and HTML rendering paths.
+- Keeping tokens out of DOM, HTML attributes, URLs, console, source maps, and telemetry.
+- Ongoing security testing with realistic XSS payloads rather than assuming a CSP header suffices.
 
-## 10. Native mobile: Keychain, Keystore và threat model của thiết bị
+## 10. Native Mobile: Keychain, Keystore, and Device Threat Models
 
-Ứng dụng Android/iOS có thể cần lưu credential qua lần khởi động lại hoặc dùng offline. So với browser, hệ điều hành cung cấp các **credential storage APIs** được thiết kế cho bí mật ứng dụng:
+Android/iOS apps often need credentials across restarts or offline periods. Unlike browsers, operating systems offer **credential storage APIs** tailored for app secrets:
 
-| Nền tảng | Nơi lưu phù hợp | Cần cân nhắc |
+| Platform | Suitable Storage | Considerations |
 | --- | --- | --- |
-| **iOS/iPadOS** | **Keychain**, chọn accessibility class và access group phù hợp | Trạng thái khóa thiết bị, backup/migration, quyền app group, sinh trắc/biometric gating theo yêu cầu |
-| **Android** | Mã hóa dữ liệu credential bằng key quản lý trong **Android Keystore**; ưu tiên hardware-backed khi có | Device integrity, backup, phiên bản OS, key invalidation, mã hóa và quyền ứng dụng |
-| **Desktop/native** | OS credential manager/Keychain/Secret Service hoặc giải pháp tương đương | Multi-user OS, disk encryption, backup, privilege và process compromise |
+| **iOS/iPadOS** | **Keychain**, picking suitable accessibility class and access groups | Device lock state, backup/migration, app group permissions, optional biometric gating |
+| **Android** | Encrypt credentials with keys managed in **Android Keystore**; prefer hardware-backed when available | Device integrity, backups, OS versions, key invalidation, encryption, app permissions |
+| **Desktop/native** | OS credential manager/Keychain/Secret Service or equivalent | Multi-user OS, disk encryption, backups, privileges, process compromise |
 
-**Keystore thường là nơi quản lý khóa**, không đồng nghĩa một API thống nhất lưu thẳng plaintext refresh token. Ứng dụng Android có thể dùng một khóa AES được Keystore bảo vệ để mã hóa dữ liệu token trong app-private storage, với định dạng/thư viện được hỗ trợ phù hợp. Không tự viết cryptography hoặc hardcode encryption key trong APK.
+**Keystore is generally a key-management facility**, not a uniform API dumping plaintext refresh tokens directly. Android apps typically use a Keystore-protected AES key to encrypt token blobs in app-private storage via supported formats/libraries. Never roll your own cryptography or hardcode encryption keys in APKs.
 
-### 10.1. Phân biệt access token và refresh token
+### 10.1. Separating Access Tokens and Refresh Tokens
 
-Với native client:
+For native clients:
 
-- **Access token:** thường ngắn hạn; nếu có thể, giữ trong memory của ứng dụng, không đưa vào log và không sao chép ra component khác không cần thiết.
-- **Refresh token:** nếu AS cấp và ứng dụng cần duy trì phiên, lưu ở OS credential store/credential encryption thích hợp, có chính sách device lock/backup và token rotation.
-- **ID token:** chỉ giữ claims cần cho UI/phiên, không sao chép toàn bộ token vào nhiều cache không cần.
+- **Access tokens:** usually short-lived; keep in app memory when feasible, never log, and avoid copying to unneeded components.
+- **Refresh tokens:** if issued by AS and needed to persist sessions, store in OS credential storage/encryption with device-lock/backup policies and token rotation.
+- **ID tokens:** extract only needed UI/session claims; avoid replicating full tokens across unnecessary caches.
 
-Native client là **public OAuth client**; dùng **Authorization Code + PKCE** với system browser và redirect URI phù hợp. Không nhúng shared client secret vào app binary rồi coi đó là bí mật.
+Native clients are **public OAuth clients**; use **Authorization Code + PKCE** with the system browser and validated redirect URIs. Never embed shared client secrets inside app binaries as trusted secrets.
 
-### 10.2. Mất thiết bị, root/jailbreak và malware
+### 10.2. Lost Devices, Root/Jailbreak, and Malware
 
-Keychain/Keystore làm việc trích xuất bí mật từ disk khó hơn theo khả năng của nền tảng, nhưng không phải lá chắn tuyệt đối trước:
+Keychain/Keystore raise the bar against disk extraction per platform guarantees, yet are not absolute shields against:
 
-- Thiết bị đã bị root/jailbreak hoặc malware có quyền phù hợp.
-- Runtime hooking/instrumentation hay code execution trong process app.
-- User cho người khác mở khóa thiết bị.
-- Backup được cấu hình làm di chuyển credential ngoài dự kiến.
-- Credential bị rò qua log hoặc crash reporter dù storage đã mã hóa.
+- Rooted/jailbroken devices or privileged malware.
+- Runtime hooking/instrumentation or code injection in the app process.
+- Users letting others unlock their device.
+- Backups configured to migrate credentials unexpectedly.
+- Leaks via logs or crash reporters despite encrypted storage.
 
-Đối với dữ liệu đặc biệt nhạy cảm, có thể yêu cầu **user presence/biometric gating** để truy cập khóa theo khả năng OS, nhưng sinh trắc cục bộ **không đồng nghĩa OIDC `auth_time` mới hoặc MFA tại authorization server**.
+For highly sensitive data, **user presence/biometric gating** can guard key access per OS support, yet local biometrics **do not equal a fresh OIDC `auth_time` or authorization-server MFA**.
 
-### 10.3. Logout và xóa token trên mobile
+### 10.3. Logout and Token Deletion on Mobile
 
-Xóa refresh token khỏi Keychain/Keystore-app storage **không tự thu hồi grant tại AS**. Logout cần kết hợp local deletion, revoke qua AS khi khả thi, kết thúc phiên và xử lý access token đang còn hạn theo policy. Nếu refresh token rotation đã xảy ra, phải lưu **giá trị mới thay giá trị cũ một cách nguyên tử**, tránh crash khiến app thử dùng token cũ.
+Removing refresh tokens from Keychain/Keystore-backed storage **does not revoke grants at the AS**. Logout must combine local deletion, AS revocation where supported, ending local sessions, and handling unexpired access tokens per policy. After refresh token rotation, replace **the old value atomically with the new value** so crashes never revert to stale tokens.
 
-## 11. Backend confidential client: lưu trữ ở DB, vault và KMS
+## 11. Confidential Backend Clients: DB, Vault, and KMS Storage
 
-Backend web có thể giữ OAuth tokens cho hàng nghìn phiên/grants. Lựa chọn server storage nên giới hạn **blast radius** khi một tài khoản DB, instance hoặc secret bị lộ.
+Web backends can hold OAuth tokens for thousands of sessions/grants. Server storage choices should limit **blast radius** if one DB account, instance, or secret leaks.
 
-### 11.1. Tách encrypted token store và encryption key
+### 11.1. Separating Encrypted Token Stores from Encryption Keys
 
-Thiết kế tham khảo:
+Reference architecture:
 
 ```mermaid
 flowchart TD
-    BFF[BFF service identity] -->|Đọc bản ghi theo grant/session| DB[(Encrypted credential records)]
-    BFF -->|Xin unwrap/decrypt với quyền cụ thể| KMS[KMS / HSM]
-    KMS -->|Key material/crypto operation theo policy| BFF
+    BFF[BFF service identity] -->|Read record by grant/session| DB[(Encrypted credential records)]
+    BFF -->|Request unwrap/decrypt with specific permissions| KMS[KMS / HSM]
+    KMS -->|Key material/crypto op per policy| BFF
     BFF -->|Refresh token + client authentication| AS[Authorization server]
-    AUDIT[Audit / monitoring] -->|Chỉ metadata, không token plaintext| LOG[(Protected logs)]
+    AUDIT[Audit / monitoring] -->|Metadata only, no plaintext tokens| LOG[(Protected logs)]
     BFF -.-> AUDIT
     KMS -.-> AUDIT
 ```
 
-Một bản ghi có thể chứa:
+A record may contain:
 
 ```text
 session_or_grant_id
@@ -490,40 +490,40 @@ last_used_at
 revoked_at
 ```
 
-Đây là **schema khái niệm**: không nên đưa token thô hoặc encryption keys vào bản ghi “để dễ debug”. Khi dùng envelope encryption, data encryption key (DEK) được bảo vệ dưới key quản lý bởi KMS; quyền sử dụng KMS phải được tách và audit khỏi quyền đọc DB nếu threat model yêu cầu. **Mã hóa at rest chỉ hữu ích khi attacker không đồng thời có đủ quyền giải mã**.
+This is a **conceptual schema**: never include raw tokens or encryption keys "for debugging." Under envelope encryption, DEKs are wrapped by KMS-managed keys; KMS usage rights should be isolated from and audited separately from DB read access if required by the threat model. **Encryption at rest helps only if an attacker does not simultaneously possess decryption rights.**
 
-### 11.2. Giới hạn quyền và truy cập cross-tenant
+### 11.2. Scoping Access and Preventing Cross-Tenant Leaks
 
-Những điểm cần bảo vệ:
+Protect:
 
-1. Service chỉ được đọc token thuộc phiên/grant mà mình đang phục vụ; không lookup theo `userId` do client tự gửi mà không kiểm tra session binding.
-2. Tách production/staging credentials, DB principals và KMS keys.
-3. Hạn chế admin/debug export, backup restore và việc truy cập credential hàng loạt.
-4. Áp dụng RBAC/ABAC, short-lived workload identity, network segmentation và audit KMS decrypt.
-5. Dùng secret manager/vault cho client authentication credentials; không hardcode secret trong repository, image, CI logs hoặc application.properties công khai.
-6. Xây dựng phương án rotation keys, re-encryption, grant revocation và incident response khi KMS key hoặc workload identity bị lộ.
+1. Services may read only tokens belonging to the session/grant they currently serve; never look up by client-supplied `userId` without session binding.
+2. Isolate production/staging credentials, DB principals, and KMS keys.
+3. Restrict admin/debug exports, backup restores, and bulk credential reads.
+4. Enforce RBAC/ABAC, short-lived workload identities, network segmentation, and KMS decrypt auditing.
+5. Use secret managers/vaults for client authentication credentials; never hardcode secrets in repos, images, CI logs, or public `application.properties`.
+6. Maintain plans for key rotation, re-encryption, grant revocation, and incident response if a KMS key or workload identity leaks.
 
-### 11.3. AS lưu refresh token khác client lưu refresh token
+### 11.3. AS Refresh Token Storage Differs from Client Storage
 
-Phân biệt hai phía:
+Distinguish both sides:
 
-- **Authorization server phát hành opaque refresh token** có thể lưu **digest/HMAC của chuỗi ngẫu nhiên entropy cao** để kiểm tra mà không cần giữ plaintext.
-- **Confidential client phải trình refresh token trong lần redeem kế tiếp**, nên cần lưu token theo cách **có thể khôi phục an toàn** (ví dụ encrypted at rest và decrypt lúc dùng).
-- **Mật khẩu người dùng** cần password hashing chuyên dụng như Argon2id/bcrypt, khác bài toán hash một token ngẫu nhiên entropy cao.
+- **Authorization servers issuing opaque refresh tokens** can store **digests/HMACs of high-entropy random strings** to validate presentations without retaining plaintext.
+- **Confidential clients must present the actual refresh token on the next redeem**, requiring storage that supports **safe recovery** (e.g., encrypted at rest and decrypted on use).
+- **User passwords** require dedicated password hashing like Argon2id/bcrypt, distinct from hashing high-entropy random tokens.
 
-Không áp đặt “mọi refresh token ở mọi phía phải hash” vì sẽ làm client không thể sử dụng token nếu chỉ giữ digest không đảo ngược.
+Never dictate "every party must hash refresh tokens," as holding only an irreversible digest prevents the client from redeeming the token.
 
-## 12. Service-to-service: có cần lưu refresh token?
+## 12. Service-to-Service: Do You Even Need Refresh Tokens?
 
-Một backend service dùng OAuth **Client Credentials** thường có thể xin access token mới bằng chính danh tính workload và client authentication. RFC 6749 nêu rằng refresh token **thường không được cấp** cho Client Credentials flow. Vì vậy, nhiều hệ thống S2S **không nên tạo thêm kho refresh token** nếu không cần.
+A backend service using OAuth **Client Credentials** can normally mint fresh access tokens using its own workload identity and client authentication. RFC 6749 specifies that refresh tokens **should not be issued** in the Client Credentials flow. Hence many S2S systems **should avoid creating a refresh token store altogether** when unnecessary.
 
-Thay vào đó:
+Instead:
 
-1. Xác thực workload với AS qua private-key JWT, mTLS, federation/workload identity hoặc credential phù hợp.
-2. Xin access token **chỉ cho API/resource đích và scope cần thiết**.
-3. Cache access token ngắn hạn theo **issuer, client/workload, audience/resource, scope và thời hạn**.
-4. Làm mới gần `exp` theo policy, giới hạn retry khi AS unavailable.
-5. Không gửi token của API A sang API B; dùng token riêng/token exchange được AS cho phép.
+1. Authenticate the workload to the AS using private-key JWTs, mTLS, federation/workload identity, or appropriate credentials.
+2. Request access tokens **scoped strictly to the target API/resource and required scopes**.
+3. Cache short-lived access tokens keyed by **issuer, client/workload, audience/resource, scope, and expiration**.
+4. Renew near `exp` per policy with bounded retries when the AS is unavailable.
+5. Never forward API A's token to API B; acquire separate tokens or use AS-sanctioned token exchange.
 
 ```text
 cacheKey = (issuer, workloadClientId, targetAudience, grantedScopes)
@@ -538,278 +538,278 @@ if token absent or nearExpiry:
 return token
 ```
 
-**Không dùng cache key chỉ theo `client_id`** nếu một service gọi nhiều APIs, vì có thể vô tình gửi access token đúng chữ ký nhưng **sai audience**. Cache phải được bảo vệ trong process/shared cache; token không nên xuất hiện nguyên dạng trong metric tags, logs hoặc tracing.
+**Never key caches solely by `client_id`** when a service calls multiple APIs, or you risk sending a validly signed access token with the **wrong audience**. Protect caches inside process/shared memory, and keep raw tokens out of metric tags, logs, and tracing.
 
-### 12.1. Environment variables, config files và container secrets
+### 12.1. Environment Variables, Config Files, and Container Secrets
 
-Environment variables có thể thuận tiện để inject credential nhưng vẫn có thể bị lộ qua process inspection, crash dumps, debug endpoints hoặc công cụ vận hành có quyền. Config file có thể bị đóng gói trong image, backup hoặc artifact. Nếu dùng những kênh này, phải đánh giá quyền runtime, secret rotation, logging và lifecycle.
+Environment variables simplify credential injection yet remain exposed via process inspection, crash dumps, debug endpoints, or privileged ops tools. Config files can leak inside container images, backups, or artifacts. When using these channels, assess runtime permissions, secret rotation, logging, and lifecycle.
 
-**Ưu tiên workload identity và secret delivery có quyền hạn cụ thể** khi khả thi, thay vì một client secret dùng lâu dài nằm trong container image. Đừng kết luận “đặt vào env là đã mã hóa”; env chỉ là kênh truyền giá trị tới process.
+**Prefer workload identity and tightly scoped secret delivery** where available rather than long-lived client secrets baked into container images. Never assume "putting it in an env var encrypts it"; environment variables are merely a delivery mechanism into the process.
 
-## 13. CLI và desktop: bảo vệ khỏi history, filesystem và đồng bộ đám mây
+## 13. CLI and Desktop: Protecting Against History, Filesystem, and Cloud Sync
 
-Ứng dụng CLI/desktop khác browser ở chỗ token có thể xuất hiện trong lệnh, cấu hình hoặc hệ thống file người dùng.
+CLI/desktop apps differ from browsers because tokens can surface in shell commands, config files, or user filesystems.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Token xuất hiện trong shell history: `mycli --access-token SECRET`.
-- Token nằm trong file `~/.mycli/config.json` có quyền đọc quá rộng.
-- File đồng bộ lên cloud drive hoặc backup không được bảo vệ.
-- Debug mode, crash reports hoặc log HTTP ghi nguyên `Authorization`.
-- Shared workstation: nhiều OS users hoặc malware có thể đọc file và process.
+- Tokens recorded in shell history: `mycli --access-token SECRET`.
+- Tokens stored in `~/.mycli/config.json` with overly permissive read permissions.
+- Files synced to cloud drives or unprotected backups.
+- Debug mode, crash reports, or HTTP logs printing raw `Authorization` headers.
+- Shared workstations where other OS users or malware read local files and process memory.
 
-Lựa chọn nên xét:
+Options to consider:
 
-- **OS credential store** cho refresh token/long-lived credentials nếu nền tảng hỗ trợ.
-- **Memory** cho access token ngắn hạn.
-- File cấu hình chứa **token reference/metadata**, tránh plaintext secret.
-- File permission phù hợp, disk encryption, khóa màn hình và chính sách backup.
-- Thu hồi/grant reset khi user logout, thay OS account hoặc mất thiết bị.
+- **OS credential stores** for refresh tokens/long-lived credentials when supported.
+- **Memory** for short-lived access tokens.
+- Config files holding **token references/metadata**, avoiding plaintext secrets.
+- Strict file permissions, disk encryption, screen locks, and backup exclusions.
+- Revocation/grant reset on user logout, OS account switch, or device loss.
 
-CLI vẫn phải dùng đúng OAuth flow dành cho public/native client, chẳng hạn Authorization Code + PKCE khi phù hợp hoặc Device Authorization Grant theo tính năng AS; không dùng OAuth password grant chỉ để tránh phải lưu đúng credential.
+CLIs must still use proper public/native OAuth flows such as Authorization Code + PKCE or Device Authorization Grant as supported by the AS; never fall back to the OAuth password grant simply to avoid proper credential storage.
 
-## 14. Vòng đời: storage phải tương thích expiry, refresh và revocation
+## 14. Lifecycle: Storage Must Align with Expiration, Refresh, and Revocation
 
-Lưu token an toàn mà **không có chiến lược kết thúc quyền** vẫn nguy hiểm. Hãy quản lý:
+Storing tokens safely **without an exit strategy to end privileges** remains dangerous. Manage:
 
-- **Access token TTL**: ngắn vừa đủ với trải nghiệm/API; JWT offline có thể còn hiệu lực đến `exp` dù logout nếu không có revocation-aware verification.
-- **Refresh token absolute/idle lifetime**: giới hạn thời gian tối đa và không hoạt động; không mặc định cứ refresh thì được kéo dài vô hạn.
-- **Refresh rotation**: khi AS phát refresh token mới, client thay thế token cũ; AS có state để phát hiện reuse nếu áp dụng.
-- **Grant/session revocation**: user logout, đổi mật khẩu, mất quyền, thiết bị thất lạc, client compromise và “logout everywhere” cần quy trình xử lý.
-- **Deletion at rest**: xóa khỏi credential store, cache, backups theo retention policy; nhận diện bản sao ở telemetry.
-- **Sender constraint**: nếu dùng DPoP/mTLS phải quản lý cả khóa/chứng chỉ, rotation và proof verification.
+- **Access token TTL:** short enough for UX/API tolerances; offline JWTs can stay valid until `exp` on logout without revocation-aware checks.
+- **Refresh token absolute/idle lifetime:** enforce maximum and inactivity bounds; never let rotating refreshes extend sessions forever by default.
+- **Refresh rotation:** when the AS issues a new refresh token, the client replaces the old one; the AS maintains state to detect reuse where enforced.
+- **Grant/session revocation:** handle user logout, password resets, lost permissions, lost devices, client compromises, and "logout everywhere."
+- **Deletion at rest:** purge from credential stores, caches, and backups per retention policies; locate copies in telemetry.
+- **Sender constraints:** with DPoP/mTLS, manage keys/certificates, rotation, and proof verification as well.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: AS cấp token theo grant
-    Issued --> Stored: Client lưu ở nơi đã chọn
-    Stored --> Used: Trình access token đúng API
-    Used --> Stored: Token còn hiệu lực
-    Stored --> Refreshing: Access token gần/hết hạn
-    Refreshing --> Stored: AT mới + RT mới nếu rotation
-    Refreshing --> Reauth: invalid_grant / hết phiên
-    Stored --> Revoked: Logout, reuse, compromise hoặc policy
-    Used --> Revoked: Token/grant bị thu hồi
-    Stored --> Expired: Hết absolute/idle lifetime
-    Revoked --> Cleanup: Xóa credential và cache
+    [*] --> Issued: AS issues token under grant
+    Issued --> Stored: Client saves in chosen store
+    Stored --> Used: Present access token to matching API
+    Used --> Stored: Token still valid
+    Stored --> Refreshing: Access token near/at expiry
+    Refreshing --> Stored: New AT + new RT if rotated
+    Refreshing --> Reauth: invalid_grant / session ended
+    Stored --> Revoked: Logout, reuse, compromise, or policy
+    Used --> Revoked: Token/grant revoked
+    Stored --> Expired: Absolute/idle lifetime ended
+    Revoked --> Cleanup: Wipe credentials and caches
     Expired --> Cleanup
     Reauth --> Cleanup
     Cleanup --> [*]
 ```
 
-### 14.1. Refresh token rotation và race condition
+### 14.1. Refresh Token Rotation and Race Conditions
 
-Với BFF đa instance, hai request có thể cùng thấy access token gần hết hạn rồi cùng trình **refresh token cũ**. Nếu AS rotation và reuse detection, request thứ hai có thể bị xem là replay và cả grant bị thu hồi.
+In multi-instance BFFs, two requests can notice an expiring access token and present the **same old refresh token**. When the AS enforces rotation and reuse detection, the second request can look like replay and revoke the whole grant.
 
-Thiết kế cần:
+Design requirements:
 
-1. **Single-flight refresh** theo session/grant hoặc distributed coordination.
-2. Token store cập nhật **atomically** access/refresh tokens cùng generation/version.
-3. Khi response refresh bị mất sau khi AS đã consume token cũ, không retry vô hạn cùng token; có recovery/re-authorization policy.
-4. Không giữ cả RT cũ và RT mới vô hạn “để dự phòng”.
+1. **Single-flight refresh** per session/grant or distributed coordination.
+2. Token store updates access/refresh tokens plus generation/version **atomically**.
+3. If the refresh response is lost after AS consumption, never infinitely retry the old token; follow recovery/re-authorization policy.
+4. Never keep both old and new RTs indefinitely "as a fallback."
 
-Đây là **vấn đề vòng đời và trạng thái**, không thể giải chỉ bằng đổi từ database sang Redis hay từ cookie sang memory.
+This is a **lifecycle and state-management problem**, never solved merely by moving from a database to Redis or cookies to memory.
 
-## 15. Token theft, replay và sender-constrained tokens
+## 15. Token Theft, Replay, and Sender-Constrained Tokens
 
-Một bearer token bị lấy cắp có thể được dùng lại tại API **đúng audience và scope** trước khi hết hạn. Lưu trong storage tốt giúp giảm xác suất trộm; không loại bỏ hậu quả nếu attacker đã có token.
+A stolen bearer token can be replayed against APIs with **matching audience and scope** until expiration. Good storage lowers theft probability without eliminating impact once an attacker holds the token.
 
-Các lớp hạn chế tác động:
+Impact-limiting layers:
 
-| Kiểm soát | Bảo vệ điều gì? | Không thay thế được |
-| --- | --- | --- |
-| **HTTPS/TLS** | Hạn chế nghe lén trên kênh truyền | XSS, malware, log leak |
-| **Không ghi log/URL token** | Giảm nguồn sao chép bí mật | Trộm từ runtime/server |
-| **Scope tối thiểu** | Giảm thao tác attacker làm được | Xác minh token và quyền object |
-| **Audience hạn chế** | Giảm API có thể chấp nhận token | Bảo vệ token tại API đích |
-| **TTL ngắn** | Rút ngắn cửa sổ sử dụng token bị lộ | Thu hồi tức thì khi cần |
-| **Refresh rotation/reuse detection** | Hạn chế và phát hiện dùng lại refresh token | Ngăn attacker chiếm cả runtime |
-| **Introspection/denylist** | Hỗ trợ chặn token bị thu hồi | Đánh giá owner/tenant |
-| **DPoP/mTLS sender constraint** | Ràng buộc sử dụng access token với khóa/chứng chỉ phù hợp | Chống hoàn toàn XSS/RCE hoặc loại bỏ `aud`/`scope` checks |
+| Control | What It Protects | Does Not Replace |
+|---|---|---|
+| **HTTPS/TLS** | Limits eavesdropping on the wire | XSS, malware, log leaks |
+| **No logging/URL tokens** | Eliminates accidental secret copies | Runtime/server theft |
+| **Minimal scopes** | Bounds actions attacker can perform | Token validation and object checks |
+| **Restricted audience** | Limits which APIs accept the token | Token protection at target API |
+| **Short TTL** | Shrinks usable window for leaked tokens | Immediate revocation when needed |
+| **Refresh rotation/reuse detection** | Curbs and detects refresh token reuse | Stopping full runtime compromise |
+| **Introspection/denylist** | Helps block revoked tokens | Owner/tenant authorization |
+| **DPoP/mTLS sender constraint** | Binds access token usage to matching key/cert | Stopping XSS/RCE completely or omitting `aud`/`scope` checks |
 
-### 15.1. DPoP và việc lưu private key
+### 15.1. DPoP and Storing the Private Key
 
-Với DPoP (RFC 9449), client ký proof cho request; resource server kiểm tra proof/claim ràng buộc khóa, method, URI, thời gian, access-token hash và chống replay theo profile. Cần bảo vệ **private key DPoP** bằng cơ chế thích hợp (ví dụ key material không dễ xuất trên thiết bị khi nền tảng hỗ trợ).
+With DPoP (RFC 9449), clients sign per-request proofs; resource servers validate the bound key proof, HTTP method, URI, timestamp, access-token hash, and replay protections per profile. Protect the **DPoP private key** appropriately (e.g., non-exportable hardware/OS/WebCrypto keys where supported).
 
-Nếu attacker chỉ lấy được **chuỗi access token** mà không có khóa, họ khó dùng bản sao off-device hơn. Nhưng nếu XSS chiếm môi trường client và có thể khiến code hợp lệ tạo proof, attacker có thể lạm dụng quyền **ngay trong phiên**. **Sender constraint không chữa XSS**, và API vẫn phải kiểm issuer, audience, scope, thời hạn và quyền đối tượng.
+If an attacker steals only the **access token string** without the key, off-device replay is blocked. Yet if XSS controls the client runtime and induces legitimate code to generate proofs, the attacker can still abuse privileges **within the active session**. **Sender constraints do not cure XSS**, and APIs must still validate issuer, audience, scope, expiration, and object permissions.
 
-Với mTLS-bound access token, resource server kiểm certificate binding; lưu khóa/chứng chỉ workload trong KMS/HSM hoặc hệ thống bảo vệ khóa phù hợp. Không suy ra mọi `Authorization: Bearer` đều là bearer thuần nếu token được ràng buộc chứng chỉ: cần biết token profile.
+With mTLS-bound access tokens, resource servers check certificate bindings; keep workload keys/certificates inside KMS/HSM or dedicated key protection systems. Never assume every `Authorization: Bearer` header is plain bearer if certificate-bound profiles apply: know your token profile.
 
-## 16. Case study 1: SPA báo cáo nội bộ
+## 16. Case Study 1: Internal Reporting SPA
 
-**Bối cảnh:** SPA hiển thị biểu đồ bán hàng; access token `aud=reports-api`, `scope=reports.read`, thời hạn ngắn. Người dùng muốn ứng dụng không mất phiên khi refresh trang. Đội đề nghị lưu access/refresh token trong `localStorage`.
-
-**Threat model:**
-
-- Ứng dụng có dependency JS và plugin dashboard, nên XSS/supply-chain script là nguy cơ có thực.
-- Token chỉ đọc báo cáo nhưng dữ liệu có thể nhạy cảm giữa các tenant.
-- Một bản sao refresh token có thể gia hạn quyền lâu hơn access token.
-- Đội có thể vận hành BFF riêng và chấp nhận thêm chi phí backend.
-
-**Lựa chọn có cơ sở:** ưu tiên **BFF** để giữ OAuth token phía server và browser chỉ có session cookie `HttpOnly`. Có thể duy trì phiên qua reload mà không lưu refresh token trong Web Storage. BFF bảo vệ CSRF, session, token store; API kiểm audience/scope và tenant.
-
-**Rủi ro còn lại:** XSS vẫn có thể gọi các API của BFF trong phiên; BFF compromise có thể ảnh hưởng nhiều token. Cần hardening frontend và backend, rate limit, audit và hạn chế quyền.
-
-**Nếu không thể dùng BFF:** memory token + Authorization Code/PKCE, XSS mitigation, TTL ngắn và chính sách refresh token public client theo AS có thể là phương án có thể chấp nhận sau đánh giá. Không được tuyên bố localStorage “an toàn vì access token là JWT ký”.
-
-## 17. Case study 2: Hệ thống hoàn tiền giá trị cao
-
-**Bối cảnh:** Portal tài chính có thao tác `payments.refund`; nếu token bị lộ, attacker có thể khởi tạo giao dịch có hậu quả nghiêm trọng.
+**Context:** An SPA renders sales charts; access token `aud=reports-api`, `scope=reports.read`, short TTL. Users want sessions to survive page reloads. The team proposes storing access/refresh tokens in `localStorage`.
 
 **Threat model:**
 
-- Giá trị của scope cao, cần kiểm quyền theo đối tượng/số tiền.
-- Browser có nguy cơ XSS, máy nhân viên có thể bị malware.
-- Session kéo dài không nên tự duy trì khả năng hoàn tiền mà không có re-authentication.
+- The app uses JS dependencies and dashboard plugins, making XSS/supply-chain scripts a realistic risk.
+- Tokens only read reports, yet data sensitivity varies across tenants.
+- A copied refresh token can extend access far longer than an access token.
+- The team can operate a dedicated BFF and accept moderate backend overhead.
 
-**Lựa chọn đề xuất:**
+**Justified choice:** prefer a **BFF** keeping OAuth tokens server-side while the browser holds an `HttpOnly` session cookie. Sessions survive reloads without placing refresh tokens in Web Storage. The BFF defends CSRF, sessions, and the token store; APIs verify audience, scope, and tenant.
 
-1. BFF/confidential client giữ OAuth token trong server-side encrypted store có KMS/RBAC.
-2. Session cookie `Secure`/`HttpOnly`/`SameSite` theo luồng; các mutation cần CSRF protection.
-3. Access token dành riêng Billing API, scope tối thiểu, TTL ngắn; cân nhắc token đặc thù cho tác vụ nhạy cảm và step-up authentication.
-4. API kiểm user, owner/tenant, hạn mức, idempotency, trạng thái đơn và quyền hiện hành; không chỉ kiểm `scope=payments.refund`.
-5. Policy thu hồi nhanh, giám sát bất thường, rotation/expiry, sender-constrained token theo threat model.
+**Residual risks:** XSS can still invoke BFF APIs during the active session; BFF compromise affects many tokens. Apply frontend and backend hardening, rate limits, auditing, and minimal permissions.
 
-**Rủi ro còn lại:** Một BFF bị chiếm quyền hoặc admin session đang bị điều khiển vẫn nguy hiểm. Cần phê duyệt nghiệp vụ/transaction authorization nếu rủi ro đòi hỏi, thay vì tin rằng “token ở KMS thì không thể bị lạm dụng”.
+**If a BFF is impossible:** in-memory tokens + Authorization Code/PKCE, strong XSS mitigations, short TTLs, and AS-compliant public-client refresh policies can be acceptable after evaluation. Never claim `localStorage` is "safe because the access token is a signed JWT."
 
-## 18. Case study 3: Mobile offline và thiết bị thất lạc
+## 17. Case Study 2: High-Value Refund System
 
-**Bối cảnh:** Ứng dụng bán hàng trên mobile cần truy cập API sau nhiều lần mở app, kể cả khi người dùng không mở lại luồng OAuth ngay.
+**Context:** A financial portal exposes `payments.refund`; leaked tokens could let attackers trigger high-impact payouts.
 
-**Threat model:** mất điện thoại, app data backup, thiết bị root/jailbreak, crash reports, user dùng chung thiết bị và refresh token tồn tại dài hạn.
+**Threat model:**
 
-**Lựa chọn:** access token trong memory; refresh token nếu được AS cấp thì lưu bằng **Keychain (iOS)** hoặc dữ liệu mã hóa với key được bảo vệ bởi **Android Keystore** theo khả năng OS. Dùng Authorization Code + PKCE, rotation/sender constraint cho public client theo security BCP, expiry/idle timeout và revoke khi logout/mất thiết bị.
+- High-value scope requiring strict object/amount authorization.
+- Browser XSS risk and potential malware on employee workstations.
+- Prolonged sessions must not retain refund capability indefinitely without re-authentication.
 
-**Rủi ro còn lại:** attacker kiểm soát process/runtime hoặc thiết bị đã mở khóa vẫn có thể sử dụng phiên. Local biometric gating chỉ là một kiểm soát của thiết bị, không tự tạo sự kiện MFA tại OP.
+**Recommended design:**
 
-## 19. Case study 4: Job service-to-service
+1. BFF/confidential client holds OAuth tokens in a server-side encrypted store with KMS/RBAC.
+2. `Secure`/`HttpOnly`/`SameSite` session cookies matching flows; CSRF defense on all mutations.
+3. Access tokens dedicated solely to Billing API, minimal scope, short TTL; consider operation-specific tokens and step-up authentication.
+4. API enforces user, owner/tenant, limits, idempotency, order state, and live permissions—never just `scope=payments.refund`.
+5. Fast revocation policy, anomaly monitoring, rotation/expiry, and sender-constrained tokens per threat model.
 
-**Bối cảnh:** `inventory-sync` chạy định kỳ và cần gọi Pricing API với `prices.read`.
+**Residual risks:** a compromised BFF or hijacked active admin session remains dangerous. Add business/transaction approvals where risk demands rather than assuming "tokens in KMS cannot be abused."
 
-**Threat model:** CI/CD log lộ credential, Kubernetes secret quá rộng quyền, process dump, shared cache giữa các API và khả năng attacker gọi Pricing API nếu lấy token.
+## 18. Case Study 3: Offline-Capable Mobile App and Lost Devices
 
-**Lựa chọn:** dùng **Client Credentials** với workload identity/private key/mTLS phù hợp; AS cấp access token ngắn hạn cho `aud=pricing-api`, `scope=prices.read`. Cache access token trong memory có key theo issuer/client/audience/scope; thường **không cần refresh token**. Secrets ở credential manager, không trong image/`env` được ghi log.
+**Context:** A mobile sales app needs API access across launches even when users do not re-run OAuth login every time.
 
-**Rủi ro còn lại:** nếu service account/workload bị chiếm, attacker có thể xin token mới trong quyền đã cấp; cần least privilege, giới hạn egress và phát hiện anomaly.
+**Threat model:** lost phones, app data backups, rooted/jailbroken devices, crash reports, shared devices, and long-lived refresh tokens.
 
-## 20. Bảng quyết định và mức rủi ro còn lại
+**Choice:** access tokens in memory; refresh tokens (if issued by AS) stored in **Keychain (iOS)** or encrypted with keys protected by **Android Keystore** per OS features. Use Authorization Code + PKCE, rotation/sender constraints for public clients per Security BCP, expiry/idle timeouts, and revocation on logout/device loss.
 
-Một quyết định nên được ghi lại bằng bảng có **lý do và điều kiện tiên quyết**, không chấm “cookie 10/10 an toàn”.
+**Residual risks:** attackers controlling the process/runtime or unlocked devices can still use the active session. Local biometric gating is a device control and does not independently create an OP MFA event.
 
-| Kiến trúc / mục tiêu | Storage ứng viên | Đối thủ ưu tiên | Kiểm soát bắt buộc | Rủi ro còn lại cần chấp nhận |
+## 19. Case Study 4: Service-to-Service Batch Job
+
+**Context:** `inventory-sync` runs periodically and calls Pricing API with `prices.read`.
+
+**Threat model:** CI/CD log credential leaks, overly broad Kubernetes secrets, process dumps, cross-API shared caches, and attackers calling Pricing API with stolen tokens.
+
+**Choice:** **Client Credentials** via workload identity/private keys/mTLS; AS mints short-lived access tokens for `aud=pricing-api`, `scope=prices.read`. Cache access tokens in memory keyed by issuer/client/audience/scope; usually **no refresh token is needed**. Keep secrets in credential managers, never in images or logged `env` dumps.
+
+**Residual risks:** if the service account/workload is compromised, attackers can request new tokens within granted privileges; apply least privilege, egress restrictions, and anomaly detection.
+
+## 20. Decision Matrix and Residual Risk Assessment
+
+Record decisions with **rationales and prerequisites** rather than arbitrary scores like "cookies 10/10 secure."
+
+| Architecture / Goal | Candidate Storage | Primary Adversaries | Mandatory Controls | Residual Risks to Accept |
 | --- | --- | --- | --- | --- |
-| SPA thuần, UX qua reload | Memory hoặc storage browser theo đánh giá | XSS/third-party JS | PKCE, CSP/XSS defense, TTL, scope và refresh policy | XSS có thể lạm dụng token; memory không bền |
-| Web có BFF, cần long-lived session | OAuth tokens phía server; cookie phiên `HttpOnly` | XSS, CSRF, BFF compromise | Session/CSRF controls, KMS/RBAC, token rotation, API authz | XSS session riding; backend tập trung bí mật |
-| Native mobile | Access token memory; refresh trong OS credential store | Mất máy, malware, backup | Keychain/Keystore, device policy, revoke, rotation | Runtime compromise, user unlocked device |
-| CLI/desktop | OS credential store; access token memory | Filesystem/history/backup | OS permissions, redact logs, login/revoke | Máy user bị chiếm quyền |
-| S2S Client Credentials | Access token cache ngắn hạn; workload secret manager | Service account/CI compromise | Workload auth, audience/scope, egress, logging | Chiếm workload vẫn xin token mới được |
-| AS quản lý opaque RT | Digest/HMAC và grant state ở server | DB dump, replay | Entropy cao, atomic rotation, client binding | Compromise AS hoặc key/policy |
+| Pure SPA, UX across reloads | Memory or browser storage per risk review | XSS / third-party JS | PKCE, CSP/XSS defense, TTL, scope, refresh policy | XSS can abuse active tokens; memory is volatile |
+| Web with BFF, long-lived sessions | Server-side OAuth tokens; `HttpOnly` session cookie | XSS, CSRF, BFF compromise | Session/CSRF controls, KMS/RBAC, rotation, API authz | XSS session riding; centralized server secrets |
+| Native mobile | Access token in memory; refresh in OS credential store | Device loss, malware, backups | Keychain/Keystore, device policies, revocation, rotation | Runtime compromise, unlocked device |
+| CLI/desktop | OS credential store; access token in memory | Filesystem/history/backups | OS permissions, log redaction, login/revocation | Compromised user workstation |
+| S2S Client Credentials | Short-lived access token cache; workload secret manager | Service account/CI compromise | Workload auth, audience/scope, egress, logging | Compromised workload can mint new tokens |
+| AS managing opaque RTs | Server-side digest/HMAC and grant state | DB dump, replay | High entropy, atomic rotation, client binding | Compromised AS or key/policy |
 
-**Rủi ro không có một con số chung.** Có thể xếp hạng “cao/trung bình/thấp” theo **likelihood × impact** của tổ chức, nhưng phải ghi rõ:
+**Risk cannot be reduced to one universal number.** Organizations may rate "high/medium/low" via **likelihood × impact**, yet must state explicitly:
 
-- Giả định về attacker (chỉ XSS? hay đã có RCE backend?).
-- Hậu quả nếu mất **access** so với **refresh** token.
-- Độ trễ revocation thực tế, không phải kỳ vọng.
-- Ai vận hành các kiểm soát: team ứng dụng, identity, hạ tầng, thiết bị, SOC.
-- Bằng chứng kiểm thử và kế hoạch xem xét lại khi kiến trúc đổi.
+- Adversary assumptions (XSS only, or backend RCE too?).
+- Impact of losing an **access** vs. **refresh** token.
+- Actual revocation latency rather than wishful targets.
+- Control owners across app, identity, infrastructure, device, and SOC teams.
+- Test evidence and triggers for re-review when architecture evolves.
 
-### 20.1. Ví dụ hồ sơ quyết định kiến trúc (ADR)
+### 20.1. Example Architecture Decision Record (ADR)
 
 ```yaml
-decision: BFF giữ OAuth access/refresh tokens ở server
+decision: BFF holds OAuth access/refresh tokens server-side
 application: orders-web
 assets:
-  - refresh token theo user grant
-  - access token scope orders.read
+  - per-user-grant refresh token
+  - access token with scope orders.read
 threats:
-  - XSS có thể đọc browser Web Storage
-  - browser extension có thể truy cập dữ liệu frontend
-  - backend RCE/DB compromise cần kiểm soát riêng
+  - XSS can read browser Web Storage
+  - browser extensions can access frontend data
+  - backend RCE/DB compromise requires dedicated controls
 controls:
-  - cookie session host-only HttpOnly Secure SameSite
-  - CSRF token và Origin/Fetch Metadata policy cho mutation
-  - encrypted token store và KMS authorization
-  - refresh rotation, atomic update và revocation
-  - API xác minh issuer audience scope và tenant
+  - host-only HttpOnly Secure SameSite session cookie
+  - CSRF tokens and Origin/Fetch Metadata policies for mutations
+  - encrypted token store and KMS authorization
+  - refresh rotation, atomic updates, and revocation
+  - API checks issuer, audience, scope, and tenant
 residual_risks:
-  - XSS có thể gửi request qua phiên BFF
-  - RCE BFF có thể sử dụng token trong runtime
+  - XSS can issue requests through BFF session
+  - BFF RCE can use runtime tokens
 review_triggers:
-  - thêm API có quyền write hoặc payments
-  - thay đổi OAuth provider hoặc client classification
-  - thay đổi session duration hoặc token lifetime
+  - adding write or payment APIs
+  - changing OAuth provider or client classification
+  - changing session duration or token lifetimes
 ```
 
-Đây là một **minh họa ADR**, không phải cấu hình triển khai tự động. Các biện pháp ghi trong `controls` phải được triển khai, kiểm thử và có người chịu trách nhiệm thực tế.
+This is an **illustrative ADR**, not an automated deployment config. Controls listed under `controls` must be implemented, tested, and assigned real operational owners.
 
-## 21. Kiểm thử lựa chọn storage như thế nào?
+## 21. How Should You Test Storage Choices?
 
-Kế hoạch kiểm thử phải phản ánh **attacker capabilities** thay vì chỉ test “đăng nhập thành công”.
+Test plans must mirror **adversary capabilities** instead of testing only "login succeeds."
 
-| # | Thử nghiệm | Kỳ vọng |
+| # | Test Case | Expected Result |
 | --- | --- | --- |
-| 1 | Reload tab SPA dùng access token memory | Token không tồn tại lâu hơn thiết kế; reauthorization/renewal đúng policy |
-| 2 | Script có quyền origin thử đọc `localStorage`/IndexedDB | Nhìn thấy rủi ro và không lưu refresh token trái quyết định kiến trúc |
-| 3 | Script gọi `document.cookie` khi session cookie `HttpOnly` | Không đọc được giá trị cookie trực tiếp |
-| 4 | XSS gửi request qua BFF đang có phiên | Hệ thống không tuyên bố HttpOnly ngăn được; API có policy và giới hạn tác động |
-| 5 | Cross-site POST tới BFF mutation endpoint | CSRF/Origin/Fetch Metadata policy từ chối theo kiến trúc |
-| 6 | Cookie bị thêm `Domain` ngoài dự kiến | Cookie prefix/config tests bắt sai phạm vi |
-| 7 | Request cross-origin với `Authorization` | CORS đúng và API vẫn tự validate token |
-| 8 | Access token trong URL/log/trace | Redaction/filtering ngăn lộ token |
-| 9 | Service A dùng token `aud=A` gọi API B | API B từ chối dù token có chữ ký đúng |
-| 10 | JWT ký đúng nhưng scope thiếu hoặc tenant sai | API từ chối object-level authorization |
-| 11 | Opaque introspection `active=false` | API không trả dữ liệu bảo vệ |
-| 12 | AS/introspection unavailable | Fail closed hoặc dùng cache còn hạn theo policy, không tự allow |
-| 13 | Refresh token cũ bị dùng lại sau rotation | AS từ chối; reuse policy/audit đúng |
-| 14 | Hai instance BFF refresh cùng grant | Single-flight và state update nguyên tử |
-| 15 | Client lưu RT mới rồi crash/restart | Trạng thái token vẫn nhất quán theo recovery policy |
-| 16 | User logout/revoke từ thiết bị khác | Session/refresh grant bị xử lý và access token theo TTL/revoke strategy |
-| 17 | Backup DB bị đọc không có KMS permission | Không giải mã được token nếu kiến trúc yêu cầu phân tách |
-| 18 | Service khác đọc token của grant/user khác | RBAC/ABAC và session binding từ chối |
-| 19 | Mobile backup/restore sang thiết bị khác | Credential không di chuyển trái device policy |
-| 20 | Root/jailbreak/runtime instrumentation | Phân tích giới hạn bảo vệ OS storage và response khi rủi ro cao |
-| 21 | DPoP-bound token không có proof hoặc sai key | API từ chối, không downgrade sang bearer thuần |
-| 22 | Token có `exp` lâu hơn policy, issuer/audience sai | Resource server từ chối |
-| 23 | Token/cache tồn tại sau rotation hoặc logout | Cleanup/invalidation thực thi đúng chính sách |
-| 24 | KMS key rotation và backup restore | Token còn sử dụng/được thu hồi đúng, không mở quyền decrypt quá mức |
+| 1 | Reload SPA tab using in-memory access tokens | Token does not persist beyond design; policy-compliant reauth/renewal |
+| 2 | Origin-privileged script tries reading `localStorage`/IndexedDB | Risks surfaced; refresh tokens never stored contrary to ADR |
+| 3 | Script calls `document.cookie` on `HttpOnly` session cookie | Cookie value unreadable directly |
+| 4 | XSS sends requests via active BFF session | System never claims HttpOnly blocks this; API enforces policy and limits blast radius |
+| 5 | Cross-site POST to BFF mutation endpoint | Rejected by CSRF/Origin/Fetch Metadata policies |
+| 6 | Cookie accidentally configured with extra `Domain` | Cookie prefix/config tests catch overly broad scope |
+| 7 | Cross-origin request with `Authorization` | Proper CORS and API still validates token independently |
+| 8 | Access token in URL/logs/traces | Redaction/filtering prevents token exposure |
+| 9 | Service A uses `aud=A` token against API B | API B rejects despite valid signature |
+| 10 | Validly signed JWT lacking scope or wrong tenant | API rejects via object-level authorization |
+| 11 | Opaque introspection returns `active=false` | API denies protected data |
+| 12 | AS/introspection unavailable | Fails closed or uses valid unexpired cache per policy; never auto-allows |
+| 13 | Rotated old refresh token re-presented | AS rejects; proper reuse policy/auditing |
+| 14 | Two BFF instances refresh same grant concurrently | Single-flight and atomic state updates |
+| 15 | Client saves new RT then crashes/restarts | Token state stays consistent per recovery policy |
+| 16 | User logs out/revokes from another device | Session/refresh grant handled and access token bounded by TTL/revoke SLA |
+| 17 | DB backup read without KMS permission | Tokens cannot be decrypted where separation is required |
+| 18 | Another service requests a different grant/user's token | RBAC/ABAC and session binding deny |
+| 19 | Mobile backup/restore to another device | Credentials do not migrate contrary to device policy |
+| 20 | Root/jailbreak/runtime instrumentation | Document OS storage limits and high-risk response |
+| 21 | DPoP-bound token missing proof or wrong key | API rejects; never downgrades to plain bearer |
+| 22 | Token with `exp` exceeding policy, wrong issuer/audience | Resource server rejects |
+| 23 | Stale token/cache lingering after rotation or logout | Cleanup/invalidation executes per policy |
+| 24 | KMS key rotation and backup restore | Tokens stay usable/revoked properly without widening decrypt rights |
 
-Nên kết hợp **unit test** cho token manager/session policy, **integration test** với AS và API, **failure injection** (timeout, lost refresh response, crash, stale cache) và **security review** đối với browser/device/backend attacker. Một kết quả “không tìm thấy token trong localStorage” **chưa đủ kết luận** kiến trúc chống được token theft/replay.
+Combine **unit tests** for token managers/session policies, **integration tests** against AS and APIs, **failure injection** (timeouts, lost refresh responses, crashes, stale caches), and **security reviews** against browser/device/backend threats. Finding "no tokens in localStorage" **is not enough to conclude** your architecture resists token theft and replay.
 
-## 22. Checklist thiết kế token storage theo threat model
+## 22. Threat-Model-Driven Token Storage Checklist
 
-Trước production, hãy trả lời:
+Before production, verify:
 
-1. **Tài sản nào đang lưu?** Access token, refresh token, ID token hay session cookie; scope/audience/TTL và quyền tác động là gì?
-2. **Đối thủ mạnh đến đâu?** Có thể XSS, gửi CSRF, đọc extension/backup, chiếm thiết bị, đọc log, RCE backend hay dùng service credential?
-3. **Ai thực sự cần token thô?** Có thể dùng BFF để browser chỉ giữ session cookie không?
-4. **Persistence có cần thiết không?** Nếu có, trade-off giữa UX và khả năng exfiltration/replay đã được ghi nhận?
-5. **Cookie được cấu hình đúng chưa?** `Secure`, `HttpOnly`, `SameSite`, host-only, prefix, rotation và session expiry?
-6. **Có chống CSRF/XSS độc lập không?** Không coi HttpOnly, SameSite, CORS hay CSP là lời giải cho mọi tình huống?
-7. **Mobile/CLI có dùng OS credential store chưa?** Có xét backup, device lock, root/runtime compromise và logout?
-8. **Backend store có bảo vệ đủ không?** Encryption at rest, KMS, least-privilege workload identity, tách DB/decrypt rights, audit và backup?
-9. **Refresh token được xử lý đúng chưa?** Client/grant binding, rotation hoặc sender constraint theo client type, absolute/idle expiry và reuse detection?
-10. **S2S có cần refresh token không?** Nếu dùng Client Credentials, có thể xin access token mới thay vì thêm bí mật dài hạn?
-11. **API có tự xác minh không?** Issuer, signature/trạng thái opaque, token type, `aud`, `exp`, scope và quyền theo owner/tenant?
-12. **Nếu token bị sao chép thì sao?** TTL, revoke, logging, DPoP/mTLS, alert và response plan có đủ giảm blast radius?
-13. **Dữ liệu bí mật có rò ra không?** Không ghi token vào URL, logs, crash reports, metrics, analytics, source code hoặc support ticket?
-14. **Quyết định có bằng chứng không?** Có ADR/threat model, owner của từng kiểm soát, negative tests và trigger xem xét lại?
+1. **What assets are stored?** Access tokens, refresh tokens, ID tokens, or session cookies; what are their scopes/audiences/TTLs and impact?
+2. **How strong is the adversary?** Can they run XSS, launch CSRF, read extensions/backups, compromise devices, read logs, get backend RCE, or abuse service credentials?
+3. **Who truly needs raw tokens?** Can a BFF let the browser hold only a session cookie?
+4. **Is persistence required?** If yes, are UX vs. exfiltration/replay trade-offs documented?
+5. **Are cookies configured cleanly?** `Secure`, `HttpOnly`, `SameSite`, host-only, prefixes, rotation, and session expiry?
+6. **Are CSRF/XSS prevented independently?** Never treating HttpOnly, SameSite, CORS, or CSP as silver bullets?
+7. **Do mobile/CLI use OS credential stores?** Evaluated backups, device locks, root/runtime compromise, and logout?
+8. **Are backend stores protected?** Encryption at rest, KMS, least-privilege workload identity, separated DB/decrypt rights, auditing, and backups?
+9. **Are refresh tokens protected properly?** Client/grant binding, rotation or sender constraint per client type, absolute/idle expiry, and reuse detection?
+10. **Does S2S even need refresh tokens?** Under Client Credentials, can workloads mint fresh access tokens instead of adding long-lived secrets?
+11. **Do APIs validate independently?** Issuer, signature/opaque status, token type, `aud`, `exp`, scope, and owner/tenant permissions?
+12. **What if a token is copied?** Are TTLs, revocation, logging, DPoP/mTLS, alerts, and response plans enough to bound blast radius?
+13. **Are secrets leaking elsewhere?** Kept out of URLs, logs, crash reports, metrics, analytics, source code, and support tickets?
+14. **Is the decision evidenced?** Recorded ADR/threat model, clear control owners, negative tests, and review triggers?
 
-**Kết luận:** Không có “storage an toàn nhất” cho mọi loại token và mọi ứng dụng. **Chọn storage theo threat model** nghĩa là nêu rõ attacker có thể **đọc bí mật, dùng phiên tại chỗ hay chiếm workload** đến mức nào; sau đó lựa chọn nơi lưu và vòng đời phù hợp. Browser memory giảm persistence nhưng không loại XSS; cookie `HttpOnly` giảm trích xuất trực tiếp nhưng không chặn session riding/CSRF; BFF giữ OAuth token ngoài browser nhưng cần bảo vệ server; mobile cần credential store của OS; backend cần encryption, KMS và quyền hạn chặt. Cuối cùng, **issuer/audience/scope validation, authorization trên object, expiry/revocation và phòng chống replay** vẫn là những lớp bảo vệ bắt buộc, bất kể token nằm ở đâu.
+**Conclusion:** There is no universal "safest storage" for every token and every application. **Threat-model-driven storage** means explicitly defining whether adversaries can **steal secrets, ride active sessions, or compromise workloads**, then picking storage and lifecycles accordingly. Browser memory limits persistence without eliminating XSS; `HttpOnly` cookies curb direct extraction without stopping session riding/CSRF; BFFs keep OAuth tokens out of browsers while requiring server security; mobile apps need OS credential stores; backends need encryption, KMS, and tight permissions. Finally, **issuer/audience/scope validation, object-level authorization, expiry/revocation, and replay defenses** remain mandatory regardless of where tokens reside.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): public/confidential clients, access/refresh token, grant và scope.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer access token, TLS và phòng token disclosure.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token protection, rotation, sender constraint và các nguy cơ OAuth.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): bảo vệ Authorization Code cho public clients.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained token và proof verification.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): token ràng buộc chứng chỉ.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access/refresh tokens.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và định dạng.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, audience và các claims của JWT access token.
-- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): rủi ro Web Storage và browser APIs.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session IDs, cookies, logout và fixation.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF token, origin checks và defense in depth.
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): output encoding và ngăn XSS.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): OAuth clients, token handling và practical mitigations.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): public/confidential clients, access/refresh tokens, grants, and scopes.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting bearer access tokens, TLS, and preventing token disclosure.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token protection, rotation, sender constraints, and OAuth threats.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): protecting Authorization Codes for public clients.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens and proof verification.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access/refresh tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking opaque token status.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and format.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, audience, and claims for JWT access tokens.
+- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): Web Storage and browser API risks.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session IDs, cookies, logout, and fixation.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF tokens, origin checks, and defense in depth.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): output encoding and XSS prevention.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): OAuth clients, token handling, and practical mitigations.

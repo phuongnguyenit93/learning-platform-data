@@ -1,30 +1,30 @@
 # Attribute-Based Access Control
 
-## 1. Vì sao quyền truy cập cần nhiều hơn một tên vai trò?
+## 1. Why Does Access Control Need More Than a Role Name?
 
-An và Bình cùng là kỹ sư trong một công ty. An tham gia dự án Alpha, Bình tham gia dự án Beta. Cả hai cần đọc tài liệu của dự án mình, nhưng không được đọc mọi tài liệu kỹ thuật trong tổ chức. Một số tài liệu mật còn yêu cầu thiết bị được quản lý và bằng chứng xác thực tăng cường phù hợp.
+An and Binh are both engineers in a company. An participates in project Alpha, and Binh participates in project Beta. Both need to read documents for their own projects, but neither is allowed to read every engineering document in the organization. Some confidential documents also require a managed device and appropriate step-up authentication evidence.
 
-Nếu chỉ kiểm tra `role == ENGINEER`, ứng dụng chưa trả lời được các câu hỏi: tài liệu thuộc tenant nào, người dùng tham gia dự án nào, tài liệu có nhạy cảm không và điều kiện truy cập hiện tại có đạt không?
+If the application only checks `role == ENGINEER`, it cannot yet answer these questions: which tenant does the document belong to, which projects does the user participate in, is the document sensitive, and are the current access conditions met?
 
-**Attribute-Based Access Control — ABAC**, hay kiểm soát truy cập dựa trên thuộc tính, là cách đưa ra quyết định authorization bằng việc đánh giá các thuộc tính liên quan theo chính sách. Thuộc tính có thể mô tả chủ thể, tài nguyên, hành động được yêu cầu và môi trường truy cập.
+**Attribute-Based Access Control — ABAC** is an approach to making authorization decisions by evaluating relevant attributes against policies. Attributes can describe the subject, the resource, the requested action, and the access environment.
 
-NIST SP 800-162 định nghĩa ABAC dựa trên việc đánh giá những nhóm thuộc tính này theo policy, rule hoặc quan hệ mô tả các thao tác được phép. Đây là mô hình kiểm soát truy cập, không phải tên riêng của một thư viện hay một giao thức đăng nhập. [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+NIST SP 800-162 defines ABAC based on evaluating these attribute groups against policies, rules, or relationships that describe allowed operations. It is an access control model, not the proper name of a library or a login protocol. [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Trong hệ thống IAM, ABAC giúp nối thông tin danh tính với bối cảnh nghiệp vụ tại thời điểm truy cập. Nó vẫn cần authentication đáng tin cậy, dữ liệu thuộc tính có thẩm quyền và một nơi thực thi quyết định.
+In an IAM system, ABAC helps connect identity information with business context at the time of access. It still requires trustworthy authentication, authoritative attribute data, and a place to enforce decisions.
 
-## 2. Bốn nhóm thuộc tính trong một yêu cầu
+## 2. Four Attribute Groups in a Request
 
-Có thể mô tả yêu cầu authorization như sau:
+An authorization request can be described as follows:
 
 ```text
 decision = evaluate(policy, subject, action, resource, environment)
 ```
 
-### 2.1. Subject — chủ thể đang yêu cầu
+### 2.1. Subject — the Requesting Principal
 
-Chủ thể có thể là người dùng hoặc danh tính workload. Các thuộc tính thường gặp gồm định danh, tenant, trạng thái hoạt động, bộ phận, vai trò, dự án được tham gia và trạng thái đào tạo cần cho một nhiệm vụ.
+A subject can be a user or a workload identity. Common attributes include identifier, tenant, active status, department, role, assigned projects, and training status required for a task.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -36,11 +36,11 @@ Ví dụ:
 }
 ```
 
-Vai trò có thể là một thuộc tính của chủ thể. ABAC không yêu cầu loại bỏ RBAC, và không cấm sử dụng role trong policy.
+A role can be an attribute of the subject. ABAC does not require removing RBAC, and does not prohibit using roles in policies.
 
-### 2.2. Resource — tài nguyên đích
+### 2.2. Resource — the Target Asset
 
-Tài nguyên có thể là một tài liệu, bản ghi, API, secret, service hoặc tập dữ liệu. Những thuộc tính cần cho policy có thể gồm tenant sở hữu, dự án, chủ sở hữu, mức phân loại dữ liệu và trạng thái nghiệp vụ.
+A resource can be a document, record, API, secret, service, or dataset. Attributes needed for a policy may include owning tenant, project, owner, data classification level, and business state.
 
 ```json
 {
@@ -53,11 +53,11 @@ Tài nguyên có thể là một tài liệu, bản ghi, API, secret, service ho
 }
 ```
 
-Client có thể gửi ID để chọn tài liệu. Các thuộc tính dùng làm căn cứ quyền phải được server lấy hoặc xác minh từ nguồn có thẩm quyền. Người gọi không được tự đổi `classification` thành `INTERNAL` trong request để tránh điều kiện truy cập tài liệu mật.
+The client may send an ID to select a document. Attributes used as the basis for authorization must be fetched or verified by the server from an authoritative source. The caller must not be allowed to change `classification` to `INTERNAL` in the request to bypass access conditions for confidential documents.
 
-### 2.3. Action — hành động đang được yêu cầu
+### 2.3. Action — the Requested Operation
 
-Các action nên thể hiện đúng nghiệp vụ cần kiểm soát:
+Actions should accurately represent the business operation to be controlled:
 
 ```text
 document:read
@@ -66,13 +66,13 @@ document:export
 document:delete
 ```
 
-Quyền đọc không tự bao hàm quyền sửa, xuất hoặc xóa. Một HTTP method cũng chưa chắc tương ứng duy nhất với một action: `POST` có thể tạo tài liệu, yêu cầu export hoặc phê duyệt một thay đổi.
+Read permission does not automatically imply update, export, or delete permission. Nor does an HTTP method necessarily correspond uniquely to a single action: `POST` could create a document, request an export, or approve a change.
 
-Ứng dụng phải ánh xạ request sang action đáng tin cậy. Không để client tự khai `action=document:read` trong khi handler thực tế đang xuất toàn bộ tài liệu.
+The application must map the request to a trustworthy action. Do not let the client self-declare `action=document:read` while the actual handler exports the entire document.
 
-### 2.4. Environment — điều kiện của lần truy cập
+### 2.4. Environment — Conditions of the Access Attempt
 
-Nhóm này có thể bao gồm thời điểm server đánh giá, trạng thái thiết bị, mức xác thực của phiên hoặc ngữ cảnh mạng đã được xác minh.
+This group may include server evaluation time, device state, session authentication level, or verified network context.
 
 ```json
 {
@@ -81,31 +81,31 @@ Nhóm này có thể bao gồm thời điểm server đánh giá, trạng thái 
 }
 ```
 
-Đây là các giá trị đơn giản hóa cho ví dụ. Trong hệ thống thực tế, cần xác định ai cung cấp bằng chứng, bằng chứng gắn với phiên nào và còn đủ mới hay không.
+These are simplified values for the example. In a real system, you need to determine who provides the evidence, which session the evidence is bound to, and whether it is still sufficiently fresh.
 
-Header `X-Managed-Device: true` do người gọi gửi không tự chứng minh thiết bị được quản lý. Tương tự, IP trong một header chưa được xác minh không tự chứng minh người dùng ở mạng nội bộ.
+An `X-Managed-Device: true` header sent by the caller does not by itself prove the device is managed. Similarly, an IP in an unverified header does not by itself prove the user is on the internal network.
 
-## 3. Từ yêu cầu nghiệp vụ thành policy
+## 3. From Business Requirements to Policy
 
-Với ứng dụng tài liệu ở trên, giả sử tổ chức chọn chính sách sau:
+For the document application above, suppose the organization chooses the following policy:
 
-1. Chủ thể phải còn hoạt động.
-2. Chủ thể và tài liệu phải thuộc cùng tenant.
-3. Chủ thể phải tham gia dự án của tài liệu.
-4. Đọc tài liệu `INTERNAL` được phép khi ba điều kiện chung đã đạt.
-5. Truy cập tài liệu `CONFIDENTIAL` còn yêu cầu thiết bị được quản lý và xác thực tăng cường đã được xác minh.
-6. Sửa tài liệu chỉ được phép với chủ sở hữu, khi tài liệu còn nháp và từ thiết bị được quản lý; tài liệu mật vẫn phải đạt điều kiện xác thực tăng cường.
-7. Những action khác chưa được policy này cấp quyền.
+1. The subject must be active.
+2. The subject and document must belong to the same tenant.
+3. The subject must participate in the document's project.
+4. Reading `INTERNAL` documents is allowed when the three general conditions are met.
+5. Accessing `CONFIDENTIAL` documents additionally requires a managed device and verified strong authentication.
+6. Updating a document is allowed only for the owner, while the document is still a draft, and from a managed device; confidential documents must still meet the strong authentication condition.
+7. Other actions are not granted by this policy.
 
-Đây là chính sách minh họa, không phải quy tắc mặc định cho mọi tổ chức. `INTERNAL` và `CONFIDENTIAL` là hai nhãn của ứng dụng ví dụ; không được tự suy ra một chuẩn phân loại chung chỉ từ tên nhãn.
+This is an illustrative policy, not a default rule for every organization. `INTERNAL` and `CONFIDENTIAL` are two labels of the example application; do not infer a universal classification standard from the label names alone.
 
-Một cách viết logic cho quyền đọc là:
+One way to write the logic for read permission is:
 
 ```text
-PERMIT document:read khi:
+PERMIT document:read when:
     subject.active
     AND subject.tenantId == resource.tenantId
-    AND resource.projectId thuộc subject.projectIds
+    AND resource.projectId in subject.projectIds
     AND (
         resource.classification == INTERNAL
         OR (
@@ -116,139 +116,139 @@ PERMIT document:read khi:
     )
 ```
 
-Dấu ngoặc có ý nghĩa bảo mật. Nếu tách nhánh `classification == INTERNAL` ra khỏi các điều kiện tenant và membership bằng một phép `OR` đặt sai chỗ, policy có thể vô tình mở quyền đọc tài liệu nội bộ cho mọi tenant.
+Parentheses carry security meaning. If the `classification == INTERNAL` branch is separated from the tenant and membership conditions by a misplaced `OR`, the policy could accidentally open read access to internal documents across all tenants.
 
-| Tình huống | Kết quả theo policy ví dụ | Điều kiện quyết định |
+| Scenario | Outcome under example policy | Deciding condition |
 | --- | --- | --- |
-| An đọc tài liệu nội bộ của Alpha trong tenant A | Cho phép | Đúng tenant, đúng dự án, tài khoản hoạt động |
-| Bình chỉ tham gia Beta, đọc tài liệu Alpha | Từ chối | Không đạt membership dự án |
-| An đọc tài liệu tenant B | Từ chối | Không đạt ranh giới tenant |
-| An đọc tài liệu mật Alpha trên thiết bị chưa đạt | Từ chối | Điều kiện thiết bị không đạt |
-| An đọc tài liệu mật, thiếu bằng chứng xác thực cần thiết | Không thực hiện | Chưa xác lập đủ căn cứ cho phép |
-| An sửa tài liệu của mình đã được duyệt | Từ chối | Không còn ở trạng thái nháp |
-| An gọi export dù đọc tài liệu được phép | Từ chối mặc định | Chưa có rule cấp quyền export |
+| An reads an internal Alpha document in tenant A | Permit | Matching tenant, matching project, active account |
+| Binh only participates in Beta, reads an Alpha document | Deny | Fails project membership |
+| An reads a tenant B document | Deny | Fails tenant boundary |
+| An reads a confidential Alpha document on a non-compliant device | Deny | Device condition not met |
+| An reads a confidential document, missing required authentication evidence | Not executed | Sufficient basis for permit not established |
+| An updates her own document that has already been approved | Deny | No longer in draft state |
+| An invokes export even though reading the document is allowed | Deny by default | No rule granting export permission |
 
-Một policy có ích phải giải thích được cả trường hợp cho phép lẫn trường hợp bị chặn. Việc chỉ liệt kê các thuộc tính đang có chưa tạo thành một chính sách quyền truy cập.
+A useful policy must explain both permitted and blocked cases. Merely listing existing attributes does not constitute an access control policy.
 
-## 4. ABAC khác RBAC ở điểm nào?
+## 4. How Does ABAC Differ from RBAC?
 
-RBAC tổ chức quyền qua các vai trò và quan hệ gán vai trò. ABAC cho phép biểu diễn quyết định theo các thuộc tính liên quan của lần truy cập. Hai cách có thể phối hợp trong cùng một hệ thống.
+RBAC organizes permissions through roles and role assignments. ABAC allows expressing decisions based on relevant attributes of the access attempt. Both approaches can work together in the same system.
 
-| Góc nhìn | RBAC | ABAC |
+| Perspective | RBAC | ABAC |
 | --- | --- | --- |
-| Đơn vị tổ chức quyền thường thấy | Role và permission của role | Thuộc tính cùng biểu thức policy |
-| Câu hỏi điển hình | Người này có role nào được phép làm việc này? | Các thuộc tính hiện tại có thỏa policy cho thao tác này không? |
-| Ví dụ | `EDITOR` có quyền sửa tài liệu | Chỉ sửa tài liệu mình sở hữu, đúng tenant, khi còn nháp |
-| Nơi cần quản trị cẩn thận | Định nghĩa role, assignment, phân cấp | Schema, nguồn thuộc tính, policy và tính nhất quán |
-| Cách kết hợp | Role cung cấp nhóm năng lực nghiệp vụ | Thuộc tính giới hạn phạm vi và điều kiện sử dụng |
+| Common unit of permission organization | Roles and role permissions | Attributes and policy expressions |
+| Typical question | Which role does this person have that allows doing this? | Do the current attributes satisfy the policy for this operation? |
+| Example | `EDITOR` has permission to update documents | Only update documents you own, in the same tenant, while still a draft |
+| Area requiring careful governance | Role definitions, assignments, hierarchy | Schema, attribute sources, policies, and consistency |
+| How they combine | Roles provide groups of business capabilities | Attributes constrain scope and usage conditions |
 
-Không nên kết luận RBAC luôn thiếu điều kiện hoặc ABAC luôn tốt hơn. Một hệ thống RBAC có thể bổ sung các ràng buộc; một policy ABAC vẫn có thể quá rộng hoặc khó quản trị.
+One should not conclude that RBAC always lacks conditions or that ABAC is always better. An RBAC system can add constraints; an ABAC policy can still be overly broad or hard to govern.
 
-Ví dụ kết hợp:
+Combined example:
 
 ```text
-Có role DOCUMENT_EDITOR
-AND cùng tenant
-AND tham gia dự án
-AND là chủ sở hữu
-AND tài liệu còn nháp
+Has role DOCUMENT_EDITOR
+AND same tenant
+AND participates in project
+AND is owner
+AND document is still a draft
 ```
 
-Việc thêm một thuộc tính không tự giải quyết mọi vấn đề phân quyền. Nếu yêu cầu chủ yếu là “ai được làm những nhóm nghiệp vụ nào”, role rõ ràng có thể vẫn là nền tảng dễ quản trị. Khi yêu cầu phụ thuộc tài nguyên và ngữ cảnh, biểu thức thuộc tính giúp mô tả giới hạn cụ thể hơn.
+Adding an attribute does not automatically solve every authorization problem. If the requirement is primarily "who may perform which groups of business functions," clear roles may still be an easier-to-govern foundation. When requirements depend on resources and context, attribute expressions help describe more specific limits.
 
-Một quan hệ như membership dự án có thể được cung cấp dưới dạng tập `projectIds` cho policy. Với quan hệ lớn hoặc phức tạp, hệ thống có thể dùng dịch vụ quan hệ hoặc truy vấn phù hợp thay vì nhét toàn bộ tập vào token. Cách biểu diễn đầu vào không làm mất yêu cầu quản trị quan hệ nguồn.
+A relationship such as project membership can be provided as a `projectIds` set to the policy. For large or complex relationships, the system can use a relationship service or appropriate query instead of stuffing the entire set into a token. How inputs are represented does not eliminate the requirement to govern the source relationship.
 
-## 5. Quyết định quyền và thực thi quyền
+## 5. Policy Decisions and Policy Enforcement
 
-Một kiến trúc ABAC có thể phân tách các trách nhiệm logic:
+An ABAC architecture can separate logical responsibilities:
 
-- **Policy Administration Point — PAP:** quản lý policy, phiên bản và thay đổi được phê duyệt.
-- **Policy Information Point — PIP:** cung cấp các thuộc tính cần thiết từ nguồn liên quan.
-- **Policy Decision Point — PDP:** đánh giá policy với dữ liệu đầu vào.
-- **Policy Enforcement Point — PEP:** chặn hoặc thực thi thao tác theo quyết định.
+- **Policy Administration Point — PAP:** manages policies, versions, and approved changes.
+- **Policy Information Point — PIP:** provides necessary attributes from relevant sources.
+- **Policy Decision Point — PDP:** evaluates policies against input data.
+- **Policy Enforcement Point — PEP:** blocks or executes the operation according to the decision.
 
-Đây là cách phân chia trách nhiệm, không bắt buộc phải triển khai thành bốn service độc lập.
+This is a separation of responsibilities, not a requirement to deploy four independent services.
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu truy cập] --> B[PEP]
+    A[Access request] --> B[PEP]
     B --> C[PDP]
-    D[PAP: policy được quản lý] --> C
-    E[PIP: thuộc tính có thẩm quyền] --> C
-    C --> F[Quyết định và giới hạn áp dụng]
+    D[PAP: managed policies] --> C
+    E[PIP: authoritative attributes] --> C
+    C --> F[Decision and applied constraints]
     F --> B
-    B --> G[Thao tác với tài nguyên nếu được phép]
+    B --> G[Operate on resource if permitted]
 ```
 
-PDP không thay ứng dụng thực hiện mọi kiểm soát. PEP phải nằm trước chỗ trả dữ liệu hoặc tạo tác dụng nghiệp vụ. Nếu PDP từ chối nhưng handler vẫn xuất file, hệ thống vẫn bị lỗi phân quyền.
+The PDP does not perform all controls on behalf of the application. The PEP must sit before the point that returns data or produces business side effects. If the PDP denies the request but the handler still exports the file, the system still has an authorization flaw.
 
-Policy có thể được quản trị tập trung nhưng đánh giá ở gần ứng dụng, chẳng hạn qua thư viện, thành phần cùng tiến trình hoặc một dịch vụ cục bộ. Cũng có thể gọi dịch vụ đánh giá từ xa. Cần chọn theo yêu cầu độ trễ, tính sẵn sàng, độ mới dữ liệu và cách phân phối policy.
+Policies can be centrally administered yet evaluated close to the application—for example, via a library, an in-process component, or a local service. Calling a remote evaluation service is also possible. The choice should be based on latency, availability, data freshness, and policy distribution requirements.
 
-Open Policy Agent là một ví dụ engine tách quyết định policy khỏi phần thực thi của ứng dụng, nhận dữ liệu có cấu trúc và đánh giá theo policy. Việc sử dụng OPA không tự bảo đảm các thuộc tính được cung cấp là đúng hoặc mọi đường truy cập đều đã qua PEP. [Open Policy Agent — Introduction](https://www.openpolicyagent.org/docs).
+Open Policy Agent is an example of an engine that decouples policy decisions from application enforcement, receiving structured data and evaluating it against policies. Using OPA does not by itself guarantee that the provided attributes are accurate or that all access paths pass through a PEP. [Open Policy Agent — Introduction](https://www.openpolicyagent.org/docs).
 
-## 6. Thuộc tính phải đáng tin cậy và có ý nghĩa rõ
+## 6. Attributes Must Be Trustworthy and Clearly Defined
 
-### 6.1. Xác định nguồn có thẩm quyền
+### 6.1. Identifying Authoritative Sources
 
-Một bản thiết kế thuộc tính nên trả lời được ai phát hành, ai được sửa, kiểu dữ liệu là gì, giá trị có hiệu lực trong bao lâu và hệ thống xử lý thế nào khi không lấy được thuộc tính.
+An attribute design should answer who issues it, who may modify it, what its data type is, how long its value remains valid, and how the system behaves when the attribute cannot be retrieved.
 
-| Thuộc tính ví dụ | Nguồn có thể có thẩm quyền | Điều cần kiểm soát |
+| Example attribute | Possible authoritative source | What needs to be controlled |
 | --- | --- | --- |
-| Trạng thái nhân sự | Hệ thống quản lý vòng đời danh tính | Cập nhật khi chuyển việc hoặc rời tổ chức |
-| Membership dự án | Hệ thống quản lý dự án được ủy quyền | Ai được thêm và xóa thành viên |
-| Tenant của tài liệu | Metadata server quản lý | Không lấy căn cứ duy nhất từ request client |
-| Phân loại tài liệu | Quy trình phân loại dữ liệu | Ai được hạ mức phân loại |
-| Trạng thái thiết bị | Nguồn quản lý thiết bị được tin cậy | Gắn đúng thiết bị và đủ mới |
-| Mức xác thực | Hệ thống xác thực và quản lý phiên | Gắn đúng subject, phiên và thời điểm |
+| Employment status | Identity lifecycle management system | Update upon transfer or departure from the organization |
+| Project membership | Authorized project management system | Who may add and remove members |
+| Document tenant | Managed server metadata | Do not rely solely on the client request |
+| Document classification | Data classification workflow | Who may downgrade classification |
+| Device state | Trusted device management source | Bind to the right device and ensure freshness |
+| Authentication level | Authentication and session management system | Bind to the right subject, session, and timestamp |
 
-Những nguồn trên là ví dụ kiến trúc; mỗi tổ chức cần chọn nguồn chuẩn thực tế. Một hệ thống có thể vừa chứa thông tin nghiệp vụ vừa là nguồn thuộc tính, nhưng quyền sửa dữ liệu dùng để quyết định truy cập cần được xem xét riêng.
+The sources above are architectural examples; each organization must select its actual authoritative sources. A system may both hold business data and serve as an attribute source, but permission to modify data used for access decisions needs separate review.
 
-NIST SP 800-205 tập trung vào các cân nhắc về thuộc tính và bảo đảm thuộc tính trong hệ thống kiểm soát truy cập. Giá trị của ABAC phụ thuộc cả cách tổ chức dữ liệu thuộc tính, không chỉ cách viết biểu thức policy. [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
+NIST SP 800-205 focuses on attribute considerations and attribute assurance in access control systems. The value of ABAC depends on how attribute data is organized as well, not just how policy expressions are written. [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
 
-### 6.2. Thay đổi thuộc tính có thể là thay đổi quyền
+### 6.2. Changing Attributes Can Change Permissions
 
-Nếu policy cho phép truy cập khi tag dự án của chủ thể trùng tag tài nguyên, việc sửa tag có thể làm thay đổi quyền mà không sửa policy.
+If a policy permits access when the subject's project tag matches the resource's tag, modifying a tag can change permissions without modifying the policy.
 
-AWS IAM là một ví dụ triển khai ABAC bằng tag trên principal và tài nguyên, với policy có thể so sánh các giá trị tag. Khả năng hỗ trợ cụ thể cần được kiểm tra theo service. [AWS IAM — Define permissions based on attributes](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html).
+AWS IAM is an example of implementing ABAC using tags on principals and resources, with policies that can compare tag values. Specific support must be checked per service. [AWS IAM — Define permissions based on attributes](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html).
 
-Trong ứng dụng tài liệu, nếu An tự thêm `alpha` vào danh sách dự án của mình hoặc hạ tài liệu từ `CONFIDENTIAL` xuống `INTERNAL`, An có thể thay đổi kết quả authorization. Vì vậy, các quyền sửa membership, metadata phân loại và mapping thuộc tính phải được bảo vệ như những đường quản trị quyền.
+In the document application, if An adds `alpha` to her own project list or downgrades a document from `CONFIDENTIAL` to `INTERNAL`, An can alter the authorization outcome. Therefore, permissions to modify membership, classification metadata, and attribute mappings must be protected like permission-administration paths.
 
-ABAC có thể giảm số policy phải viết cho từng tài nguyên, nhưng không loại bỏ công việc quản trị. Một phần công việc được chuyển sang quản lý dữ liệu và thẩm quyền sửa thuộc tính.
+ABAC can reduce the number of policies written per resource, but it does not eliminate governance work. Part of that work shifts to managing data and the authority to modify attributes.
 
-### 6.3. Kiểu dữ liệu và từ vựng phải nhất quán
+### 6.3. Data Types and Vocabularies Must Be Consistent
 
-Một số lỗi thường gặp là coi chuỗi `"false"` như boolean đúng vì chuỗi không rỗng, so sánh sai kiểu số, không phân biệt tập rỗng với dữ liệu chưa tải được hoặc dùng các tên khác nhau cho cùng một tenant.
+Common mistakes include treating the string `"false"` as boolean true because it is non-empty, comparing numbers with the wrong type, failing to distinguish an empty set from unloaded data, or using different names for the same tenant.
 
-Cần có schema và từ vựng được quản lý. Ví dụ, `CONFIDENTIAL`, `confidential` và một giá trị lạ không được tùy tiện coi là cùng nhãn. Việc chuẩn hóa có thể được thực hiện có chủ đích tại adapter; không nên âm thầm hạ một nhãn chưa biết xuống mức ít hạn chế hơn.
+A managed schema and vocabulary are required. For example, `CONFIDENTIAL`, `confidential`, and an unknown value must not be arbitrarily treated as the same label. Normalization can be performed intentionally at an adapter; an unknown label should never be silently downgraded to a less restrictive level.
 
-Đối với thời gian và địa điểm, cần xác định múi giờ, nguồn đồng hồ và độ tin cậy của dữ liệu. Policy giờ làm việc không nên phụ thuộc múi giờ tùy ý do client chọn.
+For time and location, the time zone, clock source, and data trustworthiness must be defined. A business-hours policy should not depend on an arbitrary time zone chosen by the client.
 
-## 7. Thiếu thuộc tính và mặc định từ chối
+## 7. Missing Attributes and Deny by Default
 
-Một engine hoặc ứng dụng có thể biểu diễn nhiều loại kết quả. Trong mô hình giảng dạy của bài này:
+An engine or application can represent multiple result types. In this lesson's teaching model:
 
-| Kết quả | Ý nghĩa | Hành vi tại PEP |
+| Result | Meaning | Behavior at PEP |
 | --- | --- | --- |
-| `PERMIT` | Có căn cứ cho phép phù hợp | Thực thi trong phạm vi được phép |
-| `DENY` | Điều kiện cần thiết không đạt hoặc có quy tắc cấm | Chặn thao tác |
-| `NOT_APPLICABLE` | Policy chưa cấp quyền cho yêu cầu này | Chặn theo mặc định |
-| `INDETERMINATE` | Không đủ dữ liệu hoặc không đánh giá được đáng tin cậy | Chặn và phân biệt lỗi dữ liệu, vận hành |
+| `PERMIT` | Valid basis to permit | Execute within the permitted scope |
+| `DENY` | Required condition not met or an explicit deny rule applies | Block operation |
+| `NOT_APPLICABLE` | Policy does not grant permission for this request | Block by default |
+| `INDETERMINATE` | Insufficient data or unable to evaluate reliably | Block and distinguish data/operational errors |
 
-Tên và ngữ nghĩa chi tiết có thể khác giữa các engine. Hợp đồng cần bảo đảm chỉ quyết định cho phép hợp lệ mới mở đường thực thi.
+Exact names and detailed semantics may differ across engines. The contract must ensure that only a valid permit decision opens the execution path.
 
-Không tìm thấy thuộc tính bắt buộc không đồng nghĩa điều kiện đã đạt. Không tải được membership không đồng nghĩa chủ thể thuộc mọi dự án. Không hiểu nhãn phân loại không đồng nghĩa tài liệu công khai.
+Not finding a required attribute does not mean the condition is met. Failing to load membership does not mean the subject belongs to every project. An unrecognized classification label does not mean the document is public.
 
-Tuy nhiên, không cần buộc mọi request phải có mọi thuộc tính tưởng tượng được. Policy đọc tài liệu nội bộ trong ví dụ không dùng trạng thái thiết bị; thiếu thuộc tính đó không phải lý do để tự thêm yêu cầu ngoài policy. Cần phân biệt thuộc tính không liên quan với thuộc tính bắt buộc đang thiếu.
+However, not every request needs to carry every imaginable attribute. Reading an internal document in the example policy does not use device state; lacking that attribute is not a reason to invent requirements outside the policy. Irrelevant attributes must be distinguished from missing required attributes.
 
-Khi nhiều policy cùng áp dụng, phải xác định cách kết hợp: điều kiện nào là ràng buộc bắt buộc, policy nào có thể cấp quyền và xung đột được xử lý thế nào. Chỉ nói “dùng ABAC” chưa xác định được thứ tự hay ưu tiên giữa permit và deny.
+When multiple policies apply together, how they combine must be specified: which conditions are mandatory guardrails, which policies can grant permission, and how conflicts are resolved. Merely saying "use ABAC" does not determine ordering or precedence between permit and deny.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi yêu cầu. Với ABAC, điều này còn đòi hỏi đường xử lý lỗi thuộc tính hoặc lỗi engine không được tự chuyển thành cho phép. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+OWASP recommends deny-by-default and checking permissions on every request. With ABAC, this also requires that attribute error or engine error paths never automatically turn into a permit. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
 
-## 8. Ví dụ Java: đánh giá thuộc tính của yêu cầu đọc và sửa tài liệu
+## 8. Java Example: Evaluating Attributes for Document Read and Update Requests
 
-Ví dụ dưới đây dùng Java 17, triển khai chính sách ở mục 3. Nó sử dụng dữ liệu đã được xác minh và chỉ đánh giá quyết định; không xác thực token, tải metadata, thực hiện HTTP hay ghi dữ liệu.
+The example below uses Java 17 and implements the policy from Section 3. It uses already-verified data and only evaluates the decision; it does not validate tokens, load metadata, handle HTTP, or write data.
 
-`Boolean` trong `Environment` cho phép biểu diễn thiếu bằng chứng bằng `null`, khác với việc đã biết điều kiện không đạt. Adapter đầu vào phải kiểm tra nguồn và kiểu dữ liệu trước khi dựng các đối tượng này.
+Using `Boolean` in `Environment` allows representing missing evidence as `null`, distinct from knowing that the condition is not met. The input adapter must verify sources and data types before constructing these objects.
 
 ```java
 import java.util.Set;
@@ -371,7 +371,7 @@ public final class AbacDocumentDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 PERMIT
@@ -381,81 +381,81 @@ INDETERMINATE
 NOT_APPLICABLE
 ```
 
-Có thể quan sát ba điểm. Ranh giới tenant và membership được kiểm tra trước các nhánh cấp quyền. Bằng chứng thiết bị và xác thực chỉ bắt buộc khi policy tương ứng cần tới. Action export chưa có rule nên không được suy ra từ quyền đọc.
+Three points can be observed. The tenant boundary and membership are checked before the grant branches. Device and authentication evidence are required only when the corresponding policy needs them. The export action has no rule and therefore is not inferred from read permission.
 
-Ví dụ dùng `projectIds` như một snapshot bất biến của membership. Snapshot bất biến giúp tránh thay đổi ngay trong quá trình đánh giá, nhưng không bảo đảm dữ liệu luôn mới. Hệ thống thực tế còn phải quản lý nguồn, thời hạn và cách cập nhật snapshot.
+The example uses `projectIds` as an immutable snapshot of membership. An immutable snapshot prevents changes mid-evaluation, but does not guarantee the data is always fresh. A real system must also manage the source, expiration, and how the snapshot is updated.
 
-Lớp thực thi chỉ được trả nội dung hoặc cập nhật tài liệu khi kết quả là `PERMIT`. Các kết quả khác phải dừng thao tác, nhưng nên giữ lý do riêng để phân biệt thiếu quyền với lỗi dữ liệu hoặc dependency.
+The enforcement layer may return content or update the document only when the result is `PERMIT`. All other results must halt the operation, while preserving distinct reasons to separate lack of permission from data or dependency errors.
 
-## 9. Quyết định động phụ thuộc độ mới của dữ liệu
+## 9. Dynamic Decisions Depend on Data Freshness
 
-ABAC cho phép kết quả thay đổi khi thuộc tính thay đổi. Tuy nhiên, hệ thống không tự nhận ra thay đổi ngay nếu vẫn đánh giá bằng dữ liệu cũ.
+ABAC allows outcomes to change when attributes change. However, the system does not recognize changes immediately if it continues evaluating with stale data.
 
-Giả sử An bị xóa khỏi Alpha lúc 10:00, nhưng token hoặc cache vẫn chứa `projectIds=[alpha]` đến 10:30. Nếu policy chỉ nhìn snapshot đó, quyền cũ có thể tiếp tục được chấp nhận theo thiết kế hiện tại.
+Suppose An is removed from Alpha at 10:00, but a token or cache still contains `projectIds=[alpha]` until 10:30. If the policy only looks at that snapshot, the old permission may continue to be accepted under the current design.
 
-Tương tự, tài liệu vừa được chuyển sang `CONFIDENTIAL` có thể bị đọc theo nhãn cũ nếu metadata bị cache quá lâu. Việc đúng biểu thức policy không bù được việc dùng sai phiên bản thuộc tính.
+Similarly, a document just changed to `CONFIDENTIAL` could be read under its old label if metadata is cached too long. Having the right policy expression does not compensate for using the wrong attribute version.
 
-Cần xác định yêu cầu độ mới cho từng thuộc tính, chẳng hạn:
+Freshness requirements should be defined per attribute, for example:
 
-- Trạng thái tài khoản và quyền dự án cần phản ánh thay đổi với giới hạn độ trễ nào?
-- Phân loại tài liệu có được cập nhật trong cùng giao dịch với nội dung không?
-- Bằng chứng thiết bị và xác thực có gắn với phiên hiện tại, còn hiệu lực không?
-- Khi nguồn thuộc tính không sẵn sàng, dữ liệu cục bộ nào còn được phép sử dụng?
-- Khi cần thu hồi nhanh, cơ chế nào làm mất hiệu lực token, cache hoặc phiên cũ?
+- Within what latency bound must account status and project permissions reflect changes?
+- Is document classification updated in the same transaction as content?
+- Is device and authentication evidence bound to the current session and still valid?
+- When an attribute source is unavailable, what local data may still be used?
+- When rapid revocation is needed, what mechanism invalidates old tokens, caches, or sessions?
 
-Cache quyết định cũng phải gắn với đủ yếu tố ảnh hưởng tới kết quả: chủ thể, action, tài nguyên hoặc phạm vi, phiên bản policy và các thuộc tính, ngữ cảnh liên quan. Dùng kết quả “An được đọc doc-42” cho mọi tài liệu của An là sai phạm vi.
+Decision caching must also be tied to all factors affecting the result: subject, action, resource or scope, policy version, and relevant attributes and context. Reusing the result "An may read doc-42" for all of An's documents is a scope error.
 
-TTL ngắn vẫn để lại một khoảng dữ liệu cũ có thể được dùng. Nếu nghiệp vụ yêu cầu thu hồi nhanh hơn khoảng đó, cần cơ chế bổ sung phù hợp thay vì chỉ gọi hệ thống là “dynamic authorization”.
+Even a short TTL leaves a window where stale data may be used. If the business requires faster revocation than that window, appropriate additional mechanisms are needed rather than simply calling the system "dynamic authorization."
 
-## 10. Bao phủ các đường truy cập và kết quả dữ liệu
+## 10. Covering Access Paths and Data Outputs
 
-### 10.1. Không chỉ kiểm tra ở giao diện hoặc gateway
+### 10.1. Do Not Check Only at the UI or Gateway
 
-Ẩn nút sửa không ngăn người dùng gọi API trực tiếp. Gateway có thể kiểm tra danh tính và một số điều kiện chung, nhưng nếu chưa có metadata tài liệu thì chưa chắc đánh giá được owner, project hoặc state.
+Hiding an edit button does not prevent a user from calling the API directly. A gateway can verify identity and some general conditions, but without document metadata it may not be able to evaluate owner, project, or state.
 
-Điểm thực thi phải có đủ căn cứ cho hành động đang bảo vệ. Cần kiểm soát cả HTTP handler, job nền, API nội bộ, đường tải file và các tác vụ dùng danh tính workload.
+The enforcement point must have sufficient basis for the action it protects. Controls are needed across HTTP handlers, background jobs, internal APIs, file download paths, and tasks using workload identities.
 
-Một worker kỹ thuật có quyền đọc nhiều tài liệu không tự chứng minh người đã yêu cầu job được đọc tất cả số tài liệu đó. Phạm vi ủy quyền của yêu cầu nghiệp vụ phải được bảo toàn qua các chặng xử lý.
+A technical worker having permission to read many documents does not prove the person who requested the job may read all of those documents. The delegated scope of the business request must be preserved across processing stages.
 
-### 10.2. Danh sách, thống kê và export cũng cần phạm vi
+### 10.2. Lists, Aggregations, and Exports Also Need Scoping
 
-Policy cho một tài liệu không tự lọc đúng một API trả về hàng nghìn tài liệu. Ứng dụng cần áp dụng điều kiện quyền vào truy vấn hoặc cơ chế lọc đã được kiểm chứng cho đúng ngữ nghĩa policy.
+A policy for a single document does not automatically filter an API returning thousands of documents. The application needs to apply authorization conditions to the query or use a filtering mechanism verified to match policy semantics.
 
-Lọc sau phân trang có thể làm kết quả sai hoặc tạo tín hiệu về dữ liệu ngoài phạm vi. Tính tổng, đếm bản ghi hoặc xuất file từ tập dữ liệu chưa được giới hạn cũng có thể làm lộ thông tin dù các hàng hiển thị đã được lọc.
+Filtering after pagination can produce incorrect results or leak signals about out-of-scope data. Computing sums, record counts, or exporting files from an unfiltered dataset can also leak information even if displayed rows are filtered.
 
-Không nên tự chuyển tùy ý mọi policy thành một điều kiện SQL nếu chưa bảo đảm hai cách đánh giá tương đương. Một số policy phụ thuộc ngữ cảnh hoặc quan hệ không dễ biểu diễn bằng cùng một truy vấn đơn giản.
+Do not arbitrarily translate every policy into an SQL condition unless equivalence between the two evaluations is ensured. Some context- or relationship-dependent policies cannot easily be expressed in the same simple query.
 
-### 10.3. Giới hạn đi kèm quyết định phải được thực hiện
+### 10.3. Constraints Attached to a Decision Must Be Enforced
 
-Một hệ thống có thể trả quyết định kèm yêu cầu che trường dữ liệu, giới hạn hàng hoặc ghi kiểm toán bắt buộc. Nếu PEP không hỗ trợ yêu cầu cần thiết, nó không được coi việc nhận `PERMIT` là đủ rồi trả toàn bộ dữ liệu.
+A system may return a decision accompanied by requirements to mask data fields, limit rows, or write mandatory audit logs. If the PEP does not support a required obligation, it must not treat receiving `PERMIT` as sufficient and return all data.
 
-Ví dụ, policy cho xem báo cáo nhưng không cho xem thông tin định danh phải được thực thi ở đầu ra. Một cờ boolean không được làm mất các giới hạn mà quyết định dựa vào.
+For example, a policy allowing viewing a report without viewing personally identifiable information must be enforced on the output. A boolean flag must not drop the constraints on which the decision depends.
 
-### 10.4. Thuộc tính có thể đổi giữa kiểm tra và sử dụng
+### 10.4. Attributes Can Change Between Check and Use
 
-Tài liệu còn nháp khi kiểm tra, nhưng đã được duyệt trước lúc cập nhật. Hoặc tài liệu được chuyển tenant, project trong một giao dịch khác. Nếu thao tác vẫn dùng căn cứ cũ, kết quả có thể vượt điều kiện đã được cho phép.
+A document might still be a draft when checked, yet already approved before the update runs. Or the document might be moved to another tenant or project in another transaction. If the operation still relies on the old basis, the result could violate the conditions that were permitted.
 
-Tùy hệ lưu trữ, có thể cần transaction, khóa phù hợp, version tài nguyên hoặc câu lệnh cập nhật có điều kiện. Mục tiêu là thao tác thực tế vẫn khớp trạng thái và phạm vi mà policy đã đánh giá.
+Depending on the storage system, transactions, appropriate locks, resource versions, or conditional update statements may be needed. The goal is that the actual operation still matches the state and scope evaluated by the policy.
 
-## 11. Quản lý policy như một phần của hệ thống quyền
+## 11. Managing Policies as Part of the Authorization System
 
-### 11.1. Policy cần có chủ sở hữu và phiên bản
+### 11.1. Policies Need Owners and Versions
 
-Một policy nên gắn với yêu cầu nghiệp vụ, người chịu trách nhiệm, phạm vi áp dụng và phiên bản. Người sửa policy có thể thay đổi quyền của nhiều chủ thể cùng lúc nên cần thẩm quyền và quy trình kiểm soát tương ứng.
+A policy should be tied to business requirements, an accountable owner, applicable scope, and a version. Someone editing a policy can change permissions for many subjects at once, so appropriate authority and review processes are needed.
 
-Không nên coi policy là chuỗi biểu thức tùy ý mà mọi người dùng được sửa. Nếu ứng dụng hỗ trợ khách hàng tự viết policy, cần xác định ranh giới tenant, tập thuộc tính được phép dùng và giới hạn năng lực của ngôn ngữ đánh giá.
+Policies should not be treated as arbitrary expression strings that any user can edit. If an application supports customer-authored policies, tenant boundaries, allowed attribute sets, and limits on evaluation language capabilities must be defined.
 
-### 11.2. Thay đổi policy cần có kiểm tra tác động
+### 11.2. Policy Changes Need Impact Checks
 
-Một thay đổi nhỏ như đổi `AND` thành `OR`, mở wildcard action hoặc thêm nhánh “không có tenant thì cho qua” có thể ảnh hưởng nhiều tài nguyên.
+A small change like turning `AND` into `OR`, opening a wildcard action, or adding a branch "if no tenant, allow" can affect many resources.
 
-Trước khi đưa vào thực thi, cần đối chiếu các trường hợp được phép, bị cấm, thiếu thuộc tính và xung đột với policy khác. Có thể so sánh quyết định phiên bản cũ và mới trên tập request đại diện, nhưng kết quả so sánh chỉ có giá trị trong phạm vi dữ liệu đã quan sát.
+Before putting changes into enforcement, compare allowed cases, denied cases, missing attributes, and conflicts with other policies. Decisions from old and new versions can be compared on a representative set of requests, though comparison results only hold within the observed data scope.
 
-Nếu dùng chế độ chỉ ghi nhận quyết định dự kiến, giai đoạn đó chưa thực thi chính sách mới. Log dự kiến không thay thế cơ chế bảo vệ hiện tại.
+If using a mode that only logs prospective decisions, that phase does not yet enforce the new policy. Shadow logs do not replace current protective controls.
 
-### 11.3. Có thể giải thích mà không làm lộ dữ liệu
+### 11.3. Explainability Without Data Leakage
 
-Một sự kiện quyết định có thể ghi:
+A decision event might log:
 
 ```json
 {
@@ -470,59 +470,59 @@ Một sự kiện quyết định có thể ghi:
 }
 ```
 
-Không cần ghi toàn bộ token, danh sách thuộc tính nhạy cảm hoặc nội dung tài liệu để có khả năng điều tra. Trường log, quyền đọc log và thời gian lưu phải được chọn phù hợp với dữ liệu của hệ thống.
+Full tokens, lists of sensitive attributes, or document contents do not need to be logged to enable investigation. Log fields, log read permissions, and retention periods must be chosen appropriately for the system's data.
 
-Phản hồi cho người gọi cũng không nhất thiết được chứa mọi chi tiết nội bộ của policy. Lý do phục vụ vận hành và thông tin được phép tiết lộ cho client là hai phạm vi khác nhau.
+Responses to callers should not necessarily contain every internal policy detail. Operational reasons and information permitted to be disclosed to clients are two separate scopes.
 
-## 12. Kiểm thử ABAC theo thuộc tính và bất biến
+## 12. Testing ABAC Against Properties and Invariants
 
-| Nhóm kiểm thử | Tình huống tiêu biểu | Kết quả cần xác nhận |
+| Test category | Representative scenario | Outcome to verify |
 | --- | --- | --- |
-| Trường hợp hợp lệ | Đúng tenant, membership và điều kiện tài liệu | Chỉ thao tác dự kiến được phép |
-| Ranh giới tenant | Giữ nguyên mọi dữ liệu khác, đổi tenant tài nguyên | Không truy cập chéo tenant |
-| Membership | Xóa project khỏi tập tham gia | Mất quyền dựa trên membership đó |
-| Phân loại | Đổi từ nội bộ sang mật | Bắt đầu áp dụng điều kiện bổ sung |
-| Thuộc tính thiếu | Không có bằng chứng bắt buộc | Không được coi là đã đạt điều kiện |
-| Thuộc tính không liên quan | Đọc nội bộ khi không cần trạng thái thiết bị | Không tự thêm điều kiện ngoài policy |
-| Kiểu dữ liệu | Boolean bị gửi thành chuỗi hoặc nhãn không hợp lệ | Adapter không diễn giải theo hướng mở quyền |
-| Action mới | Gọi export khi chỉ có rule đọc và sửa | Bị chặn mặc định |
-| Lỗi dependency | Không tải được thuộc tính cần thiết | Không thực hiện thao tác được bảo vệ |
-| Dữ liệu cũ | Membership bị thu hồi nhưng cache chưa đổi | Đáp ứng giới hạn độ trễ đã thiết kế |
-| Thực thi | Quyết định từ chối nhưng handler có tác dụng phụ | Không phát sinh tác dụng trái phép |
-| Danh sách và export | Có dữ liệu của nhiều tenant, project | Không lộ hàng hoặc số liệu ngoài phạm vi |
-| Tính đồng thời | Trạng thái tài liệu đổi sau khi kiểm tra | Không cập nhật theo điều kiện đã lỗi thời |
-| Kết hợp policy | Một policy cấp quyền, ràng buộc bắt buộc không đạt | Kết quả đúng thuật toán đã quy định |
+| Valid case | Matching tenant, membership, and document conditions | Only intended operation permitted |
+| Tenant boundary | Keep all other data identical, change resource tenant | No cross-tenant access |
+| Membership | Remove project from participation set | Loss of permissions relying on that membership |
+| Classification | Change from internal to confidential | Additional conditions begin applying |
+| Missing attributes | Missing required evidence | Not treated as meeting the condition |
+| Irrelevant attributes | Reading internal when device state is not needed | Do not invent conditions outside the policy |
+| Data types | Boolean sent as string or invalid label | Adapter does not interpret in a permission-opening direction |
+| New action | Call export when only read and update rules exist | Blocked by default |
+| Dependency failure | Unable to load required attributes | Protected operation is not executed |
+| Stale data | Membership revoked while cache has not updated | Meets designed latency bound |
+| Enforcement | Deny decision while handler has side effects | No unauthorized side effects occur |
+| Lists and exports | Data across multiple tenants and projects | No out-of-scope rows or metrics leaked |
+| Concurrency | Document state changes after check | Does not update under stale conditions |
+| Policy combination | One policy permits, mandatory constraint fails | Outcome matches specified algorithm |
 
-Một bất biến quan trọng của ví dụ là: thay tenant của tài nguyên sang tenant khác không thể làm request được cho phép. Một bất biến khác là action chưa được cấp quyền không tự được mở chỉ vì request có đủ thuộc tính.
+An important invariant of the example is: changing a resource's tenant to a different tenant cannot cause the request to become permitted. Another invariant is that an ungranted action does not automatically open simply because the request has plenty of attributes.
 
-Không nên giả định “thêm thuộc tính thì quyền chỉ tăng” hoặc “thêm thuộc tính thì quyền chỉ giảm”. Tùy policy, một thuộc tính mới có thể cấp quyền, kích hoạt điều kiện hạn chế hoặc không ảnh hưởng. Kiểm thử cần dựa trên ngữ nghĩa policy cụ thể.
+One should not assume "adding an attribute only increases permissions" or "adding an attribute only decreases permissions." Depending on the policy, a new attribute can grant access, trigger a restrictive condition, or have no effect. Testing must be based on specific policy semantics.
 
-## 13. Khi nào ABAC phù hợp và cần chuẩn bị gì?
+## 13. When Is ABAC Appropriate and What Needs Preparation?
 
-ABAC thường có ích khi nhiều yêu cầu phụ thuộc tenant, dự án, quan hệ sở hữu, nhãn dữ liệu hoặc điều kiện sử dụng; hoặc khi việc tạo role cho từng tổ hợp điều kiện khiến mô hình khó quản lý.
+ABAC is often useful when many requirements depend on tenant, project, ownership relationships, data labels, or usage conditions; or when creating roles for every combination of conditions makes the model hard to manage.
 
-Đổi lại, hệ thống phải quản trị schema thuộc tính, nguồn chuẩn, quyền sửa dữ liệu, độ mới, khả năng giải thích và kiểm thử policy. Không cần một engine phức tạp chỉ vì ứng dụng có vài điều kiện; điều cần thiết là chính sách rõ, dữ liệu đáng tin cậy và thực thi đầy đủ.
+In return, the system must govern attribute schemas, authoritative sources, data modification permissions, freshness, explainability, and policy testing. A complex engine is not required just because an application has a few conditions; what is essential is clear policies, trustworthy data, and thorough enforcement.
 
-Một cách triển khai từng phần là chọn một nhóm tài nguyên, viết các trường hợp cho phép rõ ràng, xác định nguồn thuộc tính và đặt điểm thực thi trước. Sau đó mở rộng dựa trên nhu cầu và kết quả kiểm chứng, thay vì thêm nhiều thuộc tính chưa có chủ sở hữu hoặc chưa biết cách sử dụng.
+One incremental rollout approach is to select a group of resources, write explicit allow cases, identify attribute sources, and place enforcement points first. Then expand based on needs and verification results, rather than adding many attributes without owners or clear usage.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một ứng dụng cho phép đọc tài liệu khi `subject.project == resource.project`. Chủ thể có thể tự sửa project trong hồ sơ. Client gửi project của tài liệu trong request. Khi thiếu hai giá trị, adapter thay cả hai bằng chuỗi rỗng, làm phép so sánh cho kết quả bằng nhau.
+An application allows reading a document when `subject.project == resource.project`. Subjects can edit their own project in their profile. The client sends the document's project in the request. When both values are missing, the adapter replaces both with an empty string, making the comparison evaluate as equal.
 
-Hãy xác định những lỗi thiết kế và các điều kiện cần bổ sung.
+Identify the design flaws and the conditions that need to be added.
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Đầu tiên, hai giá trị bằng nhau chưa đủ nếu nguồn dữ liệu không đáng tin cậy. Membership của chủ thể phải được quản lý bởi nguồn có thẩm quyền; project của tài liệu phải lấy từ metadata đã xác minh. Quyền sửa các thuộc tính này cũng phải được kiểm soát.
+First, two equal values are insufficient if the data sources are untrustworthy. Subject membership must be managed by an authoritative source; the document's project must come from verified metadata. Permissions to edit these attributes must also be controlled.
 
-Tiếp theo, thiếu dữ liệu không được chuẩn hóa thành một giá trị tạo ra quyền. Cần phân biệt dữ liệu chưa có với một giá trị dự án hợp lệ, kiểm tra schema và chặn khi thiếu thuộc tính bắt buộc.
+Next, missing data must not be normalized into a value that creates permission. Missing data must be distinguished from a valid project value, schemas must be validated, and requests must be blocked when required attributes are missing.
 
-Cuối cùng, policy còn phải xác định tenant, action, trạng thái chủ thể và các điều kiện nghiệp vụ liên quan. Hai tài nguyên có cùng mã project trong hai tenant không tự thuộc cùng phạm vi quyền. ABAC chỉ tạo ra kết quả đúng khi policy, thuộc tính và điểm thực thi cùng phản ánh đúng ranh giới được thiết kế.
+Finally, the policy must also specify tenant, action, subject status, and relevant business conditions. Two resources with the same project code in two different tenants do not automatically belong to the same permission scope. ABAC produces correct results only when policies, attributes, and enforcement points all accurately reflect the designed boundaries.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): định nghĩa và các cân nhắc nền tảng về ABAC.
-- [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final): các vấn đề triển khai và bảo đảm thuộc tính.
-- [AWS IAM — Define permissions based on attributes](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html): ví dụ ABAC sử dụng tag trong AWS IAM.
-- [Open Policy Agent — Introduction](https://www.openpolicyagent.org/docs): mô hình tách quyết định policy khỏi thực thi và dữ liệu đầu vào có cấu trúc.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): các nguyên tắc triển khai kiểm soát truy cập trong ứng dụng.
+- [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): definitions and foundational considerations for ABAC.
+- [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final): implementation issues and attribute assurance.
+- [AWS IAM — Define permissions based on attributes](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html): example of ABAC using tags in AWS IAM.
+- [Open Policy Agent — Introduction](https://www.openpolicyagent.org/docs): model separating policy decisions from enforcement and structured input data.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): principles for implementing access control in applications.

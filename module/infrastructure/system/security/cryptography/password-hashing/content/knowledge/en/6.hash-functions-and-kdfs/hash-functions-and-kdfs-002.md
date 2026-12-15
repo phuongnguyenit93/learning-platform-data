@@ -1,54 +1,54 @@
-# Key derivation function
+# Key Derivation Functions
 
-Một ứng dụng muốn xác minh mật khẩu đăng nhập, một công cụ sao lưu muốn tạo khóa mã hóa từ cụm mật khẩu, và một giao thức bảo mật muốn tạo các khóa riêng cho mã hóa và xác thực từ cùng một bí mật ban đầu. Cả ba đều liên quan đến **key derivation function (KDF)**, nhưng không thể dùng cùng một thuật toán và cấu hình mà không xem xét **nguồn đầu vào** và **mục đích đầu ra**.
+An application wants to verify login passwords, a backup tool wants to derive an encryption key from a passphrase, and a security protocol wants to derive separate keys for encryption and authentication from a single initial secret. All three involve a **key derivation function (KDF)**, yet they cannot share the same algorithm and configuration without examining the **input source** and **output purpose**.
 
-Bài học nằm trong chương **Hash function và KDF** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Trọng tâm module là lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, thực hành salt, chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Từ nền tảng đó, bài này giải thích KDF là gì, khi nào phải dùng **password-based KDF**, khi nào dùng **HKDF** và cách bảo vệ khóa được dẫn xuất.
+This lesson sits in the **Hash Functions and KDFs** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module focuses on storing and verifying passwords securely against offline guessing, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, and practicing salting, cost tuning, hash upgrades, and login flow protection. Building on that foundation, this lesson explains what a KDF is, when to use a **password-based KDF**, when to use **HKDF**, and how to protect derived keys.
 
-## 1. KDF giải quyết vấn đề gì?
+## 1. What Problem Does a KDF Solve?
 
-**KDF** là hàm hoặc quy trình mật mã dùng một **bí mật đầu vào** (*input keying material*, IKM) và các tham số liên quan để tạo ra một hoặc nhiều **khóa đầu ra** phù hợp cho mục đích sử dụng. Cùng đầu vào và tham số, KDF chuẩn thường cho cùng kết quả; nhờ tính xác định đó, hệ thống có thể tái tạo khóa khi cần mà không phải lưu khóa dẫn xuất ở dạng rõ.
+A **KDF** is a cryptographic function or process that takes an **input secret** (*input keying material*, IKM) and associated parameters to produce one or more **output keys** suited for their intended use. Given the same inputs and parameters, a standard KDF generally produces the same result; thanks to this determinism, a system can recompute the key when needed without storing the derived key in plaintext.
 
-Tuy nhiên, “KDF” là tên gọi của một **nhóm bài toán**. Hai tình huống quan trọng nhất là:
+However, "KDF" names a **family of problems**. The two most important scenarios are:
 
-1. **Đầu vào là mật khẩu do con người chọn.** Mật khẩu có thể có entropy thấp và dễ bị đoán. Cần một **password-based KDF** hoặc password hasher với chi phí tính toán đủ cao, chẳng hạn Argon2id, scrypt hoặc PBKDF2.
-2. **Đầu vào là khóa/bí mật mật mã có entropy cao.** Ví dụ một bí mật chung từ trao đổi khóa. Hệ thống cần trích xuất và dẫn xuất các khóa con có mục đích tách biệt. **HKDF** là công cụ điển hình; nó được thiết kế cho bài toán khác với kéo giãn mật khẩu yếu.
+1. **The input is a human-chosen password.** Passwords can have low entropy and be easy to guess. You need a **password-based KDF** or password hasher with sufficiently high computational cost, such as Argon2id, scrypt, or PBKDF2.
+2. **The input is a high-entropy cryptographic key or secret.** For example, a shared secret from a key exchange. The system needs to extract and derive purpose-separated subkeys. **HKDF** is the typical tool; it is designed for a different problem than stretching weak passwords.
 
-Một KDF không tự biến đầu vào dễ đoán thành bí mật có entropy thực sự cao. Ví dụ, tạo ra 32 byte từ mật khẩu `123456` không làm mật khẩu gốc trở thành bí mật 256 bit: đối tượng tấn công vẫn có thể thử các ứng viên, dẫn xuất khóa tương ứng và kiểm tra kết quả nếu nắm được dữ liệu phù hợp.
+A KDF does not by itself turn a predictable input into a genuinely high-entropy secret. For instance, deriving 32 bytes from the password `123456` does not make the original password a 256-bit secret: an attacker can still try candidates, derive the corresponding key, and check the result if they hold the relevant data.
 
-### “Hash” và “KDF” không phải hai tên của cùng một thao tác
+### "Hash" and "KDF" Are Not Two Names for the Same Operation
 
-| Cơ chế | Mục đích thông thường | Đặc điểm đáng chú ý |
+| Mechanism | Typical Purpose | Notable Characteristics |
 | --- | --- | --- |
-| **Hash mật mã nhanh** (SHA-256, SHA-512) | Tạo digest để kiểm tra toàn vẹn, làm thành phần của các cấu trúc mật mã khác | Được thiết kế để tính nhanh; không phù hợp để lưu mật khẩu bằng `SHA-256(password)` |
-| **Password hasher** (ví dụ Argon2id với định dạng verifier) | Lưu giá trị xác minh mật khẩu mà không lưu bản rõ | Kết hợp salt, tham số chi phí và đầu ra hash; thường trả chuỗi tự mô tả để kiểm tra lúc đăng nhập |
-| **Password-based KDF** (Argon2id dạng xuất byte, scrypt, PBKDF2) | Dẫn xuất khóa từ mật khẩu, làm mỗi lần đoán thử trở nên tốn kém | Nhận mật khẩu, salt, chi phí và độ dài khóa; có thể dùng để tạo khóa mã hóa |
-| **HKDF** | Dẫn xuất các khóa con theo mục đích từ IKM thích hợp, thường có entropy cao | Dùng HMAC với bước *extract* và *expand*; không thay thế password-based KDF |
-| **Mã hóa xác thực** (ví dụ AES-GCM) | Bảo mật và kiểm tra tính toàn vẹn dữ liệu với khóa đã có | Cần khóa thích hợp, nonce đúng quy tắc; bản thân nó không kéo giãn mật khẩu |
+| **Fast cryptographic hash** (SHA-256, SHA-512) | Produce digests for integrity checks, act as primitives in other cryptographic constructions | Designed to compute quickly; unsuitable for storing passwords via `SHA-256(password)` |
+| **Password hasher** (e.g., Argon2id in verifier format) | Store a password verification value without storing plaintext | Combines salt, cost parameters, and hash output; typically returns a self-describing string for login verification |
+| **Password-based KDF** (raw-byte Argon2id, scrypt, PBKDF2) | Derive keys from passwords while making each guess expensive | Takes password, salt, cost, and output key length; can be used to produce encryption keys |
+| **HKDF** | Derive purpose-specific subkeys from suitable, typically high-entropy IKM | Uses HMAC with *extract* and *expand* steps; does not replace a password-based KDF |
+| **Authenticated encryption** (e.g., AES-GCM) | Provide data confidentiality and integrity with an existing key | Requires a suitable key and proper nonce rules; does not itself stretch passwords |
 
-**Phân biệt cách gọi:** Argon2id có thể dùng để tạo password verifier, đồng thời có thể dùng như KDF xuất các byte khóa. Trong khi đó, **bcrypt** thông thường là cơ chế password hashing; không nên tự lấy chuỗi bcrypt (chứa salt, cost, hash) làm khóa AES. Một số hệ sinh thái có `bcrypt_pbkdf` riêng, nhưng đó là giao diện khác với cách dùng `bcrypt.hash(password)` để xác minh đăng nhập.
+**Distinguishing terminology:** Argon2id can be used to create a password verifier and can also serve as a KDF outputting raw key bytes. By contrast, **bcrypt** is typically a password hashing mechanism; you should not extract the bcrypt string (containing salt, cost, and hash) as an AES key. Some ecosystems provide a separate `bcrypt_pbkdf`, but that is a distinct interface from calling `bcrypt.hash(password)` for login verification.
 
-## 2. Hai luồng dẫn xuất khóa khác nhau
+## 2. Two Distinct Key Derivation Flows
 
 ```mermaid
 flowchart TD
-    A[Bí mật đầu vào] --> B{Bản chất đầu vào?}
-    B -->|Mật khẩu người dùng, dễ đoán| C[Password-based KDF: Argon2id / scrypt / PBKDF2]
-    C --> D[Khóa dẫn xuất hoặc password verifier]
-    B -->|IKM có entropy cao| E[HKDF Extract + Expand]
-    E --> F[Khóa con tách theo ứng dụng và ngữ cảnh]
-    D --> G[Ứng dụng: mã hóa hoặc xác minh]
-    F --> H[Ứng dụng: mã hóa / MAC / giao thức]
+    A[Input secret] --> B{Nature of input?}
+    B -->|User password, guessable| C[Password-based KDF: Argon2id / scrypt / PBKDF2]
+    C --> D[Derived key or password verifier]
+    B -->|High-entropy IKM| E[HKDF Extract + Expand]
+    E --> F[Subkeys separated by application and context]
+    D --> G[Application: encryption or verification]
+    F --> H[Application: encryption / MAC / protocol]
 ```
 
-Để quyết định đúng, hãy đặt ba câu hỏi trước khi chọn thư viện:
+To make the right decision, ask three questions before choosing a library:
 
-- **Đầu vào có thể đoán bằng từ điển không?** Nếu có, cần password hashing hoặc password-based KDF có cost thích hợp; HKDF đơn lẻ không đủ.
-- **Đầu ra được dùng để làm gì?** Lưu verifier để đăng nhập khác với lấy một khóa raw 256 bit cho AES-256-GCM.
-- **Sau này cần tái tạo, thay đổi hay thu hồi khóa ra sao?** Salt, phiên bản thuật toán, tham số, cách mã hóa mật khẩu và định danh mục đích phải được quản lý nhất quán.
+- **Can the input be guessed via dictionary attacks?** If yes, you need password hashing or a password-based KDF with appropriate cost; HKDF alone is insufficient.
+- **What will the output be used for?** Storing a login verifier differs from obtaining a raw 256-bit key for AES-256-GCM.
+- **How must keys be regenerated, rotated, or revoked later?** Salt, algorithm version, parameters, password encoding, and purpose identifiers must be managed consistently.
 
-## 3. Cấu trúc của password-based KDF
+## 3. Structure of a Password-Based KDF
 
-Một password-based KDF có thể biểu diễn ở mức khái niệm:
+A password-based KDF can be represented conceptually as:
 
 ```text
 derived_key = KDF(
@@ -60,65 +60,65 @@ derived_key = KDF(
 )
 ```
 
-Trong đó:
+Where:
 
-| Đầu vào/thuộc tính | Vai trò | Cần lưu hoặc bảo vệ thế nào? |
+| Input / Attribute | Role | How Should It Be Stored or Protected? |
 | --- | --- | --- |
-| **Password bytes** | Bí mật ban đầu; thường là UTF-8 của mật khẩu người dùng | Không ghi vào DB, log, URL hoặc telemetry; xử lý tạm thời |
-| **Salt** | Giá trị ngẫu nhiên riêng cho mỗi lần dẫn xuất/ngữ cảnh, làm các kết quả giống mật khẩu khác nhau | **Không cần bí mật**; lưu cùng metadata và sinh bằng CSPRNG |
-| **Cost parameters** | Chi phí CPU/thời gian, bộ nhớ, độ song song hoặc số vòng lặp | Không bí mật; phải lưu để tái tạo và điều chỉnh về sau |
-| **Output length** | Số byte khóa cần cho mục đích sử dụng, ví dụ 32 byte cho khóa AES-256 | Theo yêu cầu thuật toán tiêu thụ khóa |
-| **Algorithm/version** | Cách tính và phiên bản tương thích khi tái tạo khóa | Ghi rõ; không suy đoán từ độ dài hoặc mẫu đầu ra |
-| **Derived key** | Khóa được tạo từ mật khẩu và các tham số trên | **Bí mật**, không log và không lưu rõ cạnh dữ liệu đã mã hóa |
+| **Password bytes** | Initial secret; typically UTF-8 encoding of the user password | Never write to DB, logs, URLs, or telemetry; handle transiently |
+| **Salt** | Unique random value per derivation/context so identical passwords yield different outputs | **Does not need to be secret**; store alongside metadata and generate with a CSPRNG |
+| **Cost parameters** | CPU/time cost, memory, parallelism, or iteration count | Not secret; must be stored to re-derive and tune later |
+| **Output length** | Number of key bytes needed for the use case, e.g., 32 bytes for an AES-256 key | Matches the requirements of the key-consuming algorithm |
+| **Algorithm/version** | Computation method and compatible version when re-deriving the key | Record explicitly; do not infer from output length or patterns |
+| **Derived key** | Key generated from the password and the parameters above | **Secret**; never log and never store in plaintext alongside encrypted data |
 
-Nếu salt và tham số giữ nguyên, cùng mật khẩu và cùng phiên bản thuật toán sẽ tái tạo **cùng khóa**. Đổi salt, tham số hoặc mật khẩu thường làm đầu ra thay đổi. Đối với dữ liệu đã mã hóa bằng khóa cũ, điều đó có nghĩa hệ thống phải có chiến lược **giải mã bằng khóa cũ rồi mã hóa lại hoặc bọc lại khóa dữ liệu** khi cần đổi mật khẩu/cấu hình, chứ không thể chỉ cập nhật một trường metadata.
+If the salt and parameters remain unchanged, the same password and algorithm version re-derive the **same key**. Changing the salt, parameters, or password generally changes the output. For data already encrypted with an old key, this means the system must have a strategy to **decrypt with the old key and re-encrypt or re-wrap the data key** when changing passwords or configuration, rather than simply updating a metadata field.
 
-### Salt phải ngẫu nhiên và riêng theo ngữ cảnh
+### Salts Must Be Random and Context-Specific
 
-Với một ứng dụng mới, salt ngẫu nhiên dài chẳng hạn **16 byte (128 bit)** là cách bố trí thực tế thường gặp; để thư viện uy tín sinh salt khi thư viện hỗ trợ. Hai người chọn cùng mật khẩu nhưng có salt riêng sẽ nhận đầu ra khác nhau. Salt làm giảm hiệu quả bảng dò tính sẵn và việc tận dụng một kết quả cho nhiều bản ghi.
+For a new application, a random salt of, say, **16 bytes (128 bits)** is a common practical choice; let a reputable library generate the salt when it supports doing so. Two users choosing the same password with distinct salts receive different outputs. Salts reduce the effectiveness of precomputed lookup tables and reusing a single computation across multiple records.
 
-Salt **không làm mật khẩu khó đoán hơn về bản chất**. Khi kẻ tấn công lấy được bản ghi, họ thường biết cả salt và tham số, vì chúng cần thiết để xác minh. Nếu mật khẩu yếu, kẻ tấn công vẫn có thể thử đoán offline, nhưng phải tính theo các salt và cost tương ứng.
+A salt **does not make a password inherently harder to guess**. When an attacker obtains a record, they typically know both the salt and parameters because those are required for verification. If a password is weak, the attacker can still guess offline, though they must compute against the corresponding salt and cost.
 
-Không dùng email, username, thời gian hiện tại dễ đoán hoặc một hằng số chung cho mọi tài khoản làm “salt ngẫu nhiên”. Một hệ thống mã hóa tệp có thể dùng salt khác cho từng tệp hoặc lần tạo khóa; khi đó phải lưu salt cùng tệp để tái tạo khóa về sau.
+Do not use an email address, username, predictable timestamp, or a single shared constant across all accounts as a "random salt." A file encryption system can use a different salt per file or key-creation event; when doing so, the salt must be stored with the file so the key can be re-derived later.
 
-### Cost là tham số an ninh và vận hành
+### Cost Is Both a Security and Operational Parameter
 
-Cost lớn hơn thường khiến **mỗi ứng viên mật khẩu** tốn nhiều tài nguyên hơn. Nó cũng khiến lần đăng nhập, mở tệp hay đặt lại mật khẩu hợp lệ chậm và tiêu thụ bộ nhớ hơn.
+Higher cost forces **each password candidate** to consume more resources. It also makes legitimate logins, file unlocks, or password resets slower and more memory-intensive.
 
-- **Argon2id:** có tham số bộ nhớ, số lượt xử lý và độ song song.
-- **scrypt:** có các tham số điều chỉnh chi phí bộ nhớ và tính toán, thường ký hiệu `N`, `r`, `p`.
-- **PBKDF2:** số vòng lặp của một PRF như HMAC-SHA-256 là tham số quan trọng; chủ yếu nâng chi phí tính toán.
-- **bcrypt:** có cost factor dạng lũy thừa hai cho password hashing; cần hiểu giới hạn đầu vào thường **72 byte**, tùy thư viện.
+- **Argon2id:** has memory, iteration count, and parallelism parameters.
+- **scrypt:** has parameters controlling memory and computational cost, commonly denoted `N`, `r`, `p`.
+- **PBKDF2:** the iteration count of a PRF such as HMAC-SHA-256 is the primary parameter; mainly raises computational cost.
+- **bcrypt:** has an exponential (power-of-two) cost factor for password hashing; note the typical input limit of **72 bytes**, depending on the library.
 
-Không có một bộ tham số “tốt nhất” bất biến cho mọi máy chủ. Cần đo trên hạ tầng thực tế, xem xét lượng đăng nhập đồng thời, rủi ro từ chối dịch vụ, giới hạn bộ nhớ container, độ trễ chấp nhận được và khả năng nâng cấp về sau. Không đưa các tham số từ một ví dụ học tập vào production mà chưa benchmark.
+There is no universal "best" parameter set for every server. You must measure on real infrastructure, considering concurrent login volume, denial-of-service risk, container memory limits, acceptable latency, and future upgradeability. Never carry parameters from a learning example straight into production without benchmarking.
 
-## 4. Các KDF và thuật toán password hashing thường gặp
+## 4. Common KDFs and Password Hashing Algorithms
 
-| Thuật toán | Có dùng trực tiếp cho mật khẩu không? | Cơ chế làm chậm / tách khóa | Tình huống phù hợp |
+| Algorithm | Used Directly for Passwords? | Slowdown / Key-Separation Mechanism | Appropriate Use Cases |
 | --- | --- | --- | --- |
-| **Argon2id** | Có | Kết hợp sử dụng bộ nhớ và tính toán; có cấu hình thời gian, bộ nhớ, song song | Thường ưu tiên cho password verifier và dẫn xuất khóa từ mật khẩu ở hệ thống mới khi được hỗ trợ |
-| **scrypt** | Có | Yêu cầu bộ nhớ và tính toán theo tham số | KDF từ mật khẩu khi chưa dùng được Argon2id hoặc hệ sinh thái đã hỗ trợ tốt scrypt |
-| **PBKDF2-HMAC-SHA-256** | Có | Lặp PRF nhiều lần, chi phí chủ yếu là tính toán | Tương thích, triển khai lâu năm hoặc có yêu cầu chuẩn hóa/tuân thủ |
-| **bcrypt** | Có, chủ yếu cho password hashing | Cost factor và salt; có giới hạn byte đầu vào | Xác minh mật khẩu trong hệ thống sử dụng bcrypt; không lấy chuỗi hash làm khóa mã hóa |
-| **HKDF-SHA-256** | **Không nên dùng đơn lẻ để kéo giãn mật khẩu yếu** | Trích xuất và mở rộng từ IKM bằng HMAC; dùng `info` tách ngữ cảnh | Dẫn xuất khóa con từ bí mật có entropy cao hoặc từ vật liệu khóa phù hợp |
-| **SHA-256(password)** | **Không** | Rất nhanh, không có salt hay work factor nếu dùng trực tiếp | Không phải cách lưu mật khẩu hay KDF chống dò đoán offline |
+| **Argon2id** | Yes | Combines memory and computation; configurable time, memory, and parallelism | Usually preferred for password verifiers and password key derivation in new systems when supported |
+| **scrypt** | Yes | Configurable memory and computational requirements | Password KDF when Argon2id is unavailable or the ecosystem already has strong scrypt support |
+| **PBKDF2-HMAC-SHA-256** | Yes | Repeats a PRF many times; cost is primarily computational | Compatibility, long-lived deployments, or specific standardization/compliance requirements |
+| **bcrypt** | Yes, primarily for password hashing | Cost factor and salt; has an input byte limit | Verifying passwords in systems using bcrypt; do not use the hash string as an encryption key |
+| **HKDF-SHA-256** | **Should not be used alone to stretch weak passwords** | Extracts and expands from IKM using HMAC; uses `info` for context separation | Deriving subkeys from high-entropy secrets or suitable keying material |
+| **SHA-256(password)** | **No** | Very fast; no salt or work factor when used directly | Neither a password storage mechanism nor an offline-guessing-resistant KDF |
 
-Một vài lưu ý triển khai:
+A few implementation notes:
 
-**Argon2id** là biến thể kết hợp đặc điểm của Argon2i và Argon2d nhằm cân bằng phòng vệ với các kiểu tấn công liên quan đến truy cập bộ nhớ và phần cứng song song. Không nên tự triển khai lõi Argon2 hoặc tự chọn một “biến thể tương đương”; hãy dùng thư viện được duy trì và giao diện phù hợp cho password hashing hay raw key derivation.
+**Argon2id** is a hybrid variant combining properties of Argon2i and Argon2d to balance defense against attacks involving memory access and parallel hardware. Do not implement the Argon2 core yourself or invent an "equivalent variant"; use a maintained library and the appropriate interface for password hashing or raw key derivation.
 
-**scrypt** có mục tiêu làm quá trình thử đoán trở nên tốn tài nguyên bộ nhớ; nếu cấu hình quá thấp, lợi thế phòng vệ giảm. Các tham số `N`, `r`, `p` có ý nghĩa riêng, không thể so trực tiếp bằng số vòng lặp PBKDF2.
+**scrypt** aims to make guessing memory-intensive; if configured too low, its defensive advantage diminishes. The parameters `N`, `r`, and `p` have specific meanings and cannot be compared directly to PBKDF2 iteration counts.
 
-**PBKDF2** dựa trên PRF, thường dùng HMAC. Nó là lựa chọn được tiêu chuẩn hóa và triển khai rộng; tuy nhiên chi phí tính toán đơn thuần có thể đem lại lợi thế cho phần cứng chuyên dụng hơn so với một KDF thiết kế sử dụng nhiều bộ nhớ, tùy cấu hình và bối cảnh.
+**PBKDF2** relies on a PRF, commonly HMAC. It is widely standardized and deployed; however, purely computational cost can favor specialized hardware compared to a memory-hard KDF, depending on configuration and context. Even so, PBKDF2 remains relevant in environments with specific compatibility or compliance/validation requirements.
 
-**bcrypt** vẫn có giá trị trong những hệ thống xác thực hiện hữu khi được cấu hình phù hợp. Nhưng chuỗi verifier bcrypt không phải API chung để sinh khóa AES. Với mật khẩu dài hoặc Unicode, cần xác định rõ cách chuyển sang byte và giới hạn đầu vào của thư viện; tuyệt đối tránh cắt bớt mật khẩu một cách im lặng.
+**bcrypt** remains valuable in existing authentication systems when configured properly. However, a bcrypt verifier string is not a general-purpose API for generating AES keys. For long or Unicode passwords, explicitly define the byte conversion and library input limits; strictly avoid silently truncating passwords.
 
-## 5. HKDF: dẫn xuất khóa con từ bí mật có entropy cao
+## 5. HKDF: Deriving Subkeys from High-Entropy Secrets
 
-**HKDF** (HMAC-based Extract-and-Expand Key Derivation Function, RFC 5869) tổ chức dẫn xuất thành hai giai đoạn:
+**HKDF** (HMAC-based Extract-and-Expand Key Derivation Function, RFC 5869) structures key derivation into two stages:
 
-1. **Extract:** lấy IKM và salt tùy chọn để tạo một *pseudorandom key* (PRK).
-2. **Expand:** dùng PRK, số byte đầu ra và trường `info` để sinh vật liệu khóa cần thiết.
+1. **Extract:** takes the IKM and an optional salt to produce a *pseudorandom key* (PRK).
+2. **Expand:** uses the PRK, desired output byte length, and the `info` field to generate the required keying material.
 
 ```text
 PRK       = HKDF-Extract(salt, IKM)
@@ -126,49 +126,49 @@ key_enc   = HKDF-Expand(PRK, info="my-app/v1/encryption", L=32)
 key_mac   = HKDF-Expand(PRK, info="my-app/v1/authentication", L=32)
 ```
 
-`info` đóng vai trò **phân tách miền sử dụng** (*domain separation*). Cùng một bí mật gốc có thể dẫn xuất các khóa khác nhau cho mục đích khác nhau bằng các nhãn không nhập nhằng, có phiên bản và ngữ cảnh rõ ràng. Không nên tái dùng cùng một khóa một cách tùy tiện cho mã hóa, HMAC, ký token và những thành phần độc lập.
+`info` serves as **domain separation**. From the same root secret, distinct keys can be derived for different purposes using unambiguous, versioned, context-specific labels. Do not arbitrarily reuse the same key across encryption, HMAC, token signing, and independent components.
 
-**HKDF không phải password hasher.** Nó được tối ưu cho trường hợp IKM đã có entropy thích hợp, không có work factor được thiết kế để cản trở việc thử hàng loạt mật khẩu yếu. Nếu lấy trực tiếp `HKDF(password)` rồi lưu một verifier hoặc dùng để mã hóa dữ liệu, một kẻ tấn công có bản ghi có thể thử đoán nhanh. Với đầu vào là mật khẩu, hãy dùng Argon2id, scrypt hoặc PBKDF2 phù hợp **trước**; nếu cần nhiều khóa con, có thể kết hợp với HKDF trên vật liệu khóa đã dẫn xuất, với đánh giá kiến trúc và quản lý khóa rõ ràng.
+**HKDF is not a password hasher.** It is optimized for cases where the IKM already has adequate entropy and has no work factor designed to impede bulk guessing of weak passwords. If you feed `HKDF(password)` directly into a stored verifier or data encryption, an attacker with the record can guess rapidly. For password inputs, apply a suitable Argon2id, scrypt, or PBKDF2 **first**; if multiple subkeys are needed, HKDF can be chained on the derived keying material, accompanied by clear architectural review and key management.
 
-Lưu ý rằng HKDF cũng **không tự tạo entropy mới** từ mật khẩu yếu sau khi qua một password KDF. Việc kết hợp HKDF giúp tách mục đích sử dụng khóa; mức chống đoán mật khẩu vẫn chủ yếu phụ thuộc vào mật khẩu ban đầu và chi phí của password KDF.
+Note that HKDF also **does not create new entropy** out of a weak password even after a password KDF. Combining HKDF separates key usage; resistance to password guessing still depends primarily on the original password and the cost of the password KDF.
 
-## 6. Password KDF và password verifier: cùng họ công cụ, hai mục đích
+## 6. Password KDFs and Password Verifiers: Same Family, Two Goals
 
-Trong xác thực đăng nhập, thông thường ta chỉ cần trả lời **“Mật khẩu vừa nhập có đúng không?”**. Thư viện password hashing có thể tạo verifier tự mô tả, ví dụ:
+In login authentication, we usually only need to answer **"Is the submitted password correct?"** A password hashing library can generate a self-describing verifier, for example:
 
 ```text
 $argon2id$v=19$m=<memory>,t=<iterations>,p=<parallelism>$<salt>$<hash>
 ```
 
-Chuỗi minh họa chứa tên thuật toán, phiên bản, tham số, salt và hash. Đây **không phải mật khẩu có thể giải mã**. Luồng điển hình:
+The illustrative string contains the algorithm name, version, parameters, salt, and hash. This is **not a decryptable password**. Typical flow:
 
 ```mermaid
 flowchart LR
-    P[Mật khẩu người dùng nhập] --> H[Password hasher]
-    H --> V[Verifier: thuật toán + cost + salt + hash]
-    V --> DB[(Cơ sở dữ liệu)]
-    IN[Mật khẩu ở lần đăng nhập sau] --> VERIFY[API verify]
+    P[User-submitted password] --> H[Password hasher]
+    H --> V[Verifier: algorithm + cost + salt + hash]
+    V --> DB[(Database)]
+    IN[Password on subsequent login] --> VERIFY[verify API]
     DB --> VERIFY
-    VERIFY --> RESULT{Hợp lệ?}
-    RESULT -->|Có| LOGIN[Xác lập phiên an toàn]
-    RESULT -->|Không| DENY[Từ chối với lỗi chung]
+    VERIFY --> RESULT{Valid?}
+    RESULT -->|Yes| LOGIN[Establish secure session]
+    RESULT -->|No| DENY[Reject with generic error]
 ```
 
-Đối với ứng dụng đăng nhập, ưu tiên API cấp cao kiểu `hash(password)`, `verify(verifier, password)` và `needsRehash(verifier)`. Chúng giúp quản lý salt, định dạng, tham số và nâng cấp. Không tự so sánh chuỗi digest theo cách dễ tạo lỗi hoặc tự xây một giao thức xác thực khi thư viện đã cung cấp API phù hợp.
+For login applications, prefer high-level APIs such as `hash(password)`, `verify(verifier, password)`, and `needsRehash(verifier)`. They handle salts, formatting, parameters, and upgrades. Do not manually compare digest strings in an error-prone way or build your own authentication protocol when the library already provides an appropriate API.
 
-Ngược lại, một công cụ **mã hóa tệp bằng mật khẩu** cần **byte khóa bí mật** để dùng cho thuật toán mã hóa xác thực như AES-GCM. Khi đó ta dùng API password KDF tạo vật liệu khóa có độ dài yêu cầu, nhưng phải bảo vệ khóa tạm thời trong bộ nhớ, xử lý nonce và lưu metadata đủ để mở lại tệp.
+Conversely, a **password-based file encryption** tool needs **secret key bytes** for an authenticated encryption algorithm such as AES-GCM. In that case, use a password KDF API that produces keying material of the requested length, while protecting transient keys in memory, handling nonces properly, and storing sufficient metadata to reopen the file.
 
-| Yêu cầu | Nên dùng | Cần lưu |
+| Requirement | Recommended Approach | What to Store |
 | --- | --- | --- |
-| Xác minh mật khẩu đăng nhập | Password hasher như Argon2id dạng verifier | Verifier có salt, cost, version; **không lưu mật khẩu rõ** |
-| Tạo khóa mã hóa từ mật khẩu mở tệp | Password KDF sinh raw key, sau đó AEAD | Tên/phiên bản KDF, salt, cost, thông số AEAD, nonce, ciphertext và tag |
-| Sinh khóa con cho nhiều chức năng từ một bí mật khóa | HKDF với `info` theo từng mục đích | Context/phiên bản cần cho việc dẫn xuất, không lưu lộ bí mật gốc |
+| Login password verification | Password hasher such as verifier-mode Argon2id | Verifier with salt, cost, version; **never store plaintext passwords** |
+| Derive encryption key from password to unlock files | Password KDF producing raw key, then AEAD | KDF name/version, salt, cost, AEAD parameters, nonce, ciphertext, and tag |
+| Generate subkeys for multiple functions from one key secret | HKDF with purpose-specific `info` | Context/version needed for derivation; never expose the root secret |
 
-Đặc biệt, việc mã hóa dữ liệu bằng khóa dẫn xuất từ mật khẩu tạo ra một **mục tiêu thử đoán ngoại tuyến**: ai có ciphertext và thông số liên quan có thể thử một mật khẩu rồi kiểm tra thành công bằng tag xác thực. Salt và KDF chậm giúp giảm tốc độ, nhưng không khiến mật khẩu yếu trở nên an toàn tuyệt đối.
+Specifically, encrypting data with a password-derived key creates an **offline guessing target**: anyone holding the ciphertext and associated parameters can test a password candidate and check whether decryption succeeds via the authentication tag. Salts and slow KDFs reduce guessing speed, but do not make weak passwords unconditionally safe.
 
-## 7. Ví dụ thực hành: dẫn xuất khóa bằng Argon2id để mã hóa
+## 7. Practical Example: Deriving an Encryption Key with Argon2id
 
-Ví dụ Python sau minh họa từng bước: sinh salt ngẫu nhiên, dùng Argon2id tạo khóa 32 byte, dùng **AES-256-GCM** mã hóa nội dung và lưu metadata để tái tạo khóa. Ví dụ dùng các thư viện `argon2-cffi` và `cryptography`; chỉ để học nguyên lý, chưa phải định dạng tệp production hoặc hệ thống quản lý khóa hoàn chỉnh.
+The following Python example illustrates step by step: generating a random salt, using Argon2id to derive a 32-byte key, using **AES-256-GCM** to encrypt content, and storing metadata to re-derive the key. The example uses the `argon2-cffi` and `cryptography` libraries; it is solely for learning principles and is not a complete production file format or key management system.
 
 ```python
 import json
@@ -177,8 +177,8 @@ import secrets
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-# Đơn vị memory_cost của argon2-cffi là KiB: 65.536 KiB = 64 MiB.
-# Đây là cấu hình minh họa; cần benchmark trước khi triển khai thực tế.
+# argon2-cffi memory_cost unit is KiB: 65,536 KiB = 64 MiB.
+# This is an illustrative configuration; benchmark before real deployment.
 PARAMS = {"time_cost": 3, "memory_cost": 65536, "parallelism": 1}
 
 
@@ -191,12 +191,12 @@ def derive_key(password: str, salt: bytes) -> bytes:
         parallelism=PARAMS["parallelism"],
         hash_len=32,
         type=Type.ID,  # Argon2id
-        version=19,     # Cố định phiên bản thuật toán
+        version=19,     # Pin the algorithm version
     )
 
 
 def header_bytes(header: dict) -> bytes:
-    # Biểu diễn nhất quán để AES-GCM xác thực cả metadata.
+    # Deterministic representation so AES-GCM authenticates the metadata as well.
     return json.dumps(
         header, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
@@ -225,8 +225,8 @@ def encrypt_note(password: str, plaintext: bytes) -> dict:
 def decrypt_note(password: str, record: dict) -> bytes:
     fields = ("format", "kdf", "argon2_version", "params", "cipher", "salt", "nonce")
     header = {name: record[name] for name in fields}
-    # Chỉ chấp nhận phiên bản và chi phí đã được ứng dụng đánh giá.
-    # Triển khai thật cần bộ phân tích phiên bản có giới hạn tài nguyên.
+    # Only accept versions and costs evaluated by the application.
+    # Real implementations need a version parser with resource bounds.
     if (header["format"] != 1 or header["kdf"] != "argon2id"
             or header["argon2_version"] != 19
             or header["cipher"] != "AES-256-GCM"
@@ -244,77 +244,77 @@ def decrypt_note(password: str, record: dict) -> bytes:
     )
 ```
 
-Với cùng mật khẩu, salt và cấu hình, hàm `derive_key` tạo lại đúng 32 byte khóa để giải mã. Mỗi lần tạo bản ghi mới sử dụng salt và nonce mới; mã hóa bằng AEAD giúp phát hiện ciphertext hoặc header bị thay đổi. Nếu nhập sai mật khẩu hoặc dữ liệu bị sửa, giải mã AES-GCM sẽ không xác thực được tag (thường ném ngoại lệ như `InvalidTag`). Ứng dụng nên xử lý lỗi phù hợp mà không tiết lộ chi tiết nhạy cảm.
+With the same password, salt, and configuration, `derive_key` reproduces the exact 32-byte key for decryption. Each newly created record uses a fresh salt and nonce; encrypting with AEAD detects tampering in either the ciphertext or the header. If the wrong password is entered or data is modified, AES-GCM decryption fails tag authentication (typically raising an exception such as `InvalidTag`). The application should handle errors appropriately without leaking sensitive details.
 
-Ví dụ cố định `PARAMS` cho **format 1** nên chỉ đọc được những bản ghi cùng cấu hình. Muốn hỗ trợ nhiều phiên bản, cần nhánh giải mã rõ ràng theo metadata với **giới hạn tham số hợp lệ**, sau đó có thể giải mã bằng cấu hình cũ và mã hóa lại bằng cấu hình mới. Không tùy ý đưa các tham số từ tệp chưa tin cậy vào hàm KDF: giá trị bộ nhớ quá lớn có thể làm ứng dụng cạn tài nguyên. Hệ thống production còn cần giới hạn kích thước dữ liệu, quản lý lỗi, lưu tệp an toàn, quản lý phiên bản và quy trình xoay khóa.
+This example hardcodes `PARAMS` for **format 1**, so it can only read records with that exact configuration. To support multiple versions, you need explicit decryption branches keyed by metadata with **bounds on valid parameters**, after which you can decrypt with the old configuration and re-encrypt with the new one. Never pass untrusted parameters from a file directly into a KDF: an excessively large memory value can exhaust application resources. Production systems also require data size limits, error handling, safe file storage, versioning, and key rotation workflows.
 
-**Không đưa đoạn mã lên máy chủ đăng nhập để thay password hasher cấp cao.** Trường hợp xác minh đăng nhập cần verifier; trường hợp này cần khóa mã hóa, và hai vòng đời không giống nhau.
+**Do not put this code on a login server as a replacement for a high-level password hasher.** Login verification requires a verifier; this use case requires an encryption key, and the two lifecycles are different.
 
-### Khi người dùng đổi mật khẩu thì sao?
+### What Happens When a User Changes Their Password?
 
-Giả sử một tệp được mã hóa bằng `key_old = Argon2id(password_old, salt_old, params_old)`. Sau khi người dùng đổi sang mật khẩu mới, không thể chỉ viết đè `password_hash` của tài khoản hoặc thay chuỗi salt trong header tệp rồi kỳ vọng tệp tự giải mã bằng mật khẩu mới.
+Suppose a file was encrypted with `key_old = Argon2id(password_old, salt_old, params_old)`. After the user changes to a new password, you cannot simply overwrite the account's `password_hash` or replace the salt string in the file header and expect the file to decrypt with the new password.
 
-Có hai hướng thiết kế:
+There are two design approaches:
 
-1. **Mã hóa lại:** khi còn truy cập được mật khẩu/khóa cũ, giải mã tệp rồi mã hóa lại bằng khóa dẫn xuất từ mật khẩu mới, salt mới và cấu hình mới.
-2. **Envelope encryption:** sinh **data encryption key (DEK)** ngẫu nhiên để mã hóa dữ liệu; dùng khóa dẫn xuất từ mật khẩu làm **key-encryption key (KEK)** để bọc DEK. Khi đổi mật khẩu, nếu đã giải bọc được DEK bằng KEK cũ, có thể bọc lại DEK bằng KEK mới mà không cần mã hóa lại toàn bộ dữ liệu lớn.
+1. **Re-encryption:** while the old password/key is still accessible, decrypt the file and re-encrypt it with a key derived from the new password, a new salt, and the new configuration.
+2. **Envelope encryption:** generate a random **data encryption key (DEK)** to encrypt the data; use the password-derived key as a **key-encryption key (KEK)** to wrap the DEK. On password change, once the DEK is unwrapped with the old KEK, it can be re-wrapped with the new KEK without re-encrypting large data volumes.
 
-Envelope encryption giúp quản lý vòng đời, nhưng cần thiết kế xác thực, bảo vệ bản bọc khóa, nonce và thuật toán phù hợp. Nó không tự giải quyết vấn đề khôi phục dữ liệu khi người dùng mất mật khẩu cũ mà hệ thống không có cơ chế recovery độc lập.
+Envelope encryption simplifies lifecycle management, but requires proper authentication, protection of wrapped keys, nonce handling, and suitable algorithms. It does not solve data recovery if the user loses their old password and the system has no independent recovery mechanism.
 
-## 8. Đánh giá mối đe dọa dò đoán ngoại tuyến
+## 8. Assessing Offline Guessing Threats
 
-Đối tượng có **password verifier** hoặc ciphertext mã hóa bằng khóa bắt nguồn từ mật khẩu có thể lựa chọn một ứng viên, chạy KDF với salt và tham số lấy từ bản ghi, rồi kiểm tra ứng viên đó có khớp hay giải mã hợp lệ không. Trong bối cảnh offline, kẻ tấn công dùng phần cứng của họ; giới hạn lượt đăng nhập qua API **không trực tiếp làm chậm** những phép thử đó.
+An actor holding a **password verifier** or ciphertext encrypted with a password-derived key can pick a candidate, run the KDF with the salt and parameters taken from the record, and check whether the candidate matches or decrypts cleanly. In an offline context, the attacker uses their own hardware; API login rate limits **do not directly slow down** those attempts.
 
-Vì vậy cần tách:
+Therefore, separate the following concerns:
 
-- **Độ mạnh của mật khẩu:** độ khó đoán của nguồn sinh mật khẩu và phân phối lựa chọn thực tế của người dùng.
-- **Chi phí của KDF:** thời gian, bộ nhớ, độ song song mà mỗi phép thử phải chi trả trên phần cứng tương ứng.
-- **Phạm vi dữ liệu lộ:** có bao nhiêu verifier/ciphertext và salt, có lộ pepper hoặc những bí mật khác không.
-- **Lớp bảo vệ sau khi mật khẩu bị đoán:** MFA, giám sát đăng nhập, vô hiệu hóa phiên, recovery và cảnh báo bất thường.
+- **Password strength:** unpredictability of the password generation source and actual user selection distribution.
+- **KDF cost:** time, memory, and parallelism paid per trial on the relevant hardware.
+- **Exposure scope:** how many verifiers/ciphertexts and salts were leaked, and whether a pepper or other secrets were also exposed.
+- **Post-compromise defenses:** MFA, login monitoring, session revocation, recovery flows, and anomaly alerting.
 
-Ví dụ định lượng chỉ để hiểu quan hệ: nếu **một luồng xử lý** cần trung bình 200 ms cho mỗi phép thử thì một triệu ứng viên sẽ cần khoảng `1.000.000 × 0,2 = 200.000 giây`, tương đương **55,6 giờ chạy nối tiếp**. Không được dùng số này như dự đoán thời gian bẻ khóa thật: phần cứng chuyên dụng, chạy song song, giới hạn bộ nhớ và thứ tự đoán có thể làm kết quả rất khác, còn mật khẩu phổ biến có thể xuất hiện trong vài lần đầu.
+A quantitative illustration purely to understand the relationship: if **one processing thread** takes an average of 200 ms per trial, one million candidates require roughly `1,000,000 × 0.2 = 200,000 seconds`, or **55.6 hours sequentially**. Do not treat this number as a real-world cracking time prediction: specialized hardware, parallel execution, memory constraints, and guess ordering can yield very different results, and common passwords may appear among the very first tries.
 
-Lưu trữ verifier được thiết kế tốt còn giúp **chuyển đổi thuật toán/chi phí**. Ví dụ, sau khi xác minh thành công bằng hash cũ, hệ thống kiểm tra `needsRehash` rồi tạo hash mới với salt và tham số hiện tại. Đối với tệp được mã hóa, chuyển đổi KDF cần cách tiếp cận quản lý khóa như phần trước, không thể cập nhật metadata đơn thuần.
+Well-designed verifier storage also enables **algorithm/cost migration**. For example, after successful verification against a legacy hash, the system checks `needsRehash` and generates a new hash with a fresh salt and current parameters. For encrypted files, KDF migration requires key-management approaches like those above rather than merely updating metadata.
 
-## 9. Những sai lầm dễ gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Dùng `SHA-256(password)` làm khóa mã hóa hoặc password verifier | Thử đoán offline rất nhanh; không có salt và cost chuyên dụng | Dùng password KDF phù hợp, salt riêng và cấu hình chi phí được đo |
-| Dùng `HKDF(password)` thay Argon2id vì đầu ra đã dài 32 byte | HKDF không có cơ chế kéo giãn chi phí dành cho mật khẩu yếu | Dùng password KDF trước, chỉ dùng HKDF bổ sung khi có nhu cầu dẫn xuất khóa con |
-| Dùng cùng salt hằng số cho mọi tài khoản | Các đầu vào giống nhau cho đầu ra giống nhau, thuận lợi cho việc dùng chung phép đoán | Sinh salt ngẫu nhiên riêng cho mỗi verifier/ngữ cảnh |
-| Giấu thuật toán hoặc salt như bí mật duy nhất | Phụ thuộc vào “bảo mật bằng che giấu”; bản ghi có thể tiết lộ cấu hình | Dùng thuật toán được đánh giá; lưu tham số minh bạch, bảo vệ mật khẩu và pepper nếu dùng |
-| Lấy chuỗi bcrypt verifier làm khóa AES | Chuỗi được tạo cho xác minh, không phải vật liệu khóa raw có ngữ nghĩa thích hợp | Dùng API raw-key KDF được thiết kế và tài liệu hóa |
-| Coi output 256 bit là có 256 bit entropy | Đánh giá quá mức độ khó đoán của mật khẩu yếu | Đánh giá đầu vào, quy trình sinh mật khẩu, cost và kịch bản tấn công |
-| Chỉ thay salt/cost của tệp đã mã hóa khi đổi mật khẩu | Không thể tái tạo khóa cũ, dẫn đến mất khả năng giải mã | Giải mã rồi mã hóa lại, hoặc bọc lại DEK bằng KEK mới |
-| Nhận tham số KDF không giới hạn từ file/token | Có thể bị lợi dụng để dùng hết CPU/bộ nhớ | Kiểm tra định dạng, phiên bản và giới hạn tài nguyên trước khi chạy KDF |
-| Coi rate limiting thay thế password hashing | Tấn công offline không qua API đăng nhập | Phối hợp rate limiting, MFA, password hasher và bảo vệ dữ liệu |
+| Using `SHA-256(password)` as an encryption key or password verifier | Very fast offline guessing; lacks salt and dedicated cost | Use a suitable password KDF, a unique salt, and measured cost settings |
+| Using `HKDF(password)` instead of Argon2id because the output is 32 bytes | HKDF has no cost-stretching mechanism for weak passwords | Use a password KDF first; add HKDF only when subkey derivation is needed |
+| Using the same constant salt for all accounts | Identical inputs yield identical outputs, aiding shared guessing work | Generate a unique random salt per verifier/context |
+| Hiding the algorithm or salt as the sole secret | Relies on "security by obscurity"; records can reveal the configuration | Use vetted algorithms; store parameters transparently, protect passwords and any pepper |
+| Using a bcrypt verifier string as an AES key | String is formatted for verification, not raw keying material with suitable semantics | Use a documented raw-key KDF API designed for key generation |
+| Assuming a 256-bit output has 256 bits of entropy | Overestimates the unpredictability of weak passwords | Assess input distribution, password generation, cost, and attack scenarios |
+| Updating only the salt/cost of an encrypted file on password change | Unable to re-derive the old key, causing decryption failure | Decrypt and re-encrypt, or re-wrap the DEK with the new KEK |
+| Accepting unbounded KDF parameters from a file/token | Can be abused to exhaust CPU/memory | Validate format, version, and resource bounds before executing the KDF |
+| Treating rate limiting as a substitute for password hashing | Offline attacks bypass the login API | Combine rate limiting, MFA, password hashers, and data protection |
 
-## 10. Bài tập tư duy và kiểm tra thiết kế
+## 10. Thought Exercises and Design Checks
 
-**Tình huống A:** một dịch vụ cần lưu password verifier của người dùng. Nhóm phát triển đề xuất `HKDF-SHA256(password, salt)` vì đầu ra dài 32 byte. **Đánh giá:** không phù hợp. HKDF không làm việc thử hàng loạt mật khẩu yếu tốn tài nguyên theo cách password KDF. Dùng Argon2id/scrypt/PBKDF2 hoặc một password hasher chuyên dụng, với salt và cost phù hợp, và ưu tiên API verify/rehash.
+**Scenario A:** A service needs to store user password verifiers. The development team proposes `HKDF-SHA256(password, salt)` because it outputs 32 bytes. **Assessment:** Inappropriate. HKDF does not make bulk testing of weak passwords resource-intensive the way a password KDF does. Use Argon2id/scrypt/PBKDF2 or a dedicated password hasher with appropriate salt and cost, preferring verify/rehash APIs.
 
-**Tình huống B:** một ứng dụng mã hóa ghi chú bằng mật khẩu người dùng. Sau khi nâng tham số Argon2id, ghi chú cũ không giải mã được. **Nguyên nhân:** cùng mật khẩu và salt nhưng **cost parameters khác có thể cho khóa khác**. Phải lưu cấu hình ban đầu, giải mã theo cấu hình cũ và chuyển đổi dữ liệu/khóa có kiểm soát.
+**Scenario B:** An app encrypts notes using the user's password. After raising Argon2id parameters, old notes fail to decrypt. **Root cause:** With the same password and salt, **different cost parameters generally yield a different key**. You must store the original configuration, decrypt under the old parameters, and perform a controlled data/key migration.
 
-**Tình huống C:** một giao thức có khóa phiên 32 byte ngẫu nhiên và cần hai khóa độc lập cho hai mục đích. **Hướng xử lý:** dùng HKDF với các nhãn `info` khác nhau, ví dụ `app/v1/encryption` và `app/v1/authentication`; giữ bí mật IKM và không dùng lại cùng khóa cho các mục đích tùy tiện.
+**Scenario C:** A protocol has a random 32-byte session key and needs two independent keys for two purposes. **Solution:** Use HKDF with distinct `info` labels such as `app/v1/encryption` and `app/v1/authentication`; keep the IKM secret and do not reuse the same key across arbitrary purposes.
 
-**Tình huống D:** nhân viên vận hành lấy được bản sao DB chứa Argon2id verifier, salt và tham số, nhưng không có quyền truy cập máy chủ. **Đánh giá:** vẫn có nguy cơ dò đoán mật khẩu ngoại tuyến. Salt không bí mật; KDF chỉ làm từng lần thử tốn tài nguyên. Cần phân quyền để giảm khả năng lấy verifier, thiết lập chi phí phù hợp, xử lý sự cố và bảo vệ đăng nhập bằng MFA.
+**Scenario D:** An operations staff member obtains a DB backup containing Argon2id verifiers, salts, and parameters, but has no server access. **Assessment:** Offline password guessing risk still exists. Salts are not secret; the KDF only makes each trial resource-intensive. Enforce access controls to limit verifier exposure, set appropriate costs, run incident response, and protect logins with MFA.
 
-**Tình huống E:** ứng dụng nhập mật khẩu Unicode, dùng bcrypt và cắt đầu vào ở 72 byte mà không báo người dùng. **Đánh giá:** các chuỗi dài có thể trở nên không phân biệt được ở phần bị cắt, phụ thuộc thư viện. Cần tránh cắt im lặng, hiểu giới hạn byte, chọn thuật toán và chính sách nhập phù hợp.
+**Scenario E:** An app accepts Unicode passwords, uses bcrypt, and silently truncates inputs at 72 bytes without informing users. **Assessment:** Long strings can become indistinguishable beyond the truncation point, depending on the library. Avoid silent truncation, understand byte limits, and choose an appropriate algorithm and input policy.
 
-## 11. Những nguyên tắc cần nhớ
+## 11. Key Principles to Remember
 
-- **KDF dẫn xuất khóa từ bí mật ban đầu; chọn KDF theo bản chất của nguồn bí mật.** Mật khẩu do con người chọn khác với khóa mật mã ngẫu nhiên.
-- **Đối với mật khẩu, dùng password-based KDF hoặc password hasher** có salt, tham số chi phí phù hợp và thư viện được duy trì. Argon2id thường được ưu tiên khi điều kiện triển khai cho phép; scrypt và PBKDF2 có tình huống sử dụng riêng.
-- **Đối với bí mật có entropy cao cần tách khóa con, dùng HKDF** với nhãn ngữ cảnh rõ ràng. HKDF đơn lẻ không phải phương án chống dò đoán mật khẩu ngoại tuyến.
-- **Một khóa đầu ra dài không làm tăng entropy của mật khẩu yếu.** Salt cản trở dùng chung kết quả đoán; work factor làm mỗi phép thử tốn tài nguyên; pepper là lớp bổ sung nếu được quản lý tách biệt.
-- **Xác minh đăng nhập và mã hóa dữ liệu có vòng đời khác nhau.** Verifier có thể rehash sau đăng nhập thành công; dữ liệu đã mã hóa cần tái tạo khóa cũ để giải mã, rồi mới chuyển đổi.
-- **Lưu đủ metadata và kiểm tra tham số đầu vào.** Đó là điều kiện để tái tạo khóa, nâng cấp an toàn và tránh bị lợi dụng tiêu thụ tài nguyên.
+- **KDFs derive keys from an initial secret; choose the KDF based on the nature of the secret source.** Human-chosen passwords differ from random cryptographic keys.
+- **For passwords, use a password-based KDF or password hasher** with a salt, suitable cost parameters, and a maintained library. Argon2id is typically preferred when deployment conditions allow; scrypt and PBKDF2 have their own use cases.
+- **For high-entropy secrets requiring subkey separation, use HKDF** with clear context labels. HKDF alone is not a defense against offline password guessing.
+- **A long output key does not increase the entropy of a weak password.** Salts impede shared guessing work; work factors make each trial resource-intensive; a pepper is an extra layer if managed separately.
+- **Login verification and data encryption have different lifecycles.** Verifiers can be rehashed after successful login; encrypted data requires re-deriving the old key to decrypt before migrating.
+- **Store complete metadata and validate input parameters.** This is required to re-derive keys, upgrade safely, and prevent resource-exhaustion abuse.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): lựa chọn Argon2id, scrypt, bcrypt, PBKDF2; salt, pepper, cost và nâng cấp.
-- [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106): thiết kế, các biến thể và tham số Argon2.
-- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869): hai bước extract/expand và vai trò của `info`.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): cấu trúc và tham số scrypt.
-- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2 và ứng dụng dẫn xuất khóa từ mật khẩu.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): choosing Argon2id, scrypt, bcrypt, PBKDF2; salts, peppers, cost, and upgrades.
+- [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106): Argon2 design, variants, and parameters.
+- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869): two-step extract/expand and the role of `info`.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): scrypt structure and parameters.
+- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2 and password-based key derivation.

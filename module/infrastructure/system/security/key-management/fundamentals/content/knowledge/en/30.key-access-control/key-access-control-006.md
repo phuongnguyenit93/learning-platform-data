@@ -1,77 +1,77 @@
 # Read key permission
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa và phạm vi của quyền đọc khóa trong hệ thống quản lý khóa mật mã.
-- Phân biệt đọc metadata, đọc public key, export raw key material và sử dụng key qua cryptographic operation.
-- Thiết kế RBAC, ABAC và policy theo principal, key, action, purpose, tenant và môi trường.
-- Áp dụng least privilege, default deny, separation of duties và kiểm soát truy cập theo vòng đời key.
-- Hiểu khác biệt giữa quyền đọc trong Java KeyStore, secret manager, HSM/PKCS#11 và KMS.
-- Bảo vệ key material trong bộ nhớ, cache, log, backup và các kênh vận hành.
-- Kiểm thử policy, audit access và xử lý tình huống cấp quyền khẩn cấp hoặc nghi ngờ compromise.
+- Explain the meaning and scope of read key permission in a cryptographic key management system.
+- Distinguish reading metadata, reading public keys, exporting raw key material, and using keys via cryptographic operations.
+- Design RBAC, ABAC, and policies by principal, key, action, purpose, tenant, and environment.
+- Apply least privilege, default deny, separation of duties, and lifecycle-based access control.
+- Understand differences in read permissions across Java KeyStore, secret managers, HSM/PKCS#11, and KMS.
+- Protect key material in memory, caches, logs, backups, and operational channels.
+- Test policies, audit access, and handle emergency access or suspected compromise scenarios.
 
-## 1. Read key permission là gì?
+## 1. What is read key permission?
 
-Read key permission là quyền cho phép một principal truy cập thông tin hoặc key material của một cryptographic key. Tuy nhiên, từ “read” có thể mang nhiều nghĩa. Một hệ thống an toàn phải định nghĩa rõ principal được đọc metadata, public key, secret/private key bytes hay chỉ được gọi một phép toán bằng key.
+Read key permission is an authorization that allows a principal to access information or key material of a cryptographic key. However, the word “read” can carry multiple meanings. A secure system must explicitly define whether the principal is allowed to read metadata, public keys, secret/private key bytes, or only invoke an operation using the key.
 
-Ví dụ, một service có thể cần biết algorithm và key version để chọn cách giải mã, nhưng không cần lấy raw AES key ra khỏi KMS. Một verifier cần public key để xác minh chữ ký, nhưng không cần private signing key. Một application có thể cần gọi `Decrypt` hoặc `Sign` mà không được export key material.
+For example, a service may need to know the algorithm and key version to choose how to decrypt, without retrieving the raw AES key from the KMS. A verifier needs the public key to verify signatures, without needing the private signing key. An application may need to call `Decrypt` or `Sign` without being allowed to export key material.
 
-Vì vậy, không nên gộp mọi thao tác thành một quyền chung `read`. Quyền đọc phải được chia thành action có ý nghĩa bảo mật rõ ràng, gắn với key cụ thể, principal cụ thể và mục đích sử dụng được phê duyệt.
+Therefore, all operations should not be bundled into a single generic `read` permission. Read permissions must be divided into actions with clear security semantics, tied to a specific key, specific principal, and approved usage purpose.
 
-## 2. Bốn loại truy cập thường bị gọi chung là read
+## 2. Four types of access often conflated as read
 
-| Loại truy cập | Nội dung | Mức nhạy cảm điển hình |
+| Access type | Contents | Typical sensitivity |
 |---|---|---|
-| Read metadata | Alias, key ID, algorithm, size, state, owner, version, creation time | Thấp đến trung bình; metadata vẫn có thể nhạy cảm |
-| Read public key | Lấy public key hoặc certificate để verify/encrypt | Thường có thể công khai; cần bảo đảm integrity và provenance |
-| Export key material | Lấy raw secret key hoặc private key bytes | Rất cao; có thể làm mất kiểm soát key boundary |
-| Use key | Gọi Encrypt, Decrypt, Sign, Verify, Wrap, Unwrap hoặc Derive | Phụ thuộc operation; không đồng nghĩa được export key |
+| Read metadata | Alias, key ID, algorithm, size, state, owner, version, creation time | Low to medium; metadata can still be sensitive |
+| Read public key | Retrieve public key or certificate to verify/encrypt | Usually public; requires ensuring integrity and provenance |
+| Export key material | Retrieve raw secret key or private key bytes | Very high; can break key boundary control |
+| Use key | Invoke Encrypt, Decrypt, Sign, Verify, Wrap, Unwrap, or Derive | Depends on operation; does not imply key export |
 
-Một policy tốt phân biệt tối thiểu `DescribeKey`, `GetPublicKey`, `ExportKeyMaterial` và từng cryptographic operation. Tên action thực tế phụ thuộc sản phẩm; các tên trong bài là cách mô tả khái niệm, không phải API chuẩn chung cho mọi KMS/HSM.
+A good policy distinguishes at minimum `DescribeKey`, `GetPublicKey`, `ExportKeyMaterial`, and each cryptographic operation. Actual action names depend on the product; the names in this lesson are conceptual descriptions, not a universal API standard across all KMS/HSM platforms.
 
-## 3. Đọc key không đồng nghĩa được dùng key
+## 3. Reading a key does not mean using a key
 
-Đọc metadata giúp ứng dụng biết key tồn tại và trạng thái của nó. Sử dụng key cho phép yêu cầu module thực hiện một phép toán. Export key material cho phép caller nhận được bí mật gốc.
+Reading metadata tells the application a key exists and what its state is. Using a key allows requesting the module to perform an operation. Exporting key material allows the caller to receive the underlying secret.
 
-Ví dụ:
+Examples:
 
-- Một API gateway có thể đọc public key để verify JWT nhưng không có quyền ký token.
-- Một service có thể được phép gọi `Decrypt` cho một key cụ thể nhưng không được `Export` raw key.
-- Một operator có thể xem key metadata và audit history nhưng không được gọi `Decrypt`.
-- Một application có thể gọi `Sign` trong HSM bằng key handle không exportable mà không đọc private key bytes.
+- An API gateway can read a public key to verify JWTs without having permission to sign tokens.
+- A service may be permitted to call `Decrypt` for a specific key without being allowed to `Export` the raw key.
+- An operator can view key metadata and audit history without being permitted to call `Decrypt`.
+- An application can call `Sign` inside an HSM using a non-exportable key handle without reading private key bytes.
 
-Đây là nguyên tắc quan trọng khi thiết kế HSM/KMS: ưu tiên cấp quyền sử dụng key qua operation được kiểm soát, thay vì cấp quyền lấy key material về process.
+This is a core principle when designing HSM/KMS systems: prefer granting permission to use keys via controlled operations rather than granting permission to retrieve key material into the process.
 
-## 4. Secret key, private key và public key có mức đọc khác nhau
+## 4. Secret keys, private keys, and public keys have different read levels
 
-| Key type | Đọc/export | Dùng key |
+| Key type | Read/export | Use key |
 |---|---|---|
-| Symmetric secret key | Raw bytes thường phải giữ bí mật tuyệt đối | Encrypt/decrypt, MAC, wrap/unwrap, derive theo purpose |
-| Asymmetric private key | Raw private material phải được bảo vệ nghiêm ngặt | Sign, decrypt, key agreement |
-| Asymmetric public key | Có thể phân phối công khai nhưng cần xác thực nguồn | Verify, encrypt, key agreement |
-| Opaque HSM key handle | Handle có thể lộ ra cho ứng dụng nhưng không chứa raw key | Gọi operation qua provider/session của HSM |
+| Symmetric secret key | Raw bytes must generally remain strictly secret | Encrypt/decrypt, MAC, wrap/unwrap, derive per purpose |
+| Asymmetric private key | Raw private material must be strictly protected | Sign, decrypt, key agreement |
+| Asymmetric public key | Can be distributed publicly, but source must be authenticated | Verify, encrypt, key agreement |
+| Opaque HSM key handle | Handle may be exposed to the application, but contains no raw key | Invoke operations via HSM provider/session |
 
-Public key có thể công khai nhưng không có nghĩa mọi public key đều đáng tin cậy. Verifier phải biết public key thuộc issuer nào, purpose nào và version nào. Kẻ tấn công có thể thay public key hoặc certificate để làm giả trust relationship nếu nguồn phân phối không được xác thực.
+A public key can be public, yet that does not mean every public key is trustworthy. Verifiers must know which issuer, purpose, and version a public key belongs to. Attackers can substitute public keys or certificates to forge trust relationships if the distribution source is not authenticated.
 
-## 5. Vì sao quyền export key material nguy hiểm?
+## 5. Why is exporting key material dangerous?
 
-Khi raw key material rời khỏi boundary bảo vệ, nó có thể bị sao chép sang heap, dump, file tạm, log, backup, artifact hoặc máy của người vận hành. Những bản sao này khó kiểm kê và khó thu hồi.
+Once raw key material leaves the protection boundary, it can be copied to heap memory, dumps, temporary files, logs, backups, artifacts, or an operator's machine. Those copies are difficult to inventory and difficult to revoke.
 
-Nếu một principal export được AES key, họ có thể giải mã mọi ciphertext phụ thuộc key đó trong phạm vi dữ liệu có sẵn. Nếu export được HMAC secret, họ có thể tạo MAC giả. Nếu export được private signing key, họ có thể phát hành chữ ký hoặc token giả cho tới khi verifier loại key khỏi trust set.
+If a principal exports an AES key, they can decrypt every ciphertext dependent on that key within accessible data. If they export an HMAC secret, they can forge MACs. If they export a private signing key, they can issue forged signatures or tokens until verifiers remove that key from their trust set.
 
-Quyền export thường nên bị deny mặc định. Nếu có use case BYOK, migration hoặc backup yêu cầu export, phải có quy trình riêng, approval, wrapping, kiểm soát đích nhận, audit và kế hoạch xóa bản tạm.
+Export permissions should generally be denied by default. If a BYOK, migration, or backup use case requires export, it must have a dedicated workflow, approvals, wrapping, destination controls, auditing, and a plan for deleting temporary copies.
 
-## 6. Access control model: principal, resource, action và context
+## 6. Access control model: principal, resource, action, and context
 
-Một quyết định truy cập key có thể được mô hình hóa bằng các thành phần:
+A key access decision can be modeled using the following components:
 
-- **Principal:** user, service account, workload identity, operator hoặc automation.
-- **Resource:** key ID, key version, key alias, tenant hoặc key collection.
-- **Action:** describe, read public key, export, encrypt, decrypt, sign, verify, wrap, unwrap, rotate, disable hoặc destroy.
-- **Context:** purpose, tenant, environment, network, device, workload identity, request attributes, approval và thời gian.
-- **Decision:** allow hoặc deny, kèm policy/rule đã áp dụng.
+- **Principal:** user, service account, workload identity, operator, or automation.
+- **Resource:** key ID, key version, key alias, tenant, or key collection.
+- **Action:** describe, read public key, export, encrypt, decrypt, sign, verify, wrap, unwrap, rotate, disable, or destroy.
+- **Context:** purpose, tenant, environment, network, device, workload identity, request attributes, approval, and time.
+- **Decision:** allow or deny, along with the applied policy/rules.
 
 ```mermaid
 flowchart TD
@@ -91,40 +91,40 @@ flowchart TD
     NO --> AUD
 ```
 
-Chỉ xác thực danh tính chưa đủ. Một principal hợp lệ vẫn có thể yêu cầu action không phù hợp với vai trò hoặc key resource.
+Authenticating identity alone is insufficient. A valid principal may still request an action incompatible with its role or the key resource.
 
-## 7. RBAC và ABAC
+## 7. RBAC and ABAC
 
-Role-Based Access Control (RBAC) cấp quyền thông qua vai trò. Ví dụ `token-verifier` có quyền đọc public key và verify, còn `key-custodian` có quyền thực hiện quy trình backup theo approval.
+Role-Based Access Control (RBAC) grants permissions through roles. For example, `token-verifier` has permission to read public keys and verify, while `key-custodian` has permission to execute backup workflows upon approval.
 
-Attribute-Based Access Control (ABAC) xét thuộc tính của principal, key và request context. Ví dụ, service `billing-prod` chỉ được decrypt key thuộc tenant của request khi environment là production và purpose là `invoice-read`.
+Attribute-Based Access Control (ABAC) evaluates attributes of the principal, key, and request context. For example, service `billing-prod` may only decrypt keys belonging to the request's tenant when the environment is production and purpose is `invoice-read`.
 
-| Mô hình | Ưu điểm | Rủi ro cần kiểm soát |
+| Model | Advantages | Risks to control |
 |---|---|---|
-| RBAC | Dễ hiểu, dễ audit, phù hợp vai trò ổn định | Role quá rộng hoặc tích lũy nhiều quyền |
-| ABAC | Biểu đạt được tenant, purpose, environment và context | Policy phức tạp, khó kiểm thử nếu thuộc tính không đáng tin |
-| Hybrid | Role xác định nhóm quyền, attribute giới hạn phạm vi | Cần quản trị policy và nguồn thuộc tính nhất quán |
+| RBAC | Easy to understand, easy to audit, suits stable roles | Overly broad roles or accumulation of permissions |
+| ABAC | Expresses tenant, purpose, environment, and context | Complex policies, hard to test if attributes are untrustworthy |
+| Hybrid | Roles define permission groups; attributes restrict scope | Requires consistent governance of policies and attribute sources |
 
-Trong hệ thống nhiều tenant hoặc nhiều service, hybrid RBAC/ABAC thường hữu ích. Không lấy tenant ID hoặc purpose từ dữ liệu caller có thể tự sửa mà không xác minh chúng với identity và authorization context đáng tin cậy.
+In multi-tenant or multi-service systems, hybrid RBAC/ABAC is often useful. Never take tenant ID or purpose from caller-modifiable data without verifying them against trusted identity and authorization context.
 
-## 8. Least privilege và default deny
+## 8. Least privilege and default deny
 
-Least privilege nghĩa là principal chỉ có những quyền tối thiểu cần thiết cho công việc. Default deny nghĩa là request bị từ chối nếu không có rule cho phép rõ ràng.
+Least privilege means a principal receives only the minimum permissions necessary for its job. Default deny means a request is denied unless an explicit allow rule exists.
 
-Khi cấp quyền đọc key:
+When granting read key permissions:
 
-- Chỉ cấp đúng key hoặc key group cần thiết.
-- Chỉ cấp action cần thiết, không cấp `*` hoặc quyền quản trị toàn kho.
-- Giới hạn theo environment, tenant, purpose và workload identity.
-- Tách quyền đọc metadata khỏi quyền export key.
-- Tách quyền sử dụng key khỏi quyền thay đổi policy hoặc destroy key.
-- Đặt thời hạn cho quyền tạm thời và rà soát định kỳ.
+- Grant access only to the exact required key or key group.
+- Grant only necessary actions; do not grant `*` or vault-wide administrative permissions.
+- Restrict by environment, tenant, purpose, and workload identity.
+- Separate metadata read permissions from key export permissions.
+- Separate key usage permissions from policy modification or key destruction permissions.
+- Set expiration on temporary permissions and review periodically.
 
-Không dùng alias bí mật như một cách thay thế authorization. Biết tên key không đồng nghĩa có quyền truy cập.
+Do not use a secret alias as a substitute for authorization. Knowing a key name must never equate to having permission to access it.
 
-## 9. Read permission trong Java KeyStore
+## 9. Read permissions in Java KeyStore
 
-Java `KeyStore` cung cấp API để đọc entry theo alias. Ví dụ `getKey`, `getEntry` hoặc `getCertificate` có thể trả về key/certificate tương ứng nếu provider và protection parameter cho phép.
+Java `KeyStore` provides APIs to read entries by alias. For instance, `getKey`, `getEntry`, or `getCertificate` can return the corresponding key/certificate if permitted by the provider and protection parameters.
 
 ```java
 Key key = keyStore.getKey(alias, entryPassword);
@@ -133,20 +133,20 @@ KeyStore.Entry entry = keyStore.getEntry(
         new KeyStore.PasswordProtection(entryPassword));
 ```
 
-Mật khẩu entry bảo vệ việc khôi phục entry theo provider semantics. Nó không tự tạo ra authorization model đầy đủ. Nếu nhiều user/process cùng đọc được file KeyStore và password, họ có thể có cùng khả năng truy cập.
+Entry passwords protect entry recovery according to provider semantics. They do not inherently create a complete authorization model. If multiple users/processes can read the KeyStore file and password, they may share the same access capabilities.
 
-Vì vậy cần kết hợp:
+Therefore, combine:
 
-- OS file permissions và service identity.
-- Secret/password retrieval policy.
-- Phân tách alias và KeyStore theo environment hoặc purpose khi phù hợp.
-- Kiểm soát ai được gọi `getKey`/`getEntry`.
-- Tránh export key qua `getEncoded()` nếu không cần.
-- Audit các thao tác đọc và sử dụng theo yêu cầu.
+- OS file permissions and service identities.
+- Secret/password retrieval policies.
+- Separating aliases and KeyStores by environment or purpose when appropriate.
+- Controlling who can call `getKey`/`getEntry`.
+- Avoiding exporting keys via `getEncoded()` unless necessary.
+- Auditing read and usage operations as required.
 
-## 10. `getEncoded()` và ranh giới export
+## 10. `getEncoded()` and the export boundary
 
-`Key.getEncoded()` có thể trả raw hoặc encoded key material nếu provider cho phép export. Với opaque/non-exportable key, method có thể trả `null`.
+`Key.getEncoded()` may return raw or encoded key material if the provider allows export. For opaque/non-exportable keys, the method may return `null`.
 
 ```java
 byte[] encoded = key.getEncoded();
@@ -155,176 +155,176 @@ if (encoded == null) {
 }
 ```
 
-Không gọi `getEncoded()` chỉ để kiểm tra key có hoạt động hay không. Hãy thực hiện một phép toán kiểm thử được phê duyệt hoặc đọc metadata do provider cung cấp.
+Do not call `getEncoded()` merely to test whether a key is operational. Execute an approved test operation or read provider-supplied metadata instead.
 
-Nếu raw bytes được trả về, xem chúng như secret: không log, không serialize tùy tiện, không giữ trong cache lâu dài và ghi đè buffer tạm khi có thể. Việc ghi đè một array không bảo đảm JVM/provider đã xóa mọi bản sao.
+If raw bytes are returned, treat them as secrets: do not log them, do not arbitrarily serialize them, do not retain them in long-lived caches, and overwrite temporary buffers whenever possible. Overwriting a single array does not guarantee the JVM/provider has erased all copies.
 
-## 11. Read permission với HSM/PKCS#11
+## 11. Read permissions with HSM/PKCS#11
 
-Trong HSM, key object có thể được tạo với attributes như sensitive hoặc non-extractable. Ứng dụng có thể nhận một handle để gọi `Sign`, `Decrypt` hoặc `Wrap` mà không thể đọc raw private/secret key.
+In an HSM, key objects can be created with attributes such as sensitive or non-extractable. An application can receive a handle to invoke `Sign`, `Decrypt`, or `Wrap` without being able to read the raw private/secret key.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Object visibility:** principal/session có nhìn thấy object hoặc tìm kiếm theo label/ID hay không.
-- **Attribute read:** có được đọc metadata/attributes của object hay không.
-- **Extractability:** key material có được export khỏi HSM hay không.
-- **Operation permission:** key có được phép sign/decrypt/unwrap/derive hay không.
-- **Administration:** ai được tạo, sửa attributes, backup, restore hoặc destroy object.
+- **Object visibility:** whether the principal/session can see the object or search for it by label/ID.
+- **Attribute read:** whether reading object metadata/attributes is permitted.
+- **Extractability:** whether key material can be exported from the HSM.
+- **Operation permission:** whether the key is allowed to sign/decrypt/unwrap/derive.
+- **Administration:** who is allowed to create, edit attributes, back up, restore, or destroy objects.
 
-PKCS#11 attributes và cơ chế authorization cụ thể phụ thuộc HSM/provider. Không giả định mọi HSM dùng cùng một mô hình role hoặc cùng semantics cho `CKA_SENSITIVE`, `CKA_EXTRACTABLE` và login role.
+Specific PKCS#11 attributes and authorization mechanisms depend on the HSM/provider. Do not assume all HSMs use the same role model or identical semantics for `CKA_SENSITIVE`, `CKA_EXTRACTABLE`, and login roles.
 
-## 12. Read permission với KMS
+## 12. Read permissions with KMS
 
-KMS thường tách control-plane action và cryptographic data-plane action. Ví dụ khái niệm:
+A KMS typically separates control-plane actions from cryptographic data-plane actions. Conceptual examples:
 
-| Nhóm | Ví dụ action | Có nhận raw key không? |
+| Group | Example actions | Receives raw key? |
 |---|---|---|
-| Metadata | Describe key, list aliases, read state | Thường không |
-| Public material | Get public key hoặc certificate | Có thể trả public bytes |
-| Cryptographic operation | Encrypt, decrypt, sign, verify, wrap, unwrap | Thường trả kết quả phép toán, không trả KEK |
-| Export/import | Export hoặc import key material theo dịch vụ hỗ trợ | Có thể làm key material rời boundary |
-| Lifecycle/admin | Create, rotate, disable, schedule deletion, policy update | Không nhất thiết đọc key material |
+| Metadata | Describe key, list aliases, read state | Usually no |
+| Public material | Get public key or certificate | May return public bytes |
+| Cryptographic operation | Encrypt, decrypt, sign, verify, wrap, unwrap | Usually returns operation output, not the KEK |
+| Export/import | Export or import key material if supported by service | Can cause key material to leave boundary |
+| Lifecycle/admin | Create, rotate, disable, schedule deletion, policy update | Does not necessarily read key material |
 
-Tên action và quyền thực tế khác nhau giữa các KMS. Một quyền `Decrypt` không có nghĩa caller được `GetKeyMaterial`; một quyền `Describe` cũng không đồng nghĩa được `Decrypt`.
+Actual action names and permissions vary across KMS services. A `Decrypt` permission does not mean the caller can `GetKeyMaterial`; a `Describe` permission likewise does not mean `Decrypt`.
 
-Policy phải ràng buộc key ID, principal, action, resource condition, encryption context và environment. Với envelope encryption, KMS có thể yêu cầu encryption context khớp tenant/object/purpose để ngăn ciphertext bị chuyển sang ngữ cảnh khác.
+Policies must bind key ID, principal, action, resource conditions, encryption context, and environment. With envelope encryption, the KMS can require encryption context to match tenant/object/purpose to prevent ciphertext from being shifted into another context.
 
-## 13. Secret manager khác KMS
+## 13. Secret manager vs. KMS
 
-Secret manager thường lưu và trả về secret dạng credential hoặc configuration, ví dụ database password, API token, certificate bundle hoặc một số secret bytes. KMS thường cung cấp key management và cryptographic operations.
+A secret manager typically stores and returns secrets such as credentials or configuration—for example, database passwords, API tokens, certificate bundles, or certain secret bytes. A KMS typically provides key management and cryptographic operations.
 
-Nếu lưu raw AES key như một secret trong secret manager, principal có quyền đọc secret có thể nhận key bytes và tự thực hiện crypto bên ngoài service. Nếu dùng KMS key non-exportable, principal có thể chỉ được gọi operation mà không nhận KEK.
+If a raw AES key is stored as a secret in a secret manager, principals with secret-read permission can obtain key bytes and perform crypto locally outside the service. If a non-exportable KMS key is used, principals may only be permitted to invoke operations without receiving the KEK.
 
-Chọn dịch vụ theo mục đích:
+Choose the service by purpose:
 
-- Credential cần được ứng dụng đọc để kết nối hệ thống khác: secret manager.
-- KEK cần giữ trong cryptographic boundary và chỉ cho phép operation: KMS/HSM.
-- DEK cần dùng trong memory để mã hóa một object: có thể nhận plaintext DEK ngắn hạn từ KMS theo envelope pattern, với access policy và cleanup phù hợp.
+- Credentials that applications must read to connect to other systems: secret manager.
+- KEKs that must stay inside a cryptographic boundary and only allow operations: KMS/HSM.
+- DEKs needed in memory to encrypt an object: short-lived plaintext DEKs may be obtained from KMS under the envelope pattern, with proper access policies and cleanup.
 
-Không mặc định mọi secret đều là cryptographic key hoặc mọi key đều nên được lưu dưới dạng secret có thể đọc.
+Do not assume all secrets are cryptographic keys or that all keys should be stored as readable secrets.
 
-## 14. Quyền đọc public key và JWKS
+## 14. Public key read permissions and JWKS
 
-Public key thường được công bố để nhiều verifier có thể xác minh chữ ký. Quyền đọc public key có thể rộng hơn quyền đọc private key, nhưng vẫn cần bảo vệ tính toàn vẹn của key set.
+Public keys are typically published so multiple verifiers can verify signatures. Permission to read public keys can be broader than permission to read private keys, yet the integrity of the key set must still be protected.
 
-Verifier nên:
+Verifiers should:
 
-- Lấy JWKS từ issuer metadata hoặc endpoint được cấu hình tin cậy.
-- Xác thực TLS và issuer identity.
-- Kiểm tra `kid`, `kty`, `use`, `key_ops`, `alg` và key parameters.
-- Không tải key từ URL tùy ý trong token header.
-- Cache theo policy và có cơ chế refresh khi rotation.
-- Xử lý key bị thu hồi hoặc compromise bằng invalidation rõ ràng.
+- Fetch JWKS from issuer metadata or a trusted configured endpoint.
+- Authenticate TLS and issuer identity.
+- Check `kid`, `kty`, `use`, `key_ops`, `alg`, and key parameters.
+- Never fetch keys from an arbitrary URL inside a token header.
+- Cache per policy and have a refresh mechanism during rotation.
+- Handle revoked or compromised keys with explicit invalidation.
 
-Public key có thể công khai; key substitution vẫn có thể làm giả token nếu attacker thay được nguồn JWKS hoặc cấu hình trust.
+Public keys may be public; key substitution can still forge tokens if an attacker alters the JWKS source or trust configuration.
 
-## 15. Quyền đọc DEK trong envelope encryption
+## 15. DEK read permissions in envelope encryption
 
-Envelope encryption thường dùng DEK để mã hóa dữ liệu và KEK để wrap DEK. Ứng dụng có thể cần nhận plaintext DEK trong thời gian ngắn để xử lý dữ liệu, nhưng không cần đọc raw KEK.
+Envelope encryption typically uses a DEK to encrypt data and a KEK to wrap the DEK. Applications may need to receive a plaintext DEK briefly to process data, without needing to read the raw KEK.
 
-Một thiết kế tốt:
+A sound design:
 
-1. Service được phép yêu cầu `Decrypt`/`Unwrap` với đúng KEK và context.
-2. KMS kiểm tra principal, key policy và encryption context.
-3. Plaintext DEK chỉ được trả cho workload được phép.
-4. Service dùng DEK cho object được ủy quyền.
-5. Service giải phóng reference/buffer khi xong và không ghi DEK ra disk/log.
-6. Audit ghi key ID, operation, principal, context và kết quả.
+1. The service is permitted to request `Decrypt`/`Unwrap` with the exact KEK and context.
+2. The KMS verifies principal, key policy, and encryption context.
+3. Plaintext DEK is returned only to the authorized workload.
+4. The service uses the DEK for the authorized object.
+5. The service clears references/buffers when done and never writes the DEK to disk/logs.
+6. Audits record key ID, operation, principal, context, and outcome.
 
-Nếu service có thể gọi `Decrypt` với mọi wrapped DEK, quyền của nó có thể rộng hơn dự định. Cần ràng buộc context, tenant, object, purpose và kiểm tra authorization ở tầng ứng dụng.
+If a service can call `Decrypt` on any wrapped DEK, its permissions may be broader than intended. Bind context, tenant, object, purpose, and enforce authorization at the application layer.
 
-## 16. Multi-tenant và key isolation
+## 16. Multi-tenancy and key isolation
 
-Trong hệ thống nhiều tenant, quyền đọc key phải giới hạn theo tenant. Không dựa vào tenant ID trong request body nếu caller có thể thay đổi.
+In multi-tenant systems, key read permissions must be constrained by tenant. Do not rely on a tenant ID in the request body if the caller can alter it.
 
-Các mô hình:
+Models:
 
-- Một key riêng cho từng tenant.
-- Một KEK chung nhưng policy và encryption context tách tenant.
-- Một hierarchy key theo organization, tenant và data domain.
-- Key per object hoặc per DEK với KEK quản lý tập trung.
+- A dedicated key per tenant.
+- A shared KEK, with policies and encryption context separating tenants.
+- A key hierarchy by organization, tenant, and data domain.
+- Per-object or per-DEK keys with a centrally managed KEK.
 
-Quyết định phụ thuộc isolation requirement, chi phí, throughput, giới hạn KMS và recovery. Nếu dùng shared KEK, context binding và authorization phải ngăn một tenant sử dụng quyền của tenant khác.
+The choice depends on isolation requirements, cost, throughput, KMS limits, and recovery. If a shared KEK is used, context binding and authorization must prevent one tenant from exercising another tenant's permissions.
 
-Policy nên kiểm tra đồng thời principal tenant, key tenant, object tenant và purpose. Log cần giữ correlation nhưng không lộ raw key hoặc dữ liệu nhạy cảm.
+Policies should simultaneously check principal tenant, key tenant, object tenant, and purpose. Logs must retain correlation without exposing raw keys or sensitive data.
 
 ## 17. Separation of duties
 
-Không nên để một principal vừa tự cấp quyền, vừa export key, vừa thay đổi audit hoặc xóa bằng chứng. Separation of duties chia các thao tác nhạy cảm giữa các vai trò.
+A single principal should not simultaneously self-grant permissions, export keys, modify audits, and delete evidence. Separation of duties divides sensitive operations across roles.
 
-Ví dụ:
+Examples:
 
-| Vai trò | Quyền có thể cấp | Quyền nên tách riêng |
+| Role | Grantable permissions | Permissions to separate |
 |---|---|---|
-| Application workload | Decrypt/Sign trên key được chỉ định | Không policy admin hoặc export |
-| Security administrator | Quản lý policy/role | Không tự ý dùng key nghiệp vụ |
-| Key custodian | Tham gia backup/restore hoặc ceremony | Không tự phê duyệt một mình |
-| Auditor | Đọc audit và metadata | Không sửa policy hoặc dùng key |
-| Data owner | Phê duyệt purpose/retention | Không nhất thiết có quyền raw key |
+| Application workload | Decrypt/Sign on designated keys | No policy admin or export |
+| Security administrator | Manage policies/roles | Must not arbitrarily use business keys |
+| Key custodian | Participate in backup/restore or ceremonies | Must not self-approve alone |
+| Auditor | Read audits and metadata | Must not edit policies or use keys |
+| Data owner | Approve purpose/retention | Does not necessarily hold raw key permissions |
 
-Với export, backup, restore, import và destroy, cân nhắc dual control hoặc M-of-N approval. Người phê duyệt không nên đồng thời là người thực thi duy nhất nếu threat model yêu cầu separation.
+For export, backup, restore, import, and destroy, consider dual control or M-of-N approval. Approvers should not simultaneously be the sole executors if the threat model requires separation.
 
-## 18. Cấp quyền tạm thời và break-glass
+## 18. Temporary permissions and break-glass
 
-Break-glass là quyền truy cập khẩn cấp cho tình huống đặc biệt, ví dụ khôi phục dịch vụ hoặc xử lý incident. Quyền này cần được kiểm soát chặt:
+Break-glass is emergency access for extraordinary situations, such as recovering services or handling incidents. These permissions must be strictly controlled:
 
-- Có incident/ticket và lý do cụ thể.
-- Phạm vi key/action tối thiểu.
-- Thời hạn ngắn và tự hết hạn.
-- Approval độc lập hoặc quorum khi phù hợp.
-- Ghi audit không thể sửa bởi người dùng quyền khẩn cấp.
-- Alert ngay khi quyền được kích hoạt.
-- Rà soát sau sự cố và thu hồi quyền.
+- Requires an incident/ticket and concrete justification.
+- Minimum key/action scope.
+- Short duration and automatic expiration.
+- Independent approval or quorum when appropriate.
+- Audit logging unmodifiable by the emergency permission user.
+- Immediate alerts when the permission is activated.
+- Post-incident review and permission revocation.
 
-Không dùng break-glass làm đường vận hành thường ngày. Không lưu credential khẩn cấp plaintext trong wiki, source hoặc file chung.
+Do not use break-glass as a routine operational path. Never store emergency credentials in plaintext in wikis, source code, or shared files.
 
-## 19. Access review và quyền không còn cần thiết
+## 19. Access reviews and obsolete permissions
 
-Quyền đọc key có thể tồn tại lâu hơn nhu cầu ban đầu nếu không có quy trình review. Khi service đổi owner, chuyển environment hoặc ngừng sử dụng key, role cũ có thể vẫn truy cập được.
+Key read permissions can outlive their original need without a review process. When services change owners, switch environments, or stop using a key, old roles may still retain access.
 
-Access review cần:
+Access reviews must:
 
-1. Lập danh sách principal, key và action đang được cấp.
-2. Đối chiếu với owner, service inventory và dependency hiện tại.
-3. Xác nhận quyền vẫn cần cho purpose hợp lệ.
-4. Thu hồi quyền rộng, quyền không dùng hoặc principal đã nghỉ/retire.
-5. Kiểm tra service account, CI/CD, backup job và support role.
-6. Lưu người review, thời điểm, quyết định và ngoại lệ.
+1. List principals, keys, and actions currently granted.
+2. Reconcile against owners, service inventory, and current dependencies.
+3. Confirm permissions are still needed for a valid purpose.
+4. Revoke broad permissions, unused permissions, or departed/retired principals.
+5. Check service accounts, CI/CD, backup jobs, and support roles.
+6. Record the reviewer, timestamp, decision, and exceptions.
 
-Không chỉ xem role name. Một policy có thể kế thừa quyền từ group, organization policy hoặc resource policy khác; cần đánh giá effective permissions.
+Do not inspect only role names. A policy can inherit permissions from groups, organization policies, or other resource policies; effective permissions must be evaluated.
 
-## 20. Caching và key material trong memory
+## 20. Caching and key material in memory
 
-Ứng dụng có thể cache metadata, public key hoặc plaintext DEK để giảm latency. Mỗi loại cache có rủi ro khác nhau.
+Applications may cache metadata, public keys, or plaintext DEKs to reduce latency. Each cache type carries different risks.
 
-- Metadata cache: cần xử lý trạng thái key và quyền thay đổi.
-- Public key cache: cần refresh khi key rotation/revocation.
-- HSM handle/session: cần bảo vệ session và quyền thao tác.
-- Plaintext DEK cache: tăng thời gian và phạm vi key material nằm trong process.
-- HMAC secret/private key bytes cache: có thể mở rộng blast radius khi process bị compromise.
+- Metadata cache: must handle changes in key state and permissions.
+- Public key cache: must refresh upon key rotation/revocation.
+- HSM handle/session: must protect sessions and operation permissions.
+- Plaintext DEK cache: increases duration and scope of key material residing in the process.
+- HMAC secret/private key bytes cache: can expand blast radius if the process is compromised.
 
-Đặt TTL và invalidation theo threat model. Không cache raw key lâu hơn cần thiết. Khi principal bị revoke, cần xác định cache nào còn cho phép operation, process nào phải restart và key reference nào phải invalidated.
+Set TTLs and invalidation according to the threat model. Do not cache raw keys longer than necessary. When a principal is revoked, determine which caches still permit operations, which processes must restart, and which key references must be invalidated.
 
-## 21. Logging và audit cho quyền đọc key
+## 21. Logging and auditing for read key permissions
 
-Audit phải giúp trả lời ai đã truy cập key nào, thực hiện action gì, vào thời điểm nào và theo policy nào.
+Audits must answer who accessed which key, performed which action, at what time, and under which policy.
 
-Nên ghi:
+Log:
 
-- Principal/workload identity và role.
-- Key ID/version hoặc alias đã chuẩn hóa.
+- Principal/workload identity and role.
+- Key ID/version or canonicalized alias.
 - Action: describe, get public key, export, decrypt, sign, unwrap, rotate...
-- Purpose, tenant và context đã được xác minh.
-- Decision allow/deny, policy version và approval reference.
-- Thời điểm, source workload, request/correlation ID.
-- Kết quả operation và error category không nhạy cảm.
-- Thay đổi policy, role, key attributes và break-glass event.
+- Verified purpose, tenant, and context.
+- Allow/deny decision, policy version, and approval reference.
+- Timestamp, source workload, request/correlation ID.
+- Operation result and non-sensitive error category.
+- Changes to policies, roles, key attributes, and break-glass events.
 
-Không ghi raw key, password, PIN, plaintext DEK, bearer token hoặc plaintext dữ liệu vào audit. Audit log cần được bảo vệ khỏi sửa/xóa bởi principal đang được audit và có retention phù hợp.
+Do not write raw keys, passwords, PINs, plaintext DEKs, bearer tokens, or data plaintext into audits. Audit logs must be protected from modification/deletion by the audited principals and have appropriate retention.
 
-## 22. Java example: kiểm tra authorization trước khi đọc KeyStore entry
+## 22. Java example: checking authorization before reading a KeyStore entry
 
-Ví dụ dưới đây minh họa ứng dụng kiểm tra principal và action trước khi gọi `KeyStore.getEntry`. Đây là lớp kiểm tra ở tầng ứng dụng; production phải có enforcement độc lập ở OS, secret manager, HSM/KMS hoặc service boundary. Nếu cùng process có thể bỏ qua guard và đọc file/password trực tiếp, guard này không phải ranh giới bảo mật cuối cùng.
+The example below illustrates an application checking principal and action before calling `KeyStore.getEntry`. This is an application-layer check; production must have independent enforcement at the OS, secret manager, HSM/KMS, or service boundary. If the same process can bypass the guard and read the file/password directly, this guard is not a final security boundary.
 
 ```java
 import java.security.KeyStore;
@@ -382,11 +382,11 @@ final class KeyStoreReader {
 }
 ```
 
-Trong hệ thống thực tế, không nên cấp `EXPORT_SECRET_KEY` nếu service chỉ cần decrypt. Tạo một API riêng chỉ cho phép operation cần thiết; với HSM/KMS, dùng key handle hoặc remote cryptographic operation để raw key không rời boundary. Password buffer do caller sở hữu cũng cần được xóa sau khi hoàn tất.
+In real systems, do not grant `EXPORT_SECRET_KEY` if the service only needs to decrypt. Create a dedicated API allowing only the needed operation; with HSM/KMS, use a key handle or remote cryptographic operation so raw keys do not leave the boundary. Caller-owned password buffers should also be cleared when finished.
 
-## 23. Java example: tách metadata access khỏi crypto operation
+## 23. Java example: separating metadata access from crypto operations
 
-Một service có thể cần đọc algorithm và trạng thái key nhưng chỉ được gọi operation cụ thể. Có thể biểu diễn action tường minh trong policy:
+A service may need to read key algorithm and state while only being permitted to invoke a specific operation. Actions can be modeled explicitly in policy:
 
 ```java
 enum KeyPermission {
@@ -419,170 +419,170 @@ boolean isAllowed(KeyGrant grant, String caller, String key,
 }
 ```
 
-Đây là ví dụ mô hình hóa, không phải policy engine production. Production cần xác thực principal từ workload identity đáng tin, lấy tenant/purpose từ context đã xác minh, hỗ trợ deny rules và policy versioning, đồng thời enforce quyền tại KMS/HSM hoặc service quản lý key.
+This is a modeling example, not a production policy engine. Production must authenticate principals from trusted workload identities, obtain tenant/purpose from verified context, support deny rules and policy versioning, and enforce permissions at the KMS/HSM or key management service.
 
-## 24. Kiểm thử quyền đọc key
+## 24. Testing read key permissions
 
-Test matrix cần bao gồm cả trường hợp được phép và bị từ chối:
+The test matrix must include both allowed and denied cases:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Workload đọc metadata key được cấp | Allow |
-| Workload chỉ có `Decrypt` yêu cầu export raw key | Deny |
-| Verifier đọc public key đúng issuer | Allow |
-| Verifier yêu cầu private signing key | Deny |
-| Service tenant A yêu cầu key tenant B | Deny |
-| Service staging truy cập key production | Deny |
-| Principal bị disable nhưng cache còn grant cũ | Deny sau cơ chế invalidation/revocation đã thiết kế |
-| Caller tự thay purpose trong request | Deny nếu purpose không được xác minh |
-| Break-glass hết hạn | Deny |
-| Policy engine/KMS không sẵn sàng | Fail closed cho thao tác nhạy cảm |
-| Operator có quyền xem audit nhưng không có quyền decrypt | Audit allow, decrypt deny |
+| Workload reads metadata of assigned key | Allow |
+| Workload with only `Decrypt` requests raw key export | Deny |
+| Verifier reads public key of right issuer | Allow |
+| Verifier requests private signing key | Deny |
+| Tenant A service requests tenant B key | Deny |
+| Staging service accesses production key | Deny |
+| Principal disabled while cache retains old grant | Deny after designed invalidation/revocation mechanism |
+| Caller alters purpose in request | Deny if purpose is unverified |
+| Break-glass expired | Deny |
+| Policy engine/KMS unavailable | Fail closed for sensitive operations |
+| Operator has audit read permission but no decrypt permission | Audit allow, decrypt deny |
 
-Kiểm thử effective permissions, group inheritance, resource policy, network path và cached credentials. Một unit test cho hàm authorization không đủ chứng minh enforcement ở KMS/HSM.
+Test effective permissions, group inheritance, resource policies, network paths, and cached credentials. A single unit test of an authorization function is insufficient to prove KMS/HSM enforcement.
 
-## 25. Xử lý khi quyền đọc bị cấp nhầm hoặc key bị lộ
+## 25. Handling misgranted read permissions or exposed keys
 
-Nếu phát hiện principal có quyền export hoặc read key material ngoài dự kiến:
+If a principal is discovered to have unintended export or read key material permissions:
 
-1. Xác định principal, key ID/version, action và khoảng thời gian quyền tồn tại.
-2. Thu hồi grant, role, credential và session liên quan.
-3. Kiểm tra audit, data access, logs, heap/core dumps, CI artifacts và backup.
-4. Xác định key material có thể đã bị export hoặc sao chép không.
-5. Nếu có khả năng compromise, rotate/revoke key theo use case và dependency.
-6. Re-encrypt hoặc rewrap dữ liệu khi cần; không chỉ xóa quyền rồi coi key đã an toàn.
-7. Invalidate cache, restart workload hoặc revoke session theo runbook.
-8. Lưu evidence và thực hiện access review sau incident.
+1. Identify the principal, key ID/version, action, and duration the permission existed.
+2. Revoke associated grants, roles, credentials, and sessions.
+3. Inspect audits, data access, logs, heap/core dumps, CI artifacts, and backups.
+4. Determine whether key material may have been exported or copied.
+5. If compromise is possible, rotate/revoke keys according to use cases and dependencies.
+6. Re-encrypt or rewrap data as needed; never just delete the permission and consider the key safe.
+7. Invalidate caches, restart workloads, or revoke sessions per runbook.
+8. Preserve evidence and conduct a post-incident access review.
 
-Thu hồi permission ngăn truy cập tương lai nhưng không xóa các bản sao key attacker đã lấy. Khi raw key có thể bị lộ, cần xử lý như key compromise.
+Revoking permissions prevents future access, but does not erase copies of the key an attacker already obtained. Whenever a raw key may be exposed, treat it as a key compromise.
 
-## 26. Case study: API chỉ cần decrypt nhưng được cấp quyền export
+## 26. Case study: API only needs decrypt but was granted export permission
 
-Một service xử lý hóa đơn cần giải mã DEK đã được wrap bằng KEK trong KMS. Policy ban đầu cấp quyền đọc key cho service, và implementation lưu raw KEK vào configuration để giải mã cục bộ. Khi container bị compromise, attacker lấy được key và có thể giải mã dữ liệu ngoài service.
+An invoicing service needed to decrypt DEKs wrapped by a KEK in the KMS. The initial policy granted read key permission to the service, and the implementation saved the raw KEK in configuration for local decryption. When a container was compromised, the attacker retrieved the key and could decrypt data outside the service.
 
-Nhóm thay đổi thiết kế: KEK ở lại KMS/HSM; service chỉ được gọi `Decrypt`/`Unwrap` trên key ID cụ thể với encryption context gồm tenant, object và purpose. Service nhận plaintext DEK trong thời gian ngắn, giải mã đúng object được ủy quyền, rồi giải phóng reference/buffer. Service không có quyền `Export`, `Describe` toàn bộ key store, thay policy hoặc destroy key.
+The team changed the design: the KEK remains in the KMS/HSM; the service may only call `Decrypt`/`Unwrap` on the specific key ID with encryption context containing tenant, object, and purpose. The service receives the plaintext DEK briefly, decrypts only the authorized object, and releases references/buffers. The service has no permission to `Export`, `Describe` the entire key store, change policies, or destroy keys.
 
-Audit ghi principal, key ID, operation, context, decision và request ID. Policy test xác minh tenant mismatch, purpose mismatch, staging-to-production và export request đều bị từ chối. Nhóm cũng giới hạn thời gian DEK ở memory và thiết lập quy trình incident nếu workload bị compromise.
+Audits log principal, key ID, operation, context, decision, and request ID. Policy tests verify tenant mismatch, purpose mismatch, staging-to-production, and export requests are all denied. The team also restricted DEK lifetime in memory and established an incident procedure if the workload is compromised.
 
-## 27. Anti-pattern cần tránh
+## 27. Anti-patterns to avoid
 
-1. **Một quyền `read` bao trùm mọi thứ.** Không phân biệt metadata, public key, raw key và crypto operation.
-2. **Cấp export khi chỉ cần decrypt/sign.** Làm key material rời boundary không cần thiết.
-3. **Dùng chung KeyStore password cho mọi workload.** Một credential bị lộ mở rộng phạm vi truy cập.
-4. **Coi alias khó đoán là authorization.** Alias không thay thế policy.
-5. **Dựa vào UI hoặc code guard duy nhất.** Caller có thể gọi trực tiếp KMS/API/file nếu backend không enforce.
-6. **Dùng wildcard key/action.** Quyền lan sang key và operation ngoài nhu cầu.
-7. **Tin tenant ID từ request body.** Caller có thể sửa để truy cập chéo tenant.
-8. **Không review quyền kế thừa.** Group hoặc organization policy có thể cấp quyền rộng ngoài dự kiến.
-9. **Cache plaintext key quá lâu.** Tăng thời gian phơi lộ khi process bị compromise.
-10. **Log raw key hoặc password để debug.** Tạo bản sao không kiểm soát.
-11. **Không có break-glass governance.** Quyền khẩn cấp trở thành đường truy cập thường xuyên.
-12. **Thu hồi quyền nhưng không điều tra key material đã export.** Bản sao attacker lấy được vẫn dùng được.
+1. **A single `read` permission covering everything.** Fails to distinguish metadata, public keys, raw keys, and crypto operations.
+2. **Granting export when only decrypt/sign is needed.** Unnecessarily pushes key material outside the protection boundary.
+3. **Sharing a KeyStore password across all workloads.** One compromised credential widens access scope.
+4. **Treating hard-to-guess aliases as authorization.** Aliases do not replace policies.
+5. **Relying solely on UI or code guards.** Callers can invoke KMS/API/files directly if the backend does not enforce.
+6. **Using wildcard keys/actions.** Permissions spill over to unintended keys and operations.
+7. **Trusting tenant ID from the request body.** Callers can alter it for cross-tenant access.
+8. **Failing to review inherited permissions.** Group or organization policies can grant unexpectedly broad access.
+9. **Caching plaintext keys too long.** Increases exposure window if the process is compromised.
+10. **Logging raw keys or passwords for debugging.** Creates uncontrolled copies.
+11. **Lacking break-glass governance.** Emergency permissions become routine access paths.
+12. **Revoking permissions without investigating exported key material.** Copies obtained by attackers remain usable.
 
-## 28. Checklist triển khai
+## 28. Implementation checklist
 
-- [ ] Định nghĩa riêng metadata read, public key read, key export và cryptographic use.
-- [ ] Xác định principal, key resource, action, tenant, purpose và environment.
-- [ ] Áp dụng least privilege và default deny.
-- [ ] Dùng RBAC/ABAC phù hợp; thuộc tính đến từ nguồn đáng tin cậy.
-- [ ] Tách quyền export khỏi quyền Encrypt/Decrypt/Sign/Verify/Wrap/Unwrap.
-- [ ] Tách workload, operator, key custodian, administrator và auditor.
-- [ ] Ưu tiên HSM/KMS operation với opaque key thay vì export raw key.
-- [ ] Giới hạn KeyStore file access và bảo vệ entry/store password.
-- [ ] Kiểm soát `getEncoded()` và các bản sao key trong memory.
-- [ ] Ràng buộc tenant/object/purpose bằng policy và encryption context.
-- [ ] Có TTL/invalidation cho metadata, public key, credential và key cache.
-- [ ] Audit allow/deny, principal, key ID, action và policy version.
-- [ ] Không ghi raw key, password, PIN hoặc plaintext DEK vào log.
-- [ ] Có break-glass ngắn hạn, approval, alert và post-review.
-- [ ] Rà soát effective permissions định kỳ và khi service thay đổi.
-- [ ] Kiểm thử cross-tenant, wrong-purpose, export, privilege escalation và fail-closed.
-- [ ] Có incident runbook cho accidental export hoặc suspected key compromise.
+- [ ] Separately define metadata read, public key read, key export, and cryptographic use.
+- [ ] Identify principal, key resource, action, tenant, purpose, and environment.
+- [ ] Apply least privilege and default deny.
+- [ ] Use RBAC/ABAC appropriately; attributes originate from trusted sources.
+- [ ] Separate export permissions from Encrypt/Decrypt/Sign/Verify/Wrap/Unwrap permissions.
+- [ ] Separate workload, operator, key custodian, administrator, and auditor roles.
+- [ ] Prefer HSM/KMS operations with opaque keys over exporting raw keys.
+- [ ] Restrict KeyStore file access and protect entry/store passwords.
+- [ ] Control `getEncoded()` and in-memory key copies.
+- [ ] Bind tenant/object/purpose with policies and encryption context.
+- [ ] Maintain TTL/invalidation for metadata, public key, credential, and key caches.
+- [ ] Audit allow/deny, principal, key ID, action, and policy version.
+- [ ] Never write raw keys, passwords, PINs, or plaintext DEKs to logs.
+- [ ] Maintain short-lived break-glass with approvals, alerts, and post-review.
+- [ ] Review effective permissions periodically and when services change.
+- [ ] Test cross-tenant, wrong-purpose, export, privilege escalation, and fail-closed scenarios.
+- [ ] Maintain an incident runbook for accidental export or suspected key compromise.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**1. Read key permission là gì?**
+**1. What is read key permission?**
 
-Là quyền truy cập thông tin hoặc key material; cần xác định rõ phạm vi metadata, public key hay raw secret/private key.
+It is permission to access information or key material; the exact scope of metadata, public key, or raw secret/private key must be clearly defined.
 
-**2. Đọc metadata có đồng nghĩa được decrypt không?**
+**2. Does reading metadata imply permission to decrypt?**
 
-Không. Metadata read và cryptographic operation là các action khác nhau.
+No. Metadata read and cryptographic operations are distinct actions.
 
-**3. Vì sao export key nguy hiểm?**
+**3. Why is exporting a key dangerous?**
 
-Raw key có thể bị sao chép ra khỏi boundary và dùng ngoài hệ thống kiểm soát.
+Raw keys can be copied outside the boundary and used outside the control system.
 
-**4. Public key có cần bảo vệ không?**
+**4. Do public keys need protection?**
 
-Thường không cần bí mật, nhưng nguồn gốc và tính toàn vẹn phải được xác thực.
+Usually they do not need confidentiality, but their provenance and integrity must be authenticated.
 
-**5. HMAC verifier có thể ký token không?**
+**5. Can an HMAC verifier sign tokens?**
 
-Có. Bên giữ HMAC secret có thể tạo MAC hợp lệ.
+Yes. Any party holding the HMAC secret can generate a valid MAC.
 
-**6. Opaque HSM key handle có phải raw key không?**
+**6. Is an opaque HSM key handle a raw key?**
 
-Không. Nó là reference/handle để yêu cầu HSM thực hiện operation.
+No. It is a reference/handle used to request the HSM to perform operations.
 
-**7. `getEncoded()` trả null có nghĩa gì?**
+**7. What does `getEncoded()` returning null mean?**
 
-Provider có thể không cho export key material; key vẫn có thể dùng qua provider.
+The provider may not allow exporting key material; the key may still be usable through the provider.
 
-**8. PasswordProtection có thay authorization không?**
+**8. Does PasswordProtection replace authorization?**
 
-Không. Nó bảo vệ entry theo provider semantics; cần kiểm soát principal và quyền truy cập độc lập.
+No. It protects entries per provider semantics; principals and access permissions still require independent control.
 
-**9. RBAC khác ABAC thế nào?**
+**9. How does RBAC differ from ABAC?**
 
-RBAC cấp quyền theo role; ABAC xét thuộc tính principal, resource và request context.
+RBAC grants permissions by role; ABAC evaluates attributes of the principal, resource, and request context.
 
-**10. Default deny có ý nghĩa gì?**
+**10. What does default deny mean?**
 
-Request bị từ chối nếu không có policy cho phép rõ ràng.
+A request is denied if there is no explicit policy permitting it.
 
-**11. KMS Decrypt permission có cho export KEK không?**
+**11. Does KMS Decrypt permission allow exporting the KEK?**
 
-Không nhất thiết. Decrypt thường trả plaintext hoặc kết quả operation, không trả KEK.
+Not necessarily. Decrypt typically returns plaintext or the operation result, not the KEK.
 
-**12. Secret manager khác KMS thế nào?**
+**12. How does a secret manager differ from a KMS?**
 
-Secret manager thường trả secret cho ứng dụng đọc; KMS thường quản lý key và cung cấp cryptographic operations.
+A secret manager typically returns secrets for applications to read; a KMS typically manages keys and provides cryptographic operations.
 
-**13. Vì sao cần encryption context?**
+**13. Why is encryption context needed?**
 
-Để ràng buộc operation với tenant, object hoặc purpose và ngăn dùng wrapped key sai ngữ cảnh.
+To bind operations to tenant, object, or purpose and prevent wrapped keys from being used in the wrong context.
 
-**14. Vì sao không tin tenant ID trong request body?**
+**14. Why should tenant ID in the request body not be trusted?**
 
-Caller có thể sửa; tenant phải được xác minh từ identity và authorization context đáng tin.
+Callers can modify it; tenant must be verified from trusted identity and authorization context.
 
-**15. Break-glass cần những kiểm soát nào?**
+**15. What controls does break-glass need?**
 
-Lý do/incident, approval, scope tối thiểu, thời hạn ngắn, audit, alert và post-review.
+Justification/incident, approval, minimum scope, short duration, audit, alerts, and post-review.
 
-**16. Khi nào cần access review?**
+**16. When is an access review needed?**
 
-Định kỳ và khi owner, service, environment, key purpose hoặc nhân sự thay đổi.
+Periodically and whenever owner, service, environment, key purpose, or personnel change.
 
-**17. Thu hồi quyền có làm key đã export biến mất không?**
+**17. Does revoking permissions make already-exported keys disappear?**
 
-Không. Bản sao đã lấy có thể vẫn sử dụng; cần đánh giá và rotate/revoke key nếu nghi compromise.
+No. Already-obtained copies can still be used; assess and rotate/revoke keys if compromise is suspected.
 
-**18. Vì sao cần tách operator và auditor?**
+**18. Why separate operator and auditor?**
 
-Để người thực hiện thao tác không thể tự sửa hoặc xóa bằng chứng kiểm toán.
+So the person performing operations cannot alter or delete audit evidence themselves.
 
-**19. Có nên cache plaintext DEK không?**
+**19. Should plaintext DEKs be cached?**
 
-Chỉ khi cần, trong thời gian ngắn và có kiểm soát memory, invalidation, access và incident response.
+Only when necessary, for a short time, and with memory, invalidation, access, and incident response controls.
 
-**20. Nếu KMS không sẵn sàng, có nên fallback sang raw key trong config không?**
+**20. If the KMS is unavailable, should the system fall back to raw keys in config?**
 
-Không nếu fallback đó mở rộng quyền hoặc phá boundary; phải xử lý theo availability/security policy đã phê duyệt.
+No if that fallback expands permissions or breaks boundaries; handle according to approved availability/security policy.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Read key permission phải được định nghĩa chính xác theo loại dữ liệu và hành động: đọc metadata, đọc public key, export raw key material hay sử dụng key qua một cryptographic operation. Việc tách các quyền này giúp ứng dụng có thể thực hiện công việc cần thiết mà không phải nhận thêm bí mật hoặc quyền ký/giải mã ngoài phạm vi.
+Read key permission must be defined precisely by data type and action: reading metadata, reading public keys, exporting raw key material, or using a key via a cryptographic operation. Separating these permissions enables applications to perform necessary work without receiving extra secrets or out-of-scope signing/decryption capabilities.
 
-Một thiết kế an toàn kết hợp principal đáng tin cậy, key scope, action, purpose, tenant và environment; áp dụng least privilege, default deny, separation of duties, audit và access review. Với HSM/KMS, ưu tiên giữ key trong cryptographic boundary và chỉ cấp operation cần thiết. Nếu raw key đã bị export hoặc có thể bị lộ, thu hồi permission chưa đủ: cần đánh giá bản sao, xử lý key compromise và thực hiện rotation/recovery theo dependency thực tế.
+A secure design combines trusted principals, key scope, action, purpose, tenant, and environment; applying least privilege, default deny, separation of duties, auditing, and access reviews. With HSM/KMS, prioritize keeping keys inside the cryptographic boundary and granting only necessary operations. If raw keys have been exported or may be exposed, revoking permissions is insufficient: evaluate copies, handle as key compromise, and perform rotation/recovery according to actual dependencies.

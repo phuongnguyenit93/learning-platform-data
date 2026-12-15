@@ -1,281 +1,281 @@
-# Tách nhiệm vụ khi phê duyệt và thực thi
+# Separation of Duties in Approval and Execution
 
-## 1. Vì sao một người không nên vừa phê duyệt vừa tự thực hiện mọi thao tác dữ liệu?
+## 1. Why Should One Person Not Both Approve and Self-Execute Every Data Operation?
 
-Một yêu cầu quyền riêng tư có thể bắt đầu bằng việc rất đơn giản: “Hãy xuất bản sao dữ liệu cá nhân của tôi”, “Hãy xóa bản ghi đã hết hạn”, “Hãy cho đối tác truy cập một bộ dữ liệu” hoặc “Hãy bật một tính năng phân tích mới”. Tuy nhiên, những thao tác này có thể làm thay đổi quyền của con người, tiết lộ dữ liệu cho bên nhận khác hoặc xóa bằng chứng quan trọng. Nếu một cá nhân có thể **đề xuất, tự phê duyệt, thực thi và tự xác nhận thành công**, lỗi thao tác, xung đột lợi ích hoặc lạm dụng quyền dễ bị bỏ sót.
+A privacy request can start very simply: “Export a copy of my personal data,” “Delete expired records,” “Grant a partner access to a dataset,” or “Enable a new analytics feature.” Yet these actions can alter human rights, disclose data to new recipients, or wipe critical evidence. If a single individual can **propose, self-approve, execute, and self-confirm success**, mistakes, conflicts of interest, or privilege abuse easily slip past unnoticed.
 
-**Tách nhiệm vụ (Separation of Duties – SoD)** là nguyên tắc thiết kế trách nhiệm và phân quyền sao cho **những chức năng có thể xung đột không bị một chủ thể duy nhất kiểm soát trọn vẹn trong cùng một giao dịch hoặc quyết định có rủi ro đáng kể**. Người yêu cầu, người đánh giá, người có thẩm quyền phê duyệt, người thực thi và người kiểm chứng cần được phân vai phù hợp với rủi ro, quy mô tổ chức và điều kiện pháp lý.
+**Separation of Duties (SoD)** is a principle for designing responsibilities and permissions so that **potentially conflicting functions are never wholly controlled by a single actor within the same high-risk transaction or decision**. Requesters, assessors, authorized approvers, executors, verifiers, and monitors need role allocation proportional to risk, organizational size, and legal conditions.
 
-Trong chương **Vai trò và trách nhiệm** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bài **Tách nhiệm vụ khi phê duyệt và thực thi** giúp đưa Privacy by Design vào quy trình làm việc: xác định mục đích, kiểm soát thu thập, phê duyệt thay đổi, giới hạn chia sẻ, đáp ứng quyền, lưu giữ/xóa và đánh giá tác động riêng tư. Đây là **cơ chế quản trị và kỹ thuật**, không chỉ là một cột “Approved by” trong bảng tính.
+Within the **Roles and responsibilities** chapter of module **SECURITY_DATA_PROTECTION_PRIVACY**, **Separation of Duties in Approval and Execution** operationalizes Privacy by Design: purpose specification, collection control, change approval, sharing boundaries, rights fulfillment, retention/deletion, and privacy impact assessment. It is a **governance and technical mechanism**, not merely an “Approved by” spreadsheet column.
 
-**Ví dụ:** Một kỹ sư cần hỗ trợ yêu cầu xóa dữ liệu của người học. Kỹ sư có thể có quyền chạy tác vụ đã được phép, nhưng không nên vì thế có quyền **tự xác định người học nào cần xóa, tự bỏ qua ngoại lệ lưu giữ, tự phê duyệt phạm vi rộng, chạy job xóa hàng loạt rồi chỉnh sửa nhật ký**. Với một yêu cầu nhạy cảm, cần điểm phê duyệt và kiểm chứng độc lập thích hợp.
+**Example:** An engineer supports a learner’s data deletion request. The engineer may hold permission to run authorized jobs, yet should never thereby hold permission to **unilaterally pick which learner to delete, waive retention exceptions, self-approve broad scope, run bulk deletion jobs, and edit audit logs**. Sensitive requests require appropriate independent approval and verification checkpoints.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **người khởi tạo, người đánh giá, người phê duyệt, người thực thi, người kiểm chứng và người giám sát**.
-2. Giải thích SoD, **maker–checker**, least privilege, dual control, four-eyes review và những trường hợp không đồng nghĩa.
-3. Thiết kế một **ma trận xung đột nhiệm vụ** cho các thao tác dữ liệu cá nhân có rủi ro.
-4. Áp dụng SoD vào **DSAR, xuất dữ liệu, xóa dữ liệu, cấp quyền, chia sẻ vendor, đổi retention, phát hành tracking và AI**.
-5. Định nghĩa điểm quyết định, bằng chứng phê duyệt và kiểm tra ràng buộc **ai được làm gì, với dữ liệu nào, mục đích nào, khi nào**.
-6. Thiết kế quy trình **khẩn cấp/break-glass** có quyền hạn tạm thời, giám sát sau và chống lợi dụng.
-7. Vận hành trong nhóm nhỏ bằng **kiểm soát bù trừ**, tự động hóa và giám sát độc lập.
-8. Kiểm thử quy trình, quyền IAM, job bất đồng bộ, log/audit và phản ứng khi phát hiện bypass.
-9. Kết nối SoD với **PIA/DPIA, minh bạch, quyền của chủ thể dữ liệu, retention, kiểm soát processor và trách nhiệm giải trình**.
+1. Distinguish **initiator, assessor, approver, executor, verifier, and monitor**.
+2. Explain SoD, **maker–checker**, least privilege, dual control, four-eyes review, and where they differ.
+3. Design a **conflict-of-duties matrix** for risky personal data operations.
+4. Apply SoD to **DSARs, data exports, data deletion, access grants, vendor sharing, retention updates, tracking launches, and AI**.
+5. Define decision gates, approval evidence, and enforceable constraints on **who may do what, on which data, for which purpose, and when**.
+6. Design **emergency/break-glass** workflows with temporary permissions, post-review, and anti-abuse controls.
+7. Operate in small teams using **compensating controls**, automation, and independent oversight.
+8. Test workflows, IAM permissions, async jobs, logs/audits, and responses to bypass attempts.
+9. Connect SoD to **PIA/DPIA, transparency, data subject rights, retention, processor controls, and accountability**.
 
-> **Phạm vi pháp lý:** GDPR được dùng làm nguồn nguyên tắc minh họa về trách nhiệm giải trình, data protection by design/default, bảo mật và vai trò DPO. Pháp luật Việt Nam và các khuôn khổ khác có vai trò, trách nhiệm, thẩm quyền và quy trình cụ thể cần đối chiếu theo **văn bản đang có hiệu lực**. SoD là phương pháp giảm rủi ro, **không mặc nhiên là một thủ tục hai chữ ký bắt buộc cho mọi hoạt động theo mọi luật**. Cũng không được giả định DPO luôn là người có quyền phê duyệt cuối cùng mọi xử lý.
+> **Legal scope:** GDPR illustrates principles of accountability, data protection by design/default, security, and the DPO role. Vietnamese law and other frameworks carry specific roles, duties, authorities, and workflows requiring reference to **currently effective statutes**. SoD is a risk-reduction practice, **not automatically a mandatory two-signature procedure for every operation under every law**. Nor should the DPO be assumed the final approver of all processing.
 
-## 2. Bản chất của SoD: tách các quyền có thể xung đột
+## 2. Essence of SoD: Separating Conflicting Privileges
 
-Một thao tác dữ liệu điển hình có các chức năng:
+A typical data operation involves these functions:
 
-- **Request / Initiate – Đề nghị:** Nêu nhu cầu hoặc tạo yêu cầu thay đổi.
-- **Assess – Đánh giá:** Kiểm tra mục đích, căn cứ, tính cần thiết, phạm vi, hậu quả và rủi ro.
-- **Approve – Phê duyệt:** Người có thẩm quyền quyết định có được tiến hành, trong phạm vi nào và với điều kiện gì.
-- **Execute – Thực thi:** Người hoặc hệ thống áp dụng thay đổi, xuất/chia sẻ/xóa dữ liệu hoặc cấp quyền.
-- **Verify – Kiểm chứng:** Xác nhận kết quả khớp yêu cầu được phê duyệt, không vượt phạm vi.
-- **Monitor / Audit – Giám sát:** Phát hiện bypass, lạm dụng, sai lệch và kiểm tra độc lập theo lịch.
+- **Request / Initiate:** State the need or submit a change request.
+- **Assess:** Check purpose, basis, necessity, scope, consequences, and risk.
+- **Approve:** Authorized party decides whether to proceed, within what scope, and under which conditions.
+- **Execute:** Person or system applies changes, exports/shares/deletes data, or grants access.
+- **Verify:** Confirm outcomes match approved scope without overreach.
+- **Monitor / Audit:** Detect bypasses, abuse, drift, and perform periodic independent checks.
 
-Không phải mỗi chức năng phải do một phòng ban khác nhau đảm nhận trong mọi tình huống. Trọng tâm là **loại trừ sự kết hợp nguy hiểm của các quyền trong cùng một yêu cầu**, có cơ chế đối chiếu độc lập ở điểm đủ quan trọng.
+Every function need not sit in a separate department in all cases. What matters is **eliminating dangerous combinations of rights within one request**, backed by independent checks at material points.
 
-### 2.1. Minh họa luồng
+### 2.1. Flow Illustration
 
 ~~~mermaid
 flowchart TD
-    A[Người đề nghị: nêu mục đích/phạm vi] --> B[Người đánh giá: privacy/security/business]
-    B --> C{Người có thẩm quyền phê duyệt?}
-    C -->|Không| D[Trả lại hoặc từ chối có lý do]
-    C -->|Có| E[Khóa phạm vi, điều kiện, thời hạn]
-    E --> F[Người hoặc job được ủy quyền thực thi]
-    F --> G[Đối chiếu kết quả với phạm vi đã duyệt]
-    G --> H[Audit độc lập và đóng hồ sơ]
-    G -->|Sai lệch| I[Dừng, thu hồi/khôi phục và xử lý sự cố]
+    A[Requester: states purpose/scope] --> B[Assessor: privacy/security/business]
+    B --> C{Authorized party approves?}
+    C -->|No| D[Return or deny with rationale]
+    C -->|Yes| E[Lock scope, conditions, duration]
+    E --> F[Authorized person or job executes]
+    F --> G[Reconcile results against approved scope]
+    G --> H[Independent audit and close case]
+    G -->|Drift| I[Stop, revoke/recover, and handle incident]
 ~~~
 
-**Nguyên tắc:** Không được phép thay đổi phạm vi sau khi phê duyệt mà vẫn dùng lại chữ ký cũ. Khi phạm vi, đối tượng, bên nhận hoặc rủi ro thay đổi, hệ thống cần **đánh giá lại theo quy trình**.
+**Principle:** Never alter scope post-approval while reusing the old signature. When scope, subjects, recipients, or risks change, the system must **re-evaluate per workflow**.
 
-### 2.2. Phê duyệt và thực thi có mức quyền khác nhau
+### 2.2. Approval and Execution Require Different Access Levels
 
-Người phê duyệt thường cần biết **mục đích, căn cứ, phạm vi và rủi ro**, không nhất thiết cần tải toàn bộ dữ liệu thô. Người thực thi có thể cần quyền chạy tác vụ được giới hạn, không nhất thiết có quyền **thay đổi chính sách phê duyệt**.
+Approvers generally need **purpose, basis, scope, and risk**, not raw data downloads. Executors may need bounded task execution rights, without permission to **alter approval policies**.
 
-Thiết kế tốt không trao quyền dữ liệu rộng cho tất cả người tham gia review chỉ vì họ giữ một vai trò trong workflow.
+Sound design avoids handing broad data access to every reviewer merely because they sit in a workflow.
 
-## 3. SoD khác gì dual control, four-eyes và least privilege?
+## 3. How SoD Differs From Dual Control, Four-Eyes, and Least Privilege
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Separation of Duties (SoD)** | Những nhiệm vụ nào không nên do cùng một người kiểm soát từ đầu đến cuối? | Người đề nghị cấp quyền không được tự phê duyệt cấp quyền nhạy cảm |
-| **Maker–checker** | Có người độc lập kiểm tra/duyệt hành động do người khác chuẩn bị không? | A lập danh sách export, B kiểm tra phạm vi rồi duyệt |
-| **Four-eyes principle** | Có ít nhất hai người tham gia kiểm tra quyết định rủi ro không? | Reviewer thứ hai kiểm tra gói dữ liệu đặc biệt nhạy cảm |
-| **Dual control** | Hành động có yêu cầu hai chủ thể/quyền phối hợp để được thực hiện không? | Hai vai trò độc lập cho phép tác vụ giải mã/xuất đặc biệt |
-| **Least privilege** | Mỗi người/service có ít quyền nhất để hoàn thành nhiệm vụ không? | Operator chỉ chạy job theo case đã duyệt |
-| **Need to know** | Có cần xem nội dung dữ liệu để làm nhiệm vụ không? | Approver nhìn metadata, không đọc bệnh án |
-| **Just-in-time access (JIT)** | Quyền nhạy cảm có chỉ được cấp đúng lúc và hết hạn không? | Quyền chạy thao tác phục hồi trong phiên ngắn |
-| **Immutable / tamper-evident audit** | Người thực thi có thể sửa dấu vết kiểm soát không? | Event audit được gửi sang hệ thống riêng có quyền hạn chế |
+| **Separation of Duties (SoD)** | Which tasks should one person not control end-to-end? | Sensitive access requesters cannot self-approve their own grant |
+| **Maker–checker** | Does an independent person check/approve work prepared by another? | A prepares export list; B checks scope then approves |
+| **Four-eyes principle** | Do at least two people review a risky decision? | Second reviewer inspects an extra-sensitive data package |
+| **Dual control** | Does execution require two independent actors/privileges acting together? | Two separate roles authorize special decryption/export |
+| **Least privilege** | Does each human/service hold minimum access for its task? | Operator runs jobs strictly for approved cases |
+| **Need to know** | Must they view data content to perform their duty? | Approver views metadata, not medical records |
+| **Just-in-time access (JIT)** | Is sensitive access granted strictly on demand with expiry? | Short-lived recovery privileges |
+| **Immutable / tamper-evident audit** | Can executors erase or edit control trails? | Audit events ship to a separate restricted-access store |
 
-Các nguyên tắc hỗ trợ lẫn nhau nhưng **không đồng nghĩa**. Một job có hai chữ ký vẫn có thể không an toàn nếu người ký B chỉ là tài khoản phụ của người A. Một phê duyệt tốt vẫn thiếu SoD nếu chính người thực thi có thể sửa chính sách và xóa toàn bộ audit.
+These principles reinforce one another yet **are not identical**. Two signatures on a job fail if Signer B is just Person A’s secondary account. Good approvals still fail SoD if the executor can modify policies and purge audits.
 
-### 3.1. “Hai tài khoản” không bằng “hai người độc lập”
+### 3.1. “Two Accounts” Does Not Equal “Two Independent Humans”
 
-Tài khoản chính và tài khoản admin của cùng nhân viên có thể mang hai vai trò kỹ thuật nhưng **không tạo kiểm chứng độc lập**. Khi yêu cầu SoD giữa hai con người, cơ chế phải biết mối quan hệ đó và không cho một cá nhân phê duyệt thao tác của chính mình.
+An employee’s primary and admin accounts carry two technical roles yet **provide zero independent verification**. When SoD requires two distinct humans, mechanisms must link accounts to real identities and block self-approval.
 
-### 3.2. “Hai phòng ban” cũng chưa đủ nếu cùng quyền lợi và một người kiểm soát
+### 3.2. “Two Departments” Fails If Controlled by Shared Interests
 
-Những vai trò có thể cùng phụ thuộc một người quản lý hoặc cùng chịu áp lực KPI. Cần xem **xung đột lợi ích, quyền cấp lại role, quyền thay approver và khả năng bỏ qua luồng**, không chỉ tên phòng ban trên sơ đồ tổ chức.
+Roles may answer to one manager or share identical KPI pressures. Check **conflicts of interest, role-assignment powers, approver-editing powers, and bypass routes**, not merely org-chart boxes.
 
-## 4. Tư duy theo kịch bản tổn hại thay vì phê duyệt mọi thứ
+## 4. Think in Harm Scenarios Instead of Rubber-Stamping Everything
 
-Không cần hai người ký cho mỗi lần người học thay biệt danh trong tài khoản. SoD quá rộng có thể làm chậm thực hiện quyền, khiến nhân viên tìm cách đi vòng hoặc cấp quyền “đặc biệt” vĩnh viễn.
+Two signatures are unnecessary every time a learner updates their nickname. Over-broad SoD slows rights fulfillment, pushes staff toward workarounds, or leads to permanent “special” bypass permissions.
 
-Nên đánh giá theo **hậu quả với cá nhân** và **khả năng lạm dụng**, ví dụ:
+Assess by **consequences to individuals** and **abuse potential**, for example:
 
-| Hoạt động | Nguy cơ | Thiết kế SoD gợi ý |
+| Activity | Threat | Suggested SoD Design |
 | --- | --- | --- |
-| Người học sửa ngôn ngữ giao diện của chính mình | Thấp, dễ đảo ngược | Xác thực/ủy quyền tự phục vụ, audit phù hợp |
-| Người học tải vài dữ liệu hồ sơ của chính mình | Thường giới hạn nếu có xác thực và đúng scope | Quyền self-service gắn subject, không cần duyệt tay mặc định |
-| Nhân viên xuất toàn bộ dữ liệu nhạy cảm của một người | Cao hơn, có thể lộ và khó thu hồi | Case được xác minh, phê duyệt theo rủi ro, reviewer khác trước bàn giao |
-| Chia sẻ tập dữ liệu nhiều người cho đối tác mới | Cao, ảnh hưởng nhiều cá nhân | Đánh giá privacy/legal, owner phê duyệt và executor giới hạn |
-| Xóa hàng loạt dữ liệu production | Có thể không phục hồi, vi phạm nghĩa vụ lưu giữ | Phê duyệt phạm vi độc lập, job có giới hạn và xác minh sau |
-| Thay thời hạn retention | Có thể tăng thu giữ hoặc xóa sớm | Owner và privacy/legal xem điều kiện; triển khai/tự chứng minh tách phù hợp |
-| Bật SDK tự thu tracking cho mọi người | Có thể mở rộng dữ liệu ngoài thông báo | Purpose/data-flow review và cổng phát hành riêng |
-| Cấp quyền admin truy cập kho chứa dữ liệu cá nhân | Có nguy cơ truy cập trái phép quy mô lớn | Owner tài sản phê duyệt, IAM executor và audit độc lập |
-| Truy cập khẩn cấp để cứu người/hạ rủi ro bảo mật | Có áp lực thời gian | Break-glass theo điều kiện, quyền tạm, review bắt buộc sau |
+| Learner edits own UI language | Low, easily reversible | Self-service authn/authz, fitting audit |
+| Learner downloads basic own profile | Bounded when authenticated and scoped | Subject-bound self-service, no default manual approval |
+| Staff exports someone’s full sensitive data | High, leaks easily, hard to recall | Verified case, risk-based approval, separate pre-delivery reviewer |
+| Sharing multi-person dataset with new partner | High, affects many people | Privacy/legal review, owner approval, bounded executor |
+| Bulk deletion of production data | Potentially irreversible, breaks retention duties | Independent scope approval, bounded job, post-verification |
+| Altering retention period | Increases retention or causes early deletion | Owner and privacy/legal assess conditions; implementation/verification split |
+| Enabling tracking SDK for all users | Expands data beyond notices | Purpose/data-flow review and separate release gate |
+| Granting admin access to PII stores | Large-scale unauthorized access risk | Asset owner approves, IAM executes, independent audit |
+| Emergency access to protect safety/security | Time pressure | Conditional break-glass, temporary access, mandatory post-review |
 
-**Điểm chính:** Mức kiểm soát tăng khi **quy mô, độ nhạy, không thể đảo ngược, bên nhận mới, tự động hóa quyết định hoặc khả năng ảnh hưởng quyền** tăng.
+**Key point:** Control rigor scales with **volume, sensitivity, irreversibility, new recipients, decision automation, or impact on rights**.
 
-## 5. Nhận diện xung đột nhiệm vụ bằng ma trận SoD
+## 5. Spotting Conflicts via an SoD Conflict Matrix
 
-Một **SoD conflict matrix** chỉ rõ những cặp chức năng không nên đồng thời do một cá nhân nắm trong một loại giao dịch có rủi ro.
+An **SoD conflict matrix** maps function pairs that one individual should never hold together in a risky transaction.
 
-| Chức năng A | Chức năng B | Xung đột chính | Kiểm soát |
+| Function A | Function B | Core Conflict | Control |
 | --- | --- | --- | --- |
-| Đề nghị export | Tự phê duyệt export | Tự hợp thức hóa chia sẻ | Chặn self-approval |
-| Đề nghị xóa | Tự phê duyệt xóa hàng loạt | Xóa ngoài mục đích hoặc sai phạm vi | Independent approver |
-| Phê duyệt truy cập | Tự cấp/sửa role của mình | Leo thang đặc quyền | Tách IAM admin và resource owner |
-| Thực thi xóa | Sửa/xóa audit xóa | Che giấu thao tác | Tách hệ thống audit, write-only logging |
-| Triển khai SDK | Tự quyết không cần đánh giá privacy | Data creep | Release gate và data contract |
-| Quản trị vendor | Tự chọn bên nhận và gửi dữ liệu | Chia sẻ không được xem xét | Data owner/privacy review |
-| Xác minh người yêu cầu | Tự thay người nhận cuối không kiểm soát | Gửi nhầm cho người khác | Recipient binding, independent review ở trường hợp rủi ro |
-| Người tạo PIA | Tự phê duyệt rủi ro còn lại vượt ngưỡng | Che mờ hạn chế thiết kế | Chủ thể có thẩm quyền phê duyệt độc lập |
-| Operator | Tự mở quyền break-glass và xóa bằng chứng | Lạm dụng truy cập khẩn cấp | JIT, audit ngoài quyền operator, post-review |
+| Propose export | Self-approve export | Self-legitimizing sharing | Block self-approval |
+| Propose deletion | Self-approve bulk deletion | Out-of-purpose or wrong-scope deletion | Independent approver |
+| Approve access | Self-grant/edit own role | Privilege escalation | Separate IAM admin and resource owner |
+| Execute deletion | Edit/delete deletion audit | Concealing actions | Separate audit system, write-only logging |
+| Deploy SDK | Self-decide no privacy review | Data creep | Release gates and data contracts |
+| Manage vendor | Self-pick recipient and send data | Unreviewed sharing | Data owner/privacy review |
+| Verify requester | Self-swap final recipient unchecked | Mis-delivery to wrong person | Recipient binding, independent review on risky cases |
+| Author PIA | Self-approve excess residual risk | Obscuring design flaws | Authorized independent approver |
+| Operator | Self-grant break-glass and wipe evidence | Abusing emergency access | JIT, audit outside operator control, post-review |
 
-Ma trận là **điểm khởi đầu**; từng tổ chức cần định nghĩa phạm vi transaction, những kết hợp bị cấm, ngoại lệ, owner và cách kiểm soát. Một nhân viên có thể có hai role trên toàn tổ chức nhưng **không được dùng cả hai để tự phê duyệt cùng yêu cầu** nếu chính sách quy định xung đột theo giao dịch.
+This matrix is a **starting point**; organizations must define transaction scopes, banned pairs, exceptions, owners, and enforcement. Staff may hold two roles org-wide yet **never combine both on the same transaction** where policy bars transaction-level conflicts.
 
-### 5.1. Static và dynamic SoD
+### 5.1. Static vs. Dynamic SoD
 
-- **Static SoD:** Ngăn một tài khoản/cá nhân có đồng thời hai nhóm quyền xung đột. Ví dụ người có quyền phê duyệt JIT không có quyền quản trị nền tảng audit.
-- **Dynamic SoD:** Một người có thể nắm nhiều role khi cần, nhưng **không được đề nghị và duyệt cùng một transaction**. Ví dụ người quản lý có thể tạo đề nghị ở dự án A và phê duyệt đề nghị của người khác ở dự án B.
+- **Static SoD:** Prevents one account/person from holding two conflicting role sets simultaneously. For example, someone approving JIT requests cannot administer the audit platform.
+- **Dynamic SoD:** One person may hold multiple roles when needed, yet **cannot propose and approve the same transaction**. For instance, a manager proposes changes in Project A while approving a peer’s proposal in Project B.
 
-Dynamic SoD phù hợp nhiều nhóm nhỏ, nhưng phải được **thực thi trong workflow/backend**, không chỉ kỳ vọng nhân viên nhớ tự né.
+Dynamic SoD suits small teams, provided it is **enforced in workflows/backends**, not left to staff memory.
 
-## 6. Phân biệt chức năng tổ chức và vai trò dữ liệu pháp lý
+## 6. Distinguishing Organizational Functions From Statutory Data Roles
 
-Không nên nhầm role trong workflow với vai trò **controller/processor** theo luật dữ liệu cá nhân.
+Never confuse workflow roles with **controller/processor** roles under personal data laws.
 
-### 6.1. Vai trò pháp lý của hoạt động xử lý
+### 6.1. Statutory Roles of Processing Activities
 
-- **Controller / bên kiểm soát dữ liệu:** quyết định mục đích và phương tiện thiết yếu trong phạm vi luật áp dụng.
-- **Processor / bên xử lý dữ liệu:** xử lý thay mặt controller theo chỉ dẫn, nghĩa vụ và thỏa thuận phù hợp.
-- **Joint controllers / các bên cùng kiểm soát:** cùng quyết định trong trường hợp pháp luật xác định.
-- **Independent controller / bên kiểm soát độc lập:** tự có mục đích/phương tiện trong phạm vi hoạt động của mình.
+- **Controller:** determines purposes and essential means within applicable law.
+- **Processor:** processes on behalf of the controller per instructions, duties, and agreements.
+- **Joint controllers:** co-determine under statutory conditions.
+- **Independent controller:** holds own purposes/means within its operations.
 
-Cách gọi chính xác và nghĩa vụ phải đánh giá theo **luật áp dụng**, không quyết định chỉ từ tiêu đề trên hợp đồng.
+Exact terminology and obligations must be judged under **applicable law**, not contract titles alone.
 
-### 6.2. Vai trò vận hành nội bộ
+### 6.2. Internal Operational Roles
 
-- **Business/process owner:** chịu trách nhiệm mục tiêu nghiệp vụ và chấp nhận những điều kiện trong thẩm quyền.
-- **Data owner / dataset owner:** quản trị phạm vi sử dụng, quyền truy cập và chất lượng dữ liệu.
-- **Privacy/legal:** tư vấn và đánh giá căn cứ, quyền, nghĩa vụ, rủi ro theo phân công.
-- **Security/IAM:** kiểm soát quyền, xác thực, audit và sự cố kỹ thuật.
-- **Engineering/data operations:** triển khai đúng thay đổi đã duyệt.
-- **Support/privacy operations:** tiếp nhận yêu cầu và điều phối quyền.
-- **Compliance/audit:** đánh giá độc lập và giám sát việc tuân thủ.
-- **DPO nếu có:** giữ vai trò pháp lý theo khuôn khổ áp dụng, chú trọng độc lập và tránh xung đột lợi ích.
+- **Business/process owner:** owns business goals and accepts conditions within authority.
+- **Data owner / dataset owner:** governs usage scope, access, and data quality.
+- **Privacy/legal:** advises and evaluates bases, rights, duties, and risks per assignment.
+- **Security/IAM:** controls permissions, auth, audits, and technical incidents.
+- **Engineering/data operations:** implements approved changes faithfully.
+- **Support/privacy operations:** intakes requests and coordinates rights.
+- **Compliance/audit:** independent evaluation and compliance monitoring.
+- **DPO if present:** holds statutory role under applicable frameworks, emphasizing independence and avoiding conflicts of interest.
 
-**Một người phê duyệt ticket nội bộ không đương nhiên trở thành controller pháp lý.** Controller là vai trò gắn với hoạt động quyết định mục đích/phương tiện và nghĩa vụ luật; workflow approval là một phần quản trị nội bộ.
+**An internal ticket approver does not automatically become the statutory controller.** Controller status attaches to entity-level purpose/means decisions and statutory duties; workflow approvals are internal governance.
 
-## 7. Vai trò DPO: tư vấn độc lập, không mặc định “duyệt mọi thứ”
+## 7. Role of the DPO: Independent Advice, Not Default “Approve Everything”
 
-Trong phạm vi GDPR, **Điều 38–39** đặt ra vị trí, điều kiện và nhiệm vụ của DPO, bao gồm tư vấn, giám sát tuân thủ, tư vấn về DPIA và hợp tác với cơ quan giám sát trong những trường hợp áp dụng. DPO phải được tham gia kịp thời và có điều kiện thực hiện nhiệm vụ phù hợp, không nhận chỉ đạo về cách thực thi nhiệm vụ theo Điều 38.
+Under GDPR, **Articles 38–39** establish the DPO’s position, safeguards, and tasks, including advising, monitoring compliance, advising on DPIAs, and cooperating with supervisory authorities where applicable. The DPO must be involved timely, supported adequately, and receive no instructions on performing tasks under Article 38.
 
-### 7.1. Vì sao không nên đặt DPO thành người quyết định mọi mục đích?
+### 7.1. Why Not Put the DPO in Charge of All Purpose Decisions?
 
-Nếu một người vừa **quyết định mục đích/phương tiện xử lý** vừa mang trách nhiệm **giám sát độc lập chính quyết định đó**, có thể xuất hiện xung đột lợi ích. Dưới GDPR, cần đánh giá xung đột theo vai trò DPO và Điều 38(6).
+If one person both **determines processing purposes/means** and carries duty to **independently monitor those decisions**, a conflict of interest emerges. Under GDPR, evaluate conflicts against DPO duties and Article 38(6).
 
-Một mô hình hợp lý có thể là:
+A sound model separates:
 
-- Business owner chịu trách nhiệm mục tiêu và quyết định trong thẩm quyền.
-- Privacy/legal/DPO được tham vấn đúng phạm vi, đưa ra đánh giá và cảnh báo.
-- Người có thẩm quyền quản trị chấp nhận hoặc từ chối rủi ro theo chính sách và luật.
-- Engineering thực thi trong phạm vi đã duyệt.
-- Audit hoặc bộ phận phù hợp kiểm tra độc lập.
+- Business owner owns goals and decisions within authority.
+- Privacy/legal/DPO consulted within scope, issuing assessments and warnings.
+- Authorized governance leader accepts or rejects risk per policy and law.
+- Engineering executes strictly within approved scope.
+- Audit or fitting functions check independently.
 
-**Không kết luận** rằng DPO không bao giờ được tham gia phê duyệt nội bộ. Điều quan trọng là **thiết kế đúng chức năng, tránh tự kiểm tra quyết định của chính mình và không làm suy giảm vị trí độc lập theo pháp luật áp dụng**.
+**Never conclude** the DPO can never join internal approvals. The goal is **proper functional design, avoiding self-auditing one’s own decisions, and preserving statutory independence**.
 
-### 7.2. Ý kiến DPO có thể phải được xử lý có trách nhiệm
+### 7.2. DPO Advice Must Be Handled Responsibly
 
-Nếu DPO đưa ra cảnh báo rủi ro mà người có thẩm quyền vẫn quyết định tiến hành, cần quy trình đánh giá và ghi lý do phù hợp, không ghi “DPO đã xem” thành bằng chứng rằng DPO tự chịu mọi trách nhiệm cho quyết định.
+If a DPO flags risk yet authorized leadership proceeds anyway, require formal evaluation and documented rationale—never recording “DPO viewed” as proof the DPO bears liability for the decision.
 
-## 8. Xây ma trận RACI đúng cách
+## 8. Building Sound RACI Matrices
 
-**RACI** phân biệt:
+**RACI** distinguishes:
 
-- **R – Responsible:** thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cho kết quả/quyết định trong cơ cấu tổ chức.
-- **C – Consulted:** được tham vấn trước khi quyết định.
-- **I – Informed:** được thông báo.
+- **R – Responsible:** does the work.
+- **A – Accountable:** ultimately accountable for the deliverable/decision inside org structure.
+- **C – Consulted:** consulted before deciding.
+- **I – Informed:** informed.
 
-Với mỗi hoạt động, thường nên xác định **một đầu mối A rõ ràng**, nhưng mô hình trách nhiệm pháp lý thực tế có thể phức tạp hơn bảng tổ chức. Không sử dụng RACI để loại bỏ trách nhiệm controller hoặc nghĩa vụ của các bên.
+Each activity generally needs **one clear A**, yet real legal accountability can be subtler than org charts. Never use RACI to erase controller liabilities or party obligations.
 
-### 8.1. Ma trận mẫu cho hoạt động quyền riêng tư
+### 8.1. Sample Matrix for Privacy Operations
 
-| Hoạt động | Product/business owner | Data owner | Privacy/legal/DPO phù hợp | Security/IAM | Engineering/operator | Internal audit |
+| Activity | Product/Business Owner | Data Owner | Fitting Privacy/Legal/DPO | Security/IAM | Engineering/Operator | Internal Audit |
 | --- | --- | --- | --- | --- | --- | --- |
-| Định nghĩa mục đích mới | **A/R** | C | C | C | C | I |
-| Đánh giá căn cứ và điều kiện xử lý | A cho quyết định nghiệp vụ | C | **R/C** theo phân công | C | I | I |
-| Duyệt trường dữ liệu nhạy cảm mới | **A** | R | C | C | I | I |
-| Triển khai schema/SDK | A đối với tính năng | C | C khi có trigger | C | **R** | I |
-| Duyệt chia sẻ vendor mới | A | R/C | C | C | I | I |
-| Thực thi export nhạy cảm đã duyệt | I | A cho phạm vi | C | C | **R** | I |
-| Xóa dữ liệu theo lịch đã phê duyệt | I/C | **A** | C | C | **R** | I |
-| Phê duyệt truy cập đặc quyền | C | **A** cho tài sản | C khi cần | R/C | I | I |
-| Hậu kiểm access/break-glass | I | C | C | R | C | **A/R** hoặc chức năng giám sát độc lập phù hợp |
+| Define new purpose | **A/R** | C | C | C | C | I |
+| Assess basis and conditions | A for business decision | C | **R/C** per assignment | C | I | I |
+| Approve new sensitive field | **A** | R | C | C | I | I |
+| Implement schema/SDK | A for feature | C | C on triggers | C | **R** | I |
+| Approve new vendor sharing | A | R/C | C | C | I | I |
+| Execute approved sensitive export | I | A for scope | C | C | **R** | I |
+| Delete data per approved schedule | I/C | **A** | C | C | **R** | I |
+| Approve privileged access | C | **A** for asset | C when needed | R/C | I | I |
+| Post-audit access/break-glass | I | C | C | R | C | **A/R** or fitting independent oversight |
 
-Đây chỉ là **ví dụ tổ chức**, không phải RACI bắt buộc. Đừng gán A cho DPO theo mặc định chỉ vì họ là người hiểu luật nhất. Trong một thiết kế trưởng thành, RACI nội bộ cần được **bổ sung bởi SoD conflict matrix**, vì RACI không tự ngăn một người mang hai vai trò trong cùng ticket.
+This is an **organizational example**, not mandatory RACI. Never default A to the DPO merely because they know law best. In mature designs, internal RACI pairs with an **SoD conflict matrix**, because RACI alone does not block one person from holding two roles inside one ticket.
 
-### 8.2. RACI không phải cơ chế ủy quyền
+### 8.2. RACI Is Not an Authorization Mechanism
 
-Một tài liệu ghi “Data owner là A” nhưng bất kỳ developer nào vẫn có quyền tự export data là thiếu kiểm soát. RACI phải kết nối với **IAM, workflow approval, CI/CD gates, giới hạn API, logging và hậu kiểm**.
+A doc saying “Data owner is A” while any developer can export data anytime lacks control. RACI must connect to **IAM, approval workflows, CI/CD gates, API bounds, logging, and post-audits**.
 
-## 9. Vòng đời phê duyệt có thể kiểm chứng
+## 9. Verifiable Approval Lifecycle
 
-Một yêu cầu thay đổi/xử lý cần đi qua các trạng thái rõ ràng:
+A change/processing request should pass through explicit states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Submitted: Người đề nghị gửi
-    Submitted --> UnderReview: Được phân loại
-    UnderReview --> Rejected: Không đủ điều kiện
-    UnderReview --> ChangesRequested: Thiếu thông tin
-    ChangesRequested --> Draft: Bổ sung/đổi phạm vi
-    UnderReview --> Approved: Người có thẩm quyền duyệt
-    Approved --> Executing: Executor khác được ủy quyền
-    Executing --> Verification: Có kết quả và bằng chứng
-    Verification --> Completed: Đối chiếu thành công
-    Verification --> Remediation: Sai lệch hoặc thất bại
-    Remediation --> Verification: Sửa và kiểm tra lại
+    Draft --> Submitted: Requester submits
+    Submitted --> UnderReview: Triaged
+    UnderReview --> Rejected: Unmet conditions
+    UnderReview --> ChangesRequested: Missing info
+    ChangesRequested --> Draft: Supplement/change scope
+    UnderReview --> Approved: Authorized approver approves
+    Approved --> Executing: Distinct authorized executor
+    Executing --> Verification: Outcomes and evidence ready
+    Verification --> Completed: Reconciled successfully
+    Verification --> Remediation: Drift or failure
+    Remediation --> Verification: Fix and re-verify
     Rejected --> [*]
     Completed --> [*]
 ~~~
 
-### 9.1. Bất biến quan trọng
+### 9.1. Key Invariants
 
-1. Không thực thi khi thiếu phê duyệt bắt buộc.
-2. Người đề nghị **không được tự phê duyệt** nếu giao dịch thuộc loại cấm self-approval.
-3. Người thực thi không được **mở rộng subject, dataset, tenant, bên nhận hoặc thời hạn** ngoài phiếu duyệt.
-4. Phê duyệt bị vô hiệu hoặc phải xét lại nếu các trường trọng yếu thay đổi.
-5. Bản phê duyệt có **thời hạn, phiên bản và điều kiện** rõ.
-6. Khi thực thi thất bại, không tự bỏ qua xác minh để đánh dấu thành công.
-7. Người có thể thực thi không được tự sửa log/audit để xóa dấu vết.
-8. Những ngoại lệ phải được xác định, giới hạn, ghi nhận và giám sát.
+1. Never execute without mandatory approval.
+2. Requesters **cannot self-approve** on transactions barring self-approval.
+3. Executors cannot **expand subjects, datasets, tenants, recipients, or lifetimes** beyond the approved ticket.
+4. Approval invalidates or requires re-review if material fields change.
+5. Approvals carry explicit **expiry, version, and conditions**.
+6. On execution failure, never skip verification to mark success.
+7. Actors able to execute cannot alter logs/audits to erase trails.
+8. Exceptions must be defined, bounded, recorded, and monitored.
 
-### 9.2. Tách quyết định khỏi thao tác
+### 9.2. Separate Decisions From Operations
 
-Người phê duyệt quyết định **“được làm gì”**. Người thực thi thực hiện đúng **“việc đã được phép”**. Người kiểm chứng xác nhận **“thực tế đã làm gì”**. Ba câu hỏi độc lập này làm giảm lỗ hổng giữa giấy tờ và hệ thống.
+Approvers decide **“what is permitted.”** Executors perform strictly **“what was authorized.”** Verifiers confirm **“what actually happened.”** These three independent questions shrink paper-vs-system gaps.
 
-## 10. Hệ thống ticket cần ghi gì để SoD có tác dụng?
+## 10. What Must Ticketing Systems Record for SoD to Work?
 
-Một trường “approve=true” không đủ nếu không biết **ai**, **với mục đích nào**, **trong phạm vi nào** và **trên phiên bản nào** đã duyệt.
+An `approve=true` field fails without knowing **who**, **for which purpose**, **in which scope**, and **on which version** approved.
 
-### 10.1. Thông tin cần quản trị
+### 10.1. Fields to Govern
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Case/change ID | Định danh giao dịch bất biến |
-| Purpose | Mục đích xử lý/đổi hệ thống |
-| Requester | Người đề nghị và đơn vị |
-| Data subject scope | Cá nhân/nhóm/tenant liên quan |
-| Data categories | Nhóm dữ liệu, mức nhạy cảm |
-| Legal basis/conditions | Kết luận đánh giá theo luật áp dụng |
+| Case/change ID | Immutable transaction identifier |
+| Purpose | Processing/system-change purpose |
+| Requester | Proposer and unit |
+| Data subject scope | Related individuals/groups/tenants |
+| Data categories | Data types, sensitivity |
+| Legal basis/conditions | Assessment conclusion under applicable law |
 | Action | Export, delete, share, grant, retain, deploy |
-| Intended recipient | Người nhận hoặc bên xử lý, vai trò |
-| Retention/deletion impact | Tác động thời hạn/bản sao |
-| Risk assessment | Mức rủi ro và biện pháp |
-| Required approvals | Các vai trò, trình tự, lý do |
-| Approval time/version | Thời điểm, phiên bản được duyệt |
-| Execution identity | Người/job/service thực hiện |
-| Execution parameters | Phạm vi thực tế đã chạy |
-| Verification result | Kết quả kiểm chứng |
-| Audit reference | Dấu vết và nơi kiểm tra |
-| Expiry | Hạn quyền/phiếu duyệt/link |
-| Exception/review | Ngoại lệ và phê duyệt bổ sung |
+| Intended recipient | Recipient or processor, role |
+| Retention/deletion impact | Duration/copy impacts |
+| Risk assessment | Risk tier and safeguards |
+| Required approvals | Roles, sequence, rationale |
+| Approval time/version | Timestamp and approved version |
+| Execution identity | Executing person/job/service |
+| Execution parameters | Exact parameters run |
+| Verification result | Verification outcome |
+| Audit reference | Trail and inspection pointer |
+| Expiry | Permission/approval/link expiry |
+| Exception/review | Exceptions and supplemental approvals |
 
-### 10.2. Mẫu YAML quản trị
+### 10.2. Governance YAML Template
 
 ~~~yaml
-# Mẫu học tập, không phải schema bắt buộc.
+# Learning template, not a mandatory schema.
 change_id: privacy-op-2026-example-001
 purpose: fulfil_verified_access_request
 requester: support_operator_01
@@ -311,31 +311,31 @@ expiry:
   access_and_package: governed_by_policy
 ~~~
 
-Những giá trị **pending** hoặc **documented_in_case** là placeholder cần được giải quyết trong hồ sơ thật. Không tự xem một file YAML là cơ chế phân quyền có hiệu lực khi backend không kiểm tra các điều kiện tương ứng.
+`pending` or `documented_in_case` values are placeholders requiring resolution in real files. Never treat a YAML file as active authorization unless backends enforce matching constraints.
 
-## 11. Ràng buộc quyền bằng IAM, RBAC, ABAC và điều kiện giao dịch
+## 11. Constraining Privileges via IAM, RBAC, ABAC, and Transaction Rules
 
-### 11.1. RBAC: vai trò có giới hạn
+### 11.1. RBAC: Role-Bounded Access
 
-**Role-Based Access Control (RBAC)** giới hạn quyền theo vai trò: người khởi tạo, approver, operator, auditor, IAM admin. Tuy nhiên, một người có nhiều role có thể gây xung đột nếu workflow không kiểm tra ai đã khởi tạo cùng request.
+**Role-Based Access Control (RBAC)** bounds permissions by role: initiator, approver, operator, auditor, IAM admin. Yet multi-role users cause conflicts unless workflows check who initiated the request.
 
-### 11.2. ABAC: thuộc tính và ngữ cảnh
+### 11.2. ABAC: Attributes and Context
 
-**Attribute-Based Access Control (ABAC)** có thể dựa vào:
+**Attribute-Based Access Control (ABAC)** can evaluate:
 
-- Tài khoản đã xác thực.
-- Chủ thể dữ liệu và tenant được xác minh.
-- Mức dữ liệu nhạy cảm.
-- Mục đích và loại thao tác.
-- Trạng thái phê duyệt.
-- Người đề nghị khác người phê duyệt.
-- Trạng thái người đại diện.
-- Hạn hiệu lực.
-- Loại môi trường, điều kiện an toàn và thiết bị phù hợp.
+- Authenticated account.
+- Verified data subject and tenant.
+- Data sensitivity tier.
+- Purpose and operation type.
+- Approval status.
+- Requester differs from approver.
+- Representative standing.
+- Validity window.
+- Environment type, security posture, and device compliance.
 
-Cần kiểm tra ở **backend, job runner, API download, storage và những nơi thực thi cuối**, không chỉ ẩn nút trên giao diện.
+Enforce at **backends, job runners, download APIs, storage, and final execution points**, not merely hiding UI buttons.
 
-### 11.3. Pseudocode kiểm soát
+### 11.3. Control Pseudocode
 
 ~~~text
 function authorizeSensitiveOperation(actor, request, approval):
@@ -356,72 +356,72 @@ function authorizeSensitiveOperation(actor, request, approval):
     allow_execution_with_approved_parameters_only()
 ~~~
 
-Đây là **logic minh họa**, không phải mã production. Hệ thống thật còn cần bảo vệ session, token, race conditions, idempotency, logging và xử lý thất bại.
+This is **illustrative logic**, not production code. Production systems still require session/token security, race-condition locks, idempotency, logging, and failure handling.
 
-### 11.4. Đừng để một người sửa chính sách để tự bỏ chặn
+### 11.4. Do Not Let Someone Edit Policies to Unblock Themselves
 
-Nếu người không thể tự duyệt ticket lại có quyền sửa cấu hình **requires_independent_approver=false**, SoD dễ bị vô hiệu. Việc đổi **chính sách SoD, role mapping hoặc nguồn danh tính approver** phải có quản trị riêng, audit và thử nghiệm.
+If someone barred from self-approving can toggle `requires_independent_approver=false`, SoD collapses. Changes to **SoD policies, role mappings, or approver directories** require separate governance, audits, and testing.
 
-## 12. Quyền truy cập dữ liệu: tránh self-approval và self-provisioning
+## 12. Data Access Grants: Avoiding Self-Approval and Self-Provisioning
 
-Một sự kiện cấp quyền dữ liệu cá nhân có thể có các vai trò:
+A personal data access grant can involve:
 
-- Người cần truy cập để làm một nhiệm vụ đã xác định.
-- Chủ sở hữu tập dữ liệu quyết định phạm vi cần.
-- Privacy/security được tham vấn khi rủi ro yêu cầu.
-- IAM hoặc hệ thống tự động cấp đúng role.
-- Người kiểm tra quyền thực tế và lịch thu hồi.
+- Requester needing access for a defined task.
+- Dataset owner deciding needed scope.
+- Privacy/security consulted when risk requires.
+- IAM or automated provisioning granting the exact role.
+- Periodic access reviewers checking actual access and revocation schedules.
 
-### 12.1. Luồng đề nghị quyền truy cập
+### 12.1. Access Request Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhân viên đề nghị truy cập] --> B[Kiểm tra mục đích và mức dữ liệu tối thiểu]
-    B --> C[Data owner phê duyệt phạm vi/hạn]
-    C --> D[IAM cấp quyền theo role/JIT]
-    D --> E[Hệ thống thực thi chính sách tại nguồn]
-    E --> F[Audit truy cập và rà soát định kỳ]
-    F --> G[Thu hồi khi hết hạn/chuyển vai trò]
+    A[Staff requests access] --> B[Check purpose and minimum data level]
+    B --> C[Data owner approves scope/duration]
+    C --> D[IAM provisions role/JIT]
+    D --> E[System enforces policy at source]
+    E --> F[Access audit and periodic review]
+    F --> G[Revoke on expiry/role change]
 ~~~
 
-### 12.2. Không phê duyệt chung chung
+### 12.2. Never Grant Blanket Approvals
 
-“Cho phép truy cập database production” không cho biết **bảng nào, dữ liệu nào, môi trường nào, trong bao lâu, vì mục đích gì**. Phê duyệt nên đủ cụ thể để thi hành và kiểm thử.
+“Allow access to production database” omits **which tables, which columns, which environment, for how long, and for which purpose**. Approvals must be specific enough to enforce and test.
 
-### 12.3. Cấm các chuỗi leo thang quyền
+### 12.3. Ban Privilege Escalation Chains
 
-Một IAM administrator có thể quản lý kỹ thuật việc cấp quyền nhưng không nhất thiết có quyền **tự quyết việc sử dụng dữ liệu nhạy cảm**. Khi cần quyền khẩn cấp, dùng quy trình JIT/break-glass thay vì cấp vĩnh viễn quyền đọc mọi dữ liệu.
+An IAM administrator manages technical provisioning yet holds no authority to **self-decide sensitive data usage**. For emergencies, use JIT/break-glass workflows instead of permanent read-everything grants.
 
-## 13. DSAR: tách xác minh, biên soạn, phê duyệt và bàn giao
+## 13. DSAR: Separating Verification, Compilation, Approval, and Delivery
 
-**Data Subject Rights Request (DSAR)** có thể liên quan quyền truy cập, chỉnh sửa, xóa, hạn chế hoặc các quyền khác tùy luật. Quy trình phải bảo đảm dữ liệu được giao **đúng người** và hành động được thực hiện **đúng phạm vi**.
+**Data Subject Rights Requests (DSAR)** may cover access, rectification, erasure, restriction, or other rights under applicable law. Workflows must ensure data goes **to the right person** and actions run **within exact scope**.
 
-### 13.1. Vai trò đề xuất theo rủi ro
+### 13.1. Risk-Based Role Split
 
-| Giai đoạn | Nhiệm vụ | Kiểm soát SoD |
+| Stage | Task | SoD Control |
 | --- | --- | --- |
-| Intake | Tiếp nhận yêu cầu, ghi mốc thời gian | Không để request bị xóa tùy ý |
-| Identity/authority | Xác minh chủ thể hoặc đại diện | Người chuẩn bị bộ export không tự thay kết quả xác minh |
-| Scope/legal review | Xác định quyền, nguồn và ngoại lệ | Privacy/legal tham gia khi rủi ro hoặc tranh chấp |
-| Retrieval | Truy xuất bằng adapter được giới hạn | Operator không chọn người nhận mới |
-| Redaction/review | Xử lý dữ liệu người khác và bí mật hợp lệ | Review độc lập cho dữ liệu nhiều người/nhạy cảm |
-| Release | Phê duyệt gói thành phẩm nếu cần | Người release không đổi subject/recipient ngoài scope |
-| Delivery | Người dùng tải qua kênh phù hợp | Backend kiểm tra subject/case lúc tải |
-| Close/audit | Ghi kết quả và xử lý file tạm | Bằng chứng không do riêng executor tự sửa/xóa |
+| Intake | Receive request, log timestamp | Prevent arbitrary request deletion |
+| Identity/authority | Verify subject or representative | Export preparer cannot overwrite verification result |
+| Scope/legal review | Determine right, sources, and exceptions | Privacy/legal joins on high risk or disputes |
+| Retrieval | Query via bounded adapters | Operator cannot pick new recipients |
+| Redaction/review | Handle third-party data and valid secrets | Independent review for multi-person/sensitive sets |
+| Release | Approve final package if needed | Releaser cannot alter subject/recipient out of scope |
+| Delivery | User downloads via secure channel | Backend verifies subject/case at download time |
+| Close/audit | Record outcome and clean temp files | Evidence cannot be altered/deleted solely by executor |
 
-### 13.2. Không biến SoD thành rào cản quyền hợp lệ
+### 13.2. Never Turn SoD Into an Unreasonable Barrier to Valid Rights
 
-Một người học đang đăng nhập và tải bản sao **những trường thông thường của chính mình** có thể dùng self-service có kiểm tra quyền mà không cần chờ hai nhân viên ký. Nhưng một nhân viên **trích xuất hồ sơ y tế của nhiều học viên** theo yêu cầu không thông thường cần kiểm tra nghiêm ngặt hơn.
+A logged-in learner downloading **their own routine fields** can use authorization-checked self-service without waiting on two staff sign-offs. Conversely, staff **extracting medical files for multiple learners** under an unusual request demands strict multi-party checks.
 
-### 13.3. Maker–checker phải đọc đúng thứ cần kiểm tra
+### 13.3. Maker–Checker Must Read Only What Is Needed
 
-Reviewer không nhất thiết phải nhìn toàn bộ dữ liệu cá nhân. Có thể kiểm tra **manifest, subject ID, tenant, loại dữ liệu, kết quả redaction, kênh nhận và phạm vi phê duyệt**. Với nội dung có dữ liệu người thứ ba, reviewer có thể cần xem phần liên quan trong môi trường hạn chế thay vì tải bản sao ra máy riêng.
+Reviewers need not read all personal data. They can inspect **manifests, subject IDs, tenants, data categories, redaction status, delivery channel, and approved scope**. Where third-party data exists, reviewers inspect relevant portions inside bounded tools rather than downloading local copies.
 
-## 14. Ngăn giao dữ liệu cho sai người trong quy trình có nhiều vai trò
+## 14. Preventing Mis-Delivery in Multi-Role Workflows
 
-SoD không bảo đảm an toàn nếu các bước không liên kết đúng dữ liệu.
+SoD cannot keep data safe if steps fail to stay bound to identical data.
 
-### 14.1. Liên kết các bất biến
+### 14.1. Binding Invariants
 
 ~~~text
 approved_case.subject == export_package.subject
@@ -429,42 +429,42 @@ approved_case.tenant == export_package.tenant
 approved_case.scope == export_package.allowed_scope
 approved_case.recipient == delivery.recipient
 approved_case.version == released_package.version
-approver.person_id != requester.person_id  # nếu SoD áp dụng
+approver.person_id != requester.person_id  # when SoD applies
 downloader.authorized_for(package) == true
 download_link.not_expired == true
 ~~~
 
-Nếu một bất biến sai, hệ thống **dừng giao**, không tự chọn record “gần đúng” hoặc bỏ qua vì đã có chữ ký.
+If any invariant fails, the system **halts delivery**, never picking a “close match” record or bypassing because signatures exist.
 
-### 14.2. Redaction cần kiểm chứng độc lập khi rủi ro cao
+### 14.2. Redaction Needs Independent Verification at High Risk
 
-Một PDF bị che tên bằng hình đen nhưng vẫn copy được chữ bên dưới là ví dụ reviewer nhìn ảnh hiển thị có thể không phát hiện. Cần **redaction thực sự** và kiểm tra lớp văn bản/metadata/tệp đính kèm. Không dùng SoD thay cho kiểm thử bản thành phẩm.
+A PDF covering names with black boxes while text remains copyable underneath shows how visual checks miss flaws. Enforce **true redaction** and inspect text layers/metadata/attachments. Never substitute SoD for output testing.
 
-### 14.3. Ai được sửa người nhận?
+### 14.3. Who May Edit the Recipient?
 
-Nếu nhân viên hỗ trợ có thể thay email cuối sau khi gói đã duyệt, phê duyệt ban đầu mất giá trị. Việc đổi người nhận cần **xác minh lại thẩm quyền và kênh** theo rủi ro, không chỉ sửa trường email trong ticket.
+If support staff can change the final email after package approval, prior approval loses value. Changing recipients requires **re-verifying authority and channels** proportional to risk, not simply editing a ticket field.
 
-## 15. Xóa dữ liệu: tách quyết định pháp lý và thao tác kỹ thuật
+## 15. Data Deletion: Separating Legal Decisions From Technical Operations
 
-Xóa dữ liệu là hoạt động có thể khó đảo ngược và liên quan nhiều bản sao. Có những tình huống:
+Deletion can be irreversible and span multiple copies. Scenarios include:
 
-- Cá nhân yêu cầu xóa theo quyền áp dụng.
-- Dữ liệu hết thời hạn theo retention schedule.
-- Tổ chức phải ngừng một mục đích và xử lý những dữ liệu liên quan.
-- Dữ liệu được giữ lại do nghĩa vụ pháp lý hoặc ngoại lệ thích hợp.
-- Hệ thống có backup, queue, archive, cache và nhà cung cấp.
+- Individuals requesting erasure under applicable rights.
+- Data reaching expiry under retention schedules.
+- Organizations retiring a purpose and disposing of related data.
+- Data retained under legal duties or valid exceptions.
+- Systems holding backups, queues, archives, caches, and vendors.
 
-### 15.1. Ai quyết định điều gì?
+### 15.1. Who Decides What?
 
-**Đánh giá quyền/căn cứ:** Xem luật áp dụng, phạm vi, ngoại lệ và điều kiện lưu giữ.
+**Rights/basis assessment:** Check applicable law, scope, exceptions, and retention conditions.
 
-**Phê duyệt phạm vi:** Chỉ rõ subject, tenant, dataset, mục đích, nơi xóa và trường cần giữ có căn cứ.
+**Scope approval:** Specify subject, tenant, dataset, purpose, target stores, and lawfully retained fields.
 
-**Thực thi:** Job/operator được cấp quyền giới hạn chạy xóa đúng tham số đã duyệt.
+**Execution:** Restricted job/operator executes deletion strictly against approved parameters.
 
-**Xác minh:** Đối chiếu kết quả theo nơi xử lý, trạng thái backend và bằng chứng, không chỉ dựa vào một cờ “deleted=true”.
+**Verification:** Reconcile per store, backend state, and evidence—never relying on a single `deleted=true` flag.
 
-### 15.2. Pseudocode thao tác xóa có kiểm soát
+### 15.2. Controlled Deletion Pseudocode
 
 ~~~text
 function runApprovedDeletion(jobActor, approvedCase):
@@ -483,395 +483,395 @@ function runApprovedDeletion(jobActor, approvedCase):
     request_independent_verification()
 ~~~
 
-Ví dụ này không quyết định **luật nào bắt buộc xóa hay giữ**; phần đó phải được đánh giá trước và phản ánh trong workflow.
+This example does not decide **which law mandates deletion or retention**; that assessment happens beforehand and feeds the workflow.
 
-### 15.3. Xóa theo retention đã phê duyệt
+### 15.3. Scheduled Retention Deletion
 
-Không phải mỗi bản ghi đến hạn đều cần con người phê duyệt riêng. Có thể **phê duyệt chính sách retention một lần đúng thẩm quyền**, tự động thực thi purge theo policy, sau đó kiểm tra định kỳ và giám sát ngoại lệ. Tách nhiệm vụ ở đây nằm giữa **người đặt/chấp nhận chính sách** và **cơ chế thực thi, đánh giá kết quả**.
+Not every expiring row needs human sign-off. **Approve the retention policy once with proper authority**, run automated purges against policy, then audit periodically and watch exceptions. Here SoD separates **who sets/approves policy** from **execution and outcome evaluation**.
 
-## 16. Thay đổi thời hạn lưu giữ và legal hold
+## 16. Changing Retention Periods and Legal Holds
 
-Một đề xuất “giữ log thêm hai năm để nghiên cứu” có thể làm tăng phạm vi xử lý; một đề xuất “xóa mọi bản ghi cũ ngay” có thể xung đột nghĩa vụ lưu chứng cứ.
+Proposing “keep logs two extra years for research” expands processing scope; proposing “wipe all old records immediately” may violate evidence preservation duties.
 
-### 16.1. Phân biệt ba loại quyết định
+### 16.1. Distinguish Three Decisions
 
-| Quyết định | Bên cần tham gia | Rủi ro SoD |
+| Decision | Participants Needed | SoD Risk |
 | --- | --- | --- |
-| Đặt thời hạn retention | Business/data owner, privacy/legal theo phân công | Một người tự đặt chính sách để thu giữ vô hạn |
-| Tạo hoặc gỡ legal hold hợp lệ | Bộ phận có thẩm quyền theo luật/quy trình | Người chịu ảnh hưởng tự gỡ hold để xóa chứng cứ |
-| Chạy purge theo lịch | Engineering/platform job có quyền giới hạn | Executor tự sửa policy trước khi xóa |
+| Set retention periods | Business/data owner, privacy/legal per assignment | One person sets policies to hoard data forever |
+| Apply or lift valid legal holds | Authorized function per law/workflow | Affected party lifts hold to destroy evidence |
+| Run scheduled purges | Restricted-privilege engineering/platform job | Executor alters policy right before deleting |
 
-### 16.2. Giữ dữ liệu do pháp luật yêu cầu không đồng nghĩa giữ cho mọi mục đích
+### 16.2. Retaining for Law Does Not Mean Retaining for Every Purpose
 
-Khi có nghĩa vụ giữ dữ liệu, cần giới hạn **người truy cập, mục đích và thời hạn thực tế**. Không nên cho nhóm analytics tận dụng dữ liệu đang được giữ vì một nghĩa vụ khác mà không có đánh giá thích hợp.
+When retention duties apply, restrict **viewers, purposes, and actual duration**. Never let analytics reuse held data simply because it still sits on disk without proper assessment.
 
-### 16.3. Kiểm tra việc thay chính sách
+### 16.3. Reviewing Policy Changes
 
-Mỗi lần tăng/giảm thời hạn cần rà soát:
+Every retention increase/decrease needs reviewing:
 
-- Cơ sở và mục đích.
-- Loại dữ liệu và rủi ro.
-- Thông báo cho người dùng khi áp dụng.
-- Phạm vi kho chính, cache, queue, backup, vendor.
-- Ảnh hưởng tới quyền xóa/hạn chế.
-- Khả năng kiểm chứng đã áp dụng đúng.
-- Cơ chế rollback/khôi phục an toàn khi được phép.
+- Basis and purpose.
+- Data categories and risk.
+- User notice where applicable.
+- Scope across primary stores, caches, queues, backups, vendors.
+- Impact on erasure/restriction rights.
+- Verifiability of enforcement.
+- Safe rollback/recovery when permitted.
 
-## 17. Chia sẻ dữ liệu và xuất dữ liệu cho đối tác
+## 17. Data Sharing and Partner Exports
 
-Một bước chia sẻ có thể tạo hậu quả khó thu hồi. Khi dữ liệu đã đến controller độc lập khác, tổ chức có thể không có quyền đơn phương điều khiển toàn bộ cách bên đó xử lý.
+Sharing can cause hard-to-reverse impact. Once data reaches another independent controller, your organization may lack unilateral control over all its processing.
 
-### 17.1. Luồng phê duyệt theo bốn câu hỏi
+### 17.1. Four-Question Approval Flow
 
-1. **Tại sao cần chia sẻ?** Mục đích, căn cứ và điều kiện.
-2. **Chia sẻ dữ liệu nào?** Field, nhóm chủ thể, nguồn, độ nhạy và mức tối thiểu.
-3. **Bên nhận là ai?** Vai trò controller/processor, subprocessor, nơi lưu/truy cập, mục đích thứ cấp.
-4. **Bàn giao và kiểm chứng thế nào?** Kênh, phân quyền, hợp đồng, retention, audit và xử lý quyền.
+1. **Why share?** Purpose, basis, and conditions.
+2. **Which data?** Fields, subject groups, sources, sensitivity, minimum scope.
+3. **Who receives it?** Controller/processor role, subprocessors, storage/access locations, secondary uses.
+4. **How to deliver and verify?** Channels, permissions, contracts, retention, audits, and rights support.
 
-### 17.2. SoD giữa kinh doanh và kỹ thuật
+### 17.2. SoD Between Business and Engineering
 
-Một business manager muốn tích hợp vendor không nên vì thế được tự tạo API key đọc tất cả hồ sơ. Vendor manager đàm phán hợp đồng không nên tự chạy script export. Engineering thực hiện tích hợp không nên tự quyết mục đích sử dụng mới khi phát hiện dữ liệu có thể tận dụng cho thêm phân tích.
+A business manager pushing a vendor deal should not generate API keys reading all profiles. A vendor manager negotiating contracts should not run export scripts. Engineering building integrations must not invent new purposes upon noticing data could fuel extra analytics.
 
-### 17.3. Data sharing gate
+### 17.3. Data Sharing Gate
 
 ~~~mermaid
 flowchart TD
-    A[Đề nghị chia sẻ cho đối tác] --> B[Purpose/basis và necessity review]
-    B --> C[Đánh giá vai trò, hợp đồng, transfer và rủi ro]
-    C --> D[Phê duyệt bởi người có thẩm quyền]
-    D --> E[Cấu hình recipient và field allowlist]
-    E --> F[Kiểm thử payload giả lập]
-    F --> G[Cho phép gửi trong scope]
-    G --> H[Theo dõi và tái đánh giá khi thay đổi]
+    A[Proposal to share with partner] --> B[Purpose/basis and necessity review]
+    B --> C[Assess roles, contracts, transfers, and risk]
+    C --> D[Approval by authorized person]
+    D --> E[Configure recipient and field allowlist]
+    E --> F[Test with simulated payloads]
+    F --> G[Allow scoped transmission]
+    G --> H[Monitor and reassess on change]
 ~~~
 
-Không dùng một dòng “DPA đã ký” làm bằng chứng payload đã tối thiểu và bên nhận được cấp đúng quyền.
+Never treat “DPA signed” as proof payloads are minimal and recipients hold bounded permissions.
 
-## 18. Privacy by Design trong thay đổi sản phẩm, SDK và AI
+## 18. Privacy by Design in Product, SDK, and AI Changes
 
-Một tính năng mới có thể thêm trường dữ liệu, tạo nhãn suy diễn hoặc bật SDK thu hành vi. Nếu kỹ sư có thể tự cấu hình và deploy mà không có **phê duyệt phù hợp với rủi ro**, tài liệu privacy dễ lệch khỏi hệ thống thật.
+New features add fields, create inferred labels, or toggle behavioral SDKs. If engineers can self-configure and deploy without **risk-proportional approval**, privacy docs quickly diverge from live systems.
 
-### 18.1. Phân vai theo giai đoạn
+### 18.1. Stage Roles
 
-- **Product/business:** mô tả mục tiêu và giá trị của tính năng.
-- **Data engineering:** mô tả trường, luồng, nơi lưu và bên nhận.
-- **Privacy/legal/DPO phù hợp:** đánh giá căn cứ, nghĩa vụ minh bạch, điều kiện dữ liệu đặc biệt và rủi ro.
-- **Security:** kiểm tra quyền, mã hóa, logging và bên nhận.
-- **Authorized decision maker:** phê duyệt phát hành trong thẩm quyền.
-- **Release operator/CI:** triển khai phiên bản được phê duyệt, không đổi payload tùy ý.
-- **Monitoring/audit:** so sánh luồng thực với contract và điều kiện duyệt.
+- **Product/business:** describe feature goals and value.
+- **Data engineering:** document fields, flows, storage, and recipients.
+- **Fitting privacy/legal/DPO:** assess basis, transparency duties, special-data conditions, and risks.
+- **Security:** inspect permissions, encryption, logging, and recipients.
+- **Authorized decision-maker:** approve release within authority.
+- **Release operator/CI:** deploy strictly approved versions without arbitrary payload swaps.
+- **Monitoring/audit:** compare live flows against contracts and approval conditions.
 
-### 18.2. Các trigger cần quay lại bước đánh giá
+### 18.2. Triggers Requiring Re-Evaluation
 
-- Thêm mục đích hoặc nhóm người dùng.
-- Thêm trường, đặc biệt dữ liệu nhạy cảm hoặc dẫn xuất.
-- Đổi SDK, telemetry, session replay hoặc provider AI.
-- Đổi từ gợi ý hỗ trợ sang quyết định ảnh hưởng đáng kể.
-- Đổi bên nhận, địa điểm xử lý hoặc subprocessor.
-- Tăng retention hoặc mức độ liên kết dữ liệu.
-- Thay cơ chế đồng ý, rút, phản đối hoặc thực hiện quyền.
-- Phát hiện payload thực khác thông báo.
+- Adding purposes or user groups.
+- Adding fields, especially sensitive or derived data.
+- Changing SDKs, telemetry, session replay, or AI providers.
+- Shifting from assistive suggestions to high-impact decisions.
+- Changing recipients, processing locations, or subprocessors.
+- Extending retention or data linkability.
+- Altering consent, withdrawal, objection, or rights mechanisms.
+- Detecting live payload drift from notices.
 
-### 18.3. Bản phê duyệt phải gắn với artifact
+### 18.3. Bind Approvals to Artifacts
 
-Ví dụ phê duyệt chỉ cho **event schema v3** nhưng release chứa schema v4 có thêm email. CI nên chặn vì phiên bản triển khai không khớp. Phê duyệt không được áp dụng như một giấy thông hành vĩnh viễn cho mọi thay đổi trong tương lai.
+Approving **event schema v3** does not authorize shipping schema v4 with email added. CI should block version mismatches. Approvals never act as blank checks for future changes.
 
-## 19. Phê duyệt PIA/DPIA và chấp nhận rủi ro còn lại
+## 19. Approving PIA/DPIA and Accepting Residual Risk
 
-**PIA/DPIA** giúp xác định rủi ro đối với quyền và tự do cá nhân, biện pháp giảm thiểu và việc có thể triển khai hay không. Việc “đã có bảng risk register” không có nghĩa mọi rủi ro được giải quyết.
+**PIAs/DPIAs** evaluate risks to individuals’ rights and freedoms, mitigations, and whether deployment is viable. Having a “risk register” does not mean risks are resolved.
 
-### 19.1. Tách người tạo, người tư vấn và người quyết định
+### 19.1. Separate Author, Advisor, and Decision-Maker
 
-| Vai trò | Chức năng |
+| Role | Function |
 | --- | --- |
-| Feature/data owner | Mô tả hoạt động, mục đích, dữ liệu và phương án thay thế |
-| Privacy/legal/DPO phù hợp | Tư vấn/đánh giá nghĩa vụ, rủi ro, điều kiện cần |
-| Security/engineering | Chứng minh kiểm soát kỹ thuật, luồng và tính khả thi |
-| Người có thẩm quyền chấp nhận rủi ro | Quyết định trong giới hạn pháp luật và chính sách |
-| Reviewer độc lập | Kiểm tra bằng chứng, tính đầy đủ và việc thực thi cam kết |
-| Auditor | Giám sát chất lượng quy trình và quyết định theo quyền hạn |
+| Feature/data owner | Describe activity, purpose, data, and alternatives |
+| Fitting privacy/legal/DPO | Advise/assess duties, risks, required conditions |
+| Security/engineering | Evidence technical controls, flows, and feasibility |
+| Risk-acceptance authority | Decide within statutory and policy boundaries |
+| Independent reviewer | Check evidence, completeness, and safeguard execution |
+| Auditor | Monitor workflow and decision quality per charter |
 
-### 19.2. Không thể “phê duyệt” một hoạt động trái luật
+### 19.2. Unlawful Activities Cannot Be “Approved”
 
-Một cấp quản lý có thể chấp nhận rủi ro kinh doanh trong thẩm quyền, nhưng **không biến một hoạt động không có căn cứ pháp lý hoặc bị cấm thành hợp lệ bằng chữ ký**. Khi phát hiện điểm không thể đáp ứng, cần **thay thiết kế, dừng hoặc xử lý theo điều kiện pháp lý đặc thù**.
+Leadership may accept business risk within authority, yet **never turns an activity lacking legal basis or barred by law into lawful processing via a signature**. When requirements fail, **redesign, halt, or handle via specific legal conditions**.
 
-### 19.3. Tham vấn DPO không phải tự động chuyển trách nhiệm quyết định
+### 19.3. DPO Consultation Does Not Transfer Decision Accountability
 
-Theo khuôn khổ như GDPR, DPO có vai trò tư vấn về DPIA và giám sát tuân thủ; sự tham gia của DPO không làm mất trách nhiệm của controller hay người quyết định được ủy quyền phù hợp.
+Under frameworks like GDPR, the DPO advises on DPIAs and monitors compliance; DPO participation never removes controller or delegated decision-maker accountability.
 
-## 20. Phê duyệt hoạt động liên quan dữ liệu nhạy cảm
+## 20. Approving Activities Involving Sensitive Data
 
-Dữ liệu sức khỏe, thông tin trẻ em, dữ liệu sinh trắc hoặc các loại nhạy cảm khác có thể cần **điều kiện và biện pháp tăng cường** theo luật/bối cảnh.
+Health info, children’s data, biometrics, or other sensitive categories often carry **heightened conditions and safeguards** by law/context.
 
-### 20.1. Mô hình cần tránh
+### 20.1. Pattern to Avoid
 
-Một nhóm hỗ trợ muốn “hiểu học viên hơn” nên mở quyền xem toàn bộ hồ sơ sức khỏe cho giảng viên, được người quản lý trực tiếp đồng ý qua chat, và ngay lập tức sửa role production.
+A support team wants to “understand learners better,” opens full health records to instructors after quick chat sign-off from a line manager, and edits production roles immediately.
 
-Những câu hỏi bị bỏ sót:
+Missed questions:
 
-- Mục đích cụ thể và tính cần thiết?
-- Có phương án chỉ cung cấp **nhu cầu hỗ trợ** thay vì chẩn đoán?
-- Ai có thẩm quyền phê duyệt?
-- Có cơ sở/điều kiện xử lý dữ liệu nhạy cảm phù hợp không?
-- Những người nào thật sự cần xem?
-- Quyền tồn tại bao lâu?
-- Có cần thông báo cho chủ thể?
-- Ai kiểm chứng và thu hồi?
+- Specific purpose and necessity?
+- Could only **accessibility accommodations** be shared rather than diagnoses?
+- Who holds approval authority?
+- Does a valid basis/condition exist for sensitive data?
+- Who genuinely needs visibility?
+- How long does access last?
+- Must data subjects be notified?
+- Who verifies and revokes?
 
-### 20.2. Thiết kế có phân tách
+### 20.2. Separated Design
 
-Người sở hữu nghiệp vụ đề nghị hành động, privacy/legal đánh giá điều kiện, data owner xác định phạm vi, IAM cấp quyền hẹp theo phê duyệt, và giám sát độc lập kiểm tra sử dụng. Khi rủi ro cao, reviewer có thể yêu cầu giới hạn output chỉ là **cài đặt hỗ trợ tiếp cận cần thiết**, không phải chi tiết bệnh án.
+Business owner proposes action, privacy/legal assesses conditions, data owner locks scope, IAM grants narrow timed permissions, and independent monitoring audits use. At high risk, reviewers restrict outputs to **needed accessibility settings**, stripping clinical diagnoses.
 
-### 20.3. Không thu dữ liệu để “có tài liệu phê duyệt”
+### 20.3. Never Collect Sensitive Data Just to “Document Approvals”
 
-Quy trình phê duyệt không nên bắt nhân viên tải bản sao hồ sơ sức khỏe của mọi học viên làm tài liệu đính kèm. Dùng **metadata, kết quả phân loại và đánh giá có kiểm soát**, chỉ mở dữ liệu gốc cho người có nhiệm vụ hợp lệ.
+Approval workflows must never require staff to attach copies of learners’ health files. Use **metadata, classification labels, and controlled assessments**, opening source records strictly to duty-bound handlers.
 
-## 21. Break-glass: ngoại lệ khẩn cấp có kiểm soát
+## 21. Break-Glass: Controlled Emergency Exceptions
 
-Trong một số tình huống, chờ một approver trực tuyến có thể làm chậm việc khắc phục sự cố nghiêm trọng hoặc bảo vệ lợi ích thiết yếu. SoD phải có cơ chế **khẩn cấp được thiết kế từ trước**, chứ không tạo “admin bất tử” để dùng khi vội.
+Sometimes waiting for an online approver delays critical incident containment or protecting vital interests. SoD needs **pre-designed emergency procedures**, never permanent “immortal admin” accounts for rushing.
 
-### 21.1. Các điều kiện thường cân nhắc
+### 21.1. Typical Conditions to Include
 
-- Có sự kiện khẩn cấp được định nghĩa trong policy.
-- Người sử dụng là đối tượng đã được xác thực và có quyền dùng break-glass.
-- Cung cấp lý do/case ID ở mức phù hợp với khẩn cấp.
-- Cấp **quyền JIT**, giới hạn tài nguyên, hành động và thời hạn.
-- Gửi cảnh báo đến người giám sát độc lập.
-- Ghi audit ở hệ thống không thuộc quyền xóa/sửa của executor.
-- Tự thu hồi quyền và token khi hết hạn.
-- Review sau sự kiện trong khung thời gian được chính sách định nghĩa.
-- Xem xét sự cần thiết, tương xứng và nghĩa vụ thông báo/xử lý sự cố.
+- Defined emergency condition in policy.
+- Authenticated operator authorized for break-glass use.
+- Reason/case ID matching the emergency.
+- **JIT access** bounded by resource, action, and timer.
+- Real-time alert to independent monitors.
+- Audit sent outside the executor’s edit/delete reach.
+- Auto-expiry and token revocation.
+- Mandatory post-incident review within policy SLA.
+- Review of necessity, proportionality, and incident/notification duties.
 
-### 21.2. Sơ đồ khẩn cấp
+### 21.2. Emergency Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện sự kiện khẩn cấp] --> B[Xác thực operator và gắn case]
-    B --> C[Kiểm tra điều kiện break-glass]
-    C --> D[Quyền tạm giới hạn và giám sát]
-    D --> E[Thực thi hành động cần thiết]
-    E --> F[Tự hết hạn/thu hồi]
-    F --> G[Review độc lập sau sự kiện]
-    G --> H[Khắc phục sai lệch, điều chỉnh policy]
+    A[Detect emergency event] --> B[Authenticate operator and bind case]
+    B --> C[Verify break-glass eligibility]
+    C --> D[Grant bounded temporary monitored access]
+    D --> E[Execute needed action]
+    E --> F[Auto-expire/revoke]
+    F --> G[Independent post-event review]
+    G --> H[Fix drift, adjust policy]
 ~~~
 
-### 21.3. Không phải mọi việc “gấp” đều là khẩn cấp
+### 21.3. Not Every “Urgent” Request Is an Emergency
 
-Yêu cầu “đối tác đang chờ” hoặc “sắp tới hạn KPI” không tự đủ để xuất dữ liệu ngoài luồng. Quy trình phải định nghĩa **ngưỡng, trường hợp được áp dụng và người chịu trách nhiệm hậu kiểm**.
+“Partner is waiting” or “KPI deadline is close” never justifies bypassing flows to export data. Policies must define **thresholds, eligible scenarios, and post-audit owners**.
 
-### 21.4. Khi không thể phê duyệt trước
+### 21.4. When Pre-Approval Is Impossible
 
-Nếu hệ thống cho phép một hành động khẩn cấp không có approver trước, cần **kiểm soát bù trừ** mạnh: quyền giảm phạm vi, thời hạn ngắn, cảnh báo ngay, ghi log độc lập, kiểm chứng sau và chế tài khi lạm dụng. Không nên tuyên bố đó là quy trình SoD bình thường.
+If emergencies permit acting without prior sign-off, apply strong **compensating controls**: narrow permissions, short TTLs, instant alerts, independent logs, mandatory post-verification, and sanctions on abuse. Never present this as routine SoD.
 
-## 22. SoD trong ứng phó sự cố quyền riêng tư
+## 22. SoD in Privacy Incident Response
 
-Khi phát hiện chia sẻ sai, gửi nhầm dữ liệu hoặc lộ token, tổ chức cần xử lý nhanh mà vẫn tránh một người **vừa gây sự cố vừa tự kết luận không cần báo cáo**.
+When mis-sharing, mis-sent data, or token leaks surface, organizations must act fast while preventing someone from **both causing an incident and self-declaring no reporting needed**.
 
-### 22.1. Phân vai tham khảo
+### 22.1. Reference Role Split
 
-| Nhiệm vụ | Nhóm thường tham gia | Kiểm soát quan trọng |
+| Task | Typically Involved | Critical Control |
 | --- | --- | --- |
-| Phát hiện và báo cáo | Bất kỳ nhân viên/hệ thống giám sát | Không tạo áp lực che giấu sự cố |
-| Containment kỹ thuật | Security/operations | Quyền khẩn cấp có log |
-| Xác định dữ liệu và người bị ảnh hưởng | Data owner/engineering/privacy | Kết luận dựa bằng chứng, không đoán |
-| Đánh giá pháp lý và nghĩa vụ thông báo | Privacy/legal/DPO phù hợp | Theo luật áp dụng và thời hạn riêng |
-| Quyết định hành động/notification trong thẩm quyền | Incident decision owner | Không cho người liên quan tự duyệt vô kiểm soát |
-| Thực thi thông báo và khắc phục | Nhóm được giao | Đúng nội dung/người nhận/kênh |
-| Hậu kiểm | Audit/security/privacy độc lập theo chính sách | Không sửa/xóa chứng cứ ngoài quy trình |
+| Detect and report | Any staff member/monitoring system | No retaliation pressuring cover-ups |
+| Technical containment | Security/operations | Emergency permissions logged |
+| Identify data and affected subjects | Data owner/engineering/privacy | Evidence-grounded conclusions, not guesses |
+| Legal evaluation and notification duties | Fitting privacy/legal/DPO | Follow applicable law and clocks |
+| Decide response/notifications within authority | Incident decision owner | Block involved actors from unchecked self-clearance |
+| Execute notifications and fixes | Assigned teams | Accurate content/recipients/channels |
+| Post-mortem | Independent audit/security/privacy per policy | Block out-of-process evidence tampering |
 
-### 22.2. Không để SoD làm chậm containment
+### 22.2. Never Let SoD Slow Containment
 
-Có thể cho phép một operator có quyền giới hạn **khóa link public hoặc thu hồi token ngay** khi phát hiện lộ, rồi hậu kiểm, thay vì chờ họp đủ năm người. SoD phù hợp là **tách quyền quyết định dài hạn và review**, không trì hoãn hành động giảm nguy cơ rõ ràng.
+Allow bounded operators to **lock public links or revoke tokens immediately** on leak detection with post-review, instead of convening a five-person committee. Good SoD **separates long-term decisions and reviews**, never delaying obvious harm reduction.
 
-### 22.3. Không thể phê duyệt che giấu sự cố
+### 22.3. Never Approve Covering Up Incidents
 
-Thẩm quyền nội bộ không được dùng để bỏ nghĩa vụ pháp lý khi điều kiện thông báo đã được kích hoạt. Theo GDPR có quy tắc về personal data breach và thông báo tại Điều 33–34; pháp luật khác có yêu cầu riêng cần đối chiếu.
+Internal authority cannot waive statutory obligations once notification triggers fire. GDPR sets personal data breach rules and notifications in Articles 33–34; other statutes have their own requirements to check.
 
-## 23. Audit: người thực thi không được tự xóa dấu vết
+## 23. Auditing: Executors Must Not Erase Trails
 
-Một workflow có thể được phê duyệt đúng nhưng khó giải trình nếu audit bị chỉnh sửa dễ dàng.
+Properly approved workflows still fail accountability if audit logs are easily altered.
 
-### 23.1. Audit nên lưu các sự kiện nào?
+### 23.1. Events Audits Should Capture
 
-- Ai đề nghị, xem xét, duyệt hoặc từ chối.
-- Vai trò và căn cứ ủy quyền tại thời điểm thực hiện.
-- Phạm vi dữ liệu, loại hành động và phiên bản được duyệt.
-- Ai hoặc job nào thực thi, thời điểm, hệ thống đích.
-- Kết quả và lỗi quan trọng.
-- Lần kiểm chứng và kết luận ngoại lệ.
-- Quyền JIT/break-glass, thời điểm cấp/thu hồi.
-- Thay đổi về policy, role và tài khoản đặc quyền.
-- Liên hệ tới bản ghi kiểm thử và tài liệu rủi ro.
+- Who proposed, reviewed, approved, or denied.
+- Role and delegation basis at execution time.
+- Data scope, operation type, and approved version.
+- Executing human or job, timestamp, target systems.
+- Outcomes and critical errors.
+- Verification checks and exception rulings.
+- JIT/break-glass grants and revocation timestamps.
+- Changes to policies, roles, and privileged accounts.
+- Links to test records and risk files.
 
-### 23.2. Ghi vừa đủ, không biến audit thành kho dữ liệu nhạy cảm
+### 23.2. Record Enough Without Making Audits a Sensitive Data Store
 
-Audit không cần chứa toàn bộ hồ sơ cá nhân, raw export hoặc token. Ghi **case ID, dataset ID, số bản ghi, loại thao tác, trạng thái và tham chiếu bằng chứng** khi đủ để giải trình. Có thể cần bảo vệ những định danh trong audit vì chúng vẫn liên kết với cá nhân.
+Audits need not hold full personal profiles, raw exports, or tokens. Log **case ID, dataset ID, record counts, operation type, status, and evidence refs** where sufficient. Protect identifiers inside audits since they still link to individuals.
 
-### 23.3. Tamper evidence và phân quyền
+### 23.3. Tamper Evidence and Permissions
 
-Một cơ chế mạnh có thể đẩy log vào kho riêng với **quyền ghi có giới hạn, truy cập đọc riêng và cơ chế chống sửa/xóa hoặc phát hiện thay đổi**, theo nhu cầu và yêu cầu hiện hành. Không mặc nhiên mọi môi trường phải dùng một công nghệ cụ thể; điểm cần đạt là người bị kiểm tra không thể dễ dàng **xóa bằng chứng mà không bị phát hiện**.
+Strong setups ship logs to separate stores with **append-only/restricted writes, separate read permissions, and immutability or tamper-detection mechanisms** fitting needs and rules. No single tech is mandatory everywhere; the goal is preventing audited actors from **erasing evidence undetected**.
 
-### 23.4. Audit của audit
+### 23.4. Auditing the Audit System
 
-Ai được thay thời hạn lưu log, xóa case record, thay nguồn thời gian hoặc sửa người approver? Những quyền này cũng cần được giám sát và phê duyệt, vì chúng có thể vô hiệu toàn bộ SoD nếu quản trị không phù hợp.
+Who can shorten log retention, delete case files, shift time sources, or alter approver lists? Those privileges also demand governance and approval because abusing them defeats all SoD.
 
-## 24. Reviewer độc lập cần kiểm tra điều gì?
+## 24. What Must an Independent Reviewer Check?
 
-Không nên yêu cầu người thứ hai nhấn “Approve” mà không có tiêu chí rõ. **Rubber-stamp approval** là tình trạng phê duyệt hình thức.
+Never force a second person to click “Approve” blindly. **Rubber-stamp approval** means purely ceremonial sign-off.
 
-Một reviewer phù hợp có thể kiểm tra:
+A competent reviewer checks:
 
-1. Mục đích đã được xác định, hợp pháp và đúng phạm vi?
-2. Người đề nghị có thẩm quyền gửi yêu cầu?
-3. Bên nhận/subject/tenant được xác minh?
-4. Các trường dữ liệu có **tối thiểu và phù hợp**?
-5. Những loại nhạy cảm hoặc dữ liệu người khác có cần điều kiện bổ sung?
-6. Bản đồ dữ liệu và nhà cung cấp có đúng không?
-7. Retention, backup, xóa và quyền có được xét?
-8. Có giới hạn thời gian, kênh và khả năng thu hồi?
-9. Rủi ro còn lại có nằm trong thẩm quyền chấp nhận?
-10. Có bằng chứng kiểm thử hoặc tài liệu đủ tin cậy?
-11. Có xung đột vai trò giữa requester, approver, executor?
-12. Nếu điều kiện thay đổi, approval có tự hết hiệu lực?
+1. Is the purpose specified, lawful, and within scope?
+2. Is the requester authorized to submit?
+3. Are recipient/subject/tenant verified?
+4. Are data fields **minimal and appropriate**?
+5. Do sensitive types or others’ data require extra conditions?
+6. Are data maps and vendors accurate?
+7. Were retention, backups, deletion, and rights weighed?
+8. Are timeframes, channels, and revocation controls bounded?
+9. Does residual risk sit within risk-acceptance authority?
+10. Are test results or documentation reliable?
+11. Are there role conflicts across requester, approver, executor?
+12. Do approvals auto-expire if conditions shift?
 
-**Reviewer không nên duyệt những việc họ không thể đánh giá.** Nếu thông tin thiếu, quy trình phải cho phép yêu cầu bổ sung, từ chối hoặc chuyển người có chuyên môn phù hợp.
+**Reviewers must not approve what they cannot assess.** If info is missing, workflows must support requesting updates, rejecting, or escalating to qualified specialists.
 
-## 25. Thiết kế phê duyệt có ngưỡng rủi ro
+## 25. Risk-Tiered Approval Design
 
-Có thể dùng **approval tiers** để tránh áp một cơ chế cho mọi việc:
+Use **approval tiers** to avoid applying identical friction everywhere:
 
-| Tầng minh họa | Đặc điểm | Kiểm soát |
+| Illustrative Tier | Characteristics | Control |
 | --- | --- | --- |
-| **T0 – Self-service giới hạn** | Người dùng làm việc thông thường trên dữ liệu của chính mình, rủi ro thấp | Xác thực, authorization, kiểm tra backend, audit phù hợp |
-| **T1 – Quy trình chuẩn đã duyệt** | Tác vụ lặp lại có policy và scope cố định | Policy được duyệt độc lập, executor giới hạn, giám sát ngoại lệ |
-| **T2 – Nhạy cảm hoặc thay đổi phạm vi** | Xuất dữ liệu nhạy cảm, vendor mới, access admin | Maker–checker hoặc phê duyệt độc lập phù hợp |
-| **T3 – Tác động cao/khó đảo ngược** | Export nhiều chủ thể, xóa hàng loạt, thay retention quan trọng, quyết định AI đáng kể | Đánh giá liên chức năng, phê duyệt có thẩm quyền, test và hậu kiểm độc lập |
-| **Emergency** | Khẩn cấp thật sự, không thể chờ luồng chuẩn | Break-glass có điều kiện, JIT, cảnh báo và post-review |
+| **T0 – Bounded self-service** | Users act normally on their own low-risk data | Authentication, authorization, backend checks, fitting audits |
+| **T1 – Pre-approved standard process** | Repeatable tasks with fixed policies and scope | Independently approved policy, bounded executor, exception monitoring |
+| **T2 – Sensitive or scope changes** | Sensitive exports, new vendors, admin access | Maker–checker or fitting independent approval |
+| **T3 – High-impact / hard to reverse** | Multi-subject exports, bulk deletion, major retention changes, impactful AI | Cross-functional review, authorized sign-off, tests, independent post-audit |
+| **Emergency** | Genuine emergency unable to wait | Conditional break-glass, JIT, alerts, post-review |
 
-Bảng là **khung học tập**, không phải ngưỡng luật chung. Tổ chức phải định nghĩa trigger: bao nhiêu người, loại dữ liệu nào, hậu quả, bên nhận, khả năng đảo ngược và nghĩa vụ ngành.
+This is a **learning framework**, not universal statutory thresholds. Organizations define triggers: headcounts, data categories, consequences, recipients, reversibility, and sector duties.
 
-### 25.1. Không chia nhỏ giao dịch để né tầng cao
+### 25.1. Prevent Splitting Transactions to Dodge Higher Tiers
 
-Nếu một yêu cầu xuất 10.000 hồ sơ bị chia thành 100 yêu cầu mỗi lần 100 hồ sơ để tránh phê duyệt cấp cao, hệ thống cần phát hiện **chuỗi thao tác liên quan** theo mục đích và người đề nghị. Không nên chỉ phân tầng theo số bản ghi của mỗi request đơn lẻ.
+If exporting 10,000 rows gets split into 100 batches of 100 rows to stay under executive approval limits, systems must detect **linked operation series** by purpose and requester. Never tier solely by single-request row count.
 
-## 26. SoD với job tự động và tài khoản dịch vụ
+## 26. SoD With Automated Jobs and Service Accounts
 
-Không phải lúc nào executor là con người. Một cron job, data pipeline, operator bot hoặc CI/CD runner có thể xuất, xóa, sao chép và cấp quyền.
+Executors are not always human. Cron jobs, data pipelines, operator bots, or CI/CD runners export, delete, copy, and provision access.
 
-### 26.1. Quyền của service account
+### 26.1. Service Account Privileges
 
-Tài khoản dịch vụ nên:
+Service accounts should:
 
-- Chỉ thực hiện **loại hành động** được thiết kế.
-- Bị giới hạn dataset/tenant khi có thể.
-- Không tự **phê duyệt policy**.
-- Chỉ nhận thông số đã được xác minh/phê duyệt.
-- Có secret/token được quản lý và xoay theo chính sách.
-- Có log độc lập, owner và quy trình thu hồi.
-- Không tự động có quyền xóa audit của chính mình.
+- Execute only **designed action types**.
+- Stay bounded by dataset/tenant where feasible.
+- Never **self-approve policies**.
+- Accept only verified/approved parameters.
+- Rotate and protect secrets/tokens per policy.
+- Have independent logs, named owners, and revocation plans.
+- Never hold rights to delete their own audits.
 
-### 26.2. Phê duyệt ở bước cấu hình chính sách
+### 26.2. Approve at Policy Configuration Time
 
-Một tác vụ purge chạy mỗi đêm có thể **không cần approver thức đêm** nếu policy, phạm vi, mã chương trình và thay đổi đều đã được duyệt phù hợp. SoD nằm ở **ai được sửa code, ai được sửa lịch retention, ai được duyệt release và ai xem kết quả**.
+Nightly purge jobs need **no awake midnight approver** if policies, scopes, code, and changes were properly approved. SoD separates **who edits code, who edits retention schedules, who approves releases, and who inspects outcomes**.
 
-### 26.3. CI/CD thay người phê duyệt?
+### 26.3. Can CI/CD Replace Human Approvers?
 
-Một test pass hoặc rule engine có thể **thực thi tiêu chí phê duyệt đã được con người quy định** cho trường hợp rủi ro thấp/chuẩn. Nó không tự có thẩm quyền chấp nhận thay một hoạt động cần đánh giá pháp lý hoặc rủi ro mới.
+Passing tests or rule engines can **enforce human-defined approval criteria** on standard/low-risk cases. They hold zero authority to accept activities requiring fresh legal or risk judgment.
 
-### 26.4. Job retry và kết quả đến muộn
+### 26.4. Job Retries and Delayed Results
 
-Job bất đồng bộ có thể hoàn thành sau khi approval hết hạn, subject/recipient thay đổi hoặc có một phiên bản mới. Cần cơ chế **idempotency, version binding, scope check trước thực thi** và không gửi kết quả cũ theo recipient đã bị thay.
+Async jobs may finish after approvals expire, subjects/recipients change, or new versions supersede. Enforce **idempotency, version binding, pre-execution scope rechecks**, and never deliver stale outputs to changed recipients.
 
-## 27. Nhóm nhỏ: SoD thực tế với nguồn lực hạn chế
+## 27. Small Teams: Practical SoD With Limited Headcount
 
-Một nhóm startup có thể chỉ có ba người, không đủ sáu người cho sáu vai trò. Giải pháp không phải **bỏ kiểm soát hoàn toàn**, mà thiết kế **dynamic SoD và kiểm soát bù trừ**.
+A three-person startup lacks six humans for six roles. The answer is not **dropping controls altogether**, but designing **dynamic SoD and compensating controls**.
 
-### 27.1. Những phương án khả thi
+### 27.1. Viable Approaches
 
-- Người A đề nghị, B duyệt, job tự động thực thi trong scope cố định.
-- Một người chuẩn bị thay đổi, người khác review code/payload và approve release.
-- Dùng chính sách được phê duyệt cho tác vụ lặp, giám sát ngoại lệ thay vì duyệt từng bản ghi.
-- Dùng quyền JIT thay quyền admin vĩnh viễn.
-- Gửi audit tới hệ thống riêng, người thực thi không có quyền sửa.
-- Kiểm tra định kỳ bởi người quản lý/cố vấn/chức năng độc lập phù hợp.
-- Tăng ngưỡng review khi dữ liệu nhạy cảm, diện rộng hoặc khó đảo ngược.
-- Có quy trình xử lý khi người duyệt vắng mặt mà không tự động cấp quyền cho requester tự phê duyệt.
+- Person A proposes, Person B approves, automated jobs execute within fixed bounds.
+- One engineer builds changes; another reviews code/payloads and approves release.
+- Pre-approved policies govern repeatable jobs, monitoring exceptions instead of every record.
+- Use JIT instead of permanent admin rights.
+- Ship audits to separate stores executors cannot edit.
+- Periodic reviews by managers, advisors, or fitting independent functions.
+- Raise review thresholds for sensitive, large-scale, or irreversible data actions.
+- Handle absent approvers via backups rather than letting requesters self-approve.
 
-### 27.2. Khi không thể tách hoàn toàn
+### 27.2. When Full Separation Is Impossible
 
-Có thể phải chấp nhận một vai trò kiêm nhiệm vì đặc thù hoạt động. Khi đó phải **ghi rõ xung đột, lý do, giới hạn, điều kiện, audit và người xem xét sau**, không giả định mọi hình thức kiêm nhiệm đều được phép. Những trường hợp luật yêu cầu độc lập cụ thể không thể chỉ bù bằng logging.
+Dual-hatting may be unavoidable due to operational realities. Record **conflicts, rationale, boundaries, conditions, audits, and post-reviewers** explicitly—never assuming all dual-hatting is valid. Where law mandates strict independence, logging alone cannot compensate.
 
-### 27.3. Tránh tự phê duyệt trá hình
+### 27.3. Prevent Disguised Self-Approval
 
-Một người ký bằng tài khoản “product_owner” rồi chạy bằng tài khoản “operator” không đáp ứng yêu cầu maker–checker giữa các cá nhân. Cần identity linkage giữa tài khoản và người thật, đồng thời giữ thông tin đó trong phạm vi cần thiết.
+Signing off as `product_owner` and running as `operator` using two accounts held by one human fails maker–checker. Link accounts to real individual identities while keeping identity data within minimal scope.
 
-## 28. Quản lý xung đột lợi ích và quyền thay thế approver
+## 28. Managing Conflicts of Interest and Approver Delegation
 
-Một approver có thể có động cơ thúc đẩy việc xử lý dữ liệu để đạt mục tiêu kinh doanh hoặc che một lỗi do chính mình gây ra.
+Approvers may face incentives to push processing for business targets or hide their own errors.
 
-### 28.1. Cần cơ chế phát hiện
+### 28.1. Detection Checks
 
-- Người duyệt có phải requester không?
-- Người duyệt có trực tiếp hưởng lợi từ kết quả không?
-- Người duyệt có là chủ hệ thống bị kiểm tra không?
-- Người duyệt có thể tự thay danh sách approver không?
-- Người duyệt có thể xóa log hoặc thay bằng chứng sau khi duyệt không?
-- Có người thay thế khi approver vắng mặt mà vẫn độc lập?
-- Có thể escalte khi privacy/legal đưa ra phản đối chuyên môn?
+- Is the approver also the requester?
+- Does the approver directly gain from the outcome?
+- Does the approver own the system under audit?
+- Can the approver edit the approver list?
+- Can the approver purge logs or alter evidence post-approval?
+- Are backup approvers independent when primaries are away?
+- Can privacy/legal objections escalate cleanly?
 
-### 28.2. Delegation phải có thời hạn và phạm vi
+### 28.2. Delegations Must Be Time- and Scope-Bound
 
-Khi người quản lý ủy quyền phê duyệt cho cấp dưới, cần xác định **loại quyết định, phạm vi dữ liệu, hạn hiệu lực và điều kiện xung đột**. Không dùng delegation vĩnh viễn “phê duyệt mọi request về privacy”.
+When managers delegate approval rights, specify **decision types, data scope, expiry dates, and conflict rules**. Never issue permanent delegations to “approve all privacy requests.”
 
-### 28.3. Escalation không phải đường vòng
+### 28.3. Escalation Is Not a Bypass Loop
 
-Nếu một request bị privacy reviewer trả lại vì thiếu điều kiện, chuyển sang người khác duyệt mà không cung cấp thông tin mới có thể là **approval shopping**. Hệ thống nên lưu lịch sử và lý do quyết định, không để xóa ý kiến cũ rồi bắt đầu ticket “sạch”.
+If a privacy reviewer rejects a request for missing conditions, shopping it to another approver without new facts constitutes **approval shopping**. Systems must preserve rejection histories and reasons, blocking resetting tickets “clean.”
 
-## 29. Quy trình phê duyệt phải gắn với dữ liệu tối thiểu
+## 29. Approval Workflows Must Enforce Minimum Data
 
-SoD đôi khi tạo hậu quả ngoài ý muốn: ai cũng được cấp quyền xem toàn bộ hồ sơ vì họ phải duyệt. Điều này đi ngược **least privilege và minimization**.
+SoD can backfire if everyone gets read-all access just to approve tickets. That violates **least privilege and minimization**.
 
-### 29.1. Thiết kế “review bằng metadata”
+### 29.1. “Review by Metadata” Design
 
-Ví dụ phê duyệt xuất dữ liệu cho một yêu cầu truy cập:
+Example approval for an access-request export:
 
 ~~~text
-Reviewer thấy:
-  request_id, loại quyền, subject_ref đã xác minh
-  data categories, số bản ghi dự kiến, recipient channel
-  nguồn/tenant, trạng thái redaction, mức rủi ro
-  bằng chứng xác minh và ngoại lệ ở mức cần thiết
+Reviewer sees:
+  request_id, right type, verified subject_ref
+  data categories, expected record count, recipient channel
+  source/tenant, redaction status, risk tier
+  verification proof and needed exceptions
 
-Không tự động thấy:
-  toàn bộ hồ sơ y tế
-  raw chat riêng tư
-  mật khẩu, token hoặc secret
-  thông tin người khác không cần cho review
+Not exposed automatically:
+  full medical records
+  raw private chats
+  passwords, tokens, or secrets
+  unrelated third-party info
 ~~~
 
-Với trường hợp bắt buộc xem nội dung, cấp **quyền có mục đích, thời hạn và audit**, không mở rộng vô hạn cho mọi reviewer.
+Where viewing contents is strictly necessary, grant **purpose-, time-, and audit-bounded access**, never broad access for all reviewers.
 
-### 29.2. Người thực thi cũng không cần dữ liệu toàn bộ
+### 29.2. Executors Rarely Need Full Data Either
 
-Một script xóa có thể chạy với danh sách subject/dataset được duyệt mà operator không đọc nội dung dữ liệu. Một hệ thống export có thể tạo gói qua job và trình bày cho người được ủy quyền review thay vì lưu mọi tệp vào Downloads của nhân viên.
+Deletion scripts run on approved subject/dataset lists without operators reading payloads. Export jobs build packages inside secure tools for authorized review rather than dropping files into employees’ Downloads folders.
 
-### 29.3. Không thu thêm định danh không cần chỉ để ký
+### 29.3. Never Over-Collect Identity Docs Just to Sign
 
-Cơ chế xác nhận người phê duyệt cần đủ để giải trình nhưng không nên tự đòi bản sao hộ chiếu hoặc sinh trắc cho mọi quyết định nếu tài khoản doanh nghiệp, MFA và log phù hợp đã đáp ứng nhu cầu.
+Approver verification must support accountability without demanding passport scans or biometrics when enterprise SSO, MFA, and logs already suffice.
 
-## 30. Phân quyền theo tenant và đối tượng trong nền tảng giáo dục
+## 30. Tenant- and Subject-Scoped Authorization in Education Platforms
 
-Một nền tảng có thể phục vụ nhiều trường học, doanh nghiệp hoặc nhóm người học. Vai trò “school_admin” chỉ có ý nghĩa khi **ràng buộc tenant và loại dữ liệu**.
+Platforms serve multiple schools, enterprises, or learner cohorts. A `school_admin` role works only when **bound to tenant and data types**.
 
-### 30.1. Nguy cơ
+### 30.1. Threats
 
-- Admin trường A duyệt xuất dữ liệu trường B.
-- Operator sửa tham số API để xóa người học ngoài tenant.
-- Approver duyệt scope A nhưng job chạy scope “all”.
-- Người quản lý lớp được phê duyệt truy cập dữ liệu sức khỏe không thuộc nhiệm vụ.
-- Một service account dùng chung nhiều tenant làm lẫn kết quả và audit.
+- Admin of School A approves exporting School B’s data.
+- Operator tweaks API params to delete out-of-tenant learners.
+- Approver approves Scope A while the job runs Scope `all`.
+- Class manager receives health records outside teaching duties.
+- Shared multi-tenant service account mixes results and audits.
 
-### 30.2. Bất biến cần kiểm tra
+### 30.2. Invariants to Enforce
 
 ~~~text
 approval.tenant == operation.tenant
@@ -883,412 +883,412 @@ service_account.scope includes operation.tenant
 actual_result.scope subset_of approval.scope
 ~~~
 
-Không tin các tham số do frontend gửi nếu chúng không khớp với context xác thực và phê duyệt lưu tại backend. Đây là điểm kết nối SoD với phòng ngừa **IDOR/BOLA và cross-tenant data exposure**.
+Never trust frontend parameters conflicting with backend-verified auth and approvals. This directly connects SoD to preventing **IDOR/BOLA and cross-tenant data exposure**.
 
-## 31. SoD trong quản trị chính sách và cấu hình hệ thống
+## 31. SoD in Policy Governance and System Configuration
 
-Không chỉ giao dịch xuất/xóa dữ liệu mới cần kiểm soát. Ai được thay **chính sách** có thể nguy hiểm hơn người chạy một tác vụ.
+Data exports/deletions are not the only risky acts. Editing **policies** can do more damage than running one job.
 
-### 31.1. Những thay đổi có tác động rộng
+### 31.1. High-Impact Changes
 
-- Hạ mức xác minh DSAR.
-- Cho phép một role tự phê duyệt.
-- Mở quyền admin đọc mọi dataset.
-- Tắt audit hoặc giảm retention log.
-- Tắt tính năng phát hiện dữ liệu nhạy cảm.
-- Tăng thời hạn retention cho mọi tài khoản.
-- Bật SDK theo dõi ở trạng thái mặc định.
-- Thêm một bên nhận không có review.
-- Thay ngưỡng tự động ra quyết định bằng AI.
-- Thay trạng thái consent/rút đồng ý mặc định.
+- Lowering DSAR verification thresholds.
+- Enabling a role to self-approve.
+- Granting admin read access across all datasets.
+- Disabling audits or cutting log retention.
+- Turning off sensitive-data detectors.
+- Extending retention across all accounts.
+- Default-enabling tracking SDKs.
+- Adding unreviewed recipients.
+- Changing AI automated-decision thresholds.
+- Flipping default consent/withdrawal states.
 
-### 31.2. Phân tách authority
+### 31.2. Separating Authorities
 
-Người thiết kế policy có thể tạo PR/proposal, người được phân quyền review và approve, CI thực thi phiên bản được ký/duyệt, còn audit theo dõi tác động. Không đặt tất cả **policy author, approver, deployment admin và audit administrator** vào một quyền vô hạn nếu có thể tránh.
+Policy authors draft PRs/proposals, authorized reviewers approve, CI deploys signed/approved versions, and audit monitors impact. Avoid concentrating **policy author, approver, deployment admin, and audit admin** in one unlimited role wherever separable.
 
-### 31.3. Cấu hình cũng là code
+### 31.3. Config Is Code
 
-Một thay đổi YAML/feature flag có thể mở luồng dữ liệu mới như thay code. Cần **version, reviewer, kiểm thử, rollback và trigger privacy review** cho cấu hình ảnh hưởng dữ liệu cá nhân.
+A YAML/feature-flag change opens data flows just like application code. Require **versioning, reviewers, tests, rollbacks, and privacy review triggers** for configs impacting personal data.
 
-## 32. Kiểm soát đối với processor và nhà cung cấp
+## 32. Controls Over Processors and Vendors
 
-Trong chuỗi xử lý, một processor có thể có nhân viên support, đội vận hành, hệ thống log và subprocessor riêng. Controller cần xem trách nhiệm và khả năng hỗ trợ quyền theo hợp đồng và luật áp dụng.
+Across processing chains, processors employ their own support staff, ops teams, logs, and subprocessors. Controllers must check contractual duties and rights-support capacity under applicable law.
 
-### 32.1. Không thể chuyển SoD sang vendor bằng một câu chung
+### 32.1. Never Outsource SoD via One Generic Clause
 
-Hợp đồng “vendor phải bảo mật dữ liệu” không cho biết:
+Writing “vendor must secure data” fails to clarify:
 
-- Ai ở vendor có quyền xuất dữ liệu?
-- Có người độc lập duyệt request nhạy cảm không?
-- Có JIT hoặc break-glass?
-- Có thể đối chiếu tenant/subject và ngăn gửi nhầm?
-- Ai có quyền sửa/xóa audit?
-- Vendor có thể tự thêm subprocessor hoặc bên nhận theo quy trình nào?
-- Ai báo cáo sự cố và hỗ trợ thu hồi?
-- Controller nhận được bằng chứng kiểm chứng ở mức cần thiết không?
+- Who at the vendor can export data?
+- Do independent approvers check sensitive requests?
+- Are JIT or break-glass controls active?
+- Can they isolate tenants/subjects and prevent mis-delivery?
+- Who can edit/delete vendor audits?
+- Under what rules do vendors add subprocessors or recipients?
+- Who reports incidents and assists recalls?
+- Does the controller receive verifiable evidence as needed?
 
-### 32.2. Luồng hỗ trợ DSAR
+### 32.2. DSAR Support Flow
 
-Controller gửi **subject reference tối thiểu** qua kênh đã được xác thực. Vendor xác nhận vai trò người gửi, truy xuất trong phạm vi hợp đồng, rà soát dữ liệu đúng subject/tenant, bàn giao qua kênh được phê duyệt. Controller tổng hợp/kiểm tra và phản hồi theo trách nhiệm thực tế.
+Controller sends a **minimal subject reference** over an authenticated channel. Vendor verifies sender authority, retrieves within contract scope, filters to exact subject/tenant, delivers via approved channel. Controller compiles/verifies and replies per real accountability.
 
-Không để vendor tự gửi dữ liệu trực tiếp tới một địa chỉ mới do nhân viên hỗ trợ nhập mà **chưa có kiểm soát người nhận và thẩm quyền**.
+Never let vendors send data directly to new addresses typed by support agents without **recipient and authority verification**.
 
-### 32.3. Audit vendor phù hợp
+### 32.3. Appropriate Vendor Auditing
 
-Có thể dùng **bằng chứng quy trình, tài liệu kiểm soát, test kết nối, đánh giá hợp đồng và báo cáo độc lập** phù hợp. Không cần mặc định truy cập hồ sơ nhân viên vendor hoặc dữ liệu khách hàng khác để chứng minh SoD.
+Use **process proofs, control docs, integration tests, contract reviews, and independent reports** as fitting. You rarely need access to vendor staff files or other customers’ data to verify SoD.
 
-## 33. Thiết kế kiểm thử SoD
+## 33. Designing SoD Tests
 
-Một policy viết tốt cần test xem người dùng có thể vượt qua hay không.
+A policy means little until tested against bypass attempts.
 
-### 33.1. Kiểm thử phân quyền và workflow
+### 33.1. Authorization and Workflow Tests
 
-| Test case | Thử tình huống | Kết quả mong đợi |
+| Test Case | Attempted Scenario | Expected Outcome |
 | --- | --- | --- |
-| Self-approval | Requester duyệt ticket của mình | Bị chặn nếu loại giao dịch yêu cầu độc lập |
-| Two-account same person | Một cá nhân dùng account thứ hai để duyệt | Bị chặn khi policy yêu cầu hai cá nhân khác nhau |
-| Role escalation | Operator tự cấp quyền approver | Bị từ chối hoặc đi qua quy trình riêng |
-| Approval scope tampering | Đổi subject/tenant sau khi duyệt | Phê duyệt không còn hợp lệ; phải đánh giá lại |
-| Expired approval | Chạy job sau hạn | Bị chặn hoặc có quy trình gia hạn |
-| Cross-tenant | Chạy trên tenant không được duyệt | Bị chặn tại backend/adapter |
-| Recipient change | Đổi email/đối tác sau approval | Phải kiểm tra/thẩm quyền lại theo rủi ro |
-| Duplicate execution | Retry job export/delete | Không nhân đôi hành động không được phép |
-| Replayed approval | Dùng approval cũ cho request mới | Bị từ chối |
-| Reviewer bypass | Tạo gói và gửi thẳng không qua review bắt buộc | Không thể bàn giao |
-| Audit tampering | Executor cố sửa/xóa log | Bị chặn hoặc phát hiện |
-| Break-glass expiry | Quyền JIT quá hạn | Bị thu hồi |
-| Break-glass no review | Case khẩn cấp không có hậu kiểm | Bị cảnh báo/escalate |
-| Policy downgrade | Tự tắt cờ yêu cầu approver | Bị chặn hoặc có phê duyệt đặc biệt |
-| Vendor wrong scope | Vendor gửi nhầm subject/tenant | Bị phát hiện và cách ly |
-| High-risk release | SDK thêm field mới ngoài contract | CI/release gate chặn |
-| Parallel state change | Scope thay đổi khi job chuẩn bị chạy | Check tại execute phát hiện phiên bản lệch |
-| Small-team fallback | Approver chính vắng, requester cố chọn mình | Không vượt quy tắc, dùng người được ủy quyền hợp lệ |
+| Self-approval | Requester approves own ticket | Blocked when transaction requires independence |
+| Two-account same person | One human approves via second account | Blocked when policy requires two distinct humans |
+| Role escalation | Operator self-grants approver role | Denied or routed through separate workflow |
+| Approval scope tampering | Swap subject/tenant post-approval | Approval invalidates; re-review required |
+| Expired approval | Run job past expiry | Blocked or requires renewal flow |
+| Cross-tenant | Execute on unapproved tenant | Blocked at backend/adapter |
+| Recipient change | Swap email/partner post-approval | Requires risk-based re-check/authority |
+| Duplicate execution | Retry export/delete job | Never duplicates disallowed actions |
+| Replayed approval | Reuse old approval on new request | Rejected |
+| Reviewer bypass | Build and ship package skipping mandatory review | Delivery blocked |
+| Audit tampering | Executor attempts editing/deleting logs | Blocked or detected |
+| Break-glass expiry | JIT access passes timer | Revoked automatically |
+| Break-glass no review | Emergency case misses post-review | Alerted/escalated |
+| Policy downgrade | Self-disable approver requirement flag | Blocked or requires high-tier approval |
+| Vendor wrong scope | Vendor sends wrong subject/tenant | Detected and isolated |
+| High-risk release | SDK adds uncontracted field | CI/release gate blocks |
+| Parallel state change | Scope updates while job queues | Execute-time check catches version mismatch |
+| Small-team fallback | Primary approver out; requester tries self-approve | Blocked; routes to valid delegate |
 
-### 33.2. Kiểm thử bằng dữ liệu giả lập
+### 33.2. Testing With Synthetic Data
 
-Tạo hai học viên trùng tên, hai tenant, case xuất dữ liệu và một bộ dữ liệu chứa dữ liệu bên thứ ba bằng **giá trị giả lập**. Không cần sao chép hồ sơ người học thật sang QA để kiểm tra SoD.
+Create duplicate-name synthetic learners, two tenants, export cases, and multi-party datasets using **simulated values**. Never copy real learner records into QA just to test SoD.
 
-### 33.3. Đừng chỉ kiểm thử nút Approve
+### 33.3. Never Test Only the Approve Button
 
-Người có thể gọi trực tiếp API, job queue hoặc storage URL. Tất cả **đường thực thi và download** cần kiểm tra quyền. Ẩn một nút trong UI không phải SoD.
+Actors call APIs, queues, or storage URLs directly. Enforce checks across **all execution and download paths**. Hiding UI buttons is not SoD.
 
-## 34. Đo lường mức độ vận hành SoD
+## 34. Measuring SoD Operational Health
 
-Chỉ số giúp phát hiện hệ thống phê duyệt quá lỏng, quá nặng hoặc trở thành hình thức.
+Metrics spot workflows that are too loose, overly heavy, or ceremonial.
 
-| Chỉ số | Điều cần học | Cảnh báo |
+| Metric | Insight | Caveat |
 | --- | --- | --- |
-| Tỷ lệ yêu cầu cần approval nhưng thiếu approval | Lỗ hổng enforcement | Không chỉ đo ticket trên UI |
-| Số lần self-approval bị chặn | Có thử bypass hoặc lỗi vai trò | Không tự coi mọi lần là gian lận |
-| Tỷ lệ approval bị trả lại do thiếu phạm vi | Chất lượng đề nghị | Cần cải thiện mẫu và hướng dẫn |
-| Thời gian xử lý theo tầng rủi ro | Có cản thực hiện quyền/giảm tốc hành động cần thiết? | Không tối ưu SLA bằng bỏ review |
-| Tỷ lệ reviewer yêu cầu chỉnh | Review có chất lượng? | Ít chỉnh không tự chứng minh đúng |
-| Số exception/break-glass | Có lạm dụng đường khẩn cấp? | Xem cả tính chính đáng |
-| Tỷ lệ post-review hoàn thành | Quản trị ngoại lệ | Review muộn làm rủi ro tồn đọng |
-| Số quyền JIT quá hạn chưa thu hồi | Đặc quyền tồn tại quá mức | Liên quan đến việc cấp quyền |
-| Tỷ lệ job scope đúng approval | Kiểm tra enforcement | Cần so kết quả thực |
-| Số sai lệch vendor/processor | Chất lượng phối hợp | Kiểm tra điều kiện hợp đồng |
-| Tỷ lệ dữ liệu tạm hết hạn vẫn tồn tại | Rủi ro data sprawl | Kiểm tra queue/export/backup |
-| Khiếu nại vì chậm/khó thực hiện quyền | Kiểm soát làm khó người hợp lệ? | Cân bằng an toàn với quyền |
+| % of approval-required requests missing approval | Enforcement gaps | Do not measure UI tickets alone |
+| Blocked self-approval attempts | Bypass tries or role bugs | Do not assume every hit is fraud |
+| Approvals returned for unclear scope | Request quality | Improve forms and guidance |
+| Processing time by risk tier | Does friction hinder valid rights? | Never speed SLAs by dropping reviews |
+| Reviewer change-request rate | Review substance | Few changes do not prove quality |
+| Exception/break-glass count | Emergency-path abuse? | Evaluate legitimacy too |
+| Post-review completion rate | Exception governance | Late reviews leave open risk |
+| Overdue unrevoked JIT grants | Lingering privilege | Fix provisioning lifecycle |
+| % of jobs matching approved scope | Enforcement verification | Reconcile actual outcomes |
+| Vendor/processor drift count | Coordination quality | Check contract terms |
+| Expired temp files persisting | Data sprawl risk | Inspect queues/exports/backups |
+| Complaints over slow/blocked rights | Hurting legitimate users? | Balance safety with rights |
 
-**Không đo số lượng chữ ký như thước đo duy nhất.** Một quy trình có 10 người ký nhưng không ai kiểm tra scope hoặc bên nhận có thể kém hơn một rule engine tốt với review độc lập đúng điểm rủi ro.
+**Never use signature count as your sole gauge.** Ten signatures checking neither scope nor recipient perform worse than a strong rule engine paired with targeted independent reviews.
 
-## 35. Khi phát hiện vi phạm SoD: phản ứng và khắc phục
+## 35. When an SoD Violation Surfaces: Response and Remediation
 
-Một số dấu hiệu cần xử lý:
+Warning signs requiring action:
 
-- Người đề nghị phê duyệt chính ticket của mình.
-- Operator có quyền thay approver và audit.
-- Job xuất nhiều dữ liệu hơn danh sách được duyệt.
-- Người có quyền tạm vẫn truy cập được sau khi hết hạn.
-- Link tải được cấp cho recipient không thuộc approval.
-- Vendor chia sẻ dữ liệu theo yêu cầu từ email chưa xác minh.
-- Thay đổi SDK hoặc retention được deploy không qua review.
-- Phê duyệt có chữ ký nhưng không có bằng chứng xác minh hoặc phạm vi.
+- Requester approved their own ticket.
+- Operator holds rights to alter approvers and audits.
+- Job exported more records than approved.
+- Temporary access worked past expiry.
+- Download link issued to an unapproved recipient.
+- Vendor shared data from an unverified email request.
+- SDK or retention change deployed without review.
+- Signed approval lacks verification proof or scope.
 
-### 35.1. Các bước xử lý
+### 35.1. Response Steps
 
-1. **Ngăn tiếp tục:** dừng job/chia sẻ, thu hồi quyền/link khi phù hợp.
-2. **Bảo vệ chứng cứ:** giữ metadata cần thiết, không tạo thêm bản sao nhạy cảm.
-3. **Đánh giá dữ liệu:** subject, loại dữ liệu, phạm vi, bên nhận, thời điểm.
-4. **Đánh giá tác động:** người bị ảnh hưởng, truy cập thực tế, rủi ro tới quyền.
-5. **Xác định nghĩa vụ:** có vi phạm dữ liệu cá nhân hay nghĩa vụ thông báo theo luật/hợp đồng không?
-6. **Khắc phục:** role, policy, token, workflow, data contract và bản sao.
-7. **Review độc lập:** phân tích nguyên nhân gốc, không giao riêng người liên quan tự kết luận.
-8. **Kiểm thử lại:** chứng minh đường bypass đã bị chặn.
-9. **Cải tiến quyền:** giảm tác động chậm trễ lên người yêu cầu hợp lệ.
+1. **Halt ongoing action:** stop jobs/sharing, revoke access/links as needed.
+2. **Protect evidence:** keep needed metadata without duplicating sensitive data.
+3. **Assess data:** subjects, categories, scope, recipients, timeframe.
+4. **Assess impact:** affected people, actual access, rights risk.
+5. **Determine obligations:** personal data breach or statutory/contractual notifications?
+6. **Remediate:** roles, policies, tokens, workflows, data contracts, and copies.
+7. **Independent review:** root-cause analysis not owned solely by involved actors.
+8. **Retest:** prove the bypass path is closed.
+9. **Improve rights UX:** reduce undue delays for legitimate requesters.
 
-### 35.2. Không coi mọi vi phạm SoD là sự cố tiết lộ dữ liệu
+### 35.2. Not Every SoD Breach Equals Data Exposure
 
-Một lần self-approval bị hệ thống chặn có thể là **sự kiện kiểm soát**, chưa chắc dữ liệu đã bị lộ. Ngược lại, một giao dịch có hai chữ ký nhưng gói đã gửi nhầm vẫn có thể là sự cố dữ liệu cá nhân. Phải phân biệt **bypass control** với **hành vi xử lý và hậu quả thực tế**.
+A blocked self-approval attempt is a **control event**, not necessarily leaked data. Conversely, a two-signature transaction delivered to the wrong address remains a personal data incident. Separate **control bypasses** from **actual processing and harm**.
 
-## 36. Tình huống xuyên suốt: xuất dữ liệu học viên cho đối tác
+## 36. End-to-End Case: Exporting Learner Data to a Partner
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Nền tảng giả định **LearnSphere** phục vụ nhiều trường và doanh nghiệp. Nhóm partnerships muốn gửi một tập dữ liệu để đối tác đề xuất chương trình học thực hành.
+Hypothetical platform **LearnSphere** serves schools and enterprises. Partnerships wants to send a dataset so a partner can recommend hands-on programs.
 
-Yêu cầu ban đầu:
+Initial request:
 
-- Xuất tên, email, trường, điểm, lịch học và mã ngành.
-- Có thể bổ sung dữ liệu hỗ trợ tiếp cận hoặc nhận xét giảng viên “để hiểu người học hơn”.
-- Gửi file qua email tới một contact phía đối tác.
-- Phê duyệt do chính người quản lý partnerships ký.
-- Script export do nhân viên partnerships có quyền truy cập warehouse chạy.
-- Người đó tự xóa log/tệp tạm sau khi gửi.
+- Export names, emails, schools, grades, schedules, and majors.
+- Maybe include accessibility notes or instructor comments “to understand learners better.”
+- Email the file to a partner contact.
+- Partnerships manager signs approval.
+- Partnerships staffer with warehouse access runs the export script.
+- That staffer manually deletes logs/temp files post-send.
 
-### 36.2. Phân tích lỗ hổng SoD
+### 36.2. SoD Gap Analysis
 
-| Điểm | Lỗ hổng | Tác động |
+| Point | Gap | Impact |
 | --- | --- | --- |
-| Mục đích | “Đề xuất chương trình” quá rộng | Không chứng minh được từng trường cần |
-| Data fields | Có điểm, nhận xét, dữ liệu hỗ trợ | Nguy cơ chia sẻ quá mức/nhạy cảm |
-| Approval | Requester hoặc cùng đầu mối tự phê duyệt | Thiếu kiểm tra độc lập |
-| Execution | Business user tự chạy truy vấn warehouse | Quyền đọc dữ liệu rộng, dễ xuất ngoài scope |
-| Recipient | Email chưa có kiểm chứng điểm nhận | Gửi sai người hoặc bên độc lập không rõ vai trò |
-| Transfer/vendor | Chưa đánh giá hợp đồng và nơi xử lý | Nghĩa vụ chia sẻ/chuyển dữ liệu chưa rõ |
-| Logging | Executor có thể xóa dấu vết | Khó giải trình |
-| Retention | Không có hạn tại bên nhận | Dữ liệu có thể tồn tại/được dùng ngoài mục đích |
-| Rights | Không biết cách xử lý yêu cầu xóa/truy cập | Quyền của cá nhân khó thực hiện |
-| Data minimization | Chưa xem phương án dữ liệu tổng hợp | Thu/tiết lộ nhiều hơn cần |
+| Purpose | “Recommend programs” overly broad | Fails to justify each field |
+| Data fields | Includes grades, comments, accessibility | High risk of over-sharing sensitive data |
+| Approval | Requester or same team self-approves | Zero independent check |
+| Execution | Business user runs raw warehouse query | Broad read rights, easy over-export |
+| Recipient | Unverified email destination | Wrong person or unclear independent controller |
+| Transfer/vendor | Unreviewed contract and locations | Unclear sharing/transfer duties |
+| Logging | Executor can erase trails | Zero accountability |
+| Retention | No recipient limit | Data may linger or get reused |
+| Rights | No plan for erasure/access requests | Individual rights blocked |
+| Data minimization | Skipped aggregated options | Discloses more than needed |
 
-### 36.3. Thiết kế lại theo SoD
+### 36.3. SoD Redesign
 
-**Bước 1 – Product/partnerships đề xuất:** Viết mục đích đủ cụ thể; thử phương án **số liệu tổng hợp theo ngành và nhu cầu** thay chia sẻ hồ sơ từng cá nhân.
+**Step 1 – Product/partnerships proposes:** Write concrete purpose; test **aggregated industry/demand counts** instead of individual records.
 
-**Bước 2 – Data owner đánh giá:** Xác định trường nào thật sự cần và có thể cung cấp, những dữ liệu nhạy cảm/nhận xét phải loại nếu thiếu căn cứ hoặc nhu cầu.
+**Step 2 – Data owner evaluates:** Identify genuinely needed fields; drop sensitive/comment fields lacking basis or need.
 
-**Bước 3 – Privacy/legal đánh giá:** Xem căn cứ, nghĩa vụ minh bạch, vai trò bên nhận, điều kiện chuyển dữ liệu, hợp đồng, retention và quyền.
+**Step 3 – Privacy/legal evaluates:** Assess basis, transparency, recipient role, transfer rules, contracts, retention, and rights.
 
-**Bước 4 – Người có thẩm quyền quyết định:** Phê duyệt **phạm vi cụ thể, phiên bản và người nhận đã xác minh**. Không dùng phê duyệt chung cho mọi dữ liệu tương lai.
+**Step 4 – Authorized decision-maker:** Approve **exact scope, version, and verified recipient**. No blanket approvals for future exports.
 
-**Bước 5 – Engineering thực thi:** Job được giới hạn chỉ đọc dataset/field đã duyệt, với tham số không thể tùy mở rộng.
+**Step 5 – Engineering executes:** Bounded job reads strictly approved datasets/fields with locked parameters.
 
-**Bước 6 – Review trước giao:** Xác minh manifest, trường, số record, tenant, dữ liệu người khác, recipient và kênh.
+**Step 6 – Pre-delivery review:** Verify manifest, fields, row count, tenant, others’ data, recipient, and channel.
 
-**Bước 7 – Bàn giao an toàn:** Qua phương thức đã được đánh giá, có quyền/hạn và bằng chứng phù hợp.
+**Step 7 – Secure delivery:** Approved transfer channel with permissions/expiry and evidence.
 
-**Bước 8 – Hậu kiểm:** Audit độc lập, xử lý tệp tạm, xác nhận bên nhận và lịch retention/hỗ trợ quyền.
+**Step 8 – Post-audit:** Independent audit, clean temp files, partner confirmation, and retention/rights tracking.
 
-### 36.4. Kết quả mong đợi
+### 36.4. Expected Outcome
 
-Nếu mục đích có thể đạt bằng thống kê tổng hợp, **không cần phát sinh giao dịch xuất dữ liệu cá nhân**. Đây là kết quả Privacy by Design tốt hơn một workflow nhiều chữ ký cho một việc chia sẻ không cần thiết.
+If aggregated stats meet the goal, **zero personal data export happens**. That Privacy by Design win beats adding ten signatures to an unnecessary share.
 
-Nếu chia sẻ cá nhân thật sự cần và hợp pháp, hệ thống phải chứng minh **phân vai, scope, điều kiện, kênh và thời hạn** được thực thi đúng.
+Where individual sharing is genuinely needed and lawful, systems must prove **role split, scope, conditions, channel, and duration** held firm.
 
-## 37. Tình huống phụ: yêu cầu xóa hàng loạt do lỗi triển khai
+## 37. Secondary Case: Bulk Deletion After a Deployment Bug
 
-Một kỹ sư phát hiện dữ liệu tiến độ bị sao chép nhầm vào bảng analytics. Họ muốn chạy script xóa các bản ghi bị ảnh hưởng. Việc xóa có thể giúp giảm rủi ro quyền riêng tư, nhưng script dự kiến xóa toàn bộ bảng chứ không chỉ trường đã copy nhầm.
+An engineer discovers progress data copied mistakenly into an analytics table. They want to run a script deleting affected records. Deletion lowers privacy risk, yet the draft script wipes the whole table rather than only mis-copied fields.
 
-### 37.1. Câu hỏi cần trả lời
+### 37.1. Questions to Answer
 
-- Có thể chặn **tiếp tục tạo bản sao** ngay không?
-- Dữ liệu trong bảng có phần nào cần giữ theo mục đích/căn cứ riêng?
-- Phạm vi chính xác của các bản ghi bị sao chép là gì?
-- Ai có thẩm quyền phê duyệt xóa theo chính sách?
-- Có thể tạo dry-run manifest và kiểm tra số record không?
-- Cần phối hợp vendor, cache, backup hoặc pipeline nào?
-- Ai xác nhận sau chạy mà không cùng operator tự báo “đã xong”?
-- Có cần đánh giá sự cố dữ liệu hoặc thông báo theo luật?
+- Can **ongoing copying** stop right now?
+- Does the table hold records required under separate purposes/bases?
+- What is the exact scope of mis-copied records?
+- Who holds authority to approve deletion per policy?
+- Can a dry-run manifest and row count run first?
+- Which vendors, caches, backups, or pipelines need coordination?
+- Who verifies post-run separately from the operator?
+- Does this require data incident or statutory notification assessment?
 
-### 37.2. Phương án cân bằng
+### 37.2. Balanced Approach
 
-Một operator có thể **dừng pipeline rò rỉ ngay** theo quyền ứng phó được định nghĩa, nhưng việc xóa diện rộng cần **đánh giá và phê duyệt phạm vi** phù hợp. Script nên chạy dưới role giới hạn, ghi số bản ghi/đích xử lý, kiểm chứng độc lập và có phương án khắc phục an toàn nếu sai.
+An operator can **stop the leaking pipeline immediately** under defined response authority, while wide deletion requires proper **scope assessment and approval**. Run the script under a bounded role, log affected counts/targets, verify independently, and prepare safe rollback plans.
 
-### 37.3. Không chờ approval để tiếp tục rò rỉ
+### 37.3. Never Wait for Approval While Leaks Continue
 
-Khi có hành động containment rủi ro thấp, dễ đảo ngược và được định nghĩa sẵn, quy trình có thể cho phép thực hiện ngay rồi review. Không để SoD máy móc trở thành lý do một luồng xử lý không được phép tiếp tục chạy.
+For pre-defined, low-risk, reversible containment, allow immediate execution followed by review. Never let rigid SoD force prohibited flows to keep running.
 
-## 38. Tình huống phụ: hệ thống AI xin quyền dùng dữ liệu mới
+## 38. Secondary Case: AI System Requests New Data
 
-Đội AI đang dùng tiến độ học để gợi ý bài, muốn bổ sung **nội dung chat hỗ trợ** vào feature store và dùng điểm dự báo cho cả xét ưu tiên học bổng.
+An AI team using progress for lesson suggestions wants to add **support chat transcripts** to the feature store and feed predicted scores into scholarship priority decisions.
 
-### 38.1. Các quyết định không được gộp
+### 38.1. Decisions Never to Bundle
 
-- Dùng nội dung chat làm dữ liệu huấn luyện/inference có cần thiết và hợp pháp không?
-- Từ hỗ trợ học tập sang xét học bổng có phải **mục đích mới với tác động cao hơn** không?
-- Chat có dữ liệu người thứ ba/nhạy cảm không?
-- AI vendor có mục đích riêng không?
-- Model có rủi ro suy diễn, sai lệch hoặc phân biệt đối xử không?
-- Có cần đánh giá về quyết định tự động và PIA/DPIA không?
-- Ai được phê duyệt từng hoạt động? Ai deploy feature/model?
-- Có cách dùng ít dữ liệu hơn hoặc không sử dụng AI cho quyết định này không?
+- Is using chat contents for training/inference necessary and lawful?
+- Is moving from study help to scholarship decisions a **new higher-impact purpose**?
+- Do chats contain third-party or sensitive info?
+- Does the AI vendor hold secondary purposes?
+- Does the model pose inference, bias, or discrimination risks?
+- Are automated-decision and PIA/DPIA reviews required?
+- Who approves each activity? Who deploys features/models?
+- Can less data or non-AI methods decide scholarships?
 
-### 38.2. Một phê duyệt không che cả hai thay đổi
+### 38.2. One Approval Cannot Cover Both Changes
 
-Việc dữ liệu đã được chấp nhận cho **gợi ý bài học** không tự cho phép dùng trong **xét học bổng**. Cần tách đánh giá **mục đích mới** và **dataset mới**, tránh một “AI approved” flag bao phủ toàn bộ.
+Data cleared for **lesson recommendations** is not cleared for **scholarship selection**. Separate assessments for **new purposes** and **new datasets**, avoiding one blanket `AI approved` flag.
 
 ### 38.3. Enforcement
 
-Feature store, API, model serving và hệ thống học bổng cần **purpose gate**: job chỉ được lấy feature theo contract và người nhận đã duyệt. Có log thay đổi model version và trigger review khi danh sách field hoặc hành động downstream khác phê duyệt.
+Feature stores, APIs, model serving, and scholarship systems need **purpose gates**: jobs pull features strictly within approved contracts and recipients. Log model version changes and fire reviews whenever fields or downstream actions diverge from approval.
 
-## 39. Checklist vận hành SoD theo vòng đời dữ liệu
+## 39. Lifecycle SoD Operational Checklist
 
-### A. Cơ sở quản trị
+### A. Governance Foundation
 
-- [ ] Mỗi hoạt động xử lý có mục đích, owner và căn cứ/điều kiện được đánh giá.
-- [ ] Đã nhận diện những giao dịch rủi ro cần tách vai.
-- [ ] Có SoD conflict matrix và thẩm quyền phê duyệt cụ thể.
-- [ ] RACI phản ánh thực tế, không chỉ tổ chức trên giấy.
-- [ ] Vai trò DPO/privacy/legal được phân định đúng, tránh xung đột.
-- [ ] Có chính sách delegation, người thay thế và escalation.
-- [ ] Có ngưỡng rủi ro và trường hợp được tự động hóa theo policy.
-- [ ] Người trong nhiều role không thể tự phê duyệt giao dịch bị cấm.
+- [ ] Every processing activity has an assessed purpose, owner, and basis/conditions.
+- [ ] High-risk transactions needing role separation are identified.
+- [ ] SoD conflict matrix and specific approval authorities exist.
+- [ ] RACI reflects reality, not merely paper org charts.
+- [ ] DPO/privacy/legal roles are scoped cleanly without conflicts.
+- [ ] Delegation, backup, and escalation policies exist.
+- [ ] Risk tiers and policy-governed automation boundaries are defined.
+- [ ] Multi-role staff cannot self-approve barred transactions.
 
-### B. Quyền và phê duyệt
+### B. Permissions and Approvals
 
-- [ ] Người đề nghị và người duyệt được xác thực và xác định đúng cá nhân.
-- [ ] Approver có đúng thẩm quyền với dataset/tenant/action.
-- [ ] Phê duyệt ghi phạm vi, phiên bản, bên nhận và thời hạn.
-- [ ] Mọi thay đổi trọng yếu sau duyệt phải đánh giá lại.
-- [ ] IAM/JIT giới hạn quyền thực thi và tự thu hồi khi hết hạn.
-- [ ] Không để operator tự sửa policy hoặc log kiểm chứng.
-- [ ] Việc cấp quyền admin có review và audit độc lập.
+- [ ] Requesters and approvers authenticate to verified real individuals.
+- [ ] Approvers hold matching authority over dataset/tenant/action.
+- [ ] Approvals bind scope, version, recipient, and expiry.
+- [ ] Material post-approval edits trigger re-evaluation.
+- [ ] IAM/JIT limits execution rights and auto-expires.
+- [ ] Operators cannot edit policies or verification logs.
+- [ ] Admin grants undergo independent review and auditing.
 
-### C. Dữ liệu và thực thi
+### C. Data and Execution
 
-- [ ] Job/API chỉ xử lý trường và chủ thể trong scope được duyệt.
-- [ ] Có ràng buộc subject/tenant để chống gửi nhầm dữ liệu.
-- [ ] Đã kiểm tra dữ liệu người khác và ngoại lệ hợp lệ.
-- [ ] Có cơ chế redaction/kiểm tra file xuất ở mức cần thiết.
-- [ ] Bên nhận/kênh giao được xác minh và kiểm tra lại khi download.
-- [ ] Tệp staging, link, queue và bản sao có hạn xử lý.
-- [ ] Xóa dữ liệu và retention có kiểm chứng sau chạy.
-- [ ] Nhà cung cấp được kiểm soát vai trò và khả năng hỗ trợ quyền.
+- [ ] Jobs/APIs process strictly approved fields and subjects.
+- [ ] Subject/tenant bindings block mis-directed data.
+- [ ] Third-party data and valid exceptions are checked.
+- [ ] Redaction/export inspection runs as needed.
+- [ ] Recipients/channels verify before delivery and recheck at download.
+- [ ] Staging files, links, queues, and copies carry expiry limits.
+- [ ] Deletion and retention verify post-execution.
+- [ ] Vendors are controlled on roles and rights support.
 
-### D. Vận hành và cải tiến
+### D. Operations and Continuous Improvement
 
-- [ ] Break-glass có điều kiện, JIT, log và post-review.
-- [ ] Audit độc lập, đủ để giải trình nhưng không giữ raw data quá mức.
-- [ ] Có kiểm thử self-approval, two-account, role escalation, cross-tenant, replay và job retry.
-- [ ] Có theo dõi SLA để không cản người dùng thực hiện quyền.
-- [ ] Có số đo bypass, exception, approval quality và hậu quả thực tế.
-- [ ] Có quy trình ứng phó khi job/phê duyệt bị vượt phạm vi.
-- [ ] Đã sàng lọc PIA/DPIA với hoạt động có rủi ro cao.
-- [ ] Trigger review hoạt động khi thêm SDK, vendor, dataset, AI hoặc đổi retention.
+- [ ] Break-glass carries criteria, JIT, logs, and post-review.
+- [ ] Independent audits preserve proof without hoarding raw data.
+- [ ] Tests cover self-approval, two-account tricks, escalation, cross-tenant, replays, and retries.
+- [ ] SLA tracking ensures controls never obstruct legitimate user rights.
+- [ ] Metrics watch bypasses, exceptions, review quality, and real impact.
+- [ ] Response plans handle out-of-scope jobs/approvals.
+- [ ] PIA/DPIA screening covers high-risk activities.
+- [ ] Review triggers fire on new SDKs, vendors, datasets, AI, or retention changes.
 
-## 40. Các hiểu lầm phổ biến
+## 40. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “SoD nghĩa là mọi thao tác phải có hai chữ ký.” | Mức kiểm soát theo rủi ro, có self-service và policy-based automation phù hợp. |
-| “Hai tài khoản của cùng người là hai approver độc lập.” | Phải nhận diện cùng cá nhân và xung đột theo giao dịch. |
-| “Có approval trong ticket là đủ.” | Backend/job/storage phải thực thi phạm vi và quyền. |
-| “DPO luôn là người có quyền duyệt cuối mọi xử lý.” | DPO có vai trò pháp lý/độc lập cần xác định đúng; không tự gán trách nhiệm quyết định. |
-| “Người ký có trách nhiệm pháp lý thay controller.” | Role nội bộ không thay vai trò/trách nhiệm theo luật áp dụng. |
-| “Approver phải xem toàn bộ dữ liệu thô.” | Cần thông tin đủ đánh giá, tránh mở rộng truy cập không cần thiết. |
-| “Operator có quyền chạy là có quyền quyết định mục đích.” | Quyền thực thi phải tách khỏi quyền xác định/phê duyệt mục đích. |
-| “Một lần duyệt cho phép dùng dữ liệu cho mọi mục đích sau.” | Phải kiểm tra phạm vi, phiên bản, điều kiện và thay đổi. |
-| “Không có đủ người thì không thể áp dụng SoD.” | Dynamic SoD, kiểm soát bù trừ và tự động hóa có thể giúp. |
-| “Break-glass là mật khẩu admin vĩnh viễn.” | Khẩn cấp phải có phạm vi, thời hạn, audit và hậu kiểm. |
-| “Hai người cùng nhóm ký là luôn độc lập.” | Xem xung đột lợi ích, quyền quyết định và kiểm tra thực chất. |
-| “Review không cần đọc, chỉ cần nhấn Approve.” | Phải có tiêu chí/bằng chứng và quyền yêu cầu sửa hoặc từ chối. |
-| “DPA đã ký thì vendor tự chịu mọi trách nhiệm.” | Cần vai trò thực tế, kỹ thuật, hợp đồng và phối hợp quyền. |
-| “Xóa theo retention cần người ký từng dòng.” | Policy có thể được phê duyệt rồi tự động thực thi và giám sát ngoại lệ. |
-| “Người dùng tự tải dữ liệu của mình luôn cần phê duyệt thủ công.” | Self-service giới hạn với xác thực và phân quyền đúng có thể phù hợp. |
-| “Có hai chữ ký thì không thể gửi nhầm người.” | Cần subject/recipient binding, kiểm soát download và kiểm thử. |
-| “Dữ liệu càng nhiều người review càng an toàn.” | Mở rộng người xem có thể tăng rủi ro; reviewer cần least privilege. |
-| “Audit càng chứa nhiều dữ liệu cá nhân càng tốt.” | Audit nên đủ bằng chứng nhưng giảm nội dung nhạy cảm và có retention. |
-| “Chỉ cần phân quyền trên frontend.” | Backend, adapter, queue, storage và service account phải kiểm tra. |
-| “Phê duyệt có thể biến hoạt động trái luật thành hợp lệ.” | Không. Luật và điều kiện xử lý không thể được bỏ qua bằng quy trình nội bộ. |
+| “SoD means every action needs two signatures.” | Controls scale by risk; self-service and policy automation fit appropriately. |
+| “Two accounts for one person equal two approvers.” | Link accounts to real humans and block transaction conflicts. |
+| “Ticket approval is enough.” | Backends/jobs/storage must enforce scope and permissions. |
+| “DPO always holds final sign-off on all processing.” | DPO carries specific legal/independent duties; do not assign operational decision liability. |
+| “Approvers take statutory liability from the controller.” | Internal roles never replace statutory roles/duties under applicable law. |
+| “Approvers must view all raw data.” | Supply sufficient evaluation info without expanding access needlessly. |
+| “Operators with run rights can pick purposes.” | Execution rights must stay separate from defining/approving purposes. |
+| “One approval allows all future purposes.” | Must check scope, version, conditions, and changes. |
+| “Too few staff means SoD is impossible.” | Dynamic SoD, compensating controls, and automation help. |
+| “Break-glass is a permanent admin password.” | Emergencies need scope, expiry, audits, and post-review. |
+| “Two peers on one team are always independent.” | Inspect conflicts, decision power, and substantive checks. |
+| “Reviewers just click Approve without reading.” | Require criteria/evidence and authority to reject or demand fixes. |
+| “Signed DPA means the vendor owns everything.” | Verify actual roles, tech controls, contracts, and rights coordination. |
+| “Retention deletion needs human sign-off per row.” | Approve policy once, automate execution, monitor exceptions. |
+| “Users downloading own data always need manual approval.” | Scoped, authenticated self-service fits appropriately. |
+| “Two signatures prevent mis-delivery.” | Require subject/recipient binding, download checks, and tests. |
+| “More reviewers make data safer.” | Expanding viewers raises exposure; apply least privilege. |
+| “Audits should store maximum personal data.” | Keep sufficient evidence while minimizing sensitive content and setting retention. |
+| “Frontend permission checks suffice.” | Backends, adapters, queues, storage, and service accounts must enforce. |
+| “Approval makes an unlawful activity legal.” | Never. Law and processing conditions cannot be waived internally. |
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-**Câu 1.** Một kỹ sư vừa đề nghị xóa dữ liệu vừa tự approve và tự chạy script. Thiếu kiểm soát nào?
+**Q1.** An engineer proposes deletion, self-approves, and runs the script. What control is missing?
 
-**Gợi ý:** Phải đánh giá xung đột SoD giữa đề nghị, phê duyệt và thực thi theo mức rủi ro; cần scope, approver độc lập và kiểm chứng.
+**Hint:** Assess SoD conflicts across request, approval, and execution by risk; need scope, independent approver, and verification.
 
-**Câu 2.** Vì sao hai tài khoản của cùng một nhân viên không đủ làm maker–checker?
+**Q2.** Why do two accounts belonging to one employee fail maker–checker?
 
-**Gợi ý:** Không có hai cá nhân độc lập; một người vẫn có thể tự hợp thức hóa quyết định.
+**Hint:** Lack of two independent individuals; one human still self-legitimizes decisions.
 
-**Câu 3.** Một người dùng tự tải dữ liệu hồ sơ của chính mình. Có luôn cần nhân viên phê duyệt không?
+**Q3.** A user downloads their own profile. Must staff always approve?
 
-**Gợi ý:** Không. Self-service đúng xác thực/authorization và phạm vi có thể đáp ứng rủi ro mà không tạo rào cản quyền.
+**Hint:** No. Properly authenticated/authorized scoped self-service fits risk without obstructing rights.
 
-**Câu 4.** Một DPO được gán quyền quyết định mục đích cho toàn bộ hệ thống rồi giám sát chính quyết định đó. Vấn đề gì?
+**Q4.** A DPO is assigned to decide all system purposes and monitor those same decisions. What is wrong?
 
-**Gợi ý:** Cần xem vai trò pháp lý, tính độc lập và xung đột lợi ích; DPO không mặc định là người quyết định mọi mục đích.
+**Hint:** Evaluate legal role, independence, and conflicts of interest; the DPO is not default decider of all purposes.
 
-**Câu 5.** Approved ticket ghi subject A, nhưng job chạy với subject B do tham số API bị đổi. Có đủ SoD không?
+**Q5.** Approved ticket names Subject A, yet the job runs Subject B via an altered API parameter. Is SoD intact?
 
-**Gợi ý:** Không. Thiếu ràng buộc backend giữa case/version/subject/scope và việc thực thi thực tế.
+**Hint:** No. Missing backend binding across case/version/subject/scope and live execution.
 
-**Câu 6.** Một nhà cung cấp được ký DPA nhưng nhân viên hỗ trợ của họ có thể tự export mọi hồ sơ. Cần làm gì?
+**Q6.** A vendor signed a DPA yet its support staff can export all records freely. What is needed?
 
-**Gợi ý:** Kiểm tra quyền, workflow, recipient, audit và điều khoản hỗ trợ quyền; DPA không thay kiểm soát thực tế.
+**Hint:** Check permissions, workflows, recipients, audits, and rights-support clauses; DPAs never replace live controls.
 
-**Câu 7.** Tại sao duyệt một chính sách retention rồi cho job tự xóa theo lịch có thể hợp lý hơn duyệt từng bản ghi?
+**Q7.** Why is approving a retention policy once for automated scheduled deletion often better than per-row approvals?
 
-**Gợi ý:** Tách việc quyết định policy và thực thi, cùng giám sát kết quả; giảm thủ tục không có giá trị.
+**Hint:** Separates policy decisions from execution alongside outcome monitoring; cuts empty bureaucracy.
 
-**Câu 8.** Người vận hành phải khóa link công khai ngay khi thấy rò rỉ. Có phải chờ đủ hai approver không?
+**Q8.** An operator must lock a public link immediately upon leak detection. Must they wait for two approvers?
 
-**Gợi ý:** Không nhất thiết. Containment theo quy trình khẩn cấp có thể thực hiện ngay, audit và hậu kiểm; đừng trì hoãn giảm tổn hại.
+**Hint:** Not necessarily. Pre-defined emergency containment executes immediately with audits and post-review; never delay cutting harm.
 
-**Câu 9.** Nếu người phê duyệt có quyền sửa/xóa log của hoạt động mình duyệt, rủi ro nào còn?
+**Q9.** If an approver can edit/delete logs of actions they approved, what risk persists?
 
-**Gợi ý:** Dấu vết có thể bị che giấu; cần phân quyền và cơ chế audit độc lập.
+**Hint:** Trails can be concealed; require separated permissions and independent audits.
 
-**Câu 10.** Người đề nghị chia sẻ dữ liệu đổi bên nhận sau khi được duyệt. Phải xử lý thế nào?
+**Q10.** A data-sharing requester swaps the recipient after approval. How to handle?
 
-**Gợi ý:** Đây là thay đổi trọng yếu; cần xác minh lại người nhận và phê duyệt/đánh giá lại theo rủi ro.
+**Hint:** Material change; re-verify recipient and re-approve/re-assess per risk.
 
-**Câu 11.** Một nhóm có hai người, cả hai đều phụ trách product và engineering. Có thể thiết kế SoD ra sao?
+**Q11.** A two-person team shares both product and engineering. How can SoD work?
 
-**Gợi ý:** Dynamic SoD theo transaction, automated gates, JIT, audit độc lập và review bù trừ; không cho self-approval khi bị cấm.
+**Hint:** Transaction-level dynamic SoD, automated gates, JIT, independent audits, and compensating reviews; block banned self-approvals.
 
-**Câu 12.** Vì sao một reviewer không cần toàn bộ nội dung bệnh án để duyệt phạm vi export trong nhiều trường hợp?
+**Q12.** Why can a reviewer often approve export scope without reading full medical files?
 
-**Gợi ý:** Có thể kiểm tra metadata, subject, mục đích, nhóm dữ liệu, quyền và manifest; hạn chế dữ liệu gốc theo need to know.
+**Hint:** Check metadata, subject, purpose, data categories, permissions, and manifests; restrict raw records per need-to-know.
 
-**Câu 13.** Phê duyệt schema event v3 có áp dụng tự động cho event v4 thêm số điện thoại không?
+**Q13.** Does approving event schema v3 automatically cover v4 adding phone numbers?
 
-**Gợi ý:** Không. Phê duyệt gắn với phạm vi/phiên bản; thêm field phải qua đánh giá thay đổi phù hợp.
+**Hint:** No. Approvals bind to scope/version; adding fields requires matching change review.
 
-**Câu 14.** Một AI assistant được phép gợi ý bài nay được dùng để loại học bổng. Phải xem gì?
+**Q14.** An AI assistant approved for lesson suggestions is reused to screen out scholarships. What must be checked?
 
-**Gợi ý:** Mục đích mới, tác động cao, căn cứ/điều kiện, fairness, quyền, bên nhận, đánh giá rủi ro và thẩm quyền phê duyệt.
+**Hint:** New purpose, high impact, basis/conditions, fairness, rights, recipients, risk assessment, and approval authority.
 
-## 42. Bài tập tình huống: thiết kế SoD cho nền tảng học tập đa tổ chức
+## 42. Case Exercise: Designing SoD for a Multi-Organization Learning Platform
 
-**Bối cảnh:** Nền tảng giả định **EduControl** phục vụ nhiều trường học và doanh nghiệp, có tài khoản, tiến độ, lịch sử hỗ trợ, dữ liệu nhạy cảm phục vụ khả năng tiếp cận, analytics, nhà cung cấp email, AI gợi ý và kho backup. Hiện tại:
+**Context:** Hypothetical platform **EduControl** serves schools and enterprises with accounts, progress, support history, accessibility-related sensitive data, analytics, email vendor, recommendation AI, and backups. Currently:
 
-- Product manager có thể tự duyệt mục đích mới và yêu cầu kỹ sư bật SDK.
-- Một kỹ sư có quyền đọc database, xuất dữ liệu, cấp IAM role và xóa audit.
-- Support có thể sửa recipient email sau khi privacy team đã approve DSAR.
-- Tác vụ xóa theo retention không có chủ sở hữu policy hoặc log kết quả.
-- Quyền break-glass của operator không hết hạn.
-- Vendor trả file theo email người yêu cầu mà không xác minh tenant.
-- DPO được yêu cầu ký mọi release và chịu mọi trách nhiệm nếu phát sinh sự cố.
-- Hệ thống xét học bổng muốn dùng nhãn AI vốn tạo cho mục đích hỗ trợ học tập.
-- Người học yêu cầu truy cập dữ liệu của mình thường phải đợi ba cấp duyệt thủ công ngay cả với trường thông thường.
+- Product managers self-approve new purposes and tell engineers to enable SDKs.
+- One engineer holds DB read, data export, IAM role-grant, and audit-delete privileges.
+- Support can edit recipient emails after privacy approves DSARs.
+- Retention deletion jobs lack policy owners or outcome logs.
+- Operator break-glass rights never expire.
+- Vendors send files to requester emails without verifying tenants.
+- The DPO must sign every release and bear full liability for incidents.
+- Scholarship systems want to consume AI labels built for learning support.
+- Learners requesting routine own data wait through three manual approvals.
 
-### Yêu cầu bài làm
+### Assignment Tasks
 
-1. **Liệt kê xung đột SoD** trong các vai trò hiện tại, phân biệt static và dynamic.
-2. **Xác định hậu quả đối với cá nhân** của mỗi lỗ hổng, không chỉ gọi là “thiếu kiểm soát”.
-3. **Viết RACI** cho ít nhất sáu luồng: SDK, export DSAR, xóa, cấp quyền, vendor sharing và AI.
-4. **Xây ma trận xung đột** đề nghị–duyệt, duyệt–thực thi, thực thi–audit và thay chính sách–kiểm tra.
-5. **Thiết kế approval tiers** theo tác động, dữ liệu nhạy cảm, quy mô, bên nhận và khả năng đảo ngược.
-6. **Phân vai DPO/privacy/legal** đúng chức năng tư vấn/giám sát và thẩm quyền người quyết định theo luật áp dụng.
-7. **Thiết kế workflow DSAR** bảo vệ subject, tenant, redaction, recipient và kênh nhận, giữ self-service cho việc ít rủi ro.
-8. **Thiết kế workflow xóa** kết hợp policy retention đã duyệt, quyền chạy giới hạn, legal hold và xác minh sau chạy.
-9. **Thiết kế break-glass** với điều kiện, JIT, audit độc lập, hậu kiểm và chống lạm dụng.
-10. **Thiết kế job/CI gates** không cho operator sửa scope, tắt audit hoặc đưa SDK field mới ngoài contract.
-11. **Quản lý vendor**: xác thực người yêu cầu từ controller, đối chiếu tenant, kênh giao và bằng chứng hỗ trợ.
-12. **Thiết kế kiểm tra fairness/PIA** cho việc dùng AI từ hỗ trợ sang học bổng và xác định ai phê duyệt quyết định.
-13. **Đặt quyền và retention** cho audit, ticket, export tạm, link, token và backup.
-14. **Viết ít nhất mười lăm test cases** bao gồm self-approval, cùng người hai account, replay approval, cross-tenant, recipient tampering, job retry và break-glass expiry.
-15. **Đề xuất KPI** đo cả bảo mật/kiểm soát lẫn khả năng người học thực hiện quyền kịp thời.
-16. **Lập kế hoạch ứng phó** khi phát hiện một gói export đã gửi sai và chính executor có quyền xóa log.
+1. **List SoD conflicts** in current roles, separating static and dynamic.
+2. **Identify harm to individuals** for each flaw, rather than merely writing “missing control.”
+3. **Draft RACI** for at least six flows: SDKs, DSAR exports, deletion, access grants, vendor sharing, and AI.
+4. **Build conflict matrix** covering request–approve, approve–execute, execute–audit, and policy-edit–check.
+5. **Design approval tiers** by impact, sensitivity, scale, recipients, and reversibility.
+6. **Position DPO/privacy/legal** cleanly in advisory/oversight versus authorized decision-makers under applicable law.
+7. **Design DSAR workflow** protecting subject, tenant, redaction, recipient, and channel while keeping low-risk self-service.
+8. **Design deletion workflow** uniting approved retention policy, bounded job privileges, legal holds, and post-verification.
+9. **Design break-glass** with criteria, JIT, independent audit, post-review, and anti-abuse controls.
+10. **Design job/CI gates** stopping operators from altering scope, disabling audits, or shipping out-of-contract SDK fields.
+11. **Govern vendors**: authenticate controller requests, verify tenants, delivery channels, and support evidence.
+12. **Design fairness/PIA checks** for shifting AI from support to scholarships and name decision approvers.
+13. **Set access and retention** for audits, tickets, temp exports, links, tokens, and backups.
+14. **Write at least fifteen test cases** covering self-approval, same-person dual accounts, replayed approvals, cross-tenant, recipient tampering, job retries, and break-glass expiry.
+15. **Propose KPIs** measuring both security/controls and timely user rights execution.
+16. **Draft response plan** when an export went out wrong and the executor holds log-delete access.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bản thiết kế phải chứng minh **người đề nghị không thể tự hợp thức hóa giao dịch bị cấm, approver có đúng thẩm quyền, executor chỉ xử lý scope đã duyệt, người nhận được kiểm soát và bằng chứng không bị người thực thi tự xóa**. Đồng thời người dùng vẫn thực hiện được quyền thông thường mà không bị thủ tục không cần thiết cản trở. Bài làm tốt sẽ chọn **không chia sẻ dữ liệu cá nhân** khi mục đích có thể đạt bằng dữ liệu tổng hợp, thay vì chỉ tăng số chữ ký.
+The design must prove **proposers cannot self-legitimize barred transactions, approvers hold proper authority, executors process strictly approved scope, recipients are verified, and executors cannot erase evidence**. Simultaneously, regular users exercise routine rights unhindered by needless red tape. Strong answers choose **zero personal data sharing** whenever aggregates meet goals, rather than piling on signatures.
 
-## 43. Ghi nhớ
+## 43. Takeaways
 
-**Tách nhiệm vụ khi phê duyệt và thực thi** là cách phân phối quyền quyết định, quyền hành động và trách nhiệm kiểm chứng sao cho một cá nhân hoặc một tài khoản không thể tự ý kiểm soát toàn bộ một thao tác dữ liệu nhạy cảm mà không có cơ chế bảo vệ phù hợp. Nó không có nghĩa mọi lần xử lý dữ liệu đều phải chờ hai chữ ký. **SoD tốt là kiểm soát đúng mối xung đột, đúng rủi ro và đúng điểm kỹ thuật thực thi**.
+**Separation of Duties in Approval and Execution** allocates decision rights, execution permissions, and verification duties so no single individual or account controls a sensitive data operation unchecked. It never implies waiting on two signatures for every trivial event. **Good SoD targets real conflicts, proportional risk, and technical enforcement points**.
 
-Trong Privacy by Design, cần kết hợp **ma trận xung đột, RACI, maker–checker, least privilege, JIT, phê duyệt gắn với phạm vi và phiên bản, backend authorization, kiểm tra độc lập, audit chống chỉnh sửa, retention và quy trình khẩn cấp có giám sát**. Mỗi bước phải bảo đảm các mục tiêu của quyền riêng tư: **dữ liệu tối thiểu, đúng mục đích, đúng bên nhận, đúng thời hạn, quyền của cá nhân được thực hiện và rủi ro được đánh giá**. Một hệ thống có thể giải trình không chỉ chứng minh “ai đã ký”, mà còn chứng minh **đã phê duyệt điều gì, ai thực thi, thực thi chính xác điều gì và ai độc lập kiểm tra kết quả**.
+Under Privacy by Design, combine **conflict matrices, RACI, maker–checker, least privilege, JIT, scope- and version-bound approvals, backend authorization, independent verification, tamper-evident audits, retention, and monitored emergency procedures**. Every step safeguards privacy goals: **minimal data, right purpose, right recipients, right duration, executable individual rights, and assessed risks**. An accountable system proves not just “who signed,” but **what was approved, who executed, exactly what ran, and who verified the outcome independently**.

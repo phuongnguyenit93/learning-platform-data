@@ -1,654 +1,654 @@
 # Network device admin
 
-## 1. Quản trị thiết bị mạng là một miền đặc quyền
+## 1. Network device administration is a privilege domain
 
-Network device admin là khả năng quản lý cấu hình, danh tính, trạng thái và chức năng của thiết bị hoặc hệ thống điều khiển mạng. Đối tượng có thể là router, switch, firewall, thiết bị cân bằng tải, wireless controller, thiết bị VPN hoặc controller quản lý nhiều thiết bị.
+Network device admin is the ability to manage the configuration, identity, state, and functionality of a network device or control system. The target can be a router, switch, firewall, load balancer, wireless controller, VPN appliance, or a controller managing multiple devices.
 
-Đặc quyền này có thể ảnh hưởng lớn hơn một tài nguyên đơn lẻ:
+This privilege can affect more than a single resource:
 
-- Đổi đường đi của lưu lượng.
-- Mở hoặc chặn kết nối giữa các vùng.
-- Thay cơ chế xác thực quản trị.
-- Tiếp cận cấu hình chứa credential hoặc khóa.
-- Tắt hoặc làm thiếu bằng chứng.
-- Gây gián đoạn khả năng quản trị từ xa.
-- Tạo đường truy cập tồn tại sau khi phiên ban đầu kết thúc.
+- Change traffic paths.
+- Open or block connectivity between zones.
+- Change administrative authentication mechanisms.
+- Access configurations containing credentials or keys.
+- Disable or degrade evidence collection.
+- Disrupt remote management capabilities.
+- Create access paths that persist after the initial session ends.
 
-Trong PAM, cần kiểm soát cả ai được kết nối và họ làm được gì sau khi vào thiết bị. Quyền truy cập một bastion hoặc VPN không tự chứng minh quyền trên thiết bị đã tối thiểu.
+In PAM, it is necessary to control both who is allowed to connect and what they can do after entering the device. Access to a bastion or VPN does not by itself prove that privileges on the device are least privilege.
 
-Ví dụ, kỹ sư chỉ cần kiểm tra trạng thái một đường uplink nhưng nhận cùng tài khoản quản trị với người được đổi chính sách firewall. Hai nhu cầu khác nhau đang bị gộp vào một phạm vi quyền quá rộng.
+For example, an engineer only needs to check the status of an uplink but receives the same administrative account as someone authorized to modify firewall policies. Two different needs are being merged into an overly broad permission scope.
 
-Sau bài học, bạn có thể kiểm kê đường quản trị, tách role theo tác vụ, thiết kế AAA và JIT phù hợp, quản lý credential và tạo bằng chứng về thay đổi lẫn kết thúc quyền.
+After this lesson, you will be able to inventory management paths, separate roles by task, design appropriate AAA and JIT, manage credentials, and produce evidence of both changes and privilege termination.
 
-## 2. Phân biệt management plane, control plane và data plane
+## 2. Distinguishing the management plane, control plane, and data plane
 
-Một cách phân tích hữu ích là tách:
+A useful way to analyze this is to separate:
 
-| Miền | Vai trò | Ví dụ tác động của quản trị |
+| Plane | Role | Examples of administrative impact |
 |---|---|---|
-| Management plane | Tiếp nhận và xử lý hoạt động quản trị | Đăng nhập, API quản lý, thay cấu hình |
-| Control plane | Xây dựng trạng thái điều khiển mạng | Quan hệ định tuyến, thông tin chọn đường |
-| Data plane | Xử lý và chuyển tiếp lưu lượng | Chuyển gói, thực thi tập quy tắc chuyển tiếp |
+| Management plane | Receives and processes administrative activity | Login, management APIs, configuration changes |
+| Control plane | Builds network control state | Routing adjacencies, path selection information |
+| Data plane | Processes and forwards traffic | Packet forwarding, enforcing forwarding rule sets |
 
-Ranh giới kỹ thuật phụ thuộc kiến trúc thiết bị. Một thao tác management plane có thể làm control plane thay đổi rồi tác động rộng tới data plane.
+Technical boundaries depend on device architecture. A management plane operation can cause the control plane to change and then broadly impact the data plane.
 
-Vì vậy, một tác vụ quản trị cần được đánh giá theo hậu quả, không chỉ tên lệnh.
+Therefore, an administrative task must be evaluated by its consequences, not just the command name.
 
-Ví dụ:
+For example:
 
-- Đọc trạng thái interface là nhu cầu quan sát.
-- Tắt interface có thể cắt dịch vụ hoặc chính đường quản trị.
-- Sửa cấu hình định tuyến có thể đổi đường của nhiều hệ thống.
-- Sửa AAA có thể thay ai được quản trị thiết bị.
-- Sửa audit có thể giảm khả năng phát hiện và điều tra.
+- Reading interface status is an observation need.
+- Shutting down an interface can cut off services or the management path itself.
+- Modifying routing configuration can alter paths across multiple systems.
+- Modifying AAA can change who is allowed to administer the device.
+- Modifying audit settings can reduce detection and investigation capabilities.
 
-Không xem “network admin” là một quyền đồng nhất. Hãy mô tả các năng lực cụ thể mà tổ chức đang ủy quyền.
+Do not treat "network admin" as a uniform privilege. Describe the specific capabilities the organization is delegating.
 
-## 3. Kiểm kê cả thiết bị và đường quản trị
+## 3. Inventorying both devices and management paths
 
-Inventory nên bao phủ thiết bị vật lý, thiết bị ảo và các hệ thống điều khiển chúng.
+The inventory should cover physical devices, virtual devices, and the systems that control them.
 
-### Hồ sơ một tài nguyên
+### Profile of a resource
 
-- Định danh tài nguyên ổn định.
-- Vai trò mạng và mức ảnh hưởng.
-- Đơn vị sở hữu cùng người chịu trách nhiệm.
-- Môi trường, site và vùng quản trị.
-- Hệ điều hành, phiên bản và khả năng phân quyền liên quan.
-- Endpoint quản trị được duyệt.
-- Nguồn danh tính và AAA.
-- Role đang dùng.
-- Credential cục bộ và tài khoản khẩn cấp.
-- Kênh console hoặc out-of-band.
-- Controller, automation hoặc API có thể sửa cấu hình.
-- Nguồn audit và backup cấu hình.
-- Phương án khôi phục khi mất truy cập.
+- Stable resource identifier.
+- Network role and impact level.
+- Owning team and accountable person.
+- Environment, site, and administrative domain.
+- Operating system, version, and relevant authorization capabilities.
+- Approved management endpoints.
+- Identity source and AAA.
+- Roles in use.
+- Local credentials and emergency accounts.
+- Console or out-of-band channels.
+- Controllers, automation, or APIs that can modify configuration.
+- Audit sources and configuration backups.
+- Recovery plan when access is lost.
 
-### Những đường thường bị bỏ sót
+### Commonly overlooked paths
 
-| Đường | Câu hỏi cần trả lời |
+| Path | Question to answer |
 |---|---|
-| SSH hoặc console dòng lệnh | Ai đăng nhập, được vào ngữ cảnh quyền nào? |
-| Giao diện web | Có dùng cùng nguồn danh tính và policy với CLI không? |
-| API quản trị | Token hoặc certificate nào, scope nào? |
-| NETCONF hoặc RESTCONF | Ai được thao tác operation và dữ liệu cấu hình nào? |
-| Giao thức giám sát có quyền ghi | Danh tính giám sát có làm thay đổi thiết bị không? |
-| Serial console hoặc console server | Ai quản lý console server và tài khoản thiết bị? |
-| Controller tập trung | Quyền trên controller ảnh hưởng bao nhiêu thiết bị? |
-| Automation và backup | Credential nào được lưu, lấy và sử dụng? |
-| Cổng quản trị nền tảng cloud | Có thể thay thiết bị ảo hoặc đường mạng ngoài luồng thiết bị không? |
+| SSH or command-line console | Who logs in, and which privilege context do they enter? |
+| Web interface | Does it use the same identity source and policy as CLI? |
+| Management API | Which token or certificate, and what scope? |
+| NETCONF or RESTCONF | Who is allowed to operate on which operations and configuration data? |
+| Monitoring protocols with write access | Can the monitoring identity modify the device? |
+| Serial console or console server | Who manages the console server and device accounts? |
+| Centralized controller | How many devices are affected by permissions on the controller? |
+| Automation and backup | Which credentials are stored, retrieved, and used? |
+| Cloud platform management portal | Can virtual appliances or network paths be changed outside the device channel? |
 
-Một thiết bị không còn được dùng để đăng nhập tương tác vẫn có thể giữ credential trong công cụ tự động.
+A device no longer used for interactive login may still retain credentials in automation tools.
 
-Khi thay kiến trúc truy cập, phải đối soát các đường song song. Chỉ bảo vệ một kênh SSH chưa đủ để tuyên bố mọi quản trị đều đi qua PAM.
+When changing access architecture, parallel paths must be reconciled. Protecting only one SSH channel is not enough to claim that all administration goes through PAM.
 
-## 4. Phân loại tác vụ trước khi cấp role
+## 4. Classifying tasks before assigning roles
 
-Bắt đầu từ nhu cầu:
+Start from the requirement:
 
-> Cần kiểm tra lỗi interface uplink của thiết bị Edge-A và thu bộ trạng thái được duyệt cho yêu cầu INCIDENT-EX-017.
+> Need to inspect an uplink interface error on device Edge-A and collect an approved status bundle for request INCIDENT-EX-017.
 
-Nhu cầu này khác:
+This requirement differs from:
 
-> Cần sửa tập chính sách truy cập cho dịch vụ Orders trong cửa sổ CHANGE-EX-042.
+> Need to modify the access policy set for the Orders service within window CHANGE-EX-042.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Nhóm vai trò | Năng lực có thể cấp | Năng lực không được mặc định đi kèm |
+| Role group | Capabilities that may be granted | Capabilities not included by default |
 |---|---|---|
-| Quan sát vận hành | Xem trạng thái và chỉ số cần thiết | Đọc mọi secret hoặc thay cấu hình |
-| Vận hành giới hạn | Tác vụ phục hồi đã định nghĩa trong scope | Sửa AAA, tạo admin hoặc đổi audit |
-| Quản lý cấu hình | Áp dụng thay đổi đã duyệt | Tự phê duyệt hoặc tự mở rộng role |
-| Quản trị truy cập | Quản lý danh tính và role theo quy trình | Tùy ý thay định tuyến hoặc chính sách nghiệp vụ |
-| Kiểm toán | Đọc bằng chứng và cấu hình phù hợp | Xóa log hoặc sửa policy |
-| Khẩn cấp | Quyền cần cho một sự cố cụ thể | Sử dụng thường ngày hoặc giữ vô thời hạn |
+| Operational observer | View required status and metrics | Read all secrets or modify configuration |
+| Restricted operator | Defined recovery tasks within scope | Modify AAA, create admins, or alter audit |
+| Configuration manager | Apply approved changes | Self-approve or expand own role |
+| Access administrator | Manage identities and roles per workflow | Arbitrarily change routing or business policies |
+| Auditor | Read evidence and appropriate configuration | Delete logs or modify policies |
+| Emergency | Privileges needed for a specific incident | Everyday use or indefinite retention |
 
-Đây không phải tên role chuẩn của một hãng. Mỗi ô cần ánh xạ thành cấu hình cụ thể trên nền tảng thật.
+These are not standard vendor role names. Each cell must be mapped to concrete configuration on the real platform.
 
-### Đừng đánh đồng “xem” với không nhạy cảm
+### Do not equate "view" with non-sensitive
 
-Cấu hình hiển thị có thể chứa địa chỉ nội bộ, topology, thông tin xác thực hoặc dữ liệu giúp hiểu ranh giới bảo mật.
+Displayed configuration may contain internal addresses, topology, authentication information, or data that reveals security boundaries.
 
-Một role chỉ đọc vẫn cần scope và kiểm soát dữ liệu đầu ra. Không cấp quyền xem toàn bộ cấu hình chỉ vì người dùng không được ghi.
+A read-only role still requires scoping and output data control. Do not grant permission to view the entire configuration merely because the user cannot write.
 
-### Đừng để tên chức danh thay thế nhu cầu
+### Do not let job titles replace requirements
 
-Một trưởng nhóm không tự cần quyền sửa mọi thiết bị. Một công cụ backup không tự cần quyền tạo tài khoản quản trị.
+A team lead does not automatically need permission to modify every device. A backup tool does not automatically need permission to create administrative accounts.
 
-Cấp theo tác vụ, tài nguyên, môi trường và thời gian giúp tổ chức giải thích được vì sao mỗi đặc quyền tồn tại.
+Granting by task, resource, environment, and time allows the organization to explain why each privilege exists.
 
-## 5. AAA: xác thực, phân quyền và accounting là ba việc riêng
+## 5. AAA: authentication, authorization, and accounting are three separate functions
 
-AAA gồm:
+AAA consists of:
 
-1. Authentication: xác minh chủ thể.
-2. Authorization: quyết định hành động hoặc phạm vi được phép.
-3. Accounting: ghi nhận hoạt động để đối soát.
+1. Authentication: verifying the subject.
+2. Authorization: deciding which actions or scope are permitted.
+3. Accounting: recording activity for reconciliation.
 
-TACACS+ được thiết kế tách ba chức năng này; một triển khai không nhất thiết đã sử dụng đầy đủ cả ba. Vì vậy, đăng nhập thành công qua một máy chủ AAA không chứng minh đã có kiểm soát từng lệnh và accounting đầy đủ. [RFC 8907: TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
+TACACS+ is designed to separate these three functions; a deployment does not necessarily use all three in full. Therefore, a successful login through an AAA server does not prove per-command control and full accounting are in place. [RFC 8907: TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
 
-### Kiểm tra từng giai đoạn
+### Checking each stage
 
-| Giai đoạn | Bằng chứng cần có |
+| Stage | Evidence required |
 |---|---|
-| Xác thực | Đúng danh tính, nguồn và trạng thái tài khoản |
-| Nhận role | Đúng nhóm hoặc role ánh xạ tới thiết bị |
-| Vào ngữ cảnh quyền | Không tự được cấp cấp độ mạnh ngoài nhu cầu |
-| Thực hiện tác vụ | Lệnh hoặc operation chịu policy đã cấu hình |
-| Ghi nhận | Có sự kiện với thời gian, chủ thể, đích và kết quả phù hợp |
-| Kết thúc | Phiên và đường cấp quyền tiếp theo được xử lý |
+| Authentication | Correct identity, source, and account state |
+| Role assignment | Correct group or role mapped to the device |
+| Entering privilege context | Not automatically granted a stronger level beyond the requirement |
+| Task execution | Command or operation subject to the configured policy |
+| Recording | Events present with appropriate timestamp, subject, target, and result |
+| Termination | Session and subsequent privilege-granting paths handled |
 
-Cần phân biệt tài khoản con người, tài khoản dịch vụ và danh tính của chính thiết bị khi nó gọi AAA.
+Human accounts, service accounts, and the identity of the device itself when calling AAA must be distinguished.
 
-Một thiết bị có thể hỗ trợ AAA theo những cách khác nhau ở CLI, web và API. Cần kiểm chứng từng kênh, không suy từ một lần thử đăng nhập SSH sang toàn bộ chức năng quản trị.
+A device may support AAA differently across CLI, web, and API. Each channel must be verified rather than extrapolating from a single SSH login test to all administrative functions.
 
-### Mapping từ nhóm sang quyền cũng là đặc quyền
+### Group-to-privilege mapping is also a privilege
 
-Ai sửa được nhóm người dùng, profile AAA hoặc role mapping có thể làm nhiều người nhận thêm quyền.
+Anyone who can modify user groups, AAA profiles, or role mappings can cause many people to receive additional privileges.
 
-Quản lý thay đổi cần xem cả:
+Change management must review all of the following:
 
-- Thành viên nhóm.
-- Nội dung role.
-- Điều kiện kích hoạt.
-- Thiết bị hoặc nhóm thiết bị áp dụng.
-- Phạm vi accounting.
-- Quy tắc fallback.
+- Group membership.
+- Role contents.
+- Activation conditions.
+- Applicable devices or device groups.
+- Accounting scope.
+- Fallback rules.
 
-Chỉ rà soát danh sách tài khoản trên thiết bị có thể bỏ sót nguồn quyền tập trung.
+Reviewing only the account list on the device can miss centralized sources of privilege.
 
-## 6. Bảo vệ luồng từ thiết bị tới AAA
+## 6. Protecting the path from device to AAA
 
-Kết nối SSH từ người dùng tới thiết bị và kết nối từ thiết bị tới máy chủ AAA là hai chặng khác nhau.
+The SSH connection from user to device and the connection from device to AAA server are two different legs.
 
-TACACS+ gốc sử dụng cơ chế che giấu nội dung không tương đương bảo vệ mật mã hiện đại; RFC 8907 yêu cầu môi trường triển khai bảo vệ đường truyền. Không dựa riêng vào shared secret để kết luận toàn bộ kênh AAA an toàn. [RFC 8907: Security Considerations](https://www.rfc-editor.org/rfc/rfc8907.html#section-10).
+Classic TACACS+ uses a content obfuscation mechanism that is not equivalent to modern cryptographic protection; RFC 8907 requires the deployment environment to protect the transport path. Do not rely solely on a shared secret to conclude that the entire AAA channel is secure. [RFC 8907: Security Considerations](https://www.rfc-editor.org/rfc/rfc8907.html#section-10).
 
-RFC 9887 bổ sung TACACS+ qua TLS 1.3. Khả năng dùng phụ thuộc hỗ trợ và cấu hình của client thiết bị cùng server; không mặc định mọi triển khai TACACS+ đã dùng TLS. [RFC 9887: TACACS+ over TLS 1.3](https://www.rfc-editor.org/rfc/rfc9887.html).
+RFC 9887 adds TACACS+ over TLS 1.3. Usability depends on support and configuration of both the device client and the server; do not assume every TACACS+ deployment already uses TLS. [RFC 9887: TACACS+ over TLS 1.3](https://www.rfc-editor.org/rfc/rfc9887.html).
 
-### Các điểm cần quản lý
+### Points that must be managed
 
-- Nguồn thiết bị nào được gọi AAA.
-- Đích AAA nào được thiết bị tin cậy.
-- Đường mạng và cơ chế bảo vệ phù hợp.
-- Credential hoặc khóa thiết bị dùng để xác thực với AAA.
-- Certificate và trust nếu cơ chế sử dụng.
-- Chính sách rotation.
-- Đồng bộ thời gian và khả năng đối soát.
-- Độ sẵn sàng cùng hành vi khi lỗi.
+- Which device sources are allowed to call AAA.
+- Which AAA targets are trusted by the device.
+- Appropriate network path and protection mechanisms.
+- Device credentials or keys used to authenticate to AAA.
+- Certificates and trust if used by the mechanism.
+- Rotation policy.
+- Time synchronization and reconciliation capability.
+- Availability and failure behavior.
 
-Tên giao thức không thay cho bằng chứng cấu hình. Hãy ghi rõ đang dùng chế độ nào, phiên bản nào và điểm nào thực thi bảo vệ.
+A protocol name does not replace configuration evidence. Record clearly which mode, which version, and which enforcement point provides protection.
 
-## 7. Thiết kế management network và kênh quản trị
+## 7. Designing the management network and administrative channels
 
-Một mạng hoặc vùng quản trị riêng có thể giảm số nguồn tiếp cận endpoint. Tuy nhiên, việc đặt tên VLAN là “management” không tự tạo phân quyền.
+A dedicated management network or zone can reduce the number of sources reaching endpoints. However, naming a VLAN "management" does not automatically create authorization boundaries.
 
-Cần xác định:
+It is necessary to define:
 
-- Nguồn quản trị được phép.
-- Tài nguyên và cổng quản trị được phép tới.
-- Vai trò bastion hoặc proxy.
-- Tách lưu lượng quản trị khỏi nguồn không tin cậy.
-- Đường out-of-band và những phụ thuộc còn chung.
-- Chính sách xác thực ngay trên thiết bị.
-- Cách quan sát truy cập trực tiếp và truy cập ngoài cổng chuẩn.
+- Permitted management sources.
+- Permitted target resources and management ports.
+- Role of the bastion or proxy.
+- Separation of management traffic from untrusted sources.
+- Out-of-band paths and any remaining shared dependencies.
+- Authentication policy directly on the device.
+- How direct access and access outside standard portals are observed.
 
-### SSH và xác minh thiết bị
+### SSH and device verification
 
-SSH cung cấp xác thực máy chủ và bảo vệ kênh; việc client xác minh đúng host key là một phần của thiết kế tin cậy. Không bỏ qua kiểm tra danh tính thiết bị chỉ vì kết nối đi trong mạng nội bộ. [RFC 4253: SSH Transport Layer Protocol](https://www.rfc-editor.org/rfc/rfc4253.html).
+SSH provides server authentication and channel protection; proper client verification of the host key is part of the trust design. Do not skip device identity verification simply because the connection traverses an internal network. [RFC 4253: SSH Transport Layer Protocol](https://www.rfc-editor.org/rfc/rfc4253.html).
 
-Trong vận hành:
+In operations:
 
-- Quản lý định danh thiết bị và host key.
-- Đánh giá thay đổi host key hợp lệ khi thay thiết bị hoặc rotate.
-- Điều tra mismatch thay vì chấp nhận tự động.
-- Bảo vệ cả client–proxy và proxy–thiết bị nếu có hai chặng.
-- Chọn cấu hình mật mã theo phiên bản và chính sách đang dùng.
+- Manage device identities and host keys.
+- Review legitimate host key changes during device replacement or rotation.
+- Investigate mismatches instead of accepting them automatically.
+- Protect both client-to-proxy and proxy-to-device if two hops exist.
+- Select cryptographic configurations according to the version and policy in use.
 
-Một bastion có thể ghi phiên, nhưng cần biết nó chỉ chuyển tiếp hay thực sự kiểm soát kênh. Không giả định có transcript đầy đủ của một kênh mã hóa mà nó không quan sát được nội dung.
+A bastion may record sessions, but you must know whether it only forwards traffic or actually inspects and controls the channel. Do not assume a full transcript exists for an encrypted channel whose contents it cannot observe.
 
-### Console vật lý và out-of-band
+### Physical console and out-of-band
 
-Console là đường khôi phục quan trọng nhưng có thể là đường đi vòng policy thông thường.
+The console is an important recovery path but can become a bypass around normal policies.
 
-Cần quản lý danh tính trên console server, quyền chọn cổng, quyền tại thiết bị, vị trí vật lý và bằng chứng. Một console server dùng chung tài khoản quản trị cho nhiều kỹ sư vẫn tạo vấn đề quy trách nhiệm.
+Identities on the console server, port selection permissions, permissions at the device, physical location, and evidence must all be managed. A console server sharing an administrative account across multiple engineers still creates accountability issues.
 
-Out-of-band cũng cần được kiểm thử: nếu nó dùng cùng đường mạng, nguồn điện hoặc AAA đang gặp sự cố, mức độc lập có thể không như sơ đồ.
+Out-of-band also needs testing: if it shares the same network path, power source, or AAA system that is experiencing an outage, the degree of independence may not match the diagram.
 
-## 8. Quyền theo lệnh và quyền theo operation
+## 8. Per-command privileges and per-operation privileges
 
-### CLI: ngữ cảnh quan trọng hơn chuỗi ký tự
+### CLI: context matters more than character strings
 
-Một quy tắc chỉ dựa vào tiền tố lệnh có thể không mô tả đầy đủ:
+A rule based solely on command prefixes may fail to describe:
 
-- Ngữ cảnh cấu hình hiện tại.
-- Tài nguyên hoặc interface được chọn.
-- Tham số và tập giá trị.
-- Alias hoặc dạng rút gọn.
-- Lệnh gọi script, shell hoặc hệ thống tệp.
-- Tác động gián tiếp lên credential và audit.
-- Việc áp dụng hoặc lưu thay đổi.
+- Current configuration context.
+- Selected resource or interface.
+- Parameters and value sets.
+- Aliases or abbreviated forms.
+- Commands that invoke scripts, shells, or the filesystem.
+- Indirect impact on credentials and audit.
+- Applying or saving changes.
 
-Cần kiểm thử trên đúng phiên bản thiết bị. Một rule hợp lệ cho một hệ điều hành mạng không tự dùng được cho hệ điều hành khác.
+Testing must be performed on the exact device version. A rule valid for one network operating system does not automatically apply to another.
 
-Không coi việc được vào một “privilege level” là bằng chứng đủ cho JEA. Nếu người dùng vẫn làm được mọi thao tác cấu hình, giới hạn tác vụ chưa được thực thi.
+Do not treat entering a "privilege level" as sufficient proof of JEA. If the user can still perform every configuration operation, task restriction is not being enforced.
 
-### API: kiểm soát operation và nội dung
+### API: controlling operations and content
 
-NETCONF hoặc RESTCONF có thể cho phép quản lý dữ liệu có cấu trúc. NACM định nghĩa mô hình kiểm soát quyền đối với operation và nội dung cho những giao thức này. Việc áp dụng phụ thuộc triển khai và cấu hình thực tế. [RFC 8341: Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
+NETCONF or RESTCONF can enable management of structured data. NACM defines an access control model for operations and content in these protocols. Enforcement depends on actual implementation and configuration. [RFC 8341: Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
 
-Một role API nên được đánh giá theo:
+An API role should be evaluated by:
 
-- Operation nào được gọi.
-- Đối tượng hoặc nhánh dữ liệu nào được đọc, sửa.
-- Scope thiết bị và môi trường.
-- Hành động thực thi như reboot, reset hoặc kích hoạt thay đổi.
-- Quyền sửa chính policy phân quyền.
-- Những đường API khác hoặc giao diện khác cấp quyền tương đương.
+- Which operations may be invoked.
+- Which objects or data branches may be read or modified.
+- Device and environment scope.
+- Execution actions such as reboot, reset, or activating changes.
+- Permission to modify the authorization policy itself.
+- Other API paths or interfaces granting equivalent privileges.
 
-Không chuyển một role CLI sang API bằng cách chỉ đổi tên role. Hai kênh có thể có mô hình quyền khác nhau.
+Do not port a CLI role to an API simply by renaming the role. The two channels may have different permission models.
 
-## 9. JIT cho truy cập con người
+## 9. JIT for human access
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart LR
-    A[Yêu cầu gắn với thiết bị và tác vụ] --> B[Kiểm tra danh tính và scope]
-    B --> C[Phê duyệt phù hợp]
-    C --> D[Kích hoạt role có thời hạn]
-    D --> E[Mở phiên qua kênh được duyệt]
-    E --> F[Thực hiện và thu bằng chứng]
-    F --> G[Hết hạn hoặc thu hồi]
-    G --> H[Kiểm chứng phiên và quyền tồn dư]
+    A[Request tied to device and task] --> B[Verify identity and scope]
+    B --> C[Appropriate approval]
+    C --> D[Activate time-bound role]
+    D --> E[Open session via approved channel]
+    E --> F[Execute and collect evidence]
+    F --> G[Expire or revoke]
+    G --> H[Verify sessions and residual privileges]
 ~~~
 
-Thông tin cấp quyền cần có người, thiết bị hoặc tập thiết bị, role, lý do, mã thay đổi, người duyệt, thời điểm bắt đầu và kết thúc.
+Provisioning records must include the user, device or device set, role, reason, change ID, approver, start time, and end time.
 
-### Không để đường thường trực làm vô hiệu ý nghĩa JIT
+### Do not let standing paths invalidate JIT
 
-Nếu kỹ sư vẫn giữ một tài khoản cục bộ quản trị hoặc một key được chấp nhận trực tiếp, việc thêm một role JIT ở cổng không làm quyền hiệu lực trở thành tạm thời.
+If an engineer still retains a local admin account or a directly accepted key, adding a JIT role at the gateway does not make effective privileges temporary.
 
-Cần đối soát:
+Reconciliation must cover:
 
-- Gán quyền AAA.
-- Tài khoản cục bộ.
-- Key được thiết bị chấp nhận.
-- Token API.
-- Quyền trên controller.
-- Console và bastion khác.
-- Credential trong automation.
+- AAA privilege assignments.
+- Local accounts.
+- Keys accepted by the device.
+- API tokens.
+- Controller permissions.
+- Other consoles and bastions.
+- Credentials in automation.
 
-### Hết hạn tác vụ và trạng thái cấu hình là hai vòng đời
+### Task expiration and configuration state are two separate lifecycles
 
-Một thay đổi cấu hình hợp lệ có thể phải tồn tại sau khi quyền quản trị đã kết thúc. Hết lease không tự yêu cầu hoàn tác mọi thay đổi.
+A valid configuration change may need to persist after administrative privilege has ended. Lease expiration does not automatically require reverting every change.
 
-Điều cần chứng minh là sau mốc kết thúc, chủ thể không tiếp tục dùng quyền ngoài yêu cầu, và các hiện vật như tài khoản mới hoặc token mới được xử lý theo kế hoạch.
+What must be proved is that after the end timestamp, the subject does not continue using privileges outside the request, and artifacts such as new accounts or new tokens are handled according to plan.
 
-## 10. Credential cục bộ, key và tài khoản khẩn cấp
+## 10. Local credentials, keys, and emergency accounts
 
-Credential trên thiết bị có nhiều loại và vòng đời:
+Device credentials span multiple types and lifecycles:
 
-- Tài khoản quản trị cục bộ.
-- Mật khẩu cho ngữ cảnh đặc quyền nếu nền tảng dùng.
-- SSH key hoặc certificate.
-- Shared secret với AAA.
-- Token API.
-- Credential của controller hoặc automation.
-- Thông tin xác thực cho cơ chế giám sát.
-- Credential để xuất cấu hình, backup hoặc gọi dịch vụ khác.
+- Local administrative accounts.
+- Passwords for privileged contexts if the platform uses them.
+- SSH keys or certificates.
+- Shared secrets with AAA.
+- API tokens.
+- Controller or automation credentials.
+- Authentication credentials for monitoring mechanisms.
+- Credentials to export configurations, back up, or call other services.
 
-Phải kiểm kê đúng loại trước khi thiết kế rotation.
+Inventory the exact types before designing rotation.
 
-### Mỗi credential cần có chủ sở hữu và mục đích
+### Every credential needs an owner and a purpose
 
-Một mật khẩu cục bộ được dùng trên toàn bộ thiết bị làm tăng phạm vi ảnh hưởng khi bị lộ. Nếu cần credential cục bộ, nên có phạm vi quản lý phù hợp và lưu trong kho có kiểm soát.
+A local password reused across all devices increases blast radius upon compromise. If local credentials are required, they should have an appropriate management scope and be stored in a controlled vault.
 
-Người dùng không nên nhận credential quản trị dài hạn chỉ để hoàn thành một tác vụ ngắn nếu có cơ chế cấp phiên thích hợp.
+Users should not receive long-lived administrative credentials merely to complete a short task when an appropriate session issuance mechanism exists.
 
-Nếu thiết bị cũ buộc dùng tài khoản chia sẻ, cần ghi nhận giới hạn và kiểm soát bù như:
+If a legacy device forces use of a shared account, document the limitation and compensating controls such as:
 
-- Cấp phát qua PAM.
-- Liên kết lượt dùng với cá nhân và mã tác vụ.
-- Kiểm soát nguồn kết nối.
-- Giám sát phiên trong khả năng thực tế.
-- Rotate theo quy trình.
-- Đối soát tài khoản, key và token còn tồn tại.
+- Issuance through PAM.
+- Linking each use to an individual and task ID.
+- Connection source control.
+- Session monitoring to the extent practically feasible.
+- Rotation per procedure.
+- Reconciling remaining accounts, keys, and tokens.
 
-Các biện pháp này không tự làm log trên thiết bị có danh tính cá nhân nếu thiết bị vẫn chỉ thấy cùng một tài khoản.
+These measures do not automatically put an individual identity into device logs if the device still only sees the same account.
 
-### Rotation phải bao gồm consumer
+### Rotation must include consumers
 
-Thay shared secret AAA ở một phía mà phía còn lại chưa đổi có thể làm mất xác thực. Thay key automation có thể làm job backup hoặc kiểm tra cấu hình ngừng chạy.
+Changing an AAA shared secret on one side while the other side has not updated can break authentication. Changing an automation key can cause backup or configuration check jobs to stop running.
 
-Runbook cần có:
+The runbook must include:
 
-1. Credential và consumer bị ảnh hưởng.
-2. Khả năng dùng song song hai phiên bản nếu có.
-3. Thứ tự chuyển đổi phù hợp.
-4. Kiểm thử xác thực mới và tác vụ hợp lệ.
-5. Xử lý phiên hoặc credential cũ.
-6. Phương án khôi phục.
-7. Bằng chứng không chứa bí mật.
+1. Affected credential and consumers.
+2. Dual-version support capability if available.
+3. Appropriate cutover sequence.
+4. Testing new authentication and legitimate tasks.
+5. Handling old sessions or credentials.
+6. Recovery plan.
+7. Evidence free of secrets.
 
-Không coi thay mật khẩu thành công là đã chấm dứt mọi phiên đang hoạt động.
+Do not treat a successful password change as having terminated all active sessions.
 
-## 11. AAA lỗi và hành vi fallback
+## 11. AAA failure and fallback behavior
 
-Fallback là một phần của mô hình truy cập đặc quyền, không chỉ là lựa chọn giúp tăng độ sẵn sàng.
+Fallback is part of the privileged access model, not merely an availability option.
 
-Cần phân biệt:
+Distinguish between:
 
-| Trạng thái | Ý nghĩa cần hiểu |
+| State | Meaning to understand |
 |---|---|
-| Xác thực bị từ chối | Nguồn xác thực đã trả lời không chấp nhận |
-| Không tới được AAA | Chưa xác minh được qua nguồn đó |
-| Authorization từ chối | Danh tính có thể hợp lệ nhưng không được làm thao tác |
-| Accounting gặp lỗi | Có thể thiếu bằng chứng dù truy cập đang hoạt động |
-| Nguồn nhóm hoặc policy lỗi | Có thể không quyết định được scope chính xác |
+| Authentication rejected | The authentication source responded with denial |
+| AAA unreachable | Cannot verify through that source |
+| Authorization denied | Identity may be valid but the operation is not permitted |
+| Accounting failed | Evidence may be missing even though access is active |
+| Group or policy source failed | Accurate scope may not be determinable |
 
-Những trạng thái này không nên bị gộp thành “thử tài khoản khác cho đến khi vào được”.
+These states must not be collapsed into "try another account until access succeeds."
 
-Hành vi thực tế phụ thuộc thiết bị, thứ tự nguồn và cấu hình. Phải kiểm thử cả từ chối, timeout và các lỗi liên quan.
+Actual behavior depends on device, source ordering, and configuration. Rejections, timeouts, and related errors must all be tested.
 
-### Thiết kế fallback có chủ đích
+### Intentional fallback design
 
-Một phương án có thể dành tài khoản cục bộ cho console khẩn cấp hoặc nguồn quản trị hạn chế, thay vì cho mọi kết nối từ xa đi vào role mạnh khi AAA không sẵn sàng.
+One option is to reserve local accounts for an emergency console or restricted management sources, rather than letting all remote connections enter strong roles when AAA is unavailable.
 
-Cần xác định:
+Define:
 
-- Ai được kích hoạt.
-- Nguồn nào được sử dụng.
-- Có giới hạn quyền nào còn áp dụng.
-- Có yêu cầu phê duyệt hoặc thông báo nào.
-- Bằng chứng được giữ ở đâu khi accounting trung tâm lỗi.
-- Khi AAA phục hồi, quyền khẩn cấp được kết thúc thế nào.
+- Who may activate it.
+- Which sources may be used.
+- Which privilege restrictions still apply.
+- Which approval or notification requirements apply.
+- Where evidence is kept when central accounting fails.
+- How emergency privileges are terminated once AAA recovers.
 
-Không nên coi một lần AAA trả về từ chối là sự cố hạ tầng để tự mở quyền mạnh qua đường khác.
+Do not treat an AAA denial response as an infrastructure outage to automatically open strong privileges through another path.
 
-### Tránh phụ thuộc vòng tròn
+### Avoiding circular dependencies
 
-Thiết bị mạng có thể nằm trên chính đường tới AAA, PAM, DNS, thời gian và nơi lưu log. Thay đổi cấu hình có thể làm tất cả các nguồn quản trị này mất liên lạc.
+Network devices may sit directly on the path to AAA, PAM, DNS, time sources, and log storage. A configuration change can cause all of these management dependencies to lose connectivity.
 
-Đồ thị phụ thuộc nên thể hiện:
+A dependency graph should show:
 
 ~~~text
-Nguồn quản trị
-  -> Bastion hoặc PAM
-  -> Mạng quản trị
-  -> Thiết bị
+Management source
+  -> Bastion or PAM
+  -> Management network
+  -> Device
 
-Thiết bị
+Device
   -> AAA
-  -> Nguồn thời gian
-  -> Đích log
-  -> Controller hoặc kho cấu hình
+  -> Time source
+  -> Log destination
+  -> Controller or configuration store
 ~~~
 
-Nếu nhiều mũi tên đi qua cùng một link hoặc firewall đang được thay, kế hoạch cần một đường khôi phục thực sự độc lập hoặc một cửa sổ gián đoạn đã được đánh giá.
+If multiple arrows traverse the same link or firewall being modified, the plan needs a truly independent recovery path or an evaluated outage window.
 
-## 12. Thay đổi cấu hình an toàn
+## 12. Safe configuration changes
 
-Quyền cấu hình cần đi cùng một kế hoạch thay đổi có thể kiểm chứng.
+Configuration privilege must be paired with a verifiable change plan.
 
-### Trước thay đổi
+### Before the change
 
-- Xác định thiết bị và phạm vi ảnh hưởng.
-- Thu baseline cần thiết.
-- Đối chiếu cấu hình hiện tại với yêu cầu.
-- Chuẩn bị diff hoặc tập thao tác được duyệt.
-- Xác định các phụ thuộc quản trị bị ảnh hưởng.
-- Có bản phục hồi và người có quyền sử dụng.
-- Kiểm chứng kênh khôi phục.
-- Đặt tiêu chí thành công và điều kiện dừng.
-- Xác định ai được xác nhận thay đổi cuối cùng.
+- Identify devices and blast radius.
+- Capture required baseline.
+- Compare current configuration against requirements.
+- Prepare approved diff or operation set.
+- Identify affected management dependencies.
+- Have a recovery copy and someone authorized to use it.
+- Verify the recovery channel.
+- Set success criteria and stop conditions.
+- Identify who is authorized to confirm the final change.
 
-Không đưa credential nguyên vẹn vào diff hoặc ticket chỉ để mọi người xem đủ cấu hình.
+Do not place raw credentials into a diff or ticket merely so reviewers can see the full configuration.
 
-### Trong thay đổi
+### During the change
 
-Thực hiện theo nhóm nhỏ phù hợp và kiểm chứng sau mỗi điểm quan trọng. Đối với thiết bị có cơ chế candidate, validation hoặc commit có xác nhận, cần hiểu đúng khả năng được hỗ trợ.
+Execute in appropriate small batches and verify after each critical point. For devices with candidate, validation, or confirmed commit mechanisms, understand the exact supported capabilities.
 
-NETCONF định nghĩa các capability như candidate và confirmed commit. Chúng không phải một bảo đảm mặc định trên mọi server; client phải biết capability và ngữ nghĩa thực tế. [RFC 6241: NETCONF](https://www.rfc-editor.org/rfc/rfc6241.html).
+NETCONF defines capabilities such as candidate and confirmed commit. They are not a default guarantee on every server; the client must know the actual capabilities and semantics. [RFC 6241: NETCONF](https://www.rfc-editor.org/rfc/rfc6241.html).
 
-Một kế hoạch khái niệm:
+A conceptual plan:
 
 ~~~text
-Xác định baseline
-    -> Chuẩn bị thay đổi đúng scope
-    -> Kiểm tra hoặc validate nếu hỗ trợ
-    -> Áp dụng theo cơ chế nền tảng
-    -> Kiểm tra đường quản trị và chức năng mạng
-    -> Xác nhận hoặc xử lý khôi phục
-    -> Lưu bằng chứng trạng thái cuối
+Capture baseline
+    -> Prepare properly scoped change
+    -> Check or validate if supported
+    -> Apply using platform mechanism
+    -> Verify management path and network function
+    -> Confirm or execute recovery handling
+    -> Store final-state evidence
 ~~~
 
-Không dựa vào một thao tác “save” có tên quen thuộc để suy rằng mọi hệ điều hành mạng có cùng mô hình cấu hình.
+Do not rely on a familiarly named "save" operation to assume all network operating systems share the same configuration model.
 
-### Sau thay đổi
+### After the change
 
-Cần phân biệt:
+Distinguish between:
 
-- Câu lệnh đã được cho phép.
-- Thiết bị đã chấp nhận request.
-- Cấu hình đã có hiệu lực.
-- Cấu hình có tồn tại sau restart theo thiết kế không.
-- Lưu lượng và chức năng nghiệp vụ có đúng không.
-- AAA và audit còn hoạt động không.
+- Command was permitted.
+- Device accepted the request.
+- Configuration took effect.
+- Configuration persists across restart as designed.
+- Business traffic and functions behave correctly.
+- AAA and audit continue operating.
 
-Một request thành công ở management plane chưa chứng minh data plane đạt kết quả mong muốn.
+A successful request in the management plane does not prove the data plane achieved the intended outcome.
 
-Nếu có controller reconcile cấu hình, phải xác nhận nguồn mong muốn đã được cập nhật đúng. Một sửa trực tiếp có thể bị controller thay lại hoặc tạo drift cần xử lý.
+If a controller reconciles configuration, confirm the desired state source has been updated properly. A direct edit may be reverted by the controller or create drift requiring handling.
 
-## 13. Tác vụ có nguy cơ tự khóa đường quản trị
+## 13. Tasks with risk of locking out the management path
 
-Những thay đổi đáng chú ý gồm:
+Notable changes include:
 
-- Sửa địa chỉ hoặc interface quản trị.
-- Sửa route tới nguồn quản trị.
-- Sửa ACL hoặc firewall bảo vệ endpoint.
-- Sửa AAA, role mapping hoặc credential.
-- Thay host key, certificate và trust.
-- Thay cấu hình controller.
-- Thay cơ chế lưu hoặc áp dụng cấu hình.
+- Modifying management addresses or interfaces.
+- Modifying routes to management sources.
+- Modifying ACLs or firewalls protecting endpoints.
+- Modifying AAA, role mappings, or credentials.
+- Replacing host keys, certificates, and trust.
+- Modifying controller configuration.
+- Changing configuration saving or application mechanisms.
 
-### Kiểm chứng truy cập mới trước khi kết thúc change
+### Verify new access before closing the change
 
-Trong một cửa sổ thay đổi được kiểm soát, cần thử một kết nối mới bằng danh tính và nguồn đúng với thiết kế.
+Within a controlled change window, test a new connection using the identity and source matching the design.
 
-Một phiên cũ đang mở có thể còn dùng được dù cấu hình đăng nhập mới đã sai. Ngược lại, chỉ giữ một phiên cũ không phải phương án khôi phục đáng tin cậy nếu đường mạng có thể bị cắt.
+An already-open old session may still work even when the new login configuration is broken. Conversely, simply keeping an old session open is not a reliable recovery plan if the network path can be cut.
 
-Kế hoạch phải xác định khi nào kết thúc phiên cũ, ai theo dõi và bằng chứng truy cập mới.
+The plan must specify when the old session ends, who monitors it, and evidence of new access.
 
-### Không thử trên mọi thành viên đồng thời theo thói quen
+### Do not habitually test on all members simultaneously
 
-Một cặp thiết bị hoặc cụm HA có thể chia sẻ hoặc tự đồng bộ một số cấu hình. Cần hiểu phạm vi đồng bộ trước khi đổi một thành viên.
+A device pair or HA cluster may share or automatically synchronize certain configurations. Understand synchronization scope before modifying a member.
 
-Nếu cả hai mất cùng một đường AAA hoặc cùng nhận cấu hình quản trị lỗi, việc có hai thiết bị không tạo đường khôi phục độc lập.
+If both lose the same AAA path or both receive a faulty management configuration, having two devices does not create an independent recovery path.
 
-Cửa sổ thay đổi phải xét sức khỏe, đường kết nối và khả năng rollback thực tế, không chỉ số lượng thiết bị.
+The change window must account for health, connectivity paths, and actual rollback capability, not just device count.
 
-## 14. Quyền của automation và hệ thống giám sát
+## 14. Automation and monitoring system privileges
 
-### Danh tính máy khác danh tính con người
+### Machine identities differ from human identities
 
-Job lấy backup hoặc kiểm tra trạng thái cần danh tính riêng, không dùng tài khoản của kỹ sư đã rời đội.
+Jobs that take backups or check status need separate identities, not the account of an engineer who has left the team.
 
-Mỗi automation cần:
+Each automation needs:
 
-- Chủ sở hữu.
-- Tác vụ và tài nguyên đích.
-- Permission tối thiểu.
-- Nguồn chạy được tin cậy.
-- Kho credential hoặc cơ chế cấp phù hợp.
-- Rotation và thu hồi.
-- Mã job để liên kết bằng chứng.
-- Kiểm soát ai sửa mã và danh sách thiết bị.
+- Owner.
+- Target tasks and resources.
+- Least-privilege permissions.
+- Trusted execution source.
+- Appropriate credential vault or issuance mechanism.
+- Rotation and revocation.
+- Job ID to correlate evidence.
+- Controls over who modifies code and device lists.
 
-Một người sửa pipeline có thể làm automation chạy lệnh khác dưới danh tính máy. Vì vậy, quyền sửa mã automation là một phần đường đặc quyền.
+Someone who modifies a pipeline can make automation run different commands under the machine identity. Therefore, permission to modify automation code is part of the privileged path.
 
-### Giám sát có thể có quyền nhạy cảm
+### Monitoring can hold sensitive privileges
 
-Cần phân biệt đọc telemetry, lấy toàn bộ cấu hình và ghi cấu hình.
+Distinguish reading telemetry, retrieving full configurations, and writing configurations.
 
-Với SNMPv3 USM, cơ chế xác thực và riêng tư là các thành phần cần được cấu hình theo mục tiêu. Chỉ thấy nhãn “SNMPv3” chưa chứng minh đang dùng mức bảo vệ và quyền đọc/ghi phù hợp. [RFC 3414: SNMPv3 USM](https://www.rfc-editor.org/rfc/rfc3414.html).
+With SNMPv3 USM, authentication and privacy mechanisms are components that must be configured per objective. Simply seeing the label "SNMPv3" does not prove appropriate protection levels and read/write permissions are in use. [RFC 3414: SNMPv3 USM](https://www.rfc-editor.org/rfc/rfc3414.html).
 
-Không sao chép lựa chọn thuật toán cũ từ ví dụ giao thức rồi coi là chính sách mật mã hiện tại. Cấu hình phải phù hợp phiên bản, khả năng hỗ trợ và yêu cầu của môi trường.
+Do not copy legacy algorithm choices from protocol examples and treat them as current cryptographic policy. Configuration must fit the version, supportability, and environment requirements.
 
-### Backup cấu hình cũng là dữ liệu cần bảo vệ
+### Configuration backups are also sensitive data to protect
 
-Backup có thể chứa:
+Backups may contain:
 
-- Tài khoản và cấu hình xác thực.
-- Shared secret hoặc dữ liệu liên quan.
-- Địa chỉ, topology và chính sách mạng.
-- Certificate, key hoặc tham chiếu bí mật.
-- Thông tin giúp khôi phục quyền cũ.
+- Accounts and authentication configuration.
+- Shared secrets or related data.
+- Addresses, topology, and network policies.
+- Certificates, keys, or secret references.
+- Information that can restore old privileges.
 
-Cần quản lý quyền đọc, mã hóa phù hợp, vòng đời và khả năng khôi phục. Bản backup trước khi thu hồi một admin có thể chứa cấu hình khôi phục lại quyền đó nếu được áp dụng thiếu đối soát.
+Read permissions, appropriate encryption, lifecycle, and recoverability must be managed. A backup taken before revoking an admin may contain configuration that restores that privilege if applied without reconciliation.
 
-## 15. Accounting, ghi phiên và bằng chứng cấu hình
+## 15. Accounting, session recording, and configuration evidence
 
-Ba loại bằng chứng bổ sung cho nhau:
+Three complementary types of evidence:
 
-| Loại | Có thể hỗ trợ chứng minh | Giới hạn cần ghi nhận |
+| Type | Can help prove | Limitations to note |
 |---|---|---|
-| AAA accounting | Danh tính, phiên hoặc lệnh theo dữ liệu thiết bị gửi | Không tự chứng minh mọi tác động và trạng thái cuối |
-| Ghi phiên ở PAM | Tương tác đi qua điểm quan sát | Không bao phủ đường khác hoặc nội dung không nhìn thấy |
-| Snapshot và diff cấu hình | Cấu hình trước, sau và phần thay đổi | Chưa chứng minh ai thực hiện nếu thiếu liên kết |
-| Telemetry và kiểm tra chức năng | Hệ thống đang hoạt động thế nào | Không tự thay lịch sử quản trị |
-| Log controller hoặc API | Job và request được điều phối | Có thể cần đối chiếu trạng thái thực tế từng thiết bị |
+| AAA accounting | Identity, session, or commands per device-sent data | Does not by itself prove all impacts and final state |
+| Session recording at PAM | Interactions passing through observation point | Does not cover other paths or unobservable content |
+| Configuration snapshots and diffs | Before, after, and changed configuration | Does not prove who executed it without correlation |
+| Telemetry and functional checks | How the system is operating | Does not replace administrative history |
+| Controller or API logs | Orchestrated jobs and requests | May require reconciliation against each device's actual state |
 
-Cần nối chúng bằng mã yêu cầu, thời gian, thiết bị, danh tính và định danh phiên hoặc job.
+They must be linked by request ID, time, device, identity, and session or job identifier.
 
-### Không suy kết quả chỉ từ authorization
+### Do not infer execution results from authorization alone
 
-Một lệnh được AAA cho phép vẫn có thể bị thiết bị từ chối do trạng thái, lỗi cú pháp hoặc điều kiện khác.
+A command permitted by AAA may still be rejected by the device due to state, syntax error, or other conditions.
 
-Một lệnh được thực hiện có thể chưa làm cấu hình tồn tại sau restart, tùy mô hình nền tảng.
+An executed command may not yet persist across restart, depending on the platform model.
 
-Vì vậy, trạng thái audit nên phân biệt cho phép, gửi, thực thi, xác minh và lưu trạng thái cần thiết.
+Therefore, audit state should distinguish allowed, sent, executed, verified, and persisted as required.
 
-### Bảo vệ log khỏi chính người được giám sát
+### Protecting logs from the monitored user themselves
 
-Người quản trị thiết bị có thể có đường sửa log cục bộ hoặc cấu hình xuất log nếu role quá rộng.
+A device administrator may have paths to modify local logs or log export configuration if their role is too broad.
 
-Cần một đích lưu được bảo vệ phù hợp và phân tách quyền quản trị bằng chứng. Đồng thời, phải quản lý khả năng:
+An appropriately protected storage destination and separation of evidence administration privileges are required. In addition, govern capabilities to:
 
-- Tắt accounting.
-- Đổi đích log.
-- Thay nguồn thời gian.
-- Xóa hoặc thay bản backup.
-- Sửa cấu hình PAM.
-- Đổi khóa hoặc trust bảo vệ đường thu thập.
+- Disable accounting.
+- Change log destinations.
+- Change time sources.
+- Delete or replace backups.
+- Modify PAM configuration.
+- Change keys or trust protecting the collection path.
 
-Một recording có mật khẩu hoặc key trong nội dung lại trở thành nơi chứa bí mật. Cần che, giảm dữ liệu hoặc kiểm soát quyền xem theo mục đích, không ghi mọi thứ rồi coi là mặc nhiên tốt hơn.
+A recording containing passwords or keys in its contents becomes a secret store itself. Mask, minimize data, or control viewing permissions by purpose rather than recording everything and assuming more is automatically better.
 
-### Thời gian phải đối soát được
+### Time must be reconcilable
 
-Nếu đồng hồ thiết bị, AAA và PAM lệch đáng kể, việc nối sự kiện có thể sai.
+If device, AAA, and PAM clocks drift significantly, event correlation can be wrong.
 
-Cần ghi nguồn thời gian, cách phát hiện lệch và phương pháp đối soát. Không tự quy một lệnh cho người chỉ vì nó xuất hiện gần một lần đăng nhập mà thiếu mapping đủ chắc chắn.
+Record time sources, drift detection methods, and reconciliation procedures. Do not attribute a command to a user solely because it appeared near a login without sufficiently reliable mapping.
 
-## 16. Thu hồi quyền và xử lý phiên đang mở
+## 16. Revoking privileges and handling active sessions
 
-Thu hồi network admin cần xử lý nhiều đường:
+Revoking network admin requires handling multiple paths:
 
-1. Quyền tại nguồn danh tính và nhóm.
-2. Mapping AAA hoặc role.
-3. Tài khoản cục bộ.
-4. SSH key hoặc certificate được chấp nhận.
-5. Token API.
-6. Quyền trên controller và automation.
-7. Lease tại PAM.
-8. Phiên đang mở trên thiết bị.
-9. Hiện vật hoặc credential được tạo trong phiên trước.
+1. Permissions at the identity source and groups.
+2. AAA or role mappings.
+3. Local accounts.
+4. Accepted SSH keys or certificates.
+5. API tokens.
+6. Permissions on controllers and automation.
+7. Leases at PAM.
+8. Active sessions on devices.
+9. Artifacts or credentials created during prior sessions.
 
-Không mặc định việc bỏ người khỏi nhóm đã kết thúc mọi phiên hoặc chặn mọi lệnh tiếp theo. Hành vi phụ thuộc thiết bị và điểm kiểm tra authorization.
+Do not assume removing a user from a group ends every session or blocks all subsequent commands. Behavior depends on the device and authorization check points.
 
-### Cần thử cả truy cập mới và phiên cũ
+### Must test both new access and old sessions
 
-Trong phạm vi được phép:
+Within permitted scope:
 
-- Kết nối mới bằng đường chuẩn phải bị xử lý đúng.
-- Đường cục bộ hoặc trực tiếp không giữ quyền ngoài ý định.
-- Phiên cũ không tiếp tục thao tác ngoài chính sách kết thúc.
-- Token hoặc key khác của cùng chủ thể được đối soát.
-- Quyền nghiệp vụ hoặc quan sát còn hợp lệ không bị ảnh hưởng ngoài nhu cầu.
+- New connections via standard paths must be handled properly.
+- Local or direct paths must not retain unintended privileges.
+- Old sessions must not continue operating outside termination policy.
+- Other tokens or keys belonging to the same subject are reconciled.
+- Remaining legitimate business or observation permissions are not disrupted unnecessarily.
 
-Một lỗi mạng không phải bằng chứng đã thu hồi permission. Cần phản hồi của cơ chế xác thực hoặc phân quyền và trạng thái thực tế.
+A network error is not proof that permissions were revoked. Verification requires authentication or authorization responses and actual state.
 
-### Thay đổi có hiệu lực lâu hơn phiên
+### Changes that outlive the session
 
-Trong khoảng quyền tạm thời, người dùng có thể tạo một tài khoản khác, thêm key, đổi AAA hoặc mở policy mạng nếu được phép.
+During temporary access, a user could create another account, add a key, change AAA, or open network policy if permitted.
 
-Hết lease không tự xóa các thay đổi này. Phải đối soát hiện vật theo tác vụ và điều tra khi có dấu hiệu vượt phạm vi.
+Lease expiration does not automatically remove these changes. Artifacts must be reconciled against the task and investigated if signs of scope overrun appear.
 
-Nếu mục tiêu là loại bỏ một thay đổi trái phép, cần một change khôi phục hoặc xử lý bù riêng với đánh giá tác động. Không tùy ý hoàn tác mọi cấu hình trong phiên nếu có thay đổi hợp lệ cần giữ.
+If the goal is to remove an unauthorized change, a separate recovery change or compensating action with impact assessment is required. Do not arbitrarily revert all changes made in the session if valid changes must be preserved.
 
-## 17. Break-glass và khôi phục khi AAA không sẵn sàng
+## 17. Break-glass and recovery when AAA is unavailable
 
-Một thiết kế chỉ hoạt động khi mọi hệ thống đều khỏe chưa đủ cho quản trị mạng.
+A design that works only when every system is healthy is insufficient for network administration.
 
-Đường khẩn cấp cần:
+An emergency path requires:
 
-- Điều kiện sử dụng rõ ràng.
-- Người hoặc nhóm có thẩm quyền.
-- Credential được bảo vệ.
-- Nguồn kết nối và thiết bị trong scope.
-- Giới hạn thời gian.
-- Bằng chứng hoặc phương án ghi nhận khi hệ thống trung tâm lỗi.
-- Rà soát sau sử dụng.
-- Rotation hoặc thu hồi credential theo kế hoạch.
+- Clear activation conditions.
+- Authorized individuals or groups.
+- Protected credentials.
+- In-scope connection sources and devices.
+- Time limits.
+- Evidence or recording plan when central systems fail.
+- Post-use review.
+- Planned credential rotation or revocation.
 
-### Kiểm thử khả năng khôi phục
+### Testing recovery capability
 
-Cần kiểm chứng trong lab hoặc cửa sổ được phép:
+Verify in a lab or approved window:
 
-- Console server có truy cập được khi link quản trị chính mất không?
-- Tài khoản khẩn cấp có đúng role và không bị chính policy mới khóa không?
-- Người chịu trách nhiệm lấy credential bằng cách nào?
-- Có đủ quyền sửa phần cấu hình gây mất truy cập không?
-- Sau khôi phục, quyền khẩn cấp được kết thúc thế nào?
-- Có khôi phục nhầm credential hoặc role đã bị thu hồi từ backup không?
+- Can the console server be reached when the primary management link is down?
+- Does the emergency account have the right role and avoid being locked out by the new policy?
+- How does the accountable person retrieve credentials?
+- Are permissions sufficient to fix the configuration causing access loss?
+- After recovery, how are emergency privileges terminated?
+- Could restoring from backup accidentally reinstate revoked credentials or roles?
 
-Một tài khoản khẩn cấp không được dùng trong thời gian dài nhưng chưa từng thử có thể không hữu dụng lúc cần.
+An emergency account left unused for a long time without testing may fail when needed.
 
-Ngược lại, dùng tài khoản khẩn cấp hàng ngày làm yếu JIT và quy trách nhiệm. Cần phát hiện và xử lý việc sử dụng ngoài mục đích.
+Conversely, daily use of emergency accounts weakens JIT and accountability. Misuse must be detected and addressed.
 
-## 18. Hồ sơ cấp quyền minh họa
+## 18. Illustrative privilege grant record
 
-Mẫu sau mô tả quản trị, không phải cú pháp cấu hình thiết bị hoặc AAA cụ thể:
+The following template describes governance, not specific device or AAA configuration syntax:
 
 ~~~yaml
 network_admin_access:
   request_reference: INCIDENT-EX-017
-  user_reference: "<danh tính cá nhân đã xác minh>"
+  user_reference: "<verified individual identity>"
   accountable_owner: network-operations
 
   target:
     device_reference: edge-a-training
     site_reference: lab-site-a
     environment: training
-    management_endpoint_reference: "<đích đã đăng ký>"
+    management_endpoint_reference: "<registered target>"
 
   task:
     purpose: inspect-uplink-health
     role_reference: network-observer
-    permitted_scope_reference: "<tập trạng thái được duyệt>"
+    permitted_scope_reference: "<approved state set>"
     configuration_write_required: false
 
   access:
-    authentication_source_reference: "<nguồn danh tính>"
-    aaa_policy_revision: "<revision hiệu lực>"
-    approved_channel_reference: "<kênh quản trị>"
+    authentication_source_reference: "<identity source>"
+    aaa_policy_revision: "<effective revision>"
+    approved_channel_reference: "<management channel>"
     approval_reference: APPROVAL-EX-017
-    activation_start: "<thời điểm có múi giờ>"
-    activation_end: "<thời điểm có múi giờ>"
+    activation_start: "<timestamp with timezone>"
+    activation_end: "<timestamp with timezone>"
 
   credential:
-    mechanism_reference: "<cơ chế thực tế>"
-    vault_reference: "<tham chiếu nếu cần>"
-    disclosure_to_user: "<chính sách thực tế>"
+    mechanism_reference: "<actual mechanism>"
+    vault_reference: "<reference if needed>"
+    disclosure_to_user: "<actual policy>"
 
   evidence:
     aaa_record_reference: EVID-AAA-EX-017
@@ -662,182 +662,182 @@ network_admin_access:
     residual_access_review_required: true
 ~~~
 
-Mọi trường phải được ánh xạ thành cấu hình hoặc quy trình có bằng chứng.
+Every field must map to configuration or a procedure with evidence.
 
-Ví dụ, configuration_write_required: false không tự ngăn sửa cấu hình nếu role trên thiết bị vẫn là quản trị toàn phần. Khi phát hiện mâu thuẫn, phải xử lý quyền thực tế thay vì chỉ sửa hồ sơ cho đẹp.
+For example, `configuration_write_required: false` does not prevent configuration edits if the role on the device remains full admin. When a mismatch is found, resolve the actual privilege rather than merely beautifying the record.
 
-## 19. Tình huống thực tế: đổi AAA và mất đường đăng nhập
+## 19. Real-world scenario: AAA change causes login lockout
 
-### Bối cảnh
+### Context
 
-Đội mạng chuyển Edge-A sang profile AAA mới. Họ đổi role mapping và đường tới AAA trong cùng một cửa sổ.
+The network team migrates Edge-A to a new AAA profile. They change role mapping and the path to AAA within the same window.
 
-Phiên SSH đang mở vẫn hoạt động, nên người thực hiện kết luận thành công. Sau khi đóng phiên, một kết nối mới không đăng nhập được. Console server cũng phụ thuộc cùng đường vừa thay.
+An already-open SSH session still works, so the operator declares success. After closing the session, new connections cannot log in. The console server also depends on the same path that was just modified.
 
-### Những vấn đề trong kế hoạch
+### Issues in the plan
 
-- Dùng phiên cũ làm bằng chứng cho xác thực mới.
-- Gộp nhiều thay đổi có phụ thuộc mà chưa tách điểm kiểm tra.
-- Chưa xác nhận đường out-of-band độc lập.
-- Chưa có bằng chứng đủ về role được cấp sau mapping mới.
-- Chưa kiểm thử các trạng thái AAA từ chối và không tới được.
+- Using the old session as evidence for new authentication.
+- Bundling multiple interdependent changes without separate checkpoints.
+- Not verifying an independent out-of-band path.
+- Insufficient evidence of the role granted under the new mapping.
+- Not testing AAA reject and unreachable states.
 
-### Thiết kế phù hợp hơn
+### Better design
 
-Trước change, đội kiểm kê đường quản trị và chuẩn bị phương án khôi phục đã thử. Họ tách phần thay đổi theo rủi ro và xác định kiểm tra sau từng bước.
+Before the change, the team inventories management paths and prepares a tested recovery plan. They split changes by risk and define checks after each step.
 
-Sau khi áp dụng mapping, một danh tính đúng scope mở kết nối mới. Đội kiểm tra tác vụ được phép và thao tác phải bị từ chối. Họ cũng đối chiếu accounting và trạng thái cấu hình.
+After applying the mapping, an appropriately scoped identity opens a new connection. The team tests permitted tasks and operations that must be denied. They also reconcile accounting and configuration state.
 
-Chỉ khi có bằng chứng truy cập mới và kết quả đúng, đội mới kết thúc phiên phục vụ change theo kế hoạch.
+Only when evidence of new access and proper results is obtained does the team close the change session according to plan.
 
-Nếu một kiểm tra thất bại, đội dừng chuyển bước, xác định nguyên nhân và dùng phương án đã đánh giá. Không mở quyền quản trị cho mọi người chỉ để nhanh chóng khôi phục màn hình đăng nhập.
+If a check fails, the team halts progression, identifies the cause, and uses the evaluated fallback plan. Do not open administrative privileges to everyone just to quickly restore a login prompt.
 
-### Điều kiện đóng change
+### Change closure criteria
 
-- Nguồn quản trị hợp lệ truy cập được.
-- Role đúng tác vụ, không rộng hơn ngoài ý định.
-- Các thao tác ngoài scope bị từ chối.
-- AAA và audit hoạt động đúng.
-- Đường khôi phục vẫn có thể dùng.
-- Cấu hình hiệu lực và trạng thái lưu được xác minh.
-- Các quyền tạm, key hoặc tài khoản tạo trong change được đối soát.
+- Legitimate management sources can access the device.
+- Roles match tasks and are not broader than intended.
+- Out-of-scope operations are denied.
+- AAA and audit operate properly.
+- Recovery paths remain usable.
+- Active configuration and saved state are verified.
+- Temporary privileges, keys, or accounts created during the change are reconciled.
 
-## 20. Ma trận kiểm thử
+## 20. Test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Người không thuộc tập được cấp quyền | Không mở được đặc quyền ngoài ý định |
-| Người đủ điều kiện nhưng chưa kích hoạt | Chưa thực hiện được tác vụ yêu cầu JIT |
-| Role quan sát xem đúng trạng thái | Thành công |
-| Role quan sát sửa cấu hình | Bị từ chối |
-| Role vận hành giới hạn sửa AAA | Bị từ chối nếu ngoài tác vụ |
-| Đổi sang thiết bị khác sau phê duyệt | Đánh giá lại hoặc từ chối |
-| Truy cập qua web hoặc API | Cùng chịu hợp đồng quyền phù hợp từng kênh |
-| AAA trả về từ chối | Không tự biến thành quyền mạnh qua fallback ngoài chính sách |
-| AAA không sẵn sàng | Hành vi đúng phương án đã thiết kế |
-| Accounting lỗi | Có tín hiệu và cách xử lý theo chính sách |
-| Kết nối mới sau đổi AAA | Xác thực và role đúng |
-| Host key thay ngoài kế hoạch | Không bị chấp nhận tự động |
-| Hết hạn khi phiên còn mở | Xử lý quyền và phiên đúng tiêu chí |
-| Thu hồi key hoặc token | Đường cấp mới và phiên cũ được kiểm tra riêng |
-| Automation đổi credential | Job dùng được bản mới và giữ scope |
-| Thay đổi qua controller | Trạng thái mong muốn và thiết bị được đối chiếu |
-| Khôi phục từ backup | Không tái tạo quyền đã thu hồi ngoài ý định |
-| Dùng break-glass | Có bằng chứng, thời hạn và đối soát sau sự kiện |
+| User outside granted set | Cannot open unintended privileges |
+| Eligible user before activation | Cannot execute tasks requiring JIT |
+| Observer role views permitted status | Succeeds |
+| Observer role modifies configuration | Denied |
+| Restricted operator modifies AAA | Denied if outside task |
+| Switch to another device after approval | Re-evaluated or denied |
+| Access via web or API | Subject to appropriate permission contract per channel |
+| AAA returns reject | Does not escalate to strong privilege via out-of-policy fallback |
+| AAA unavailable | Behavior matches designed fallback plan |
+| Accounting failure | Signal raised and handled per policy |
+| New connection after AAA change | Correct authentication and role |
+| Unplanned host key change | Not automatically accepted |
+| Expiration while session is open | Privileges and sessions handled per criteria |
+| Key or token revocation | New issuance paths and old sessions checked separately |
+| Automation credential rotation | Jobs use new version and preserve scope |
+| Changes through controller | Desired state and device reconciled |
+| Restore from backup | Does not unintentionally recreate revoked privileges |
+| Break-glass usage | Evidence, time limit, and post-incident reconciliation present |
 
-Thực hiện trong môi trường và phạm vi được phép. Các ca kiểm thử từ chối nên dùng thao tác ít tác động; không cần cắt link production để chứng minh role bị giới hạn.
+Execute in authorized environments and scope. Denial test cases should use low-impact operations; there is no need to cut production links to prove a role is restricted.
 
-Kết quả cần ghi nguồn bằng chứng và giới hạn kết luận. “Không kết nối được” do lỗi mạng không tương đương “IAM đã chặn đúng”.
+Results must record evidence sources and conclusion limits. "Unable to connect" due to a network fault is not equivalent to "IAM properly blocked access."
 
-## 21. Những lỗi thường gặp
+## 21. Common mistakes
 
-### Dùng một tài khoản admin cho cả đội
+### Using one admin account for the whole team
 
-Làm yếu quy trách nhiệm, khó thu hồi một cá nhân và tăng phạm vi tác động khi credential bị lộ.
+Weakens accountability, makes individual revocation difficult, and widens blast radius if credentials are compromised.
 
-### Chỉ kiểm soát VPN hoặc bastion
+### Controlling only the VPN or bastion
 
-Thiết bị vẫn có thể cấp role rộng hoặc có đường web, API, console khác.
+Devices may still grant broad roles or expose other web, API, or console paths.
 
-### Bật AAA nhưng bỏ authorization hoặc accounting
+### Enabling AAA without authorization or accounting
 
-Đăng nhập tập trung chưa chứng minh thao tác được giới hạn và có đủ bằng chứng.
+Centralized login does not prove operations are restricted or adequately evidenced.
 
-### Tin tên role hoặc cấp độ quyền
+### Trusting role names or privilege level numbers
 
-Cần kiểm tra các tác vụ thực tế, ngữ cảnh, tham số và các đường nâng quyền.
+Must check actual tasks, context, parameters, and escalation paths.
 
-### Coi lệnh xem cấu hình luôn ít rủi ro
+### Treating configuration viewing commands as always low risk
 
-Thông tin đầu ra có thể chứa dữ liệu nhạy cảm hoặc credential.
+Output may contain sensitive data or credentials.
 
-### Coi mọi TACACS+ đều được bảo vệ cùng mức
+### Assuming all TACACS+ deployments have the same protection level
 
-Phải biết chế độ, đường truyền và khả năng triển khai thực tế của client–server.
+Must know actual mode, transport path, and client-server deployment capabilities.
 
-### Cho phép fallback mạnh sau mọi lỗi
+### Allowing strong fallback after every error
 
-Có thể làm một quyết định từ chối ở nguồn tập trung mất tác dụng.
+Can render a denial decision at the central source ineffective.
 
-### Thay cấu hình mà chưa có đường khôi phục
+### Changing configuration without a recovery path
 
-Có thể cắt chính đường tới AAA, PAM và console đang được dùng.
+Can cut the very paths to AAA, PAM, and console currently in use.
 
-### Kiểm tra bằng phiên cũ rồi đóng change
+### Testing with an old session then closing the change
 
-Phiên cũ không chứng minh cấu hình xác thực mới hoạt động.
+An old session does not prove new authentication configuration works.
 
-### Chỉ nhìn cấu hình, không kiểm tra chức năng
+### Looking only at configuration without checking functionality
 
-Request được chấp nhận chưa chứng minh trạng thái điều khiển và lưu lượng đúng.
+An accepted request does not prove control state and traffic behave correctly.
 
-### Thu hồi nhóm nhưng quên key và controller
+### Revoking group membership but forgetting keys and controllers
 
-Những đường quyền khác có thể tiếp tục giữ khả năng quản trị.
+Other privilege paths may continue providing administrative capability.
 
-### Giữ credential trong backup không được bảo vệ
+### Keeping credentials in unprotected backups
 
-Backup cấu hình có thể thành nguồn lộ bí mật hoặc khôi phục quyền cũ.
+Configuration backups can become a source of secret leaks or restore old privileges.
 
-## 22. Bài thực hành
+## 22. Hands-on lab
 
-Thiết kế quản trị cho một môi trường lab có router Edge-A, switch Access-A và controller quản lý chúng.
+Design governance for a lab environment containing router Edge-A, switch Access-A, and the controller managing them.
 
-Nhu cầu:
+Requirements:
 
-- Đội hỗ trợ chỉ xem trạng thái cần thiết.
-- Đội vận hành được làm một số tác vụ phục hồi đã định nghĩa.
-- Đổi cấu hình cần yêu cầu và phê duyệt.
-- Quản lý AAA là đặc quyền riêng.
-- Automation backup có danh tính riêng.
-- Có đường khẩn cấp khi AAA không sẵn sàng.
-- Có thể thu hồi một kỹ sư mà không làm mất quản trị hợp lệ của cả đội.
+- Support team only views required status.
+- Operations team performs defined recovery tasks.
+- Configuration changes require request and approval.
+- AAA management is a separate privilege.
+- Backup automation has its own identity.
+- An emergency path exists when AAA is unavailable.
+- An engineer can be revoked without disrupting legitimate administration for the team.
 
-Sản phẩm cần tạo:
+Deliverables:
 
-1. Inventory thiết bị và các đường quản trị.
-2. Đồ thị phụ thuộc AAA, PAM, thời gian, log và out-of-band.
-3. Ma trận role theo tác vụ, tài nguyên và kênh.
-4. Luồng JIT cho một change.
-5. Chính sách fallback phân biệt từ chối với không sẵn sàng.
-6. Kế hoạch credential và rotation cho người, thiết bị, automation.
-7. Kế hoạch thay đổi có kiểm tra kết nối mới.
-8. Chuỗi bằng chứng AAA, PAM và trạng thái thiết bị.
-9. Ma trận kiểm thử gồm ca từ chối và sau thu hồi.
-10. Phương án break-glass cùng bước đối soát sau sử dụng.
+1. Inventory of devices and management paths.
+2. Dependency graph for AAA, PAM, time, logs, and out-of-band.
+3. Role matrix by task, resource, and channel.
+4. JIT flow for a change.
+5. Fallback policy distinguishing rejection from unavailability.
+6. Credential and rotation plan for humans, devices, and automation.
+7. Change plan including new-connection verification.
+8. Evidence chain across AAA, PAM, and device state.
+9. Test matrix including denial and post-revocation cases.
+10. Break-glass plan with post-use reconciliation steps.
 
-Nếu thiết bị lab không hỗ trợ một giới hạn, ghi rõ khoảng trống và biện pháp bù. Không tuyên bố quyền theo lệnh đã có chỉ vì hồ sơ mô tả một tập thao tác mong muốn.
+If a lab device does not support a restriction, clearly document the gap and compensating controls. Do not claim command-level enforcement exists merely because a profile describes a desired set of operations.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-**Vì sao network device admin cần PAM dù đã có mạng quản trị riêng?**
+**Why does network device admin need PAM even with a dedicated management network?**
 
-Vì đường mạng chỉ là một phần kiểm soát. Danh tính, role, credential, phiên và thay đổi trên thiết bị vẫn cần được quản lý.
+Because the network path is only one layer of control. Identities, roles, credentials, sessions, and device changes still require management.
 
-**Đăng nhập AAA thành công chứng minh đủ cả ba chức năng chưa?**
+**Does a successful AAA login prove all three functions are sufficient?**
 
-Chưa. Phải kiểm tra riêng xác thực, authorization và accounting đã được dùng như thế nào.
+No. Authentication, authorization, and accounting must each be verified as actually configured and used.
 
-**Tại sao quyền sửa role mapping cũng là đặc quyền?**
+**Why is permission to edit role mappings also a privilege?**
 
-Vì nó có thể làm nhiều principal nhận quyền mạnh hơn mà không tạo tài khoản mới trên thiết bị.
+Because it can grant stronger privileges to many principals without creating new accounts on the device.
 
-**Một phiên SSH cũ còn hoạt động có chứng minh change AAA đúng không?**
+**Does an active old SSH session prove an AAA change is correct?**
 
-Không. Cần một kết nối mới và kiểm tra role cùng tác vụ được phép.
+No. A new connection must be tested, checking both the assigned role and permitted tasks.
 
-**Fallback nên phân biệt những trạng thái nào?**
+**Which states should fallback distinguish?**
 
-Tối thiểu phải hiểu nguồn trả về từ chối, nguồn không sẵn sàng và các lỗi ở authorization hoặc accounting, rồi áp dụng chính sách phù hợp.
+At minimum, it must distinguish a denial response from the source, an unreachable source, and authorization or accounting errors, then apply the appropriate policy.
 
-**Tại sao hết lease không tự hoàn tác cấu hình?**
+**Why does lease expiration not automatically revert configuration?**
 
-Vòng đời quyền quản trị và vòng đời thay đổi là hai việc khác nhau. Thay đổi hợp lệ có thể cần tiếp tục tồn tại.
+The privilege lifecycle and the change lifecycle are two separate things. Valid changes may need to remain in place.
 
-**Backup cấu hình có liên quan đến thu hồi quyền không?**
+**Are configuration backups related to privilege revocation?**
 
-Có. Nó có thể chứa credential hoặc cấu hình gán quyền cũ; khôi phục thiếu đối soát có thể đưa quyền đó trở lại.
+Yes. They may contain old credentials or privilege assignments; restoring without reconciliation can reintroduce those privileges.
 
-**Điều gì chứng minh job quản trị đã kết thúc?**
+**What proves an administrative job has finished?**
 
-Có bằng chứng về kết quả tác vụ, trạng thái cuối, quyền tạm, phiên đang mở và truy cập tồn dư trong phạm vi đã xác định.
+Evidence of task outcome, final state, temporary privileges, active sessions, and residual access within the defined scope.

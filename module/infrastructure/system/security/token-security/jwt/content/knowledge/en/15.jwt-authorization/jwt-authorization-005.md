@@ -1,16 +1,16 @@
-# Ràng buộc quyền với audience, tenant và tài nguyên đích
+# Binding Authorization to Audience, Tenant, and Target Resource
 
-## 1. Một token phải đúng API, đúng tổ chức và đúng tài nguyên
+## 1. A Token Must Match the Right API, Right Organization, and Right Resource
 
-Trong hệ thống dùng JSON Web Token (JWT) làm access token, một request chỉ nên được chấp nhận khi token được phát hành cho đúng API, chủ thể có quyền trong đúng ngữ cảnh tổ chức và hành động được phép trên đúng tài nguyên.
+In systems using JSON Web Tokens (JWT) as access tokens, a request should only be accepted when the token was issued for the right API, the principal holds permissions in the right organization context, and the action is permitted on the right target resource.
 
-Ba câu hỏi này liên quan nhưng không thể thay thế cho nhau:
+These three questions are related but non-interchangeable:
 
-1. **Audience:** API hoặc resource server nào được phép nhận token?
-2. **Tenant:** Chủ thể đang hoạt động trong tổ chức, workspace hoặc phạm vi dữ liệu nào?
-3. **Tài nguyên đích:** Đối tượng cụ thể nào đang được đọc, sửa, duyệt, tải hoặc xóa?
+1. **Audience:** Which API or resource server is permitted to accept the token?
+2. **Tenant:** In which organization, workspace, or data scope is the principal operating?
+3. **Target resource:** Which specific object is being read, modified, approved, downloaded, or deleted?
 
-Giả sử một nhân viên có access token hợp lệ:
+Suppose an employee holds a valid access token:
 
 ~~~json
 {
@@ -23,39 +23,39 @@ Giả sử một nhân viên có access token hợp lệ:
 }
 ~~~
 
-Đây là payload minh họa sau khi giải mã, không phải token hoàn chỉnh có chữ ký thực. Các claim **tenant_id** và **scope** theo hợp đồng ứng dụng ví dụ.
+This is an illustrative decoded payload, not a complete token with a real signature. The **tenant_id** and **scope** claims follow the example application contract.
 
-Token có audience dành cho Billing API, scope đọc hóa đơn và tenant company-a. Điều đó vẫn không có nghĩa nhân viên được đọc mọi hóa đơn trong company-a, càng không cho phép họ đọc hóa đơn thuộc company-b hoặc dùng token này ở một API khác.
+The token has an audience for the Billing API, an invoice-read scope, and tenant company-a. That still does not mean the employee can read every invoice in company-a, let alone read invoices in company-b or reuse this token at a different API.
 
-Quy tắc cốt lõi:
+Core rule:
 
-> **Audience ràng buộc nơi token được sử dụng; tenant ràng buộc phạm vi tổ chức; chính sách tài nguyên quyết định đối tượng cụ thể mà chủ thể được phép thao tác.**
+> **Audience binds where the token may be used; tenant binds the organizational scope; resource policy decides which specific objects the principal may act upon.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng cho API, resource server và hệ thống nhiều tổ chức. Các nguyên tắc không phụ thuộc ngôn ngữ lập trình hoặc framework cụ thể.
+This article falls under general Security for JSON Web Tokens (JWT), applying to APIs, resource servers, and multi-tenant systems. The principles are independent of any specific programming language or framework.
 
-## 2. Phân biệt ba lớp ràng buộc
+## 2. Distinguishing the Three Binding Layers
 
-| Thành phần | Câu hỏi | Ví dụ | Nguồn ý nghĩa |
+| Component | Question | Example | Source of Meaning |
 | --- | --- | --- | --- |
-| **Audience (aud)** | Token dành cho API/resource server nào? | https://api.example.test/billing | Registered claim của JWT; giá trị do issuer và API thống nhất. |
-| **Tenant context** | Quyền đang được áp dụng trong tổ chức nào? | company-a | Thường là custom claim hoặc ngữ cảnh được xác minh từ nguồn quyền. |
-| **Target resource** | Chủ thể được thao tác trên object nào? | INV-100 | ID và thuộc tính tài nguyên từ nguồn dữ liệu đáng tin cậy, kết hợp chính sách. |
+| **Audience (aud)** | Which API/resource server is the token intended for? | https://api.example.test/billing | JWT registered claim; value agreed upon by issuer and API. |
+| **Tenant context** | In which organization are the privileges being applied? | company-a | Usually a custom claim or context verified from an authorization source. |
+| **Target resource** | Which object may the principal act upon? | INV-100 | Resource ID and attributes from a trusted data source, evaluated with policy. |
 
-Ba lớp này bảo vệ các ranh giới khác nhau:
+These three layers protect distinct boundaries:
 
-- Kiểm tra **audience** ngăn token dành cho API A bị dùng như token dành cho API B.
-- Kiểm tra **tenant** ngăn quyền của một tổ chức bị áp dụng sang tổ chức khác.
-- Kiểm tra **tài nguyên đích** ngăn người dùng hợp lệ truy cập object ngoài quyền, ngay cả khi object nằm trong cùng tenant.
+- Checking **audience** prevents a token meant for API A from being accepted as a token for API B.
+- Checking **tenant** prevents privileges from one organization from leaking into another organization.
+- Checking **target resource** prevents valid users from accessing unauthorized objects, even within the same tenant.
 
-Không thể thay thế một lớp bằng lớp khác. Token có audience đúng vẫn có thể sai tenant; tenant đúng vẫn có thể truy cập sai object; object ID hợp lệ không chứng minh token được cấp cho API đang nhận request.
+One layer cannot substitute for another. A token with the right audience can still have the wrong tenant; the right tenant can still target the wrong object; a valid object ID does not prove the token was issued for the API receiving the request.
 
-## 3. Audience: token được cấp cho ai nhận?
+## 3. Audience: Who Is the Token Issued For?
 
-### 3.1. Ý nghĩa của claim aud
+### 3.1. Meaning of the aud Claim
 
-Trong JWT, claim đăng ký **aud** (audience) xác định những bên nhận mà JWT hướng tới. Giá trị có thể là một chuỗi hoặc một mảng chuỗi theo cấu trúc JWT. Bên nhận phải xác định danh tính của chính mình và kiểm tra token có audience phù hợp.
+In JWT, the registered **aud** (audience) claim identifies the recipients the JWT is intended for. Its value can be a single string or an array of strings per JWT structure. Each recipient must identify itself and verify that the token carries a matching audience.
 
-Ví dụ token dành cho Billing API:
+Example token intended for the Billing API:
 
 ~~~json
 {
@@ -66,41 +66,41 @@ Ví dụ token dành cho Billing API:
 }
 ~~~
 
-Billing API được cấu hình với audience kỳ vọng:
+The Billing API is configured with the expected audience:
 
 ~~~text
 https://api.example.test/billing
 ~~~
 
-API chỉ chấp nhận token nếu giá trị audience đáp ứng hợp đồng của chính API. Không được bỏ qua kiểm tra **aud** chỉ vì chữ ký hợp lệ hoặc issuer được tin cậy.
+The API accepts the token only if the audience value satisfies that API's own contract. Never skip **aud** validation merely because the signature is valid or the issuer is trusted.
 
-### 3.2. Một issuer có thể phát hành token cho nhiều API
+### 3.2. One Issuer Can Issue Tokens for Multiple APIs
 
-Một hệ thống có nhiều resource server:
+A system with multiple resource servers:
 
 ~~~text
 Identity Provider
     |
-    +---- token dành cho Billing API
+    +---- token for Billing API
     |
-    +---- token dành cho Reporting API
+    +---- token for Reporting API
     |
-    +---- token dành cho Document API
+    +---- token for Document API
 ~~~
 
-Mỗi API nên có định danh audience riêng, ví dụ:
+Each API should have its own distinct audience identifier, for example:
 
-| Resource server | Audience ví dụ |
+| Resource Server | Example Audience |
 | --- | --- |
 | Billing API | https://api.example.test/billing |
 | Reporting API | https://api.example.test/reporting |
 | Document API | https://api.example.test/documents |
 
-Nếu client lấy token dành cho Billing API rồi gửi tới Document API, Document API phải từ chối do audience không phù hợp, dù issuer và chữ ký đều hợp lệ.
+If a client takes a token issued for the Billing API and sends it to the Document API, the Document API must reject it because the audience does not match, even though issuer and signature are valid.
 
-### 3.3. Audience dạng mảng
+### 3.3. Array Audiences
 
-JWT cho phép **aud** là một chuỗi hoặc mảng các chuỗi. Ví dụ:
+JWT permits **aud** to be a string or an array of strings. Example:
 
 ~~~json
 {
@@ -111,17 +111,17 @@ JWT cho phép **aud** là một chuỗi hoặc mảng các chuỗi. Ví dụ:
 }
 ~~~
 
-API cần áp dụng chính sách audience đã công bố:
+The API must enforce its published audience policy:
 
-- Nếu hợp đồng yêu cầu một audience duy nhất, từ chối token có thêm audience ngoài dự kiến.
-- Nếu hợp đồng cho phép nhiều audience, xác định rõ API nào được nhận và quyền nào có hiệu lực ở từng API.
-- Không dùng việc một API xuất hiện trong mảng làm lý do bỏ qua các kiểm tra scope, tenant hoặc tài nguyên.
+- If the contract requires a single audience, reject tokens containing unexpected extra audiences.
+- If the contract permits multiple audiences, explicitly specify which APIs may accept it and which privileges apply at each API.
+- Never treat appearing in the array as a reason to skip scope, tenant, or resource checks.
 
-Trong nhiều kiến trúc, phát hành token riêng cho từng resource server giúp giới hạn phạm vi và giảm nguy cơ token bị dùng sai dịch vụ. Nếu một token được chấp nhận bởi nhiều audience, mọi bên nhận cần hiểu chính xác cùng một hợp đồng và giới hạn quyền.
+In many architectures, issuing dedicated tokens per resource server bounds scope and lowers the risk of cross-service token misuse. If one token is accepted by multiple audiences, every recipient must enforce the exact same contract and privilege boundaries.
 
-### 3.4. Audience không phải client_id
+### 3.4. Audience Is Not client_id
 
-**aud** trả lời câu hỏi token dành cho resource server nào. **client_id** (trong các profile hoặc hợp đồng có claim này) nhận diện ứng dụng khách liên quan đến việc xin hoặc sử dụng token. Hai giá trị có vai trò khác nhau:
+**aud** answers which resource server the token is intended for. **client_id** (in profiles or contracts carrying that claim) identifies the client application involved in requesting or using the token. The two values serve different roles:
 
 ~~~text
 client_id = billing-portal
@@ -129,25 +129,25 @@ aud       = https://api.example.test/billing
 sub       = user-514
 ~~~
 
-- **client_id:** ứng dụng khách.
-- **aud:** API nhận token.
-- **sub:** chủ thể mà token đại diện theo issuer.
+- **client_id:** the client application.
+- **aud:** the API receiving the token.
+- **sub:** the principal represented by the token per the issuer.
 
-Không dùng client_id thay cho audience, và không giả định client_id là người dùng cuối.
+Do not use client_id in place of audience, and do not assume client_id is the end user.
 
-### 3.5. ID token và access token không thể thay thế cho nhau
+### 3.5. ID Tokens and Access Tokens Are Not Interchangeable
 
-Trong OpenID Connect, ID token được phát hành để ứng dụng khách nhận thông tin xác thực người dùng; access token được dùng để truy cập resource server theo phạm vi được cấp. Một ID token có chữ ký hợp lệ không vì thế trở thành access token hợp lệ cho API.
+In OpenID Connect, ID tokens are issued for the client application to receive user authentication information; access tokens are used to access resource servers within granted scopes. A validly signed ID token does not thereby become a valid API access token.
 
-API cần kiểm tra đúng loại token/profile, issuer, audience, thời gian và các yêu cầu claims. Không chấp nhận một token chỉ vì nó là JWT và có chữ ký đúng.
+APIs must verify token type/profile, issuer, audience, timestamps, and required claims. Never accept a token solely because it is a JWT with a valid signature.
 
-Với hệ thống áp dụng JWT Profile for OAuth 2.0 Access Tokens (RFC 9068), profile này định nghĩa cách biểu diễn access token, bao gồm dấu hiệu kiểu token và các claim liên quan. Hệ thống dùng profile khác phải theo hợp đồng của chính mình.
+For systems adopting the JWT Profile for OAuth 2.0 Access Tokens (RFC 9068), that profile defines how access tokens are represented, including token type indicators and associated claims. Systems using other profiles must follow their own contracts.
 
-## 4. Audience trong OAuth và Resource Indicators
+## 4. Audience in OAuth and Resource Indicators
 
-Trong OAuth 2.0, ứng dụng khách cần xin token dành cho một resource server cụ thể. **OAuth 2.0 Resource Indicators** (RFC 8707) định nghĩa tham số request **resource** để client chỉ ra tài nguyên mà token được dự kiến sử dụng.
+In OAuth 2.0, client applications need to request tokens targeted at a specific resource server. **OAuth 2.0 Resource Indicators** (RFC 8707) defines the **resource** request parameter so clients can indicate the intended target resource for the token.
 
-Ví dụ yêu cầu cấp token có thể mang:
+An example token request might carry:
 
 ~~~http
 POST /token HTTP/1.1
@@ -158,24 +158,24 @@ grant_type=authorization_code&
 resource=https%3A%2F%2Fapi.example.test%2Fbilling
 ~~~
 
-Authorization server dùng thông tin resource theo chính sách để quyết định cấp token dành cho resource đó. Token được phát hành sau đó cần có audience phù hợp với resource server theo profile và hợp đồng được áp dụng.
+The authorization server uses the resource parameter per policy to decide whether to issue a token for that resource. The issued token must then carry an audience matching the resource server according to the applied profile and contract.
 
-Lưu ý:
+Notes:
 
-- Tham số request **resource** theo RFC 8707 không phải một registered claim bắt buộc trong mọi JWT.
-- Client yêu cầu một resource không có nghĩa authorization server phải chấp thuận; server phải xác minh client, grant, user, policy và quyền được cấp.
-- Resource identifier cần ổn định và được quản lý; không lấy URL tùy ý từ client rồi tin rằng đó là API được phép.
-- Resource server vẫn xác minh **aud** trên token nhận được.
+- The **resource** request parameter from RFC 8707 is not a mandatory registered claim inside every JWT.
+- A client requesting a resource does not obligate the authorization server to approve it; the server must verify client, grant, user, policy, and allowed privileges.
+- Resource identifiers should be stable and managed; never accept arbitrary client-supplied URLs and trust them as authorized APIs.
+- Resource servers still verify **aud** on received tokens.
 
-Resource Indicators giúp ràng buộc token vào nơi sử dụng dự kiến, giảm tình huống một token rộng được dùng khắp hệ thống.
+Resource Indicators help bind tokens to their intended target, reducing scenarios where a single broad token works everywhere.
 
-## 5. Tenant: quyền đang áp dụng trong tổ chức nào?
+## 5. Tenant: In Which Organization Are Privileges Applied?
 
-Audience xác định API nhận token, nhưng thường không đủ để giới hạn dữ liệu giữa các khách hàng của cùng API. Một Billing API có thể phục vụ hàng nghìn công ty; mỗi công ty là một tenant.
+Audience identifies the receiving API, yet is usually insufficient to isolate data across customers sharing that API. A single Billing API may serve thousands of companies; each company is a tenant.
 
-### 5.1. Tenant là ngữ cảnh phân quyền
+### 5.1. Tenant Is an Authorization Context
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -186,21 +186,21 @@ Ví dụ:
 }
 ~~~
 
-Trong hợp đồng ứng dụng này, **tenant_id** xác định ngữ cảnh tổ chức mà các quyền liên quan được áp dụng. Đây là custom claim, không phải registered claim có ngữ nghĩa chung bắt buộc trong JWT.
+Under this application contract, **tenant_id** identifies the organizational context in which associated privileges apply. This is a custom claim, not a registered JWT claim with universal mandatory semantics.
 
-API phải biết:
+The API must know:
 
-- Ai có thẩm quyền phát hành tenant_id?
-- Tenant đó có thuộc membership hiện hành của principal không?
-- Token có đại diện cho một tenant duy nhất hay nhiều tenant?
-- Quyền nào được áp dụng trong tenant đó?
-- Resource thực tế có thuộc tenant đã xác minh không?
+- Who has authority to assert tenant_id?
+- Does that tenant belong to the principal's live membership?
+- Does the token represent a single tenant or multiple tenants?
+- Which privileges apply within that tenant?
+- Does the actual resource belong to the verified tenant?
 
-Không dùng tenant_id từ token như một bằng chứng duy nhất nếu membership có thể thay đổi hoặc cần thu hồi nhanh. Tùy rủi ro, API có thể tra cứu membership hiện hành hoặc kiểm tra phiên bản quyền.
+Do not treat tenant_id from the token as sole proof if membership can change or needs prompt revocation. Depending on risk, the API may query current membership or check an authorization version.
 
-### 5.2. Một tenant trên mỗi access token
+### 5.2. One Tenant per Access Token
 
-Một mô hình thường dễ kiểm tra là token chỉ mang một tenant context:
+A pattern that is straightforward to verify is carrying only a single tenant context per token:
 
 ~~~json
 {
@@ -213,20 +213,20 @@ Một mô hình thường dễ kiểm tra là token chỉ mang một tenant cont
 }
 ~~~
 
-Khi người dùng chuyển sang company-b, ứng dụng lấy token có tenant context phù hợp theo quy trình cấp quyền. Resource server không tự đổi tenant chỉ vì client sửa URL.
+When the user switches to company-b, the application obtains a token carrying the matching tenant context via the authorization workflow. The resource server does not switch tenants merely because the client edited the URL.
 
-Ưu điểm:
+Advantages:
 
-- Claims gọn và rõ ràng.
-- Ít nhập nhằng khi kiểm tra tenant.
-- Dễ giới hạn quyền và audit theo từng ngữ cảnh.
-- Ít nguy cơ hợp nhất quyền từ nhiều tenant.
+- Concise and unambiguous claims.
+- Minimal ambiguity when checking tenant boundaries.
+- Straightforward privilege scoping and per-context auditing.
+- Low risk of merging privileges across tenants.
 
-Giới hạn là client có thể cần xin token mới khi đổi tenant. Việc này cần được cân nhắc với trải nghiệm và chính sách cấp token.
+The trade-off is that clients may need to acquire a new token when switching tenants, which must be weighed against UX and token-issuance policies.
 
-### 5.3. Nhiều tenant trong một token
+### 5.3. Multiple Tenants in One Token
 
-Một hệ thống có thể thiết kế custom claim cho nhiều tenant:
+A system may design a custom claim for multiple tenants:
 
 ~~~json
 {
@@ -237,28 +237,28 @@ Một hệ thống có thể thiết kế custom claim cho nhiều tenant:
 }
 ~~~
 
-Đây không phải định dạng chuẩn JWT. Nếu chọn mô hình này, hợp đồng phải quy định:
+This is not a JWT standard format. If chosen, the contract must specify:
 
-- Cách chọn tenant đang hoạt động cho request.
-- Cách đối chiếu tenant được chọn với resource thật.
-- Cách biểu diễn role, scope và permission theo từng tenant.
-- Giới hạn kích thước token và số tenant.
-- Cách cập nhật hoặc thu hồi quyền của riêng một tenant.
-- Hành vi khi claim thiếu, sai kiểu hoặc chứa tenant không được hỗ trợ.
+- How the active tenant for a request is selected.
+- How the selected tenant is matched against the actual resource.
+- How roles, scopes, and permissions are represented per tenant.
+- Token size limits and maximum tenant count.
+- How privileges for a single tenant are updated or revoked.
+- Behavior when the claim is missing, mistyped, or contains unsupported tenants.
 
-Không gom permission của company-a và company-b thành một danh sách toàn cục:
+Never flatten company-a and company-b permissions into one global list:
 
 ~~~text
 company-a: invoice.read, invoice.approve
 company-b: invoice.read
 
-Sai nếu gộp thành:
+Incorrect if flattened to:
 invoice.read, invoice.approve
 ~~~
 
-Việc gộp làm mất ngữ cảnh, có thể cho phép duyệt hóa đơn company-b dù quyền duyệt chỉ được cấp ở company-a.
+Flattening strips context and could allow approving company-b invoices even though approval rights were only granted in company-a.
 
-### 5.4. Tenant trong URL không phải tenant được cấp quyền
+### 5.4. Tenant in URL Is Not an Authorized Tenant
 
 Request:
 
@@ -267,15 +267,15 @@ GET /tenants/company-b/invoices/INV-200 HTTP/1.1
 Authorization: Bearer <token-for-company-a>
 ~~~
 
-Đường dẫn chỉ nói client muốn truy cập company-b. API phải xác minh principal có membership và quyền phù hợp ở company-b hay không. Nếu token chỉ dành cho company-a và hợp đồng không cho phép chuyển ngữ cảnh, request phải bị từ chối.
+The path only expresses which tenant the client wants to access. The API must verify whether the principal has active membership and matching permissions in company-b. If the token is scoped solely to company-a and the contract disallows context switching, the request must be denied.
 
-Tenant được chọn có thể đến từ path, header, query hoặc body. Vị trí truyền không làm nó đáng tin cậy. Server phải xác minh tenant đó dựa trên token và nguồn membership có thẩm quyền.
+The selected tenant may arrive via path, header, query, or body. Transport location does not make it trustworthy. The server must verify that tenant against the token and authoritative membership sources.
 
-## 6. Tài nguyên đích: object cụ thể mà request muốn thao tác
+## 6. Target Resource: The Specific Object the Request Acts Upon
 
-Ngay cả khi audience và tenant đều đúng, API vẫn phải kiểm tra object cụ thể.
+Even when both audience and tenant match, the API must still check the specific object.
 
-Ví dụ:
+Example:
 
 ~~~text
 Audience: Billing API
@@ -288,24 +288,24 @@ INV-101: company-a, owner=user-999
 INV-200: company-b, owner=user-514
 ~~~
 
-Kết quả có thể là:
+Outcomes may be:
 
-| Request | Audience | Tenant | Quyền trên object | Quyết định |
+| Request | Audience | Tenant | Object Permission | Decision |
 | --- | --- | --- | --- | --- |
-| Đọc INV-100 | Đúng | Đúng | Là owner và các điều kiện khác đạt | **ALLOW** |
-| Đọc INV-101 | Đúng | Đúng | Không phải owner, không có quyền chia sẻ/kiểm toán | **DENY** |
-| Đọc INV-200 | Đúng | Không phù hợp | Object thuộc tenant khác | **DENY** |
-| Gửi token Billing tới Document API | Sai | Không cần xét tiếp | Audience không dành cho API này | **Từ chối token** |
+| Read INV-100 | Valid | Valid | Is owner and other conditions pass | **ALLOW** |
+| Read INV-101 | Valid | Valid | Not owner, no share/audit permission | **DENY** |
+| Read INV-200 | Valid | Mismatch | Object belongs to another tenant | **DENY** |
+| Send Billing token to Document API | Wrong | No need to proceed | Audience not meant for this API | **Reject token** |
 
-### 6.1. Resource phải được tải từ nguồn đáng tin cậy
+### 6.1. Resources Must Be Loaded from a Trusted Source
 
-ID trong URL, query hoặc body chỉ là khóa để tìm object:
+An ID in the URL, query, or body is merely a lookup key:
 
 ~~~http
 GET /invoices/INV-101
 ~~~
 
-API cần tải bản ghi hóa đơn và đọc các thuộc tính như:
+The API must load the invoice record and read attributes such as:
 
 ~~~text
 invoice.id
@@ -316,80 +316,80 @@ invoice.classification
 invoice.created_by
 ~~~
 
-Những thuộc tính này phải đến từ kho dữ liệu hoặc dịch vụ quản lý tài nguyên có thẩm quyền. Không tin các giá trị owner_id, tenant_id hoặc state do client gửi kèm để tự chứng minh quyền.
+These attributes must come from an authoritative data store or resource service. Never trust client-submitted owner_id, tenant_id, or state values to self-prove authorization.
 
-### 6.2. Quyền phụ thuộc hành động
+### 6.2. Permissions Depend on the Action
 
-Một principal có thể được phép đọc nhưng không được sửa hoặc duyệt:
+A principal may be allowed to read without being allowed to edit or approve:
 
-| Action | Kiểm tra quyền ví dụ |
+| Action | Example Authorization Check |
 | --- | --- |
-| invoice.read | Scope đọc và quan hệ owner/auditor trong tenant. |
-| invoice.update | Permission sửa, owner hoặc quan hệ quản lý, trạng thái cho phép sửa. |
-| invoice.approve | Permission duyệt, role hiện hành, giới hạn phê duyệt và điều kiện tách nhiệm vụ. |
-| invoice.delete | Permission xóa, trạng thái, retention và quyền quản trị phù hợp. |
+| invoice.read | Read scope and owner/auditor relationship within tenant. |
+| invoice.update | Update permission, owner or manager relationship, editable state. |
+| invoice.approve | Approve permission, active role, approval limits, and separation-of-duties rules. |
+| invoice.delete | Delete permission, state, retention, and appropriate admin rights. |
 
-Không suy quyền từ tên role chung hoặc từ việc token có một scope gần giống. API cần ánh xạ action cụ thể vào chính sách.
+Never infer permissions from generic role names or from a token holding a similar-sounding scope. The API must map each specific action to its policy.
 
-### 6.3. Quyền phụ thuộc quan hệ
+### 6.3. Permissions Depend on Relationships
 
-Không phải mọi quyền đều dựa trên owner. Một tài liệu có thể được chia sẻ cho người dùng hoặc nhóm. Chính sách cần xác minh quan hệ còn hiệu lực:
-
-~~~text
-ALLOW document.read nếu:
-    principal là owner
-    OR có direct share còn hiệu lực
-    OR principal thuộc group được chia sẻ
-    OR principal có vai trò kiểm toán trong tenant
-~~~
-
-Khi chia sẻ bị thu hồi, API phải nhận biết thay đổi theo yêu cầu thu hồi của hệ thống. Một claim role trong token không tự cập nhật theo quan hệ chia sẻ.
-
-## 7. Ghép audience, tenant và tài nguyên thành một quyết định
-
-Một quyết định truy cập có thể được mô tả:
+Not every permission is ownership-based. A document may be shared with users or groups. Policies must verify active relationships:
 
 ~~~text
-ALLOW khi:
-    token hợp lệ
-    AND expected_audience nằm trong token.aud
-    AND token purpose/profile đúng cho API
-    AND principal được xác định từ issuer + subject
-    AND tenant context được phép và còn hiệu lực
-    AND resource thuộc tenant context đã xác minh
-    AND scope/permission cho phép action
-    AND policy cho phép principal thao tác trên resource
-    AND context nghiệp vụ phù hợp
-
-Mọi điều kiện bắt buộc không đạt: DENY
+ALLOW document.read if:
+    principal is owner
+    OR active direct share exists
+    OR principal belongs to shared group
+    OR principal holds audit role in tenant
 ~~~
 
-Thứ tự có thể thay đổi theo cách triển khai, nhưng API không được thực thi hành động trước khi có đủ bằng chứng cho phép.
+When a share is revoked, the API must observe the change per system revocation requirements. A role claim inside a token does not automatically update with sharing state.
 
-### 7.1. Sơ đồ quyết định
+## 7. Combining Audience, Tenant, and Resource Into One Decision
+
+An access decision can be expressed as:
+
+~~~text
+ALLOW when:
+    token is valid
+    AND expected_audience is in token.aud
+    AND token purpose/profile matches the API
+    AND principal is resolved from issuer + subject
+    AND tenant context is authorized and active
+    AND resource belongs to verified tenant context
+    AND scope/permission allows the action
+    AND policy allows principal to perform action on resource
+    AND business context matches
+
+Any required condition fails: DENY
+~~~
+
+Exact evaluation order may vary by implementation, but the API must never execute the action before having sufficient authorization evidence.
+
+### 7.1. Decision Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Request tới resource server"] --> B{"JWT hợp lệ và đúng loại token?"}
-    B -- "Không" --> X["Từ chối xác thực"]
-    B -- "Có" --> C{"aud dành cho API hiện tại?"}
-    C -- "Không" --> X
-    C -- "Có" --> D["Xác định principal và tenant context"]
-    D --> E{"Principal được phép dùng tenant?"}
-    E -- "Không" --> Y["DENY"]
-    E -- "Có" --> F["Tải resource từ nguồn tin cậy"]
-    F --> G{"Resource thuộc tenant đã xác minh?"}
-    G -- "Không" --> Y
-    G -- "Có" --> H{"Scope/permission cho phép action?"}
-    H -- "Không" --> Y
-    H -- "Có" --> I{"Object policy cho phép?"}
-    I -- "Không" --> Y
-    I -- "Có" --> J["Thực thi action"]
+    A["Request to resource server"] --> B{"Valid JWT and matching token type?"}
+    B -- "No" --> X["Reject authentication"]
+    B -- "Yes" --> C{"aud targets current API?"}
+    C -- "No" --> X
+    C -- "Yes" --> D["Resolve principal and tenant context"]
+    D --> E{"Principal authorized for tenant?"}
+    E -- "No" --> Y["DENY"]
+    E -- "Yes" --> F["Load resource from trusted source"]
+    F --> G{"Resource belongs to verified tenant?"}
+    G -- "No" --> Y
+    G -- "Yes" --> H{"Scope/permission allows action?"}
+    H -- "No" --> Y
+    H -- "Yes" --> I{"Object policy allows?"}
+    I -- "No" --> Y
+    I -- "Yes" --> J["Execute action"]
 ~~~
 
-### 7.2. Vì sao phải kiểm tra audience trước khi dùng claims phân quyền?
+### 7.2. Why Check Audience Before Consuming Authorization Claims?
 
-Giả sử Reporting API nhận một token có:
+Suppose the Reporting API receives a token containing:
 
 ~~~json
 {
@@ -401,56 +401,56 @@ Giả sử Reporting API nhận một token có:
 }
 ~~~
 
-Reporting API không được đọc claim scope rồi quyết định rằng user có quyền đọc báo cáo. Token được cấp cho Billing API. Dù hai API cùng dùng issuer, subject và tenant, audience vẫn sai.
+The Reporting API must not read the scope claim and decide the user can read reports. The token was issued for the Billing API. Even though both APIs share the same issuer, subject, and tenant, the audience is wrong.
 
-Kiểm tra audience sớm giúp tránh việc một dịch vụ sử dụng claims có ý nghĩa trong hợp đồng của dịch vụ khác.
+Checking audience early prevents one service from acting on claims intended under another service's contract.
 
-## 8. Token substitution và confused deputy
+## 8. Token Substitution and Confused Deputy
 
-### 8.1. Token substitution
+### 8.1. Token Substitution
 
-Token substitution xảy ra khi một token hợp lệ cho một mục đích hoặc resource server bị dùng ở một nơi khác không được dự kiến.
+Token substitution occurs when a token valid for one purpose or resource server is used in another unintended place.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Client lấy access token dành cho Billing API.
-2. Client gửi token đó tới Document API.
-3. Document API chỉ kiểm tra chữ ký và exp.
-4. Document API chấp nhận token dù aud không dành cho nó.
+1. Client obtains an access token meant for the Billing API.
+2. Client sends that token to the Document API.
+3. Document API only verifies signature and exp.
+4. Document API accepts the token even though aud is not for it.
 ~~~
 
-Đây là lỗi thiếu ràng buộc audience. Kẻ tấn công có thể tận dụng token có quyền ở dịch vụ này để thử truy cập dịch vụ khác.
+This is a missing audience-binding vulnerability. An attacker can leverage a token valid at one service to probe or access another service.
 
-Phòng tránh:
+Prevention:
 
-- Mỗi resource server xác minh audience của chính mình.
-- Token có mục đích và profile rõ ràng.
-- Không dùng ID token thay access token.
-- Không dùng một khóa/issuer đáng tin làm lý do bỏ qua audience.
-- Giới hạn scope/permission theo resource server.
+- Every resource server verifies its own audience.
+- Tokens carry explicit purpose and profile indicators.
+- Never use ID tokens as access tokens.
+- Never use a shared trusted key/issuer as an excuse to skip audience checks.
+- Scope scopes/permissions per resource server.
 
-### 8.2. Confused deputy
+### 8.2. Confused Deputy
 
-**Confused deputy** là tình huống một thành phần có quyền cao bị đánh lừa để dùng quyền của nó thay mặt một caller không đủ quyền.
+A **confused deputy** occurs when a high-privilege component is tricked into exercising its privileges on behalf of an under-privileged caller.
 
-Ví dụ, Billing API có quyền gọi Document API để tải chứng từ. Người dùng A chỉ được đọc hóa đơn của company-a nhưng gửi yêu cầu khiến Billing API tải chứng từ của company-b. Nếu Billing API dùng credential dịch vụ rộng của mình mà không kiểm tra quyền của người dùng trên tài liệu đích, Document API có thể thấy một service principal hợp lệ và trả dữ liệu.
+For example, the Billing API has permission to call the Document API to fetch attachments. User A may only read company-a invoices, yet sends a request causing the Billing API to fetch a company-b document. If the Billing API uses its broad service credential without checking User A's permissions on the target document, the Document API sees a valid service principal and returns the data.
 
-Đường gọi nội bộ vẫn cần giữ ngữ cảnh ủy quyền:
+Internal call paths must preserve authorization context:
 
-- Kiểm tra quyền của caller trên tài nguyên trước khi gọi dịch vụ tiếp theo.
-- Dùng token dành cho đúng downstream audience.
-- Giới hạn quyền của token downstream theo hành động và tài nguyên cần thiết.
-- Nếu dùng service identity, phân biệt quyền của service với quyền được ủy quyền từ caller.
-- Không để dịch vụ có quyền rộng trở thành proxy vượt qua kiểm soát của người dùng.
+- Check the caller's permissions on the resource before calling downstream services.
+- Use a token issued for the exact downstream audience.
+- Narrow downstream token privileges to the required action and resource.
+- When using service identity, distinguish service privileges from privileges delegated by the caller.
+- Never let a broad-privilege service act as an open proxy bypassing user controls.
 
-### 8.3. Token forwarding và token exchange
+### 8.3. Token Forwarding and Token Exchange
 
-Không nên chuyển nguyên access token của API A sang API B nếu token có audience chỉ dành cho API A. Một lựa chọn là yêu cầu authorization server cấp token mới dành cho API B, với quyền hẹp hơn theo luồng ủy quyền được thiết kế.
+Never forward API A's raw access token to API B if that token's audience is solely API A. One option is asking the authorization server to issue a new token for API B with narrower privileges under a designed delegation flow.
 
-OAuth 2.0 Token Exchange (RFC 8693) mô tả cơ chế đổi token. Hệ thống có thể dùng token đầu vào đại diện cho subject/actor và yêu cầu token đầu ra dành cho resource server tiếp theo, theo chính sách của authorization server.
+OAuth 2.0 Token Exchange (RFC 8693) describes a mechanism for exchanging tokens. A system can present an input token representing subject/actor and request an output token targeted at the next resource server per authorization server policy.
 
-Ví dụ về mục tiêu:
+Conceptual illustration:
 
 ~~~text
 Incoming token:
@@ -460,14 +460,14 @@ Incoming token:
 Downstream token:
     aud = Document API
     scope = document:read
-    resource/tenant constraints = chỉ chứng từ cần xử lý
+    resource/tenant constraints = only the required attachment
 ~~~
 
-Đây là minh họa ý tưởng, không phải cú pháp request token exchange đầy đủ. Authorization server phải kiểm tra caller, subject, actor, audience/resource, grant và quyền được phép ủy quyền. Token mới không được tự động kế thừa mọi quyền rộng của token đầu vào.
+This illustrates the concept, not full token-exchange request syntax. The authorization server must verify caller, subject, actor, audience/resource, grant, and allowed delegation. The new token must not automatically inherit all broad privileges of the input token.
 
-## 9. Thiết kế claim và hợp đồng cho audience, tenant
+## 9. Designing Claims and Contracts for Audience and Tenant
 
-Một hợp đồng token cho Billing API có thể định nghĩa:
+A token contract for the Billing API might specify:
 
 ~~~yaml
 contract_id: billing-access/v1
@@ -508,33 +508,33 @@ authorization:
   unsupported_audience: reject_token
 ~~~
 
-Đây là đặc tả ứng dụng minh họa, không phải schema chuẩn bắt buộc của JWT. Các trường tenant_id và phần authorization là quy ước của hệ thống ví dụ.
+This is an illustrative application specification, not a mandatory JWT standard schema. The tenant_id field and authorization section are conventions of the example system.
 
-Hợp đồng nên quy định thêm:
+The contract should further specify:
 
-- Audience là URI hay identifier dạng khác; cách chuẩn hóa và so khớp chính xác.
-- API có chấp nhận nhiều audience không.
-- Một token có thể mang một tenant hay nhiều tenant.
-- Tenant context được chọn bởi ai và được xác minh bằng nguồn nào.
-- Scope nào có hiệu lực cho audience này.
-- Resource server có kiểm tra membership hiện hành không.
-- Object policy cần thuộc tính và quan hệ nào.
-- Hành vi khi thiếu claim, sai kiểu hoặc gặp issuer chưa hỗ trợ.
+- Whether audience is a URI or another identifier form; exact normalization and matching rules.
+- Whether the API accepts multiple audiences.
+- Whether a token carries one tenant or multiple tenants.
+- Who selects tenant context and which source verifies it.
+- Which scopes are valid for this audience.
+- Whether the resource server checks live membership.
+- Which attributes and relationships object policy requires.
+- Behavior when claims are missing, mistyped, or from unsupported issuers.
 
-Không tự động chuẩn hóa URL audience bằng cách bỏ path, đổi scheme hoặc so khớp chuỗi con. Audience phải được so khớp theo định danh đã thống nhất. Ví dụ, https://api.example.test/billing không đồng nghĩa với https://api.example.test/documents.
+Never auto-normalize audience URLs by stripping paths, changing schemes, or substring matching. Audiences must match agreed-upon identifiers exactly. For example, https://api.example.test/billing is not equivalent to https://api.example.test/documents.
 
-## 10. Tránh nhầm lẫn giữa resource server và resource object
+## 10. Avoiding Confusion Between Resource Server and Resource Object
 
-Từ “resource” thường được dùng ở hai mức:
+The word "resource" is commonly used at two levels:
 
-1. **OAuth resource server / API resource:** nơi client dùng access token, ví dụ Billing API. Điều này liên quan đến audience và Resource Indicators.
-2. **Business resource / object:** dữ liệu nghiệp vụ mà API quản lý, ví dụ hóa đơn INV-100, tài liệu DOC-200 hoặc tài khoản ACC-300.
+1. **OAuth resource server / API resource:** where the client presents an access token, such as the Billing API. This relates to audience and Resource Indicators.
+2. **Business resource / object:** domain data managed by the API, such as invoice INV-100, document DOC-200, or account ACC-300.
 
-Một audience có thể đại diện cho API quản lý hàng triệu object. Vì vậy, aud = Billing API không thể liệt kê mọi hóa đơn mà chủ thể được phép đọc.
+One audience can represent an API managing millions of objects. Thus, aud = Billing API cannot enumerate every invoice a principal is allowed to read.
 
-Tương tự, một object ID không phải audience. aud = INV-100 thường không phải cách mô hình hóa quyền đối với object trong một API tổng quát. API cần audience cho resource server, sau đó áp dụng object-level authorization trên object được yêu cầu.
+Likewise, an object ID is not an audience. Setting aud = INV-100 is normally not how object authorization is modeled in a general API. The API needs an audience for the resource server, followed by object-level authorization on the requested object.
 
-Ví dụ:
+Example:
 
 ~~~text
 aud = https://api.example.test/billing
@@ -542,20 +542,20 @@ tenant_id = company-a
 request resource = invoice INV-100
 
 API:
-    xác minh aud
-    xác minh tenant context
-    tải INV-100
-    kiểm tra INV-100 thuộc company-a
-    kiểm tra user có invoice.read trên INV-100
+    verify aud
+    verify tenant context
+    load INV-100
+    verify INV-100 belongs to company-a
+    verify user has invoice.read on INV-100
 ~~~
 
-Không gộp ba lớp thành một claim chung như resource_access = true nếu không có định nghĩa rõ phạm vi và ngữ nghĩa.
+Do not collapse all three layers into a generic claim like resource_access = true without explicit scope and semantics.
 
-## 11. Các trường hợp API và kiến trúc thường gặp
+## 11. Common API and Architecture Scenarios
 
-### 11.1. Một API phục vụ nhiều tenant
+### 11.1. One API Serving Multiple Tenants
 
-Ví dụ Billing API dùng chung cho company-a và company-b:
+For example, the Billing API shared across company-a and company-b:
 
 ~~~text
 Audience: Billing API
@@ -563,11 +563,11 @@ Tenant: company-a
 Object: INV-100 (company-a)
 ~~~
 
-Audience giống nhau cho mọi tenant vì cùng resource server. Tenant mới là ranh giới tổ chức. API phải xác minh tenant membership và object tenant ở từng request.
+The audience is identical across tenants because it is the same resource server. Tenant provides the organizational boundary. The API must verify tenant membership and object tenant on every request.
 
-### 11.2. Nhiều API cùng phục vụ một tenant
+### 11.2. Multiple APIs Serving the Same Tenant
 
-Một người dùng company-a có thể dùng Billing API và Document API:
+A company-a user may access both the Billing API and the Document API:
 
 ~~~text
 Billing token:
@@ -581,31 +581,31 @@ Document token:
     scope = document:read
 ~~~
 
-Tenant có thể giống nhau nhưng audience và scope khác nhau. Không gửi Billing token tới Document API.
+The tenant may be identical, while audience and scope differ. Never send the Billing token to the Document API.
 
-### 11.3. Một tài nguyên được tham chiếu qua nhiều API
+### 11.3. One Resource Referenced Across Multiple APIs
 
-Một hóa đơn có thể được hiển thị ở Billing API và Reporting API. Điều đó không có nghĩa hai API phải dùng chung audience hoặc chính sách.
+An invoice may appear in both the Billing API and the Reporting API. That does not mean the two APIs share an audience or policy:
 
-- Billing API có thể cho phép cập nhật và duyệt.
-- Reporting API có thể chỉ cho phép đọc dữ liệu đã tổng hợp.
-- Document API có thể cho phép tải chứng từ gắn với hóa đơn.
+- Billing API may allow updates and approvals.
+- Reporting API may only allow reading aggregated data.
+- Document API may allow downloading attachments linked to invoices.
 
-Mỗi API kiểm tra token dành cho chính mình và áp dụng policy riêng cho dữ liệu mà nó phục vụ. Nếu một thao tác đi qua nhiều dịch vụ, quyền được ủy quyền phải được giới hạn xuyên suốt chuỗi gọi.
+Each API verifies tokens issued for itself and enforces its own policy for the data it serves. When an operation spans multiple services, delegated permissions must remain bounded throughout the call chain.
 
-### 11.4. Service-to-service
+### 11.4. Service-to-Service
 
-Một service principal có thể có quyền gọi Billing API để xử lý báo cáo. Token của service phải có audience phù hợp và scope hẹp. Nếu service đang thay mặt một user, kiến trúc phải phân biệt:
+A service principal may be authorized to call the Billing API to process reports. Its token must carry a matching audience and narrow scope. If the service acts on behalf of a user, the architecture must distinguish:
 
-- Danh tính của service thực hiện lời gọi.
-- Danh tính của user được ủy quyền.
-- Hành động và tài nguyên được phép trong lần ủy quyền đó.
+- The identity of the calling service.
+- The identity of the delegated user.
+- The actions and resources permitted within that delegation.
 
-Không suy quyền của user từ quyền của service hoặc ngược lại. Service có thể có quyền kỹ thuật rộng hơn, nhưng không được dùng quyền đó để vượt qua chính sách của user khi thao tác được thực hiện thay mặt user.
+Never infer user permissions from service permissions or vice versa. A service may hold broader technical rights, but must never use them to bypass user policies when acting on a user's behalf.
 
-## 12. Pseudocode: xác minh audience, tenant và tài nguyên
+## 12. Pseudocode: Verifying Audience, Tenant, and Resource
 
-Ví dụ dưới đây mô tả một request đọc hóa đơn. Hàm validateAccessToken phải kiểm tra đầy đủ chữ ký, thuật toán, issuer, audience, thời gian và profile token.
+The example below shows an invoice read request. validateAccessToken must fully verify signature, algorithm, issuer, audience, timestamps, and token profile.
 
 ~~~text
 function readInvoice(request):
@@ -666,135 +666,135 @@ function readInvoice(request):
     return HTTP 200 with permittedInvoiceFields(invoice, principal)
 ~~~
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- expectedAudience là định danh của Billing API, không phải tenant hoặc invoice ID.
-- tenant_id được diễn giải theo hợp đồng custom claim và được đối chiếu với membership.
-- loadInvoiceByIdAndTenant giới hạn truy vấn ngay từ nguồn dữ liệu.
-- Chính sách vẫn đánh giá quan hệ của principal với object cụ thể.
-- 404 được dùng trong ví dụ để che giấu object ngoài phạm vi; API có thể dùng 403 nếu hợp đồng yêu cầu.
+- expectedAudience identifies the Billing API, not a tenant or invoice ID.
+- tenant_id is interpreted under the custom claim contract and verified against membership.
+- loadInvoiceByIdAndTenant scopes the query at the data source.
+- Policy still evaluates the principal's relationship to the specific object.
+- 404 is used in this example to conceal out-of-scope objects; an API may return 403 if its contract specifies.
 
-## 13. Những lỗi thường gặp khi ràng buộc audience, tenant và resource
+## 13. Common Mistakes When Binding Audience, Tenant, and Resource
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Không kiểm tra aud | Token dành cho API khác được chấp nhận. | Mỗi resource server xác minh audience của chính mình. |
-| Chấp nhận mọi token cùng issuer | Token đúng issuer nhưng sai mục đích/audience vẫn lọt. | Kiểm tra issuer, audience, profile, thời gian và loại token. |
-| Dùng client_id thay audience | Nhầm ứng dụng khách với API nhận token. | Xác định riêng client, subject và audience. |
-| Dùng ID token làm access token | Token sai mục đích được dùng cho API. | Chỉ chấp nhận access token theo profile/hợp đồng. |
-| Gộp nhiều tenant vào một danh sách permission | Quyền tenant A có thể lan sang tenant B. | Gắn mỗi quyền với tenant context. |
-| Tin tenant_id từ URL hoặc body | Client tự chọn tenant không có quyền. | Xác minh tenant từ token và membership hiện hành. |
-| Coi tenant đúng là đủ | Object khác owner hoặc bị hạn chế vẫn có thể bị truy cập. | Kiểm tra object-level policy. |
-| Coi audience là resource object | Một token cho API bị hiểu nhầm là quyền trên mọi object. | Tách API audience và object authorization. |
-| Forward token nguyên bản sang downstream API | Token có thể sai audience hoặc quyền quá rộng. | Dùng token dành cho downstream resource, cân nhắc token exchange/downscoping. |
-| Dùng service credential thay quyền của user | Confused deputy khiến service dùng quyền rộng thay caller. | Giữ ngữ cảnh ủy quyền và kiểm tra quyền end-to-end. |
-| So khớp audience bằng chuỗi con | Audience gần giống có thể bị chấp nhận nhầm. | So khớp chính xác theo định danh đã thống nhất. |
-| Cho phép nhiều audience không có chính sách | Nhiều API nhận token với quyền/ý nghĩa khác nhau. | Giới hạn audience hoặc định nghĩa rõ quyền theo từng bên nhận. |
+| Skipping aud checks | Tokens meant for other APIs are accepted. | Each resource server verifies its own audience. |
+| Accepting any token from the same issuer | Valid-issuer tokens with wrong purpose/audience slip through. | Check issuer, audience, profile, timestamps, and token type. |
+| Using client_id as audience | Confuses the client app with the receiving API. | Separate client, subject, and audience. |
+| Using ID tokens as access tokens | Wrong-purpose tokens used to call APIs. | Accept only access tokens matching profile/contract. |
+| Merging multiple tenants into one permission list | Tenant A privileges bleed into Tenant B. | Bind every privilege to its tenant context. |
+| Trusting tenant_id from URL or body | Clients pick unauthorized tenants. | Verify tenant from token and live membership. |
+| Treating matching tenant as sufficient | Objects owned by others or restricted remain accessible. | Enforce object-level policy. |
+| Treating audience as resource object | One API token gets treated as permission on all objects. | Separate API audience from object authorization. |
+| Forwarding raw tokens to downstream APIs | Wrong audience or overly broad scope downstream. | Obtain downstream-targeted tokens via token exchange/downscoping. |
+| Using service credentials in place of user permissions | Confused deputy exercises broad rights for caller. | Preserve delegation context and check permissions end-to-end. |
+| Matching audience via substrings | Similar-looking audiences get accepted falsely. | Match exact agreed-upon identifiers. |
+| Allowing multi-audience without policy | Multiple APIs interpret token scope/meaning differently. | Restrict audiences or define per-recipient privileges explicitly. |
 
-## 14. Kiểm thử ranh giới audience, tenant và tài nguyên
+## 14. Testing Audience, Tenant, and Resource Boundaries
 
-Một bộ kiểm thử nên xác minh từng lớp độc lập và các tổ hợp của chúng.
+A test suite should verify each layer independently as well as their combinations.
 
-### 14.1. Kiểm thử audience
-
-~~~text
-Token aud = Billing API, gửi tới Billing API
-    -> có thể tiếp tục kiểm tra các lớp quyền
-
-Token aud = Billing API, gửi tới Document API
-    -> từ chối token
-
-Token aud thiếu
-    -> từ chối nếu hợp đồng yêu cầu audience
-
-Token aud là mảng có Billing API và API khác
-    -> xử lý theo chính sách multi-audience đã công bố
-
-ID token có chữ ký đúng nhưng không phải access token
-    -> từ chối
-~~~
-
-### 14.2. Kiểm thử tenant
+### 14.1. Audience Tests
 
 ~~~text
-Principal là member của company-a, token tenant company-a
-    -> chỉ tiếp tục trong company-a
+Token aud = Billing API, sent to Billing API
+    -> may proceed to permission layer checks
 
-Principal không phải member của company-b
-    -> request company-b bị từ chối
+Token aud = Billing API, sent to Document API
+    -> reject token
 
-Client sửa URL từ company-a sang company-b
-    -> không làm thay đổi tenant được phép
+Token missing aud
+    -> reject if contract requires audience
 
-Membership company-a bị thu hồi sau khi token phát hành
-    -> API xử lý theo cơ chế quyền hiện hành/thu hồi đã thiết kế
+Token aud is array containing Billing API and another API
+    -> handle per published multi-audience policy
 
-Token có nhiều tenant nhưng action chỉ được cấp ở một tenant
-    -> không được áp dụng action sang tenant còn lại
+Validly signed ID token that is not an access token
+    -> reject
 ~~~
 
-### 14.3. Kiểm thử tài nguyên
+### 14.2. Tenant Tests
 
 ~~~text
-Đúng audience + đúng tenant + object thuộc owner
-    -> ALLOW nếu các điều kiện khác đạt
+Principal is member of company-a, token tenant company-a
+    -> proceed only within company-a
 
-Đúng audience + đúng tenant + object thuộc người khác
-    -> DENY nếu không có quan hệ/quyền bổ sung
+Principal is not a member of company-b
+    -> company-b request denied
 
-Đúng audience + sai tenant của object
+Client edits URL from company-a to company-b
+    -> does not alter authorized tenant
+
+company-a membership revoked after token issuance
+    -> API handles per designed live-permission/revocation mechanism
+
+Multi-tenant token with action granted in only one tenant
+    -> must not apply action to the other tenant
+~~~
+
+### 14.3. Resource Tests
+
+~~~text
+Valid audience + valid tenant + object owned by principal
+    -> ALLOW if other conditions pass
+
+Valid audience + valid tenant + object owned by someone else
+    -> DENY unless additional relationship/permission exists
+
+Valid audience + mismatched object tenant
     -> DENY
 
-Đúng audience + đúng tenant + object ở trạng thái bị khóa
+Valid audience + valid tenant + locked object state
     -> DENY
 
-Đúng audience + scope read + request action approve
+Valid audience + read scope + approve action request
     -> DENY
 ~~~
 
-### 14.4. Kiểm thử chuỗi service-to-service
+### 14.4. Service-to-Service Chain Tests
 
-- Billing token không được dùng trực tiếp ở Document API.
-- Token exchange chỉ cấp audience downstream đã được chấp thuận.
-- Downstream token có scope hẹp hơn hoặc bằng quyền được ủy quyền.
-- Service không dùng quyền kỹ thuật rộng để vượt quyền của user.
-- Tenant và resource context được giữ hoặc xác minh lại ở từng service.
-- Audit ghi nhận cả actor/service và subject được đại diện theo hợp đồng.
+- Billing tokens must not work directly on the Document API.
+- Token exchange only issues approved downstream audiences.
+- Downstream token scope is narrower than or equal to delegated privileges.
+- Services cannot use broad technical privileges to bypass user limits.
+- Tenant and resource context are preserved or re-verified at each service.
+- Audit logs record both actor/service and represented subject per contract.
 
-### 14.5. Kiểm thử cấu hình và lỗi
+### 14.5. Configuration and Failure Tests
 
-- API cấu hình nhầm expected audience phải làm token bị từ chối, không fallback sang chấp nhận mọi audience.
-- Claim tenant thiếu hoặc sai kiểu phải xử lý theo hợp đồng, thường là deny.
-- Membership service không khả dụng phải tuân theo chính sách fail-open/fail-closed đã định nghĩa.
-- Cache không được trả quyết định ALLOW của tenant hoặc resource khác.
-- Response không tiết lộ object ngoài phạm vi qua thông báo, metadata hoặc phân trang.
+- Misconfigured expected audience must reject tokens rather than falling back to accepting any audience.
+- Missing or mistyped tenant claims must follow contract handling, typically deny.
+- Unavailable membership service must follow defined fail-open/fail-closed policy.
+- Caches must never serve ALLOW decisions across different tenants or resources.
+- Responses must not leak out-of-scope objects via messages, metadata, or pagination.
 
-## 15. Checklist thiết kế
+## 15. Design Checklist
 
-Trước khi đưa một API vào sử dụng, cần trả lời:
+Before deploying an API, answer:
 
-1. **Audience:** API có một audience định danh ổn định không? Có chấp nhận nhiều audience không?
-2. **Token purpose:** API phân biệt access token với ID token hoặc token loại khác như thế nào?
-3. **Issuer và thuật toán:** những issuer/thuật toán nào được tin cậy; khóa được lấy từ nguồn nào?
-4. **Client và subject:** client nào xin token; token đại diện cho user hay service?
-5. **Tenant:** token biểu diễn một tenant hay nhiều tenant? Nguồn membership và cách thu hồi là gì?
-6. **Scope/permission:** quyền nào có hiệu lực cho audience này; có bị giới hạn theo tenant không?
-7. **Resource:** object được tải từ nguồn nào; tenant, owner, relationship và state lấy từ đâu?
-8. **Action:** read, update, approve, delete, export và download có chính sách riêng không?
-9. **Downstream:** token có bị forward không? Nếu có, audience và quyền có được đổi/thu hẹp đúng cách?
-10. **Service identity:** có phân biệt quyền của service với quyền của user được đại diện không?
-11. **Cache và trạng thái:** quyết định quyền có phụ thuộc membership hoặc trạng thái hiện hành không?
-12. **Audit:** có ghi nhận audience, subject, tenant, action, resource và kết quả cần thiết mà không log token không?
-13. **Testing:** có kiểm thử token sai audience, tenant khác, object khác owner và chuỗi service-to-service không?
+1. **Audience:** Does the API have a stable audience identifier? Are multiple audiences accepted?
+2. **Token purpose:** How does the API distinguish access tokens from ID tokens or other token types?
+3. **Issuer and algorithms:** Which issuers/algorithms are trusted; where are keys retrieved?
+4. **Client and subject:** Which client requests tokens; does the token represent a user or service?
+5. **Tenant:** Does the token represent one or multiple tenants? What are the membership source and revocation method?
+6. **Scope/permission:** Which privileges apply to this audience; are they tenant-scoped?
+7. **Resource:** Where are objects loaded from; where do tenant, owner, relationship, and state originate?
+8. **Action:** Do read, update, approve, delete, export, and download have distinct policies?
+9. **Downstream:** Are tokens forwarded? If so, are audience and privileges exchanged/narrowed properly?
+10. **Service identity:** Are service privileges distinguished from delegated user privileges?
+11. **Cache and state:** Do access decisions depend on live membership or live state?
+12. **Audit:** Are audience, subject, tenant, action, resource, and outcome logged without logging tokens?
+13. **Testing:** Have you tested wrong audience, cross-tenant, cross-owner, and service-to-service chains?
 
-## 16. Ghi nhớ trọng tâm
+## 16. Key Takeaways
 
-- **Audience** xác định resource server dự kiến nhận token; mỗi API phải kiểm tra audience của chính mình.
-- **Tenant** xác định ngữ cảnh tổ chức của quyền; nó thường là custom claim và phải được đối chiếu với membership cùng tài nguyên thực tế.
-- **Tài nguyên đích** là object cụ thể; API phải tải object từ nguồn đáng tin cậy và kiểm tra quyền theo principal, action, resource và context.
-- Đúng audience không có nghĩa đúng tenant; đúng tenant không có nghĩa có quyền trên mọi object.
-- Không dùng client_id thay aud, không dùng ID token làm access token và không forward token sai audience sang downstream.
-- Token exchange/downscoping có thể giúp cấp token cho API tiếp theo với phạm vi hẹp, nhưng authorization server vẫn phải kiểm tra quyền ủy quyền.
-- Khi thiếu bằng chứng cho bất kỳ ràng buộc bắt buộc nào, mặc định từ chối và tránh tiết lộ dữ liệu ngoài phạm vi.
+- **Audience** identifies the intended resource server; every API must validate its own audience.
+- **Tenant** identifies the organizational context of privileges; it is typically a custom claim and must be cross-checked against membership and actual resources.
+- **Target resource** is the concrete object; the API must load it from a trusted source and evaluate authorization over principal, action, resource, and context.
+- Valid audience does not imply valid tenant; valid tenant does not imply access to every object.
+- Never substitute client_id for aud, never accept ID tokens as access tokens, and never forward wrong-audience tokens downstream.
+- Token exchange/downscoping can issue narrowly scoped tokens for downstream APIs, while the authorization server must still verify delegation rights.
+- When evidence for any mandatory binding is missing, deny by default and avoid leaking out-of-scope data.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token, claim aud); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8707 (Resource Indicators for OAuth 2.0); RFC 8693 (OAuth 2.0 Token Exchange); OpenID Connect Core (ID Token và audience). Các chuẩn mô tả token, resource server và luồng ủy quyền; ranh giới tenant và chính sách object cụ thể vẫn do ứng dụng định nghĩa.
+**Technical references:** RFC 7519 (JSON Web Token, aud claim); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8707 (Resource Indicators for OAuth 2.0); RFC 8693 (OAuth 2.0 Token Exchange); OpenID Connect Core (ID Tokens and audience). Standards specify tokens, resource servers, and delegation flows; concrete tenant boundaries and object policies remain application-defined.

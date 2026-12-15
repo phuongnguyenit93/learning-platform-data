@@ -1,137 +1,137 @@
 # SAML endpoint
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Security Assertion Markup Language (SAML) 2.0 trong đăng nhập liên kết giữa Identity Provider (IdP) và Service Provider (SP).
-- Nhận diện các endpoint SAML như Single Sign-On (SSO), Assertion Consumer Service (ACS), Single Logout (SLO) và metadata endpoint.
-- Mô tả luồng SP-initiated và IdP-initiated, các binding thường gặp và dữ liệu được truyền qua từng bước.
-- Thiết lập trust dựa trên entity ID, metadata, chứng thư ký và cấu hình endpoint.
-- Xác minh Response và Assertion theo chữ ký, audience, recipient, destination, request correlation và thời gian.
-- Giảm rủi ro XML Signature Wrapping, replay, login CSRF, open redirect, lộ assertion và cấu hình trust sai.
-- Quản lý vòng đời chứng thư, session, attribute, provisioning và kiểm thử SAML endpoint có phạm vi.
+- Explain the role of Security Assertion Markup Language (SAML) 2.0 in federated login between an Identity Provider (IdP) and a Service Provider (SP).
+- Identify SAML endpoints such as Single Sign-On (SSO), Assertion Consumer Service (ACS), Single Logout (SLO), and metadata endpoints.
+- Describe SP-initiated and IdP-initiated flows, common bindings, and data passed at each step.
+- Establish trust based on entity IDs, metadata, signing certificates, and endpoint configurations.
+- Validate Responses and Assertions for signature, audience, recipient, destination, request correlation, and timing.
+- Mitigate XML Signature Wrapping, replay, login CSRF, open redirects, assertion leakage, and trust misconfigurations.
+- Manage certificate, session, attribute, and provisioning lifecycles and perform scoped SAML endpoint testing.
 
-## 1. SAML endpoint trong identity attack surface
+## 1. SAML endpoints in the identity attack surface
 
-**SAML (Security Assertion Markup Language)** là chuẩn dựa trên XML dùng để trao đổi thông tin xác thực và thuộc tính giữa các miền bảo mật. SAML 2.0 thường được dùng cho Single Sign-On (SSO), cho phép người dùng xác thực tại một Identity Provider (IdP) rồi truy cập ứng dụng đóng vai trò Service Provider (SP) mà không phải đăng nhập lại riêng tại từng ứng dụng.
+**SAML (Security Assertion Markup Language)** is an XML-based standard for exchanging authentication and attribute data across security domains. SAML 2.0 is widely used for Single Sign-On (SSO), allowing users to authenticate at an Identity Provider (IdP) and access applications acting as Service Providers (SP) without logging in separately at each application.
 
-Một **SAML endpoint** là URL mà IdP hoặc SP sử dụng để gửi, nhận hoặc xử lý thông điệp SAML. Những endpoint thường gặp gồm:
+A **SAML endpoint** is a URL used by an IdP or SP to send, receive, or process SAML messages. Common endpoints include:
 
-- IdP Single Sign-On Service: nhận AuthnRequest từ SP và thực hiện luồng đăng nhập.
-- SP Assertion Consumer Service (ACS): nhận SAML Response từ IdP và xử lý Assertion.
-- Single Logout Service (SLO): tiếp nhận hoặc gửi thông điệp đăng xuất liên kết.
-- Metadata endpoint: cung cấp thông tin entity, endpoint, binding và chứng thư công khai.
-- Artifact Resolution Service: giải quyết SAML artifact qua kênh back-channel trong kiến trúc có sử dụng artifact binding.
+- IdP Single Sign-On Service: receives AuthnRequests from SPs and executes the login flow.
+- SP Assertion Consumer Service (ACS): receives SAML Responses from the IdP and processes Assertions.
+- Single Logout Service (SLO): receives or sends federated logout messages.
+- Metadata endpoint: publishes entity details, endpoints, bindings, and public certificates.
+- Artifact Resolution Service: resolves SAML artifacts via back-channel in architectures using artifact bindings.
 
-Các endpoint này tạo ranh giới tin cậy giữa hệ thống quản lý danh tính và ứng dụng. Nếu ACS chấp nhận assertion sai chữ ký, sai audience hoặc không gắn với request hợp lệ, người gọi có thể bị mạo danh. Nếu metadata hoặc chứng thư bị thay đổi trái phép, hai bên có thể tin nhầm endpoint hoặc khóa ký. Nếu SLO xử lý không đúng, phiên có thể còn hiệu lực sau khi người dùng tưởng đã đăng xuất.
+These endpoints form a trust boundary between identity management systems and applications. If an ACS accepts an assertion with an invalid signature, wrong audience, or no binding to a valid request, callers can be impersonated. If metadata or certificates are tampered with, either side may trust the wrong endpoint or signing key. If SLO is mishandled, sessions may remain active after users believe they logged out.
 
-Bề mặt tấn công SAML không chỉ là một URL ACS. Nó bao gồm cấu hình IdP/SP, metadata, chứng thư, XML parser, binding, RelayState, NameID, attribute mapping, session và quy trình cấp/thu hồi quyền.
+The SAML attack surface is more than a single ACS URL. It encompasses IdP/SP configs, metadata, certificates, XML parsers, bindings, RelayState, NameID, attribute mappings, sessions, and provisioning/deprovisioning workflows.
 
-## 2. Các vai trò và khái niệm chính
+## 2. Key roles and concepts
 
-### 2.1. Identity Provider và Service Provider
+### 2.1. Identity Provider and Service Provider
 
-| Thành phần | Vai trò | Trách nhiệm bảo mật |
+| Component | Role | Security responsibilities |
 |---|---|---|
-| Identity Provider (IdP) | Xác thực người dùng và phát hành SAML Response/Assertion | Xác minh người dùng, áp dụng MFA/chính sách đăng nhập, ký thông điệp, giới hạn attribute được phát hành |
-| Service Provider (SP) | Cung cấp ứng dụng và tiêu thụ SAML Assertion | Gửi AuthnRequest khi cần, xác minh Response/Assertion, tạo phiên và ánh xạ danh tính |
-| Browser / User Agent | Chuyển thông điệp giữa IdP và SP trong browser SSO | Không được xem là kênh tin cậy để tự xác minh nội dung SAML |
-| Metadata publisher | Công bố cấu hình SAML của entity | Bảo vệ tính xác thực, tính toàn vẹn và quy trình cập nhật metadata |
-| Administrator | Cấu hình quan hệ tin cậy và vòng đời tích hợp | Phê duyệt entity, endpoint, certificate, attribute và thay đổi |
+| Identity Provider (IdP) | Authenticates users and issues SAML Responses/Assertions | Verify users, enforce MFA/login policies, sign messages, minimize released attributes |
+| Service Provider (SP) | Hosts the application and consumes SAML Assertions | Send AuthnRequests when needed, verify Responses/Assertions, create sessions, and map identities |
+| Browser / User Agent | Relays messages between IdP and SP in browser SSO | Never treat as a trusted channel to self-verify SAML contents |
+| Metadata publisher | Publishes SAML entity configuration | Protect metadata authenticity, integrity, and update workflows |
+| Administrator | Configures trust relationships and integration lifecycles | Approve entities, endpoints, certificates, attributes, and modifications |
 
-Một tổ chức có thể vận hành IdP cho nhiều ứng dụng SP, hoặc một ứng dụng SP tin cậy nhiều IdP. Mỗi quan hệ trust cần được quản lý như một tích hợp riêng với owner, phạm vi, môi trường và thời hạn xem xét.
+An organization may operate an IdP for many SP apps, or an SP app may trust multiple IdPs. Each trust relationship must be managed as a separate integration with an owner, scope, environment, and review schedule.
 
 ### 2.2. Entity ID
 
-Entity ID là định danh duy nhất của IdP hoặc SP trong phạm vi triển khai SAML. Entity ID thường có dạng URI, nhưng không nhất thiết là URL có thể truy cập bằng trình duyệt.
+An Entity ID is a unique identifier for an IdP or SP within a SAML deployment. Entity IDs typically take URI form, though they do not have to be browser-accessible URLs.
 
-Không đồng nhất Entity ID với ACS URL hoặc IdP SSO URL. Chúng có mục đích khác nhau:
+Do not equate Entity IDs with ACS URLs or IdP SSO URLs. They serve distinct purposes:
 
-- Entity ID xác định entity tham gia giao thức.
-- ACS URL xác định nơi SP nhận Response.
-- SSO URL xác định nơi IdP tiếp nhận AuthnRequest theo binding được khai báo.
+- Entity ID identifies an entity participating in the protocol.
+- ACS URL defines where the SP receives Responses.
+- SSO URL defines where the IdP accepts AuthnRequests per declared binding.
 
-Một cấu hình có thể dùng URL tương tự nhau, nhưng hệ thống phải kiểm tra từng trường theo vai trò giao thức của nó.
+A configuration might use similar-looking URLs, but the system must validate each field according to its protocol role.
 
-### 2.3. SAML Response và Assertion
+### 2.3. SAML Response and Assertion
 
-Response là thông điệp SAML được gửi tới SP. Response có thể chứa một hoặc nhiều Assertion. Assertion mang thông tin về subject, điều kiện sử dụng và statement như authentication statement hoặc attribute statement.
+A Response is the SAML message delivered to the SP. A Response may contain one or more Assertions. Assertions carry information about the subject, validity conditions, and statements such as authentication or attribute statements.
 
-SP cần xác định chính xác phần tử đã được ký và phần tử được sử dụng để tạo phiên. Không được xác minh một node rồi lấy subject hoặc attribute từ node khác chưa được bảo vệ bởi chữ ký hợp lệ.
+The SP must pinpoint the exact element that was signed and the element used to create a session. Never verify one node and then extract subject or attributes from a different node not covered by a valid signature.
 
-### 2.4. NameID và Attribute
+### 2.4. NameID and Attributes
 
-NameID xác định subject trong assertion theo format và policy đã thỏa thuận. Attribute có thể chứa email, tên hiển thị, nhóm, vai trò hoặc thông tin tổ chức.
+NameID identifies the subject inside an assertion per agreed format and policy. Attributes may carry email, display name, groups, roles, or organizational info.
 
-Không mặc định email là định danh bất biến. Email có thể thay đổi, được tái sử dụng hoặc không duy nhất giữa các miền. Nên dùng subject identifier ổn định do IdP phát hành và có quy tắc account linking rõ ràng.
+Do not assume email is an immutable identifier. Emails can change, be recycled, or collide across domains. Use a stable subject identifier issued by the IdP alongside explicit account linking rules.
 
-Chỉ yêu cầu những attribute ứng dụng thực sự cần. Attribute dư thừa làm tăng dữ liệu cá nhân được chia sẻ và có thể ảnh hưởng tới quyền nếu SP tự động ánh xạ chúng thành role.
+Request only attributes the application genuinely needs. Excess attributes increase shared personal data and can affect permissions if the SP automatically maps them to roles.
 
-## 3. Các endpoint SAML quan trọng
+## 3. Critical SAML endpoints
 
 ### 3.1. IdP Single Sign-On Service
 
-IdP SSO Service nhận AuthnRequest từ SP theo binding được hỗ trợ, xác thực người dùng và tạo Response. Endpoint này cần được công bố trong metadata IdP với binding phù hợp.
+The IdP SSO Service receives AuthnRequests from SPs over supported bindings, authenticates users, and generates Responses. This endpoint should be published in IdP metadata with appropriate bindings.
 
-Các điểm cần kiểm soát:
+Controls to enforce:
 
-- Chỉ nhận request theo binding và endpoint được cấu hình.
-- Xác minh chữ ký AuthnRequest nếu chính sách yêu cầu hoặc metadata khai báo.
-- Kiểm tra SP entity ID và request hợp lệ.
-- Không cho phép tham số redirect hoặc RelayState tùy ý quyết định đích chuyển hướng.
-- Áp dụng chính sách đăng nhập, MFA và AuthnContext phù hợp.
-- Ghi log sự kiện mà không lưu thông tin xác thực hoặc assertion nhạy cảm không cần thiết.
+- Accept requests only over configured bindings and endpoints.
+- Verify AuthnRequest signatures if required by policy or declared in metadata.
+- Validate SP entity ID and request validity.
+- Never allow arbitrary redirect or RelayState parameters to dictate redirect targets.
+- Enforce login policies, MFA, and appropriate AuthnContext.
+- Log events without storing sensitive credentials or assertions unnecessarily.
 
 ### 3.2. Assertion Consumer Service (ACS)
 
-ACS là endpoint của SP nhận SAML Response từ IdP, thường qua HTTP-POST binding trong browser SSO.
+The ACS is the SP endpoint receiving SAML Responses from the IdP, typically via HTTP-POST binding in browser SSO.
 
-ACS là một ranh giới bảo mật trọng yếu. Nó cần:
+The ACS is a critical security boundary. It must:
 
-- Chỉ chấp nhận Response từ IdP được cấu hình tin cậy.
-- Xác minh chữ ký và thuật toán theo policy.
-- Kiểm tra Destination, Recipient và AudienceRestriction.
-- Kiểm tra thời gian hiệu lực, InResponseTo và trạng thái replay.
-- Xác minh subject confirmation và điều kiện của assertion.
-- Ánh xạ subject và attribute theo policy đã duyệt.
-- Chỉ tạo session sau khi toàn bộ kiểm tra bắt buộc thành công.
+- Accept Responses only from configured trusted IdPs.
+- Verify signatures and algorithms per policy.
+- Check Destination, Recipient, and AudienceRestriction.
+- Check validity timestamps, InResponseTo, and replay status.
+- Validate subject confirmation and assertion conditions.
+- Map subject and attributes per approved policy.
+- Create sessions only after all mandatory checks succeed.
 
-Không tạo session chỉ vì request tới ACS có chứa XML hợp lệ hoặc có trường email. Assertion phải được xác minh theo đúng issuer, chữ ký, audience, recipient, thời gian và request context.
+Never create a session merely because an ACS request contains valid XML or an email field. Assertions must be validated against the exact issuer, signature, audience, recipient, time bounds, and request context.
 
 ### 3.3. Single Logout Service (SLO)
 
-SLO hỗ trợ trao đổi thông điệp đăng xuất giữa IdP và SP. Một bên có thể gửi LogoutRequest để yêu cầu bên kia kết thúc phiên tương ứng; bên nhận trả LogoutResponse theo giao thức.
+SLO supports exchanging logout messages between IdP and SP. One party sends a LogoutRequest asking the peer to terminate corresponding sessions; the receiver replies with a LogoutResponse per protocol.
 
-SLO phức tạp hơn đăng nhập vì người dùng có thể có nhiều session, nhiều SP và nhiều browser. Một ứng dụng không nên giả định việc gửi một LogoutRequest đảm bảo mọi phiên ở mọi hệ thống đã bị kết thúc.
+SLO is more complex than login because users may hold multiple sessions, multiple SPs, and multiple browsers. An application must never assume sending one LogoutRequest guarantees every session across every system has ended.
 
-Cần xác định:
+Determine:
 
-- Session hoặc NameID nào được đăng xuất.
-- LogoutRequest có chữ ký và issuer hợp lệ không.
-- Request có được liên kết với session đang tồn tại không.
-- LogoutResponse có đúng InResponseTo và trạng thái không.
-- Session cục bộ được vô hiệu hóa ở thời điểm nào.
-- Hành vi khi IdP hoặc một SP khác không phản hồi.
-- Có thông báo rõ cho người dùng khi đăng xuất liên kết chỉ hoàn tất một phần không.
+- Which session or NameID is being logged out.
+- Whether the LogoutRequest has a valid signature and issuer.
+- Whether the request correlates with an active existing session.
+- Whether the LogoutResponse carries the exact InResponseTo and status.
+- At what point the local session is invalidated.
+- Behavior when the IdP or another SP fails to respond.
+- Whether users are clearly notified when federated logout only completes partially.
 
 ### 3.4. Metadata endpoint
 
-Metadata XML mô tả entity ID, role, endpoint, binding, chứng thư ký và một số khả năng giao thức. SP và IdP sử dụng metadata để thiết lập hoặc cập nhật trust.
+XML metadata describes entity IDs, roles, endpoints, bindings, signing certificates, and protocol capabilities. SPs and IdPs use metadata to establish or refresh trust.
 
-Metadata thường chứa địa chỉ endpoint và chứng thư công khai. Metadata không chứa private key và không nên chứa secret. Tuy nhiên, thay đổi metadata có thể làm thay đổi nơi gửi thông điệp hoặc khóa được tin cậy, nên cần xác minh nguồn và tính toàn vẹn.
+Metadata typically contains endpoint addresses and public certificates. Metadata does not contain private keys and should not contain secrets. However, tampering with metadata can alter where messages go or which keys are trusted, so verify source and integrity.
 
 ### 3.5. Artifact Resolution Service
 
-Trong Artifact Binding, browser chuyển một artifact tham chiếu thay vì mang toàn bộ Response. SP hoặc IdP sử dụng back-channel SOAP để yêu cầu entity bên kia giải quyết artifact thành thông điệp SAML.
+In Artifact Binding, the browser passes a reference artifact instead of carrying the entire Response. The SP or IdP uses back-channel SOAP to ask the peer entity to resolve the artifact into the SAML message.
 
-Nếu dùng artifact, cần xác thực peer, bảo vệ TLS, xác minh quyền giải quyết artifact, giới hạn thời hạn và chống sử dụng lặp. Không bật endpoint artifact nếu kiến trúc không cần.
+If using artifacts, enforce peer authentication, TLS protection, authorization to resolve artifacts, short lifetimes, and single-use anti-replay. Disable artifact endpoints if the architecture does not require them.
 
-## 4. Luồng SP-initiated và IdP-initiated
+## 4. SP-initiated and IdP-initiated flows
 
 ### 4.1. SP-initiated SSO
 
-Trong SP-initiated SSO, người dùng bắt đầu tại ứng dụng SP. SP tạo AuthnRequest và chuyển trình duyệt tới IdP. Sau khi xác thực, IdP gửi Response về ACS của SP.
+In SP-initiated SSO, the user starts at the SP application. The SP generates an AuthnRequest and redirects the browser to the IdP. After authenticating, the IdP sends a Response back to the SP's ACS.
 
 ~~~text
 User / Browser
@@ -160,466 +160,465 @@ Service Provider (SP)
 Protected resource
 ~~~
 
-SP-initiated flow cho phép SP liên kết Response với AuthnRequest đã gửi. SP lưu request ID, thời hạn và thông tin giao dịch; khi nhận Response, kiểm tra InResponseTo khớp với request đang chờ.
+SP-initiated flow lets the SP correlate Responses with sent AuthnRequests. The SP stores request ID, expiration, and transaction metadata; upon receiving a Response, it verifies `InResponseTo` matches a pending request.
 
-Nếu không có correlation, một Response cũ hoặc Response được tạo cho request khác có thể bị sử dụng sai ngữ cảnh.
+Without correlation, stale Responses or Responses created for a different request could be used out of context.
 
 ### 4.2. IdP-initiated SSO
 
-Trong IdP-initiated SSO, người dùng bắt đầu từ portal của IdP. IdP gửi Response tới ACS của SP mà không có AuthnRequest tương ứng do SP khởi tạo.
+In IdP-initiated SSO, the user starts from the IdP portal. The IdP posts a Response to the SP's ACS without a corresponding SP-initiated AuthnRequest.
 
-Vì không có request ID từ SP, một số kiểm tra correlation như InResponseTo không thể áp dụng theo cách của SP-initiated flow. Điều này làm tăng yêu cầu bảo vệ khỏi unsolicited response và login CSRF.
+Because there is no SP request ID, correlation checks like `InResponseTo` cannot work the same way as SP-initiated flow. This heightens requirements to defend against unsolicited responses and login CSRF.
 
-Nếu không cần IdP-initiated SSO, cân nhắc tắt. Nếu cần hỗ trợ:
+If IdP-initiated SSO is unneeded, consider disabling it. If required:
 
-- Chỉ chấp nhận IdP đã được cấu hình và tin cậy.
-- Xác minh đầy đủ chữ ký, issuer, audience, recipient, destination và thời gian.
-- Kiểm tra replay bằng ID của Response và Assertion.
-- Ràng buộc account linking với tenant và quy tắc đã được phê duyệt.
-- Không tự động đăng nhập vào account chỉ dựa trên email chưa xác minh.
-- Kiểm tra RelayState hoặc đích đến theo allowlist.
-- Đánh giá rủi ro login CSRF và có biện pháp phù hợp cho luồng sản phẩm.
+- Accept only configured, trusted IdPs.
+- Fully validate signature, issuer, audience, recipient, destination, and timestamps.
+- Enforce replay checks using both Response ID and Assertion ID.
+- Bind account linking to approved tenants and rules.
+- Never auto-login into accounts based solely on unverified emails.
+- Validate RelayState or destinations against an allowlist.
+- Assess login CSRF risk and implement appropriate product-level mitigations.
 
-### 4.3. So sánh hai luồng
+### 4.3. Comparing the two flows
 
-| Khía cạnh | SP-initiated | IdP-initiated |
+| Aspect | SP-initiated | IdP-initiated |
 |---|---|---|
-| Điểm bắt đầu | Ứng dụng SP | Portal hoặc IdP |
-| AuthnRequest | Có | Không có request tương ứng từ SP |
-| InResponseTo | Có thể kiểm tra với request ID đã lưu | Thường không có giá trị để đối chiếu |
-| Correlation | SP quản lý request ID và thời hạn | Phụ thuộc các kiểm tra khác |
-| Rủi ro đáng chú ý | Request/Response mismatch, replay, RelayState | Unsolicited response, login CSRF, account linking |
-| Kiểm soát | Correlation chặt, xác minh Response và Assertion | Trust chặt, replay protection, account binding và policy rõ |
+| Starting point | SP application | Portal or IdP |
+| AuthnRequest | Present | No corresponding request from SP |
+| InResponseTo | Can be checked against stored request ID | Usually absent for matching |
+| Correlation | SP manages request ID and expiration | Relies on other validation checks |
+| Notable risks | Request/Response mismatch, replay, RelayState | Unsolicited response, login CSRF, account linking |
+| Controls | Strict correlation, Response and Assertion checks | Strict trust, replay protection, account binding, and clear policy |
 
-## 5. SAML bindings và cách truyền thông điệp
+## 5. SAML bindings and message transport
 
-Binding quy định cách SAML protocol message được chuyển qua giao thức nền.
+Bindings define how SAML protocol messages are transported over underlying protocols.
 
-| Binding | Cách hoạt động khái quát | Điểm cần lưu ý |
+| Binding | High-level operation | Key considerations |
 |---|---|---|
-| HTTP-Redirect | Thông điệp thường được DEFLATE, Base64 và đưa vào query parameter | URL có giới hạn độ dài; dữ liệu có thể xuất hiện trong log nếu cấu hình không cẩn thận |
-| HTTP-POST | Thông điệp Base64 được gửi trong form POST của browser | Phù hợp với Response lớn; cần bảo vệ ACS và xử lý XML an toàn |
-| HTTP-Artifact | Browser mang artifact tham chiếu; nội dung được giải quyết qua back-channel | Cần xác thực peer và chống replay ở artifact resolution |
-| SOAP | Thông điệp trao đổi qua SOAP/back-channel | Cần bảo vệ endpoint, TLS và xác thực phía gọi |
+| HTTP-Redirect | Message is typically DEFLATE-compressed, Base64-encoded, and placed in query params | URL length limits; data can appear in logs if misconfigured |
+| HTTP-POST | Base64-encoded message submitted via browser POST form | Suitable for large Responses; protect ACS and parse XML safely |
+| HTTP-Artifact | Browser carries a reference artifact; payload resolved via back-channel | Requires peer authentication and anti-replay on artifact resolution |
+| SOAP | Messages exchanged over SOAP/back-channel | Protect endpoint, TLS, and caller authentication |
 
-Binding không thay thế chữ ký SAML hoặc TLS. TLS bảo vệ kênh truyền; chữ ký SAML bảo vệ tính toàn vẹn và nguồn gốc thông điệp theo trust đã cấu hình.
+Bindings do not replace SAML signatures or TLS. TLS protects the transport channel; SAML signatures protect message integrity and origin under configured trust.
 
-Không nên đưa assertion hoặc dữ liệu nhạy cảm vào URL. Với Redirect binding, cần tuân thủ cách ký và canonicalization của binding; không áp dụng tùy tiện quy tắc chữ ký XML của POST binding cho chuỗi query.
+Avoid placing assertions or sensitive data in URLs. For Redirect binding, adhere to its signing and canonicalization rules; never arbitrarily apply POST-binding XML signature rules to query strings.
 
-## 6. Metadata và thiết lập trust
+## 6. Metadata and establishing trust
 
-### 6.1. Thông tin quan trọng trong metadata
+### 6.1. Critical information in metadata
 
-Metadata có thể chứa:
+Metadata may include:
 
 - Entity ID.
-- Role descriptor cho IdP hoặc SP.
-- SingleSignOnService, AssertionConsumerService và SingleLogoutService.
-- Binding được hỗ trợ.
-- KeyDescriptor và chứng thư công khai dùng cho signing hoặc encryption.
+- Role descriptors for IdP or SP.
+- SingleSignOnService, AssertionConsumerService, and SingleLogoutService.
+- Supported bindings.
+- KeyDescriptors and public certificates for signing or encryption.
 - NameIDFormat.
-- AttributeConsumingService và thông tin attribute được yêu cầu.
-- Organization và ContactPerson.
+- AttributeConsumingService and requested attribute info.
+- Organization and ContactPerson.
 
-SP cần công bố ACS và SLO chính xác. IdP cần công bố SSO và SLO endpoint cùng chứng thư ký phù hợp. Mỗi môi trường dev, staging và production nên có entity ID, endpoint và trust riêng khi cần tách biệt.
+SPs must publish accurate ACS and SLO endpoints. IdPs must publish SSO and SLO endpoints with proper signing certificates. Dev, staging, and production environments should each have separate entity IDs, endpoints, and trust where isolation is needed.
 
-### 6.2. Xác minh nguồn metadata
+### 6.2. Verifying metadata sources
 
-Không tự động tin metadata chỉ vì tải được qua HTTPS hoặc URL có tên miền quen thuộc. HTTPS bảo vệ kênh tới máy chủ hiện tại, nhưng quy trình vẫn cần xác định nguồn được phép và kiểm soát thay đổi.
+Do not trust metadata automatically just because it loads over HTTPS or from a familiar domain. HTTPS secures the channel to the current server, but processes must still verify authorized sources and govern changes.
 
-Có thể dùng:
+Use:
 
-- Metadata ký số và xác minh chữ ký bằng trust anchor đã cấu hình.
-- Kênh phân phối được xác thực và phê duyệt.
-- Hash hoặc fingerprint được trao đổi qua kênh quản trị độc lập.
-- Quy trình review thay đổi endpoint, entity ID và certificate.
-- Lưu phiên bản metadata và audit trail.
+- Digitally signed metadata verified against a configured trust anchor.
+- Authenticated and approved distribution channels.
+- Hashes or fingerprints exchanged via an independent administrative channel.
+- Change review workflows for endpoints, entity IDs, and certificates.
+- Metadata versioning and audit trails.
 
-Không cập nhật trust tự động từ nguồn không được xác minh. Một metadata bị thay có thể chuyển ACS, SSO URL hoặc signing certificate sang giá trị do kẻ khác kiểm soát.
+Never auto-update trust from unverified sources. Compromised metadata could redirect ACS, SSO URLs, or signing certificates to attacker-controlled values.
 
-### 6.3. Entity ID và endpoint matching
+### 6.3. Entity ID and endpoint matching
 
-So sánh Entity ID chính xác theo metadata đã duyệt. Không tự chuẩn hóa hoặc biến đổi URI theo cách làm hai entity khác nhau bị coi là một.
+Compare Entity IDs strictly against approved metadata. Never normalize or transform URIs in ways that collapse two distinct entities into one.
 
-Endpoint phải được kiểm tra theo binding, location và index/role phù hợp. Không nhận Response từ một ACS bất kỳ chỉ vì URL có cùng domain. Nếu hỗ trợ nhiều ACS, xác định rõ ACS nào được phép cho từng môi trường và loại giao dịch.
+Endpoints must be validated by binding, location, and index/role. Never accept Responses on any arbitrary ACS merely because the URL shares a domain. If multiple ACS endpoints exist, clearly define which ACS is permitted per environment and transaction type.
 
 ### 6.4. Metadata refresh
 
-Metadata có thể thay đổi khi endpoint hoặc chứng thư được rotation. Thiết lập lịch refresh và quy trình phê duyệt; theo dõi:
+Metadata changes when endpoints or certificates rotate. Establish refresh schedules and approval workflows; monitor:
 
-- Entity ID thay đổi.
-- Endpoint hoặc binding mới.
-- Certificate mới, hết hạn hoặc bị loại bỏ.
-- Thêm hoặc xóa role descriptor.
-- Attribute hoặc NameID format thay đổi.
+- Entity ID modifications.
+- New endpoints or bindings.
+- New, expiring, or removed certificates.
+- Added or removed role descriptors.
+- Changes to attributes or NameID formats.
 
-Cần có giai đoạn chuyển tiếp hợp lý khi rotation certificate để tránh gián đoạn nhưng không duy trì khóa cũ vô thời hạn. Nếu metadata refresh thất bại, hành vi cần được định nghĩa rõ và không tự chuyển sang trust nguồn khác.
+Provide a reasonable transition window during certificate rotation to avoid outages without leaving old keys active indefinitely. If metadata refresh fails, define explicit fallback behavior and never fail over to an untrusted source.
 
-## 7. Chữ ký, mã hóa và xác minh XML
+## 7. Signatures, encryption, and XML validation
 
-### 7.1. Chữ ký Response và Assertion
+### 7.1. Response and Assertion signatures
 
-SAML có thể ký Response, Assertion hoặc cả hai tùy profile và chính sách triển khai. SP cần quy định rõ chữ ký nào là bắt buộc và xác minh đúng phần tử được sử dụng.
+SAML can sign the Response, the Assertion, or both depending on profile and deployment policy. The SP must specify which signature is mandatory and verify the exact element consumed.
 
-Nếu policy yêu cầu Assertion phải được ký, không chấp nhận Response có chữ ký hợp lệ nhưng Assertion được sử dụng lại không nằm trong phạm vi bảo vệ đó. Nếu chấp nhận chữ ký ở Response, phải bảo đảm toàn bộ Assertion được tiêu thụ nằm bên trong Response đã ký và cấu trúc được kiểm tra chặt chẽ.
+If policy requires Assertions to be signed, reject Responses with a valid Response signature whose consumed Assertion lacks protection. If accepting a Response-level signature, ensure the entire consumed Assertion sits inside the signed Response and structure is strictly validated.
 
 ### 7.2. XML Signature Wrapping
 
-XML Signature Wrapping (XSW) là nhóm lỗi xảy ra khi ứng dụng xác minh một phần tử XML đã ký nhưng sau đó sử dụng một phần tử khác do parser hoặc logic chọn node không chính xác. Kẻ tấn công có thể lợi dụng cấu trúc XML lồng nhau, ID trùng hoặc vị trí node bất thường để làm ứng dụng đọc Assertion không được ký.
+XML Signature Wrapping (XSW) refers to vulnerabilities where an application validates one signed XML element yet consumes a different element due to parser quirks or flawed node-selection logic. Attackers exploit nested XML structures, duplicate IDs, or abnormal node placement to trick applications into reading an unsigned Assertion.
 
-Biện pháp phòng vệ:
+Defenses:
 
-- Dùng thư viện SAML/XML đã được duy trì và có cấu hình an toàn.
-- Từ chối XML có cấu trúc bất thường, ID trùng hoặc nhiều Assertion ngoài policy.
-- Tắt external entity và truy cập tài nguyên ngoài không cần thiết trong XML parser.
-- Chỉ cho phép thuật toán chữ ký và canonicalization đã được phê duyệt.
-- Xác minh chữ ký trên đúng node và dùng chính node đã xác minh để lấy subject/attribute.
-- Không tự viết logic XML signature hoặc tự chọn node bằng XPath lỏng lẻo.
-- Cập nhật thư viện khi có advisory bảo mật.
+- Use well-maintained SAML/XML libraries with secure configurations.
+- Reject malformed XML, duplicate IDs, or multiple Assertions outside policy.
+- Disable external entities and unnecessary external resource access in the XML parser.
+- Allow only approved signature and canonicalization algorithms.
+- Verify the signature on the exact node and extract subject/attributes from that exact verified node.
+- Never write custom XML signature logic or select nodes with loose XPath queries.
+- Patch libraries promptly when security advisories appear.
 
-### 7.3. Xác minh chứng thư ký
+### 7.3. Verifying signing certificates
 
-Chữ ký SAML cần được xác minh bằng certificate/public key gắn với IdP đã tin cậy. Không tin certificate được nhúng trong chính thông điệp Response như một trust anchor độc lập.
+SAML signatures must be verified using certificates/public keys belonging to the trusted IdP. Never trust a certificate embedded inside the Response message itself as an independent trust anchor.
 
-Kiểm tra:
+Verify:
 
-- Certificate thuộc metadata hoặc trust store đã được xác minh.
-- Key usage và thuật toán phù hợp policy.
-- Certificate còn hiệu lực theo quy định triển khai.
-- Key rollover có giai đoạn chuyển tiếp được kiểm soát.
-- Certificate bị thu hồi hoặc nghi ngờ lộ được xử lý theo quy trình.
-- Không chấp nhận thuật toán yếu hoặc cấu hình signature downgrade.
+- Certificate belongs to verified metadata or trust store.
+- Key usage and algorithm comply with policy.
+- Certificate is within validity dates per deployment rules.
+- Key rollover supports controlled transition periods.
+- Revoked or suspected compromised certificates follow incident procedures.
+- Weak algorithms and signature downgrade configurations are rejected.
 
 ### 7.4. Encryption
 
-SAML Assertion có thể được mã hóa cho SP để bảo vệ nội dung khi đi qua browser hoặc hệ thống trung gian. Mã hóa giúp bảo mật nội dung, nhưng không thay thế chữ ký và xác minh nguồn gốc.
+SAML Assertions can be encrypted for the SP to protect contents traversing browsers or intermediaries. Encryption provides confidentiality, not signature or origin authentication.
 
-Private key giải mã phải được bảo vệ chặt, có rotation và phân quyền. SP cần xử lý trường hợp decrypt thất bại an toàn và không ghi assertion plaintext vào log. Nếu dữ liệu nhạy cảm không cần truyền trong assertion, giảm attribute ngay từ IdP.
+Decryption private keys must be tightly protected, rotated, and access-controlled. SPs must handle decryption failures safely and avoid logging plaintext assertions. If sensitive data does not need transmission, minimize attributes at the IdP.
 
 ### 7.5. TLS
 
-Dùng HTTPS cho endpoint SAML và bảo vệ TLS certificate theo quy trình của tổ chức. TLS không thay thế chữ ký SAML: Response có thể đi qua browser hoặc nhiều thành phần trung gian, nên SP vẫn cần xác minh chữ ký và điều kiện giao thức.
+Enforce HTTPS for SAML endpoints and manage TLS certificates per organizational procedures. TLS does not replace SAML signatures: Responses traverse browsers or intermediaries, so SPs must still verify signatures and protocol conditions.
 
-## 8. Kiểm tra các điều kiện của Assertion
+## 8. Checking Assertion conditions
 
-Một Response có chữ ký hợp lệ vẫn có thể không dành cho SP, không dành cho request hiện tại hoặc đã hết hạn. SP cần kiểm tra đầy đủ các điều kiện.
+A validly signed Response might still not be meant for the SP, not match the current request, or be expired. The SP must validate all conditions.
 
-| Trường / điều kiện | Ý nghĩa | Kiểm tra tại SP |
+| Field / condition | Meaning | Check at SP |
 |---|---|---|
-| Issuer | Entity phát hành | Khớp IdP đã được cấu hình tin cậy |
-| Destination | Nơi Response được gửi tới | Khớp endpoint mong đợi theo giao dịch |
-| AudienceRestriction | Entity được phép sử dụng Assertion | Chứa đúng SP Entity ID |
-| Recipient | Nơi subject confirmation được gửi tới | Khớp ACS được chọn |
-| InResponseTo | Request ID mà Response trả lời | Khớp AuthnRequest đang chờ nếu SP-initiated |
-| NotBefore | Thời điểm Assertion bắt đầu có hiệu lực | Không được sử dụng trước thời điểm này, có clock skew giới hạn |
-| NotOnOrAfter | Thời điểm hết hiệu lực | Từ chối khi đã hết hạn |
-| SubjectConfirmationData | Điều kiện xác nhận subject | Kiểm tra method, recipient, thời gian và request correlation |
-| Response ID / Assertion ID | Định danh thông điệp | Dùng để phát hiện replay trong thời gian liên quan |
-| Status | Kết quả xử lý tại IdP | Chỉ chấp nhận trạng thái thành công theo policy |
+| Issuer | Issuing entity | Matches configured trusted IdP |
+| Destination | Where Response is directed | Matches expected endpoint for transaction |
+| AudienceRestriction | Entities allowed to consume Assertion | Contains exact SP Entity ID |
+| Recipient | Where subject confirmation is directed | Matches selected ACS |
+| InResponseTo | Request ID answered by Response | Matches pending AuthnRequest if SP-initiated |
+| NotBefore | Earliest valid time for Assertion | Must not be used before this time, allowing bounded clock skew |
+| NotOnOrAfter | Expiration timestamp | Reject once expired |
+| SubjectConfirmationData | Subject confirmation criteria | Validate method, recipient, timestamps, and request correlation |
+| Response ID / Assertion ID | Message identifiers | Used to detect replay within relevant validity window |
+| Status | Processing outcome at IdP | Accept only success statuses per policy |
 
-### 8.1. Audience và recipient
+### 8.1. Audience and recipient
 
-Audience xác định SP hoặc entity được phép sử dụng Assertion. Recipient xác định endpoint nhận subject confirmation. Hai trường này không thay thế nhau.
+Audience defines which SP or entity may consume the Assertion. Recipient defines the endpoint receiving subject confirmation. These two fields do not substitute for one another.
 
-SP cần so sánh với giá trị đã cấu hình, không dựa vào domain gần giống hoặc chuỗi con. Assertion dành cho một SP không được dùng để tạo phiên tại SP khác.
+SPs must compare strictly against configured values rather than similar domains or substrings. An Assertion issued for one SP must never establish a session at another SP.
 
 ### 8.2. Destination
 
-Destination của Response cần khớp endpoint nhận dự kiến. Cần xác định URL canonical mà SP công bố và cách xử lý khi có reverse proxy hoặc load balancer. Không tạo giá trị so sánh từ Host header không tin cậy.
+The Response Destination must match the expected receiving endpoint. Define the canonical URL published by the SP and handle reverse proxies or load balancers safely. Never construct comparison values from untrusted `Host` headers.
 
-### 8.3. InResponseTo và correlation
+### 8.3. InResponseTo and correlation
 
-Trong SP-initiated flow, lưu request ID đã gửi cùng thời hạn và trạng thái sử dụng. Khi nhận Response, kiểm tra InResponseTo khớp request đang chờ và request chưa được sử dụng trước đó.
+In SP-initiated flows, store the outgoing request ID with expiration and usage state. Upon receiving a Response, confirm `InResponseTo` matches a pending, unused request.
 
-Không chỉ kiểm tra request ID có tồn tại; cần ràng buộc với session hoặc browser transaction đã bắt đầu flow. Xóa hoặc đánh dấu request đã tiêu thụ sau khi hoàn tất để tránh xử lý lặp.
+Do not merely check that the request ID exists; bind it to the browser session or transaction that initiated the flow. Delete or mark the request consumed once completed to prevent duplicate processing.
 
-### 8.4. Thời gian và clock skew
+### 8.4. Time bounds and clock skew
 
-NotBefore và NotOnOrAfter cần được kiểm tra với đồng hồ hệ thống đã đồng bộ. Clock skew có thể được chấp nhận trong giới hạn nhỏ, có cấu hình và theo dõi. Không nới rộng cửa sổ thời gian tùy tiện để khắc phục lỗi đồng hồ.
+Validate `NotBefore` and `NotOnOrAfter` against synchronized system clocks. Small, configurable, monitored clock skew may be permitted. Never arbitrarily widen time tolerances to cover up clock synchronization failures.
 
 ### 8.5. Replay protection
 
-Duy trì cache hoặc kho trạng thái có thời hạn cho Response ID và Assertion ID đã xử lý. Một thông điệp đã được sử dụng không được chấp nhận lại trong cùng phạm vi hiệu lực.
+Maintain a time-bounded cache or state store for processed Response IDs and Assertion IDs. A consumed message must never be accepted again during its validity window.
 
-Replay protection cần hoạt động xuyên nhiều instance SP. Nếu mỗi node chỉ có cache cục bộ, cùng một Response có thể được gửi tới node khác và được chấp nhận lần nữa. Dùng cơ chế chia sẻ trạng thái hoặc thiết kế bảo đảm chống replay ở cấp hệ thống.
+Replay protection must span all SP instances. If each node maintains only a local cache, the same Response can be replayed to another node and accepted again. Use shared state or system-wide replay protection.
 
-## 9. RelayState và điều hướng sau đăng nhập
+## 9. RelayState and post-login navigation
 
-RelayState thường được dùng để giữ trạng thái hoặc thông tin điều hướng qua luồng SAML. Nó có thể là giá trị opaque do SP tạo, hoặc dữ liệu theo quy ước của tích hợp.
+RelayState is often used to preserve state or navigation targets across a SAML flow. It may be an opaque SP-generated reference or integration-specific data.
 
-Nếu SP đưa URL tùy ý vào RelayState rồi redirect người dùng tới đó sau đăng nhập, có thể tạo open redirect hoặc phishing. Không dùng RelayState như một URL đáng tin chỉ vì nó quay lại từ IdP.
+If an SP puts arbitrary URLs in RelayState and redirects users there post-login, it can introduce open redirects or phishing. Never treat RelayState as a trusted URL simply because it came back from the IdP.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng giá trị ngẫu nhiên hoặc tham chiếu server-side gắn với transaction.
-- Ràng buộc RelayState với session hoặc AuthnRequest.
-- Nếu cần đích redirect, chỉ cho phép route nội bộ hoặc allowlist chính xác.
-- Không chứa token, session secret hoặc dữ liệu cá nhân nhạy cảm.
-- Kiểm tra kích thước và định dạng theo binding.
-- Không tin giá trị RelayState do client tự sửa.
+- Use random opaque tokens or server-side references bound to the transaction.
+- Bind RelayState to the session or AuthnRequest.
+- If a redirect destination is needed, permit only internal routes or exact allowlisted destinations.
+- Never store tokens, session secrets, or sensitive personal data inside RelayState.
+- Validate size and format per binding.
+- Never trust client-modified RelayState values.
 
-Với SP-initiated flow, RelayState nên được liên kết với request đang chờ. Với IdP-initiated flow, cần chính sách riêng để tránh biến RelayState thành cơ chế redirect tùy ý.
+For SP-initiated flows, bind RelayState to the pending request. For IdP-initiated flows, enforce explicit policies to avoid turning RelayState into an arbitrary redirector.
 
-## 10. NameID, attribute mapping và account linking
+## 10. NameID, attribute mapping, and account linking
 
-### 10.1. Chọn subject ổn định
+### 10.1. Choosing a stable subject
 
-SP cần xác định cách ánh xạ NameID sang account nội bộ. Ưu tiên định danh ổn định theo thỏa thuận với IdP. Email có thể thay đổi, trùng hoặc được tái sử dụng; không nên tự động coi email là khóa chính của danh tính.
+The SP must define how `NameID` maps to internal accounts. Prefer stable identifiers agreed with the IdP. Emails can change, collide, or be recycled; never automatically treat email as the primary identity key.
 
-Ghi rõ NameID format và semantics: persistent, transient, email hoặc format khác. Không giả định IdP luôn phát hành cùng một format nếu metadata hoặc hợp đồng không bảo đảm.
+Document `NameID` format and semantics: `persistent`, `transient`, `email`, or others. Never assume the IdP always emits the same format unless guaranteed by metadata or contract.
 
 ### 10.2. Attribute minimization
 
-Chỉ yêu cầu attribute cần thiết. Nếu ứng dụng chỉ cần subject ID và nhóm quyền, không nên nhận thêm thông tin cá nhân không liên quan.
+Request only needed attributes. If an app needs only subject ID and permission groups, avoid receiving unrelated personal info.
 
-Attribute cần được xác thực về nguồn, kiểu, số lượng và cách diễn giải. Không biến giá trị tùy ý như `isAdmin=true` thành quyền đặc biệt nếu chưa có hợp đồng và policy tin cậy.
+Validate attributes for source, type, cardinality, and interpretation. Never turn arbitrary values like `isAdmin=true` into elevated privileges without an established trust contract and policy.
 
 ### 10.3. Account linking
 
-Khi người dùng SAML đăng nhập lần đầu, SP có thể tạo account hoặc liên kết với account hiện có. Quy trình cần xác định:
+When a SAML user logs in for the first time, the SP may create an account or link to an existing one. Workflows must define:
 
-- IdP nào được phép tạo account.
-- Entity ID và subject nào tạo thành định danh duy nhất.
-- Có yêu cầu xác minh bổ sung khi liên kết account đã tồn tại không.
-- Cách xử lý email trùng hoặc email thay đổi.
-- Cách tách account khi người dùng rời tổ chức.
-- Cách thu hồi quyền và session khi IdP disable user.
+- Which IdPs are allowed to create accounts.
+- Which Entity ID and subject form the unique identifier.
+- Whether extra verification is required when linking to an existing account.
+- Handling for duplicate or changed emails.
+- Unlinking accounts when users leave the organization.
+- Revoking privileges and sessions when the IdP disables a user.
 
-Không tự động liên kết tài khoản chỉ vì email trong assertion trùng với email của account nội bộ, trừ khi có quy trình xác minh và policy rõ ràng.
+Never auto-link accounts solely because an assertion's email matches an internal account's email, unless explicit verification workflows and policies allow it.
 
-### 10.4. Role và group mapping
+### 10.4. Role and group mapping
 
-Ánh xạ group hoặc role từ IdP sang quyền ứng dụng cần allowlist và owner. Tránh nhận mọi group rồi tự động cấp quyền. Khi group bị xóa hoặc không còn xuất hiện trong assertion, SP cần có quy tắc cập nhật quyền rõ ràng thay vì giữ role cũ vô thời hạn.
+Mapping IdP groups or roles to app permissions requires allowlists and owners. Avoid accepting all groups and auto-granting privileges. When a group is removed or disappears from assertions, the SP must explicitly update permissions rather than retaining stale roles indefinitely.
 
-## 11. Provisioning và vòng đời danh tính
+## 11. Provisioning and identity lifecycle
 
-SAML SSO chủ yếu truyền thông tin xác thực và attribute tại thời điểm đăng nhập. Nó không tự giải quyết đầy đủ vòng đời tạo, cập nhật và xóa account.
+SAML SSO primarily conveys authentication info and attributes at login time. It does not completely solve account creation, updates, and deletion lifecycles.
 
-Có thể kết hợp với provisioning theo chuẩn hoặc quy trình riêng:
+It can be combined with standard provisioning or dedicated workflows:
 
-- Just-in-Time (JIT) provisioning tạo account khi người dùng đăng nhập lần đầu.
-- SCIM hoặc cơ chế provisioning khác đồng bộ user/group.
-- Quy trình quản trị thủ công cho ứng dụng có quyền nhạy cảm.
+- Just-in-Time (JIT) provisioning creating accounts on first login.
+- SCIM or another provisioning mechanism syncing users/groups.
+- Manual admin workflows for apps with sensitive privileges.
 
-Khi kết hợp SAML với provisioning:
+When combining SAML with provisioning:
 
-- Xác định nguồn dữ liệu chính thức cho account và group.
-- Chỉ cấp quyền theo attribute/group đã được phê duyệt.
-- Xử lý disable, suspend và terminate theo thời hạn rõ.
-- Thu hồi session hoặc refresh credential khi danh tính bị vô hiệu hóa.
-- Theo dõi lỗi đồng bộ và tài khoản mồ côi.
-- Không để JIT tự cấp quyền quản trị chỉ vì attribute không được xác minh.
+- Define the authoritative data source for accounts and groups.
+- Grant permissions only from approved attributes/groups.
+- Enforce clear SLAs for disable, suspend, and terminate actions.
+- Revoke sessions or refresh credentials when identities are disabled.
+- Monitor sync errors and orphaned accounts.
+- Never allow JIT to auto-grant admin roles from unverified attributes.
 
-Nếu IdP ngừng phát hành assertion cho một người dùng, điều đó không tự động đóng các session SP đã tồn tại. SP cần session lifetime, SLO hoặc provisioning event để xử lý vòng đời.
+When an IdP stops issuing assertions for a user, existing SP sessions do not close automatically. SPs need session lifetimes, SLO, or provisioning events to manage the lifecycle.
 
-## 12. Single Logout và quản lý phiên
+## 12. Single Logout and session management
 
-SLO có thể giúp phối hợp đăng xuất giữa IdP và SP, nhưng độ tin cậy phụ thuộc vào việc các bên hỗ trợ và thực thi đúng giao thức.
+SLO can help coordinate logout between IdP and SP, but reliability depends on both sides supporting and properly executing the protocol.
 
-Một SP nên:
+An SP should:
 
-- Liên kết SAML session với NameID, SessionIndex và IdP tương ứng khi có.
-- Xác minh LogoutRequest và LogoutResponse theo chữ ký, issuer, destination và correlation.
-- Vô hiệu hóa session cục bộ theo policy.
-- Chống replay logout message.
-- Ghi nhận kết quả thành công, thất bại hoặc không đầy đủ.
-- Không coi browser đã đóng tab là bằng chứng session đã bị thu hồi.
+- Bind SAML sessions to `NameID`, `SessionIndex`, and the corresponding IdP where available.
+- Validate `LogoutRequest` and `LogoutResponse` for signature, issuer, destination, and correlation.
+- Invalidate local sessions per policy.
+- Prevent logout message replay.
+- Log success, failure, or partial outcomes.
+- Never treat closing a browser tab as proof that a session was revoked.
 
-Nếu SLO thất bại, cần có thời hạn session và cơ chế thu hồi cục bộ phù hợp. Người dùng và bộ phận hỗ trợ cần hiểu rằng logout tại một SP có thể không kết thúc mọi phiên ở các ứng dụng khác.
+If SLO fails, enforce appropriate local session lifetimes and revocation mechanisms. Users and support teams must understand that logging out of one SP may not terminate sessions across all other apps.
 
-## 13. Vòng đời chứng thư và khóa
+## 13. Certificate and key lifecycle
 
-SAML dùng certificate/public key để xác minh chữ ký và có thể dùng public key của SP để mã hóa Assertion. Private key phải được bảo vệ như credential đặc quyền.
+SAML uses certificates/public keys to verify signatures and optionally the SP's public key to encrypt Assertions. Private keys must be protected as privileged credentials.
 
 ### 13.1. Certificate rollover
 
-Một quy trình rollover an toàn thường gồm:
+A safe rollover workflow typically includes:
 
-1. Tạo cặp khóa mới trong môi trường được kiểm soát.
-2. Công bố certificate mới trong metadata theo quy trình được hai bên hỗ trợ.
-3. Cập nhật trust ở peer và xác minh metadata.
-4. Có giai đoạn chuyển tiếp khi cả khóa cũ và mới được chấp nhận nếu cần.
-5. Chuyển sang ký hoặc mã hóa bằng khóa mới.
-6. Xác minh hoạt động với certificate mới.
-7. Loại bỏ certificate cũ sau khi hết nhu cầu và thời hạn chuyển tiếp.
+1. Generate a new key pair in a controlled environment.
+2. Publish the new certificate in metadata via mutually supported workflows.
+3. Update trust on the peer side and verify metadata.
+4. Maintain a transition window accepting both old and new keys if needed.
+5. Switch signing or encryption to the new key.
+6. Verify operations with the new certificate.
+7. Remove the old certificate once transition needs expire.
 
-Không thay certificate ở một bên mà không phối hợp bên còn lại. Tránh duy trì nhiều certificate cũ không rõ mục đích.
+Never swap certificates unilaterally without coordinating with the peer. Avoid keeping multiple stale certificates with unclear purposes.
 
-### 13.2. Bảo vệ private key
+### 13.2. Protecting private keys
 
-- Lưu private key trong secret manager, HSM hoặc cơ chế bảo vệ phù hợp.
-- Giới hạn người và workload có thể sử dụng khóa.
-- Ghi log thao tác truy cập và rotation.
-- Không đưa private key vào repository, image hoặc ticket.
-- Có quy trình khẩn cấp khi khóa bị lộ.
-- Tách khóa ký và khóa giải mã khi kiến trúc yêu cầu.
+- Store private keys in a secret manager, HSM, or suitable protection mechanism.
+- Restrict which humans and workloads can use keys.
+- Log access and rotation actions.
+- Never place private keys in repositories, images, or tickets.
+- Maintain emergency procedures if a key is compromised.
+- Separate signing and decryption keys when architecture calls for it.
 
-### 13.3. Theo dõi thời hạn
+### 13.3. Monitoring expiration
 
-Monitor certificate expiry và metadata freshness. Cảnh báo trước thời hạn đủ để phối hợp IdP/SP. Nếu certificate hết hạn hoặc bị nghi ngờ lộ, cần biết endpoint nào chịu ảnh hưởng và cách chuyển trust an toàn.
+Monitor certificate expiration and metadata freshness. Alert well ahead of expiration to coordinate between IdP and SP. If a certificate expires or is suspected compromised, know which endpoints are impacted and how to transition trust safely.
 
-## 14. Logging, monitoring và incident response
+## 14. Logging, monitoring, and incident response
 
-### 14.1. Sự kiện cần ghi nhận
+### 14.1. Events to record
 
-- Entity ID của IdP và SP.
-- Endpoint và binding được sử dụng.
-- Thời điểm nhận AuthnRequest, Response, LogoutRequest và LogoutResponse.
-- Request ID, Response ID và Assertion ID ở dạng có thể truy vết.
-- Kết quả xác minh chữ ký, issuer, audience, recipient, destination và thời gian.
-- Kết quả account mapping và provisioning.
-- Certificate fingerprint hoặc key ID theo policy.
-- Kết quả đăng nhập, logout, từ chối và lỗi parser.
-- Correlation ID và phiên ứng dụng liên quan.
+- IdP and SP Entity IDs.
+- Endpoint and binding used.
+- Receipt timestamps for AuthnRequest, Response, LogoutRequest, and LogoutResponse.
+- Traceable Request ID, Response ID, and Assertion ID.
+- Validation outcomes for signature, issuer, audience, recipient, destination, and time conditions.
+- Account mapping and provisioning outcomes.
+- Certificate fingerprint or key ID per policy.
+- Login, logout, rejection, and parser error outcomes.
+- Correlation ID and associated application session.
 
-Không ghi raw SAML Response, Assertion plaintext, private key, session cookie hoặc dữ liệu cá nhân không cần thiết vào log. Nếu cần giữ bằng chứng XML cho điều tra, dùng kho lưu trữ được kiểm soát truy cập, mã hóa và retention rõ ràng.
+Never log raw SAML Responses, plaintext Assertions, private keys, session cookies, or unneeded personal data. If XML evidence must be retained for forensics, use an access-controlled, encrypted store with explicit retention rules.
 
-### 14.2. Dấu hiệu cần cảnh báo
+### 14.2. Indicators warranting alerts
 
-- Assertion từ issuer không được tin cậy.
-- Audience, Recipient hoặc Destination không khớp.
-- InResponseTo không tồn tại hoặc đã được sử dụng.
-- Response ID hoặc Assertion ID bị replay.
-- Chữ ký sai, thuật toán không được phép hoặc certificate không nằm trong trust.
-- Thay đổi metadata, endpoint hoặc certificate không có phê duyệt.
-- Số lượng đăng nhập thất bại hoặc XML parse error tăng đột biến.
-- Attribute hoặc group mới làm thay đổi quyền đặc biệt.
-- Logout thất bại hoặc session còn tồn tại ngoài dự kiến.
-- Assertion chứa attribute vượt quá hợp đồng dữ liệu.
+- Assertions from untrusted issuers.
+- Audience, Recipient, or Destination mismatches.
+- Missing or already-consumed `InResponseTo`.
+- Replayed Response ID or Assertion ID.
+- Invalid signatures, disallowed algorithms, or untrusted certificates.
+- Unapproved metadata, endpoint, or certificate changes.
+- Spikes in failed logins or XML parse errors.
+- New attributes or groups altering special privileges.
+- Logout failures or unexpectedly persisting sessions.
+- Assertions carrying attributes exceeding data contracts.
 
-### 14.3. Ứng phó sự cố SAML
+### 14.3. SAML incident response
 
-1. Xác định IdP, SP, entity ID, endpoint và môi trường bị ảnh hưởng.
-2. Giữ log, metadata version, certificate fingerprint, request/response ID và thời điểm.
-3. Xác định loại lỗi: trust, signature, assertion condition, replay, account mapping hay session.
-4. Nếu nghi ngờ khóa ký bị lộ, phối hợp IdP/SP thay certificate và cập nhật trust qua kênh đã xác minh.
-5. Thu hồi hoặc kết thúc session bị ảnh hưởng theo khả năng hệ thống.
-6. Rà soát account, group, role và dữ liệu đã truy cập.
-7. Sửa metadata, parser, validation hoặc policy; kiểm tra lại bằng giao dịch thử nghiệm.
-8. Xác minh assertion cũ, endpoint cũ và certificate cũ không còn được chấp nhận theo kế hoạch.
+1. Identify affected IdPs, SPs, entity IDs, endpoints, and environments.
+2. Preserve logs, metadata versions, certificate fingerprints, request/response IDs, and timestamps.
+3. Classify failure type: trust, signature, assertion condition, replay, account mapping, or session.
+4. If signing key compromise is suspected, coordinate IdP/SP certificate replacement and trust updates over verified channels.
+5. Revoke or terminate affected sessions per system capabilities.
+6. Audit accounts, groups, roles, and accessed data.
+7. Fix metadata, parser, validation, or policy; retest with test transactions.
+8. Verify old assertions, old endpoints, and old certificates are no longer accepted as planned.
 
-Không chia sẻ assertion hoặc metadata chứa thông tin nhạy cảm trong kênh hỗ trợ không được bảo vệ.
+Never share assertions or metadata containing sensitive info over unprotected support channels.
 
-## 15. Kiểm thử SAML endpoint có phạm vi
+## 15. Scoped SAML endpoint testing
 
-Kiểm thử cần xác định rõ IdP, SP, entity ID, endpoint, môi trường, account thử nghiệm và loại thông điệp được phép. Chỉ dùng assertion và credential thử nghiệm. Không gửi thông điệp giả tới IdP/SP của bên thứ ba ngoài phạm vi phê duyệt.
+Testing must explicitly define IdPs, SPs, entity IDs, endpoints, environments, test accounts, and permitted message types. Use only test assertions and test credentials. Never send forged messages to third-party IdPs/SPs outside approved scope.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Scenario to verify | Expected result |
 |---|---|---|
-| Metadata trust | Metadata không được xác minh hoặc thay đổi endpoint/certificate | Không tự động được tin |
-| Issuer | Assertion từ IdP khác | Bị từ chối |
-| Signature | Chữ ký thiếu, sai hoặc dùng thuật toán không được phép | Bị từ chối |
-| Signature coverage | Assertion được dùng không nằm trong phần tử đã xác minh | Bị từ chối |
-| Audience | Assertion dành cho SP khác | Bị từ chối |
-| Recipient / Destination | URL không khớp ACS hoặc endpoint mong đợi | Bị từ chối |
-| InResponseTo | Request ID sai, không tồn tại hoặc đã hết hạn | Bị từ chối trong SP-initiated flow |
-| Time conditions | NotBefore ở tương lai hoặc NotOnOrAfter đã qua | Bị từ chối theo clock skew policy |
-| Replay | Response hoặc Assertion ID đã được sử dụng | Bị từ chối |
-| XML parser | XML có cấu trúc bất thường, ID trùng hoặc external entity | Bị từ chối an toàn |
-| RelayState | Giá trị điều hướng ngoài allowlist hoặc không gắn với transaction | Không redirect tới đích ngoài ý muốn |
-| Account mapping | Email trùng nhưng subject/IdP khác | Không tự động liên kết trái policy |
-| Attribute mapping | Group hoặc role không được phép | Không cấp quyền ngoài allowlist |
-| SLO | LogoutRequest sai chữ ký hoặc correlation | Bị từ chối; session xử lý theo policy |
-| Certificate rollover | Khóa mới/cũ trong giai đoạn chuyển tiếp | Chấp nhận đúng trust window |
-| Logging | Thành công, thất bại, replay và metadata change | Có audit mà không lưu assertion/secret thô |
+| Metadata trust | Unverified metadata or altered endpoints/certificates | Not automatically trusted |
+| Issuer | Assertion from a different IdP | Rejected |
+| Signature | Missing, invalid, or disallowed-algorithm signature | Rejected |
+| Signature coverage | Consumed Assertion sits outside verified element | Rejected |
+| Audience | Assertion meant for another SP | Rejected |
+| Recipient / Destination | URL mismatches ACS or expected endpoint | Rejected |
+| InResponseTo | Wrong, missing, or expired Request ID | Rejected in SP-initiated flow |
+| Time conditions | Future NotBefore or past NotOnOrAfter | Rejected per clock skew policy |
+| Replay | Previously used Response or Assertion ID | Rejected |
+| XML parser | Malformed XML, duplicate IDs, or external entities | Safely rejected |
+| RelayState | Navigation value outside allowlist or unbound to transaction | No redirect to unintended destinations |
+| Account mapping | Matching email but different subject/IdP | No auto-linking violating policy |
+| Attribute mapping | Disallowed group or role | No privileges granted outside allowlist |
+| SLO | LogoutRequest with invalid signature or correlation | Rejected; sessions handled per policy |
+| Certificate rollover | New/old keys during transition window | Accepted strictly within trust window |
+| Logging | Success, failure, replay, and metadata changes | Audited without storing raw assertions/secrets |
 
-### 15.1. Kiểm thử sau thay đổi
+### 15.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm IdP hoặc SP mới.
-- Thay Entity ID, ACS, SSO hoặc SLO endpoint.
-- Thay binding hoặc bật IdP-initiated SSO.
-- Thay metadata, certificate hoặc signing algorithm.
-- Thay NameID format, attribute hoặc group mapping.
-- Bật JIT provisioning hoặc thay SCIM integration.
-- Thay parser, thư viện SAML hoặc XML security configuration.
-- Thay reverse proxy, load balancer hoặc canonical URL.
-- Thay chính sách session, replay cache hoặc SLO.
+- Adding a new IdP or SP.
+- Changing Entity ID, ACS, SSO, or SLO endpoints.
+- Changing bindings or enabling IdP-initiated SSO.
+- Modifying metadata, certificates, or signing algorithms.
+- Modifying NameID format, attribute, or group mappings.
+- Enabling JIT provisioning or changing SCIM integrations.
+- Updating parsers, SAML libraries, or XML security configurations.
+- Changing reverse proxies, load balancers, or canonical URLs.
+- Updating session policies, replay caches, or SLO.
 
-Mỗi phát hiện cần liên kết endpoint, entity, certificate, request/response ID, cấu hình, owner và kết quả xác minh lại.
+Each finding should link endpoint, entity, certificate, request/response ID, configuration, owner, and retest result.
 
-## 16. Ví dụ: tích hợp SAML SSO cho ứng dụng nhân sự
+## 16. Example: integrating SAML SSO for an HR application
 
-Giả sử một công ty dùng IdP trung tâm để cho nhân viên truy cập ứng dụng nhân sự đóng vai trò SP.
+Suppose a company uses a central IdP for employees to access an HR application acting as an SP.
 
-### 16.1. Cấu hình trust
+### 16.1. Trust configuration
 
-- IdP có Entity ID và SSO endpoint riêng cho môi trường production.
-- SP có Entity ID riêng và công bố ACS qua HTTPS.
-- Hai bên trao đổi metadata qua kênh được xác thực và phê duyệt.
-- SP tin certificate ký của IdP theo metadata đã xác minh.
-- Attribute release chỉ gồm subject ổn định, email công việc và nhóm cần cho ứng dụng.
+- IdP has a dedicated Entity ID and SSO endpoint for production.
+- SP has a dedicated Entity ID and publishes ACS over HTTPS.
+- Both sides exchange metadata via an authenticated, approved channel.
+- SP trusts the IdP's signing certificate per verified metadata.
+- Attribute release includes only stable subject, work email, and groups needed by the app.
 
-### 16.2. Luồng đăng nhập
+### 16.2. Login flow
 
-1. Nhân viên mở ứng dụng nhân sự.
-2. SP tạo AuthnRequest, lưu request ID và chuyển browser tới IdP.
-3. IdP xác thực nhân viên theo policy, có MFA khi cần.
-4. IdP gửi Response tới ACS.
-5. ACS xác minh chữ ký, issuer, destination, audience, recipient, InResponseTo, thời gian và replay.
-6. SP ánh xạ NameID tới account nội bộ và kiểm tra group theo allowlist.
-7. SP tạo session ứng dụng và ghi audit event.
+1. Employee opens the HR application.
+2. SP generates an AuthnRequest, stores the request ID, and redirects the browser to the IdP.
+3. IdP authenticates the employee per policy, enforcing MFA when required.
+4. IdP sends a Response to the ACS.
+5. ACS validates signature, issuer, destination, audience, recipient, InResponseTo, timestamps, and replay.
+6. SP maps NameID to the internal account and checks groups against an allowlist.
+7. SP creates an app session and writes an audit event.
 
-### 16.3. Khi nhân viên rời công ty
+### 16.3. When an employee leaves the company
 
-IdP disable account và ngừng cấp assertion mới. Provisioning integration gửi sự kiện disable tới ứng dụng; SP thu hồi session và quyền theo policy. Nếu SLO được hỗ trợ, nó bổ sung cho quy trình này. Ứng dụng không chỉ dựa vào lần đăng nhập tiếp theo để nhận ra tài khoản đã bị vô hiệu hóa.
+The IdP disables the account and stops issuing new assertions. Provisioning integration sends a disable event to the app; the SP revokes sessions and permissions per policy. If SLO is supported, it complements this workflow. The application must not rely solely on the next login attempt to discover the account was disabled.
 
-### 16.4. Kiểm soát theo lớp
+### 16.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Entity trust | Entity ID và metadata được xác minh |
-| Endpoint | ACS/SSO/SLO HTTPS, binding và location rõ |
+| Entity trust | Verified Entity IDs and metadata |
+| Endpoint | HTTPS ACS/SSO/SLO, clear bindings and locations |
 | Message | Signature, issuer, audience, recipient, destination |
-| Transaction | InResponseTo, RelayState và replay cache |
-| Identity | NameID ổn định, attribute minimization, group allowlist |
-| Session | Local session expiry, revoke và SLO |
+| Transaction | InResponseTo, RelayState, and replay cache |
+| Identity | Stable NameID, attribute minimization, group allowlist |
+| Session | Local session expiry, revocation, and SLO |
 | Key | Certificate rollover, private key protection |
-| Operations | Audit, alert, incident response và scoped testing |
+| Operations | Audit, alerts, incident response, and scoped testing |
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-- **Chỉ kiểm tra XML parse thành công:** XML hợp lệ về cú pháp không có nghĩa thông điệp đáng tin.
-- **Tin certificate nhúng trong Response:** trust anchor phải đến từ metadata hoặc cấu hình đã xác minh.
-- **Xác minh một node nhưng dùng node khác:** tạo điều kiện cho XML Signature Wrapping.
-- **Không kiểm tra Audience:** Assertion dành cho SP khác được chấp nhận.
-- **Bỏ qua Recipient hoặc Destination:** Response có thể bị gửi tới endpoint không đúng.
-- **Không kiểm tra InResponseTo:** Response không liên quan tới request hiện tại được sử dụng.
-- **Không chống replay:** cùng Response hoặc Assertion có thể tạo nhiều phiên.
-- **Chấp nhận RelayState tùy ý:** tạo open redirect hoặc login CSRF.
-- **Dùng email làm khóa danh tính bất biến:** account có thể bị liên kết sai khi email thay đổi hoặc được tái sử dụng.
-- **Coi SLO bảo đảm đăng xuất toàn hệ thống:** một SP có thể không phản hồi hoặc giữ session cục bộ.
-- **Cập nhật metadata tự động từ nguồn không xác minh:** endpoint hoặc certificate tin cậy có thể bị thay đổi.
-- **Không có quy trình rollover:** certificate hết hạn gây gián đoạn hoặc khóa cũ tiếp tục được tin.
-- **Ghi raw assertion vào log:** làm lộ PII, subject và dữ liệu xác thực.
-- **Không kiểm tra quyền từ attribute/group:** dữ liệu từ IdP có thể cấp quyền vượt nhu cầu.
+- **Checking only that XML parses cleanly:** syntactically valid XML does not mean the message is trustworthy.
+- **Trusting certificates embedded in the Response:** trust anchors must come from verified metadata or configuration.
+- **Verifying one node while consuming another:** enables XML Signature Wrapping.
+- **Omitting Audience checks:** Assertions meant for another SP get accepted.
+- **Ignoring Recipient or Destination:** Responses can be sent to unintended endpoints.
+- **Omitting InResponseTo validation:** Responses unrelated to the current request get accepted.
+- **Missing replay protection:** the same Response or Assertion can spawn multiple sessions.
+- **Accepting arbitrary RelayState:** enables open redirects or login CSRF.
+- **Using email as an immutable identity key:** accounts can be mislinked when emails change or get recycled.
+- **Assuming SLO guarantees global logout:** an SP may fail to respond or keep local sessions alive.
+- **Auto-updating metadata from unverified sources:** trusted endpoints or certificates can be hijacked.
+- **No rollover process:** expired certificates cause outages or old keys stay trusted.
+- **Logging raw assertions:** exposes PII, subjects, and authentication data.
+- **Unchecked privileges from attributes/groups:** IdP data can grant excessive permissions.
 
-## 18. Checklist rà soát SAML endpoint
+## 18. SAML endpoint review checklist
 
-- [ ] Mỗi IdP/SP có owner, Entity ID, môi trường và phạm vi tích hợp rõ.
-- [ ] Metadata được lấy từ nguồn xác thực và có quy trình review thay đổi.
-- [ ] ACS, SSO, SLO và Artifact endpoint khớp metadata và binding được hỗ trợ.
-- [ ] Chỉ IdP được cấu hình mới được tin cậy.
-- [ ] Response/Assertion được xác minh chữ ký bằng certificate thuộc trust đã duyệt.
-- [ ] XML parser tắt external entity và xử lý an toàn cấu trúc XML.
-- [ ] Node được xác minh chính là node được dùng để lấy subject và attribute.
-- [ ] Issuer, AudienceRestriction, Recipient và Destination được kiểm tra chính xác.
-- [ ] InResponseTo được kiểm tra trong SP-initiated flow.
-- [ ] NotBefore, NotOnOrAfter và clock skew có policy rõ.
-- [ ] Response ID và Assertion ID có replay protection dùng chung giữa các instance.
-- [ ] RelayState được ràng buộc với transaction và không tạo open redirect.
-- [ ] IdP-initiated SSO được tắt hoặc có biện pháp bảo vệ riêng.
-- [ ] NameID ổn định; email không tự động được coi là định danh bất biến.
-- [ ] Attribute và group được giới hạn, kiểm tra và ánh xạ theo allowlist.
-- [ ] JIT/SCIM provisioning và quy trình disable account được xác định.
-- [ ] SLO và local session revocation có hành vi rõ khi một bên không phản hồi.
-- [ ] Certificate và private key có owner, bảo vệ, rotation và quy trình thu hồi.
-- [ ] Log có thể truy vết nhưng không chứa assertion plaintext hoặc secret không cần thiết.
-- [ ] Có cảnh báo cho signature failure, replay, metadata drift và certificate expiry.
-- [ ] Kiểm thử SAML được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Each IdP/SP has a clear owner, Entity ID, environment, and integration scope.
+- [ ] Metadata comes from an authentic source with a change review workflow.
+- [ ] ACS, SSO, SLO, and Artifact endpoints match metadata and supported bindings.
+- [ ] Only configured IdPs are trusted.
+- [ ] Response/Assertion signatures are verified using certificates from approved trust.
+- [ ] XML parser disables external entities and handles XML structures safely.
+- [ ] The verified node is the exact node used to extract subject and attributes.
+- [ ] Issuer, AudienceRestriction, Recipient, and Destination are strictly validated.
+- [ ] InResponseTo is validated in SP-initiated flows.
+- [ ] NotBefore, NotOnOrAfter, and clock skew have explicit policies.
+- [ ] Response ID and Assertion ID replay protection is shared across instances.
+- [ ] RelayState is bound to the transaction and cannot cause open redirects.
+- [ ] IdP-initiated SSO is disabled or protected with dedicated controls.
+- [ ] NameID is stable; email is not automatically treated as an immutable identifier.
+- [ ] Attributes and groups are minimized, validated, and mapped via allowlists.
+- [ ] JIT/SCIM provisioning and account disablement workflows are defined.
+- [ ] SLO and local session revocation define clear behavior when a peer fails to respond.
+- [ ] Certificates and private keys have owners, protection, rotation, and revocation workflows.
+- [ ] Logs are traceable without storing plaintext assertions or unneeded secrets.
+- [ ] Alerts exist for signature failures, replay, metadata drift, and certificate expiry.
+- [ ] SAML testing occurs within approved scope and after modifications.
 
-## Kết luận
+## Conclusion
 
-SAML endpoint là ranh giới trao đổi danh tính giữa IdP và SP. Bảo vệ nó đòi hỏi quản lý trust và metadata chính xác, xác minh chữ ký XML trên đúng nội dung được sử dụng, kiểm tra audience/recipient/destination/thời gian/correlation, chống replay và kiểm soát RelayState. NameID, attribute, session, SLO và certificate cũng cần vòng đời rõ ràng. Khi các endpoint được kiểm kê, giám sát và kiểm thử trong phạm vi được phê duyệt, tổ chức có thể giảm nguy cơ mạo danh, account linking sai và truy cập trái phép qua hệ thống SSO.
-
+SAML endpoints form the identity-exchange boundary between IdPs and SPs. Protecting them demands accurate trust and metadata management, XML signature verification on the exact consumed payload, checks on audience/recipient/destination/timing/correlation, replay protection, and RelayState controls. NameID, attributes, sessions, SLO, and certificates also require clear lifecycles. When endpoints are inventoried, monitored, and tested within an approved scope, organizations reduce risks of impersonation, faulty account linking, and unauthorized access through SSO systems.

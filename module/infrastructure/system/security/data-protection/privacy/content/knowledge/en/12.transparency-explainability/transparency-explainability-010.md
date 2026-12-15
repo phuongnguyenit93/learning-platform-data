@@ -1,333 +1,333 @@
-# Kiểm tra trải nghiệm đọc thông báo
+# Testing the Notice Reading Experience
 
-**Chương:** Minh bạch và giải thích  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Transparency and Explainability  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, collection minimization, transparent notices, exercising data subject rights, Privacy by Design, sharing controls, retention, data deletion, and privacy impact assessments.
 
-Một nền tảng học trực tuyến có trang “Thông báo quyền riêng tư” dài 12 màn hình, đầy đủ đường dẫn ở cuối website. Nhóm phát triển cho rằng người học “đã được thông báo” vì có một checkbox xác nhận. Nhưng khi được hỏi dữ liệu tiến độ học có được gửi cho quản trị viên doanh nghiệp hay không, phần lớn người thử nghiệm không tìm được câu trả lời; một số còn tưởng bấm “Đọc thông báo” là đồng ý nhận quảng cáo. **Thông báo tồn tại không đồng nghĩa người dùng có trải nghiệm minh bạch.**
+An online learning platform hosts a 12-screen "Privacy Notice" linked cleanly in the website footer. Developers assume learners are "informed" because a confirmation checkbox exists. Yet when asked whether learning progress is sent to corporate admins, most test participants fail to find the answer; several even think clicking "Read Notice" means agreeing to promotional ads. **Merely having a notice does not mean users experience transparency.**
 
-**Kiểm tra trải nghiệm đọc thông báo** là quá trình đánh giá bằng quan sát, bài tập và bằng chứng xem những người liên quan có thể **tìm thấy thông báo đúng lúc, đọc và hiểu thông tin quan trọng, phân biệt các lựa chọn, dự đoán đúng hệ quả, và thực hiện quyền phù hợp** hay không. Kiểm tra cũng phải đối chiếu nội dung với hoạt động dữ liệu thực tế; một trang viết dễ hiểu nhưng giải thích sai cách xử lý vẫn thất bại.
+**Testing the notice reading experience** is the process of evaluating through observation, tasks, and evidence whether affected people can **find notices at the right time, read and understand key details, distinguish choices, accurately predict consequences, and exercise applicable rights**. Testing must also cross-check content against live data activities; an easy-to-read page that misstates processing still fails.
 
-> **Giới hạn:** Kết quả usability test không thay thế rà soát pháp lý. Thành phần bắt buộc, thời điểm thông báo, điều kiện đồng ý, thời hạn xử lý quyền và yêu cầu tiếp cận có thể khác nhau theo luật, đối tượng và kênh. Các ngưỡng và số liệu ví dụ trong bài chỉ dùng cho thực hành, **không phải mức đạt chuẩn pháp luật**. Không xem việc người dùng bấm “Đã đọc” hay vượt một bài kiểm tra hiểu là sự đồng ý hợp lệ với mọi mục đích.
+> **Limitations:** Usability test results do not replace legal review. Required disclosures, notice timing, consent conditions, rights-handling timelines, and accessibility mandates vary by law, audience, and channel. Sample thresholds and figures in this lesson are strictly for practice, **not legal pass bars**. Never treat users clicking "Read" or passing a comprehension check as valid consent for arbitrary purposes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **độ dễ đọc, khả năng tìm thấy, khả năng hiểu, tính chính xác và khả năng hành động** đều quan trọng với privacy notice.
-2. Thiết kế nghiên cứu thử nghiệm thông báo theo **người dùng, ngữ cảnh, thời điểm và quyết định cụ thể**, không chỉ kiểm tra câu chữ trên một trang.
-3. Xây dựng các bài tập đo khả năng tìm thông tin, **diễn đạt lại bằng lời của người đọc (teach-back)** và phân biệt thông báo với sự đồng ý.
-4. Kết hợp kiểm thử định tính, định lượng, khả năng tiếp cận, hành vi giao diện và kiểm tra kỹ thuật.
-5. Thu thập kết quả nghiên cứu với **dữ liệu tối thiểu**, bảo vệ thông tin người tham gia và tránh làm sai lệch phép đo.
-6. Chuyển phát hiện thành thay đổi nội dung/UX có người phụ trách, kiểm tra lại và đặt điều kiện trước phát hành.
+1. Explain why **readability, findability, comprehension, accuracy, and actionability** all matter for privacy notices.
+2. Design notice-testing studies around **users, contexts, timing, and specific decisions**, rather than checking copy on a single static page.
+3. Build tasks measuring findability, **teach-back in readers' own words**, and separating notice from consent.
+4. Combine qualitative, quantitative, accessibility, UI behavior, and technical testing.
+5. Collect study results with **minimal data**, protecting participants and avoiding measurement bias.
+6. Turn findings into content/UX fixes with owners, re-testing, and pre-release gates.
 
-## 2. Tại sao kiểm thử thông báo khác kiểm tra chính tả?
+## 2. Why Does Notice Testing Differ from Proofreading?
 
-Một thông báo có thể không mắc lỗi câu chữ nhưng vẫn không đáp ứng câu hỏi của cá nhân. Ví dụ:
+A notice can have zero typos yet fail to answer individual questions. Examples:
 
-- Thông tin **có trong văn bản nhưng khó tìm** vì đặt dưới tiêu đề “Thông tin khác”.
-- Người dùng tìm được đoạn “chia sẻ dữ liệu” nhưng **hiểu sai** rằng mọi đối tác đều được dùng dữ liệu cho quảng cáo của riêng họ.
-- Biểu mẫu nói “Chúng tôi sử dụng dữ liệu cho trải nghiệm của bạn” nhưng không cho biết **loại dữ liệu, mục đích hoặc bên nhận**.
-- Thông báo dễ đọc trên desktop nhưng trên điện thoại **chữ nhỏ, liên kết khó bấm, lớp phủ không đóng được** hoặc mất nội dung khi phóng to.
-- Người dùng hiểu nút “Chấp nhận thông báo” là **chấp nhận xử lý tùy chọn**, dù trang chỉ định ghi nhận việc đọc.
-- Dữ liệu thực tế được gửi sang SDK phân tích **trước khi điều kiện cần thiết được đáp ứng**, trong khi trang thông báo nêu điều ngược lại.
+- Information **exists in text yet stays hidden** under headings like "Other Information."
+- Users locate "data sharing" yet **misread** it to mean all partners use data for their own ads.
+- Forms state "We use data for your experience" without naming **data types, purposes, or recipients**.
+- Notices read cleanly on desktop, yet on mobile **text shrinks, links become hard to tap, overlays won't close**, or zoom clips content.
+- Users interpret "Accept notice" as **accepting optional processing**, even if the page only meant logging a read receipt.
+- Live data ships to analytics SDKs **before prerequisite conditions are met**, contradicting the notice.
 
-Do đó, phải kiểm thử **trải nghiệm và hành vi**, không chỉ văn bản. Kiểm tra pháp lý, nội dung, kỹ thuật và nghiên cứu người dùng bổ sung cho nhau.
+Therefore, test **experience and behavior**, not just text. Legal, content, technical, and user-research reviews complement one another.
 
-| Loại đánh giá | Trả lời câu hỏi | Không thể tự kết luận |
-|---|---|---|
-| **Rà soát nội dung/pháp lý** | Thông báo có đủ thông tin và đúng theo yêu cầu áp dụng? | Người đọc thực sự hiểu và tìm được thông tin. |
-| **Kiểm thử khả dụng (usability)** | Người dùng có tìm, hiểu và làm được việc cần thiết? | Văn bản đã tuân thủ mọi nghĩa vụ pháp lý. |
-| **Kiểm thử tiếp cận (accessibility)** | Người dùng với thiết bị, nhu cầu và công nghệ hỗ trợ khác nhau có tiếp cận và thao tác được? | Nội dung luôn đúng hay căn cứ xử lý phù hợp. |
-| **Kiểm thử kỹ thuật** | Dữ liệu và lựa chọn trong hệ thống có khớp lời thông báo? | Người dùng hiểu được ý nghĩa giao diện. |
-| **Đánh giá quyền riêng tư/tác động** | Mục đích, căn cứ, chia sẻ, lưu giữ và rủi ro có được kiểm soát? | Người dùng sẽ không hiểu nhầm một đoạn mô tả. |
+| Review Type | Answers Question | Cannot Conclude Alone |
+| --- | --- | --- |
+| **Content/legal review** | Does the notice include complete, compliant info under applicable rules? | That readers actually find and understand it. |
+| **Usability testing** | Can users locate, understand, and act on needed steps? | That text satisfies all legal obligations. |
+| **Accessibility testing** | Can users across devices, needs, and assistive tech access and operate it? | That content is factually accurate or bases are valid. |
+| **Technical testing** | Do live system data and choices match notice statements? | That users understand what the UI means. |
+| **Privacy/impact assessment** | Are purposes, bases, sharing, retention, and risks controlled? | That users won't misread a given paragraph. |
 
-**Kết luận thực hành:** “đã qua kiểm thử” chỉ có ý nghĩa khi biết **đã thử điều gì, bằng phương pháp nào, trên nhóm người nào và phát hiện gì**.
+**Practical rule:** "tested" carries meaning only when you know **what was tested, how, with whom, and what was found**.
 
-## 3. Xác định đối tượng cần kiểm tra và tình huống đọc
+## 3. Identifying Target Audiences and Reading Contexts
 
-Không có một người dùng trung bình đại diện cho tất cả. Các nhóm có thể khác nhau về quyền được biết, ngôn ngữ, bối cảnh và khả năng đọc.
+No single average user represents everyone. Groups differ in rights to know, language, context, and literacy.
 
-| Nhóm | Nhu cầu đọc điển hình | Ngữ cảnh cần kiểm thử |
-|---|---|---|
-| **Người học B2C** | Vì sao cần email? Có nhận quảng cáo không? Đóng tài khoản thì dữ liệu ra sao? | Đăng ký lần đầu, mua khóa, quản lý lựa chọn tiếp thị, yêu cầu xóa. |
-| **Học viên B2B** | Nhà tuyển dụng/doanh nghiệp nhìn thấy dữ liệu học nào? | Nhận lời mời học, đăng nhập bằng tài khoản doanh nghiệp, xem báo cáo tiến độ. |
-| **Quản trị viên chương trình B2B** | Báo cáo được phép gồm ai và những trường gì? | Xuất báo cáo theo chương trình, xem phạm vi tenant, đọc phần trách nhiệm các bên. |
-| **Người dùng điện thoại** | Thông tin có dễ tìm, không bị che và thao tác ổn không? | Màn hình hẹp, mạng chậm, bàn phím ảo, phóng to. |
-| **Người cần hỗ trợ tiếp cận** | Có đọc được bằng screen reader, điều hướng bàn phím, chữ phóng to hoặc cách diễn đạt đơn giản không? | Các kịch bản và công nghệ hỗ trợ thực tế của người tham gia. |
-| **Người học trẻ tuổi/người đại diện nếu áp dụng** | Nội dung có phù hợp mức hiểu và quyền đại diện không? | Đăng ký/chia sẻ dữ liệu có yêu cầu bảo vệ riêng theo luật. |
-| **Người yêu cầu quyền riêng tư** | Làm sao truy cập, chỉnh sửa, rút đồng ý hoặc yêu cầu xóa? | Trung tâm quyền riêng tư và phản hồi trạng thái yêu cầu. |
-| **Nhân viên/đối tác** | Mục đích theo dõi an toàn, lưu hồ sơ hoặc chia sẻ được giải thích thế nào? | Onboarding nhân viên, ứng dụng nội bộ, quy trình nhà cung cấp. |
+| Group | Typical Reading Needs | Contexts to Test |
+| --- | --- | --- |
+| **B2C learners** | Why is email needed? Will I get ads? What happens when closing my account? | First sign-up, course checkout, marketing preferences, deletion requests. |
+| **B2B learners** | Which learning data do employers/companies see? | Course invites, corporate SSO login, progress report views. |
+| **B2B program admins** | Who and which fields may reports include? | Program report exports, tenant scope views, party responsibilities docs. |
+| **Mobile users** | Is info easy to find, unobstructed, and operable? | Narrow screens, slow networks, virtual keyboards, zoom. |
+| **Accessibility users** | Works with screen readers, keyboard navigation, magnified text, plain language? | Realistic participant scenarios and assistive technologies. |
+| **Young learners / reps where applicable** | Is content age-appropriate and aligned with representative rights? | Sign-ups/sharing subject to specialized legal protections. |
+| **Privacy rights requesters** | How to access, fix, withdraw consent, or request deletion? | Privacy center and request status updates. |
+| **Employees / partners** | How are security monitoring, HR records, or sharing explained? | Employee onboarding, internal apps, vendor workflows. |
 
-**Chọn mẫu theo tình huống, không chỉ theo nhân khẩu học.** Người từng dùng nền tảng và người mới có thể tìm thông báo khác nhau; người hiểu thuật ngữ kỹ thuật không đại diện cho người học phổ thông. Với B2B, nên thử cả học viên và người quản trị vì **mục tiêu đọc khác nhau**.
+**Sample by scenario, not demographics alone.** Returning users and newcomers seek notices differently; tech-literate colleagues do not represent everyday learners. For B2B, test both learners and admins because **their reading goals differ**.
 
-## 4. Năm câu hỏi cốt lõi người đọc cần trả lời được
+## 4. Five Core Questions Readers Must Be Able to Answer
 
-Để chuyển tính minh bạch từ khẩu hiệu thành bài kiểm tra, xác định những câu hỏi theo **hoạt động dữ liệu thực sự**:
+To turn transparency from a slogan into a test, anchor questions on **actual data operations**:
 
-1. **Dữ liệu nào đang được xử lý?** Bao gồm dữ liệu tự nhập, tự động ghi, từ tổ chức khác và dữ liệu suy luận có liên quan.
-2. **Vì mục đích nào?** Tách hoạt động cần cho tài khoản, tiến độ học, giao dịch, tiếp thị, phân tích hoặc AI nếu khác nhau thực chất.
-3. **Ai được nhận hoặc truy cập dữ liệu?** Ví dụ dịch vụ hỗ trợ, đối tác email hoặc quản trị viên B2B trong phạm vi được xác định.
-4. **Dữ liệu được giữ đến khi nào?** Thời hạn hoặc tiêu chí, mốc tính và ngoại lệ có căn cứ; tránh chỉ ghi “khi cần”.
-5. **Tôi có thể làm gì?** Cách thay đổi lựa chọn, truy cập/sửa dữ liệu, hỏi về xử lý, yêu cầu xóa hoặc thực hiện quyền tương ứng theo luật.
+1. **Which data is processed?** Including user-entered, auto-collected, partner-supplied, and relevant inferred data.
+2. **For what purposes?** Separating account, learning progress, transactions, marketing, analytics, or AI where substantively different.
+3. **Who receives or accesses the data?** E.g., support services, email partners, or scoped B2B admins.
+4. **How long is data kept?** Periods or criteria, starting triggers, and valid exceptions; avoid just "as needed."
+5. **What can I do?** How to adjust preferences, access/fix data, inquire about processing, request deletion, or exercise applicable statutory rights.
 
-Năm câu hỏi này là **khung kiểm thử tối thiểu**, không phải danh sách đầy đủ mọi thông tin bắt buộc theo một hệ thống pháp luật. Nội dung nào khác cần phải công bố vẫn phải được đưa vào thiết kế và đánh giá.
+These five questions form a **minimum testing baseline**, not an exhaustive list of every legally mandated disclosure. Other legally required elements still belong in design and testing.
 
-### Dấu hiệu hiểu đúng và hiểu sai
+### Signs of Accurate vs. Flawed Understanding
 
-Ví dụ một thông báo ghi: “Chúng tôi cung cấp tiến độ của các khóa do doanh nghiệp phân công cho quản trị viên được phân quyền của doanh nghiệp đó.”
+Example notice text: "We provide progress for company-assigned courses to authorized admins of that company."
 
-- **Hiểu đúng:** “Công ty có thể xem tiến độ của những khóa công ty giao, trong phạm vi quyền của quản trị viên.”
-- **Hiểu thiếu:** “Mọi công ty nơi tôi từng làm đều xem được mọi khóa.”
-- **Hiểu sai có rủi ro:** “Họ xem được tất cả khóa tôi tự mua và nội dung ticket hỗ trợ.”
+- **Accurate understanding:** "My company can see progress on courses they assigned, within admin permissions."
+- **Incomplete understanding:** "Any company I ever worked for can see all courses."
+- **Risky misunderstanding:** "They see all courses I bought myself and my support ticket contents."
 
-Khi đánh giá, không chỉ hỏi “Bạn có hiểu không?” vì người tham gia thường trả lời “có”. Hãy để họ **diễn đạt lại nội dung bằng lời của mình** hoặc giải một tình huống cụ thể.
+During evaluation, never simply ask "Did you understand?" because participants usually nod yes. Ask them to **rephrase content in their own words** or solve a concrete scenario.
 
-## 5. Định nghĩa thành công trước khi mở buổi thử nghiệm
+## 5. Defining Success Before Running Sessions
 
-Việc đánh giá cần có tiêu chí đủ rõ để các bên không chỉ chọn những con số có lợi sau khi xem kết quả.
+Evaluations need clear criteria upfront so teams do not cherry-pick flattering numbers afterward.
 
-| Tiêu chí | Cách đo | Điều cần chú ý |
-|---|---|---|
-| **Findability — tìm thấy thông tin** | Người tham gia tìm được mục đích, dữ liệu, bên nhận, thời hạn hoặc kênh quyền từ điểm bắt đầu thực tế. | Không gợi ý trước vị trí hoặc tên mục sẽ làm sai kết quả. |
-| **Comprehension — hiểu đúng** | Teach-back, câu hỏi tình huống, phân biệt trường hợp đúng/sai. | Chấm theo tiêu chí nội dung, không theo cách dùng từ giống văn bản. |
-| **Decision clarity — hiểu lựa chọn** | Người dùng biết nút nào là từ chối, đồng ý tùy chọn, lưu lựa chọn, hay chỉ mở nội dung. | Không đánh đồng việc đọc với đồng ý. |
-| **Actionability — thực hiện được** | Có thể tìm trang thay đổi lựa chọn, kênh hỗ trợ hoặc yêu cầu quyền. | Nút tồn tại nhưng không thực thi được vẫn là lỗi. |
-| **Accessibility — tiếp cận được** | Điều hướng, cấu trúc tiêu đề, trình đọc màn hình, zoom, độ tương phản, ngôn ngữ. | Kiểm thử tự động không thay thế kiểm thử thực tế với người dùng. |
-| **Accuracy — đúng với hệ thống** | Đối chiếu mô tả với data inventory, API, SDK, retention, bên nhận. | “Dễ đọc nhưng sai sự thật” không thể đạt. |
-| **Privacy-preserving research — nghiên cứu có trách nhiệm** | Chỉ thu dữ liệu nghiên cứu cần thiết, hạn chế ghi âm, lưu đúng hạn. | Không tạo một kho dữ liệu cá nhân mới chỉ để thử privacy notice. |
+| Criterion | How to Measure | Watch Out For |
+| --- | --- | --- |
+| **Findability** | Participants locate purpose, data, recipients, retention, or rights paths from real entry points. | Hinting locations or heading names upfront invalidates results. |
+| **Comprehension** | Teach-back, scenario questions, distinguishing true/false cases. | Grade by conceptual accuracy, not verbatim memory. |
+| **Decision clarity** | Users know which buttons reject, opt in, save settings, or merely open info. | Never equate reading with consenting. |
+| **Actionability** | Users find pages to change choices, contact support, or submit rights requests. | A button that exists yet fails to execute still fails. |
+| **Accessibility** | Navigation, heading hierarchy, screen readers, zoom, contrast, language. | Automated scanners never replace testing with real users. |
+| **Accuracy** | Cross-check prose against data inventory, APIs, SDKs, retention, recipients. | "Readable yet false" fails completely. |
+| **Privacy-preserving research** | Collect only needed study data; restrict recordings; enforce retention. | Never spawn a new personal data store just to test privacy notices. |
 
-**Không nên đặt KPI “tỷ lệ nhấn Đồng ý” là chỉ số minh bạch.** Người dùng hiểu rõ có thể lựa chọn **từ chối**; kết quả đó không phải thất bại UX. Chỉ số tốt hơn là họ hiểu đúng điều gì sẽ xảy ra và lựa chọn được thực thi.
+**Never set "Agree click-through rate" as a transparency KPI.** Well-informed users may choose to **decline**; that is not a UX failure. Better metrics measure whether users accurately grasp what happens and whether choices take effect.
 
-## 6. Ma trận câu hỏi × vị trí × bằng chứng
+## 6. Question × Location × Evidence Matrix
 
-Trước khi tổ chức thử, tạo một ma trận nguồn sự thật để người đánh giá biết đâu là đáp án chính xác. Không để người điều phối tự phỏng đoán câu trả lời.
+Before running tests, build a source-of-truth matrix so evaluators know exact answers. Never let moderators improvise facts.
 
-| Câu hỏi người dùng | Nội dung phải có sau khi xác minh | Vị trí dự kiến | Bằng chứng cần đối chiếu |
-|---|---|---|---|
-| “Email dùng để làm gì?” | Phân biệt đăng nhập, chứng từ, thông báo dịch vụ, tiếp thị nếu có. | Đăng ký, thông báo theo mục đích, cài đặt nhận tin. | Purpose inventory, API gửi email, nhà cung cấp. |
-| “Công ty xem kết quả học của tôi không?” | Phạm vi chương trình B2B, loại báo cáo, người nhận và quyền. | Lời mời học, privacy notice, mục FAQ B2B. | Báo cáo B2B, phân quyền tenant, hợp đồng và vai trò. |
-| “Ứng dụng thu những sự kiện kỹ thuật nào?” | Loại log/SDK/cookie liên quan và mục đích. | Privacy notice hoặc phần chi tiết tại điểm thu. | SDK inventory, network request, event schema. |
-| “Xóa tài khoản thì còn dữ liệu gì?” | Các nhóm dữ liệu, thời hạn/tiêu chí, ngoại lệ và bản sao. | Trung tâm quyền riêng tư, mục lưu giữ. | Retention schedule, data flow, hệ thống chính/BI/backup. |
-| “Tắt bản tin ở đâu?” | Hành động thay đổi lựa chọn theo mục đích. | Cài đặt hoặc kênh được nêu trong thông báo. | Preference service, email provider, queue. |
-| “AI tạo gợi ý từ thông tin nào?” | Mục đích, nhóm dữ liệu, đầu ra và giới hạn khi tính năng tồn tại. | Giao diện gợi ý, phần thông báo chi tiết. | Model/data card, đặc trưng thật, luồng chia sẻ. |
+| User Question | Verified Content Required | Expected Location | Evidence to Reconcile |
+| --- | --- | --- | --- |
+| "What is email used for?" | Separate login, receipts, service updates, marketing if any. | Sign-up, purpose notice, notification settings. | Purpose inventory, email APIs, vendors. |
+| "Does my company see my scores?" | B2B program scope, report types, recipients, permissions. | Course invite, privacy notice, B2B FAQ. | B2B reports, tenant authz, contracts/roles. |
+| "Which technical events does the app collect?" | Relevant logs/SDKs/cookies and purposes. | Privacy notice or point-of-collection details. | SDK inventory, network requests, event schemas. |
+| "What remains if I delete my account?" | Data categories, retention/criteria, exceptions, replicas. | Privacy center, retention section. | Retention schedule, data flows, primary/BI/backups. |
+| "Where do I stop newsletters?" | Action to update preference per purpose. | Settings or channel stated in notice. | Preference service, email provider, queues. |
+| "What data powers AI suggestions?" | Purpose, data categories, outputs, limits when feature exists. | Suggestion UI, detailed notice section. | Model/data cards, real features, sharing flows. |
 
-Một dòng chỉ được đưa vào bài kiểm thử nếu **câu trả lời đã được các đầu mối xác nhận**. Nếu tổ chức chưa chốt thời hạn hoặc bên nhận, đó là **thiếu sót nội dung cần giải quyết** trước phát hành; không giải bằng cách viết câu mơ hồ rồi đo xem người dùng có đoán đúng không.
+Include a row in testing only once **answers are confirmed by owners**. If the org has not finalized retention or recipients, that is a **content gap to resolve** pre-release—never patch it with vague text and test if users guess right.
 
-## 7. Chọn phương pháp kiểm thử phù hợp
+## 7. Selecting Appropriate Testing Methods
 
-Một thiết kế tốt thường kết hợp nhiều phương pháp. Mỗi phương pháp trả lời một loại câu hỏi, có thiên lệch riêng.
+Good study designs combine multiple methods. Each answers distinct questions and carries distinct biases.
 
-| Phương pháp | Phù hợp khi | Ưu điểm | Giới hạn |
-|---|---|---|---|
-| **Rà soát chuyên gia/heuristic** | Cần tìm nhanh lỗi cấu trúc, ngôn ngữ, quyền, điểm thu thập. | Nhanh; có thể rà trước khi gặp người dùng. | Chuyên gia không đại diện cho cách người dùng thực hiểu. |
-| **Usability test có người điều phối** | Muốn biết vì sao người đọc hiểu sai, bối rối, bỏ qua thông tin. | Quan sát thao tác, hỏi làm rõ sau tác vụ. | Dễ bị ảnh hưởng bởi người điều phối; mẫu thường nhỏ. |
-| **Usability test không điều phối** | Có tác vụ rõ, muốn so sánh phiên bản ở nhiều thiết bị. | Thu thập nhiều quan sát theo kịch bản chuẩn. | Khó biết chính xác lý do lỗi; cần kiểm tra dữ liệu nhiễu. |
-| **First-click / tìm thông tin** | Đánh giá tiêu đề, mục lục, vị trí đường dẫn. | Phát hiện cấu trúc điều hướng không phù hợp. | Click đúng chưa chứng minh hiểu nội dung. |
-| **Teach-back / phỏng vấn nhận thức** | Đo khả năng hiểu cụm từ, hậu quả và quyền. | Trực tiếp phát hiện hiểu sai nguy hiểm. | Đòi cách chấm có tiêu chí và người nghiên cứu được hướng dẫn. |
-| **Khảo sát tình huống** | So sánh hiểu biết giữa nhóm đối tượng/bản thiết kế. | Có thể tổng hợp câu trả lời cấu trúc. | Đo trả lời câu hỏi, không bảo đảm hành vi thực tế. |
-| **Kiểm thử tiếp cận** | Xác nhận người dùng với công nghệ hỗ trợ có thể đọc và thao tác. | Phát hiện rào cản cấu trúc/kỹ thuật. | Không thay thế kiểm thử nội dung và rà soát luật. |
-| **A/B hoặc thử nghiệm có đối chứng** | Hai phiên bản đã hợp lệ, muốn so sánh findability/comprehension. | Đánh giá sự khác biệt theo dữ liệu. | Không được để một nhánh thiếu thông tin bắt buộc; thiết kế mẫu và rủi ro cần xem kỹ. |
+| Method | Best Used When | Strengths | Limitations |
+| --- | --- | --- | --- |
+| **Expert/heuristic review** | Catching quick structural, wording, rights, and collection-point flaws. | Fast; catches obvious issues pre-user testing. | Experts do not mirror everyday reader understanding. |
+| **Moderated usability test** | Understanding why readers misinterpret, hesitate, or miss info. | Observe behavior; probe reasoning post-task. | Moderator influence; usually small samples. |
+| **Unmoderated usability test** | Clear tasks, comparing versions across many devices. | Scales observations via standard scripts. | Hard to pinpoint why errors occurred; filter noisy data. |
+| **First-click / findability test** | Testing headings, table of contents, link placements. | Reveals broken navigation labels. | Right clicks do not prove content comprehension. |
+| **Teach-back / cognitive interview** | Measuring grasp of phrases, consequences, and rights. | Exposes dangerous misconceptions directly. | Demands clear scoring rubrics and trained researchers. |
+| **Scenario survey** | Comparing comprehension across user segments/designs. | Easy to aggregate structured responses. | Measures self-reported answers, not live behavior. |
+| **Accessibility testing** | Confirming assistive-tech users can read and act. | Catches technical/structural barriers. | Does not replace content comprehension or legal review. |
+| **A/B or controlled experiment** | Two already-compliant versions competing on findability/comprehension. | Data-backed comparison. | Never put fewer mandatory disclosures in one arm; watch sample design and risks. |
 
-**Thực hành hợp lý:** rà soát sự thật và nghĩa vụ trước; kiểm thử nhanh với người dùng; sửa thiết kế; rồi kiểm tra lại bằng kịch bản giống nhau. Không cần đợi sản phẩm hoàn chỉnh mới thử: bản phác thảo thông báo nhiều lớp cũng có thể được đánh giá, miễn người thử biết phần nào là giả định.
+**Pragmatic sequence:** verify facts and duties first; run quick user tests; refine design; re-test identical scenarios. You do not need finished code to test: layered notice prototypes work well if testers know which parts are simulated.
 
-## 8. Tuyển người tham gia theo mục tiêu, tránh thiên lệch
+## 8. Recruiting Purposefully, Avoiding Bias
 
-Nếu thông báo dành cho nhiều nhóm, nghiên cứu nên có đại diện phù hợp với những nhóm và bối cảnh có rủi ro hiểu sai. Ví dụ:
+If notices serve diverse groups, recruit across segments facing misunderstanding risks:
 
-- Người mới lần đầu đăng ký và người học đã dùng sản phẩm lâu.
-- Người học B2C và học viên nhận tài khoản qua tổ chức B2B.
-- Người dùng chủ yếu trên điện thoại và người dùng desktop.
-- Người có trình độ hiểu thuật ngữ dữ liệu khác nhau, người đọc tiếng Việt là ngôn ngữ ưu tiên.
-- Người có nhu cầu tiếp cận khác nhau, kể cả người dùng công nghệ hỗ trợ nếu phù hợp phạm vi sản phẩm.
-- Những nhóm chịu hệ quả cụ thể của tính năng, ví dụ người nhận nhắc học tự động.
+- First-time sign-ups and long-time learners.
+- B2C learners and learners provisioned via B2B employers.
+- Primarily mobile users vs. desktop users.
+- Users with varied technical literacy, reading their preferred language (e.g., Vietnamese).
+- Users with accessibility needs, including assistive-tech users where in scope.
+- Groups affected by specific features, such as automated study-reminder recipients.
 
-**Không ấn định một cỡ mẫu là “đủ cho mọi mục đích”.** Một số buổi thử định tính nhỏ có thể phát hiện vấn đề nổi bật; tuyên bố tỷ lệ chính xác, so sánh A/B hoặc kết luận giữa nhiều nhóm cần thiết kế cỡ mẫu và phương pháp thống kê phù hợp. Báo cáo phải ghi rõ **số người, cách tuyển, bối cảnh thử và giới hạn khái quát**.
+**Never declare one sample size "sufficient for all goals."** Small qualitative cohorts uncover major usability bugs; statistical rates, A/B comparisons, or cross-group claims require proper sample sizing and statistics. Reports must state **headcount, recruitment method, test setting, and generalization limits**.
 
-### Tránh gây áp lực khi mời tham gia
+### Avoid Coercive Recruitment
 
-Nghiên cứu quyền riêng tư không nên bắt nhân viên hoặc học viên tin rằng việc tham gia là bắt buộc nếu thực tế không phải vậy. Trình bày mục đích nghiên cứu, hoạt động cần làm, dữ liệu nghiên cứu được thu, thời hạn lưu và cách từ chối/rút tham gia theo điều kiện áp dụng. Với người tham gia thuộc nhóm cần bảo vệ tăng cường, phải kiểm tra yêu cầu phù hợp về tư cách tham gia và người đại diện.
+Privacy studies must never make employees or learners think participation is mandatory when it is optional. State study purpose, tasks, research data collected, retention, and opt-out/withdrawal paths under applicable rules. For vulnerable participants, verify eligibility and representative requirements carefully.
 
-## 9. Thiết kế tác vụ: yêu cầu hành động, đừng gợi đáp án
+## 9. Task Design: Ask for Action, Never Hint Answers
 
-Tác vụ tốt có **bối cảnh thực tế**, **mục tiêu quan sát được** và **đáp án từ nguồn đã xác minh**.
+Good tasks feature **realistic context**, **observable goals**, and **answers verified from real sources**.
 
-| Tác vụ tốt | Điều đo được | Tác vụ dễ gây thiên lệch |
-|---|---|---|
-| “Bạn sắp tạo tài khoản. Hãy tìm xem email của mình được dùng cho những mục đích nào.” | Tìm thấy mục đích, phân tách dịch vụ và quảng cáo. | “Hãy bấm mục ‘Mục đích sử dụng email’ để đọc phần này.” |
-| “Bạn học bằng tài khoản do công ty cấp. Hãy xem công ty có thể nhận báo cáo dữ liệu nào.” | Findability và hiểu ranh giới B2B. | “Bạn thấy công ty chỉ được xem khóa phân công, đúng không?” |
-| “Bạn không muốn nhận bản tin nữa. Hãy tìm cách dừng nhận tin.” | Actionability và phân biệt lựa chọn. | “Hãy mở Cài đặt rồi tắt Marketing.” |
-| “Bạn định xóa tài khoản. Hãy tìm thông tin về dữ liệu có thể còn được giữ.” | Hiểu thời hạn, ngoại lệ và phạm vi xóa. | “Chúng tôi lưu hóa đơn hợp pháp; bạn hiểu chứ?” |
-| “Bạn thấy gợi ý khóa được tạo tự động. Hãy tìm hệ thống đã dùng dữ liệu nào.” | Tìm nguồn dữ liệu, nhận biết suy luận. | “AI chỉ dùng tiến độ học, phải không?” |
+| Good Task | What It Measures | Leading/Biased Task |
+| --- | --- | --- |
+| "You are creating an account. Find out what purposes your email will be used for." | Purpose findability; separating service vs. marketing. | "Click 'Email Purposes' to read that part." |
+| "You study using a company-issued account. Check which data reports your company can see." | Findability and B2B boundary grasp. | "You see the company only views assigned courses, right?" |
+| "You want to stop receiving newsletters. Find how to unsubscribe." | Actionability and choice clarity. | "Open Settings and turn off Marketing." |
+| "You plan to delete your account. Check what data might still be retained." | Grasping retention, exceptions, deletion scope. | "We keep legal invoices; do you understand?" |
+| "You see auto-generated course suggestions. Find which data the system used." | Locating data sources and spotting inference. | "AI uses only progress, doesn't it?" |
 
-**Quy tắc:** không bật mí tiêu đề, chỗ cần bấm hoặc đáp án trước khi người thử làm. Sau khi hoàn tất tác vụ, có thể hỏi thêm “Điều gì khiến bạn nghĩ như vậy?” để hiểu mô hình tư duy, không sửa câu trả lời ngay trong lúc đo.
+**Rule:** never reveal headings, click targets, or answers beforehand. Post-task, ask "What made you think that?" to uncover mental models without correcting answers mid-measurement.
 
-## 10. Kiểm tra hiểu bằng teach-back và tình huống
+## 10. Checking Comprehension via Teach-Back and Scenarios
 
-**Teach-back** yêu cầu người đọc trình bày lại bằng lời của mình. Đây là cách hữu ích để phân biệt **đã nhìn thấy câu chữ** với **đã hiểu ý nghĩa**.
+**Teach-back** asks readers to explain back in their own words. It reliably separates **seeing words** from **grasping meaning**.
 
-### Ví dụ kịch bản
+### Sample Script
 
-Nội dung thử: “Chúng tôi dùng mã khóa, bài đã hoàn thành và thời hạn của chương trình để nhắc bạn học; quản trị viên doanh nghiệp có thể xem tiến độ những khóa do doanh nghiệp phân công, trong phạm vi quyền được cấp.”
+Test copy: "We use course IDs, completed lessons, and program deadlines to send study reminders; corporate admins can view progress on company-assigned courses within granted permissions."
 
-Sau khi người tham gia đọc:
+After reading, ask:
 
-1. “Bạn nghĩ hệ thống đang dùng những thông tin nào để nhắc học?”
-2. “Ai có thể xem tiến độ của bạn trong chương trình này?”
-3. “Nếu bạn tự mua một khóa ngoài chương trình doanh nghiệp, câu thông báo này có cho biết khóa đó sẽ được gửi cho công ty không?”
-4. “Nếu tiến độ hiển thị sai, bạn sẽ tìm cách sửa hoặc hỏi ở đâu?”
+1. "Which details do you think the system uses to send reminders?"
+2. "Who can view your progress in this program?"
+3. "If you buy a course personally outside the company program, does this notice say that course goes to your employer?"
+4. "If your progress displays incorrectly, where would you check to fix it or ask?"
 
-### Khung chấm hiểu, không chấm thuộc lòng
+### Rubric Grading Meaning, Not Memorization
 
-| Mức | Mô tả | Ví dụ |
-|---|---|---|
-| **Hiểu đúng** | Nêu được mục đích, dữ liệu/ranh giới quan trọng, không suy diễn thêm. | “Nhắc học dựa vào tiến độ và hạn khóa; công ty xem phần được phân công.” |
-| **Hiểu một phần** | Nêu đúng ý chính nhưng thiếu một giới hạn có ý nghĩa. | “Công ty có thể xem tiến độ” nhưng không nói phạm vi chương trình. |
-| **Hiểu sai** | Nêu một quyền hoặc cách xử lý trái với nội dung đã xác minh. | “Công ty xem cả khóa tôi tự mua” khi không thuộc phạm vi. |
-| **Không xác định** | Không trả lời hoặc trả lời không đủ thông tin để chấm. | “Tôi không biết dữ liệu được dùng để làm gì.” |
+| Level | Description | Example |
+| --- | --- | --- |
+| **Accurate** | Captures purpose, key data/boundaries, adds no false assumptions. | "Reminders use progress and deadlines; company sees assigned courses." |
+| **Partial** | Captures main idea yet misses a meaningful boundary. | "Company sees progress" without noting program limits. |
+| **Misunderstood** | States a right or processing rule contradicting verified facts. | "Company sees courses I bought myself" when out of scope. |
+| **Indeterminate** | No answer or too vague to score. | "I don't know what data is used for." |
 
-Để giảm thiên lệch, có thể cho hai người chấm độc lập những câu trả lời quan trọng dựa trên **rubric xác định trước**, so sánh bất đồng và lưu lý do thống nhất. Không bắt người thử dùng thuật ngữ “controller” hay “purpose limitation” mới được chấm đúng nếu họ đã hiểu nội dung.
+To cut scorer bias, have two independent reviewers grade key answers using a **pre-defined rubric**, reconcile disagreements, and log rationales. Never penalize testers for avoiding legal terms like "controller" or "purpose limitation" if they grasp the substance.
 
-## 11. Kịch bản buổi kiểm thử có điều phối
+## 11. Moderated Test Session Script
 
-Ví dụ một buổi nghiên cứu sử dụng bản thông báo đã được các đầu mối kiểm tra nội dung:
+Example research session using owner-verified notice drafts:
 
-| Giai đoạn | Việc người điều phối làm | Dữ liệu cần ghi |
-|---|---|---|
-| **Giới thiệu** | Giải thích mục đích nghiên cứu, tính tự nguyện, phạm vi ghi nhận; không đánh giá kiến thức của người tham gia. | Sự chấp thuận tham gia nghiên cứu theo quy trình và điều kiện áp dụng. |
-| **Bối cảnh** | Hỏi người tham gia thường dùng thiết bị nào và có quen nền tảng không, chỉ thu mức cần thiết. | Nhóm tình huống, thiết bị, bối cảnh có liên quan. |
-| **Tác vụ 1 — tìm thông tin** | Đưa người dùng từ điểm bắt đầu thực tế và yêu cầu tìm mục đích dùng email. | Đường đi, điểm mắc kẹt, kết quả tìm. |
-| **Tác vụ 2 — hiểu nội dung** | Yêu cầu giải thích bằng lời phạm vi báo cáo B2B. | Câu trả lời, hiểu sai/thiếu, biểu hiện không chắc chắn. |
-| **Tác vụ 3 — lựa chọn** | Yêu cầu tìm cách tắt một hoạt động tùy chọn. | Có phân biệt thông báo với sự đồng ý, thao tác có thành công không. |
-| **Tác vụ 4 — lưu/xóa** | Hỏi nơi tìm thời hạn lưu và hệ quả đóng tài khoản. | Có nhận ra ngoại lệ và phạm vi không, câu nào mơ hồ. |
-| **Hỏi kết thúc** | Hỏi phần nào gây hiểu nhầm, thông tin nào còn thiếu, không gợi một câu trả lời cụ thể. | Trích ý kiến đã được xử lý bảo vệ dữ liệu, ưu tiên vấn đề. |
-| **Tổng hợp** | Lập findings với bằng chứng, mức tác động, đề xuất và Owner. | Tác vụ, phát hiện, bản thiết kế và phạm vi mẫu. |
+| Phase | Moderator Action | Data to Record |
+| --- | --- | --- |
+| **Intro** | Explain study purpose, voluntary nature, recording scope; emphasize testing design, not participant knowledge. | Research participation consent per workflow and rules. |
+| **Context** | Ask typical device and platform familiarity, collecting only what is needed. | Context group, device, relevant background. |
+| **Task 1 — Find** | Start from realistic entry screen; ask user to find email usage purposes. | Path taken, friction points, search outcome. |
+| **Task 2 — Understand** | Ask user to verbally explain B2B report scope. | Verbatim gist, misunderstandings/omissions, hesitation. |
+| **Task 3 — Choice** | Ask user to turn off an optional activity. | Distinguishes notice from consent; did action succeed? |
+| **Task 4 — Retention/Deletion** | Ask where to find retention and account-closure effects. | Spots exceptions and scope; which wording feels vague? |
+| **Debrief** | Ask what confused them or felt missing without leading toward specific answers. | Privacy-scrubbed quotes, prioritized issues. |
+| **Synthesis** | Log findings with evidence, severity, recommendations, and Owners. | Tasks, discoveries, design version, sample scope. |
 
-Tránh hướng dẫn người thử “đọc từ đầu đến cuối” nếu bối cảnh thực tế họ thường chỉ tìm một câu hỏi. Có thể thử cả **đọc theo nhu cầu (scanning)** và **đọc cẩn thận** trong các tình huống phù hợp.
+Avoid telling testers "read top to bottom" if in real life they scan for one answer. Test both **scanning** and **careful reading** where appropriate.
 
-### Lời dẫn trung tính mẫu
+### Neutral Prompt Example
 
-> “Chúng tôi muốn kiểm tra cách trang thông tin hoạt động, không kiểm tra kiến thức của bạn. Bạn hãy thao tác như bình thường và nói những điều bạn thấy khó hiểu. Nếu không tìm được, bạn có thể nói ‘không tìm thấy’; điều đó giúp chúng tôi sửa thiết kế.”
+> "We are testing how well this info page works, not testing you. Please interact normally and point out anything confusing. If you can't find something, just say 'I can't find it'—that helps us improve the design."
 
-Không nói “phần này rất dễ” hoặc “hầu hết mọi người đều hiểu”, vì có thể gây áp lực khiến người tham gia che giấu sự bối rối.
+Never say "this part is easy" or "most people get this," which pressures participants into hiding confusion.
 
-## 12. Đọc lướt, cấu trúc nhiều lớp và khả năng tìm thấy
+## 12. Scanning, Layered Structure, and Findability
 
-Nhiều người tìm một câu trả lời cụ thể thay vì đọc tuần tự cả trang. Điều này **không đồng nghĩa họ không quan tâm quyền riêng tư**.
+Most readers scan for one concrete answer instead of reading linearly. That **never implies they don't care about privacy**.
 
-### Cấu trúc nhiều lớp nên thử
+### Layered Structure Worth Testing
 
-1. **Tóm tắt tại điểm thu:** lý do cần trường dữ liệu hoặc lựa chọn đang xuất hiện.
-2. **Mục lục theo câu hỏi người dùng:** “Chúng tôi thu gì?”, “Dùng để làm gì?”, “Ai được nhận?”, “Giữ bao lâu?”, “Quyền của bạn?”.
-3. **Bảng theo mục đích:** nối loại dữ liệu, nguồn, bên nhận, thời hạn/tiêu chí và lựa chọn tương ứng.
-4. **Thông báo đầy đủ:** danh tính bên liên quan, căn cứ, quyền, thông tin bắt buộc khác theo luật.
-5. **Đường hành động:** cài đặt, yêu cầu quyền, hỗ trợ hoặc giải thích trường hợp cụ thể.
+1. **Point-of-collection summary:** why the visible field or toggle is needed.
+2. **Question-led table of contents:** "What do we collect?", "Why?", "Who receives it?", "How long is it kept?", "Your rights?"
+3. **Purpose-based tables:** linking data types, sources, recipients, retention/criteria, and choices.
+4. **Full notice:** entity identities, bases, rights, remaining statutory items.
+5. **Action paths:** settings, rights requests, support, or case-specific explanations.
 
-### Kiểm tra cấu trúc
+### Structural Checks
 
-- Tiêu đề có **mang nghĩa** hay chỉ dùng “Khác”, “Thông tin bổ sung”?
-- Tên mục có khớp **câu hỏi tự nhiên** của người dùng không?
-- Có mục lục và liên kết nhảy đến nội dung, nhất là trên điện thoại?
-- Phần tóm tắt có **trung thực với phần chi tiết**?
-- Người dùng có nhìn thấy nội dung quan trọng **trước khi quyết định** trong trường hợp luật yêu cầu không?
-- Có phải cuộn qua quá nhiều hộp mở rộng mới tìm được cách từ chối hoặc rút đồng ý không?
+- Are headings **meaningful** rather than "Miscellaneous" or "Additional Info"?
+- Do section titles match **natural user questions**?
+- Are there tables of contents and jump links, especially on mobile?
+- Do summaries stay **faithful to detailed text**?
+- Do users see key info **before deciding** where required by law?
+- Must users expand excessive accordions just to decline or withdraw consent?
 
-**Chỉ số first-click** có thể cho biết tiêu đề/đường dẫn hợp lý, nhưng **không thể dùng thay** phép đo người đọc hiểu đúng nội dung sau khi mở.
+**First-click metrics** show whether headings/links make sense, yet **cannot substitute** for verifying comprehension after opening.
 
-## 13. Kiểm tra ngôn ngữ, thuật ngữ và mức độ đọc hiểu
+## 13. Checking Language, Terminology, and Reading Level
 
-Mục đích là **dễ hiểu nhưng chính xác**, không làm mất những điều kiện pháp lý quan trọng.
+Aim for **plain yet exact**, preserving critical legal conditions.
 
-| Cách viết dễ gây hiểu nhầm | Cách diễn đạt có thể thử | Điều vẫn phải kiểm chứng |
-|---|---|---|
-| “Dữ liệu của bạn được xử lý để tối ưu hóa trải nghiệm.” | “Chúng tôi dùng bài học gần nhất để giúp bạn tiếp tục học.” | Có thực sự chỉ dùng nhóm dữ liệu đó? |
-| “Dữ liệu được chia sẻ với đối tác phù hợp.” | “Nhà cung cấp gửi email nhận địa chỉ email để chuyển thông báo bạn yêu cầu.” | Bên nhận có dùng cho mục đích khác không, vai trò ra sao? |
-| “Thông tin được giữ khi cần thiết.” | “Chúng tôi giữ hồ sơ hỗ trợ đến [mốc và tiêu chí đã được phê duyệt], rồi xử lý theo quy tắc lưu.” | Không phát hành placeholder, phải có nội dung và thời hạn thật. |
-| “Bạn có thể quản lý consent.” | “Bạn có thể thay đổi lựa chọn nhận bản tin trong Cài đặt quyền riêng tư.” | Có thao tác tương ứng và đồng bộ thực tế không? |
-| “Dữ liệu được pseudonymized.” | “Dữ liệu được thay mã định danh trực tiếp bằng mã tham chiếu; tổ chức vẫn có thể liên kết lại theo quyền được kiểm soát.” | Không tự gọi đó là ẩn danh. |
-| “AI xác định bạn sẽ bỏ học.” | “Hệ thống ước lượng nguy cơ không hoàn thành; kết quả có thể sai và không phải kết luận về năng lực.” | Tính năng và hệ quả có đúng như mô tả không? |
+| Misleading Phrasing | Clearer Phrasing to Test | Still Must Verify |
+| --- | --- | --- |
+| "Your data is processed to optimize experience." | "We use your latest lesson to help you resume learning." | Is strictly that data group used? |
+| "Data is shared with suitable partners." | "Our email provider receives your email to send notices you requested." | Does the vendor reuse it; what is their role? |
+| "Information is kept as needed." | "We keep support records until [approved milestone and criteria], then handle per retention rules." | Never ship placeholders; supply real rules and dates. |
+| "You can manage consent." | "You can change newsletter choices in Privacy Settings." | Does the toggle work and sync live? |
+| "Data is pseudonymized." | "Direct identifiers are replaced with reference IDs; the org can still re-link under controlled access." | Never mislabel this as anonymous. |
+| "AI determines you will drop out." | "The system estimates completion risk; predictions can err and do not judge ability." | Do feature and impacts match prose? |
 
-### Đối với bản tiếng Việt
+### Language-Specific Checks (e.g., Vietnamese)
 
-Kiểm tra câu dài, nhiều mệnh đề phụ, từ Hán–Việt khó hiểu, chữ viết tắt không được giải thích, pha tiếng Anh không cần thiết và đại từ không rõ (“chúng tôi” chỉ tổ chức nào?). Chỉ nên giữ thuật ngữ chuyên môn khi cần; giải thích ngắn gọn và dùng nhất quán ở mọi kênh.
+Watch for run-on sentences, nested clauses, obscure formal/Sino-Vietnamese terms, unexplained acronyms, unnecessary mixed English, and ambiguous pronouns (who does "we" refer to?). Keep technical terms only when needed, explain briefly, and stay consistent across channels.
 
-**Tránh đơn giản hóa sai:** “Chúng tôi không giữ dữ liệu sau khi xóa tài khoản” không phải câu dễ hiểu tốt nếu thực tế còn chứng từ phải lưu hợp lệ. Đơn giản hóa phải giữ **ngoại lệ có ý nghĩa**.
+**Avoid false simplification:** "We keep no data after account deletion" is bad plain language if statutory receipts actually remain. Simplification must preserve **meaningful exceptions**.
 
-## 14. Khả năng tiếp cận là một phần của trải nghiệm đọc
+## 14. Accessibility Is Part of the Reading Experience
 
-Một người dùng không thể truy cập nội dung thì không thể hiểu nội dung, dù văn bản hay đến đâu.
+Users who cannot access content cannot understand it, regardless of crisp writing.
 
-### Các trường hợp cần kiểm thử
+### Cases to Test
 
-| Hạng mục | Phép kiểm | Nguy cơ nếu lỗi |
-|---|---|---|
-| **Cấu trúc tiêu đề** | Tiêu đề có thứ bậc rõ và được công nghệ hỗ trợ nhận diện? | Không thể lướt nhanh theo mục. |
-| **Điều hướng bàn phím** | Mở thông báo, đi tới liên kết, chọn/từ chối và đóng hộp thoại không cần chuột? | Người dùng bị kẹt ở modal. |
-| **Screen reader** | Nhãn nút, trạng thái checkbox, mục mở rộng và thông báo lỗi có được đọc đúng? | Người dùng không biết mình đang đồng ý hay chỉ đọc. |
-| **Zoom và reflow** | Phóng to chữ/trang mà không mất nội dung hoặc xuất hiện cuộn ngang khó dùng? | Đoạn về quyền hoặc thời hạn bị che. |
-| **Độ tương phản và chỉ báo focus** | Văn bản, liên kết và điểm đang chọn nhìn rõ? | Người dùng không tìm được cách hành động. |
-| **Thiết bị nhỏ và thay đổi hướng** | Trang và bảng có đọc được trên điện thoại không? | Bảng mục đích–dữ liệu–thời hạn bị cắt cột. |
-| **Ngôn ngữ dễ hiểu** | Người đọc biết nút có ý nghĩa gì, câu pháp lý có được giải thích? | Chọn nhầm hoặc không hiểu hậu quả. |
-| **Không phụ thuộc màu sắc duy nhất** | Phân biệt trạng thái bằng nhãn rõ, không chỉ xanh/đỏ? | Người dùng bỏ lỡ trạng thái lựa chọn. |
+| Area | Check | Risk If Broken |
+| --- | --- | --- |
+| **Heading structure** | Clear hierarchy recognized by assistive tech? | Cannot scan sections quickly. |
+| **Keyboard navigation** | Open notice, follow links, accept/decline, close dialogs without a mouse? | Users trapped in modals. |
+| **Screen readers** | Button labels, checkbox states, accordions, error messages read accurately? | Users cannot tell if they are consenting or merely reading. |
+| **Zoom and reflow** | Magnify text/page without clipping content or forcing awkward horizontal scroll? | Rights or retention paragraphs vanish off-screen. |
+| **Contrast and focus indicators** | Text, links, and active focus visibly distinct? | Users cannot spot action controls. |
+| **Small screens & orientation** | Page and tables readable on phones? | Purpose–data–retention columns get clipped. |
+| **Plain language** | Readers grasp button outcomes and explained legal terms? | Accidental choices or misunderstood consequences. |
+| **Not color-dependent alone** | States labeled clearly, not solely green/red? | Users miss choice states. |
 
-Có thể dùng các hướng dẫn tiếp cận được tổ chức áp dụng (ví dụ tiêu chuẩn WCAG ở phiên bản đã xác định) làm khung kiểm tra, nhưng **không tuyên bố đạt chuẩn chỉ vì chạy một công cụ tự động**. Cần kết hợp kiểm tra bằng tay và thử với công nghệ hỗ trợ thực tế.
+Organizations can test against adopted guidelines (such as a specified WCAG version), yet **never claim compliance solely from automated scanners**. Combine manual inspection with real assistive-tech testing.
 
-### Lưu ý với bảng rộng
+### Note on Wide Tables
 
-Trên màn hình nhỏ, bảng dài có thể cần cách hiển thị thành từng mục theo **mục đích** với tiêu đề trường rõ ràng; không xóa các trường thông tin quan trọng chỉ để vừa khung hình. Kiểm tra rằng người dùng nhìn thấy đủ **loại dữ liệu, mục đích, người nhận và thời hạn/tiêu chí** sau khi đổi bố cục.
+On narrow screens, wide tables may need refactoring into **per-purpose cards** with clear field labels—never drop vital columns just to fit. Verify users still see **data types, purposes, recipients, and retention/criteria** after responsive reflow.
 
-## 15. Thời điểm xuất hiện thông báo và lựa chọn
+## 15. Timing of Notices and Choices
 
-Một nội dung tốt nhưng đặt sai thời điểm có thể không hữu ích. Cần thử trong **luồng thực**:
+Great copy placed at the wrong moment fails users. Test within **live flows**:
 
-- **Khi đăng ký:** người dùng thấy mục đích thu email trước khi gửi biểu mẫu không?
-- **Khi bật tính năng tùy chọn:** có thông tin đúng bối cảnh trước khi công cụ xử lý bắt đầu trong trường hợp phải chờ lựa chọn?
-- **Khi nhận lời mời học B2B:** học viên biết phạm vi báo cáo cho doanh nghiệp trước khi tham gia theo yêu cầu áp dụng không?
-- **Khi nhận kết quả tự động:** người học có thể hiểu ý nghĩa và giới hạn của kết quả?
-- **Khi đóng tài khoản:** thông báo có giải thích dữ liệu được xử lý ra sao và những gì còn giữ theo căn cứ hợp lệ không?
+- **At sign-up:** do users see email collection purposes before submitting?
+- **Enabling optional features:** does contextual info appear before processing starts where consent/choice is required?
+- **Receiving B2B invites:** do learners learn corporate reporting scope before joining where applicable?
+- **Receiving automated outputs:** can learners grasp output meaning and limits?
+- **Closing accounts:** does copy explain how data is handled and what stays under valid grounds?
 
-### Kiểm tra riêng thông báo và đồng ý
+### Testing Notice vs. Consent Separately
 
-Không đồng nhất một nút “Tôi đã đọc” với **sự đồng ý xử lý tùy chọn**. Nếu một hoạt động phụ thuộc vào sự đồng ý theo luật áp dụng, thiết kế phải thỏa điều kiện về tự nguyện, cụ thể, có thông tin, hành động thể hiện ý chí và rút lại tương ứng.
+Never equate an "I have read" button with **consent for optional processing**. Where an activity relies on consent under applicable law, designs must meet requirements for freely given, specific, informed, unambiguous action, and equivalent withdrawal.
 
-Người dùng có thể **hiểu đầy đủ và chọn từ chối**. Đây là kết quả lựa chọn hợp lệ, không phải bằng chứng thông báo thất bại.
+Users may **understand fully and still decline**. That is a valid choice outcome, not a failed notice.
 
-## 16. Phát hiện dark patterns và lựa chọn sai
+## 16. Detecting Dark Patterns and Flawed Choices
 
-Kiểm thử trải nghiệm đọc phải xem cả những thủ thuật khiến người dùng **bỏ qua thông tin** hoặc chọn trái ý.
+Notice UX testing must spot tricks pushing users to **skip info** or choose against intent.
 
-| Rủi ro | Kịch bản kiểm thử | Hướng xử lý |
-|---|---|---|
-| **Đồng ý được đặt nổi bật, từ chối bị giấu** | Người dùng được giao nhiệm vụ từ chối công cụ phân tích tùy chọn. | Bảo đảm cơ chế từ chối rõ ràng, không gây cản trở không phù hợp. |
-| **Mục đích gộp** | Người thử chỉ muốn nhận email khóa mới nhưng không muốn chia sẻ cho đối tác quảng cáo. | Phân tách hoạt động khác bản chất và làm rõ giới hạn. |
-| **Ngôn ngữ gây áp lực** | Hỏi người dùng ý nghĩa câu “Tôi không muốn cải thiện trải nghiệm của mình”. | Thay nhãn trung tính, không gây xấu hổ. |
-| **Ô chọn bật sẵn** | Quan sát người dùng có nhận ra trạng thái ban đầu không. | Áp dụng điều kiện hành động khẳng định khi luật yêu cầu. |
-| **Đọc thông báo được xem là đồng ý** | Kiểm tra người dùng hiểu từng nút “Mở thông báo”, “Lưu lựa chọn”, “Đồng ý” ra sao. | Đặt nhãn đúng hành động, không trộn các sự kiện. |
-| **Khó rút lại** | Từ điểm đang đăng nhập, thử đổi lựa chọn và xem kết quả. | Đường thao tác dễ hiểu, đồng bộ backend và bên nhận. |
-| **Quảng cáo hiện sau khi từ chối** | Test trạng thái và request/queue trong tình huống giả định. | Khắc phục thực thi, không chỉ sửa câu chữ. |
+| Risk | Test Scenario | Remediation |
+| --- | --- | --- |
+| **Accept highlighted, reject hidden** | Task users with declining optional analytics. | Ensure clear rejection mechanisms free of unfair friction. |
+| **Bundled purposes** | Tester wants new-course emails without ad-partner sharing. | Split distinct activities and clarify boundaries. |
+| **Confirmshaming copy** | Ask users what "No, I don't want a better experience" implies. | Replace with neutral, non-judgmental labels. |
+| **Pre-ticked boxes** | Observe whether users notice initial toggle states. | Enforce affirmative action where law requires. |
+| **Reading treated as consenting** | Check how users interpret "Open notice," "Save settings," "Agree." | Label actions truthfully; keep events separate. |
+| **Hard to withdraw** | From logged-in state, try reversing choices and verify results. | Intuitive paths syncing backend and recipients. |
+| **Ads persist after refusal** | Inspect states and requests/queues in mock scenario. | Fix live enforcement, not just UI wording. |
 
-**Chú ý:** Không mọi khác biệt màu sắc giữa hai nút đều tự động vi phạm luật. Phân tích phải dựa trên **toàn bộ hành trình, tác động thực tế, khả năng hiểu và điều kiện pháp lý**. Nhưng khi một thiết kế có chủ đích làm sai lệch lựa chọn, đó là dấu hiệu rủi ro cần xử lý sớm.
+**Note:** Not every button color difference automatically breaches law. Evaluate **full journeys, real effects, comprehension, and legal conditions**. Still, designs intentionally distorting choices pose high risk needing early remediation.
 
-## 17. Đo lường mà không xâm phạm quyền riêng tư người thử
+## 17. Measuring Without Violating Testers' Privacy
 
-Nghiên cứu về quyền riêng tư không nên trở thành một dự án thu thập hành vi không giới hạn.
+Privacy UX research must not become unbounded behavioral surveillance.
 
-### Dữ liệu nghiên cứu thực sự cần
+### Research Data Truly Needed
 
-Tùy mục đích nghiên cứu, có thể chỉ cần:
+Depending on study goals, you may only need:
 
-- Mã phiên thử nghiệm và nhóm bối cảnh liên quan, tránh định danh trực tiếp nếu không cần.
-- Tác vụ đã thực hiện và **kết quả tìm/hiểu đúng, một phần, sai hoặc không xác định**.
-- Những điểm vướng, đường dẫn đã đi qua và phản hồi bằng lời đã được giảm thông tin riêng tư.
-- Thiết bị/trình duyệt/công nghệ hỗ trợ ở mức đủ điều tra lỗi.
-- Phiên bản thiết kế và thời điểm khảo sát.
+- Test session ID and context group, avoiding direct identifiers unless needed.
+- Tasks attempted and **find/comprehend scores: accurate, partial, wrong, indeterminate**.
+- Friction points, click paths, and privacy-scrubbed verbal feedback.
+- Device/browser/assistive-tech categories sufficient to debug issues.
+- Design version and test date.
 
-**Cân nhắc kỹ trước khi** thu video màn hình, âm thanh, IP chi tiết, bản ghi thao tác từng giây hoặc tệp chứa dữ liệu tài khoản thật. Chúng có thể làm tăng rủi ro nhận diện và vượt khỏi điều cần thiết. Nếu cần, phải có mục đích, điều kiện xử lý, thông báo nghiên cứu, giới hạn truy cập và thời hạn tương ứng.
+**Think carefully before** capturing screen video, audio, full IPs, per-second keystrokes, or real account data. These heighten identifiability beyond necessity. When needed, establish purpose, processing conditions, research notices, access limits, and retention.
 
-### Không dùng dữ liệu sản phẩm thật khi có thể tránh
+### Avoid Real Production Data Whenever Possible
 
-Ưu tiên **tài khoản thử nghiệm và dữ liệu giả**, đặc biệt với báo cáo học viên B2B, điểm số, ticket và hồ sơ thanh toán. Nếu cần nghiên cứu trong ngữ cảnh thực, phải đánh giá và bảo vệ dữ liệu đúng phạm vi. Tránh đọc to thông tin riêng tư của người khác trong buổi thử hoặc đăng ảnh màn hình chưa che dữ liệu lên công cụ cộng tác công khai.
+Prefer **test accounts and synthetic data**, especially for B2B learner reports, grades, tickets, and payment histories. If real contexts are essential, assess and protect data strictly in scope. Avoid reading others' private details aloud during sessions or pasting unredacted screenshots into public collaboration channels.
 
-### Ví dụ cấu trúc ghi kết quả tối thiểu
+### Minimal Study Log Example
 
 ~~~yaml
 study_id: NOTICE-UX-2026-01
@@ -341,173 +341,173 @@ task_result: found_with_difficulty
 comprehension_rating: partial
 observed_issue_code: SCOPE_WORDING_AMBIGUOUS
 research_note: >
-  Nguoi tham gia nham pham vi khoa duoc phan cong
-  voi tat ca khoa ma tai khoan tung hoc.
+  Participant confused assigned-course scope
+  with all courses ever taken on the account.
 raw_sensitive_recording: not_collected
 retention_policy_ref: APPROVED_RESEARCH_RETENTION
 access_scope: authorized_research_team
 ~~~
 
-YAML chỉ minh họa, không phải chính sách nghiên cứu đã được phê duyệt. `participant_ref` có thể vẫn liên kết tới cá nhân qua bảng ánh xạ; cần bảo vệ và chỉ giữ khi có lý do phù hợp.
+This YAML is illustrative, not an approved research policy. `participant_ref` may remain linkable via mapping tables; protect and retain only while justified.
 
-## 18. Chỉ số: đo hiểu thay vì đo “đã đọc”
+## 18. Metrics: Measure Understanding Instead of "Read" Clicks
 
-Một số chỉ số có thể báo cáo theo từng tác vụ và nhóm người, luôn nêu rõ **mẫu số, cách chọn mẫu và cách chấm**:
+Report metrics per task and cohort, always stating **denominators, sampling method, and scoring criteria**:
 
-| Chỉ số | Cách tính/ghi nhận | Cách không nên diễn giải |
-|---|---|---|
-| **Tỷ lệ tìm thấy thông tin** | Số người hoàn thành tác vụ tìm đúng nội dung / số người làm tác vụ hợp lệ. | Không suy ra họ đã hiểu nội dung. |
-| **Tỷ lệ hiểu đúng** | Số người đạt rubric hiểu đúng / số câu trả lời đủ điều kiện chấm. | Không suy ra thông báo đã tuân thủ mọi nghĩa vụ. |
-| **Tỷ lệ hiểu sai nghiêm trọng** | Số người hiểu sai một hệ quả quan trọng / số người được hỏi tình huống ấy. | Không gộp với lỗi nhỏ về cách diễn đạt. |
-| **Tỷ lệ thực hiện thao tác** | Số người tìm và hoàn thành hành động dự định (ví dụ tắt bản tin) / số người thực hiện. | Không đồng nhất thao tác UI với việc backend đã đồng bộ. |
-| **Thời gian tìm câu trả lời** | Khoảng thời gian từ lúc nhận tác vụ đến lúc tìm đúng mục liên quan. | Nhanh chưa chắc hiểu đúng; chậm có thể do công nghệ hỗ trợ. |
-| **Số điểm mắc kẹt** | Số lần người dùng không biết đi đâu, mở sai mục hoặc phải quay lại. | Không dùng một điểm mắc kẹt để phán xét khả năng của người dùng. |
-| **Rào cản tiếp cận** | Lỗi focus, đọc nhãn, phóng to, điều hướng, bị che nội dung. | Không thay thế đánh giá với người dùng cần hỗ trợ. |
-| **Sai lệch giữa thông báo và hệ thống** | Số mô tả không khớp với hành vi xử lý trong phạm vi kiểm tra. | Không phải chỉ số chấp nhận được chỉ vì người dùng không phát hiện. |
+| Metric | Calculation / Capture | Misinterpretation to Avoid |
+| --- | --- | --- |
+| **Findability rate** | Participants locating right content / valid task attempts. | Does not imply comprehension. |
+| **Accurate comprehension rate** | Answers meeting accurate rubric / scorable responses. | Does not prove legal compliance across all duties. |
+| **Critical misunderstanding rate** | Participants misreading major consequences / total asked that scenario. | Never lump with minor wording nitpicks. |
+| **Task execution rate** | Users finding and completing intended controls (e.g., opt-out) / attempts. | UI clicks don't prove backend synced. |
+| **Time to find answer** | Elapsed time from prompt to locating right section. | Fast doesn't equal understood; slow may reflect assistive tech. |
+| **Friction points** | Instances of hesitation, wrong turns, or backtracking. | Never blame user capability for UI confusion. |
+| **Accessibility barriers** | Focus traps, label errors, zoom clipping, keyboard blocks, obscured text. | Never replace testing with assistive-tech users. |
+| **Notice–system discrepancies** | Disclosures contradicting live processing within test scope. | Never acceptable just because users didn't notice. |
 
-### Ví dụ tổng hợp kết quả giả định
+### Hypothetical Summary Example
 
-Trong một nghiên cứu minh họa với **8 người dùng điện thoại được tuyển có chủ đích**, có 5 người tìm được phần báo cáo B2B và chỉ 3 người diễn đạt đúng ranh giới “khóa do doanh nghiệp phân công”. Báo cáo nên viết:
+In an illustrative study with **8 purposefully recruited mobile users**, 5 found the B2B reporting section and only 3 accurately explained the "company-assigned courses" boundary. Reports should write:
 
-> “Trong mẫu thử này, 5/8 người tìm đúng mục và 3/8 người giải thích đúng phạm vi báo cáo B2B. Người còn lại thường hiểu nhầm rằng doanh nghiệp xem được mọi khóa của tài khoản. Phát hiện cho thấy cần sửa vị trí tiêu đề và câu giải thích phạm vi, sau đó thử lại.”
+> "In this test sample, 5/8 participants located the section and 3/8 accurately explained B2B report scope. Others tended to assume employers see all account courses. Findings indicate revising the heading placement and scope sentence, then re-testing."
 
-**Không viết:** “Chỉ 37,5% người dùng toàn hệ thống hiểu thông báo” vì mẫu nhỏ, chọn có chủ đích và không đại diện cho quần thể. Tỷ lệ minh họa không phải số liệu thu thập thực tế.
+**Never write:** "Only 37.5% of all platform users understand notices," since the sample was small, purposive, and non-representative. Illustrative figures are not real empirical stats.
 
-### Đừng tối ưu sai mục tiêu
+### Do Not Optimize the Wrong Target
 
-Tăng số lượt tick đồng ý, tăng số lượt cuộn hết trang hoặc giảm thời gian đọc có thể **không phản ánh** minh bạch tốt hơn. Người đọc nhanh vì bỏ qua phần dài; người đọc lâu vì gặp khó khăn; người đọc hiểu có thể từ chối. Hãy đặt **hiểu đúng và hành động có chủ đích** lên trước chỉ số chuyển đổi.
+Higher consent ticks, full-page scrolls, or shorter reading times **do not prove** better transparency. Fast readers may be skipping walls of text; slow readers may be struggling; informed readers may decline. Put **accurate understanding and intentional action** ahead of conversion metrics.
 
-## 19. Từ phát hiện đến quyết định sửa
+## 19. From Findings to Remediation Decisions
 
-Sau nghiên cứu, tránh báo cáo chung chung “người dùng không hiểu chính sách”. Mỗi vấn đề phải cho thấy **tác vụ, lỗi quan sát, ảnh hưởng, nguyên nhân có thể, hướng sửa và bằng chứng cần kiểm tra lại**.
+Post-study, avoid vague summaries like "users don't understand the policy." Document **task, observed error, impact, likely cause, fix direction, and re-verification evidence**.
 
-| ID | Phát hiện giả định | Tác động | Hướng cải thiện | Owner phối hợp |
-|---|---|---|---|---|
-| **UX-01** | Người học B2B hiểu rằng công ty xem mọi khóa tự mua. | Hiểu sai phạm vi chia sẻ dữ liệu cá nhân. | Đổi tiêu đề thành “Dữ liệu học nào doanh nghiệp được xem?” và giải thích rõ khóa được phân công. | Product, Privacy, B2B. |
-| **UX-02** | Người dùng tìm “xóa dữ liệu” nhưng chỉ thấy “quản lý tài khoản”. | Không tìm được tiêu chí lưu và quyền. | Tạo mục “Đóng tài khoản và xóa dữ liệu”, liên kết tới lịch lưu đúng thực tế. | Content, Privacy, Engineering. |
-| **UX-03** | Người thử tưởng nút “Tôi đã đọc” là đồng ý nhận tiếp thị. | Có nguy cơ lựa chọn không có ý nghĩa. | Tách mở thông báo khỏi lựa chọn tiếp thị, nhãn và trạng thái rõ. | Design, Product, Legal/Privacy. |
-| **UX-04** | Trên điện thoại, bảng loại dữ liệu bị cắt mất cột thời hạn. | Bỏ sót thông tin cốt lõi. | Chuyển bảng sang thẻ theo mục đích, thử phóng to và screen reader. | Frontend, Accessibility. |
-| **UX-05** | Thông báo nói dữ liệu chỉ dùng nội bộ, nhưng SDK gửi tới bên thứ ba. | Thông tin sai với xử lý thực tế. | Đánh giá luồng SDK và điều kiện xử lý, sửa nội dung/cấu hình trước phát hành. | Engineering, Security, Privacy. |
+| ID | Hypothetical Finding | Impact | Improvement Direction | Coordinating Owners |
+| --- | --- | --- | --- | --- |
+| **UX-01** | B2B learners believe employers see self-bought courses. | Misunderstands personal data sharing scope. | Rename heading to "Which learning data can companies view?" and clarify assigned courses. | Product, Privacy, B2B. |
+| **UX-02** | Users searching "delete data" see only "manage account." | Cannot locate retention criteria and deletion process. | Add "Close account and delete data" section linked to real retention schedule. | Content, Privacy, Engineering. |
+| **UX-03** | Testers mistake "I have read" button for marketing consent. | Risks invalid or meaningless choice. | Separate opening notice from marketing choices; clear labels and states. | Design, Product, Legal/Privacy. |
+| **UX-04** | Mobile view clips retention column off data tables. | Drops core required information. | Refactor tables into per-purpose cards; re-test zoom and screen readers. | Frontend, Accessibility. |
+| **UX-05** | Notice claims internal-only use while SDK sends to third party. | Copy contradicts live processing. | Review SDK flows and conditions; fix copy/config pre-release. | Engineering, Security, Privacy. |
 
-### Gợi ý ưu tiên theo rủi ro
+### Risk-Based Prioritization Hints
 
-Không chỉ dựa trên số người gặp lỗi. Một lỗi có ít người phát hiện nhưng liên quan đến **sai mục đích, sai bên nhận, thao túng đồng ý, tiết lộ cross-tenant hoặc thông tin sai thực tế** có thể cần ưu tiên cao hơn lỗi diễn đạt nhỏ. Xem:
+Do not rank solely by frequency. A rare error involving **wrong purpose, hidden recipients, manipulated consent, cross-tenant exposure, or factually false text** outranks minor phrasing tweaks. Consider:
 
-- **Mức ảnh hưởng tới quyền/lựa chọn** và thông tin bắt buộc.
-- **Mức độ hiểu sai**: sai sự thật nghiêm trọng hay chỉ khó tìm.
-- **Phạm vi người/hành trình bị ảnh hưởng**.
-- **Khả năng khắc phục nhanh** và tính phụ thuộc hệ thống.
-- **Rủi ro phát hành khi chưa sửa**.
+- **Impact on rights/choices** and mandatory disclosures.
+- **Severity of misunderstanding:** dangerous falsehood vs. slight friction.
+- **Scope of affected users/journeys.**
+- **Speed of fix** and system dependencies.
+- **Release risk if shipped unfixed.**
 
-Kết quả kiểm thử phải có **người chịu trách nhiệm và mốc xác minh**, không dừng ở tệp ghi chú nghiên cứu.
+Test findings require **accountable owners and verification milestones**, rather than sitting forgotten in research notes.
 
-## 20. Thử nghiệm A/B và cải tiến liên tục với guardrails
+## 20. A/B Testing and Continuous Improvement with Guardrails
 
-Sau khi có hai phiên bản thông báo **đều đáp ứng những nội dung và điều kiện cần thiết**, có thể thử thay đổi bố cục, tiêu đề, bảng hoặc cách trình bày nhiều lớp để xem phiên bản nào giúp người dùng tìm và hiểu tốt hơn.
+Once two notice versions **both meet all required content and legal conditions**, you may test layouts, headings, tables, or layered flows to see which maximizes findability and comprehension.
 
-**Ví dụ:** so sánh “Cách chúng tôi xử lý dữ liệu” với nhóm tiêu đề theo câu hỏi “Chúng tôi dùng gì và để làm gì?”, “Ai được nhận?”, “Giữ bao lâu?”, “Quyền của bạn?”.
+**Example:** compare "How we process data" against question-led headings ("What we use and why?", "Who receives it?", "How long is it kept?", "Your rights?").
 
-### Điều kiện trước A/B
+### Prerequisites Before A/B Testing
 
-1. Không dùng một nhánh có **ít thông tin bắt buộc hơn** làm nhóm đối chứng.
-2. Không tự đổi căn cứ xử lý hoặc bắt đầu tracking mới chỉ vì đang chạy thử nghiệm.
-3. Xác định trước **chỉ số chính** là khả năng tìm/hiểu đúng, cùng các **guardrails** về lựa chọn, sai lệch nội dung và lỗi tiếp cận.
-4. Xác định quần thể, cách phân nhóm, thời gian chạy và phương pháp phân tích theo mức độ kết luận mong muốn.
-5. Giảm dữ liệu người tham gia, phân quyền công cụ nghiên cứu và xác định lịch lưu.
-6. Có cơ chế **dừng thử nghiệm** nếu phát hiện thông báo gây hiểu sai nghiêm trọng hoặc vi phạm điều kiện xử lý.
+1. Never use an arm containing **fewer mandatory disclosures** as a control group.
+2. Never switch processing bases or start new tracking merely because an experiment is running.
+3. Pre-register **primary metrics** around findability/comprehension alongside **guardrails** for choice clarity, inaccuracies, and accessibility errors.
+4. Define populations, randomization, run duration, and analysis matched to desired claims.
+5. Minimize participant data, restrict research tool access, and set retention limits.
+6. Maintain a **kill switch** to halt tests immediately if severe misunderstanding or non-compliant processing emerges.
 
-Không chọn biến thể thắng chỉ vì nó đạt **tỷ lệ đồng ý cao hơn**. Một thay đổi làm rõ thông tin có thể khiến tỷ lệ đồng ý giảm vì người dùng nhận biết rõ hơn việc họ không muốn tham gia; khi đó sản phẩm có thể **minh bạch tốt hơn**, chứ không kém.
+Never crown a winner solely for achieving **higher consent rates**. Clearer wording can lower opt-ins precisely because users realize they prefer not to join—meaning transparency **improved**, not worsened.
 
-### Chu trình cải tiến
+### Improvement Loop
 
 ~~~mermaid
 flowchart TD
-    A["Xác nhận hoạt động xử lý và yêu cầu minh bạch"] --> B["Thiết kế thông báo nhiều lớp"]
-    B --> C["Rà soát nội dung, pháp lý, tiếp cận và kỹ thuật"]
-    C --> D["Thử tìm thông tin, teach-back, hành động"]
-    D --> E{"Có hiểu sai nghiêm trọng hoặc thông tin sai?"}
-    E -->|"Có"| F["Ưu tiên sửa, kiểm tra nguyên nhân và quyền"]
+    A["Confirm processing activities and transparency duties"] --> B["Design layered notices"]
+    B --> C["Review content, legal, accessibility, and tech"]
+    C --> D["Test findability, teach-back, actionability"]
+    D --> E{"Severe misunderstanding or false info?"}
+    E -->|"Yes"| F["Prioritize fix, check root cause and rights"]
     F --> B
-    E -->|"Không"| G["Ghi phát hiện, điều chỉnh và thử lại"]
-    G --> H["Phát hành có điều kiện, giám sát thay đổi"]
-    H -->|"Đổi mục đích/dữ liệu/bên nhận/retention"| A
+    E -->|"No"| G["Log findings, refine, and re-test"]
+    G --> H["Gated release, monitor changes"]
+    H -->|"Purpose/data/recipient/retention shifts"| A
 ~~~
 
-## 21. Kiểm tra kỹ thuật để bảo đảm lời thông báo đúng thực tế
+## 21. Technical Verification to Keep Copy Honest
 
-Usability test trả lời “người dùng hiểu được không?”. Còn cần các phép kiểm “**hệ thống có làm đúng điều đã mô tả không?**”
+Usability tests answer "do users understand?" Technical checks must verify "**does the system actually do what was described?**"
 
-| Lời thông báo | Cách đối chiếu kỹ thuật | Nếu không khớp |
-|---|---|---|
-| “Chúng tôi chỉ thu những dữ liệu cần cho tiến độ.” | Xem request/response, event payload, log và các trường lưu thực tế. | Rà soát mục đích và giảm trường, hoặc sửa thông báo khi hoạt động phù hợp và được đánh giá. |
-| “Bạn có thể từ chối phân tích tùy chọn.” | Test trạng thái ban đầu, network request của SDK và công cụ bên thứ ba theo điều kiện luật. | Không chỉ đổi chữ; phải sửa hành vi thu/gửi dữ liệu. |
-| “Doanh nghiệp chỉ xem khóa phân công.” | Test phân quyền B2B, cross-tenant, xuất báo cáo và dữ liệu cá nhân ngoài chương trình. | Chặn phát hành khi có lộ dữ liệu ngoài phạm vi, khắc phục quyền. |
-| “Bạn có thể rút đồng ý nhận tin.” | Test cài đặt, hàng đợi, nhà cung cấp email, trạng thái mới nhất và retry. | Tách lỗi UX và lỗi thực thi; xử lý cả hai. |
-| “Dữ liệu bị xóa khi hết hạn.” | Đối chiếu retention schedule, job, cache, kho phân tích, bản sao lưu và đối tác. | Không hứa hoàn tất cho mọi nơi khi chưa có cơ chế/bằng chứng. |
-| “Chúng tôi dùng AI để gợi ý dựa trên khóa đã học.” | So sánh feature lineage, model card, dữ liệu huấn luyện/đầu ra và bên nhận. | Đánh giá lại mục đích, minh bạch, tính cần thiết và rủi ro. |
+| Notice Claim | Technical Check | If Mismatched |
+| --- | --- | --- |
+| "We collect only data needed for progress." | Inspect requests/responses, event payloads, logs, stored fields. | Review purpose and trim fields, or update notice if valid and assessed. |
+| "You can decline optional analytics." | Test initial state, SDK network calls, and third-party tools per rules. | Never just tweak copy; fix data collection/transmission behavior. |
+| "Employers see only assigned courses." | Test B2B permissions, cross-tenant isolation, exports, non-program data. | Block release on out-of-scope exposure; fix authorization. |
+| "You can withdraw newsletter consent." | Test preferences, queues, email vendor, latest state, and retries. | Separate UX bugs from execution bugs; fix both. |
+| "Data is deleted upon expiry." | Reconcile retention schedules, jobs, caches, analytics stores, backups, partners. | Never promise universal deletion lacking mechanisms/evidence. |
+| "AI recommends from completed courses." | Compare feature lineage, model cards, training/output data, recipients. | Re-assess purpose, transparency, necessity, and risks. |
 
-**Tách rõ lỗi:** nội dung sai, điều hướng kém, người dùng hiểu sai, hệ thống xử lý sai, hoặc cả nhiều lớp cùng sai. Mỗi lỗi có Owner và biện pháp khác nhau.
+**Isolate fault layers:** wrong copy, poor navigation, user misreading, faulty system execution, or multi-layer breakdown. Each fault carries different owners and fixes.
 
-## 22. Checklist chấp nhận trước phát hành
+## 22. Pre-Release Acceptance Checklist
 
-Một nhóm có thể dùng checklist sau như điều kiện đầu vào cho phiên kiểm thử và quyết định phát hành:
+Teams can apply this checklist as entry/exit criteria for testing and release gates:
 
-- [ ] Nội dung được đối chiếu với **hoạt động, loại dữ liệu, nguồn, bên nhận, căn cứ và thời hạn/tiêu chí lưu thực tế**?
-- [ ] Đã kiểm tra điều kiện **pháp luật và đối tượng áp dụng** cho nội dung bắt buộc và thời điểm cung cấp?
-- [ ] Có mô tả mục đích **cụ thể**, không chỉ “cải thiện dịch vụ” hoặc “mục đích khác”?
-- [ ] Có thông tin về **dữ liệu suy luận, log, SDK, bên thứ ba** khi thuộc phạm vi xử lý?
-- [ ] Người dùng tìm được phần **loại dữ liệu, mục đích, bên nhận, lưu giữ và quyền** từ điểm bắt đầu thực tế?
-- [ ] Các bài tập **teach-back** cho thấy người tham gia không hiểu sai một hệ quả quan trọng?
-- [ ] Thao tác **đồng ý, từ chối, thay đổi lựa chọn và chỉ đọc thông báo** có nhãn/hiệu lực tách biệt khi cần?
-- [ ] Đã kiểm tra trường hợp **không đồng ý** và việc thực thi trong backend, SDK, queue, nhà cung cấp khi liên quan?
-- [ ] Nội dung được thử trên **mobile, desktop, zoom, điều hướng bàn phím và công nghệ hỗ trợ phù hợp**?
-- [ ] Các nhóm có bối cảnh quan trọng như **B2B/B2C/người mới/người cần tiếp cận** đã được xem xét trong mẫu thử?
-- [ ] Thiết kế nghiên cứu đã giới hạn **dữ liệu người tham gia**, thời hạn lưu và quyền truy cập?
-- [ ] Không dùng **tỷ lệ click, scroll hoặc tỷ lệ đồng ý** như bằng chứng duy nhất của sự minh bạch?
-- [ ] Mọi phát hiện có **mức ảnh hưởng, bằng chứng, đề xuất, Owner và kiểm thử lại**?
-- [ ] Đã rà soát **rủi ro chia sẻ cross-tenant, nội dung AI, ngoại lệ lưu/xóa và quyền của cá nhân**?
-- [ ] Có **phiên bản thông báo** và trigger rà soát khi đổi mục đích, loại dữ liệu, bên nhận hoặc thời hạn?
+- [ ] Copy reconciled against **actual activities, data types, sources, recipients, basis, and retention/criteria**?
+- [ ] Checked **applicable laws and audience rules** for mandatory items and timing?
+- [ ] Purposes described **concretely**, avoiding "improve service" or "other purposes"?
+- [ ] Disclosures cover **inferred data, logs, SDKs, third parties** where in processing scope?
+- [ ] Users can find **data categories, purposes, recipients, retention, and rights** from real starting points?
+- [ ] **Teach-back** exercises confirm participants do not misread critical consequences?
+- [ ] **Consent, rejection, preference changes, and notice-reading** carry distinct labels and effects where needed?
+- [ ] **Declined/non-consent** flows verified across backends, SDKs, queues, and vendors where relevant?
+- [ ] Content tested on **mobile, desktop, zoom, keyboard navigation, and suitable assistive tech**?
+- [ ] Key segments like **B2B/B2C/newcomers/accessibility users** included in test cohorts?
+- [ ] Study design minimized **participant data**, retention limits, and access scope?
+- [ ] **Click, scroll, or consent rates** never used as sole proof of transparency?
+- [ ] Every finding carries **severity, evidence, recommendation, Owner, and re-test**?
+- [ ] Checked **cross-tenant sharing risks, AI copy, retention/deletion exceptions, and individual rights**?
+- [ ] **Notice versioning** and review triggers established for purpose, data, recipient, or retention changes?
 
-## 23. Bài tập thực hành có lời giải
+## 23. Practice Exercises with Solutions
 
-### Bài 1 — Người dùng đọc nhanh
+### Exercise 1 — Fast Scanners
 
-**Bối cảnh:** khi tạo tài khoản, 6/7 người tham gia chỉ đọc các tiêu đề và bỏ qua đoạn dài về bên nhận. Nhóm muốn bắt mọi người cuộn hết trang trước khi tiếp tục.
+**Context:** During sign-up, 6/7 testers read only headings and skip long paragraphs on recipients. The team proposes forcing everyone to scroll to the bottom before continuing.
 
-**Hướng giải:** Cuộn hết trang không chứng minh hiểu. Trước hết kiểm tra nội dung quan trọng có được trình bày **đúng điểm quyết định và dưới tiêu đề dễ tìm** hay không; thử tóm tắt nhiều lớp và teach-back. Đồng thời xem điều kiện bắt buộc theo luật, thay vì coi cuộn trang là sự đồng ý.
+**Solution:** Forced scrolling proves nothing about comprehension. First check whether key facts sit **at the decision point under descriptive headings**; test layered summaries and teach-back. Also check legal duties rather than treating scrolling as consent.
 
-### Bài 2 — Nhầm ranh giới B2B
+### Exercise 2 — B2B Boundary Confusion
 
-**Bối cảnh:** người học cho rằng doanh nghiệp được xem mọi khóa tự mua, trong khi hệ thống chỉ cung cấp tiến độ khóa do doanh nghiệp phân công.
+**Context:** Learners believe their employer sees all personally purchased courses, while systems only share company-assigned course progress.
 
-**Hướng giải:** Đây là **hiểu sai nghiêm trọng về bên nhận và phạm vi dữ liệu**. Viết rõ ranh giới, đặt tại lời mời tham gia và mục báo cáo; thử lại với học viên B2B. Kiểm tra cả phân quyền để bảo đảm hệ thống đúng như lời giải thích.
+**Solution:** This is a **critical misconception regarding recipients and data scope**. Clarify boundaries directly on program invites and reporting sections; re-test with B2B learners. Also verify authorization checks so systems enforce what copy promises.
 
-### Bài 3 — A/B tối ưu tỷ lệ đồng ý
+### Exercise 3 — A/B Testing Consent Conversion
 
-**Bối cảnh:** biến thể B khiến nhiều người bấm “Đồng ý tất cả” hơn nhưng người thử không biết họ bật cả cá nhân hóa và tiếp thị đối tác.
+**Context:** Variant B gets more "Accept All" clicks, yet testers fail to realize they enabled both personalization and partner ad sharing.
 
-**Hướng giải:** Không xem B là tốt hơn chỉ vì conversion. Xem lại tính cụ thể, thông tin và hành động của lựa chọn theo luật; đánh giá comprehension/choice clarity, gỡ thiết kế gây hiểu sai, rồi thử lại.
+**Solution:** Never declare B superior based on conversion. Re-examine specificity, information, and action requirements for choices under law; evaluate comprehension/choice clarity, strip misleading UX, and re-test.
 
-### Bài 4 — Thời hạn lưu mơ hồ
+### Exercise 4 — Vague Retention
 
-**Bối cảnh:** thông báo ghi “Giữ dữ liệu khi cần”, người học hỏi “Sau khi đóng tài khoản, hệ thống có xóa điểm không?”.
+**Context:** Notice reads "Data kept as needed"; learners ask "When I close my account, are my scores deleted?"
 
-**Hướng giải:** Nghiên cứu có thể phát hiện rằng không ai tìm được đáp án, nhưng nguyên nhân là **chưa có nội dung đủ rõ**. Phải xác định tiêu chí lưu, mốc tính, ngoại lệ và quy trình xử lý thật trước khi viết lại. Không yêu cầu người dùng suy đoán số ngày.
+**Solution:** Studies reveal nobody finds an answer because **clear content does not exist yet**. Establish actual retention criteria, triggers, exceptions, and handling workflows before rewriting. Never ask users to guess day counts.
 
-### Bài 5 — Accessibility và bảng rộng
+### Exercise 5 — Accessibility and Wide Tables
 
-**Bối cảnh:** trên điện thoại phóng to, cột “Thời hạn lưu” biến mất khỏi bảng; screen reader đọc các ô không có tiêu đề.
+**Context:** On zoomed mobile screens, the "Retention Period" column vanishes from tables; screen readers announce cells lacking headers.
 
-**Hướng giải:** Đây là lỗi tiếp cận và rủi ro bỏ sót thông tin. Sửa cấu trúc bảng/ngữ nghĩa, thiết kế thẻ theo mục đích nếu phù hợp; thử lại zoom, screen reader và các thiết bị liên quan. Không xóa cột thời hạn để làm giao diện gọn.
+**Solution:** This is both an accessibility barrier and an omitted-disclosure risk. Fix semantic table markup or refactor into per-purpose cards; re-test zoom, screen readers, and mobile devices. Never delete retention columns to make layouts tidy.
 
-### Bài 6 — Thông báo dễ hiểu nhưng SDK chạy sai
+### Exercise 6 — Clear Copy, Broken SDK
 
-**Bối cảnh:** 100% người trong mẫu thử hiểu rằng analytics tùy chọn chỉ bật sau khi họ cho phép, nhưng network request cho thấy công cụ đã gửi định danh trước lựa chọn.
+**Context:** 100% of testers accurately understand optional analytics starts only after opt-in, yet network traces show identifiers firing before any choice occurs.
 
-**Hướng giải:** Usability tốt không chứng minh đúng xử lý. Cần kiểm tra và khắc phục hành vi kỹ thuật, điều kiện pháp lý, bản ghi lựa chọn và phạm vi dữ liệu; dừng phát hành hoạt động có rủi ro theo quy trình. Không dùng tỷ lệ hiểu đúng để bỏ qua sai lệch này.
+**Solution:** Great usability does not prove compliant processing. Inspect and fix technical behavior, legal conditions, preference logs, and data scope; block risky launches per release gates. Never let high comprehension scores excuse live mismatch.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Kiểm tra trải nghiệm đọc thông báo** không phải thử xem người dùng có nhấn “Đã đọc” hoặc cuộn đến cuối trang hay không. Cần kiểm tra liệu họ **tìm đúng thông tin, hiểu đúng mục đích và dữ liệu, nhận biết người nhận và thời hạn, phân biệt lựa chọn, thực hiện được quyền**, trong những bối cảnh và khả năng tiếp cận khác nhau. Kết quả nghiên cứu phải được đối chiếu với **hành vi xử lý dữ liệu thực tế**, được thu thập bằng phương pháp ít xâm phạm, được chuyển thành lỗi có Owner và được kiểm tra lại.
+**Testing the notice reading experience** is never about checking whether users click "Read" or scroll to the footer. Test whether they **locate key facts, grasp purposes and data, recognize recipients and retention, distinguish choices, and exercise rights** across real contexts and accessibility needs. Study findings must reconcile against **live data-processing behavior**, be gathered using low-intrusion methods, turn into owned defects, and undergo re-testing.
 
-Một thông báo minh bạch là phần vận hành của **Privacy by Design**: mục đích rõ, dữ liệu tối thiểu, luồng chia sẻ và lưu giữ có thể giải thích, quyền của cá nhân có đường thực thi, còn nội dung được cải thiện khi hệ thống hoặc nhu cầu của người dùng thay đổi.
+Transparent notices are operational **Privacy by Design**: clear purposes, minimal data, explainable sharing and retention, actionable rights, and continuous refinement as systems and user needs evolve.

@@ -1,72 +1,72 @@
-# Role conflict trong RBAC: Khi nhiều vai trò tạo ra xung đột quyền và trách nhiệm
+# Role Conflict in RBAC: When Multiple Roles Create Conflicting Permissions and Responsibilities
 
-**Role-Based Access Control (RBAC)** cho phép gán quyền thông qua vai trò: người dùng có vai trò `viewer` được đọc tài liệu, người dùng có vai trò `editor` được sửa tài liệu. Nhưng khi một người đồng thời có nhiều vai trò, hoặc một vai trò kế thừa quyền từ các vai trò khác, hệ thống phải biết **khi nào sự kết hợp đó được phép** và **khi nào nó vi phạm quy tắc kiểm soát**.
+**Role-Based Access Control (RBAC)** grants permissions through roles: users with the `viewer` role can read documents, and users with the `editor` role can edit documents. Yet when one person simultaneously holds multiple roles, or when a role inherits permissions from other roles, the system must know **when that combination is allowed** and **when it violates control rules**.
 
-**Role conflict** (xung đột vai trò) thường chỉ tình huống các vai trò được gán hoặc kích hoạt cùng nhau gây ra vi phạm quy tắc nghiệp vụ, đặc biệt là **separation of duties (SoD)** — phân tách nhiệm vụ. Ví dụ: người tạo yêu cầu thanh toán không được tự phê duyệt yêu cầu đó. Ngoài ra, khi vai trò đóng góp các quyền trái nhau với chính sách ABAC hay ranh giới tenant, hệ thống còn phải giải quyết **xung đột trong quyết định cấp quyền**.
+**Role conflict** typically refers to situations where roles assigned or activated together violate business controls, especially **separation of duties (SoD)**. For example: the person who creates a payment request must not self-approve that request. Furthermore, when roles contribute permissions that clash with ABAC policies or tenant boundaries, the system must resolve **conflicts in authorization decisions**.
 
-Bài học thuộc chương **RBAC nền tảng**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Chúng ta xét vai trò trong mô hình **subject – action – resource – context**, kết hợp quyền cấp đối tượng và tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử lỗ hổng truy cập. Xác thực một người dùng thành công **không đồng nghĩa** người đó được phép thực hiện mọi hành động mà một vai trò có thể gợi ý.
+This lesson belongs to the **RBAC Fundamentals** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. We examine roles within the **subject – action – resource – context** model, combine object-level and tenant permissions, cover server-side enforcement, policy governance, auditing, and testing access vulnerabilities. Authenticating a user successfully **does not mean** they are permitted to perform every action a role might suggest.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nhiều vai trò hợp lệ** với **xung đột vai trò theo ràng buộc SoD** và **xung đột Allow/Deny giữa các chính sách**.
-2. Giải thích quan hệ `user → role → permission`, quyền kế thừa theo role hierarchy và vai trò được kích hoạt trong phiên.
-3. Thiết kế **Static Separation of Duties (SSD/SSoD)** và **Dynamic Separation of Duties (DSD/DSoD)**, nêu được giới hạn của từng loại.
-4. Kiểm tra ràng buộc vai trò theo **đúng tenant, action và đối tượng nghiệp vụ**, kể cả khi role đến từ nhóm hoặc kế thừa.
-5. Viết logic ở server để ngăn người tạo tự phê duyệt, thiếu quyền, vượt tenant và cấu hình role xung đột.
-6. Lập ma trận kiểm thử, ghi audit và rà soát các thay đổi role/role hierarchy an toàn.
+1. Distinguish **valid multi-role assignments** from **role conflicts under SoD constraints** and **Allow/Deny conflicts across policies**.
+2. Explain the `user → role → permission` relationship, permissions inherited through role hierarchies, and roles activated in a session.
+3. Design **Static Separation of Duties (SSD/SSoD)** and **Dynamic Separation of Duties (DSD/DSoD)**, and state the limits of each.
+4. Check role constraints against the **right tenant, action, and business object**, including roles derived from groups or inheritance.
+5. Write server-side logic preventing self-approval, missing permissions, cross-tenant access, and conflicting role configurations.
+6. Build a testing matrix, write audit logs, and review role/role-hierarchy changes safely.
 
-## 2. RBAC cơ bản: Có nhiều role không nhất thiết là xung đột
+## 2. Basic RBAC: Holding Multiple Roles Is Not Necessarily a Conflict
 
-Trong RBAC, một **role** là tập quyền nghiệp vụ đã định nghĩa. Người dùng có thể được **gán** nhiều role; một phiên có thể **kích hoạt** một tập con của những role mà người dùng được quyền sử dụng. Các thuật ngữ:
+In RBAC, a **role** is a defined set of business permissions. A user may be **assigned** multiple roles; a session may **activate** a subset of the roles the user is entitled to use. Key terms:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| Subject | User `u-17` | Danh tính đã được xác thực |
-| Role assignment | `u-17` là `editor` và `viewer` trong tenant A | Chỉ ra role được gán cho subject trong một phạm vi |
-| Permission | `report:read`, `report:update` | Hành động nghiệp vụ role được phép thực hiện |
-| Active roles | Chỉ kích hoạt `viewer` trong một phiên làm việc | Xác định tập role tham gia quyết định trong phiên đó |
-| Resource | Báo cáo `R42` thuộc tenant A | Đối tượng thật cần bảo vệ |
-| Context | Active tenant, session, MFA, thời điểm | Điều kiện cần xem xét bên cạnh role |
+| Subject | User `u-17` | Authenticated identity |
+| Role assignment | `u-17` is `editor` and `viewer` in tenant A | Indicates roles assigned to the subject in a scope |
+| Permission | `report:read`, `report:update` | Business action a role is allowed to perform |
+| Active roles | Activate only `viewer` in a working session | Determines the role set participating in decisions for that session |
+| Resource | Report `R42` in tenant A | Actual object to protect |
+| Context | Active tenant, session, MFA, timestamp | Conditions evaluated alongside roles |
 
-Ví dụ người có cả `viewer` và `editor`, trong đó `editor` cho phép đọc và sửa báo cáo, **không tự tạo xung đột**. Nếu hai role chỉ mang quyền cho phép tương thích nhau, tập permission hiệu lực có thể là hợp của các quyền được cấp, sau khi áp dụng các ràng buộc và chính sách bảo vệ khác.
+For example, someone holding both `viewer` and `editor`, where `editor` allows reading and modifying reports, **does not inherently create a conflict**. If two roles carry compatible allow permissions, effective permissions can be the union of granted rights after applying constraints and protective policies.
 
-Ngược lại, giả sử ứng dụng quản lý thanh toán có hai role:
+Conversely, suppose a payment management application has two roles:
 
-- `requester`: tạo và gửi yêu cầu chi tiền.
-- `approver`: duyệt yêu cầu chi tiền.
+- `requester`: creates and submits payout requests.
+- `approver`: approves payout requests.
 
-Nếu một người vừa tạo vừa duyệt chính yêu cầu của mình, bước kiểm soát độc lập mất ý nghĩa. **Xung đột ở đây nằm trong quy trình nghiệp vụ**, ngay cả khi cả hai role đều chỉ cấp các permission hợp lệ và không hề có quy tắc `Deny` tường minh trong RBAC cốt lõi.
+If one person both creates and approves their own request, independent oversight becomes meaningless. **The conflict here lies in the business workflow**, even though both roles grant only valid permissions and core RBAC contains no explicit `Deny` rule.
 
-### Ba dạng thường bị gọi chung là “role conflict”
+### Three Distinct Issues Often Labeled "Role Conflict"
 
-| Dạng | Ví dụ | Cách xử lý chính |
+| Type | Example | Primary Mitigation |
 |---|---|---|
-| **Conflict khi gán role** | Tổ chức cấm cùng một tài khoản có cả `requester` và `approver` | SSD: từ chối role assignment gây xung đột |
-| **Conflict khi kích hoạt role** | Được gán hai role nhưng không được dùng chúng đồng thời trong một phiên | DSD: kiểm tra tập active roles |
-| **Conflict theo hành động/đối tượng** | Người từng tạo hóa đơn chuyển sang role approver và muốn duyệt hóa đơn đó | Quy tắc nghiệp vụ dựa trên `createdBy`, đối tượng và lịch sử, độc lập với thời điểm kích hoạt role |
+| **Conflict at role assignment** | Organization forbids one account from holding both `requester` and `approver` | SSD: reject the conflicting role assignment |
+| **Conflict at role activation** | Both roles may be assigned, but cannot be used simultaneously in one session | DSD: validate the active role set |
+| **Conflict by action/object** | Someone who created an invoice switches to `approver` and tries to approve that invoice | Business rule checking `createdBy`, object, and history regardless of when roles were activated |
 
-Ngoài ba dạng trên còn có **policy conflict**: RBAC cho phép `report:update` nhưng ABAC từ chối vì báo cáo đã khóa. Trường hợp này cần thuật toán kết hợp chính sách (ví dụ deny-overrides), không thể giải quyết chỉ bằng cách loại bớt một role.
+Beyond these three lies **policy conflict**: RBAC allows `report:update` while ABAC denies because the report is locked. This requires a policy combining algorithm (such as deny-overrides) and cannot be solved simply by removing one role.
 
-## 3. Static Separation of Duties: Chặn xung đột ngay khi gán
+## 3. Static Separation of Duties: Blocking Conflicts at Assignment Time
 
-**Static Separation of Duties (SSD)** là ràng buộc trên **các role được gán cho một subject**, thường theo cùng một miền quản trị như tenant hoặc tổ chức. Nếu policy quy định `requester` và `approver` xung đột tĩnh, hệ thống phải từ chối lệnh gán role thứ hai khi người dùng đang có role thứ nhất.
+**Static Separation of Duties (SSD)** constrains **the roles assigned to a subject**, typically within an administrative domain such as a tenant or organization. If policy defines `requester` and `approver` as statically conflicting, the system must reject assigning the second role while the user holds the first.
 
-Ví dụ:
+Example:
 
-| Subject | Tenant | Role hiện có | Role muốn gán | Theo SSD |
+| Subject | Tenant | Current Role | Requested Role | Under SSD |
 |---|---|---|---|---|
-| An | A | `requester` | `approver` | **Từ chối** |
-| Bình | A | `auditor` | `approver` | Có thể chấp nhận nếu không có ràng buộc khác |
-| An | B | `requester` | `approver` | **Từ chối** trong tenant B |
-| An | A | `requester` | `requester` | Không phát sinh xung đột mới |
+| An | A | `requester` | `approver` | **Deny** |
+| Bình | A | `auditor` | `approver` | May be accepted if no other constraint applies |
+| An | B | `requester` | `approver` | **Deny** in tenant B |
+| An | A | `requester` | `requester` | Introduces no new conflict |
 
-Trong ví dụ mỗi tenant áp dụng SSD riêng. Hệ thống có thể cần SoD **toàn tổ chức** với những loại nhiệm vụ nhất định; khi đó không được chỉ kiểm tra trong từng tenant. **Phạm vi của ràng buộc là quyết định thiết kế bắt buộc phải được ghi rõ**.
+In this example, each tenant enforces SSD independently. Some systems may require **organization-wide** SoD for certain duties; in that case, checking only per tenant is insufficient. **Constraint scope is a mandatory design decision that must be documented.**
 
-### Kiểm tra cả role kế thừa
+### Checking Inherited Roles Too
 
-Giả sử `finance_manager` kế thừa cả `requester` và `approver`:
+Suppose `finance_manager` inherits both `requester` and `approver`:
 
 ```mermaid
 flowchart TD
@@ -76,53 +76,53 @@ flowchart TD
     A --> P[request:approve]
 ```
 
-Mặc dù bảng gán vai trò chỉ có `finance_manager`, **effective roles** đã chứa cả hai vai trò xung đột. Một phép kiểm chỉ nhìn vào role được gán trực tiếp sẽ bỏ sót vi phạm. Trước khi cấp role, cần tính **đóng bắc cầu (transitive closure)** của quan hệ kế thừa và kiểm tra toàn bộ role có hiệu lực.
+Even though the role assignment table lists only `finance_manager`, **effective roles** already contain both conflicting roles. A check looking solely at directly assigned roles misses the violation. Before granting a role, compute the **transitive closure** of inheritance and inspect all effective roles.
 
-Nếu chính sách SSD cấm sở hữu đồng thời `requester` và `approver`, thiết kế `finance_manager` như trên thực chất không thể cấp cho người dùng trong phạm vi ấy. Cách sửa là đổi role hierarchy, phân chia vai trò, hoặc dùng ràng buộc DSD và kiểm soát trên từng giao dịch nếu phù hợp nghiệp vụ; không âm thầm miễn SSD cho tên role có chữ “manager”.
+If SSD policy forbids holding `requester` and `approver` together, a `finance_manager` designed as above cannot actually be granted in that scope. Fix this by revising the role hierarchy, splitting roles, or using DSD and per-transaction controls if appropriate for the business; never silently exempt a role from SSD just because its name contains "manager."
 
-### Kiểm tra ngay trong thao tác quản trị role
+### Enforcing Inside Role Management Operations
 
-Một API như `POST /tenants/A/users/u17/roles` phải kiểm tra **người quản trị có quyền gán role**, **người nhận role có membership đúng tenant**, và **tập role sau khi gán không vi phạm SSD**. Việc kiểm tra và ghi cần nhất quán; nếu hai request cùng lúc gán `requester` và `approver`, cả hai không được vượt qua bằng cách cùng đọc trạng thái ban đầu.
+An API like `POST /tenants/A/users/u17/roles` must check that **the administrator has permission to assign roles**, **the recipient has membership in the right tenant**, and **the resulting role set does not violate SSD**. Checks and writes must remain consistent; if two concurrent requests assign `requester` and `approver`, both must not slip past by reading the initial state simultaneously.
 
-Cơ chế khả thi gồm transaction có khóa phù hợp, cập nhật theo phiên bản (optimistic concurrency) hoặc bộ kiểm soát ràng buộc tại nguồn dữ liệu, tùy cách lưu role. Kiểm tra SSD ở frontend chỉ hỗ trợ trải nghiệm, không phải điểm thực thi.
+Viable mechanisms include locked transactions, optimistic concurrency versioning, or data-source constraint enforcement, depending on how roles are stored. Frontend SSD checks help UX only and are never an enforcement boundary.
 
-## 4. Dynamic Separation of Duties: Chặn tổ hợp role khi sử dụng
+## 4. Dynamic Separation of Duties: Blocking Combinations at Use Time
 
-**Dynamic Separation of Duties (DSD)** cho phép subject được gán các role có thể xung đột nhưng **hạn chế tập role kích hoạt trong một phiên hoặc ngữ cảnh làm việc**. Ví dụ chuyên viên được phép làm requester vào buổi sáng và approver cho công việc độc lập vào buổi chiều, nhưng không được sử dụng hai role cùng lúc trong một session nếu policy cấm.
+**Dynamic Separation of Duties (DSD)** lets a subject be assigned potentially conflicting roles while **restricting which roles are active together in a session or working context**. For example, a specialist works as `requester` in the morning and as `approver` on independent items in the afternoon, yet cannot use both roles simultaneously in one session when policy forbids it.
 
-| Assigned roles | Active roles trong phiên | Theo DSD cấm requester + approver đồng thời |
+| Assigned Roles | Active Roles in Session | Under DSD Banning Simultaneous requester + approver |
 |---|---|---|
-| `requester`, `approver` | Chỉ `requester` | Hợp lệ |
-| `requester`, `approver` | Chỉ `approver` | Hợp lệ |
-| `requester`, `approver` | Cả hai | **Từ chối kích hoạt** |
-| Chỉ `requester` | `approver` | Từ chối vì role chưa được gán/ủy quyền |
+| `requester`, `approver` | Only `requester` | Valid |
+| `requester`, `approver` | Only `approver` | Valid |
+| `requester`, `approver` | Both | **Deny activation** |
+| Only `requester` | `approver` | Deny because role is not assigned/authorized |
 
-**DSD đơn thuần không bảo đảm một người không tự duyệt phiếu đã tạo.** Người dùng có thể tạo yêu cầu trong phiên thứ nhất rồi kích hoạt `approver` ở phiên thứ hai. Quy tắc **maker-checker** theo từng giao dịch còn phải kiểm tra `request.createdById !== currentSubject.id`, và có thể phải xét lịch sử sửa hoặc người liên quan tùy quy trình.
+**DSD alone does not guarantee someone cannot self-approve a record they created.** A user can create a request in session one and activate `approver` in session two. A per-transaction **maker-checker** rule must also verify `request.createdById !== currentSubject.id`, and may need to check edit history or related parties depending on the workflow.
 
-Vì vậy có ba thời điểm cần bảo vệ:
+Thus, three points require protection:
 
-1. **Gán role:** SSD kiểm tra tập role được cấp.
-2. **Kích hoạt role:** DSD kiểm tra tập role đang hoạt động.
-3. **Thực hiện hành động:** PDP kiểm tra role, đối tượng và dữ kiện nghiệp vụ ngay thời điểm request.
+1. **Role assignment:** SSD checks the granted role set.
+2. **Role activation:** DSD checks the active role set.
+3. **Action execution:** PDP evaluates roles, object, and business facts at request time.
 
-Một hệ thống có thể chọn SSD hoặc DSD tùy nghiệp vụ; hai mô hình không mặc định phải bật cùng lúc. Nếu bật cả hai, **mọi ràng buộc áp dụng đều phải được thỏa**.
+A system may choose SSD or DSD based on business needs; both need not be enabled simultaneously. When both are enabled, **every applicable constraint must be satisfied**.
 
-## 5. Role hierarchy, quyền kế thừa và giới hạn tenant
+## 5. Role Hierarchy, Inherited Privileges, and Tenant Boundaries
 
-Role hierarchy giúp tái sử dụng quyền: `editor` có thể kế thừa `viewer`, `team_lead` có thể kế thừa `editor`. Nhưng quyền kế thừa cũng làm **xung đột gián tiếp** và lỗi cấu hình khó phát hiện hơn.
+Role hierarchy enables privilege reuse: `editor` may inherit `viewer`, and `team_lead` may inherit `editor`. However, inherited privileges also make **indirect conflicts** and misconfigurations harder to spot.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Xác định chiều kế thừa:** `editor → viewer` có nghĩa editor có permission của viewer. Đừng nhầm thành viewer có mọi quyền của editor.
-- **Tính cả quan hệ gián tiếp:** `manager → editor → viewer` làm manager có permission đọc, ngay cả khi không gán viewer trực tiếp.
-- **Ngăn chu trình sai cấu hình:** `A → B → A` làm thuật toán duyệt role dễ lặp nếu không dùng visited set; cấu hình thường nên được kiểm tra trước khi phát hành.
-- **Tôn trọng phạm vi:** role `editor` trong tenant A không trở thành `editor` tenant B vì trùng tên role.
-- **Kiểm tra SoD trên role có hiệu lực:** role cấp cao kế thừa role xung đột phải được phát hiện trước khi cấp hoặc kích hoạt.
-- **Rà soát khi thay đổi hierarchy:** thêm một cạnh kế thừa mới có thể làm nhiều tài khoản đang hoạt động đột nhiên có tập role xung đột.
+- **Define inheritance direction:** `editor → viewer` means editor has viewer's permissions. Never invert it so viewer receives editor's permissions.
+- **Account for transitive relations:** `manager → editor → viewer` gives manager read permission even without direct viewer assignment.
+- **Prevent invalid cycles:** `A → B → A` can loop traversal algorithms lacking a visited set; configurations should be validated before release.
+- **Respect scope:** an `editor` role in tenant A does not become `editor` in tenant B because the names match.
+- **Check SoD over effective roles:** senior roles inheriting conflicting roles must be caught before granting or activating.
+- **Review hierarchy changes:** adding one inheritance edge can abruptly put many active accounts into conflicting role sets.
 
-### Tenant-scoped role: Role không tồn tại độc lập với ngữ cảnh
+### Tenant-Scoped Roles: Roles Do Not Exist Independently of Context
 
-Thay vì lưu “Alice là editor” chung chung, nên mô tả có phạm vi:
+Instead of storing "Alice is editor" globally, model with scope:
 
 ```text
 subject = alice
@@ -134,53 +134,53 @@ role = viewer
 tenant = beta
 ```
 
-Khi Alice truy cập `PATCH /tenants/beta/reports/R42`, PDP phải xác minh tenant hiện hoạt, membership và tenant của `R42`, rồi chỉ lấy role hợp lệ trong **beta**. Quyền editor ở **alpha** không được sử dụng. Nếu hệ thống có role cấp nền tảng áp dụng đa tenant, role đó cần một policy riêng định nghĩa rõ tài nguyên và hành động được phép, không suy quyền từ tên `admin`.
+When Alice calls `PATCH /tenants/beta/reports/R42`, the PDP must verify the active tenant, membership, and `R42`'s tenant, then load only valid roles in **beta**. Editor rights in **alpha** must not be used. If the system includes cross-tenant platform roles, they require dedicated policies specifying exact permitted resources and actions—never inferred from a name like `admin`.
 
-## 6. Quy trình giải quyết role conflict trong API
+## 6. Resolving Role Conflicts in an API Flow
 
-Giả sử Lan có role `requester` và `approver` ở tenant A theo chính sách DSD. Lan gọi:
+Suppose Lan holds `requester` and `approver` in tenant A under a DSD policy. Lan calls:
 
 ```http
 POST /api/requests/REQ-72/approve
 Authorization: Bearer <verified-token>
 ```
 
-Server nên thực hiện:
+The server should execute:
 
-1. **Xác thực session:** lấy subject ID và tenant hiện hoạt từ phiên/token đã được xác minh; không tin `X-Role` hoặc `tenantId` tùy ý do client gửi.
-2. **Ánh xạ action:** route tạo hành động `request:approve`, không cho client đổi thành `request:read`.
-3. **Resolve resource:** tải yêu cầu `REQ-72`, `tenantId`, `createdById`, trạng thái và version từ database/PIP.
-4. **Tải role được gán:** tra membership và assignment hiện hành, có phạm vi tenant, từ nguồn có thẩm quyền.
-5. **Kiểm tra active roles:** chỉ cho phép kích hoạt role mà người dùng được hưởng (tính cả kế thừa nếu policy cho phép); chặn tổ hợp vi phạm DSD.
-6. **Áp dụng SoD cấp đối tượng:** nếu `REQ-72.createdById === currentSubject.id` thì từ chối, kể cả khi role approver đang được kích hoạt hợp lệ.
-7. **Đánh giá permission và điều kiện còn lại:** role phải có `request:approve`, yêu cầu phải ở trạng thái `submitted`, subject còn hiệu lực và không có quy tắc Deny khác.
-8. **Thực thi ở server:** PEP chỉ cho phép sau khi PDP quyết định hợp lệ; ghi có điều kiện theo tenant, status và version, đồng thời lưu audit.
+1. **Authenticate session:** obtain subject ID and active tenant from the verified session/token; never trust arbitrary client-supplied `X-Role` or `tenantId`.
+2. **Map action:** the route implies `request:approve`; never let the client downgrade it to `request:read`.
+3. **Resolve resource:** load request `REQ-72`, `tenantId`, `createdById`, status, and version from database/PIP.
+4. **Load assigned roles:** query active tenant-scoped memberships and assignments from an authoritative source.
+5. **Check active roles:** allow activating only entitled roles (including inheritance if policy allows); block combinations violating DSD.
+6. **Apply object-level SoD:** if `REQ-72.createdById === currentSubject.id`, deny even if the approver role is validly active.
+7. **Evaluate remaining permissions and conditions:** role must carry `request:approve`, request must be `submitted`, subject must be active, and no other Deny rule applies.
+8. **Enforce server-side:** PEP permits only after a valid PDP decision; perform conditional write matching tenant, status, and version, and record audit.
 
 ```mermaid
 flowchart TD
-    A[API approve request] --> B[Xác thực subject và tenant hiện hoạt]
-    B --> C[Resolve request và tải role đáng tin]
-    C --> D{Đúng tenant và session hợp lệ?}
-    D -- Không --> X[Deny, không ghi]
-    D -- Có --> E{Active roles hợp lệ theo DSD?}
-    E -- Không --> X
-    E -- Có --> F{Có quyền approve?}
-    F -- Không --> X
-    F -- Có --> G{createdBy khác subject và status submitted?}
-    G -- Không --> X
-    G -- Có --> H[Permit, ghi có điều kiện và audit]
+    A[API approve request] --> B[Authenticate subject and active tenant]
+    B --> C[Resolve request and load trusted roles]
+    C --> D{Valid tenant and session?}
+    D -- No --> X[Deny, no write]
+    D -- Yes --> E{Active roles valid under DSD?}
+    E -- No --> X
+    E -- Yes --> F{Has approve permission?}
+    F -- No --> X
+    F -- Yes --> G{createdBy != subject and status == submitted?}
+    G -- No --> X
+    G -- Yes --> H[Permit, conditional write and audit]
 ```
 
-**PEP** là điểm chặn request, **PDP** tính quyết định quyền; **PIP** cung cấp role/membership, thông tin subject và thuộc tính tài nguyên; **PAP** quản lý policy SoD, hierarchy và điều kiện nghiệp vụ. Một số triển khai gom chức năng thành một service, nhưng trách nhiệm kiểm tra vẫn cần rõ ràng.
+**PEP** intercepts the request, **PDP** computes the authorization decision, **PIP** provides roles/memberships, subject details, and resource attributes, and **PAP** manages SoD, hierarchy, and business policy rules. Implementations may co-locate components in one service, yet verification responsibilities must remain clear.
 
-## 7. Ví dụ TypeScript: kiểm tra SSD, DSD và maker-checker
+## 7. TypeScript Example: Checking SSD, DSD, and Maker-Checker
 
-Ví dụ sau là mô hình học tập, trong đó policy cấm kích hoạt đồng thời `requester` và `approver`. Các role assignment và phiên phải được lấy từ nguồn tin cậy ở server. Một số tổ chức còn bật SSD để cấm **gán** cả hai role; hàm kiểm tra SSD được thể hiện riêng để không nhầm với quy tắc DSD.
+The example below is an educational model where policy forbids simultaneously activating `requester` and `approver`. Role assignments and sessions must come from trusted server sources. Some organizations also enable SSD to forbid **assigning** both roles; the SSD check is shown separately so it is not confused with DSD.
 
 ```ts
 type Role = "requester" | "approver" | "auditor" | "finance_manager";
 
-// Vai trò cấp cao kế thừa permission của các vai trò thấp hơn.
+// Senior role inherits permissions of junior roles.
 const inherited: Record<Role, readonly Role[]> = {
   requester: [],
   approver: [],
@@ -191,7 +191,7 @@ const inherited: Record<Role, readonly Role[]> = {
 function effectiveRoles(input: readonly Role[]): Set<Role> {
   const result = new Set<Role>();
   function visit(role: Role): void {
-    if (result.has(role)) return; // ngăn lặp nếu đồ thị có chu trình
+    if (result.has(role)) return; // prevents looping if graph has cycles
     result.add(role);
     for (const parent of inherited[role]) visit(parent);
   }
@@ -203,7 +203,7 @@ function violatesSoD(roles: ReadonlySet<Role>): boolean {
   return roles.has("requester") && roles.has("approver");
 }
 
-// Dùng ở API quản trị role nếu tenant đang áp dụng SSD.
+// Used at role management API if tenant enforces SSD.
 function canAssignRole(
   currentAssignments: readonly Role[],
   requestedRole: Role
@@ -211,25 +211,25 @@ function canAssignRole(
   return !violatesSoD(effectiveRoles([...currentAssignments, requestedRole]));
 }
 
-// Dùng ở bước kích hoạt role nếu tenant áp dụng DSD.
+// Used at role activation step if tenant enforces DSD.
 function canActivateRoles(
   assigned: readonly Role[],
   requestedActive: readonly Role[]
 ): boolean {
   const entitled = effectiveRoles(assigned);
-  // Không thể kích hoạt role không được hưởng từ assignment/hierarchy.
+  // Cannot activate a role not granted by assignment/hierarchy.
   if (!requestedActive.every(role => entitled.has(role))) return false;
   return !violatesSoD(effectiveRoles(requestedActive));
 }
 
 type UserContext = {
-  subjectId: string;         // danh tính đã xác thực
-  activeTenantId: string;    // session đã xác minh
+  subjectId: string;         // authenticated identity
+  activeTenantId: string;    // verified session tenant
   accountActive: boolean;
   sessionValid: boolean;
   tenantMemberships: string[];
   assignedRolesByTenant: Record<string, Role[]>;
-  activeRoles: Role[];       // lựa chọn đã được server xác minh ở phiên
+  activeRoles: Role[];       // server-verified selection in session
 };
 
 type PaymentRequest = {
@@ -268,7 +268,7 @@ function authorizeApproval(
   if (!effectiveRoles(user.activeRoles).has("approver"))
     return deny("missing_approver_permission");
 
-  // Maker-checker: người tạo không được tự duyệt, kể cả đã đổi session.
+  // Maker-checker: creator cannot self-approve, even across sessions.
   if (resource.createdById === user.subjectId)
     return deny("self_approval_prohibited");
 
@@ -279,37 +279,37 @@ function authorizeApproval(
 }
 ```
 
-### Phân tích kết quả của mã
+### Analyzing Code Outcomes
 
-| Input | Kết quả | Lý do |
+| Input | Result | Reason |
 |---|---|---|
-| Có `requester`, muốn thêm `approver` trong tenant bật SSD | `canAssignRole = false` | Cặp role bị cấm khi gán |
-| Có `finance_manager`, bật SSD | `canAssignRole(..., finance_manager) = false` | Role cấp cao kế thừa cả hai role xung đột |
-| Được gán cả hai trong hệ thống dùng DSD; chỉ kích hoạt `approver` | `canActivateRoles = true` | Không kích hoạt đồng thời role xung đột |
-| Được gán cả hai; kích hoạt cả `requester` và `approver` | `canActivateRoles = false` | Vi phạm DSD |
-| Kích hoạt `approver` hợp lệ nhưng tự duyệt phiếu mình tạo | `Deny` | SoD theo đối tượng, DSD không thay thế được |
-| Approver tenant A duyệt phiếu tenant B | `Deny` | Ranh giới tenant |
-| Approver khác người tạo, phiếu `submitted`, đúng tenant | `Permit` | Thỏa điều kiện minh họa |
+| Holds `requester`, tries adding `approver` in SSD tenant | `canAssignRole = false` | Pair forbidden at assignment |
+| Given `finance_manager` with SSD enabled | `canAssignRole(..., finance_manager) = false` | Senior role inherits both conflicting roles |
+| Assigned both under DSD; activates only `approver` | `canActivateRoles = true` | Conflicting roles not active together |
+| Assigned both; activates both `requester` and `approver` | `canActivateRoles = false` | Violates DSD |
+| Validly activates `approver` yet tries to approve own request | `Deny` | Object-level SoD, which DSD cannot replace |
+| Tenant A approver approves tenant B request | `Deny` | Tenant boundary |
+| Approver != creator, `submitted` request, right tenant | `Permit` | Meets illustrative conditions |
 
-Trong đoạn mã, `finance_manager` cố ý là **ví dụ cấu hình hierarchy mâu thuẫn**. Nếu muốn role quản lý có thể làm cả hai loại công việc ở các thời điểm khác nhau, cần xem lại ràng buộc SSD/DSD và quy trình phê duyệt; không dùng tên role như ngoại lệ tự động.
+In the code, `finance_manager` is intentionally an **example of a conflicting hierarchy configuration**. If a manager role should perform both duties at separate times, review SSD/DSD constraints and approval flows rather than making the role name an automatic exemption.
 
-Lưu ý triển khai: TypeScript chỉ kiểm tra kiểu khi biên dịch. Dữ liệu role từ token, database hoặc API nội bộ cần **validate runtime** để tránh một chuỗi role bất kỳ làm lỗi `inherited[role]` hoặc chính sách; lỗi đánh giá phải dẫn đến chặn. Logic trên giả định `UserContext` là dữ liệu được tạo ở server từ nguồn tin cậy; không nhận `activeRoles` hoặc `assignedRolesByTenant` từ JSON body của client mà không xác minh.
+Implementation note: TypeScript checks types only at compile time. Role data from tokens, databases, or internal APIs requires **runtime validation** so an unexpected role string does not break `inherited[role]` or policies; evaluation failures must deny. The logic assumes `UserContext` is constructed server-side from trusted sources; never accept `activeRoles` or `assignedRolesByTenant` unverified from a client JSON body.
 
-## 8. Tích hợp với API và cập nhật nhất quán
+## 8. API Integration and Consistent Updates
 
-Kiểm tra SoD cần diễn ra ở **hai điểm khác nhau**: khi thay đổi role và khi thực thi hành động nghiệp vụ.
+SoD enforcement must happen at **two distinct points**: when changing roles and when executing business actions.
 
-### 8.1. API gán role
+### 8.1. Role Assignment API
 
 ```ts
-// Pseudocode; helper phụ thuộc cơ sở dữ liệu và cơ chế identity cụ thể.
+// Pseudocode; helpers depend on specific database and identity mechanisms.
 async function assignRole(req: HttpRequest) {
   const admin = await requireVerifiedAdministrator(req);
   const tenant = await requireManagedTenant(admin, req.params.tenantId);
   const targetUser = await loadVerifiedTenantMember(req.params.userId, tenant.id);
   const requestedRole = parseKnownRole(req.body.role); // validate allowlist
 
-  // Transaction/conditional update để tránh hai request đồng thời qua SSD.
+  // Transaction/conditional update prevents two concurrent requests bypassing SSD.
   return withRoleAssignmentTransaction(async tx => {
     const assigned = await tx.lockAndReadAssignedRoles(targetUser.id, tenant.id);
     if (!canAssignRole(assigned, requestedRole))
@@ -321,12 +321,12 @@ async function assignRole(req: HttpRequest) {
 }
 ```
 
-Thao tác này chỉ minh họa trường hợp tenant bật **SSD**. Nếu tenant chủ đích dùng **DSD thay cho SSD**, việc gán cả hai có thể hợp lệ, nhưng kích hoạt role vẫn phải bị kiểm soát tại thời điểm làm việc. Khi role được gán qua nhóm hoặc role hierarchy thay đổi, cần áp dụng lại ràng buộc tương ứng; kiểm tra duy nhất một lệnh gán thủ công là chưa đủ.
+This operation illustrates only a tenant enforcing **SSD**. If a tenant intentionally uses **DSD instead of SSD**, assigning both may be permitted while role activation remains controlled at work time. When roles are assigned via groups or when the role hierarchy changes, re-apply the corresponding constraints; checking only manual single-role assignments is insufficient.
 
-### 8.2. API duyệt yêu cầu
+### 8.2. Request Approval API
 
 ```ts
-// Pseudocode; không phải toàn bộ ứng dụng có thể chạy độc lập.
+// Pseudocode; not a complete standalone application.
 async function approvePayment(req: HttpRequest) {
   const user = await loadTrustedUserContext(req);
   const payment = await loadPaymentRequest(req.params.requestId);
@@ -339,7 +339,7 @@ async function approvePayment(req: HttpRequest) {
   });
   if (decision.effect !== "Permit") return forbiddenResponse();
 
-  // Giữ tenant, trạng thái và phiên bản tại thời điểm ghi.
+  // Preserve tenant, state, and version at write time.
   const updated = await approveIfStillSubmitted({
     requestId: payment.id, tenantId: user.activeTenantId,
     expectedVersion: payment.version, approverId: user.subjectId,
@@ -348,7 +348,7 @@ async function approvePayment(req: HttpRequest) {
 }
 ```
 
-Ở tầng dữ liệu, câu lệnh ghi có điều kiện giúp hạn chế **TOCTOU**: request đổi trạng thái hoặc người tạo trước khi ghi. Ví dụ:
+At the data layer, a conditional write curbs **TOCTOU** when the request's state or creator changes before commit. Example:
 
 ```sql
 UPDATE payment_requests
@@ -361,81 +361,81 @@ WHERE id = :requestId
   AND version = :expectedVersion;
 ```
 
-Chỉ coi thành công nếu đúng một dòng được cập nhật. Với quyền role/membership do service khác quản lý, transaction ở bảng `payment_requests` không tự đảm bảo dữ liệu role còn mới; hệ thống cần cơ chế đồng bộ/kiểm tra lại phù hợp yêu cầu thu hồi quyền. Quy tắc maker-checker nên được áp dụng cả ở nơi ghi dữ liệu, không chỉ tại giao diện.
+Treat the operation as successful only if exactly one row was updated. When roles/memberships are managed by another service, a transaction on `payment_requests` does not automatically guarantee entitlement freshness; the system needs synchronization or re-checks matching revocation SLAs. Maker-checker rules should be enforced at the data write layer too, not solely in the UI.
 
-## 9. Role conflict và xung đột quyết định Allow/Deny
+## 9. Role Conflicts and Allow/Deny Decision Conflicts
 
-**RBAC cốt lõi** mô hình hóa quyền bằng role và permission, không nhất thiết có khái niệm “role từ chối” hay thuật toán ưu tiên `Deny`. Khi ứng dụng thêm ABAC, ACL, tenant boundary hoặc policy hiệu lực theo ngữ cảnh, một yêu cầu có thể thỏa role nhưng vẫn bị chặn bởi quy tắc khác.
+**Core RBAC** models access using roles and permissions and does not necessarily include "deny roles" or `Deny`-precedence algorithms. When an application adds ABAC, ACLs, tenant boundaries, or contextual freshness policies, a request may satisfy a role yet still be blocked by another rule.
 
-Ví dụ:
+Examples:
 
-| Kết quả RBAC | Điều kiện bổ sung | Kết quả thực thi |
+| RBAC Result | Supplemental Condition | Enforcement Outcome |
 |---|---|---|
-| Role `editor` cho `report:update` | Report `locked` | **Deny** |
-| Role `approver` cho `request:approve` | `createdById === subjectId` | **Deny** |
-| Role `tenant_admin` trong A | Resource thuộc tenant B | **Deny** |
-| Role `viewer` cho `report:read` | Classification `restricted`, clearance không đủ | **Deny** |
-| Không role nào cấp permission | Không có quy tắc cho phép khác | **Default deny** |
-| Có quyền RBAC nhưng PIP không xác minh được tenant/resource | `Indeterminate`, không đủ dữ kiện | **Fail closed** |
+| Role `editor` gives `report:update` | Report is `locked` | **Deny** |
+| Role `approver` gives `request:approve` | `createdById === subjectId` | **Deny** |
+| Role `tenant_admin` in A | Resource belongs to tenant B | **Deny** |
+| Role `viewer` gives `report:read` | `restricted` classification, insufficient clearance | **Deny** |
+| No role grants permission | No other allow rule | **Default deny** |
+| RBAC grants permission yet PIP cannot verify tenant/resource | `Indeterminate`, insufficient facts | **Fail closed** |
 
-Với mô hình **deny-overrides**, một `Deny` tường minh có thể thắng `Allow` từ RBAC; tuy nhiên tên thuật toán và cách xử lý `Indeterminate` phải phù hợp engine đang dùng. Nếu nghiệp vụ có ngoại lệ khẩn cấp (break-glass), cần policy ngoại lệ riêng với phạm vi và audit rõ ràng. Không coi role `superadmin` là cách tự động bỏ qua mọi ranh giới tenant hoặc mọi quy tắc SoD.
+Under **deny-overrides**, an explicit `Deny` beats an `Allow` from RBAC; however, exact algorithm names and `Indeterminate` handling must match the policy engine in use. If business needs emergency exceptions (break-glass), create a dedicated exception policy with strict scope and auditing. Never treat a `superadmin` role as an automatic bypass for every tenant boundary or SoD rule.
 
-Đừng cố giải quyết mọi xung đột bằng “role nào mạnh hơn thì thắng”. **Role hierarchy** giải quyết quan hệ kế thừa quyền; **SSD/DSD** giới hạn sự kết hợp role; **policy combining** giải quyết các quyết định từ nhiều policy. Chúng là những cơ chế khác nhau.
+Do not try to resolve every conflict via "whichever role is stronger wins." **Role hierarchy** models permission inheritance; **SSD/DSD** constrains role combinations; **policy combining** resolves decisions across multiple policies. They are distinct mechanisms.
 
-## 10. Sai lầm thường gặp trong triển khai
+## 10. Common Implementation Mistakes
 
-### 10.1. Chỉ kiểm tra một role “đại diện”
+### 10.1. Checking Only a "Representative" Role
 
 ```ts
-// Sai nếu hệ thống có nhiều role:
+// Wrong when the system supports multiple roles:
 const currentRole = user.roles[0];
 if (currentRole === "approver") return allow();
 ```
 
-Thứ tự trong mảng role không phải độ ưu tiên. Cần đánh giá đúng tập role hợp lệ, hierarchy, ràng buộc SoD và thuộc tính đối tượng. Dừng ở một `Allow` có thể bỏ qua `Deny` theo ABAC hoặc chính sách maker-checker.
+Array order is not priority. Evaluate the full valid role set, hierarchy, SoD constraints, and object attributes. Short-circuiting on one `Allow` can bypass an ABAC `Deny` or maker-checker rule.
 
-### 10.2. Kiểm tra SSD chỉ trên role trực tiếp
+### 10.2. Checking SSD Only on Direct Roles
 
-`finance_manager` được gán mà không chứa chuỗi `requester` trong bảng assignment, nhưng lại **kế thừa** `requester` và `approver`. Nếu chỉ kiểm tra tên role được lưu, xung đột không được phát hiện. Cần tính effective roles và kiểm tra sau mọi thay đổi hierarchy.
+`finance_manager` is assigned without the literal string `requester` in the assignment table, yet it **inherits** `requester` and `approver`. Checking only stored role names misses the conflict. Compute effective roles and re-check after every hierarchy edit.
 
-### 10.3. Tin role do client tự khai
+### 10.3. Trusting Self-Declared Client Roles
 
-Header `X-Role: approver` hoặc body `{"activeRoles":["approver"]}` không phải bằng chứng được quyền. Phiên/token phải được xác minh, thông tin cấp role phải có nguồn tin cậy và role đã chọn phải thuộc tập có thể kích hoạt. JWT đã ký vẫn có thể chứa role cũ sau khi bị thu hồi; thời gian hiệu lực quyền phải được thiết kế và kiểm thử.
+A header `X-Role: approver` or body `{"activeRoles":["approver"]}` is not proof of privilege. Sessions/tokens must be verified, role assignments must come from trusted sources, and selected roles must be eligible for activation. Signed JWTs can still hold stale roles after revocation; entitlement freshness must be designed and tested.
 
-### 10.4. Chỉ dùng DSD, bỏ qua lịch sử giao dịch
+### 10.4. Relying Solely on DSD While Ignoring Transaction History
 
-Một người có thể chuyển session để lần lượt dùng `requester` và `approver`. Nếu không kiểm tra `createdById` của từng phiếu, người đó vẫn có thể tự duyệt. Với quy trình phức tạp, có thể cần kiểm tra thêm người sửa gần nhất, người thụ hưởng hoặc nhóm quan hệ.
+One person can switch sessions to use `requester` and `approver` sequentially. Without checking each record's `createdById`, they can still self-approve. Complex workflows may also need to check the last editor, beneficiary, or related groups.
 
-### 10.5. Lẫn role giữa các tenant
+### 10.5. Mixing Roles Across Tenants
 
-Người dùng có `approver` ở tenant A và `requester` ở tenant B có thể là cấu hình hợp lệ theo ràng buộc *theo tenant*. Việc gộp role của hai tenant vào một mảng toàn cục vừa tạo **xung đột giả**, vừa có nguy cơ cho phép nhầm quyền tenant A trên tài nguyên tenant B.
+A user holding `approver` in tenant A and `requester` in tenant B may be valid under *per-tenant* constraints. Merging roles from both tenants into one global array creates both **false conflicts** and the risk of wrongly applying tenant A permissions to tenant B resources.
 
-### 10.6. Thiếu kiểm soát đồng thời và cache
+### 10.6. Lacking Concurrency Control and Cache Management
 
-Hai lệnh gán role cùng lúc có thể vượt SSD nếu chỉ đọc rồi ghi mà không khóa/version. Khi role bị thu hồi, cache `Permit` cũ cũng có thể kéo dài quyền ngoài thời gian cam kết. Cần thiết kế transaction/khóa, khóa cache theo subject–tenant–action–resource và cơ chế invalidation thích hợp.
+Two simultaneous role grants can bypass SSD if implemented as read-then-write without locking/versioning. When a role is revoked, stale cached `Permit`s can extend privileges past the committed window. Design transactions/locks, cache keys scoped by subject–tenant–action–resource, and proper invalidation.
 
-## 11. Ma trận kiểm thử role conflict
+## 11. Role Conflict Testing Matrix
 
-Giả sử tổ chức A dùng SSD để cấm gán đồng thời `requester` với `approver`; tổ chức B dùng DSD và maker-checker để cho phép phân công linh hoạt. Một bộ test nên bao phủ:
+Suppose organization A uses SSD to ban assigning `requester` and `approver` together, while organization B uses DSD and maker-checker for flexible delegation. A test suite should cover:
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| C01 | Tenant A: user có `requester`, admin gán thêm `approver` | Từ chối role assignment |
-| C02 | Tenant A: user nhận `finance_manager` kế thừa cả hai role | Từ chối do SSD trên effective roles |
-| C03 | Tenant B: user được gán cả hai, chỉ kích hoạt `requester` | Hợp lệ nếu role được ủy quyền |
-| C04 | Tenant B: user kích hoạt đồng thời `requester` và `approver` | Từ chối activation theo DSD |
-| C05 | Tenant B: user chỉ kích hoạt `approver` nhưng duyệt phiếu chính mình tạo | **Deny** theo maker-checker |
-| C06 | Tenant B: approver khác creator, đúng tenant, phiếu submitted | `Permit` nếu các điều kiện khác hợp lệ |
-| C07 | User là approver ở A nhưng muốn duyệt phiếu tenant B | `Deny` vì sai tenant |
-| C08 | Role không được gán nhưng client tự gửi `activeRoles=approver` | Từ chối |
-| C09 | PIP role/membership lỗi, thiếu thuộc tính bắt buộc | Không có `Permit`; fail closed |
-| C10 | RBAC cho approve, phiếu `draft` hoặc `approved` | Từ chối vì trạng thái |
-| C11 | Hai admin gán đồng thời hai role xung đột trong A | Sau commit không tồn tại tổ hợp role vi phạm SSD |
-| C12 | Đổi hierarchy để role hiện có kế thừa role bị cấm | Policy/config validation phát hiện, không triển khai quyền vi phạm |
-| C13 | Gỡ role rồi dùng token/cache cũ | Quyền thu hồi có hiệu lực theo cam kết |
-| C14 | Phiếu đổi trạng thái/creator giữa check và update | Conditional write không tạo phê duyệt trái quyền |
+| C01 | Tenant A: user holds `requester`, admin assigns `approver` | Reject role assignment |
+| C02 | Tenant A: user receives `finance_manager` inheriting both roles | Reject due to SSD on effective roles |
+| C03 | Tenant B: user assigned both, activates only `requester` | Allowed if role is authorized |
+| C04 | Tenant B: user simultaneously activates `requester` and `approver` | Reject activation under DSD |
+| C05 | Tenant B: user activates only `approver` yet tries to approve own request | **Deny** via maker-checker |
+| C06 | Tenant B: approver != creator, right tenant, submitted request | `Permit` if remaining checks pass |
+| C07 | User is approver in A and tries to approve tenant B request | `Deny` due to tenant mismatch |
+| C08 | Role unassigned, yet client sends `activeRoles=approver` | Reject |
+| C09 | PIP role/membership fails, missing required attributes | No `Permit`; fail closed |
+| C10 | RBAC permits approve, request is `draft` or `approved` | Reject due to state |
+| C11 | Two admins concurrently assign two conflicting roles in A | Post-commit state never violates SSD |
+| C12 | Hierarchy updated so existing role inherits conflicting role | Policy/config validation catches it before deployment |
+| C13 | Revoke role then use old token/cache | Revocation takes effect within SLA |
+| C14 | Request state/creator changes between check and update | Conditional write prevents unauthorized approval |
 
-Ví dụ unit test với dữ liệu minh họa ở mục 7:
+Example unit tests using the illustrative code in Section 7:
 
 ```ts
 const user: UserContext = {
@@ -464,36 +464,36 @@ expect(authorizeApproval({ ...user, activeRoles: ["requester", "approver"] },
   payment).effect).toBe("Deny");
 ```
 
-Các hàm `expect` giả định framework như Jest/Vitest. Đây là **test minh họa**; integration test phải chứng minh API tải role và resource từ nguồn tin cậy, gán role atomically, kiểm tra được hierarchy thật và ghi database với điều kiện phù hợp. Kiểm thử chỉ trên hàm `authorizeApproval` không thể chứng minh endpoint thực không có đường vòng.
+The `expect` assertions assume a framework such as Jest/Vitest. These are **illustrative tests**; integration tests must prove the API loads roles and resources from trusted sources, assigns roles atomically, validates real hierarchies, and writes to the database conditionally. Testing only `authorizeApproval` cannot prove the live endpoint has no bypasses.
 
-## 12. Kiểm toán, rà soát và thay đổi policy
+## 12. Auditing, Review, and Policy Changes
 
-Vì SoD là biện pháp kiểm soát rủi ro nghiệp vụ, audit cần thể hiện cả **thay đổi role** lẫn **hành động sử dụng role**:
+Because SoD is a business risk control, audits must capture both **role changes** and **role usage**:
 
-- Ai đề nghị và ai phê duyệt việc gán/thu hồi role, thời điểm, tenant, role trước/sau.
-- Nguồn role: cấp trực tiếp, nhóm, ủy quyền tạm thời hay kế thừa theo hierarchy.
-- Phiên/tập active roles khi thực hiện hành động nhạy cảm.
-- Subject, action, canonical resource ID, tenant, kết quả Permit/Deny và reason code (`ssd_violation`, `dsd_violation`, `self_approval_prohibited`...).
-- Phiên bản cấu hình role hierarchy, chính sách SoD và kết quả thao tác thật.
+- Who requested and who approved role assignments/revocations, timestamps, tenant, and before/after roles.
+- Role provenance: direct grant, group, temporary delegation, or hierarchy inheritance.
+- Session/active role set during sensitive actions.
+- Subject, action, canonical resource ID, tenant, Permit/Deny outcome, and reason code (`ssd_violation`, `dsd_violation`, `self_approval_prohibited`, etc.).
+- Role hierarchy configuration version, SoD policy version, and actual execution outcome.
 
-Không ghi access token, nội dung giao dịch nhạy cảm hoặc toàn bộ hồ sơ người dùng vào log. Dùng correlation ID và dữ kiện tối thiểu để tái hiện quyết định khi điều tra.
+Do not log access tokens, sensitive transaction payloads, or entire user profiles. Use correlation IDs and minimal facts to reconstruct decisions during investigations.
 
-Khi thêm role hoặc thay đổi hierarchy, người quản trị nên đánh giá **cặp role xung đột**, mối quan hệ kế thừa, phạm vi tenant, các tài khoản bị ảnh hưởng và quyền hiện hành. Các kiểm tra tự động có thể phát hiện xung đột trước triển khai; cần kế hoạch xử lý những tài khoản đang có role không còn hợp lệ. Với ngoại lệ tạm thời, xác định người phê duyệt, thời hạn, hành động/đối tượng được miễn và audit rõ ràng, không cấp wildcard không giới hạn.
+When adding roles or modifying hierarchies, administrators should review **conflicting role pairs**, inheritance edges, tenant scope, impacted accounts, and active privileges. Automated checks can detect conflicts before deployment; prepare remediation plans for accounts left with invalid roles. For temporary exceptions, specify the approver, expiration, exempted action/object, and clear audit trail—never grant unbounded wildcards.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một hệ thống thanh toán có tenant `north` và `south`. Tại `north`, tổ chức áp dụng DSD: user được gán `requester` và `approver`, nhưng không được kích hoạt đồng thời. User Minh là người tạo phiếu `REQ-103` thuộc `north`; sau đó Minh chuyển sang phiên chỉ kích hoạt `approver` và muốn duyệt phiếu. Cùng lúc, vai trò `finance_manager` của tổ chức được sửa để kế thừa cả `requester` lẫn `approver`. Ở `south`, Minh chỉ có role `auditor`.
+A payment system has tenants `north` and `south`. In `north`, the organization enforces DSD: users may be assigned `requester` and `approver`, yet cannot activate both simultaneously. User Minh created request `REQ-103` in `north`; later, Minh switches to a session activating only `approver` and tries to approve the request. Meanwhile, the organization's `finance_manager` role is modified to inherit both `requester` and `approver`. In `south`, Minh holds only the `auditor` role.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Theo DSD, phiên chỉ kích hoạt `approver` của Minh có hợp lệ không? Điều đó có đủ cho phép duyệt `REQ-103` không?
-2. Nếu `north` thay bằng SSD cấm gán đồng thời hai role, hệ thống phải xử lý thế nào khi gán `finance_manager`?
-3. Minh có thể dùng role approver ở `north` để duyệt yêu cầu của `south` không? Cần lấy attribute nào từ PIP?
-4. Khi hai admin gán hai role xung đột gần như cùng lúc, cơ chế nào bảo đảm SSD sau khi commit?
-5. Nếu role bị thu hồi sau khi PDP quyết định nhưng trước khi ghi, cần kiểm soát gì và kiểm thử ra sao?
+1. Under DSD, is Minh's session activating only `approver` valid? Is that sufficient to allow approving `REQ-103`?
+2. If `north` switches to SSD banning simultaneous assignment of both roles, how must the system handle assigning `finance_manager`?
+3. May Minh use the approver role from `north` to approve a request in `south`? Which attributes must come from the PIP?
+4. When two admins assign two conflicting roles nearly simultaneously, what mechanism guarantees SSD holds post-commit?
+5. If a role is revoked after the PDP decides yet before the write commits, what controls are needed and how should they be tested?
 
-**Gợi ý:** Phiên của Minh có thể hợp lệ theo DSD nhưng yêu cầu tự duyệt vẫn bị từ chối vì `createdById`. Với SSD, `finance_manager` có effective roles xung đột nên không được cấp theo policy ấy. Tenant và membership phải được xác minh từ nguồn tin cậy, role của `north` không được áp dụng sang `south`. Việc gán role cần transaction/kiểm soát đồng thời; việc phê duyệt cần kiểm tra trạng thái/phiên bản và độ mới của quyền theo cam kết hệ thống.
+**Hints:** Minh's session may be valid under DSD, yet self-approval is still denied due to `createdById`. Under SSD, `finance_manager` produces conflicting effective roles and cannot be granted under that policy. Tenant and membership must be verified from trusted sources, and `north` roles never apply to `south`. Role assignments require transactions/concurrency control; approvals require checking state/version and entitlement freshness per system SLA.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Role conflict trong RBAC** xuất hiện khi việc **gán**, **kích hoạt** hoặc **sử dụng kết hợp các vai trò** vi phạm quy tắc kiểm soát, đặc biệt là separation of duties. **SSD** chặn cặp role khi gán, **DSD** chặn tổ hợp role đang kích hoạt, còn **maker-checker** kiểm tra riêng người thực hiện và nguồn gốc từng đối tượng. Role hierarchy, nhiều tenant và cache quyền có thể tạo xung đột gián tiếp nếu không được đánh giá đúng. Server phải lấy role và resource từ nguồn tin cậy, thực thi chính sách trên đúng subject, action, resource, context và mặc định từ chối khi không có quyết định cho phép an toàn. Kiểm thử các trường hợp kết hợp role, chuyển phiên, đổi tenant, cập nhật đồng thời và thu hồi quyền là cách chứng minh quy tắc SoD hoạt động trong thực tế.
+**Role conflict in RBAC** arises when **assigning**, **activating**, or **combining roles** violates control rules, especially separation of duties. **SSD** blocks conflicting pairs at assignment time, **DSD** blocks conflicting active role combinations, and **maker-checker** checks the actor and provenance of each individual object. Role hierarchies, multi-tenancy, and permission caches can create indirect conflicts unless properly evaluated. The server must source roles and resources from trusted stores, enforce policies over exact subject, action, resource, and context, and default to deny when a safe permit decision cannot be reached. Testing role combinations, session switches, tenant switches, concurrent updates, and revocations proves SoD controls work in practice.

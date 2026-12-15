@@ -1,322 +1,322 @@
-# Người dùng, tài sản và trust boundary
+# Users, Assets, and Trust Boundaries
 
-## 1. Ba câu hỏi trước khi viết yêu cầu bảo mật
+## 1. Three Questions Before Writing Security Requirements
 
-Trước khi quyết định một chức năng cần xác thực, mã hóa hay ghi log như thế nào, nhóm phát triển cần trả lời ba câu hỏi:
+Before deciding how a feature needs authentication, encryption, or logging, the development team must answer three questions:
 
-1. **Ai đang tương tác với hệ thống?** Họ muốn làm gì, có quyền gì và hành động dưới danh tính nào?
-2. **Điều gì cần được bảo vệ?** Dữ liệu, chức năng, bí mật kỹ thuật hay khả năng cung cấp dịch vụ nào có giá trị?
-3. **Ở đâu giả định tin cậy thay đổi?** Khi dữ liệu hoặc quyền điều khiển đi qua một ranh giới, thành phần nhận được phép tin điều gì và phải tự kiểm tra điều gì?
+1. **Who is interacting with the system?** What do they want to do, what permissions do they have, and under which identity do they act?
+2. **What needs to be protected?** Which data, functions, technical secrets, or service-delivery capabilities hold value?
+3. **Where do trust assumptions change?** When data or control crosses a boundary, what is the receiving component allowed to trust and what must it verify itself?
 
-Ba câu hỏi tương ứng với **người dùng và chủ thể**, **tài sản**, **trust boundary — ranh giới tin cậy**. Chúng tạo nền tảng để chuyển mục tiêu an toàn thông tin và kịch bản đe dọa thành yêu cầu cụ thể, đo được, có thể kiểm chứng.
+These three questions correspond to **users and principals**, **assets**, and **trust boundaries**. They form the foundation for turning information security objectives and threat scenarios into concrete, measurable, verifiable requirements.
 
-Ví dụ, “bảo vệ chức năng xem điểm” còn quá rộng. Khi làm rõ rằng học viên gọi API từ trình duyệt để đọc bảng điểm trong một trường, nhóm có thể đặc tả: danh tính phải được xác minh ở đâu, quyền đọc được kiểm tra với học viên nào, dữ liệu thuộc trường nào và phản hồi phải xử lý thế nào khi yêu cầu bị từ chối.
+For example, “protect the grade viewing feature” is still too broad. When clarified that students call an API from a browser to read gradebooks within a school, the team can specify: where identity must be verified, for which student read permission is checked, which school data belongs to, and how responses must handle denied requests.
 
-Trong bài này, ta dùng một nền tảng học tập phục vụ nhiều trường làm ví dụ. Mỗi trường là một **tenant**, tức một phạm vi dữ liệu và quản trị cần được phân tách theo quy tắc nghiệp vụ. Một người có thể tham gia nhiều trường, nhưng quyền ở trường này không tự động có hiệu lực ở trường khác. Đây là giả định của ví dụ, cần được ghi rõ khi áp dụng cho một hệ thống thực tế.
+In this lesson, we use a learning platform serving multiple schools as an example. Each school is a **tenant**, meaning a data and administration scope that must be separated per business rules. One person may participate in multiple schools, yet permissions in one school do not automatically apply in another. This is an assumption of the example and must be stated explicitly when applied to a real system.
 
-## 2. Người dùng không chỉ là người đang mở giao diện
+## 2. Users Are Not Just People Opening the UI
 
-### 2.1. Phân biệt người dùng, tác nhân, chủ thể và vai trò
+### 2.1. Distinguishing Users, Actors, Principals, and Roles
 
-Trong thảo luận nghiệp vụ, “người dùng” thường chỉ một con người. Khi phân tích bảo mật, cần nhìn rộng hơn vì nhiều hành động do phần mềm thực hiện.
+In business discussions, “user” usually refers to a human being. In security analysis, one must look broader because many actions are executed by software.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Người dùng | Con người sử dụng hoặc quản trị chức năng | Học viên tải bài nộp, giảng viên chấm điểm. |
-| Tác nhân — actor | Người, hệ thống hoặc thành phần tương tác trong một luồng | Dịch vụ thông báo nhận sự kiện điểm mới. |
-| Chủ thể bảo mật — security principal | Thực thể được nhận diện để gán và kiểm tra quyền | Tài khoản học viên, tài khoản dịch vụ của tiến trình xuất báo cáo. |
-| Vai trò — role | Nhóm quyền hoặc trách nhiệm được định nghĩa trong một phạm vi | Giảng viên của lớp A, quản trị viên của trường B. |
-| Chủ thể dữ liệu | Người mà dữ liệu nói đến | Học viên có thông tin cá nhân xuất hiện trong hồ sơ. |
+| User | Human using or administering a function | Student downloading a submission, instructor entering grades. |
+| Actor | Person, system, or component interacting in a flow | Notification service receiving a new-grade event. |
+| Security principal | Entity identified for assigning and checking permissions | Student account, service account of a report export worker. |
+| Role | Group of permissions or responsibilities defined within a scope | Instructor of class A, administrator of school B. |
+| Data subject | Person whom the data is about | Student whose personal info appears in a profile. |
 
-Một người có thể sử dụng nhiều tài khoản; một tài khoản có thể có nhiều vai trò theo từng trường hoặc lớp. Vì vậy, không nên đồng nhất “đã đăng nhập” với “được phép thực hiện mọi hành động của người dùng”.
+One person may use multiple accounts; one account may hold multiple roles across schools or classes. Therefore, do not equate “logged in” with “permitted to perform every user action.”
 
-Ngược lại, một tác vụ nền không mở trình duyệt vẫn có quyền truy cập dữ liệu. Nếu nó chạy dưới tài khoản có quyền rộng, đó là một chủ thể cần được mô tả trong mô hình bảo mật. Việc bỏ qua tài khoản dịch vụ có thể khiến ma trận quyền chỉ đúng cho giao diện nhưng sai ở các luồng xử lý phía sau.
+Conversely, a background job that never opens a browser still has data access permissions. If it runs under an account with broad permissions, it is a principal that must be described in the security model. Ignoring service accounts can leave a permission matrix accurate for the UI yet wrong for backend processing flows.
 
-### 2.2. Liệt kê chủ thể theo hành động và phạm vi quyền
+### 2.2. Listing Principals by Action and Permission Scope
 
-Một bảng người dùng có ích cần chỉ ra hành động và phạm vi, thay vì chỉ có tên vai trò.
+A useful user table must indicate actions and scope, rather than listing only role names.
 
-| Chủ thể | Nhu cầu nghiệp vụ | Phạm vi quyền dự kiến | Điểm cần làm rõ |
+| Principal | Business need | Expected permission scope | Points to clarify |
 | --- | --- | --- | --- |
-| Học viên | Xem điểm, nộp và tải bài của mình | Dữ liệu cá nhân và các tài nguyên được chia sẻ trong lớp đã tham gia | Có được xem bài của bạn học không? Khi rời lớp còn được truy cập gì? |
-| Giảng viên | Xem bài nộp, chấm và sửa điểm | Lớp được phân công trong từng trường | Chuyển lớp hoặc thu hồi phân công ảnh hưởng đến quyền từ thời điểm nào? |
-| Quản trị viên trường | Quản lý người dùng, lớp và phân công | Trường được giao quản trị | Có được đọc mọi nội dung bài nộp không, hay chỉ quản lý cấu hình? |
-| Nhân viên hỗ trợ nền tảng | Chẩn đoán lỗi và hỗ trợ tài khoản | Các chức năng hỗ trợ được phê duyệt | Có cần truy cập dữ liệu học tập không? Nếu có, điều kiện và dấu vết là gì? |
-| Tiến trình xuất báo cáo | Tạo tệp theo yêu cầu đã được chấp nhận | Tập dữ liệu và tenant của công việc cụ thể | Quyền được kiểm tra khi nhận yêu cầu, khi thực thi hay ở cả hai thời điểm? |
-| Dịch vụ sao lưu | Đọc và lưu bản sao để phục hồi | Nguồn dữ liệu và nơi lưu bản sao đã xác định | Ai được phục hồi, giải mã hoặc xóa bản sao? |
-| Bên chưa xác thực | Truy cập nội dung công khai, gửi yêu cầu đăng nhập | Chỉ phần được công bố công khai | Đường nào phải từ chối trước khi trả dữ liệu riêng? |
+| Student | View grades, submit and download own assignments | Personal data and shared resources in enrolled classes | May they view classmates’ submissions? What remains accessible after leaving a class? |
+| Instructor | View submissions, grade and edit grades | Assigned classes in each school | From when does changing classes or revoking assignment affect permissions? |
+| School administrator | Manage users, classes, and assignments | Assigned school | May they read all submission contents, or only manage configuration? |
+| Platform support staff | Diagnose bugs and assist accounts | Approved support functions | Do they need access to learning data? If so, under what conditions and audit trail? |
+| Report export worker | Generate files from accepted requests | Specific job’s dataset and tenant | Are permissions checked on request intake, execution, or both? |
+| Backup service | Read and store copies for recovery | Defined data sources and backup destinations | Who may restore, decrypt, or delete copies? |
+| Unauthenticated party | Access public content, submit login requests | Publicly published portions only | Which paths must deny before returning private data? |
 
-“Quản trị viên” không mặc nhiên có nghĩa là toàn quyền. Cần phân biệt quyền quản trị nền tảng, quyền quản trị một trường, quyền xem dữ liệu và quyền thay đổi dữ liệu. Nếu nghiệp vụ cần quyền khẩn cấp, quyền đó cũng phải có điều kiện cấp, thời hạn và khả năng truy vết riêng.
+“Administrator” does not inherently mean all-powerful. Distinguish platform administration, single-school administration, data read permission, and data modification permission. If business needs emergency privileges, those privileges must also have separate grant conditions, duration, and traceability.
 
-### 2.3. Phân tích cả hành vi hợp lệ lẫn khả năng lạm dụng
+### 2.3. Analyzing Both Legitimate Behavior and Abuse Potential
 
-Một học viên là người dùng hợp lệ nhưng có thể thay mã bài nộp để thử tải dữ liệu của người khác. Một tài khoản giảng viên có thể bị chiếm quyền. Một dịch vụ tích hợp có thể gửi dữ liệu sai do lỗi cấu hình, không nhất thiết do tấn công.
+A student is a legitimate user yet can alter a submission ID to attempt downloading someone else’s data. An instructor account can be compromised. An integrated service can send bad data due to misconfiguration, not necessarily an attack.
 
-Vì vậy, bảng người dùng không phải danh sách “người đáng tin”. Nó mô tả ai được phép làm gì và điều kiện nào phải được kiểm tra, kể cả khi hành động đi từ một tài khoản hợp lệ. Cần xét cả khả năng lỗi, lạm dụng và bị chiếm quyền của các chủ thể có quyền truy cập.
+Thus, a user table is not a list of “trusted people.” It describes who is permitted to do what and which conditions must be verified, even when actions come from a legitimate account. Errors, abuse, and compromise of principals with access permissions must all be considered.
 
-## 3. Tài sản là mọi thứ có giá trị cần bảo vệ
+## 3. Assets Are Anything of Value Needing Protection
 
-### 3.1. Nhận diện tài sản nghiệp vụ và tài sản hỗ trợ
+### 3.1. Identifying Business Assets and Supporting Assets
 
-**Tài sản** là dữ liệu, năng lực hoặc nguồn lực mà việc bị lộ, bị sửa trái phép, bị mất hay bị gián đoạn sẽ gây hậu quả đáng kể trong bối cảnh đang xét.
+An **asset** is data, a capability, or a resource whose exposure, unauthorized modification, loss, or disruption would cause significant consequences in the context under consideration.
 
-Trong nền tảng học tập, bảng điểm là tài sản dễ nhận thấy. Tuy nhiên, khóa ký token, thông tin kết nối cơ sở dữ liệu, bản sao lưu và dịch vụ chấm điểm cũng có thể là tài sản quan trọng. Chúng hỗ trợ việc bảo vệ hoặc vận hành tài sản nghiệp vụ.
+In a learning platform, gradebooks are an obvious asset. However, token signing keys, database connection credentials, backups, and the grading service can also be critical assets. They support protecting or operating business assets.
 
-| Nhóm tài sản | Ví dụ | Hậu quả cần xem xét |
+| Asset category | Examples | Consequences to consider |
 | --- | --- | --- |
-| Dữ liệu nghiệp vụ | Điểm, bài nộp, danh sách lớp | Lộ thông tin học viên, sửa sai kết quả, mất bài đã nộp. |
-| Dữ liệu nhận diện và liên hệ | Hồ sơ tài khoản, email, thông tin trường | Lộ dữ liệu cá nhân, gửi thông báo nhầm đối tượng. |
-| Thông tin xác thực và bí mật | Mật khẩu, token, khóa ký, khóa giải mã | Giả mạo chủ thể, truy cập dữ liệu hoặc làm suy yếu kiểm soát khác. |
-| Chức năng có đặc quyền | Sửa điểm, cấp quyền, xuất dữ liệu hàng loạt | Thao tác vượt thẩm quyền, thay đổi quyền truy cập, tiết lộ nhiều dữ liệu. |
-| Bằng chứng và dấu vết | Audit về sửa điểm và cấp quyền | Không xác định được hành động, người thực hiện hoặc thời điểm liên quan. |
-| Khả năng cung cấp dịch vụ | Đăng nhập, nộp bài, khôi phục dữ liệu | Học viên không nộp được bài đúng hạn, hệ thống không phục hồi được sau sự cố. |
+| Business data | Grades, submissions, class rosters | Student info exposed, results tampered with, submitted work lost. |
+| Identity and contact data | Account profiles, emails, school info | Personal data exposed, notifications sent to wrong recipients. |
+| Credentials and secrets | Passwords, tokens, signing keys, decryption keys | Impersonating principals, accessing data, or weakening other controls. |
+| Privileged functions | Editing grades, granting permissions, bulk data export | Acting beyond authority, altering access rights, disclosing bulk data. |
+| Evidence and trails | Audits of grade edits and permission grants | Unable to identify actions, actors, or relevant timestamps. |
+| Service delivery capability | Login, assignment submission, data restoration | Students unable to submit on time, system unable to recover after an incident. |
 
-Tệp log và bản sao lưu không tự động ít nhạy cảm hơn dữ liệu chính. Một bản xuất chứa toàn bộ điểm của trường có thể tạo rủi ro lớn hơn một API chỉ trả từng hồ sơ, vì lượng dữ liệu và cách lưu giữ khác nhau.
+Log files and backups are not automatically less sensitive than primary data. An export containing an entire school’s grades can pose greater risk than an API returning individual profiles, because data volume and retention differ.
 
-### 3.2. Mô tả tài sản bằng thuộc tính cần bảo vệ
+### 3.2. Describing Assets by Properties to Protect
 
-Ba thuộc tính nền tảng là:
+Three foundational properties are:
 
-- **Bí mật:** chỉ chủ thể được phép mới được biết thông tin.
-- **Toàn vẹn:** dữ liệu và hành vi chỉ được thay đổi theo quyền và quy tắc hợp lệ.
-- **Sẵn sàng:** dữ liệu và dịch vụ sử dụng được theo nhu cầu đã xác định.
+- **Confidentiality:** only authorized principals learn the information.
+- **Integrity:** data and behavior change only according to valid permissions and rules.
+- **Availability:** data and services are usable according to defined needs.
 
-Mức ưu tiên không giống nhau giữa mọi tài sản. Với một trang giới thiệu khóa học đã công khai, bí mật nội dung có thể không phải mục tiêu chính, nhưng toàn vẹn vẫn quan trọng vì kẻ sửa nội dung có thể dẫn người học đến địa chỉ giả mạo. Với bảng điểm, cả bí mật, toàn vẹn và khả năng truy cập đúng lúc đều có thể quan trọng.
+Priority levels are not uniform across every asset. For a public course overview page, content confidentiality may not be a primary goal, yet integrity still matters because someone altering content could direct learners to phishing addresses. For a gradebook, confidentiality, integrity, and timely availability can all be critical.
 
-Có thể bổ sung tính xác thực, khả năng quy trách nhiệm và yêu cầu về quyền riêng tư khi phù hợp. Điều cần tránh là gắn một nhãn “nhạy cảm” rồi dừng lại: nhãn phải giúp xác định hành vi bảo vệ cụ thể.
+Authenticity, accountability, and privacy requirements can be added where appropriate. What to avoid is slapping on a “sensitive” label and stopping there: labels must help determine concrete protective behaviors.
 
-### 3.3. Theo dõi tài sản trong suốt vòng đời
+### 3.3. Tracking Assets Across Their Lifecycle
 
-Một bảng kiểm kê tài sản nên có ít nhất những thông tin sau:
+An asset inventory should include at least the following fields:
 
-| Trường thông tin | Câu hỏi cần trả lời |
+| Field | Question to answer |
 | --- | --- |
-| Tên và phạm vi | Đang nói đến dữ liệu hoặc chức năng nào, thuộc trường hay lớp nào? |
-| Bên chịu trách nhiệm nghiệp vụ | Ai quyết định mục đích sử dụng và mức bảo vệ cần thiết? |
-| Nguồn và người sử dụng | Ai tạo ra, ai được đọc, ai được sửa? |
-| Nơi xử lý và bản sao | Dữ liệu xuất hiện ở API, cơ sở dữ liệu, bộ nhớ đệm, tệp xuất, log hay bản sao lưu nào? |
-| Vòng đời | Khi nào tạo, truyền, lưu, chia sẻ, hết hạn và xóa? |
-| Tác động | Điều gì xảy ra nếu bị lộ, bị sửa sai, mất hoặc không truy cập được? |
-| Phụ thuộc | Cần khóa, dịch vụ, quyền hay cấu hình nào để sử dụng và phục hồi? |
+| Name and scope | Which data or function is being discussed, and which school or class does it belong to? |
+| Business owner | Who decides intended use and required protection level? |
+| Source and consumers | Who creates it, who may read it, who may modify it? |
+| Processing locations and copies | Which APIs, databases, caches, exports, logs, or backups does the data appear in? |
+| Lifecycle | When is it created, transmitted, stored, shared, expired, and deleted? |
+| Impact | What happens if it is exposed, corrupted, lost, or unavailable? |
+| Dependencies | Which keys, services, permissions, or configs are required for use and recovery? |
 
-Bên chịu trách nhiệm nghiệp vụ không nhất thiết là quản trị viên cơ sở dữ liệu hay người mà dữ liệu đề cập. Chẳng hạn, người phụ trách đào tạo có thể quyết định quy tắc sử dụng bảng điểm; đội vận hành giữ hạ tầng; học viên là người có dữ liệu trong bảng điểm. Ba trách nhiệm này cần được phân biệt.
+The business owner is not necessarily the database administrator or the data subject. For instance, academic leadership may decide gradebook usage rules; operations maintains infrastructure; the student is the data subject in the gradebook. These three roles must be distinguished.
 
-## 4. Trust boundary là gì?
+## 4. What Is a Trust Boundary?
 
-### 4.1. Ranh giới đánh dấu sự thay đổi giả định tin cậy
+### 4.1. Boundaries Marking Changes in Trust Assumptions
 
-**Trust boundary — ranh giới tin cậy — là nơi dữ liệu hoặc quyền điều khiển đi giữa những ngữ cảnh có giả định tin cậy, quyền hạn hoặc cơ chế bảo vệ khác nhau.** Khi đi qua ranh giới, dữ liệu không được tự động thừa hưởng mức tin cậy của thành phần tiếp nhận.
+**A trust boundary is where data or control crosses between contexts with different trust assumptions, privileges, or protective mechanisms.** Upon crossing a boundary, data does not automatically inherit the trust level of the receiving component.
 
-Ví dụ quen thuộc là trình duyệt gửi yêu cầu đến API. Phía máy chủ phải coi mã người dùng, mã trường, trường dữ liệu và tiêu đề HTTP do bên gọi cung cấp là những giá trị cần kiểm tra. Việc giao diện chỉ cho chọn các giá trị hợp lệ không bảo đảm yêu cầu HTTP thực tế cũng hợp lệ.
+A familiar example is a browser sending requests to an API. The server must treat user IDs, school IDs, data fields, and HTTP headers supplied by the caller as values needing verification. Just because the UI only offers valid selections does not guarantee actual HTTP requests are valid.
 
-Ranh giới còn có thể nằm giữa API và tiến trình nền, giữa hai tenant dùng chung cơ sở dữ liệu, giữa tài khoản ứng dụng và tài khoản vận hành, hoặc giữa nền tảng và nhà cung cấp bên ngoài.
+Boundaries can also lie between an API and a background worker, between two tenants sharing a database, between application accounts and operational accounts, or between the platform and external providers.
 
-Trust boundary không nhất thiết trùng với tường lửa, máy chủ hay mạng vật lý. Ngược lại, không phải mỗi mũi tên gọi hàm đều cần được coi là một ranh giới riêng. Mức mô tả cần đủ chi tiết để bộc lộ sự thay đổi quyền và giả định có ảnh hưởng đến tài sản đang phân tích.
+A trust boundary does not necessarily align with firewalls, hosts, or physical networks. Conversely, not every function call arrow needs to be treated as its own boundary. The level of detail should be sufficient to expose privilege and assumption shifts affecting the assets under analysis.
 
-### 4.2. Tin cậy luôn có phạm vi
+### 4.2. Trust Always Has a Scope
 
-Nên hỏi “tin thành phần này về điều gì?” thay vì chỉ ghi “thành phần này đáng tin”.
+Ask “what is this component trusted for?” rather than merely writing “this component is trusted.”
 
-- Một dịch vụ danh tính có thể được tin để phát hành bằng chứng danh tính theo một cấu hình đã thống nhất; điều đó không có nghĩa mọi thuộc tính tùy ý gửi từ trình duyệt đều đúng.
-- Một cơ sở dữ liệu có thể thực thi quyền truy cập kỹ thuật, nhưng giá trị văn bản lưu trong đó vẫn có thể xuất phát từ đầu vào của người dùng.
-- Một hàng đợi có thể hạn chế ai được gửi thông điệp, nhưng một thông điệp hợp lệ về định dạng vẫn có thể chứa mã đối tượng ngoài phạm vi được phép.
-- Một kết nối được mã hóa bảo vệ những thuộc tính của kênh truyền; nó không tự quyết định người gọi có quyền đọc một hồ sơ cụ thể hay không.
+- An identity service may be trusted to issue identity proof under an agreed configuration; that does not mean arbitrary attributes sent from a browser are accurate.
+- A database may enforce technical access rights, yet text values stored inside it may still originate from user input.
+- A queue may restrict who can send messages, yet a well-formed message can still contain object IDs outside authorized scope.
+- An encrypted connection protects properties of the transport channel; it does not decide whether the caller is allowed to read a specific profile.
 
-**Tin cậy về danh tính, tính hợp lệ của dữ liệu và quyền nghiệp vụ là các câu hỏi khác nhau.** Nếu gom chúng thành một nhãn “đã xác thực”, nhiều nghĩa vụ kiểm tra sẽ bị bỏ sót.
+**Trust regarding identity, data validity, and business permissions are separate questions.** Collapsing them into one “authenticated” label causes many verification obligations to be missed.
 
-### 4.3. Những thay đổi thường tạo ra ranh giới
+### 4.3. Changes That Commonly Create Boundaries
 
-| Thay đổi ngữ cảnh | Ranh giới cần xem xét | Kiểm tra gợi ý |
+| Context shift | Boundary to examine | Suggested checks |
 | --- | --- | --- |
-| Dữ liệu do người dùng kiểm soát đi vào máy chủ | Trình duyệt hoặc ứng dụng khách → API | Xác thực, quyền theo đối tượng, kiểm tra dữ liệu và giới hạn tài nguyên. |
-| Quyền chuyển từ người dùng sang dịch vụ | API → tiến trình nền | Danh tính công việc, phạm vi dữ liệu và quyền thực thi. |
-| Dữ liệu đi giữa các tenant | Tenant A → tài nguyên của tenant B | Phân tách dữ liệu và quyền theo tenant. |
-| Đầu vào đến từ một tổ chức khác | Dịch vụ bên ngoài → điểm nhận tích hợp | Xác minh nguồn theo giao thức, nội dung và quyền gây thay đổi trạng thái. |
-| Chức năng chuyển sang đặc quyền quản trị | Giao diện thông thường → chức năng quản trị | Quyền quản trị đúng phạm vi và dấu vết thao tác. |
-| Dữ liệu rời luồng nghiệp vụ chính | API → log, tệp xuất hoặc sao lưu | Giảm dữ liệu, quyền truy cập, lưu giữ và phục hồi. |
+| User-controlled data enters the server | Browser or client app → API | Authentication, object-level permissions, data validation, and resource limits. |
+| Execution shifts from user to service | API → background worker | Job identity, data scope, and execution permissions. |
+| Data crosses between tenants | Tenant A → tenant B’s resources | Data and permission isolation by tenant. |
+| Input arrives from another organization | External service → integration endpoint | Protocol-level source verification, payload validation, and state-change authorization. |
+| Function shifts to administrative privileges | Standard UI → admin functions | Scoped admin permissions and action audit trails. |
+| Data leaves primary business flow | API → logs, export files, or backups | Data minimization, access permissions, retention, and recovery. |
 
-Bảng này là cách tìm ranh giới, không phải một bộ kiểm soát đầy đủ. Mỗi hệ thống cần xác định yêu cầu dựa trên tài sản, luồng và rủi ro thực tế.
+This table is a way to locate boundaries, not a complete control set. Every system must define requirements based on actual assets, flows, and risks.
 
-## 5. Dựng bản đồ cho một luồng nghiệp vụ
+## 5. Mapping a Business Flow
 
-### 5.1. Chọn phạm vi đủ cụ thể
+### 5.1. Picking a Concrete Scope
 
-Xét ba hành động của nền tảng học tập:
+Consider three actions on the learning platform:
 
-- Học viên nộp và tải bài của mình.
-- Giảng viên đọc bài, nhập và sửa điểm trong lớp được phân công.
-- Người có quyền yêu cầu xuất bảng điểm; tiến trình nền tạo tệp để người yêu cầu tải về.
+- Students submit and download their own assignments.
+- Instructors read submissions, enter, and edit grades in assigned classes.
+- An authorized user requests a gradebook export; a background worker generates the file for the requester to download.
 
-Trong phạm vi này, cần theo dõi danh tính, trường, lớp, bài nộp, điểm và tệp xuất. Các chức năng thanh toán hoặc diễn đàn không được giả định là đã được bao phủ chỉ vì cùng nằm trong nền tảng.
+Within this scope, track identities, schools, classes, submissions, grades, and export files. Payment or forum features must not be assumed covered just because they reside in the same platform.
 
-Một sơ đồ luồng dữ liệu đơn giản:
+A simple data flow diagram:
 
 ```mermaid
 flowchart LR
-    subgraph CLIENT[Thiết bị do bên gọi kiểm soát]
-        U[Trình duyệt học viên hoặc giảng viên]
+    subgraph CLIENT[Caller-controlled device]
+        U[Student or instructor browser]
     end
-    subgraph APP[Miền xử lý của ứng dụng]
-        API[API nghiệp vụ]
-        DB[(Hồ sơ, lớp, điểm và quan hệ quyền)]
-        JOB[Tiến trình tạo báo cáo]
-        Q[(Hàng đợi công việc)]
+    subgraph APP[Application processing domain]
+        API[Business API]
+        DB[(Profiles, classes, grades, and permission links)]
+        JOB[Report generation worker]
+        Q[(Job queue)]
     end
-    subgraph FILES[Miền lưu trữ tệp]
-        STORE[(Bài nộp và tệp báo cáo)]
+    subgraph FILES[File storage domain]
+        STORE[(Submissions and report files)]
     end
-    subgraph OPS[Miền vận hành]
-        AUDIT[(Kho audit)]
-        BACKUP[(Bản sao lưu)]
+    subgraph OPS[Operations domain]
+        AUDIT[(Audit store)]
+        BACKUP[(Backups)]
     end
-    U -->|F1: yêu cầu có ngữ cảnh xác thực| API
-    API -->|F2: đọc hoặc ghi trong phạm vi quyền| DB
-    API -->|F3: yêu cầu xuất có phạm vi| Q
-    Q -->|F4: nhận công việc| JOB
-    JOB -->|F5: đọc dữ liệu cho báo cáo| DB
-    JOB -->|F6: ghi tệp kết quả| STORE
-    API -->|F7: kiểm soát tải hoặc cấp đường dẫn tải| STORE
-    API -->|F8: sự kiện kiểm toán| AUDIT
-    DB -->|F9: dữ liệu sao lưu| BACKUP
+    U -->|F1: request with auth context| API
+    API -->|F2: read or write within permission scope| DB
+    API -->|F3: scoped export request| Q
+    Q -->|F4: pick up job| JOB
+    JOB -->|F5: read data for report| DB
+    JOB -->|F6: write result file| STORE
+    API -->|F7: control download or issue download link| STORE
+    API -->|F8: audit events| AUDIT
+    DB -->|F9: backup data| BACKUP
 ```
 
-Các nhóm trong sơ đồ giúp nhìn thấy những miền quản lý khác nhau. Chúng chưa tự xác định mọi ranh giới: bên trong miền ứng dụng vẫn có thể tồn tại ranh giới quyền giữa API, tiến trình nền và dữ liệu của từng tenant. Sơ đồ cũng chưa mô tả mọi phản hồi, giao thức và luồng lỗi; khi thiết kế chi tiết phải bổ sung các thông tin cần thiết.
+The groups in the diagram highlight different management domains. They do not automatically identify all boundaries: inside the application domain, permission boundaries can still exist between the API, background workers, and each tenant’s data. The diagram also does not depict every response, protocol, or error flow; during detailed design, necessary details must be added.
 
-### 5.2. Ghi rõ dữ liệu đi qua mỗi ranh giới
+### 5.2. Documenting Data Crossing Each Boundary
 
-| Luồng | Dữ liệu hoặc ngữ cảnh đi qua | Điều bên nhận phải xác định |
+| Flow | Data or context crossing | What the receiver must verify |
 | --- | --- | --- |
-| F1: Trình duyệt → API | Bằng chứng xác thực, mã trường, mã lớp, mã bài nộp, nội dung nhập | Chủ thể là ai; thông tin xác thực còn hiệu lực không; chủ thể có quyền với hành động và đối tượng này không. |
-| F2: API → cơ sở dữ liệu | Truy vấn, dữ liệu cập nhật, phạm vi tenant | Truy vấn và cập nhật có giới hạn đúng tập dữ liệu được phép không; dữ liệu có đáp ứng quy tắc nghiệp vụ không. |
-| F3–F5: API → hàng đợi → tiến trình nền → dữ liệu | Mã công việc, người yêu cầu, tenant, bộ lọc dữ liệu | Công việc có nguồn hợp lệ không; có bị sửa hoặc gửi lại trái phép không; quyền nào được dùng khi thực thi. |
-| F6–F7: Tạo và tải tệp | Tệp xuất, định danh tệp, quyền hoặc khả năng tải | Tệp gắn với ai và tenant nào; ai được tải; quyền tải có hạn sử dụng hoặc bị thu hồi như thế nào. |
-| F8: API → kho audit | Người thực hiện, hành động, đối tượng, thời điểm, kết quả | Dữ liệu có đủ để truy vết nhưng không chứa bí mật không cần thiết không; ai được đọc hoặc sửa bản ghi. |
-| F9: Cơ sở dữ liệu → sao lưu | Bản sao dữ liệu cùng phụ thuộc phục hồi | Ai đọc được bản sao; bản sao giữ bao lâu; có khôi phục được khi mất môi trường chính không. |
+| F1: Browser → API | Auth credentials, school ID, class ID, submission ID, user inputs | Who the principal is; whether credentials remain valid; whether the principal has permission for this action and object. |
+| F2: API → database | Queries, update payloads, tenant scope | Whether queries and updates restrict to the exact permitted dataset; whether data satisfies business rules. |
+| F3–F5: API → queue → background worker → data | Job ID, requester, tenant, data filters | Whether the job came from a valid source; whether it was tampered with or replayed improperly; which permissions apply at execution. |
+| F6–F7: File generation and download | Export file, file identifier, download permission or capability | Who and which tenant the file belongs to; who may download; how download permission expires or is revoked. |
+| F8: API → audit store | Actor, action, object, timestamp, outcome | Whether data suffices for tracing while omitting unnecessary secrets; who may read or modify records. |
+| F9: Database → backup | Data copies along with recovery dependencies | Who can read copies; how long copies are retained; whether restoration works if primary environment is lost. |
 
-Không nên dùng chung một dòng “kết nối nội bộ an toàn” cho tất cả các luồng này. Mỗi luồng mang một tài sản và trao cho bên nhận một khả năng khác nhau, nên cần nghĩa vụ kiểm tra riêng.
+Do not reuse one generic “secure internal connection” line for all these flows. Each flow carries different assets and grants different capabilities to the receiver, requiring distinct verification obligations.
 
-## 6. Từ bản đồ đến yêu cầu bảo mật có thể kiểm chứng
+## 6. From Map to Verifiable Security Requirements
 
-Mỗi ranh giới có thể được phân tích theo chuỗi:
+Each boundary can be analyzed along the chain:
 
 ```text
-Chủ thể → hành động → tài sản → ranh giới
-        → giả định có thể sai → hậu quả
-        → yêu cầu cần có → bằng chứng xác minh
+Principal → action → asset → boundary
+          → assumption that can fail → consequence
+          → required obligation → verification evidence
 ```
 
-Ví dụ, học viên gửi mã bài nộp qua API. Giả định sai là “mã có trong màn hình của người dùng nên chắc thuộc người đó”. Hậu quả là tải được bài của bạn học. Yêu cầu phải ràng buộc quyền tải theo đúng người gọi và bài nộp, thay vì chỉ yêu cầu một phiên đăng nhập hợp lệ.
+For example, a student sends a submission ID through the API. The false assumption is “the ID appeared on the user’s screen so it must belong to that user.” The consequence is downloading a classmate’s work. The requirement must bind download permission to the exact caller and submission, rather than merely requiring a valid login session.
 
-Các yêu cầu minh họa dưới đây chỉ áp dụng cho phạm vi ví dụ đã nêu.
+The illustrative requirements below apply only to the stated example scope.
 
-| Mã | Nguồn rủi ro | Yêu cầu minh họa | Bằng chứng xác minh |
+| ID | Risk source | Illustrative requirement | Verification evidence |
 | --- | --- | --- | --- |
-| SR-ID-01 | Giả mạo danh tính bằng tham số đầu vào | API phải lấy chủ thể đang thực hiện hành động từ ngữ cảnh xác thực đã được máy chủ xác minh; không được dùng tham số do bên gọi tự khai làm bằng chứng danh tính. | Đăng nhập bằng A nhưng gửi tham số nhận mình là B; quyền và dấu vết vẫn được xác định theo A hoặc yêu cầu bị từ chối theo đặc tả. |
-| SR-TENANT-01 | Truy cập chéo trường qua mã đối tượng | Với mỗi yêu cầu đọc hoặc sửa điểm, hệ thống phải xác minh quyền của chủ thể trong tenant của tài nguyên đích; khi không có quyền phải từ chối và không tiết lộ nội dung điểm. | Tạo hai trường có dữ liệu riêng; thay mã trường và mã đối tượng trên từng đường truy cập trong phạm vi. |
-| SR-SUBMIT-01 | Học viên tải bài của người khác | API tải bài nộp dành cho học viên phải chỉ cung cấp nội dung hoặc đường dẫn tải dùng được khi chủ thể có quyền tải đúng bài nộp đó. | Kiểm tra tải bài của mình và bài của học viên khác, bao gồm luồng cấp đường dẫn tải. |
-| SR-GRADE-01 | Giảng viên sửa điểm ngoài lớp được phân công | Mỗi yêu cầu sửa điểm phải kiểm tra phân công và quyền sửa còn hiệu lực của giảng viên đối với lớp chứa điểm đó. | Dùng giảng viên có quyền trong lớp A nhưng không có quyền trong lớp B; gửi yêu cầu sửa ở cả hai lớp. |
-| SR-EXPORT-01 | Tiến trình nền đọc vượt phạm vi được giao | Trước khi đọc dữ liệu tạo báo cáo, tiến trình nền phải kiểm tra quyền xuất hiện tại của người yêu cầu và giới hạn dữ liệu theo tenant, bộ lọc đã được cho phép của công việc. | Thu hồi quyền trước lúc thực thi; thử công việc tham chiếu tenant khác; xác nhận không tạo báo cáo chứa dữ liệu ngoài quyền. |
-| SR-AUDIT-01 | Không truy vết được hành động sửa điểm | Mỗi lần sửa điểm thành công phải tạo bản ghi audit gắn với chủ thể thực hiện, tenant, đối tượng, hành động, thời điểm và mã liên kết giao dịch. | Thực hiện sửa điểm rồi đối chiếu sự kiện audit với giao dịch tương ứng. |
-| SR-LOG-01 | Bí mật đi từ yêu cầu HTTP sang log | Các luồng trong phạm vi phải loại bỏ mật khẩu và token truy cập nguyên giá trị trước khi ghi log ứng dụng. | Gửi dữ liệu thử có dấu nhận diện qua nhánh thành công và nhánh lỗi; kiểm tra đầu ra log liên quan. |
-| SR-RECOVERY-01 | Mất dữ liệu và bản sao không dùng được | Hệ thống phải khôi phục dữ liệu điểm từ bản sao trong RPO và RTO đã được nghiệp vụ chấp thuận cho kịch bản sự cố đã xác định. | Diễn tập phục hồi, đối soát dữ liệu và đo các mốc thời gian theo đặc tả. |
+| SR-ID-01 | Identity spoofing via input parameter | The API must derive the acting principal from the server-verified authentication context; caller-asserted parameters must not serve as identity proof. | Log in as A while sending a parameter claiming to be B; permissions and trails still resolve to A or the request is denied per spec. |
+| SR-TENANT-01 | Cross-school access via object ID | For every grade read or edit request, the system must verify the principal’s permission within the target resource’s tenant; when unauthorized, deny and disclose no grade contents. | Create two schools with separate data; swap school and object IDs across each access path in scope. |
+| SR-SUBMIT-01 | Student downloads another person’s submission | The student-facing submission download API must supply contents or a usable download link only when the principal has download permission for that exact submission. | Test downloading own submission and another student’s submission, including download link issuance flows. |
+| SR-GRADE-01 | Instructor edits grades outside assigned classes | Every grade edit request must verify the instructor’s active assignment and edit permission for the class containing that grade. | Use an instructor authorized in class A but not class B; submit edit requests in both classes. |
+| SR-EXPORT-01 | Background worker reads beyond assigned scope | Before reading data to generate a report, the background worker must check the requester’s current export permission and restrict data to the job’s authorized tenant and filters. | Revoke permission before execution; test a job referencing another tenant; confirm no report with out-of-scope data is created. |
+| SR-AUDIT-01 | Unable to trace grade modification actions | Every successful grade edit must create an audit record bound to acting principal, tenant, object, action, timestamp, and transaction correlation ID. | Edit a grade then reconcile the audit event with the corresponding transaction. |
+| SR-LOG-01 | Secrets flow from HTTP requests into logs | Flows in scope must strip raw passwords and access tokens before writing application logs. | Send tagged dummy data through success and error branches; inspect relevant log outputs. |
+| SR-RECOVERY-01 | Data loss and unusable copies | The system must restore grade data from copies within business-approved RPO and RTO for defined incident scenarios. | Recovery drill, data reconciliation, and measuring milestones per specification. |
 
-Ở đây, **RPO** là mục tiêu giới hạn mức mất dữ liệu xét theo thời gian; **RTO** là mục tiêu thời gian khôi phục dịch vụ theo mốc đo đã thống nhất. Những yêu cầu phục hồi cần giá trị cụ thể trước khi nghiệm thu, nhưng không nên tự chọn giá trị khi chưa có căn cứ nghiệp vụ và vận hành.
+Here, **RPO** is the target limiting data loss measured in time; **RTO** is the target service recovery time against agreed measurement points. Recovery requirements need concrete numbers before sign-off, yet numbers should not be picked arbitrarily without business and operational justification.
 
-Yêu cầu `SR-EXPORT-01` chọn kiểm tra lại quyền hiện tại khi công việc thực thi. Đây là quyết định của ví dụ. Một hệ thống khác có thể cần cơ chế ủy quyền có phạm vi và thời hạn riêng cho công việc đã được phê duyệt. Khi đó, yêu cầu phải đặc tả rõ hiệu lực ủy quyền và cách thu hồi, thay vì để tiến trình nền tự suy đoán.
+Requirement `SR-EXPORT-01` chooses to re-check current permissions when the job executes. That is a choice of the example. Another system might need a separately scoped and time-bound delegation mechanism for approved jobs. In that case, the requirement must specify delegation validity and revocation explicitly instead of letting the background worker guess.
 
-Các phát biểu trong bảng vẫn có thể cần tách nhỏ hoặc bổ sung tiêu chí chi tiết khi đưa vào thiết kế. Giá trị chính của chúng là chỉ ra nguồn rủi ro, nghĩa vụ quan sát được và cách tìm bằng chứng, thay cho một danh sách công nghệ rời rạc.
+Statements in the table may still need splitting or detailed criteria added when brought into design. Their primary value is pointing out risk sources, observable obligations, and how to find evidence, instead of an isolated list of technologies.
 
-## 7. Những tình huống cần đọc kỹ ranh giới tin cậy
+## 7. Scenarios Requiring Careful Trust Boundary Reading
 
-### 7.1. Cùng ứng dụng, cùng cơ sở dữ liệu vẫn có ranh giới giữa tenant
+### 7.1. Same Application, Same Database Still Have Tenant Boundaries
 
-Hai trường có thể dùng chung máy chủ và bảng dữ liệu. Ranh giới cần bảo vệ lúc này là **quyền đối với dữ liệu của từng trường**, không nhất thiết là một kết nối mạng riêng.
+Two schools can share servers and database tables. The boundary to protect here is **permissions over each school’s data**, not necessarily a separate network connection.
 
-Ví dụ, API nhận `schoolId` từ bên gọi để chọn trường làm việc. Giá trị đó là một lựa chọn được đề nghị, chưa phải bằng chứng rằng người gọi là thành viên của trường. Hệ thống cần kiểm tra quan hệ thành viên hoặc quyền tương ứng, đồng thời bảo đảm tài nguyên đích thực sự thuộc phạm vi được phép.
+For example, an API accepts `schoolId` from the caller to choose the working school. That value is a proposed selection, not proof that the caller belongs to the school. The system must verify membership or corresponding permissions while ensuring the target resource truly falls within the allowed scope.
 
-Cũng phải xét các luồng không hiển thị trên giao diện: xuất tệp, tìm kiếm, bộ nhớ đệm và tác vụ nền. Nếu API chính kiểm tra tenant nhưng báo cáo truy vấn toàn bộ dữ liệu, ranh giới vẫn bị phá vỡ. Một bộ nhớ đệm dùng khóa không phản ánh ngữ cảnh phân quyền có thể trả nhầm dữ liệu ngay cả khi truy vấn cơ sở dữ liệu có giới hạn đúng.
+Flows not shown in the UI must also be examined: file exports, search, caches, and background jobs. If the main API checks tenant yet reports query all data, the boundary is still broken. A cache using keys that omit authorization context can return wrong data even when database queries are properly scoped.
 
-Từ đó, yêu cầu phải bao phủ các đường truy cập đã xác định. Chỉ ghi “hệ thống hỗ trợ nhiều tenant” chưa tạo ra một cam kết về phân tách dữ liệu.
+Hence, requirements must cover all identified access paths. Writing “the system supports multi-tenancy” alone creates no commitment on data isolation.
 
-### 7.2. Đi qua cơ sở dữ liệu không làm đầu vào trở nên đáng tin
+### 7.2. Passing Through a Database Does Not Make Input Trusted
 
-Giả sử học viên nhập tên tệp bài nộp hoặc ghi chú. API lưu các giá trị đó, rồi giảng viên xem lại trên trang chấm bài. Dữ liệu đã nằm trong cơ sở dữ liệu vẫn có nguồn gốc do người dùng kiểm soát.
+Suppose a student enters a submission filename or note. The API stores those values, and the instructor views them later on the grading page. Data already sitting in the database still originates from a user-controlled source.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- **Quyền ghi vào kho:** ai được lưu hoặc sửa giá trị đó.
-- **Tính hợp lệ nghiệp vụ:** giá trị có đáp ứng định dạng, độ dài và quy tắc của chức năng không.
-- **Cách sử dụng đầu ra:** khi đưa giá trị vào HTML, tên tệp hay một ngữ cảnh khác, hệ thống phải xử lý phù hợp với ngữ cảnh đó.
+- **Store write permission:** who may save or modify that value.
+- **Business validity:** whether the value satisfies format, length, and feature rules.
+- **Output handling:** when placing the value into HTML, filenames, or another context, the system must handle it appropriately for that context.
 
-Kiểm tra đầu vào không tự thay thế việc xử lý đầu ra. Một yêu cầu về hiển thị ghi chú có thể quy định nội dung do học viên nhập phải được hiển thị như dữ liệu theo chức năng đã cho phép, không được tự động thực thi như mã trong trình duyệt của người xem. Bằng chứng cần quan sát ở nơi sử dụng dữ liệu, không chỉ ở API ghi dữ liệu ban đầu.
+Input validation does not automatically replace output handling. A note-display requirement can specify that student-entered content must be displayed as data per the allowed feature, not executed automatically as code in the viewer’s browser. Evidence must be observed where data is consumed, not only at the initial write API.
 
-### 7.3. Tác vụ nền không được tự thừa hưởng mọi quyền của máy chủ
+### 7.3. Background Workers Must Not Inherit All Server Permissions
 
-Một người có quyền yêu cầu báo cáo lúc 9 giờ, nhưng bị thu hồi quyền trước khi công việc chạy lúc 10 giờ. Nếu yêu cầu không nói rõ thời điểm đánh giá quyền, nhóm phát triển và kiểm thử có thể có hai cách hiểu trái ngược nhau.
+A user has permission to request a report at 9:00 AM, yet loses permission before the job runs at 10:00 AM. If requirements do not clarify when permissions are evaluated, developers and testers may hold two contradictory interpretations.
 
-Trong lựa chọn của `SR-EXPORT-01`, quyền được kiểm tra lại khi thực thi. Do đó, công việc cần có ngữ cảnh đủ để xác định người yêu cầu, tenant, loại báo cáo và phạm vi dữ liệu. Tiến trình nền không được diễn giải “thông điệp lấy từ hàng đợi nội bộ” thành “được phép đọc mọi dữ liệu”.
+Under `SR-EXPORT-01`’s choice, permissions are re-checked at execution. Consequently, the job needs context sufficient to identify requester, tenant, report type, and data scope. The worker must not interpret “message pulled from internal queue” as “permitted to read all data.”
 
-Danh tính kỹ thuật của tiến trình và danh tính người yêu cầu phục vụ hai câu hỏi khác nhau. Tiến trình cần quyền kết nối vào tài nguyên để thực hiện công việc; người yêu cầu cần quyền nghiệp vụ đối với dữ liệu được xuất. Nếu có ủy quyền, phải chỉ rõ quan hệ ủy quyền đó trong yêu cầu và dấu vết.
+The worker’s technical identity and the requester’s identity answer two different questions. The worker needs resource connection permissions to do work; the requester needs business permission over the exported data. If delegation exists, that delegation relationship must be stated explicitly in requirements and audit trails.
 
-### 7.4. Đường dẫn tải có thể là một khả năng truy cập
+### 7.4. A Download Link Can Be an Access Capability
 
-Một tệp xuất có thể được tải qua API có kiểm tra quyền hoặc qua đường dẫn mang quyền truy cập tạm thời. Nếu chỉ cần sở hữu đường dẫn là tải được tệp trong thời gian hiệu lực, bản thân đường dẫn trở thành thông tin cần bảo vệ.
+An export file can be downloaded via a permission-checking API or via a link bearing temporary access rights. If merely holding the link suffices to download the file while valid, the link itself becomes information needing protection.
 
-Khi đó, cần hỏi: ai được cấp đường dẫn, nó trỏ đến đúng tệp nào, có hạn sử dụng bao lâu, việc chia sẻ ngoài ý muốn có hậu quả gì và điều gì xảy ra khi quyền của người yêu cầu thay đổi? Hành vi thu hồi và hết hiệu lực phải được đặc tả theo khả năng của thiết kế được chọn.
+Then ask: who receives the link, which exact file does it point to, how long is it valid, what are the consequences of unintended sharing, and what happens when the requester’s permissions change? Revocation and expiration behavior must be specified according to the capabilities of the chosen design.
 
-“Đã kiểm tra quyền lúc tạo báo cáo” không đủ để kết luận việc tải tệp sau đó cũng được kiểm soát. Tài sản đã đi sang một dạng và một đường truy cập khác, nên yêu cầu cần theo dõi tiếp đến đầu ra đó.
+“Checked permissions when creating the report” is insufficient to conclude subsequent file downloads are also controlled. The asset has moved to a different form and access path, so requirements must follow through to that output.
 
-## 8. Ràng buộc kiến trúc phải nối được với yêu cầu
+## 8. Architectural Constraints Must Connect to Requirements
 
-Nhận diện trust boundary giúp chọn nơi cần thực thi kiểm soát, nhưng sơ đồ không tự tạo ra kiểm soát. Với mỗi ranh giới quan trọng, nên nối được bốn thông tin:
+Identifying trust boundaries helps select where controls must be enforced, yet diagrams do not create controls on their own. For each key boundary, connect four pieces of information:
 
-| Thông tin | Ví dụ cho thao tác sửa điểm |
+| Information | Example for grade modification |
 | --- | --- |
-| Giả định phải bảo vệ | Danh tính người sửa và quyền đối với lớp không do tham số tự khai quyết định. |
-| Yêu cầu | Chỉ giảng viên có phân công và quyền còn hiệu lực trong lớp mới được sửa điểm. |
-| Trách nhiệm thiết kế | Thành phần phía máy chủ xử lý sửa điểm phải kiểm tra quyền theo tài nguyên và cung cấp ngữ cảnh cho audit. |
-| Bằng chứng | Kết quả cho phép đúng lớp, từ chối ngoài lớp, xử lý sau thu hồi quyền và bản ghi audit tương ứng. |
+| Assumption to protect | Editor identity and class permission are not decided by self-asserted parameters. |
+| Requirement | Only instructors with an active assignment and valid permission in the class may modify grades. |
+| Design responsibility | Server-side component handling grade edits must check resource-level permissions and supply context for auditing. |
+| Evidence | Results showing allowed in assigned class, denied outside class, behavior post-revocation, and matching audit records. |
 
-Một kiểm soát có thể hỗ trợ nhiều yêu cầu, và một yêu cầu có thể cần nhiều thành phần phối hợp. Chẳng hạn, phân tách tenant có thể liên quan đến cách xác định ngữ cảnh, truy vấn dữ liệu, lưu tệp, bộ nhớ đệm và tiến trình nền. Không nên gán toàn bộ trách nhiệm cho một thành phần chỉ vì nó xuất hiện ở đầu luồng.
+One control can support multiple requirements, and one requirement can need multiple coordinated components. For instance, tenant isolation can involve context resolution, data queries, file storage, caches, and background jobs. Do not assign full responsibility to one component merely because it sits at the start of a flow.
 
-Khi một nguồn xác thực hoặc điểm kiểm tra quyền không sẵn sàng, hành vi của chức năng nhạy cảm cũng phải được làm rõ. Nếu không xác định được quyền đọc điểm, yêu cầu có thể quy định từ chối và không trả dữ liệu. Quy tắc này cần được nối với cách xử lý lỗi thực tế, thay vì chỉ tồn tại trong sơ đồ thiết kế.
+When an authentication source or permission check point is unavailable, behavior of sensitive functions must also be clarified. If grade read permission cannot be determined, requirements may specify denying and returning no data. This rule must connect to actual error handling rather than existing only on a design diagram.
 
-## 9. Một cách làm việc có thể lặp lại
+## 9. A Repeatable Way of Working
 
-Có thể dùng quy trình ngắn sau cho từng chức năng trước khi viết danh sách yêu cầu chi tiết.
+You can use the following short workflow for each feature before writing detailed requirement lists.
 
-1. **Đặt phạm vi chức năng và giả định.** Chọn hành động cụ thể, các bên tham gia và điều kiện nghiệp vụ. Ghi rõ điểm còn chưa được quyết định.
-2. **Liệt kê chủ thể và quyền dự kiến.** Bao gồm người dùng, dịch vụ, tiến trình nền, người vận hành và bên ngoài. Phân biệt người yêu cầu với thành phần thực thi thay họ.
-3. **Liệt kê tài sản và tác động.** Theo dõi cả dữ liệu chính, tệp xuất, log, khóa và bản sao. Xác định bên quyết định nhu cầu bảo vệ.
-4. **Vẽ luồng và đánh dấu ranh giới.** Nêu dữ liệu nào đi qua, nguồn nào kiểm soát nó và giả định nào thay đổi ở phía nhận.
-5. **Thử làm sai từng giả định.** Điều gì xảy ra nếu người gọi đổi mã, gửi dữ liệu sai, mất quyền, gửi lại công việc hoặc truy cập bản sao ngoài luồng chính?
-6. **Chọn cách xử lý rủi ro và viết yêu cầu.** Nêu hành vi phải có, phạm vi, điều kiện từ chối và giới hạn có căn cứ. Đừng xem mọi kịch bản là một yêu cầu kỹ thuật bắt buộc giống nhau.
-7. **Gắn thiết kế, người phụ trách và bằng chứng.** Mỗi yêu cầu cần được thực hiện ở đâu, xác minh bằng cách nào và cập nhật khi điều kiện nào thay đổi?
+1. **Set feature scope and assumptions.** Pick concrete actions, participants, and business conditions. Note undecided items explicitly.
+2. **List principals and expected permissions.** Include users, services, background workers, operators, and external parties. Separate requesters from components acting on their behalf.
+3. **List assets and impacts.** Track primary data, export files, logs, keys, and copies. Identify who decides protection needs.
+4. **Draw flows and mark boundaries.** Note what data crosses, which source controls it, and which assumptions shift on the receiving side.
+5. **Try breaking each assumption.** What happens if callers swap IDs, send malformed data, lose permissions, replay jobs, or access copies outside the main flow?
+6. **Choose risk treatments and write requirements.** State mandatory behavior, scope, denial conditions, and justified limits. Do not treat every scenario as the exact same mandatory technical requirement.
+7. **Attach design, owners, and evidence.** Where is each requirement enforced, how is it verified, and what changes trigger an update?
 
-Đây là công việc phối hợp. Người phụ trách nghiệp vụ làm rõ quyền hợp lệ và tác động; nhóm phát triển, kiến trúc mô tả luồng và phụ thuộc; kiểm thử xác định cách quan sát; vận hành làm rõ tài khoản đặc quyền, log, sao lưu và phục hồi.
+This is collaborative work. Business owners clarify valid permissions and impacts; development and architecture describe flows and dependencies; testing defines observations; operations clarifies privileged accounts, logs, backups, and recovery.
 
-Bản đồ phải được xem lại khi thêm vai trò, cho phép chia sẻ dữ liệu, tích hợp nhà cung cấp, chuyển xử lý sang tác vụ nền hoặc thay đổi nơi lưu trữ. Ví dụ, chuyển từ tải tệp qua API sang cấp đường dẫn tải trực tiếp tạo ra các giả định mới về hiệu lực và khả năng chia sẻ đường dẫn.
+Maps must be revisited when adding roles, enabling data sharing, integrating providers, moving work to background jobs, or changing storage locations. For example, switching from API-mediated downloads to direct download links introduces new assumptions regarding validity and link sharing.
 
-Không cần vẽ lại toàn bộ hệ thống cho mọi thay đổi nhỏ. Cần xác định thay đổi tác động đến chủ thể, tài sản, ranh giới, yêu cầu và bằng chứng nào trong phạm vi liên quan.
+There is no need to redraw the entire system for every minor change. Identify which principals, assets, boundaries, requirements, and evidence in the relevant scope are affected.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misunderstandings
 
-| Nhầm lẫn | Vì sao dễ bỏ sót rủi ro | Cách làm rõ |
+| Misunderstanding | Why risks are easily missed | How to clarify |
 | --- | --- | --- |
-| “Người dùng đã đăng nhập nên đáng tin.” | Danh tính hợp lệ không đồng nghĩa được phép thao tác trên mọi tài nguyên. | Kiểm tra hành động, đối tượng, tenant và điều kiện quyền tương ứng. |
-| “API nội bộ không có trust boundary.” | Quyền giữa dịch vụ, người dùng và dữ liệu có thể khác nhau dù dùng chung mạng. | Mô tả chủ thể gọi, quyền kỹ thuật, quyền nghiệp vụ và nguồn dữ liệu. |
-| “Có TLS là đã bảo vệ việc truy cập.” | Bảo vệ kênh truyền không quyết định quyền trên tài nguyên. | Đặc tả riêng danh tính, quyền, dữ liệu và bảo vệ đường truyền. |
-| “Dữ liệu nằm trong cơ sở dữ liệu nên có thể dùng trực tiếp.” | Dữ liệu có thể bắt nguồn từ bên không được tin để cung cấp mã hoặc lệnh. | Theo dõi nguồn gốc và xử lý đúng ngữ cảnh tại nơi sử dụng. |
-| “Admin được quyền làm mọi việc.” | Quyền quản trị có thể vượt nhu cầu và làm mờ trách nhiệm. | Nêu phạm vi quản trị, quyền đọc dữ liệu và điều kiện cấp quyền riêng. |
-| “Chỉ cần kiểm kê bảng dữ liệu.” | Bỏ qua chức năng đặc quyền, khóa, khả năng dịch vụ và bản sao. | Kiểm kê tài sản theo tác động và vòng đời, không chỉ theo cấu trúc lưu trữ. |
-| “Vẽ ranh giới xong là đủ.” | Sơ đồ chỉ mô tả giả định, chưa bảo đảm hành vi thực tế. | Nối ranh giới với yêu cầu, nơi thực hiện và bằng chứng xác minh. |
+| “Logged-in users are trusted.” | Valid identity does not imply permission to act on every resource. | Check action, object, tenant, and corresponding permission conditions. |
+| “Internal APIs have no trust boundaries.” | Permissions across services, users, and data can differ even on a shared network. | Describe calling principal, technical rights, business permissions, and data provenance. |
+| “TLS protects access.” | Transport protection does not decide resource-level permissions. | Specify identity, permissions, data, and transport protection separately. |
+| “Data is in the database, so it can be used directly.” | Data may originate from parties untrusted to supply code or commands. | Track provenance and handle appropriately for context at point of use. |
+| “Admins can do everything.” | Admin rights may exceed need and blur accountability. | State admin scope, data read permissions, and separate grant conditions. |
+| “Only database tables need inventory.” | Misses privileged functions, keys, service availability, and copies. | Inventory assets by impact and lifecycle, not merely storage schema. |
+| “Drawing boundaries is enough.” | Diagrams describe assumptions, not guaranteed runtime behavior. | Connect boundaries to requirements, enforcement points, and verification evidence. |
 
-Một dấu hiệu của mô hình còn thiếu là không trả lời được câu hỏi: “Ai hoặc thành phần nào chịu trách nhiệm ngăn một người dùng hợp lệ truy cập sai tài nguyên qua đường này?”. Nếu câu trả lời chỉ là “hệ thống sẽ xử lý”, cần làm rõ thêm phạm vi và trách nhiệm.
+One sign of an incomplete model is being unable to answer: “Who or which component is responsible for stopping a legitimate user from accessing the wrong resource via this path?” If the answer is only “the system will handle it,” further clarify scope and ownership.
 
-## 11. Các ý chính cần nhớ
+## 11. Key Takeaways
 
-Người dùng và chủ thể cho biết **ai hành động và quyền nào đang được sử dụng**. Tài sản cho biết **điều gì có giá trị và hậu quả khi bị xâm hại**. Trust boundary cho biết **ở đâu phải đánh giá lại giả định khi dữ liệu hoặc quyền đi sang một ngữ cảnh khác**.
+Users and principals tell **who is acting and which permissions are in use**. Assets tell **what has value and the consequences when compromised**. Trust boundaries tell **where assumptions must be re-evaluated as data or control moves into a different context**.
 
-Ba yếu tố này cần được đọc cùng nhau trên từng luồng. Một tài khoản đã xác thực vẫn có thể truy cập sai đối tượng; dữ liệu đã lưu vẫn có thể mang đầu vào không đáng tin; một công việc nội bộ vẫn cần phạm vi quyền rõ ràng.
+These three elements must be read together on every flow. An authenticated account can still access the wrong object; stored data can still carry untrusted input; an internal job still needs clear permission scope.
 
-Kết quả hữu ích không chỉ là một sơ đồ, mà là đường liên kết từ **chủ thể → tài sản → ranh giới → rủi ro → yêu cầu → kiến trúc → bằng chứng kiểm chứng**. Đường liên kết đó giúp yêu cầu xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi có lý do cụ thể và được duy trì khi hệ thống thay đổi.
+Useful output is not merely a diagram, but a chain linking **principals → assets → boundaries → risks → requirements → architecture → verification evidence**. That chain ensures authentication, authorization, data protection, logging, and recovery requirements have concrete rationale and stay maintained as the system changes.

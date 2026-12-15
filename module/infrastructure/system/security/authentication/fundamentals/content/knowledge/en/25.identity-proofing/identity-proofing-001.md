@@ -1,457 +1,457 @@
-# Identity proofing là gì?
+# What is Identity Proofing?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một người tạo tài khoản trực tuyến có thể khai tên, ngày sinh và địa chỉ của mình. Nhưng việc người đó nhập một bộ thông tin hợp lý không chứng minh rằng danh tính ngoài đời thực tương ứng tồn tại, thuộc về họ hoặc được mô tả chính xác. Hệ thống cần một quy trình đánh giá bằng chứng trước khi gắn danh tính vào hồ sơ số.
+A person creating an online account can claim a name, date of birth, and address. However, entering a plausible set of details does not prove that a corresponding real-world identity exists, belongs to them, or is accurately described. The system needs a process to evaluate evidence before binding an identity to a digital profile.
 
-**Identity proofing (xác minh danh tính ban đầu)** là quy trình thu thập và đánh giá bằng chứng để xác định một người đang yêu cầu đăng ký có thể được liên kết với một danh tính trong thế giới thực hoặc một danh tính được tổ chức công nhận theo chính sách. Quy trình thường gồm thu thập thuộc tính, xác thực bằng chứng, kiểm tra tính nhất quán, đối chiếu với nguồn tin cậy, giải quyết bản ghi danh tính và ràng buộc kết quả với tài khoản.
+**Identity proofing** is the process of collecting and evaluating evidence to determine whether a person requesting registration can be linked to a real-world identity or an identity recognized by an organization under policy. The process typically includes collecting attributes, validating evidence, checking consistency, matching against trusted sources, resolving the identity record, and binding the result to an account.
 
-Identity proofing thường diễn ra khi mở tài khoản, cấp credential có mức bảo đảm cao, đăng ký dịch vụ chịu quy định hoặc khôi phục một danh tính đã mất quyền kiểm soát. Nó không phải là một lần đăng nhập. Sau khi proofing, người dùng vẫn cần authenticator để chứng minh quyền kiểm soát tài khoản ở các lần truy cập tiếp theo.
+Identity proofing typically occurs when opening an account, issuing a high-assurance credential, registering for a regulated service, or recovering an identity over which control has been lost. It is not a login event. After proofing, the user still needs an authenticator to prove control of the account on subsequent accesses.
 
-Bài học thuộc chương **Identity proofing** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Identity proofing tạo cơ sở để hệ thống biết hồ sơ tài khoản ban đầu đại diện cho ai; authentication kiểm tra người đang truy cập có kiểm soát credential đã gắn với hồ sơ đó hay không.
+This lesson belongs to the **Identity proofing** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Identity proofing establishes the basis for the system to know whom an account profile initially represents; authentication checks whether the accessing party controls the credential bound to that profile.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt identity proofing, identity verification, identity resolution, authentication và authorization.
-- Xác định các thuộc tính danh tính cần thu thập và chọn bằng chứng phù hợp mục đích.
-- Đánh giá tính hợp lệ, xác thực, toàn vẹn, nguồn phát hành và mức tin cậy của evidence.
-- Kết hợp kiểm tra tài liệu, đối chiếu nguồn dữ liệu, xác minh quyền sở hữu và kiểm tra hiện diện theo rủi ro.
-- Mô hình hóa quy trình proofing trực tiếp và từ xa, gồm xử lý trường hợp không khớp hoặc không đủ bằng chứng.
-- Phân biệt mức bảo đảm proofing (IAL) với mức bảo đảm authentication (AAL) và federation (FAL).
-- Bảo vệ dữ liệu cá nhân, sinh trắc học và hồ sơ bằng chứng trong toàn bộ vòng đời.
-- Thiết kế enrollment, binding, audit và kiểm thử chống giả mạo, deepfake, synthetic identity và account takeover.
+- Distinguish identity proofing, identity verification, identity resolution, authentication, and authorization.
+- Identify the identity attributes to collect and select evidence appropriate to the purpose.
+- Evaluate the validity, authenticity, integrity, issuing source, and trust level of evidence.
+- Combine document checks, data-source matching, possession verification, and presence checks based on risk.
+- Model in-person and remote proofing workflows, including handling mismatches or insufficient evidence.
+- Distinguish proofing assurance levels (IAL) from authentication assurance levels (AAL) and federation assurance levels (FAL).
+- Protect personal data, biometrics, and evidence records throughout the entire lifecycle.
+- Design enrollment, binding, auditing, and testing against forgery, deepfakes, synthetic identity, and account takeover.
 
-## 1. Identity proofing giải quyết vấn đề gì?
+## 1. What Problem Does Identity Proofing Solve?
 
-Một hệ thống tài khoản cần biết hồ sơ nào đại diện cho một người, tổ chức hoặc thực thể cụ thể. Nếu chỉ dựa trên dữ liệu do người đăng ký tự khai, attacker có thể tạo tài khoản bằng thông tin bịa đặt, dùng dữ liệu của người khác hoặc tạo một danh tính tổng hợp từ nhiều thuộc tính có thật nhưng không cùng thuộc về một người.
+An account system needs to know which profile represents a specific person, organization, or entity. If it relies solely on self-asserted data from the registrant, an attacker can create an account with fabricated information, use someone else's data, or assemble a synthetic identity from multiple real attributes that do not belong to the same person.
 
-Identity proofing tạo một quy trình có kiểm soát để đánh giá những khẳng định đó. Ví dụ, một dịch vụ tài chính có thể cần xác minh tên pháp lý, ngày sinh và địa chỉ theo quy định. Một cổng học tập nội bộ có thể chỉ cần xác minh người đăng ký thuộc danh sách nhân sự hoặc sinh viên đã được tổ chức quản lý. Một dịch vụ công có thể cần mức bảo đảm cao hơn trước khi cấp quyền truy cập hồ sơ nhạy cảm.
+Identity proofing establishes a controlled process to evaluate those assertions. For example, a financial service may need to verify legal name, date of birth, and address according to regulations. An internal learning portal may only need to verify that the registrant belongs to a staff or student roster managed by the organization. A public service may need a higher level of assurance before granting access to sensitive records.
 
-Mức proofing phải tương xứng với:
+The proofing level must be proportional to:
 
-- Hậu quả nếu tài khoản được cấp cho sai người.
-- Độ nhạy của dữ liệu và giao dịch mà tài khoản có thể truy cập.
-- Nghĩa vụ pháp lý, quy định ngành và chính sách tổ chức.
-- Khả năng gian lận và mô hình đe dọa của kênh đăng ký.
-- Chi phí, khả năng tiếp cận và tác động tới người dùng hợp lệ.
+- The consequences if an account is issued to the wrong person.
+- The sensitivity of data and transactions the account can access.
+- Legal obligations, industry regulations, and organizational policies.
+- The likelihood of fraud and the threat model of the registration channel.
+- Cost, accessibility, and impact on legitimate users.
 
-Không phải dịch vụ nào cũng cần ảnh giấy tờ tùy thân hoặc sinh trắc học. Thu thập dữ liệu quá mức làm tăng rủi ro riêng tư, lưu trữ và rò rỉ. Chọn mức proofing tối thiểu nhưng đủ để đáp ứng mục đích và rủi ro.
+Not every service requires ID document photos or biometrics. Over-collecting data increases privacy, storage, and breach risks. Choose the minimum proofing level that is still sufficient to meet the purpose and risk.
 
-### Ví dụ thực tế
+### Practical Example
 
-Một trường đại học mở cổng cho sinh viên truy cập bảng điểm. Trường có danh sách sinh viên chính thức và mã số sinh viên. Người dùng nhập mã số, tên và ngày sinh. Nếu hệ thống chỉ kiểm tra các trường có định dạng đúng, attacker biết thông tin của người khác có thể tạo tài khoản thay họ.
+A university opens a portal for students to access transcripts. The university has an official student roster and student IDs. A user enters their student ID, name, and date of birth. If the system only checks that the fields are formatted correctly, an attacker who knows someone else's details can create an account on their behalf.
 
-Một quy trình proofing phù hợp có thể:
+An appropriate proofing workflow can:
 
-1. Kiểm tra mã số và thuộc tính có khớp bản ghi sinh viên đang hoạt động trong hệ thống nguồn chính thức.
-2. Gửi thử thách tới kênh liên hệ đã được trường xác minh trước đó, hoặc yêu cầu phương thức xác minh bổ sung phù hợp.
-3. Đối chiếu người yêu cầu với quy trình enrollment và xử lý trường hợp dữ liệu mâu thuẫn.
-4. Sau khi đạt yêu cầu, tạo liên kết giữa bản ghi sinh viên và tài khoản số.
-5. Yêu cầu người dùng đăng ký authenticator và hoàn tất đăng nhập.
+1. Check that the ID and attributes match an active student record in the authoritative source system.
+2. Send a challenge to a contact channel previously verified by the university, or require an appropriate additional verification method.
+3. Match the claimant through the enrollment workflow and handle conflicting data.
+4. Once requirements are met, create a link between the student record and the digital account.
+5. Require the user to enroll an authenticator and complete sign-in.
 
-Trong ví dụ này, email trường có thể giúp chứng minh quyền truy cập hộp thư của tổ chức, nhưng tự nó không nhất thiết chứng minh toàn bộ danh tính pháp lý. Bằng chứng phải được hiểu theo điều nó thực sự chứng minh.
+In this example, a university email can help prove access to the organization's mailbox, but by itself it does not necessarily prove a full legal identity. Evidence must be understood in terms of what it actually proves.
 
-## 2. Phân biệt proofing, verification, resolution, authentication và authorization
+## 2. Distinguishing Proofing, Verification, Resolution, Authentication, and Authorization
 
-Các thuật ngữ này thường bị dùng lẫn, nhưng chúng trả lời những câu hỏi khác nhau.
+These terms are often used interchangeably, yet they answer different questions.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **Identity proofing** | Có đủ cơ sở để tạo hoặc xác nhận hồ sơ danh tính này không? | Đánh giá giấy tờ, nguồn dữ liệu và người yêu cầu |
-| **Evidence validation** | Bằng chứng có thật, hợp lệ, còn giá trị và không bị sửa đổi không? | Kiểm tra giấy tờ, chữ ký số, issuer và thời hạn |
-| **Identity verification** | Người đang tham gia quy trình có phải người được bằng chứng đại diện không? | So khớp người với ảnh hoặc xác minh quyền kiểm soát kênh |
-| **Identity resolution** | Bằng chứng và thuộc tính này tương ứng với bản ghi nào trong hệ thống? | Đối chiếu với một hồ sơ nhân sự duy nhất |
-| **Identity binding** | Kết quả proofing được liên kết với tài khoản hoặc credential nào? | Gắn subject ID đã xác minh với tài khoản mới |
-| **Authentication** | Người đang truy cập có kiểm soát authenticator đã đăng ký không? | Dùng passkey hoặc MFA để đăng nhập |
-| **Authorization** | Principal đã xác thực được phép làm gì trên tài nguyên nào? | Cho phép nhân viên xem hồ sơ thuộc bộ phận của họ |
+| **Identity proofing** | Is there sufficient basis to create or confirm this identity profile? | Evaluating documents, data sources, and the claimant |
+| **Evidence validation** | Is the evidence genuine, valid, current, and untampered? | Checking documents, digital signatures, issuer, and expiration |
+| **Identity verification** | Is the person participating in the process the person represented by the evidence? | Matching the person against a photo or verifying channel control |
+| **Identity resolution** | Which record in the system do these evidence and attributes correspond to? | Matching to a single HR profile |
+| **Identity binding** | Which account or credential is the proofing result linked to? | Attaching a verified subject ID to a new account |
+| **Authentication** | Does the accessing party control the registered authenticator? | Using a passkey or MFA to sign in |
+| **Authorization** | What is an authenticated principal allowed to do on which resource? | Allowing an employee to view records belonging to their department |
 
-### Proofing không phải authentication
+### Proofing Is Not Authentication
 
-Proofing thường là bước thiết lập danh tính ban đầu hoặc đánh giá lại danh tính khi có thay đổi quan trọng. Authentication diễn ra nhiều lần sau đó để kiểm tra quyền kiểm soát credential.
+Proofing is typically the initial step of establishing an identity or re-evaluating an identity when significant changes occur. Authentication happens repeatedly afterward to verify control of a credential.
 
-Ví dụ: người dùng đã proofing bằng giấy tờ và cuộc đối chiếu trực tiếp. Sau đó họ đăng nhập bằng passkey. Passkey chứng minh quyền kiểm soát credential đã đăng ký theo giao thức; nó không tự lặp lại việc xác minh giấy tờ hoặc chứng minh rằng mọi thuộc tính hồ sơ vẫn còn đúng.
+For example: a user completed proofing using documents and an in-person check. Later, they sign in with a passkey. The passkey proves protocol-level control of the registered credential; it does not repeat document verification or prove that all profile attributes are still accurate.
 
-Ngược lại, một người có thể đăng nhập thành công bằng mật khẩu của một tài khoản bị tạo giả. Authentication thành công chỉ cho biết credential khớp với tài khoản đó; nó không chứng minh tài khoản ban đầu đã được proofing đúng.
+Conversely, someone can successfully sign in with the password of a fraudulently created account. Successful authentication only indicates that the credential matches that account; it does not prove the account was originally proofed properly.
 
-### Verification không đồng nghĩa với matching
+### Verification Is Not Synonymous with Matching
 
-Một hệ thống có thể so sánh khuôn mặt trong ảnh selfie với ảnh trên giấy tờ và trả về điểm tương đồng. Điểm số đó là một tín hiệu matching. Nó không tự chứng minh giấy tờ là thật, nguồn ảnh đáng tin, người đang hiện diện không bị giả lập, hay bản ghi danh tính thuộc đúng người.
+A system can compare a face in a selfie with a photo on a document and return a similarity score. That score is a matching signal. It does not by itself prove the document is genuine, the image source is trustworthy, the person present is not spoofed, or the identity record belongs to the right person.
 
-Quy trình proofing phải đánh giá nhiều loại bằng chứng và ngữ cảnh; không đưa một điểm matching đơn lẻ thành kết luận tuyệt đối.
+A proofing workflow must evaluate multiple types of evidence and context; never turn a single matching score into an absolute conclusion.
 
-## 3. Mô hình thuộc tính và bằng chứng danh tính
+## 3. Attribute and Evidence Model
 
-Proofing bắt đầu từ việc xác định **khẳng định danh tính (identity claims)** cần kiểm tra. Không nên thu thập mọi thuộc tính có thể có rồi mới tìm mục đích sử dụng.
+Proofing begins by defining the **identity claims** that need to be checked. Do not collect every possible attribute first and look for a use case later.
 
-### Thuộc tính danh tính
+### Identity Attributes
 
-Tùy trường hợp, thuộc tính có thể gồm:
+Depending on the use case, attributes may include:
 
-- Tên pháp lý hoặc tên được tổ chức công nhận.
-- Ngày sinh hoặc nhóm tuổi cần thiết.
-- Địa chỉ cư trú hoặc địa chỉ liên hệ.
-- Mã số nhân viên, sinh viên, khách hàng hoặc mã định danh do tổ chức cấp.
-- Quốc gia/vùng phát hành giấy tờ.
-- Quan hệ với tổ chức, đơn vị hoặc tài khoản doanh nghiệp.
-- Thuộc tính đủ điều kiện sử dụng dịch vụ, nếu chính sách yêu cầu.
+- Legal name or name recognized by the organization.
+- Date of birth or required age bracket.
+- Residential address or contact address.
+- Employee ID, student ID, customer ID, or an organization-issued identifier.
+- Issuing country/region of a document.
+- Relationship with an organization, unit, or enterprise account.
+- Service eligibility attributes, if required by policy.
 
-Một thuộc tính có thể thay đổi theo thời gian. Tên, địa chỉ và tình trạng nhân sự có thể được cập nhật; hệ thống cần lưu nguồn, thời điểm xác minh và lịch sử thay đổi thay vì coi dữ liệu proofing là đúng vĩnh viễn.
+An attribute can change over time. Name, address, and employment status can be updated; the system needs to record the source, verification timestamp, and change history rather than treating proofing data as permanently true.
 
-### Các loại evidence
+### Types of Evidence
 
-| Loại evidence | Điều có thể hỗ trợ xác minh | Giới hạn cần xem xét |
+| Evidence Type | What It Can Help Verify | Limitations to Consider |
 | --- | --- | --- |
-| Giấy tờ do cơ quan có thẩm quyền phát hành | Thuộc tính trên giấy tờ và liên kết với người được cấp | Có thể hết hạn, giả mạo, bị đánh cắp hoặc không phù hợp mục đích |
-| Nguồn dữ liệu chính thức | Đối chiếu thuộc tính với bản ghi có thẩm quyền | Dữ liệu có thể cũ, sai hoặc không bao phủ mọi nhóm người |
-| Hồ sơ tổ chức | Quan hệ nhân viên/sinh viên/thành viên với tổ chức | Chỉ chứng minh trong phạm vi hệ thống nguồn quản lý |
-| Xác minh trực tiếp | Quan sát người và bằng chứng trong một quy trình có kiểm soát | Phụ thuộc đào tạo, quy trình và khả năng phát hiện giả mạo |
-| Video/ảnh từ xa | Hỗ trợ kiểm tra sự hiện diện và đối chiếu hình ảnh | Có nguy cơ replay, deepfake, camera injection và sai lệch thuật toán |
-| Sinh trắc học | So khớp đặc điểm của người đang tham gia với mẫu tham chiếu | Không phải bằng chứng độc lập về danh tính pháp lý; có rủi ro riêng tư và sai số |
-| Kênh liên hệ đã xác minh | Chứng minh quyền truy cập hộp thư/số điện thoại | Không tự chứng minh danh tính ngoài đời hoặc quyền sở hữu pháp lý |
-| Chứng thư/chữ ký số | Liên kết khóa công khai với chứng thư và bằng chứng kiểm soát khóa riêng | Phụ thuộc CA, mục đích chứng thư, vòng đời khóa và quy trình cấp phát |
+| Document issued by an authoritative agency | Attributes on the document and linkage to the holder | Can be expired, forged, stolen, or unsuitable for the purpose |
+| Authoritative data source | Matching attributes against authoritative records | Data can be stale, inaccurate, or fail to cover all groups |
+| Organizational record | Employee/student/member relationship with the organization | Only proves status within the scope managed by the source system |
+| In-person verification | Observing the person and evidence in a controlled process | Depends on training, procedures, and forgery detection capability |
+| Remote video/photo | Supports presence checks and visual comparison | Vulnerable to replay, deepfakes, camera injection, and algorithmic bias |
+| Biometrics | Matching characteristics of the participant against a reference sample | Not standalone proof of legal identity; carries privacy and error risks |
+| Verified contact channel | Proves access to a mailbox/phone number | Does not by itself prove real-world identity or legal ownership |
+| Digital certificate/signature | Links a public key to a certificate and proof of private-key control | Depends on the CA, certificate purpose, key lifecycle, and issuance process |
 
-Một evidence có thể đáng tin cho một thuộc tính nhưng không đủ cho thuộc tính khác. Ví dụ, xác minh hộp thư có thể chứng minh người dùng kiểm soát email đó tại thời điểm hiện tại; nó không tự chứng minh ngày sinh hoặc quốc tịch.
+A piece of evidence can be reliable for one attribute yet insufficient for another. For example, mailbox verification can prove the user controls that email at the current moment; it does not by itself prove date of birth or nationality.
 
-### Evidence có nguồn và thời điểm
+### Evidence Has Source and Timestamp
 
-Mỗi evidence nên có metadata tối thiểu:
+Each piece of evidence should carry minimal metadata:
 
-- Loại và nguồn phát hành.
-- Thuộc tính mà evidence được dùng để xác minh.
-- Thời điểm thu thập và thời điểm kiểm tra.
-- Phương pháp kiểm tra và phiên bản quy trình.
-- Kết quả, lý do từ chối hoặc mức tin cậy được phép lưu.
-- Người hoặc dịch vụ thực hiện quyết định.
-- Thời hạn sử dụng và điều kiện cần xác minh lại.
+- Type and issuing source.
+- The attributes the evidence was used to verify.
+- Collection timestamp and verification timestamp.
+- Verification method and workflow version.
+- Result, rejection reason, or permissible trust level to store.
+- Person or service that made the decision.
+- Validity period and conditions requiring re-verification.
 
-Không lưu nhiều bản sao ảnh giấy tờ hoặc dữ liệu sinh trắc học chỉ vì có thể. Nếu chỉ cần lưu kết quả proofing và dấu vết kiểm toán, hãy cân nhắc loại bỏ bản gốc sau thời hạn cần thiết theo chính sách và pháp luật.
+Do not store multiple copies of document photos or biometric data just because you can. If only the proofing result and audit trail are needed, consider discarding raw originals after the necessary period in accordance with policy and law.
 
-## 4. Đánh giá chất lượng evidence
+## 4. Evaluating Evidence Quality
 
-Evidence phải được đánh giá trên nhiều chiều. Một tài liệu nhìn rõ không có nghĩa tài liệu đó thật; một nguồn dữ liệu đáng tin không có nghĩa bản ghi đã được cập nhật gần đây.
+Evidence must be evaluated across multiple dimensions. A clear-looking document does not mean it is genuine; a trusted data source does not mean a record was updated recently.
 
-### Các chiều đánh giá
+### Evaluation Dimensions
 
-1. **Authenticity — tính xác thực:** evidence có được phát hành bởi nguồn được công nhận không? Có dấu hiệu giả, sửa hoặc tạo lại không?
-2. **Validity — tính hợp lệ:** tài liệu/chứng thư còn hiệu lực và đúng mục đích sử dụng không?
-3. **Integrity — tính toàn vẹn:** nội dung có bị thay đổi trong quá trình thu thập/truyền tải không?
-4. **Accuracy — độ chính xác:** thuộc tính có khớp với nguồn hoặc người được đại diện không?
-5. **Source authority — thẩm quyền nguồn:** tổ chức phát hành có quyền xác nhận thuộc tính đó không?
-6. **Freshness — tính cập nhật:** dữ liệu có đủ mới so với quyết định cần đưa ra không?
-7. **Binding — liên kết với claimant:** người đang tham gia có được gắn đúng với evidence không?
-8. **Purpose fit — phù hợp mục đích:** evidence có thực sự chứng minh điều mà quy trình yêu cầu không?
+1. **Authenticity:** Was the evidence issued by a recognized source? Are there signs of forgery, alteration, or fabrication?
+2. **Validity:** Is the document/certificate still valid and appropriate for the intended use?
+3. **Integrity:** Was the content altered during collection or transmission?
+4. **Accuracy:** Do the attributes match the source or the person being represented?
+5. **Source authority:** Does the issuing organization have authority to attest to that attribute?
+6. **Freshness:** Is the data recent enough for the decision being made?
+7. **Binding:** Is the participant properly bound to the evidence?
+8. **Purpose fit:** Does the evidence actually prove what the process requires?
 
-### Kiểm tra giấy tờ
+### Document Checks
 
-Một quy trình kiểm tra tài liệu có thể xem xét:
+A document inspection workflow may examine:
 
-- Loại giấy tờ có được chấp nhận cho use case không.
-- Tên cơ quan phát hành, quốc gia/vùng phát hành và định dạng.
-- Thời hạn, ngày cấp và các trường bắt buộc.
-- Dấu hiệu sửa ảnh, ghép nội dung, font bất thường hoặc dữ liệu không nhất quán.
-- Mã kiểm tra, vùng đọc máy (MRZ), barcode hoặc cơ chế xác minh điện tử nếu tài liệu hỗ trợ.
-- Tính nhất quán giữa các thuộc tính và nguồn độc lập.
-- Bằng chứng có thuộc về người đang tham gia quy trình không.
+- Whether the document type is accepted for the use case.
+- Issuing authority name, issuing country/region, and format.
+- Expiration date, issue date, and required fields.
+- Signs of photo tampering, content splicing, unusual fonts, or inconsistent data.
+- Check digits, machine-readable zone (MRZ), barcodes, or electronic verification mechanisms if supported by the document.
+- Consistency across attributes and independent sources.
+- Whether the evidence belongs to the person participating in the workflow.
 
-Không dựa vào một tín hiệu hình ảnh đơn lẻ để kết luận. Kiểm tra tài liệu cần kết hợp profile của loại giấy tờ, nguồn phát hành và quy trình xử lý ngoại lệ.
+Do not rely on a single visual signal to draw a conclusion. Document checking needs to combine the document type profile, issuing source, and exception-handling procedures.
 
-### Đối chiếu nguồn dữ liệu
+### Data-Source Matching
 
-Nguồn dữ liệu dùng để đối chiếu cần có chủ sở hữu, phạm vi thẩm quyền, tần suất cập nhật và quy trình sửa sai. Ví dụ:
+A data source used for matching needs an owner, scope of authority, update frequency, and error-correction process. For example:
 
-- Hệ thống nhân sự có thể xác nhận mã nhân viên và tình trạng làm việc.
-- Hệ thống trường học có thể xác nhận mã sinh viên và chương trình đang theo học.
-- Cơ sở dữ liệu cơ quan có thẩm quyền có thể xác nhận một số thuộc tính dân sự theo pháp luật.
-- Một nhà cung cấp dịch vụ có thể xác nhận khách hàng đã được proofing theo một profile cụ thể, nhưng bên nhận cần biết profile, thời điểm và nguồn tin cậy.
+- An HR system can confirm employee ID and employment status.
+- A university system can confirm student ID and enrolled program.
+- An authoritative agency database can confirm certain civil attributes under applicable law.
+- A service provider can confirm a customer was proofed under a specific profile, but the relying party needs to know the profile, timestamp, and trust source.
 
-Không coi việc một thuộc tính xuất hiện trong nhiều cơ sở dữ liệu là bằng chứng độc lập nếu các cơ sở dữ liệu đều sao chép từ cùng một nguồn gốc sai.
+Do not treat an attribute appearing in multiple databases as independent evidence if those databases all copy from the same faulty origin.
 
-## 5. Quy trình identity proofing end-to-end
+## 5. End-to-End Identity Proofing Workflow
 
-Một quy trình tổng quát có thể chia thành các giai đoạn sau:
+A general workflow can be divided into the following stages:
 
-1. **Define purpose:** xác định dịch vụ, thuộc tính và mức bảo đảm cần thiết.
-2. **Collect claims:** thu thập thuộc tính tối thiểu và thông báo mục đích xử lý.
-3. **Collect evidence:** nhận tài liệu, nguồn dữ liệu hoặc bằng chứng trực tiếp phù hợp.
-4. **Validate evidence:** kiểm tra nguồn phát hành, tính hợp lệ, toàn vẹn và dấu hiệu giả mạo.
-5. **Verify claimant:** kiểm tra người tham gia có liên hệ với bằng chứng theo phương pháp phù hợp.
-6. **Resolve identity:** đối chiếu và xác định bản ghi danh tính đúng, tránh trùng hoặc ghép nhầm.
-7. **Evaluate risk:** đánh giá tín hiệu gian lận, mâu thuẫn và mức assurance đạt được.
-8. **Make decision:** chấp nhận, yêu cầu bằng chứng bổ sung, chuyển review hoặc từ chối.
-9. **Bind identity:** tạo liên kết giữa hồ sơ đã proofing với account/subject nội bộ.
-10. **Enroll authenticators:** đăng ký passkey, khóa bảo mật, MFA hoặc credential theo policy.
-11. **Notify and audit:** thông báo kết quả qua kênh phù hợp và ghi audit event.
-12. **Maintain lifecycle:** xử lý thay đổi thuộc tính, hết hạn evidence, nghi ngờ gian lận và yêu cầu cập nhật.
+1. **Define purpose:** identify the service, attributes, and required assurance level.
+2. **Collect claims:** collect minimal attributes and disclose the processing purpose.
+3. **Collect evidence:** receive appropriate documents, data sources, or in-person evidence.
+4. **Validate evidence:** check issuing source, validity, integrity, and signs of tampering.
+5. **Verify claimant:** check that the participant is linked to the evidence using an appropriate method.
+6. **Resolve identity:** match and determine the right identity record, avoiding duplicates or mis-merging.
+7. **Evaluate risk:** assess fraud signals, discrepancies, and the achieved assurance level.
+8. **Make decision:** accept, request additional evidence, route to review, or reject.
+9. **Bind identity:** create the link between the proofed profile and the internal account/subject.
+10. **Enroll authenticators:** register passkeys, security keys, MFA, or credentials per policy.
+11. **Notify and audit:** notify the result via an appropriate channel and record an audit event.
+12. **Maintain lifecycle:** handle attribute changes, evidence expiration, suspected fraud, and update requirements.
 
-### Sơ đồ quy trình
+### Workflow Diagram
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu đăng ký / proofing"] --> B["Xác định mục đích và thuộc tính cần thiết"]
-    B --> C["Thu thập claims và evidence"]
-    C --> D["Xác minh nguồn, tính hợp lệ và toàn vẹn"]
-    D --> E["Liên kết claimant với evidence"]
-    E --> F["Đối chiếu và resolve bản ghi danh tính"]
-    F --> G{"Đủ bằng chứng và không có mâu thuẫn trọng yếu?"}
-    G -- "Có" --> H["Ghi kết quả proofing và binding"]
-    H --> I["Đăng ký authenticator"]
-    I --> J["Tạo tài khoản/cho phép sử dụng theo policy"]
-    G -- "Chưa đủ" --> K["Yêu cầu evidence bổ sung hoặc review"]
+    A["Start registration / proofing"] --> B["Define purpose and required attributes"]
+    B --> C["Collect claims and evidence"]
+    C --> D["Validate source, validity, and integrity"]
+    D --> E["Bind claimant to evidence"]
+    E --> F["Match and resolve identity record"]
+    F --> G{"Sufficient evidence and no material conflicts?"}
+    G -- "Yes" --> H["Record proofing result and binding"]
+    H --> I["Enroll authenticator"]
+    I --> J["Create account/allow use per policy"]
+    G -- "Insufficient" --> K["Request additional evidence or review"]
     K --> C
-    G -- "Không đạt" --> L["Từ chối / chuyển quy trình khiếu nại"]
-    L --> M["Audit và thông báo an toàn"]
+    G -- "Failed" --> L["Reject / route to appeals workflow"]
+    L --> M["Audit and notify securely"]
     J --> M
 ```
 
-Các trạng thái có thể được lưu riêng như **INITIATED**, **EVIDENCE_PENDING**, **VALIDATING**, **REVIEW_REQUIRED**, **PROOFED**, **REJECTED**, **EXPIRED** và **REVOKED**. Chỉ trạng thái PROOFED theo policy mới được phép đi tiếp tới binding hoặc enrollment. Một tài khoản đã tồn tại không nên tự động chuyển sang trạng thái proofed chỉ vì người dùng hoàn tất bước đăng nhập.
+States can be stored separately, such as **INITIATED**, **EVIDENCE_PENDING**, **VALIDATING**, **REVIEW_REQUIRED**, **PROOFED**, **REJECTED**, **EXPIRED**, and **REVOKED**. Only the PROOFED state per policy should be allowed to proceed to binding or enrollment. An existing account should not automatically transition to proofed simply because a user completes a sign-in step.
 
-## 6. Identity resolution: tránh tạo trùng và ghép nhầm người
+## 6. Identity Resolution: Avoiding Duplicates and Mis-Merges
 
-**Identity resolution** xác định một tập thuộc tính/evidence tương ứng với bản ghi danh tính nào. Đây là bài toán khó khi dữ liệu có thể không đồng nhất:
+**Identity resolution** determines which identity record a set of attributes/evidence corresponds to. This is challenging when data can be inconsistent:
 
-- Một người có thể đổi tên hoặc địa chỉ.
-- Nhiều người có cùng họ tên và ngày sinh.
-- Dữ liệu nguồn có lỗi chính tả hoặc khác quy tắc phiên âm.
-- Một người có nhiều mã định danh theo từng tổ chức.
-- Một hồ sơ cũ có thể đã bị đóng, hợp nhất hoặc tái sử dụng mã.
-- Danh tính tổng hợp có thể kết hợp thuộc tính thật của nhiều người.
+- A person may change their name or address.
+- Multiple people share the same full name and date of birth.
+- Source data has typos or different transliteration rules.
+- A person has multiple identifiers across different organizations.
+- An old record may have been closed, merged, or had its identifier reused.
+- A synthetic identity may combine real attributes from multiple people.
 
-### Không dùng một thuộc tính yếu làm khóa duy nhất
+### Do Not Use a Weak Attribute as a Unique Key
 
-Tên, email, số điện thoại hoặc địa chỉ thường không đủ để xác định duy nhất một người. Mã định danh cũng chỉ duy nhất trong phạm vi issuer hoặc tổ chức cụ thể; cần lưu namespace/source.
+Name, email, phone number, or address is usually insufficient to uniquely identify a person. Identifiers are also unique only within a specific issuer or organization scope; store the namespace/source.
 
-Một mô hình nội bộ có thể dùng:
+An internal model can use:
 
-- **subjectId:** định danh nội bộ ngẫu nhiên, ổn định.
-- **sourceSystem:** hệ thống phát hành bản ghi.
-- **sourceIdentifier:** mã trong phạm vi hệ thống nguồn.
-- **verifiedAttributes:** thuộc tính đã xác minh và nguồn/thời điểm.
-- **proofingRecordId:** hồ sơ quyết định proofing.
-- **status:** trạng thái danh tính và tài khoản.
-- **createdAt, updatedAt, lastReviewedAt:** mốc vòng đời.
+- **subjectId:** random, stable internal identifier.
+- **sourceSystem:** system that issued the record.
+- **sourceIdentifier:** identifier within the source system's scope.
+- **verifiedAttributes:** verified attributes with source and timestamp.
+- **proofingRecordId:** proofing decision record.
+- **status:** identity and account status.
+- **createdAt, updatedAt, lastReviewedAt:** lifecycle timestamps.
 
-Không dùng số giấy tờ hoặc email làm primary key xuyên hệ thống. Nếu một nguồn cấp lại hoặc tái sử dụng mã, cần có quy tắc xác định bản ghi cũ và mới.
+Do not use a document number or email as a cross-system primary key. If a source reissues or reuses identifiers, define rules to distinguish old and new records.
 
-### Xử lý dữ liệu mâu thuẫn
+### Handling Conflicting Data
 
-Nếu tên trên giấy tờ khác tên trong hồ sơ tổ chức, không tự động chọn một bên rồi ghi đè. Hãy phân loại:
+If the name on a document differs from the name in an organizational record, do not automatically pick one side and overwrite the other. Classify the discrepancy:
 
-- Khác biệt định dạng hoặc phiên âm có thể chuẩn hóa.
-- Tên đã thay đổi hợp pháp.
-- Nguồn dữ liệu chưa cập nhật.
-- Bằng chứng không nhất quán hoặc có dấu hiệu giả mạo.
-- Có thể đang nhầm hai người.
+- Formatting or transliteration differences that can be normalized.
+- Legal name change.
+- Out-of-date data source.
+- Inconsistent evidence or signs of tampering.
+- Possible confusion between two different people.
 
-Tùy mức độ, yêu cầu evidence bổ sung, dùng nguồn có thẩm quyền cao hơn hoặc chuyển review thủ công. Quyết định cần có lý do và đường khiếu nại cho người dùng hợp lệ.
+Depending on severity, request additional evidence, consult a more authoritative source, or route to manual review. Decisions require a reason and an appeals path for legitimate users.
 
-## 7. Identity verification: liên kết người đang tham gia với evidence
+## 7. Identity Verification: Linking the Participant to Evidence
 
-Verification kiểm tra người đang tham gia quy trình có phải người mà evidence đại diện hay không. Phương pháp phụ thuộc loại evidence và mức assurance.
+Verification checks whether the person participating in the workflow is the person represented by the evidence. The method depends on the evidence type and assurance level.
 
-### Trực tiếp (in-person)
+### In-Person
 
-Nhân viên được đào tạo có thể kiểm tra tài liệu gốc, quan sát người đăng ký và áp dụng quy trình đối chiếu. Cần:
+Trained staff can inspect original documents, observe the applicant, and apply verification procedures. This requires:
 
-- Hướng dẫn kiểm tra tài liệu theo từng loại.
-- Đào tạo nhận diện giả mạo và xử lý ngoại lệ.
-- Kiểm soát truy cập khu vực và thiết bị proofing.
-- Audit quyết định và người thực hiện.
-- Có quy trình hỗ trợ người khuyết tật hoặc người không thể dùng giấy tờ theo cách thông thường.
+- Document inspection instructions per document type.
+- Training on forgery detection and exception handling.
+- Access control over the proofing area and equipment.
+- Auditing of decisions and the staff performing them.
+- Procedures to assist people with disabilities or those unable to use documents in the standard manner.
 
-Sự hiện diện trực tiếp không tự đảm bảo mọi thông tin là đúng; nhân viên vẫn phải kiểm tra evidence và nguồn phát hành.
+Physical presence does not automatically guarantee all information is accurate; staff must still verify the evidence and issuing source.
 
-### Từ xa (remote proofing)
+### Remote Proofing
 
-Remote proofing có thể dùng camera, ứng dụng di động, quét giấy tờ, video trực tiếp hoặc nguồn dữ liệu điện tử. Các rủi ro gồm:
+Remote proofing can use a camera, mobile app, document scan, live video, or electronic data sources. Risks include:
 
-- Ảnh/video replay từ phiên trước.
-- Deepfake hoặc face swap.
-- Camera injection, virtual camera hoặc thiết bị bị kiểm soát.
-- Tài liệu giả được tạo bằng công cụ chỉnh sửa.
-- Tấn công vào API OCR, vendor hoặc kênh truyền evidence.
-- Người hỗ trợ từ xa điều khiển phiên thay claimant.
-- Dữ liệu sinh trắc học bị lộ hoặc dùng sai mục đích.
+- Replayed photos/videos from a previous session.
+- Deepfakes or face swaps.
+- Camera injection, virtual cameras, or compromised devices.
+- Fake documents created with editing tools.
+- Attacks on OCR APIs, vendors, or evidence transmission channels.
+- A remote helper controlling the session on behalf of the claimant.
+- Biometric data exposure or misuse.
 
-Kiểm soát có thể bao gồm:
+Controls can include:
 
-- Challenge ngẫu nhiên theo phiên, không chấp nhận video tải lên không có kiểm tra nguồn gốc khi policy yêu cầu live capture.
-- Liveness/presentation-attack detection theo chuẩn và kiểm định phù hợp.
-- Kiểm tra tính toàn vẹn của capture path và phát hiện thiết bị/camera injection.
-- Xác minh tài liệu và đối chiếu với nguồn có thẩm quyền.
-- Mã hóa khi truyền/lưu, giới hạn quyền truy cập và thời hạn lưu.
-- Human review cho kết quả không chắc chắn, bất thường hoặc ảnh hưởng lớn.
-- Kiểm tra vendor, luồng dữ liệu, nơi xử lý và cách xóa dữ liệu.
+- Per-session random challenges, rejecting uploaded videos without origin checks when policy requires live capture.
+- Liveness/presentation-attack detection conforming to appropriate standards and testing.
+- Capture path integrity checks and device/camera injection detection.
+- Document verification and matching against authoritative sources.
+- Encryption in transit/at rest, restricted access, and retention limits.
+- Human review for uncertain, anomalous, or high-impact outcomes.
+- Vendor oversight covering data flows, processing locations, and deletion practices.
 
-Liveness detection không phải bằng chứng độc lập rằng người đó có danh tính được khai báo. Nó chỉ hỗ trợ đánh giá có người hiện diện và giảm một số kiểu presentation attack. Deepfake, replay và camera injection cần được xem xét trong mô hình đe dọa.
+Liveness detection is not standalone proof that the person holds the claimed identity. It only helps assess whether a live person is present and mitigates certain presentation attacks. Deepfakes, replays, and camera injection must be addressed in the threat model.
 
-### Sinh trắc học và giới hạn
+### Biometrics and Limitations
 
-So khớp khuôn mặt hoặc dấu vân tay có thể hỗ trợ liên kết claimant với mẫu tham chiếu. Nhưng sinh trắc học:
+Matching a face or fingerprint can help bind a claimant to a reference sample. However, biometrics:
 
-- Không phải bí mật có thể thay đổi dễ dàng như mật khẩu.
-- Có sai số false accept và false reject.
-- Có thể bị ảnh hưởng bởi ánh sáng, camera, tuổi tác, khuyết tật hoặc đặc điểm cá nhân.
-- Có thể tạo tác động khác nhau giữa các nhóm người.
-- Cần cơ chế consent, bảo vệ, giới hạn mục đích và xóa dữ liệu theo luật.
-- Không tự chứng minh nguồn phát hành của giấy tờ hoặc quyền sở hữu danh tính pháp lý.
+- Are not secrets that can be easily rotated like passwords.
+- Have false accept and false reject error rates.
+- Can be affected by lighting, cameras, age, disabilities, or personal traits.
+- Can perform differently across demographic groups.
+- Require consent mechanisms, protection, purpose limitation, and deletion under law.
+- Do not by themselves prove a document's issuing source or legal identity ownership.
 
-Cần có phương thức thay thế phù hợp cho người không thể hoặc không muốn dùng sinh trắc học, trong giới hạn assurance của dịch vụ.
+Appropriate alternatives must be available for users who cannot or choose not to use biometrics, within the service's assurance boundaries.
 
-## 8. Đánh giá rủi ro và xử lý trường hợp ngoại lệ
+## 8. Risk Evaluation and Exception Handling
 
-Một quyết định proofing không nên chỉ có hai trạng thái “match” và “no match”. Có thể cần phân biệt:
+A proofing decision should not have only two states, "match" and "no match." It may need to distinguish:
 
-- Bằng chứng đủ và nhất quán.
-- Bằng chứng thiếu nhưng có thể bổ sung.
-- Không thể xác minh do dịch vụ nguồn tạm thời lỗi.
-- Dữ liệu mâu thuẫn cần review.
-- Có tín hiệu gian lận mạnh.
-- Evidence hết hạn hoặc không phù hợp use case.
-- Người dùng cần một phương thức thay thế vì khả năng tiếp cận.
+- Evidence is sufficient and consistent.
+- Evidence is missing but can be supplemented.
+- Unable to verify because an upstream source is temporarily failing.
+- Conflicting data requiring review.
+- Strong fraud signals present.
+- Evidence is expired or unsuitable for the use case.
+- User requires an alternative method for accessibility.
 
-### Tín hiệu rủi ro
+### Risk Signals
 
-Tín hiệu có thể gồm:
+Signals may include:
 
-- Nhiều lần gửi cùng một giấy tờ cho các danh tính khác nhau.
-- Một thiết bị hoặc nguồn mạng tạo số lượng proofing bất thường.
-- Thông tin tài liệu không khớp nguồn phát hành.
-- Dấu hiệu chỉnh sửa hoặc camera injection.
-- Một số thuộc tính trùng với hồ sơ bị gian lận đã xác nhận.
-- Yêu cầu thay đổi danh tính ngay sau proofing.
-- Nhiều lần thất bại ở cùng một bước hoặc hành vi tự động hóa.
+- Multiple submissions of the same document for different identities.
+- A device or network source generating an abnormal volume of proofing attempts.
+- Document information mismatching the issuing source.
+- Signs of tampering or camera injection.
+- Attributes matching confirmed fraudulent profiles.
+- Immediate requests to change identity attributes right after proofing.
+- Repeated failures at the same step or automated behavior.
 
-IP, thiết bị, vị trí hoặc điểm rủi ro không tự chứng minh danh tính. Chúng là tín hiệu hỗ trợ quyết định; tránh từ chối người dùng chỉ vì một IP dùng chung, thiết bị cũ hoặc vị trí khác thường mà không có đánh giá phù hợp.
+IP, device, location, or risk scores do not by themselves prove identity. They are decision-support signals; avoid rejecting users solely for a shared IP, older device, or unusual location without appropriate evaluation.
 
-### Quyết định theo policy
+### Policy-Based Decisions
 
-Một hệ thống có thể áp dụng:
+A system can apply:
 
-- **Accept:** bằng chứng đáp ứng policy, không có mâu thuẫn trọng yếu.
-- **Step-up / additional evidence:** cần thêm một nguồn hoặc phương thức xác minh.
-- **Manual review:** kết quả tự động không đủ chắc chắn hoặc cần người có thẩm quyền đánh giá.
-- **Defer:** nguồn xác minh tạm thời không khả dụng; giữ trạng thái chờ, không cấp quyền vượt mức.
-- **Reject:** evidence không hợp lệ hoặc không đạt yêu cầu.
-- **Appeal / remediation:** cho phép người dùng sửa dữ liệu, cung cấp bằng chứng thay thế hoặc khiếu nại.
+- **Accept:** evidence satisfies policy with no material conflicts.
+- **Step-up / additional evidence:** requires an additional source or verification method.
+- **Manual review:** automated results are inconclusive or require evaluation by an authorized person.
+- **Defer:** verification source is temporarily unavailable; hold in pending state without granting excess privileges.
+- **Reject:** evidence is invalid or fails requirements.
+- **Appeal / remediation:** allow the user to correct data, provide alternative evidence, or appeal.
 
-Không dùng lỗi kỹ thuật của nhà cung cấp dữ liệu như kết luận gian lận. Khi nguồn không sẵn sàng, giữ trạng thái chưa xác minh và cho phép thử lại an toàn.
+Do not treat a data provider's technical error as a fraud conclusion. When a source is unavailable, keep the state unverified and allow safe retries.
 
-## 9. Mức bảo đảm: IAL, AAL và FAL
+## 9. Assurance Levels: IAL, AAL, and FAL
 
-Trong một số khung quản lý danh tính số, ba chiều bảo đảm được phân biệt:
+In some digital identity frameworks, three assurance dimensions are distinguished:
 
-- **Identity Assurance Level (IAL):** mức tin cậy rằng danh tính ngoài đời hoặc danh tính được khai báo đã được proofing đúng.
-- **Authentication Assurance Level (AAL):** mức tin cậy của quá trình xác thực người dùng khi truy cập, dựa trên authenticator và giao thức.
-- **Federation Assurance Level (FAL):** mức bảo đảm của việc truyền kết quả xác thực/thuộc tính giữa IdP và relying party.
+- **Identity Assurance Level (IAL):** confidence that the real-world or claimed identity has been properly proofed.
+- **Authentication Assurance Level (AAL):** confidence in the user authentication process at access time, based on authenticators and protocols.
+- **Federation Assurance Level (FAL):** assurance in the transmission of authentication/attribute assertions between an IdP and a relying party.
 
-Ba chiều này liên quan nhưng không thay thế nhau.
+These three dimensions are related but do not replace one another.
 
-| Tình huống | IAL | AAL | FAL |
+| Scenario | IAL | AAL | FAL |
 | --- | --- | --- | --- |
-| Người được proofing mạnh nhưng đăng nhập bằng mật khẩu yếu | Có thể cao | Có thể thấp | Không nhất thiết liên quan |
-| Người dùng có passkey chống phishing nhưng tài khoản tạo bằng thông tin tự khai | Có thể thấp | Có thể cao | Tùy federation |
-| IdP proofing và authentication mạnh nhưng RP nhận assertion không được bảo vệ đúng | Có thể cao | Có thể cao | Thấp hoặc không đạt |
-| Workload có chứng chỉ mTLS hợp lệ | Không tự xác định IAL người dùng | Không phải AAL người dùng cuối | Không tự xác định FAL |
+| User strongly proofed but signs in with a weak password | Can be high | Can be low | Not necessarily related |
+| User has a phishing-resistant passkey but account was created with self-asserted info | Can be low | Can be high | Depends on federation |
+| IdP has strong proofing and authentication but RP receives assertions without proper protection | Can be high | Can be high | Low or failing |
+| Workload has a valid mTLS certificate | Does not define user IAL | Not end-user AAL | Does not define FAL |
 
-Không suy ra AAL cao từ IAL cao. Việc một người đã được proofing kỹ không làm mật khẩu của họ trở thành authenticator mạnh. Tương tự, passkey mạnh không tự chứng minh danh tính ban đầu của người đăng ký là đúng.
+Do not infer high AAL from high IAL. Having thoroughly proofed a person does not make their password a strong authenticator. Similarly, a strong passkey does not by itself prove the registrant's initial identity is accurate.
 
-Mức IAL cụ thể phụ thuộc tiêu chuẩn, phiên bản, loại evidence, phương pháp xác minh và quy trình vận hành. Không gán nhãn IAL chỉ dựa trên việc có chụp giấy tờ hoặc dùng nhận diện khuôn mặt; phải đối chiếu profile và yêu cầu của khung chuẩn đang áp dụng.
+A specific IAL depends on the standard, version, evidence types, verification methods, and operational processes. Do not assign an IAL label solely because a document was photographed or facial recognition was used; map against the profile and requirements of the applicable standard.
 
-## 10. Binding kết quả proofing với tài khoản và authenticator
+## 10. Binding Proofing Results to Accounts and Authenticators
 
-Sau khi đạt quyết định, hệ thống cần liên kết kết quả proofing với một subject/account cụ thể. Binding sai có thể làm toàn bộ bước proofing trở nên vô nghĩa.
+Once a decision is reached, the system must bind the proofing result to a specific subject/account. Improper binding can render the entire proofing step meaningless.
 
-### Quy trình binding
+### Binding Workflow
 
-1. Tạo proofingRecordId duy nhất cho giao dịch proofing.
-2. Lưu subject ID nội bộ hoặc tạo subject mới sau khi identity resolution hoàn tất.
-3. Ghi evidence reference, nguồn, thời điểm, phương pháp và kết quả cần thiết.
-4. Ràng buộc subject với account theo quy tắc chống duplicate và account linking.
-5. Yêu cầu claimant hoàn tất enrollment authenticator trong flow có thời hạn.
-6. Xác minh enrollment và liên kết credential với đúng subject/account.
-7. Thông báo việc tạo tài khoản hoặc thêm credential qua kênh liên hệ phù hợp.
-8. Lưu audit event có actor, thời điểm, policy version và correlation ID.
+1. Generate a unique `proofingRecordId` for the proofing transaction.
+2. Store an internal subject ID or create a new subject after identity resolution completes.
+3. Record necessary evidence references, sources, timestamps, methods, and results.
+4. Bind the subject to the account under duplicate-prevention and account-linking rules.
+5. Require the claimant to complete authenticator enrollment within a time-bounded flow.
+6. Verify enrollment and associate the credential with the correct subject/account.
+7. Notify of account creation or credential addition via an appropriate contact channel.
+8. Record an audit event containing actor, timestamp, policy version, and correlation ID.
 
-### Proofing và authenticator enrollment là hai bước riêng
+### Proofing and Authenticator Enrollment Are Two Separate Steps
 
-Một người có thể proofing thành công nhưng chưa đăng ký passkey. Một người cũng có thể đăng ký authenticator nhưng chưa hoàn tất proofing. Không nên coi hai trạng thái đó là tương đương.
+A person can pass proofing without yet enrolling a passkey. A person can also enroll an authenticator without having completed proofing. These two states should not be treated as equivalent.
 
-Ví dụ, nếu nhân viên hỗ trợ tạo tài khoản trước khi proofing hoàn tất, hệ thống phải giữ account ở trạng thái hạn chế. Không cấp quyền truy cập dữ liệu nhạy cảm chỉ vì đã có mật khẩu hoặc passkey.
+For example, if support staff creates an account before proofing completes, the system must keep the account in a restricted state. Do not grant access to sensitive data simply because a password or passkey exists.
 
-### Thay đổi thuộc tính sau proofing
+### Attribute Changes After Proofing
 
-Khi người dùng đổi tên, địa chỉ hoặc thông tin tổ chức:
+When a user changes their name, address, or organizational info:
 
-- Xác định thuộc tính nào cần evidence mới.
-- Ghi nguồn và thời điểm cập nhật.
-- Giữ lịch sử thay đổi cần thiết cho audit.
-- Không tự thay subject ID chỉ vì tên hoặc email thay đổi.
-- Nếu thay đổi có ảnh hưởng đến eligibility hoặc quyền, đánh giá lại authorization.
-- Nếu có dấu hiệu takeover, yêu cầu reauthentication/step-up trước khi cập nhật.
+- Identify which attributes require new evidence.
+- Record the source and update timestamp.
+- Retain necessary change history for auditing.
+- Do not change the subject ID merely because name or email changed.
+- If the change affects eligibility or permissions, re-evaluate authorization.
+- If there are signs of takeover, require reauthentication/step-up before updating.
 
-## 11. Vòng đời danh tính và re-proofing
+## 11. Identity Lifecycle and Re-Proofing
 
-Proofing không phải một sự kiện làm mọi thuộc tính đúng vĩnh viễn. Một số thuộc tính cần kiểm tra lại khi có thay đổi hoặc sau một khoảng thời gian theo policy.
+Proofing is not an event that makes every attribute permanently true. Some attributes need re-checking upon changes or after a policy-defined interval.
 
-Các tình huống có thể cần re-proofing:
+Situations that may require re-proofing:
 
-- Giấy tờ hoặc evidence hết hạn theo yêu cầu dịch vụ.
-- Người dùng yêu cầu đổi thuộc tính pháp lý quan trọng.
-- Có mâu thuẫn giữa hồ sơ nội bộ và nguồn có thẩm quyền.
-- Tổ chức thay đổi nguồn dữ liệu hoặc mức assurance cần thiết.
-- Phát hiện bằng chứng ban đầu bị giả mạo hoặc quy trình proofing có lỗi.
-- Tài khoản có tín hiệu chiếm đoạt và cần xác minh lại quyền sở hữu danh tính.
-- Quy định hoặc hợp đồng yêu cầu cập nhật proofing định kỳ.
+- Documents or evidence expire per service requirements.
+- The user requests a change to material legal attributes.
+- Discrepancies arise between internal records and authoritative sources.
+- The organization changes data sources or required assurance levels.
+- Initial evidence is discovered to be forged or the proofing workflow had a flaw.
+- The account shows takeover signals and requires re-verification of identity ownership.
+- Regulations or contracts require periodic proofing updates.
 
-Re-proofing phải có mục đích rõ và giới hạn dữ liệu. Không yêu cầu người dùng gửi lại toàn bộ giấy tờ mỗi lần đăng nhập hoặc mỗi lần đổi mật khẩu.
+Re-proofing must have a clear purpose and data limits. Do not ask users to re-submit full identity documents on every sign-in or password change.
 
-### Thu hồi kết quả proofing
+### Revoking Proofing Results
 
-Nếu phát hiện quyết định ban đầu dựa trên evidence giả hoặc sai mapping, hệ thống cần:
+If an initial decision is found to be based on forged evidence or incorrect mapping, the system must:
 
-- Đánh dấu proofing record bị thu hồi hoặc cần điều tra.
-- Đánh giá các tài khoản, credential và phiên được tạo từ kết quả đó.
-- Tạm hạn chế quyền phù hợp rủi ro; không xóa audit trail.
-- Thông báo cho bộ phận chịu trách nhiệm và người dùng theo quy trình.
-- Thu hồi session/token/credential nếu cần.
-- Sửa liên kết subject/account và xử lý các tài nguyên đã truy cập.
-- Lưu lại lý do, bằng chứng và người phê duyệt quyết định.
+- Mark the proofing record as revoked or under investigation.
+- Evaluate accounts, credentials, and sessions created from that result.
+- Temporarily restrict privileges commensurate with risk; do not delete the audit trail.
+- Notify responsible teams and the user according to procedure.
+- Revoke sessions/tokens/credentials if needed.
+- Fix the subject/account linkage and address accessed resources.
+- Record the reason, evidence, and decision approver.
 
-Thu hồi proofing là quyết định về độ tin cậy của hồ sơ danh tính. Nó có thể kéo theo đình chỉ tài khoản, nhưng phải thực hiện theo policy, pháp luật và quy trình khiếu nại.
+Revoking proofing is a decision about the trustworthiness of the identity profile. It may entail suspending the account, but must follow policy, law, and appeals procedures.
 
-## 12. Quyền riêng tư, bảo vệ dữ liệu và công bằng
+## 12. Privacy, Data Protection, and Fairness
 
-Identity proofing có thể xử lý dữ liệu rất nhạy cảm: ảnh giấy tờ, số định danh, địa chỉ, video, mẫu sinh trắc học và dữ liệu từ nguồn chính thức. Thiết kế bảo mật cần bao gồm quyền riêng tư ngay từ đầu.
+Identity proofing can process highly sensitive data: document images, ID numbers, addresses, videos, biometric templates, and data from authoritative sources. Security design must incorporate privacy from the start.
 
-### Nguyên tắc tối thiểu hóa dữ liệu
+### Data Minimization Principles
 
-- Chỉ thu thập thuộc tính cần cho mục đích proofing.
-- Thông báo rõ dữ liệu nào được thu thập, vì sao, ai xử lý và thời hạn lưu.
-- Tách dữ liệu evidence khỏi hồ sơ ứng dụng khi có thể.
-- Mã hóa khi truyền và lưu; quản lý khóa độc lập với dữ liệu.
-- Phân quyền theo vai trò và ghi audit khi truy cập evidence.
-- Che bớt số định danh/thuộc tính không cần thiết trong giao diện và log.
-- Đặt thời hạn lưu và cơ chế xóa/ẩn danh phù hợp pháp luật.
-- Kiểm soát nhà cung cấp xử lý thay, nơi lưu trữ và việc chuyển dữ liệu xuyên biên giới.
-- Không dùng lại dữ liệu proofing cho quảng cáo, phân tích hoặc huấn luyện mô hình nếu chưa có cơ sở pháp lý và thông báo phù hợp.
+- Collect only attributes needed for the proofing purpose.
+- Clearly disclose what data is collected, why, who processes it, and how long it is retained.
+- Separate evidence data from application profiles whenever possible.
+- Encrypt in transit and at rest; manage keys independently from the data.
+- Enforce role-based access control and log audits when evidence is accessed.
+- Mask unnecessary ID numbers/attributes in UIs and logs.
+- Set retention limits and deletion/anonymization mechanisms compliant with law.
+- Govern sub-processors, storage locations, and cross-border data transfers.
+- Do not repurpose proofing data for advertising, analytics, or model training without proper legal basis and notice.
 
-### Công bằng và khả năng tiếp cận
+### Fairness and Accessibility
 
-Tài liệu có thể khác nhau theo quốc gia, tuổi, tình trạng cư trú và hoàn cảnh cá nhân. Một số người không có giấy tờ tiêu chuẩn, không có smartphone, camera chất lượng thấp hoặc không thể sử dụng sinh trắc học.
+Documents vary by country, age, residency status, and personal circumstances. Some people lack standard documents, lack a smartphone, have low-quality cameras, or cannot use biometrics.
 
-Quy trình nên:
+The workflow should:
 
-- Cung cấp phương thức thay thế tương đương về assurance khi có thể.
-- Hỗ trợ người khuyết tật và người cần trợ giúp.
-- Có con đường review thủ công với tiêu chí rõ.
-- Đo false reject/false accept theo nhóm phù hợp pháp luật và quyền riêng tư.
-- Không biến sai số thuật toán thành kết luận gian lận.
-- Cho phép sửa dữ liệu nguồn hoặc khiếu nại khi kết quả không chính xác.
-- Giải thích lý do ở mức đủ hữu ích nhưng không tiết lộ chi tiết có thể giúp attacker né kiểm soát.
+- Provide alternative methods of equivalent assurance where possible.
+- Support people with disabilities and those needing assistance.
+- Provide a manual review path with clear criteria.
+- Measure false reject/false accept rates across groups in compliance with law and privacy.
+- Avoid turning algorithmic error into a fraud conclusion.
+- Allow correction of source data or appeals when results are inaccurate.
+- Explain reasons at a level helpful to the user without disclosing details that help attackers evade controls.
 
-## 13. Ví dụ Java: mô hình hóa quyết định proofing
+## 13. Java Example: Modeling Proofing Decisions
 
-Ví dụ dưới đây mô hình hóa quyết định từ các kết quả evidence đã được bộ xác minh chuyên biệt đánh giá. Nó không tự đọc giấy tờ, nhận diện khuôn mặt, truy vấn cơ sở dữ liệu chính thức hoặc tính điểm gian lận.
+The example below models a decision from evidence results already evaluated by specialized verifiers. It does not itself read documents, recognize faces, query authoritative databases, or compute fraud scores.
 
 ```java
 import java.time.Instant;
@@ -590,11 +590,11 @@ class IdentityProofingService {
 }
 ```
 
-Đây là ví dụ giảng dạy về cấu trúc quyết định, không phải policy proofing hoàn chỉnh hoặc code production. Source ID phải đại diện nguồn thực sự độc lập; hai API cùng sao chép một database không phải hai nguồn độc lập. Trong thực tế, cần kiểm tra freshness, authenticity, binding với claimant, mâu thuẫn thuộc tính, risk signals, policy version, trạng thái account và quyền của reviewer. Không được coi danh sách evidence hợp lệ là đủ nếu các evidence không chứng minh đúng thuộc tính hoặc không liên kết với người đang tham gia.
+This is an instructional example of decision structure, not a complete proofing policy or production code. Source IDs must represent genuinely independent sources; two APIs copying the same database are not two independent sources. In practice, you must check freshness, authenticity, claimant binding, attribute conflicts, risk signals, policy version, account state, and reviewer permissions. Do not treat a list of valid evidence as sufficient if the evidence does not prove the right attributes or is not bound to the participant.
 
-### Mô hình dữ liệu proofing record
+### Proofing Record Data Model
 
-Một hồ sơ có thể lưu các trường khái niệm:
+A record can store conceptual fields:
 
 ```json
 {
@@ -621,93 +621,93 @@ Một hồ sơ có thể lưu các trường khái niệm:
 }
 ```
 
-Đây là schema minh họa, không phải định dạng chuẩn. Không đưa ảnh giấy tờ, số định danh đầy đủ, video hoặc dữ liệu sinh trắc học thô vào audit record chỉ để thuận tiện. Tham chiếu evidence nên trỏ tới kho được bảo vệ với access control và retention policy riêng.
+This is an illustrative schema, not a standard format. Do not put document photos, full ID numbers, videos, or raw biometric data into audit records merely for convenience. Evidence references should point to a protected store with separate access control and retention policies.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ tin dữ liệu người dùng tự khai | Attacker tạo danh tính giả hoặc dùng thông tin người khác | Đánh giá evidence phù hợp mục đích và rủi ro |
-| Coi email/SMS OTP là proofing đầy đủ | Chỉ chứng minh quyền truy cập kênh, không chứng minh danh tính pháp lý | Giới hạn ý nghĩa của bằng chứng và kết hợp nguồn phù hợp |
-| Chụp giấy tờ là đủ | Ảnh có thể bị chỉnh sửa, giả hoặc lấy từ người khác | Xác minh issuer, validity, integrity và claimant binding |
-| Chỉ dựa vào face match | Điểm tương đồng bị hiểu sai thành kết luận danh tính | Kết hợp kiểm tra evidence, liveness và nguồn có thẩm quyền |
-| Không phân biệt proofing với authentication | Đăng nhập thành công bị coi là danh tính đã proofing | Lưu trạng thái proofing riêng với trạng thái session |
-| Dùng email/tên làm khóa subject | Trùng, đổi hoặc tái sử dụng làm gộp nhầm người | Dùng subject ID ổn định và source namespace |
-| Gộp dữ liệu từ nhiều nguồn phụ thuộc | Tưởng có nhiều bằng chứng độc lập trong khi cùng nguồn gốc | Phân tích lineage và independence của nguồn |
-| Không có trạng thái review | Kết quả mơ hồ bị tự động accept hoặc reject | Có pending/review/defer và đường xử lý ngoại lệ |
-| Bỏ qua dữ liệu mâu thuẫn | Binding sai danh tính | Phân loại discrepancy, bổ sung evidence hoặc review |
-| Tin điểm rủi ro là danh tính | IP/device signal gây false positive hoặc false negative | Dùng risk signal hỗ trợ, không thay evidence |
-| Không ràng buộc proofing với account | Evidence của người A được gắn vào tài khoản B | Dùng transaction ID, subject ID và binding nguyên tử |
-| Proofing thành công tự cấp quyền rộng | Sai danh tính có thể truy cập tài nguyên vượt mục đích | Authorization riêng theo role/resource/tenant |
-| Không quản lý vòng đời evidence | Thuộc tính cũ được coi là luôn đúng | Lưu source/time/freshness và re-proofing khi cần |
-| Lưu ảnh/video vô thời hạn | Rò rỉ dữ liệu nhạy cảm gây hậu quả lớn | Data minimization, encryption, retention/deletion |
-| Không có phương thức thay thế | Người hợp lệ bị loại do thiết bị, giấy tờ hoặc khuyết tật | Kênh thay thế và manual review có kiểm soát |
-| Tin nhà cung cấp mà không đánh giá | Không biết nguồn, sai số và dữ liệu được xử lý thế nào | Due diligence, hợp đồng, audit và kiểm thử vendor |
-| Không thu hồi proofing sai | Tài khoản được tạo từ evidence giả tiếp tục hoạt động | Revoke proofing record, đánh giá session/credential/quyền |
+| Trusting only self-asserted user data | Attackers create fake identities or use others' data | Evaluate evidence appropriate to purpose and risk |
+| Treating email/SMS OTP as full proofing | Only proves channel access, not legal identity | Limit what the evidence means and combine appropriate sources |
+| Assuming document photo alone suffices | Photos can be edited, forged, or taken from someone else | Verify issuer, validity, integrity, and claimant binding |
+| Relying solely on face match | Similarity score is misinterpreted as identity proof | Combine evidence checks, liveness, and authoritative sources |
+| Confusing proofing with authentication | Successful login is treated as a proofed identity | Store proofing state separately from session state |
+| Using email/name as the subject key | Collisions, changes, or reuse cause mis-merging | Use a stable subject ID and source namespace |
+| Combining data from dependent sources | Believing you have independent evidence when all share one origin | Analyze lineage and independence of sources |
+| Having no review state | Ambiguous results are auto-accepted or auto-rejected | Provide pending/review/defer and exception-handling paths |
+| Ignoring conflicting data | Wrong identity binding | Classify discrepancies, collect additional evidence, or review |
+| Treating a risk score as identity | IP/device signals cause false positives or false negatives | Use risk signals as support, not in place of evidence |
+| Not binding proofing to the account | Person A's evidence gets attached to account B | Use transaction ID, subject ID, and atomic binding |
+| Successful proofing auto-grants broad privileges | Wrong identity can access resources beyond purpose | Separate authorization by role/resource/tenant |
+| Not managing evidence lifecycle | Stale attributes are treated as always accurate | Store source/time/freshness and re-proof when needed |
+| Storing photos/videos indefinitely | Sensitive data breach causes severe impact | Data minimization, encryption, retention/deletion |
+| Having no alternative method | Legitimate users excluded due to devices, documents, or disabilities | Controlled alternative channels and manual review |
+| Trusting a vendor without assessment | Unknown sources, error rates, and data handling practices | Vendor due diligence, contracts, audits, and testing |
+| Not revoking flawed proofing | Accounts created from fake evidence keep operating | Revoke proofing record; evaluate sessions/credentials/privileges |
 
-## 15. Bảng kiểm thử identity proofing
+## 15. Identity Proofing Test Matrix
 
-| Trường hợp | Đầu vào/thao tác | Kết quả mong đợi |
+| Case | Input / Action | Expected Result |
 | --- | --- | --- |
-| Evidence hợp lệ | Nguồn được tin, thuộc tính đủ, claimant binding đạt | Proofing đạt theo policy |
-| Tài liệu hết hạn | Evidence quá thời hạn được chấp nhận | Từ chối hoặc yêu cầu evidence mới |
-| Issuer không được tin | Tài liệu từ nguồn ngoài allowlist | Từ chối evidence |
-| Tài liệu bị sửa | Kiểm tra integrity phát hiện chỉnh sửa | Từ chối hoặc chuyển review |
-| Thuộc tính không khớp | Tên/ngày sinh không khớp nguồn có thẩm quyền | Review hoặc yêu cầu bổ sung |
-| Nhiều bản ghi cùng khớp | Resolution trả nhiều subject có thể là cùng người | Không tự chọn; chuyển review |
-| Email đã được xác minh nhưng không có evidence khác | Claimant kiểm soát hộp thư | Chỉ ghi nhận channel control; không tự kết luận proofing đạt |
-| Replay video | Dùng lại video/ảnh từ flow trước | Phát hiện hoặc từ chối theo policy |
-| Camera injection | Feed giả được đưa vào capture path | Kiểm soát phát hiện hoặc chuyển review |
-| Deepfake/liveness bất thường | Kết quả PAD không chắc chắn | Không tự accept; xử lý theo risk policy |
-| Nguồn chính thức tạm thời unavailable | Không thể truy vấn do outage | Defer/pending, không kết luận gian lận |
-| Evidence không độc lập | Hai nguồn sao chép cùng bản ghi gốc | Không tính là hai nguồn độc lập |
-| Subject binding sai | Proofing record của A gắn với account B | Transaction từ chối; không cấp quyền |
-| Proofing chưa hoàn tất | Account mới chỉ có trạng thái pending | Không cấp quyền cần proofing |
-| Account bị đình chỉ | Proofing trước đó đạt nhưng account đang suspended | Không mở quyền truy cập |
-| Re-proofing thay đổi tên | Có evidence mới hợp lệ | Cập nhật thuộc tính có audit, giữ subject identity |
-| Proofing record bị thu hồi | Evidence giả được phát hiện sau enrollment | Đánh giá và thu hồi session/credential/quyền theo policy |
-| Sinh trắc học false reject | Người hợp lệ không match do điều kiện capture | Có phương thức thay thế hoặc manual review |
-| Truy cập evidence trái quyền | Nhân viên không có vai trò mở ảnh/video | Từ chối và ghi audit |
-| Yêu cầu xóa dữ liệu | Hết mục đích lưu theo retention policy | Xóa/ẩn danh evidence theo nghĩa vụ pháp lý và giữ audit tối thiểu cần thiết |
+| Valid evidence | Trusted source, sufficient attributes, claimant binding passes | Proofing passes per policy |
+| Expired document | Evidence past accepted validity period | Reject or request new evidence |
+| Untrusted issuer | Document from outside allowlist | Reject evidence |
+| Tampered document | Integrity checks detect editing | Reject or route to review |
+| Attribute mismatch | Name/DOB mismatches authoritative source | Review or request supplemental evidence |
+| Multiple matching records | Resolution returns multiple candidate subjects | Do not auto-pick; route to review |
+| Verified email with no other evidence | Claimant controls mailbox | Record channel control only; do not conclude proofing passed |
+| Replayed video | Reuse video/photo from prior flow | Detect or reject per policy |
+| Camera injection | Fake feed injected into capture path | Controls detect or route to review |
+| Deepfake/liveness anomaly | Uncertain PAD result | Do not auto-accept; handle per risk policy |
+| Authoritative source temporarily unavailable | Cannot query due to outage | Defer/pending, do not conclude fraud |
+| Non-independent evidence | Two sources copying same underlying record | Do not count as two independent sources |
+| Wrong subject binding | A's proofing record attached to account B | Transaction rejected; no privileges granted |
+| Proofing incomplete | New account still in pending state | Do not grant privileges requiring proofing |
+| Account suspended | Prior proofing passed but account is suspended | Do not open access |
+| Re-proofing name change | Valid new evidence provided | Update attribute with audit, preserve subject identity |
+| Revoked proofing record | Forged evidence discovered after enrollment | Evaluate and revoke sessions/credentials/privileges per policy |
+| Biometric false reject | Legitimate user fails match due to capture conditions | Provide alternative method or manual review |
+| Unauthorized evidence access | Staff without role opens photo/video | Deny and log audit |
+| Data deletion request | Retention purpose ended per policy | Delete/anonymize evidence per legal obligations and keep minimal required audit |
 
-Ngoài unit test, cần kiểm thử tích hợp với nguồn dữ liệu thật trong môi trường test, độ trễ/outage, retry, nhiều request đồng thời, duplicate submission, vendor callback giả, key rotation, phân quyền kho evidence và xóa dữ liệu theo retention. Không dùng giấy tờ, số định danh hoặc dữ liệu sinh trắc học thật trong fixture nếu không có cơ sở và biện pháp bảo vệ phù hợp.
+Beyond unit tests, perform integration testing with real data sources in test environments, latency/outages, retries, concurrent requests, duplicate submissions, forged vendor callbacks, key rotation, evidence store permissions, and retention deletion. Do not use real documents, ID numbers, or real biometric data in fixtures without proper basis and safeguards.
 
-## 16. Checklist thiết kế identity proofing
+## 16. Identity Proofing Design Checklist
 
-Trước khi phát hành quy trình proofing, hãy trả lời:
+Before launching a proofing workflow, answer:
 
-1. **Purpose:** Vì sao cần proofing và tài nguyên/hành động nào phụ thuộc kết quả?
-2. **Claims:** Thuộc tính nào thực sự cần? Thuộc tính nào có thể bỏ?
-3. **Evidence:** Nguồn nào có thẩm quyền cho từng thuộc tính? Có độc lập và đủ mới không?
-4. **Validation:** Có kiểm tra authenticity, validity, integrity, issuer, expiry và mục đích không?
-5. **Claimant binding:** Làm sao xác định người đang tham gia có liên hệ với evidence?
-6. **Resolution:** Làm sao tránh trùng, nhầm subject, account linking sai hoặc synthetic identity?
-7. **Remote channel:** Có chống replay, deepfake, camera injection và giả mạo thiết bị không?
-8. **Assurance:** Mức IAL yêu cầu là gì? Có tách rõ AAL và FAL không?
-9. **Decision:** Có accept, pending, review, defer, reject và appeal với lý do rõ ràng không?
-10. **Binding/enrollment:** Kết quả proofing được liên kết nguyên tử với subject/account và authenticator ra sao?
-11. **Privacy:** Evidence nào được lưu, ai truy cập, retention và deletion thế nào?
-12. **Fairness:** Có phương thức thay thế, hỗ trợ tiếp cận và đo sai số phù hợp không?
-13. **Lifecycle:** Khi thuộc tính đổi, evidence hết hạn hoặc proofing bị thu hồi thì session/credential/quyền được xử lý thế nào?
-14. **Operations:** Có audit, vendor oversight, incident response và kiểm thử định kỳ không?
+1. **Purpose:** Why is proofing needed and which resources/actions depend on the result?
+2. **Claims:** Which attributes are truly needed? Which can be omitted?
+3. **Evidence:** Which source is authoritative for each attribute? Are they independent and fresh enough?
+4. **Validation:** Are authenticity, validity, integrity, issuer, expiry, and purpose checked?
+5. **Claimant binding:** How do you determine the participant is connected to the evidence?
+6. **Resolution:** How do you prevent duplicates, wrong subjects, mis-linking, or synthetic identities?
+7. **Remote channel:** Are there defenses against replay, deepfakes, camera injection, and device spoofing?
+8. **Assurance:** What IAL is required? Are AAL and FAL clearly separated?
+9. **Decision:** Are accept, pending, review, defer, reject, and appeal states defined with clear reasons?
+10. **Binding/enrollment:** How are proofing results atomically bound to subject/account and authenticators?
+11. **Privacy:** Which evidence is stored, who accesses it, and how are retention and deletion handled?
+12. **Fairness:** Are there alternative methods, accessibility support, and appropriate error-rate measurements?
+13. **Lifecycle:** When attributes change, evidence expires, or proofing is revoked, how are sessions/credentials/privileges handled?
+14. **Operations:** Are auditing, vendor oversight, incident response, and periodic testing in place?
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercise
 
-Một nền tảng dịch vụ tài chính cho phép mở tài khoản trực tuyến. Quy trình hiện tại chỉ yêu cầu người dùng nhập tên, ngày sinh, email và số điện thoại. Hệ thống gửi OTP tới email, sau đó coi tài khoản đã được proofing. Ứng dụng có tính năng xem thông tin tài khoản và chuyển tiền. Khi người dùng quên mật khẩu, họ chỉ cần nhận OTP qua cùng email để reset.
+A financial services platform allows opening accounts online. The current workflow only asks users to enter name, date of birth, email, and phone number. The system sends an OTP to the email, then treats the account as proofed. The app lets users view account info and transfer money. When users forget their password, they only need an OTP via the same email to reset it.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân biệt những gì email OTP chứng minh được và những gì quy trình hiện tại chưa chứng minh.
-2. Xác định thuộc tính danh tính cần thiết cho dịch vụ và chọn evidence theo rủi ro/quy định.
-3. Thiết kế quy trình thu thập, validation, claimant verification, identity resolution và binding.
-4. Đề xuất kiểm soát remote proofing chống tài liệu giả, replay, deepfake và camera injection.
-5. Phân biệt IAL của proofing với AAL của đăng nhập và assurance cần cho giao dịch.
-6. Thiết kế trạng thái pending/review/reject/appeal, retention và phương thức thay thế cho người dùng không thể dùng sinh trắc học.
-7. Sửa recovery để OTP email không trở thành đường vòng duy nhất vượt qua proofing/MFA.
-8. Viết test cho tài liệu giả, dữ liệu trùng, source outage, subject binding sai, account suspension và false reject.
+1. Distinguish what email OTP proves and what the current workflow fails to prove.
+2. Identify the identity attributes needed for the service and select evidence based on risk/regulations.
+3. Design the workflow for collection, validation, claimant verification, identity resolution, and binding.
+4. Propose remote proofing controls against forged documents, replay, deepfakes, and camera injection.
+5. Distinguish the IAL of proofing from the AAL of sign-in and the assurance needed for transactions.
+6. Design pending/review/reject/appeal states, retention, and alternative methods for users unable to use biometrics.
+7. Fix recovery so email OTP does not become a single bypass around proofing/MFA.
+8. Write tests for forged documents, duplicate data, source outages, wrong subject binding, account suspension, and false rejects.
 
-**Gợi ý tự đánh giá:** Không có một bằng chứng đơn lẻ phù hợp mọi mục đích. Email OTP chứng minh quyền truy cập email tại thời điểm kiểm tra. Identity proofing cần đánh giá thuộc tính, nguồn, tính xác thực, claimant binding và resolution. Authentication kiểm tra quyền kiểm soát authenticator về sau; authorization quyết định người đã xác thực được làm gì. Recovery phải duy trì mức bảo đảm tương xứng, không tạo đường vòng yếu hơn.
+**Self-assessment hints:** No single piece of evidence fits every purpose. Email OTP proves access to the email at check time. Identity proofing must evaluate attributes, sources, authenticity, claimant binding, and resolution. Authentication checks subsequent authenticator control; authorization decides what an authenticated party can do. Recovery must maintain commensurate assurance without creating a weaker bypass.
 
 ---
 
-**Điểm cần nhớ:** Identity proofing là quy trình thiết lập cơ sở tin cậy cho hồ sơ danh tính bằng cách **xác định claims, đánh giá evidence, xác minh claimant, resolve đúng bản ghi và bind kết quả với subject/account**. Nó khác authentication và authorization. Một quy trình tốt chọn bằng chứng theo rủi ro, có xử lý ngoại lệ và khiếu nại, bảo vệ dữ liệu nhạy cảm, hỗ trợ người dùng đa dạng và quản lý kết quả trong toàn bộ vòng đời.
+**Key takeaways:** Identity proofing is the process of establishing a trusted basis for an identity profile by **defining claims, evaluating evidence, verifying the claimant, resolving the right record, and binding the result to a subject/account**. It differs from authentication and authorization. A good workflow selects evidence by risk, handles exceptions and appeals, protects sensitive data, supports diverse users, and manages results across the full lifecycle.

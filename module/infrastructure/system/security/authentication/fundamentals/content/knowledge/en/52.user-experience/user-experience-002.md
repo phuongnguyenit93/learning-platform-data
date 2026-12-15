@@ -1,119 +1,119 @@
-# Accessible authentication — Thiết kế xác thực có thể tiếp cận cho mọi người dùng
+# Accessible authentication — Designing authentication accessible to all users
 
-Một dịch vụ yêu cầu người dùng đăng nhập bằng password, sau đó nhập mã OTP trong 30 giây. Ô nhập mã không có label cho screen reader, focus tự nhảy giữa sáu ô khiến người dùng bàn phím khó sửa lỗi, nút gửi lại bị ẩn khi phóng to màn hình và CAPTCHA chỉ có hình ảnh. Người dùng bị hạn chế thị lực, vận động hoặc nhận thức không thể hoàn tất đăng nhập dù credential của họ hoàn toàn hợp lệ. Bộ phận hỗ trợ đề xuất tắt MFA cho các trường hợp này, vô tình tạo ra một con đường truy cập yếu hơn và khó kiểm toán.
+A service requires users to sign in with a password and then enter an OTP code within 30 seconds. The code field has no label for screen readers, focus jumps automatically across six boxes making error correction difficult for keyboard users, the resend button is hidden when zooming the screen, and the CAPTCHA is image-only. Users with visual, motor, or cognitive impairments cannot complete login even though their credentials are completely valid. Support proposes disabling MFA for these cases, unintentionally creating a weaker and harder-to-audit access path.
 
-**Accessible authentication** là thiết kế và vận hành các luồng xác thực sao cho người dùng có nhiều khả năng và cách tương tác khác nhau vẫn có thể đăng nhập, xác minh bổ sung, đăng ký factor, khôi phục tài khoản và kết thúc phiên một cách độc lập, dễ hiểu và an toàn. Accessibility bao gồm giao diện, nội dung, tương tác, thời gian, phương thức xác thực, thông báo lỗi và quy trình hỗ trợ.
+**Accessible authentication** is designing and operating authentication flows so that users with diverse abilities and interaction methods can sign in, perform step-up verification, enroll factors, recover accounts, and end sessions independently, understandably, and safely. Accessibility encompasses UI, content, interaction, timing, authentication methods, error messages, and support procedures.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này kết nối trải nghiệm xác thực với credential, password, MFA, passkey, token, session và account recovery. Người học sẽ biết thiết kế cho screen reader, bàn phím, switch control, voice input, phóng to, tương phản và nhu cầu nhận thức; hỗ trợ password manager và passkey; cung cấp lựa chọn MFA/recovery có assurance phù hợp; và kiểm thử với người dùng thực tế. Mục tiêu là giảm rào cản mà không tạo bypass bảo mật hoặc yêu cầu người dùng tiết lộ thông tin nhạy cảm.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson connects the authentication experience with credentials, passwords, MFA, passkeys, tokens, sessions, and account recovery. Learners will design for screen readers, keyboards, switch control, voice input, zoom, contrast, and cognitive needs; support password managers and passkeys; provide MFA/recovery options with appropriate assurance; and test with real users. The goal is to reduce barriers without creating security bypasses or requiring users to disclose sensitive information.
 
-## 1. Accessibility là thuộc tính của toàn bộ authentication journey
+## 1. Accessibility is a property of the entire authentication journey
 
-Một trang login có thể đạt yêu cầu về màu sắc và label nhưng toàn bộ quy trình vẫn không tiếp cận được nếu:
+A login page may meet color and label requirements while the overall process remains inaccessible if:
 
-- Người dùng không thể hoàn tất CAPTCHA.
-- OTP hết hạn trước khi người dùng screen reader nghe và nhập xong.
-- Nút xác nhận không nhận focus bàn phím.
-- Passkey chỉ hoạt động trên một thiết bị mà người dùng không có.
-- Recovery yêu cầu gọi điện trong giờ hành chính nhưng không có lựa chọn khác.
-- Error message chỉ được biểu diễn bằng màu đỏ hoặc icon không có tên.
-- Người dùng bị buộc phải nhớ một bí mật hoặc giải câu đố.
-- Quy trình hỗ trợ yêu cầu gửi OTP hoặc recovery code cho nhân viên.
+- Users cannot complete a CAPTCHA.
+- The OTP expires before a screen reader user finishes listening and entering it.
+- The submit button does not receive keyboard focus.
+- Passkeys work only on a device the user does not own.
+- Recovery requires a phone call during business hours with no alternative.
+- Error messages are conveyed only via red color or unlabeled icons.
+- Users are forced to memorize a secret or solve a puzzle.
+- Support procedures require reading an OTP or recovery code to staff.
 
-Vì vậy cần đánh giá toàn bộ journey:
+Therefore, the entire journey must be evaluated:
 
-1. Tìm và mở trang đăng nhập.
-2. Nhập identifier hoặc chọn identity provider.
-3. Nhập password hoặc chọn passwordless method.
-4. Hoàn tất MFA/step-up nếu cần.
-5. Xử lý lỗi, timeout, retry và session continuation.
-6. Đăng ký, thay đổi hoặc xóa authenticator.
-7. Khôi phục account khi mất credential hoặc thiết bị.
-8. Đăng xuất và quản lý session.
+1. Finding and opening the sign-in page.
+2. Entering an identifier or selecting an identity provider.
+3. Entering a password or choosing a passwordless method.
+4. Completing MFA/step-up if needed.
+5. Handling errors, timeouts, retries, and session continuation.
+6. Registering, changing, or removing authenticators.
+7. Recovering the account when credentials or devices are lost.
+8. Signing out and managing sessions.
 
-### 1.1. Accessibility không phải ngoại lệ bảo mật
+### 1.1. Accessibility is not a security exception
 
-Người dùng có khuyết tật có quyền sử dụng cùng dịch vụ và mức bảo vệ phù hợp. Không nên mặc định rằng người cần hỗ trợ phải được bỏ MFA, dùng password yếu hơn hoặc chia sẻ credential với support. Hãy cung cấp nhiều cách hoàn tất cùng một mục đích bảo mật, với assurance và audit tương xứng.
+Users with disabilities have the right to use the same service with appropriate protection. Never assume that someone needing accommodation should skip MFA, use a weaker password, or share credentials with support. Provide multiple ways to fulfill the same security purpose with commensurate assurance and auditing.
 
-### 1.2. Thiết kế theo khả năng, không theo nhãn người dùng
+### 1.2. Design for capabilities, not user labels
 
-Không phải mọi người dùng screen reader đều có cùng nhu cầu; không phải mọi người có hạn chế vận động đều không thể dùng điện thoại; và nhu cầu có thể thay đổi theo môi trường, thiết bị hoặc tình trạng tạm thời. Thiết kế nhiều phương thức tương tác và cho phép người dùng chọn cách phù hợp mà không yêu cầu họ khai báo chẩn đoán y tế.
+Not every screen reader user has the same needs; not everyone with motor impairments is unable to use a phone; and needs can change depending on environment, device, or temporary conditions. Design multiple interaction methods and let users choose what fits them without requiring them to disclose medical diagnoses.
 
-## 2. Các nguyên tắc nền tảng
+## 2. Foundational principles
 
-- **Perceivable:** thông tin, trạng thái và hướng dẫn có thể được nhận biết bằng nhiều giác quan hoặc công nghệ hỗ trợ.
-- **Operable:** mọi thao tác đều có thể thực hiện bằng phương thức phù hợp, đặc biệt là bàn phím và switch.
-- **Understandable:** nội dung, thứ tự và kết quả hành động rõ ràng, nhất quán.
-- **Robust:** giao diện hoạt động với trình duyệt, screen reader và công nghệ hỗ trợ phổ biến.
-- **Predictable:** focus, điều hướng và trạng thái không thay đổi bất ngờ.
-- **Recoverable:** lỗi có thể sửa mà không phải làm lại toàn bộ quy trình.
-- **Secure by design:** lựa chọn thay thế không làm yếu xác minh danh tính hoặc mở đường bypass.
+- **Perceivable:** information, states, and instructions can be perceived through multiple senses or assistive technologies.
+- **Operable:** all actions can be performed using suitable methods, especially keyboards and switches.
+- **Understandable:** content, sequencing, and action outcomes are clear and consistent.
+- **Robust:** the interface works with common browsers, screen readers, and assistive technologies.
+- **Predictable:** focus, navigation, and states do not change unexpectedly.
+- **Recoverable:** errors can be corrected without restarting the entire process.
+- **Secure by design:** alternatives do not weaken identity verification or open bypass paths.
 
-WCAG 2.2 đưa ra tiêu chí **Accessible Authentication (Minimum) 3.3.8** ở mức AA và **Accessible Authentication (Enhanced) 3.3.9** ở mức AAA. Các tiêu chí này tập trung tránh bắt buộc người dùng thực hiện cognitive function test trong quá trình authentication, với các điều kiện và ngoại lệ được tiêu chí quy định. Khi thiết kế, cần đọc đúng phiên bản WCAG áp dụng và đánh giá toàn bộ luồng, không chỉ màn hình nhập password.
+WCAG 2.2 defines **Accessible Authentication (Minimum) 3.3.8** at Level AA and **Accessible Authentication (Enhanced) 3.3.9** at Level AAA. These criteria focus on avoiding requiring users to perform a cognitive function test during authentication, subject to the conditions and exceptions specified in the standard. When designing, read the applicable WCAG version carefully and evaluate the entire flow, not only the password entry screen.
 
-## 3. Hiểu các rào cản thường gặp
+## 3. Understanding common barriers
 
-| Nhu cầu hoặc tình huống | Rào cản có thể xuất hiện | Thiết kế hỗ trợ |
+| Need or situation | Potential barriers | Supportive design |
 | --- | --- | --- |
-| Thị lực kém hoặc mù | Label thiếu, focus không rõ, CAPTCHA hình ảnh | Semantic HTML, screen reader labels, text alternatives |
-| Khó phân biệt màu | Trạng thái chỉ dùng màu đỏ/xanh | Text/icon có nhãn, contrast đủ |
-| Hạn chế vận động | Target nhỏ, drag-only, timeout ngắn | Target đủ lớn, keyboard/switch, thời gian linh hoạt |
-| Khó nghe | OTP/challenge chỉ qua âm thanh | Kênh text tương đương |
-| Khác biệt nhận thức/trí nhớ | Câu đố, ghi nhớ password, hướng dẫn dài | Password manager, passkey, nội dung ngắn và rõ |
-| Khó đọc hoặc ngôn ngữ khác | Error mơ hồ, thuật ngữ khó | Ngôn ngữ đơn giản, bản dịch, ví dụ |
-| Nhạy cảm với chuyển động | Focus/animation thay đổi liên tục | Tôn trọng reduced motion, trạng thái ổn định |
-| Thiết bị/công nghệ hỗ trợ cũ | Control custom không tương thích | Native control, semantic, progressive enhancement |
-| Tình huống tạm thời | Một tay bận, ánh sáng kém, mạng yếu | Nhiều phương thức, retry và continuation |
+| Low vision or blindness | Missing labels, unclear focus, image CAPTCHAs | Semantic HTML, screen reader labels, text alternatives |
+| Color vision deficiency | Status shown only in red/green | Labeled text/icons, sufficient contrast |
+| Motor impairments | Small targets, drag-only actions, short timeouts | Adequately sized targets, keyboard/switch support, flexible timing |
+| Hearing loss | Audio-only OTP/challenge | Equivalent text channel |
+| Cognitive/memory differences | Puzzles, password memorization, long instructions | Password managers, passkeys, short and clear copy |
+| Reading difficulty or different language | Vague errors, hard jargon | Plain language, translations, examples |
+| Motion sensitivity | Shifting focus/constant animations | Respect reduced motion, stable states |
+| Older devices/assistive tech | Incompatible custom controls | Native controls, semantics, progressive enhancement |
+| Temporary situations | One hand busy, poor lighting, weak network | Multiple methods, retries, and continuation |
 
-Một người có thể gặp nhiều rào cản đồng thời. Không giả định một giải pháp duy nhất như audio CAPTCHA sẽ giải quyết được mọi nhu cầu.
+One person may face multiple barriers simultaneously. Never assume a single solution such as an audio CAPTCHA resolves every need.
 
-## 4. Cognitive function test và yêu cầu của WCAG
+## 4. Cognitive function tests and WCAG requirements
 
-Cognitive function test là nhiệm vụ yêu cầu người dùng nhớ, tính toán, giải câu đố, nhận dạng hoặc phiên âm thông tin để chứng minh họ là người thực hiện. Ví dụ:
+A cognitive function test is a task requiring the user to remember, calculate, solve a puzzle, recognize, or transcribe information to prove who they are. Examples:
 
-- Nhớ password không có password manager hoặc cơ chế hỗ trợ.
-- Ghi nhớ mã rồi chuyển sang màn hình khác để nhập.
-- Giải phép tính hoặc puzzle.
-- Nhận dạng ký tự méo trong CAPTCHA.
-- Chép mã từ hình ảnh hoặc âm thanh.
-- Trả lời câu hỏi kiến thức cá nhân.
+- Remembering a password without a password manager or assistive mechanism.
+- Memorizing a code and switching screens to enter it.
+- Solving arithmetic or puzzles.
+- Recognizing distorted characters in a CAPTCHA.
+- Transcribing codes from images or audio.
+- Answering personal knowledge questions.
 
-WCAG 2.2 criterion 3.3.8 đặt ra yêu cầu không bắt buộc cognitive function test trong authentication, trừ khi đáp ứng một trong các điều kiện/ngoại lệ của tiêu chí, chẳng hạn có alternative method, có mechanism hỗ trợ, dùng object recognition/personal content theo phạm vi được phép hoặc nhiệm vụ là essential. Criterion 3.3.9 ở mức AAA chặt hơn về các ngoại lệ. Đội sản phẩm nên kiểm tra văn bản tiêu chí và hướng dẫn kỹ thuật chính thức thay vì tự diễn giải ngoại lệ.
+WCAG 2.2 criterion 3.3.8 prohibits requiring a cognitive function test during authentication unless one of the criterion's conditions/exceptions is met—such as providing an alternative method, an assistive mechanism, object recognition/personal content within allowed scope, or when the task is essential. Criterion 3.3.9 at Level AAA narrows those exceptions further. Product teams should consult the official criterion text and technical guidance rather than inventing interpretations of exceptions.
 
-### 4.1. Các cách giảm gánh nặng nhận thức
+### 4.1. Ways to reduce cognitive load
 
-- Cho phép password manager tự điền và tạo password.
-- Cho phép paste vào password, OTP và recovery input.
-- Dùng autocomplete tokens đúng mục đích.
-- Không bắt người dùng nhớ hoặc chép lại thông tin giữa nhiều màn hình.
-- Hiển thị tiến trình và bước hiện tại.
-- Giữ dữ liệu đã nhập khi có lỗi có thể sửa an toàn.
-- Dùng câu chữ trực tiếp, ngắn và nhất quán.
-- Cung cấp cách thay thế CAPTCHA có thể tiếp cận.
-- Hỗ trợ passkey và các phương thức xác minh phù hợp.
+- Allow password managers to autofill and generate passwords.
+- Allow pasting into password, OTP, and recovery inputs.
+- Use autocomplete tokens for their intended purpose.
+- Do not force users to memorize or transcribe information across screens.
+- Show progress and the current step.
+- Retain entered data when safely correctable errors occur.
+- Use direct, short, consistent phrasing.
+- Provide accessible alternatives to CAPTCHA.
+- Support passkeys and suitable verification methods.
 
-### 4.2. CAPTCHA và bot defense
+### 4.2. CAPTCHA and bot defense
 
-CAPTCHA có thể tạo rào cản đáng kể cho người dùng. Nếu cần chống bot:
+CAPTCHAs can create significant barriers for users. If bot defense is needed:
 
-- Ưu tiên risk signals và rate limiting phía server trước khi bắt người dùng giải challenge.
-- Không chỉ cung cấp image CAPTCHA; có lựa chọn tương đương về accessibility.
-- Không yêu cầu audio challenge duy nhất vì người dùng có thể khiếm thính hoặc ở môi trường không nghe được.
-- Không bắt người dùng giải puzzle phức tạp hoặc dựa vào màu sắc.
-- Có phương án hỗ trợ khi challenge không thể hoàn tất.
-- Đánh giá khả năng lạm dụng của từng fallback; không cho phép bypass không giới hạn.
+- Prioritize server-side risk signals and rate limiting before forcing users to solve a challenge.
+- Do not offer image-only CAPTCHAs; provide an accessibility-equivalent alternative.
+- Do not require an audio-only challenge since users may be deaf/hard of hearing or in a noisy/quiet environment.
+- Do not force users to solve complex puzzles or rely on color perception.
+- Provide a support option when a challenge cannot be completed.
+- Evaluate the abuse potential of every fallback; do not allow unlimited bypasses.
 
-## 5. Semantic HTML và cấu trúc form đăng nhập
+## 5. Semantic HTML and sign-in form structure
 
-Native HTML controls thường có semantics và hành vi bàn phím tốt hơn custom control. Mỗi input cần label gắn đúng, mô tả rõ và trạng thái lỗi được công bố.
+Native HTML controls generally have better semantics and keyboard behavior than custom controls. Every input needs a properly bound label, clear description, and announced error state.
 
-### 5.1. Label, instruction và autocomplete
+### 5.1. Labels, instructions, and autocomplete
 
-Ví dụ form minh họa:
+Illustrative form example:
 
 ~~~html
 <form action="/login" method="post">
   <div>
-    <label for="username">Email hoặc tên tài khoản</label>
+    <label for="username">Email or username</label>
     <input
       id="username"
       name="username"
@@ -123,12 +123,12 @@ Ví dụ form minh họa:
       aria-describedby="username-help"
     />
     <p id="username-help">
-      Nhập email hoặc tên tài khoản đã đăng ký.
+      Enter your registered email or username.
     </p>
   </div>
 
   <div>
-    <label for="password">Mật khẩu</label>
+    <label for="password">Password</label>
     <input
       id="password"
       name="password"
@@ -138,70 +138,70 @@ Ví dụ form minh họa:
     />
   </div>
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Sign in</button>
 </form>
 ~~~
 
-Đây là ví dụ cấu trúc, production cần CSRF protection, server-side validation, rate limiting và error handling. Không dùng placeholder làm label duy nhất vì placeholder biến mất khi nhập và thường có contrast thấp.
+This is a structural example; production requires CSRF protection, server-side validation, rate limiting, and error handling. Never use placeholders as the sole label because placeholders disappear upon typing and often have low contrast.
 
-Autocomplete tokens có thể giúp password manager và trình duyệt hiểu trường:
+Autocomplete tokens help password managers and browsers understand fields:
 
-- `username` cho identifier dùng đăng nhập.
-- `current-password` cho password hiện tại.
-- `new-password` cho password mới.
-- `one-time-code` cho mã dùng một lần.
-- `email` hoặc `tel` khi trường thực sự yêu cầu địa chỉ email/số điện thoại.
+- `username` for the identifier used to sign in.
+- `current-password` for the current password.
+- `new-password` for a new password.
+- `one-time-code` for a one-time code.
+- `email` or `tel` when the field specifically requires an email address or phone number.
 
-Không đặt autocomplete token sai ngữ nghĩa chỉ để ép hoặc chặn password manager.
+Do not set semantically incorrect autocomplete tokens just to force or block password managers.
 
-### 5.2. Group các trường liên quan
+### 5.2. Grouping related fields
 
-Với OTP nhiều phần, dùng một input có label rõ nếu có thể. Nếu UI dùng nhiều ô:
+For multi-character OTPs, use a single clearly labeled input if possible. If the UI uses multiple boxes:
 
-- Công bố tổng số ký tự và vị trí hiện tại.
-- Hỗ trợ paste toàn bộ mã.
-- Không tự xóa dữ liệu khi focus chuyển.
-- Cho phép sửa từng ký tự bằng bàn phím.
-- Không bắt buộc dùng drag hoặc touch.
-- Cung cấp tên accessible cho từng ô.
+- Announce the total number of characters and current position.
+- Support pasting the full code.
+- Do not clear data when focus moves.
+- Allow editing individual characters via keyboard.
+- Do not require drag or touch gestures.
+- Provide an accessible name for each box.
 
-Tránh tách sáu ô nếu không có lợi ích rõ ràng; một input duy nhất thường đơn giản hơn cho screen reader, paste và password manager.
+Avoid splitting into six boxes unless there is a clear benefit; a single input is usually simpler for screen readers, pasting, and password managers.
 
-## 6. Screen reader và thông báo trạng thái
+## 6. Screen readers and status announcements
 
-Screen reader dựa vào semantics, label, role, state và thứ tự focus. Một giao diện trông rõ ràng bằng mắt vẫn có thể không sử dụng được nếu thông tin không được công bố.
+Screen readers rely on semantics, labels, roles, states, and focus order. A visually clear interface can still be unusable if information is not programmatically exposed.
 
-### 6.1. Những điều cần kiểm tra
+### 6.1. Items to verify
 
-- Mỗi input có accessible name mô tả đúng mục đích.
-- Heading phản ánh cấu trúc và thứ tự.
-- Button/link có tên duy nhất, dễ hiểu.
-- Required state và format instruction được công bố.
-- Error message gắn với trường tương ứng.
-- Status message được thông báo khi cần, không cướp focus vô cớ.
-- Focus order theo thứ tự logic.
-- Modal/dialog giữ focus và trả focus về control mở nó.
-- Nội dung mới xuất hiện được công bố mà không làm mất context.
+- Every input has an accessible name describing its exact purpose.
+- Headings reflect structure and hierarchy.
+- Buttons/links have unique, understandable names.
+- Required states and format instructions are announced.
+- Error messages are associated with the corresponding field.
+- Status messages are announced when needed without stealing focus unnecessarily.
+- Focus order follows a logical sequence.
+- Modals/dialogs trap focus appropriately and return focus to the triggering control.
+- Newly appearing content is announced without causing loss of context.
 
-### 6.2. Error summary và field error
+### 6.2. Error summaries and field errors
 
-Khi submit lỗi:
+When submission fails:
 
-1. Hiển thị summary ở đầu form.
-2. Mô tả số lỗi và cách sửa.
-3. Link tới từng trường lỗi.
-4. Đánh dấu field bằng `aria-invalid`.
-5. Liên kết mô tả lỗi bằng `aria-describedby`.
-6. Đưa focus tới summary hoặc trường đầu tiên theo pattern nhất quán.
+1. Display a summary at the top of the form.
+2. Describe the error count and how to fix them.
+3. Link to each erroneous field.
+4. Mark fields with `aria-invalid`.
+5. Associate error descriptions with `aria-describedby`.
+6. Move focus to the summary or first erroneous field using a consistent pattern.
 
-Ví dụ:
+Example:
 
 ~~~html
 <div id="login-errors" role="alert" tabindex="-1">
-  Không thể đăng nhập. Hãy kiểm tra thông tin và thử lại.
+  Unable to sign in. Please check your details and try again.
 </div>
 
-<label for="otp">Mã xác minh</label>
+<label for="otp">Verification code</label>
 <input
   id="otp"
   name="otp"
@@ -210,319 +210,319 @@ Ví dụ:
   aria-invalid="true"
   aria-describedby="otp-error"
 />
-<p id="otp-error">Mã đã hết hạn. Hãy yêu cầu mã mới.</p>
+<p id="otp-error">This code has expired. Please request a new code.</p>
 ~~~
 
-Nội dung error cần tránh account enumeration. Ví dụ, login có thể dùng thông báo chung khi identifier/password không hợp lệ; OTP hết hạn có thể được thông báo cụ thể vì người dùng đã qua bước xác định transaction, miễn là không tiết lộ thông tin nhạy cảm. Cân bằng usability, privacy và threat model.
+Error content must avoid account enumeration. For example, login can use a generic message when identifier/password is invalid; an expired OTP can be reported specifically because the user has already passed the transaction identification step, provided no sensitive data is exposed. Balance usability, privacy, and the threat model.
 
-### 6.3. Live region
+### 6.3. Live regions
 
-Dùng live region cho thông báo trạng thái như “Đang xác minh”, “Mã đã được gửi” hoặc “Không thể kết nối”. Không đặt toàn bộ form vào live region khiến screen reader đọc lại liên tục. Tránh thông báo quá dày khi mỗi ký tự được nhập.
+Use live regions for status messages such as “Verifying”, “Code sent”, or “Unable to connect”. Do not wrap the entire form in a live region causing screen readers to re-read everything constantly. Avoid overly chatty announcements on every keystroke.
 
-## 7. Bàn phím, switch control và focus
+## 7. Keyboards, switch controls, and focus
 
-Người dùng có thể điều hướng bằng Tab, Shift+Tab, Enter, Space và các phím điều khiển của công nghệ hỗ trợ.
+Users may navigate using Tab, Shift+Tab, Enter, Space, and assistive technology controls.
 
-- Mọi chức năng phải dùng được bằng bàn phím.
-- Không tạo keyboard trap.
-- Focus indicator rõ ràng và không bị sticky header/modal che.
-- Thứ tự focus khớp thứ tự nội dung.
-- Không yêu cầu thao tác drag-only; cung cấp button hoặc control thay thế.
-- Không tự chuyển focus khi người dùng chưa thực hiện hành động rõ ràng.
-- Không tự submit khi người dùng vừa nhập đủ ký tự nếu việc đó gây mất cơ hội kiểm tra/sửa.
-- Cho phép hiển thị/ẩn password bằng button có accessible name và trạng thái.
-- Các target tương tác có kích thước phù hợp; WCAG 2.2 có tiêu chí Target Size (Minimum) với các ngoại lệ cụ thể.
+- All functionality must be operable by keyboard.
+- No keyboard traps.
+- Focus indicators are clear and not obscured by sticky headers/modals.
+- Focus order matches content order.
+- Do not require drag-only interactions; provide buttons or alternative controls.
+- Do not move focus automatically without explicit user action.
+- Do not auto-submit as soon as the last character is typed if that prevents reviewing/editing.
+- Allow showing/hiding passwords via a button with an accessible name and state.
+- Interactive targets have appropriate sizes; WCAG 2.2 includes a Target Size (Minimum) criterion with specific exceptions.
 
-### 7.1. Focus sau lỗi
+### 7.1. Focus after errors
 
-Nếu submit thất bại, focus cần đưa người dùng tới nơi họ có thể hiểu và sửa lỗi. Không để focus biến mất về document body hoặc nhảy về đầu trang không rõ lý do.
+If submission fails, focus should take users where they can understand and fix the error. Never let focus drop to the document body or jump to the top of the page without reason.
 
-### 7.2. Không phụ thuộc hover
+### 7.2. Do not rely on hover
 
-Hướng dẫn quan trọng không chỉ xuất hiện khi hover. Tooltip cần truy cập được bằng keyboard và touch; nội dung cần thiết nên hiển thị trực tiếp.
+Important instructions must not appear only on hover. Tooltips must be reachable by keyboard and touch; essential instructions should be visible directly.
 
-## 8. Thị giác, tương phản và phóng to
+## 8. Vision, contrast, and zoom
 
-- Text và control có contrast phù hợp tiêu chí WCAG áp dụng.
-- Không dùng màu sắc làm tín hiệu duy nhất cho success/error.
-- Hỗ trợ zoom và text resizing mà không mất chức năng.
-- Layout reflow khi viewport hẹp hoặc zoom lớn.
-- Không cắt label, error, OTP timer hoặc nút submit.
-- Focus indicator đủ rõ trên cả light/dark theme.
-- Không truyền đạt trạng thái chỉ qua animation hoặc icon không nhãn.
-- Hỗ trợ high contrast/forced colors khi nền tảng cung cấp.
+- Text and controls meet contrast requirements of the applicable WCAG standard.
+- Do not use color as the sole indicator for success/error.
+- Support zoom and text resizing without loss of functionality.
+- Layout reflows properly at narrow viewports or high zoom.
+- Do not clip labels, errors, OTP timers, or submit buttons.
+- Focus indicators are sufficiently visible on both light and dark themes.
+- Do not convey status solely through animations or unlabeled icons.
+- Support high contrast/forced colors where provided by the platform.
 
-Authentication thường có nội dung ngắn, nhưng người dùng có thể cần phóng to để đọc OTP, recovery instruction hoặc thông tin thiết bị. Kiểm tra form ở zoom cao, text spacing và viewport nhỏ.
+Authentication screens usually have concise content, yet users may still need high zoom to read OTPs, recovery instructions, or device details. Test forms under high zoom, text spacing adjustments, and small viewports.
 
-## 9. Thời gian, timeout và OTP
+## 9. Timing, timeouts, and OTPs
 
-Timeout ngắn có thể làm người dùng screen reader, switch control hoặc người cần thêm thời gian thất bại dù họ nhập đúng.
+Short timeouts can cause screen reader users, switch control users, or people needing more time to fail even when entering correct data.
 
-### 9.1. Session timeout
+### 9.1. Session timeouts
 
-- Cảnh báo trước khi session hết hạn nếu có thể.
-- Cho phép kéo dài session bằng thao tác rõ ràng khi policy cho phép.
-- Giữ nội dung chưa gửi nếu an toàn.
-- Khi session hết hạn, giải thích cách đăng nhập lại và giữ context không nhạy cảm.
-- Không để người dùng mất dữ liệu chỉ vì form bị timeout.
-- Với thao tác đặc quyền, có thể yêu cầu reauthentication thay vì giữ session vô hạn.
+- Warn before session expiration whenever possible.
+- Allow extending the session with an explicit action when policy permits.
+- Preserve unsubmitted content if safe.
+- When a session expires, explain how to sign in again and retain non-sensitive context.
+- Never cause data loss simply because a form timed out.
+- For privileged actions, require reauthentication instead of keeping sessions alive indefinitely.
 
 ### 9.2. OTP expiry
 
-- Chọn TTL dựa trên threat model và khả năng nhập thực tế.
-- Hiển thị thời gian còn lại bằng text dễ hiểu nếu có countdown.
-- Không chỉ dùng vòng tròn hoặc màu sắc để báo expiry.
-- Có resend path với rate limit và abuse detection.
-- Không tạo nhiều OTP đồng thời nếu server chỉ chấp nhận một mã; giải thích mã mới thay mã cũ.
-- Hỗ trợ paste và autofill.
-- Không xóa input hoặc chuyển focus quá nhanh.
-- Khi mã hết hạn, cho phép yêu cầu mã mới mà không phải bắt đầu lại toàn bộ login.
+- Choose TTL based on the threat model and realistic entry time.
+- Show remaining time in plain text if a countdown is present.
+- Do not rely solely on a spinner or color to indicate expiry.
+- Provide a resend path with rate limiting and abuse detection.
+- Do not issue multiple concurrent valid OTPs if the server accepts only one; explain that a new code replaces the old one.
+- Support paste and autofill.
+- Do not clear inputs or shift focus too quickly.
+- When a code expires, allow requesting a new one without restarting the entire login.
 
-### 9.3. Countdown và motion
+### 9.3. Countdowns and motion
 
-Countdown không nên cập nhật live announcement mỗi giây. Thông báo các mốc hữu ích, ví dụ “Mã còn hiệu lực khoảng một phút” và “Mã đã hết hạn”. Tôn trọng reduced motion và tránh animation gây mất tập trung.
+Countdowns should not fire live announcements every second. Announce helpful milestones such as “Code valid for about one minute” and “Code expired”. Respect reduced motion settings and avoid distracting animations.
 
-## 10. Password manager và password UX
+## 10. Password managers and password UX
 
-Password manager giúp người dùng tạo và lưu password dài, duy nhất, giảm việc nhớ và tái sử dụng password. Chặn password manager thường làm giảm cả accessibility lẫn security.
+Password managers help users generate and store long, unique passwords, reducing memorization and password reuse. Blocking password managers typically degrades both accessibility and security.
 
-- Cho phép paste vào password field.
-- Không chặn autofill hoặc browser credential manager.
-- Dùng `autocomplete="username"` và `current-password` đúng ngữ nghĩa.
-- Dùng `new-password` cho đăng ký/đổi password.
-- Cho phép password dài và passphrase.
-- Không ép quy tắc ký tự phức tạp khó nhớ nếu không có căn cứ; ưu tiên length và breached-password screening.
-- Không cắt ngắn password âm thầm.
-- Không tự trim hoặc normalize password theo cách thay đổi secret mà người dùng nhập.
-- Có nút show/hide password truy cập được.
-- Không bắt người dùng nhập password hai lần nếu không cần thiết.
+- Allow pasting into password fields.
+- Do not block autofill or browser credential managers.
+- Use `autocomplete="username"` and `current-password` semantically.
+- Use `new-password` for registration/password changes.
+- Allow long passwords and passphrases.
+- Do not enforce hard-to-remember character-complexity rules without justification; prioritize length and breached-password screening.
+- Do not silently truncate passwords.
+- Do not automatically trim or normalize passwords in ways that alter the secret the user entered.
+- Provide an accessible show/hide password button.
+- Do not force users to type passwords twice unnecessarily.
 
-### 10.1. Paste và clipboard
+### 10.1. Paste and clipboard
 
-Không disable paste chỉ để chống copy/paste password. Người dùng password manager, switch control hoặc công nghệ hỗ trợ có thể cần thao tác này. Nếu cần chống credential theft, dùng MFA chống phishing, rate limit, device security và detection thay vì cấm paste.
+Do not disable paste just to prevent password copy/pasting. Users of password managers, switch controls, or assistive technologies may rely on this action. To defend against credential theft, use phishing-resistant MFA, rate limiting, device security, and detection rather than banning paste.
 
 ### 10.2. Password reveal
 
-Nút show/hide phải:
+The show/hide button must:
 
-- Có tên như “Hiển thị mật khẩu” và “Ẩn mật khẩu”.
-- Công bố trạng thái hiện tại.
-- Không làm mất focus hoặc xóa password.
-- Không bật mặc định trên thiết bị công cộng nếu có risk.
-- Giữ nguyên label và autocomplete.
+- Have clear names such as “Show password” and “Hide password”.
+- Announce its current state.
+- Not lose focus or clear the password.
+- Not be enabled by default on public devices where risk exists.
+- Preserve the label and autocomplete behavior.
 
-## 11. MFA UX có thể tiếp cận
+## 11. Accessible MFA UX
 
-MFA có nhiều hình thức và mỗi hình thức tạo rào cản khác nhau. Cung cấp lựa chọn đã được đánh giá bảo mật, phù hợp thiết bị và nhu cầu người dùng.
+MFA takes many forms, and each creates different barriers. Offer security-evaluated choices suited to users’ devices and needs.
 
-| Phương thức | Rào cản có thể gặp | Cải thiện |
+| Method | Potential barriers | Improvements |
 | --- | --- | --- |
-| TOTP app | Chuyển app, chép mã, hết hạn | Paste/autofill, một input, timer rõ, alternative factor |
-| Push notification | Khó nghe/nhìn prompt, fatigue | Hiển thị context, approve/deny rõ, rate limit |
-| SMS/voice OTP | Phụ thuộc mạng, hearing/accessibility, SIM swap | Có phương thức khác, không xem SMS là factor mạnh nhất |
-| Security key | Cổng USB/NFC, thao tác vật lý | Hỗ trợ nhiều connector và phương thức thay thế |
-| Passkey | Thiết bị/OS/provider không tương thích | Cross-device flow và fallback có assurance |
-| Recovery code | Phải lưu/nhớ/nhập mã | Password manager/secure storage và regeneration có kiểm soát |
+| TOTP app | App switching, transcribing codes, expiry | Paste/autofill, single input, clear timer, alternative factors |
+| Push notification | Hard to hear/see prompts, fatigue | Display context, clear approve/deny, rate limit |
+| SMS/voice OTP | Network dependency, hearing/accessibility, SIM swap | Provide other methods, do not treat SMS as the strongest factor |
+| Security key | USB/NFC ports, physical touch | Support multiple connectors and alternative methods |
+| Passkey | Incompatible device/OS/provider | Cross-device flow and assured fallbacks |
+| Recovery code | Must save/remember/enter code | Password manager/secure storage and controlled regeneration |
 
 ### 11.1. TOTP
 
-- Dùng một ô nhập cho mã nếu có thể.
-- Cho phép paste toàn bộ mã.
-- Dùng input mode numeric nhưng không ép keyboard layout sai trên mọi locale.
-- Có label, hướng dẫn và error rõ.
-- Không tự chuyển focus hoặc submit khi người dùng chưa sẵn sàng.
-- Có phương thức thay thế phù hợp; TOTP không có resend nhưng có thể dùng time sync/help flow.
-- Không hiển thị seed TOTP sau enrollment.
+- Use a single input box for the code if possible.
+- Allow pasting the full code.
+- Use numeric input mode without forcing incompatible keyboard layouts across locales.
+- Provide clear labels, instructions, and errors.
+- Do not auto-advance focus or auto-submit before the user is ready.
+- Provide a suitable alternative method; TOTP has no resend, but time-sync/help flows can assist.
+- Do not display the TOTP seed after enrollment.
 
 ### 11.2. Push MFA
 
-- Hiển thị app, location/device context ở mức phù hợp.
-- Nút Approve và Deny có label rõ, target đủ lớn.
-- Không dùng chỉ màu xanh/đỏ.
-- Hạn chế số prompt và có cooldown.
-- Không yêu cầu người dùng approve để “thử xem”.
-- Cho phép report prompt không yêu cầu.
+- Display app, location/device context at an appropriate level.
+- Approve and Deny buttons have clear labels and adequate touch targets.
+- Do not rely solely on green/red colors.
+- Limit prompt frequency and apply cooldowns.
+- Never ask users to approve “just to test”.
+- Allow reporting unsolicited prompts.
 
 ### 11.3. Fallback MFA
 
-Fallback không được yếu đến mức trở thành đường bypass. Ví dụ, nếu primary factor là passkey, fallback SMS có thể tạo risk SIM swap; cần xem account sensitivity và recovery assurance. Có thể cung cấp nhiều factor độc lập, nhưng không ép người dùng chỉ có một phương thức không phù hợp.
+Fallbacks must not be so weak that they become bypasses. For instance, if the primary factor is a passkey, an SMS fallback can introduce SIM-swap risk; consider account sensitivity and recovery assurance. Multiple independent factors can be offered, rather than forcing users into a single unsuitable method.
 
-## 12. Passkey và WebAuthn UX
+## 12. Passkey and WebAuthn UX
 
-Passkey giảm gánh nặng nhớ password và có khả năng chống phishing nhờ credential gắn với RP ID/origin. Tuy nhiên, trải nghiệm enrollment và sử dụng cần hỗ trợ nhiều thiết bị, nền tảng và công nghệ hỗ trợ.
+Passkeys reduce password memorization and provide phishing resistance through credentials bound to RP ID/origin. However, enrollment and sign-in experiences must support diverse devices, platforms, and assistive technologies.
 
 ### 12.1. Enrollment
 
-- Giải thích passkey là gì bằng ngôn ngữ dễ hiểu.
-- Nói rõ passkey sẽ được lưu/sync ở đâu theo nền tảng.
-- Không yêu cầu user hiểu thuật ngữ private/public key.
-- Cho phép hủy mà không khóa account.
-- Xác minh lại user trước khi thêm credential.
-- Đặt tên credential theo thiết bị/ngày hoặc cho phép người dùng tự đặt.
-- Cung cấp cách quản lý, xem và xóa passkey.
-- Thông báo khi passkey mới được đăng ký.
+- Explain what a passkey is in plain language.
+- Clarify where the passkey will be stored/synced according to the platform.
+- Do not require users to understand private/public key terminology.
+- Allow cancelling without locking the account.
+- Re-verify the user before adding a credential.
+- Name credentials by device/date or let users choose a name.
+- Provide ways to manage, view, and remove passkeys.
+- Notify when a new passkey is registered.
 
 ### 12.2. Sign-in
 
-- Nút “Đăng nhập bằng passkey” có accessible name rõ.
-- Hỗ trợ conditional mediation/autofill khi platform/browser hỗ trợ.
-- Không giả định thiết bị có biometric hoặc màn hình cảm ứng.
-- Cung cấp cross-device authentication qua QR/Bluetooth khi được hỗ trợ và có hướng dẫn text.
-- Có đường quay lại phương thức khác mà không reset toàn bộ form.
-- Giải thích lỗi như “Không tìm thấy passkey cho tài khoản này” mà không tiết lộ account existence ở nơi cần bảo vệ enumeration.
+- “Sign in with a passkey” button has a clear accessible name.
+- Support conditional mediation/autofill when supported by platform/browser.
+- Do not assume the device has biometrics or a touchscreen.
+- Offer cross-device authentication via QR/Bluetooth when supported, along with text instructions.
+- Provide a way back to another method without resetting the whole form.
+- Explain errors such as “No passkey found for this account” without disclosing account existence where enumeration protection is required.
 
 ### 12.3. Biometric UX
 
-Sinh trắc học thường được xác minh cục bộ trên authenticator/device; server nhận kết quả WebAuthn assertion chứ không nhận vân tay hoặc khuôn mặt. Giao diện nên giải thích điều này chính xác, không hứa rằng website lưu biometric. Cũng cần lựa chọn thay thế khi người dùng không thể hoặc không muốn dùng biometric.
+Biometrics are typically verified locally on the authenticator/device; the server receives a WebAuthn assertion rather than fingerprints or facial scans. The interface should explain this accurately and never claim the website stores biometrics. Alternatives must also be available when users cannot or prefer not to use biometrics.
 
-### 12.4. Fallback và account recovery
+### 12.4. Fallbacks and account recovery
 
-Passkey không loại bỏ nhu cầu recovery. Người dùng có thể mất thiết bị, mất quyền truy cập cloud account hoặc đổi nền tảng. Cung cấp quy trình phục hồi được xác minh, có audit, thông báo và kiểm tra session/factor cũ. Không dùng một link email yếu làm fallback cho account có assurance cao.
+Passkeys do not eliminate the need for recovery. Users can lose devices, lose access to a cloud account, or switch platforms. Provide a verified, audited recovery process with notifications and reviews of old sessions/factors. Never use a weak email link as fallback for high-assurance accounts.
 
-## 13. Error messages và privacy
+## 13. Error messages and privacy
 
-Thông báo lỗi phải hữu ích mà không tiết lộ dữ liệu cho attacker.
+Error messages must be helpful without leaking data to attackers.
 
 ### 13.1. Login errors
 
-Với identifier/password, thông báo chung như “Không thể đăng nhập với thông tin này” có thể giảm account enumeration. Nhưng vẫn cần hướng dẫn rõ cách sửa: kiểm tra bàn phím, thử password manager, dùng recovery hoặc liên hệ support. Không dùng lỗi chỉ có mã số.
+For identifier/password, a generic message like “Unable to sign in with these details” helps reduce account enumeration. Still, give clear troubleshooting guidance: check keyboard layout, try a password manager, use recovery, or contact support. Never display error codes alone.
 
 ### 13.2. MFA errors
 
-Thông báo cụ thể có thể phù hợp khi người dùng đã bắt đầu một challenge:
+Specific messages may be appropriate once the user has started a challenge:
 
-- “Mã không đúng. Hãy kiểm tra mã mới nhất trong ứng dụng.”
-- “Mã đã hết hạn. Yêu cầu mã mới.”
-- “Thông báo xác minh đã hết hạn. Bắt đầu lại để nhận yêu cầu mới.”
-- “Thiết bị không hỗ trợ phương thức này. Chọn một cách xác minh khác.”
+- “Incorrect code. Check the latest code in your authenticator app.”
+- “Code expired. Request a new code.”
+- “Verification prompt expired. Restart to receive a new request.”
+- “This device does not support this method. Choose another verification option.”
 
-Không hiển thị seed, token, recovery code hoặc lý do chi tiết có thể giúp attacker vượt policy.
+Never display seeds, tokens, recovery codes, or detailed policy reasons that could help attackers bypass controls.
 
-### 13.3. Không đổ lỗi cho người dùng
+### 13.3. Do not blame the user
 
-Tránh thông báo như “Bạn nhập sai” hoặc “Bạn làm sai quy trình”. Dùng câu mô tả trạng thái và hành động tiếp theo. Người dùng có thể gặp lỗi do mạng, đồng hồ thiết bị, server hoặc authenticator.
+Avoid messages like “You typed it wrong” or “You followed the wrong steps”. Use sentences describing status and the next action. Users may fail due to network issues, device clock drift, server errors, or authenticator problems.
 
-## 14. Recovery UX và support-assisted authentication
+## 14. Recovery UX and support-assisted authentication
 
-Recovery thường là điểm yếu nhất của authentication. Một luồng dễ tiếp cận nhưng identity proofing yếu sẽ cho attacker chiếm account.
+Recovery is often the weakest link in authentication. An accessible flow with weak identity proofing allows attackers to take over accounts.
 
 ### 14.1. Recovery journey
 
-1. Cho người dùng biết các phương thức khôi phục hiện có.
-2. Giải thích thông tin nào cần chuẩn bị và thời gian dự kiến.
-3. Cho phép chọn phương thức phù hợp với khả năng/thiết bị.
-4. Xác minh danh tính bằng assurance tương xứng với account.
-5. Hiển thị trạng thái pending và cách tiếp tục.
-6. Thông báo qua kênh đã xác minh trước đó.
-7. Sau recovery, revoke session/factor/token theo policy.
-8. Cung cấp cách đăng ký lại passkey/MFA và xem lịch sử bảo mật.
+1. Inform users of available recovery methods.
+2. Explain what information to prepare and the expected timeframe.
+3. Allow choosing a method suited to their abilities/devices.
+4. Verify identity with assurance commensurate with the account.
+5. Display pending status and how to continue.
+6. Notify via previously verified channels.
+7. After recovery, revoke sessions/factors/tokens according to policy.
+8. Provide ways to re-enroll passkeys/MFA and review security history.
 
-### 14.2. Không phụ thuộc một kênh duy nhất
+### 14.2. Do not rely on a single channel
 
-Nếu SMS không hoạt động hoặc người dùng không thể nghe cuộc gọi, cần lựa chọn thay thế có assurance phù hợp. Nếu email bị compromise, không dùng chính email đó làm bằng chứng độc lập. Có thể kết hợp recovery code, thiết bị tin cậy, identity proofing hoặc support workflow với dual control.
+If SMS does not work or the user cannot hear phone calls, provide alternatives with appropriate assurance. If email is compromised, do not rely on that email alone as independent proof. Combine recovery codes, trusted devices, identity proofing, or support workflows with dual control.
 
-### 14.3. Support agent
+### 14.3. Support agents
 
-- Giao diện support có hướng dẫn rõ và accessible.
-- Không yêu cầu người dùng đọc OTP hoặc gửi recovery code.
-- Agent không được xem password, private key hoặc secret.
-- Reset factor cần xác minh actor/subject và approval.
-- Các thao tác hỗ trợ được audit.
-- Người dùng được thông báo sau thay đổi bảo mật.
-- Có escalation khi người dùng không thể hoàn tất phương thức tiêu chuẩn.
+- Support interfaces have clear, accessible guidance.
+- Never ask users to read OTPs or send recovery codes.
+- Agents must not view passwords, private keys, or secrets.
+- Factor resets require verifying the actor/subject and approval.
+- Support actions are audited.
+- Users are notified after security changes.
+- Provide escalation paths when users cannot complete standard methods.
 
-## 15. Localization và ngôn ngữ dễ hiểu
+## 15. Localization and plain language
 
-- Dùng ngôn ngữ người dùng đã chọn và giữ lựa chọn xuyên suốt flow.
-- Tránh dịch máy các thuật ngữ bảo mật quan trọng mà không review.
-- Dùng câu ngắn, động từ trực tiếp và hướng dẫn theo từng bước.
-- Không phụ thuộc idiom, màu sắc hoặc biểu tượng văn hóa.
-- Format ngày, giờ, số và số điện thoại theo locale.
-- Không giả định mọi tên người hoặc email tuân theo một format cụ thể.
-- Cho phép text resize và không cắt nội dung khi dịch dài hơn.
-- Giải thích thuật ngữ như passkey, authenticator và recovery code bằng ví dụ.
+- Use the user’s selected language and preserve it throughout the flow.
+- Avoid unreviewed machine translation of critical security terms.
+- Use short sentences, direct verbs, and step-by-step instructions.
+- Do not rely on idioms, colors, or cultural symbols.
+- Format dates, times, numbers, and phone numbers by locale.
+- Do not assume all personal names or emails follow one specific format.
+- Allow text resizing and do not truncate longer translated strings.
+- Explain terms like passkey, authenticator, and recovery code with examples.
 
-Không đưa thông tin kỹ thuật quá mức vào lỗi đăng nhập. Có thể cung cấp link “Tìm hiểu thêm” tới tài liệu hỗ trợ accessible.
+Do not pack excessive technical detail into login errors. Offer a “Learn more” link to accessible help documentation.
 
-## 16. Mobile, responsive và assistive technology
+## 16. Mobile, responsive, and assistive technology
 
 ### 16.1. Mobile
 
-- Target đủ lớn và có khoảng cách phù hợp.
-- Hỗ trợ screen reader và switch control của hệ điều hành.
-- Không phụ thuộc gesture phức tạp.
-- Hỗ trợ paste/autofill và bàn phím phù hợp.
-- Không yêu cầu chuyển app nhiều lần mà mất transaction state.
-- QR cross-device flow có hướng dẫn text và lựa chọn khác.
-- Orientation change không làm mất dữ liệu.
-- Keyboard mở không che nút tiếp tục hoặc error.
+- Sufficiently large targets with adequate spacing.
+- Support OS screen readers and switch controls.
+- Do not rely on complex gestures.
+- Support paste/autofill and appropriate keyboards.
+- Do not require switching apps repeatedly in ways that lose transaction state.
+- Cross-device QR flows include text instructions and alternatives.
+- Orientation changes do not lose data.
+- Opening the keyboard does not obscure the continue button or errors.
 
 ### 16.2. Desktop
 
-- Toàn bộ flow dùng được bằng keyboard.
-- Browser password manager/autofill hoạt động.
-- Zoom/reflow không làm mất nút hoặc thông tin.
-- Dialog, popup và external identity provider có focus management rõ.
-- Không mở tab mới bất ngờ mà không thông báo.
+- Entire flow operable by keyboard.
+- Browser password managers/autofill work properly.
+- Zoom/reflow does not drop buttons or information.
+- Dialogs, popups, and external identity providers have proper focus management.
+- Do not open new tabs unexpectedly without warning.
 
-### 16.3. Công nghệ hỗ trợ
+### 16.3. Assistive technologies
 
-Kiểm thử với tổ hợp đại diện:
+Test with representative combinations:
 
-- NVDA/JAWS với trình duyệt desktop phổ biến.
-- VoiceOver trên macOS/iOS.
-- TalkBack trên Android.
+- NVDA/JAWS with common desktop browsers.
+- VoiceOver on macOS/iOS.
+- TalkBack on Android.
 - Keyboard-only.
-- Switch control hoặc voice control khi nền tảng hỗ trợ.
-- Browser zoom và OS text scaling.
-- High contrast/forced colors và reduced motion.
+- Switch control or voice control where supported by the platform.
+- Browser zoom and OS text scaling.
+- High contrast/forced colors and reduced motion.
 
-Không cần tuyên bố hỗ trợ mọi tổ hợp có thể tồn tại. Cần định nghĩa support matrix, test theo nhóm người dùng thực và ghi giới hạn đã biết.
+You do not need to claim support for every conceivable combination. Define a support matrix, test across real user groups, and document known limitations.
 
-## 17. Security và accessibility cùng lúc
+## 17. Security and accessibility together
 
-Accessibility không đòi hỏi giảm assurance. Thường có thể cải thiện cả hai bằng cách giảm thao tác dễ sai, tăng lựa chọn và dùng xác minh mạnh hơn.
+Accessibility does not require lowering assurance. You can often improve both by reducing error-prone interactions, increasing options, and using stronger verification.
 
-| Vấn đề | Cách làm gây rào cản | Thiết kế tốt hơn |
+| Issue | Barrier-creating practice | Better design |
 | --- | --- | --- |
-| Password manager | Chặn paste/autofill | Cho phép manager, breached-password screening và MFA |
-| CAPTCHA | Puzzle hình ảnh duy nhất | Risk-based defense và lựa chọn accessible |
-| OTP | Sáu ô khó paste, timeout quá ngắn | Một input, autofill, retry/rate limit |
-| MFA | Chỉ một factor không phù hợp | Nhiều factor có assurance được đánh giá |
-| Recovery | Email link duy nhất | Nhiều recovery path có identity proofing |
-| Session | Timeout bất ngờ | Warning, extension có kiểm soát và reauth |
-| Passkey | Bắt buộc một platform | Hỗ trợ cross-device và fallback an toàn |
-| Support | Agent đọc/nhận OTP | Agent xác minh qua quy trình, không xem secret |
+| Password manager | Blocking paste/autofill | Allow managers, breached-password screening, and MFA |
+| CAPTCHA | Image-only puzzles | Risk-based defense and accessible alternatives |
+| OTP | Six hard-to-paste boxes, too-short timeout | Single input, autofill, retries/rate limits |
+| MFA | Single unsuitable factor | Multiple assurance-evaluated factors |
+| Recovery | Single email link | Multiple recovery paths with identity proofing |
+| Session | Unexpected timeout | Warnings, controlled extension, and reauth |
+| Passkey | Mandating one platform | Support cross-device and safe fallbacks |
+| Support | Agent reads/receives OTP | Agent verifies via workflow without viewing secrets |
 
-### 17.1. Alternative method phải có assurance tương xứng
+### 17.1. Alternative methods must have commensurate assurance
 
-Khi cung cấp alternative:
+When providing an alternative:
 
-- Xác định threat model và assurance cần đạt.
-- Đánh giá possession, user verification, phishing resistance và replay.
-- Ràng buộc alternative với đúng account/transaction.
-- Giới hạn rate, TTL và số lần thử.
-- Audit enrollment, use, reset và recovery.
-- Có step-up/approval cho account hoặc action nhạy cảm.
+- Define the threat model and required assurance.
+- Evaluate possession, user verification, phishing resistance, and replay.
+- Bind the alternative to the right account/transaction.
+- Limit rate, TTL, and attempt counts.
+- Audit enrollment, use, reset, and recovery.
+- Require step-up/approval for sensitive accounts or actions.
 
-Không tạo accessibility bypass dùng chung hoặc câu hỏi dễ đoán. Một phương thức thay thế cần là một luồng xác thực được thiết kế và kiểm thử riêng.
+Never create shared accessibility bypasses or easily guessed questions. An alternative method must be a separately designed and tested authentication flow.
 
-### 17.2. Không biến accessibility thành device fingerprinting
+### 17.2. Do not turn accessibility into device fingerprinting
 
-Không theo dõi hoặc phân loại người dùng theo suy đoán disability. Device signal có thể phục vụ security nếu có mục đích và consent/policy phù hợp, nhưng không nên dùng để từ chối dịch vụ vì người dùng dùng assistive technology, browser extension hoặc thiết bị khác thường.
+Do not track or profile users based on inferred disabilities. Device signals may serve security with appropriate purpose and consent/policy, but must not be used to deny service because a user uses assistive technology, browser extensions, or uncommon devices.
 
-## 18. Ví dụ: form OTP có thể tiếp cận
+## 18. Example: accessible OTP form
 
-Một form OTP tốt cần label, paste/autofill, error association và thông báo trạng thái rõ.
+A good OTP form needs clear labels, paste/autofill support, error association, and status announcements.
 
 ~~~html
 <form id="verify-form" action="/verify" method="post">
-  <h1>Xác minh đăng nhập</h1>
+  <h1>Verify sign-in</h1>
   <p id="otp-instructions">
-    Nhập mã 6 chữ số từ ứng dụng xác thực. Bạn có thể dán toàn bộ mã.
+    Enter the 6-digit code from your authenticator app. You can paste the entire code.
   </p>
 
-  <label for="otp">Mã xác minh</label>
+  <label for="otp">Verification code</label>
   <input
     id="otp"
     name="otp"
@@ -536,15 +536,15 @@ Một form OTP tốt cần label, paste/autofill, error association và thông b
   />
   <p id="otp-error" hidden></p>
 
-  <button type="submit">Xác minh</button>
+  <button type="submit">Verify</button>
   <button type="button" id="use-another-method">
-    Dùng phương thức khác
+    Use another method
   </button>
   <p id="status" role="status" aria-live="polite"></p>
 </form>
 ~~~
 
-Ví dụ minh họa cần được bổ sung server-side validation, CSRF protection, throttling và transaction binding. Nếu mã không hợp lệ, bỏ hidden, đặt aria-invalid=true, cập nhật nội dung lỗi và đưa focus theo pattern nhất quán. Không tự động gửi form chỉ vì đủ sáu ký tự; người dùng cần có cơ hội kiểm tra và chủ động xác nhận.
+This illustrative example needs server-side validation, CSRF protection, throttling, and transaction binding. If the code is invalid, remove `hidden`, set `aria-invalid=true`, update the error text, and move focus consistently. Do not auto-submit the form simply because six characters were entered; users need an opportunity to review and confirm deliberately.
 
 ### 18.1. Server-side validation
 
@@ -579,124 +579,124 @@ public VerificationResult verifyOtp(
 }
 ~~~
 
-Đây là pseudocode. Production cần chống race khi consume transaction, giới hạn retry, bảo vệ secret TOTP, xử lý clock drift theo policy và bảo đảm audit không chứa mã. Accessible UI không thay thế kiểm tra server-side hoặc replay protection.
+This is pseudocode. Production requires race-condition protection when consuming transactions, retry limits, TOTP secret protection, policy-compliant clock drift handling, and ensuring audits never record codes. An accessible UI does not replace server-side checks or replay protection.
 
-## 19. Quy trình thiết kế và kiểm thử
+## 19. Design and testing workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Map journey:** liệt kê login, step-up, enrollment, recovery, logout và error path.
-2. **Identify barriers:** đánh giá thị giác, thính giác, vận động, nhận thức, ngôn ngữ và thiết bị.
-3. **Threat model:** xác định assurance, attacker path và rủi ro fallback.
-4. **Design alternatives:** chọn nhiều phương thức có bảo mật tương xứng.
-5. **Build semantic UI:** native controls, labels, instructions, focus và error state.
-6. **Automated checks:** axe/linter/accessibility tree, HTML validation và unit tests.
-7. **Manual tests:** keyboard, screen reader, zoom, contrast, mobile và timeout.
-8. **User testing:** mời người dùng có nhu cầu đa dạng tham gia và trả công phù hợp.
-9. **Security testing:** rate limit, enumeration, replay, session binding, recovery abuse.
-10. **Release and monitor:** theo dõi completion/drop-off, support cases và security signal.
+1. **Map journey:** list login, step-up, enrollment, recovery, logout, and error paths.
+2. **Identify barriers:** assess visual, auditory, motor, cognitive, language, and device barriers.
+3. **Threat model:** define assurance, attacker paths, and fallback risks.
+4. **Design alternatives:** select multiple methods with commensurate security.
+5. **Build semantic UI:** native controls, labels, instructions, focus, and error states.
+6. **Automated checks:** axe/linter/accessibility tree, HTML validation, and unit tests.
+7. **Manual tests:** keyboard, screen reader, zoom, contrast, mobile, and timeouts.
+8. **User testing:** invite users with diverse needs and compensate them fairly.
+9. **Security testing:** rate limits, enumeration, replay, session binding, and recovery abuse.
+10. **Release and monitor:** track completion/drop-off, support cases, and security signals.
 
-### 19.1. Không chỉ đo tỷ lệ đăng nhập thành công
+### 19.1. Do not measure only login success rate
 
-Metrics hữu ích:
+Useful metrics:
 
-- Completion rate theo từng bước và phương thức.
-- Drop-off tại password, MFA, passkey enrollment và recovery.
-- Error/retry rate và timeout rate.
-- Tỷ lệ dùng alternative method.
-- Thời gian hoàn tất theo luồng, không phân loại nhạy cảm không cần thiết.
-- Support contact và recovery failure.
-- MFA bypass/exception rate.
-- Account takeover/fraud rate.
-- Accessibility defect severity và thời gian khắc phục.
+- Completion rate per step and method.
+- Drop-off at password, MFA, passkey enrollment, and recovery.
+- Error/retry rates and timeout rates.
+- Alternative method usage rates.
+- Time to complete per flow without unnecessary sensitive classification.
+- Support contact and recovery failure rates.
+- MFA bypass/exception rates.
+- Account takeover/fraud rates.
+- Accessibility defect severity and time to remediate.
 
-Không suy đoán disability từ analytics. Nếu cần phân tích theo nhóm người dùng, dùng nghiên cứu tự nguyện, privacy review và dữ liệu tối thiểu.
+Do not infer disabilities from analytics. If group-level analysis is required, use voluntary research, privacy reviews, and minimal data.
 
-## 20. Ma trận kiểm thử accessible authentication
+## 20. Accessible authentication test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Chỉ dùng keyboard để login | Tất cả field, button và link hoạt động; focus rõ |
-| Screen reader đọc form password | Label, required state, instruction và error được công bố |
-| Password manager autofill | Username/password điền đúng, không bị chặn |
-| Paste password | Hoạt động bình thường |
-| Zoom 200–400% | Không mất nội dung hoặc chức năng; layout reflow phù hợp |
-| High contrast/forced colors | Focus, control và error vẫn nhận biết được |
-| Color disabled | Error/success vẫn có text/icon/semantics |
-| Screen reader nhận OTP error | Error gắn với input và được thông báo |
-| Paste toàn bộ OTP | Một thao tác paste điền đúng mã |
-| OTP hết hạn | Có thông báo rõ và cách lấy mã mới |
-| Countdown chạy | Không spam live announcement mỗi giây |
-| Keyboard điều hướng modal MFA | Focus trap hợp lý và trả focus đúng |
-| Switch control chọn passkey | Control có label và target phù hợp |
-| Voice control kích hoạt button | Accessible name khớp tên hiển thị |
-| CAPTCHA không thể hoàn tất | Có alternative accessible với kiểm soát anti-abuse |
-| Người dùng không thể dùng SMS | Có alternative factor/recovery đã đánh giá assurance |
-| Passkey không có trên thiết bị | Cross-device/fallback được giải thích và không reset flow |
-| Passkey enrollment bị hủy | Account vẫn dùng được phương thức hiện có |
-| Recovery contact vừa bị đổi | Recovery có step-up/delay/verification phù hợp |
-| Session sắp hết hạn | Warning được công bố và có lựa chọn hợp lệ |
-| Session hết hạn khi đang nhập | Dữ liệu an toàn được giữ hoặc có hướng tiếp tục |
-| Error identifier/password | Không tiết lộ account existence |
-| Error MFA | Giải thích cách sửa mà không tiết lộ secret |
-| Người dùng dùng reduced motion | Không có animation bắt buộc để hiểu trạng thái |
-| Locale có text dài hơn | Không cắt label, error hoặc button |
-| Mobile keyboard mở | Nút tiếp tục và error không bị che |
-| Orientation change | Form state không mất ngoài ý muốn |
-| Recovery qua support | Không yêu cầu đọc OTP/password; actor/approval được audit |
-| Alternative MFA | Assurance tương xứng, rate limit và replay protection hoạt động |
-| WebAuthn origin sai | Server từ chối assertion dù UI accessible |
-| OTP replay | Server từ chối transaction đã consume |
+| Keyboard-only login | All fields, buttons, and links work; focus is clear |
+| Screen reader reading password form | Labels, required states, instructions, and errors are announced |
+| Password manager autofill | Username/password fill properly without being blocked |
+| Paste password | Works normally |
+| Zoom 200–400% | No loss of content or functionality; layout reflows cleanly |
+| High contrast/forced colors | Focus, controls, and errors remain perceivable |
+| Color disabled | Error/success still have text/icons/semantics |
+| Screen reader receiving OTP error | Error bound to input and announced |
+| Paste full OTP | Single paste enters the entire code properly |
+| OTP expired | Clear message and way to request a new code |
+| Running countdown | Does not spam live announcements every second |
+| Keyboard navigation in MFA modal | Proper focus trapping and return of focus |
+| Switch control selecting passkey | Controls have proper labels and targets |
+| Voice control activating button | Accessible name matches visible text |
+| Uncompletable CAPTCHA | Accessible alternative with anti-abuse controls |
+| User unable to use SMS | Assurance-evaluated alternative factor/recovery |
+| Passkey absent on device | Cross-device/fallback explained without resetting flow |
+| Passkey enrollment cancelled | Account can still use existing methods |
+| Recovery contact recently changed | Recovery has appropriate step-up/delay/verification |
+| Session nearing expiration | Warning announced with valid options |
+| Session expires during entry | Safe data preserved or continuation path provided |
+| Identifier/password error | Does not reveal account existence |
+| MFA error | Explains how to fix without revealing secrets |
+| Reduced motion user | No animation required to understand state |
+| Locale with longer text | Labels, errors, or buttons not clipped |
+| Mobile keyboard open | Continue button and errors not covered |
+| Orientation change | Form state not unexpectedly lost |
+| Support-assisted recovery | Never asks for OTP/password; actor/approval audited |
+| Alternative MFA | Commensurate assurance, rate limiting, and replay protection active |
+| Wrong WebAuthn origin | Server rejects assertion even if UI is accessible |
+| OTP replay | Server rejects already-consumed transaction |
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common design mistakes
 
-| Lỗi | Tác động | Cải thiện |
+| Mistake | Impact | Improvement |
 | --- | --- | --- |
-| Placeholder thay label | Screen reader và người dùng dễ quên mục đích field | Label cố định, gắn đúng input |
-| CAPTCHA hình ảnh duy nhất | Loại trừ người mù/thị lực kém | Alternative accessible và risk-based bot defense |
-| Chặn paste/autofill | Cản password manager và assistive technology | Cho phép paste/autofill, tăng bảo vệ ở server |
-| OTP nhiều ô không hỗ trợ paste | Nhập chậm và khó sửa | Một input hoặc hỗ trợ paste/focus tốt |
-| OTP timeout quá ngắn | Người dùng cần thêm thời gian thất bại | TTL hợp lý, resend và alternative |
-| Error chỉ dùng màu | Người không phân biệt màu không hiểu lỗi | Text, icon có tên và field association |
-| Focus tự nhảy bất ngờ | Mất vị trí và khó điều hướng | Focus management có chủ đích |
-| MFA duy nhất qua push | Không phù hợp một số thiết bị và dễ fatigue | Nhiều factor, context và rate limit |
-| Passkey bắt buộc một thiết bị | Khóa người dùng ngoài platform đó | Cross-device flow và fallback an toàn |
-| Recovery chỉ qua email | Mailbox bị chiếm có thể chiếm luôn account | Kênh độc lập và identity proofing |
-| Support nhận OTP | Tạo kênh lộ credential | Agent không xem secret, audit và approval |
-| Timeout không cảnh báo | Mất dữ liệu và gây lặp thao tác | Warning, continuation và reauth |
-| Custom control thiếu semantics | Screen reader không hiểu role/state | Native HTML và accessibility tree test |
-| Accessibility bypass yếu | Attacker chọn đường ít bảo vệ | Assurance tương xứng cho mọi alternative |
-| Chỉ test bằng automated scanner | Bỏ sót focus, timing và cognitive barrier | Manual và user testing |
+| Placeholder instead of label | Screen readers and users easily forget field purpose | Persistent label properly bound to input |
+| Image-only CAPTCHA | Excludes blind/low-vision users | Accessible alternative and risk-based bot defense |
+| Blocking paste/autofill | Hinders password managers and assistive technology | Allow paste/autofill, strengthen server defenses |
+| Multi-box OTP without paste support | Slow entry and hard to correct | Single input or solid paste/focus support |
+| Too-short OTP timeout | Users needing extra time fail | Reasonable TTL, resend, and alternatives |
+| Color-only errors | Users who cannot distinguish colors miss errors | Text, labeled icons, and field association |
+| Unexpected focus jumping | Disorientation and hard navigation | Deliberate focus management |
+| Push-only MFA | Unsuitable for some devices and prone to fatigue | Multiple factors, context, and rate limits |
+| Platform-locked passkey | Locks out users outside that platform | Cross-device flow and safe fallbacks |
+| Email-only recovery | Compromised mailbox can compromise account | Independent channels and identity proofing |
+| Support receiving OTPs | Creates credential exposure channel | Agents never view secrets, audit and approval |
+| Unwarned timeout | Data loss and repeated work | Warnings, continuation, and reauth |
+| Custom controls lacking semantics | Screen readers miss roles/states | Native HTML and accessibility tree testing |
+| Weak accessibility bypass | Attackers pick the least protected path | Commensurate assurance for all alternatives |
+| Testing only with automated scanners | Misses focus, timing, and cognitive barriers | Manual and user testing |
 
-## 22. Tình huống thực hành
+## 22. Practical scenario
 
-Một cổng dịch vụ yêu cầu login password, sau đó CAPTCHA hình ảnh, rồi OTP qua SMS. CAPTCHA không có alternative; OTP gồm sáu ô tự chuyển focus, mã hết hạn sau 20 giây và paste bị chặn. Người dùng có thể gọi support để bỏ MFA nhưng agent chỉ hỏi ngày sinh và email. Sau khi login, session hết hạn bất ngờ sau 5 phút mà không cảnh báo.
+A service portal requires password login, then an image CAPTCHA, then SMS OTP. The CAPTCHA has no alternative; the OTP uses six auto-advancing boxes, expires after 20 seconds, and blocks paste. Users can call support to remove MFA, but agents only ask for date of birth and email. After login, the session expires abruptly after 5 minutes with no warning.
 
-**Yêu cầu:** thiết kế lại luồng để tiếp cận hơn mà vẫn giữ assurance.
+**Task:** redesign the flow to be more accessible while preserving assurance.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Thay CAPTCHA hình ảnh duy nhất bằng risk-based bot defense, rate limiting và challenge có alternative accessible.
-2. Cho phép password manager, paste và autocomplete đúng semantics; cung cấp passkey nếu phù hợp.
-3. Thay OTP sáu ô bằng một input có label, input mode, one-time-code autocomplete, paste và error association.
-4. Điều chỉnh TTL theo threat model và khả năng sử dụng; cung cấp resend có rate limit, không spam countdown.
-5. Bổ sung factor alternative như TOTP/passkey/security key theo assurance và thiết bị hỗ trợ; không coi SMS là fallback duy nhất.
-6. Thay câu hỏi ngày sinh/email bằng identity proofing/support workflow có assurance, dual control khi cần và audit.
-7. Cảnh báo trước session timeout, cho phép gia hạn có kiểm soát và giữ nội dung an toàn.
-8. Kiểm thử keyboard, screen reader, zoom, mobile, reduced motion, recovery abuse, replay và account enumeration.
-9. Mời người dùng có nhu cầu khác nhau tham gia usability test; sửa lỗi theo mức độ ảnh hưởng.
+1. Replace the image-only CAPTCHA with risk-based bot defense, rate limiting, and a challenge with accessible alternatives.
+2. Allow password managers, paste, and semantically accurate autocomplete; offer passkeys if appropriate.
+3. Replace the six-box OTP with a single input with label, input mode, `one-time-code` autocomplete, paste, and error association.
+4. Adjust TTL to match the threat model and usability; provide rate-limited resend without spamming countdown announcements.
+5. Add alternative factors such as TOTP/passkey/security key per assurance and supported devices; do not treat SMS as the sole fallback.
+6. Replace date-of-birth/email questions with identity proofing/support workflows carrying proper assurance, dual control when needed, and auditing.
+7. Warn before session timeout, allow controlled extension, and preserve safe content.
+8. Test keyboard, screen reader, zoom, mobile, reduced motion, recovery abuse, replay, and account enumeration.
+9. Invite users with diverse needs to usability tests; fix errors prioritized by impact.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. **Accessible authentication là gì?** Luồng xác thực mà người dùng có khả năng và cách tương tác khác nhau có thể hoàn tất an toàn và độc lập.
-2. **Vì sao accessibility phải bao phủ recovery?** Recovery có thể là đường duy nhất để lấy lại account và thường là điểm yếu bảo mật.
-3. **WCAG 2.2 3.3.8 đề cập điều gì?** Tránh bắt buộc cognitive function test trong authentication trừ các điều kiện/ngoại lệ được tiêu chí quy định.
-4. **Có nên chặn paste password để chống đánh cắp không?** Không; cho phép password manager và bảo vệ bằng MFA, rate limit, phishing resistance và detection.
-5. **Vì sao một input OTP thường tốt hơn sáu ô?** Dễ label, paste, autofill, sửa lỗi và điều hướng bằng screen reader.
-6. **Passkey có tự động giải quyết mọi accessibility barrier không?** Không; enrollment, thiết bị, cross-device flow, fallback và recovery vẫn cần thiết kế.
-7. **Có nên bỏ MFA cho người dùng cần assistive technology?** Không; cung cấp phương thức thay thế có assurance tương xứng.
-8. **Error message nên như thế nào?** Rõ cách sửa, được công nghệ hỗ trợ công bố và không tiết lộ thông tin giúp enumeration.
-9. **Vì sao timeout cần được xem xét?** Người dùng có thể cần thêm thời gian để đọc, nghe, chuyển app hoặc nhập thông tin.
-10. **Làm sao kiểm chứng accessibility?** Kết hợp automated checks, keyboard/screen reader/manual testing và nghiên cứu với người dùng thực tế.
+1. **What is accessible authentication?** Authentication flows that users with diverse abilities and interaction methods can complete safely and independently.
+2. **Why must accessibility cover recovery?** Recovery may be the only path to regain an account and is often a security weak point.
+3. **What does WCAG 2.2 3.3.8 address?** Avoiding requiring cognitive function tests in authentication unless conditions/exceptions defined by the criterion are met.
+4. **Should password paste be blocked to prevent theft?** No; allow password managers and protect with MFA, rate limiting, phishing resistance, and detection.
+5. **Why is a single OTP input usually better than six boxes?** Easier to label, paste, autofill, edit errors, and navigate with a screen reader.
+6. **Do passkeys automatically solve all accessibility barriers?** No; enrollment, devices, cross-device flows, fallbacks, and recovery still require design.
+7. **Should MFA be waived for assistive technology users?** No; provide alternative methods with commensurate assurance.
+8. **How should error messages behave?** Clearly state how to fix, be announced by assistive technology, and not reveal information aiding enumeration.
+9. **Why must timeouts be carefully evaluated?** Users may need extra time to read, listen, switch apps, or enter data.
+10. **How do you verify accessibility?** Combine automated checks, keyboard/screen reader/manual testing, and research with real users.
 
-**Ghi nhớ:** Accessible authentication là khả năng hoàn tất toàn bộ hành trình đăng nhập, MFA, enrollment và recovery bằng nhiều phương thức tương tác. Dùng semantic controls, label và error rõ ràng, cho phép password manager/paste, thiết kế OTP và passkey dễ dùng, quản lý timeout hợp lý và cung cấp alternative có assurance tương xứng. Không giải quyết accessibility bằng cách bỏ MFA hoặc làm yếu recovery; hãy kiểm thử cùng công nghệ hỗ trợ và người dùng có nhu cầu đa dạng.
+**Takeaway:** Accessible authentication is the ability to complete the full journey of sign-in, MFA, enrollment, and recovery via diverse interaction methods. Use semantic controls, clear labels and errors, allow password managers/paste, design usable OTPs and passkeys, manage timeouts reasonably, and provide alternatives with commensurate assurance. Never solve accessibility by waiving MFA or weakening recovery; test alongside assistive technologies and users with diverse needs.

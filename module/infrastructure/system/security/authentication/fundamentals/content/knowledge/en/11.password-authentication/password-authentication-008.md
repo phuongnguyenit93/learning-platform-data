@@ -1,334 +1,334 @@
-# Passwordless transition — Chuyển đổi sang xác thực không mật khẩu
+# Passwordless transition — Migrating to passwordless authentication
 
-## 1. Passwordless transition là gì?
+## 1. What is passwordless transition?
 
-**Passwordless transition** là quá trình chuyển hệ thống từ mô hình đăng nhập phụ thuộc vào mật khẩu sang mô hình người dùng chứng minh quyền kiểm soát danh tính bằng phương thức khác, chẳng hạn **passkey/WebAuthn**, khóa bảo mật, authenticator trên thiết bị hoặc cơ chế đăng nhập liên kết được bảo vệ. Mục tiêu là giảm việc tạo, ghi nhớ, nhập và lưu trữ mật khẩu, đồng thời nâng khả năng chống phishing và giảm các cuộc tấn công dựa trên mật khẩu.
+**Passwordless transition** is the process of moving a system from a login model dependent on passwords to one where users prove identity control using another method, such as **passkeys/WebAuthn**, security keys, on-device authenticators, or protected federated login mechanisms. The objective is to reduce password creation, memorization, entry, and storage while improving phishing resistance and reducing password-based attacks.
 
-Chuyển đổi này là một thay đổi về **mô hình xác thực và vòng đời tài khoản**, không đơn giản là thay ô nhập mật khẩu bằng nút “Đăng nhập bằng passkey”. Hệ thống cần xử lý đăng ký credential, liên kết với đúng tài khoản, xác thực, quản lý thiết bị, khôi phục khi mất phương thức đăng nhập, chuyển đổi người dùng hiện hữu, tích hợp ứng dụng cũ và cách xử lý các trường hợp ngoại lệ.
+This transition is a shift in **authentication model and account lifecycle**, not simply swapping a password input box for a "Sign in with passkey" button. The system must handle credential enrollment, binding to the right account, verification, device management, recovery when login methods are lost, migrating existing users, integrating legacy applications, and handling exception cases.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, passwordless kết nối trực tiếp với credential, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Một luồng passwordless an toàn phải xác định rõ verifier tin cậy nào kiểm tra bằng chứng, ranh giới mạng và thiết bị nào được tin, cũng như cách chống phishing, replay và lạm dụng đăng nhập.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, passwordless connects directly to credentials, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. A secure passwordless flow must clearly identify which trusted verifier validates proof, which network and device boundaries are trusted, and how to defend against phishing, replay, and login abuse.
 
-Ví dụ: trước đây nhân viên nhập email và mật khẩu, sau đó nhập mã OTP. Khi chuyển sang passkey, trình duyệt yêu cầu authenticator tạo chữ ký cho challenge mới; máy chủ kiểm tra chữ ký bằng public key đã đăng ký, đồng thời kiểm tra challenge, RP ID và origin. Người dùng có thể xác minh cục bộ bằng PIN hoặc sinh trắc học để mở khóa authenticator. Khóa riêng không cần gửi đến máy chủ.
+For example: previously an employee entered an email and password, followed by an OTP code. After transitioning to passkeys, the browser asks the authenticator to sign a fresh challenge; the server verifies the signature using the registered public key while checking the challenge, RP ID, and origin. The user may verify locally via PIN or biometrics to unlock the authenticator. Private keys never need to be sent to the server.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích passwordless và phân biệt với MFA, SSO và passwordless recovery.
-- Mô tả vai trò của WebAuthn/FIDO2, passkey, authenticator và verifier.
-- Thiết kế quy trình chuyển đổi người dùng hiện hữu mà không tự động gắn credential sai tài khoản.
-- Xây dựng chiến lược triển khai theo giai đoạn, có fallback và kiểm soát rủi ro.
-- Bảo vệ đăng ký, thêm/gỡ passkey, đồng bộ thiết bị, khôi phục và thu hồi.
-- Đánh giá các giới hạn về thiết bị, khả năng truy cập, ứng dụng cũ, help desk và môi trường doanh nghiệp.
+- Explain passwordless authentication and distinguish it from MFA, SSO, and passwordless recovery.
+- Describe the roles of WebAuthn/FIDO2, passkeys, authenticators, and verifiers.
+- Design migration flows for existing users without automatically binding credentials to the wrong account.
+- Build a phased rollout strategy with fallbacks and risk controls.
+- Protect enrollment, adding/removing passkeys, device syncing, recovery, and revocation.
+- Evaluate constraints around devices, accessibility, legacy apps, help desks, and enterprise environments.
 
-## 2. Passwordless không đồng nghĩa với “không cần xác thực”
+## 2. Passwordless does not mean "no authentication"
 
-Passwordless chỉ nói rằng người dùng không phải nhập mật khẩu theo luồng đăng nhập chính. Hệ thống vẫn cần bằng chứng xác thực được kiểm tra bằng giao thức và chính sách rõ ràng.
+Passwordless only means the user does not have to enter a password in the primary login flow. The system still requires authentication proof verified against clear protocols and policies.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Passwordless | Đăng nhập không yêu cầu người dùng nhập mật khẩu | Passkey/WebAuthn |
-| MFA | Xác thực bằng nhiều loại yếu tố theo chính sách | Mật khẩu + authenticator; hoặc authenticator đáp ứng yêu cầu đa yếu tố |
-| SSO | Một lần xác thực được dùng để truy cập nhiều ứng dụng qua IdP | OIDC/SAML |
-| Passwordless MFA | Luồng passwordless có thuộc tính đáp ứng yêu cầu nhiều yếu tố | Passkey với user verification phù hợp chính sách |
-| Passwordless recovery | Khôi phục quyền truy cập mà không dựa vào mật khẩu | Recovery code, credential dự phòng hoặc quy trình hỗ trợ |
+| Passwordless | Logging in without requiring the user to enter a password | Passkey/WebAuthn |
+| MFA | Authenticating with multiple factor categories per policy | Password + authenticator; or an authenticator satisfying multi-factor requirements |
+| SSO | A single authentication used to access multiple applications via an IdP | OIDC/SAML |
+| Passwordless MFA | A passwordless flow whose properties satisfy multi-factor requirements | Passkey with user verification meeting policy |
+| Passwordless recovery | Regaining access without relying on passwords | Recovery codes, backup credentials, or support procedures |
 
-Một passkey có thể cung cấp trải nghiệm passwordless và, tùy cách authenticator được triển khai cùng các thuộc tính user verification, có thể đáp ứng yêu cầu đa yếu tố trong chính sách tương ứng. **Không phải mọi luồng passkey đều tự động đạt cùng mức assurance**, và không thể chỉ nhìn thấy biểu tượng vân tay để kết luận hệ thống đáp ứng một cấp tiêu chuẩn cụ thể.
+A passkey can provide a passwordless experience and, depending on how the authenticator is implemented and its user verification properties, may satisfy multi-factor requirements under applicable policies. **Not every passkey flow automatically achieves the same assurance level**, and seeing a fingerprint icon alone does not prove the system meets a specific standard tier.
 
-Passwordless cũng không có nghĩa là bỏ mọi bí mật. Thiết bị có thể cần PIN mở khóa; authenticator có thể bảo vệ khóa riêng bằng cơ chế phần cứng; ứng dụng có thể cần recovery code. Điểm khác biệt là bí mật không được gửi như mật khẩu tài khoản tới verifier trong mỗi lần đăng nhập.
+Passwordless also does not mean eliminating all secrets. Devices may require an unlock PIN; authenticators may protect private keys with hardware mechanisms; applications may require recovery codes. The difference is that a secret is not transmitted as an account password to the verifier on every login.
 
-## 3. Vì sao tổ chức muốn chuyển khỏi mật khẩu?
+## 3. Why do organizations want to move away from passwords?
 
-Mật khẩu có một số vấn đề mang tính cấu trúc:
+Passwords suffer from several structural problems:
 
-- Người dùng phải ghi nhớ và thường tái sử dụng mật khẩu giữa các dịch vụ.
-- Credential stuffing tận dụng cặp tài khoản/mật khẩu bị lộ ở hệ thống khác.
-- Phishing có thể thu thập mật khẩu, sau đó kẻ tấn công dùng lại trên trang thật.
-- Reset mật khẩu và help desk tạo thêm đường tấn công vào quyền kiểm soát tài khoản.
-- Máy chủ phải lưu password verifier an toàn, bảo vệ endpoint đăng nhập và xử lý lạm dụng.
-- MFA dựa trên OTP vẫn có thể bị chuyển tiếp trong các cuộc tấn công phishing thời gian thực.
+- Users must memorize and frequently reuse passwords across services.
+- Credential stuffing exploits username/password pairs leaked on other systems.
+- Phishing can harvest passwords, which attackers then replay on the real site.
+- Password resets and help desks create additional attack paths into account control.
+- Servers must store password verifiers safely, protect login endpoints, and mitigate abuse.
+- OTP-based MFA can still be relayed during real-time phishing attacks.
 
-Passwordless dựa trên mật mã khóa công khai có thể giảm đáng kể các rủi ro này. Với WebAuthn, bằng chứng xác thực được gắn với challenge và nguồn gốc website; một trang phishing trên domain khác không thể đơn giản thu thập rồi phát lại chữ ký như mật khẩu/OTP.
+Passwordless based on public-key cryptography can significantly reduce these risks. With WebAuthn, authentication proof is bound to a challenge and website origin; a phishing site on another domain cannot simply capture and replay signatures like passwords or OTPs.
 
-Tuy nhiên, passwordless **không tự giải quyết**:
+However, passwordless **does not automatically solve**:
 
-- Thiết bị của người dùng bị malware hoặc bị người khác chiếm quyền.
-- Quy trình đăng ký passkey ban đầu bị chiếm đoạt.
-- Kẻ tấn công lừa help desk reset hoặc thêm credential.
-- Tài khoản email/IdP liên kết bị chiếm.
-- Session cookie hoặc bearer token bị đánh cắp sau khi đăng nhập.
-- Authorization sai khiến người dùng đã xác thực truy cập tài nguyên không thuộc quyền.
+- User devices compromised by malware or taken over by another person.
+- Hijacked initial passkey enrollment flows.
+- Attackers tricking a help desk into resetting or adding credentials.
+- Compromised linked email/IdP accounts.
+- Session cookies or bearer tokens stolen after login.
+- Broken authorization allowing authenticated users to access resources they do not own.
 
-Do đó, lợi ích bảo mật chỉ đạt được khi toàn bộ vòng đời tài khoản được chuyển đổi phù hợp.
+Thus, security gains are realized only when the entire account lifecycle is transitioned properly.
 
-## 4. Passkey và WebAuthn: cơ chế cốt lõi của passwordless hiện đại
+## 4. Passkeys and WebAuthn: the core mechanism of modern passwordless
 
-### 4.1. Mô hình khóa công khai
+### 4.1. Public-key model
 
-Trong đăng ký passkey, authenticator tạo cặp khóa:
+During passkey registration, the authenticator generates a key pair:
 
-- **Private key:** được giữ và sử dụng bởi authenticator; không gửi cho máy chủ.
-- **Public key:** được gửi tới relying party (RP) và lưu để xác minh những lần đăng nhập sau.
-- **Credential ID:** định danh credential mà RP dùng để tra cứu bản ghi tương ứng.
-- **RP ID:** định danh relying party/domain mà credential được ràng buộc.
+- **Private key:** held and used by the authenticator; never sent to the server.
+- **Public key:** sent to the relying party (RP) and stored to verify future logins.
+- **Credential ID:** credential identifier used by the RP to look up the corresponding record.
+- **RP ID:** relying party/domain identifier to which the credential is bound.
 
-Máy chủ cũng lưu metadata cần thiết như account ID, credential ID, public key, thời điểm tạo, trạng thái và thông tin quản lý. Không lưu private key như một trường trong cơ sở dữ liệu ứng dụng.
+The server also stores necessary metadata such as account ID, credential ID, public key, creation timestamp, status, and management info. Never store a private key as a field in the application database.
 
-### 4.2. Đăng ký passkey
+### 4.2. Passkey registration
 
-Luồng đăng ký khái niệm:
+Conceptual registration flow:
 
-1. Người dùng đã đăng nhập hoặc hoàn tất quy trình proofing/onboarding theo chính sách.
-2. Máy chủ tạo challenge ngẫu nhiên, dùng một lần và liên kết với phiên/tài khoản đang được xác thực.
-3. Trình duyệt gọi WebAuthn API để authenticator tạo credential.
-4. Authenticator tạo khóa và trả về attestation/registration response theo giao thức.
-5. Máy chủ kiểm tra challenge, origin, RP ID hash, cờ cần thiết, định dạng và các điều kiện chính sách.
-6. Máy chủ lưu public key, credential ID và liên kết với đúng account ID.
+1. The user is already logged in or has completed a policy-compliant proofing/onboarding process.
+2. The server generates a fresh random, single-use challenge bound to the authenticated session/account.
+3. The browser calls the WebAuthn API so the authenticator creates a credential.
+4. The authenticator generates keys and returns an attestation/registration response per protocol.
+5. The server verifies the challenge, origin, RP ID hash, required flags, format, and policy conditions.
+6. The server stores the public key and credential ID and associates them with the right account ID.
 
-Không được cho phép client gửi một public key tùy ý rồi gắn vào tài khoản chỉ dựa trên account ID trong JSON. Yêu cầu đăng ký phải gắn với một phiên được xác thực và quyền thêm credential.
+Never allow a client to submit an arbitrary public key and attach it to an account solely based on an `accountId` in JSON. Registration requests must be bound to an authenticated session and authorization to add credentials.
 
-### 4.3. Đăng nhập bằng passkey
+### 4.3. Logging in with a passkey
 
-1. Máy chủ tạo challenge mới.
-2. Trình duyệt gọi WebAuthn để authenticator tạo assertion.
-3. Người dùng có thể mở khóa authenticator bằng user verification như PIN hoặc sinh trắc học, tùy thiết bị và chính sách.
-4. Máy chủ tìm public key đã đăng ký tương ứng.
-5. Verifier kiểm tra chữ ký, challenge, origin, RP ID, credential và các cờ yêu cầu.
-6. Nếu hợp lệ, máy chủ thiết lập phiên đăng nhập theo chính sách.
+1. The server generates a fresh challenge.
+2. The browser calls WebAuthn so the authenticator generates an assertion.
+3. The user may unlock the authenticator via user verification such as PIN or biometrics, depending on device and policy.
+4. The server locates the corresponding registered public key.
+5. The verifier validates the signature, challenge, origin, RP ID, credential, and required flags.
+6. If valid, the server establishes a login session per policy.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant R as Relying Party / Server
-    U->>B: Chọn đăng nhập bằng passkey
-    B->>R: Yêu cầu challenge
-    R-->>B: Challenge mới + thông tin RP
+    U->>B: Choose login with passkey
+    B->>R: Request challenge
+    R-->>B: Fresh challenge + RP info
     B->>A: WebAuthn get()
-    A->>U: User verification nếu được yêu cầu
-    U-->>A: Xác minh cục bộ
-    A-->>B: Assertion có chữ ký
-    B->>R: Gửi assertion
-    R->>R: Kiểm tra chữ ký, challenge, origin, RP ID
-    R-->>B: Thiết lập phiên nếu hợp lệ
+    A->>U: User verification if required
+    U-->>A: Local verification
+    A-->>B: Signed assertion
+    B->>R: Send assertion
+    R->>R: Verify signature, challenge, origin, RP ID
+    R-->>B: Establish session if valid
 ```
 
-### 4.4. Vì sao passkey chống phishing tốt hơn mật khẩu?
+### 4.4. Why do passkeys resist phishing better than passwords?
 
-WebAuthn gắn credential với RP ID và xác minh nguồn gốc trang. Một trang giả mạo có domain khác không thể yêu cầu authenticator tạo bằng chứng hợp lệ cho RP thật theo cách hoạt động như thu thập mật khẩu/OTP. Challenge mới cũng giúp chống việc phát lại assertion cũ.
+WebAuthn binds credentials to the RP ID and verifies the page origin. A spoofed page on a different domain cannot ask the authenticator to produce valid proof for the real RP the way password/OTP harvesting works. Fresh challenges also defend against replaying old assertions.
 
-Tuy nhiên, vẫn cần:
+Still, you must:
 
-- Xác minh đúng origin được phép, RP ID và challenge.
-- Kiểm tra chữ ký bằng public key đã đăng ký.
-- Dùng TLS và bảo vệ phiên.
-- Bảo vệ quá trình đăng ký và khôi phục.
-- Xử lý đúng credential bị mất, bị gỡ, đồng bộ hoặc bị thu hồi.
+- Verify the exact allowed origin, RP ID, and challenge.
+- Check the signature against the registered public key.
+- Use TLS and protect sessions.
+- Protect enrollment and recovery flows.
+- Properly handle lost, removed, synced, or revoked credentials.
 
-**Không được bỏ qua xác minh server-side chỉ vì trình duyệt đã trả về WebAuthn response.**
+**Never skip server-side verification simply because the browser returned a WebAuthn response.**
 
-## 5. Các loại passkey và lựa chọn triển khai
+## 5. Passkey types and deployment choices
 
-Passkey có thể có đặc tính khác nhau tùy authenticator và nền tảng:
+Passkeys can exhibit different properties depending on the authenticator and platform:
 
-| Kiểu triển khai | Đặc điểm | Điểm cần cân nhắc |
+| Deployment type | Characteristics | Considerations |
 |---|---|---|
-| Passkey đồng bộ (synced) | Credential có thể được đồng bộ qua hệ sinh thái tài khoản/thiết bị của nhà cung cấp | Thuận tiện khi đổi thiết bị; cần hiểu mô hình đồng bộ, bảo vệ tài khoản đồng bộ và chính sách doanh nghiệp |
-| Passkey gắn thiết bị (device-bound) | Khóa gắn với authenticator/thiết bị cụ thể, thường không đồng bộ theo cách thông thường | Có thể phù hợp yêu cầu kiểm soát thiết bị; mất thiết bị cần phương thức dự phòng |
-| Khóa bảo mật roaming | Thiết bị phần cứng ngoài kết nối qua USB/NFC/Bluetooth | Hữu ích cho quản trị viên hoặc môi trường yêu cầu khóa riêng; cần cấp phát, lưu trữ và thu hồi |
-| Platform authenticator | Authenticator tích hợp trong thiết bị như máy tính/điện thoại | Trải nghiệm thuận tiện; phụ thuộc hệ điều hành, cơ chế bảo vệ và quy trình quản lý thiết bị |
+| Synced passkeys | Credentials can sync across a provider's account/device ecosystem | Convenient when changing devices; requires understanding the sync model, protecting the sync account, and corporate policy |
+| Device-bound passkeys | Keys remain bound to a specific authenticator/device and generally do not sync in the usual way | Can fit device-control requirements; losing the device requires backup methods |
+| Roaming security keys | External hardware devices connecting via USB/NFC/Bluetooth | Useful for admins or environments requiring dedicated keys; requires provisioning, storage, and revocation |
+| Platform authenticators | Authenticators built into devices like laptops/phones | Convenient UX; depends on OS, key-protection mechanisms, and device management workflows |
 
-Không nên áp đặt một loại cho tất cả người dùng. Ứng dụng tiêu dùng có thể ưu tiên synced passkeys để giảm mất quyền truy cập; tổ chức có yêu cầu thiết bị được quản lý hoặc khóa không xuất được có thể chọn device-bound authenticator cho một số nhóm nhạy cảm. Quyết định phải theo threat model và yêu cầu tuân thủ cụ thể.
+Do not force one type onto every user. Consumer applications may prefer synced passkeys to minimize lockouts; organizations requiring managed devices or non-exportable keys may choose device-bound authenticators for sensitive groups. Decisions must follow the specific threat model and compliance requirements.
 
-### Usernameless và discoverable credential
+### Usernameless and discoverable credentials
 
-Passkey có thể hỗ trợ trải nghiệm đăng nhập không cần nhập username trước. Authenticator trả về credential ID và máy chủ tìm account tương ứng. Điều này thường dựa trên discoverable credential (trước đây thường gọi là resident credential).
+Passkeys can support login experiences without entering a username first. The authenticator returns a credential ID and the server locates the matching account. This usually relies on discoverable credentials (previously commonly called resident credentials).
 
-Luồng usernameless cần xử lý:
+Usernameless flows must handle:
 
-- Không tiết lộ thông tin tài khoản qua phản hồi hoặc thời gian xử lý.
-- Chỉ tra cứu credential ID trong kho đã đăng ký, không tin account ID do client tự gửi.
-- Xử lý nhiều tài khoản/credential trên cùng thiết bị.
-- Có đường đăng nhập thay thế cho thiết bị không hỗ trợ hoặc người dùng không thể sử dụng authenticator.
+- Not disclosing account information via responses or processing times.
+- Looking up credential IDs only in the registered store, never trusting a client-sent account ID.
+- Handling multiple accounts/credentials on the same device.
+- Providing an alternative login path for unsupported devices or users unable to use an authenticator.
 
-## 6. Chiến lược chuyển đổi người dùng hiện hữu
+## 6. Strategy for migrating existing users
 
-Đây là phần khó nhất của passwordless transition. Người dùng hiện tại đã có account ID, password verifier, MFA, email/số điện thoại và có thể có phiên đang hoạt động. Hệ thống cần gắn passkey mới với **đúng tài khoản đã được xác thực**, không tạo tài khoản trùng hoặc chuyển quyền cho người khác.
+This is the hardest part of a passwordless transition. Existing users already have account IDs, password verifiers, MFA, emails/phone numbers, and possibly active sessions. The system must attach the new passkey to **the exact authenticated account**, without creating duplicate accounts or transferring privileges to someone else.
 
-### 6.1. Trước tiên, lập bản đồ tài khoản và phương thức hiện tại
+### 6.1. First, map existing accounts and methods
 
-Phân loại:
+Classify:
 
-- Người dùng chỉ có mật khẩu.
-- Người dùng có mật khẩu + MFA.
-- Người dùng dùng SSO từ IdP doanh nghiệp.
-- Tài khoản không hoạt động hoặc đã bị khóa.
-- Tài khoản dịch vụ/workload không phải người dùng tương tác.
-- Người dùng không có thiết bị tương thích hoặc không thể dùng sinh trắc học.
-- Tài khoản có rủi ro cao hoặc quyền quản trị.
+- Password-only users.
+- Users with password + MFA.
+- Users signing in via corporate IdP SSO.
+- Inactive or locked accounts.
+- Non-interactive service/workload accounts.
+- Users lacking compatible devices or unable to use biometrics.
+- High-risk or administrative accounts.
 
-Không ép mọi loại tài khoản qua cùng một quy trình. Workload nên chuyển sang workload identity/certificate/token phù hợp, không phải passkey của nhân viên.
+Do not force every account type through the same workflow. Workloads should migrate to appropriate workload identities/certificates/tokens, not employee passkeys.
 
-### 6.2. Xác minh tài khoản hiện hữu trước khi đăng ký
+### 6.2. Verify the existing account before enrollment
 
-Luồng điển hình:
+Typical flow:
 
-1. Người dùng đăng nhập bằng phương thức hiện tại còn được chính sách chấp nhận.
-2. Hệ thống yêu cầu xác thực lại/step-up nếu phiên quá cũ hoặc thao tác thêm credential nhạy cảm.
-3. Người dùng bắt đầu đăng ký passkey trong phiên gắn với account ID đã xác minh.
-4. Máy chủ tạo challenge, kiểm tra WebAuthn và liên kết credential với account ID đó.
-5. Gửi thông báo về phương thức mới; ghi audit và cho phép quản lý thiết bị/credential.
+1. The user logs in using a current method still accepted by policy.
+2. The system requires reauthentication/step-up if the session is too old or adding credentials is sensitive.
+3. The user initiates passkey enrollment inside a session bound to the verified account ID.
+4. The server generates a challenge, validates WebAuthn, and binds the credential to that account ID.
+5. Send a notification about the new method, record an audit event, and provide device/credential management.
 
-Nếu tài khoản cũ chỉ có email chưa xác minh hoặc phiên không đủ tin cậy, không tự động cho phép tạo passkey để “hợp thức hóa” quyền kiểm soát. Cần hoàn tất quy trình xác minh/khôi phục phù hợp trước.
+If an old account only has an unverified email or an untrusted session, do not automatically allow passkey creation to "legitimize" control. Complete the proper verification/recovery workflow first.
 
-### 6.3. Không tự gộp tài khoản dựa trên email
+### 6.3. Do not auto-merge accounts based on email
 
-Giả sử tài khoản nội bộ `acc-101` có email `mai@example.com`. Người dùng đăng nhập qua một IdP ngoài trả về cùng email. Hệ thống không nên tự động gắn danh tính bên ngoài vào `acc-101` chỉ vì email trùng.
+Suppose an internal account `acc-101` has email `mai@example.com`. A user logs in through an external IdP that returns the same email. The system must not automatically attach the external identity to `acc-101` solely because the emails match.
 
-Trong OIDC, cặp `iss` + `sub` định danh chủ thể theo issuer. Liên kết phải được người đang kiểm soát tài khoản hiện hữu chấp thuận qua luồng xác thực đáng tin cậy, hoặc được xử lý bằng quy trình quản trị/khôi phục đã xác minh.
+In OIDC, the `iss` + `sub` pair identifies the subject per issuer. Linking must be explicitly approved by someone currently controlling the existing account through a trusted authentication flow, or handled through a verified admin/recovery process.
 
-### 6.4. Không tắt mật khẩu trước khi có độ bao phủ đủ tốt
+### 6.4. Do not disable passwords before adequate coverage
 
-Một tổ chức có thể cho phép người dùng thêm passkey trước, sau đó dùng passkey mặc định cho đăng nhập, cuối cùng vô hiệu hóa mật khẩu khi đáp ứng tiêu chí. Việc chuyển đổi theo giai đoạn giúp tránh khóa nhầm người dùng và cho phép quan sát các tình huống thiết bị, hỗ trợ và recovery.
+An organization can let users add passkeys first, then make passkeys the default login option, and finally disable passwords once criteria are met. Phased transition avoids locking users out and lets teams observe device, support, and recovery edge cases.
 
-## 7. Các mô hình rollout
+## 7. Rollout models
 
-| Mô hình | Cách triển khai | Phù hợp khi | Rủi ro cần quản lý |
+| Model | Implementation | Suitable when | Risks to manage |
 |---|---|---|---|
-| Opt-in | Người dùng tự thêm passkey | Bắt đầu thử nghiệm, hệ thống có nhiều loại thiết bị | Tỷ lệ tham gia thấp; người dùng có thể tiếp tục chọn mật khẩu |
-| Guided enrollment | Hướng dẫn người dùng thêm passkey sau lần đăng nhập thành công | Muốn tăng adoption có kiểm soát | Phải bảo vệ đúng phiên và không gây nhầm lẫn khi onboarding |
-| Passkey-first | Ưu tiên passkey, vẫn có fallback trong giai đoạn chuyển tiếp | Đã có tỷ lệ hỗ trợ thiết bị tốt | Fallback có thể trở thành đường tấn công yếu |
-| Passwordless by default | Đăng nhập thường dùng passkey; mật khẩu bị vô hiệu hóa hoặc loại bỏ theo chính sách | Hệ thống đã sẵn sàng về hỗ trợ và recovery | Mất credential, thiết bị không tương thích, tài khoản ngoại lệ |
-| Enterprise SSO | IdP doanh nghiệp quản lý passwordless và truyền kết quả tới ứng dụng | Tổ chức có IdP và quản trị danh tính tập trung | Cần bảo vệ federation, issuer/audience, claim và quy trình IdP |
+| Opt-in | Users add passkeys themselves | Initial trials, diverse device landscape | Low adoption; users may keep choosing passwords |
+| Guided enrollment | Prompt users to add a passkey after a successful login | Driving controlled adoption | Must protect the session properly and avoid confusing onboarding |
+| Passkey-first | Prioritize passkeys while keeping fallbacks during transition | Good device support already exists | Fallbacks can become the weak attack path |
+| Passwordless by default | Logins normally use passkeys; passwords disabled or removed per policy | Support and recovery readiness achieved | Lost credentials, incompatible devices, exception accounts |
+| Enterprise SSO | Corporate IdP manages passwordless and passes assertions to apps | Organization has an IdP and centralized IAM | Must protect federation, issuer/audience, claims, and IdP workflows |
 
-Một lộ trình thường gồm:
+A typical roadmap includes:
 
-1. **Inventory và readiness:** kiểm kê client/browser, hệ điều hành, thiết bị, tài khoản và phương thức recovery.
-2. **Pilot:** triển khai cho nhóm nhỏ, thu thập lỗi đăng ký/đăng nhập và phản hồi trợ giúp.
-3. **Opt-in có hướng dẫn:** mở cho nhóm người dùng rộng hơn, đo adoption và tỷ lệ thành công.
-4. **Passkey-first:** ưu tiên passkey ở UI, vẫn duy trì fallback được bảo vệ trong thời gian chuyển tiếp.
-5. **Enforcement theo nhóm:** bắt buộc với nhóm phù hợp, có ngoại lệ và quy trình hỗ trợ.
-6. **Retire password:** chỉ vô hiệu hóa password sau khi đã đáp ứng tiêu chí bao phủ, khôi phục, hỗ trợ và kiểm soát ứng dụng cũ.
+1. **Inventory and readiness:** audit clients/browsers, OS versions, devices, accounts, and recovery methods.
+2. **Pilot:** deploy to a small cohort, collect enrollment/login failures and support feedback.
+3. **Guided opt-in:** open to a broader user base, measure adoption and success rates.
+4. **Passkey-first:** prioritize passkeys in UI while maintaining protected fallbacks during transition.
+5. **Group-based enforcement:** mandate for eligible groups, with safe exceptions and support paths.
+6. **Retire passwords:** disable passwords only after meeting coverage, recovery, support, and legacy app control criteria.
 
-Không chọn mốc thời gian cố định chỉ dựa vào lịch dự án. Dùng dữ liệu thực tế về người dùng, thiết bị, tỷ lệ lỗi và recovery để quyết định từng bước.
+Never pick hard cutoff dates based solely on project schedules. Use real data on users, devices, error rates, and recovery to govern each step.
 
-## 8. Fallback và recovery: nơi passwordless có thể thất bại
+## 8. Fallbacks and recovery: where passwordless can fail
 
-Nếu người dùng mất điện thoại, khóa bảo mật hoặc quyền truy cập tài khoản đồng bộ, họ cần một đường quay lại tài khoản. Nếu fallback chỉ cần SMS dễ bị SIM swap hoặc email có bảo mật yếu, attacker có thể bỏ qua toàn bộ lợi ích chống phishing của passkey.
+If a user loses their phone, security key, or access to their syncing account, they need a way back into their account. If fallback relies solely on SMS vulnerable to SIM swapping or weakly secured email, attackers can bypass all the phishing resistance of passkeys.
 
-### Các lựa chọn dự phòng
+### Fallback options
 
-| Phương thức | Ưu điểm | Giới hạn/rủi ro |
+| Method | Strengths | Limitations/risks |
 |---|---|---|
-| Passkey thứ hai trên thiết bị khác | Không phụ thuộc một thiết bị | Credential trên nhiều thiết bị cần được quản lý và thu hồi khi mất |
-| Khóa bảo mật dự phòng | Có thể độc lập với điện thoại | Người dùng cần lưu giữ an toàn; tổ chức cần quy trình cấp phát |
-| Recovery code dùng một lần | Hoạt động khi mất authenticator | Mã là bí mật có giá trị cao; cần entropy, TTL/chính sách, lưu trữ và chống replay |
-| Tài khoản IdP doanh nghiệp | Tận dụng quy trình identity management hiện có | Bảo mật phụ thuộc IdP, federation và help desk của tổ chức |
-| Help desk recovery | Hữu ích khi mất mọi phương thức | Social engineering, lạm quyền nhân viên, xác minh không nhất quán |
-| Email/SMS | Dễ triển khai, phổ biến | Có thể yếu hơn passkey và làm giảm bảo đảm tổng thể |
+| Second passkey on another device | Eliminates single-device dependency | Credentials across multiple devices must be managed and revoked if lost |
+| Backup security key | Can remain independent from the phone | Users must store it safely; organizations need provisioning processes |
+| Single-use recovery codes | Works when authenticators are lost | Codes are high-value secrets; require entropy, TTL/policy, storage, and replay protection |
+| Corporate IdP account | Leverages existing identity management workflows | Security depends on the organization's IdP, federation, and help desk |
+| Help desk recovery | Useful when all methods are lost | Social engineering, insider abuse, inconsistent verification |
+| Email/SMS | Easy to implement and widespread | May be weaker than passkeys and lower overall assurance |
 
-### Quy tắc bảo vệ recovery
+### Recovery protection rules
 
-- Quy trình recovery phải được thiết kế theo mức rủi ro của tài khoản, không phải đường vòng tiện lợi.
-- Thử thách khôi phục có thời hạn, dùng một lần, giới hạn số lần thử và chống dò tài khoản.
-- Nếu yêu cầu thay credential, xác minh quyền kiểm soát tài khoản theo bằng chứng đủ mạnh; không chỉ dựa vào thông tin hồ sơ công khai.
-- Gửi thông báo qua kênh đã tồn tại khi phù hợp, đặc biệt khi thêm/gỡ passkey hoặc đổi recovery factor.
-- Ghi audit, đánh giá phiên cũ và thu hồi token/credential nghi bị chiếm đoạt.
-- Với tài khoản đặc quyền, có thể yêu cầu xác minh độc lập, dual control hoặc thời gian chờ theo chính sách.
+- Recovery processes must match the account's risk level, not act as a convenient bypass.
+- Recovery challenges must be time-limited, single-use, attempt-limited, and resistant to account enumeration.
+- When credential replacement is requested, verify account control with sufficiently strong proof; never rely solely on public profile info.
+- Send notifications via existing channels where appropriate, especially when adding/removing passkeys or changing recovery factors.
+- Audit events, evaluate old sessions, and revoke suspected compromised tokens/credentials.
+- For privileged accounts, policy may require independent verification, dual control, or a waiting period.
 
-**Không thể gọi một hệ thống là passwordless an toàn nếu luồng khôi phục cho phép chiếm tài khoản bằng một bước yếu hơn nhiều so với đăng nhập chính.**
+**A system cannot be called securely passwordless if its recovery flow allows account takeover via a step far weaker than primary login.**
 
-## 9. Tích hợp ứng dụng cũ và các loại tài khoản
+## 9. Integrating legacy applications and account types
 
-### Ứng dụng cũ chỉ hỗ trợ password
+### Legacy password-only applications
 
-Nếu ứng dụng legacy không hỗ trợ WebAuthn, có thể dùng IdP làm lớp đăng nhập trung tâm: người dùng xác thực passwordless tại IdP, sau đó ứng dụng nhận assertion/token theo SSO. Cần xác minh đúng giao thức và không chuyển ID token cho API như access token.
+If a legacy application does not support WebAuthn, an IdP can serve as the central login layer: users authenticate passwordlessly at the IdP, and the app receives SSO assertions/tokens. Verify the protocol properly and never pass ID tokens to APIs as access tokens.
 
-Nếu vẫn phải duy trì mật khẩu ở ứng dụng cũ, cân nhắc:
+If passwords must still remain on a legacy app, consider:
 
-- Chỉ cho phép qua gateway/SSO được bảo vệ.
-- Hạn chế truy cập trực tiếp vào login endpoint legacy.
-- Đồng bộ trạng thái tài khoản và thu hồi phiên khi thay đổi credential.
-- Lập kế hoạch thay thế hoặc cô lập ứng dụng, tránh tạo hai nguồn sự thật về danh tính.
+- Allowing access only through a protected gateway/SSO.
+- Restricting direct access to the legacy login endpoint.
+- Synchronizing account status and revoking sessions when credentials change.
+- Planning application replacement or isolation, avoiding two sources of identity truth.
 
-### Tài khoản đặc quyền
+### Privileged accounts
 
-Quản trị viên, người vận hành cloud và nhân viên hỗ trợ có thể cần khóa bảo mật chống phishing, thiết bị quản lý, step-up cho hành động nhạy cảm và recovery được kiểm soát độc lập. Không nên dùng cùng một quy tắc opt-in như tài khoản ít rủi ro.
+Administrators, cloud operators, and support staff may need phishing-resistant hardware security keys, managed devices, step-up for sensitive actions, and independently controlled recovery. Do not apply the same opt-in rules as low-risk accounts.
 
-### Tài khoản dịch vụ/workload
+### Service/workload accounts
 
-Tài khoản service không có người dùng cầm điện thoại để tạo passkey. Dùng workload identity, mTLS, certificate, short-lived token hoặc cơ chế quản lý khóa phù hợp. Xác định owner, quyền tối thiểu, cách xoay và thu hồi khi service bị xâm nhập.
+Service accounts do not have a human holding a phone to create a passkey. Use workload identity, mTLS, certificates, short-lived tokens, or appropriate key management. Define owners, least privilege, rotation, and revocation upon service compromise.
 
-### Người dùng không có thiết bị tương thích
+### Users without compatible devices
 
-Cần lựa chọn hỗ trợ phù hợp như khóa bảo mật ngoài, IdP doanh nghiệp hoặc phương thức thay thế theo chính sách. Không nên loại bỏ khả năng truy cập của người dùng khuyết tật hoặc thiết bị cũ mà không có quy trình ngoại lệ an toàn. Trải nghiệm accessibility phải được kiểm tra với công nghệ hỗ trợ, trình duyệt và thiết bị thực tế.
+Provide suitable support options such as external security keys, corporate IdPs, or policy-approved alternative methods. Do not lock out users with disabilities or older devices without a safe exception process. Accessibility must be tested with real assistive technologies, browsers, and devices.
 
-## 10. Quản lý phiên sau khi chuyển passwordless
+## 10. Session management after moving passwordless
 
-Passkey chỉ chứng minh quyền kiểm soát authenticator tại thời điểm xác thực. Sau đó, ứng dụng thường phát hành session cookie hoặc access token. Nếu token bị đánh cắp, kẻ tấn công có thể dùng lại nó mà không cần ký assertion mới.
+A passkey only proves control of the authenticator at authentication time. Afterward, the application usually issues a session cookie or access token. If that token is stolen, an attacker can reuse it without signing a new assertion.
 
-Vì vậy, passwordless vẫn cần:
+Therefore, passwordless still requires:
 
-- Cookie phù hợp với `Secure`, `HttpOnly` và `SameSite`; chống CSRF khi dùng cookie cho request thay đổi dữ liệu.
-- Thời hạn phiên, idle timeout và thu hồi theo mức rủi ro.
-- Bảo vệ token khỏi XSS, log, URL, referrer và lưu trữ client không an toàn.
-- Kiểm tra issuer, audience, chữ ký/introspection và hạn token đúng loại.
-- Step-up hoặc xác thực lại cho thêm/gỡ credential, thay recovery factor, cấp quyền và giao dịch nhạy cảm.
-- Đánh giá phiên và token sau khi recovery, thu hồi passkey hoặc phát hiện thiết bị bị mất.
+- Properly configured cookies with `Secure`, `HttpOnly`, and `SameSite`; CSRF protection when cookies authorize state-changing requests.
+- Session lifetimes, idle timeouts, and risk-based revocation.
+- Protecting tokens from XSS, logs, URLs, referrers, and insecure client storage.
+- Validating issuer, audience, signatures/introspection, and token type/expiration.
+- Step-up or reauthentication for adding/removing credentials, changing recovery factors, granting permissions, and sensitive transactions.
+- Evaluating sessions and tokens after recovery, passkey revocation, or reported device loss.
 
-### Phân biệt assertion và session token
+### Distinguishing assertions from session tokens
 
-WebAuthn assertion là bằng chứng cho một lần xác thực; session cookie/access token là phương tiện duy trì quyền truy cập sau đó. Không nên lưu assertion rồi dùng lại như session token. Không thể phát lại assertion cũ để đăng nhập nếu challenge đã được tiêu thụ đúng cách.
+A WebAuthn assertion is proof of a single authentication event; a session cookie/access token is the mechanism maintaining access afterward. Never store and reuse an assertion as a session token. An old assertion cannot be replayed to log in if challenges are properly consumed.
 
-## 11. Các lỗi chuyển đổi thường gặp
+## 11. Common transition mistakes
 
-| Lỗi | Tác động | Cách xử lý |
+| Mistake | Impact | Remediation |
 |---|---|---|
-| Cho phép thêm passkey chỉ bằng cookie cũ | Kẻ chiếm phiên có thể gắn credential của họ vào tài khoản | Reauthentication/step-up, kiểm tra phiên và audit |
-| Gắn passkey dựa trên email trùng | Liên kết sai tài khoản, takeover | Dựa vào account ID đã xác thực; OIDC dùng issuer + subject và quy trình liên kết |
-| Tắt password trước khi có recovery | Người dùng bị khóa tài khoản | Pilot, kiểm tra độ bao phủ và thiết kế recovery trước enforcement |
-| Fallback SMS là đường duy nhất | SIM swap có thể vượt bảo vệ passkey | Nhiều phương thức dự phòng, chính sách recovery theo rủi ro |
-| Tin client đã xác minh WebAuthn | Assertion giả có thể được chấp nhận | Verifier server-side kiểm tra đầy đủ giao thức |
-| Chấp nhận origin/RP ID quá rộng | Tăng nguy cơ sai ranh giới relying party | Allowlist chính xác, kiểm thử cấu hình domain |
-| Xem mọi passkey là AAL cao | Đánh giá sai mức bảo đảm | Xem authenticator, user verification, bảo vệ khóa và tiêu chuẩn áp dụng |
-| Không quản lý thiết bị mất | Credential/phiên có thể tiếp tục bị sử dụng | Thu hồi, thông báo, kiểm tra thiết bị và phiên liên quan |
-| Ứng dụng cũ bỏ qua IdP | Có hai nguồn xác thực và chính sách khác nhau | SSO/gateway, đồng bộ vòng đời, lộ trình retire |
-| Không hỗ trợ accessibility | Người dùng không thể đăng nhập | Kiểm thử thiết bị/trình duyệt/công nghệ hỗ trợ, phương thức thay thế an toàn |
-| Không giám sát rollout | Không nhận ra nhóm lỗi hoặc abuse | Telemetry, audit, support metrics và rollback plan |
+| Allowing passkey enrollment with an old cookie alone | Session hijacker attaches their own credential to the account | Reauthentication/step-up, session checks, and auditing |
+| Attaching passkeys based on matching email | Wrong-account linking, takeover | Bind to verified account ID; for OIDC use issuer + subject and explicit linking flows |
+| Disabling passwords before recovery is ready | Users get locked out of accounts | Pilot, check coverage, and design recovery before enforcement |
+| SMS fallback as the sole path | SIM swapping bypasses passkey protections | Multiple backup methods, risk-based recovery policies |
+| Trusting the client to validate WebAuthn | Forged assertions may be accepted | Full server-side verifier validating protocol rules |
+| Overly broad origin/RP ID acceptance | Increases risk of broken relying party boundaries | Exact allowlists, test domain configurations |
+| Treating every passkey as high AAL | Misjudging assurance level | Check authenticator type, user verification, key protection, and applicable standards |
+| Not managing lost devices | Lost credentials/sessions may remain usable | Revocation, alerts, auditing linked devices and sessions |
+| Legacy apps bypassing the IdP | Dual authentication sources and inconsistent policies | SSO/gateway, lifecycle sync, retirement roadmap |
+| Ignoring accessibility | Users cannot log in | Test real devices/browsers/assistive tech, safe alternative methods |
+| Not monitoring rollout | Fails to spot error cohorts or abuse | Telemetry, audits, support metrics, and rollback plans |
 
-## 12. Đo lường kết quả chuyển đổi
+## 12. Measuring transition outcomes
 
-Không nên chỉ đo số lượng passkey đã đăng ký. Cần theo dõi cả mức sử dụng, trải nghiệm, bảo mật và khả năng vận hành:
+Do not measure only the count of enrolled passkeys. Track usage, UX, security, and operability together:
 
-| Nhóm chỉ số | Ví dụ |
+| Metric category | Examples |
 |---|---|
-| Adoption | Tỷ lệ tài khoản đủ điều kiện đã đăng ký ít nhất một passkey |
-| Usage | Tỷ lệ đăng nhập passwordless thành công trên tổng lượt đăng nhập |
-| Reliability | Tỷ lệ WebAuthn ceremony thất bại, timeout, lỗi browser/device |
-| Recovery | Tỷ lệ yêu cầu recovery, thời gian xử lý, tỷ lệ bị từ chối/khôi phục thành công |
-| Security | Phishing report, credential takeover, reset bất thường, thêm credential đáng ngờ |
-| Support | Ticket về thiết bị, đồng bộ, mất passkey, không tương thích |
-| Legacy | Tỷ lệ đăng nhập password còn lại, ứng dụng chưa hỗ trợ SSO |
-| Accessibility | Tỷ lệ hoàn tất theo nhóm thiết bị/trình duyệt và các nhu cầu hỗ trợ |
+| Adoption | Share of eligible accounts with at least one registered passkey |
+| Usage | Share of successful passwordless logins out of total logins |
+| Reliability | WebAuthn ceremony failure rate, timeouts, browser/device errors |
+| Recovery | Recovery request rate, resolution time, rejection/success ratio |
+| Security | Phishing reports, credential takeovers, anomalous resets, suspicious enrollments |
+| Support | Tickets about devices, syncing, lost passkeys, incompatibilities |
+| Legacy | Remaining password login share, apps still lacking SSO support |
+| Accessibility | Completion rate across device/browser cohorts and assistive needs |
 
-Log/telemetry không nên ghi private key, assertion đầy đủ có thể phát lại, OTP, token hay cookie. Chỉ lưu metadata cần thiết như kết quả, loại phương thức, thời điểm, loại lỗi và ID sự kiện có thể điều tra mà không lộ bí mật.
+Logs/telemetry must never record private keys, full replayable assertions, OTPs, tokens, or cookies. Store only necessary metadata such as outcome, method type, timestamp, error category, and investigable event IDs without exposing secrets.
 
-### Điều kiện để chuyển sang passwordless-by-default
+### Criteria for moving to passwordless-by-default
 
-Một nhóm người dùng chỉ nên được chuyển mặc định khi:
+A user cohort should only switch to default passwordless when:
 
-- Thiết bị và trình duyệt hỗ trợ đủ tốt.
-- Người dùng có thể đăng ký và sử dụng credential với tỷ lệ thành công phù hợp.
-- Có ít nhất một phương thức dự phòng an toàn hoặc quy trình recovery được kiểm chứng.
-- Help desk và quản trị viên được đào tạo, có quyền và audit phù hợp.
-- Ứng dụng tích hợp và session management xử lý đúng sự kiện xác thực.
-- Có cách xử lý tài khoản ngoại lệ, tài khoản đặc quyền và workload.
-- Đã kiểm thử phishing, replay, account linking, session theft và recovery abuse.
+- Device and browser support is sufficiently solid.
+- Users can enroll and authenticate with an acceptable success rate.
+- At least one safe backup method or vetted recovery flow is in place.
+- Help desk and admins are trained with proper permissions and auditing.
+- Integrated apps and session management handle authentication events properly.
+- Exception accounts, privileged accounts, and workloads are accounted for.
+- Phishing, replay, account linking, session theft, and recovery abuse have been tested.
 
-## 13. Ví dụ chính sách đăng ký passkey bằng Java
+## 13. Java example of a passkey enrollment policy
 
-Đoạn Java dưới đây minh họa điều kiện **cho phép bắt đầu** quá trình đăng ký passkey. Nó không tự triển khai WebAuthn; việc tạo challenge, xác minh attestation và kiểm tra origin/RP ID phải do thư viện WebAuthn đáng tin cậy đảm nhiệm:
+The Java snippet below illustrates conditions **permitting the start** of passkey enrollment. It does not implement WebAuthn itself; challenge generation, attestation verification, and origin/RP ID checks must be handled by a trustworthy WebAuthn library:
 
 ```java
 import java.time.Clock;
@@ -376,50 +376,50 @@ final class PasskeyEnrollmentPolicy {
 }
 ```
 
-Ví dụ dùng xác thực mạnh trong 5 phút như một **chính sách minh họa**, không phải yêu cầu mặc định của WebAuthn. Trong hệ thống thực tế:
+This example uses strong authentication within 5 minutes as an **illustrative policy**, not a default WebAuthn requirement. In a real system:
 
-- `AuthContext` phải được tạo từ phiên/token đã xác minh, không từ JSON/header do client gửi.
-- Sau khi policy cho phép, server tạo challenge ngẫu nhiên và lưu trạng thái một lần gắn với phiên/account.
-- Thư viện WebAuthn kiểm tra client data, challenge, origin, RP ID, attestation/credential response theo chính sách.
-- Credential ID phải được bảo đảm duy nhất trong phạm vi RP và liên kết đúng account ID.
-- Việc ghi credential phải nhất quán, xử lý request đồng thời và ghi audit.
-- Gửi thông báo sau khi thêm credential; cung cấp cách thu hồi nếu người dùng không nhận ra thiết bị.
+- `AuthContext` must be built from a verified session/token, never from client-sent JSON or headers.
+- After policy permits it, the server generates a random challenge and stores single-use state bound to the session/account.
+- The WebAuthn library validates client data, challenge, origin, RP ID, and attestation/credential response per policy.
+- Credential IDs must be guaranteed unique within the RP scope and bound to the right account ID.
+- Credential persistence must be consistent, handle concurrent requests, and write audit logs.
+- Send a notification after adding a credential and provide a way to revoke it if the user does not recognize the device.
 
-## 14. Bài tập tình huống
+## 14. Scenario exercise
 
-Một nền tảng thương mại có 200.000 tài khoản đang dùng mật khẩu. Khoảng 40% người dùng có MFA qua TOTP, 15% sử dụng SSO doanh nghiệp và một nhóm nhỏ là quản trị viên. Sản phẩm muốn chuyển sang passkey trong sáu tháng.
+An e-commerce platform has 200,000 accounts using passwords. Around 40% of users have TOTP MFA, 15% use enterprise SSO, and a small group are administrators. The product team wants to transition to passkeys within six months.
 
-Hãy xây dựng kế hoạch:
+Build a plan answering:
 
-1. Nhóm người dùng nào nên pilot trước? Vì sao?
-2. Làm thế nào xác minh người dùng hiện hữu trước khi gắn passkey?
-3. Có nên tự gộp tài khoản theo email khi đăng nhập qua IdP không?
-4. Khi người dùng mất thiết bị, phương thức recovery nào được chấp nhận?
-5. Khi nào được phép tắt password login?
-6. Cần đo chỉ số nào để quyết định rollout tiếp hay rollback?
-7. Tài khoản admin và service account cần lộ trình riêng ra sao?
+1. Which user cohort should pilot first, and why?
+2. How do you verify existing users before attaching passkeys?
+3. Should accounts be auto-merged by email when logging in via an IdP?
+4. When a user loses their device, which recovery methods are acceptable?
+5. When is it permissible to disable password login?
+6. Which metrics should decide whether to expand rollout or roll back?
+7. What distinct roadmaps do admin accounts and service accounts need?
 
-Một kế hoạch hợp lý có thể pilot nhóm nhân viên có thiết bị tương thích và quy trình hỗ trợ sẵn; yêu cầu đăng nhập/xác thực lại trước enrollment; giữ account ID ổn định; không gộp theo email; thiết kế recovery trước enforcement; đo adoption, lỗi, ticket và abuse; dùng khóa bảo mật chống phishing cho nhóm admin; chuyển workload sang workload identity thay vì passkey.
+A sound plan might pilot internal staff with compatible devices and existing support channels; require login/reauthentication before enrollment; keep account IDs stable; avoid email-based merging; design recovery before enforcement; track adoption, failures, tickets, and abuse; enforce phishing-resistant security keys for admins; and migrate workloads to workload identities rather than passkeys.
 
-## 15. Checklist passwordless transition
+## 15. Passwordless transition checklist
 
-- [ ] Xác định mục tiêu, nhóm tài khoản và threat model trước khi rollout.
-- [ ] Phân biệt passwordless, MFA, SSO và recovery.
-- [ ] Dùng WebAuthn/FIDO2 qua thư viện được duy trì; kiểm tra challenge, origin, RP ID và chữ ký phía server.
-- [ ] Chỉ liên kết passkey sau khi đã xác minh quyền kiểm soát đúng account ID.
-- [ ] Không tự gộp tài khoản theo email; với OIDC xác minh issuer và subject.
-- [ ] Có chiến lược synced/device-bound/platform/roaming phù hợp từng nhóm.
-- [ ] Bảo vệ thêm/gỡ credential bằng reauthentication/step-up và audit.
-- [ ] Thiết kế fallback và recovery trước khi bắt buộc passwordless.
-- [ ] Không để SMS/email yếu trở thành đường vòng duy nhất.
-- [ ] Quản lý session/token, thu hồi và thiết bị bị mất.
-- [ ] Có lộ trình cho legacy app, admin, service account và người dùng ngoại lệ.
-- [ ] Kiểm thử accessibility, browser/device compatibility và help desk.
-- [ ] Đo adoption, reliability, recovery, support và security abuse.
-- [ ] Chỉ retire password khi điều kiện vận hành và bảo mật đã đạt.
+- [ ] Define goals, account cohorts, and threat model before rollout.
+- [ ] Distinguish passwordless, MFA, SSO, and recovery.
+- [ ] Use WebAuthn/FIDO2 through a maintained library; verify challenge, origin, RP ID, and signature server-side.
+- [ ] Link passkeys only after verifying control of the exact account ID.
+- [ ] Never auto-merge accounts by email; for OIDC verify issuer and subject.
+- [ ] Have a synced/device-bound/platform/roaming strategy tailored to each cohort.
+- [ ] Protect adding/removing credentials with reauthentication/step-up and auditing.
+- [ ] Design fallbacks and recovery before mandating passwordless login.
+- [ ] Never allow weak SMS/email to become the sole bypass path.
+- [ ] Manage sessions/tokens, revocation, and lost devices.
+- [ ] Maintain roadmaps for legacy apps, admins, service accounts, and exception users.
+- [ ] Test accessibility, browser/device compatibility, and help desk workflows.
+- [ ] Measure adoption, reliability, recovery, support, and security abuse.
+- [ ] Retire passwords only after operational and security conditions are met.
 
-## 16. Tổng kết
+## 16. Summary
 
-Passwordless transition là quá trình thay đổi cách người dùng chứng minh quyền kiểm soát tài khoản, trong đó passkey/WebAuthn là một lựa chọn quan trọng nhờ cơ chế khóa công khai và ràng buộc nguồn gốc website. Chuyển đổi thành công đòi hỏi **xác minh đúng tài khoản trước khi đăng ký, quản lý credential và thiết bị, bảo vệ phiên, thiết kế recovery và triển khai theo giai đoạn**.
+Passwordless transition changes how users prove account control, with passkeys/WebAuthn offering a major option through public-key cryptography and origin binding. Successful migration requires **verifying the right account before enrollment, managing credentials and devices, protecting sessions, designing recovery, and rolling out in phases**.
 
-Giảm phụ thuộc mật khẩu có thể giảm phishing và credential stuffing, nhưng không loại bỏ nhu cầu xác thực, authorization, quản lý phiên hay hỗ trợ người dùng. Hãy đánh giá toàn bộ đường đi từ enrollment đến recovery; chỉ khi các đường này được bảo vệ tương xứng, passwordless mới tạo ra cải thiện bảo mật bền vững.
+Reducing password dependency can curb phishing and credential stuffing, yet does not eliminate the need for authentication, authorization, session management, or user support. Evaluate the entire path from enrollment through recovery; only when all of these paths are proportionally protected does passwordless deliver lasting security improvement.

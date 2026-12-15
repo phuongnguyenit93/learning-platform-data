@@ -1,303 +1,303 @@
-# Tầng Network (Layer 3) trong mô hình OSI: Địa chỉ IP, định tuyến và an toàn mạng
+# The Network Layer (Layer 3) in the OSI Model: IP Addressing, Routing, and Network Security
 
-## 1. Tầng Network giải quyết vấn đề gì?
+## 1. What Problem Does the Network Layer Solve?
 
-Trong một mạng LAN, tầng liên kết dữ liệu (Data Link, Layer 2) có thể chuyển **frame** giữa các thiết bị cùng một liên kết. Nhưng khi máy tính cần truy cập máy chủ nằm ở **mạng khác**, địa chỉ MAC và cơ chế chuyển mạch cục bộ là chưa đủ. Cần một cơ chế xác định mạng đích, chọn đường đi qua các router và chuyển tiếp dữ liệu qua nhiều liên kết. Đó là vai trò trung tâm của **tầng Network (Layer 3, L3)**.
+Within a LAN, the Data Link Layer (Layer 2) can deliver **frames** between devices on the same link. However, when a computer needs to reach a server on a **different network**, MAC addresses and local switching are no longer enough. A mechanism is needed to identify the destination network, select paths across routers, and forward data across multiple links. That is the core role of the **Network Layer (Layer 3, L3)**.
 
-Trong phạm vi học phần **SECURITY_NETWORK_SECURITY**, hiểu tầng Network giúp phân tích lưu lượng và vị trí áp dụng các biện pháp như phân đoạn mạng, định tuyến an toàn, firewall, chống giả mạo IP, IDS/IPS, giám sát và bảo vệ kết nối giữa mạng nội bộ với Internet hoặc hạ tầng đám mây.
+Within the **SECURITY_NETWORK_SECURITY** course, understanding the Network Layer helps analyze traffic and determine where to apply controls such as network segmentation, secure routing, firewalls, anti-IP spoofing, IDS/IPS, monitoring, and securing connections between internal networks and the Internet or cloud infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt địa chỉ IP với MAC, gói tin IP với frame và vai trò của L3 so với L2/L4.
-- Giải thích cách subnet, bảng định tuyến, next hop và TTL/Hop Limit quyết định đường đi của gói tin.
-- Nhận biết vai trò của IPv4, IPv6, ICMP/ICMPv6 và các cơ chế hỗ trợ chuyển tiếp gói tin.
-- Đọc một số lệnh chẩn đoán tuyến đường; liên hệ kết quả với các sự cố hoặc rủi ro bảo mật thường gặp.
+- Distinguish IP addresses from MAC addresses, IP packets from frames, and the role of L3 compared to L2/L4.
+- Explain how subnets, routing tables, next hops, and TTL/Hop Limit govern packet paths.
+- Identify the roles of IPv4, IPv6, ICMP/ICMPv6, and supporting packet-forwarding mechanisms.
+- Read basic path-diagnostic commands and correlate their output with common outages or security risks.
 
-## 2. Vị trí của tầng Network trong mô hình OSI
+## 2. Position of the Network Layer in the OSI Model
 
-| Lớp | Đơn vị dữ liệu thường gọi | Nhiệm vụ liên quan |
+| Layer | Common Data Unit | Related Responsibilities |
 | --- | --- | --- |
-| L4 — Transport | Segment (TCP), datagram (UDP) | Cổng dịch vụ, kết nối, truyền nhận đầu cuối |
-| **L3 — Network** | **Packet / gói tin IP** | Địa chỉ logic, chọn tuyến, chuyển tiếp qua các mạng |
-| L2 — Data Link | Frame | Truyền qua một liên kết, địa chỉ MAC, VLAN |
-| L1 — Physical | Bit | Truyền tín hiệu trên cáp, sóng vô tuyến, quang học |
+| L4 — Transport | Segment (TCP), datagram (UDP) | Service ports, connections, end-to-end delivery |
+| **L3 — Network** | **Packet / IP packet** | Logical addressing, path selection, forwarding across networks |
+| L2 — Data Link | Frame | Single-link delivery, MAC addresses, VLANs |
+| L1 — Physical | Bit | Signal transmission over copper, radio, or fiber |
 
-Khi máy A gửi dữ liệu đến máy B, dữ liệu ứng dụng đi xuống ngăn xếp giao thức. TCP/UDP tạo đơn vị dữ liệu L4; IP đóng gói vào packet; L2 đóng packet vào frame thích hợp với liên kết đang sử dụng. Mỗi router trên đường đi tháo phần bao L2 nhận được, xử lý header IP để chọn next hop, rồi đóng packet vào **frame L2 mới** cho chặng kế tiếp.
+When Host A sends data to Host B, application data moves down the protocol stack. TCP/UDP creates the L4 unit; IP encapsulates it into a packet; L2 places the packet into a frame suited to the active link. Each router along the path strips the incoming L2 encapsulation, inspects the IP header to pick the next hop, and wraps the packet in a **new L2 frame** for the next segment.
 
 ```mermaid
 flowchart LR
-    A[Máy A\n192.0.2.10] -->|Frame Ethernet\nchứa gói IP| R1[Router R1]
-    R1 -->|Frame của liên kết kế tiếp\nchứa gói IP| R2[Router R2]
-    R2 -->|Frame Ethernet mới\nchứa gói IP| B[Máy B\n198.51.100.20]
+    A[Host A\n192.0.2.10] -->|Ethernet frame\ncontaining IP packet| R1[Router R1]
+    R1 -->|Next-link frame\ncontaining IP packet| R2[Router R2]
+    R2 -->|New Ethernet frame\ncontaining IP packet| B[Host B\n198.51.100.20]
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- **Địa chỉ MAC** xác định giao diện trên liên kết L2; MAC nguồn/đích thường thay đổi sau mỗi lần chuyển tiếp qua router.
-- **Địa chỉ IP nguồn/đích** xác định các đầu mút L3; trong định tuyến thông thường chúng được giữ xuyên suốt đường đi. NAT là trường hợp có chủ đích làm thay đổi một phần header IP (và có thể cả thông tin L4).
-- **Router** quyết định chuyển gói sang đâu tiếp theo; **switch L2** chủ yếu quyết định chuyển frame trong miền L2 nào.
-- IP cung cấp dịch vụ chuyển gói theo nguyên tắc *best effort*: không tự bảo đảm gói đến nơi, đúng thứ tự, hay được truyền lại khi mất. Độ tin cậy đầu cuối, nếu cần, do lớp khác như TCP cung cấp.
+- **MAC addresses** identify interfaces on an L2 link; source/destination MACs normally change at every router hop.
+- **Source/destination IP addresses** identify L3 endpoints; in normal routing they remain unchanged across the path. NAT is an intentional exception that rewrites part of the IP header (and often L4 info).
+- **Routers** decide where to forward packets next; **L2 switches** primarily decide where to forward frames within an L2 domain.
+- IP provides *best-effort* packet delivery: it does not natively guarantee arrival, ordering, or retransmission on loss. End-to-end reliability, when needed, is provided by upper layers like TCP.
 
-> Các địa chỉ `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` và `2001:db8::/32` trong bài là dải địa chỉ dành cho tài liệu minh họa. Không dùng chúng làm địa chỉ Internet công cộng thực tế.
+> The ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, and `2001:db8::/32` used in this lesson are documentation address blocks. Do not use them as real public Internet addresses.
 
-## 3. Các chức năng cốt lõi của Layer 3
+## 3. Core Functions of Layer 3
 
-### 3.1. Địa chỉ hóa logic và chia mạng
+### 3.1. Logical Addressing and Subnetting
 
-IP xác định **địa chỉ nguồn**, **địa chỉ đích** và **tiền tố mạng (network prefix)**. Một địa chỉ IP không thay thế cho MAC; nó được dùng để xác định đích nằm trong mạng cục bộ hay cần gửi đến router.
+IP specifies a **source address**, **destination address**, and **network prefix**. An IP address does not replace a MAC address; it determines whether the destination resides on the local network or must be sent to a router.
 
-Với IPv4, địa chỉ có **32 bit**; ví dụ `192.0.2.10/24` có 24 bit đầu mô tả tiền tố mạng `192.0.2.0/24`. Một thiết bị khác ở `198.51.100.20/24` nằm ngoài tiền tố đó, nên máy A cần dùng tuyến thích hợp, thường qua default gateway.
+In IPv4, addresses are **32 bits**; for example, `192.0.2.10/24` uses the first 24 bits to describe the network prefix `192.0.2.0/24`. Another device at `198.51.100.20/24` lies outside that prefix, so Host A must use an appropriate route, typically via its default gateway.
 
-Với IPv6, địa chỉ có **128 bit**; ví dụ `2001:db8:10:1::10/64` thuộc tiền tố `2001:db8:10:1::/64`. IPv6 dùng cấu trúc header và cơ chế khám phá hàng xóm khác IPv4; việc một thiết bị có địa chỉ IPv6 **không** đồng nghĩa với mọi mạng IPv6 đều có thể đến được thiết bị đó.
+In IPv6, addresses are **128 bits**; for example, `2001:db8:10:1::10/64` belongs to prefix `2001:db8:10:1::/64`. IPv6 uses a different header structure and neighbor discovery mechanism than IPv4; having an IPv6 address **does not** mean every IPv6 network can reach that device.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| IP host | Danh tính logic của một giao diện trên một mạng | `192.0.2.10` |
-| Prefix/CIDR | Các bit xác định tập địa chỉ của một mạng | `192.0.2.0/24` |
-| Default gateway | Router chuyển gói đến mạng ngoài khi cần | `192.0.2.1` |
-| Next hop | Địa chỉ router kế tiếp trên đường đi đã chọn | `192.0.2.1` |
-| Route mặc định | Tuyến khớp khi không có tuyến cụ thể hơn | `0.0.0.0/0`, `::/0` |
+| Host IP | Logical identity of an interface on a network | `192.0.2.10` |
+| Prefix/CIDR | Bits defining the address set of a network | `192.0.2.0/24` |
+| Default gateway | Router forwarding packets to external networks when needed | `192.0.2.1` |
+| Next hop | Address of the next router along the chosen path | `192.0.2.1` |
+| Default route | Route matched when no more-specific route exists | `0.0.0.0/0`, `::/0` |
 
-### 3.2. Định tuyến (routing) và chuyển tiếp (forwarding)
+### 3.2. Routing vs. Forwarding
 
-Hai khái niệm có liên quan nhưng khác nhau:
+Two related but distinct concepts:
 
-- **Routing:** tìm và duy trì thông tin về các tuyến đường, bằng cấu hình tĩnh hoặc giao thức định tuyến; thông tin được tổ chức thành bảng định tuyến.
-- **Forwarding:** xử lý từng gói khi đi qua router, tra cứu tuyến phù hợp và gửi gói qua giao diện/next hop tương ứng.
+- **Routing:** discovering and maintaining route information via static configuration or routing protocols, organized into a routing table.
+- **Forwarding:** processing individual packets through a router, looking up a matching route, and sending each packet out the corresponding interface/next hop.
 
-Router thường chọn tuyến theo quy tắc **longest prefix match**: trong các tuyến phù hợp với IP đích, tuyến có tiền tố dài nhất (cụ thể nhất) được ưu tiên. Sau khi xác định tiền tố phù hợp, lựa chọn giữa nhiều ứng viên cùng tiền tố phụ thuộc cách học tuyến, metric, chính sách và thiết bị triển khai.
+Routers typically select routes using **longest prefix match**: among routes matching the destination IP, the one with the longest (most specific) prefix wins. After selecting the matching prefix, choosing among multiple candidates with the same prefix depends on route source, metric, policy, and device implementation.
 
-Ví dụ một bảng tuyến minh họa:
+Example routing table:
 
-| Prefix đích | Hướng chuyển tiếp | Ý nghĩa |
+| Destination Prefix | Forwarding Direction | Meaning |
 | --- | --- | --- |
-| `192.0.2.0/24` | Trực tiếp qua `eth0` | Mạng gắn trực tiếp |
-| `198.51.100.0/24` | Qua `192.0.2.254` | Tuyến đến mạng máy chủ |
-| `0.0.0.0/0` | Qua `192.0.2.1` | Tuyến mặc định |
+| `192.0.2.0/24` | Directly out `eth0` | Directly attached network |
+| `198.51.100.0/24` | Via `192.0.2.254` | Route to server network |
+| `0.0.0.0/0` | Via `192.0.2.1` | Default route |
 
-Nếu router nhận gói đến `198.51.100.20`, nó chọn `198.51.100.0/24` thay vì tuyến mặc định. Với gói đến `203.0.113.50`, nếu không có tuyến cụ thể hơn, router dùng `0.0.0.0/0`.
+If the router receives a packet for `198.51.100.20`, it selects `198.51.100.0/24` instead of the default route. For `203.0.113.50`, lacking a more specific route, it uses `0.0.0.0/0`.
 
-**Không có tuyến hợp lệ** thường khiến gói bị loại bỏ; thiết bị có thể trả về ICMP Destination Unreachable tùy cấu hình và chính sách lọc. Có tuyến cũng chưa bảo đảm dịch vụ hoạt động: đường quay về, ACL, firewall hoặc máy đích vẫn có thể ngăn kết nối.
+**Having no valid route** usually causes the packet to be dropped; the device may return ICMP Destination Unreachable depending on configuration and filtering policies. Having a route also does not guarantee the service works: return paths, ACLs, firewalls, or the target host may still block the connection.
 
-### 3.3. Ngăn gói tin lặp vô hạn
+### 3.3. Preventing Infinite Packet Loops
 
-Trường **TTL (Time To Live)** trong IPv4 hoặc **Hop Limit** trong IPv6 được giảm khi router chuyển tiếp gói. Khi giá trị không còn đủ để tiếp tục, router loại bỏ gói và thông thường có thể gửi ICMP Time Exceeded về nguồn. Đây là cơ sở cho cách công cụ `traceroute` khám phá các chặng trung gian.
+The **TTL (Time To Live)** field in IPv4 or **Hop Limit** in IPv6 is decremented when a router forwards a packet. When the value is exhausted, the router drops the packet and can typically send ICMP Time Exceeded back to the source. This behavior underlies how `traceroute` discovers intermediate hops.
 
-TTL/Hop Limit đếm số chặng chuyển tiếp trong thực hành, không phải đồng hồ đo số giây dữ liệu được phép tồn tại. Nó giúp chặn vòng lặp định tuyến, nhưng **không** tự xác thực nguồn gói hay bảo vệ nội dung gói.
+In practice, TTL/Hop Limit counts forwarding hops, not seconds of lifetime. It helps stop routing loops, but **does not** authenticate the packet's source or protect its payload.
 
-### 3.4. Xử lý kích thước gói và MTU
+### 3.4. Packet Size Handling and MTU
 
-**MTU (Maximum Transmission Unit)** là kích thước gói tối đa mà một liên kết có thể truyền ở lớp tương ứng; với Ethernet thường gặp IP MTU **1500 byte**. Nếu gói IP lớn hơn MTU trên tuyến:
+**MTU (Maximum Transmission Unit)** is the largest packet size a link can carry at that layer; on Ethernet, the IP MTU is commonly **1500 bytes**. If an IP packet exceeds a path link's MTU:
 
-- **IPv4:** router có thể phân mảnh gói khi được phép; nếu bật cờ *Don't Fragment* (DF) và gói quá lớn, router loại bỏ gói và có thể gửi thông báo ICMP cần phân mảnh kèm MTU phù hợp.
-- **IPv6:** router **không** phân mảnh gói đang chuyển tiếp. Router thông báo lỗi **ICMPv6 Packet Too Big** để phía gửi điều chỉnh kích thước; nếu cần phân mảnh, phía gửi thực hiện bằng Fragment extension header.
+- **IPv4:** routers may fragment the packet when permitted; if the *Don't Fragment* (DF) flag is set and the packet is too large, the router drops it and may send an ICMP fragmentation-needed message with the next-hop MTU.
+- **IPv6:** routers **do not** fragment packets in transit. A router sends **ICMPv6 Packet Too Big** so the sender adjusts packet size; if fragmentation is needed, the sender uses a Fragment extension header.
 
-**Path MTU Discovery (PMTUD)** tìm giới hạn kích thước có thể truyền trên toàn tuyến. Chặn mọi ICMP/ICMPv6 một cách máy móc có thể khiến các phiên kết nối bị treo hoặc không truyền được dữ liệu lớn. Chính sách an toàn mạng phải giữ những loại thông báo lỗi thiết yếu, đồng thời giới hạn và giám sát lưu lượng bất thường.
+**Path MTU Discovery (PMTUD)** determines the maximum transmittable size across the entire path. Blindly blocking all ICMP/ICMPv6 can cause connections to hang or fail to transfer large payloads. Network security policies must permit essential error messages while rate-limiting and monitoring anomalous traffic.
 
-## 4. Các giao thức và cơ chế liên quan
+## 4. Related Protocols and Mechanisms
 
-| Thành phần | Chức năng | Ranh giới cần hiểu |
+| Component | Function | Boundary to Understand |
 | --- | --- | --- |
-| **IPv4 / IPv6** | Địa chỉ hóa và chuyên chở gói liên mạng | Cốt lõi của L3 |
-| **ICMP / ICMPv6** | Thông báo lỗi, hỗ trợ chẩn đoán và các chức năng điều khiển | Không đồng nghĩa với chỉ `ping` |
-| **IGMP** | Quản lý thành viên nhóm multicast IPv4 trên mạng cục bộ | Liên quan đến chuyển phát multicast |
-| **Neighbor Discovery (ND)** | Khám phá router, hàng xóm và giải địa chỉ L2 trong IPv6 | Dựa trên ICMPv6; có tác động trực tiếp đến an toàn L2/L3 |
-| **ARP** | Tìm MAC tương ứng với địa chỉ IPv4 trên cùng liên kết | Giao thức hỗ trợ tại ranh giới L2/L3, không phải gói IPv4 |
-| **OSPF / IS-IS / BGP** | Trao đổi thông tin tuyến giữa router/hệ thống mạng | Là giao thức điều khiển định tuyến; không nên mặc định mọi bản tin của chúng là dữ liệu IP L3 thuần túy. BGP chạy trên TCP. |
-| **IPsec** | Bảo vệ lưu lượng IP ở mức mạng bằng các cơ chế mật mã | Thường dùng cho VPN site-to-site hoặc host-to-host |
+| **IPv4 / IPv6** | Addressing and internetwork packet transport | Core of L3 |
+| **ICMP / ICMPv6** | Error reporting, diagnostics, and control functions | Not synonymous with just `ping` |
+| **IGMP** | Manages IPv4 multicast group membership on local networks | Related to multicast delivery |
+| **Neighbor Discovery (ND)** | Router/neighbor discovery and L2 address resolution in IPv6 | Built on ICMPv6; directly affects L2/L3 security |
+| **ARP** | Resolves MAC for an IPv4 address on the same link | Helper protocol at the L2/L3 boundary, not an IPv4 packet |
+| **OSPF / IS-IS / BGP** | Exchanges route info between routers/networks | Routing control protocols; do not assume all their messages are plain L3 IP data. BGP runs over TCP. |
+| **IPsec** | Cryptographically protects IP traffic at the network layer | Commonly used for site-to-site or host-to-host VPNs |
 
-### 4.1. Một số trường header IPv4 và IPv6 cần quan sát
+### 4.1. Key IPv4 and IPv6 Header Fields to Inspect
 
-| Thuộc tính | IPv4 | IPv6 |
+| Attribute | IPv4 | IPv6 |
 | --- | --- | --- |
-| Độ dài địa chỉ | 32 bit | 128 bit |
-| Kích thước header cơ sở | Tối thiểu 20 byte; có thể có options | Cố định 40 byte; có thể có extension headers |
-| Địa chỉ | Source / Destination Address | Source / Destination Address |
-| Giới hạn chặng | TTL | Hop Limit |
-| Xác định giao thức kế tiếp | Protocol | Next Header |
-| Phân mảnh | Có các trường Identification, Flags, Fragment Offset | Dùng Fragment extension header ở phía gửi khi cần |
-| Checksum header | Có, áp dụng cho header IPv4 | Không có checksum trong header IPv6 cơ sở |
-| QoS / phân loại | DSCP, ECN | Traffic Class; thêm Flow Label |
+| Address length | 32 bits | 128 bits |
+| Base header size | Minimum 20 bytes; may include options | Fixed 40 bytes; may use extension headers |
+| Addresses | Source / Destination Address | Source / Destination Address |
+| Hop limit | TTL | Hop Limit |
+| Next protocol | Protocol | Next Header |
+| Fragmentation | Identification, Flags, Fragment Offset fields | Sender uses Fragment extension header when needed |
+| Header checksum | Present, covers IPv4 header | No checksum in base IPv6 header |
+| QoS / classification | DSCP, ECN | Traffic Class; plus Flow Label |
 
-IPv6 giải quyết nhiều hạn chế của không gian địa chỉ IPv4, nhưng **không tự động mã hóa** hay **tự động bảo vệ** mọi lưu lượng. Cả IPv4 và IPv6 đều cần các biện pháp kiểm soát truy cập, giám sát và cấu hình phù hợp.
+IPv6 addresses many limitations of the IPv4 address space, but **does not automatically encrypt** or **automatically protect** all traffic. Both IPv4 and IPv6 require access controls, monitoring, and proper configuration.
 
-### 4.2. ICMP là tín hiệu vận hành quan trọng
+### 4.2. ICMP Is a Vital Operational Signal
 
-Một số thông điệp cần nhận diện:
+Important messages to recognize:
 
-- **Echo Request / Echo Reply:** thường dùng bởi `ping` để thử tính đến được của đích.
-- **Destination Unreachable:** báo không thể chuyển phát vì lý do như không có đường đi hoặc bị chặn (tùy trường hợp).
-- **Time Exceeded:** xuất hiện khi TTL/Hop Limit hết, hữu ích cho `traceroute`.
-- **Packet Too Big (ICMPv6)** và thông điệp cần phân mảnh của IPv4: hỗ trợ tìm Path MTU.
-- **Router Solicitation / Advertisement, Neighbor Solicitation / Advertisement (ICMPv6):** phục vụ Neighbor Discovery và tự cấu hình địa chỉ của IPv6.
+- **Echo Request / Echo Reply:** commonly used by `ping` to test destination reachability.
+- **Destination Unreachable:** reports undeliverability due to missing routes or administrative blocks (case dependent).
+- **Time Exceeded:** triggered when TTL/Hop Limit expires; useful for `traceroute`.
+- **Packet Too Big (ICMPv6)** and IPv4 fragmentation-needed messages: support Path MTU Discovery.
+- **Router Solicitation / Advertisement, Neighbor Solicitation / Advertisement (ICMPv6):** support IPv6 Neighbor Discovery and address autoconfiguration.
 
-Không nhận được phản hồi `ping` **không đủ kết luận** máy chủ đã chết: thiết bị hoặc firewall có thể lọc Echo Reply trong khi TCP/UDP vẫn phục vụ bình thường. Ngược lại, `ping` thông suốt không chứng minh cổng dịch vụ ứng dụng được cho phép.
+Getting no reply to `ping` **does not prove** a host is down: the host or a firewall may drop Echo Replies while TCP/UDP services work normally. Conversely, successful `ping` does not prove application service ports are open.
 
-## 5. Ví dụ xuyên suốt: Một gói IP rời mạng LAN
+## 5. End-to-End Example: An IP Packet Leaving the LAN
 
-Giả sử máy A được cấp địa chỉ `192.0.2.10/24`, gateway `192.0.2.1`, và cần truy cập máy B tại `198.51.100.20` qua TCP cổng 443.
+Suppose Host A has address `192.0.2.10/24`, gateway `192.0.2.1`, and needs to reach Host B at `198.51.100.20` on TCP port 443.
 
 ```text
-Máy A                     Router/Gateway                  Máy B
+Host A                    Router/Gateway                  Host B
 192.0.2.10/24              192.0.2.1                  198.51.100.20
      |                          |                            |
-     |-- Gói IP nguồn A, đích B -->                           |
-     |   Frame đích MAC gateway |                            |
-     |                          |-- Chọn tuyến tới B -------->|
-     |                          |   Frame L2 mới ở chặng sau  |
-     |                          |   TTL bị giảm               |
-     |<----------------- Đường phản hồi cần có tuyến hợp lệ ---|
+     |-- IP pkt src A, dst B -->|                            |
+     |   Frame dst MAC gateway  |                            |
+     |                          |-- Route selected to B ---->|
+     |                          |   New L2 frame next hop    |
+     |                          |   TTL decremented          |
+     |<----------------- Return path needs valid route ------|
 ```
 
-Trình tự chi tiết:
+Detailed sequence:
 
-1. **Xác định mạng đích.** A so sánh `198.51.100.20` với tiền tố cục bộ `192.0.2.0/24` và biết B ở ngoài mạng trực tiếp.
-2. **Chọn next hop.** A tra bảng định tuyến, thường chọn gateway `192.0.2.1` qua tuyến mặc định.
-3. **Tìm địa chỉ L2.** Với Ethernet/IPv4, A dùng ARP để biết MAC của gateway nếu chưa có trong cache. Với IPv6, công việc tương tự sử dụng Neighbor Discovery.
-4. **Đóng gói và gửi.** Header IP có nguồn `192.0.2.10` và đích `198.51.100.20`; header TCP có cổng đích `443`. Frame Ethernet có MAC đích của **gateway**, không phải MAC của B.
-5. **Router chuyển tiếp.** Router nhận frame, kiểm tra gói IP, giảm TTL, tra bảng chuyển tiếp, xác định next hop và đóng gói L2 lại cho giao diện ra. ACL, firewall hay thiết bị khác trên tuyến có thể chặn hoặc ghi log.
-6. **Máy B nhận dữ liệu.** Nếu gói tới được và dịch vụ chấp nhận kết nối, B xử lý tại L4/L7. Phản hồi chỉ thành công khi **đường về** cũng hợp lệ và các chính sách hai chiều cho phép.
+1. **Determine target network.** A compares `198.51.100.20` with its local prefix `192.0.2.0/24` and determines B is off-link.
+2. **Select next hop.** A checks its routing table, typically choosing gateway `192.0.2.1` via the default route.
+3. **Resolve L2 address.** On Ethernet/IPv4, A uses ARP to learn the gateway's MAC if not cached. In IPv6, Neighbor Discovery performs the equivalent step.
+4. **Encapsulate and send.** The IP header has source `192.0.2.10` and destination `198.51.100.20`; the TCP header has destination port `443`. The Ethernet frame's destination MAC is the **gateway's MAC**, not B's MAC.
+5. **Router forwarding.** The router receives the frame, inspects the IP packet, decrements TTL, queries its forwarding table, picks the next hop, and re-encapsulates at L2 for the egress interface. ACLs, firewalls, or other devices along the path may block or log it.
+6. **Host B processes data.** If the packet arrives and the service accepts connections, B handles it at L4/L7. Bidirectional communication only succeeds if the **return path** is valid and permitted by policies in both directions.
 
-Nếu có **NAT/PAT** tại biên mạng, địa chỉ nguồn riêng hoặc cổng nguồn có thể được dịch thành địa chỉ/cổng khác. Vì vậy cần xác định vị trí NAT khi so khớp log ở máy gửi, router biên, firewall và máy nhận.
+If **NAT/PAT** exists at the network edge, private source addresses or ports may be translated. You must identify NAT points when correlating logs across the sender, edge router, firewall, and receiver.
 
-**Ba sự cố dễ nhầm:**
+**Three easily confused failures:**
 
-| Triệu chứng | Khả năng ở L3 hoặc vùng giáp L3 | Bước kiểm tra |
+| Symptom | Possible L3 or L3-adjacent Cause | Verification Step |
 | --- | --- | --- |
-| Đến được máy cùng subnet nhưng không ra Internet | Thiếu default gateway, lỗi tuyến, NAT hoặc chính sách chặn | Xem IP/prefix, bảng route, gateway, log firewall |
-| Đến được một số IP nhưng không đến mạng cụ thể | Tuyến cụ thể sai/thiếu, ACL, route quay về không đối xứng | Kiểm tra longest-prefix match và bảng tuyến hai chiều |
-| Gói nhỏ chạy, gói lớn hay bị treo | MTU/PMTUD bị lỗi, lọc ICMP cần thiết hoặc tunnel tăng overhead | Kiểm tra Path MTU, thông điệp ICMP liên quan |
+| Can reach subnet peers but not the Internet | Missing default gateway, routing error, NAT, or block policy | Check IP/prefix, route table, gateway, firewall logs |
+| Can reach some IPs but not a specific network | Missing/wrong specific route, ACL, asymmetric return route | Inspect longest-prefix match and bidirectional routing tables |
+| Small packets work, large transfers hang | Broken MTU/PMTUD, essential ICMP filtered, or tunnel overhead | Check Path MTU and relevant ICMP messages |
 
-## 6. Định tuyến trong mạng doanh nghiệp và đám mây
+## 6. Routing in Enterprise and Cloud Networks
 
-Đối với hệ thống nhiều subnet, chỉ đặt default gateway là chưa đủ để vận hành tin cậy. Thường gặp các cơ chế sau:
+In multi-subnet environments, simply setting a default gateway is insufficient for reliable operation. Common mechanisms include:
 
-**Static route:** người quản trị khai báo tuyến cụ thể. Dễ hiểu, phù hợp đường ổn định nhưng cần cập nhật thủ công khi topology thay đổi.
+**Static routes:** explicitly configured by administrators. Easy to understand and suitable for stable paths, but require manual updates when topology changes.
 
-**Dynamic routing:** router trao đổi thông tin topology và khả năng đến mạng với nhau. OSPF hoặc IS-IS thường được dùng trong miền quản trị; BGP được dùng phổ biến giữa các hệ thống tự trị và trong nhiều kiến trúc mạng lớn. Điều kiện học/quảng bá tuyến phải được giới hạn để tránh định tuyến sai hoặc rò rỉ route.
+**Dynamic routing:** routers exchange topology and reachability information. OSPF or IS-IS are commonly used within an administrative domain; BGP is widely used between autonomous systems and in many large network architectures. Route learning and advertisement must be constrained to avoid misrouting or route leaks.
 
-**Segmentation và VRF:** tách phạm vi định tuyến giữa các nhóm mạng, làm giảm khả năng di chuyển ngang nếu được kết hợp với chính sách firewall/ACL. VLAN là cơ chế chia miền ở L2; **VLAN không tự động tạo quy tắc chặn lưu lượng giữa các subnet** nếu có router hoặc L3 switch cho phép định tuyến.
+**Segmentation and VRF:** separates routing scopes between network groups, reducing lateral movement when combined with firewall/ACL policies. VLANs divide L2 domains; **VLANs do not automatically block traffic between subnets** if a router or L3 switch performs inter-VLAN routing.
 
-**Cloud networking:** subnet, route table, virtual gateway, security group, network ACL và VPN/peering/tunnel cùng tham gia vào đường đi. Tên gọi và điểm áp dụng khác nhau theo nhà cung cấp, nhưng cần kiểm tra nhất quán **tuyến đi, tuyến về, luật cho phép, NAT và địa chỉ sau dịch**.
+**Cloud networking:** subnets, route tables, virtual gateways, security groups, network ACLs, and VPN/peering/tunnels all participate in packet paths. Names and enforcement points differ by provider, so consistently verify **forward routes, return routes, allow rules, NAT, and post-translation addresses**.
 
-## 7. Bảo vệ Layer 3 trong Network Security
+## 7. Protecting Layer 3 in Network Security
 
-Phân tích bảo mật tầng Network cần trả lời: *Ai được phép gửi gói từ tiền tố nào, qua tuyến nào, đến tiền tố nào, bằng loại giao thức nào, và hệ thống quan sát/chặn ở đâu?*
+Network Layer security analysis asks: *Who may send packets from which prefix, along which path, to which prefix, using which protocol, and where are controls observing or blocking traffic?*
 
-| Mối đe dọa hoặc cấu hình sai | Tác động | Biện pháp phòng vệ liên quan |
+| Threat or Misconfiguration | Impact | Related Controls |
 | --- | --- | --- |
-| **IP spoofing** (giả mạo IP nguồn) | Che giấu nguồn, hỗ trợ tấn công phản xạ hoặc vượt kiểm soát đơn giản | Lọc nguồn đầu vào/đầu ra, ingress filtering (BCP 38), uRPF khi phù hợp topology |
-| **Route hijack / route leak** | Chuyển gói sang đường sai, gián đoạn hoặc chuyển hướng lưu lượng | Prefix filter, giới hạn quảng bá, xác thực phiên/giao thức phù hợp; RPKI/ROV cho kiểm tra nguồn gốc prefix BGP |
-| **Phân đoạn thiếu chặt chẽ** | Mở rộng phạm vi truy cập và di chuyển ngang | Tách subnet/VRF, đặt ACL/firewall giữa các vùng tin cậy, áp dụng nguyên tắc quyền tối thiểu |
-| **ICMP/ICMPv6 bị lọc quá mức** | Khó chẩn đoán, hỏng PMTUD hoặc chức năng Neighbor Discovery IPv6 | Cho phép các loại thông điệp cần thiết theo phạm vi, giám sát và rate-limit hợp lý |
-| **Rogue IPv6 Router Advertisement** | Host nhận gateway/prefix sai, có thể bị chuyển hướng lưu lượng | Kiểm soát thiết bị cắm vào mạng, RA Guard ở switch truy cập khi phù hợp, giám sát ND |
-| **Flooding gói L3 / DDoS** | Cạn băng thông, quá tải router hoặc control plane | Chống DDoS nhiều lớp, lọc tại biên, rate limit, control-plane policing và telemetry |
-| **Gói phân mảnh bất thường / đường MTU lỗi** | Khó phân tích, giảm hiệu năng hoặc tạo điểm mù ở một số thiết bị | Chính sách xử lý fragment nhất quán, theo dõi ICMP/MTU, cấu hình thiết bị an ninh phù hợp |
+| **IP spoofing** | Hides true source, enables reflection attacks or bypasses naive checks | Ingress/egress source filtering (BCP 38), uRPF where topology permits |
+| **Route hijack / route leak** | Diverts packets onto wrong paths, causing outages or interception | Prefix filters, advertisement limits, session/protocol authentication; RPKI/ROV for BGP origin validation |
+| **Weak segmentation** | Expands access scope and lateral movement | Separate subnets/VRFs, place ACLs/firewalls between trust zones, enforce least privilege |
+| **Over-aggressive ICMP/ICMPv6 filtering** | Hinders troubleshooting, breaks PMTUD or IPv6 Neighbor Discovery | Allow required message types by scope, monitor and rate-limit appropriately |
+| **Rogue IPv6 Router Advertisement** | Hosts receive false gateway/prefix info, risking traffic redirection | Control physical port access, RA Guard on access switches where appropriate, monitor ND |
+| **L3 packet flooding / DDoS** | Exhausts bandwidth, router CPU, or control plane | Layered DDoS mitigation, edge filtering, rate limiting, control-plane policing, telemetry |
+| **Malformed fragments / MTU issues** | Complicates inspection, hurts performance, or creates blind spots | Consistent fragment handling policies, ICMP/MTU monitoring, proper security appliance tuning |
 
-### 7.1. Phân biệt các lớp kiểm soát
+### 7.1. Distinguishing Control Layers
 
-- **Router/route table** quyết định đường đi, bản thân một tuyến được khai báo không đồng nghĩa với quyền truy cập.
-- **ACL L3/L4** thường xét IP nguồn/đích, giao thức, đôi khi cả cổng TCP/UDP, rồi cho phép hoặc chặn theo quy tắc.
-- **Firewall stateful** theo dõi trạng thái kết nối/luồng để quyết định cho phép lưu lượng mới và phản hồi; vị trí đặt firewall phải nằm trên đường gói thực sự đi qua.
-- **IDS/IPS** phân tích lưu lượng hay sự kiện để phát hiện/chặn hành vi đáng ngờ theo khả năng triển khai. Nếu đường đi đổi hoặc lưu lượng được mã hóa, khả năng quan sát có thể thay đổi.
-- **IPsec VPN** có thể bảo vệ tính bí mật và toàn vẹn của lưu lượng IP trong tunnel; việc tạo tunnel **không thay thế** phân quyền truy cập giữa các mạng được nối.
+- **Routers/route tables** determine forwarding paths; having a route entry does not imply access permission.
+- **L3/L4 ACLs** typically evaluate source/destination IP, protocol, and sometimes TCP/UDP ports, permitting or denying per rule.
+- **Stateful firewalls** track connection/flow state to allow new flows and corresponding return traffic; firewalls must sit in the actual packet path.
+- **IDS/IPS** inspect traffic or events to detect/block suspicious activity per deployment capabilities. Path changes or encryption can alter visibility.
+- **IPsec VPNs** protect confidentiality and integrity of IP traffic inside a tunnel; building a tunnel **does not replace** access control between connected networks.
 
-### 7.2. Checklist đánh giá một luồng liên mạng
+### 7.2. Checklist for Reviewing an Internetwork Flow
 
-Khi xem xét kết nối `client -> service` qua nhiều vùng mạng, lần lượt xác định:
+When evaluating `client -> service` across multiple network zones, verify in order:
 
-1. IP/prefix và giao diện mạng thực tế của hai đầu, gồm cả IPv4 và IPv6 nếu hệ thống chạy dual-stack.
-2. Default gateway và route cụ thể tại từng điểm định tuyến; xác nhận next hop thực tế.
-3. Tuyến quay về; chú ý nhiều đường đi, định tuyến bất đối xứng và điểm chuyển qua firewall stateful.
-4. Vị trí có NAT, tunnel hoặc VPN; ghi rõ địa chỉ và cổng trước/sau khi dịch.
-5. ACL, security group, network ACL và chính sách firewall ở từng vùng; xác nhận cả chiều yêu cầu lẫn chiều phản hồi.
-6. ICMP cần thiết cho chẩn đoán và PMTUD, MTU của mạng vật lý/ảo/tunnel.
-7. Log/flow telemetry tại các hop trọng yếu; đối chiếu IP nguồn/đích, giao thức, thời điểm và quyết định allow/deny.
+1. Actual IP/prefix and interfaces of both endpoints, including both IPv4 and IPv6 in dual-stack setups.
+2. Default gateway and specific routes at each routing hop; confirm the real next hop.
+3. Return path; check for multipath, asymmetric routing, and stateful firewall traversal.
+4. Any NAT, tunnel, or VPN locations; document pre- and post-translation addresses and ports.
+5. ACLs, security groups, network ACLs, and firewall policies across every zone in both request and response directions.
+6. Essential ICMP for diagnostics/PMTUD and physical/virtual/tunnel MTUs.
+7. Logs/flow telemetry at key hops; correlate source/destination IPs, protocol, timestamps, and allow/deny decisions.
 
-## 8. Thực hành quan sát Layer 3 trên Linux
+## 8. Hands-on Layer 3 Observation on Linux
 
-Các lệnh sau phục vụ **quan sát và chẩn đoán**. Tên giao diện phụ thuộc máy; kết quả là dữ liệu thực của hệ thống, không nhất thiết giống ví dụ trong bài.
+The following commands are for **observation and diagnosis**. Interface names vary by machine; output reflects live system state and will not necessarily match examples below.
 
 ```bash
-# Địa chỉ IPv4/IPv6 trên các giao diện
+# IPv4/IPv6 addresses on interfaces
 ip -br address
 
-# Các tuyến đang sử dụng
+# Active routing tables
 ip route
 ip -6 route
 
-# Tuyến mà kernel dự kiến dùng đến một IP cụ thể
+# Route the kernel intends to use for a specific IP
 ip route get 198.51.100.20
 
-# Bảng ánh xạ láng giềng L2: ARP (IPv4) / ND (IPv6)
+# L2 neighbor mappings: ARP (IPv4) / ND (IPv6)
 ip neigh show
 ip -6 neigh show
 
-# Kiểm tra khả năng nhận phản hồi ICMP
+# Test ICMP reachability
 ping -c 3 192.0.2.1
 
-# Quan sát các hop trung gian (cần cài traceroute)
+# Observe intermediate hops (requires traceroute installed)
 traceroute -n 198.51.100.20
 
-# Quan sát dấu hiệu MTU trên tuyến (nếu có tracepath)
+# Observe path MTU hints (if tracepath is available)
 tracepath -n 198.51.100.20
 ```
 
-Ví dụ minh họa đầu ra `ip route`:
+Sample `ip route` output:
 
 ```text
 default via 192.0.2.1 dev eth0
 192.0.2.0/24 dev eth0 proto kernel scope link src 192.0.2.10
 ```
 
-Diễn giải: kernel biết mạng `192.0.2.0/24` ở trực tiếp trên `eth0`; các đích IPv4 khác sẽ được gửi đến gateway `192.0.2.1` khi không có tuyến cụ thể hơn. Lệnh `ip route get` giúp xác minh quyết định chọn tuyến của chính host đối với một địa chỉ đích.
+Interpretation: the kernel knows `192.0.2.0/24` is directly reachable on `eth0`; other IPv4 destinations go to gateway `192.0.2.1` when no more-specific route matches. `ip route get` verifies the host's own routing decision for a given destination IP.
 
-Nếu môi trường phòng lab cho phép và bạn có quyền phù hợp, có thể quan sát ICMP/ICMPv6 bằng công cụ bắt gói:
+If permitted in a lab environment with proper privileges, you can observe ICMP/ICMPv6 via packet capture:
 
 ```bash
 sudo tcpdump -ni eth0 'icmp or icmp6'
 ```
 
-Khi phân tích bản ghi, hãy chú ý IP nguồn/đích, TTL/Hop Limit, giao thức và loại ICMP. `tcpdump` chỉ thấy lưu lượng đi qua giao diện được chọn; không nhìn thấy toàn bộ mạng chỉ vì thiết bị thuộc cùng subnet.
+When reading captures, check source/destination IPs, TTL/Hop Limit, protocol, and ICMP type. `tcpdump` only sees traffic traversing the selected interface; it cannot see all traffic on a network merely because devices share a subnet.
 
-### Bài thực hành suy luận
+### Reasoning Exercise
 
-Một host có IP `192.0.2.10/24`, default gateway `192.0.2.1`. Bảng route có thêm `198.51.100.0/24 via 192.0.2.254`.
+A host has IP `192.0.2.10/24` and default gateway `192.0.2.1`. Its routing table also includes `198.51.100.0/24 via 192.0.2.254`.
 
-1. Host gửi tới `192.0.2.40` qua router nào?
-2. Host gửi tới `198.51.100.20` qua next hop nào? Vì sao?
-3. Host gửi tới `203.0.113.8` qua next hop nào?
-4. Tại sao sửa tuyến đi ở host vẫn chưa đủ nếu gói phản hồi không quay về được?
+1. Which router does the host use to send to `192.0.2.40`?
+2. Which next hop does it use for `198.51.100.20`, and why?
+3. Which next hop does it use for `203.0.113.8`?
+4. Why is fixing the outbound route on the host insufficient if return packets cannot come back?
 
-**Đối chiếu:** (1) Đích thuộc mạng trực tiếp nên host gửi trên liên kết cục bộ, không qua router. (2) Qua `192.0.2.254` vì `/24` cụ thể hơn `/0`. (3) Qua default gateway `192.0.2.1`. (4) Vì trao đổi hai chiều còn phụ thuộc tuyến về, các bộ lọc, NAT và trạng thái kết nối trên đường phản hồi.
+**Answers:** (1) The target is on the directly attached network, so the host sends locally over the link without a router. (2) Via `192.0.2.254` because `/24` is more specific than `/0`. (3) Via default gateway `192.0.2.1`. (4) Because two-way communication also depends on the return route, filters, NAT, and connection state along the return path.
 
-## 9. Những hiểu lầm cần tránh
+## 9. Misconceptions to Avoid
 
-- **“Cùng VLAN là cùng subnet.”** VLAN và subnet thường được ghép tương ứng trong thiết kế, nhưng là khái niệm ở hai lớp khác nhau; cấu hình quyết định quan hệ thực tế.
-- **“Router có route nghĩa là firewall cho phép.”** Có đường đi mới là điều kiện định tuyến; luật bảo mật có thể từ chối gói ở bất kỳ điểm kiểm soát thích hợp nào.
-- **“IPv6 an toàn sẵn vì không cần NAT.”** NAT không phải tường lửa; IPv6 vẫn cần phân đoạn, chính sách truy cập và bảo vệ Neighbor Discovery.
-- **“Chặn toàn bộ ICMP là an toàn.”** Làm vậy có thể phá PMTUD, gây gián đoạn chức năng vận hành IPv6 và làm mất tín hiệu chẩn đoán.
-- **“Ping không được tức là IP không tới.”** Có thể chỉ thông điệp Echo bị lọc, hoặc một hop không trả lời traceroute dù vẫn chuyển tiếp dữ liệu.
-- **“TTL càng lớn thì kết nối càng bảo mật.”** TTL chỉ giới hạn số chặng và hỗ trợ tránh vòng lặp; không cung cấp tính xác thực hay mã hóa.
+- **"Same VLAN means same subnet."** VLANs and subnets are often paired in design, but they live at different layers; actual configuration defines their relationship.
+- **"A router having a route means the firewall permits it."** A route only provides reachability; security policies can still deny packets at any enforcement point.
+- **"IPv6 is inherently secure because it doesn't need NAT."** NAT is not a firewall; IPv6 still requires segmentation, access policies, and Neighbor Discovery protection.
+- **"Blocking all ICMP is safe."** Doing so can break PMTUD, disrupt IPv6 operations, and blind diagnostics.
+- **"If ping fails, IP cannot reach the host."** Echo messages alone may be filtered, or an intermediate hop may not respond to traceroute while still forwarding data.
+- **"A larger TTL makes a connection more secure."** TTL only bounds hop count to prevent loops; it provides neither authentication nor encryption.
 
-## 10. Tổng kết và câu hỏi tự kiểm tra
+## 10. Summary and Self-Check Questions
 
-Tầng Network là lớp giúp dữ liệu **đi từ mạng này sang mạng khác**. Các khái niệm IP/prefix, next hop, định tuyến, TTL/Hop Limit, MTU và ICMP phải được hiểu cùng nhau để chẩn đoán đúng luồng gói tin. Trong công việc bảo mật, cần nối kiến thức đó với phân đoạn, tuyến hai chiều, firewall/ACL, VPN, chống giả mạo địa chỉ và quan sát lưu lượng thực tế.
+The Network Layer enables data to **travel from one network to another**. IP/prefix, next hop, routing, TTL/Hop Limit, MTU, and ICMP must be understood together to diagnose packet flows accurately. In security work, connect these fundamentals to segmentation, bidirectional routing, firewalls/ACLs, VPNs, anti-spoofing, and live traffic observation.
 
-Tự kiểm tra trước khi học tiếp:
+Self-check before moving on:
 
-1. Khi gói IP đi qua một router Ethernet, thành phần nào thay đổi ở L2 và thành phần nào thường giữ nguyên ở L3?
-2. Nếu có cả tuyến `10.0.0.0/8` và `10.10.0.0/16`, gói đến `10.10.5.7` khớp tuyến nào trước?
-3. Vì sao ICMPv6 Packet Too Big đặc biệt quan trọng đối với IPv6?
-4. Một kết nối TCP thất bại dù `ping` qua gateway vẫn được: bạn sẽ kiểm tra thêm những vị trí nào trên đường đi và đường về?
+1. When an IP packet passes through an Ethernet router, what changes at L2 and what normally stays unchanged at L3?
+2. If both `10.0.0.0/8` and `10.10.0.0/16` exist, which route matches a packet to `10.10.5.7` first?
+3. Why is ICMPv6 Packet Too Big especially critical in IPv6?
+4. A TCP connection fails even though `ping` through the gateway succeeds: what additional places on the forward and return paths should you check?
 
-**Gợi ý đáp án:** (1) MAC và frame L2 đổi theo chặng; IP nguồn/đích thường giữ nguyên nếu không có NAT. (2) Tuyến `/16`. (3) Router IPv6 không phân mảnh, phía gửi cần biết Path MTU để giảm kích thước gói. (4) Route đến đích và quay về, ACL/firewall, NAT, cổng và trạng thái dịch vụ, MTU/PMTUD, log tại các điểm kiểm soát.
+**Answer hints:** (1) L2 MAC addresses and frames change per hop; source/destination IPs normally stay intact unless NAT occurs. (2) The `/16` route. (3) IPv6 routers do not fragment, so the sender must learn the Path MTU to shrink packet sizes. (4) Forward and return routes, ACLs/firewalls, NAT, service port and status, MTU/PMTUD, and logs at enforcement points.
 
-### Tài liệu chuẩn để tra cứu thêm
+### Standards for Further Reference
 
 - **RFC 791:** Internet Protocol (IPv4).
 - **RFC 8200:** Internet Protocol, Version 6 (IPv6) Specification.
-- **RFC 792 / RFC 4443:** ICMP cho IPv4 / ICMPv6.
+- **RFC 792 / RFC 4443:** ICMP for IPv4 / ICMPv6.
 - **RFC 4861:** Neighbor Discovery for IP version 6.
 - **RFC 8201:** Path MTU Discovery for IP version 6.
-- **BCP 38 (RFC 2827):** Network Ingress Filtering để hạn chế gói giả mạo địa chỉ nguồn.
+- **BCP 38 (RFC 2827):** Network Ingress Filtering to defeat denial-of-service attacks employing IP source address spoofing.

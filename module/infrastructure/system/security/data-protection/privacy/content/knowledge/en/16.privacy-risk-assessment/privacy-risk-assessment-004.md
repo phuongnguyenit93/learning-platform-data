@@ -1,535 +1,535 @@
-# Rủi ro nhận diện sai hoặc nhận diện lại
+# Misidentification and Re-identification Risks
 
-Trong chương **Đánh giá rủi ro privacy** thuộc học phần **SECURITY_DATA_PROTECTION_PRIVACY**, hai nhóm rủi ro đặc biệt dễ bị nhầm lẫn là **nhận diện sai** (*misidentification*) và **nhận diện lại** (*re-identification*). Chúng có thể cùng bắt đầu từ việc xử lý dữ liệu về một cá nhân, nhưng đi theo hai hướng khác nhau:
+Within the **Privacy Risk Assessment** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, two risk categories particularly prone to confusion are **misidentification** and **re-identification**. Both can start from processing data about an individual, yet go in opposite directions:
 
-- **Nhận diện sai:** hệ thống gắn một bản ghi, hành vi, điểm số hoặc yêu cầu với **sai người**, hoặc khẳng định quan hệ giữa các bản ghi mà bằng chứng không đủ.
-- **Nhận diện lại:** dữ liệu đã được bỏ tên, thay mã, tổng hợp hoặc biến đổi với mục tiêu giảm khả năng nhận diện lại bị **liên kết với một cá nhân cụ thể** bằng những thông tin, kỹ thuật hoặc nguồn dữ liệu bổ sung.
+- **Misidentification:** the system attaches a record, behavior, score, or request to the **wrong person**, or asserts a link between records without sufficient evidence.
+- **Re-identification:** data that was stripped of names, replaced with codes, aggregated, or transformed to reduce identifiability is **linked back to a specific individual** via additional information, techniques, or external data sources.
 
-Ví dụ thứ nhất: nền tảng học tập ghép dữ liệu từ hai trường dựa trên họ tên và ngày sinh; điểm yếu của học viên A bị gán cho học viên B. Ví dụ thứ hai: nhóm nghiên cứu công bố một tập dữ liệu học tập không có tên và email, nhưng có độ tuổi, khóa học hiếm và các mốc thời gian chi tiết; người có bảng thông tin bên ngoài có thể liên kết một dòng với học viên A. **Tình huống đầu là gán nhầm; tình huống sau là phá vỡ kỳ vọng không thể nhận diện.**
+First example: a learning platform merges data from two schools using full name and date of birth; Learner A's low score gets assigned to Learner B. Second example: a research team publishes a learning dataset without names or emails, yet retaining age, rare courses, and granular timestamps; someone holding an external roster can link a row back to Learner A. **The first situation is misattribution; the second breaks the expectation of non-identifiability.**
 
-Cả hai có thể dẫn đến lộ dữ liệu, quyết định không công bằng, sai lệch hồ sơ, mất quyền kiểm soát, tổn hại danh tiếng hoặc khó thực hiện quyền của chủ thể. Dưới góc nhìn **Privacy by Design**, cần đánh giá từ khi xác định mục đích, chọn trường dữ liệu và thiết kế định danh, cho đến thông báo minh bạch, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư (PIA/DPIA).
+Both can lead to data exposure, unfair decisions, distorted records, loss of control, reputational harm, or difficulty exercising data subject rights. From a **Privacy by Design** standpoint, assessment is needed from purpose definition, field selection, and identifier design through transparent notice, sharing, retention, deletion, and privacy impact assessments (PIA/DPIA).
 
-> **Điểm cốt lõi:** Xóa tên không tự biến dữ liệu thành ẩn danh; có cùng tên cũng không chứng minh hai hồ sơ thuộc cùng một người. Quản lý rủi ro cần xét **ngữ cảnh, dữ liệu bổ trợ, khả năng liên kết, chất lượng định danh, người có thể tiếp cận và hậu quả đối với cá nhân**.
+> **Core point:** Removing names does not automatically make data anonymous; sharing a name does not prove two profiles belong to the same person. Risk management must examine **context, auxiliary data, linkability, identifier quality, who has access, and consequences to individuals**.
 
-Các mô hình, công thức và ví dụ trong bài phục vụ học tập, **không đưa ra ngưỡng tuân thủ pháp luật chung**. Khái niệm dữ liệu cá nhân, ẩn danh, quyền và nghĩa vụ PIA/DPIA phải được đánh giá theo khung pháp lý áp dụng và điều kiện thực tế.
+Models, formulas, and examples in this lesson serve educational purposes and **do not establish universal legal compliance thresholds**. Concepts of personal data, anonymization, rights, and PIA/DPIA obligations must be assessed under the applicable legal framework and real-world conditions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhận diện sai**, **nhận diện lại**, **liên kết bản ghi**, **tách một cá nhân trong tập dữ liệu** và **suy luận thuộc tính nhạy cảm**.
-2. Mô tả những đường rủi ro thường gặp: ghép hồ sơ không chắc chắn, dùng định danh không ổn định, phát hành tập dữ liệu có quasi-identifiers, thống kê nhóm nhỏ và chia sẻ với đối tác.
-3. Nhận biết vì sao bút danh hóa, băm định danh, xóa tên hoặc tổng hợp đơn giản **chưa tự chứng minh đã ẩn danh**.
-4. Xây dựng kịch bản rủi ro có **tác nhân, tài sản dữ liệu, hành vi xử lý, sự kiện, nhóm bị ảnh hưởng, hậu quả và biện pháp giảm thiểu**.
-5. Ước lượng và đánh giá rủi ro theo khả năng xảy ra, mức tác động và độ không chắc chắn; tránh diễn giải điểm số minh họa thành xác suất thực.
-6. Đề xuất kiểm soát **tối thiểu hóa, giới hạn mục đích, định danh đúng, phân quyền, chống liên kết trái mục đích, giảm độ chi tiết và bảo vệ đầu ra**.
-7. Thiết kế kiểm thử đối với ghép nhầm học viên, nhận diện qua nhóm nhỏ, bản xuất dữ liệu, yêu cầu quyền và dữ liệu suy diễn.
-8. Liên kết đánh giá rủi ro với PIA/DPIA, data flow map, retention, DSAR, quản lý nhà cung cấp và quy trình xử lý sự cố.
-9. Phân biệt rủi ro đã được giảm với **rủi ro còn lại**, và xác định trách nhiệm, bằng chứng cũng như điều kiện xem xét lại.
+1. Distinguish **misidentification**, **re-identification**, **record linkage**, **singling out an individual in a dataset**, and **sensitive attribute inference**.
+2. Describe common risk pathways: uncertain profile merging, unstable identifiers, releasing datasets with quasi-identifiers, small-group statistics, and partner sharing.
+3. Recognize why pseudonymization, hashing identifiers, removing names, or simple aggregation **do not automatically prove anonymization**.
+4. Build risk scenarios containing **actors, data assets, processing actions, events, affected groups, consequences, and mitigation measures**.
+5. Estimate and assess risk by likelihood, impact, and uncertainty; avoid interpreting illustrative scores as real probabilities.
+6. Propose controls for **minimization, purpose limitation, scoped identifiers, authorization, anti-misuse linkage prevention, granularity reduction, and output protection**.
+7. Design tests for learner mis-merging, small-group identification, data exports, rights requests, and inferred data.
+8. Connect risk assessment to PIA/DPIA, data flow maps, retention, DSAR, vendor management, and incident response procedures.
+9. Distinguish mitigated risk from **residual risk**, and define accountability, evidence, and reassessment conditions.
 
-## 2. Khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Nhận diện đúng là việc gắn dữ liệu với đúng người
+### 2.1. Proper Identification Means Attaching Data to the Right Person
 
-Một hệ thống có thể dùng mã học viên, tài khoản, mã trường, email hoặc định danh nội bộ để biết bản ghi thuộc ai. Định danh đúng đòi hỏi **nguồn đáng tin, phạm vi duy nhất, quy tắc ghép phù hợp và kiểm tra thẩm quyền**. Không phải mọi trường trông như định danh đều ổn định hoặc duy nhất.
+A system may use student IDs, accounts, school codes, emails, or internal identifiers to know whose record it is. Proper identification requires **trusted sources, unique scoping, sound matching rules, and authority verification**. Not every field resembling an identifier is stable or unique.
 
-Ví dụ: hai trường cùng cấp mã “000124” cho học viên của mình. Nếu kho dữ liệu chỉ ghép theo mã này mà bỏ mã trường, thông tin của hai người có thể bị trộn. Đó là **lỗi ranh giới định danh** chứ không phải chủ đích phá bảo mật.
+Example: two schools both issue code “000124” to their learners. If the data warehouse merges solely on that code while dropping the school code, two people's info can get mixed. That is an **identifier boundary error**, not a deliberate security breach.
 
-### 2.2. Nhận diện sai là gán nhầm hoặc liên kết nhầm
+### 2.2. Misidentification Means Misattribution or Wrong Linkage
 
-**Misidentification** có thể xảy ra khi:
+**Misidentification** can occur when:
 
-- Hai người khác nhau bị coi là cùng một người (**false match/false positive**).
-- Dữ liệu của một người bị ghi vào hồ sơ của người khác.
-- Một người bị gắn nhãn, suy luận hoặc quyết định dựa trên bản ghi sai.
-- Hệ thống không tìm thấy đúng người và quy kết rằng một bản ghi không thuộc người đó (**false non-match/false negative**), dẫn đến bỏ sót quyền hoặc dữ liệu.
-- Người xử lý yêu cầu quyền dùng cách tìm sai và xuất/sửa/xóa dữ liệu không đúng chủ thể.
+- Two different people are treated as the same person (**false match/false positive**).
+- One person's data is written into another person's profile.
+- A person is labeled, inferred, or judged based on the wrong record.
+- The system fails to find the right person and concludes a record does not belong to them (**false non-match/false negative**), causing missed rights or data.
+- Staff handling rights requests use flawed search criteria and export/rectify/delete the wrong subject's data.
 
-Một tài khoản bị chiếm quyền cũng có thể dẫn đến mạo danh, nhưng **mạo danh có chủ đích** là một kịch bản đe dọa khác với lỗi ghép định danh. Hai tình huống cần những kiểm soát khác nhau và đôi khi cùng xuất hiện.
+A compromised account can also lead to impersonation, yet **deliberate impersonation** is a different threat scenario from identifier-matching bugs. Both need distinct controls and sometimes co-occur.
 
-### 2.3. Nhận diện lại là vượt qua biện pháp làm giảm khả năng nhận diện
+### 2.3. Re-identification Means Overcoming De-identification Measures
 
-**Re-identification** là việc liên kết một người với bản ghi hoặc nhóm thông tin từng được kỳ vọng không thể hoặc khó xác định cá nhân, ví dụ qua:
+**Re-identification** is linking an individual to a record or set of info previously expected to be impossible or difficult to attribute to a person, for example via:
 
-- Ghép dữ liệu đã bỏ tên với danh sách bên ngoài.
-- Dùng các thuộc tính gián tiếp có tổ hợp hiếm.
-- Nhận diện từ mốc thời gian, địa điểm hoặc chuỗi hành vi đặc trưng.
-- Kết hợp nhiều bản xuất hoặc nhiều truy vấn thống kê.
-- Dùng khóa ánh xạ bị lộ hoặc định danh có thể liên kết qua nhiều nguồn.
+- Joining de-named data with an external list.
+- Using indirect attributes that form rare combinations.
+- Identifying from timestamps, locations, or distinctive behavioral sequences.
+- Combining multiple exports or multiple statistical queries.
+- Using an exposed mapping key or linkable identifier across sources.
 
-Người thực hiện không nhất thiết là kẻ tấn công bên ngoài. **Nhân viên hoặc bên nhận được cấp quyền hợp lệ vào một tập dữ liệu** cũng có thể liên kết lại ngoài phạm vi mục đích ban đầu nếu không có giới hạn thích hợp.
+The actor is not necessarily an external attacker. **Internal staff or recipients holding valid permission to a dataset** can also re-link outside the original purpose if proper limits are absent.
 
-### 2.4. Các thuật ngữ liên quan
+### 2.4. Related Terminology
 
-| Thuật ngữ | Ý nghĩa trong đánh giá | Ví dụ |
+| Term | Meaning in assessment | Example |
 | --- | --- | --- |
-| **Direct identifier** | Trường có thể trực tiếp nhận diện trong bối cảnh cụ thể. | Tên kèm thông tin nhận diện, địa chỉ email định danh. |
-| **Quasi-identifier** | Trường không nhất thiết định danh một mình nhưng có thể nhận diện khi kết hợp. | Năm sinh, khóa hiếm, lớp, ngày tham gia. |
-| **Singling out** | Khả năng tách một người/bản ghi khỏi nhóm dù chưa biết tên. | Một chuỗi hoạt động duy nhất trong cohort. |
-| **Linkability** | Khả năng xác định nhiều bản ghi cùng gắn với một người. | Mã thiết bị ổn định dùng ở nhiều dịch vụ. |
-| **Inference** | Khả năng suy đoán thêm thuộc tính từ dữ liệu quan sát. | Suy ra lịch học riêng hoặc tình trạng nhạy cảm. |
-| **Pseudonymization** | Thay hoặc tách định danh để giảm khả năng quy trực tiếp, thường còn khả năng liên kết khi có thông tin bổ sung. | Thay email bằng mã nội bộ và giữ bảng ánh xạ được bảo vệ. |
-| **Anonymization** | Xử lý dữ liệu nhằm giảm khả năng nhận diện đến mức đáp ứng tiêu chí áp dụng trong bối cảnh. | Một phương án tổng hợp/biến đổi có đánh giá rủi ro nhận diện thích hợp. |
-| **False positive** | Hệ thống kết luận hai hồ sơ cùng người dù không phải. | Ghép nhầm hai người trùng tên. |
-| **False negative** | Hệ thống bỏ sót liên kết đúng hoặc không xác minh đúng người. | Không tìm thấy bản ghi cũ của cùng học viên. |
+| **Direct identifier** | Field capable of directly identifying in a specific context. | Name paired with identifying info, identifying email address. |
+| **Quasi-identifier** | Field not necessarily identifying alone yet able to identify in combination. | Birth year, rare course, class, join date. |
+| **Singling out** | Ability to isolate a person/record from a group even without knowing their name. | A unique activity sequence within a cohort. |
+| **Linkability** | Ability to determine multiple records belong to the same person. | Persistent device ID used across multiple services. |
+| **Inference** | Ability to deduce additional attributes from observed data. | Inferring private schedules or sensitive conditions. |
+| **Pseudonymization** | Replacing or separating identifiers to reduce direct attribution, often retaining linkability with extra info. | Replacing email with internal code and keeping a protected mapping table. |
+| **Anonymization** | Processing data to reduce identifiability to meet applicable criteria in context. | Aggregation/transformation scheme with proper identification risk assessment. |
+| **False positive** | System concludes two profiles are the same person when they are not. | Mis-merging two people sharing a name. |
+| **False negative** | System misses a valid link or fails to verify the right person. | Failing to find old records of the same learner. |
 
-**Pseudonymization không đồng nghĩa anonymization.** Dữ liệu được bút danh hóa vẫn có thể là dữ liệu cá nhân theo luật áp dụng nếu cá nhân còn có thể được nhận diện một cách liên quan.
+**Pseudonymization is not anonymization.** Pseudonymized data can still constitute personal data under applicable law if individuals remain reasonably identifiable.
 
-## 3. Hai chiều rủi ro: gán sai và tìm lại đúng người
+## 3. Two Risk Dimensions: Wrong Attribution vs. Re-identifying the Real Person
 
-Hai loại rủi ro có mục tiêu đánh giá khác nhau:
+The two risk types have different assessment goals:
 
-| Khía cạnh | Nhận diện sai | Nhận diện lại |
+| Dimension | Misidentification | Re-identification |
 | --- | --- | --- |
-| **Sự kiện trung tâm** | Dữ liệu/hoạt động bị quy cho **sai chủ thể**. | Bản ghi có thể liên kết với **chủ thể cụ thể** trái kỳ vọng bảo vệ. |
-| **Nguồn phổ biến** | Ghép dữ liệu, đăng nhập, nhập tệp, đồng bộ, xác minh yêu cầu. | Công bố dữ liệu, chia sẻ, phân tích, nhiều bản xuất, dữ liệu bổ trợ. |
-| **Tác động thường gặp** | Hồ sơ sai, quyết định sai, xuất/xóa nhầm dữ liệu, bỏ sót quyền. | Lộ thuộc tính, liên kết hoạt động riêng tư, suy luận nhạy cảm. |
-| **Kiểm soát cốt lõi** | Định danh có phạm vi, kiểm chứng, provenance, review ghép không chắc chắn. | Giảm dữ liệu/độ chi tiết, giới hạn truy cập, kiểm tra đầu ra và rủi ro liên kết. |
-| **Câu hỏi kiểm thử** | “Bản ghi này thật sự thuộc người nào?” | “Ai có thể liên kết bản ghi này với một người, bằng những nguồn nào?” |
-| **Nhóm chịu ảnh hưởng** | Người bị gắn dữ liệu sai và người bị lấy dữ liệu. | Người có dữ liệu bị liên kết trở lại và người bị suy ra thông tin. |
+| **Central event** | Data/activity attributed to the **wrong subject**. | Record can be linked to a **specific subject** against protection expectations. |
+| **Common sources** | Data merging, login, file import, sync, request verification. | Data publishing, sharing, analytics, multiple exports, auxiliary data. |
+| **Typical impacts** | Wrong profiles, wrong decisions, mis-exported/deleted data, missed rights. | Attribute disclosure, linking private activities, sensitive inference. |
+| **Core controls** | Scoped identifiers, verification, provenance, review uncertain merges. | Data/granularity reduction, access restriction, output and linkage risk checks. |
+| **Test question** | “Who does this record truly belong to?” | “Who could link this record to a person, using which sources?” |
+| **Affected groups** | The person given wrong data and the person whose data was taken. | The person whose data is linked back and people whose info is inferred. |
 
-Một dự án có thể **giảm nhận diện sai nhưng tăng nhận diện lại** nếu giải pháp là đưa định danh toàn cục vào mọi bảng. Ngược lại, bỏ mọi định danh mà không có phương án liên kết đúng có thể khiến yêu cầu truy cập/đính chính/xóa không tìm đủ bản ghi. Vì thế cần cân bằng **độ chính xác của việc gắn người, mức liên kết cần thiết và giới hạn người có thể liên kết**.
+A project can **reduce misidentification while increasing re-identification** if its solution puts a global identifier into every table. Conversely, stripping all identifiers without proper linkage methods can cause access/rectification/deletion requests to miss records. Thus one must balance **attribution accuracy, necessary linkability, and limits on who can link**.
 
-## 4. Một chuỗi sự kiện dẫn tới tổn hại
+## 4. A Chain of Events Leading to Harm
 
-Không nên đánh giá rủi ro bằng tên công nghệ đơn lẻ. Hãy mô tả **hành vi xử lý → điều kiện tạo lỗ hổng → sự kiện → hệ quả với cá nhân**.
+Do not assess risk using a single technology name. Describe **processing behavior → vulnerability condition → event → consequence to individuals**.
 
-Ví dụ nhận diện sai:
+Misidentification example:
 
-1. Trường A và trường B gửi danh sách học viên với mã chỉ duy nhất **trong mỗi trường**.
-2. Pipeline bỏ trường mã trường khi nhập.
-3. Hai học viên có cùng mã bị gộp.
-4. Điểm và lịch sử hỗ trợ của A xuất hiện trên dashboard của B.
-5. B nhận nội dung không thuộc mình; A bị gắn điểm sai hoặc có yêu cầu quyền bị xử lý sai.
+1. School A and School B send learner rosters with IDs unique only **within each school**.
+2. The pipeline drops the school code during import.
+3. Two learners with the same ID get merged.
+4. A's grades and support history appear on B's dashboard.
+5. B sees content not theirs; A receives wrong grades or has a rights request mis-processed.
 
-Ví dụ nhận diện lại:
+Re-identification example:
 
-1. Nền tảng công bố báo cáo học tập đã xóa tên và email.
-2. Báo cáo vẫn có tổ hợp tuổi, mã khóa hiếm và mốc thời gian hoàn thành chính xác.
-3. Một người có danh sách học viên và lịch khóa ghép được những tổ hợp đặc trưng.
-4. Bản ghi liên quan đến một người được xác định.
-5. Những thông tin trước đây khó quy cho cá nhân có thể bị lộ hoặc suy diễn.
+1. Platform publishes a learning report after removing names and emails.
+2. Report retains age, rare course code, and exact completion timestamps.
+3. Someone holding a learner roster and course schedule matches distinctive combinations.
+4. A record relating to an individual is identified.
+5. Information previously hard to attribute to an individual can be exposed or inferred.
 
-Một kịch bản rủi ro tốt cần giải thích **ai có khả năng làm gì, cần những nguồn thông tin nào, dữ liệu nào bị ảnh hưởng và hậu quả cụ thể**. Tránh viết đơn giản “dữ liệu có nguy cơ bị lộ” mà không mô tả cơ chế.
+A strong risk scenario must explain **who is capable of doing what, which information sources they need, what data is affected, and specific consequences**. Avoid simply writing “data risks exposure” without describing the mechanism.
 
-## 5. Nhận diện sai có thể xảy ra ở đâu trong vòng đời dữ liệu?
+## 5. Where Can Misidentification Happen in the Data Lifecycle?
 
-### 5.1. Thu thập và nhập dữ liệu
+### 5.1. Collection and Data Ingestion
 
-- Biểu mẫu không xác minh mối liên hệ giữa người thao tác và mã học viên.
-- File CSV được nhập với cột sai thứ tự.
-- Hai hệ thống dùng cùng tên trường nhưng ý nghĩa mã khác nhau.
-- Một danh sách được gửi lại, bản ghi cũ bị ghi đè sai.
-- Dữ liệu nhận từ người đại diện bị gắn vào hồ sơ của người được đại diện mà không ghi nguồn.
+- Forms fail to verify the relationship between operator and student ID.
+- CSV files imported with misordered columns.
+- Two systems share field names yet assign different code meanings.
+- A roster is re-sent and old records get wrongly overwritten.
+- Data received from a representative is attached to the represented person's profile without recording source.
 
-**Yêu cầu:** mô tả nguồn, định danh có phạm vi, quy tắc chống nhập trùng, kiểm soát tính toàn vẹn và khả năng khôi phục.
+**Requirements:** document provenance, scoped identifiers, anti-collision import rules, integrity checks, and recoverability.
 
-### 5.2. Ghép hồ sơ và làm sạch dữ liệu
+### 5.2. Profile Matching and Data Cleansing
 
-- Ghép theo họ tên, ngày sinh hoặc địa chỉ email mà không xét khả năng trùng.
-- Thuật toán fuzzy matching có ngưỡng thấp để “giảm bản ghi trùng”.
-- Kết quả ghép có độ tin cậy thấp bị coi là đúng tuyệt đối.
-- Khi hệ thống hợp nhất tài khoản, quyền và dữ liệu bị di chuyển cùng một thao tác.
-- Xóa mất nguồn gốc bản ghi sau khi đã hợp nhất, khó sửa sai.
+- Matching by full name, date of birth, or email without considering duplicates.
+- Fuzzy matching algorithms with low thresholds to “reduce duplicate records”.
+- Low-confidence match results treated as absolute truth.
+- When merging accounts, permissions and data move in one operation.
+- Deleting record provenance after merging, making error reversal hard.
 
-**Yêu cầu:** biết tiêu chí ghép, vùng không chắc chắn, người phê duyệt, lịch sử ánh xạ và cách đảo kết quả khi cần.
+**Requirements:** know matching criteria, uncertainty zones, approvers, mapping history, and how to reverse merges when needed.
 
-### 5.3. Tạo dữ liệu suy diễn và báo cáo
+### 5.3. Generating Inferred Data and Reports
 
-- Mô hình gợi ý lấy dữ liệu từ hồ sơ đã ghép nhầm.
-- Kết quả sai bị chuyển tới cố vấn hoặc bộ phận tuyển chọn.
-- Báo cáo lớp hiển thị tên đúng nhưng dữ liệu điểm từ người khác.
-- Nhãn sai được sao chép sang hệ thống khác mà không có provenance.
+- Recommendation model pulls data from mis-merged profiles.
+- Wrong outputs forwarded to advisors or selection committees.
+- Class report shows the right name yet another person's grades.
+- Wrong labels copied to downstream systems lacking provenance.
 
-**Yêu cầu:** lineage từ nguồn tới kết quả, cách sửa/tính lại và giới hạn dùng dữ liệu suy diễn.
+**Requirements:** lineage from source to output, ways to fix/recompute, and limits on inferred data usage.
 
-### 5.4. Thực hiện quyền của chủ thể
+### 5.4. Exercising Data Subject Rights
 
-- Nhân viên hỗ trợ tìm theo tên và xuất dữ liệu của người trùng tên.
-- Người đã đổi email không tìm được bản ghi trước đây.
-- Một yêu cầu xóa dùng mã không có phạm vi và xóa nhầm người.
-- Hệ thống khẳng định “không có dữ liệu” vì tìm thiếu nguồn.
-- Người đại diện được xác minh danh tính nhưng chưa xác minh thẩm quyền.
+- Support staff search by name and export data of someone with the same name.
+- Someone who changed email cannot locate prior records.
+- A deletion request uses an unscoped ID and deletes the wrong person.
+- System claims “no data found” due to incomplete source search.
+- Representative's identity verified without verifying authority.
 
-**Yêu cầu:** quy trình nhận diện chủ thể, xác minh tương xứng, tìm đa hệ thống, kiểm soát quyền, kiểm tra trước thao tác khó đảo ngược.
+**Requirements:** subject identification workflow, proportionate verification, multi-system lookup, authorization controls, and checks before hard-to-reverse actions.
 
-### 5.5. Chuyển giao và lưu trữ
+### 5.5. Transfer and Storage
 
-- Bản xuất dùng identifier không nhất quán với bên nhận.
-- Bảng ánh xạ bị đặt cùng thư mục công khai với dữ liệu đã thay mã.
-- Backup cũ khôi phục quan hệ ghép nhầm hoặc xóa những sửa đổi đã được phê duyệt.
+- Exports use identifiers inconsistent with recipients.
+- Mapping table placed in the same public folder as pseudonymized data.
+- Old backups restore mis-merged links or overwrite approved corrections.
 
-**Yêu cầu:** định danh đúng hợp đồng, phân quyền, lịch giữ và cách tái áp dụng trạng thái khi phục hồi.
+**Requirements:** contract-aligned identifiers, authorization, retention schedules, and re-applying state upon recovery.
 
-## 6. Nhận diện lại có thể xảy ra ở đâu?
+## 6. Where Can Re-identification Happen?
 
-### 6.1. Bảng dữ liệu đã bỏ tên
+### 6.1. De-named Data Tables
 
-Xóa cột họ tên không loại bỏ mọi đường nhận diện. Một dòng chứa khóa học hiếm, tuổi cụ thể, ngày hoàn thành và vị trí hoặc hành vi đặc trưng có thể chỉ thuộc về một người trong cộng đồng mà bên nhận biết.
+Deleting the full-name column does not remove all identification paths. A row containing a rare course, exact age, completion date, and location or distinctive behavior may belong to only one person in a community known to the recipient.
 
-**Bài học:** cần xem các trường kết hợp, không kiểm tra từng cột độc lập.
+**Lesson:** examine combined fields, not each column independently.
 
-### 6.2. Nhiều bản xuất và dữ liệu bổ trợ
+### 6.2. Multiple Exports and Auxiliary Data
 
-Hai bản xuất riêng lẻ có thể trông an toàn nhưng khi ghép theo mốc thời gian hoặc mã ổn định lại bộc lộ quan hệ người–hoạt động. Các nguồn bổ trợ không nhất thiết thuộc quyền kiểm soát của tổ chức.
+Two exports may look safe separately, yet when joined on timestamps or stable IDs reveal person–activity relationships. Auxiliary sources need not lie within the organization's control.
 
-Cần xét **những thông tin bên nhận hoặc người có khả năng truy cập có thể hợp lý sở hữu**, chẳng hạn lịch khóa công khai, danh sách lớp, dữ liệu mạng xã hội hoặc bản báo cáo đã phát hành trước.
+Consider **information recipients or accessors can reasonably possess**, such as public course schedules, class lists, social media data, or previously released reports.
 
-### 6.3. Nhóm nhỏ và thống kê
+### 6.3. Small Groups and Statistics
 
-Ví dụ báo cáo: “Trong khóa nâng cao X chỉ có một học viên dưới một độ tuổi nhất định; người đó chưa hoàn thành bài cuối.” Dù bảng chỉ có số tổng hợp, bối cảnh lớp nhỏ có thể khiến người đọc biết cá nhân liên quan.
+Example report: “In advanced course X only one learner is under a certain age; that person has not finished the final assignment.” Even if the table contains only aggregate counts, small-class context lets readers identify the individual involved.
 
-Không có một “ngưỡng nhóm” chung đảm bảo an toàn trong mọi hoàn cảnh. Ngưỡng phù hợp phụ thuộc dữ liệu, mức nhạy cảm, số nguồn công bố và người nhận.
+There is no universal “group threshold” guaranteeing safety in every circumstance. Appropriate thresholds depend on data, sensitivity, number of releases, and recipients.
 
-### 6.4. Dữ liệu theo thời gian và chuỗi hành vi
+### 6.4. Time-Series Data and Behavioral Sequences
 
-Một chuỗi mốc đăng nhập, bài học và tương tác có thể rất đặc trưng. Giảm cột định danh nhưng giữ timestamp quá chi tiết, vị trí hoặc lộ trình có thể làm tăng khả năng liên kết.
+A sequence of login timestamps, lessons, and interactions can be highly distinctive. Stripping ID columns while keeping overly granular timestamps, locations, or trajectories can increase linkability.
 
-Nên đánh giá liệu mục đích thật sự cần **thời điểm chính xác đến giây** hay chỉ cần tổng hợp theo ngày/tuần, và có cần giữ từng bước hành vi hay không.
+Assess whether the purpose truly requires **second-level precision** or only daily/weekly aggregates, and whether every behavioral step must be retained.
 
-### 6.5. Mã giả danh ổn định
+### 6.5. Stable Pseudonyms
 
-Nếu cùng một mã học viên đã băm xuất hiện trong hai bộ dữ liệu, bên nhận có thể liên kết hoạt động của người đó ở hai nơi dù không biết tên. Nếu tồn tại bảng ánh xạ hoặc định danh gốc có thể đoán, rủi ro tăng thêm.
+If the same hashed learner ID appears in two datasets, recipients can link that person's activity across both places without knowing their name. If a mapping table exists or source identifiers are guessable, risk grows further.
 
-**Băm một định danh không đồng nghĩa ẩn danh**; cần xem tính dự đoán của đầu vào, khóa/biện pháp bảo vệ, phạm vi tái sử dụng mã và ai giữ khả năng liên kết.
+**Hashing an identifier does not mean anonymous**; examine input predictability, keys/protections, code reuse scope, and who retains linkage capability.
 
-### 6.6. Kết quả mô hình và truy vấn lặp
+### 6.6. Model Outputs and Repeated Queries
 
-Một đầu ra phân tích hoặc mô hình có thể tiết lộ thông tin về một cá nhân khi nhóm rất nhỏ, khi có quá nhiều truy vấn chồng lặp hoặc khi mô hình ghi nhớ dữ liệu huấn luyện. Cần đánh giá **đầu vào, đầu ra và cách người dùng tương tác**, không chỉ tập huấn luyện.
+An analytical or model output can reveal information about an individual when groups are tiny, overlapping queries abound, or a model memorizes training data. Assess **inputs, outputs, and how users interact**, not only the training set.
 
-Các cơ chế như hạn chế truy vấn, giảm độ chi tiết, kiểm soát đầu ra và đánh giá rủi ro mô hình có thể hữu ích; không có cơ chế đơn lẻ bảo đảm an toàn cho mọi kiểu suy luận.
+Mechanisms like query limits, granularity reduction, output checks, and model risk assessment can help; no single mechanism guarantees safety against every inference type.
 
-## 7. Dữ liệu nào làm tăng khả năng nhận diện?
+## 7. Which Data Increases Identifiability?
 
-### 7.1. Định danh trực tiếp
+### 7.1. Direct Identifiers
 
-Họ tên kèm ngữ cảnh, email cá nhân, số liên hệ, mã khách hàng gắn với danh tính, địa chỉ chính xác hoặc tài liệu định danh có thể giúp liên kết trực tiếp. **Khả năng nhận diện phụ thuộc bối cảnh**, không đơn thuần việc cột có tên “name”.
+Full name with context, personal email, phone number, customer ID tied to identity, exact address, or ID documents can enable direct linkage. **Identifiability depends on context**, not simply whether a column is named “name”.
 
 ### 7.2. Quasi-identifiers
 
-Những thuộc tính gián tiếp thường đáng chú ý:
+Commonly notable indirect attributes:
 
-- Tuổi hoặc ngày sinh.
-- Nhóm lớp, khóa, môn chuyên biệt, chương trình hiếm.
-- Khu vực địa lý hẹp.
-- Ngày/giờ đăng nhập, hoàn thành hoặc tham gia sự kiện.
-- Chuỗi hoạt động, thứ tự bài, thiết bị hoặc thói quen.
-- Vai trò, đặc điểm công việc hoặc mối quan hệ.
-- Dữ liệu bên ngoài có thể dùng ghép.
+- Age or date of birth.
+- Class cohort, course, specialized subject, rare program.
+- Narrow geographic area.
+- Login, completion, or event dates/times.
+- Activity sequence, lesson order, device, or habits.
+- Role, job traits, or relationships.
+- External data usable for joining.
 
-Một thuộc tính có thể phổ biến riêng lẻ nhưng **hiếm khi kết hợp**. Do đó, yêu cầu đánh giá theo tổ hợp và nguồn bổ trợ.
+An attribute may be common alone yet **rare in combination**. Hence, evaluation by combinations and auxiliary sources is required.
 
-### 7.3. Dữ liệu suy diễn
+### 7.3. Inferred Data
 
-Nhãn “có khả năng cần hỗ trợ” hoặc “nguy cơ bỏ học” vừa có thể tăng hậu quả khi lộ, vừa có thể được liên kết với hồ sơ khác. Khi bị nhận diện lại, **giá trị suy diễn** có thể gây tổn hại dù độ chính xác chưa chắc.
+Labels like “likely needs support” or “dropout risk” both increase exposure harm and can link with other profiles. Upon re-identification, **inferred values** can cause harm even when accuracy is uncertain.
 
-Không nên nghĩ dữ liệu “được AI tạo ra” thì không còn thuộc phạm vi dữ liệu cá nhân.
+Do not assume data “generated by AI” falls outside personal data scope.
 
-### 7.4. Dữ liệu đặc thù
+### 7.4. Special Data Types
 
-Giọng nói, ảnh, mẫu sinh trắc, tọa độ di chuyển hoặc văn bản tự do có thể mang tín hiệu nhận diện khó loại bỏ. Việc chuyển chúng thành vector, embedding, điểm hoặc đặc trưng số **không tự chứng minh đã loại khả năng nhận diện**.
+Voice, images, biometric patterns, movement coordinates, or free-text entries can carry hard-to-strip identifying signals. Converting them into vectors, embeddings, scores, or numeric features **does not automatically prove identifiability was removed**.
 
-## 8. Ai có thể gây ra hoặc khai thác rủi ro?
+## 8. Who Can Cause or Exploit the Risk?
 
-Một đánh giá tốt phân biệt các tác nhân và năng lực khác nhau:
+A sound assessment distinguishes different actors and capabilities:
 
-| Tác nhân/bối cảnh | Khả năng liên quan | Câu hỏi đánh giá |
+| Actor/context | Relevant capability | Assessment question |
 | --- | --- | --- |
-| **Người dùng khác** | Nhìn báo cáo, nhóm nhỏ, dữ liệu chia sẻ nhầm. | Có thể suy ra người cụ thể trong lớp nhỏ không? |
-| **Nhân viên nội bộ** | Có quyền xem nhiều kho hoặc bảng ánh xạ. | Có cơ chế giới hạn mục đích và phân quyền không? |
-| **Nhà cung cấp/đối tác** | Nhận dữ liệu và có thể sở hữu nguồn bổ trợ. | Có thể liên kết với dữ liệu họ đang có không? |
-| **Người nhận dữ liệu nghiên cứu** | Dùng tập đã giảm nhận diện và dữ liệu bên ngoài. | Điều kiện, môi trường và khả năng ghép chéo ra sao? |
-| **Kẻ tấn công** | Chiếm tài khoản, lấy tập xuất hoặc bảng ánh xạ. | Có kiểm soát truy cập, mã hóa và xử lý sự cố không? |
-| **Lỗi hệ thống** | Ghép sai, thay đổi mã, pipeline không nhất quán. | Có test định danh và cơ chế hoàn nguyên không? |
-| **Nhân viên hỗ trợ** | Tra cứu và xử lý yêu cầu quyền. | Có xác minh đúng người/đúng phạm vi, tránh tiết lộ qua ticket không? |
+| **Other users** | View reports, small groups, mis-shared data. | Can specific people in a small class be inferred? |
+| **Internal staff** | Permitted to view multiple stores or mapping tables. | Are purpose limits and authorization enforced? |
+| **Vendors/partners** | Receive data and may hold auxiliary sources. | Can they link it with data they already hold? |
+| **Research data recipients** | Use de-identified sets plus external data. | What are the conditions, environment, and cross-join capability? |
+| **Attackers** | Hijack accounts, steal exports or mapping tables. | Are access controls, encryption, and incident response in place? |
+| **System bugs** | Mis-merging, ID changes, inconsistent pipelines. | Are there identifier tests and rollback mechanisms? |
+| **Support staff** | Look up and process rights requests. | Is subject/scope properly verified, avoiding ticket leaks? |
 
-**Khả năng xảy ra không chỉ là khả năng bị hack.** Nhận diện lại có thể xảy ra với bên đã được cấp quyền xem bảng thống kê; nhận diện sai có thể xuất hiện khi không có hành vi độc hại nào.
+**Likelihood is not only the likelihood of being hacked.** Re-identification can happen with a party validly permitted to view statistical tables; misidentification can appear without any malicious act.
 
-## 9. Vẽ luồng dữ liệu để tìm điểm rủi ro
+## 9. Mapping Data Flows to Find Risk Points
 
-Giả sử nền tảng học tập nhận danh sách lớp từ trường, ghi tiến độ, tạo báo cáo và xuất tập nghiên cứu. Sơ đồ sau minh họa **những điểm cần đánh giá**, không chứng minh các luồng đều được phép.
+Suppose the learning platform receives class rosters from schools, logs progress, generates reports, and exports research datasets. The diagram below illustrates **points requiring assessment**, not proof that all flows are permitted.
 
 ~~~mermaid
 flowchart LR
-    A["Trường liên kết: danh sách học viên"] -->|"Mã trường + mã học viên"| B["Import và kiểm tra định danh"]
-    U["Học viên: hoạt động học"] --> C["API học tập"]
-    B --> D[("Kho tài khoản")]
-    C --> E[("Kho tiến độ")]
-    D --> F["Ghép hồ sơ theo quy tắc"]
+    A["Partner school: student roster"] -->|"School ID + student ID"| B["Import and identity check"]
+    U["Learner: study activity"] --> C["Learning API"]
+    B --> D[("Account store")]
+    C --> E[("Progress store")]
+    D --> F["Rule-based profile matching"]
     E --> F
-    F --> G[("Kho báo cáo và dữ liệu suy diễn")]
-    G --> H["Dashboard theo phân quyền"]
-    G --> I["Tạo tập chia sẻ/nhóm thống kê"]
-    I --> J["Đối tác nghiên cứu"]
-    G --> K["Xử lý yêu cầu quyền"]
+    F --> G[("Reporting and inferred data store")]
+    G --> H["Role-authorized dashboard"]
+    G --> I["Build shared dataset / stats groups"]
+    I --> J["Research partner"]
+    G --> K["Rights request handling"]
     K --> D
     K --> E
 ~~~
 
-Các câu hỏi:
+Questions:
 
-1. Bảng mã của trường có **phạm vi duy nhất** không?
-2. Khi ghép dữ liệu, hệ thống có biết nguồn và độ tin cậy không?
-3. Nếu ghép nhầm, những kết quả suy diễn nào phải được sửa?
-4. Dashboard có thể hiển thị hồ sơ của lớp khác không?
-5. Tập nghiên cứu còn những trường kết hợp có thể chỉ ra một cá nhân không?
-6. Đối tác có danh sách lớp, lịch khóa hoặc dữ liệu bổ trợ không?
-7. Nếu học viên yêu cầu xem/sửa/xóa, nhóm có tìm đúng bản ghi ở mọi kho không?
-8. Dữ liệu gốc, bảng ánh xạ, bản xuất và backup giữ bao lâu?
+1. Are the school's IDs **scoped for uniqueness**?
+2. When merging data, does the system track provenance and confidence?
+3. If mis-merged, which inferred outputs must be corrected?
+4. Can dashboards display profiles from another class?
+5. Does the research dataset retain combinations that can point to an individual?
+6. Do partners hold class rosters, course schedules, or auxiliary data?
+7. If a learner requests access/rectification/erasure, can the team find the right records in every store?
+8. How long are source data, mapping tables, exports, and backups retained?
 
-**Data flow map và data lineage** là đầu vào kiểm tra rủi ro; không nên xem chúng là sơ đồ trang trí chỉ dùng trong báo cáo.
+**Data flow maps and data lineage** are inputs to risk inspection; they should not be treated as decorative diagrams used only in reports.
 
-## 10. Xây dựng kịch bản rủi ro có cấu trúc
+## 10. Building Structured Risk Scenarios
 
-Một mẫu dễ vận dụng:
+An easy-to-apply template:
 
-> **Trong hoạt động [mục đích], [nhóm dữ liệu] được xử lý bởi [hệ thống/bên nhận]. Do [điều kiện hoặc điểm yếu], [tác nhân/sự kiện] có thể [gán nhầm hoặc liên kết lại], dẫn đến [hậu quả cụ thể với ai], đặc biệt khi [bối cảnh làm tăng tác động].**
+> **In [purpose], [data group] is processed by [system/recipient]. Due to [condition or weakness], [actor/event] may [misattribute or re-link], leading to [specific consequences to whom], especially when [impact-amplifying context].**
 
-### 10.1. Ví dụ nhận diện sai
+### 10.1. Misidentification Example
 
-> Dữ liệu điểm học từ nhiều trường được nhập vào kho báo cáo. Vì mã học viên chỉ duy nhất trong từng trường nhưng pipeline bỏ mã trường, hai hồ sơ có thể bị hợp nhất. Kết quả là người hướng dẫn của B nhìn thấy điểm của A, B bị gắn nhãn hỗ trợ sai và một yêu cầu đính chính có thể sửa nhầm hồ sơ.
+> Grade data from multiple schools is imported into the reporting warehouse. Because student IDs are unique only within each school yet the pipeline drops school codes, two profiles can merge. Consequently, B's instructor sees A's grades, B receives wrong support labels, and a rectification request could edit the wrong profile.
 
-### 10.2. Ví dụ nhận diện lại
+### 10.2. Re-identification Example
 
-> Một tập thống kê khóa học được chia sẻ ngoài tổ chức sau khi bỏ tên và email. Vì các tổ hợp khóa hiếm, tuổi và mốc thời gian vẫn chi tiết, bên nhận có thể ghép với danh sách khóa hoặc thông tin công khai để liên kết bản ghi với cá nhân. Điều này có thể lộ lịch học hoặc kết quả mà người đó không kỳ vọng được công bố.
+> A course statistics dataset is shared externally after removing names and emails. Because rare course combinations, ages, and timestamps remain granular, the recipient can join against course rosters or public info to link records to individuals. This can expose study schedules or results the individual did not expect publicized.
 
-### 10.3. Phải ghi cả giả định
+### 10.3. Assumptions Must Also Be Recorded
 
-- Có bao nhiêu học viên và nhóm hiếm?
-- Người nhận thực tế biết những gì?
-- Dữ liệu ngoài tổ chức có sẵn hoặc có thể mua/thu thập hợp pháp không?
-- Có cần bảng ánh xạ để vận hành quyền và hỗ trợ không?
-- Có nhiều bản xuất cùng người qua thời gian không?
-- Có sự kiện nhận diện lại từng xảy ra hoặc được kiểm thử có kiểm soát không?
-- Mục đích và điều kiện chia sẻ có được phê duyệt chưa?
+- How many learners and rare groups exist?
+- What does the recipient actually know?
+- Is external data available or legally acquirable/collectible?
+- Is a mapping table needed for rights operations and support?
+- Are multiple exports of the same people released over time?
+- Has a re-identification event ever occurred or been tested under control?
+- Have sharing purposes and conditions been approved?
 
-**Giả định chưa xác minh phải được ghi là chưa xác minh**, không biến thành “rủi ro thấp” vì không có số liệu.
+**Unverified assumptions must be recorded as unverified**, not turned into “low risk” due to missing statistics.
 
-## 11. Đánh giá khả năng và mức tác động
+## 11. Assessing Likelihood and Impact
 
-Có thể sử dụng ma trận định tính/định lượng để **ưu tiên xử lý**, nhưng không nên nhầm một điểm tổng hợp với xác suất toán học hoặc mức tuân thủ pháp luật.
+Qualitative/quantitative matrices can help **prioritize treatment**, yet one composite score should not be mistaken for mathematical probability or legal compliance.
 
-### 11.1. Khả năng xảy ra (likelihood)
+### 11.1. Likelihood
 
-Cân nhắc:
+Consider:
 
-- Dữ liệu có sẵn cho những ai và trong bao lâu?
-- Có định danh trực tiếp hoặc tổ hợp quasi-identifiers hiếm không?
-- Có nguồn bổ trợ dễ kết hợp trong bối cảnh không?
-- Cơ chế ghép hồ sơ có phụ thuộc trường không duy nhất hoặc dữ liệu thiếu không?
-- Có kiểm soát quyền, kiểm tra schema, giám sát drift và review ghép không chắc chắn không?
-- Đã có bản xuất hoặc dữ liệu tương tự được phát hành chưa?
-- Có thể thực hiện liên kết lặp với nhiều bản xuất không?
-- Mức hiểu biết, tài nguyên và động cơ của tác nhân có khả thi không?
+- Who has access to the data and for how long?
+- Are there direct identifiers or rare quasi-identifier combinations?
+- Are combinable auxiliary sources readily available in context?
+- Does profile matching rely on non-unique fields or missing data?
+- Are there permission controls, schema checks, drift monitoring, and uncertain-merge reviews?
+- Have prior exports or similar datasets been released?
+- Can repeated linkage occur across multiple exports?
+- Are actor knowledge, resources, and motivation feasible?
 
-### 11.2. Mức tác động (impact)
+### 11.2. Impact
 
-Cân nhắc hậu quả đối với cá nhân:
+Consider consequences to individuals:
 
-- Tiết lộ thông tin nhạy cảm hoặc riêng tư.
-- Hồ sơ học tập hoặc uy tín bị gán sai.
-- Bị từ chối cơ hội, nhận can thiệp không đúng hoặc bị phân biệt đối xử.
-- Mất kiểm soát việc kết hợp dữ liệu giữa các mục đích.
-- Nguy cơ lừa đảo, theo dõi hoặc quấy rối.
-- Khó chứng minh và sửa bản ghi sai do thiếu provenance.
-- Tác động kéo dài khi kết quả đã chia sẻ hoặc đưa vào mô hình.
-- Rủi ro cao hơn đối với trẻ em, nhóm nhỏ hoặc người phụ thuộc.
+- Disclosure of sensitive or private information.
+- Learning profile or reputation wrongly attributed.
+- Denied opportunities, wrong interventions, or discrimination.
+- Loss of control over cross-purpose data combination.
+- Risks of fraud, tracking, or harassment.
+- Difficulty proving and fixing wrong records due to missing provenance.
+- Prolonged impact once outputs are shared or fed into models.
+- Higher risk for children, small groups, or dependent individuals.
 
-### 11.3. Thang điểm minh họa
+### 11.3. Illustrative Scoring Scale
 
-| Điểm | Khả năng (minh họa) | Tác động (minh họa) |
+| Score | Likelihood (illustrative) | Impact (illustrative) |
 | --- | --- | --- |
-| **1** | Khó xảy ra trong bối cảnh đã kiểm tra, nhiều giới hạn hiệu quả. | Hậu quả hạn chế, dễ sửa và ít lan truyền. |
-| **2** | Có điều kiện nhưng tương đối khó khai thác. | Ảnh hưởng nhỏ, phạm vi hẹp, có biện pháp khắc phục. |
-| **3** | Có đường xảy ra khả thi và một số bất định. | Ảnh hưởng đáng kể tới hồ sơ hoặc quyền cá nhân. |
-| **4** | Nhiều điều kiện thuận lợi hoặc kiểm soát yếu. | Tiết lộ rộng hoặc quyết định sai có hậu quả lớn. |
-| **5** | Đường xảy ra rõ, kiểm soát gần như thiếu hoặc đã tái diễn. | Tác động nghiêm trọng, kéo dài, khó khắc phục. |
+| **1** | Unlikely in tested context, multiple effective restrictions. | Limited consequence, easy to fix, little spread. |
+| **2** | Conditions exist yet relatively hard to exploit. | Minor impact, narrow scope, remediation available. |
+| **3** | Plausible pathway and some uncertainty. | Significant impact on individual profile or rights. |
+| **4** | Many favorable conditions or weak controls. | Broad disclosure or wrong decisions with major consequences. |
+| **5** | Clear pathway, controls nearly absent or already recurring. | Severe, prolonged, hard-to-remediate impact. |
 
-Ví dụ **điểm ưu tiên = Likelihood × Impact** chỉ dùng cho triage nội bộ. Nếu một kịch bản được chấm 4 × 5 = 20, **không được nói có 20% khả năng xảy ra**. Thang này cũng không tự quyết định yêu cầu pháp lý hoặc chấp nhận rủi ro.
+For instance, **priority score = Likelihood × Impact** is solely for internal triage. If a scenario scores 4 × 5 = 20, **do not say there is a 20% probability**. This scale also does not independently decide legal requirements or risk acceptance.
 
-### 11.4. Độ không chắc chắn là một thành phần riêng
+### 11.4. Uncertainty Is a Separate Component
 
-Hai kịch bản đều có điểm 3 nhưng khác nhau: một đã có kiểm thử chất lượng rõ, một chưa biết bên nhận dữ liệu và bộ dữ liệu bổ trợ. Nên ghi:
+Two scenarios both scoring 3 may differ: one has clear quality testing, while the other lacks knowledge of data recipients and auxiliary datasets. Record:
 
-- **Độ tin cậy của đánh giá:** cao, trung bình, thấp.
-- **Dữ liệu thiếu:** nguồn, số lượng, kết quả kiểm thử, hợp đồng.
-- **Người chịu trách nhiệm giải quyết sự thiếu hụt**.
-- **Điều kiện trước khi công bố/chia sẻ**.
+- **Assessment confidence:** high, medium, low.
+- **Missing data:** sources, counts, test results, contracts.
+- **Person accountable for resolving gaps**.
+- **Conditions before publication/sharing**.
 
-Không mặc định “không có bằng chứng bị nhận diện lại” là “không thể nhận diện lại”.
+Do not assume “no evidence of re-identification” means “impossible to re-identify”.
 
-## 12. Ví dụ tính toán và giới hạn của con số
+## 12. Numerical Example and Limits of Numbers
 
-Giả sử một báo cáo về 120 học viên chia theo **khóa học, nhóm tuổi và tuần hoàn thành**. Sau khi nhóm theo những thuộc tính này, có:
+Suppose a report covers 120 learners grouped by **course, age bracket, and completion week**. After grouping by these attributes:
 
-- 80 học viên nằm trong các nhóm từ 8 người trở lên.
-- 30 học viên nằm trong các nhóm từ 2 đến 7 người.
-- 10 học viên thuộc các tổ hợp chỉ có một bản ghi.
+- 80 learners fall into groups of 8 or more.
+- 30 learners fall into groups of 2 to 7.
+- 10 learners belong to combinations having only one record.
 
-Trong báo cáo đang xem xét, tỷ lệ bản ghi **đơn nhất theo bộ thuộc tính đã chọn** là:
+In the report under review, the proportion of records **unique under the chosen attribute set** is:
 
 \[
 \frac{10}{120}\times 100\% \approx 8{,}33\%.
 \]
 
-Con số này chỉ phản ánh **tính duy nhất trong tập và theo tập thuộc tính đang xét**. Nó **không phải xác suất người ta nhận diện được 8,33% cá nhân**, không đo mọi kiểu suy luận, và không xác nhận 110 bản ghi còn lại an toàn. Nếu bên nhận có dữ liệu bổ trợ, có thể xuất hiện đường liên kết khác; nếu dữ liệu báo cáo chỉ là thống kê tổng hợp không có bản ghi cá nhân, mô hình đánh giá lại khác.
+This number reflects only **uniqueness within the dataset and chosen attributes**. It is **not the probability that 8.33% of individuals will be identified**, does not measure every inference style, and does not confirm the remaining 110 records are safe. If recipients hold auxiliary data, other linkage paths may emerge; if the report is solely aggregate stats without individual records, the assessment model changes again.
 
-### 12.1. Ý nghĩa của k và kích thước nhóm
+### 12.1. Meaning of k and Group Size
 
-Nhóm có một bản ghi là một dấu hiệu đáng xem xét; nhóm có nhiều bản ghi chưa chắc an toàn nếu một thuộc tính nhạy cảm **đồng nhất trong nhóm** hoặc có nhiều bản xuất chồng lặp. Các mô hình như **k-anonymity, l-diversity, t-closeness** hữu ích như khung đánh giá trong điều kiện phù hợp, nhưng **không có một tham số k chung bảo đảm không thể nhận diện**.
+A group of size one is a noteworthy red flag; larger groups are not guaranteed safe if a sensitive attribute is **homogeneous within the group** or multiple overlapping exports exist. Models like **k-anonymity, l-diversity, t-closeness** are useful evaluation frameworks under suitable conditions, yet **no universal parameter k guarantees non-identifiability**.
 
-### 12.2. Vì sao không công bố bảng quá chi tiết chỉ để “minh bạch”?
+### 12.2. Why Not Publish Overly Detailed Tables Just for “Transparency”?
 
-Thông báo quyền riêng tư cần giải thích mục đích, dữ liệu, người nhận và quyền. Điều đó **không đồng nghĩa** phải công bố bảng dữ liệu chi tiết về các nhóm nhỏ. Có thể minh bạch về cách thống kê và những biện pháp bảo vệ mà không tiết lộ cá nhân.
+Privacy notices must explain purposes, data, recipients, and rights. That **does not mean** publishing detailed tables on small groups. One can be transparent about statistical methods and safeguards without exposing individuals.
 
-## 13. Nguyên tắc kiểm soát đầu tiên: giảm dữ liệu và liên kết
+## 13. First Control Principle: Reduce Data and Linkage
 
-Một dữ liệu không được thu hoặc không được giữ thì không thể bị liên kết lại từ chính kho đó. Tuy nhiên cần xem bản sao, bên nhận và dữ liệu phái sinh còn tồn tại.
+Data never collected or retained cannot be re-linked from that store. Still, existing copies, recipients, and derived data must be examined.
 
-### 13.1. Hỏi lại mục đích
+### 13.1. Re-question the Purpose
 
-Ví dụ chỉ cần đo tỷ lệ hoàn thành khóa theo tháng thì có nhất thiết phải giữ timestamp từng giây, mã học viên toàn cục và định danh thiết bị không? Nếu không, có thể **tổng hợp sớm hoặc thu ít chi tiết hơn**.
+For example, if you only need monthly course completion rates, must you keep second-level timestamps, global student IDs, and device identifiers? If not, **aggregate early or collect less detail**.
 
-### 13.2. Giảm tập trường
+### 13.2. Reduce the Field Set
 
-- Loại bỏ định danh không dùng cho mục đích.
-- Không gửi email vào event nếu một mã nội bộ giới hạn phạm vi là đủ.
-- Tách dữ liệu nhận diện khỏi dữ liệu phân tích khi phù hợp.
-- Hạn chế text tự do, metadata tập tin hoặc ID có thể gây liên kết ngoài dự kiến.
-- Chỉ giữ kết quả phái sinh nếu thật cần, có thời hạn và đường cập nhật.
+- Strip identifiers unused for the purpose.
+- Do not send emails in events if a scoped internal code suffices.
+- Separate identifying data from analytics data where appropriate.
+- Limit free text, file metadata, or IDs that can cause unexpected linkage.
+- Keep derived outputs only if truly needed, with expiry and update paths.
 
-### 13.3. Giảm độ chi tiết
+### 13.3. Reduce Granularity
 
-- Dùng nhóm tuổi nếu tuổi chính xác không cần.
-- Dùng tuần/tháng thay vì timestamp giây nếu mục đích cho phép.
-- Dùng nhóm khóa hoặc vùng đủ rộng thay vì giá trị hiếm khi phù hợp.
-- Giảm số chiều hiển thị cùng lúc ở báo cáo.
+- Use age brackets if exact age is unneeded.
+- Use week/month instead of second-level timestamps if purpose permits.
+- Use sufficiently broad course groups or regions instead of rare values where appropriate.
+- Reduce dimensions displayed simultaneously in reports.
 
-Cần cân nhắc **độ chính xác còn đủ cho mục đích** và hậu quả nếu giảm chi tiết làm hệ thống đánh giá người học sai.
+Consider **accuracy remaining sufficient for purpose** and consequences if granularity reduction causes the system to misjudge learners.
 
-### 13.4. Giảm khả năng liên kết giữa mục đích
+### 13.4. Reduce Cross-Purpose Linkability
 
-Dùng mã nội bộ có phạm vi theo sản phẩm/mục đích hoặc cơ chế phân tách phù hợp thay vì một định danh toàn cục đưa vào mọi bộ dữ liệu. Nếu phải liên kết để hỗ trợ quyền, giữ khả năng đó dưới **kiểm soát truy cập và mục đích rõ ràng**.
+Use internal codes scoped by product/purpose or proper separation mechanisms rather than putting one global identifier into every dataset. If linkage is required to support rights, hold that capability under **strict access control and clear purpose**.
 
-### 13.5. Giảm thời gian và số bản sao
+### 13.5. Reduce Duration and Copy Counts
 
-Xác định retention cho dữ liệu gốc, bản đã biến đổi, bảng ánh xạ, bản xuất, log, cache và backup. Có thể xóa dữ liệu chi tiết sau khi đã tổng hợp đủ cho mục đích, nhưng phải cân nhắc nghĩa vụ giữ và dữ liệu cần thực hiện quyền.
+Define retention for raw data, transformed versions, mapping tables, exports, logs, caches, and backups. Detailed data may be deleted once aggregated sufficiently for purpose, while weighing retention obligations and data needed to fulfill rights.
 
-## 14. Kiểm soát chống nhận diện sai
+## 14. Controls Against Misidentification
 
-### 14.1. Định danh có phạm vi
+### 14.1. Scoped Identifiers
 
-Nếu mã học viên chỉ duy nhất trong một trường, khóa xử lý phải phản ánh **mã trường + mã học viên** hoặc một cơ chế định danh có phạm vi được duyệt. Không ghép dữ liệu đa trường bằng một thuộc tính bị hiểu lầm là duy nhất.
+If student codes are unique only within one school, processing keys must reflect **school code + student code** or an approved scoped identifier mechanism. Do not join multi-school data on an attribute mistaken for unique.
 
-### 14.2. Dùng nguồn xác thực và provenance
+### 14.2. Use Authoritative Sources and Provenance
 
-Lưu metadata cần thiết về nơi bản ghi xuất phát, phiên bản nhập và quy tắc chuyển đổi. Khi có mâu thuẫn, dữ liệu không nên bị ghi đè âm thầm mà không để lại khả năng xác định bản nguồn.
+Store needed metadata on record origin, import version, and transformation rules. Upon conflict, data should not be silently overwritten without preserving source traceability.
 
-### 14.3. Tránh ghép tự động khi không chắc chắn
+### 14.3. Avoid Automatic Merging When Uncertain
 
-Nếu thuật toán fuzzy match chỉ cho thấy hai người “có vẻ giống”, phải có vùng **cần xác minh**. Với hành động có hậu quả lớn, cân nhắc review thủ công theo quyền hạn và nguồn tin cậy, thay vì tự hợp nhất.
+If fuzzy matching only suggests two people “look similar”, provide a **verification queue**. For high-consequence actions, consider manual review by authorized roles and trusted sources instead of auto-merging.
 
-### 14.4. Tách việc nhận diện khỏi việc cấp quyền
+### 14.4. Separate Identification from Authorization
 
-Ngay cả khi đã ghép đúng một tài khoản, người đăng nhập không mặc nhiên có quyền xem mọi bản ghi liên quan; phải áp dụng **authorization theo loại dữ liệu, mục đích, vai trò và tài nguyên**. Xác minh người đại diện là bước riêng khi liên quan.
+Even after accurately matching an account, a logged-in user does not automatically hold permission to view every linked record; apply **authorization by data category, purpose, role, and resource**. Representative verification is a separate step when relevant.
 
-### 14.5. Phát hiện va chạm và mâu thuẫn
+### 14.5. Detect Collisions and Contradictions
 
-- Thống kê tần suất mã trùng bất thường.
-- Kiểm tra các quan hệ không thể có theo nghiệp vụ.
-- Cảnh báo một định danh có dữ liệu từ nhiều trường khi thiết kế không cho phép.
-- Theo dõi tỷ lệ ghép thiếu hoặc ghép vượt phạm vi.
-- Dùng kiểm tra nhất quán trên đường import và đồng bộ.
+- Track anomalous duplicate ID frequencies.
+- Validate business-impossible relationships.
+- Alert when one identifier holds data from multiple schools if design forbids it.
+- Monitor under-matching or over-matching rates.
+- Run consistency checks along import and sync paths.
 
-### 14.6. Khả năng sửa sai
+### 14.6. Redressability
 
-Thiết kế quy trình **tách hồ sơ đã ghép nhầm**, sửa nguồn, tính lại dữ liệu suy diễn, thu hồi quyền truy cập sai và rà soát bản xuất liên quan. Cần truy vết để biết sai sót đã lan tới những hệ thống nào.
+Design workflows to **split mis-merged profiles**, fix source records, recompute inferred data, revoke wrong access, and review related exports. Traceability is needed to know which systems errors reached.
 
-## 15. Kiểm soát chống nhận diện lại
+## 15. Controls Against Re-identification
 
-### 15.1. Tách bảng ánh xạ
+### 15.1. Separate Mapping Tables
 
-Khi bút danh hóa, giữ thông tin cho phép nối mã với danh tính ở nơi có phân quyền chặt chẽ và mục đích rõ. Nếu dữ liệu “đã bỏ tên” và bảng ánh xạ được chuyển cùng một bên, hiệu quả giảm nhận diện có thể thấp hơn kỳ vọng.
+When pseudonymizing, keep info linking codes to identities in strictly permissioned locations with clear purposes. If “de-named” data and the mapping table are transferred to the same party, de-identification effectiveness may fall below expectations.
 
-### 15.2. Chọn định danh theo phạm vi
+### 15.2. Choose Scoped Identifiers
 
-Tránh tái sử dụng một mã ổn định xuyên tổ chức và mục đích khi không cần. Có thể thiết kế mã riêng cho từng phạm vi với quản trị liên kết chặt chẽ, nhưng vẫn cần đánh giá dữ liệu nội dung có chứa dấu hiệu nhận diện hay không.
+Avoid reusing one stable code across organizations and purposes when unnecessary. Distinct per-scope codes with tight linkage governance can be designed, while still checking whether content fields hold identifying signals.
 
-### 15.3. Tổng hợp và giảm nhóm nhỏ
+### 15.3. Aggregate and Suppress Small Groups
 
-Báo cáo có nhóm nhỏ hoặc trường hợp hiếm cần đánh giá việc:
+Reports with small groups or rare cases must evaluate:
 
-- Gộp nhóm khi không làm sai mục tiêu.
-- Không công bố ô quá nhỏ hoặc các giá trị suy ra từ tổng.
-- Giảm số chiều/độ chi tiết.
-- Giới hạn truy vấn và bản xuất chồng lặp.
-- Kiểm thử tác động tới khả năng sử dụng báo cáo.
+- Merging groups when goals are not distorted.
+- Suppressing tiny cells or values derivable from totals.
+- Reducing dimensions/granularity.
+- Restricting overlapping queries and exports.
+- Testing impact on report usability.
 
-**Ẩn một ô nhỏ chưa chắc đủ**: nếu tổng toàn bảng và các ô còn lại vẫn được công bố, người xem có thể suy ra giá trị ô ẩn bằng phép tính đơn giản. Cần đánh giá toàn bộ đầu ra.
+**Hiding one tiny cell may not suffice**: if table totals and remaining cells remain public, viewers can deduce the hidden cell via simple arithmetic. Assess the entire output.
 
-### 15.4. Kiểm soát truy cập và môi trường xử lý
+### 15.4. Controlled Access and Processing Environments
 
-Với dữ liệu chi tiết cần dùng cho nghiên cứu, có thể cân nhắc môi trường truy cập có kiểm soát, phân quyền, giới hạn xuất dữ liệu và xem xét kết quả trước khi phát hành. **Hợp đồng không thay thế kiểm soát kỹ thuật**, nhưng có thể bổ sung nghĩa vụ về mục đích, người nhận, lưu giữ, xóa và không liên kết trái phép.
+For detailed data needed in research, consider controlled access environments, authorization, export restrictions, and pre-release output checks. **Contracts do not replace technical controls**, yet can add obligations on purpose, recipients, retention, deletion, and no unauthorized linkage.
 
-### 15.5. Kỹ thuật bảo vệ thống kê
+### 15.5. Statistical Protection Techniques
 
-Các biện pháp như tổng hợp, điều chỉnh dữ liệu, ngẫu nhiên hóa hoặc **differential privacy** có thể giảm một số kiểu suy luận nếu được thiết kế đúng. Tuy nhiên:
+Measures like aggregation, perturbation, randomization, or **differential privacy** can reduce certain inferences if properly designed. However:
 
-- Hiệu quả phụ thuộc cơ chế, tham số, số truy vấn và mô hình đe dọa.
-- Kết quả có thể đổi độ chính xác hoặc độ hữu ích.
-- Không phải mọi dữ liệu và luồng đều áp dụng được một kỹ thuật.
-- Có differential privacy trên báo cáo này không chứng minh những kho nguồn hoặc bản xuất khác an toàn.
+- Effectiveness depends on mechanism, parameters, query count, and threat model.
+- Outputs may trade accuracy or utility.
+- Not every dataset and flow fits a single technique.
+- Having differential privacy on one report does not prove source stores or other exports are safe.
 
-Không nên viết trong tài liệu “đã ẩn danh hoàn toàn” chỉ vì dùng một thư viện hoặc thuật toán mà chưa có đánh giá thực tế.
+Do not write in docs “completely anonymous” just for using a library or algorithm without real evaluation.
 
-### 15.6. Kiểm tra đầu ra của AI
+### 15.6. Inspect AI Outputs
 
-Đánh giá nguy cơ kết quả mô hình hoặc hệ thống gợi ý tiết lộ dữ liệu huấn luyện, liên kết người dùng hoặc suy ra thuộc tính nhạy cảm. Đưa kiểm soát dữ liệu đầu vào, quyền truy cập, kiểm tra kết quả và giới hạn tái sử dụng vào yêu cầu phát triển.
+Assess risks that model outputs or recommenders leak training data, link users, or infer sensitive attributes. Embed input data controls, authorization, output checks, and reuse restrictions into development requirements.
 
-## 16. Đánh giá phương pháp khử định danh theo mục đích
+## 16. Evaluating De-identification Methods by Purpose
 
-Một phương pháp có thể giảm rủi ro trong một bối cảnh nhưng không đủ trong bối cảnh khác.
+A method may lower risk in one context yet fall short in another.
 
-| Phương pháp | Lợi ích tiềm năng | Giới hạn cần nêu |
+| Method | Potential benefit | Limitations to state |
 | --- | --- | --- |
-| **Xóa tên/email** | Loại bỏ một số định danh trực tiếp. | Quasi-identifiers và nguồn bổ trợ vẫn có thể nhận diện. |
-| **Bút danh hóa** | Tách định danh trực tiếp khỏi dữ liệu nghiệp vụ. | Có thể liên kết qua mã, bảng ánh xạ hoặc mẫu hành vi. |
-| **Băm định danh** | Có thể giảm lộ giá trị gốc trong cấu hình phù hợp. | Đầu vào dễ đoán hoặc cùng hash có thể cho phép liên kết; không tự ẩn danh. |
-| **Tổng hợp theo nhóm** | Giảm chi tiết cá nhân ở báo cáo. | Nhóm nhỏ, nhiều chiều hoặc truy vấn chồng lặp có thể suy ra thông tin. |
-| **Giảm chính xác** | Hạn chế tính đặc trưng của thời gian/vị trí/tuổi. | Có thể còn tổ hợp duy nhất hoặc mất giá trị sử dụng. |
-| **Suppression/generalization** | Giảm hiển thị giá trị hiếm. | Cần đánh giá suy luận từ tổng, nguồn bổ trợ và nhiều bản phát hành. |
-| **Differential privacy** | Có mô hình toán học cho một số giới hạn suy luận khi triển khai phù hợp. | Cần thiết kế cơ chế, tham số và quản lý ngân sách riêng tư; không bảo vệ mọi khía cạnh dữ liệu. |
-| **Dữ liệu tổng hợp/synthetic** | Có thể giảm nhu cầu cấp dữ liệu thật cho thử nghiệm. | Mô hình tạo dữ liệu có thể ghi nhớ hoặc tái tạo mẫu hiếm; cần đánh giá. |
-| **Môi trường nghiên cứu có kiểm soát** | Giảm khả năng sao chép, kết hợp và phát hành dữ liệu. | Cần vận hành quyền, kiểm tra đầu ra và trách nhiệm bên nhận. |
+| **Strip name/email** | Removes some direct identifiers. | Quasi-identifiers and auxiliary sources can still identify. |
+| **Pseudonymization** | Separates direct IDs from business data. | Linkable via codes, mapping tables, or behavioral patterns. |
+| **Identifier hashing** | Can reduce exposure of raw values in proper setups. | Guessable inputs or shared hashes enable linkage; not auto-anonymous. |
+| **Group aggregation** | Reduces individual detail in reports. | Small groups, many dimensions, or overlapping queries can reveal info. |
+| **Precision reduction** | Limits distinctiveness of time/location/age. | Unique combinations may remain or utility may drop. |
+| **Suppression/generalization** | Reduces visibility of rare values. | Must assess inference from totals, auxiliary sources, and multiple releases. |
+| **Differential privacy** | Offers mathematical model for some inference bounds when properly deployed. | Requires mechanism design, parameters, privacy budget management; does not protect every data aspect. |
+| **Synthetic data** | Can reduce need to supply real data for testing. | Generative models may memorize or reproduce rare samples; requires evaluation. |
+| **Controlled research environment** | Reduces copying, joining, and release capability. | Requires operating permissions, output checks, and recipient accountability. |
 
-### 16.1. Không tuyên bố “ẩn danh” chỉ từ tên kỹ thuật
+### 16.1. Do Not Claim “Anonymous” Solely from a Technique Name
 
-Trước khi dùng từ “ẩn danh” trong thông báo hoặc hợp đồng, cần đánh giá **khả năng nhận diện trong bối cảnh thực tế** và tiêu chí pháp luật áp dụng, gồm nguồn thông tin bổ trợ, khả năng bên nhận và thay đổi qua thời gian.
+Before using “anonymous” in notices or contracts, evaluate **identifiability in real-world context** and applicable legal criteria, including auxiliary info, recipient capabilities, and changes over time.
 
-Trong khi chưa đủ bằng chứng, nên mô tả chính xác rằng dữ liệu đã được **giảm định danh/bút danh hóa/tổng hợp theo cách cụ thể**, thay vì hứa không thể nhận diện trong mọi tình huống.
+While lacking sufficient evidence, accurately describe data as **de-identified/pseudonymized/aggregated in a specific way**, rather than promising unidentifiability in every situation.
 
-## 17. Tránh đánh đổi sai giữa độ chính xác và quyền riêng tư
+## 17. Avoid False Trade-offs Between Accuracy and Privacy
 
-Hai nhóm rủi ro không nên được giải quyết tách rời tuyệt đối.
+The two risk groups should not be solved in absolute isolation.
 
-### 17.1. Chỉ bỏ ID có thể tăng gán nhầm
+### 17.1. Dropping IDs Alone Can Increase Misattribution
 
-Nếu bỏ mã học viên khỏi mọi quy trình, nhóm hỗ trợ có thể phải ghép theo tên, email và ngày sinh, dẫn đến nhầm người. Một mã nội bộ có phạm vi, bảo vệ tốt và chỉ dùng đúng nơi **có thể giảm lỗi gán nhầm** mà không cần công bố rộng.
+If student codes are stripped from all workflows, support teams might have to match by name, email, and birth date, causing mix-ups. A well-protected, scoped internal code used strictly where needed **can reduce misattribution errors** without broad exposure.
 
-### 17.2. Đưa ID toàn cục khắp nơi có thể tăng liên kết
+### 17.2. Putting Global IDs Everywhere Can Increase Linkage
 
-Ngược lại, nếu mọi event, báo cáo, nhà cung cấp và bản xuất đều chứa một ID ổn định toàn cục, các hoạt động dễ bị nối với nhau dù không cần. Cần **phân tách mã theo mục đích và quyền truy cập**, giữ khả năng tra cứu nội bộ chỉ khi cần và hợp lệ.
+Conversely, if every event, report, vendor, and export holds one global persistent ID, activities are easily joined even when unnecessary. **Separate codes by purpose and access permissions**, keeping internal lookup capability only when needed and valid.
 
-### 17.3. Giải pháp phải trả lời cả hai câu hỏi
+### 17.3. Solutions Must Answer Both Questions
 
-1. Làm thế nào bảo đảm dữ liệu và quyết định **đúng chủ thể**?
-2. Làm thế nào bảo đảm chỉ những người/hệ thống **được phép mới có khả năng liên kết** dữ liệu trở lại chủ thể?
+1. How do we ensure data and decisions match the **right subject**?
+2. How do we ensure only **authorized people/systems can link** data back to the subject?
 
-Đây là lý do Privacy by Design thường cần kết hợp **identity architecture, authorization, data minimization và governance**, chứ không có một cờ kỹ thuật duy nhất.
+This is why Privacy by Design typically requires combining **identity architecture, authorization, data minimization, and governance**, rather than a single technical flag.
 
-## 18. Thiết kế bảng ghép định danh an toàn hơn
+## 18. Designing a Safer Identity Mapping Table
 
-### 18.1. Mô hình minh họa
+### 18.1. Illustrative Model
 
 ~~~yaml
 identity_linkage_policy:
@@ -562,249 +562,249 @@ identity_linkage_policy:
   status: illustrative_not_approved
 ~~~
 
-Đây là **mẫu kỹ thuật**. Hệ thống thật cần kiểm tra schema, tính duy nhất của mã trong từng nguồn, luật áp dụng và các quyền liên quan. Việc ghi “approved” trong tên trường không làm cho thao tác được phê duyệt thực sự.
+This is a **technical template**. Real systems must verify schemas, per-source code uniqueness, applicable law, and related rights. Putting “approved” in a field name does not make an operation actually approved.
 
-### 18.2. Tại sao cần khả năng tách hồ sơ?
+### 18.2. Why Is Profile-Splitting Capability Needed?
 
-Một khi dữ liệu đã bị ghép nhầm, các sự kiện, báo cáo và quyết định có thể phụ thuộc vào mối ghép đó. Nếu không lưu nguồn gốc và phiên bản ánh xạ, nhóm có thể **không biết bản ghi nào cần trả về A, bản ghi nào cần trả về B**.
+Once data has been mis-merged, events, reports, and decisions may depend on that link. Without storing provenance and mapping versions, teams might **not know which records return to A and which to B**.
 
-Khả năng sửa sai cần được thiết kế trước: phát hiện, đóng băng thao tác rủi ro khi cần, xác minh lại nguồn, tách bản ghi, cập nhật kết quả phụ thuộc và xem xét dữ liệu đã chia sẻ.
+Redressability must be designed upfront: detect, freeze risky actions if needed, re-verify provenance, split records, update dependent results, and review shared data.
 
-## 19. Bảo vệ đầu ra và quyền truy cập
+## 19. Output Protection and Access Permissions
 
-Nhận diện lại hoặc nhận diện sai có thể biểu hiện qua một dashboard, bản xuất, API hoặc kênh hỗ trợ. Vì vậy bảo vệ cần ở cả **nguồn, đường truy vấn, đầu ra và bên nhận**.
+Re-identification or misidentification can surface through a dashboard, export, API, or support channel. Hence protection is needed across **sources, query paths, outputs, and recipients**.
 
-### 19.1. Dashboard
+### 19.1. Dashboards
 
-- Phân quyền theo lớp, khóa, nhiệm vụ và tài nguyên.
-- Không hiển thị dữ liệu người khác chỉ vì URL có thể đoán.
-- Đánh giá ô thống kê hiếm và kết hợp nhiều bộ lọc.
-- Giữ thống nhất quyền giữa màn hình, báo cáo tải xuống và API.
-- Tránh hiển thị nhãn suy diễn như sự thật chắc chắn.
+- Authorize by class, course, duty, and resource.
+- Do not display others' data merely because a URL is guessable.
+- Evaluate rare statistical cells and multi-filter combinations.
+- Keep permissions consistent across screens, downloadable reports, and APIs.
+- Avoid presenting inferred labels as definitive facts.
 
-### 19.2. API và xuất dữ liệu
+### 19.2. APIs and Data Exports
 
-- Xác thực/ủy quyền theo từng yêu cầu và chủ thể.
-- Chỉ trả trường cần thiết cho mục đích được phê duyệt.
-- Không lấy dữ liệu theo email tự khai mà bỏ qua ranh giới tài khoản.
-- Kiểm tra dữ liệu trộn nhiều người trước khi tạo bản xuất.
-- Gắn data contract và kiểm soát schema tại điểm chia sẻ.
-- Quản lý thời hạn truy cập, đường dẫn tải và điểm đến của dữ liệu xuất.
-- Log tối thiểu, không ghi nguyên payload cá nhân vào lỗi.
+- Authenticate/authorize per request and subject.
+- Return only fields needed for approved purposes.
+- Do not fetch records by self-declared email while bypassing account boundaries.
+- Inspect data mixing multiple people before generating exports.
+- Enforce data contracts and schema checks at sharing points.
+- Manage access expiry, download paths, and destinations of exported data.
+- Log minimally; do not dump raw personal payloads into errors.
 
-### 19.3. Bên thứ ba
+### 19.3. Third Parties
 
-Trước khi chia sẻ, phải kiểm tra:
+Before sharing, verify:
 
-- Dữ liệu nào được chuyển, mục đích và vai trò bên nhận.
-- Những dữ liệu bổ trợ nào bên nhận có hoặc dễ tiếp cận.
-- Bên nhận có được dùng mã liên kết qua nhiều tập không.
-- Điều kiện không tái nhận diện hoặc không tái sử dụng khi phù hợp.
-- Kiểm soát truy cập, lưu giữ, xóa, kiểm toán và hỗ trợ quyền.
-- Những yêu cầu về chuyển giao và biện pháp theo luật áp dụng.
+- Which data is transferred, purpose, and recipient role.
+- Which auxiliary data the recipient holds or can easily access.
+- Whether the recipient may use linkage codes across datasets.
+- Anti-re-identification or anti-reuse conditions where suitable.
+- Access controls, retention, deletion, audits, and rights support.
+- Transfer requirements and safeguards under applicable law.
 
-**Một điều khoản “không tái nhận diện” trong hợp đồng không khiến rủi ro bằng không**. Vẫn cần đánh giá kỹ thuật, mức dữ liệu chuyển, kiểm soát và khả năng kiểm chứng.
+**A “no re-identification” clause in a contract does not set risk to zero**. Technical review, data transfer scope, controls, and verifiability remain necessary.
 
-## 20. Rủi ro trong xử lý quyền của chủ thể dữ liệu (DSAR)
+## 20. Risks in Handling Data Subject Rights (DSAR)
 
-Xác minh danh tính và liên kết hồ sơ đúng có vai trò đặc biệt quan trọng khi đáp ứng quyền truy cập, đính chính, xóa, hạn chế và các quyền khác theo pháp luật áp dụng.
+Identity verification and accurate record linkage play a vital role when fulfilling access, rectification, erasure, restriction, and other rights under applicable law.
 
-### 20.1. Gán nhầm có thể tạo vi phạm thứ cấp
+### 20.1. Misattribution Can Create a Secondary Breach
 
-Giả sử người A yêu cầu truy cập dữ liệu tiến độ. Nhóm hỗ trợ tìm theo họ tên và trả cả hồ sơ của người B trùng tên. Lúc đó chính **quy trình thực hiện quyền** đã trở thành nguồn tiết lộ dữ liệu.
+Suppose Person A requests access to progress data. Support searches by full name and returns Person B's profile too. Here, the **rights fulfillment workflow itself** becomes a data exposure source.
 
-Giả sử một yêu cầu xóa được gắn nhầm định danh và xóa chứng chỉ của B. Rủi ro không chỉ là bảo mật mà còn là tính toàn vẹn, quyền lợi và khả năng khôi phục.
+Suppose a deletion request gets linked to the wrong ID and deletes B's certificate. Risk spans not only confidentiality, but also integrity, rights/interests, and recoverability.
 
-### 20.2. Xác minh người yêu cầu không đủ nếu ghép dữ liệu sai
+### 20.2. Verifying the Requester Is Insufficient If Record Matching Fails
 
-Cần hai lớp kiểm soát:
+Two control layers are needed:
 
-1. **Người gửi yêu cầu đúng chủ thể hoặc đại diện có thẩm quyền** trong phạm vi áp dụng.
-2. **Các bản ghi được tìm thấy thực sự liên quan tới chủ thể đó** và không lẫn dữ liệu người khác.
+1. **Requester is the true subject or authorized representative** within applicable scope.
+2. **Located records truly belong to that subject** without mixing others' data.
 
-Một phiên đăng nhập hợp lệ không tự chứng minh thuật toán ghép hồ sơ đã chính xác. Đặc biệt cần xem dữ liệu nhập từ đối tác, tài khoản cũ và hồ sơ dùng chung.
+A valid login session does not prove profile-matching algorithms were accurate. Pay special attention to partner-imported data, legacy accounts, and shared profiles.
 
-### 20.3. Quy trình ứng xử khi phát hiện nghi ngờ ghép nhầm
+### 20.3. Procedure When Suspecting Mis-merging
 
-- Không xuất hoặc xóa theo kết quả ghép đang bị nghi ngờ nếu có nguy cơ gây hại.
-- Xác minh nguồn, lịch sử ánh xạ và quyền tiếp cận.
-- Chỉ yêu cầu thêm bằng chứng khi tương xứng; không thu giấy tờ mặc định.
-- Phân biệt yêu cầu đang xử lý và vụ việc chất lượng dữ liệu/có thể là sự cố.
-- Giải thích bước tiếp theo, thời hạn và ngoại lệ theo luật áp dụng.
-- Sửa hồ sơ, kết quả phụ thuộc và xem xét người nhận đã có dữ liệu sai.
-- Lưu bằng chứng tối thiểu về quyết định và khắc phục.
+- Do not export or delete based on suspected mis-merged matches if harm could result.
+- Verify provenance, mapping history, and access rights.
+- Request extra proof only when proportionate; do not collect ID documents by default.
+- Distinguish an active request from a data-quality/potential security incident case.
+- Explain next steps, timelines, and exceptions under applicable law.
+- Fix profiles, dependent outputs, and review recipients who got wrong data.
+- Keep minimal evidence of decisions and remediation.
 
-**Không tự coi việc yêu cầu thêm thông tin luôn làm dừng thời hạn pháp lý**; phải căn cứ quy định áp dụng.
+**Do not assume requesting extra info always pauses legal deadlines**; check applicable regulations.
 
-## 21. Dữ liệu AI và nguy cơ nhận diện sai/nhận diện lại
+## 21. AI Data and Misidentification / Re-identification Risks
 
-Các hệ thống phân tích và AI có thể khuếch đại cả hai rủi ro.
+Analytics and AI systems can amplify both risks.
 
-### 21.1. Đầu vào bị gán sai
+### 21.1. Misattributed Inputs
 
-Nếu một mô hình được huấn luyện hoặc chạy suy luận trên những hồ sơ đã ghép nhầm, nhãn tạo ra có thể **sai về người**. Độ chính xác mô hình trung bình tốt không sửa được lỗi provenance của từng bản ghi.
+If a model trains or runs inference on mis-merged profiles, generated labels can be **assigned to the wrong person**. Good average model accuracy does not fix per-record provenance errors.
 
-### 21.2. Kết quả có thể tiết lộ thêm
+### 21.2. Outputs Can Disclose More
 
-Một điểm dự đoán về mức hỗ trợ, thành tích hoặc sở thích có thể liên quan đến cá nhân, và khi được ghép với báo cáo khác sẽ làm tăng tác động. Không nên gọi output của model là “không cá nhân” chỉ vì nó là một con số.
+A predicted score on support level, achievement, or preference can relate to an individual, and when joined with another report increases impact. Do not call model output “non-personal” simply because it is a number.
 
-### 21.3. Embedding hoặc vector không tự ẩn danh
+### 21.3. Embeddings or Vectors Do Not Self-Anonymize
 
-Một biểu diễn số có thể còn mang tín hiệu về dữ liệu nguồn và cho phép so khớp hoặc suy luận trong một số bối cảnh. Cần đánh giá khả năng liên kết và người nhận, không chỉ kiểm tra cột không có tên.
+Numeric representations can still carry source-data signals enabling matching or inference in certain contexts. Evaluate linkability and recipients, not just whether name columns are absent.
 
-### 21.4. Mô hình chia sẻ bên ngoài
+### 21.4. External Model Sharing
 
-Nếu gửi hồ sơ hoặc kết quả tới nhà cung cấp AI, cần xem:
+If sending profiles or results to an AI vendor, check:
 
-- Những trường nào đi qua API và log.
-- Nhà cung cấp có thể dùng dữ liệu vào hoạt động nào.
-- Có khả năng kết hợp dữ liệu với nguồn khác không.
-- Retention, mục đích và điều kiện hợp đồng.
-- Kiểm tra đầu ra và các hạn chế liên quan đến quyền của cá nhân.
-- Việc tái sử dụng cho huấn luyện hoặc phân tích khác có được phép trong bối cảnh không.
+- Which fields traverse APIs and logs.
+- What activities the vendor can use data for.
+- Whether data can be combined with other sources.
+- Retention, purpose, and contract conditions.
+- Output checks and limits relating to individual rights.
+- Whether reuse for training or other analytics is permitted in context.
 
-### 21.5. Quyết định có tác động
+### 21.5. Impactful Decisions
 
-Khi mô hình ảnh hưởng chứng chỉ, học bổng hoặc cơ hội tiếp cận, cả **gán nhầm** và **suy luận sai** cần được đánh giá cùng khả năng giải thích, xem xét lại và các quyền áp dụng. Không giải quyết bằng một nút consent chung mà bỏ qua tính cần thiết và tác động.
+When models affect certificates, scholarships, or access opportunities, both **misattribution** and **flawed inference** must be evaluated alongside explainability, reviewability, and applicable rights. Do not resolve via a blanket consent toggle while ignoring necessity and impact.
 
-## 22. Log, môi trường thử nghiệm, sao lưu và dữ liệu lịch sử
+## 22. Logs, Test Environments, Backups, and Historical Data
 
-### 22.1. Log có thể chứa khóa liên kết
+### 22.1. Logs Can Hold Linkage Keys
 
-Một API có thể loại email khỏi payload chính nhưng log vẫn chứa mã thiết bị, mã truy vấn, URL hoặc chuỗi định danh đầy đủ. Khi các log được tập trung, nhiều luồng tách biệt có thể được liên kết ngoài phạm vi mong muốn.
+An API may strip emails from primary payloads yet logs keep device IDs, query IDs, URLs, or full identifier strings. When logs are centralized, separate flows can be linked beyond intended scope.
 
-**Yêu cầu:** kiểm soát trường log, redaction, phân quyền, thời hạn và không tự ghi dữ liệu nghiên cứu/DSAR vào log chung.
+**Requirements:** control logged fields, redaction, authorization, retention, and never dump research/DSAR data into general logs.
 
-### 22.2. Dữ liệu thật trong staging
+### 22.2. Real Data in Staging
 
-Sao chép dữ liệu học viên sang môi trường test có thể mang cả định danh gốc lẫn bảng ánh xạ. Dù database ở staging không truy cập công khai, số người và hệ thống có quyền có thể nhiều hơn. Ưu tiên dữ liệu giả hoặc dữ liệu giảm nhận diện đã đánh giá khi phù hợp.
+Copying learner data into test environments can carry both original identifiers and mapping tables. Even if staging DBs are non-public, more people and systems may hold access. Favor synthetic data or evaluated de-identified data where appropriate.
 
-### 22.3. Bản sao lưu và phục hồi
+### 22.3. Backups and Recovery
 
-Backup có thể giữ:
+Backups can retain:
 
-- Bảng ánh xạ định danh cũ.
-- Hồ sơ từng được ghép nhầm.
-- Kết quả suy diễn đã sửa hoặc đã xóa.
-- Dữ liệu đã giảm nhận diện trước một lần công bố.
+- Old identity mapping tables.
+- Previously mis-merged profiles.
+- Fixed or deleted inferred outputs.
+- Data prior to a de-identification release.
 
-Sau phục hồi, cần có cơ chế khôi phục đúng trạng thái sửa/xóa và kiểm tra quyền. **Khôi phục thành công về kỹ thuật không tự chứng minh dữ liệu sau phục hồi đúng và riêng tư.**
+After recovery, mechanisms must restore accurate rectification/erasure states and verify permissions. **Technical restore success does not prove post-restore data is accurate and private.**
 
-### 22.4. Rủi ro tăng theo thời gian
+### 22.4. Risk Grows Over Time
 
-Một tập dữ liệu trước đây khó liên kết có thể trở nên dễ liên kết hơn khi xuất hiện nguồn bổ trợ mới, khi quy mô dữ liệu chia sẻ tăng hoặc khi kỹ thuật phân tích thay đổi. Vì thế đánh giá rủi ro nhận diện lại cần **điều kiện rà soát lại**, không phải một kết luận “an toàn vĩnh viễn”.
+A dataset previously hard to link can become easily linkable as new auxiliary sources emerge, shared volume grows, or analytical techniques evolve. Therefore re-identification risk assessments require **reassessment conditions**, not a “safe forever” conclusion.
 
-## 23. Đưa rủi ro vào PIA/DPIA
+## 23. Integrating Risks into PIA/DPIA
 
-PIA/DPIA là phương tiện đánh giá tính cần thiết, tác động đối với cá nhân và biện pháp giảm thiểu, nếu khung pháp lý hoặc chương trình quản trị yêu cầu. Nên sàng lọc **trước khi công bố dữ liệu hoặc đưa mô hình vào quyết định**, khi còn có thể thay đổi thiết kế.
+PIA/DPIA is a vehicle for assessing necessity, individual impacts, and mitigation measures when required by law or governance programs. Screen **before publishing data or putting models into decisions**, while design changes remain feasible.
 
-### 23.1. Câu hỏi PIA cho nhận diện sai
+### 23.1. PIA Questions for Misidentification
 
-- Những định danh nào được dùng, phạm vi duy nhất ở đâu?
-- Có nguồn nhập từ trường/đối tác với cấu trúc khác nhau không?
-- Khi ghép không chắc chắn, hệ thống tự xử lý hay có bước review?
-- Có các quyết định có tác động hoặc dữ liệu nhạy cảm bị ảnh hưởng không?
-- Có thể phát hiện, tách, sửa và khắc phục hậu quả ghép nhầm không?
-- Việc thực hiện quyền truy cập/xóa có kiểm tra đúng bản ghi và người nhận không?
+- Which identifiers are used, and where are they uniquely scoped?
+- Are there imports from schools/partners with varying structures?
+- When matches are uncertain, does the system auto-process or route to review?
+- Are impactful decisions or sensitive data affected?
+- Can mis-merging be detected, split, fixed, and remediated?
+- Does fulfilling access/erasure check the right records and recipients?
 
-### 23.2. Câu hỏi PIA cho nhận diện lại
+### 23.2. PIA Questions for Re-identification
 
-- Loại dữ liệu nào sẽ chia sẻ/công bố và ở độ chi tiết nào?
-- Có quasi-identifiers, nhóm hiếm, timestamp chi tiết, chuỗi hành vi không?
-- Ai có thể tiếp cận, có nguồn bổ trợ nào, có thể liên kết qua nhiều bản xuất không?
-- Công bố có thể đảo ngược hay dữ liệu sẽ tồn tại ngoài kiểm soát?
-- Kỹ thuật giảm nhận diện có bằng chứng đánh giá trong bối cảnh thực tế không?
-- Có giới hạn mục đích, quyền, hợp đồng, kiểm tra đầu ra và lịch giữ không?
-- Có thể đạt mục đích bằng dữ liệu ít chi tiết hơn hoặc cách truy cập an toàn hơn không?
+- Which data categories will be shared/published and at what granularity?
+- Are there quasi-identifiers, rare groups, granular timestamps, behavioral sequences?
+- Who can access, what auxiliary sources exist, can multiple exports be joined?
+- Is publication reversible or will data persist beyond control?
+- Do de-identification techniques have evaluation evidence in real context?
+- Are purpose limits, rights, contracts, output checks, and retention schedules in place?
+- Can the goal be met with less detailed data or safer access modes?
 
-### 23.3. Đánh giá quyền và minh bạch
+### 23.3. Assessing Rights and Transparency
 
-Thông tin về xử lý phải phù hợp với **privacy notice** và cơ chế lựa chọn/consent khi luật áp dụng yêu cầu. Tuy nhiên, thông báo “dữ liệu có thể bị liên kết lại” **không tự làm một hoạt động chia sẻ rủi ro cao trở nên hợp lệ**. Cần xem mục đích, căn cứ/điều kiện, tối thiểu hóa và khả năng giảm rủi ro trước.
+Processing details must align with the **privacy notice** and choice/consent mechanisms where applicable law requires. However, stating “data may be re-linked” **does not automatically make high-risk sharing valid**. Check purpose, legal basis/conditions, minimization, and risk reduction first.
 
-### 23.4. Quyết định trước triển khai
+### 23.4. Pre-Deployment Decisions
 
-Kết quả PIA/rà soát có thể yêu cầu:
+PIA/review outcomes may require:
 
-- Không chia sẻ tập dữ liệu chi tiết.
-- Chỉ cho truy cập trong môi trường kiểm soát.
-- Bỏ các trường hiếm hoặc giảm độ chi tiết.
-- Thay quy tắc ghép tự động bằng xác minh tương xứng.
-- Xác định lại mục đích và loại bỏ dữ liệu không cần.
-- Thay mô hình sử dụng dữ liệu hoặc bỏ quyết định tự động có tác động.
-- Chưa phát hành cho tới khi biện pháp và điều kiện liên quan hoàn tất.
+- Not sharing granular datasets.
+- Allowing access only inside controlled environments.
+- Dropping rare fields or lowering granularity.
+- Replacing auto-merge rules with proportionate verification.
+- Redefining purpose and removing unneeded data.
+- Changing data-usage models or dropping impactful automated decisions.
+- Holding release until related controls and conditions complete.
 
-Không phải mọi rủi ro đều có thể được “chấp nhận” chỉ bằng chữ ký nếu hoạt động chưa có cơ sở hoặc vi phạm điều kiện bắt buộc.
+Not every risk can be “accepted” by signature alone if the activity lacks legal basis or violates mandatory conditions.
 
-## 24. Đánh giá rủi ro còn lại và trách nhiệm phê duyệt
+## 24. Residual Risk Assessment and Approval Accountability
 
-**Rủi ro ban đầu (inherent risk)** phản ánh kịch bản trước khi tính các kiểm soát dự kiến. **Rủi ro còn lại (residual risk)** phản ánh đánh giá sau khi các biện pháp đã thực sự được triển khai và kiểm chứng.
+**Inherent risk** reflects the scenario before planned controls. **Residual risk** reflects the assessment after measures have actually been implemented and verified.
 
-Ví dụ:
+Example:
 
-| Biện pháp | Kết quả dự kiến | Bằng chứng cần |
+| Measure | Expected outcome | Evidence needed |
 | --- | --- | --- |
-| Giữ mã trường cùng mã học viên. | Giảm ghép nhầm liên trường. | Contract, uniqueness test, dữ liệu nhập thử. |
-| Chặn fuzzy match không chắc chắn. | Giảm hợp nhất sai. | Test threshold, hàng đợi review, log quyết định. |
-| Bỏ timestamp chính xác trong báo cáo. | Giảm tổ hợp nhận diện đặc trưng. | Output schema và rà soát rủi ro liên kết. |
-| Không công bố nhóm quá nhỏ. | Giảm suy luận từ bản thống kê. | Kiểm thử output và các tổng có thể suy ra. |
-| Phân quyền với bảng ánh xạ. | Giảm khả năng nối mã với danh tính. | Kiểm thử truy cập, audit và retention. |
-| Hạn chế và kiểm tra dữ liệu xuất. | Giảm chia sẻ không cần/ngoài phạm vi. | Data contract, vendor review, kiểm tra mẫu xuất. |
-| Có đường sửa bản ghi và kết quả suy diễn. | Giảm hậu quả khi gán nhầm đã xảy ra. | Data lineage, test sửa/tách hồ sơ. |
+| Keep school code alongside student code. | Reduce cross-school mis-merging. | Contracts, uniqueness tests, test import data. |
+| Block uncertain fuzzy matches. | Reduce wrong consolidations. | Threshold tests, review queue, decision logs. |
+| Strip exact timestamps in reports. | Reduce distinctive identifying combinations. | Output schema and linkage risk review. |
+| Suppress tiny groups. | Reduce statistical table inference. | Output tests and derivable totals checks. |
+| Restrict access to mapping tables. | Reduce ability to tie codes to identities. | Access tests, audits, and retention. |
+| Limit and inspect exported data. | Reduce unneeded/out-of-scope sharing. | Data contracts, vendor review, export sample checks. |
+| Provide path to fix records and inferred outputs. | Reduce consequences when misattribution happens. | Data lineage, record-fix/split tests. |
 
-Nếu kiểm soát chỉ nằm trong kế hoạch mà chưa có bằng chứng, **không nên tự hạ điểm rủi ro như thể đã hoạt động**. Đánh giá còn lại cần ghi người chịu trách nhiệm, giả định và mốc rà soát.
+If controls sit only in plans without evidence, **do not lower risk scores as though operating**. Residual assessments must record accountable persons, assumptions, and review milestones.
 
-## 25. Ví dụ xuyên suốt: phát hành dữ liệu học tập cho nghiên cứu
+## 25. Running Example: Releasing Learning Data for Research
 
-**Bối cảnh giả định:** nền tảng muốn chia sẻ dữ liệu để một nhóm nghiên cứu đánh giá hoạt động học tập. Dữ liệu nguồn gồm tên, mã trường, mã học viên, lớp, độ tuổi, mã khóa, thời gian hoàn thành và điểm số.
+**Hypothetical context:** a platform wants to share data so a research group can evaluate learning activity. Source data contains name, school code, student code, class, age, course code, completion time, and grades.
 
-Nhóm đề xuất bỏ tên/email rồi phát hành bảng chi tiết cho đối tác.
+The team proposes removing name/email and releasing the detailed table to the partner.
 
-### 25.1. Bước 1 — Xác định mục đích thật
+### 25.1. Step 1 — Identify the Real Purpose
 
-Mục tiêu nghiên cứu là so sánh **tỷ lệ hoàn thành giữa các nhóm khóa**, không nhất thiết đánh giá từng cá nhân. Cần hỏi:
+The research goal is comparing **completion rates across course groups**, not necessarily evaluating specific individuals. Ask:
 
-- Có cần một dòng cho mỗi học viên không?
-- Có cần thời điểm hoàn thành đến giây không?
-- Đối tác có cần mã học viên ổn định qua nhiều khóa không?
-- Có thể chỉ gửi thống kê theo nhóm đủ lớn?
-- Việc dùng dữ liệu nguồn và chia sẻ có cơ sở/điều kiện phù hợp không?
+- Is one row per learner needed?
+- Is second-level completion time needed?
+- Does the partner need stable student IDs across courses?
+- Could only sufficiently large group statistics be sent?
+- Do source usage and sharing have proper legal basis/conditions?
 
-### 25.2. Bước 2 — Xem hai rủi ro cùng lúc
+### 25.2. Step 2 — Examine Both Risks Together
 
-**Nhận diện sai:** nếu nhiều trường cùng dùng mã 1234, việc gộp mà bỏ mã trường có thể tạo dòng điểm sai. Báo cáo nghiên cứu không chỉ sai về quyền riêng tư mà còn sai về khoa học.
+**Misidentification:** if multiple schools reuse code 1234, merging without school code can yield wrong grade rows. The research report becomes wrong not only on privacy, but also scientifically.
 
-**Nhận diện lại:** nếu bảng giữ lớp hiếm và ngày hoàn thành cụ thể, đối tác có thể biết một cá nhân trong lớp đó thông qua danh sách bên ngoài. Dù không có tên, bảng vẫn có thông tin về điểm số cá nhân.
+**Re-identification:** if the table keeps rare classes and exact completion dates, the partner can identify an individual in that class via external rosters. Despite lacking names, the table still reveals individual grades.
 
-### 25.3. Bước 3 — So sánh lựa chọn
+### 25.3. Step 3 — Compare Options
 
-| Phương án | Dữ liệu chuyển | Rủi ro cần đánh giá |
+| Option | Data transferred | Risks to assess |
 | --- | --- | --- |
-| **A: Bảng từng cá nhân đã bỏ tên** | Điểm, lớp, tuổi, thời điểm và mã bút danh. | Liên kết lại qua tổ hợp thuộc tính và mã ổn định. |
-| **B: Thống kê nhóm** | Tỷ lệ hoàn thành theo nhóm phù hợp. | Nhóm nhỏ, các tổng chồng lặp và khả năng suy ra ô bị ẩn. |
-| **C: Nghiên cứu trong môi trường kiểm soát** | Không xuất bảng chi tiết; truy cập có giới hạn và kiểm tra đầu ra. | Phân quyền, log, kiểm soát truy vấn, an toàn vận hành. |
-| **D: Không chia sẻ dữ liệu cá nhân** | Chỉ kết quả được kiểm tra hoặc không chuyển dữ liệu. | Có thể giảm mạnh rủi ro nhưng cần xem có đáp ứng mục tiêu không. |
+| **A: De-named individual-level table** | Grades, class, age, timestamp, and pseudonymous ID. | Re-linkage via attribute combinations and stable codes. |
+| **B: Group statistics** | Completion rates across appropriate groups. | Small groups, overlapping totals, and ability to infer hidden cells. |
+| **C: Research in controlled environment** | No detailed table exported; restricted access and output checks. | Permissions, logs, query controls, operational safety. |
+| **D: Share no personal data** | Verified results only or no data transfer. | Can sharply cut risk yet must check if goals are met. |
 
-Không nên kết luận phương án B/C tự động hợp pháp hoặc ẩn danh. Tổ chức cần đánh giá dữ liệu cụ thể, nguồn bổ trợ, hợp đồng, kỳ vọng người học, quyền, mục đích và quy định áp dụng.
+Do not conclude options B/C are automatically lawful or anonymous. The organization must assess specific data, auxiliary sources, contracts, learner expectations, rights, purposes, and applicable regulations.
 
-### 25.4. Bước 4 — Yêu cầu trước khi phát hành
+### 25.4. Step 4 — Pre-Release Requirements
 
-- Có mục đích nghiên cứu và điều kiện xử lý được đánh giá.
-- Dữ liệu nguồn được kiểm tra định danh có phạm vi.
-- Trường không cần thiết được loại hoặc giảm độ chi tiết.
-- Đánh giá nhóm hiếm, kết hợp quasi-identifiers và đầu ra có thể suy luận.
-- Xem các bản xuất trước đây và dữ liệu bổ trợ của bên nhận.
-- Xác định người nhận, quyền, hợp đồng, retention và hỗ trợ DSAR.
-- Có kiểm thử độc lập, ghi nhận rủi ro còn lại và người phê duyệt.
-- Chỉ chia sẻ khi các điều kiện được đáp ứng; nếu chưa đủ, giữ trạng thái chưa phát hành.
+- Research purpose and processing conditions assessed.
+- Source data checked for scoped identifiers.
+- Unneeded fields removed or granularity lowered.
+- Rare groups, quasi-identifier combinations, and inferable outputs evaluated.
+- Prior exports and recipient auxiliary data reviewed.
+- Recipients, rights, contracts, retention, and DSAR support defined.
+- Independent testing, residual risk documentation, and approver sign-off.
+- Share only when conditions are met; if insufficient, hold unreleased.
 
-## 26. Sổ đăng ký rủi ro mẫu (risk register)
+## 26. Sample Risk Register
 
-Một sổ đăng ký cần lưu **rủi ro có chủ thể và hậu quả cụ thể**, không chỉ một mã số.
+A register must record **risks with specific subjects and consequences**, not merely a code number.
 
 ~~~yaml
 privacy_risk:
   risk_id: PRIV-RISK-REID-004
-  scenario: "Nhận diện lại học viên qua tổ hợp khóa hiếm và thời gian chi tiết"
+  scenario: "Re-identifying learners via rare course combinations and granular timestamps"
   processing_activity: learning_research_export
   data_subjects:
     - learner
@@ -846,298 +846,298 @@ privacy_risk:
     - new_usage_purpose
 ~~~
 
-Các giá trị này **chỉ minh họa**, không là kết quả kiểm thử hoặc căn cứ phê duyệt. Khi chưa có dữ kiện, phải giữ trạng thái chờ; không tự viết một điểm số thấp để làm hồ sơ đẹp.
+These values are **illustrative only**, not test results or approval grounds. When facts are missing, hold pending status; do not write a low score just to make records look clean.
 
-### 26.1. Sổ rủi ro cho nhận diện sai
+### 26.1. Risk Register for Misidentification
 
-Tối thiểu cần nêu nguồn mã, trường tạo xung đột, hệ thống ghép, hậu quả dự kiến, cơ chế phát hiện, cách sửa sai và các hệ thống phụ thuộc. Nên gắn một người chịu trách nhiệm với **kiểm thử định danh**, không chỉ nhóm bảo mật chung.
+At minimum, state ID sources, conflicting fields, merging systems, expected consequences, detection mechanisms, correction methods, and dependent systems. Assign someone accountable for **identifier testing**, not just the general security team.
 
-## 27. Chuyển biện pháp thành yêu cầu và acceptance criteria
+## 27. Translating Controls into Requirements and Acceptance Criteria
 
-Một cam kết “sẽ tránh ghép nhầm và ngăn nhận diện lại” không kiểm thử được. Cần ràng buộc bằng yêu cầu cụ thể.
+A pledge “to avoid mis-merging and prevent re-identification” is untestable. Bind it with concrete requirements.
 
-### 27.1. Yêu cầu nhận diện đúng
+### 27.1. Requirements for Accurate Identification
 
-- Mọi sự kiện học tập sử dụng định danh chủ thể đã xác minh trong phạm vi được duyệt.
-- Định danh chỉ duy nhất theo trường phải luôn đi kèm mã trường khi nhập và ghép.
-- Không hợp nhất tự động hồ sơ khi tín hiệu duy nhất là tên hoặc một thuộc tính dễ trùng.
-- Mối ghép không chắc chắn phải có trạng thái chờ và phương án review.
-- Có đường hoàn nguyên, sửa dữ liệu nguồn và tính lại kết quả phụ thuộc.
+- All learning events use subject identifiers verified within approved scope.
+- Identifiers unique only per school must always accompany school codes during import and matching.
+- Never auto-merge profiles when the sole signal is name or an easily collided attribute.
+- Uncertain matches must enter a pending state with a review workflow.
+- Rollback, source correction, and dependent-output recomputation paths exist.
 
-### 27.2. Yêu cầu giảm khả năng nhận diện lại
+### 27.2. Requirements for Reducing Re-identification Potential
 
-- Bản xuất chỉ chứa những trường thực sự cần cho mục đích đã duyệt.
-- Không gửi bảng ánh xạ cùng tập dữ liệu chia sẻ ngoài phạm vi cho phép.
-- Tập thống kê phải được kiểm tra nhóm nhỏ, bản xuất chồng lặp và nguồn bổ trợ liên quan.
-- Người nhận không được tự do truy cập toàn bộ dữ liệu nếu có phương án cấp quyền giới hạn đủ dùng.
-- Thay đổi trường, mục đích, người nhận hoặc độ chi tiết kích hoạt rà soát lại rủi ro.
-- Kết luận về mức giảm nhận diện phải có bằng chứng và phạm vi, không hứa “không thể tái nhận diện”.
+- Exports contain only fields genuinely needed for approved purposes.
+- Never send mapping tables alongside shared datasets outside permitted scope.
+- Statistical sets must be tested for small groups, overlapping exports, and relevant auxiliary sources.
+- Recipients cannot freely access full datasets if restricted access suffices.
+- Changes to fields, purposes, recipients, or granularity trigger risk re-review.
+- Conclusions on reduced identifiability require evidence and scope, never promising “impossible to re-identify”.
 
-### 27.3. Kịch bản Given–When–Then
+### 27.3. Given–When–Then Scenarios
 
 ~~~gherkin
-Feature: Liên kết đúng người và giảm rủi ro nhận diện
+Feature: Accurate person linkage and reduced identification risk
 
-  Scenario: Hai trường có cùng mã học viên
-    Given trường A và trường B đều có học viên mang mã 00124
-    When dữ liệu được nhập vào kho tiến độ
-    Then hệ thống không hợp nhất hồ sơ chỉ dựa trên mã 00124
-    And mỗi bản ghi giữ đúng nguồn và định danh có phạm vi
-    And báo cáo không lẫn dữ liệu của hai học viên
+  Scenario: Two schools share the same student ID
+    Given School A and School B both have a learner with ID 00124
+    When data is imported into the progress store
+    Then the system does not merge profiles based solely on ID 00124
+    And each record preserves proper provenance and scoped identifier
+    And reports do not mix data of the two learners
 
-  Scenario: Ghép hồ sơ không đủ bằng chứng
-    Given hai bản ghi có tên và ngày sinh giống nhau
-    And nguồn xác minh chưa đủ để khẳng định cùng một người
-    When tác vụ hợp nhất tài khoản chạy
-    Then hệ thống không tự gộp dữ liệu hoặc chuyển quyền truy cập
-    And trường hợp được chuyển tới bước review có kiểm soát
+  Scenario: Profile matching lacks sufficient evidence
+    Given two records share name and date of birth
+    And verification sources are insufficient to confirm the same person
+    When the account merge job runs
+    Then the system does not auto-merge data or transfer access rights
+    And the case routes to controlled review
 
-  Scenario: Bản xuất nghiên cứu chứa nhóm hiếm
-    Given tập dữ liệu có trường chi tiết cho khóa hiếm
-    When chuẩn bị bản xuất cho bên nhận được đề xuất
-    Then quy trình đánh giá nguy cơ nhận diện lại phải xem tổ hợp thuộc tính
-    And các nhóm nhỏ, nguồn bổ trợ và bản xuất chồng lặp được rà soát
-    And không công bố bản xuất chưa đạt điều kiện được phê duyệt
+  Scenario: Research export contains rare groups
+    Given dataset contains granular fields for a rare course
+    When preparing an export for a proposed recipient
+    Then re-identification risk assessment must examine attribute combinations
+    And small groups, auxiliary sources, and overlapping exports are reviewed
+    And unapproved exports are blocked from release
 
-  Scenario: Sửa bản ghi sau ghép nhầm
-    Given dữ liệu tiến độ của A đã bị gắn nhầm vào B
-    When kết quả xác minh nguồn được phê duyệt
-    Then hệ thống tách hoặc sửa liên kết theo quy trình
-    And rà soát các kết quả suy diễn, bản xuất và người nhận phụ thuộc
-    And ghi bằng chứng khắc phục tối thiểu
+  Scenario: Fixing records after mis-merging
+    Given A's progress data was wrongly attached to B
+    When source verification results are approved
+    Then the system splits or fixes links per workflow
+    And reviews dependent inferred results, exports, and recipients
+    And records minimal remediation evidence
 ~~~
 
-Các scenario là **mẫu kiểm thử nghiệp vụ**. Ngưỡng chấp nhận, chính sách review và tiêu chí phát hành phải được xác định từ hoạt động thật, không mặc định chỉ cần một test pass là đủ.
+These scenarios are **business test templates**. Acceptance thresholds, review policies, and release criteria must reflect real activities, not assuming one passing test suffices.
 
-## 28. Kiểm thử rủi ro nhận diện lại có trách nhiệm
+## 28. Responsible Re-identification Risk Testing
 
-Khi đánh giá dữ liệu được giảm nhận diện, nhóm có thể kiểm tra các tổ hợp hiếm, khả năng liên kết trong phạm vi đã được phép và khả năng suy luận từ báo cáo. Cần tổ chức **kiểm thử có thẩm quyền, giới hạn mục đích và không tự tạo hành vi xâm phạm dữ liệu thật của cá nhân**.
+When evaluating de-identified data, teams can test rare combinations, linkage potential within authorized scope, and report inferability. Organize **authorized, purpose-limited testing without creating intrusive actions on real individuals' data**.
 
-### 28.1. Thiết lập phạm vi an toàn
+### 28.1. Establishing Safe Scope
 
-- Chỉ dùng dữ liệu được phép hoặc bộ giả lập phù hợp với mục đích thử nghiệm.
-- Xác định nguồn bổ trợ được phép xem xét trong mô hình đe dọa.
-- Không thử xác định danh tính thật của cá nhân ngoài phạm vi được phê duyệt.
-- Bảo vệ kết quả và bằng chứng test; không phát tán danh sách người có thể nhận diện.
-- Có điều kiện dừng nếu phát hiện nguy cơ tiết lộ hoặc sai phạm.
-- Báo cáo tập trung **đường rủi ro, mức tác động và biện pháp giảm**, không xây danh sách danh tính được khôi phục.
+- Use only authorized data or synthetic sets suited for testing goals.
+- Define auxiliary sources permitted for consideration in the threat model.
+- Do not attempt to determine real individuals' identities outside approved scope.
+- Protect test results and evidence; never distribute lists of identifiable people.
+- Define stop conditions if disclosure risks or violations surface.
+- Focus reports on **risk pathways, impact levels, and mitigation measures**, not building lists of recovered identities.
 
-### 28.2. Kiểm tra độ duy nhất và liên kết
+### 28.2. Checking Uniqueness and Linkage
 
-Có thể xem phân bố kích thước nhóm, những tổ hợp quasi-identifiers hiếm và tác động của độ chi tiết. Khi dùng dữ liệu thật, cần giảm mức hiển thị trong kết quả kiểm thử và tuân thủ phân quyền.
+Check group size distributions, rare quasi-identifier combinations, and granularity impacts. When using real data, minimize visibility in test results and obey permissions.
 
-Kết quả “không thấy tổ hợp duy nhất theo các trường đã chọn” chỉ là một phần bằng chứng; không chứng minh các nguồn bổ trợ, thuộc tính khác hoặc hành vi tương lai không thể liên kết.
+A finding of “no unique combinations across selected fields” is only partial evidence; it does not prove auxiliary sources, other attributes, or future behavior cannot link.
 
-### 28.3. Kiểm tra bộ báo cáo, không chỉ từng bảng
+### 28.3. Testing Report Sets, Not Just Single Tables
 
-Hai báo cáo có tổng/nhóm chồng lặp có thể cùng tiết lộ thông tin dù riêng từng báo cáo có ngưỡng nhóm. Cần quản trị **lịch sử truy vấn và tập đầu ra đã phát hành** trong phạm vi phù hợp.
+Two reports with overlapping totals/groups can jointly disclose info even when each individually meets group thresholds. Govern **query history and released output sets** within appropriate scope.
 
-### 28.4. Kiểm tra sau thay đổi
+### 28.4. Post-Change Testing
 
-Nếu sản phẩm mở khóa học mới chỉ có vài học viên, một báo cáo trước đây an toàn có thể trở nên nhạy cảm. Nếu bổ sung trường ngày hoặc người nhận mới, phải đánh giá lại. Test nhận diện lại **không phải chỉ làm một lần**.
+If the product opens a new course with only a few learners, a previously safe report can turn sensitive. Adding a date field or new recipient requires reassessment. Re-identification testing **is not a one-time task**.
 
-## 29. Chỉ số theo dõi và tín hiệu cảnh báo
+## 29. Monitoring Metrics and Warning Signals
 
-Các chỉ số cần gắn với việc **giảm khả năng tổn hại** và phát hiện drift, không chỉ đếm số tệp đã xóa tên.
+Metrics must tie to **harm reduction** and drift detection, not merely counting de-named files.
 
-| Chỉ số | Cách theo dõi minh họa | Lưu ý |
+| Metric | Illustrative tracking method | Notes |
 | --- | --- | --- |
-| **Tỷ lệ ghép hồ sơ cần review** | Số trường hợp có tín hiệu chưa đủ / tổng đề nghị ghép. | Tỷ lệ tăng có thể phản ánh phát hiện tốt hơn, không tự là chất lượng kém. |
-| **Số vụ gán nhầm được xác minh** | Các sự cố ghép sai có bằng chứng. | Theo dõi hậu quả và hệ thống đã bị ảnh hưởng. |
-| **Độ bao phủ kiểm tra định danh có phạm vi** | Luồng nhập/ghép được test / tổng luồng liên quan. | Cần gồm ETL, CSV, API và kho báo cáo. |
-| **Số bản xuất được rà soát re-identification** | Bản xuất đã đánh giá / tổng bản xuất thuộc diện xem xét. | Không xem bản xuất chưa kiểm kê là an toàn. |
-| **Số nhóm hiếm chưa xử lý** | Phát hiện qua đánh giá báo cáo và nguồn bổ trợ. | Không dùng một ngưỡng số lượng cho mọi dữ liệu. |
-| **Tỷ lệ dữ liệu chia sẻ có mục đích/recipient rõ** | Luồng có phê duyệt liên quan / tổng luồng. | Phải kiểm tra cấu hình thật. |
-| **Tỷ lệ kiểm soát được xác minh** | Biện pháp có test/bằng chứng / biện pháp cam kết. | Không coi kế hoạch là đã hoạt động. |
-| **Độ bao phủ sửa dữ liệu phụ thuộc** | Pipeline phái sinh có đường sửa/tính lại / tổng pipeline liên quan. | Quan trọng khi nhận diện sai lan sang AI. |
-| **Tuổi dữ liệu và bản xuất** | Tập còn lưu vượt lịch dự kiến. | Phải xét ngoại lệ giữ hợp lệ và backup. |
-| **Số review kích hoạt do thay đổi** | Mục đích, trường, đối tác, khu vực mới. | Đếm đúng thay đổi đáng kể, không chỉ văn bản. |
+| **Profile match review rate** | Cases with insufficient signals / total match proposals. | Rising rate may reflect better detection, not poorer quality. |
+| **Confirmed misattribution cases** | Mis-merge incidents with evidence. | Track consequences and affected systems. |
+| **Scoped-ID test coverage** | Tested import/match flows / total relevant flows. | Must cover ETL, CSV, API, and reporting stores. |
+| **Exports reviewed for re-identification** | Assessed exports / total exports in review scope. | Never treat uninventoried exports as safe. |
+| **Unresolved rare groups** | Detected via report and auxiliary source checks. | Do not apply one numeric threshold to all data. |
+| **Shared data with clear purpose/recipient** | Flows with related approvals / total flows. | Must verify actual configurations. |
+| **Verified control ratio** | Controls with tests/evidence / committed controls. | Do not count plans as operating. |
+| **Dependent-data correction coverage** | Derived pipelines with fix/recompute paths / total relevant pipelines. | Crucial when misidentification spreads to AI. |
+| **Age of data and exports** | Datasets kept past planned schedule. | Must weigh valid retention exceptions and backups. |
+| **Change-triggered reviews** | New purposes, fields, partners, regions. | Count meaningful changes accurately, not just docs. |
 
-Không nên tối ưu chỉ số “0 lỗi được phát hiện” bằng cách ngăn báo lỗi. Cần cơ chế ghi nhận sai sót, khắc phục và đánh giá tác động thực tế.
+Do not optimize for “0 errors detected” by suppressing bug reports. Mechanisms to record errors, fix them, and assess real impacts are needed.
 
-## 30. Những ngộ nhận cần tránh
+## 30. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách đánh giá đúng |
+| Misconception | Why wrong or incomplete | Proper assessment |
 | --- | --- | --- |
-| **“Xóa tên là ẩn danh.”** | Thuộc tính kết hợp có thể nhận diện lại. | Kiểm tra quasi-identifiers, nguồn bổ trợ và bối cảnh. |
-| **“Hash email nên không ai liên kết được.”** | Mã ổn định hoặc đầu vào có thể đoán còn liên kết được. | Đánh giá cách tạo, phạm vi, bảng ánh xạ và bên nhận. |
-| **“Có 5 người trong nhóm là an toàn.”** | Nhóm vẫn có thể đồng nhất thuộc tính nhạy cảm hoặc bị suy từ nhiều báo cáo. | Đánh giá toàn bộ đầu ra và mô hình đe dọa. |
-| **“Không có ID thì không có dữ liệu cá nhân.”** | Dữ liệu vẫn có thể liên quan đến người nhận diện được. | Đánh giá singling out, linkability và inference. |
-| **“Chỉ hacker mới nhận diện lại.”** | Bên nhận hợp lệ có thể liên kết ngoài mục đích. | Xem cả người dùng nội bộ, đối tác và nguồn bổ trợ. |
-| **“Hai người cùng tên là cùng hồ sơ.”** | Tên không đủ duy nhất. | Dùng định danh có phạm vi và nguồn đáng tin. |
-| **“Ghép càng nhiều càng tốt.”** | False match tăng tổn hại và làm sai quyết định. | Dùng ngưỡng, vùng không chắc chắn và sửa sai. |
-| **“Xác thực đúng là xuất dữ liệu đúng.”** | Kho dữ liệu có thể đã ghép nhầm. | Kiểm tra danh tính và liên kết bản ghi riêng. |
-| **“Mã định danh toàn cục giải quyết mọi việc.”** | Tăng khả năng liên kết ngoài mục đích. | Thiết kế phạm vi định danh và quyền liên kết. |
-| **“Dữ liệu đã được AI biến đổi nên an toàn.”** | Vector, nhãn và mô hình có thể còn tín hiệu liên kết. | Đánh giá nguồn, kết quả, người nhận và khả năng suy luận. |
-| **“Ký cam kết không tái nhận diện là đủ.”** | Điều khoản không tự giảm khả năng kỹ thuật. | Bổ sung tối thiểu hóa, phân quyền và kiểm thử. |
-| **“Không xảy ra lần nào nên rủi ro bằng 0.”** | Có thể chưa phát hiện hoặc chưa xét nguồn bổ trợ. | Ghi bất định, thử nghiệm có kiểm soát và trigger review. |
-| **“PIA xong thì không cần xem lại.”** | Dữ liệu, nguồn bổ trợ và người nhận thay đổi. | Có lịch và điều kiện rà soát lại. |
-| **“Có consent thì mọi kiểu chia sẻ đều được.”** | Consent có phạm vi; nghĩa vụ về mục đích, tối thiểu hóa và bảo vệ vẫn áp dụng. | Đánh giá riêng từng mục đích, điều kiện và bên nhận. |
-| **“Một cờ đã khử định danh là đủ.”** | Không nói kỹ thuật, bối cảnh và rủi ro còn lại. | Có hồ sơ, bằng chứng, owner và phạm vi đánh giá. |
+| **“Stripping names is anonymous.”** | Combined attributes can re-identify. | Check quasi-identifiers, auxiliary sources, and context. |
+| **“Hashed emails so nobody can link.”** | Stable codes or guessable inputs still allow linkage. | Assess generation, scope, mapping tables, and recipients. |
+| **“5 people in a group is safe.”** | Group may still share uniform sensitive attributes or be deduced across reports. | Assess entire outputs and threat model. |
+| **“No ID means no personal data.”** | Data can still relate to identifiable individuals. | Assess singling out, linkability, and inference. |
+| **“Only hackers re-identify.”** | Valid recipients can link outside purpose. | Consider internal users, partners, and auxiliary sources. |
+| **“Same name means same profile.”** | Names are not sufficiently unique. | Use scoped identifiers and trusted provenance. |
+| **“Merge as much as possible.”** | False matches raise harm and skew decisions. | Use thresholds, uncertainty zones, and correction paths. |
+| **“Good auth means accurate data export.”** | Underlying store may already be mis-merged. | Check identity and record linkage separately. |
+| **“Global IDs solve everything.”** | Increases cross-purpose linkage potential. | Design identifier scope and linkage permissions. |
+| **“AI-transformed data is safe.”** | Vectors, labels, and models may retain linkage signals. | Assess inputs, outputs, recipients, and inferability. |
+| **“Signing a no-re-identification pledge suffices.”** | Clauses do not automatically reduce technical capability. | Add minimization, permissions, and output testing. |
+| **“Zero past incidents means zero risk.”** | May be undetected or auxiliary sources unexamined. | Record uncertainty, run controlled tests, and set review triggers. |
+| **“PIA done means no further review.”** | Data, auxiliary sources, and recipients evolve. | Set reassessment schedules and conditions. |
+| **“Consent allows any sharing.”** | Consent is scoped; purpose, minimization, and safeguard duties still apply. | Assess each purpose, condition, and recipient separately. |
+| **“One de-identified flag is enough.”** | Fails to state technique, context, and residual risk. | Maintain records, evidence, owners, and assessment scope. |
 
-## 31. Tình huống luyện tập
+## 31. Practice Scenarios
 
-### Tình huống A — Hai học viên trùng tên
+### Scenario A — Two Learners Sharing a Name
 
-Hai người ở các lớp khác nhau có cùng họ tên và ngày sinh. Hệ thống báo cáo tự động hợp nhất điểm của họ.
+Two people in different classes share full name and birth date. The reporting system automatically merges their grades.
 
-**Câu hỏi:** Đây là nhận diện sai hay nhận diện lại? Những kiểm soát nào bị thiếu?
+**Question:** Is this misidentification or re-identification? Which controls are missing?
 
-**Gợi ý:** Đây là **nhận diện sai**. Kiểm tra định danh có phạm vi, nguồn dữ liệu, logic ghép, review khi không chắc chắn và đường sửa kết quả phái sinh. Cần rà soát đã có ai xem hoặc nhận dữ liệu sai không.
+**Hint:** This is **misidentification**. Check scoped identifiers, provenance, matching logic, review on uncertainty, and derived-output correction paths. Check whether anyone viewed or received wrong data.
 
-### Tình huống B — Dataset bỏ email
+### Scenario B — Dataset Without Email
 
-Một tập nghiên cứu đã xóa tên/email nhưng giữ nhóm tuổi, khóa học rất hiếm, mốc hoàn thành đến phút và điểm số.
+A research set strips names/emails yet keeps age brackets, a very rare course, minute-level completion timestamps, and grades.
 
-**Câu hỏi:** Có thể gọi dữ liệu này là ẩn danh không?
+**Question:** Can this data be called anonymous?
 
-**Gợi ý:** Chưa thể kết luận. Cần đánh giá tổ hợp quasi-identifiers, nhóm hiếm, dữ liệu bổ trợ, người nhận, bản xuất trước, khả năng suy luận và điều kiện pháp lý về nhận diện. Không dùng việc xóa hai cột làm bằng chứng duy nhất.
+**Hint:** Cannot conclude yet. Must assess quasi-identifier combinations, rare groups, auxiliary data, recipients, prior exports, inference capability, and legal identification conditions. Do not use stripping two columns as sole proof.
 
-### Tình huống C — Mã hash lặp lại
+### Scenario C — Repeated Hash Code
 
-Hai đơn vị nhận tập dữ liệu khác nhau nhưng cùng chứa một mã được tạo nhất quán từ địa chỉ email.
+Two units receive different datasets both containing a code deterministically generated from email addresses.
 
-**Câu hỏi:** Rủi ro phát sinh là gì?
+**Question:** What risk arises?
 
-**Gợi ý:** Các đơn vị có thể liên kết bản ghi qua mã ổn định, kể cả khi chưa biết email gốc. Cần đánh giá việc dùng mã theo phạm vi, cách tạo mã, người có khả năng liên kết và lý do chia sẻ.
+**Hint:** Units can link records via the stable code even without knowing raw emails. Assess scoped codes, hash generation, who can link, and sharing rationale.
 
-### Tình huống D — Báo cáo lớp rất nhỏ
+### Scenario D — Very Small Class Report
 
-Một dashboard công khai thống kê số người cần hỗ trợ trong lớp chỉ có ba học viên, cùng với các bộ lọc tuổi và môn học.
+A public dashboard displays counts of learners needing support in a class of three, along with age and subject filters.
 
-**Câu hỏi:** Vì sao chỉ hiển thị số tổng chưa đủ bảo vệ?
+**Question:** Why is showing only totals insufficient protection?
 
-**Gợi ý:** Bộ lọc có thể tạo nhóm nhỏ hoặc nhóm đơn nhất, cho phép suy ra kết quả về một người. Kiểm tra toàn bộ tập báo cáo, tổng chồng lặp và người biết danh sách lớp. Cân nhắc giảm chi tiết, hạn chế công bố hoặc truy cập có kiểm soát.
+**Hint:** Filters can isolate small or single-person groups, letting viewers deduce an individual's outcome. Inspect the entire report suite, overlapping totals, and people knowing class rosters. Consider reducing granularity, limiting publication, or controlled access.
 
-### Tình huống E — Sửa sai nhưng model vẫn sai
+### Scenario E — Fixed Source, Stale Model
 
-Một hồ sơ tiến độ bị gán nhầm từ tháng trước đã được sửa trong cơ sở dữ liệu chính, nhưng điểm dự đoán trên dashboard cố vấn vẫn chưa đổi.
+A misattributed progress profile from last month was fixed in the main database, yet the predicted score on the advisor dashboard remained unchanged.
 
-**Câu hỏi:** Những biện pháp quản trị nào cần?
+**Question:** What governance measures are needed?
 
-**Gợi ý:** Data lineage, xác định kết quả phụ thuộc, tính lại/vô hiệu nhãn, kiểm tra bên nhận/bản xuất cũ và đánh giá tác động. Sửa bản gốc không tự sửa mọi kết quả.
+**Hint:** Data lineage, identifying dependent outputs, recomputing/invalidating labels, checking old exports/recipients, and assessing impact. Fixing source records does not automatically fix all outputs.
 
-### Tình huống F — DSAR trả nhầm dữ liệu
+### Scenario F — DSAR Returns Wrong Data
 
-Học viên yêu cầu bản sao, nhân viên xác minh được đúng tài khoản nhưng công cụ export ghép dữ liệu theo tên và trả cả điểm của người khác.
+A learner requests a data copy; staff verify the right account, yet the export tool joins by name and returns another person's grades too.
 
-**Câu hỏi:** Vì sao xác thực tài khoản chưa đủ?
+**Question:** Why is account authentication insufficient?
 
-**Gợi ý:** Quy trình phải kiểm tra **cả quyền của người yêu cầu và việc bản ghi thuộc đúng chủ thể**. Cần kiểm tra export, ghép mã, dữ liệu người thứ ba và an toàn giao dữ liệu; đánh giá sự cố nếu đã gửi nhầm.
+**Hint:** Workflows must check **both requester authority and whether records belong to that subject**. Check exports, ID joins, third-party data, and delivery security; evaluate an incident if sent in error.
 
-### Tình huống G — Bảng tổng hợp và truy vấn chồng lặp
+### Scenario G — Aggregate Tables and Overlapping Queries
 
-Báo cáo A cho biết tổng số học viên hoàn thành khóa. Báo cáo B cho biết tổng số hoàn thành trừ một nhóm nhỏ, khiến người xem có thể suy ra kết quả của nhóm bị loại.
+Report A shows total learners completing a course. Report B shows total completions minus a small group, letting viewers deduce the excluded group's results.
 
-**Câu hỏi:** Kiểm soát ô nhỏ riêng lẻ có đủ không?
+**Question:** Is suppressing single small cells enough?
 
-**Gợi ý:** Không. Cần xem khả năng suy ra từ nhiều đầu ra, tổng và bộ lọc. Cân nhắc điều chỉnh cách công bố, giới hạn truy vấn và quy trình kiểm tra đầu ra.
+**Hint:** No. Must examine inferability across multiple outputs, totals, and filters. Consider adjusting release structure, query limits, and output checking procedures.
 
-### Tình huống H — Dữ liệu nghiên cứu của trẻ em
+### Scenario H — Children's Research Data
 
-Một tổ chức muốn chia sẻ dữ liệu học tập chi tiết của trẻ với nhà cung cấp phân tích, kèm nhãn suy diễn về năng lực học.
+An organization wants to share detailed children's learning data with an analytics vendor, plus inferred learning-ability labels.
 
-**Câu hỏi:** Vì sao cần xem xét sâu?
+**Question:** Why is deep review required?
 
-**Gợi ý:** Đối tượng được bảo vệ đặc biệt, dữ liệu suy diễn có thể gây hệ quả, tổ hợp thông tin dễ liên kết trong nhóm nhỏ, vai trò người đại diện và các điều kiện theo luật áp dụng. Cần đánh giá tính cần thiết, lựa chọn ít dữ liệu hơn, người nhận, rủi ro và PIA/DPIA khi cần.
+**Hint:** Specially protected subjects, impactful inferred data, easily linked info combinations in small groups, representative roles, and applicable legal conditions. Assess necessity, lower-data options, recipients, risks, and PIA/DPIA where required.
 
-### Tình huống I — Đổi mục đích dữ liệu sau ba năm
+### Scenario I — Repurposing Data After Three Years
 
-Một tập dữ liệu trước đây chỉ dùng để phân tích nhóm, nay được đề xuất liên kết với hồ sơ nghề nghiệp.
+A dataset previously used only for cohort analytics is proposed for linkage with career profiles.
 
-**Câu hỏi:** Đánh giá rủi ro cũ có đủ không?
+**Question:** Is the old risk assessment enough?
 
-**Gợi ý:** Không thể mặc định. Người nhận, mục đích, nguồn bổ trợ và hậu quả thay đổi. Cần xem lại căn cứ xử lý, giới hạn mục đích, khả năng liên kết, quyền, minh bạch và biện pháp trước khi quyết định.
+**Hint:** Cannot assume so. Recipients, purposes, auxiliary sources, and consequences change. Re-examine legal basis, purpose limits, linkability, rights, transparency, and controls before deciding.
 
-### Tình huống J — Staging chứa cả bảng ánh xạ
+### Scenario J — Staging Holds Mapping Table Too
 
-Nhóm phát triển dùng bản sao kho nghiên cứu đã thay mã trong staging, nhưng cùng môi trường chứa bảng nối mã với email thật.
+Developers use a pseudonymized research warehouse copy in staging, yet the same environment holds the table mapping codes to real emails.
 
-**Câu hỏi:** Rủi ro nhận diện lại ở đâu?
+**Question:** Where is the re-identification risk?
 
-**Gợi ý:** Khả năng liên kết được giữ trong môi trường có thể có nhiều người/quyền truy cập hơn. Cần tách/bảo vệ bảng ánh xạ, giảm dữ liệu test, phân quyền và lịch xóa; không gọi dữ liệu này là ẩn danh tuyệt đối.
+**Hint:** Linkage capability remains in an environment likely having broader user/access permissions. Separate/protect mapping tables, minimize test data, restrict permissions, and set deletion schedules; never call such data strictly anonymous.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**Câu 1.** Một người bị gắn điểm học của người khác. Đây thuộc nhóm rủi ro nào?
+**Question 1.** A person receives another person's grades. Which risk category is this?
 
-*Gợi ý:* Nhận diện sai/gán nhầm dữ liệu, có thể kéo theo tiết lộ và quyết định sai.
+*Hint:* Misidentification/data misattribution, potentially leading to disclosure and wrong decisions.
 
-**Câu 2.** Dữ liệu bỏ tên và email đã chắc chắn ẩn danh chưa?
+**Question 2.** Is data with names and emails removed definitely anonymous?
 
-*Gợi ý:* Chưa. Cần xét quasi-identifiers, khả năng liên kết, dữ liệu bổ trợ và bối cảnh.
+*Hint:* No. Must examine quasi-identifiers, linkability, auxiliary data, and context.
 
-**Câu 3.** Vì sao dùng mã học viên toàn cục ở mọi hệ thống không luôn là giải pháp tốt?
+**Question 3.** Why is using a global student ID across every system not always a good solution?
 
-*Gợi ý:* Có thể giảm nhầm nhưng tăng liên kết xuyên mục đích; cần định danh có phạm vi và kiểm soát quan hệ ánh xạ.
+*Hint:* It may reduce mix-ups yet heighten cross-purpose linkage; need scoped identifiers and controlled mapping links.
 
-**Câu 4.** Chỉ số nhóm đơn nhất 8,33% trong ví dụ chứng minh điều gì?
+**Question 4.** What does the 8.33% unique-group metric in the example prove?
 
-*Gợi ý:* Tính duy nhất của tổ hợp thuộc tính trong dữ liệu đã xét; **không phải xác suất nhận diện lại** hoặc mức an toàn pháp lý.
+*Hint:* Uniqueness of attribute combinations within the examined dataset; **not re-identification probability** or legal safety.
 
-**Câu 5.** Có thể dùng chữ ký cam kết của đối tác để không cần đánh giá kỹ thuật không?
+**Question 5.** Can a partner's signed pledge replace technical assessment?
 
-*Gợi ý:* Không. Điều kiện hợp đồng có thể bổ sung nhưng không thay thế giảm dữ liệu, phân quyền và kiểm tra đầu ra.
+*Hint:* No. Contract clauses can supplement yet do not replace data reduction, permissions, and output checks.
 
-**Câu 6.** Nhận diện sai liên quan quyền đính chính/xóa thế nào?
+**Question 6.** How does misidentification relate to rectification/erasure rights?
 
-*Gợi ý:* Có thể sửa/xóa nhầm người hoặc bỏ sót bản ghi đúng; cần xác minh người yêu cầu và quan hệ bản ghi.
+*Hint:* Can edit/delete the wrong person or miss right records; must verify requester and record linkage.
 
-**Câu 7.** Vì sao dữ liệu suy diễn cần quản trị lineage?
+**Question 7.** Why does inferred data require lineage governance?
 
-*Gợi ý:* Kết quả có thể dựa trên nguồn gán nhầm hoặc đã được sửa, cần cập nhật/thu hồi ở các nơi phụ thuộc.
+*Hint:* Outputs may stem from misattributed or subsequently fixed sources, needing updates/revocation in dependent systems.
 
-**Câu 8.** Một kỹ thuật bút danh hóa đã hoạt động. Có được đánh dấu rủi ro bằng 0 không?
+**Question 8.** A pseudonymization technique is running. Can risk be marked zero?
 
-*Gợi ý:* Không; cần xét bảng ánh xạ, mã ổn định, dữ liệu nội dung, người nhận và khả năng bổ trợ.
+*Hint:* No; examine mapping tables, stable codes, content data, recipients, and auxiliary capabilities.
 
-**Câu 9.** Vì sao dữ liệu từng được đánh giá tốt vẫn cần rà soát lại?
+**Question 9.** Why does previously well-assessed data still need reassessment?
 
-*Gợi ý:* Bản xuất mới, nguồn bổ trợ, bên nhận, công nghệ, luật và mục đích thay đổi theo thời gian.
+*Hint:* New exports, auxiliary sources, recipients, technologies, laws, and purposes evolve over time.
 
-**Câu 10.** Tại sao một bản PIA không thể thay thế kiểm thử schema và phân quyền?
+**Question 10.** Why can a PIA document not replace schema and authorization testing?
 
-*Gợi ý:* PIA xác định rủi ro/biện pháp; kiểm thử chứng minh biện pháp được triển khai và hoạt động trong phạm vi cụ thể.
+*Hint:* PIA identifies risks/controls; tests prove controls are deployed and work within specific scope.
 
-## 33. Checklist trước khi ghép hồ sơ hoặc chia sẻ dữ liệu
+## 33. Pre-Merge and Pre-Sharing Checklist
 
-### 33.1. Trước khi ghép hoặc nhận diện chủ thể
+### 33.1. Before Merging Profiles or Identifying Subjects
 
-- [ ] Đã xác định rõ mục đích và căn cứ/điều kiện xử lý cho việc ghép dữ liệu.
-- [ ] Đã xác định từng định danh và **phạm vi duy nhất**, không suy rằng mã chỉ có một giá trị cho toàn tổ chức.
-- [ ] Nguồn và phiên bản bản ghi được ghi nhận đủ để truy vết.
-- [ ] Có đánh giá rủi ro false match và false non-match trong bối cảnh thật.
-- [ ] Không hợp nhất tự động dựa trên một thuộc tính dễ trùng hoặc dữ liệu chưa đáng tin.
-- [ ] Có phương án review cho kết quả ghép không chắc chắn.
-- [ ] Có test dữ liệu trùng tên, trùng mã giữa nguồn, thiếu dữ liệu và sửa mã.
-- [ ] Có cơ chế phân quyền sau ghép, không tự mở quyền đọc dữ liệu người khác.
-- [ ] Có kế hoạch tách hồ sơ, sửa dữ liệu và cập nhật kết quả suy diễn khi phát hiện sai.
-- [ ] Quy trình quyền chủ thể không trả, sửa hoặc xóa hồ sơ chỉ theo kết quả tìm kiếm mơ hồ.
+- [ ] Clearly defined purpose and legal basis/conditions for merging data.
+- [ ] Identified each identifier and **uniqueness scope**, never assuming codes are globally unique across the organization.
+- [ ] Record provenance and version logged sufficiently for traceability.
+- [ ] Assessed false match and false non-match risks in real context.
+- [ ] No auto-merging based on a single easily collided attribute or untrusted data.
+- [ ] Review workflow exists for uncertain merge matches.
+- [ ] Tests cover duplicate names, cross-source ID collisions, missing data, and ID changes.
+- [ ] Post-merge authorization enforced; never auto-granting read rights to others' data.
+- [ ] Plan exists to split profiles, fix data, and update inferred outputs when errors surface.
+- [ ] Subject rights workflows never return, edit, or delete profiles solely on ambiguous search hits.
 
-### 33.2. Trước khi giảm định danh hoặc chia sẻ
+### 33.2. Before De-identifying or Sharing
 
-- [ ] Mục đích và người nhận đã được xác định, có đánh giá điều kiện xử lý và giới hạn chia sẻ.
-- [ ] Đã kiểm tra có thể đạt mục đích bằng dữ liệu tổng hợp/ít chi tiết hơn không.
-- [ ] Các trường trực tiếp và gián tiếp làm tăng khả năng nhận diện đã được kiểm kê.
-- [ ] Đã xem tổ hợp quasi-identifiers, nhóm hiếm và chuỗi hành vi đặc trưng.
-- [ ] Đã xem xét nguồn dữ liệu bổ trợ và khả năng của bên nhận ở mức hợp lý.
-- [ ] Đã đánh giá khả năng nối nhiều bản xuất, truy vấn và báo cáo chồng lặp.
-- [ ] Nếu bút danh hóa, bảng ánh xạ được bảo vệ và mục đích liên kết được giới hạn.
-- [ ] Không coi hash, embedding, synthetic data hoặc một thuật toán là bằng chứng tự động “ẩn danh”.
-- [ ] Có kiểm soát người nhận, phân quyền, hợp đồng, retention và xóa phù hợp.
-- [ ] Có kiểm tra đầu ra và không công bố bản dữ liệu chưa đủ điều kiện.
-- [ ] Thông báo, quyền, lựa chọn/consent và điều kiện theo luật áp dụng được xem xét.
-- [ ] Có sàng lọc PIA/DPIA khi quy mô, dữ liệu hoặc rủi ro đòi hỏi.
-- [ ] Rủi ro ban đầu và rủi ro còn lại được ghi tách biệt, có bằng chứng và chủ sở hữu.
-- [ ] Những giả định chưa kiểm chứng có người phụ trách và không được hiểu là “đã đạt”.
-- [ ] Có trigger rà soát lại khi mục đích, dữ liệu, người nhận, nguồn bổ trợ hoặc phương pháp thay đổi.
+- [ ] Purpose and recipients defined, with sharing conditions and limits assessed.
+- [ ] Verified whether purpose can be achieved with aggregate/less granular data.
+- [ ] Inventoried direct and indirect fields increasing identifiability.
+- [ ] Examined quasi-identifier combinations, rare groups, and distinctive behavioral sequences.
+- [ ] Reasonably considered auxiliary data sources and recipient capabilities.
+- [ ] Assessed joining across multiple exports, queries, and overlapping reports.
+- [ ] If pseudonymized, mapping tables are protected and linkage purposes restricted.
+- [ ] Hashes, embeddings, synthetic data, or single algorithms are not treated as automatic “anonymity” proof.
+- [ ] Recipient controls, permissions, contracts, retention, and deletion are in place.
+- [ ] Output checks exist; datasets failing conditions are withheld from publication.
+- [ ] Notice, rights, choice/consent, and conditions under applicable law reviewed.
+- [ ] PIA/DPIA screening done where scale, data, or risk requires.
+- [ ] Inherent and residual risks documented separately with evidence and owners.
+- [ ] Unverified assumptions have assignees and are never treated as “passed”.
+- [ ] Reassessment triggers exist when purpose, data, recipients, auxiliary sources, or methods change.
 
-## 34. Tổng kết
+## 34. Summary
 
-**Nhận diện sai** là rủi ro **gắn dữ liệu, hoạt động hoặc quyết định với sai chủ thể**. **Nhận diện lại** là rủi ro **liên kết thông tin đã giảm yếu tố nhận diện với một cá nhân cụ thể**, có thể thông qua các trường gián tiếp, nguồn bổ trợ, hành vi đặc trưng hoặc các bản xuất kết hợp. Hai rủi ro khác nhau nhưng có thể cùng xuất hiện trong một luồng dữ liệu.
+**Misidentification** is the risk of **attaching data, activities, or decisions to the wrong subject**. **Re-identification** is the risk of **linking de-identified information back to a specific individual**, potentially via indirect fields, auxiliary sources, distinctive behaviors, or combined exports. The two risks differ yet can co-occur in one data flow.
 
-Để quản lý hiệu quả, phải đi từ **mục đích và tính cần thiết**, xác định nguồn và phạm vi định danh, kiểm tra chất lượng ghép, giảm dữ liệu/độ chi tiết, giới hạn khả năng liên kết và chia sẻ, bảo vệ bảng ánh xạ, kiểm tra đầu ra và thiết kế đường khắc phục khi dữ liệu sai. Các kiểm soát cần được xác minh ở **API, ETL, dashboard, mô hình AI, bản xuất, nhà cung cấp và quy trình quyền chủ thể**, không chỉ mô tả trên giấy.
+To manage them effectively, start from **purpose and necessity**, determine identifier sources and scope, verify matching quality, reduce data/granularity, restrict linkability and sharing, protect mapping tables, inspect outputs, and design remediation paths when data is wrong. Controls must be verified across **APIs, ETL, dashboards, AI models, exports, vendors, and subject rights workflows**, not merely documented on paper.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, đây là nội dung then chốt của **đánh giá rủi ro privacy và Privacy by Design**: xác định mục đích, tối thiểu hóa, thông báo minh bạch, lựa chọn, quyền của chủ thể, quản lý bên nhận, lưu giữ/xóa và PIA/DPIA trong toàn bộ vòng đời dữ liệu.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this is core to **privacy risk assessment and Privacy by Design**: purpose specification, minimization, transparent notice, choice, subject rights, recipient governance, retention/deletion, and PIA/DPIA across the entire data lifecycle.
 
-**Bài học cuối cùng:** thiết kế tốt phải vừa **biết khi nào một bản ghi thực sự thuộc về ai**, vừa **giới hạn ai được phép nối các mảnh dữ liệu trở lại một con người**. Không gán nhầm, không mở rộng khả năng liên kết ngoài mục đích, và không gọi dữ liệu là “ẩn danh” khi chưa có đánh giá có căn cứ.
+**Final takeaway:** good design must both **know when a record truly belongs to someone** and **limit who is allowed to connect data fragments back to a person**. Do not misattribute, do not expand linkage capability beyond purpose, and never call data “anonymous” without grounded assessment.

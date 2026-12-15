@@ -1,87 +1,87 @@
-# Temporary access trong IAM: cấp quyền tạm thời theo Least Privilege
+# Temporary Access in IAM: Granting Time-Bound Privileges under Least Privilege
 
-> **Chương:** Least privilege
+> **Chapter:** Least privilege
 >
-> **Bài:** Temporary access
+> **Lesson:** Temporary access
 >
 > **Module:** SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE
 >
-> **Ngữ cảnh:** Quản lý vòng đời danh tính theo Joiner–Mover–Leaver (JML), từ xác minh, tạo tài khoản, cấp quyền đến thay đổi vai trò và thu hồi. Bài học kết nối IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và việc giảm quyền truy cập tồn dư.
+> **Context:** Identity lifecycle management under Joiner–Mover–Leaver (JML), from verification, account creation, and access provisioning to role changes and revocation. This lesson connects IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Temporary access là gì?
+## 1. What is temporary access?
 
-Một kỹ sư cần khởi động lại dịch vụ thanh toán production trong 30 phút. Nếu được cấp quyền quản trị toàn hệ thống vô thời hạn, tài khoản tiếp tục có khả năng thay đổi production sau khi sự cố kết thúc. Một phiên bị chiếm hoặc credential bị lộ vào ngày hôm sau có thể khiến quyền không còn cần thiết bị lạm dụng.
+An engineer needs to restart the production payment service for 30 minutes. If granted org-wide standing administrative privileges, the account keeps the ability to alter production long after the incident ends. A compromised session or leaked credential the next day could lead to abuse of privileges that are no longer needed.
 
-**Temporary access (truy cập tạm thời)** là việc cấp một tập quyền có **mục đích, phạm vi, điều kiện và thời gian sử dụng giới hạn**, theo một quy trình có thể kiểm chứng từ yêu cầu đến thu hồi. Nó là một cách triển khai nguyên tắc **Least Privilege**: chỉ trao quyền cần dùng, cho chủ thể phù hợp, trên tài nguyên phù hợp và trong thời gian thật sự có căn cứ.
+**Temporary access** is granting a permission set with **bounded purpose, scope, conditions, and usage duration**, following a verifiable workflow from request through revocation. It is one way of implementing **Least Privilege**: giving only needed permissions, to the right principal, on the right resources, only while justification genuinely holds.
 
-Một grant tạm thời phải trả lời được:
+A temporary grant must answer:
 
-- **Ai** nhận quyền: nhân viên, đối tác, quản trị viên hay workload?
-- **Được làm gì:** đọc log, thay cấu hình, duyệt giao dịch hay truy xuất dữ liệu?
-- **Trên tài nguyên nào:** service, project, database, tenant, file hay record cụ thể?
-- **Vì sao:** nhiệm vụ, ticket, đợt kiểm toán hoặc sự cố được xác minh?
-- **Từ khi nào đến khi nào:** thời điểm hiệu lực và hết hạn được xác định rõ?
-- **Ai phê duyệt:** có đúng thẩm quyền và tách trách nhiệm hay không?
-- **Hệ thống nào thực thi:** quyền có được cấp đúng ở target không?
-- **Khi kết thúc:** role, session, token, API key, direct grant và các đường phụ có bị chặn?
-- **Bằng chứng:** có readback hoặc kiểm tra hành vi xác nhận quyền đã mất hiệu lực?
+- **Who** receives the permission: employee, partner, administrator, or workload?
+- **What can they do:** read logs, change config, approve transactions, or retrieve data?
+- **On which resources:** specific service, project, database, tenant, file, or record?
+- **Why:** verified task, ticket, audit, or incident?
+- **From when until when:** clearly defined effective and expiration timestamps?
+- **Who approved:** proper authority and separation of duties?
+- **Which system enforces:** was the permission granted accurately at the target?
+- **When it ends:** are roles, sessions, tokens, API keys, direct grants, and side paths blocked?
+- **Evidence:** is there readback or behavioral verification confirming access is no longer valid?
 
-### 1.1. Ví dụ mở đầu
+### 1.1. Opening example
 
-Nhân viên An có quyền thường trực đọc log staging. Trong sự cố INC-2841, An cần quyền khởi động lại duy nhất dịch vụ payment-api ở tenant A.
+Employee An has standing permission to read staging logs. During incident INC-2841, An needs permission to restart only `payment-api` in tenant A.
 
-**Thiết kế sai:** thêm An vào nhóm global-admin, dự định cuối ngày nhớ gỡ.
+**Bad design:** add An to `global-admin` and plan to remember to remove it at day's end.
 
-**Thiết kế tốt hơn:** yêu cầu quyền theo ticket, kiểm tra An đang active và được giao nhiệm vụ, áp dụng phê duyệt phù hợp, kích hoạt đúng hành động restart trên đúng service trong tối đa 30 phút, thu hồi sớm khi ticket đóng và xác minh target không còn cho phép restart.
+**Better design:** request access against the ticket, verify An is active and assigned the task, apply proper approval, activate only the restart action on that exact service for up to 30 minutes, revoke early when the ticket closes, and verify the target no longer allows restarts.
 
-Quyền tạm không nhất thiết là quyền admin. Nó cũng có thể là quyền xem một tập hồ sơ khách hàng để điều tra, quyền tải một báo cáo trong cuộc kiểm toán hoặc quyền của bot khi chạy một job trong vài phút.
+Temporary permissions need not be admin rights. They can also be permission to view a set of customer records for an investigation, download a report during an audit, or run a bot job for a few minutes.
 
-## 2. Least Privilege không chỉ có một chiều thời gian
+## 2. Least Privilege is not one-dimensional in time alone
 
-Một grant ngắn hạn nhưng phạm vi là toàn bộ cloud organization vẫn rất nguy hiểm. Ngược lại, quyền hẹp nhưng tồn tại vô thời hạn cũng tạo bề mặt tấn công không cần thiết.
+A short-lived grant scoped to an entire cloud organization remains highly dangerous. Conversely, narrow permissions left open indefinitely also create unnecessary attack surface.
 
-| Chiều least privilege | Câu hỏi | Ví dụ |
+| Least privilege dimension | Question | Example |
 |---|---|---|
-| Subject | Đúng người hoặc principal nào cần? | Kỹ sư trực ca, không phải toàn team |
-| Action | Những hành động tối thiểu? | Restart service thay vì IAM admin |
-| Resource | Tài nguyên nào? | Một service của project A |
-| Tenant/environment | Giới hạn phạm vi nào? | Production tenant A |
-| Duration | Quyền cần kéo dài bao lâu? | 30 phút thay vì nhiều ngày |
-| Context | Điều kiện bổ sung nào? | MFA phù hợp, thiết bị đạt policy |
-| Delegation | Có được cấp lại quyền? | Không được tạo role khác |
-| Session/credential | Có đường truy cập phụ nào? | Phiên PAM có hạn và theo dõi |
+| Subject | Which exact person or principal needs it? | On-call engineer, not the whole team |
+| Action | What are the minimal actions? | Restart service rather than IAM admin |
+| Resource | Which resource? | One service in Project A |
+| Tenant/environment | What scope boundary? | Production tenant A |
+| Duration | How long is access needed? | 30 minutes rather than days |
+| Context | What extra conditions apply? | Appropriate MFA, compliant device |
+| Delegation | May rights be re-granted? | Cannot create other roles |
+| Session/credential | Are there side access paths? | Bounded, monitored PAM session |
 
-Mục tiêu của temporary access là giảm **thời gian đặc quyền có hiệu lực**, đồng thời giảm **phạm vi đặc quyền** và đảm bảo khả năng chứng minh nó đã chấm dứt.
+The goal of temporary access is to reduce **privileged effective duration**, while also shrinking **privilege scope** and ensuring provable termination.
 
-### 2.1. Standing privilege và eligible privilege
+### 2.1. Standing privilege vs. eligible privilege
 
-- **Standing privilege:** quyền đã được cấp sẵn, khả dụng liên tục ngay cả khi không có công việc cần dùng.
-- **Eligible privilege:** người dùng có tư cách yêu cầu kích hoạt một vai trò theo chính sách. Eligibility không phải quyền thực thi đã active.
-- **Activated privilege:** quyền có hiệu lực sau khi yêu cầu và điều kiện kích hoạt được xác nhận.
-- **Just-in-Time (JIT) access:** kích hoạt khi cần, tự hết hoặc bị thu hồi theo điều kiện, thay vì cấp trước vô thời hạn.
+- **Standing privilege:** pre-granted permission continuously usable even without active work needing it.
+- **Eligible privilege:** the user qualifies to request activation of a role per policy. Eligibility is not an active runtime permission.
+- **Activated privilege:** permission active after request and activation checks succeed.
+- **Just-in-Time (JIT) access:** activated only when needed and auto-expiring or revoked on condition, rather than pre-granted indefinitely.
 
-Một người có thể eligible cho role production operator nhưng vẫn phải bị từ chối action production nếu role chưa active.
+Someone may be eligible for a production operator role yet still be denied production actions while the role is inactive.
 
-## 3. Phân biệt các khái niệm thường gặp
+## 3. Distinguishing common terms
 
-| Thuật ngữ | Trọng tâm | Không nên nhầm |
+| Term | Focus | Do not confuse with |
 |---|---|---|
-| Temporary access | Quyền có thời hạn/mục đích/scope | Chỉ một password tạm |
-| JIT access | Kích hoạt quyền đúng lúc cần | JIT provisioning khi login SSO |
-| JEA | Just Enough Administration: giới hạn năng lực thực hiện | Full admin có TTL ngắn |
-| PAM | Privileged Access Management: vault, session, credential, approval, audit | Một lần MFA đơn lẻ |
-| PIM | Privileged Identity Management: eligibility/activation đặc quyền | Role nghiệp vụ của mọi SaaS |
-| Time-bound grant | Entitlement chỉ hợp lệ trong khoảng thời gian | Token có ngày hết hạn |
-| Temporary session | Phiên có thời hạn | Toàn bộ entitlement đã bị revoke |
-| Temporary credential | Token/secret/certificate sống ngắn | Tài khoản đã hết quyền ở mọi API |
-| Break-glass | Luồng khẩn cấp có kiểm soát | Quyền admin thường trực không giám sát |
-| Access review | Rà soát sự cần thiết của quyền | Cơ chế tự động expire grant |
+| Temporary access | Permission bounded by time/purpose/scope | Merely a temporary password |
+| JIT access | Activating permissions right when needed | JIT provisioning during SSO login |
+| JEA | Just Enough Administration: limiting executable capabilities | Short-TTL full admin |
+| PAM | Privileged Access Management: vault, session, credential, approval, audit | A single MFA prompt |
+| PIM | Privileged Identity Management: privileged eligibility/activation | Business roles across every SaaS |
+| Time-bound grant | Entitlement valid only in a time window | A token with an expiry date |
+| Temporary session | Time-limited session | Entire entitlement revoked |
+| Temporary credential | Short-lived token/secret/certificate | Account stripped of rights across all APIs |
+| Break-glass | Controlled emergency flow | Unmonitored standing admin |
+| Access review | Certifying ongoing need for access | Auto-expiring grants |
 
-**JIT access khác JIT provisioning.** Việc SaaS tạo account lúc người dùng SSO lần đầu không tự làm role của account ấy trở thành quyền tạm có kiểm soát.
+**JIT access differs from JIT provisioning.** A SaaS app creating an account on first SSO login does not make that account's roles controlled temporary access.
 
-## 4. Mô hình một grant Temporary access
+## 4. Modeling a Temporary access grant
 
-Một grant có thể được mô tả bằng các thông tin tối thiểu:
+A grant can be described with minimum fields:
 
 ~~~text
 grant = {
@@ -99,7 +99,7 @@ grant = {
 }
 ~~~
 
-Ví dụ **dữ liệu giả lập**:
+Illustrative **sample data**:
 
 ~~~json
 {
@@ -119,140 +119,140 @@ Ví dụ **dữ liệu giả lập**:
 }
 ~~~
 
-Các trường chỉ minh họa, không phải schema chuẩn của nhà cung cấp IAM. Thông tin approvedBy phải đến từ một **quyết định phê duyệt được hệ thống xác minh**, không phải văn bản người xin quyền tự nhập vào biểu mẫu.
+Fields are illustrative only, not an IAM vendor standard schema. `approvedBy` must come from a **system-verified approval decision**, never free text typed by the requester on a form.
 
-### 4.1. Grant ID khác account ID
+### 4.1. Grant ID differs from account ID
 
-Cùng một employee có thể có nhiều grant tạm theo các ticket khác nhau. Mỗi grant cần định danh và lịch sử riêng để có thể:
+One employee may hold multiple temporary grants across different tickets. Each grant needs its own ID and history so the system can:
 
-1. Thu hồi đúng grant.
-2. Xác minh không nhầm quyền thường trực với quyền tạm.
-3. Phân biệt các thời hạn và approval.
-4. Xác định một grant bị retry trùng.
-5. Phục dựng ai đã dùng quyền nào trong khoảng thời gian nào.
+1. Revoke the right grant.
+2. Distinguish standing rights from temporary rights.
+3. Track separate expirations and approvals.
+4. Detect duplicate grant retries.
+5. Reconstruct who used which permission during which interval.
 
-### 4.2. Trạng thái được quản lý
+### 4.2. Managed states
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> REJECTED: Không đủ điều kiện
-    REQUESTED --> APPROVED: Phê duyệt hợp lệ
-    APPROVED --> ACTIVE: Kích hoạt và readback
-    APPROVED --> CANCELLED: Hủy trước khi dùng
-    ACTIVE --> EXPIRING: Đến thời hạn
-    ACTIVE --> REVOKING: Revoke sớm
-    EXPIRING --> VERIFYING: Chặn quyền
-    REVOKING --> VERIFYING: Chặn quyền
-    VERIFYING --> VERIFIED_CLOSED: Đối soát PASS
-    VERIFYING --> PARTIAL: Còn đường truy cập
-    PARTIAL --> VERIFYING: Khắc phục
+    REQUESTED --> REJECTED: Ineligible
+    REQUESTED --> APPROVED: Valid approval
+    APPROVED --> ACTIVE: Activated and read back
+    APPROVED --> CANCELLED: Cancelled before use
+    ACTIVE --> EXPIRING: Reached deadline
+    ACTIVE --> REVOKING: Early revocation
+    EXPIRING --> VERIFYING: Block access
+    REVOKING --> VERIFYING: Block access
+    VERIFYING --> VERIFIED_CLOSED: Reconciliation PASS
+    VERIFYING --> PARTIAL: Access path remains
+    PARTIAL --> VERIFYING: Remediate
     REJECTED --> [*]
     CANCELLED --> [*]
     VERIFIED_CLOSED --> [*]
 ~~~
 
-Tên trạng thái là mô hình giáo dục. Một entry mang trạng thái EXPIRED trong hệ quản lý yêu cầu **không đủ chứng minh** hệ thống đích đã hết quyền.
+State names are an educational model. An `EXPIRED` entry in the request portal **does not sufficiently prove** access is gone at the target system.
 
-## 5. Luồng request–approve–activate–expire–verify
+## 5. Request–approve–activate–expire–verify workflow
 
 ~~~mermaid
 flowchart TD
-    REQ[Subject yêu cầu truy cập tạm] --> CHK[Kiểm tra identity, ticket, scope]
-    CHK --> ELIG{Eligible và SoD phù hợp?}
-    ELIG -- Không --> NO[Từ chối]
-    ELIG -- Có --> APP[Phê duyệt hoặc chính sách tự duyệt]
-    APP --> ACT[Kích hoạt grant / session]
-    ACT --> RB[Readback quyền được cấp]
-    RB --> USE[Sử dụng theo action và scope]
-    USE --> END{Hết hạn / kết thúc / revoke?}
-    END -- Chưa --> USE
-    END -- Có --> REV[Thu hồi grant + đường liên quan]
-    REV --> VR[Kiểm tra effective access]
-    VR --> OK{Bằng chứng đủ?}
-    OK -- Có --> CL[VERIFIED_CLOSED]
-    OK -- Chưa --> ES[PARTIAL / escalation]
+    REQ[Subject requests temporary access] --> CHK[Check identity, ticket, scope]
+    CHK --> ELIG{Eligible and SoD met?}
+    ELIG -- No --> NO[Deny]
+    ELIG -- Yes --> APP[Approve or policy auto-approve]
+    APP --> ACT[Activate grant / session]
+    ACT --> RB[Read back granted permissions]
+    RB --> USE[Use within action and scope]
+    USE --> END{Expired / closed / revoked?}
+    END -- No --> USE
+    END -- Yes --> REV[Revoke grant + related paths]
+    REV --> VR[Check effective access]
+    VR --> OK{Sufficient evidence?}
+    OK -- Yes --> CL[VERIFIED_CLOSED]
+    OK -- No --> ES[PARTIAL / escalation]
     ES --> VR
 ~~~
 
-Ở mỗi bước, phải có trách nhiệm rõ:
+Each step requires clear accountability:
 
-| Giai đoạn | Đầu vào | Bằng chứng đầu ra |
+| Stage | Inputs | Output evidence |
 |---|---|---|
-| Request | Subject, action, resource, justification, duration | Request ID, identity đã xác minh |
-| Eligibility | HR/IAM status, role, tenant, risk | Quyết định đủ điều kiện |
-| Approval | Chính sách, chủ tài nguyên/manager | Approver, scope và thời hạn được phê duyệt |
-| Activation | Credential/session/grant target | Quyền thực tế đúng phạm vi |
-| Use | Request trên tài nguyên | Nhật ký action/session phù hợp |
-| Expiry/revoke | Deadline hoặc trigger chấm dứt | Grant không còn active theo policy |
-| Verification | Readback và kiểm tra đường truy cập | VERIFIED hoặc PARTIAL có nguyên nhân |
+| Request | Subject, action, resource, justification, duration | Request ID, verified identity |
+| Eligibility | HR/IAM status, role, tenant, risk | Eligibility decision |
+| Approval | Policy, resource owner/manager | Approver, approved scope and duration |
+| Activation | Target credential/session/grant | Actual in-scope permission |
+| Use | Requests against resources | Appropriate action/session logs |
+| Expiry/revoke | Deadline or termination trigger | Grant no longer active per policy |
+| Verification | Readback and access-path checks | VERIFIED or PARTIAL with cause |
 
-Không đánh dấu hoàn thành nếu chỉ nhận HTTP 200 từ API revoke nhưng chưa xác minh target đã áp dụng.
+Never mark completion simply because a revoke API returned HTTP 200 without verifying the target applied it.
 
-## 6. Request phải gắn với mục đích cụ thể
+## 6. Requests must bind to specific purposes
 
-Một yêu cầu hợp lệ không nên chỉ nói “cấp admin cho tôi”, mà phải cho thấy nhu cầu và phạm vi:
+A valid request must not merely say "give me admin," but demonstrate need and scope:
 
 ~~~text
 Requester: employee-1042
 Ticket: INC-2841
-Task: Restart payment-api để xử lý kết nối lỗi
+Task: Restart payment-api to resolve connection error
 Action: service.restart
 Resource: prod/tenant-a/payment-api
 Requested duration: 30 minutes
 Approver: Production duty manager
 Risk: Service availability
-Evidence: Incident record đã được duyệt
+Evidence: Approved incident record
 ~~~
 
-Backend phải kiểm tra ID của incident và quyền của người duyệt từ nguồn đáng tin. Không tin dữ liệu client tự khai như approved=true, scope=global hoặc tenant=all.
+Backend must verify the incident ID and approver authority from trusted sources. Never trust client-declared fields like `approved=true`, `scope=global`, or `tenant=all`.
 
-### 6.1. Hạn chế quyền theo hành động
+### 6.1. Restricting permissions by action
 
-Với nhiệm vụ đọc log, permission phù hợp có thể là logs.read; không cần logs.delete, role.assign hoặc iam.policy.update. Với restart service, xem nền tảng có hỗ trợ permission chỉ restart đúng service hay không.
+For log reading, `logs.read` fits; `logs.delete`, `role.assign`, or `iam.policy.update` are unnecessary. For service restarts, check whether the platform supports restarting only that specific service.
 
-Nếu nền tảng chỉ cung cấp role rất rộng, cần đánh giá bù trừ: PAM session proxy, command allowlist, phê duyệt nâng cao, giám sát chặt và giới hạn thời gian, đồng thời ghi nhận rủi ro chưa xử lý.
+If the platform only exposes overly broad roles, evaluate compensating controls: PAM session proxy, command allowlists, heightened approvals, tight monitoring, and time limits, while logging residual risk.
 
-### 6.2. Phạm vi resource
+### 6.2. Resource scope
 
-Quyền xem bảng báo cáo của một team không tự cho phép export toàn bộ khách hàng. Quyền đọc một database view không đồng nghĩa có thể đọc mọi bảng chứa dữ liệu cá nhân.
+Viewing one team's reporting table does not grant exporting all customers. Reading one database view does not grant reading all tables containing personal data.
 
-Temporary access phải xét **resource-level authorization**, không chỉ xem action hoặc OAuth scope.
+Temporary access must enforce **resource-level authorization**, not just actions or OAuth scopes.
 
-## 7. Approval, Separation of Duties và trách nhiệm
+## 7. Approval, Separation of Duties, and accountability
 
-Không phải quyền tạm nào cũng cần duyệt thủ công. Có thể tự phê duyệt theo chính sách cho nhiệm vụ ít rủi ro, trong khi quyền admin cần sự chấp thuận của người có thẩm quyền.
+Not all temporary access needs manual approval. Low-risk tasks can be policy auto-approved, whereas administrative rights need authorized sign-off.
 
-| Loại yêu cầu | Cách xét approval có thể phù hợp |
+| Request type | Suitable approval approach |
 |---|---|
-| Đọc log đã lọc của hệ thống ít nhạy cảm | Tự duyệt qua policy, có audit |
-| Xem dữ liệu khách hàng cho ticket | Chủ tài nguyên/manager phê duyệt |
-| Export dữ liệu nhạy cảm | Mục đích và scope cụ thể, approval phù hợp |
-| Quản trị production | Trực ca/owner duyệt, MFA mạnh, log hành động |
-| Sửa IAM policy hoặc grant role | Approval đặc quyền, SoD chặt và giám sát |
-| Break-glass khẩn cấp | Cơ chế riêng có cảnh báo, hậu kiểm |
+| Reading filtered logs of low-sensitivity systems | Policy auto-approval with audit |
+| Viewing customer data for a ticket | Resource owner/manager approval |
+| Exporting sensitive data | Explicit purpose and scope, proper approval |
+| Production administration | On-call lead/owner approval, strong MFA, action logs |
+| Editing IAM policies or granting roles | Privileged approval, strict SoD, monitoring |
+| Emergency break-glass | Dedicated mechanism with alerts and post-review |
 
-### 7.1. SoD ngăn tự cấp và tự che giấu
+### 7.1. SoD prevents self-granting and self-concealment
 
-Một người không nên mặc định được tự yêu cầu, tự duyệt, tự kích hoạt rồi tự xác nhận/xóa dấu vết quyền admin của chính mình. Với đặc quyền cao, cần tách vai trò request, approval và audit.
+One person must not by default request, approve, activate, and then certify/erase audit trails of their own admin rights. For high privileges, separate requester, approver, and auditor roles.
 
-Thời hạn ngắn không làm mất rủi ro **self-approval** hoặc **privilege escalation**.
+Short duration does not eliminate **self-approval** or **privilege escalation** risk.
 
-### 7.2. Approval phải gắn với đúng request
+### 7.2. Approvals must bind to the exact request
 
-Chữ ký/phê duyệt cho quyền logs.read không thể dùng lại để cấp iam.admin. Nếu scope, action, tenant hoặc duration thay đổi, approval cũ có thể không còn hợp lệ. Hệ thống phải so khớp request ID, approval ID, policy version và ngữ nghĩa entitlement.
+An approval for `logs.read` cannot be reused to grant `iam.admin`. If scope, action, tenant, or duration changes, the prior approval may no longer be valid. Systems must match request ID, approval ID, policy version, and entitlement semantics.
 
-### 7.3. Tránh approval giả
+### 7.3. Preventing forged approvals
 
-Một API không nên nhận JSON do người dùng gửi chứa approvedBy="director" rồi coi như đã duyệt. Việc phê duyệt phải nằm trong quy trình có danh tính người duyệt, thẩm quyền và audit riêng.
+An API must never accept user-submitted JSON containing `approvedBy="director"` and treat it as approved. Approvals must come from workflows tracking approver identity, authority, and separate audit logs.
 
-## 8. JIT activation, PIM và PAM
+## 8. JIT activation, PIM, and PAM
 
-Khi user eligible yêu cầu role nhạy cảm, hệ thống có thể yêu cầu xác thực bổ sung, kiểm tra approver và kích hoạt trong khoảng ngắn.
+When an eligible user requests a sensitive role, the system can require step-up auth, verify the approver, and activate briefly.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Access Portal
     participant I as IdP / Policy / Approval
     participant T as Target / PAM
@@ -273,122 +273,122 @@ sequenceDiagram
     P->>A: VERIFIED_CLOSED or PARTIAL
 ~~~
 
-**PAM** có thể thêm credential vault, rotation, session recording và command controls. **PIM** có thể quản lý eligibility, activation và role assignments. Chi tiết phụ thuộc nhà cung cấp.
+**PAM** can add credential vaulting, rotation, session recording, and command controls. **PIM** can manage eligibility, activation, and role assignments. Exact details depend on the vendor.
 
-### 8.1. JEA giảm khả năng phá hoại
+### 8.1. JEA reduces potential damage
 
-Temporary admin trong 15 phút vẫn nguy hiểm nếu quyền là toàn tổ chức. **Just Enough Administration** giới hạn những command/action thật sự được dùng, có thể theo phiên hoặc target. Nó bổ sung cho giới hạn thời gian chứ không thay thế.
+Temporary admin for 15 minutes remains dangerous if scoped organization-wide. **Just Enough Administration** restricts the exact commands/actions usable, per session or target. It complements time limits rather than replacing them.
 
-### 8.2. Bảo đảm các đường truy cập được bao phủ
+### 8.2. Covering all access paths
 
-Nếu user kết thúc phiên PAM nhưng vẫn có SSH key cá nhân, local admin account hoặc database login trực tiếp, temporary access chưa thu hồi hết. Cần inventory và đối soát đường truy cập ngoài proxy/portal.
+If a user exits a PAM session yet still holds a personal SSH key, local admin account, or direct DB login, temporary access is not fully revoked. Inventory and reconcile access paths outside the proxy/portal.
 
-## 9. Thời điểm hiệu lực, TTL và ràng buộc thời gian
+## 9. Effective timestamps, TTLs, and time constraints
 
-Một grant có thể chỉ hợp lệ trong khoảng:
+A grant may be valid only within:
 
 ~~~text
 validFrom  = 2026-11-23T09:00:00+07:00
 validUntil = 2026-11-23T09:30:00+07:00
 
-Nếu now < validFrom: DENY
-Nếu validFrom <= now < validUntil: xét thêm RBAC/ABAC/context
-Nếu now >= validUntil: DENY
+If now < validFrom: DENY
+If validFrom <= now < validUntil: evaluate RBAC/ABAC/context
+If now >= validUntil: DENY
 ~~~
 
-Cần dùng timestamp có timezone rõ ràng, đồng bộ đồng hồ, kiểm soát clock skew và xử lý các giới hạn bằng trusted time source.
+Use explicit timezone timestamps, synchronized clocks, bounded clock skew, and trusted time sources.
 
-### 9.1. Duration bắt đầu từ đâu?
+### 9.1. Where does duration start counting?
 
-Một approval có thể đến trước thời điểm kích hoạt. Phải quy định rõ TTL tính từ:
+An approval may happen ahead of activation. Specify whether TTL counts from:
 
-- Thời điểm yêu cầu;
-- Thời điểm approval;
-- Thời điểm activation thực tế;
-- Hoặc một cửa sổ lịch cố định.
+- Request time;
+- Approval time;
+- Actual activation time;
+- Or a fixed scheduled window.
 
-Nếu được duyệt 09:00 nhưng chỉ kích hoạt 11:00, không thể mặc định mọi hệ thống đều tính TTL từ 11:00. Cơ chế phải phù hợp policy đã duyệt.
+If approved at 09:00 yet activated at 11:00, do not blindly assume every system starts counting TTL at 11:00. Align behavior with approved policy.
 
-### 9.2. Expiry trong portal khác expiry ở target
+### 9.2. Portal expiry vs. target expiry
 
-Ba mốc có thể khác nhau:
+Three milestones can diverge:
 
-1. **Expected expiry:** policy yêu cầu kết thúc.
-2. **Enforced expiry:** target thực sự chặn quyền.
-3. **Verified expiry:** đã có readback/chứng cứ về việc chặn.
+1. **Expected expiry:** when policy requires access to end.
+2. **Enforced expiry:** when the target actually blocks access.
+3. **Verified expiry:** when readback/evidence confirms blocking.
 
-Nếu portal hiển thị EXPIRED lúc 09:30 nhưng SaaS còn chấp nhận quyền đến 09:35, đó là **5 phút quyền tồn dư**, cần đánh giá theo SLA và mức rủi ro.
+If the portal displays `EXPIRED` at 09:30 while SaaS keeps accepting permissions until 09:35, that is **5 minutes of residual privilege**, which must be evaluated against SLA and risk.
 
-### 9.3. Cache authorization decision
+### 9.3. Caching authorization decisions
 
-PDP có thể cache PERMIT. Nếu kết quả được cache một giờ nhưng grant chỉ có 30 phút, decision cũ có thể tiếp tục cho phép sau expiry. Cache phải được **giới hạn theo validUntil**, policy version, principal, resource, tenant và ngữ cảnh cần thiết, đồng thời invalidate khi revoke.
+A PDP may cache PERMIT. If cached for an hour on a 30-minute grant, stale decisions can keep permitting past expiry. Bound caches by **`validUntil`**, policy version, principal, resource, tenant, and context, and invalidate on revocation.
 
-## 10. Scope đúng: subject, action, resource và tenant
+## 10. Right scope: subject, action, resource, and tenant
 
-Một permission không nên được định nghĩa chỉ bằng role. Cần xét action/resource cụ thể:
+Permissions should not be defined solely by role names. Examine exact actions/resources:
 
-| Requested task | Grant hẹp | Grant không phù hợp |
+| Requested task | Narrow grant | Inappropriate grant |
 |---|---|---|
-| Chẩn đoán payment-api | service.logs.read trên payment-api | cloud.organization.admin |
-| Restart payment-api | service.restart trên payment-api | restart mọi service trong cluster |
-| Điều tra ticket | ticket.read với ticket ID được duyệt | crm.export.all |
-| Đối soát hóa đơn | invoice.read trên tenant A | invoice.read mọi tenant |
-| Xử lý một database migration | Chỉ schema và thao tác cần dùng | Database superuser vô thời hạn |
-| Kiểm tra IAM policy | iam.policy.read trên scope được giao | iam.policy.write toàn organization |
+| Diagnose `payment-api` | `service.logs.read` on `payment-api` | `cloud.organization.admin` |
+| Restart `payment-api` | `service.restart` on `payment-api` | Restart every service in cluster |
+| Investigate ticket | `ticket.read` for approved ticket ID | `crm.export.all` |
+| Reconcile invoices | `invoice.read` on tenant A | `invoice.read` across all tenants |
+| Run a database migration | Only needed schema and operations | Standing database superuser |
+| Inspect IAM policy | `iam.policy.read` on assigned scope | `iam.policy.write` across organization |
 
-### 10.1. Scope ở API chưa phải quyền trên mọi object
+### 10.1. API scope does not mean access to every object
 
-Access token có scope invoice.read không tự chứng minh user được đọc hóa đơn của mọi khách hàng. API phải kiểm tra tenant, owner, classification, RBAC/ABAC và các ràng buộc đặc thù.
+An access token with `invoice.read` does not prove the user can read every customer's invoices. APIs must enforce tenant, owner, classification, RBAC/ABAC, and specific constraints.
 
-### 10.2. Quyền tạo grant mới nguy hiểm hơn vẻ ngoài
+### 10.2. Permission to create new grants is riskier than it looks
 
-Một grant tạm có action role.assign có thể tạo **quyền lâu dài** cho chính người dùng hoặc đồng nghiệp. Quyền document.share có thể tạo link tải dữ liệu không hạn. Do đó phải giới hạn delegation và quản lý **secondary grants/artefacts** phát sinh trong phiên.
+A temporary grant with `role.assign` can create **long-lived permissions** for the user or peers. `document.share` can create unexpired download links. Restrict delegation and govern **secondary grants/artefacts** generated during a session.
 
-### 10.3. SoD trong nghiệp vụ
+### 10.3. Business SoD
 
-Người vừa tạo hóa đơn có thể không được tự duyệt cùng hóa đơn dù đã được kích hoạt role approver tạm và qua MFA mạnh. Temporary privilege không bỏ qua quy tắc separation of duties cấp giao dịch.
+Someone who created an invoice must not self-approve that same invoice even with an activated temporary approver role and strong MFA. Temporary privileges never bypass transaction-level separation of duties.
 
-## 11. Kết thúc sớm khi điều kiện không còn đúng
+## 11. Early termination when conditions no longer hold
 
-Quyền phải được đánh giá lại hoặc thu hồi khi xảy ra trigger như:
+Permissions must be re-evaluated or revoked on triggers such as:
 
-- Ticket đóng hoặc nhiệm vụ hoàn tất.
-- Approval bị thu hồi bởi người có thẩm quyền.
-- User chuyển vai trò (Mover) hoặc nghỉ việc (Leaver).
-- Tài khoản bị suspended, thiết bị bị báo compromised.
-- Project hoặc resource được chuyển owner/tenant.
-- Phát hiện session bất thường hoặc credential bị lộ.
-- Workload ngừng, thay môi trường hoặc thay chủ sở hữu.
-- Grant hết hạn theo policy.
+- Ticket closed or task completed.
+- Approval withdrawn by an authorized party.
+- User changes roles (Mover) or departs (Leaver).
+- Account suspended or device reported compromised.
+- Project or resource transferred to another owner/tenant.
+- Anomalous session or leaked credential detected.
+- Workload retired, moved environments, or changed owner.
+- Grant expired per policy.
 
-**Không chờ TTL khi căn cứ cấp quyền đã chấm dứt sớm hơn** và chính sách yêu cầu revoke.
+**Do not wait for TTL expiry when justification ended early** and policy requires revocation.
 
-### 11.1. Thu hồi nhiều lớp
+### 11.1. Multi-layer revocation
 
-| Đường truy cập | Cần kiểm tra khi revoke |
+| Access path | What to check on revocation |
 |---|---|
-| JIT role/entitlement | Role đã deactivated hoặc bị hệ thống enforcement từ chối |
-| IdP group/claim | Membership thay đổi; token mang claim cũ xử lý đúng |
-| SaaS local permission | Role cấp trực tiếp có được thu hồi không |
-| PAM session | Phiên/command còn thực hiện được không |
-| Access/refresh token | Token còn hạn được xử lý theo chính sách ra sao |
-| SSH key/certificate | Trust, TTL, certificate revocation hoặc host policy |
-| API key/secret | Credential do user/workload tạo có bị giới hạn/thu hồi |
-| Share link | Link còn mở sau khi grant hết không |
-| Cloud resource policy | Grants trực tiếp và kế thừa còn hiệu lực không |
-| Workload trust | Service principal và bindings còn hợp lệ không |
+| JIT role/entitlement | Role deactivated or rejected by enforcement |
+| IdP group/claim | Membership changed; tokens with old claims handled |
+| SaaS local permission | Directly assigned roles removed |
+| PAM session | Sessions/commands no longer executable |
+| Access/refresh tokens | Unexpired tokens handled per policy |
+| SSH keys/certificates | Trust, TTL, cert revocation, or host policy |
+| API keys/secrets | User/workload-created credentials bounded/revoked |
+| Share links | Links no longer accessible after grant ends |
+| Cloud resource policies | Direct and inherited grants invalidated |
+| Workload trust | Service principals and bindings still valid |
 
-### 11.2. Trạng thái PARTIAL khi không thể xác minh
+### 11.2. PARTIAL state when unverifiable
 
-Một kết quả revoke trả 200, nhưng target vẫn báo role còn active, không được ghi VERIFIED_CLOSED. Giữ trạng thái PARTIAL hoặc PENDING_VERIFICATION, gắn owner, deadline và biện pháp containment.
+If a revoke returns HTTP 200 yet the target still shows the role active, do not record `VERIFIED_CLOSED`. Keep `PARTIAL` or `PENDING_VERIFICATION` with owner, deadline, and containment measures.
 
-### 11.3. Readback quyền hiệu lực
+### 11.3. Effective permission readback
 
-Readback có thể gồm đọc role từ API đích, kiểm tra group membership, đối soát session/credential, hoặc chạy một negative test được phép. Một HTTP 403 trên duy nhất một endpoint chưa chứng minh mọi đường truy cập đã bị chặn.
+Readback can include reading roles via target API, checking group memberships, reconciling sessions/credentials, or running an authorized negative test. A single HTTP 403 on one endpoint does not prove every access path is closed.
 
-## 12. IdP, SSO, OIDC/OAuth và giới hạn của token expiration
+## 12. IdP, SSO, OIDC/OAuth, and limits of token expiration
 
-Temporary access thường kết hợp hệ thống identity tập trung với ứng dụng đích:
+Temporary access typically combines centralized identity with target applications:
 
 ~~~mermaid
 flowchart LR
@@ -403,56 +403,56 @@ flowchart LR
     IAM --> AUDIT[Audit / Reconciliation]
 ~~~
 
-### 12.1. Token còn hạn sau khi grant hết
+### 12.1. Unexpired tokens after grant ends
 
 ~~~text
-Temporary grant: 09:00 đến 09:30
+Temporary grant: 09:00 to 09:30
 Access token: issued 09:20, expires 10:20
 ~~~
 
-Nếu Resource Server chỉ kiểm tra chữ ký và exp, có thể nó vẫn tin role đã nhúng trong token đến 10:20. **Token validity khác entitlement validity.**
+If the Resource Server checks only signature and `exp`, it may keep trusting embedded roles until 10:20. **Token validity differs from entitlement validity.**
 
-Một giải pháp có thể kết hợp:
+A solution may combine:
 
-- Access token TTL phù hợp và không vượt quyền đã hết khi hỗ trợ.
-- Kiểm tra grant validUntil tại API/PDP.
-- Introspection, trạng thái account/entitlement hoặc revocation theo hợp đồng AS/RS.
-- Invalidate session, refresh token hoặc áp dụng denylist phù hợp.
-- Tái cấp token không còn claim quyền sau expiry.
-- Object-level authorization vẫn hoạt động dù token hợp lệ.
+- Appropriate access token TTLs that do not outlive expiring privileges where supported.
+- Checking grant `validUntil` at API/PDP.
+- Introspection, account/entitlement state checks, or revocation per AS/RS contract.
+- Invalidating sessions, refresh tokens, or applying denylists appropriately.
+- Re-issuing tokens without expired permission claims post-expiry.
+- Keeping object-level authorization active regardless of token validity.
 
-Không mặc định logout hay disable user ở IdP tự làm mọi session/token SaaS hết hiệu lực tức thời.
+Never assume IdP logout or user disablement instantly kills all SaaS sessions/tokens.
 
-### 12.2. Độ mới MFA khác độ mới quyền
+### 12.2. MFA freshness differs from permission freshness
 
-Trong OIDC, auth_time hoặc thông tin acr/amr có thể giúp đánh giá ngữ cảnh xác thực theo hợp đồng issuer. Nhưng MFA vừa thực hiện **không kéo dài validUntil**, không chứng minh role vẫn hợp lệ và không thay quyền trên resource.
+In OIDC, `auth_time` or `acr/amr` informs authentication context per issuer contract. Yet recent MFA **does not extend `validUntil`**, prove a role stays valid, or grant resource access.
 
-### 12.3. Chặn đúng API audience
+### 12.3. Enforcing exact API audience
 
-Một access token dành cho API báo cáo không nên được chấp nhận tại API thanh toán chỉ vì cùng IdP. Resource Server phải kiểm tra issuer, audience, thời hạn và token profile, rồi mới đến policy tạm thời và quyền trên object.
+An access token issued for a reporting API must not be accepted at a payment API just because both share an IdP. Resource Servers must check issuer, audience, expiration, and token profile before evaluating temporary policies and object permissions.
 
-## 13. SCIM, provisioning và quyền tạm
+## 13. SCIM, provisioning, and temporary access
 
-SCIM hỗ trợ provisioning User/Group/membership theo khả năng của SaaS. Nó có thể được dùng để:
+SCIM supports User/Group/membership provisioning as offered by the SaaS app. It can:
 
-1. Thêm user vào một group khi activation.
-2. Gỡ user khỏi group khi expiry/revocation.
-3. Vô hiệu hóa account khi Leaver.
-4. Đối soát trạng thái User/Group tại target.
+1. Add a user to a group at activation.
+2. Remove the user from the group at expiry/revocation.
+3. Disable the account on Leaver.
+4. Reconcile User/Group state at target.
 
-Nhưng **SCIM không tự định nghĩa một workflow JIT permission đầy đủ**, không tự áp approval/TTL và không tự đảm bảo session, token, local role hoặc direct ACL bị thu hồi.
+However, **SCIM does not natively define a full JIT permission workflow**, enforce approvals/TTLs, or guarantee revocation of sessions, tokens, local roles, or direct ACLs.
 
-### 13.1. Độ trễ đồng bộ
+### 13.1. Synchronization lag
 
-Giả sử IAM gửi remove group lúc 09:30 nhưng SaaS chỉ cập nhật role 09:33. Quyền có thể tồn tại trong cửa sổ đó. Phải kiểm tra cách SaaS đánh giá membership, cache/session và khi nào quyền thật sự bị chặn.
+Suppose IAM sends remove-group at 09:30 yet SaaS applies the update at 09:33. Access can persist during that window. Verify how the SaaS evaluates memberships, caches/sessions, and when access is actually blocked.
 
-### 13.2. SCIM và JIT provisioning
+### 13.2. SCIM and JIT provisioning
 
-JIT provisioning có thể tạo account khi user đăng nhập lần đầu; nó không phải temporary access. Một account được tạo JIT có thể giữ role lâu dài nếu không có lifecycle/deprovisioning riêng.
+JIT provisioning creates an account on a user's first login; it is not temporary access. A JIT-provisioned account can hold long-term roles unless governed by dedicated lifecycle/deprovisioning.
 
-## 14. RBAC và ABAC cho Time-bound Access
+## 14. RBAC and ABAC for Time-bound Access
 
-RBAC có thể quản lý role được kích hoạt tạm:
+RBAC can manage temporarily activated roles:
 
 ~~~text
 subject = employee-1042
@@ -462,12 +462,12 @@ activeFrom = 09:00
 activeUntil = 09:30
 ~~~
 
-Không mặc định mọi hệ thống RBAC/SCIM group có thuộc tính expiresAt. Khi target không hỗ trợ expiry trực tiếp, cần automation remove và biện pháp bù trừ để hạn chế delayed revoke.
+Never assume every RBAC/SCIM group supports an `expiresAt` attribute. When targets lack native expiration, use automated removal and compensating controls to shrink delayed revocation.
 
-### 14.1. ABAC xét ngữ cảnh và thời hạn
+### 14.1. ABAC checking context and time limits
 
 ~~~text
-PERMIT nếu:
+PERMIT if:
   subject.employmentStatus == ACTIVE
   AND subject.hasApprovedTemporaryGrant("service.restart")
   AND resource.id == "prod/tenant-a/payment-api"
@@ -478,13 +478,13 @@ PERMIT nếu:
   AND resource.tenantId == subject.allowedTenantId
 ~~~
 
-Dữ liệu employment status, approval, ticket, resource và thời gian phải lấy từ nguồn tin cậy. Không tin client tự khai ticket vẫn mở hoặc approval đã hợp lệ.
+Employment status, approvals, tickets, resources, and clocks must come from trusted sources. Never trust client-declared open tickets or valid approvals.
 
 ### 14.2. Attribute freshness
 
-Nếu HRIS cập nhật Leaver hoặc ticket đóng mà PDP vẫn dùng trạng thái cũ quá thời hạn rủi ro, grant có thể bị dùng sau khi không còn căn cứ. Do đó độ mới của thuộc tính và temporary access phải thiết kế cùng nhau.
+If HRIS records a Leaver or a ticket closes while the PDP uses stale data past the risk window, grants can be misused after justification ends. Attribute freshness and temporary access must be co-designed.
 
-## 15. Pseudocode kiểm tra grant tại thời điểm request
+## 15. Pseudocode for request-time grant verification
 
 ~~~text
 function authorizeTemporaryAction(request):
@@ -522,168 +522,168 @@ function authorizeTemporaryAction(request):
     return PERMIT_WITH_AUDIT_CONTEXT
 ~~~
 
-Đây là mã giả, không thay implementation production. Hệ thống thực còn phải giải quyết consistency, token binding, cache, quyền phái sinh, TOCTOU và tách quyền cấp grant khỏi quyền sử dụng grant.
+This is pseudocode, not a production implementation. Real systems must solve consistency, token binding, caching, derived rights, TOCTOU, and separating grant issuance from grant use.
 
-### 15.1. TOCTOU tại đúng thời hạn
+### 15.1. TOCTOU right at the boundary
 
-Nếu API kiểm tra quyền lúc 09:29:59 rồi thực thi một lệnh nguy hiểm lúc 09:30:05, cần chính sách rõ về thời điểm quyền phải còn hợp lệ. Với thay đổi không thể đảo ngược, cân nhắc kiểm tra trong cùng transaction hoặc cơ chế version/fencing phù hợp.
+If an API checks access at 09:29:59 and executes a dangerous command at 09:30:05, define a clear policy on when validity must hold. For irreversible changes, consider checking inside the same transaction or using version/fencing mechanisms.
 
-### 15.2. Quyền cấp lại
+### 15.2. Re-granting rights
 
-Nếu user đang có quyền role.assign trong phiên tạm, cần kiểm tra grant mới không được vượt thời hạn, scope hoặc nguồn thẩm quyền cho phép. Cách đơn giản là **không cấp quyền delegation** khi nhiệm vụ không yêu cầu.
+If a user holds `role.assign` during a temporary session, enforce that new grants cannot exceed allowed duration, scope, or authority. The simplest control is **never granting delegation** unless the task explicitly requires it.
 
-## 16. Break-glass: truy cập khẩn cấp có kiểm soát
+## 16. Break-glass: controlled emergency access
 
-**Break-glass** là cơ chế dùng khi hệ thống cấp quyền/xác thực thông thường bị gián đoạn hoặc tình huống khẩn cấp cần đường tiếp cận đã chuẩn bị từ trước.
+**Break-glass** handles outages of normal access/auth systems or emergencies needing pre-prepared access paths.
 
-Một cơ chế hợp lệ cần:
+A valid mechanism needs:
 
-- Điều kiện kích hoạt và những tài nguyên được bảo vệ xác định.
-- Account/credential được bảo vệ; tránh dùng chung bừa bãi.
-- Cảnh báo ngay tới người độc lập và hậu kiểm chặt.
-- Session/command evidence nếu hạ tầng cho phép.
-- Giới hạn hành động và thời gian khi có thể.
-- Rotation/revoke credential, session cleanup sau sử dụng.
-- Kiểm thử khả năng hoạt động trong tình huống hệ thống chính outage.
-- Chính sách phân biệt break-glass thật với ngoại lệ bảo trì thông thường.
+- Defined activation triggers and protected resources.
+- Protected accounts/credentials; avoid casual sharing.
+- Immediate alerts to independent parties and strict post-review.
+- Session/command evidence where infrastructure supports.
+- Bounded actions and duration wherever possible.
+- Credential rotation/revocation and session cleanup post-use.
+- Periodic testing during simulated core outages.
+- Policy separating true break-glass from routine maintenance exceptions.
 
-### 16.1. Tránh phụ thuộc vòng tròn
+### 16.1. Avoiding circular dependencies
 
-Nếu IdP/PAM chính đang outage, bắt break-glass phải gọi chính IdP/PAM đó để approve có thể khiến không ai sử dụng được. Cần thiết kế khả năng độc lập phù hợp nhưng vẫn đủ bảo vệ và khả năng audit.
+If primary IdP/PAM is down, requiring break-glass to call that very IdP/PAM for approval locks everyone out. Design suitable independence while retaining protection and auditability.
 
-### 16.2. Không cho break-glass thành backdoor
+### 16.2. Keep break-glass from becoming a backdoor
 
-Một tài khoản emergency admin được dùng hằng ngày, không owner, không logging và không rotate là một đường đặc quyền thường trực rủi ro cao, không phải JIT access.
+An emergency admin account used daily without an owner, logging, or rotation is a high-risk standing privilege—not JIT access.
 
-## 17. Temporary access trong Joiner lifecycle
+## 17. Temporary access in the Joiner lifecycle
 
-Trong Joiner, nhân viên mới có thể cần một số quyền ngắn hạn cho onboarding. Chẳng hạn:
+In Joiner, new hires may need brief onboarding permissions, such as:
 
-- Quyền thường trực: project.viewer theo nhiệm vụ được giao.
-- Quyền tạm: project.import trong một buổi để chuyển dữ liệu.
-- Quyền tạm phải kết thúc sau import hoặc hết hạn.
-- Quyền viewer thường trực chỉ tồn tại khi còn nhu cầu công việc.
+- Standing access: `project.viewer` for assigned duties.
+- Temporary access: `project.import` for one session to migrate data.
+- Temporary right ends after import or expiration.
+- Standing viewer remains only while work need continues.
 
-Quy trình:
+Workflow:
 
-1. HRIS xác minh danh tính, trạng thái và ngày bắt đầu.
-2. IdP tạo account và yêu cầu MFA theo rủi ro.
-3. IAM phân biệt baseline entitlements với temporary grants.
-4. Xác nhận task, scope, approval và thời hạn.
-5. Kích hoạt không trước ngày có hiệu lực.
-6. Readback quyền được cấp.
-7. Thu hồi đúng hạn và kiểm chứng quyền còn lại theo baseline.
+1. HRIS verifies identity, status, and start date.
+2. IdP creates account and enforces risk-appropriate MFA.
+3. IAM separates baseline entitlements from temporary grants.
+4. Confirm task, scope, approval, and duration.
+5. Activate no earlier than effective date.
+6. Read back granted permissions.
+7. Revoke on schedule and verify remaining access matches baseline.
 
-**Sai lầm Joiner:** cấp full admin “tạm cho nhân viên mới” rồi không ai sở hữu việc gỡ.
+**Joiner mistake:** granting "temporary full admin for new hires" with nobody owning removal.
 
-## 18. Temporary access trong Mover lifecycle
+## 18. Temporary access in the Mover lifecycle
 
-Mover có thể là chuyển phòng ban, thay dự án, nhận trách nhiệm mới hoặc bàn giao công việc.
+Mover includes department transfers, project changes, new duties, or work handover.
 
-Ví dụ An chuyển Finance sang Operations:
+Example: An moves from Finance to Operations:
 
-| Quyền | Trước Mover | Sau Mover hợp lệ |
+| Permission | Before Mover | Valid after Mover |
 |---|---|---|
-| Finance viewer | Cần cho việc cũ | Thu hồi |
-| Operations viewer | Chưa có | Cấp theo nhiệm vụ mới |
-| Finance handover read | Chưa có | Có thể cấp tạm trên vài tài liệu |
-| Invoice approver | Có | Thu hồi khi không còn căn cứ |
-| Production restart | Chưa có | JIT khi có task được duyệt |
+| Finance viewer | Needed for old job | Revoke |
+| Operations viewer | Not yet held | Grant per new task |
+| Finance handover read | Not yet held | May grant temporarily on select docs |
+| Invoice approver | Held | Revoke when basis ends |
+| Production restart | Not yet held | JIT with approved task |
 
-### 18.1. Bàn giao không phải giữ toàn quyền cũ
+### 18.1. Handover is not keeping all old permissions
 
-Thay vì giữ nguyên role Finance trong một tháng, hãy xác định tài liệu/việc cần bàn giao, cấp quyền đọc tạm trên phạm vi đó với approval, TTL và readback.
+Instead of leaving a Finance role active for a month, identify the specific documents/tasks to hand over and grant temporary read access over that scope with approval, TTL, and readback.
 
-### 18.2. Event đến sai thứ tự
+### 18.2. Out-of-order events
 
-Job Mover cũ có thể chạy sau một sự kiện Leaver. Không được tái kích hoạt group hay temporary grant chỉ vì event được nhận cuối. Dùng lifecycle version, effectiveAt, desired-state checks và retry idempotent để chống hồi sinh quyền.
+An old Mover job may run after a Leaver event. Never re-enable groups or temporary grants merely because an event arrived last. Use lifecycle versions, `effectiveAt`, desired-state checks, and idempotent retries to stop privilege resurrection.
 
-## 19. Temporary access trong Leaver lifecycle
+## 19. Temporary access in the Leaver lifecycle
 
-Khi nhân viên nghỉ, grant tạm còn hiệu lực phải bị chặn theo thời điểm Leaver nếu thời điểm đó đến **trước** validUntil.
+When an employee leaves, active temporary grants must be blocked at Leaver time if that precedes `validUntil`.
 
 ~~~text
 Grant validUntil: 20:00
 Leaver effectiveAt: 17:00
-Access cutoff theo policy: 17:00
+Policy access cutoff: 17:00
 ~~~
 
-Chỉ chờ batch expire lúc 20:00 có thể để lại ba giờ đặc quyền.
+Waiting for a 20:00 batch expiry leaves three hours of unauthorized privilege.
 
-### 19.1. Những lớp phải kiểm soát
+### 19.1. Layers to control
 
-- IdP/SSO chặn xác thực mới.
-- Grant store thu hồi những grants còn active.
-- PAM/PIM chấm dứt activation và session phù hợp.
-- SCIM/API gỡ role/group và disable account tại SaaS.
-- Cloud IAM/database thu hồi direct permissions.
-- Token/session kiểm tra việc tiếp tục sử dụng quyền cũ.
-- Credential/share link/API key phát sinh từ người dùng được rà soát.
-- Reconciliation xác minh trạng thái ở từng target.
+- IdP/SSO blocks new authentication.
+- Grant store revokes active grants.
+- PAM/PIM ends relevant activations and sessions.
+- SCIM/API removes roles/groups and disables SaaS accounts.
+- Cloud IAM/databases revoke direct permissions.
+- Tokens/sessions checked against continued use of old privileges.
+- User-generated credentials/share links/API keys reviewed.
+- Reconciliation verifies state at every target.
 
-### 19.2. Ownership và tài nguyên còn hoạt động
+### 19.2. Ownership and active resources
 
-Leaver của người quản trị **không có nghĩa phải xóa mọi dữ liệu hoặc job họ từng quản lý**. Hãy chuyển ownership của service, document và workload hợp lệ, đồng thời thu hồi quyền cá nhân.
+An administrator's Leaver **does not mean deleting every dataset or job they managed**. Transfer ownership of legitimate services, documents, and workloads while revoking personal access.
 
-### 19.3. Đo thời gian thu hồi thực tế
+### 19.3. Measuring actual revocation time
 
-Phân biệt thời điểm chính sách yêu cầu hết quyền, thời điểm gửi lệnh, thời điểm target chặn và thời điểm được kiểm chứng. Không báo cáo SLA tốt bằng cách lấy thời điểm HTTP 200 thay cho actual revocation.
+Distinguish policy cutoff time, command sent time, target block time, and verified time. Never report rosy SLAs using HTTP 200 timestamps instead of actual revocation.
 
-## 20. Temporary access cho service accounts và workloads
+## 20. Temporary access for service accounts and workloads
 
-Một pipeline CI/CD có thể cần quyền cập nhật deployment hoặc secret trong vài phút. Thay vì giữ credential cloud admin dài hạn:
+A CI/CD pipeline may need deploy or secret-update rights for a few minutes. Instead of long-lived cloud admin credentials:
 
-1. Tạo workload principal riêng với owner/môi trường/mục đích.
-2. Dùng workload identity federation hoặc credential ngắn hạn nếu hỗ trợ.
-3. Giới hạn issuer, audience, subject, target resource và permissions.
-4. Kiểm tra quyền riêng cho từng job/action.
-5. Thu hồi hoặc để credential/trust hết hạn theo chính sách.
-6. Đối soát role/trust binding cũ khi job thay đổi hoặc ngừng.
-7. Kiểm toán service principal, không giả định có người dùng đã hoàn thành MFA.
+1. Create a dedicated workload principal with owner/environment/purpose.
+2. Use workload identity federation or short-lived credentials if supported.
+3. Constrain issuer, audience, subject, target resource, and permissions.
+4. Scope permissions per job/action.
+5. Revoke or expire credentials/trust per policy.
+6. Reconcile stale role/trust bindings when jobs change or retire.
+7. Audit service principals; never pretend a human completed MFA.
 
-### 20.1. Token 5 phút vẫn có thể quá rộng
+### 20.1. Even a 5-minute token can be too broad
 
-Một token sống ngắn với cloud.admin trên mọi project vẫn gây hậu quả lớn khi bị đánh cắp hoặc sử dụng sai. TTL không thay resource/action scope.
+A short-lived token carrying `cloud.admin` across every project still causes massive damage if stolen or misused. TTL never substitutes for action/resource scoping.
 
-### 20.2. Workload không phải tài khoản cá nhân
+### 20.2. Workloads are not personal accounts
 
-Không tự động hóa việc đọc OTP của một nhân viên để job chạy mỗi đêm. Workload cần machine authentication, scope, owner và vòng đời riêng; người chỉnh production workload phải tuân thủ MFA/approval khi đăng nhập quản trị.
+Never automate reading an employee's OTP so a nightly job can run. Workloads need machine authentication, scope, owner, and dedicated lifecycles; humans editing production workloads must follow MFA/approvals during admin login.
 
-### 20.3. Thay owner khi nhân viên Leaver
+### 20.3. Transfer ownership when an employee leaves
 
-Không vội xóa bot production chỉ vì owner cũ nghỉ. Xác định bot còn cần vận hành không; nếu có, bàn giao owner, thu hồi credential của người cũ và rà soát các grants/trust của workload.
+Do not rush to delete a production bot just because its previous owner departed. Confirm whether the bot is still needed; if so, transfer ownership, revoke the departed person's credentials, and review workload grants/trust.
 
-## 21. Lỗi phổ biến và biện pháp kiểm soát
+## 21. Common pitfalls and controls
 
-| Lỗi | Hệ quả | Kiểm soát |
+| Pitfall | Consequence | Control |
 |---|---|---|
-| TTL chỉ nằm trong portal | Target vẫn cho phép sau expiry | Enforcement và readback |
-| Full admin trong vài phút | Tác động lớn trong cửa sổ ngắn | JEA, resource scope, SoD |
-| Self-approval | Người dùng tự cấp quyền nguy hiểm | Phân tách người duyệt |
-| JWT sống dài hơn grant | Claim quyền cũ tiếp tục hợp lệ | Runtime entitlement check hoặc revocation |
-| SCIM cập nhật chậm | Quyền tồn dư tại SaaS | Cảnh báo lag, đối soát và containment |
-| Cache PDP giữ PERMIT | Quyền kéo dài quá validUntil | Decision cache bound/invalidation |
-| Role local ngoài IAM | Gỡ group nhưng vẫn có admin | Inventory và đối soát |
-| Retry sự kiện cũ | Tái cấp quyền sau Leaver | Sequence/version + idempotency |
-| Gia hạn liên tục | Temporary biến thành standing privilege | Giới hạn renewal và approval mới |
-| Quên secondary grants | Share link hoặc API key tồn tại lâu | Kiểm soát delegation và artefacts |
-| Credential được chia sẻ | Mất khả năng truy vết người dùng | Principal/phiên riêng, không dùng chung secret |
-| Break-glass không audit | Lạm dụng khó phát hiện | Alert, hậu kiểm, rotation |
-| Quyền sai tenant | Rò dữ liệu chéo tổ chức | Namespace và object authorization |
-| Quyền workload thiếu owner | Secret/trust mồ côi | Owner, expiry, review |
-| Đóng revoke khi chưa readback | Quyền thực tế vẫn tồn tại | VERIFIED/PARTIAL rõ ràng |
+| TTL exists only in portal | Target still permits past expiry | Enforcement and readback |
+| Full admin for a few minutes | Huge blast radius in short window | JEA, resource scope, SoD |
+| Self-approval | User grants themselves dangerous rights | Separate requester and approver |
+| JWT outlives grant | Stale permission claims stay valid | Runtime entitlement checks or revocation |
+| Slow SCIM sync | Residual rights in SaaS | Lag alerts, reconciliation, containment |
+| PDP cache keeps PERMIT | Access extends past `validUntil` | Bound decision cache / invalidate |
+| Local roles outside IAM | Group removed yet admin remains | Inventory and reconciliation |
+| Stale event retries | Re-grants access post-Leaver | Sequence/version + idempotency |
+| Endless renewals | Temporary turns into standing privilege | Cap renewals and require new approvals |
+| Forgotten secondary grants | Share links or API keys linger | Govern delegations and artefacts |
+| Shared credentials | Loss of individual attribution | Dedicated principals/sessions, no shared secrets |
+| Unaudited break-glass | Abuse goes undetected | Alerts, post-review, rotation |
+| Wrong-tenant permissions | Cross-org data leakage | Namespaces and object authorization |
+| Ownerless workload rights | Orphaned secrets/trusts | Owner, expiry, review |
+| Closing revoke without readback | Real access still exists | Explicit VERIFIED/PARTIAL states |
 
-### 21.1. Gia hạn phải đánh giá lại
+### 21.1. Renewals require re-evaluation
 
-Yêu cầu thêm 30 phút không nên tự động sửa validUntil theo ý client. Cần đánh giá lại task, ticket, trạng thái subject, approval và maximum total duration. Tránh chuỗi grant ngắn được nối liên tục để né chính sách.
+A request for 30 more minutes must never blindly edit `validUntil` from client input. Re-check task, ticket, subject status, approval, and maximum total duration. Prevent chained short grants from bypassing policy caps.
 
-### 21.2. Sự cố không thể thu hồi ngay
+### 21.2. Handling targets that cannot revoke immediately
 
-Nếu hệ thống đích không hỗ trợ revoke nhanh, có thể cần khóa network path, vô hiệu credential ở upstream, chặn tài khoản, thay policy resource hoặc biện pháp containment được phê duyệt. Ghi rõ hạn chế và thời gian effective access thật sự bị chặn.
+If a target lacks fast revocation, block network paths, invalidate upstream credentials, lock accounts, update resource policies, or apply approved containment. Record limitations and when effective access is actually blocked.
 
-## 22. Pseudocode kích hoạt và thu hồi
+## 22. Activation and revocation pseudocode
 
-### 22.1. Kích hoạt một grant
+### 22.1. Activating a grant
 
 ~~~text
 function activateTemporaryAccess(request):
@@ -728,7 +728,7 @@ function activateTemporaryAccess(request):
     return ACTIVE_WITH_AUDIT_ID
 ~~~
 
-### 22.2. Reconcile sau expiry hoặc trigger
+### 22.2. Reconciling after expiry or trigger
 
 ~~~text
 function reconcileTemporaryGrants():
@@ -753,52 +753,52 @@ function reconcileTemporaryGrants():
             grantStore.markPartialAndEscalate(grant.id)
 ~~~
 
-Cả hai đoạn là **pseudocode đào tạo**, không phải chương trình sản xuất. Cần xử lý transaction, concurrent requests, lỗi network, source freshness, TOCTOU, token/session và mọi đường grant. Việc một grant bị revoke không chứng minh user thiếu **mọi quyền** trên resource nếu có các grants hợp lệ khác; verification phải đánh giá **đúng entitlement cần thu hồi** và policy tổng thể.
+Both snippets are **educational pseudocode**, not production programs. Production code must handle transactions, concurrent requests, network errors, source freshness, TOCTOU, tokens/sessions, and all grant paths. One revoked grant does not prove the user lacks **all permissions** on a resource if other valid grants exist; verification must evaluate **the specific entitlement being revoked** and overall policy.
 
-## 23. Case study: truy cập production theo JIT
+## 23. Case study: JIT production access
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Doanh nghiệp có hệ thống payment-api. Nam là kỹ sư hỗ trợ có quyền support.viewer thường trực. Trong sự cố INC-2841, Nam cần restart service trong một cửa sổ bảo trì.
+An enterprise runs `payment-api`. Nam is a support engineer holding standing `support.viewer`. During incident INC-2841, Nam needs to restart the service within a maintenance window.
 
-Yêu cầu bảo mật:
+Security requirements:
 
-- Chỉ service.restart trên prod/tenant-a/payment-api.
-- Production duty manager phê duyệt.
-- MFA theo assurance phù hợp, không self-approval.
-- Tối đa 30 phút, có thể revoke sớm.
-- Có audit request, activation, action và verification.
-- Không cấp global-admin hoặc credential chung.
+- Only `service.restart` on `prod/tenant-a/payment-api`.
+- Approved by Production duty manager.
+- Appropriate MFA assurance, no self-approval.
+- Maximum 30 minutes, early-revocable.
+- Audit across request, activation, action, and verification.
+- No `global-admin` or shared credentials.
 
-### 23.2. Timeline minh họa
+### 23.2. Illustrative timeline
 
-| Thời điểm | Sự kiện | Bằng chứng cần có |
+| Time | Event | Required evidence |
 |---|---|---|
-| 08:55 | Nam gửi yêu cầu | Request đúng ticket và scope |
-| 08:57 | Duty manager duyệt | Approval gắn request và duration |
-| 09:00 | Kích hoạt grant | Target role/action readback |
-| 09:04 | Nam restart service | Resource/action audit |
-| 09:08 | Ticket đóng | Trigger revoke sớm |
-| 09:09 | Target chặn action | Bằng chứng quyền đã hết |
-| 09:10 | Workflow đóng | VERIFIED_CLOSED nếu đủ chứng cứ |
+| 08:55 | Nam submits request | Request with valid ticket and scope |
+| 08:57 | Duty manager approves | Approval bound to request and duration |
+| 09:00 | Grant activated | Target role/action readback |
+| 09:04 | Nam restarts service | Resource/action audit |
+| 09:08 | Ticket closed | Early revocation triggered |
+| 09:09 | Target blocks action | Evidence permission ended |
+| 09:10 | Workflow closed | `VERIFIED_CLOSED` if evidence complete |
 
-Thời điểm chỉ là ví dụ, không phải SLA được tiêu chuẩn hóa.
+Timestamps are illustrative only, not standardized SLAs.
 
-### 23.3. Biến cố 1: token còn quyền sau ticket đóng
+### 23.3. Incident 1: token keeps permission after ticket closes
 
-JWT có thể phát lúc 09:01 và hết hạn 10:01. Nếu API chỉ kiểm tra chữ ký/exp và role claim, Nam vẫn restart sau 09:08. Cần kiểm tra grant hiện tại hoặc dùng cơ chế token/session revocation phù hợp, không chỉ nhìn thời gian token hết hạn.
+A JWT issued at 09:01 expires at 10:01. If the API checks only signature/exp and role claims, Nam can still restart after 09:08. Check live grant state or use proper token/session revocation rather than relying solely on token expiry.
 
-### 23.4. Biến cố 2: group SCIM bị gỡ chậm
+### 23.4. Incident 2: SCIM group removal lags
 
-IAM remove membership lúc 09:08, nhưng SaaS áp dụng thay đổi 09:13. Revoke command có thể thành công về giao thức nhưng quyền thực tế còn năm phút. Hệ thống phải để PARTIAL và đo revocation lag, có biện pháp containment nếu rủi ro cao.
+IAM removes membership at 09:08, yet SaaS applies the change at 09:13. The revoke command succeeds at the protocol level while real access lingers for five minutes. Keep status `PARTIAL`, measure revocation lag, and apply containment if high risk.
 
-### 23.5. Biến cố 3: Nam không còn eligible trong lúc grant active
+### 23.5. Incident 3: Nam loses eligibility while grant is active
 
-Nam được chuyển sang nhóm khác lúc 09:05 và không còn nhiệm vụ on-call. Quyền tạm cần được đánh giá lại theo policy và thu hồi sớm. Eligibility tại thời điểm request không thay trạng thái hiện hành.
+Nam transfers to another team at 09:05 and leaves the on-call rotation. Temporary access must be re-evaluated per policy and revoked early. Request-time eligibility never overrides current status.
 
-## 24. Audit và các chỉ số vận hành
+## 24. Auditing and operational metrics
 
-Một audit record nên trả lời: **Ai xin quyền gì, vì sao, ai duyệt, khi nào kích hoạt, đã dùng làm gì và khi nào thực sự bị chặn?**
+An audit record must answer: **Who requested what, why, who approved, when did it activate, what did they do, and when was it actually blocked?**
 
 ~~~json
 {
@@ -821,176 +821,176 @@ Một audit record nên trả lời: **Ai xin quyền gì, vì sao, ai duyệt, 
 }
 ~~~
 
-Đây là JSON giả lập. Không ghi access token, private key, mật khẩu, OTP hoặc session cookie nguyên dạng. Session recording cần chính sách privacy, phân quyền xem và retention.
+This is fictional JSON. Never log raw access tokens, private keys, passwords, OTPs, or session cookies. Session recordings require privacy policies, restricted viewing permissions, and retention limits.
 
-### 24.1. Các mốc không được trộn lẫn
+### 24.1. Milestones that must not be mixed up
 
-- Approval time: khi người có thẩm quyền duyệt.
-- Activation time: khi grant bắt đầu có hiệu lực.
-- Intended expiry: hạn cần hết quyền.
-- Revoke requested: lệnh thu hồi đã phát.
-- Enforced revocation: quyền thực sự bị chặn.
-- Verified revocation: hệ thống có bằng chứng xác nhận theo phạm vi.
+- Approval time: when the authorized party approved.
+- Activation time: when the grant took effect.
+- Intended expiry: deadline when access should end.
+- Revoke requested: revocation command dispatched.
+- Enforced revocation: access actually blocked.
+- Verified revocation: system holds confirmation evidence within scope.
 
-Nếu lệnh revoke đã gửi nhưng chưa có bằng chứng target, không dùng verified timestamp giả.
+If a revoke command was sent without target evidence, never fabricate a verified timestamp.
 
-### 24.2. KPIs/SLOs nên theo dõi
+### 24.2. KPIs/SLOs to track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số standing admin grants | Bề mặt quyền mạnh thường trực |
-| Tỷ lệ sử dụng JIT thay vì standing | Xu hướng giảm quyền tồn tại không cần |
-| Activation latency | Hiệu quả vận hành |
-| Tỷ lệ self-approval vi phạm | Lỗ hổng SoD |
-| Số grants vượt maximum duration | Sai cấu hình hoặc renewal lạm dụng |
-| Expiry-to-enforcement lag | Độ trễ chặn quyền |
-| Tỷ lệ VERIFIED_CLOSED | Chất lượng bằng chứng thu hồi |
-| Số PARTIAL/oldest pending | Rủi ro chưa xử lý |
-| Số lần break-glass | Mức sử dụng và khả năng lạm dụng |
-| Số grants workload thiếu owner | Quản trị định danh phi con người |
-| Tỷ lệ request ngoài scope bị chặn | Chất lượng authorization |
-| Số secondary grants tồn tại sau expiry | Quyền gián tiếp chưa được quản lý |
+| Count of standing admin grants | Continuously exposed high-privilege surface |
+| JIT vs. standing usage ratio | Progress cutting unnecessary standing rights |
+| Activation latency | Operational efficiency |
+| Self-approval violation rate | SoD gaps |
+| Grants exceeding maximum duration | Misconfiguration or renewal abuse |
+| Expiry-to-enforcement lag | Delay in blocking access |
+| `VERIFIED_CLOSED` rate | Quality of revocation evidence |
+| `PARTIAL` count / oldest pending | Unresolved residual risk |
+| Break-glass count | Usage level and potential abuse |
+| Ownerless workload grants | Non-human identity governance gaps |
+| Out-of-scope request block rate | Authorization quality |
+| Secondary grants surviving expiry | Unmanaged indirect rights |
 
-Các chỉ số cần định nghĩa mẫu số, phạm vi và độ trễ telemetry. JIT adoption cao không có nghĩa an toàn nếu mỗi request đều được full-admin.
+Metrics must define denominators, scope, and telemetry lag. High JIT adoption means little if every request grants full-admin.
 
-## 25. Ma trận kiểm thử Temporary access
+## 25. Temporary access test matrix
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| User chưa xác thực yêu cầu role nhạy cảm | Từ chối |
-| User đã Leaver/suspended | Từ chối activation |
-| Request thiếu ticket bắt buộc | Từ chối hoặc yêu cầu hoàn thiện |
-| User không eligible | Không kích hoạt |
-| Người xin tự approve khi policy cấm | Từ chối |
-| Approval cho logs.read dùng cấp iam.admin | Từ chối vì action không khớp |
-| Grant tenant A đem dùng ở tenant B | Từ chối |
-| Duration vượt policy maximum | Giới hạn hoặc từ chối |
-| Request trước validFrom | Chưa có quyền |
-| Request ngay trước validUntil | Chỉ cho phép nếu các điều kiện khác đạt |
-| Request tại hoặc sau validUntil | Từ chối |
-| Ticket đóng trước expiry | Kích hoạt revoke sớm |
-| Mover làm mất eligibility | Thu hồi/đánh giá lại theo policy |
-| Leaver sớm hơn TTL | Chặn theo thời điểm Leaver |
-| JWT còn hạn khi grant đã hết | Không được thực hiện action bị thu hồi |
-| Session PAM còn mở | Chặn action/terminate theo cơ chế |
-| SCIM API trả 200 nhưng role còn | PARTIAL, retry/escalation |
-| Group đã gỡ nhưng direct ACL còn | Phát hiện đường quyền tồn dư |
-| Break-glass dùng ngoài sự cố | Audit/cảnh báo/deny theo policy |
-| Workload credential còn hạn nhưng trust bị thu hồi | Chặn theo cơ chế được thiết kế |
-| PDP cache PERMIT cũ | Không chấp nhận sau expiry |
-| Đồng hồ service lệch | Không kéo dài quyền trái policy |
-| Worker xử lý event expiry trùng | Idempotent, không tái cấp |
-| Approval được sửa scope sau khi duyệt | Reject hoặc reapprove |
-| User gia hạn nhiều lần liên tiếp | Không vượt giới hạn và approval policy |
-| Token/API key được tạo trong phiên tạm | Kiểm soát vòng đời artefact mới |
-| Grant đúng scope và còn hạn | Cho action hợp lệ, ghi audit |
-| Backend bị gọi trực tiếp bỏ gateway | Vẫn kiểm tra authorization |
+| Unauthenticated user requests sensitive role | Denied |
+| Leaver/suspended user | Activation denied |
+| Request missing mandatory ticket | Denied or requires completion |
+| Ineligible user | Not activated |
+| Requester self-approves when policy forbids | Denied |
+| Approval for `logs.read` reused for `iam.admin` | Denied due to action mismatch |
+| Tenant A grant used on tenant B | Denied |
+| Duration exceeds policy max | Capped or denied |
+| Request before `validFrom` | No access yet |
+| Request right before `validUntil` | Allowed only if other conditions pass |
+| Request at or after `validUntil` | Denied |
+| Ticket closed before expiry | Triggers early revocation |
+| Mover removes eligibility | Revoked/re-evaluated per policy |
+| Leaver earlier than TTL | Blocked at Leaver timestamp |
+| JWT unexpired after grant ends | Revoked action cannot execute |
+| PAM session still open | Action blocked/session terminated per mechanism |
+| SCIM API returns 200 yet role remains | `PARTIAL`, retry/escalation |
+| Group removed yet direct ACL remains | Residual access path detected |
+| Break-glass used outside incident | Audited/alerted/denied per policy |
+| Workload credential unexpired yet trust revoked | Blocked per designed mechanism |
+| Stale PDP cache PERMIT | Not accepted post-expiry |
+| Service clock skew | Does not extend access against policy |
+| Worker processes duplicate expiry event | Idempotent, does not re-grant |
+| Scope altered post-approval | Rejected or requires re-approval |
+| User extends repeatedly in sequence | Blocked past caps and approval policy |
+| Token/API key created during temporary session | Lifecycle of new artefact governed |
+| Valid in-scope unexpired grant | Permits valid action, logs audit |
+| Backend called directly bypassing gateway | Authorization still enforced |
 
-### 25.1. Kiểm thử ranh giới thời gian
+### 25.1. Time boundary testing
 
-Đánh giá tại validFrom trừ một khoảng nhỏ, đúng validFrom, ngay trước validUntil, đúng validUntil và sau validUntil. Thử cùng với token được phát trước expiry, cache cũ và sự kiện JML đến trễ.
+Evaluate at `validFrom` minus a small delta, exact `validFrom`, just before `validUntil`, exact `validUntil`, and past `validUntil`. Test alongside pre-expiry issued tokens, stale caches, and delayed JML events.
 
-### 25.2. Kiểm thử thực tế tại target
+### 25.2. Real target testing
 
-Không chỉ kiểm tra portal hiển thị EXPIRED; phải xác minh hiệu lực tại hệ thống đích bằng API/readback hoặc test hành vi được phê duyệt, không gây thay đổi nguy hiểm trên production ngoài phạm vi cho phép.
+Do not verify only that the portal shows `EXPIRED`; verify enforcement at the target system using readback APIs or approved behavioral tests without causing unsafe production mutations outside permitted bounds.
 
-## 26. Những sai lầm cần tránh
+## 26. Mistakes to avoid
 
-**“Thêm expiresAt trong database là đủ.”** Không nếu API hoặc PAM target không enforce thời hạn.
+**"Adding `expiresAt` in the database is enough."** Not if the API or PAM target fails to enforce expiration.
 
-**“Mật khẩu tạm đồng nghĩa quyền tạm.”** Credential có hạn và entitlement có hạn là hai khái niệm riêng.
+**"A temporary password equals temporary access."** Credential lifetime and entitlement lifetime are distinct concepts.
 
-**“MFA mạnh cho phép giữ admin vô thời hạn.”** MFA không thay nguyên tắc least privilege.
+**"Strong MFA justifies standing admin forever."** MFA never replaces least privilege.
 
-**“Full admin 15 phút luôn an toàn.”** Quyền quá rộng vẫn có thể bị lạm dụng trong 15 phút.
+**"Full admin for 15 minutes is always safe."** Overly broad rights can still be abused within 15 minutes.
 
-**“Đóng ticket rồi gửi remove group là xong.”** Có thể còn session, role local, share link và token cũ.
+**"Closing the ticket and sending remove-group finishes everything."** Old sessions, local roles, share links, and tokens may linger.
 
-**“SCIM 200 nghĩa là toàn bộ quyền đã mất.”** Cần readback và kiểm tra effective access.
+**"SCIM 200 means all access is gone."** Readback and effective-access verification are required.
 
-**“JIT provisioning là JIT access.”** Account tạo khi login có thể vẫn giữ role dài hạn.
+**"JIT provisioning is JIT access."** Accounts created at login can retain long-term roles.
 
-**“Leaver có thể chờ grant tự hết hạn sau vài ngày.”** Nếu hợp đồng chấm dứt sớm, quyền phải chặn theo policy Leaver.
+**"Leaver can wait a few days for grants to expire."** If employment ends early, access must stop per Leaver policy.
 
-**“Break-glass có thể là admin chung không audit.”** Đây là backdoor rủi ro, phải có bảo vệ/hậu kiểm.
+**"Break-glass can be an unaudited shared admin."** That is a risky backdoor needing protection and post-review.
 
-**“Token workload có TTL ngắn nên scope nào cũng được.”** Short-lived credentials không thay action/resource scoping.
+**"Short-TTL workload tokens make any scope fine."** Short-lived credentials do not replace action/resource scoping.
 
-**“Hết role tạm thì API key tạo trong phiên cũng tự chết.”** Artefact phụ có thể tồn tại độc lập.
+**"When temporary roles end, API keys created during the session die too."** Secondary artefacts can survive independently.
 
-**“Chỉ cần kiểm tra điều kiện khi activation.”** Trong thời gian grant hoạt động có thể xảy ra Mover, Leaver, incident closure hoặc thay đổi resource.
+**"Conditions only need checking at activation."** During an active grant, Mover, Leaver, incident closure, or resource changes can occur.
 
-## 27. Tình huống tự luyện tập
+## 27. Practice scenarios
 
-### Tình huống A: quyền admin sau bảo trì
+### Scenario A: admin access after maintenance
 
-Kỹ sư được cấp database-admin để bảo trì một bảng và nhóm dự định gỡ thủ công cuối tuần. Công việc đã hoàn tất sau một giờ.
+An engineer gets `database-admin` for table maintenance, and the team plans to remove it manually over the weekend. Work finishes in one hour.
 
-**Phân tích:** Cấp quyền vượt thời gian và phạm vi. Nên xác định action, schema, TTL, approval, auto-expiry/containment và readback.
+**Analysis:** Over-provisioned in both time and scope. Define specific action, schema, TTL, approval, auto-expiry/containment, and readback.
 
-### Tình huống B: token sống lâu hơn quyền
+### Scenario B: token outlives permission
 
-Grant export báo cáo hết hạn lúc 10:00 nhưng token đã phát lúc 09:50 còn hạn đến 10:50.
+A report-export grant expires at 10:00, yet a token issued at 09:50 stays valid until 10:50.
 
-**Phân tích:** API không được coi token còn hạn là grant còn hiệu lực. Cần kiểm tra entitlement expiry hoặc cơ chế session/token thu hồi phù hợp.
+**Analysis:** The API must not equate an unexpired token with a valid grant. Check entitlement expiry or apply suitable session/token revocation.
 
-### Tình huống C: Mover bàn giao ba tài liệu
+### Scenario C: Mover handing over three documents
 
-Nhân viên chuyển sang team mới, cần xem ba tài liệu cũ hai ngày để bàn giao.
+An employee moves to a new team and needs to view three old documents for two days to hand over work.
 
-**Phân tích:** Thu hồi role team cũ rộng; cấp chỉ quyền đọc ba tài liệu với owner, approval, validUntil và revoke verification.
+**Analysis:** Revoke the broad old team role; grant read-only access strictly on those three documents with owner, approval, `validUntil`, and revocation verification.
 
-### Tình huống D: Contractor rời sớm
+### Scenario D: Contractor departs early
 
-Contractor có grant đến ngày 30 nhưng hợp đồng kết thúc ngày 25.
+A contractor holds a grant until day 30, yet the contract terminates on day 25.
 
-**Phân tích:** Leaver effectiveAt phải chặn grant theo chính sách từ ngày 25, không chờ ngày 30.
+**Analysis:** Leaver `effectiveAt` must block the grant per policy starting day 25, rather than waiting for day 30.
 
-### Tình huống E: IdP outage và break-glass
+### Scenario E: IdP outage and break-glass
 
-IdP ngừng hoạt động, hệ thống thanh toán gặp sự cố cần khôi phục.
+The IdP goes down while the payment system needs emergency recovery.
 
-**Phân tích:** Kế hoạch break-glass phải khả dụng ngoài phụ thuộc IdP đang outage, nhưng vẫn giới hạn access, cảnh báo độc lập và hậu kiểm, rotation.
+**Analysis:** Break-glass plans must work independently of the downed IdP while still constraining access, sending independent alerts, and requiring post-review and rotation.
 
-### Tình huống F: quyền tạm sinh API key lâu dài
+### Scenario F: temporary access spawns long-lived API key
 
-Trong phiên admin 15 phút, một user tạo API key có quyền export rồi lưu vào script. Role admin hết hạn nhưng API key vẫn dùng được.
+During a 15-minute admin session, a user creates an API key with export permissions and saves it in a script. The admin role expires, yet the API key keeps working.
 
-**Phân tích:** Cần quản lý secondary credentials/permissions, không chỉ grant ban đầu. Giới hạn quyền tạo key và có cách revoke/bàn giao.
+**Analysis:** Govern secondary credentials/permissions, not just the initial grant. Restrict key-creation privileges and maintain revocation/handover mechanisms.
 
-## 28. Checklist thiết kế Temporary access
+## 28. Temporary access design checklist
 
-1. **Purpose:** nhiệm vụ có ticket/mục đích rõ và owner?
-2. **Subject:** người hoặc workload được định danh ổn định và đang đủ điều kiện?
-3. **Action:** permission hẹp đúng thao tác?
-4. **Resource:** target có tenant, project, environment và instance cụ thể?
-5. **Eligibility:** đã tách eligible với active privilege?
-6. **Approval:** người duyệt đúng thẩm quyền và SoD?
-7. **Authentication:** MFA/step-up đủ assurance cho quyền nhạy cảm?
-8. **Time:** validFrom/validUntil/maxDuration và timezone rõ?
-9. **Activation:** có readback xác minh target cấp đúng quyền?
-10. **Enforcement:** API/PDP kiểm tra grant tại thời điểm action?
-11. **RBAC/ABAC:** policy kết hợp role, resource, context và trạng thái?
-12. **JEA:** có giới hạn command/action thay vì full-admin?
-13. **PAM/PIM:** session và đường đặc quyền có được bao phủ?
-14. **Token/session:** JWT, refresh token, SaaS session có thể sống lâu hơn grant không?
-15. **SCIM:** provisioning group có độ trễ/role local không?
-16. **Revoke early:** incident close, Mover, Leaver hoặc mất eligibility có trigger?
-17. **Expiry:** quyền hết bằng enforcement, không chỉ đổi màu UI?
-18. **Verification:** có readback về effective access ở target?
-19. **Partial failure:** có owner, deadline, escalation và containment?
-20. **Secondary grants:** share link, API key, delegated role có được quản lý?
-21. **Renewal:** không gia hạn vượt policy hoặc approval?
-22. **Break-glass:** kiểm soát khả dụng, cảnh báo và hậu kiểm?
-23. **Workload:** owner, scope, credential, trust và TTL riêng?
-24. **Joiner:** tách baseline rights khỏi onboarding temporary rights?
-25. **Mover:** gỡ role cũ và chỉ cấp quyền bàn giao hẹp?
-26. **Leaver:** chặn grant theo employment cutoff dù TTL còn?
-27. **Audit:** request/approval/activation/use/revoke/verify có correlation?
-28. **KPIs:** theo dõi standing rights, lag, PARTIAL và exception?
-29. **Testing:** có boundary, stale token, sai tenant, cache, direct grant và race tests?
-30. **Accountability:** ai chịu trách nhiệm nếu target vẫn còn quyền sau hạn?
+1. **Purpose:** Does the task have a clear ticket/purpose and owner?
+2. **Subject:** Is the human or workload stably identified and currently eligible?
+3. **Action:** Are permissions narrowly scoped to exact operations?
+4. **Resource:** Does the target specify tenant, project, environment, and instance?
+5. **Eligibility:** Are eligible privileges separated from active privileges?
+6. **Approval:** Does the approver hold authority and satisfy SoD?
+7. **Authentication:** Does MFA/step-up meet assurance for sensitive access?
+8. **Time:** Are `validFrom`/`validUntil`/`maxDuration` and timezone unambiguous?
+9. **Activation:** Is there readback verifying the target applied exact permissions?
+10. **Enforcement:** Does the API/PDP check the grant at action time?
+11. **RBAC/ABAC:** Do policies combine role, resource, context, and state?
+12. **JEA:** Are commands/actions restricted instead of granting full-admin?
+13. **PAM/PIM:** Are sessions and privileged paths covered?
+14. **Token/session:** Can JWTs, refresh tokens, or SaaS sessions outlive the grant?
+15. **SCIM:** Do provisioning groups have sync lag or miss local roles?
+16. **Revoke early:** Do incident close, Mover, Leaver, or eligibility loss trigger early revocation?
+17. **Expiry:** Does access end via enforcement, not just a UI color change?
+18. **Verification:** Is effective access read back at the target?
+19. **Partial failure:** Are there an owner, deadline, escalation, and containment?
+20. **Secondary grants:** Are share links, API keys, and delegated roles governed?
+21. **Renewal:** Are extensions prevented from bypassing policy or approval?
+22. **Break-glass:** Are emergency controls usable, alerted, and post-reviewed?
+23. **Workload:** Do workloads have dedicated owners, scopes, credentials, trust, and TTLs?
+24. **Joiner:** Are baseline rights separated from temporary onboarding rights?
+25. **Mover:** Are old roles removed and only narrow handover rights granted?
+26. **Leaver:** Are grants blocked at employment cutoff regardless of remaining TTL?
+27. **Audit:** Can request/approval/activation/use/revoke/verify be correlated?
+28. **KPIs:** Are standing rights, lag, `PARTIAL`, and exceptions tracked?
+29. **Testing:** Are boundary, stale-token, wrong-tenant, cache, direct-grant, and race tests run?
+30. **Accountability:** Who is accountable if a target retains access past expiry?
 
 ---
 
-**Ghi nhớ:** **Temporary access** là quyền **đúng chủ thể, đúng hành động, đúng tài nguyên và chỉ trong khoảng thời gian có căn cứ**, chứ không đơn thuần là password hoặc token ngắn hạn. Để thực hiện Least Privilege, cần phối hợp **JIT/JEA, PAM/PIM, approval, MFA, RBAC/ABAC** với quy trình request–activate–expire/revoke–verify. Trong **Joiner–Mover–Leaver**, chỉ khi kiểm chứng quyền thực tế đã hết ở IdP, SSO, SCIM, API, SaaS và workload liên quan mới có thể kết luận đã giảm **quyền truy cập tồn dư**.
+**Key takeaway:** **Temporary access** means permission for **the right subject, right action, right resource, and strictly while justification holds**—not merely a short-lived password or token. Implementing Least Privilege requires coordinating **JIT/JEA, PAM/PIM, approvals, MFA, and RBAC/ABAC** with a request–activate–expire/revoke–verify workflow. In **Joiner–Mover–Leaver**, only after verifying actual permissions are gone across IdP, SSO, SCIM, APIs, SaaS, and related workloads can you conclude **residual access** has been reduced.

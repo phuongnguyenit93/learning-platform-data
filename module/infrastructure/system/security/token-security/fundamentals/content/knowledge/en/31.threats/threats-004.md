@@ -1,10 +1,10 @@
-# Token substitution
+# Token Substitution
 
-## 1. Token substitution là gì và nguy hiểm ở đâu?
+## 1. What Is Token Substitution and Where Is the Danger?
 
-Trong chương **Threats** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, **token substitution** là họ tấn công trong đó một bên đưa **token hợp lệ về mặt kỹ thuật nhưng được phát hành cho mục đích, đối tượng nhận, client, issuer, principal hoặc ngữ cảnh khác** vào nơi đang chờ một token khác. Nếu bên nhận chỉ xác minh một vài thuộc tính như chữ ký, thời hạn hoặc `active=true`, nó có thể **đánh đồng hai token không có cùng quyền**.
+In the **Threats** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, **token substitution** is a class of attacks in which an actor presents a **technically valid token issued for a different purpose, recipient, client, issuer, principal, or context** where a different token is expected. If the verifier checks only a handful of properties—such as signature, expiration, or `active=true`—it may **conflate two tokens that do not carry the same authority**.
 
-Ví dụ một tổ chức vận hành:
+Suppose an organization operates:
 
 ~~~text
 Authorization Server (AS): https://auth.example.test
@@ -13,7 +13,7 @@ Resource Server A:         hr-api
 Resource Server B:         payroll-api
 ~~~
 
-AS cấp token:
+The AS issues a token:
 
 ~~~json
 {
@@ -26,42 +26,42 @@ AS cấp token:
 }
 ~~~
 
-Đây là **JWT payload minh họa**, không phải JWT hoàn chỉnh đã ký. Khi token được gửi đến `payroll-api`, API B **phải từ chối** vì `aud` dành cho `hr-api`, dù token có chữ ký hợp lệ và cùng issuer. Nếu payroll chỉ dùng một câu lệnh “signature valid, expiry valid → allow”, nó đã biến credential cho HR thành credential dùng ở payroll: **cross-resource token substitution**.
+This is an **illustrative JWT payload**, not a complete signed JWT. When sent to `payroll-api`, API B **must reject it** because `aud` targets `hr-api`, even though the token has a valid signature and shares the same issuer. If payroll merely runs "signature valid, expiry valid → allow," it turns an HR credential into a payroll credential: **cross-resource token substitution**.
 
-Một ví dụ khác: Relying Party (RP) nhận **OIDC ID token** có `aud=web-client` để đăng nhập, rồi đưa ID token đó đến API như **OAuth access token**. Nếu API chấp nhận, nó đang bị **cross-token-type confusion**. Hệ thống cũng có thể nhầm token của **Alice với Bob**, tenant A với tenant B, client A với client B, hoặc token từ issuer không được phép với issuer tin cậy.
+Another example: a Relying Party (RP) receives an **OIDC ID token** with `aud=web-client` for login, then sends that ID token to an API as an **OAuth access token**. If the API accepts it, it suffers from **cross-token-type confusion**. Systems can also confuse **Alice's token with Bob's**, tenant A with tenant B, client A with client B, or a token from an unauthorized issuer with a trusted one.
 
-> **Nguyên tắc trung tâm:** Token không chỉ cần *hợp lệ*; nó phải **hợp lệ cho đúng nơi nhận, mục đích, principal và thao tác đang yêu cầu**. **Signature valid** hoặc **introspection `active=true`** là điều kiện cần trong những cơ chế tương ứng nhưng **không đủ** để cho phép API hay đăng nhập.
+> **Core principle:** A token must not merely be *valid*; it must be **valid for the exact recipient, purpose, principal, and requested operation**. **Signature valid** or **introspection `active=true`** is a necessary condition in those respective mechanisms, but **never sufficient** to authorize an API call or login.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **token substitution**, **token replay**, **token theft**, **authorization code injection** và **confused deputy**.
-2. Nhận biết những ranh giới **issuer (`iss`), recipient (`aud`), token type/profile (`typ`), client (`client_id`/`azp`), subject (`sub`), scope, tenant/resource**.
-3. Giải thích vì sao **ID token, access token, refresh token, client assertion và DPoP proof không thể thay thế nhau**.
-4. Thiết kế OAuth/OIDC validation với JWT ký số, opaque introspection và multi-issuer/multi-resource systems.
-5. Hiểu cách **RFC 8707 Resource Indicators, RFC 8693 Token Exchange, sender-constrained AT (DPoP/mTLS)** hỗ trợ nhưng không thay thế audience/authorization checks.
-6. Cấu hình Java/Spring Security Resource Server, OIDC client và kiểm thử negative cases chống substitution.
+1. Distinguish **token substitution**, **token replay**, **token theft**, **authorization code injection**, and **confused deputy**.
+2. Identify the boundaries of **issuer (`iss`), recipient (`aud`), token type/profile (`typ`), client (`client_id`/`azp`), subject (`sub`), scope, and tenant/resource**.
+3. Explain why **ID tokens, access tokens, refresh tokens, client assertions, and DPoP proofs cannot substitute for one another**.
+4. Design OAuth/OIDC validation for signed JWTs, opaque introspection, and multi-issuer/multi-resource systems.
+5. Understand how **RFC 8707 Resource Indicators, RFC 8693 Token Exchange, and sender-constrained ATs (DPoP/mTLS)** assist—without replacing—audience and authorization checks.
+6. Configure Java/Spring Security Resource Servers and OIDC clients, and write negative tests against substitution.
 
-Các miền `example.test`, JWT claims, IDs và token trong ví dụ đều là **dữ liệu giả định**, không phải hệ thống hoặc credential production.
+The `example.test` domains, JWT claims, IDs, and tokens in these examples are **synthetic data**, not production systems or credentials.
 
-## 2. Phân biệt token substitution với replay và các tấn công gần giống
+## 2. Distinguishing Token Substitution from Replay and Related Attacks
 
-| Khái niệm | Hành động của attacker | Lỗi hệ thống bị khai thác | Ví dụ |
+| Concept | Attacker Action | System Flaw Exploited | Example |
 | --- | --- | --- | --- |
-| **Token substitution** | Dùng token A thay token B mà bên nhận cần | Không ràng buộc đúng **mục đích/recipient/context** | AT `aud=hr-api` được payroll chấp nhận |
-| **Bearer token replay** | Gửi lại **cùng một token** vốn được chấp nhận trước đó | Bearer credential bị sao chép, không sender-bound hoặc chưa revoked | AT của Alice bị đánh cắp và gửi lặp đến HR API |
-| **Authorization code replay** | Đổi lại **cùng authorization code** | AS không bảo đảm code **single-use** | Code C1 được đổi thành hai bộ AT/RT |
-| **Authorization code injection / login CSRF** | Đưa code của transaction khác vào callback của victim | RP thiếu `state`/PKCE/issuer binding | Alice bị đăng nhập vào account attacker |
-| **Token theft** | Đánh cắp AT/RT/ID token hoặc proof key | Lộ credential ở logs/XSS/proxy/storage | RT bị lấy từ browser local storage |
-| **Confused deputy** | Dụ một thành phần có quyền thực hiện thao tác trái ý định policy | Service sử dụng authority sai người/recipient | API gateway dùng service-admin AT để xử lý yêu cầu không được Alice phép |
-| **Cross-JWT confusion** | Trình một JWT đúng chữ ký nhưng sai loại JWT | Validator dùng chung, không kiểm type/purpose | ID token được chấp nhận như OAuth AT |
+| **Token substitution** | Uses token A in place of token B expected by the recipient | Fails to bind **purpose/recipient/context** properly | AT `aud=hr-api` accepted by payroll |
+| **Bearer token replay** | Resends the **same token** previously accepted | Copied bearer credential, not sender-bound or not revoked | Alice's AT stolen and replayed to HR API |
+| **Authorization code replay** | Exchanges the **same authorization code** again | AS fails to enforce **single-use** codes | Code C1 exchanged for two AT/RT pairs |
+| **Authorization code injection / login CSRF** | Injects a code from another transaction into the victim's callback | RP lacks `state`/PKCE/issuer binding | Alice is logged into the attacker's account |
+| **Token theft** | Steals AT/RT/ID token or proof key | Credential leaks via logs/XSS/proxy/storage | RT stolen from browser local storage |
+| **Confused deputy** | Tricks a privileged component into acting against policy intent | Service exercises authority for the wrong user/recipient | API gateway uses service-admin AT for an action Alice isn't allowed |
+| **Cross-JWT confusion** | Presents a validly signed JWT of the wrong JWT type | Shared validator skips type/purpose checks | ID token accepted as an OAuth AT |
 
-Các loại tấn công **có thể đồng thời xảy ra**. Attacker có thể đánh cắp AT dành cho `hr-api` rồi **replay** nó tại `payroll-api`; phần **replay** là gửi lại credential, phần **substitution** là đưa credential sai audience vào hệ thống nhận.
+Attack types **can happen simultaneously**. An attacker may steal an AT intended for `hr-api` and **replay** it at `payroll-api`; **replay** is resending the credential, while **substitution** is presenting a wrong-audience credential to the receiving system.
 
-### 2.1. Một token “đúng chữ ký” vẫn có thể sai ngữ cảnh
+### 2.1. A "Validly Signed" Token Can Still Have the Wrong Context
 
-Giả sử hai JSON Web Tokens cùng được ký bởi AS `https://auth.example.test`:
+Suppose two JSON Web Tokens are both signed by AS `https://auth.example.test`:
 
 ~~~text
 JWT A:
@@ -75,24 +75,24 @@ JWT B:
   purpose = OIDC ID token
 ~~~
 
-Nếu `orders-api` chỉ verify `iss` + chữ ký, nó có thể nhận JWT B, dù B dành cho **RP đăng nhập**, không phải resource server.
+If `orders-api` checks only `iss` + signature, it may accept JWT B, even though B is meant for **RP login**, not a resource server.
 
-### 2.2. “Có scope” chưa chắc “đúng nơi”
+### 2.2. "Having a Scope" Does Not Mean "Right Place"
 
-Hai API có thể cùng tên scope `read` hoặc `profile.read`:
+Two APIs may share scope names like `read` or `profile.read`:
 
 ~~~text
 AT1: aud=inventory-api, scope=read
 AT2: aud=finance-api,   scope=read
 ~~~
 
-Scope không tự định danh resource. Resource server cần kiểm **audience và scope cùng nhau**, sau đó kiểm quyền dữ liệu/tenant. Không cho `finance-api` nhận AT1 chỉ vì chuỗi `read` giống nhau.
+Scopes do not identify resources by themselves. Resource servers must check **audience and scope together**, followed by data/tenant permissions. Never let `finance-api` accept AT1 just because the string `read` matches.
 
-### 2.3. “Token từ OP của công ty” không phải giấy thông hành chung
+### 2.3. "A Token from the Company OP" Is Not a Universal Pass
 
-Một authorization server/OpenID Provider có thể phát nhiều loại JWT cho nhiều consumers: ID token, OAuth AT, client assertion, logout token, JWT-based security event, v.v. **Cùng issuer hoặc cùng signing key không hợp nhất các mục đích này**. RFC 8725 gọi vấn đề này là **cross-JWT confusion** và khuyến nghị thiết kế validation rules loại trừ lẫn nhau.
+An authorization server/OpenID Provider can issue many JWT types for many consumers: ID tokens, OAuth ATs, client assertions, logout tokens, JWT-based security events, etc. **Sharing an issuer or signing key does not merge these purposes.** RFC 8725 calls this **cross-JWT confusion** and recommends mutually exclusive validation rules.
 
-## 3. Mô hình tin cậy: ai cấp, ai nhận, ai được hành động?
+## 3. Trust Model: Who Issues, Who Receives, Who May Act?
 
 ~~~mermaid
 flowchart LR
@@ -106,40 +106,40 @@ flowchart LR
     PAY -->|"aud mismatch: reject"| NOPAY["No payroll access"]
 ~~~
 
-Một **token trust decision** có nhiều tầng:
+A **token trust decision** spans multiple layers:
 
-| Tầng | Câu hỏi bắt buộc | Bên trả lời |
+| Layer | Mandatory Question | Who Answers |
 | --- | --- | --- |
-| **Issuer trust** | Token do **AS nào** phát hành, có nằm trong allowlist của ứng dụng không? | RP hoặc RS |
-| **Cryptographic/state validity** | JWT ký đúng key/alg hay opaque token `active=true` từ AS đáng tin? | RP/RS, JWKS hoặc introspection |
-| **Token purpose** | Đây là **API access token**, hay ID token/RT/client assertion/logout token? | RP/RS theo profile |
-| **Recipient binding** | Token dành cho **chính RP/client hoặc RS** này? | RP/RS qua `aud`/resource contract |
-| **Client/actor binding** | Token được cấp cho client nào, có actor/delegation đúng không? | AS + RP/RS policy |
-| **Principal binding** | Token đại diện user/service nào và đúng login/session/request không? | RP/RS, app authz |
-| **Permission binding** | Granted scopes/roles và tenant/object ACL có cho phép hành động cụ thể? | RS/domain authorization |
-| **Freshness/revocation** | Token còn hạn, chưa bị chặn theo policy và có sender proof nếu bắt buộc? | RS/AS/status service |
+| **Issuer trust** | Which **AS** issued the token, and is it in the app's allowlist? | RP or RS |
+| **Cryptographic/state validity** | Is the JWT signed with the right key/alg, or is the opaque token `active=true` from a trusted AS? | RP/RS, JWKS, or introspection |
+| **Token purpose** | Is this an **API access token**, or an ID token/RT/client assertion/logout token? | RP/RS per profile |
+| **Recipient binding** | Is the token intended for **this exact RP/client or RS**? | RP/RS via `aud`/resource contract |
+| **Client/actor binding** | Which client received the token, and is actor/delegation valid? | AS + RP/RS policy |
+| **Principal binding** | Which user/service does the token represent, and does it match login/session/request? | RP/RS, app authz |
+| **Permission binding** | Do granted scopes/roles and tenant/object ACLs permit the specific action? | RS/domain authorization |
+| **Freshness/revocation** | Is the token unexpired, unrevoked per policy, and paired with sender proof if required? | RS/AS/status service |
 
-**Không được dừng ở tầng chữ ký hoặc `active`** rồi kết luận authorization đã xong.
+**Never stop at signature or `active`** and declare authorization complete.
 
-### 3.1. Các thành phần không được tin lẫn nhau mặc định
+### 3.1. Components Must Not Trust Each Other Implicitly
 
-Một API gateway có thể terminate TLS và verify token, nhưng downstream vẫn cần policy tin cậy theo kiến trúc: audience dành cho **gateway hay từng API**, headers identity có được ký/bảo vệ hay không, service-to-service transport, issuer allowlist và object ACL. **“Cùng VPC” hoặc “cùng công ty” không thay verification.**
+An API gateway may terminate TLS and verify tokens, yet downstream services still need architecture-appropriate trust policies: whether audience targets the **gateway or individual APIs**, whether identity headers are signed/protected, service-to-service transport, issuer allowlists, and object ACLs. **"Same VPC" or "same company" does not replace verification.**
 
-### 3.2. Quy tắc “ràng buộc đúng chiều”
+### 3.2. The "Right-Direction Binding" Rule
 
-Token được phát từ AS **cho một audience**. Bên nhận cần chứng minh:
+A token is issued by the AS **for an audience**. The recipient must verify:
 
 \[
 \text{expectedRecipient} \in \text{token.aud}
 \]
 
-khi profile sử dụng `aud`. Chiều đúng là **RS biết expected audience của mình trước**, rồi so với claim đã xác minh. Không lấy `aud` trong token làm cấu hình để quyết định API nào là expected recipient.
+when the profile uses `aud`. The right direction is that **the RS knows its expected audience beforehand**, then checks the verified claim against it. Never read `aud` out of the token as configuration to decide which API the expected recipient is.
 
-Tương tự, RS biết **trusted issuer** từ configuration; không tin `iss` chưa xác minh để tự tải JWKS/introspection URL tùy ý.
+Similarly, the RS knows its **trusted issuers** from configuration; never trust an unverified `iss` to fetch arbitrary JWKS/introspection URLs.
 
-### 3.3. Chủ thể trong token khác quyền với từng bản ghi
+### 3.3. Subject in the Token Differs from Per-Record Permissions
 
-Một AT có thể có:
+An AT might contain:
 
 ~~~json
 {
@@ -150,11 +150,11 @@ Một AT có thể có:
 }
 ~~~
 
-Ngay cả sau khi ký/`active`, `orders-api` vẫn phải kiểm Alice có được đọc **order 1299** không, order thuộc tenant nào, và quyền bị rút/đổi chưa. Token substitution đôi khi biểu hiện ở mức **principal/object context** chứ không chỉ giữa các API.
+Even after signature/`active`, `orders-api` must still check whether Alice is allowed to read **order 1299**, which tenant the order belongs to, and whether access was revoked/changed. Token substitution sometimes occurs at the **principal/object context** level rather than only across APIs.
 
-## 4. Cross-resource access token substitution: nguồn gốc confused deputy
+## 4. Cross-Resource Access Token Substitution: Root of Confused Deputy
 
-### 4.1. Attack trace kinh điển
+### 4.1. Classic Attack Trace
 
 ~~~mermaid
 sequenceDiagram
@@ -172,9 +172,9 @@ sequenceDiagram
     PAY-->>CL: Unauthorized payroll data
 ~~~
 
-**Lỗi:** payroll tin **issuer key** nhưng không ràng buộc **recipient**. Nếu client có một token hợp lệ ở đâu đó, nó có thể mang token tới các APIs cùng issuer và thử quyền.
+**Flaw:** payroll trusts the **issuer key** without binding the **recipient**. Whenever a client holds a valid token from somewhere, it can carry that token across APIs sharing the issuer and probe permissions.
 
-**Bảo vệ đúng:**
+**Proper defense:**
 
 ~~~text
 payroll-api expected issuer  = https://auth.example.test
@@ -183,58 +183,58 @@ payroll-api required scope    = payroll.read
 payroll-api domain ACL        = verified HR/payroll entitlement
 ~~~
 
-Token `aud=hr-api` phải nhận `401 invalid_token` hoặc kết quả từ chối tương ứng ở token validation layer. Nếu AT đúng audience nhưng thiếu scope `payroll.read`, RS thường trả `403 insufficient_scope` theo RFC 6750; nếu scope đúng nhưng sai owner/tenant, RS vẫn từ chối theo domain policy.
+A token with `aud=hr-api` must receive `401 invalid_token` or an equivalent rejection at the token validation layer. If an AT has the right audience yet lacks `payroll.read`, the RS typically returns `403 insufficient_scope` per RFC 6750; if scope matches yet owner/tenant fails, the RS still denies per domain policy.
 
-### 4.2. Audience là ngăn cách *resource*, không phải tên thương mại
+### 4.2. Audience Separates *Resources*, Not Marketing Names
 
-Hệ thống có thể có API aliases hoặc logical audiences:
+Systems may have API aliases or logical audiences:
 
 ~~~text
 Inventory API expected audience = https://api.example.test/inventory
 Payroll API expected audience   = https://api.example.test/payroll
 ~~~
 
-Một `aud` cụ thể có thể là URI hay identifier theo AS/RS contract; **không suy rằng tất cả phải là hostname thật**. Kiểm tra **exact equality/membership theo profile**; không dùng `startsWith("https://api.example.test")`, domain suffix, regex quá rộng hoặc scope thay audience.
+A specific `aud` can be a URI or identifier per the AS/RS contract; **do not assume every `aud` is a real hostname**. Check **exact equality/membership per profile**; never use `startsWith("https://api.example.test")`, domain suffixes, overly broad regexes, or scope in place of audience.
 
-### 4.3. Token có nhiều audiences
+### 4.3. Multi-Audience Tokens
 
-AT có thể chứa:
+An AT can contain:
 
 ~~~json
 {"aud":["hr-api","employee-profile-api"]}
 ~~~
 
-Nếu AS chủ động phát multi-audience token và cả hai APIs được phép, mỗi RS có thể xác minh mình nằm trong danh sách. Tuy nhiên, việc phát token cho **quá nhiều audiences** làm tăng blast radius nếu token lộ và giảm hiệu quả audience restriction. Security BCP khuyến nghị **recipient restriction**; khi có thể, xin token **audience hẹp** theo resource.
+If the AS intentionally issues a multi-audience token and both APIs are permitted, each RS can verify it is in the list. However, issuing tokens for **too many audiences** increases blast radius upon exposure and weakens audience restriction. Security BCP recommends **recipient restriction**; whenever possible, request **narrow-audience** tokens per resource.
 
-Một attacker không được tự viết `aud` vào token request để được cấp thêm tài nguyên; AS phải kiểm **client registration, grant, user/domain policy** và allowed resources.
+An attacker must never be able to inject extra `aud` values into a token request to gain access to additional resources; the AS must enforce **client registration, grant, user/domain policy**, and allowed resources.
 
 ### 4.4. RFC 8707 Resource Indicators
 
-Trong OAuth, client có thể chỉ rõ resource mục tiêu khi AS hỗ trợ **RFC 8707**:
+In OAuth, clients can specify the target resource when the AS supports **RFC 8707**:
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=employee-portal&scope=orders.read&resource=https%3A%2F%2Fapi.example.test%2Forders&state=<random-state>&code_challenge=<s256-challenge>&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback HTTP/1.1
 Host: auth.example.test
 ~~~
 
-AS đánh giá resource được yêu cầu so với client/user policy, rồi phát AT có audience/resource binding phù hợp. `resource` là **đề nghị của client**, không phải quyền tự cấp audience tùy ý. RS đối chiếu `aud` thực tế với expected audience, **không** tin rằng client đã gửi resource request đúng.
+The AS evaluates the requested resource against client/user policy, then issues an AT with appropriate audience/resource binding. `resource` is a **client request**, not a right to self-grant arbitrary audiences. The RS still compares the actual `aud` against its expected audience, **never** trusting that the client requested the right resource.
 
-### 4.5. Bẫy “one token for all microservices”
+### 4.5. The "One Token for All Microservices" Trap
 
-Một gateway nhận AT `aud=api-gateway` rồi forward nguyên token tới `payments-service`, `hr-service` và `inventory-service`. Nếu downstream chỉ tin gateway network, cần làm rõ liệu API services có **được phép coi gateway là recipient/authorization enforcement point** hay không. Các rủi ro:
+A gateway receives an AT with `aud=api-gateway` and forwards the raw token to `payments-service`, `hr-service`, and `inventory-service`. If downstream services trust only the gateway network, clarify whether API services are **allowed to treat the gateway as their recipient/authorization enforcement point**. Risks include:
 
-- Dịch vụ downstream bị expose trực tiếp mà thiếu authentication.
-- Gateway gửi token intended for one API tới API khác.
-- Client đưa header `X-User`/`X-Scope` giả để impersonate gateway.
-- Một token có quyền quá rộng bị lộ có thể truy cập nhiều services.
+- Downstream services exposed directly without authentication.
+- Gateway forwarding a token meant for one API to another API.
+- Clients sending forged `X-User`/`X-Scope` headers to impersonate the gateway.
+- A single leaked broad token granting access across many services.
 
-Hướng khắc phục là **mô hình trust rõ**: gateway verify expected audience và route policy; downstream nhận **internal service-bound token hoặc signed/trusted identity context**, có mTLS/network controls; khi cần delegation, AS phát **đúng token cho downstream** qua token exchange. Không giải quyết bằng cách bỏ mọi audience check.
+The remedy is an **explicit trust model**: the gateway validates expected audience and route policy; downstream services receive **internal service-bound tokens or signed/trusted identity contexts** over mTLS/network controls; when delegation is needed, the AS issues the **right token for downstream** via token exchange. Never solve this by dropping all audience checks.
 
-## 5. Cross-token-type substitution: ID token, access token, refresh token và assertion
+## 5. Cross-Token-Type Substitution: ID Token, Access Token, Refresh Token, and Assertion
 
-### 5.1. ID token OIDC không phải API access token
+### 5.1. OIDC ID Tokens Are Not API Access Tokens
 
-OIDC login có thể cấp ID token:
+An OIDC login can issue an ID token:
 
 ~~~json
 {
@@ -247,24 +247,24 @@ OIDC login có thể cấp ID token:
 }
 ~~~
 
-**RP `employee-portal`** dùng ID token **đã được xác minh** để nhận diện Alice trong phiên login. **`orders-api`** không được chấp nhận ID token như AT, kể cả:
+**RP `employee-portal`** uses the **verified** ID token to identify Alice in the login session. **`orders-api`** must never accept the ID token as an AT, even if:
 
-- Chữ ký của OP đúng.
-- `sub` là Alice.
-- Token có `exp` chưa hết.
-- RP và RS cùng sử dụng JWKS của OP.
+- The OP signature is valid.
+- `sub` is Alice.
+- The token has not reached `exp`.
+- The RP and RS share the OP's JWKS.
 
-ID token có `aud` là **OAuth client/RP**, trong khi OAuth AT phải dành cho **resource API**. Nhận ID token như AT có thể làm lộ authentication assertion, bỏ qua scope/resource grants và tạo đường nâng quyền.
+An ID token's `aud` is the **OAuth client/RP**, whereas an OAuth AT must target a **resource API**. Accepting an ID token as an AT can expose authentication assertions, bypass scope/resource grants, and create privilege escalation paths.
 
-### 5.2. Refresh token không được dùng tại RS
+### 5.2. Refresh Tokens Must Never Be Used at an RS
 
-Refresh token là credential để client xin AT mới tại **token endpoint của AS**. Nó có thể là opaque hoặc JWT theo AS; định dạng không thay mục đích. Resource server phải từ chối RT trong `Authorization: Bearer <refresh-token>`.
+A refresh token is a credential for clients to request new ATs at the **AS token endpoint**. It can be opaque or JWT depending on the AS; format does not alter purpose. Resource servers must reject RTs in `Authorization: Bearer <refresh-token>`.
 
-Nếu RS gọi introspection và AS trả một response có `active=true` cho RT, **RS vẫn không được coi RT là access token**. Đúng token **purpose** phải được ràng buộc trong AS introspection contract và RS validation.
+If an RS calls introspection and the AS returns `active=true` for an RT, **the RS still must not treat the RT as an access token**. True token **purpose** must be enforced via the AS introspection contract and RS validation.
 
-### 5.3. Client assertion (`private_key_jwt`) không phải AT
+### 5.3. Client Assertions (`private_key_jwt`) Are Not ATs
 
-Một confidential client có thể xác thực tại token endpoint bằng JWT assertion:
+A confidential client may authenticate at the token endpoint using a JWT assertion:
 
 ~~~json
 {
@@ -276,19 +276,19 @@ Một confidential client có thể xác thực tại token endpoint bằng JWT 
 }
 ~~~
 
-Assertion này chứng minh **client authentication** cho AS theo profile phù hợp, **không** cấp quyền gọi `orders-api`. Nếu RS cùng tin một số signing keys và chỉ nhìn chữ ký, nó có thể nhận client assertion như OAuth AT. Phải kiểm **issuer profile, token type, audience, scope và principal semantics**; JWT signature valid không thay AT authorization.
+This assertion proves **client authentication** to the AS under the relevant profile; it **does not** grant permission to call `orders-api`. If an RS trusts some of the same signing keys and checks only the signature, it could accept a client assertion as an OAuth AT. Enforce **issuer profile, token type, audience, scope, and principal semantics**; a valid JWT signature does not substitute for AT authorization.
 
-### 5.4. Logout Token/DPoP proof cũng không phải AT
+### 5.4. Logout Tokens and DPoP Proofs Are Also Not ATs
 
-- **OIDC Back-Channel Logout Token** là JWT event thông báo RP kết thúc session, có event claim riêng; không dùng làm bearer AT.
-- **DPoP proof** là JWT chứng minh người gọi đang giữ một khóa và bind HTTP method/URI theo DPoP profile; nó **không** là access token cấp scopes.
-- **Access token có `cnf`** biểu thị sender constraint cần kiểm cùng proof/certificate, không phải một DPoP proof độc lập là đủ.
+- **OIDC Back-Channel Logout Token:** a JWT event notifying the RP to terminate a session, carrying dedicated event claims; never use as a bearer AT.
+- **DPoP proof:** a JWT proving the caller holds a key and binding HTTP method/URI per the DPoP profile; it is **not** an access token granting scopes.
+- **An access token with `cnf`:** indicates a sender constraint requiring verification alongside a proof/certificate—a standalone DPoP proof is not sufficient on its own.
 
-Một parser chung có thể decode cả bốn, nhưng **validation profiles phải tách**: keys/issuers/typ/aud/required claims và endpoints khác nhau.
+A shared parser may decode all four, but **validation profiles must be kept separate**: keys, issuers, `typ`, `aud`, required claims, and endpoints all differ.
 
-### 5.5. RFC 8725 và `typ`: explicit typing giảm cross-JWT confusion
+### 5.5. RFC 8725 and `typ`: Explicit Typing Mitigates Cross-JWT Confusion
 
-JWT Best Current Practices (RFC 8725) khuyến nghị **explicit typing** và validation rules phân biệt cho các JWT application contexts. OAuth JWT access-token profile **RFC 9068** dùng header:
+JWT Best Current Practices (RFC 8725) recommends **explicit typing** and distinct validation rules for different JWT application contexts. The OAuth JWT access-token profile **RFC 9068** uses the header:
 
 ~~~json
 {
@@ -298,17 +298,17 @@ JWT Best Current Practices (RFC 8725) khuyến nghị **explicit typing** và va
 }
 ~~~
 
-Với profile sử dụng `at+jwt`, RS phải verify type theo profile, **không chỉ dựa vào ba đoạn Base64url**. Nhưng `typ=at+jwt` do attacker đặt trong header **chưa được xác minh**; phải verify JWS + trusted issuer/key rồi mới tin toàn bộ token. Không coi `typ` một mình thay audience/scope validation.
+For profiles using `at+jwt`, the RS must verify the type per profile—**not merely check for three Base64url segments**. However, `typ=at+jwt` placed by an attacker in an **unverified** header means nothing; verify JWS + trusted issuer/key before trusting the token. Never treat `typ` alone as a replacement for audience/scope validation.
 
-**Cẩn trọng tương thích:** Không phải mọi AS đều phát JWT AT theo RFC 9068 hoặc dùng `typ=at+jwt`. Nếu contract cho legacy JWT AT có type khác, cần profile validator riêng có **những điều kiện loại trừ ID token/client assertions một cách chắc chắn**; đừng tự bỏ type checks hoặc ngầm chấp nhận mọi JWT được OP ký.
+**Compatibility caution:** Not every AS issues JWT ATs per RFC 9068 or sets `typ=at+jwt`. If contracts for legacy JWT ATs specify another type, write a dedicated profile validator with **rules that reliably exclude ID tokens and client assertions**; never drop type checks or implicitly accept any JWT signed by the OP.
 
-## 6. Token substitution trong OIDC login: nhận đúng người và đúng phiên
+## 6. Token Substitution in OIDC Login: Right Person, Right Session
 
-Khi một Relying Party (RP) thực hiện OIDC Authorization Code Flow, token substitution không chỉ nhắm tới API; nó còn có thể làm RP **gắn session của user này vào kết quả xác thực của user khác** hoặc nhầm OP issuer.
+When a Relying Party (RP) executes the OIDC Authorization Code Flow, token substitution does not only target APIs; it can also cause the RP to **bind one user's session to another user's authentication result** or confuse OP issuers.
 
-### 6.1. ID token bị tráo giữa hai authorization transactions
+### 6.1. ID Token Swapped Between Two Authorization Transactions
 
-Giả sử Alice và Bob cùng đăng nhập:
+Suppose Alice and Bob log in concurrently:
 
 ~~~text
 Transaction T-A:
@@ -320,82 +320,82 @@ Transaction T-B:
   ID token I-B: sub=bob, nonce=N-B, aud=client-X
 ~~~
 
-Nếu RP nhận callback của T-A nhưng tạo login session bằng I-B chỉ vì chữ ký hợp lệ và `aud=client-X`, nó đã bị **ID-token substitution/session mix-up**. RP cần:
+If the RP receives T-A's callback yet creates a login session using I-B just because the signature is valid and `aud=client-X`, it has suffered **ID-token substitution/session mix-up**. The RP must:
 
-- Ràng buộc callback vào browser authorization transaction bằng `state`, và kiểm issuer theo flow/mix-up protection.
-- Bảo vệ `code_verifier` đúng transaction; AS kiểm PKCE và code binding.
-- Kiểm **ID token signature, `iss`, `aud`, `exp`, `iat` và `nonce` khi đã gửi/yêu cầu** cùng những điều kiện OIDC liên quan (`azp`, `auth_time`...).
-- Tạo session theo **`(iss, sub)` đã xác minh**, không theo email từ response ngoài.
+- Bind the callback to the browser authorization transaction using `state`, and verify issuer per flow/mix-up protections.
+- Protect `code_verifier` per transaction; the AS enforces PKCE and code binding.
+- Verify **ID token signature, `iss`, `aud`, `exp`, `iat`, and `nonce` when sent/required**, along with relevant OIDC conditions (`azp`, `auth_time`, etc.).
+- Establish sessions by verified **`(iss, sub)`**, never by email from an external response.
 
-Lưu ý: `nonce` trong OIDC Authorization Code Flow có thể là optional theo một số trường hợp của Core, nhưng nếu RP **đã gửi nonce** thì phải kiểm đúng khi ID token trả về. Một policy có thể yêu cầu nonce cho mọi login; không gỡ kiểm nonce chỉ vì flow là code+PKCE.
+Note: `nonce` in the OIDC Authorization Code Flow may be optional in certain Core cases, yet if the RP **sent `nonce`**, it must verify it strictly when the ID token returns. A policy may require `nonce` for every login; never disable `nonce` verification merely because the flow uses code+PKCE.
 
-### 6.2. `state`, PKCE và nonce giải quyết ba việc khác nhau
+### 6.2. `state`, PKCE, and `nonce` Solve Three Different Problems
 
-| Cơ chế | Ngăn chủ yếu | Không thay thế |
+| Mechanism | Primarily Prevents | Does Not Replace |
 | --- | --- | --- |
-| OAuth `state` | Callback/login CSRF, transaction mix-up tại RP | ID token cryptographic validation |
-| PKCE `S256` | Code interception/redeem bởi bên không có verifier | ID token issuer/audience/nonce checks |
-| OIDC `nonce` | Token replay/substitution vào authentication transaction | AS authorization code single-use |
-| OIDC `iss` validation | Token đến từ đúng OP | Đúng user session/tenant/role |
-| `aud`/`azp` khi áp dụng | Token dành cho đúng RP/client | Token có còn session-bound hoặc user có role không |
+| OAuth `state` | Callback/login CSRF, RP transaction mix-up | Cryptographic ID token validation |
+| PKCE `S256` | Code interception/redemption without verifier | ID token issuer/audience/nonce checks |
+| OIDC `nonce` | Token replay/substitution into an auth transaction | AS single-use authorization code enforcement |
+| OIDC `iss` validation | Ensures token came from the right OP | Right user session/tenant/role |
+| `aud`/`azp` as applicable | Ensures token targets the right RP/client | Whether token is still session-bound or user holds roles |
 
-Một implementation chỉ so `nonce` nhưng bỏ `iss` có thể nhận token từ issuer lạ cùng cấu trúc. Một implementation chỉ so `state` nhưng không verify ID token signature cũng không an toàn. **Phải có chuỗi xác minh đầy đủ**.
+An implementation comparing only `nonce` while skipping `iss` may accept a structurally identical token from an unknown issuer. An implementation checking only `state` without verifying the ID token signature is also unsafe. **The full verification chain is required.**
 
-### 6.3. `azp` và nhiều audiences trong ID token
+### 6.3. `azp` and Multiple Audiences in ID Tokens
 
-OIDC ID token có thể có `aud` dạng array. Nếu nhiều audiences, OIDC Core có các quy tắc liên quan **`azp` (authorized party)**. RP không nên:
+An OIDC ID token can carry `aud` as an array. With multiple audiences, OIDC Core defines rules around **`azp` (authorized party)**. An RP must never do:
 
 ~~~text
 if (aud contains "some-client-in-company") allow login;
 ~~~
 
-Mà phải so với **client_id chính mình** và kiểm `azp` khi OIDC profile yêu cầu, cùng issuer/signature/time/nonce. `azp` **không phải scope** và không cho phép RP dùng ID token của client B tại client A.
+Instead, match **its own `client_id`** and verify `azp` when required by the OIDC profile, alongside issuer/signature/timestamps/nonce. `azp` is **not a scope** and does not let an RP accept client B's ID token at client A.
 
-### 6.4. UserInfo `sub` substitution
+### 6.4. UserInfo `sub` Substitution
 
-RP đã xác minh ID token:
+An RP verifies an ID token:
 
 ~~~json
 {"iss":"https://auth.example.test","sub":"alice","aud":"employee-portal"}
 ~~~
 
-Sau đó gọi UserInfo bằng OAuth AT nhưng do cache key thiếu user/AT, nhận:
+Then calls UserInfo with the OAuth AT, but due to a cache key missing user/AT, receives:
 
 ~~~json
 {"sub":"bob","email":"alice@example.test"}
 ~~~
 
-**OIDC RP bắt buộc so UserInfo `sub` khớp chính xác với ID token `sub`** và **không dùng UserInfo response** khi khác. Email giống nhau không đủ; email có thể đổi, bị tái sử dụng hoặc không được xác minh như identity key. Cần cache UserInfo ràng buộc issuer/subject/token/session và áp data-minimization policy.
+**OIDC RPs must verify that UserInfo `sub` exactly matches the ID token `sub`** and **never use the UserInfo response** if they differ. Matching email is insufficient; emails can change, be reused, or lack verification as identity keys. Key UserInfo caches by issuer/subject/token/session and apply data-minimization policies.
 
-### 6.5. Account linking bằng email là substitution theo danh tính
+### 6.5. Account Linking by Email Is Identity Substitution
 
-Một RP cho phép “Đăng nhập bằng công ty” từ nhiều issuers. Nó dùng email làm khóa và ghép tài khoản:
+An RP allows "Sign in with company" from multiple issuers, using email as the key to link accounts:
 
 ~~~text
 OP-A: iss=A, sub=alice-123, email=manager@example.test
 OP-B: iss=B, sub=unknown-999, email=manager@example.test
-→ RP gộp vào cùng local admin account.
+→ RP merges them into the same local admin account.
 ~~~
 
-Nếu OP-B không được tin để chứng minh quyền sở hữu tài khoản tại OP-A, attacker có thể **substitute identity** bằng claims superficially giống nhau. Key external identity nên dùng **`(issuer, subject)`** đã verify; account linking yêu cầu proof/approval độc lập, không tự suy từ email hoặc `email_verified`. Role/tenant cũng phải đến từ nguồn được phê duyệt, không từ text claims tùy ý.
+If OP-B is not trusted to vouch for account ownership at OP-A, an attacker can **substitute identity** using superficially matching claims. External identity keys should use verified **`(issuer, subject)`**; account linking requires independent proof/approval rather than auto-inferring from `email` or `email_verified`. Roles/tenants must also come from approved sources, never arbitrary text claims.
 
-### 6.6. Authorization response mix-up
+### 6.6. Authorization Response Mix-Up
 
-RP hỗ trợ OP-A và OP-B nhưng callback không ràng buộc expected issuer và client registration theo `state`. Attacker khiến RP gửi code/PKCE verifier dành cho OP-A sang **token endpoint của OP-B**; OP-B có thể thu credential hoặc trả token khác ý định.
+An RP supports OP-A and OP-B, yet its callback fails to bind expected issuer and client registration to `state`. An attacker tricks the RP into sending a code/PKCE verifier meant for OP-A to **OP-B's token endpoint**; OP-B can harvest credentials or return unintended tokens.
 
 Defense:
 
-1. Mapping `state → expected issuer, client registration, redirect, verifier, nonce`.
-2. Đối chiếu authorization response `iss` khi RFC 9207/profile yêu cầu hoặc có hỗ trợ.
-3. Chỉ gọi **trusted token endpoint** của registration gốc.
-4. Xác minh ID token `iss`, `aud`, `nonce` theo transaction.
-5. Không thử tuần tự nhiều OP endpoints khi token exchange lỗi.
+1. Map `state → expected issuer, client registration, redirect, verifier, nonce`.
+2. Match the authorization response `iss` when RFC 9207/profile requires or supports it.
+3. Call **only the trusted token endpoint** of the original registration.
+4. Verify ID token `iss`, `aud`, and `nonce` per transaction.
+5. Never retry across multiple OP endpoints sequentially when token exchange fails.
 
-Đây là **mix-up/token-substitution related threat**, không được giải quyết bằng việc “cả hai OP đều được công ty chấp nhận” nếu policy phân biệt tenant/client/identity.
+This is a **mix-up/token-substitution related threat**, not solved by claiming "both OPs are company-approved" when policies distinguish tenants, clients, or identities.
 
-## 7. Multi-issuer, JWKS và algorithm confusion
+## 7. Multi-Issuer, JWKS, and Algorithm Confusion
 
-### 7.1. Kịch bản `kid` giống nhau giữa hai issuers
+### 7.1. Scenario: Same `kid` Across Two Issuers
 
 ~~~text
 Issuer A: https://auth-a.example.test  → JWKS { kid: "key-1", key: A }
@@ -403,11 +403,11 @@ Issuer B: https://auth-b.example.test  → JWKS { kid: "key-1", key: B }
 JWT B:    iss = B, kid = "key-1", aud = orders-api
 ~~~
 
-Nếu một validator ghép mọi keys thành `Map<kid, PublicKey>` toàn cục, `kid` collision có thể chọn sai key hoặc kết hợp issuer/trust boundary không đúng. **Key ID không phải định danh toàn cục**; nó có ý nghĩa trong **trusted issuer/key set** và phải đi cùng configured algorithm policies.
+If a validator merges all keys into a global `Map<kid, PublicKey>`, a `kid` collision can pick the wrong key or blur issuer/trust boundaries. **Key ID is not a global identifier**; it has meaning only within a **trusted issuer/key set** alongside configured algorithm policies.
 
-### 7.2. Không lấy JWKS URI từ token chưa verify
+### 7.2. Never Fetch JWKS URIs from Unverified Tokens
 
-Attacker gửi JWT header:
+An attacker sends a JWT header:
 
 ~~~json
 {
@@ -417,19 +417,19 @@ Attacker gửi JWT header:
 }
 ~~~
 
-Nếu API tự tải `jku` rồi dùng public key của attacker, attacker có thể tạo JWT `iss`/`aud`/`scope` tùy ý và qua chữ ký. Đây là **key trust/SSRF flaw**, có thể trở thành token substitution vì một attacker-signed token được chấp nhận như AS token.
+If the API fetches `jku` and trusts the attacker's public key, the attacker can forge arbitrary `iss`/`aud`/`scope` JWTs that pass signature checks. This is a **key trust/SSRF flaw** that enables token substitution by accepting an attacker-signed token as an AS token.
 
-RS phải có:
+The RS must maintain:
 
-- Danh sách **expected issuers** và **JWKS endpoints đã được cấu hình/phê duyệt**.
-- Kết nối HTTPS đúng chứng chỉ và hostname cho JWKS.
-- **Algorithm allowlist**, không theo `alg` tự chọn; không chấp nhận `none` cho signed JWT AT.
-- Key selection trong **issuer-specific trust set**; không cho `kid` thay issuer.
-- Validation profile phù hợp `typ`, `aud` và claims, ngay cả sau khi signature valid.
+- A list of **expected issuers** and **pre-configured/approved JWKS endpoints**.
+- Properly certificate- and hostname-verified HTTPS connections for JWKS.
+- An **algorithm allowlist** rather than obeying arbitrary `alg`; reject `none` for signed JWT ATs.
+- Key lookup strictly within the **issuer-specific trust set**; never let `kid` override issuer.
+- Profile validation for `typ`, `aud`, and claims, even after signature success.
 
-### 7.3. Multiple trusted issuers không có nghĩa issuer nào cũng cấp mọi resource
+### 7.3. Multiple Trusted Issuers Does Not Mean Every Issuer Grants Every Resource
 
-Một API có thể chấp nhận AT từ AS nội bộ và AS đối tác:
+An API may accept ATs from an internal AS and a partner AS:
 
 ~~~text
 Issuer internal:
@@ -442,38 +442,38 @@ Issuer partner:
   authorized client types = partner integrations
 ~~~
 
-Nếu validator chỉ kiểm token issuer thuộc {internal, partner} rồi cho mọi `orders.write`, partner có thể dùng token có claim tương tự để nâng quyền. Cần policy **issuer × audience × scope × client × tenant**; không ghép claim semantics giữa issuers khi chưa có hợp đồng ánh xạ.
+If the validator checks only that the issuer is in `{internal, partner}` and permits any `orders.write`, a partner can issue a token with matching claims to escalate privileges. Enforce an **issuer × audience × scope × client × tenant** policy; never merge claim semantics across issuers without an explicit mapping contract.
 
-### 7.4. Algorithm confusion và type confusion khác nhau nhưng cộng hưởng
+### 7.4. Algorithm Confusion and Type Confusion Differ Yet Compound
 
-- **Algorithm confusion:** parser dùng sai thuật toán/khóa, khiến chữ ký giả mạo có thể được chấp nhận.
-- **Token-type confusion:** parser verify đúng chữ ký nhưng sử dụng JWT không đúng mục đích.
-- **Issuer confusion:** token ký hợp lệ bởi issuer B nhưng API yêu cầu issuer A.
+- **Algorithm confusion:** the parser uses the wrong algorithm/key, letting forged signatures pass.
+- **Token-type confusion:** the parser verifies the right signature, yet uses the JWT for the wrong purpose.
+- **Issuer confusion:** a token validly signed by issuer B is accepted where issuer A is required.
 
-Một validator an toàn phải chặn **cả ba**; sửa `typ` mà vẫn follow untrusted `jku` không đủ, và khóa đúng mà bỏ `aud` cũng không đủ.
+A secure validator must block **all three**; enforcing `typ` while still following untrusted `jku` is insufficient, and using the right key while skipping `aud` is also insufficient.
 
-### 7.5. Rotation/compromise không được làm fail-open
+### 7.5. Rotation/Compromise Must Never Fail Open
 
-Khi AS rotate signing keys, RS tải trusted JWKS mới có kiểm soát. Token có `kid` lạ khi JWKS endpoint đang outage phải **bị từ chối nếu không thể verify bằng khóa tin cậy**, không được fallback “mọi token từ IP nội bộ đều tin”.
+When an AS rotates signing keys, the RS fetches the updated trusted JWKS in a controlled way. A token carrying an unknown `kid` during a JWKS outage must **be rejected if it cannot be verified with trusted keys**—never fall back to "trust any token from internal IPs."
 
-Khi key bị compromise, token substitution/forgery trở nên nguy hiểm hơn; cần incident plan rút key, revoke/denylist tokens theo policy và kiểm tra audience/type/issuer sau rotate. **Key rotation không thay account, tenant hoặc object authorization**.
+When a key is compromised, token substitution/forgery risk escalates; maintain an incident plan to pull the key, revoke/denylist tokens per policy, and verify audience/type/issuer post-rotation. **Key rotation does not replace account, tenant, or object authorization.**
 
-## 8. Token substitution qua subject, client, tenant và quyền nghiệp vụ
+## 8. Token Substitution Across Subject, Client, Tenant, and Business Permissions
 
-### 8.1. Subject mismatch: token của Bob dùng trong phiên Alice
+### 8.1. Subject Mismatch: Bob's Token Used in Alice's Session
 
-Một BFF có server-side token cache sai:
+A BFF has a broken server-side token cache:
 
 ~~~text
 cacheKey = "orders-api"
 cacheValue = access token for Bob
 ~~~
 
-Khi Alice gửi request, BFF lấy token của Bob và gọi orders. RS verify token hợp lệ và trả dữ liệu của Bob; ứng dụng có thể hiển thị data sai user. Đây là **cross-user token substitution** do cache/session binding thiếu. Đừng chỉ tập trung attacker gửi token trực tiếp: **hệ thống nội bộ cũng có thể tự tráo token**.
+When Alice makes a request, the BFF retrieves Bob's token and calls orders. The RS validates the token and returns Bob's data; the app may display the wrong user's data. This is **cross-user token substitution** caused by missing cache/session binding. Do not focus solely on attackers submitting tokens directly: **internal systems can swap tokens themselves**.
 
-Cache key cần phản ánh **issuer, client/authorized-client registration, subject/actor, session/tenant, resource/audience, scopes, grant/version**, tùy loại token. Token cache phải được bảo vệ, không chứa raw bearer tokens trong metric labels.
+Cache keys should include **issuer, client/authorized-client registration, subject/actor, session/tenant, resource/audience, scopes, and grant/version**, as appropriate for the token type. Protect token caches and never emit raw bearer tokens in metric labels.
 
-### 8.2. Tenant substitution
+### 8.2. Tenant Substitution
 
 ~~~text
 AT:
@@ -487,17 +487,17 @@ Request:
   GET /tenants/company-b/orders
 ~~~
 
-Nếu RS chỉ kiểm `scope=orders.read` mà không enforce tenant của token/principal đối với **order records thực tế**, Alice có thể đọc tenant B. Token không thể tự được “đổi tenant” bằng query/header:
+If the RS checks only `scope=orders.read` without enforcing the token/principal's tenant against **actual order records**, Alice can read tenant B. A token cannot be "switched to another tenant" via a query or header:
 
 ~~~http
 X-Tenant-Id: company-b
 ~~~
 
-chỉ vì client gửi. Tenant context phải đến từ verified token/trusted session/domain mapping, và RS xác minh object owner/tenant bằng data store. **Token hợp lệ ở tenant A không tự cấp quyền tenant B.**
+just because the client sent it. Tenant context must come from the verified token, trusted session, or domain mapping, and the RS must verify object owner/tenant in the data store. **A valid token in tenant A never grants tenant B access.**
 
-### 8.3. Client substitution và machine identity
+### 8.3. Client Substitution and Machine Identity
 
-AS cấp AT:
+An AS issues an AT:
 
 ~~~json
 {
@@ -509,24 +509,24 @@ AS cấp AT:
 }
 ~~~
 
-Đó có thể là **Client Credentials** token cho service, không mang một end-user Alice. Nếu backend nhận token này như **user-delegated token** và cho phép hành động “thay Alice”, đó là confused deputy. RS phải hiểu **token grant/principal model** theo AS contract và domain authorization.
+This may be a **Client Credentials** service token, representing no end-user Alice. If a backend treats this token as a **user-delegated token** and permits actions "on Alice's behalf," that is a confused deputy. The RS must understand the **token grant/principal model** per the AS contract and domain authorization.
 
-Không tự hiểu `client_id` là user, `sub` luôn là người, hoặc service AT là quyền admin phổ quát.
+Never assume `client_id` is a user, `sub` is always a human, or a service AT is universal admin authority.
 
-### 8.4. Same subject không đồng nghĩa cùng authority
+### 8.4. Same Subject Does Not Mean Same Authority
 
-Một người Alice có thể nhận:
+One person, Alice, can receive:
 
 ~~~text
 AT1: client=employee-portal, scope=profile.read, aud=hr-api
 AT2: client=finance-console, scope=invoice.approve, aud=finance-api
 ~~~
 
-`sub` giống nhau không làm AT1 có quyền `invoice.approve`. AuthZ phụ thuộc **token grant context, resource, scopes, client type/role/actor và domain policy**.
+Having the same `sub` does not give AT1 `invoice.approve` permission. AuthZ depends on **token grant context, resource, scopes, client type/role/actor, and domain policy**.
 
-### 8.5. Token exchange không được làm mất ranh giới actor/subject
+### 8.5. Token Exchange Must Preserve Actor/Subject Boundaries
 
-Ở hệ thống microservices, service A nhận user AT `aud=service-a` rồi cần gọi service B. **Không** forward nguyên AT đó như thể `aud=service-b`. Khi cần bảo toàn delegation/actor, xem xét **OAuth 2.0 Token Exchange (RFC 8693)**:
+In microservices, service A receives a user AT `aud=service-a` and needs to call service B. **Never** forward that raw AT as if `aud=service-b`. When delegation/actor tracking must be preserved, consider **OAuth 2.0 Token Exchange (RFC 8693)**:
 
 ~~~text
 Incoming:
@@ -544,17 +544,17 @@ Outgoing:
   subject/actor preserved and validated as agreed
 ~~~
 
-Token exchange **không tự động cấp quyền**: AS phải kiểm client actor, subject token, target resource, allowed scopes và anti-delegation escalation. RS B vẫn kiểm token type, issuer, audience, scope và ACL/actor semantics.
+Token exchange **does not automatically grant permissions**: the AS must validate the client actor, subject token, target resource, allowed scopes, and anti-escalation rules. Service B still checks token type, issuer, audience, scope, and ACL/actor semantics.
 
-### 8.6. Identity mapping và pairwise subject
+### 8.6. Identity Mapping and Pairwise Subjects
 
-OIDC có thể dùng **pairwise `sub`** khiến cùng user có `sub` khác nhau giữa sectors/RPs. Không tự ghép identities ở các issuers/sectors chỉ bằng email hoặc giá trị `sub` tương tự. Một mapping sai có thể dẫn đến token substitution giữa users hoặc accounts đã từng được cấp cùng email.
+OIDC may use **pairwise `sub`** values, giving the same user different `sub` values across sectors/RPs. Never auto-merge identities across issuers/sectors based solely on email or similar `sub` strings. Incorrect mapping can cause token substitution across users or accounts that previously shared an email.
 
-## 9. Opaque token và RFC 7662 introspection: `active=true` chưa đủ
+## 9. Opaque Tokens and RFC 7662 Introspection: `active=true` Is Not Enough
 
-### 9.1. Introspection có thể trả metadata khác nhau theo caller
+### 9.1. Introspection Can Return Different Metadata Per Caller
 
-Một RS có thể gửi opaque AT tới AS theo **RFC 7662**:
+An RS can send an opaque AT to the AS per **RFC 7662**:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -565,7 +565,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>&token_type_hint=access_token
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -580,9 +580,9 @@ Response minh họa:
 }
 ~~~
 
-`active` là trường **bắt buộc** của RFC 7662 response; `iss`, `aud`, `scope`, `sub` và các metadata khác là **tùy chọn theo AS/token/caller contract**. `active=true` có nghĩa token được AS coi active theo ngữ cảnh introspection, **không chứng minh** token dành cho RS đang hỏi hay client có quyền object.
+`active` is the **required** field in an RFC 7662 response; `iss`, `aud`, `scope`, `sub`, and other metadata are **optional per the AS/token/caller contract**. `active=true` means the AS considers the token active in the introspection context; it **does not prove** the token is meant for the querying RS or that the client has object permissions.
 
-### 9.2. Introspection substitution
+### 9.2. Introspection Substitution
 
 ~~~text
 Token T1:
@@ -596,83 +596,83 @@ BAD payments-api:
   if active then allow /payments.
 ~~~
 
-Vì payments bỏ `aud`, nó chấp nhận token sai resource dù không có JWT local validation. **Opaque format không tự bảo vệ chống cross-resource token substitution**.
+Because payments skipped `aud`, it accepts a wrong-resource token even without local JWT validation. **The opaque format does not inherently prevent cross-resource token substitution.**
 
-### 9.3. Nếu `aud` không có trong introspection response
+### 9.3. What If `aud` Is Absent from the Introspection Response?
 
-Theo RFC 7662, AS không bắt buộc trả `aud`. Có hai cách tiếp cận bảo mật **khi contract thực sự cho phép**:
+Under RFC 7662, the AS is not required to return `aud`. Two secure approaches exist **when the contract genuinely supports them**:
 
-1. **AS trả `aud`/resource metadata** và RS kiểm expected recipient.
-2. **AS ràng buộc introspection caller vào resource**: chỉ trả `active=true` cho RS khi token thuộc đúng resource mà caller được phép hỏi; RS identity/credential được bảo vệ và behavior đã kiểm thử.
+1. **The AS returns `aud`/resource metadata**, and the RS checks the expected recipient.
+2. **The AS binds the introspection caller to its resource**: returning `active=true` to the RS only when the token belongs to the resource that caller is authorized to query, with protected RS credentials and tested behavior.
 
-Nếu AS trả `active=true` cho mọi token cùng issuer mà không có `aud` hoặc caller-to-resource binding đáng tin, RS **không có bằng chứng** token dành cho mình; phải fail closed hoặc sửa AS contract. Không dùng `scope` cùng tên làm audience substitute.
+If the AS returns `active=true` for any token from the same issuer without `aud` or trustworthy caller-to-resource binding, the RS **has no proof** the token is intended for it; fail closed or fix the AS contract. Never use a matching `scope` name as an audience substitute.
 
-### 9.4. `token_type_hint` là hint, không chứng minh purpose
+### 9.4. `token_type_hint` Is a Hint, Not Proof of Purpose
 
-`token_type_hint=access_token` trong introspection request chỉ giúp AS chọn tra cứu. Attacker có thể gửi RT với hint `access_token`. AS/RS phải tự phân biệt loại token thực tế; RS không được chấp nhận RT chỉ vì response `active=true` mà thiếu purpose contract.
+`token_type_hint=access_token` in an introspection request only helps the AS optimize lookup. An attacker can send an RT with hint `access_token`. The AS/RS must determine the actual token type; an RS must never accept an RT just because introspection returned `active=true` without a purpose contract.
 
-### 9.5. Introspection cache cũng có thể gây substitution
+### 9.5. Introspection Caches Can Also Cause Substitution
 
-Nếu shared cache dùng key:
+If a shared cache uses a key like:
 
 ~~~text
 cache[token_fingerprint] → active=true, principal=alice
 ~~~
 
-mà không phân biệt **issuer, authorized RS caller, expected audience, token purpose và policy version**, kết quả introspection tại HR có thể bị reuse tại payroll. Cache nên phân vùng theo trust context và bảo vệ token fingerprint/raw response; positive status TTL phải bị chặn bởi expiry và revocation freshness budget.
+without distinguishing **issuer, authorized RS caller, expected audience, token purpose, and policy version**, an introspection result at HR can be reused at payroll. Partition caches by trust context, protect token fingerprints/raw responses, and cap positive status TTL by expiry and revocation freshness budgets.
 
-### 9.6. Fail closed khi AS không reachable
+### 9.6. Fail Closed When the AS Is Unreachable
 
-Nếu TLS handshake/certificate validation, client authentication, timeout hoặc introspection response schema lỗi:
+If TLS handshake/certificate validation, client authentication, timeouts, or introspection response schema validation fail:
 
-- Không tự cho `active=true` hoặc bỏ audience check.
-- Dùng previously approved cache **chỉ khi vẫn nằm trong freshness/expiry/security budget**, không stale vô hạn.
-- Với high-risk routes cần live validation, trả lỗi service/không cung cấp dữ liệu khi không thể xác minh.
-- Không thử introspection tuần tự ở AS lạ với cùng raw token và RS secret.
+- Never assume `active=true` or skip audience checks.
+- Use a previously approved cache **only while within freshness/expiry/security budgets**, never stale indefinitely.
+- For high-risk routes requiring live validation, return a service error/deny data when verification is impossible.
+- Never fall back to introspecting across unfamiliar ASs with the same raw token and RS secret.
 
-## 10. Sender-constrained tokens giảm replay nhưng không tự sửa substitution
+## 10. Sender-Constrained Tokens Mitigate Replay Without Fixing Substitution Alone
 
 ### 10.1. DPoP (RFC 9449)
 
-DPoP ràng buộc access token với một public key; client gửi DPoP proof JWT chứng minh possession và bind method/URI/token theo profile. Resource server kiểm:
+DPoP binds an access token to a public key; the client sends a DPoP proof JWT proving possession and binding HTTP method/URI/token per profile. The resource server checks:
 
-- AT được AS phát với `cnf.jkt` (hoặc metadata binding phù hợp) đến public key của holder.
-- DPoP proof signature/key khớp token binding.
-- `htm`, `htu`, `iat`, `jti` và nonce khi được yêu cầu; `ath` khi proof dùng cùng AT theo profile.
-- Replay cache/time window cho proof và audience/scope/token purpose của AT.
+- The AT was issued by the AS with `cnf.jkt` (or matching binding metadata) for the holder's public key.
+- The DPoP proof signature/key matches the token binding.
+- `htm`, `htu`, `iat`, `jti`, and nonce when required; `ath` when the proof accompanies an AT per profile.
+- Replay cache/time window for the proof, plus the AT's audience/scope/token purpose.
 
-**Không suy** “DPoP proof đúng → AT dành cho mọi API”. Một proof cho `payments-api` không làm AT `aud=hr-api` hợp lệ ở payments; RS vẫn phải kiểm `aud`, issuer, scope và ACL.
+**Never infer** "DPoP proof valid → AT works for every API." A proof targeting `payments-api` does not make an AT with `aud=hr-api` valid at payments; the RS must still validate `aud`, issuer, scope, and ACLs.
 
-### 10.2. Mutual TLS certificate-bound AT (RFC 8705)
+### 10.2. Mutual TLS Certificate-Bound ATs (RFC 8705)
 
-Với mTLS, AS có thể gắn token với client certificate (`cnf.x5t#S256` cho JWT AT hoặc introspection metadata). RS phải xác minh TLS client certificate thực tế và binding:
+With mTLS, the AS can bind a token to a client certificate (`cnf.x5t#S256` for JWT ATs or introspection metadata). The RS must verify the actual TLS client certificate and binding:
 
 ~~~text
 AT.cnf["x5t#S256"] == BASE64URL(SHA256(DER(client certificate)))
 ~~~
 
-Việc TLS client authentication thành công **không tự chứng minh audience/scope**. Một token dành cho payroll vẫn không dùng được ở HR dù cùng certificate holder. Nếu TLS terminate tại gateway/mesh, chain-of-trust để đưa chứng thư đến RS phải được bảo vệ; không tin header `X-Client-Cert` do client tự gửi.
+Successful TLS client authentication **does not prove audience or scope**. A token issued for payroll still cannot be used at HR even by the same certificate holder. When TLS terminates at a gateway/mesh, protect the chain of trust forwarding the certificate to the RS; never trust a client-supplied `X-Client-Cert` header.
 
-### 10.3. Sender constraint khác user/tenant ownership
+### 10.3. Sender Constraints Differ from User/Tenant Ownership
 
-DPoP/mTLS chứng minh **bên gọi giữ khóa/chứng thư** gắn với token, không chứng minh caller có quyền đọc bản ghi Bob hoặc truy cập tenant khác. RS vẫn kiểm domain ACL. Nếu attacker đánh cắp cả token và private key, proof-of-possession cũng có thể bị mạo danh; cần storage/rotation/revocation controls.
+DPoP/mTLS proves **the caller holds the key/certificate** bound to the token, not that the caller owns Bob's record or another tenant. The RS still enforces domain ACLs. If an attacker steals both the token and the private key, proof-of-possession can also be impersonated; storage, rotation, and revocation controls remain necessary.
 
-### 10.4. PKCE cũng không phải audience restriction
+### 10.4. PKCE Is Also Not Audience Restriction
 
-PKCE `S256` bảo vệ **authorization code exchange** tại AS. Sau khi đã nhận AT, việc client gửi nó tới **sai RS** không được PKCE chặn. Cần **audience/resource binding**, token type checks và API authorization. Không ghi “hệ thống đã có PKCE nên không thể bị token substitution”.
+PKCE `S256` protects **authorization code exchange** at the AS. Once an AT is issued, sending it to the **wrong RS** is not stopped by PKCE. You still need **audience/resource binding**, token type checks, and API authorization. Never write "our system uses PKCE, so token substitution is impossible."
 
-## 11. Java/Spring Security: Resource Server JWT chống token substitution
+## 11. Java/Spring Security: JWT Resource Server Against Token Substitution
 
-Đối với `orders-api` nhận **JWT access token ký JWS**, ít nhất cần:
+For `orders-api` receiving **JWS-signed JWT access tokens**, enforce at minimum:
 
-1. **Trusted issuer** cố định/allowlisted.
-2. JWKS/algorithm trust và **chữ ký** hợp lệ.
-3. **`aud`** đúng resource.
-4. **Token purpose/profile**, ví dụ `typ=at+jwt` nếu AS tuân RFC 9068.
-5. `exp`, `nbf`, `iat` khi được profile yêu cầu và clock skew hợp lý.
-6. **Granted scopes** của API và domain ACL độc lập.
+1. Fixed/allowlisted **trusted issuer**.
+2. Trusted JWKS/algorithm policy and valid **signature**.
+3. Exact resource **`aud`**.
+4. **Token purpose/profile**, e.g., `typ=at+jwt` if the AS follows RFC 9068.
+5. `exp`, `nbf`, and `iat` as required by profile with reasonable clock skew.
+6. API **granted scopes** and independent domain ACLs.
 
-### 11.1. Cấu hình issuer cơ bản
+### 11.1. Basic Issuer Configuration
 
 ~~~yaml
 spring:
@@ -683,11 +683,11 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-Trong các phiên bản Spring Security hỗ trợ, cấu hình `issuer-uri` giúp Resource Server phát hiện JWKS theo trusted issuer và verify các điều kiện mặc định tương ứng. **Không tự suy rằng `issuer-uri` một mình đã kiểm audience và phân biệt JWT AT với OIDC ID token**; phải thêm validator/profile policy rõ.
+In supported Spring Security versions, configuring `issuer-uri` lets the Resource Server discover JWKS from the trusted issuer and enforce corresponding default checks. **Never assume `issuer-uri` alone checks audience or distinguishes JWT ATs from OIDC ID tokens**; add explicit validators/profile policies.
 
-### 11.2. Validator `iss` + `aud` và token purpose
+### 11.2. `iss` + `aud` and Token Purpose Validator
 
-Ví dụ Java/Spring Security 6.x theo contract **AS phát JWT AT chuẩn RFC 9068**:
+Java/Spring Security 6.x example under a contract where **the AS issues RFC 9068 JWT ATs**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -751,17 +751,17 @@ class OrdersTokenValidation {
 }
 ~~~
 
-**Điểm quan trọng của ví dụ:**
+**Key points in this example:**
 
-- `JwtValidators.createDefaultWithIssuer` xử lý các claims chuẩn theo Spring implementation/version, **không thay** audience hoặc token-purpose policy.
-- `getAudience().contains("orders-api")` kiểm **recipient membership chính xác**, không substring/hostname prefix.
-- `typ` chỉ được tin **sau khi JWT được signature-verified** bởi decoder. Khi thư viện có built-in type verification, phải cấu hình sao cho lớp type check chấp nhận **đúng RFC 9068 AT types** và custom validator được chạy.
-- `validateType(false)` là **API phụ thuộc phiên bản Spring Security/Nimbus**; một số phiên bản không có hoặc xử lý typ khác. Cần đối chiếu tài liệu đúng phiên bản, điều chỉnh builder/type verifier, và tích hợp test thật cho ID token rejection. **Không tắt type validation rồi bỏ luôn custom check.**
-- Đây là ví dụ policy, chưa phải toàn bộ RFC 9068 validator. Với AT theo chuẩn RFC 9068, còn cần kiểm **required claims/format/alg/`client_id`/lifetime** theo profile và trust agreement, đồng thời lựa chọn allowed JWS algorithms phù hợp.
+- `JwtValidators.createDefaultWithIssuer` handles standard claims per Spring's implementation/version, **not** audience or token-purpose policies.
+- `getAudience().contains("orders-api")` checks **exact recipient membership**, not substrings or hostname prefixes.
+- `typ` is trusted **only after the JWT is signature-verified** by the decoder. When the library includes built-in type verification, configure it so the type check accepts **only valid RFC 9068 AT types** and runs the custom validator.
+- `validateType(false)` is a **Spring Security/Nimbus version-dependent API**; some versions lack it or handle `typ` differently. Check documentation for your exact version, adjust the builder/type verifier, and write integration tests rejecting ID tokens. **Never disable type validation and omit the custom check.**
+- This illustrates policy, not a complete RFC 9068 validator. For RFC 9068 ATs, also validate **required claims/format/alg/`client_id`/lifetime** per profile and trust agreement, and restrict allowed JWS algorithms appropriately.
 
-Nếu AS đang phát **legacy JWT AT không có `typ=at+jwt`**, phải thiết kế validator **riêng cho loại token đó** với tiêu chí mutually exclusive với ID token và các JWT khác. Không gộp tất cả tokens bằng một bộ tiêu chí yếu.
+If the AS issues **legacy JWT ATs without `typ=at+jwt`**, build a **dedicated validator for that token type** with criteria mutually exclusive from ID tokens and other JWTs. Never lump all tokens under one weak validator.
 
-### 11.3. Chỉ cấp quyền từ granted scope trong token đã xác minh
+### 11.3. Grant Permissions Only from Verified Token Scopes
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -786,9 +786,9 @@ SecurityFilterChain ordersSecurityFilterChain(HttpSecurity http)
 }
 ~~~
 
-Đây là API skeleton: cần điều chỉnh CSRF/session/error handling theo kiến trúc và phiên bản Spring. Khi access token đã verify có `scope="orders.read"`, Spring JWT authorities mapping phổ biến tạo `SCOPE_orders.read`. Tuy nhiên, phải kiểm **schema/claim-to-authorities mapping** theo issuer/profile; tuyệt đối không lấy quyền từ query `?scope=orders.write`, raw unverified JWT payload hoặc `X-Roles` do client gửi.
+This is an API skeleton: adapt CSRF/session/error handling for your architecture and Spring version. When a verified access token has `scope="orders.read"`, standard Spring JWT authorities mapping creates `SCOPE_orders.read`. Verify the **schema/claim-to-authorities mapping** per issuer/profile; never read permissions from query `?scope=orders.write`, raw unverified JWT payloads, or client-sent `X-Roles`.
 
-### 11.4. Object-level authorization chống cross-user/tenant
+### 11.4. Object-Level Authorization Against Cross-User/Tenant Access
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -803,9 +803,9 @@ public OrderView getOrder(String orderId) {
 }
 ~~~
 
-`orderPolicy`, `orderRepository`, `OrderView` là domain abstractions được triển khai riêng. Cần bật `@EnableMethodSecurity`, bảo đảm Spring phát hiện tên tham số `orderId`, và policy đọc **verified principal/tenant/client/actor** cùng **tenant của order từ database**.
+`orderPolicy`, `orderRepository`, and `OrderView` are custom domain abstractions. Enable `@EnableMethodSecurity`, ensure Spring resolves the `orderId` parameter name, and have the policy read the **verified principal/tenant/client/actor** alongside the **order's tenant from the database**.
 
-Không dùng:
+Never write:
 
 ~~~java
 // Anti-pattern: scope alone is not object authorization.
@@ -814,11 +814,11 @@ if (jwt.getClaimAsString("scope").contains("orders.read")) {
 }
 ~~~
 
-Vì `contains` có thể substring-match `myorders.read` và không kiểm owner/tenant. Parse scope thành **tập quyền chính xác**, rồi áp ACL riêng.
+Because `contains` substring-matches `myorders.read` and skips owner/tenant checks. Parse scopes into an **exact permission set**, then enforce domain ACLs separately.
 
-### 11.5. Multi-issuer token validation
+### 11.5. Multi-Issuer Token Validation
 
-Nếu `orders-api` hỗ trợ nhiều AS, nên có **trusted issuer registry**:
+If `orders-api` supports multiple ASs, maintain a **trusted issuer registry**:
 
 ~~~text
 orders-api trusted issuers:
@@ -835,11 +835,11 @@ orders-api trusted issuers:
     allowed client policy=[approved-partner-clients]
 ~~~
 
-Đây là **pseudoconfiguration**, không phải file Spring nạp trực tiếp. Nếu dùng Spring `JwtIssuerAuthenticationManagerResolver` hoặc cấu hình đa decoder, **chỉ cho phép** issuer thuộc registry; **không** dùng issuer bất kỳ trong JWT chưa verify để tự discover endpoint rồi tin nó. Sau khi chọn decoder tương ứng từ allowlist, verify chữ ký và `iss` trong token cùng audience/type/permission policy của issuer đó.
+This is **pseudoconfiguration**, not a directly loadable Spring file. When using Spring `JwtIssuerAuthenticationManagerResolver` or multi-decoder setups, **allow only** issuers in the registry; **never** take an arbitrary issuer from an unverified JWT to auto-discover endpoints and trust it. After selecting the matching decoder from the allowlist, verify the signature, `iss`, and that issuer's audience/type/permission policy.
 
-### 11.6. Negative test thiết yếu cho decoder
+### 11.6. Essential Negative Tests for the Decoder
 
-Phải có **positive control**:
+Include a **positive control**:
 
 ~~~text
 JWT AT valid:
@@ -852,7 +852,7 @@ JWT AT valid:
   → token layer ACCEPT, then object ACL.
 ~~~
 
-Sau đó thay **một** thuộc tính:
+Then mutate **one** property at a time:
 
 ~~~text
 Same signer, aud=hr-api       → reject audience mismatch.
@@ -862,11 +862,11 @@ Same issuer/aud, exp past     → reject expiry.
 Same token, other tenant obj  → reject ACL.
 ~~~
 
-Nếu cả positive và negative đều bị 401 vì JWKS unavailable, test **chưa chứng minh** audience/type validator đúng.
+If both positive and negative cases return 401 because JWKS is unreachable, the test **has not proven** audience/type validation works.
 
-## 12. Java/Spring Security: opaque introspection chống substitution
+## 12. Java/Spring Security: Opaque Introspection Against Substitution
 
-### 12.1. Cấu hình trusted endpoint/RS credentials
+### 12.1. Configuring Trusted Endpoint / RS Credentials
 
 ~~~yaml
 spring:
@@ -879,9 +879,9 @@ spring:
           client-secret: INJECTED_RS_INTROSPECTION_SECRET
 ~~~
 
-`INJECTED_RS_INTROSPECTION_SECRET` là placeholder; RS credential phải lấy từ secret manager, không commit vào repository/log. AS giới hạn **caller được phép introspect tokens**, và RS chỉ tin HTTPS endpoint đã cấu hình, không dùng `iss`/URL do client cung cấp.
+`INJECTED_RS_INTROSPECTION_SECRET` is a placeholder; RS credentials must come from a secret manager, never committed to repos or logs. The AS restricts **which callers may introspect tokens**, and the RS trusts only the configured HTTPS endpoint—never client-supplied `iss` or URLs.
 
-### 12.2. Bật opaque token introspection
+### 12.2. Enabling Opaque Token Introspection
 
 ~~~java
 @Bean
@@ -897,11 +897,11 @@ SecurityFilterChain ordersOpaqueFilterChain(HttpSecurity http)
 }
 ~~~
 
-Đây là cấu hình **thay thế** JWT `ordersSecurityFilterChain` ở mục 11, **không** copy cả hai vào cùng matcher để tranh chấp. Một token dạng opaque không có chữ ký JWT để resource server tự kiểm; Spring introspector hỏi AS và xây principal/authorities theo response/profile.
+This configuration **replaces** the JWT `ordersSecurityFilterChain` in Section 11—**never** register both on the same matcher to compete. An opaque token has no JWT signature for the resource server to verify locally; the Spring introspector queries the AS and builds the principal/authorities per the response/profile.
 
-### 12.3. Bắt buộc audience theo introspection contract
+### 12.3. Enforcing Audience Under the Introspection Contract
 
-Ví dụ **decorator** sau giả định AS trả `iss` và `aud` trong active introspection response:
+This **decorator** example assumes the AS returns `iss` and `aud` in active introspection responses:
 
 ~~~java
 import java.util.Collection;
@@ -951,7 +951,7 @@ final class ResourceBoundIntrospector
 }
 ~~~
 
-Có thể kết nối với `NimbusOpaqueTokenIntrospector` hoặc một delegate phù hợp phiên bản Spring:
+Wire it with `NimbusOpaqueTokenIntrospector` or a delegate matching your Spring version:
 
 ~~~java
 @Bean
@@ -969,13 +969,13 @@ OpaqueTokenIntrospector resourceBoundIntrospector(
 }
 ~~~
 
-Đây là Java/Spring 6.x **minh họa**, cần imports `@Bean`, `@Value` và class introspector, đúng dependency/version. Trong một số phiên bản Spring, builder/API của introspector thay đổi; phải kiểm tài liệu runtime. Cũng cần validate **token purpose, `scope`, `exp`/`nbf` theo contract** và identity/tenant domain ACL; decorator trên **chỉ** minh họa `iss`/`aud`.
+This is **illustrative Java/Spring 6.x** code requiring `@Bean`, `@Value`, and introspector imports matching your dependencies/version. Introspector builders/APIs vary across Spring releases; verify runtime docs. You must also validate **token purpose, `scope`, `exp`/`nbf` per contract**, and identity/tenant domain ACLs; this decorator illustrates **only** `iss`/`aud`.
 
-**Chú ý chuẩn RFC 7662:** `iss`, `aud` là **metadata tùy chọn**; yêu cầu chúng ở đây là **contract bảo mật riêng của orders-api**. Nếu AS không trả nhưng đảm bảo chỉ `active=true` cho đúng RS resource (RS-specific caller restriction), có thể triển khai policy khác **đã kiểm thử**. Nếu không có cả metadata lẫn caller binding, không bỏ audience restriction chỉ để hết lỗi.
+**RFC 7662 note:** `iss` and `aud` are **optional metadata**; requiring them here is a **security contract specific to `orders-api`**. If the AS omits them yet guarantees `active=true` only for the matching RS resource (RS-specific caller restriction), you may implement an alternative **tested** policy. If neither metadata nor caller binding exists, never drop audience restriction just to make errors go away.
 
-### 12.4. Không dùng `active=true` rồi tạo quyền giả
+### 12.4. Never Use `active=true` to Synthesize Fake Permissions
 
-Đoạn sai:
+Wrong:
 
 ~~~java
 // Vulnerable design; do not deploy.
@@ -984,11 +984,11 @@ if (response.active()) {
 }
 ~~~
 
-Đúng hơn: chỉ map **granted scopes** trong response được AS xác thực; so `aud`/resource/purpose rồi áp route permission và ACL. Nếu AS trả `scope="orders.read"`, API không được thêm `orders.write` bằng role default “trusted internal client”.
+Instead: map only **granted scopes** from the AS-verified response; verify `aud`/resource/purpose, then enforce route permissions and ACLs. If the AS returns `scope="orders.read"`, the API must never add `orders.write` via a default "trusted internal client" role.
 
-### 12.5. Stale cache và trust context
+### 12.5. Stale Caches and Trust Context
 
-Một cache introspection có `active=true` cho token A khi được `orders-api` hỏi **không** được đem tái sử dụng cho `payroll-api`. Cache key/value cần ràng buộc:
+An introspection cache entry `active=true` for token A queried by `orders-api` **must never** be reused by `payroll-api`. Cache keys/values must bind:
 
 ~~~text
 AS issuer and introspection endpoint identity
@@ -999,11 +999,11 @@ token purpose and relevant profile/version
 positive status TTL <= token exp and revocation budget
 ~~~
 
-Phân vùng cache trust context và bảo vệ token fingerprint tránh leakage; xử lý AS outage fail closed, không thử AS khác để tìm response `active=true`.
+Partition caches by trust context, protect token fingerprints from leakage, and fail closed on AS outages—never query another AS looking for `active=true`.
 
-## 13. Java/Spring OIDC client: tránh tráo ID token và principal
+## 13. Java/Spring OIDC Client: Avoiding ID Token and Principal Swapping
 
-### 13.1. Đăng ký đúng OIDC provider/client
+### 13.1. Registering the Right OIDC Provider/Client
 
 ~~~yaml
 spring:
@@ -1026,9 +1026,9 @@ spring:
               - profile
 ~~~
 
-Spring Security `oauth2Login` hỗ trợ OIDC login và ID-token validation theo cấu hình/phiên bản. Chỉ dùng **expected issuer** từ trusted registration; không tự tạo dynamic issuer/redirect từ user email hoặc browser query.
+Spring Security `oauth2Login` handles OIDC login and ID-token validation per configuration/version. Use only **expected issuers** from trusted registrations; never dynamically construct issuers/redirects from user emails or browser queries.
 
-### 13.2. RP session key từ `iss` + `sub` đã xác minh
+### 13.2. RP Session Key from Verified `iss` + `sub`
 
 ~~~java
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
@@ -1043,11 +1043,11 @@ ExternalIdentity externalIdentity(OidcUser user) {
 }
 ~~~
 
-`OidcUser` phải đến từ Spring OIDC authentication pipeline **đã verify ID token**; không tạo thủ công từ unverified request. `(iss, sub)` giúp tránh trùng ID giữa OPs; nếu hệ thống cho phép account linking, cần verification/approval riêng thay vì tự ghép bằng `email`.
+`OidcUser` must originate from Spring's OIDC authentication pipeline **after verifying the ID token**; never construct it manually from unverified requests. `(iss, sub)` prevents ID collisions across OPs; if account linking is supported, enforce dedicated verification/approval rather than auto-merging by `email`.
 
-### 13.3. Kiểm UserInfo `sub` khi tích hợp tùy chỉnh
+### 13.3. Checking UserInfo `sub` in Custom Integrations
 
-Nếu RP có custom UserInfo HTTP client/cache ngoài Spring provider, luôn kiểm:
+If an RP uses a custom UserInfo HTTP client/cache outside Spring's provider, always check:
 
 ~~~java
 String expectedSub = verifiedIdToken.getSubject();
@@ -1059,11 +1059,11 @@ if (!expectedSub.equals(userInfoSub)) {
 }
 ~~~
 
-Các biến là **domain data đã được parse từ nguồn tin cậy**. Ví dụ này chỉ minh họa kiểm `sub`; API còn phải bảo vệ UserInfo endpoint/AT, TLS, issuer/session binding, consent và cache key. Không dùng email trùng nhau làm ngoại lệ để chấp nhận `sub` sai.
+Variables represent **domain data parsed from trusted sources**. This snippet illustrates only the `sub` check; the client must also protect the UserInfo endpoint/AT, TLS, issuer/session binding, consent, and cache keys. Never treat a matching email as an exception to accept a mismatched `sub`.
 
-### 13.4. Không đưa ID token vào API `Authorization`
+### 13.4. Never Put an ID Token in API `Authorization` Headers
 
-Một BFF có thể lưu cả ID token và OAuth AT. Khi gọi `orders-api`:
+A BFF may hold both an ID token and an OAuth AT. When calling `orders-api`:
 
 ~~~text
 GOOD:
@@ -1073,9 +1073,9 @@ BAD:
   Authorization: Bearer <OIDC-ID-token-for-employee-portal>
 ~~~
 
-Ứng dụng cần xác định **token store theo purpose/audience**, không đặt một field `jwt` toàn cục dùng cho mọi outbound request. Các HTTP clients nên chọn token thông qua **resource-specific authorized-client manager**/mapping thay vì luôn lấy `idToken.getTokenValue()`.
+The application must partition its **token store by purpose/audience**, rather than keeping one global `jwt` field for all outbound calls. HTTP clients should fetch tokens through a **resource-specific authorized-client manager**/mapping instead of grabbing `idToken.getTokenValue()`.
 
-### 13.5. Các route khác nhau cần token khác nhau
+### 13.5. Different Routes Need Different Tokens
 
 ~~~text
 GET /orders:
@@ -1088,15 +1088,15 @@ GET /userinfo:
   outgoing access token bound to UserInfo endpoint/OP contract
 ~~~
 
-Không dùng ID token hoặc UserInfo AT cho mọi API chỉ vì cùng OP. Nếu AS hỗ trợ resource indicators/token exchange, client yêu cầu đúng resource và AS áp grants/consent policy.
+Never reuse an ID token or UserInfo AT across all APIs just because they share an OP. Where the AS supports resource indicators or token exchange, request the exact resource and let the AS enforce grants/consent policy.
 
-## 14. Phòng chống substitution từ lúc AS phát token
+## 14. Preventing Substitution When the AS Issues Tokens
 
-Resource Server là nơi cuối cùng phải từ chối token sai recipient, nhưng **Authorization Server** có thể giảm đáng kể khả năng token bị dùng nhầm bằng cách phát hành token **đúng mục đích, audience hẹp và grants rõ ràng**.
+Resource Servers are the final gate that must reject wrong-recipient tokens, yet the **Authorization Server** can sharply reduce misuse by issuing tokens with **exact purpose, narrow audience, and explicit grants**.
 
-### 14.1. Một authorization grant không cấp quyền cho mọi resource
+### 14.1. One Authorization Grant Does Not Authorize Every Resource
 
-AS nhận authorization request:
+The AS receives an authorization request:
 
 ~~~text
 client_id = employee-portal
@@ -1106,15 +1106,15 @@ authenticated_user = alice
 tenant = company-a
 ~~~
 
-AS phải đánh giá:
+The AS must evaluate:
 
-- Client registration có được xin `orders.read` tại `orders-api` không?
-- Alice (hoặc service principal) có quyền yêu cầu delegated scope đó không?
-- Consent/admin approval/tenant policy có cho mục đích này không?
-- Resource indicator có thuộc danh sách AS tin và allowed audience không?
-- Có cần sender constraint, MFA/step-up, TTL hạn chế hoặc token exchange không?
+- Is the client registration permitted to request `orders.read` for `orders-api`?
+- Does Alice (or the service principal) hold permission to request that delegated scope?
+- Do consent, admin approval, and tenant policies permit this purpose?
+- Is the resource indicator on the AS's trusted list and allowed audiences?
+- Are sender constraints, MFA/step-up, tight TTLs, or token exchange required?
 
-Kết quả ví dụ:
+Example output:
 
 ~~~json
 {
@@ -1128,32 +1128,32 @@ Kết quả ví dụ:
 }
 ~~~
 
-AS không phát:
+The AS must not issue:
 
 ~~~json
 {"aud":["orders-api","payments-api","admin-api"],"scope":"*"}
 ~~~
 
-chỉ vì tất cả APIs cùng thuộc một tổ chức. Nếu business thật sự cần multi-audience/scope rộng, phải có threat model và policy explicit, không dùng nó làm mặc định.
+merely because all APIs belong to one organization. If business requirements genuinely demand multi-audience/broad scopes, document an explicit threat model and policy—never use it as the default.
 
-### 14.2. Định nghĩa token profiles loại trừ lẫn nhau
+### 14.2. Define Mutually Exclusive Token Profiles
 
-Trong AS design nên có bảng:
+AS design should include a matrix:
 
-| Token profile | Bên nhận | Required binding | Không được dùng ở |
+| Token Profile | Intended Recipient | Required Binding | Must Never Be Used At |
 | --- | --- | --- | --- |
-| OIDC **ID token** | RP có `client_id` đã đăng ký | `iss`, `sub`, `aud=client_id`, time, `nonce` khi dùng | OAuth resource API |
-| OAuth **JWT AT** | Một hoặc vài RS được AS cho phép | `iss`, `aud=resource`, `typ=at+jwt` theo RFC 9068, scope, expiry | RP thay ID token, AS client auth |
-| OAuth **opaque AT** | RS xác minh qua trusted introspection | `active` + issuer/aud/purpose/scopes theo contract | Endpoint không có resource binding |
-| OAuth **RT** | AS token endpoint | Client/grant/session/token-family binding, rotation/revocation | RS hoặc browser logout URL |
-| **Client assertion JWT** | AS token endpoint | Client identity + token endpoint audience + lifetime/`jti` | Resource API |
-| **Logout Token** | RP back-channel logout endpoint | OP issuer + RP audience + logout event + replay control | API business endpoint |
+| OIDC **ID token** | RP with registered `client_id` | `iss`, `sub`, `aud=client_id`, timestamps, `nonce` when used | OAuth resource APIs |
+| OAuth **JWT AT** | One or a few AS-permitted RSs | `iss`, `aud=resource`, `typ=at+jwt` per RFC 9068, scope, expiry | RP as ID token; AS client auth |
+| OAuth **opaque AT** | RS verifying via trusted introspection | `active` + issuer/aud/purpose/scopes per contract | Endpoints lacking resource binding |
+| OAuth **RT** | AS token endpoint | Client/grant/session/token-family binding, rotation/revocation | RS or browser logout URL |
+| **Client assertion JWT** | AS token endpoint | Client identity + token endpoint audience + lifetime/`jti` | Resource APIs |
+| **Logout Token** | RP back-channel logout endpoint | OP issuer + RP audience + logout event + replay controls | Business API endpoints |
 
-Profile separation có thể dùng **explicit JWT typing, distinct keys/keysets khi phù hợp, distinct endpoints, required claims và riêng validators**. Nếu cùng signing key được sử dụng cho nhiều token types, điều đó càng làm **purpose checks** quan trọng; không giải quyết bằng một `verifySignature()` chung.
+Profile separation can use **explicit JWT typing, distinct keys/keysets where appropriate, distinct endpoints, required claims, and separate validators**. Sharing a signing key across token types makes **purpose checks** even more critical; never replace them with one generic `verifySignature()`.
 
-### 14.3. Spring Authorization Server minh họa audience issuance
+### 14.3. Spring Authorization Server Example for Audience Issuance
 
-Trong Spring Authorization Server, một `OAuth2TokenCustomizer<JwtEncodingContext>` có thể đặt claims cho **JWT access token**. Ví dụ ý tưởng sau sử dụng domain policy do tổ chức triển khai để chọn audience:
+In Spring Authorization Server, an `OAuth2TokenCustomizer<JwtEncodingContext>` can populate claims for **JWT access tokens**. This conceptual example uses an organization-implemented domain policy to select the audience:
 
 ~~~java
 import java.util.List;
@@ -1185,19 +1185,19 @@ OAuth2TokenCustomizer<JwtEncodingContext> tokenAudienceCustomizer(
 }
 ~~~
 
-`ApprovedResourcePolicy` là **component nghiệp vụ minh họa phải được tự triển khai**, không phải API có sẵn của Spring. Nó **không được** lấy audience trực tiếp từ một field do caller nhập rồi trả lại không kiểm. Nó phải áp client registration, requested resource đã được AS verify, tenant/subject/actor và approved scope mapping. Code còn phụ thuộc **phiên bản Spring Authorization Server** và `JwtGenerator` đang sử dụng; cần kiểm framework type/header builders, token-specific customizers và tích hợp test.
+`ApprovedResourcePolicy` is an **illustrative business component you must implement yourself**, not a built-in Spring API. It **must never** echo an audience straight from an unchecked caller-supplied field. It must enforce client registration, AS-verified requested resources, tenant/subject/actor, and approved scope mappings. The code also depends on your **Spring Authorization Server version** and `JwtGenerator`; check framework type/header builders, token-specific customizers, and write integration tests.
 
-**Không** dùng cùng customizer viết `typ=at+jwt` cho ID token: ID token có profile và recipient riêng. Một issuer phát sai `typ` hoặc `aud` có thể tạo token substitution vulnerability ngay từ nguồn.
+**Never** use the same customizer to write `typ=at+jwt` onto ID tokens: ID tokens have their own profile and recipients. An issuer emitting wrong `typ` or `aud` creates a token substitution vulnerability at the source.
 
-### 14.4. Opaque AT cũng cần resource binding tại AS
+### 14.4. Opaque ATs Also Need Resource Binding at the AS
 
-Nếu AS phát opaque AT cho `orders-api`, metadata server-side vẫn phải chứa `client_id`, granted scope, subject, resource/audience, expiry, revocation state và token purpose. Introspection theo caller `orders-resource-server` phải trả **đủ chứng cứ** (metadata hoặc AS-authorized RS context) để RS không nhận token của `payments-api`.
+If an AS issues an opaque AT for `orders-api`, server-side metadata must still track `client_id`, granted scopes, subject, resource/audience, expiry, revocation state, and token purpose. Introspection by caller `orders-resource-server` must return **sufficient proof** (metadata or AS-authorized RS context) so the RS never accepts a token issued for `payments-api`.
 
-Opaque token giấu claims khỏi bên cầm token, **không loại bỏ yêu cầu thiết kế audience**.
+Opaque tokens hide claims from the token holder; they **do not eliminate audience design requirements**.
 
-### 14.5. Token exchange phải hạn chế delegation escalation
+### 14.5. Token Exchange Must Prevent Delegation Escalation
 
-Trong RFC 8693 Token Exchange, AS nhận `subject_token` và có thể `actor_token`/requested target resource theo profile. Không vì service A có token hợp lệ ở input mà AS tự cấp token `aud=admin-api`/`scope=admin.write`. AS phải:
+In RFC 8693 Token Exchange, the AS receives `subject_token` and optionally `actor_token`/requested target resource per profile. Just because service A presents a valid input token does not mean the AS should issue `aud=admin-api`/`scope=admin.write`. The AS must:
 
 ~~~text
 require subject token verified, correct issuer/type/audience semantics
@@ -1209,19 +1209,19 @@ issue token with correct purpose, audience, actor/subject claims
 record audit of who acted for whom, to which resource
 ~~~
 
-Nếu không có user delegation/actor proof, dùng app-only token theo **policy riêng** và không báo đó là Alice đã consent. Một service account mạnh không phải “token substitution fallback” khi user token bị RS từ chối.
+Without user delegation/actor proof, use an app-only token under a **separate policy** and never claim Alice consented. A privileged service account is never a "token substitution fallback" when a user token is denied by an RS.
 
-### 14.6. Tách key sets hay dùng `typ`?
+### 14.6. Separate Keysets vs. `typ`?
 
-**Distinct keys/keysets** có thể làm cross-profile substitution khó hơn, nhưng không phải mọi AS bắt buộc có key riêng theo token purpose. Dù chọn thiết kế nào, **recipient validator vẫn phải kiểm type/audience/issuer/scope**. Chỉ đổi keyset mà bỏ `aud` có thể gây cross-resource substitution giữa các APIs cùng keyset.
+**Distinct keys/keysets** make cross-profile substitution harder, though not every AS mandates separate keys per token purpose. Regardless of key layout, **recipient validators must still check type/audience/issuer/scope**. Changing keysets while dropping `aud` still leaves cross-resource substitution open among APIs sharing a keyset.
 
-### 14.7. Token TTL và revocation không thay audience
+### 14.7. Token TTL and Revocation Do Not Replace Audience
 
-Một AT `exp` trong 2 phút vẫn không thể dùng tại API sai. Một opaque AT `active=true` sau introspection cũng không thể dùng tại API sai. TTL/revocation kiểm **khi nào credential còn hợp lệ**, còn audience/type kiểm **nơi và mục đích credential được dùng**; cần cả hai.
+An AT with a 2-minute `exp` still must not work at the wrong API. An opaque AT returning `active=true` from introspection also must not work at the wrong API. TTL/revocation govern **when a credential remains valid**, while audience/type govern **where and why it may be used**; both are required.
 
-## 15. Gateway, service mesh và cache: những nơi thường tự tráo token
+## 15. Gateways, Service Meshes, and Caches: Where Systems Accidentally Swap Tokens
 
-### 15.1. Sai mẫu: gateway kiểm chữ ký rồi forward raw token không đổi
+### 15.1. Anti-Pattern: Gateway Checks Signature, Then Forwards Raw Token Unchanged
 
 ~~~text
 Browser/client → API Gateway → hr-service
@@ -1233,11 +1233,11 @@ Gateway forwards AT to payroll-service.
 Payroll trusts gateway and ignores aud/scope.
 ~~~
 
-Rủi ro này vẫn tồn tại dù gateway và services giao tiếp qua TLS. TLS đảm bảo hop transport, **không** thay nội dung authority của AT.
+This risk persists even when the gateway and services communicate over TLS. TLS secures the transport hop; it **does not** alter the AT's authority.
 
-### 15.2. Hai kiến trúc an toàn hơn
+### 15.2. Two Safer Architectures
 
-**Phương án A — mỗi RS xác minh AT cuối cùng:**
+**Option A — Each RS validates the final AT:**
 
 ~~~text
 Gateway verifies/filters request as needed.
@@ -1246,7 +1246,7 @@ Service-B verifies AT intended for Service-B.
 AS issues audience-restricted ATs.
 ~~~
 
-**Phương án B — gateway làm security enforcement point có chứng thực riêng:**
+**Option B — Gateway as security enforcement point with dedicated authentication:**
 
 ~~~text
 Gateway verifies external AT audience, scope and route policy.
@@ -1256,11 +1256,11 @@ Downstream verifies gateway identity/claims over protected trust link.
 Downstream applies object/tenant ACL.
 ~~~
 
-Phương án B chỉ an toàn khi có **threat model rõ**, gateway-to-service trust/headers bảo vệ, policy propagation, service isolation và không thể bypass gateway bằng đường trực tiếp. Header `X-User-Id` do browser tự gửi không được tin.
+Option B is safe only with a **clear threat model**, protected gateway-to-service trust/headers, policy propagation, service isolation, and zero direct gateway bypass paths. Browser-sent `X-User-Id` headers must never be trusted.
 
-### 15.3. HTTP headers và certificate forwarding
+### 15.3. HTTP Headers and Certificate Forwarding
 
-Khi mTLS terminate tại gateway, downstream có thể nhận principal/cert fingerprint qua metadata/header. Nếu request có:
+When mTLS terminates at a gateway, downstream services may receive principal/cert fingerprints via metadata/headers. If a request contains:
 
 ~~~http
 X-Client-Cert: <attacker-selected-cert>
@@ -1268,11 +1268,11 @@ X-Authenticated-User: admin
 X-Tenant: company-b
 ~~~
 
-và downstream tin header do client đưa vào, attacker có thể thực hiện **identity/token-binding substitution**. Gateway phải **xóa/overwrite untrusted headers**, truyền identity qua channel authenticated/integrity-protected hoặc internal signed assertion theo contract; downstream chỉ tin header đến từ network/identity boundary đã được kiểm soát.
+and downstream trusts client-supplied headers, an attacker can perform **identity/token-binding substitution**. The gateway must **strip/overwrite untrusted headers**, passing verified identity over an authenticated/integrity-protected channel or internal signed assertion per contract; downstream must trust headers only from controlled network/identity boundaries.
 
-### 15.4. Token cache key sai có thể tráo người dùng
+### 15.4. Flawed Token Cache Keys Can Swap Users
 
-Sai:
+Wrong:
 
 ~~~java
 // Anti-pattern: all users share one token for orders-api.
@@ -1281,11 +1281,11 @@ tokenCache.put("orders-api", aliceAccessToken);
 // Later Bob's session gets Alice's token.
 ~~~
 
-Đúng về nguyên tắc: authorized-client/token store phải có **tenant, user/service subject, issuer, client registration, resource/audience, granted scopes và grant/session identity** làm một phần partition key khi cần. Không dùng global singleton “lastToken” cho toàn app hoặc một Redis key chỉ theo `scope`.
+Right in principle: authorized-client/token stores must include **tenant, user/service subject, issuer, client registration, resource/audience, granted scopes, and grant/session identity** in partition keys as needed. Never use a global `lastToken` singleton across the app or a Redis key keyed solely by `scope`.
 
-### 15.5. Retry/job queues và token swap
+### 15.5. Retry/Job Queues and Token Swapping
 
-Một job queue có message:
+A job queue message contains:
 
 ~~~json
 {
@@ -1296,25 +1296,25 @@ Một job queue có message:
 }
 ~~~
 
-Worker không nên lấy **AT mới nhất của process** rồi gọi API. Nó cần xác định authorization context của job **đã được phê duyệt**, đúng actor/tenant/resource/scopes và token store isolation. Nếu job chạy sau khi user logout hoặc grant bị revoke, phải đánh giá policy/RT lifecycle; không mượn token của user khác để giữ job chạy.
+The worker must not grab **the process's latest AT** to call the API. It must resolve the job's **approved authorization context**, matching the right actor/tenant/resource/scopes and isolated token store. If a job executes after user logout or grant revocation, evaluate policy/RT lifecycle rather than borrowing another user's token to keep the job running.
 
-### 15.6. Service mesh identity không thay OAuth token audience
+### 15.6. Service Mesh Identity Does Not Replace OAuth Token Audience
 
-SPIFFE/mTLS workload identity giúp chứng minh Pod/service đang gọi, nhưng không chứng minh Alice cho phép xem orders hay AT dành cho đúng resource. Mesh authorization có thể bổ sung trust layer; OAuth token purpose/audience và domain ACL vẫn cần nếu API hỗ trợ user-delegated operations.
+SPIFFE/mTLS workload identity proves which Pod/service is calling, not that Alice consented to viewing orders or that the AT targets the right resource. Mesh authorization adds a valuable trust layer; OAuth token purpose/audience and domain ACLs remain necessary whenever APIs execute user-delegated operations.
 
-### 15.7. Bảo vệ token khi được trao đổi hoặc proxy
+### 15.7. Protecting Tokens When Exchanging or Proxying
 
-- Chỉ gửi AT tới HTTPS host/resource đã được phê duyệt, không tự follow redirects mang theo Authorization tới host khác.
-- Không ghi AT/ID token/RT vào request logs, HTTP traces, crash dumps, URLs hoặc analytics.
-- Hạn chế caching raw token responses ở shared/CDN/proxy.
-- Tách outbound HTTP clients theo resource/registration hoặc xác minh **selected AT audience** trước gửi.
-- Khi token bị revoke hoặc account switch, invalidate cache đúng user/grant/tenant, không lấy token cũ cho phiên mới.
+- Send ATs only to approved HTTPS hosts/resources; never auto-follow redirects carrying `Authorization` to another host.
+- Never write ATs/ID tokens/RTs into request logs, HTTP traces, crash dumps, URLs, or analytics.
+- Prevent shared/CDN/proxy caching of raw token responses.
+- Separate outbound HTTP clients by resource/registration or verify the **selected AT audience** before sending.
+- When a token is revoked or an account switches, invalidate caches for the exact user/grant/tenant so old tokens never bleed into a new session.
 
-## 16. Sáu tình huống khai thác cụ thể và cách chẩn đoán
+## 16. Six Concrete Exploitation Scenarios and Diagnosis
 
-### Tình huống A: Nhầm ID token thành OAuth access token
+### Scenario A: Confusing an ID Token for an OAuth Access Token
 
-**Bối cảnh:** Alice đăng nhập `employee-portal` bằng OIDC. RP có ID token `aud=employee-portal` và AT `aud=orders-api`. Một lập trình viên gọi:
+**Context:** Alice logs into `employee-portal` via OIDC. The RP holds an ID token (`aud=employee-portal`) and an AT (`aud=orders-api`). A developer calls:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -1322,150 +1322,150 @@ Host: api.example.test
 Authorization: Bearer <OIDC-ID-token>
 ~~~
 
-`orders-api` chỉ verify OP signature/expiry, rồi cho phép.
+`orders-api` checks only OP signature/expiry and allows it.
 
-**Nguyên nhân:** Cross-token-type substitution: JWT authentication assertion bị dùng như API authorization credential.
+**Root cause:** Cross-token-type substitution: a JWT authentication assertion was accepted as an API authorization credential.
 
-**Sửa:** RS yêu cầu **OAuth AT profile**, expected audience và scope; RP outbound client phải dùng AT đúng resource. Thêm test “valid ID token but rejected at API” ngay cả khi ID token/AT cùng issuer và signing key.
+**Fix:** The RS must enforce the **OAuth AT profile**, expected audience, and scope; the RP outbound client must select the AT matching the resource. Add a test: "valid ID token rejected at API," even when ID token and AT share issuer and signing key.
 
-### Tình huống B: AT từ HR được dùng tại payroll
+### Scenario B: HR AT Accepted at Payroll
 
-**Bối cảnh:** Client có `hr.profile.read` và AT `aud=hr-api`. Nó gửi token đó tới `payroll-api`. Payroll verify chữ ký, nhìn claim `sub=alice` rồi tự suy Alice đã xác thực nên cho xem lương.
+**Context:** A client holds `hr.profile.read` and an AT with `aud=hr-api`. It sends that token to `payroll-api`. Payroll checks the signature, sees `sub=alice`, infers Alice is authenticated, and serves salary records.
 
-**Nguyên nhân:** Cross-resource token substitution/confused deputy; `sub` và signature không chứng minh recipient/authorization.
+**Root cause:** Cross-resource token substitution/confused deputy; `sub` and signature do not prove recipient or authorization.
 
-**Sửa:** Payroll kiểm `aud=payroll-api`, `scope=payroll.read` và payroll-specific role/tenant/object policy. AS phát token audience hẹp, client xin token mới qua approved grant/resource.
+**Fix:** Payroll must check `aud=payroll-api`, `scope=payroll.read`, and payroll-specific role/tenant/object policies. The AS issues narrow-audience tokens, and the client obtains a fresh token via an approved grant/resource.
 
-### Tình huống C: OIDC UserInfo trả Bob cho phiên Alice
+### Scenario C: OIDC UserInfo Returns Bob for Alice's Session
 
-**Bối cảnh:** RP dùng UserInfo cache theo một global access token pool. ID token cho Alice có `sub=alice` nhưng UserInfo response trả `sub=bob`. Vì email giống nhau, RP vẫn gộp profile vào session Alice.
+**Context:** An RP keys its UserInfo cache off a global access token pool. Alice's ID token has `sub=alice`, yet the UserInfo response returns `sub=bob`. Because the emails match, the RP merges Bob's profile into Alice's session.
 
-**Nguyên nhân:** Subject substitution do session cache lỗi và bỏ OIDC UserInfo `sub` match.
+**Root cause:** Subject substitution from a flawed session cache and skipped OIDC UserInfo `sub` matching.
 
-**Sửa:** So UserInfo `sub` **bằng chính xác** ID token `sub`, từ chối response mismatched; cache theo issuer/subject/grant/session, không dùng email làm identity key. Kiểm privacy controls vì PII Bob đã có thể bị leak.
+**Fix:** Compare UserInfo `sub` for **exact equality** against the ID token `sub`, rejecting mismatches; key caches by issuer/subject/grant/session, never email. Check privacy controls since Bob's PII may have been exposed.
 
-### Tình huống D: Opaque introspection trả active nhưng sai audience
+### Scenario D: Opaque Introspection Returns `active` for the Wrong Audience
 
-**Bối cảnh:** `payments-api` gửi opaque token T1 đến AS. AS trả:
+**Context:** `payments-api` sends opaque token T1 to the AS. The AS returns:
 
 ~~~json
 {"active":true,"aud":["inventory-api"],"scope":"read"}
 ~~~
 
-Payments kiểm `active` rồi cho phép `GET /payments`.
+Payments checks `active` and permits `GET /payments`.
 
-**Nguyên nhân:** RS thiếu audience/resource contract. Opaque token không tự tránh token substitution.
+**Root cause:** The RS lacks an audience/resource contract. Opaque format does not prevent token substitution.
 
-**Sửa:** RS kiểm `aud`/scope/type chính xác hoặc AS introspection phải ràng buộc RS caller với resource. Thêm negative test sai audience có cùng `active=true`.
+**Fix:** The RS must validate `aud`/scope/type strictly, or AS introspection must bind RS callers to their resources. Add negative tests with wrong audience and `active=true`.
 
-### Tình huống E: Gateway chuyển user AT thành service-admin permission
+### Scenario E: Gateway Converts a User AT into Service-Admin Permission
 
-**Bối cảnh:** Alice yêu cầu cập nhật một invoice nhưng user token của cô ấy không có `invoice.approve`. Gateway dùng `client_credentials` token `finance.admin` của mình để gọi downstream, dựa trên ý tưởng “gateway là first-party trusted”.
+**Context:** Alice requests an invoice update, though her user token lacks `invoice.approve`. The gateway uses its own `client_credentials` token (`finance.admin`) to call downstream, reasoning "the gateway is trusted first-party."
 
-**Nguyên nhân:** Confused deputy và actor/principal substitution. Service authority bị dùng thay quyền delegated user.
+**Root cause:** Confused deputy and actor/principal substitution. Service authority replaced delegated user permission.
 
-**Sửa:** Không fallback app-only admin khi user thiếu quyền. Nếu cần delegation, dùng RFC 8693 Token Exchange hoặc policy-approved on-behalf-of model với actor/subject rõ, audience/service restriction và domain authorization.
+**Fix:** Never fall back to app-only admin credentials when a user lacks permission. When delegation is required, use RFC 8693 Token Exchange or a policy-approved on-behalf-of model with explicit actor/subject, audience/service restrictions, and domain authorization.
 
-### Tình huống F: Partner issuer được tin nhưng scopes bị gộp sai
+### Scenario F: Trusted Partner Issuer Allowed to Grant Any Scope
 
-**Bối cảnh:** API chấp nhận AS-Internal và AS-Partner. Token partner ký đúng `iss=partner` và `aud=orders-api`, nhưng partner chỉ được quyền `orders.read`. Một JWT `scope=orders.write` từ partner được API chấp nhận vì validator tin “scope trông hợp lệ”.
+**Context:** An API trusts AS-Internal and AS-Partner. A partner token is validly signed with `iss=partner` and `aud=orders-api`, yet the partner is permitted only `orders.read`. A JWT carrying `scope=orders.write` from the partner is accepted because the validator trusts "the scope looks valid."
 
-**Nguyên nhân:** Issuer trust bị hiểu thành quyền tự do cấp mọi scopes; policy không ràng buộc **issuer × client × scope/resource**.
+**Root cause:** Issuer trust was mistaken for blank-check scope authority; policy failed to bind **issuer × client × scope/resource**.
 
-**Sửa:** API áp issuer-specific scope/actor/tenant policy, AS integration contract và tests. Nếu partner không được phép cấp write scope, từ chối ngay cả khi claim đã ký đúng bởi key của partner.
+**Fix:** Enforce issuer-specific scope/actor/tenant policies, AS integration contracts, and tests. If a partner is unauthorized to grant write scopes, reject even when validly signed by the partner's key.
 
-## 17. Ma trận kiểm thử token substitution (75 ca)
+## 17. Token Substitution Test Matrix (75 Cases)
 
-Thiết lập test environment có:
+Test environment setup:
 
-- **Hai Authorization Servers/OpenID Providers**: AS-Internal và AS-Partner, keys/JWKS khác nhau; một case `kid` cố tình trùng.
-- **Hai OAuth resource servers**: `orders-api` và `payments-api` cùng một AS trust context, thêm `hr-api` hoặc logical resource tương đương.
-- **Hai OIDC clients/RPs**: `employee-portal` và `partner-portal`, hai browser authorization transactions `state`/`nonce` độc lập.
-- JWT AT theo RFC 9068, OIDC ID token, opaque AT, RT, client assertion, logout token, DPoP proof và mTLS-bound token **chỉ cho test**.
-- Người dùng Alice/Bob, tenants company-a/company-b, service principal, token exchange/gateway path.
-- Test signer/key store, fake clock, programmable AS introspection, cache store và controllable network failure.
+- **Two Authorization Servers / OpenID Providers:** AS-Internal and AS-Partner, distinct keys/JWKS; one deliberate `kid` collision case.
+- **Two OAuth Resource Servers:** `orders-api` and `payments-api` sharing an AS trust context, plus `hr-api` or an equivalent logical resource.
+- **Two OIDC clients/RPs:** `employee-portal` and `partner-portal`, with two independent browser authorization transactions (`state`/`nonce`).
+- **Test-only** RFC 9068 JWT ATs, OIDC ID tokens, opaque ATs, RTs, client assertions, logout tokens, DPoP proofs, and mTLS-bound tokens.
+- Users Alice/Bob, tenants `company-a`/`company-b`, service principal, token exchange/gateway paths.
+- Test signers/key stores, fake clock, programmable AS introspection, cache store, and controllable network failures.
 
-Đếm **token validation result** riêng với **domain authorization result**. Test sai audience cần một token **ký đúng và còn hạn**; nếu test bị 401 chỉ vì signer sai/JWKS unreachable, nó **không chứng minh audience check hoạt động**.
+Track **token validation results** separately from **domain authorization results**. Testing a wrong audience requires a **properly signed, unexpired** token; if a test gets 401 simply because the signer is wrong or JWKS is unreachable, it **does not prove audience validation works**.
 
-| ID | Tình huống kiểm thử | Kết quả mong đợi |
+| ID | Test Scenario | Expected Outcome |
 | --- | --- | --- |
-| S01 | JWT AT ký đúng, `iss=trusted`, `aud=orders-api`, `typ=at+jwt`, scope `orders.read` | Token layer **chấp nhận**, sau đó kiểm object ACL |
-| S02 | Chính AT hợp lệ S01 được gửi đến `payments-api` | Payments **từ chối wrong audience** |
-| S03 | AT `aud=payments-api`, scope `orders.read`, gửi orders | Orders từ chối; scope không thay audience |
-| S04 | AT ký đúng nhưng thiếu `aud` khi profile yêu cầu | RS từ chối |
-| S05 | AT `aud=["orders-api","payments-api"]` được AS chủ động cho phép | Mỗi RS kiểm chính mình trong array, không auto accept API thứ ba |
-| S06 | AT `aud=["orders-api"]` đến `order-service-evil` có prefix tương tự | Từ chối; exact match, không substring/prefix |
-| S07 | AT `aud=https://api.example.test/orders` đến `/payments` | Từ chối nếu expected recipient khác |
-| S08 | API dùng `startsWith("api.example.test")` thay exact match | Test phải phát hiện acceptance sai audience |
-| S09 | AT đúng issuer/audience nhưng `scope=orders.read`; gọi write | 403/insufficient_scope theo policy |
-| S10 | AT `scope=myorders.read` tại route đòi `orders.read` | Không substring-match scope |
-| S11 | AT đúng aud/scope nhưng user không sở hữu order | Object ACL từ chối |
-| S12 | AT đúng aud/scope nhưng order thuộc tenant B, token tenant A | Tenant ACL từ chối |
-| S13 | Caller tự gửi `X-Tenant: company-b` để override token tenant A | Không thay trusted tenant policy |
-| S14 | AT user Alice được đặt nhầm vào cache phiên Bob | Test phát hiện cross-user token substitution |
-| S15 | Hai clients khác nhau cùng subject Alice nhưng token khác audience/scopes | Không gộp quyền chỉ dựa `sub` |
-| S16 | Client Credentials AT của service được gửi tới user-only route | Từ chối nếu domain yêu cầu delegated user identity |
-| S17 | ID token OIDC đúng issuer/signature, `aud=employee-portal` gửi tới orders | RS từ chối wrong token type/purpose |
-| S18 | ID token có `typ=JWT`, còn hạn, ký cùng AS JWT AT | RFC 9068 RS validator từ chối |
-| S19 | Refresh token dạng opaque còn active gửi làm bearer tới API | RS từ chối wrong token purpose |
-| S20 | Refresh token là JWT ký đúng được gửi tới RS | RS không nhận như OAuth AT |
-| S21 | JWT client assertion có `aud=AS token endpoint` đến orders | RS từ chối dù signature đúng |
-| S22 | OIDC Back-Channel Logout Token đến business API | RS từ chối token event/purpose |
-| S23 | DPoP proof JWT được gửi như Bearer AT | RS không coi proof là access token |
-| S24 | JWT `typ=at+jwt` do attacker khai nhưng signature sai | Reject cryptographic validation |
-| S25 | JWT AT đúng signer, header `typ=JWT` khi profile bắt buộc RFC 9068 | Reject token type/profile |
-| S26 | JWT AT đúng signer, `typ=application/at+jwt` theo profile cho phép | Chấp nhận type nếu các checks còn lại đúng |
-| S27 | JWT `alg=none` | Reject signed AT profile |
-| S28 | JWT thay `alg` sang thuật toán không allowlist | Reject, không algorithm confusion |
-| S29 | JWT attacker ký với key không nằm trusted JWKS | Reject |
-| S30 | JWT header `jku=https://attacker.example.test/jwks` | RS không tải key attacker |
-| S31 | JWT `kid` giống trusted key ID nhưng key thuộc issuer khác | Không cross-issuer key reuse |
-| S32 | JWT ký bởi AS-Partner nhưng `iss=AS-Internal` | Reject key/issuer mismatch |
-| S33 | JWT ký hợp lệ AS-Partner và `aud=orders-api`, scope `orders.write` chưa được partner ủy quyền | Reject issuer-specific scope policy |
-| S34 | JWT AS-Partner có scope `orders.read` và client/tenant được phép | Positive control thành công theo partner policy |
-| S35 | Unknown `iss` trong JWT và untrusted discovery URL | Không tự discover rồi tin issuer; fail closed |
-| S36 | Token `kid` mới, trusted JWKS tạm outage | Reject nếu không verify được khóa tin cậy |
-| S37 | JWT `exp` trong quá khứ | Reject expiry dù issuer/aud đúng |
-| S38 | JWT `nbf` trong tương lai | Reject before-not-valid |
-| S39 | JWT `iat` quá bất thường theo AS profile policy | Reject nếu vi phạm configured lifetime/iat controls |
-| S40 | OIDC RP login nhận ID token đúng `iss`, `aud=client-X`, nonce của transaction X | RP có thể tạo session sau tất cả validation |
-| S41 | ID token của Bob/transaction B thay vào callback Alice/transaction A | Reject nonce/state/session binding |
-| S42 | RP gửi nonce N-A, ID token trả nonce N-B | Reject |
-| S43 | Multi-issuer callback của OP-B đi vào transaction expected OP-A | Reject issuer/mix-up |
-| S44 | ID token có `aud` không chứa client ID của RP | Reject |
-| S45 | ID token có multiple aud và `azp` sai theo OIDC rule | Reject theo OIDC profile |
-| S46 | ID token ký đúng OP nhưng `exp` đã hết hạn | Reject login |
-| S47 | UserInfo `sub=bob` trong session ID token `sub=alice` | RP từ chối UserInfo response |
-| S48 | UserInfo `sub` khớp nhưng email claim bị thiếu | RP xử lý thiếu claim, không suy quyền |
-| S49 | OP-B email giống OP-A, khác `(iss, sub)` | Không tự liên kết/chiếm local account |
-| S50 | Pairwise `sub` thay đổi theo sector/client | Không gộp identity bằng suy đoán email/sub |
-| S51 | Opaque AT active=true, `aud=orders-api` và scope đúng | Orders chấp nhận token layer, rồi ACL |
-| S52 | Opaque AT active=true, `aud=payments-api` gửi orders | Orders reject wrong audience |
-| S53 | Introspection active=true nhưng thiếu `aud` theo contract bắt buộc | RS từ chối thiếu bằng chứng recipient |
-| S54 | AS có RS-specific introspection binding, aud không trả | RS chấp nhận **chỉ khi** contract/positive-negative tests chứng minh caller-to-resource restriction |
-| S55 | Introspection HTTP 200 `active=false` | RS từ chối |
-| S56 | Introspection trả `active` là string `"true"` hoặc malformed JSON | RS từ chối schema sai |
-| S57 | RS introspection credentials sai, AS trả 401 | Fail closed, không auto active=true |
-| S58 | AS introspection timeout/TLS certificate sai | Fail closed theo cache freshness policy |
-| S59 | RT được introspect với `token_type_hint=access_token` | Không tự coi RT là AT |
-| S60 | Shared cache reused introspection `active=true` từ HR sang payments | Test phát hiện trust-context cache poisoning |
-| S61 | User/client grant bị revoke nhưng stale positive cache còn | Chặn khi TTL/freshness budget hết; đo SLA |
-| S62 | Client request `resource=payments-api` nhưng registration chỉ cho orders | AS từ chối resource escalation |
-| S63 | AS phát AT `aud=orders-api`, scope đúng từ approved resource request | Positive grant/token issuance |
-| S64 | AS vô tình phát `aud=*`/all-APIs từ client request tùy ý | Test policy thất bại; chặn blanket audience |
-| S65 | Service A forward raw AT `aud=service-a` tới service B | Service B từ chối, không trusted network bypass |
-| S66 | Token Exchange cấp AT mới `aud=service-b` theo actor/subject policy | Service B nhận nếu scope/ACL/issuer đúng |
-| S67 | Token Exchange xin `admin.write` vượt subject/client grant | AS từ chối privilege escalation |
-| S68 | Gateway nhận spoofed `X-Authenticated-User: admin` từ browser | Gateway strip/overwrite, downstream không tin untrusted header |
-| S69 | DPoP-bound AT + proof đúng `htm`/`htu`/key nhưng AT wrong audience | RS từ chối |
-| S70 | DPoP AT có `cnf.jkt` không khớp proof key | RS từ chối sender binding |
-| S71 | DPoP proof `jti` bị replay trong window | RS chặn proof replay theo policy |
-| S72 | mTLS-bound AT đúng aud nhưng certificate fingerprint sai | RS từ chối sender binding |
-| S73 | mTLS certificate đúng fingerprint nhưng AT `aud=other-api` | RS từ chối audience |
-| S74 | PKCE S256 hợp lệ nhưng client gửi AT đã cấp tới wrong resource | Wrong resource RS từ chối; PKCE không thay aud |
-| S75 | API logs/metrics chứa raw ID token/AT/RT/Authorization hoặc UserInfo PII | Security test phải phát hiện và khắc phục |
+| S01 | Validly signed JWT AT, `iss=trusted`, `aud=orders-api`, `typ=at+jwt`, scope `orders.read` | Token layer **accepts**, then object ACL runs |
+| S02 | Exact same valid AT from S01 sent to `payments-api` | Payments **rejects wrong audience** |
+| S03 | AT `aud=payments-api`, scope `orders.read`, sent to orders | Orders rejects; scope does not replace audience |
+| S04 | Validly signed AT missing `aud` when required by profile | RS rejects |
+| S05 | AT `aud=["orders-api","payments-api"]` intentionally permitted by AS | Each RS confirms itself in array; never auto-accepts a third API |
+| S06 | AT `aud=["orders-api"]` sent to similarly prefixed `order-service-evil` | Reject; exact match, no substring/prefix |
+| S07 | AT `aud=https://api.example.test/orders` sent to `/payments` | Reject if expected recipient differs |
+| S08 | API uses `startsWith("api.example.test")` instead of exact match | Test detects faulty audience acceptance |
+| S09 | AT with right issuer/audience but `scope=orders.read` calls write | `403`/`insufficient_scope` per policy |
+| S10 | AT `scope=myorders.read` on route requiring `orders.read` | No substring scope matching |
+| S11 | AT with right aud/scope, user does not own order | Object ACL denies |
+| S12 | AT with right aud/scope, order belongs to tenant B, token tenant A | Tenant ACL denies |
+| S13 | Caller sends `X-Tenant: company-b` to override token tenant A | Never overrides trusted tenant policy |
+| S14 | Alice's AT accidentally cached in Bob's session | Test catches cross-user token substitution |
+| S15 | Two different clients for same subject Alice with distinct audiences/scopes | Never merge permissions solely by `sub` |
+| S16 | Service Client Credentials AT sent to user-only route | Reject when domain requires delegated user identity |
+| S17 | OIDC ID token with valid issuer/signature, `aud=employee-portal`, sent to orders | RS rejects wrong token type/purpose |
+| S18 | Unexpired ID token with `typ=JWT` signed by same AS as JWT AT | RFC 9068 RS validator rejects |
+| S19 | Active opaque refresh token sent as bearer to API | RS rejects wrong token purpose |
+| S20 | Validly signed JWT refresh token sent to RS | RS never accepts as OAuth AT |
+| S21 | JWT client assertion with `aud=AS token endpoint` sent to orders | RS rejects despite valid signature |
+| S22 | OIDC Back-Channel Logout Token sent to business API | RS rejects event/purpose token |
+| S23 | DPoP proof JWT sent as Bearer AT | RS never treats proof as access token |
+| S24 | Attacker-crafted `typ=at+jwt` JWT with invalid signature | Reject at cryptographic validation |
+| S25 | Validly signed JWT AT with `typ=JWT` when profile requires RFC 9068 | Reject token type/profile |
+| S26 | Validly signed JWT AT with `typ=application/at+jwt` per profile | Accept type if remaining checks pass |
+| S27 | JWT `alg=none` | Reject in signed AT profile |
+| S28 | JWT `alg` switched to non-allowlisted algorithm | Reject; prevent algorithm confusion |
+| S29 | JWT signed by attacker with key outside trusted JWKS | Reject |
+| S30 | JWT header `jku=https://attacker.example.test/jwks` | RS never fetches attacker key |
+| S31 | JWT `kid` matches trusted key ID yet key belongs to another issuer | No cross-issuer key reuse |
+| S32 | JWT signed by AS-Partner claiming `iss=AS-Internal` | Reject key/issuer mismatch |
+| S33 | JWT validly signed by AS-Partner with `aud=orders-api`, unauthorized `scope=orders.write` | Reject per issuer-specific scope policy |
+| S34 | AS-Partner JWT with `scope=orders.read` and permitted client/tenant | Positive control passes per partner policy |
+| S35 | Unknown `iss` in JWT and untrusted discovery URL | Never auto-discover and trust; fail closed |
+| S36 | Token with new `kid` while trusted JWKS temporarily out | Reject if unverifiable with trusted keys |
+| S37 | JWT `exp` in the past | Reject expiry despite valid issuer/aud |
+| S38 | JWT `nbf` in the future | Reject not-before violation |
+| S39 | Highly anomalous JWT `iat` per AS profile policy | Reject if violating configured lifetime/`iat` controls |
+| S40 | OIDC RP login receives ID token with matching `iss`, `aud=client-X`, transaction X nonce | RP establishes session after all checks |
+| S41 | Bob/transaction B's ID token substituted into Alice/transaction A's callback | Reject token/session/nonce/state mismatch |
+| S42 | RP sent nonce N-A, ID token returns nonce N-B | Reject |
+| S43 | Multi-issuer callback from OP-B hits transaction expecting OP-A | Reject issuer/mix-up |
+| S44 | ID token `aud` omits RP's client ID | Reject |
+| S45 | ID token with multiple `aud` and wrong `azp` per OIDC rule | Reject per OIDC profile |
+| S46 | ID token validly signed by OP with expired `exp` | Reject login |
+| S47 | UserInfo `sub=bob` in session with ID token `sub=alice` | RP rejects UserInfo response |
+| S48 | UserInfo `sub` matches, email claim missing | RP handles missing claim without inferring permissions |
+| S49 | OP-B email matches OP-A, different `(iss, sub)` | Never auto-link/take over local account |
+| S50 | Pairwise `sub` differs across sectors/clients | Never merge identities by guessing email/sub |
+| S51 | Opaque AT `active=true`, `aud=orders-api`, valid scope | Orders accepts token layer, then ACL |
+| S52 | Opaque AT `active=true`, `aud=payments-api`, sent to orders | Orders rejects wrong audience |
+| S53 | Introspection `active=true` missing `aud` under mandatory contract | RS rejects for lack of recipient proof |
+| S54 | AS enforces RS-specific introspection binding without returning `aud` | RS accepts **only when** contract and positive/negative tests prove caller-to-resource restriction |
+| S55 | Introspection HTTP 200 `active=false` | RS rejects |
+| S56 | Introspection returns `active` as string `"true"` or malformed JSON | RS rejects malformed schema |
+| S57 | Wrong RS introspection credentials, AS returns 401 | Fail closed; never auto-assume `active=true` |
+| S58 | AS introspection timeout / bad TLS certificate | Fail closed per cache freshness policy |
+| S59 | RT introspected with `token_type_hint=access_token` | Never treat RT as AT |
+| S60 | Shared cache reuses `active=true` introspection from HR at payments | Test detects trust-context cache poisoning |
+| S61 | User/client grant revoked while stale positive cache exists | Blocked once TTL/freshness budget expires; measure SLA |
+| S62 | Client requests `resource=payments-api` when registered only for orders | AS rejects resource escalation |
+| S63 | AS issues AT `aud=orders-api`, right scope from approved resource request | Positive grant/token issuance |
+| S64 | AS accidentally issues `aud=*`/all-APIs from arbitrary client request | Policy test fails; block blanket audiences |
+| S65 | Service A forwards raw AT `aud=service-a` to service B | Service B rejects; no trusted network bypass |
+| S66 | Token Exchange issues new AT `aud=service-b` per actor/subject policy | Service B accepts if scope/ACL/issuer valid |
+| S67 | Token Exchange requests `admin.write` exceeding subject/client grant | AS rejects privilege escalation |
+| S68 | Gateway receives spoofed `X-Authenticated-User: admin` from browser | Gateway strips/overwrites; downstream ignores untrusted headers |
+| S69 | DPoP-bound AT + valid `htm`/`htu`/key proof, yet wrong AT audience | RS rejects |
+| S70 | DPoP AT `cnf.jkt` mismatches proof key | RS rejects sender binding |
+| S71 | DPoP proof `jti` replayed within window | RS blocks proof replay per policy |
+| S72 | mTLS-bound AT with right `aud` yet wrong certificate fingerprint | RS rejects sender binding |
+| S73 | mTLS certificate matches fingerprint yet AT `aud=other-api` | RS rejects audience |
+| S74 | Valid PKCE S256, yet client sends issued AT to wrong resource | Wrong-resource RS rejects; PKCE does not replace `aud` |
+| S75 | API logs/metrics contain raw ID token/AT/RT/Authorization or UserInfo PII | Security test detects and remediates |
 
-### 17.1. Cặp positive/negative để chứng minh expected audience
+### 17.1. Positive/Negative Pairs to Prove Expected Audience
 
 ~~~text
 Test setup:
@@ -1483,9 +1483,9 @@ Negative:
   -> orders-api must reject.
 ~~~
 
-Nếu cả hai case bị từ chối vì issuer misconfigured, test không chứng minh audience validator. Nếu cả hai case được chấp nhận, API bị **token substitution vulnerability**.
+If both cases fail due to misconfigured issuer, the test does not prove audience validation. If both pass, the API has a **token substitution vulnerability**.
 
-### 17.2. Cặp positive/negative để chứng minh token purpose
+### 17.2. Positive/Negative Pairs to Prove Token Purpose
 
 ~~~text
 Positive:
@@ -1504,9 +1504,9 @@ Negative:
   → orders-api REJECT.
 ~~~
 
-Chỉ kiểm signature theo cùng JWKS mà bỏ audience/type là lỗi. Các loại JWT có thể dùng trust/key stores khác nhau, nhưng test phải chứng minh **intended profile validation** thay vì chỉ lỗi parse.
+Checking only signatures against the same JWKS while omitting audience/type is flawed. Different JWTs may use distinct trust/key stores, yet tests must prove **intended profile validation** rather than simple parse errors.
 
-### 17.3. Cặp positive/negative opaque introspection
+### 17.3. Positive/Negative Opaque Introspection
 
 ~~~text
 AT-O:
@@ -1522,9 +1522,9 @@ AT-R:
   → rejected everywhere.
 ~~~
 
-**Test AS with missing `aud`**: Nếu AS contract bảo đảm RS-specific `active`, test introspection token payments bằng **orders RS credentials** phải trả inactive/không đủ thông tin. Nếu AS trả active cho payments mà orders không có audience metadata, contract yếu và cần sửa.
+**Testing an AS with missing `aud`:** If the AS contract guarantees RS-specific `active`, introspecting a payments token using **orders RS credentials** must return inactive/insufficient metadata. If the AS returns active to payments while omitting audience metadata for orders, the contract is weak and must be fixed.
 
-### 17.4. Test OIDC session mix-up qua hai browser transactions
+### 17.4. Testing OIDC Session Mix-Up Across Two Browser Transactions
 
 ~~~text
 Start T-A for Alice:
@@ -1545,9 +1545,9 @@ Negative:
   → reject wrong issuer.
 ~~~
 
-Không dùng chỉ `sub` khớp làm bằng chứng ID token thuộc đúng login transaction. Test với state/PKCE/nonce đúng từng tầng để biết chính xác validator nào đã từ chối.
+Never treat matching `sub` alone as proof an ID token belongs to the right login transaction. Test `state`/PKCE/`nonce` at each layer to confirm exactly which validator rejected it.
 
-### 17.5. Test gateway và delegation
+### 17.5. Testing Gateways and Delegation
 
 ~~~text
 Service A receives: AT aud=service-a, scope=read.
@@ -1561,61 +1561,61 @@ Expected:           Service B accepts token layer,
                     then evaluates its own ACL.
 ~~~
 
-Thêm test service A **không được mượn service-admin token** để bypass user denial và test headers identity do browser giả mạo không được tin. API gateway/mTLS/service mesh không tự tạo audience rộng hơn.
+Also verify service A **cannot borrow a service-admin token** to bypass user denials, and that browser-spoofed identity headers are never trusted. API gateways, mTLS, and service meshes do not widen token audience.
 
-### 17.6. Test matrix cần kiểm cả fail-closed
+### 17.6. Test Matrix Must Also Verify Fail-Closed Behavior
 
-Khi JWKS timeout, introspection outage hoặc policy store unavailable:
+During JWKS timeouts, introspection outages, or unavailable policy stores:
 
-- Không tự chấp nhận unverified JWT/opaque token.
-- Không đổi sang issuer khác ngẫu nhiên.
-- Không tự bỏ `aud` hoặc `typ` để giảm tỷ lệ 401.
-- Không dùng cached user B token để phục vụ user A.
-- Không trả dữ liệu nhạy cảm; HTTP có thể 401 hoặc 503 tùy nguồn lỗi và API contract.
+- Never accept unverified JWT/opaque tokens.
+- Never randomly switch to another issuer.
+- Never drop `aud` or `typ` checks to reduce 401 rates.
+- Never serve cached user B's token to user A.
+- Never return sensitive data; HTTP status may be 401 or 503 depending on failure source and API contract.
 
-Không đánh đồng “không xác minh được vì hạ tầng lỗi” với “token đã được AS xác minh là sai”, nhưng **cả hai đều không cho phép hành động**.
+Never equate "unverifiable due to infrastructure failure" with "token verified by AS as invalid"—yet **neither permits executing the action**.
 
-## 18. Vận hành: phát hiện substitution và kiểm soát thay đổi trust boundary
+## 18. Operations: Detecting Substitution and Controlling Trust-Boundary Changes
 
-Token substitution không phải lúc nào cũng xuất hiện như tấn công rõ ràng. Nó có thể là **bug token cache**, một deployment gateway đổi audience mapping, hoặc lỗi tích hợp AS mới. Vì vậy, cần telemetry **đủ phân biệt lý do từ chối** mà không ghi secret.
+Token substitution does not always look like an obvious attack. It may stem from a **token cache bug**, a gateway deployment shifting audience mappings, or a new AS integration bug. Therefore, emit telemetry **granular enough to distinguish rejection reasons** without logging secrets.
 
-### 18.1. Những metrics nên có
+### 18.1. Recommended Metrics
 
-| Metric minh họa | Ý nghĩa | Tín hiệu hành động |
+| Illustrative Metric | Meaning | Actionable Signal |
 | --- | --- | --- |
-| `token_validation_invalid_audience_total` | AT tới API sai recipient | Cross-resource forwarding, client config drift hoặc attack |
-| `token_validation_wrong_type_total` | ID token/RT/assertion bị dùng như AT | Cross-JWT confusion, client bug |
-| `token_validation_wrong_issuer_total` | Token từ issuer lạ hoặc chưa được resource approve | AS mix-up, trust registry sai |
-| `token_validation_signature_error_total` | Chữ ký/algorithm/key không đúng | Forgery, key rotation issue, parser config |
-| `token_validation_expired_total` | AT hết hạn | Clock skew, stale token cache hoặc user behavior |
-| `token_introspection_active_false_total` | Opaque token inactive | Revocation, expiry, token theft/replay |
-| `token_introspection_wrong_resource_total` | Introspection active nhưng metadata sai resource | AS contract hoặc caller binding flaw |
-| `oidc_nonce_mismatch_total` | ID token không thuộc login transaction | Session mix-up, token injection |
-| `oidc_userinfo_sub_mismatch_total` | UserInfo subject không khớp verified ID token | Cache/session leakage, OP integration bug |
-| `cross_tenant_access_denied_total` | User/token tìm cách truy cập khác tenant | Tenant isolation được thực thi; xem pattern |
-| `service_token_in_user_route_denied_total` | App-only authority xuất hiện ở route đòi delegated user | Confused-deputy regression |
-| `dpop_proof_binding_error_total` | Proof key/HTM/HTU/ATH không khớp AT | Stolen token/proof misuse |
-| `mtls_token_binding_error_total` | Client cert fingerprint không khớp token `cnf` | Proxy header/cert substitution |
-| `jwks_unknown_kid_total` | Key id chưa có trong trusted issuer set | Rotation mới hoặc token giả |
-| `token_cache_subject_mismatch_total` | Outbound token không khớp principal session/job | Cache isolation/severe privacy incident |
+| `token_validation_invalid_audience_total` | AT hit wrong recipient API | Cross-resource forwarding, client config drift, or attack |
+| `token_validation_wrong_type_total` | ID token/RT/assertion used as AT | Cross-JWT confusion, client bug |
+| `token_validation_wrong_issuer_total` | Token from unfamiliar or unapproved issuer | AS mix-up, misconfigured trust registry |
+| `token_validation_signature_error_total` | Invalid signature/algorithm/key | Forgery, key rotation issue, parser config |
+| `token_validation_expired_total` | Expired AT | Clock skew, stale token cache, or user behavior |
+| `token_introspection_active_false_total` | Inactive opaque token | Revocation, expiry, token theft/replay |
+| `token_introspection_wrong_resource_total` | Introspection active yet wrong resource metadata | AS contract or caller binding flaw |
+| `oidc_nonce_mismatch_total` | ID token outside login transaction | Session mix-up, token injection |
+| `oidc_userinfo_sub_mismatch_total` | UserInfo subject mismatches verified ID token | Cache/session leak, OP integration bug |
+| `cross_tenant_access_denied_total` | User/token attempted cross-tenant access | Tenant isolation working; inspect patterns |
+| `service_token_in_user_route_denied_total` | App-only authority hit route requiring delegated user | Confused-deputy regression |
+| `dpop_proof_binding_error_total` | Proof key/HTM/HTU/ATH mismatches AT | Stolen token/proof misuse |
+| `mtls_token_binding_error_total` | Client cert fingerprint mismatches token `cnf` | Proxy header/cert substitution |
+| `jwks_unknown_kid_total` | Key ID absent from trusted issuer set | New rotation or forged token |
+| `token_cache_subject_mismatch_total` | Outbound token mismatches principal session/job | Severe cache isolation/privacy incident |
 
-Tên metrics trên là **tên ví dụ**, không phải endpoint/framework metric chuẩn. Tránh labels chứa raw AT/RT/ID token, email, `sub` cá nhân, scopes dài tùy ý hoặc `jti` cardinality cực cao. Có thể dùng **issuer registration ID, API route, reason code, policy version và opaque correlation ID**; bảo vệ data retention/audit access.
+These metric names are **illustrative**, not standardized framework metric names. Avoid labels containing raw ATs/RTs/ID tokens, emails, personal `sub` values, arbitrary long scopes, or ultra-high-cardinality `jti` values. Use **issuer registration ID, API route, reason code, policy version, and opaque correlation ID**; protect data retention and audit access.
 
-### 18.2. Phân biệt dấu hiệu tấn công với integration bug
+### 18.2. Distinguishing Attacks from Integration Bugs
 
-| Dấu hiệu | Khả năng lỗi tích hợp | Khả năng tấn công |
+| Signal | Potential Integration Bug | Potential Attack |
 | --- | --- | --- |
-| Nhiều request wrong audience sau một deploy BFF | BFF chọn sai authorized client/token | Attacker thử token từ API khác |
-| ID token xuất hiện ở API endpoints | Developer nhầm ID token với AT | Credential substitution cố ý |
-| `kid` unknown tăng cùng lúc key rotation | JWKS cache chưa refresh | Attacker thử keys/`jku` lạ |
-| UserInfo `sub` không khớp | Cache key thiếu subject hoặc response mix-up | Token/session hijacking |
-| Partner issuer cấp scope write bất thường | AS mapping contract drift | Partner client cố nâng quyền |
-| DPoP proof key mismatch liên tục | Client key lifecycle bug | Token/key theft hoặc replay |
-| Cross-tenant denial tăng | Sai tenant routing sau deploy | Enumeration/exfiltration attempt |
+| Spike in wrong-audience requests after a BFF deploy | BFF picking wrong authorized client/token | Attacker probing tokens from another API |
+| ID tokens hitting API endpoints | Developer mistook ID token for AT | Deliberate credential substitution |
+| Unknown `kid` spike during key rotation | Stale JWKS cache | Attacker probing unfamiliar keys/`jku` |
+| UserInfo `sub` mismatch | Cache key missing subject or response mix-up | Token/session hijacking |
+| Partner issuer granting unexpected write scopes | AS mapping contract drift | Partner client attempting privilege escalation |
+| Persistent DPoP proof key mismatches | Client key lifecycle bug | Token/key theft or replay |
+| Rising cross-tenant denials | Broken tenant routing post-deploy | Enumeration/exfiltration attempt |
 
-**Không xác định động cơ từ một HTTP 401.** Dù là bug hay attacker, token validation phải **fail closed**; chỉ khác mức cảnh báo, hỗ trợ khách hàng và incident escalation.
+**Do not infer intent from a single HTTP 401.** Whether bug or attack, token validation must **fail closed**; only alerting, customer support, and incident escalation differ.
 
-### 18.3. Audit một quyết định từ chối an toàn
+### 18.3. Auditing a Rejection Decision Safely
 
 ~~~json
 {
@@ -1632,26 +1632,26 @@ Tên metrics trên là **tên ví dụ**, không phải endpoint/framework metri
 }
 ~~~
 
-JSON này là **application audit mẫu**, không phải OAuth standardized response. Không log `Authorization`, decoded JWT payload đầy đủ, ID token, opaque token, RT, session cookie, DPoP private key hoặc UserInfo PII.
+This JSON is a **sample application audit event**, not a standardized OAuth response. Never log `Authorization`, full decoded JWT payloads, ID tokens, opaque tokens, RTs, session cookies, DPoP private keys, or UserInfo PII.
 
-Với token chưa được verify, **đừng coi `iss`/`aud` claim là sự thật trong audit**; nếu cần ghi tín hiệu, phải đánh dấu rõ là *untrusted claimed value* hoặc dùng normalized/hashed labels an toàn. Không ghi attacker-controlled URL trực tiếp làm metric label.
+For unverified tokens, **never treat `iss`/`aud` claims as ground truth in audits**; if recording signals, clearly label them as *untrusted claimed values* or use safe normalized/hashed labels. Never put attacker-controlled URLs straight into metric labels.
 
-### 18.4. Quy trình ứng phó khi phát hiện token substitution
+### 18.4. Incident Response When Token Substitution Is Discovered
 
-1. **Chặn tiếp tục sử dụng** ở affected RS: sửa validation/route policy, fail closed, tắt insecure fallback.
-2. Phân loại loại token đã bị nhận sai: AT sai audience, ID token như AT, opaque token active sai resource, token khác user/tenant hoặc issuer lạ.
-3. Xác định khoảng thời gian, clients, issuers, audiences, token profiles, records/tenants bị ảnh hưởng thông qua **audit metadata đã bảo vệ**.
-4. Đánh giá raw AT/RT/ID token đã lộ ở logs/cache/gateway; xóa/hạn chế tiếp cận theo incident policy.
-5. Revoke grants/tokens, rotate keys/RS credentials **khi có bằng chứng/need**, không tự đổi toàn bộ key mà không phân tích blast radius.
-6. Nếu access token còn hạn, áp denylist/status check/introspection hoặc TTL theo revocation SLA.
-7. Kiểm tra downstream services, gateway, trusted headers, cache entries và permissions để tránh bypass đường phụ.
-8. Viết positive/negative regression tests **cùng token, thay đúng một thuộc tính trust**.
-9. Có canary deployment, theo dõi wrong-audience/wrong-type, authorization denies và latency.
-10. Thực hiện thông báo/privacy/incident obligations khi dữ liệu nhạy cảm có khả năng bị truy cập sai.
+1. **Block continued abuse** at affected RSs: fix validation/route policies, fail closed, disable insecure fallbacks.
+2. Classify what was wrongly accepted: wrong-audience AT, ID token as AT, active opaque token for wrong resource, cross-user/tenant token, or unknown issuer.
+3. Scope the affected timeframe, clients, issuers, audiences, token profiles, and records/tenants using **protected audit metadata**.
+4. Check if raw ATs/RTs/ID tokens leaked into logs/caches/gateways; purge or restrict access per incident policy.
+5. Revoke grants/tokens and rotate keys/RS credentials **when warranted by evidence/need**, without blindly rotating every key without blast-radius analysis.
+6. For unexpired access tokens, apply denylists, status checks, introspection, or TTL enforcement per revocation SLA.
+7. Audit downstream services, gateways, trusted headers, cache entries, and permissions for secondary bypasses.
+8. Add positive/negative regression tests **using the same token with only one trust property altered**.
+9. Perform a canary rollout monitoring wrong-audience/wrong-type rejections, authorization denies, and latency.
+10. Execute privacy/incident/notification obligations if sensitive data may have been accessed improperly.
 
-### 18.5. Thay đổi issuer hoặc audience có rủi ro như thay ACL
+### 18.5. Changing Issuers or Audiences Carries ACL-Level Risk
 
-Khi thêm một AS mới, chẳng hạn AS đối tác:
+When adding a new AS, such as a partner AS:
 
 ~~~text
 BEFORE:
@@ -1662,13 +1662,13 @@ AFTER (risky):
   accepts any scope the two issuers put in JWT.
 ~~~
 
-Việc thêm issuer **không chỉ là thêm một JWKS URL**. Phải duyệt **AS-B được tin cho audience nào, tenant/client nào, role/scope nào, session/principal models gì**, và có cơ chế revoke/incident response tương ứng.
+Adding an issuer **is not merely adding a JWKS URL**. Approve **which audiences, tenants/clients, roles/scopes, and session/principal models AS-B is trusted for**, alongside corresponding revocation and incident processes.
 
-Khi đổi audience `orders-api` sang `api.example.test/orders`, cần **phối hợp AS issuance, clients request, RS expected audience, gateway routing, opaque introspection contract và cache invalidation**. Không tạm thời tắt audience check để chuyển đổi mà thiếu migration policy/risk sign-off.
+When migrating audience from `orders-api` to `api.example.test/orders`, **coordinate AS issuance, client requests, RS expected audience, gateway routing, opaque introspection contracts, and cache invalidation**. Never temporarily disable audience checks during migration without a documented migration policy and risk sign-off.
 
-### 18.6. Load/availability không phải lý do bỏ token purpose checks
+### 18.6. Load/Availability Is Never an Excuse to Drop Purpose Checks
 
-Khi JWKS endpoint outage hoặc introspection quá chậm, có thể giảm latency bằng cached trusted keys, bounded cache, single-flight, backoff và circuit breakers. **Không**:
+During JWKS outages or slow introspection, mitigate latency via cached trusted keys, bounded caches, single-flight coalescing, backoff, and circuit breakers. **Never**:
 
 ~~~text
 if (isInternalIP) acceptAnySignedJwt();
@@ -1677,176 +1677,176 @@ if (audMismatch) fallbackToDefaultScope("read");
 if (oidcNonceMismatch) trustEmailAnyway();
 ~~~
 
-Những fallback này biến sự cố hạ tầng thành **lỗ hổng substitution**. Trả lỗi service thích hợp khi không thể xác minh, và giữ policy bất biến cho sensitive operations.
+Such fallbacks turn infrastructure glitches into **substitution vulnerabilities**. Return appropriate service errors when verification is impossible, and hold policy invariants firm for sensitive operations.
 
-## 19. Checklist production: token substitution defense-in-depth
+## 19. Production Checklist: Token Substitution Defense-in-Depth
 
-### 19.1. Token trust và crypto
+### 19.1. Token Trust and Cryptography
 
-1. **Trusted issuers:** Có registry cố định/allowlisted cho từng RP/RS/tenant? Không dynamic trust từ token input?
-2. **Signing keys:** JWKS lấy từ metadata/endpoint đã verify issuer/TLS? Không follow untrusted `jku`/`x5u`?
-3. **Algorithms:** Có allowlist đúng key types, không `alg=none` hoặc algorithm confusion?
-4. **Issuer-specific keys:** `kid` được resolve trong đúng issuer keyset, không global key cache theo `kid`?
-5. **Expiry:** `exp`/`nbf`/`iat` được kiểm theo profile và bounded clock skew?
-6. **Rotation:** JWKS refresh/unknown kid/compromised key có fail-closed/incident procedure?
-7. **Token format:** JWT JWS, JWE, opaque và proprietary token được xử lý bằng profile chính xác?
+1. **Trusted issuers:** Fixed/allowlisted registry per RP/RS/tenant? No dynamic trust from token input?
+2. **Signing keys:** JWKS fetched from issuer/TLS-verified metadata/endpoints? Never following untrusted `jku`/`x5u`?
+3. **Algorithms:** Allowlist enforcing exact key types, no `alg=none` or algorithm confusion?
+4. **Issuer-specific keys:** `kid` resolved strictly within the right issuer keyset, no global `kid`-only key cache?
+5. **Expiry:** `exp`/`nbf`/`iat` validated per profile with bounded clock skew?
+6. **Rotation:** Fail-closed/incident procedures for JWKS refreshes, unknown `kid`s, and compromised keys?
+7. **Token format:** JWT JWS, JWE, opaque, and proprietary tokens handled with exact profiles?
 
-### 19.2. Token purpose và recipient
+### 19.2. Token Purpose and Recipient
 
-8. **Type:** RS chỉ nhận OAuth AT, không ID token/RT/client assertion/logout token/DPoP proof?
-9. **Explicit typing:** Với RFC 9068, `typ=at+jwt`/`application/at+jwt` được validate đúng version/framework?
-10. **Audience:** Expected `aud` của RS được cấu hình độc lập với token và so chính xác?
-11. **Resource indicators:** AS duyệt `resource` theo client/user/tenant policy, không cấp audience client tùy ý?
-12. **Scope:** Granted scope trong token/introspection được parse thành set và so exact, không substring?
-13. **Token purpose contract:** Các legacy JWT AT không `typ` có validator loại trừ ID/client assertion một cách chắc chắn?
-14. **Opaque introspection:** `active=true` kết hợp aud/purpose metadata hoặc RS-specific caller binding đã kiểm chứng?
-15. **Multi-audience:** Có đánh giá blast radius của AT dùng cho nhiều APIs và least-privilege alternatives?
-16. **Issuer-by-scope:** Có giới hạn issuer/client được phép cấp từng scope/resource, không gộp role semantics bừa?
+8. **Type:** RS accepts only OAuth ATs, rejecting ID tokens/RTs/client assertions/logout tokens/DPoP proofs?
+9. **Explicit typing:** Under RFC 9068, `typ=at+jwt`/`application/at+jwt` validated accurately for your framework version?
+10. **Audience:** RS expected `aud` configured independently of the token and matched strictly?
+11. **Resource indicators:** AS validates `resource` per client/user/tenant policy rather than granting arbitrary client-requested audiences?
+12. **Scope:** Granted scopes in tokens/introspection parsed into sets and matched exactly, never substrings?
+13. **Token purpose contract:** Legacy JWT ATs lacking `typ` have validators reliably excluding ID tokens/client assertions?
+14. **Opaque introspection:** `active=true` paired with `aud`/purpose metadata or tested RS-specific caller binding?
+15. **Multi-audience:** Evaluated blast radius of multi-API ATs and least-privilege alternatives?
+16. **Issuer-by-scope:** Restricted which issuers/clients may grant which scopes/resources without merging role semantics carelessly?
 
-### 19.3. OAuth/OIDC client và subject
+### 19.3. OAuth/OIDC Clients and Subjects
 
-17. **Authorization transaction:** `state`/PKCE/expected issuer/registered redirect được RP kiểm?
-18. **OIDC ID token:** RP kiểm signature/issuer/audience/expiry/nonce và `azp` khi áp dụng?
-19. **UserInfo:** UserInfo `sub` phải bằng ID token `sub`, không bỏ qua vì email trùng?
-20. **External identity:** Dùng verified `(iss, sub)`, không email làm immutable account key?
-21. **Account linking:** Có proof/approval/tenant policy riêng khi ghép identities giữa OPs?
-22. **Token storage:** AT/RT/ID token phân vùng theo client/user/session/tenant/resource/purpose?
-23. **Outbound calls:** BFF lấy token **đúng resource** thay vì `lastToken` hoặc `idToken` global?
-24. **Public clients:** SPA/native dùng Code+PKCE, không dựa static secret nhúng làm client authentication?
+17. **Authorization transaction:** `state`/PKCE/expected issuer/registered redirects enforced by the RP?
+18. **OIDC ID token:** RP checks signature/issuer/audience/expiry/nonce and `azp` where applicable?
+19. **UserInfo:** UserInfo `sub` must equal ID token `sub`, never overridden by matching email?
+20. **External identity:** Keyed by verified `(iss, sub)`, never using email as an immutable account key?
+21. **Account linking:** Dedicated proof/approval/tenant policy when linking identities across OPs?
+22. **Token storage:** ATs/RTs/ID tokens partitioned by client/user/session/tenant/resource/purpose?
+23. **Outbound calls:** BFF retrieves the **resource-matched** token rather than a global `lastToken` or `idToken`?
+24. **Public clients:** SPAs/native apps use Code+PKCE rather than embedded static secrets for client auth?
 
-### 19.4. Downstream delegation và sender constraints
+### 19.4. Downstream Delegation and Sender Constraints
 
-25. **Gateway audience:** Gateway/RS có explicit route-to-resource policy, không “one token for all”?
-26. **Trusted headers:** Gateway xóa/overwrite user-controlled identity/cert/tenant headers?
-27. **Downstream API:** Service nhận internal token/identity qua protected authenticated channel và vẫn kiểm ACL?
-28. **Token exchange:** AS kiểm subject/actor/client/target/scopes trước khi phát AT downstream?
-29. **App-only vs delegated:** Client Credentials service token không tự làm user-delegated admin?
-30. **DPoP:** `cnf`/proof key, `ath`/`htm`/`htu`/`jti`/time/nonce được kiểm khi profile yêu cầu?
-31. **mTLS:** `cnf.x5t#S256` được so với actual authenticated client cert; không tin spoofed header?
-32. **Recipient after PoP:** Kể cả sender proof đúng, RS vẫn kiểm `aud`, scope và tenant/object ACL?
+25. **Gateway audience:** Gateway/RS enforces explicit route-to-resource policies rather than "one token for all"?
+26. **Trusted headers:** Gateway strips/overwrites user-supplied identity/cert/tenant headers?
+27. **Downstream APIs:** Services accept internal tokens/identities over protected authenticated channels and still check ACLs?
+28. **Token exchange:** AS checks subject/actor/client/target/scopes before issuing downstream ATs?
+29. **App-only vs. delegated:** Client Credentials service tokens never act as user-delegated admins?
+30. **DPoP:** `cnf`/proof key, `ath`/`htm`/`htu`/`jti`/timestamps/nonce validated when required by profile?
+31. **mTLS:** `cnf.x5t#S256` matched against the actual authenticated client cert; never trusting spoofed headers?
+32. **Recipient after PoP:** Even with valid sender proof, RS still verifies `aud`, scope, and tenant/object ACLs?
 
-### 19.5. Availability, cache và monitoring
+### 19.5. Availability, Caches, and Monitoring
 
-33. **RS credentials:** Introspection authentication/authorization, TLS và token/PII privacy đúng?
-34. **Cache partition:** Token/JWKS/introspection/authorization caches phân biệt issuer, RS, user/actor, tenant và resource?
-35. **Cache TTL:** Positive introspection cache không vượt `exp`/revocation budget; stale không vô hạn?
-36. **Fail closed:** JWKS outage, introspection timeout, malformed tokens không làm hệ thống bỏ validator?
-37. **Negative tests:** Có wrong aud, wrong typ, wrong issuer, wrong `kid`/`jku`, wrong nonce/azp/sub, cross-tenant cases?
-38. **Positive controls:** Test dương cùng key/issuer/profile chứng minh decoder thật sự hoạt động?
-39. **Audit:** Không log raw bearer/ID token/RT, client secret, DPoP private key, UserInfo PII?
-40. **Change review:** Thay AS, audience, token profile, scopes, gateways, client registrations phải qua security regression?
-41. **Incident:** Có kế hoạch revoke/rotate/cache invalidation và báo cáo khi token được chấp nhận sai resource?
-42. **Data authorization:** Domain object/tenant/role checks tiếp tục hoạt động sau token validation, bất kể hình thức JWT/opaque?
+33. **RS credentials:** Proper introspection auth/authz, TLS, and token/PII privacy?
+34. **Cache partitioning:** Token/JWKS/introspection/authorization caches separate issuer, RS, user/actor, tenant, and resource?
+35. **Cache TTL:** Positive introspection caches stay within `exp`/revocation budgets; never stale indefinitely?
+36. **Fail closed:** JWKS outages, introspection timeouts, and malformed tokens never bypass validators?
+37. **Negative tests:** Cover wrong `aud`, wrong `typ`, wrong issuer, wrong `kid`/`jku`, wrong nonce/azp/sub, and cross-tenant cases?
+38. **Positive controls:** Positive tests sharing key/issuer/profile prove the decoder genuinely operates?
+39. **Auditing:** Never log raw bearer/ID tokens/RTs, client secrets, DPoP private keys, or UserInfo PII?
+40. **Change reviews:** Changes to AS, audience, token profiles, scopes, gateways, and client registrations undergo security regression?
+41. **Incidents:** Plans exist for revocation/rotation/cache invalidation and reporting if tokens are accepted for the wrong resource?
+42. **Data authorization:** Domain object/tenant/role checks execute after token validation regardless of JWT/opaque format?
 
-## 20. Câu hỏi tự kiểm tra và tài liệu tham khảo
+## 20. Self-Check Questions and References
 
-### 20.1. Hai mươi câu hỏi tự kiểm tra
+### 20.1. Twenty Self-Check Questions
 
-**Câu 1. Token substitution khác bearer token replay ở điểm nào?**
+**Q1. How does token substitution differ from bearer token replay?**
 
-Token substitution là dùng token **đúng về mặt kỹ thuật nhưng sai recipient/purpose/principal/context** ở nơi chờ token khác. Replay là dùng lại **cùng credential** đã được chấp nhận, thường sau khi bị sao chép. Hai hiện tượng có thể xảy ra đồng thời.
+Token substitution is using a **technically valid token with the wrong recipient/purpose/principal/context** where another token is expected. Replay is reusing **the same previously accepted credential**, typically after copying it. Both can happen together.
 
-**Câu 2. Một JWT AT có chữ ký hợp lệ và chưa hết hạn có được mọi API cùng issuer chấp nhận không?**
+**Q2. Should a JWT AT with a valid signature and unexpired timestamp be accepted by every API sharing the same issuer?**
 
-Không. API phải xác minh **expected audience của chính mình**, token purpose/profile, granted scope và domain ACL. Chữ ký không chứng minh quyền ở resource khác.
+No. Each API must verify **its own expected audience**, token purpose/profile, granted scopes, and domain ACLs. A signature does not prove authorization for another resource.
 
-**Câu 3. Nếu token có `scope=orders.read` nhưng `aud=payments-api`, orders có thể cho phép không?**
+**Q3. If a token has `scope=orders.read` yet `aud=payments-api`, can orders permit it?**
 
-Không. Scope không thay audience. Orders phải từ chối token dành cho payments, kể cả token signature và expiry đúng.
+No. Scope does not replace audience. Orders must reject tokens intended for payments, even when signature and expiry are valid.
 
-**Câu 4. Vì sao ID token OIDC không được dùng làm bearer AT tại Resource Server?**
+**Q4. Why must an OIDC ID token never be used as a bearer AT at a Resource Server?**
 
-ID token là authentication assertion gửi cho **RP/client** (`aud=client_id`), không phải quyền OAuth API. RS cần access token đúng purpose, recipient, scope và ACL.
+An ID token is an authentication assertion sent to the **RP/client** (`aud=client_id`), not an OAuth API authorization. The RS requires an access token with the right purpose, recipient, scope, and ACLs.
 
-**Câu 5. `typ=at+jwt` có phải là bằng chứng đủ để nhận token không?**
+**Q5. Is `typ=at+jwt` sufficient proof to accept a token?**
 
-Không. `typ` giúp phân biệt token profile theo RFC 9068/RFC 8725 nhưng vẫn phải verify JWS bằng trusted issuer/key và kiểm `iss`, `aud`, `exp`, scopes, subject/client/tenant policy.
+No. `typ` helps separate token profiles per RFC 9068/RFC 8725, yet you must still verify JWS with a trusted issuer/key and validate `iss`, `aud`, `exp`, scopes, and subject/client/tenant policies.
 
-**Câu 6. Nếu hệ thống dùng JWT AT legacy không có `typ=at+jwt` thì có thể bỏ mọi type check không?**
+**Q6. If a system uses legacy JWT ATs without `typ=at+jwt`, can all type checks be dropped?**
 
-Không. Cần **profile validation riêng** loại trừ ID token/client assertion/logout token, có audience/issuer/required claims rõ và test chống cross-JWT confusion.
+No. You need a **dedicated profile validator** that reliably excludes ID tokens, client assertions, and logout tokens, with clear audience/issuer/required claims and anti-cross-JWT-confusion tests.
 
-**Câu 7. Opaque AT được introspect có `active=true` thì đã đủ cho phép API chưa?**
+**Q7. If an introspected opaque AT returns `active=true`, is that enough to authorize an API call?**
 
-Chưa. Cần bằng chứng token dành cho đúng RS (metadata `aud` hoặc contract RS-specific introspection), scope và domain ACL. `active` chỉ nói trạng thái token theo AS/caller context.
+Not yet. You also need proof the token targets the right RS (`aud` metadata or an RS-specific introspection contract), scope, and domain ACLs. `active` reflects only token status in the AS/caller context.
 
-**Câu 8. RFC 7662 có bắt buộc introspection response active chứa `aud` không?**
+**Q8. Does RFC 7662 require an active introspection response to include `aud`?**
 
-Không. `active` bắt buộc, còn `aud` và các metadata khác tùy chọn. Nếu API cần resource binding, AS/RS phải thỏa thuận và kiểm chứng metadata hoặc caller-specific behavior.
+No. `active` is required, whereas `aud` and other metadata are optional. When an API requires resource binding, AS and RS must agree on and verify metadata or caller-specific behavior.
 
-**Câu 9. Có thể gửi RT tới resource API vì RT cũng là một JWT ký đúng không?**
+**Q9. Can an RT be sent to a resource API if the RT happens to be a validly signed JWT?**
 
-Không. Refresh token dành cho **AS token endpoint**, không phải API authorization. Token format không đổi purpose.
+No. Refresh tokens are for the **AS token endpoint**, not API authorization. Token format does not change purpose.
 
-**Câu 10. `kid` có xác định được issuer/JWKS đáng tin không?**
+**Q10. Does `kid` identify a trusted issuer/JWKS?**
 
-Không. `kid` là key selector trong **trusted issuer keyset**. Không dùng key ID hoặc untrusted `jku` để mở rộng trust sang attacker-controlled JWKS.
+No. `kid` is a key selector inside a **trusted issuer keyset**. Never use key IDs or untrusted `jku` values to extend trust to attacker-controlled JWKS.
 
-**Câu 11. Tại sao cùng email nhưng khác `(iss, sub)` không phải chắc chắn cùng user?**
+**Q11. Why doesn't matching email with different `(iss, sub)` guarantee the same user?**
 
-Email có thể thay đổi/tái sử dụng, OP policies khác nhau và `email_verified` không cấp quyền account linking. Dùng identity key đã verify và quy trình linking độc lập.
+Emails can change or be reused, OP policies vary, and `email_verified` does not grant account-linking authority. Use verified identity keys and an independent linking process.
 
-**Câu 12. UserInfo response có `sub=bob` nhưng ID token của session có `sub=alice`. Có thể dùng email trùng để cho qua?**
+**Q12. A UserInfo response returns `sub=bob` while the session ID token has `sub=alice`. Can matching emails override this?**
 
-Không. OIDC yêu cầu RP **không sử dụng** UserInfo response khi `sub` không khớp chính xác ID token `sub`.
+No. OIDC requires RPs **never to use** a UserInfo response whose `sub` does not exactly match the ID token `sub`.
 
-**Câu 13. PKCE S256 có chống được AT của HR bị gửi tới payroll không?**
+**Q13. Does PKCE `S256` stop an HR AT from being sent to payroll?**
 
-Không. PKCE bảo vệ **authorization code exchange** tại AS; audience/resource validation ở RS mới chống cross-resource AT substitution.
+No. PKCE protects **authorization code exchange** at the AS; audience/resource validation at the RS stops cross-resource AT substitution.
 
-**Câu 14. DPoP hoặc mTLS-bound token có cho phép bỏ `aud` không?**
+**Q14. Do DPoP or mTLS-bound tokens allow skipping `aud`?**
 
-Không. Sender constraint chứng minh holder key/certificate, nhưng **không** chứng minh token được phát cho resource này hoặc user có quyền object.
+No. Sender constraints prove the holder's key/certificate, **not** that the token was issued for this resource or that the user owns the object.
 
-**Câu 15. Vì sao client credentials token của service không được dùng thay quyền Alice?**
+**Q15. Why must a service's Client Credentials token not act with Alice's permissions?**
 
-Client Credentials tạo **app-only authority**; nó không tự đại diện Alice hoặc một user consent. Dùng service-admin token để qua user authorization là confused deputy/privilege escalation.
+Client Credentials create **app-only authority**; they do not represent Alice or user consent. Using a service-admin token to bypass user authorization is confused deputy / privilege escalation.
 
-**Câu 16. Khi service A cần gọi service B thay user, có nên forward nguyên AT của A không?**
+**Q16. When service A calls service B on behalf of a user, should it forward A's raw AT?**
 
-Không nếu `aud` không chứa B theo contract. Nên thiết kế delegated token riêng qua AS Token Exchange/OBO phù hợp, với actor/subject/target/scope policy, rồi để B kiểm audience/ACL.
+No, unless `aud` explicitly covers B per contract. Design a separate delegated token via AS Token Exchange/OBO with actor/subject/target/scope policies, and have B validate audience and ACLs.
 
-**Câu 17. Multi-issuer Resource Server chỉ cần check mỗi `iss` nằm trong danh sách tin cậy có đủ không?**
+**Q17. Is a multi-issuer Resource Server secure if it checks only that `iss` is on the trusted list?**
 
-Không. Mỗi issuer phải có **policy cho audiences, scopes, clients/actors/tenants**. Một partner issuer không tự có quyền phát `orders.write` chỉ vì API chấp nhận chữ ký của nó.
+No. Each issuer needs **policies for audiences, scopes, clients/actors, and tenants**. A partner issuer does not automatically have authority to issue `orders.write` just because the API trusts its signature.
 
-**Câu 18. Cache AT theo `"orders-api"` có nguy cơ gì?**
+**Q18. What is the risk of caching ATs solely under key `"orders-api"`?**
 
-Có thể trả token Alice cho Bob hoặc token tenant A cho tenant B. Cache phải ràng buộc user/service subject, issuer, registration, session/grant, tenant, resource/audience và scopes tùy contract.
+It can serve Alice's token to Bob or tenant A's token to tenant B. Caches must bind user/service subject, issuer, registration, session/grant, tenant, resource/audience, and scopes per contract.
 
-**Câu 19. Khi JWKS endpoint lỗi, có thể bỏ signature/audience validation để giữ availability không?**
+**Q19. During a JWKS endpoint outage, can signature/audience validation be skipped to preserve availability?**
 
-Không. Dùng trusted cached keys theo policy khi còn phù hợp; nếu không thể verify, fail closed. Network outage không là bằng chứng token hợp lệ.
+No. Use cached trusted keys per policy while still valid; if verification is impossible, fail closed. A network outage is not proof a token is valid.
 
-**Câu 20. Một test “token sai audience bị 401” có đủ chứng minh API an toàn không?**
+**Q20. Is a single test checking "wrong-audience token returns 401" enough to prove the API is safe?**
 
-Chưa. Phải có **positive control** với token đúng issuer/chữ ký/type/time/scope và audience đúng; negative test chỉ thay `aud`. Nếu cả hai đều 401 do JWKS lỗi, audience validator chưa được kiểm thật.
+No. You need a **positive control** with matching issuer/signature/type/timestamps/scope and right audience, paired with a negative test altering only `aud`. If both return 401 due to broken JWKS, the audience validator was never truly tested.
 
-### 20.2. Tài liệu chuẩn và hướng dẫn triển khai
+### 20.2. Standards and Implementation Guides
 
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): **Cross-JWT confusion**, explicit typing, issuer/audience validation, algorithm/key trust.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `typ=at+jwt`/`application/at+jwt`, token profile, `iss`, `aud`, `client_id`, scopes và RS validation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `typ=at+jwt`/`application/at+jwt`, token profile, `iss`, `aud`, `client_id`, scopes, and RS validation.
 - [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth AT audience restriction, token replay/substitution risks, PKCE, RT protection.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Client/AS/RS roles, grants, access vs refresh tokens và scope semantics.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token transport, `401 invalid_token`, `403 insufficient_scope` và replay considerations.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): yêu cầu AT cho resource, giảm cross-resource token substitution.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange theo target resource, subject/actor và authorized delegation.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Client/AS/RS roles, grants, access vs. refresh tokens, and scope semantics.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token transport, `401 invalid_token`, `403 insufficient_scope`, and replay considerations.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting ATs for specific resources to mitigate cross-resource token substitution.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange by target resource, subject/actor, and authorized delegation.
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`, optional `aud`/`iss`/scope metadata, RS caller authorization.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered JWT claims `iss`, `sub`, `aud`, `exp`, `iat` và `nbf`.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS protected header, algorithms và signature verification.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): trusted JWK/JWKS, `kid` và key types.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): token encryption khác signature validation, không thay mục đích token.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): authorization code interception protection, khác audience restriction.
-- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer identification trong authorization response, chống AS mix-up.
-- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705): mTLS certificate-bound AT và `cnf.x5t#S256`.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained AT, proof binding và replay controls.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, `nonce`/`azp`, `iss`/`aud` validation, UserInfo `sub` match, login transaction.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): trusted issuer/OP metadata và JWKS discovery.
-- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): Logout Token profile — không được dùng làm API AT.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `JwtDecoder`, issuer/JWKS, validators và scope authorization.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered JWT claims `iss`, `sub`, `aud`, `exp`, `iat`, and `nbf`.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS protected headers, algorithms, and signature verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): trusted JWK/JWKS, `kid`, and key types.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): token encryption distinct from signature validation; does not alter token purpose.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): authorization code interception protection; distinct from audience restriction.
+- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer identification in authorization responses to stop AS mix-up.
+- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705): mTLS certificate-bound ATs and `cnf.x5t#S256`.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained ATs, proof binding, and replay controls.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, `nonce`/`azp`, `iss`/`aud` validation, UserInfo `sub` matching, login transactions.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): trusted issuer/OP metadata and JWKS discovery.
+- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): Logout Token profile — never use as an API AT.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `JwtDecoder`, issuer/JWKS, validators, and scope authorization.
 - [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): `OpaqueTokenIntrospector`, active/claims validation.
-- [Spring Security — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login, ID-token validation và authorized client context.
-- [Spring Authorization Server — Core Model Components](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): registered clients, `OAuth2Authorization`, token generators và customization.
+- [Spring Security — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login, ID-token validation, and authorized client context.
+- [Spring Authorization Server — Core Model Components](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): registered clients, `OAuth2Authorization`, token generators, and customization.
 - [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): authorization/token/introspection endpoints, grants, policy extension points.
 
-**Điểm cần ghi nhớ:** **Token substitution là việc dùng một token ở sai nơi nhận, sai loại credential, sai issuer, sai user/client/tenant hoặc sai ngữ cảnh ủy quyền** dù token có thể vẫn hợp lệ về chữ ký và thời gian. **JWT signature valid** hay **opaque introspection `active=true` không tự đủ** để xác thực quyền API. Với Resource Server, phải xác minh **token purpose, expected `iss`, `aud`, `exp`, granted scopes, sender constraint khi có và object/tenant authorization**. Với OIDC Relying Party, phải ràng buộc **`state`/PKCE/`nonce`/issuer/`aud`/`azp`** vào login transaction và từ chối UserInfo `sub` không khớp ID token. AS phải cấp token audience hẹp theo approved client/user/resource policy; gateway/downstream phải không tráo token hay header identity; token exchange chỉ được làm theo authorized actor/subject/resource policy. **Test tốt nhất** luôn có token hợp lệ làm đối chứng rồi chỉ thay một thuộc tính audience/type/issuer/subject để chứng minh đúng ranh giới tin cậy.
+**Key takeaways:** **Token substitution is using a token for the wrong recipient, wrong credential type, wrong issuer, wrong user/client/tenant, or wrong authorization context**, even when its signature and timestamps remain valid. **JWT signature valid** or **opaque introspection `active=true` is insufficient** to authorize APIs. Resource Servers must verify **token purpose, expected `iss`, `aud`, `exp`, granted scopes, sender constraints where applicable, and object/tenant authorization**. OIDC Relying Parties must bind **`state`/PKCE/`nonce`/issuer/`aud`/`azp`** to login transactions and reject UserInfo `sub` mismatches against the ID token. The AS must issue narrow-audience tokens per approved client/user/resource policy; gateways/downstream services must never swap tokens or identity headers; token exchange must adhere to authorized actor/subject/resource policies. **The strongest tests** pair a valid control token with mutations of a single audience/type/issuer/subject property to prove each trust boundary.

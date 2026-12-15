@@ -1,89 +1,89 @@
-# Multi-level approval trong IAM: phê duyệt nhiều cấp an toàn trước khi cấp quyền
+# Multi-Level Approval in IAM: Secure Multi-Stage Approval Before Provisioning
 
-**Multi-level approval** (phê duyệt nhiều cấp) là quy trình trong đó **một yêu cầu cấp hoặc thay đổi quyền truy cập** phải được nhiều chủ thể **có thẩm quyền** xem xét theo thứ tự, song song hoặc theo một quy tắc kết hợp đã được phê duyệt. Mỗi cấp có trách nhiệm khác nhau: **xác nhận nhu cầu công việc, quyền đối với ứng dụng/tài nguyên, phân tách nhiệm vụ (SoD), mức rủi ro, phạm vi và thời gian sử dụng**. Quyền chỉ được cấp khi *tất cả điều kiện phê duyệt bắt buộc* cho yêu cầu đó đã hoàn tất và yêu cầu vẫn hợp lệ tại thời điểm provision.
+**Multi-level approval** is a process in which **a request to grant or change access** must be reviewed by multiple **authorized** actors sequentially, in parallel, or under an approved combining rule. Each level holds a distinct responsibility: **confirming business need, application/resource permissions, Separation of Duties (SoD), risk tier, scope, and usage timeframe**. Access is granted only when *all mandatory approval conditions* for that request are satisfied and the request remains valid at provisioning time.
 
-Ví dụ, nhân viên Lan xin quyền `ProductionOperator` trên cụm sản xuất. Manager xác nhận công việc, resource owner xác nhận cụm và thao tác được phép, Security đánh giá đặc quyền, SoD và chính sách xác thực. Một lần bấm `Approve` của manager **không** thay thế hai quyết định còn lại. Khi đủ approval, hệ thống vẫn phải kiểm tra Lan **còn active**, chưa chuyển vai trò hoặc rời tổ chức, role không xung đột; sau đó mới dùng SCIM/API/PAM cấp quyền và **readback** tại target.
+For example, employee Lan requests the `ProductionOperator` role on the production cluster. Her manager confirms business need, the resource owner confirms the cluster and permitted operations, and Security evaluates privilege, SoD, and authentication policies. A single manager click of `Approve` does **not** substitute for the remaining two decisions. Once all approvals pass, the system must still verify that Lan is **active**, has not changed roles or departed, and has no role conflicts; only then does SCIM/API/PAM provision access and perform **readback** at the target.
 
-Bài nằm trong chương **Approval workflow** của module quản lý vòng đời danh tính **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**. Nội dung liên kết **HRIS, IdP, SSO, SCIM, RBAC/ABAC, PAM, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**. Mục tiêu là phân biệt những kiểu approval, xây định tuyến đáng tin, chặn tự phê duyệt, quản lý timeout/delegation và bảo đảm **Approved ≠ Provisioned ≠ Verified**.
+This lesson sits in the **Approval workflow** chapter of the **Identity and Access Management (IAM)** identity lifecycle module following **Joiner–Mover–Leaver (JML)**. It links **HRIS, IdP, SSO, SCIM, RBAC/ABAC, PAM, service accounts, auditing, and minimizing residual access**. The goal is distinguishing approval patterns, building trustworthy routing, blocking self-approval, managing timeouts/delegation, and ensuring **Approved ≠ Provisioned ≠ Verified**.
 
-> **Nguyên tắc:** Phê duyệt là **một quyết định quản trị về yêu cầu cụ thể**, không phải bằng chứng đã cấp quyền hoặc đã thực thi quyền đúng. Cũng không được bắt việc **thu hồi quyền hết căn cứ do Mover/Leaver** phải đợi một yêu cầu cấp quyền mới được phê duyệt.
+> **Principle:** Approval is **a governance decision on a specific request**, not proof that access was granted or properly enforced. Nor must **revoking access whose basis ended due to Mover/Leaver** wait for a new access-grant request to be approved.
 
-## 1. Vì sao cần phê duyệt nhiều cấp?
+## 1. Why Is Multi-Level Approval Needed?
 
-Một người thường không nắm đủ thông tin cho mọi góc độ của một quyết định IAM. Manager hiểu nhiệm vụ của nhân viên nhưng không nhất thiết hiểu permission kỹ thuật; application owner biết scope tài nguyên nhưng không quản lý HR status; Security có thẩm quyền đánh giá privilege risk, nhưng không nên tự xác nhận business need cho một dự án.
+One person rarely holds full visibility across every dimension of an IAM decision. Managers understand employee assignments yet not necessarily technical permissions; application owners know resource scope yet do not manage HR status; Security holds authority to assess privilege risk, yet should not unilaterally attest to a project's business need.
 
-| Người/cấp | Trách nhiệm chính | Bằng chứng điển hình |
+| Actor/level | Primary responsibility | Typical evidence |
 | --- | --- | --- |
-| **Line manager / sponsor** | Có nhu cầu công việc hợp lệ không? | HR assignment, project, contractor sponsor. |
-| **Application/resource owner** | Role, action, tenant và resource scope này có phù hợp? | Role catalog, application/resource ID. |
-| **Data owner** | Có được xem dữ liệu nhạy cảm hoặc xuất dữ liệu cụ thể? | Classification, purpose, retention và phạm vi. |
-| **Security / IAM governance** | Least privilege, SoD, MFA, privilege escalation có đạt policy? | Entitlement inventory, role hierarchy, risk rules. |
-| **PAM/production approver** | Có nên activate quyền admin trên resource/ticket trong một khoảng ngắn? | Incident/change ticket, JIT scope và thời gian. |
-| **Compliance/risk reviewer** | Yêu cầu có cần kiểm soát riêng theo quy định tổ chức? | Risk assessment, exception approval. |
+| **Line manager / sponsor** | Is there a valid business need? | HR assignment, project, contractor sponsor. |
+| **Application/resource owner** | Are this role, action, tenant, and resource scope suitable? | Role catalog, application/resource ID. |
+| **Data owner** | Is viewing or exporting specific sensitive data allowed? | Classification, purpose, retention, and scope. |
+| **Security / IAM governance** | Do least privilege, SoD, MFA, and privilege escalation pass policy? | Entitlement inventory, role hierarchy, risk rules. |
+| **PAM/production approver** | Should admin privileges activate on the resource/ticket for a short window? | Incident/change ticket, JIT scope, and timeframe. |
+| **Compliance/risk reviewer** | Does the request need dedicated regulatory controls? | Risk assessment, exception approval. |
 
-**Nhiều cấp không có nghĩa nhiều click một cách hình thức.** Một baseline access được định nghĩa và phê duyệt qua chính sách có thể **auto-provision** khi Joiner đủ điều kiện. Ngược lại, quyền admin toàn tenant hoặc quyền dữ liệu hạn chế có thể cần cả manager, owner và Security với các thẩm quyền độc lập.
+**Multi-level does not mean multiple rubber-stamp clicks.** Baseline access defined and approved via policy may **auto-provision** when a Joiner qualifies. Conversely, tenant-wide admin or restricted data access may require manager, owner, and Security with independent authority.
 
-### 1.1. Authority khác chức danh
+### 1.1. Authority Differs from Job Title
 
-Một Director không mặc nhiên được phê duyệt GlobalAdmin cho hệ thống khác đơn vị. Một application owner có thể phê duyệt app A, không phải app B. Quyền phê duyệt phải gắn **role/resource/tenant/effective time**, có owner và bằng chứng.
+A Director is not automatically authorized to approve `GlobalAdmin` for a different unit's system. An application owner can approve App A, not App B. Approval rights must bind to **role/resource/tenant/effective time**, with clear ownership and evidence.
 
-### 1.2. Quyết định duyệt, việc ghi quyền và quyền hiệu lực
+### 1.2. Approval Decision, Grant Execution, and Effective Access
 
 ~~~text
-Trường hợp A:
+Case A:
 Approval: FINAL_APPROVED
 Provisioning: FAILED
-Target User/Group: CHƯA CÓ
+Target User/Group: NOT PRESENT
 Actual access: DENIED
 
-Trường hợp B:
+Case B:
 Approval: REJECTED
-Existing direct grant: VẪN CÒN
+Existing direct grant: STILL PRESENT
 Local session: ACTIVE
-Actual access: CÓ THỂ VẪN ĐƯỢC CHO PHÉP
+Actual access: MAY STILL BE PERMITTED
 ~~~
 
-Trường hợp B không phải lý do để bỏ qua approval: nó cho thấy **target entitlement drift**, cần điều tra và thu hồi độc lập. Workflow cần có **approval status, provisioning status và verification status** riêng.
+Case B is not a reason to skip approval: it indicates **target entitlement drift**, requiring independent investigation and revocation. Workflows must track **approval status, provisioning status, and verification status** separately.
 
-## 2. Dữ liệu đầu vào của một yêu cầu
+## 2. Request Input Data
 
-Yêu cầu có thể do người hưởng quyền, manager hoặc automation gửi; dữ liệu phải đủ để phê duyệt **đúng đối tượng** và kiểm tra lại trước khi cấp.
+Requests may be submitted by beneficiaries, managers, or automation; data must suffice to approve **the exact subject** and revalidate before provisioning.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `requestId`, `version` | Định danh và phiên bản bất biến của yêu cầu. |
-| `requesterIdentityId` | Ai gửi request. |
-| `beneficiaryIdentityId` | Ai thực sự sẽ nhận quyền, có thể khác requester. |
-| `targetApplication`, `tenant`, `resourceRef` | Hệ thống và tài nguyên bị ảnh hưởng. |
-| `role/permission/action` | Quyền được yêu cầu, không chỉ tên hiển thị. |
-| `businessJustification`, `ticketRef` | Vì sao cần, nhiệm vụ nào được phê duyệt. |
-| `validFrom`, `validUntil` | Khung hiệu lực; đặc quyền nên có hạn khi phù hợp. |
-| `riskClassification`, `dataClassification` | Căn cứ chọn route và kiểm soát bổ sung. |
-| `approverRoute`, `policyVersion` | Những cấp và điều kiện tổng hợp. |
-| `HR/JML event` | Quan hệ công việc và mốc hiệu lực. |
-| `provisioning/verification refs` | Đối chiếu quyết định với thao tác và kết quả target. |
+| `requestId`, `version` | Immutable request identifier and version. |
+| `requesterIdentityId` | Who submitted the request. |
+| `beneficiaryIdentityId` | Who will actually receive access, which may differ from requester. |
+| `targetApplication`, `tenant`, `resourceRef` | Affected system and resource. |
+| `role/permission/action` | Requested permission, not merely display names. |
+| `businessJustification`, `ticketRef` | Why needed, which approved assignment. |
+| `validFrom`, `validUntil` | Validity window; privileges should expire where appropriate. |
+| `riskClassification`, `dataClassification` | Basis for route selection and added controls. |
+| `approverRoute`, `policyVersion` | Levels and aggregation conditions. |
+| `HR/JML event` | Employment relationship and effective timestamp. |
+| `provisioning/verification refs` | Correlates decisions with target actions and outcomes. |
 
-Ví dụ:
+Example:
 
 ~~~text
 Beneficiary: person-2048
 Target: production-platform
 Resource: cluster-vn-2/service-catalog
 Action: service:restart
-Duration: 45 phút, theo ticket INC-2026-482
+Duration: 45 minutes, per ticket INC-2026-482
 Required approvals: manager -> (resource owner AND Security)
 Extra conditions: privileged MFA; no SoD conflict; JIT
 ~~~
 
-Mỗi quyết định phải ràng buộc với **toàn bộ scope và phiên bản request**. Approve quyền đọc một báo cáo **không phải** Approve quyền xuất toàn bộ dữ liệu hoặc quyền admin.
+Every decision must bind to the **entire scope and request version**. Approving read access to one report is **not** approving full data export or admin access.
 
-### 2.1. Requester không nhất thiết là beneficiary
+### 2.1. Requester Is Not Necessarily the Beneficiary
 
-Một manager có thể xin quyền cho nhân viên; một người cũng có thể gửi request thay đồng nghiệp. Để chống lạm dụng phải kiểm tra self-approval với **beneficiary** và những actor khác theo policy, không chỉ so sánh người bấm nút với trường requester.
+A manager can request access for an employee; someone might also submit on behalf of a colleague. To prevent abuse, check self-approval against the **beneficiary** and other actors per policy—never solely comparing the clicker with the requester field.
 
-## 3. Tuần tự, song song và hỗn hợp
+## 3. Sequential, Parallel, and Hybrid Flows
 
-### 3.1. Sequential approval — tuần tự
+### 3.1. Sequential Approval
 
 ~~~mermaid
 flowchart TD
@@ -98,9 +98,9 @@ flowchart TD
     C --> P["Provisioning, then readback"]
 ~~~
 
-Ưu điểm là mỗi cấp có thể dựa vào kết quả cấp trước; nhược điểm là **thời gian chờ cộng dồn**, và task cấp sau có thể chưa được gửi nếu cấp trước vắng mặt. Cần timeout/escalation được định nghĩa trước, **không tự chuyển timeout thành Approve**.
+Pros: each level can rely on prior level outcomes; cons: **cumulative latency**, and downstream tasks may never launch if an upstream approver is away. Pre-defined timeouts/escalations are needed—**never turn timeouts into Approve**.
 
-### 3.2. Parallel approval — song song
+### 3.2. Parallel Approval
 
 ~~~mermaid
 flowchart TD
@@ -111,81 +111,81 @@ flowchart TD
     M --> J["Aggregate ALL_REQUIRED"]
     O --> J
     S --> J
-    J -->|Tất cả Approve hợp lệ| F["FINAL_APPROVED"]
-    J -->|Một mandatory Reject| X["REJECTED"]
+    J -->|All valid Approves| F["FINAL_APPROVED"]
+    J -->|One mandatory Reject| X["REJECTED"]
     F --> P["Provision after revalidation"]
 ~~~
 
-Các task được gửi đồng thời; điều kiện **AND** chỉ đạt khi **mọi nhánh bắt buộc** hoàn tất hợp lệ. Owner Approve không làm hệ thống được phép cấp quyền khi Security còn pending.
+Tasks dispatch concurrently; an **AND** condition succeeds only when **all mandatory branches** complete validly. Owner Approve does not allow provisioning while Security remains pending.
 
-### 3.3. Hybrid approval — kết hợp
+### 3.3. Hybrid Approval
 
-Có thể xác nhận nhu cầu nghiệp vụ trước rồi cho **resource owner và Security** xem xét song song; chỉ yêu cầu **data owner** khi resource thuộc loại hạn chế.
+Business need may be confirmed first, followed by **resource owner and Security** reviewing in parallel; **data owner** is invoked only when the resource is classified as restricted.
 
 ~~~mermaid
 flowchart TD
     R["Request"] --> M["Manager"]
-    M -->|Approve| B["Owner và Security song song"]
+    M -->|Approve| B["Owner and Security in parallel"]
     B --> O["Owner review"]
     B --> S["Security review"]
     O --> J["AND join"]
     S --> J
     J --> K{"Restricted dataset?"}
-    K -->|Có| D["Data owner review"]
-    K -->|Không| F["Final policy check"]
+    K -->|Yes| D["Data owner review"]
+    K -->|No| F["Final policy check"]
     D -->|Approve| F
     F --> A["Approved -> Provisioning"]
 ~~~
 
-Route phải được tính từ **risk classification/resource catalog đã được kiểm chứng**, không từ tham số client tự khai như `skipSecurity=true`.
+Routes must derive from **verified risk classification/resource catalogs**, not client-asserted parameters like `skipSecurity=true`.
 
 ### 3.4. Quorum, AND, OR, k-of-n
 
-| Kiểu | Điều kiện thành công | Điểm cần tránh |
+| Type | Success condition | Pitfall to avoid |
 | --- | --- | --- |
-| **ALL / AND** | Mọi approver **bắt buộc** đều chấp thuận. | Không gộp thành majority vote. |
-| **ANY / OR** | Một trong tập approver **được ủy quyền cho cùng một cấp** đồng ý. | Không dùng để bỏ cấp Security độc lập. |
-| **k-of-n** | Ít nhất `k` người độc lập hợp lệ trong `n` approver đồng ý. | Không đếm hai account của cùng người thành hai phiếu. |
-| **Veto** | Một cấp có thể từ chối toàn bộ request theo policy. | Không để quorum ghi đè mandatory veto. |
+| **ALL / AND** | Every **mandatory** approver approves. | Never collapse into majority vote. |
+| **ANY / OR** | One of the approvers **authorized for the same tier** agrees. | Never use to bypass an independent Security tier. |
+| **k-of-n** | At least `k` valid independent people out of `n` agree. | Never count two accounts of one person as two votes. |
+| **Veto** | One level can reject the entire request per policy. | Never let quorum override a mandatory veto. |
 
-Ví dụ yêu cầu **Manager AND Security** không thể được coi hoàn tất vì “2 trong 3 manager đã approve”. Quorum chỉ có ý nghĩa **trong stage mà chính sách cho phép**.
+For example, a requirement for **Manager AND Security** cannot be satisfied simply because "2 out of 3 managers approved." Quorum is meaningful **only within a stage permitted by policy**.
 
-## 4. Routing approval theo quyền và mức rủi ro
+## 4. Risk- and Permission-Based Approval Routing
 
-| Yêu cầu | Route tham khảo | Điều kiện bổ sung |
+| Request | Reference route | Additional conditions |
 | --- | --- | --- |
-| Baseline app access cho Joiner. | Auto-approve theo policy nếu đủ điều kiện. | HR active/effectiveAt, đúng tenant và role. |
-| Đọc dữ liệu nội bộ theo assignment. | Manager hoặc resource owner theo risk. | Data scope và owner. |
-| Dữ liệu phân loại hạn chế. | Manager AND Data owner, có thể thêm Security. | Purpose, retention, hạn truy cập. |
-| Role thay cấu hình production. | Manager → Owner AND Security. | JIT/PAM, step-up, SoD, scope/time. |
-| IAM GlobalAdmin. | Privileged owner + Security governance/independent approval. | Không tự gán, tránh standing admin rộng. |
-| Quyền vào secret của workload. | Service owner + secret owner, thêm Security theo risk. | Trust binding, credential lifecycle. |
-| Ngoại lệ vi phạm SoD. | Exception authority được chỉ định. | Compensating controls, expiration, review. |
+| Baseline app access for Joiner. | Auto-approve per policy when eligible. | HR active/`effectiveAt`, exact tenant and role. |
+| Read internal data per assignment. | Manager or resource owner per risk. | Data scope and owner. |
+| Restricted-classification data. | Manager AND Data owner, optionally Security. | Purpose, retention, access expiry. |
+| Production config-changing role. | Manager → Owner AND Security. | JIT/PAM, step-up, SoD, scope/time. |
+| IAM `GlobalAdmin`. | Privileged owner + Security governance/independent approval. | No self-assignment; avoid broad standing admin. |
+| Workload secret access. | Service owner + secret owner, plus Security per risk. | Trust binding, credential lifecycle. |
+| SoD violation exception. | Designated exception authority. | Compensating controls, expiration, review. |
 
-Các route **chỉ là ví dụ**, không phải số cấp bắt buộc cho mọi doanh nghiệp. Thực tế phải định nghĩa bằng **risk matrix**, authority và entitlement catalog do owner quản lý.
+Routes are **examples only**, not a mandatory stage count for every enterprise. Real deployments must define them via **risk matrices**, authority, and owner-managed entitlement catalogs.
 
-### 4.1. Không cho người dùng tự hạ risk để né cấp
+### 4.1. Prevent Users from Downgrading Risk to Bypass Levels
 
-`requestedRoleId` là input của request, nhưng risk phải lấy từ **catalog có thẩm quyền**. Nếu một client gửi `risk=LOW` để được route qua một manager thay vì Security, hệ thống phải từ chối tin giá trị đó.
+`requestedRoleId` is a request input, whereas risk must come from an **authoritative catalog**. If a client sends `risk=LOW` to route through a manager instead of Security, the system must refuse to trust that value.
 
-### 4.2. Chọn approver từ nguồn đáng tin
+### 4.2. Resolving Approvers from Trusted Sources
 
-- Manager theo **HRIS/relationship hiện hành**.
-- Application owner theo **application catalog**.
-- Data owner theo **data catalog**.
-- Security reviewer theo **IAM/IGA policy registry**.
-- PAM approver theo **privileged workflow và ca trực có thẩm quyền**.
-- Workload owner/sponsor theo **service identity registry**.
+- Manager from **active HRIS/relationships**.
+- Application owner from **application catalog**.
+- Data owner from **data catalog**.
+- Security reviewer from **IAM/IGA policy registry**.
+- PAM approver from **privileged workflow and authorized on-call roster**.
+- Workload owner/sponsor from **service identity registry**.
 
-Thiếu manager, owner đã nghỉ việc hoặc dữ liệu mâu thuẫn phải dẫn tới **routing review/escalation được phê duyệt**, không chọn người bất kỳ rồi tự động cấp.
+Missing managers, departed owners, or conflicting records must enter an **approved routing review/escalation**, rather than picking someone arbitrarily and auto-granting.
 
-## 5. No-self-approval, identity binding và SoD
+## 5. No-Self-Approval, Identity Binding, and SoD
 
-### 5.1. Không chỉ kiểm tra email
+### 5.1. Do Not Check Email Alone
 
-Một người có thể có account `lan@example.invalid` và `lan-admin@example.invalid`. Nếu cùng một IAM identity thì **không phải hai người duyệt độc lập**. Phải đối chiếu **person/identity ID có thẩm quyền**, không chỉ username hoặc account ID.
+One person may own accounts `lan@example.invalid` and `lan-admin@example.invalid`. If linked to the same IAM identity, they are **not two independent approvers**. Compare **authoritative person/identity IDs**, not usernames or account IDs alone.
 
-Một predicate minh họa:
+Illustrative predicate:
 
 ~~~text
 canApprove(actor, task) =
@@ -198,40 +198,40 @@ canApprove(actor, task) =
     AND actor.delegationOrAppointmentStillValid
 ~~~
 
-Không phải công thức chuẩn của IAM. Policy cụ thể có thể cấm thêm việc requester tự duyệt, người duyệt tự quyết định exception của chính mình, hoặc hai cấp độc lập dùng cùng actor.
+Not a standard IAM formula. Specific policies may additionally forbid the requester from self-approving, approvers from deciding their own exceptions, or two independent levels sharing the same actor.
 
-### 5.2. Phân biệt SoD của approval và entitlement
+### 5.2. Distinguishing Approval SoD and Entitlement SoD
 
-- **Approval SoD:** người xin quyền, người hưởng quyền, owner và security reviewer phải độc lập theo rule.
-- **Entitlement SoD:** các quyền beneficiary đang có và sắp nhận không được tạo tổ hợp xung đột.
+- **Approval SoD:** requester, beneficiary, owner, and security reviewer must be independent per rule.
+- **Entitlement SoD:** existing and requested permissions for the beneficiary must not form a conflicting combination.
 
-Một người được nhiều cấp approve role `PaymentApprover` vẫn có thể bị chặn nếu họ đã giữ `PaymentCreator` và policy cấm kết hợp. Phải xét **role hierarchy, direct grants và permission effective**, không chỉ role được gán trực tiếp.
+Someone approved across multiple levels for `PaymentApprover` can still be blocked if they already hold `PaymentCreator` and policy forbids the pair. Inspect **role hierarchies, direct grants, and effective permissions**, not just directly assigned roles.
 
-### 5.3. SoD trên từng giao dịch
+### 5.3. Transaction-Level SoD
 
-Quyền duyệt một khoản thanh toán còn cần điều kiện `approverIdentityId != payment.createdByIdentityId` nếu maker–checker policy yêu cầu. **Approval để giữ role** không thay thế kiểm tra **người tạo khác người duyệt giao dịch**.
+Approving a payment additionally requires `approverIdentityId != payment.createdByIdentityId` if maker–checker policy mandates it. **Approval to hold a role** does not replace checking **creator ≠ approver per transaction**.
 
-### 5.4. Người điều khiển workflow cũng có đặc quyền
+### 5.4. Workflow Operators Also Hold Privileges
 
-Ai được sửa policy route, bỏ Security stage, thay beneficiary sau khi Approve, tạo delegation hoặc ghi đè `FINAL_APPROVED` là người có **đặc quyền rất nhạy cảm**. Những thao tác này cần owner, review độc lập, audit và bảo vệ khỏi self-elevation.
+Anyone allowed to edit routing policies, skip the Security stage, swap beneficiaries post-Approve, create delegations, or override `FINAL_APPROVED` holds **highly sensitive privileges**. Those actions require owners, independent reviews, audits, and protection against self-elevation.
 
-## 6. State machine: approval khác provisioning
+## 6. State Machine: Approval Differs from Provisioning
 
-Một workflow rõ ràng cần định nghĩa state và chuyển trạng thái hợp lệ.
+A clear workflow defines valid states and transitions.
 
-| State approval | Ý nghĩa | Không được suy ra |
+| Approval state | Meaning | Must NOT infer |
 | --- | --- | --- |
-| `DRAFT` | Yêu cầu chưa gửi. | Đã được phê duyệt. |
-| `SUBMITTED` | Request được chốt phiên bản và tính route. | Đã đủ eligibility. |
-| `PENDING_APPROVAL` | Còn stage bắt buộc chưa quyết định. | Được provision vì một phiếu Approve. |
-| `NEEDS_INFORMATION` | Chờ bổ sung hoặc chỉnh request. | Approve mặc định. |
-| `FINAL_APPROVED` | Tất cả yêu cầu phê duyệt đạt. | Target đã cấp quyền. |
-| `REJECTED` | Bị từ chối theo policy. | Entitlement cũ tự biến mất. |
-| `CANCELLED` | Đã hủy request. | Mọi job provisioning cũ đã an toàn dừng nếu không kiểm tra. |
-| `EXPIRED` | Quá hạn hiệu lực của request/decision. | Được tự động cấp quyền sau timeout. |
-| `SUPERSEDED` | Request có phiên bản thay thế. | Approval phiên bản cũ còn áp cho bản mới. |
+| `DRAFT` | Request not yet submitted. | Already approved. |
+| `SUBMITTED` | Request version frozen and route computed. | Eligibility confirmed. |
+| `PENDING_APPROVAL` | Mandatory stages remain undecided. | Ready to provision due to one Approve vote. |
+| `NEEDS_INFORMATION` | Awaiting additions or request edit. | Default Approve. |
+| `FINAL_APPROVED` | All approval requirements met. | Target granted access. |
+| `REJECTED` | Denied per policy. | Old entitlements vanish automatically. |
+| `CANCELLED` | Request cancelled. | Old provisioning jobs safely stopped without checking. |
+| `EXPIRED` | Request/decision validity expired. | Auto-granted on timeout. |
+| `SUPERSEDED` | Request replaced by newer version. | Old-version approvals still cover new version. |
 
-Ví dụ một luồng hậu phê duyệt:
+Example post-approval flow:
 
 ~~~text
 FINAL_APPROVED
@@ -240,70 +240,70 @@ FINAL_APPROVED
   -> PENDING_RECONCILIATION
   -> VERIFIED
 
-Các nhánh lỗi:
+Failure branches:
   PRE_PROVISION_REVALIDATION -> BLOCKED_FOR_REVIEW
   PROVISIONING              -> REMEDIATION_REQUIRED
   PENDING_RECONCILIATION    -> REMEDIATION_REQUIRED
 ~~~
 
-**Approved ≠ Provisioned ≠ Verified.** Khi SCIM trả 5xx, workflow có thể vẫn approved nhưng **chưa có quyền**. Ngược lại, khi target còn direct grant cũ, Reject một request không đồng nghĩa quyền đó đã mất.
+**Approved ≠ Provisioned ≠ Verified.** When SCIM returns 5xx, the workflow may be approved yet **lack access**. Conversely, when a target holds an old direct grant, rejecting a request does not remove that pre-existing access.
 
-### 6.1. Xử lý Reject, Cancel và Request More Information
+### 6.1. Handling Reject, Cancel, and Request More Information
 
-Một mandatory Reject thường khiến yêu cầu **không được cấp**; những task chưa cần thiết phải đóng hoặc hủy đúng chính sách. Nếu cho phép sửa request và submit lại, phải tạo **requestVersion mới** và xét lại những approval có thể bị ảnh hưởng. **Không để Approve muộn làm hồi sinh một request đã Reject.**
+A mandatory Reject typically means the request **is not granted**; unneeded tasks must be closed or cancelled per policy. If editing and resubmitting is permitted, create a **new `requestVersion`** and re-evaluate impacted approvals. **Never let a late Approve revive a Rejected request.**
 
-## 7. Version request, snapshot và thay đổi policy
+## 7. Request Versioning, Snapshots, and Policy Changes
 
-### 7.1. Approval phải gắn với payload mà approver thấy
+### 7.1. Approvals Must Bind to the Payload Approvers Saw
 
 ~~~text
 Request V1:
   role: ReportReader
   scope: tenant-vn
-  duration: 7 ngày
+  duration: 7 days
 Manager: APPROVE V1
 
 Request V2:
   role: ReportAdmin
   scope: all-tenants
-  duration: 365 ngày
+  duration: 365 days
 
-Không hợp lệ:
-  Dùng approval của V1 để cấp V2.
+Invalid:
+  Using V1 approval to grant V2.
 ~~~
 
-Nên lưu **requestVersion hoặc payload fingerprint** gồm beneficiary, target, action, resource, scope, thời gian, purpose và risk category. Một thay đổi mở rộng quyền phải **invalidate hoặc re-route** theo policy.
+Store **`requestVersion` or a payload fingerprint** covering beneficiary, target, action, resource, scope, timeframe, purpose, and risk category. Changes expanding permissions must **invalidate or re-route** per policy.
 
-### 7.2. Routing policy cũng có phiên bản
+### 7.2. Routing Policies Are Versioned Too
 
-Khi role được Security phân loại lại từ medium thành high trong lúc request đang chờ, workflow phải có chiến lược được duyệt: **re-route theo policy mới, invalidate/reapprove, hoặc giữ policy trước với pre-grant risk revalidation** theo yêu cầu tổ chức. Điều không được phép là **âm thầm bỏ cấp Security bắt buộc** hoặc cấp đặc quyền khi rủi ro đã thay đổi.
+When Security reclassifies a role from medium to high while a request is pending, the workflow needs an approved strategy: **re-route under the new policy, invalidate/reapprove, or retain prior policy with pre-grant risk revalidation** per organizational requirements. What is forbidden is **silently dropping a mandatory Security stage** or granting privileges after risk changed.
 
-### 7.3. Pre-provision revalidation
+### 7.3. Pre-Provision Revalidation
 
-Trước khi gọi SCIM/API/PAM, phải kiểm tra:
-- Beneficiary còn có **quan hệ công việc/contractor sponsor hiệu lực**?
-- Vai trò, department, dự án hoặc resource owner có thay đổi?
-- Có **Mover/Leaver** làm request hết căn cứ?
-- Đã phát sinh quyền khác gây **SoD conflict**?
-- Có direct grant sẵn, hoặc target account bị khóa?
-- Scope/time window còn hợp lệ?
-- Các approval có còn đúng request version và required policy?
+Before calling SCIM/API/PAM, check:
+- Does the beneficiary still hold an **active employment/contractor sponsor relationship**?
+- Did role, department, project, or resource owner change?
+- Did a **Mover/Leaver** invalidate the request's basis?
+- Did other newly granted rights introduce an **SoD conflict**?
+- Is there an existing direct grant, or is the target account locked?
+- Are scope/time windows still valid?
+- Do approvals still match the current request version and required policy?
 
-**Approval tại T0 không bảo đảm entitlement vẫn hợp lệ tại T1**. Đây là lớp giảm cấp sai rất quan trọng trong IAM lifecycle.
+**Approval at T0 does not guarantee the entitlement remains valid at T1**. This is a critical layer for reducing mis-provisioning in IAM lifecycles.
 
-## 8. Delegation, alternate approver và escalation
+## 8. Delegation, Alternate Approvers, and Escalation
 
-### 8.1. Khi approver vắng mặt
+### 8.1. When an Approver Is Absent
 
-Các phương án được quản trị:
-- **Alternate approver** được đăng ký trước, đúng role và scope.
-- **Delegation** có `validFrom`, `validUntil` và đối tượng quyền rõ.
-- **Escalation** tới reviewer có authority được policy cho phép.
-- **Reassignment** bởi workflow administrator, có lý do và audit.
+Governed options:
+- Pre-registered **alternate approver**, matching role and scope.
+- **Delegation** with explicit `validFrom`, `validUntil`, and permission scope.
+- **Escalation** to a reviewer whose authority is permitted by policy.
+- **Reassignment** by workflow administrator, with justification and audit.
 
-Không được mặc định một manager có quyền duyệt Group A có thể ủy quyền người khác duyệt GlobalAdmin cho toàn tổ chức.
+Never assume a manager authorized to approve Group A can delegate someone else to approve `GlobalAdmin` enterprise-wide.
 
-### 8.2. Delegation không mở rộng authority
+### 8.2. Delegation Does Not Expand Authority
 
 ~~~text
 delegateCanApprove =
@@ -315,106 +315,106 @@ delegateCanApprove =
     AND noApprovalSoDConflict
 ~~~
 
-Phải ngăn delegation vòng, ủy quyền lại trái policy, một người duyệt nhiều cấp “độc lập” thông qua hai account, hoặc sử dụng delegation đã hết hạn.
+Prevent circular delegation, unauthorized sub-delegation, one person approving multiple "independent" levels via two accounts, or using expired delegations.
 
-### 8.3. Escalation không phải implicit approval
+### 8.3. Escalation Is Not Implicit Approval
 
-Nếu cấp manager chờ quá SLA, có thể nhắc nhở, chuyển alternate có thẩm quyền hoặc đánh dấu `EXPIRED`. **Không dùng timeout như một lá phiếu Approve** cho đặc quyền, dữ liệu nhạy cảm hoặc exception SoD. Nếu hệ thống hỗ trợ auto-approval ở quyền thấp, đó phải là **policy explicit** có điều kiện, không phải một mẹo timeout.
+If a manager task breaches SLA, send reminders, route to an authorized alternate, or mark `EXPIRED`. **Never treat timeouts as Approve votes** for privileges, sensitive data, or SoD exceptions. If a system supports auto-approval for low-risk rights, that must be an **explicit policy** with conditions, not a timeout trick.
 
-## 9. Multi-level approval trong Joiner
+## 9. Multi-Level Approval in Joiner
 
-**Joiner** là giai đoạn danh tính mới được xác minh và cấp account/quyền theo quan hệ làm việc. HRIS/contractor source và IAM enrollment cung cấp identity, assignment và effective date.
+**Joiner** is the stage where a new identity is verified and granted accounts/access per employment relationship. HRIS/contractor sources and IAM enrollment supply identity, assignments, and effective dates.
 
 ~~~mermaid
 flowchart TD
     HR["HRIS Joiner"] --> IAM["Verify identity + employment + startDate"]
     IAM --> B["Compute baseline least-privilege access"]
     B --> Q{"Extra/privileged entitlement?"}
-    Q -->|Không| AUTO["Baseline policy-controlled provisioning"]
-    Q -->|Có| M["Manager business need approval"]
+    Q -->|No| AUTO["Baseline policy-controlled provisioning"]
+    Q -->|Yes| M["Manager business need approval"]
     M --> O["Owner resource/data approval"]
     O --> S{"Security stage required?"}
-    S -->|Có| SEC["Security/SoD approval"]
-    S -->|Không| CHECK["Pre-provision validation"]
+    S -->|Yes| SEC["Security/SoD approval"]
+    S -->|No| CHECK["Pre-provision validation"]
     SEC --> CHECK
     CHECK --> P["Provision approved entitlements"]
     AUTO --> V["Target readback + audit"]
     P --> V
 ~~~
 
-Sơ đồ thể hiện các đường thành công; mọi Reject và điều kiện thiếu đều phải **chặn cấp**.
+The diagram shows success paths; all Rejects and missing conditions must **block provisioning**.
 
-### 9.1. Quyền nền khác quyền đặc biệt
+### 9.1. Baseline Access Differs from Special Access
 
-Các ứng dụng chung, quyền đọc cần thiết có thể được cấp theo **policy được phê duyệt trước** khi Joiner đủ điều kiện. Quyền admin hoặc dữ liệu nhạy cảm có thể cần manager, application/data owner và Security. Không áp ba cấp chỉ để làm đẹp thống kê approval.
+Common apps and necessary read permissions may be granted under **pre-approved policy** when a Joiner qualifies. Admin rights or sensitive data may require manager, application/data owner, and Security. Do not enforce three levels merely to pad approval statistics.
 
-### 9.2. Approval trước ngày bắt đầu
+### 9.2. Approval Before Start Date
 
-Có thể chuẩn bị account, thiết lập MFA và hoàn tất approval trước ngày đầu tiên. Nhưng quyền privileged phải tuân thủ `effectiveFrom`, trạng thái account và policy. Nếu HRIS hủy hợp đồng trước ngày bắt đầu, request không được provision chỉ vì approval đã xong. **Cần revalidation tại thời điểm thực thi.**
+Accounts may be prepared, MFA enrolled, and approvals completed prior to day one. Yet privileged permissions must respect `effectiveFrom`, account status, and policy. If HRIS cancels the contract before the start date, the request must not provision merely because approvals finished. **Revalidation at execution time is required.**
 
-## 10. Multi-level approval trong Mover
+## 10. Multi-Level Approval in Mover
 
-Mover thường giữ nguyên IAM identity/IdP account nhưng thay đổi role, department hoặc nhiệm vụ. Một sai lầm phổ biến là chỉ route **quyền mới**, không thu hồi **quyền cũ**.
+Movers typically retain the same IAM identity/IdP account while changing roles, departments, or duties. A common mistake is routing only **new permissions** without revoking **old permissions**.
 
-| Hành động | Ví dụ | Cách xử lý |
+| Action | Example | Handling |
 | --- | --- | --- |
-| **KEEP** | `AllEmployees`. | Giữ nếu assignment vẫn hiệu lực. |
-| **REMOVE** | `OpsProductionOperator`. | Revoke đúng mốc, readback quyền. |
-| **GRANT** | `FinanceReportReader`. | Approve theo owner/risk, cấp sau kiểm tra SoD. |
-| **REVIEW** | Role CloudAdmin, JIT grant hoặc dự án tạm. | Xác minh owner, expiry và nhu cầu thật. |
+| **KEEP** | `AllEmployees`. | Retain if assignment remains valid. |
+| **REMOVE** | `OpsProductionOperator`. | Revoke on schedule, read back access. |
+| **GRANT** | `FinanceReportReader`. | Approve via owner/risk, grant after SoD check. |
+| **REVIEW** | `CloudAdmin` role, JIT grant, or temp project. | Verify owner, expiry, and genuine need. |
 
-### 10.1. Thu hồi quyền cũ không phụ thuộc phê duyệt quyền mới
+### 10.1. Revoking Old Access Does Not Wait for Approving New Access
 
 ~~~text
 Mover event
   ├─ REVOKE TRACK:
-  │   -> Xác định quyền Operations không còn căn cứ
-  │   -> Deprovision theo effectiveAt
+  │   -> Identify Operations access lacking basis
+  │   -> Deprovision per effectiveAt
   │   -> Readback actual access
   └─ GRANT TRACK:
-      -> Request quyền Finance
-      -> Multi-level approval theo risk
+      -> Request Finance access
+      -> Multi-level approval per risk
       -> Revalidate / provision / verify
 ~~~
 
-**Không chờ Finance manager Approve rồi mới gỡ production admin đã hết căn cứ**, trừ khi có handover exception được phê duyệt riêng với scope/thời hạn rõ.
+**Do not wait for the Finance manager to Approve before removing obsolete production admin**, unless a separate approved handover exception specifies clear scope and duration.
 
-### 10.2. Hạn chế xung đột SoD trong chuyển tiếp
+### 10.2. Avoiding SoD Conflicts During Transition
 
-Nếu Lan chuyển từ người tạo thanh toán sang người duyệt, cần kiểm tra không có khoảng thời gian mang cả `PaymentCreator` và `PaymentApprover` trái policy. Một giải pháp là **gỡ role cũ và xác minh**, rồi mới kích hoạt role mới khi đủ approval, tùy yêu cầu continuity và compensating controls.
+If Lan moves from payment creator to approver, verify no window leaves both `PaymentCreator` and `PaymentApprover` active against policy. One solution is **removing the old role and verifying** before activating the new role upon full approval, depending on continuity needs and compensating controls.
 
-## 11. Multi-level approval trong Leaver
+## 11. Multi-Level Approval in Leaver
 
-Khi nguồn nhân sự có thẩm quyền xác nhận **Leaver** tới mốc hiệu lực, IAM phải thực hiện offboarding theo policy **không chờ một request phê duyệt cấp quyền mới**.
+When an authoritative HR source confirms **Leaver** at its effective timestamp, IAM must execute offboarding per policy **without waiting for a new access-grant approval request**.
 
-### 11.1. Phân biệt thu hồi mặc định và ngoại lệ
+### 11.1. Distinguishing Default Revocation from Exceptions
 
-- HRIS/contractor source xác định sự kiện kết thúc quan hệ.
-- IAM chặn AuthN và revoke target accounts/entitlements theo quy trình.
-- Nếu cần gia hạn truy cập ngoại lệ, tạo **một request riêng** có owner, scope, deadline và approval phù hợp.
-- Việc bàn giao dữ liệu/ownership có thể cần review, nhưng không nên làm trễ **chặn login và đặc quyền của Leaver** theo SLA.
+- HRIS/contractor source establishes relationship termination.
+- IAM blocks AuthN and revokes target accounts/entitlements per process.
+- If an access extension exception is needed, submit **a separate request** with proper owner, scope, deadline, and approvals.
+- Data/ownership handover may require review, yet must not delay **blocking Leaver sign-in and privileges** per SLA.
 
-### 11.2. Những đường truy cập phải xét
+### 11.2. Access Paths to Inspect
 
-| Đường | Kiểm tra |
+| Path | Check |
 | --- | --- |
-| IdP/SSO | Account bị chặn đúng thời điểm. |
-| SCIM User/Group | Target user disabled, membership/role đã thu hồi. |
-| Local/privileged accounts | Không còn đăng nhập qua đường ngoài IdP. |
-| PAM/JIT eligibility và active sessions | Quyền đặc biệt không còn khả dụng. |
-| OAuth access/refresh token, PAT, API key | Credential còn hiệu lực được xử lý theo policy. |
-| Role hierarchy, nested groups, direct grants | Không còn quyền qua đường gián tiếp. |
-| Audit/reconciliation | Target thực sự đã chặn quyền bắt buộc. |
+| IdP/SSO | Account blocked at exact timestamp. |
+| SCIM User/Group | Target user disabled, memberships/roles revoked. |
+| Local/privileged accounts | No longer able to log in via non-IdP paths. |
+| PAM/JIT eligibility and active sessions | Special privileges no longer usable. |
+| OAuth access/refresh tokens, PATs, API keys | Active credentials handled per policy. |
+| Role hierarchy, nested groups, direct grants | No indirect residual access. |
+| Audit/reconciliation | Target genuinely blocks mandatory permissions. |
 
-Một request **Approved for offboarding** chỉ ghi nhận quyết định/điều phối, **không chứng minh mọi đường truy cập đã bị vô hiệu hóa**.
+A request **`Approved for offboarding`** merely records a decision/orchestration step—**it does not prove every access path was disabled**.
 
-## 12. Phê duyệt quyền đặc biệt: PAM/JIT và hai vòng quyết định
+## 12. Privileged Approval: PAM/JIT and Two Rounds of Decisions
 
-Với privileged access có thể có:
-1. **Eligibility approval:** người dùng được phép **xin** một loại đặc quyền.
-2. **Activation approval:** quyền được phép **kích hoạt ngay lúc này** theo ticket/scope/duration.
+Privileged access may involve:
+1. **Eligibility approval:** user is permitted to **request** a privilege type.
+2. **Activation approval:** privilege is permitted to **activate right now** for a ticket/scope/duration.
 
-Hai loại có thể do approver khác nhau xác nhận. Eligibility là **căn cứ được xét**, không đồng nghĩa một phiên admin đang hoạt động.
+Different approvers may confirm the two types. Eligibility is **grounds to be considered**, not an active admin session.
 
 ~~~mermaid
 sequenceDiagram
@@ -426,47 +426,47 @@ sequenceDiagram
     participant S as Security
     participant IDP as IdP/MFA
     participant T as Target
-    U->>P: Xin service:restart trên service X, 45 phút
+    U->>P: Request service:restart on service X, 45 min
     P->>IAM: Check identity, eligibility, ticket, SoD
-    IAM-->>P: Required route và scope
+    IAM-->>P: Required route and scope
     P->>O: Owner approve
     O-->>P: Approve service X
-    P->>S: Security approve nếu mandatory
-    S-->>P: Approve theo policy
+    P->>S: Security approve if mandatory
+    S-->>P: Approve per policy
     P->>IDP: Step-up authentication
-    IDP-->>P: Assurance hợp lệ
-    P->>T: Activate scope hẹp có expiration
+    IDP-->>P: Valid assurance
+    P->>T: Activate narrow scope with expiration
     T-->>P: Readback
-    P->>T: Deactivate/revoke khi hết hạn
+    P->>T: Deactivate/revoke at expiry
     T-->>P: Verify actual access denied
 ~~~
 
-**Đến hạn 45 phút** chưa đủ để chứng minh token/session đã vô hiệu hóa. PAM và target phải kiểm soát hiệu lực permission/credential, re-evaluate hoặc terminate theo khả năng.
+**Reaching the 45-minute limit** does not itself prove tokens/sessions stopped working. PAM and targets must control permission/credential validity, re-evaluate, or terminate as supported.
 
-### 12.1. Break-glass là một luồng riêng
+### 12.1. Break-Glass Is a Separate Flow
 
-Khi IdP/PAM mất khả dụng, tổ chức có thể cần break-glass được thiết kế sẵn: account/credential bảo vệ riêng, phạm vi tối thiểu, cảnh báo/audit, post-incident review. **Không biến approver timeout thành tự động GlobalAdmin** hoặc tắt MFA/audit toàn hệ thống.
+When IdP/PAM is unavailable, organizations may need pre-designed break-glass: separately protected accounts/credentials, minimal scope, alerts/audits, and post-incident review. **Never turn approver timeouts into automatic `GlobalAdmin`** or disable MFA/auditing system-wide.
 
-## 13. Multi-level approval cho tài khoản dịch vụ
+## 13. Multi-Level Approval for Service Accounts
 
-**Service account/workload identity** không nhất thiết có manager trong HRIS. Approver phải đến từ **service/workload owner registry**, resource/data owner và security authority.
+**Service accounts/workload identities** do not necessarily have HRIS managers. Approvers must come from the **service/workload owner registry**, resource/data owners, and security authorities.
 
-Ví dụ workload `billing-etl` yêu cầu đọc dữ liệu hạn chế:
+Example: workload `billing-etl` requests read access to restricted data:
 
-| Cấp | Cần xác nhận |
+| Level | What must be confirmed |
 | --- | --- |
-| Service owner | Job và mục tiêu nghiệp vụ còn cần, owner/team hợp lệ. |
-| Data owner | Dataset, tenant, trường dữ liệu và mục đích hợp lệ. |
-| Security | Credential/trust binding, risk, least privilege và thời hạn. |
-| Platform operator | Chỉ triển khai theo request đã approved, không tự duyệt thay. |
+| Service owner | Job and business purpose still needed; valid owner/team. |
+| Data owner | Valid dataset, tenant, fields, and purpose. |
+| Security | Credential/trust binding, risk, least privilege, and timeframe. |
+| Platform operator | Deploys solely per approved request; does not self-approve on others' behalf. |
 
-Workload có thể dùng managed identity, workload identity federation, mTLS hoặc credential khác thay human SSO. Không áp dụng **human MFA** máy móc cho job. Khi owner con người Mover/Leaver, phải **bàn giao owner và gỡ quyền quản trị cá nhân**, không tự xóa workload còn phục vụ nghiệp vụ.
+Workloads may use managed identities, workload identity federation, mTLS, or other credentials instead of human SSO. Never apply **human MFA** mechanically to jobs. When a human owner undergoes Mover/Leaver, **hand over ownership and remove personal admin access**, rather than deleting a production-critical workload.
 
-### 13.1. Không cho automation tự cấp quyền
+### 13.1. Do Not Let Automation Self-Grant Access
 
-Một pipeline có thể submit request và một provisioning bot có thể thực thi, nhưng bot đó **không tự động có authority duyệt GlobalAdmin cho chính nó**. Cần tách **submitter, approver, executor** và kiểm soát quyền của hệ thống approval/provisioning.
+A pipeline may submit a request and a provisioning bot may execute it, yet that bot **does not automatically hold authority to approve `GlobalAdmin` for itself**. Separate **submitter, approver, and executor**, and govern permissions of the approval/provisioning systems themselves.
 
-## 14. Kết nối IdP, SSO, SCIM, RBAC/ABAC và ticket
+## 14. Connecting IdP, SSO, SCIM, RBAC/ABAC, and Tickets
 
 ~~~mermaid
 flowchart TD
@@ -490,22 +490,22 @@ flowchart TD
     V --> IAM
 ~~~
 
-- **IdP/SSO** chứng minh đăng nhập, có thể cung cấp claims theo trust.
-- **SCIM** có thể đồng bộ User/Group, nhưng không chuẩn hóa mọi privileged role.
-- **RBAC/ABAC** quyết định hành động trên resource cụ thể.
-- **Approval engine** xác nhận authority và điều kiện cấp quyền.
-- **PAM** quản lý privileged eligibility/activation/session khi hỗ trợ.
-- **Reconciliation** so desired access với actual access.
+- **IdP/SSO** proves sign-in and may supply trusted claims.
+- **SCIM** synchronizes Users/Groups, though it does not standardize every privileged role.
+- **RBAC/ABAC** decides actions on specific resources.
+- **Approval engine** verifies authority and grant conditions.
+- **PAM** manages privileged eligibility/activation/sessions where supported.
+- **Reconciliation** compares desired access against actual access.
 
-Một người duyệt có MFA tốt **không tự nhiên có quyền duyệt mọi role**; login success là **authentication**, approval authority là **authorization cho thao tác duyệt**.
+An approver with strong MFA **does not automatically hold permission to approve every role**; login success is **authentication**, while approval authority is **authorization for the approve operation**.
 
-### 14.1. ITSM ticket không thay bằng chứng IAM
+### 14.1. ITSM Tickets Do Not Replace IAM Evidence
 
-Ticket chứa “Approved” có thể là business approval, nhưng chưa chắc đã có approval của resource owner hoặc Security, chưa chắc gắn đúng requestVersion/scope. IAM cần lưu **actor, authority, policy, target, decision và timestamp** cho từng cấp.
+A ticket marked "Approved" may reflect business approval yet omit resource owner or Security approvals, or fail to bind to `requestVersion`/scope. IAM must store **actor, authority, policy, target, decision, and timestamp** for every stage.
 
-## 15. JSON dữ liệu yêu cầu minh họa
+## 15. Illustrative Request Data JSON
 
-Dưới đây là **schema nội bộ minh họa**, không phải định dạng chuẩn SCIM/OIDC/ITSM:
+Below is an **illustrative internal schema**, not a standard SCIM/OIDC/ITSM format:
 
 ~~~json
 {
@@ -554,9 +554,9 @@ Dưới đây là **schema nội bộ minh họa**, không phải định dạng
 }
 ~~~
 
-Một production system cần thêm **immutable audit events, actor authentication, idempotency, approval time, reason, version hash và error handling**. Không ghi secret hoặc token vào approval record.
+A production system also needs **immutable audit events, actor authentication, idempotency, approval time, reason, version hash, and error handling**. Never log secrets or tokens in approval records.
 
-### 15.1. Lưu event, không chỉ boolean
+### 15.1. Store Events, Not Just a Boolean
 
 ~~~text
 REQUEST_SUBMITTED
@@ -571,9 +571,9 @@ TARGET_READBACK(desired, actual, timestamp)
 REQUEST_VERIFIED(evidenceRef)
 ~~~
 
-**Một cờ `approved=true` không cho biết ai đã duyệt, dựa trên quyền gì, hay quyền có được cấp đúng scope không.**
+**An `approved=true` flag does not reveal who approved, under what authority, or whether access was provisioned at the right scope.**
 
-## 16. Pseudocode tính final approval an toàn
+## 16. Pseudocode for Computing Safe Final Approval
 
 ~~~text
 function recordDecision(requestId, stageId, actorId, decision, expectedVersion):
@@ -623,53 +623,53 @@ function recordDecision(requestId, stageId, actorId, decision, expectedVersion):
     return FINAL_APPROVED
 ~~~
 
-Pseudocode chỉ mô tả kiến trúc; phải dùng framework/thư viện IAM thực tế, transactions/outbox, audit integrity, xử lý network failure và race condition. Đặc biệt, **đừng thực hiện lệnh cấp quyền trong cùng một transaction database dài** mà không có chiến lược phục hồi khi connector timeout.
+Pseudocode describes architecture only; production requires real IAM frameworks/libraries, transactions/outbox, audit integrity, network failure handling, and race controls. Specifically, **never run remote provisioning commands inside a long database transaction** without a recovery strategy for connector timeouts.
 
-## 17. Concurrency, idempotency và rủi ro chạy đua
+## 17. Concurrency, Idempotency, and Race Risks
 
-| Race condition | Rủi ro | Kiểm soát |
+| Race condition | Risk | Control |
 | --- | --- | --- |
-| Beneficiary thành Leaver đúng lúc manager Approve. | Cấp quyền sau khi quan hệ đã chấm dứt. | Revalidate JML trước grant. |
-| Hai người Approve gần như đồng thời. | Hai worker provision cùng role/account. | Atomic finalization, version check, idempotency. |
-| Request bị sửa scope sau khi một cấp duyệt. | Reuse approval cho quyền rộng hơn. | Snapshot hash/version, invalidate/re-route. |
-| Security Reject, manager Approve muộn. | Request bị “hồi sinh”. | Terminal state transition và task cancellation. |
-| Delegation hết hạn trong lúc quyết định gửi. | Phiếu do actor hết authority. | Recheck authority tại thời điểm ghi quyết định. |
-| Role risk policy được nâng trước khi provision. | Thiếu cấp bắt buộc. | Policy revalidation hoặc reapproval. |
-| SCIM timeout nhưng target đã tạo account. | Retry tạo trùng. | Idempotency, target readback, reconcile. |
-| Mover remove và grant chạy đồng thời. | Xung đột SoD hoặc gỡ nhầm quyền. | Desired-state planner và sequencing. |
+| Beneficiary becomes Leaver right as manager Approves. | Granting access after relationship terminated. | Revalidate JML before granting. |
+| Two people Approve almost simultaneously. | Two workers provision the same role/account. | Atomic finalization, version checks, idempotency. |
+| Request scope edited after one stage approved. | Reusing approval for broader access. | Snapshot hash/version, invalidate/re-route. |
+| Security Rejects while manager Approves late. | Request "resurrected." | Terminal state transition and task cancellation. |
+| Delegation expires mid-decision submission. | Vote accepted from expired authority. | Recheck authority when persisting decision. |
+| Role risk policy raised prior to provisioning. | Missing mandatory stage. | Policy revalidation or reapproval. |
+| SCIM times out yet target created account. | Retry creates duplicates. | Idempotency, target readback, reconcile. |
+| Mover remove and grant execute concurrently. | SoD conflict or removing wrong rights. | Desired-state planner and sequencing. |
 
-### 17.1. Bốn loại thời hạn khác nhau
+### 17.1. Four Distinct Time Limits
 
-1. **Approval-task SLA**: bao lâu reviewer nên quyết định.
-2. **Decision validity**: approval còn được phép dùng để provision đến khi nào.
-3. **Entitlement effective window**: quyền active từ ngày nào đến ngày nào.
-4. **Credential/session expiry**: khi nào target ngừng chấp nhận token hoặc session.
+1. **Approval-task SLA**: how long reviewers should take to decide.
+2. **Decision validity**: until when an approval may be used for provisioning.
+3. **Entitlement effective window**: start and end dates of active permissions.
+4. **Credential/session expiry**: when targets stop accepting tokens or sessions.
 
-Một approval cho GlobalAdmin **không tự vẫn hợp lệ sau nhiều tháng** chỉ vì decision record còn trong database. Cần expiration/revalidation theo risk và policy.
+An approval for `GlobalAdmin` **does not remain valid for months** simply because the decision record sits in the database. Enforce expiration/revalidation per risk and policy.
 
-### 17.2. Retry an toàn
+### 17.2. Safe Retries
 
-Cần có `idempotencyKey` gắn request/version/target/action. Nếu worker gặp timeout, phải kiểm tra **target account/group/role state** trước khi retry. Không mặc định HTTP 5xx chứng minh không có side effect; cũng không mặc định HTTP 200 chứng minh quyền đã thực sự effective.
+Bind an `idempotencyKey` to request/version/target/action. If a worker times out, inspect **target account/group/role state** before retrying. Never assume HTTP 5xx means no side effect occurred, and never assume HTTP 200 means access is actually effective.
 
-## 18. Audit, accountability và bảo vệ dữ liệu
+## 18. Auditing, Accountability, and Data Protection
 
-| Nhóm bằng chứng | Câu hỏi phải trả lời |
+| Evidence group | Questions it must answer |
 | --- | --- |
-| **Identity binding** | Requester, beneficiary và approver thật là ai? |
-| **Approver authority** | Vì sao từng người được quyền duyệt role/resource đó? |
-| **Request snapshot** | Họ đã duyệt chính xác bản/version nào? |
-| **Routing policy** | Vì sao những cấp này là bắt buộc? |
-| **Decision events** | Ai Approve/Reject, lúc nào, có delegation không? |
-| **SoD/risk review** | Có tự duyệt, đặc quyền và xung đột không? |
-| **Finalization** | Khi nào toàn bộ điều kiện required đạt? |
-| **Provisioning** | Connector đã thao tác tại target nào, thành công hay lỗi? |
-| **Target readback** | Actual access có khớp desired access không? |
-| **Revocation/expiry** | Quyền tạm đã thực sự mất vào đúng hạn? |
-| **Remediation** | Nếu sai lệch, ai xử lý và trạng thái ra sao? |
+| **Identity binding** | Who are the real requester, beneficiary, and approvers? |
+| **Approver authority** | Why was each person authorized to approve that role/resource? |
+| **Request snapshot** | Which exact revision/version did they approve? |
+| **Routing policy** | Why were these levels mandatory? |
+| **Decision events** | Who Approved/Rejected, when, and via any delegation? |
+| **SoD/risk review** | Were self-approval, privileges, and conflicts checked? |
+| **Finalization** | When were all required conditions met? |
+| **Provisioning** | Which target did the connector modify, and did it succeed or fail? |
+| **Target readback** | Does actual access match desired access? |
+| **Revocation/expiry** | Did temporary access actually cease on schedule? |
+| **Remediation** | On discrepancy, who handled it and what is its status? |
 
-Audit của quyền nhạy cảm nên có chính sách lưu trữ, phân quyền xem/sửa, bảo vệ tính toàn vẹn và theo dõi administrator thay policy. Không đưa password, OTP, private key, full token hoặc PII không cần thiết vào log.
+Audits of sensitive permissions require retention policies, view/edit access controls, integrity protection, and monitoring of admins altering policies. Never put passwords, OTPs, private keys, full tokens, or unnecessary PII in logs.
 
-### 18.1. Evidence độc lập
+### 18.1. Independent Evidence
 
 ~~~text
 APPROVAL EVIDENCE:
@@ -685,176 +685,175 @@ PROVISIONING EVIDENCE:
   Expiration/revocation control registered and verified when due
 ~~~
 
-**Thiếu bằng chứng provisioning thì chưa thể kết luận workflow đã hoàn tất ở ứng dụng đích.**
+**Without provisioning evidence, you cannot conclude the workflow finished at the target application.**
 
-## 19. Ma trận test multi-level approval
+## 19. Multi-Level Approval Test Matrix
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| **T1** | Sequential: đủ manager/owner/Security. | Final approval rồi pre-provision checks. |
-| **T2** | Chỉ manager Approve. | Pending, không provision. |
-| **T3** | Parallel AND: owner Approve, Security chưa. | Pending. |
-| **T4** | Security mandatory Reject. | Rejected, không cấp. |
-| **T5** | Quorum 2-of-3 với hai người khác nhau. | Stage đạt nếu authority/SoD đúng. |
-| **T6** | Cùng một người dùng hai account bỏ hai phiếu. | Không được tính hai approver độc lập. |
-| **T7** | Beneficiary tự duyệt request. | Bị chặn. |
-| **T8** | App owner của A duyệt GlobalAdmin của B. | Bị chặn sai scope. |
-| **T9** | HR manager thiếu/đã nghỉ. | Authorized fallback/routing review. |
-| **T10** | Task quá SLA. | Remind/escalate/expire; không auto-grant. |
-| **T11** | Delegation đã hết hạn. | Reject decision. |
-| **T12** | Request đổi read → admin sau approval. | Invalidate/reapprove. |
-| **T13** | Beneficiary thành Leaver lúc pending. | Block/cancel grant, revoke JML. |
-| **T14** | Mover tạo conflict Maker/Checker. | SoD block/route review. |
-| **T15** | Hai approvals cuối đồng thời. | Finalize và provision hữu hiệu một lần. |
-| **T16** | SCIM lỗi sau approval. | Approved but provisioning failed. |
-| **T17** | Target role gỡ nhưng token cũ còn admin. | Residual access, không Verified. |
-| **T18** | PAM JIT đến expiry. | Hành động privileged bị chặn. |
-| **T19** | Workload owner chuyển người. | Route theo owner có hiệu lực, không theo manager cũ. |
-| **T20** | Direct API gọi provision mà không có approval. | Chặn nếu không có authority/approved work item. |
+| **T1** | Sequential: manager/owner/Security all approve. | Final approval then pre-provision checks. |
+| **T2** | Only manager Approves. | Pending; do not provision. |
+| **T3** | Parallel AND: owner Approves, Security still pending. | Pending. |
+| **T4** | Security mandatory Reject. | Rejected; do not grant. |
+| **T5** | 2-of-3 quorum with two distinct people. | Stage passes if authority/SoD valid. |
+| **T6** | Same person uses two accounts to cast two votes. | Must not count as two independent approvers. |
+| **T7** | Beneficiary self-approves request. | Blocked. |
+| **T8** | App owner of A approves `GlobalAdmin` of B. | Blocked for wrong scope. |
+| **T9** | HR manager missing/departed. | Authorized fallback/routing review. |
+| **T10** | Task breaches SLA. | Remind/escalate/expire; no auto-grant. |
+| **T11** | Delegation expired. | Reject decision. |
+| **T12** | Request changes read → admin post-approval. | Invalidate/reapprove. |
+| **T13** | Beneficiary becomes Leaver while pending. | Block/cancel grant, execute JML revocation. |
+| **T14** | Mover creates Maker/Checker conflict. | SoD blocks/routes to review. |
+| **T15** | Two final approvals arrive concurrently. | Finalize and provision effectively once. |
+| **T16** | SCIM fails post-approval. | Approved, yet provisioning failed. |
+| **T17** | Target role removed, yet old token keeps admin. | Residual access; not Verified. |
+| **T18** | PAM JIT reaches expiry. | Privileged actions blocked. |
+| **T19** | Workload owner transfers to new person. | Route via active owner, not former manager. |
+| **T20** | Direct API calls provision without approval. | Blocked without authority/approved work item. |
 
-### 19.1. Invariants cần bảo đảm
+### 19.1. Invariants to Guarantee
 
-- Không có grant mới nếu các **required approval predicates** chưa đạt.
-- Approval không có hiệu lực cho request khác version/scope.
-- Một người không được tính hai lần khi cần hai ý kiến độc lập.
-- Reject/cancel/expire không dẫn tới grant theo cùng request.
-- Timeout không thay thế mandatory approval.
-- Mover/Leaver làm request hết căn cứ phải chặn grant mới.
-- Final Approved vẫn cần current eligibility, SoD và scope.
-- Retry không tạo duplicate side effects.
-- Revocation JML không phụ thuộc approval quyền mới.
-- `VERIFIED` đòi target actual state/effective access được chứng minh.
+- No new grant unless all **required approval predicates** pass.
+- Approvals are invalid for requests with different versions/scopes.
+- One person never counts twice when two independent opinions are required.
+- Reject/cancel/expire never produces a grant for that request.
+- Timeouts never replace mandatory approvals.
+- Mover/Leaver invalidating a request must block new grants.
+- `FINAL_APPROVED` still requires current eligibility, SoD, and scope checks.
+- Retries never produce duplicate side effects.
+- JML revocation never depends on new access approvals.
+- `VERIFIED` requires proven target actual state/effective access.
 
-## 20. Tình huống xuyên suốt: Operations → Finance với JIT
+## 20. End-to-End Scenario: Operations → Finance with JIT
 
-**Bối cảnh:** Lan có IAM identity `person-2048`, account IdP và quyền vận hành Operations. HRIS thông báo Lan sẽ chuyển sang Finance lúc 10:00 ngày 02/12. Lan xin JIT `service:restart` trên `cluster-vn-2/service-catalog` trong 45 phút để hỗ trợ sự cố bàn giao.
+**Context:** Lan holds IAM identity `person-2048`, an IdP account, and Operations privileges. HRIS announces Lan moves to Finance at 10:00 on Dec 02. Lan requests JIT `service:restart` on `cluster-vn-2/service-catalog` for 45 minutes to support handover incident response.
 
-### 20.1. Yêu cầu và route
+### 20.1. Request and Route
 
-Policy yêu cầu:
-1. Manager xác nhận business need.
-2. Resource owner và Security **cùng** phê duyệt, độc lập.
-3. IAM revalidate JML/SoD.
-4. PAM activate đúng scope/time sau step-up.
-5. Target verify, khi hết hạn thì revoke.
+Policy mandates:
+1. Manager confirms business need.
+2. Resource owner and Security **both** approve independently.
+3. IAM revalidates JML/SoD.
+4. PAM activates exact scope/time after step-up.
+5. Target verifies and revokes at expiry.
 
-### 20.2. Quyết định trước mốc Mover
+### 20.2. Decisions Before the Mover Timestamp
 
-Manager và owner Approve lúc 09:00. Security kiểm tra role Operations sẽ hết căn cứ vào 10:00. Nếu JIT window từ 10:15 đến 11:00, một approval trước đó **không đủ** để cấp quyền sau Mover. Phải có handover exception hợp lệ hoặc request được từ chối/chỉnh scope.
+Manager and owner Approve at 09:00. Security sees that the Operations role loses justification at 10:00. If the JIT window is 10:15 to 11:00, a prior approval **is insufficient** to grant post-Mover access. Either a valid handover exception is required or the request is rejected/rescoped.
 
-Nếu Security Reject, manager + owner không thể “bỏ phiếu 2-1” để vượt mandatory Security stage.
+If Security Rejects, manager + owner cannot "outvote 2–1" to bypass the mandatory Security stage.
 
-### 20.3. Khi approved nhưng provisioning chạy chậm
+### 20.3. When Approved but Provisioning Runs Late
 
-Nếu cả ba Approve lúc 09:30 nhưng worker bắt đầu provision lúc 10:05, **pre-provision revalidation** phát hiện Lan đã chuyển bộ phận. Không có exception mới thì không cấp quyền; workflow có thể bị `BLOCKED_FOR_REVIEW` hoặc `SUPERSEDED` tùy policy.
+If all three Approve at 09:30 yet the worker starts provisioning at 10:05, **pre-provision revalidation** detects Lan transferred departments. Without a new exception, access is not granted; the workflow enters `BLOCKED_FOR_REVIEW` or `SUPERSEDED` per policy.
 
-### 20.4. Khi có handover exception hợp lệ
+### 20.4. With a Valid Handover Exception
 
-Một exception được review lại:
-- Chỉ cho `service:restart` trên service X.
-- Có resource owner + Security approval theo risk.
-- Hạn 45 phút, không tạo standing GlobalAdmin.
-- PAM/JIT thực thi role/credential đúng phạm vi.
-- Hết hạn, session/token và target permission được kiểm tra lại.
+A re-reviewed exception:
+- Permits only `service:restart` on service X.
+- Holds resource owner + Security approval per risk.
+- Expires in 45 minutes; no standing `GlobalAdmin`.
+- PAM/JIT enforces scoped role/credentials.
+- At expiry, sessions/tokens and target permissions are rechecked.
 
-### 20.5. Khi Lan trở thành Leaver
+### 20.5. When Lan Becomes a Leaver
 
-Sau này Lan nghỉ việc. HRIS phát Leaver có hiệu lực; IdP và target accounts/roles, local privileges, PAM/JIT, tokens/keys cần được xử lý theo deprovisioning. Không đợi một approval vòng mới để chặn quyền đã hết căn cứ. **Quyết định approval là điểm kiểm soát cấp mới, không thay thế vòng đời thu hồi**.
+Later, Lan leaves the company. HRIS emits an effective Leaver; IdP and target accounts/roles, local privileges, PAM/JIT, and tokens/keys must be handled via deprovisioning. Do not wait for a new approval round to block access whose basis ended. **Approval decisions are checkpoints for granting new access, not replacements for revocation lifecycles.**
 
-## 21. KPI và các sai lầm cần tránh
+## 21. KPIs and Mistakes to Avoid
 
-| KPI | Ý nghĩa | Điều không nên suy ra |
+| KPI | Meaning | Must NOT infer |
 | --- | --- | --- |
-| **Approval lead time** | Submit đến final decision theo risk. | Nhanh hơn luôn an toàn hơn. |
-| **Stage SLA compliance** | Từng cấp quyết định đúng hạn. | Timeout được phép auto-approve. |
-| **Routing correctness** | Request đúng approver có authority. | Chỉ đủ số người bấm là đủ. |
-| **Self-approval blocked** | Hệ thống phát hiện actor xung đột. | Hai account khác nhau chắc là hai người. |
-| **SoD detected pre-grant** | Conflict bị chặn trước khi cấp. | Chỉ cần xem role direct. |
-| **Approved-not-provisioned** | Approval đạt nhưng target chưa có quyền. | User đã có access. |
-| **Provisioned-without-approval** | Actual grant không có quyết định hợp lệ. | Đây là lỗi nhẹ về process. |
-| **Revocation latency** | Từ mốc quyền hết căn cứ tới khi target chặn. | Thời điểm ticket close = actual revocation. |
-| **JIT expiry verified** | Grant tạm thực sự mất sau hạn. | Chỉ nhìn expiry ở database IAM. |
-| **Approval policy bypass** | Request bị gán scope/risk thấp sai hoặc bỏ stage. | Không phải rủi ro bảo mật. |
-| **Service owner coverage** | Workload request có owner/sponsor hợp lệ. | Manager HRIS luôn phù hợp. |
+| **Approval lead time** | Submission to final decision by risk. | Faster is always safer. |
+| **Stage SLA compliance** | Each stage decides on time. | Timeouts allow auto-approve. |
+| **Routing correctness** | Requests reach authorized approvers. | Clicking count alone suffices. |
+| **Self-approval blocked** | System detects conflicting actors. | Two different accounts mean two people. |
+| **SoD detected pre-grant** | Conflicts blocked before provisioning. | Checking direct roles alone suffices. |
+| **Approved-not-provisioned** | Approvals passed, yet target lacks access. | User already has access. |
+| **Provisioned-without-approval** | Actual grant lacks valid decision. | Minor process bug. |
+| **Revocation latency** | From loss of basis until target blocks access. | Ticket close time = actual revocation. |
+| **JIT expiry verified** | Temporary grant genuinely disappears after expiry. | Looking only at IAM database expiry. |
+| **Approval policy bypass** | Requests mis-assigned low scope/risk or skipping stages. | Not a security risk. |
+| **Service owner coverage** | Workload requests have valid owners/sponsors. | HRIS managers always suffice. |
 
-### 21.1. Anti-patterns
+### 21.1. Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ba cấp đều do một người duyệt bằng ba account. | Không có độc lập thực chất. | Person-level identity correlation và SoD. |
-| Owner Approve được coi thay Security Approve. | Bỏ qua mandatory risk gate. | AND/route rõ ràng. |
-| Auto-approve do quá SLA. | Cấp đặc quyền khi không ai đánh giá. | Escalation/reassign theo authority. |
-| Đổi scope sau approval nhưng giữ decision cũ. | Cấp quyền khác dữ liệu đã duyệt. | Versioned immutable request. |
-| Route dựa trên risk do client khai. | Dễ hạ cấp bảo vệ. | Risk từ role/resource catalog. |
-| Approver đã Mover/Leaver vẫn được tính authority. | Decision không còn hợp lệ. | Authority revalidation/delegation. |
-| Không kiểm tra HR status trước provision. | Cấp quyền cho Leaver. | Pre-provision JML check. |
-| Chờ quyền mới duyệt mới thu hồi quyền Mover cũ. | Privilege accumulation. | Tách revoke/grant tracks. |
-| Chỉ kiểm tra Group SCIM, bỏ direct grant. | SoD/effective access sai. | Reconciliation đa nguồn. |
-| Ticket `Approved` được coi là target đã cấp. | Người dùng thiếu quyền hoặc cấp quá rộng. | Trạng thái approval/provisioning/verification riêng. |
-| JIT kết thúc nhưng token/session còn hoạt động. | Residual privileged access. | Revocation + readback. |
-| Automation tự phê duyệt rồi tự cấp GlobalAdmin. | Bypass mọi cấp. | SoD/privileged approval engine governance. |
+| Three levels all approved by one person via three accounts. | No genuine independence. | Person-level identity correlation and SoD. |
+| Owner Approve treated as Security Approve. | Skips mandatory risk gate. | Explicit AND/routing rules. |
+| Auto-approve upon SLA breach. | Grants privileges unreviewed. | Escalation/reassign per authority. |
+| Changing scope post-approval while keeping old decision. | Grants access different from approved data. | Versioned immutable requests. |
+| Routing based on client-asserted risk. | Easy protection downgrade. | Risk from role/resource catalog. |
+| Mover/Leaver approver still credited with authority. | Decision no longer valid. | Authority revalidation/delegation. |
+| Skipping HR status check before provisioning. | Grants access to Leavers. | Pre-provision JML checks. |
+| Waiting for new approval before revoking old Mover rights. | Privilege accumulation. | Separate revoke/grant tracks. |
+| Checking SCIM Groups only, ignoring direct grants. | Wrong SoD/effective access. | Multi-source reconciliation. |
+| Ticket `Approved` treated as target provisioned. | Missing or over-scoped access. | Separate approval/provisioning/verification states. |
+| JIT ends while tokens/sessions stay active. | Residual privileged access. | Revocation + readback. |
+| Automation self-approves and grants `GlobalAdmin`. | Bypasses every level. | SoD/privileged approval engine governance. |
 
-## 22. Checklist và bài tập tự kiểm tra
+## 22. Checklist and Self-Test Exercises
 
-### 22.1. Checklist triển khai
+### 22.1. Implementation Checklist
 
-- [ ] Có `requestId/version`, requester, beneficiary, identity binding và target.
-- [ ] Xác định đúng entitlement/action/resource/tenant/scope/time.
-- [ ] Routing theo risk/owner authority, không theo tham số client chưa tin.
-- [ ] Biết stage nào sequential, parallel, all-of, any-of, k-of-n, veto.
-- [ ] Quorum không ghi đè mandatory stages.
-- [ ] Có kiểm tra self-approval, distinct-person rule và SoD.
-- [ ] Approver, delegation và fallback có effective time/scope hợp lệ.
-- [ ] Approval gắn request snapshot/policy version; thay đổi nhạy cảm phải reapprove.
-- [ ] State machine xử lý Reject, Cancel, Needs Info, Expire, Supersede.
-- [ ] Không provision khi pending hoặc timeout.
-- [ ] Pre-provision kiểm tra JML, SoD, current scope và existing grants.
-- [ ] Provisioning với concurrency control, idempotency và retry/readback an toàn.
-- [ ] Approval, provisioning và verification là các trạng thái độc lập.
-- [ ] Joiner baseline có policy; quyền đặc biệt duyệt theo risk.
-- [ ] Mover thu hồi quyền cũ độc lập khỏi phê duyệt quyền mới.
-- [ ] Leaver chặn truy cập đúng mốc, không chờ approval cấp mới.
-- [ ] JIT/PAM có step-up, scope, time limit, session/token revocation.
-- [ ] Workload/service account có owner team và approval/credential lifecycle riêng.
-- [ ] IdP/SSO, SCIM/API và RBAC/ABAC đúng vai trò.
-- [ ] Audit đủ actor, authority, version, decision, target và verification evidence.
-- [ ] Reconciliation kiểm chứng quyền còn tồn dư hoặc grant thiếu approval.
+- [ ] Request has `requestId/version`, requester, beneficiary, identity binding, and target.
+- [ ] Accurately defines entitlement/action/resource/tenant/scope/time.
+- [ ] Routes by risk/owner authority, never untrusted client parameters.
+- [ ] Specifies which stages are sequential, parallel, all-of, any-of, k-of-n, veto.
+- [ ] Quorum never overrides mandatory stages.
+- [ ] Checks self-approval, distinct-person rule, and SoD.
+- [ ] Approvers, delegations, and fallbacks have valid effective time/scope.
+- [ ] Approval binds to request snapshot/policy version; sensitive edits require reapproval.
+- [ ] State machine handles Reject, Cancel, Needs Info, Expire, Supersede.
+- [ ] Never provisions when pending or timed out.
+- [ ] Pre-provision checks JML, SoD, current scope, and existing grants.
+- [ ] Provisioning uses concurrency control, idempotency, and safe retry/readback.
+- [ ] Approval, provisioning, and verification are independent states.
+- [ ] Joiner baselines follow policy; special permissions reviewed by risk.
+- [ ] Mover revokes old access independently of approving new access.
+- [ ] Leaver blocks access on schedule without awaiting new approvals.
+- [ ] JIT/PAM enforces step-up, scope, time limits, and session/token revocation.
+- [ ] Workloads/service accounts have dedicated owner teams and approval/credential lifecycles.
+- [ ] IdP/SSO, SCIM/APIs, and RBAC/ABAC stay in their proper roles.
+- [ ] Audits capture actor, authority, version, decision, target, and verification evidence.
+- [ ] Reconciliation verifies residual access or grants lacking approval.
 
-### 22.2. Bài tập A — Sequential và parallel
+### 22.2. Exercise A — Sequential and Parallel
 
-Một request production cần Manager, Owner và Security. Thiết kế cả **Manager → Owner → Security** và **Manager → (Owner AND Security)**. Khi Owner Reject còn Security Approve, hệ thống có được provision không? Vì sao?
+A production request requires Manager, Owner, and Security. Design both **Manager → Owner → Security** and **Manager → (Owner AND Security)**. When Owner Rejects while Security Approves, may the system provision? Why or why not?
 
-### 22.3. Bài tập B — k-of-n và identity độc lập
+### 22.3. Exercise B — k-of-n and Independent Identities
 
-Nhóm 3 approver cần 2 phiếu. Một người dùng hai account để duyệt hai lần. Hãy giải thích vì sao cần đếm theo IAM identity/person, không theo email/account; mô tả cách phát hiện và từ chối.
+A 3-approver group requires 2 votes. One person uses two accounts to vote twice. Explain why counting must use IAM identity/person rather than email/account; describe how to detect and reject it.
 
-### 22.4. Bài tập C — Mover đang chờ approval
+### 22.4. Exercise C — Mover Pending Approval
 
-Lan xin `OpsAdmin`, manager và owner đã duyệt, Security chưa. HRIS phát Mover sang Finance. Các phiếu cũ có đủ để provision không? Cần revalidate những gì?
+Lan requests `OpsAdmin`; manager and owner approved, Security has not. HRIS emits Mover to Finance. Do the earlier votes suffice to provision? What must be revalidated?
 
-### 22.5. Bài tập D — Leaver và workflow offboarding
+### 22.5. Exercise D — Leaver and Offboarding Workflow
 
-Một Leaver đang chờ manager duyệt ticket. Vì sao chặn IdP/privileged account và deprovision entitlement theo policy không nên chờ? Ngoại lệ bàn giao sau nghỉ phải được xử lý như thế nào?
+A Leaver is awaiting a manager to approve a ticket. Why must blocking IdP/privileged accounts and deprovisioning entitlements per policy not wait? How should post-departure handover exceptions be handled?
 
-### 22.6. Bài tập E — SoD qua role hierarchy
+### 22.6. Exercise E — SoD via Role Hierarchy
 
-Beneficiary đã có `FinanceSuperUser` kế thừa `payment:create` và xin `PaymentApprover`. Manager và owner Approve. Điều gì phải xảy ra ở pre-provision SoD check, và tại sao approval không thay thế maker–checker?
+Beneficiary already holds `FinanceSuperUser` inheriting `payment:create` and requests `PaymentApprover`. Manager and owner Approve. What must happen in the pre-provision SoD check, and why does approval not replace maker–checker?
 
-### 22.7. Bài tập F — JIT token còn sống
+### 22.7. Exercise F — JIT Token Still Alive
 
-JIT `service:restart` hết hạn sau 45 phút nhưng access token vẫn gọi API thành công. Phân biệt **approval expiry, role activation expiry, token validity và PEP enforcement**. Bằng chứng nào cần để đánh dấu Verified?
+JIT `service:restart` expires after 45 minutes, yet the access token still calls the API successfully. Distinguish **approval expiry, role activation expiry, token validity, and PEP enforcement**. What evidence is needed to mark Verified?
 
-### 22.8. Bài tập G — Scope bị sửa sau khi duyệt
+### 22.8. Exercise G — Scope Tampered Post-Approval
 
-Manager duyệt quyền đọc một dataset trong 7 ngày; requester đổi thành export toàn bộ dữ liệu 90 ngày mà giữ approval cũ. Nêu yêu cầu đối với snapshot hash, request version và route lại.
+Manager approves read access to a dataset for 7 days; requester edits it to export all data for 90 days while retaining the old approval. State the requirements for snapshot hash, request version, and re-routing.
 
-### 22.9. Bài tập H — Service owner nghỉ việc
+### 22.9. Exercise H — Service Owner Departs
 
-Workload `billing-etl` cần mở quyền mới, nhưng owner nhân sự đã nghỉ. Ai nên phê duyệt: manager cũ, service owner/team mới, data owner, Security? Vì sao không thể tự xóa workload đang chạy?
+Workload `billing-etl` needs new permissions, yet its human owner departed. Who should approve: old manager, new service owner/team, data owner, Security? Why must a running workload not be arbitrarily deleted?
 
-### 22.10. Bài tập I — Race condition hai approvals cuối
+### 22.10. Exercise I — Race Condition on Final Two Approvals
 
-Hai approver gửi phiếu đồng thời khiến hai worker cùng nhận đủ quorum và chạy SCIM. Trình bày cách dùng **atomic finalization, version check, idempotency key và target readback** để không tạo duplicate.
+Two approvers submit votes concurrently, causing two workers to both see quorum met and run SCIM. Explain how to use **atomic finalization, version checks, idempotency keys, and target readbacks** to avoid duplicates.
 
-**Điểm cần ghi nhớ:** **Multi-level approval** phối hợp những quyết định **đúng authority, đúng scope và độc lập khi cần** trước khi cấp quyền. Phải quản lý **sequential/parallel/quorum, no-self-approval, SoD, delegation, timeout, requestVersion và risk-based routing**. Trong IAM **Joiner–Mover–Leaver**, quyền mới chỉ được cấp **sau các phê duyệt bắt buộc và revalidation**, còn quyền hết căn cứ phải được **thu hồi đúng hạn**. Workflow chỉ thật sự hoàn tất khi **IdP/SSO, SCIM/API, PAM và ứng dụng đích** đã phản ánh desired access và được chứng minh bằng **readback, effective-access verification và audit**.
-
+**Key Point to Remember:** **Multi-level approval** coordinates decisions with **right authority, right scope, and independence where needed** before granting access. Manage **sequential/parallel/quorum, no-self-approval, SoD, delegation, timeouts, `requestVersion`, and risk-based routing**. In IAM **Joiner–Mover–Leaver**, new access is granted **only after mandatory approvals and revalidation**, while obsolete access is **revoked on time**. A workflow is truly complete only when **IdP/SSO, SCIM/API, PAM, and target applications** reflect desired access, proven by **readback, effective-access verification, and audit**.

@@ -1,385 +1,385 @@
 # Domain impersonation
 
-**Domain impersonation** là hành vi sử dụng tên miền, website, email hoặc điểm cuối mạng có vẻ giống một tổ chức hợp pháp nhằm khiến người dùng, trình duyệt hoặc hệ thống tự động tin rằng họ đang giao tiếp với đúng dịch vụ. Kẻ tấn công có thể đăng ký domain gần giống thương hiệu, tạo subdomain gây nhầm lẫn, dùng ký tự Unicode tương tự, giả mạo tên hiển thị email hoặc chiếm quyền một subdomain bị bỏ quên. Mục tiêu thường là lấy mật khẩu, OTP, session cookie, recovery code, thông tin thanh toán hoặc khiến nạn nhân cấp quyền OAuth cho ứng dụng độc hại.
+**Domain impersonation** is the use of a domain name, website, email, or network endpoint that resembles a legitimate organization in order to deceive users, browsers, or automated systems into believing they are communicating with the real service. Attackers may register a lookalike domain, create misleading subdomains, use visually similar Unicode characters, spoof email display names, or hijack an abandoned subdomain. The goal is typically to steal passwords, OTPs, session cookies, recovery codes, or payment details, or to trick victims into granting OAuth permissions to a malicious application.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, federation và account recovery. Domain impersonation là mối đe dọa trực tiếp với các luồng này: người dùng có thể nhập credential vào trang giả, phê duyệt push MFA, gửi mã khôi phục hoặc đăng nhập qua một IdP giả mạo.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, federation, and account recovery. Domain impersonation is a direct threat to these flows: users may enter credentials on a fake page, approve an MFA push, submit recovery codes, or sign in through a spoofed IdP.
 
-Điểm cốt lõi: **một URL trông quen thuộc hoặc có HTTPS không chứng minh website thuộc về thương hiệu mà nó đang mô phỏng**. Cần xác định hostname thực, hiểu ranh giới giữa domain và subdomain, xác minh nguồn danh tính, dùng authenticator chống phishing và kiểm soát domain/DNS/email ở phía tổ chức.
+Core principle: **a familiar-looking URL or the presence of HTTPS does not prove that a website belongs to the brand it imitates**. It is essential to identify the true hostname, understand the boundary between domain and subdomain, verify identity sources, use phishing-resistant authenticators, and govern domains/DNS/email on the organizational side.
 
-## 1. Domain impersonation là gì?
+## 1. What is Domain Impersonation?
 
-Domain impersonation xảy ra khi attacker tạo hoặc kiểm soát một tên miền đủ giống domain hợp pháp để đánh lừa người dùng hoặc hệ thống. Website giả có thể sao chép logo, màu sắc, nội dung đăng nhập, quy trình MFA và trang hỗ trợ. Email có thể dùng tên hiển thị của thương hiệu nhưng gửi từ một domain khác.
+Domain impersonation occurs when an attacker creates or controls a domain name similar enough to a legitimate domain to deceive users or systems. Fake websites may copy logos, colors, login text, MFA workflows, and support pages. Emails may use the brand's display name while sending from a different domain.
 
-Mục tiêu phổ biến gồm:
-- Thu thập username/password bằng trang đăng nhập giả.
-- Lấy OTP, recovery code hoặc mã xác minh ngay sau khi nạn nhân nhập.
-- Dụ người dùng phê duyệt push MFA mà họ không khởi tạo.
-- Đánh cắp session cookie hoặc token qua trang trung gian.
-- Giả mạo trang OAuth consent để xin scope rộng.
-- Phân phối malware hoặc tệp giả dạng tài liệu doanh nghiệp.
-- Thu thập thông tin nhân sự, khách hàng, đối tác hoặc nhà cung cấp.
-- Lừa người dùng thay đổi thông tin thanh toán hoặc chuyển tiền.
+Common objectives include:
+- Harvesting usernames/passwords via a fake login page.
+- Capturing OTPs, recovery codes, or verification codes immediately after the victim enters them.
+- Tricking users into approving an MFA push they did not initiate.
+- Stealing session cookies or tokens via an intermediary proxy page.
+- Spoofing an OAuth consent screen to request broad scopes.
+- Distributing malware or files disguised as corporate documents.
+- Collecting HR, customer, partner, or vendor information.
+- Tricking users into changing payment details or transferring funds.
 
-### 1.1. Phân biệt các khái niệm gần nhau
+### 1.1. Distinguishing Related Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Domain impersonation** | Dùng domain/lookalike để giả làm một tổ chức hoặc dịch vụ. | Đăng ký domain gần giống cổng đăng nhập công ty. |
-| **Typosquatting** | Đăng ký tên miền dễ bị gõ nhầm. | Thay một ký tự, thêm/bớt dấu gạch nối hoặc chữ. |
-| **Homograph attack** | Dùng ký tự có hình dạng giống ký tự khác, thường từ bảng Unicode khác. | Chữ Cyrillic nhìn gần giống chữ Latin trong tên miền. |
-| **Subdomain deception** | Đặt tên thương hiệu ở phần subdomain để người đọc nhầm domain đăng ký thực. | login.brand.example.attacker.example. |
-| **DNS hijacking** | Chiếm quyền DNS hoặc thay đổi bản ghi để chuyển domain hợp pháp tới hạ tầng attacker. | Chiếm tài khoản registrar rồi đổi nameserver. |
-| **Subdomain takeover** | Chiếm một subdomain hợp pháp bị trỏ tới dịch vụ cloud/resource đã bị xóa hoặc bỏ quên. | CNAME còn tồn tại nhưng dịch vụ đích không còn được chủ domain kiểm soát. |
-| **Compromised legitimate site** | Website/domain thật bị xâm nhập và dùng để phát tán nội dung độc hại. | Trang hỗ trợ hợp pháp bị chèn form giả. |
+| **Domain impersonation** | Using a lookalike domain/endpoint to impersonate an organization or service. | Registering a domain closely resembling the company login portal. |
+| **Typosquatting** | Registering domains prone to typing mistakes. | Replacing one character, adding/removing a hyphen or letter. |
+| **Homograph attack** | Using characters that look identical or similar to other characters, often from different Unicode scripts. | Cyrillic letters looking like Latin letters in a domain name. |
+| **Subdomain deception** | Placing the brand name in the subdomain portion so readers mistake the actual registrable domain. | `login.brand.example.attacker.example`. |
+| **DNS hijacking** | Compromising DNS or altering records to redirect a legitimate domain to attacker infrastructure. | Compromising a registrar account and changing nameservers. |
+| **Subdomain takeover** | Claiming a legitimate subdomain pointing to a deleted or abandoned cloud/SaaS resource. | A CNAME record still exists while the target resource is no longer controlled by the domain owner. |
+| **Compromised legitimate site** | A real website/domain is breached and used to serve malicious content. | A legitimate support page injected with a fake form. |
 
-Các kiểu này có thể kết hợp. Ví dụ, attacker đăng ký domain lookalike rồi dùng email phishing để đưa nạn nhân tới đó; hoặc chiếm subdomain thật bị bỏ quên để tận dụng uy tín của domain tổ chức.
+These techniques can be combined. For example, an attacker may register a lookalike domain and use phishing emails to direct victims there, or take over an abandoned legitimate subdomain to leverage the reputation of the organization's domain.
 
-## 2. Đọc đúng cấu trúc URL và hostname
+## 2. Reading URL and Hostname Structure Correctly
 
-Để nhận diện domain impersonation, trước hết phải hiểu URL được phân tích như thế nào. Trong URL thông thường, hostname nằm sau scheme và có thể sau phần userinfo; nó kết thúc trước port, path, query hoặc fragment.
+To recognize domain impersonation, one must first understand how URLs are parsed. In a standard URL, the hostname follows the scheme and any optional userinfo, and ends before the port, path, query, or fragment.
 
-Cấu trúc tổng quát:
+General structure:
 
     scheme://userinfo@hostname:port/path?query#fragment
 
-Ví dụ minh họa:
+Illustrative example:
 
     https://alice:secret@login.example.org:8443/sign-in?next=/home#form
 
-Trong ví dụ trên:
-- Scheme là https.
-- Userinfo là alice:secret.
-- Hostname là login.example.org.
-- Port là 8443.
-- Path là /sign-in.
-- Query là next=/home.
-- Fragment là form.
+In the example above:
+- Scheme is `https`.
+- Userinfo is `alice:secret`.
+- Hostname is `login.example.org`.
+- Port is `8443`.
+- Path is `/sign-in`.
+- Query is `next=/home`.
+- Fragment is `form`.
 
-Tên thương hiệu xuất hiện trong path hoặc query không làm thay đổi hostname. Người dùng phải xác định phần hostname mà browser thực sự kết nối tới.
+A brand name appearing in the path or query does not change the hostname. Users must identify the actual hostname to which the browser connects.
 
-### 2.1. Những URL dễ gây nhầm
+### 2.1. Misleading URLs
 
-Các ví dụ sau dùng domain dành riêng cho tài liệu:
+The following examples use documentation-reserved domains:
 
-| URL | Hostname thực | Nhận xét |
+| URL | Actual hostname | Remarks |
 | --- | --- | --- |
-| https://login.example.org.attacker.example/ | login.example.org.attacker.example | Domain đăng ký nằm dưới attacker.example; chuỗi example.org chỉ là phần subdomain. |
-| https://example.org.attacker.example/ | example.org.attacker.example | Không thuộc example.org. |
-| https://attacker.example/login?next=https://example.org | attacker.example | Domain thật là attacker.example; domain hợp pháp chỉ xuất hiện trong query. |
-| https://example.org@attacker.example/ | attacker.example | Phần trước dấu @ là userinfo, không phải hostname. |
-| https://example.org/login | example.org | Hostname là example.org; path không đổi domain. |
+| https://login.example.org.attacker.example/ | login.example.org.attacker.example | The registrable domain lies under `attacker.example`; the string `example.org` is only part of the subdomain. |
+| https://example.org.attacker.example/ | example.org.attacker.example | Does not belong to `example.org`. |
+| https://attacker.example/login?next=https://example.org | attacker.example | The real domain is `attacker.example`; the legitimate domain only appears in the query. |
+| https://example.org@attacker.example/ | attacker.example | The part before `@` is userinfo, not the hostname. |
+| https://example.org/login | example.org | Hostname is `example.org`; the path does not change the domain. |
 
-Không nên đánh giá URL bằng cách tìm chuỗi thương hiệu ở bất kỳ vị trí nào. Kiểm tra chuỗi có chứa example.org là cách làm sai vì domain attacker có thể chứa chuỗi đó ở subdomain, userinfo hoặc path.
+Never evaluate a URL by searching for a brand string anywhere in it. Checking whether a string contains `example.org` is flawed because an attacker's domain can embed that string in the subdomain, userinfo, or path.
 
-### 2.2. Domain đăng ký và subdomain
+### 2.2. Registrable Domain and Subdomains
 
-Với hostname login.accounts.example.org:
-- org là public suffix trong ví dụ đơn giản.
-- example.org là registrable domain.
-- accounts.example.org và login.accounts.example.org là các subdomain.
+For the hostname `login.accounts.example.org`:
+- `org` is the public suffix in this simple example.
+- `example.org` is the registrable domain.
+- `accounts.example.org` and `login.accounts.example.org` are subdomains.
 
-Trong thực tế, xác định registrable domain cần dựa vào Public Suffix List (PSL), vì có các suffix nhiều cấp và suffix theo chính sách riêng. Không nên tự lấy hai nhãn cuối cùng làm domain đăng ký cho mọi quốc gia và mọi loại domain.
+In practice, determining the registrable domain requires relying on the Public Suffix List (PSL), because multi-level suffixes and policy-specific suffixes exist. Do not simply take the last two labels as the registrable domain for all countries and domain types.
 
-Một kiểm tra như host.endsWith("example.org") cũng sai: nó có thể chấp nhận notexample.org. Nếu cần so khớp hostname, hãy parse bằng URL parser chuẩn, canonicalize theo quy tắc thống nhất và so sánh exact host hoặc ranh giới nhãn .example.org theo allowlist có chủ đích. Với redirect URI và issuer, thường cần so khớp chính xác theo cấu hình giao thức.
+A check like `host.endsWith("example.org")` is also wrong: it could accept `notexample.org`. When matching hostnames, parse with a standard URL parser, canonicalize according to consistent rules, and compare either the exact host or a `.example.org` label boundary against an intentional allowlist. For redirect URIs and issuers, exact matching per protocol configuration is typically required.
 
-## 3. Các kỹ thuật giả mạo domain phổ biến
+## 3. Common Domain Spoofing Techniques
 
-### 3.1. Typosquatting và ký tự thay thế
+### 3.1. Typosquatting and Character Substitution
 
-Attacker đăng ký domain có một hoặc vài thay đổi nhỏ:
-- Bỏ một ký tự hoặc lặp ký tự.
-- Thay chữ bằng số có hình dạng gần giống.
-- Đảo vị trí hai ký tự.
-- Thêm từ như login, secure, support hoặc verify.
-- Thay TLD hoặc thêm dấu gạch nối.
+Attackers register domains with one or a few minor alterations:
+- Omitting or repeating a character.
+- Substituting letters with visually similar digits.
+- Swapping two adjacent characters.
+- Adding words such as `login`, `secure`, `support`, or `verify`.
+- Changing the TLD or adding hyphens.
 
-Người dùng đọc nhanh trên màn hình nhỏ có thể không nhận ra khác biệt. Một email có thể hiển thị tên thương hiệu chính xác nhưng liên kết trỏ tới domain lookalike.
+Users skimming quickly on small screens may not notice the difference. An email may display the exact brand name while linking to a lookalike domain.
 
-### 3.2. Homograph và IDN
+### 3.2. Homograph and IDN
 
-Tên miền quốc tế hóa (Internationalized Domain Name, IDN) cho phép dùng ký tự Unicode. Một số ký tự từ các hệ chữ khác nhau có hình dạng giống nhau, ví dụ chữ Cyrillic nhỏ а có thể nhìn gần giống chữ Latin a. Attacker có thể kết hợp ký tự từ nhiều bảng chữ để tạo tên miền khó phân biệt bằng mắt.
+Internationalized Domain Names (IDNs) allow Unicode characters. Certain characters from different scripts appear visually identical—for instance, the lowercase Cyrillic `а` looks nearly identical to the Latin `a`. Attackers can mix characters from multiple scripts to craft domains difficult to distinguish visually.
 
-IDNA chuyển tên miền Unicode sang dạng ASCII tương thích gọi là A-label, thường có tiền tố xn--. Dạng Unicode hiển thị được gọi là U-label. Browser có thể hiển thị Unicode hoặc Punycode tùy chính sách an toàn, script và khả năng phát hiện confusable.
+IDNA converts Unicode domain names into an ASCII-compatible encoding called an A-label, typically prefixed with `xn--`. The displayed Unicode form is called a U-label. Browsers may display Unicode or Punycode depending on safety policies, scripts, and confusable detection capabilities.
 
-Không phải mọi IDN đều độc hại; nhiều tổ chức hợp pháp cần tên miền bản địa. Cần đánh giá:
-- Script có phù hợp ngôn ngữ và thương hiệu không.
-- Có trộn các hệ chữ không cần thiết không.
-- A-label/Punycode thực tế là gì.
-- Domain có được tổ chức công bố chính thức không.
-- Browser và email client hiển thị domain ra sao.
+Not every IDN is malicious; many legitimate organizations need localized domain names. Evaluate:
+- Whether the script matches the language and brand.
+- Whether scripts are unnecessarily mixed.
+- What the actual A-label/Punycode is.
+- Whether the domain is officially published by the organization.
+- How browsers and email clients render the domain.
 
-Không tự viết bộ chuyển đổi IDN hoặc bộ so sánh Unicode cho kiểm soát bảo mật nếu có thể dùng thư viện IDNA/UTS #46 phù hợp và được cập nhật.
+Do not write custom IDN converters or Unicode comparators for security controls when a well-maintained, standards-compliant IDNA/UTS #46 library can be used.
 
-### 3.3. Subdomain deception
+### 3.3. Subdomain Deception
 
-Attacker có thể đặt tên thương hiệu ở phần đầu hostname:
+Attackers can place the brand name at the beginning of the hostname:
 
     https://login.example.org.attacker.example/
 
-Người dùng nhìn thấy login.example.org và dừng đọc trước phần domain thực. Nhưng hostname đầy đủ thuộc attacker.example.
+Users see `login.example.org` and stop reading before the real domain. Yet the full hostname belongs to `attacker.example`.
 
-Subdomain là phần do chủ sở hữu domain cha quản lý hoặc ủy quyền. Một chuỗi thương hiệu trong subdomain không chứng minh domain đó thuộc thương hiệu. Cần đọc hostname đầy đủ tới registrable domain, đồng thời dùng browser UI hoặc công cụ kiểm tra URL đáng tin cậy.
+Subdomains are managed or delegated by the owner of the parent domain. A brand string in a subdomain does not prove ownership by that brand. Read the full hostname down to the registrable domain, and rely on browser UI or trusted URL inspection tools.
 
-### 3.4. Brand name trong path, query và userinfo
+### 3.4. Brand Names in Path, Query, and Userinfo
 
-Một URL có thể chứa tên thương hiệu ở nơi không quyết định host:
+A URL can contain a brand name in parts that do not determine the host:
 
     https://attacker.example/brand/login
     https://attacker.example/?return=https://example.org
     https://example.org@attacker.example/
 
-Tên thương hiệu trong path/query chỉ là dữ liệu của URL. Userinfo trước dấu @ có thể làm hostname thật khó nhận ra. Không nên dùng URL có userinfo trong liên kết đăng nhập hoặc hướng dẫn người dùng; hệ thống nên từ chối hoặc xử lý cẩn trọng những URL như vậy trong luồng nhạy cảm.
+Brand names in the path/query are merely URL data. Userinfo before `@` can obscure the true hostname. Do not use URLs containing userinfo in login links or user instructions; systems should reject or carefully handle such URLs in sensitive flows.
 
-### 3.5. TLD khác và domain dài
+### 3.5. Different TLDs and Long Domains
 
-Attacker có thể dùng TLD khác, thêm nhiều nhãn hoặc chọn một domain dài để che khuất registrable domain. Một hostname có nhiều nhãn như login.account.verify.example.attacker.example vẫn thuộc domain attacker.example.
+Attackers may use a different TLD, add many labels, or choose a long domain to obscure the registrable domain. A multi-label hostname like `login.account.verify.example.attacker.example` still belongs to `attacker.example`.
 
-TLD mới không tự động đáng ngờ, và domain ngắn không tự động đáng tin. Phải so sánh với danh sách domain chính thức của tổ chức, không dựa vào cảm giác về đuôi domain.
+A new TLD is not automatically suspicious, and a short domain is not automatically trustworthy. Always compare against the organization's official domain list rather than relying on intuition about domain extensions.
 
-## 4. HTTPS và certificate không chứng minh thương hiệu
+## 4. HTTPS and Certificates Do Not Prove Brand Identity
 
-HTTPS mã hóa kết nối giữa browser và hostname, đồng thời xác thực việc endpoint sở hữu private key tương ứng với certificate hợp lệ theo trust chain. Nó không mặc nhiên xác minh rằng chủ domain là ngân hàng, trường học, nhà cung cấp hoặc thương hiệu mà website đang mô phỏng.
+HTTPS encrypts the connection between the browser and the hostname, while authenticating that the endpoint holds the private key corresponding to a valid certificate along a trust chain. It does not inherently verify that the domain owner is the bank, university, vendor, or brand the website imitates.
 
-Attacker có thể lấy certificate hợp lệ cho domain lookalike của chính họ. Browser hiển thị biểu tượng kết nối an toàn vì kết nối tới domain đó được bảo vệ; trang giả vẫn có thể thu thập credential.
+An attacker can obtain a valid certificate for their own lookalike domain. The browser shows the secure connection icon because the connection to that domain is protected; the fake page can still harvest credentials.
 
-### 4.1. Certificate chứng minh điều gì?
+### 4.1. What Does a Certificate Prove?
 
-Tùy loại certificate và quy trình CA:
-- Domain Validation (DV) chủ yếu xác minh khả năng kiểm soát domain theo phương thức CA chấp nhận.
-- Organization Validation (OV) và Extended Validation (EV) có thể kiểm tra thêm thông tin tổ chức theo quy trình CA, nhưng browser hiện đại thường không trình bày EV như một dấu hiệu thương hiệu nổi bật.
-- Certificate không chứng minh nội dung trang, ý định của người vận hành hoặc mọi hoạt động kinh doanh là hợp pháp.
+Depending on certificate type and CA validation processes:
+- Domain Validation (DV) primarily verifies control over the domain via CA-accepted methods.
+- Organization Validation (OV) and Extended Validation (EV) may verify additional organizational details per CA procedures, though modern browsers generally no longer display EV as a prominent brand indicator.
+- A certificate does not prove page content, operator intent, or legitimacy of business activities.
 
-Không hướng dẫn người dùng chỉ cần thấy ổ khóa là an toàn. HTTPS là điều kiện cần cho bảo vệ đường truyền, không phải bằng chứng website không phishing.
+Do not teach users that seeing the padlock alone means a site is safe. HTTPS is a necessary condition for transport protection, not proof that a site is not phishing.
 
-### 4.2. HSTS và giới hạn bảo vệ
+### 4.2. HSTS and Protection Limits
 
-HSTS yêu cầu browser dùng HTTPS khi truy cập domain đã áp dụng policy. Nó giúp chống downgrade và một số kiểu SSL stripping trên domain hợp pháp. HSTS của example.org không bảo vệ người dùng khi họ truy cập example-login.attacker.example.
+HSTS instructs the browser to use HTTPS when accessing a domain with the policy applied. It helps defend against downgrade attacks and certain SSL stripping techniques on the legitimate domain. HSTS for `example.org` does not protect users when they visit `example-login.attacker.example`.
 
-Tổ chức cần bật HTTPS và HSTS trên domain mình sở hữu, cấu hình certificate/renewal đúng, nhưng vẫn phải giám sát domain giả mạo và bảo vệ luồng đăng nhập.
+Organizations must enable HTTPS and HSTS on domains they own and configure certificates/renewals properly, while continuing to monitor for spoofed domains and protect login flows.
 
-## 5. Domain impersonation trong email và thông điệp
+## 5. Domain Impersonation in Email and Messaging
 
-Email phishing thường kết hợp tên hiển thị, địa chỉ From, Reply-To, liên kết và nội dung tạo áp lực. Người nhận có thể thấy tên IT Support hoặc tên lãnh đạo trong inbox nhưng không kiểm tra domain gửi.
+Email phishing commonly combines display names, From addresses, Reply-To headers, links, and pressure tactics. Recipients may see "IT Support" or an executive's name in their inbox without inspecting the sending domain.
 
-### 5.1. Display name không phải sender identity
+### 5.1. Display Name Is Not Sender Identity
 
-Tên hiển thị có thể được người gửi tự chọn. Một thư có thể hiển thị Security Team nhưng địa chỉ gửi là một domain không liên quan. Người dùng cần kiểm tra địa chỉ đầy đủ và domain, đặc biệt khi thư yêu cầu đăng nhập, đổi recovery, gửi mã hoặc thanh toán.
+The display name can be chosen freely by the sender. A message may display "Security Team" while the sending address belongs to an unrelated domain. Users must check the full email address and domain, especially when the message asks to sign in, change recovery options, send codes, or make payments.
 
-Reply-To cũng có thể khác From. Nếu email yêu cầu trả lời thông tin nhạy cảm, cần kiểm tra cả hai và xác minh qua kênh độc lập.
+`Reply-To` can also differ from `From`. If an email requests sensitive information in a reply, check both headers and verify via an independent channel.
 
-### 5.2. SPF, DKIM và DMARC
+### 5.2. SPF, DKIM, and DMARC
 
-Các cơ chế xác thực email hỗ trợ xác minh nguồn gửi theo domain:
+Email authentication mechanisms help verify sending sources by domain:
 
-- **SPF:** công bố các máy chủ được phép gửi thư cho domain envelope sender/HELO tương ứng.
-- **DKIM:** ký một số header và nội dung thư bằng khóa gắn với domain ký.
-- **DMARC:** kiểm tra alignment giữa domain trong trường From hiển thị với domain được SPF hoặc DKIM xác thực; policy có thể yêu cầu xử lý thư không đạt.
+- **SPF:** publishes servers authorized to send mail for the corresponding envelope sender/HELO domain.
+- **DKIM:** cryptographically signs selected headers and body content with a key tied to the signing domain.
+- **DMARC:** checks alignment between the domain in the visible `From` field and the domain authenticated by SPF or DKIM; policies can instruct how to handle unaligned messages.
 
-DMARC giúp giảm giả mạo trực tiếp domain tổ chức trong email, nhưng không ngăn attacker đăng ký một domain lookalike của riêng họ. Thư từ security-example.attacker.example có thể vượt SPF/DKIM/DMARC của chính domain attacker mà vẫn giả mạo thương hiệu trong nội dung.
+DMARC helps reduce direct spoofing of the organization's domain in email, but does not stop attackers from registering their own lookalike domains. Mail from `security-example.attacker.example` can pass SPF/DKIM/DMARC for the attacker's own domain while impersonating the brand in message content.
 
-DMARC cũng không chứng minh nội dung email an toàn, không loại bỏ email từ account hợp pháp đã bị chiếm và không bảo vệ link sau khi người dùng click. Tổ chức cần triển khai SPF/DKIM/DMARC theo lộ trình, kiểm tra nguồn gửi hợp lệ và theo dõi report trước khi đặt policy reject rộng.
+DMARC also does not prove email content is safe, does not eliminate emails sent from compromised legitimate accounts, and does not protect links after a user clicks them. Organizations should deploy SPF/DKIM/DMARC in phases, audit legitimate senders, and monitor reports before enforcing broad `reject` policies.
 
-### 5.3. Bảo vệ email domain của tổ chức
+### 5.3. Protecting the Organization's Email Domains
 
-- Duy trì SPF record chính xác, tránh nhiều record SPF hoặc vượt giới hạn DNS lookup.
-- Ký DKIM cho các hệ thống gửi thư hợp lệ và quản lý rotation selector.
-- Triển khai DMARC, kiểm tra alignment, xử lý nguồn gửi chưa được nhận diện rồi tăng dần policy.
-- Bảo vệ tài khoản registrar, DNS, mail gateway và admin console bằng MFA chống phishing.
-- Giám sát domain lookalike và tên hiển thị lãnh đạo/nhân sự.
-- Đào tạo quy trình xác minh độc lập cho thay đổi thanh toán, credential và dữ liệu nhạy cảm.
+- Maintain accurate SPF records, avoiding multiple SPF records or exceeding DNS lookup limits.
+- Sign outbound mail with DKIM for all legitimate sending systems and manage selector rotation.
+- Deploy DMARC, verify alignment, resolve unidentified legitimate sources, and progressively tighten policy.
+- Protect registrar, DNS, mail gateway, and admin console accounts with phishing-resistant MFA.
+- Monitor lookalike domains and executive/staff display-name spoofing.
+- Train staff on independent verification procedures for payments, credentials, and sensitive data changes.
 
-## 6. Domain impersonation trong luồng đăng nhập và federation
+## 6. Domain Impersonation in Login and Federation Flows
 
-Trang đăng nhập giả có thể sao chép giao diện thật đến mức người dùng không nhận ra. Khi người dùng nhập password, OTP hoặc recovery code, attacker có thể sử dụng ngay dữ liệu đó.
+Fake login pages can replicate the real interface so closely that users cannot tell them apart. Once a user enters a password, OTP, or recovery code, the attacker can immediately use that data.
 
-### 6.1. Password và MFA relay
+### 6.1. Password and MFA Relay
 
-Một số phishing site hoạt động như reverse proxy giữa người dùng và dịch vụ thật. Người dùng nhập password và OTP vào trang giả; proxy chuyển dữ liệu tới dịch vụ thật rồi lấy session cookie/token trả về. Vì vậy MFA dựa trên mã có thể bị relay theo thời gian thực.
+Some phishing sites operate as reverse proxies between the user and the real service. The user enters their password and OTP on the fake page; the proxy forwards the credentials to the real service and captures the returned session cookies/tokens. Thus, code-based MFA can be relayed in real time.
 
-Number matching và transaction context giúp giảm MFA fatigue, nhưng không biến OTP thành phishing-resistant. Passkey/WebAuthn gắn xác thực với RP ID/origin; credential được tạo cho domain thật không thể dùng như một passkey hợp lệ trên lookalike origin.
+Number matching and transaction context help reduce MFA fatigue, but do not turn OTP into a phishing-resistant mechanism. Passkeys/WebAuthn bind authentication to the RP ID/origin; credentials created for the real domain cannot be used as valid passkeys on a lookalike origin.
 
-### 6.2. Passkey và origin binding
+### 6.2. Passkeys and Origin Binding
 
-Trong WebAuthn, browser kiểm tra origin và RP ID theo quy tắc giao thức. Authenticator ký dữ liệu gắn với challenge và RP context. Một trang ở attacker.example không thể đơn giản yêu cầu passkey đã đăng ký cho example.org ký như thể nó đang ở domain hợp pháp.
+In WebAuthn, the browser checks the origin and RP ID per protocol rules. The authenticator signs data bound to the challenge and RP context. A site at `attacker.example` cannot simply ask a passkey registered for `example.org` to sign as if it were on the legitimate domain.
 
-Đây là lý do passkey và security key FIDO2 được xem là phương thức chống phishing mạnh. Tuy vậy, chúng không bảo vệ khỏi mọi trường hợp:
-- Domain thật hoặc máy chủ thật bị chiếm quyền.
-- Endpoint người dùng bị malware điều khiển.
-- Người dùng bị lừa phê duyệt một hành động hợp lệ nhưng không mong muốn.
-- Quy trình recovery yếu cho phép bypass authenticator.
-- Ứng dụng xử lý sai origin, redirect hoặc session sau xác thực.
+This is why passkeys and FIDO2 security keys are considered strong phishing-resistant methods. However, they do not protect against all scenarios:
+- The real domain or real server is compromised.
+- The user's endpoint is controlled by malware.
+- The user is tricked into approving a legitimate but unintended action.
+- Weak recovery processes allow bypassing the authenticator.
+- The application mishandles origins, redirects, or sessions post-authentication.
 
-### 6.3. OIDC, redirect URI và IdP impersonation
+### 6.3. OIDC, Redirect URIs, and IdP Impersonation
 
-Trong OIDC, client chuyển browser tới issuer/authorization endpoint đã cấu hình. Nếu người dùng bị đưa tới một IdP giả hoặc client chấp nhận issuer/redirect URI không chặt, attacker có thể chiếm credential hoặc gây nhầm lẫn identity.
+In OIDC, the client redirects the browser to the configured issuer/authorization endpoint. If users are sent to a fake IdP or the client accepts loosely validated issuers/redirect URIs, attackers can capture credentials or cause identity confusion.
 
-Client cần:
-- Cấu hình issuer tin cậy từ nguồn quản trị; không chọn issuer chỉ từ tham số callback không xác minh.
-- Xác minh exact issuer, chữ ký ID Token, audience và thời hạn.
-- Đăng ký và so khớp redirect URI chặt chẽ; tránh wildcard và open redirect.
-- Dùng Authorization Code Flow với PKCE; kiểm tra state và nonce theo flow/policy.
-- Kiểm tra app identity và scope trên consent screen.
-- Không tự động liên kết account chỉ vì email từ IdP trùng nhau.
+Clients must:
+- Configure trusted issuers from managed sources; never select an issuer solely from unverified callback parameters.
+- Verify exact issuer, ID Token signature, audience, and expiration.
+- Register and strictly match redirect URIs; avoid wildcards and open redirects.
+- Use Authorization Code Flow with PKCE; validate `state` and `nonce` per flow/policy.
+- Review app identity and scopes on consent screens.
+- Never automatically link accounts solely because email claims from an IdP match.
 
-### 6.4. OAuth consent phishing
+### 6.4. OAuth Consent Phishing
 
-Attacker có thể đăng ký ứng dụng với tên và logo giống công cụ nội bộ rồi yêu cầu scope đọc mailbox, file hoặc hồ sơ. Người dùng đăng nhập tại IdP thật nhưng đang cấp quyền cho client độc hại.
+Attackers can register an application with a name and logo resembling an internal tool and request scopes to read mailboxes, files, or profiles. The user signs into the legitimate IdP, yet grants permissions to a malicious client.
 
-Đây không nhất thiết là giả mạo domain đăng nhập; domain/issuer có thể hoàn toàn hợp pháp, nhưng client identity và consent là giả mạo. Cần kiểm tra publisher/client ID, scope, resource, quyền offline và quy trình admin consent; cung cấp trang xem/thu hồi grant.
+This is not necessarily login domain impersonation; the domain/issuer may be completely legitimate, while the client identity and consent request are deceptive. Check publisher/client ID, scopes, resources, offline access permissions, and admin consent workflows; provide a page to inspect and revoke grants.
 
-## 7. Dấu hiệu nhận diện domain impersonation
+## 7. Indicators of Domain Impersonation
 
-Không có một dấu hiệu đơn lẻ luôn đúng. Kết hợp nhiều quan sát:
-- Domain không khớp danh sách domain chính thức đã công bố.
-- Có lỗi chính tả, ký tự thay thế, thêm từ hoặc TLD khác.
-- Hostname dài bất thường và thương hiệu chỉ nằm ở subdomain.
-- Domain dùng IDN hoặc ký tự trộn script không phù hợp.
-- Link có userinfo trước dấu @ hoặc redirect qua nhiều domain.
-- Email tạo áp lực, yêu cầu bí mật, OTP, recovery code hoặc đăng nhập khẩn cấp.
-- Trang yêu cầu đăng nhập lại sau khi người dùng vừa đăng nhập ở dịch vụ khác.
-- Consent xin quyền rộng không phù hợp chức năng.
-- Certificate mới cấp cho domain lookalike hoặc domain vừa đăng ký.
-- Website có nội dung sao chép nhưng contact, policy hoặc thông tin tổ chức không khớp.
+No single indicator is always conclusive. Combine multiple observations:
+- The domain does not match the published list of official domains.
+- Misspellings, character substitutions, added words, or differing TLDs.
+- Unusually long hostnames with the brand name only in the subdomain.
+- Domains using IDN or mixed-script characters inappropriately.
+- Links containing userinfo before `@` or redirecting through multiple domains.
+- Emails creating urgency, demanding secrets, OTPs, recovery codes, or urgent sign-ins.
+- Pages prompting for re-login right after the user already signed into another service.
+- Consent prompts requesting broad permissions disproportionate to functionality.
+- Newly issued certificates for lookalike or newly registered domains.
+- Websites with copied content but mismatched contacts, policies, or organizational details.
 
-### 7.1. Quy trình kiểm tra an toàn
+### 7.1. Safe Inspection Procedure
 
-Khi nghi ngờ:
-1. Không nhập credential, OTP, recovery code hoặc thông tin thanh toán.
-2. Không tiếp tục qua link trong email/SMS/QR.
-3. Mở ứng dụng qua bookmark đã lưu hoặc tự nhập domain chính thức đã xác minh từ nguồn độc lập.
-4. Kiểm tra hostname thực trong thanh địa chỉ; trên mobile có thể cần mở chi tiết URL thay vì chỉ nhìn preview.
-5. Nếu là yêu cầu công việc, xác nhận qua kênh liên hệ nội bộ đã biết trước.
-6. Báo cáo email/link cho đội security qua kênh chính thức.
-7. Không tải tệp hoặc cài profile/certificate từ trang đáng ngờ.
+When suspicious:
+1. Do not enter credentials, OTPs, recovery codes, or payment details.
+2. Do not proceed via links in emails/SMS/QR codes.
+3. Open the application via a saved bookmark or manually enter an official domain verified from an independent source.
+4. Inspect the actual hostname in the address bar; on mobile, expand URL details instead of relying solely on a truncated preview.
+5. If it is a work request, confirm through a pre-established internal contact channel.
+6. Report the email/link to the security team via the official channel.
+7. Do not download files or install profiles/certificates from suspicious sites.
 
-Hover lên link có thể giúp xem URL trên desktop nhưng không phải biện pháp đủ tin cậy trên mobile. Link preview cũng có thể bị cắt ngắn hoặc hiển thị không đầy đủ.
+Hovering over links helps preview URLs on desktop, but is unreliable on mobile. Link previews can also be truncated or displayed incompletely.
 
-## 8. Phòng thủ ở cấp người dùng và trình duyệt
+## 8. User- and Browser-Level Defenses
 
-### 8.1. Dùng password manager và passkey
+### 8.1. Using Password Managers and Passkeys
 
-Password manager thường gắn credential với origin/domain đã lưu; nó thường không tự động điền password của domain thật vào domain lookalike. Nếu trình quản lý mật khẩu không đề xuất credential như thường lệ, hãy dừng lại và kiểm tra hostname thay vì copy/paste password vào trang lạ.
+Password managers typically bind credentials to stored origins/domains; they generally will not autofill the real domain's password onto a lookalike domain. If a password manager does not suggest credentials as usual, stop and inspect the hostname rather than copying and pasting the password onto an unfamiliar page.
 
-Ưu tiên passkey hoặc security key chống phishing khi dịch vụ hỗ trợ. Không chấp nhận prompt MFA bất ngờ; nếu nhận được push mà không tự khởi tạo đăng nhập, từ chối và báo cáo.
+Prefer phishing-resistant passkeys or security keys where supported. Do not accept unexpected MFA prompts; if a push arrives without you initiating a sign-in, deny and report it.
 
-### 8.2. Dùng bookmark hoặc đường dẫn đã biết
+### 8.2. Using Bookmarks or Known Paths
 
-Với dịch vụ nhạy cảm như email, ngân hàng, HR, cloud console và IAM:
-- Truy cập qua bookmark đã kiểm tra hoặc ứng dụng chính thức.
-- Không dùng link đăng nhập trong email bất ngờ.
-- Kiểm tra domain ở lần đầu và sau khi redirect.
-- Không tin logo, màu sắc, tên hiển thị hoặc nội dung trang.
-- Không cài root certificate, browser extension hoặc profile thiết bị theo yêu cầu từ email không xác minh.
+For sensitive services such as email, banking, HR, cloud consoles, and IAM:
+- Access via verified bookmarks or official apps.
+- Do not use login links in unexpected emails.
+- Verify the domain initially and after redirects.
+- Do not trust logos, colors, display names, or page text.
+- Do not install root certificates, browser extensions, or device profiles requested by unverified emails.
 
-### 8.3. Browser và endpoint protection
+### 8.3. Browser and Endpoint Protection
 
-Browser có thể cảnh báo domain độc hại qua Safe Browsing/reputation service, nhưng danh sách có thể chưa cập nhật kịp domain mới. Endpoint protection, DNS filtering và secure web gateway bổ sung lớp phát hiện, không thay thế xác thực domain và hành vi an toàn.
+Browsers can warn about malicious domains via Safe Browsing/reputation services, though lists may lag behind newly registered domains. Endpoint protection, DNS filtering, and secure web gateways add detection layers, without replacing domain verification and safe behavior.
 
-Tổ chức cần cập nhật browser/OS, bật phishing protection, quản lý extension, hạn chế cài ứng dụng không rõ nguồn và giám sát thiết bị có thể đọc clipboard/session.
+Organizations must keep browsers/OS updated, enable phishing protection, govern extensions, restrict installation of unverified apps, and monitor devices capable of reading clipboard/session data.
 
-## 9. Phòng thủ ở cấp tổ chức: bảo vệ domain thật
+## 9. Organizational Defenses: Protecting Official Domains
 
-Domain chính thức là một tài sản bảo mật. Tổ chức cần inventory tất cả domain, subdomain, registrar, DNS provider, certificate, mail sender và owner.
+Official domains are security assets. Organizations must inventory all domains, subdomains, registrars, DNS providers, certificates, mail senders, and owners.
 
-### 9.1. Bảo vệ registrar và DNS
+### 9.1. Protecting Registrars and DNS
 
-- Bật MFA chống phishing cho tài khoản registrar/DNS admin.
-- Dùng tài khoản quản trị riêng, least privilege và phê duyệt cho thay đổi nameserver/registrant.
-- Bật registrar/domain lock hoặc registry lock khi phù hợp.
-- Dùng DNSSEC để bảo vệ tính xác thực/toàn vẹn dữ liệu DNS theo mô hình hỗ trợ.
-- Cấu hình CAA để giới hạn CA được phép cấp certificate cho domain.
-- Theo dõi thay đổi NS, MX, TXT, CNAME và bản ghi xác thực email.
-- Bảo vệ API token của DNS provider và luân chuyển khi nghi lộ.
-- Có quy trình khôi phục domain và liên hệ registrar ngoài băng.
+- Enable phishing-resistant MFA on registrar/DNS admin accounts.
+- Use dedicated administrative accounts, least privilege, and approval workflows for nameserver/registrant changes.
+- Enable registrar/domain locks or registry locks where appropriate.
+- Use DNSSEC to protect DNS data authenticity/integrity as supported.
+- Configure CAA records to restrict which CAs can issue certificates for the domain.
+- Monitor changes to NS, MX, TXT, CNAME, and email authentication records.
+- Protect DNS provider API tokens and rotate them if exposure is suspected.
+- Establish domain recovery procedures and out-of-band registrar contacts.
 
-DNSSEC giúp chống một số kiểu giả mạo dữ liệu DNS trên đường phân giải; nó không ngăn attacker đăng ký một domain lookalike khác. CAA giới hạn việc cấp certificate cho domain thuộc tổ chức; nó không xác minh thương hiệu trên domain của attacker.
+DNSSEC helps defend against certain DNS data spoofing along resolution paths; it does not prevent attackers from registering a different lookalike domain. CAA restricts certificate issuance for the organization's own domains; it does not validate brands on an attacker's domain.
 
-### 9.2. Quản lý subdomain và tránh subdomain takeover
+### 9.2. Subdomain Governance and Preventing Subdomain Takeover
 
-Duy trì inventory subdomain và record DNS. Khi xóa dịch vụ cloud, phải xóa hoặc cập nhật CNAME/A/AAAA liên quan. Kiểm tra định kỳ các bản ghi trỏ tới SaaS/cloud resource không còn được claim.
+Maintain an inventory of subdomains and DNS records. When decommissioning cloud services, delete or update associated CNAME/A/AAAA records. Periodically audit records pointing to SaaS/cloud resources that are no longer claimed.
 
-Với mỗi subdomain:
-- Có owner, mục đích và environment.
-- Chỉ cấp quyền DNS cho người cần thiết.
-- Xác minh target resource còn thuộc tổ chức.
-- Xóa record khi decommission.
-- Theo dõi certificate và dịch vụ đang phục vụ hostname.
-- Tránh wildcard DNS/certificate quá rộng nếu không cần.
+For each subdomain:
+- Assign an owner, purpose, and environment.
+- Grant DNS permissions only to those who need them.
+- Verify target resources still belong to the organization.
+- Delete records upon decommissioning.
+- Monitor certificates and active services serving each hostname.
+- Avoid overly broad wildcard DNS/certificates unless required.
 
-Subdomain takeover thường là chiếm một hostname thuộc domain thật thông qua dangling DNS record; nó khác với việc attacker đăng ký một domain lookalike độc lập.
+Subdomain takeover typically hijacks a hostname belonging to a real domain via a dangling DNS record; it differs from an attacker registering an independent lookalike domain.
 
-### 9.3. Giám sát domain giả mạo
+### 9.3. Monitoring for Spoofed Domains
 
-Có thể kết hợp:
+Combine:
 - Domain registration/RDAP monitoring.
 - Certificate Transparency log monitoring.
-- Passive DNS và DNS change monitoring.
-- Phát hiện typosquat, homoglyph và brand keyword.
-- Theo dõi trang web, favicon, logo và nội dung đăng nhập bị sao chép.
-- Báo cáo từ nhân viên, khách hàng và nhà cung cấp.
-- Threat intelligence và dịch vụ brand protection.
+- Passive DNS and DNS change monitoring.
+- Typosquat, homoglyph, and brand keyword detection.
+- Monitoring for cloned websites, favicons, logos, and login pages.
+- Reports from employees, customers, and vendors.
+- Threat intelligence and brand protection services.
 
-Không phải domain mới chứa tên thương hiệu đều là phishing; có thể có đối tác hoặc chiến dịch hợp pháp. Cần quy trình triage, xác minh quyền sở hữu và bằng chứng trước khi yêu cầu takedown.
+Not every new domain containing a brand name is phishing; there may be legitimate partners or campaigns. Establish a triage process to verify ownership and evidence before requesting takedowns.
 
-## 10. Phòng thủ ở cấp email và ứng dụng
+## 10. Email and Application-Level Defenses
 
-### 10.1. Email authentication
+### 10.1. Email Authentication
 
-Triển khai SPF, DKIM và DMARC với inventory nguồn gửi chính xác. Theo dõi report để tìm hệ thống gửi thư chưa được cấu hình. Sau giai đoạn quan sát và xử lý nguồn hợp lệ, áp dụng policy phù hợp để giảm giả mạo trực tiếp domain tổ chức.
+Deploy SPF, DKIM, and DMARC with an accurate sender inventory. Monitor reports to identify unconfigured mailers. After an observation phase and resolving legitimate sources, apply appropriate policies to reduce direct spoofing of the organization's domains.
 
-Bổ sung:
-- Banner cảnh báo email ngoài tổ chức khi phù hợp.
-- Phát hiện display name giả mạo lãnh đạo/IT/helpdesk.
-- Link scanning và attachment sandboxing.
-- Tắt hoặc hạn chế macro/tệp thực thi không cần thiết.
-- Bảo vệ mailbox bằng passkey/security key và conditional access.
-- Quy trình xác minh độc lập cho thanh toán, thay đổi tài khoản ngân hàng và reset credential.
+Additionally:
+- Display external email warning banners where appropriate.
+- Detect display-name impersonation targeting executives/IT/helpdesk.
+- Enable link scanning and attachment sandboxing.
+- Disable or restrict unnecessary macros/executables.
+- Protect mailboxes with passkeys/security keys and conditional access.
+- Maintain independent verification workflows for payments, bank account changes, and credential resets.
 
-### 10.2. Ứng dụng web
+### 10.2. Web Applications
 
-- Chỉ phục vụ trang đăng nhập trên domain chính thức và HTTPS.
-- Dùng HSTS trên domain sở hữu.
-- Không chuyển credential qua query string hoặc redirect không kiểm soát.
-- Dùng cookie Secure, HttpOnly, SameSite phù hợp và session rotation.
-- Ràng buộc redirect URI, issuer và audience.
-- Áp dụng CSP và chống XSS để giảm nguy cơ trang thật bị lợi dụng.
-- Tránh open redirect có thể biến domain đáng tin thành điểm trung chuyển phishing.
-- Hiển thị rõ client/publisher và scope trên consent.
-- Không yêu cầu người dùng gửi OTP, password hoặc recovery code qua chat/email.
+- Serve login pages only on official domains over HTTPS.
+- Enforce HSTS on owned domains.
+- Never pass credentials in query strings or uncontrolled redirects.
+- Use Secure, HttpOnly, and appropriate SameSite session cookies along with session rotation.
+- Constrain redirect URIs, issuers, and audiences.
+- Apply CSP and XSS defenses to reduce the risk of real pages being abused.
+- Avoid open redirects that can turn a trusted domain into a phishing pivot.
+- Clearly display client/publisher and scopes on consent screens.
+- Never ask users to send OTPs, passwords, or recovery codes over chat/email.
 
-CSP, HSTS và cookie flags bảo vệ domain/ứng dụng thật khỏi một số rủi ro web; chúng không tự chặn domain lookalike ở nơi khác.
+CSP, HSTS, and cookie flags protect real domains/applications from certain web risks; they do not automatically block lookalike domains elsewhere.
 
-## 11. Kiểm tra domain an toàn trong code
+## 11. Safe Domain Validation in Code
 
-Ứng dụng có thể cần kiểm tra callback URL, redirect, link chia sẻ hoặc domain được phép. Không dùng so sánh chuỗi tùy tiện.
+Applications may need to validate callback URLs, redirects, share links, or permitted domains. Never use ad-hoc string comparisons.
 
-### 11.1. Các lỗi thường gặp
+### 11.1. Common Mistakes
 
-Không nên:
-- Kiểm tra URL có chứa chuỗi domain tin cậy.
-- Dùng regex tự viết thay cho URL parser chuẩn.
-- Chỉ so sánh suffix mà không kiểm tra ranh giới nhãn.
-- Chấp nhận wildcard redirect quá rộng.
-- Tin hostname từ header client tự gửi.
-- So sánh Unicode thô mà không chuẩn hóa theo IDNA.
-- Cho phép userinfo hoặc scheme không mong muốn.
-- Kiểm tra URL trước redirect rồi không kiểm tra đích redirect cuối.
+Do not:
+- Check if a URL contains a trusted domain substring.
+- Use custom regex instead of a standard URL parser.
+- Compare suffixes without checking label boundaries.
+- Accept overly broad redirect wildcards.
+- Trust hostnames from client-supplied headers.
+- Compare raw Unicode without IDNA normalization.
+- Allow unexpected userinfo or schemes.
+- Validate a URL before a redirect without validating the final redirect target.
 
-### 11.2. Nguyên tắc allowlist
+### 11.2. Allowlist Principles
 
-Một kiểm tra an toàn thường gồm:
-1. Parse bằng thư viện URL chuẩn.
-2. Chỉ chấp nhận scheme được phép, thường là HTTPS.
-3. Từ chối userinfo nếu không có use case rõ.
-4. Canonicalize hostname theo IDNA policy thống nhất.
-5. So exact hostname hoặc subdomain boundary theo allowlist cụ thể.
-6. Kiểm tra port nếu ứng dụng có giới hạn.
-7. Kiểm tra path/query theo hợp đồng redirect.
-8. Xử lý redirect chain và không để endpoint mở chuyển tiếp tới host tùy ý.
-9. Dùng Public Suffix List khi cần suy ra registrable domain.
-10. Ghi log reason code mà không lưu query chứa token/secret.
+A safe validation typically includes:
+1. Parse using a standard URL library.
+2. Accept only permitted schemes, typically HTTPS.
+3. Reject userinfo unless a clear use case exists.
+4. Canonicalize hostnames according to a uniform IDNA policy.
+5. Match exact hostnames or subdomain boundaries against an explicit allowlist.
+6. Validate port if the application restricts ports.
+7. Validate path/query per the redirect contract.
+8. Handle redirect chains and prevent open endpoints from forwarding to arbitrary hosts.
+9. Use the Public Suffix List when deriving registrable domains.
+10. Log reason codes without storing query strings containing tokens/secrets.
 
-Pseudocode minh họa cho một allowlist host:
+Illustrative pseudocode for a host allowlist:
 
     validateRedirect(candidate):
         url = parseWithStandardUrlLibrary(candidate)
@@ -398,148 +398,148 @@ Pseudocode minh họa cho một allowlist host:
         require pathMatchesRegisteredRedirect(url.path)
         return accepted
 
-Đây chỉ là pseudocode. Trong OAuth/OIDC, redirect URI thường phải khớp chính xác URI đã đăng ký theo specification/provider policy; không thay bằng allowlist domain chung chung. Kiểm tra domain ở tầng ứng dụng không thay thế validation tại authorization server.
+This is pseudocode only. In OAuth/OIDC, redirect URIs usually must exactly match a registered URI per specification/provider policy; do not replace that with a generic domain allowlist. Application-tier domain checks do not replace validation at the authorization server.
 
-### 11.3. Xử lý redirect chain
+### 11.3. Handling Redirect Chains
 
-Một URL ban đầu có thể thuộc domain hợp pháp nhưng chuyển hướng sang domain attacker qua open redirect hoặc parameter do người dùng kiểm soát. Với luồng đăng nhập, thanh toán hoặc tải tài liệu, kiểm tra điểm cuối cuối cùng và giới hạn redirect destination. Không để một endpoint trên domain đáng tin nhận URL tùy ý rồi chuyển browser tới đó.
+An initial URL may belong to a legitimate domain yet redirect to an attacker domain via an open redirect or user-controlled parameter. For login, payment, or document download flows, validate the final destination and restrict redirect targets. Never allow an endpoint on a trusted domain to accept an arbitrary URL and redirect the browser there.
 
-## 12. Incident response khi phát hiện domain giả mạo
+## 12. Incident Response When a Spoofed Domain Is Detected
 
-Khi phát hiện domain impersonation, cần xử lý cả người dùng đã tương tác và hạ tầng domain giả. Chỉ yêu cầu gỡ website có thể chưa đủ nếu credential/session đã bị đánh cắp.
+When domain impersonation is detected, address both affected users and the spoofed domain infrastructure. Simply requesting website takedown may be insufficient if credentials/sessions have already been stolen.
 
-### 12.1. Thu thập bằng chứng an toàn
+### 12.1. Safe Evidence Collection
 
-Ghi lại:
-- Domain/URL đầy đủ và thời điểm quan sát.
-- Email header, sender, Reply-To và message ID nếu có.
-- Screenshot hoặc bản sao nội dung theo quy trình an toàn.
-- DNS resolution, registrar/hosting và certificate metadata.
-- Tài khoản/nhóm người nhận và số người đã click/nhập dữ liệu.
-- Dấu hiệu credential, session, OAuth grant hoặc thiết bị bị ảnh hưởng.
+Record:
+- Full domain/URL and observation timestamps.
+- Email headers, sender, Reply-To, and message ID if applicable.
+- Screenshots or content captures following safe procedures.
+- DNS resolution, registrar/hosting, and certificate metadata.
+- Recipient accounts/groups and how many clicked or entered data.
+- Indicators of affected credentials, sessions, OAuth grants, or devices.
 
-Không mở domain độc hại trên máy làm việc thông thường. Dùng môi trường phân tích cô lập theo quy trình security team; không nhập credential thật.
+Do not open malicious domains on regular work machines. Use an isolated analysis environment per security team procedures; never enter real credentials.
 
-### 12.2. Containment cho người dùng và account
+### 12.2. Containment for Users and Accounts
 
-Nếu người dùng đã nhập password hoặc OTP:
-- Đổi password qua domain/app chính thức và kiểm tra reuse ở dịch vụ khác.
-- Revoke session, refresh token và OAuth grant nghi bị lộ.
-- Kiểm tra authenticator/recovery method mới được thêm.
-- Thu hồi API key hoặc certificate nếu có khả năng bị lộ.
-- Kiểm tra mailbox forwarding rule, app consent và login history.
-- Bảo vệ account bằng passkey/security key nếu hỗ trợ.
-- Xử lý endpoint bị nhiễm theo incident response.
+If a user has entered a password or OTP:
+- Change the password via the official domain/app and check for reuse on other services.
+- Revoke suspected exposed sessions, refresh tokens, and OAuth grants.
+- Check for newly added authenticators/recovery methods.
+- Revoke API keys or certificates if potentially exposed.
+- Inspect mailbox forwarding rules, app consents, and login history.
+- Protect the account with passkeys/security keys if supported.
+- Handle infected endpoints per incident response procedures.
 
-Nếu attacker đã lấy session cookie, chỉ đổi password có thể chưa đủ; cần thu hồi session và token liên quan.
+If an attacker captured a session cookie, changing the password alone may be insufficient; associated sessions and tokens must be revoked.
 
-### 12.3. Takedown và bảo vệ domain thật
+### 12.3. Takedown and Protecting the Real Domain
 
-- Báo cáo domain tới registrar, registry, hosting, CDN, DNS provider và nhà cung cấp email.
-- Gửi abuse report tới browser Safe Browsing/reputation service theo quy trình.
-- Yêu cầu CA xem xét certificate nếu có căn cứ vi phạm policy.
-- Cập nhật blocklist/DNS filtering và thông báo người dùng.
-- Kiểm tra domain thật: registrar, nameserver, MX, DNSSEC, CAA, certificate, IdP redirect URI.
-- Nếu domain thật bị chiếm, khôi phục registrar/DNS trước, sau đó rotate credential quản trị, certificate/key và session/token có liên quan.
-- Theo dõi domain giả có thể đổi IP, host hoặc đăng ký biến thể mới.
+- Report the domain to the registrar, registry, hosting provider, CDN, DNS provider, and email provider.
+- Submit abuse reports to browser Safe Browsing/reputation services per procedure.
+- Request CA review of certificates if policy violation grounds exist.
+- Update blocklists/DNS filtering and notify users.
+- Audit the real domain: registrar, nameservers, MX, DNSSEC, CAA, certificates, and IdP redirect URIs.
+- If the real domain was hijacked, restore registrar/DNS first, then rotate administrative credentials, certificates/keys, and related sessions/tokens.
+- Monitor the fake domain in case it shifts IPs, hosts, or registers new variants.
 
-Takedown có thể mất thời gian và attacker có thể chuyển hạ tầng. Containment account và bảo vệ domain thật phải được tiến hành song song.
+Takedowns can take time and attackers may migrate infrastructure. Account containment and protection of the real domain must proceed in parallel.
 
-## 13. Threat model cho domain impersonation
+## 13. Threat Model for Domain Impersonation
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it occurs | Impact | Controls |
 | --- | --- | --- | --- |
-| **Typosquatting** | Domain chỉ khác một vài ký tự. | Người dùng nhập credential vào trang giả. | Bookmark, passkey, domain monitoring, browser protection. |
-| **IDN homograph** | Ký tự Unicode trông giống Latin. | Nhầm hostname và tin trang giả. | IDNA/Punycode review, browser policy, domain monitoring. |
-| **Subdomain deception** | Brand nằm ở đầu hostname, attacker domain ở cuối. | Người dùng hiểu nhầm chủ sở hữu domain. | Đọc hostname, URL parser, exact allowlist. |
-| **Userinfo deception** | Brand xuất hiện trước dấu @. | Hostname attacker bị che khuất. | Từ chối userinfo trong link nhạy cảm, parse URL chuẩn. |
-| **Email sender spoofing** | Giả From/display name hoặc Reply-To. | Nạn nhân click link, gửi thông tin hoặc thanh toán. | SPF/DKIM/DMARC, display-name detection, out-of-band verification. |
-| **MFA relay** | Reverse proxy chuyển tiếp password và OTP. | Attacker lấy session sau MFA. | Passkey/FIDO2, transaction binding, session protection. |
-| **OAuth consent phishing** | App giả yêu cầu scope rộng trên IdP thật. | Grant tồn tại sau khi người dùng rời trang. | Publisher/client verification, least privilege, admin consent, revoke grant. |
-| **DNS hijacking** | Chiếm registrar hoặc DNS provider. | Domain thật trỏ tới hạ tầng attacker. | Registrar MFA/lock, DNSSEC, change alerts, recovery runbook. |
-| **Subdomain takeover** | Dangling DNS trỏ tới resource không còn được claim. | Attacker phục vụ nội dung dưới domain thật. | Inventory, DNS cleanup, ownership verification. |
-| **Lookalike certificate trust** | Domain giả có certificate TLS hợp lệ. | Người dùng nhầm HTTPS với tính hợp pháp. | Education, domain verification, passkey, brand monitoring. |
-| **Open redirect abuse** | Domain thật chuyển tiếp tới URL attacker. | Tận dụng uy tín domain hợp pháp để phân phối phishing. | Redirect allowlist, exact URI matching, chain validation. |
+| **Typosquatting** | Domain differs by only a few characters. | Users enter credentials on a fake page. | Bookmarks, passkeys, domain monitoring, browser protection. |
+| **IDN homograph** | Unicode characters resemble Latin characters. | Hostname confusion and trusting a fake page. | IDNA/Punycode review, browser policy, domain monitoring. |
+| **Subdomain deception** | Brand is at the front of the hostname, attacker domain at the end. | Users misread domain ownership. | Reading full hostnames, URL parsers, exact allowlists. |
+| **Userinfo deception** | Brand appears before `@`. | Attacker hostname is obscured. | Reject userinfo in sensitive links, standard URL parsing. |
+| **Email sender spoofing** | Spoofing From/display name or Reply-To. | Victims click links, send info, or make payments. | SPF/DKIM/DMARC, display-name detection, out-of-band verification. |
+| **MFA relay** | Reverse proxy forwards passwords and OTPs. | Attacker obtains a post-MFA session. | Passkeys/FIDO2, transaction binding, session protection. |
+| **OAuth consent phishing** | Fake app requests broad scopes on the real IdP. | Grant persists after user leaves the page. | Publisher/client verification, least privilege, admin consent, grant revocation. |
+| **DNS hijacking** | Compromising the registrar or DNS provider. | Real domain points to attacker infrastructure. | Registrar MFA/lock, DNSSEC, change alerts, recovery runbook. |
+| **Subdomain takeover** | Dangling DNS points to an unclaimed resource. | Attacker serves content under the real domain. | Inventory, DNS cleanup, ownership verification. |
+| **Lookalike certificate trust** | Fake domain has a valid TLS certificate. | Users confuse HTTPS with legitimacy. | Education, domain verification, passkeys, brand monitoring. |
+| **Open redirect abuse** | Real domain forwards to an attacker URL. | Abuses legitimate domain reputation to deliver phishing. | Redirect allowlists, exact URI matching, chain validation. |
 
-## 14. Tình huống thực hành: email giả mạo cổng đăng nhập
+## 14. Practical Scenario: Spoofed Login Portal Email
 
-**Bối cảnh:** Nhân viên nhận email có tên hiển thị IT Security. Nội dung thông báo session sắp hết hạn và yêu cầu xác minh MFA. Nút trong email trỏ tới:
+**Context:** An employee receives an email with the display name "IT Security". The body states the session is about to expire and requires MFA verification. The button in the email points to:
 
     https://login.example.org.attacker.example/session
 
-Trang giả sao chép logo công ty, có HTTPS và yêu cầu username, password, OTP.
+The fake page copies the company logo, uses HTTPS, and asks for username, password, and OTP.
 
-**Phân tích:**
+**Analysis:**
 
-1. Hostname thực là login.example.org.attacker.example; registrable domain trong ví dụ là attacker.example.
-2. Chuỗi example.org chỉ nằm trong subdomain, không chứng minh domain thuộc tổ chức.
-3. HTTPS chỉ mã hóa kết nối tới attacker domain; nó không xác minh thương hiệu.
-4. OTP có thể bị reverse proxy relay ngay tới IdP thật.
-5. Nếu attacker lấy được session cookie hoặc token, họ có thể truy cập sau khi email phishing kết thúc.
+1. The actual hostname is `login.example.org.attacker.example`; the registrable domain in the example is `attacker.example`.
+2. The string `example.org` lies only in the subdomain, proving no ownership by the organization.
+3. HTTPS only encrypts the connection to the attacker domain; it does not verify the brand.
+4. The OTP can be relayed immediately by a reverse proxy to the real IdP.
+5. If the attacker obtains a session cookie or token, they can maintain access after the phishing email ends.
 
-**Phản ứng đúng:**
+**Proper Response:**
 
-- Không nhập credential hoặc OTP; đóng trang và báo cáo email.
-- Truy cập cổng đăng nhập bằng bookmark/domain chính thức.
-- Security team kiểm tra email header, DNS, registrar, hosting và certificate của domain giả.
-- Nếu đã nhập credential, reset qua kênh chính thức, revoke session/refresh token và rà soát OAuth grants.
-- Kiểm tra login history, authenticator enrollment, recovery changes và hoạt động sau đăng nhập.
-- Thêm domain vào blocklist/reputation feeds và thông báo người dùng theo phạm vi ảnh hưởng.
-- Rà soát DMARC và các kiểm soát email để giảm giả mạo domain của chính tổ chức.
+- Do not enter credentials or OTP; close the page and report the email.
+- Access the login portal via a saved bookmark/official domain.
+- Security team inspects email headers, DNS, registrar, hosting, and certificates of the fake domain.
+- If credentials were entered, reset via official channels, revoke sessions/refresh tokens, and audit OAuth grants.
+- Review login history, authenticator enrollments, recovery changes, and post-login activity.
+- Add the domain to blocklists/reputation feeds and notify affected users based on scope.
+- Review DMARC and email controls to reduce spoofing of the organization's own domains.
 
-**Câu hỏi:** Nếu trang giả có biểu tượng ổ khóa và certificate hợp lệ thì có thể tin không? Không. Certificate xác thực domain đang kết nối theo trust model TLS, không chứng minh domain đó thuộc tổ chức bị mô phỏng.
+**Question:** If the fake page has a padlock icon and a valid certificate, can it be trusted? No. A certificate authenticates the connected domain under the TLS trust model; it does not prove that the domain belongs to the impersonated organization.
 
-## 15. Checklist phòng chống domain impersonation
+## 15. Domain Impersonation Prevention Checklist
 
-- [ ] Duy trì danh sách domain, subdomain, issuer, redirect URI và kênh liên hệ chính thức.
-- [ ] Dạy người dùng xác định hostname thực, registrable domain và ranh giới subdomain.
-- [ ] Không đánh giá URL bằng chuỗi thương hiệu xuất hiện ở path, query hoặc userinfo.
-- [ ] Dùng URL parser chuẩn, IDNA policy thống nhất và Public Suffix List khi cần.
-- [ ] Kiểm tra exact hostname/redirect URI; tránh substring match, wildcard và open redirect.
-- [ ] Giải thích rằng HTTPS/certificate không chứng minh website thuộc thương hiệu.
-- [ ] Ưu tiên passkey/FIDO2 chống phishing; không chấp nhận push/OTP bất ngờ.
-- [ ] Dùng password manager và bookmark/ứng dụng chính thức cho dịch vụ nhạy cảm.
-- [ ] Triển khai SPF, DKIM và DMARC; kiểm tra alignment và nguồn gửi hợp lệ.
-- [ ] Bảo vệ registrar, DNS provider, IdP và mailbox admin bằng MFA chống phishing.
-- [ ] Bật registrar lock, DNSSEC và CAA theo kiến trúc phù hợp.
-- [ ] Inventory subdomain, xóa dangling DNS record và kiểm tra cloud resource bị bỏ quên.
-- [ ] Giám sát RDAP/domain registration, Certificate Transparency và passive DNS.
-- [ ] Có quy trình triage và takedown domain giả; phân biệt lookalike với domain hợp pháp của đối tác.
-- [ ] Khi credential bị lộ, revoke session/token/grant và kiểm tra recovery/authenticator changes.
-- [ ] Kiểm tra OIDC issuer, signature, audience, state, nonce, PKCE và redirect URI.
-- [ ] Kiểm thử typosquat, IDN homograph, subdomain deception, userinfo, email spoofing và OAuth consent phishing.
-- [ ] Có incident runbook cho cả domain giả mạo và trường hợp domain/DNS thật bị chiếm.
+- [ ] Maintain a list of official domains, subdomains, issuers, redirect URIs, and contact channels.
+- [ ] Teach users to identify the real hostname, registrable domain, and subdomain boundaries.
+- [ ] Do not evaluate URLs by brand strings appearing in path, query, or userinfo.
+- [ ] Use standard URL parsers, uniform IDNA policies, and the Public Suffix List when needed.
+- [ ] Validate exact hostnames/redirect URIs; avoid substring matches, wildcards, and open redirects.
+- [ ] Explain that HTTPS/certificates do not prove a website belongs to a brand.
+- [ ] Prioritize phishing-resistant passkeys/FIDO2; reject unexpected pushes/OTPs.
+- [ ] Use password managers and official bookmarks/apps for sensitive services.
+- [ ] Deploy SPF, DKIM, and DMARC; verify alignment and legitimate sending sources.
+- [ ] Protect registrars, DNS providers, IdP, and mailbox admins with phishing-resistant MFA.
+- [ ] Enable registrar locks, DNSSEC, and CAA as appropriate for the architecture.
+- [ ] Inventory subdomains, remove dangling DNS records, and check abandoned cloud resources.
+- [ ] Monitor RDAP/domain registrations, Certificate Transparency, and passive DNS.
+- [ ] Establish triage and takedown processes for fake domains; distinguish lookalikes from legitimate partner domains.
+- [ ] When credentials are exposed, revoke sessions/tokens/grants and inspect recovery/authenticator changes.
+- [ ] Validate OIDC issuer, signature, audience, state, nonce, PKCE, and redirect URI.
+- [ ] Test typosquats, IDN homographs, subdomain deception, userinfo, email spoofing, and OAuth consent phishing.
+- [ ] Maintain incident runbooks for both spoofed domains and hijacked official domains/DNS.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Domain impersonation là gì?**  
-Là sử dụng domain hoặc điểm cuối có vẻ giống tổ chức hợp pháp để khiến người dùng/hệ thống nhầm nguồn và tiết lộ credential hoặc cấp quyền.
+**1. What is domain impersonation?**  
+Using a domain or endpoint that resembles a legitimate organization to deceive users/systems about the source and obtain credentials or permissions.
 
-**2. Trong URL, phần nào xác định máy chủ browser kết nối tới?**  
-Hostname sau khi URL được parse; path, query, fragment và phần userinfo không xác định domain đích.
+**2. In a URL, which part determines the server the browser connects to?**  
+The hostname after URL parsing; path, query, fragment, and userinfo do not determine the target domain.
 
-**3. Vì sao example.org.attacker.example không thuộc example.org?**  
-Vì registrable domain nằm dưới attacker.example; example.org chỉ là nhãn subdomain.
+**3. Why does `example.org.attacker.example` not belong to `example.org`?**  
+Because the registrable domain lies under `attacker.example`; `example.org` is merely a subdomain label.
 
-**4. HTTPS có chứng minh website là của thương hiệu không?**  
-Không. TLS bảo vệ kết nối và xác thực domain theo certificate; attacker cũng có thể lấy certificate hợp lệ cho domain giả của họ.
+**4. Does HTTPS prove a website belongs to a brand?**  
+No. TLS protects the connection and authenticates the domain per the certificate; attackers can also obtain valid certificates for their fake domains.
 
-**5. IDN homograph attack hoạt động thế nào?**  
-Attacker dùng ký tự Unicode có hình dạng giống ký tự trong domain thật, khiến người dùng khó phân biệt bằng mắt.
+**5. How does an IDN homograph attack work?**  
+The attacker uses Unicode characters that visually resemble characters in the real domain, making it difficult for users to distinguish visually.
 
-**6. DMARC có chặn mọi email phishing không?**  
-Không. DMARC giảm giả mạo trực tiếp domain From của tổ chức; attacker vẫn có thể dùng domain lookalike, account hợp pháp bị chiếm hoặc nội dung giả mạo.
+**6. Does DMARC block all phishing emails?**  
+No. DMARC reduces direct spoofing of the organization's `From` domain; attackers can still use lookalike domains, compromised legitimate accounts, or deceptive content.
 
-**7. Vì sao OTP/MFA dạng mã có thể bị phishing?**  
-Attacker có thể dùng reverse proxy chuyển tiếp password và OTP theo thời gian thực để lấy session từ dịch vụ thật.
+**7. Why can code-based OTP/MFA be phished?**  
+Attackers can use a reverse proxy to relay passwords and OTPs in real time to capture a session from the real service.
 
-**8. Passkey giúp chống domain impersonation ra sao?**  
-WebAuthn ràng buộc credential với RP ID/origin; passkey của domain thật không thể được dùng hợp lệ trên lookalike origin.
+**8. How do passkeys help defend against domain impersonation?**  
+WebAuthn binds credentials to the RP ID/origin; passkeys for the real domain cannot be validly used on a lookalike origin.
 
-**9. DNSSEC có ngăn typosquatting không?**  
-Không. DNSSEC bảo vệ tính xác thực/toàn vẹn dữ liệu DNS trong zone được ký; nó không ngăn người khác đăng ký domain gần giống.
+**9. Does DNSSEC prevent typosquatting?**  
+No. DNSSEC protects DNS data authenticity/integrity within signed zones; it does not prevent others from registering similar-looking domains.
 
-**10. Khi đã nhập password vào domain giả, cần làm gì?**  
-Truy cập dịch vụ qua domain chính thức, đổi/reset credential theo quy trình, revoke session/token/grant, kiểm tra authenticator/recovery changes và báo security team.
+**10. If a password was entered on a fake domain, what should be done?**  
+Access the service via the official domain, change/reset credentials per procedure, revoke sessions/tokens/grants, check authenticator/recovery changes, and notify the security team.
 
-**Ghi nhớ:** Domain impersonation khai thác sự nhầm lẫn giữa tên miền nhìn thấy và hostname thực. Hãy parse URL đúng, hiểu IDN/subdomain/userinfo, không xem HTTPS là bằng chứng thương hiệu, bảo vệ domain/email/DNS của tổ chức và ưu tiên passkey chống phishing. Khi sự cố xảy ra, xử lý đồng thời domain giả, credential, session, token, grant và account recovery để cắt đứt quyền truy cập đã bị lạm dụng.
+**Key takeaway:** Domain impersonation exploits the confusion between a visible name and the actual hostname. Parse URLs properly, understand IDN/subdomains/userinfo, never treat HTTPS as proof of brand ownership, protect organizational domains/email/DNS, and prioritize phishing-resistant passkeys. When incidents occur, handle the fake domain, credentials, sessions, tokens, grants, and account recovery simultaneously to sever abused access.

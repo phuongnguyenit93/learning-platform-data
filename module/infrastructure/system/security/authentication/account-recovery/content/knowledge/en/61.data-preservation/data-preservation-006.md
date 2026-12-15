@@ -1,116 +1,116 @@
 # Handling orphaned records
 
-## 1. Bản ghi mồ côi trong account recovery là gì?
+## 1. What is an orphaned record in account recovery?
 
-**Orphaned record**, hay bản ghi mồ côi, là một bản ghi còn tồn tại nhưng không còn liên kết hợp lệ tới đối tượng cha, chủ sở hữu hoặc thực thể mà nó phụ thuộc theo mô hình dữ liệu. Trong hệ thống tài khoản, đó có thể là một tài liệu trỏ tới account ID không còn được nhận diện, một tệp đã được tải lên nhưng không có metadata tương ứng, hoặc một tác vụ recovery tham chiếu một hồ sơ đã bị loại khỏi luồng xử lý.
+An **orphaned record** is a record that still exists but no longer has a valid link to the parent object, owner, or entity it depends on according to the data model. In an account system, this might be a document pointing to an unrecognized account ID, an uploaded file without corresponding metadata, or a recovery task referencing a case removed from the processing flow.
 
-Tuy nhiên, không phải mọi liên kết không tra cứu được đều là bản ghi mồ côi thật. Một tài khoản bị khóa, bị ẩn bởi phân quyền hoặc chưa xuất hiện trong bản sao đọc vẫn có thể tồn tại ở nguồn dữ liệu có thẩm quyền.
+However, not every unresolvable link is a true orphaned record. A locked account, an account hidden by authorization, or an account not yet visible in a read replica may still exist in the authoritative data source.
 
-Trong account recovery, xử lý sai bản ghi mồ côi có hai hậu quả đối lập:
+In account recovery, mishandling orphaned records has two opposite consequences:
 
-- Xóa nhầm dữ liệu hợp lệ của người dùng khi họ đang mất khả năng đăng nhập.
-- Gán nhầm dữ liệu của tài khoản cũ cho người khác, tạo ra sự cố lộ dữ liệu hoặc chiếm quyền.
+- Accidentally deleting legitimate user data while the user lacks sign-in capability.
+- Misassigning an old account's data to someone else, causing a data leak or account takeover incident.
 
-Mục tiêu của xử lý không phải làm cho mọi bản ghi đều có một `ownerId` bằng mọi cách. Mục tiêu là xác định trạng thái thực, bảo toàn dữ liệu trong phạm vi được phép và chỉ sửa liên kết khi có căn cứ đủ mạnh về quyền sở hữu cùng thẩm quyền thực hiện.
+The goal of handling is not to force every record to have an `ownerId` at all costs. The goal is to determine the true state, preserve data within permitted scope, and repair links only when there is sufficiently strong basis regarding ownership and execution authority.
 
-## 2. Phân biệt bản ghi mồ côi và bản ghi chỉ chưa truy cập được
+## 2. Distinguishing orphaned records from temporarily inaccessible records
 
-Một hệ thống phân tán có nhiều lý do khiến một tham chiếu tạm thời không được giải quyết:
+A distributed system has many reasons why a reference temporarily fails to resolve:
 
-| Tình huống | Có thể kết luận ngay là mồ côi không? | Việc cần làm |
+| Situation | Can we immediately conclude it is orphaned? | Action required |
 |---|---|---|
-| Dịch vụ tài khoản timeout | Không | Ghi nhận chưa xác định, kiểm tra lại nguồn có thẩm quyền |
-| Tài khoản không thấy ở search index | Không | Đối chiếu với kho tài khoản gốc |
-| Người gọi nhận lỗi không có quyền xem | Không | Không diễn giải lỗi phân quyền thành không tồn tại |
-| Tài khoản bị khóa hoặc đang recovery | Không | Giữ liên kết và áp dụng chính sách truy cập |
-| Account ID cũ có ánh xạ merge hợp lệ | Không nhất thiết | Kiểm tra quan hệ lịch sử và quyền hiện tại |
-| Nguồn có thẩm quyền xác nhận tham chiếu không còn hợp lệ | Có thể | Phân loại nguyên nhân và lập phương án xử lý |
-| Bản ghi đang trong một transaction hoặc job chưa hoàn tất | Chưa đủ căn cứ | Xem trạng thái công việc và thời gian nhất quán dự kiến |
+| Account service timeout | No | Record as undetermined, re-check authoritative source |
+| Account missing from search index | No | Reconcile against authoritative account store |
+| Caller receives access-denied error | No | Do not interpret authorization failure as non-existence |
+| Account locked or undergoing recovery | No | Keep link and apply access policy |
+| Old account ID has a valid merge mapping | Not necessarily | Inspect historical relationship and current permissions |
+| Authoritative source confirms reference is no longer valid | Possibly | Classify root cause and prepare remediation plan |
+| Record is in an incomplete transaction or job | Insufficient basis | Check job status and expected consistency window |
 
-Một API trả `404` cho người dùng để hạn chế dò tài khoản có thể che cả trường hợp không có quyền truy cập. Tác vụ đối soát nội bộ không được tự dùng phản hồi đó làm bằng chứng chắc chắn rằng chủ sở hữu đã bị xóa.
+An API returning `404` to users to limit account enumeration may also mask lack of access rights. Internal reconciliation jobs must not treat that response alone as conclusive proof that the owner was deleted.
 
-Tác vụ kiểm tra cần có quyền và nguồn dữ liệu phù hợp để phân biệt trạng thái theo chính sách. Điều đó không có nghĩa tác vụ được phép công khai sự tồn tại của tài khoản cho người đang yêu cầu recovery.
+Verification tasks need appropriate permissions and data sources to distinguish states per policy. That does not mean the task is permitted to disclose account existence to the recovery requester.
 
-## 3. Các dạng mất liên kết thường gặp
+## 3. Common forms of broken links
 
-### 3.1. Mồ côi về quan hệ dữ liệu
+### 3.1. Data-relationship orphans
 
-Một hàng `document.owner_account_id` trỏ tới account ID không còn có bản ghi hoặc quan hệ lịch sử hợp lệ. Nếu parent và child cùng nằm trong một cơ sở dữ liệu, ràng buộc tham chiếu có thể giảm rủi ro này, nhưng không tự giải quyết toàn bộ vòng đời soft delete, archive hoặc di chuyển dữ liệu.
+A `document.owner_account_id` row points to an account ID that no longer has a valid record or historical relationship. If parent and child reside in the same database, referential constraints can reduce this risk, but they do not automatically solve the entire lifecycle of soft deletes, archives, or data migrations.
 
-### 3.2. Mồ côi trong lưu trữ đối tượng
+### 3.2. Object-storage orphans
 
-Tệp đã được ghi vào object storage nhưng transaction tạo metadata thất bại. Hoặc metadata còn nhưng tệp đã bị xóa, di chuyển hay không thể truy cập. Hai tình huống cần cách xử lý khác nhau; không có metadata không đồng nghĩa tệp được tự do gán cho người đầu tiên yêu cầu.
+A file was written to object storage, but the transaction creating metadata failed. Or metadata remains while the file was deleted, moved, or became inaccessible. The two cases require different handling; missing metadata does not mean the file may be freely assigned to the first requester.
 
-### 3.3. Mồ côi ở mức nghiệp vụ
+### 3.3. Business-level orphans
 
-Một bản ghi có foreign key hợp lệ nhưng không còn ngữ cảnh nghiệp vụ phù hợp. Ví dụ, một yêu cầu xác minh còn trỏ tới tài khoản nhưng vòng recovery đã kết thúc, hoặc một quyền chia sẻ vẫn dựa trên membership đã bị thu hồi.
+A record has a valid foreign key, but no longer has a valid business context. For example, a verification request still points to an account even though the recovery round has ended, or a sharing permission still relies on a revoked membership.
 
-### 3.4. Tham chiếu lịch sử có chủ đích
+### 3.4. Intentional historical references
 
-Một sự kiện audit có thể giữ account ID của actor đã bị xóa hoặc hợp nhất. Nếu mô hình lịch sử cho phép và có cách diễn giải hợp lệ, đây không phải lỗi cần sửa actor thành một tài khoản đang hoạt động.
+An audit event may retain the account ID of an actor that was deleted or merged. If the history model allows this and has a valid interpretation, this is not a bug requiring rewriting the actor to an active account.
 
-### 3.5. Dữ liệu không còn giải mã được
+### 3.5. Data that can no longer be decrypted
 
-Bản ghi và chủ sở hữu có thể vẫn tồn tại nhưng khóa giải mã không còn khả dụng. Đây là vấn đề khả dụng mật mã, không nhất thiết là mất liên kết sở hữu. Sửa `ownerId` hoặc đặt lại mật khẩu không tự khôi phục dữ liệu được mã hóa bằng một khóa đã mất.
+The record and owner may still exist while the decryption key is no longer available. This is a cryptographic availability issue, not necessarily a broken ownership link. Fixing `ownerId` or resetting a password does not automatically restore data encrypted with a lost key.
 
-Việc phân loại cần nêu rõ loại quan hệ bị hỏng. Chỉ dùng một cờ `orphan=true` cho tất cả trường hợp sẽ dễ dẫn tới một thao tác sửa quá rộng.
+Classification must specify the type of broken relationship. Using a single `orphan=true` flag for all cases easily leads to overly broad remediation operations.
 
-## 4. Vì sao recovery có thể làm lộ vấn đề này?
+## 4. Why can recovery expose this issue?
 
-Một luồng recovery đúng thiết kế thường khôi phục khả năng xác thực cho **cùng một định danh tài khoản ổn định**, thay vì tạo người dùng mới rồi sao chép dữ liệu sang. Nếu hệ thống vô tình tạo account ID mới, dữ liệu cũ có thể trông như mất chủ, dù người dùng chỉ thay phương thức đăng nhập.
+A properly designed recovery flow typically restores authentication capability for **the same stable account identifier**, rather than creating a new user and copying data over. If the system accidentally creates a new account ID, old data can appear ownerless even though the user only changed their sign-in method.
 
-Những nguồn phát sinh khác gồm:
+Other contributing causes include:
 
-- Di chuyển từ một nhà cung cấp danh tính sang nhà cung cấp khác nhưng ánh xạ không đầy đủ.
-- Hợp nhất tài khoản bị lỗi giữa chừng.
-- Xóa tài khoản trong khi các dịch vụ phụ chưa xử lý xong.
-- Import dữ liệu chỉ thành công một phần.
-- Retry tạo tài nguyên nhưng không tạo liên kết hoặc tạo trùng liên kết.
-- Job cũ tiếp tục chạy sau khi trạng thái tài khoản đã thay đổi.
-- Tác vụ dọn dữ liệu dùng tiêu chí tồn tại không đúng nguồn.
+- Migrating from one identity provider to another with incomplete mappings.
+- Account merges failing partway through.
+- Deleting an account while auxiliary services have not finished processing.
+- Data imports succeeding only partially.
+- Retrying resource creation without creating the link or creating duplicate links.
+- Old jobs continuing to run after account state changed.
+- Cleanup tasks checking existence against the wrong source.
 
-Ví dụ, A mất điện thoại MFA và sau recovery được gán định danh A2. Một job tìm các bản ghi có owner A không thấy A trong danh sách tài khoản hiện tại rồi định xóa chúng. Nguyên nhân gốc là định danh bị thay đổi sai hoặc thiếu ánh xạ migration, không phải bằng chứng dữ liệu không còn cần giữ.
+For example, A loses an MFA phone and after recovery is assigned identifier A2. A job looking for records owned by A does not find A in the current account list and prepares to delete them. The root cause is an improperly changed identifier or missing migration mapping, not evidence that the data no longer needs to be kept.
 
-## 5. Nguyên tắc đầu tiên: không suy quyền sở hữu từ thuộc tính dễ thay đổi
+## 5. First principle: never infer ownership from mutable attributes
 
-Không gán bản ghi mồ côi cho tài khoản mới chỉ vì trùng email, số điện thoại, tên hiển thị hoặc tên tệp. Những thuộc tính này có thể được thay đổi, dùng chung, tái cấp hoặc bị người khác biết.
+Do not assign an orphaned record to a new account merely because of a matching email, phone number, display name, or filename. Those attributes can be changed, shared, reassigned, or known by others.
 
-Email cũ được một người mới kiểm soát không chứng minh người đó sở hữu dữ liệu do tài khoản trước đây tạo. Tương tự, một tệp có tên chứa username không phải bằng chứng đủ để cấp quyền đọc.
+An old email now controlled by a new person does not prove that person owns data created by the prior account. Similarly, a file whose name contains a username is not sufficient proof to grant read access.
 
-Các căn cứ có thể cần kết hợp gồm:
+Bases that may need to be combined include:
 
-- Account ID ổn định đã được xác minh theo luồng recovery.
-- Quan hệ migration hoặc merge được ghi nhận bởi hệ thống có thẩm quyền.
-- Manifest di chuyển dữ liệu, phiên bản và phạm vi đã được phê duyệt.
-- Lịch sử tạo tài nguyên và liên kết sở hữu được bảo vệ phù hợp.
-- Kết quả xác minh danh tính và quyền đối với tài khoản liên quan.
-- Phê duyệt từ đúng chủ thể có thẩm quyền nếu dữ liệu thuộc tổ chức.
+- Verified stable account ID per recovery workflow.
+- Migration or merge relationships recorded by an authoritative system.
+- Approved data migration manifest, version, and scope.
+- Appropriately protected resource creation history and ownership links.
+- Identity verification results and authority over the involved accounts.
+- Approval from the right authoritative principal if data belongs to an organization.
 
-Không phải mọi hệ thống đều có đủ các nguồn này. Khi thiếu căn cứ, kết quả có thể là chưa thể gán lại. Giữ dữ liệu trong trạng thái được kiểm soát theo chính sách thường phù hợp hơn việc gán sai để làm cho số lượng orphan giảm xuống.
+Not every system has all of these sources. When basis is lacking, the outcome may be that reassignment is not yet possible. Keeping data in a policy-controlled state is usually preferable to misassigning it just to reduce orphan counts.
 
-## 6. Bảo toàn dữ liệu và quyền truy cập là hai việc riêng
+## 6. Data preservation and access rights are separate matters
 
-**Preservation** nghĩa là bảo vệ khả năng xử lý dữ liệu đúng cách trong thời gian cho phép. Nó không có nghĩa mở dữ liệu cho người yêu cầu recovery, cũng không có nghĩa lưu mọi thứ vô thời hạn.
+**Preservation** means protecting the ability to handle data properly within permitted time bounds. It does not mean opening data to the recovery requester, nor keeping everything indefinitely.
 
-Một bản ghi nghi ngờ mất chủ có thể được cách ly logic: không hiển thị cho người dùng mới, không đưa vào các thao tác tự động có thể phá hủy, nhưng vẫn giữ khả năng kiểm tra của nhóm có thẩm quyền.
+A suspected ownerless record can be logically quarantined: hidden from the new user, excluded from potentially destructive automated actions, while remaining inspectable by authorized teams.
 
-| Biện pháp | Mục đích | Không tự cấp quyền gì? |
+| Measure | Purpose | What it does NOT automatically grant |
 |---|---|---|
-| Đánh dấu cần điều tra | Ngăn coi dữ liệu là hợp lệ bình thường | Không cấp quyền xem nội dung |
-| Tạm giữ dọn dữ liệu trong thời hạn | Tránh xóa trước khi xác minh | Không ghi đè chính sách lưu giữ có thẩm quyền |
-| Hạn chế hiển thị và chia sẻ | Giảm rủi ro lộ dữ liệu | Không chứng minh người yêu cầu là chủ |
-| Lưu manifest và tham chiếu | Giữ khả năng truy vết | Không biến manifest thành token truy cập |
-| Tách quyền điều tra và quyền sửa | Giảm khả năng tự quyết định và tự gán | Không làm mọi sửa chữa cần thêm quyền rộng toàn hệ thống |
+| Flag for investigation | Prevent treating data as normally valid | Does not grant permission to view content |
+| Pause cleanup within time limit | Avoid deletion before verification | Does not override authoritative retention policies |
+| Restrict visibility and sharing | Reduce data exposure risk | Does not prove the requester is the owner |
+| Retain manifests and references | Preserve traceability | Does not turn manifests into access tokens |
+| Separate investigation and repair rights | Reduce self-decision and self-assignment | Does not make every repair require broad system-wide privileges |
 
-Trạng thái cách ly nên có lý do, thời điểm bắt đầu, người hoặc dịch vụ chịu trách nhiệm và thời điểm đánh giá lại. Một cờ cách ly không có vòng đời dễ trở thành kho dữ liệu bị bỏ quên.
+A quarantine state should have a reason, start time, accountable person or service, and re-evaluation time. A quarantine flag without a lifecycle easily turns into an abandoned data store.
 
-Nếu có yêu cầu lưu giữ, xóa hoặc hạn chế xử lý khác, cần giải quyết theo chính sách dữ liệu được áp dụng. Tác vụ repair không tự quyết định rằng mục tiêu recovery được quyền vượt mọi ranh giới đó.
+If there are holds, deletions, or other processing restrictions, resolve them per applicable data policy. Repair tasks must not independently decide that a recovery target may override all such boundaries.
 
-## 7. Lập danh mục và đối soát từ nguồn có thẩm quyền
+## 7. Cataloging and reconciling from authoritative sources
 
-Một lượt phát hiện nên tạo **candidate** để xem xét, không sửa sở hữu ngay trong cùng truy vấn tìm kiếm.
+A detection pass should produce **candidates** for review, rather than modifying ownership inside the same search query.
 
-Thông tin tối thiểu cho candidate có thể gồm:
+Minimal candidate details might include:
 
 ```text
 candidateId
@@ -127,67 +127,67 @@ relatedOperationReferences
 nextReviewAt
 ```
 
-Không cần đưa toàn bộ nội dung tài liệu, giấy tờ định danh hoặc bí mật xác thực vào danh mục này. Những tham chiếu nhạy cảm cũng phải được bảo vệ theo phạm vi tenant và nhiệm vụ.
+There is no need to copy full document content, identity documents, or authentication secrets into this catalog. Sensitive references must also be protected by tenant scope and duty.
 
-Quá trình đối soát có thể kiểm tra:
+Reconciliation may check:
 
-1. Bản ghi và phiên bản quan hệ đang quan sát có còn tồn tại không?
-2. Chủ thể có tồn tại ở nguồn tài khoản có thẩm quyền không?
-3. Có tombstone, trạng thái archive hoặc quan hệ migration hợp lệ không?
-4. Có job tạo, xóa, merge hoặc di chuyển nào chưa hoàn tất không?
-5. Có ranh giới nhất quán tạm thời đang giải thích tình trạng này không?
-6. Dữ liệu có đang được giữ hoặc chờ xóa theo một quyết định hợp lệ không?
+1. Do the record and observed relationship version still exist?
+2. Does the principal exist in the authoritative account store?
+3. Is there a tombstone, archive state, or valid migration relationship?
+4. Is there an incomplete create, delete, merge, or migration job?
+5. Does a temporary consistency boundary explain this state?
+6. Is the data on hold or pending deletion per a valid decision?
 
-Quyền của tác vụ đối soát cần đủ để đọc trạng thái cần thiết nhưng không mặc nhiên có quyền chuyển dữ liệu. Hạn chế phạm vi quét theo tenant hoặc phân vùng giúp giảm tác động của một lỗi cấu hình.
+Reconciliation task privileges should suffice to read required state without inherently holding permission to transfer data. Scoping scans by tenant or partition reduces the blast radius of a configuration error.
 
-## 8. Dùng trạng thái rõ thay cho sửa hoặc xóa ngay
+## 8. Using explicit states instead of immediate repair or deletion
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Suspected: Phát hiện dấu hiệu mất liên kết
-    Suspected --> Unresolved: Chưa xác minh được nguồn
-    Unresolved --> Suspected: Có thêm dữ liệu hoặc đến lịch kiểm tra
-    Suspected --> Explained: Quan hệ hợp lệ hoặc trạng thái tạm thời
-    Suspected --> Confirmed: Xác nhận quan hệ bị hỏng
-    Confirmed --> Preserved: Cách ly và giữ theo chính sách
-    Preserved --> RepairPlanned: Có căn cứ và kế hoạch sửa
-    RepairPlanned --> Repaired: Ghi thay đổi có kiểm soát
-    RepairPlanned --> Preserved: Điều kiện thay đổi hoặc chưa đủ quyền
-    Preserved --> DispositionPlanned: Đủ điều kiện xử lý cuối
-    DispositionPlanned --> Disposed: Thực hiện đúng phạm vi được phép
+    [*] --> Suspected: Signs of broken link detected
+    Suspected --> Unresolved: Unable to verify source
+    Unresolved --> Suspected: More data arrives or scheduled check due
+    Suspected --> Explained: Valid relationship or transient state
+    Suspected --> Confirmed: Broken relationship confirmed
+    Confirmed --> Preserved: Quarantine and hold per policy
+    Preserved --> RepairPlanned: Valid basis and repair plan exist
+    RepairPlanned --> Repaired: Controlled change committed
+    RepairPlanned --> Preserved: Conditions changed or insufficient authority
+    Preserved --> DispositionPlanned: Eligible for final disposition
+    DispositionPlanned --> Disposed: Executed within permitted scope
     Explained --> [*]
     Repaired --> [*]
     Disposed --> [*]
 ```
 
-`Unresolved` khác `Confirmed`: timeout hoặc lỗi dịch vụ không nên đi thẳng tới xóa dữ liệu. `RepairPlanned` cũng khác `Repaired`: một đề xuất được duyệt chưa chứng minh thay đổi đã commit.
+`Unresolved` differs from `Confirmed`: timeouts or service failures must not jump straight to deleting data. `RepairPlanned` also differs from `Repaired`: an approved proposal does not prove the change committed.
 
-`Disposed` có thể là xóa, ẩn danh hoặc cách xử lý cuối khác theo chính sách. Tên trạng thái không tự định nghĩa quyền xóa; quyền và điều kiện cụ thể phải được kiểm tra riêng.
+`Disposed` may mean deletion, anonymization, or another final disposition per policy. State names do not themselves define deletion authority; specific permissions and preconditions must be checked separately.
 
-## 9. Khi nào được gán lại liên kết?
+## 9. When may a link be reassigned?
 
-Một kế hoạch sửa cần trả lời rõ nguồn và đích của quan hệ, không chỉ nêu “sửa owner bị thiếu”.
+A repair plan must explicitly specify both source and target of the relationship, rather than merely saying "fix missing owner."
 
-Các điều kiện thường cần có:
+Common required preconditions:
 
-- Tài nguyên được nhận diện bằng định danh ổn định và đúng tenant.
-- Có căn cứ về quan hệ sở hữu hoặc quan hệ migration hợp lệ.
-- Người hoặc dịch vụ đề xuất có quyền trên đúng phạm vi cần sửa.
-- Tài khoản đích tồn tại, có trạng thái phù hợp và được phép nhận loại dữ liệu đó.
-- Không có quyết định xóa, hạn chế hoặc xung đột đang chặn thao tác.
-- Tác động tới chia sẻ, quyền truy cập và dữ liệu liên quan đã được xét.
-- Phiên bản tài nguyên và kế hoạch vẫn khớp tại thời điểm ghi.
-- Có khả năng ghi nhận kết quả và xử lý lỗi theo ranh giới thực thi.
+- Resource is identified by stable identifier and exact tenant.
+- Basis exists for ownership or valid migration relationship.
+- Proposing user or service has authority over the exact scope to repair.
+- Target account exists, has an appropriate status, and is permitted to receive that data type.
+- No deletion decision, restriction, or conflict blocks the operation.
+- Impact on sharing, access rights, and related data has been assessed.
+- Resource version and plan still match at write time.
+- Outcomes can be recorded and failures handled within execution boundaries.
 
-Tài khoản đích được recovery thành công không làm mọi bản ghi có email giống tài khoản đó đủ điều kiện nhận lại. Cần chứng minh quan hệ của từng phạm vi tài nguyên theo chính sách, đặc biệt khi dữ liệu có nguồn gốc từ tổ chức hoặc được chia sẻ với người khác.
+Successful recovery of a target account does not make every record with a matching email eligible for reassignment. Relationship must be proven per resource scope under policy, especially when data originates from an organization or is shared with others.
 
-Trong trường hợp tài khoản bị tạo ID mới do lỗi migration, một ánh xạ đã được xác nhận có thể hỗ trợ sửa theo lô. Nhưng lô phải được giới hạn bằng manifest, không phải một câu lệnh cập nhật mọi owner có cùng email.
+When an account received a new ID due to a migration bug, a verified mapping can support batch repair. However, the batch must be bounded by a manifest, not a query updating every owner sharing an email.
 
-## 10. Manifest sửa chữa và kiểm tra trước ghi
+## 10. Repair manifests and pre-write verification
 
-Manifest mô tả chính xác những quan hệ sẽ thay đổi. Nó giúp người phê duyệt hiểu phạm vi và giúp worker không tự mở rộng công việc khi chạy.
+A manifest specifies exactly which relationships will change. It helps approvers understand scope and prevents workers from expanding work on their own during execution.
 
 ```text
 repairOperationId
@@ -206,19 +206,19 @@ createdAt
 expiresAt
 ```
 
-Các giá trị trong manifest phải đến từ dữ liệu đã kiểm tra phía máy chủ. Digest giúp ràng buộc nội dung đã được xem xét với nội dung thực thi; nó không tự chứng minh quyền sở hữu hoặc thẩm quyền.
+Values in the manifest must come from server-verified data. The digest helps bind reviewed content to executed content; it does not by itself prove ownership or authority.
 
-Nếu thêm tài nguyên, đổi target hoặc thay loại quan hệ, cần đánh giá lại phạm vi và phê duyệt theo chính sách. Không giữ nguyên một approval cũ rồi thay danh sách tài nguyên bên dưới.
+If resources are added, targets changed, or relationship types altered, scope and approval must be re-evaluated per policy. Do not keep an old approval while swapping the underlying resource list.
 
-Trước ghi, cần xác nhận trạng thái tài khoản, quyền và phiên bản quan hệ hiện tại. Một resource đã được người khác sửa sau khi manifest được tạo không nên bị ghi đè để ép khớp bản kế hoạch cũ.
+Before writing, confirm current account status, permissions, and relationship version. A resource legitimately modified by someone else after the manifest was created should not be overwritten to force it back onto an old plan.
 
-## 11. Ghi có điều kiện, idempotency và công việc đồng thời
+## 11. Conditional writes, idempotency, and concurrent work
 
-Một lần sửa có thể được retry sau timeout. Hai worker cũng có thể cùng nhìn thấy một candidate. Cần ngăn việc một tài nguyên bị gán cho hai đích hoặc bị chuyển lặp.
+A repair attempt may be retried after a timeout. Two workers might also observe the same candidate. You must prevent one resource from being assigned to two targets or transferred repeatedly.
 
-Các cơ chế có thể gồm khóa cục bộ, optimistic concurrency, ràng buộc duy nhất cho tác vụ đang hoạt động và idempotency cho từng bước. Cơ chế cần phù hợp với ranh giới dữ liệu thực tế.
+Mechanisms can include local locks, optimistic concurrency, uniqueness constraints for active tasks, and per-step idempotency. The mechanism must align with actual data boundaries.
 
-Pseudocode sau minh họa một bước sửa trong cùng cơ sở dữ liệu:
+The following pseudocode illustrates a repair step within the same database:
 
 ```java
 RepairResult repairOwner(RepairCommand command,
@@ -253,86 +253,86 @@ RepairResult repairOwner(RepairCommand command,
 }
 ```
 
-Đây là mô hình kiểm soát, không phải mã triển khai hoàn chỉnh. Cần thêm ràng buộc hoặc cơ chế nguyên tử để bảo đảm hai request không cùng vượt qua kiểm tra `previous`. Nếu quyền và trạng thái tài khoản ở dịch vụ khác, transaction cục bộ không tự ngăn một thay đổi bảo mật đồng thời ở dịch vụ đó.
+This is a control model, not complete production code. Constraints or atomic mechanisms are needed to ensure two requests cannot both pass the `previous` check. If permissions and account state reside in another service, a local transaction cannot automatically prevent a concurrent security change in that service.
 
-Với một câu lệnh cập nhật có điều kiện, cần kiểm tra số bản ghi thực sự được cập nhật. Kết quả bằng không có thể là xung đột phiên bản, trạng thái đã đổi hoặc target không còn phù hợp; không tự coi đó là thành công.
+With a conditional update statement, check the count of rows actually updated. Zero rows can indicate a version conflict, changed state, or target no longer eligible; do not treat it as success.
 
-Không giữ transaction mở trong khi chờ người dùng xác minh danh tính hoặc reviewer phê duyệt. Những bước đó thuộc giai đoạn chuẩn bị; điểm ghi kiểm tra lại các điều kiện cần thiết bằng cơ chế có thời hạn và phiên bản phù hợp.
+Do not hold transactions open while waiting for user identity verification or reviewer approval. Those steps belong to preparation; the write point re-checks required preconditions via appropriate expirations and versions.
 
-## 12. Tệp, chỉ mục, cache và các dịch vụ phụ
+## 12. Files, indexes, caches, and auxiliary services
 
-Sửa liên kết trong một bảng không bảo đảm mọi nơi đã nhất quán. Object storage, search index, cache, dịch vụ chia sẻ và hệ thống phân tích có thể giữ tham chiếu khác.
+Fixing links in one table does not guarantee consistency everywhere. Object storage, search indexes, caches, sharing services, and analytics systems may hold different references.
 
-Một kế hoạch cần phân biệt:
+A plan must distinguish:
 
-- **Nguồn có thẩm quyền:** nơi quyết định quan hệ sở hữu thực sự.
-- **Bản chiếu dẫn xuất:** dữ liệu có thể được xây dựng lại từ nguồn đó.
-- **Tác động bên ngoài:** thay đổi cần được xác nhận ở hệ thống khác.
+- **Authoritative source:** where true ownership relationships are decided.
+- **Derived projections:** data that can be rebuilt from that source.
+- **External effects:** changes that must be confirmed in other systems.
 
-Không sửa ownership trong search index rồi coi quyền truy cập đã đúng. Endpoint trả nội dung phải xác nhận quyền từ cơ chế có thẩm quyền; chỉ mục có thể hỗ trợ tìm kiếm nhưng không được trở thành một lối vượt phân quyền.
+Do not fix ownership in a search index and assume access control is now correct. Content-serving endpoints must verify permissions via authoritative mechanisms; indexes can assist search but must not become an authorization bypass.
 
-Với object storage, tên bucket, prefix hoặc tên tệp có thể hỗ trợ đối soát nhưng không thay thế metadata và chính sách quyền. Nếu thay owner metadata mà một URL chia sẻ cũ vẫn cấp quyền tải, cần đánh giá và xử lý đường truy cập đó riêng.
+For object storage, bucket names, prefixes, or filenames can aid reconciliation but do not replace metadata and access policies. If owner metadata changes while an old sharing URL still grants download access, that access path must be evaluated and handled separately.
 
-Nếu job chạy qua nhiều dịch vụ, có thể cần điều phối các bước, sự kiện bền vững và xác nhận kết quả. Không đánh dấu toàn bộ `REPAIRED` khi mới đưa yêu cầu cập nhật cache hoặc chia sẻ vào hàng đợi nếu kế hoạch yêu cầu xác nhận những tác động đó trước khi hoàn tất.
+If a job spans multiple services, step orchestration, durable events, and outcome confirmation may be needed. Do not mark the whole job `REPAIRED` merely upon enqueueing cache or sharing updates if the plan requires confirming those effects before completion.
 
-## 13. Dữ liệu xác thực và khóa mã hóa cần xử lý riêng
+## 13. Authentication data and encryption keys require separate handling
 
-Một bản ghi recovery token không có account hợp lệ không nên được gán sang một tài khoản khác để “giữ dữ liệu”. Thông tin xác thực có mục đích, chủ thể và thời hạn riêng; gán lại có thể biến một bí mật cũ thành quyền truy cập mới.
+A recovery token record without a valid account should not be reassigned to another account just to "preserve data." Credentials have specific purposes, subjects, and expirations; reassigning them can turn an old secret into new access authority.
 
-Các nhóm cần kiểm soát chặt gồm:
+Groups requiring strict control include:
 
-- Token reset mật khẩu, token recovery và mã dùng một lần.
-- Recovery codes và bản ghi thiết bị đã tin cậy.
-- Credential MFA hoặc passkey cùng metadata liên quan.
-- Refresh token, session và khóa API.
-- Khóa mã hóa dữ liệu hoặc tham chiếu tới khóa được bảo vệ.
+- Password reset tokens, recovery tokens, and single-use codes.
+- Recovery codes and trusted device records.
+- MFA or passkey credentials and associated metadata.
+- Refresh tokens, sessions, and API keys.
+- Data encryption keys or references to protected keys.
 
-Đối với token mất liên kết hoặc không còn đúng mục đích, hướng xử lý có thể là vô hiệu hóa và tạo lại qua luồng được phép, thay vì chuyển nguyên trạng. Cần bảo đảm một token của vòng recovery cũ không áp dụng cho một tài khoản hoặc vòng xử lý mới.
+For unlinked or out-of-purpose tokens, handling may be invalidation and re-issuance through an authorized flow rather than transferring as-is. Ensure a token from an old recovery round cannot apply to a new account or processing round.
 
-Với dữ liệu mã hóa, quyền sở hữu logic và quyền giải mã phải được đánh giá riêng. Nếu không có đường khôi phục khóa hợp lệ, sửa metadata không tạo lại được khóa đã mất. Không giải quyết bằng cách dùng một khóa chung hoặc sao chép khóa từ tài khoản khác để vượt mô hình bảo mật.
+For encrypted data, logical ownership and decryption authority must be evaluated separately. Without a valid key-recovery path, fixing metadata does not recreate a lost key. Do not solve this by using a shared key or copying keys from another account to bypass the security model.
 
-Nếu sản phẩm có cơ chế phục hồi khóa được thiết kế trước, việc dùng cơ chế đó cần đúng căn cứ, thẩm quyền và audit. Không ghi vật liệu khóa hoặc bí mật giải mã vào manifest sửa chữa.
+If the product has a pre-designed key-recovery mechanism, using it requires proper basis, authority, and audit. Do not write key material or decryption secrets into repair manifests.
 
-## 14. Đối tượng cha đã bị xóa hoặc hợp nhất
+## 14. Deleted or merged parent objects
 
-### 14.1. Cha bị khóa hoặc vô hiệu hóa
+### 14.1. Locked or disabled parent
 
-Trạng thái này thường không làm quan hệ sở hữu biến mất. Dữ liệu vẫn có chủ, nhưng quyền truy cập bị giới hạn. Không chuyển dữ liệu sang tài khoản khác chỉ để giúp người dùng tránh trạng thái khóa.
+This state usually does not erase ownership relationships. Data still has an owner, though access is restricted. Do not transfer data to another account merely to help a user evade a lock state.
 
-### 14.2. Cha đã merge
+### 14.2. Merged parent
 
-Cần kiểm tra kế hoạch merge, ánh xạ lịch sử và trạng thái từng thành phần. Một quan hệ source cũ có thể được giữ có chủ đích cho audit, hoặc là một bước di chuyển còn thiếu. Hai trường hợp này cần hai hành động khác nhau.
+Inspect the merge plan, historical mappings, and per-component state. An old source relationship may be intentionally preserved for audit, or represent a missing migration step. These two cases require two different actions.
 
-Không chạy truy vấn thay tất cả account ID cũ thành ID đích, vì actor lịch sử và owner hiện tại có thể là hai quan hệ có ý nghĩa khác nhau.
+Do not run a query replacing all old account IDs with the target ID, because historical actor and current owner can be two relationships with different meanings.
 
-### 14.3. Cha đã bị xóa theo quyết định hợp lệ
+### 14.3. Parent deleted by valid decision
 
-Bản ghi còn lại có thể là dữ liệu đang chờ xử lý theo chính sách, dữ liệu lịch sử được giữ có giới hạn hoặc lỗi cleanup. Phải xác định loại dữ liệu và quyết định gốc trước khi chọn giữ, xóa hoặc sửa liên kết.
+Remaining records may be data awaiting policy-driven processing, limited-retention historical data, or a cleanup bug. Data type and original decision must be identified before choosing to keep, delete, or repair links.
 
-Nếu cùng email được dùng để đăng ký tài khoản mới, tài khoản mới không tự kế thừa dữ liệu của chủ thể cũ. Định danh nội bộ và lịch sử phải ngăn việc tái sử dụng thuộc tính liên hệ trở thành đường phục hồi dữ liệu không có thẩm quyền.
+If the same email is used to register a new account, the new account does not automatically inherit the old principal's data. Internal identifiers and history must prevent reuse of contact attributes from becoming an unauthorized data recovery path.
 
-## 15. Cleanup chỉ diễn ra sau phân loại và quyết định
+## 15. Cleanup occurs only after classification and decision
 
-Một quy tắc kiểu “không tìm thấy owner trong 24 giờ thì xóa” có thể phá hủy dữ liệu khi dịch vụ tài khoản gián đoạn hoặc khi một migration kéo dài hơn dự kiến. Khoảng chờ cần căn cứ vào vòng đời thực tế và chính sách, không chỉ là một hằng số tiện triển khai.
+A rule like "delete if owner not found within 24 hours" can destroy data during an account service outage or when a migration takes longer than expected. Waiting periods must be based on actual lifecycles and policies, not just an implementation-convenient constant.
 
-Trước xử lý cuối, cần kiểm tra:
+Before final disposition, verify:
 
-1. Phân loại đã được xác nhận và không chỉ dựa vào nguồn tạm thời.
-2. Không có recovery, merge hoặc repair hợp lệ đang giữ phạm vi này.
-3. Quyết định lưu giữ hoặc xóa phù hợp với loại dữ liệu.
-4. Phạm vi tài nguyên được liệt kê rõ, với trạng thái và phiên bản còn khớp.
-5. Tác động tới bản sao, tệp và hệ thống phụ đã được xác định.
-6. Quyền thực hiện và ghi nhận kết quả đáp ứng yêu cầu.
+1. Classification is confirmed and not based solely on a transient source.
+2. No valid recovery, merge, or repair holds this scope.
+3. Retention or deletion decision matches the data type.
+4. Resource scope is explicitly listed, with state and versions still matching.
+5. Impacts on replicas, files, and auxiliary systems are identified.
+6. Execution authority and outcome recording meet requirements.
 
-Nếu chính sách yêu cầu khả năng khôi phục trước khi xóa vĩnh viễn, cần kiểm tra cơ chế đó thực sự tồn tại và có thời hạn phù hợp. Không tuyên bố có thể phục hồi chỉ vì hệ thống nói chung có backup; bản backup có thể không bao phủ đúng tài nguyên hoặc không hỗ trợ phục hồi đơn lẻ.
+If policy requires recoverability before permanent deletion, verify that such a mechanism actually exists with an appropriate window. Do not claim recoverability simply because the system generally has backups; backups may not cover the specific resource or support single-item restore.
 
-Quá trình xử lý cuối cũng cần idempotency và trạng thái từng phần. Ví dụ, đã xóa metadata nhưng chưa xóa tệp không được mô tả như toàn bộ dữ liệu đã biến mất.
+Final disposition also needs idempotency and per-part status. For example, deleting metadata while leaving the file behind must not be reported as all data having vanished.
 
-## 16. Audit, đối soát sau sửa và xử lý bù
+## 16. Audit, post-repair reconciliation, and compensation
 
-Audit nên ghi loại quan hệ bị hỏng, căn cứ xác minh, manifest, actor, phạm vi tenant, phiên bản trước và sau cùng kết quả từng bước. Không cần chép nội dung tài liệu hoặc bí mật xác thực để chứng minh quan hệ đã được sửa.
+Audit should record the broken relationship type, verification basis, manifest, actor, tenant scope, before-and-after versions, and per-step outcomes. There is no need to copy document content or authentication secrets to prove the relationship was repaired.
 
-Những sự kiện có thể phân biệt gồm:
+Distinguishable events include:
 
 ```text
 ORPHAN_CANDIDATE_DETECTED
@@ -345,43 +345,43 @@ OWNERSHIP_REPAIR_COMPENSATED
 RESOURCE_DISPOSITION_COMPLETED
 ```
 
-Sau sửa cần đối soát các bất biến quan trọng: tài nguyên không có hai chủ hiện tại ngoài mô hình cho phép, tenant không đổi ngoài phạm vi, quyền đọc không rộng hơn kế hoạch, các tham chiếu dẫn xuất đạt trạng thái yêu cầu và những token không phù hợp không được khôi phục hiệu lực.
+After repair, reconcile key invariants: resources do not have two current owners outside permitted models, tenants did not change out of scope, read permissions are not broader than planned, derived references reach required states, and inappropriate tokens were not reactivated.
 
-Nếu phát hiện gán sai, không chạy một rollback rộng ép mọi bản ghi trở về giá trị cũ. Tài nguyên có thể đã được cập nhật hợp lệ sau lần sửa. Hành động khắc phục cần kiểm tra phiên bản, phạm vi tác động, quyền hiện tại và lựa chọn hạn chế truy cập khi cần.
+If misassignment is detected, do not run a broad rollback forcing every record back to old values. Resources may have been legitimately updated after the repair. Corrective action must inspect versions, blast radius, current permissions, and options to restrict access when needed.
 
-Audit ghi nhận cả lần sửa đầu và lần khắc phục, không xóa lịch sử để tạo cảm giác chưa từng có sai sót. Nếu dữ liệu đã bị người khác xem, khôi phục owner không tự thu hồi được kiến thức hoặc bản sao đã được tải xuống.
+Audit records both the initial repair and the corrective action, without deleting history to make it appear no mistake ever happened. If data was viewed by someone else, restoring the owner does not automatically revoke knowledge or copies already downloaded.
 
-## 17. Tình huống tổng hợp: migration làm thiếu liên kết
+## 17. Composite scenario: migration leaves missing links
 
-Một người dùng mất thiết bị MFA và hoàn tất recovery của tài khoản A. Trong thời gian trước đó, hệ thống chuyển sang nhà cung cấp danh tính mới. Một phần tài liệu vẫn tham chiếu định danh migration cũ, nên người dùng không thấy tài liệu sau đăng nhập.
+A user loses an MFA device and completes recovery for account A. Previously, the system migrated to a new identity provider. Some documents still reference the old migration identifier, so the user does not see those documents after signing in.
 
-Quy trình phù hợp có thể diễn ra như sau:
+An appropriate workflow may proceed as follows:
 
-1. Luồng hỗ trợ xác minh rằng người dùng đang truy cập đúng A sau recovery, thay vì tạo tài khoản mới chỉ vì không thấy tài liệu.
-2. Tác vụ đối soát kiểm tra nguồn tài khoản có thẩm quyền và manifest migration, không chỉ search index.
-3. Các tài liệu liên quan được đưa vào danh sách cần xem xét và được bảo vệ khỏi cleanup tự động trong phạm vi thời hạn được phép.
-4. Hệ thống xác nhận quan hệ giữa định danh cũ và A, đồng thời kiểm tra tenant và quyền của từng nhóm tài liệu.
-5. Một manifest sửa liệt kê tài nguyên và phiên bản quan hệ; tài liệu thuộc tổ chức khác không được tự nhập vào.
-6. Worker ghi thay đổi có điều kiện, lưu kết quả và sự kiện bền vững, rồi cập nhật các bản chiếu cần thiết.
-7. Đối soát xác nhận quyền truy cập đúng và giải phóng trạng thái tạm giữ khi đủ điều kiện.
+1. Support verifies the user is accessing the right account A after recovery, rather than creating a new account merely because documents are missing.
+2. Reconciliation inspects authoritative account sources and migration manifests, not just the search index.
+3. Affected documents are placed on a review list and protected from automated cleanup within permitted time bounds.
+4. The system confirms the relationship between the old identifier and A, checking tenant and permissions for each document group.
+5. A repair manifest lists resources and relationship versions; documents belonging to other organizations are not pulled in automatically.
+6. Workers apply conditional writes, save outcomes and durable events, then update necessary projections.
+7. Reconciliation confirms proper access rights and releases temporary hold states when eligible.
 
-Giả sử một tài liệu đổi chủ hợp lệ giữa bước 5 và 6. Worker phải báo xung đột cho tài liệu đó, không ép chuyển lại theo manifest cũ. Các tài liệu đã sửa và tài liệu còn chờ được ghi riêng để không mô tả cả lô là hoàn tất.
+Suppose a document legitimately changes owners between steps 5 and 6. The worker must report a conflict for that document rather than forcing a reassignment from the stale manifest. Repaired and pending documents are recorded separately so the whole batch is not marked complete.
 
-Giả sử thay vào đó chỉ có email trùng nhưng không có căn cứ migration hoặc quyền đối với tài khoản cũ. Hệ thống không đủ điều kiện gán lại tài liệu. Có thể cần xác minh thêm hoặc một quyết định xử lý dữ liệu khác theo chính sách; không được dùng nhu cầu hỗ trợ nhanh để bỏ qua căn cứ sở hữu.
+Suppose instead there is only a matching email with no migration basis or authority over the old account. The system lacks eligibility to reassign the documents. Additional verification or a different data-disposition decision per policy may be needed; urgent support needs must not bypass ownership evidence.
 
-## 18. Những lỗi thiết kế cần tránh
+## 18. Design mistakes to avoid
 
-| Lỗi | Hệ quả | Kiểm soát phù hợp |
+| Mistake | Consequence | Appropriate control |
 |---|---|---|
-| Timeout bị coi là owner không tồn tại | Xóa hoặc chuyển dữ liệu nhầm | Có trạng thái chưa xác định và đối soát nguồn có thẩm quyền |
-| Trùng email là gán lại owner | Lộ dữ liệu khi email đổi chủ | Dùng định danh ổn định và căn cứ quan hệ |
-| Recovery luôn tạo account ID mới | Đứt liên kết tài nguyên cũ | Giữ định danh hoặc có migration được kiểm soát |
-| Thay mọi ID cũ bằng ID đích | Viết sai actor lịch sử và ý nghĩa quan hệ | Phân loại từng loại tham chiếu |
-| Cách ly đồng nghĩa với cấp quyền xem | Người yêu cầu đọc được dữ liệu chưa xác minh | Tách preservation khỏi authorization |
-| Sửa database nhưng bỏ qua URL chia sẻ | Đường truy cập cũ vẫn làm lộ dữ liệu | Kiểm tra tác động ở các nơi thực thi quyền |
-| Gán lại recovery token như dữ liệu thường | Bí mật cũ cấp quyền cho chủ thể mới | Xử lý thông tin xác thực theo mục đích và vòng đời riêng |
-| Retry sửa lại tài nguyên đã đổi | Ghi đè thay đổi hợp lệ hoặc gán hai đích | Phiên bản, ghi có điều kiện và idempotency |
-| Quarantine không có thời hạn đánh giá | Tích tụ dữ liệu bị bỏ quên | Có chủ thể chịu trách nhiệm và vòng đời xử lý |
-| Rollback hàng loạt không kiểm tra trạng thái | Làm hỏng dữ liệu phát sinh sau sửa | Kế hoạch khắc phục có phạm vi và kiểm tra lại |
+| Treating timeout as non-existent owner | Erroneous data deletion or transfer | Maintain undetermined state and reconcile against authoritative source |
+| Reassigning owner solely on email match | Data leak when email changes hands | Use stable identifiers and relationship basis |
+| Recovery always creates a new account ID | Breaking links to old resources | Keep identifier or use controlled migration |
+| Replacing all old IDs with target ID | Corrupting historical actors and relationship semantics | Classify each type of reference |
+| Treating quarantine as granting view permission | Requester reads unverified data | Separate preservation from authorization |
+| Fixing database while ignoring sharing URLs | Old access paths still leak data | Check impact across all permission-enforcing points |
+| Reassigning recovery tokens like ordinary data | Old secrets grant authority to new principals | Handle credentials by dedicated purpose and lifecycle |
+| Retries modifying an already-changed resource | Overwriting valid changes or assigning two targets | Versions, conditional writes, and idempotency |
+| Quarantine without review deadline | Accumulating abandoned data | Assign accountable owner and handling lifecycle |
+| Bulk rollback without checking state | Corrupting post-repair data | Scoped remediation plan and re-verification |
 
-Xử lý bản ghi mồ côi an toàn bắt đầu từ việc xác minh có thực sự mất liên kết hay không, sau đó giữ dữ liệu và quyền truy cập trong những ranh giới riêng. Trong account recovery, một liên kết chỉ nên được khôi phục khi có căn cứ về chủ thể, tài nguyên và thẩm quyền; việc làm cho dữ liệu xuất hiện trở lại không được đánh đổi bằng nguy cơ đưa dữ liệu của người khác vào sai tài khoản.
+Safe handling of orphaned records starts by verifying whether a link is genuinely broken, then keeping data and access rights within separate boundaries. In account recovery, a link should be restored only when there is solid basis regarding principal, resource, and authority; making data reappear must never come at the cost of putting someone else's data into the wrong account.

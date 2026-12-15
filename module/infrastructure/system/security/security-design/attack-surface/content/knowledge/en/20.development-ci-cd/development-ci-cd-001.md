@@ -1,95 +1,95 @@
 # Source repository
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định các thành phần của source repository và các điểm truy cập trong hệ thống quản lý mã nguồn.
-- Lập bản đồ repository hosting, Git endpoint, branch, tag, fork, mirror, submodule, LFS và các tích hợp.
-- Đánh giá rủi ro từ visibility, membership, token, SSH key, deploy key, service account và quyền quản trị.
-- Thiết kế bảo vệ branch, tag, pull request/merge request và quy trình review.
-- Nhận diện secret, dữ liệu nhạy cảm và mã độc có thể tồn tại trong lịch sử Git, object, release hoặc fork.
-- Kiểm soát webhook, Git application, OAuth integration, bot, package và artifact liên kết với repository.
-- Bảo vệ tính toàn vẹn của commit, tag, release và provenance của source.
-- Giám sát truy cập, thay đổi quyền, force push, secret exposure và hoạt động bất thường.
-- Kiểm tra source repository trong phạm vi được phê duyệt bằng phương pháp read-only và bằng chứng có thể kiểm chứng.
+- Identify the components of a source repository and the entry points in a source code management system.
+- Map repository hosting, Git endpoints, branches, tags, forks, mirrors, submodules, LFS, and integrations.
+- Assess risks from visibility, membership, tokens, SSH keys, deploy keys, service accounts, and administrative permissions.
+- Design protections for branches, tags, pull requests/merge requests, and review workflows.
+- Identify secrets, sensitive data, and malicious code that may exist in Git history, objects, releases, or forks.
+- Control webhooks, Git applications, OAuth integrations, bots, packages, and artifacts linked to a repository.
+- Protect the integrity of commits, tags, releases, and source provenance.
+- Monitor access, permission changes, force pushes, secret exposure, and anomalous activity.
+- Test source repositories within an approved scope using read-only methods and verifiable evidence.
 
-## 1. Source repository là gì?
+## 1. What is a source repository?
 
-**Source repository** là nơi lưu trữ, quản lý phiên bản và cộng tác trên mã nguồn cùng các tài nguyên liên quan tới phần mềm. Repository có thể nằm trên nền tảng cloud như GitHub, GitLab, Bitbucket hoặc Azure Repos, hay trên hệ thống Git server tự quản trị.
+A **source repository** is a place for storing, versioning, and collaborating on source code and software-related resources. A repository may reside on a cloud platform such as GitHub, GitLab, Bitbucket, or Azure Repos, or on a self-managed Git server.
 
-Một repository thường chứa:
-- Source code, script, cấu hình và file build.
-- Git history gồm commit, tree, blob, tag và ref.
-- Branch phục vụ phát triển và phát hành.
-- Pull request hoặc merge request cùng review discussion.
-- File cấu hình build, test, lint và deployment.
-- Dependency manifest, lockfile và package metadata.
-- Documentation, issue, release note và attachment.
-- CODEOWNERS, policy và cấu hình repository.
-- Git submodule, Git LFS pointer và nội dung liên kết.
-- Workflow CI/CD hoặc cấu hình tích hợp với hệ thống khác.
+A repository typically contains:
+- Source code, scripts, configurations, and build files.
+- Git history including commits, trees, blobs, tags, and refs.
+- Branches used for development and release.
+- Pull requests or merge requests along with review discussions.
+- Build, test, lint, and deployment configuration files.
+- Dependency manifests, lockfiles, and package metadata.
+- Documentation, issues, release notes, and attachments.
+- CODEOWNERS, policies, and repository configurations.
+- Git submodules, Git LFS pointers, and linked content.
+- CI/CD workflows or integration configurations with other systems.
 
-Repository không chỉ là thư mục chứa file hiện tại. Git history, fork, mirror, cache, clone cục bộ và artifact được tạo từ repository cũng có thể chứa dữ liệu nhạy cảm hoặc mã độc.
+A repository is not just the directory containing current files. Git history, forks, mirrors, caches, local clones, and artifacts generated from the repository can also contain sensitive data or malicious code.
 
-## 2. Vì sao source repository thuộc attack surface?
+## 2. Why is a source repository part of the attack surface?
 
-Source repository là gốc tin cậy của quá trình phát triển phần mềm. Người có quyền sửa source hoặc thay đổi quy trình review có thể ảnh hưởng tới phần mềm được build và phát hành.
+The source repository is the root of trust in the software development process. Anyone with permission to modify source code or alter the review process can affect the software that is built and released.
 
-Rủi ro không chỉ đến từ việc đọc mã nguồn. Một principal có quyền ghi có thể:
-- Thay đổi logic ứng dụng hoặc thêm mã độc.
-- Thay đổi dependency, lockfile hoặc build script.
-- Sửa workflow để lấy secret hoặc thay artifact.
-- Thay đổi branch protection hoặc CODEOWNERS.
-- Xóa hoặc viết lại lịch sử để che giấu hoạt động.
-- Thay tag hoặc release để trỏ tới commit khác.
-- Thêm webhook, app hoặc deploy key có quyền rộng.
-- Đưa dữ liệu nhạy cảm vào commit, issue, release hoặc package.
-- Tạo đường đi từ fork hoặc submodule không tin cậy vào repository chính.
+Risk does not come only from reading source code. A principal with write access can:
+- Modify application logic or inject malicious code.
+- Modify dependencies, lockfiles, or build scripts.
+- Modify workflows to exfiltrate secrets or alter artifacts.
+- Alter branch protection or CODEOWNERS.
+- Delete or rewrite history to conceal activity.
+- Modify tags or releases to point to different commits.
+- Add webhooks, apps, or deploy keys with overly broad permissions.
+- Introduce sensitive data into commits, issues, releases, or packages.
+- Create paths from untrusted forks or submodules into the main repository.
 
-### 2.1. Các tài sản cần kiểm kê
+### 2.1. Assets to inventory
 
-- Repository và project/group/organization chứa repository.
-- Git HTTPS/SSH endpoint và API.
-- Branch, tag, release và protected ref.
-- User, team, bot, service account và external collaborator.
-- SSH key, personal access token, app token và deploy key.
-- Pull request/merge request và approval rule.
-- CODEOWNERS, branch rule và repository ruleset.
-- Fork, mirror, archive và clone được quản lý.
-- Submodule, Git LFS và dependency source.
-- Webhook, Git App, OAuth app và integration.
-- Package registry, release asset và build artifact.
-- CI workflow, runner permission và deployment environment.
-- Secret scanning, audit log và backup.
+- Repositories and the projects/groups/organizations containing them.
+- Git HTTPS/SSH endpoints and APIs.
+- Branches, tags, releases, and protected refs.
+- Users, teams, bots, service accounts, and external collaborators.
+- SSH keys, personal access tokens, app tokens, and deploy keys.
+- Pull requests/merge requests and approval rules.
+- CODEOWNERS, branch rules, and repository rulesets.
+- Managed forks, mirrors, archives, and clones.
+- Submodules, Git LFS, and dependency sources.
+- Webhooks, Git Apps, OAuth apps, and integrations.
+- Package registries, release assets, and build artifacts.
+- CI workflows, runner permissions, and deployment environments.
+- Secret scanning, audit logs, and backups.
 
-### 2.2. Inventory tối thiểu
+### 2.2. Minimum inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Repository ID | ID ổn định của repository |
-| Name/URL | Tên và canonical URL |
-| Platform | Git hosting hoặc self-hosted server |
-| Owner | Organization, group, project và nhóm chịu trách nhiệm |
-| Visibility | Private, internal hoặc public |
-| Purpose/classification | Mục đích và mức nhạy cảm |
-| Default branch | Branch mặc định |
-| Protected refs | Branch/tag có rule bảo vệ |
-| Members | User, team, bot và external collaborator |
-| Write/admin access | Principal có quyền ghi hoặc quản trị |
-| Authentication | SSO, MFA, SSH, token và app identity |
-| Integrations | Webhook, app, bot và CI connection |
-| Forks/mirrors | Fork, mirror và bản sao được quản lý |
-| Secrets policy | Scanning, push protection và rotation |
-| Integrity | Commit/tag signing và release provenance |
-| Audit/backup | Log, retention và khả năng phục hồi |
-| Review | Owner, evidence, exception và ngày rà soát |
+| Repository ID | Stable identifier of the repository |
+| Name/URL | Name and canonical URL |
+| Platform | Git hosting or self-hosted server |
+| Owner | Organization, group, project, and responsible team |
+| Visibility | Private, internal, or public |
+| Purpose/classification | Purpose and sensitivity level |
+| Default branch | Default branch |
+| Protected refs | Branches/tags with protection rules |
+| Members | Users, teams, bots, and external collaborators |
+| Write/admin access | Principals with write or administrative permissions |
+| Authentication | SSO, MFA, SSH, tokens, and app identities |
+| Integrations | Webhooks, apps, bots, and CI connections |
+| Forks/mirrors | Forks, mirrors, and managed copies |
+| Secrets policy | Scanning, push protection, and rotation |
+| Integrity | Commit/tag signing and release provenance |
+| Audit/backup | Logs, retention, and recoverability |
+| Review | Owner, evidence, exceptions, and review date |
 
-Inventory cần liên kết repository với application, owner, deployment pipeline, package registry và production service sử dụng source đó.
+The inventory needs to link repositories with the applications, owners, deployment pipelines, package registries, and production services that use that source.
 
-## 3. Kiến trúc và ranh giới tin cậy
+## 3. Architecture and trust boundaries
 
-Một luồng source điển hình bắt đầu từ developer workstation, đi qua Git hosting và review, sau đó được CI system checkout, build, test và tạo artifact.
+A typical source flow starts from a developer workstation, goes through Git hosting and review, and is then checked out, built, tested, and packaged into artifacts by the CI system.
 
 ~~~mermaid
 flowchart LR
@@ -106,267 +106,267 @@ flowchart LR
     C --> L[Audit and backup]
 ~~~
 
-Sơ đồ là mô hình khái niệm. Có tổ chức dùng self-hosted Git, mirror nhiều region, merge queue hoặc build service riêng. Cần xác định đâu là source of truth và nơi nào có quyền thay đổi source hoặc release.
+The diagram is a conceptual model. Some organizations use self-hosted Git, multi-region mirrors, merge queues, or dedicated build services. It is necessary to determine what the source of truth is and where permissions exist to modify source or releases.
 
-### 3.1. Ranh giới tin cậy
+### 3.1. Trust boundaries
 
-- Developer workstation và credential lưu trên máy.
-- Git hosting UI, API, SSH và HTTPS endpoint.
-- Repository chính và branch/tag được bảo vệ.
-- Fork của nhân viên, đối tác hoặc public contributor.
-- Pull request từ branch hoặc repository không tin cậy.
-- Bot, app, webhook và integration.
-- CI runner, build service và deployment environment.
-- Package registry và artifact store.
-- Mirror, backup, clone và Git LFS storage.
-- Organization identity provider và audit system.
+- Developer workstations and credentials stored on machines.
+- Git hosting UI, API, SSH, and HTTPS endpoints.
+- Main repositories and protected branches/tags.
+- Forks of employees, partners, or public contributors.
+- Pull requests from untrusted branches or repositories.
+- Bots, apps, webhooks, and integrations.
+- CI runners, build services, and deployment environments.
+- Package registries and artifact stores.
+- Mirrors, backups, clones, and Git LFS storage.
+- Organization identity providers and audit systems.
 
-### 3.2. Câu hỏi lập bản đồ
+### 3.2. Mapping questions
 
-- Repository nào là source of truth?
-- Ai có quyền đọc, ghi, merge và admin?
-- Branch hoặc tag nào có thể phát hành production?
-- Có fork public hoặc mirror bên ngoài không?
-- Pull request từ fork có chạy workflow nào?
-- App hoặc bot nào có quyền truy cập repository?
-- Secret có thể được workflow đọc trong ngữ cảnh nào?
-- Submodule và dependency lấy từ nguồn nào?
-- Release artifact có liên kết tới commit cụ thể không?
-- Audit log được giữ ở đâu và ai có thể xóa?
+- Which repository is the source of truth?
+- Who has read, write, merge, and admin permissions?
+- Which branches or tags can release to production?
+- Are there public forks or external mirrors?
+- Which workflows do pull requests from forks execute?
+- Which apps or bots have access to the repository?
+- Under what context can workflows read secrets?
+- Where are submodules and dependencies fetched from?
+- Are release artifacts linked to specific commits?
+- Where are audit logs stored, and who can delete them?
 
-## 4. Repository hosting và visibility
+## 4. Repository hosting and visibility
 
-Visibility xác định ai có thể khám phá hoặc truy cập repository. Tên gọi và semantics khác nhau giữa nền tảng.
+Visibility determines who can discover or access a repository. Naming and semantics differ across platforms.
 
-Các mức phổ biến:
-- **Private:** chỉ principal được cấp quyền mới truy cập.
-- **Internal:** người dùng thuộc enterprise hoặc organization có thể truy cập theo policy.
-- **Public:** mọi người có thể xem nội dung công khai.
+Common levels:
+- **Private:** only authorized principals can access.
+- **Internal:** users belonging to the enterprise or organization can access according to policy.
+- **Public:** anyone can view public content.
 
-### 4.1. Public repository
+### 4.1. Public repositories
 
-Public repository có thể là chủ đích cho open source, SDK hoặc tài liệu. Cần review nội dung hiện tại và toàn bộ history trước khi public.
+A public repository may be intentional for open source, SDKs, or documentation. Current content and the entire history must be reviewed before making a repository public.
 
-Rủi ro:
-- Secret hoặc dữ liệu nội bộ bị công khai.
-- Internal hostname, topology và endpoint bị lộ.
-- File cấu hình hoặc sample chứa dữ liệu thật.
-- Issue, discussion, release asset hoặc package để lộ thông tin khác source.
-- Contributor không tin cậy gửi pull request có nội dung độc hại.
+Risks:
+- Secrets or internal data become public.
+- Internal hostnames, topology, and endpoints are exposed.
+- Configuration files or samples contain real data.
+- Issues, discussions, release assets, or packages expose non-source information.
+- Untrusted contributors submit pull requests with malicious content.
 
-### 4.2. Private không đồng nghĩa an toàn
+### 4.2. Private does not mean safe
 
-Private repository vẫn có thể bị lộ qua:
-- Token hoặc SSH key bị đánh cắp.
-- External collaborator không còn cần quyền.
-- App cài đặt với quyền quá rộng.
-- Fork private được giữ sau khi nhân viên rời tổ chức.
-- Mirror hoặc backup không có access control tương đương.
-- Download archive, clone hoặc artifact được lưu ở nơi khác.
+A private repository can still be exposed through:
+- Stolen tokens or SSH keys.
+- External collaborators who no longer need access.
+- Installed apps with overly broad permissions.
+- Private forks retained after an employee leaves the organization.
+- Mirrors or backups lacking equivalent access controls.
+- Downloaded archives, clones, or artifacts stored elsewhere.
 
 ### 4.3. Internal visibility
 
-Internal repository có thể hữu ích cho chia sẻ trong enterprise, nhưng không nên mặc định mọi nhân viên đều cần quyền đọc. Phân loại source theo độ nhạy cảm, intellectual property và khả năng chứa secret.
+Internal repositories can be useful for sharing within an enterprise, but every employee should not be granted read access by default. Classify source code by sensitivity, intellectual property, and the likelihood of containing secrets.
 
-### 4.4. Thay đổi visibility
+### 4.4. Changing visibility
 
-Chuyển private thành public là thay đổi có tác động lớn. Trước khi thay đổi:
-- Quét file hiện tại và toàn bộ history.
-- Kiểm tra issue, discussion, release, package và attachment.
-- Xác nhận license, owner và quyền công bố.
-- Xem xét fork, mirror và artifact liên quan.
-- Có approval và audit.
-- Kiểm tra lại sau khi thay đổi.
+Changing a repository from private to public is a high-impact change. Before changing:
+- Scan current files and the entire history.
+- Check issues, discussions, releases, packages, and attachments.
+- Confirm the license, owner, and publication authorization.
+- Review related forks, mirrors, and artifacts.
+- Obtain approval and record audit logs.
+- Re-verify after the change.
 
-## 5. Identity và quyền truy cập repository
+## 5. Identity and repository access permissions
 
-Repository access cần được cấp theo vai trò và nhiệm vụ thực tế. Tên role khác nhau theo nền tảng, nhưng thường có các nhóm quyền đọc, triage, ghi, maintain và admin.
+Repository access must be granted based on actual roles and duties. Role names vary by platform, but typically include read, triage, write, maintain, and admin permission groups.
 
-### 5.1. Human identity
+### 5.1. Human identities
 
-Mỗi developer và operator dùng danh tính cá nhân gắn với identity provider của tổ chức. Tránh tài khoản dùng chung vì không thể truy vết hành động đáng tin cậy.
+Each developer and operator uses an individual identity tied to the organization's identity provider. Avoid shared accounts because actions cannot be reliably traced.
 
-### 5.2. Team và group
+### 5.2. Teams and groups
 
-Ưu tiên cấp quyền qua team/group có owner và quy trình lifecycle. Rà soát thành viên khi đổi nhóm, đổi dự án hoặc nghỉ việc.
+Prefer granting permissions through teams/groups with owners and lifecycle processes. Review membership when changing teams, changing projects, or offboarding.
 
-### 5.3. External collaborator
+### 5.3. External collaborators
 
-Đối tác, contractor và contributor bên ngoài cần:
-- Owner nội bộ.
-- Repository và permission cụ thể.
-- Thời hạn truy cập hoặc lịch review.
-- MFA/SSO theo policy.
-- Quy trình thu hồi khi hợp đồng kết thúc.
+Partners, contractors, and external contributors require:
+- An internal owner.
+- Specific repositories and permissions.
+- Access expiration or a review schedule.
+- MFA/SSO according to policy.
+- A revocation process when contracts end.
 
-### 5.4. Bot và machine identity
+### 5.4. Bots and machine identities
 
-Bot, service account và automation cần danh tính riêng, mục đích rõ và credential có thể rotation. Không dùng tài khoản cá nhân của developer cho automation dài hạn.
+Bots, service accounts, and automation require dedicated identities, clear purposes, and rotatable credentials. Do not use a developer's personal account for long-term automation.
 
-### 5.5. Quyền admin
+### 5.5. Admin permissions
 
-Admin có thể thay đổi visibility, member, branch rule, webhook, app, secret và repository setting. Giới hạn số admin, dùng privileged access workflow và audit thay đổi.
+Admins can change visibility, members, branch rules, webhooks, apps, secrets, and repository settings. Limit the number of admins, use privileged access workflows, and audit changes.
 
 ### 5.6. Least privilege
 
-Tách các quyền:
+Separate permissions:
 - Read source.
-- Push branch.
-- Approve review.
-- Merge protected branch.
-- Create/release tag.
-- Manage webhook/app.
+- Push branches.
+- Approve reviews.
+- Merge protected branches.
+- Create/release tags.
+- Manage webhooks/apps.
 - Manage secrets and environments.
 - Change repository settings.
-- Delete hoặc transfer repository.
+- Delete or transfer repositories.
 
-Không cấp quyền admin chỉ vì người dùng cần merge code hoặc xem CI status.
+Do not grant admin permissions just because a user needs to merge code or view CI status.
 
-## 6. Authentication: SSO, MFA, SSH và HTTPS
+## 6. Authentication: SSO, MFA, SSH, and HTTPS
 
-Git hosting thường hỗ trợ nhiều phương thức authentication.
+Git hosting platforms typically support multiple authentication methods.
 
-### 6.1. SSO và MFA
+### 6.1. SSO and MFA
 
-Dùng SSO qua identity provider và yêu cầu MFA theo policy. Với enterprise, đồng bộ provisioning/deprovisioning và kiểm soát session. Xác minh cả tài khoản local hoặc account recovery path không bị bỏ qua SSO.
+Use SSO through an identity provider and require MFA per policy. For enterprise environments, synchronize provisioning/deprovisioning and control sessions. Verify that local accounts or account recovery paths cannot bypass SSO.
 
-### 6.2. SSH key
+### 6.2. SSH keys
 
-SSH key cho phép developer hoặc automation xác thực Git operation. Cần:
-- Dùng key riêng theo thiết bị hoặc workload.
-- Ưu tiên key algorithm và độ dài được tổ chức phê duyệt.
-- Bảo vệ private key bằng OS keystore hoặc hardware-backed key khi phù hợp.
-- Không chia sẻ private key.
-- Thu hồi key khi mất thiết bị hoặc đổi vai trò.
-- Theo dõi key không sử dụng và key không rõ owner.
+SSH keys allow developers or automation to authenticate Git operations. Requirements:
+- Use separate keys per device or workload.
+- Prefer organization-approved key algorithms and key lengths.
+- Protect private keys with an OS keystore or hardware-backed keys where appropriate.
+- Do not share private keys.
+- Revoke keys when devices are lost or roles change.
+- Monitor unused keys and keys without clear owners.
 
-### 6.3. HTTPS token
+### 6.3. HTTPS tokens
 
-Personal access token (PAT), OAuth token hoặc app token có thể cấp quyền qua HTTPS/API. Giới hạn scope, repository selection, expiry và owner. Ưu tiên token ngắn hạn hoặc token do app cấp khi nền tảng hỗ trợ.
+Personal access tokens (PATs), OAuth tokens, or app tokens can grant access over HTTPS/API. Limit scope, repository selection, expiry, and owner. Prefer short-lived tokens or app-issued tokens when supported by the platform.
 
-### 6.4. Credential helper
+### 6.4. Credential helpers
 
-Credential helper có thể lưu token trong OS keychain hoặc secret store. Tránh lưu token dạng plaintext trong file cấu hình, script, terminal history hoặc log.
+Credential helpers can store tokens in the OS keychain or secret store. Avoid storing plaintext tokens in configuration files, scripts, terminal history, or logs.
 
 ### 6.5. SSH agent forwarding
 
-Agent forwarding tiện cho truy cập nhiều máy nhưng có thể cho host trung gian sử dụng agent trong thời gian kết nối. Chỉ bật khi cần, tin cậy host trung gian và giới hạn session.
+Agent forwarding is convenient for accessing multiple hosts, but it can allow intermediate hosts to use the agent during the connection. Enable it only when needed, trust the intermediate host, and limit the session.
 
-### 6.6. Token rotation và revocation
+### 6.6. Token rotation and revocation
 
-Khi token nghi bị lộ:
-- Thu hồi token.
-- Xác định repository và API scope.
-- Kiểm tra audit log và operation history.
-- Xoay secret downstream nếu token đã truy cập chúng.
-- Tạo token mới với scope nhỏ và expiry rõ.
-- Xác minh automation không còn dùng token cũ.
+When a token is suspected of exposure:
+- Revoke the token.
+- Identify the repositories and API scopes.
+- Check audit logs and operation history.
+- Rotate downstream secrets if the token accessed them.
+- Create a new token with a narrow scope and clear expiry.
+- Verify that automation is no longer using the old token.
 
-## 7. Personal access token, deploy key và app permission
+## 7. Personal access tokens, deploy keys, and app permissions
 
-### 7.1. Personal access token
+### 7.1. Personal access tokens
 
-PAT gắn với user và có thể kế thừa quyền của user trong phạm vi scope. Token rộng hoặc tồn tại lâu làm tăng blast radius khi bị lộ.
+PATs are tied to a user and can inherit the user's permissions within the granted scope. Broad or long-lived tokens increase the blast radius upon exposure.
 
-Dùng fine-grained token nếu nền tảng hỗ trợ; giới hạn repository, permission và expiry. Không lưu PAT trong source hoặc workflow file.
+Use fine-grained tokens if supported by the platform; restrict repositories, permissions, and expiry. Do not store PATs in source code or workflow files.
 
-### 7.2. Deploy key
+### 7.2. Deploy keys
 
-Deploy key thường gắn với một repository và được dùng để clone hoặc push từ automation. Kiểm tra:
-- Read-only hay read/write.
-- Repository được gắn.
-- Owner và mục đích.
-- Private key được lưu ở đâu.
-- Có thể rotation và revoke không.
-- Key có được dùng chung giữa nhiều project không.
+Deploy keys are typically tied to a single repository and used to clone or push from automation. Check:
+- Whether it is read-only or read/write.
+- Which repository it is attached to.
+- Owner and purpose.
+- Where the private key is stored.
+- Whether it can be rotated and revoked.
+- Whether the key is shared across multiple projects.
 
-Không cấp write access nếu job chỉ cần checkout source.
+Do not grant write access if a job only needs to check out source code.
 
-### 7.3. Git App và OAuth App
+### 7.3. Git Apps and OAuth Apps
 
-App có thể được cài ở cấp organization hoặc repository và yêu cầu quyền đọc/ghi. Review requested permissions, installed repositories, webhook subscriptions, token expiry và app owner.
+Apps can be installed at the organization or repository level and request read/write permissions. Review requested permissions, installed repositories, webhook subscriptions, token expiry, and app owners.
 
-Gỡ app không còn owner hoặc không còn use case. Kiểm tra quyền thực tế sau khi thay đổi.
+Remove apps that no longer have an owner or use case. Verify effective permissions after changes.
 
-### 7.4. Machine user
+### 7.4. Machine users
 
-Nếu nền tảng yêu cầu machine user, dùng identity chuyên biệt, owner rõ, MFA/SSO theo khả năng và credential rotation. Không để tài khoản machine có quyền admin toàn organization nếu chỉ cần một repository.
+If a platform requires machine users, use dedicated identities with clear owners, MFA/SSO where possible, and credential rotation. Do not give a machine account organization-wide admin permissions if it only needs a single repository.
 
-### 7.5. Permission review
+### 7.5. Permission reviews
 
-Rà soát quyền định kỳ và sau sự kiện:
-- Nhân viên rời tổ chức.
-- Đổi team hoặc project.
-- Đối tác kết thúc hợp đồng.
-- App hoặc bot bị thay thế.
-- Token không còn hoạt động.
-- Repository chuyển owner hoặc visibility.
+Review permissions periodically and after events:
+- An employee leaves the organization.
+- Team or project changes.
+- A partner contract ends.
+- An app or bot is replaced.
+- A token becomes inactive.
+- A repository changes owner or visibility.
 
-## 8. Branch, tag và protected refs
+## 8. Branches, tags, and protected refs
 
-Branch và tag là các tham chiếu tới commit. Một branch hoặc tag có thể quyết định source được build và phát hành.
+Branches and tags are references to commits. A branch or tag can determine which source is built and released.
 
 ### 8.1. Default branch
 
-Bảo vệ default branch bằng review, status check và hạn chế force push/deletion. Không cho phép direct push nếu quy trình yêu cầu pull request.
+Protect the default branch with reviews, status checks, and restrictions on force pushes/deletions. Disallow direct pushes if the process requires pull requests.
 
-### 8.2. Protected branch và ruleset
+### 8.2. Protected branches and rulesets
 
-Các rule thường gặp:
-- Require pull request/merge request.
-- Require approval từ reviewer đủ điều kiện.
+Common rules:
+- Require pull requests/merge requests.
+- Require approvals from qualified reviewers.
 - Require status checks.
-- Dismiss stale approvals khi code thay đổi.
-- Require review từ CODEOWNERS.
-- Require signed commits nếu policy yêu cầu.
-- Block force push và branch deletion.
-- Restrict who can push hoặc merge.
-- Require linear history hoặc merge queue nếu phù hợp.
+- Dismiss stale approvals when code changes.
+- Require review from CODEOWNERS.
+- Require signed commits if required by policy.
+- Block force pushes and branch deletions.
+- Restrict who can push or merge.
+- Require linear history or merge queues where appropriate.
 
-Cần kiểm tra rule có thực sự áp dụng cho branch quan trọng và có bypass principal nào.
+Verify that rules actually apply to critical branches and check which principals can bypass them.
 
 ### 8.3. Tag protection
 
-Release tag có thể được dùng để build artifact production. Bảo vệ tag pattern, hạn chế tạo/xóa/di chuyển tag và ghi lại release source commit.
+Release tags can be used to build production artifacts. Protect tag patterns, restrict creating/deleting/moving tags, and record the release source commit.
 
-### 8.4. Force push
+### 8.4. Force pushes
 
-Force push có thể viết lại branch history và làm mất dấu vết review hoặc thay đổi source đã được phê duyệt. Chỉ cho phép ngoại lệ có owner, lý do và audit.
+Force pushes can rewrite branch history, lose review trails, or alter approved source code. Allow exceptions only with an owner, justification, and audit trail.
 
 ### 8.5. Branch deletion
 
-Không xóa branch release hoặc branch đang được dùng làm evidence trước khi xác nhận retention và traceability. Branch feature có thể được dọn sau merge theo policy.
+Do not delete release branches or branches used as evidence before confirming retention and traceability. Feature branches can be cleaned up after merging according to policy.
 
-### 8.6. Bypass list
+### 8.6. Bypass lists
 
-Admin hoặc bot có thể bypass branch rule tùy nền tảng. Bypass cần rất hạn chế, có audit và review. Rule không có ý nghĩa nếu quá nhiều principal có thể bỏ qua.
+Admins or bots may be able to bypass branch rules depending on the platform. Bypasses must be strictly limited, audited, and reviewed. Rules are meaningless if too many principals can bypass them.
 
-## 9. Pull request, merge request và code review
+## 9. Pull requests, merge requests, and code review
 
-Pull request/merge request là ranh giới đưa thay đổi từ contributor vào repository chính.
+Pull requests/merge requests are the boundary for bringing changes from contributors into the main repository.
 
-Rủi ro:
-- Reviewer phê duyệt nhưng code thay đổi sau đó.
-- Self-approval hoặc reviewer không độc lập.
-- CODEOWNERS thiếu path quan trọng.
-- Bot tự approve hoặc merge ngoài policy.
-- Pull request từ fork kích hoạt workflow có quyền cao.
-- Diff lớn, binary hoặc generated file che giấu thay đổi.
-- Review bỏ sót dependency hoặc workflow modification.
+Risks:
+- Reviewers approve, but code changes afterward.
+- Self-approval or non-independent reviewers.
+- CODEOWNERS missing critical paths.
+- Bots auto-approve or merge outside policy.
+- Pull requests from forks trigger high-privilege workflows.
+- Large diffs, binaries, or generated files conceal changes.
+- Reviews miss dependency or workflow modifications.
 
-### 9.1. Review độc lập
+### 9.1. Independent review
 
-Yêu cầu reviewer phù hợp với vùng code. Tách author khỏi approver cho thay đổi nhạy cảm. Với quyền đặc biệt, deployment, authentication hoặc cryptography, yêu cầu owner chuyên môn.
+Require reviewers appropriate for the code area. Separate authors from approvers for sensitive changes. For privileged permissions, deployment, authentication, or cryptography, require specialized owners.
 
-### 9.2. Stale approval
+### 9.2. Stale approvals
 
-Khi commit mới được push sau approval, approval cũ có thể không còn đại diện cho code cuối cùng. Cấu hình dismiss stale approval hoặc yêu cầu re-approval.
+When new commits are pushed after approval, previous approvals may no longer represent the final code. Configure stale approval dismissal or require re-approval.
 
 ### 9.3. CODEOWNERS
 
-CODEOWNERS xác định owner theo path để hỗ trợ review. Bảo vệ chính file CODEOWNERS và kiểm tra rule match theo thứ tự nền tảng. Không để contributor tự loại bỏ owner khỏi path nhạy cảm mà không có review độc lập.
+CODEOWNERS defines owners by path to support reviews. Protect the CODEOWNERS file itself and check rule matching order per platform behavior. Do not allow contributors to remove owners from sensitive paths without independent review.
 
-Ví dụ nội dung CODEOWNERS:
+Example CODEOWNERS content:
 
 ~~~text
 # Example ownership rules
@@ -376,655 +376,655 @@ Ví dụ nội dung CODEOWNERS:
 /deploy/ @release-engineering
 ~~~
 
-Tên team trong ví dụ chỉ minh họa. Cần dùng cú pháp và team slug phù hợp với Git hosting thực tế.
+Team names in the example are illustrative only. Use syntax and team slugs compatible with the actual Git hosting platform.
 
-### 9.4. Status check
+### 9.4. Status checks
 
-Status check cần gắn với commit cụ thể và nguồn đáng tin. Kiểm tra check name, provider, branch context và cách xử lý check bị bỏ qua hoặc không chạy.
+Status checks must be bound to specific commits and trusted sources. Check the check name, provider, branch context, and how skipped or non-running checks are handled.
 
-### 9.5. Review workflow và generated code
+### 9.5. Reviewing workflows and generated code
 
-Review file workflow, dependency manifest, lockfile, build script, Dockerfile, Terraform, policy và code generation. Các file này có thể thay đổi quyền hoặc hành vi của pipeline mà không làm thay đổi business code.
+Review workflow files, dependency manifests, lockfiles, build scripts, Dockerfiles, Terraform, policies, and generated code. These files can alter pipeline permissions or behavior without changing business code.
 
-## 10. Git object model và lịch sử source
+## 10. Git object model and source history
 
-Git lưu dữ liệu dưới dạng object:
-- **Blob:** nội dung file.
-- **Tree:** cấu trúc thư mục và tham chiếu tới blob/tree.
-- **Commit:** snapshot tree cùng metadata và parent commit.
-- **Tag:** tham chiếu có thể chứa metadata hoặc chữ ký.
-- **Ref:** tên trỏ tới commit như branch hoặc tag.
+Git stores data as objects:
+- **Blob:** file content.
+- **Tree:** directory structure and references to blobs/trees.
+- **Commit:** tree snapshot along with metadata and parent commits.
+- **Tag:** reference that can contain metadata or a signature.
+- **Ref:** a name pointing to a commit, such as a branch or tag.
 
-Git history không phải bản sao lưu bất biến tuyệt đối. Branch có thể bị force push, tag có thể bị di chuyển và object không còn được tham chiếu có thể được dọn theo garbage collection.
+Git history is not an absolutely immutable backup. Branches can be force-pushed, tags can be moved, and unreferenced objects can be cleaned up by garbage collection.
 
-### 10.1. Secret trong history
+### 10.1. Secrets in history
 
-Xóa file secret khỏi branch hiện tại không xóa blob khỏi các commit cũ. Secret có thể vẫn nằm trong:
-- Commit cũ.
-- Branch hoặc tag khác.
-- Reflog hoặc dangling object.
-- Fork và mirror.
-- Clone cục bộ.
-- Pull request diff hoặc cache.
-- CI log và artifact.
+Deleting a secret file from the current branch does not remove blobs from older commits. Secrets may still reside in:
+- Old commits.
+- Other branches or tags.
+- Reflogs or dangling objects.
+- Forks and mirrors.
+- Local clones.
+- Pull request diffs or caches.
+- CI logs and artifacts.
 
-Nếu secret đã được commit, phải coi secret có khả năng bị lộ: revoke/rotate trước, sau đó mới xử lý history và bản sao theo incident procedure.
+If a secret has been committed, it must be treated as potentially compromised: revoke/rotate first, then remediate history and copies per incident procedures.
 
-### 10.2. History rewrite
+### 10.2. History rewrites
 
-Rebase, filter-repo hoặc force push có thể loại bỏ nội dung khỏi lịch sử đang tham chiếu, nhưng không bảo đảm xóa mọi bản sao bên ngoài. Cần xác định fork, clone, cache, backup, artifact và retention.
+Rebase, filter-repo, or force push can remove content from referenced history, but cannot guarantee removal of all external copies. Identify forks, clones, caches, backups, artifacts, and retention.
 
 ### 10.3. Commit metadata
 
-Commit author, committer, email, timestamp và message có thể tiết lộ thông tin cá nhân hoặc cấu trúc nội bộ. Kiểm tra email policy, tên nội bộ và dữ liệu không nên công khai.
+Commit author, committer, email, timestamp, and message can disclose personal information or internal structure. Check email policies, internal names, and data that should not be public.
 
-### 10.4. Dangling object
+### 10.4. Dangling objects
 
-Git object có thể không còn được branch hoặc tag tham chiếu nhưng vẫn tồn tại trong object database. Điều tra history cần hiểu object lifecycle và không giả định object không được tham chiếu đã bị xóa.
+Git objects may no longer be referenced by branches or tags while still existing in the object database. History investigations require understanding the object lifecycle and not assuming unreferenced objects are deleted.
 
-## 11. Secret scanning và bảo vệ dữ liệu trong source
+## 11. Secret scanning and data protection in source
 
-Secret thường xuất hiện do developer vô tình commit file cấu hình hoặc log. Ví dụ:
-- API key, cloud access key và PAT.
-- Private key, certificate private material.
-- Database password và connection string.
-- Signing key và deployment credential.
-- OAuth client secret, webhook secret và token.
-- Test data chứa thông tin cá nhân.
-- Backup, dump, log hoặc file export.
+Secrets frequently appear because developers accidentally commit configuration files or logs. Examples:
+- API keys, cloud access keys, and PATs.
+- Private keys and certificate private material.
+- Database passwords and connection strings.
+- Signing keys and deployment credentials.
+- OAuth client secrets, webhook secrets, and tokens.
+- Test data containing personal information.
+- Backups, dumps, logs, or export files.
 
-### 11.1. Phòng ngừa
+### 11.1. Prevention
 
-- Dùng secret manager và environment injection.
-- Cung cấp sample config không chứa credential thật.
-- Dùng .gitignore cho file local.
-- Bật secret scanning và push protection nếu có.
-- Thêm pre-commit hoặc pre-push check như lớp hỗ trợ.
-- Review file mới, binary và generated output.
-- Dùng credential riêng cho development và production.
+- Use secret managers and environment injection.
+- Provide sample configs without real credentials.
+- Use `.gitignore` for local files.
+- Enable secret scanning and push protection where available.
+- Add pre-commit or pre-push checks as a supporting layer.
+- Review new files, binaries, and generated output.
+- Use separate credentials for development and production.
 
-### 11.2. .gitignore không phải biện pháp xóa dữ liệu
+### 11.2. `.gitignore` is not a data removal control
 
-.gitignore chỉ ảnh hưởng file chưa được track hoặc được xử lý theo trạng thái phù hợp. Nó không tự loại file đã commit khỏi history. Cần xác minh file có đang được Git track không.
+`.gitignore` only affects untracked files or files handled in an appropriate state. It does not automatically remove already-committed files from history. Verify whether a file is currently tracked by Git.
 
 ### 11.3. Secret scanning
 
-Quét cả working tree, commit history, branch, tag và nội dung liên quan theo phạm vi công cụ hỗ trợ. Cấu hình redact output để scanner không in secret đầy đủ vào CI log.
+Scan the working tree, commit history, branches, tags, and related content as supported by the tool. Configure output redaction so the scanner does not print full secrets into CI logs.
 
 ### 11.4. Push protection
 
-Push protection có thể chặn một số secret đã nhận diện trước khi chúng được đưa vào repository. Exception cần approval, lý do và audit; không tạo allowlist rộng để bỏ qua kiểm tra.
+Push protection can block certain recognized secrets before they enter the repository. Exceptions require approval, justification, and auditing; do not create broad allowlists to bypass checks.
 
-### 11.5. Phản ứng khi phát hiện secret
+### 11.5. Responding to secret detection
 
-1. Xác định loại secret, owner và hệ thống đích.
-2. Thu hồi hoặc rotate secret ngay theo mức độ rủi ro.
-3. Xác định commit, branch, tag, fork và thời gian exposure.
-4. Kiểm tra audit log và sử dụng credential.
-5. Xử lý history và bản sao theo quy trình.
-6. Xoay credential downstream nếu cần.
-7. Bổ sung scanning, push protection và training.
+1. Identify the secret type, owner, and target system.
+2. Revoke or rotate the secret immediately based on risk severity.
+3. Identify the commits, branches, tags, forks, and exposure window.
+4. Check audit logs and credential usage.
+5. Remediate history and copies per procedure.
+6. Rotate downstream credentials if needed.
+7. Add scanning, push protection, and training.
 
-Không chỉ xóa dòng secret hoặc rewrite history rồi coi sự cố đã kết thúc.
+Do not simply delete the secret line or rewrite history and consider the incident closed.
 
-## 12. File cấu hình, build script và developer tooling
+## 12. Configuration files, build scripts, and developer tooling
 
-Source repository thường chứa file có thể thay đổi cách code được build hoặc thực thi.
+Source repositories often contain files that can alter how code is built or executed.
 
-Các vị trí cần review:
-- Dockerfile và container build context.
-- Makefile, shell script và build wrapper.
-- Maven/Gradle/npm/pnpm/yarn configuration.
-- GitHub Actions, GitLab CI hoặc pipeline definition.
-- Terraform, Helm chart và Kubernetes manifest.
-- .gitconfig, .gitattributes và .gitmodules.
-- Editor config, devcontainer và task runner.
-- Package manager hook và lifecycle script.
-- Test fixture, migration và database seed.
+Locations to review:
+- Dockerfiles and container build contexts.
+- Makefiles, shell scripts, and build wrappers.
+- Maven/Gradle/npm/pnpm/yarn configurations.
+- GitHub Actions, GitLab CI, or pipeline definitions.
+- Terraform, Helm charts, and Kubernetes manifests.
+- `.gitconfig`, `.gitattributes`, and `.gitmodules`.
+- Editor configs, devcontainers, and task runners.
+- Package manager hooks and lifecycle scripts.
+- Test fixtures, migrations, and database seeds.
 
-### 12.1. Build script
+### 12.1. Build scripts
 
-Build script có thể thực thi lệnh trên developer workstation hoặc CI runner. Review command, downloaded tool, plugin, shell expansion, network fetch và permission.
+Build scripts can execute commands on developer workstations or CI runners. Review commands, downloaded tools, plugins, shell expansions, network fetches, and permissions.
 
-### 12.2. Package lifecycle script
+### 12.2. Package lifecycle scripts
 
-Một số package manager chạy script khi install/build. Dependency hoặc script bị thay đổi có thể thực thi code trong môi trường có credential. Pin dependency và review script có quyền cao.
+Some package managers run scripts during install/build. Modified dependencies or scripts can execute code in environments holding credentials. Pin dependencies and review high-privilege scripts.
 
-### 12.3. Developer environment
+### 12.3. Developer environments
 
-Devcontainer, IDE task, plugin manifest hoặc bootstrap script có thể chạy lệnh tự động. Không chạy cấu hình từ repository không tin cậy trên máy có credential production.
+Devcontainers, IDE tasks, plugin manifests, or bootstrap scripts can execute commands automatically. Do not run configurations from untrusted repositories on machines holding production credentials.
 
 ### 12.4. Git hooks
 
-Git hook phía client thường không tự được chuyển qua clone theo cách thông thường, nhưng template, core.hooksPath hoặc tooling có thể cài hook. Self-hosted server có thể có server-side hook. Review nguồn hook và không chạy script chưa tin cậy.
+Client-side Git hooks are generally not transferred via normal clones, but templates, `core.hooksPath`, or tooling can install hooks. Self-hosted servers may have server-side hooks. Review hook sources and do not run untrusted scripts.
 
-## 13. Fork, mirror và clone
+## 13. Forks, mirrors, and clones
 
-Fork và mirror tạo thêm bản sao source, đôi khi nằm ngoài quyền kiểm soát của owner repository gốc.
+Forks and mirrors create additional copies of source code, sometimes outside the control of the original repository owner.
 
-### 13.1. Fork
+### 13.1. Forks
 
-Fork có thể thuộc user, organization hoặc namespace khác. Rủi ro gồm:
-- Source private bị copy sang nơi có policy yếu hơn.
-- Fork còn tồn tại sau khi user rời tổ chức.
-- Pull request từ fork chứa code hoặc workflow không tin cậy.
-- Secret được thêm vào fork và không được quét.
-- Fork đồng bộ chậm, chứa code hoặc dependency lỗi thời.
+Forks may belong to another user, organization, or namespace. Risks include:
+- Private source copied to a location with weaker policies.
+- Forks persisting after a user leaves the organization.
+- Pull requests from forks containing untrusted code or workflows.
+- Secrets added to forks and left unscanned.
+- Forks syncing slowly, containing outdated code or dependencies.
 
-### 13.2. Mirror
+### 13.2. Mirrors
 
-Mirror phục vụ availability, migration hoặc CI. Cần bảo vệ credential đồng bộ, destination permission, sync direction và lịch cập nhật. Tránh mirror có quyền ghi ngược vào source of truth ngoài quy trình.
+Mirrors serve availability, migration, or CI needs. Protect synchronization credentials, destination permissions, sync direction, and update schedules. Avoid mirrors having write-back permissions to the source of truth outside the standard process.
 
-### 13.3. Clone cục bộ
+### 13.3. Local clones
 
-Clone có thể chứa toàn bộ Git history và object. Máy developer cần disk encryption, screen lock, endpoint protection và quy trình xóa khi thiết bị thanh lý hoặc mất.
+Clones can contain the entire Git history and objects. Developer machines require disk encryption, screen locks, endpoint protection, and wipe procedures when devices are decommissioned or lost.
 
-### 13.4. Archive và bundle
+### 13.4. Archives and bundles
 
-Git archive, bundle và source zip có thể chứa source hoặc metadata cần bảo vệ. Kiểm soát nơi lưu, thời hạn và quyền chia sẻ.
+Git archives, bundles, and source zips can contain source or metadata needing protection. Control storage locations, retention periods, and sharing permissions.
 
-### 13.5. Xóa repository và fork
+### 13.5. Deleting repositories and forks
 
-Xóa repository gốc không bảo đảm xóa mọi fork, clone, package, artifact hoặc cache. Cần quy trình offboarding và data lifecycle cho từng bản sao.
+Deleting the original repository does not guarantee deletion of all forks, clones, packages, artifacts, or caches. Offboarding and data lifecycle processes are needed for every copy.
 
-## 14. Git submodule và external source reference
+## 14. Git submodules and external source references
 
-Submodule cho phép repository tham chiếu tới một repository khác tại commit cụ thể. File .gitmodules chứa URL và path.
+Submodules allow a repository to reference another repository at a specific commit. The `.gitmodules` file contains URLs and paths.
 
-Rủi ro:
-- Submodule URL trỏ tới repository không còn được kiểm soát.
-- Contributor thay URL sang nguồn độc hại.
-- Credential của parent repository bị dùng cho submodule.
-- CI checkout submodule tự động từ mạng không tin cậy.
-- Submodule trỏ tới commit không được review hoặc không tồn tại.
-- Recursive submodule làm mở rộng dependency graph.
+Risks:
+- Submodule URLs point to repositories no longer under control.
+- Contributors change URLs to malicious sources.
+- Parent repository credentials are used for submodules.
+- CI automatically checks out submodules over untrusted networks.
+- Submodules point to unreviewed or non-existent commits.
+- Recursive submodules expand the dependency graph.
 
-Biện pháp:
-- Allowlist host và repository nguồn.
-- Review thay đổi .gitmodules.
-- Pin commit cụ thể và xác minh owner.
-- Hạn chế credential được dùng khi checkout.
-- Không tự động cấp token rộng cho submodule ngoài tổ chức.
-- Kiểm tra recursive submodule và dependency provenance.
+Controls:
+- Allowlist source hosts and repositories.
+- Review `.gitmodules` changes.
+- Pin specific commits and verify ownership.
+- Restrict credentials used during checkout.
+- Do not automatically grant broad tokens to external submodules.
+- Inspect recursive submodules and dependency provenance.
 
-## 15. Git LFS và file lớn
+## 15. Git LFS and large files
 
-Git Large File Storage (LFS) lưu pointer trong Git repository và nội dung file ở LFS server hoặc object storage.
+Git Large File Storage (LFS) stores pointers in the Git repository and file content in an LFS server or object storage.
 
-Rủi ro:
-- File nhị phân lớn không được quét như source text.
-- LFS endpoint có policy truy cập khác Git host.
-- Credential LFS bị lộ hoặc dùng chung.
-- File cũ còn tồn tại sau khi pointer bị xóa.
-- Artifact chứa model, dataset, certificate hoặc dump nhạy cảm.
-- Clone có thể tải file lớn gây resource exhaustion.
+Risks:
+- Large binary files are not scanned like text source.
+- LFS endpoints have different access policies than the Git host.
+- LFS credentials are exposed or shared.
+- Old files persist after pointers are deleted.
+- Artifacts contain sensitive models, datasets, certificates, or dumps.
+- Clones can download large files causing resource exhaustion.
 
-Cần:
-- Kiểm soát LFS endpoint và authentication.
-- Quét file theo loại và classification.
-- Giới hạn size, quota và retention.
-- Rà soát file pointer cùng object thực.
-- Bảo vệ LFS storage và backup.
-- Xác minh xóa dữ liệu theo policy, không chỉ xóa pointer.
+Requirements:
+- Control LFS endpoints and authentication.
+- Scan files by type and classification.
+- Enforce size limits, quotas, and retention.
+- Review pointer files alongside actual objects.
+- Protect LFS storage and backups.
+- Verify data deletion per policy, not just pointer deletion.
 
-## 16. Webhook và repository integration
+## 16. Webhooks and repository integrations
 
-Webhook gửi event repository tới dịch vụ bên ngoài. Git App hoặc OAuth integration có thể đọc, ghi hoặc quản lý repository qua API.
+Webhooks send repository events to external services. Git Apps or OAuth integrations can read, write, or manage repositories via APIs.
 
-Rủi ro:
-- Webhook URL trỏ tới endpoint không còn owner.
-- Secret webhook yếu hoặc không được xác minh.
-- Event giả mạo hoặc replay.
-- App có quyền rộng hơn use case.
-- Token integration không rotation.
-- Payload webhook chứa source metadata hoặc branch name nhạy cảm.
-- Endpoint nhận webhook bị SSRF hoặc injection.
-- Bot có quyền merge hoặc thay đổi branch rule.
+Risks:
+- Webhook URLs point to endpoints without active owners.
+- Weak or unverified webhook secrets.
+- Forged or replayed events.
+- Apps having broader permissions than the use case requires.
+- Integration tokens not rotated.
+- Webhook payloads containing sensitive source metadata or branch names.
+- Webhook receiver endpoints vulnerable to SSRF or injection.
+- Bots having permissions to merge or alter branch rules.
 
-### 16.1. Bảo vệ webhook
+### 16.1. Protecting webhooks
 
-- Dùng HTTPS.
-- Xác minh signature/HMAC theo cơ chế nền tảng.
-- Dùng secret riêng, đủ mạnh và rotation.
-- Kiểm tra timestamp/event ID và chống replay nếu hỗ trợ.
-- Xác thực nguồn theo cơ chế đáng tin cậy của nền tảng.
-- Chỉ subscribe event cần thiết.
-- Giới hạn egress và destination.
-- Không tin payload trước khi xác minh chữ ký.
+- Use HTTPS.
+- Verify signatures/HMACs using platform mechanisms.
+- Use dedicated, sufficiently strong, rotatable secrets.
+- Validate timestamps/event IDs and prevent replays if supported.
+- Authenticate the source using trusted platform mechanisms.
+- Subscribe only to necessary events.
+- Restrict egress and destinations.
+- Do not trust payloads before verifying the signature.
 
-### 16.2. App permission
+### 16.2. App permissions
 
-Review app installation, repository selection, requested permissions, token lifecycle và webhook subscriptions. Ưu tiên quyền chỉ đọc khi integration không cần ghi.
+Review app installations, repository selection, requested permissions, token lifecycles, and webhook subscriptions. Prefer read-only permissions when an integration does not need write access.
 
-### 16.3. OAuth integration
+### 16.3. OAuth integrations
 
-Giới hạn scope, redirect URI và token lifetime. Kiểm tra refresh token, consent, app owner và quy trình revoke.
+Restrict scopes, redirect URIs, and token lifetimes. Review refresh tokens, consent, app owners, and revocation processes.
 
-### 16.4. Bot và automation
+### 16.4. Bots and automation
 
-Bot có thể tạo PR, label, comment hoặc merge. Hạn chế quyền, giới hạn branch và kiểm soát nguồn event kích hoạt bot. Không để bot chạy command từ comment không tin cậy với quyền cao.
+Bots can create PRs, label, comment, or merge. Limit permissions, restrict branches, and control event sources that trigger bots. Do not allow bots to execute commands from untrusted comments with high privileges.
 
-## 17. Package registry, release asset và artifact liên kết
+## 17. Package registries, release assets, and linked artifacts
 
-Repository có thể liên kết tới package registry hoặc release asset. Source và artifact cần truy vết hai chiều.
+Repositories can link to package registries or release assets. Source and artifacts require bidirectional traceability.
 
-Cần kiểm tra:
-- Ai có quyền publish package.
-- Package name/namespace và ownership.
-- Tag/version có thể bị ghi đè không.
-- Release asset có hash và provenance không.
-- Package public/private có đúng classification không.
-- Dependency registry mirror có trust policy không.
-- Artifact có chứa secret, debug symbol hoặc source map không.
-- Xóa repository có ảnh hưởng package lifecycle không.
+Items to verify:
+- Who has permission to publish packages.
+- Package names/namespaces and ownership.
+- Whether tags/versions can be overwritten.
+- Whether release assets have hashes and provenance.
+- Whether public/private package visibility matches classification.
+- Whether dependency registry mirrors have trust policies.
+- Whether artifacts contain secrets, debug symbols, or source maps.
+- Whether repository deletion affects package lifecycles.
 
-### 17.1. Package namespace
+### 17.1. Package namespaces
 
-Chiếm lại package name hoặc namespace sau khi xóa/đổi tên repository có thể tạo rủi ro dependency confusion hoặc package substitution. Kiểm soát namespace ownership và quy trình decommission.
+Reclaiming a package name or namespace after deleting or renaming a repository can create dependency confusion or package substitution risks. Control namespace ownership and decommissioning procedures.
 
-### 17.2. Immutable release
+### 17.2. Immutable releases
 
-Với release production, lưu commit SHA, tag, artifact digest và build provenance. Không chỉ dựa vào tag có thể di chuyển.
+For production releases, store the commit SHA, tag, artifact digest, and build provenance. Do not rely solely on mutable tags.
 
 ### 17.3. Artifact retention
 
-Artifact có thể chứa source map, binary, debug file, build log hoặc test data. Áp dụng classification, access control, retention và deletion policy.
+Artifacts can contain source maps, binaries, debug files, build logs, or test data. Apply classification, access control, retention, and deletion policies.
 
-## 18. Commit signing, tag signing và source integrity
+## 18. Commit signing, tag signing, and source integrity
 
-Chữ ký giúp xác minh nội dung commit/tag được ký bởi key hoặc identity tương ứng. Chữ ký không chứng minh code an toàn hoặc người ký có quyền phê duyệt thay đổi.
+Signatures help verify that commit/tag content was signed by the corresponding key or identity. A signature does not prove the code is safe or that the signer is authorized to approve changes.
 
-### 18.1. Signed commit
+### 18.1. Signed commits
 
-Có thể dùng GPG, SSH signing hoặc cơ chế nền tảng hỗ trợ. Xác minh:
-- Key thuộc đúng developer hoặc automation identity.
-- Key được bảo vệ và có lifecycle.
-- Signing policy được enforce trên protected branch nếu cần.
-- Revocation và rotation được xử lý.
-- Bot signing key không bị chia sẻ.
+GPG, SSH signing, or platform-supported mechanisms may be used. Verify:
+- Keys belong to the rightful developer or automation identity.
+- Keys are protected and have a lifecycle.
+- Signing policies are enforced on protected branches if required.
+- Revocation and rotation are handled.
+- Bot signing keys are not shared.
 
-### 18.2. Signed tag
+### 18.2. Signed tags
 
-Tag phát hành có thể được ký để xác minh release reference. Bảo vệ quyền tạo tag và kiểm tra signature trước khi build/deploy.
+Release tags can be signed to verify release references. Protect tag creation permissions and verify signatures before building/deploying.
 
-### 18.3. Verified badge không phải approval
+### 18.3. A verified badge is not an approval
 
-Verified signature chỉ xác minh quan hệ key/identity theo trust configuration. Cần review độc lập, status checks và release approval riêng.
+A verified signature only verifies the key/identity relationship according to trust configuration. Independent review, status checks, and separate release approvals are still required.
 
 ### 18.4. Source provenance
 
-Lưu metadata liên kết:
+Store metadata linking:
 - Repository canonical URL.
 - Commit SHA.
-- Tag và signature.
+- Tag and signature.
 - Builder identity.
 - Build workflow/version.
-- Dependency/materials.
+- Dependencies/materials.
 - Artifact digest.
 - Attestation/provenance.
 
-## 19. CI workflow và source trust boundary
+## 19. CI workflows and source trust boundaries
 
-Workflow CI thường được lưu cùng repository. Thay đổi workflow có thể thay đổi quyền mà code nhận được trong quá trình build.
+CI workflows are typically stored in the same repository. Modifying a workflow can change the permissions code receives during the build process.
 
-Rủi ro:
-- Pull request từ fork kích hoạt workflow.
-- Workflow dùng token có quyền write rộng.
-- Secret được cấp cho job không cần.
-- Action/plugin được tham chiếu bằng tag mutable.
-- Script tải tool từ URL không xác minh.
-- Workflow có thể sửa branch, release hoặc package.
-- Self-hosted runner giữ credential sau job.
-- Cache hoặc artifact dùng chung giữa trust domain khác nhau.
+Risks:
+- Pull requests from forks trigger workflows.
+- Workflows use tokens with broad write permissions.
+- Secrets are provided to jobs that do not need them.
+- Actions/plugins are referenced by mutable tags.
+- Scripts download tools from unverified URLs.
+- Workflows can modify branches, releases, or packages.
+- Self-hosted runners retain credentials after jobs.
+- Caches or artifacts are shared across different trust domains.
 
-### 19.1. Fork pull request
+### 19.1. Fork pull requests
 
-Không cấp secret production hoặc write token cho code không tin cậy từ fork. Tách validation job không cần secret khỏi deployment/release job. Review sự khác biệt giữa các trigger event theo nền tảng.
+Do not grant production secrets or write tokens to untrusted code from forks. Separate validation jobs that do not need secrets from deployment/release jobs. Review differences between trigger events per platform.
 
-### 19.2. Workflow permission
+### 19.2. Workflow permissions
 
-Cấp quyền token tối thiểu theo job. Read-only checkout nên là mặc định khi không cần ghi. Tách quyền package publish, release và deployment.
+Grant minimal token permissions per job. Read-only checkouts should be the default when write access is unnecessary. Separate permissions for package publishing, releasing, and deployment.
 
-### 19.3. Pin action và dependency
+### 19.3. Pinning actions and dependencies
 
-Pin action/plugin quan trọng theo immutable commit hoặc digest khi nền tảng hỗ trợ. Review source, publisher, permission và update process.
+Pin critical actions/plugins to immutable commits or digests when supported by the platform. Review the source, publisher, permissions, and update process.
 
 ### 19.4. Environment protection
 
-Production environment cần approval, branch/tag restriction, secret scope và audit. Không để workflow từ branch không tin cậy triển khai production.
+Production environments require approvals, branch/tag restrictions, secret scoping, and auditing. Do not allow workflows from untrusted branches to deploy to production.
 
-### 19.5. Self-hosted runner
+### 19.5. Self-hosted runners
 
-Runner có thể truy cập network nội bộ và credential host. Tách runner theo trust level, dùng ephemeral runner khi phù hợp và dọn workspace/cache sau job.
+Runners may have access to internal networks and host credentials. Separate runners by trust level, use ephemeral runners when appropriate, and clean up workspaces/caches after jobs.
 
-## 20. Secret, configuration và policy trong repository
+## 20. Secrets, configurations, and policies in repositories
 
-Ngoài source code, repository có thể chứa cấu hình quyết định bảo mật deployment.
+Beyond source code, repositories may contain configurations that determine deployment security.
 
-Các file cần review:
-- Environment sample và config template.
-- Kubernetes manifest, Helm chart và Kustomize overlay.
-- Terraform, CloudFormation và policy file.
-- Dockerfile, compose file và container entrypoint.
-- CI workflow và release script.
-- Database migration và seed data.
-- Certificate chain, public key và private key.
-- Test fixture, snapshot và mock response.
+Files to review:
+- Environment samples and configuration templates.
+- Kubernetes manifests, Helm charts, and Kustomize overlays.
+- Terraform, CloudFormation, and policy files.
+- Dockerfiles, compose files, and container entrypoints.
+- CI workflows and release scripts.
+- Database migrations and seed data.
+- Certificate chains, public keys, and private keys.
+- Test fixtures, snapshots, and mock responses.
 
-### 20.1. Secret reference
+### 20.1. Secret references
 
-Ưu tiên reference tới secret manager thay vì giá trị thật. Đảm bảo sample config không sao chép credential production.
+Prefer references to a secret manager over real values. Ensure sample configs do not copy production credentials.
 
-### 20.2. Policy change
+### 20.2. Policy changes
 
-Thay đổi IAM, network policy, admission policy hoặc deployment role cần review bởi owner phù hợp. CODEOWNERS và branch protection nên bao phủ thư mục nhạy cảm.
+Changes to IAM, network policies, admission policies, or deployment roles require review by appropriate owners. CODEOWNERS and branch protection should cover sensitive directories.
 
 ### 20.3. Configuration drift
 
-So sánh cấu hình trong source với cấu hình đang chạy. Repository có thể sạch nhưng deployment drift hoặc secret ngoài repository vẫn tạo rủi ro.
+Compare configurations in source against running configurations. A repository may be clean while deployment drift or out-of-band secrets still create risk.
 
-## 21. Audit log và monitoring repository
+## 21. Audit logs and repository monitoring
 
-Audit log giúp xác định ai truy cập, thay đổi hoặc quản trị repository.
+Audit logs help determine who accessed, modified, or administered a repository.
 
-### 21.1. Sự kiện cần thu thập
+### 21.1. Events to collect
 
-- Login, SSO, MFA và session event.
-- Clone, fetch và API access nếu nền tảng ghi nhận.
-- Member/team permission change.
-- Visibility, transfer hoặc delete repository.
-- Branch/tag create, delete và force push.
-- Pull request approval, merge và bypass.
-- Ruleset, CODEOWNERS và security setting change.
-- Token, deploy key, SSH key và app installation.
-- Webhook create/update/delete và delivery failure.
-- Secret scanning alert và push protection bypass.
-- Release/package publish hoặc overwrite.
-- Workflow permission và environment change.
+- Login, SSO, MFA, and session events.
+- Clone, fetch, and API access if logged by the platform.
+- Member/team permission changes.
+- Repository visibility changes, transfers, or deletions.
+- Branch/tag creation, deletion, and force pushes.
+- Pull request approvals, merges, and bypasses.
+- Ruleset, CODEOWNERS, and security setting changes.
+- Token, deploy key, SSH key, and app installations.
+- Webhook creation/update/deletion and delivery failures.
+- Secret scanning alerts and push protection bypasses.
+- Release/package publications or overwrites.
+- Workflow permission and environment changes.
 
-### 21.2. Tín hiệu bất thường
+### 21.2. Anomalous signals
 
-- Principal mới được cấp admin hoặc write.
-- Repository private chuyển thành public.
-- Branch protection bị tắt hoặc bypass.
-- Force push vào branch release.
-- Tag production bị xóa hoặc di chuyển.
-- Token mới có scope rộng hoặc không có expiry.
-- App mới được cài trên nhiều repository.
-- Clone hoặc download tăng đột biến.
-- Secret scanning phát hiện credential.
-- Webhook destination thay đổi.
-- Release được publish từ commit không dự kiến.
-- Workflow thay đổi quyền token hoặc secret scope.
+- New principal granted admin or write access.
+- Private repository changed to public.
+- Branch protection disabled or bypassed.
+- Force push to a release branch.
+- Production tag deleted or moved.
+- New token with broad scope or no expiry.
+- New app installed across many repositories.
+- Sudden spike in clones or downloads.
+- Secret scanning detects credentials.
+- Webhook destination changed.
+- Release published from an unexpected commit.
+- Workflow changes token permissions or secret scopes.
 
-### 21.3. Bảo vệ audit
+### 21.3. Audit protection
 
-Đẩy audit log tới hệ thống tập trung với retention và access control riêng. Repository admin không nên có khả năng xóa dấu vết tập trung. Đồng bộ thời gian và lưu correlation ID.
+Ship audit logs to a centralized system with separate retention and access controls. Repository admins should not be able to delete centralized trails. Synchronize time and store correlation IDs.
 
-### 21.4. Alert và response owner
+### 21.4. Alerts and response owners
 
-Mỗi alert cần owner, severity, evidence và runbook. Ví dụ, public visibility change hoặc branch protection removal cần alert ưu tiên cao.
+Every alert needs an owner, severity, evidence, and a runbook. For example, public visibility changes or branch protection removals require high-priority alerts.
 
-## 22. Backup, retention và data lifecycle
+## 22. Backup, retention, and data lifecycle
 
-Git hosting có thể cung cấp backup hoặc replication nhưng không nên mặc định backup bao gồm mọi dữ liệu liên quan.
+Git hosting may provide backups or replication, but backups should not be assumed to cover all related data.
 
-Kiểm tra:
-- Git object và refs.
-- Issue, pull request, review và comment.
-- Wiki, release và attachment.
-- LFS object.
-- Repository setting và ruleset.
-- Webhook, app installation và secret configuration.
-- Audit log.
-- Package registry và artifact.
-- Fork, mirror và external clone.
+Verify:
+- Git objects and refs.
+- Issues, pull requests, reviews, and comments.
+- Wikis, releases, and attachments.
+- LFS objects.
+- Repository settings and rulesets.
+- Webhooks, app installations, and secret configurations.
+- Audit logs.
+- Package registries and artifacts.
+- Forks, mirrors, and external clones.
 
 ### 22.1. Backup security
 
-Backup cần encryption, access control, retention và restore test. Tách quyền backup khỏi quyền admin repository nếu có thể.
+Backups require encryption, access control, retention, and restore testing. Separate backup permissions from repository admin permissions where possible.
 
 ### 22.2. Restore
 
-Khôi phục cần xác minh branch/tag, commit integrity, permissions, hooks, ruleset, webhook và integration. Restore source mà thiếu security setting có thể mở lại repository ngoài ý muốn.
+Restoration must verify branches/tags, commit integrity, permissions, hooks, rulesets, webhooks, and integrations. Restoring source without security settings can inadvertently expose the repository.
 
-### 22.3. Deletion và legal hold
+### 22.3. Deletion and legal holds
 
-Xác định thời hạn giữ repository, fork, package, artifact và backup. Xóa theo policy và bảo toàn evidence khi có incident hoặc legal hold.
+Define retention periods for repositories, forks, packages, artifacts, and backups. Delete according to policy and preserve evidence during incidents or legal holds.
 
 ### 22.4. Offboarding
 
-Khi nhân viên rời tổ chức:
-- Thu hồi user access và session.
-- Thu hồi SSH key, PAT và app token do user quản lý.
-- Review fork và mirror.
-- Chuyển ownership của repository và automation.
-- Xác minh token không còn được dùng trong pipeline.
+When an employee leaves the organization:
+- Revoke user access and sessions.
+- Revoke SSH keys, PATs, and user-managed app tokens.
+- Review forks and mirrors.
+- Transfer ownership of repositories and automation.
+- Verify tokens are no longer used in pipelines.
 
-## 23. Quản lý repository self-hosted
+## 23. Managing self-hosted repositories
 
-Self-hosted Git server bổ sung attack surface ở hạ tầng, hệ điều hành và dịch vụ vận hành.
+Self-hosted Git servers add attack surface at the infrastructure, operating system, and operational service layers.
 
-Cần kiểm tra:
-- OS và package patch.
+Items to inspect:
+- OS and package patches.
 - Git hosting application version.
-- Reverse proxy, TLS và certificate.
-- SSH/HTTPS listener.
-- Database và object storage backend.
-- Admin console và API.
-- Backup, replication và disaster recovery.
-- Runner/worker và job execution.
-- LDAP/SSO/SCIM integration.
-- Audit log và log forwarding.
-- File permission, repository storage path và service account.
+- Reverse proxy, TLS, and certificates.
+- SSH/HTTPS listeners.
+- Database and object storage backends.
+- Admin console and APIs.
+- Backup, replication, and disaster recovery.
+- Runners/workers and job execution.
+- LDAP/SSO/SCIM integrations.
+- Audit logs and log forwarding.
+- File permissions, repository storage paths, and service accounts.
 
-### 23.1. SSH shell và Git service
+### 23.1. SSH shells and Git services
 
-Tách quyền shell quản trị khỏi quyền Git operation. Người dùng Git không nên có shell host ngoài yêu cầu vận hành.
+Separate administrative shell access from Git operation permissions. Git users should not have host shell access beyond operational requirements.
 
-### 23.2. Storage path
+### 23.2. Storage paths
 
-Repository storage chứa Git object và có thể chứa dữ liệu nhiều project. Bảo vệ file permission, encryption, backup và service identity.
+Repository storage contains Git objects and may hold data from multiple projects. Protect file permissions, encryption, backups, and service identities.
 
-### 23.3. Admin API
+### 23.3. Admin APIs
 
-Giới hạn network, authentication và role. Tắt endpoint quản trị không dùng và theo dõi thay đổi configuration.
+Restrict network access, authentication, and roles. Disable unused administrative endpoints and monitor configuration changes.
 
-### 23.4. Patch và vulnerability management
+### 23.4. Patch and vulnerability management
 
-Theo dõi security advisory của Git hosting platform, Git, SSH server, reverse proxy, database và dependency. Có kế hoạch backup trước upgrade và kiểm thử restore.
+Track security advisories for the Git hosting platform, Git, SSH servers, reverse proxies, databases, and dependencies. Maintain backup plans before upgrades and test restores.
 
-## 24. Quản lý thay đổi và exception
+## 24. Change and exception management
 
-Thay đổi repository có thể ảnh hưởng source integrity và production release.
+Repository changes can impact source integrity and production releases.
 
-Những thay đổi cần review:
-- Visibility, owner và member.
-- Branch/tag protection và bypass list.
-- CODEOWNERS và approval rule.
-- SSH key, token, deploy key và app permission.
-- Webhook và integration.
-- Workflow, secret và environment permission.
-- Submodule, LFS và package registry.
-- Release tag và signing policy.
-- Backup/retention và repository deletion.
+Changes requiring review:
+- Visibility, owners, and members.
+- Branch/tag protection and bypass lists.
+- CODEOWNERS and approval rules.
+- SSH keys, tokens, deploy keys, and app permissions.
+- Webhooks and integrations.
+- Workflows, secrets, and environment permissions.
+- Submodules, LFS, and package registries.
+- Release tags and signing policies.
+- Backup/retention and repository deletions.
 
-Exception cần:
-- Lý do nghiệp vụ.
-- Owner và approver.
-- Repository/ref/resource cụ thể.
-- Quyền hoặc rule được nới.
-- Thời hạn hết hiệu lực.
-- Bằng chứng kiểm soát bù trừ.
-- Lịch rà soát và điều kiện thu hồi.
+Exceptions require:
+- Business justification.
+- Owner and approver.
+- Specific repository/ref/resource.
+- Relaxed permissions or rules.
+- Expiration date.
+- Evidence of compensating controls.
+- Review schedule and revocation conditions.
 
-Không để exception vĩnh viễn chỉ vì automation cũ phụ thuộc vào quyền rộng.
+Do not allow permanent exceptions solely because legacy automation depends on broad permissions.
 
-## 25. Ứng phó sự cố source repository
+## 25. Source repository incident response
 
-Khi nghi ngờ repository bị truy cập trái phép, source bị sửa hoặc secret bị lộ:
+When unauthorized repository access, source tampering, or secret exposure is suspected:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Scope the incident
 
-Ghi repository ID, platform, owner, branch/tag, principal, commit SHA, thời điểm và alert liên quan.
+Record the repository ID, platform, owner, branch/tag, principal, commit SHA, timestamp, and related alerts.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve evidence
 
-Thu thập audit log, member/permission snapshot, branch rules, PR review, commit/tag signature, webhook/app config và release history. Lưu evidence ở nơi có access control độc lập.
+Collect audit logs, member/permission snapshots, branch rules, PR reviews, commit/tag signatures, webhook/app configs, and release history. Store evidence in a location with independent access controls.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Thu hồi token, SSH key, deploy key hoặc app credential bị nghi lộ.
-- Disable principal hoặc integration bị xâm phạm.
-- Chặn merge hoặc release nếu source integrity chưa được xác minh.
-- Khóa branch/tag nhạy cảm nếu cần.
-- Giới hạn visibility hoặc network access theo quy trình.
-- Bảo toàn repository, fork và audit evidence.
+Per the incident commander:
+- Revoke suspected exposed tokens, SSH keys, deploy keys, or app credentials.
+- Disable compromised principals or integrations.
+- Block merges or releases until source integrity is verified.
+- Lock sensitive branches/tags if needed.
+- Restrict visibility or network access per procedure.
+- Preserve repositories, forks, and audit evidence.
 
-### Bước 4: Đánh giá source change
+### Step 4: Assess source changes
 
-So sánh commit, tree và tag với bản tin cậy. Kiểm tra workflow, dependency, build script, submodule, LFS và release asset. Xác định code đã được build hoặc deploy chưa.
+Compare commits, trees, and tags against a trusted baseline. Check workflows, dependencies, build scripts, submodules, LFS, and release assets. Determine whether the code was built or deployed.
 
-### Bước 5: Đánh giá secret exposure
+### Step 5: Assess secret exposure
 
-Xác định secret trong current tree, history, fork, clone, log, artifact và package. Revoke/rotate secret trước khi xử lý history.
+Identify secrets in the current tree, history, forks, clones, logs, artifacts, and packages. Revoke/rotate secrets before handling history.
 
-### Bước 6: Khôi phục integrity
+### Step 6: Restore integrity
 
-Khôi phục branch/tag từ commit tin cậy theo quy trình. Xác minh signature, review và status check. Không force push hoặc rewrite history khi chưa bảo toàn bằng chứng và xác định ảnh hưởng tới clone/fork.
+Restore branches/tags from trusted commits per procedure. Verify signatures, reviews, and status checks. Do not force push or rewrite history before preserving evidence and assessing impacts on clones/forks.
 
-### Bước 7: Phục hồi và theo dõi
+### Step 7: Recover and monitor
 
-Khôi phục permission tối thiểu, ruleset, webhook và app đã xác minh. Kiểm tra artifact/release và deployment. Theo dõi principal, branch và token liên quan.
+Restore least-privilege permissions, rulesets, webhooks, and verified apps. Inspect artifacts/releases and deployments. Monitor related principals, branches, and tokens.
 
-### Bước 8: Rút kinh nghiệm
+### Step 8: Lessons learned
 
-Cập nhật inventory, access review, branch protection, secret scanning, app permission và alert. Thêm kiểm thử ngăn tái diễn.
+Update inventories, access reviews, branch protections, secret scanning, app permissions, and alerts. Add tests to prevent recurrence.
 
-## 26. Quy trình kiểm thử source repository có kiểm soát
+## 26. Controlled source repository testing workflow
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi platform, organization/group, repository, branch/tag, principal test, quyền được phép và thao tác bị cấm. Không kiểm tra repository ngoài quyền.
+Document the platform, organization/group, repository, branch/tag, test principals, allowed permissions, and prohibited operations. Do not test out-of-scope repositories.
 
-### Bước 2: Thu thập metadata read-only
+### Step 2: Collect read-only metadata
 
-Lấy visibility, owner, default branch, member, team, protected refs, app, webhook, fork và release metadata. Không xuất token hoặc secret.
+Gather visibility, owner, default branch, members, teams, protected refs, apps, webhooks, forks, and release metadata. Do not export tokens or secrets.
 
-### Bước 3: Kiểm tra quyền
+### Step 3: Verify permissions
 
-Dùng các principal test đã phê duyệt để xác nhận read/write/admin. Kiểm tra cả quyền trực tiếp, team/group, app và bot.
+Use approved test principals to confirm read/write/admin access. Check direct permissions, teams/groups, apps, and bots.
 
-### Bước 4: Kiểm tra branch protection
+### Step 4: Verify branch protection
 
-Xác nhận branch release yêu cầu PR, approval, status check và không cho force push/delete. Kiểm tra bypass principal và tag protection.
+Confirm release branches require PRs, approvals, status checks, and block force pushes/deletions. Check bypass principals and tag protection.
 
-### Bước 5: Kiểm tra review workflow
+### Step 5: Verify review workflows
 
-Review CODEOWNERS, stale approval, self-approval, status check source và quyền merge. Dùng pull request fixture nếu cần kiểm tra end-to-end.
+Review CODEOWNERS, stale approvals, self-approvals, status check sources, and merge permissions. Use pull request fixtures if end-to-end verification is needed.
 
-### Bước 6: Kiểm tra secret
+### Step 6: Check for secrets
 
-Dùng secret scanner ở chế độ redact trên working tree/history theo phạm vi được phê duyệt. Không đưa secret test thật vào repository production.
+Run secret scanners in redacted mode on working trees/history within the approved scope. Do not introduce real test secrets into production repositories.
 
-### Bước 7: Kiểm tra integration
+### Step 7: Check integrations
 
-Rà soát app, webhook, OAuth, deploy key, submodule và LFS. Xác minh owner, permission, destination và expiry.
+Review apps, webhooks, OAuth, deploy keys, submodules, and LFS. Verify owners, permissions, destinations, and expiries.
 
-### Bước 8: Kiểm tra integrity
+### Step 8: Check integrity
 
-Xác minh commit/tag signature, release source SHA và artifact digest. Không thay đổi tag production để thử.
+Verify commit/tag signatures, release source SHAs, and artifact digests. Do not modify production tags for testing.
 
-### Bước 9: Kiểm tra audit
+### Step 9: Check auditing
 
-Tạo thao tác read-only hoặc event test được phê duyệt để xác nhận audit ghi actor, resource, action và timestamp.
+Perform approved read-only actions or test events to confirm audit logs record actor, resource, action, and timestamp.
 
-### Bước 10: Ghi bằng chứng
+### Step 10: Document evidence
 
-Ghi repository, principal test, ref, policy, kết quả và thời điểm. Che token, private key, secret và dữ liệu nhạy cảm.
+Record the repository, test principal, ref, policy, results, and timestamp. Mask tokens, private keys, secrets, and sensitive data.
 
-## 27. Ví dụ lệnh kiểm tra Git read-only
+## 27. Example read-only Git inspection commands
 
-Các lệnh sau minh họa việc xem trạng thái local repository. Chạy trong working copy được phép và kiểm tra output trước khi lưu báo cáo.
+The following commands illustrate inspecting local repository state. Run them in an authorized working copy and review outputs before saving reports.
 
-Xem branch và working tree:
+View branch and working tree status:
 
 ~~~bash
 git status --short --branch
 ~~~
 
-Liệt kê branch local và remote:
+List local and remote branches:
 
 ~~~bash
 git branch --all --verbose --no-abbrev
 ~~~
 
-Xem lịch sử commit gần đây:
+View recent commit history:
 
 ~~~bash
 git log --all --oneline --decorate --graph -n 50
 ~~~
 
-Liệt kê tên remote mà không in URL:
+List remote names without printing URLs:
 
 ~~~bash
 git remote
 ~~~
 
-Liệt kê file đang được Git track:
+List files currently tracked by Git:
 
 ~~~bash
 git ls-files
 ~~~
 
-Kiểm tra cấu trúc Git object database:
+Verify Git object database structure:
 
 ~~~bash
 git fsck --full --no-reflogs
 ~~~
 
-Các lệnh trên không thay đổi repository. Tuy nhiên, branch name, commit message, path và object metadata vẫn có thể nhạy cảm. Không dùng git remote -v hoặc in toàn bộ config vào ticket nếu URL có thể chứa credential. Không chạy lệnh clean, reset, filter-repo, gc, push --force hoặc delete trong bước kiểm kê.
+These commands do not modify the repository. However, branch names, commit messages, paths, and object metadata can still be sensitive. Do not use `git remote -v` or print full configs into tickets if URLs might contain credentials. Do not run `clean`, `reset`, `filter-repo`, `gc`, `push --force`, or `delete` during inventory steps.
 
-### 27.1. Kiểm tra repository platform
+### 27.1. Inspecting the repository platform
 
-Dùng giao diện hoặc API read-only của nền tảng để lấy:
-- Repository visibility và owner.
-- Branch/tag protection.
+Use the platform's UI or read-only API to retrieve:
+- Repository visibility and owner.
+- Branch/tag protections.
 - Collaborator/team permissions.
-- App installation và webhook.
+- App installations and webhooks.
 - Secret scanning status.
-- Release và package metadata.
-- Audit log.
+- Release and package metadata.
+- Audit logs.
 
-Dùng token read-only với scope hẹp. Không ghi token vào command line hoặc shell history.
+Use read-only tokens with narrow scopes. Do not record tokens on the command line or in shell history.
 
-## 28. Ví dụ thực tế: bảo vệ repository của dịch vụ thanh toán
+## 28. Practical example: protecting a payment service repository
 
-Một nhóm phát triển payment service trong Git hosting enterprise. Repository chứa source API, migration, workflow CI, deployment manifest và dependency lockfile. CI build container image rồi publish vào registry.
+A team develops a payment service in enterprise Git hosting. The repository contains API source, migrations, CI workflows, deployment manifests, and dependency lockfiles. CI builds container images and publishes them to a registry.
 
-Quy trình đánh giá:
+Assessment process:
 
-1. **Lập bản đồ:** xác định repository source of truth, owner, branch release, CI workflow, registry và deployment environment.
-2. **Visibility:** repository private; external collaborator có owner và expiry.
-3. **Identity:** developer dùng SSO/MFA; bot release có machine identity riêng.
-4. **Access:** developer thường chỉ có quyền write; admin được giới hạn; PAT có scope và expiry nhỏ.
-5. **Branch:** main và release branch được bảo vệ, yêu cầu PR, CODEOWNERS và status check.
-6. **Review:** thay đổi payment authorization, workflow, dependency và deployment cần owner tương ứng.
-7. **Secrets:** không lưu signing key hoặc registry password trong source; dùng secret manager và short-lived credential.
-8. **Workflow:** pull request từ fork không nhận production secret; release job chỉ chạy từ protected ref.
-9. **Integrity:** release tag được bảo vệ và ký; artifact digest liên kết với commit SHA.
-10. **Dependency:** lockfile được review, package source được allowlist và dependency scanning được bật.
-11. **Integration:** webhook signature được xác minh; app chỉ có quyền repository cần thiết.
-12. **Monitoring:** alert cho branch protection change, force push, token mới, app installation và secret alert.
-13. **Recovery:** backup bao gồm Git object, LFS và repository metadata; restore được kiểm thử.
-14. **Kiểm thử:** principal fixture không thể push trực tiếp vào protected branch hoặc publish release.
+1. **Mapping:** identify the source-of-truth repository, owner, release branches, CI workflows, registry, and deployment environments.
+2. **Visibility:** private repository; external collaborators have owners and expiries.
+3. **Identity:** developers use SSO/MFA; release bots have dedicated machine identities.
+4. **Access:** regular developers have write access only; admins are restricted; PATs have narrow scopes and expiries.
+5. **Branches:** `main` and release branches are protected, requiring PRs, CODEOWNERS, and status checks.
+6. **Review:** changes to payment authorization, workflows, dependencies, and deployment require respective owners.
+7. **Secrets:** no signing keys or registry passwords stored in source; secret manager and short-lived credentials are used.
+8. **Workflow:** pull requests from forks do not receive production secrets; release jobs run only from protected refs.
+9. **Integrity:** release tags are protected and signed; artifact digests link to commit SHAs.
+10. **Dependencies:** lockfiles are reviewed, package sources are allowlisted, and dependency scanning is enabled.
+11. **Integrations:** webhook signatures are verified; apps only have necessary repository permissions.
+12. **Monitoring:** alerts for branch protection changes, force pushes, new tokens, app installations, and secret alerts.
+13. **Recovery:** backups include Git objects, LFS, and repository metadata; restores are tested.
+14. **Testing:** fixture principals cannot push directly to protected branches or publish releases.
 
-Kết quả mong muốn là chỉ thay đổi đã được review mới có thể đi vào release branch, credential không nằm trong source và artifact có thể truy vết tới commit tin cậy.
+The desired outcome is that only reviewed changes enter release branches, credentials stay out of source code, and artifacts trace back to trusted commits.
 
-## 29. Mẫu inventory cho source repository
+## 29. Sample source repository inventory
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 repository_id: PAYMENTS-SERVICE-001
@@ -1083,99 +1083,98 @@ review:
   date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thật cần phản ánh nền tảng, rule, identity, branch và integration đã được xác minh.
+Values are illustrative only. Real inventories must reflect verified platforms, rules, identities, branches, and integrations.
 
-## 30. Những sai lầm thường gặp
+## 30. Common mistakes
 
-**Cho rằng private repository không thể bị lộ:** token, fork, mirror, app và clone có thể làm source đi ra ngoài.
+**Assuming private repositories cannot leak:** tokens, forks, mirrors, apps, and clones can expose source externally.
 
-**Chỉ kiểm tra file hiện tại:** secret hoặc dữ liệu nhạy cảm có thể còn trong Git history và object không còn được tham chiếu.
+**Checking only current files:** secrets or sensitive data can remain in Git history and unreferenced objects.
 
-**Xóa secret khỏi commit mới:** credential đã commit cần revoke/rotate; rewrite history không xóa mọi bản sao.
+**Deleting secrets only in a new commit:** committed credentials must be revoked/rotated; history rewrites do not delete all copies.
 
-**Cấp admin cho mọi maintainer:** admin có thể thay visibility, permission, webhook và security setting.
+**Granting admin to every maintainer:** admins can change visibility, permissions, webhooks, and security settings.
 
-**Không bảo vệ tag:** release tag có thể bị di chuyển để trỏ tới commit khác.
+**Not protecting tags:** release tags can be moved to point to different commits.
 
-**Không bảo vệ CODEOWNERS:** contributor có thể thay đổi reviewer rule cho code nhạy cảm.
+**Not protecting CODEOWNERS:** contributors can alter reviewer rules for sensitive code.
 
-**Chấp nhận approval cũ sau khi code đổi:** reviewer có thể chưa xem commit cuối cùng.
+**Accepting stale approvals after code changes:** reviewers may not have seen the final commit.
 
-**Cho fork PR đọc secret:** code không tin cậy có thể lấy credential từ workflow.
+**Allowing fork PRs to read secrets:** untrusted code can exfiltrate workflow credentials.
 
-**Dùng PAT dài hạn và scope rộng:** token bị lộ có blast radius lớn và khó rotation.
+**Using long-lived, broad-scope PATs:** exposed tokens have a large blast radius and are difficult to rotate.
 
-**Dùng deploy key write khi chỉ cần read:** credential automation có quyền vượt nhu cầu.
+**Using write deploy keys when only read is needed:** automation credentials hold excessive privileges.
 
-**Tin commit signature là code an toàn:** chữ ký xác minh signer/key, không thay thế review và policy.
+**Trusting commit signatures as proof of safe code:** signatures verify signers/keys and do not replace reviews and policies.
 
-**Không kiểm soát submodule:** source ngoài có thể thay đổi hoặc không còn owner.
+**Not controlling submodules:** external sources can change or lose ownership.
 
-**Bỏ qua Git LFS:** nội dung file lớn có thể chứa secret dù pointer trong repository sạch.
+**Ignoring Git LFS:** large file contents can hold secrets even when pointers in the repository are clean.
 
-**Không bảo vệ webhook:** endpoint có thể nhận event giả hoặc app có quyền quá rộng.
+**Not protecting webhooks:** endpoints can receive forged events or apps can hold overly broad permissions.
 
-**Không kiểm tra release artifact:** package hoặc binary có thể không tương ứng với commit đã review.
+**Not verifying release artifacts:** packages or binaries may not correspond to reviewed commits.
 
-**Không bảo vệ backup và fork:** xóa repository gốc không xóa các bản sao khác.
+**Not protecting backups and forks:** deleting the original repository does not delete other copies.
 
-## 31. Checklist rà soát source repository
+## 31. Source repository review checklist
 
-- [ ] Repository có owner, purpose, classification và source of truth rõ ràng.
-- [ ] Visibility phù hợp với dữ liệu và intellectual property.
-- [ ] SSO/MFA được áp dụng theo policy.
-- [ ] User, team, external collaborator và machine identity được rà soát.
-- [ ] Admin, write, merge và release permission được tách.
-- [ ] SSH key, PAT, deploy key và app token có owner, scope và expiry.
-- [ ] Default branch và release branch được bảo vệ.
-- [ ] Tag production có protection và signing policy.
-- [ ] Force push, deletion và bypass list bị hạn chế.
-- [ ] Pull request yêu cầu review độc lập và status check đáng tin.
-- [ ] Stale approval được xử lý sau khi code thay đổi.
-- [ ] CODEOWNERS bao phủ file workflow, security, build và deployment.
-- [ ] Workflow từ fork không nhận production secret hoặc quyền write rộng.
-- [ ] Secret scanning bao phủ working tree và history theo policy.
-- [ ] Push protection và secret manager được sử dụng khi phù hợp.
-- [ ] Secret đã commit được revoke/rotate trước khi rewrite history.
-- [ ] Submodule và Git LFS endpoint có owner và access policy.
-- [ ] Fork, mirror, archive và clone được quản lý.
-- [ ] Webhook signature, app permission và OAuth scope được rà soát.
-- [ ] Package/release asset có provenance và digest.
-- [ ] Commit/tag signing được xác minh theo policy.
-- [ ] Self-hosted Git server và storage được patch/hardening.
-- [ ] Audit ghi permission, visibility, ref, integration và release change.
-- [ ] Có alert cho public visibility, force push, tag movement và app/token change.
-- [ ] Backup bao gồm Git object, LFS và repository metadata.
-- [ ] Restore và offboarding được kiểm thử.
-- [ ] Có quy trình ứng phó repository compromise và secret exposure.
-- [ ] Owner, exception expiry và lịch review được cập nhật.
+- [ ] Repository has a clear owner, purpose, classification, and source of truth.
+- [ ] Visibility aligns with data sensitivity and intellectual property.
+- [ ] SSO/MFA is enforced per policy.
+- [ ] Users, teams, external collaborators, and machine identities are reviewed.
+- [ ] Admin, write, merge, and release permissions are separated.
+- [ ] SSH keys, PATs, deploy keys, and app tokens have owners, scopes, and expiries.
+- [ ] Default and release branches are protected.
+- [ ] Production tags have protection and signing policies.
+- [ ] Force pushes, deletions, and bypass lists are restricted.
+- [ ] Pull requests require independent review and trusted status checks.
+- [ ] Stale approvals are handled after code changes.
+- [ ] CODEOWNERS covers workflow, security, build, and deployment files.
+- [ ] Workflows from forks do not receive production secrets or broad write permissions.
+- [ ] Secret scanning covers working trees and history per policy.
+- [ ] Push protection and secret managers are used where appropriate.
+- [ ] Committed secrets are revoked/rotated before rewriting history.
+- [ ] Submodules and Git LFS endpoints have owners and access policies.
+- [ ] Forks, mirrors, archives, and clones are managed.
+- [ ] Webhook signatures, app permissions, and OAuth scopes are reviewed.
+- [ ] Packages/release assets have provenance and digests.
+- [ ] Commit/tag signing is verified per policy.
+- [ ] Self-hosted Git servers and storage are patched/hardened.
+- [ ] Audit logs record permission, visibility, ref, integration, and release changes.
+- [ ] Alerts exist for public visibility, force pushes, tag movement, and app/token changes.
+- [ ] Backups include Git objects, LFS, and repository metadata.
+- [ ] Restores and offboarding are tested.
+- [ ] Incident response procedures exist for repository compromise and secret exposure.
+- [ ] Owners, exception expiries, and review schedules are up to date.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Source repository là gốc tin cậy của quá trình phát triển và phát hành phần mềm. Attack surface gồm Git hosting, visibility, identity, token, SSH, branch/tag, pull request, history, secret, submodule, LFS, webhook, app, workflow, package, artifact, mirror và backup.
+The source repository is the root of trust for software development and release. Its attack surface spans Git hosting, visibility, identities, tokens, SSH, branches/tags, pull requests, history, secrets, submodules, LFS, webhooks, apps, workflows, packages, artifacts, mirrors, and backups.
 
-Thiết kế an toàn cần quản lý quyền theo least privilege, bảo vệ branch và tag, yêu cầu review độc lập, kiểm soát integration, quét secret trên toàn history và xác minh source integrity tới artifact. Khi credential hoặc secret bị lộ, phải revoke/rotate và đánh giá mọi bản sao trước khi xử lý history. Audit và inventory cần bao phủ cả repository chính lẫn fork, mirror, LFS, package và CI integration để phát hiện thay đổi ngoài dự kiến.
+Secure design requires least-privilege permissions, branch and tag protection, independent reviews, integration controls, full-history secret scanning, and source-to-artifact integrity verification. When credentials or secrets are exposed, revoke/rotate them and assess all copies before remediating history. Audits and inventories must cover main repositories as well as forks, mirrors, LFS, packages, and CI integrations to detect unexpected changes.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Source repository:** nơi lưu trữ và quản lý phiên bản mã nguồn.
-- **Git object:** đơn vị dữ liệu Git như blob, tree, commit hoặc tag.
-- **Ref:** tham chiếu tới commit, ví dụ branch hoặc tag.
-- **Default branch:** branch mặc định của repository.
-- **Protected branch:** branch được áp dụng rule hạn chế thay đổi.
-- **Protected tag:** tag được giới hạn quyền tạo, sửa hoặc xóa.
-- **Pull request/merge request:** yêu cầu review và hợp nhất thay đổi.
-- **CODEOWNERS:** file xác định owner/reviewer theo đường dẫn.
-- **PAT:** Personal Access Token, token gắn với user.
-- **Deploy key:** SSH key gắn với repository cho automation.
-- **Fork:** bản sao repository thuộc namespace khác.
-- **Mirror:** bản sao được đồng bộ giữa các Git server.
-- **Git LFS:** cơ chế lưu file lớn ngoài Git object database thông thường.
-- **Submodule:** repository được tham chiếu từ repository khác.
-- **Webhook:** cơ chế gửi event repository tới endpoint bên ngoài.
-- **Commit signing:** ký commit để xác minh signer và nội dung.
-- **Provenance:** thông tin nguồn gốc và quy trình tạo artifact.
-- **Secret scanning:** phát hiện credential hoặc dữ liệu nhạy cảm trong source.
-- **Push protection:** kiểm soát ngăn secret được đẩy lên repository.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Source repository:** a system for storing and versioning source code.
+- **Git object:** a Git data unit such as a blob, tree, commit, or tag.
+- **Ref:** a reference to a commit, such as a branch or tag.
+- **Default branch:** the primary default branch of a repository.
+- **Protected branch:** a branch with rules restricting modifications.
+- **Protected tag:** a tag with restricted creation, modification, or deletion permissions.
+- **Pull request/merge request:** a request to review and merge changes.
+- **CODEOWNERS:** a file defining owners/reviewers by file path.
+- **PAT:** Personal Access Token, a token bound to a user.
+- **Deploy key:** an SSH key attached to a repository for automation.
+- **Fork:** a repository copy under a different namespace.
+- **Mirror:** a synchronized copy across Git servers.
+- **Git LFS:** a mechanism for storing large files outside the regular Git object database.
+- **Submodule:** a repository referenced from within another repository.
+- **Webhook:** a mechanism for sending repository events to external endpoints.
+- **Commit signing:** signing commits to verify the signer and content.
+- **Provenance:** information about the origin and creation process of an artifact.
+- **Secret scanning:** detecting credentials or sensitive data in source.
+- **Push protection:** a control preventing secrets from being pushed to a repository.
+- **Least privilege:** granting only the minimum permissions necessary.

@@ -1,133 +1,133 @@
-# Token theft trong hệ thống quản lý truy cập đặc quyền
+# Token theft in privileged access management systems
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong hệ thống quản lý truy cập đặc quyền, **token theft** là việc một bên không được phép chiếm được token hoặc vật liệu xác thực có thể dùng để đại diện cho người dùng, ứng dụng hay phiên làm việc. Rủi ro xuất hiện khi bên đó có thể đem token đến một thành phần chấp nhận nó và thực hiện hành động trong phạm vi quyền được cấp.
+In a privileged access management system, **token theft** is the unauthorized acquisition of a token or authentication material that can represent a user, application, or session. Risk arises when that party can present the token to a component that accepts it and perform actions within the granted scope.
 
-Kẻ sử dụng token bị đánh cắp có thể không cần biết mật khẩu và có thể không phải thực hiện lại bước MFA đã diễn ra khi token được cấp. Vì vậy, một lần đăng nhập hợp lệ không bảo đảm mọi yêu cầu sử dụng token sau đó đều do chủ thể hợp lệ thực hiện.
+An adversary using a stolen token may not need the password and may not need to repeat the MFA step performed when the token was issued. Thus, a valid initial login does not guarantee every subsequent request using that token comes from the legitimate principal.
 
-Trong PAM, tác động có thể là truy cập vault, mở phiên quản trị qua gateway, gọi API quản trị, đọc secret của tài khoản dịch vụ hoặc sử dụng quyền JIT trong thời gian còn hiệu lực. Không phải token nào cũng có tất cả những quyền này; mức độ ảnh hưởng phụ thuộc nơi chấp nhận token, quyền thực tế và các kiểm soát bổ sung.
+In PAM, impact can include accessing the vault, opening administrative sessions through the gateway, calling management APIs, reading service account secrets, or exercising JIT privileges while they remain valid. Not every token holds all these permissions; impact depends on where the token is accepted, its effective permissions, and additional controls.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt access token, refresh token, ID token, session cookie và token riêng của một hệ thống PAM.
-- Xác định khi nào việc sao chép token đủ để sử dụng trái phép và khi nào còn cần bằng chứng sở hữu khóa hoặc điều kiện khác.
-- Thiết kế tín hiệu phát hiện dựa trên chuỗi cấp token, kích hoạt quyền, mở phiên và truy cập tài nguyên.
-- Xử lý sự cố mà không nhầm việc đổi mật khẩu, kết thúc JIT hay thu hồi refresh token với việc vô hiệu hóa mọi access token.
-- Thu thập bằng chứng phục vụ kiểm toán mà không làm phát tán thêm credential.
+- Distinguish access tokens, refresh tokens, ID tokens, session cookies, and system-specific PAM tokens.
+- Determine when copying a token is sufficient for unauthorized use versus when proof of key possession or other conditions are required.
+- Design detection signals based on the chain of token issuance, privilege activation, session opening, and resource access.
+- Handle incidents without confusing password changes, JIT termination, or refresh token revocation with invalidating every access token.
+- Collect audit-grade evidence without further spreading credentials.
 
-Các trường dữ liệu và thuật toán trong bài là mô hình minh họa cho thiết kế phòng vệ. Cần ánh xạ chúng sang khả năng thực tế của nhà cung cấp danh tính, vault, gateway và tài nguyên đích trước khi triển khai.
+The data fields and algorithms in this lesson are illustrative models for defensive design. Map them to the actual capabilities of your identity provider, vault, gateway, and target resources before implementation.
 
-## 2. Token nào bị đánh cắp?
+## 2. Which tokens are stolen?
 
-### 2.1. Phân biệt các đối tượng có vòng đời khác nhau
+### 2.1. Distinguishing objects with different lifecycles
 
-| Đối tượng | Vai trò thông thường | Rủi ro khi bị chiếm được | Điểm cần xác minh |
+| Object | Typical role | Risk if compromised | Points to verify |
 |---|---|---|---|
-| Access token | Cho phép truy cập một API hoặc tài nguyên trong phạm vi nhất định | Gọi tài nguyên chấp nhận token trong thời gian token còn được chấp nhận | Audience, quyền, thời hạn, cơ chế ràng buộc người gửi và khả năng thu hồi |
-| Refresh token | Xin access token mới theo quy tắc của authorization server | Duy trì khả năng xin token mới, đôi khi vượt xa tuổi thọ của một access token | Client, grant, token family, rotation, reuse detection và chính sách thu hồi |
-| ID token | Cung cấp thông tin về lần xác thực cho client | Có thể ảnh hưởng luồng đăng nhập nếu ứng dụng kiểm tra sai hoặc quản lý phiên kém | Không dùng ID token thay cho access token để cấp quyền gọi API |
-| Session cookie | Tham chiếu hoặc mang trạng thái phiên của ứng dụng web | Chiếm phiên nếu ứng dụng chấp nhận cookie và không có kiểm soát ngăn chặn khác | Phiên phía máy chủ, thời hạn, cờ cookie, reauthentication và session revocation |
-| Token của PAM gateway hoặc vault | Cho phép các thao tác riêng như mở phiên, nhận lease hoặc gọi API vault | Vượt qua một phần quy trình cấp quyền nếu token có thể tái sử dụng | Chính sách vault/gateway, tài nguyên, TTL, số lần dùng và ràng buộc phiên |
-| Credential ngắn hạn của workload | Đại diện workload để truy cập dịch vụ hoặc hạ tầng | Sử dụng quyền của workload từ vị trí khác nếu kiểm soát cho phép | Workload identity, môi trường chạy, audience, quyền và điều kiện mạng |
+| Access token | Grants access to an API or resource within a specific scope | Calls resources accepting the token while the token remains accepted | Audience, scopes/permissions, lifetime, sender-constraint mechanism, and revocation capability |
+| Refresh token | Requests new access tokens per authorization server rules | Sustains ability to obtain new tokens, sometimes far beyond an access token's lifetime | Client, grant, token family, rotation, reuse detection, and revocation policy |
+| ID token | Provides authentication details to a client | Can affect login flows if an application validates poorly or mismanages sessions | Do not use ID tokens in place of access tokens to authorize API calls |
+| Session cookie | References or carries web application session state | Hijacks sessions if the app accepts the cookie without blocking controls | Server-side session, lifetime, cookie flags, reauthentication, and session revocation |
+| PAM gateway or vault token | Permits specific actions like opening sessions, getting leases, or calling vault APIs | Bypasses part of the authorization flow if the token is reusable | Vault/gateway policy, resources, TTL, usage count, and session binding |
+| Short-lived workload credential | Represents a workload accessing services or infrastructure | Uses workload privileges from elsewhere if controls permit | Workload identity, runtime environment, audience, permissions, and network conditions |
 
-Một session cookie có thể là bearer credential nhưng không nhất thiết là OAuth token. Một API key cũng có thể có tính chất bearer nhưng không có cùng vòng đời hoặc giao thức với OAuth access token. Phân loại đúng giúp chọn đúng nơi vô hiệu hóa và đúng loại log để điều tra.
+A session cookie can be a bearer credential without being an OAuth token. An API key can also have bearer properties without sharing the lifecycle or protocol of an OAuth access token. Proper classification determines the right invalidation point and investigative logs.
 
-JWT chỉ là một định dạng có thể được dùng cho token. Access token có thể là JWT hoặc chuỗi opaque; không thể kết luận token có thể thu hồi hay không chỉ từ định dạng của nó. JWT có thể được kết hợp với kiểm tra trạng thái phía máy chủ, còn opaque token có thể chịu ảnh hưởng của cache tại nơi xác thực.
+JWT is merely a format a token can use. Access tokens can be JWTs or opaque strings; you cannot conclude whether a token is revocable solely from its format. A JWT can be paired with server-side state checks, while an opaque token can be affected by caching at the validation point.
 
-### 2.2. Bearer token và token có ràng buộc người gửi
+### 2.2. Bearer tokens and sender-constrained tokens
 
-Với **bearer token**, bên giữ token có thể trình token như credential. Nếu không có kiểm soát bổ sung ngăn cản, bản sao có thể đủ để gọi tài nguyên. Chữ ký hợp lệ của JWT chứng minh token do một bên tin cậy phát hành và không bị sửa đổi; chữ ký đó không chứng minh người đang gửi yêu cầu là người được cấp token ban đầu.
+With a **bearer token**, whoever holds the token can present it as a credential. Without additional blocking controls, a copy may suffice to call the resource. A valid JWT signature proves the token was issued by a trusted party and was not altered; that signature does not prove the sender of the request is the principal originally issued the token.
 
-Với **sender-constrained token**, nơi nhận yêu cầu còn kiểm tra bằng chứng gắn với một khóa hoặc credential của người gửi, chẳng hạn thiết kế dùng mTLS hoặc DPoP. Việc đánh cắp chuỗi token đơn thuần có thể không đủ. Tuy nhiên, lợi ích này phụ thuộc kiểm tra đúng ở các thành phần liên quan. Nếu khóa tương ứng cũng bị chiếm hoặc mã độc có thể sử dụng khóa trên thiết bị hợp lệ, rủi ro vẫn tồn tại.
+With a **sender-constrained token**, the recipient also verifies proof bound to a sender key or credential—such as mTLS or DPoP designs. Simply stealing the token string may not be enough. However, this benefit depends on proper checks across relevant components. If the corresponding key is also compromised or malware can invoke the key on the legitimate device, risk remains.
 
-Thiết bị được quản lý, mạng cho phép và vị trí địa lý là các điều kiện truy cập hữu ích. Chúng không mặc nhiên biến một bearer token thành token được ràng buộc bằng mật mã với người gửi.
+Managed devices, allowed networks, and geographic location are useful access conditions. They do not inherently turn a bearer token into a cryptographically sender-constrained token.
 
-### 2.3. Định danh không đồng nghĩa với quyền hiện tại
+### 2.3. Identity does not equal current privilege
 
-Một token có thể mô tả chủ thể và quyền tại thời điểm phát hành, trong khi quyền PAM còn phụ thuộc trạng thái hiện tại:
+A token may describe the subject and claims at issuance time, whereas PAM authorization also depends on current state:
 
-- Yêu cầu JIT đã được duyệt và còn trong cửa sổ sử dụng hay chưa.
-- Người dùng có được phép truy cập đúng hệ thống đích và đúng môi trường hay không.
-- Phiên gateway có còn hoạt động và còn liên kết với người dùng, thiết bị, phê duyệt ban đầu hay không.
-- Quy tắc JEA có cho phép thao tác cụ thể hay chỉ cho phép một tập lệnh hoặc tác vụ hẹp.
-- Vault lease, credential thuê hoặc quyền truy cập secret có còn hiệu lực hay đã bị thu hồi.
+- Whether the JIT request is approved and still within its usage window.
+- Whether the user is allowed to access that specific target system and environment.
+- Whether the gateway session is still active and still bound to the original user, device, and approval.
+- Whether JEA rules permit the specific operation or only a narrow set of commands/tasks.
+- Whether vault leases, leased credentials, or secret access rights remain valid or have been revoked.
 
-Nếu tài nguyên chỉ tin vào quyền được nhúng trong token mà không có cơ chế cập nhật phù hợp, thay đổi JIT hoặc nhóm quyền có thể chưa tác động ngay đến token đã phát hành. Ngược lại, một tài nguyên có kiểm tra trạng thái quyền hoặc phiên ở mỗi yêu cầu có thể từ chối sớm hơn. Phải kiểm chứng từng đường truy cập, không suy diễn từ tên tính năng của sản phẩm.
+If a resource trusts only embedded token claims without an appropriate refresh or lookup mechanism, changes to JIT or group memberships may not take effect immediately on already-issued tokens. Conversely, a resource checking authorization or session state on each request may reject sooner. Verify each access path rather than inferring from product feature names.
 
-## 3. Vì sao token theft nguy hiểm đối với PAM?
+## 3. Why is token theft dangerous for PAM?
 
-### 3.1. MFA bảo vệ một thời điểm, token được sử dụng ở nhiều thời điểm
+### 3.1. MFA protects a moment; tokens are used across many moments
 
-MFA có thể bảo vệ quá trình đăng nhập hoặc một hành động nhạy cảm. Sau khi hoàn tất, hệ thống có thể cấp token hoặc tạo phiên để tránh yêu cầu người dùng xác thực lại ở mọi thao tác. Nếu credential sau xác thực bị lộ, kẻ khác có thể sử dụng lại trạng thái đã được cấp.
+MFA can protect a login or a sensitive action. Afterward, the system may issue tokens or create a session to avoid re-prompting the user on every operation. If post-authentication credentials leak, someone else can reuse that already-granted state.
 
-Điều này không làm MFA trở nên vô ích. Nó cho thấy cần bảo vệ cả trước, trong và sau lần xác thực: thiết bị quản trị, trình duyệt, client, đường truyền, lưu trữ token, vòng đời phiên và hành vi sử dụng quyền.
+This does not make MFA useless. It shows the need to protect before, during, and after authentication: admin devices, browsers, clients, transport, token storage, session lifecycles, and privilege usage behavior.
 
-Yêu cầu xác thực lại cũng chỉ có tác dụng nếu hành động thực sự bị chặn cho đến khi hoàn tất và cơ chế xác nhận đủ gắn với hành động hoặc ngữ cảnh cần bảo vệ. Một bước nhắc lại không được tài nguyên đích thực thi không thể bảo đảm bảo vệ thao tác đó.
+Reauthentication prompts also only work if the action is genuinely blocked until completion and the confirmation binds tightly to the protected action or context. A re-prompt not enforced by the target resource cannot guarantee protection for that operation.
 
-### 3.2. Token có thể nối nhiều tầng quyền
+### 3.2. Tokens can span multiple privilege tiers
 
-Xét một luồng quản trị hợp lệ:
+Consider a legitimate administrative workflow:
 
 ```text
-Người quản trị trên thiết bị được quản lý
-  → xác thực tại nhà cung cấp danh tính
-  → kích hoạt quyền JIT theo yêu cầu đã duyệt
-  → nhận quyền mở phiên tại PAM gateway
-  → gateway sử dụng credential được vault quản lý
-  → quản trị tài nguyên trong giới hạn JEA và ghi lại phiên
+Administrator on managed device
+  → authenticates at identity provider
+  → activates JIT privilege per approved request
+  → receives permission to open session at PAM gateway
+  → gateway uses vault-managed credential
+  → administers resource within JEA limits with session recording
 ```
 
-Mỗi mũi tên có thể tạo một loại phiên hoặc credential mới. Thu hồi token đăng nhập ở đầu luồng chưa chắc tự kết thúc phiên SSH, RDP hoặc phiên ứng dụng đã được thiết lập ở cuối luồng. Tương tự, kết thúc phiên gateway chưa chắc vô hiệu hóa một secret đã bị đọc hoặc sao chép.
+Each arrow can produce a new session or credential type. Revoking the login token at the start of the chain may not automatically terminate an SSH, RDP, or application session already established at the end. Likewise, closing a gateway session may not invalidate a secret already read or copied.
 
-Do đó, điều tra phải xác định **token bị mất nằm ở tầng nào** và từ tầng đó có thể tạo thêm đối tượng truy cập nào. Không nên dùng một danh sách thu hồi chung mà bỏ qua các phiên hoặc credential phát sinh phía sau.
+Therefore, investigation must determine **which tier the compromised token belongs to** and what additional access objects could be derived from that tier. Avoid relying on a generic revocation checklist that overlooks downstream sessions or credentials.
 
-### 3.3. Least privilege vẫn làm giảm tác động
+### 3.3. Least privilege still reduces blast radius
 
-Token bị chiếm không tự sinh ra quyền không tồn tại. Tuy nhiên, quyền rộng, audience dùng chung, TTL dài và đường truy cập bỏ qua PAM làm tăng tác động. Các biện pháp cần phối hợp gồm:
+A stolen token does not conjure nonexistent permissions. However, broad permissions, shared audiences, long TTLs, and PAM-bypass paths amplify impact. Coordinated measures include:
 
-- Tách danh tính quản trị khỏi danh tính dùng email, duyệt web và công việc thông thường.
-- Chỉ cấp audience, scope hoặc role cần thiết cho công việc cụ thể.
-- Dùng JIT cho thời gian cần quyền và JEA cho tập thao tác được phép.
-- Duy trì gateway làm điểm kiểm soát khi mô hình kiến trúc yêu cầu đi qua PAM.
-- Tách danh tính workload theo ứng dụng, môi trường và trách nhiệm thay vì dùng chung một tài khoản dịch vụ đặc quyền.
+- Separating administrative identities from identities used for email, web browsing, and routine work.
+- Granting only the audience, scopes, or roles required for the specific task.
+- Using JIT for duration of privilege and JEA for allowed operations.
+- Maintaining the gateway as the enforcement point when the architecture requires traversing PAM.
+- Separating workload identities by application, environment, and responsibility rather than sharing one privileged service account.
 
-## 4. Các điểm có thể làm lộ token
+## 4. Points where tokens can leak
 
-Mục đích của phần này là kiểm kê bề mặt rủi ro và kiểm soát, không phải hướng dẫn thu thập credential.
+This section inventories risk surfaces and controls, not instructions for harvesting credentials.
 
-| Điểm trong vòng đời | Tình huống rò rỉ cần xem xét | Kiểm soát và bằng chứng tương ứng |
+| Lifecycle point | Leak scenario to examine | Corresponding controls and evidence |
 |---|---|---|
-| Thiết bị quản trị | Mã độc, công cụ hỗ trợ hoặc tiến trình có quyền cao đọc được trạng thái xác thực | Thiết bị quản trị được bảo vệ, giới hạn phần mềm, telemetry endpoint, bảo vệ khóa |
-| Trình duyệt và ứng dụng web | XSS, extension có quyền rộng, xử lý phiên không an toàn | Phòng chống XSS, quản lý extension, cờ cookie phù hợp, kiểm soát phiên phía máy chủ |
-| Client và automation | Token nằm trong file cấu hình, biến môi trường, output hoặc thư mục làm việc | Workload identity, secret injection có giới hạn, quyền file, che giá trị nhạy cảm |
-| Logging và tracing | Header Authorization, cookie hoặc phản hồi cấp token đi vào log | Redaction tại nguồn, allowlist trường được ghi, kiểm soát collector và retention |
-| Hỗ trợ và vận hành | Người dùng gửi token trong ticket, chat, ảnh hoặc bản ghi màn hình | Hướng dẫn hỗ trợ, kênh bảo mật, lọc credential và quy trình xử lý rò rỉ |
-| Proxy và tích hợp | Thành phần trung gian chuyển tiếp hoặc ghi token ngoài phạm vi cần thiết | Giới hạn hop được nhận credential, TLS, cấu hình proxy và kiểm kê tích hợp |
-| Artifact và backup | Token còn trong bản sao cấu hình, artifact build hoặc gói chẩn đoán | Scan secret, giới hạn truy cập artifact, thời hạn lưu và vô hiệu hóa credential lộ |
+| Admin device | Malware, helper tools, or high-privilege processes reading authentication state | Hardened admin devices, software restrictions, endpoint telemetry, key protection |
+| Browser and web apps | XSS, overly permissive extensions, insecure session handling | XSS prevention, extension governance, proper cookie flags, server-side session controls |
+| Clients and automation | Tokens in config files, environment variables, stdout, or working directories | Workload identity, scoped secret injection, file permissions, masking sensitive values |
+| Logging and tracing | Authorization headers, cookies, or token issuance responses entering logs | Source-side redaction, logged-field allowlists, collector access controls and retention |
+| Support and operations | Users pasting tokens into tickets, chat, screenshots, or screen recordings | Support guidance, secure channels, credential scanning, and leak-response workflows |
+| Proxies and integrations | Intermediaries forwarding or logging tokens beyond required scope | Limit hops receiving credentials, TLS, proxy configuration, and integration inventory |
+| Artifacts and backups | Tokens remaining in config copies, build artifacts, or diagnostic bundles | Secret scanning, artifact access limits, retention bounds, and invalidating exposed credentials |
 
-`HttpOnly` giúp ngăn JavaScript truy cập trực tiếp giá trị cookie qua API thông thường của trình duyệt, nhưng không giải quyết mọi hành vi sử dụng phiên trái phép. `Secure` giới hạn việc gửi cookie qua kết nối bảo mật theo quy tắc trình duyệt; `SameSite` hỗ trợ giảm một số rủi ro gửi yêu cầu chéo site. Các cờ này cần được cấu hình đúng và không thay thế việc phòng chống XSS, kiểm soát endpoint hay thu hồi phiên.
+`HttpOnly` prevents JavaScript from directly reading cookie values via standard browser APIs, but does not stop all unauthorized session use. `Secure` restricts sending cookies over secure connections per browser rules; `SameSite` helps reduce certain cross-site request risks. These flags must be set properly and do not replace XSS prevention, endpoint security, or session revocation.
 
-Không có một vị trí lưu token phù hợp cho mọi loại client. Ứng dụng web phía máy chủ, SPA, ứng dụng desktop và workload có ràng buộc khác nhau. Quyết định lưu trữ phải dựa trên mô hình đe dọa và thư viện xác thực được hỗ trợ, tránh tự xây dựng cơ chế mã hóa mà khóa giải mã lại nằm cạnh token và coi đó là cách giải quyết đầy đủ.
+No single token storage location fits every client type. Server-side web apps, SPAs, desktop clients, and workloads face different constraints. Storage decisions should follow a threat model and supported authentication libraries, avoiding homegrown encryption where the decryption key sits next to the token and treating that as complete protection.
 
-## 5. Xây dựng dữ liệu để phát hiện
+## 5. Building data for detection
 
-### 5.1. Cần quan sát cả cấp phát và sử dụng
+### 5.1. Observe both issuance and usage
 
-Chỉ đọc log đăng nhập thường không đủ. Một access token đã có sẵn có thể được sử dụng tại API mà không tạo một lần đăng nhập tương tác mới. Thiết kế thu thập cần liên kết được các nguồn sau, trong giới hạn khả năng của hệ thống:
+Reading standard login logs alone is insufficient. An existing access token can be used against an API without creating a new interactive login. Collection design should correlate the following sources within system capabilities:
 
-1. Sự kiện xác thực, cấp token, refresh token và thay đổi trạng thái grant từ nhà cung cấp danh tính.
-2. Sự kiện yêu cầu, duyệt, kích hoạt và kết thúc quyền JIT.
-3. Sự kiện mở, sử dụng, ngắt và kết thúc phiên PAM gateway.
-4. Audit truy cập vault, cấp hoặc thu hồi lease, truy xuất secret và rotation.
-5. Log quyết định cấp quyền và thao tác thực tế tại tài nguyên đích.
-6. Telemetry thiết bị, workload, mạng và các thay đổi cấu hình liên quan.
+1. Authentication, token issuance, refresh token, and grant-state-change events from the identity provider.
+2. JIT privilege request, approval, activation, and termination events.
+3. PAM gateway session open, usage, disconnect, and close events.
+4. Vault access audits, lease issuance/revocation, secret retrieval, and rotation.
+5. Authorization decision logs and actual operations at target resources.
+6. Device, workload, network telemetry, and relevant configuration changes.
 
-Không phải nhà cung cấp nào cũng phát sinh đủ các sự kiện này hoặc dùng cùng định danh. Thiếu dữ liệu phải được ghi nhận là khoảng trống quan sát; không nên diễn giải thành không có hành vi bất thường.
+Not every provider emits all these events or shares common identifiers. Missing data must be recorded as a visibility gap; do not interpret it as an absence of anomalous behavior.
 
-### 5.2. Mô hình sự kiện tối thiểu
+### 5.2. Minimum event model
 
-Một mô hình chuẩn hóa minh họa có thể gồm:
+An illustrative normalized model may look like:
 
 ```json
 {
@@ -155,74 +155,74 @@ Một mô hình chuẩn hóa minh họa có thể gồm:
 }
 ```
 
-Toàn bộ định danh trong ví dụ là giả lập; không có token thật. Các trường `token_ref`, `grant_ref`, `jit_request_id` và `pam_session_id` không phải claim bắt buộc của mọi giao thức. Chúng có thể là tham chiếu audit nội bộ được bổ sung tại điểm thực thi đáng tin cậy.
+All identifiers in the example are synthetic; no real tokens exist. Fields `token_ref`, `grant_ref`, `jit_request_id`, and `pam_session_id` are not mandatory claims in every protocol. They may be internal audit references enriched at trusted enforcement points.
 
-Những điểm thiết kế cần làm rõ:
+Design clarifications needed:
 
-- **Định danh chủ thể:** kết hợp issuer, tenant và subject; tránh nối theo tên hiển thị hoặc email có thể thay đổi.
-- **Định danh token:** nếu có `jti`, không mặc định nó duy nhất toàn hệ thống. Dùng cùng namespace của issuer và các ngữ cảnh cần thiết; xác minh cam kết của bên phát hành.
-- **Nguồn thiết bị:** một `device_id` do client tự khai khác với bằng chứng thiết bị được thành phần tin cậy xác minh. Không dùng chúng như nhau khi tính độ tin cậy.
-- **Thời gian:** lưu event time và ingest time, đồng bộ clock, xử lý log đến muộn và sai lệch thời gian có giới hạn.
-- **Kết quả:** ghi cả quyết định allow/deny và thao tác đã hoàn tất nếu có. Một yêu cầu bị từ chối không chứng minh tài nguyên đã bị truy cập.
-- **Giới hạn dữ liệu:** token claim chỉ dùng để suy luận sau khi được xác minh bằng cơ chế phù hợp tại nơi có trách nhiệm; decode JWT không đồng nghĩa với xác thực JWT.
+- **Subject identifier:** combine issuer, tenant, and subject; avoid joining on mutable display names or emails.
+- **Token identifier:** if `jti` exists, do not assume global uniqueness. Namespace it with the issuer and necessary context; verify issuer guarantees.
+- **Device source:** a client-asserted `device_id` differs from device evidence verified by a trusted component. Do not weight them equally when computing confidence.
+- **Timestamps:** store event time and ingestion time, synchronize clocks, and handle late logs and bounded skew.
+- **Outcome:** record both allow/deny decisions and completed operations if available. A denied request does not prove the resource was accessed.
+- **Data boundaries:** token claims should only inform reasoning after proper verification at the responsible component; decoding a JWT does not equal validating a JWT.
 
-### 5.3. Không đưa credential vào hệ thống giám sát
+### 5.3. Keep credentials out of monitoring systems
 
-Không ghi toàn bộ access token, refresh token, cookie, header Authorization, private key hoặc secret đã đọc vào log thông thường. Việc này có thể biến nền tảng giám sát thành một kho credential mới.
+Do not log full access tokens, refresh tokens, cookies, Authorization headers, private keys, or retrieved secrets in routine logs. Doing so can turn the monitoring platform into a new credential store.
 
-Ưu tiên định danh audit do nhà cung cấp hỗ trợ hoặc một tham chiếu không thể dùng để xác thực. Nếu cần tạo fingerprint để tương quan token, phải có thiết kế riêng về thuật toán, khóa, quyền truy cập và thời hạn lưu. HMAC với khóa được bảo vệ có thể là một lựa chọn phù hợp; việc tạo fingerprint chỉ diễn ra ở thành phần đã được phép xử lý token. Nó không phải lý do để tập trung token thô vào collector.
+Prefer provider-supported audit identifiers or a non-authenticating reference. If a fingerprint is needed to correlate tokens, design its algorithm, keys, access controls, and retention explicitly. HMAC with a protected key may be suitable; fingerprinting should occur only in a component already authorized to handle the token. It is not a justification for centralizing raw tokens at a collector.
 
-Fingerprint không phải token thật nhưng vẫn có thể là dữ liệu nhạy cảm vì cho phép nối hành vi giữa các nguồn. Cần áp dụng kiểm soát truy cập và retention cho cả dữ liệu tương quan. Nếu bắt buộc giữ mẫu credential trong điều tra, dùng kho bằng chứng hạn chế riêng theo quy trình được phê duyệt, không dán vào ticket hay chat vận hành.
+A fingerprint is not a real token, yet it remains sensitive because it allows linking behavior across sources. Apply access controls and retention limits to correlation data too. If an investigation strictly requires retaining a sample credential, use a separate restricted evidence store under approved procedures—never paste it into tickets or operations chat.
 
-## 6. Các tín hiệu phát hiện quan trọng
+## 6. Key detection signals
 
-### 6.1. Cùng token xuất hiện trong những ngữ cảnh khó tương thích
+### 6.1. Same token appearing in incompatible contexts
 
-Một tín hiệu đáng xem xét là cùng tham chiếu token được chấp nhận ở hai ngữ cảnh không phù hợp trong cùng cửa sổ thời gian: thiết bị quản trị quen thuộc và một môi trường workload không liên quan, hoặc hai nguồn có bằng chứng khác nhau cho cùng phiên người dùng.
+A notable signal occurs when the same token reference is accepted in two incompatible contexts within the same time window: a familiar admin device and an unrelated workload environment, or two sources with conflicting evidence for the same user session.
 
-Đây không phải kết luận tự động rằng token đã bị đánh cắp. Proxy doanh nghiệp, NAT, VPN, client phân tán hoặc tiến trình hợp lệ cùng chia sẻ token có thể tạo nhiều địa chỉ nguồn. Ngược lại, kẻ sử dụng trái phép có thể đi qua cùng proxy hoặc endpoint hợp lệ nên không tạo thay đổi IP rõ ràng.
+This is not an automatic verdict of token theft. Enterprise proxies, NAT, VPNs, distributed clients, or legitimate processes sharing a token can produce multiple source addresses. Conversely, an unauthorized user operating through the same proxy or legitimate endpoint may produce no obvious IP change.
 
-Tín hiệu mạnh hơn xuất hiện khi có nhiều bằng chứng độc lập: token dành cho client quản trị tương tác được dùng từ workload không được phê duyệt, không có JIT tương ứng, kèm thao tác đọc secret nhạy cảm khác với công việc đã duyệt.
+A stronger signal emerges with multiple independent pieces of evidence: a token intended for an interactive admin client used from an unapproved workload, lacking matching JIT, and performing sensitive secret reads outside approved work.
 
-### 6.2. Quyền được dùng mà không có phê duyệt hoặc phiên phù hợp
+### 6.2. Privilege used without matching approval or session
 
-Đối chiếu thao tác với các điều kiện bắt buộc của chính sách:
+Compare operations against mandatory policy conditions:
 
-- Có yêu cầu JIT cho đúng chủ thể, tài nguyên và khoảng thời gian hay không.
-- Người dùng có đi qua gateway nếu tài nguyên bắt buộc truy cập qua gateway hay không.
-- `pam_session_id` có liên kết hợp lệ với chủ thể và công việc đang xét hay không.
-- Quyền trong token có phù hợp với quyền hiệu lực theo mô hình cấp quyền hiện tại hay không.
-- Hành động có vượt tập JEA được duyệt hoặc mở rộng sang tài nguyên không thuộc yêu cầu hay không.
+- Whether a JIT request exists for the exact subject, resource, and timeframe.
+- Whether the user traversed the gateway if the resource requires gateway access.
+- Whether `pam_session_id` validly links to the subject and task in question.
+- Whether token claims align with effective privileges under the current authorization model.
+- Whether actions exceed the approved JEA set or expand to unrequested resources.
 
-Phát hiện lệch chính sách là bằng chứng cần điều tra ngay cả khi chưa biết token có bị đánh cắp. Nguyên nhân có thể là sai cấu hình, đường truy cập trực tiếp ngoài kiểm soát PAM, sai tương quan log hoặc lạm dụng bởi chính tài khoản hợp lệ.
+Detecting a policy deviation is evidence requiring investigation even before knowing whether a token was stolen. Causes may include misconfiguration, direct access paths bypassing PAM, broken log correlation, or abuse by the legitimate account itself.
 
-### 6.3. Hành vi bất thường sau khi nhận token
+### 6.3. Anomalous post-token-issuance behavior
 
-Các hành vi cần kết hợp với ngữ cảnh gồm: đọc secret hàng loạt, tạo thêm credential, thay chính sách vault, thay trust của ứng dụng, mở nhiều phiên quản trị bất thường hoặc truy cập môi trường không liên quan đến yêu cầu công việc.
+Behaviors to combine with context include: bulk secret reads, creating additional credentials, altering vault policies, modifying application trust, opening unusually many admin sessions, or accessing environments unrelated to the work request.
 
-Đánh giá theo nhóm người dùng và loại workload. Một tác vụ rotation đã được duyệt có thể truy cập nhiều credential trong thời gian ngắn; một người dùng chỉ được phép chẩn đoán một máy chủ thì có baseline khác. Dùng một ngưỡng toàn hệ thống thường gây nhiều cảnh báo giả và có thể bỏ sót hành vi quan trọng ở tài nguyên ít được truy cập.
+Evaluate against user groups and workload types. An approved rotation job may access many credentials quickly; a user permitted only to diagnose one server has a different baseline. Using a single system-wide threshold typically creates excessive false positives while missing critical activity on rarely accessed resources.
 
-### 6.4. Refresh token reuse hoặc chuỗi cấp token bất thường
+### 6.4. Refresh token reuse or anomalous issuance chains
 
-Trong một thiết kế refresh token rotation có phát hiện tái sử dụng, sự kiện một refresh token cũ bị sử dụng lại là tín hiệu có giá trị. Tuy nhiên, khả năng phát hiện, thời gian grace, cách xử lý request đồng thời và phạm vi thu hồi token family phụ thuộc triển khai.
+In a refresh token rotation design with reuse detection, an event where an old refresh token is reused is a valuable signal. However, detection capability, grace periods, concurrent-request handling, and token-family revocation scope depend on the implementation.
 
-Client hợp lệ có thể tạo request trùng do retry hoặc cạnh tranh giữa nhiều tiến trình. Không nên tự xây quy tắc kết luận sự cố chỉ dựa vào một lần reuse mà không hiểu hành vi của client và nhà cung cấp. Cũng không được coi thiếu sự kiện reuse là bằng chứng refresh token chưa bị chiếm.
+Legitimate clients can generate duplicate requests due to retries or race conditions across processes. Do not build rules declaring an incident from a single reuse event without understanding client and provider behavior. Nor should the absence of a reuse event be treated as proof a refresh token was not compromised.
 
-### 6.5. Hoạt động tiếp tục sau thời điểm dự kiến thu hồi
+### 6.5. Activity continuing after expected revocation
 
-Nếu audit ghi nhận yêu cầu được chấp nhận sau khi đã xác nhận cơ chế thu hồi phải có hiệu lực đối với đường truy cập đó, cần kiểm tra:
+If audits show requests accepted after a revocation mechanism was confirmed to apply to that path, check:
 
-1. Thời điểm thu hồi thực tế và độ trễ phân phối trạng thái.
-2. Log dùng event time hay ingest time.
-3. Token được dùng là access token cũ, token mới hay một credential khác.
-4. Cache, phiên downstream và đường truy cập có bỏ qua điểm kiểm tra hay không.
-5. Phạm vi thu hồi có đúng user, grant, client, token family, lease hoặc phiên liên quan hay không.
+1. Actual revocation timestamp and state-propagation latency.
+2. Whether logs use event time or ingestion time.
+3. Whether the token used was the old access token, a new token, or a different credential.
+4. Whether caches, downstream sessions, or alternate paths bypassed the check point.
+5. Whether revocation scope covered the right user, grant, client, token family, lease, or session.
 
-Không mặc định mọi lần sử dụng sau lệnh revoke đều là dấu hiệu kẻ tấn công vừa nhận token mới. Chỉ có thể kết luận sau khi nối được chuỗi sự kiện và hiểu ngữ nghĩa thu hồi.
+Do not assume every use after a revoke command means an attacker just obtained a new token. Conclusions require stitching the event sequence and understanding revocation semantics.
 
-## 7. Quy tắc tương quan minh họa
+## 7. Illustrative correlation rule
 
-Đoạn dưới là **pseudocode**, không phải truy vấn chạy trực tiếp trên một SIEM. Cửa sổ thời gian, tập hành động và ngưỡng phải được điều chỉnh theo kiến trúc, độ trễ log và đường truy cập đã phê duyệt.
+The snippet below is **pseudocode**, not a query ready to run in a SIEM. Time windows, action sets, and thresholds must be tuned to your architecture, log latency, and approved access paths.
 
 ```text
 FOR each accepted privileged request R:
@@ -259,121 +259,121 @@ FOR each accepted privileged request R:
         )
 ```
 
-Quy tắc cần phân biệt **không có phê duyệt** với **chưa nhận được log phê duyệt**. Trạng thái `UNKNOWN` không đồng nghĩa được phép truy cập; nó mô tả mức độ chắc chắn của phát hiện. Quyết định fail-open hay fail-closed ở điểm thực thi quyền là một quyết định kiến trúc riêng, phải phù hợp yêu cầu vận hành và mức nhạy cảm.
+Rules must distinguish **no approval** from **approval log not yet received**. State `UNKNOWN` does not mean access was authorized; it describes detection certainty. Whether an enforcement point fails open or fails closed is a separate architectural decision matching operational needs and sensitivity.
 
-Với tài nguyên không phát lộ định danh token an toàn, vẫn có thể phát hiện theo chủ thể, client, phiên và hành vi. Khi đó không được gắn nhãn “cùng một token” chỉ vì hai sự kiện có cùng subject.
+For resources that do not expose safe token identifiers, detection can still operate on subject, client, session, and behavior. In that case, do not label events "same token" solely because two events share a subject.
 
-Các điều kiện trực tiếp vi phạm chính sách đặc quyền có thể tạo cảnh báo riêng mà không cần chờ đủ nhiều tín hiệu. Độ ưu tiên xử lý nên dựa trên độ nhạy của tài nguyên, hành động thực tế, độ tin cậy của bằng chứng và khả năng credential vẫn còn dùng được.
+Conditions that directly violate privileged access policy can trigger standalone alerts without waiting for multiple signals. Triage priority should reflect resource sensitivity, actual action, evidence confidence, and whether the credential remains usable.
 
-## 8. Tình huống minh họa: token của quản trị viên xuất hiện ngoài phiên được duyệt
+## 8. Illustrative scenario: admin token appearing outside approved session
 
-### 8.1. Bối cảnh và timeline
+### 8.1. Context and timeline
 
-Một quản trị viên được duyệt quyền JIT để kiểm tra một hệ thống trong cửa sổ 02:00–02:15 UTC. Chính sách yêu cầu thiết bị quản trị được quản lý và truy cập qua gateway. Access token của API vault được phát hành lúc 02:00, có thời hạn đến 02:20 theo cấu hình giả lập.
+An administrator receives JIT approval to inspect a system during 02:00–02:15 UTC. Policy requires a managed admin device and access via the gateway. A vault API access token is issued at 02:00 with an expiration of 02:20 under the simulated configuration.
 
-| Thời điểm UTC | Sự kiện | Ý nghĩa ban đầu |
+| Time UTC | Event | Initial meaning |
 |---|---|---|
-| 02:00 | JIT được kích hoạt cho đúng tài nguyên | Có phê duyệt hợp lệ trong một cửa sổ hữu hạn |
-| 02:01 | Gateway mở phiên từ thiết bị quản trị | Luồng dự kiến đang hoạt động |
-| 02:06 | Cùng tham chiếu token xuất hiện từ một workload không thuộc luồng được duyệt | Có dấu hiệu sử dụng token ở ngữ cảnh không phù hợp |
-| 02:07 | Workload yêu cầu đọc secret của tài nguyên ngoài phạm vi JIT | Tăng độ ưu tiên điều tra, cần kiểm tra allow/deny và kết quả thực tế |
-| 02:08 | SOC xác nhận workload không có tác vụ hợp lệ tương ứng | Giảm khả năng đây là hoạt động được phê duyệt |
-| 02:09 | Thực hiện containment theo các tầng bị ảnh hưởng | Cần theo dõi hiệu lực, không chỉ ghi nhận đã gửi lệnh |
+| 02:00 | JIT activated for the target resource | Valid approval exists within a finite window |
+| 02:01 | Gateway opens session from admin device | Expected flow is active |
+| 02:06 | Same token reference appears from a workload outside the approved flow | Sign of token use in an improper context |
+| 02:07 | Workload requests to read a secret for a resource outside JIT scope | Raises investigation priority; check allow/deny and actual result |
+| 02:08 | SOC confirms workload has no matching valid task | Reduces likelihood of approved activity |
+| 02:09 | Execute containment across affected tiers | Monitor enforcement rather than only logging command dispatch |
 
-Việc xuất hiện cùng `token_ref` chỉ có giá trị nếu tham chiếu này được tạo đáng tin cậy, không va chạm ngoài dự kiến và không do client tự khai. Nếu chưa đáp ứng các điều kiện đó, diễn đạt phát hiện là “cùng danh tính có hoạt động bất thường”, không khẳng định cùng token.
+Co-occurrence of `token_ref` is only valid if that reference is generated reliably, free of unexpected collisions, and not self-asserted by the client. If those conditions are not met, phrase the finding as "anomalous activity for the same identity" rather than asserting the same token.
 
-### 8.2. Điều tra theo giả thuyết
+### 8.2. Hypothesis-driven investigation
 
-Cần xem xét ít nhất các khả năng: token bị sao chép, workload được cấu hình dùng chung credential sai quy định, luồng proxy bị ánh xạ sai hoặc có tích hợp hợp lệ chưa cập nhật vào chính sách. Đồng thời kiểm tra endpoint quản trị và các kênh log để tìm nguồn lộ mà không thu thập credential quá mức.
+Consider at least these possibilities: token copied, workload misconfigured to share credentials against policy, proxy flow mis-mapped, or a valid integration not yet added to policy. Also inspect the admin endpoint and log pipelines for leak sources without over-collecting credentials.
 
-Các câu hỏi quyết định gồm:
+Decisive questions include:
 
-- Yêu cầu 02:07 bị từ chối hay đã đọc được secret? Có bằng chứng truy cập tại chính vault không?
-- Workload dùng token đã phát hành lúc 02:00 hay xin token mới từ một grant khác?
-- Có phiên downstream hoặc credential thuê nào đã được tạo từ hoạt động đó không?
-- Người quản trị có thực hiện hành động tương ứng không, và bằng chứng phiên có khớp không?
-- Có dấu hiệu tạo credential, thay đổi role hoặc chỉnh chính sách để duy trì truy cập không?
+- Was the 02:07 request denied or did it read the secret? Is there access evidence at the vault itself?
+- Did the workload use the token issued at 02:00 or obtain a new token from another grant?
+- Were any downstream sessions or leased credentials created from that activity?
+- Did the administrator perform corresponding actions, and does session evidence match?
+- Are there signs of credential creation, role changes, or policy edits to maintain access?
 
-Một phiên quản trị hợp lệ còn tồn tại không loại trừ token theft. Chủ thể hợp lệ và bên sử dụng trái phép có thể hoạt động đồng thời.
+The continued presence of a valid admin session does not rule out token theft. The legitimate principal and an unauthorized user can operate concurrently.
 
-### 8.3. Cửa sổ JIT và thời hạn token
+### 8.3. JIT windows and token lifetimes
 
-Trong ví dụ, JIT kết thúc lúc 02:15 còn token ghi thời hạn đến 02:20. Không thể từ hai mốc này kết luận tài nguyên chắc chắn cho phép dùng quyền thêm năm phút. Cũng không thể kết luận quyền tự hết ngay lúc 02:15.
+In the example, JIT ends at 02:15 while the token states an expiration of 02:20. From those two timestamps alone, you cannot conclude the resource definitely allows five extra minutes of privilege. Nor can you conclude privilege automatically ended right at 02:15.
 
-Kết quả phụ thuộc tài nguyên kiểm tra quyền hiện tại, trạng thái phiên, sự kiện thu hồi hoặc chỉ dùng quyền trong token. Thực hành cần kiểm chứng cả yêu cầu mới và phiên đã thiết lập để xác định cửa sổ rủi ro thực tế. Khi thiết kế JIT, phải gắn việc kết thúc quyền với cơ chế thực thi ở các tầng liên quan thay vì chỉ giảm thời gian trên giao diện phê duyệt.
+The outcome depends on whether the resource checks current permissions, session state, revocation events, or relies solely on claims inside the token. In practice, test both new requests and already-established sessions to determine the true exposure window. When designing JIT, bind privilege termination to enforcement mechanisms across relevant tiers rather than only shortening timers in the approval UI.
 
-## 9. Ứng phó sự cố theo từng tầng truy cập
+## 9. Tier-by-tier incident response
 
-### 9.1. Xác định đối tượng bị lộ và giảm tác động
+### 9.1. Identify exposed objects and reduce impact
 
-Mở hồ sơ sự cố và ghi nhận chủ thể, issuer, tenant, client, tài nguyên, loại credential, thời gian nghi lộ, quyền và phiên liên quan. Tránh đưa giá trị credential vào hồ sơ chung. Dùng tham chiếu bằng chứng để nối các hệ thống.
+Open an incident record noting subject, issuer, tenant, client, resource, credential type, suspected exposure time, privileges, and related sessions. Avoid placing credential values in shared records. Use evidence references to connect systems.
 
-Tùy bằng chứng và tác động, containment có thể gồm khóa hoặc hạn chế danh tính bị ảnh hưởng, chặn client hoặc workload, ngắt thiết bị, chấm dứt phiên PAM và giới hạn truy cập tài nguyên. Với hệ thống phục vụ sản xuất, chọn phạm vi đủ để ngăn tiếp tục sử dụng trái phép, đồng thời phối hợp chủ dịch vụ để kiểm soát tác động vận hành. Không trì hoãn biện pháp khẩn cấp đã được quy trình cho phép chỉ để chờ mọi log đầy đủ.
+Depending on evidence and impact, containment may include locking or restricting affected identities, blocking clients or workloads, disconnecting devices, terminating PAM sessions, and restricting resource access. For production systems, choose a scope sufficient to stop ongoing unauthorized use while coordinating with service owners to manage operational impact. Do not delay pre-authorized emergency actions just to wait for every log to arrive.
 
-### 9.2. Thu hồi đúng đối tượng
+### 9.2. Revoking the right objects
 
-| Đối tượng | Hành động cần xem xét | Điều hành động đó không tự bảo đảm |
+| Object | Actions to consider | What that action does not guarantee on its own |
 |---|---|---|
-| Phiên đăng nhập hoặc session cookie | Vô hiệu hóa phiên phía máy chủ, yêu cầu xác thực lại theo chính sách | Mọi access token và phiên downstream đều bị chặn ngay |
-| Refresh token hoặc grant | Thu hồi grant/token family theo khả năng nhà cung cấp | Access token đã cấp lập tức mất hiệu lực ở mọi tài nguyên |
-| Access token | Áp dụng cơ chế revoke, denylist, introspection hoặc kiểm soát tại tài nguyên nếu được hỗ trợ | Mọi hệ thống dùng cùng ngữ nghĩa và độ trễ thu hồi |
-| Quyền JIT | Kết thúc activation và cập nhật quyền hiệu lực | Phiên đang mở hoặc token chứa quyền cũ tự kết thúc |
-| Phiên PAM gateway | Ngắt phiên và thu hồi vé/token mở phiên liên quan | Credential đã được lộ ra ngoài không còn dùng được |
-| Vault lease hoặc credential thuê | Thu hồi lease và vô hiệu hóa credential tại đích theo cơ chế hỗ trợ | Mọi phiên đã xác thực bằng credential đó đều bị ngắt |
-| Secret thực tế đã bị đọc | Rotation hoặc thay thế secret, cập nhật consumer và vô hiệu hóa bản cũ | Token đăng nhập hoặc cơ chế duy trì truy cập khác đã được xử lý |
-| Khóa ràng buộc người gửi bị chiếm | Thu hồi credential/chứng thư hoặc thay khóa và liên kết liên quan | Chỉ thu hồi token đơn lẻ đã loại bỏ khả năng xin hoặc dùng token khác |
+| Login session or session cookie | Invalidate server-side session, require reauthentication per policy | All access tokens and downstream sessions are immediately blocked |
+| Refresh token or grant | Revoke grant/token family per provider capabilities | Already-issued access tokens immediately lose validity on every resource |
+| Access token | Apply revocation, denylist, introspection, or resource-side controls if supported | Every system shares the same revocation semantics and latency |
+| JIT privilege | End activation and update effective privileges | Open sessions or tokens carrying old claims terminate automatically |
+| PAM gateway session | Terminate session and revoke session-opening tickets/tokens | Credentials already leaked externally can no longer be used |
+| Vault lease or leased credential | Revoke lease and disable credential at target via supported mechanisms | All sessions already authenticated with that credential are disconnected |
+| Actual secret that was read | Rotate or replace secret, update consumers, and invalidate old version | Login tokens or other persistence mechanisms are handled |
+| Compromised sender-constrained key | Revoke credential/certificate or replace keys and bindings | Revoking a single token removes the ability to request or use other tokens |
 
-Không cần áp dụng mọi hàng cho mọi sự cố. Phạm vi phải theo đối tượng thực sự bị ảnh hưởng và đường truy cập có thể phát sinh. Nếu xác định được secret đã bị đọc trái phép thì việc chỉ thu hồi token dùng để đọc secret thường chưa xử lý đủ hậu quả.
+Not every row needs to be applied in every incident. Scope must match actually affected objects and resulting access paths. If a secret is confirmed to have been read without authorization, merely revoking the token used to read it usually fails to address the full consequence.
 
-Đổi mật khẩu có thể là một phần xử lý nếu thông tin xác thực hoặc tài khoản bị ảnh hưởng. Không được mặc định đổi mật khẩu sẽ thu hồi mọi cookie, refresh token, access token, API key và phiên quản trị; phải xác minh hành vi của từng hệ thống.
+Changing a password can be part of response if credentials or accounts were affected. Never assume changing a password revokes all cookies, refresh tokens, access tokens, API keys, and admin sessions; verify each system's behavior.
 
-Không xoay toàn bộ khóa ký của issuer chỉ vì một bearer token đơn lẻ bị lộ. Token bị sao chép không đồng nghĩa khóa ký đã mất. Thay khóa ký có thể ảnh hưởng nhiều client và không phải cách thu hồi phù hợp cho mọi tài nguyên. Chỉ xem xét theo bằng chứng về khóa và quy trình quản lý khóa tương ứng.
+Do not rotate the issuer's entire signing key just because a single bearer token leaked. A copied token does not mean the signing key was lost. Rotating signing keys can disrupt many clients and is not the right revocation mechanism for every resource. Consider it only based on evidence of key compromise and corresponding key-management procedures.
 
-### 9.3. Kiểm chứng hiệu lực containment
+### 9.3. Verifying containment effectiveness
 
-Sau mỗi biện pháp quan trọng, xác minh ở nơi thực thi quyền thay vì chỉ đọc trạng thái thành công của lệnh quản trị:
+After each critical measure, verify at enforcement points rather than only reading command-success status:
 
-- Chủ thể, grant hoặc phiên bị ảnh hưởng có còn tạo được access token mới không?
-- Tài nguyên có từ chối các credential thuộc phạm vi đã thu hồi theo cơ chế đã cam kết không?
-- Phiên gateway và phiên đích có thực sự kết thúc không?
-- Credential cũ đã rotation có còn được tài nguyên đích chấp nhận không?
-- Có hoạt động từ credential, client hoặc danh tính khác được tạo trong sự cố không?
+- Can the affected subject, grant, or session still mint new access tokens?
+- Do resources reject revoked-scope credentials according to documented mechanisms?
+- Have gateway sessions and target sessions actually terminated?
+- Are rotated old credentials still accepted by target resources?
+- Is there activity from other credentials, clients, or identities created during the incident?
 
-Ưu tiên kiểm tra bằng tài khoản và môi trường kiểm chứng được cho phép, hoặc telemetry đáng tin cậy. Không đưa token nghi bị đánh cắp vào công cụ bên ngoài để “thử còn sống không”. Nếu điều tra cần thao tác với mẫu credential thật, phải theo quyền truy cập và quy trình bằng chứng riêng.
+Prefer testing with authorized verification accounts and environments, or reliable telemetry. Do not paste suspected stolen tokens into external tools to "check if still alive." If an investigation requires handling live credential samples, follow dedicated access permissions and evidence procedures.
 
-### 9.4. Bảo toàn bằng chứng và phục hồi
+### 9.4. Preserving evidence and recovering
 
-Ghi lại thời gian, người thực hiện, đối tượng, thao tác containment, kết quả và nguồn xác nhận. Bảo toàn log từ issuer, PAM, vault, endpoint và tài nguyên đích với thông tin nguồn, kiểm tra toàn vẹn và lịch sử truy cập theo quy trình điều tra.
+Record timestamps, operators, objects, containment actions, results, and verification sources. Preserve logs from issuer, PAM, vault, endpoints, and target resources with provenance, integrity checks, and access history per investigative procedures.
 
-Trước khi khôi phục, xử lý nguyên nhân lộ: mã độc trên endpoint, log chứa token, client chia sẻ credential, ứng dụng có lỗi hoặc quyền tích hợp quá rộng. Khôi phục phiên từ môi trường đã được đánh giá phù hợp, cấp lại quyền tối thiểu và theo dõi giai đoạn sau phục hồi. Nếu dùng break-glass để duy trì vận hành, ghi nhận rõ người sử dụng, thời gian, mục đích và việc rotation hoặc thu hồi sau đó.
+Before restoring service, fix the leak cause: endpoint malware, logs containing tokens, clients sharing credentials, buggy apps, or overly broad integration permissions. Re-establish sessions from an appropriately vetted environment, re-grant least privilege, and monitor post-recovery. If break-glass access is used to maintain operations, clearly log user, time, purpose, and subsequent rotation or revocation.
 
-## 10. Phòng ngừa trong thiết kế PAM
+## 10. Prevention in PAM design
 
-### 10.1. Giảm khả năng lấy và tái sử dụng token
+### 10.1. Reducing token capture and reuse opportunities
 
-Sử dụng thiết bị quản trị được quản lý, giảm phần mềm và extension không cần thiết, tách công việc quản trị khỏi duyệt web thông thường và hạn chế quyền đọc dữ liệu của tiến trình khác. Khi có khả năng hỗ trợ xuyên suốt, cân nhắc token ràng buộc người gửi và khóa được bảo vệ phù hợp.
+Use managed admin devices, minimize unnecessary software and extensions, separate admin work from general web browsing, and limit cross-process data read permissions. Where end-to-end support exists, consider sender-constrained tokens with appropriately protected keys.
 
-Tại ứng dụng và hạ tầng, dùng TLS với kiểm tra chứng thư đúng, tránh truyền credential qua URL, bỏ credential khỏi log và chỉ chuyển token đến thành phần thực sự cần. Kiểm kê cả proxy, collector, agent hỗ trợ và gói chẩn đoán vì chúng có thể giữ bản sao ngoài thiết kế ban đầu.
+Across apps and infrastructure, enforce TLS with proper certificate validation, avoid passing credentials in URLs, scrub credentials from logs, and pass tokens only to components that truly need them. Inventory proxies, collectors, support agents, and diagnostic bundles since they may retain copies outside initial design assumptions.
 
-### 10.2. Thu hẹp thời gian và phạm vi sử dụng
+### 10.2. Narrowing usage duration and scope
 
-Chọn tuổi thọ access token phù hợp độ nhạy và khả năng vận hành. TTL ngắn giúp giới hạn một phần thời gian sử dụng nhưng không ngăn được hành động ngay sau khi lộ, không xử lý refresh token bị chiếm và không thay thế kiểm soát quyền.
+Select access token lifetimes matching sensitivity and operational needs. Short TTLs limit part of the usage window but do not stop immediate post-theft actions, address compromised refresh tokens, or replace authorization controls.
 
-Áp dụng audience đúng tài nguyên, scope hoặc role hẹp, danh tính riêng theo workload và môi trường. Hạn chế offline access hoặc quyền cấp token dài hạn nếu công việc không cần. Với refresh token, dùng rotation và phát hiện reuse khi hệ thống hỗ trợ đúng mô hình client; xác minh hành vi thu hồi và request đồng thời.
+Enforce resource-specific audiences, narrow scopes or roles, and per-workload, per-environment identities. Restrict offline access or long-lived token issuance where tasks do not need them. For refresh tokens, use rotation and reuse detection when supported properly by the client model; verify revocation and concurrent-request behavior.
 
-JIT giảm thời gian có quyền, JEA giảm thao tác được phép, vault giảm việc người dùng phải biết secret và giám sát phiên tăng khả năng phát hiện. Hiệu quả tổng thể phụ thuộc tài nguyên có thực thi các giới hạn này và credential có bị đưa ra ngoài luồng được bảo vệ hay không.
+JIT narrows privilege duration, JEA narrows allowed actions, vaults reduce the need for humans to know secrets, and session monitoring improves detection. Overall effectiveness depends on whether targets enforce these limits and whether credentials leave the protected flow.
 
-### 10.3. Thiết kế khả năng thu hồi từ đầu
+### 10.3. Designing revocability from the start
 
-Với mỗi đường truy cập đặc quyền, cần trả lời rõ ai có thể thu hồi, thu hồi đối tượng nào, tác động đến phiên đang mở, độ trễ dự kiến và bằng chứng xác nhận. Đặc biệt kiểm tra tài nguyên tự xác minh token, hệ thống có cache, tài nguyên ở mạng gián đoạn và phiên giao thức tồn tại lâu.
+For every privileged access path, clearly answer who can revoke, which objects are revoked, impact on open sessions, expected latency, and verification evidence. Specifically check resources that self-validate tokens, caching layers, intermittently connected networks, and long-lived protocol sessions.
 
-Nếu một đường truy cập không hỗ trợ vô hiệu hóa access token ngay, phải mô tả giới hạn đó và có biện pháp bổ sung phù hợp như TTL ngắn, kiểm soát tại gateway hoặc tài nguyên, giới hạn quyền và khả năng ngắt phiên. Không ghi một cam kết “revoke tức thời toàn hệ thống” khi chưa có bằng chứng thực thi.
+If an access path does not support immediate access token invalidation, document that limitation and add compensating controls such as short TTLs, gateway or resource-level controls, permission limits, and session termination capability. Do not promise "instant system-wide revocation" without enforcement evidence.
 
-## 11. Bài thực hành phòng vệ bằng dữ liệu giả lập
+## 11. Defensive lab exercise with synthetic data
 
-### 11.1. Thiết lập và dữ liệu
+### 11.1. Setup and dataset
 
-Thực hiện trên bảng sự kiện giả lập hoặc môi trường lab được phép. Không cần thu thập, xuất hoặc dùng lại token thật. Dùng các tham chiếu không có khả năng xác thực:
+Execute on a synthetic event table or authorized lab environment. There is no need to collect, export, or reuse real tokens. Use non-authenticating references:
 
 ```text
 02:00  jit_activated        subject=admin-lab-17 target=server-lab-a
@@ -386,35 +386,35 @@ Thực hiện trên bảng sự kiện giả lập hoặc môi trường lab đ�
 02:11  api_allow            token_ref=T-A target=server-lab-a context=W-B
 ```
 
-Trong bộ dữ liệu, `W-B` là workload không thuộc luồng quản trị được duyệt. Sự kiện `api_allow` không tự đồng nghĩa đã đọc secret; cần dựa vào loại thao tác cụ thể. Sự kiện `secret_read_denied` thể hiện lần đọc đó bị từ chối, không chứng minh mọi lần đọc khác cũng thất bại.
+In this dataset, `W-B` is a workload outside the approved administrative flow. Event `api_allow` does not equate to reading a secret; rely on the specific operation type. Event `secret_read_denied` indicates that read failed, not that all other reads failed.
 
-### 11.2. Nhiệm vụ
+### 11.2. Tasks
 
-1. Nối các sự kiện theo chủ thể, token reference, tài nguyên và phiên; nêu rõ trường hợp thiếu dữ liệu để kết luận.
-2. Phân loại tín hiệu bất thường ở 02:06 và 02:07. Phân biệt lệch chính sách với bằng chứng token theft đã được xác nhận.
-3. Giải thích ít nhất hai nguyên nhân có thể làm xuất hiện `api_allow` lúc 02:11 sau sự kiện thu hồi grant.
-4. Đề xuất các đối tượng cần kiểm tra hoặc thu hồi, cùng nguồn bằng chứng để xác nhận hiệu lực.
-5. Thiết kế biến thể hợp lệ có đổi IP do VPN nhưng vẫn dùng cùng thiết bị và đúng phiên, để kiểm tra cảnh báo giả.
-6. Thiết kế biến thể không có `token_ref`; sửa kết luận của detector để không khẳng định cùng token.
+1. Correlate events by subject, token reference, resource, and session; note cases lacking data for a conclusion.
+2. Classify the anomalous signals at 02:06 and 02:07. Distinguish policy deviation from confirmed token theft evidence.
+3. Explain at least two reasons why `api_allow` could appear at 02:11 after the grant revocation event.
+4. Propose objects to inspect or revoke along with evidence sources to confirm enforcement.
+5. Design a legitimate variant with a VPN IP change while keeping the same device and session to test false positives.
+6. Design a variant without `token_ref`; adjust the detector's conclusion so it does not claim the same token.
 
-### 11.3. Kết quả mong đợi
+### 11.3. Expected outcomes
 
-Bài làm tốt nhận ra cần điều tra việc dùng `T-A` ở ngữ cảnh `W-B`, nhưng không kết luận thành công truy xuất secret từ một sự kiện deny. Nó cũng không xem thu hồi grant là bằng chứng mọi access token bị chặn ngay: request 02:11 có thể do access token còn được chấp nhận, cache trạng thái, đường truy cập khác hoặc sai lệch thứ tự log. Phải có dữ liệu bổ sung để chọn nguyên nhân.
+A strong solution recognizes the need to investigate using `T-A` in context `W-B`, without concluding successful secret retrieval from a deny event. It also avoids treating grant revocation as proof that all access tokens are blocked immediately: the 02:11 request may stem from an access token still accepted, state caching, an alternate access path, or out-of-order logs. Additional data is needed to pick the cause.
 
-Kế hoạch containment cần bao quát grant, access token theo khả năng thực tế, phiên PAM và credential phát sinh nếu có. Bài thực hành chỉ đạt khi mô tả được bằng chứng tại điểm thực thi quyền và giữ credential thô ngoài log, không phải chỉ khi tạo được nhiều cảnh báo.
+The containment plan should cover grants, access tokens per real capability, PAM sessions, and derived credentials if any. The lab passes only when it specifies enforcement-point evidence and keeps raw credentials out of logs, not merely when it generates many alerts.
 
-## 12. Lỗi thường gặp và nguyên tắc ghi nhớ
+## 12. Common errors and key principles
 
-| Nhận định sai | Cách hiểu cần áp dụng |
+| Misconception | Understanding to apply |
 |---|---|
-| “Đã có MFA nên token bị sao chép không dùng được” | Kiểm tra loại token và các điều kiện ở lần sử dụng; MFA của lần cấp token không tự xác minh người gửi mọi request |
-| “JWT có chữ ký nên không thể bị replay” | Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành, không tự ngăn sử dụng bản sao |
-| “Decode được JWT là đủ để tin các claim” | Claim cần được xác minh theo trách nhiệm và cấu hình của nơi chấp nhận token |
-| “IP thay đổi là token theft” | Dùng ngữ cảnh và bằng chứng độc lập; VPN, proxy và NAT có thể tạo thay đổi hợp lệ |
-| “Không có đăng nhập mới nghĩa là không có truy cập trái phép” | Token hoặc phiên có sẵn có thể được dùng mà không tạo đăng nhập tương tác mới |
-| “JIT hết hạn thì mọi phiên tự dừng” | Kiểm chứng quyền ở tài nguyên, phiên gateway và phiên downstream |
-| “Revoke refresh token hoặc đổi mật khẩu đã xử lý mọi token” | Xác minh phạm vi thu hồi của từng loại credential và các phiên đã tạo |
-| “Ghi token đầy đủ sẽ giúp điều tra chính xác hơn” | Dùng tham chiếu audit và dữ liệu tối thiểu; tránh tạo thêm điểm rò rỉ |
-| “Token bị lộ nghĩa là phải thay khóa ký toàn hệ thống” | Phân biệt lộ một credential với mất khóa ký của issuer; xử lý theo bằng chứng |
+| "MFA is enabled so copied tokens cannot be used" | Check token type and usage-time constraints; issuance-time MFA does not verify the sender of every request |
+| "A signed JWT cannot be replayed" | Signatures protect integrity and origin, not against reuse of a copy |
+| "Decoding a JWT is enough to trust claims" | Claims must be verified according to the responsibilities and configuration of the accepting component |
+| "An IP change equals token theft" | Use context and independent evidence; VPNs, proxies, and NAT create valid changes |
+| "No new login means no unauthorized access" | Existing tokens or sessions can be used without creating a new interactive login |
+| "When JIT expires, all sessions stop automatically" | Verify authorization at resources, gateway sessions, and downstream sessions |
+| "Revoking refresh tokens or changing passwords handles all tokens" | Verify revocation scope per credential type and derived sessions |
+| "Logging full tokens improves investigation accuracy" | Use audit references and minimal data; avoid creating new leak points |
+| "An exposed token requires rotating system-wide signing keys" | Distinguish single-credential exposure from issuer signing-key loss; act on evidence |
 
-Token theft cần được xem xét xuyên suốt từ danh tính, thiết bị và client đến PAM gateway, vault và tài nguyên đích. Phòng vệ hiệu quả kết hợp quyền tối thiểu, JIT/JEA, bảo vệ credential, giám sát hành vi và cơ chế thu hồi được kiểm chứng. Khi sự cố xảy ra, câu hỏi quyết định là bên giữ credential còn có thể thực hiện hành động nào, qua đường truy cập nào, và bằng chứng nào xác nhận khả năng đó đã bị chặn.
+Token theft must be addressed end-to-end from identity, device, and client to the PAM gateway, vault, and target resources. Effective defense combines least privilege, JIT/JEA, credential protection, behavioral monitoring, and verified revocation mechanisms. When an incident occurs, the decisive questions are what actions the credential holder can still perform, over which access paths, and what evidence confirms those capabilities have been blocked.

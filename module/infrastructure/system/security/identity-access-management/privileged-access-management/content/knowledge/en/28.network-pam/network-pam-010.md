@@ -1,203 +1,203 @@
 # Dual approval for firewall change
 
-Một thay đổi firewall có hai dấu phê duyệt trong ticket nhưng người thực hiện lại cài một rule khác. Hoặc rule được duyệt vẫn giữ nguyên tên address group, trong khi thành viên của group đã bị mở rộng trước lúc triển khai. Hồ sơ có đủ chữ “Approved”, nhưng lưu lượng được cho phép không còn đúng nội dung đã được xem xét.
+A firewall change shows two approval stamps in a ticket, yet the deployer installs a different rule. Or the approved rule keeps the same address group name, while the group's members were expanded right before deployment. The record shows "Approved," yet permitted traffic no longer matches what was reviewed.
 
-Dual approval for firewall change là cơ chế yêu cầu hai quyết định phê duyệt hợp lệ, độc lập theo chính sách trước khi một thay đổi firewall được thực thi. Trong Privileged Access Management (PAM), mục tiêu không chỉ là thêm một bước xác nhận mà là ngăn một principal tự đề xuất, tự cho phép và tự áp dụng một thay đổi đặc quyền ngoài kiểm soát.
+Dual approval for firewall change is a mechanism requiring two valid, independent policy-compliant approval decisions before a firewall change executes. In Privileged Access Management (PAM), the goal is not merely adding an extra confirmation step, but preventing one principal from proposing, authorizing, and applying a privileged change without oversight.
 
-Bài học sử dụng một mô hình cụ thể: hai người phê duyệt khác nhau, đại diện cho hai trách nhiệm đã quy định, được tách khỏi người yêu cầu và người thực thi đối với những thay đổi thuộc diện kiểm soát này. Tổ chức có thể chọn cấu trúc khác theo rủi ro; cần định nghĩa rõ thay vì mặc định mọi mô hình “hai người” đều có cùng ý nghĩa.
+This lesson uses a specific model: two different approvers representing two defined accountabilities, separated from both requester and executor for changes under this control. Organizations may choose other structures based on risk; define them explicitly rather than assuming every "two-person" model means the same thing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hai phê duyệt với MFA, review kỹ thuật và kiểm soát hai người.
-- Xác định thay đổi firewall nào cần được xem xét như một hành động đặc quyền.
-- Ràng buộc approval với artifact, cấu hình nền, đối tượng phụ thuộc và thiết bị đích.
-- Tách quyền soạn, duyệt, cài đặt và sửa quy trình phê duyệt.
-- Thiết kế kiểm tra trước triển khai, xử lý thay đổi đồng thời và thất bại một phần.
-- Lưu bằng chứng, kết thúc quyền và kiểm tra vòng đời rule sau khi thay đổi.
+- Distinguish dual approval from MFA, technical peer review, and two-person control.
+- Identify which firewall changes must be treated as privileged actions.
+- Bind approvals to artifacts, baseline configurations, dependent objects, and target devices.
+- Separate permissions for authoring, approving, installing, and editing approval workflows.
+- Design pre-deployment checks, concurrent change handling, and partial failure handling.
+- Preserve evidence, terminate privileges, and manage post-change rule lifecycles.
 
-## 2. Dual approval có nghĩa gì?
+## 2. What does dual approval mean?
 
-Chính sách cần trả lời ít nhất:
+Policy must answer at least:
 
-1. Cần bao nhiêu người phê duyệt?
-2. Họ phải đại diện cho trách nhiệm nào?
-3. Ai không được tính là người phê duyệt hợp lệ?
-4. Họ phê duyệt nội dung và đích nào?
-5. Phê duyệt có hiệu lực đến khi nào?
-6. Thay đổi nào khiến phê duyệt không còn dùng được?
-7. Hệ thống nào ngăn thực thi khi chưa đủ điều kiện?
+1. How many approvers are required?
+2. Which accountabilities must they represent?
+3. Who is ineligible to act as a valid approver?
+4. Which exact content and targets are they approving?
+5. Until when is the approval valid?
+6. Which changes invalidate the approval?
+7. Which system blocks execution until conditions are met?
 
-Ví dụ một chính sách có hai vị trí:
+Example policy with two slots:
 
-| Vị trí phê duyệt | Trách nhiệm |
-| --- | --- |
-| Chủ sở hữu dịch vụ hoặc dữ liệu | Xác nhận nhu cầu kết nối, dữ liệu và hệ thống liên quan |
-| Người phụ trách an ninh mạng hoặc policy | Đánh giá phạm vi mở, ranh giới mạng, kiểm soát và ảnh hưởng |
+| Approval slot | Accountability |
+|---|---|
+| Service or data owner | Confirms connectivity need, data, and related systems |
+| Network security or policy owner | Evaluates exposure scope, network boundaries, controls, and impact |
 
-Hai người không chỉ ký cùng một câu hỏi chung. Mỗi người cần biết mình chịu trách nhiệm đánh giá phần nào và có đủ thông tin cho quyết định đó.
+Two people do not merely sign off on the same generic question. Each must know which part they are accountable for evaluating and have sufficient details for that decision.
 
-### 2.1. Không đồng nhất với MFA
+### 2.1. Do not equate with MFA
 
-MFA giúp xác thực mạnh hơn một principal. Một người dùng hai yếu tố không trở thành hai người phê duyệt độc lập.
+MFA strengthens authentication for one principal. One person using two factors does not become two independent approvers.
 
-Ngược lại, hai người phê duyệt bằng các tài khoản yếu hoặc chia sẻ credential vẫn có rủi ro giả mạo. Cần cả danh tính đáng tin và tính độc lập theo chính sách.
+Conversely, two people approving with weak accounts or shared credentials still carry impersonation risks. Both trustworthy identities and policy-enforced independence are required.
 
-### 2.2. Không đồng nhất với một người viết, một người duyệt
+### 2.2. Do not equate with one writer, one approver
 
-Một quy trình có người đề xuất và một người duyệt có thể là kiểm soát hai người. Nó chưa chắc đáp ứng chính sách yêu cầu hai người phê duyệt tách khỏi người đề xuất.
+A workflow with a proposer and one approver may be two-person control. It does not necessarily meet a policy requiring two approvers independent of the proposer.
 
-Tài liệu và hệ thống cần dùng thuật ngữ nhất quán. Không báo cáo “dual approval” chỉ từ tổng số người xuất hiện trong ticket.
+Documentation and systems must use consistent terminology. Do not report "dual approval" simply by counting total names appearing in a ticket.
 
-### 2.3. Hai tài khoản chưa chắc là hai người
+### 2.3. Two accounts are not necessarily two people
 
-Cần liên kết tài khoản tới định danh người đáng tin. Một người dùng hai tài khoản hoặc cùng một tài khoản dùng chung không đáp ứng mô hình hai người độc lập của bài này.
+Link accounts to trusted human identities. One person using two accounts or two people sharing one account fails this lesson's two-independent-person model.
 
-Nếu một người thuộc cả hai nhóm phê duyệt, chính sách vẫn phải ngăn cùng người đó lấp cả hai vị trí.
+If one person belongs to both approval groups, policy must still prevent that same person from filling both slots.
 
-## 3. Phạm vi thay đổi firewall cần xem xét
+## 3. Scope of firewall changes to review
 
-Một thay đổi không chỉ là thêm một dòng allow.
+A change is more than adding one allow line.
 
-| Loại thay đổi | Tác động cần xem xét |
-| --- | --- |
-| Thêm, sửa hoặc xóa rule | Mở hoặc chặn luồng, thay ranh giới truy cập |
-| Đổi thứ tự rule | Thay kết quả xử lý theo ngữ nghĩa của engine |
-| Sửa address hoặc service object | Ảnh hưởng tất cả rule tham chiếu |
-| Sửa group lồng nhau | Mở rộng hoặc thu hẹp phạm vi gián tiếp |
-| Thay NAT | Thay ánh xạ và đối tượng thực tế mà policy áp dụng |
-| Đổi zone, interface hoặc route liên quan | Thay đường đi, miền tin cậy hoặc phạm vi match |
-| Tắt logging hoặc profile kiểm soát | Giảm khả năng quan sát hoặc kiểm tra lưu lượng |
-| Sửa schedule hoặc thời hạn rule | Kéo dài hoặc đổi thời điểm có hiệu lực |
-| Đổi policy chung hoặc template | Tác động nhiều firewall và miền quản trị |
-| Thay quyền người quản trị | Mở đường cho các thay đổi policy tiếp theo |
+| Change type | Impact to review |
+|---|---|
+| Add, modify, or delete rule | Opens or blocks flows, alters access boundaries |
+| Change rule order | Alters evaluation outcome per engine semantics |
+| Edit address or service objects | Affects every referencing rule |
+| Edit nested groups | Indirectly widens or narrows scope |
+| Change NAT | Changes translation and actual objects matched by policy |
+| Change zone, interface, or related routes | Alters path, trust domain, or match scope |
+| Disable logging or inspection profiles | Reduces visibility or traffic inspection |
+| Modify rule schedule or expiration | Extends or shifts active timeframe |
+| Modify shared policies or templates | Impacts multiple firewalls and admin domains |
+| Change administrator privileges | Opens paths for future policy modifications |
 
-Không chỉ xét số dòng diff. Sửa một object dùng chung có thể tác động nhiều rule và thiết bị hơn một thay đổi dài nhưng cục bộ.
+Do not judge solely by diff line count. Editing one shared object can impact more rules and devices than a long local change.
 
-### 3.1. Ngữ nghĩa phụ thuộc engine
+### 3.1. Engine-dependent semantics
 
-Thứ tự xử lý policy, NAT, trạng thái kết nối và các lớp kiểm soát khác nhau theo nền tảng.
+Policy evaluation order, NAT, connection state, and inspection layers vary across platforms.
 
-Người duyệt cần thấy luồng trước và sau khi giải quyết những ngữ nghĩa đó. Không chỉ đọc chuỗi source, destination và port rồi giả định tất cả firewall xử lý giống nhau.
+Approvers need to see flows before and after resolving those semantics. Do not merely read source, destination, and port strings and assume every firewall processes them identically.
 
-### 3.2. Quy tắc tạm thời vẫn cần owner
+### 3.2. Temporary rules still need an owner
 
-Một rule để xử lý sự cố cần chủ sở hữu, mục đích, thời điểm xem xét lại và cơ chế kết thúc.
+An incident-response rule needs an owner, purpose, review date, and termination mechanism.
 
-Ghi “temporary” trong comment không tự làm rule hết hiệu lực. Một rule mở ngắn hạn nhưng không có thành phần dọn sẽ dễ trở thành ngoại lệ lâu dài.
+Writing "temporary" in a comment does not expire a rule. A short-term opening lacking a cleanup mechanism easily turns into a permanent exception.
 
-## 4. Tách nhiệm vụ và quyền hiệu lực
+## 4. Separating duties and effective privileges
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
-Người yêu cầu / soạn thay đổi
+Requester / change author
                |
                v
-      Artifact được chốt phiên bản
+       Versioned, locked artifact
                |
        +-------+-------+
        |               |
        v               v
-  Phê duyệt A     Phê duyệt B
-  nhu cầu         rủi ro / policy
+  Approval A      Approval B
+  need            risk / policy
        |               |
        +-------+-------+
                |
                v
-   Bộ thực thi chỉ nhận nội dung hợp lệ
+   Executor accepts only valid content
                |
                v
-     Firewall và kết quả thực tế
+     Firewall and actual outcome
 ```
 
-### 4.1. Người soạn
+### 4.1. Change author
 
-Được tạo đề xuất và chuẩn bị cấu hình trong phạm vi được giao. Không tự sửa bản ghi approval hoặc biến nội dung chưa duyệt thành bản đã duyệt.
+Permitted to draft proposals and prepare configurations within assigned scope. Cannot self-edit approval records or convert unapproved content into approved content.
 
-Nếu người này có quyền trực tiếp cài policy bằng đường khác, phải quản lý đường đó hoặc ghi rõ giới hạn của cơ chế.
+If this person holds direct policy-installation rights via another path, govern that path or document the mechanism's limits explicitly.
 
-### 4.2. Người phê duyệt
+### 4.2. Approvers
 
-Có quyền đọc thông tin cần thiết và quyết định trong trách nhiệm được giao. Không mặc định cần quyền sửa rule hoặc cài cấu hình.
+Permitted to read required details and decide within assigned accountability. Do not by default need rights to edit rules or install configurations.
 
-Hệ thống cần xác minh người duyệt còn đủ thẩm quyền theo chính sách áp dụng, approval chưa bị rút và danh tính không trùng các vai trò bị loại trừ.
+The system must verify approvers remain authorized under active policy, approvals have not been withdrawn, and identities do not overlap excluded roles.
 
-### 4.3. Người hoặc workload thực thi
+### 4.3. Executing person or workload
 
-Chỉ nhận khả năng cài nội dung và phạm vi đã được phép. Nếu dùng workload, credential của nó là đặc quyền và phải có chủ sở hữu, phạm vi cùng audit.
+Receives capability to install only authorized content and targets. If a workload is used, its credentials are privileged and require an owner, scope, and audit.
 
-Không cho executor nhận một ticket đã duyệt rồi gửi SQL, CLI hoặc payload policy tùy ý bằng credential rộng.
+Do not let an executor accept an approved ticket and then push arbitrary SQL, CLI, or policy payloads with broad credentials.
 
-### 4.4. Người quản trị quy trình
+### 4.4. Workflow administrator
 
-Người sửa nhóm approver, điều kiện chấp nhận, template và danh tính executor có khả năng ảnh hưởng chốt kiểm soát.
+Anyone who can edit approver groups, acceptance rules, templates, and executor identities can influence the control gate.
 
-Quyền này cần được quản trị riêng. Nếu người đề xuất có thể tự thêm mình vào nhóm duyệt hoặc đổi cấu hình để chỉ cần một chữ ký, sự tách nhiệm vụ chưa có tác dụng thực tế.
+This privilege must be governed separately. If a requester can add themselves to an approval group or alter settings to require only one signature, separation of duties has no practical effect.
 
-## 5. Nội dung phải đủ để hai người quyết định
+## 5. Content must be sufficient for two people to decide
 
-Một gói đề xuất nên giải thích cả mục đích và thay đổi hiệu lực.
+A proposal package should explain both purpose and effective changes.
 
-| Nhóm | Thông tin cần có |
-| --- | --- |
-| Nhu cầu | Dịch vụ nào cần kết nối, ai sở hữu, vì sao cần |
-| Nguồn | Principal hệ thống, mạng hoặc tập endpoint được phép |
-| Đích | Dịch vụ, dữ liệu, địa chỉ hoặc object tương ứng |
-| Giao thức | Protocol, port, ứng dụng hoặc cơ chế match |
-| Đường đi | Zone, NAT, route và thiết bị có liên quan |
-| Thay đổi | Trạng thái trước, trạng thái sau và vị trí rule |
-| Kiểm soát | Logging, profile kiểm tra và các ràng buộc |
-| Phạm vi | Firewall, context, tenant, policy package và đích push |
-| Thời gian | Cửa sổ triển khai và vòng đời rule |
-| Kiểm chứng | Luồng phải đi được, luồng phải bị chặn |
-| Phục hồi | Nội dung rollback, điều kiện và người quyết định |
+| Category | Required information |
+|---|---|
+| Business need | Which service needs access, who owns it, why needed |
+| Source | System principal, network, or permitted endpoint set |
+| Destination | Service, data, address, or matching object |
+| Protocol | Protocol, port, application, or match mechanism |
+| Path | Zones, NAT, routes, and involved devices |
+| Change | Before state, after state, and rule placement |
+| Controls | Logging, inspection profiles, and constraints |
+| Scope | Firewalls, contexts, tenants, policy packages, and push targets |
+| Timing | Deployment window and rule lifecycle |
+| Verification | Flows that must pass, flows that must stay blocked |
+| Recovery | Rollback content, trigger conditions, and decision owner |
 
-### 5.1. Review cả object phụ thuộc
+### 5.1. Review dependent objects too
 
-Tên như application-servers hoặc trusted-networks không nói đủ phạm vi.
+Names like `application-servers` or `trusted-networks` do not state actual scope.
 
-Cần xem thành viên, group lồng nhau, service object và những policy khác bị ảnh hưởng khi sửa object. Nếu cấu hình có dữ liệu động, xác định đặc tính biến động nào đã nằm trong phạm vi được duyệt.
+Inspect members, nested groups, service objects, and other policies affected when modifying objects. If configuration uses dynamic feeds, identify what volatility lies within approved bounds.
 
-Không bắt người duyệt ký một bản mô tả hẹp trong khi executor có thể mở rộng group sau đó mà vẫn dùng approval cũ.
+Do not make approvers sign off on a narrow description while an executor can expand a group afterward under the old approval.
 
-### 5.2. Review các luồng bị ảnh hưởng, không chỉ luồng mong muốn
+### 5.2. Review impacted flows, not just the requested flow
 
-Một yêu cầu mở HTTPS cho một dịch vụ có thể vô tình cho phép cả mạng nguồn hoặc nhiều đích khác.
+A request to open HTTPS for one service might inadvertently allow an entire source subnet or additional destinations.
 
-Cần nêu những kiểm tra phủ định: nguồn không được phép, port khác, đích khác hoặc miền khác vẫn phải bị chặn theo mục tiêu.
+Specify negative checks: unauthorized sources, other ports, other destinations, or other domains must remain blocked per objective.
 
-Không dùng một phép thử thành công của người yêu cầu làm bằng chứng rằng mọi ranh giới còn nguyên.
+Do not treat one positive test by the requester as proof that all boundaries stayed intact.
 
-### 5.3. Logging và dữ liệu nhạy cảm
+### 5.3. Logging and sensitive data
 
-Cấu hình và báo cáo có thể lộ sơ đồ mạng, metadata nội bộ hoặc secret tích hợp. Người duyệt cần đủ thông tin nhưng không phải mọi bí mật thô.
+Configurations and reports can expose network diagrams, internal metadata, or integration secrets. Approvers need enough information, not raw secrets.
 
-Bảo vệ artifact, bản export và kênh thông báo theo phạm vi. Không gửi credential firewall trong ticket để executor dễ thao tác.
+Protect artifacts, exports, and notification channels within scope. Do not paste firewall credentials into tickets for executor convenience.
 
-## 6. Ràng buộc approval với đúng artifact
+## 6. Binding approvals to the right artifact
 
-Một approval có ích phải trả lời được: người này đã xem và cho phép **phiên bản nào**, trên **đích nào**, trong **điều kiện nào**?
+A meaningful approval must answer: this person reviewed and authorized **which version**, on **which targets**, under **which conditions**?
 
-Gói được duyệt có thể bao gồm:
+An approved package can include:
 
-- Nội dung thay đổi được chuẩn hóa.
-- Revision cấu hình nền.
-- Phiên bản và phạm vi object phụ thuộc.
-- Danh sách đích triển khai.
-- Kết quả phân tích tác động và kiểm tra.
-- Cửa sổ chạy, vòng đời rule và kế hoạch phục hồi.
-- Định danh hoặc digest để đối chiếu nội dung.
+- Normalized change content.
+- Baseline configuration revision.
+- Versions and scope of dependent objects.
+- Target deployment list.
+- Impact analysis and check results.
+- Run window, rule lifecycle, and recovery plan.
+- Identifier or digest to verify content.
 
-### 6.1. Ví dụ hồ sơ minh họa
+### 6.1. Illustrative record example
 
 ```yaml
 change_id: CHG-example-529
 change_revision: 3
 artifact:
   reference: immutable-policy-artifact-example
-  digest: "sha256:<digest-da-tinh>"
+  digest: "sha256:<computed-digest>"
 baseline_revision: policy-revision-example-84
 targets:
   - firewall_id: FW-LAB-A
@@ -216,470 +216,469 @@ rule_lifecycle:
 rollback_artifact: rollback-example-revision-3
 ```
 
-Đây là dữ liệu thiết kế, không phải một manifest triển khai firewall. Các timestamp chỉ minh họa hai loại thời hạn.
+This is design data, not a firewall deployment manifest. The timestamps illustrate two distinct time limits.
 
-### 6.2. Digest không tự chứng minh thẩm quyền
+### 6.2. Digests do not prove authority
 
-Hash giúp đối chiếu nội dung, nhưng không chứng minh ai duyệt và có được phép duyệt không.
+Hashes verify content integrity, yet do not prove who approved or whether they were authorized to approve.
 
-Bản ghi approval phải được bảo vệ, liên kết với principal đáng tin và tham chiếu đúng artifact. Client không được tự gửi approved=true cùng một digest rồi được coi là đã đủ hai quyết định.
+Approval records must be protected, linked to trusted principals, and reference the exact artifact. Clients must not be allowed to send `approved=true` alongside a digest and be accepted as fulfilling two decisions.
 
-Nếu người có quyền sửa artifact cũng có thể sửa toàn bộ bản ghi approval không có dấu vết, cơ chế đối chiếu chưa đủ bảo vệ.
+If someone able to edit artifacts can also alter approval records without trace, verification lacks adequate protection.
 
-### 6.3. Thay đổi sau phê duyệt
+### 6.3. Changes after approval
 
-Khi sửa source, destination, service, NAT, object, logging, đích triển khai hoặc phạm vi khác có ý nghĩa, phải xác định approval hiện tại còn hợp lệ không.
+When modifying source, destination, service, NAT, objects, logging, deployment targets, or other meaningful scope, determine whether existing approvals remain valid.
 
-Một cách thiết kế là tạo revision mới và yêu cầu lại những phê duyệt bị ảnh hưởng theo chính sách. Không giữ nguyên trạng thái Approved chỉ vì ticket vẫn có cùng mã.
+One design pattern is creating a new revision and re-requesting affected approvals per policy. Do not keep `Approved` status simply because the ticket ID stayed the same.
 
-Đối với dữ liệu động như nhóm được cập nhật từ nguồn ngoài, cần ràng buộc và cơ chế theo dõi đã được định nghĩa. Không giả vờ có snapshot cố định nếu policy thực tế cho phép thành viên tiếp tục thay đổi.
+For dynamic data such as externally updated groups, define bindings and monitoring. Do not pretend a fixed snapshot exists if active policy permits members to keep changing.
 
-## 7. Từ hai nút Approve đến chốt thực thi
+## 7. From two Approve buttons to the execution gate
 
-### 7.1. Kiểm tra từng quyết định
+### 7.1. Validate each decision
 
-Với mỗi approval:
+For each approval:
 
-- Đúng change revision và artifact.
-- Đúng slot trách nhiệm.
-- Principal hợp lệ, không phải tài khoản dùng chung.
-- Không trùng người yêu cầu hoặc executor theo mô hình của bài.
-- Không dùng cùng người cho hai slot.
-- Chưa bị rút hoặc hết hạn.
-- Đáp ứng các điều kiện bổ sung của policy.
+- Matches exact change revision and artifact.
+- Matches accountability slot.
+- Valid principal, not a shared account.
+- Not the requester or executor per this lesson's model.
+- Not the same person occupying both slots.
+- Not withdrawn or expired.
+- Meets additional policy conditions.
 
-Nếu một approval bị từ chối hoặc rút, quyết định thực thi phải phản ánh trạng thái đó. Không giữ một cờ tổng approved đã được tính từ trước mà không kiểm tra lại.
+If one approval is rejected or withdrawn, the execution decision must reflect that state. Do not keep a precomputed `approved` flag without re-checking.
 
-### 7.2. Không chỉ đếm số bản ghi
+### 7.2. Do not merely count records
 
-Hai dòng approval của cùng người không đáp ứng yêu cầu hai người.
+Two approval rows from the same person do not satisfy a two-person requirement.
 
-Hai người cùng nhóm cũng chưa chắc đáp ứng hai slot trách nhiệm. Cần ánh xạ người duyệt hợp lệ vào từng slot, với điều kiện mỗi slot được một người khác nhau đảm nhiệm.
+Two people from the same team may also fail to satisfy two distinct accountability slots. Map valid approvers to each slot, ensuring a different person fills each slot.
 
-Một workflow native có thể cung cấp approval group. Ví dụ, FortiManager mô tả approval matrix với thành viên từ từng nhóm phê duyệt tham gia chấp nhận thay đổi. Cần kiểm tra cấu hình và tính độc lập của những người thực tế, không suy từ tên nhóm. [Workflow approval của FortiManager](https://docs.fortinet.com/document/fortimanager/latest/administration-guide/446472/workflow-approval).
+Native workflows may provide approval groups. For instance, FortiManager describes an approval matrix with members from each approval group participating in change acceptance. Verify actual configuration and independence of real people rather than assuming from group names. [FortiManager Workflow Approval](https://docs.fortinet.com/document/fortimanager/latest/administration-guide/446472/workflow-approval).
 
-### 7.3. Chặn ở nơi có khả năng cài policy
+### 7.3. Enforce at the policy-installation point
 
-Nếu UI kiểm tra hai approval nhưng API install không kiểm tra, người có API key có thể bỏ qua quy trình.
+If the UI checks two approvals yet the install API skips checks, an API key holder can bypass the workflow.
 
-Chốt cần nằm trên đường thực thi được quản trị hoặc được nền tảng firewall cưỡng chế. Quản lý cả CLI, API, controller, pipeline và truy cập local khẩn cấp.
+The gate must sit on the managed execution path or be enforced by the firewall platform. Govern CLI, API, controllers, pipelines, and local emergency access alike.
 
-Không cần xây mọi chức năng trong một ứng dụng duy nhất, nhưng phải nối được quyết định phê duyệt với khả năng triển khai thực tế.
+You do not need every function in one single application, yet approval decisions must bind to actual deployment capability.
 
-## 8. Kiểm tra lại ngay trước triển khai
+## 8. Re-verify immediately before deployment
 
-Phê duyệt hợp lệ lúc 13:00 chưa chắc vẫn phù hợp lúc 14:00 nếu cấu hình nền hoặc object đã thay đổi.
+An approval valid at 13:00 may no longer fit at 14:00 if baseline configuration or objects changed.
 
-### 8.1. Nội dung cần đối chiếu
+### 8.1. Items to reconcile
 
-- Artifact có còn nguyên phiên bản đã duyệt?
-- Hai approval còn hợp lệ?
-- Cửa sổ chạy đã bắt đầu và chưa kết thúc?
-- Principal thực thi có đúng không?
-- Target list, context và policy package có đúng không?
-- Baseline và phụ thuộc có thay đổi ảnh hưởng quyết định không?
-- Có thay đổi đang chờ của người khác bị gộp vào không?
-- Có yêu cầu hủy hoặc thu hồi không?
+- Is the artifact still the exact approved version?
+- Are both approvals still valid?
+- Has the execution window started and not ended?
+- Is the executing principal right?
+- Do target list, context, and policy package match?
+- Did baseline or dependencies change in ways affecting the decision?
+- Are someone else's pending changes bundled in?
+- Is there a cancel or revocation request?
 
-### 8.2. Tránh khoảng trống giữa kiểm tra và thực thi
+### 8.2. Avoid gaps between check and execution
 
-Một quy trình đọc baseline rồi chờ lâu trước khi push có thể bỏ lỡ thay đổi đồng thời.
+A workflow that reads baseline and waits long before pushing can miss concurrent changes.
 
-Tùy nền tảng, có thể dùng khóa cấu hình, kiểm tra revision có điều kiện, snapshot hoặc điều phối thay đổi để giữ quan hệ giữa nội dung đã kiểm tra và nội dung được cài.
+Depending on platform, use configuration locks, conditional revision checks, snapshots, or change coordination to preserve the bond between inspected and installed content.
 
-Nếu nền tảng không hỗ trợ bảo đảm đó, cần mô tả giới hạn và quy trình giảm rủi ro, không tuyên bố chỉ một lần đọc trước đã loại bỏ mọi thay đổi cạnh tranh.
+If the platform cannot guarantee this, document limitations and risk-mitigation workflows rather than claiming one pre-check eliminates all racing edits.
 
-### 8.3. Baseline thay đổi không được xử lý bằng push mù
+### 8.3. Baseline drift must not be met with blind pushes
 
-Khi có thay đổi liên quan, dừng để đối chiếu, dựng lại diff và đánh giá lại approval theo chính sách.
+When relevant changes appear, halt to reconcile, rebuild diffs, and re-evaluate approvals per policy.
 
-Nếu native commit cần gộp thêm thay đổi chưa thuộc gói được duyệt, không tự mở rộng phạm vi chỉ để commit thành công. Tách thay đổi, điều phối hoặc xin phê duyệt cho nội dung mới theo yêu cầu thực tế.
+If native commit requires bundling unapproved changes, do not automatically widen scope just to make commit succeed. Separate changes, coordinate, or request approval for new content as actually required.
 
-## 9. Tách validation, commit, push và hiệu lực
+## 9. Separating validation, commit, push, and effective state
 
-Nhiều hệ thống quản lý có nhiều giai đoạn. Một trạng thái thành công ở manager chưa chứng minh firewall đã áp dụng đúng rule.
+Many management systems have multiple stages. Success at a manager does not prove firewalls applied the right rule.
 
-Ví dụ, tài liệu Panorama phân biệt preview, validation, commit ở hệ thống quản lý và push tới thiết bị. Vì vậy, cần kiểm tra đúng scope và kết quả tại đích theo mô hình triển khai. [Quy trình preview, validate và commit](https://docs.paloaltonetworks.com/panorama/administration/administer-panorama/preview-validate-or-commit-configuration-changes).
+For example, Panorama documentation distinguishes preview, validation, commit on the management system, and push to devices. Therefore, verify exact scope and target outcomes according to deployment architecture. [Preview, Validate, and Commit Workflow](https://docs.paloaltonetworks.com/panorama/administration/administer-panorama/preview-validate-or-commit-configuration-changes).
 
-### 9.1. Validation không thay thế phê duyệt
+### 9.1. Validation does not replace approval
 
-Validation có thể kiểm tra cú pháp, tham chiếu và những điều kiện nền tảng hỗ trợ. Nó không tự trả lời kết nối đó có được chủ sở hữu dữ liệu cho phép hay rủi ro mở mạng có chấp nhận được không.
+Validation checks syntax, references, and platform-supported constraints. It does not answer whether data owners authorized the connectivity or whether exposure risk is acceptable.
 
-Ngược lại, có đủ approval cũng không bảo đảm cấu hình hợp lệ hoặc thiết bị đủ khả năng nhận cấu hình.
+Conversely, having both approvals does not guarantee valid syntax or device readiness.
 
-Hai lớp kiểm tra có mục đích khác nhau và đều cần phản ánh trong quyết định triển khai.
+Both check layers serve distinct purposes and must appear in deployment decisions.
 
-### 9.2. Quyền commit không mặc định là quyền duyệt
+### 9.2. Commit permission is not approval permission
 
-Một principal có khả năng commit hoặc install là chủ thể thực thi đặc quyền. Nó chỉ được sử dụng khả năng đó khi chốt phê duyệt đã cho phép.
+A principal able to commit or install is a privileged executor. It may use that capability only when the approval gate permits.
 
-Không suy rằng tách nút Edit và Commit là đã có hai người phê duyệt độc lập. Cũng không suy rằng người có quyền commit chỉ cài được thay đổi của chính họ nếu nền tảng cho gộp nhiều thay đổi.
+Do not assume separating Edit and Commit buttons creates two independent approvers. Nor assume a committer installs only their own changes if the platform bundles concurrent edits.
 
-### 9.3. Giữ nguyên scope cài đặt
+### 9.3. Preserve installation scope
 
-Scope cần bao gồm policy package, context, device group, template hoặc đơn vị tương ứng.
+Scope must include policy package, context, device group, template, or equivalent unit.
 
-Kiểm tra những giá trị mặc định của nút install/push. Một lựa chọn mặc định rộng có thể triển khai tới nhiều đích hơn danh sách đã được duyệt.
+Check defaults of install/push actions. Broad defaults may deploy to more targets than approved.
 
-Nếu cấu hình có kế thừa, cần hiểu những đích chịu ảnh hưởng thực tế. Chốt quyền không chỉ kiểm tra tên group trong ticket mà phải đối chiếu phạm vi triển khai.
+If configurations use inheritance, understand all actual affected targets. Permission gates must reconcile deployment scope rather than checking only a group name in a ticket.
 
-### 9.4. Theo dõi job đến trạng thái thực tế
+### 9.4. Track jobs through actual state
 
-Phân biệt đã nhận yêu cầu, đang validation, đã commit, đang push, thành công, thất bại và chưa xác định.
+Distinguish request accepted, validating, committed, pushing, succeeded, failed, and undetermined.
 
-Lưu định danh job và kết quả trên từng đơn vị triển khai. HTTP thành công khi tạo job không chứng minh thay đổi đã có hiệu lực.
+Store job IDs and outcomes per deployment unit. HTTP success on job creation does not prove changes took effect.
 
-Nếu kết nối tới manager mất sau khi gửi, tra cứu trạng thái trước khi retry. Không tạo hai lần triển khai chỉ vì client không nhận được phản hồi đầu tiên.
+If connection to the manager drops after submission, query status before retrying. Do not trigger duplicate deployments merely because the client missed the initial response.
 
-## 10. Logic quyết định thực thi tham khảo
+## 10. Reference execution decision logic
 
-Đây là mô tả quy trình, không phải một policy engine hoàn chỉnh:
+This is a process description, not a complete policy engine:
 
 ```text
-1. Nạp yêu cầu và revision từ nguồn đáng tin.
-2. Xác thực principal thực thi.
-3. Nạp artifact, baseline, phụ thuộc và target list đã chốt.
-4. Xác minh bản ghi approval và thẩm quyền của từng người.
-5. Gán hai slot cho hai người hợp lệ khác nhau.
-6. Kiểm tra thời hạn, trạng thái rút/hủy và cửa sổ thực hiện.
-7. Đối chiếu cấu hình hiện tại và thay đổi đang chờ.
-8. Giữ ràng buộc revision / khóa theo khả năng nền tảng.
-9. Cấp quyền thực thi hẹp và gửi đúng artifact.
-10. Theo dõi kết quả, kiểm chứng tại đích và kết thúc quyền.
+1. Load request and revision from trusted source.
+2. Authenticate executing principal.
+3. Load locked artifact, baseline, dependencies, and target list.
+4. Verify approval records and each person's authority.
+5. Assign two slots to two distinct eligible people.
+6. Check expiration, withdrawal/cancel state, and execution window.
+7. Compare current configuration and pending changes.
+8. Hold revision binding / locks per platform capability.
+9. Grant narrow execution privilege and submit exact artifact.
+10. Track outcome, verify at targets, and terminate privileges.
 ```
 
-Nếu một điều kiện bắt buộc không xác minh được, không tự coi là đúng để tiếp tục thay đổi.
+If a required condition cannot be verified, do not assume it holds and proceed.
 
-### 10.1. Chỉ tin dữ liệu từ nguồn có thẩm quyền
+### 10.1. Trust data only from authoritative sources
 
-Client có thể gửi change_id hoặc artifact reference, nhưng server phải tự lấy trạng thái và đối chiếu.
+Clients can submit `change_id` or artifact references, yet the server must look up state and reconcile itself.
 
-Những trường như approved_by, target_count hoặc baseline_revision do client khai không được dùng để tự chứng minh điều kiện đã đạt.
+Client-asserted fields such as `approved_by`, `target_count`, or `baseline_revision` must not be trusted as proof conditions were satisfied.
 
-### 10.2. Phê duyệt bị rút trước lúc thực thi
+### 10.2. Approval withdrawn before execution
 
-Cần kiểm tra trạng thái mới nhất tại điểm quyết định. Nếu job đã bắt đầu, định nghĩa cách xử lý hủy phù hợp với giai đoạn: chưa gửi, đang cài hoặc đã áp dụng một phần.
+Check the latest state at the decision point. If a job already started, define cancellation handling by stage: not yet sent, installing, or partially applied.
 
-Không báo “đã hủy” chỉ vì dừng giao diện trong khi backend vẫn tiếp tục push.
+Do not report "canceled" merely because the UI stopped while the backend keeps pushing.
 
-### 10.3. Một approval không được dùng lại tùy ý
+### 10.3. Approvals are not arbitrarily reusable
 
-Bản ghi phê duyệt cần gắn với đúng change revision và điều kiện triển khai.
+Approval records must bind to exact change revisions and deployment conditions.
 
-Việc chạy lại cùng artifact sau một lỗi có thể hợp lệ trong phạm vi đã được cho phép, nhưng phải kiểm tra baseline, thời hạn và trạng thái đích. Nó không mặc định được dùng cho một lần mở rule ở môi trường khác hoặc nhiều ngày sau.
+Rerunning the same artifact after an error may be valid within authorized scope, yet baseline, expiration, and target state must be rechecked. It must not be reused by default for opening a rule in another environment or days later.
 
-### 10.4. Cấp quyền JIT cho executor
+### 10.4. JIT privileges for the executor
 
-PAM có thể cấp một phiên hoặc credential cho đúng job, thiết bị và cửa sổ triển khai.
+PAM can grant a session or credential for the exact job, device, and deployment window.
 
-Nếu thiết bị chỉ hỗ trợ role rộng hơn thay đổi cụ thể, cần kiểm soát artifact, đường sử dụng và audit bổ sung. Phải ghi rõ giới hạn; không mô tả credential toàn quyền là “chỉ sửa một rule” nếu engine không cưỡng chế điều đó.
+If the device only supports roles broader than the specific change, add artifact controls, path controls, and audit. Explicitly document the gap; do not describe a full-privilege credential as "only edits one rule" when the engine cannot enforce it.
 
-Thời hạn ngắn cũng không ngăn executor tạo user, key hoặc thay policy khác nếu nó còn có khả năng đó. Kiểm tra quyền và tồn dư vẫn cần thiết.
+Short duration also does not stop an executor from creating users, keys, or altering other policies if it retains those capabilities. Permission checks and residual reviews remain necessary.
 
-## 11. Kiểm chứng sau cài đặt
+## 11. Post-installation verification
 
-### 11.1. Đối chiếu cấu hình hiệu lực
+### 11.1. Reconcile effective configuration
 
-Xác định rule, object và trạng thái thực tế trên từng đích. Không chỉ đọc cấu hình ứng viên trong manager.
+Inspect rules, objects, and actual state on each target. Do not read only candidate config in the manager.
 
-Kiểm tra những trường quan trọng như source, destination, service, action, vị trí, schedule, logging và profile áp dụng. Xem cả phần kế thừa hoặc cấu hình local có thể thay đổi kết quả.
+Verify key fields such as source, destination, service, action, placement, schedule, logging, and applied profiles. Check inherited or local configurations that may alter behavior.
 
-### 11.2. Thử luồng được phép
+### 11.2. Test permitted flows
 
-Dùng nguồn, đích và điều kiện nằm trong phạm vi thử nghiệm được ủy quyền.
+Use sources, destinations, and conditions within authorized test scope.
 
-Mục tiêu là chứng minh luồng nghiệp vụ cần thiết hoạt động qua đúng đường và đúng rule, không chỉ thấy một kết nối thành công từ bất kỳ nơi nào.
+The goal is proving the required business flow traverses the right path and rule, not merely seeing a connection succeed from somewhere.
 
-Kết nối được không thay thế xác thực và phân quyền tại ứng dụng đích. Firewall quyết định một lớp kết nối, không tự cấp quyền nghiệp vụ cho người gọi.
+Network reachability does not replace authentication and authorization at the target application. Firewalls enforce one connectivity layer, not business-level permissions for callers.
 
-### 11.3. Thử luồng phải bị chặn
+### 11.3. Test flows that must remain blocked
 
-Nêu trước tập kiểm tra có mục tiêu:
+Pre-define targeted checks:
 
-- Nguồn ngoài phạm vi không được mở thêm.
-- Đích khác không nhận quyền ngoài ý muốn.
-- Dịch vụ hoặc port không được yêu cầu vẫn bị kiểm soát.
-- Luồng qua miền khác không được vô tình mở.
+- Out-of-scope sources did not gain access.
+- Other destinations received no unintended access.
+- Unrequested services or ports remain controlled.
+- Flows across other domains were not inadvertently opened.
 
-Không mở rộng việc thử thành khảo sát hay truy cập ngoài phạm vi được giao.
+Do not turn testing into broad probing or unauthorized access outside assigned scope.
 
-### 11.4. Session đã tồn tại
+### 11.4. Existing sessions
 
-Với firewall có theo dõi trạng thái, sửa hoặc xóa rule không được mặc định coi là chấm dứt mọi kết nối trước đó. Hành vi phụ thuộc nền tảng, policy và loại lưu lượng.
+With stateful firewalls, modifying or deleting a rule must not be assumed to drop all prior connections. Behavior depends on platform, policy, and traffic type.
 
-Nếu mục tiêu yêu cầu kết thúc một kết nối, cần kiểm tra và sử dụng cơ chế phù hợp trong phạm vi được cho phép. Không xóa toàn bộ session của production chỉ để kiểm tra một thay đổi nhỏ.
+If an objective requires closing existing connections, verify and apply appropriate mechanisms within authorized scope. Do not flush the entire production session table just to validate a small change.
 
-### 11.5. Logging và đường quản trị
+### 11.5. Logging and management paths
 
-Xác minh dấu vết lưu lượng và sự kiện thay đổi được ghi như dự kiến. Kiểm tra PAM, AAA, manager và nơi nhận log vẫn hoạt động.
+Verify traffic logs and change events record as expected. Check PAM, AAA, manager, and log destinations remain functional.
 
-Một thay đổi policy thành công nhưng làm mất khả năng quản trị hoặc quan sát cần được xử lý theo tiêu chí dừng hoặc phục hồi đã xác định.
+A policy change that succeeds yet breaks management or visibility must trigger defined stop or recovery criteria.
 
-## 12. Thất bại một phần và rollback
+## 12. Partial failure and rollback
 
-### 12.1. Một nhóm thiết bị có thể không cùng trạng thái
+### 12.1. A device group may not share one state
 
-Khi triển khai tới nhiều firewall hoặc một kiến trúc dự phòng, một đích có thể thành công trong khi đích khác thất bại.
+When deploying to multiple firewalls or a redundant architecture, one target may succeed while another fails.
 
-Cần biết đơn vị triển khai thực tế và cơ chế đồng bộ của nền tảng. Không giả định mọi target là một transaction duy nhất.
+Know the true deployment unit and platform synchronization mechanism. Do not assume all targets form one transaction.
 
-Hồ sơ phải nêu rõ:
+Records must clearly show:
 
-| Đích | Revision mong muốn | Trạng thái thực tế | Việc tiếp theo |
-| --- | --- | --- | --- |
-| FW-LAB-A | Revision 3 | Đã xác minh áp dụng | Theo dõi |
-| FW-LAB-B | Revision 3 | Chưa áp dụng, job lỗi | Đánh giá retry hoặc rollback |
-| Toàn thay đổi | Revision 3 | Chưa hoàn tất | Không đóng như thành công |
+| Target | Desired revision | Actual state | Next step |
+|---|---|---|---|
+| FW-LAB-A | Revision 3 | Verified applied | Monitor |
+| FW-LAB-B | Revision 3 | Not applied, job failed | Assess retry or rollback |
+| Entire change | Revision 3 | Incomplete | Do not close as succeeded |
 
-Bảng chỉ minh họa cách ghi trạng thái, không mô tả cơ chế HA của một sản phẩm cụ thể.
+Table illustrates status tracking, not HA mechanics of any specific product.
 
-### 12.2. Rollback cần nội dung và thẩm quyền
+### 12.2. Rollback requires content and authority
 
-Xác định trước thay đổi ngược, điều kiện kích hoạt, người được quyết định và phạm vi.
+Pre-define the reverse change, trigger conditions, decision owner, and scope.
 
-Một rollback nằm trong gói đã được duyệt có thể được thực thi theo điều kiện đã chốt. Nếu cần mở rộng nội dung hoặc ảnh hưởng các thay đổi khác, phải đánh giá lại thẩm quyền phù hợp.
+A rollback included in the approved package may run under agreed conditions. If scope must expand or affect other changes, re-evaluate appropriate authority.
 
-Không coi rollback là quyền khôi phục tùy ý toàn bộ cấu hình cũ.
+Do not treat rollback as carte blanche to restore an entire old configuration.
 
-### 12.3. Không ghi đè thay đổi hợp lệ của người khác
+### 12.3. Do not overwrite others' valid changes
 
-Snapshot trước thay đổi có thể không còn là trạng thái đúng nếu có việc khác đã hoàn thành sau đó.
+A pre-change snapshot may no longer be accurate if other work completed afterward.
 
-Cần đối chiếu baseline hiện tại và ảnh hưởng của rollback. Ưu tiên phương án phục hồi được đánh giá đúng phạm vi thay vì đè một bản cấu hình cũ lên toàn thiết bị.
+Reconcile current baseline and rollback impact. Prefer scoped recovery over overwriting the whole device with an old config file.
 
-Nếu nền tảng chỉ hỗ trợ khôi phục rộng, điều này phải nằm trong phân tích tác động và điều phối thay đổi từ trước.
+If the platform only supports broad restoration, include that constraint in upfront impact analysis and change coordination.
 
-### 12.4. Retry cần kiểm tra lại điều kiện
+### 12.4. Retries must recheck conditions
 
-Retry có thể cần đọc kết quả job cũ, xác minh trạng thái đích và xem approval còn hiệu lực.
+Retries may need to inspect previous job results, check target state, and confirm approvals remain valid.
 
-Không tự mở rộng push scope hoặc tắt validation để vượt lỗi. Khi lỗi cho thấy nội dung hoặc phụ thuộc không còn phù hợp, quay lại quy trình đối chiếu.
+Do not widen push scope or disable validation to push past errors. When errors indicate content or dependencies no longer fit, return to reconciliation.
 
-## 13. Hai thời hạn: quyền thay đổi và vòng đời rule
+## 13. Two deadlines: change privilege and rule lifecycle
 
-Cửa sổ triển khai và thời gian rule hoạt động là hai điều khác nhau.
+Deployment windows and rule active durations are two separate things.
 
-Trong hồ sơ ví dụ:
+In the example record:
 
-- Executor được thực hiện thay đổi từ 14:00 đến 14:30.
-- Rule tạm được phép có hiệu lực đến 18:00.
+- The executor may apply changes from 14:00 to 14:30.
+- The temporary rule is permitted until 18:00.
 
-Sau 14:30, quyền sửa policy của executor phải kết thúc theo thiết kế. Rule vẫn có thể tiếp tục hoạt động đến 18:00 vì đó là vòng đời đã được duyệt, không phải bằng chứng rằng executor còn quyền.
+After 14:30, the executor's policy-editing privilege must end as designed. The rule can remain active until 18:00 because that is its approved lifecycle, not proof the executor still holds rights.
 
-### 13.1. Rule thường trực
+### 13.1. Standing rules
 
-Với rule không tạm thời, vẫn cần chủ sở hữu và lịch rà soát phù hợp. Hai approval cho một lần cài đặt không xác nhận rằng nhu cầu kết nối tồn tại mãi.
+Non-temporary rules still need an owner and an appropriate review schedule. Two approvals at installation time do not prove the connectivity need lasts forever.
 
-Khi dịch vụ hoặc dữ liệu thay đổi, đánh giá lại policy và người chịu trách nhiệm.
+When services or data change, re-evaluate policy and accountability.
 
-### 13.2. Rule tạm thời
+### 13.2. Temporary rules
 
-Cần cơ chế schedule hoặc controller thực thi hết hạn theo khả năng nền tảng.
+Require scheduling or controller-enforced expiration per platform capabilities.
 
-Kiểm tra múi giờ, nguồn thời gian, hành vi khi manager mất và khả năng dọn tại đích. Một trường expires_at trong ticket không tự làm thiết bị ngừng cho phép luồng.
+Check timezones, time sources, behavior if the manager is down, and cleanup at targets. An `expires_at` field in a ticket does not make a device stop permitting flows.
 
-Nếu việc xóa hoặc vô hiệu rule là một hành động được định sẵn trong gói phê duyệt, ràng buộc nó với đúng đối tượng và điều kiện. Khi trạng thái hiện tại đã khác khiến cleanup có tác động mới, phải xử lý theo nhánh được thiết kế.
+If removing or disabling the rule is a pre-defined action in the approval package, bind it to exact objects and conditions. When current state has diverged such that cleanup brings new impact, follow designed handling branches.
 
-### 13.3. Gia hạn không chỉ sửa ngày
+### 13.3. Extending is more than editing a date
 
-Kéo dài rule là tiếp tục cho phép truy cập. Cần kiểm tra nhu cầu còn tồn tại, phạm vi và rủi ro hiện tại.
+Extending a rule means continuing to allow access. Verify ongoing need, scope, and current risk.
 
-Nếu chính sách yêu cầu dual approval cho gia hạn, phải có hai quyết định phù hợp với revision mới. Không cho chủ sở hữu tự đổi schedule rồi giữ approval của thời hạn trước.
+If policy requires dual approval for extensions, obtain two decisions matching the new revision. Do not let owners edit schedules alone while keeping prior approvals.
 
-### 13.4. Hết hạn rule và kết thúc session
+### 13.4. Rule expiration and session termination
 
-Tới hạn không được báo cáo rằng mọi luồng đã ngừng nếu chưa kiểm tra hành vi session của nền tảng.
+Upon expiry, do not report all flows stopped without checking platform session behavior.
 
-Cần bằng chứng rule không còn cho phép theo thiết kế và những kết nối tồn tại được xử lý theo mục tiêu đã phê duyệt.
+Verify the rule no longer permits flows as designed and existing connections are handled per approved objectives.
 
-## 14. Trường hợp khẩn cấp
+## 14. Emergencies
 
-Một sự cố có thể yêu cầu thay đổi nhanh, nhưng “khẩn cấp” không tự tạo quyền bỏ chốt.
+An incident may require rapid changes, yet "emergency" does not create authority to bypass gates arbitrarily.
 
-Chính sách cần chuẩn bị:
+Policy must prepare:
 
-- Điều kiện kích hoạt và người xác nhận.
-- Các vai trò phê duyệt dự phòng.
-- Kênh quyết định khi ticket hoặc SSO chính không hoạt động.
-- Phạm vi thay đổi và thời hạn.
-- Bằng chứng tạm thời và cách đối chiếu sau đó.
-- Cơ chế kết thúc quyền và rule phát sinh.
+- Trigger conditions and confirming roles.
+- Backup approval roles.
+- Decision channels when primary ticketing or SSO is down.
+- Change scope and duration.
+- Temporary evidence and post-incident reconciliation.
+- Termination mechanisms for resulting privileges and rules.
 
-Nếu tổ chức có đường ngoại lệ với mức phê duyệt khác, phải gọi đúng tên và ghi rõ thẩm quyền. Hậu kiểm sau sự cố không được báo cáo nhầm là hai phê duyệt trước triển khai.
+If the organization defines an exception path with different approval tiers, name it accurately and document authority. Post-incident review must not be misreported as two pre-deployment approvals.
 
-### 14.1. Chuẩn bị người dự phòng
+### 14.1. Prepare backups for personnel
 
-Hai approval không nên phụ thuộc duy nhất vào hai cá nhân không có người thay thế. Thiết kế nhóm đủ năng lực và cách xác minh người có quyền tại thời điểm cần.
+Dual approval must not depend solely on two irreplaceable individuals. Build qualified pools and ways to verify authority when needed.
 
-Không giải quyết thiếu người bằng tài khoản approver dùng chung hoặc nhờ người khác cho mượn credential.
+Never solve staffing gaps using shared approver accounts or borrowing someone's credentials.
 
-### 14.2. Bảo vệ đường break-glass
+### 14.2. Protect break-glass paths
 
-Credential local hoặc đường truy cập trực tiếp có thể cần cho phục hồi. Nó phải được kiểm kê, bảo quản và giám sát.
+Local credentials or direct paths may be needed for recovery. They must be inventoried, safeguarded, and monitored.
 
-Nếu người dùng thường xuyên dùng đường này để cài policy không đủ approval, quy trình bình thường chỉ là hình thức. Cần có bằng chứng về việc sử dụng và đối chiếu các thay đổi phát sinh.
+If staff routinely use this path to push unapproved policies, normal workflows are mere theater. Capture usage evidence and reconcile resulting changes.
 
-### 14.3. Quyền phục hồi không làm mất trách nhiệm giải trình
+### 14.3. Recovery rights do not erase accountability
 
-Dù dùng đường nào, cần nối được người quyết định, người thực hiện, thay đổi thật và tác động.
+Regardless of path used, link decider, executor, actual change, and impact.
 
-Nếu audit chính mất, ghi nhận giới hạn bằng chứng và thực hiện phương án bổ sung đã được phép. Không tuyên bố mọi điều kiện kiểm soát đều đạt khi chưa xác minh được.
+If primary audit fails, note evidence limits and execute authorized compensating measures. Do not claim all controls passed when unverified.
 
-## 15. Audit và bảo vệ quy trình
+## 15. Audit and workflow protection
 
-Một chuỗi kiểm toán hữu ích là:
+A useful audit chain is:
 
 ```text
 Change request
-   → revision và artifact
-   → hai quyết định độc lập
-   → kiểm tra trước triển khai
-   → grant / phiên / principal thực thi
-   → job và kết quả từng firewall
-   → kiểm tra lưu lượng, rollback nếu có
-   → thu hồi quyền và vòng đời rule
+   → revision and artifact
+   → two independent decisions
+   → pre-deployment checks
+   → grant / session / executing principal
+   → job and per-firewall outcome
+   → traffic verification, rollback if any
+   → privilege revocation and rule lifecycle
 ```
 
-### 15.1. Thông tin cần lưu
+### 15.1. Information to store
 
-| Nhóm | Nội dung minh họa |
-| --- | --- |
-| Yêu cầu | Chủ thể, mục đích, dữ liệu và dịch vụ |
-| Artifact | Revision, digest, baseline và phụ thuộc |
-| Approval | Principal, slot, quyết định, thời điểm, điều kiện |
-| Thực thi | Executor, credential reference phù hợp, job ID, target scope |
-| Kết quả | Revision tại đích, trạng thái từng target, kiểm tra dịch vụ |
-| Sự cố | Lỗi, retry, hủy, rollback và trạng thái chưa xác định |
-| Kết thúc | Quyền đã thu hồi, phiên đã xử lý, rule đã rà soát hoặc hết hạn |
+| Group | Illustrative contents |
+|---|---|
+| Request | Subject, purpose, data, and service |
+| Artifact | Revision, digest, baseline, and dependencies |
+| Approval | Principal, slot, decision, timestamp, conditions |
+| Execution | Executor, appropriate credential reference, job ID, target scope |
+| Outcome | Target revision, per-target status, service checks |
+| Incidents | Errors, retries, cancellations, rollbacks, undetermined states |
+| Closure | Revoked privileges, handled sessions, reviewed or expired rules |
 
-Không lưu password hoặc API key trong hồ sơ để liên kết. Dùng tham chiếu có kiểm soát.
+Do not store passwords or API keys inside records for correlation. Use controlled references.
 
-### 15.2. Bảo vệ quyền sửa approval
+### 15.2. Protecting approval modification rights
 
-Người duyệt không được tùy ý sửa quyết định lịch sử của người khác. Người quản trị hệ thống cũng cần dấu vết khi thay nhóm duyệt, chính sách hoặc bản ghi.
+Approvers must not arbitrarily alter others' historical decisions. System administrators also need audit trails when modifying approval groups, policies, or records.
 
-Thiết kế cần phát hiện thay đổi có thể ảnh hưởng tính toàn vẹn của quyết định. Tách quyền quản trị bằng chứng phù hợp với mức rủi ro; không chỉ lưu tất cả trong cùng một bảng mà mọi người vận hành đều sửa được.
+Designs must detect changes impacting decision integrity. Separate evidence administration privileges proportionally to risk; do not store everything in a single table editable by all operators.
 
-### 15.3. Những tín hiệu đáng điều tra
+### 15.3. Signals worth investigating
 
-- Cùng một người xuất hiện ở cả hai slot bằng các tài khoản khác nhau.
-- Thay artifact hoặc object ngay sau khi đủ approval.
-- Push scope rộng hơn hồ sơ.
-- Executor chạy thao tác ngoài artifact.
-- Tạo user, API key hoặc thay AAA trong phiên cài policy.
-- Phê duyệt rất nhanh nhưng không có thông tin review cần thiết.
-- Thay nhóm approver gần thời điểm cài đặt.
-- Truy cập trực tiếp thay cho đường triển khai được quản lý.
-- Rule tạm tồn tại quá thời hạn hoặc bị gia hạn liên tục.
-- Job thất bại một phần nhưng ticket đã đóng thành công.
+- Same person appearing in both slots under different accounts.
+- Artifact or object modified immediately after obtaining two approvals.
+- Push scope wider than the record.
+- Executor running actions outside the artifact.
+- Creating users, API keys, or altering AAA during a policy-installation session.
+- Very rapid approvals lacking required review context.
+- Modifying approver groups near deployment time.
+- Direct access bypassing managed deployment paths.
+- Temporary rules surviving past deadline or repeatedly extended.
+- Partially failed jobs closed as succeeded in tickets.
 
-Tín hiệu cần được đối chiếu, không tự kết luận gian lận. Mục tiêu là phát hiện chênh lệch có ảnh hưởng tới thẩm quyền và phạm vi.
+Signals require reconciliation rather than jumping to fraud conclusions. The goal is spotting divergences affecting authority and scope.
 
-### 15.4. Chỉ số chất lượng
+### 15.4. Quality metrics
 
-Theo dõi tỷ lệ thay đổi có đủ bằng chứng, thay đổi sau duyệt, phạm vi push lệch, rule tạm quá hạn và thời gian xử lý trạng thái chưa xác minh.
+Track percentage of changes with full evidence, post-approval edits, push scope mismatches, overdue temporary rules, and resolution time for unverified states.
 
-Không chỉ tối ưu thời gian duyệt hoặc số lượng ticket đóng. Hai chữ ký nhanh không có ích nếu người duyệt không thấy đúng nội dung.
+Do not optimize solely for approval speed or closed ticket volume. Two quick clicks add no value if approvers never saw the real content.
 
-## 16. Tình huống thực hành
+## 16. Practical scenario
 
-Một ứng dụng cần gọi dịch vụ đối tác qua HTTPS từ tập máy được xác định. Change request ban đầu đề xuất một rule hẹp, có hiệu lực trong đợt kiểm thử.
+An application needs to call a partner service over HTTPS from a defined server set. The initial change request proposes a narrow rule active during a test window.
 
-### 16.1. Hai trách nhiệm xem xét
+### 16.1. Two review accountabilities
 
-Chủ sở hữu ứng dụng xác nhận dịch vụ, tập nguồn, đích và thời gian thử.
+The application owner confirms service, source set, destination, and test timeframe.
 
-Người phụ trách policy xem zone, NAT, object phụ thuộc, vị trí rule, logging, các luồng phải bị chặn và phạm vi firewall.
+The policy owner checks zones, NAT, dependent objects, rule placement, logging, flows that must stay blocked, and firewall scope.
 
-Hai người duyệt revision 3, gắn với artifact và baseline cụ thể.
+Both approve revision 3, bound to a concrete artifact and baseline.
 
-### 16.2. Phát hiện thay đổi trước lúc push
+### 16.2. Detecting a change before push
 
-Trước khi chạy, executor phát hiện address group nguồn đã được bổ sung một mạng khác bởi change khác.
+Before execution, the executor detects another network was added to the source address group by a separate change.
 
-Dù rule vẫn giữ nguyên tên group và port, phạm vi hiệu lực đã khác phần được duyệt. Job dừng để đối chiếu, dựng lại tác động và xử lý approval phù hợp.
+Though the rule kept the same group name and port, effective scope changed from what was approved. The job halts to reconcile, rebuild impact, and handle approval appropriately.
 
-Không dùng lý do “chỉ thay group, không thay rule” để giữ nguyên quyết định cũ.
+Do not argue "only the group changed, not the rule" to reuse the old decision.
 
-### 16.3. Thực thi nội dung đúng phạm vi
+### 16.3. Executing exact scoped content
 
-Sau khi revision và quyết định được cập nhật, executor cài đúng artifact tới đúng target.
+Once revision and decisions are updated, the executor installs the exact artifact on the exact targets.
 
-Kết quả được kiểm tra tại từng firewall. Luồng hợp lệ đi được; những nguồn ngoài phạm vi vẫn bị kiểm soát theo bài thử đã được phép.
+Results are checked on each firewall. Legitimate flows pass; out-of-scope sources remain controlled per authorized test cases.
 
-Nếu một target lỗi, trạng thái toàn thay đổi vẫn là chưa hoàn tất. Đội vận hành chọn retry hoặc rollback theo điều kiện đã duyệt.
+If one target fails, overall change state remains incomplete. Operations selects retry or rollback per approved criteria.
 
-### 16.4. Kết thúc
+### 16.4. Closure
 
-Quyền cài policy của executor được thu hồi, phiên được xử lý và không có credential hoặc grant mới ngoài nhiệm vụ.
+The executor's policy-installation privilege is revoked, sessions are handled, and no new credentials or grants exist outside the task.
 
-Rule tạm được theo dõi đến hạn. Việc hết hạn được xác minh trên policy và hành vi kết nối theo thiết kế. Hồ sơ giữ đủ liên kết giữa hai quyết định, nội dung đã cài và kết quả.
+The temporary rule is tracked to expiration. Expiration is verified on policy and connection behavior as designed. Records preserve full linkage between both decisions, installed content, and outcome.
 
-## 17. Bộ kiểm tra nghiệm thu
+## 17. Acceptance test suite
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Chưa có approval | Không triển khai qua đường được kiểm soát |
-| Chỉ có một approval hợp lệ | Chưa đạt chốt hai quyết định |
-| Cùng người dùng hai tài khoản | Không được tính thành hai người độc lập |
-| Một người thuộc hai nhóm | Không lấp được cả hai slot trong mô hình này |
-| Người yêu cầu hoặc executor tự duyệt | Không được tính khi chính sách loại trừ |
-| Approval sai revision hoặc hết hạn | Không được sử dụng để cài |
-| Approval bị rút trước thực thi | Quyết định được kiểm tra lại |
-| Artifact đổi sau duyệt | Chốt phát hiện nội dung mới |
-| Address group phụ thuộc thay đổi | Phạm vi hiệu lực được đánh giá lại |
-| Baseline hoặc thay đổi đang chờ khác dự kiến | Không gộp và push mù |
-| Đổi target hoặc context | Không sử dụng approval cho đích khác |
-| Gọi API install trực tiếp | Không bỏ qua điều kiện kiểm soát |
-| Executor có credential rộng | Đường sử dụng và thao tác ngoài artifact được kiểm soát, phát hiện |
-| Manager commit thành công, một firewall lỗi | Trạng thái phản ánh thất bại một phần |
-| Phản hồi job mất | Tra cứu trước retry |
-| Rollback gặp thay đổi mới của người khác | Không ghi đè ngoài phạm vi |
-| Rule tạm tới hạn | Có cơ chế dọn và kiểm tra tại đích |
-| Có session mở trước khi rule hết hạn | Hành vi được xử lý đúng mục tiêu |
-| Quyền executor hết hạn | Grant và phiên được kiểm chứng riêng với vòng đời rule |
-| Hai approval đầy đủ và nội dung hợp lệ | Thay đổi được thực hiện và có bằng chứng kết quả |
+| Scenario | Result to prove |
+|---|---|
+| Zero approvals | Not deployed via controlled path |
+| Only one valid approval | Does not satisfy two-decision gate |
+| Same person using two accounts | Not counted as two independent people |
+| One person in both groups | Cannot fill both slots in this model |
+| Requester or executor self-approves | Excluded when policy prohibits |
+| Approval for wrong revision or expired | Cannot be used to install |
+| Approval withdrawn before execution | Decision re-evaluated |
+| Artifact changed after approval | Gate detects new content |
+| Dependent address group changed | Effective scope re-evaluated |
+| Unexpected baseline or pending changes | Not bundled and pushed blindly |
+| Target or context changed | Approval cannot apply to another target |
+| Direct install API call | Does not bypass control conditions |
+| Executor holds broad credentials | Path usage and out-of-artifact actions controlled and detected |
+| Manager commits cleanly, one firewall fails | Status reflects partial failure |
+| Job response lost | Queried before retry |
+| Rollback meets newer change by others | Does not overwrite out of scope |
+| Temporary rule expires | Cleanup and target check exist |
+| Session opened prior to rule expiry | Behavior handled per objective |
+| Executor privilege expires | Grant and session verified separately from rule lifecycle |
+| Both approvals valid and content valid | Change executes with outcome evidence |
 
-Thực hiện kiểm tra trên môi trường, nguồn và đích được phép. Không dùng nghiệm thu để mở lưu lượng ngoài nhu cầu hoặc làm mất đường quản trị production không có kế hoạch.
+Execute tests in authorized environments, sources, and targets. Do not use acceptance testing to open unnecessary traffic or drop production management paths without a plan.
 
-## 18. Bài tập áp dụng
+## 18. Applied exercise
 
-Một tổ chức có quy trình hai approval trong ticket, nhưng:
+An organization has a two-approval workflow in tickets, yet:
 
-- Người tạo rule có thể sửa address object sau khi được duyệt.
-- Cùng một người được dùng hai tài khoản thuộc hai nhóm duyệt.
-- API key của pipeline có thể push mọi policy package.
-- Manager đánh dấu commit thành công dù một số target chưa nhận cấu hình.
-- Rule tạm chỉ có ngày hết hạn trong comment.
-- Cleanup và rollback chưa được ràng buộc với phạm vi được phép.
+- Rule authors can edit address objects after approval.
+- One person can use two accounts across two approval groups.
+- Pipeline API keys can push any policy package.
+- Manager marks commit succeeded even if some targets failed to receive config.
+- Temporary rules only carry an expiration date in a comment.
+- Cleanup and rollback are not bound to authorized scope.
 
-Hãy thiết kế lại:
+Redesign:
 
-1. Định nghĩa người duyệt độc lập và các vai trò bị loại trừ.
-2. Xác định nội dung phải chốt trong artifact.
-3. Ràng buộc baseline, object phụ thuộc và target scope.
-4. Đặt chốt trên đường thực thi thực tế.
-5. Xử lý thay đổi đồng thời, retry và thất bại một phần.
-6. Tách thời hạn quyền executor khỏi vòng đời rule.
-7. Thiết kế bằng chứng và bộ kiểm tra phủ định.
-8. Chuẩn bị nhánh khẩn cấp và phục hồi có thẩm quyền.
+1. Define independent approvers and excluded roles.
+2. Define content locked inside the artifact.
+3. Bind baseline, dependent objects, and target scope.
+4. Place gates on real execution paths.
+5. Handle concurrent changes, retries, and partial failures.
+6. Separate executor privilege duration from rule lifecycle.
+7. Design evidence and negative test suites.
+8. Prepare authorized emergency and recovery branches.
 
-Một đáp án tốt chỉ rõ thành phần nào cưỡng chế từng điều kiện. Thêm một nút Approve mà không kiểm soát artifact và đường push chưa giải quyết bài toán.
+A strong answer states which component enforces each condition. Adding an Approve button without controlling artifacts and push paths leaves the problem unsolved.
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion criteria
 
-Dual approval cho thay đổi firewall đạt mục tiêu khi chứng minh được:
+Dual approval for firewall changes meets its goal when it can prove:
 
-- Hai người và hai trách nhiệm được định nghĩa, xác thực và kiểm tra độc lập.
-- Nhu cầu, rủi ro và phạm vi hiệu lực được cung cấp đủ để quyết định.
-- Approval gắn với đúng revision, artifact, baseline, phụ thuộc và target.
-- Thay đổi có ý nghĩa sau duyệt được đối chiếu lại theo chính sách.
-- CLI, API, pipeline và manager không tạo đường triển khai ngoài kiểm soát thường ngày.
-- Quyền executor có phạm vi, thời hạn và bằng chứng sử dụng.
-- Validation, commit, push và trạng thái thực tế được phân biệt.
-- Thất bại một phần, hủy, retry và rollback có quy trình rõ ràng.
-- Rule tạm và quyền quản trị có vòng đời được kiểm chứng riêng.
-- Audit nối được hai quyết định với nội dung đã cài và kết quả.
+- Two people and two accountabilities are defined, authenticated, and verified independent.
+- Business need, risk, and effective scope are sufficiently provided to decide.
+- Approvals bind to exact revision, artifact, baseline, dependencies, and targets.
+- Meaningful post-approval changes are reconciled per policy.
+- CLI, API, pipelines, and managers create no unmanaged everyday deployment bypasses.
+- Executor privileges have scope, duration, and usage evidence.
+- Validation, commit, push, and actual target state are distinguished.
+- Partial failures, cancellations, retries, and rollbacks follow clear workflows.
+- Temporary rules and admin privileges have separately verified lifecycles.
+- Audits link both decisions to installed content and outcome.
 
-Hai approval có giá trị khi chúng ràng buộc được thẩm quyền với đúng thay đổi firewall được thực hiện. Số lượng chữ ký là một điều kiện; tính độc lập, phạm vi hiệu lực và chốt tại đường triển khai mới giúp điều kiện đó trở thành kiểm soát đặc quyền có tác dụng.
-
+Two approvals have value when they bind authority to the exact firewall change executed. Signature count is one condition; independence, effective scope, and gating at the deployment path are what turn that condition into effective privilege control.

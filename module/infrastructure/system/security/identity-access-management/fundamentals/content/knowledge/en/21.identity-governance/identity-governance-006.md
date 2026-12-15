@@ -1,55 +1,55 @@
-# Entitlement catalog — Danh mục quyền truy cập
+# Entitlement Catalog
 
-## 1. Vì sao identity governance cần danh mục quyền?
+## 1. Why does identity governance need an entitlement catalog?
 
-Một người quản lý nhận được yêu cầu cấp nhóm `APP_CRM_EXT_L3_S`. Chỉ nhìn tên nhóm, họ khó biết người dùng sẽ làm được gì, trên dữ liệu nào, trong môi trường nào và mức rủi ro ra sao. Nếu vẫn phê duyệt, quyết định đó gần như chỉ dựa vào sự tin tưởng người yêu cầu.
+A manager receives a request to grant the group `APP_CRM_EXT_L3_S`. Looking only at the group name, they struggle to know what the user will be able to do, on which data, in which environment, and at what risk level. If they approve anyway, that decision rests almost entirely on trusting the requester.
 
-**Entitlement catalog** là danh mục được quản trị của các quyền truy cập và đối tượng cấp quyền. Nó kết nối định danh kỹ thuật tại hệ thống đích với ý nghĩa nghiệp vụ, chủ sở hữu, phạm vi, mức rủi ro, điều kiện yêu cầu, cách phê duyệt và cách cấp hoặc thu hồi.
+An **entitlement catalog** is a governed directory of access permissions and requestable access objects. It connects technical identifiers on target systems with business meaning, owners, scope, risk level, request conditions, approval workflows, and provisioning or revocation methods.
 
-Ví dụ, bản ghi danh mục có thể giải thích nhóm trên là “Xuất dữ liệu khách hàng của khu vực miền Nam trên CRM production”, chỉ dành cho một số nhiệm vụ, cần người sở hữu dữ liệu phê duyệt và phải có thời hạn.
+For example, a catalog entry might explain that the group above means "Export customer data for the Southern region on CRM production," reserved only for certain tasks, requiring data owner approval, and mandatory time limits.
 
-Trong identity governance, danh mục quyền hỗ trợ ba quyết định liên quan nhau: **quyền nào tồn tại**, **ai có căn cứ để nhận quyền đó** và **quyền đã cấp còn phù hợp hay không**. Danh mục không tự quyết định hoặc thực thi mọi yêu cầu truy cập; nó cung cấp ngữ cảnh và dữ liệu có quản trị cho các quy trình đó.
+In identity governance, an entitlement catalog supports three interrelated decisions: **what permissions exist**, **who has a valid basis to receive them**, and **whether granted permissions remain appropriate**. The catalog does not itself decide or enforce every access request; it provides governed context and metadata for those workflows.
 
-## 2. Entitlement là gì và có thể được biểu diễn như thế nào?
+## 2. What is an entitlement and how can it be represented?
 
-**Entitlement** có thể hiểu là một đơn vị quyền truy cập được cấp và quản trị trong một hệ thống. Tùy ứng dụng, nó có thể được biểu diễn bằng permission, vai trò, nhóm, quyền trên tài nguyên hoặc một loại liên kết quyền khác.
+An **entitlement** can be understood as a unit of access granted and governed within a system. Depending on the application, it may be represented by a permission, role, group, resource right, or another access linkage.
 
-| Đối tượng | Ví dụ | Điều cần làm rõ trong danh mục |
+| Entity | Example | What must be clarified in the catalog |
 | --- | --- | --- |
-| Permission | `invoice.approve` | Cho phép hành động nào và chịu điều kiện nào? |
-| Application role | `invoice_approver` | Role gồm những permission nào? |
-| Group membership | Thành viên nhóm CRM | Nhóm cấp quyền trực tiếp hay thông qua role khác? |
-| Resource entitlement | Đọc kho dữ liệu của đơn vị A | Tài nguyên, tenant và phạm vi cụ thể là gì? |
-| Business role hoặc gói truy cập | Nhân viên hỗ trợ khách hàng | Gói bao gồm những entitlement kỹ thuật nào? |
+| Permission | `invoice.approve` | Which actions it permits and under what conditions? |
+| Application role | `invoice_approver` | Which permissions does the role contain? |
+| Group membership | CRM group member | Does the group grant permissions directly or via another role? |
+| Resource entitlement | Read data store for unit A | What are the specific resource, tenant, and scope? |
+| Business role or access package | Customer support representative | Which technical entitlements does the package contain? |
 
-Những đối tượng này có thể cùng xuất hiện trong một danh mục, nhưng cần phân loại và ghi rõ quan hệ. Không nên coi một permission đơn lẻ và một gói chứa nhiều role là hai quyền tương đương chỉ vì cả hai đều có nút “yêu cầu”.
+These entities can coexist in one catalog, but must be categorized with clear relationships. A single permission and a bundle containing multiple roles should not be treated as equivalent merely because both have a "request" button.
 
-Tài khoản ứng dụng, giấy phép sử dụng phần mềm và entitlement cũng không mặc nhiên là một thứ. Giấy phép có thể là điều kiện để dùng sản phẩm; quyền đọc, xuất hoặc xóa dữ liệu vẫn cần được kiểm soát riêng. Danh mục có thể tham chiếu các điều kiện đó mà không đồng nhất chúng với quyền phân quyền.
+Application accounts, software licenses, and entitlements are also not automatically the same thing. A license may be a prerequisite to use a product; permissions to read, export, or delete data still require separate control. The catalog can reference those prerequisites without conflating them with authorization rights.
 
-### Danh mục quyền khác danh sách ai đang có quyền
+### An entitlement catalog differs from a list of who holds access
 
-Danh mục mô tả **quyền**. Danh sách assignment mô tả **liên kết giữa danh tính và quyền**, chẳng hạn một người được cấp role trong một khoảng thời gian. Quan sát tại đích mô tả **trạng thái đang thấy**.
+The catalog describes **permissions**. Assignment lists describe **links between identities and permissions**, such as a person being granted a role for a period. Target observations describe **what is currently seen**.
 
 ```text
 Catalog entry:
-    Quyền xuất khách hàng miền Nam là gì, ai sở hữu, cấp theo điều kiện nào?
+    What is Southern customer export permission, who owns it, under what conditions is it granted?
 
 Assignment:
-    person-1842 được cấp quyền này từ lúc nào, theo yêu cầu nào?
+    When was person-1842 granted this permission, and under which request?
 
 Observed access:
-    Tài khoản CRM của person-1842 hiện có membership tương ứng không?
+    Does person-1842's CRM account currently hold the corresponding membership?
 ```
 
-Ba loại dữ liệu cần liên kết được nhưng không nên gộp thành một bản ghi khó quản lý. Một entitlement vẫn có thể tồn tại trong danh mục dù chưa ai được cấp; ngược lại, một quyền đang được dùng có thể chưa được quản trị đầy đủ trong danh mục.
+These three datasets must be linkable, not merged into an unmanageable single record. An entitlement can exist in the catalog even if no one has been granted it yet; conversely, a permission actively in use may not yet be fully governed in the catalog.
 
-## 3. Định danh quyền chính xác
+## 3. Identifying permissions accurately
 
-### 3.1. Dùng định danh ổn định, không dựa vào tên hiển thị
+### 3.1. Use stable identifiers, not display names
 
-Tên role hoặc group có thể được đổi để dễ hiểu hơn. Nếu danh mục lấy tên hiển thị làm định danh duy nhất, việc đổi tên có thể tạo bản ghi trùng hoặc làm mất liên kết với lịch sử phê duyệt.
+Role or group names can be changed to make them more readable. If the catalog uses display names as unique identifiers, renaming can create duplicate records or break links to approval history.
 
-Một bản ghi thường cần cả **ID của danh mục** và **định danh gốc tại hệ thống đích**. Ngữ cảnh định danh còn có thể bao gồm hệ thống, tenant, môi trường, loại đối tượng và scope.
+A record typically needs both a **catalog ID** and the **native identifier on the target system**. Identification context may also include system, tenant, environment, object type, and scope.
 
 ```text
 catalogId: ent-CRM-0042
@@ -57,84 +57,84 @@ application: crm-production
 tenant: company-a
 nativeObjectType: group
 nativeObjectId: grp-314
-displayName: Xuất khách hàng miền Nam
+displayName: Export Southern Customers
 scope: region:south
 ```
 
-Hai nhóm cùng tên ở hai tenant khác nhau không phải cùng một entitlement. Role quản trị ở môi trường thử nghiệm cũng không nên bị ánh xạ nhầm sang role cùng tên ở production.
+Two groups with the same name in two different tenants are not the same entitlement. An admin role in a test environment should also not be mistakenly mapped to a same-named role in production.
 
-Nếu đối tượng gốc bị xóa rồi tạo lại với cùng tên, phải xác minh định danh mới và ý nghĩa quyền. Không tự nối lại lịch sử chỉ vì tên giống nhau. Khả năng tái sử dụng native ID tùy hệ thống đích; bộ tích hợp cần hiểu đặc tính này và theo dõi vòng đời hoặc dấu hiệu nhận diện bổ sung khi cần.
+If the native object is deleted and recreated with the same name, verify the new identifier and permission meaning. Do not automatically reconnect history just because names match. Native ID reusability varies by target system; integrators must understand this behavior and track lifecycle or additional distinguishing markers when needed.
 
-### 3.2. Giữ nguyên ngữ nghĩa scope và điều kiện
+### 3.2. Preserve scope and condition semantics
 
-Quyền `customer.export` trong đơn vị A khác quyền đó trên toàn bộ tổ chức. Danh mục phải phân biệt phạm vi thực tế, thay vì chỉ thêm chữ “đơn vị A” vào mô tả trong khi nhóm kỹ thuật vẫn cấp toàn cục.
+The `customer.export` permission in unit A differs from that permission organization-wide. The catalog must distinguish actual scope rather than merely adding "unit A" to the description while the technical group grants global access.
 
-Với hệ thống cho phép quyền theo tham số, có thể quản lý định nghĩa quyền cùng tập giá trị scope hợp lệ thay vì tạo một bản ghi cho từng tài nguyên nhỏ. Khi đó cần kiểm tra tham số ở phía dịch vụ cấp quyền và điểm thực thi; không tin vào scope do trình duyệt tự gửi.
+For systems supporting parameterized permissions, the permission definition can be managed alongside valid scope values instead of creating a separate entry for every small resource. Validate parameters on the provisioning service and enforcement point; never trust a scope arbitrarily submitted by a browser.
 
-Trong ABAC, một quyền có thể phụ thuộc thuộc tính hoặc chính sách động. Danh mục nên mô tả hành động, miền tài nguyên và chính sách liên quan, không cố biến mọi kết quả đánh giá theo ngữ cảnh thành một permission tĩnh.
+In ABAC, a permission may depend on attributes or dynamic policies. The catalog should describe actions, resource domains, and relevant policies rather than forcing every context-evaluated outcome into a static permission.
 
-## 4. Nội dung cần có trong một bản ghi danh mục
+## 4. Required content in a catalog entry
 
-### 4.1. Ý nghĩa nghiệp vụ và tác động
+### 4.1. Business meaning and impact
 
-Mô tả cần giúp người phê duyệt hiểu người nhận quyền làm được gì, trên dữ liệu nào và hậu quả quan trọng là gì. “Cấp quyền CRM” hoặc “Nhóm cấp 3” thường chưa đủ.
+Descriptions must help approvers understand what recipients can do, on which data, and what significant consequences follow. "Grant CRM access" or "Tier 3 group" is usually insufficient.
 
-Một mô tả tốt có thể viết:
+A good description might read:
 
-> Cho phép xuất danh sách khách hàng thuộc khu vực miền Nam từ CRM production để thực hiện nhiệm vụ đối soát đã được giao. Dữ liệu xuất có thể chứa thông tin liên hệ. Quyền này không bao gồm sửa hồ sơ khách hàng hoặc xuất dữ liệu của khu vực khác.
+> Allows exporting customer lists for the Southern region from CRM production to perform assigned reconciliation duties. Exported data may contain contact information. This permission does not include modifying customer profiles or exporting data for other regions.
 
-Các giới hạn trong mô tả phải đúng với cơ chế kỹ thuật thực tế. Nếu nhóm được ánh xạ còn cho phép sửa dữ liệu hoặc xuất toàn cục, cần sửa ánh xạ hoặc mô tả và đánh giá lại rủi ro; không giữ một mô tả dễ hiểu nhưng sai.
+Limits in the description must match actual technical mechanics. If the mapped group also allows modifying data or global exports, fix the mapping or the description and re-assess risk; do not maintain a readable yet inaccurate description.
 
-### 4.2. Chủ sở hữu và trách nhiệm
+### 4.2. Owners and responsibilities
 
-Một entitlement thường liên quan nhiều vai trò quản trị:
+An entitlement often involves multiple governance roles:
 
-| Trách nhiệm | Ví dụ công việc |
+| Responsibility | Example duties |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ hoặc dữ liệu | Xác định mục đích, điều kiện sử dụng và ai nên được cấp |
-| Chủ sở hữu ứng dụng | Xác nhận ý nghĩa kỹ thuật và khả năng thực thi tại đích |
-| Nhóm IAM | Quản lý tích hợp, workflow, đồng bộ và bằng chứng provisioning |
-| Nhóm an toàn thông tin | Xác định tiêu chí rủi ro, xung đột nhiệm vụ và kiểm soát liên quan |
-| Người rà soát quyền | Đánh giá các assignment còn hợp lệ trong phạm vi được giao |
+| Business or data owner | Define purpose, usage conditions, and who should be granted access |
+| Application owner | Confirm technical meaning and enforceability at the target |
+| IAM team | Manage integrations, workflows, synchronization, and provisioning evidence |
+| Information security team | Define risk criteria, segregation of duties conflicts, and related controls |
+| Access reviewer | Evaluate remaining validity of assignments within assigned scope |
 
-Một cá nhân có thể đảm nhiệm nhiều trách nhiệm nếu chính sách cho phép, nhưng vẫn cần biết ai chịu trách nhiệm cho quyết định nào. “Nhóm IT” mà không có đầu mối và cơ chế thay thế thường khiến entitlement mất chủ sở hữu khi nhân sự thay đổi.
+One individual may hold multiple responsibilities if policy permits, yet it must remain clear who is accountable for which decision. "IT Team" without a designated point of contact and fallback mechanism often leaves entitlements unowned when staff changes.
 
-Chủ sở hữu danh mục không mặc nhiên có quyền tự cấp entitlement cho mình. Quyền sửa metadata, quyền phê duyệt và quyền provisioning cần được phân quyền phù hợp.
+Catalog owners do not implicitly hold permission to self-grant entitlements. Rights to edit metadata, approve requests, and provision must be properly segregated.
 
-### 4.3. Rủi ro, điều kiện và chính sách yêu cầu
+### 4.3. Risk, conditions, and request policy
 
-Mức rủi ro có thể xét dữ liệu nhạy cảm, khả năng sửa hoặc xóa, đặc quyền quản trị, phạm vi tài nguyên và ảnh hưởng nghiệp vụ. Nhãn như `HIGH` chỉ hữu ích khi có tiêu chí và ảnh hưởng tới quy trình, chẳng hạn yêu cầu thêm phê duyệt hoặc giới hạn thời hạn.
+Risk levels can consider sensitive data, modification or deletion ability, administrative privileges, resource scope, and business impact. A label like `HIGH` is useful only when paired with criteria and workflow effects, such as requiring extra approvals or limiting duration.
 
-Ngoài nhãn rủi ro của entitlement, quyết định cấp quyền còn phụ thuộc ngữ cảnh: người nhận đang có quyền nào, thuộc tenant nào, phục vụ nhiệm vụ gì và có xung đột nhiệm vụ hay không. Một quyền tương đối hẹp vẫn có thể nguy hiểm khi kết hợp với quyền khác.
+Beyond an entitlement's risk label, grant decisions also depend on context: what other permissions the recipient holds, which tenant they belong to, what task it serves, and whether segregation of duties conflicts exist. A relatively narrow permission can still be dangerous when combined with another permission.
 
-Các trường chính sách thường cần làm rõ:
+Policy fields typically needing clarification:
 
-- Quyền có được yêu cầu qua cổng tự phục vụ hay chỉ cấp qua quy trình riêng?
-- Ai đủ điều kiện yêu cầu, có cần đào tạo hoặc điều kiện tiên quyết không?
-- Ai phê duyệt và xử lý thế nào nếu người phê duyệt không còn hoạt động?
-- Quyền có thời hạn tối đa hoặc mặc định nào, cơ chế gia hạn là gì?
-- Có xung đột nhiệm vụ hoặc quyền phụ thuộc nào cần kiểm tra?
-- Quyền cần được rà soát theo sự kiện hoặc chu kỳ nào theo chính sách?
+- Can the permission be requested via self-service portal, or only through a special workflow?
+- Who is eligible to request, and are training or prerequisites required?
+- Who approves, and how is it handled if the approver is no longer active?
+- What is the maximum or default duration, and what is the renewal mechanism?
+- Are there segregation of duties conflicts or dependent permissions to check?
+- By which event-driven or periodic cadence must the permission be reviewed per policy?
 
-Đủ điều kiện yêu cầu không đồng nghĩa đã được cấp. Có tên trong catalog cũng không làm quyền tự xuất hiện tại ứng dụng đích.
+Being eligible to request does not mean granted. Being listed in the catalog also does not make the permission appear on the target application.
 
-### 4.4. Ánh xạ kỹ thuật và vòng đời
+### 4.4. Technical mapping and lifecycle
 
-Danh mục cần nối entitlement với cách cấp, thu hồi và xác minh tại đích: connector nào, loại đối tượng nào, định danh gốc nào, phạm vi nào và phương pháp kiểm tra kết quả nào.
+The catalog must connect an entitlement to how it is granted, revoked, and verified at the target: which connector, which object type, which native ID, which scope, and which outcome-verification method.
 
-Ghi cả nguồn phát hiện và thời điểm xác minh gần nhất giúp phân biệt “đã tìm thấy” với “đã hiểu và phê duyệt”. Trạng thái vòng đời, phiên bản metadata và lịch sử thay đổi giúp bảo toàn căn cứ khi entitlement thay đổi ý nghĩa.
+Recording both the discovery source and last verification timestamp helps distinguish "found" from "understood and approved." Lifecycle state, metadata version, and change history preserve justification when an entitlement changes meaning.
 
-## 5. Ví dụ một bản ghi entitlement
+## 5. Example of an entitlement record
 
-Ví dụ dưới đây minh họa thiết kế dữ liệu trong một hệ thống quản trị quyền, không phải schema bắt buộc của một sản phẩm:
+The example below illustrates data design in an access governance system, not a mandatory product schema:
 
 ```yaml
 catalogId: ent-CRM-0042
 version: 7
-name: Xuất khách hàng miền Nam
+name: Export Southern Customers
 description: >-
-  Xuất danh sách khách hàng thuộc khu vực miền Nam từ CRM production
-  để phục vụ nhiệm vụ đối soát đã được phê duyệt.
+  Export customer lists for the Southern region from CRM production
+  to support approved reconciliation tasks.
 applicationId: crm-production
 tenantId: company-a
 type: GROUP_MEMBERSHIP
@@ -150,7 +150,7 @@ ownership:
 risk:
   level: HIGH
   reasons:
-    - Cho phép xuất dữ liệu khách hàng
+    - Allows exporting customer data
 requestPolicy:
   requestable: true
   eligiblePopulation: customer-operations-approved
@@ -167,137 +167,137 @@ lifecycle:
   lastVerifiedAt: '2030-04-12T08:00:00Z'
 ```
 
-Thời hạn tám giờ và các tên chính sách chỉ là lựa chọn minh họa. Chúng cần được tổ chức xác định theo nhu cầu và khả năng thực thi thực tế.
+The eight-hour duration and policy names are illustrative choices. They must be determined by the organization based on actual needs and enforcement capability.
 
-Bản ghi này dẫn tới một số yêu cầu thiết kế: nhóm `grp-314` phải thật sự giới hạn đúng khu vực; chính sách phê duyệt phải tồn tại và được bảo vệ; hệ thống phải có khả năng thu hồi khi hết hạn; và việc đọc lại membership chưa tự chứng minh mọi phiên đang mở đã mất quyền xuất.
+This record leads to several design requirements: group `grp-314` must genuinely restrict to that region; the approval policy must exist and be protected; the system must be able to revoke upon expiration; and reading back membership does not by itself prove every open session lost export rights.
 
-Nếu ứng dụng không hỗ trợ giới hạn khu vực theo nhóm này, trường `scope` trong catalog không thể tạo ra sự giới hạn đó. Cần giải quyết khoảng cách giữa mô tả và thực thi trước khi công bố entitlement cho người dùng yêu cầu.
+If the application does not support region restriction via this group, the `scope` field in the catalog cannot create that restriction. The gap between description and enforcement must be resolved before publishing the entitlement for users to request.
 
-## 6. Xây dựng và duy trì catalog
+## 6. Building and maintaining the catalog
 
 ```mermaid
 flowchart LR
-    A[Phát hiện từ hệ thống đích] --> B[Chuẩn hóa định danh]
-    B --> C[Bổ sung mô tả và chủ sở hữu]
-    C --> D[Đánh giá rủi ro và chính sách]
-    D --> E[Xác minh ánh xạ và phê duyệt]
-    E --> F[Công bố phạm vi được phép yêu cầu]
-    F --> G[Đồng bộ và rà soát thay đổi]
-    G --> H[Ngừng cấp mới hoặc kết thúc vòng đời]
+    A[Discover from target system] --> B[Normalize identifiers]
+    B --> C[Enrich descriptions and owners]
+    C --> D[Assess risk and policy]
+    D --> E[Verify mapping and approve]
+    E --> F[Publish requestable scope]
+    F --> G[Sync and review changes]
+    G --> H[Deprecate new grants or retire]
 ```
 
-### 6.1. Phát hiện và nhập dữ liệu
+### 6.1. Discovery and ingestion
 
-Connector có thể liệt kê role, group hoặc quyền tại ứng dụng đích. Dữ liệu nhập ban đầu thường chỉ là định danh kỹ thuật, tên và một số thuộc tính; chưa đủ để gọi là danh mục được quản trị hoàn chỉnh.
+Connectors can enumerate roles, groups, or permissions on target applications. Initial ingested data is often just technical IDs, names, and a few attributes—insufficient to call it a fully governed catalog.
 
-Một đối tượng mới phát hiện nên được giữ trong trạng thái cần phân loại hoặc xác minh. Không tự động công bố mọi nhóm mới thành quyền có thể yêu cầu. Nhóm vận hành, nhóm đặc quyền hoặc nhóm lồng nhau có thể mang tác động vượt xa tên gọi.
+Newly discovered objects should be kept in a state requiring classification or verification. Do not automatically publish every new group as requestable. Operational, privileged, or nested groups may carry impacts far beyond their names.
 
-Phân biệt nguồn chân lý theo từng trường. Hệ thống đích có thể là nguồn cho native ID và tập permission kỹ thuật, trong khi chủ sở hữu nghiệp vụ chịu trách nhiệm mô tả, mục đích và điều kiện cấp. Đồng bộ không nên ghi đè mô tả đã duyệt bằng một chuỗi kỹ thuật trống từ connector.
+Distinguish authoritative sources by field. The target system may be authoritative for native IDs and technical permission sets, while business owners are accountable for descriptions, purpose, and grant conditions. Synchronization should not overwrite approved descriptions with empty technical strings from connectors.
 
-### 6.2. Chuẩn hóa và xử lý trùng
+### 6.2. Normalization and deduplication
 
-Tìm các bản ghi cùng đối tượng gốc, tên dễ gây nhầm hoặc ánh xạ không rõ ràng. Không gộp chỉ vì tên gần giống; cần so tenant, môi trường, định danh gốc và ngữ nghĩa quyền.
+Identify records pointing to the same native object, confusing names, or unclear mappings. Do not merge solely because names look similar; compare tenant, environment, native ID, and permission semantics.
 
-Ngược lại, hai quyền kỹ thuật khác nhau có thể cùng được trình bày trong một gói nghiệp vụ. Khi đó nên biểu diễn quan hệ bao gồm rõ ràng thay vì xóa dấu vết các entitlement thành phần.
+Conversely, two distinct technical permissions may be presented together in one business package. In that case, explicitly model the containment relationship rather than erasing traces of component entitlements.
 
-### 6.3. Xác minh trước khi công bố
+### 6.3. Verification before publishing
 
-Người có trách nhiệm cần xác nhận mô tả, phạm vi, chủ sở hữu, mức rủi ro và ánh xạ cấp/thu hồi. Với quyền nhạy cảm, cần kiểm tra những đường cấp gián tiếp như nhóm lồng nhau hoặc role chứa role khác.
+Accountable parties must confirm the description, scope, owner, risk level, and grant/revocation mappings. For sensitive permissions, inspect indirect paths such as nested groups or roles containing other roles.
 
-Tách **được quản lý trong catalog**, **được hiển thị cho người dùng** và **được phép yêu cầu**. Một entitlement quản trị có thể cần được theo dõi và rà soát nhưng không xuất hiện trong cổng yêu cầu thông thường. Ẩn khỏi cổng cũng không phải là biện pháp chặn cấp quyền tại các API hoặc công cụ quản trị khác.
+Separate **governed in catalog**, **visible to users**, and **requestable**. An administrative entitlement may need tracking and review without appearing in the regular request portal. Hiding from the portal is also not a control that blocks granting via APIs or other admin tools.
 
-### 6.4. Đồng bộ và phát hiện thay đổi ý nghĩa
+### 6.4. Syncing and detecting semantic changes
 
-Catalog phải được duy trì khi tên, permission thành phần, scope, chủ sở hữu hoặc cách cấp quyền thay đổi. Đặc biệt, một nhóm có tên cũ nhưng được bổ sung quyền xuất dữ liệu toàn cục có thể làm tăng rủi ro cho mọi assignment hiện có.
+The catalog must be maintained when names, component permissions, scope, owners, or provisioning methods change. In particular, an existing group retaining its old name while gaining global data export rights increases risk across every existing assignment.
 
-Không chỉ kiểm tra “bản ghi còn tồn tại không”. Cần theo dõi những thay đổi có ý nghĩa về quyền và kích hoạt đánh giá lại khi cần. Việc tăng phạm vi hoặc thêm đặc quyền có thể đòi hỏi phê duyệt lại, rà soát assignment và cập nhật chính sách.
+Do not check merely whether "the record still exists." Monitor meaningful permission changes and trigger re-evaluation when needed. Expanding scope or adding privileges may require re-approval, assignment reviews, and policy updates.
 
-Nếu connector tạm thời không đọc được danh sách nhóm, không nên coi mọi quyền biến mất và tự động xóa catalog. Cần phân biệt nguồn lỗi, dữ liệu thiếu và đối tượng thật sự bị xóa bằng contract đồng bộ và bằng chứng phù hợp.
+If a connector temporarily fails to read a group list, do not assume all permissions disappeared and auto-delete catalog entries. Distinguish source errors, missing data, and genuinely deleted objects through sync contracts and appropriate evidence.
 
-## 7. Dùng catalog trong quy trình yêu cầu và cấp quyền
+## 7. Using the catalog in request and provisioning workflows
 
-Một quy trình cơ bản gồm các bước:
+A basic workflow consists of these steps:
 
-1. Người yêu cầu chọn entitlement và scope từ tập được phép, cung cấp lý do cùng thời hạn cần dùng.
-2. Hệ thống kiểm tra danh tính, điều kiện yêu cầu, trạng thái entitlement, xung đột nhiệm vụ và giới hạn thời hạn.
-3. Người hoặc chính sách có thẩm quyền quyết định dựa trên mô tả và phiên bản quyền tương ứng.
-4. Hệ thống provisioning áp dụng ánh xạ đã được kiểm soát tới đúng tài khoản và hệ thống đích.
-5. Hệ thống xác minh kết quả, lưu liên kết assignment với yêu cầu, phê duyệt và phiên bản catalog.
-6. Đến khi hết hạn hoặc mất căn cứ, quy trình thu hồi và xác minh được kích hoạt.
+1. The requester selects an entitlement and scope from the allowed set, providing justification and needed duration.
+2. The system verifies identity, request eligibility, entitlement status, segregation of duties conflicts, and duration limits.
+3. Authorized personnel or policies decide based on the corresponding description and permission version.
+4. The provisioning system applies the controlled mapping to the right account and target system.
+5. The system verifies the outcome and stores links connecting the assignment to the request, approval, and catalog version.
+6. Upon expiration or loss of eligibility, revocation and verification workflows are triggered.
 
-Các trường như native ID, scope và connector không nên được trình duyệt tùy ý sửa để chọn một quyền rộng hơn. Dịch vụ phía máy chủ phải lấy hoặc kiểm tra ánh xạ từ dữ liệu có thẩm quyền.
+Fields like native ID, scope, and connector should not be freely editable by the browser to pick a broader permission. Server-side services must retrieve or validate mappings from authoritative data.
 
-### Điều gì xảy ra nếu catalog đổi sau khi đã phê duyệt?
+### What happens if the catalog changes after approval?
 
-Giả sử phiên bản 7 chỉ cho xuất khách hàng miền Nam, nhưng phiên bản 8 đổi sang nhóm xuất toàn tổ chức. Không nên lấy một phê duyệt cũ rồi cấp âm thầm quyền mới rộng hơn.
+Suppose version 7 allows only exporting Southern customers, whereas version 8 switches to an organization-wide export group. Do not take an old approval and silently provision the new broader permission.
 
-Yêu cầu cần tham chiếu phiên bản hoặc snapshot ngữ nghĩa đủ để biết đã duyệt điều gì. Trước khi provisioning, hệ thống kiểm tra entitlement còn hợp lệ và ánh xạ có thay đổi đáng kể không. Nếu có, cần xử lý theo chính sách như yêu cầu phê duyệt lại hoặc dùng ánh xạ cũ vẫn được cho phép, thay vì tự chọn phiên bản mới nhất bất kể nội dung.
+Requests must reference a version or semantic snapshot sufficient to know what was approved. Before provisioning, the system checks whether the entitlement remains valid and whether mappings changed significantly. If so, handle per policy—such as requiring re-approval or applying the older allowed mapping—rather than blindly picking the latest version regardless of content.
 
-Phiên bản cũng hữu ích khi thu hồi: cần biết liên kết kỹ thuật nào đã thực sự được cấp. Nếu ánh xạ hiện tại đã đổi, chỉ gọi thao tác thu hồi theo bản ghi mới có thể để lại membership cũ.
+Versioning also helps during revocation: one must know which technical link was actually granted. If the current mapping changed, calling revoke using only the new record might leave the old membership behind.
 
-## 8. Dùng catalog để rà soát quyền và kiểm toán
+## 8. Using the catalog for access reviews and audits
 
-Người rà soát cần thấy đủ ngữ cảnh để quyết định giữ hay thu hồi, gồm ý nghĩa entitlement, scope, mức rủi ro, nguồn cấp, người sở hữu và căn cứ assignment. Chỉ hiển thị một mã nhóm dài dễ dẫn tới phê duyệt hàng loạt mà không hiểu tác động.
+Reviewers need enough context to decide retain or revoke, including entitlement meaning, scope, risk level, grant source, owner, and assignment basis. Showing only a long group code easily leads to bulk approvals without understanding impact.
 
-Quyền hiệu lực có thể đến từ nhiều đường: cấp trực tiếp, thành viên nhóm lồng nhau, role nghiệp vụ hoặc gói truy cập. Catalog nên giúp giải thích các đường đó, trong khi hệ thống tính quyền phải áp dụng đúng ngữ nghĩa của ứng dụng. Xóa một assignment trực tiếp không đảm bảo quyền đã mất nếu nó vẫn được một role khác cấp.
+Effective permissions can stem from multiple paths: direct grant, nested group membership, business role, or access package. The catalog should help explain those paths while the permission-calculation engine applies the application's actual semantics. Removing one direct assignment does not guarantee access is gone if another role still grants it.
 
-Ví dụ, người rà soát quyết định thu hồi quyền xuất khách hàng. Tác vụ khắc phục phải tìm các nguồn cấp còn hiệu lực trong phạm vi cần xử lý và xác minh kết quả. Nếu chỉ gỡ một nhóm nhưng quyền vẫn còn qua một role khác, quyết định rà soát chưa đạt mục tiêu.
+For example, a reviewer decides to revoke customer export access. Remediation must find remaining active grant paths within the targeted scope and verify the outcome. If only one group is removed while access remains via another role, the review decision has not met its objective.
 
-Đối với kiểm toán, lịch sử catalog giúp trả lời quyền có ý nghĩa gì tại thời điểm phê duyệt, ai đã sửa mô tả hoặc ánh xạ, và người phê duyệt đã dựa trên phiên bản nào. Danh mục hiện tại không đủ để tái dựng một quyết định quá khứ nếu lịch sử thay đổi đã mất.
+For audits, catalog history answers what a permission meant at approval time, who edited descriptions or mappings, and which version approvers relied on. The current catalog cannot reconstruct a past decision if change history was lost.
 
-Dữ liệu sử dụng gần đây có thể bổ sung ngữ cảnh khi rà soát, nhưng “không thấy sử dụng” không tự chứng minh quyền không cần thiết. Một số nhiệm vụ diễn ra ít thường xuyên, và telemetry có thể không bao phủ đầy đủ. Cần kết hợp căn cứ nghiệp vụ với dữ liệu quan sát.
+Recent usage data can add context during reviews, yet "no observed usage" does not prove a permission is unneeded. Some tasks occur infrequently, and telemetry may lack full coverage. Combine business justification with observed data.
 
-## 9. Ngừng cấp mới và kết thúc vòng đời entitlement
+## 9. Deprecating and retiring entitlements
 
-Một vòng đời minh họa có thể gồm:
+An illustrative lifecycle may include:
 
-| Trạng thái | Ý nghĩa quản trị |
-| --- | --- |
-| `DISCOVERED` | Đã phát hiện, chưa xác minh đầy đủ |
-| `DRAFT` | Đang bổ sung mô tả, chủ sở hữu và chính sách |
-| `ACTIVE` | Đã được duyệt để quản lý theo chính sách tương ứng |
-| `DEPRECATED` | Hạn chế hoặc dừng cấp mới, xử lý các assignment đang có |
-| `RETIRED` | Kết thúc sử dụng theo điều kiện đã xác minh, giữ lịch sử cần thiết |
+| State | Governance meaning |
+|---|---|
+| `DISCOVERED` | Discovered, not yet fully verified |
+| `DRAFT` | Adding description, owner, and policy |
+| `ACTIVE` | Approved for management under corresponding policy |
+| `DEPRECATED` | Restricting or halting new grants; handling existing assignments |
+| `RETIRED` | Ended usage under verified conditions; retaining required history |
 
-Tên trạng thái không quan trọng bằng chuyển trạng thái và tác động thực tế được định nghĩa rõ. `ACTIVE` không nhất thiết đồng nghĩa mọi người đều thấy hoặc được yêu cầu quyền đó.
+State names matter less than clearly defined state transitions and actual effects. `ACTIVE` does not necessarily mean everyone sees or can request that permission.
 
-Khi một entitlement được thay thế, cần xác định entitlement kế nhiệm, mức tương đương về quyền và cách xử lý assignment cũ. Không chuyển tự động nếu quyền mới rộng hơn hoặc có điều kiện khác mà chưa được phê duyệt.
+When an entitlement is replaced, identify the successor entitlement, permission equivalence, and how old assignments are handled. Do not migrate automatically if the new permission is broader or carries different conditions without approval.
 
-Đánh dấu `DEPRECATED` hoặc `RETIRED` trong catalog không tự gỡ quyền tại ứng dụng đích. Cần công việc thu hồi hoặc chuyển đổi riêng, readback và xử lý lỗi. Ngược lại, xóa bản ghi danh mục quá sớm có thể làm mất thông tin cần để thu hồi và giải thích lịch sử cấp quyền.
+Marking `DEPRECATED` or `RETIRED` in the catalog does not automatically remove access on the target application. Separate revocation or migration jobs, readback, and error handling are required. Conversely, deleting catalog records prematurely can erase info needed to revoke and explain grant history.
 
-## 10. Bảo vệ catalog như dữ liệu điều khiển an ninh
+## 10. Protecting the catalog as security-control data
 
-Catalog có thể ảnh hưởng trực tiếp tới quyết định cấp quyền. Nếu một người có thể đổi `requestable`, hạ mức rủi ro, sửa người phê duyệt hoặc trỏ native ID sang nhóm quản trị, họ có thể tác động cả quy trình mà không cần tự gán role trực tiếp.
+The catalog directly influences authorization decisions. If someone can flip `requestable`, lower risk levels, edit approvers, or point a native ID to an admin group, they can manipulate the entire workflow without directly assigning themselves a role.
 
-Cần phân quyền thay đổi metadata, kiểm soát phiên bản và ghi nhật ký những thay đổi có ý nghĩa. Tùy chính sách, thay đổi nhạy cảm cần người khác xem xét; không nên cho người đang yêu cầu quyền tự sửa điều kiện để yêu cầu của mình được thông qua.
+Segregate metadata modification rights, enforce version control, and log meaningful changes. Depending on policy, sensitive edits require independent review; someone requesting access should not be able to edit eligibility conditions so their own request passes.
 
-Nhật ký nên ghi ai thay đổi, trường nào đổi, phiên bản trước và sau, lý do và căn cứ phê duyệt. Bảo vệ cả connector và thông tin ánh xạ; credential của connector không thuộc nội dung công bố trong catalog.
+Logs should capture who changed what, which field changed, prior and new versions, justification, and approval basis. Protect connectors and mapping metadata too; connector credentials do not belong in published catalog contents.
 
-Thông tin hiển thị cũng cần theo phạm vi người dùng. Danh mục có thể chứa tên hệ thống nhạy cảm hoặc mô tả đặc quyền không phù hợp công bố rộng. Kiểm soát quyền xem là cần thiết, nhưng không thay thế kiểm soát yêu cầu và cấp quyền ở phía máy chủ.
+Visible catalog information also needs user-scoped visibility. The catalog may contain sensitive system names or privilege descriptions inappropriate for broad disclosure. Controlling view rights is necessary, though it does not replace server-side request and provisioning controls.
 
-## 11. Các lỗi thường gặp và chỉ số chất lượng
+## 11. Common errors and quality metrics
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Error | Consequence | Appropriate approach |
 | --- | --- | --- |
-| Dùng nguyên tên kỹ thuật làm mô tả | Người phê duyệt không hiểu tác động | Bổ sung hành động, dữ liệu, phạm vi và mục đích |
-| Gộp theo tên, bỏ qua tenant hoặc môi trường | Cấp nhầm đối tượng đích | Dùng định danh có ngữ cảnh và kiểm tra native ID |
-| Tự công bố mọi quyền mới phát hiện | Quyền nhạy cảm trở thành có thể yêu cầu ngoài ý muốn | Có bước phân loại, xác minh và phê duyệt |
-| Ghi scope hẹp nhưng ánh xạ cấp rộng | Danh mục tạo cảm giác an toàn sai | Xác minh giới hạn tại hệ thống thực thi |
-| Không theo dõi quyền thành phần của role | Role giữ tên nhưng tăng đặc quyền mà không bị phát hiện | Theo dõi thay đổi ngữ nghĩa và đánh giá lại assignment |
-| Dùng phê duyệt cũ với ánh xạ mới rộng hơn | Người dùng nhận quyền chưa được duyệt | Liên kết phiên bản và tái kiểm tra trước cấp |
-| Xóa entitlement để ngừng sử dụng | Mất lịch sử, assignment tại đích có thể vẫn còn | Dùng trạng thái vòng đời và quy trình thu hồi |
-| Chủ sở hữu không còn hoạt động | Yêu cầu và rà soát bị bỏ ngỏ | Có cơ chế chuyển trách nhiệm và cảnh báo |
+| Using raw technical names as descriptions | Approvers do not understand impact | Add actions, data, scope, and purpose |
+| Merging by name, ignoring tenant or environment | Provisioning wrong target object | Use contextual identifiers and check native IDs |
+| Auto-publishing all newly discovered permissions | Sensitive permissions become unintentionally requestable | Include classification, verification, and approval steps |
+| Writing narrow scope while mapping grants broad access | Catalog creates false sense of security | Verify limits at the enforcing system |
+| Not tracking component permissions of a role | Role keeps name while expanding privileges undetected | Track semantic changes and re-evaluate assignments |
+| Applying old approval to new broader mapping | Users receive unapproved access | Bind versions and re-check pre-provisioning |
+| Deleting entitlements to retire them | History lost; target assignments may persist | Use lifecycle states and revocation workflows |
+| Inactive owners | Requests and reviews stall | Establish ownership transfer and alerting mechanisms |
 
-Các chỉ số hữu ích gồm tỷ lệ entitlement có chủ sở hữu còn hiệu lực, mô tả nghiệp vụ đạt yêu cầu, scope đã xác minh, ánh xạ cấp/thu hồi đã kiểm tra và dữ liệu được xác minh trong khoảng thời gian chính sách quy định. Cũng nên theo dõi quyền chưa phân loại, quyền ngừng cấp mới nhưng còn assignment và thay đổi kỹ thuật chưa được đánh giá.
+Useful metrics include the percentage of entitlements with active owners, satisfactory business descriptions, verified scopes, tested grant/revocation mappings, and data verified within policy-defined intervals. Also track unclassified permissions, deprecated entitlements still holding assignments, and unassessed technical changes.
 
-Mỗi chỉ số cần mẫu số và phạm vi rõ ràng. Chỉ đo các ứng dụng đã tích hợp có thể làm báo cáo bỏ sót những hệ thống chưa được quản trị; cần ghi rõ phần bao phủ và phần còn thiếu.
+Every metric requires a clear denominator and scope. Measuring only integrated applications can hide ungoverned systems in reports; clearly state coverage alongside gaps.
 
-## 12. Tự kiểm tra bằng một tình huống thực tế
+## 12. Self-check with a practical scenario
 
-Một nhân viên cần xuất dữ liệu khách hàng miền Nam trong một ca đối soát. Catalog có nhóm tên `CRM_EXPORT`, người sở hữu chưa được xác nhận và lần đồng bộ gần nhất cho thấy nhóm có thể xuất mọi khu vực.
+An employee needs to export Southern customer data for a reconciliation shift. The catalog has a group named `CRM_EXPORT`, an unconfirmed owner, and the latest sync shows the group can export all regions.
 
-Không nên chỉ đổi tên hiển thị thành “Xuất khách hàng miền Nam” rồi công bố. Cần xác minh quyền thực tế, chọn hoặc xây dựng ánh xạ có scope phù hợp, xác nhận chủ sở hữu, đặt chính sách yêu cầu và phê duyệt, kiểm tra cách thu hồi khi hết hạn, rồi mới cho phép sử dụng theo quy trình.
+Do not simply rename its display label to "Export Southern Customers" and publish it. Verify actual permissions, select or build a mapping with the proper scope, confirm the owner, set request and approval policies, test expiration revocation, and only then permit use through the workflow.
 
-Sau khi cấp, assignment phải nối được tới entitlement và phiên bản đã duyệt. Nếu nhóm kỹ thuật đổi ý nghĩa về sau, hệ thống cần phát hiện và xử lý thay đổi đó. Khi rà soát, người chịu trách nhiệm phải nhìn thấy quyền đang có và mọi nguồn cấp liên quan, không chỉ một nhãn dễ đọc.
+After granting, the assignment must trace back to the approved entitlement and version. If the technical group later changes meaning, the system must detect and handle that change. During reviews, accountable personnel must see current access and all relevant grant paths, not just a readable label.
 
-Một entitlement catalog có giá trị khi biến đối tượng kỹ thuật khó hiểu thành một đơn vị quyền **có định danh chính xác, ngữ nghĩa rõ, người chịu trách nhiệm và quy trình quản lý được thực thi**. Chất lượng của nó được thể hiện ở quyết định cấp và thu hồi đúng, không chỉ ở số lượng bản ghi đã nhập.
+An entitlement catalog delivers value when it turns obscure technical objects into permission units with **accurate identification, clear semantics, accountable owners, and enforceable governance workflows**. Its quality shows in accurate grant and revocation decisions, not merely in the count of imported records.

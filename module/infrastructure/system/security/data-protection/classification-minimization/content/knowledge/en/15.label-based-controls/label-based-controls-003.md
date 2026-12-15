@@ -1,46 +1,46 @@
-# DLP policy theo label: từ nhãn phân loại đến kiểm soát thất thoát dữ liệu
+# Label-Based DLP Policy: From Classification Labels to Data Loss Controls
 
-## 1. DLP policy theo label giải quyết vấn đề gì?
+## 1. What Problem Does a Label-Based DLP Policy Solve?
 
-**Data Loss Prevention (DLP)** là tập hợp chính sách, quy trình và cơ chế kỹ thuật nhằm **phát hiện, giám sát, hạn chế hoặc ngăn việc dữ liệu đi tới người, ứng dụng, thiết bị và điểm nhận không được phép**. Khi thiết kế **DLP policy theo label**, hệ thống sử dụng **nhãn phân loại đã được quản trị** của tài sản như một tín hiệu quan trọng để quyết định hành động nào được phép, cần cảnh báo hay phải chặn.
+**Data Loss Prevention (DLP)** is the set of policies, processes, and technical mechanisms designed to **detect, monitor, restrict, or prevent data from reaching unauthorized people, applications, devices, and destinations**. When designing a **label-based DLP policy**, the system uses an asset's **governed classification label** as a key signal to decide which actions are allowed, require warning, or must be blocked.
 
-Ví dụ: một nhân viên cần chia sẻ hướng dẫn làm việc thông thường cho đồng nghiệp. File được phân loại **Internal**, người nhận có quyền trong công ty và mục đích trao đổi phù hợp, nên có thể được cho phép theo chính sách. Cũng nhân viên đó thử đính kèm bảng **Confidential** chứa tên, số điện thoại, địa chỉ khách hàng vào email cá nhân. Một chính sách DLP thích hợp có thể **chặn kênh gửi này**, thông báo lý do và cung cấp đường yêu cầu chia sẻ được phê duyệt. Việc chặn không chỉ dựa trên chữ “Confidential” xuất hiện trong nội dung file mà dựa trên **nhãn có hiệu lực, người gửi, bên nhận, hành động, mục đích và các điều kiện liên quan**.
+For example, an employee needs to share standard work instructions with a colleague. The file is classified **Internal**, the recipient is authorized within the company, and the sharing purpose is appropriate, so policy may allow it. That same employee tries attaching a **Confidential** spreadsheet containing customer names, phone numbers, and addresses to an email sent to a personal inbox. An appropriate DLP policy can **block this delivery channel**, explain why, and offer a path to request approved sharing. Blocking relies not merely on the word "Confidential" appearing inside the file, but on **the active label, sender, recipient, action, purpose, and related conditions**.
 
-Trong chương **Kiểm soát theo label**, bài này cụ thể hóa mối liên hệ giữa nhãn và hành động bảo vệ. Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, DLP là một control bổ trợ cho **kiểm kê, phân loại, giới hạn thu thập và chia sẻ, masking, minimization, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử**. Nó không thay thế các biện pháp đó.
+Within the **Label-Based Controls** chapter, this lesson concretizes the link between labels and protective actions. In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, DLP complements **inventory, classification, collection and sharing limits, masking, minimization, retention, deletion, and protecting logs, copies, and test data**. It does not replace those controls.
 
-> **Thông điệp chính:** Nhãn cho biết một tài sản cần được bảo vệ như thế nào; DLP policy quyết định **được làm gì với tài sản đó, ở kênh nào, trong điều kiện gì và khi vi phạm thì xử lý ra sao**. Nhãn không tự động ngăn rò rỉ nếu hệ thống lưu trữ, ứng dụng hoặc kênh chia sẻ không thực thi policy.
+> **Key Message:** A label states how an asset needs to be protected; DLP policy decides **what may be done with that asset, on which channel, under what conditions, and how violations are handled**. A label does not automatically stop leaks if storage systems, applications, or sharing channels fail to enforce policy.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt phân loại dữ liệu, nhãn, DLP detection, authorization và kiểm soát theo mục đích.
-2. Viết quy tắc DLP dựa trên **label + actor + action + destination + purpose + data scope + context**.
-3. Thiết kế quyết định **allow, warn, require justification, encrypt/protect, quarantine, block hoặc escalate** theo mức rủi ro.
-4. Xử lý dữ liệu thiếu nhãn, nhãn cũ, nhãn xung đột, file đính kèm và tài sản dẫn xuất.
-5. Liên kết các điểm thực thi ở email, cộng tác cloud, endpoint, trình duyệt, API và tác vụ export.
-6. Xây audit, exception, phép kiểm thử và quy trình vận hành mà không ghi thêm dữ liệu nhạy cảm không cần thiết.
+1. Distinguish data classification, labels, DLP detection, authorization, and purpose-based controls.
+2. Author DLP rules based on **label + actor + action + destination + purpose + data scope + context**.
+3. Design **allow, warn, require justification, encrypt/protect, quarantine, block, or escalate** responses aligned with risk.
+4. Handle unlabeled data, stale labels, conflicting labels, attachments, and derived assets.
+5. Connect enforcement points across email, cloud collaboration, endpoints, browsers, APIs, and export jobs.
+6. Build auditing, exceptions, tests, and operational workflows without capturing excess sensitive data.
 
-## 2. Những khái niệm cần tách bạch
+## 2. Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi trả lời | Vai trò trong DLP |
+| Concept | Question Answered | Role in DLP |
 | --- | --- | --- |
-| **Data classification** | Tài sản có mức nhạy cảm và tác động thế nào? | Cung cấp cơ sở chọn lớp bảo vệ. |
-| **Classification label** | Tài sản/phiên bản được gắn nhãn gì theo chính sách? | Metadata hoặc tín hiệu áp vào quy tắc DLP. |
-| **DLP detection** | Dữ liệu đang được gửi/copy có chứa thông tin hoặc mẫu cần kiểm soát không? | Bổ trợ phát hiện khi nhãn thiếu, sai hoặc nội dung thay đổi. |
-| **DLP enforcement** | Với thao tác cụ thể, nên cho phép, cảnh báo, hạn chế hay chặn? | Thực thi quyết định trên một kênh thực tế. |
-| **Authorization** | Danh tính này được phép đọc/sửa/xuất/chia sẻ đối tượng không? | Điều kiện độc lập; DLP không cấp quyền vượt authorization. |
-| **Processing purpose** | Dữ liệu được dùng cho hoạt động nào và có thật sự cần không? | Giới hạn mục đích và phạm vi dữ liệu được gửi. |
-| **Legal basis / processing condition** | Hoạt động xử lý được cho phép trên cơ sở nào trong bối cảnh áp dụng? | Phải được đánh giá riêng; nhãn hoặc DLP allow không tự tạo căn cứ. |
-| **Data minimization** | Có thể bỏ trường, giảm bản ghi, giảm độ chi tiết, người nhận, bản sao hoặc thời gian giữ không? | Giảm lượng dữ liệu có thể bị lộ, kể cả khi thao tác được cho phép. |
+| **Data classification** | What sensitivity level and impact does the asset carry? | Provides the basis for choosing protection tiers. |
+| **Classification label** | What label is assigned to the asset/version under policy? | Metadata or signal fed into DLP rules. |
+| **DLP detection** | Does data being sent/copied contain controlled patterns or content? | Supplements detection when labels are missing, wrong, or content changed. |
+| **DLP enforcement** | For a given operation, should it be allowed, warned, restricted, or blocked? | Executes the decision on an actual channel. |
+| **Authorization** | Is this identity permitted to read/edit/export/share the object? | Independent requirement; DLP never grants access beyond authorization. |
+| **Processing purpose** | Which activity uses the data and is it genuinely required? | Limits purpose and scope of transmitted data. |
+| **Legal basis / processing condition** | On what basis is processing permitted in the applicable context? | Must be assessed separately; a label or DLP allow creates no legal basis. |
+| **Data minimization** | Can fields, records, granularity, recipients, copies, or retention be reduced? | Shrinks potential exposure even when an action is permitted. |
 
-Một nhân viên được **authorization** để đọc hồ sơ hỗ trợ không đương nhiên được gửi hồ sơ đó sang địa chỉ email cá nhân. Ngược lại, một file thuộc nhãn Public đã được phê duyệt công bố không có nghĩa mọi người được phép **chỉnh sửa bản gốc**, vì quyền sửa liên quan tới tính toàn vẹn.
+An employee with **authorization** to read a support case is not automatically allowed to send that case to a personal email address. Conversely, a Public file approved for publication does not mean everyone can **edit the original**, as write access concerns integrity.
 
-Phân loại mức độ như **Public, Internal, Confidential, Restricted** trong bài là **thang ví dụ**. Tổ chức có thể dùng tên hoặc thứ tự khác. Không có một phép ánh xạ chung mang tính pháp lý từ mọi nhãn sang mọi hành động DLP.
+Levels such as **Public, Internal, Confidential, Restricted** in this lesson are an **illustrative scale**. Organizations may use other names or orderings. There is no universal, legally mandated mapping from every label to every DLP action.
 
-## 3. Mô hình quyết định: label phải đi cùng ngữ cảnh
+## 3. Decision Model: Labels Must Pair with Context
 
-Quyết định DLP nên được mô tả như một hàm có nhiều yếu tố:
+DLP decisions should be modeled as a multi-factor function:
 
 ~~~text
 Decision = evaluate(
@@ -57,144 +57,144 @@ Decision = evaluate(
 )
 ~~~
 
-Đây là **mô hình tư duy**, không phải công thức tính điểm hoặc API của một sản phẩm. Hai file cùng nhãn Confidential có thể có kết quả khác nhau nếu một file được gửi theo luồng nghiệp vụ đã phê duyệt cho đối tác cần thiết, còn file kia được tải lên tài khoản lưu trữ cá nhân.
+This is a **mental model**, not a scoring formula or product API. Two files both labeled Confidential may yield different outcomes if one is sent through an approved workflow to a required partner while the other is uploaded to a personal storage account.
 
-### Các chiều cần kiểm tra
+### Dimensions to Check
 
-| Chiều | Ví dụ câu hỏi | Sai lầm nếu bỏ qua |
+| Dimension | Example Questions | Error If Omitted |
 | --- | --- | --- |
-| **Label và trạng thái** | Nhãn đã duyệt? Thuộc đúng phiên bản? Có đang review không? | Tin nhãn thấp do client tự gửi hoặc đã lỗi thời. |
-| **Actor** | Ai thao tác? Vai trò, tenant, tình trạng tài khoản, nhóm quyền? | Tưởng mọi thành viên công ty có quyền xuất mọi dữ liệu Internal. |
-| **Action** | Đọc, chia sẻ link, đính kèm, copy clipboard, in, tải xuống, export API? | Chỉ chặn nút Share nhưng bỏ lọt kênh khác. |
-| **Destination/recipient** | Địa chỉ công ty, domain đối tác được duyệt, dịch vụ cloud, thiết bị ngoài hay email cá nhân? | Cho phép gửi nhầm chỉ vì người gửi là nhân viên. |
-| **Purpose** | Giao hàng, hỗ trợ khách, phân tích hay mục đích khác? | Dùng dữ liệu đúng nhãn nhưng vượt mục đích. |
-| **Data scope** | Trường, bản ghi, kích thước, số người, độ chi tiết nào? | Đối tác cần một số đơn nhưng nhận toàn bộ cơ sở dữ liệu. |
-| **Environment** | Kết nối nội bộ, thiết bị quản lý, môi trường test hoặc SaaS không được duyệt? | Chia sẻ sang môi trường bảo vệ yếu hơn. |
-| **Approval/exception** | Phê duyệt nào? Ai duyệt, còn hiệu lực, có đúng người nhận và phạm vi? | Một ngoại lệ cũ trở thành quyền vượt policy vô thời hạn. |
+| **Label and state** | Is the label approved? Right version? Under review? | Trusting a low client-sent label or an outdated one. |
+| **Actor** | Who is acting? Role, tenant, account state, permission group? | Assuming any company member can export all Internal data. |
+| **Action** | Read, share link, attach, clipboard copy, print, download, API export? | Blocking only the Share button while leaving other channels open. |
+| **Destination/recipient** | Corporate address, approved partner domain, cloud service, external device, personal email? | Allowing misdirected transfers simply because the sender is staff. |
+| **Purpose** | Delivery, customer support, analytics, or another purpose? | Using correctly labeled data outside its purpose. |
+| **Data scope** | Which fields, records, size, count, granularity? | Partner needs a few orders but receives the entire database. |
+| **Environment** | Internal network, managed device, test environment, unapproved SaaS? | Sharing into a weaker-protection environment. |
+| **Approval/exception** | Which approval? Who approved, still valid, exact recipient and scope? | Letting an old exception become a permanent policy bypass. |
 
-**Tầng quyết định tin cậy** phải dùng metadata và quyền từ nguồn được quản lý. Không nên chỉ dựa trên label, purpose hoặc approval do trình duyệt gửi trong request mà không xác minh.
+The **trusted decision layer** must draw metadata and permissions from managed sources. Never rely solely on labels, purposes, or approvals submitted by a browser in a request without verification.
 
-## 4. Xác định hành động và kênh có thể thất thoát dữ liệu
+## 4. Identifying Actions and Channels of Potential Data Loss
 
-Không tồn tại một công cụ DLP có thể mặc định quan sát và chặn mọi đường rò rỉ. Phạm vi thực thi phụ thuộc nền tảng, hệ điều hành, phương thức tích hợp, loại file và thiết kế kiến trúc.
+No single DLP tool can observe and block every leak path by default. Enforcement scope depends on platform, OS, integration method, file types, and architecture.
 
-| Kênh / điểm xử lý | Hành động cần xem | Giới hạn kỹ thuật quan trọng |
+| Channel / Processing Point | Actions to Inspect | Key Technical Limitations |
 | --- | --- | --- |
-| **Email** | Gửi file đính kèm, nội dung email, chuyển tiếp tới domain ngoài. | Phân tích attachment, file nén/mã hóa và người nhận thực tế có thể bị giới hạn; nội dung đã gửi khó thu hồi. |
-| **Nền tảng cộng tác/cloud storage** | Tạo link public, cấp khách mời, chuyển owner, đồng bộ thư mục. | Nhãn phải đồng bộ với quyền/link tại hệ thống lưu; chia sẻ cũ có thể còn tồn tại. |
-| **Endpoint** | Copy clipboard, in, copy USB, đồng bộ cá nhân, upload từ trình duyệt. | Khả năng quan sát phụ thuộc agent, ứng dụng, thiết bị và chế độ offline. |
-| **Web/SaaS** | Upload file vào công cụ web hoặc tài khoản bên ngoài. | HTTPS mã hóa; không mặc định một proxy có thể đọc nội dung nếu không có điểm tích hợp phù hợp. |
-| **API/service-to-service** | Export dữ liệu, gọi webhook, chuyển dữ liệu cho đối tác. | Cần policy ở backend và adapter; DLP email/endpoint không thấy mọi API nội bộ. |
-| **Data pipeline / analytics** | Xuất CSV, đồng bộ bảng, join, tạo báo cáo. | Tài sản dẫn xuất cần đánh giá nhãn và phạm vi riêng. |
-| **Log, tracing, queue** | Ghi payload, retry, dead-letter hoặc xuất dữ liệu chẩn đoán. | Dữ liệu có thể nhân bản ngoài đường chia sẻ chính mà DLP UI không kiểm tra. |
-| **Backup và môi trường test** | Sao chép dữ liệu sản xuất, khôi phục bản cũ. | Không phải mọi tác vụ nội bộ được DLP realtime bao phủ; cần policy riêng. |
+| **Email** | Attachments, email body, forwarding to external domains. | Attachment inspection, compressed/encrypted files, and true recipients may have limits; sent mail is hard to recall. |
+| **Collaboration / cloud storage** | Creating public links, inviting guests, transferring ownership, folder sync. | Labels must stay synced with storage ACLs/links; legacy shares may still persist. |
+| **Endpoint** | Clipboard copy, print, USB copy, personal sync, browser upload. | Visibility depends on agents, apps, devices, and offline modes. |
+| **Web/SaaS** | Uploading files to web tools or external accounts. | HTTPS is encrypted; proxies cannot inspect content unless properly integrated. |
+| **API/service-to-service** | Data export, webhook calls, transferring data to partners. | Requires backend and adapter policies; email/endpoint DLP misses internal APIs. |
+| **Data pipeline / analytics** | CSV exports, table syncs, joins, report generation. | Derived assets require separate label and scope assessment. |
+| **Logs, tracing, queues** | Writing payloads, retries, dead-letter queues, diagnostic exports. | Data can replicate outside primary sharing paths unchecked by UI DLP. |
+| **Backups and test environments** | Copying production data, restoring old snapshots. | Not every internal job is covered by real-time DLP; separate policy is needed. |
 
-Chính sách phải thể hiện rõ **enforcement point** có khả năng quyết định hay chỉ có thể giám sát. Không ghi “block USB” trong tài liệu nếu thiết bị thực tế không có agent hoặc control đủ để chặn.
+Policies must clearly indicate whether an **enforcement point** can block or only monitor. Never document "block USB" if endpoints actually lack agents or controls capable of blocking.
 
-## 5. Chọn phản ứng DLP phù hợp
+## 5. Choosing Appropriate DLP Responses
 
-DLP không chỉ có hai trạng thái allow và block. Một chính sách trưởng thành cần xác định **mức độ rủi ro, tác vụ nghiệp vụ hợp lệ và phương án xử lý khi phát hiện**.
+DLP is not merely binary allow/block. A mature policy defines **risk levels, valid business workflows, and handling responses on detection**.
 
-| Phản ứng | Ý nghĩa | Khi có thể phù hợp |
+| Response | Meaning | When Appropriate |
 | --- | --- | --- |
-| **Allow** | Cho hành động tiếp tục sau khi đủ điều kiện. | Dữ liệu đúng mục đích, quyền, người nhận và phạm vi. |
-| **Audit/monitor** | Cho tiếp tục và ghi dấu tối thiểu để đánh giá. | Giai đoạn quan sát trước triển khai hoặc luồng đã được duyệt cần giám sát. |
-| **Warn/educate** | Cảnh báo và hướng dẫn người thao tác. | Hành vi có rủi ro nhưng policy vẫn cho phép tiếp tục theo điều kiện. |
-| **Require justification** | Yêu cầu lý do được kiểm soát hoặc liên kết yêu cầu phê duyệt. | Hành động cần giải trình; **không** được xem như quyền vượt lệnh chặn cứng. |
-| **Protect/transform** | Mã hóa theo chính sách, giới hạn người nhận, masking hoặc tạo bản xuất tối thiểu. | Có thể thực hiện mục đích với dữ liệu ít hơn hoặc kênh bảo vệ hơn. |
-| **Quarantine/hold** | Tạm giữ thao tác/tài sản để review trước khi chuyển tiếp. | Nhãn thiếu, scan lỗi, xung đột hoặc bên nhận chưa được xác nhận. |
-| **Block/deny** | Không cho thao tác hoàn tất qua điểm thực thi đó. | Gửi secret ra ngoài, dữ liệu nhạy cảm tới đích không được phép hoặc hoạt động trái chính sách. |
-| **Escalate** | Chuyển security/privacy/owner điều tra và xử lý. | Nghi lộ secret, hành vi hàng loạt bất thường hoặc yêu cầu đặc biệt. |
+| **Allow** | Permit the action after conditions are met. | Data aligns with purpose, permissions, recipient, and scope. |
+| **Audit/monitor** | Allow to proceed and record minimal evidence for evaluation. | Pre-enforcement observation or approved flows needing oversight. |
+| **Warn/educate** | Warn and guide the operator. | Risky action that policy conditionally permits to proceed. |
+| **Require justification** | Require controlled reasoning or link an approval request. | Actions needing accountability; **not** an override for hard blocks. |
+| **Protect/transform** | Encrypt per policy, restrict recipients, mask, or generate minimal export. | Purpose can be fulfilled with less data or a safer channel. |
+| **Quarantine/hold** | Temporarily hold the action/asset for review before release. | Missing labels, scan failures, conflicts, or unverified recipients. |
+| **Block/deny** | Prevent the action from completing at that enforcement point. | Sending secrets externally, sensitive data to unapproved targets, policy violations. |
+| **Escalate** | Route to security/privacy/owner for investigation and handling. | Suspected secret exposure, anomalous bulk actions, or special requests. |
 
-Một quyết định có thể kết hợp nhiều phản ứng, chẳng hạn **block + audit + hướng dẫn dùng kênh được duyệt**. Nhưng “warn + allow” là một lựa chọn có chủ đích; không được dùng chung cho dữ liệu đặc biệt nhạy cảm nếu policy yêu cầu chặn.
+A decision may combine multiple responses, such as **block + audit + guidance to use an approved channel**. However, "warn + allow" is a deliberate choice and must not be broadly applied to highly sensitive data where policy requires blocking.
 
-### Tại sao không chặn tất cả?
+### Why Not Block Everything?
 
-Chặn mọi dữ liệu Internal hoặc Confidential ra khỏi công ty có thể phá vỡ hoạt động giao vận, hỗ trợ và các luồng chia sẻ hợp pháp theo điều kiện. Thay vì chỉ dựa trên tên nhãn, hãy xác định **đối tác được duyệt, mục đích, trường dữ liệu tối thiểu, kênh, quyền và retention**. Những trường hợp chưa được phép có thể bị chặn hoặc chuyển phê duyệt.
+Blocking all Internal or Confidential data from leaving the company can break shipping, support, and conditionally valid sharing flows. Instead of relying solely on label names, define **approved partners, purposes, minimal fields, channels, permissions, and retention**. Unapproved cases can be blocked or routed for approval.
 
-### Tại sao không chỉ cảnh báo?
+### Why Not Just Warn?
 
-Nếu người dùng có thể nhấn “Continue anyway” cho mọi thao tác, policy dễ trở thành thông báo hình thức. Cần tách **cảnh báo có thể tiếp tục** với **quy tắc không được phép vượt**, đồng thời kiểm thử việc chặn thật ở hệ thống đích.
+If users can click "Continue anyway" on every action, policy quickly becomes ceremonial noise. Distinguish **overridable warnings** from **non-bypassable rules**, and test actual blocking at target systems.
 
-## 6. Ma trận chính sách mẫu theo nhãn
+## 6. Sample Policy Matrix by Label
 
-Ma trận sau sử dụng bốn nhãn **minh họa** và giả định đã có danh sách người nhận/kênh được duyệt. Đây là điểm khởi đầu để thảo luận, **không phải quy định áp dụng sẵn cho mọi tổ chức**.
+The following matrix uses four **illustrative** labels and assumes an approved list of recipients/channels exists. It is a discussion starting point, **not a ready-made rule set for every organization**.
 
-| Label | Sử dụng nội bộ đúng quyền | Chia sẻ đối tác được duyệt | Email cá nhân / cloud không được duyệt | Công bố rộng rãi |
+| Label | Authorized Internal Use | Approved Partner Sharing | Personal Email / Unapproved Cloud | Broad Public Release |
 | --- | --- | --- | --- | --- |
-| **Public** | Allow theo quyền và toàn vẹn. | Allow nếu nội dung/phiên bản đúng phạm vi công bố. | Vẫn xét chính sách thiết bị, sở hữu và mục đích; không mặc định cho mọi thao tác. | Chỉ bản được phê duyệt phát hành, không phải mọi file gắn chữ Public. |
-| **Internal** | Allow cho người/nhóm cần nhiệm vụ. | Hold hoặc cho phép có phê duyệt phù hợp và phạm vi giới hạn. | Thường block hoặc yêu cầu kênh thay thế đã duyệt. | Deny nếu chưa có quyết định hạ nhãn/công bố hợp lệ. |
-| **Confidential** | Allow theo nhu cầu cụ thể, có thể có biện pháp bổ sung. | Chỉ cho phép sau kiểm tra mục đích, quyền, người nhận, trường/bản ghi và điều kiện bảo vệ. | Block và ghi dấu tối thiểu. | Block trừ khi có phiên bản đầu ra khác được phân loại/công bố hợp lệ. |
-| **Restricted** | Quyền đặc biệt hẹp theo chính sách và use case. | Mặc định hạn chế nghiêm ngặt; chỉ quy trình riêng được phê duyệt có thể cho phép nếu được phép. | Block, có thể escalate. | Block đối với nội dung hiện tại. |
+| **Public** | Allow per permissions and integrity. | Allow if content/version matches published scope. | Still check device, ownership, and purpose policies; not unrestricted by default. | Only approved release versions, not any file tagged Public. |
+| **Internal** | Allow for staff/groups with task need. | Hold or allow with proper approval and limited scope. | Usually block or require approved alternate channel. | Deny without valid declassification/publication decision. |
+| **Confidential** | Allow for specific need, possibly with added controls. | Allow only after checking purpose, permissions, recipient, fields/records, and safeguards. | Block and log minimal evidence. | Block unless another output version is validly classified/published. |
+| **Restricted** | Narrow special permissions per policy and use case. | Strictly restricted by default; only dedicated approved workflows may allow if permitted. | Block, possibly escalate. | Block for current content. |
 
-Nếu tài sản **thiếu nhãn, chỉ có nhãn mặc định chưa duyệt hoặc nhãn không khớp phiên bản**, quy tắc không nên tự coi là Public. Với hành động nhạy cảm như gửi bên ngoài, thường cần **giữ ở vùng bảo vệ tạm hoặc từ chối cho đến khi giải quyết**, theo chính sách đã duyệt.
+If an asset **lacks a label, has only an unapproved default label, or has a version-mismatched label**, rules must not treat it as Public. For sensitive actions like external transfer, typically **hold in temporary protection or deny until resolved** under approved policy.
 
-Ma trận không có nghĩa mọi hoạt động đọc Public đều được cho phép nếu actor không có quyền sửa, hoặc mọi dữ liệu Restricted đều không bao giờ được dùng. Tổ chức phải xác định các use case cụ thể và điều kiện kiểm soát tương xứng.
+The matrix does not mean every read of Public allows modification without write rights, nor that Restricted data can never be used. Organizations must specify concrete use cases and proportionate controls.
 
-## 7. Quy tắc ưu tiên và giải quyết xung đột
+## 7. Precedence Rules and Conflict Resolution
 
-Trong thực tế, một hành động có thể khớp nhiều quy tắc:
+In practice, an action may match multiple rules:
 
-- Rule tổng quát cho phép chia sẻ tài liệu Internal trong một nhóm dự án.
-- Rule đặc thù chặn gửi file chứa dữ liệu cá nhân của khách hàng ra email cá nhân.
-- Rule ngoại lệ cho một đối tác giao vận với **phạm vi dữ liệu tối thiểu**.
-- Rule phát hiện nghi secret trong file vốn đang gắn nhãn Internal.
+- A general rule allowing Internal documents to be shared within a project group.
+- A specific rule blocking files containing customer personal data from going to personal email.
+- An exception rule for a shipping partner with **minimal data scope**.
+- A rule detecting suspected secrets in a file currently labeled Internal.
 
-Nếu engine chỉ chọn “rule đầu tiên khớp” một cách tùy tiện, kết quả có thể không nhất quán và khó giải trình. Cần **thứ tự ưu tiên được định nghĩa**:
+If the engine arbitrarily picks "first matching rule," results become inconsistent and hard to defend. A **defined precedence order** is needed:
 
-1. **Các điều kiện bắt buộc về quyền/căn cứ/mục đích** phải được xác minh độc lập. Không có quyền hoặc không được phép xử lý thì không cho phép chỉ vì rule DLP nói allow.
-2. **Các quy tắc deny không được override** theo chính sách áp dụng trước quy tắc thuận tiện hoặc ngoại lệ thông thường.
-3. **Nhãn thiếu, cũ hoặc xung đột** không được tự động hạ mức bảo vệ ở hành động rủi ro cao.
-4. **Ngoại lệ có thẩm quyền và giới hạn rõ** chỉ được áp trong phạm vi rule cho phép ngoại lệ.
-5. **Quy tắc mục đích, người nhận và minimization** tiếp tục được kiểm tra dù nhãn hợp lệ.
-6. **Kết quả cuối và lý do** được ghi với policy version/rule ID, tránh việc nhiều engine trả quyết định đối lập mà không ai biết.
+1. **Mandatory conditions on permissions/basis/purpose** must be verified independently. Without permission or valid processing conditions, do not allow merely because a DLP rule says allow.
+2. **Non-overridable deny rules** under policy apply ahead of convenience or general exception rules.
+3. **Missing, stale, or conflicting labels** must not automatically lower protection on high-risk actions.
+4. **Authorized, tightly scoped exceptions** apply only within rules permitting exceptions.
+5. **Purpose, recipient, and minimization rules** continue to be checked even with valid labels.
+6. **Final decision and rationale** are recorded with policy version/rule ID to prevent multiple engines returning contradictory decisions unnoticed.
 
-Không có một thứ tự “deny overrides tất cả” phù hợp mọi sản phẩm; có nơi một quy tắc bảo vệ đặc biệt cho phép biến đổi dữ liệu hoặc quy trình cấp phép riêng. Vấn đề là phải **đặc tả thứ tự và điều kiện override** rõ ràng, sau đó kiểm thử bằng ca xung đột.
+No single "deny overrides all" ordering suits every product; in some places a special protection rule allows data transformation or a dedicated authorization workflow. The essential point is to **specify precedence and override conditions** clearly, then test with conflicting cases.
 
-### Nhãn nhiều lớp
+### Multi-Layered Labels
 
-Một tài sản có thể có cả **label mức độ**, **tag dữ liệu cá nhân**, **tag bí mật kỹ thuật**, **mục đích sử dụng** và **tenant**. DLP nên xét những chiều này theo policy, không nhét mọi ý nghĩa vào một chuỗi label duy nhất. Ví dụ, hai file cùng Confidential có thể cần control khác nhau nếu một file chứa secret còn hiệu lực và file kia là hợp đồng đối tác.
+An asset may carry a **sensitivity level label**, **personal data tags**, **technical secret tags**, **processing purpose**, and **tenant**. DLP should evaluate these dimensions per policy rather than stuffing all meaning into one label string. For instance, two Confidential files may need different controls if one holds an active secret while the other is a partner contract.
 
-## 8. Kiến trúc tham chiếu: label đến điểm chặn
+## 8. Reference Architecture: From Label to Enforcement Point
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn: DB, file, email, SaaS"] --> B["Inventory + label có phiên bản"]
+    A["Sources: DB, file, email, SaaS"] --> B["Inventory + versioned labels"]
     B --> C["Policy decision: actor, action, purpose, destination"]
     D["Detector/DLP content signals"] --> C
     E["Authorization + approvals"] --> C
-    C --> F{"Quyết định"}
+    C --> F{"Decision"}
     F -- "Allow / protect" --> G["Enforcement point: API, email, cloud, endpoint"]
-    F -- "Warn / justify" --> H["Giải thích điều kiện cho người dùng"]
+    F -- "Warn / justify" --> H["Explain conditions to user"]
     H --> C
-    F -- "Block / hold" --> I["Ngăn chuyển tiếp + review queue"]
-    G --> J["Kênh đã được kiểm soát"]
-    G -. "Event tối thiểu" .-> K[("Audit / monitoring")]
-    I -. "Event tối thiểu" .-> K
-    J --> L["Theo dõi bản sao, bên nhận, retention"]
-    L --> M["Rà soát thay đổi nội dung/label/policy"]
+    F -- "Block / hold" --> I["Prevent transfer + review queue"]
+    G --> J["Controlled channel"]
+    G -. "Minimal event" .-> K[("Audit / monitoring")]
+    I -. "Minimal event" .-> K
+    J --> L["Track copies, recipients, retention"]
+    L --> M["Review content/label/policy changes"]
     M --> B
 ~~~
 
-Các thành phần khái niệm:
+Conceptual components:
 
-**Label registry / asset inventory:** lưu nhãn, trạng thái duyệt, owner và phiên bản tài sản. Nếu dữ liệu nhạy cảm theo cột hoặc file đính kèm, cần biết phạm vi nhãn thay vì một chuỗi áp cho toàn bộ.
+**Label registry / asset inventory:** stores labels, approval state, owner, and asset version. Where sensitivity varies by column or attachment, track label scope rather than one string for everything.
 
-**Policy decision point (PDP):** kết hợp label đáng tin, quyền, hành động, mục đích, bên nhận, dấu hiệu nội dung và ngoại lệ để trả quyết định.
+**Policy decision point (PDP):** combines trusted labels, permissions, action, purpose, recipient, content signals, and exceptions to return a decision.
 
-**Policy enforcement point (PEP):** chặn hoặc điều chỉnh thao tác tại vị trí có quyền kiểm soát thật: gateway API, mail flow, nền tảng cộng tác, endpoint agent, export service hoặc adapter đối tác.
+**Policy enforcement point (PEP):** blocks or modifies the action where real control exists: API gateway, mail flow, collaboration platform, endpoint agent, export service, or partner adapter.
 
-**Review/audit:** giải quyết trường hợp chưa chắc chắn, bảo vệ lịch sử quyết định, đo chất lượng và phát hiện kiểm soát không đồng bộ.
+**Review/audit:** resolves uncertain cases, preserves decision history, measures quality, and detects out-of-sync controls.
 
-**Data map:** mô tả dữ liệu đi qua đâu và những nơi có bản sao; đặc biệt quan trọng khi nhãn của bản chính thay đổi nhưng bản xuất, cache hoặc tài liệu đã tải xuống chưa thể cập nhật.
+**Data map:** describes where data flows and where copies exist; critical when the primary label changes while exports, caches, or downloaded documents cannot be updated immediately.
 
-### Ranh giới cần ghi rõ
+### Boundaries Must Be Stated Explicitly
 
-PDP quyết định **nên làm gì**, nhưng chỉ PEP có khả năng mới thực sự ngăn hành động. Nếu endpoint ở chế độ offline hoặc một SaaS không hỗ trợ API policy, tổ chức không thể khẳng định mọi thao tác đều bị chặn tức thời. Phải mô tả các giới hạn và có biện pháp bù trừ.
+The PDP decides **what should happen**, whereas only a capable PEP can actually stop an action. If an endpoint is offline or a SaaS lacks policy APIs, the organization cannot claim every action is blocked immediately. Document limitations and compensating controls.
 
-## 9. Mô tả DLP policy dưới dạng cấu hình minh họa
+## 9. Illustrative Configuration of a DLP Policy
 
-Một bản mô tả policy nên thể hiện **phạm vi, điều kiện khớp, phản ứng, thứ tự ưu tiên, ngoại lệ, chủ sở hữu và kiểm toán**. Dưới đây là YAML dùng để giải thích thiết kế; nó **không phải cú pháp có thể áp dụng nguyên dạng cho một sản phẩm DLP cụ thể**.
+A policy specification should express **scope, match conditions, responses, precedence, exceptions, owner, and audit**. The YAML below illustrates the design; it is **not directly applicable syntax for a specific DLP product**.
 
 ~~~yaml
 policy_id: dlp_label_based_external_sharing
@@ -288,11 +288,11 @@ review_triggers:
   - policy_or_detector_change
 ~~~
 
-Các giá trị “label_at_least” giả định **thứ tự nhãn đã được định nghĩa rõ trong engine**. Không dựa vào so sánh chữ cái của nhãn. Mỗi điều kiện phải kiểm chứng được từ nguồn tin cậy; tên “approved_business_partner” không có giá trị nếu danh sách đối tác chưa có owner, phiên bản và cơ chế cập nhật.
+Values like `label_at_least` assume **label ordering is explicitly defined in the engine**. Do not rely on alphabetical label comparison. Every condition must be verifiable from trusted sources; the name `approved_business_partner` is meaningless if the partner list lacks an owner, version, and update mechanism.
 
-## 10. Thuật toán quyết định và xử lý lỗi
+## 10. Decision Algorithm and Error Handling
 
-Pseudocode sau minh họa cách hệ thống dùng nhãn và ngữ cảnh để quyết định **yêu cầu xuất/chia sẻ dữ liệu**. Đây không phải thư viện chạy được ngay.
+The following pseudocode illustrates how a system uses labels and context to decide on an **export/sharing request**. It is not a ready-to-run library.
 
 ~~~text
 function evaluateDlp(request, actor, now):
@@ -342,132 +342,132 @@ function evaluateDlp(request, actor, now):
     return rule.decisionWithControls
 ~~~
 
-Trong thực thi:
+In implementation:
 
-- **Không để fail-open mặc định** cho những hành động phải kiểm tra nhãn/điểm nhận. Nếu registry lỗi, cần chính sách dự phòng dựa trên mức rủi ro: có thể hold/deny hành động nhạy cảm, dùng snapshot tin cậy còn hiệu lực trong trường hợp được thiết kế rõ, hoặc chuyển quy trình thủ công được phép.
-- **Không tin vào body request của client** để quyết định nhãn cuối cùng, đối tác đã được duyệt hoặc ngoại lệ hợp lệ.
-- **Không dùng kiểm tra ở một thời điểm cho mọi job dài**. Khi xuất dữ liệu bất đồng bộ, nội dung hoặc nhãn có thể thay đổi sau lúc yêu cầu; phải xác định phiên bản/snapshot và kiểm tra điều kiện tại thời điểm thích hợp.
-- **Audit cả quyết định bị chặn** theo phạm vi cần thiết, nhưng không ghi nguyên payload hoặc secret để “chứng minh” quy tắc đã khớp.
-- **Việc chặn phải có tác dụng trên điểm chuyển thật**, không chỉ phản hồi lỗi từ một màn hình trong khi email, webhook hoặc tệp xuất đã được chuyển đi.
+- **Do not fail open by default** on actions requiring label/recipient checks. If a registry fails, apply a risk-based fallback policy: hold/deny sensitive actions, use a valid trusted snapshot where explicitly designed, or route to an approved manual workflow.
+- **Do not trust client request bodies** to determine final labels, approved partners, or valid exceptions.
+- **Do not rely on a single point-in-time check for long jobs.** For asynchronous exports, content or labels may change after request submission; bind to an approved version/snapshot and verify conditions at the appropriate time.
+- **Audit blocked decisions too** within necessary scope, without logging raw payloads or secrets to "prove" a rule matched.
+- **Blocking must take effect at the real transfer point**, not merely return a UI error while the email, webhook, or export file still goes out.
 
-## 11. Bốn tình huống DLP theo label
+## 11. Four Label-Based DLP Scenarios
 
-### 11.1. Email có đính kèm dữ liệu khách hàng
+### 11.1. Email with Customer Data Attachment
 
-**Bối cảnh:** nhân viên hỗ trợ đính kèm file chứa tên, điện thoại và địa chỉ khách vào email tới hộp thư cá nhân. File mang nhãn Confidential.
+**Context:** A support agent attaches a file containing customer names, phones, and addresses to an email addressed to a personal mailbox. The file is labeled Confidential.
 
-**Kiểm tra:** nhãn hiện hành, người gửi, domain nhận, file đính kèm, mục đích, số bản ghi và chính sách chia sẻ.
+**Checks:** current label, sender, recipient domain, attachment, purpose, record count, and sharing policy.
 
-**Quyết định minh họa:** **block** do điểm nhận không được duyệt; ghi reason_code và hướng dẫn dùng quy trình chia sẻ an toàn. Nếu khách hàng/đối tác hợp lệ cần một phần dữ liệu, tạo **bản xuất tối thiểu đúng mục đích**, xét phê duyệt, rồi gửi qua kênh được kiểm soát.
+**Illustrative decision:** **block** due to unapproved destination; record `reason_code` and guide to an approved secure sharing process. If a valid customer/partner needs a subset of data, create a **purpose-scoped minimal export**, evaluate approval, and deliver over a controlled channel.
 
-**Lưu ý:** không phải mọi email gửi ngoài tổ chức đều sai; trường hợp này sai vì kênh và người nhận không phù hợp. DLP cũng cần xử lý attachment, không chỉ nội dung email. Email đã gửi thành công trước khi policy được áp không thể giả định thu hồi được.
+**Note:** Not all external emails are wrong; this one fails because the channel and recipient are inappropriate. DLP must inspect attachments, not just email body text. Emails delivered before policy enforcement cannot be assumed recallable.
 
-### 11.2. Tạo liên kết công khai cho tài liệu Internal
+### 11.2. Creating a Public Link for an Internal Document
 
-**Bối cảnh:** một file hướng dẫn quy trình thông thường được gắn Internal; người tạo bật “anyone with link”.
+**Context:** A standard process guide is labeled Internal; the creator enables "anyone with link."
 
-**Quyết định minh họa:** giữ quyền nội bộ, từ chối tạo link công khai hoặc yêu cầu quy trình đánh giá và phê duyệt xuất bản. Nếu owner tạo **phiên bản đã loại nội dung không được công bố**, nhãn và policy cho bản mới cần được xét riêng.
+**Illustrative decision:** keep internal permissions, deny public link creation, or require a publication review and approval workflow. If the owner creates **a version stripped of non-public content**, the new version's label and policy must be assessed separately.
 
-**Điểm kiểm tra:** không chỉ ẩn tùy chọn trong UI. API tạo link, tích hợp SaaS, tài khoản khách mời và link cũ phải nằm trong phạm vi kiểm soát/đối soát. Thay nhãn file không tự hủy mọi URL đã phát hành.
+**Checkpoints:** Do not just hide the UI option. Link-creation APIs, SaaS integrations, guest accounts, and legacy links must all fall under enforcement/reconciliation. Changing a file's label does not automatically invalidate all previously issued URLs.
 
-### 11.3. Đồng bộ file Restricted ra thiết bị cá nhân
+### 11.3. Syncing a Restricted File to a Personal Device
 
-**Bối cảnh:** một file chứa thông tin đặc biệt nhạy cảm được tải/copy sang thiết bị không được quản lý.
+**Context:** A file containing highly sensitive data is downloaded/copied to an unmanaged device.
 
-**Quyết định minh họa:** chặn ở endpoint hoặc storage có khả năng thực thi, tùy chính sách. Nếu agent không hiện diện hoặc thiết bị offline, cần ghi rõ **độ bao phủ và biện pháp bù trừ**, không tuyên bố DLP ngăn tuyệt đối. Tổ chức có thể lựa chọn quyền chỉ xem trực tuyến, giới hạn download và cơ chế bảo vệ file phù hợp.
+**Illustrative decision:** block at capable endpoints or storage layers per policy. If no agent is present or the device is offline, explicitly document **coverage limits and compensating controls** rather than claiming absolute DLP blocking. The organization may choose view-only online access, download restrictions, and appropriate file protection.
 
-**Điểm khó:** chụp ảnh màn hình, ghi chép bằng tay hoặc sao chép qua kênh không quan sát được có thể vượt khả năng một số giải pháp DLP. Cần phối hợp quy trình, đào tạo, phân quyền và giám sát phù hợp thay vì hứa chặn mọi hình thức rò rỉ.
+**Hard edge:** Taking screenshots, manual transcription, or copying over unobserved channels may bypass some DLP tools. Combine processes, training, authorization, and appropriate monitoring instead of promising to block every leak form.
 
-### 11.4. API xuất dữ liệu cho đối tác giao vận
+### 11.4. API Exporting Data to a Delivery Partner
 
-**Bối cảnh:** một dịch vụ cần gửi địa chỉ giao hàng của **các đơn được phân công** cho đối tác giao vận đã được duyệt. Nguồn dữ liệu ở mức Confidential.
+**Context:** A service needs to send delivery addresses for **assigned orders** to an approved delivery partner. Source data is Confidential.
 
-**Quyết định minh họa:** có thể **allow with controls** nếu actor/service có quyền, đối tác và mục đích được duyệt, trường/bản ghi đủ tối thiểu, kênh và retention đáp ứng chính sách.
+**Illustrative decision:** may **allow with controls** if actor/service is authorized, partner and purpose are approved, fields/records are minimal, and channel/retention meet policy.
 
-**Không nên:** chặn mọi dữ liệu Confidential vì nhãn, hoặc cho phép gửi toàn bộ khách hàng chỉ vì đối tác nằm trong allowlist. Label là một điều kiện, nhưng **minimization theo trường/bản ghi** và **authorization theo đơn** vẫn bắt buộc.
+**Avoid:** blocking all Confidential data solely by label, or sending all customers simply because the partner is on an allowlist. The label is one condition, while **field/record minimization** and **per-order authorization** remain mandatory.
 
-### Mẫu payload tối thiểu minh họa
+### Illustrative Minimal Payload Sample
 
 ~~~json
 {
   "shipment_ref": "ship-0831",
-  "recipient_name": "Nguoi Nhan Mau",
-  "delivery_address": "Dia chi gia lap, Tinh A",
+  "recipient_name": "Sample Recipient",
+  "delivery_address": "Simulated Address, Province A",
   "delivery_phone": "0000000000",
   "delivery_window": "2026-12-02"
 }
 ~~~
 
-Đây là **dữ liệu giả**. Các trường được liệt kê chỉ phù hợp nếu thực sự cần cho nghiệp vụ và đối tác theo bối cảnh; không có nghĩa hệ thống giao vận nào cũng phải thu thập số điện thoại hoặc tên đầy đủ. Không đính kèm lịch sử mua hàng hoặc ghi chú riêng tư khi không có nhu cầu đã được thẩm định.
+This is **synthetic data**. Listed fields are appropriate only if genuinely needed for business operations and the partner in context; it does not imply every delivery system must collect phone numbers or full names. Do not attach purchase history or private notes without an assessed need.
 
-## 12. Nhãn thiếu, nhãn sai và sự kiện thay đổi nội dung
+## 12. Missing Labels, Mislabeling, and Content Change Events
 
-### 12.1. Thiếu nhãn không đồng nghĩa Public
+### 12.1. Missing Label Does Not Mean Public
 
-Một file được upload vào hệ thống mà chưa phân loại có thể chứa bất kỳ dữ liệu nào. Nếu policy yêu cầu nhãn trước khi gửi ngoài, hành động chia sẻ nên bị **hold hoặc deny theo quy tắc áp dụng**, đồng thời tạo nhiệm vụ cho owner hoặc reviewer. Hệ thống có thể cho phép lưu nháp trong vùng bảo vệ tạm mà không cần chặn luôn thao tác làm việc.
+A newly uploaded unclassified file could contain anything. If policy requires a label before external sharing, sharing should be **held or denied under applicable rules**, while creating a review task for the owner or reviewer. The system may allow saving drafts in a temporary protected zone without halting all work.
 
-### 12.2. Nhãn tự động có thể sai
+### 12.2. Automated Labels Can Be Wrong
 
-Các bộ quét regex, từ khóa, OCR hoặc mô hình ngữ nghĩa có thể tạo false positive và false negative. Nếu file thiếu trang khi OCR hoặc detector không hỗ trợ định dạng, **no-match không phải bằng chứng an toàn**. DLP cần xét trạng thái độ bao phủ của scan và chuyển review theo mức tác động.
+Regex, keyword, OCR, or semantic detectors produce false positives and false negatives. If OCR misses pages or a detector lacks format support, **no-match is not proof of safety**. DLP must account for scan coverage status and route to review based on impact.
 
-### 12.3. Nhãn do người dùng chọn có thể không phản ánh nội dung
+### 12.3. User-Chosen Labels May Not Reflect Content
 
-Nhân viên có thể chọn Internal cho file chứa token vì không biết token còn hiệu lực. Nên có cơ chế **cảnh báo/xung đột** giữa nhãn, detector và policy; không mặc định override nhãn đã duyệt mà không có quy trình.
+An employee might choose Internal for a file containing a token because they don't know the token is live. Provide **conflict alerts** between labels, detectors, and policies; never silently override an approved label without a workflow.
 
-### 12.4. Quyết định phải gắn phiên bản
+### 12.4. Decisions Must Bind to Versions
 
-File được duyệt ở phiên bản 3, sau đó được thêm phụ lục khách hàng thành phiên bản 4. Nếu hệ thống dùng nhãn cũ để cho phép gửi phiên bản 4, sẽ xảy ra lỗi **time-of-check to time-of-use (TOCTOU)**. Cần ràng buộc nhãn và quyết định với version/ETag/content fingerprint phù hợp; kiểm tra tại thời điểm chuyển dữ liệu hoặc dùng snapshot đã duyệt.
+A file approved at version 3 later gains a customer appendix in version 4. If the system uses the old label to permit sending version 4, a **time-of-check to time-of-use (TOCTOU)** flaw occurs. Bind labels and decisions to appropriate versions/ETags/content fingerprints; verify at transfer time or use an approved snapshot.
 
-### 12.5. Nhãn bị mất khi chuyển định dạng
+### 12.5. Labels Lost During Format Conversion
 
-Chuyển DOCX sang PDF, nén ZIP, xuất CSV hoặc copy đoạn văn có thể làm rơi metadata nhãn. Không thể chỉ dựa trên nhãn được nhúng trong file. Cần cơ chế liên kết tài sản dẫn xuất, quét nội dung khi thích hợp và chính sách với **unsupported/unknown label**.
+Converting DOCX to PDF, compressing into ZIP, exporting CSV, or copying text snippets can strip embedded label metadata. You cannot rely solely on file-embedded labels. Track derived assets, scan content where appropriate, and enforce policy for **unsupported/unknown labels**.
 
-## 13. Kế thừa nhãn, dữ liệu dẫn xuất và aggregate impact
+## 13. Label Inheritance, Derived Data, and Aggregate Impact
 
-Một chính sách DLP theo label cần tính tới việc dữ liệu thay đổi hình thức và ngữ cảnh:
+A label-based DLP policy must account for data changing form and context:
 
-| Tài sản dẫn xuất | Vấn đề | Cách tiếp cận |
+| Derived Asset | Issue | Approach |
 | --- | --- | --- |
-| **File copy** | Nhãn có thể không đi theo bản sao. | Đối soát label và quyền trên từng đích được quản lý. |
-| **File nén/attachment** | Một file bên trong có thể nhạy cảm hơn gói bao ngoài. | Kiểm tra phạm vi scan và nhãn của từng thành phần; bảo vệ gói phù hợp. |
-| **Báo cáo tổng hợp** | Không có định danh trực tiếp nhưng nhóm nhỏ hoặc bộ lọc có thể suy luận cá nhân. | Đánh giá output thật trước khi hạ nhãn/công bố. |
-| **Join nhiều nguồn** | Mức nhạy cảm tăng do liên kết tên, địa chỉ, giao dịch. | Đánh giá aggregate impact và quyền của dataset kết hợp. |
-| **Đoạn trích văn bản/clipboard** | Có thể mất nhãn tài liệu nguồn. | Enforcement theo ngữ cảnh, khả năng quan sát clipboard hoặc hạn chế kênh tương ứng. |
-| **Preview/search index** | Snippet hoặc OCR text có thể lộ nội dung dù file chính có nhãn cao. | Áp quyền phù hợp cho search/preview; giảm dữ liệu dẫn xuất. |
-| **Log và trace** | Payload được ghi lại trong kho quan sát không theo nhãn nguồn. | Lọc dữ liệu và bảo vệ log theo nội dung/tác động thực tế. |
+| **File copy** | Label may not travel with the copy. | Reconcile labels and permissions on each managed destination. |
+| **Archive/attachment** | An inner file may be more sensitive than the outer package. | Check scan coverage and labels per component; protect package accordingly. |
+| **Aggregated report** | No direct identifiers, yet small groups or filters allow individual inference. | Evaluate actual output before downgrading/publishing. |
+| **Multi-source join** | Sensitivity rises by linking name, address, and transactions. | Assess aggregate impact and permissions of the combined dataset. |
+| **Text excerpt/clipboard** | May lose source document label. | Context-based enforcement, clipboard visibility, or channel limits. |
+| **Preview/search index** | Snippets or OCR text may leak content even if the main file has a high label. | Enforce matching permissions on search/preview; minimize derived data. |
+| **Logs and traces** | Payloads recorded in observability stores lack source labels. | Filter data and protect logs by actual content/impact. |
 
-Không nên luôn lấy nhãn **cao nhất** một cách máy móc cho mọi bản dẫn xuất, vì thống kê tổng hợp đã giảm chi tiết có thể có bối cảnh và phạm vi công bố khác. Nhưng cũng không nên luôn lấy nhãn **thấp nhất** hoặc hạ nhãn do loại bỏ một cột định danh. Mỗi đầu ra cần **đánh giá riêng về nội dung, liên kết, quy mô và người nhận**, có owner và bằng chứng.
+Do not mechanically assign the **highest** label to every derived output, because reduced-granularity aggregates may have different contexts and publication scopes. Yet do not always assign the **lowest** label or downgrade simply by dropping one identifier column. Each output requires an **individual assessment of content, linkability, scale, and recipients**, with an owner and evidence.
 
-## 14. DLP và data minimization: phòng ngừa từ nguồn
+## 14. DLP and Data Minimization: Prevention at the Source
 
-Một hệ thống DLP chỉ chặn hành động lúc dữ liệu rời khỏi hệ thống là **đến khá muộn**. Thiết kế tốt cần giảm phạm vi dữ liệu có thể bị chuyển ngay từ quá trình thu thập và xử lý.
+A DLP system that only blocks actions when data leaves the boundary **arrives quite late**. Good design reduces the scope of transferable data during collection and processing.
 
-### Sáu chiều minimization
+### Six Dimensions of Minimization
 
-| Chiều | Câu hỏi | Hành động ví dụ |
+| Dimension | Question | Example Action |
 | --- | --- | --- |
-| **Thu thập** | Trường này có cần để thực hiện mục đích đã duyệt không? | Không thu thập ghi chú tự do khi chỉ cần mã trạng thái. |
-| **Trường** | Người nhận có cần toàn bộ cột dữ liệu không? | Loại lịch sử mua hàng khỏi payload giao vận. |
-| **Bản ghi** | Có thể giới hạn theo đơn/tài khoản/nhóm được giao không? | Chỉ xuất các đơn của đối tác cụ thể. |
-| **Độ chi tiết** | Có thể gửi số tổng hợp hoặc giá trị đã che một phần không? | Báo cáo tỷ lệ thay cho danh sách từng khách hàng. |
-| **Người nhận/bản sao** | Có cần nhiều nơi lưu và nhiều bên được đọc không? | Dùng kênh chia sẻ có giới hạn thay vì gửi file đến nhiều email. |
-| **Thời gian** | Bản xuất cần giữ bao lâu? | Xóa bản tạm theo lịch và xử lý các bản sao liên quan. |
+| **Collection** | Is this field needed for the approved purpose? | Do not collect free-text notes when a status code suffices. |
+| **Fields** | Does the recipient need every data column? | Drop purchase history from shipping payloads. |
+| **Records** | Can records be scoped to assigned orders/accounts/groups? | Export only orders assigned to that partner. |
+| **Granularity** | Can aggregated counts or partially masked values be sent? | Report ratios instead of per-customer lists. |
+| **Recipients/copies** | Are multiple stores and readers necessary? | Use restricted sharing channels instead of emailing files broadly. |
+| **Time** | How long must an export be kept? | Delete temporary copies on schedule and manage related copies. |
 
-### Masking và redaction ở đúng tầng
+### Masking and Redaction at the Right Layer
 
-**Masking** giảm phần dữ liệu hiển thị cho người xem. **Redaction** có thể tạo một bản đầu ra đã loại nội dung theo quy trình; tuy nhiên phải bảo đảm nội dung không còn tồn tại dưới text layer, metadata, lịch sử phiên bản hoặc file đính kèm. **Không coi việc tô hình chữ nhật đen lên PDF là chứng minh dữ liệu nền đã bị xóa**.
+**Masking** reduces values displayed to a viewer. **Redaction** can produce an output stripped of sensitive content via a controlled workflow; however, ensure content does not persist in text layers, metadata, version history, or attachments. **Never treat drawing black rectangles over a PDF as proof that underlying data was removed.**
 
-Một quyết định DLP “allow after redaction” chỉ có ý nghĩa khi có thể **kiểm chứng bản đầu ra** không còn trường bị cấm và người nhận chỉ nhận đúng bản đã xử lý. Không cho phép chuyển file gốc rồi dự kiến che nội dung ở phía nhận nếu policy đòi hỏi loại bỏ trước khi gửi.
+A DLP decision of "allow after redaction" is meaningful only when **the output artifact is verified** free of prohibited fields and the recipient receives only the processed version. Do not send the raw file expecting the recipient to mask it when policy requires pre-transfer removal.
 
-### Encryption là control bổ sung
+### Encryption Is a Complementary Control
 
-Mã hóa file hoặc kênh truyền có thể hạn chế người không có quyền xem nội dung, nhưng không làm sai mục đích trở thành hợp lệ. Gửi một file Confidential đã mã hóa cho **người nhận không được phép** vẫn có thể vi phạm chính sách, nhất là khi người đó cũng nhận được khóa hoặc được cấp khả năng giải mã.
+Encrypting files or channels restricts unauthorized readers, but does not make an invalid purpose valid. Sending an encrypted Confidential file to an **unauthorized recipient** can still violate policy, especially if they also receive the key or decryption capability.
 
-## 15. Cơ chế ngoại lệ và giải quyết hoạt động hợp lệ
+## 15. Exception Mechanisms for Valid Operations
 
-Không nên buộc người dùng vượt kiểm soát bằng tài khoản khác hoặc kênh riêng chỉ vì policy quá cứng. Cần **đường yêu cầu ngoại lệ có kiểm soát** cho use case hợp lệ mà quy tắc chung chưa mô tả đầy đủ.
+Do not force users to work around controls with alternate accounts or private channels just because policy is rigid. Provide a **controlled exception path** for valid use cases not fully covered by general rules.
 
-### Những trường tối thiểu của yêu cầu ngoại lệ
+### Minimum Fields for an Exception Request
 
 ~~~yaml
 exception_ref: dlp-exception-example-017
@@ -490,19 +490,19 @@ reason_code: approved_partner_delivery
 audit_event_ref: dlp-audit-017
 ~~~
 
-Đây chỉ là bản ghi **giả định**. Ngoại lệ cần có người duyệt đủ thẩm quyền, phạm vi tài sản/phiên bản, mục đích, người nhận, hành động, thời hạn, lý do và cách thu hồi. Ngoại lệ **không được dùng để bỏ qua những điều kiện xử lý, quyền hoặc quy định không cho phép override**.
+This is a **hypothetical** record. Exceptions require an authorized approver, asset/version scope, purpose, recipient, action, expiration, reason, and revocation path. Exceptions **must never bypass non-overridable processing conditions, permissions, or regulations**.
 
-### UX khi một hành động bị chặn
+### UX When an Action Is Blocked
 
-Thông báo nên nói rõ, ví dụ: “Tệp có mức bảo vệ không cho phép gửi tới điểm nhận này. Hãy chọn kênh được phê duyệt hoặc yêu cầu owner đánh giá.” Không nên hiện nguyên dữ liệu nhạy cảm, số điện thoại khách, secret hoặc trích đoạn hợp đồng trong hộp cảnh báo.
+Notifications should be clear, e.g., "This file's protection level prohibits sending to this destination. Choose an approved channel or request an owner review." Do not display raw sensitive data, customer phone numbers, secrets, or contract excerpts inside alert dialogs.
 
-Một số chế độ cho phép người dùng **nhập lý do tiếp tục**, nhưng lý do không phải là giấy phép tự động cho mọi việc. Nếu rule là **hard block**, nút tiếp tục phải bị vô hiệu hoặc chuyển quy trình phê duyệt phù hợp; không ghi nhận “người dùng chấp nhận rủi ro” như bằng chứng đã được phép.
+Some modes let users **enter a justification to proceed**, yet justification is not an automatic license for everything. If a rule is a **hard block**, the proceed button must be disabled or routed to proper approval; never record "user accepted risk" as proof of authorization.
 
-## 16. Giám sát, audit và bảo vệ chính dữ liệu DLP
+## 16. Monitoring, Auditing, and Protecting DLP Data Itself
 
-Hệ thống DLP thường xử lý **metadata nhạy cảm về ai đã chia sẻ dữ liệu gì, tới ai, vào lúc nào, mục đích nào và hành động bị chặn nào**. Những lịch sử này có thể liên kết với cá nhân và tiết lộ hoạt động nội bộ; vì vậy kho DLP event cần được kiểm kê, phân loại và giới hạn truy cập như một tài sản riêng.
+DLP systems handle **sensitive metadata about who shared what data, with whom, when, for what purpose, and which actions were blocked**. Such histories can link to individuals and reveal internal operations; therefore, DLP event stores must be inventoried, classified, and access-restricted as separate assets.
 
-### Sự kiện minh họa
+### Illustrative Event
 
 ~~~json
 {
@@ -524,147 +524,147 @@ Hệ thống DLP thường xử lý **metadata nhạy cảm về ai đã chia s�
 }
 ~~~
 
-Ví dụ này **không có email cá nhân thật, thông tin khách hàng hay payload**. Mã tham chiếu vẫn có thể liên kết với danh tính và cần bảo vệ.
+This example contains **no real personal email, customer info, or payload**. Reference IDs can still link to identities and require protection.
 
-### Phân biệt decision với enforcement
+### Distinguishing Decision from Enforcement
 
-- **Decision:** policy engine kết luận phải block.
-- **Enforcement attempted:** PEP nhận lệnh chặn.
-- **Enforcement succeeded:** thao tác thực tế bị ngăn trước khi dữ liệu chuyển.
-- **Detected after transfer:** phát hiện sau khi dữ liệu đã đi; không được ghi như đã chặn thành công.
+- **Decision:** policy engine concluded block.
+- **Enforcement attempted:** PEP received the block instruction.
+- **Enforcement succeeded:** action was actually prevented before data moved.
+- **Detected after transfer:** detected after data already left; must not be recorded as a successful block.
 
-Đây là các trạng thái khác nhau. Một báo cáo “100 lần DLP BLOCK” không đủ chứng minh **100 lần dữ liệu không rời hệ thống** nếu trạng thái thực thi chưa được xác minh.
+These are distinct states. A report claiming "100 DLP BLOCKs" does not prove **100 transfers never left the system** unless enforcement status was verified.
 
-### Audit tối thiểu nhưng đủ giải trình
+### Minimal Yet Accountable Auditing
 
-Ghi **asset_ref, actor_ref, action, nhóm điểm nhận, rule/policy version, nhãn, quyết định, kết quả thực thi, thời điểm và mã tương quan** ở mức cần thiết. Không ghi nguyên file, token, request body hay số điện thoại để giải thích tại sao một quy tắc đã khớp.
+Record **asset_ref, actor_ref, action, destination group, rule/policy version, label, decision, enforcement outcome, timestamp, and correlation ID** as needed. Do not log full files, tokens, request bodies, or phone numbers just to explain why a rule matched.
 
-Lịch sử DLP phải có **owner, quyền tra cứu, retention, giới hạn export, xử lý khi hết hạn và khả năng đối soát**. Những bản sao vào SIEM, ticket, email cảnh báo hoặc môi trường test cũng cần cùng mức chú ý. Không dùng kho DLP cho mục đích phân tích nhân sự mới mà không đánh giá phạm vi và điều kiện phù hợp.
+DLP histories require **an owner, lookup permissions, retention, export limits, end-of-life disposal, and reconciliation**. Copies sent to SIEM, tickets, alert emails, or test environments need the same care. Never repurpose DLP stores for new employee monitoring analytics without evaluating scope and applicable conditions.
 
-## 17. Vận hành DLP: từ thử nghiệm đến thực thi
+## 17. Operating DLP: From Pilot to Enforcement
 
-Triển khai chính sách chặn ngay trên toàn công ty có thể gây gián đoạn nếu quy tắc quá rộng hoặc sai nhãn. Một lộ trình phù hợp cần quan sát, hiệu chuẩn và chứng minh năng lực thực thi trước khi mở rộng.
+Turning on company-wide blocking immediately can disrupt operations if rules are overly broad or labels are wrong. A sound rollout observes, calibrates, and proves enforcement capability before expanding.
 
-### Giai đoạn 1 — Inventory và đường dữ liệu
+### Phase 1 — Inventory and Data Paths
 
-Xác định các nhóm tài sản, hệ nhãn, owner, điểm chia sẻ, người nhận, tích hợp, bản sao và giới hạn kỹ thuật của từng PEP. Thu thập mẫu **dữ liệu giả hoặc dữ liệu được phép sử dụng** để kiểm tra kịch bản, không nhân bản nguyên dữ liệu sản xuất vì mục đích thử nghiệm.
+Identify asset groups, label schemes, owners, sharing points, recipients, integrations, copies, and technical limits of each PEP. Gather **synthetic or authorized test samples** to validate scenarios—never clone raw production data just for testing.
 
-### Giai đoạn 2 — Monitor/simulate
+### Phase 2 — Monitor/Simulate
 
-Chạy chính sách ở chế độ chỉ ghi quyết định dự kiến tại kênh được lựa chọn. Đánh giá **false positive, false negative, scan coverage, phân phối nhãn, tác vụ hợp lệ bị ảnh hưởng và mức độ quan sát thật**. Chế độ monitor không phải bằng chứng đã bảo vệ khỏi thất thoát.
+Run policies in log-only decision mode on selected channels. Evaluate **false positives, false negatives, scan coverage, label distribution, affected valid workflows, and actual visibility**. Monitor mode is not proof of loss prevention.
 
-### Giai đoạn 3 — Warn/coach theo chính sách
+### Phase 3 — Warn/Coach per Policy
 
-Với tình huống không phải hard block, cung cấp lời giải thích và kênh được phê duyệt. Đo tỷ lệ cảnh báo lặp, trường hợp tiếp tục và lý do. Không tự suy rằng nhiều lời giải thích người dùng nhập đồng nghĩa hành vi hợp lệ.
+For non-hard-block scenarios, provide explanations and approved channels. Measure repeat warning rates, proceed actions, and justifications. Do not assume numerous user-entered justifications mean the behavior is valid.
 
-### Giai đoạn 4 — Enforce có phạm vi
+### Phase 4 — Scoped Enforcement
 
-Bật chặn tại điểm có khả năng thực thi và có ca kiểm thử end-to-end. Ưu tiên luồng rủi ro cao như **gửi secret ra điểm không được duyệt, export dữ liệu khách hàng hàng loạt hoặc tạo link công khai trái chính sách**. Có kế hoạch xử lý lỗi và rollback cấu hình theo quyền quản trị.
+Enable blocking where enforcement is verified and end-to-end tests exist. Prioritize high-risk flows such as **sending secrets to unapproved destinations, bulk customer data exports, or unauthorized public links**. Prepare error handling and admin-controlled configuration rollback.
 
-### Giai đoạn 5 — Rà soát liên tục
+### Phase 5 — Continuous Review
 
-Khi thay taxonomy, công cụ scanner, định dạng file, đối tác, mục đích sử dụng hoặc kênh chia sẻ, cần kiểm thử lại. DLP policy không phải thiết lập một lần rồi để nguyên; dữ liệu và hành vi sử dụng luôn biến đổi.
+Re-test whenever taxonomy, scanners, file formats, partners, purposes, or sharing channels change. DLP policy is not set-and-forget; data and usage evolve continuously.
 
-### Chỉ số nên theo dõi
+### Metrics to Track
 
-| Chỉ số | Ý nghĩa và cách tránh hiểu nhầm |
+| Metric | Meaning and Pitfalls to Avoid |
 | --- | --- |
-| **Coverage theo kênh** | Bao nhiêu điểm dữ liệu thực sự có PEP, bao nhiêu chỉ monitor hoặc không nhìn thấy? |
-| **Tỷ lệ nhãn thiếu/cũ** | Có bao nhiêu tài sản được yêu cầu chia sẻ khi metadata chưa hợp lệ? |
-| **False positive / false negative** | DLP báo sai hoặc bỏ sót theo tập đánh giá có nhãn tham chiếu. |
-| **Block enforcement success** | Quyết định block có ngăn chuyển dữ liệu thật trước khi hoàn tất không? |
-| **Review backlog** | Số trường hợp hold chưa xử lý và thời gian chờ; chậm quá có thể tạo hành vi vượt quy trình. |
-| **Policy override/exception** | Ngoại lệ còn hạn, đúng scope và được duyệt hay không? |
-| **Excessive export incidents** | Hệ thống ngăn hoặc phát hiện số trường/bản ghi vượt use case như thế nào? |
-| **Mismatched labels/permissions** | Nhãn tại registry và quyền/link thật có nhất quán không? |
-| **Data leakage in DLP logs** | Có sự kiện vô tình ghi raw payload hoặc thông tin nhạy cảm không? |
+| **Channel coverage** | How many data paths truly have a PEP versus monitor-only or blind spots? |
+| **Missing/stale label rate** | How many assets are requested for sharing with invalid metadata? |
+| **False positive / false negative** | Incorrect alerts or misses measured against a labeled reference benchmark. |
+| **Block enforcement success** | Do block decisions actually halt transfers before completion? |
+| **Review backlog** | Unresolved holds and wait times; long delays drive policy workarounds. |
+| **Policy overrides/exceptions** | Are exceptions unexpired, properly scoped, and approved? |
+| **Excessive export incidents** | How well does the system prevent or detect out-of-scope fields/records? |
+| **Mismatched labels/permissions** | Are registry labels consistent with actual ACLs/links? |
+| **Data leakage in DLP logs** | Are any events accidentally recording raw payloads or sensitive info? |
 
-Chỉ số giúp cải tiến, **không tự chứng minh tuân thủ pháp luật hoặc không thể xảy ra sự cố**.
+Metrics guide improvement; they **do not independently prove legal compliance or immunity from incidents**.
 
-## 18. DLP trong vòng đời: retention, xóa, backup và phục hồi
+## 18. DLP Across the Lifecycle: Retention, Deletion, Backup, and Restore
 
-DLP không chỉ quan tâm khoảnh khắc gửi file. Nó cần phối hợp với policy lưu giữ và xử lý hết mục đích.
+DLP does not stop at the moment a file is sent. It must coordinate with retention and end-of-purpose disposal policies.
 
-**Tệp xuất tạm:** sau một đợt giao vận hoặc điều tra, bản xuất có thể không còn cần thiết. Lịch retention và cơ chế xóa phải áp với tệp, link chia sẻ, bản cache và những nơi lưu thực tế theo điều kiện áp dụng.
+**Temporary export files:** after a delivery cycle or investigation, an export may no longer be needed. Retention schedules and deletion mechanisms must cover files, sharing links, caches, and actual storage locations under applicable conditions.
 
-**Audit DLP:** có thể cần giữ bằng chứng tối thiểu về quyết định và kết quả để phục vụ điều tra hoặc nghĩa vụ phù hợp. Thời hạn giữ của audit không tự động bằng thời hạn của file nghiệp vụ; cũng không phải giữ vô hạn.
+**DLP audit:** minimal evidence of decisions and outcomes may need retention for investigations or applicable obligations. Audit retention does not automatically equal business-file retention, nor should it be kept forever.
 
-**Backup:** nếu bản sao cũ được phục hồi, nhãn và quyền hiện hành có thể khác lúc backup. Quy trình restore cần đối chiếu lại nhãn, điều kiện chia sẻ và dữ liệu đã hết hạn; không khôi phục link hoặc quyền công khai lỗi thời mà không kiểm tra.
+**Backups:** when an old snapshot is restored, current labels and permissions may differ from backup time. Restore workflows must re-evaluate labels, sharing conditions, and expired data; never restore outdated public links or permissions unchecked.
 
-**Môi trường test:** không sao chép nguyên dữ liệu khách hàng và log DLP sản xuất chỉ để chạy thử một rule. Dùng fixture nhân tạo, actor/recipient giả, file chứa chuỗi dấu hiệu giả và ngữ cảnh đủ để thử đúng policy.
+**Test environments:** do not copy real customer data and production DLP logs just to test a rule. Use synthetic fixtures, fake actors/recipients, files with dummy marker strings, and realistic contexts sufficient to test the policy.
 
-**Dữ liệu dẫn xuất và đối tác:** một khi dữ liệu đã tới điểm nhận, tổ chức cần chính sách và trách nhiệm xử lý tiếp theo tùy điều kiện. Không thể mặc định DLP thu hồi được mọi bản sao đã tải về. Khi phát hiện gửi sai, cần xác minh phạm vi và phối hợp quy trình ứng cứu thích hợp.
+**Derived data and partners:** once data reaches a recipient, the organization needs onward handling policies and responsibilities per conditions. DLP cannot be assumed capable of recalling every downloaded copy. When misdirected transfers occur, verify scope and engage proper incident response.
 
-### Tái phân loại không tương đương xóa
+### Reclassification Is Not Equivalent to Deletion
 
-File được hạ nhãn sau khi loại thông tin nhạy cảm có thể được chia sẻ rộng hơn **cho đúng phiên bản được duyệt**. Nhưng bản gốc trước khi redaction vẫn tồn tại và cần quyền/retention của nó; đổi nhãn trên file mới không làm bản cũ tự biến mất.
+A file downgraded after stripping sensitive data may be shared more broadly **for that exact approved version**. Yet the unredacted original still exists and retains its own permissions and retention; relabeling the new file does not make the old one disappear.
 
-## 19. Tình huống xuyên suốt: doanh nghiệp giao hàng
+## 19. End-to-End Scenario: Delivery Business
 
-Một doanh nghiệp quản lý:
+A business manages:
 
-- **A — Hướng dẫn phối hợp nội bộ** (có thể là Internal sau khi owner xem nội dung).
-- **B — Dữ liệu giao nhận** gồm liên hệ/địa chỉ và lịch sử đơn (cần đánh giá mức bảo vệ cao phù hợp).
-- **C — Token API của đối tác** đang được sử dụng (cần bảo vệ đặc biệt, không lưu trong file chia sẻ thông thường).
-- **D — Báo cáo tỷ lệ giao đúng hạn theo tỉnh/tháng** (đầu ra dẫn xuất, cần xét nhóm nhỏ).
-- **E — File CSV xuất theo yêu cầu đối tác giao vận** (chỉ nên chứa đơn/trường đối tác cần và được phép).
+- **A — Internal coordination guide** (potentially Internal after owner content review).
+- **B — Delivery data** containing contacts/addresses and order history (requiring appropriate high protection).
+- **C — Active partner API token** (requiring special protection, never stored in normal shared files).
+- **D — On-time delivery rate report by province/month** (derived output, requiring small-group checks).
+- **E — CSV export requested by a shipping partner** (should contain only assigned orders/fields permitted for the partner).
 
-### Năm thao tác
+### Five Operations
 
-| Thao tác | Đánh giá policy minh họa | Hành động |
+| Operation | Illustrative Policy Evaluation | Action |
 | --- | --- | --- |
-| Nhân viên xem A trong nhóm được phân công. | Nhãn phù hợp, actor có quyền, đúng mục đích. | Allow + audit theo nhu cầu. |
-| Nhân viên tạo link public cho A chưa phê duyệt công bố. | Bên nhận công khai ngoài phạm vi Internal. | Block/hold; chuyển owner đánh giá bản công bố. |
-| Người dùng gửi B qua email cá nhân. | Dữ liệu khách hàng nhạy cảm, điểm nhận không được duyệt. | Block + hướng dẫn kênh hợp lệ; ghi bằng chứng tối thiểu. |
-| C bị đưa vào file đính kèm gửi đối tác. | Có khả năng lộ secret còn hiệu lực. | Ngăn chuyển, escalate tới security, xử lý secret theo quy trình. |
-| Dịch vụ gửi E cho đối tác giao đúng đơn được phân công. | Đối tác/mục đích đã duyệt nhưng vẫn cần kiểm tra field/row scope. | Allow with controls sau khi xác minh phiên bản, quyền, dữ liệu tối thiểu và kênh. |
+| Staff views A within assigned group. | Label fits, actor authorized, valid purpose. | Allow + audit as needed. |
+| Staff creates a public link for unapproved A. | Public audience exceeds Internal scope. | Block/hold; route to owner to assess publication version. |
+| User emails B to a personal inbox. | Sensitive customer data, unapproved destination. | Block + guide to valid channel; record minimal evidence. |
+| C is placed inside an attachment sent to a partner. | Potential exposure of live secret. | Halt transfer, escalate to security, handle secret per runbook. |
+| Service sends E to partner for assigned delivery orders. | Partner/purpose approved, yet field/row scope checks still required. | Allow with controls after verifying version, permissions, minimal data, and channel. |
 
-### Data flow có điểm thực thi
+### Data Flow with Enforcement Points
 
 ~~~mermaid
 flowchart LR
-    U["Nhân viên / service"] --> A["Ứng dụng xuất hoặc chia sẻ"]
-    A --> P["PDP: label + purpose + quyền + recipient"]
-    D[("Dataset + nhãn nguồn")] --> P
+    U["Staff / service"] --> A["Export or sharing application"]
+    A --> P["PDP: label + purpose + permissions + recipient"]
+    D[("Dataset + source labels")] --> P
     P --> R{"Policy"}
-    R -- "Allow with controls" --> E["PEP: giới hạn field/row + kênh"]
-    E --> X["Đối tác đã duyệt"]
-    R -- "Block / hold" --> H["Review hoặc từ chối"]
-    E -. "Decision + enforcement" .-> L[("Audit DLP tối thiểu")]
+    R -- "Allow with controls" --> E["PEP: limit fields/rows + channel"]
+    E --> X["Approved partner"]
+    R -- "Block / hold" --> H["Review or deny"]
+    E -. "Decision + enforcement" .-> L[("Minimal DLP audit")]
     H -. "Decision + enforcement" .-> L
-    E -. "Bản xuất tạm có lịch giữ" .-> T[("Export store")]
+    E -. "Scheduled temp export" .-> T[("Export store")]
 ~~~
 
-### Lưu ý khi xem kết quả
+### Notes on Interpreting Results
 
-Không được kết luận B luôn phải chặn mọi kênh: giao hàng có thể cần chia sẻ một tập trường tối thiểu với đối tác hợp lệ. Cũng không được cho phép B đi bất kỳ đâu chỉ vì có nhãn và “phục vụ kinh doanh”. **Policy phải phân biệt nghiệp vụ hợp lệ và thất thoát dữ liệu**, kiểm soát cả mục đích, người nhận, phạm vi và vòng đời.
+Do not conclude B must always be blocked on every channel: delivery may require sharing a minimal field set with a valid partner. Neither allow B anywhere just because it has a label and serves "business needs." **Policy must distinguish valid operations from data loss**, governing purpose, recipient, scope, and lifecycle together.
 
-## 20. Kiểm thử policy và hiệu lực chặn
+## 20. Testing Policies and Blocking Effectiveness
 
-Một bộ kiểm thử cần bao phủ **quy tắc, đường vòng, nhãn không chắc chắn, phiên bản, giảm dữ liệu và kết quả thực thi**.
+A test suite must cover **rules, bypass paths, uncertain labels, versions, data minimization, and actual enforcement outcomes**.
 
-| Trường hợp | Dữ liệu/điều kiện giả | Kỳ vọng |
+| Case | Synthetic Data / Conditions | Expected Result |
 | --- | --- | --- |
-| **Internal nội bộ đúng quyền** | File Internal đã duyệt, người nhận thuộc nhóm cho phép. | Allow theo quyền và mục đích; không tạo cảnh báo sai cần thiết. |
-| **Internal tạo link công khai** | File chưa được phê duyệt Public. | PEP thực sự không tạo link public; event phản ánh kết quả. |
-| **Confidential tới email cá nhân** | File dữ liệu giả có nhãn Confidential. | Block trước khi gửi; không ghi nội dung file vào log. |
-| **Confidential tới đối tác được duyệt** | Có approval đúng người nhận, mục đích, trường và thời hạn. | Cho qua kênh được duyệt với đúng dữ liệu tối thiểu. |
-| **Đối tác nằm trong allowlist nhưng dữ liệu thừa** | CSV có thêm lịch sử mua hàng không cần. | Block hoặc biến đổi bản xuất theo policy; không gửi dữ liệu thừa. |
-| **Không có nhãn** | File mới upload chưa phân loại. | Hold/deny hành động chia sẻ nhạy cảm, không coi Public. |
-| **Nhãn stale** | File đổi phiên bản sau khi được duyệt. | Không dùng approval của phiên bản cũ để gửi bản mới. |
-| **Nhãn bị giả mạo** | Client tự gửi classification=public. | Backend không tin giá trị không được phê duyệt. |
-| **File nén/attachment khó đọc** | ZIP/PDF giả có một phần không scan được. | Báo độ bao phủ không đầy đủ, áp xử lý chưa chắc chắn. |
-| **Rule xung đột** | Allow rule tổng quát và deny rule đặc thù cùng khớp. | Thứ tự ưu tiên đã phê duyệt cho kết quả dự kiến. |
-| **Ngoại lệ quá hạn** | Approval đúng người nhưng đã hết hạn. | Không áp ngoại lệ; hold/deny theo quy tắc chính. |
-| **Purpose/recipient không hợp lệ** | Actor có quyền đọc nhưng gửi sai mục đích/đích. | Không cho phép chỉ vì authorization đọc thành công. |
-| **Bypass UI** | Gọi API export trực tiếp không đi qua nút chia sẻ. | Backend/adapter thực hiện policy tương đương. |
-| **Job bất đồng bộ** | Nhãn hoặc nội dung đổi sau khi tạo job. | Kiểm tra snapshot/version đúng lúc gửi. |
-| **PEP lỗi/offline** | Điểm thực thi không có kết nối tới policy. | Hành vi dự phòng đã đặc tả; không tự báo block thành công. |
-| **Audit leak** | Dùng chuỗi giả có vẻ nhạy cảm trong payload. | Không thấy raw value trong log, ticket, trace. |
-| **Preview/index** | Nhãn nâng nhưng search/preview còn quyền cũ. | Đối soát phát hiện và xử lý mismatch. |
-| **Retention/restore** | Khôi phục bản xuất giả đã hết thời hạn. | Rà soát nhãn/quyền và xử lý theo chính sách hiện hành. |
+| **Authorized Internal sharing** | Approved Internal file, recipient in allowed group. | Allowed per permissions and purpose; no unnecessary false alerts. |
+| **Internal creating public link** | File not approved for Public release. | PEP genuinely does not create public link; event reflects outcome. |
+| **Confidential to personal email** | Synthetic data file labeled Confidential. | Blocked before send; file contents not logged. |
+| **Confidential to approved partner** | Valid approval for exact recipient, purpose, fields, and duration. | Delivered over approved channel with exact minimal data. |
+| **Allowlisted partner with excess data** | CSV adds unneeded purchase history. | Blocked or transformed per policy; excess data not sent. |
+| **Unlabeled file** | Newly uploaded unclassified file. | Hold/deny sensitive share; never treat as Public. |
+| **Stale label** | File changed version after approval. | Old version's approval not used for new version. |
+| **Spoofed label** | Client sends `classification=public`. | Backend ignores unapproved value. |
+| **Unreadable archive/attachment** | Synthetic ZIP/PDF partially unscannable. | Report incomplete coverage, apply uncertain-state handling. |
+| **Conflicting rules** | General allow rule and specific deny rule both match. | Approved precedence produces expected result. |
+| **Expired exception** | Approval for right person, but expired. | Exception ignored; hold/deny per primary rules. |
+| **Invalid purpose/recipient** | Actor has read access but sends for wrong purpose/target. | Not allowed merely because read authorization succeeded. |
+| **UI bypass** | Direct call to export API bypassing share button. | Backend/adapter enforces equivalent policy. |
+| **Async job** | Label or content changes after job creation. | Checks snapshot/version accurately at delivery time. |
+| **PEP error/offline** | Enforcement point loses connection to policy. | Specified fallback behavior; never falsely report block success. |
+| **Audit leak** | Synthetic sensitive-looking strings in payload. | No raw values in logs, tickets, or traces. |
+| **Preview/index** | Label upgraded while search/preview retains old rights. | Reconciliation detects and resolves mismatch. |
+| **Retention/restore** | Restore expired synthetic export. | Re-review labels/permissions and handle per current policy. |
 
-### Ví dụ acceptance criteria
+### Sample Acceptance Criteria
 
 ~~~gherkin
 Feature: Label-based DLP controls
@@ -692,78 +692,78 @@ Feature: Label-based DLP controls
     And review or approved reclassification is required
 ~~~
 
-Đây là **kịch bản kiểm thử cần triển khai**, không phải bằng chứng đã chạy. Kết quả phải được đo tại điểm truyền thật, không chỉ response từ policy engine.
+These are **test scenarios to implement**, not evidence of execution. Results must be measured at the actual transfer point, not just the policy engine response.
 
-## 21. Những anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gắn nhãn rồi nghĩ đã có DLP. | Không có điểm nào ngăn upload/link/export trái phép. | Liên kết label với PEP và kiểm chứng enforcement. |
-| Quy tắc chỉ xét nhãn. | Chặn luồng hợp lệ hoặc cho phép sai người nhận/mục đích. | Xét actor, action, destination, purpose, scope và quyền. |
-| Nhãn thiếu được hiểu là Public. | File chưa review có thể bị công bố. | Hold/protect theo policy, có đường xử lý owner. |
-| Tin nhãn do client tự gửi. | Actor có thể giả mạo Public. | Đọc registry tin cậy, xác minh phiên bản và approval. |
-| Đánh đồng monitor với block. | Báo cáo “đã bảo vệ” dù dữ liệu vẫn được chuyển. | Theo dõi riêng decision và enforcement outcome. |
-| Cho bypass mọi block bằng nút Justify. | Quy tắc cứng vô hiệu, thiếu thẩm quyền. | Phân loại rule override được/không được, quy trình phê duyệt. |
-| Allowlist domain là đủ. | Đối tác hợp lệ vẫn nhận quá nhiều trường/bản ghi. | Kiểm tra mục đích, quyền và minimization độc lập. |
-| DLP chỉ kiểm tra email. | API, endpoint, cloud link, logs và backup trở thành đường vòng. | Lập data map và phủ đúng PEP trên kênh có rủi ro. |
-| Scan no-match nghĩa là an toàn. | OCR lỗi, file mã hóa hoặc detector bỏ sót. | Theo dõi coverage và tình trạng unknown/review. |
-| Quên file dẫn xuất và bản sao. | Nhãn/ quyền bị mất khi export, convert hoặc copy. | Lineage, kiểm tra output và đối soát metadata. |
-| Ghi đầy đủ nội dung file vào DLP event. | DLP tạo thêm kho dữ liệu nhạy cảm. | Audit tối thiểu, phân quyền và retention riêng. |
-| Dữ liệu được mã hóa thì gửi đâu cũng được. | Người nhận hoặc mục đích vẫn có thể không hợp lệ. | Xác minh người nhận, quyền giải mã và điều kiện xử lý. |
-| Không thử fail-mode và job chạy trễ. | Policy có thể fail-open hoặc dùng nhãn lỗi thời. | Test phiên bản, offline/timeout, đồng bộ và rollback. |
-| Chặn mọi thứ nhưng không có đường nghiệp vụ. | Người dùng tìm kênh ngoài kiểm soát để hoàn thành việc. | Kênh an toàn, thủ tục ngoại lệ hẹp, UX rõ và SLA xử lý. |
+| Labeling alone and assuming DLP exists. | Nothing stops unauthorized uploads/links/exports. | Connect labels to PEPs and verify enforcement. |
+| Rules evaluating labels only. | Blocks valid flows or allows wrong recipients/purposes. | Evaluate actor, action, destination, purpose, scope, and rights. |
+| Missing labels treated as Public. | Unreviewed files may be published. | Hold/protect per policy with an owner resolution path. |
+| Trusting client-supplied labels. | Actors can spoof Public. | Read trusted registry, verify version and approvals. |
+| Equating monitor with block. | Reports "protected" while data still transfers. | Track decision and enforcement outcome separately. |
+| Allowing Justify button to bypass every block. | Hard rules fail, lacking authority. | Separate overridable vs non-overridable rules and approval workflows. |
+| Treating domain allowlists as sufficient. | Valid partners still receive excess fields/records. | Verify purpose, permissions, and minimization independently. |
+| DLP checking email only. | APIs, endpoints, cloud links, logs, and backups become bypasses. | Map data and place PEPs on all high-risk channels. |
+| Treating scan no-match as safe. | OCR errors, encrypted files, or missed detectors. | Track coverage and unknown/review states. |
+| Forgetting derived files and copies. | Labels/permissions lost on export, conversion, or copy. | Lineage, output checks, and metadata reconciliation. |
+| Writing full file contents into DLP events. | DLP creates a new sensitive data store. | Minimal auditing with separate permissions and retention. |
+| Thinking encrypted data can go anywhere. | Recipient or purpose may still be invalid. | Verify recipient, decryption rights, and processing conditions. |
+| Not testing fail-modes and delayed jobs. | Policies may fail open or use stale labels. | Test versioning, offline/timeout, sync, and rollback. |
+| Blocking everything without a business path. | Users seek unmonitored external channels. | Safe channels, narrow exceptions, clear UX, and review SLAs. |
 
-## 22. Bài tập thực hành: thiết kế DLP policy từ nhãn
+## 22. Practice Exercise: Designing a Label-Based DLP Policy
 
-**Bối cảnh.** Hệ thống thương mại điện tử có các tài sản:
+**Context.** An e-commerce system holds the following assets:
 
-1. Tài liệu hướng dẫn trả hàng đã được duyệt công bố.
-2. Tài liệu vận hành nội bộ chưa được công bố.
-3. CSV gồm thông tin liên hệ, địa chỉ và đơn hàng của khách.
-4. File cấu hình có chuỗi nghi là secret còn hiệu lực.
-5. Báo cáo tỷ lệ giao đúng hạn theo tỉnh, có một số nhóm rất nhỏ.
+1. Return-policy guide approved for publication.
+2. Unpublished internal operations manual.
+3. CSV containing customer contacts, addresses, and orders.
+4. Configuration file containing a string suspected to be an active secret.
+5. On-time delivery rate report by province, with several very small groups.
 
-Nhân viên có thể gửi email, tạo link cloud, copy từ thiết bị làm việc, hoặc xuất dữ liệu qua API cho một đối tác vận chuyển đã được duyệt. Một số file cũ không có nhãn; detector có thể bỏ sót chữ trong PDF scan. Nhóm dự án đề nghị: **“Public và Internal cho phép gửi bất cứ đâu; Confidential cảnh báo nhưng cho tiếp tục; Restricted chặn. Nếu file không có nhãn thì coi Public. Mọi lần DLP chặn sẽ lưu file gốc để làm bằng chứng.”**
+Employees can send emails, create cloud links, copy from work devices, or export via API to an approved shipping partner. Some legacy files lack labels; detectors may miss text inside scanned PDFs. The project team proposes: **"Allow Public and Internal to go anywhere; warn on Confidential but let users proceed; block Restricted. Treat unlabeled files as Public. Whenever DLP blocks an action, save the original file as evidence."**
 
-### Yêu cầu bài làm
+### Assignment Requirements
 
-1. Chỉ ra ít nhất **sáu sai sót** trong đề nghị và ảnh hưởng có thể xảy ra.
-2. Xây ma trận cho **Public/Internal/Confidential/Restricted** theo bốn kênh: nội bộ, email ngoài, link public và API đối tác.
-3. Thêm điều kiện **actor, purpose, destination, field scope, row scope, label version** vào quy tắc thay vì chỉ dùng tên nhãn.
-4. Đề xuất cách xử lý **file chưa có nhãn, scan lỗi, nhãn xung đột hoặc nhãn đã lỗi thời**.
-5. Với CSV giao nhận, chỉ ra trường nào cần giữ để đối tác giao hàng theo use case giả định và trường nào không cần gửi.
-6. Thiết kế phản ứng **allow, warn, hold, block, escalate**, nêu điều kiện khi nào cho nhập lý do, khi nào phải có phê duyệt thực.
-7. Viết một event audit DLP **không chứa tên, địa chỉ khách hàng, secret hoặc file gốc**.
-8. Tạo ít nhất **sáu phép kiểm thử end-to-end** bao gồm API trực tiếp, link cũ, job bất đồng bộ, rule xung đột, exception hết hạn và kết quả thực thi.
-9. Đưa retention của export, audit DLP, bản sao test và backup vào data map, phân biệt thời hạn theo mục đích.
-10. Mô tả cách thử ở chế độ monitor trước khi enforce mà không tự nhận monitor đã ngăn rò rỉ.
+1. Identify at least **six flaws** in the proposal and their likely impact.
+2. Build a matrix for **Public/Internal/Confidential/Restricted** across four channels: internal, external email, public link, and partner API.
+3. Add **actor, purpose, destination, field scope, row scope, label version** conditions to rules instead of using label names alone.
+4. Propose handling for **unlabeled files, scan failures, conflicting labels, and stale labels**.
+5. For the delivery CSV, specify which fields to keep for the delivery partner in the hypothetical use case and which to omit.
+6. Design **allow, warn, hold, block, escalate** responses, specifying when justification input is allowed vs. when real approval is required.
+7. Write a DLP audit event **containing no customer names, addresses, secrets, or original files**.
+8. Create at least **six end-to-end tests** covering direct APIs, legacy links, async jobs, conflicting rules, expired exceptions, and enforcement outcomes.
+9. Incorporate retention for exports, DLP audits, test copies, and backups into the data map, distinguishing durations by purpose.
+10. Describe how to pilot in monitor mode before enforcing without claiming monitoring prevented leaks.
 
-### Hướng giải tham khảo
+### Reference Solution Direction
 
-**Sai sót quan trọng:** file chưa có nhãn không được coi Public; nhãn Internal không tự cho gửi ra bất kỳ điểm nhận nào; Confidential không nhất thiết là cảnh báo có thể bỏ qua; việc chặn Restricted chỉ trên một kênh không đủ; detector không đọc PDF không chứng minh file an toàn; lưu file gốc trong audit tạo bản sao nhạy cảm ngoài mục đích.
+**Major flaws:** unlabeled files must not be treated as Public; Internal does not permit sending to any destination; Confidential is not necessarily an overridable warning; blocking Restricted on one channel alone is insufficient; unreadable PDFs do not prove safety; saving original files in audits creates out-of-purpose sensitive copies.
 
-Với CSV giao hàng, đối tác hợp lệ có thể cần **tham chiếu đơn, thông tin nhận hàng và khung giao** trong phạm vi đã duyệt, không mặc nhiên cần lịch sử mua hoặc thông tin hỗ trợ riêng tư. Policy phải giới hạn **đúng đơn do đối tác phụ trách** và **đúng trường cho mục đích giao**. Việc có nhãn Confidential không phải lý do chặn mọi nghiệp vụ, nhưng cũng không phải giấy phép mở rộng chia sẻ.
+For the delivery CSV, a valid partner may need **order reference, delivery details, and delivery window** within approved scope—not purchase history or private support notes by default. Policy must restrict to **exact partner-assigned orders** and **exact delivery fields**. Having a Confidential label is neither a reason to block all operations nor a license to broaden sharing.
 
-Một thiết kế tốt có **nhãn đáng tin + authorization + scope + mục đích + đích nhận + phản ứng DLP + kiểm tra thực thi + audit tối thiểu + retention**. Với file chưa được phân loại hoặc chưa scan đủ, bảo vệ tạm và chuyển review; với secret nghi thật, không gửi trước khi xử lý theo quy trình. Khi thử nghiệm, dùng dữ liệu giả, xác minh rằng không có tệp hoặc payload bị chuyển qua điểm thực thi trong trường hợp quyết định block.
+A sound design combines **trusted labels + authorization + scope + purpose + destination + DLP response + enforcement verification + minimal audit + retention**. Unclassified or under-scanned files get temporary protection and review; suspected live secrets are halted prior to workflow handling. During testing, use synthetic data and verify no file or payload crosses the enforcement point on block decisions.
 
-## 23. Checklist trước khi phê duyệt DLP policy theo label
+## 23. Pre-Approval Checklist for Label-Based DLP Policy
 
-1. **Taxonomy đã rõ chưa?** Nhãn và ý nghĩa có được owner phê duyệt, có phiên bản và quy tắc chuyển mức?
-2. **Kênh có được kiểm kê không?** Email, cloud, API, endpoint, SaaS, log, export, backup và test có đường kiểm soát tương ứng?
-3. **Actor/action/destination rõ chưa?** Có tách đọc nội bộ, chia sẻ ngoài, copy, in và export hàng loạt?
-4. **Mục đích được kiểm tra riêng chưa?** Không dùng nhãn để thay authorization hoặc căn cứ/điều kiện xử lý?
-5. **Field/row scope có tối thiểu chưa?** Đối tác nhận đúng đơn và đúng trường, không lấy mọi cột?
-6. **Nhãn được xác minh tại nguồn tin cậy chưa?** Có kiểm tra approved label, content version và trạng thái pending?
-7. **Rule precedence được định nghĩa chưa?** Có kiểm thử xung đột allow/deny và exception?
-8. **Phản ứng phù hợp chưa?** Biết điều kiện nào warn/justify, điều kiện nào block, hold hoặc escalate?
-9. **Điểm thực thi có khả năng chặn thật không?** Có phân biệt monitor, decision, attempted enforcement và success?
-10. **Đã thiết kế trạng thái lỗi chưa?** Registry timeout, endpoint offline, scan incomplete và job chạy trễ được xử lý thế nào?
-11. **Tài sản dẫn xuất có được đánh giá chưa?** Attachment, ZIP, PDF convert, dashboard, clipboard, OCR và preview có thể mất nhãn không?
-12. **Minimization và masking đúng tầng chưa?** Có kiểm tra payload thực tế thay vì tin nhãn hoặc UI?
-13. **Audit không ghi thừa chứ?** Event chỉ giữ metadata cần thiết, có phân quyền và lịch retention?
-14. **Ngoại lệ có giới hạn không?** Người duyệt, tài sản/phiên bản, mục đích, người nhận, thời hạn và rule override rõ ràng?
-15. **Có bao quát vòng đời không?** Export, bản sao, backup, test, restore và xóa theo mục đích đã được kiểm tra?
-16. **Đã có tập kiểm thử và số liệu chất lượng chưa?** Có false positive/negative, coverage, bypass UI, trạng thái chặn và đường phản hồi?
-17. **Ai chịu trách nhiệm rà soát thay đổi?** Khi thêm đối tác, công cụ, dữ liệu, nhãn hoặc kênh mới, ai cập nhật và phê duyệt policy?
+1. **Is the taxonomy clear?** Are labels and meanings owner-approved, versioned, and governed for level transitions?
+2. **Are channels inventoried?** Do email, cloud, API, endpoints, SaaS, logs, exports, backups, and tests have corresponding control paths?
+3. **Are actor/action/destination clear?** Are internal reads, external sharing, copying, printing, and bulk exports separated?
+4. **Is purpose verified independently?** Are labels prevented from substituting for authorization or processing conditions?
+5. **Is field/row scope minimal?** Do partners receive only assigned orders and required fields rather than all columns?
+6. **Are labels verified from trusted sources?** Are approved labels, content versions, and pending states checked?
+7. **Is rule precedence defined?** Have allow/deny conflicts and exceptions been tested?
+8. **Are responses appropriate?** Is it clear when warn/justify applies versus block, hold, or escalate?
+9. **Can enforcement points genuinely block?** Are monitor, decision, attempted enforcement, and success distinguished?
+10. **Are failure states designed?** How are registry timeouts, offline endpoints, incomplete scans, and delayed jobs handled?
+11. **Are derived assets evaluated?** Can attachments, ZIPs, PDF conversions, dashboards, clipboards, OCR, and previews lose labels?
+12. **Are minimization and masking at the right layer?** Are actual payloads inspected rather than trusting labels or UIs?
+13. **Do audits avoid excess logging?** Do events keep only required metadata with access controls and retention schedules?
+14. **Are exceptions bounded?** Are approver, asset/version, purpose, recipient, expiration, and overridable rules explicit?
+15. **Is the lifecycle covered?** Are exports, copies, backups, tests, restores, and end-of-purpose deletion verified?
+16. **Are test suites and quality metrics in place?** Do they cover FP/FN, coverage, UI bypasses, block status, and feedback loops?
+17. **Who reviews changes?** When adding partners, tools, data, labels, or channels, who updates and approves the policy?
 
-**DLP policy theo label biến thông tin phân loại thành điều kiện kiểm soát tại điểm dữ liệu có thể bị chuyển hoặc nhân bản.** Muốn cơ chế này hữu ích, phải kết hợp nhãn **đúng phiên bản** với **quyền, hành động, mục đích, người nhận, phạm vi tối thiểu, tình trạng kiểm tra nội dung và năng lực thực thi thực tế**. Thiết kế tốt không chỉ chặn hành vi trái phép mà còn tạo đường chia sẻ hợp lệ có kiểm soát, bảo vệ bằng chứng DLP và duy trì trách nhiệm đối với dữ liệu từ lúc thu thập đến khi hết mục đích và được xử lý theo vòng đời.
+**A label-based DLP policy turns classification information into control conditions at points where data can be transferred or replicated.** To be effective, it must combine **properly versioned** labels with **permissions, actions, purposes, recipients, minimal scope, content inspection status, and real enforcement capability**. Good design does not merely block unauthorized actions—it also enables controlled valid sharing, protects DLP evidence, and maintains accountability from collection through end of purpose and lifecycle disposal.

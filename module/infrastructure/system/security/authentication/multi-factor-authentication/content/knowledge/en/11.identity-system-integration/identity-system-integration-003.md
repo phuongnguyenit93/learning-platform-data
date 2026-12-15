@@ -1,133 +1,133 @@
-# Bảo đảm MFA trên web, ứng dụng di động, API và luồng cũ
+# Enforcing MFA Across Web, Mobile Apps, APIs, and Legacy Flows
 
-Một tổ chức đã bật xác thực đa yếu tố (MFA) tại cổng đăng nhập tập trung. Nhân viên truy cập web phải dùng passkey hoặc mật khẩu kèm mã xác thực. Tuy nhiên, ứng dụng di động vẫn giữ phiên cũ, một API chấp nhận khóa truy cập dài hạn và một hệ thống thư điện tử cũ còn cho đăng nhập bằng mật khẩu ứng dụng. **MFA có mặt ở một cửa đăng nhập không có nghĩa mọi đường truy cập cùng được bảo vệ.**
+An organization has enabled multi-factor authentication (MFA) at its centralized login portal. Employees accessing the web must use a passkey or a password plus a verification code. However, the mobile app retains old sessions, an API accepts long-lived access keys, and a legacy email system still allows sign-in with application passwords. **Having MFA at one login door does not mean every access path is protected.**
 
-Vấn đề của **tích hợp hệ thống định danh** là duy trì yêu cầu xác thực nhất quán qua những môi trường có giao thức, phiên và loại chủ thể khác nhau: trình duyệt web, ứng dụng di động, API do người dùng gọi, dịch vụ tự động và hệ thống kế thừa (*legacy*). Mỗi nơi cần phân biệt **ai đã được xác thực, bằng phương thức nào, vào lúc nào, cho tài nguyên và hành động nào**, sau đó quyết định có chấp nhận bằng chứng đó hay phải yêu cầu xác thực bổ sung.
+The challenge of **identity system integration** is maintaining consistent authentication requirements across environments with different protocols, sessions, and subject types: web browsers, mobile apps, user-called APIs, automated services, and legacy systems. Each place must distinguish **who was authenticated, by which method, at what time, and for which resource and action**, and then decide whether to accept that evidence or require additional authentication.
 
-Bài học thuộc module xác thực đa yếu tố, với mục tiêu hiểu bản chất MFA và các yếu tố liên quan. Nội dung là **an toàn thông tin tổng quát**, không phụ thuộc ngôn ngữ lập trình hoặc sản phẩm cụ thể.
+This lesson belongs to the multi-factor authentication module, aiming to understand the nature of MFA and related factors. The content covers **general information security**, independent of any specific programming language or product.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ đường đi của danh tính và bằng chứng xác thực giữa **Identity Provider (IdP)**, ứng dụng web, ứng dụng di động, API và hệ thống cũ.
-2. Phân biệt **đã đăng nhập**, **đã dùng MFA**, **đạt mức bảo đảm cần thiết**, **được phép thực hiện hành động** và **đang giữ token/phiên hợp lệ**.
-3. Hiểu vai trò của **OIDC/OAuth 2.0, SAML, session cookie, ID token, access token, refresh token** và giới hạn của từng loại bằng chứng.
-4. Thiết kế luồng web và mobile an toàn, kể cả **authorization code + PKCE**, bảo vệ callback và lưu trữ phiên.
-5. Xác định nơi API phải kiểm tra quyền và mức xác thực; phân biệt **API đại diện người dùng** với **dịch vụ–dịch vụ** không có người dùng hiện diện.
-6. Phát hiện **đường đi vòng MFA** qua Basic Authentication, mật khẩu ứng dụng, giao thức cũ, khóa API và quyền truy cập trực tiếp bỏ qua gateway.
-7. Thiết kế **step-up**, thời hạn xác thực, chính sách fallback/recovery, xử lý refresh và thu hồi phiên nhất quán.
-8. Tạo ma trận kiểm thử cho nhiều kênh, xác định bằng chứng kiểm tra và điều kiện triển khai an toàn.
+1. Trace the path of identity and authentication evidence across the **Identity Provider (IdP)**, web apps, mobile apps, APIs, and legacy systems.
+2. Distinguish **logged in**, **used MFA**, **meets required assurance**, **authorized for an action**, and **holding a valid token/session**.
+3. Understand the roles of **OIDC/OAuth 2.0, SAML, session cookies, ID tokens, access tokens, refresh tokens**, and the limits of each piece of evidence.
+4. Design secure web and mobile flows, including **authorization code + PKCE**, callback protection, and session storage.
+5. Identify where APIs must verify permissions and authentication levels; distinguish **user-delegated APIs** from **service-to-service** flows without a human present.
+6. Detect **MFA bypass paths** via Basic Authentication, application passwords, legacy protocols, API keys, and direct access bypassing gateways.
+7. Design consistent **step-up**, authentication lifetimes, fallback/recovery policies, refresh handling, and session revocation.
+8. Build a multi-channel test matrix, defining verification evidence and safe rollout conditions.
 
-## 2. Bắt đầu từ ranh giới tin cậy, không bắt đầu từ màn hình đăng nhập
+## 2. Start from Trust Boundaries, Not the Login Screen
 
-Một triển khai phổ biến gồm những thành phần:
+A typical deployment includes these components:
 
-| Thành phần | Vai trò | Trách nhiệm bảo mật |
+| Component | Role | Security Responsibility |
 | --- | --- | --- |
-| **Người dùng / authenticator** | Cung cấp mật khẩu, mã OTP, passkey, khóa bảo mật hoặc bằng chứng khác | Kiểm soát authenticator và phản hồi đúng yêu cầu |
-| **IdP / Authorization Server (AS)** | Xác thực danh tính, áp dụng chính sách và phát hành assertion/token | Kiểm tra yếu tố, quản lý phiên xác thực và biểu diễn kết quả đáng tin |
-| **Ứng dụng web / Relying Party (RP)** | Cung cấp giao diện, sử dụng kết quả xác thực từ IdP | Xác minh kết quả đăng nhập, duy trì phiên và yêu cầu step-up khi cần |
-| **Ứng dụng di động** | Ứng dụng gốc (*native app*) chạy trên thiết bị của người dùng | Sử dụng luồng ủy quyền phù hợp, bảo vệ token, không tự khai đã qua MFA |
-| **API / Resource Server** | Cung cấp dữ liệu và thao tác nghiệp vụ | Xác minh access token, quyền, ngữ cảnh xác thực và chính sách từng endpoint |
-| **Gateway / reverse proxy / broker** | Trung gian kiểm soát một hoặc nhiều đường truy cập | Không để đường trực tiếp hoặc giao thức khác bỏ qua chính sách |
-| **Hệ thống cũ** | Ứng dụng/giao thức chưa hỗ trợ hiện đại | Cần được nâng cấp, bao bọc an toàn hoặc kiểm soát ngoại lệ rõ ràng |
+| **User / authenticator** | Supplies password, OTP code, passkey, security key, or other evidence | Controls the authenticator and responds to legitimate prompts |
+| **IdP / Authorization Server (AS)** | Authenticates identity, applies policy, and issues assertions/tokens | Verifies factors, manages auth sessions, and represents results reliably |
+| **Web app / Relying Party (RP)** | Provides UI and consumes IdP authentication results | Verifies login results, maintains sessions, and requests step-up when needed |
+| **Mobile app** | Native app running on the user's device | Uses proper authorization flows, protects tokens, never self-asserts MFA |
+| **API / Resource Server** | Serves data and executes business operations | Verifies access tokens, permissions, auth context, and per-endpoint policy |
+| **Gateway / reverse proxy / broker** | Intermediary controlling one or more access paths | Ensures direct paths or other protocols cannot bypass policy |
+| **Legacy system** | Application/protocol lacking modern support | Must be upgraded, safely wrapped, or governed by explicit exceptions |
 
 ~~~text
-                 Người dùng và authenticator
+                 User and authenticator
                               |
                 +-------------+-------------+
                 |                           |
-           Trình duyệt                 Ứng dụng mobile
+             Browser                    Mobile app
                 |                           |
                 +--------> IdP / AS <-------+
                               |
-                   Xác thực + MFA + policy
+                   Auth + MFA + policy
                               |
           +-------------------+-------------------+
           |                   |                   |
      Web RP / BFF         Access token        SAML / broker
           |                   |                   |
           v                   v                   v
-      Web session         API / service       Hệ thống cũ
+      Web session         API / service       Legacy system
                               |
-                     Kiểm tra quyền và
-                     mức xác thực phù hợp
+                     Verify permissions and
+                     required auth level
 ~~~
 
-**Mỗi mũi tên đi qua một ranh giới tin cậy.** Ứng dụng hoặc API không nên tự tin vào nhãn “MFA enabled” do client gửi, cũng không được coi mọi token do IdP phát hành đều mặc nhiên phản ánh một lần MFA vừa diễn ra.
+**Every arrow crosses a trust boundary.** An application or API must not trust an “MFA enabled” label sent by the client, nor treat every token issued by the IdP as automatically reflecting a recent MFA event.
 
-## 3. Năm câu hỏi bắt buộc tại mọi điểm thực thi chính sách
+## 3. Five Mandatory Questions at Every Policy Enforcement Point
 
-Trước khi cho truy cập tài nguyên, hệ thống cần có câu trả lời phù hợp cho:
+Before granting access to a resource, the system must have sound answers to:
 
-1. **Chủ thể là ai?** Người dùng, tài khoản dịch vụ hay tiến trình tự động? Định danh có thuộc đúng tenant/phạm vi không?
-2. **Bằng chứng đến từ đâu?** IdP/AS nào phát hành, ứng dụng nào nhận, khóa/signature nào bảo vệ và kết quả nào thực sự được xác minh?
-3. **Mức xác thực là gì?** Có bằng chứng về MFA, khả năng chống phishing, user verification hoặc yêu cầu thiết bị theo chính sách không?
-4. **Xác thực xảy ra khi nào?** Có đủ mới (*fresh*) cho thao tác nhạy cảm hay chỉ là phiên hoặc refresh token từ trước?
-5. **Chủ thể được phép làm gì?** Token có đúng audience, scope/quyền, mục đích và điều kiện nghiệp vụ không?
+1. **Who is the subject?** Human user, service account, or automated job? Does the identifier belong to the right tenant/scope?
+2. **Where did the evidence come from?** Which IdP/AS issued it, which app received it, which key/signature protects it, and what result was actually verified?
+3. **What is the authentication level?** Is there evidence of MFA, phishing resistance, user verification, or policy-required device posture?
+4. **When did authentication occur?** Is it sufficiently *fresh* for a sensitive action, or merely an older session or refresh token?
+5. **What is the subject allowed to do?** Does the token carry the right audience, scope/permissions, purpose, and business conditions?
 
-**Xác thực (*authentication*) khác ủy quyền (*authorization*).** Một người dùng có thể đạt MFA nhưng không có quyền xóa tài khoản của người khác. Một API có thể nhận token hợp lệ nhưng **không đủ bảo đảm xác thực cho thao tác thay khóa bảo mật**.
+**Authentication differs from authorization.** A user may pass MFA yet lack permission to delete someone else's account. An API may receive a valid token that still **lacks sufficient authentication assurance to rotate security keys**.
 
-### 3.1. Thuật ngữ “đã có MFA” phải được định nghĩa chính xác
+### 3.1. The phrase “has MFA” must be defined precisely
 
-| Tuyên bố | Có thể đúng trong tình huống nào? | Điều không tự suy ra |
+| Claim | When Might It Be True? | What Must Not Be Inferred |
 | --- | --- | --- |
-| “Tài khoản bật MFA” | Tài khoản có policy hoặc authenticator đã đăng ký | Phiên hiện tại đã dùng MFA |
-| “IdP đã xác thực người dùng” | Có sự kiện đăng nhập hợp lệ | Sự kiện đạt mức mạnh mà API cần |
-| “Ứng dụng có session” | RP đã cấp trạng thái phiên | Session chưa bị chiếm hoặc đủ mới |
-| “Có access token hợp lệ” | Token phù hợp điều kiện xác minh | Có người dùng hiện diện hoặc vừa qua MFA |
-| “Thiết bị mở khóa bằng sinh trắc” | Thiết bị đã kiểm tra cục bộ theo cơ chế nào đó | IdP/RP đã nhận được bằng chứng MFA đáng tin |
-| “Có passkey được đăng ký” | RP biết credential có thể được dùng | Request hiện tại đã sử dụng passkey với UV theo policy |
+| “Account has MFA enabled” | Account has an MFA policy or enrolled authenticator | The current session used MFA |
+| “IdP authenticated the user” | A valid login event occurred | The event meets the strong level required by the API |
+| “App has a session” | RP issued session state | The session is uncompromised or sufficiently fresh |
+| “Valid access token present” | Token passes validation checks | A human is present or just passed MFA |
+| “Device unlocked via biometrics” | Device performed some local check | IdP/RP received trustworthy MFA evidence |
+| “Passkey is registered” | RP knows a credential can be used | The current request used a passkey with UV per policy |
 
-## 4. Đặt chính sách bảo đảm theo tài nguyên và hành động
+## 4. Set Assurance Policies by Resource and Action
 
-Không phải mọi điểm vào phải yêu cầu cùng một tương tác MFA ở mỗi request. Nhưng phải có **hợp đồng bảo đảm (*assurance contract*)** giữa nơi xác thực và nơi sử dụng kết quả.
+Not every entry point needs the same interactive MFA prompt on every request. However, there must be an **assurance contract** between where authentication occurs and where the result is consumed.
 
-Ví dụ phân tầng chính sách **minh họa**, không phải quy định bắt buộc:
+**Illustrative** policy tiering example, not a mandatory rule:
 
-| Hành động | Yêu cầu chính sách có thể áp dụng | Điểm thực thi |
+| Action | Possible Policy Requirement | Enforcement Point |
 | --- | --- | --- |
-| Xem thông tin công khai | Không cần đăng nhập | Ứng dụng/API |
-| Xem hồ sơ riêng | Phiên xác thực hợp lệ, mức bảo đảm đã được chấp thuận | Web RP và API |
-| Xem dữ liệu nhạy cảm | Xác thực mạnh hơn và kiểm tra điều kiện thiết bị khi cần | IdP + RP/API |
-| Đổi mật khẩu, email khôi phục, thêm MFA | Xác thực lại đủ mạnh/gần đây, gắn đúng tài khoản và thao tác | Dịch vụ quản lý danh tính |
-| Giao dịch giá trị cao | Step-up và có thể xác nhận **nội dung giao dịch cụ thể** | API nghiệp vụ, hệ thống phê duyệt |
-| Cấp quyền quản trị | Authenticator mạnh theo policy, kiểm tra quyền và kiểm toán | IdP, cổng quản trị, API |
-| Job tự động không có người dùng | Danh tính workload/service được cấp quyền tối thiểu | AS và resource server |
+| View public info | No login required | Application/API |
+| View private profile | Valid authenticated session, approved assurance tier | Web RP and API |
+| View sensitive data | Stronger authentication and device posture checks when needed | IdP + RP/API |
+| Change password, recovery email, add MFA | Sufficiently strong/recent reauthentication bound to exact account and action | Identity management service |
+| High-value transaction | Step-up and potentially confirmation of **specific transaction content** | Business API, approval system |
+| Grant admin privileges | Strong authenticator per policy, permission checks, and auditing | IdP, admin portal, API |
+| Automated job with no user | Workload/service identity granted least privilege | AS and resource server |
 
-Phân tầng giúp tránh hai sai lầm: **chỉ đặt MFA ở trang login nhưng bỏ qua API nhạy cảm**, hoặc **ép người dùng nhập OTP ở mọi request API**, gây lỗi vận hành mà không cải thiện ràng buộc phiên theo cách có thể kiểm chứng.
+Tiering avoids two mistakes: **putting MFA only on the login page while ignoring sensitive APIs**, or **forcing users to enter OTPs on every API request**, which causes operational failure without improving verifiable session binding.
 
-### 4.1. Những thuộc tính cần chuẩn hóa thành quyết định chính sách
+### 4.1. Attributes to standardize into policy decisions
 
-Một hệ thống tích hợp thường cần biết:
+An integrated system typically needs to know:
 
-- **Issuer / tenant / subject:** nguồn định danh, phạm vi và tài khoản.
-- **Authentication context:** phương thức/mức bảo đảm đã đạt, mức độ chống phishing nếu chính sách yêu cầu.
-- **Authentication time:** lần xác thực liên quan đã xảy ra khi nào.
-- **Client, audience và scope:** token dành cho ứng dụng/API nào, cho phép quyền gì.
-- **Session state:** phiên còn được phép, có bị thu hồi hoặc cần xác thực lại không.
-- **Resource/action:** thao tác thực tế đang xin thực hiện và yêu cầu riêng của nó.
+- **Issuer / tenant / subject:** identity source, scope, and account.
+- **Authentication context:** method/assurance level achieved, and phishing resistance if required by policy.
+- **Authentication time:** when the relevant authentication event occurred.
+- **Client, audience, and scope:** which app/API the token is meant for, and which permissions it carries.
+- **Session state:** whether the session remains valid, was revoked, or requires reauthentication.
+- **Resource/action:** the actual operation requested and its specific requirements.
 
-Không xem tất cả các thuộc tính này đều có sẵn trong mọi giao thức hay token. **Bên phát hành và bên tiêu thụ phải thống nhất ý nghĩa, cách truyền và điều kiện kiểm tra**.
+Do not assume all these attributes are available in every protocol or token. **Issuers and consumers must agree on semantics, transport, and verification conditions.**
 
-## 5. OIDC, OAuth 2.0 và SAML: dữ liệu nào nói về MFA?
+## 5. OIDC, OAuth 2.0, and SAML: Which Data Speaks About MFA?
 
-### 5.1. OIDC: đăng nhập và ngữ cảnh xác thực
+### 5.1. OIDC: sign-in and authentication context
 
-OpenID Connect (OIDC) bổ sung lớp định danh trên OAuth 2.0. Trong bối cảnh phù hợp, **ID token** có thể chứa:
+OpenID Connect (OIDC) adds an identity layer on top of OAuth 2.0. In the appropriate context, an **ID token** may contain:
 
-| Claim | Ý nghĩa thông thường | Điều phải lưu ý |
+| Claim | Typical Meaning | What to Watch Out For |
 | --- | --- | --- |
-| `iss` | Issuer phát hành | Chỉ tin issuer được cấu hình |
-| `sub` | Định danh chủ thể trong phạm vi issuer | Kết hợp issuer/tenant, tránh gắn nhầm người dùng |
-| `aud` | Đối tượng nhận ID token | ID token chủ yếu dành cho OIDC client, không phải access token của API |
-| `exp`, `iat` | Hết hạn và thời điểm phát hành token | Không đồng nghĩa thời điểm người dùng xác thực MFA |
-| `auth_time` | Thời điểm xác thực người dùng theo thông tin IdP | Có thể không hiện diện; ý nghĩa và freshness phải được kiểm tra |
-| `acr` | Lớp/ngữ cảnh xác thực đã đạt | **Giá trị và ánh xạ phụ thuộc IdP/chính sách** |
-| `amr` | Các tham chiếu phương thức xác thực | Không tự chuẩn hóa thành một AAL hay mức kháng phishing |
+| `iss` | Issuing authority | Trust only configured issuers |
+| `sub` | Subject identifier within the issuer's scope | Combine with issuer/tenant to avoid account mix-ups |
+| `aud` | Intended recipient of the ID token | ID tokens are primarily for the OIDC client, not API access tokens |
+| `exp`, `iat` | Token expiration and issuance time | Not synonymous with when the user performed MFA |
+| `auth_time` | Time of user authentication per IdP info | May be absent; semantics and freshness must be checked |
+| `acr` | Authentication context class achieved | **Values and mappings depend on IdP/policy** |
+| `amr` | Authentication method references | Does not auto-normalize to a standard AAL or phishing resistance |
 
-Ví dụ dữ liệu minh họa:
+Illustrative example data:
 
 ~~~json
 {
@@ -141,339 +141,339 @@ Ví dụ dữ liệu minh họa:
 }
 ~~~
 
-Các giá trị chỉ minh họa, **không phải token thật hoặc tên ACR chuẩn áp dụng chung**. Tổ hợp `["pwd", "otp"]` cũng không tự chứng minh phương thức kháng phishing. Bên sử dụng phải dựa vào **hợp đồng với IdP và bằng chứng đã được xác minh**, không tự suy từ tên claim.
+These values are illustrative only—**not a real token or universally applicable ACR name**. Nor does the combination `["pwd", "otp"]` prove a phishing-resistant method. Consumers must rely on **the contract with the IdP and verified evidence**, rather than guessing from claim names.
 
-### 5.2. Yêu cầu mạnh hơn không chứng minh IdP đã đáp ứng
+### 5.2. Requesting stronger auth does not prove the IdP satisfied it
 
-OIDC có thể hỗ trợ các tham số/yêu cầu như `acr_values`, `max_age` hoặc `prompt=login` trong những tình huống áp dụng. Nhưng:
+OIDC may support parameters/requests such as `acr_values`, `max_age`, or `prompt=login` in applicable scenarios. However:
 
-- **Gửi yêu cầu** mức xác thực cao **không đồng nghĩa** IdP đã đáp ứng và báo đúng mức đó.
-- Một IdP có thể có cách hiểu hoặc mức hỗ trợ khác nhau đối với từng tham số.
-- Khi policy yêu cầu mức cụ thể, RP phải **kiểm tra kết quả đáng tin** theo hợp đồng; nếu chưa đạt, phải từ chối thao tác hoặc dùng luồng xử lý phù hợp.
-- `max_age`/`auth_time` giúp xét **độ mới** của xác thực khi được hỗ trợ đúng; không chứng minh phương thức mạnh nếu không kiểm tra thêm.
+- **Requesting** a high authentication level **does not mean** the IdP satisfied and reported that exact level.
+- Different IdPs may interpret or support each parameter differently.
+- When policy requires a specific level, the RP must **verify the trusted result** per contract; if unmet, it must deny the action or use an appropriate handling flow.
+- `max_age`/`auth_time` help evaluate authentication **freshness** when properly supported; they do not prove a strong method without further checks.
 
-### 5.3. SAML: assertion và AuthnContext
+### 5.3. SAML: assertions and AuthnContext
 
-Với SAML, Service Provider (SP) cần xác minh assertion, chữ ký và những ràng buộc cần thiết như **issuer, audience, recipient, thời hạn, liên kết yêu cầu/phản hồi và chống phát lại** theo kiểu luồng triển khai.
+With SAML, the Service Provider (SP) must verify the assertion, signature, and required bindings such as **issuer, audience, recipient, expiration, request-response correlation, and replay protection** per the deployment profile.
 
-Thông tin **AuthnContext** có thể mô tả ngữ cảnh xác thực đã thực hiện, nhưng:
+**AuthnContext** can describe the authentication context performed, yet:
 
-- Không phải mọi triển khai đều ánh xạ AuthnContext tới cùng định nghĩa MFA.
-- Không nên tin một chuỗi “MFA” trong header hoặc thuộc tính do bên không đáng tin cung cấp.
-- Nếu SP cần step-up, phải có cơ chế yêu cầu và **xác nhận kết quả** mà IdP hỗ trợ; không tự xem việc redirect qua SSO là xác thực lại.
+- Not every deployment maps AuthnContext to the same MFA definition.
+- Do not trust an “MFA” string in a header or attribute supplied by an untrusted party.
+- If the SP needs step-up, it must use a request and **verification mechanism** supported by the IdP; never treat an SSO redirect alone as reauthentication.
 
-**Hệ quả:** cả OIDC và SAML có thể mang thông tin ngữ cảnh xác thực, nhưng **không có phép chuyển đổi tự động, phổ quát từ một claim bất kỳ sang “MFA đạt chuẩn cho mọi thao tác”**.
+**Consequence:** both OIDC and SAML can carry authentication context, but **there is no automatic, universal translation from any arbitrary claim to “compliant MFA for all operations”**.
 
-## 6. Web: bảo đảm MFA xuyên suốt luồng trình duyệt và phiên
+## 6. Web: Preserving MFA Across Browser Flows and Sessions
 
-### 6.1. Luồng đăng nhập web tham khảo
+### 6.1. Reference web login flow
 
 ~~~text
 Browser                 Web RP / BFF               IdP
    |                         |                      |
-   |--- Mở trang riêng ----->|                      |
-   |<--- Chuyển hướng login -|                      |
-   |---------------------------------------------->|
-   |                                  Xác thực + MFA theo policy
-   |<------------------- Authorization response ---|
-   |--- Callback có state/code -->|                 |
-   |                         |--- Đổi code an toàn->|
-   |                         |<-- Token/claims -----|
-   |                         | Kiểm tra issuer, aud,
-   |                         | nonce/state, thời hạn,
-   |                         | ngữ cảnh xác thực
-   |<-- Tạo phiên web -------|
+   |--- Open private page -->|                      |
+   |<-- Redirect to login ---|                      |
+   |----------------------------------------------->|
+   |                                  Auth + MFA per policy
+   |<------------------- Authorization response ----|
+   |--- Callback with state/code ->|                |
+   |                         |--- Securely exchange code ->|
+   |                         |<-- Tokens/claims ----|
+   |                         | Verify issuer, aud,
+   |                         | nonce/state, expiry,
+   |                         | auth context
+   |<-- Create web session --|
    |                         |
-   |--- Tác vụ nhạy cảm ---->| Kiểm tra quyền + freshness
-   |                         |--- Step-up nếu cần ---> IdP
+   |--- Sensitive action --->| Check permissions + freshness
+   |                         |--- Step-up if needed -> IdP
 ~~~
 
-Sơ đồ là **luồng khái niệm**, không thay thế bộ kiểm tra OIDC/OAuth 2.0 hoàn chỉnh.
+This diagram is a **conceptual flow** and does not replace the full OIDC/OAuth 2.0 validation suite.
 
-### 6.2. Kiểm soát ở RP
+### 6.2. Controls at the RP
 
-1. Sử dụng giao thức đăng nhập hiện đại được IdP hỗ trợ; quản lý **redirect URI, state, nonce và PKCE** ở nơi thích hợp.
-2. Xác minh **ID token** cho mục đích đăng nhập client; không chỉ giải mã và đọc claim mà bỏ kiểm tra chữ ký, issuer, audience, thời hạn và các điều kiện giao thức.
-3. Gắn kết quả đăng nhập với **phiên RP**, thực thi chính sách về độ mới và mức xác thực khi tạo hoặc nâng mức phiên.
-4. Bảo vệ session cookie theo bối cảnh web, ví dụ thuộc tính `Secure`, `HttpOnly`, `SameSite`, chống CSRF và bảo vệ trước XSS.
-5. Không suy “đã dùng MFA” chỉ vì IdP có chính sách MFA trên trang quản trị; cần bằng chứng **phiên này** đạt mức yêu cầu.
-6. Xác thực lại/step-up khi người dùng đổi authenticator, cấp quyền hoặc thực hiện tác vụ nhạy cảm.
+1. Use modern login protocols supported by the IdP; manage **redirect URI, state, nonce, and PKCE** where appropriate.
+2. Verify the **ID token** for client login; never just decode and read claims while skipping signature, issuer, audience, expiration, and protocol checks.
+3. Bind the login result to the **RP session**, enforcing freshness and authentication level policies when creating or elevating sessions.
+4. Protect session cookies for web context—e.g., `Secure`, `HttpOnly`, `SameSite`, CSRF defenses, and XSS protections.
+5. Never infer “MFA used” just because the IdP has an MFA policy on an admin portal; require evidence that **this session** meets the required tier.
+6. Reauthenticate/step-up when users change authenticators, grant privileges, or perform sensitive tasks.
 
-### 6.3. Cookie, SPA và BFF là các lựa chọn kiến trúc
+### 6.3. Cookies, SPAs, and BFFs are architectural choices
 
-- **Ứng dụng phía server/BFF:** thường có thể giữ token nhạy cảm ở phía server và trình duyệt chỉ nhận cookie phiên; vẫn phải bảo vệ cookie và CSRF.
-- **Single-Page Application (SPA):** có thể nhận token trong trình duyệt tùy thiết kế; cần chú ý XSS, phạm vi token và cơ chế lưu trữ, tránh dùng token dài hạn theo cách khó bảo vệ.
-- **Session RP:** có vòng đời riêng so với phiên tại IdP. IdP hết phiên hoặc thay policy **không nhất thiết tự xóa mọi cookie và token của RP**.
+- **Server-side app / BFF:** can usually keep sensitive tokens server-side while the browser only receives a session cookie; still requires cookie and CSRF protection.
+- **Single-Page Application (SPA):** may receive tokens in the browser depending on design; requires attention to XSS, token scope, and storage mechanisms, avoiding hard-to-protect long-lived tokens.
+- **RP session:** has a separate lifecycle from the IdP session. IdP session expiration or policy changes **do not automatically delete every RP cookie and token**.
 
-**Bảo vệ MFA không dừng ở redirect thành công**; chính RP phải quyết định những tác vụ nào cần mức bảo đảm cao hơn và xử lý phiên khi danh tính hoặc trạng thái tài khoản thay đổi.
+**MFA protection does not stop at a successful redirect**; the RP itself must decide which operations need higher assurance and handle sessions when identity or account state changes.
 
-## 7. Ứng dụng di động: không biến mở khóa thiết bị thành “MFA đã đạt”
+## 7. Mobile Apps: Do Not Turn Device Unlock into “MFA Completed”
 
-Ứng dụng di động có hai lớp bảo vệ khác nhau:
+Mobile apps have two distinct protection layers:
 
-1. **Xác thực với dịch vụ/IdP:** máy chủ cần bằng chứng đăng nhập, ngữ cảnh MFA và token hợp lệ.
-2. **Bảo vệ truy cập cục bộ vào ứng dụng:** khóa màn hình, PIN hoặc sinh trắc có thể giúp giảm việc người cầm thiết bị sử dụng phiên đã lưu.
+1. **Authentication to the service/IdP:** the server requires login evidence, MFA context, and valid tokens.
+2. **Local access protection to the app:** screen lock, PIN, or biometrics can help deter someone holding the device from using stored sessions.
 
-**Sinh trắc dùng để mở ứng dụng hoặc giải mã token cục bộ không tự chứng minh IdP vừa xác minh MFA.** Nếu thiết kế yêu cầu authenticator mật mã thực hiện user verification và máy chủ kiểm tra assertion tương ứng, đó là một trường hợp khác.
+**Biometrics used to unlock the app or decrypt local tokens do not prove the IdP just verified MFA.** If the design requires a cryptographic authenticator performing user verification and the server verifying the corresponding assertion, that is a different case.
 
-### 7.1. Luồng khuyến nghị ở mức nguyên lý
+### 7.1. Conceptual recommended flow
 
 ~~~text
 Native mobile app
       |
-      | Khởi tạo OAuth/OIDC authorization code + PKCE
+      | Initiate OAuth/OIDC authorization code + PKCE
       v
-Trình duyệt hệ thống / bề mặt ủy quyền được bảo vệ
+System browser / protected authorization surface
       |
       v
-IdP: xác thực người dùng + MFA khi policy yêu cầu
+IdP: authenticate user + MFA when required by policy
       |
       v
-Redirect về callback đã đăng ký và kiểm tra an toàn
+Redirect to registered and securely verified callback
       |
       v
-Ứng dụng dùng code + code verifier đổi token
+App exchanges code + code verifier for tokens
       |
       v
-Gọi API với access token đúng audience/scope
+Call API with access token having right audience/scope
       |
       v
-API xác minh token và chính sách tài nguyên
+API verifies token and resource policy
 ~~~
 
-Đối với **public client** như nhiều ứng dụng di động, **PKCE** giúp bảo vệ trao đổi authorization code; ứng dụng không thể xem một client secret nhúng sẵn trong binary như bí mật đáng tin cậy.
+For **public clients** like many mobile apps, **PKCE** protects the authorization code exchange; the app cannot treat a client secret embedded inside its binary as a trustworthy secret.
 
-### 7.2. Những điểm cần chú ý
+### 7.2. Key considerations
 
-- Ưu tiên **trình duyệt hệ thống hoặc cơ chế ủy quyền ngoài ứng dụng phù hợp**, tránh giao diện web nhúng thu thập mật khẩu theo cách làm mất ranh giới IdP.
-- Dùng **authorization code với PKCE**, quản lý `state`, redirect URI/callback, xác nhận đúng request trước khi nhận token.
-- Kiểm soát rủi ro **deep link/custom scheme bị ứng dụng khác chiếm**; dùng app/universal links được xác minh khi nền tảng hỗ trợ và áp dụng các biện pháp liên quan.
-- Lưu token bằng cơ chế bảo vệ thích hợp của nền tảng; hạn chế phạm vi, vòng đời và quyền truy cập; có khả năng thu hồi.
-- Khi app được mở bằng sinh trắc, phải phân biệt **“đã mở app”** với **“đã xác thực lại tại IdP”**.
-- Đánh giá thiết bị bị mất, đã root/jailbreak hoặc bị mã độc theo **mô hình rủi ro**; tín hiệu thiết bị không tự là yếu tố MFA.
+- Prefer the **system browser or appropriate external authorization surface**, avoiding embedded webviews that collect passwords in a way that blurs IdP boundaries.
+- Use **authorization code with PKCE**, managing `state`, redirect URI/callback, and verifying the request before accepting tokens.
+- Control the risk of **deep link/custom scheme hijacking by other apps**; use verified app/universal links where supported by the platform along with related safeguards.
+- Store tokens using appropriate platform protection mechanisms; limit scope, lifetime, and access; support revocation.
+- When an app is unlocked via biometrics, distinguish **“app unlocked”** from **“reauthenticated at the IdP”**.
+- Assess lost, rooted/jailbroken, or malware-infected devices under the **risk model**; device signals alone are not an MFA factor.
 
-### 7.3. Mobile refresh token và đăng nhập im lặng
+### 7.3. Mobile refresh tokens and silent login
 
-Ứng dụng có thể giữ refresh token để lấy access token mới **mà người dùng không nhập lại MFA**. Điều này có thể là hành vi được phép của chính sách phiên, nhưng phải hiểu:
+An app may hold a refresh token to obtain new access tokens **without the user re-entering MFA**. This may be acceptable under session policy, provided you understand:
 
-- **Thời điểm phát hành token mới không phải thời điểm MFA mới được thực hiện.**
-- Một token mới sinh từ refresh **không tự làm mới `auth_time`** của phiên xác thực gốc.
-- Nếu API yêu cầu xác thực rất gần đây, app phải có luồng **reauthentication/step-up** theo policy, không tự tin vào token vừa được refresh.
-- Khi đổi MFA, khóa tài khoản hoặc báo mất máy, phải có kế hoạch **thu hồi refresh token và session liên quan**.
+- **When a new token is issued is not when fresh MFA occurred.**
+- A new token minted via refresh **does not refresh `auth_time`** from the original authentication session.
+- If an API requires very recent authentication, the app must run a **reauthentication/step-up** flow per policy rather than relying on a freshly refreshed token.
+- When MFA changes, an account is locked, or a device is reported lost, have a plan to **revoke related refresh tokens and sessions**.
 
-### 7.4. Passkey trên mobile
+### 7.4. Passkeys on mobile
 
-Passkey/WebAuthn có thể cung cấp bằng chứng mật mã gắn với **challenge, RP/origin và thuộc tính UV theo policy**. Nhưng tính chất **device-bound hay syncable**, cách kích hoạt cục bộ và đường recovery phải được xem riêng. “Có Face ID/vân tay” trên màn hình không thay thế kiểm tra assertion ở phía hệ thống.
+Passkeys/WebAuthn can provide cryptographic evidence bound to **challenge, RP/origin, and UV properties per policy**. However, **device-bound vs. syncable** characteristics, local activation, and recovery paths must be reviewed separately. “Face ID/fingerprint” appearing on screen does not replace server-side assertion verification.
 
-## 8. API: xác minh token không đồng nghĩa đã thực thi MFA
+## 8. APIs: Verifying a Token Does Not Mean MFA Was Enforced
 
-Một API có thể không thấy trang đăng nhập hoặc tương tác với authenticator. Nó thường nhận **access token** do AS phát hành.
+An API may never see a login page or interact with an authenticator. It typically receives an **access token** issued by the AS.
 
-**Resource server phải xác minh token và quyền truy cập cho chính API đó**, thay vì giả định “web/moblie trước đó chắc chắn đã kiểm tra MFA”.
+**Resource servers must verify tokens and permissions for that API itself**, rather than assuming “the preceding web/mobile app surely checked MFA”.
 
-### 8.1. Những điều API cần kiểm tra
+### 8.1. What APIs must verify
 
-| Nhóm kiểm tra | Nội dung |
+| Verification Group | Details |
 | --- | --- |
-| **Nguồn và tính toàn vẹn** | Issuer đáng tin; chữ ký hoặc introspection hợp lệ theo loại token |
-| **Đúng đối tượng** | `aud` hoặc ràng buộc tài nguyên phù hợp API |
-| **Đúng thời hạn** | `exp`, `nbf` và điều kiện sử dụng liên quan |
-| **Đúng chủ thể** | Người dùng/tenant hoặc client/workload phù hợp |
-| **Quyền hạn** | Scope, role, policy nghiệp vụ, quyền trên tài nguyên cụ thể |
-| **Mức xác thực** | Bằng chứng đáng tin hoặc kết quả policy rằng phiên người dùng đạt assurance cần thiết |
-| **Độ mới** | Thời điểm xác thực liên quan còn đáp ứng hành động không |
-| **Trạng thái** | Token/session/credential có bị thu hồi hoặc thay đổi quyền theo policy không |
+| **Source and integrity** | Trusted issuer; valid signature or introspection depending on token type |
+| **Correct target** | `aud` or resource binding appropriate for the API |
+| **Valid timeframe** | `exp`, `nbf`, and relevant usage conditions |
+| **Correct subject** | Appropriate user/tenant or client/workload |
+| **Permissions** | Scope, role, business policy, permission on the specific resource |
+| **Authentication level** | Trusted evidence or policy outcome showing the user session meets required assurance |
+| **Freshness** | Whether the relevant authentication timestamp satisfies the action |
+| **State** | Whether the token/session/credential has been revoked or permissions changed per policy |
 
-**Không dùng ID token thay access token** để gọi API chỉ vì ID token có `amr` hoặc `acr`. ID token dành cho OIDC client; API cần access token đúng audience và mô hình xác minh của AS.
+**Never use an ID token instead of an access token** to call an API just because the ID token contains `amr` or `acr`. ID tokens are for OIDC clients; APIs need access tokens with the right audience and AS verification model.
 
-### 8.2. Access token không bắt buộc chứa bằng chứng MFA
+### 8.2. Access tokens are not guaranteed to contain MFA evidence
 
-Không có bảo đảm chung rằng một access token JWT luôn có `acr`, `amr` hoặc `auth_time`. Token cũng có thể là **opaque token** và API phải dùng introspection hoặc cơ chế tin cậy khác.
+There is no universal guarantee that a JWT access token always carries `acr`, `amr`, or `auth_time`. Tokens may also be **opaque tokens**, requiring the API to use introspection or another trusted mechanism.
 
-Cần một **hợp đồng giữa AS/IdP và resource server**:
+You need an **AS/IdP-to-resource-server contract**:
 
-1. Với token đại diện người dùng, **mức bảo đảm nào** đã được xác minh?
-2. Thông tin đó được chuyển tới API bằng **claim, introspection, token exchange** hay quyết định policy đáng tin nào?
-3. API kiểm tra **issuer, audience và mức assurance** như thế nào?
-4. Nếu thông tin thiếu, không hiểu được hoặc cũ, có **từ chối/step-up** theo policy thay vì tự gắn nhãn MFA không?
+1. For user-delegated tokens, **what assurance level** was verified?
+2. How is that information conveyed to the API—via **claims, introspection, token exchange**, or a trusted policy decision?
+3. How does the API verify **issuer, audience, and assurance level**?
+4. If information is missing, unrecognized, or stale, does it **deny/step-up** per policy rather than assuming MFA?
 
-### 8.3. Gateway không miễn trách nhiệm cho API
+### 8.3. A gateway does not absolve the API of responsibility
 
-Gateway có thể xác minh token và truyền **ngữ cảnh đã được xác thực** tới dịch vụ phía sau, nhưng phải có ranh giới an toàn:
+A gateway can verify tokens and forward **authenticated context** to backend services, but secure boundaries are required:
 
-- Dịch vụ nội bộ chỉ tin header định danh/assurance từ **gateway được xác thực**; không chấp nhận client Internet tự gửi header `X-User-MFA: true`.
-- Đường truy cập **trực tiếp tới origin/backend** phải được chặn hoặc kiểm soát tương đương.
-- Có chính sách nhất quán khi một API được truy cập từ web, mobile, job tự động hoặc các dịch vụ khác.
-- Những API thực hiện hành động nhạy cảm vẫn phải xác minh **ủy quyền nghiệp vụ và yêu cầu step-up** tương ứng.
+- Internal services must only trust identity/assurance headers from an **authenticated gateway**; never accept `X-User-MFA: true` sent by an Internet client.
+- **Direct access paths to origin/backend** must be blocked or equally protected.
+- Maintain consistent policies when an API is accessed from web, mobile, automated jobs, or other services.
+- APIs performing sensitive actions must still verify **business authorization and step-up requirements**.
 
-## 9. API người dùng và API máy–máy không cùng mô hình MFA
+## 9. User APIs and Machine-to-Machine APIs Do Not Share the Same MFA Model
 
-Một API có thể được gọi theo hai mô hình rất khác nhau:
+An API can be invoked under two very different models:
 
-| Mô hình | Chủ thể | Cách bảo đảm phù hợp |
+| Model | Subject | Appropriate Assurance Approach |
 | --- | --- | --- |
-| **Delegated user access** | Ứng dụng thực hiện thay mặt người dùng | Access token, scope và mức xác thực người dùng/step-up khi cần |
-| **Machine-to-machine (M2M)** | Tiến trình/ứng dụng tự động là chủ thể | Danh tính workload, xác thực client mạnh, khóa/chứng chỉ, quyền tối thiểu, token ngắn hạn |
-| **On-behalf-of/token exchange** | Dịch vụ trung gian gọi API khác thay người dùng | Giữ ràng buộc chủ thể, audience, delegation và assurance theo hợp đồng |
-| **API key tĩnh** | Thường đại diện ứng dụng hoặc tích hợp | Không tự chứng minh có người dùng vừa qua MFA; cần quản lý khóa và scope |
+| **Delegated user access** | Application acting on behalf of a user | Access token, scope, and user authentication level / step-up when needed |
+| **Machine-to-machine (M2M)** | Automated process/application is the subject | Workload identity, strong client auth, keys/certs, least privilege, short-lived tokens |
+| **On-behalf-of / token exchange** | Intermediary service calls another API for a user | Preserve subject, audience, delegation, and assurance bindings per contract |
+| **Static API key** | Typically represents an app or integration | Does not prove a human passed MFA; requires key management and scoping |
 
-**Không nên ép một tiến trình tự động “nhập OTP của nhân viên” mỗi lần chạy.** MFA mô tả kiểm soát dành cho **xác thực chủ thể là con người** trong những luồng thích hợp; đối với workload không có người dùng hiện diện, cần **workload identity** và bảo vệ máy–máy tương xứng.
+**Do not force an automated job to “enter an employee's OTP” on every run.** MFA describes a control for **human subject authentication** in appropriate flows; for unattended workloads, use **workload identity** and commensurate machine-to-machine protections.
 
-### 9.1. Các lựa chọn bảo vệ M2M
+### 9.1. M2M protection options
 
-- Danh tính ứng dụng rõ ràng, **không dùng chung tài khoản người dùng**.
-- Xác thực client bằng phương thức mạnh phù hợp, như **chứng chỉ mTLS** hoặc cơ chế chữ ký khóa riêng theo kiến trúc.
-- Token **phạm vi hẹp, đúng audience, thời hạn hợp lý**, có khả năng thu hồi/xoay vòng.
-- Phân tách môi trường, quyền và chủ thể vận hành; theo dõi bất thường.
-- Chính sách **phê duyệt của người quản trị** khi tạo hoặc thay thông tin xác thực workload, có reauth của người quản trị ở khâu quản lý.
+- Distinct application identity; **never share human user accounts**.
+- Strong client authentication appropriate to the architecture, such as **mTLS certificates** or private-key signing mechanisms.
+- Tokens with **narrow scope, exact audience, reasonable lifetime**, and revocation/rotation capability.
+- Separation of environments, privileges, and operating principals; anomaly monitoring.
+- **Administrator approval** policies when creating or rotating workload credentials, with admin reauth in management workflows.
 
-Một API gọi bởi service account không dùng MFA ở mỗi request **không tự là lỗi MFA**; sai lầm là dùng **tài khoản người thật hoặc API key dài hạn** như một đường đi vòng không được quản trị.
+An API called by a service account without per-request MFA **is not inherently an MFA flaw**; the mistake is using **human accounts or long-lived API keys** as an ungoverned bypass.
 
-### 9.2. Sender-constrained token không tự là MFA
+### 9.2. Sender-constrained tokens are not themselves MFA
 
-Các cơ chế như **mTLS-bound access token** hoặc **DPoP** có thể ràng buộc quyền sử dụng token với một khóa của client phù hợp, giúp giảm một số kiểu phát lại bearer token. Nhưng chúng **không tự chứng minh người dùng đã qua MFA**; vẫn cần kiểm tra ngữ cảnh người dùng ở nơi policy yêu cầu.
+Mechanisms like **mTLS-bound access tokens** or **DPoP** cryptographically bind token usage to an appropriate client key, helping mitigate certain bearer-token replay attacks. However, they **do not prove the user passed MFA**; user context checks are still needed wherever policy requires them.
 
-## 10. Step-up: từ một phiên hợp lệ tới quyền thực hiện thao tác nhạy cảm
+## 10. Step-Up: From a Valid Session to Permission for a Sensitive Action
 
-**Step-up** nâng mức xác thực khi người dùng muốn thực hiện thao tác có rủi ro cao hơn mức đã đạt.
+**Step-up** elevates authentication assurance when a user attempts an operation with higher risk than already satisfied.
 
 ~~~text
-Người dùng có phiên thường
+User holds normal session
             |
             v
-Gọi API: "Thêm khóa bảo mật mới"
+Calls API: "Add new security key"
             |
             v
-API kiểm tra quyền và assurance hiện tại
+API checks permissions and current assurance
             |
-        Đạt policy?
+        Meets policy?
           /      \
-        Có       Không
+        Yes       No
         |          |
         v          v
-   Xử lý theo     Trả trạng thái cần
-   policy         xác thực tăng cường
+   Process per   Return status requiring
+   policy        step-up authentication
                      |
                      v
-                Client điều hướng
-                về luồng IdP phù hợp
+                Client redirects
+                to appropriate IdP flow
                      |
                      v
-              IdP xác thực lại
+              IdP reauthenticates
                      |
                      v
-          Client/API kiểm tra kết quả
-          mức mới, độ mới, action binding
+          Client/API checks result:
+          new level, freshness, action binding
                      |
                      v
-           Thử lại hành động được phép
+           Retry authorized action
 ~~~
 
-### 10.1. Những điều cần bảo vệ
+### 10.1. What must be protected
 
-1. **Hành động mục tiêu** phải do server xác định; không tin client khai “đây chỉ là xem hồ sơ” khi API thực tế xóa authenticator.
-2. Bằng chứng tăng mức phải gắn với **đúng account, tenant, request và action** trong phạm vi cần thiết.
-3. IdP phải cung cấp và RP/API phải xác minh **mức xác thực đã đạt**, không chỉ kết quả “SSO successful”.
-4. **Thời gian xác thực** phải đáp ứng yêu cầu freshness; token mới sau refresh không thay thế reauth thật.
-5. Phải xử lý người dùng **hủy, thất bại hoặc IdP không hỗ trợ** bằng cách từ chối hành động có kiểm soát.
-6. Step-up cho hành động A **không tự cấp quyền** cho hành động B nếu B có yêu cầu khác.
+1. **The target action** must be determined server-side; never trust a client claiming “this is just viewing a profile” when the API actually deletes an authenticator.
+2. Step-up evidence must bind to the **exact account, tenant, request, and action** within the required scope.
+3. The IdP must supply and the RP/API must verify the **achieved authentication level**, not just “SSO successful”.
+4. **Authentication timestamp** must satisfy freshness requirements; a refreshed token does not replace true reauthentication.
+5. Handle user **cancellation, failure, or unsupported IdPs** by denying the action in a controlled way.
+6. Step-up for action A **does not automatically authorize** action B if B has different requirements.
 
-### 10.2. Authentication khác phê duyệt giao dịch
+### 10.2. Authentication differs from transaction approval
 
-Đối với chuyển tiền, thay chủ tài khoản hoặc cấp quyền quản trị, một lần reauth mạnh có thể **không đủ chứng minh người dùng đã đồng ý với đúng dữ liệu giao dịch**. Nếu threat model yêu cầu **transaction binding**, bằng chứng/phê duyệt phải liên kết được với thông tin quan trọng mà hệ thống sẽ thực thi.
+For fund transfers, ownership changes, or granting admin roles, strong reauthentication alone may **not prove the user agreed to the exact transaction data**. If the threat model requires **transaction binding**, the evidence/approval must tie directly to the critical parameters the system will execute.
 
-Một thông báo “Approve login” không tự chứng minh người dùng đã chấp thuận **đúng số tiền, người nhận hoặc quyền được cấp**.
+An “Approve login” notification does not prove the user approved the **exact amount, recipient, or granted role**.
 
-## 11. Token, session và độ mới của MFA trên nhiều kênh
+## 11. Tokens, Sessions, and MFA Freshness Across Channels
 
-Một người dùng có thể có đồng thời:
+A single user can simultaneously hold:
 
-- Phiên IdP tại trình duyệt.
-- Cookie phiên web RP.
-- Access token của mobile.
-- Refresh token của mobile.
-- Access token của ứng dụng BFF gọi API.
-- Phiên của hệ thống cũ sau khi qua SSO.
+- A browser IdP session.
+- A web RP session cookie.
+- A mobile access token.
+- A mobile refresh token.
+- A BFF application access token calling APIs.
+- A legacy system session created after SSO.
 
-**Những phiên/token này không có cùng thời hạn, cùng trạng thái hoặc cùng mức bảo đảm**.
+**These sessions/tokens do not share the same lifetime, state, or assurance level.**
 
-| Sự kiện | Điều cần xem |
+| Event | What to Examine |
 | --- | --- |
-| IdP yêu cầu MFA tại login | RP/API có nhận và kiểm tra ngữ cảnh đã đạt không? |
-| Web session còn hiệu lực sau nhiều giờ | Tác vụ nhạy cảm có cần reauth không? |
-| Mobile tự refresh access token | `auth_time` gốc còn phù hợp không? |
-| Người dùng xóa khóa MFA | Các session/token đã cấp có cần bị thu hồi hoặc hạ mức không? |
-| Tài khoản bị khóa hoặc quyền bị thu hồi | Có phương thức cập nhật/revocation giữa IdP, RP và API không? |
-| Người dùng đăng xuất ở một ứng dụng | Các ứng dụng/phiên khác có cần chấm dứt không? |
+| IdP requires MFA at login | Do the RP and API receive and verify the achieved context? |
+| Web session remains active after many hours | Do sensitive actions require reauthentication? |
+| Mobile silently refreshes access token | Is the original `auth_time` still acceptable? |
+| User deletes an MFA key | Must already-issued sessions/tokens be revoked or downgraded? |
+| Account locked or privileges revoked | Is there a propagation/revocation path across IdP, RP, and API? |
+| User logs out of one application | Should other applications/sessions terminate too? |
 
-### 11.1. Không nhầm phát hành token với xác thực mới
+### 11.1. Do not confuse token issuance with fresh authentication
 
-Phát hành access token mới từ refresh token có thể phản ánh **quyền dùng phiên đã tồn tại**, không phải một lần người dùng vừa dùng yếu tố MFA. Nếu API cần “xác thực trong vòng thời gian ngắn gần đây”, phải dựa vào **thời điểm xác thực được tin cậy** và chính sách, không dùng `iat` như bản thay thế tùy tiện cho `auth_time`.
+Issuing a new access token from a refresh token reflects **authority to use an existing session**, not a user having just used an MFA factor. If an API requires “authentication within a recent short window”, it must rely on a **trusted authentication timestamp** and policy, never using `iat` as an arbitrary stand-in for `auth_time`.
 
-### 11.2. Logout không phải lúc nào cũng lan truyền toàn hệ thống
+### 11.2. Logout does not always propagate system-wide
 
-Một ứng dụng xóa cookie của chính nó không nhất thiết thu hồi refresh token tại AS hay session của ứng dụng khác. Ngược lại, IdP đóng phiên không nhất thiết mọi API lập tức từ chối access token đã phát hành nếu token vẫn hợp lệ và không có kiểm tra trạng thái bổ sung.
+Deleting an application's own cookie does not necessarily revoke refresh tokens at the AS or sessions in other apps. Conversely, closing an IdP session does not make every API instantly reject already-issued access tokens if those tokens remain valid without additional state checks.
 
-Vì vậy, cần chiến lược **thời hạn token, thu hồi, kiểm tra rủi ro, logout và back-channel/event notification** theo những chức năng hệ thống thực sự hỗ trợ. Không hứa “logout everywhere” nếu chưa kiểm thử tất cả đường truy cập.
+Therefore, you need a strategy for **token lifetimes, revocation, risk checks, logout, and back-channel/event notifications** aligned with what the system actually supports. Never promise “logout everywhere” without testing all access paths.
 
-## 12. Luồng cũ: nơi MFA dễ bị đi vòng nhất
+## 12. Legacy Flows: Where MFA Is Most Easily Bypassed
 
-Hệ thống cũ có thể không hỗ trợ chuyển hướng trình duyệt, passkey hoặc SSO hiện đại. Những đường truy cập này cần kiểm kê riêng.
+Legacy systems may not support browser redirects, passkeys, or modern SSO. These access paths require a dedicated inventory.
 
-| Đường cũ/tích hợp | Vấn đề MFA thường gặp | Hướng xử lý |
+| Legacy / Integration Path | Common MFA Problem | Mitigation Direction |
 | --- | --- | --- |
-| **HTTP Basic Authentication** | Gửi lại user/password, không có bước MFA tương tác phù hợp | Thay bằng cơ chế hiện đại hoặc chặn với người dùng nhạy cảm |
-| **POP/IMAP/SMTP AUTH kiểu mật khẩu** | Client cũ đăng nhập trực tiếp không qua luồng MFA web | Chuyển sang cơ chế xác thực hiện đại nếu hệ thống hỗ trợ, hạn chế/tắt đường cũ |
-| **Application password** | Bí mật dài hạn có thể dùng thay MFA tương tác | Loại bỏ hoặc kiểm soát ngoại lệ có thời hạn, phạm vi hẹp và giám sát |
-| **OAuth password grant / luồng thu thập mật khẩu trực tiếp** | Không phù hợp nhiều chính sách MFA hiện đại và làm lộ mật khẩu cho client | Chuyển sang authorization code/luồng phù hợp nền tảng |
-| **Legacy SSO/reverse-proxy portal** | MFA chỉ ở cửa trước, backend vẫn chấp nhận truy cập trực tiếp | Chặn direct origin; bảo vệ đường tin cậy và giao thức |
-| **Khóa API tĩnh của người dùng** | Có thể gọi API lâu dài sau khi web login bật MFA | Chuyển sang token scoped/short-lived và chính sách workload hoặc delegated access |
-| **Ứng dụng batch/agent dùng mật khẩu người dùng** | Không có người dùng hiện diện để đáp ứng MFA | Tạo danh tính dịch vụ riêng, thay cơ chế xác thực và quyền |
-| **Đường admin/khôi phục cũ** | Có thể reset tài khoản hoặc xóa MFA qua API cũ | Áp dụng reauth/recovery policy và quyền kiểm soát tương đương |
+| **HTTP Basic Authentication** | Resends username/password without proper interactive MFA | Replace with modern mechanisms or block for sensitive users |
+| **Password-based POP/IMAP/SMTP AUTH** | Legacy clients log in directly outside web MFA flows | Migrate to modern auth if supported; restrict/disable legacy paths |
+| **Application password** | Long-lived secret usable in place of interactive MFA | Eliminate or govern as time-bound, narrowly scoped, monitored exceptions |
+| **OAuth password grant / direct password collection** | Incompatible with many modern MFA policies and exposes passwords to clients | Migrate to authorization code / platform-appropriate flows |
+| **Legacy SSO/reverse-proxy portal** | MFA sits only at the front door while backend accepts direct traffic | Block direct origin access; protect trusted channels and protocols |
+| **User static API keys** | Can call APIs indefinitely after web login enables MFA | Migrate to scoped/short-lived tokens and workload or delegated access policies |
+| **Batch apps/agents using human passwords** | No human present to satisfy MFA | Create dedicated service identities; update auth mechanism and permissions |
+| **Legacy admin/recovery paths** | Can reset accounts or remove MFA via old APIs | Enforce equivalent reauth/recovery policies and authorization controls |
 
-**Quan trọng:** đặt MFA trước một cổng web không tự bảo vệ những giao thức **kết nối thẳng tới dịch vụ phía sau**. Nơi thực thi thực tế là **tất cả đường có thể cấp quyền hoặc thay đổi tài khoản**.
+**Important:** placing MFA in front of a web portal does not protect protocols **connecting directly to backend services**. Effective enforcement covers **every path that can grant access or modify accounts**.
 
-### 12.1. App password không phải “MFA đã thành công ở mọi request”
+### 12.1. An app password is not “MFA succeeded on every request”
 
-Một hệ thống có thể cấp *app password* sau khi người dùng vượt MFA một lần. Sau đó client cũ dùng app password nhiều lần mà không có sự hiện diện của người dùng hoặc bằng chứng MFA mới. Đây là **một bí mật truy cập lâu dài**, cần quản lý theo phạm vi, thời gian, quyền và rủi ro; không được dùng nó như chứng cứ “MFA luôn được áp dụng”.
+A system may issue an *app password* after the user passes MFA once. Afterward, legacy clients reuse that app password repeatedly with no user presence or fresh MFA evidence. This is a **long-lived access secret** that must be governed by scope, expiration, privileges, and risk; never treat it as proof that “MFA is always enforced”.
 
-### 12.2. Gateway chỉ hữu ích khi không có cửa sau
+### 12.2. A gateway only helps when there are no backdoors
 
-Giả sử hệ thống cũ đặt sau reverse proxy yêu cầu MFA. Nếu người dùng hoặc ứng dụng bên ngoài vẫn truy cập được **địa chỉ origin trực tiếp, một port quản trị, hoặc một API không đi qua proxy**, chính sách có thể bị đi vòng.
+Suppose a legacy system sits behind a reverse proxy enforcing MFA. If users or external apps can still reach **the direct origin address, an admin port, or an API bypassing the proxy**, policy can be circumvented.
 
-Phải kiểm tra **đường mạng, DNS/endpoint, giao thức phụ, internal/external access, header tin cậy và quyền thao tác**, không chỉ thử một URL đăng nhập.
+You must inspect **network routes, DNS/endpoints, secondary protocols, internal/external access, trusted headers, and action permissions**, not just test one login URL.
 
-## 13. Lộ trình xử lý legacy: kiểm kê, chặn, chuyển đổi, ngoại lệ
+## 13. Legacy Remediation Roadmap: Inventory, Block, Migrate, Govern Exceptions
 
-Một chương trình tích hợp MFA đa kênh nên làm theo trình tự:
+A multi-channel MFA integration program should proceed in order:
 
-1. **Lập danh mục đường vào:** web, mobile, API, CLI, email protocol, admin endpoint, VPN, job tự động và recovery.
-2. **Xác định chủ thể:** người thật, tài khoản dùng chung, service account hay workload.
-3. **Xác định cách xác thực:** mật khẩu, app password, API key, token OAuth, SAML, cookie hoặc chứng chỉ.
-4. **Gắn nhãn rủi ro:** tài nguyên có thể đọc/ghi, quyền thay MFA, tác động và khả năng phishing.
-5. **Tắt đường đi vòng không cần thiết** và chuyển client sang phương thức hỗ trợ chính sách tương ứng.
-6. **Thay thông tin xác thực dài hạn** bằng credential/token quản lý được với scope, hạn dùng và xoay vòng.
-7. **Kiểm thử direct access** và mọi giao thức phụ trước khi tuyên bố MFA được thực thi.
-8. **Quản trị ngoại lệ:** có chủ sở hữu, lý do, phạm vi, biện pháp bù trừ, ngày hết hạn và kế hoạch loại bỏ.
+1. **Inventory entry points:** web, mobile, APIs, CLI, email protocols, admin endpoints, VPN, automated jobs, and recovery.
+2. **Identify subjects:** real humans, shared accounts, service accounts, or workloads.
+3. **Identify authentication methods:** passwords, app passwords, API keys, OAuth tokens, SAML, cookies, or certificates.
+4. **Label risk:** readable/writable resources, ability to change MFA, impact, and phishability.
+5. **Disable unnecessary bypass paths** and migrate clients to policy-compliant methods.
+6. **Replace long-lived credentials** with managed credentials/tokens carrying scope, expiration, and rotation.
+7. **Test direct access** and all secondary protocols before declaring MFA enforced.
+8. **Govern exceptions:** assign owner, justification, scope, compensating controls, expiration date, and retirement plan.
 
-### 13.1. Ngoại lệ cần minh bạch
+### 13.1. Exceptions must be transparent
 
-Không phải mọi hệ thống cũ đều có thể thay ngay. Trong giai đoạn chuyển đổi, có thể cần biện pháp như:
+Not every legacy system can be replaced overnight. During transition, compensating controls may include:
 
-- Chỉ cho phép nguồn mạng/thiết bị được quản lý phù hợp; không xem IP allowlist là MFA.
-- Tách tài khoản tích hợp có quyền tối thiểu, không dùng tài khoản quản trị cá nhân.
-- Giới hạn endpoint, chức năng và thời gian sử dụng.
-- Giám sát bất thường, xoay vòng thông tin xác thực và ghi audit.
-- Đặt **ngày phải đánh giá lại/loại bỏ ngoại lệ**.
+- Allowing only appropriately managed networks/devices; never treat an IP allowlist as MFA.
+- Separating least-privilege integration accounts instead of using personal admin accounts.
+- Restricting endpoints, functions, and active windows.
+- Monitoring anomalies, rotating credentials, and logging audit trails.
+- Setting a **mandatory review/retirement date for the exception**.
 
-**Biện pháp bù trừ giảm rủi ro chứ không tự biến giao thức cũ thành MFA.** Báo cáo bảo đảm cần tách rõ phạm vi đã đáp ứng và phạm vi còn ngoại lệ.
+**Compensating controls reduce risk; they do not turn a legacy protocol into MFA.** Assurance reporting must clearly separate compliant scope from remaining exceptions.
 
-## 14. Kiến trúc kiểm soát thống nhất nhưng có thực thi tại từng nơi
+## 14. Unified Policy Control with Distributed Enforcement
 
-Đối với tổ chức nhiều ứng dụng, một mô hình khả thi là **IdP làm nơi xác thực tập trung**, RP/API dùng chung **policy mapping** và mỗi bên thực thi quyết định phù hợp.
+For multi-application organizations, a viable architecture uses the **IdP for centralized authentication**, shared **policy mapping** across RPs/APIs, and appropriate enforcement at each point.
 
 ~~~text
-                  Chính sách bảo đảm danh tính
+                  Identity assurance policy
                   account + resource + action
                               |
                               v
@@ -488,34 +488,34 @@ Không phải mọi hệ thống cũ đều có thể thay ngay. Trong giai đo�
                    API Gateway   Legacy adapter
                        |            |
                        v            v
-                 Resource servers   Backend cũ
+                 Resource servers   Legacy backend
                        |
-                Quyền + assurance +
-                freshness + trạng thái
+                Permissions + assurance +
+                freshness + state
 ~~~
 
-**Tập trung định danh không đồng nghĩa tập trung mọi quyết định ủy quyền vào một chỗ.** Mỗi resource server vẫn phải bảo vệ thao tác nghiệp vụ, xác định tài nguyên đích và không chấp nhận bằng chứng không phù hợp.
+**Centralizing identity does not mean centralizing every authorization decision into one place.** Each resource server must still protect business operations, identify target resources, and reject insufficient evidence.
 
-### 14.1. “Hợp đồng” giữa các bên
+### 14.1. The “contract” between parties
 
-Tối thiểu phải thống nhất:
+At a minimum, align on:
 
-| Chủ đề | Câu hỏi cần chốt |
+| Topic | Questions to Resolve |
 | --- | --- |
-| **Issuer đáng tin** | IdP/AS nào được phép phát hành kết quả cho ứng dụng này? |
-| **Định danh** | `sub` được ánh xạ với tài khoản/tenant nội bộ thế nào? |
-| **Mức assurance** | Giá trị `acr`/`amr` hoặc policy outcome nào có ý nghĩa gì? |
-| **Freshness** | Điểm nào tạo/kiểm tra thời điểm xác thực và hạn chấp nhận? |
-| **Token use** | ID token cho client; access token cho API nào và scope nào? |
-| **Step-up** | Ai yêu cầu, ai xác nhận đã đạt và cách trở lại hành động ban đầu? |
-| **Revocation** | Khi đổi MFA/khóa tài khoản, token và phiên nào bị ảnh hưởng? |
-| **Legacy** | Những đường nào được phép, ai quản lý ngoại lệ và khi nào dừng? |
+| **Trusted issuers** | Which IdPs/ASes are authorized to issue results for this app? |
+| **Identity** | How is `sub` mapped to internal accounts/tenants? |
+| **Assurance levels** | What do specific `acr`/`amr` values or policy outcomes mean? |
+| **Freshness** | Where is authentication time recorded/checked and what are acceptable limits? |
+| **Token usage** | ID tokens for clients; access tokens for which APIs and scopes? |
+| **Step-up** | Who requests it, who verifies completion, and how to resume the original action? |
+| **Revocation** | When MFA changes or an account is locked, which tokens and sessions are affected? |
+| **Legacy** | Which paths remain permitted, who owns exceptions, and when do they retire? |
 
-Nếu không có hợp đồng này, hai ứng dụng có thể cùng hiển thị **“MFA successful”** nhưng một bên tin một mã SMS cũ, bên kia yêu cầu passkey có UV và ràng buộc origin — mức bảo vệ thực tế không tương đương.
+Without this contract, two apps may both display **“MFA successful”**, while one trusts an old SMS code and the other expects a passkey with UV and origin binding—their actual protection levels are not equivalent.
 
-## 15. Ví dụ kiểm tra chính sách cho API nhạy cảm
+## 15. Example Policy Check for a Sensitive API
 
-Giả sử một API cho phép đọc hồ sơ hoặc thay authenticator. Dưới đây là **giả mã để diễn giải policy**, không phải một thư viện bảo mật hoặc mã triển khai:
+Suppose an API allows reading a profile or replacing an authenticator. Below is **pseudocode illustrating policy logic**, not a security library or production code:
 
 ~~~text
 function authorize_api_call(request):
@@ -548,239 +548,239 @@ function authorize_api_call(request):
     deny("unrecognized action")
 ~~~
 
-Những hàm như `resolve_trusted_authentication_context` tượng trưng cho **hợp đồng đáng tin với AS/IdP**; không phải đọc một header từ trình duyệt hoặc mặc nhiên mong access token chứa `amr`.
+Functions like `resolve_trusted_authentication_context` represent a **trusted contract with the AS/IdP**—not reading a browser header or blindly assuming access tokens contain `amr`.
 
-**Đối với token của workload**, API cần một nhánh policy riêng dựa trên **danh tính và quyền của service**, thay vì ép mọi client credentials token phải có `auth_time` của người dùng.
+**For workload tokens**, the API needs a separate policy branch based on **service identity and permissions**, rather than forcing every client-credentials token to carry a human `auth_time`.
 
-### 15.1. Đầu ra khi cần step-up
+### 15.1. Output when step-up is needed
 
-Khi client thiếu assurance, API cần phản hồi có cấu trúc theo **hợp đồng triển khai** để client biết phải thực hiện bước tăng xác thực. Không nên:
+When a client lacks assurance, the API must return a structured response per the **implementation contract** so the client knows to perform step-up. Never:
 
-- Tự gửi mật khẩu hoặc OTP đến API nghiệp vụ để “chữa” access token thiếu MFA.
-- Cho client tự ghi `mfa=true` rồi thử lại.
-- Lặng lẽ bỏ yêu cầu assurance khi IdP không sẵn sàng.
-- Mặc định request ban đầu đã được người dùng phê duyệt nếu sau đó có một lượt login chung không gắn với đúng hành động.
+- Send passwords or OTPs directly to the business API to “patch” an access token lacking MFA.
+- Let the client set `mfa=true` and retry.
+- Silently drop assurance requirements when the IdP is unavailable.
+- Assume the original request was approved just because a generic login happened afterward without binding to the exact action.
 
-## 16. Bảo vệ toàn bộ chuỗi: ví dụ web → API, mobile → API
+## 16. Protecting the Full Chain: Web → API and Mobile → API Examples
 
-### 16.1. Web có MFA nhưng API bỏ kiểm tra
+### 16.1. Web enforces MFA, but the API skips checks
 
-Người dùng vào trang quản trị qua SSO, phải dùng MFA. Trang web gọi API để xóa khóa đăng nhập. API chỉ kiểm tra **token còn hạn** và **scope chung**, không kiểm tra quyền trên tài khoản đích hoặc mức xác thực gần đây.
+A user enters an admin portal via SSO, requiring MFA. The web page calls an API to delete login keys. The API only checks **token expiration** and a **broad scope**, without checking permissions on the target account or recent authentication level.
 
-**Điểm yếu:** chính sách được áp dụng ở **màn hình web**, nhưng endpoint có ảnh hưởng trực tiếp chưa kiểm tra mức bảo đảm cho thao tác. Một client khác có token đủ scope có thể gọi API mà không qua cùng UI.
+**Weakness:** policy was applied on the **web screen**, while the impactful endpoint never verified assurance for the operation. Any client holding a token with sufficient scope can invoke the API without going through that UI.
 
-**Khắc phục:** bảo vệ **ngay tại API/gateway đáng tin**, kiểm tra quyền, assurance và freshness, rồi yêu cầu step-up phù hợp trước khi thay credential.
+**Remediation:** protect **directly at the API/trusted gateway**, check permissions, assurance, and freshness, and require appropriate step-up before modifying credentials.
 
-### 16.2. Mobile có sinh trắc mở ứng dụng nhưng API không thấy MFA
+### 16.2. Mobile unlocks with biometrics, but the API sees no MFA
 
-Ứng dụng yêu cầu Face ID/vân tay để mở giao diện, nhưng API nhận access token được cấp sau một lần đăng nhập bằng mật khẩu trước đó. Đội phát triển ghi “đã có sinh trắc nên API đã có MFA”.
+The app requires Face ID/fingerprint to open the UI, yet the API receives an access token issued after an earlier password-only login. The dev team marks “biometrics present, so API has MFA”.
 
-**Điểm yếu:** kiểm tra sinh trắc cục bộ chưa được chứng minh ở **ranh giới xác thực của AS/API**.
+**Weakness:** local biometric unlock was never proven at the **AS/API authentication boundary**.
 
-**Khắc phục:** nếu hành động cần assurance cao, phải dùng cơ chế đăng nhập hoặc step-up có **bằng chứng được IdP/RP/API tin cậy**; khóa ứng dụng bằng sinh trắc vẫn là lớp bảo vệ cục bộ hữu ích, nhưng không được gán sai vai trò.
+**Remediation:** if actions require high assurance, use a login or step-up mechanism with **evidence trusted and verified by the IdP/RP/API**; biometric app lock remains a useful local safeguard, but must not be mislabeled.
 
-### 16.3. Web hiện đại nhưng giao thức cũ còn chạy
+### 16.3. Modern web app, but legacy protocol still active
 
-Ứng dụng web dùng passkey với UV, trong khi một client đồng bộ cũ dùng mật khẩu ứng dụng để lấy cùng dữ liệu.
+The web app uses passkeys with UV, while an older sync client uses an application password to pull the same data.
 
-**Điểm yếu:** chính sách ở cửa web không kiểm soát được **đường xác thực cũ**.
+**Weakness:** web-door policy does not control **legacy authentication paths**.
 
-**Khắc phục:** kiểm kê đường truy cập dữ liệu, vô hiệu hóa hoặc thay client cũ bằng xác thực hiện đại; nếu chưa thể, quản lý ngoại lệ hạn chế phạm vi và có kế hoạch loại bỏ.
+**Remediation:** inventory data access paths, disable or migrate legacy clients to modern auth; if not immediately possible, govern narrow-scope exceptions with a retirement plan.
 
-## 17. Recovery, fallback và tính nhất quán của MFA
+## 17. Recovery, Fallbacks, and MFA Consistency
 
-Một hệ thống có thể yêu cầu passkey cho web nhưng lại cho **khôi phục toàn bộ tài khoản chỉ bằng email**. Khi đó kẻ tấn công có thể bỏ qua luồng mạnh bằng cách yêu cầu reset.
+A system may require passkeys on the web yet allow **full account recovery via email alone**. An attacker can then bypass the strong flow by triggering a reset.
 
-Những đối tượng cần kiểm soát trên mọi kênh:
+Controls needed across every channel:
 
-- **Đăng ký yếu tố đầu tiên:** xác minh đúng người có quyền gắn authenticator.
-- **Thêm/thay/xóa yếu tố:** reauth/step-up đủ mạnh, ràng buộc đúng thao tác.
-- **Khôi phục khi mất thiết bị:** quy trình độc lập, xác minh phù hợp rủi ro và có audit.
-- **Phương thức dự phòng:** không làm mất yêu cầu bảo đảm của tài khoản nhạy cảm ngoài chính sách.
-- **Thông báo thay đổi:** người dùng biết credential/kênh nào vừa được thêm hoặc bị thay.
-- **Thu hồi phiên/token:** không nhầm xóa authenticator với chấm dứt mọi quyền truy cập đang hoạt động.
+- **First-factor enrollment:** verify the right person has authority to bind an authenticator.
+- **Adding/replacing/removing factors:** strong reauth/step-up bound to the exact operation.
+- **Lost-device recovery:** independent workflow with risk-appropriate verification and audit trails.
+- **Fallback methods:** must not strip assurance requirements from sensitive accounts outside policy.
+- **Change notifications:** users are notified which credential/channel was just added or modified.
+- **Session/token revocation:** do not confuse deleting an authenticator with terminating all active access.
 
-**Phương thức yếu nhất còn được phép dùng để đạt cùng quyền** thường là một phần quan trọng trong rủi ro tổng thể. Nhưng không phải mọi lựa chọn dự phòng đều phải giống nhau: có thể có một **luồng recovery đặc biệt, kiểm soát chặt hơn về bằng chứng và phê duyệt**, thay cho yêu cầu tương tác MFA thông thường.
+**The weakest method still allowed to reach the same privilege** often drives much of the overall risk. Not all backup options must look identical: you can design a **dedicated recovery flow with stricter evidence and approval controls** instead of standard interactive MFA.
 
-## 18. Quan sát và kiểm toán xuyên kênh
+## 18. Cross-Channel Observability and Auditing
 
-Muốn tuyên bố MFA được áp dụng nhất quán, tổ chức cần đối chiếu **sự kiện xác thực, phát hành token, truy cập tài nguyên và thay đổi yếu tố**.
+To assert MFA is applied consistently, organizations must correlate **authentication events, token issuance, resource access, and factor changes**.
 
-| Sự kiện | Dữ liệu nên có | Mục đích |
+| Event | Recommended Data | Purpose |
 | --- | --- | --- |
-| Xác thực tại IdP | Chủ thể, phương thức/mức đạt, thời điểm, policy | Căn cứ cho assurance |
-| RP tạo session | Ứng dụng, account/tenant, liên kết với auth event | Truy vết phiên web |
-| Mobile token issuance/refresh | Client, grant type, issuer, quyền, thời gian | Phân biệt login với refresh |
-| API request nhạy cảm | API/action, account, client, policy outcome | Kiểm tra assurance thực tế tại điểm thực thi |
-| Step-up | Lý do, request/action, kết quả và thời gian xác thực | Chứng minh nâng mức trước thao tác |
-| Legacy protocol access | Giao thức, tài khoản/service, exception ID | Nhận diện đường chưa có MFA |
-| Enrollment/recovery | Authenticator được thêm/xóa, nguồn xác minh | Điều tra thay đổi quyền đăng nhập |
-| Revocation/logout | Token/phiên thuộc phạm vi nào đã được xử lý | Tránh tuyên bố thu hồi vượt quá hiệu lực |
+| IdP authentication | Subject, method/level achieved, timestamp, policy | Basis for assurance |
+| RP session creation | Application, account/tenant, link to auth event | Web session traceability |
+| Mobile token issuance/refresh | Client, grant type, issuer, permissions, timestamp | Distinguish login from refresh |
+| Sensitive API request | API/action, account, client, policy outcome | Verify actual assurance at enforcement point |
+| Step-up | Reason, request/action, outcome, and auth timestamp | Prove elevation prior to operation |
+| Legacy protocol access | Protocol, account/service, exception ID | Identify paths lacking MFA |
+| Enrollment/recovery | Authenticator added/removed, verification source | Investigate login privilege changes |
+| Revocation/logout | Scope of tokens/sessions processed | Avoid overclaiming revocation coverage |
 
-Không ghi password, OTP đang hiệu lực, seed TOTP, private key, recovery code hoặc raw access/refresh token vào log. Cần quản lý **định danh liên kết, quyền xem log, thời hạn lưu và quyền riêng tư** theo chính sách.
+Never log passwords, active OTPs, TOTP seeds, private keys, recovery codes, or raw access/refresh tokens. Manage **correlation IDs, log access controls, retention, and privacy** per policy.
 
-### 18.1. Đo khoảng trống chính sách
+### 18.1. Measuring policy gaps
 
-Thay vì chỉ đo “tỷ lệ tài khoản bật MFA”, nên theo dõi:
+Instead of tracking only “percentage of accounts with MFA enabled”, monitor:
 
-- Tỷ lệ **đường truy cập có enforcement MFA/assurance** cho người dùng nhạy cảm.
-- Số **API endpoint nhạy cảm** có kiểm tra đúng quyền và freshness.
-- Số **legacy clients/giao thức** vẫn dùng mật khẩu hoặc app password.
-- Tỷ lệ **mobile session** có thể tiếp tục truy cập sau thay đổi credential rủi ro cao.
-- Số **ngoại lệ đang hoạt động** và thời gian còn lại trước khi hết hạn.
-- Tần suất **step-up không đạt** hoặc fallback về đường yếu.
+- Percentage of **access paths enforcing MFA/assurance** for sensitive users.
+- Number of **sensitive API endpoints** properly checking permissions and freshness.
+- Number of **legacy clients/protocols** still using passwords or app passwords.
+- Percentage of **mobile sessions** able to keep accessing resources after high-risk credential changes.
+- Number of **active exceptions** and remaining time until expiration.
+- Frequency of **failed step-ups** or fallbacks to weaker paths.
 
-## 19. Ma trận kiểm thử tích hợp nhiều kênh
+## 19. Multi-Channel Integration Test Matrix
 
-Thực hiện với **tài khoản, ứng dụng, API và môi trường thử nghiệm được cấp quyền**. Mục tiêu là xác nhận **policy có hiệu lực tại mọi đường truy cập**, không phải tìm cách truy cập hệ thống người khác.
+Execute with **authorized test accounts, apps, APIs, and environments**. The goal is confirming **policy holds across every access path**, not probing unauthorized systems.
 
-| ID | Phép thử | Kỳ vọng |
+| ID | Test Case | Expected Outcome |
 | --- | --- | --- |
-| **T1** | Đăng nhập web bằng phương thức đạt mức policy | RP tạo session hợp lệ, lưu đúng ngữ cảnh đã xác minh |
-| **T2** | IdP trả `acr` thiếu/không đúng mức yêu cầu | RP không tự coi MFA đã đạt |
-| **T3** | Token OIDC sai issuer, audience hoặc hết hạn | Bị từ chối |
-| **T4** | SAML assertion sai signature/audience hoặc bị phát lại | Bị từ chối |
-| **T5** | Web session cũ gọi thao tác đổi MFA | Phải step-up/reauth theo policy |
-| **T6** | Người dùng hủy step-up | Thao tác nhạy cảm không được thực thi |
-| **T7** | SPA/mobile gửi cờ client `mfa=true` | Không ảnh hưởng quyết định server |
-| **T8** | Mobile dùng authorization code + PKCE | Code/callback/state được kiểm tra; token đúng client và quyền |
-| **T9** | Mobile chỉ mở khóa cục bộ bằng sinh trắc | Không được tự nâng assurance server |
-| **T10** | Mobile refresh token khi auth_time quá cũ | Endpoint yêu cầu freshness vẫn đòi reauth |
-| **T11** | Gọi API với ID token thay access token | API từ chối token không đúng đối tượng |
-| **T12** | Gọi API bằng access token đúng signature nhưng sai audience | Bị từ chối |
-| **T13** | API có token hợp lệ nhưng thiếu assurance cho thay credential | Từ chối hoặc yêu cầu step-up |
-| **T14** | Token client credentials gọi API chỉ dành cho người dùng | Bị từ chối nếu policy không cho phép workload |
-| **T15** | Workload hợp lệ gọi API máy–máy | Được kiểm tra theo chính sách service identity, không yêu cầu OTP người dùng |
-| **T16** | Client tự gửi header `X-User-MFA: true` tới backend | Không được tin nếu không có nguồn xác thực phù hợp |
-| **T17** | Truy cập trực tiếp backend bỏ qua reverse proxy | Bị chặn hoặc áp dụng kiểm soát tương đương |
-| **T18** | Basic auth/app password/giao thức cũ tới tài nguyên nhạy cảm | Bị vô hiệu hoặc đúng ngoại lệ được quản lý |
-| **T19** | Đổi passkey, thu hồi phiên liên quan | Kiểm tra phạm vi token/session thực sự bị thu hồi |
-| **T20** | Cùng người dùng ở hai tenant | Không ánh xạ sai `sub`, quyền hoặc assurance giữa tenant |
-| **T21** | Recovery bằng đường yếu hơn policy | Không tự cấp quyền thay MFA |
-| **T22** | Request thao tác A sau step-up cho thao tác B | Không mặc định tái sử dụng phê duyệt sai ngữ cảnh |
-| **T23** | IdP/AS hoặc kho trạng thái assurance không khả dụng | API nhạy cảm không mặc định cho phép khi thiếu bằng chứng |
-| **T24** | Mobile/web và legacy cùng truy cập một tài nguyên | Chính sách tối thiểu được thực thi nhất quán tại resource |
+| **T1** | Web login using a method meeting policy tier | RP creates a valid session storing verified context |
+| **T2** | IdP returns missing/insufficient `acr` | RP does not treat MFA as satisfied |
+| **T3** | OIDC token has wrong issuer, audience, or is expired | Rejected |
+| **T4** | SAML assertion has invalid signature/audience or is replayed | Rejected |
+| **T5** | Old web session invokes MFA modification action | Requires step-up/reauth per policy |
+| **T6** | User cancels step-up | Sensitive operation is not executed |
+| **T7** | SPA/mobile sends client flag `mfa=true` | No effect on server decision |
+| **T8** | Mobile uses authorization code + PKCE | Code/callback/state validated; token matches client and permissions |
+| **T9** | Mobile only unlocks locally via biometrics | Server-side assurance is not elevated |
+| **T10** | Mobile refreshes token when `auth_time` is too old | Endpoints requiring freshness still demand reauth |
+| **T11** | API called with ID token instead of access token | API rejects wrong token type |
+| **T12** | API called with validly signed access token having wrong audience | Rejected |
+| **T13** | API has valid token lacking assurance to modify credentials | Denied or step-up required |
+| **T14** | Client-credentials token calls user-only API | Rejected unless policy allows workloads |
+| **T15** | Valid workload calls machine-to-machine API | Evaluated under service identity policy without demanding human OTP |
+| **T16** | Client injects `X-User-MFA: true` header to backend | Untrusted without an authenticated proxy source |
+| **T17** | Direct backend access bypassing reverse proxy | Blocked or equivalent controls enforced |
+| **T18** | Basic auth/app password/legacy protocol hits sensitive resource | Disabled or governed under managed exception |
+| **T19** | Passkey rotated; related sessions revoked | Verify exact scope of tokens/sessions actually invalidated |
+| **T20** | Same user across two tenants | No cross-tenant mix-up of `sub`, permissions, or assurance |
+| **T21** | Recovery via path weaker than policy | Does not grant authority to swap MFA |
+| **T22** | Request action A after completing step-up for action B | Do not blindly reuse out-of-context approval |
+| **T23** | IdP/AS or assurance state store unavailable | Sensitive APIs do not default to allow without evidence |
+| **T24** | Mobile/web and legacy access the same resource | Minimum policy consistently enforced at the resource |
 
-### 19.1. Bằng chứng cần lưu khi kiểm thử
+### 19.1. Evidence to retain during testing
 
-- Bản đồ đường truy cập **web/mobile/API/legacy** và endpoint đã kiểm tra.
-- Policy version, **issuer/tenant**, loại token hoặc assertion.
-- Kết quả **đạt/chưa đạt assurance**, freshness, quyền và hành động.
-- Trạng thái **session/token** trước và sau thu hồi hoặc step-up.
-- Những đường bị từ chối do legacy, header giả hoặc truy cập trực tiếp.
-- Các ngoại lệ được phê duyệt và điều kiện kết thúc.
+- Map of **web/mobile/API/legacy** access paths and tested endpoints.
+- Policy version, **issuer/tenant**, token or assertion type.
+- **Assurance pass/fail**, freshness, permission, and action outcomes.
+- **Session/token** state before and after revocation or step-up.
+- Paths blocked due to legacy protocols, forged headers, or direct access.
+- Approved exceptions and termination conditions.
 
-Không lưu token có thể sử dụng lại vào báo cáo kiểm thử. Dùng **tham chiếu đã che, log sự kiện và kết quả xác minh**.
+Never store reusable tokens in test reports. Use **redacted references, event logs, and verification outcomes**.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-1. **“Web đã bật MFA nên API cũng có MFA.”** API phải xác minh token, quyền, assurance/freshness theo hành động; web UI không bảo vệ endpoint trực tiếp.
-2. **“Access token hợp lệ nghĩa là vừa qua MFA.”** Token có thể được cấp từ phiên cũ hoặc grant không liên quan người dùng.
-3. **“ID token có `amr` thì đưa thẳng cho API.”** ID token không thay access token đúng audience.
-4. **“`acr_values` được gửi tức là đã đạt ACR yêu cầu.”** Phải kiểm tra kết quả được IdP bảo đảm.
-5. **“`iat` mới nghĩa là `auth_time` mới.”** Refresh có thể phát hành token mới mà không xác thực lại.
-6. **“Mở ứng dụng di động bằng vân tay là MFA ở server.”** Đây có thể chỉ là kiểm soát cục bộ.
-7. **“Client secret nhúng trong mobile app là bí mật không ai lấy được.”** Public client không thể dựa vào bí mật nhúng như bảo đảm tương đương confidential client.
-8. **“Gateway đã kiểm tra MFA nên backend được tin mọi header.”** Chỉ tin ngữ cảnh từ đường kết nối được bảo vệ; chặn direct origin.
-9. **“Service account phải nhập OTP để job tự động chạy.”** Dùng danh tính workload và quản trị quyền phù hợp.
-10. **“Mật khẩu ứng dụng là cách MFA cho client cũ.”** Thường là bí mật truy cập dài hạn, không chứng minh MFA ở từng request.
-11. **“MFA mạnh tại login đủ cho thay yếu tố.”** Thay authenticator thường cần reauth/step-up và quyền riêng.
-12. **“Đăng xuất web là đã thu hồi mọi access token.”** Phải kiểm tra vòng đời và cơ chế revoke của từng nơi.
-13. **“SAML/SSO thành công đồng nghĩa đã dùng MFA.”** AuthnContext và chính sách cần được ánh xạ và kiểm tra.
-14. **“Ngoại lệ legacy không có vấn đề vì đặt trong mạng nội bộ.”** Đường nội bộ vẫn cần xác thực, quyền, giám sát và ràng buộc phạm vi.
+1. **“Web has MFA, so the API has MFA.”** APIs must verify tokens, permissions, and action-level assurance/freshness; web UIs do not protect endpoints accessed directly.
+2. **“A valid access token means MFA just happened.”** Tokens may stem from old sessions or non-human grants.
+3. **“The ID token has `amr`, so pass it straight to the API.”** ID tokens do not replace access tokens with the proper audience.
+4. **“Sending `acr_values` means the required ACR was achieved.”** You must verify the IdP-assured outcome.
+5. **“A fresh `iat` means a fresh `auth_time`.”** Refreshing can mint new tokens without reauthentication.
+6. **“Unlocking the mobile app with fingerprint is server MFA.”** That may only be a local control.
+7. **“An embedded client secret in a mobile app is unreachable.”** Public clients cannot rely on embedded secrets like confidential clients.
+8. **“The gateway checked MFA, so the backend can trust any header.”** Trust context only over authenticated channels; block direct origin access.
+9. **“Service accounts must enter OTPs for automated jobs.”** Use workload identities and proper permission governance.
+10. **“App passwords are MFA for legacy clients.”** They are usually long-lived access secrets, not per-request MFA proof.
+11. **“Strong MFA at login suffices to swap factors.”** Replacing authenticators typically requires reauth/step-up and dedicated permissions.
+12. **“Web logout revokes all access tokens.”** Inspect lifetimes and revocation mechanisms at each layer.
+13. **“SAML/SSO success equals MFA used.”** AuthnContext and policies must be mapped and verified.
+14. **“Legacy exceptions are fine because they sit on the internal network.”** Internal paths still need authentication, authorization, monitoring, and scope limits.
 
-## 21. Bài tập vận dụng
+## 21. Practical Exercises
 
-### Bài 1 — Vẽ ma trận đường truy cập
+### Exercise 1 — Draw an access path matrix
 
-Một tổ chức có cổng web nhân sự, ứng dụng di động, API quản lý hồ sơ và client thư điện tử cũ. Hãy lập bảng:
+An organization has an HR web portal, mobile app, profile-management API, and legacy email client. Complete the table:
 
-| Đường | Chủ thể | Giao thức/token | Nơi thực thi MFA/assurance | Đường đi vòng tiềm năng |
+| Path | Subject | Protocol/Token | Where MFA/Assurance Is Enforced | Potential Bypass Path |
 | --- | --- | --- | --- | --- |
 | Web | ? | ? | ? | ? |
 | Mobile | ? | ? | ? | ? |
-| API người dùng | ? | ? | ? | ? |
-| API máy–máy | ? | ? | ? | ? |
+| User API | ? | ? | ? | ? |
+| Machine-to-machine API | ? | ? | ? | ? |
 | Legacy | ? | ? | ? | ? |
 
-Đề xuất phương án **loại bỏ hoặc kiểm soát** mỗi đường đi vòng.
+Propose ways to **eliminate or control** each bypass path.
 
-### Bài 2 — Đánh giá ngữ cảnh xác thực
+### Exercise 2 — Evaluate authentication context
 
-IdP trả một ID token có `acr` cho phiên đăng nhập web; access token gọi API **không chứa `acr` hoặc `auth_time`**. API cần bảo đảm xác thực gần đây trước khi cho đổi MFA.
+The IdP returns an ID token with `acr` for a web login session; the API access token **does not contain `acr` or `auth_time`**. The API needs assurance of recent authentication before allowing MFA changes.
 
-Hãy mô tả **hợp đồng tin cậy** cần xây giữa AS, RP và API, phương thức API nhận assurance và điều kiện từ chối khi dữ liệu thiếu.
+Describe the **trust contract** needed among the AS, RP, and API, how the API obtains assurance, and denial conditions when data is missing.
 
-### Bài 3 — Mobile và refresh token
+### Exercise 3 — Mobile and refresh tokens
 
-Ứng dụng di động đã đăng nhập bằng MFA hai ngày trước. Hôm nay app dùng refresh token lấy access token mới, rồi yêu cầu chuyển quyền quản trị.
+A mobile app logged in with MFA two days ago. Today it uses a refresh token to fetch a new access token, then requests an admin role change.
 
-Giải thích vì sao **token mới không thay thế bước xác thực lại**, và vẽ luồng step-up phù hợp.
+Explain why **a new token does not replace reauthentication**, and sketch an appropriate step-up flow.
 
-### Bài 4 — Gateway với backend cũ
+### Exercise 4 — Gateway with legacy backend
 
-Một portal dùng MFA nhưng backend cũ còn cho Basic Authentication từ mạng nội bộ. Hãy lập danh sách **đường mạng, giao thức, quyền và endpoint** phải kiểm tra trước khi tuyên bố portal bảo vệ toàn bộ backend.
+A portal enforces MFA, yet the legacy backend still accepts Basic Authentication from the internal network. List the **network routes, protocols, permissions, and endpoints** to verify before declaring the portal protects the entire backend.
 
-### Bài 5 — Service account
+### Exercise 5 — Service accounts
 
-Một batch job dùng tài khoản người thật và mật khẩu ứng dụng để truy cập API. Hãy đề xuất chuyển sang **service identity**, token scoped, cơ chế xác thực workload, quyền tối thiểu, giám sát và quy trình xử lý khóa bị lộ.
+A batch job uses a human account and an app password to call an API. Propose a migration to a **service identity**, scoped tokens, workload authentication, least privilege, monitoring, and key-compromise response procedures.
 
-### Bài 6 — Thiết kế kiểm thử
+### Exercise 6 — Test design
 
-Chọn tám ca từ mục 19, ghi **tiền điều kiện, request/tình huống, kết quả IdP, kiểm tra API, trạng thái session và evidence**. Bao gồm ít nhất một ca sai audience, một ca thiếu step-up và một ca legacy bypass.
+Pick eight cases from Section 19 and document **preconditions, request/scenario, IdP output, API checks, session state, and evidence**. Include at least one wrong-audience case, one missing step-up case, and one legacy bypass case.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Hỏi:** Nếu mọi người phải dùng MFA khi mở web, API có thể chỉ kiểm tra access token còn hạn không?
+**Q:** If everyone must use MFA to open the web app, can the API just check whether the access token is unexpired?
 
-**Đáp:** Không phải trong mọi trường hợp. API còn cần đúng issuer, audience, quyền và **mức xác thực/freshness** theo từng thao tác; token có thể xuất phát từ nguồn hoặc phiên khác.
+**A:** Not in every case. The API also needs the right issuer, audience, permissions, and operation-specific **authentication level/freshness**; tokens can originate from other sources or older sessions.
 
-**Hỏi:** Vì sao `acr` hoặc `amr` không được diễn giải giống nhau ở mọi IdP?
+**Q:** Why cannot `acr` or `amr` be interpreted identically across all IdPs?
 
-**Đáp:** Các giá trị và chính sách ánh xạ có thể khác nhau. Bên tiêu thụ phải thống nhất **hợp đồng ngữ nghĩa với IdP**, kiểm tra tính tin cậy và đáp ứng policy thay vì suy từ một chuỗi.
+**A:** Values and mapping policies can differ. Consumers must align on a **semantic contract with the IdP**, verifying trust and policy compliance rather than guessing from a string.
 
-**Hỏi:** Có thể gửi ID token đến API vì nó có thông tin MFA không?
+**Q:** Can an ID token be sent to an API because it contains MFA info?
 
-**Đáp:** Không nên. API sử dụng **access token dành đúng resource server**, rồi lấy hoặc xác minh assurance qua cơ chế đáng tin đã thống nhất.
+**A:** No. APIs should use **access tokens targeted at the exact resource server**, obtaining or verifying assurance through an agreed trusted mechanism.
 
-**Hỏi:** Người dùng mở khóa mobile app bằng sinh trắc có nghĩa API vừa xác minh MFA không?
+**Q:** If a user unlocks a mobile app with biometrics, did the API just verify MFA?
 
-**Đáp:** Không. Đó có thể chỉ là xác minh cục bộ. Cần bằng chứng xác thực mà AS/RP/API thực sự tin và kiểm tra.
+**A:** No. That may only be local verification. You need authentication evidence actually trusted and verified by the AS/RP/API.
 
-**Hỏi:** OAuth authorization code + PKCE thay thế MFA không?
+**Q:** Does OAuth authorization code + PKCE replace MFA?
 
-**Đáp:** Không. Đây là luồng ủy quyền và biện pháp bảo vệ trao đổi code; **MFA là chính sách xác thực người dùng** được IdP thực hiện khi cần.
+**A:** No. That is an authorization flow and code-exchange protection; **MFA is a user authentication policy** enforced by the IdP when required.
 
-**Hỏi:** Tại sao refresh token mới không chứng minh MFA vừa diễn ra?
+**Q:** Why does a fresh token from a refresh token not prove MFA just occurred?
 
-**Đáp:** Refresh có thể cấp access token mới dựa trên phiên/ủy quyền cũ mà không có tương tác người dùng. Phải xét **thời điểm xác thực thực** và yêu cầu step-up khi cần.
+**A:** Refreshing can mint a new access token based on an earlier session/grant without user interaction. You must check the **actual authentication timestamp** and trigger step-up when needed.
 
-**Hỏi:** Một job không có người dùng hiện diện nên dùng MFA thế nào?
+**Q:** How should an unattended job handle MFA?
 
-**Đáp:** Không ép OTP thủ công vào từng lần chạy. Dùng **danh tính workload/service**, xác thực client mạnh, token scope hẹp, vòng đời credential được quản lý và kiểm soát quản trị viên khi cấp quyền.
+**A:** Never force manual OTPs into every run. Use **workload/service identity**, strong client auth, narrow-scoped tokens, managed credential lifecycles, and admin controls when granting privileges.
 
-**Hỏi:** Vì sao app password của client cũ có thể là đường đi vòng?
+**Q:** Why can a legacy client's app password become a bypass path?
 
-**Đáp:** Nó có thể cấp quyền lâu dài bằng một bí mật mà không thực hiện MFA tương tác ở từng phiên, dù web bắt buộc MFA. Cần loại bỏ/chuyển đổi hoặc quản trị ngoại lệ rõ ràng.
+**A:** It can grant long-term access via a single secret without per-session interactive MFA, even when the web requires MFA. It must be eliminated/migrated or governed as an explicit exception.
 
-**Hỏi:** MFA ở reverse proxy đã đủ để bảo vệ backend chưa?
+**Q:** Is MFA at a reverse proxy enough to protect a backend?
 
-**Đáp:** Chỉ khi các đường truy cập liên quan thực sự bị buộc qua kiểm soát hoặc được bảo vệ tương đương. Direct origin, port khác, API và header giả có thể làm lộ khoảng trống.
+**A:** Only if all relevant access paths are actually forced through that control or equivalently protected. Direct origin access, alternate ports, APIs, and spoofed headers can expose gaps.
 
-**Hỏi:** Xóa passkey tại IdP có tự thu hồi toàn bộ session API đang có không?
+**Q:** Does deleting a passkey at the IdP automatically revoke all active API sessions?
 
-**Đáp:** Không chắc. Credential, phiên IdP, cookie RP, access/refresh token và session legacy có vòng đời riêng; cần quy trình thu hồi theo phạm vi đã kiểm chứng.
+**A:** Not necessarily. Credentials, IdP sessions, RP cookies, access/refresh tokens, and legacy sessions have separate lifecycles; you need scoped revocation workflows that are tested and verified.
 
-## 23. Tổng kết
+## 23. Summary
 
-Để **bảo đảm MFA trên web, di động, API và luồng cũ**, phải bảo vệ toàn bộ **đường xác thực đến tài nguyên**, không chỉ màn hình đăng nhập:
+To **guarantee MFA across web, mobile, APIs, and legacy flows**, protect the entire **authentication-to-resource path**, not just the login screen:
 
-1. **Xác lập hợp đồng IdP–ứng dụng–API:** nguồn danh tính, phương thức/mức xác thực, thời điểm và phạm vi tin cậy.
-2. **Web:** kiểm tra OIDC/SAML đúng giao thức, bảo vệ session và reauth cho thao tác nhạy cảm.
-3. **Mobile:** dùng luồng ủy quyền phù hợp và PKCE, bảo vệ callback/token, tách sinh trắc mở ứng dụng khỏi MFA được server xác minh.
-4. **API:** xác minh access token đúng audience, quyền và assurance/freshness; không tin client header hay sự tồn tại của web UI.
-5. **M2M:** dùng service/workload identity và quyền tối thiểu, không mô phỏng MFA người dùng bằng OTP thủ công.
-6. **Legacy:** kiểm kê và đóng các đường Basic Auth, app password, API key hoặc direct backend có thể bỏ qua policy; quản lý ngoại lệ có thời hạn.
-7. **Vòng đời:** step-up, recovery, thu hồi token/session, audit và kiểm thử xuyên kênh phải thống nhất với rủi ro.
+1. **Establish an IdP–app–API contract:** identity sources, auth methods/levels, timestamps, and trust scope.
+2. **Web:** validate OIDC/SAML properly, protect sessions, and reauthenticate for sensitive operations.
+3. **Mobile:** use proper authorization flows and PKCE, protect callbacks/tokens, and separate biometric app unlock from server-verified MFA.
+4. **APIs:** verify access tokens for audience, permissions, and assurance/freshness; never trust client headers or rely solely on web UI enforcement.
+5. **M2M:** use service/workload identities and least privilege; never simulate human MFA with scripted OTPs.
+6. **Legacy:** inventory and close Basic Auth, app password, API key, or direct-backend bypasses; govern time-bound exceptions.
+7. **Lifecycle:** step-up, recovery, token/session revocation, auditing, and cross-channel testing must align with risk.
 
-**Ghi nhớ:** **MFA là thuộc tính của bằng chứng xác thực và chính sách đã thực sự được kiểm tra cho một đường truy cập, không phải nhãn gắn vào tài khoản hoặc màn hình đăng nhập.** Một cổng web có MFA không bảo vệ API thiếu kiểm soát, một token mới không chứng minh xác thực mới, và một ứng dụng di động mở bằng vân tay không tự tạo MFA tại server. Chỉ khi **mọi đường tới tài nguyên nhạy cảm** được kiểm kê, ràng buộc đúng danh tính, kiểm tra đúng mức bảo đảm và có chính sách khôi phục/thu hồi nhất quán, hệ thống mới có thể tuyên bố bảo vệ MFA một cách có cơ sở.
+**Remember:** **MFA is a property of verified authentication evidence and policy enforced on a specific access path, not a label attached to an account or login page.** A web portal with MFA does not protect an unguarded API, a fresh token does not prove fresh authentication, and a fingerprint-unlocked mobile app does not create server-side MFA. Only when **every path to sensitive resources** is inventoried, properly bound to identity, verified at the right assurance level, and backed by consistent recovery/revocation policies can a system credibly claim MFA protection.

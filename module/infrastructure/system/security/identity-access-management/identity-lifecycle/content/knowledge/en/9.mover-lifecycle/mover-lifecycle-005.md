@@ -1,79 +1,79 @@
-# Thay đổi địa điểm trong Mover lifecycle: cập nhật danh tính, quyền và điều kiện truy cập
+# Location Change in the Mover Lifecycle: Updating Identity, Access, and Conditions
 
-**Thay đổi địa điểm (location change)** là một biến cố thuộc **Mover lifecycle** khi nơi làm việc, cơ sở, khu vực phụ trách hoặc địa điểm được phép sử dụng tài nguyên của một danh tính thay đổi. Ví dụ, nhân viên chuyển từ văn phòng Hà Nội sang văn phòng Thành phố Hồ Chí Minh; nhà thầu chuyển sang cơ sở khách hàng khác; hoặc nhân sự làm việc tạm thời tại quốc gia khác theo thỏa thuận. Biến cố này có thể làm thay đổi **thuộc tính danh tính, quyền vào hệ thống, dữ liệu theo khu vực, truy cập mạng và ra vào cơ sở vật lý**, dù chức danh của người đó không đổi.
+**Location change** is a **Mover lifecycle** event occurring when an identity's workplace, facility, assigned region, or permitted resource-usage location changes. For example, an employee moves from the Hanoi office to the Ho Chi Minh City office; a contractor rotates to another client site; or staff work temporarily in another country under agreement. This event can alter **identity attributes, system access, regional data scopes, network access, and physical facility entry**, even when the person's job title stays the same.
 
-Trong **Identity and Access Management (IAM)**, một bản cập nhật địa chỉ đơn thuần không bảo đảm quyền đã đúng. Hệ thống cần biết **địa điểm nào là nguồn thông tin có thẩm quyền**, **thay đổi có hiệu lực khi nào**, **quyền nào cần cấp thêm và thu hồi**, **chính sách truy cập theo ngữ cảnh có còn phù hợp**, và **ứng dụng đích đã áp dụng thay đổi hay chưa**.
+In **Identity and Access Management (IAM)**, a simple address update does not guarantee permissions are right. The system must know **which location is the authoritative source**, **when the change takes effect**, **which permissions must be added and revoked**, **whether contextual access policies still fit**, and **whether target applications applied the change**.
 
-Bài học thuộc chương **Mover lifecycle** của mô-đun quản lý vòng đời danh tính **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Nội dung liên hệ mô hình **Joiner–Mover–Leaver (JML)**, từ xác minh và tạo tài khoản lúc gia nhập đến điều chỉnh quyền khi chuyển địa điểm và thu hồi quyền truy cập tồn dư khi địa điểm hoặc quan hệ làm việc không còn hợp lệ. Những thành phần **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** cùng tham gia bảo đảm quyền thực tế được cập nhật chính xác.
+This lesson belongs to the **Mover lifecycle** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** identity lifecycle module. The content connects to the **Joiner–Mover–Leaver (JML)** model, from verifying and creating accounts at onboarding to adjusting permissions upon location transfer and revoking residual access when a location or work relationship is no longer valid. Components such as **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** work together to ensure actual permissions are accurately updated.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **địa điểm công tác chính thức** với **vị trí truy cập mạng hoặc thiết bị tại thời điểm đăng nhập**.
-2. Xác định các biến cố chuyển địa điểm thường gặp, nguồn dữ liệu và thời điểm hiệu lực của từng biến cố.
-3. Tính **quyền cần thêm, quyền cần thu hồi và quyền giữ nguyên** khi người dùng chuyển cơ sở, khu vực hoặc quốc gia.
-4. Thiết kế luồng đồng bộ thuộc tính qua IAM, IdP, SSO, SCIM/API và kiểm tra quyền tại ứng dụng.
-5. Đánh giá tác động đến **RBAC, ABAC, conditional access, VPN/ZTNA, quyền ra vào vật lý, dữ liệu theo khu vực** và phiên truy cập.
-6. Phát hiện sai lệch trạng thái, quyền địa điểm cũ còn hiệu lực và các rủi ro kiểm toán hoặc quyền riêng tư.
-7. Đề xuất quy trình xử lý tình huống chuyển địa điểm vĩnh viễn, tạm thời hoặc làm việc từ xa.
+1. Distinguish **official work location** from **network or device access location at sign-in time**.
+2. Identify common location transfer events, data sources, and effective timing for each.
+3. Compute **permissions to add, revoke, and keep** when a user changes facilities, regions, or countries.
+4. Design attribute synchronization flows across IAM, IdP, SSO, SCIM/APIs and verify permissions in applications.
+5. Evaluate impacts on **RBAC, ABAC, conditional access, VPN/ZTNA, physical entry rights, regional data**, and active sessions.
+6. Detect state drift, lingering old-location permissions, and audit or privacy risks.
+7. Propose workflows for permanent transfers, temporary assignments, or remote work.
 
-## 2. “Địa điểm” trong IAM gồm nhiều khái niệm
+## 2. "Location" in IAM Encompasses Multiple Concepts
 
-Nếu cùng dùng một trường `location` cho mọi mục đích, hệ thống dễ đưa ra quyết định sai. Cần tách các loại thông tin:
+Using a single `location` field for every purpose easily leads to bad decisions. Separate these types of information:
 
-| Khái niệm | Ví dụ | Nguồn dữ liệu thường gặp | Có thể tác động đến |
+| Concept | Example | Common Data Source | Can Impact |
 |---|---|---|---|
-| **Địa điểm công tác chính thức** (*work location*) | Văn phòng Hà Nội | HR hoặc hệ thống quản lý nhà thầu | Quyền cơ sở, nhóm nội bộ, chính sách theo nơi làm việc |
-| **Cơ sở/văn phòng được phân công** (*site assignment*) | Site `HCM-02` | HR, cơ sở vật chất, sponsor được ủy quyền | Badge, mạng nội bộ, máy in, phòng lab |
-| **Khu vực nghiệp vụ** (*business region*) | Miền Nam | Hệ thống phân công kinh doanh hoặc owner dữ liệu | Phạm vi hồ sơ khách hàng, báo cáo, tenant |
-| **Quốc gia làm việc có thẩm quyền** | Việt Nam | HR/hợp đồng và nguồn có thẩm quyền liên quan | Quy tắc truy cập xuyên biên giới, kiểm soát dữ liệu |
-| **Địa điểm làm việc tạm thời** (*temporary assignment*) | Công tác tại Singapore 5 ngày | Đề nghị công tác/phê duyệt chính thức | Ngoại lệ có thời hạn, điều kiện truy cập |
-| **Địa điểm hiện tại của phiên** | Địa chỉ IP được suy ra ở một khu vực | Tín hiệu mạng/thiết bị khi đăng nhập | Phát hiện bất thường, conditional access |
-| **Địa chỉ liên lạc/cư trú** | Địa chỉ nhận thư | Hồ sơ cá nhân đã xác minh theo chính sách | Nghiệp vụ liên lạc, không mặc định cấp quyền |
+| **Official work location** | Hanoi Office | HR or contractor management system | Facility rights, internal groups, workplace-based policies |
+| **Assigned site/office** (*site assignment*) | Site `HCM-02` | HR, facilities, authorized sponsor | Badges, internal network, printers, labs |
+| **Business region** | South | Sales assignment system or data owner | Customer record scopes, reports, tenants |
+| **Authorized work country** | Vietnam | HR/contract and relevant authoritative sources | Cross-border access rules, data controls |
+| **Temporary work location** (*temporary assignment*) | 5-day trip to Singapore | Business travel request/official approval | Time-bound exceptions, access conditions |
+| **Current session location** | IP address inferred in a region | Network/device signals at login | Anomaly detection, conditional access |
+| **Contact/residential address** | Mailing address | Personal profile verified per policy | Correspondence, not default access grants |
 
-**Nguyên tắc quan trọng:** Vị trí suy ra từ IP, GPS hoặc điểm truy cập Wi-Fi **không đồng nghĩa** địa điểm làm việc chính thức. IP có thể bị ảnh hưởng bởi VPN, proxy, mạng doanh nghiệp, thiết bị di động hoặc cơ sở dữ liệu định vị chưa chính xác. Tín hiệu vị trí phiên hữu ích cho đánh giá rủi ro nhưng không tự nó sửa được thuộc tính HR hoặc cho phép người dùng có quyền vào dữ liệu của khu vực khác.
+**Key principle:** Location inferred from IP, GPS, or Wi-Fi access points **does not equal** official work location. IPs can be affected by VPNs, proxies, corporate networks, mobile devices, or inaccurate geolocation databases. Session location signals are useful for risk assessment, yet never autonomously alter HR attributes or grant access to another region's data.
 
-Ví dụ: An được điều chuyển chính thức từ Hà Nội vào Thành phố Hồ Chí Minh, nhưng đang đăng nhập khi đi công tác tại Đà Nẵng. `assignedSite=HCM-02` vẫn có thể là thông tin hợp lệ cho quyền nghiệp vụ; còn vị trí mạng hiện tại có thể là một tín hiệu để đánh giá rủi ro phiên.
+Example: An is officially transferred from Hanoi to Ho Chi Minh City, yet logs in during a business trip in Da Nang. `assignedSite=HCM-02` can remain valid for business permissions; meanwhile, current network location serves as a signal to assess session risk.
 
-### Địa điểm là thuộc tính, không phải danh tính mới
+### Location Is an Attribute, Not a New Identity
 
-Chuyển văn phòng thông thường **không phải tạo một người dùng mới**. Danh tính ổn định, lịch sử kiểm toán, tài khoản và phương thức xác thực có thể tiếp tục được sử dụng theo chính sách. Hệ thống cập nhật thuộc tính và quyền liên quan mà vẫn giữ khả năng truy vết **cùng một chủ thể trước và sau thay đổi**.
+A standard office move **does not create a new user**. Stable identity, audit history, accounts, and authentication methods can continue to be used per policy. The system updates attributes and related permissions while preserving traceability of **the same subject before and after the change**.
 
-Cần tránh tạo hai identity cho cùng một người chỉ vì mã văn phòng hoặc tên đăng nhập có thay đổi. Nếu hệ thống cũ ràng buộc account với site, phải đánh giá cách **di chuyển hoặc liên kết account an toàn**, tránh tạo tài khoản mồ côi.
+Avoid creating two identities for the same person just because an office code or username changes. If legacy systems bind accounts to sites, assess how to **migrate or link accounts safely** to avoid orphaned accounts.
 
-## 3. Những biến cố Mover có yếu tố địa điểm
+## 3. Mover Events with a Location Element
 
-| Biến cố | Bản chất thay đổi | Hệ quả IAM cần xem xét |
+| Event | Nature of Change | IAM Consequences to Consider |
 |---|---|---|
-| **Chuyển văn phòng vĩnh viễn** | Nơi làm việc chính thức thay đổi | Thu hồi quyền cơ sở cũ, cấp quyền cơ sở mới |
-| **Đổi khu vực phụ trách** | Vùng dữ liệu/nghiệp vụ thay đổi dù vẫn cùng văn phòng | Thay đổi ABAC scope, nhóm báo cáo, quyền khách hàng |
-| **Công tác ngắn hạn** | Có mặt tại địa điểm khác trong khoảng thời gian được duyệt | Quyền khách/cơ sở tạm thời, TTL và điều kiện phiên |
-| **Làm việc từ xa/hybrid** | Chính sách nơi làm việc thay đổi hoặc người dùng luân phiên địa điểm | Kiểm tra thiết bị, mạng và quyền truy cập theo chính sách |
-| **Chuyển giữa các quốc gia** | Nơi công tác và bối cảnh quản trị dữ liệu thay đổi | Đánh giá chính sách xuyên biên giới, phạm vi dữ liệu và cấp phép |
-| **Thay địa điểm của nhà thầu** | Cơ sở dự án hoặc phạm vi khách hàng thay đổi | Kiểm tra sponsor, site được phê duyệt, ngày hết hạn |
-| **Địa điểm đóng cửa/đổi mã** | Thay đổi cấu trúc tổ chức, không nhất thiết thay người | Di chuyển mapping site và quyền phụ thuộc, tránh bỏ sót |
-| **Tạm đình chỉ ra vào cơ sở** | Quyền vật lý bị giới hạn do sự kiện riêng | Xử lý badge và các hệ thống liên quan, không suy luận quyền số nếu không có chính sách |
+| **Permanent office transfer** | Official workplace changes | Revoke old facility rights, grant new facility rights |
+| **Business territory change** | Data/business region changes even in the same office | Update ABAC scope, reporting groups, customer access |
+| **Short-term business travel** | Present at another location for an approved period | Temporary guest/facility access, TTL, and session conditions |
+| **Remote/hybrid work** | Workplace policy changes or user rotates locations | Check device, network, and access rights per policy |
+| **Cross-country transfer** | Work country and data governance context change | Review cross-border policies, data scope, and licensing |
+| **Contractor site change** | Project site or client scope changes | Check sponsor, approved sites, expiration date |
+| **Site closure/re-coding** | Organizational structure change, not necessarily personnel change | Migrate site mappings and dependent rights without omissions |
+| **Facility entry suspension** | Physical rights restricted by a separate event | Handle badges and related systems; do not infer digital permissions without policy |
 
-Mỗi biến cố cần ghi rõ **địa điểm cũ, địa điểm mới, loại thay đổi, ngày hiệu lực, thời hạn nếu tạm thời và nguồn chấp thuận**. Với trường hợp công tác, một quyền tạm thời có thể tồn tại song song với quyền nơi làm việc chính trong thời hạn cho phép; còn chuyển vĩnh viễn thường yêu cầu rà soát và thu hồi quyền địa điểm cũ.
+Each event should clearly state **old location, new location, change type, effective date, duration if temporary, and approval source**. For business travel, temporary access may coexist with primary workplace rights for the permitted window; permanent transfers generally require reviewing and revoking old-location permissions.
 
-## 4. Nguồn thông tin có thẩm quyền và chất lượng dữ liệu
+## 4. Authoritative Sources and Data Quality
 
-Mover theo địa điểm thường khởi đầu từ **HR**, hệ thống quản lý nhà thầu (VMS), quản lý cơ sở, hệ thống phân công dự án hoặc nguồn nghiệp vụ được chỉ định. Tổ chức cần phân định hệ thống nào **có thẩm quyền cập nhật từng thuộc tính**, thay vì chọn dữ liệu đến cuối cùng.
+Location-driven Movers typically originate from **HR**, a Vendor Management System (VMS), facilities management, project assignment systems, or designated business sources. The organization must define which system has **authority to update each attribute**, rather than picking whichever record arrives last.
 
-| Thuộc tính | Ví dụ | Câu hỏi cần xác minh |
+| Attribute | Example | Verification Questions |
 |---|---|---|
-| `personId` | `P-2048` | Có phải định danh ổn định của cùng cá nhân? |
-| `previousSiteId` | `HN-01` | Trạng thái cũ đã được ghi nhận đáng tin cậy? |
-| `newSiteId` | `HCM-02` | Site có tồn tại, đang hoạt động và được phép? |
-| `businessRegion` | `south` | Khu vực nghiệp vụ có đổi theo site hay là thuộc tính riêng? |
-| `effectiveAt` | Mốc thay đổi có múi giờ rõ | Quyền mới và quyền cũ phải xử lý vào thời điểm nào? |
-| `temporaryUntil` | Ngày hết hạn công tác | Quyền tạm thời có tự thu hồi? |
-| `approvalReference` | Mã quyết định điều chuyển | Ai chấp thuận và với phạm vi nào? |
-| `eventVersion` | Phiên bản hoặc số thứ tự biến cố | Có nguy cơ sự kiện cũ ghi đè dữ liệu mới? |
-| `sponsorId` | Chủ nhiệm dự án | Có cần phê duyệt lại với nhà thầu? |
+| `personId` | `P-2048` | Is this the stable identifier of the same individual? |
+| `previousSiteId` | `HN-01` | Was the prior state reliably recorded? |
+| `newSiteId` | `HCM-02` | Does the site exist, is it active, and is it permitted? |
+| `businessRegion` | `south` | Does the business region change with the site or is it independent? |
+| `effectiveAt` | Change timestamp with clear timezone | When must new and old permissions be processed? |
+| `temporaryUntil` | Trip expiration date | Will temporary permissions auto-revoke? |
+| `approvalReference` | Transfer decision ID | Who approved and with what scope? |
+| `eventVersion` | Event version or sequence number | Is there risk of stale events overwriting newer data? |
+| `sponsorId` | Project lead | Is re-approval needed for a contractor? |
 
-Một ví dụ sự kiện nghiệp vụ đã được chuẩn hóa, **không phải schema chuẩn bắt buộc**:
+Example of a normalized business event, **not a mandatory standard schema**:
 
 ~~~json
 {
@@ -89,98 +89,98 @@ Một ví dụ sự kiện nghiệp vụ đã được chuẩn hóa, **không ph
 }
 ~~~
 
-Định dạng thời gian cần nhất quán theo múi giờ và mốc nghiệp vụ được chấp thuận. Nên giữ **định danh site chuẩn** tách khỏi tên hiển thị như “HCM”, “TP.HCM” hay “Ho Chi Minh City”; nếu không, việc so khớp bằng chuỗi tự do dễ gây lỗi.
+Time formats must be consistent across timezones and approved business milestones. Keep **canonical site identifiers** separate from display names like "HCM", "TP.HCM", or "Ho Chi Minh City"; otherwise, free-text string matching easily causes errors.
 
-**Chất lượng dữ liệu quyết định chất lượng quyền.** Nếu site mới chưa được ánh xạ trong danh mục địa điểm hoặc dữ liệu mâu thuẫn, IAM nên giữ yêu cầu ở trạng thái cần xử lý, không tự gán một site mặc định có quyền rộng.
+**Data quality dictates access quality.** If a new site is not yet mapped in the location catalog or data conflicts, IAM should hold the request for handling rather than defaulting to a broadly privileged site.
 
-## 5. Quy trình xử lý thay đổi địa điểm từ đầu đến cuối
+## 5. End-to-End Location Change Workflow
 
-Một mô hình thực tế gồm:
+A practical model comprises:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn có thẩm quyền<br/>HR / VMS / site owner"] --> B["Nhận biến cố địa điểm<br/>ID, site cũ/mới, thời gian"]
-    B --> C{"Hợp lệ, đúng chủ thể<br/>và đúng phiên bản?"}
-    C -->|Chưa| X["Dừng / xử lý sai lệch<br/>không tự cấp quyền"]
-    C -->|Có| D["Tính trạng thái và quyền mong muốn<br/>RBAC / ABAC / ngoại lệ"]
-    D --> E["Xác định quyền cần thêm,<br/>cần thu hồi, giữ nguyên"]
-    E --> F["Áp thay đổi vào IdP,<br/>nhóm, app, mạng và badge"]
-    F --> G["Readback từng hệ thống<br/>quyền hiệu dụng và trạng thái"]
-    G --> H{"Đã khớp trạng thái<br/>và mốc hiệu lực?"}
-    H -->|Có| I["Lưu bằng chứng và thông báo<br/>Mover hoàn tất"]
-    H -->|Chưa| J["Báo lỗi, theo dõi, đối soát<br/>theo chính sách"]
+    A["Authoritative source<br/>HR / VMS / site owner"] --> B["Receive location event<br/>ID, old/new site, timing"]
+    B --> C{"Valid, right subject,<br/>and right version?"}
+    C -->|No| X["Stop / handle discrepancy<br/>do not auto-grant access"]
+    C -->|Yes| D["Compute desired state and access<br/>RBAC / ABAC / exceptions"]
+    D --> E["Determine permissions to add,<br/>revoke, keep"]
+    E --> F["Apply changes to IdP,<br/>groups, apps, network, and badge"]
+    F --> G["Read back each system<br/>effective access and state"]
+    G --> H{"Matches desired state<br/>and effective timing?"}
+    H -->|Yes| I["Store evidence and notify<br/>Mover complete"]
+    H -->|No| J["Report error, track, reconcile<br/>per policy"]
     J --> F
-    I --> K["Rà soát định kỳ / Leaver<br/>thu hồi quyền tồn dư"]
+    I --> K["Periodic review / Leaver<br/>revoke residual access"]
 ~~~
 
-### Bước 1 — Nhận và xác minh biến cố
+### Step 1 — Receive and Verify Event
 
-Kiểm tra người chuyển địa điểm đang có trạng thái hợp lệ, thông tin sự kiện không lỗi thời, site mới có trong danh mục được công nhận và ngày hiệu lực được xác nhận. Với contractor, cần kiểm tra **engagement, sponsor và địa điểm được phép** còn hiệu lực.
+Verify that the relocating person has a valid status, event details are not stale, the new site exists in the recognized catalog, and the effective date is confirmed. For contractors, check that **engagement, sponsor, and permitted sites** remain active.
 
-Không nên để một sự kiện cũ đến trễ ghi đè site đã được cập nhật gần hơn. Dùng phiên bản từ nguồn, dấu thời gian đáng tin cậy, trạng thái hiện hành và cơ chế đối soát.
+Do not let a late older event overwrite a more recently updated site. Use source versions, trusted timestamps, current state, and reconciliation mechanisms.
 
-### Bước 2 — Xác định tác động đến quyền
+### Step 2 — Determine Access Impact
 
-Cần phân biệt quyền gắn với **vai trò**, **site**, **khu vực dữ liệu**, **điều kiện truy cập** và **ngoại lệ tạm thời**. Chuyển địa điểm không nhất thiết làm thay đổi toàn bộ vai trò, nhưng có thể làm thay đổi những quyền được suy ra từ thuộc tính.
+Distinguish permissions tied to **role**, **site**, **data region**, **access conditions**, and **temporary exceptions**. A location change does not necessarily alter the entire role, yet may change attribute-derived permissions.
 
-Ví dụ, nhân viên kế toán vẫn giữ vai trò `finance_analyst`, nhưng quyền xem chứng từ của cơ sở `HN-01` phải chuyển thành quyền tương ứng của `HCM-02` nếu chính sách tổ chức quy định quyền dữ liệu theo cơ sở.
+For instance, an accountant retains the `finance_analyst` role, yet viewing vouchers for facility `HN-01` must switch to corresponding permissions for `HCM-02` if organizational policy scopes data by site.
 
-### Bước 3 — Lập kế hoạch thêm và thu hồi
+### Step 3 — Plan Additions and Revocations
 
-Tránh mô hình **chỉ thêm nhóm site mới**. Một kế hoạch Mover phải tính cả quyền cần loại bỏ khỏi site cũ.
+Avoid the **"only add the new site group"** model. A Mover plan must also calculate permissions to remove from the old site.
 
-Nếu hệ thống phải hỗ trợ chuyển công việc không gián đoạn, có thể tổ chức việc cấp/thu hồi theo **mốc hiệu lực và cửa sổ được phê duyệt**, nhưng không tự kéo dài quyền nhạy cảm ngoài chính sách. Những thao tác phụ thuộc cần có chủ sở hữu và phương án xử lý thất bại.
+If the system must support uninterrupted work transition, grants/revocations can be staged per **effective milestones and approved windows**, while never extending sensitive access outside policy. Dependent operations need owners and failure-handling paths.
 
-### Bước 4 — Thực thi qua hệ thống liên quan
+### Step 4 — Execute Across Relevant Systems
 
-Tùy hệ thống, có thể gồm:
+Depending on systems, this may include:
 
-- Cập nhật thuộc tính site/khu vực tại IAM và IdP.
-- Điều chỉnh nhóm hoặc role điều khiển quyền ứng dụng.
-- Đồng bộ thuộc tính, user/group qua SCIM hoặc API phù hợp.
-- Sửa phạm vi truy cập dữ liệu nghiệp vụ, phân vùng hoặc tenant.
-- Cập nhật VPN, ZTNA, chính sách thiết bị và truy cập mạng theo vị trí làm việc được phê duyệt.
-- Cấp quyền ra vào cơ sở mới và thu hồi quyền badge/cơ sở cũ.
-- Rà soát quyền chia sẻ trực tiếp, quyền trong repo, môi trường cloud, hệ thống vận hành hoặc công cụ đặc thù của site.
+- Updating site/region attributes in IAM and the IdP.
+- Adjusting groups or roles controlling application permissions.
+- Syncing attributes and users/groups via SCIM or suitable APIs.
+- Adjusting business data scopes, partitions, or tenants.
+- Updating VPN, ZTNA, device policies, and network access per approved work location.
+- Provisioning entry to the new facility and revoking old badge/facility access.
+- Reviewing direct file shares, repository permissions, cloud environments, operational systems, or site-specific tools.
 
-### Bước 5 — Đối soát và thông báo
+### Step 5 — Reconcile and Notify
 
-Chỉ tuyên bố hoàn tất khi các đích bắt buộc đã được xác minh. Nếu IdP đã cập nhật nhưng ứng dụng chưa thay đổi quyền, trạng thái tổng hợp vẫn là **đang đồng bộ hoặc lỗi một phần**.
+Declare completion only when mandatory targets are verified. If the IdP has updated yet applications have not altered permissions, the aggregate status remains **syncing or partial failure**.
 
-Người dùng cần được hướng dẫn nơi làm việc mới sẽ dùng những ứng dụng/kết nối nào và khi nào quyền mới có hiệu lực. Helpdesk cần thấy trạng thái từng đích, không chỉ một nhãn “đã chuyển địa điểm”.
+Users need guidance on which apps/connections to use at the new workplace and when new rights take effect. Helpdesk needs per-target status visibility, not just a "location transferred" label.
 
-## 6. Tính lại quyền: thêm, giữ và thu hồi
+## 6. Recalculating Access: Add, Keep, and Revoke
 
-Giả sử trước khi chuyển, một nhân viên có các quyền:
+Suppose before transferring, an employee holds:
 
 ~~~text
-Hiện tại:
+Current:
   base.email.use
   finance.invoice.read@HN-01
   building.entry@HN-01
   network.internal@HN-01
 
-Quyền mong muốn sau chuyển:
+Desired after transfer:
   base.email.use
   finance.invoice.read@HCM-02
   building.entry@HCM-02
   network.internal@HCM-02
 
-Quyền thêm:
+To add:
   finance.invoice.read@HCM-02
   building.entry@HCM-02
   network.internal@HCM-02
 
-Quyền thu hồi:
+To revoke:
   finance.invoice.read@HN-01
   building.entry@HN-01
   network.internal@HN-01
 
-Quyền giữ:
+To keep:
   base.email.use
 ~~~
 
-Về khái niệm:
+Conceptually:
 
 ~~~text
 add    = desired - effective
@@ -188,17 +188,17 @@ revoke = effective - desired
 keep   = desired ∩ effective
 ~~~
 
-Nhưng **effective access** có thể hình thành từ nhiều nguồn: nhóm RBAC, điều kiện ABAC, gán trực tiếp, nhóm lồng nhau, chia sẻ tài nguyên hoặc ngoại lệ có hạn. Không nên xóa một quyền hợp lệ đang được một **engagement khác** bảo trợ. Tốt nhất quản lý **nguồn cấp quyền (grant provenance)** để phân biệt quyền site cũ cần thu hồi với quyền độc lập vẫn hợp lệ.
+However, **effective access** can stem from multiple sources: RBAC groups, ABAC conditions, direct grants, nested groups, resource sharing, or time-bound exceptions. Do not delete a valid permission sponsored by **another active engagement**. Ideally track **grant provenance** to distinguish old-site permissions needing revocation from independent rights still valid.
 
-### 6.1. RBAC theo site
+### 6.1. Site-Based RBAC
 
-Tổ chức có thể dùng role `site_hn_staff` và `site_hcm_staff`. Mover cần thay role theo quyết định của nguồn có thẩm quyền. RBAC dễ hiểu nhưng có thể sinh quá nhiều role nếu tổ hợp site × phòng ban × dự án × môi trường quá lớn.
+Organizations may use `site_hn_staff` and `site_hcm_staff` roles. Mover must swap roles per authoritative source decisions. RBAC is easy to understand, yet can spawn too many roles if site × department × project × environment combinations grow too large.
 
-### 6.2. ABAC theo thuộc tính
+### 6.2. Attribute-Based ABAC
 
-ABAC có thể dùng `assignedSite`, `businessRegion`, `engagementStatus`, thuộc tính tài nguyên và ngữ cảnh để giới hạn quyền. Điều này hữu ích khi vai trò công việc không đổi nhưng phạm vi dữ liệu đổi theo địa điểm.
+ABAC can use `assignedSite`, `businessRegion`, `engagementStatus`, resource attributes, and context to constrain permissions. This helps when job roles stay constant while data scopes shift by location.
 
-Ví dụ **mã giả**, không phải policy triển khai hoàn chỉnh:
+**Pseudocode** example, not a complete production policy:
 
 ~~~python
 def can_view_site_document(user, document, session, now):
@@ -219,245 +219,245 @@ def can_view_site_document(user, document, session, now):
     return True
 ~~~
 
-Nếu người dùng đã đổi sang `HCM-02`, request đọc chứng từ của `HN-01` không còn đáp ứng điều kiện site, trừ khi một chính sách hợp lệ khác cho phép. ABAC cần được **thực thi ở API và truy vấn dữ liệu**, không chỉ dựa vào nút giao diện.
+If the user switched to `HCM-02`, requests to read `HN-01` vouchers no longer meet the site condition unless another valid policy permits it. ABAC must be **enforced at APIs and data queries**, not merely by hiding UI buttons.
 
-### 6.3. Không suy diễn site từ vai trò một cách máy móc
+### 6.3. Do Not Mechanically Infer Site from Role
 
-Một người giữ chức danh `regional_manager` có thể cần nhiều site; một nhà thầu kỹ thuật có thể chỉ được vào phòng máy của site được bảo trợ. Quyền phải bám **phạm vi nhiệm vụ thực sự**, chính sách dữ liệu và các phê duyệt, không chỉ ánh xạ “mỗi người = đúng một site” nếu nghiệp vụ cho phép nhiều site.
+Someone holding `regional_manager` may need multiple sites; a technical contractor might only enter server rooms of a sponsored site. Permissions must adhere to **actual duty scope**, data policies, and approvals rather than mapping "one person = one site" if business operations allow multiple sites.
 
-## 7. IdP, SSO, SCIM và application entitlement
+## 7. IdP, SSO, SCIM, and Application Entitlements
 
-**IdP** thường lưu nhóm hoặc thuộc tính hỗ trợ đăng nhập, còn **SSO** liên kết xác thực đến ứng dụng. **SCIM** hỗ trợ đồng bộ user/group khi đích triển khai tương thích. Tuy nhiên, thay đổi site không tự động cập nhật mọi quyền chỉ vì một trường tại IdP đã đổi.
+The **IdP** commonly stores groups or attributes supporting sign-in, while **SSO** federates authentication to applications. **SCIM** supports user/group sync where targets implement compatible endpoints. Yet a site change does not automatically update every permission just because an IdP field changed.
 
-| Lớp | Ví dụ thay đổi | Bằng chứng cần kiểm tra |
+| Layer | Example Change | Evidence to Check |
 |---|---|---|
-| **HR/VMS** | `assignedSite=HCM-02` hiệu lực từ ngày mới | Nguồn, quyết định và thời gian |
-| **IAM policy** | Quyền HN bị bỏ, HCM được tính theo chính sách | Bộ quyền mong muốn và lý do |
-| **IdP** | Nhóm site hoặc thuộc tính liên quan đổi | Account/nhóm/claim hiện hành |
-| **SCIM/API** | Thuộc tính hoặc nhóm được đồng bộ tới ứng dụng | Kết quả readback của account đích |
-| **Ứng dụng** | Quyền dữ liệu theo site và hành động được cập nhật | Kiểm tra authorization thực tế |
-| **SSO/session** | Token/claim cũ có thể vẫn chứa site trước đó | Chính sách làm mới phiên, thời gian token, thu hồi khi cần |
-| **VPN/ZTNA/badge** | Mạng và quyền cơ sở thay đổi | Trạng thái thực tế ở thiết bị/hệ thống ra vào |
+| **HR/VMS** | `assignedSite=HCM-02` effective from new date | Source, decision, and timing |
+| **IAM policy** | HN rights dropped, HCM computed per policy | Desired permission set and rationale |
+| **IdP** | Site groups or related attributes changed | Current account/groups/claims |
+| **SCIM/API** | Attributes or groups synced to app | Target account readback result |
+| **Application** | Site data permissions and actions updated | Actual authorization check |
+| **SSO/session** | Issued tokens/claims may still contain prior site | Session refresh policy, token TTL, revocation when needed |
+| **VPN/ZTNA/badge** | Network and facility rights change | Actual state in access devices/systems |
 
-SCIM User có thể có thông tin địa chỉ theo schema, nhưng **địa chỉ liên lạc không nhất thiết là thuộc tính site có thẩm quyền để phân quyền**. Các trường tùy biến như `assignedSiteId` cần schema extension, mapping hoặc API phù hợp từng nền tảng. Không suy đoán khả năng đồng bộ của một ứng dụng chỉ từ việc nó “có SCIM”.
+A SCIM User may carry address fields per schema, yet **contact address is not necessarily the authoritative site attribute for authorization**. Custom fields such as `assignedSiteId` require schema extensions, mappings, or platform-specific APIs. Never assume an application's sync capability solely from it "having SCIM."
 
-Đặc biệt, một **SSO token đã phát hành** có thể phản ánh thuộc tính trước khi chuyển. Cần xác định khi nào ứng dụng kiểm tra lại quyền/thuộc tính, thời hạn token, cơ chế cập nhật phiên và mức rủi ro. Với quyền nhạy cảm bị thu hồi, không thể chỉ chờ người dùng đăng nhập lại nếu chính sách yêu cầu ngừng truy cập sớm hơn.
+In particular, an **already-issued SSO token** may reflect attributes prior to the transfer. Determine when applications re-check permissions/attributes, token lifetimes, session update mechanisms, and risk levels. When sensitive access is revoked, you cannot merely wait for the user to log in again if policy demands terminating access sooner.
 
-## 8. Conditional access và tín hiệu vị trí đăng nhập
+## 8. Conditional Access and Sign-In Location Signals
 
-**Conditional access** áp điều kiện truy cập dựa trên ngữ cảnh như mức xác thực, thiết bị, mạng, rủi ro phiên và đôi khi khu vực kết nối. **Location change chính thức** có thể yêu cầu cập nhật quy tắc truy cập theo địa điểm, nhưng không nên nhầm với **phát hiện thay đổi vị trí IP**.
+**Conditional access** enforces access conditions based on context such as authentication assurance, device, network, session risk, and sometimes connection region. An **official location change** may require updating location-based access rules, yet must not be confused with **IP location change detection**.
 
-Ví dụ:
+Examples:
 
-- Nhân viên đã chuyển văn phòng từ Hà Nội đến HCM: quyền cơ sở mới được cấp theo nguồn HR; đăng nhập qua một IP tại Hà Nội trong chuyến công tác chưa đủ để kết luận dữ liệu HR sai.
-- Một phiên xuất hiện từ mạng không quen thuộc: IdP có thể yêu cầu xác thực bổ sung hoặc chặn theo chính sách, dù site công tác không thay đổi.
-- Tín hiệu “di chuyển bất khả thi” (*impossible travel*) là **dấu hiệu rủi ro cần đánh giá**; VPN, proxy, định vị IP sai hoặc tuyến mạng có thể tạo cảnh báo giả.
+- An employee moved offices from Hanoi to HCMC: new facility rights are granted per HR source; signing in via a Hanoi IP during a business trip is not enough to conclude HR data is wrong.
+- A session appears from an unfamiliar network: the IdP may require step-up authentication or block per policy, even when work site did not change.
+- An "impossible travel" signal is a **risk indicator needing evaluation**; VPNs, proxies, inaccurate IP geolocation, or network routing can trigger false alerts.
 
-| Tín hiệu | Vai trò phù hợp | Không nên dùng để |
+| Signal | Appropriate Role | Should Not Be Used To |
 |---|---|---|
-| Site HR được phê duyệt | Thuộc tính nghiệp vụ chính thức | Đoán vị trí vật lý hiện tại chính xác |
-| Quốc gia công tác được xác nhận | Đánh giá chính sách dữ liệu và quyền theo phạm vi | Thay thế kiểm tra quyền trong ứng dụng |
-| IP/geolocation của phiên | Tín hiệu điều kiện truy cập và phát hiện bất thường | Tự đổi phòng ban/site trong HR |
-| Thiết bị được quản lý | Điều kiện bảo vệ truy cập | Chứng minh vị trí làm việc theo hợp đồng |
-| Kết quả MFA/step-up | Tăng độ tin cậy phiên theo chính sách | Tự cấp quyền dữ liệu site khác |
+| Approved HR site | Official business attribute | Guess exact current physical coordinates |
+| Confirmed work country | Evaluate data policies and scoped access | Replace in-app authorization checks |
+| Session IP/geolocation | Conditional access signal and anomaly detection | Autonomously alter HR department/site |
+| Managed device | Access protection condition | Prove contractual work location |
+| MFA/step-up result | Elevate session trust per policy | Auto-grant access to another site's data |
 
-Tổ chức cần cân bằng khả năng phòng vệ với **quyền riêng tư và tính chính xác của tín hiệu vị trí**. Không thu thập vị trí GPS liên tục chỉ vì có yêu cầu phân quyền theo site nếu mục tiêu có thể đạt được bằng dữ liệu phân công được phê duyệt.
+Organizations must balance defense capabilities with **privacy and location signal accuracy**. Do not collect continuous GPS coordinates solely because site-based authorization is required if approved assignment data achieves the objective.
 
-## 9. Truy cập vật lý, mạng và tài nguyên theo site
+## 9. Physical Access, Network, and Site-Scoped Resources
 
-Thay đổi địa điểm có thể tác động đồng thời đến truy cập số và vật lý:
+Location changes can simultaneously impact digital and physical access:
 
-| Tài nguyên | Có thể cần thêm | Có thể cần thu hồi |
+| Resource | May Need Adding | May Need Revoking |
 |---|---|---|
-| **Thẻ ra vào/khóa cửa** | Cửa, tầng, phòng lab tại cơ sở mới | Cửa và khu vực hạn chế của cơ sở cũ |
-| **Mạng doanh nghiệp/VPN/ZTNA** | Chính sách kết nối đến dịch vụ mới phù hợp vai trò | Nhóm mạng/VPN cũ chỉ dùng cho site trước |
-| **Máy chủ và hệ thống vận hành** | Hệ thống phụ trách tại site mới | Quyền SSH, console, jump host cũ |
-| **Ứng dụng nghiệp vụ** | Dữ liệu hoặc workflow vùng mới | Khách hàng, chứng từ, ticket vùng cũ |
-| **Chia sẻ tài liệu/kho mã** | Nhóm/không gian dự án mới | Truy cập tài liệu site trước không còn hợp lệ |
-| **Thiết bị và ngoại vi** | Máy in, ứng dụng họp, thiết bị phòng lab theo nhu cầu | Thiết bị chỉ gắn với site cũ |
+| **Access badges/door locks** | Doors, floors, labs at new facility | Doors and restricted zones at old facility |
+| **Corporate network/VPN/ZTNA** | Connection policies to new services matching role | Old network/VPN groups used only for prior site |
+| **Servers and ops systems** | Systems managed at the new site | Old SSH, console, jump host access |
+| **Business applications** | New region data or workflows | Old region customers, vouchers, tickets |
+| **Document shares/code repos** | New project spaces/groups | No longer valid prior-site document access |
+| **Devices and peripherals** | Printers, meeting apps, lab gear as needed | Devices bound solely to the old site |
 
-**Badge và account số thường do các hệ thống khác nhau quản lý.** Một Mover có thể đã được cập nhật trong IdP nhưng thẻ ra vào cơ sở cũ vẫn hoạt động. Cần xác định **owner của từng hệ thống**, cách nhận sự kiện và điều kiện readback.
+**Badges and digital accounts are often managed by different systems.** A Mover might be updated in the IdP while the old facility's entry badge still works. Identify **each system's owner**, event intake method, and readback conditions.
 
-Ngược lại, không nhất thiết phải thu hồi mọi quyền truy cập mạng khi đổi văn phòng; một số quyền là quyền tổ chức toàn cầu. Chỉ thay đổi những phần mà chính sách và căn cứ nghiệp vụ gắn với site.
+Conversely, it is not always necessary to revoke every network permission upon changing offices; some permissions are global organizational rights. Change only what policy and business justification tie to the site.
 
-## 10. Chuyển địa điểm vĩnh viễn, tạm thời và đa địa điểm
+## 10. Permanent, Temporary, and Multi-Site Transfers
 
-### 10.1. Chuyển vĩnh viễn
+### 10.1. Permanent Transfer
 
-**Tình huống:** Nhân viên An từ văn phòng `HN-01` chuyển tới `HCM-02` vào ngày 01/12.
+**Scenario:** Employee An moves from `HN-01` office to `HCM-02` on 01/12.
 
-Quy trình mong muốn:
+Desired workflow:
 
-1. HR xác nhận điều chuyển và mốc hiệu lực.
-2. IAM tính nhóm/quyền site mới, thu hồi nhóm/quyền chỉ hợp lệ ở site cũ.
-3. Cập nhật thuộc tính site, danh sách ứng dụng, VPN và badge theo từng hệ thống.
-4. Xác nhận quyền dữ liệu HCM hoạt động đúng, quyền HN đã hết hiệu lực nếu không còn căn cứ.
-5. Thông báo cách truy cập cơ sở mới và trạng thái các hệ thống cần người dùng kích hoạt lại.
+1. HR confirms transfer and effective milestone.
+2. IAM computes new site groups/permissions and revokes groups/permissions valid only at the old site.
+3. Updates site attributes, app lists, VPN, and badges per system.
+4. Confirms HCMC data access works accurately and HN access has ceased if no basis remains.
+5. Notifies how to access the new facility and status of systems requiring user reactivation.
 
-Việc cấp trước một số tài nguyên để sẵn sàng ngày đầu phải được kiểm soát về **thời điểm có hiệu lực**; không mặc nhiên có khoảng trùng quyền dài ngày.
+Pre-provisioning certain resources for day-one readiness must be controlled by **effective timing**; do not default to long multi-day permission overlaps.
 
-### 10.2. Công tác ngắn hạn
+### 10.2. Short-Term Business Travel
 
-**Tình huống:** An làm việc ba ngày tại văn phòng Hà Nội rồi trở lại HCM.
+**Scenario:** An works three days at the Hanoi office before returning to HCMC.
 
-Ở đây **site công tác chính thức có thể không đổi**. Tổ chức có thể cấp quyền thẻ khách hoặc quyền phòng họp tại HN với thời hạn ngắn, thay vì gán lại tất cả quyền nghiệp vụ theo site và rồi đảo ngược.
+Here the **official work site may stay unchanged**. The organization can grant visitor badge rights or meeting room access in HN with a short duration, instead of reassigning all site-based business permissions and reversing them afterward.
 
-Các thuộc tính tạm thời nên có **người phê duyệt, phạm vi, thời điểm bắt đầu, thời điểm kết thúc và kiểm tra thu hồi**. Khi công tác kết thúc sớm, cần cơ chế xử lý thu hồi trước hạn.
+Temporary attributes should carry **approver, scope, start time, end time, and revocation verification**. When a trip ends early, provide a mechanism for early revocation.
 
-### 10.3. Làm việc tại nhiều cơ sở
+### 10.3. Multi-Site Work
 
-Người hỗ trợ đa địa điểm có thể có `allowedSites={HN-01,HCM-02}` theo nhu cầu đã xác minh. Việc có nhiều site hợp lệ phải là một **quy tắc nghiệp vụ có căn cứ**, không phải kết quả tích lũy nhóm sau nhiều lần chuyển địa điểm.
+Personnel supporting multiple locations may hold `allowedSites={HN-01,HCM-02}` per verified need. Holding multiple valid sites must reflect a **justified business rule**, not accumulated groups across repeated relocations.
 
-Cần kiểm tra quyền hiệu dụng ở từng site, tránh việc vô tình cho đọc dữ liệu toàn vùng chỉ vì được phép vào nhiều tòa nhà.
+Check effective permissions at each site to avoid accidentally allowing organization-wide data reads merely because someone enters multiple buildings.
 
-### 10.4. Chuyển quốc gia hoặc truy cập xuyên biên giới
+### 10.4. Cross-Country Transfers or Cross-Border Access
 
-Thay đổi quốc gia có thể liên quan đến **quy định hợp đồng, quyền truy cập dữ liệu, chính sách lưu trữ/xử lý dữ liệu, phân loại thông tin và cam kết với khách hàng**. Không có một quy tắc pháp lý chung áp dụng cho mọi tổ chức và mọi bộ dữ liệu. IAM nên nhận chính sách từ bộ phận có thẩm quyền và **thực thi điều kiện truy cập đã được xác nhận**, thay vì tự suy luận “quốc gia mới luôn được/chưa được” từ tên quốc gia.
+Country changes can touch **contractual rules, data access rights, data storage/processing policies, information classification, and customer commitments**. No single legal rule applies uniformly to every organization and dataset. IAM should receive policies from authorized bodies and **enforce confirmed access conditions**, rather than inferring "new country always allowed/denied" from a country name.
 
-Nếu quyền dữ liệu ở site mới cần phê duyệt bổ sung, phải thể hiện trạng thái rõ ràng và không tự cấp quyền vượt điều kiện chỉ để tránh gián đoạn.
+If data access at the new site needs additional approval, surface the status clearly and never auto-grant out-of-policy permissions just to avoid disruption.
 
-## 11. Xử lý tài khoản dịch vụ và danh tính máy
+## 11. Handling Service Accounts and Machine Identities
 
-**Service account** không có địa điểm công tác như một nhân viên, nhưng **địa điểm triển khai workload** hoặc site của tài nguyên có thể thay đổi. Ví dụ, một agent giám sát được chuyển từ cơ sở HN sang HCM hoặc một dịch vụ được chạy ở region đám mây khác.
+**Service accounts** do not have a work office like employees, yet **workload deployment locations** or resource sites can change. For instance, a monitoring agent moves from the HN facility to HCMC, or a service runs in a different cloud region.
 
-Trong trường hợp đó, cần kiểm tra:
+In such cases, verify:
 
-- **Owner của workload** và mục đích dịch vụ có còn hợp lệ không?
-- Quyền truy cập endpoint, mạng, bucket hoặc tài nguyên cloud cũ có còn cần thiết không?
-- Credential, token và workload identity có gắn sai môi trường hoặc site không?
-- Có cần cập nhật chính sách kết nối, firewall, DNS, endpoint hoặc quyền truy cập dữ liệu theo vùng không?
-- Log và bằng chứng kiểm toán có thể truy vết tới workload/owner chứ không chỉ một tên tài khoản chung không?
+- Are **workload ownership** and service purpose still valid?
+- Is access to old endpoints, networks, buckets, or cloud resources still needed?
+- Are credentials, tokens, and workload identities bound to the wrong environment or site?
+- Do connection policies, firewalls, DNS, endpoints, or regional data permissions need updates?
+- Can logs and audit evidence trace back to the workload/owner rather than just a generic account name?
 
-Không tự đổi thuộc tính HR của con người để phản ánh vị trí máy chủ. Đối với service account, **nguồn có thẩm quyền** thường là hệ thống quản lý dịch vụ, hạ tầng hoặc owner kỹ thuật; vòng đời quyền máy đến máy cần vận hành độc lập nhưng có thể liên kết với Mover/Leaver của người từng sở hữu credential.
+Do not alter a human's HR attributes to represent server locations. For service accounts, the **authoritative source** is usually a service management system, infrastructure registry, or technical owner; machine-to-machine permission lifecycles operate independently yet can link to Mover/Leaver events of individuals who previously held credentials.
 
-## 12. Lỗi thường gặp khi xử lý location change
+## 12. Common Errors in Location Change Handling
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Người dùng đã chuyển văn phòng nhưng vẫn vào phòng lab cũ | Badge chưa được thu hồi | Đồng bộ hệ thống ra vào, đọc lại quyền cửa |
-| Xem được dữ liệu cả vùng cũ lẫn vùng mới | Chỉ thêm nhóm/role, không tính lại quyền | Tính lại quyền mong muốn và đối soát nguồn grant |
-| Một ứng dụng vẫn hiện site cũ | SCIM/API không đồng bộ hoặc dữ liệu ứng dụng cache | Kiểm tra mapping, lỗi tích hợp và cơ chế làm mới |
-| Đăng nhập SSO được nhưng chức năng nghiệp vụ bị từ chối | Claim hoặc account ứng dụng chưa cập nhật | Xác định khác biệt authentication/provisioning/authorization |
-| Người đi công tác bị đổi site HR sai | Dùng IP hoặc GPS như nguồn chính thức | Phân biệt thuộc tính phân công và vị trí phiên |
-| Công tác kết thúc nhưng quyền cửa tạm thời vẫn còn | Thiếu expiry hoặc quy trình thu hồi | TTL, owner và xác minh sau hết hạn |
-| Chuyển site tạo tài khoản thứ hai | Mã site được đưa vào khóa identity thiếu kiểm soát | Dùng định danh ổn định và mapping account |
-| Sự kiện cũ ghi đè site mới | Không kiểm tra phiên bản/sự kiện đến trễ | Kiểm tra current state và ordering |
-| Chuyển quốc gia nhưng quyền dữ liệu giữ nguyên không xét chính sách | Thiếu đánh giá tác động theo tài nguyên | Chủ dữ liệu/chính sách quyết định, IAM thực thi |
-| Quyền bị thu hồi trong nhóm nhưng phiên cũ vẫn dùng được | Ứng dụng giữ claim/token cũ | Xác định cơ chế token/session và giới hạn thu hồi |
+| User moved offices yet still enters old lab | Badge was not revoked | Sync access control system, read back door rights |
+| Can view data from both old and new regions | Only added groups/roles without recalculating access | Recalculate desired access and reconcile grant provenance |
+| An app still displays old site | SCIM/API out of sync or app caching data | Check mapping, integration errors, and refresh mechanism |
+| SSO login works but business action denied | Claims or app account not updated | Identify distinction across authentication/provisioning/authorization |
+| Traveling employee had HR site changed wrongly | Used IP or GPS as official source | Distinguish assignment attributes from session location |
+| Trip ended yet temporary door rights remain | Missing expiry or revocation workflow | TTL, owner, and post-expiration verification |
+| Site transfer created a second account | Site code embedded in identity key without control | Use stable identity and account mapping |
+| Old event overwrote new site | Missing version/late-event checks | Inspect current state and ordering |
+| Country changed yet data rights stayed unchanged without policy check | Missing resource-level impact review | Data owners/policy decide; IAM enforces |
+| Permission revoked from group yet old session works | App holds stale claims/tokens | Identify token/session mechanisms and revocation limits |
 
-**Không nên kết luận “đã xong” chỉ dựa vào trạng thái HR hoặc IdP.** Một site change chỉ hoàn tất khi những hệ thống thuộc phạm vi phải thay đổi đã nhận và thực thi đúng quyền mới.
+**Do not conclude "done" solely from HR or IdP state.** A site change finishes only when in-scope systems requiring updates have received and enforced the right new permissions.
 
-## 13. Kiểm toán và đối soát trong Mover địa điểm
+## 13. Auditing and Reconciliation in Location Mover
 
-Bản ghi kiểm toán nên đủ để trả lời:
+Audit records should suffice to answer:
 
-1. **Ai** chuyển địa điểm, identity và account nào bị tác động?
-2. **Ai xác nhận** và **nguồn nào** có thẩm quyền cho địa điểm mới?
-3. **Khi nào** biến cố có hiệu lực và ở múi giờ nào?
-4. **Những quyền nào đã thêm, thu hồi, giữ nguyên**, dựa trên chính sách hoặc phê duyệt nào?
-5. **Hệ thống nào** đã xử lý và trả về kết quả nào?
-6. **Có lỗi một phần, ngoại lệ, token cũ hoặc quyền trực tiếp nào** cần tiếp tục xử lý?
-7. **Kết quả cuối** ở từng ứng dụng, mạng và thẻ ra vào đã được đọc lại chưa?
+1. **Who** relocated, and which identity and accounts were affected?
+2. **Who confirmed** and **which source** had authority for the new location?
+3. **When** did the event take effect, and in which timezone?
+4. **Which permissions were added, revoked, or kept**, based on which policies or approvals?
+5. **Which systems** processed it and returned what results?
+6. **Are there partial errors, exceptions, stale tokens, or direct grants** requiring follow-up?
+7. **Were final states** across each application, network, and physical badge read back?
 
-Nên liên kết audit trail giữa **ID biến cố Mover → identity → grant/revoke decisions → target account → readback**. Tránh ghi token, mật khẩu, thông tin giấy tờ hoặc dữ liệu vị trí nhạy cảm không cần thiết vào log.
+Link the audit trail across **Mover event ID → identity → grant/revoke decisions → target account → readback**. Avoid logging tokens, passwords, identity documents, or unnecessary sensitive location data.
 
-Một số chỉ số vận hành:
+Some operational metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Mover completion rate** | Tỷ lệ thay đổi site đã triển khai và xác minh đủ hệ thống bắt buộc |
-| **Time to correct access** | Từ mốc hiệu lực đến khi quyền địa điểm mới dùng được và quyền cũ cần thu hồi đã hết |
-| **Residual location access** | Quyền thuộc site cũ không còn căn cứ nhưng vẫn hiệu lực |
-| **Failed target updates** | Số ứng dụng/VPN/badge bị lỗi hoặc chưa đồng bộ |
-| **Temporary access overdue** | Quyền site tạm thời đã hết hạn nhưng chưa xác nhận thu hồi |
-| **Unexpected location policy denials** | Các lần từ chối do sai mapping hoặc dữ liệu thiếu, cần phân tích nguyên nhân |
-| **Orphan site assignments** | Nhóm/site không còn owner hoặc không ánh xạ tới danh mục địa điểm |
+| **Mover completion rate** | Percentage of site changes deployed and verified across mandatory systems |
+| **Time to correct access** | From effective milestone until new-site permissions work and revocable old access ends |
+| **Residual location access** | Old-site permissions lacking basis yet remaining active |
+| **Failed target updates** | Number of apps/VPNs/badges with errors or out of sync |
+| **Temporary access overdue** | Temporary site permissions past expiry without confirmed revocation |
+| **Unexpected location policy denials** | Denials caused by bad mapping or missing data needing root-cause analysis |
+| **Orphan site assignments** | Groups/sites lacking owners or unmapped to the location catalog |
 
-Các ngưỡng/SLA phụ thuộc mức nhạy cảm, nhu cầu nghiệp vụ, khả năng kỹ thuật và chính sách; không tự áp một con số chung cho mọi doanh nghiệp.
+Thresholds/SLAs depend on sensitivity, business need, technical capability, and policy; do not impose a single number universally across all enterprises.
 
-## 14. Tình huống thực hành: chuyển Hà Nội vào Thành phố Hồ Chí Minh
+## 14. Practice Scenario: Transferring from Hanoi to Ho Chi Minh City
 
-**Bối cảnh:** Mai thuộc bộ phận hỗ trợ khách hàng. Từ ngày 15/12, Mai chuyển công tác chính thức từ `HN-01` sang `HCM-02`, tiếp tục giữ vai trò `support_agent` nhưng phụ trách nhóm khách hàng miền Nam. Mai đang có quyền vào hệ thống ticket khu vực Bắc, một phòng hỗ trợ tại văn phòng HN và nhóm VPN riêng của cơ sở đó.
+**Context:** Mai works in Customer Support. Effective 15/12, Mai officially transfers from `HN-01` to `HCM-02`, keeping the `support_agent` role while taking over Southern region customers. Mai currently has access to the Northern ticket system, a support room in the HN office, and that facility's dedicated VPN group.
 
-### Cách xử lý chưa đúng
+### Improper Handling
 
-- Chỉ sửa trường `office=HCM` trong hồ sơ người dùng.
-- Giữ toàn bộ role ticket miền Bắc và badge HN.
-- Thêm nhóm HCM để Mai có thể bắt đầu làm việc.
-- Không kiểm tra application authorization; chỉ nhìn IdP và kết luận hoàn tất.
-- Khi người dùng báo vẫn thấy khách hàng miền Bắc, cho rằng đó là “dữ liệu cache” mà không điều tra quyền hiệu dụng.
+- Only editing `office=HCM` in the user's profile.
+- Keeping all Northern ticket roles and the HN badge.
+- Adding HCM groups so Mai can start working.
+- Skipping application authorization checks; looking only at the IdP and declaring completion.
+- When the user reports still seeing Northern customers, blaming "cached data" without investigating effective access.
 
-Hệ quả là Mai có thể tích lũy **quyền dữ liệu và quyền vật lý không còn thuộc trách nhiệm**.
+The consequence is that Mai accumulates **data and physical permissions no longer under her responsibility**.
 
-### Cách xử lý có kiểm soát
+### Controlled Handling
 
-1. **Nguồn:** HR phát sự kiện có định danh Mai, site cũ/mới và mốc hiệu lực. Hệ thống phân công khách hàng xác nhận region mới.
-2. **Phân tích:** IAM giữ vai trò `support_agent`, tính quyền ticket `region=south`, quyền site `HCM-02`; đánh dấu quyền Bắc/HN không còn căn cứ.
-3. **Thực thi:** Cập nhật nhóm/thuộc tính tại IdP, đồng bộ ứng dụng ticket qua cơ chế hỗ trợ; cập nhật chính sách VPN và badge.
-4. **Xác minh:** Đọc lại quyền ticket, kiểm tra dữ liệu thuộc region miền Nam có thể truy cập đúng, dữ liệu Bắc bị từ chối nếu không còn lý do hợp lệ; kiểm chứng quyền cửa cũ đã bị thu hồi.
-5. **Thông báo:** Cho Mai biết thời điểm bắt đầu sử dụng tài nguyên HCM, cách truy cập ứng dụng và kênh hỗ trợ nếu còn lỗi.
-6. **Theo dõi:** Nếu một target chưa cập nhật, ghi trạng thái lỗi một phần, owner và phương án khắc phục; không báo Mover hoàn tất.
-7. **Hậu kiểm:** Rà soát quyền chia sẻ trực tiếp hoặc quyền ngoại lệ còn gắn với HN, cùng các phiên/token có thể giữ thông tin cũ.
+1. **Source:** HR emits an event with Mai's identifier, old/new site, and effective milestone. The customer assignment system confirms the new region.
+2. **Analysis:** IAM retains `support_agent`, computes ticket permissions `region=south`, site permissions `HCM-02`; marks North/HN permissions unjustified.
+3. **Execution:** Update groups/attributes at the IdP, sync the ticket app via supported mechanisms; update VPN and badge policies.
+4. **Verification:** Read back ticket permissions, verify Southern region data is accessible while Northern data is denied unless validly justified; confirm old door access is revoked.
+5. **Notification:** Inform Mai when HCM resources become usable, how to access apps, and support channels for errors.
+6. **Tracking:** If any target has not updated, log partial error status, owner, and remediation plan; do not report Mover complete.
+7. **Post-check:** Review direct shares or exception rights tied to HN, plus sessions/tokens that might retain stale details.
 
-Nếu Mai có nhiệm vụ được duyệt tiếp tục hỗ trợ một số ticket Bắc, cần một **grant riêng có phạm vi và thời hạn** thay vì giữ nguyên mọi quyền Bắc do vai trò cũ.
+If Mai has an approved task to keep supporting a few Northern tickets, issue a **separate scoped and time-bound grant** rather than preserving all Northern rights from the old role.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Tình huống A — Di chuyển IP, không di chuyển nơi công tác
+### Scenario A — IP Moves, Workplace Does Not
 
-Một nhân viên vẫn làm ở văn phòng Hà Nội nhưng kết nối qua VPN có IP hiển thị ở Singapore.
+An employee still works at the Hanoi office yet connects over a VPN showing a Singapore IP.
 
-**Câu hỏi:** Có nên cập nhật `assignedSite` sang Singapore và cấp quyền của site đó?
+**Question:** Should `assignedSite` be updated to Singapore and that site's permissions granted?
 
-**Gợi ý:** Không. IP là tín hiệu ngữ cảnh của phiên; location chính thức phải đến từ nguồn có thẩm quyền. Có thể đánh giá rủi ro đăng nhập theo chính sách mà không thay đổi quyền nghiệp vụ.
+**Hint:** No. IP is a session context signal; official location must come from an authoritative source. Login risk can be evaluated per policy without altering business permissions.
 
-### Tình huống B — Chuyển site và quyền dữ liệu tồn dư
+### Scenario B — Site Transfer and Residual Data Access
 
-Một analyst chuyển từ site A sang site B, nhưng cả hai nhóm dữ liệu vẫn còn trong IdP.
+An analyst transfers from site A to site B, yet both data groups remain in the IdP.
 
-**Câu hỏi:** Vì sao chỉ thấy nhóm B đã xuất hiện chưa đủ để kết luận thành công?
+**Question:** Why is seeing group B appear insufficient to declare success?
 
-**Gợi ý:** Mover cần kiểm tra quyền hiệu dụng từ cả hai nhóm và các nguồn grant khác, thu hồi quyền site A không còn căn cứ, rồi kiểm chứng ở ứng dụng thực tế.
+**Hint:** Mover must inspect effective permissions across both groups and other grant sources, revoke unjustified site A permissions, and verify inside actual applications.
 
-### Tình huống C — Công tác một tuần
+### Scenario C — One-Week Business Trip
 
-Một kỹ sư đến cơ sở khác trong bảy ngày để bảo trì máy móc. Quản lý muốn cấp badge vào phòng thiết bị trong tuần đó.
+An engineer visits another site for seven days to maintain equipment. Management wants to grant badge access to the equipment room for that week.
 
-**Câu hỏi:** Có nên đổi nơi làm việc chính thức và mọi quyền dữ liệu sang site mới?
+**Question:** Should official workplace and all data permissions switch to the new site?
 
-**Gợi ý:** Thường nên xét đây là **quyền tạm thời có thời hạn** gắn với nhiệm vụ, chứ không suy ra cần Mover vĩnh viễn. Cần phê duyệt, phạm vi, TTL và xác nhận thu hồi.
+**Hint:** Usually treat this as **temporary time-bound access** tied to the assignment rather than a permanent Mover. Require approval, scope, TTL, and revocation verification.
 
-### Tình huống D — SCIM báo thành công nhưng app vẫn hiện dữ liệu cũ
+### Scenario D — SCIM Reports Success but App Shows Old Data
 
-Sau điều chuyển, hệ thống IAM đã cập nhật trường site ở IdP và gửi yêu cầu đồng bộ. Ứng dụng vẫn cho phép nhân viên xem báo cáo của site trước.
+After a transfer, IAM updated the site field in the IdP and sent a sync request. The application still lets the employee view reports from the prior site.
 
-**Câu hỏi:** Phải kiểm tra tiếp những gì?
+**Question:** What must be checked next?
 
-**Gợi ý:** Kiểm tra mapping thuộc tính sang ứng dụng, role/quyền hiệu dụng, policy thực thi ở API, cache, token/phiên, cấp trực tiếp và kết quả readback. Việc gửi lệnh thành công không thay thế kiểm chứng authorization.
+**Hint:** Check attribute-to-app mapping, effective roles/permissions, API-enforced policies, caches, tokens/sessions, direct grants, and readback results. Sending a command successfully does not replace authorization verification.
 
-### Tình huống E — Hai engagement song song
+### Scenario E — Two Parallel Engagements
 
-Một contractor kết thúc nhiệm vụ ở site A nhưng vẫn hỗ trợ site B theo hợp đồng khác đang có hiệu lực.
+A contractor finishes an assignment at site A while continuing to support site B under another active contract.
 
-**Câu hỏi:** Có thể vô hiệu hóa toàn bộ identity hoặc xóa tất cả quyền không?
+**Question:** Can the entire identity be disabled or all permissions deleted?
 
-**Gợi ý:** Cần xác định quyền nào dựa trên engagement A và quyền nào vẫn hợp lệ theo B, sau đó thu hồi phần hết căn cứ. Tách identity khỏi engagement giúp tránh thu hồi sai.
+**Hint:** Determine which permissions rely on engagement A and which remain valid under B, then revoke the unjustified portion. Separating identity from engagement prevents wrongful revocation.
 
-## 16. Checklist cho quy trình thay đổi địa điểm
+## 16. Location Change Workflow Checklist
 
-- [ ] **Nguồn:** Đã xác minh sự kiện Mover từ HR/VMS hoặc nguồn có thẩm quyền, không suy từ IP/GPS?
-- [ ] **Danh tính:** Identity ổn định và mapping account đúng người, không tạo trùng do đổi site?
-- [ ] **Ngữ nghĩa:** Đã phân biệt nơi làm việc, khu vực nghiệp vụ, công tác tạm thời và vị trí phiên?
-- [ ] **Thời gian:** Có mốc hiệu lực, múi giờ, thời hạn và phiên bản biến cố phù hợp?
-- [ ] **Phạm vi:** Đã xác định site cũ/mới, dự án, vùng dữ liệu, owner và ngoại lệ hợp lệ?
-- [ ] **Quyền:** Đã tính cả quyền cần **thêm, giữ và thu hồi**, gồm quyền trực tiếp và kế thừa?
-- [ ] **Chính sách:** RBAC/ABAC/SoD và điều kiện truy cập vẫn phù hợp với vai trò/nhiệm vụ mới?
-- [ ] **Đồng bộ:** IdP, SCIM/API, app, VPN/ZTNA và badge liên quan đều có owner và trạng thái?
-- [ ] **Phiên:** Đã xét hiệu lực token, cache thuộc tính và việc thu hồi truy cập nhạy cảm khi cần?
-- [ ] **Bảo vệ dữ liệu:** Không suy cấp phép xuyên biên giới, không thu thập vị trí quá mức?
-- [ ] **Readback:** Đã xác minh quyền thực tế tại từng đích và phân biệt lỗi một phần?
-- [ ] **Kiểm toán:** Có nguồn, phê duyệt, ID biến cố, thay đổi quyền và kết quả kiểm chứng?
-- [ ] **Vòng đời:** Đã lập cơ chế rà soát quyền địa điểm cũ và xử lý Leaver về sau?
-- [ ] **Danh tính máy:** Nếu workload/site triển khai đổi, đã rà soát owner và quyền của service account riêng?
+- [ ] **Source:** Verified the Mover event from HR/VMS or authoritative source, not inferred from IP/GPS?
+- [ ] **Identity:** Stable identity and accurate account mapping, no duplicates created on site change?
+- [ ] **Semantics:** Distinguished workplace, business region, temporary travel, and session location?
+- [ ] **Timing:** Proper effective milestone, timezone, expiration, and event version?
+- [ ] **Scope:** Identified old/new sites, projects, data regions, owners, and valid exceptions?
+- [ ] **Access:** Calculated permissions to **add, keep, and revoke**, including direct and inherited rights?
+- [ ] **Policy:** Do RBAC/ABAC/SoD and access conditions still align with the new role/duties?
+- [ ] **Sync:** Do related IdP, SCIM/APIs, apps, VPN/ZTNA, and badges have owners and tracked states?
+- [ ] **Sessions:** Evaluated token validity, attribute caches, and revocation of sensitive access when needed?
+- [ ] **Data protection:** No inferred cross-border grants, no excessive location collection?
+- [ ] **Readback:** Verified actual permissions at each target and distinguished partial failures?
+- [ ] **Audit:** Recorded source, approval, event ID, permission changes, and verification outcomes?
+- [ ] **Lifecycle:** Established periodic review of old-location permissions and future Leaver handling?
+- [ ] **Machine identities:** If workload/deployment site changed, reviewed service account owners and permissions separately?
 
-**Ghi nhớ:** **Thay đổi địa điểm** là một biến cố **Mover lifecycle** tác động đến nhiều lớp IAM. Muốn quản lý đúng, cần cập nhật thuộc tính địa điểm từ **nguồn đáng tin**, tính lại **quyền theo vai trò và ngữ cảnh**, thực thi **cấp mới và thu hồi quyền cũ** qua IdP, SSO, SCIM, ứng dụng, mạng và hệ thống vật lý, rồi **đối soát trạng thái thực tế**. Chính việc đọc lại và xử lý quyền còn sót mới giúp giảm **quyền truy cập tồn dư** xuyên suốt vòng đời Joiner–Mover–Leaver.
+**Remember:** **Location change** is a **Mover lifecycle** event impacting multiple IAM layers. To manage it properly, update location attributes from a **trusted source**, recalculate **permissions by role and context**, execute **new grants and old revocations** across IdP, SSO, SCIM, applications, network, and physical systems, and **reconcile actual state**. Reading back and resolving leftover permissions is precisely what reduces **residual access** throughout the Joiner–Mover–Leaver lifecycle.

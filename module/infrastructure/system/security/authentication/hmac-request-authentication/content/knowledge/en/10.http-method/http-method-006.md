@@ -1,14 +1,14 @@
-# HEAD request: ngữ nghĩa HTTP và xác thực chữ ký HMAC
+# HEAD Requests: HTTP Semantics and HMAC Signature Verification
 
-> **Chương:** HTTP method  
-> **Chủ đề:** HEAD request  
-> **Bối cảnh module:** Thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request chứa phương thức, URI, header hoặc body theo hợp đồng ký. Bài học giải thích cách HEAD khác GET, cách đưa method HEAD vào dữ liệu ký, xác minh chữ ký, timestamp/nonce chống replay, key rotation, kiểm thử qua proxy/gateway và phân biệt authentication với authorization.
+> **Chapter:** HTTP method  
+> **Topic:** HEAD request  
+> **Module context:** Designing HTTP request authentication using HMAC with a shared secret and a canonical request containing the method, URI, headers, or body per signing contract. This lesson explains how HEAD differs from GET, how to include the HEAD method in the signed data, signature verification, timestamp/nonce replay prevention, key rotation, testing through proxies/gateways, and distinguishing authentication from authorization.
 
-## 1. HEAD request là gì?
+## 1. What is a HEAD request?
 
-**HEAD** là một HTTP method yêu cầu server trả về **metadata của tài nguyên như khi xử lý GET**, nhưng **không gửi nội dung (response content/body) trong phản hồi**. Nó hữu ích khi client muốn kiểm tra tài nguyên tồn tại, đọc `ETag` hoặc thời điểm `Last-Modified`, xem loại nội dung, hoặc ước lượng kích thước tải về mà không thực sự tải body.
+**HEAD** is an HTTP method asking the server to return **the resource metadata just as when processing GET**, but **without sending the content (response content/body) in the response**. It is useful when a client wants to check whether a resource exists, read `ETag` or `Last-Modified` timestamps, inspect the content type, or estimate download size without actually downloading the body.
 
-Ví dụ:
+Example:
 
 ~~~http
 HEAD /v1/reports/report-42 HTTP/1.1
@@ -16,7 +16,7 @@ Host: api.example.test
 Accept: application/pdf
 ~~~
 
-Server có thể phản hồi:
+The server might respond:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -27,13 +27,13 @@ Last-Modified: Wed, 25 Nov 2026 08:00:00 GMT
 
 ~~~
 
-**Quan trọng:** ví dụ trên không có response body. `Content-Length: 184320` ở **HEAD response** biểu thị số byte nội dung mà server *sẽ gửi* nếu xử lý request `GET` tương ứng trong điều kiện phù hợp, **không** phải số byte thực sự truyền trong HEAD response. Server cũng có thể bỏ header này.
+**Important:** the example above has no response body. `Content-Length: 184320` in a **HEAD response** indicates the number of content bytes the server *would send* if processing the corresponding `GET` request under matching conditions, **not** the number of bytes actually transmitted in the HEAD response. The server may also omit this header.
 
-Theo HTTP Semantics, HEAD giống GET về ngữ nghĩa truy xuất thông tin, ngoại trừ server **không được sinh response content**. Các header phản hồi thường tương tự GET, nhưng server có thể lược bỏ những trường chỉ xác định được khi thực sự sinh content. Vì thế, không viết test cứng rằng *mọi* response header của HEAD luôn phải trùng từng byte với GET.
+According to HTTP Semantics, HEAD has the same information-retrieval semantics as GET, except the server **must not generate response content**. Response headers are generally similar to GET, though the server may omit fields that can only be determined while actually generating content. Therefore, do not write brittle tests asserting that *every* HEAD response header always matches GET byte-for-byte.
 
-### Vì sao HEAD liên quan đến HMAC?
+### Why does HEAD matter for HMAC?
 
-Trong xác thực HTTP bằng **HMAC request signature**, bên gửi ký một **canonical request**, ví dụ:
+In HTTP authentication with **HMAC request signatures**, the sender signs a **canonical request**, for example:
 
 ~~~text
 hmac-v1
@@ -42,40 +42,40 @@ HEAD
 ...
 ~~~
 
-Nếu attacker đổi method từ `HEAD` thành `GET` hoặc ngược lại sau khi ký, **chữ ký phải không còn hợp lệ** khi hợp đồng ký bao gồm method. Dù HEAD và GET cùng truy xuất một tài nguyên, chúng **không phải cùng thông điệp được ký**. HEAD không trả body, GET có thể trả tài liệu có dữ liệu nhạy cảm; nhầm lẫn method có thể thay đổi lượng dữ liệu được tiết lộ.
+If an attacker changes the method from `HEAD` to `GET` or vice versa after signing, **the signature must become invalid** when the signing contract includes the method. Even though HEAD and GET retrieve the same resource, they are **not the same signed message**. HEAD returns no body, whereas GET can return a document containing sensitive data; confusing the two methods can alter how much data is disclosed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích ngữ nghĩa HEAD, quan hệ với GET, đặc điểm response body và `Content-Length`.
-2. Phân biệt **HEAD request body**, **HEAD response body** và **body digest của canonical request**.
-3. Xây hợp đồng ký cố định method `HEAD`, path/query, header, timestamp/nonce và body digest.
-4. Viết ví dụ Java 17 ký/xác minh HMAC-SHA-256 cho HEAD, thử sai method, URI và body.
-5. Thiết kế kiểm thử receiver/gateway khi framework tự ánh xạ HEAD vào GET handler.
-6. Áp dụng kiểm tra key rotation, anti-replay và authorization nhất quán với các method khác.
+1. Explain HEAD semantics, its relationship to GET, response body characteristics, and `Content-Length`.
+2. Distinguish **HEAD request body**, **HEAD response body**, and **canonical request body digest**.
+3. Build a signing contract fixing the `HEAD` method, path/query, headers, timestamp/nonce, and body digest.
+4. Write a Java 17 example signing/verifying HMAC-SHA-256 for HEAD, testing invalid method, URI, and body cases.
+5. Design receiver/gateway tests when a framework automatically maps HEAD to a GET handler.
+6. Apply key rotation, anti-replay, and authorization checks consistently with other methods.
 
-## 2. HEAD và GET: giống gì, khác gì?
+## 2. HEAD vs. GET: what is the same and what differs?
 
-| Thuộc tính | GET | HEAD |
+| Property | GET | HEAD |
 |---|---|---|
-| Mục tiêu | Lấy representation của tài nguyên | Lấy metadata tương ứng, không tải response content |
-| Response body của phản hồi thành công thông thường | Có thể có body | **Không có body** |
-| `Content-Type` ở response | Mô tả representation khi có | Có thể mô tả representation của GET tương ứng |
-| `Content-Length` ở response | Thường là độ dài response content thực tế (khi có trường) | Nếu được gửi, phản ánh số byte **sẽ** có trong nội dung của GET tương ứng |
-| `ETag`, `Last-Modified` | Hữu ích cho cache/conditional request | Cũng hữu ích, nếu server cung cấp |
-| HTTP method có tính safe | Có | Có |
-| HTTP method có tính idempotent | Có | Có |
+| Goal | Retrieve a representation of the resource | Retrieve corresponding metadata without downloading response content |
+| Response body on normal success | May have a body | **No body** |
+| `Content-Type` in response | Describes representation when present | May describe the representation of the corresponding GET |
+| `Content-Length` in response | Usually actual response content length (when field is present) | If sent, reflects bytes that **would** be in the corresponding GET's content |
+| `ETag`, `Last-Modified` | Useful for caching/conditional requests | Also useful, if provided by the server |
+| HTTP method is safe | Yes | Yes |
+| HTTP method is idempotent | Yes | Yes |
 | HMAC canonical method | Literal `GET` | Literal **`HEAD`** |
-| Có cần authentication/authorization? | Tùy độ nhạy endpoint | **Vẫn cần** khi metadata có thể nhạy cảm |
+| Needs authentication/authorization? | Depends on endpoint sensitivity | **Still needed** when metadata can be sensitive |
 
-**Safe method** là method mà client không yêu cầu server thay đổi trạng thái như một mục tiêu nghiệp vụ; hệ thống vẫn có thể ghi log, cập nhật số liệu truy cập hoặc tạo cache. **Idempotent** mô tả hiệu quả dự kiến của nhiều request giống nhau trên trạng thái server, không có nghĩa request không tốn tài nguyên hoặc không cần bảo vệ.
+A **safe method** is one where the client does not request a state change on the server as a business goal; the system may still write logs, update access counters, or populate caches. **Idempotent** describes the intended effect of multiple identical requests on server state, not that requests are cheap or need no protection.
 
-Các gateway, crawler, cache và hệ thống monitoring có thể phát sinh HEAD thường xuyên. Việc coi HEAD là “không đọc dữ liệu gì nên luôn công khai” là sai: chỉ từ status code, header metadata, ETag, Content-Length hoặc thời gian phản hồi, người gọi có thể suy ra tài nguyên tồn tại hay đặc điểm của một tài nguyên riêng tư.
+Gateways, crawlers, caches, and monitoring systems may issue HEAD frequently. Treating HEAD as "reads no data so always public" is wrong: from status codes, metadata headers, ETag, Content-Length, or response timing alone, a caller can infer whether a private resource exists or learn its characteristics.
 
-### 2.1. HEAD response không có body, nhưng vẫn có header mô tả tài nguyên
+### 2.1. A HEAD response has no body, yet still has headers describing the resource
 
-Hai request:
+Two requests:
 
 ~~~http
 GET /v1/reports/report-42 HTTP/1.1
@@ -87,38 +87,38 @@ HEAD /v1/reports/report-42 HTTP/1.1
 Host: api.example.test
 ~~~
 
-có thể dẫn tới hai phản hồi:
+can yield two responses:
 
 ~~~text
 GET:  200 OK + Content-Type: application/pdf
-      + Content-Length: 184320 + 184320 byte PDF
+      + Content-Length: 184320 + 184320 PDF bytes
 
 HEAD: 200 OK + Content-Type: application/pdf
-      + Content-Length: 184320 + KHÔNG có body
+      + Content-Length: 184320 + NO body
 ~~~
 
-Khi test tích hợp, **không đọc nhầm 184320 byte từ socket của HEAD chỉ vì có Content-Length 184320**. HTTP client/parser phải hiểu quy tắc của HEAD: kết thúc response được xác định theo ngữ nghĩa HEAD, không phải bằng việc chờ đủ số byte theo Content-Length của GET.
+During integration testing, **do not mistakenly attempt to read 184320 bytes from a HEAD socket just because Content-Length is 184320**. HTTP clients/parsers must obey HEAD framing rules: response termination is determined by HEAD semantics, not by waiting for the GET Content-Length number of bytes.
 
-Một HEAD response cũng có thể mang status khác 200 (ví dụ 401, 403, 404, 405, 503). Những response đó vẫn không được chứa body theo ngữ nghĩa HEAD. Không giả định mọi HEAD request đều thành công hoặc luôn có ETag.
+A HEAD response can also carry a non-200 status (such as 401, 403, 404, 405, 503). Those responses must still carry no body under HEAD semantics. Never assume every HEAD request succeeds or always includes an ETag.
 
-### 2.2. HEAD request có được gửi body không?
+### 2.2. Can a HEAD request send a body?
 
-**HEAD request content không có ngữ nghĩa chung được định nghĩa** trong HTTP. Client thông thường **không nên tạo body cho HEAD**; request có content còn có thể bị một số implementation từ chối vì nguy cơ xử lý/framing không nhất quán.
+**HEAD request content has no generally defined semantics** in HTTP. Typical clients **should not generate a body for HEAD**; a request with content may also be rejected by implementations due to inconsistent processing/framing risks.
 
-Để giảm mơ hồ, **hợp đồng HMAC minh họa của bài yêu cầu HEAD có request body rỗng**:
+To eliminate ambiguity, **this lesson's illustrative HMAC contract requires HEAD to have an empty request body**:
 
-- Không gửi request body; nếu có framing với `Content-Length: 0` thì body vẫn là mảng 0 byte.
-- Receiver từ chối HEAD có request content khác rỗng; gateway/parser phải nhận diện chính xác framing và giới hạn request size.
-- Không tự lấy body của **GET response** để dùng làm **HEAD request body digest**. Đây là hai hướng dữ liệu khác nhau.
-- Nếu một giao thức đặc thù thực sự sử dụng HEAD có content, phải có signing contract riêng, mô tả byte content và sự tương thích của mọi intermediary.
+- Do not send a request body; if framed with `Content-Length: 0`, the body is still a 0-byte array.
+- The receiver rejects HEAD with non-empty request content; the gateway/parser must accurately detect framing and enforce request size limits.
+- Never take the **GET response** body and use it as the **HEAD request body digest**. Those are two opposite directions of data flow.
+- If a specialized protocol genuinely uses HEAD with content, it requires a dedicated signing contract describing the content bytes and compatibility across all intermediaries.
 
-Đừng nhầm tính “không có **response** body” của HEAD với việc `SHA-256` của **request** body không cần tính. Theo contract bài này, digest của **request body rỗng** vẫn là một giá trị SHA-256 xác định.
+Do not confuse HEAD's "no **response** body" property with skipping `SHA-256` of the **request** body. Under this lesson's contract, the digest of an **empty request body** remains a deterministic SHA-256 value.
 
-## 3. Cách biểu diễn HTTP HEAD request trong các phiên bản giao thức
+## 3. How HTTP HEAD requests are represented across protocol versions
 
 ### 3.1. HTTP/1.1
 
-Một request thông thường:
+A typical request:
 
 ~~~http
 HEAD /v1/reports/report-42?format=pdf HTTP/1.1
@@ -126,7 +126,7 @@ Host: api.example.test
 X-Client-Id: partner-17
 ~~~
 
-Phân tách:
+Breakdown:
 
 ~~~text
 Method:           HEAD
@@ -136,9 +136,9 @@ Request target:   /v1/reports/report-42?format=pdf
 Host:             api.example.test
 ~~~
 
-### 3.2. HTTP/2 và HTTP/3
+### 3.2. HTTP/2 and HTTP/3
 
-Ở HTTP/2/3, thông tin tương đương thường được truyền qua pseudo-header:
+In HTTP/2/3, equivalent information is normally carried via pseudo-headers:
 
 ~~~text
 :method    = HEAD
@@ -147,50 +147,50 @@ Host:             api.example.test
 :path      = /v1/reports/report-42?format=pdf
 ~~~
 
-Khi proxy chuyển HTTP/2 sang HTTP/1.1, framework có thể nhận request đã được chuyển đổi. Nếu hợp đồng ký **raw target**, phải chắc rằng đường dẫn/query tại **điểm kiểm tra HMAC** được xác định đúng. `:path`, `Host`, prefix route hoặc path đã percent-decode không thể được thay thế cho nhau tùy tiện.
+When a proxy translates HTTP/2 to HTTP/1.1, the framework may receive the translated request. If the contract signs the **raw target**, ensure the path/query at the **HMAC verification point** is accurately preserved. `:path`, `Host`, route prefixes, or percent-decoded paths cannot be substituted for one another arbitrarily.
 
-### 3.3. Tại sao cần ký cả method và target?
+### 3.3. Why sign both method and target?
 
-Hãy xét hai request:
+Consider two requests:
 
 ~~~text
 HEAD /v1/reports/report-42?format=pdf
 GET  /v1/reports/report-42?format=pdf
 ~~~
 
-Ngay cả khi cùng path/query và cùng body rỗng ở phía request, **method khác nhau phải tạo canonical bytes khác nhau**. Nếu server bỏ method khỏi HMAC, attacker có thể phát lại tag của HEAD cho GET; một endpoint trả file có thể tiết lộ nội dung thay vì chỉ metadata.
+Even with the same path/query and the same empty request body, **different methods must yield different canonical bytes**. If the server omits the method from HMAC, an attacker can replay HEAD's tag for GET; a file-serving endpoint could disclose full contents instead of just metadata.
 
-Tương tự, nếu chỉ ký method mà bỏ path/query, người gọi có thể đổi `report-42` thành `report-99` hoặc tham số `format=pdf` thành giá trị khác mà MAC vẫn khớp. Hợp đồng cần ràng buộc mọi thành phần có ảnh hưởng đến quyết định xử lý.
+Likewise, if only the method is signed without path/query, a caller could change `report-42` to `report-99` or alter `format=pdf` while the MAC still matches. The contract must bind every component that influences processing decisions.
 
-## 4. Hợp đồng ký minh họa cho HEAD: hmac-head-v1
+## 4. Illustrative signing contract for HEAD: hmac-head-v1
 
-Bài này dùng một hợp đồng **minh họa do ứng dụng tự định nghĩa**. Đây không phải định dạng bắt buộc của mọi HMAC API, cũng không tự nhận triển khai RFC 9421.
+This lesson uses an **illustrative application-defined** contract. It is neither a mandatory format for all HMAC APIs nor claimed to be an RFC 9421 implementation.
 
-### 4.1. Thành phần và quy tắc
+### 4.1. Components and rules
 
-| Dòng canonical | Giá trị | Quy tắc |
+| Canonical line | Value | Rules |
 |---|---|---|
-| 1 | `hmac-head-v1` | Version literal, phân biệt hợp đồng |
-| 2 | `HEAD` | Method chữ hoa **chính xác**, không đổi sang GET khi ký |
-| 3 | Raw origin-form target | Encoded path + raw query, ví dụ `/v1/reports/report-42?format=pdf` |
-| 4 | `Content-Type` của **request** | HEAD trong contract không có request content: biểu diễn bằng **chuỗi rỗng** |
-| 5 | `X-Client-Id` | Client ID đã được cấp, được đưa vào chữ ký |
-| 6 | `X-Key-Id` | Phiên bản secret được cấp cho client, được ký |
-| 7 | `X-Timestamp` | Unix epoch **seconds** dạng thập phân canonical |
-| 8 | `X-Nonce` | Base64URL không padding của 16–32 byte CSPRNG |
-| 9 | Body digest | Hex chữ thường SHA-256 của **0 byte request content** |
+| 1 | `hmac-head-v1` | Version literal distinguishing the contract |
+| 2 | `HEAD` | Exact uppercase method, never converted to GET when signing |
+| 3 | Raw origin-form target | Encoded path + raw query, e.g., `/v1/reports/report-42?format=pdf` |
+| 4 | **Request** `Content-Type` | HEAD in this contract has no request content: represented by an **empty string** |
+| 5 | `X-Client-Id` | Provisioned client ID, included in signature |
+| 6 | `X-Key-Id` | Secret version provisioned to client, signed |
+| 7 | `X-Timestamp` | Canonical decimal Unix epoch **seconds** |
+| 8 | `X-Nonce` | Unpadded Base64URL of 16–32 CSPRNG bytes |
+| 9 | Body digest | Lowercase hex SHA-256 of **0 bytes of request content** |
 
-Các dòng nối bằng LF (`\n`), **không có LF cuối**. Chuỗi canonical được chuyển sang **UTF-8 bytes**. Secret là **32 byte ngẫu nhiên** được cấp riêng cho client/audience trong ví dụ. Chữ ký là **HMAC-SHA-256 đầy đủ 32 byte**, encode Base64URL không padding, gửi trong header `X-Signature` (không đưa chính chữ ký vào dữ liệu ký).
+Lines are joined with LF (`\n`), with **no trailing LF**. The canonical string is encoded as **UTF-8 bytes**. The secret is **32 random bytes** provisioned per client/audience in the example. The signature is the **full 32-byte HMAC-SHA-256**, unpadded Base64URL encoded, sent in `X-Signature` (never include the signature itself in the signed data).
 
-Với HEAD không có request content, SHA-256 của 0 byte là:
+For HEAD with no request content, the SHA-256 of 0 bytes is:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Đó là **SHA-256 digest**; không phải HMAC, không phải tag của HEAD response và **không phải SHA-256 của nội dung file PDF** mà GET có thể trả về.
+That is a **SHA-256 digest**; it is not an HMAC, not a tag for the HEAD response, and **not the SHA-256 of the PDF file content** that GET might return.
 
-### 4.2. Ví dụ request có ký
+### 4.2. Signed request example
 
 ~~~http
 HEAD /v1/reports/report-42?format=pdf HTTP/1.1
@@ -203,7 +203,7 @@ X-Signature: <base64url-hmac-sha256>
 
 ~~~
 
-Canonical string gồm **9 dòng**; dòng thứ tư dành cho request Content-Type nên **rỗng**:
+The canonical string has **9 lines**; the fourth line reserved for request Content-Type is **empty**:
 
 ~~~text
 hmac-head-v1
@@ -217,24 +217,24 @@ b75sZVQmhTBcfnX-bNbGqw
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Không có LF sau dòng cuối. Chuỗi `<base64url-hmac-sha256>` chỉ là chỗ giữ chỗ, không phải signature thật. Key ID là định danh không bí mật để lookup server-side; **shared secret không được truyền trong request**.
+There is no trailing LF after the last line. The string `<base64url-hmac-sha256>` is only a placeholder, not a real signature. Key ID is a non-secret identifier for server-side lookup; **the shared secret is never transmitted in the request**.
 
-### 4.3. Raw target và authority
+### 4.3. Raw target and authority
 
-Trong ví dụ, raw target được ký **nguyên dạng**, bao gồm cả path và query. Hợp đồng không tự sắp xếp query hay decode/encode lại path:
+In the example, the raw target is signed **verbatim**, including path and query. The contract does not auto-sort query parameters or decode/re-encode the path:
 
 ~~~text
 /v1/reports/report-42?format=pdf&lang=vi
 /v1/reports/report-42?lang=vi&format=pdf
 ~~~
 
-Hai chuỗi trên **khác byte** và tạo hai HMAC khác nhau theo hợp đồng raw target, dù ứng dụng có thể hiểu chúng tương đương. Nếu muốn ký canonical query đã sort, phải định nghĩa **một hợp đồng khác** và bảo đảm sender/receiver/router đồng ý.
+These two strings **differ at the byte level** and produce two different HMACs under a raw-target contract, even if the application treats them identically. If you want to sign a sorted canonical query, define **a different contract** and ensure sender, receiver, and router agree.
 
-Ví dụ cũng không ký `Host`. Để tránh dùng một request hợp lệ ở dịch vụ khác, **key store phải ràng buộc client và key ID với audience/host/môi trường tin cậy**. Nếu cùng secret được dùng cho nhiều audience, nên tách secret hoặc đưa authority/audience đáng tin vào signing contract.
+The example also does not sign `Host`. To avoid a valid request being replayed against another service, **the key store must bind the client and key ID to trusted audience/host/environment metadata**. If the same secret is shared across multiple audiences, either split secrets or include the trusted authority/audience in the signing contract.
 
-## 5. Thiết kế request receiver cho HEAD
+## 5. Designing a request receiver for HEAD
 
-### 5.1. Luồng xác minh
+### 5.1. Verification flow
 
 ~~~mermaid
 sequenceDiagram
@@ -245,71 +245,71 @@ sequenceDiagram
     participant N as Shared Nonce Store
     participant A as Authorization
     participant R as HEAD Handler
-    S->>S: Tạo timestamp, nonce, canonical HEAD request
+    S->>S: Generate timestamp, nonce, canonical HEAD request
     S->>S: HMAC-SHA-256(shared secret, canonical bytes)
     S->>G: HEAD request + signed headers
-    G->>V: Method HEAD và target theo contract
-    V->>V: Validate method, target, headers, framing, body rỗng
+    G->>V: Method HEAD and target per contract
+    V->>V: Validate method, target, headers, framing, empty body
     V->>K: Lookup clientId + keyId + audience
-    K-->>V: Secret hợp lệ để VERIFY
-    V->>V: Kiểm tra timestamp, tái tạo canonical bytes
-    V->>V: Tính HMAC, so sánh tag
+    K-->>V: Valid secret to VERIFY
+    V->>V: Check timestamp, rebuild canonical bytes
+    V->>V: Compute HMAC, compare tag
     V->>N: Reserve nonce atomically + TTL
-    N-->>V: Mới / đã dùng
+    N-->>V: Fresh / already used
     V->>A: Authenticated principal
-    A->>A: Quyền đọc metadata tài nguyên
-    A->>R: Cho phép xử lý HEAD
-    R-->>S: Status + headers, không có response body
+    A->>A: Permission to read resource metadata
+    A->>R: Allow HEAD handling
+    R-->>S: Status + headers, no response body
 ~~~
 
-Các bước có thể khác thứ tự ở phần kiểm tra đầu vào nhưng đều cần hoàn thành **trước khi cấp quyền cho HEAD handler**.
+Input validation steps may vary in exact order, yet all must finish **before authorizing execution of the HEAD handler**.
 
-### 5.2. Kiểm tra cú pháp và framing
+### 5.2. Syntax and framing checks
 
-Receiver cần:
+The receiver must:
 
-1. Nhận đúng method `HEAD` tại điểm xác minh. Không tự “chuẩn hóa” thành `GET` trước khi tạo canonical string.
-2. Từ chối request có nhiều giá trị ở signed headers; không chọn ngẫu nhiên first/last.
-3. Kiểm tra request target giới hạn độ dài, percent-encoding, dấu `#`, path prefix, dot-segment và query theo signing contract.
-4. **Bảo đảm request content rỗng** theo contract; từ chối framing body không nhất quán, ví dụ body thực có byte dù client tuyên bố HEAD.
-5. Kiểm tra client ID, key ID, timestamp, nonce và signature đúng format, giới hạn độ dài trước khi decode.
-6. Không tin `X-Original-URI` hoặc `X-HTTP-Method-Override` do client tự đưa vào để quyết định dữ liệu ký.
+1. Accept exact method `HEAD` at the verification point. Never "normalize" it to `GET` before building the canonical string.
+2. Reject requests with multiple values for signed headers; never arbitrarily pick first/last.
+3. Validate the request target against length limits, percent-encoding, `#`, path prefix, dot-segments, and query per signing contract.
+4. **Ensure empty request content** per contract; reject inconsistent body framing, such as actual body bytes when the client declares HEAD.
+5. Validate format and length limits for client ID, key ID, timestamp, nonce, and signature before decoding.
+6. Never trust client-supplied `X-Original-URI` or `X-HTTP-Method-Override` when determining signed data.
 
-Một số hệ thống hỗ trợ method override qua `X-HTTP-Method-Override` hoặc tham số `_method`. **Không cho phép một request được verify như HEAD nhưng được thực thi như GET, POST hay DELETE** thông qua cơ chế override ở tầng sau. Nếu hỗ trợ override, signing contract phải bảo vệ đúng **effective method** và toàn bộ đường biến đổi; với API nhạy cảm, thường nên tắt override trên các route ký HMAC.
+Some systems support method override via `X-HTTP-Method-Override` or `_method` parameters. **Never allow a request verified as HEAD to execute as GET, POST, or DELETE** via a downstream override mechanism. If override is supported, the signing contract must protect the exact **effective method** and full transformation path; for sensitive APIs, it is usually best to disable overrides on HMAC-signed routes.
 
-### 5.3. Key lookup và rotation
+### 5.3. Key lookup and rotation
 
-Receiver tra secret theo `(clientId, keyId, audience)` rồi kiểm tra thuật toán, thời gian và trạng thái:
+The receiver looks up the secret by `(clientId, keyId, audience)` and verifies the algorithm, validity window, and status:
 
-| Trạng thái | Ý nghĩa | Kết quả |
+| Status | Meaning | Outcome |
 |---|---|---|
-| `ACTIVE` | Khóa đang có hiệu lực verify | Có thể xác thực |
-| `VERIFY_ONLY` | Khóa cũ trong cửa sổ chuyển tiếp được phê duyệt | Verify trước deadline, từ chối sau đó |
-| `REVOKED` | Khóa bị thu hồi | Từ chối dù HMAC đúng |
-| Key không thuộc client/audience | Bản ghi không hợp lệ cho request | Từ chối; không thử khóa của tenant khác |
-| Key không tồn tại | Không có secret được cấp | Từ chối; không fallback sang secret mặc định |
+| `ACTIVE` | Key is currently valid for verification | Can authenticate |
+| `VERIFY_ONLY` | Old key within an approved transition window | Verify before deadline, reject afterward |
+| `REVOKED` | Key has been revoked | Reject even if HMAC matches |
+| Key does not belong to client/audience | Invalid record for the request | Reject; never try another tenant's key |
+| Key does not exist | No provisioned secret | Reject; never fall back to a default secret |
 
-Khi rotate, phía sender chuyển sang ký HEAD bằng key ID mới, receiver có thể tạm verify key cũ trong cửa sổ overlap ngắn rồi revoke. Key mới nên độc lập và đủ entropy, ví dụ 32 byte CSPRNG; không tự derive secret từ tên client hoặc timestamp.
+During rotation, the sender switches to signing HEAD with the new key ID, while the receiver can temporarily verify the old key within a short overlap window before revoking it. New keys should be independent and high-entropy, such as 32 CSPRNG bytes; never derive secrets from client names or timestamps.
 
-### 5.4. Timestamp và nonce chống replay
+### 5.4. Timestamp and nonce for replay protection
 
-HEAD có ngữ nghĩa safe nhưng **vẫn có thể cần chống replay** theo chính sách API. Một HEAD hợp lệ có thể bị phát lại để dò metadata, tăng tải, vượt giới hạn request hoặc gây tác động vận hành; HMAC một mình không phân biệt bản gốc với bản sao.
+HEAD has safe semantics, yet **may still need replay protection** per API policy. A valid HEAD could be replayed to probe metadata, amplify load, exceed request limits, or trigger operational impacts; HMAC alone cannot distinguish an original request from a copy.
 
-Ví dụ cửa sổ thời gian:
+Example time window:
 
 ~~~text
 nowSeconds - 300 <= signedTimestamp <= nowSeconds + 300
 nonceKey = namespace(clientId, keyId, audience, nonce)
-reserve nonce atomically bằng insert-if-absent có TTL
+reserve nonce atomically via insert-if-absent with TTL
 ~~~
 
-Với cửa sổ ±5 phút, TTL khoảng 10 phút kể từ khi nonce được nhận lần đầu là một mức minh họa cần kiểm tra theo độ lệch đồng hồ thực tế. Nhiều verifier node phải dùng **kho nonce chia sẻ** với thao tác nguyên tử, chẳng hạn primitive tương đương `SET key 1 NX EX 600` trong Redis.
+With a ±5-minute window, a TTL of roughly 10 minutes from first receipt is an illustrative baseline to check against real clock skew. Multiple verifier nodes must use a **shared nonce store** with atomic operations, such as Redis `SET key 1 NX EX 600` or equivalent primitives.
 
-**Chỉ reserve nonce sau khi MAC đã xác minh đúng**; nếu reserve trước, attacker gửi MAC giả có thể chiếm nonce của một request thật. Nếu nonce store hỏng và anti-replay là yêu cầu bắt buộc, receiver phải **fail closed**, thay vì lặng lẽ xử lý HEAD như request đã xác thực.
+**Reserve the nonce only after the MAC verifies cleanly**; reserving before MAC allows an attacker sending forged MACs to consume nonces belonging to real requests. If the nonce store fails and anti-replay is mandatory, the receiver must **fail closed** rather than silently processing HEAD as authenticated.
 
-### 5.5. Authentication khác authorization đối với HEAD
+### 5.5. Authentication vs. authorization for HEAD
 
-MAC hợp lệ cho biết người gọi có quyền sử dụng **secret gắn với principal**, không cho biết principal có quyền xem metadata của tài nguyên:
+A valid MAC proves the caller has access to the **secret bound to a principal**, not that the principal is authorized to inspect a resource's metadata:
 
 ~~~text
 authentication:
@@ -326,13 +326,13 @@ authorization:
     decision = DENY
 ~~~
 
-Thông tin như “tài liệu này có tồn tại không”, kích thước, `ETag`, `Last-Modified` hoặc mã phản hồi `403/404` cũng có thể nhạy cảm. Tầng phân quyền phải kiểm tra **chủ sở hữu, tenant và policy** trước khi trả thông tin. Không “cho phép tất cả HEAD để monitoring hoạt động” trên API có tài nguyên riêng tư.
+Information such as "does this document exist," its size, `ETag`, `Last-Modified`, or `403/404` status can itself be sensitive. The authorization layer must verify **owner, tenant, and policy** before returning any metadata. Never "allow all HEAD requests so monitoring works" on APIs holding private resources.
 
-## 6. Ví dụ Java 17: ký và xác minh HEAD HMAC
+## 6. Java 17 example: signing and verifying HEAD HMAC
 
-Chương trình sau minh họa phần **canonical bytes và MAC** với JDK 17+. Nó cố định method `HEAD`, request body rỗng và raw target dạng đơn giản để tránh lỗi diễn giải. Chương trình cố ý không triển khai HTTP server, key store hay nonce store; các phần đó nằm ở receiver production.
+The following program illustrates the **canonical bytes and MAC** part in JDK 17+. It fixes the `HEAD` method, empty request body, and simple raw target format to avoid parsing ambiguity. It intentionally omits HTTP server, key store, and nonce store implementations; those live in a production receiver.
 
-### 6.1. Mã Java hoàn chỉnh
+### 6.1. Complete Java code
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -385,8 +385,8 @@ public final class HeadHmacDemo {
             throw new IllegalArgumentException(
                     "This demo signs requests with empty body only");
         }
-        // Grammar minh họa: không percent-encode path hoặc query.
-        // Query được ký theo raw order, không sort.
+        // Illustrative grammar: no percent-encoding in path or query.
+        // Query is signed in raw order, unsorted.
         if (!line(request.rawTarget(), 2048).matches(
                 "/v1/reports(?:/[A-Za-z0-9_-]{1,64})?"
               + "(?:\\?[A-Za-z0-9_=&.-]{1,256})?")) {
@@ -422,7 +422,7 @@ public final class HeadHmacDemo {
                 CONTRACT,
                 request.method(),
                 request.rawTarget(),
-                "", // HEAD/GET request không có Content-Type trong ví dụ.
+                "", // HEAD/GET request has no Content-Type in this example.
                 clientId,
                 keyId,
                 timestamp,
@@ -450,7 +450,7 @@ public final class HeadHmacDemo {
     public static boolean verifyHead(
             Request request, byte[] secret, String signature)
             throws GeneralSecurityException {
-        // Không để chữ ký của GET đi qua tuyến HEAD.
+        // Never allow a GET signature to pass the HEAD route.
         if (request == null || !"HEAD".equals(request.method())
                 || signature == null || signature.length() != 43) {
             return false;
@@ -477,7 +477,7 @@ public final class HeadHmacDemo {
     public static void main(String[] args)
             throws GeneralSecurityException {
         byte[] secret = new byte[32];
-        new SecureRandom().nextBytes(secret); // Key test only.
+        new SecureRandom().nextBytes(secret); // Test key only.
         byte[] nonceBytes = new byte[16];
         new SecureRandom().nextBytes(nonceBytes);
         String nonce = Base64.getUrlEncoder().withoutPadding()
@@ -521,244 +521,244 @@ public final class HeadHmacDemo {
             sign(withContent, secret);
             throw new AssertionError("HEAD body must be rejected");
         } catch (IllegalArgumentException expected) {
-            // Pass: contract cấm request content trên HEAD.
+            // Pass: contract forbids request content on HEAD.
         }
         System.out.println("PASS HEAD HMAC method/target/body checks");
     }
 }
 ~~~
 
-Lưu mã thành `HeadHmacDemo.java` rồi chạy với JDK 17+:
+Save the code as `HeadHmacDemo.java` and run with JDK 17+:
 
 ~~~bash
 javac HeadHmacDemo.java
 java HeadHmacDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS HEAD HMAC method/target/body checks
 ~~~
 
-### 6.2. Cách đọc code và các giới hạn
+### 6.2. How to read the code and its limitations
 
-Chương trình test hai điều khác nhau:
+The program tests two distinct things:
 
-- **Method binding:** cùng target, secret, nonce, timestamp và request body rỗng nhưng method `HEAD` khác `GET`, nên hai chữ ký HMAC không giống nhau. `verifyHead` chỉ chấp nhận method HEAD.
-- **Target binding:** thay path hoặc query mà giữ chữ ký gốc khiến MAC không khớp.
+- **Method binding:** with the same target, secret, nonce, timestamp, and empty request body, `HEAD` differs from `GET`, so the two HMAC signatures are not identical. `verifyHead` accepts only `HEAD`.
+- **Target binding:** changing the path or query while keeping the original signature causes a MAC mismatch.
 
-Các kiểm tra định dạng trong code là **quy định đơn giản của ví dụ**, không phải parser HTTP tổng quát. Nó cho phép một số giá trị query đơn giản nhưng chưa có parser nghiệp vụ, chưa kiểm soát duplicate keys và chưa xác minh audience, timestamp/nonce thực sự hợp lệ hoặc mới. Body byte array cũng có thể bị sửa nếu caller giữ tham chiếu; adapter cần giữ immutable snapshot đúng thời điểm.
+The format checks in the code are **simplified example rules**, not a general-purpose HTTP parser. It allows simple query values without a full business parser, duplicate-key handling, audience verification, or true timestamp/nonce freshness checks. The body byte array could also be mutated if the caller retains a reference; the adapter should retain an immutable snapshot at the right boundary.
 
-Đoạn code dùng `String.equals` khi so **biểu diễn Base64URL canonical** của signature và khi kiểm tra tag tạo ở test có khác hay không; để **đối chiếu HMAC thật**, nó dùng `MessageDigest.isEqual(expected, received)` sau khi xác minh tag đúng 32 byte.
+The code uses `String.equals` to compare the **canonical Base64URL representation** of the signature and to verify in the test whether generated tags differ; for **actual HMAC verification**, it uses `MessageDigest.isEqual(expected, received)` after verifying the tag is exactly 32 bytes.
 
-**Không dùng `verifyHead` này làm middleware production nguyên trạng.** Trước khi gọi nó, receiver cần tra đúng khóa từ key store, kiểm tra trạng thái/key rotation, giới hạn signed headers và raw target/body, kiểm tra timestamp trong cửa sổ, ghi nonce atomically và sau đó chạy authorization. `main` tạo secret ngẫu nhiên tại runtime để demo, còn hệ thống thật phải nhận shared secret qua kênh cấp phát an toàn.
+**Do not use this `verifyHead` directly as production middleware.** Before calling it, the receiver must fetch the right key from the key store, verify key status/rotation, constrain signed headers and raw target/body, check timestamp within window, claim the nonce atomically, and then run authorization. `main` generates a random secret at runtime for demonstration, whereas a real system must obtain the shared secret via a secure provisioning channel.
 
-## 7. Framework và gateway có thể biến đổi HEAD như thế nào?
+## 7. How can frameworks and gateways transform HEAD?
 
-### 7.1. Một số framework tự ánh xạ HEAD sang GET handler
+### 7.1. Some frameworks automatically map HEAD to a GET handler
 
-Ở nhiều web framework, GET route có thể tự động hỗ trợ HEAD. Chẳng hạn Spring MVC có thể xử lý HEAD dựa trên mapping GET và bảo đảm phần response content không được gửi. Việc tái sử dụng **handler** không có nghĩa chữ ký cần được kiểm tra bằng method GET.
+In many web frameworks, GET routes automatically support HEAD. For instance, Spring MVC can handle HEAD using a GET mapping while ensuring no response content is transmitted. Reusing a **handler** does not mean the signature should be verified using method GET.
 
-Một luồng đúng:
-
-~~~text
-Client gửi:       HEAD /v1/reports/report-42
-HMAC verifier:    ký/verify literal "HEAD"
-Framework router: có thể chọn handler dùng chung cho GET/HEAD
-Authorization:   kiểm tra quyền xem metadata report-42
-Response:        headers, không có body
-~~~
-
-Một luồng nguy hiểm:
+A proper flow:
 
 ~~~text
-Client gửi:       HEAD /v1/reports/report-42
-Gateway:          rewrite effective method thành GET
-Verifier:         dùng "GET" để tạo canonical string
-Policy:           bỏ qua method HEAD gốc
+Client sends:     HEAD /v1/reports/report-42
+HMAC verifier:    signs/verifies literal "HEAD"
+Framework router: may pick a shared GET/HEAD handler
+Authorization:    checks permission to read report-42 metadata
+Response:         headers, no body
 ~~~
 
-Nếu các tầng dùng khác method cho xác thực, định tuyến và phân quyền, signature có thể không phản ánh hành động thực tế được thực thi. **Chốt rõ điểm lấy method** và tắt method override nếu không có hợp đồng hỗ trợ.
+A dangerous flow:
 
-### 7.2. Proxy có thể thay đổi target, header và body
+~~~text
+Client sends:     HEAD /v1/reports/report-42
+Gateway:          rewrites effective method to GET
+Verifier:         uses "GET" to build the canonical string
+Policy:           ignores original HEAD method
+~~~
 
-| Tác động tại gateway/proxy | Rủi ro cho HEAD-HMAC | Hướng khắc phục |
+If different layers use different methods for authentication, routing, and authorization, the signature may no longer reflect the actual executed action. **Fix the exact source of the method** and disable method overrides unless supported by an explicit contract.
+
+### 7.2. Proxies can modify target, headers, and body
+
+| Gateway/proxy effect | Risk for HEAD-HMAC | Remediation |
 |---|---|---|
-| Thêm/bỏ prefix path `/public` | Canonical target khác | Verify trước rewrite hoặc dùng original target từ proxy đáng tin |
-| Đổi thứ tự query/percent-encoding | Raw target signature khác | Test và áp dụng đúng signing contract |
-| Chuyển HTTP/2 sang HTTP/1.1 | Method/`:path`/authority có thể được ánh xạ lại | Test tại điểm HMAC verifier thực tế |
-| Tự xử lý HEAD và không forward backend | Bỏ qua authentication/authorization ở backend | Gateway phải tự verify/policy tương đương hoặc forward đúng tuyến |
-| Thêm `X-HTTP-Method-Override` | Effective method khác method đã ký | Từ chối override hoặc bảo vệ bằng contract riêng |
-| Cache phục vụ HEAD từ metadata GET | Có thể tiết lộ metadata mà backend không kiểm tra quyền cho request hiện tại | Cấu hình cache partition, auth và `Cache-Control` phù hợp |
-| Đọc/gom header `Content-Length` không đúng | Nhầm độ dài request với metadata của HEAD response | Phân biệt framing ở từng chiều, test HTTP parser |
-| Gateway làm mất signed headers | Receiver không có dữ liệu ký ban đầu | Chuẩn hóa cách chuyển header và xác định vị trí verify |
+| Adds/strips `/public` path prefix | Canonical target differs | Verify before rewrite or use original target from trusted proxy |
+| Reorders query/changes percent-encoding | Raw target signature differs | Test and enforce exact signing contract |
+| Translates HTTP/2 to HTTP/1.1 | Method/`:path`/authority may be remapped | Test at the actual HMAC verifier boundary |
+| Serves HEAD directly without forwarding to backend | Bypasses backend authentication/authorization | Gateway must verify/enforce equivalent policy or forward properly |
+| Adds `X-HTTP-Method-Override` | Effective method differs from signed method | Reject override or protect with a dedicated contract |
+| Cache serves HEAD from GET metadata | May disclose metadata without backend authorizing current request | Configure cache partitioning, auth, and `Cache-Control` appropriately |
+| Misreads/merges `Content-Length` headers | Confuses request length with HEAD response metadata | Distinguish framing per direction; test HTTP parser |
+| Gateway drops signed headers | Receiver lacks original signed data | Standardize header forwarding and verification placement |
 
-**Tình huống đặc biệt:** CDN hoặc gateway có thể trực tiếp trả HEAD từ cache hoặc biến HEAD thành truy vấn metadata nội bộ. Nếu ký HMAC ở backend nhưng request không đến backend, **backend sẽ không xác thực request đó**. Cần cấu hình chính sách tại edge sao cho dữ liệu riêng tư không bị lộ qua cache hoặc response headers trước khi authentication hoàn tất.
+**Special case:** a CDN or gateway can serve HEAD directly from cache or convert HEAD into an internal metadata lookup. If HMAC is verified at the backend and the request never reaches the backend, **the backend never authenticates that request**. Edge policies must prevent private data from leaking via cache or response headers before authentication completes.
 
-Không tin `X-Original-URI`, `X-Forwarded-*` hoặc thông tin “client đã xác thực” từ request internet. Proxy đáng tin phải **xóa các header giả mạo do client gửi**, gắn metadata nội bộ mới và bảo vệ kênh proxy → backend, ví dụ bằng authentication nội bộ/mTLS khi phù hợp.
+Never trust `X-Original-URI`, `X-Forwarded-*`, or "client authenticated" claims from Internet requests. A trusted proxy must **strip forged client headers**, attach fresh internal metadata, and protect the proxy -> backend channel, e.g., via internal authentication/mTLS where appropriate.
 
-### 7.3. Tương tác với cache
+### 7.3. Cache interactions
 
-HEAD có thể liên quan đến việc xác minh hoặc cập nhật metadata cache của GET. Tuy nhiên:
+HEAD can be involved in validating or updating cached GET metadata. However:
 
-- Không dùng kết quả HEAD public để suy ra metadata private của người dùng khác.
-- Phân tách cache theo authorization/tenant nếu có dữ liệu cá nhân, hoặc đặt `Cache-Control: private, no-store` phù hợp với chính sách.
-- Không dùng chỉ `method + path` làm cache key nếu query/authority và thông tin phân quyền ảnh hưởng representation.
-- Không cho cache replay một HEAD response nhạy cảm cho principal khác mà bỏ qua HMAC/authentication.
-- Kiểm thử cả hai đường: **cache hit tại edge** và **cache miss đến origin**.
+- Never use public HEAD results to infer private metadata belonging to another user.
+- Partition caches by authorization/tenant for personal data, or set `Cache-Control: private, no-store` according to policy.
+- Never use `method + path` alone as a cache key if query/authority or authorization scope affects the representation.
+- Never allow a cache to replay a sensitive HEAD response to another principal while bypassing HMAC/authentication.
+- Test both paths: **edge cache hit** and **cache miss to origin**.
 
-Caching của HEAD không thay thế chính sách authorization hoặc nonce của hợp đồng HMAC.
+HEAD caching never replaces authorization policies or the HMAC contract's nonce checks.
 
-## 8. Thiết kế kiểm thử HEAD ở nhiều lớp
+## 8. Designing multi-layer HEAD tests
 
-### 8.1. Unit test ngữ nghĩa method và chữ ký
+### 8.1. Unit tests for method semantics and signatures
 
-| Test case | Input/thao tác | Kỳ vọng |
+| Test case | Input/action | Expected result |
 |---|---|---|
-| HEAD hợp lệ | Method HEAD, target đúng, key ACTIVE, body rỗng | HMAC đúng |
-| Đổi method | Cùng canonical fields, thay HEAD → GET, giữ tag cũ | Xác thực HEAD thất bại |
-| Đổi path | `report-42` → `report-99` | MAC không khớp |
-| Đổi query | `format=pdf` → `format=csv` | MAC không khớp |
-| Đổi client/key ID | Giữ tag, thay signed identity | Không lookup được khóa phù hợp hoặc MAC fail |
-| Body có nội dung | HEAD mang request content khác rỗng | Reject theo hợp đồng minh họa |
-| Body rỗng | SHA-256 của 0 byte | Khớp digest đã biết |
-| Signature sai Base64URL | Sai encoding, thiếu byte, padding không được phép | Reject |
-| Content-Type do proxy tự chèn | Request header không khớp quy tắc HEAD | Reject hoặc xử lý theo contract đã đặc tả |
-| Signed header lặp | Hai `X-Client-Id` hoặc `X-Signature` | Reject đầu vào mơ hồ |
+| Valid HEAD | HEAD method, matching target, ACTIVE key, empty body | HMAC passes |
+| Method swap | Same canonical fields, change HEAD -> GET, keep old tag | HEAD verification fails |
+| Path swap | `report-42` -> `report-99` | MAC mismatch |
+| Query swap | `format=pdf` -> `format=csv` | MAC mismatch |
+| Client/key ID swap | Keep tag, alter signed identity | Fails key lookup or MAC mismatch |
+| Non-empty body | HEAD carrying non-empty request content | Rejected per illustrative contract |
+| Empty body | SHA-256 of 0 bytes | Matches known digest |
+| Invalid Base64URL signature | Bad encoding, wrong byte length, disallowed padding | Rejected |
+| Proxy-injected Content-Type | Request headers violate HEAD contract rules | Rejected or handled per documented contract |
+| Duplicate signed header | Two `X-Client-Id` or `X-Signature` headers | Ambiguous input rejected |
 
-### 8.2. Integration test response HEAD so với GET
+### 8.2. Integration tests comparing HEAD vs. GET responses
 
-| Test | Điều cần khẳng định |
+| Test | What to assert |
 |---|---|
-| HEAD thành công | Response **không có body** |
-| HEAD có `Content-Length` | Nếu hiện diện, bằng độ dài nội dung GET tương ứng trong điều kiện so sánh phù hợp; **không** phải số byte body HEAD |
-| HEAD có `Content-Type` và `ETag` | Phù hợp metadata tài nguyên nếu được server cung cấp |
-| HEAD đến tài nguyên không tồn tại | Status theo ứng dụng, response vẫn không có content |
-| HEAD thiếu authentication | Response không lộ metadata riêng tư |
-| HEAD đúng HMAC nhưng thiếu authorization | Từ chối tương tự chính sách đọc tài nguyên; không tiết lộ body |
-| HEAD đi qua HTTP/2 gateway | Method HEAD và signed target được giữ/diễn giải đúng |
-| HEAD xử lý bằng GET handler | HMAC vẫn kiểm tra **HEAD**, handler không gửi content |
-| HEAD từ CDN cache hit | Không bỏ qua auth hoặc phân tách cache theo principal phù hợp |
-| HEAD được forward đến origin | Header/target tới verifier còn đúng hợp đồng |
+| Successful HEAD | Response **has no body** |
+| HEAD with `Content-Length` | If present, equals corresponding GET content length under matching conditions; **not** the HEAD body byte count |
+| HEAD with `Content-Type` and `ETag` | Matches resource metadata if provided by server |
+| HEAD to non-existent resource | Application-defined status; response still has no content |
+| HEAD missing authentication | Response leaks no private metadata |
+| HEAD with valid HMAC but missing authorization | Denied consistently with resource read policy; discloses no body |
+| HEAD via HTTP/2 gateway | HEAD method and signed target preserved/interpreted properly |
+| HEAD handled by GET handler | HMAC still verifies **HEAD**; handler emits no content |
+| HEAD from CDN cache hit | Does not bypass auth or properly partitions cache by principal |
+| HEAD forwarded to origin | Headers/target arriving at verifier match contract |
 
-**Lưu ý:** Một HEAD có thể thành công nhưng không gửi một số metadata GET khi việc sinh metadata đòi hỏi tạo content; vì vậy nên kiểm tra header bắt buộc theo **hợp đồng API** thay vì buộc tất cả header luôn giống GET từng byte.
+**Note:** A HEAD request may succeed without returning certain GET metadata when generating that metadata requires producing content; therefore assert required headers against the **API contract** rather than requiring all headers to match GET byte-for-byte.
 
-### 8.3. Test HTTP framing và method confusion
+### 8.3. HTTP framing and method-confusion tests
 
-Các biến thể cần chạy qua **cấu hình gateway/container thực**:
+Run these variants through the **real gateway/container configuration**:
 
 ~~~text
 HEAD /v1/reports/report-42
 GET  /v1/reports/report-42
 HEAD /v1/reports/report-42?format=pdf
 HEAD /v1/reports/report-42?format=csv
-HEAD /external/v1/reports/report-42 (gateway rewrite prefix)
-HEAD với Content-Length: 0
-HEAD với request body thực có nội dung
-HEAD với signed headers bị trùng
-HEAD với X-HTTP-Method-Override: GET
+HEAD /external/v1/reports/report-42 (gateway prefix rewrite)
+HEAD with Content-Length: 0
+HEAD with actual non-empty request body
+HEAD with duplicate signed headers
+HEAD with X-HTTP-Method-Override: GET
 ~~~
 
-Mục tiêu không chỉ là assert HTTP status, mà phải chứng minh:
+The goal is not merely asserting HTTP status codes, but proving:
 
-1. **HMAC verifier dùng method/target nào?**
-2. **Router thực sự gọi handler nào?**
-3. **Authorization đánh giá quyền gì?**
-4. **Có body nào được gửi trong response HEAD không?**
-5. **Cache/gateway có đường bỏ qua xác thực hoặc trả metadata không đúng principal không?**
+1. **Which method/target does the HMAC verifier use?**
+2. **Which handler does the router actually invoke?**
+3. **What permissions does authorization evaluate?**
+4. **Are any body bytes transmitted in the HEAD response?**
+5. **Can any cache/gateway path bypass authentication or return metadata for the wrong principal?**
 
-Nếu GET handler nội bộ tạo file PDF rồi framework chỉ bỏ body ở phút cuối, HEAD vẫn có thể gây chi phí CPU/I/O đáng kể. Điều này không phải lỗi HMAC, nhưng là lý do cần **rate limiting**, chống abuse và endpoint tối ưu metadata nếu hệ thống sử dụng HEAD nhiều.
+If an internal GET handler generates a PDF file and the framework simply discards the body at the last moment, HEAD can still consume significant CPU/I/O. That is not an HMAC bug, yet it is why **rate limiting**, abuse protection, and metadata-optimized endpoints matter if the system serves frequent HEAD traffic.
 
-### 8.4. Test replay và key rotation
+### 8.4. Replay and key rotation tests
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected result |
 |---|---|
-| HEAD HMAC đúng, timestamp trong cửa sổ, nonce mới | Có thể tạo authenticated principal |
-| Replay nguyên HEAD request | Nonce đã dùng, reject theo contract |
-| Hai node nhận cùng nonce gần đồng thời | Tối đa một `reserve` atomically thành công |
-| Timestamp cũ hơn `now - 300` | Reject |
-| Timestamp mới hơn `now + 300` | Reject |
-| Nonce store mất kết nối | Fail closed |
-| HMAC đúng với key ACTIVE | Có thể verify |
-| HMAC đúng với key VERIFY_ONLY đã quá hạn | Reject |
-| HMAC đúng với key REVOKED | Reject |
-| HEAD HMAC đúng với client A nhưng resource của client B | Authentication có thể pass; authorization phải deny |
+| Valid HEAD HMAC, timestamp in window, fresh nonce | Authenticated principal may be established |
+| Replay identical HEAD request | Nonce already used; rejected per contract |
+| Two nodes receive same nonce nearly simultaneously | At most one atomic `reserve` succeeds |
+| Timestamp older than `now - 300` | Rejected |
+| Timestamp newer than `now + 300` | Rejected |
+| Nonce store unreachable | Fail closed |
+| Valid HMAC with ACTIVE key | Verifiable |
+| Valid HMAC with expired VERIFY_ONLY key | Rejected |
+| Valid HMAC with REVOKED key | Rejected |
+| Valid HEAD HMAC for client A targeting client B's resource | Authentication may pass; authorization must deny |
 
-Để test timestamp chính xác, dùng clock được tiêm vào thay vì `Thread.sleep`. Để kiểm tra race giữa node, dùng nonce store chia sẻ có thao tác atomic; unit test dùng `HashSet` trong một instance **không chứng minh** khả năng chống replay toàn hệ thống.
+For accurate timestamp tests, inject a clock rather than calling `Thread.sleep`. To test cross-node races, use a shared atomic nonce store; single-instance unit tests using an in-memory `HashSet` **do not prove** system-wide replay protection.
 
-## 9. Những hiểu lầm và lỗi triển khai phổ biến
+## 9. Common misconceptions and implementation mistakes
 
-### 9.1. “HEAD không có body nên không cần chữ ký”
+### 9.1. "HEAD has no body, so it needs no signature"
 
-Sai. HEAD vẫn mang method, path, query và metadata nhận dạng tài nguyên. Nếu chỉ kiểm tra token chung hoặc bỏ HMAC, request có thể bị dùng để xác định tài nguyên bí mật tồn tại. Một endpoint private phải có authorization phù hợp ngay cả khi response content rỗng.
+False. HEAD still carries the method, path, query, and resource-identifying metadata. If you check only a generic token or omit HMAC, requests can be used to probe whether confidential resources exist. Private endpoints must enforce proper authorization even when response content is empty.
 
-### 9.2. “HEAD response Content-Length phải bằng 0”
+### 9.2. "HEAD response Content-Length must be 0"
 
-Sai. `Content-Length` trong **HEAD response** (nếu có) mô tả số byte **sẽ được gửi bởi GET tương ứng**, không phải response content thực tế của HEAD. Không dùng giá trị đó làm **request body digest**.
+False. `Content-Length` in a **HEAD response** (if present) describes the number of bytes **that would be sent by the corresponding GET**, not the actual response content of HEAD. Never use that value as the **request body digest**.
 
-### 9.3. “HEAD có thể dùng chữ ký GET vì cùng URL”
+### 9.3. "HEAD can reuse a GET signature because the URL is the same"
 
-Sai nếu method được ký đúng. `HEAD` và `GET` khác canonical bytes. Phép biến đổi method sau xác thực có thể cho phép truy xuất sai cấp độ hoặc làm verifier và handler hiểu khác hành động.
+False when the method is signed properly. `HEAD` and `GET` have different canonical bytes. Transforming the method after authentication could allow a higher level of data access or cause verifier and handler to disagree on the action.
 
-### 9.4. “HEAD không thay đổi trạng thái nên không cần nonce”
+### 9.4. "HEAD does not modify state, so it needs no nonce"
 
-Không nhất thiết. HMAC chỉ chứng minh toàn vẹn/xác thực trong phạm vi secret; replay cũ có thể làm lộ metadata, gây tải hoặc phá vỡ chính sách chống replay của API. Tùy threat model, hệ thống có thể yêu cầu timestamp/nonce thống nhất cho mọi method. Nếu hợp đồng đã yêu cầu, **không tự bỏ qua đối với HEAD**.
+Not necessarily. HMAC proves integrity/authenticity only within the secret's scope; old replays can still leak metadata, induce load, or violate the API's anti-replay policy. Depending on the threat model, a system may enforce timestamps/nonces uniformly across all methods. Once required by the contract, **never quietly skip it for HEAD**.
 
-### 9.5. “GET được phép thì HEAD mặc định cũng được”
+### 9.5. "If GET is permitted, HEAD is permitted by default"
 
-Không phải quy tắc phân quyền phổ quát. Một số hệ thống cho HEAD theo cùng policy đọc của GET; hệ thống khác có policy metadata riêng hoặc không cung cấp HEAD trên route đó. Cần **thiết kế rõ** và kiểm thử cả HEAD lẫn GET, tránh matcher chỉ bảo vệ GET trong khi framework vẫn cho HEAD truy cập handler.
+Not a universal authorization rule. Some systems align HEAD with GET's read policy; others apply a separate metadata policy or disallow HEAD on that route. **Design explicitly** and test both HEAD and GET so matchers do not guard only GET while the framework still routes HEAD to the handler.
 
-### 9.6. “HMAC đúng thì được xem báo cáo”
+### 9.6. "A valid HMAC grants access to view the report"
 
-Không. HMAC có thể hợp lệ dù client ký đường dẫn đến báo cáo của tenant khác. Authorization phải kiểm tra principal, action và resource ownership, không chỉ MAC hoặc tình trạng khóa ACTIVE.
+No. The HMAC can be valid even when a client signs a path to another tenant's report. Authorization must check principal, action, and resource ownership, not just the MAC or `ACTIVE` key status.
 
-### 9.7. “Cache sẽ tự bảo vệ HEAD”
+### 9.7. "Caching automatically protects HEAD"
 
-Không. CDN có thể trả metadata từ cache mà không đi qua backend; cấu hình cache không phân tách auth có thể làm lộ sự tồn tại hoặc kích thước tài nguyên. Kiểm thử edge cache và chính sách xác thực trước khi gửi response.
+No. A CDN may return cached metadata without reaching the backend; a cache lacking auth partitioning can disclose resource existence or sizes. Test edge caching and pre-response authentication policies.
 
-## 10. Bài tập vận dụng
+## 10. Applied exercises
 
-**Bài 1 — Đọc response:** Server trả HEAD với `Content-Length: 184320` và không có response body. Hãy giải thích vì sao đây không phải mâu thuẫn; kiểm thử HTTP client thế nào để không chờ 184320 byte?
+**Exercise 1 — Reading the response:** A server returns HEAD with `Content-Length: 184320` and no response body. Explain why this is not a contradiction; how do you test an HTTP client so it does not block waiting for 184320 bytes?
 
-**Bài 2 — Canonical method:** Viết hai chuỗi canonical theo hợp đồng `hmac-head-v1` chỉ khác dòng method `HEAD` và `GET`, cùng secret và raw target. Vì sao tag phải khác nhau với xác suất áp đảo?
+**Exercise 2 — Canonical method:** Write two canonical strings under `hmac-head-v1` differing only in the method line (`HEAD` vs. `GET`), with the same secret and raw target. Why must the tags differ with overwhelming probability?
 
-**Bài 3 — Gateway method rewrite:** Client ký HEAD nhưng gateway chuyển request thành GET trước khi verifier. Hãy chỉ ra điểm mất bảo đảm và đề xuất vị trí verify hoặc cơ chế giữ effective method đáng tin.
+**Exercise 3 — Gateway method rewrite:** Client signs HEAD, but the gateway rewrites the request to GET before the verifier. Identify where the guarantee breaks and propose a verification point or a trusted effective-method mechanism.
 
-**Bài 4 — Path và query:** Với request đã ký `HEAD /v1/reports/report-42?format=pdf`, một attacker đổi thành `HEAD /v1/reports/report-42?format=csv`. Nếu HMAC bảo vệ raw target thì kết quả verify là gì?
+**Exercise 4 — Path and query:** Given a signed `HEAD /v1/reports/report-42?format=pdf`, an attacker alters it to `HEAD /v1/reports/report-42?format=csv`. If HMAC protects the raw target, what is the verification outcome?
 
-**Bài 5 — SHA-256 của body rỗng:** Hãy phân biệt ba đại lượng: digest của **HEAD request body rỗng**, HMAC tag của **canonical HEAD request**, và `ETag` của **response representation**. Chúng có bắt buộc giống nhau không?
+**Exercise 5 — SHA-256 of an empty body:** Distinguish three quantities: digest of an **empty HEAD request body**, HMAC tag of the **canonical HEAD request**, and `ETag` of the **response representation**. Must they be equal?
 
-**Bài 6 — Authorization:** Client A có secret đúng, ký HEAD cho báo cáo của client B. Receiver xác thực thành công. Vì sao response phải tiếp tục qua policy tài nguyên trước khi tiết lộ `ETag` và `Content-Length`?
+**Exercise 6 — Authorization:** Client A holds a valid secret and signs HEAD for client B's report. The receiver authenticates successfully. Why must the response still pass resource policy before revealing `ETag` and `Content-Length`?
 
-**Bài 7 — Replay và nhiều node:** Một HEAD đã ký hợp lệ bị gửi lại đồng thời qua hai node. Test nào xác minh kho nonce chặn được request thứ hai? Điều gì xảy ra nếu kho nonce không sẵn sàng?
+**Exercise 7 — Multi-node replay:** A validly signed HEAD is replayed concurrently to two nodes. What test verifies that the nonce store blocks the second request? What happens if the nonce store is unavailable?
 
-**Bài 8 — HEAD qua cache:** CDN trả response HEAD từ metadata đã cache, không chuyển request đến backend. Thiết kế nào bảo đảm HMAC và quyền truy cập vẫn được kiểm tra cho mọi client/tenant?
+**Exercise 8 — HEAD through cache:** A CDN returns a HEAD response from cached metadata without forwarding to the backend. What design ensures HMAC and access permissions are still enforced for every client/tenant?
 
-## 11. Checklist triển khai HEAD-HMAC an toàn
+## 11. Safe HEAD-HMAC implementation checklist
 
-1. **Ký literal HEAD:** method được bảo vệ; không cho GET/override dùng chữ ký HEAD.
-2. **Bảo vệ target:** ký path và query ảnh hưởng nghiệp vụ theo contract; xử lý gateway rewrite nhất quán.
-3. **Phân biệt request/response:** HEAD response không có body; request body rỗng theo contract minh họa; digest 0 byte khác `Content-Length` của GET representation.
-4. **Kiểm tra header:** không chấp nhận signed header trùng hoặc framing mơ hồ; giới hạn kích thước request.
-5. **Dùng HMAC chuẩn:** `Mac.getInstance("HmacSHA256")`, `init` bằng secret đã cấp, so raw tag bằng `MessageDigest.isEqual`.
-6. **Tra khóa đúng audience:** gắn client ID, key ID, môi trường và dịch vụ; có key rotation và revoke.
-7. **Chống replay:** timestamp trong cửa sổ, nonce duy nhất, kho nonce chia sẻ/atomic, fail closed.
-8. **Kiểm tra phân quyền:** principal được phép đọc metadata của resource/tenant thật.
-9. **Kiểm soát gateway/cache:** không phục vụ HEAD private từ cache trước auth; tránh HEAD/GET method confusion.
-10. **Test cả tuyến:** unit cryptography, HTTP parser, proxy HTTP/2↔HTTP/1.1, routing, cache, status/header và response không có body.
+1. **Sign literal HEAD:** protect the method; never let GET/overrides reuse a HEAD signature.
+2. **Protect target:** sign business-relevant path and query per contract; handle gateway rewrites consistently.
+3. **Distinguish request/response:** HEAD responses have no body; request body is empty per illustrative contract; 0-byte digest differs from GET representation's `Content-Length`.
+4. **Validate headers:** reject duplicate signed headers or ambiguous framing; enforce request size limits.
+5. **Use standard HMAC:** `Mac.getInstance("HmacSHA256")`, `init` with provisioned secret, compare raw tags with `MessageDigest.isEqual`.
+6. **Look up keys with audience:** bind client ID, key ID, environment, and service; support key rotation and revocation.
+7. **Prevent replay:** timestamp within window, unique nonce, shared/atomic nonce store, fail closed.
+8. **Check authorization:** verify the principal is allowed to read metadata for the actual resource/tenant.
+9. **Control gateway/cache:** never serve private HEAD from cache prior to auth; avoid HEAD/GET method confusion.
+10. **Test end-to-end:** unit cryptography, HTTP parser, HTTP/2<->HTTP/1.1 proxy, routing, cache, status/headers, and zero-byte response body.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**HEAD request** hỏi metadata của tài nguyên mà **không nhận response content**. Điều này không làm HEAD trở thành request luôn công khai, không đồng nghĩa response `Content-Length` bằng 0 và cũng không cho phép dùng chữ ký GET để xác thực HEAD. Trong HMAC request authentication, **method HEAD phải nằm trong canonical request**, cùng target/header/body digest được quy định; receiver kiểm tra shared secret, timestamp/nonce, trạng thái khóa và tính nhất quán sau gateway. Sau authentication, **authorization** vẫn phải bảo vệ metadata tài nguyên. Kiểm thử HEAD cần bao phủ cả response không body, gateway/route GET tự động và cache, vì chính những tầng này có thể làm mất ranh giới bảo mật dù phép HMAC chuẩn.
+**HEAD requests** query resource metadata **without receiving response content**. That does not make HEAD inherently public, does not mean response `Content-Length` is 0, and does not allow reusing GET signatures to authenticate HEAD. In HMAC request authentication, **the `HEAD` method must appear in the canonical request** alongside the specified target/headers/body digest; the receiver validates the shared secret, timestamp/nonce, key state, and post-gateway consistency. After authentication, **authorization** must still protect resource metadata. Testing HEAD must cover bodyless responses, automatic framework GET-route mapping, and caching, because those layers can break security boundaries even when HMAC cryptography itself is sound.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2): định nghĩa HEAD, ngữ nghĩa response/request content.
-- [RFC 9110 — Content-Length](https://www.rfc-editor.org/rfc/rfc9110#section-8.6): ý nghĩa Content-Length với HEAD response.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache và cập nhật metadata từ HEAD.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, framing và response semantics.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header method/path/authority.
-- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): cấu trúc thuật toán HMAC.
+- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2): definition of HEAD, response/request content semantics.
+- [RFC 9110 — Content-Length](https://www.rfc-editor.org/rfc/rfc9110#section-8.6): meaning of Content-Length on HEAD responses.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching and metadata updates from HEAD.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, framing, and response semantics.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): method/path/authority pseudo-headers.
+- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): HMAC algorithm structure.
 - [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): `getInstance`, `init`, `doFinal`.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn tham khảo về ký các thành phần HTTP. `hmac-head-v1` trong bài là ví dụ học tập, **không** mặc nhiên tuân thủ RFC 9421.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): reference standard for signing HTTP components. `hmac-head-v1` in this lesson is an educational example and does **not** claim RFC 9421 compliance by default.

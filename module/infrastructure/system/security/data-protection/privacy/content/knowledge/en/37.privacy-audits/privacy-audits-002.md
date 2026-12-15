@@ -1,105 +1,105 @@
-# Kiểm tra hồ sơ hoạt động xử lý
+# Inspecting the Record of Processing Activities
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson objectives and context
 
-**Hồ sơ hoạt động xử lý dữ liệu cá nhân** thường được gọi là **Record of Processing Activities (ROPA)** hoặc sổ đăng ký hoạt động xử lý. Hồ sơ này giúp tổ chức biết **dữ liệu của ai đang được xử lý, để làm gì, từ đâu đến, ai sử dụng, chia sẻ cho ai, lưu ở đâu, lưu bao lâu và được bảo vệ bằng những biện pháp gì**.
+A **Record of Processing Activities (ROPA)**—often referred to as a processing activities register—helps an organization know **whose data is being processed, for what purpose, where it comes from, who uses it, to whom it is shared, where it is stored, for how long it is retained, and what safeguards protect it**.
 
-Một hồ sơ được điền đầy đủ trên biểu mẫu **không tự động phản ánh đúng thực tế**. Ví dụ, nhóm sản phẩm ghi “chỉ dùng email để gửi xác nhận”, nhưng ứng dụng lại gửi địa chỉ email trong sự kiện analytics, log lỗi và hệ thống hỗ trợ khách hàng. Hoặc hồ sơ ghi xóa sau một thời hạn đã phê duyệt, trong khi search index và bản xuất sang nhà cung cấp vẫn tồn tại lâu hơn. **Kiểm tra hồ sơ hoạt động xử lý** là đối chiếu có bằng chứng giữa những gì tổ chức khai báo, những gì chính sách yêu cầu và những gì hệ thống thực sự làm.
+A form that appears completely filled out **does not automatically reflect reality**. For example, a product team may record "email is used only to send confirmations," while the application also sends email addresses in analytics events, error logs, and customer support systems. Or the record states deletion occurs after an approved period, while search indexes and exports sent to vendors persist longer. **Inspecting the Record of Processing Activities** is the evidence-based reconciliation between what the organization declares, what policies require, and what systems actually do.
 
-Bài học thuộc chương **Đánh giá và audit** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trong phạm vi bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu, ROPA là công cụ hỗ trợ **Privacy by Design**, xác định mục đích, tối thiểu hóa dữ liệu, minh bạch với chủ thể dữ liệu, thực thi quyền, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Assessment and Audits** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Within end-to-end privacy protection across the data lifecycle, ROPA supports **Privacy by Design**, purpose specification, data minimization, transparency toward data subjects, exercise of rights, sharing controls, retention, deletion, and privacy impact assessments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ROPA với data inventory, data flow diagram, thông báo quyền riêng tư, bản đánh giá tác động và log kiểm toán.
-2. Xây dựng phạm vi, tiêu chí và mẫu kiểm tra một hồ sơ hoạt động xử lý.
-3. Kiểm tra tính **đầy đủ, đúng thực tế, nhất quán, có chủ sở hữu và cập nhật** của từng mục ROPA.
-4. Đối chiếu nguồn dữ liệu, API, kho lưu trữ, SDK, log, nhà cung cấp và thực tế xóa dữ liệu với nội dung đã khai báo.
-5. Ghi nhận phát hiện và bằng chứng theo nguyên tắc giảm thiểu dữ liệu, phân loại mức độ rủi ro và theo dõi khắc phục.
-6. Thiết kế quy trình duy trì ROPA như **tài liệu sống** gắn với thay đổi sản phẩm, hệ thống và mục đích xử lý.
+1. Distinguish ROPA from a data inventory, data flow diagram, privacy notice, impact assessment, and audit logs.
+2. Define the scope, criteria, and sampling plan for inspecting a Record of Processing Activities.
+3. Verify the **completeness, factual accuracy, consistency, ownership, and currency** of each ROPA entry.
+4. Reconcile data sources, APIs, data stores, SDKs, logs, vendors, and actual data deletion against declared entries.
+5. Document findings and evidence under the data minimization principle, classify risk severity, and track remediation.
+6. Design a process to maintain ROPA as a **living document** tied to changes in products, systems, and processing purposes.
 
-## 2. ROPA là gì và không phải là gì?
+## 2. What is ROPA and what is it not?
 
-**Hoạt động xử lý** là một hoặc nhóm thao tác trên dữ liệu cá nhân phục vụ một mục đích cụ thể. Ví dụ: tạo tài khoản, xác thực người dùng, gửi thông báo, xử lý yêu cầu hỗ trợ, thống kê sản phẩm, lưu hồ sơ học tập hoặc điều tra gian lận. Tùy phạm vi áp dụng, hoạt động có thể được mô tả ở mức quy trình nghiệp vụ thay vì mỗi API hay mỗi câu SQL.
+A **processing activity** is an operation or group of operations performed on personal data for a specific purpose. Examples include creating an account, authenticating users, sending notifications, handling support tickets, product usage statistics, storing learning records, or fraud investigation. Depending on the applicable scope, an activity may be described at the business-process level rather than per individual API or SQL query.
 
-**Một mục ROPA** thường liên kết: đơn vị chịu trách nhiệm, mục đích, nhóm chủ thể dữ liệu, loại dữ liệu, nguồn, người nhận, căn cứ/điều kiện xử lý khi áp dụng, nơi lưu, thời hạn lưu và xóa, biện pháp bảo vệ, đường xử lý quyền dữ liệu và các liên kết đánh giá rủi ro.
+**A ROPA entry** typically links: the accountable unit, purpose, categories of data subjects, data categories, sources, recipients, legal basis/processing conditions where applicable, storage locations, retention and deletion schedules, security safeguards, data subject rights workflows, and risk assessment references.
 
-### 2.1. Phân biệt các tài liệu liên quan
+### 2.1. Distinguishing related documents
 
-| Tài liệu | Câu hỏi chính | Giới hạn |
+| Document | Core question | Limitations |
 | --- | --- | --- |
-| **ROPA** | Có những hoạt động xử lý nào, vì sao và được quản trị ra sao? | Không ghi đủ mọi request hoặc tự chứng minh cấu hình production. |
-| **Data inventory / catalog** | Tập dữ liệu và các trường đang nằm ở kho nào? | Có thể không cho thấy mục đích, quyền chủ thể dữ liệu hoặc căn cứ xử lý. |
-| **Data flow diagram** | Dữ liệu đi từ nguồn nào, qua biến đổi gì, tới nơi nhận nào? | Một luồng có thể phục vụ nhiều mục đích cần quản trị riêng. |
-| **Thông báo quyền riêng tư** | Chủ thể dữ liệu được cung cấp thông tin gì về hoạt động xử lý? | Không thay thế hồ sơ nội bộ và chứng cứ kỹ thuật. |
-| **DPIA/PIA** | Nguy cơ cho quyền và tự do cá nhân là gì; biện pháp giảm thiểu ra sao? | Không thay thế việc kiểm kê tất cả hoạt động có liên quan. |
-| **Log và audit trail** | Sự kiện hoặc thao tác cụ thể xảy ra lúc nào, bởi ai? | Log có thể thiếu bối cảnh mục đích và có thể chứa dữ liệu cá nhân. |
-| **Danh sách nhà cung cấp/hợp đồng** | Bên thứ ba nào được phép tham gia và với điều kiện nào? | Có hợp đồng không chứng minh hệ thống chỉ gửi đúng tập dữ liệu được phép. |
+| **ROPA** | What processing activities exist, why are they conducted, and how are they governed? | Does not log every individual request or self-prove production configuration. |
+| **Data inventory / catalog** | Which datasets and fields reside in which stores? | May not show purpose, data subject rights, or processing basis. |
+| **Data flow diagram** | Where does data originate, what transformations occur, and where does it go? | A single flow may serve multiple purposes requiring separate governance. |
+| **Privacy notice** | What information are data subjects given about the processing activity? | Does not replace internal records and technical evidence. |
+| **DPIA/PIA** | What are the risks to individual rights and freedoms; what are the mitigations? | Does not replace cataloging all relevant processing activities. |
+| **Logs and audit trails** | When did a specific event or operation occur, and by whom? | Logs may lack purpose context and may contain personal data. |
+| **Vendor list / contracts** | Which third parties are permitted to participate and under what terms? | Having a contract does not prove systems send only the permitted field set. |
 
-ROPA có thể là hệ thống quản trị, bảng dữ liệu, bộ biểu mẫu liên kết hoặc phần của một nền tảng GRC. **Hình thức không quan trọng bằng khả năng truy vết và kiểm chứng**. Một tổ chức nhỏ có thể dùng bảng có owner và lịch sử phiên bản; tổ chức lớn thường cần workflow phê duyệt, data lineage và liên kết tự động với inventory.
+ROPA can live in a governance system, spreadsheet, linked set of forms, or part of a GRC platform. **The format matters less than traceability and verifiability**. A small organization may use a table with owners and version history; larger organizations typically need approval workflows, data lineage, and automated links to inventories.
 
-### 2.2. Phạm vi và nghĩa vụ phụ thuộc bối cảnh
+### 2.2. Context-dependent scope and obligations
 
-Nội dung bắt buộc, đối tượng phải lập hồ sơ, thời hạn cập nhật và nghĩa vụ cung cấp ROPA **phụ thuộc luật, vai trò và phạm vi áp dụng**. Ví dụ, một tổ chức có thể đóng vai trò bên quyết định mục đích/phương tiện xử lý ở hoạt động này và bên xử lý theo chỉ dẫn ở hoạt động khác. Cần đối chiếu quy định, hợp đồng và chính sách được bộ phận có thẩm quyền xác định.
+Mandatory contents, entities required to maintain records, update timelines, and obligations to provide ROPA **depend on applicable laws, roles, and scope**. For instance, an organization may act as the party determining purposes/means of processing in one activity and as a processor acting on instructions in another. Always verify regulations, contracts, and policies identified by competent functions.
 
-Các trường và mẫu trong bài là **khung thực hành để kiểm tra**, không phải một mẫu pháp lý hoàn chỉnh cho mọi quốc gia hoặc bằng chứng tự động đáp ứng bất kỳ điều khoản luật cụ thể nào.
+The fields and templates in this lesson serve as a **practical inspection framework**, not a complete legal template for every jurisdiction or automatic proof of compliance with any specific statutory provision.
 
-## 3. Xác định đơn vị kiểm toán: kiểm một hoạt động chứ không chỉ một bảng
+## 3. Defining the audit unit: inspect an activity, not just a table
 
-Trước khi kiểm, cần xác định **ranh giới nghiệp vụ** của hoạt động. Ví dụ “xử lý yêu cầu hỗ trợ khách hàng” có thể bao gồm:
+Before inspecting, define the **business boundary** of the activity. For example, "handling customer support requests" may include:
 
-- Người dùng gửi yêu cầu trên ứng dụng, email hoặc chatbot.
-- API nhận thông tin, kiểm tra quyền và tạo ticket.
-- Hệ thống hỗ trợ, công cụ tìm kiếm, log và báo cáo lưu bản sao hoặc metadata.
-- Nhân viên và nhà cung cấp hỗ trợ được phép đọc theo vai trò.
-- Hệ thống gửi thông báo trạng thái và ghi lại lịch sử xử lý.
-- Dữ liệu ticket, tệp đính kèm, bản sao và log được giữ/xóa theo quy tắc tương ứng.
+- Users submitting requests via app, email, or chatbot.
+- APIs receiving details, checking permissions, and creating tickets.
+- Support platforms, search tools, logs, and reports storing copies or metadata.
+- Support staff and support vendors authorized to read records by role.
+- Systems sending status notifications and recording handling history.
+- Ticket data, attachments, copies, and logs retained/deleted under corresponding rules.
 
-Nếu chỉ kiểm bảng **tickets** trong database, nhóm audit có thể bỏ qua nội dung gửi email, file upload, bản ghi trong CRM, kho object storage hoặc dữ liệu từ SDK.
+If an audit inspects only the **tickets** table in the database, it may miss email payloads, file uploads, CRM records, object storage buckets, or SDK telemetry.
 
-### 3.1. Tách hoạt động theo mục đích
+### 3.1. Separating activities by purpose
 
-Một luồng thu thập có thể phục vụ nhiều mục đích:
+A single collection flow can serve multiple purposes:
 
-| Dữ liệu đầu vào | Mục đích | Câu hỏi kiểm tra riêng |
+| Input data | Purpose | Separate inspection questions |
 | --- | --- | --- |
-| Email liên hệ | Gửi xác nhận đặt lịch | Có đúng là cần email; giữ trong bao lâu? |
-| Email liên hệ | Gửi tiếp thị | Có căn cứ và lựa chọn phù hợp, mục đích được minh bạch không? |
-| Sự kiện thao tác | Chẩn đoán lỗi | Có thể dùng mã lỗi và request ID thay vì danh tính không? |
-| Sự kiện thao tác | Phân tích hành vi lâu dài | Ai được quyền xử lý, loại ID nào được nối và có cần consent không? |
+| Contact email | Send booking confirmation | Is email truly needed; how long is it kept? |
+| Contact email | Send marketing | Is there an appropriate basis and choice, and is the purpose transparent? |
+| Action event | Error diagnostics | Can error codes and request IDs be used instead of identity? |
+| Action event | Long-term behavioral analytics | Who is authorized to process, which IDs are linked, and is consent needed? |
 
-Không nên gộp thành một dòng “chúng tôi sử dụng dữ liệu để cải thiện dịch vụ” nếu các hoạt động có mục đích, người nhận, căn cứ xử lý, lựa chọn hoặc thời hạn lưu khác nhau đáng kể. Đồng thời, cũng không bắt buộc tạo một bản ROPA riêng cho mọi sự kiện kỹ thuật nhỏ nếu mức chi tiết đó không giúp quản trị.
+Do not lump everything into one line like "we use data to improve services" when activities differ substantially in purpose, recipients, processing basis, choices, or retention periods. At the same time, it is unnecessary to create a separate ROPA entry for every trivial technical event if that granularity does not aid governance.
 
-## 4. Những trường nên có để hồ sơ kiểm chứng được
+## 4. Fields needed for a verifiable record
 
-Thiết kế trường phụ thuộc vai trò và yêu cầu áp dụng, nhưng một mục hồ sơ có thể cần những nhóm thông tin sau:
+Field design depends on role and applicable requirements, but a record entry may need the following information groups:
 
-| Nhóm thông tin | Ví dụ nội dung | Kiểm tra gì? |
+| Information group | Example content | What to verify? |
 | --- | --- | --- |
-| **Định danh hoạt động** | processing_activity_id, tên, mô tả, phiên bản | Có trùng lặp, bỏ sót, mô tả quá chung hoặc không thể truy vết? |
-| **Chủ sở hữu và vai trò** | Business owner, system owner, bộ phận quyết định mục đích, bên xử lý | Ai chịu trách nhiệm cập nhật và giải đáp phát hiện? |
-| **Mục đích cụ thể** | Xác nhận lịch, xử lý khiếu nại, chống gian lận | Mục đích có phù hợp với dữ liệu và hành vi thật? |
-| **Căn cứ/điều kiện xử lý** | Policy/legal basis ref, consent requirement, điều kiện dữ liệu nhạy cảm nếu có | Được thẩm quyền xác định cho đúng hoạt động và thị trường? |
-| **Nhóm chủ thể dữ liệu** | Người dùng, khách hàng, nhân viên, trẻ em, người đại diện | Có nhóm nào bị bỏ sót? |
-| **Loại và trường dữ liệu** | Email, ID tài khoản, vị trí, nội dung yêu cầu, log metadata | Có thu các trường không cần thiết hoặc dữ liệu suy ra chưa khai báo? |
-| **Nguồn dữ liệu** | Form, API, SDK, đối tác, dữ liệu mua/nhận, kết quả suy luận | Có dữ liệu từ nguồn mới hoặc không đúng thông báo? |
-| **Thao tác xử lý** | Thu, lưu, đọc, kết hợp, phân tích, xuất, xóa | Có profiling, tìm kiếm, gợi ý, AI hoặc xử lý tự động chưa ghi nhận? |
-| **Bên nhận và nơi đến** | Đội nội bộ, vendor, processor, đối tác, dịch vụ cloud | Có endpoint/exporter hoặc luồng chuyển tiếp chưa được công bố? |
-| **Vị trí/vùng xử lý** | Kho lưu và vùng triển khai liên quan | Có dữ liệu xử lý xuyên biên giới hoặc bản sao ngoài phạm vi đã đánh giá? |
-| **Thời hạn lưu và xóa** | Policy ID, sự kiện bắt đầu tính, thời hạn, ngoại lệ | Đã kiểm cả index, log, cache, export, backup và nhà cung cấp? |
-| **Biện pháp bảo vệ** | RBAC, mã hóa, tokenization, kiểm toán truy cập, logging rules | Có bằng chứng triển khai/hiệu lực, không chỉ cam kết? |
-| **Quyền chủ thể dữ liệu** | Đầu mối, khả năng tìm dữ liệu, trả lời yêu cầu, ngoại lệ được phép | Có xử lý được trên tất cả nguồn và bên nhận? |
-| **Đánh giá rủi ro và tham chiếu** | DPIA/PIA ref, security review, data contract, vendor assessment | Điều kiện phải đánh giá đã được kích hoạt và xử lý? |
-| **Quản trị hồ sơ** | Last reviewed, approver, nguồn chứng cứ, trạng thái, next review | Hồ sơ còn được sở hữu và cập nhật sau thay đổi hệ thống? |
+| **Activity identifier** | processing_activity_id, name, description, version | Are there duplicates, omissions, overly vague descriptions, or lack of traceability? |
+| **Ownership and role** | Business owner, system owner, controller, processor | Who is accountable for updating and answering findings? |
+| **Specific purpose** | Appointment confirmation, complaint handling, anti-fraud | Does the purpose align with the actual data and behavior? |
+| **Basis / processing conditions** | Policy/legal basis ref, consent requirement, sensitive data conditions if any | Confirmed by competent authority for the specific activity and market? |
+| **Data subject groups** | Users, customers, employees, children, representatives | Are any groups omitted? |
+| **Data categories and fields** | Email, account ID, location, request body, log metadata | Are unnecessary fields or undeclared inferred data collected? |
+| **Data sources** | Forms, APIs, SDKs, partners, purchased/received data, inferred outputs | Is there data from new sources or inconsistent with notices? |
+| **Processing operations** | Collect, store, read, combine, analyze, export, delete | Is there unrecorded profiling, search, recommendations, AI, or automated processing? |
+| **Recipients and destinations** | Internal teams, vendors, processors, partners, cloud services | Are there undisclosed endpoints/exporters or forwarding flows? |
+| **Processing locations / regions** | Relevant data stores and deployment regions | Is data processed cross-border or copied outside evaluated scope? |
+| **Retention and deletion** | Policy ID, trigger event, duration, exceptions | Checked indexes, logs, caches, exports, backups, and vendors? |
+| **Safeguards** | RBAC, encryption, tokenization, access audits, logging rules | Is there deployment/effectiveness evidence, not just promises? |
+| **Data subject rights** | Point of contact, data discovery capability, request response, allowed exceptions | Executable across all sources and recipients? |
+| **Risk assessments and references** | DPIA/PIA ref, security review, data contract, vendor assessment | Were assessment triggers evaluated and addressed? |
+| **Record governance** | Last reviewed, approver, evidence source, status, next review | Is the record still owned and updated after system changes? |
 
-**Đừng dùng trạng thái “đã điền” thay cho “đã kiểm chứng”.** Ví dụ trường **retention = 90 ngày** chỉ là một lời khai nếu chưa xác định được cơ chế xóa, nơi lưu và bằng chứng chạy thực tế. Trường **recipient = nội bộ** có thể sai nếu crash SDK đã gửi dữ liệu tới nhà cung cấp ngoài.
+**Do not equate "filled out" with "verified."** For example, **retention = 90 days** is only an assertion until deletion mechanisms, storage locations, and actual execution evidence are confirmed. **recipient = internal** may be false if a crash SDK sends data to an external vendor.
 
-## 5. Một mẫu ROPA tự chứa với dữ liệu giả lập
+## 5. A self-contained ROPA example with synthetic data
 
-Giả sử có ứng dụng hư cấu **LearnBridge** cho phép học viên đăng ký khóa học và làm bài tập. Một hoạt động xử lý là **gửi xác nhận đăng ký khóa học**.
+Suppose a fictional app **LearnBridge** lets learners enroll in courses and complete exercises. One processing activity is **sending course enrollment confirmations**.
 
 ~~~yaml
 processing_activity_id: PA-COURSE-001
-activity_name: Gửi xác nhận đăng ký khóa học
+activity_name: Send course enrollment confirmation
 purpose_id: course_registration_confirmation
 business_owner: product-enrollment
 system_owner: enrollment-platform
@@ -135,165 +135,165 @@ last_reviewed: "2026-11-30"
 status: under_review
 ~~~
 
-Đây là **mẫu giả lập để minh họa cách tổ chức dữ liệu**, không phải hồ sơ một tổ chức thật. Một số giá trị cố ý đặt **needs_legal_confirmation** và **under_review** để nhắc rằng còn quyết định chuyên môn cần kiểm chứng. Không tự thay bằng **approved** chỉ để biểu mẫu có đủ trường.
+This is a **synthetic sample illustrating data organization**, not a real organization's record. Values like **needs_legal_confirmation** and **under_review** are intentionally included as reminders that expert decisions still need verification. Never overwrite them with **approved** just to make the form look complete.
 
-### 5.1. Kiểm tra hồ sơ giả lập bằng câu hỏi đúng
+### 5.1. Testing the synthetic record with the right questions
 
-Ví dụ hồ sơ ghi **contact_email**, nhưng sự kiện analytics khi đăng ký còn chứa **địa chỉ IP, installation ID và course_ref**. Người kiểm tra cần xác định dữ liệu đó có phục vụ **một hoạt động xử lý khác**, có được kê khai và có căn cứ xử lý phù hợp hay không. Không nên tùy tiện bổ sung mọi trường vào dòng “gửi xác nhận” để hợp thức hóa một mục đích analytics chưa được đánh giá.
+Suppose the record lists **contact_email**, yet the enrollment analytics event also contains **IP address, installation ID, and course_ref**. The reviewer must determine whether that data serves **another processing activity**, whether it is declared, and whether it has an appropriate processing basis. Do not arbitrarily append every field to the "send confirmation" row to legitimize an unevaluated analytics purpose.
 
-Nếu nhà cung cấp email gửi thông điệp qua một hệ thống phụ trợ khác hoặc có bản sao log của nội dung thư, cần xác định trách nhiệm kiểm kê bên nhận, bảo vệ và lưu giữ dữ liệu theo chính sách. Điều này có thể dẫn đến **bổ sung một nơi nhận**, **chỉnh data flow**, hoặc **tạo một hoạt động riêng**, tùy bản chất xử lý.
+If the email provider routes messages via a sub-service or retains log copies of email bodies, inventory accountability for downstream recipients, safeguards, and retention must be determined per policy. This may result in **adding a recipient**, **updating the data flow**, or **creating a separate processing activity**, depending on the nature of processing.
 
-## 6. Quy trình kiểm tra ROPA từ đầu đến cuối
+## 6. End-to-end ROPA inspection workflow
 
 ~~~mermaid
 flowchart TD
-    A[Xác định mục tiêu, vai trò và phạm vi audit] --> B[Chọn hoạt động xử lý và hồ sơ hiện tại]
-    B --> C[Thu thập bằng chứng cấu hình, luồng dữ liệu, hợp đồng]
-    C --> D[Đối chiếu ROPA với vận hành thực tế]
-    D --> E[Kiểm mục đích, dữ liệu, quyền, bên nhận, lưu giữ]
-    E --> F{Phát hiện sai lệch hoặc thiếu bằng chứng?}
-    F -- Có --> G[Ghi finding, tác động, owner và remediation]
-    F -- Không --> H[Ghi verified scope và giới hạn kiểm tra]
-    G --> I[Khắc phục kiểm soát và cập nhật hồ sơ đúng thực tế]
-    I --> J[Kiểm tra lại và lưu chứng cứ]
-    H --> K[Review và phê duyệt trong phạm vi có thẩm quyền]
+    A[Define audit objectives, roles, and scope] --> B[Select processing activities and current records]
+    B --> C[Gather evidence on configs, data flows, contracts]
+    C --> D[Reconcile ROPA against live operations]
+    D --> E[Verify purposes, data, rights, recipients, retention]
+    E --> F{Discrepancies or missing evidence found?}
+    F -- Yes --> G[Record finding, impact, owner, and remediation]
+    F -- No --> H[Record verified scope and inspection limits]
+    G --> I[Remediate controls and update ROPA to match reality]
+    I --> J[Retest and retain evidence]
+    H --> K[Review and approve within competent authority]
     J --> K
-    K --> L[Theo dõi thay đổi và tái kiểm định kỳ]
+    K --> L[Monitor changes and re-inspect periodically]
 ~~~
 
-### Bước 1 — Xác định phạm vi và tiêu chí
+### Step 1 — Define scope and criteria
 
-Việc kiểm toán nên có **phạm vi được phê duyệt**: loại hoạt động, sản phẩm, tổ chức phụ trách, dữ liệu và thị trường liên quan; giai đoạn kiểm; mục đích kiểm; quyền truy cập vào bằng chứng; thời hạn hoàn tất và các tiêu chuẩn chính sách áp dụng.
+The audit should have an **approved scope**: activity types, products, responsible teams, relevant data and markets; inspection period; audit objectives; evidence access rights; completion timeline; and applicable policy standards.
 
-Xác định **bên kiểm toán** có đủ độc lập hay không so với nhóm lập hồ sơ để giảm rủi ro tự xác nhận. Với hoạt động rủi ro cao, nên có chuyên gia quyền riêng tư hoặc bên được phân công phù hợp tham gia. Không giả định mỗi cuộc kiểm tra nội bộ đều là một cuộc kiểm toán độc lập đáp ứng toàn bộ nghĩa vụ pháp luật.
+Determine whether the **auditing party** has sufficient independence from the team that authored the record to reduce self-attestation risk. For high-risk activities, privacy specialists or appropriately assigned reviewers should participate. Do not assume every internal check qualifies as an independent audit meeting all statutory obligations.
 
-### Bước 2 — Chọn mẫu hoạt động theo rủi ro
+### Step 2 — Sample activities by risk
 
-Nếu không thể kiểm mọi hoạt động trong một đợt, ưu tiên:
+When not every activity can be inspected in one cycle, prioritize:
 
-1. Hoạt động xử lý **dữ liệu nhạy cảm** hoặc liên quan đến trẻ em.
-2. Hoạt động thu thập nhiều loại dữ liệu, liên kết lâu dài hoặc profiling.
-3. Luồng chia sẻ cho vendor, chuyển dữ liệu sang khu vực khác, export hoặc public API.
-4. Hệ thống vừa thay SDK, kiến trúc, nhà cung cấp, mục đích hoặc quy tắc retention.
-5. Nơi từng có phát hiện audit, yêu cầu dữ liệu thất bại hoặc sự cố.
-6. Hoạt động không có owner rõ ràng, chưa review lâu hoặc chưa có bằng chứng.
+1. Activities processing **sensitive data** or involving children.
+2. Activities collecting broad data categories, performing long-term linkage, or profiling.
+3. Flows sharing with vendors, transferring data to other regions, exports, or public APIs.
+4. Systems that recently changed SDKs, architecture, vendors, purposes, or retention rules.
+5. Areas with prior audit findings, failed data requests, or incidents.
+6. Activities lacking clear owners, long overdue for review, or lacking evidence.
 
-Việc lấy mẫu cần **ghi rõ phương pháp và giới hạn**. Kiểm một mẫu không chứng minh rằng tất cả hoạt động trong tổ chức đều đã được kê khai đúng.
+Sampling must **explicitly document methodology and limitations**. Inspecting a sample does not prove all activities across the organization are accurately recorded.
 
-### Bước 3 — Thu thập nguồn thông tin độc lập
+### Step 3 — Gather independent information sources
 
-Đối chiếu nội dung ROPA với tài liệu và dữ liệu vận hành có thể kiểm tra:
+Cross-check ROPA contents against verifiable documentation and operational data:
 
-| Nguồn | Điều cần đối chiếu |
+| Source | What to cross-check |
 | --- | --- |
-| Phỏng vấn business owner, product owner | Mục đích thật, đối tượng sử dụng, tính năng tùy chọn hoặc bắt buộc, thay đổi mới |
-| API/data contract, schema và source mapping | Loại dữ liệu thực thu, trường tự do, dữ liệu suy ra, cơ chế forwarding |
-| Cơ sở dữ liệu, data catalog, search index | Bảng/collection, các bản sao, vị trí lưu và người có quyền |
-| Mobile/web SDK và event catalog | Auto-collection, telemetry, địa chỉ đích, ID ổn định, dữ liệu quảng cáo |
-| Cloud infrastructure và data pipeline | Bucket, queue, job ETL, vùng xử lý, data export, backup |
-| Danh mục vendor, hợp đồng và cấu hình integration | Bên nhận, vai trò, mục đích chia sẻ, điều kiện hợp đồng |
-| Thông báo quyền riêng tư và consent config | Mục đích được công bố, cách lựa chọn được thực thi |
-| DSR workflow và retention jobs | Khả năng truy xuất/chỉnh sửa/xóa và chứng cứ thực hiện |
-| Quyền RBAC, audit và lịch sử thay đổi | Ai xem hoặc xuất dữ liệu; quyền đã được kiểm chứng ra sao |
-| DPIA/PIA, threat model và incident record | Rủi ro và biện pháp đã xác định; điều kiện cần đánh giá lại |
+| Interviews with business/product owners | True purposes, user base, optional vs. mandatory features, recent changes |
+| API/data contracts, schemas, source mappings | Data types actually collected, free-text fields, inferred data, forwarding mechanisms |
+| Databases, data catalogs, search indexes | Tables/collections, copies, storage locations, authorized personnel |
+| Mobile/web SDKs and event catalogs | Auto-collection, telemetry, destination addresses, persistent IDs, ad data |
+| Cloud infrastructure and data pipelines | Buckets, queues, ETL jobs, processing regions, data exports, backups |
+| Vendor inventory, contracts, integration configs | Recipients, roles, sharing purposes, contractual conditions |
+| Privacy notices and consent configs | Disclosed purposes, how choices are enforced |
+| DSR workflows and retention jobs | Retrieval/correction/deletion capabilities and execution evidence |
+| RBAC permissions, audits, change history | Who views or exports data; how permissions are verified |
+| DPIA/PIA, threat models, incident records | Identified risks and controls; reassessment triggers |
 
-**Không chỉ tin vào một tài liệu do cùng một nhóm tự điền.** Cần có đối chiếu giữa lời khai nghiệp vụ và ít nhất một nguồn độc lập phù hợp với câu hỏi đang kiểm. Một cuộc kiểm tra cấu hình tốt vẫn có thể cần thử runtime; thử một mẫu runtime tốt vẫn có thể bỏ sót luồng ít xảy ra.
+**Never rely solely on a document self-completed by the same team.** Business statements must be corroborated with at least one independent source relevant to the question being checked. Even strong configuration inspections may still require runtime testing; good runtime sample testing can still miss rare execution paths.
 
-### Bước 4 — Truy theo từng giai đoạn của dữ liệu
+### Step 4 — Trace each stage of the data
 
-Với từng mục đích, lần theo:
+For each purpose, trace:
 
-**Nguồn thu thập → API/SDK → lớp xử lý → kho chính → hệ thống phân tích/tìm kiếm → nhà cung cấp → bản sao và export → hết hạn/xóa.**
+**Collection source → API/SDK → processing layer → primary store → analytics/search → vendor → copies and exports → expiry/deletion.**
 
-Ở mỗi bước xác nhận: loại trường, bản ghi có thể nhận diện, quyền xử lý, người nhận, cơ chế bảo vệ và chính sách lưu giữ. Đừng bỏ qua:
+At each step verify: field types, identifiable records, processing permissions, recipients, protection mechanisms, and retention policies. Do not overlook:
 
-- Debug log và APM span có thể giữ request body hoặc ID.
-- Email, thông báo push và support ticket có thể sao chép dữ liệu gốc.
-- Cache, search index, data warehouse và bảng tổng hợp có thể tồn tại lâu hơn nguồn.
-- Backup, archive và export sang đối tác có cách xóa khác cơ sở dữ liệu chính.
-- Luồng tự động giữa các microservices có thể thực hiện xử lý ngoài mục đích được ghi.
+- Debug logs and APM spans may retain request bodies or IDs.
+- Emails, push notifications, and support tickets may duplicate source data.
+- Caches, search indexes, data warehouses, and summary tables may outlive primary stores.
+- Backups, archives, and partner exports follow different deletion mechanics than primary databases.
+- Automated flows across microservices may perform processing outside the recorded purpose.
 
-### Bước 5 — Đánh giá từng nội dung và ghi bằng chứng
+### Step 5 — Evaluate each item and log evidence
 
-Mỗi nội dung kiểm tra nên có kết quả **MATCH / GAP / NOT_VERIFIED / NOT_APPLICABLE**, hoặc bộ trạng thái tương đương được thống nhất; kèm **evidence reference**, người kiểm, ngày kiểm và phần chưa thể kết luận. Không dùng “đã hỏi owner” làm bằng chứng duy nhất để xác nhận mọi phần đã đạt.
+Each check should yield **MATCH / GAP / NOT_VERIFIED / NOT_APPLICABLE**, or an agreed equivalent status set, accompanied by an **evidence reference**, reviewer, test date, and inconclusive areas. Do not use "asked the owner" as the sole evidence to mark every section passed.
 
-### Bước 6 — Xử lý sai lệch theo bản chất rủi ro
+### Step 6 — Address gaps according to risk nature
 
-Phát hiện ROPA chưa đầy đủ có thể yêu cầu **cập nhật tài liệu**, nhưng nếu hệ thống đang thu hoặc chia sẻ dữ liệu ngoài mục đích, chỉ sửa ROPA là **không đủ**. Có thể cần:
+Discovering an incomplete ROPA may require **updating documentation**, but if the system collects or shares data outside approved purposes, fixing only ROPA is **not enough**. Actions may include:
 
-- Ngừng thu thập không cần thiết và sửa event schema.
-- Điều chỉnh quyền, consent, thông báo hoặc ranh giới xử lý theo quyết định có thẩm quyền.
-- Khắc phục cấu hình SDK, log, exporter hoặc vendor.
-- Xác minh và xử lý dữ liệu đã thu trong quá khứ theo chính sách.
-- Đánh giá lại tác động quyền riêng tư hoặc kích hoạt quy trình sự cố khi điều kiện phù hợp.
+- Halting unnecessary collection and fixing event schemas.
+- Adjusting permissions, consent, notices, or processing boundaries under competent decisions.
+- Fixing SDK, logging, exporter, or vendor configurations.
+- Investigating and handling historical data collected under policy.
+- Re-evaluating privacy impact or triggering incident response when conditions apply.
 
-### Bước 7 — Kiểm chứng khắc phục và quản trị phiên bản
+### Step 7 — Verify remediation and govern versions
 
-Sau khi sửa, kiểm tra lại **hành vi thật và hồ sơ**. Lưu số phiên bản hệ thống, ROPA, ngày xác minh, kết quả và bằng chứng. Cập nhật owner, lịch review và tiêu chí tái kiểm khi có thay đổi. Không xóa mất dấu vết các sai lệch trước đó chỉ để trạng thái hồ sơ trông “đạt”.
+After fixes, recheck **both actual behavior and the record**. Record system version numbers, ROPA version, verification date, results, and evidence. Update owners, review schedules, and retest criteria upon changes. Never erase traces of prior discrepancies just to make the record look "compliant."
 
-## 7. Kiểm tra tính đầy đủ: có bỏ sót hoạt động xử lý không?
+## 7. Inspecting completeness: are processing activities missing?
 
-Sai lệch lớn nhất của ROPA đôi khi **không nằm trong một trường đã có**, mà là **một hoạt động hoàn toàn chưa được ghi nhận**.
+The biggest ROPA gap sometimes **does not lie inside an existing field**, but is **an entirely unrecorded processing activity**.
 
-### 7.1. Tìm hoạt động còn thiếu
+### 7.1. Finding missing activities
 
-Đối chiếu danh sách ROPA với:
+Compare the ROPA list against:
 
-- Danh mục sản phẩm, tính năng đang chạy và các biểu mẫu thu thập.
-- Dòng sự kiện từ hệ thống analytics, marketing attribution và A/B testing.
-- API tạo dữ liệu, batch job, scheduled report và luồng đồng bộ qua đối tác.
-- Dữ liệu nhập từ vendor, kết quả enrichment, scoring và profiling.
-- Cơ chế camera, location, microphone, push, file upload, OCR hoặc AI.
-- Hoạt động sử dụng dữ liệu cho huấn luyện, đánh giá hoặc kiểm tra mô hình nếu có.
-- Ticket hỗ trợ, nhập/xuất CSV và thao tác thủ công của nhân viên.
-- Hệ thống đã dừng chức năng nhưng vẫn giữ dữ liệu trong archive hoặc backup.
+- Product catalogs, active features, and collection forms.
+- Event streams from analytics, marketing attribution, and A/B testing systems.
+- Data-producing APIs, batch jobs, scheduled reports, and partner sync flows.
+- Data imported from vendors, enrichment outputs, scoring, and profiling.
+- Camera, location, microphone, push, file upload, OCR, or AI mechanisms.
+- Activities using data for model training, evaluation, or testing if present.
+- Support tickets, CSV imports/exports, and manual staff operations.
+- Decommissioned features whose data still sits in archives or backups.
 
-**Ví dụ:** Một SDK đo quảng cáo có endpoint riêng, nhưng ROPA chỉ ghi “phân tích sử dụng ứng dụng”. Cần xác định SDK còn xử lý ID thiết bị, IP và sự kiện phục vụ mục đích quảng cáo/attribution hay không; nếu có, hoạt động hoặc mục đích có thể đang thiếu và cần được kiểm tra riêng.
+**Example:** An ad-measurement SDK calls a separate endpoint, yet ROPA only records "application usage analytics." You must determine whether the SDK also processes device IDs, IPs, and events for advertising/attribution; if so, an activity or purpose may be missing and requires separate inspection.
 
-### 7.2. Kiểm cả các hoạt động đã ngừng
+### 7.2. Inspecting retired activities too
 
-Một tính năng đã tắt không đồng nghĩa dữ liệu đã biến mất. Nếu dữ liệu cũ vẫn được lưu, truy vấn, xuất hoặc có khả năng khôi phục, cần tiếp tục quản trị **mục đích còn lại, quyền truy cập, lưu giữ và xóa**. Khi chuyển một mục ROPA sang trạng thái retired, phải xác định cách quản trị dữ liệu tồn dư và trách nhiệm của owner.
+Turning off a feature does not mean the data vanished. If legacy data remains stored, queryable, exportable, or restorable, governance must continue over **remaining purposes, access permissions, retention, and deletion**. When transitioning a ROPA entry to retired status, define how residual data is governed and who owns it.
 
-## 8. Kiểm tra mục đích, căn cứ và tính minh bạch
+## 8. Inspecting purposes, legal bases, and transparency
 
-### 8.1. Mục đích có đủ cụ thể không?
+### 8.1. Are purposes specific enough?
 
-Các cụm như “phục vụ kinh doanh”, “cải thiện dịch vụ” hoặc “an toàn” có thể quá rộng nếu chúng che giấu những hoạt động khác nhau về dữ liệu và quyền. Hãy hỏi:
+Phrases like "for business operations," "service improvement," or "safety" can be overly broad if they mask activities differing in data and permissions. Ask:
 
-1. Kết quả nghiệp vụ nào cần đạt?
-2. Những trường nào thực sự cần; có thể thay bằng số liệu tổng hợp không?
-3. Dữ liệu có được sử dụng lại cho mục đích mới không?
-4. Việc xử lý có liên quan profiling, gợi ý cá nhân hóa, đánh giá tự động hay tiếp thị không?
-5. Mục đích nào là thiết yếu, mục đích nào tùy chọn và cơ chế lựa chọn tương ứng là gì?
+1. What specific business outcome is required?
+2. Which fields are truly necessary; can aggregate metrics be used instead?
+3. Is data reused for new purposes?
+4. Does processing involve profiling, personalized recommendations, automated evaluation, or marketing?
+5. Which purposes are essential, which are optional, and what is the corresponding choice mechanism?
 
-**Không dùng consent như một nhãn mặc định cho mọi hoạt động.** Căn cứ hoặc điều kiện xử lý phải phù hợp với quy định áp dụng và được bộ phận có thẩm quyền xác định. Nếu một hoạt động dựa vào sự đồng ý, cần xác minh giao diện, bằng chứng chấp thuận theo mục đích, khả năng từ chối/rút lại và hiệu lực ở API, SDK, queue và vendor. Nếu dùng căn cứ khác, kiểm đúng các điều kiện của căn cứ đó thay vì đánh dấu “không có consent” là lỗi một cách máy móc.
+**Never treat consent as a default label for every activity.** Processing bases or conditions must align with applicable regulations and be confirmed by competent authority. If an activity relies on consent, verify UI, purpose-specific consent proof, refusal/withdrawal capability, and enforcement across APIs, SDKs, queues, and vendors. If another basis applies, verify that basis's specific conditions rather than mechanically flagging "missing consent" as an error.
 
-### 8.2. ROPA có nhất quán với thông báo quyền riêng tư?
+### 8.2. Is ROPA consistent with privacy notices?
 
-Lập bảng đối chiếu:
+Build a comparison table:
 
-| Điều cần đối chiếu | Câu hỏi |
+| Item to compare | Question |
 | --- | --- |
-| Nhóm dữ liệu | Thông báo cho người dùng có bao quát loại dữ liệu được thu thực tế không? |
-| Mục đích | Có hoạt động trong ROPA chưa được minh bạch phù hợp không? |
-| Bên nhận | SDK, cloud và vendor thật có khớp với mô tả chia sẻ không? |
-| Quyền và lựa chọn | Người dùng có thực hiện được lựa chọn được giới thiệu không? |
-| Thời hạn | Mô tả giữ/xóa có phù hợp cơ chế thật không? |
-| Quyền chủ thể dữ liệu | Đường yêu cầu xem/sửa/xóa có hoạt động trên các kho liên quan không? |
+| Data categories | Does the user notice cover the data types actually collected? |
+| Purposes | Are there activities in ROPA not transparently disclosed as required? |
+| Recipients | Do live SDKs, cloud services, and vendors match sharing disclosures? |
+| Rights and choices | Can users actually exercise the choices described? |
+| Retention periods | Do retention/deletion descriptions match actual mechanisms? |
+| Data subject rights | Do access/correction/deletion paths work across relevant stores? |
 
-Một bản thông báo nói “không chia sẻ cho bên quảng cáo” nhưng công cụ attribution vẫn gửi định danh thiết bị tới nhà cung cấp là **khoảng trống cần điều tra**. Đừng chỉ cập nhật văn bản thông báo để hợp thức hóa hoạt động không phù hợp; cần đánh giá lại **mục đích, căn cứ, quyền và thiết kế kỹ thuật**.
+A notice claiming "we do not share with advertisers" while an attribution tool still sends device identifiers to a vendor is a **gap requiring investigation**. Do not simply edit the notice text to legitimize an inappropriate activity; re-evaluate the **purpose, basis, permissions, and technical design**.
 
-## 9. Đối chiếu data minimization với thực tế kỹ thuật
+## 9. Reconciling data minimization against technical reality
 
-Giả sử mục đích chỉ là gửi email xác nhận đăng ký. ROPA có thể ghi:
+Suppose the purpose is solely sending an enrollment confirmation email. ROPA might state:
 
 ~~~text
-Mục đích: Gửi xác nhận
-Trường dự kiến: account_ref, contact_email, course_ref
-Đích dự kiến: dịch vụ email giao dịch
+Purpose: Send confirmation
+Expected fields: account_ref, contact_email, course_ref
+Expected destination: transactional email service
 ~~~
 
-Nhưng kiểm cấu hình giả lập cho thấy:
+Yet inspecting synthetic configuration shows:
 
 ~~~json
 {
@@ -306,114 +306,114 @@ Nhưng kiểm cấu hình giả lập cho thấy:
 }
 ~~~
 
-Ở đây **raw_form** và **installation_id** có thể vượt phạm vi cần cho mục đích gửi xác nhận. Người kiểm tra phải xác minh event này được gửi đi đâu, liệu tồn tại mục đích khác hợp lệ hay không, và cơ chế thu thập nào cần sửa. Không kết luận vi phạm chỉ từ tên trường nếu chưa biết ngữ cảnh; đồng thời không tự mặc định mọi dữ liệu SDK thu tự động là cần thiết.
+Here **raw_form** and **installation_id** may exceed what is needed to send confirmation. The reviewer must verify where this event travels, whether another valid purpose exists, and which collection logic must be fixed. Never conclude a violation solely from field names without knowing context; conversely, never assume all data auto-collected by an SDK is necessary.
 
-### 9.1. Đối chiếu theo từng nơi lưu, không chỉ payload đầu tiên
+### 9.1. Reconcile across every storage tier, not just the first payload
 
-| Điểm kiểm | Nội dung so với ROPA |
+| Check point | Comparison against ROPA |
 | --- | --- |
-| Form/UI | Trường bắt buộc, tùy chọn, mặc định và nội dung tự do |
-| API | Payload client gửi, validation, trường backend bổ sung |
-| Database | Schema, trường phát sinh, dữ liệu suy ra, index |
-| Queue/event bus | Thông điệp có thêm ID, nội dung, header hoặc metadata? |
-| Search/analytics | Từ điển gợi ý, phân nhóm, profiling và dữ liệu nối qua nhiều hoạt động |
-| Log/APM | Request, exception, trace và dữ liệu liên quan có bị nhân bản? |
-| Vendor/export | Trường thực gửi, endpoint, mục đích và điều kiện xử lý |
+| Form / UI | Required, optional, default fields, and free-text inputs |
+| API | Client-sent payloads, validation, backend-appended fields |
+| Database | Schemas, generated fields, inferred data, indexes |
+| Queue / event bus | Do messages add IDs, payloads, headers, or metadata? |
+| Search / analytics | Suggestion dictionaries, cohorts, profiling, cross-activity linked data |
+| Log / APM | Are requests, exceptions, traces, and related data duplicated? |
+| Vendor / export | Actually transmitted fields, endpoints, purposes, processing conditions |
 
-Khi kiểm tra runtime, chỉ dùng **tài khoản/dữ liệu thử được cấp phép**, ưu tiên schema, cấu hình và thống kê tổng hợp. Không xuất hàng loạt hồ sơ người thật để chứng minh một trường tồn tại.
+During runtime testing, use only **authorized test accounts/data**, preferring schemas, configs, and aggregate counts. Never export bulk real user profiles just to prove a field exists.
 
-## 10. Kiểm tra bên nhận, vai trò và luồng chia sẻ
+## 10. Inspecting recipients, roles, and sharing flows
 
-**Recipient** không chỉ là một tên nhà cung cấp trong hợp đồng. Phải biết dữ liệu thực tế đi tới sản phẩm/dịch vụ nào, ai có quyền truy cập, chuyển tiếp, lưu giữ và dùng cho mục đích gì.
+**Recipient** is not just a vendor name on a contract. You must know which specific products/services receive data, who can access it, onward transfers, retention, and purposes of use.
 
-### 10.1. Các đường chia sẻ thường bị bỏ qua
+### 10.1. Commonly overlooked sharing paths
 
-- Tích hợp CRM, công cụ hỗ trợ khách hàng, email/push, analytics và crash reporting.
-- Chuyển log, trace hoặc alert sang hệ thống SIEM/APM ngoài tổ chức.
-- Data warehouse, dashboard BI, export CSV và báo cáo cho đối tác.
-- Xử lý bởi nhà thầu, nhóm vận hành hoặc dịch vụ cloud theo các vai trò khác nhau.
-- Các công cụ tạo nội dung, dịch vụ AI hoặc pipeline đánh giá mô hình nếu chúng nhận dữ liệu cá nhân.
-- Công cụ sandbox/test có bản sao dữ liệu production.
+- CRM integrations, customer support tools, email/push, analytics, and crash reporting.
+- Forwarding logs, traces, or alerts to external SIEM/APM platforms.
+- Data warehouses, BI dashboards, CSV exports, and partner reports.
+- Processing by contractors, operations teams, or cloud services under varying roles.
+- Content-generation tools, AI services, or model evaluation pipelines if they receive personal data.
+- Sandbox/test tools holding copies of production data.
 
-Một tổ chức có thể là **bên quyết định mục đích/phương tiện** đối với dữ liệu khách hàng nhưng lại **xử lý theo chỉ dẫn** đối với dữ liệu của khách hàng doanh nghiệp ở một sản phẩm khác. Đừng suy vai trò chỉ từ tên công ty hoặc từ hợp đồng cloud; cần xác định theo hoạt động cụ thể.
+An organization may be the **controller** for consumer data while acting as a **processor on instructions** for enterprise client data in another product. Never infer roles solely from company names or cloud contracts; determine them per specific processing activity.
 
-### 10.2. Câu hỏi về dịch vụ bên thứ ba
+### 10.2. Questions regarding third-party services
 
-| Câu hỏi kiểm tra | Bằng chứng nên đối chiếu |
+| Audit question | Evidence to cross-check |
 | --- | --- |
-| Bên nhận được khai báo đúng chưa? | ROPA, danh mục vendor, network egress và cấu hình exporter |
-| Mục đích/chỉ dẫn được xác định chưa? | Data processing terms, service description, dữ liệu gửi thật |
-| Nơi xử lý và chuyển tiếp có được xác định không? | Vùng lưu, cấu hình nhà cung cấp, thông tin về các bên xử lý tiếp theo theo thỏa thuận |
-| Người có quyền truy cập là ai? | RBAC, vendor console, API key, tài khoản dịch vụ |
-| Có thể đáp ứng yêu cầu xóa hoặc hạn chế sử dụng? | Quy trình DSR, retention, vendor deletion capability, kết quả kiểm tra |
-| Điều gì xảy ra khi chấm dứt hợp đồng? | Kế hoạch trả/xóa dữ liệu, trách nhiệm về bản sao và bằng chứng |
+| Are recipients accurately declared? | ROPA, vendor register, network egress, exporter configs |
+| Are purposes/instructions defined? | Data processing terms, service descriptions, actual transmitted data |
+| Are processing locations and onward transfers defined? | Storage regions, vendor configs, contractual subprocessor disclosures |
+| Who has access? | RBAC, vendor console, API keys, service accounts |
+| Can deletion or restriction requests be fulfilled? | DSR workflows, retention, vendor deletion capabilities, test results |
+| What happens upon contract termination? | Data return/deletion plan, accountability for copies, and evidence |
 
-Nếu dữ liệu chuyển tới một khu vực pháp lý khác, cần xem **điều kiện chuyển dữ liệu và các biện pháp phù hợp theo luật áp dụng**, thay vì dùng một checklist chung thay cho tư vấn chuyên môn.
+If data transfers to another jurisdiction, examine **transfer conditions and appropriate safeguards under applicable law**, rather than substituting a generic checklist for specialized counsel.
 
-## 11. Đối chiếu retention, deletion và quyền chủ thể dữ liệu
+## 11. Reconciling retention, deletion, and data subject rights
 
-Một ROPA ghi “lưu dữ liệu 90 ngày” cần làm rõ:
+A ROPA stating "retain data for 90 days" needs clarification:
 
-- **Thời điểm bắt đầu tính:** từ lúc thu thập, kết thúc dịch vụ, đóng ticket, hết hợp đồng hay mốc khác?
-- **Loại dữ liệu:** dữ liệu nghiệp vụ, log an ninh, bằng chứng đồng ý hoặc hồ sơ kiểm toán có chung thời hạn không?
-- **Nơi lưu:** DB, search index, object storage, cache, analytics, vendor, backup và bản xuất.
-- **Sự kiện xóa:** job chạy định kỳ, API xóa theo yêu cầu, lifecycle rule hoặc thao tác có kiểm soát.
-- **Ngoại lệ:** nghĩa vụ pháp lý, điều tra hoặc tranh chấp có thể yêu cầu giữ một số dữ liệu trong phạm vi và thời hạn phù hợp.
-- **Khả năng kiểm chứng:** có bằng chứng đối soát dữ liệu hết hạn/xóa đúng nơi không?
+- **Clock start:** from collection, service end, ticket closure, contract end, or another milestone?
+- **Data types:** do operational data, security logs, consent proof, and audit records share the same timeframe?
+- **Storage locations:** DBs, search indexes, object storage, caches, analytics, vendors, backups, and exports.
+- **Deletion trigger:** scheduled jobs, on-demand deletion APIs, lifecycle rules, or controlled manual actions.
+- **Exceptions:** legal obligations, investigations, or disputes may require holding certain data within proper scope and duration.
+- **Verifiability:** is there reconciliation evidence showing expired/deleted data across the right places?
 
-### 11.1. Ví dụ: chính sách và vận hành không khớp
+### 11.1. Example: mismatch between policy and operations
 
-Giả sử hồ sơ ghi **ticket hỗ trợ được xóa sau khi hết thời hạn được phê duyệt**, nhưng bộ phận audit phát hiện bản sao trên search index không có cơ chế hết hạn tương ứng. Đây không chỉ là một lỗi điền biểu mẫu: hệ thống đã không thực hiện đầy đủ nguyên tắc quản trị vòng đời dữ liệu. Cần có owner sửa chính sách index, kiểm tra dữ liệu đã tồn tại và xác minh lại sau khắc phục.
+Suppose the record states **support tickets are deleted after an approved period**, yet the audit discovers copies in the search index lack a corresponding expiration mechanism. This is not merely a form-filling error: the system failed to execute data lifecycle governance completely. An owner must fix the index policy, address existing records, and retest after remediation.
 
-**Không tự ý xóa dữ liệu production** trong quá trình audit; việc xóa dữ liệu thực tế phải theo quyền hạn, nghĩa vụ lưu giữ chứng cứ và quy trình thay đổi phù hợp.
+**Never arbitrarily delete production data** during an audit; actual deletion must follow proper authority, evidence preservation obligations, and change management procedures.
 
-### 11.2. Khả năng thực thi quyền dữ liệu
+### 11.2. Capability to fulfill data rights
 
-ROPA có thể liên kết tới quy trình thực hiện yêu cầu truy cập, sửa, xóa, hạn chế xử lý, rút lại đồng ý và các quyền khác theo quy định áp dụng. Người kiểm tra cần xác minh:
+ROPA may link to workflows handling access, rectification, deletion, restriction, consent withdrawal, and other rights under applicable regulations. Reviewers must verify:
 
-1. Có **nguồn định danh và cách tìm dữ liệu** của người yêu cầu hợp lệ trong các hệ thống liên quan?
-2. Có kiểm tra người yêu cầu và **thẩm quyền đại diện** khi cần, đặc biệt với dữ liệu trẻ em?
-3. Có cơ chế thực thi yêu cầu trên dữ liệu đã chia sẻ cho nhà cung cấp hoặc xuất ra ngoài?
-4. Có cách quản lý ngoại lệ giữ lại hợp lệ, giảm quyền sử dụng dữ liệu còn giữ và giải thích cho người yêu cầu?
-5. Có bằng chứng về kết quả và thời hạn xử lý theo **quy tắc áp dụng** thay vì một lời xác nhận từ giao diện?
+1. Are there **identifiers and discovery methods** for valid requesters across relevant systems?
+2. Are requester identity and **representative authority** verified when needed, especially for children's data?
+3. Are there mechanisms to execute requests across data shared with vendors or exported externally?
+4. Is there governance for valid retention exceptions, restricting use of retained data, and explaining to requesters?
+5. Is there evidence of outcomes and completion timelines under **applicable rules** rather than just a UI confirmation?
 
-Không mặc định mọi loại log đều được xóa trực tiếp theo một yêu cầu, hoặc mọi bản ghi đều có thể giữ vô hạn; cần đánh giá mục đích và nghĩa vụ cụ thể.
+Do not assume every log type is deleted directly upon request, or that every record can be kept indefinitely; evaluate specific purposes and obligations.
 
-## 12. Kiểm tra biện pháp bảo vệ và đánh giá tác động
+## 12. Inspecting safeguards and impact assessments
 
-ROPA thường có dòng “mã hóa, RBAC, bảo mật tiêu chuẩn”. Những từ đó không chứng minh mức kiểm soát đã được thực thi.
+ROPA often contains lines like "encryption, RBAC, standard security." Those words do not prove controls are actually enforced.
 
-### 12.1. Từ mô tả sang bằng chứng
+### 12.1. From description to evidence
 
-| Kiểm soát khai báo | Câu hỏi kiểm chứng | Bằng chứng phù hợp |
+| Declared control | Verification question | Appropriate evidence |
 | --- | --- | --- |
-| Mã hóa khi truyền | Dữ liệu giữa client, API và vendor có kết nối bảo vệ thích hợp không? | Cấu hình TLS, endpoint và kết quả kiểm thử được cấp phép |
-| Mã hóa lưu trữ | Kho dữ liệu liên quan có cơ chế bảo vệ và quản lý khóa phù hợp không? | Cấu hình storage, quyền quản trị khóa, báo cáo kiểm tra |
-| Ít quyền nhất | Có người/nhóm xem hoặc export ngoài nhu cầu không? | Ma trận role, thử tài khoản có quyền giả lập, audit access |
-| Log an toàn | Token, email, request body hoặc dữ liệu nhạy cảm có xuất hiện trong log không? | Cấu hình logger/collector, event test đã giảm dữ liệu |
-| Giả danh hóa | Mã hóa hoặc token có thể được nối về danh tính và ai giữ ánh xạ? | Thiết kế mapping, quyền truy cập và chính sách lưu |
-| Phân tách dữ liệu | Dữ liệu của tenant này có bị đọc từ tenant khác qua API/search/cache không? | Test phân quyền đa tenant và kiểm đường export |
-| Giám sát và ứng phó | Có phát hiện truy cập bất thường và quy trình sự cố không? | Playbook, test tabletop, alert rule và lịch sử đánh giá |
+| Encryption in transit | Do connections between clients, APIs, and vendors have appropriate protection? | TLS configs, endpoints, authorized test results |
+| Encryption at rest | Do relevant stores have proper protection and key management? | Storage configs, key admin permissions, inspection reports |
+| Least privilege | Can any person/group view or export beyond need? | Role matrices, synthetic role permission tests, access audits |
+| Secure logging | Do tokens, emails, request bodies, or sensitive data appear in logs? | Logger/collector configs, minimized test events |
+| Pseudonymization | Can encrypted values or tokens be linked back to identity, and who holds the mapping? | Mapping design, access permissions, retention policies |
+| Data isolation | Can tenant A's data be read from tenant B via API/search/cache? | Multi-tenant authorization tests and export path checks |
+| Monitoring and response | Are anomalous access detection and incident procedures in place? | Playbooks, tabletop tests, alert rules, review history |
 
-### 12.2. Liên kết với DPIA/PIA
+### 12.2. Linking with DPIA/PIA
 
-ROPA trả lời **đang xử lý gì và ở đâu**; DPIA/PIA giúp đánh giá **những rủi ro quyền riêng tư và biện pháp giảm thiểu**. Khi kiểm ROPA, cần nhận diện dấu hiệu có thể yêu cầu đánh giá hoặc đánh giá lại theo chính sách/quy định áp dụng, chẳng hạn:
+ROPA answers **what is processed and where**; DPIA/PIA evaluates **privacy risks and mitigations**. When inspecting ROPA, spot indicators that may require an assessment or reassessment under applicable policy/law, such as:
 
-- Thu thập dữ liệu rất nhạy cảm, dữ liệu trẻ em hoặc vị trí chính xác.
-- Giám sát, theo dõi hành vi hay liên kết dữ liệu quy mô lớn.
-- Profiling hoặc quyết định tự động có tác động đáng kể.
-- Chia sẻ mới cho đối tác, mục đích mới hoặc kỹ thuật mới.
-- Thay đổi quan trọng ở vòng đời lưu giữ, cơ chế bảo vệ hoặc quyền truy cập.
+- Collecting highly sensitive data, children's data, or precise location.
+- Large-scale behavioral monitoring, tracking, or data linkage.
+- Profiling or automated decision-making with significant impact.
+- New partner sharing, new purposes, or new technologies.
+- Major changes in retention lifecycles, safeguards, or access permissions.
 
-Không kết luận mọi tình huống nêu trên **đương nhiên** bắt buộc làm DPIA ở mọi nơi; cần áp dụng tiêu chí và thẩm quyền theo thị trường và hoạt động liên quan. Một liên kết DPIA hiện có cũng không đủ nếu bản đánh giá đã lỗi thời so với kiến trúc mới.
+Do not conclude every scenario above **automatically** mandates a DPIA everywhere; apply criteria and authority based on relevant markets and activities. An existing DPIA link is also insufficient if the assessment is outdated relative to a new architecture.
 
-## 13. Bằng chứng audit: thu đủ nhưng không tạo thêm rủi ro
+## 13. Audit evidence: collect enough without creating new risks
 
-Kiểm tra hồ sơ hoạt động xử lý có thể đòi hỏi xem nhiều hệ thống chứa PII. Người kiểm toán cần bảo vệ chứng cứ như chính dữ liệu đang kiểm.
+Inspecting the Record of Processing Activities may require viewing multiple PII-bearing systems. Auditors must protect evidence just like the data being audited.
 
-### 13.1. Gói bằng chứng tối thiểu
+### 13.1. Minimal evidence package
 
-Một kết quả kiểm tra có thể ghi:
+An inspection result can record:
 
 ~~~json
 {
@@ -430,79 +430,79 @@ Một kết quả kiểm tra có thể ghi:
     "EV-DATAFLOW-07",
     "EV-SDK-CONFIG-02"
   ],
-  "finding_summary": "Phát hiện nơi nhận analytics giả lập chưa có trong phạm vi khai báo",
+  "finding_summary": "Detected synthetic analytics destination outside declared scope",
   "owner_role": "product-data-owner",
   "review_state": "OPEN",
-  "limitations": "Chưa xác minh các lần gửi batch khi ứng dụng offline"
+  "limitations": "Batch sends while app is offline were not yet verified"
 }
 ~~~
 
-Các giá trị ở đây **đều giả lập**. Gói này có mã liên kết thay vì bản chụp hồ sơ người học. Những dữ liệu nhạy cảm bắt buộc phải lưu làm chứng cứ cần có kho riêng với phân quyền, lịch sử truy cập, thời hạn và nguyên tắc chia sẻ phù hợp.
+All values here **are synthetic**. This package holds reference IDs rather than snapshots of learner profiles. Sensitive data that must be retained as evidence requires a separate repository with appropriate permissions, access logs, retention limits, and sharing rules.
 
-### 13.2. Nguyên tắc thu chứng cứ
+### 13.2. Evidence collection principles
 
-- Ưu tiên **cấu hình, schema, hợp đồng dữ liệu, kết quả kiểm bằng tài khoản thử và thống kê tổng hợp**.
-- Không tải hàng loạt dữ liệu khách hàng thật về thiết bị cá nhân hoặc dán token, email, nội dung hồ sơ vào ticket.
-- Ghi **nguồn, người kiểm, phạm vi, phiên bản, thời điểm, phương pháp và giới hạn**.
-- Khi có bằng chứng bị che để chia sẻ, lưu bản nguyên gốc theo quy trình được phép nếu thật sự cần, tách quyền truy cập bản gốc và bản đã biên tập.
-- Phân biệt **không tìm thấy trong mẫu** với **đã chứng minh không tồn tại**.
-- Nếu thấy dấu hiệu sự cố dữ liệu cá nhân hoặc bí mật bị lộ, áp dụng **quy trình ứng phó** thay vì tiếp tục sao chép hoặc điều tra ngoài quyền.
+- Prefer **configs, schemas, data contracts, synthetic account tests, and aggregate statistics**.
+- Never download bulk real customer records to personal devices or paste tokens, emails, or profile contents into tickets.
+- Record **source, reviewer, scope, version, timestamp, method, and limitations**.
+- When sharing redacted evidence, store originals only via authorized workflows if truly necessary, separating access to originals and redacted versions.
+- Distinguish **not found in sample** from **proven non-existent**.
+- If signs of a personal data breach or leaked secret appear, follow **incident response procedures** rather than continuing to copy or investigate outside authority.
 
-### 13.3. Kết quả audit có nhiều mức
+### 13.3. Multi-level audit outcomes
 
-| Trạng thái | Cách hiểu |
+| Status | Interpretation |
 | --- | --- |
-| **MATCH** | Thông tin ROPA khớp bằng chứng trong phạm vi đã kiểm. |
-| **GAP** | Có khác biệt đáng kể hoặc thiếu kiểm soát đã được xác nhận. |
-| **NOT_VERIFIED** | Chưa đủ quyền, dữ liệu, chứng cứ hoặc phương pháp để kết luận. |
-| **NOT_APPLICABLE** | Không áp dụng theo phạm vi đã xác minh, có lý do rõ ràng. |
-| **REMEDIATED_PENDING_RETEST** | Đã báo sửa nhưng chưa xác nhận lại hiệu lực. |
-| **CLOSED_VERIFIED** | Khắc phục được kiểm chứng, hồ sơ và hệ thống nhất quán theo phạm vi. |
+| **MATCH** | ROPA information matches evidence within the inspected scope. |
+| **GAP** | Confirmed significant discrepancy or missing control. |
+| **NOT_VERIFIED** | Insufficient permissions, data, evidence, or methodology to conclude. |
+| **NOT_APPLICABLE** | Does not apply within verified scope, with clear justification. |
+| **REMEDIATED_PENDING_RETEST** | Reported fixed but effectiveness not yet re-confirmed. |
+| **CLOSED_VERIFIED** | Remediation verified; record and system align within scope. |
 
-Không gán **MATCH** chỉ vì owner đã xác nhận qua email; cũng không gán **NOT_APPLICABLE** chỉ vì chưa tìm thấy thông tin.
+Never assign **MATCH** solely because an owner confirmed via email; nor assign **NOT_APPLICABLE** merely because information was not yet found.
 
-## 14. Ghi finding, ưu tiên và kế hoạch khắc phục
+## 14. Recording findings, prioritizing, and remediation planning
 
-Mỗi phát hiện nên có **finding ID, activity ID, lĩnh vực, mô tả sai lệch, expected vs actual, bằng chứng, tác động, mức ưu tiên, owner, hành động, thời hạn, phương pháp kiểm lại và trạng thái**.
+Each finding should include **finding ID, activity ID, domain, discrepancy description, expected vs. actual, evidence, impact, priority, owner, action, due date, retest method, and status**.
 
-### 14.1. Phân biệt lỗi tài liệu và lỗi vận hành
+### 14.1. Distinguishing documentation errors from operational failures
 
-| Tình huống | Bản chất chính | Hướng xử lý |
+| Scenario | Primary nature | Remediation direction |
 | --- | --- | --- |
-| ROPA thiếu tên kho dữ liệu mới nhưng luồng xử lý vẫn đúng chính sách | Thiếu cập nhật hồ sơ | Cập nhật inventory/ROPA, owner và quy trình change management. |
-| ROPA ghi chỉ có email nhưng SDK gửi thêm định danh cho analytics không được duyệt | Hoạt động xử lý có thể vượt mục đích | Đánh giá tính phù hợp, chặn/giảm luồng, kiểm dữ liệu đã gửi và cập nhật hồ sơ sau khi có quyết định. |
-| ROPA ghi xóa sau thời hạn nhưng index chưa có lifecycle | Kiểm soát retention chưa được thực thi | Sửa hệ thống, xử lý bản cũ và kiểm lại trước khi đóng finding. |
-| ROPA khai người có quyền đọc là nhóm hỗ trợ, nhưng role viewer rộng xem được dữ liệu thô | Kiểm soát quyền truy cập chưa hiệu quả | Sửa RBAC, kiểm hoạt động truy cập đã xảy ra và đánh giá sự cố nếu cần. |
-| Bằng chứng retention không thể truy xuất do quyền audit chưa được cấu hình | Chưa xác minh | Thiết lập đường cung cấp chứng cứ an toàn; không tự kết luận sai hay đúng. |
+| ROPA omits a new data store name, but processing flow complies with policy | Outdated record | Update inventory/ROPA, owner, and change management workflow. |
+| ROPA lists email only, but SDK sends extra IDs to unapproved analytics | Processing may exceed purpose | Assess appropriateness, block/minimize flow, check sent data, update record after decision. |
+| ROPA states deletion after period, but index lacks lifecycle | Retention control unimplemented | Fix system, clean legacy records, retest before closing finding. |
+| ROPA declares only support reads, yet broad viewer role reads raw data | Access control ineffective | Fix RBAC, audit past access, evaluate incident if needed. |
+| Retention evidence inaccessible because audit permissions are unconfigured | Unverified | Establish secure evidence-delivery path; do not assume pass or fail. |
 
-### 14.2. Mức ưu tiên theo rủi ro
+### 14.2. Risk-based prioritization
 
-Một phân loại nội bộ có thể cân nhắc:
+An internal classification to consider:
 
-- **Khẩn cấp:** Bằng chứng dữ liệu nhạy cảm đang chia sẻ trái quyền, truy cập không được phép hoặc sự cố cần phản ứng ngay.
-- **Cao:** Hoạt động xử lý quan trọng chưa có căn cứ/điều kiện cần thiết, thiếu kiểm soát trên luồng lớn, sai phạm vi vendor hoặc retention đáng kể.
-- **Trung bình:** Hồ sơ lỗi thời gây thiếu minh bạch hoặc thiếu khả năng thực thi quyền, nhưng chưa thấy phơi lộ trực tiếp; cần khắc phục có thời hạn.
-- **Cải tiến:** Định danh mục đích chưa nhất quán, thiếu liên kết evidence hoặc review schedule trong hệ thống đã có kiểm soát tương ứng.
+- **Critical:** Evidence of sensitive data being shared improperly, unauthorized access, or an incident needing immediate action.
+- **High:** Key processing activity lacking required basis/conditions, missing controls on large flows, major vendor scope mismatch, or major retention failure.
+- **Medium:** Outdated record causing transparency or rights-execution gaps without confirmed direct exposure; time-bound remediation needed.
+- **Improvement:** Inconsistent purpose IDs, missing evidence links, or missing review schedule in systems with working controls.
 
-Đây là **ví dụ phương pháp ưu tiên**, không phải thang luật định. Mức thực tế phải xét mức nhạy cảm, số chủ thể, mức độ phơi lộ, khả năng khai thác, nghĩa vụ và biện pháp đã có. Một vấn đề “chỉ là tài liệu” cũng có thể nghiêm trọng nếu làm che khuất xử lý ngoài mục đích.
+This is an **example prioritization approach**, not a statutory scale. Actual levels must weigh sensitivity, subject count, exposure, exploitability, obligations, and existing safeguards. A "mere documentation" issue can still be severe if it conceals out-of-purpose processing.
 
-### 14.3. Tại sao cập nhật ROPA chưa đủ để đóng finding?
+### 14.3. Why updating ROPA is not enough to close a finding
 
-Nếu dữ liệu đã được thu thập hoặc gửi ngoài mục đích, thêm một dòng mô tả vào hồ sơ **không tự làm hoạt động đó hợp lệ**. Cần đánh giá:
+If data was collected or sent beyond purpose, adding a descriptive line to the record **does not automatically make that activity valid**. Assess:
 
-1. Hoạt động có cơ sở xử lý và điều kiện thích hợp không?
-2. Người dùng có được thông báo/lựa chọn phù hợp không?
-3. Việc thu và chia sẻ có thật sự cần cho mục đích không?
-4. Có cần sửa code, SDK, quyền hoặc đường xóa không?
-5. Dữ liệu đã gửi trước đó có phải được xử lý, xóa, hạn chế dùng hoặc thông báo theo quy định không?
+1. Does the activity have an appropriate processing basis and conditions?
+2. Did users receive proper notice and choices?
+3. Are collection and sharing truly necessary for the purpose?
+4. Must code, SDKs, permissions, or deletion paths be modified?
+5. Must previously transmitted data be handled, deleted, restricted, or notified under regulations?
 
-Chỉ **đóng verified** khi việc sửa đã được kiểm đúng phạm vi, bằng chứng được lưu và hồ sơ phản ánh đúng kết quả.
+Only mark **closed verified** once fixes are tested within scope, evidence is stored, and the record accurately reflects the outcome.
 
-## 15. Kiểm tra ROPA bằng ví dụ đối soát định lượng
+## 15. Inspecting ROPA via quantitative reconciliation example
 
-Đối với danh mục lớn, nhóm audit có thể hỗ trợ bằng cách so sánh danh sách **processing_activity_id** đã khai báo với những hoạt động được xác định từ hệ thống, dự án và vendor.
+For large catalogs, the audit team can assist by comparing declared **processing_activity_id** lists with activities identified from systems, projects, and vendors.
 
-Ví dụ mã Python **chỉ sử dụng dữ liệu giả lập**, không kết nối tới production:
+Example Python code **using synthetic data only**, without connecting to production:
 
 ~~~python
 declared = {
@@ -532,158 +532,158 @@ print("Not observed in selected inventory:", no_longer_observed)
 # Not observed in selected inventory: []
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **missing_in_ropa** chỉ là danh sách **nghi vấn hoạt động chưa kê khai**. Phải xác minh tên, mục đích và phạm vi trước khi ghi finding.
-- **no_longer_observed** không có nghĩa hoạt động đã ngừng hoặc dữ liệu đã xóa; có thể do hạn chế của inventory, luồng hiếm xảy ra, archive hoặc sai mapping.
-- Hai tập có thể dùng tên khác nhau cho cùng một hoạt động, vì vậy cần **taxonomy và mã định danh thống nhất**.
-- Không dùng các con số tự động làm kết luận tuân thủ. Chất lượng và độ bao phủ của inventory quyết định giá trị của phép so sánh.
+- **missing_in_ropa** is only a list of **suspected undeclared activities**. Names, purposes, and scopes must be verified before logging a finding.
+- **no_longer_observed** does not mean the activity stopped or data was deleted; it could reflect inventory limitations, rare flows, archives, or mapping mismatches.
+- Both sets may use different names for the same activity, requiring a **consistent taxonomy and identifiers**.
+- Never treat automated numbers as compliance conclusions. The quality and coverage of the inventory dictate the comparison's value.
 
-### 15.1. Chỉ số có ích cho chương trình audit
+### 15.1. Useful metrics for the audit program
 
-| Chỉ số | Cách hiểu | Cạm bẫy |
+| Metric | Meaning | Pitfalls |
 | --- | --- | --- |
-| **ROPA coverage** | Tỷ lệ hoạt động đã được xác minh có mục ROPA liên kết | Không thể đo chính xác nếu danh mục hoạt động nguồn chưa đầy đủ. |
-| **Owner coverage** | Tỷ lệ mục có người chịu trách nhiệm đang hoạt động | Có tên owner không có nghĩa owner đã xác nhận hồ sơ. |
-| **Evidence coverage** | Tỷ lệ mục trọng yếu có evidence mới và kiểm chứng được | Nhiều tài liệu không đồng nghĩa chất lượng bằng chứng tốt. |
-| **Review freshness** | Tỷ lệ hồ sơ được xem xét lại theo lịch và sau thay đổi | Review chỉ nhấn nút xác nhận không thay kiểm tra thực tế. |
-| **Open findings by risk** | Số sai lệch chưa xử lý theo mức ưu tiên | Cần phân biệt finding đã sửa nhưng chưa được retest. |
-| **Retention verified** | Tỷ lệ luồng có bằng chứng thực thi lưu/xóa | Chỉ kiểm DB chính có thể bỏ sót bản sao và vendor. |
+| **ROPA coverage** | Percentage of verified activities with linked ROPA entries | Cannot be measured accurately if the source activity inventory is incomplete. |
+| **Owner coverage** | Percentage of entries with an active accountable owner | Having a name listed does not mean the owner confirmed the record. |
+| **Evidence coverage** | Percentage of material entries with fresh, verifiable evidence | Many documents do not equal high evidence quality. |
+| **Review freshness** | Percentage of records reviewed on schedule and post-change | Clicking "confirm" in a review does not replace actual testing. |
+| **Open findings by risk** | Unresolved discrepancies by priority | Must distinguish fixed items awaiting retest. |
+| **Retention verified** | Percentage of flows with retention/deletion execution evidence | Checking only the primary DB may miss copies and vendors. |
 
-Không đặt KPI theo hướng khuyến khích **đóng nhanh mọi finding** mà không xử lý kỹ thuật. Chỉ số phải giúp phát hiện lỗ hổng và cải tiến chương trình quản trị dữ liệu.
+Do not set KPIs that incentivize **closing findings quickly** without technical remediation. Metrics must help uncover gaps and improve the data governance program.
 
-## 16. Duy trì ROPA như tài liệu sống
+## 16. Maintaining ROPA as a living document
 
-ROPA chỉ hữu ích khi được cập nhật sau thay đổi. Cần đưa việc kiểm kê và kiểm tra quyền riêng tư vào các điểm quyết định của vòng đời phát triển:
+ROPA is only useful when updated after changes. Embed data cataloging and privacy checks into development lifecycle decision gates:
 
 ~~~mermaid
 flowchart LR
-    A[Đề xuất tính năng hoặc tích hợp] --> B[Review mục đích và data flow]
-    B --> C[Đánh giá căn cứ, quyền và rủi ro]
-    C --> D[Cập nhật ROPA và data contract]
-    D --> E[Kiểm thử triển khai]
-    E --> F[Phê duyệt phát hành theo thẩm quyền]
-    F --> G[Giám sát và kiểm định thực tế]
-    G --> H{Có thay đổi hoặc finding mới?}
-    H -- Có --> B
-    H -- Không --> G
+    A[Feature or integration proposal] --> B[Review purposes and data flows]
+    B --> C[Assess basis, rights, and risks]
+    C --> D[Update ROPA and data contracts]
+    D --> E[Test implementation]
+    E --> F[Authorize release per governance]
+    F --> G[Monitor and verify in operations]
+    G --> H{Change or new finding?}
+    H -- Yes --> B
+    H -- No --> G
 ~~~
 
-### 16.1. Sự kiện nên kích hoạt review
+### 16.1. Events that should trigger a review
 
-- Thêm hoặc bỏ **trường dữ liệu cá nhân**, dữ liệu suy ra, nguồn hoặc nhóm chủ thể dữ liệu.
-- Thay **mục đích**, phạm vi sử dụng, cơ sở xử lý hoặc quy tắc consent.
-- Thêm SDK, APM, analytics, vendor, sub-processor hoặc data exporter.
-- Đổi nơi lưu, khu vực hạ tầng, data warehouse, search index hoặc cơ chế backup.
-- Thay retention, xóa, quyền truy cập, cách xử lý yêu cầu của chủ thể dữ liệu.
-- Sử dụng công nghệ mới như profiling, quyết định tự động, AI hoặc tìm kiếm liên kết.
-- Mở tính năng cho trẻ em, nhóm nhạy cảm hoặc một thị trường khác.
-- Phát hiện sự cố dữ liệu, sai lệch audit hoặc rủi ro DPIA/PIA mới.
-- Dừng tính năng nhưng vẫn còn dữ liệu trong hệ thống hoặc bản sao.
+- Adding or removing **personal data fields**, inferred data, sources, or subject groups.
+- Changing **purposes**, usage scope, processing basis, or consent rules.
+- Adding an SDK, APM, analytics, vendor, sub-processor, or data exporter.
+- Changing storage locations, infrastructure regions, data warehouses, search indexes, or backup mechanisms.
+- Changing retention, deletion, access rights, or data subject request handling.
+- Adopting new technologies like profiling, automated decisions, AI, or federated search.
+- Opening features to children, sensitive groups, or another market.
+- Detecting a data incident, audit gap, or new DPIA/PIA risk.
+- Retiring a feature while data persists in systems or copies.
 
-### 16.2. Owner và quyền phê duyệt
+### 16.2. Owners and approval authority
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Business/process owner** | Mục đích, lợi ích nghiệp vụ, phạm vi và thay đổi thực tế |
-| **Engineering/system owner** | Luồng kỹ thuật, data contract, hệ thống lưu trữ, tích hợp và kiểm soát |
-| **Data steward** | Phân loại trường, data catalog, chất lượng mapping và vòng đời dữ liệu |
-| **Privacy/legal owner** | Yêu cầu xử lý, thông báo, quyền dữ liệu, vai trò pháp lý, điều kiện cần đánh giá |
-| **Security/SRE** | Quyền, mã hóa, log, backup, quản lý secret và phản ứng sự cố |
-| **Internal audit / assurance** | Lập phạm vi, đối chiếu độc lập, finding và retest |
-| **Vendor/third-party owner** | Bên nhận, hợp đồng, cấu hình chia sẻ, retention và yêu cầu tới đối tác |
+| **Business/process owner** | Purposes, business interests, scope, and operational changes |
+| **Engineering/system owner** | Technical flows, data contracts, storage systems, integrations, and controls |
+| **Data steward** | Field classification, data catalog, mapping quality, and data lifecycle |
+| **Privacy/legal owner** | Processing requirements, notices, data rights, legal roles, assessment triggers |
+| **Security/SRE** | Permissions, encryption, logs, backups, secret management, incident response |
+| **Internal audit / assurance** | Scoping, independent reconciliation, findings, and retesting |
+| **Vendor/third-party owner** | Recipients, contracts, sharing configs, retention, and partner requests |
 
-Người phê duyệt ROPA có thể khác người phê duyệt chấp nhận rủi ro hoặc quyết định pháp lý. Tránh để một cá nhân tự khai báo, tự kiểm và tự đóng các sai lệch nghiêm trọng mà không có cơ chế giám sát phù hợp.
+ROPA approvers may differ from risk acceptance or legal decision-makers. Avoid letting one individual self-declare, self-verify, and self-close severe discrepancies without appropriate oversight.
 
-## 17. Ma trận kiểm tra thực hành
+## 17. Practical inspection matrix
 
-Người học có thể dùng bảng dưới như một mẫu audit ban đầu, rồi bổ sung cột **hoạt động, policy ID, test method, evidence, owner, kết quả, ngày kiểm và giới hạn**:
+Learners can use the table below as an initial audit template, adding columns for **activity, policy ID, test method, evidence, owner, result, check date, and limitations**:
 
-| Nhóm | Câu hỏi kiểm thử | Kết quả đạt cần chứng minh |
+| Category | Test question | Passing result to prove |
 | --- | --- | --- |
-| **Phạm vi** | Mọi hoạt động xử lý có rủi ro liên quan đã được nhận diện? | Đối soát với catalog sản phẩm, SDK, hệ thống, vendor và luồng dữ liệu. |
-| **Mục đích** | Mục đích có đủ cụ thể, khớp với hành vi thực tế? | Được xác định, không có sử dụng lại ngoài phạm vi chưa được xử lý. |
-| **Dữ liệu** | Nhóm chủ thể và danh mục trường có đúng, đủ? | Mapping tới nguồn thực, có chứng cứ giảm thiểu dữ liệu. |
-| **Nguồn** | Form, API, SDK, đối tác và dữ liệu suy ra có được ghi nhận? | Không bỏ sót nguồn hoặc cơ chế tự thu. |
-| **Căn cứ/điều kiện** | Đã được xác định theo luật/chính sách áp dụng? | Có tham chiếu và quyết định của vai trò có thẩm quyền. |
-| **Minh bạch/lựa chọn** | Thông báo và lựa chọn khớp hành vi không? | UI, backend, SDK và policy được đối chiếu theo mục đích. |
-| **Người nhận** | Vendor, nội bộ, transfer, sub-processor đã được kiểm? | Network/data export khớp danh mục được duyệt. |
-| **Bảo vệ** | RBAC, mã hóa, logging và phân tách có hiệu lực? | Kiểm cấu hình và test được cấp phép trên phạm vi mẫu. |
-| **Retention** | Thời hạn, sự kiện tính và bản sao được kiểm soát? | Có chính sách và bằng chứng lifecycle trên nơi lưu liên quan. |
-| **Xóa/quyền dữ liệu** | Có xử lý được yêu cầu hợp lệ trên các nguồn? | Có workflow, đối soát và bằng chứng hoàn tất/ngoại lệ. |
-| **DPIA/PIA** | Đã đánh giá điều kiện kích hoạt và cập nhật? | Tham chiếu đánh giá/miễn áp dụng có lý do theo chính sách. |
-| **Owner và review** | Hồ sơ có owner đang hoạt động, lịch review và lịch sử thay đổi? | Có phiên bản, phê duyệt và trigger khi đổi hệ thống. |
+| **Scope** | Are all relevant risk-bearing processing activities identified? | Reconciled against product catalogs, SDKs, systems, vendors, and data flows. |
+| **Purpose** | Are purposes specific enough and aligned with actual behavior? | Defined, with no unaddressed out-of-scope reuse. |
+| **Data** | Are subject groups and field lists accurate and complete? | Mapped to real sources, with data minimization evidence. |
+| **Sources** | Are forms, APIs, SDKs, partners, and inferred data recorded? | No omitted sources or auto-collection mechanisms. |
+| **Basis / conditions** | Determined under applicable law/policy? | Referenced and decided by competent authority. |
+| **Transparency / choice** | Do notices and choices match behavior? | UI, backend, SDKs, and policies reconciled by purpose. |
+| **Recipients** | Are vendors, internal teams, transfers, and sub-processors checked? | Network/data exports match approved inventory. |
+| **Safeguards** | Are RBAC, encryption, logging, and isolation effective? | Configs inspected and authorized tests passed within sample scope. |
+| **Retention** | Are durations, clock triggers, and copies controlled? | Policies and lifecycle evidence exist across relevant stores. |
+| **Deletion / rights** | Can valid requests be fulfilled across sources? | Workflows, reconciliations, and completion/exception proof exist. |
+| **DPIA/PIA** | Were trigger conditions and updates evaluated? | Assessment or justified exemption referenced per policy. |
+| **Owner and review** | Does the record have an active owner, review schedule, and change history? | Versioning, approvals, and system-change triggers exist. |
 
-## 18. Bài tập tình huống
+## 18. Scenario exercises
 
-### Tình huống A — Hồ sơ không ghi analytics SDK
+### Scenario A — Record omits analytics SDK
 
-Một ứng dụng học tập ghi trong ROPA chỉ có **đăng ký tài khoản** và **lưu tiến độ học**. Khi audit, nhóm phát hiện SDK phân tích gửi event mở màn hình và installation ID đến vendor.
+A learning app's ROPA lists only **account registration** and **learning progress storage**. During the audit, the team discovers an analytics SDK sending screen-open events and installation IDs to a vendor.
 
-**Câu hỏi:** Đây có phải chỉ là vấn đề tài liệu? Bạn cần làm gì trước khi đóng finding?
+**Question:** Is this purely a documentation issue? What must you do before closing the finding?
 
-**Gợi ý:** Kiểm tra mục đích, dữ liệu thật, bên nhận, căn cứ hoặc điều kiện xử lý, thông báo và lựa chọn, retention và hợp đồng. Có thể cần tách hoạt động phân tích và sửa cấu hình thu thập. Chỉ cập nhật ROPA mà không đánh giá tính phù hợp của luồng xử lý là chưa đủ.
+**Hint:** Inspect purpose, actual data, recipient, processing basis/conditions, notices and choices, retention, and contract. You may need to separate an analytics activity and fix collection settings. Updating ROPA alone without evaluating the flow's appropriateness is insufficient.
 
-### Tình huống B — Retention trên giấy khác trên hệ thống
+### Scenario B — Retention on paper differs from the system
 
-Hồ sơ ghi dữ liệu ticket được giữ theo thời hạn đã duyệt. Database có job xóa đúng lịch, nhưng kho tìm kiếm lưu bản sao không có cấu hình xóa.
+The record states ticket data is kept for an approved duration. The database has a scheduled deletion job, but the search store holds copies with no deletion config.
 
-**Câu hỏi:** Finding nên mô tả thế nào?
+**Question:** How should the finding be described?
 
-**Gợi ý:** Ghi expected = thực thi retention trên các nơi lưu thuộc hoạt động; actual = index chưa có lifecycle tương ứng; evidence gồm cấu hình và kết quả kiểm được cấp quyền. Giao owner sửa, đánh giá dữ liệu lịch sử và retest. Không dùng “DB đã xóa” để chứng minh toàn luồng đạt.
+**Hint:** Record expected = enforce retention across stores within the activity; actual = search index lacks corresponding lifecycle; evidence includes configs and authorized check results. Assign owner to remediate, assess legacy data, and retest. Never use "DB deleted it" to pass the entire flow.
 
-### Tình huống C — Quyền theo vai trò đã đổi
+### Scenario C — Role-based permissions drifted
 
-Sau tái cấu trúc, nhân viên hỗ trợ thuộc nhóm mới nhưng quyền dashboard vẫn cho xem hồ sơ mọi nhóm. ROPA ghi “chỉ hỗ trợ theo phân công”.
+After a reorganization, support agents moved to a new group, yet dashboard permissions still let them view profiles across all groups. ROPA states "support only for assigned cases."
 
-**Câu hỏi:** Đây là sai lệch phạm vi hay rủi ro truy cập thật?
+**Question:** Is this a scope mismatch or an active access risk?
 
-**Gợi ý:** Có thể là cả hai; cần xác minh RBAC thật, lịch sử truy cập, phạm vi dữ liệu và khả năng đã có truy cập trái quyền. Sửa kiểm soát và đánh giá có kích hoạt ứng phó sự cố hay không, không chỉ cập nhật mô tả.
+**Hint:** Potentially both; verify real RBAC, access history, data scope, and whether unauthorized access occurred. Fix controls and assess whether incident response triggers apply, rather than merely updating the description.
 
-### Tình huống D — Xử lý dữ liệu trẻ em cho mục đích mới
+### Scenario D — Processing children's data for a new purpose
 
-Ứng dụng mở tính năng gợi ý nội dung dựa trên lịch sử học tập của trẻ. Hồ sơ cũ chỉ ghi mục đích “theo dõi tiến độ”.
+The app launches content recommendations based on children's learning history. The old record lists only "progress tracking."
 
-**Câu hỏi:** Bổ sung những mục kiểm nào?
+**Question:** Which verification items should be added?
 
-**Gợi ý:** Phân loại lại mục đích, dữ liệu suy ra, nhóm chủ thể dữ liệu và người đại diện theo chính sách; xem điều kiện consent hoặc căn cứ xử lý, thông báo phù hợp độ tuổi, quyền truy cập, retention, profiling và điều kiện đánh giá tác động. Không giả định đồng ý cũ bao phủ mục đích mới.
+**Hint:** Reclassify purpose, inferred data, data subject groups, and representatives per policy; check consent conditions or processing basis, age-appropriate notice, access controls, retention, profiling, and impact assessment triggers. Never assume prior consent covers a new purpose.
 
-### Tình huống E — Thiếu chứng cứ ở nhà cung cấp
+### Scenario E — Missing vendor evidence
 
-Nhóm sản phẩm khẳng định vendor xóa dữ liệu sau thời hạn đã thỏa thuận, nhưng audit chỉ tìm được slide bán hàng, không có mô tả cấu hình, hợp đồng hay kết quả đối soát.
+The product team asserts the vendor deletes data after the agreed period, yet the audit finds only sales slides—no configuration descriptions, contracts, or reconciliation results.
 
-**Câu hỏi:** Kết quả nên là MATCH hay NOT_VERIFIED?
+**Question:** Should the outcome be MATCH or NOT_VERIFIED?
 
-**Gợi ý:** NOT_VERIFIED hoặc trạng thái chưa đủ bằng chứng theo quy trình; yêu cầu owner cung cấp chứng cứ phù hợp và ghi giới hạn, không khẳng định vendor vi phạm chỉ vì chưa đủ dữ liệu. Nếu thông tin cho thấy rủi ro cao, tăng ưu tiên điều tra.
+**Hint:** NOT_VERIFIED or insufficient-evidence status per procedure; require the owner to supply proper evidence and document limitations without asserting a vendor violation solely due to missing data. If indications point to high risk, elevate investigation priority.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao một ROPA có đủ tất cả ô trên biểu mẫu vẫn có thể không đáng tin cậy?
-2. ROPA khác data inventory và DPIA ở mục đích chính như thế nào?
-3. Khi một SDK gửi dữ liệu cho vendor chưa được khai báo, chỉ thêm tên vendor vào ROPA có đủ không?
-4. ROPA ghi 90 ngày lưu giữ nhưng không nêu mốc bắt đầu tính. Bạn phải hỏi gì thêm?
-5. Vì sao cần kiểm tra search index, log, export, backup và dữ liệu ở vendor khi xem retention/deletion?
-6. Nếu không quan sát được một luồng trong dữ liệu mẫu, có được tuyên bố luồng đó không tồn tại không?
-7. Người dùng xin xóa tài khoản; ROPA nên giúp xác định những nguồn và người nhận nào?
-8. Trường hợp không thu được bằng chứng độc lập, nên chọn trạng thái kiểm tra nào?
-9. Những thay đổi sản phẩm nào cần kích hoạt review ROPA mà không chờ lịch định kỳ?
-10. Tại sao một finding về kiểm soát kỹ thuật không nên được đóng chỉ bằng việc sửa biểu mẫu?
+1. Why can a ROPA with every form field completed still be unreliable?
+2. How does ROPA differ from a data inventory and a DPIA in primary objective?
+3. When an SDK sends data to an undeclared vendor, is adding the vendor's name to ROPA enough?
+4. ROPA states 90-day retention without specifying when the clock starts. What else must you ask?
+5. Why inspect search indexes, logs, exports, backups, and vendor data when checking retention/deletion?
+6. If a flow is not observed in sample data, can you declare that the flow does not exist?
+7. A user requests account deletion; which sources and recipients should ROPA help identify?
+8. When independent evidence cannot be obtained, which inspection status should be chosen?
+9. Which product changes should trigger a ROPA review without waiting for the scheduled cycle?
+10. Why should a finding about a technical control not be closed merely by editing the form?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-1. Vì thông tin có thể lỗi thời, thiếu hoạt động, sai dữ liệu thực thu hoặc không khớp quyền và các bản sao.
-2. ROPA ghi hoạt động/mục đích/quản trị; inventory ghi tài sản và trường; DPIA đánh giá rủi ro và cách giảm thiểu.
-3. Không. Phải xem mục đích, dữ liệu, quyền, điều kiện xử lý, thông báo, thời hạn, hợp đồng và hành vi kỹ thuật.
-4. Mốc thu thập, đóng hoạt động, kết thúc hợp đồng hay sự kiện khác; loại bản ghi và ngoại lệ nào áp dụng?
-5. Chúng có thể giữ bản sao lâu hơn hoặc nhận dữ liệu ngoài mục đích, khiến chỉ kiểm kho chính không đầy đủ.
-6. Không. Chỉ kết luận trong phạm vi quan sát và ghi mức chưa chắc chắn.
-7. Nguồn chính, index/cache, event/log, archive, export và bên xử lý theo phạm vi yêu cầu/quy định.
-8. NOT_VERIFIED, kèm giới hạn, bằng chứng còn thiếu và owner tiếp tục kiểm.
-9. Mục đích, dữ liệu, SDK/vendor, nơi lưu, quyền, retention, thị trường và kiến trúc thay đổi.
-10. Vì hoạt động thực có thể vẫn thu/chia sẻ/giữ dữ liệu không phù hợp dù hồ sơ đã được chỉnh.
+1. Because information may be stale, omit activities, misstate collected fields, or mismatch permissions and copies.
+2. ROPA records activities/purposes/governance; inventory catalogs assets and fields; DPIA assesses risks and mitigations.
+3. No. Must check purpose, data, permissions, processing conditions, notice, retention, contract, and technical behavior.
+4. Collection time, activity closure, contract end, or another event; which record types and exceptions apply?
+5. They may retain copies longer or receive out-of-purpose data, making primary-store-only checks incomplete.
+6. No. Conclude only within observed scope and note uncertainty.
+7. Primary store, indexes/caches, events/logs, archives, exports, and processors per request/regulatory scope.
+8. NOT_VERIFIED, with limitations, missing evidence, and an owner to continue checking.
+9. Changes in purpose, data, SDKs/vendors, storage locations, permissions, retention, markets, and architecture.
+10. Because live operations may still collect/share/retain data inappropriately despite editing the record.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Kiểm tra hồ sơ hoạt động xử lý không chỉ là kiểm tra biểu mẫu có được điền đủ.** Đó là việc đối chiếu **mục đích – dữ liệu – nguồn – hệ thống – người nhận – quyền – lưu giữ/xóa – rủi ro – bằng chứng** để bảo đảm hồ sơ phản ánh thực tế và hỗ trợ thực hiện trách nhiệm bảo vệ dữ liệu cá nhân.
+**Inspecting the Record of Processing Activities is not just checking whether a form is filled out.** It is the reconciliation of **purpose – data – source – system – recipient – permissions – retention/deletion – risks – evidence** to ensure records reflect reality and support personal data protection accountability.
 
-Theo **Privacy by Design**, cần quản trị ROPA như một tài liệu sống, kết nối với data catalog, data flow, đánh giá tác động, chính sách quyền riêng tư, kiểm thử và các thay đổi kỹ thuật. Khi có sai lệch, hãy xác định **đó là thiếu tài liệu, thiếu kiểm soát hay một hoạt động xử lý không phù hợp**; sửa hệ thống và quản trị dữ liệu khi cần, ghi bằng chứng, kiểm lại và chỉ đóng finding khi kết quả đã được xác minh trong phạm vi phù hợp.
+Under **Privacy by Design**, manage ROPA as a living document connected to data catalogs, data flows, impact assessments, privacy policies, testing, and engineering changes. When discrepancies arise, determine **whether it is a documentation gap, a missing control, or an inappropriate processing activity**; fix systems and data governance as needed, record evidence, retest, and close findings only when verified within the appropriate scope.

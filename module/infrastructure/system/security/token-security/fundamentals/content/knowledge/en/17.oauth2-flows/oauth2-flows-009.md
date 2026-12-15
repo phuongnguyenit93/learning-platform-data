@@ -1,169 +1,169 @@
 # State parameter
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **state parameter** là gì, nó đi qua **authorization request** và **authorization response** ở đâu trong OAuth 2.0/OIDC.
-- Mô tả cách state liên kết callback với **giao dịch và phiên client đã khởi tạo**, giúp giảm **login CSRF, authorization response injection và nhầm luồng đăng nhập**.
-- Sinh state bằng **CSPRNG**, lưu giao dịch chờ có hạn, đối chiếu đúng phiên và **consume một lần**.
-- Phân biệt **state**, **PKCE code_verifier/code_challenge**, **OIDC nonce**, **issuer (iss)** và cookie phiên.
-- Xử lý state đúng trong **web backend/BFF, SPA, nhiều tab, nhiều Authorization Server**, callback thành công và callback lỗi.
-- Nhận biết các lỗi như state đoán được, thiếu state validation, state global, reuse, callback từ phiên khác, open redirect và logging dữ liệu nhạy cảm.
-- Thiết kế mã giả, Java/JavaScript và bộ **negative tests** để kiểm chứng một luồng OAuth an toàn.
+- Explain what the **`state` parameter** is and where it travels in the **authorization request** and **authorization response** in OAuth 2.0/OIDC.
+- Describe how `state` binds the callback to the **initiated client transaction and session**, mitigating **login CSRF, authorization response injection, and flow mix-ups**.
+- Generate `state` using a **CSPRNG**, store time-bounded pending transactions, match against the exact session, and **consume once**.
+- Distinguish **`state`**, **PKCE `code_verifier`/`code_challenge`**, **OIDC `nonce`**, **issuer (`iss`)**, and session cookies.
+- Handle `state` properly across **web backends/BFFs, SPAs, multiple tabs, multiple Authorization Servers**, success callbacks, and error callbacks.
+- Identify flaws such as predictable `state`, missing `state` validation, global `state`, reuse, cross-session callbacks, open redirects, and logging sensitive data.
+- Design pseudocode, Java/JavaScript implementations, and **negative tests** to verify a secure OAuth flow.
 
-## 1. State parameter là gì?
+## 1. What is the `state` parameter?
 
-OAuth 2.0 định nghĩa tham số **state** để client có thể mang một giá trị qua luồng authorization bằng trình duyệt. Client gửi state đến **authorization endpoint** của Authorization Server (AS). Nếu request có state, AS trả lại **chính giá trị đó** trong authorization response theo quy tắc giao thức.
+OAuth 2.0 defines the **`state`** parameter so the client can carry a value across the browser-mediated authorization flow. The client sends `state` to the Authorization Server's (AS) **authorization endpoint**. If the request includes `state`, the AS returns **that exact value** in the authorization response per protocol rules.
 
-Ví dụ request Authorization Code + PKCE, với các giá trị minh họa:
+Example Authorization Code + PKCE request with illustrative values:
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=dashboard-web&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback&scope=orders%3Aread&state=EXAMPLE_RANDOM_STATE&code_challenge=EXAMPLE_S256_CHALLENGE&code_challenge_method=S256 HTTP/1.1
 Host: identity.example.test
 ~~~
 
-Khi xử lý ủy quyền xong, AS có thể chuyển trình duyệt về callback:
+After completing authorization, the AS may redirect the browser back to the callback:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://app.example.test/callback?code=EXAMPLE_AUTH_CODE&state=EXAMPLE_RANDOM_STATE
 ~~~
 
-Client không chấp nhận callback chỉ vì **code** có mặt. Nó phải kiểm **state trả về** có khớp một giao dịch **đã được chính client tạo trước đó cho đúng phiên** hay không.
+The client must not accept the callback merely because **`code`** is present. It must verify whether the **returned `state`** matches a transaction **previously created by this client for that exact session**.
 
-**State không phải access token, refresh token, ID token, scope, role hay client secret.** Nó là một giá trị correlation trong luồng OAuth. State có thể dùng để giữ ngữ cảnh ứng dụng, nhưng trong mô hình an toàn nên là một tham chiếu ngẫu nhiên **opaque**, trỏ tới transaction context đã lưu.
+**`state` is not an access token, refresh token, ID token, scope, role, or client secret.** It is a correlation value within the OAuth flow. While `state` can represent application context, in a secure design it should be a random **opaque** reference pointing to stored transaction context.
 
-### Tiêu chuẩn nói gì về state?
+### What do the standards say about `state`?
 
-RFC 6749 khuyến nghị (**RECOMMENDED**) state trong authorization request, yêu cầu AS trả state nếu client đã gửi, và nêu cách dùng nó để bảo vệ CSRF ở redirect URI.
+RFC 6749 recommends (**RECOMMENDED**) `state` in authorization requests, requires the AS to echo it if sent by the client, and explains how to use it for CSRF protection at the redirect URI.
 
-RFC 9700 (OAuth 2.0 Security Best Current Practice) đặt yêu cầu **client phải có cơ chế CSRF protection** cho redirect URI. Nếu client đã bảo đảm AS hỗ trợ PKCE, tiêu chuẩn cho phép dựa vào sự bảo vệ CSRF do PKCE mang lại trong những điều kiện phù hợp; với OIDC, nonce cũng có vai trò bảo vệ theo profile.
+RFC 9700 (OAuth 2.0 Security Best Current Practice) requires that **clients implement CSRF protection** for the redirect URI. When the client ensures the AS supports PKCE, the standard permits relying on PKCE's CSRF protection under appropriate conditions; in OIDC, `nonce` also plays a protective role per profile.
 
-Điều này **không làm state hết giá trị**: state giúp client correlation rõ ràng **trước khi token exchange**, liên kết đúng verifier/issuer/phiên, quản lý nhiều giao dịch song song và xử lý callback lỗi. Bài học sử dụng mẫu thực hành dễ kiểm tra: **Authorization Code + PKCE + state ngẫu nhiên một lần gắn phiên**.
+That **does not render `state` obsolete**: `state` provides explicit client-side correlation **prior to token exchange**, binds the exact verifier/issuer/session, manages concurrent transactions, and covers error callbacks. This lesson follows an easily verifiable best practice: **Authorization Code + PKCE + per-session single-use random `state`**.
 
-## 2. State bảo vệ ranh giới tin cậy nào?
+## 2. Which trust boundary does `state` protect?
 
-Trong luồng Authorization Code, client khởi tạo request, chuyển browser đến AS rồi nhận authorization response qua redirect. Browser là môi trường mà người dùng và những nguồn bên ngoài có thể điều hướng; vì thế **callback của client là một trust boundary**.
+In the Authorization Code flow, the client initiates a request, redirects the browser to the AS, and receives the authorization response via redirect. The browser is an environment navigable by users and external origins; therefore, **the client's callback is a trust boundary**.
 
 ~~~text
-Client tạo giao dịch và random state
-    -> Browser được chuyển tới Authorization Server
-    -> AS xử lý authentication / authorization
-    -> Browser trở về client: code + state
-    -> Client xác minh callback thuộc đúng giao dịch đã mở
-    -> Client mới tiếp tục đổi code và xác minh token
+Client creates transaction and random state
+    -> Browser navigates to Authorization Server
+    -> AS handles authentication / authorization
+    -> Browser returns to client: code + state
+    -> Client verifies callback belongs to the initiated transaction
+    -> Client only then exchanges code and verifies tokens
 ~~~
 
-Một URL callback có thể được mở trực tiếp, dán từ nơi khác hoặc bị kẻ tấn công cố tình gửi tới browser. Không phải request nào vào đường dẫn **/callback** cũng thuộc một authorization flow hợp lệ.
+A callback URL can be opened directly, pasted from elsewhere, or deliberately fed to the browser by an attacker. Not every request hitting `/callback` belongs to a legitimate in-flight authorization flow.
 
-State giúp phân biệt:
+`state` helps distinguish:
 
-- **Callback mong đợi**: state có trong pending transactions của **phiên này**, còn hạn và chưa dùng.
-- **Callback không có giao dịch**: state không có hoặc không tồn tại trong pending transactions.
-- **Callback của phiên khác**: state thuộc giao dịch của người khác, không thuộc browser session hiện tại.
-- **Callback phát lại**: state đã được consume trước đó.
-- **Callback chéo luồng**: state thuộc AS, client, verifier hoặc login intent khác với dữ liệu đang được sử dụng.
+- **Expected callback:** `state` exists in **this session's** pending transactions, is unexpired, and is unused.
+- **Callback without a transaction:** `state` is missing or absent from pending transactions.
+- **Callback from another session:** `state` belongs to someone else's transaction, not the current browser session.
+- **Replayed callback:** `state` was already consumed earlier.
+- **Cross-flow callback:** `state` belongs to a different AS, client, verifier, or login intent than the context being used.
 
-**Giới hạn quan trọng:** state là bằng chứng correlation ở phía client, không thay xác minh chữ ký/token tại Resource Server, không trực tiếp cấm một bên có code gọi token endpoint, và không tự giải quyết mọi vấn đề mix-up giữa nhiều AS.
+**Important limitation:** `state` is client-side correlation proof—it does not replace signature/token verification at the Resource Server, does not directly stop a party holding a code from calling the token endpoint, and does not by itself solve every mix-up vector across multiple ASes.
 
-## 3. Một tình huống login CSRF
+## 3. A login CSRF scenario
 
-Giả sử Dashboard cho người dùng đăng nhập qua một OpenID Provider.
+Suppose Dashboard lets users sign in via an OpenID Provider.
 
-1. Kẻ tấn công bắt đầu authorization flow cho tài khoản **attacker-account** do mình sở hữu.
-2. AS phát authorization code cho giao dịch của kẻ tấn công.
-3. Kẻ tấn công dụ browser nạn nhân mở URL callback có code đó.
-4. Dashboard **không kiểm state**, đổi code rồi tạo phiên ứng dụng.
-5. Nạn nhân có thể thấy giao diện như thể đã đăng nhập, nhưng phiên gắn với **tài khoản của kẻ tấn công**.
+1. The attacker starts an authorization flow for **`attacker-account`**, which they own.
+2. The AS issues an authorization code for the attacker's transaction.
+3. The attacker tricks the victim's browser into visiting the callback URL carrying that code.
+4. Dashboard **skips `state` verification**, exchanges the code, and creates an app session.
+5. The victim sees the UI looking signed in, except the session is bound to **the attacker's account**.
 
-Đây là một kiểu **login CSRF/session swapping**. Ví dụ người dùng có thể vô tình nhập dữ liệu vào tài khoản do attacker sở hữu.
+This is **login CSRF / session swapping**. For instance, the victim might unknowingly save sensitive data into an account owned by the attacker.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Attacker
-    participant V as Browser nạn nhân
+    participant V as Victim's browser
     participant C as OAuth Client
     participant AS as Authorization Server
 
-    A->>AS: Bắt đầu login với attacker-account
-    AS-->>A: Authorization code cho giao dịch A
-    A->>V: Điều hướng tới callback chứa code A
-    V->>C: Callback code A và state A
-    C->>C: Tìm state A trong pending store của phiên nạn nhân
-    C-->>V: Từ chối vì không có transaction tương ứng
-    Note over C: Không đổi code A; không tạo phiên attacker-account
+    A->>AS: Start login with attacker-account
+    AS-->>A: Authorization code for transaction A
+    A->>V: Navigate to callback containing code A
+    V->>C: Callback code A and state A
+    C->>C: Look up state A in victim session's pending store
+    C-->>V: Reject because no matching transaction exists
+    Note over C: Never exchange code A; never create attacker-account session
 ~~~
 
-Khi client có state đúng và ràng buộc với **phiên đã khởi tạo**, callback với code/state của phiên khác không thể được coi là giao dịch của nạn nhân.
+When the client maintains `state` properly bound to the **originating session**, a callback carrying another session's code/state cannot be accepted as the victim's transaction.
 
-### Tại sao chỉ kiểm state khác rỗng chưa đủ?
+### Why is checking `state != null` insufficient?
 
-Kiểm như dưới đây không có tác dụng chống CSRF thực chất:
+A check like this provides no real CSRF defense:
 
 ~~~text
 if callback.state != null:
     acceptCallback()
 ~~~
 
-State không phải một dấu hiệu được AS “chứng nhận đúng phiên”; AS chỉ **echo** nó. Client phải có pending record được tạo **trước khi redirect**, trong **đúng ngữ cảnh browser/session**, rồi kiểm giá trị đầy đủ.
+`state` is not a token "certified as belonging to the right session" by the AS; the AS simply **echoes** it. The client must hold a pending record created **before the redirect**, inside the **exact browser/session context**, and verify the full value.
 
-## 4. Vòng đời của state
+## 4. Lifecycle of `state`
 
-Một triển khai an toàn có các trạng thái:
+A secure implementation follows these states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Client tạo state CSPRNG
-    Created --> Pending: Lưu transaction và session binding
-    Pending --> Matched: Callback đúng state còn hạn
-    Pending --> Rejected: State thiếu, sai, hết hạn
-    Matched --> Consumed: Consume một lần
-    Consumed --> Continued: Kiểm issuer và xử lý code/error
+    [*] --> Created: Client generates CSPRNG state
+    Created --> Pending: Store transaction and session binding
+    Pending --> Matched: Callback with valid unexpired state
+    Pending --> Rejected: Missing, wrong, or expired state
+    Matched --> Consumed: Consume once atomically
+    Consumed --> Continued: Verify issuer and process code/error
     Continued --> [*]
     Rejected --> [*]
 ~~~
 
-Có sáu thao tác chính.
+Six key operations:
 
-**1. Generate.** Tạo giá trị ngẫu nhiên mật mã **mới cho từng authorization request**.
+**1. Generate.** Create a fresh cryptographic random value **for each authorization request**.
 
-**2. Store.** Lưu state trong một transaction record có **browser/session binding**, TTL, issuer được chọn và dữ liệu cho flow.
+**2. Store.** Save `state` in a transaction record with **browser/session binding**, TTL, chosen issuer, and flow metadata.
 
-**3. Send.** Gửi state qua authorization request. AS không cần biết semantics của record phía client.
+**3. Send.** Send `state` in the authorization request. The AS does not need to understand the client's internal record semantics.
 
-**4. Validate.** Khi callback đến, tìm đúng transaction của phiên hiện tại; kiểm state, thời hạn, issuer và context.
+**4. Validate.** When the callback arrives, locate the current session's matching transaction; check `state`, expiry, issuer, and context.
 
-**5. Consume.** Đánh dấu đã sử dụng/xóa transaction bằng thao tác nguyên tử để callback lặp không được chấp nhận.
+**5. Consume.** Atomically mark as used / delete the transaction so repeated callbacks are rejected.
 
-**6. Cleanup.** Xóa giao dịch bị bỏ dở hoặc hết hạn; giới hạn số pending state để tránh memory exhaustion.
+**6. Cleanup.** Purge abandoned or expired transactions; cap pending states per session to prevent memory exhaustion.
 
-Một record minh họa:
+Illustrative record:
 
 ~~~text
 PendingAuthorization:
     state                 random opaque value
-    browserSessionId      session của người khởi tạo
-    issuer                trusted AS đã chọn
-    clientId              client đã đăng ký
-    redirectUri           callback URI đã đăng ký
-    codeVerifier          PKCE verifier riêng của giao dịch
-    oidcNonce             nonce OIDC nếu flow dùng
-    returnPath            đường dẫn nội bộ đã kiểm
-    createdAt             thời điểm tạo
-    expiresAt             hạn ngắn
+    browserSessionId      initiator's session
+    issuer                selected trusted AS
+    clientId              registered client
+    redirectUri           registered callback URI
+    codeVerifier          transaction-specific PKCE verifier
+    oidcNonce             OIDC nonce if flow uses it
+    returnPath            validated internal path
+    createdAt             creation timestamp
+    expiresAt             short expiration
     consumed              false
 ~~~
 
-Đây chỉ là mô hình nội bộ. OAuth 2.0 không yêu cầu mọi client lưu đúng các field này. Ý nghĩa cốt lõi là **state trỏ đến đúng một giao dịch đã có và không được tái sử dụng**.
+This is strictly an internal model; OAuth 2.0 does not mandate these exact fields. The core invariant is that **`state` points to a single existing transaction and cannot be reused**.
 
-## 5. Sinh state khó đoán
+## 5. Generating unpredictable `state`
 
-State bảo vệ CSRF phải có đủ entropy. Một lựa chọn thực hành phổ biến là **128–256 bit ngẫu nhiên mật mã**, mã hóa thành Base64URL. Đây là hướng dẫn kỹ thuật, **không phải một con số cố định được RFC 6749 bắt buộc**.
+`state` protecting against CSRF must carry adequate entropy. A common practical choice is **128–256 bits of cryptographic randomness**, Base64URL-encoded. This is engineering guidance, **not a fixed number mandated by RFC 6749**.
 
-Không dùng các giá trị dễ đoán hoặc lặp:
+Never use predictable or repetitive values:
 
 ~~~text
 state = "login"
@@ -175,9 +175,9 @@ state = Math.random().toString()
 state = hardcodedConstant
 ~~~
 
-Hash của dữ liệu dễ đoán vẫn có thể đoán được. Timestamp và userId cũng có thể lộ dữ liệu hoặc giúp attacker tạo giá trị trùng.
+Hashes of predictable inputs remain predictable. Timestamps and user IDs can also leak data or help attackers collide/guess values.
 
-### Java: SecureRandom
+### Java: `SecureRandom`
 
 ~~~java
 import java.security.SecureRandom;
@@ -198,7 +198,7 @@ public final class StateGenerator {
 }
 ~~~
 
-32 bytes là 256 bit; biểu diễn Base64URL không padding có **43 ký tự**. Không dùng state này như client secret hoặc token API; nó vẫn phải được lưu và kiểm cùng transaction.
+32 bytes equals 256 bits; unpadded Base64URL representation is **43 characters**. Never use this `state` as a client secret or API token; it must still be stored and checked with its transaction.
 
 ### JavaScript: Web Crypto
 
@@ -216,15 +216,15 @@ function generateState() {
 const state = generateState();
 ~~~
 
-Ví dụ sử dụng API browser và cần môi trường hỗ trợ Web Crypto. **Không dùng Math.random** cho state. Đối với SPA thật, cần sinh **code_verifier** riêng có entropy và định dạng theo PKCE, chứ không lấy state thay verifier.
+This example uses browser APIs and requires a Web Crypto environment. **Never use `Math.random`** for `state`. In a real SPA, generate a separate **`code_verifier`** meeting PKCE entropy and format rules rather than reusing `state` as the verifier.
 
-## 6. State phải được lưu ở ngữ cảnh nào?
+## 6. In which context must `state` be stored?
 
-Giá trị state gửi trong URL có thể nhìn thấy trên đường redirect, nên nó không được thiết kế như một secret giữ kín vĩnh viễn. Bảo vệ CSRF phụ thuộc vào **state không đoán được, transaction tồn tại trước callback và có liên kết đúng phiên**.
+Because `state` travels in authorization/callback URLs, it is observable along redirects and is not designed as a permanently confidential secret. CSRF defense relies on **`state` being unpredictable, the transaction existing before the callback, and strict session binding**.
 
-### 6.1 BFF hoặc web backend
+### 6.1 BFF or web backend
 
-Một web backend có thể dùng session cookie để xác định browser, và lưu map transactions ở server-side:
+A web backend can identify the browser via a session cookie and store pending transaction maps server-side:
 
 ~~~text
 Browser:
@@ -236,15 +236,15 @@ Backend session store:
         pendingStateB -> issuer B, verifier B, TTL B
 ~~~
 
-Cookie ở đây là **cookie phiên ứng dụng**, không phải refresh token OAuth. Backend giữ thông tin pending riêng cho từng browser session. Callback có state thuộc **session khác** phải bị từ chối.
+This cookie is an **application session cookie**, not an OAuth refresh token. The backend isolates pending entries per browser session. Callbacks carrying a `state` from **another session** must be rejected.
 
-**Secure, HttpOnly, SameSite** có các vai trò bổ sung nhưng không tự thay thế state. Cần chống **session fixation**, hạn cookie đúng host/path, bảo vệ store và kiểm policy trước khi tạo authenticated session.
+**`Secure`, `HttpOnly`, `SameSite`** serve complementary roles without replacing `state`. Also prevent **session fixation**, scope cookies to exact host/path, protect the store, and enforce policy before creating an authenticated session.
 
-Nếu backend chạy nhiều instance, state store cần shared session storage hoặc routing nhất quán, đồng thời thao tác **consume one-time** không được thành công ở hai node cùng lúc.
+In multi-instance backends, the state store requires shared session storage or sticky routing, and **one-time consumption** must be atomic so two nodes cannot both succeed concurrently.
 
-### 6.2 SPA thuần trình duyệt
+### 6.2 Pure browser SPA
 
-SPA không có backend có thể giữ pending transaction trong **sessionStorage** của tab hoặc một store tạm tương đương. Callback phải tìm đúng transaction đã được tạo trước redirect.
+A backendless SPA can store pending transactions in the tab's **`sessionStorage`** or an equivalent temporary store. The callback must look up the exact transaction created before redirect.
 
 ~~~javascript
 const state = generateState();
@@ -260,7 +260,7 @@ sessionStorage.setItem(
   JSON.stringify(pending)
 );
 
-// Khi browser quay về callback:
+// When the browser returns to the callback:
 const params = new URLSearchParams(window.location.search);
 const returnedState = params.get("state");
 const key = returnedState && "oauth_tx:" + returnedState;
@@ -270,72 +270,72 @@ if (!saved) {
   throw new Error("No matching authorization transaction");
 }
 sessionStorage.removeItem(key);
-// Sau đó phải kiểm TTL/issuer và xử lý code hoặc error.
+// Must still check TTL/issuer and handle code or error.
 ~~~
 
-**Đây là ví dụ correlation tối giản, không phải một OAuth client hoàn chỉnh.** Code thực phải sinh PKCE verifier đúng chuẩn, xử lý tham số trùng, kiểm issuer, TTL, token response và mọi lỗi.
+**This is a minimal correlation snippet, not a complete OAuth client.** Production code must generate a compliant PKCE verifier, handle duplicate parameters, verify issuer, TTL, token responses, and all error paths.
 
-**sessionStorage không phải secret vault chống XSS**. Script độc hại chạy cùng origin có thể đọc storage và sử dụng logic của SPA. Lưu context theo tab có ích cho correlation nhưng có thể làm callback tới tab mới không tìm thấy state; cần thiết kế UI/redirect phù hợp.
+**`sessionStorage` is not an XSS-proof secret vault.** Malicious same-origin scripts can read storage and abuse SPA logic. Tab-scoped storage helps correlation, though callbacks opening in a new tab will miss `sessionStorage`; design UI/redirects accordingly.
 
-### 6.3 Chỉ dùng store toàn cục theo state có ổn không?
+### 6.3 Is a single global map keyed solely by `state` enough?
 
-Một map dùng chung **state → pending** cho toàn bộ người dùng, rồi cho bất kỳ browser nào có state thực hiện callback, có thể **không bảo đảm ràng buộc phiên**. Bên nhận phải chứng minh state **thuộc context đã khởi tạo**, không chỉ “được tìm thấy đâu đó trong hệ thống”.
+A shared global **`state → pending`** map across all users that lets any browser presenting a known `state` complete the callback may **fail to enforce session binding**. The receiver must prove that `state` **belongs to the initiating context**, not merely that it "exists somewhere in the system."
 
-## 7. Callback cần kiểm những gì?
+## 7. What must the callback verify?
 
-| Điều kiện | Vì sao quan trọng | Hành vi khi sai |
+| Condition | Why it matters | Behavior when invalid |
 | --- | --- | --- |
-| **Có state** nếu authorization request đã gửi state | Không chấp nhận response thiếu correlation. | Từ chối. |
-| **State đầy đủ khớp pending transaction** | Chống phản hồi giả/misrouting. | Từ chối. |
-| **Transaction thuộc browser session hiện tại** | Chống login CSRF/session swapping. | Từ chối. |
-| **Chưa hết TTL** | Không giữ state có hiệu lực vô hạn. | Từ chối và cleanup. |
-| **Chưa consume lần nào** | Chống lặp/replay callback. | Từ chối. |
-| **Đúng issuer/client/redirect URI theo transaction** | Không đổi code tại AS hoặc client sai. | Từ chối. |
-| **PKCE verifier thuộc cùng transaction** | Code được AS gắn với challenge của flow. | Không đổi code với verifier tùy ý. |
-| **Response parse nghiêm ngặt** | Tránh state/code bị đọc khác nhau do tham số lặp. | Từ chối response không hợp lệ. |
+| **`state` present** if authorization request sent it | Reject responses missing correlation. | Reject. |
+| **Exact full `state` matches pending transaction** | Prevents forged/misrouted responses. | Reject. |
+| **Transaction belongs to current browser session** | Prevents login CSRF/session swapping. | Reject. |
+| **Within TTL** | Avoids infinitely valid pending states. | Reject and clean up. |
+| **Not yet consumed** | Prevents callback replay/double use. | Reject. |
+| **Matches transaction's issuer/client/redirect URI** | Prevents exchanging code at wrong AS or client. | Reject. |
+| **PKCE verifier belongs to the same transaction** | Code is bound by AS to that flow's challenge. | Never exchange code with arbitrary verifiers. |
+| **Strict parameter parsing** | Prevents duplicate parameters causing parser discrepancies. | Reject malformed responses. |
 
-Ví dụ so khớp sai:
+Examples of bad matching:
 
 ~~~text
-Sai:
+Wrong:
     returnedState != null
     returnedState.startsWith("oauth-")
     returnedState.substring(0, 5) == expected.substring(0, 5)
 
-Đúng:
+Right:
     returnedState == pendingTransaction.state
     AND pendingTransaction.belongsTo(currentBrowserSession)
     AND pendingTransaction.isNotExpired()
     AND pendingTransaction.isUnused()
 ~~~
 
-Client phải kiểm **giá trị nguyên vẹn**, không chỉ prefix hoặc số ký tự. Nếu đối chiếu secret trực tiếp, có thể dùng hàm so sánh thích hợp để tránh rò rỉ qua timing, nhưng **binding và one-time** quan trọng hơn một phép so sánh chuỗi riêng lẻ.
+The client must verify the **full intact value**, never prefixes or substrings. When comparing secrets directly, constant-time comparison helps prevent timing side channels, though **session binding and single-use** matter even more than string comparison alone.
 
-### Kiểm state trước token exchange
+### Verify `state` before token exchange
 
-Không làm theo thứ tự:
-
-~~~text
-Nhận code
-    -> gửi /token để đổi code
-    -> tạo session đăng nhập
-    -> sau đó mới so sánh state
-~~~
-
-Vì token đã được đổi hoặc phiên đã thay đổi trước khi biết callback thuộc flow chính xác.
-
-Thứ tự hợp lý:
+Never follow this sequence:
 
 ~~~text
-1. Parse callback và xác định browser session.
-2. Lấy pending transaction tương ứng state.
-3. Kiểm state, TTL, one-time, issuer và context cần thiết.
-4. Nếu response là lỗi, xử lý lỗi theo transaction và dừng.
-5. Nếu có code, dùng verifier của transaction đổi code ở token endpoint tin cậy.
-6. Xác minh token/OIDC response và chỉ khi đạt mới hoàn tất phiên.
+Receive code
+    -> POST /token to exchange code
+    -> create login session
+    -> check state afterward
 ~~~
 
-## 8. Mã giả: một pending transaction cho mỗi state
+Otherwise tokens are already exchanged or sessions altered before knowing whether the callback belongs to a valid flow.
+
+Proper order:
+
+~~~text
+1. Parse callback and identify browser session.
+2. Look up pending transaction matching state.
+3. Verify state, TTL, one-time use, issuer, and required context.
+4. If response is an error, handle error per transaction and stop.
+5. If code is present, use the transaction's verifier at the trusted token endpoint.
+6. Verify token/OIDC response and only then finalize the session.
+~~~
+
+## 8. Pseudocode: one pending transaction per `state`
 
 ~~~text
 function beginAuthorization(session, chosenIssuer, returnPath):
@@ -397,19 +397,19 @@ function handleCallback(session, response):
     finishSessionWithValidatedIdentity(transaction.returnPath)
 ~~~
 
-Những ranh giới được giữ:
+Boundaries preserved:
 
-- **chosenIssuer** từ danh sách tin cậy, không lấy token endpoint tự khai trong callback.
-- **returnPath** nội bộ đã kiểm, không dùng state làm URL mở tùy ý.
-- **pendingOAuth** thuộc riêng browser session và có TTL.
-- **removeAtomically** bảo đảm một transaction không thể được dùng thành công đồng thời hai lần.
-- **codeVerifier** lưu trước redirect, gắn đúng state; không dùng verifier do callback gửi tới.
-- **ID token/access token** vẫn được kiểm theo profile sau token exchange.
-- Không bao giờ coi code hoặc state tự thân là permission truy cập Orders API.
+- **`chosenIssuer`** comes from trusted configuration, never taking a token endpoint self-declared in the callback.
+- **`returnPath`** is a validated internal path, never letting `state` act as an open redirect URL.
+- **`pendingOAuth`** is isolated per browser session with a short TTL.
+- **`removeAtomically`** ensures a transaction cannot succeed twice under concurrency.
+- **`codeVerifier`** is saved before redirect and bound to `state`, never accepted from callback inputs.
+- **ID token/access token** still undergo full profile validation after exchange.
+- Never treat `code` or `state` alone as permission to access the Orders API.
 
-## 9. Ví dụ Java 17: lưu state theo session và consume một lần
+## 9. Java 17 example: per-session `state` storage and single-use consumption
 
-Đoạn sau chỉ minh họa **lớp lưu transaction**, không thực hiện HTTP OAuth, không quản lý cookie và không xác minh ID token. **perSession** phải là map thuộc đúng một browser session; để hỗ trợ concurrent callback trên một node nên dùng ConcurrentHashMap hoặc store có thao tác tương đương.
+The snippet below illustrates only the **transaction store layer**—it does not perform OAuth HTTP calls, manage cookies, or verify ID tokens. `perSession` must be a map belonging to one specific browser session; to support concurrent callbacks on a single node, use `ConcurrentHashMap` or an equivalent atomic store.
 
 ~~~java
 import java.security.SecureRandom;
@@ -473,7 +473,7 @@ public final class OAuthStateStore {
             return Optional.empty();
         }
 
-        // Với ConcurrentHashMap, remove key là thao tác atomic.
+        // With ConcurrentHashMap, remove(key) is atomic.
         Pending pending = perSession.remove(receivedState);
         if (pending == null) {
             return Optional.empty();
@@ -490,37 +490,37 @@ public final class OAuthStateStore {
 }
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of this example
 
-- Map phải là **per-browser-session**. Một global map chung không có session binding **không đủ bảo vệ login CSRF**.
-- Code không giới hạn số transaction đang chờ hoặc dọn các record không có callback. Bản production phải bổ sung TTL cleanup, giới hạn lưu trữ và rate limiting.
-- Code không xử lý collision cực hiếm của random state trong cùng map; khi yêu cầu chặt, tạo mới nếu key đã tồn tại hoặc dùng putIfAbsent.
-- Khi nhiều instance backend, một ConcurrentHashMap trên một node chưa đủ; cần shared store và **atomic consume** xuyên instance.
-- Giá trị **43 ký tự** dựa vào 32 byte ngẫu nhiên. Nếu đổi cấu trúc state thì phải đồng bộ rule parse.
-- **TTL 5 phút chỉ là ví dụ**, không phải giá trị mặc định của OAuth.
-- Caller phải kiểm **trustedIssuer**, **redirectUri** và **returnPath** từ cấu hình/allowlist; code không chứng minh chúng đáng tin.
-- Phần xử lý callback còn phải kiểm **iss**, PKCE, OIDC nonce, state trùng tham số và token validation.
+- The map must be **per-browser-session**. A shared global map lacking session binding **is insufficient against login CSRF**.
+- The code does not cap pending transactions or evict abandoned records. Production systems must add TTL cleanup, storage caps, and rate limiting.
+- It does not handle the ultra-rare random key collision in the same map; when strict, regenerate if present or use `putIfAbsent`.
+- Across multiple backend instances, a per-JVM `ConcurrentHashMap` is insufficient; use a shared store with **cross-instance atomic consumption**.
+- The **43-character** check assumes 32 random bytes. Changing state format requires updating the parser rule together.
+- **5-minute TTL is illustrative only**, not an OAuth standard mandate.
+- Callers must enforce **`trustedIssuer`**, **`redirectUri`**, and **`returnPath`** from config/allowlists; this helper does not validate them.
+- Full callback handling must also verify `iss`, PKCE, OIDC `nonce`, duplicate `state` params, and tokens.
 
-## 10. State, PKCE, OIDC nonce và iss là những cơ chế khác nhau
+## 10. `state`, PKCE, OIDC `nonce`, and `iss` are distinct mechanisms
 
-| Cơ chế | Gửi đi trong bước nào? | Kiểm ở đâu? | Bảo vệ chính |
+| Mechanism | When is it sent? | Where is it verified? | Primary protection |
 | --- | --- | --- | --- |
-| **state** | Authorization request; AS echo trong response. | **Client ở callback**. | Correlation giao dịch, CSRF protection, chọn đúng pending context. |
-| **code_challenge** | Authorization request. | AS ghi nhận và ràng buộc với code. | Ràng buộc code với verifier theo PKCE. |
-| **code_verifier** | Client giữ trong transaction, gửi ở token request. | **AS tại token endpoint**. | Ngăn bên thiếu verifier đổi authorization code bị chặn. |
-| **OIDC nonce** | Authorization request. | **Client kiểm nonce trong ID token** khi áp dụng. | Liên kết ID token với phiên, giảm replay/nhầm token. |
-| **iss/issuer identification** | AS được xác minh theo profile/metadata. | Client/RS theo vị trí tin cậy. | Nhận diện đúng issuer, giảm AS mix-up. |
-| **Cookie phiên** | Browser ↔ client/backend. | Backend/browser session layer. | Nhận diện phiên đang khởi tạo và hoàn tất login. |
+| **`state`** | Authorization request; echoed by AS in response. | **Client at callback**. | Transaction correlation, CSRF defense, selecting exact pending context. |
+| **`code_challenge`** | Authorization request. | Recorded by AS and bound to code. | Binds code to verifier per PKCE. |
+| **`code_verifier`** | Held by client in transaction; sent in token request. | **AS at token endpoint**. | Stops parties lacking the verifier from exchanging an intercepted code. |
+| **OIDC `nonce`** | Authorization request. | **Client checks `nonce` in ID token** when applicable. | Binds ID token to session, mitigating replay/substitution. |
+| **`iss`/issuer identification** | Verified AS per profile/metadata. | Client/RS at trust boundaries. | Identifies exact issuer, mitigating AS mix-up. |
+| **Session cookie** | Browser ↔ client/backend. | Backend/browser session layer. | Identifies initiating session to complete login. |
 
-### PKCE không phải state
+### PKCE is not `state`
 
-PKCE cung cấp bằng chứng tại **token endpoint** rằng bên đổi code sở hữu verifier tương ứng với challenge trong authorization request. State hỗ trợ client xác định authorization response thuộc giao dịch nào **trước token exchange**. Hai cơ chế thường được triển khai cùng nhau.
+PKCE proves at the **token endpoint** that the party exchanging the code possesses the verifier matching the authorization request's challenge. `state` lets the client tell which transaction an authorization response belongs to **before token exchange**. Both mechanisms are typically deployed together.
 
-Một code bị chặn không tự giải mã được verifier, và một state ngẫu nhiên không tự chứng minh bên đổi code có verifier. Chúng khác mục đích và vị trí kiểm tra.
+An intercepted code cannot reveal the verifier, and a random `state` alone does not prove the exchanger holds the verifier. They have different purposes and verification locations.
 
-### Nonce không phải state
+### `nonce` is not `state`
 
-Trong OIDC:
+In OIDC:
 
 ~~~text
 Authorization request:
@@ -534,53 +534,53 @@ ID token:
     "nonce": "random-nonce-B"
 ~~~
 
-Client đối chiếu **state ở callback**, sau đó xác minh **nonce trong ID token** khi profile yêu cầu. Không so nonce với state hoặc dùng ID token như access token của Orders API.
+The client checks **`state` at the callback**, then checks **`nonce` inside the ID token** when required by profile. Never compare `nonce` against `state` or treat an ID token as an Orders API access token.
 
-### Issuer không phải state
+### Issuer is not `state`
 
-Một client có thể gửi state đúng đến AS-A, nhưng nhận một phản hồi từ AS-B theo một đường tấn công mix-up. Transaction correlation giúp biết client dự kiến AS nào; vẫn cần cách **nhận diện AS thực sự trả response** theo profile.
+A client might send a valid `state` to AS-A yet receive a response from AS-B in a mix-up attack. Transaction correlation identifies which AS the client expected; the client still needs to **verify which AS actually returned the response** per profile.
 
-Nếu triển khai **RFC 9207**, client đối chiếu tham số **iss của authorization response** với issuer dự kiến. Các phương án khác như redirect URI riêng cho AS có thể phù hợp theo thiết kế. **State đơn thuần không được coi là bảo vệ hoàn chỉnh trước mọi mix-up attack**.
+When implementing **RFC 9207**, the client matches the **`iss` parameter in the authorization response** against the expected issuer. Other designs such as distinct redirect URIs per AS may also fit. **`state` alone must never be considered complete protection against all mix-up attacks.**
 
-## 11. Callback lỗi vẫn cần state validation
+## 11. Error callbacks still require `state` validation
 
-AS có thể trả lỗi khi người dùng từ chối consent hoặc yêu cầu không được cấp phép:
+The AS may return an error if the user denies consent or the request is disallowed:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://app.example.test/callback?error=access_denied&state=EXAMPLE_RANDOM_STATE
 ~~~
 
-Client vẫn phải:
+The client must still:
 
-1. Nhận diện browser session và tìm pending transaction.
-2. Kiểm state trả về đúng transaction, còn hạn và chưa dùng.
-3. Consume transaction.
-4. Xử lý error và hiển thị thông báo an toàn.
-5. **Không** tạo phiên đăng nhập thành công hoặc đổi code từ callback có error.
+1. Identify the browser session and locate the pending transaction.
+2. Verify the returned `state` matches the transaction, is unexpired, and unused.
+3. Consume the transaction.
+4. Process the error and display a safe message.
+5. **Never** establish an authenticated session or exchange a code from an error callback.
 
-Nếu state sai, không nên cập nhật trạng thái của giao dịch khác chỉ vì error hợp lệ về mặt tên. Một callback lỗi không có correlation vẫn là response không thuộc phiên đã tạo.
+If `state` mismatches, do not mutate another transaction's state merely because the error name looks valid. An uncorrelated error callback is still an untrusted response outside the initiated session.
 
-Phần AS cũng có trách nhiệm không redirect lỗi tới một **redirect_uri không hợp lệ**; client không được bỏ qua kiểm state để bù cho lỗi cấu hình AS.
+The AS also has the duty never to redirect errors to an **invalid `redirect_uri`**; the client must never skip `state` checks to compensate for AS misconfigurations.
 
-## 12. Nhiều tab và nhiều authorization transactions
+## 12. Multiple tabs and concurrent authorization transactions
 
-Một bug phổ biến khi web app chỉ lưu **một state duy nhất**:
+A common bug occurs when a web app stores only **a single `state` per session**:
 
 ~~~text
-Tab A tạo state-A và verifier-A.
+Tab A generates state-A and verifier-A.
 Session expectedState = state-A.
 
-Tab B tạo state-B và verifier-B.
+Tab B generates state-B and verifier-B.
 Session expectedState = state-B.
 
-Tab A nhận callback state-A.
-Ứng dụng chỉ nhớ state-B -> login A lỗi.
+Tab A receives callback state-A.
+App remembers only state-B -> Tab A login fails.
 ~~~
 
-Một cách sửa sai là tắt state validation cho mọi tab; điều này phá cơ chế bảo vệ.
+The wrong fix is disabling `state` validation across tabs; that destroys protection.
 
-### Thiết kế đúng hơn
+### A better design
 
 ~~~text
 Session.pendingOauth = {
@@ -589,38 +589,38 @@ Session.pendingOauth = {
 }
 ~~~
 
-Khi callback A đến, dùng đúng verifier-A và issuer-A; B vẫn chờ nếu chưa hết hạn.
+When callback A arrives, it uses verifier-A and issuer-A; B stays pending until completed or expired.
 
-**Các yêu cầu với multi-tab:**
+**Multi-tab requirements:**
 
-- Mỗi flow có state và code_verifier **riêng**.
-- Lưu transaction keyed by state, không dùng biến global currentVerifier/currentIssuer.
-- Consume one-time và TTL cho từng record.
-- Giới hạn số pending transactions trong một phiên để chống abuse.
-- SPA sessionStorage thường tách theo tab; callback qua tab khác có thể không thấy state.
-- BFF nhiều instance cần shared session store/atomic operation.
-- Nếu hai tab hoàn tất login với hai tài khoản khác nhau, ứng dụng cần **chính sách thay phiên rõ ràng**, không để callback cũ tùy tiện ghi đè phiên mới.
+- Each flow gets its **own** `state` and `code_verifier`.
+- Store transactions keyed by `state`; never use global `currentVerifier`/`currentIssuer` variables.
+- Enforce single-use consumption and TTL per record.
+- Cap maximum pending transactions per session to prevent abuse.
+- SPA `sessionStorage` is isolated per tab; callbacks landing in a different tab may not see `state`.
+- Multi-instance BFFs need shared session stores and atomic operations.
+- If two tabs complete login under two different accounts, the app needs an **explicit session-replacement policy** rather than letting a late callback silently overwrite a newer session.
 
-## 13. State và return URL: tránh open redirect
+## 13. `state` and return URLs: preventing open redirects
 
-Ứng dụng có thể cần quay về trang trước khi login:
+An application often needs to return users to the page they visited before logging in:
 
 ~~~text
 Before login: /orders/123
 After login:  /orders/123
 ~~~
 
-Không nên đưa một URL do người dùng cung cấp vào state rồi chuyển hướng trực tiếp:
+Never embed a user-supplied URL directly into `state` and redirect blindly:
 
 ~~~text
-KHÔNG AN TOÀN:
+UNSAFE:
     state = "https://untrusted.example/collect"
     onCallback: redirect(response.state)
 ~~~
 
-Đây có thể trở thành **open redirect**, lừa đảo người dùng hoặc góp phần rò rỉ thông tin trong một flow cấu hình sai.
+That creates an **open redirect**, enabling phishing or leaking sensitive data in misconfigured flows.
 
-Mẫu an toàn:
+Safe pattern:
 
 ~~~text
 state = randomOpaqueState
@@ -633,160 +633,160 @@ pending[state] = {
 }
 ~~~
 
-Chỉ chấp nhận **returnPath nội bộ đã được kiểm**. Tránh redirect theo chuỗi có scheme/host tùy ý, dạng **//external.example**, backslash, mã hóa URL nhiều lớp hoặc đường dẫn được parser xử lý khác kỳ vọng.
+Accept only a **validated internal `returnPath`**. Reject arbitrary scheme/host strings, protocol-relative URLs like `//external.example`, backslashes, multi-layered URL encodings, or paths interpreted unexpectedly by parsers.
 
-Nếu cần chuyển về URL bên ngoài, phải có **allowlist cụ thể và chính sách riêng**; không tin state hoặc query tự khai.
+If redirecting to external URLs is strictly required, enforce an **explicit allowlist and dedicated policy**—never trusting raw `state` or query strings.
 
-### Signed hoặc encrypted state
+### Signed or encrypted `state`
 
-Một số client lưu thông tin vào **state đã ký** thay vì lưu server-side:
+Some clients pack metadata into a **signed `state`** rather than server-side storage:
 
-- **Chữ ký** giúp kiểm dữ liệu không bị sửa, nhưng **không mã hóa nội dung**.
-- **Mã hóa** giúp giấu dữ liệu nếu khóa được quản lý an toàn, nhưng không tự bảo vệ session binding.
-- Signed state không mặc nhiên **one-time**; cần nonce/replay storage hoặc cơ chế tương đương.
-- Nếu browser có thể sử dụng state của phiên khác mà không bị phát hiện, CSRF protection vẫn không đủ.
-- Không đặt access token, refresh token, secret hoặc dữ liệu cá nhân nhạy cảm vào URL ngay cả khi thiết kế có signing/encryption, trừ khi profile được đánh giá kỹ.
+- **Signing** verifies integrity against tampering, but **does not encrypt contents**.
+- **Encryption** hides contents when keys are properly managed, yet does not automatically enforce session binding.
+- Signed `state` is not inherently **one-time**; it still requires nonce/replay tracking or equivalent.
+- If a browser can submit another session's `state` undetected, CSRF protection remains incomplete.
+- Never place access tokens, refresh tokens, secrets, or sensitive PII inside URLs even with signing/encryption unless the profile has been thoroughly vetted.
 
-Với web backend có session store, state **opaque ngẫu nhiên** và context server-side thường dễ hiểu, dễ thu hồi và dễ kiểm toán hơn.
+For web backends with session stores, **opaque random `state`** backed by server-side context is generally simpler to reason about, revoke, and audit.
 
-## 14. Có phải state là một secret tuyệt đối?
+## 14. Is `state` an absolute secret?
 
-State có mặt trong URL authorization/callback, nên có thể lọt vào:
+`state` appears in authorization and callback URLs, so it can surface in:
 
-- Browser history hoặc phần URL được sao chép.
-- Proxy access log, tracing, analytics và debug network.
-- Request callback, crash report hoặc error telemetry.
-- Ngữ cảnh Referer và script bên thứ ba trên callback, tùy browser và chính sách.
+- Browser history or copied URLs.
+- Proxy access logs, tracing, analytics, and network debuggers.
+- Callback requests, crash reports, or error telemetry.
+- `Referer` headers and third-party scripts on callbacks, depending on browser and policy.
 
-Do đó, state nên là **chuỗi opaque không có PII**, tồn tại ngắn và chỉ dùng một lần. Không đặt password, access/refresh token, client secret hay thông tin y tế/định danh nhạy cảm trong state.
+Therefore, `state` should be an **opaque PII-free string**, short-lived, and single-use. Never put passwords, access/refresh tokens, client secrets, or sensitive personal identifiers inside `state`.
 
-**Không log raw code, state và verifier** nếu không có lý do bảo mật được đánh giá; log lý do lỗi dạng **STATE_MISSING**, **STATE_MISMATCH**, **STATE_REUSED** an toàn hơn. Khi cần correlation trong logs, dùng transaction ID nội bộ không phải credential.
+**Never log raw codes, `state`, or verifiers** without a vetted security justification; logging safe error codes like **`STATE_MISSING`**, **`STATE_MISMATCH`**, or **`STATE_REUSED`** is much safer. Use non-credential internal transaction IDs for log correlation.
 
-Dùng **HTTPS/TLS**, redirect URI chính xác và hạn chế script bên thứ ba trên callback. Với SPA, có thể dọn code/state khỏi URL bằng **history.replaceState** sau khi parse và xử lý an toàn, nhưng không được dọn trước khi lấy đủ dữ liệu kiểm.
+Enforce **HTTPS/TLS**, exact redirect URIs, and minimal third-party scripts on callbacks. In SPAs, you can strip `code`/`state` from the URL via `history.replaceState` after safe parsing and processing—never clearing them before extracting validation fields.
 
-Nếu state bị lộ trực tiếp từ phiên nạn nhân, sức mạnh bảo vệ có thể suy giảm; cần phối hợp PKCE, chống XSS và issuer validation.
+If `state` leaks directly from a victim's session, its protection weakens; combine it with PKCE, XSS defenses, and issuer validation.
 
-## 15. State không giải quyết mọi vấn đề của token security
+## 15. `state` does not solve every token security problem
 
-| Nguy cơ | State hỗ trợ đến đâu? | Cơ chế bổ sung |
+| Threat | How far `state` helps | Complementary controls |
 | --- | --- | --- |
-| **Login CSRF / response injection** | Trực tiếp giúp liên kết đúng callback với phiên. | PKCE, session binding, TTL/one-time. |
-| **Authorization code interception** | Không trực tiếp ngăn đổi code tại AS. | PKCE, client authentication/binding, TLS. |
-| **AS mix-up** | Giúp truy lại issuer đã chọn nhưng không đủ một mình. | RFC 9207 iss hoặc biện pháp mix-up phù hợp. |
-| **OIDC ID token replay/confusion** | Không thay validation ID token. | nonce, iss/aud/exp theo OIDC. |
-| **Open redirect** | Không tự chặn. | Redirect URI strict, return URL allowlist. |
-| **XSS trong SPA** | Không chặn script độc hại cùng origin. | CSP, chống XSS, giảm credential browser. |
-| **AT bị sao chép** | Không. | TLS, TTL, scope/audience, sender-constraining, revocation. |
-| **RT bị đánh cắp** | Không. | Rotation hoặc sender-constraining, lưu trữ an toàn, revoke. |
-| **Role/scope sai trên API** | Không. | RS kiểm token và phân quyền tài nguyên. |
-| **CSRF trên API dùng cookie** | Không đủ; khác trust boundary. | SameSite, Origin checks, CSRF token/app policy. |
-| **Client credentials misuse** | Không phải flow qua browser callback có state. | Client authentication, grant và scope policy. |
+| **Login CSRF / response injection** | Directly binds callback to the session. | PKCE, session binding, TTL/single-use. |
+| **Authorization code interception** | Does not stop code redemption at the AS on its own. | PKCE, client authentication/binding, TLS. |
+| **AS mix-up** | Helps look up the chosen issuer, insufficient alone. | RFC 9207 `iss` or appropriate mix-up defenses. |
+| **OIDC ID token replay/confusion** | Does not replace ID token validation. | `nonce`, `iss`/`aud`/`exp` per OIDC. |
+| **Open redirect** | Does not block on its own. | Strict redirect URIs, return URL allowlists. |
+| **XSS in SPA** | Does not stop malicious same-origin scripts. | CSP, XSS defenses, minimize browser credentials. |
+| **Copied AT** | None. | TLS, TTL, scope/audience, sender-constraining, revocation. |
+| **Stolen RT** | None. | Rotation or sender-constraining, safe storage, revocation. |
+| **Wrong role/scope at API** | None. | RS verifies tokens and enforces resource permissions. |
+| **CSRF on cookie-authenticated APIs** | Insufficient; different trust boundary. | `SameSite`, `Origin` checks, CSRF tokens/app policy. |
+| **Client credentials misuse** | Flow lacks browser callbacks with `state`. | Client authentication, grant and scope policy. |
 
-**State giải quyết một vấn đề giao dịch OAuth cụ thể.** Từ một state đã được kiểm không thể suy ra user có quyền sửa Order #123 hoặc một JWT chắc chắn đáng tin.
+**`state` solves a specific OAuth transaction correlation problem.** A valid `state` never implies the user can edit Order #123 or that a JWT is inherently trustworthy.
 
-## 16. OAuth callback CSRF khác CSRF ứng dụng sau login
+## 16. OAuth callback CSRF differs from post-login application CSRF
 
-Hai trường hợp:
+Two distinct cases:
 
 ~~~text
 OAuth callback:
     GET /oauth/callback?code=...&state=...
 
-Ứng dụng sau login:
+Post-login app action:
     POST /orders/123/approve
     Cookie: __Host-session=...
 ~~~
 
-Với callback OAuth, câu hỏi là **response có thuộc authorization request của phiên này không?** State/PKCE/issuer context giải quyết.
+For the OAuth callback, the question is **whether the response belongs to this session's authorization request**. `state`/PKCE/issuer context answers that.
 
-Với POST duyệt đơn hàng, câu hỏi là **một site khác có thể lợi dụng browser gửi request tự động kèm session cookie không?** Ứng dụng cần anti-CSRF theo mô hình cookie, như SameSite, Origin/Referer checks, CSRF token hoặc cơ chế tương ứng.
+For the `POST` order approval, the question is **whether another site can abuse the browser into automatically sending an authenticated request with the session cookie**. The app needs cookie-appropriate anti-CSRF controls such as `SameSite`, `Origin`/`Referer` checks, CSRF tokens, or equivalent mechanisms.
 
-**State OAuth không thay anti-CSRF protection của Orders API**, và token CSRF của form duyệt đơn hàng không tự thay state OAuth.
+**OAuth `state` does not replace anti-CSRF defense on the Orders API**, and an order-approval CSRF token does not replace OAuth `state`.
 
-### Cookie SameSite và redirect từ AS
+### `SameSite` cookies and AS redirects
 
-Authorization response là một **cross-site navigation** khi AS và client ở khác site.
+An authorization response is a **cross-site navigation** whenever the AS and client reside on different sites.
 
-- **SameSite=Lax** thường phù hợp với top-level navigation GET trong một số luồng authorization code theo điều kiện browser.
-- Với **response_mode=form_post**, iframe hoặc thiết kế khác, cookie có thể hành xử khác; phải kiểm theo môi trường và profile.
-- Không “sửa” callback mất session bằng cách **bỏ kiểm state** hoặc chấp nhận session không khớp.
-- Điều chỉnh cookie/session/redirect design đúng thay vì tạo bypass bảo mật.
+- **`SameSite=Lax`** typically allows top-level GET navigations in standard authorization code flows under browser rules.
+- With **`response_mode=form_post`**, iframes, or alternative setups, cookies behave differently; test against target browsers and profiles.
+- Never "fix" a missing session on callback by **removing `state` checks** or accepting mismatched sessions.
+- Adjust cookie/session/redirect architecture properly rather than introducing security bypasses.
 
-## 17. Nhiều Authorization Server và nguy cơ mix-up
+## 17. Multiple Authorization Servers and mix-up risk
 
-Một client tích hợp hai AS:
+A client integrating two ASes:
 
 ~~~text
 Issuer A: https://identity-a.example.test
 Issuer B: https://identity-b.example.test
 ~~~
 
-State-A liên kết với AS-A, state-B liên kết với AS-B. Client phải biết **issuer nào đã được chọn** và bảo đảm authorization response không khiến client gửi code, client secret hoặc code_verifier tới **token endpoint sai**.
+`state-A` maps to AS-A, `state-B` maps to AS-B. The client must know **which issuer was chosen** and ensure an authorization response cannot trick it into sending a code, client secret, or `code_verifier` to the **wrong token endpoint**.
 
-Ví dụ không an toàn:
+Unsafe pattern:
 
 ~~~text
-Callback chứa:
+Callback contains:
     code = some-code
     state = some-state
     token_endpoint = https://attacker.example/token
 
 Client:
-    gửi code/client secret tới token_endpoint do callback tự khai
+    sends code/client secret to the callback-declared token_endpoint
 ~~~
 
-Mẫu an toàn:
+Safe pattern:
 
-1. Tìm đúng pending transaction bằng state **và browser session**.
-2. Lấy **expected issuer** từ dữ liệu đã lưu.
-3. Xác minh issuer của authorization response theo profile áp dụng, ví dụ **RFC 9207 iss**.
-4. Dùng **trusted token endpoint** đã cấu hình/discovery cho issuer đó, không lấy URL từ callback.
-5. Nếu issuer không phù hợp, từ chối chứ không “thử AS khác”.
+1. Look up the pending transaction using **`state` and browser session**.
+2. Retrieve the **`expected issuer`** from saved transaction data.
+3. Verify the authorization response's issuer per applicable profile, e.g., **RFC 9207 `iss`**.
+4. Call the configured/discovered **trusted token endpoint** for that issuer—never taking a URL from the callback.
+5. If the issuer mismatches, reject rather than "trying another AS."
 
-**State là một khóa correlation quan trọng nhưng không tự đóng vai trò xác thực Authorization Server**.
+**`state` is an essential correlation key, not proof authenticating the Authorization Server itself.**
 
-## 18. Bộ kiểm thử âm tính và hành vi mong đợi
+## 18. Negative test suite and expected behavior
 
-| Tình huống | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected result |
 | --- | --- | --- |
-| **State đúng** | Pending thuộc phiên, còn hạn, chưa dùng. | Tiếp tục kiểm issuer, code, PKCE, token. |
-| **Thiếu state** | Request ban đầu có state, callback không có. | Từ chối trước token exchange. |
-| **State sai** | Callback gửi giá trị khác. | Từ chối, không tạo session. |
-| **State của phiên khác** | state-A của browser A gửi tới browser B. | Từ chối. |
-| **State đã consume** | Callback thứ hai dùng lại cùng state. | Từ chối replay. |
-| **State hết TTL** | Callback sau expiry của pending record. | Từ chối và cleanup. |
-| **Prefix giống nhau** | Chỉ vài ký tự đầu state khớp. | Từ chối. |
-| **Tham số state trùng** | Callback có hai state khác nhau. | Từ chối theo strict parser. |
-| **State quá dài/bất thường** | Chuỗi hàng MB hoặc sai format đã thiết kế. | Từ chối sớm, giới hạn tài nguyên. |
-| **Login CSRF** | Attacker code và state của phiên attacker được đưa vào browser nạn nhân. | Từ chối. |
-| **Authorization error đúng state** | error=access_denied, state hợp lệ. | Consume, báo lỗi, không tạo session. |
-| **Authorization error sai state** | error hợp lệ nhưng state khác. | Không áp lỗi vào giao dịch không liên quan. |
-| **Multi-tab** | Hai state và verifier song song. | Mỗi callback dùng đúng giao dịch. |
-| **Issuer sai** | State đúng nhưng iss không đúng expected issuer. | Từ chối theo mix-up protection. |
-| **Verifier sai** | Code-A được đổi với verifier-B. | AS từ chối do PKCE, client không tráo verifier. |
-| **Return URL độc hại** | returnPath cố chuyển tới external host. | Không redirect theo dữ liệu không tin cậy. |
-| **Session cookie thiếu** | Callback không có context đã mở flow. | Không chấp nhận chỉ nhờ global state. |
-| **Race** | Hai callback đồng thời với cùng state. | Tối đa một consume thành công. |
-| **State trong log** | Request query xuất hiện ở proxy/telemetry. | Redact và hạn chế lưu credential/transaction token. |
+| **Valid `state`** | Pending belongs to session, unexpired, unused. | Proceed to check issuer, code, PKCE, tokens. |
+| **Missing `state`** | Initial request sent `state`, callback omits it. | Reject before token exchange. |
+| **Wrong `state`** | Callback sends a different value. | Reject; create no session. |
+| **Cross-session `state`** | Browser A's `state-A` sent to Browser B. | Reject. |
+| **Consumed `state`** | Second callback reuses the same `state`. | Reject replay. |
+| **Expired `state`** | Callback arrives after pending record TTL. | Reject and clean up. |
+| **Matching prefix** | Only first few characters of `state` match. | Reject. |
+| **Duplicate `state` params** | Callback contains two different `state` values. | Reject via strict parser. |
+| **Oversized/malformed `state`** | Multi-MB string or invalid format. | Reject early; bound resources. |
+| **Login CSRF** | Attacker's code and attacker-session `state` fed to victim browser. | Reject. |
+| **Authorization error with valid `state`** | `error=access_denied`, valid `state`. | Consume, display error, create no session. |
+| **Authorization error with wrong `state`** | Valid error name, mismatched `state`. | Never apply error to unrelated transaction. |
+| **Multi-tab** | Two parallel `state` and verifier pairs. | Each callback uses its matching transaction. |
+| **Wrong issuer** | `state` matches, but `iss` mismatches expected issuer. | Reject per mix-up protection. |
+| **Wrong verifier** | Code-A exchanged with verifier-B. | AS rejects per PKCE; client never swaps verifiers. |
+| **Malicious return URL** | `returnPath` tries redirecting to external host. | Never redirect to untrusted destinations. |
+| **Missing session cookie** | Callback lacks initiating session context. | Never accept solely from a global `state` map. |
+| **Race condition** | Two concurrent callbacks with identical `state`. | At most one atomic consume succeeds. |
+| **`state` in logs** | Request query hits proxies/telemetry. | Redact and limit storing credentials/transaction tokens. |
 
-### Kiểm thử biên thời hạn
+### Expiration boundary testing
 
-Giả sử TTL pending state là **5 phút**:
+Assume a **5-minute** pending `state` TTL:
 
 ~~~text
-10:00:00 -> tạo state-A.
-10:04:59 -> consume state-A thành công.
-10:05:00 -> callback state-A nữa: bị từ chối vì đã dùng.
+10:00:00 -> create state-A.
+10:04:59 -> consume state-A succeeds.
+10:05:00 -> another state-A callback: rejected because already used.
 
-10:10:00 -> tạo state-B.
-10:15:00 -> consume state-B: hết hạn, bị từ chối.
+10:10:00 -> create state-B.
+10:15:00 -> consume state-B: expired, rejected.
 ~~~
 
-Khi test Java, dùng **Clock.fixed** hoặc fake Clock; không dựa vào đồng hồ thực và sleep. **Mốc 5 phút chỉ là ví dụ chính sách**, không phải quy tắc bắt buộc của OAuth.
+In Java tests, use **`Clock.fixed`** or a controllable fake clock rather than wall-clock sleeps. **A 5-minute TTL is only a policy example**, not a mandatory OAuth rule.
 
-## 19. Kịch bản tổng hợp: Dashboard, hai tab và hai IdP
+## 19. Synthesis scenario: Dashboard, two tabs, and two IdPs
 
-Một Dashboard có hai lựa chọn đăng nhập:
+Dashboard offers two login options:
 
 ~~~text
 Company SSO:
@@ -796,58 +796,58 @@ Partner SSO:
     issuer = https://partner-id.example.test
 ~~~
 
-Người dùng mở hai tab:
+The user opens two tabs:
 
-- **Tab A:** login Company SSO, state-A, verifier-A, returnPath=/orders.
-- **Tab B:** login Partner SSO, state-B, verifier-B, returnPath=/reports.
+- **Tab A:** Company SSO login, `state-A`, `verifier-A`, `returnPath=/orders`.
+- **Tab B:** Partner SSO login, `state-B`, `verifier-B`, `returnPath=/reports`.
 
-Tab B hoàn tất trước:
+Tab B completes first:
 
-1. Client nhận state-B, tìm transaction của browser session và kiểm còn hạn.
-2. Kiểm issuer của response là Partner SSO theo cơ chế đã triển khai.
-3. Consume state-B.
-4. Đổi code tại token endpoint của Partner SSO với verifier-B.
-5. Xác minh token/ID token theo profile.
-6. Cập nhật phiên theo policy và chỉ redirect đến **/reports** đã được kiểm.
+1. Client receives `state-B`, looks up the browser session's transaction, and confirms it is unexpired.
+2. Verifies the response issuer is Partner SSO per implemented mechanism.
+3. Consumes `state-B`.
+4. Exchanges the code at Partner SSO's token endpoint with `verifier-B`.
+5. Validates tokens/ID token per profile.
+6. Updates session per policy and redirects strictly to validated **`/reports`**.
 
-Tab A về sau:
+Later, Tab A returns:
 
-- Có thể được xử lý theo policy nếu transaction A vẫn hợp lệ và phiên chưa đổi context không tương thích.
-- Nếu user/account của phiên đã thay đổi, ứng dụng có thể yêu cầu khởi tạo lại flow thay vì âm thầm ghi đè session.
-- Dù lựa chọn nào, **không được bỏ state validation** hoặc dùng verifier-B cho callback A.
+- May be processed per policy if transaction A remains valid and the session context did not change incompatibly.
+- If the session's user/account already changed, the app may require restarting the flow rather than silently overwriting the session.
+- Either way, **never skip `state` validation** or use `verifier-B` for callback A.
 
-Một app chỉ lưu **currentState** hoặc **currentIssuer** toàn cục sẽ dễ nhầm luồng; chính transaction keyed by state giải quyết correlation, không chỉ sự tồn tại của một tham số trên URL.
+An app storing only global `currentState` or `currentIssuer` easily confuses flows; keying transactions by `state` solves correlation, not merely checking that a parameter exists in the URL.
 
-## 20. Checklist triển khai state parameter
+## 20. `state` parameter implementation checklist
 
-1. **Sinh:** State mới cho từng authorization request bằng CSPRNG, đủ entropy và không đoán được?
-2. **Định dạng:** State là opaque/URL-safe, không chứa AT, RT, client secret, password hay PII?
-3. **Lưu trước redirect:** Pending transaction có state, issuer, verifier, TTL, redirect URI và nonce OIDC nếu cần?
-4. **Session binding:** Callback chỉ chấp nhận state thuộc **đúng browser session/client context** đã khởi tạo?
-5. **State exact match:** Có từ chối state thiếu/sai/hết hạn/đã dùng/trùng tham số không?
-6. **One-time:** Transaction được consume atomic, không cho callback lặp hay hai request race cùng thành công?
-7. **Multi-tab:** Có map nhiều pending transactions, mỗi cái có verifier/issuer riêng, giới hạn số lượng và cleanup?
-8. **PKCE:** Code verifier/challenge S256 đúng profile; AS kiểm verifier tại token endpoint?
-9. **OIDC nonce:** Nếu dùng, client có kiểm nonce trong ID token theo OIDC?
-10. **Multi-AS:** Có kiểm issuer hoặc cơ chế mix-up defense (ví dụ RFC 9207) và không chọn token endpoint từ callback?
-11. **Redirect URI:** AS/client có kiểm URI đúng đăng ký, không cho open redirect?
-12. **Return URL:** Chỉ dùng đường dẫn nội bộ đã kiểm/allowlist, không redirect theo state string tự khai?
-13. **Error callback:** State vẫn được kiểm khi response có error; không tạo authenticated session khi user từ chối?
-14. **Cookie:** Backend session cookie đủ thuộc tính bảo vệ và tương thích callback SameSite/form_post theo flow?
-15. **SPA:** Không coi sessionStorage/localStorage là secret vault, có bảo vệ XSS và xử lý callback đúng tab?
-16. **TLS:** Authorization/token endpoints qua HTTPS, certificate/hostname và issuer đáng tin?
-17. **Log/telemetry:** Không log raw code, state, verifier và token; có mã lỗi/correlation metadata an toàn?
-18. **Token validation:** Sau state vẫn kiểm ID token/access token theo profile, issuer/audience/exp và policy?
-19. **Negative tests:** Có test login CSRF, replay, wrong session, TTL, wrong issuer, multi-tab, callback error và redirect độc hại?
-20. **Vai trò:** Không nhầm state với role, scope, audience hoặc quyền trên tài nguyên của Resource Server?
+1. **Generation:** Fresh `state` per authorization request via CSPRNG, high entropy, unpredictable?
+2. **Format:** Opaque/URL-safe `state`, containing no AT, RT, client secret, password, or PII?
+3. **Pre-redirect storage:** Pending transaction holds `state`, issuer, verifier, TTL, redirect URI, and OIDC `nonce` if needed?
+4. **Session binding:** Callback accepts only a `state` belonging to the **exact initiating browser session/client context**?
+5. **Exact `state` match:** Rejects missing, wrong, expired, already-used, or duplicate `state` parameters?
+6. **One-time use:** Transaction consumed atomically, preventing replayed callbacks or concurrent races both succeeding?
+7. **Multi-tab:** Supports mapping multiple pending transactions, each with its own verifier/issuer, bounded and cleaned up?
+8. **PKCE:** S256 code verifier/challenge per profile; AS checks verifier at token endpoint?
+9. **OIDC `nonce`:** If used, client verifies `nonce` inside ID token per OIDC?
+10. **Multi-AS:** Verifies issuer or mix-up defense (e.g., RFC 9207) without picking token endpoints from callbacks?
+11. **Redirect URI:** AS/client enforces registered URIs with no open redirects?
+12. **Return URL:** Uses only validated/allowlisted internal paths, never redirecting directly to raw `state` strings?
+13. **Error callbacks:** `state` still validated on error responses; never creates authenticated sessions on user denial?
+14. **Cookies:** Backend session cookies carry protective attributes compatible with `SameSite`/`form_post` per flow?
+15. **SPA:** Never treats `sessionStorage`/`localStorage` as a secret vault; enforces XSS protection and tab-aware callbacks?
+16. **TLS:** Authorization/token endpoints over HTTPS with trusted certificates/hostnames/issuers?
+17. **Logs/telemetry:** Never logs raw codes, `state`, verifiers, or tokens; records safe error codes/correlation metadata?
+18. **Token validation:** After `state`, still verifies ID/access tokens per profile, issuer/audience/expiry, and policy?
+19. **Negative tests:** Covers login CSRF, replay, wrong session, TTL, wrong issuer, multi-tab, error callbacks, and malicious redirects?
+20. **Separation of concerns:** Never confuses `state` with roles, scopes, audience, or Resource Server permissions?
 
-## Kết luận
+## Conclusion
 
-**State parameter là công cụ liên kết authorization response với authorization request mà client thực sự đã khởi tạo.** Giá trị này cần **khó đoán, được lưu theo đúng phiên/giao dịch, có hạn và dùng một lần**. Client phải xác minh callback trước khi đổi authorization code hoặc thiết lập phiên; có code hợp lệ nhưng state không khớp **không đủ để chấp nhận đăng nhập**.
+**The `state` parameter binds an authorization response back to the authorization request that the client actually initiated.** It must be **unpredictable, stored bound to the right session/transaction, time-limited, and single-use**. Clients must verify the callback before exchanging the authorization code or creating a session; holding a valid code with a mismatched `state` **is never enough to accept a login**.
 
-Trong OAuth 2.0/OIDC hiện đại, state phối hợp với **PKCE, OIDC nonce khi áp dụng, xác minh issuer, redirect URI, TLS và bảo vệ session**. Nó không thay các phép kiểm này, cũng không thay authorization của Resource Server. Một kiến trúc đúng giữ rõ ranh giới tin cậy: **client xác minh giao dịch của mình; AS xác minh grant và cấp token; Resource Server xác minh access token và quyền trên tài nguyên**.
+In modern OAuth 2.0/OIDC, `state` works alongside **PKCE, OIDC `nonce` when applicable, issuer verification, redirect URI matching, TLS, and session security**. It neither replaces those checks nor replaces Resource Server authorization. A sound architecture preserves clear trust boundaries: **the client verifies its transaction; the AS verifies grants and issues tokens; the Resource Server verifies access tokens and resource permissions**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — OAuth 2.0 Authorization Framework, Section 4.1.1: Authorization Request](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.1)
 - [RFC 6749 — Section 4.1.2: Authorization Response](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2)

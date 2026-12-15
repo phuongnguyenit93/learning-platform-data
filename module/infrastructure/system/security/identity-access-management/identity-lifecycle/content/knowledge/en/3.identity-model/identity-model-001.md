@@ -1,51 +1,51 @@
-# Human identity trong mô hình danh tính IAM
+# Human Identity in the IAM Identity Model
 
-**Human identity** (danh tính con người) là biểu diễn có quản lý của một cá nhân trong hệ thống Identity and Access Management (IAM): nhân viên, thực tập sinh, nhà thầu, đối tác, khách hàng hoặc người dùng bên ngoài. Danh tính này giúp tổ chức trả lời nhất quán: **người đó là ai, quan hệ của họ với tổ chức là gì, họ được dùng tài nguyên nào, và khi nào quyền đó phải thay đổi hoặc chấm dứt?**
+**Human identity** is the managed representation of an individual within an Identity and Access Management (IAM) system: an employee, intern, contractor, partner, customer, or external user. This identity helps an organization answer consistently: **who is this person, what is their relationship with the organization, what resources are they allowed to use, and when must that access change or terminate?**
 
-Trong quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, human identity là đối tượng được xác minh, tạo tài khoản, cấp quyền, rà soát và thu hồi khi quan hệ hoặc vai trò thay đổi. Một con người có thể sở hữu nhiều tài khoản trên các hệ thống khác nhau, nhưng cần có phương thức liên kết các tài khoản đó với cùng một danh tính gốc đủ tin cậy.
+In **Joiner–Mover–Leaver (JML)** identity lifecycle management, a human identity is the subject that is verified, provisioned with accounts, granted entitlements, reviewed, and revoked when relationships or roles change. A single person may own multiple accounts across different systems, so there must be a reliable way to link those accounts to the same trusted root identity.
 
-## 1. Phân biệt con người, danh tính, tài khoản và phiên
+## 1. Distinguishing Person, Identity, Account, and Session
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Người thật (person) | Cá nhân ngoài đời thực | Nhân viên An |
-| Human identity | Hồ sơ danh tính logic, chứa mã định danh và thuộc tính liên quan đến quan hệ với tổ chức | `personId=E02491`, bộ phận, loại hợp đồng, trạng thái |
-| Account | Tài khoản cụ thể trên IdP hay một ứng dụng | `an@company.example` trong IdP, tài khoản CRM |
-| Credential / authenticator | Bằng chứng dùng để xác thực | Passkey, khóa bảo mật FIDO2, mật khẩu, MFA |
-| Session / token | Bối cảnh đăng nhập hoặc bằng chứng cho một phiên truy cập | Phiên trình duyệt SSO, access token |
-| Role / entitlement | Vai trò hoặc quyền cụ thể đã cấp | `sales-agent`, quyền xem khách hàng vùng A |
+| Person | Real-world individual | Employee An |
+| Human identity | Logical identity record containing identifiers and attributes related to the organizational relationship | `personId=E02491`, department, contract type, status |
+| Account | Specific account on an IdP or an application | `an@company.example` in the IdP, CRM account |
+| Credential / authenticator | Evidence used for authentication | Passkey, FIDO2 security key, password, MFA |
+| Session / token | Login context or proof for an access session | SSO browser session, access token |
+| Role / entitlement | Assigned role or specific permission | `sales-agent`, permission to view Region A customers |
 
-Các khái niệm này không đồng nhất. **Khóa một tài khoản không tự động xóa mọi phiên, token và quyền tại các hệ thống khác**. Ngược lại, đổi địa chỉ email không nên tạo thành một con người mới trong hồ sơ IAM.
+These concepts are not identical. **Locking one account does not automatically invalidate all sessions, tokens, and permissions across other systems**. Conversely, changing an email address should not create a new person in the IAM directory.
 
-### Ví dụ một người có nhiều tài khoản
+### Example of One Person Having Multiple Accounts
 
-An là nhân viên kỹ thuật. Một human identity của An có thể được liên kết với:
+An is an engineering employee. One human identity for An may be linked to:
 
-- Tài khoản đăng nhập tập trung qua Identity Provider (IdP).
-- Tài khoản trên hệ thống quản lý mã nguồn qua Single Sign-On (SSO).
-- Tài khoản hỗ trợ vận hành với quyền cao, tách biệt tài khoản sử dụng hằng ngày.
-- Tài khoản trong ứng dụng cũ chưa tích hợp SSO.
+- A centralized login account via the Identity Provider (IdP).
+- An account on the source code management system via Single Sign-On (SSO).
+- An operations support account with elevated privileges, separated from the daily-use account.
+- An account in a legacy application not yet integrated with SSO.
 
-Mỗi tài khoản có vòng đời kỹ thuật riêng. IAM cần quản lý mối quan hệ giữa chúng để quá trình thay đổi vị trí hoặc nghỉ việc không bỏ sót tài khoản thứ cấp, tài khoản cục bộ và quyền đặc biệt.
+Each account has its own technical lifecycle. IAM must manage the relationships between them so that role changes or offboarding do not leave behind secondary accounts, local accounts, or privileged entitlements.
 
-## 2. Mô hình dữ liệu của human identity
+## 2. Data Model of a Human Identity
 
-Một hồ sơ danh tính thường gồm những nhóm thuộc tính sau:
+An identity record typically consists of the following attribute groups:
 
-| Nhóm thuộc tính | Ví dụ | Nguồn hoặc cách quản trị |
+| Attribute Group | Examples | Source or Governance |
 | --- | --- | --- |
-| Định danh gốc | `personId` bất biến trong phạm vi tổ chức | Hệ thống định danh có thẩm quyền |
-| Thông tin nhận diện | Tên hiển thị, email liên hệ | Hệ thống nhân sự hoặc quy trình xác minh |
-| Quan hệ | Nhân viên, nhà thầu, đối tác | HR hoặc hệ thống quản lý đối tác |
-| Tổ chức | Bộ phận, đơn vị, người quản lý, vị trí | Nguồn nhân sự |
-| Trạng thái vòng đời | Pending, active, suspended, terminated | Sự kiện nghiệp vụ có hiệu lực |
-| Mốc thời gian | Ngày bắt đầu, ngày chuyển vị trí, ngày kết thúc | Nguồn có thẩm quyền |
-| Liên kết tài khoản | IdP user ID, ứng dụng đích, account ID | Hệ thống IAM/provisioning |
-| Quyền | Nhóm, vai trò RBAC, thuộc tính ABAC, quyền ngoại lệ | Chính sách và phê duyệt |
+| Root identifier | Immutable `personId` within the organization's scope | Authoritative identity system |
+| Identifying details | Display name, contact email | HR system or verification workflow |
+| Relationship | Employee, contractor, partner | HR or partner management system |
+| Organization | Department, unit, manager, position | HR source |
+| Lifecycle status | Pending, active, suspended, terminated | Effective business event |
+| Timestamps / milestones | Start date, transfer date, end date | Authoritative source |
+| Account links | IdP user ID, target application, account ID | IAM/provisioning system |
+| Permissions | Groups, RBAC roles, ABAC attributes, exception permissions | Policy and approvals |
 
-Không nên dùng email, số điện thoại hoặc tên làm định danh gốc duy nhất: chúng có thể đổi, bị dùng lại hoặc trùng giữa các nguồn. Mã định danh gốc cần ổn định, đủ duy nhất trong phạm vi quản lý và có quy tắc xử lý khi hợp nhất hoặc tách hồ sơ.
+Do not use email address, phone number, or name as the sole root identifier: they can change, be recycled, or collide across sources. The root identifier must be stable, sufficiently unique within the managed scope, and governed by rules for merging or splitting records.
 
-Ví dụ dữ liệu minh họa (không phải schema chuẩn bắt buộc):
+Illustrative data example (not a mandatory standard schema):
 
 ```json
 {
@@ -63,106 +63,106 @@ Ví dụ dữ liệu minh họa (không phải schema chuẩn bắt buộc):
 }
 ```
 
-Nên phân biệt **dữ liệu hồ sơ** với dữ liệu xác thực nhạy cảm. Không đưa mật khẩu, mã khôi phục hoặc token vào hồ sơ identity hiển thị rộng rãi. Chỉ thu thập thuộc tính cần cho nghiệp vụ và phân quyền; việc lưu trữ, chia sẻ, lưu vết và xóa dữ liệu cá nhân cần tuân thủ chính sách bảo vệ dữ liệu áp dụng.
+**Profile data** should be separated from sensitive authentication data. Do not place passwords, recovery codes, or tokens into broadly visible identity records. Collect only the attributes required for business operations and authorization; storage, sharing, auditing, and deletion of personal data must comply with applicable data protection policies.
 
-## 3. Vòng đời Joiner–Mover–Leaver của human identity
+## 3. Joiner–Mover–Leaver Lifecycle of a Human Identity
 
 ```mermaid
 flowchart LR
-    A[Người mới: xác minh nguồn và quan hệ] --> B[Joiner: tạo identity, cấp account]
-    B --> C[Active: xác thực, phân quyền, rà soát]
-    C --> D[Mover: đổi vai trò, thuộc tính, quyền]
+    A[New person: verify source and relationship] --> B[Joiner: create identity, provision accounts]
+    B --> C[Active: authenticate, authorize, review]
+    C --> D[Mover: change role, attributes, entitlements]
     D --> C
-    C --> E[Leaver: dừng truy cập, thu hồi quyền]
-    E --> F[Lưu hồ sơ hoặc xóa theo chính sách]
+    C --> E[Leaver: stop access, revoke entitlements]
+    E --> F[Retain record or delete per policy]
 ```
 
-### Joiner: tạo danh tính có căn cứ
+### Joiner: Creating an Identity with Provenance
 
-1. Nhận bản ghi tuyển dụng hoặc hợp đồng từ **nguồn có thẩm quyền**; xác định đúng cá nhân, quan hệ, người quản lý và ngày hiệu lực.
-2. Kiểm tra trùng danh tính trước khi tạo mới, đặc biệt với nhân sự quay lại tổ chức hoặc nhà thầu chuyển thành nhân viên.
-3. Tạo hoặc kích hoạt human identity; cấp mã gốc, tài khoản IdP và cơ chế xác thực phù hợp, ưu tiên MFA hoặc xác thực kháng phishing khi cần.
-4. Gán quyền khởi tạo theo nguyên tắc **least privilege** dựa trên công việc, đơn vị và ngày bắt đầu; quyền nhạy cảm có thể cần phê duyệt bổ sung.
-5. Đồng bộ tài khoản đến ứng dụng qua cơ chế provisioning, ví dụ **SCIM**, và kiểm chứng kết quả tại hệ thống đích.
+1. Receive a hiring or contract record from an **authoritative source**; verify the correct individual, relationship, manager, and effective date.
+2. Check for duplicate identities before creating a new one, especially for rehires or contractors converting to employees.
+3. Create or activate the human identity; issue the root identifier, IdP account, and appropriate authentication mechanisms, prioritizing MFA or phishing-resistant authentication where required.
+4. Assign baseline entitlements according to the **least privilege** principle based on job function, unit, and start date; sensitive entitlements may require additional approval.
+5. Synchronize accounts to applications through a provisioning mechanism such as **SCIM**, and verify the result in the target system.
 
-Ví dụ: nhân viên chăm sóc khách hàng bắt đầu ngày 1/3. Trước ngày hiệu lực, IAM có thể tạo tài khoản ở trạng thái chưa được phép truy cập theo chính sách; đến ngày bắt đầu mới kích hoạt quyền cần thiết. Điều này giúp tách **chuẩn bị kỹ thuật** khỏi **thời điểm được phép sử dụng**.
+Example: a customer support employee starts on March 1. Before the effective date, IAM may pre-create the account in a state not yet permitted to access systems per policy, and activate the required permissions only on the start date. This separates **technical preparation** from the **permitted time of use**.
 
-### Mover: đổi bối cảnh mà không tích lũy quyền
+### Mover: Changing Context Without Privilege Accumulation
 
-Khi nhân viên chuyển nhóm hoặc thay nhiệm vụ, danh tính gốc thường vẫn giữ nguyên, còn thuộc tính và entitlement thay đổi:
+When an employee transfers teams or changes duties, the root identity usually remains the same while attributes and entitlements change:
 
-- Cập nhật đơn vị, vai trò, người quản lý và ngày hiệu lực từ nguồn đáng tin cậy.
-- Tính lại quyền theo **RBAC** (vai trò) và/hoặc **ABAC** (thuộc tính người dùng, tài nguyên, môi trường).
-- Thu hồi quyền thuộc vai trò cũ nếu không còn căn cứ; cấp quyền mới theo phê duyệt.
-- Kiểm tra tài khoản ứng dụng cũ, nhóm phân quyền, phiên/token còn hiệu lực và quyền ngoại lệ có hạn.
-- Ghi lại sự kiện, đối soát sau provisioning và thông báo khi có lỗi thu hồi.
+- Update unit, role, manager, and effective date from a trusted source.
+- Recompute permissions under **RBAC** (roles) and/or **ABAC** (user, resource, and environment attributes).
+- Revoke entitlements belonging to the old role if no longer justified; grant new entitlements upon approval.
+- Check legacy application accounts, permission groups, active sessions/tokens, and time-bound exception entitlements.
+- Log events, reconcile after provisioning, and alert on revocation failures.
 
-Ví dụ: An chuyển từ bộ phận hỗ trợ sang phân tích dữ liệu. An có thể vẫn dùng cùng tài khoản IdP và SSO, nhưng quyền xem từng hồ sơ khách hàng trong CRM cần được đánh giá lại. Đăng nhập thành công **không đủ** để kết luận An được phép truy cập dữ liệu đó.
+Example: An transfers from customer support to data analytics. An may keep the same IdP and SSO account, but permissions to view individual customer profiles in the CRM must be re-evaluated. Successful authentication is **not sufficient** to conclude An is authorized to access that data.
 
-### Leaver: ngăn truy cập tồn dư
+### Leaver: Preventing Residual Access
 
-Khi quan hệ kết thúc, IAM phải xác định thời điểm có hiệu lực, vô hiệu hóa khả năng truy cập và thu hồi các quyền liên quan. Tùy ứng dụng và công nghệ, cần xử lý:
+When a relationship ends, IAM must determine the effective timestamp, disable access capability, and revoke related entitlements. Depending on applications and technologies, this requires handling:
 
-- Tài khoản IdP, tài khoản cục bộ, tài khoản đặc quyền và quyền truy cập hệ thống đích.
-- Phiên SSO, refresh token, API key cá nhân, credential được cấp riêng và thiết bị đã đăng ký.
-- Nhóm, vai trò, chia sẻ dữ liệu, quyền sở hữu tài nguyên cần bàn giao.
-- Tài khoản mồ côi, lỗi đồng bộ SCIM và ứng dụng không có cơ chế deprovision tự động.
+- IdP accounts, local accounts, privileged accounts, and target system access.
+- SSO sessions, refresh tokens, personal API keys, individually issued credentials, and enrolled devices.
+- Groups, roles, data shares, and resource ownership requiring handover.
+- Orphan accounts, SCIM synchronization errors, and applications lacking automated deprovisioning.
 
-Một số access token có thể còn hợp lệ cho đến khi hết hạn nếu hệ thống đích không hỗ trợ thu hồi tức thì. Vì vậy, SLA thu hồi quyền phải xét **thời điểm quyền thực sự mất hiệu lực ở nơi thực thi**, không chỉ thời điểm IAM gửi yêu cầu.
+Some access tokens may remain valid until expiration if the target system does not support immediate revocation. Therefore, revocation SLAs must measure **when access actually ceases to be effective at the enforcement point**, not merely when IAM dispatches the request.
 
-Trạng thái `terminated` không nhất thiết có nghĩa phải xóa ngay toàn bộ hồ sơ nhân sự. Thời hạn lưu giữ dữ liệu, bằng chứng kiểm toán và thời điểm xóa cần tuân thủ quy định và chính sách hiện hành.
+The `terminated` status does not necessarily mean all HR records must be deleted immediately. Data retention periods, audit evidence, and deletion timing must follow applicable regulations and policies.
 
-## 4. Liên kết IdP, SSO, SCIM và quyết định truy cập
+## 4. Connecting IdP, SSO, SCIM, and Access Decisions
 
-Các thành phần thường phối hợp theo luồng:
+These components typically coordinate in the following flow:
 
 ```mermaid
 flowchart TD
-    HR[Nguồn nhân sự hoặc đối tác] -->|Sự kiện JML| IAM[Identity governance / IAM]
-    IAM -->|Tạo, cập nhật, vô hiệu hóa| IDP[Identity Provider]
-    IAM -->|SCIM hoặc connector| APP[Ứng dụng đích]
-    PERSON[Người dùng] -->|Đăng nhập| IDP
-    IDP -->|SSO: thông tin xác thực| APP
-    APP -->|Kiểm tra role, thuộc tính, tài nguyên| POLICY[Quyết định phân quyền]
+    HR[HR or partner source] -->|JML events| IAM[Identity governance / IAM]
+    IAM -->|Create, update, disable| IDP[Identity Provider]
+    IAM -->|SCIM or connector| APP[Target application]
+    PERSON[User] -->|Sign in| IDP
+    IDP -->|SSO: authentication info| APP
+    APP -->|Evaluate roles, attributes, resources| POLICY[Authorization decision]
 ```
 
-**IdP** nhận diện và xác thực chủ thể, **SSO** cho phép dùng kết quả đăng nhập ở các ứng dụng tin cậy, còn **SCIM** hỗ trợ chuẩn hóa việc tạo/cập nhật/vô hiệu hóa đối tượng người dùng và nhóm ở ứng dụng đích. **RBAC/ABAC** xác định quyền khi chủ thể thực hiện hành động. Các chức năng liên quan nhưng không thay thế nhau.
+The **IdP** identifies and authenticates subjects, **SSO** allows reusing login outcomes across trusted applications, and **SCIM** standardizes creating, updating, and disabling user and group objects in target applications. **RBAC/ABAC** determines permissions when the subject performs an action. These functions are related but do not replace one another.
 
-Đặc biệt, cần phân biệt **authentication** (xác thực người đăng nhập) với **authorization** (quyết định hành động cụ thể có được phép không). Ứng dụng cần thực thi phân quyền đối với tài nguyên thực tế và xử lý trường hợp thuộc tính hoặc quyền vừa thay đổi.
+In particular, distinguish **authentication** (verifying who is signing in) from **authorization** (deciding whether a specific action is permitted). Applications must enforce authorization against actual resources and handle cases where attributes or entitlements have recently changed.
 
-## 5. Human identity khác service identity
+## 5. How Human Identity Differs from Service Identity
 
-| Tiêu chí | Human identity | Service/workload identity |
+| Criterion | Human Identity | Service/Workload Identity |
 | --- | --- | --- |
-| Chủ thể | Cá nhân có quan hệ với tổ chức | Ứng dụng, tác vụ tự động, máy hoặc workload |
-| Nguồn tạo | Nhân sự, hợp đồng, đăng ký người dùng | Quy trình triển khai, quản lý dịch vụ |
-| Xác thực | Passkey, MFA, tài khoản người dùng | Workload federation, chứng thư, khóa quản lý |
-| Vòng đời | Joiner–Mover–Leaver theo thay đổi con người | Tạo–thay đổi–ngừng dịch vụ/workload |
-| Chủ sở hữu và rà soát | Người dùng, quản lý, bộ phận phụ trách | Nhóm vận hành hoặc service owner |
+| Subject | Individual with an organizational relationship | Application, automated job, machine, or workload |
+| Creation source | HR, contracts, user registration | Deployment pipelines, service management |
+| Authentication | Passkey, MFA, user account | Workload federation, certificates, managed keys |
+| Lifecycle | Joiner–Mover–Leaver driven by human changes | Create–modify–retire of service/workload |
+| Owner and review | User, manager, responsible department | Operations team or service owner |
 
-Một tác vụ chạy tự động **không nên dùng tài khoản cá nhân của nhân viên** làm danh tính lâu dài. Khi nhân viên nghỉ việc, tác vụ có thể bị gián đoạn hoặc vẫn giữ khóa truy cập khó kiểm soát. Service identity riêng giúp phân quyền, xoay vòng credential và thu hồi độc lập.
+An automated task **should not use an employee's personal account** as a long-term identity. When the employee leaves, the task may break or retain hard-to-control access keys. A dedicated service identity enables independent authorization, credential rotation, and revocation.
 
-## 6. Kiểm soát chất lượng dữ liệu và kiểm toán
+## 6. Data Quality Controls and Auditing
 
-Mô hình human identity chỉ đáng tin nếu dữ liệu gốc, mối liên kết tài khoản và các thay đổi được quản trị:
+A human identity model is only trustworthy if authoritative data, account links, and changes are properly governed:
 
-1. **Identity correlation:** phát hiện các tài khoản cùng thuộc một cá nhân mà không hợp nhất nhầm hai người khác nhau.
-2. **Authoritative source:** xác định hệ thống nào có quyền quyết định từng thuộc tính; giải quyết xung đột trước khi cấp quyền.
-3. **Access review:** rà soát quyền đặc quyền, nhóm nhạy cảm, quyền tạm thời và quyền sau Mover.
-4. **Reconciliation:** đối chiếu trạng thái IAM/IdP với tài khoản và quyền thực tế trên ứng dụng đích.
-5. **Audit trail:** lưu sự kiện tạo, đổi, vô hiệu hóa identity; ai yêu cầu/phê duyệt; chính sách, thời điểm và kết quả thực thi. Hạn chế ghi thông tin cá nhân không cần thiết.
-6. **Metrics:** đo độ trễ từ sự kiện Leaver đến lúc truy cập bị chặn, số tài khoản mồ côi, số quyền quá hạn và tỷ lệ tác vụ provisioning thất bại.
+1. **Identity correlation:** detect accounts belonging to the same individual without mistakenly merging two different people.
+2. **Authoritative source:** define which system owns each attribute; resolve conflicts before granting access.
+3. **Access review:** review privileged access, sensitive groups, temporary access, and entitlements after Mover events.
+4. **Reconciliation:** compare IAM/IdP state against actual accounts and permissions in target applications.
+5. **Audit trail:** record identity creation, modification, and deactivation events; who requested/approved them; and the policy, timestamp, and execution result. Minimize logging unnecessary personal data.
+6. **Metrics:** measure latency from a Leaver event to blocked access, orphan account count, overdue entitlements, and provisioning task failure rate.
 
-## 7. Tình huống thực hành
+## 7. Practical Scenarios
 
-**Tình huống 1 – Nhân sự quay lại:** Một người từng nghỉ việc được tuyển lại nhưng có email mới. Hệ thống có nên chỉ dựa vào email để tạo danh tính hoàn toàn khác? **Không.** Cần xác minh danh tính và chính sách tái tuyển dụng, xử lý quan hệ với hồ sơ cũ và tài khoản cũ trước khi quyết định tạo hoặc liên kết.
+**Scenario 1 – Returning Employee (Rehire):** A former employee is rehired with a new email address. Should the system rely solely on email to create a completely separate identity? **No.** Identity and rehire policies must be verified, and the relationship with the previous record and old accounts must be resolved before deciding to create or link.
 
-**Tình huống 2 – Chuyển vai trò:** Nhân viên từ phòng tài chính sang hỗ trợ khách hàng. Nhóm tài chính trên IdP đã bị xóa nhưng ứng dụng kế toán vẫn còn quyền cục bộ. **Mover chưa hoàn tất** cho đến khi quyền ứng dụng đích được đối soát và thu hồi theo chính sách.
+**Scenario 2 – Role Transfer:** An employee moves from finance to customer support. Finance groups in the IdP were removed, but the accounting application still retains local permissions. **The Mover process is incomplete** until target application permissions are reconciled and revoked per policy.
 
-**Tình huống 3 – Nghỉ việc:** Tài khoản IdP bị vô hiệu hóa nhưng một access token đã phát hành trước đó còn sử dụng được. **Cần kiểm tra cơ chế hiệu lực token ở hệ thống đích**, giảm thời gian sống hoặc thu hồi khi được hỗ trợ, và đo thời gian truy cập thực sự chấm dứt.
+**Scenario 3 – Offboarding:** The IdP account is disabled, but a previously issued access token still works. **Token validation mechanisms at the target system must be checked**, lifetimes shortened or tokens revoked where supported, and actual time-to-termination measured.
 
-**Tình huống 4 – Tự động hóa:** Một script quan trọng chạy bằng tài khoản của người đã chuyển bộ phận. **Nên chuyển sang workload identity có chủ sở hữu rõ ràng**, quyền tối thiểu và cơ chế quản lý credential độc lập.
+**Scenario 4 – Automation:** A critical script runs under the account of someone who transferred departments. **It should be migrated to a workload identity with a clear owner**, least-privilege permissions, and independent credential management.
 
-## Ghi nhớ
+## Key Takeaways
 
-Human identity là **đầu mối quản trị vòng đời một con người**, không chỉ là tên đăng nhập. Từ bản ghi có thẩm quyền đến IdP, SSO, SCIM, vai trò RBAC/thuộc tính ABAC, tài khoản ứng dụng và nhật ký kiểm toán, mọi thành phần phải phối hợp để cấp đúng quyền, cập nhật khi **Mover**, và thu hồi hiệu quả khi **Leaver**. Mô hình tốt bảo đảm truy nguyên được **người – danh tính – tài khoản – quyền – quyết định truy cập** và giúp giảm quyền tồn dư.
+Human identity is the **governance anchor for an individual's lifecycle**, not merely a login name. From authoritative records to IdP, SSO, SCIM, RBAC roles/ABAC attributes, application accounts, and audit logs, every component must coordinate to grant the right access, update it on **Mover**, and revoke it effectively on **Leaver**. A sound model ensures traceability across **person – identity – account – entitlement – access decision** and helps reduce residual access.

@@ -1,107 +1,107 @@
-# Failed login spike trong Identity monitoring và quản lý vòng đời IAM
+# Failed Login Spike in Identity Monitoring and IAM Lifecycle Management
 
-**Failed login spike** (*tăng đột biến số lần đăng nhập thất bại*) là tình huống số lượng hoặc tỷ lệ sự kiện xác thực không thành công tăng bất thường so với **mức nền phù hợp của ứng dụng, nhóm tài khoản, nguồn truy cập hoặc khoảng thời gian**. Đây là một tín hiệu quan trọng trong **Identity monitoring**, vì nó có thể liên quan đến password spraying, brute-force, credential stuffing, MFA failure hoặc một lỗi cấu hình sau triển khai.
+A **failed login spike** is a situation where the volume or rate of unsuccessful authentication events rises anomalously compared to the **appropriate baseline for an application, account group, access source, or time period**. It is a critical signal in **Identity monitoring**, as it can relate to password spraying, brute force, credential stuffing, MFA failures, or a post-deployment misconfiguration.
 
-Tuy nhiên, **không phải mọi đợt tăng thất bại đều là tấn công**. Một ứng dụng được đổi mật khẩu service account nhưng vẫn gửi credential cũ có thể tạo hàng nghìn lần đăng nhập thất bại. Một đợt triển khai SSO sai redirect URI cũng có thể gây nhiều lần thất bại đồng thời. Việc phân tích đúng cần **xác định nơi phát sinh lỗi, chủ thể nào bị ảnh hưởng, mẫu phân bố và các thay đổi hệ thống**, thay vì chỉ khóa tất cả account.
+However, **not every spike in failures is an attack**. An application whose service account password was rotated while still sending the old credential can generate thousands of failed logins. An SSO deployment with a misconfigured redirect URI can likewise cause simultaneous failures. Accurate analysis requires **identifying where failures originate, which subjects are affected, distribution patterns, and system changes**, rather than blindly locking every account.
 
-Ví dụ, hệ thống IAM nhận thấy từ 09:00 đến 09:05 có 1.200 lần login failed trong khi mức nền tương ứng chỉ vài chục lần. Nếu thất bại trải trên hàng trăm username với tần suất thấp mỗi account, đây có thể là **password spraying**. Nếu 1.200 lần đều đến từ một job triển khai với một service account và thông báo `invalid_client`, nguyên nhân có thể là **secret rotation chưa đồng bộ**. Hai trường hợp đều tạo spike nhưng phải có cách ứng phó khác nhau.
+For example, the IAM system observes 1,200 failed logins between 09:00 and 09:05 where the baseline is only a few dozen. If failures spread across hundreds of usernames at low frequency per account, it may be **password spraying**. If all 1,200 come from a deployment job using one service account with error `invalid_client`, the cause may be **unsynchronized secret rotation**. Both create spikes, yet require completely different responses.
 
-Bài học thuộc chương **Identity monitoring**, trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Nội dung gắn với quản trị vòng đời danh tính **Joiner–Mover–Leaver (JML)** từ proofing, tạo account và cấp quyền tới rà soát, khóa và thu hồi; đồng thời liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, session/token, kiểm toán và reconciliation** để giảm quyền truy cập tồn dư.
+This lesson belongs to the **Identity monitoring** chapter, within module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Its content connects **Joiner–Mover–Leaver (JML)** identity lifecycle governance—from proofing, account creation, and permission provisioning to review, locking, and revocation—with **IdP, SSO, SCIM, RBAC/ABAC, service accounts, sessions/tokens, auditing, and reconciliation** to reduce residual access.
 
-## 1. Failed login spike là gì và khác những hiện tượng liên quan ra sao?
+## 1. What Is a Failed Login Spike and How Does It Differ from Related Phenomena?
 
-| Thuật ngữ | Ý nghĩa | Dấu hiệu minh họa |
-| --- | --- | --- |
-| **Failed login spike** | Tổng số hoặc tỷ lệ lỗi tăng mạnh trong một cửa sổ | 500 lỗi/5 phút thay vì mức nền 20 |
-| **Brute force** | Thử nhiều tổ hợp credential nhằm đoán bí mật | Nhiều lỗi tập trung vào một account |
-| **Password spraying** | Thử mật khẩu phổ biến trên nhiều danh tính | Nhiều username, ít lần/account |
-| **Credential stuffing** | Dùng credential thu được từ nguồn khác | Nhiều cặp user/password, có thể rải nguồn |
-| **MFA fatigue** | Gửi nhiều thử thách MFA để người dùng chấp nhận | Nhiều challenge bị từ chối/hết hạn |
-| **Account lockout spike** | Nhiều tài khoản bị khóa bởi chính sách | Lockout tăng sau auth failure |
-| **SSO/federation failure** | Lỗi luồng xác thực liên kết | Redirect, assertion hoặc metadata sai |
-| **Service credential drift** | Workload tiếp tục dùng key/secret cũ | `invalid_client` sau rotation |
-| **Availability incident** | Hạ tầng xác thực lỗi gây thất bại | Nhiều request lỗi 5xx/timeout |
+| Term | Meaning | Illustrative Indicator |
+|---|---|---|
+| **Failed login spike** | Sharp surge in failure count or rate within a window | 500 errors/5 min vs baseline of 20 |
+| **Brute force** | Trying many credential combinations to guess a secret | Many errors concentrated on one account |
+| **Password spraying** | Trying common passwords across many identities | Many usernames, few attempts/account |
+| **Credential stuffing** | Using credentials obtained from another source | Many user/password pairs, potentially distributed |
+| **MFA fatigue** | Sending repeated MFA challenges hoping user accepts | Many denied/expired challenges |
+| **Account lockout spike** | Many accounts locked by policy | Lockouts rising after auth failures |
+| **SSO/federation failure** | Broken federated authentication flow | Redirect, assertion, or metadata error |
+| **Service credential drift** | Workloads continue using old keys/secrets | `invalid_client` after rotation |
+| **Availability incident** | Auth infrastructure failures causing errors | Many 5xx/timeout requests |
 
-**Failed login spike là chỉ báo cần điều tra**, không phải kết luận tự động rằng có credential bị chiếm. Ngược lại, một cuộc tấn công rải đều theo thời gian có thể **không tạo spike rõ rệt** nếu chỉ dùng ngưỡng đếm tổng số.
+**A failed login spike is an indicator requiring investigation**, not an automatic conclusion that credentials are compromised. Conversely, a slow, spread-out attack may **produce no sharp spike** if relying strictly on total-count thresholds.
 
-## 2. Những nguồn log cần thu thập
+## 2. Log Sources to Collect
 
-Một login thất bại có thể xảy ra trước hoặc sau khi đi qua IdP:
+A failed login can occur before or after reaching the IdP:
 
-- **IdP/Directory:** username/account ID, kết quả xác thực, loại lỗi, phương thức, MFA, lockout.
-- **SSO/Relying Party (RP):** yêu cầu SAML/OIDC, callback failure, session, ứng dụng đích.
-- **OAuth authorization server:** `invalid_client`, `invalid_grant`, token issuance và refresh errors.
-- **API gateway/resource server:** token validation failure hoặc request bị từ chối, nhưng không nên đồng nhất mọi `401` với “password login failed”.
-- **PAM/privileged access:** thất bại khi kích hoạt hoặc xác thực account đặc quyền.
-- **VPN/VDI/device access:** kết quả đăng nhập từ thiết bị, môi trường và điểm kết nối.
-- **HRIS/JML:** account lifecycle và thời điểm Joiner/Mover/Leaver.
-- **SCIM/provisioning:** thay đổi account, group, trạng thái và connector errors.
-- **Secrets manager/CI-CD:** rotation, credential retrieval và cấu hình workload liên quan.
-- **Network/security telemetry:** tín hiệu IP reputation, proxy, rate limit và WAF nếu có.
+- **IdP/Directory:** username/account ID, authentication result, error type, method, MFA, lockouts.
+- **SSO/Relying Party (RP):** SAML/OIDC requests, callback failures, sessions, target app.
+- **OAuth authorization server:** `invalid_client`, `invalid_grant`, token issuance and refresh errors.
+- **API gateway/resource server:** token validation failures or rejected requests, though not every `401` should be equated with "password login failed."
+- **PAM/privileged access:** failures when activating or authenticating privileged accounts.
+- **VPN/VDI/device access:** login outcomes from devices, environments, and access points.
+- **HRIS/JML:** account lifecycles and Joiner/Mover/Leaver timestamps.
+- **SCIM/provisioning:** account, group, and status changes plus connector errors.
+- **Secrets manager/CI-CD:** rotations, credential retrievals, and related workload configurations.
+- **Network/security telemetry:** IP reputation, proxy, rate-limit, and WAF signals if available.
 
-**Một nguồn duy nhất hiếm khi phản ánh toàn bộ hành trình xác thực.** Ví dụ một ứng dụng SaaS có local login ngoài SSO, hoặc API client dùng `client_credentials` mà không có người dùng tương tác.
+**A single source rarely reflects the full authentication journey.** For instance, a SaaS app may have local logins bypassing SSO, or an API client may use `client_credentials` with no interactive human.
 
-## 3. Phân loại thất bại trước khi đếm
+## 3. Classify Failures Before Counting
 
-Không nên trộn mọi lỗi trong cùng một bộ đếm. Phân biệt ít nhất:
+Do not lump every error into a single counter. Distinguish at minimum:
 
-| Nhóm lỗi | Ví dụ reason code | Điều cần suy luận |
-| --- | --- | --- |
-| Credential không đúng | `BAD_PASSWORD`, `invalid_credentials` | Có thể do gõ sai, spray hoặc secret cũ |
-| Account không đủ điều kiện | `USER_DISABLED`, `ACCOUNT_EXPIRED` | Có thể liên quan JML hoặc truy cập sau Leaver |
-| Account bị khóa | `ACCOUNT_LOCKED` | Có thể do lockout policy hoặc tấn công |
-| MFA thất bại | `MFA_DENIED`, `MFA_TIMEOUT` | Có thể liên quan fatigue hoặc thiết bị |
-| Federation/OIDC | `invalid_request`, redirect mismatch | Có thể là lỗi cấu hình |
-| OAuth client | `invalid_client` | Secret, certificate hoặc client authentication |
-| OAuth grant | `invalid_grant` | Có thể do code/refresh token không hợp lệ, không nhất thiết password |
-| Policy/conditional access | `DEVICE_NONCOMPLIANT` | Chính sách từ chối, không đồng nghĩa brute-force |
-| Hạ tầng | Timeout, 5xx, IdP unavailable | Availability/config incident |
-| Rate-limit | Throttle/challenge | Có thể là kiểm soát đang phát huy tác dụng |
+| Error Group | Example Reason Codes | What to Infer |
+|---|---|---|
+| Incorrect credential | `BAD_PASSWORD`, `invalid_credentials` | Typo, spray, or stale secret |
+| Ineligible account | `USER_DISABLED`, `ACCOUNT_EXPIRED` | Potentially JML-related or post-Leaver attempt |
+| Account locked | `ACCOUNT_LOCKED` | Lockout policy or attack |
+| MFA failure | `MFA_DENIED`, `MFA_TIMEOUT` | Potential fatigue or device issue |
+| Federation/OIDC | `invalid_request`, redirect mismatch | Likely configuration error |
+| OAuth client | `invalid_client` | Secret, certificate, or client auth |
+| OAuth grant | `invalid_grant` | Invalid code/refresh token, not necessarily password |
+| Policy/conditional access | `DEVICE_NONCOMPLIANT` | Policy denial, not synonymous with brute force |
+| Infrastructure | Timeout, 5xx, IdP unavailable | Availability/config incident |
+| Rate-limit | Throttle/challenge | Control may be actively working |
 
-Các tên mã là **ví dụ**, không phải taxonomy chuẩn của mọi nhà cung cấp. Khi tổng hợp, cần ánh xạ lỗi theo **giai đoạn auth và nguyên nhân** để tránh tăng báo động sai.
+Code names are **examples**, not a universal vendor taxonomy. When aggregating, map errors by **auth stage and cause** to curb false alarms.
 
-## 4. Xây baseline phù hợp
+## 4. Building Proper Baselines
 
-Một baseline là mức hoạt động mong đợi dựa trên dữ liệu lịch sử đủ tin cậy. Không nên chọn cùng một ngưỡng cho portal nhân viên, OAuth token endpoint và tài khoản quản trị.
+A baseline represents expected activity derived from sufficiently reliable historical data. Never apply the same threshold to an employee portal, an OAuth token endpoint, and administrative accounts.
 
-Các chiều phân tích có thể gồm:
+Analysis dimensions may include:
 
-1. **Ứng dụng/endpoint**: ERP login, IdP sign-in, VPN, OAuth token.
-2. **Account hoặc principal**: user cụ thể, service client, privileged identity.
-3. **Nguồn**: IP, ASN, mạng, device fingerprint đã giảm nhạy cảm.
-4. **Tenant và environment**: production, staging, partner tenant.
-5. **Loại kết quả**: bad password, MFA failure, disabled account, IdP outage.
-6. **Thời gian**: giờ hành chính, ca trực, ngày nghỉ, lịch batch.
-7. **Mẫu đăng nhập thành công**: failures đi kèm bao nhiêu successes.
-8. **Nhóm đồng cấp**: tài khoản có chức năng và luồng xác thực tương tự.
+1. **Application/endpoint**: ERP login, IdP sign-in, VPN, OAuth token.
+2. **Account or principal**: specific user, service client, privileged identity.
+3. **Source**: IP, ASN, network, minimized device fingerprint.
+4. **Tenant and environment**: production, staging, partner tenant.
+5. **Outcome type**: bad password, MFA failure, disabled account, IdP outage.
+6. **Time**: business hours, shifts, holidays, batch schedules.
+7. **Success pattern**: how many successes accompany the failures.
+8. **Peer group**: accounts sharing similar functions and auth flows.
 
-Ví dụ, một batch job được cấu hình chạy mỗi 30 phút có thể tạo đều vài lỗi khi secret hết hạn; một portal công khai có traffic biến động theo ngày. Cần so **mức nền của đúng luồng** thay vì cộng mọi sự kiện rồi so với một trung bình chung.
+For example, a batch job running every 30 minutes can steadily emit errors when a secret expires; a public portal has diurnal traffic swings. Compare against **that specific flow's baseline** instead of summing everything against one global average.
 
-## 5. Các cách xác định spike
+## 5. Methods to Detect a Spike
 
-### Đếm theo cửa sổ
+### Windowed Counts
 
-Công thức đơn giản:
+Simple formula:
 
-[
-F_{w}(t)=#{	ext{failed auth events trong cửa sổ }[t-w,t]}
-]
+\[
+F_{w}(t)=\#\{\text{failed auth events in window }[t-w,t]\}
+\]
 
-Trong đó `w` là cửa sổ quan sát. Có thể so `F_w` với ngưỡng tuyệt đối hoặc baseline theo lịch sử.
+Where `w` is the observation window. Compare `F_w` against an absolute threshold or historical baseline.
 
-### Tỷ lệ thất bại
+### Failure Rate
 
-[
-R_{mathrm{fail}}=rac{	ext{failed attempts}}{	ext{total authentication attempts}}
-]
+\[
+R_{\mathrm{fail}}=\frac{\text{failed attempts}}{\text{total authentication attempts}}
+\]
 
-Tỷ lệ giúp phân biệt tăng do tổng traffic với tăng bất thường, nhưng **mẫu số quá nhỏ** sẽ gây nhiễu. Một tài khoản chỉ có hai lần đăng nhập và cả hai đều thất bại có tỷ lệ 100%, không nhất thiết là sự cố lớn.
+Rates separate traffic-volume growth from abnormal error surges, yet **small denominators** introduce noise. An account with two logins that both fail has a 100% rate without necessarily indicating a major incident.
 
-### Độ lệch baseline
+### Baseline Deviation
 
-Một cách minh họa là `observed / expected` hoặc điểm chuẩn hóa theo phân bố lịch sử. Cần xử lý **chu kỳ thời gian, outliers, drift và thiếu dữ liệu**. Không mặc định dữ liệu đăng nhập có phân bố chuẩn.
+Illustrative approaches include `observed / expected` or normalized scores against historical distributions. Account for **time cycles, outliers, drift, and missing data**. Never assume login data follows a normal distribution.
 
-### Unique accounts và unique sources
+### Unique Accounts and Unique Sources
 
 ```text
 failed_count
@@ -113,203 +113,203 @@ success_after_failures
 reason_code_distribution
 ```
 
-Hai cửa sổ cùng có 500 failures có thể hoàn toàn khác nhau: **một IP thử 500 account** và **một service account thử 500 lần** cần điều tra khác nhau.
+Two windows each showing 500 failures can be completely different: **one IP probing 500 accounts** vs **one service account failing 500 times** require different investigations.
 
-## 6. Ví dụ bộ ngưỡng minh họa
+## 6. Illustrative Threshold Framework
 
-| Điều kiện | Hướng diễn giải | Hành động ban đầu |
-| --- | --- | --- |
-| Nhiều failure trên một account trong thời gian ngắn | Credential guessing hoặc client cấu hình sai | Kiểm nguồn, loại account, logs |
-| Nhiều account từ cùng một source | Password spray nghi vấn | Correlate username dispersion và rate-limit |
-| Nhiều source thử cùng account | Distributed attack hoặc user có nhiều thiết bị lỗi | Phân tích IP/ASN/device và MFA |
-| Failure rate tăng cùng 5xx của IdP | Hạ tầng lỗi | Escalate availability và kiểm service health |
-| `invalid_client` sau deployment | Secret/client configuration drift | Tra change và rotation |
-| MFA deny tăng sau password successes | MFA fatigue hoặc push loop | Bảo vệ user và điều tra |
-| Account Leaver bị thử liên tục | Persistence attempt hoặc credential cũ | Đảm bảo deny và triage nguồn |
-| Failure kèm success sau nhiều attempts | Có thể đoán đúng credential | Ưu tiên điều tra success và session |
+| Condition | Interpretation Direction | Initial Action |
+|---|---|---|
+| Many failures on one account quickly | Suspected credential guessing or misconfigured client | Check source, account type, logs |
+| Many accounts from a single source | Suspected password spray | Correlate username dispersion and rate-limit |
+| Many sources probing one account | Distributed attack or user with multiple failing devices | Analyze IP/ASN/device and MFA |
+| Failure rate rises alongside IdP 5xx | Infrastructure error | Escalate availability and check service health |
+| `invalid_client` after deployment | Secret/client configuration drift | Check changes and rotations |
+| MFA denies rise after password successes | MFA fatigue or push loop | Protect user and investigate |
+| Leaver account repeatedly probed | Persistence attempt or stale cached credential | Confirm deny and triage source |
+| Failures followed by success | Possible successful credential guess | Prioritize investigating the success and session |
 
-**Không lấy các hàng này làm ngưỡng sản phẩm cố định.** Tổ chức phải điều chỉnh theo risk appetite, baseline, tài nguyên và chất lượng nguồn dữ liệu.
+**Do not treat these rows as fixed production thresholds.** Organizations must calibrate to risk appetite, baselines, resources, and data source quality.
 
-## 7. Sơ đồ luồng detection và phản ứng
+## 7. Detection and Response Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[IdP, RP, OAuth, VPN, PAM logs] --> B[Normalize reason và identity IDs]
-    B --> C[Window counts + behavior baseline]
+    A[IdP, RP, OAuth, VPN, PAM logs] --> B[Normalize reasons and identity IDs]
+    B --> C[Window counts + behavioral baselines]
     C --> D[Correlate source, subject, app, JML]
-    D --> E{Risk và evidence}
-    E -->|Config/availability issue| F[Service owner + incident vận hành]
+    D --> E{Risk and evidence}
+    E -->|Config/availability issue| F[Service owner + ops incident]
     E -->|Suspicious credential attack| G[Security triage + containment]
-    E -->|Không rõ| H[Investigate với SLA]
-    F --> I[Fix config / credential rotation / verify]
-    G --> J[Rate-limit, MFA protection, revoke khi cần]
-    H --> K[Enrichment và xác minh]
+    E -->|Unclear| H[Investigate with SLA]
+    F --> I[Fix config / rotate credential / verify]
+    G --> J[Rate-limit, MFA protection, revoke if needed]
+    H --> K[Enrichment and verification]
     I --> L[Readback + logs + closure]
     J --> L
     K --> L
 ```
 
-**Detection, triage, containment và verified closure là bốn giai đoạn khác nhau**. Một alert đã biến mất sau khi thay ngưỡng không chứng minh nguyên nhân đã được khắc phục.
+**Detection, triage, containment, and verified closure are four distinct phases.** An alert disappearing after raising a threshold does not prove the root cause was fixed.
 
-## 8. Các mẫu password spraying và credential stuffing
+## 8. Password Spraying and Credential Stuffing Patterns
 
-**Password spraying** thường nhắm nhiều account với số lần thử hạn chế trên từng account, nhằm tránh ngưỡng khóa theo người dùng. Vì thế detector chỉ đếm **failures trên một account** có thể bỏ sót.
+**Password spraying** typically targets many accounts with a limited number of tries per account to evade per-user lockout thresholds. Consequently, detectors counting only **failures per account** will miss it.
 
-Những dấu hiệu kết hợp:
-- Nhiều username khác nhau, failure reason tương tự.
-- Tần suất thử phân tán trong khoảng thời gian dài.
-- Một hoặc nhiều nguồn mạng có cấu trúc traffic liên quan.
-- Trùng ứng dụng/endpoint hoặc user-agent bất thường.
-- Thỉnh thoảng có success sau một chuỗi failures.
-- Nhiều account bị lockout cùng giai đoạn.
+Combined indicators:
+- Many distinct usernames sharing similar failure reasons.
+- Low-rate attempts spread over extended windows.
+- One or more network sources with correlated traffic structures.
+- Overlapping target apps/endpoints or unusual user-agents.
+- Occasional success after a string of failures.
+- Multiple accounts locking out in the same period.
 
-**Credential stuffing** có thể dùng cặp credential bị lộ và phân tán request qua nhiều nguồn. Phải kiểm tra cả **success bất thường**, session/token issued, hành vi sau login và MFA outcome; chỉ xem `LOGIN_FAILED` sẽ bỏ sót trường hợp attacker đăng nhập thành công ngay lần đầu.
+**Credential stuffing** may replay leaked credential pairs across distributed sources. Inspect both **unusual successes**, issued tokens/sessions, post-login actions, and MFA outcomes; watching `LOGIN_FAILED` alone misses attackers succeeding on the first try.
 
-Bài học phòng thủ không cần tạo traffic tấn công thật. Nên dùng log giả lập và môi trường kiểm thử được phép để đánh giá detector.
+Defensive training does not require generating real attack traffic. Use simulated logs and authorized test environments to evaluate detectors.
 
-## 9. MFA failed login spike
+## 9. MFA Failed Login Spikes
 
-MFA failures là tín hiệu khác password failures:
+MFA failures signal differently from password failures:
 
-| Hiện tượng | Giải thích có thể |
-| --- | --- |
-| Nhiều push bị từ chối | Người dùng không khởi tạo, push fatigue |
-| Nhiều prompt hết hạn | User mất thiết bị hoặc client loop |
-| OTP liên tục sai | Đồng hồ lệch, nhập sai hoặc phishing |
-| Passkey/WebAuthn thất bại | Origin mismatch, device/cert hoặc browser issue |
-| Enrollment thất bại tăng | Lỗi rollout hoặc recovery process |
-| MFA challenge thành công sau nhiều lần deny | Có thể user bị lừa xác nhận |
+| Phenomenon | Possible Explanation |
+|---|---|
+| Multiple pushes denied | User did not initiate, push fatigue |
+| Multiple prompts timed out | User lost device or client loop |
+| Repeated wrong OTP | Clock drift, typo, or phishing |
+| Passkey/WebAuthn failures | Origin mismatch, device/cert, or browser issue |
+| Rising enrollment failures | Rollout bug or recovery process issue |
+| MFA succeeds after many denials | User may have been tricked into approving |
 
-Khi nhiều push được gửi đến một tài khoản, cần **giảm nguy cơ MFA fatigue** và hướng dẫn người dùng xác minh yêu cầu trước khi chấp thuận. Không tự coi một lần MFA success là bằng chứng truy cập hợp lệ nếu có tín hiệu attacker nắm password.
+When many pushes hit an account, **mitigate MFA fatigue** and guide users to verify requests before approving. Do not treat an MFA success as proof of valid access if signals indicate the attacker holds the password.
 
-Với quyền privileged, có thể cần **phương thức chống phishing** và đánh giá session sau thành công. Không tiết lộ OTP/seed hoặc recovery code trong log/alert.
+For privileged rights, consider **phishing-resistant methods** and post-success session evaluation. Never expose OTPs/seeds or recovery codes in logs/alerts.
 
-## 10. OAuth client và service identity
+## 10. OAuth Clients and Service Identities
 
-Một service/machine identity không đăng nhập như người dùng. Failed token requests có thể tăng mạnh khi:
+Service/machine identities do not log in like humans. Failed token requests can spike when:
 
-- Client secret đã rotate nhưng ứng dụng giữ giá trị cũ.
-- Certificate client expired hoặc trust chain thay đổi.
-- Workload federation issuer/subject/audience không còn khớp.
-- Managed identity không còn liên kết với resource.
-- Authorization server thay endpoint hoặc policy.
-- CI/CD runner rollback về cấu hình cũ.
-- Một secret bị lộ và có người ngoài cố dùng.
-- Service principal đã retired nhưng job cũ vẫn chạy.
+- A client secret rotated yet the app holds the old value.
+- A client certificate expired or the trust chain changed.
+- Workload federation issuer/subject/audience no longer match.
+- A managed identity lost its resource binding.
+- The authorization server changed endpoints or policies.
+- A CI/CD runner rolled back to an old configuration.
+- A secret leaked and outsiders try using it.
+- A service principal retired yet old jobs keep running.
 
-**Không giải quyết `invalid_client` của bot bằng MFA push cho một nhân viên**. Cần xác định `clientId`, `workloadId`, owner, credential reference, deployment và token endpoint. Sau sửa lỗi, kiểm tra credential cũ không còn được sử dụng ngoài mục đích, role/ACL không vượt quyền, đồng thời không vô tình tái cấp principal đã retired.
+**Do not handle a bot's `invalid_client` by pushing MFA to an employee.** Identify `clientId`, `workloadId`, owner, credential reference, deployment, and token endpoint. After fixing, verify the old credential is no longer used outside purpose, roles/ACLs are not over-scoped, and retired principals are not accidentally re-provisioned.
 
-## 11. JML Joiner: spike khi onboarding
+## 11. JML Joiner: Spikes During Onboarding
 
-Trong **Joiner**, người dùng mới có thể gặp failures do chưa đăng ký MFA, nhập sai mật khẩu lần đầu, ngày hiệu lực chưa tới hoặc account chưa đồng bộ vào SaaS.
+During **Joiner**, new users can trigger failures from incomplete MFA enrollment, first-time password typos, pre-start-date attempts, or unsynced SaaS accounts.
 
-Cần phân biệt:
-1. **Login trước start date**: từ chối đúng chính sách, có thể nhiều lần do user thử.
-2. **MFA enrollment còn thiếu**: không được hạ bảo vệ một cách tùy tiện.
-3. **Provisioning delay**: account đích chưa sẵn sàng dù IdP đã có account.
-4. **Identity correlation mismatch**: tạo account sai hoặc duplicate.
-5. **Role not yet granted**: authorization deny không phải authn failure.
-6. **High-volume onboarding wave**: spike dự kiến sau đợt tuyển dụng lớn.
+Distinguish:
+1. **Login before start date**: proper policy denial, potentially repeated as users try.
+2. **Missing MFA enrollment**: never weaken protections arbitrarily.
+3. **Provisioning delay**: target account unready despite IdP account existing.
+4. **Identity correlation mismatch**: wrong or duplicate account created.
+5. **Role not yet granted**: authorization deny, not authn failure.
+6. **High-volume onboarding wave**: expected spike after large hiring cohorts.
 
-Cần lưu HR effective date, provisioning operation, IdP status và target readback. **Không tự mở quyền trước ngày hiệu lực để làm giảm số login failed**.
+Store HR effective dates, provisioning operations, IdP status, and target readback. **Never unlock permissions prior to effective dates just to reduce failed login counts.**
 
-## 12. JML Mover: spike sau thay vai trò
+## 12. JML Mover: Spikes After Role Transfers
 
-Khi người dùng đổi nhóm hoặc ứng dụng:
-- Group/role cũ bị thu hồi, gây một số request bị từ chối đúng.
-- App vẫn cấu hình SSO cũ hoặc không nhận claim mới.
-- Session cũ bị yêu cầu re-authentication.
-- Quyền mới chưa propagate qua SCIM connector.
-- Conditional access thay đổi do cấp thiết bị hoặc phạm vi.
+When users change groups or apps:
+- Old groups/roles revoke, causing legitimate rejections on some requests.
+- App retains old SSO config or misses new claims.
+- Old sessions require re-authentication.
+- New permissions have not yet propagated through SCIM connectors.
+- Conditional access shifts due to device tier or scope.
 
-Nếu nhiều người cùng Mover trong tái tổ chức và login failures tăng, cần kiểm **mapping và policy version**, không ngay lập tức kết luận bị tấn công.
+If many Movers trigger rising login failures during a reorganization, inspect **mappings and policy versions** before jumping to an attack verdict.
 
-Tuy nhiên **Mover còn truy cập được quyền cũ là một anomaly khác cần điều tra**. Nếu ERP API vẫn `PERMIT invoice.approve` sau khi người đó rời Finance, thành công đăng nhập không phải tín hiệu tốt; phải theo dõi authorization ở resource server và xử lý **residual entitlements**.
+However, **Movers still accessing old permissions is a separate anomaly requiring investigation**. If the ERP API still returns `PERMIT invoice.approve` after someone leaves Finance, login success is not reassuring; monitor authorization at resource servers and clean up **residual entitlements**.
 
-## 13. JML Leaver: thất bại có thể là kiểm soát đúng
+## 13. JML Leaver: Failures May Indicate Working Controls
 
-Một Leaver không còn đăng nhập được thường là kết quả mong muốn. Nhưng chuỗi thử liên tục sau ngày nghỉ có thể phản ánh:
-- Người cũ cố truy cập.
-- Thiết bị/app còn credential lưu tự động.
-- Job cũ dùng account cá nhân.
-- Attacker có credential đã lộ.
-- Dữ liệu lifecycle hoặc account correlation sai.
+A Leaver unable to log in is usually the desired outcome. Yet persistent attempts post-departure can indicate:
+- Former employee attempting access.
+- Devices/apps holding cached auto-login credentials.
+- Old jobs using personal accounts.
+- Attackers holding leaked credentials.
+- Wrong lifecycle data or account correlation.
 
-Các bài kiểm tra cần phối hợp:
-- IdP deny new login.
-- Refresh token không cấp access token mới trái policy.
-- RP/local session không thực hiện tác vụ đã mất quyền.
-- Account phụ/privileged và API key cá nhân được xử lý.
-- SCIM disable và gỡ entitlement ở target được readback.
-- API negative authorization test theo SLA.
+Coordinated checks:
+- IdP denies new logins.
+- Refresh tokens do not mint new access tokens against policy.
+- RP/local sessions cannot execute revoked operations.
+- Secondary/privileged accounts and personal API keys are handled.
+- SCIM disable and target entitlement removal read back.
+- API negative authorization tests per SLA.
 
-**SCIM `active=false` không chứng minh mọi session và access token đã chết**. Sau Leaver, điều quan trọng không chỉ là **thất bại đăng nhập mới** mà còn là **không còn quyền truy cập runtime trái chính sách**.
+**SCIM `active=false` does not prove all sessions and access tokens are dead.** Post-Leaver, what matters is not merely **new login failures** but **zero remaining out-of-policy runtime access**.
 
-## 14. Account lockout và rủi ro denial-of-service
+## 14. Account Lockout and Denial-of-Service Risks
 
-Lockout là một cơ chế chống đoán mật khẩu nhưng có thể bị lạm dụng để **khóa hàng loạt user hợp lệ**. Khi detector thấy failed login spike:
+Lockout counters password guessing yet can be abused to **lock out legitimate users en masse**. When detectors spot a failed login spike:
 
-1. Xác định lockout có tăng và tác động tới ai.
-2. Phân biệt credential attack với lỗi ứng dụng dùng credential cũ.
-3. Kiểm chính sách rate limiting, CAPTCHA/challenge nếu phù hợp.
-4. Bảo vệ tài khoản đặc quyền và đường khôi phục khẩn cấp.
-5. Tránh tự động khóa thêm toàn bộ danh tính theo một IP dùng chung.
-6. Xem xét step-up hoặc phishing-resistant authentication.
-7. Có quy trình phục hồi account an toàn, chống social engineering.
-8. Đo ảnh hưởng tới người dùng và dịch vụ.
+1. Check whether lockouts are rising and who is impacted.
+2. Separate credential attacks from misconfigured apps using old secrets.
+3. Review rate limiting and CAPTCHA/challenges where appropriate.
+4. Protect privileged accounts and emergency recovery paths.
+5. Avoid automatically locking all identities behind a shared IP.
+6. Consider step-up or phishing-resistant authentication.
+7. Maintain secure account recovery resistant to social engineering.
+8. Measure impact on users and services.
 
-**Không cố định một ngưỡng lockout cho mọi tài khoản.** Độ nhạy cần dựa trên loại identity, ứng dụng và threat model. Account machine dùng bởi nhiều job cần phương án bảo vệ khác account người dùng.
+**Do not fix one lockout threshold for every account.** Sensitivity depends on identity type, app, and threat model. Machine accounts serving many jobs require different protections from human accounts.
 
-## 15. Liên hệ với adaptive authentication
+## 15. Link to Adaptive Authentication
 
-Failed login spike có thể là một tín hiệu của **risk-based/adaptive authentication**, nhưng không tự quyết định toàn bộ kết quả.
+A failed login spike can feed **risk-based/adaptive authentication**, yet should not dictate the entire outcome alone.
 
-Ví dụ:
-- Risk thấp, một số lần gõ sai: có thể cho thử lại với bảo vệ giới hạn.
-- Thử từ thiết bị mới và nhiều MFA deny: yêu cầu step-up, cảnh báo hoặc block theo policy.
-- Account bị khóa/Leaver: deny vì lifecycle, không cho MFA hợp thức hóa.
-- Một IP sau NAT có nhiều người dùng: cần kiểm source quality trước block.
-- Service account có `invalid_client`: điều tra secret/trust, không dùng human challenge.
+Examples:
+- Low risk, a few typos: allow retries within bounded protections.
+- Attempt from new device with multiple MFA denials: require step-up, alert, or block per policy.
+- Locked/Leaver account: deny on lifecycle; never let MFA validate it.
+- Shared NAT IP with many users: verify source quality before blocking.
+- Service account with `invalid_client`: investigate secret/trust; no human challenge.
 
-**Adaptive authentication không thay thế RBAC/ABAC**. Ngay cả khi login thành công sau step-up, API vẫn phải từ chối action không có quyền.
+**Adaptive authentication does not replace RBAC/ABAC.** Even when step-up succeeds, APIs must still reject unauthorized actions.
 
-## 16. Identity correlation và vấn đề nhầm nguồn
+## 16. Identity Correlation and Source Confusion
 
-Một người có thể có:
-- Account thường và account privileged.
-- Local SaaS user và IdP identity.
-- Account contractor và partner liên quan.
-- Nhiều session trên thiết bị khác nhau.
+One person may hold:
+- Standard and privileged accounts.
+- Local SaaS user and IdP identity.
+- Related contractor and partner accounts.
+- Multiple sessions across devices.
 
-Không nên ghép chỉ bằng display name hoặc email nếu ID có thể đổi/tái sử dụng. Các khóa tốt gồm **issuer, tenant, source account ID, normalized identity ID, client ID và event time**.
+Never match solely on display name or email if IDs can change or recycle. Better keys include **issuer, tenant, source account ID, normalized identity ID, client ID, and event time**.
 
-Với nguồn login failed, **username do người gửi request nhập có thể không tương ứng người sở hữu thật**. Không quy trách nhiệm cho nhân viên chỉ vì tên họ được thử trong các request thất bại. Cần phân biệt **claimed identifier** và **authenticated subject**; nhiều failure xảy ra khi chưa biết danh tính đã được chứng thực.
+For failed logins, **the username entered by the requester may not belong to the true owner**. Never blame employees simply because their names appear in failed requests. Distinguish **claimed identifier** from **authenticated subject**; many failures occur before any identity is verified.
 
-## 17. Event schema và mẫu log
+## 17. Event Schema and Log Example
 
-Một record chuẩn hóa nên có:
+A normalized record should contain:
 
-| Field | Ý nghĩa |
-| --- | --- |
-| `eventId` | ID độc nhất, chống duplicate |
-| `eventTime`, `ingestedAt` | Thời điểm sự kiện và nhận log |
-| `sourceSystem`, `authFlow` | IdP, SSO, OAuth, VPN, app local |
-| `claimedAccountRef` | Tham chiếu username được thử |
-| `resolvedSubjectId` | Identity ID nếu ánh xạ chắc chắn |
-| `clientId`, `workloadId` | Client hoặc workload nếu là máy |
-| `tenantId`, `environment` | Ranh giới truy cập |
-| `sourceNetworkRef` | Metadata mạng giảm nhạy cảm |
-| `deviceRef` | Metadata thiết bị nếu có |
+| Field | Meaning |
+|---|---|
+| `eventId` | Unique ID, deduplication |
+| `eventTime`, `ingestedAt` | Event occurrence and log ingestion times |
+| `sourceSystem`, `authFlow` | IdP, SSO, OAuth, VPN, local app |
+| `claimedAccountRef` | Reference to attempted username |
+| `resolvedSubjectId` | Identity ID if reliably mapped |
+| `clientId`, `workloadId` | Client or workload if machine |
+| `tenantId`, `environment` | Access boundaries |
+| `sourceNetworkRef` | Minimized network metadata |
+| `deviceRef` | Device metadata if available |
 | `failureCategory` | Bad credential, MFA, policy, outage |
-| `reasonCode` | Mã chi tiết nội bộ |
-| `mfaOutcome` | Challenge result nếu liên quan |
-| `policyVersion` | Rule xác thực đang áp dụng |
-| `sessionRef`, `requestId` | Correlation đã che |
-| `lifecycleState` | Joiner, Mover, Leaver hoặc Active |
-| `riskTier` | Mức ưu tiên theo policy |
-| `correlationId` | Liên kết log xuyên nguồn |
+| `reasonCode` | Internal detail code |
+| `mfaOutcome` | Challenge result if relevant |
+| `policyVersion` | Enforced authentication rule |
+| `sessionRef`, `requestId` | Redacted correlation |
+| `lifecycleState` | Joiner, Mover, Leaver, or Active |
+| `riskTier` | Policy-defined priority level |
+| `correlationId` | Cross-source log linkage |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -328,30 +328,30 @@ Ví dụ:
 }
 ```
 
-Dữ liệu hoàn toàn **minh họa**. Không log password người dùng đã thử, OTP, token, cookie hoặc secret. Việc `resolvedSubjectId=null` có thể là thiết kế đúng khi request chưa chứng minh được identity.
+Data is purely **illustrative**. Never log attempted passwords, OTPs, tokens, cookies, or secrets. `resolvedSubjectId=null` can be right by design when a request has not proved an identity.
 
-## 18. Correlation giữa login failures và successes
+## 18. Correlating Login Failures and Successes
 
-**Thành công ngay sau nhiều thất bại** có thể là tín hiệu nguy hiểm hơn việc chỉ thấy thất bại liên tục. Một quy trình điều tra cần:
+**Success immediately following many failures** can be a higher-risk signal than failures alone. Investigation steps:
 
-1. Tìm failures theo actor/claimed account/source/context.
-2. Kiểm success gần đó với **ID danh tính đã xác thực**.
-3. Xác định MFA success, device trust, session issuance.
-4. Kiểm hành động ngay sau success: role change, secret read, data export.
-5. So sánh source/user-agent nhưng không coi chúng là identity proof.
-6. Xem event risk, conditional access và token grant.
-7. Đối chiếu known maintenance/onboarding/rotation event.
-8. Nếu compromise có căn cứ, xử lý session/token và credential.
-9. Ghi bằng chứng và thông báo đúng owner/incident commander.
+1. Find failures by actor/claimed account/source/context.
+2. Check nearby successes using **authenticated identity IDs**.
+3. Check MFA success, device trust, and session issuance.
+4. Inspect post-success actions: role changes, secret reads, data exports.
+5. Compare sources/user-agents without treating them as identity proof.
+6. Check event risk, conditional access, and token grants.
+7. Cross-reference known maintenance/onboarding/rotation events.
+8. If compromise is substantiated, handle sessions/tokens and credentials.
+9. Record evidence and notify owners/incident commanders.
 
-Không tự quy kết success là của attacker chỉ vì xảy ra sau failures; có thể user thật đã đăng nhập sau khi gõ sai. Triage cần **độ tin cậy nguồn và dấu vết hành vi hậu đăng nhập**.
+Do not automatically attribute a post-failure success to an attacker; a real user may have succeeded after a typo. Triage requires **source trust and post-login behavioral traces**.
 
-## 19. SQL minh họa phát hiện thất bại tăng
+## 19. Illustrative SQL for Detecting Rising Failures
 
-Giả định warehouse lưu bảng `authentication_events` đã được chuẩn hóa:
+Assume a warehouse stores normalized table `authentication_events`:
 
 ```sql
--- SQL minh họa, cú pháp cửa sổ thời gian tùy hệ quản trị.
+-- Illustrative SQL; window syntax varies by database engine.
 SELECT
     source_system,
     tenant_id,
@@ -365,9 +365,9 @@ WHERE outcome = 'FAILURE'
 GROUP BY source_system, tenant_id;
 ```
 
-Kết quả phải được so với baseline cho **cùng application, tenant, time slice và event category**. Ngưỡng được cấu hình theo rủi ro và đủ dữ liệu lịch sử, không lấy một con số cố định tùy ý.
+Compare results against baselines for the **same application, tenant, time slice, and event category**. Thresholds are configured by risk with adequate historical data rather than arbitrary fixed numbers.
 
-Một truy vấn để phát hiện nguồn thử nhiều account:
+Query detecting sources probing multiple accounts:
 
 ```sql
 SELECT
@@ -384,101 +384,101 @@ GROUP BY source_system, source_network_ref
 HAVING COUNT(DISTINCT claimed_account_ref) >= :account_threshold;
 ```
 
-Dù hữu ích để tạo alert, cùng một IP có thể là **NAT/proxy của nhiều user hợp lệ**. Cần xem thiết bị, client, thời gian, reputation và rate pattern trước khi quyết định chặn.
+While useful for alerting, one IP may be a **NAT/proxy shared by many legitimate users**. Inspect devices, clients, timing, reputation, and rate patterns before blocking.
 
-## 20. Phân biệt attack với lỗi cấu hình
+## 20. Distinguishing Attacks from Configuration Errors
 
-| Dấu hiệu | Nghi attack | Nghi configuration/availability |
-| --- | --- | --- |
-| Nhiều username, credential failures | Password spraying/stuffing | Hiếm hơn |
-| Một service client, `invalid_client` liên tục | Key bị lộ và dùng thử | Secret/certificate không khớp |
-| Spike ngay sau deployment | Có thể bị khai thác cùng thời điểm | Mapping/redirect/secret rotation lỗi |
-| Nhiều 5xx/timeout ở IdP | Có thể là DoS | Dịch vụ mất khả dụng |
-| MFA denied nhiều trên một user | MFA fatigue đáng nghi | App loop hoặc người dùng thao tác lặp |
-| Nhiều source phân tán thử một user | Distributed guessing | Nhiều client lưu password cũ |
-| Success + đổi MFA/role nhanh | Account takeover đáng nghi | Change hợp lệ có thể xảy ra |
-| Ticket thay SSO metadata cùng thời điểm | Có thể trùng hợp | Gợi ý federation misconfiguration |
+| Indicator | Suspected Attack | Suspected Config/Availability |
+|---|---|---|
+| Many usernames, credential failures | Password spraying/stuffing | Less common |
+| One service client, continuous `invalid_client` | Leaked key being probed | Mismatched secret/certificate |
+| Spike right after deployment | Potential simultaneous exploit | Mapping/redirect/secret rotation bug |
+| Many 5xx/timeouts at IdP | Potential DoS | Service unavailability |
+| Many MFA denials on one user | Suspected MFA fatigue | App loop or repeated user clicks |
+| Distributed sources probing one user | Distributed guessing | Multiple clients caching old password |
+| Success + rapid MFA/role changes | Suspected account takeover | Legitimate changes can occur |
+| SSO metadata change ticket at same time | Possible coincidence | Suggests federation misconfiguration |
 
-**Sự trùng thời gian với change không chứng minh change là nguyên nhân**. Cần kiểm tra before/after, failure reason, affected population và bằng chứng từ hệ thống thực thi.
+**Temporal coincidence with a change does not prove the change caused it.** Verify before/after states, failure reasons, affected populations, and execution-system evidence.
 
-## 21. Triage playbook theo bước
+## 21. Step-by-Step Triage Playbook
 
 ```mermaid
 flowchart TD
-    A[Alert: Failed login spike] --> B[Kiểm log coverage, timestamp, duplicate]
-    B --> C[Phân tách app, reason, identity type, nguồn]
+    A[Alert: Failed login spike] --> B[Verify log coverage, timestamps, duplicates]
+    B --> C[Separate app, reason, identity type, source]
     C --> D[Correlate baseline, changes, JML, MFA]
-    D --> E{Dấu hiệu compromise đáng tin?}
-    E -->|Có| F[Contain theo incident runbook]
-    E -->|Không, lỗi hệ thống| G[Service owner xử lý config/outage]
-    E -->|Chưa rõ| H[Investigate có owner và SLA]
-    F --> I[Revoke session/credential, bảo vệ account]
-    G --> J[Fix và verify authentication]
-    H --> K[Thu thập tín hiệu bổ sung]
-    I --> L[Target readback và negative test]
+    D --> E{Credible compromise indicators?}
+    E -->|Yes| F[Contain per incident runbook]
+    E -->|No, system fault| G[Service owner fixes config/outage]
+    E -->|Unclear| H[Investigate with owner and SLA]
+    F --> I[Revoke sessions/credentials, protect account]
+    G --> J[Fix and verify authentication]
+    H --> K[Gather additional signals]
+    I --> L[Target readback and negative tests]
     J --> L
     K --> L
     L --> M[Audit, lessons learned, tuning]
 ```
 
-**Bước 1 — Xác nhận spike thực:** kiểm dữ liệu có bị gửi trùng, ingestion replay hoặc backfill không. Phân biệt event time và ingestion time.
+**Step 1 — Confirm a real spike:** check for duplicate deliveries, ingestion replays, or backfills. Separate event time from ingestion time.
 
-**Bước 2 — Tách nhóm lỗi:** bad credentials, MFA, policy denial, federation hay infrastructure. Một số provider ghi `SIGN_IN_FAILURE` cho các điều kiện khác nhau.
+**Step 2 — Split error categories:** bad credentials, MFA, policy denials, federation, or infrastructure. Some providers emit `SIGN_IN_FAILURE` across different conditions.
 
-**Bước 3 — Correlate nguồn và đối tượng:** unique accounts, IP/ASN, device, client ID, privileged status, tenant và workload owner.
+**Step 3 — Correlate sources and targets:** unique accounts, IP/ASN, devices, client IDs, privileged status, tenants, and workload owners.
 
-**Bước 4 — Kiểm thay đổi hợp lệ:** deployment, password/secret rotation, conditional access, federation metadata, onboarding wave, JML.
+**Step 4 — Check legitimate changes:** deployments, password/secret rotations, conditional access, federation metadata, onboarding waves, JML.
 
-**Bước 5 — Xác minh quyền và hoạt động:** có session mới, role grant, token issuance, data access hay không.
+**Step 5 — Verify permissions and activity:** any new sessions, role grants, token issuances, or data accesses?
 
-**Bước 6 — Chọn hành động:** containment bảo mật, sửa config, tăng challenge hoặc theo dõi. Không phá dịch vụ quan trọng khi chưa cân nhắc blast radius, trừ trường hợp cần chặn nguy cơ cấp bách.
+**Step 6 — Choose action:** security containment, config fix, stronger challenges, or monitoring. Avoid breaking critical services without evaluating blast radius unless stopping an urgent threat.
 
-**Bước 7 — Verify closure:** xác nhận nguồn failure trở về trạng thái thích hợp, không có quyền tồn dư và evidence đã được bảo toàn.
+**Step 7 — Verify closure:** confirm failure sources normalized, no residual access exists, and evidence is preserved.
 
-## 22. Những biện pháp phòng thủ phù hợp
+## 22. Appropriate Defensive Measures
 
-Có thể phối hợp:
-- Rate limiting theo **source, account, client và endpoint**, có cân nhắc shared IP.
-- Chống password spray bằng phân tích **nhiều account trên cùng chiến dịch**.
-- Phishing-resistant MFA, nhất là tài khoản privileged.
-- Adaptive authentication theo rủi ro thiết bị/phiên.
-- Bảo vệ MFA challenge khỏi spam/fatigue.
-- Khóa account theo chính sách có cân nhắc DoS.
-- Bảo vệ OAuth client credentials và rotation an toàn.
-- Giới hạn scope/token lifetime và xử lý revoked sessions.
-- Alert thành công đăng nhập bất thường cùng privilege changes.
-- Đối soát trạng thái JML và entitlement tại ứng dụng.
-- Quy trình recovery đáng tin khi user bị khóa nhầm.
+Combine:
+- Rate limiting by **source, account, client, and endpoint**, accounting for shared IPs.
+- Password spray defenses analyzing **cross-account campaign patterns**.
+- Phishing-resistant MFA, especially for privileged accounts.
+- Adaptive authentication based on device/session risk.
+- Protecting MFA challenges against spam/fatigue.
+- Policy-driven account lockouts factoring in DoS risks.
+- Protecting OAuth client credentials and safe rotations.
+- Limiting scopes/token lifetimes and handling revoked sessions.
+- Alerting on unusual login successes paired with privilege changes.
+- Reconciling JML status and entitlements at applications.
+- Trusted recovery workflows when users are locked out erroneously.
 
-**Không áp dụng cùng biện pháp cho human và non-human account**. Việc khóa một service principal dùng bởi payment processing có thể ngừng giao dịch; nếu credential bị chiếm, cần chặn phù hợp và triển khai identity thay thế có kiểm soát.
+**Do not apply identical controls to human and non-human accounts.** Locking a service principal used by payment processing can halt transactions; if compromised, apply targeted blocks and deploy a controlled replacement identity.
 
-## 23. Kiểm thử detection bằng dữ liệu tổng hợp
+## 23. Testing Detections with Synthetic Data
 
-Một bộ test cần có cả **positive, negative và availability cases**:
+A test suite needs **positive, negative, and availability cases**:
 
-| Kịch bản | Kỳ vọng |
-| --- | --- |
-| Nhiều failures trên một account | Nhận biết account-targeted guessing hoặc config loop |
-| Một IP thử nhiều account | Detector phát hiện source dispersion |
-| Nhiều IP thử một account | Correlate distributed attempt |
-| Failures tăng tỷ lệ thuận traffic hợp lệ | Không alert sai chỉ vì tổng request tăng |
-| Mọi request lỗi 5xx sau IdP outage | Phân loại availability |
-| OAuth client sai secret sau rotation | Nhận diện workload/config issue |
-| MFA deny tăng, password success trước đó | Triage MFA fatigue |
-| Success sau nhiều failures | Correlate hoạt động hậu đăng nhập |
-| Joiner chưa đến ngày hiệu lực | Deny theo lifecycle, không tự mở quyền |
-| Mover đổi SSO group | Kiểm mapping, không giữ role cũ |
-| Leaver tiếp tục cố login | Login Deny, kiểm session cũ |
-| VPN dùng chung IP | Giảm false positive bằng device/context |
-| Log collector gửi duplicate | Deduplication theo event ID |
-| Event đến trễ | Dùng event time, biết ingestion lag |
-| Service account retired vẫn xin token | Alert và revoke đúng issuer |
-| User chỉ có login Deny nhưng API vẫn Permit bằng token cũ | Detect residual access qua authorization log |
-| Detection engine mất nguồn | Alert telemetry gap thay vì kết luận không có attack |
+| Scenario | Expectation |
+|---|---|
+| Multiple failures on one account | Recognize account-targeted guessing or config loop |
+| One IP probing many accounts | Detector identifies source dispersion |
+| Many IPs probing one account | Correlate distributed attempts |
+| Failures scale proportionally with valid traffic | Avoid false alerts solely from total request growth |
+| All requests fail 5xx after IdP outage | Classify as availability |
+| OAuth client uses wrong secret post-rotation | Identify workload/config issue |
+| MFA denials rise after prior password success | Triage MFA fatigue |
+| Success after multiple failures | Correlate post-login activity |
+| Joiner before effective date | Deny per lifecycle, do not unlock early |
+| Mover switches SSO group | Check mappings, do not keep old role |
+| Leaver keeps trying to log in | Deny login, check old sessions |
+| VPN shares an IP | Reduce false positives via device/context |
+| Log collector sends duplicates | Deduplicate by event ID |
+| Delayed event arrives | Use event time, recognize ingestion lag |
+| Retired service account still requests tokens | Alert and revoke at issuer |
+| User only gets login Deny yet API still Permits old token | Detect residual access via authorization logs |
+| Detection engine loses a source | Alert telemetry gap instead of assuming zero attacks |
 
-Các test nên dùng **test identities và synthetic logs**, không tổ chức password spraying thực lên hệ thống sản xuất hoặc người dùng thật.
+Tests should use **test identities and synthetic logs**, never running live password spraying against production or real users.
 
-## 24. Pseudocode phát hiện một spike
+## 24. Pseudocode for Detecting a Spike
 
 ```text
 for each (source_system, tenant, auth_flow, failure_category):
@@ -505,123 +505,123 @@ for each (source_system, tenant, auth_flow, failure_category):
         route_to_triage(alert)
 ```
 
-Đây là **giả mã**, không phải implementation production. Hệ thống thật cần xử lý nguồn log không đầy đủ, khoảng thời gian không có dữ liệu, event duplication, timezone, sampling, high-cardinality và threshold tuning.
+This is **pseudocode**, not a production implementation. Real systems must handle incomplete logs, zero-data intervals, event duplication, timezones, sampling, high cardinality, and threshold tuning.
 
-## 25. Liên kết với RBAC/ABAC và quyền tồn dư
+## 25. Connection to RBAC/ABAC and Residual Access
 
-**Failed login spike phát hiện dấu hiệu ở lớp authentication**; nó không chứng minh một tài khoản có hoặc không có authorization.
+**Failed login spikes detect signals at the authentication layer**; they do not prove whether an account holds or lacks authorization.
 
-Ví dụ:
-- User đăng nhập thất bại nhiều lần vì password sai: AuthN failure.
-- User đăng nhập thành công nhưng không có role `invoice.approve`: AuthZ Deny.
-- User Leaver không đăng nhập mới được nhưng vẫn có RP session: có thể còn AuthZ Permit.
-- Một service identity không xin được token mới nhưng API vẫn chấp nhận access token cũ: cửa sổ quyền tồn dư.
-- Account được gỡ group IdP nhưng ứng dụng vẫn có direct role: provisioning/authorization drift.
+Examples:
+- User fails login repeatedly for bad password: AuthN failure.
+- User logs in successfully yet lacks `invoice.approve`: AuthZ Deny.
+- Leaver user cannot log in anew yet still holds an RP session: potential AuthZ Permit.
+- Service identity cannot mint a new token yet API accepts an old access token: residual access window.
+- Account removed from IdP group yet app retains a direct role: provisioning/authorization drift.
 
-Để khép kín kiểm soát cần kiểm **IdP login, refresh/token, RP session, SCIM/target readback, effective RBAC/ABAC permission và API negative authorization test**. Không kết luận tài khoản đã an toàn chỉ vì số failed logins giảm.
+Closing the control requires checking **IdP logins, refreshes/tokens, RP sessions, SCIM/target readback, effective RBAC/ABAC permissions, and API negative authorization tests**. Never conclude an account is safe merely because failed logins dropped.
 
-## 26. Audit evidence và bảo vệ riêng tư
+## 26. Audit Evidence and Privacy Protection
 
-Một case nên lưu:
+A case should store:
 
-| Trường | Mục đích |
-| --- | --- |
-| `caseId`, `alertId` | Liên kết cảnh báo và điều tra |
-| `detectionRuleVersion` | Tái dựng điều kiện phát hiện |
-| `timeWindow`, `baselineReference` | Chứng minh spike |
-| `failureCategories` | Lý do thất bại |
-| `affectedAccountRefs` | Phạm vi chủ thể được bảo vệ |
-| `sourcesSummary` | IP/ASN/device metadata theo chính sách |
-| `JMLEventRefs` | Liên kết Joiner/Mover/Leaver nếu có |
-| `change/incidentRefs` | Thay đổi hoặc sự cố liên quan |
-| `triageDecision` | Attack/config/unknown và độ tin cậy |
-| `containmentActions` | Quyết định chặn, rotate, step-up |
-| `verificationEvidence` | Readback, login tests, API Deny |
-| `owner`, `deadline`, `closedAt` | Trách nhiệm và kết quả |
+| Field | Purpose |
+|---|---|
+| `caseId`, `alertId` | Links alert and investigation |
+| `detectionRuleVersion` | Reconstructs detection criteria |
+| `timeWindow`, `baselineReference` | Proves the spike |
+| `failureCategories` | Failure reasons |
+| `affectedAccountRefs` | Protected subject scope |
+| `sourcesSummary` | Policy-compliant IP/ASN/device metadata |
+| `JMLEventRefs` | Joiner/Mover/Leaver linkage if any |
+| `change/incidentRefs` | Related changes or incidents |
+| `triageDecision` | Attack/config/unknown and confidence |
+| `containmentActions` | Block, rotate, step-up decisions |
+| `verificationEvidence` | Readback, login tests, API Denies |
+| `owner`, `deadline`, `closedAt` | Accountability and outcome |
 
-Cần áp dụng **data minimization, access control, encryption, retention và log integrity**. Không đưa credential thô, access token, refresh token, cookie hoặc OTP vào log/case. Username được thử chưa chắc là identity đã chứng thực, vì vậy tránh định danh sai người trong báo cáo.
+Apply **data minimization, access control, encryption, retention, and log integrity**. Never include raw credentials, access tokens, refresh tokens, cookies, or OTPs in logs/cases. Attempted usernames may not match verified identities, so avoid misattributing individuals in reports.
 
-## 27. Chỉ số vận hành
+## 27. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| **Failed login rate** | Tỷ lệ thất bại theo app/luồng |
-| **Spike detection coverage** | Tỷ lệ hệ thống có telemetry tương ứng |
-| **Time to detect** | Độ trễ sự kiện tới alert |
-| **Time to triage** | Độ trễ có người xác minh |
-| **True-positive rate** | Tỷ lệ alert có giá trị theo kết luận |
-| **False-positive rate** | Mức báo động sai |
-| **Unique targeted accounts** | Độ rộng user population bị thử |
-| **Successful logins after failures** | Nhóm cần điều tra takeover |
-| **MFA failure/deny trend** | MFA fatigue hoặc lỗi |
-| **Lockout impact** | Tài khoản hợp lệ bị gián đoạn |
-| **Service credential drift** | Job dùng secret/trust cũ |
-| **Leaver access anomalies** | Sự kiện truy cập ngoài lifecycle |
-| **Log ingestion lag** | Độ trễ nguồn bằng chứng |
-| **Verified containment rate** | Tỷ lệ case có bằng chứng chặn thực tế |
+| Metric | Meaning |
+|---|---|
+| **Failed login rate** | Failure ratio per app/flow |
+| **Spike detection coverage** | Share of systems with corresponding telemetry |
+| **Time to detect** | Event-to-alert latency |
+| **Time to triage** | Latency until human verification |
+| **True-positive rate** | Share of alerts validated useful |
+| **False-positive rate** | False alarm level |
+| **Unique targeted accounts** | Breadth of probed user population |
+| **Successful logins after failures** | Priority group for takeover investigation |
+| **MFA failure/deny trend** | MFA fatigue or errors |
+| **Lockout impact** | Disrupted legitimate accounts |
+| **Service credential drift** | Jobs using stale secrets/trusts |
+| **Leaver access anomalies** | Out-of-lifecycle access events |
+| **Log ingestion lag** | Evidence source latency |
+| **Verified containment rate** | Share of cases with proof of actual blocking |
 
-Một môi trường tăng user traffic có thể tăng tổng failures nhưng **không tăng rủi ro theo cùng tỷ lệ**. Cần phân tích số lượng, tỷ lệ, đối tượng, bối cảnh và kết quả điều tra.
+An environment growing in user traffic may increase total failures without **increasing risk proportionally**. Analyze volume, rates, targets, context, and investigation results together.
 
-## 28. Sai lầm thường gặp
+## 28. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
-| --- | --- | --- |
-| Đếm mọi 401 là mật khẩu sai | Trộn API token, authn và authz | Phân loại endpoint/reason |
-| Một ngưỡng cho mọi ứng dụng | False positives/negatives | Baseline theo context |
-| Chỉ đo failures/account | Bỏ password spraying nhiều user | Unique account/source correlation |
-| Chỉ xem failures | Bỏ success sau tấn công | Correlate session/token/role |
-| Coi IP mới là attacker | Khóa nhầm user đi VPN | Device/MFA/change context |
-| Không xét deployment | Secret rotation lỗi thành alert tấn công | Change correlation |
-| Nhầm claimed username với authenticated subject | Gán trách nhiệm sai | Stable identity mapping và confidence |
-| Chặn cả NAT source | Gián đoạn hàng loạt | Rate limit/phân tích đa chiều |
-| Không theo dõi service accounts | Bỏ `invalid_client` và secret drift | Machine identity monitoring |
-| Coi SCIM status là runtime deny | Leaver session còn quyền | Target authorization tests |
-| Bỏ event trễ/trùng | Spike giả hoặc đếm sai | Event ID + event time |
-| Không giám sát log gap | Missed detection | Collector health monitoring |
-| Ghi password/token vào log | Lộ credential | Redaction và access control |
-| Đóng case khi alert tự hết | Không biết đã chặn nguy cơ chưa | Verified closure |
+| Mistake | Consequence | Remedy |
+|---|---|---|
+| Counting every 401 as bad password | Mixes API tokens, authn, and authz | Classify by endpoint/reason |
+| One threshold for every app | False positives/negatives | Context-specific baselines |
+| Measuring failures/account only | Misses multi-user password spraying | Unique account/source correlation |
+| Looking at failures only | Misses post-attack successes | Correlate sessions/tokens/roles |
+| Treating new IPs as attackers | Locks out VPN users | Device/MFA/change context |
+| Ignoring deployments | Secret rotation bug becomes attack alert | Change correlation |
+| Confusing claimed username with authenticated subject | Wrongful attribution | Stable identity mapping and confidence |
+| Blocking entire NAT sources | Mass disruption | Rate limiting/multi-dimensional analysis |
+| Ignoring service accounts | Misses `invalid_client` and secret drift | Machine identity monitoring |
+| Treating SCIM status as runtime deny | Leaver sessions retain rights | Target authorization tests |
+| Ignoring delayed/duplicate events | Fake spikes or miscounts | Event ID + event time |
+| Not monitoring log gaps | Missed detections | Collector health monitoring |
+| Logging passwords/tokens | Credential leakage | Redaction and access control |
+| Closing cases when alerts fade | Unknown whether threat was stopped | Verified closure |
 
-## 29. Checklist triển khai Failed login spike monitoring
+## 29. Failed Login Spike Monitoring Checklist
 
-- [ ] Có danh sách IdP, RP, VPN, OAuth, PAM và app login sources.
-- [ ] Chuẩn hóa failure category; không gộp AuthN/AuthZ.
-- [ ] Có event time, source system, client và account references.
-- [ ] Không dùng claimed username làm bằng chứng identity đã xác thực.
-- [ ] Có baseline theo ứng dụng, tenant, luồng và giờ hoạt động.
-- [ ] Theo dõi cả failed count, fail rate, unique accounts/sources.
-- [ ] Có detector cho password spraying và distributed attempts.
-- [ ] Correlate login success, MFA outcomes và hành động privileged.
-- [ ] Có JML status, account owner, partner/workload purpose.
-- [ ] Phân biệt service credential drift với human password attack.
-- [ ] Kiểm tra lockout impacts và bảo vệ MFA khỏi fatigue.
-- [ ] Có telemetry quality, deduplication và ingestion lag monitoring.
-- [ ] Triage có owner, risk severity, SLA, exception và escalation.
-- [ ] Containment chặn theo incident runbook, không gây DoS ngoài ý muốn.
-- [ ] Có readback IdP/target và API authorization negative test khi cần.
-- [ ] Token/session còn hạn và quyền tồn dư được xem xét.
-- [ ] Evidence không có plaintext password, token, cookie, OTP hoặc private key.
-- [ ] Detector được thử với synthetic positive/negative/availability scenarios.
-- [ ] Metrics phản ánh hiệu quả và false positives, không chỉ alert count.
-- [ ] Case chỉ đóng khi có bằng chứng phù hợp mục tiêu kiểm soát.
+- [ ] Inventory IdP, RP, VPN, OAuth, PAM, and app login sources.
+- [ ] Normalize failure categories; never merge AuthN and AuthZ.
+- [ ] Capture event time, source system, client, and account references.
+- [ ] Never use claimed usernames as proof of authenticated identity.
+- [ ] Maintain baselines per app, tenant, flow, and operating hours.
+- [ ] Track failed counts, fail rates, unique accounts, and unique sources.
+- [ ] Include detectors for password spraying and distributed attempts.
+- [ ] Correlate login successes, MFA outcomes, and privileged actions.
+- [ ] Include JML status, account owners, and partner/workload purposes.
+- [ ] Distinguish service credential drift from human password attacks.
+- [ ] Monitor lockout impacts and protect MFA from fatigue.
+- [ ] Monitor telemetry quality, deduplication, and ingestion lag.
+- [ ] Ensure triage has owners, risk severity, SLAs, exceptions, and escalation.
+- [ ] Execute containment per incident runbooks without unintended DoS.
+- [ ] Perform IdP/target readback and negative API authorization tests where needed.
+- [ ] Inspect unexpired tokens/sessions and residual access.
+- [ ] Ensure evidence contains no plaintext passwords, tokens, cookies, OTPs, or private keys.
+- [ ] Test detectors with synthetic positive/negative/availability scenarios.
+- [ ] Ensure metrics reflect effectiveness and false positives, not raw alert counts alone.
+- [ ] Close cases only with evidence matching control objectives.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Tình huống A:** Nhiều username bị thử một lần từ cùng nguồn trong năm phút. Đây có thể là kiểu tấn công nào? **Password spraying**, nhưng cần correlation và bối cảnh trước khi kết luận.
+**Scenario A:** Many usernames are tried once each from the same source within five minutes. What attack pattern might this be? **Password spraying**, though correlation and context are needed before concluding.
 
-**Tình huống B:** Một OAuth client có 800 lần `invalid_client` ngay sau secret rotation. Có nên khóa hàng trăm nhân viên? **Không.** Điều tra client credential, workload, deployment và owner.
+**Scenario B:** An OAuth client records 800 `invalid_client` errors immediately after secret rotation. Should hundreds of employees be locked out? **No.** Investigate client credentials, workload, deployment, and owner.
 
-**Tình huống C:** Nhiều người dùng truy cập qua một IP VPN chung bị lỗi đăng nhập. Có thể chặn toàn IP ngay? **Không mặc nhiên.** Đánh giá tác động, device và nguồn, tránh gây denial-of-service.
+**Scenario C:** Many users behind a shared VPN IP experience login errors. Can the entire IP be blocked immediately? **Not by default.** Assess impact, devices, and source to avoid denial of service.
 
-**Tình huống D:** Leaver không đăng nhập mới được nhưng cookie ERP cũ còn phê duyệt giao dịch. Failed login spike đã chứng minh an toàn chưa? **Không.** Phải kiểm session và authorization thực tế.
+**Scenario D:** A Leaver cannot log in anew yet an old ERP cookie still approves transactions. Has failed login spike monitoring proved safety? **No.** Sessions and actual authorization must be checked.
 
-**Tình huống E:** Một chuỗi đăng nhập thất bại được theo sau bởi login success và thêm role admin. Cần ưu tiên điều tra gì? **Khả năng account takeover và privilege escalation**, với xác minh actor, MFA, policy và audit.
+**Scenario E:** A string of failed logins is followed by login success and an added admin role. What should be prioritized? **Possible account takeover and privilege escalation**, verifying actor, MFA, policies, and audits.
 
-**Tình huống F:** Hệ thống nhận lại 1.000 event cũ do collector backfill. Có phải spike thời gian thực không? **Chưa chắc.** Phải xét event time, ingestion time và duplicate IDs.
+**Scenario F:** The system receives 1,000 old events during a collector backfill. Is that a real-time spike? **Not necessarily.** Check event time, ingestion time, and duplicate IDs.
 
-**Tình huống G:** Account backup không login suốt nhiều tháng. Có thể xóa vì dormant? **Không chỉ dựa vào last-used**; cần owner, nhiệm vụ khôi phục và kiểm thử được phép.
+**Scenario G:** A backup account has not logged in for months. Can it be deleted as dormant? **Not based on last-used alone**; check owner, recovery duties, and authorized testing.
 
-**Tình huống H:** Tỷ lệ login failed cao vì IdP outage. Có thể coi đây là mật khẩu bị brute-force? **Không nếu bằng chứng chỉ ra lỗi hạ tầng**; phải phân loại đúng và xử lý availability.
+**Scenario H:** Login failure rate spikes due to an IdP outage. Should it be classified as password brute-force? **No if evidence points to infrastructure failure**; classify accurately and resolve availability.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Failed login spike** là tín hiệu tăng bất thường về **số lượng hoặc tỷ lệ lỗi xác thực**, cần được phân tích theo **ứng dụng, account, nguồn truy cập, failure reason và baseline đúng ngữ cảnh**. Hệ thống hiệu quả không chỉ phát hiện password spraying, brute-force và credential stuffing mà còn phân biệt **MFA fatigue, secret rotation lỗi, SSO misconfiguration và sự cố IdP**. Trong **Joiner–Mover–Leaver**, phải liên kết **IdP/SSO, SCIM, RBAC/ABAC, service identity, session/token, kiểm toán và reconciliation** để phát hiện nỗ lực truy cập trái vòng đời và kiểm chứng **quyền truy cập tồn dư thực sự đã bị chặn ở hệ thống đích**.
+A **failed login spike** signals an unusual rise in **authentication failure count or rate**, requiring analysis by **application, account, source, failure reason, and context-appropriate baselines**. Effective systems not only detect password spraying, brute force, and credential stuffing, but also distinguish **MFA fatigue, broken secret rotations, SSO misconfigurations, and IdP outages**. In **Joiner–Mover–Leaver**, connect **IdP/SSO, SCIM, RBAC/ABAC, service identities, sessions/tokens, auditing, and reconciliation** to detect out-of-lifecycle access attempts and verify **residual access has genuinely been blocked at target systems**.

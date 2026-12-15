@@ -1,47 +1,47 @@
-# Availability test — Kiểm thử tính sẵn sàng của hệ thống xác thực
+# Availability Test — Testing Authentication System Availability
 
-## 1. Availability test là gì?
+## 1. What Is an Availability Test?
 
-**Availability test** (kiểm thử tính sẵn sàng) là hoạt động kiểm tra xem hệ thống có thể tiếp tục cung cấp các chức năng xác thực và quản lý phiên ở mức dịch vụ đã cam kết hay không, trong điều kiện bình thường, tải cao, lỗi phụ thuộc và phục hồi sau sự cố. Với hệ thống authentication, “dịch vụ hoạt động” không chỉ là server trả HTTP 200; người dùng cần thực sự đăng nhập, hoàn tất MFA, tạo hoặc gia hạn session và truy cập tài nguyên theo quyền được cấp.
+An **availability test** verifies whether a system can continue delivering authentication and session-management functions at its committed service level under normal conditions, high load, dependency failures, and post-incident recovery. For authentication systems, "service up" does not merely mean a server returning HTTP 200; users must actually be able to sign in, complete MFA, create or renew sessions, and access resources per granted permissions.
 
-Ví dụ: trang đăng nhập vẫn mở được nhưng identity database đang lỗi nên không thể xác minh password. Nếu health check chỉ gọi endpoint health của web server, hệ thống có thể báo healthy dù chức năng cốt lõi đã ngừng hoạt động. Availability test cần thực hiện một hành trình đăng nhập tổng hợp bằng tài khoản kiểm thử, xác minh token/session được cấp và sau đó kết thúc phiên an toàn.
+Example: the login page still loads, yet the identity database is down so passwords cannot be verified. If health checks only hit a web server health endpoint, the system may report healthy even though core functionality has stopped. Availability tests must execute synthetic sign-in journeys using test accounts, verify issued tokens/sessions, and terminate the session safely afterward.
 
-Trong chương **Availability** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, availability test kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần biết kiểm thử cả khả năng phục vụ lẫn các bất biến bảo mật: hệ thống phải phục hồi được mà không chấp nhận credential đã revoke, bỏ qua MFA, làm sống lại session cũ hoặc mở quyền truy cập khi không thể xác minh danh tính.
+In the **Availability** chapter of **SECURITY_AUTHENTICATION_FUNDAMENTALS**, availability testing connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners must know how to test both serviceability and security invariants: the system must recover without accepting revoked credentials, skipping MFA, resurrecting old sessions, or opening access when identity cannot be verified.
 
-**Availability không có nghĩa là luôn cho phép truy cập bằng mọi giá.** Khi không thể xác minh credential hoặc trạng thái thu hồi, hệ thống có thể phải từ chối một hành động nhạy cảm để giữ an toàn. Kiểm thử cần xác nhận degraded mode đó được giới hạn đúng phạm vi, có thông báo phù hợp và có đường phục hồi.
+**Availability does not mean allowing access at all costs.** When credentials or revocation state cannot be verified, the system may need to deny sensitive actions to stay safe. Testing must verify that such degraded modes are properly scoped, surfaced clearly, and backed by recovery paths.
 
-## 2. Vì sao hệ thống xác thực cần kiểm thử availability riêng?
+## 2. Why Authentication Systems Need Dedicated Availability Testing
 
-Authentication thường là dependency dùng chung của nhiều sản phẩm. Một lỗi nhỏ ở IdP, database, cache, KMS hoặc MFA provider có thể ảnh hưởng đồng thời tới nhiều ứng dụng và tenant.
+Authentication is often a shared dependency across many products. A small fault in an IdP, database, cache, KMS, or MFA provider can impact multiple applications and tenants simultaneously.
 
-Các nguyên nhân gián đoạn thường gặp:
+Common causes of disruption:
 
-- Identity database hoặc session store hết connection, quá tải hoặc mất quorum.
-- KMS/HSM không sẵn sàng khiến server không thể ký, giải mã hoặc xác minh một số credential.
-- MFA provider, SMS gateway, email provider hoặc push service bị chậm.
-- DNS, certificate chain, OCSP/CRL hoặc clock synchronization gặp sự cố.
-- Cache/revocation service lỗi làm tăng tải lên nguồn authoritative.
-- Token signing key rotation hoặc cấu hình issuer sai.
-- Một đợt password spraying/credential stuffing làm cạn CPU và connection.
-- Deployment hoặc schema migration khiến login, refresh hay recovery thất bại.
-- Failover sang region có dữ liệu session/credential chưa đồng bộ.
+- Identity database or session store running out of connections, overloading, or losing quorum.
+- KMS/HSM becoming unavailable, preventing the server from signing, decrypting, or verifying certain credentials.
+- Slowdowns in MFA providers, SMS gateways, email providers, or push services.
+- Failures in DNS, certificate chains, OCSP/CRL, or clock synchronization.
+- Cache/revocation service failures increasing load on authoritative sources.
+- Misconfigured token signing key rotation or issuer settings.
+- Password spraying/credential stuffing exhausting CPU and connections.
+- Deployments or schema migrations breaking login, refresh, or recovery.
+- Failover to a region with unsynchronized session/credential data.
 
-Kiểm thử availability giúp phát hiện điểm lỗi đơn, xác định hành vi khi dependency suy giảm và đo thời gian khôi phục. Nó cũng kiểm tra xem biện pháp bảo mật như rate limiting, revocation và MFA có hoạt động đúng khi hệ thống chịu tải hay không.
+Availability testing exposes single points of failure, defines behavior during dependency degradation, and measures recovery times. It also checks whether security controls like rate limiting, revocation, and MFA still work properly under load.
 
-## 3. Availability khác với reliability và resilience
+## 3. Availability vs. Reliability and Resilience
 
-| Khái niệm | Trọng tâm | Câu hỏi kiểm thử |
+| Concept | Focus | Test Question |
 | --- | --- | --- |
-| **Availability** | Dịch vụ có sẵn để người dùng thực hiện chức năng cần thiết. | Người dùng có thể đăng nhập hoặc refresh session trong SLO không? |
-| **Reliability** | Dịch vụ thực hiện đúng chức năng ổn định theo thời gian. | Login có kết quả đúng, không cấp session sai hoặc mất dữ liệu không? |
-| **Resilience** | Khả năng chịu lỗi, suy giảm có kiểm soát và phục hồi. | Khi MFA provider hoặc một region lỗi, hệ thống có tiếp tục theo policy an toàn không? |
-| **Recoverability** | Khả năng đưa hệ thống về trạng thái vận hành tin cậy sau sự cố. | Có thể khôi phục credential/session state mà không làm sống lại dữ liệu đã revoke không? |
+| **Availability** | Service is available for users to perform needed functions. | Can users sign in or refresh sessions within SLO? |
+| **Reliability** | Service performs functions accurately and consistently over time. | Do logins yield accurate results without wrong sessions or lost data? |
+| **Resilience** | Ability to withstand faults, degrade safely, and recover. | When an MFA provider or region fails, does the system continue under safe policy? |
+| **Recoverability** | Ability to return to a trusted operating state after an incident. | Can credential/session state recover without resurrecting revoked data? |
 
-Một dịch vụ có uptime cao nhưng thỉnh thoảng chấp nhận session đã revoke thì không đáng tin cậy. Một dịch vụ từ chối tất cả login khi một provider phụ bị lỗi có thể an toàn nhưng availability kém nếu có phương thức thay thế đã được phê duyệt. Cần đo đồng thời kết quả nghiệp vụ, tính đúng đắn và thời gian phục hồi.
+A service with high uptime that occasionally accepts revoked sessions is unreliable. A service that rejects all logins when a secondary provider fails may be safe, yet have poor availability if an approved backup method exists. Measure business outcomes, correctness, and recovery times together.
 
-## 4. Ranh giới hệ thống và dependency map
+## 4. System Boundaries and Dependency Maps
 
-Trước khi kiểm thử, xác định toàn bộ hành trình xác thực và các dependency:
+Before testing, map the full authentication journeys and dependencies:
 
 ~~~mermaid
 flowchart TD
@@ -65,329 +65,329 @@ flowchart TD
     AUTH --> AUDIT
 ~~~
 
-Dependency map cần chỉ ra:
+The dependency map should identify:
 
-- Thành phần nào nằm trên critical path của login, refresh, logout và recovery.
-- Dependency nào có thể timeout hoặc trả lỗi từng phần.
-- Thành phần nào có cache/fallback và giới hạn stale.
-- Thành phần nào có trạng thái bảo mật authoritative.
-- Failure domain: process, node, zone, region, provider hoặc network.
-- Owner, on-call, dashboard và runbook tương ứng.
+- Components on the critical path of login, refresh, logout, and recovery.
+- Dependencies that may time out or return partial failures.
+- Components with caches/fallbacks and staleness bounds.
+- Components holding authoritative security state.
+- Failure domains: process, node, zone, region, provider, or network.
+- Corresponding owners, on-call rotations, dashboards, and runbooks.
 
-Không chỉ kiểm thử từng service riêng. Một service có thể healthy nhưng luồng end-to-end vẫn thất bại do DNS, TLS, network policy, token audience hoặc quyền truy cập giữa các service.
+Do not test individual services in isolation only. Each service can look healthy while end-to-end flows fail due to DNS, TLS, network policies, token audiences, or inter-service permissions.
 
-## 5. Xác định user journey cần kiểm thử
+## 5. Identifying User Journeys to Test
 
-Availability test nên đại diện cho những hành trình người dùng thực sự cần:
+Availability tests should represent journeys users actually rely on:
 
-| Journey | Các bước chính | Điều cần xác minh |
+| Journey | Key Steps | What to Verify |
 | --- | --- | --- |
-| Password login | Gửi identifier/password, xác minh, tạo session | Credential hợp lệ được chấp nhận đúng; lỗi không làm lộ account. |
-| MFA login | Password/passkey, challenge, verify factor, tạo session | Challenge có thể hoàn tất; không bypass khi provider lỗi. |
-| Passkey login | Challenge WebAuthn, assertion, verify, session | Challenge/RP ID/origin đúng; verifier và credential registry sẵn sàng. |
-| Certificate authentication | Client certificate, chain/status check, authorization | Trust chain và revocation status được kiểm tra theo policy. |
-| Token refresh | Kiểm tra refresh token, rotation, cấp access token | Token family nhất quán; xử lý concurrency/reuse đúng. |
-| Logout/revoke | Thu hồi session/token, lan truyền trạng thái | Mọi verifier từ chối trong propagation SLA. |
-| Account recovery | Request, evidence, approval, replace credential | Recovery có thể hoàn tất mà không hạ assurance trái policy. |
-| Federation/SSO | Redirect, callback, validate assertion/token | Issuer, audience, state, nonce và signing keys được xử lý đúng. |
-| Workload authentication | Client credential, certificate hoặc signed request | Service identity có thể xác thực và scope đúng. |
+| Password login | Submit identifier/password, verify, create session | Valid credentials accepted; errors do not leak accounts. |
+| MFA login | Password/passkey, challenge, verify factor, create session | Challenge completes; never bypassed on provider failure. |
+| Passkey login | WebAuthn challenge, assertion, verify, session | Challenge/RP ID/origin valid; verifier and credential registry available. |
+| Certificate authentication | Client certificate, chain/status check, authorization | Trust chain and revocation status checked per policy. |
+| Token refresh | Check refresh token, rotation, issue access token | Token family consistent; concurrency/reuse handled properly. |
+| Logout/revoke | Revoke session/token, propagate state | All verifiers reject within propagation SLA. |
+| Account recovery | Request, evidence, approval, replace credential | Recovery completes without violating policy assurance. |
+| Federation/SSO | Redirect, callback, validate assertion/token | Issuer, audience, `state`, `nonce`, and signing keys handled properly. |
+| Workload authentication | Client credentials, certificates, or signed requests | Service identities authenticate with proper scope. |
 
-Ưu tiên journey theo mức độ quan trọng và số người dùng bị ảnh hưởng. Một ứng dụng có thể cần passwordless login là critical; ứng dụng khác có thể coi recovery là luồng quan trọng nhưng không cần thực hiện liên tục trong synthetic monitoring.
+Prioritize journeys by criticality and impacted users. One application may treat passwordless login as critical; another may treat recovery as vital without running it continuously in synthetic monitoring.
 
-## 6. SLI, SLO và error budget cho authentication
+## 6. SLIs, SLOs, and Error Budgets for Authentication
 
-Không thể đánh giá availability chỉ bằng uptime của process. Cần Service Level Indicator (SLI) gắn với hành động người dùng:
+Availability cannot be judged by process uptime alone. Service Level Indicators (SLIs) must tie to user actions:
 
-- **Successful authentication availability:** tỷ lệ transaction hợp lệ hoàn tất thành công.
-- **Authentication latency:** thời gian từ lúc bắt đầu tới kết quả xác thực.
-- **MFA completion latency:** thời gian hoàn tất challenge, tách thời gian chờ người dùng khỏi thời gian xử lý provider.
-- **Token refresh success:** tỷ lệ refresh hợp lệ được xử lý đúng.
-- **Logout/revocation propagation:** thời gian từ commit revoke tới khi verifier từ chối.
-- **Recovery availability:** tỷ lệ recovery transaction hợp lệ hoàn tất theo policy.
-- **False rejection:** tỷ lệ người dùng hợp lệ bị từ chối do lỗi hệ thống.
-- **Security failure rate:** tỷ lệ request không hợp lệ bị chặn đúng; không tính đây là lỗi availability.
+- **Successful authentication availability:** ratio of valid transactions completed successfully.
+- **Authentication latency:** time from initiation to authentication outcome.
+- **MFA completion latency:** time to complete challenges, separating user wait time from provider processing time.
+- **Token refresh success:** ratio of valid refreshes processed properly.
+- **Logout/revocation propagation:** time from revocation commit until verifiers reject.
+- **Recovery availability:** ratio of valid recovery transactions completed per policy.
+- **False rejections:** ratio of legitimate users denied due to system faults.
+- **Security failure rate:** ratio of invalid requests properly blocked; do not count these as availability errors.
 
-Ví dụ SLO minh họa:
+Illustrative SLO examples:
 
-| SLI | Mục tiêu giả định |
+| SLI | Hypothetical Target |
 | --- | --- |
-| Login transaction hợp lệ hoàn tất | 99,9% trong cửa sổ đo đã định |
-| P95 xử lý password/passkey verify | Dưới ngưỡng latency theo tải thiết kế |
-| Token refresh hợp lệ | 99,9% khi dependency khỏe |
-| Revoke propagation | P99 dưới giới hạn security SLA |
-| Critical dependency detection | Cảnh báo trong vài phút theo runbook |
+| Valid login transactions completed | 99.9% within defined measurement window |
+| P95 password/passkey verify processing | Below latency threshold under design load |
+| Valid token refreshes | 99.9% when dependencies are healthy |
+| Revoke propagation | P99 below security SLA bound |
+| Critical dependency detection | Alert within minutes per runbook |
 
-Các con số chỉ là ví dụ. Mục tiêu thực tế phải dựa trên nhu cầu sản phẩm, threat model, kiến trúc và khả năng vận hành. Không gộp login thất bại do người dùng nhập sai vào lỗi hệ thống; cần phân loại outcome.
+These numbers are examples only. Real targets must align with product needs, threat models, architecture, and operational capacity. Never lump user-entered wrong-password failures into system errors; classify outcomes properly.
 
-## 7. Thiết kế health check và synthetic monitoring
+## 7. Designing Health Checks and Synthetic Monitoring
 
-Health check nên có nhiều mức:
+Health checks should have multiple levels:
 
-- **Liveness:** process còn chạy và không bị deadlock.
-- **Readiness:** instance có thể nhận traffic; các dependency bắt buộc ở trạng thái phù hợp.
-- **Dependency health:** database, cache, KMS, IdP hoặc provider có phản hồi.
-- **Synthetic journey:** một tài khoản kiểm thử thực hiện hành trình login/refresh/logout qua đường đi gần giống người dùng.
+- **Liveness:** the process is running and not deadlocked.
+- **Readiness:** the instance can serve traffic; mandatory dependencies are in suitable state.
+- **Dependency health:** database, cache, KMS, IdP, or providers respond.
+- **Synthetic journeys:** a test account executes login/refresh/logout along a user-like path.
 
-Không cho liveness endpoint gọi mọi dependency; điều đó có thể tạo cascade khi dependency chậm. Readiness cần phân biệt dependency bắt buộc với dependency tùy chọn. Synthetic monitoring nên chạy bằng account riêng, scope tối thiểu và dữ liệu không nhạy cảm.
+Never make the liveness endpoint call every dependency; doing so can trigger cascading restarts when a dependency slows down. Readiness should distinguish mandatory from optional dependencies. Synthetic monitoring should run with dedicated minimal-scope accounts and non-sensitive data.
 
-### Synthetic account an toàn
+### Safe Synthetic Accounts
 
-- Tạo account riêng cho monitoring, không dùng tài khoản nhân viên.
-- Chỉ cấp quyền vào tài nguyên thử nghiệm.
-- Secret lưu trong secret manager, rotate theo policy.
-- Không dùng recovery code hoặc credential production của người thật.
-- Tách tenant/test environment khi có thể.
-- Ghi nhận synthetic traffic để không làm nhiễu fraud detection.
-- Đảm bảo test không kích hoạt khóa tài khoản hoặc thông báo người dùng thật.
+- Create dedicated accounts for monitoring; never use employee accounts.
+- Grant permissions strictly to test resources.
+- Store secrets in a secret manager and rotate per policy.
+- Never use real users' recovery codes or production credentials.
+- Isolate test tenants/environments where possible.
+- Tag synthetic traffic so it does not pollute fraud detection.
+- Ensure tests never lock real accounts or notify real users.
 
-Synthetic test phải thực hiện login thật ở mức cần thiết nhưng không tạo side effect nguy hiểm. Logout và cleanup session sau mỗi lần chạy.
+Synthetic tests must exercise real login paths as needed without causing dangerous side effects. Log out and clean up sessions after every run.
 
-## 8. Kiểm thử tải cho password authentication
+## 8. Load Testing Password Authentication
 
-Password verification thường tốn CPU/memory do dùng password hashing chậm có chủ đích. Đây là đặc tính bảo mật, nhưng có thể bị lợi dụng để gây cạn tài nguyên.
+Password verification intentionally consumes CPU/memory via slow password hashing. This is a security feature, yet can be abused to exhaust resources.
 
-Kiểm thử cần đánh giá:
+Testing must evaluate:
 
-- Throughput và latency ở tải bình thường, peak và burst.
-- CPU/memory khi xác minh hash với tham số production.
-- Connection pool và queue depth.
-- Tác động của account lookup, rate limit store và dummy hash path.
-- Hành vi khi database chậm hoặc cache miss tăng.
-- Password reset/change đồng thời với login.
-- Throttling theo account/source/global có hoạt động đúng khi scale nhiều node.
+- Throughput and latency under normal, peak, and burst loads.
+- CPU/memory usage verifying hashes with production parameters.
+- Connection pools and queue depth.
+- Impact of account lookups, rate limit stores, and dummy hash paths.
+- Behavior when the database slows down or cache misses spike.
+- Password resets/changes running concurrently with logins.
+- Whether per-account/source/global throttling works accurately across scaled nodes.
 
-Không giảm cost password hash chỉ để vượt load test nếu điều đó làm yếu bảo mật. Hãy scale worker, giới hạn concurrency, điều tiết request và đặt capacity phù hợp. Với identifier không tồn tại, dummy verification có thể giúp giảm timing enumeration, nhưng cần kiểm soát chi phí và rate limit để tránh DoS.
+Never lower password hash cost just to pass a load test if doing so weakens security. Instead, scale workers, bound concurrency, throttle requests, and provision adequate capacity. For nonexistent identifiers, dummy verification helps curb timing enumeration, yet its cost and rate limits must be bounded to prevent DoS.
 
-## 9. Kiểm thử MFA và các dịch vụ bên ngoài
+## 9. Testing MFA and External Services
 
-MFA có thể phụ thuộc push provider, SMS, email, TOTP verifier, passkey authenticator hoặc dịch vụ attestation. Mỗi loại có failure mode khác nhau:
+MFA can depend on push providers, SMS, email, TOTP verifiers, passkey authenticators, or attestation services. Each has distinct failure modes:
 
-| Dependency | Failure mode | Kết quả cần kiểm thử |
+| Dependency | Failure Mode | Outcomes to Test |
 | --- | --- | --- |
-| Push provider | Timeout, delivery chậm, duplicate | Challenge hết hạn đúng; không tự approve; retry có giới hạn. |
-| SMS gateway | Provider lỗi, throttling, SIM delivery delay | Không gửi mã vô hạn; có phương thức recovery phù hợp. |
-| Email provider | Bounce, queue backlog, domain issue | Recovery không bị coi hoàn tất khi chưa xác minh. |
-| TOTP verifier | Clock skew, replay store unavailable | Không chấp nhận mã cũ; xử lý thời gian có giới hạn. |
-| Passkey verifier | Challenge store hoặc credential registry lỗi | Không bỏ qua signature/RP ID/origin checks. |
-| Attestation service | API unavailable hoặc metadata stale | Áp dụng policy rõ; không tự nâng assurance. |
+| Push provider | Timeouts, slow delivery, duplicates | Challenges expire properly; no auto-approve; bounded retries. |
+| SMS gateway | Provider errors, throttling, SIM delivery delays | No unbounded code sends; appropriate recovery methods exist. |
+| Email provider | Bounces, queue backlogs, domain issues | Recovery never marked complete before verification. |
+| TOTP verifier | Clock skew, replay store unavailable | Old codes rejected; bounded time tolerance enforced. |
+| Passkey verifier | Challenge store or credential registry failure | Never skip signature/RP ID/origin checks. |
+| Attestation service | API unavailable or stale metadata | Explicit policy applied; never auto-elevate assurance. |
 
-Không fallback tự động từ passkey sang SMS/email yếu khi provider lỗi. Nếu phương thức thay thế được policy cho phép, cần step-up/recovery có kiểm soát; nếu không, từ chối tạm thời và hướng dẫn người dùng.
+Never automatically fall back from passkeys to weak SMS/email on provider error. If policy allows an alternative method, enforce controlled step-up/recovery; otherwise deny temporarily and guide users.
 
-## 10. Kiểm thử KMS/HSM và signing key
+## 10. Testing KMS/HSM and Signing Keys
 
-KMS/HSM có thể nằm trên critical path của token signing, decryption hoặc certificate authentication. Availability test cần kiểm tra:
+KMS/HSM can sit on the critical path of token signing, decryption, or certificate authentication. Availability testing must check:
 
-- Latency và throughput của sign/verify/encrypt/decrypt.
-- Quota, throttling và connection/session limit.
-- Key version rotation và key state transitions.
-- Failover giữa HSM partition/replica theo kiến trúc.
-- Cache public key/JWKS và hành vi khi key service lỗi.
-- Khả năng xác minh token cũ trong thời gian rotation.
-- Quy trình backup/restore key theo custody policy.
+- Latency and throughput for sign/verify/encrypt/decrypt.
+- Quotas, throttling, and connection/session limits.
+- Key version rotation and key state transitions.
+- Failover across HSM partitions/replicas per architecture.
+- Public key/JWKS caching and behavior when the key service fails.
+- Ability to verify older tokens during rotation windows.
+- Key backup/restore workflows per custody policy.
 
-Không cache private key ra ngoài HSM để “tăng availability” nếu threat model không cho phép. Với public verification key, có thể cache theo TTL và key rotation policy. Nếu không thể ký token mới, không phát hành token giả hoặc dùng key không được phê duyệt; có thể tạm dừng login/refresh trong phạm vi bị ảnh hưởng.
+Never cache private keys outside the HSM to "boost availability" unless the threat model permits. Public verification keys may be cached per TTL and key rotation policies. If new tokens cannot be signed, never mint fake tokens or use unapproved keys; pause affected login/refresh flows instead.
 
-## 11. Kiểm thử session store, cache và revocation
+## 11. Testing Session Stores, Caches, and Revocation
 
-Session store thường quyết định trạng thái active/revoked, idle timeout, refresh token family và security epoch. Kiểm thử:
+Session stores typically govern active/revoked status, idle timeouts, refresh token families, and security epochs. Test:
 
-- Read/write latency và connection exhaustion.
-- Cache hit/miss, eviction và stale data.
-- Failover, replication lag và consistency.
-- Logout/revoke propagation giữa mọi region.
-- Concurrent refresh và duplicate request.
-- Session expiry khi clock lệch.
-- Store unavailable trong lúc login, refresh hoặc logout.
-- Khôi phục sau restart và disaster recovery.
+- Read/write latency and connection exhaustion.
+- Cache hits/misses, eviction, and stale data.
+- Failover, replication lag, and consistency.
+- Cross-region logout/revocation propagation.
+- Concurrent refreshes and duplicate requests.
+- Session expiry under clock skew.
+- Store unavailability during login, refresh, or logout.
+- Recovery after restarts and disaster recovery.
 
-Một yêu cầu quan trọng: nếu không kiểm tra được trạng thái session/credential mới nhất, hệ thống không được âm thầm coi mọi session là active. Hãy định nghĩa hành vi theo mức nhạy cảm của request.
+A critical rule: if current session/credential status cannot be checked, the system must never silently assume all sessions are active. Define behavior according to request sensitivity.
 
-## 12. Kiểm thử token issuer, JWKS và federation
+## 12. Testing Token Issuers, JWKS, and Federation
 
-Token issuance/validation phụ thuộc signing key, issuer metadata, JWKS, clock và cấu hình client/resource server:
+Token issuance/validation depends on signing keys, issuer metadata, JWKS, clocks, and client/resource server configs:
 
-- JWKS endpoint timeout hoặc trả key set không hợp lệ.
-- Key rotation trong khi token cũ còn hạn.
-- Cache JWKS quá hạn hoặc không refresh được.
-- Issuer/audience mismatch.
-- Token expiry và clock skew.
-- Introspection endpoint unavailable.
-- OIDC discovery hoặc federation metadata thay đổi.
-- SAML signing certificate rollover.
+- JWKS endpoint timeouts or returning invalid key sets.
+- Key rotation while older tokens remain unexpired.
+- Expired or unrefreshable JWKS caches.
+- Issuer/audience mismatches.
+- Token expiry and clock skew.
+- Introspection endpoint unavailability.
+- OIDC discovery or federation metadata changes.
+- SAML signing certificate rollovers.
 
-Verifier có thể cache public key đã xác minh để giảm phụ thuộc tức thời, nhưng phải có giới hạn freshness và xử lý unknown key ID an toàn. Không chấp nhận token chỉ vì JWKS fetch thất bại; chỉ dùng key cache đã tin cậy theo policy và không bỏ kiểm tra signature, issuer, audience hoặc expiry.
+Verifiers may cache verified public keys to reduce immediate dependence, provided freshness bounds and safe handling of unknown key IDs are enforced. Never accept tokens merely because JWKS fetch failed; use only trusted cached keys per policy and never skip signature, issuer, audience, or expiry checks.
 
-## 13. Kiểm thử rate limiting và chống DoS
+## 13. Testing Rate Limiting and DoS Resistance
 
-Availability của authentication thường bị ảnh hưởng bởi tấn công có chủ đích:
+Authentication availability is often targeted by deliberate attacks:
 
-- Password spraying trên nhiều account.
-- Credential stuffing từ nhiều IP.
+- Password spraying across many accounts.
+- Credential stuffing from many IPs.
 - MFA push bombing.
-- Login endpoint bị flood để tiêu tốn password hash CPU.
-- Recovery/resend endpoint gửi SMS/email hàng loạt.
-- Token introspection bị gọi quá mức.
-- Session store hoặc KMS bị tạo tải giả.
+- Login endpoint floods burning password hash CPU.
+- Recovery/resend endpoints sending mass SMS/emails.
+- Excessive token introspection calls.
+- Synthetic load targeting the session store or KMS.
 
-Kiểm thử phải xác nhận rate limit hoạt động phân tán và không tạo DoS cho người dùng hợp lệ:
+Tests must verify that rate limiting works in a distributed manner without causing DoS for legitimate users:
 
-- Giới hạn theo account, source, subnet/ASN, device/client và toàn hệ thống.
-- Progressive delay có trần, không giữ worker bằng sleep.
-- Account lockout không thể bị attacker kích hoạt dễ dàng để khóa nạn nhân.
-- Challenge/MFA request có cooldown và giới hạn.
-- Recovery và resend có quota cùng response chống enumeration.
-- WAF/gateway bảo vệ capacity nhưng không chặn nhầm toàn bộ NAT/enterprise network.
+- Limits across account, source, subnet/ASN, device/client, and global levels.
+- Capped progressive delays without tying up workers via sleep.
+- Account lockouts cannot be easily triggered by attackers to lock victims out.
+- Challenge/MFA requests enforce cooldowns and limits.
+- Recovery and resend enforce quotas alongside anti-enumeration responses.
+- WAF/gateway protects capacity without falsely blocking entire NATs/enterprise networks.
 
-Không thử tải hoặc flood production nếu chưa có phê duyệt và giới hạn tác động. Load/DoS simulation nên chạy trong môi trường kiểm thử hoặc cửa sổ diễn tập có kiểm soát.
+Never run load tests or floods against production without approval and impact bounds. Run load/DoS simulations in test environments or controlled game-day windows.
 
-## 14. Fail-open và fail-closed trong authentication
+## 14. Fail-Open and Fail-Closed in Authentication
 
-Khi dependency lỗi, quyết định tiếp tục hay từ chối phải theo security boundary:
+When a dependency fails, the decision to proceed or deny must follow security boundaries:
 
-| Tình huống | Hướng xử lý tham khảo |
+| Scenario | Reference Handling |
 | --- | --- |
-| Password verifier không truy cập được | Không chấp nhận password mà không xác minh; trả lỗi tạm thời. |
-| Revocation store lỗi | Không tự coi credential/session là active cho hành động nhạy cảm. |
-| MFA provider lỗi | Không âm thầm bỏ MFA; dùng phương thức thay thế đã được policy phê duyệt hoặc từ chối. |
-| KMS không ký được token | Không phát hành token bằng key không được phê duyệt. |
-| Public key cache còn fresh | Có thể tiếp tục verify chữ ký theo cache policy đã định. |
-| Risk engine lỗi | Dùng fallback policy được đánh giá trước; không mặc định bỏ mọi kiểm soát. |
-| Audit sink tạm lỗi | Durable outbox/spool hoặc từ chối hành động cần audit bắt buộc theo policy. |
-| Notification provider lỗi | Có thể hoàn tất thao tác nếu notification không phải bước xác minh; ghi nhận và retry cảnh báo. |
+| Password verifier unreachable | Never accept passwords without verification; return temporary error. |
+| Revocation store failure | Never assume credentials/sessions are active for sensitive actions. |
+| MFA provider failure | Never silently bypass MFA; use policy-approved alternative methods or deny. |
+| KMS cannot sign tokens | Never issue tokens using unapproved keys. |
+| Fresh public key cache | May continue verifying signatures per defined cache policy. |
+| Risk engine failure | Use pre-evaluated fallback policies; never default to dropping all controls. |
+| Transient audit sink failure | Durable outbox/spool or deny actions requiring mandatory audit per policy. |
+| Notification provider failure | Action may complete if notification is not a verification step; record and retry alerts. |
 
-Fail-closed không phải câu trả lời cho mọi dependency. Ví dụ notification delivery lỗi không nhất thiết phải chặn login nếu thông báo không phải yếu tố xác thực. Ngược lại, MFA verifier lỗi không thể được xem như MFA thành công.
+Fail-closed is not the answer for every dependency. For example, a notification delivery failure need not block login if the notice is not an authentication factor. Conversely, an MFA verifier failure can never count as MFA success.
 
-## 15. Timeout, retry, circuit breaker và bulkhead
+## 15. Timeouts, Retries, Circuit Breakers, and Bulkheads
 
-Một dependency chậm có thể giữ connection và thread, làm lỗi lan sang các chức năng khác. Kiểm thử cần xác nhận:
+A slow dependency can tie up connections and threads, cascading failures to other features. Tests must verify:
 
-- Timeout riêng theo dependency và hành động.
-- Retry chỉ với lỗi tạm thời và request an toàn để retry.
-- Exponential backoff có jitter và giới hạn số lần.
-- Không retry vô hạn hoặc tạo retry storm.
-- Circuit breaker mở khi dependency liên tục lỗi, rồi half-open để kiểm tra phục hồi.
-- Bulkhead tách pool/queue cho login, refresh, recovery và notification.
-- Deadline tổng cho một authentication transaction.
-- Idempotency cho thao tác có side effect như consume challenge hoặc rotate refresh token.
+- Per-dependency and per-action timeouts.
+- Retries restricted to transient errors and retry-safe requests.
+- Exponential backoff with jitter and attempt caps.
+- No unbounded retries or retry storms.
+- Circuit breakers open on persistent dependency failures, then half-open to test recovery.
+- Bulkheads isolate pools/queues for login, refresh, recovery, and notifications.
+- Overall deadline for each authentication transaction.
+- Idempotency for side-effecting operations such as consuming challenges or rotating refresh tokens.
 
-Không retry một request ký hoặc consume challenge nếu semantics không hỗ trợ idempotency. Retry mù có thể tạo token family phân nhánh, gửi nhiều OTP hoặc thực hiện hành động nhiều lần.
+Never retry a signing or challenge-consumption request unless semantics support idempotency. Blind retries can fork token families, dispatch duplicate OTPs, or execute actions multiple times.
 
-## 16. Degraded mode và graceful degradation
+## 16. Degraded Mode and Graceful Degradation
 
-Degraded mode là trạng thái hệ thống vẫn cung cấp một số chức năng an toàn khi một dependency suy giảm:
+Degraded mode is a state in which the system continues providing safe functions when a dependency degrades:
 
-- Cho phép verify token bằng public key cache còn hiệu lực nếu policy cho phép.
-- Tạm dừng enrollment credential mới nếu attestation provider không khả dụng.
-- Cho phép session hiện tại đọc tài nguyên ít nhạy cảm theo cache TTL, nhưng yêu cầu authoritative check cho hành động nhạy cảm.
-- Tạm dừng password reset nếu recovery channel không thể xác minh.
-- Giữ notification event trong durable queue khi provider email/push lỗi.
-- Giới hạn login mới nếu identity database không sẵn sàng.
+- Allow token verification via valid cached public keys if policy permits.
+- Pause new credential enrollments if the attestation provider is unavailable.
+- Allow existing sessions to read low-sensitivity resources within cache TTL, while requiring authoritative checks for sensitive actions.
+- Pause password resets if recovery channels cannot be verified.
+- Retain notification events in a durable queue when email/push providers fail.
+- Restrict new logins if the identity database is unavailable.
 
-Degraded mode phải được định nghĩa trước, có thời hạn và telemetry. Không để hệ thống tự chuyển sang chế độ yếu hơn mà không có policy hoặc cảnh báo. Khi dependency phục hồi, cần reconcile các transaction pending, token family và revocation event.
+Degraded modes must be pre-defined with time limits and telemetry. Never let a system drop automatically into a weaker mode without policy or alerts. When the dependency recovers, reconcile pending transactions, token families, and revocation events.
 
-## 17. Multi-zone và multi-region failover
+## 17. Multi-Zone and Multi-Region Failover
 
-Availability test cần kiểm tra failure domain:
+Availability tests must exercise failure domains:
 
-| Sự cố | Điều cần xác minh |
+| Incident | What to Verify |
 | --- | --- |
-| Một process/node chết | Load balancer loại node; session không mất hoặc bị tạo lại sai. |
-| Một availability zone lỗi | Traffic chuyển sang zone còn khỏe; dependency có quorum. |
-| Một region mất kết nối | Failover theo policy; không đọc trạng thái revoke stale để chấp nhận session. |
-| Primary database failover | Transaction đã commit không bị mất; token/session state không rollback. |
-| Event bus gián đoạn | Outbox giữ sự kiện; consumer bắt kịp sau phục hồi. |
-| KMS/HSM partition lỗi | Key operation failover theo thiết kế; không export key trái policy. |
-| DNS/provider outage | Phát hiện và xử lý đúng; không fallback sang endpoint không tin cậy. |
+| One process/node dies | Load balancer removes node; sessions are neither lost nor wrongly recreated. |
+| One availability zone fails | Traffic shifts to healthy zones; dependencies maintain quorum. |
+| One region loses connectivity | Failover follows policy; never read stale revocation state to accept sessions. |
+| Primary database failover | Committed transactions survive; token/session state does not roll back. |
+| Event bus disruption | Outbox retains events; consumers catch up after recovery. |
+| KMS/HSM partition failure | Key operations fail over per design; keys never exported against policy. |
+| DNS/provider outage | Detected and handled properly; never fall back to untrusted endpoints. |
 
-Failover cần có RTO/RPO và consistency contract. Một replica khỏe về process nhưng chậm dữ liệu có thể không an toàn để phục vụ revoke/session validation. Kiểm thử phải bao gồm cả khả năng phục hồi dữ liệu lẫn trạng thái bảo mật.
+Failover requires RTO/RPO and consistency contracts. A process-healthy replica that lags in data can be unsafe for revocation/session validation. Testing must cover both data recovery and security state.
 
-## 18. Kiểm thử recovery và disaster recovery
+## 18. Testing Recovery and Disaster Recovery
 
-Recovery test xác minh hệ thống có thể phục hồi sau mất dữ liệu hoặc dịch vụ mà không làm sống lại credential đã thu hồi:
+Recovery tests verify that the system restores from data or service loss without resurrecting revoked credentials:
 
-- Restore identity database và credential registry.
-- Restore session store theo policy; cân nhắc buộc đăng nhập lại thay vì khôi phục session cũ.
-- Khôi phục KMS/HSM key theo quorum và custody.
-- Khôi phục issuer signing key/JWKS và certificate trust.
-- Replay outbox/event log sau snapshot.
-- Hợp nhất tombstone, security epoch, revocation và deprovisioning.
-- Kiểm tra account/tenant/credential mapping.
-- Xác minh refresh token family và recovery code consumed state.
-- Chạy synthetic login, MFA, passkey, logout và revoke sau restore.
+- Restore the identity database and credential registry.
+- Restore the session store per policy; consider forcing re-login instead of restoring old sessions.
+- Restore KMS/HSM keys per quorum and custody.
+- Restore issuer signing keys/JWKS and certificate trust.
+- Replay outboxes/event logs past the snapshot point.
+- Merge tombstones, security epochs, revocations, and deprovisioning.
+- Verify account/tenant/credential mappings.
+- Verify refresh token families and consumed recovery code state.
+- Execute synthetic login, MFA, passkey, logout, and revocation after restore.
 
-Backup có thể chứa trạng thái trước sự cố. Không restore thẳng vào production mà không đối chiếu sự kiện mới hơn snapshot. Nếu không thể xác minh trạng thái session/credential, revoke hoặc re-enroll theo policy an toàn hơn việc chấp nhận dữ liệu cũ.
+Backups may hold pre-incident state. Never restore straight to production without reconciling events newer than the snapshot. When session/credential state cannot be proven, revoking or re-enrolling per policy is safer than accepting stale data.
 
-## 19. Availability test cho account recovery
+## 19. Availability Testing for Account Recovery
 
-Recovery thường phụ thuộc email/SMS, helpdesk, identity proofing, risk engine và credential service. Kiểm thử:
+Recovery often depends on email/SMS, helpdesks, identity proofing, risk engines, and credential services. Test:
 
-- Recovery request có thể được tiếp nhận và theo dõi khi một provider chậm.
-- OTP/recovery token có TTL, purpose binding và one-time consumption.
-- Challenge đã dùng không thể dùng lại sau retry hoặc failover.
-- Helpdesk workflow có approval và audit.
-- Recovery channel mới không tự được tin cậy chỉ vì vừa được thêm.
-- Người dùng có phương thức dự phòng khi một kênh không khả dụng.
-- Recovery không hạ assurance hoặc bỏ qua account suspension.
-- Thông báo và event được gửi lại idempotently sau provider outage.
+- Recovery requests can be accepted and tracked when a provider is slow.
+- OTP/recovery tokens enforce TTL, purpose binding, and one-time consumption.
+- Consumed challenges cannot be reused after retries or failover.
+- Helpdesk workflows enforce approvals and auditing.
+- Newly added recovery channels are not automatically trusted immediately.
+- Backup methods are available to users when one channel fails.
+- Recovery never downgrades assurance or bypasses account suspension.
+- Notifications and events re-send idempotently after provider outages.
 
-Không làm recovery “luôn thành công” bằng cách bỏ xác minh khi email/SMS provider lỗi. Có thể giữ transaction pending, hướng dẫn kênh thay thế đã xác minh hoặc yêu cầu hỗ trợ theo quy trình.
+Never make recovery "always succeed" by skipping verification when email/SMS providers fail. Hold transactions pending, direct users to verified alternative channels, or require procedural support verification.
 
-## 20. Kiểm thử load, soak và stress
+## 20. Load, Soak, and Stress Testing
 
-Ba loại kiểm thử tải trả lời các câu hỏi khác nhau:
+Three load-test types answer different questions:
 
-- **Load test:** hệ thống đáp ứng tải dự kiến và peak đã xác định không?
-- **Stress test:** điều gì xảy ra khi vượt capacity; hệ thống suy giảm có kiểm soát hay sụp đổ dây chuyền?
-- **Soak test:** chạy tải kéo dài có gây memory leak, queue buildup, connection leak hoặc token/session state drift không?
+- **Load test:** does the system handle expected and defined peak traffic?
+- **Stress test:** what happens past capacity; does the system degrade cleanly or collapse in a cascade?
+- **Soak test:** does sustained load reveal memory leaks, queue buildup, connection leaks, or token/session state drift?
 
-Kịch bản cần mô phỏng phân bố thực tế: login mới, refresh token, MFA challenge, passkey verification, introspection, logout, recovery và API request. Không chỉ tạo hàng triệu request cùng một endpoint.
+Scenarios should reflect realistic mixes: new logins, token refreshes, MFA challenges, passkey verification, introspection, logouts, recovery, and API calls—not just millions of identical hits on one endpoint.
 
-Đo:
+Measure:
 
-- Throughput theo transaction type.
-- P50/P95/P99 latency và timeout.
-- Error rate phân loại theo nguyên nhân.
-- CPU, memory, connection pool, queue depth.
+- Throughput by transaction type.
+- P50/P95/P99 latency and timeouts.
+- Error rates classified by root cause.
+- CPU, memory, connection pools, and queue depth.
 - Database/KMS/MFA provider utilization.
-- Cache hit ratio và stale/revocation propagation.
-- Retry rate, circuit breaker state và thread saturation.
-- False rejection/lockout của người dùng hợp lệ.
+- Cache hit ratios and stale/revocation propagation.
+- Retry rates, circuit breaker states, and thread saturation.
+- False rejections/lockouts of legitimate users.
 
-## 21. Chaos testing có kiểm soát
+## 21. Controlled Chaos Testing
 
-Chaos testing đưa lỗi có chủ đích để kiểm tra giả định resilience. Chỉ chạy trong môi trường và phạm vi đã phê duyệt:
+Chaos testing injects deliberate faults to test resilience assumptions. Run only within approved environments and scopes:
 
-- Kill một application node.
-- Inject latency hoặc packet loss tới session store.
-- Tạm dừng consumer revocation event.
-- Làm KMS sandbox timeout.
-- Mô phỏng MFA provider trả lỗi hoặc duplicate callback.
-- Tạo replica lag.
-- Restart worker trong lúc refresh rotation hoặc recovery transaction đang diễn ra.
-- Mất một zone rồi phục hồi.
+- Kill an application node.
+- Inject latency or packet loss to the session store.
+- Pause revocation event consumers.
+- Time out the KMS sandbox.
+- Simulate MFA provider errors or duplicate callbacks.
+- Induce replica lag.
+- Restart workers mid-flight during refresh rotation or recovery transactions.
+- Take down a zone and recover it.
 
-Mỗi thử nghiệm cần hypothesis, blast radius, stop condition, rollback và người chịu trách nhiệm. Không thực hiện chaos/DoS trên production chỉ để “xem chuyện gì xảy ra”. Với production game day, giới hạn tenant, account thử nghiệm, tải và cửa sổ thời gian; có khả năng dừng ngay.
+Every experiment needs a hypothesis, blast radius, stop condition, rollback, and owner. Never run chaos/DoS in production just to "see what happens." Production game days require strict scoping by tenant, test accounts, load, and time window, with an immediate kill switch.
 
-## 22. Bảo đảm security invariant trong khi kiểm thử availability
+## 22. Preserving Security Invariants During Availability Testing
 
-Availability test không được đánh đổi các bất biến xác thực:
+Availability tests must never compromise authentication invariants:
 
-- Credential không active không được chấp nhận.
-- Challenge/nonce đã consume không được dùng lại.
-- MFA bắt buộc không được bypass khi provider lỗi.
-- Token sai issuer, audience, signature hoặc hết hạn không được chấp nhận.
-- Session đã revoke không được sống lại sau cache refresh/failover/restore.
-- Authorization và tenant boundary vẫn được kiểm tra.
-- Account suspended/deprovisioned không được mở lại do replica stale.
-- Rate limit không được vô hiệu hóa toàn cục khi một store lỗi.
-- Secret không xuất hiện trong log hoặc test report.
-- Synthetic account không có quyền vượt ngoài môi trường thử nghiệm.
+- Inactive credentials are never accepted.
+- Consumed challenges/nonces cannot be reused.
+- Mandatory MFA is never bypassed on provider failure.
+- Tokens with invalid issuer, audience, signature, or expiry are never accepted.
+- Revoked sessions never resurrect after cache refreshes, failover, or restores.
+- Authorization and tenant boundaries remain enforced.
+- Suspended/deprovisioned accounts never reopen due to stale replicas.
+- Rate limits never disable globally when a store fails.
+- Secrets never appear in logs or test reports.
+- Synthetic accounts hold no privileges beyond the test environment.
 
-Một test chỉ PASS nếu cả availability target và security invariant đều đạt. Nếu hệ thống vẫn trả 200 nhưng chấp nhận token đã revoke, đó là failure nghiêm trọng chứ không phải availability success.
+A test PASSES only if both availability targets and security invariants hold. If the system keeps returning 200 while accepting revoked tokens, that is a critical failure, not an availability win.
 
-## 23. Mã giả: synthetic authentication journey
+## 23. Pseudocode: Synthetic Authentication Journey
 
-Mã giả minh họa một synthetic check dùng account riêng và cleanup rõ ràng:
+Pseudocode illustrating a synthetic check with a dedicated account and explicit cleanup:
 
 ~~~text
 runSyntheticAuthCheck():
@@ -426,106 +426,106 @@ runSyntheticAuthCheck():
     )
 ~~~
 
-Trong triển khai thật:
+In production implementations:
 
-- Synthetic adapter chỉ hoạt động trong test environment hoặc account được cấp riêng.
-- Không ghi credential/token/session cookie vào metric hoặc log.
-- MFA test phải mô phỏng theo phương thức được nhà cung cấp hỗ trợ, không bypass verifier production.
-- Có timeout và cleanup nếu test thất bại giữa chừng.
-- Tách synthetic traffic khỏi fraud/risk analytics bằng marker được xác thực ở server.
-- Nếu revoke/cleanup thất bại, phát cảnh báo và dọn session theo runbook.
+- Synthetic adapters operate strictly in test environments or dedicated accounts.
+- Never log credentials/tokens/session cookies in metrics or logs.
+- MFA tests must emulate vendor-supported test modes rather than bypassing production verifiers.
+- Enforce timeouts and cleanup if a test aborts mid-flow.
+- Separate synthetic traffic from fraud/risk analytics using server-verified markers.
+- If revocation/cleanup fails, raise an alert and purge the session per runbook.
 
-## 24. Tình huống thực tế: MFA provider bị gián đoạn
+## 24. Real-World Scenario: MFA Provider Disrupted
 
-Một ứng dụng doanh nghiệp yêu cầu MFA cho mọi lần đăng nhập. Push provider gặp outage trong 20 phút. Trang login và password verifier vẫn khỏe, nhưng người dùng không nhận được push để hoàn tất đăng nhập.
+An enterprise app requires MFA for all logins. The push provider suffers a 20-minute outage. The login page and password verifier remain healthy, yet users receive no push notifications to finish logging in.
 
-### Cách xử lý không an toàn
+### Unsafe Approaches
 
-- Tự động bỏ MFA để người dùng đăng nhập bằng password.
-- Chấp nhận mọi challenge timeout như đã xác minh.
-- Gửi push/SMS lặp vô hạn.
-- Chuyển sang email OTP yếu hơn mà không có policy.
-- Đánh dấu health check thành công chỉ vì password endpoint trả 200.
+- Automatically disabling MFA so users log in with passwords alone.
+- Accepting timed-out challenges as verified.
+- Sending infinite push/SMS retries.
+- Falling back to weaker email OTP without policy approval.
+- Reporting health checks green solely because the password endpoint returns 200.
 
-### Cách xử lý có kiểm soát
+### Controlled Response
 
-1. Synthetic journey phát hiện MFA completion thất bại và alert đúng owner.
-2. Circuit breaker giới hạn request tới provider đang lỗi.
-3. Login transaction giữ trạng thái pending hoặc kết thúc với lỗi tạm thời theo TTL.
-4. Người dùng có thể chọn passkey/security key dự phòng nếu đã đăng ký và policy cho phép.
-5. Không tạo authenticated session khi factor bắt buộc chưa hoàn tất.
-6. Notification/helpdesk được dùng để hướng dẫn, không thay thế bằng chứng MFA.
-7. Khi provider phục hồi, kiểm tra callback/challenge cũ đã hết hạn và không thể replay.
-8. Đo recovery time, số login bị ảnh hưởng và false rejection.
+1. Synthetic journeys detect MFA completion failures and alert the right owner.
+2. Circuit breakers cap calls to the failing provider.
+3. Login transactions stay pending or exit with temporary errors per TTL.
+4. Users may choose a backup passkey/security key if enrolled and policy-permitted.
+5. Never create an authenticated session while a mandatory factor remains incomplete.
+6. Notifications/helpdesk provide guidance rather than substituting for MFA proof.
+7. Upon provider recovery, confirm old callbacks/challenges expired and cannot be replayed.
+8. Measure recovery time, impacted logins, and false rejections.
 
-## 25. Báo cáo kết quả và tiêu chí pass/fail
+## 25. Reporting Results and Pass/Fail Criteria
 
-Mỗi availability test nên có:
+Every availability test report should capture:
 
-- Mục tiêu, phạm vi, môi trường và thời gian chạy.
-- Version ứng dụng, cấu hình và dependency versions.
-- Workload profile, concurrency và dữ liệu test.
-- SLI/SLO mục tiêu và ngưỡng pass/fail.
-- Failure injection/hypothesis nếu có.
-- Kết quả latency, throughput, error rate và resource utilization.
-- Security invariant đã kiểm tra.
-- Các lỗi, ảnh hưởng, false positive và giới hạn của phép thử.
-- Evidence reference, dashboard và trace ID đã redact.
-- Owner, remediation và thời hạn thực hiện.
+- Objective, scope, environment, and run window.
+- Application version, configuration, and dependency versions.
+- Workload profile, concurrency, and test data.
+- Target SLIs/SLOs and pass/fail thresholds.
+- Failure injection/hypotheses, if applicable.
+- Latency, throughput, error rate, and resource utilization results.
+- Verified security invariants.
+- Observed failures, impact, false positives, and test limitations.
+- Evidence references, dashboards, and redacted trace IDs.
+- Owners, remediation items, and deadlines.
 
-Không báo “100% availability” chỉ vì synthetic check chạy một lần thành công. Báo cáo cần nêu cửa sổ đo, sample size, coverage và các dependency chưa được kiểm thử.
+Never report "100% availability" from a single passing synthetic check. Reports must specify measurement windows, sample sizes, coverage, and untested dependencies.
 
-## 26. Checklist thiết kế availability test
+## 26. Availability Test Design Checklist
 
-- [ ] Vẽ dependency map và xác định critical path của login, MFA, passkey, refresh, logout và recovery.
-- [ ] Định nghĩa SLI/SLO theo transaction hợp lệ, latency và revocation propagation.
-- [ ] Phân biệt lỗi người dùng, lỗi credential, lỗi policy và lỗi hệ thống.
-- [ ] Có liveness, readiness, dependency health và synthetic journey riêng.
-- [ ] Dùng synthetic account/tenant riêng, scope tối thiểu và secret manager.
-- [ ] Kiểm thử password hash capacity, MFA provider, KMS/HSM, session store, JWKS và federation.
-- [ ] Kiểm thử rate limit, spraying/stuffing, MFA fatigue và resource exhaustion trong môi trường kiểm soát.
-- [ ] Định nghĩa fail-open/fail-closed theo dependency và hành động.
-- [ ] Có timeout, retry, jitter, circuit breaker, bulkhead và idempotency.
-- [ ] Degraded mode không bypass MFA, signature, revocation hoặc authorization.
-- [ ] Kiểm thử cache TTL, event lag, multi-zone/region và failover.
-- [ ] Kiểm thử recovery/restore, RPO/RTO, tombstone và security epoch.
-- [ ] Có load, stress, soak và chaos test với blast radius/stop condition.
-- [ ] Giữ security invariant trong mọi failure injection.
-- [ ] Không log password, OTP, token, cookie hoặc private key.
-- [ ] Đo false rejection, lockout, duplicate transaction và session drift.
-- [ ] Có runbook, on-call, dashboard, alert và owner rõ ràng.
-- [ ] Báo cáo sample size, test window, limitations và remediation.
+- [ ] Draw dependency maps and identify critical paths for login, MFA, passkeys, refresh, logout, and recovery.
+- [ ] Define SLIs/SLOs by valid transactions, latency, and revocation propagation.
+- [ ] Separate user errors, credential errors, policy denials, and system errors.
+- [ ] Maintain separate liveness, readiness, dependency health, and synthetic journeys.
+- [ ] Use dedicated synthetic accounts/tenants with minimal scope and secret manager custody.
+- [ ] Test password hash capacity, MFA providers, KMS/HSM, session stores, JWKS, and federation.
+- [ ] Test rate limiting, spraying/stuffing, MFA fatigue, and resource exhaustion in controlled environments.
+- [ ] Define fail-open/fail-closed behavior per dependency and action.
+- [ ] Implement timeouts, retries, jitter, circuit breakers, bulkheads, and idempotency.
+- [ ] Ensure degraded modes never bypass MFA, signatures, revocation, or authorization.
+- [ ] Test cache TTLs, event lag, multi-zone/region failover.
+- [ ] Test recovery/restores, RPO/RTO, tombstones, and security epochs.
+- [ ] Run load, stress, soak, and chaos tests with blast radius/stop conditions.
+- [ ] Preserve security invariants across all fault injections.
+- [ ] Never log passwords, OTPs, tokens, cookies, or private keys.
+- [ ] Measure false rejections, lockouts, duplicate transactions, and session drift.
+- [ ] Maintain clear runbooks, on-call rotations, dashboards, alerts, and owners.
+- [ ] Report sample sizes, test windows, limitations, and remediation plans.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**Câu 1.** Vì sao health check trả HTTP 200 chưa chứng minh hệ thống xác thực sẵn sàng?
+**Question 1.** Why does a health check returning HTTP 200 fail to prove an authentication system is available?
 
-**Gợi ý:** Process có thể sống nhưng identity database, KMS hoặc MFA provider trên critical path vẫn lỗi; cần synthetic journey.
+**Hint:** The process may be alive while the identity database, KMS, or MFA provider on the critical path is failing; synthetic journeys are required.
 
-**Câu 2.** Nếu MFA provider timeout, hệ thống có nên tự bỏ qua MFA không?
+**Question 2.** If an MFA provider times out, should the system automatically skip MFA?
 
-**Gợi ý:** Không. Chỉ dùng phương thức thay thế đã được policy phê duyệt; nếu không thì giữ pending hoặc từ chối tạm thời.
+**Hint:** No. Use only a policy-approved alternative method; otherwise keep pending or deny temporarily.
 
-**Câu 3.** Vì sao cần kiểm thử revocation propagation khi đo availability?
+**Question 3.** Why must revocation propagation be tested when measuring availability?
 
-**Gợi ý:** Failover/cache có thể làm session đã revoke tiếp tục được chấp nhận; availability phải giữ security invariant.
+**Hint:** Failover/caches can let revoked sessions keep being accepted; availability must preserve security invariants.
 
-**Câu 4.** Load test password verifier cần chú ý điều gì?
+**Question 4.** What requires attention when load-testing a password verifier?
 
-**Gợi ý:** Hash có cost chủ đích; đo CPU/memory, queue, rate limit và capacity mà không hạ tham số bảo mật.
+**Hint:** Hashing is intentionally costly; measure CPU/memory, queues, rate limits, and capacity without weakening security parameters.
 
-**Câu 5.** Khi nào notification provider lỗi không nên chặn login?
+**Question 5.** When should a notification provider failure not block login?
 
-**Gợi ý:** Khi notification chỉ là cảnh báo hậu sự kiện, không phải yếu tố xác thực hoặc bước phê duyệt bắt buộc. Event cần được giữ/retry.
+**Hint:** When the notification is strictly a post-event alert rather than an authentication factor or mandatory approval step. Events must be retained/retried.
 
-**Câu 6.** Chaos testing production cần những giới hạn nào?
+**Question 6.** What bounds are required for production chaos testing?
 
-**Gợi ý:** Phạm vi phê duyệt, blast radius, account/tenant thử nghiệm, stop condition, rollback và người chịu trách nhiệm.
+**Hint:** Approved scope, blast radius, test accounts/tenants, stop conditions, rollback, and an accountable owner.
 
-**Câu 7.** Vì sao restore test phải kiểm tra credential/session đã revoke?
+**Question 7.** Why must restore tests verify revoked credentials/sessions?
 
-**Gợi ý:** Snapshot cũ có thể làm sống lại trạng thái active; cần hợp nhất revocation log, tombstone và security epoch.
+**Hint:** Old snapshots can resurrect active states; revocation logs, tombstones, and security epochs must be reconciled.
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-**Availability test cho hệ thống xác thực phải đo được người dùng hợp lệ có hoàn tất hành trình login, MFA, passkey, refresh, logout và recovery trong SLO hay không, đồng thời giữ nguyên các bất biến bảo mật khi dependency lỗi.** Kiểm thử cần bao phủ identity database, session store, cache, KMS/HSM, MFA provider, token issuer, federation, DNS/TLS và các failure domain; kết hợp synthetic journey, load/stress/soak, fault injection và restore drill. Timeout, retry, circuit breaker, degraded mode và failover phải được thiết kế theo từng hành động. Hệ thống không được bypass MFA, chấp nhận credential đã revoke hoặc làm sống lại session cũ để đạt uptime. Một bài test chỉ thành công khi dịch vụ phục hồi có kiểm soát, trạng thái bảo mật vẫn đúng và kết quả được đo bằng SLI/SLO cùng evidence có thể kiểm tra.
+**Availability testing for authentication must measure whether legitimate users can complete login, MFA, passkey, refresh, logout, and recovery journeys within SLO while preserving security invariants during dependency failures.** Testing must cover identity databases, session stores, caches, KMS/HSM, MFA providers, token issuers, federation, DNS/TLS, and failure domains, combining synthetic journeys, load/stress/soak testing, fault injection, and restore drills. Timeouts, retries, circuit breakers, degraded modes, and failovers must be designed per action. Systems must never bypass MFA, accept revoked credentials, or resurrect stale sessions just to maintain uptime. A test succeeds only when the service recovers under control, security state remains accurate, and outcomes are verified with SLIs/SLOs and auditable evidence.

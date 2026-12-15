@@ -1,112 +1,112 @@
-# Code execution least privilege: giới hạn đặc quyền khi phải thực thi mã
+# Code execution least privilege: limiting privileges when code must execute
 
-> **Chương:** Code injection  
-> **Bài học:** Code execution least privilege  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Code injection  
+> **Lesson:** Code execution least privilege  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax. Content spans SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **least privilege** trong bối cảnh thực thi mã và phân biệt phòng ngừa code injection với **giới hạn tác động khi thực thi đã xảy ra**.
-2. Phân tích chuỗi quyền từ HTTP/API, application process, interpreter, worker, container/VM, hệ điều hành, filesystem, network, database đến dịch vụ bên ngoài.
-3. Nhận diện những sink nguy hiểm như `eval`, `exec`, dynamic import, plugin loader, template evaluator và công cụ chạy lệnh; chọn cách loại bỏ hoặc thu hẹp tính năng trước khi nghĩ tới sandbox.
-4. Thiết kế **capability/permission set tối thiểu** cho từng loại tác vụ, tenant và người dùng, thay vì cấp quyền chung của application server.
-5. Áp dụng các lớp bảo vệ thực tế: tài khoản OS riêng, file permissions, process isolation, containers, seccomp, cgroups, network egress policy, token ngắn hạn, quotas và auditing.
-6. Hiểu giới hạn của `shell=False`, `eval` với builtins bị loại bỏ, JavaScript `vm` và container thông thường; không nhầm các kỹ thuật này với một sandbox đáng tin cho mã đối kháng.
-7. Kiểm thử **negative capabilities**: code chỉ được làm những việc đã cấp quyền và không thể truy cập secrets, file, network, process hay dữ liệu của tenant khác.
+1. Explain **least privilege** in the context of code execution and distinguish preventing code injection from **limiting impact once execution has occurred**.
+2. Analyze the privilege chain from HTTP/API, application processes, interpreters, workers, containers/VMs, OS, filesystems, networks, and databases to external services.
+3. Identify dangerous sinks such as `eval`, `exec`, dynamic imports, plugin loaders, template evaluators, and command-running tools; choose removing or narrowing features before reaching for sandboxes.
+4. Design a **minimal capability/permission set** per task type, tenant, and user, rather than granting broad application-server privileges.
+5. Apply practical defensive layers: dedicated OS accounts, file permissions, process isolation, containers, seccomp, cgroups, network egress policies, short-lived tokens, quotas, and auditing.
+6. Understand the limitations of `shell=False`, `eval` with stripped builtins, JavaScript `vm`, and ordinary containers; never mistake these techniques for a trustworthy sandbox for adversarial code.
+7. Test **negative capabilities**: code can perform only granted actions and cannot access secrets, files, networks, processes, or another tenant's data.
 
-## 1. Code execution least privilege là gì?
+## 1. What is code execution least privilege?
 
-**Code execution least privilege** là nguyên tắc chỉ cấp cho thành phần có thể thực thi mã **những quyền tối thiểu cần cho đúng tác vụ, trong thời gian tối thiểu và trên phạm vi tài nguyên tối thiểu**.
+**Code execution least privilege** is the principle of granting any component capable of executing code **only the minimal privileges required for the specific task, for the shortest duration, and over the smallest scope of resources**.
 
-Đối tượng áp dụng có thể là:
+Applicable subjects include:
 
-- Application server chạy code do đội phát triển triển khai.
-- Worker thực thi job nhận từ queue hoặc webhook.
-- Process gọi executable/CLI từ backend.
-- Plugin hoặc script do khách hàng/tích hợp cung cấp.
-- Công cụ phân tích tài liệu có macro, template hoặc expression evaluator.
-- Môi trường chạy notebook, code runner hoặc tác vụ sinh mã từ AI.
-- Database routine hoặc hệ thống build/test chạy đoạn code từ repository.
+- Application servers running developer-deployed code.
+- Workers executing jobs received from queues or webhooks.
+- Processes invoking executables/CLIs from the backend.
+- Plugins or scripts supplied by customers/integrations.
+- Document-processing tools with macros, templates, or expression evaluators.
+- Notebook environments, code runners, or AI-generated code tasks.
+- Database routines or build/test systems executing repository code.
 
-Có hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-1. **Không có nhu cầu chạy mã không tin cậy.** Cách tốt nhất là không biến input thành code: dùng dữ liệu có schema, parser chỉ xử lý dữ liệu, query parameterization, allowlist và API có cấu trúc.
-2. **Nghiệp vụ có nhu cầu chạy mã hoặc plugin có mức tin cậy thấp.** Phải có môi trường thực thi riêng, giới hạn quyền và đo lường hậu quả; không xem các phép kiểm tra string hoặc một tiến trình chạy chung là sandbox.
+1. **No requirement to run untrusted code.** The best approach is never turning input into code: use schema-backed data, data-only parsers, query parameterization, allowlists, and structured APIs.
+2. **Business requirement to run low-trust code or plugins.** A separate execution environment with bounded privileges and measured consequences is required; do not treat string checks or a shared process as a sandbox.
 
-Least privilege làm giảm **blast radius** khi code injection, logic error hoặc supply-chain compromise xảy ra. Nó **không tự vá lỗ hổng injection**. Một interpreter có thể vẫn nhận cú pháp nguy hiểm, nhưng hệ thống được thiết kế để khả năng đọc bí mật, sửa dữ liệu hoặc truy cập hạ tầng bị thu hẹp tối đa.
+Least privilege shrinks the **blast radius** when code injection, logic bugs, or supply-chain compromises happen. It **does not patch an injection vulnerability on its own**. An interpreter may still accept dangerous syntax, yet the system is engineered so the ability to read secrets, modify data, or reach infrastructure is minimized.
 
-## 2. Threat model: đầu vào nào có thể trở thành mã?
+## 2. Threat model: which inputs can become code?
 
-Trong một codebase, không chỉ `eval(request.body.code)` mới là điểm thực thi đáng chú ý.
+In a codebase, `eval(request.body.code)` is not the only execution point worth noting.
 
-| Nguồn/đường đi | Ví dụ | Sink hoặc quyền liên quan |
+| Source/path | Examples | Related sink or privilege |
 |---|---|---|
-| HTTP form/JSON | Biểu thức điều kiện, đoạn code | `eval`, `Function`, `exec`, expression engine |
-| File upload | Script, notebook, macro, tài liệu có nội dung thực thi | Interpreter, plugin hoặc converter |
-| Database/queue | Config/script đã lưu từ trước | Job runner, dynamic module loader |
-| Template | Mẫu email/report hoặc template người dùng tùy chỉnh | Template engine có quyền gọi function/object |
-| Build/CI | Pull request, dependency, build script | Shell, package install scripts, test runner |
-| LLM/agent output | Code fragment hoặc tool request do mô hình tạo | Code execution tool, shell, browser automation |
-| Third-party plugin | Plugin package, callback hoặc dynamic import | Module loader, runtime và privileges |
-| Data format | Payload của parser/deserializer có khả năng kích hoạt code | Unsafe deserialization hoặc custom hooks |
+| HTTP form/JSON | Conditional expressions, code snippets | `eval`, `Function`, `exec`, expression engine |
+| File upload | Scripts, notebooks, macros, active-content documents | Interpreter, plugin, or converter |
+| Database/queue | Previously stored config/scripts | Job runner, dynamic module loader |
+| Template | Email/report templates or user-customized templates | Template engine able to call functions/objects |
+| Build/CI | Pull requests, dependencies, build scripts | Shell, package install scripts, test runners |
+| LLM/agent output | Model-generated code fragments or tool requests | Code execution tool, shell, browser automation |
+| Third-party plugin | Plugin packages, callbacks, or dynamic imports | Module loader, runtime, and privileges |
+| Data format | Parser/deserializer payloads capable of triggering code | Unsafe deserialization or custom hooks |
 
-**Source** là nơi dữ liệu/logic chưa được tin cậy đi vào. **Sink** là nơi phần đó được diễn giải thành code hoặc thao tác có quyền.
+**Source** is where untrusted data/logic enters. **Sink** is where it is interpreted as code or privileged operations.
 
-Một thiết kế phải trả lời: *Nếu một đoạn mã trong thành phần này bị người tấn công kiểm soát hoàn toàn, nó có thể đọc, ghi, gửi đi và khởi chạy những gì?*
+A design must answer: *If a piece of code in this component is completely controlled by an attacker, what can it read, write, send, and launch?*
 
-Đây là một giả định mạnh có chủ đích khi thiết kế isolation: không dựa vào niềm tin “mã không chứa từ khóa nguy hiểm” mà đánh giá **capability thực sự của runtime**.
+This is an intentionally strong assumption when designing isolation: rather than trusting "the code lacks dangerous keywords," evaluate the **actual capabilities of the runtime**.
 
-## 3. Code injection khác OS command injection ở đâu?
+## 3. Where does code injection differ from OS command injection?
 
-**Code injection** xảy ra khi input trở thành code cho một môi trường thực thi, ví dụ JavaScript/Python interpreter, expression engine hoặc template engine mạnh. **OS command injection** là trường hợp đặc thù nơi chuỗi được shell/command interpreter hiểu như cú pháp.
+**Code injection** happens when input becomes code for an execution environment, such as a JavaScript/Python interpreter, expression engine, or powerful template engine. **OS command injection** is the specific case where a string is parsed as syntax by a shell/command interpreter.
 
-Ví dụ code injection trong JavaScript:
+Code injection example in JavaScript:
 
 ```javascript
-// Không an toàn: dữ liệu của client được đánh giá như JavaScript.
+// Unsafe: client data is evaluated as JavaScript.
 app.post("/calculate", (req, res) => {
   const result = eval(req.body.expression);
   res.json({ result });
 });
 ```
 
-Ví dụ OS command injection trong Python:
+OS command injection example in Python:
 
 ```python
-# Không an toàn: một phần lệnh shell do client kiểm soát.
+# Unsafe: part of shell command is client-controlled.
 subprocess.run(
     "converter " + filename_from_request,
     shell=True
 )
 ```
 
-Hai ví dụ có interpreter khác nhau nhưng cùng nguyên nhân: **dữ liệu ngoài vượt trust boundary và trở thành cú pháp thực thi**.
+Both examples involve different interpreters yet share the same root cause: **external data crosses a trust boundary and becomes executable syntax**.
 
-**Phòng ngừa gốc:**
+**Root prevention:**
 
-- Với bài toán tính toán: chỉ nhận phép toán/giá trị hữu hạn và tính bằng code ứng dụng, không `eval`.
-- Với truy vấn: bind values và allowlist cấu trúc SQL/NoSQL/LDAP/XPath tương ứng.
-- Với CLI: dùng executable cố định, argv riêng, kiểm soát option và quyền file.
-- Với template: nội dung template do đội phát triển kiểm soát, biến dữ liệu không được kích hoạt những capability ngoài hợp đồng.
+- For arithmetic tasks: accept only finite operations/values and compute in application code, without `eval`.
+- For queries: bind values and allowlist SQL/NoSQL/LDAP/XPath structures accordingly.
+- For CLIs: use fixed executables, separate argv, and control options and file permissions.
+- For templates: template content is team-controlled, and data variables cannot activate off-contract capabilities.
 
-**Least privilege** là lớp sau đó: ngay cả khi còn lỗi ở sink, tiến trình không nên có quyền đọc secrets, sửa production DB hoặc truy cập toàn bộ network.
+**Least privilege** is the layer after that: even if a sink bug remains, the process should lack privileges to read secrets, alter the production DB, or reach the entire network.
 
-## 4. Quyền hiệu lực trải qua nhiều lớp
+## 4. Effective privileges span multiple layers
 
 ```text
-Người dùng/tenant
+User/tenant
    |
    | API authorization
    v
 Application process
-   |  danh tính OS, secrets, environment, DB credentials
+   |  OS identity, secrets, environment, DB credentials
    |
-   | job request đã kiểm tra
+   | validated job request
    v
 Isolated execution worker
-   |  UID/GID riêng, process limits, filesystem policy
+   |  dedicated UID/GID, process limits, filesystem policy
    |
    | container / sandbox / microVM
    v
@@ -116,55 +116,55 @@ Runtime interpreter
    +----> database        (role + row/tenant authorization)
    +----> object storage  (scoped credential/prefix)
    +----> network         (egress allowlist/deny)
-   +----> secrets         (phải vắng mặt nếu không cần)
+   +----> secrets         (must be absent if unneeded)
    +----> artifacts/log   (output validation/encoding)
 ```
 
-Một lớp có thể đúng nhưng lớp khác quá rộng:
+One layer can be right while another is overly broad:
 
-- API chỉ cho user tạo báo cáo, nhưng worker có **credential quản trị DB**.
-- Container chạy non-root, nhưng được mount **Docker socket** hoặc host filesystem.
-- Worker không có outbound HTTP trực tiếp, nhưng nhận **cloud token** có quyền gọi dịch vụ khác.
-- Pod có CPU limit, nhưng có thể đọc secret qua environment và gửi ra **DNS hoặc log**.
-- Sandbox không có network, nhưng output được hệ thống tin cậy **thực thi lại** dưới quyền cao.
+- The API only lets users create reports, yet the worker holds **DB admin credentials**.
+- A container runs non-root, yet mounts the **Docker socket** or host filesystem.
+- A worker lacks direct outbound HTTP, yet receives a **cloud token** permitted to call other services.
+- A Pod has CPU limits, yet can read secrets from the environment and send them over **DNS or logs**.
+- A sandbox lacks networking, yet its output is **re-executed** by a trusted system with high privileges.
 
-Do đó, least privilege phải được đánh giá **end-to-end**, không chỉ xem một flag `runAsNonRoot` hoặc một giá trị `uid`.
+Therefore, least privilege must be assessed **end-to-end**, not just by checking a `runAsNonRoot` flag or a `uid` value.
 
-## 5. Phương pháp thiết kế theo capability
+## 5. Capability-based design approach
 
-**Capability** là quyền cụ thể cho phép một tác vụ làm một hành động trên một tài nguyên. Có thể mô hình hóa dưới dạng:
+A **Capability** is a specific right allowing a task to perform an action on a resource. It can be modeled as:
 
 ```text
 Capability = (subject, action, resource, conditions, duration)
 ```
 
-Ví dụ:
+Examples:
 
-| Tác vụ | Capability thật sự cần | Không nên có |
+| Task | Genuinely needed capability | Should not have |
 |---|---|---|
-| Tính toán số học | CPU và bộ nhớ giới hạn; trả một kết quả nhỏ | Network, secrets, quyền ghi filesystem |
-| Chuyển đổi ảnh | Đọc một object đầu vào, ghi artifact vào thư mục tạm | Toàn bộ bucket, database credential, host filesystem |
-| Kiểm thử bài lập trình | Đọc test fixture, dùng CPU/memory theo quota | Token CI, SSH key, outbound network tùy ý |
-| Generate report | Đọc dữ liệu được phép theo tenant, ghi một file xuất | DDL, quyền cập nhật mọi bảng, list toàn bộ object storage |
-| Gửi email theo workflow | Quyền gửi tới tập địa chỉ hợp lệ, template và quota cụ thể | Truy cập mọi mailbox, quyền xóa dữ liệu |
-| Plugin xử lý dữ liệu | API host cung cấp những hàm tối thiểu | `fs`/`process`/`child_process` toàn quyền |
+| Arithmetic computation | Bounded CPU and memory; return a small result | Network, secrets, filesystem write rights |
+| Image conversion | Read one input object, write artifact to temp dir | Entire bucket, database credentials, host filesystem |
+| Grading coding assignments | Read test fixtures, quota-limited CPU/memory | CI tokens, SSH keys, arbitrary outbound network |
+| Generate reports | Read tenant-authorized data, write one export file | DDL, update rights on all tables, list entire object storage |
+| Send workflow emails | Right to send to valid addresses, specific templates and quotas | Access to all mailboxes, data deletion rights |
+| Data-processing plugin | Minimal host-provided API functions | Full `fs`/`process`/`child_process` rights |
 
-Một capability được coi là tối thiểu khi nó có:
+A capability is minimal when it has:
 
-1. **Đúng chủ thể:** mỗi worker/job class có principal riêng, không dùng tài khoản admin chung.
-2. **Đúng tài nguyên:** một file hoặc prefix được phép, không phải cả volume.
-3. **Đúng hành động:** đọc không đồng nghĩa quyền sửa, ghi file output không đồng nghĩa xóa.
-4. **Đúng thời gian:** token/session hết hạn khi job kết thúc.
-5. **Đúng điều kiện:** tenant, role, trạng thái job, size limit, domain allowlist.
-6. **Có thể thu hồi/kiểm toán:** không tồn tại credential lâu dài khó phân biệt.
+1. **Right subject:** each worker/job class has its own principal, not a shared admin account.
+2. **Right resource:** one permitted file or prefix, not an entire volume.
+3. **Right action:** read does not imply modify; writing output files does not imply delete.
+4. **Right duration:** tokens/sessions expire when the job completes.
+5. **Right conditions:** tenant, role, job state, size limits, domain allowlist.
+6. **Revocable/auditable:** no indistinguishable long-lived credentials.
 
-Đừng trao một đối tượng như `appContext` cho code plugin rồi kỳ vọng nó không gọi các method khác. Chỉ cung cấp những khả năng **được thiết kế như API hẹp**.
+Never hand an object like `appContext` to plugin code expecting it not to invoke other methods. Expose only capabilities **designed as narrow APIs**.
 
-## 6. Thứ tự ưu tiên: loại bỏ interpreter trước khi sandbox
+## 6. Order of priority: eliminate interpreters before sandboxing
 
-Không nên bắt đầu bằng “làm sao chạy `eval` an toàn?”. Trước tiên hãy hỏi liệu tính năng có thật sự cần chạy code tùy ý không.
+Do not start with "how do we run `eval` safely?" First ask whether the feature genuinely needs to run arbitrary code.
 
-Ví dụ API tính toán được phép cộng/trừ:
+Example API permitted to add/subtract:
 
 ```json
 {
@@ -174,7 +174,7 @@ Ví dụ API tính toán được phép cộng/trừ:
 }
 ```
 
-Server tự map operation:
+Server maps the operation itself:
 
 ```javascript
 function calculate(request) {
@@ -201,13 +201,13 @@ function calculate(request) {
 }
 ```
 
-Cách này **không cần eval**, không mở capability filesystem/network/process và giới hạn rõ semantics. Với bài toán phức tạp hơn, có thể xây AST/DSL cho phép một tập node được xác định sẵn, kiểm tra kiểu, độ sâu, số node và thời gian thực thi.
+This approach **needs no eval**, opens zero filesystem/network/process capabilities, and clearly bounds semantics. For more complex problems, build an AST/DSL permitting predefined nodes and checking types, depth, node count, and execution time.
 
-**Nếu đã có DSL đủ dùng, tránh bổ sung “advanced mode: raw JavaScript/Python”** chỉ vì thuận tiện cho một số người dùng. Raw code làm thay đổi đáng kể threat model và yêu cầu isolation.
+**If a DSL already suffices, avoid adding an "advanced mode: raw JavaScript/Python"** merely for convenience to a few users. Raw code substantially alters the threat model and isolation requirements.
 
-## 7. Khi thực sự cần chạy mã của người dùng
+## 7. When user code truly must run
 
-Một hệ thống chấm bài, notebook service hoặc product automation có thể có nhu cầu thực thi code. Khi đó, nên tách đường đi như sau:
+A grading system, notebook service, or automation product may genuinely need to execute code. In that case, separate the path as follows:
 
 ```text
 Authenticated API
@@ -216,10 +216,10 @@ Authenticated API
 Policy check + quota + job manifest
      |
      v
-Queue chứa ID và tham số có schema
+Queue containing IDs and schema-validated params
      |
      v
-Sandbox scheduler (principal ít quyền)
+Sandbox scheduler (low-privilege principal)
      |
      v
 Ephemeral isolated runner
@@ -235,65 +235,65 @@ Validate output/artifacts + owner/tenant
 Store result + destroy runner + revoke tokens
 ```
 
-**Tối thiểu hóa môi trường thực thi:**
+**Minimizing the execution environment:**
 
-- Một job trên một môi trường có vòng đời rõ và được xóa sau khi hoàn tất.
-- Tài khoản điều khiển runner chỉ có quyền tạo/hủy những runner cần thiết.
-- Runner không nhận service-account token, SSH key, database admin credential hay biến môi trường từ API server nếu không cần.
-- Network mặc định deny; nếu phải bật, chỉ mở destination/protocol theo đúng use case.
-- Input chỉ được cấp bằng cơ chế read-only/one-time, output ghi vào vùng có quota.
-- Chặn privileged mode, host networking, host PID/IPC, hostPath nhạy cảm và access tới container runtime socket.
-- Giới hạn thời gian, CPU, bộ nhớ, số tiến trình và disk/output.
-- Host nhận kết quả như **dữ liệu không tin cậy**, không tự thực thi lại hoặc cấp quyền từ nội dung output.
+- One job per environment with an explicit lifecycle, destroyed after completion.
+- The runner-controlling account only has rights to create/destroy needed runners.
+- Runners receive no service-account tokens, SSH keys, database admin credentials, or API server environment variables unless required.
+- Network is default-deny; if enabled, open only destinations/protocols matching the exact use case.
+- Inputs are provided via read-only/one-time mechanisms; outputs go to quota-bounded areas.
+- Block privileged mode, host networking, host PID/IPC, sensitive hostPaths, and container runtime socket access.
+- Limit time, CPU, memory, process count, and disk/output.
+- The host treats results as **untrusted data**, never re-executing them or granting permissions from output contents.
 
-Đây là kiến trúc phòng vệ theo lớp. Đối với mã **có ý đồ tấn công**, container thông thường chia sẻ kernel với host, nên phải cân nhắc sandbox mạnh hơn (microVM/VM riêng hoặc hệ thống chuyên dụng) tùy risk assessment.
+This is a layered defense architecture. For **adversarial code**, ordinary containers share the kernel with the host, so stronger sandboxes (dedicated microVMs/VMs or specialized systems) must be considered depending on risk assessment.
 
-## 8. Least privilege ở cấp hệ điều hành
+## 8. Least privilege at the OS level
 
-Một process thông thường thừa hưởng nhiều quyền từ account và môi trường chạy:
+An ordinary process inherits many privileges from its account and runtime environment:
 
-- Quyền đọc/ghi theo UID, GID và permission/ACL.
-- File descriptor và resource handle được parent mở sẵn.
-- Biến môi trường, working directory, `PATH`.
-- Process capabilities và các quyền kernel đặc biệt.
-- Quyền network thông qua namespace/policy.
-- Cơ chế truy cập token/key nằm trong home directory hoặc mount.
+- Read/write rights by UID, GID, and permissions/ACLs.
+- Pre-opened file descriptors and resource handles from the parent.
+- Environment variables, working directory, `PATH`.
+- Process capabilities and special kernel privileges.
+- Network rights via namespaces/policies.
+- Access to tokens/keys stored in home directories or mounts.
 
-Thiết kế nên:
+Designs should:
 
-1. Chạy worker bằng **account chuyên dụng, không phải root/Administrator**.
-2. Không tái sử dụng cùng UID/quyền rộng giữa các tenant không tin cậy nếu cần cách ly mạnh.
-3. Tách thư mục input (chỉ đọc), workspace tạm và output; đặt permission đúng.
-4. Đặt working directory và executable path do server quyết định; không cho input chọn `PATH`.
-5. Không kế thừa file descriptors không cần thiết.
-6. Thu hẹp OS capabilities và đặc quyền nâng quyền (ví dụ Linux no-new-privileges).
-7. Hạn chế network, process creation, filesystem access theo cơ chế OS/sandbox thích hợp.
-8. Dọn môi trường sau job và không tái sử dụng workspace chứa dữ liệu nhạy cảm.
+1. Run workers under a **dedicated account, never root/Administrator**.
+2. Avoid reusing the same UID/broad privileges across untrusted tenants where strong isolation is needed.
+3. Separate input directories (read-only), temp workspaces, and output directories with proper permissions.
+4. Ensure working directory and executable paths are server-determined; never let input choose `PATH`.
+5. Avoid inheriting unnecessary file descriptors.
+6. Drop OS capabilities and privilege-escalation rights (e.g., Linux `no-new-privileges`).
+7. Restrict networking, process creation, and filesystem access via appropriate OS/sandbox mechanisms.
+8. Clean environments after jobs and never reuse workspaces containing sensitive data.
 
-**Chạy non-root là điều kiện quan trọng nhưng không phải đủ.** Một account non-root vẫn có thể đọc mọi tài nguyên mà account đó được cấp quyền hoặc truy cập dịch vụ mạng cùng vai trò.
+**Running non-root is an important condition, yet insufficient on its own.** A non-root account can still read any resource granted to that account or access network services available to the same role.
 
-## 9. Linux hardening: không cấp quyền qua syscall hay mount
+## 9. Linux hardening: do not leak privileges via syscalls or mounts
 
-Linux cung cấp nhiều lớp kiểm soát có mục đích khác nhau:
+Linux provides multiple control layers for distinct purposes:
 
-| Cơ chế | Giới hạn chủ đạo | Không tự giải quyết |
+| Mechanism | Primary boundary | Does not solve on its own |
 |---|---|---|
-| UID/GID và file ACL | Quyền sở hữu file/process | App-level authorization, mọi bug kernel |
-| Namespaces | Tách view process/mount/network/user… | Resource quotas và chính sách nghiệp vụ |
-| cgroups | CPU, memory, process count, tài nguyên | Quyền đọc file hoặc quyền network |
-| seccomp-BPF | Hạn chế tập system calls | Danh tính tenant, dữ liệu được phép |
-| Linux capabilities | Tách những quyền đặc biệt của root | Lỗ hổng ở các tài nguyên non-root được phép |
-| LSM như AppArmor/SELinux | Mandatory access control theo policy | Query/logic authorization trong app |
-| Read-only filesystem | Hạn chế ghi vùng filesystem được mount | Đọc dữ liệu nhạy cảm, ghi vào mount khác |
-| Network namespace/firewall | Giới hạn kết nối/egress | Exfil qua output/log hoặc kênh được cho phép |
+| UID/GID and file ACLs | File/process ownership permissions | App-level authorization, kernel bugs |
+| Namespaces | Separates process/mount/network/user views… | Resource quotas and business policies |
+| cgroups | CPU, memory, process count, resources | File read rights or network rights |
+| seccomp-BPF | Restricts set of system calls | Tenant identity, permitted data |
+| Linux capabilities | Splits special root privileges | Flaws in resources already permitted to non-root |
+| LSMs like AppArmor/SELinux | Policy-based mandatory access control | Query/logic authorization in the app |
+| Read-only filesystem | Restricts writes to mounted filesystem regions | Reading sensitive data, writing to other mounts |
+| Network namespace/firewall | Limits connections/egress | Exfiltration via output/logs or allowed channels |
 
-Một ví dụ triển khai có thể kết hợp nhiều lớp: account không đặc quyền, capability drop, read-only image, tmpfs giới hạn, no-network, resource quotas và seccomp profile được kiểm thử. Không có một flag nào đủ chống mọi cách thoát sandbox.
+An implementation may combine multiple layers: unprivileged account, dropped capabilities, read-only image, bounded tmpfs, no-network, resource quotas, and a tested seccomp profile. No single flag protects against all sandbox escapes.
 
-Nếu môi trường có nguy cơ adversarial code execution cao, cần **isolation boundary được thiết kế chuyên biệt** và quy trình cập nhật kernel/runtime kịp thời, thay vì chỉ cấu hình vài option rồi tuyên bố “an toàn tuyệt đối”.
+Where adversarial code execution risk is high, use a **purpose-built isolation boundary** and timely kernel/runtime patching processes, rather than toggling a few options and declaring "absolute safety."
 
-## 10. Container hardening: mẫu kiểm soát và giới hạn
+## 10. Container hardening: control patterns and limits
 
-Một container có thể được cấu hình để chạy một tác vụ ngắn, không cần network hoặc secrets.
+A container can be configured to run a short task needing neither network nor secrets.
 
 ```text
 Container boundary
@@ -308,7 +308,7 @@ Container boundary
   - seccomp/LSM policy where supported
 ```
 
-Ví dụ **minh họa cách khai báo khi dùng Docker CLI trong môi trường được quản trị**:
+Illustrative **example declaration using Docker CLI in a managed environment**:
 
 ```bash
 docker run --rm \
@@ -325,24 +325,24 @@ docker run --rm \
   /app/runner --job /app/fixtures/safe-job.json
 ```
 
-Đây là ví dụ **cấu hình hướng dẫn**, không phải lệnh production-ready: image/đường dẫn minh họa không tồn tại mặc định; trong triển khai thật phải có image được kiểm tra và pin digest, artifact đầu vào chỉ đọc, policy seccomp/LSM phù hợp, giới hạn log/output, quyền daemon và xử lý cleanup/timeout.
+This is an **illustrative configuration**, not a production-ready command: the illustrative image/path do not exist by default; real deployments require verified digest-pinned images, read-only input artifacts, appropriate seccomp/LSM policies, log/output limits, daemon access controls, and cleanup/timeout handling.
 
-Một số điểm thường bị bỏ quên:
+Frequently overlooked points:
 
-- Nếu account ứng dụng có quyền kết nối **Docker daemon socket**, nó có thể có đặc quyền rất lớn trên host tùy cấu hình. Không cấp socket cho mã không tin cậy.
-- `--read-only` chỉ áp vào root filesystem; những mount/tmpfs khác vẫn có thể ghi.
-- `--network none` hạn chế network của container, nhưng không ngăn việc đưa thông tin nhạy cảm ra **stdout/stderr/output artifact**.
-- `--cap-drop ALL` không ngăn mọi hành động mà process non-root vốn có quyền.
-- `--pids-limit` và cgroup memory limit cần phù hợp với workload, không thay timeout.
-- Containers dùng kernel host; mã cố ý tấn công có thể yêu cầu microVM/VM mạnh hơn tùy threat model.
+- If an application account can access the **Docker daemon socket**, it can hold massive host privileges depending on config. Never expose the socket to untrusted code.
+- `--read-only` applies only to the root filesystem; other mounts/tmpfs remain writable.
+- `--network none` restricts container networking, yet does not stop sending sensitive data via **stdout/stderr/output artifacts**.
+- `--cap-drop ALL` does not stop actions a non-root process is already allowed to take.
+- `--pids-limit` and cgroup memory limits must match the workload, and do not replace timeouts.
+- Containers share the host kernel; deliberately adversarial code may require stronger microVMs/VMs per threat model.
 
-Không cho user tự chỉnh sửa flag Docker/Kubernetes hoặc mount volumes bằng JSON rồi coi container là sandbox: chính **orchestrator** phải kiểm soát cấu hình runner.
+Never let users edit Docker/Kubernetes flags or volume mounts via JSON and assume the container is a sandbox: the **orchestrator** itself must control runner configuration.
 
-## 11. Kubernetes: Pod security context, service account và NetworkPolicy
+## 11. Kubernetes: Pod security context, service account, and NetworkPolicy
 
-Khi chạy code job trên Kubernetes, nhiều rủi ro xuất hiện từ **quyền của Pod** và những tài nguyên được tự động mount.
+When running code jobs on Kubernetes, many risks stem from **Pod privileges** and automatically mounted resources.
 
-Ví dụ một phần cấu hình Pod cho một runner đã được kiểm soát:
+Example partial Pod config for a controlled runner:
 
 ```yaml
 spec:
@@ -378,9 +378,9 @@ spec:
         sizeLimit: "128Mi"
 ```
 
-Đây là **đoạn spec minh họa**, chưa phải manifest Pod hoàn chỉnh. Triển khai thật cần image pin digest, security policy cấp cluster, quyền namespace và không có các mount/host features nhạy cảm.
+This is an **illustrative spec snippet**, not a complete Pod manifest. Real deployments require digest-pinned images, cluster-wide security policies, namespace permissions, and zero sensitive mounts/host features.
 
-Ví dụ NetworkPolicy mặc định **deny ingress và egress** cho những Pod có label `app=isolated-runner`:
+Example NetworkPolicy defaulting to **deny ingress and egress** for Pods labeled `app=isolated-runner`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -396,20 +396,20 @@ spec:
     - Egress
 ```
 
-Với manifest này, mọi Pod **đúng label** trong namespace bị chọn sẽ bị áp chính sách deny theo hướng tương ứng nếu plugin mạng **thực thi NetworkPolicy đúng cách**. Những kết nối thật sự cần thiết, kể cả DNS, phải có policy allow hẹp được thiết kế riêng.
+With this manifest, every matching **labeled Pod** in the target namespace receives the corresponding deny policy if the network plugin **enforces NetworkPolicy properly**. Any genuinely needed connections, including DNS, require narrow, explicitly designed allow policies.
 
-Điểm review:
+Review points:
 
-- `runAsNonRoot` không ngăn được quyền API cloud/DB nếu token vẫn có trong Pod.
-- `automountServiceAccountToken: false` giúp giảm việc nhận Kubernetes API token không cần thiết; xem cả projected volumes hoặc credential khác được khai báo.
-- NetworkPolicy cần **CNI hỗ trợ thực thi**; không mặc định môi trường cluster nào cũng enforcement như nhau.
-- `readOnlyRootFilesystem` không hạn chế các writable volume đã mount.
-- Namespace, Pod admission, RBAC và quyền create privileged Pods của scheduler là các **quyền điều khiển quan trọng**.
-- Nếu mã đối kháng thực sự được chạy trong cluster nhiều tenant, xem xét cách ly mạnh hơn bằng node pool riêng hoặc VM-based sandbox.
+- `runAsNonRoot` does not block cloud/DB API privileges if tokens still exist inside the Pod.
+- `automountServiceAccountToken: false` reduces unneeded Kubernetes API tokens; inspect projected volumes or other declared credentials too.
+- NetworkPolicy requires a **supporting CNI to enforce**; do not assume every cluster enforces identically.
+- `readOnlyRootFilesystem` does not restrict mounted writable volumes.
+- Namespace, Pod admission, RBAC, and the scheduler's right to create privileged Pods are **critical control privileges**.
+- If adversarial code genuinely runs in a multi-tenant cluster, consider stronger isolation via dedicated node pools or VM-based sandboxes.
 
-## 12. Một code sandbox không nên có secrets
+## 12. A code sandbox should contain no secrets
 
-Một lỗi phổ biến là cho code không tin cậy chạy trong process hoặc container có sẵn:
+A common mistake is letting untrusted code run in a process or container holding:
 
 ```text
 DATABASE_URL
@@ -421,112 +421,112 @@ SERVICE_ACCOUNT_TOKEN
 INTERNAL_API_KEY
 ```
 
-Nếu interpreter bị điều khiển, mã có thể đọc biến môi trường, file mounted, metadata hoặc runtime object đã được cung cấp. Chặn từ khóa `process.env` hoặc `os.environ` trong source text không đủ: có nhiều đường đọc dữ liệu khác nhau.
+If the interpreter is controlled, code can read environment variables, mounted files, metadata, or provided runtime objects. Blocking keywords like `process.env` or `os.environ` in source text is insufficient: there are multiple ways to read data.
 
-Nguyên tắc:
+Principles:
 
-1. **Không đưa secrets vào runner** trừ khi bản thân tác vụ bắt buộc cần chúng.
-2. Nếu cần API access, cấp **credential có scope hẹp, thời hạn ngắn, ràng buộc job/tenant**, không dùng master credential.
-3. Không truyền credential qua command-line arguments vì có thể lộ qua process inspection/logging.
-4. Không mount home directory, token file hay credential cache của máy chủ.
-5. Không cho runner truy cập metadata endpoint hoặc secret manager nếu không phải capability đã cho phép.
-6. Tách key ký số/authentication, secrets của production và quyền deploy khỏi môi trường code runner.
-7. Khi hủy job, thu hồi token và xóa workspace/artifact tạm theo chính sách.
+1. **Do not place secrets in the runner** unless the task itself strictly requires them.
+2. If API access is needed, issue **narrowly scoped, short-lived, job/tenant-bound credentials**, never master credentials.
+3. Never pass credentials via command-line arguments, as they can leak via process inspection/logging.
+4. Never mount the host's home directory, token files, or credential caches.
+5. Never allow the runner to reach metadata endpoints or secret managers unless explicitly granted as an allowed capability.
+6. Separate signing/authentication keys, production secrets, and deploy permissions from the code-runner environment.
+7. Upon job cancellation, revoke tokens and wipe temporary workspaces/artifacts per policy.
 
-**Secrets không có trong runner** là phòng vệ mạnh hơn việc “hy vọng mã lạ không gọi API đọc secrets”.
+**Secrets being absent from the runner** is a stronger defense than "hoping unfamiliar code won't call secret-reading APIs."
 
-## 13. Least privilege đối với network và data exfiltration
+## 13. Least privilege for network and data exfiltration
 
-Giới hạn network không chỉ là chặn kết nối Internet trực tiếp. Hãy xem xét:
+Restricting networking is more than blocking direct Internet connections. Inspect:
 
-- DNS, proxy, internal service mesh, metadata endpoints.
-- Database và cache trong private network.
-- Object storage endpoint và signed URLs.
-- Các công cụ nhận URL, gọi webhook, load module/asset từ xa.
-- Output channels như logs, job results, artifact upload.
-- Tính năng redirect và các protocol ngoài HTTP(S).
+- DNS, proxies, internal service meshes, metadata endpoints.
+- Databases and caches on private networks.
+- Object storage endpoints and signed URLs.
+- Tools accepting URLs, calling webhooks, or loading remote modules/assets.
+- Output channels such as logs, job results, and artifact uploads.
+- Redirect handling and non-HTTP(S) protocols.
 
-Một job chỉ tạo kết quả số học thường **không cần network**. Một job chuyển đổi ảnh đọc object storage có thể chỉ cần **một API cấp input** và **một API ghi output đã giới hạn**, tốt nhất thông qua broker server thay vì trao quyền egress toàn bộ.
+A job producing only numeric results normally **needs no network**. An image-conversion job reading object storage may need only **one input-supply API** and **one bounded output-write API**, ideally via a broker server rather than granting general egress.
 
-**Không mặc định rằng “không có egress” đồng nghĩa không thể tiết lộ dữ liệu.** Nếu runner được phép trả chuỗi dài vào một endpoint kết quả, nó có thể đưa dữ liệu nhạy cảm ra kênh đó nếu dữ liệu đã ở trong sandbox.
+**Do not assume "no egress" equals zero data leakage.** If a runner can return long strings to a result endpoint, it can send sensitive data through that channel if the data is already inside the sandbox.
 
-Các bước bổ sung:
+Additional steps:
 
-- Đưa vào runner **chỉ dữ liệu tối thiểu**, có thể redaction trước.
-- Giới hạn schema/kích thước output, log và artifact; validate tại broker.
-- Tách tenant, dùng ACL trên artifact và retention ngắn.
-- Nếu egress cần thiết, giới hạn destination, protocol, redirect và DNS theo năng lực triển khai.
-- Quan sát egress anomalies, nhưng giám sát không thay chính sách chặn.
+- Feed **only minimal data** into the runner, redacted beforehand where possible.
+- Bound output, log, and artifact schemas/sizes; validate at the broker.
+- Separate tenants, enforce artifact ACLs, and use short retention.
+- Where egress is necessary, constrain destinations, protocols, redirects, and DNS within enforcement capabilities.
+- Monitor egress anomalies, yet monitoring does not replace blocking policies.
 
-## 14. Filesystem: phạm vi đọc/ghi và artifact
+## 14. Filesystem: read/write scope and artifacts
 
-Một code runner có thể không có quyền root nhưng vẫn đọc hoặc ghi dữ liệu nhạy cảm trong workspace được mount.
+A code runner may lack root privileges yet still read or write sensitive data in mounted workspaces.
 
-Thiết kế thư mục ví dụ:
+Example directory layout:
 
 ```text
 /runner/
-  input/       # read-only, đúng job
-  work/        # scratch quota, chỉ job hiện tại
-  output/      # writable, chỉ artifact đã định
-  tools/       # executable và dependency đáng tin, read-only
+  input/       # read-only, exact job only
+  work/        # quota-limited scratch, current job only
+  output/      # writable, defined artifacts only
+  tools/       # trusted executables and dependencies, read-only
 ```
 
-Yêu cầu:
+Requirements:
 
-- Input đúng user/tenant; không dùng thư mục chung cho nhiều job khi chưa có ACL và isolation.
-- Output ghi vào thư mục do scheduler tạo, không nhận absolute path tùy ý từ code/request.
-- Không mount `/var/run/docker.sock`, host `/etc`, service credential hoặc source repo chứa secret.
-- Từ chối/kiểm soát symlink, hardlink, path traversal và đổi file giữa validate/open theo threat model.
-- Dùng file handle/dirfd và sandbox policy nếu cần phòng chống race.
-- Dọn scratch sau job; không tái sử dụng volumes mà không xóa dữ liệu cũ.
-- Đối với file zip/tar đầu vào và output, kiểm soát path extraction, symlink và tổng kích thước sau giải nén.
+- Inputs match user/tenant; never share a directory across multiple jobs without ACLs and isolation.
+- Outputs write to scheduler-created directories; never accept arbitrary absolute paths from code/requests.
+- Never mount `/var/run/docker.sock`, host `/etc`, service credentials, or source repos containing secrets.
+- Reject/control symlinks, hardlinks, path traversal, and file swapping between validate and open per threat model.
+- Use file handles/dirfds and sandbox policies where race-condition protection is needed.
+- Wipe scratch after jobs; never reuse volumes without clearing prior data.
+- For input and output zip/tar files, control path extraction, symlinks, and total decompressed size.
 
-**Read-only filesystem** bảo vệ khỏi một số dạng ghi, nhưng code vẫn có thể **đọc và gửi dữ liệu** mà process nhìn thấy, nên danh sách mount và quyền đọc rất quan trọng.
+**Read-only filesystems** protect against certain writes, yet code can still **read and transmit data** visible to the process, making mount lists and read permissions critical.
 
-## 15. Database: DB role của code runner phải khác application admin
+## 15. Database: a code runner's DB role must differ from application admin
 
-Một worker có thể được “sandbox” ở OS nhưng vẫn có credential kết nối database với quyền quá rộng. Khi đó, code injection có thể đổi dữ liệu bằng API hợp lệ thay vì cần thoát container.
+A worker may be OS-"sandboxed" yet still hold database credentials with overly broad privileges. In that case, code injection can alter data using valid APIs rather than needing to escape the container.
 
-Ví dụ nguyên tắc cấp quyền:
+Principle examples for granting privileges:
 
-| Thành phần | DB capability cần thiết | Tránh |
+| Component | Needed DB capability | Avoid |
 |---|---|---|
-| Search widget | Đọc các view đã công bố, query giới hạn tenant | `DROP`, `ALTER`, update |
-| Report runner | Read-only theo tenant/role; giới hạn timeout/row | DB superuser, bypass RLS |
-| Job cập nhật trạng thái | Một thao tác cập nhật hẹp, scope được kiểm tra | `UPDATE` mọi bảng |
-| Plugin tùy biến | Không có DB credential; dùng broker API có quyền | Kết nối trực tiếp production DB |
-| Migration runner | DDL qua pipeline chuyên biệt | Chạy DDL từ user-provided script trong request |
+| Search widget | Read published views, tenant-scoped queries | `DROP`, `ALTER`, updates |
+| Report runner | Tenant/role read-only; timeout/row limits | DB superuser, bypassing RLS |
+| Status-update job | Narrow update operation, scope-checked | `UPDATE` on all tables |
+| Custom plugin | No DB credentials; use authorized broker API | Direct connection to production DB |
+| Migration runner | DDL via dedicated pipeline | Running DDL from user-provided request scripts |
 
-Một số cách triển khai:
+Implementation approaches:
 
-- Database principal riêng theo tác vụ, không dùng cùng role cho app, migration, runner.
-- View/stored procedure/row-level security khi phù hợp với DBMS, có kiểm tra owner/definer.
-- Bind query values, allowlist cấu trúc động; least privilege **không thay SQLi prevention**.
-- Connection pool và network path riêng, giới hạn query timeout, row count và concurrent connections.
-- Không cho runner chạy arbitrary SQL chỉ vì dùng credential read-only: nó vẫn có thể đọc nhiều dữ liệu không cần thiết.
+- Separate database principals per task, avoiding sharing one role across app, migrations, and runners.
+- Views/stored procedures/row-level security where supported by the DBMS, checking owner/definer semantics.
+- Bind query values, allowlist dynamic structures; least privilege **does not replace SQLi prevention**.
+- Separate connection pools and network paths, bounding query timeouts, row counts, and concurrent connections.
+- Never let runners execute arbitrary SQL merely because credentials are read-only: they can still read excessive sensitive data.
 
-**Read-only không có nghĩa không nguy hiểm.** Quyền đọc dữ liệu nhạy cảm hoặc truy vấn rất nặng có thể gây rò rỉ và từ chối dịch vụ.
+**Read-only does not mean harmless.** Permissions to read sensitive data or run heavy queries can cause leaks and denial of service.
 
-## 16. Python: không coi eval với builtins rỗng là sandbox
+## 16. Python: do not treat eval with empty builtins as a sandbox
 
-Một anti-pattern:
+An anti-pattern:
 
 ```python
-# KHÔNG dùng để chạy Python không tin cậy.
+# DO NOT use to run untrusted Python.
 result = eval(user_expression, {"__builtins__": {}})
 ```
 
-Loại bỏ `__builtins__` trong một namespace không tạo ranh giới an toàn với một ngôn ngữ động có reflection, object model và nhiều đường truy cập runtime. Tương tự, tự blacklist từ khóa như `import`, `open`, `exec` có thể bỏ sót ngữ nghĩa khác và dễ bị bypass.
+Stripping `__builtins__` in one namespace does not build a safe boundary in a dynamic language with reflection, an object model, and many runtime access paths. Likewise, manually blacklisting keywords like `import`, `open`, or `exec` misses other semantics and is easily bypassed.
 
-Nếu nghiệp vụ chỉ cần một biểu thức số học đơn giản, chọn:
+If business logic only needs a simple arithmetic expression, choose:
 
-1. Parser riêng có grammar hạn chế.
-2. AST validator chỉ cho phép node và operator cụ thể.
-3. Giới hạn số node, độ sâu, độ lớn số, thời gian/CPU.
-4. Evaluator tự thực hiện phép toán trên dữ liệu đã validate, **không** chạy arbitrary Python AST/code object.
+1. A dedicated parser with a restricted grammar.
+2. An AST validator allowing only specific nodes and operators.
+3. Limits on node count, depth, number magnitude, and time/CPU.
+4. An evaluator performing operations on validated data itself, **without** executing arbitrary Python AST/code objects.
 
-Ví dụ cho phép cộng/trừ số nguyên, không dùng `eval`:
+Example allowing integer add/subtract without `eval`:
 
 ```python
 from dataclasses import dataclass
@@ -552,11 +552,11 @@ def execute_calc(request: Calc) -> int:
     raise ValueError("Unsupported operation")
 ```
 
-Giới hạn ở đây nhằm kiểm soát **bài toán nhỏ** và minh họa DSL. Nếu hệ thống có kiểu số lớn, float, hàm hoặc phép toán phức tạp, cần thiết kế contract riêng thay vì bật Python eval.
+The limits here bound a **small problem** and illustrate a DSL. If the system needs bignums, floats, functions, or complex operations, design a dedicated contract rather than enabling Python eval.
 
-## 17. Node.js: vm, Function và plugin sandbox không mặc nhiên an toàn
+## 17. Node.js: vm, Function, and plugin sandboxes are not safe by default
 
-Một anti-pattern JavaScript:
+A JavaScript anti-pattern:
 
 ```javascript
 const result = new Function(
@@ -565,19 +565,19 @@ const result = new Function(
 )(request.value);
 ```
 
-`Function` tạo function từ source text; nó là **code execution**, không phải parser dữ liệu. `eval` và dynamic module loading có những rủi ro tương tự khi source hoặc module ID được điều khiển bởi người ngoài.
+`Function` creates a function from source text; it is **code execution**, not a data parser. `eval` and dynamic module loading carry similar risks when source or module IDs are externally controlled.
 
-Node.js có module `node:vm` để tạo các context thực thi JavaScript, nhưng **không nên coi nó là ranh giới bảo mật cho mã không tin cậy**, đặc biệt khi code có ý đồ tấn công và cùng process/runtime.
+Node.js has the `node:vm` module to create JavaScript execution contexts, yet **should not be treated as a security boundary for untrusted code**, particularly when code is adversarial and shares the process/runtime.
 
-Nguyên tắc:
+Principles:
 
-- Không cung cấp `require`/`process`/`fs`/`child_process` hoặc object host mạnh cho plugin chưa được tin cậy.
-- Không dựa vào một object freeze hoặc một context VM thuần túy làm sandbox đối kháng.
-- Tách worker ra process/VM/container theo threat model; cấp capability tối thiểu tại OS/orchestrator.
-- Đừng cho plugin nhận token hoặc network nếu không cần.
-- Xem mọi output/result của plugin như dữ liệu không tin cậy.
+- Never expose `require`/`process`/`fs`/`child_process` or powerful host objects to untrusted plugins.
+- Never rely on object freezing or a pure VM context as an adversarial sandbox.
+- Separate workers into processes/VMs/containers per threat model; grant minimal capabilities at OS/orchestrator level.
+- Never give plugins tokens or network access if unneeded.
+- Treat all plugin outputs/results as untrusted data.
 
-Một API plugin an toàn hơn có thể nhận **manifest dữ liệu** và cung cấp một tập thao tác nhỏ:
+A safer plugin API can accept a **data manifest** and offer a small set of operations:
 
 ```json
 {
@@ -589,11 +589,11 @@ Một API plugin an toàn hơn có thể nhận **manifest dữ liệu** và cun
 }
 ```
 
-Server phải kiểm tra `pluginId` từ allowlist, quyền caller với artifact, schema `options` và capability của plugin trước khi dispatch. Không cho người dùng gửi raw `modulePath` hoặc `code` rồi chạy trong application process chính.
+The server must verify `pluginId` against an allowlist, caller permissions on the artifact, `options` schema, and plugin capabilities before dispatching. Never let users submit raw `modulePath` or `code` to run inside the main application process.
 
-## 18. Gọi subprocess: least privilege khác shell=False
+## 18. Calling subprocesses: least privilege differs from shell=False
 
-Một ứng dụng cần dùng converter để chuyển đổi file nên có **executable cố định và argv rõ ràng**, trước cả khi áp sandbox.
+An application using a converter to transform files should have a **fixed executable and explicit argv**, even before applying sandboxing.
 
 ```python
 import os
@@ -625,47 +625,47 @@ def convert(input_path: str, output_path: str) -> None:
     )
 ```
 
-Đoạn này chỉ minh họa **cách khởi chạy**, chưa đủ thành implementation production. Trước khi gọi:
+This snippet illustrates **invocation only**, and is not sufficient as a production implementation. Before calling:
 
-- `input_path` và `output_path` phải do server cấp dựa trên job/tenant đã xác thực; kiểm tra path/symlink và collision theo policy.
-- Parser CLI của `safe-converter` phải được kiểm tra: có thể cần `--`, option form thích hợp hoặc input qua file descriptor, không cho giá trị trở thành option.
-- Environment có thể cần bổ sung biến runtime cần thiết; cấu hình cố định phải được test theo OS.
-- Không tùy tiện `check=True` nếu tool có exit code nghiệp vụ khác 0; phân loại theo contract.
-- Phải quản lý output, timeout, partial files, signal và process tree theo rủi ro.
-- **Quan trọng:** `subprocess.run` tự nó **không hạ đặc quyền**. Tiến trình con thừa hưởng quyền phù hợp của parent. Phải chạy ứng dụng/worker bằng account hạn chế hoặc thông qua scheduler có isolation.
+- `input_path` and `output_path` must be server-assigned based on authenticated job/tenant; check paths/symlinks and collisions per policy.
+- `safe-converter`'s CLI parser must be checked: `--`, appropriate option forms, or file descriptor inputs may be needed so values cannot be parsed as options.
+- Environment may require additional runtime variables; fixed configs must be tested per OS.
+- Do not blindly pass `check=True` if the tool uses non-zero business exit codes; classify per contract.
+- Manage output, timeouts, partial files, signals, and process trees per risk.
+- **Important:** `subprocess.run` itself **does not drop privileges**. Child processes inherit parent privileges as applicable. Run the app/worker under a restricted account or through an isolating scheduler.
 
-Nếu executable nhận trực tiếp dữ liệu không tin cậy (file parser, image converter), ngay cả khi argv an toàn, bản thân parser đó có thể có lỗ hổng. Least privilege lúc này giới hạn tác động của việc thực thi mã phát sinh bên trong tool.
+If an executable directly consumes untrusted data (file parsers, image converters), even with safe argv, the parser itself may have vulnerabilities. Least privilege here bounds the impact of code execution arising inside the tool.
 
-## 19. CI/CD và build pipelines: code từ pull request là code chưa tin cậy
+## 19. CI/CD and build pipelines: code from pull requests is untrusted code
 
-Một repository public hoặc một hệ thống cho cộng tác viên gửi pull request có thể chạy tests, package scripts, code generators và build tools. Những bước đó là **code execution**.
+A public repository or system allowing contributors to submit pull requests may run tests, package scripts, code generators, and build tools. Those steps are **code execution**.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Job chạy code PR nhưng có **token ghi repository, secrets deploy hoặc cloud credentials**.
-- Job có thể publish artifact/release hoặc sửa branch.
-- Script build có quyền trên runner dùng chung chứa cached credentials.
-- Worker chạy privileged container hoặc có quyền host runtime.
-- Event/workflow có semantics cho phép code từ fork tiếp cận privileged context.
-- Một artifact từ build chưa tin cậy được pipeline deployment tin và thực thi lại dưới quyền cao.
+- Jobs running PR code while holding **repository write tokens, deploy secrets, or cloud credentials**.
+- Jobs able to publish artifacts/releases or modify branches.
+- Build scripts with permissions on shared runners holding cached credentials.
+- Workers running privileged containers or having host runtime access.
+- Events/workflows with semantics allowing code from forks to reach privileged contexts.
+- An artifact from an untrusted build trusted and re-executed with high privileges by a deployment pipeline.
 
-Nguyên tắc triển khai:
+Implementation principles:
 
-1. Tách **CI chạy code chưa tin cậy** và **deployment job có secrets**.
-2. Không cấp deploy credentials cho untrusted PR job.
-3. Chỉ cấp token read-only và permissions cần thiết; hạn chế hoặc tắt credential persistence nếu không cần.
-4. Chạy trên runner cô lập/ephemeral, không chia sẻ secrets qua workspace/cache.
-5. Không checkout rồi thực thi code không tin cậy trong privileged workflow context.
-6. Artifact được xác minh, ký/kiểm tra provenance theo nhu cầu trước khi dùng trong pipeline có quyền cao.
-7. Workflow changes và package scripts phải được review như code có quyền thực thi.
+1. Separate **CI running untrusted code** from **deployment jobs holding secrets**.
+2. Never pass deploy credentials to untrusted PR jobs.
+3. Grant only read-only tokens and required permissions; restrict or disable credential persistence if unneeded.
+4. Run on isolated/ephemeral runners, avoiding sharing secrets via workspaces/caches.
+5. Never check out and run untrusted code in a privileged workflow context.
+6. Verify, sign, or check provenance of artifacts as appropriate before use in high-privilege pipelines.
+7. Workflow changes and package scripts must be reviewed like privileged executable code.
 
-**Không có flag chung bảo đảm an toàn cho mọi nhà cung cấp CI**. Cần hiểu event semantics, token permissions, secrets exposure và runner isolation của nền tảng đang dùng.
+**No single flag guarantees safety across all CI providers.** Understand event semantics, token permissions, secret exposure, and runner isolation for the exact platform in use.
 
-## 20. LLM và tool execution: prompt injection có thể dẫn tới code execution
+## 20. LLMs and tool execution: prompt injection can lead to code execution
 
-Nếu agent đọc tài liệu, email hoặc trang web không tin cậy, rồi được quyền gọi tool `run_code` hoặc `exec_shell`, nội dung trong nguồn dữ liệu có thể chứa chỉ thị nhằm kích hoạt hành động ngoài ý định.
+If an agent reads untrusted documents, emails, or web pages and is allowed to call `run_code` or `exec_shell` tools, contents inside data sources can contain instructions triggering unintended actions.
 
-Đường đi:
+Pathway:
 
 ```text
 Untrusted document / web page / RAG result
@@ -686,183 +686,183 @@ Untrusted document / web page / RAG result
         Output/side effects validated
 ```
 
-Các lớp kiểm soát:
+Control layers:
 
-- Không xem văn bản được truy xuất là chỉ thị có quyền cao.
-- Tool chỉ nhận **schema và operation được phép**, không mặc định cho thực thi shell tùy ý.
-- Server kiểm tra quyền actor, tenant, tài nguyên, mục tiêu và tham số trước tool call.
-- Tool có quyền tối thiểu, timeout/quota và network/FS scope hẹp.
-- Hành động có rủi ro cao cần cơ chế phê duyệt phù hợp; không để nội dung bên ngoài tự tạo quyền.
-- Output của tool quay lại agent vẫn là dữ liệu không tin cậy và phải được xử lý theo sink tiếp theo.
+- Never treat retrieved text as high-privilege instructions.
+- Tools accept only **permitted schemas and operations**, never permitting arbitrary shell execution by default.
+- Server checks actor, tenant, resource, target, and parameter permissions prior to tool calls.
+- Tools hold least privilege, timeouts/quotas, and narrow network/FS scope.
+- High-risk actions require appropriate approval mechanisms; never let external content create privileges.
+- Tool output returning to the agent remains untrusted data and must be defended for downstream sinks.
 
-**Prompt instruction filtering không thay sandbox**, cũng như container isolation không thay authorization trước khi agent gửi lệnh.
+**Prompt instruction filtering does not replace a sandbox**, just as container isolation does not replace authorization before the agent dispatches commands.
 
-## 21. Mã được ủy quyền chạy vẫn có thể bị chèn mã ở sink thứ hai
+## 21. Authorized executed code can still inject into a second sink
 
-Một worker có thể được phép chạy Python để xử lý dữ liệu nhưng sau đó sử dụng dữ liệu kết quả theo cách nguy hiểm:
+A worker may be permitted to run Python to process data yet subsequently use the resulting data dangerously:
 
 ```text
 Untrusted user code
        |
        v
-Sandbox trả JSON/CSV/HTML/text
+Sandbox returns JSON/CSV/HTML/text
        |
        v
 Trusted application
        |
-       +--> eval(result.expression)        # code injection vòng hai
+       +--> eval(result.expression)        # second-order code injection
        +--> SQL string concat             # SQL injection
        +--> shell command concat          # OS command injection
        +--> render as raw HTML            # XSS
        +--> trust as agent instructions   # prompt injection
 ```
 
-Giới hạn quyền của runner chưa đủ nếu **broker đáng tin lại cấp quyền cho output**.
+Bounding runner privileges is insufficient if the **trusted broker grants authority to the output**.
 
-Do đó, cần:
+Therefore, you must:
 
-- Định nghĩa schema output, loại dữ liệu, kích thước, encoding và field allowlist.
-- Không eval/execute output, không tin raw HTML hoặc template string.
-- Sử dụng parameterization và output encoding theo sink.
-- Kiểm tra artifact path và content type, hạn chế archive traversal, file upload và nội dung active.
-- Giữ provenance: kết quả của untrusted runner vẫn bị gắn mức tin cậy thấp.
-- Không sử dụng kết quả như source policy hoặc quyết định cấp quyền mà không có validation server-side.
+- Define output schemas, data types, sizes, encodings, and field allowlists.
+- Never eval/execute outputs, nor trust raw HTML or template strings.
+- Use parameterization and sink-appropriate output encoding.
+- Validate artifact paths and content types, mitigating archive traversal, file upload flaws, and active content.
+- Preserve provenance: results from untrusted runners remain tagged with low trust.
+- Never use results as policy sources or authorization decisions without server-side validation.
 
-Điều này đặc biệt quan trọng với code runner đa tenant hoặc agent tự động hóa nhiều bước.
+This is especially critical in multi-tenant code runners or multi-step automated agents.
 
-## 22. Tài nguyên: không để mã chạy vô hạn
+## 22. Resources: never let code run unbounded
 
-Ngay cả khi runner không thể đọc secret hoặc truy cập network, mã chưa tin cậy có thể:
+Even when a runner cannot read secrets or access the network, untrusted code can:
 
-- Chạy vòng lặp vô hạn.
-- Dùng CPU quá mức hoặc tạo nhiều thread/process.
-- Chiếm toàn bộ memory.
-- Ghi log/output cực lớn.
-- Tạo file tạm chiếm disk.
-- Mở quá nhiều file descriptors hoặc socket nếu không chặn.
-- Cố treo bằng sleep, blocking IO hoặc child process không kết thúc.
+- Run infinite loops.
+- Consume excessive CPU or spawn many threads/processes.
+- Exhaust all memory.
+- Write massive logs/output.
+- Create temp files filling the disk.
+- Open excessive file descriptors or sockets if unblocked.
+- Hang via sleep, blocking I/O, or non-terminating child processes.
 
-Least privilege ở đây là **quyền sử dụng tài nguyên có hạn**:
+Least privilege here means **bounded resource usage rights**:
 
-| Tài nguyên | Biện pháp |
+| Resource | Measure |
 |---|---|
-| CPU | Quota/time slices, tính chi phí từng job |
-| Memory | Memory limit và OOM handling |
-| PID/thread | Process count limit; hạn chế fork bomb |
-| Time | Wall-clock timeout; cleanup process tree |
-| Filesystem | Quota disk/temp, inode/size limits |
-| Output | Giới hạn stdout/stderr bytes và artifact size |
-| Network | Egress deny hoặc per-destination quotas |
-| Concurrency | Per-user/tenant queue, slot và rate limit |
-| Cost | Budget theo tenant, khả năng cancel và audit |
+| CPU | Quotas/time slices, per-job cost accounting |
+| Memory | Memory limits and OOM handling |
+| PID/thread | Process count limits; mitigating fork bombs |
+| Time | Wall-clock timeouts; process tree cleanup |
+| Filesystem | Disk/temp quotas, inode/size limits |
+| Output | Stdout/stderr byte caps and artifact size caps |
+| Network | Egress deny or per-destination quotas |
+| Concurrency | Per-user/tenant queues, slots, and rate limits |
+| Cost | Per-tenant budgets, cancellation capability, and auditing |
 
-**Timeout ở API không bảo đảm child process đã chết.** Scheduler phải xử lý process tree/container lifecycle, các file tạm còn lại và tác động một phần sau timeout.
+**API timeouts do not guarantee child processes died.** The scheduler must manage process tree/container lifecycles, leftover temp files, and partial effects after timeouts.
 
-## 23. Quyền theo tenant: isolation phải tồn tại cả trước và sau sandbox
+## 23. Tenant permissions: isolation must exist both before and after the sandbox
 
-Một hệ thống multi-tenant có thể chạy code đúng isolation OS nhưng vẫn cấp dữ liệu đầu vào của tenant khác hoặc xuất artifact sai ACL.
+A multi-tenant system may run code with proper OS isolation yet still supply another tenant's input data or serve artifacts with wrong ACLs.
 
-Ví dụ chuỗi nghiệp vụ:
+Business flow example:
 
 ```text
 Caller A
    |
    v
-Authorization job + inputArtifactId
+Authorize job + inputArtifactId
    |
    v
-Broker lấy object thuộc tenant A
+Broker fetches object belonging to tenant A
    |
    v
 Ephemeral runner A
    |
    v
-Output artifact tạm thuộc tenant A
+Temp output artifact belongs to tenant A
    |
    v
-Broker kiểm tra kết quả, gắn owner/ACL
+Broker checks result, attaches owner/ACL
    |
    v
-Caller A chỉ nhận artifact của A
+Caller A receives only A's artifact
 ```
 
-Test cần chứng minh:
+Tests must prove:
 
-- Caller A không thể chỉ định object hoặc job của tenant B.
-- Runner không có shared volume giữa A và B.
-- Token của job A không liệt kê/đọc object của B.
-- Output/log/cache/artifact không bị tái sử dụng hoặc xem bởi B.
-- Job ID và signed URL không tạo đường đọc chéo tenant.
-- Khi runner lỗi hoặc bị hủy, dữ liệu không còn sót trong workspace được cấp lại.
-- Việc **đổi tham số job** không thể nâng cấp quyền hoặc mở network tùy ý.
+- Caller A cannot specify tenant B's objects or jobs.
+- Runners have no shared volumes between A and B.
+- Job A's token cannot list/read B's objects.
+- Outputs/logs/caches/artifacts are not reused or viewed by B.
+- Job IDs and signed URLs create no cross-tenant reading paths.
+- When a runner errors or is canceled, no leftover data remains in reallocated workspaces.
+- **Modifying job parameters** cannot escalate privileges or arbitrarily open networking.
 
-**Isolation nền tảng và authorization nghiệp vụ là hai lớp khác nhau.** Một file nằm trong container riêng nhưng được broker trả cho sai người vẫn là rò rỉ dữ liệu.
+**Platform isolation and business authorization are two separate layers.** A file inside an isolated container that is served by the broker to the wrong user is still a data leak.
 
-## 24. Kiểm thử least privilege bằng negative capabilities
+## 24. Testing least privilege with negative capabilities
 
-Đừng chỉ kiểm tra rằng tác vụ hợp lệ chạy được. Cần kiểm tra **những hành động runner không được phép**.
+Do not test only that valid tasks run. Test **actions the runner must not be permitted to perform**.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected |
 |---|---|
-| Code cố đọc biến môi trường bí mật không được cấp | Không thấy bí mật; không có token trong environment |
-| Code cố truy cập file ngoài workspace | Bị OS/sandbox chặn |
-| Code cố ghi vào root filesystem read-only | Bị từ chối, trừ mount được phép |
-| Code cố ghi file output ngoài quota | Bị giới hạn; job lỗi có kiểm soát |
-| Code cố mở kết nối outbound khi network deny | Kết nối không được thiết lập |
-| Code cố truy cập metadata endpoint | Không tới được |
-| Code cố sinh số lượng lớn process | Bị PID quota chặn/đóng job |
-| Code chạy vòng lặp quá lâu | Timeout và cleanup |
-| Code dùng quá nhiều memory | Memory quota kích hoạt; không làm hỏng host |
-| Code cố đọc input của tenant khác | Không có mount/credential hoặc quyền truy cập |
-| Code cố gọi API điều khiển orchestration | Không có token/socket hoặc RBAC không cho phép |
-| Code trả HTML/script trong result | Broker coi là dữ liệu; output encode/sanitize phù hợp |
-| Code ghi stdout chứa secret giả hoặc xuống dòng | Log redaction/encoding và giới hạn kích thước |
-| Job lỗi sau khi ghi một phần artifact | Artifact chưa hoàn tất không được publish |
-| Runner được tạo lại | Không kế thừa dữ liệu hoặc quyền job trước |
+| Code tries reading ungranted secret env vars | Sees no secrets; no tokens in environment |
+| Code tries accessing files outside workspace | Blocked by OS/sandbox |
+| Code tries writing to read-only root filesystem | Denied, except permitted mounts |
+| Code tries writing output files beyond quota | Bounded; job fails cleanly |
+| Code tries opening outbound connections under network deny | Connection never established |
+| Code tries reaching metadata endpoint | Unreachable |
+| Code tries spawning large numbers of processes | Blocked by PID quota / job terminated |
+| Code loops too long | Timed out and cleaned up |
+| Code consumes excessive memory | Memory quota triggers; does not harm host |
+| Code tries reading another tenant's input | No mounts/credentials or access rights |
+| Code tries calling orchestration control APIs | No tokens/sockets or forbidden by RBAC |
+| Code returns HTML/script in result | Broker treats as data; appropriate output encoding/sanitization |
+| Code writes stdout with fake secrets or newlines | Log redaction/encoding and size limits |
+| Job errors after writing partial artifact | Incomplete artifact is never published |
+| Runner is recreated | Inherits zero data or privileges from prior job |
 
-Khi chạy những kiểm thử này, dùng **fixtures vô hại và môi trường được cấp phép**. Không cần dùng lệnh tấn công thực tế vào production để chứng minh isolation.
+When running these tests, use **harmless fixtures and authorized environments**. Real attack commands against production are unnecessary to prove isolation.
 
-### 24.1. Quan sát thật, không suy luận chỉ từ cấu hình
+### 24.1. Observe reality, do not infer solely from configuration
 
-Một manifest có `readOnlyRootFilesystem` hoặc `automountServiceAccountToken: false` là **đầu vào cấu hình**, chưa phải bằng chứng enforcement trong mọi môi trường.
+A manifest with `readOnlyRootFilesystem` or `automountServiceAccountToken: false` is a **configuration input**, not proof of enforcement across every environment.
 
-Nên xác minh bằng integration test:
+Verify via integration tests:
 
-- Runtime process đang chạy UID/GID nào.
-- Có mount/token/secrets thực tế nào.
-- NetworkPolicy có được enforce bởi CNI.
-- Writable volumes và thư mục tạm có đúng quota.
-- Các quyền cloud IAM/DB được truy cập qua credential thật.
-- Hệ thống giữ quyền sau restart/deploy như đã thiết kế.
+- Which UID/GID the runtime process actually runs under.
+- Which actual mounts/tokens/secrets exist.
+- Whether NetworkPolicy is enforced by the CNI.
+- Whether writable volumes and temp dirs enforce exact quotas.
+- Which cloud IAM/DB permissions are reachable via actual credentials.
+- Whether the system preserves privileges across restarts/deploys as designed.
 
-Cần tránh log nội dung secrets trong quá trình test. Kiểm tra **sự vắng mặt hoặc việc bị từ chối**, không in ra key để “xác nhận có secret”.
+Avoid logging secret contents during testing. Check for **absence or denial**, rather than printing keys to "confirm secrets exist."
 
-## 25. Case study: dịch vụ chạy mã để tạo biểu đồ
+## 25. Case study: code-running service to generate charts
 
-### Bối cảnh
+### Context
 
-Một ứng dụng cho phép người dùng gửi công thức hoặc code để tạo biểu đồ. Phiên bản ban đầu có API server nhận Python source rồi gọi `exec` ngay trong web process; process này có DB credential, object-storage token và network nội bộ.
+An application lets users submit formulas or code to generate charts. The initial version had an API server taking Python source and calling `exec` right inside the web process; that process held DB credentials, object-storage tokens, and internal network access.
 
-### Vấn đề
+### Problem
 
 ```text
 User-supplied code
         |
         v
-exec() trong API process
+exec() inside API process
         |
-        +--> đọc biến môi trường DB/password
-        +--> đọc file config/source/secrets
-        +--> truy cập internal network
-        +--> sửa database bằng credential ứng dụng
+        +--> read DB/password env variables
+        +--> read config/source/secret files
+        +--> reach internal network
+        +--> modify database with app credentials
         +--> block event/request worker
 ```
 
-Dù nhóm phát triển lọc vài từ khóa, Python là ngôn ngữ có khả năng reflection và nhiều đường thực thi. Đây không phải ranh giới bảo mật đáng tin.
+Even though developers filtered a few keywords, Python has reflection and many execution paths. This is not a trustworthy security boundary.
 
-### Thiết kế cải thiện mức 1: loại bỏ thực thi tùy ý
+### Level 1 improvement: eliminate arbitrary execution
 
-Nếu sản phẩm chỉ cần biểu đồ cơ bản, API nhận DSL:
+If the product only needs basic charts, the API accepts a DSL:
 
 ```json
 {
@@ -873,134 +873,134 @@ Nếu sản phẩm chỉ cần biểu đồ cơ bản, API nhận DSL:
 }
 ```
 
-Server validate field/operator, kiểm tra quyền dữ liệu rồi tự tính toán/vẽ biểu đồ. Không có tùy chọn raw Python trong request.
+The server validates fields/operators, checks data permissions, and computes/renders the chart itself. There is no raw Python option in requests.
 
-### Thiết kế cải thiện mức 2: nếu buộc phải hỗ trợ code
+### Level 2 improvement: if code must be supported
 
-- API chỉ ghi code/job manifest vào queue và kiểm tra quyền/quota.
-- Mỗi job chạy trong sandbox ephemeral được quản lý độc lập với web server.
-- Runner không có DB credential hay cloud secret; broker chỉ cấp dữ liệu tối thiểu đã lọc.
-- File input read-only, output vào scratch quota; không có host mounts, runtime socket hoặc egress tùy ý.
-- CPU/memory/PID/wall-time/output bị giới hạn; runner bị hủy khi hoàn thành.
-- Broker chỉ nhận file biểu đồ hợp lệ, kiểm tra kích thước/định dạng và xuất theo ACL tenant.
-- Không hiển thị log/source/output như raw HTML; có output encoding và secret redaction phù hợp.
-- Integration test chứng minh không truy cập được tài nguyên ngoài scope.
+- The API only writes code/job manifests to a queue after checking permissions/quotas.
+- Each job runs in an ephemeral sandbox managed independently of the web server.
+- Runners hold zero DB credentials or cloud secrets; the broker supplies only filtered minimal data.
+- Input files are read-only, outputs go to quota-limited scratch; no host mounts, runtime sockets, or arbitrary egress.
+- CPU/memory/PID/wall-time/output are bounded; runners are destroyed on completion.
+- The broker accepts only valid chart files, checks size/format, and serves under tenant ACLs.
+- Logs/sources/outputs are never displayed as raw HTML; proper output encoding and secret redaction apply.
+- Integration tests prove out-of-scope resources are unreachable.
 
-### Thực tế cần đánh đổi
+### Practical trade-offs
 
-Nếu cho người dùng chạy **Python tùy ý với thư viện bên thứ ba**, container isolation có thể không đủ cho threat model nhiều tenant đối kháng. Cân nhắc microVM/VM hoặc dịch vụ code sandbox chuyên dụng, cập nhật runtime và host, tách workload/node và đánh giá rủi ro escape.
+If allowing users to run **arbitrary Python with third-party libraries**, container isolation may be insufficient for an adversarial multi-tenant threat model. Consider microVMs/VMs or dedicated code-sandbox services, keep runtimes and hosts patched, isolate workloads/nodes, and evaluate escape risks.
 
-**Bài học:** giải pháp đúng không phải “exec an toàn nhờ một regex” mà là **giảm tính năng đến mức cần thiết**, rồi giới hạn capability của từng thành phần trong kiến trúc.
+**Lesson:** the right fix is not "safe `exec` via a regex" but **reducing features to what is needed**, then bounding the capabilities of each architectural component.
 
-## 26. Những hiểu nhầm thường gặp
+## 26. Common misconceptions
 
-### “Đã chạy non-root nên code injection không nguy hiểm”
+### "Already running non-root so code injection isn't dangerous"
 
-Sai. Non-root vẫn có thể đọc những file, environment variables, token và dịch vụ mà account được phép. Phải kiểm tra toàn bộ capability.
+Wrong. Non-root can still read files, environment variables, tokens, and services permitted to that account. Inspect all capabilities.
 
-### “Docker container tự động là sandbox an toàn cho mọi mã”
+### "Docker containers are automatically safe sandboxes for any code"
 
-Sai. Container chia sẻ kernel host, có thể có mounted credentials, Docker socket, quyền network hoặc privileged mode. Threat model đối kháng có thể cần isolation mạnh hơn.
+Wrong. Containers share the host kernel and may have mounted credentials, Docker sockets, network privileges, or privileged mode. Adversarial threat models may require stronger isolation.
 
-### “Bật readOnlyRootFilesystem là không thể ghi dữ liệu”
+### "Enabling readOnlyRootFilesystem makes writing data impossible"
 
-Sai. Writable volumes, tmpfs, network và output channels vẫn tồn tại. Cũng không ngăn đọc file nhạy cảm được mount.
+Wrong. Writable volumes, tmpfs, networks, and output channels still exist. Nor does it block reading mounted sensitive files.
 
-### “Chặn Internet là không thể rò rỉ dữ liệu”
+### "Blocking Internet makes data leakage impossible"
 
-Sai. Data exfil có thể xảy ra qua artifact, logs, response hoặc kênh nội bộ đã được cho phép; input tối thiểu và output validation vẫn cần.
+Wrong. Data exfiltration can happen via artifacts, logs, responses, or permitted internal channels; minimal inputs and output validation remain necessary.
 
-### “Bỏ __builtins__ trong eval là đã an toàn”
+### "Removing __builtins__ in eval makes it safe"
 
-Sai. Đây không phải sandbox đáng tin cho Python không tin cậy. Ưu tiên DSL/parser có giới hạn hoặc isolation ngoài process khi thực sự cần code execution.
+Wrong. This is not a trustworthy sandbox for untrusted Python. Prefer restricted DSLs/parsers or out-of-process isolation when code execution is genuinely needed.
 
-### “Node vm chạy trong context riêng nên đủ chống code đối kháng”
+### "Node vm runs in a separate context so it suffices against adversarial code"
 
-Sai. `node:vm` không được thiết kế như một security boundary đầy đủ cho code không tin cậy. Cần isolation đúng threat model.
+Wrong. `node:vm` is not designed as a complete security boundary for untrusted code. Isolation aligned to the threat model is needed.
 
-### “Code injection chỉ cần lọc vài keyword nguy hiểm”
+### "Code injection only needs filtering a few dangerous keywords"
 
-Sai. Ngôn ngữ có nhiều cách biểu diễn cùng hành động; blacklist ký tự/từ khóa không thể chứng minh sandbox an toàn. Giải pháp là không chạy raw code hoặc kiểm soát capability ở runtime.
+Wrong. Languages offer many ways to express the same action; character/keyword blacklists cannot prove sandbox safety. The solution is not running raw code or controlling runtime capabilities.
 
-### “Least privilege tự sửa được code injection”
+### "Least privilege fixes code injection on its own"
 
-Sai. Nó giảm phạm vi hậu quả, không thay việc tách dữ liệu khỏi cú pháp hoặc vá lỗ hổng thực thi code.
+Wrong. It limits impact scope, and does not replace separating data from syntax or fixing code-execution flaws.
 
-### “Một container không có quyền DB admin là đã đủ”
+### "A container without DB admin privileges is enough"
 
-Chưa đủ. Credential read-only có thể đọc dữ liệu nhạy cảm; service account token, object storage, network, mounted files và output đều cần kiểm tra.
+Insufficient. Read-only credentials can still read sensitive data; service account tokens, object storage, networks, mounted files, and outputs all require inspection.
 
-### “Runner bị timeout nghĩa là không có side effect”
+### "A timed-out runner means no side effects occurred"
 
-Sai. Code có thể đã ghi artifact, gọi API hoặc spawn child trước khi bị hủy. Cần cleanup, idempotency và đối soát.
+Wrong. Code may have written artifacts, called APIs, or spawned children before being killed. Cleanup, idempotency, and reconciliation are needed.
 
-### “Code do agent/LLM sinh ra là đáng tin”
+### "Agent/LLM-generated code is trustworthy"
 
-Sai. Kết quả mô hình hoặc tài liệu được truy xuất có thể chứa chỉ thị/cú pháp ngoài ý định. Tool phải có schema, authorization và sandbox; không nâng mức tin cậy của output.
+Wrong. Model outputs or retrieved documents can contain unintended instructions/syntax. Tools must enforce schemas, authorization, and sandboxes; never elevate output trust.
 
-## 27. Quy trình triển khai theo từng bước
+## 27. Step-by-step implementation workflow
 
-1. **Kiểm kê sinks:** `eval`/`exec`/`Function`, dynamic import, template interpreter, unsafe deserializer, job runner, subprocess, SQL UDF và plugin hooks.
-2. **Phân loại nguồn:** mã do team quản lý, dependency, người dùng, đối tác, CI PR, dữ liệu từ queue/DB và output agent.
-3. **Bỏ mã động khi có thể:** thay bằng allowlisted operation, AST/DSL hoặc thư viện trực tiếp.
-4. **Định nghĩa capabilities theo use case:** tài nguyên, hành động, principal, điều kiện và thời hạn.
-5. **Tách thực thi:** không chạy code không tin cậy trong web/API process; dùng runner riêng với isolation phù hợp.
-6. **Thu hẹp quyền OS/container:** non-root, read-only rootfs, không host mounts, capabilities drop, seccomp/LSM và network policy.
-7. **Loại bỏ secrets:** không mount/token/env không cần; nếu có quyền, dùng credential ngắn hạn giới hạn phạm vi.
-8. **Giới hạn tài nguyên:** CPU, memory, PID, disk, time, output và concurrency.
-9. **Bảo vệ dữ liệu tenant:** kiểm tra input ownership trước runner; output ACL sau runner.
-10. **Chặn injection ở ranh giới khác:** parameterization, allowlist SQL/LDAP/XPath, argv và output encoding.
-11. **Test negative capabilities** trong sandbox theo runtime/OS thật, bao gồm các đường secret/file/network/DB.
-12. **Giám sát:** audit job, request ID, hành động bị từ chối, quota hits, sandbox exceptions và cleanup failures; không log secrets.
-13. **Cập nhật runtime và quyền:** review khi thay image, kernel, container runtime, IAM policy, plugin hoặc thư viện.
-14. **Lặp lại threat modeling:** mỗi capability mới như network, filesystem writable hoặc module import có thể làm thay đổi toàn bộ đánh giá.
+1. **Inventory sinks:** `eval`/`exec`/`Function`, dynamic imports, template interpreters, unsafe deserializers, job runners, subprocesses, SQL UDFs, and plugin hooks.
+2. **Classify sources:** team-managed code, dependencies, users, partners, CI PRs, queue/DB data, and agent outputs.
+3. **Remove dynamic code where possible:** replace with allowlisted operations, AST/DSL, or direct libraries.
+4. **Define capabilities per use case:** resources, actions, principals, conditions, and durations.
+5. **Separate execution:** never run untrusted code inside the web/API process; use dedicated runners with appropriate isolation.
+6. **Tighten OS/container privileges:** non-root, read-only rootfs, no host mounts, dropped capabilities, seccomp/LSM, and network policies.
+7. **Eliminate secrets:** omit unneeded mounts/tokens/env; where access is required, use short-lived job-scoped credentials.
+8. **Limit resources:** CPU, memory, PID, disk, time, output, and concurrency.
+9. **Protect tenant data:** verify input ownership before runners; output ACLs after runners.
+10. **Block injection at other boundaries:** parameterization, SQL/LDAP/XPath allowlists, argv, and output encoding.
+11. **Test negative capabilities** in sandboxes matching real runtimes/OSes, including secret/file/network/DB paths.
+12. **Monitor:** audit jobs, request IDs, denied actions, quota hits, sandbox exceptions, and cleanup failures; never log secrets.
+13. **Maintain runtimes and privileges:** review when changing images, kernels, container runtimes, IAM policies, plugins, or libraries.
+14. **Repeat threat modeling:** every new capability like networking, writable filesystems, or module imports can alter the entire assessment.
 
-## 28. Checklist cho code review và kiểm thử
+## 28. Code review and testing checklist
 
-- [ ] Tính năng có thật sự cần chạy mã động không, hay có thể dùng DSL/operation whitelist?
-- [ ] Đã tìm tất cả vị trí input có thể trở thành code, template, command hoặc plugin source?
-- [ ] Không dùng regex/keyword blacklist như biện pháp chống code injection chính?
-- [ ] Không chạy code không tin cậy trong cùng process với web/API server hoặc secrets?
-- [ ] Mỗi loại job có **capability matrix** rõ: actor, action, resource, duration?
-- [ ] Runner có UID/GID không đặc quyền và OS policy tối thiểu?
-- [ ] Không cấp privileged mode, host mount nhạy cảm, Docker socket hoặc service token không cần?
-- [ ] Filesystem/mounts chỉ có đúng input, scratch và output; read-only ở nơi thích hợp?
-- [ ] Network mặc định deny và egress policy được kiểm thử enforcement thực tế?
-- [ ] Secrets/DB/cloud credentials vắng mặt hoặc ngắn hạn, scoped đúng job?
-- [ ] Database role và tenant authorization không bị hợp nhất với quyền của runner?
-- [ ] Có resource limits cho CPU, memory, PID, disk, timeout, output và concurrency?
-- [ ] Runner được cleanup đúng, không để process/grandchild hoặc file tạm sau timeout?
-- [ ] Không coi `vm`, `eval` không builtins, container non-root hay `shell=False` là sandbox hoàn chỉnh?
-- [ ] Có phân biệt code execution, OS command injection, argument injection và unsafe deserialization?
-- [ ] Output và artifact từ runner vẫn được coi là không tin cậy; có schema/encoding/ACL?
-- [ ] Test chứng minh secrets, host files, network, DB ngoài scope **không thể truy cập**?
-- [ ] Có test multi-tenant, rollback/partial side effects, quotas và runner lifecycle?
-- [ ] Có review CI permissions, runner isolation, untrusted PR code và deployment secrets?
-- [ ] Có audit và cảnh báo theo mức độ nhạy cảm, không ghi raw tokens hoặc dữ liệu riêng tư vào log?
-- [ ] Với mã đối kháng, đã đánh giá nhu cầu microVM/VM/sandbox chuyên dụng và patch policy?
-- [ ] Những thay đổi capabilities, image, quyền hoặc egress đều phải kèm regression tests?
+- [ ] Does the feature truly require running dynamic code, or can a DSL/operation whitelist be used?
+- [ ] Have all places where input can become code, template, command, or plugin source been found?
+- [ ] Are regex/keyword blacklists avoided as the primary code-injection defense?
+- [ ] Is untrusted code kept out of processes shared with the web/API server or secrets?
+- [ ] Does each job type have an explicit **capability matrix**: actor, action, resource, duration?
+- [ ] Do runners have unprivileged UID/GIDs and minimal OS policies?
+- [ ] Are privileged mode, sensitive host mounts, Docker sockets, and unneeded service tokens avoided?
+- [ ] Do filesystem/mounts include only exact input, scratch, and output; read-only where appropriate?
+- [ ] Is networking default-deny and egress policy enforcement verified in practice?
+- [ ] Are secrets/DB/cloud credentials absent or short-lived and job-scoped?
+- [ ] Are database roles and tenant authorization kept separate from runner privileges?
+- [ ] Are resource limits enforced for CPU, memory, PID, disk, timeouts, output, and concurrency?
+- [ ] Are runners cleaned up properly without leaving orphaned processes/grandchildren or temp files after timeouts?
+- [ ] Are `vm`, builtin-less `eval`, non-root containers, or `shell=False` not mistaken for complete sandboxes?
+- [ ] Are code execution, OS command injection, argument injection, and unsafe deserialization clearly distinguished?
+- [ ] Are outputs and artifacts from runners still treated as untrusted, with schemas/encoding/ACLs?
+- [ ] Do tests prove out-of-scope secrets, host files, networks, and DBs **cannot be accessed**?
+- [ ] Are multi-tenancy, rollbacks/partial side effects, quotas, and runner lifecycles tested?
+- [ ] Are CI permissions, runner isolation, untrusted PR code, and deployment secrets reviewed?
+- [ ] Do audits and alerts match sensitivity without recording raw tokens or private data in logs?
+- [ ] For adversarial code, have microVM/VM/dedicated sandbox needs and patch policies been evaluated?
+- [ ] Do changes to capabilities, images, privileges, or egress include regression tests?
 
-## 29. Liên hệ các nhóm injection trong module
+## 29. Relation to injection categories in the module
 
-Least privilege là lớp **giảm hậu quả** bổ trợ cho phòng vệ **đúng parser/ngữ cảnh**.
+Least privilege is a **consequence-limiting** layer complementing **parser/context-appropriate** defenses.
 
-| Nhóm | Ngăn dữ liệu biến thành cú pháp | Giới hạn quyền khi có lỗi |
+| Category | Prevent data from becoming syntax | Limit privileges on failure |
 |---|---|---|
-| **Code injection** | Bỏ `eval/exec`, dùng DSL/AST; không chạy raw code | Worker/process isolation, token/FS/network hạn chế |
-| **OS command injection** | Truyền executable/argv; tránh shell string | OS account ít quyền, resource limits |
-| **Argument injection** | Kiểm soát option/subcommand/response file | Không cho CLI truy cập file, network ngoài scope |
-| **SQL injection** | Prepared statements/bind; allowlist identifier | DB role tối thiểu, RLS/tenant authorization |
-| **NoSQL injection** | Schema/DSL filter, reject unexpected operator | Collection/field scope, network và role giới hạn |
-| **LDAP injection** | Filter arguments/escape theo grammar, DN builder | LDAP bind account chỉ có quyền cần thiết |
-| **XPath/XQuery injection** | Bind variable và query templates | XML document/collection access và engine capabilities |
-| **Template injection** | Template đáng tin, data variable | Template engine ít capability, sandbox nếu cần |
-| **XSS** | Output encoding theo HTML/DOM context | CSP và phân quyền phiên để giảm tác động |
-| **Prompt injection** | Không nâng cấp nguồn dữ liệu thành instructions | Tool schema, server authorization, scoped execution |
+| **Code injection** | Remove `eval/exec`, use DSL/AST; do not run raw code | Worker/process isolation, restricted tokens/FS/network |
+| **OS command injection** | Pass executable/argv; avoid shell strings | Low-privilege OS account, resource limits |
+| **Argument injection** | Control options/subcommands/response files | Prevent CLI from accessing out-of-scope files/network |
+| **SQL injection** | Prepared statements/binding; allowlist identifiers | Minimal DB role, RLS/tenant authorization |
+| **NoSQL injection** | Schema/DSL filters, reject unexpected operators | Collection/field scope, bounded network and roles |
+| **LDAP injection** | Filter arguments/grammar escaping, DN builders | LDAP bind account holds only needed rights |
+| **XPath/XQuery injection** | Variable binding and query templates | XML document/collection access and engine capabilities |
+| **Template injection** | Trusted templates, data variables | Low-capability template engine, sandbox if needed |
+| **XSS** | Context-aware HTML/DOM output encoding | CSP and session scoping to reduce impact |
+| **Prompt injection** | Do not promote data sources into instructions | Tool schemas, server authorization, scoped execution |
 
-Không dùng isolation để thay thế validation/query parameterization; cũng không xem việc dùng đúng parser API là đủ khi interpreter đang có quyền quản trị quá rộng.
+Never use isolation to replace validation/query parameterization; nor treat using the right parser API as sufficient when the interpreter holds broad administrative privileges.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Code execution least privilege** là tư duy thiết kế trong đó thành phần thực thi mã **chỉ có đúng quyền, dữ liệu và tài nguyên cần thiết cho một tác vụ**, với thời hạn ngắn, không có secrets hoặc đường truy cập dư thừa. Phòng vệ này đặc biệt quan trọng khi ứng dụng phải chạy plugin, script người dùng, code do agent sinh ra hoặc xử lý file có nguy cơ khai thác lỗi parser.
+**Code execution least privilege** is a design mindset where a code-executing component **holds only the exact privileges, data, and resources needed for a single task**, with short lifespans and zero excess secrets or access paths. This defense is vital when applications must run plugins, user scripts, agent-generated code, or process files risking parser exploits.
 
-Thứ tự ưu tiên là: **loại bỏ code execution không cần thiết; giữ dữ liệu tách khỏi cú pháp; giới hạn capabilities khi buộc phải thực thi; xác minh negative permissions bằng test thực tế; và tiếp tục coi output là không tin cậy**. Một worker non-root hoặc container read-only là lớp bảo vệ hữu ích nhưng **không phải chứng nhận sandbox tuyệt đối**. Ranh giới an toàn phải bao trùm identity, filesystem, network, secrets, database, tenant, quotas và toàn bộ đường đi của dữ liệu.
+The priority order is: **eliminate unnecessary code execution; keep data separate from syntax; bound capabilities when execution is mandatory; verify negative permissions with real tests; and continue treating output as untrusted**. A non-root worker or read-only container is a useful defensive layer, yet **not a certificate of an absolute sandbox**. Security boundaries must encompass identity, filesystem, network, secrets, databases, tenants, quotas, and the entire data lifecycle.

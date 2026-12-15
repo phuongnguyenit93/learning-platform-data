@@ -1,41 +1,41 @@
-# Case study: Nâng cấp PBKDF2 cho hệ thống cũ
+# Case Study: Upgrading PBKDF2 for a Legacy System
 
-Một hệ thống quản lý khách hàng đã hoạt động nhiều năm và đang lưu mật khẩu bằng PBKDF2. Ứng dụng vẫn xác minh được mật khẩu, nhưng profile hiện tại được thiết lập từ lâu, một số tài khoản dùng PRF cũ, tham số không đồng nhất giữa các giai đoạn triển khai và tài liệu vận hành không mô tả rõ cách nâng cấp verifier. Đội kỹ thuật cần cải thiện khả năng chống dò đoán ngoại tuyến mà không làm người dùng mất quyền truy cập hoặc gây quá tải dịch vụ đăng nhập.
+A customer management system has operated for years storing passwords with PBKDF2. The application still verifies passwords, yet the current profile was configured long ago, some accounts use an older PRF, parameters vary inconsistently across deployment phases, and operational documentation does not clearly describe how to upgrade verifiers. The engineering team needs to improve resistance against offline guessing without locking out users or overloading the login service.
 
-Đây là tình huống thường gặp khi một hệ thống legacy vẫn phải duy trì tương thích với nền tảng cũ, thư viện mật mã đã được phê duyệt hoặc yêu cầu sử dụng mô-đun mật mã được kiểm định. PBKDF2 có thể là lựa chọn phù hợp trong những ràng buộc đó, nhưng đội vận hành cần hiểu rõ giới hạn của nó, quản lý tham số có phiên bản và có kế hoạch chuyển đổi credential theo thời gian.
+This scenario is common when a legacy system must remain compatible with older platforms, approved cryptographic libraries, or validated cryptographic module requirements. PBKDF2 can be a suitable choice under those constraints, provided operations teams understand its limitations, manage versioned parameters, and plan credential transitions over time.
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-### 1.1. Bối cảnh giả định
+### 1.1. Hypothetical Context
 
-Case study sử dụng một hệ thống giả lập với các đặc điểm sau:
+This case study uses a simulated system with the following characteristics:
 
-- Ứng dụng web có hàng trăm nghìn tài khoản, được triển khai trên nhiều máy chủ.
-- Cơ sở dữ liệu lưu password verifier thay vì mật khẩu có thể giải mã.
-- Các phiên bản cũ đã tạo verifier PBKDF2 với những PRF và iteration count khác nhau.
-- Một số tài khoản đăng nhập thường xuyên; một nhóm lớn đã lâu không hoạt động.
-- Dịch vụ xác minh mật khẩu phải đáp ứng SLO đăng nhập và chạy trong môi trường có giới hạn CPU.
-- Tổ chức có yêu cầu tương thích với thư viện hoặc mô-đun mật mã được phê duyệt ở một số môi trường.
+- A web application with hundreds of thousands of accounts deployed across multiple servers.
+- The database stores password verifiers rather than decryptable passwords.
+- Older releases created PBKDF2 verifiers with differing PRFs and iteration counts.
+- Some accounts log in frequently; a large cohort has been inactive for a long time.
+- The password verification service must meet login SLOs while running in a CPU-constrained environment.
+- The organization requires compatibility with approved cryptographic libraries or modules in certain environments.
 
-Các con số, tên profile và dữ liệu trong bài chỉ minh họa cách ra quyết định. Chúng không phải cấu hình bảo mật áp dụng chung. Đội triển khai phải dùng chính sách mật khẩu, tiêu chuẩn mật mã, benchmark và giới hạn tài nguyên đã được phê duyệt cho môi trường của mình.
+The numbers, profile names, and figures here illustrate decision-making only. They are not universal security configurations. Implementation teams must apply password policies, cryptographic standards, benchmarks, and resource limits approved for their own environment.
 
-### 1.2. Mục tiêu
+### 1.2. Objectives
 
-Đội dự án thống nhất các mục tiêu sau:
+The project team agrees on the following objectives:
 
-1. Xác định chính xác các dạng verifier PBKDF2 đang tồn tại và cách xác minh từng dạng.
-2. Thiết lập một profile PBKDF2 hiện hành có PRF, iteration count, salt và độ dài đầu ra rõ ràng.
-3. Nâng cấp verifier khi người dùng đăng nhập thành công, không cần biết hoặc lưu lại mật khẩu plaintext.
-4. Đánh giá khả năng chuyển một phần hoặc toàn bộ hệ thống sang Argon2id nếu ràng buộc nền tảng cho phép.
-5. Bảo vệ SLO, tránh quá tải khi tăng chi phí KDF và tránh ghi đè credential mới trong các yêu cầu đồng thời.
-6. Có chính sách cho tài khoản không hoạt động, verifier lỗi định dạng và các trường hợp không thể tiếp tục xác minh.
-7. Thu thập bằng chứng để chứng minh migration diễn ra đúng, có thể truy vết và không làm lộ bí mật.
+1. Accurately identify all existing PBKDF2 verifier forms and how each is verified.
+2. Establish a current PBKDF2 profile with explicit PRF, iteration count, salt, and output length.
+3. Upgrade verifiers upon successful login without knowing or persisting plaintext passwords.
+4. Evaluate migrating part or all of the system to Argon2id where platform constraints permit.
+5. Protect SLOs, prevent overload when raising KDF cost, and prevent overwriting newer credentials during concurrent requests.
+6. Establish policies for inactive accounts, malformed verifiers, and records that can no longer be verified.
+7. Collect evidence proving the migration runs accurately, remains traceable, and leaks no secrets.
 
-## 2. PBKDF2 hoạt động như thế nào?
+## 2. How Does PBKDF2 Work?
 
-PBKDF2 là hàm dẫn xuất khóa dựa trên password, salt, PRF và số vòng lặp. Trong trường hợp lưu mật khẩu, đầu ra được dùng làm password verifier. PBKDF2 thường được cấu hình với HMAC-SHA-256 hoặc HMAC-SHA-512 làm PRF, tùy chính sách và khả năng của thư viện.
+PBKDF2 is a key derivation function based on a password, salt, PRF, and iteration count. For password storage, its output serves as the password verifier. PBKDF2 is commonly configured with HMAC-SHA-256 or HMAC-SHA-512 as the PRF, depending on policy and library capabilities.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
 verifier = PBKDF2(
@@ -47,83 +47,83 @@ verifier = PBKDF2(
 )
 ```
 
-Mỗi vòng lặp làm tăng chi phí tính toán của một lần đoán mật khẩu. Khi cơ sở dữ liệu verifier bị đánh cắp, kẻ tấn công có thể thử các mật khẩu dự đoán ngoại tuyến; iteration count lớn hơn làm mỗi lần thử tốn thời gian hơn. Salt ngẫu nhiên riêng cho từng credential ngăn việc dùng chung bảng tra cứu và khiến cùng một mật khẩu không tạo ra cùng verifier ở các tài khoản khác nhau.
+Each iteration increases the computational cost of a password guess. When the verifier database is stolen, an attacker can test candidate passwords offline; a higher iteration count makes each attempt take longer. A unique random salt per credential prevents shared lookup tables and ensures the same password does not yield identical verifiers across different accounts.
 
-PBKDF2 chủ yếu tăng chi phí CPU. Nó không được thiết kế memory-hard như Argon2id hoặc scrypt. Vì vậy, khi phần cứng của kẻ tấn công có khả năng chạy nhiều phép tính song song, PBKDF2 có thể kém hiệu quả hơn các KDF memory-hard trong việc làm tăng chi phí dò đoán. Đây là một giới hạn cần đưa vào quyết định kiến trúc.
+PBKDF2 primarily raises CPU cost. It is not designed to be memory-hard like Argon2id or scrypt. Consequently, when an attacker's hardware can execute many computations in parallel, PBKDF2 may be less effective than memory-hard KDFs at driving up guessing costs. This limitation must be factored into architectural decisions.
 
-PBKDF2 không phải mã hóa mật khẩu. Hệ thống không cần và không nên có chức năng giải mã verifier để khôi phục mật khẩu gốc. Khi đăng nhập, ứng dụng tính lại PBKDF2 từ mật khẩu người dùng vừa nhập với các tham số và salt đã lưu, sau đó so sánh đầu ra theo cách constant-time của thư viện phù hợp.
+PBKDF2 is not password encryption. The system neither needs nor should have a decryption function to recover original passwords. At login, the application recomputes PBKDF2 over the submitted password using the stored parameters and salt, then compares the output using an appropriate library's constant-time comparison.
 
-### 2.1. Những tham số phải được quản lý
+### 2.1. Parameters That Must Be Managed
 
-| Tham số | Ý nghĩa | Yêu cầu vận hành |
+| Parameter | Meaning | Operational Requirement |
 |---|---|---|
-| PRF | Hàm giả ngẫu nhiên bên trong PBKDF2, thường là HMAC-SHA-256 hoặc HMAC-SHA-512 | Lưu rõ định danh; không suy đoán từ độ dài verifier |
-| Iteration count | Số vòng lặp công việc | Chọn theo tiêu chuẩn và benchmark hiện hành; giới hạn giá trị parser chấp nhận |
-| Salt | Giá trị ngẫu nhiên riêng cho credential | Sinh bằng CSPRNG, lưu cùng verifier, không dùng chung |
-| Derived key length | Độ dài đầu ra | Chọn theo profile và thư viện; ghi rõ đơn vị byte |
-| Password encoding | Cách chuyển chuỗi người dùng thành byte | Giữ nhất quán với lịch sử; không trim hoặc normalize tùy tiện |
-| Scheme/version | Định danh định dạng và profile | Dùng để chọn đúng bộ xác minh và lộ trình nâng cấp |
+| PRF | Pseudorandom function inside PBKDF2, typically HMAC-SHA-256 or HMAC-SHA-512 | Store identifier explicitly; never infer from verifier length |
+| Iteration count | Number of work iterations | Select per current standards and benchmarks; bound accepted parser values |
+| Salt | Unique random value per credential | Generate via CSPRNG, store alongside verifier, never share |
+| Derived key length | Output length | Select per profile and library; specify byte units explicitly |
+| Password encoding | How user strings convert to bytes | Stay consistent with history; do not trim or normalize arbitrarily |
+| Scheme/version | Format and profile identifier | Used to select the right verifier and upgrade path |
 
-Độ dài salt, iteration count và derived key length phải được chọn theo chuẩn và chính sách được phê duyệt. Không tự tăng iteration count chỉ vì một máy chủ thử nghiệm có thể chịu tải; cần đo trên cấu hình production và đánh giá tác động đến người dùng hợp lệ.
+Salt length, iteration count, and derived key length must follow approved standards and policies. Never raise the iteration count merely because a single test server handles the load; measure on production configurations and assess impact on legitimate users.
 
-## 3. Phát hiện vấn đề trong hệ thống legacy
+## 3. Discovering Issues in the Legacy System
 
-Đội dự án bắt đầu bằng việc kiểm kê metadata verifier, không xuất mật khẩu hoặc thử khôi phục mật khẩu. Mỗi bản ghi được phân loại theo thuật toán, PRF, iteration count, salt length, output length, version ứng dụng tạo ra và trạng thái định dạng.
+The project team begins by inventorying verifier metadata without exporting or attempting to recover passwords. Each record is classified by algorithm, PRF, iteration count, salt length, output length, creating application version, and format validity.
 
-Một bảng kiểm kê tổng hợp có thể như sau:
+A summary inventory table might look like:
 
-| Nhóm verifier giả lập | Đặc điểm | Đánh giá ban đầu |
+| Hypothetical Verifier Group | Characteristics | Initial Assessment |
 |---|---|---|
-| Legacy A | PBKDF2-HMAC-SHA-1 với iteration count thấp theo chính sách hiện tại | Cần nâng cấp khi xác minh thành công hoặc yêu cầu reset theo đánh giá rủi ro |
-| Legacy B | PBKDF2-HMAC-SHA-256 nhưng iteration count cũ | Có thể xác minh bằng profile cũ rồi rehash sang profile hiện hành |
-| Legacy C | PBKDF2-HMAC-SHA-256 với tham số mới hơn | Đối chiếu với profile đích; chỉ rehash nếu policy version chưa đạt |
-| Legacy D | Thiếu metadata hoặc định dạng không hợp lệ | Cần tra cứu mapping phiên bản đã được xác nhận; nếu không xác định được thì từ chối an toàn và chuyển quy trình khôi phục |
-| Legacy E | Verifier bị cắt cụt hoặc salt/output không đúng định dạng | Không thử xác minh bằng cách đoán tham số; ghi nhận lỗi dữ liệu và xử lý theo quy trình reset |
+| Legacy A | PBKDF2-HMAC-SHA-1 with iteration count low by current policy | Needs upgrade upon successful verify or forced reset per risk assessment |
+| Legacy B | PBKDF2-HMAC-SHA-256 with legacy iteration count | Can verify under old profile then rehash to current profile |
+| Legacy C | PBKDF2-HMAC-SHA-256 with newer parameters | Compare against target profile; rehash only if policy version is behind |
+| Legacy D | Missing metadata or invalid format | Look up verified version mapping; if indeterminable, fail safely and route to recovery |
+| Legacy E | Truncated verifier or malformed salt/output | Do not attempt verification by guessing parameters; log data error and handle via reset |
 
-Không nên đọc một số ký tự đầu của verifier rồi đoán profile nếu định dạng không có version rõ ràng. Nếu dữ liệu cũ không lưu PRF hoặc iteration count, đội cần tìm mapping đã được kiểm chứng từ phiên bản ứng dụng, migration lịch sử hoặc cấu hình triển khai. Không được tự suy ra tham số chỉ từ độ dài hash.
+Do not inspect the first few characters of a verifier and guess its profile when the format lacks an explicit version. If legacy records omitted PRF or iteration count, the team must locate verified mappings from application releases, historical migrations, or deployment configs. Never infer parameters solely from hash length.
 
-### 3.1. Câu hỏi kiểm kê
+### 3.1. Inventory Questions
 
-- Hệ thống từng sử dụng thư viện nào và phiên bản nào?
-- PRF, iteration count, salt length và output length được cấu hình ở đâu?
-- Mỗi bản ghi có metadata đủ để xác minh hay phụ thuộc vào phiên bản ứng dụng?
-- Có trường hợp password encoding khác nhau giữa các phiên bản không?
-- Có tài khoản dùng pepper hoặc secret bổ sung không? Nếu có, key version được quản lý ở đâu?
-- Tỷ lệ verifier theo từng profile và cohort đăng nhập là bao nhiêu?
-- Có bản sao lưu, replica, data warehouse hoặc export nào chứa verifier cũ không?
-- Quy trình reset có đủ năng lực xử lý nếu một cohort không thể tiếp tục xác minh không?
+- Which libraries and versions has the system used historically?
+- Where were the PRF, iteration count, salt length, and output length configured?
+- Does each record carry sufficient metadata to verify, or does it depend on application version?
+- Did password encoding differ across historical releases?
+- Do any accounts use a pepper or supplementary secret? If so, where are key versions managed?
+- What is the breakdown of verifiers by profile and login cohort?
+- Do backups, replicas, data warehouses, or exports contain legacy verifiers?
+- Does the reset workflow have sufficient capacity if a cohort can no longer be verified?
 
-Việc kiểm kê cần dùng truy vấn tổng hợp và quyền đọc tối thiểu. Báo cáo không cần chứa giá trị salt, verifier hoặc định danh người dùng trực tiếp. Có thể dùng mã cohort, số lượng bản ghi và tỷ lệ phần trăm để lập kế hoạch.
+Inventorying should use aggregate queries with least-privilege read access. Reports need not contain salts, verifiers, or direct user identifiers. Cohort codes, record counts, and percentages suffice for planning.
 
-## 4. Chọn profile PBKDF2 đích
+## 4. Selecting the Target PBKDF2 Profile
 
-Đội dự án chọn profile đích theo bốn nhóm tiêu chí: yêu cầu mật mã, tương thích nền tảng, khả năng vận hành và chi phí xác minh.
+The team chooses the target profile across four criteria groups: cryptographic requirements, platform compatibility, operability, and verification cost.
 
 ### 4.1. PRF
 
-Nếu chính sách và thư viện cho phép, PBKDF2-HMAC-SHA-256 hoặc PBKDF2-HMAC-SHA-512 thường là lựa chọn hiện đại hơn so với profile dùng PRF cũ. Việc thay PRF tạo ra verifier khác và cần rehash từ mật khẩu plaintext sau khi verify thành công hoặc yêu cầu người dùng reset. Không thể đổi PRF bằng cách chạy PBKDF2 trên verifier cũ.
+Where policy and libraries permit, PBKDF2-HMAC-SHA-256 or PBKDF2-HMAC-SHA-512 are generally more modern choices than profiles using older PRFs. Changing the PRF yields a different verifier and requires rehashing from the plaintext password after successful verification, or requiring a user reset. You cannot change the PRF by running PBKDF2 over the old verifier.
 
-Nếu tổ chức có yêu cầu FIPS hoặc quy định mật mã cụ thể, cần xác nhận thuật toán, cách triển khai và chế độ vận hành nằm trong phạm vi được chấp thuận. Chỉ dùng một thư viện có tên thuật toán phù hợp không tự động chứng minh toàn bộ ứng dụng đang chạy trong một mô-đun mật mã đã được kiểm định và cấu hình đúng.
+If the organization is subject to FIPS or specific cryptographic mandates, verify that the algorithm, implementation, and operating mode fall within the approved scope. Merely calling a library whose algorithm name matches does not automatically prove the entire application is running inside a properly configured, validated cryptographic module.
 
-### 4.2. Iteration count
+### 4.2. Iteration Count
 
-Iteration count cần đáp ứng baseline bảo mật hiện hành và được hiệu chỉnh bằng benchmark trên phần cứng thực tế. Đội cần đo:
+The iteration count must meet current security baselines and be calibrated via benchmarks on real hardware. The team must measure:
 
-- Thời gian verify ở p50, p95 và p99.
-- Throughput khi có nhiều request đồng thời.
-- CPU utilization, CPU throttling và thời gian chờ worker.
-- Tác động đến login SLO, timeout và tỷ lệ lỗi.
-- Khả năng chịu tải trong giờ cao điểm và khi có login flood.
+- Verify duration at p50, p95, and p99.
+- Throughput under concurrent requests.
+- CPU utilization, CPU throttling, and worker wait times.
+- Impact on login SLO, timeouts, and error rates.
+- Load resilience during peak hours and login floods.
 
-Đừng chỉ benchmark một lần verify đơn lẻ. Một profile đạt latency tốt khi chỉ có một request có thể gây quá tải khi nhiều người dùng đăng nhập đồng thời. Cần đặt giới hạn concurrency và admission control phù hợp với năng lực máy chủ.
+Never benchmark only a single isolated verify call. A profile showing acceptable single-request latency can cause overload when many users log in simultaneously. Configure concurrency limits and admission control aligned with server capacity.
 
-### 4.3. Salt và độ dài đầu ra
+### 4.3. Salt and Output Length
 
-Mỗi lần tạo verifier mới phải dùng salt ngẫu nhiên riêng từ CSPRNG. Salt không cần giữ bí mật, nhưng cần lưu chính xác và không được tái sử dụng có chủ ý giữa các credential. Độ dài salt và derived key phải theo profile đã duyệt; tránh thay đổi tùy tiện giữa các thành phần.
+Every newly generated verifier must use a unique random salt from a CSPRNG. Salts do not need to be kept secret, yet they must be stored accurately and never intentionally reused across credentials. Salt and derived key lengths must follow the approved profile; avoid arbitrary variations across components.
 
-### 4.4. Profile registry
+### 4.4. Profile Registry
 
-Thay vì rải tham số trong nhiều file cấu hình, đội duy trì một registry có version. Ví dụ minh họa:
+Rather than scattering parameters across multiple config files, the team maintains a versioned registry. Illustrative example:
 
 ```yaml
 password_profiles:
@@ -144,13 +144,13 @@ password_profiles:
     verify_only: false
 ```
 
-Các giá trị trong ngoặc nhọn là placeholder có chủ đích. Chúng phải được thay bằng dữ liệu đã kiểm kê hoặc quyết định được phê duyệt; không được đưa nguyên placeholder vào production. Registry cần có owner, lịch sử thay đổi, người phê duyệt và ngày rà soát.
+Values in angle brackets are intentional placeholders. They must be replaced with inventoried data or approved decisions; never deploy placeholders verbatim to production. The registry must track an owner, change history, approver, and review date.
 
-Profile cũ chỉ được giữ để xác minh trong thời gian chuyển đổi. Mọi đường tạo mới hoặc thay mật khẩu phải dùng profile hiện hành. Parser phải giới hạn scheme, PRF, iteration count, salt length và output length trong danh mục được phép để một bản ghi bị chỉnh sửa không thể ép server tiêu tốn tài nguyên không giới hạn.
+Legacy profiles are retained for verification only during the transition period. All new account creation or password change paths must use the current profile. The parser must constrain scheme, PRF, iteration count, salt length, and output length to an allowlist so a tampered record cannot force the server into unbounded resource consumption.
 
-## 5. Định dạng verifier có version
+## 5. Versioned Verifier Format
 
-Verifier nên mang đủ metadata để ứng dụng xác minh mà không phải đoán. Một cấu trúc logic tham khảo:
+Verifiers should carry sufficient metadata for the application to verify without guessing. Reference logical structure:
 
 ```json
 {
@@ -166,27 +166,27 @@ Verifier nên mang đủ metadata để ứng dụng xác minh mà không phải
 }
 ```
 
-Đây là cấu trúc minh họa, không phải định dạng chuẩn bắt buộc. Trong hệ thống thực, iteration count và độ dài là số nguyên có giới hạn; base64 cần được kiểm tra nghiêm ngặt; dữ liệu phải được lưu trong cột hoặc định dạng có schema rõ ràng. Không dùng chuỗi JSON tùy ý làm cơ chế tin cậy nếu parser không kiểm tra schema.
+This is an illustrative structure, not a mandatory standard format. In a real system, iteration counts and lengths are bounded integers; Base64 must be strictly validated; and data must reside in columns or formats with a clear schema. Never trust arbitrary JSON strings if the parser does not enforce schema validation.
 
-Nếu cần lưu compact string, hãy dùng một format đã được thư viện hoặc tổ chức quy định, có định danh thuật toán và tham số rõ ràng. Không tự tạo parser bằng cách split chuỗi theo dấu phân cách mà không kiểm tra số trường, encoding, giới hạn và phiên bản.
+If compact string storage is needed, use a format defined by the library or organization with explicit algorithm and parameter identifiers. Never build a custom parser by splitting strings on delimiters without validating field count, encoding, bounds, and version.
 
-### 5.1. Giới hạn parser
+### 5.1. Parser Bounds
 
-Trước khi chạy KDF, ứng dụng cần kiểm tra:
+Before executing the KDF, the application must verify:
 
-- Scheme và PRF có nằm trong allowlist không.
-- Iteration count có nằm trong khoảng hỗ trợ của profile đó không.
-- Salt có đúng kiểu và độ dài cho profile không.
-- Derived key có đúng độ dài không.
-- Base64 hoặc encoding có hợp lệ và không bị cắt cụt không.
-- Metadata version có ánh xạ tới profile đã biết không.
-- Đầu vào password có nằm trong giới hạn xử lý an toàn và tương thích không.
+- Scheme and PRF are in the allowlist.
+- Iteration count falls within the supported range for that profile.
+- Salt has the correct type and length for the profile.
+- Derived key matches the expected length.
+- Base64 or encoding is valid and not truncated.
+- Metadata version maps to a known profile.
+- Password input lies within safe processing and compatibility bounds.
 
-Nếu metadata không hợp lệ, không chạy KDF với tham số do bản ghi tùy ý cung cấp. Ghi nhận lỗi theo mã đã chuẩn hóa, không đưa verifier hoặc password vào log, rồi chuyển theo quy trình khôi phục tài khoản.
+If metadata is invalid, do not run the KDF with arbitrary parameters supplied by the record. Log the error with a standardized code—without logging the verifier or password—and route through the account recovery workflow.
 
-## 6. Luồng xác minh và nâng cấp verifier
+## 6. Verification and Verifier Upgrade Flow
 
-Ứng dụng cần tách hai thao tác: xác minh bằng profile được lưu và quyết định liệu verifier có cần nâng cấp. Logic khái niệm:
+The application must separate two operations: verifying against the stored profile and deciding whether the verifier requires an upgrade. Conceptual logic:
 
 ```text
 login(username, submitted_password):
@@ -219,19 +219,19 @@ login(username, submitted_password):
     continue_session_and_mfa_flow()
 ```
 
-Đây là pseudocode mô tả trình tự. Triển khai thực tế cần dùng API verify của thư viện được phê duyệt, so sánh constant-time theo thư viện, xử lý lỗi theo kiểu fail-safe và bảo đảm password bytes được quản lý trong phạm vi ngắn nhất có thể.
+This pseudocode describes the execution sequence. Production implementations must use the approved library's verify API, library constant-time comparison, fail-safe error handling, and keep password bytes in memory for the shortest possible lifetime.
 
-### 6.1. Rehash chỉ sau khi xác minh thành công
+### 6.1. Rehash Only After Successful Verification
 
-Không rehash từ một lần đăng nhập thất bại. Người dùng chỉ được chứng minh là biết mật khẩu khi verifier cũ xác minh thành công. Khi đó, ứng dụng có thể dùng chính mật khẩu vừa nhận trong request để tạo verifier mới với profile đích.
+Never rehash from a failed login attempt. A user proves knowledge of the password only when the legacy verifier succeeds. At that point, the application can use the submitted password in the request to compute a new verifier under the target profile.
 
-Không lưu mật khẩu plaintext vào database, queue, event, cache hoặc job nền để chờ migration. Không thể nâng cấp PBKDF2 verifier cũ bằng cách đưa chính verifier đó làm password đầu vào cho PBKDF2 mới; kết quả sẽ xác minh một chuỗi khác với mật khẩu người dùng nhập và tạo ra một lớp credential sai thiết kế.
+Never persist plaintext passwords in databases, queues, events, caches, or background jobs for deferred migration. You cannot upgrade an old PBKDF2 verifier by feeding the verifier itself as the password input to a new PBKDF2 call; doing so verifies a string different from what the user enters and creates a broken credential layer.
 
-### 6.2. Cập nhật nguyên tử và race condition
+### 6.2. Atomic Updates and Race Conditions
 
-Người dùng có thể đổi mật khẩu hoặc reset password đồng thời với request đăng nhập đang thực hiện rehash. Nếu request cũ ghi verifier mới sau khi reset đã commit, credential mới có thể bị ghi đè. Vì vậy, cập nhật cần có điều kiện trên version hoặc giá trị verifier cũ.
+A user might change or reset their password concurrently with a login request performing a rehash. If the older login request writes its new verifier after the reset has committed, the fresh credential could be overwritten. Updates must therefore be conditional on the credential version or prior verifier value.
 
-Ví dụ SQL minh họa optimistic locking:
+Illustrative SQL for optimistic locking:
 
 ```sql
 UPDATE account_credentials
@@ -243,229 +243,229 @@ WHERE account_id = :account_id
   AND credential_version = :observed_credential_version;
 ```
 
-Nếu số hàng cập nhật bằng 0, credential đã thay đổi sau khi request đọc dữ liệu. Không retry bằng cách ghi đè vô điều kiện. Hãy tải trạng thái mới theo luồng xác thực phù hợp, bỏ rehash cũ và ghi metric conflict đã khử dữ liệu.
+If the updated row count is 0, the credential changed after the request read it. Do not retry with an unconditional overwrite. Reload the current state per the appropriate authentication flow, discard the stale rehash, and emit a sanitized conflict metric.
 
-### 6.3. Không làm tăng latency ngoài kiểm soát
+### 6.3. Avoid Uncontrolled Latency Spikes
 
-Rehash nghĩa là một lần đăng nhập có thể chạy verify profile cũ rồi chạy thêm một lần hash profile mới. Đội cần đo cả hai phần, giới hạn concurrency và theo dõi p95/p99. Có thể triển khai theo cohort hoặc bật dần profile mới để tránh tạo một đợt tăng tải đồng thời.
+Rehashing means a single login may execute a verify under the old profile followed by a hash generation under the new profile. The team must measure both steps, cap concurrency, and monitor p95/p99 latency. Roll out by cohort or ramp up the new profile gradually to avoid sudden concurrent load spikes.
 
-## 7. Quyết định giữ PBKDF2 hay chuyển sang Argon2id
+## 7. Deciding Between Keeping PBKDF2 or Migrating to Argon2id
 
-Đội dự án không mặc định rằng mọi hệ thống legacy phải chuyển thuật toán ngay. Quyết định phụ thuộc yêu cầu tuân thủ, nền tảng, khả năng triển khai và threat model.
+The project team does not assume every legacy system must switch algorithms immediately. The decision depends on compliance mandates, platform support, operational readiness, and threat model.
 
-| Điều kiện | Hướng xử lý có thể phù hợp | Điểm cần xác minh |
+| Condition | Potentially Appropriate Approach | Points to Verify |
 |---|---|---|
-| Hệ thống phải dùng mô-đun mật mã được kiểm định hoặc profile được quy định | Duy trì PBKDF2 với PRF và iteration count được phê duyệt | Đúng mô-đun, phiên bản, chế độ và cấu hình triển khai |
-| Nền tảng hỗ trợ Argon2id và không có ràng buộc cấm | Lập kế hoạch chuyển dần sang Argon2id | Benchmark RAM/CPU, thư viện, vận hành và compatibility |
-| Có nhiều verifier PBKDF2 với profile cũ | Xác minh bằng profile cũ đã biết rồi rehash theo policy đích | Mapping lịch sử, parser bounds và race protection |
-| Không xác định được profile cũ | Dùng quy trình khôi phục hoặc reset có xác minh | Không đoán tham số hoặc chấp nhận verifier không rõ nguồn |
-| Tài khoản dormant lâu ngày | Giữ trong cohort legacy có kiểm soát hoặc yêu cầu reset theo rủi ro | Thời gian tồn tại, giá trị tài khoản và yêu cầu bảo mật |
+| System must use a validated cryptographic module or mandated profile | Retain PBKDF2 with an approved PRF and iteration count | Exact module, version, mode, and deployment config |
+| Platform supports Argon2id with no prohibitive constraints | Plan a phased migration to Argon2id | RAM/CPU benchmarks, libraries, operations, and compatibility |
+| Multiple legacy PBKDF2 profiles exist | Verify using known legacy profiles then rehash to target policy | Historical mappings, parser bounds, and race protection |
+| Legacy profile cannot be determined | Use a verified recovery or reset workflow | Never guess parameters or accept verifiers of unknown origin |
+| Long-term dormant accounts | Keep in a controlled legacy cohort or require reset based on risk | Lifetime, account value, and security requirements |
 
-Argon2id thường được ưu tiên cho hệ thống mới khi khả thi vì có khả năng memory-hard. PBKDF2 vẫn có thể là lựa chọn hợp lệ trong môi trường có ràng buộc tương thích hoặc yêu cầu mật mã cụ thể. Nếu dùng PBKDF2, cần bù đắp bằng profile mạnh được duyệt, rate limiting, bảo vệ database, giám sát và kế hoạch rà soát định kỳ.
+Argon2id is generally preferred for new systems when feasible because of its memory-hard properties. PBKDF2 remains a valid choice in environments with specific compatibility or cryptographic mandates. When using PBKDF2, compensate with a strong approved profile, rate limiting, database protection, monitoring, and periodic review schedules.
 
-## 8. Kế hoạch migration theo giai đoạn
+## 8. Phased Migration Plan
 
-Đội chọn migration dần khi đăng nhập thành công. Quy trình chia thành các giai đoạn để có thể đo lường và dừng khi có vấn đề.
+The team chooses gradual migration upon successful login. The process is divided into stages so progress can be measured and halted if problems arise.
 
-### Giai đoạn 0 — Chuẩn bị
+### Phase 0 — Preparation
 
-- Hoàn thành inventory profile và cohort verifier.
-- Xác nhận thư viện và phiên bản có thể verify mọi profile legacy cần giữ.
-- Chọn profile đích và benchmark trên production-like environment.
-- Xác định parser bounds, timeout, concurrency limit và rate limit.
-- Thiết kế metric, dashboard, alert và cách đo migration progress.
-- Xác định tiêu chí buộc reset đối với verifier không thể xác minh hoặc không còn được chấp nhận.
-- Kiểm thử rollback và tương thích giữa các phiên bản ứng dụng.
+- Complete the inventory of profiles and verifier cohorts.
+- Confirm libraries and versions can verify all retained legacy profiles.
+- Select the target profile and benchmark in a production-like environment.
+- Define parser bounds, timeouts, concurrency limits, and rate limits.
+- Design metrics, dashboards, alerts, and migration progress tracking.
+- Define forced-reset criteria for unverifiable or unacceptable verifiers.
+- Test rollback and cross-version application compatibility.
 
-### Giai đoạn 1 — Đọc profile cũ, chỉ ghi profile mới
+### Phase 1 — Read Old Profiles, Write Only the New Profile
 
-Triển khai ứng dụng có thể đọc tất cả profile đã được xác minh nhưng mọi đăng ký, đổi mật khẩu và reset mới đều tạo verifier theo profile đích. Chưa cần rehash toàn bộ tài khoản cũ trong giai đoạn đầu.
+Deploy application code capable of reading all verified profiles while all new registrations, password changes, and resets create verifiers under the target profile. There is no need to rehash all old accounts in this first stage.
 
-Điều này ngăn số verifier legacy tăng thêm và cho phép kiểm tra parser mới trên luồng tạo credential mới. Theo dõi lỗi xác minh theo scheme/profile version, nhưng không đưa ID tài khoản vào metric label.
+This halts growth of legacy verifiers and validates the new parser on new credential writes. Track verification errors by scheme/profile version without placing account IDs in metric labels.
 
-### Giai đoạn 2 — Rehash-on-login cho cohort nhỏ
+### Phase 2 — Rehash-on-Login for a Small Cohort
 
-Bật rehash sau verify thành công cho một cohort giới hạn. Kiểm tra số lượng attempt, commit, conflict, lỗi và latency. Xác minh các request đổi/reset mật khẩu đồng thời không bị ghi đè.
+Enable rehashing after successful verification for a limited cohort. Inspect attempts, commits, conflicts, errors, and latency. Confirm concurrent password change/reset requests are not overwritten.
 
-Nếu có lỗi tăng bất thường, dừng rollout. Việc dừng rehash không được làm mất khả năng verify các verifier cũ đã tồn tại. Profile cũ vẫn cần được hỗ trợ trong thời gian chuyển đổi đã phê duyệt.
+If error rates rise abnormally, halt the rollout. Pausing rehash must not break verification of existing legacy verifiers. Legacy profiles must remain supported throughout the approved transition window.
 
-### Giai đoạn 3 — Mở rộng có kiểm soát
+### Phase 3 — Controlled Expansion
 
-Mở rộng theo cohort khi các chỉ số ổn định. Cần đánh giá cả tài khoản có tần suất đăng nhập thấp, tài khoản đặc quyền và tài khoản có lịch sử rủi ro. Không dùng số lượng rehash thành công đơn thuần để kết luận migration hoàn tất nếu denominator không rõ.
+Expand by cohort as metrics stabilize. Evaluate low-frequency login accounts, privileged accounts, and accounts with risk history. Never rely on successful rehash counts alone to declare migration complete when the denominator is unclear.
 
-Định nghĩa baseline rõ ràng, ví dụ số credential hợp lệ tại thời điểm bắt đầu migration. Theo dõi riêng:
+Define a clear baseline—for instance, the number of valid credentials at migration start. Track separately:
 
-- Số verifier trong cohort ban đầu.
-- Số verifier đã nâng cấp thành công.
-- Số verifier còn legacy.
-- Số credential đã reset hoặc bị vô hiệu hóa.
-- Số tài khoản đã đóng hoặc xóa khỏi phạm vi.
-- Số bản ghi không thể phân loại hoặc lỗi dữ liệu.
+- Total verifiers in the initial cohort.
+- Verifiers successfully upgraded.
+- Remaining legacy verifiers.
+- Credentials reset or disabled.
+- Closed or out-of-scope accounts.
+- Unclassifiable records or data errors.
 
-### Giai đoạn 4 — Xử lý tài khoản không hoạt động
+### Phase 4 — Handling Inactive Accounts
 
-Rehash-on-login không nâng cấp được tài khoản không đăng nhập. Đội phải xác định thời hạn chuyển đổi và chính sách cho dormant account. Tùy rủi ro, có thể tiếp tục giữ profile cũ trong phạm vi giới hạn, yêu cầu reset khi đăng nhập lại, hoặc thực hiện reset bắt buộc cho cohort có nguy cơ cao.
+Rehash-on-login cannot upgrade accounts that never log in. The team must define transition deadlines and policies for dormant accounts. Depending on risk, legacy profiles may remain supported within bounded scope, require a reset upon next login, or trigger forced resets for high-risk cohorts.
 
-Không được tự động tạo verifier mới từ dữ liệu cũ nếu không có plaintext password. Việc reset cần xác minh quyền kiểm soát tài khoản qua kênh khôi phục đã đăng ký, token dùng một lần, thời hạn hợp lý và thông báo bảo mật.
+Never automatically generate new verifiers from old data without the plaintext password. Resets must verify account control via a registered recovery channel, single-use tokens, reasonable expiration windows, and security notifications.
 
-### Giai đoạn 5 — Ngừng profile cũ
+### Phase 5 — Decommissioning Legacy Profiles
 
-Chỉ ngừng verify profile cũ khi:
+Decommission a legacy profile only when:
 
-- Không còn credential hợp lệ phụ thuộc profile đó hoặc đã có quyết định xử lý từng cohort còn lại.
-- Có bằng chứng về baseline và coverage, bao gồm tài khoản dormant và ngoại lệ.
-- Tất cả phiên bản ứng dụng production đã hỗ trợ profile đích.
-- Rollback window và yêu cầu điều tra đã được giải quyết.
-- Security và owner nghiệp vụ đã phê duyệt.
+- No valid credentials depend on it, or explicit disposition decisions exist for every remaining cohort.
+- Evidence exists for the baseline and coverage, including dormant accounts and exceptions.
+- All production application versions support the target profile.
+- The rollback window and pending investigations are resolved.
+- Security and business owners have signed off.
 
-Sau khi ngừng, parser cần từ chối profile cũ theo chính sách và phát metric tổng hợp để phát hiện bản ghi còn sót hoặc client cũ. Không xóa metadata hoặc audit evidence cần cho điều tra và tuân thủ.
+After decommissioning, the parser must reject the legacy profile per policy and emit aggregate metrics to detect leftover records or stale clients. Never purge metadata or audit evidence needed for investigations and compliance.
 
-## 9. Rollback và tương thích phiên bản
+## 9. Rollback and Version Compatibility
 
-Rollback migration password hashing phức tạp hơn rollback một cờ giao diện. Nếu phiên bản mới đã ghi verifier với profile mà binary cũ không hiểu, rollback binary có thể khiến người dùng không đăng nhập được.
+Rolling back a password hashing migration is more complex than reverting a UI flag. If a new release has already written verifiers in a profile that an older binary cannot parse, rolling back the binary can lock users out.
 
-Vì vậy, thứ tự triển khai nên ưu tiên khả năng đọc trước, khả năng ghi sau:
+Therefore, deployment ordering should prioritize read capability before write capability:
 
-1. Triển khai phiên bản có thể đọc profile cũ và profile đích nhưng vẫn ghi profile cũ.
-2. Xác nhận tất cả node production đã chạy phiên bản tương thích.
-3. Bật tạo verifier theo profile mới cho đăng ký, đổi và reset.
-4. Sau đó mới bật rehash-on-login theo cohort.
-5. Chỉ loại bỏ khả năng đọc profile cũ sau khi cohort và rollback window được xử lý.
+1. Deploy a version able to read both legacy and target profiles while still writing the legacy profile.
+2. Confirm all production nodes run the compatible version.
+3. Enable target-profile verifier creation for registration, changes, and resets.
+4. Enable rehash-on-login by cohort afterward.
+5. Remove legacy-profile read support only after cohorts and rollback windows are closed.
 
-Nếu cần rollback, dừng việc tạo verifier mới hoặc dừng rehash theo feature flag đã chuẩn bị. Giữ binary có thể đọc mọi profile đã được ghi. Không hạ iteration count bằng cách thay metadata trong database, không biến verifier mới thành profile cũ và không ghi đè credential để ép tương thích.
+If rollback is required, stop new-profile creation or rehash via prepared feature flags. Retain a binary capable of reading every profile already written. Never lower iteration counts by mutating database metadata, never downgrade new verifiers into legacy profiles, and never overwrite credentials to force compatibility.
 
-## 10. Các rủi ro cần kiểm soát
+## 10. Risks to Control
 
-| Rủi ro | Tác động | Kiểm soát |
+| Risk | Impact | Control |
 |---|---|---|
-| Iteration count quá thấp | Dò đoán ngoại tuyến rẻ hơn | Profile registry, baseline chính sách và rà soát định kỳ |
-| Iteration count tăng quá cao | Login latency và CPU tăng, có thể gây DoS | Benchmark, concurrency limit, queue bound và rollout theo cohort |
-| PRF hoặc encoding không nhất quán | Người dùng hợp lệ không xác minh được | Lưu version rõ, fixture tương thích và test dữ liệu lịch sử |
-| Salt bị tái sử dụng | Làm giảm khả năng chống tra cứu dùng chung | CSPRNG và kiểm thử salt uniqueness |
-| Parser nhận tham số không giới hạn | Attacker có thể ép server tính toán quá nặng | Allowlist scheme và giới hạn tham số trước khi chạy KDF |
-| Rehash ghi đè reset mới | Người dùng có thể bị trả về mật khẩu cũ | Optimistic locking/CAS theo credential version |
-| Batch rehash yêu cầu plaintext | Tạo thêm kho bí mật và bề mặt rò rỉ | Rehash-on-login hoặc reset có xác minh |
-| Tắt profile cũ quá sớm | Tài khoản dormant bị khóa ngoài ý muốn | Baseline cohort, chính sách dormant và phê duyệt |
-| Dùng PBKDF2 dù không còn ràng buộc | Bỏ lỡ lợi ích memory-hard của KDF hiện đại | Định kỳ đánh giá khả năng chuyển Argon2id |
-| Log chứa password hoặc verifier | Tạo nguồn rò rỉ credential mới | Redaction ở app, proxy, APM, tracing và support tools |
+| Iteration count too low | Cheaper offline guessing | Profile registry, policy baseline, and periodic reviews |
+| Iteration count raised too high | Higher login latency and CPU usage, potential DoS | Benchmarks, concurrency limits, queue bounds, and cohort rollout |
+| Inconsistent PRF or encoding | Legitimate users fail verification | Explicit version storage, compatibility fixtures, and historical data tests |
+| Reused salt | Weakens defense against shared lookup tables | CSPRNG and salt uniqueness tests |
+| Unbounded parser parameters | Attackers can force heavy server computation | Scheme allowlist and parameter bounds before running KDF |
+| Rehash overwrites fresh reset | Users may be reverted to an old password | Optimistic locking/CAS on credential version |
+| Batch rehash requiring plaintext | Creates extra secret stores and leak surface | Rehash-on-login or identity-verified reset |
+| Disabling old profile too early | Unintended lockout of dormant accounts | Cohort baseline, dormant policy, and approvals |
+| Retaining PBKDF2 when constraints no longer apply | Misses memory-hard benefits of modern KDFs | Periodically evaluate migrating to Argon2id |
+| Logs containing passwords or verifiers | Creates new credential leak source | Redaction across apps, proxies, APM, tracing, and support tools |
 
-## 11. Kiểm thử trước và trong migration
+## 11. Testing Before and During Migration
 
-Kiểm thử cần dùng password giả lập và verifier fixture tổng hợp. Không dùng credential production hoặc yêu cầu nhân viên cung cấp mật khẩu cá nhân.
+Testing must use dummy passwords and synthetic verifier fixtures. Never use production credentials or ask employees to supply personal passwords.
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Case | Expected Result |
 |---|---|---|
-| PBKDF2 verify | Đúng password với mỗi profile legacy đã hỗ trợ | Verify thành công đúng profile |
-| PBKDF2 verify | Sai password | Verify thất bại, không tiết lộ thông tin tài khoản |
-| PRF | HMAC-SHA-1 và HMAC-SHA-256 theo fixture lịch sử | Chọn đúng PRF từ metadata đã biết |
-| Salt | Hai credential cùng password nhưng salt khác | Verifier khác nhau |
-| Parser | Iteration count âm, quá lớn hoặc sai kiểu | Từ chối trước khi chạy KDF |
-| Parser | Salt/output bị thiếu hoặc base64 lỗi | Từ chối an toàn và phát event đã khử dữ liệu |
-| Encoding | Unicode, khoảng trắng đầu/cuối và ký tự ngoài ASCII | Hành vi nhất quán với chính sách lịch sử |
-| Migration | Verify legacy thành công | Tạo verifier mới theo profile đích |
-| Migration | Verify thất bại | Không rehash và không ghi verifier mới |
-| Race | Reset password xảy ra đồng thời với rehash | Rehash cũ không ghi đè credential mới |
-| Rollout | Binary cũ và mới cùng chạy trong giai đoạn tương thích | Không ghi profile mà node còn lại không đọc được |
-| Dormant | Tài khoản không đăng nhập trong thời gian migration | Theo đúng chính sách dormant/reset |
-| Load | Nhiều verify đồng thời | Latency, CPU và queue nằm trong ngưỡng đã phê duyệt |
-| Privacy | Quét log, trace, metric và ticket | Không có password, salt, verifier hoặc secret ngoài phạm vi |
-| Recovery | Dữ liệu verifier lỗi không thể xác minh | Chuyển reset có xác minh, không đoán profile |
+| PBKDF2 verify | Correct password across every supported legacy profile | Verifies successfully under the matching profile |
+| PBKDF2 verify | Wrong password | Verification fails without disclosing account info |
+| PRF | HMAC-SHA-1 and HMAC-SHA-256 from historical fixtures | Selects exact PRF from known metadata |
+| Salt | Two credentials with same password but distinct salts | Different verifiers produced |
+| Parser | Negative, excessive, or mistyped iteration count | Rejected before executing KDF |
+| Parser | Missing salt/output or invalid Base64 | Safely rejected and sanitized event emitted |
+| Encoding | Unicode, leading/trailing spaces, and non-ASCII characters | Consistent behavior matching historical policy |
+| Migration | Legacy verification succeeds | Creates new verifier under target profile |
+| Migration | Verification fails | Does not rehash and writes no new verifier |
+| Race | Password reset occurs concurrently with rehash | Stale rehash does not overwrite newer credential |
+| Rollout | Old and new binaries co-exist during compatibility phase | Never writes a profile unreadable by peer nodes |
+| Dormant | Account does not log in during migration | Handled per dormant/reset policy |
+| Load | Many concurrent verifications | Latency, CPU, and queue remain within approved limits |
+| Privacy | Scan logs, traces, metrics, and tickets | No passwords, salts, verifiers, or out-of-scope secrets |
+| Recovery | Corrupted verifier incapable of verification | Routed to verified reset without guessing profile |
 
-Ngoài kiểm thử chức năng, cần benchmark trên cùng runtime, máy, giới hạn CPU và cấu hình container với production. Báo cáo phải nêu số mẫu, warm-up, phân vị, concurrency, CPU, memory và phiên bản thư viện. Không dùng một con số trung bình duy nhất để phê duyệt profile.
+Beyond functional testing, benchmark on the exact runtime, hardware, CPU limits, and container setup of production. Reports must include sample sizes, warm-up, percentiles, concurrency, CPU, memory, and library version. Never approve a profile based on a single average number.
 
-## 12. Monitoring và báo cáo tiến độ
+## 12. Monitoring and Progress Reporting
 
-Đội vận hành cần theo dõi cả sức khỏe đăng nhập lẫn tiến độ nâng cấp verifier.
+Operations teams must monitor both login health and verifier upgrade progress.
 
-### 12.1. Metric gợi ý
+### 12.1. Suggested Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `password_verify_total{profile,outcome}` | Số lần verify theo profile và kết quả tổng hợp |
-| `password_verify_duration_seconds{profile}` | Thời gian verify PBKDF2 theo profile |
-| `password_rehash_total{source,target,outcome}` | Số lần rehash từ profile cũ sang profile đích |
-| `password_legacy_verifier_count{profile}` | Số verifier legacy còn trong inventory snapshot |
-| `password_rehash_conflict_total` | Số lần cập nhật rehash thất bại do credential version thay đổi |
-| `password_verify_queue_depth` | Số yêu cầu chờ worker xác minh |
-| `password_reset_total{reason}` | Số lượt reset theo reason code đã chuẩn hóa |
+| `password_verify_total{profile,outcome}` | Verification count by profile and aggregated outcome |
+| `password_verify_duration_seconds{profile}` | PBKDF2 verification duration by profile |
+| `password_rehash_total{source,target,outcome}` | Rehash count from old profile to target profile |
+| `password_legacy_verifier_count{profile}` | Remaining legacy verifiers in inventory snapshot |
+| `password_rehash_conflict_total` | Rehash update failures due to credential version change |
+| `password_verify_queue_depth` | Requests waiting for verification workers |
+| `password_reset_total{reason}` | Reset count by standardized reason code |
 
-Các tên trên là ví dụ. Metric label không được chứa username, email, account ID, password, salt, verifier hoặc token. Dữ liệu inventory nên có thời điểm snapshot và định nghĩa cohort cố định để tránh báo cáo coverage sai khi tài khoản được tạo, đóng hoặc xóa trong lúc migration.
+These names are examples. Metric labels must not contain usernames, emails, account IDs, passwords, salts, verifiers, or tokens. Inventory figures should cite snapshot timestamps and fixed cohort definitions to avoid distorted coverage reporting as accounts are created, closed, or deleted during migration.
 
-### 12.2. Báo cáo migration
+### 12.2. Migration Reporting
 
-Một báo cáo định kỳ cần trả lời:
+A periodic report should answer:
 
-- Tổng số credential thuộc baseline cohort.
-- Bao nhiêu verifier đã ở profile đích tại thời điểm bắt đầu.
-- Bao nhiêu verifier legacy đã nâng cấp thành công.
-- Bao nhiêu tài khoản còn legacy và có hoạt động đăng nhập gần đây.
-- Bao nhiêu tài khoản dormant, đã reset, đã đóng hoặc được loại khỏi phạm vi theo lý do được duyệt.
-- Tỷ lệ lỗi verify, rehash conflict và lỗi parser.
-- Tác động đến latency, throughput, CPU, RAM và login SLO.
-- Quyết định tiếp tục, tạm dừng, yêu cầu reset hoặc điều chỉnh rollout.
+- Total credentials in the baseline cohort.
+- How many verifiers were already on the target profile at start.
+- How many legacy verifiers upgraded successfully.
+- How many accounts remain legacy with recent login activity.
+- How many accounts are dormant, reset, closed, or excluded for approved reasons.
+- Verification error rates, rehash conflicts, and parser error rates.
+- Impact on latency, throughput, CPU, RAM, and login SLOs.
+- Decision to continue, pause, require resets, or adjust rollout pacing.
 
-Không báo cáo “100% migrated” nếu chưa xác định rõ denominator và ngoại lệ. Một tài khoản bị loại khỏi phạm vi cần có reason code và bằng chứng phê duyệt, không được âm thầm bỏ khỏi mẫu số.
+Never report "100% migrated" without clearly defining the denominator and exceptions. An account excluded from scope requires a reason code and approval record rather than being silently dropped from the denominator.
 
-## 13. Tình huống quyết định trong case study
+## 13. Decision Scenarios in the Case Study
 
-Đội dự án nhận ba phát hiện trong giai đoạn chuẩn bị:
+The project team uncovers three findings during preparation:
 
-**Phát hiện A: Profile PBKDF2-HMAC-SHA-1 cũ vẫn còn nhiều tài khoản hoạt động.** Đội giữ khả năng verify profile cũ trong thời gian giới hạn, nhưng mọi lần tạo hoặc thay mật khẩu mới đều dùng profile hiện hành. Khi verify thành công, ứng dụng rehash sang profile đích nếu phiên bản policy yêu cầu.
+**Finding A: Many active accounts remain on the legacy PBKDF2-HMAC-SHA-1 profile.** The team keeps verification for the old profile for a bounded window while all new creations and password changes use the current profile. Upon successful verification, the application rehashes to the target profile if required by policy version.
 
-**Phát hiện B: Một số bản ghi thiếu metadata iteration count.** Đội không đoán tham số từ độ dài output. Họ tra cứu mapping theo phiên bản ứng dụng đã được xác nhận. Bản ghi không thể ánh xạ được chuyển sang quy trình reset có xác minh.
+**Finding B: Some records lack iteration count metadata.** The team does not guess parameters from output length. They consult verified application-version mappings. Unmappable records are routed to an identity-verified reset flow.
 
-**Phát hiện C: Một nhóm tài khoản không đăng nhập trong nhiều năm.** Rehash-on-login không thể xử lý cohort này. Owner nghiệp vụ và Security đánh giá giá trị tài khoản, nguy cơ và yêu cầu lưu giữ; sau đó quyết định thời hạn legacy, reset khi đăng nhập lại hoặc reset bắt buộc cho nhóm rủi ro cao.
+**Finding C: A cohort has not logged in for years.** Rehash-on-login cannot reach this cohort. Business and security owners assess account value, risk, and retention mandates, then decide on legacy expiration, reset-on-next-login, or forced resets for high-risk groups.
 
-Sau canary, đội phát hiện p99 login latency tăng do verify profile cũ và hash profile mới diễn ra trong cùng request. Họ giảm tốc độ mở rộng cohort, kiểm tra worker concurrency và capacity, sau đó chỉ tiếp tục khi SLO và giới hạn tài nguyên đạt tiêu chí đã phê duyệt. Họ không hạ profile đích chỉ để che dấu vấn đề năng lực.
+After canary deployment, the team detects rising p99 login latency caused by verifying the legacy profile and hashing the new profile within the same request. They slow cohort expansion, inspect worker concurrency and capacity, and resume only when SLOs and resource budgets meet approved criteria. They do not weaken the target profile simply to mask capacity issues.
 
-Khi migration ổn định, đội xác minh các node đều đọc được profile mới, kiểm tra baseline cohort và xử lý các tài khoản còn lại. Chỉ sau khi có phê duyệt, họ mới ngừng profile legacy. Báo cáo cuối cùng giữ lại số lượng ngoại lệ và lý do, thay vì loại bỏ các bản ghi khó xử lý khỏi thống kê.
+Once migration stabilizes, the team confirms all nodes read the new profile, reconciles the baseline cohort, and dispositions remaining accounts. Only after sign-off do they decommission the legacy profile. The final report preserves exception counts and reasons rather than stripping difficult records from statistics.
 
-## 14. Bằng chứng cần lưu
+## 14. Evidence to Retain
 
-Hồ sơ migration có thể gồm:
+Migration records can include:
 
-- Inventory tổng hợp profile, PRF, iteration count và cohort tại thời điểm baseline.
-- Quyết định profile đích, policy version và người phê duyệt.
-- Kết quả benchmark và capacity assessment trên môi trường tương đương production.
-- Phiên bản thư viện, ứng dụng và parser được triển khai.
-- Kế hoạch rollout, feature flag, canary result, rollback criteria và log thay đổi.
-- Metric rehash, legacy backlog, error, conflict và login SLO theo thời gian.
-- Kết quả test race condition, encoding, parser bounds và log redaction.
-- Danh sách ngoại lệ đã giả danh, reason code, owner và quyết định xử lý.
-- Biên bản ngừng profile cũ và xác nhận các node production không còn phụ thuộc profile đó.
+- Aggregated inventory of profiles, PRFs, iteration counts, and cohorts at baseline.
+- Target profile decision, policy version, and approver.
+- Benchmark and capacity assessment results on production-like infrastructure.
+- Deployed library, application, and parser versions.
+- Rollout plan, feature flags, canary results, rollback criteria, and change logs.
+- Metrics over time for rehashes, legacy backlog, errors, conflicts, and login SLOs.
+- Test results for race conditions, encoding, parser bounds, and log redaction.
+- Pseudonymized exception list, reason codes, owners, and disposition decisions.
+- Legacy profile decommission record and confirmation that production nodes no longer depend on it.
 
-Bằng chứng cần có nguồn, thời điểm thu thập, môi trường, owner và mã phiên bản chính sách. Không lưu password, verifier đầy đủ, salt, pepper hoặc reset token trong gói evidence. Khi cần điều tra một tài khoản cụ thể, chỉ người được phân quyền mới được truy cập hệ thống nguồn theo quy trình audit.
+Evidence must capture source, collection timestamp, environment, owner, and policy version ID. Never store passwords, full verifiers, salts, peppers, or reset tokens inside evidence packages. When investigating a specific account is necessary, only authorized personnel may access source systems under audited procedures.
 
-## 15. Checklist vận hành
+## 15. Operational Checklist
 
-- [ ] Đã kiểm kê mọi profile PBKDF2 lịch sử và mapping theo phiên bản ứng dụng.
-- [ ] PRF, iteration count, salt length và output length của profile đích được phê duyệt.
-- [ ] Yêu cầu tuân thủ và mô-đun mật mã được xác minh cho đúng môi trường.
-- [ ] Salt mới được sinh bằng CSPRNG và riêng cho từng verifier.
-- [ ] Password encoding tương thích với dữ liệu lịch sử và được kiểm thử bằng fixture.
-- [ ] Parser giới hạn scheme, PRF và mọi tham số trước khi chạy KDF.
-- [ ] Profile cũ chỉ được dùng để verify trong thời gian chuyển đổi đã duyệt.
-- [ ] Đăng ký, đổi và reset mật khẩu luôn ghi theo profile đích.
-- [ ] Rehash chỉ xảy ra sau verify thành công và không lưu plaintext vào job nền.
-- [ ] Cập nhật verifier có CAS/optimistic locking để tránh ghi đè reset hoặc password change.
-- [ ] Benchmark có concurrency, p95/p99, CPU, RAM, queue và SLO.
-- [ ] Rollout có canary, ngưỡng dừng, rollback và tương thích phiên bản.
-- [ ] Tài khoản dormant và verifier lỗi có chính sách rõ ràng.
-- [ ] Metric migration dùng baseline và denominator nhất quán, không chứa dữ liệu nhạy cảm.
-- [ ] Có bằng chứng phê duyệt, triển khai, kiểm thử, ngoại lệ và ngừng profile cũ.
-- [ ] Đã đánh giá định kỳ khả năng chuyển sang Argon2id khi ràng buộc cho phép.
+- [ ] Inventoried all historical PBKDF2 profiles and application-version mappings.
+- [ ] Approved PRF, iteration count, salt length, and output length for the target profile.
+- [ ] Verified compliance requirements and cryptographic modules for the exact environment.
+- [ ] New salts generated via CSPRNG and unique per verifier.
+- [ ] Password encoding compatible with historical data and tested with fixtures.
+- [ ] Parser bounds scheme, PRF, and all parameters before executing KDF.
+- [ ] Legacy profiles used for verification only within the approved transition window.
+- [ ] Registrations, password changes, and resets always write the target profile.
+- [ ] Rehashing occurs only after successful verification with no plaintext stored in background jobs.
+- [ ] Verifier updates enforce CAS/optimistic locking to avoid overwriting resets or password changes.
+- [ ] Benchmarks cover concurrency, p95/p99, CPU, RAM, queues, and SLOs.
+- [ ] Rollout includes canary, stop thresholds, rollback plan, and version compatibility.
+- [ ] Clear policies defined for dormant accounts and malformed verifiers.
+- [ ] Migration metrics use consistent baselines and denominators without sensitive data.
+- [ ] Evidence retained for approvals, deployments, tests, exceptions, and legacy decommissioning.
+- [ ] Periodically evaluated migrating to Argon2id where constraints allow.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Vì sao PBKDF2 cần salt riêng cho mỗi credential?
-2. Iteration count ảnh hưởng thế nào đến chi phí dò đoán và latency đăng nhập?
-3. Vì sao không thể so sánh trực tiếp cost của PBKDF2 với cost của bcrypt hoặc Argon2id?
-4. Khi PRF thay đổi, tại sao cần plaintext password từ lần đăng nhập thành công hoặc một lần reset để tạo verifier mới?
-5. Vì sao không thể rehash hàng loạt chỉ từ verifier cũ?
-6. Nếu một verifier thiếu iteration count, vì sao không nên đoán giá trị từ độ dài output?
-7. Rehash-on-login có thể ghi đè password reset trong tình huống nào và CAS giải quyết ra sao?
-8. Vì sao PBKDF2 không có đặc tính memory-hard như Argon2id?
-9. Khi nào tổ chức có thể cần giữ PBKDF2 vì yêu cầu tương thích hoặc tuân thủ?
-10. Những bằng chứng nào cần có trước khi ngừng profile legacy?
+1. Why does PBKDF2 require a unique salt for each credential?
+2. How does the iteration count affect guessing cost and login latency?
+3. Why can't a PBKDF2 cost be compared directly to a bcrypt or Argon2id cost?
+4. When the PRF changes, why is the plaintext password from a successful login or reset needed to generate a new verifier?
+5. Why can't you batch-rehash purely from existing verifiers?
+6. If a verifier lacks an iteration count, why shouldn't you guess the value from output length?
+7. Under what scenario can rehash-on-login overwrite a password reset, and how does CAS prevent it?
+8. Why does PBKDF2 lack the memory-hard properties of Argon2id?
+9. When might an organization need to retain PBKDF2 for compatibility or compliance reasons?
+10. What evidence is required before decommissioning a legacy profile?
 
-Người học nên trả lời bằng cách liên hệ với luồng đăng nhập và migration của hệ thống thực tế, chỉ sử dụng thông tin được phép. Khi không xác định được profile hoặc quyền xử lý, cần dừng ở bước an toàn và chuyển cấp thay vì tự suy đoán.
+Learners should answer by referencing real system login and migration flows using only authorized information. Whenever a profile or disposition authority cannot be determined, stop safely and escalate instead of guessing.

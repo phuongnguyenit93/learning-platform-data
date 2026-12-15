@@ -1,107 +1,107 @@
-# Bằng chứng configuration trong Security Assurance
+# Configuration Evidence in Security Assurance
 
-## 1. Bằng chứng cấu hình chứng minh điều gì?
+## 1. What does configuration evidence prove?
 
-Trong **Configuration assurance**, một cấu hình chỉ được xem là đáp ứng yêu cầu bảo mật khi có cách xác minh đủ tin cậy và có thể kiểm tra lại. Tệp chính sách đã được duyệt, kết quả chạy lệnh trên máy, dữ liệu từ API quản lý cloud và thông báo “compliant” trên dashboard là các loại bằng chứng khác nhau: mỗi loại trả lời một phần câu hỏi, với độ tin cậy và giới hạn riêng.
+In **Configuration assurance**, a configuration is considered to meet security requirements only when verified reliably and reproducibly. An approved policy file, command output from a host, data from a cloud management API, and a "compliant" status on a dashboard are different kinds of evidence: each answers part of the question, with distinct reliability and limitations.
 
-Trong chương trình **SECURITY_SECURITY_ASSURANCE**, việc đánh giá có bằng chứng phải liên kết **mục tiêu bảo mật → rủi ro → yêu cầu → security control → trạng thái triển khai → kết quả kiểm tra → phát hiện/khắc phục**. Bằng chứng configuration (configuration evidence) là dữ liệu có nguồn gốc, phạm vi và thời điểm rõ ràng, giúp người đánh giá kết luận rằng một yêu cầu cấu hình đã được đáp ứng, chưa được đáp ứng hoặc chưa có đủ thông tin để kết luận.
+Within the **SECURITY_SECURITY_ASSURANCE** program, evidence-based assessment must link **security objective → risk → requirement → security control → deployment state → check result → finding/remediation**. Configuration evidence is data with clear provenance, scope, and timestamp enabling reviewers to conclude whether a configuration requirement is met, unmet, or lacks sufficient information to decide.
 
-Ví dụ: baseline yêu cầu máy bastion Linux *không cho phép đăng nhập trực tiếp bằng tài khoản root qua SSH*. Các thông tin sau không tương đương nhau:
+Example: a baseline requires Linux bastion hosts *not to allow direct root login via SSH*. The following pieces of information are not equivalent:
 
-- **Yêu cầu**: “Cấm SSH trực tiếp với root” là tiêu chí cần chứng minh, chưa phải bằng chứng.
-- **Ý định triển khai**: mã Ansible khai báo `PermitRootLogin no` chứng minh *mong muốn cấu hình*, chưa chứng minh máy đang chạy đúng giá trị.
-- **Trạng thái có hiệu lực**: đầu ra `sshd -T` cho một ngữ cảnh kết nối cho biết cấu hình mà daemon SSH diễn giải tại thời điểm đo.
-- **Hành vi được quan sát**: một phép thử được phê duyệt ghi nhận root bị từ chối cho biết điều kiện được kiểm tra có hiệu lực trên đường truy cập đã thử.
-- **Kết luận assurance**: `PASS`/`FAIL` chỉ có ý nghĩa khi gắn với baseline, asset, phạm vi phép thử và bằng chứng thô ở trên.
+- **Requirement:** "Forbid direct root SSH" is the criterion to prove, not evidence itself.
+- **Deployment intent:** Ansible code declaring `PermitRootLogin no` proves *configuration intent*, not that the host is running that value.
+- **Effective state:** `sshd -T` output for a connection context shows the configuration the SSH daemon interprets at measurement time.
+- **Observed behavior:** an authorized test confirming root is rejected shows the checked condition holds on the tested access path.
+- **Assurance conclusion:** `PASS`/`FAIL` is meaningful only when tied to the baseline, asset, test scope, and raw evidence above.
 
-Một ảnh chụp màn hình không ghi tên máy hoặc ngày đo thường không đủ để xác nhận trạng thái của toàn hệ thống. Ngược lại, một bản ghi có phương pháp đo, giá trị kỳ vọng và quan sát, phiên bản chính sách và nguồn dữ liệu có thể được tái kiểm tra bởi nhóm vận hành, auditor hoặc người xử lý phát hiện.
+A screenshot lacking hostname or measurement date is generally insufficient to confirm state across the entire system. Conversely, a record holding measurement method, expected and observed values, policy version, and data source can be independently re-verified by operations, auditors, or finding owners.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại bằng chứng cấu hình theo nguồn và mức độ chứng minh.
-2. Lập cấu trúc một bộ evidence liên kết control, baseline, tài sản, phép đo và kết luận.
-3. Thu thập dữ liệu cấu hình từ Linux, Windows, cloud và hệ thống quản lý cấu hình.
-4. Đánh giá tính đầy đủ, tính mới, tính toàn vẹn và độ tin cậy của bằng chứng.
-5. Theo dõi drift, quản lý ngoại lệ và chứng minh kết quả khắc phục qua các lần kiểm tra lại.
+1. Classify configuration evidence by source and evidentiary strength.
+2. Structure an evidence package linking controls, baselines, assets, measurements, and conclusions.
+3. Collect configuration data from Linux, Windows, cloud, and configuration management systems.
+4. Assess completeness, freshness, integrity, and reliability of evidence.
+5. Track drift, manage exceptions, and prove remediation outcomes across retests.
 
-## 2. Phân biệt yêu cầu, bằng chứng và kết luận
+## 2. Distinguishing requirements, evidence, and conclusions
 
-Cần tách ba thành phần: **mệnh đề cần chứng minh (claim)**, **dữ liệu hỗ trợ (evidence)** và **phán đoán theo quy tắc (assessment)**. Sự tách biệt cho phép kiểm tra lại kết luận khi baseline thay đổi mà vẫn giữ nguyên dữ liệu đo trong quá khứ.
+Separate three elements: **the claim to prove**, **supporting data (evidence)**, and **rule-based judgment (assessment)**. This separation allows re-evaluating conclusions when baselines evolve while preserving historical measurement data.
 
-| Thành phần | Ví dụ | Câu hỏi cần trả lời |
+| Element | Example | Question to answer |
 |---|---|---|
-| Mục tiêu bảo mật | Giảm nguy cơ lạm dụng quyền quản trị | Tại sao control cần tồn tại? |
-| Control và tiêu chí đo | `OS-SSH-01`: trên bastion Linux, SSH root trực tiếp bị cấm | Điều kiện đạt là gì, áp dụng cho ai? |
-| Baseline được phê duyệt | `linux-bastion-v3`, `permitrootlogin no` | Giá trị nào là chuẩn tại thời điểm đánh giá? |
-| Evidence thô | Đầu ra `sshd -T -C ...`, exit code, timestamp | Máy thực sự trả về gì, thu bằng cách nào? |
-| Kết quả đánh giá | `FAIL` khi quan sát `permitrootlogin prohibit-password` | Quan sát có khớp tiêu chí không? |
-| Phát hiện và xử lý | `CFG-241`, owner, deadline, bằng chứng kiểm tra lại | Ai xử lý và bằng cách nào chứng minh đã sửa? |
+| Security objective | Reduce risk of admin privilege abuse | Why must the control exist? |
+| Control and check criteria | `OS-SSH-01`: on Linux bastions, direct root SSH is forbidden | What is the pass condition, and to whom does it apply? |
+| Approved baseline | `linux-bastion-v3`, `permitrootlogin no` | Which value is the benchmark at assessment time? |
+| Raw evidence | `sshd -T -C ...` output, exit code, timestamp | What did the host actually return, and how was it collected? |
+| Evaluation result | `FAIL` when observing `permitrootlogin prohibit-password` | Does the observation match criteria? |
+| Finding and handling | `CFG-241`, owner, deadline, retest evidence | Who handles it, and how is remediation proven? |
 
-Một **bản ghi kết luận** không thay thế **bằng chứng gốc**. Nếu chỉ lưu `PASS`, về sau không thể xác định scanner có đủ quyền, script có tính đúng giá trị hiệu lực hoặc baseline lúc đó là bản nào.
+A **conclusion record** never replaces **raw evidence**. Storing only `PASS` makes it impossible later to determine whether the scanner had sufficient permissions, whether the script computed effective values accurately, or which baseline version applied.
 
-Điều ngược lại cũng đúng: **đống dữ liệu thô không có tiêu chí đánh giá** chỉ phản ánh trạng thái, chưa phải kết quả assurance. Ví dụ, danh sách 200 cổng lắng nghe không cho biết cổng nào được phép nếu thiếu kiến trúc và vai trò máy.
+The converse is also true: **raw data without evaluation criteria** merely reflects state, not an assurance result. For instance, a list of 200 listening ports does not reveal which ports are legitimate without architecture and machine role context.
 
-## 3. Phân loại nguồn bằng chứng
+## 3. Classifying evidence sources
 
-Nên kết hợp nhiều lớp bằng chứng phù hợp với rủi ro và đặc điểm control.
+Combine multiple evidence layers suited to risk and control characteristics.
 
-| Lớp | Nguồn ví dụ | Có thể chứng minh | Giới hạn cần ghi nhận |
+| Layer | Example sources | Can prove | Limitations to document |
 |---|---|---|---|
-| **Thiết kế/chính sách** | Baseline, yêu cầu, phê duyệt kiến trúc, bảng ánh xạ control | Tiêu chí và phạm vi mong đợi | Không chứng minh môi trường thực tế đã áp dụng |
-| **Trạng thái mong muốn** | Terraform plan/state, Ansible inventory/playbook, GPO, MDM, image template | Ý định cấu hình và nguồn triển khai | Có thể sai lệch so với máy đang chạy; state chưa chắc phản ánh runtime |
-| **Cấu hình đã triển khai** | File, registry, OS security policy, cấu hình firewall, API cloud | Giá trị được lưu hoặc do hệ thống quản lý trả về | Có thể bị override, không được nạp hoặc thay đổi ngoài băng |
-| **Trạng thái có hiệu lực** | `sshd -T`, trạng thái profile firewall đang áp dụng, service runtime | Giá trị dịch vụ/OS đang sử dụng trong ngữ cảnh đã đo | Chỉ đúng với thời điểm, host và điều kiện kiểm tra |
-| **Kiểm thử hành vi** | Thử kết nối có kiểm soát, kiểm tra quyền truy cập, thử tạo sự kiện audit | Control hoạt động trong tình huống kiểm thử | Mẫu kiểm thử có giới hạn; kết quả thành công không loại trừ mọi đường tấn công |
-| **Giám sát và lịch sử** | SIEM log, drift detection, change log, ticket, bản vá, agent heartbeat | Biến động, sự kiện và chuỗi xử lý theo thời gian | Log có thể thiếu sự kiện hoặc lệch giờ; cần xác minh nguồn và độ phủ |
-| **Xác nhận bởi bên khác** | Báo cáo auditor, kết quả công cụ bên ngoài, attestation có phạm vi | Góc nhìn đánh giá hoặc xác nhận độc lập | Phải xét ngày, phương pháp, phạm vi và trách nhiệm của bên xác nhận |
+| **Design/policy** | Baselines, requirements, architecture approvals, control mappings | Expected criteria and scope | Does not prove real environments applied it |
+| **Desired state** | Terraform plan/state, Ansible inventory/playbooks, GPO, MDM, image templates | Configuration intent and deployment source | May diverge from running hosts; state may miss runtime |
+| **Deployed configuration** | Files, registry, OS security policies, firewall configs, cloud APIs | Values stored or returned by management systems | Can be overridden, unloaded, or changed out of band |
+| **Effective state** | `sshd -T`, active applied firewall profiles, service runtime | Values actually used by the service/OS in measured context | Valid only for the timestamp, host, and test conditions |
+| **Behavioral testing** | Controlled connectivity tests, access permission checks, audit event generation | Control operates in tested scenarios | Test samples are bounded; passing does not rule out all attack paths |
+| **Monitoring and history** | SIEM logs, drift detection, change logs, tickets, patches, agent heartbeats | Changes, events, and handling chains over time | Logs may drop events or drift in time; verify source and coverage |
+| **Third-party attestation** | Auditor reports, external tool results, scoped attestations | Independent assessment or confirmation perspective | Must check date, methodology, scope, and attestor responsibility |
 
-Đối với control quan trọng như tài khoản đặc quyền, phân đoạn mạng, mã hóa và audit trail, chỉ có ảnh màn hình từ công cụ cấu hình thường chưa đủ. Cần đối chiếu **trạng thái có hiệu lực** và, khi an toàn và được phê duyệt, **hành vi thực tế**.
+For critical controls such as privileged accounts, network segmentation, encryption, and audit trails, screenshots from configuration tools alone rarely suffice. Reconcile **effective state** and, when safe and approved, **actual behavior**.
 
-### Ví dụ: ba lớp bằng chứng của host firewall
+### Example: three evidence layers of a host firewall
 
-1. **Declared**: bộ quy tắc được lưu trong repository cấu hình hoặc chính sách quản trị nói chỉ cho phép kết nối quản trị từ subnet được duyệt.
-2. **Effective**: host firewall đang chạy, đúng profile và có bộ quy tắc đã nạp cho interface/liên kết mạng tương ứng.
-3. **Behavioral**: từ một vùng mạng không được duyệt, kết nối thử tới cổng quản trị bị chặn; từ vùng được duyệt, luồng hợp lệ hoạt động.
+1. **Declared:** rulesets stored in the config repository or management policy state admin connections are allowed only from approved subnets.
+2. **Effective:** the host firewall is running, on the right profile, with rulesets loaded for the corresponding interfaces/bindings.
+3. **Behavioral:** from an unauthorized network zone, test connections to the admin port are blocked; from an authorized zone, valid flows succeed.
 
-Kết luận cần xác định cả *chiều vào hay chiều ra*, *giao thức/cổng*, *nguồn/đích* và *thời điểm*. Một thử nghiệm trên một interface không tự chứng minh toàn bộ đường đi còn lại.
+Conclusions must specify *direction (inbound/outbound)*, *protocol/port*, *source/destination*, and *timestamp*. A test on one interface does not automatically prove all remaining paths.
 
-## 4. Những thuộc tính làm bằng chứng có giá trị
+## 4. Attributes that make evidence valuable
 
-Bằng chứng tốt không nhất thiết là báo cáo dài; nó phải trả lời được các câu hỏi kiểm toán quan trọng.
+Good evidence is not necessarily a long report; it must answer key audit questions.
 
-| Thuộc tính | Tiêu chí đánh giá | Rủi ro khi thiếu |
+| Attribute | Evaluation criteria | Risk if missing |
 |---|---|---|
-| **Relevance — liên quan** | Dữ liệu đúng control, tài sản, phiên bản OS và môi trường | Dùng log đúng định dạng nhưng từ máy khác |
-| **Provenance — nguồn gốc** | Biết người/agent thu thập, nguồn API/host, phiên bản công cụ và quyền thực thi | Không thể xác minh cách hình thành dữ liệu |
-| **Accuracy — độ chính xác** | Lệnh/phương pháp phù hợp với cấu hình hiệu lực, kiểm tra lỗi và điều kiện áp dụng | Báo `PASS` từ giá trị cũ hoặc từ lệnh sai |
-| **Completeness — đầy đủ** | Bao phủ tài sản và kiểm soát dự kiến; có báo cáo phần không đo được | Ẩn host offline, control bị bỏ quên |
-| **Freshness — tính mới** | Timestamp UTC, tuổi evidence, thời hạn hiệu lực theo rủi ro | Dùng bằng chứng tuần trước cho thay đổi hôm nay |
-| **Reproducibility — tái lập** | Có input, lệnh, ngữ cảnh, baseline và cách xử lý kết quả | Người khác không lặp lại phép đo |
-| **Integrity — toàn vẹn** | Lưu bản gốc, ghi hash hoặc dùng kho có quản lý phiên bản/audit trail | Dữ liệu bị chỉnh sửa sau khi thu thập |
-| **Confidentiality — bí mật** | Giới hạn truy cập, loại bỏ secret, có retention hợp lý | Rò rỉ cấu hình nhạy cảm, danh sách tài khoản hoặc token |
+| **Relevance** | Data matches the right control, asset, OS version, and environment | Using properly formatted logs from the wrong host |
+| **Provenance** | Identifies collecting actor/agent, API/host source, tool version, and execution privileges | Cannot verify how data was produced |
+| **Accuracy** | Command/method fits effective config, checks errors and applicability conditions | Reporting `PASS` from stale values or wrong commands |
+| **Completeness** | Covers expected assets and controls; reports unmeasurable gaps | Hides offline hosts or skipped controls |
+| **Freshness** | UTC timestamp, evidence age, risk-based validity window | Using last week's evidence for today's change |
+| **Reproducibility** | Captures inputs, commands, context, baseline, and evaluation logic | Others cannot repeat the measurement |
+| **Integrity** | Preserves originals, records hashes, or uses versioned/audit-trailed storage | Data tampered with after collection |
+| **Confidentiality** | Restricted access, secret redaction, appropriate retention | Leaks sensitive configs, account lists, or tokens |
 
-**Lưu ý về tính toàn vẹn:** một giá trị SHA-256 có thể phát hiện nội dung thay đổi *nếu giá trị băm chuẩn được lưu và tin cậy*, nhưng tự nó **không chứng minh ai đã thu thập** và **không chứng minh dữ liệu phản ánh đúng máy cần đo**. Cần kết hợp danh tính collector, kênh thu thập được xác thực, log truy cập, phiên bản evidence và, nếu cần, chữ ký số hoặc kho lưu trữ chống sửa đổi.
+**Note on integrity:** a SHA-256 value detects content changes *if the reference hash is stored and trusted*, yet by itself it **does not prove who collected it** or **that the data reflects the intended target machine**. Pair with collector identity, authenticated collection channels, access logs, evidence versioning, and, where needed, digital signatures or tamper-resistant storage.
 
-**Lưu ý về tính mới:** evidence phản ánh trạng thái **tại thời điểm đo**, trừ khi có cơ chế giám sát liên tục đủ tin cậy. Bản ghi `PASS` hôm qua không bảo đảm máy vẫn đúng cấu hình sau cập nhật chính sách, reboot, cài ứng dụng hoặc thay đổi thủ công hôm nay.
+**Note on freshness:** evidence reflects state **at measurement time**, unless backed by trustworthy continuous monitoring. Yesterday's `PASS` record does not guarantee the host remains compliant after today's policy updates, reboots, app installs, or manual edits.
 
-## 5. Thiết kế bộ hồ sơ evidence
+## 5. Designing an evidence record
 
-Mỗi control được đánh giá nên liên kết tới một tập bằng chứng có cấu trúc. Gợi ý bộ trường tối thiểu:
+Each evaluated control should link to structured evidence. Suggested minimal fields:
 
-| Nhóm | Trường nên lưu | Vai trò |
+| Group | Fields to store | Role |
 |---|---|---|
-| Phạm vi | `asset_id`, environment, role, OS/platform, region/tenant | Xác định chính xác đối tượng |
-| Control | `control_id`, `baseline_version`, tài liệu nguồn, điều kiện áp dụng | Gắn phép đo với yêu cầu |
-| Phương pháp | `collector_id`, tool/version, command/API, quyền và ngữ cảnh | Xác minh cách thu thập |
-| Thời gian | `collected_at_utc`, thời gian nguồn, thời gian xử lý, tuổi evidence | Đánh giá tính mới và thứ tự sự kiện |
-| Quan sát | `expected`, `observed`, `exit_code`/API status, error, đơn vị/ngữ cảnh | Tách giá trị thực tế khỏi kết luận |
-| Kết quả | `result`, rule/version, lý do, mức độ tin cậy/giới hạn | Tái tạo phép ra quyết định |
-| Bằng chứng | `raw_evidence_ref`, checksum, metadata lưu trữ, phân quyền | Truy xuất và bảo quản bản gốc |
-| Theo dõi | `finding_id`, owner, exception_id, ticket, retest reference | Theo dõi sai lệch đến khi hoàn thành |
+| Scope | `asset_id`, environment, role, OS/platform, region/tenant | Precisely identifies target |
+| Control | `control_id`, `baseline_version`, source docs, applicability conditions | Ties measurement to requirement |
+| Method | `collector_id`, tool/version, command/API, privileges, and context | Verifies collection approach |
+| Timing | `collected_at_utc`, source time, processing time, evidence age | Evaluates freshness and event ordering |
+| Observation | `expected`, `observed`, `exit_code`/API status, errors, units/context | Separates raw values from conclusions |
+| Result | `result`, rule/version, rationale, confidence/limitations | Reproduces decision logic |
+| Evidence | `raw_evidence_ref`, checksum, storage metadata, access controls | Retrieves and preserves originals |
+| Tracking | `finding_id`, owner, `exception_id`, ticket, retest reference | Tracks discrepancies to completion |
 
-Một **bản ghi minh họa** cho phép kiểm soát bảo mật SSH:
+**Illustrative** record for an SSH security control check:
 
 ```yaml
 evidence_id: ev-20261128-001
@@ -134,101 +134,101 @@ follow_up:
   owner: platform-ops
 ```
 
-*Đây là dữ liệu mô phỏng để minh họa schema, không phải bản ghi kiểm tra từ một host thực.* Giá trị `sha256` là chỗ trống phải thay bằng digest tính từ tệp đã lưu; không dùng chuỗi ví dụ đó như bằng chứng.
+*This is simulated data to illustrate schema, not a check record from a real host.* The `sha256` value is a placeholder that must be replaced by the digest computed from the saved file; never use that example string as evidence.
 
-Thông thường cần giữ **hai thành phần riêng**:
+Typically keep **two separate artifacts**:
 
-- **Raw artifact**: stdout/stderr, response API, event log, export chính sách hoặc ảnh chụp gốc (nếu thực sự cần), kèm ngữ cảnh thu thập.
-- **Normalized assessment**: trường đã chuẩn hóa, kết quả `PASS`/`FAIL`, lý do, phiên bản quy tắc, tham chiếu sang raw artifact.
+- **Raw artifact:** stdout/stderr, API responses, event logs, policy exports, or raw captures (if truly needed), with collection context.
+- **Normalized assessment:** standardized fields, `PASS`/`FAIL` result, rationale, rule version, and reference to the raw artifact.
 
-Cách tách này cho phép cập nhật quy tắc đánh giá hoặc baseline và chạy lại phép so sánh trên bằng chứng cũ, đồng thời thể hiện rõ các kết luận mới chỉ dựa trên trạng thái lịch sử.
+This separation permits updating evaluation rules or baselines and re-running comparisons against historical evidence, while clearly flagging conclusions derived solely from historical state.
 
-## 6. Thu thập bằng chứng một cách có thể tái lập
+## 6. Collecting evidence reproducibly
 
-Một quy trình thu thập có thể triển khai thành sáu bước:
+A collection workflow can follow six steps:
 
-1. **Chọn tập tài sản từ inventory** đã đối chiếu owner và environment; tránh chỉ quét những máy đang online rồi coi đó là toàn bộ phạm vi.
-2. **Xác định control và phiên bản baseline** theo OS, vai trò, mức rủi ro và ngoại lệ được phê duyệt.
-3. **Ghi phương pháp thu thập**: lệnh/API, tham số, tài khoản được cấp quyền đọc, phiên bản scanner và kỳ vọng đầu ra.
-4. **Thu thập dữ liệu thô** với thời điểm UTC, exit code/API status và lỗi; không bỏ mất stderr hay đổi lỗi thành dữ liệu rỗng.
-5. **Đánh giá theo quy tắc có phiên bản**; ghi `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE` cùng lý do.
-6. **Lưu và bảo vệ evidence**: liên kết asset/control, checksum, retention, finding và lịch tái kiểm tra.
+1. **Select asset set from inventory** reconciled with owners and environments; avoid scanning only online hosts and treating them as the full scope.
+2. **Identify controls and baseline versions** by OS, role, risk tier, and approved exceptions.
+3. **Record collection method:** commands/APIs, parameters, read-authorized accounts, scanner version, and expected output.
+4. **Collect raw data** with UTC timestamp, exit code/API status, and errors; never discard stderr or turn errors into empty data.
+5. **Evaluate against versioned rules;** assign `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE` with rationale.
+6. **Store and protect evidence:** link asset/control, checksum, retention, findings, and retest schedule.
 
-### 6.1. Ví dụ Linux: kiểm chứng SSH và dịch vụ
+### 6.1. Linux example: verifying SSH and services
 
-Các lệnh dưới đây chỉ mang tính minh họa cho hệ thống Linux dùng OpenSSH, systemd và nftables; một số lệnh chỉ có trên bản phân phối phù hợp. Chạy trong phạm vi quyền quản trị được cấp và theo chính sách thu thập của hệ thống.
+The commands below illustrate Linux systems using OpenSSH, systemd, and nftables; some commands exist only on supporting distributions. Run within authorized administrative privileges and system collection policies.
 
 ```bash
-# Dữ liệu định danh host và nền tảng
+# Host and platform identity data
 hostnamectl
 cat /etc/os-release
 uname -r
 
-# Kết quả SSH có hiệu lực cho ngữ cảnh đang đánh giá
+# Effective SSH result for the assessed context
 sudo sshd -T -C user=root,host=bastion.example.internal,addr=192.0.2.10 \
   | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication) '
 
-# Trạng thái dịch vụ và các cổng TCP lắng nghe
-systemctl is-active sshd   # Một số distribution sử dụng tên ssh
-sudo ss -ltnp
+# Service status and listening TCP ports
+systemctl is-active sshd   # Some distributions use the name ssh
+sudo ss -lntup
 
-# Chỉ áp dụng nếu hệ thống dùng nftables và có quyền đọc
+# Applicable only if the system uses nftables with read permissions
 sudo nft list ruleset
 ```
 
-Khi lưu output, phải ghi **host, thời gian, lệnh đầy đủ, exit code, phiên bản của công cụ và quyền chạy**. Không dựa riêng vào grep: nếu lệnh `sshd -T` lỗi hoặc không trả về trường yêu cầu, trạng thái kiểm tra là `INCONCLUSIVE`; một pipeline không kiểm soát exit code có thể vô tình che lỗi lệnh trước dấu `|`.
+When saving output, record **host, timestamp, full command, exit code, tool version, and execution privileges**. Never rely on `grep` alone: if `sshd -T` errors or omits the required field, the check status is `INCONCLUSIVE`; an unchecked pipeline can mask command errors before the `|` operator.
 
-Để nhận biết override, cần xem xét `Include`, `Match`, công cụ quản lý cấu hình và việc daemon đã reload sau khi thay đổi. Cấu hình trên đĩa có thể khác cấu hình tiến trình đang dùng nếu thay đổi chưa có hiệu lực; kiểm thử hành vi hoặc quan sát thực tế có thể cần thiết tùy control.
+To spot overrides, inspect `Include`, `Match`, configuration management tools, and whether the daemon reloaded after edits. Configs on disk can differ from running process state if changes have not taken effect; behavioral testing or live inspection may be necessary depending on the control.
 
-### 6.2. Ví dụ Windows: kiểm tra chính sách đang áp dụng
+### 6.2. Windows example: checking applied policies
 
 ```powershell
-# Phiên bản Windows để gắn evidence với nền tảng
+# Windows version to tie evidence to platform
 Get-ComputerInfo -Property WindowsProductName,WindowsVersion,OsBuildNumber
 
-# Trạng thái firewall đang áp dụng
+# Active firewall profile status
 Get-NetFirewallProfile -PolicyStore ActiveStore |
   Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction
 
-# Danh sách quy tắc firewall có hiệu lực ở mức host
+# Host-level effective firewall rules
 Get-NetFirewallRule -PolicyStore ActiveStore |
   Select-Object DisplayName,Enabled,Direction,Action
 
-# Nhận diện GPO đang áp dụng với máy
+# Identify GPOs applied to the computer
 gpresult /scope computer /r
 
-# Chính sách audit có hiệu lực theo hệ thống
+# System-effective audit policy
 auditpol /get /category:*
 ```
 
-Các câu lệnh chỉ cho thấy một phần trạng thái; khi tiêu chí quy định cổng/nguồn IP cụ thể, cần kiểm tra thêm bộ lọc địa chỉ/cổng tương ứng, profile đang hoạt động, đường mạng và hành vi kết nối. Trong môi trường domain, kiểm tra chính sách từ GPO/MDM và chính sách hiệu lực; ảnh local policy có thể không phản ánh giá trị đang được áp dụng.
+These commands reveal only partial state; when criteria mandate specific ports/source IPs, also inspect address/port filters, active profiles, network paths, and connectivity behavior. In domain environments, inspect GPO/MDM policies alongside effective policies; local policy snapshots may not reflect applied settings.
 
-### 6.3. Cloud và Infrastructure as Code
+### 6.3. Cloud and Infrastructure as Code
 
-Trong cloud, cần tách **cấu hình khai báo** (IaC), **tài nguyên được triển khai** (đọc API hiện tại) và **hành vi trên đường kết nối**. Ví dụ Terraform khai báo giới hạn SSH đến subnet quản trị có thể khác security group đang thực tế gắn với VM vì thay đổi ngoài pipeline, nhầm resource hoặc trạng thái bị lệch.
+In the cloud, separate **declared configuration** (IaC), **deployed resources** (reading current APIs), and **path behavior**. For instance, Terraform restricting SSH to an admin subnet may differ from the security group actually attached to a VM due to out-of-pipeline edits, wrong resource bindings, or drift.
 
-Đối với một kiểm soát network access trên cloud, bộ evidence có thể gồm:
+For a cloud network access control, the evidence package may include:
 
-- Commit/tag và kết quả kiểm tra policy-as-code cho Terraform hoặc mẫu IaC tương đương.
-- Resource ID, region, account/project, timestamp và output API thể hiện rule thật sự gắn với workload được kiểm tra.
-- Kết quả phân tích đường đi và, nếu được phê duyệt, phép thử lưu lượng từ vùng nguồn đại diện.
-- Liên kết tới change request và scanner lần sau triển khai; kết quả drift detection nếu có.
+- Commit/tag and policy-as-code check results for Terraform or equivalent IaC templates.
+- Resource ID, region, account/project, timestamp, and API output showing rules actually bound to the tested workload.
+- Path analysis results and, where approved, traffic tests from representative source zones.
+- Links to change requests and post-deployment scanner runs; drift detection results if available.
 
-Không đưa API token, private key, secret trong pipeline, chuỗi kết nối hoặc dữ liệu khách hàng vào raw evidence. Nếu chỉ ghi lời xác nhận của người triển khai rằng “Terraform đã chạy”, phạm vi chứng minh rất hạn chế.
+Never place API tokens, private keys, pipeline secrets, connection strings, or customer data into raw evidence. A deployer's statement that "Terraform ran" carries very narrow evidentiary value.
 
-## 7. Ra quyết định PASS, FAIL và trạng thái chưa đủ bằng chứng
+## 7. Deciding PASS, FAIL, and insufficient-evidence states
 
-Nên có một **quy tắc đánh giá xác định**, áp dụng nhất quán với từng phiên bản control. Một mô hình cơ bản:
+Maintain **deterministic evaluation rules** applied consistently per control version. A foundational model:
 
-| Trạng thái | Điều kiện dùng | Hành động |
+| Status | Usage condition | Action |
 |---|---|---|
-| `PASS` | Control áp dụng; dữ liệu được thu thập hợp lệ và khớp giá trị/điều kiện kỳ vọng | Lưu evidence, giám sát tuổi dữ liệu và drift |
-| `FAIL` | Control áp dụng; thu thập thành công nhưng quan sát không thỏa tiêu chí | Tạo finding, đánh giá rủi ro, phân công xử lý và kiểm tra lại |
-| `INCONCLUSIVE` | Không thể đưa ra kết luận do mất kết nối, lỗi quyền, thiếu trường, nguồn không đáng tin hoặc dữ liệu quá cũ | Ghi lỗi rõ ràng, khôi phục khả năng đo hoặc kiểm tra bổ sung |
-| `NOT_APPLICABLE` | Control không áp dụng cho tài sản theo điều kiện đã định và có lý do | Lưu lý do/logic xác định phạm vi |
-| Ngoại lệ được chấp thuận | Có quyết định chấp nhận rủi ro với phạm vi, người phê duyệt và thời hạn | Theo dõi riêng `exception_id`; không sửa giá trị quan sát thành `PASS` |
+| `PASS` | Control applies; data collected validly and matches expected value/condition | Store evidence, monitor data age and drift |
+| `FAIL` | Control applies; collection succeeded yet observation violates criteria | Create finding, assess risk, assign remediation, and retest |
+| `INCONCLUSIVE` | Unable to conclude due to lost connectivity, permission errors, missing fields, untrusted source, or stale data | Log exact error, restore measurement capability, or perform supplementary checks |
+| `NOT_APPLICABLE` | Control does not apply to the asset per defined conditions and rationale | Record rationale/scoping logic |
+| Approved exception | Risk acceptance decision exists with scope, approver, and expiration | Track `exception_id` separately; never rewrite observed value to `PASS` |
 
-Ví dụ logic giả cho control SSH:
+Pseudocode logic for the SSH control:
 
 ```text
 if asset.os_family != "linux" or asset.role != "bastion":
@@ -246,147 +246,147 @@ else:
     return FAIL with observed_value
 ```
 
-**Điều kiện kiểm tra cần sát với mục tiêu.** Ví dụ yêu cầu `passwordauthentication no` không đủ để kết luận root bị cấm đăng nhập; yêu cầu `permitrootlogin no` mới khớp tiêu chí “root không thể SSH trực tiếp” trong bối cảnh OpenSSH. Đối với control yêu cầu hành vi hiệu quả, `PASS` ở lớp cấu hình chỉ nên được ghi là *đạt phép kiểm tra cấu hình*; kết luận end-to-end cần nguồn chứng cứ bổ sung.
+**Check conditions must align closely with the objective.** For example, requiring `passwordauthentication no` is insufficient to prove root login is blocked; `permitrootlogin no` matches the criterion "root cannot SSH directly" in OpenSSH. For controls requiring effective behavior, a `PASS` at the config layer should be recorded strictly as *passed configuration check*; end-to-end conclusions need supplementary evidence.
 
-Trong báo cáo, **độ phủ** và **tỷ lệ đạt** là hai đại lượng khác nhau. Nếu có 100 host thuộc phạm vi, 80 host đo thành công và 78 host đạt, có thể báo:
+In reporting, **coverage** and **pass rate** are distinct quantities. Across 100 in-scope hosts where 80 are measured successfully and 78 pass, report:
 
-- Độ phủ đánh giá thành công: **80/100 = 80%**.
-- Tỷ lệ đạt trong tập đã kiểm tra thành công: **78/80 = 97,5%**.
-- 20 host chưa đánh giá phải được hiển thị riêng; chưa đủ căn cứ công bố 97,5% fleet đạt chuẩn.
+- Successful assessment coverage: **80/100 = 80%**.
+- Pass rate among successfully checked hosts: **78/80 = 97.5%**.
+- The 20 unassessed hosts must be displayed separately; there is insufficient basis to claim 97.5% fleet compliance.
 
-Nếu mỗi máy có nhiều control, phải nêu rõ đơn vị đếm là *host*, *control* hay *cặp host-control*. Tránh so sánh tỷ lệ khác mẫu số.
+When each host carries multiple controls, specify whether the unit is *host*, *control*, or *host-control pair*. Avoid comparing ratios with mismatched denominators.
 
-## 8. Bảo quản, tính toàn vẹn và chuỗi truy vết
+## 8. Preservation, integrity, and chain of custody
 
-Một bộ evidence cần đủ tính truy vết từ khi tạo đến lúc được kiểm toán hoặc hết hạn lưu giữ.
+An evidence package requires full traceability from creation through auditing or retention expiry.
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu / rủi ro"] --> B["Control + baseline<br/>có phiên bản"]
-    B --> C["Asset + phạm vi"]
-    C --> D["Collector + phương pháp<br/>+ thời gian UTC"]
+    A["Requirement / risk"] --> B["Versioned control<br/>+ baseline"]
+    B --> C["Asset + scope"]
+    C --> D["Collector + method<br/>+ UTC timestamp"]
     D --> E["Raw evidence<br/>+ hash + metadata"]
-    E --> F["Rule đánh giá<br/>PASS / FAIL / INCONCLUSIVE"]
-    F --> G["Finding / ngoại lệ<br/>/ khắc phục"]
-    G --> H["Retest evidence<br/>+ đóng hồ sơ"]
+    E --> F["Evaluation rule<br/>PASS / FAIL / INCONCLUSIVE"]
+    F --> G["Finding / exception<br/>/ remediation"]
+    G --> H["Retest evidence<br/>+ closure record"]
 ```
 
-**Chuỗi truy vết** (chain of custody/provenance) nên ghi được: ai hoặc service identity nào tạo artifact, lấy từ tài sản nào, thu vào lúc nào, file được chuyển và lưu tại đâu, các phiên bản/biến đổi đã thực hiện và ai đã truy cập/chấp thuận kết luận.
+The **chain of custody / provenance** should record: which user or service identity created the artifact, from which asset, at what time, where the file moved and was stored, what transformations occurred, and who accessed/approved the conclusion.
 
-Một tổ chức có thể sử dụng kho object có versioning và chính sách immutability, hệ thống lưu trữ có audit log hoặc công cụ GRC tích hợp. Cơ chế cụ thể tùy yêu cầu; điều cần chứng minh là bằng chứng quan trọng không bị sửa âm thầm và có thể truy xuất đúng bản lúc đánh giá.
+An organization may use versioned object storage with immutability policies, audit-logged repositories, or integrated GRC tools. Mechanisms depend on requirements; what must be proven is that critical evidence cannot be silently altered and exact assessment-time versions remain retrievable.
 
-**Ví dụ kiểm tra checksum của file thô đã lưu** (trên hệ thống được ủy quyền):
+**Example verifying checksum of a stored raw file** (on an authorized system):
 
 ```bash
 sha256sum ssh-effective-config.txt
 ```
 
-Nếu hash được ghi vào manifest, lần truy xuất sau có thể tính lại hash và so sánh. Mọi thao tác xử lý như loại secret, chuẩn hóa log hoặc định dạng lại output đều phải được ghi nhận. Nếu cần redaction, hãy tạo **bản đã che** và lưu liên kết với bản gốc trong vùng bảo mật được kiểm soát; nếu chính sách cấm giữ bản gốc chứa secret thì không thu thập chúng ngay từ đầu.
+If the hash is recorded in the manifest, future retrievals can recompute and compare hashes. Any processing—such as stripping secrets, normalizing logs, or reformatting output—must be logged. If redaction is necessary, generate a **redacted copy** linked to the original inside a controlled secure vault; if policy forbids storing originals containing secrets, never collect them in the first place.
 
-### Bảo vệ dữ liệu trong evidence
+### Protecting data inside evidence
 
-Dữ liệu cấu hình có thể làm lộ tên máy, tài khoản, hostname nội bộ, IP, rule firewall, đường dẫn file, mô hình phân quyền hoặc secret. Thực hiện các nguyên tắc:
+Configuration data can expose machine names, accounts, internal hostnames, IPs, firewall rules, file paths, authorization models, or secrets. Apply these principles:
 
-- **Tối thiểu hóa:** chỉ thu các trường thật sự cần để chứng minh control; tránh dump toàn bộ environment variables, file secret hoặc cấu hình chứa credential.
-- **Phân quyền:** người phụ trách control/audit chỉ xem được phạm vi cần thiết; quản lý service account của collector và lịch sử truy cập.
-- **Bảo vệ truyền và lưu:** dùng kết nối được xác thực, mã hóa phù hợp và cơ chế chống chỉnh sửa theo chính sách hệ thống.
-- **Vòng đời:** định nghĩa thời gian lưu, quy tắc hết hạn/xóa, trách nhiệm bảo quản, cách xử lý dữ liệu khi nhân sự hoặc tài sản thay đổi.
-- **Log chính collector:** thu nhận cả lỗi, kết quả thiếu trường, thay đổi phiên bản, mất quyền và thời điểm ngừng gửi dữ liệu.
+- **Minimization:** collect only fields truly needed to prove the control; avoid dumping all environment variables, secret files, or configs containing credentials.
+- **Access control:** control/audit personnel view only needed scope; govern collector service accounts and access history.
+- **Protection in transit and at rest:** use authenticated channels, appropriate encryption, and anti-tampering controls per system policy.
+- **Lifecycle:** define retention periods, expiration/deletion rules, custodianship, and handling when staff or assets change.
+- **Collector self-logging:** capture errors, missing fields, version changes, permission losses, and collection drop-offs.
 
-## 9. Evidence trong kiểm thử, audit và vận hành liên tục
+## 9. Evidence in testing, auditing, and continuous operations
 
-Không nên đợi sát ngày audit mới thu thập bằng chứng. Cùng một control cần được quan sát ở nhiều giai đoạn:
+Do not wait until audit week to collect evidence. Observe the same control across multiple stages:
 
-| Giai đoạn | Bằng chứng nên có | Mục đích |
+| Stage | Evidence to maintain | Purpose |
 |---|---|---|
-| Thiết kế và đánh giá rủi ro | Control mapping, baseline, quyết định áp dụng | Xác định chuẩn cần đạt |
-| Build image/IaC | Kết quả policy-as-code, kiểm tra artifact và pipeline log | Phát hiện sai lệch trước khi triển khai |
-| Provisioning | Log triển khai, phiên bản image, ID tài sản và policy | Nối yêu cầu với phiên bản đã áp dụng |
-| Sau triển khai | API/host query, runtime policy, phép kiểm tra hành vi phù hợp | Chứng minh trạng thái thực tế |
-| Vận hành | Quét định kỳ/sau thay đổi, drift alert, log/telemetry | Phát hiện thay đổi ngoài dự kiến |
-| Khắc phục finding | Ticket, change approval, raw evidence trước/sau, retest | Chứng minh nguyên nhân được xử lý |
-| Audit | Bộ evidence có chỉ mục, phạm vi, lịch sử và giới hạn | Cho phép bên kiểm tra tái dựng kết luận |
+| Design and risk assessment | Control mappings, baselines, applicability decisions | Define target standard |
+| Image/IaC build | Policy-as-code results, artifact checks, and pipeline logs | Catch discrepancies pre-deployment |
+| Provisioning | Deployment logs, image versions, asset IDs, and policies | Link requirements to applied versions |
+| Post-deployment | API/host queries, runtime policies, appropriate behavioral checks | Prove actual state |
+| Operations | Periodic/event-driven scans, drift alerts, logs/telemetry | Detect unexpected changes |
+| Finding remediation | Tickets, change approvals, before/after raw evidence, retests | Prove root cause addressed |
+| Audit | Indexed evidence package with scope, history, and limitations | Enable independent reconstruction of conclusions |
 
-**Sự kiện nên kích hoạt đo lại:** thay đổi baseline, thay image, nâng cấp OS, thay GPO/MDM, thay chính sách network, chỉnh nhóm quản trị, rotate khóa, triển khai công cụ bảo mật, phát hiện drift, máy phục hồi từ backup hoặc thay đổi lớn về rủi ro.
+**Events that should trigger re-measurement:** baseline updates, image changes, OS upgrades, GPO/MDM edits, network policy changes, admin group edits, key rotations, security tool rollouts, drift detections, hosts restored from backup, or major risk changes.
 
-Có thể lập lịch quét hàng ngày, hàng tuần hoặc theo sự kiện tùy rủi ro. Không có một chu kỳ cố định đúng cho mọi hệ thống. Nếu bằng chứng có tuổi quá mức quy định, nên chuyển sang `INCONCLUSIVE` hoặc đánh dấu `STALE` trong metadata và yêu cầu đo lại; không tiếp tục tuyên bố trạng thái hiện tại dựa trên kết quả cũ.
+Scans can run daily, weekly, or event-driven depending on risk. No fixed schedule fits every system. If evidence exceeds allowed age, flip status to `INCONCLUSIVE` or mark `STALE` in metadata and trigger re-measurement; never continue asserting current compliance from stale results.
 
-### Phát hiện và xử lý drift bằng evidence
+### Detecting and handling drift with evidence
 
-Configuration drift là sự khác nhau giữa **trạng thái mong đợi** và **trạng thái quan sát**. Drift có thể do thay đổi thủ công, rollout GPO/MDM, thay image, app installer, thao tác khẩn cấp hoặc thay đổi bên thứ ba.
+Configuration drift is the difference between **expected state** and **observed state**. Drift stems from manual edits, GPO/MDM rollouts, image replacements, app installers, emergency actions, or third-party updates.
 
-Khi phát hiện drift, evidence cần thể hiện ít nhất:
+When drift is detected, evidence must capture at least:
 
-1. Phiên bản baseline và giá trị đã từng đạt.
-2. Giá trị hiện tại bị lệch, timestamp và công cụ đo.
-3. Change event liên quan nếu có; tránh suy luận nguyên nhân chỉ từ sự trùng thời gian.
-4. Rủi ro phát sinh và tác động kinh doanh.
-5. Quyết định khắc phục hoặc ngoại lệ có thẩm quyền.
-6. Giá trị đo lại, timestamp, outcome và link tới finding.
+1. Baseline version and previously compliant value.
+2. Current drifted value, timestamp, and measurement tool.
+3. Related change events if present; avoid inferring causality from timestamp coincidence alone.
+4. Resulting risk and business impact.
+5. Remediation decision or authorized exception.
+6. Re-measured value, timestamp, outcome, and link to finding.
 
-Tự động trả cấu hình về baseline có thể gây gián đoạn mạng, khóa đăng nhập hoặc ảnh hưởng dịch vụ. Các thay đổi có nguy cơ cao cần thử trên canary, phương án rollback và đánh giá khả năng truy cập sau triển khai.
+Automatically reverting configs to baseline can disrupt networks, lock out logins, or impact services. High-risk changes need canary tests, rollback plans, and post-deployment reachability checks.
 
-## 10. Tình huống thực hành: điều tra evidence bị mâu thuẫn
+## 10. Practical scenario: investigating conflicting evidence
 
-**Bối cảnh:** một máy bastion Linux production có control `OS-SSH-01` yêu cầu root không đăng nhập SSH trực tiếp. Pipeline Ansible hiển thị trạng thái “successful”. Dashboard scanner cũ báo “compliant”, nhưng một kỹ sư thấy root vẫn có khả năng đăng nhập bằng khóa công khai.
+**Context:** A production Linux bastion has control `OS-SSH-01` forbidding direct root SSH login. The Ansible pipeline shows "successful." An old scanner dashboard reports "compliant," yet an engineer discovers root can still log in with a public key.
 
-**Nguồn bằng chứng thu được:**
+**Collected evidence sources:**
 
-| Nguồn | Giá trị/quan sát | Ý nghĩa |
+| Source | Value / observation | Meaning |
 |---|---|---|
-| Playbook Ansible version `v3` | `PermitRootLogin no` | Cho biết ý định quản lý cấu hình |
-| Kết quả pipeline cách đây 5 ngày | `success` | Cho biết tác vụ chạy thành công theo điều kiện pipeline |
-| Báo cáo scanner cách đây 7 ngày | `PASS`, thiếu raw output | Bằng chứng cũ, không đủ tái kiểm tra |
-| `sshd -T -C` hiện tại cho ngữ cảnh root | `permitrootlogin prohibit-password` | Cấu hình hiệu lực cho phép một số cách đăng nhập root |
-| Kiểm thử đăng nhập được phép | Root có thể đăng nhập bằng khóa | Bằng chứng hành vi đối với đường thử đã chọn |
+| Ansible playbook version `v3` | `PermitRootLogin no` | Shows configuration management intent |
+| Pipeline run 5 days ago | `success` | Shows task completed under pipeline conditions |
+| Scanner report 7 days ago | `PASS`, lacks raw output | Stale evidence, insufficient for re-verification |
+| Current `sshd -T -C` for root context | `permitrootlogin prohibit-password` | Effective config permits certain root login methods |
+| Authorized login test | Root can log in via key | Behavioral evidence for the chosen test path |
 
-**Phân tích:** yêu cầu “root SSH bị cấm hoàn toàn” không đạt ở thời điểm đo. Pipeline thành công không chứng minh daemon đang dùng đúng giá trị; scanner cũ thiếu dữ liệu thô và đã quá tuổi. Có thể có `Include`, `Match`, thứ tự áp dụng thiết lập khác với kỳ vọng hoặc trạng thái tiến trình chưa được nạp lại. Chưa kết luận nguyên nhân cho đến khi kiểm tra cấu hình và lịch sử thay đổi.
+**Analysis:** the requirement "root SSH completely forbidden" fails at measurement time. Pipeline success does not prove the daemon uses the right value; the old scanner lacks raw data and is stale. Possible causes include `Include`, `Match`, unexpected precedence, or an un-reloaded process. Do not conclude root cause until checking configurations and change history.
 
-**Hành động đề xuất:** tạo finding gắn asset và control, ghi nguồn chứng cứ mâu thuẫn, mức rủi ro và chủ sở hữu. Nhóm vận hành tìm nguồn cấu hình hiệu lực, sửa tại nguồn quản lý, xác minh cú pháp, thử canary và đảm bảo đường truy cập khẩn cấp trước khi reload dịch vụ.
+**Recommended actions:** create a finding tied to asset and control, recording conflicting sources, risk level, and owner. Operations locates the effective config source, updates the authoritative management source, validates syntax, tests on a canary, and secures emergency access before reloading the service.
 
-**Đóng finding:** lưu output `sshd -T -C` mới với `permitrootlogin no`, thử SSH root bị từ chối và tài khoản quản trị hợp lệ vẫn hoạt động, lưu change ticket và raw evidence trước/sau. Dashboard chỉ thay đổi sau khi có kết quả kiểm tra mới với phương pháp và baseline được xác định.
+**Closing the finding:** save fresh `sshd -T -C` output showing `permitrootlogin no`, test that root SSH is rejected while valid admin accounts still work, and retain change tickets plus before/after raw evidence. The dashboard updates only after fresh check results using the defined method and baseline.
 
-Tình huống cho thấy một “evidence package” có thể chứa **các nguồn đưa ra kết quả khác nhau**. Người đánh giá cần tìm điểm khác biệt về *thời gian, phạm vi, nguồn và ngữ cảnh*, giải quyết sự không nhất quán trước khi kết luận.
+This scenario shows that an "evidence package" can contain **sources yielding conflicting results**. Assessors must examine discrepancies in *timing, scope, source, and context*, resolving inconsistencies before concluding.
 
-## 11. Các lỗi phổ biến khi xây dựng bằng chứng configuration
+## 11. Common mistakes when building configuration evidence
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu “compliant: true” | Không tái kiểm tra được kết luận | Lưu raw output và phiên bản logic đánh giá |
-| Dùng screenshot không có tài sản/thời điểm | Không xác định được đối tượng hoặc tính mới | Gắn resource ID, UTC, người/agent và ngữ cảnh |
-| Kiểm tra file thay vì trạng thái hiệu lực | Không phát hiện override hoặc service chưa reload | Kết hợp declared, effective, behavioral |
-| Bỏ qua lỗi thu thập hoặc host offline | Tỷ lệ đạt bị thổi phồng | Đặt `INCONCLUSIVE` và công bố độ phủ |
-| Không phân loại asset/baseline | So sai tiêu chí và tạo false finding | Gắn role/OS/env với baseline có phiên bản |
-| Dùng hash nhưng không quản lý nguồn hash | Không chống được thay đổi đồng thời file và manifest | Lưu manifest tin cậy, quản lý phiên bản và audit trail |
-| Lưu log chứa password, token hoặc secret | Phát sinh rò rỉ mới từ chính quy trình assurance | Tối thiểu hóa dữ liệu, tách nơi lưu và phân quyền |
-| Chấp nhận ngoại lệ như `PASS` | Che giấu rủi ro chưa được xử lý | Theo dõi trạng thái đo và `exception_id` tách biệt |
-| Không thu lại evidence sau thay đổi | Finding đóng trên lời xác nhận | Retest với cùng điều kiện/tiêu chí và evidence mới |
-| Chỉ quét một phần tài sản | Báo cáo không phản ánh toàn fleet | Nêu rõ population, coverage và khoảng trống |
+| Storing only "compliant: true" | Conclusion cannot be re-verified | Store raw output and evaluation logic version |
+| Using screenshots without asset/timestamp | Cannot identify target or freshness | Attach resource ID, UTC, actor/agent, and context |
+| Checking files instead of effective state | Misses overrides or unreloaded services | Combine declared, effective, and behavioral |
+| Ignoring collection errors or offline hosts | Artificially inflates pass rates | Set `INCONCLUSIVE` and disclose coverage |
+| Failing to classify assets/baselines | Applies wrong criteria and creates false findings | Bind role/OS/env to versioned baselines |
+| Hashing without managing hash sources | Fails to prevent simultaneous tampering of file and manifest | Store trusted manifests, versioning, and audit trails |
+| Storing logs containing passwords, tokens, or secrets | Creates new leaks from the assurance process itself | Minimize data, segregate storage, enforce access control |
+| Treating exceptions as `PASS` | Hides unaddressed risk | Track measured status and `exception_id` separately |
+| Skipping evidence re-collection after changes | Findings closed on verbal confirmation | Retest under identical conditions/criteria with fresh evidence |
+| Scanning only a subset of assets | Report misrepresents the full fleet | Explicitly state population, coverage, and gaps |
 
-## 12. Bài thực hành thiết kế evidence package
+## 12. Practice exercise: designing an evidence package
 
-Giả sử nhóm cần kiểm tra yêu cầu: *trên các máy Windows member server thuộc production, Windows Firewall phải được bật cho những profile được sử dụng; đường quản trị từ mạng ngoài danh sách cho phép phải bị chặn*.
+Suppose a team must verify the requirement: *on production Windows member servers, Windows Firewall must be enabled for active profiles; administrative paths from outside allowed networks must be blocked.*
 
-Hãy thiết kế một package gồm:
+Design a package containing:
 
-1. **Control record:** định danh control, tiêu chí đạt, baseline/phiên bản, nguồn rủi ro, danh sách máy và chính sách áp dụng cho từng máy.
-2. **Phương pháp thu:** xác định lệnh/API kiểm tra firewall active profile, effective rules và network test được phê duyệt; ghi quyền, thời gian UTC, địa chỉ nguồn/đích dùng thử.
-3. **Raw evidence:** giá trị quan sát và lỗi đầu ra nguyên bản; metadata host/OS/collector; đường dẫn lưu, hash và giới hạn truy cập.
-4. **Assessment:** cách so sánh profile/rule/luồng mạng; tách `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE`.
-5. **Remediation:** tạo finding cho máy lệch chuẩn, link thay đổi GPO/MDM hoặc host policy, giữ bằng chứng trước/sau và kiểm thử lại.
-6. **Báo cáo:** tổng số máy trong phạm vi, số đã đo thành công, số đạt, số không đạt, số chưa đo được, ngoại lệ và tuổi bằng chứng.
+1. **Control record:** control ID, pass criteria, baseline/version, risk source, machine list, and per-machine applicable policy.
+2. **Collection method:** commands/APIs inspecting active firewall profiles, effective rules, and authorized network tests; record privileges, UTC timestamps, and test source/destination addresses.
+3. **Raw evidence:** verbatim observed values and error outputs; host/OS/collector metadata; storage path, hash, and access restrictions.
+4. **Assessment:** how profiles/rules/network flows are compared; distinguishing `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE`.
+5. **Remediation:** creating findings for non-compliant hosts, linking GPO/MDM or host policy changes, preserving before/after evidence, and retesting.
+6. **Reporting:** total in-scope hosts, successfully measured, passing, failing, unmeasured, exceptions, and evidence age.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Một file baseline có chữ ký phê duyệt có đủ chứng minh máy chủ đã áp dụng baseline không?
-- Tại sao cùng một lệnh kiểm tra SSH lại cần tham số người dùng và địa chỉ nguồn kết nối?
-- Chỉ số “99% PASS” thiếu thông tin gì nếu không biết số tài sản hoặc số control chưa kiểm tra?
-- Hash file evidence giúp phát hiện điều gì và không chứng minh được điều gì?
-- Khi security group trên cloud thay đổi sau lần quét gần nhất, cần thu thập lại bằng chứng ở những lớp nào?
-- Nếu scanner không có quyền đọc policy trên một máy, nên trả `FAIL`, `PASS` hay `INCONCLUSIVE`? Vì sao?
+- Does a signed approved baseline file prove servers applied the baseline?
+- Why does the same SSH check command require user and source address parameters?
+- What information is missing from a "99% PASS" metric if unassessed assets or controls are unknown?
+- What does an evidence file hash detect, and what can it not prove?
+- When a cloud security group changes after the last scan, at which layers must evidence be re-collected?
+- If a scanner lacks permissions to read policy on a machine, should it return `FAIL`, `PASS`, or `INCONCLUSIVE`? Why?
 
-## 13. Tiêu chí hoàn thành một bộ evidence có thể dùng để audit
+## 13. Completion criteria for an audit-ready evidence package
 
-Trước khi bàn giao, người đánh giá cần kiểm tra rằng bộ bằng chứng xác định được **control nào, áp dụng cho tài sản nào, theo baseline phiên bản nào, được đo bằng phương pháp gì, vào thời điểm nào, kết quả quan sát là gì và tại sao đưa ra kết luận**. Evidence thô phải truy xuất được bằng quyền phù hợp; các lỗi thu thập, khoảng trống độ phủ, ngoại lệ và thay đổi sau lần quét phải được thể hiện rõ.
+Before handoff, reviewers must confirm the package identifies **which control, which asset, which baseline version, which measurement method, at what time, what was observed, and why the conclusion was reached**. Raw evidence must be retrievable under proper permissions; collection errors, coverage gaps, exceptions, and post-scan changes must be clearly disclosed.
 
-Bằng chứng configuration có giá trị khi hỗ trợ **tái kiểm tra độc lập**, làm rõ phần nào đã được chứng minh và phần nào còn chưa chắc chắn. Nó nối việc cấu hình hệ thống hằng ngày với chương trình security assurance liên tục: từ nhận diện rủi ro, định nghĩa security control, đo trạng thái thực tế, kiểm thử/audit, đến khắc phục và xác minh lại.
+Configuration evidence has value when it supports **independent re-verification**, clarifying what has been proven and what remains uncertain. It connects daily system configuration to continuous security assurance: from risk identification and security control definition, through actual-state measurement and testing/auditing, to remediation and re-verification.

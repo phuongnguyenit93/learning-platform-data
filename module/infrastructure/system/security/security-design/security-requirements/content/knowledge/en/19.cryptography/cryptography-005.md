@@ -1,206 +1,206 @@
-# Authenticated encryption
+# Authenticated Encryption
 
-## 1. Vì sao mã hóa bí mật chưa đủ?
+## 1. Why Is Confidentiality Encryption Alone Not Enough?
 
-Giả sử hệ thống mã hóa một hồ sơ trước khi lưu vào cơ sở dữ liệu. Nếu cơ chế chỉ bảo vệ tính bí mật, người sửa được ciphertext vẫn có thể làm dữ liệu sau giải mã thay đổi mà ứng dụng không phát hiện đúng.
+Suppose a system encrypts a record before storing it in a database. If the mechanism only protects confidentiality, someone able to modify the ciphertext can still alter the decrypted data without the application properly detecting it.
 
-Yêu cầu cần giải quyết hai câu hỏi:
+Requirements must address two questions:
 
-1. Người không có khóa có đọc được plaintext hay không?
-2. Ứng dụng có phát hiện dữ liệu mã hóa hoặc ngữ cảnh liên quan đã bị thay đổi hay không?
+1. Can someone without the key read the plaintext?
+2. Does the application detect whether the encrypted data or related context has been altered?
 
-Authenticated encryption kết hợp bảo vệ tính bí mật với kiểm tra tính toàn vẹn và xác thực thông điệp theo khóa. AEAD, viết đầy đủ Authenticated Encryption with Associated Data, còn cho phép xác thực một phần dữ liệu ngữ cảnh không được mã hóa.
+Authenticated encryption combines confidentiality protection with keyed integrity checking and message authentication. AEAD, short for Authenticated Encryption with Associated Data, also allows authenticating a portion of unencrypted contextual data.
 
-Mô hình giao diện AEAD được mô tả trong [RFC 5116](https://www.rfc-editor.org/rfc/rfc5116.html).
+The AEAD interface model is described in [RFC 5116](https://www.rfc-editor.org/rfc/rfc5116.html).
 
-Trong thiết kế yêu cầu bảo mật, không nên chỉ ghi “mã hóa bằng AES”. Cần xác định mode, tham số, cách cấp nonce, dữ liệu ngữ cảnh, xử lý lỗi và vòng đời khóa. Một tên thuật toán đúng không bù được cho cách dùng sai.
+In security requirements design, one should not simply write "encrypt with AES." Mode, parameters, nonce provisioning, context data, error handling, and key lifecycle must all be specified. A correct algorithm name cannot compensate for misuse.
 
-### 1.1. Tài sản và tình huống đe dọa
+### 1.1. Assets and Threat Scenarios
 
-Những tài sản có thể cần AEAD:
+Assets that may need AEAD:
 
-- Nội dung hồ sơ hoặc tài liệu lưu ngoài vùng tin cậy.
-- Trường dữ liệu nhạy cảm trong một bản ghi.
-- Bản tin cần được bảo vệ ở lớp ứng dụng.
-- Dữ liệu trong object storage hoặc bản sao lưu.
-- Một envelope mã hóa được truyền giữa các thành phần.
+- Record or document contents stored outside trusted zones.
+- Sensitive data fields within a record.
+- Messages needing application-layer protection.
+- Data in object storage or backups.
+- An encrypted envelope transmitted between components.
 
-Những tình huống cần xem xét:
+Scenarios to consider:
 
-| Tình huống | Mục tiêu cần đạt |
+| Scenario | Objective to achieve |
 |---|---|
-| Đọc được ciphertext từ storage | Không khôi phục được plaintext khi thiếu khóa |
-| Sửa một phần ciphertext | Không chấp nhận nội dung đã bị can thiệp |
-| Chuyển ciphertext sang đối tượng khác | Không giải mã thành dữ liệu hợp lệ trong sai ngữ cảnh |
-| Thay metadata thuật toán hoặc phiên bản | Không tạo downgrade ngoài chính sách |
-| Khôi phục bản cũ hợp lệ | Cần kiểm soát freshness riêng nếu nghiệp vụ yêu cầu |
-| Khóa hoặc nonce bị dùng sai | Phát hiện, giới hạn và có cơ chế xử lý theo thiết kế |
+| Reading ciphertext from storage | Cannot recover plaintext without the key |
+| Modifying part of ciphertext | Rejects tampered content |
+| Moving ciphertext to another object | Does not decrypt as valid data in wrong context |
+| Changing algorithm or version metadata | Does not cause out-of-policy downgrade |
+| Restoring an older valid copy | Needs separate freshness control if business requires it |
+| Key or nonce misused | Detected, bounded, and handled per design |
 
-AEAD đáp ứng một phần mô hình này. Những mục như rollback, quyền giải mã và việc quản lý khóa cần các kiểm soát bổ sung.
+AEAD addresses part of this model. Items such as rollback, decryption authorization, and key management require additional controls.
 
-### 1.2. “Authenticated” không có nghĩa là xác thực người dùng
+### 1.2. "Authenticated" Does Not Mean User Authentication
 
-Tag hợp lệ cho biết dữ liệu phù hợp với phép tạo thông điệp bằng khóa và các đầu vào tương ứng, trong giả định an toàn của cơ chế được dùng.
+A valid tag indicates the data matches the message generation operation under the key and corresponding inputs, within the security assumptions of the mechanism used.
 
-Nó không tự chứng minh:
+It does not by itself prove:
 
-- Người gọi API là ai.
-- Người gọi có quyền đọc hồ sơ.
-- Ai trong những bên cùng giữ khóa đã tạo thông điệp.
-- Thông điệp là phiên bản mới nhất.
-- Dữ liệu bên trong đúng về nghiệp vụ.
+- Who the API caller is.
+- That the caller has permission to read the record.
+- Which party among those sharing the key created the message.
+- That the message is the latest version.
+- That the internal data is valid from a business standpoint.
 
-Vì dùng khóa đối xứng, những bên có khả năng tạo tag bằng cùng khóa không được phân biệt như trong một mô hình chữ ký số. Không dùng AEAD làm bằng chứng chống chối bỏ danh tính cá nhân.
+Because symmetric keys are used, parties capable of creating tags with the same key cannot be distinguished as in a digital signature model. Do not use AEAD as evidence of non-repudiation for individual identities.
 
-## 2. Mô hình đầu vào và đầu ra
+## 2. Input and Output Model
 
-Có thể mô tả một phép mã hóa:
+An encryption operation can be described as:
 
 ```text
 C = Encrypt(K, N, P, A)
 ```
 
-Và phép giải mã:
+And a decryption operation:
 
 ```text
-Decrypt(K, N, C, A) → P hoặc FAIL
+Decrypt(K, N, C, A) → P or FAIL
 ```
 
-| Ký hiệu | Ý nghĩa | Có cần giữ bí mật? |
+| Symbol | Meaning | Must be kept secret? |
 |---|---|---|
-| K | Khóa bí mật | Có |
-| N | Nonce hoặc IV theo thuật toán | Thường không; phải đáp ứng quy tắc sử dụng |
-| P | Plaintext | Theo phân loại dữ liệu |
-| A | Additional authenticated data, hay AAD | Không được AEAD mã hóa |
-| C | Kết quả mã hóa có thông tin xác thực theo định dạng | Có thể lưu hoặc truyền ngoài vùng tin cậy theo threat model |
+| K | Secret key | Yes |
+| N | Nonce or IV per algorithm | Usually not; must satisfy usage rules |
+| P | Plaintext | Per data classification |
+| A | Additional authenticated data, or AAD | Not encrypted by AEAD |
+| C | Encrypted output with authentication info per format | Can be stored or transmitted outside trusted zone per threat model |
 
-Giao diện giải mã chỉ có plaintext hợp lệ hoặc thất bại, thay vì coi dữ liệu chưa xác minh là một kết quả sử dụng được. Đây là một đặc tính quan trọng của [giao diện authenticated decryption trong RFC 5116 §2.2](https://www.rfc-editor.org/rfc/rfc5116.html#section-2.2).
+The decryption interface yields only valid plaintext or failure, rather than treating unverified data as a usable result. This is an important property of the [authenticated decryption interface in RFC 5116 §2.2](https://www.rfc-editor.org/rfc/rfc5116.html#section-2.2).
 
-### 2.1. Authentication tag
+### 2.1. Authentication Tag
 
-Một implementation có thể trả ciphertext và tag riêng, hoặc ghép chúng thành một output. Cần quy định định dạng cụ thể cho envelope để các thành phần hiểu giống nhau.
+An implementation may return ciphertext and tag separately, or combine them into a single output. Concrete envelope formats must be specified so components interpret them identically.
 
-Không tự cắt ngắn tag để giảm dung lượng nếu profile mật mã của hệ thống không cho phép. Độ dài tag, khối lượng dữ liệu và số lần thử xác minh liên quan đến mức bảo đảm xác thực.
+Do not arbitrarily truncate tags to save space if the system's cryptographic profile does not allow it. Tag length, data volume, and failed verification attempts relate to the authentication guarantee level.
 
-Một tag không hợp lệ phải làm thao tác thất bại. Không trả plaintext “có vẻ đúng”, không bỏ qua lỗi và không thử một cơ chế không có xác thực để cứu dữ liệu.
+An invalid tag must cause the operation to fail. Do not return "plausible-looking" plaintext, ignore errors, or try an unauthenticated mechanism to salvage data.
 
-### 2.2. Nonce không phải khóa và không phải salt của mật khẩu
+### 2.2. A Nonce Is Neither a Key Nor a Password Salt
 
-Nonce thường được lưu cùng ciphertext để phục vụ giải mã. Việc nonce công khai không tự làm mất tính bí mật.
+Nonces are commonly stored alongside ciphertext for decryption. A public nonce does not by itself break confidentiality.
 
-Tuy nhiên, nonce có yêu cầu sử dụng riêng theo thuật toán. Đối với AES-GCM, không lặp nonce khi mã hóa bằng cùng khóa là điều kiện thiết yếu.
+However, nonces have algorithm-specific usage requirements. For AES-GCM, not repeating nonces when encrypting with the same key is an essential condition.
 
-Salt trong password hashing có mục tiêu và vòng đời khác. Không dùng hai thuật ngữ thay thế nhau hoặc áp dụng quy tắc tạo salt như thể tự đáp ứng hợp đồng nonce của mọi AEAD.
+Salt in password hashing has a different purpose and lifecycle. Do not use the two terms interchangeably or apply salt generation rules as if they automatically satisfy the nonce contract of every AEAD.
 
-### 2.3. AAD không được mã hóa
+### 2.3. AAD Is Not Encrypted
 
-Nếu đưa tenantId, loại hồ sơ hoặc một nhãn nghiệp vụ vào AAD, các giá trị đó không được AEAD giữ bí mật.
+If `tenantId`, record type, or a business label is put into AAD, those values are not kept confidential by AEAD.
 
-AAD phù hợp với dữ liệu cần gắn vào kết quả kiểm tra toàn vẹn nhưng có thể tồn tại ở dạng rõ theo chính sách. Nếu chính nội dung ngữ cảnh là bí mật, phải chọn biểu diễn khác hoặc đưa phần bí mật vào plaintext theo thiết kế.
+AAD fits data that needs binding into integrity verification yet may exist in plaintext under policy. If context content itself is secret, choose a different representation or move the secret part into plaintext per design.
 
-## 3. Chọn một profile thay vì một tên chung
+## 3. Choosing a Profile Instead of a Generic Name
 
-Một profile mật mã là tập tham số được quy định cùng nhau.
+A cryptographic profile is a set of parameters specified together.
 
-Ví dụ profile ứng dụng giả định:
+Example hypothetical application profile:
 
 ```text
-Mục đích: mã hóa một giá trị dữ liệu nhỏ ở lớp ứng dụng
-Thuật toán: AES-GCM
-Khóa: AES 256 bit, được quản lý bởi thành phần khóa
-Nonce: 96 bit, cấp theo cơ chế đã kiểm soát
-Tag: 128 bit
-AAD: định dạng ngữ cảnh phiên bản 1
-Envelope: phiên bản 1, có giới hạn kích thước
-Giải mã: không xuất plaintext trước xác minh thành công
+Purpose: encrypt a small data value at the application layer
+Algorithm: AES-GCM
+Key: AES 256-bit, managed by key component
+Nonce: 96-bit, issued via controlled mechanism
+Tag: 128-bit
+AAD: context format version 1
+Envelope: version 1, with size limits
+Decryption: do not output plaintext prior to successful verification
 ```
 
-Đây là ví dụ để diễn đạt yêu cầu, không phải cấu hình áp dụng cho mọi môi trường.
+This is an example for expressing requirements, not a configuration applicable to every environment.
 
-GCM là một mode AEAD được NIST đặc tả trong [SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final). Khi hệ thống cần tuân theo một baseline hoặc chế độ chứng nhận cụ thể, phải xác định cả phiên bản tài liệu áp dụng, provider, môi trường triển khai và quy trình kiểm chứng; chỉ chọn tên AES-GCM không tự chứng minh tuân thủ.
+GCM is an AEAD mode specified by NIST in [SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final). When a system must conform to a specific baseline or certification regime, the applicable document version, provider, deployment environment, and verification process must all be specified; selecting the name AES-GCM alone does not prove compliance.
 
-### 3.1. Những quyết định cần ghi vào profile
+### 3.1. Decisions to Record in the Profile
 
-- Thuật toán và tham số được phép.
-- Nguồn khóa và phạm vi sử dụng khóa.
-- Cách tạo nonce và bảo đảm theo toàn bộ các instance.
-- Giới hạn số lần mã hóa, lượng dữ liệu và lần xác minh thất bại phù hợp.
-- Kích thước plaintext, AAD và envelope tối đa.
-- Cách serialize AAD.
-- Định dạng ciphertext/tag.
-- Cơ chế quản lý version và khóa cũ.
-- Hành vi khi lỗi hoặc thành phần khóa không khả dụng.
+- Permitted algorithm and parameters.
+- Key source and key usage scope.
+- How nonces are generated and guaranteed across all instances.
+- Appropriate limits on encryption count, data volume, and verification failures.
+- Maximum sizes for plaintext, AAD, and envelope.
+- How AAD is serialized.
+- Ciphertext/tag format.
+- Version and old-key management mechanism.
+- Behavior when errors occur or the key component is unavailable.
 
-Không để caller chọn tùy ý mode, tag length hoặc thuật toán từ một string trong request.
+Do not let callers arbitrarily choose mode, tag length, or algorithm from a string in the request.
 
-### 3.2. Không tự ghép các primitive để thay AEAD
+### 3.2. Do Not Stitch Primitives Together to Replace AEAD
 
-Mã hóa bằng một mode bất kỳ rồi thêm một checksum không tự tạo authenticated encryption an toàn. Một hash không khóa có thể được bên sửa dữ liệu tính lại.
+Encrypting with an arbitrary mode and appending a checksum does not automatically create secure authenticated encryption. An unkeyed hash can be recomputed by whoever alters the data.
 
-Ngay cả cách kết hợp encryption và MAC cũng cần thiết kế đúng về khóa, thứ tự thao tác, encoding và lỗi. Đối với một ứng dụng thông thường, nên sử dụng giao diện AEAD của thư viện được duy trì, thay vì tự xây một giao thức mới từ các primitive.
+Even combining encryption and MAC requires proper design regarding keys, operation order, encoding, and errors. For typical applications, use a maintained library's AEAD interface rather than building a new protocol from primitives.
 
-## 4. Nonce: yêu cầu trên toàn bộ vòng đời khóa
+## 4. Nonces: Requirements Across the Entire Key Lifecycle
 
-### 4.1. Phạm vi uniqueness là khóa thực tế
+### 4.1. Scope of Uniqueness Is the Actual Key
 
-Với AES-GCM, quy tắc phải được đánh giá theo khóa mật mã thực tế, không chỉ theo một nhãn keyId.
+For AES-GCM, rules must be evaluated against the actual cryptographic key, not merely a `keyId` label.
 
-Nếu hai alias trỏ tới cùng key material, đổi alias không làm một nonce đã dùng trở thành mới. Nếu hai service dùng chung khóa, chúng cũng chia sẻ cùng miền sử dụng nonce.
+If two aliases point to the same key material, switching aliases does not make a previously used nonce new. If two services share a key, they also share the same nonce usage domain.
 
-Yêu cầu có thể viết:
+A requirement can read:
 
-> Mỗi lần mã hóa mới bằng cùng một khóa AES-GCM phải được cấp nonce theo cơ chế bảo đảm không tái sử dụng ngoài giới hạn rủi ro đã được phê duyệt. Phạm vi kiểm soát bao gồm mọi instance, tiến trình, vùng triển khai và đường retry dùng khóa đó.
+> Every new encryption using the same AES-GCM key must be supplied a nonce by a mechanism guaranteeing no reuse outside approved risk limits. Control scope covers all instances, processes, deployment regions, and retry paths using that key.
 
-Đối với GCM, việc tái sử dụng nonce có thể phá cả bảo mật lẫn xác thực. Hướng dẫn nonce và các ràng buộc sử dụng nằm trong [NIST SP 800-38D, các phần 8 và phụ lục liên quan](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf).
+For GCM, nonce reuse can break both confidentiality and authentication. Nonce guidance and usage constraints appear in [NIST SP 800-38D, section 8 and related appendices](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf).
 
-### 4.2. Hai chiến lược cần được thiết kế
+### 4.2. Two Strategies Requiring Design
 
-| Chiến lược | Điều cần chứng minh |
+| Strategy | What must be proven |
 |---|---|
-| Bộ cấp nonce có trạng thái | Không trùng qua concurrency, crash, restart và restore |
-| Nonce từ nguồn ngẫu nhiên mật mã | Nguồn sinh phù hợp, ngân sách sử dụng và rủi ro va chạm được đánh giá |
+| Stateful nonce allocator | No duplicates across concurrency, crashes, restarts, and restores |
+| Nonce from cryptographic random source | Appropriate generator, evaluated usage budget, and collision risk |
 
-Một counter trong bộ nhớ không đủ nếu khóa còn tồn tại sau khi tiến trình restart. Một timestamp cũng không tự tạo uniqueness khi nhiều request hoặc instance có thể dùng cùng thời điểm.
+An in-memory counter is insufficient if the key persists across process restarts. A timestamp also does not automatically create uniqueness when multiple requests or instances can share the same moment.
 
-Với random nonce, xác suất va chạm không bằng không. Đặc tả không nên chỉ ghi “dùng SecureRandom nên chắc chắn không trùng”. Cần định nghĩa ngân sách theo khóa và chiến lược thay khóa phù hợp profile.
+With random nonces, collision probability is nonzero. Specifications should not simply say "use SecureRandom so collisions are impossible." Per-key budgets and profile-appropriate key replacement strategies must be defined.
 
-### 4.3. Backup và khôi phục trạng thái
+### 4.3. Backup and State Restoration
 
-Một hệ thống dùng counter có thể sao lưu cả khóa lẫn trạng thái cấp nonce. Nếu restore về một counter cũ nhưng tiếp tục dùng khóa cũ, những giá trị từng cấp có thể được cấp lại.
+A system using a counter might back up both keys and nonce allocation state. If restored to an older counter while continuing to use the old key, previously issued values can be reissued.
 
-Yêu cầu phục hồi phải xử lý trường hợp đó bằng cơ chế đã thiết kế, chẳng hạn:
+Recovery requirements must address this scenario with a designed mechanism, such as:
 
-- Không tái sử dụng vùng nonce đã cấp.
-- Phân phối namespace có thẩm quyền cho instance.
-- Giữ trạng thái cấp phát chống quay lùi phù hợp.
-- Chuyển sang khóa mới khi không chứng minh được an toàn tiếp tục.
+- Not reusing already allocated nonce ranges.
+- Assigning authoritative namespaces to instances.
+- Maintaining rollback-resistant allocation state appropriately.
+- Rotating to a new key when continued safety cannot be proven.
 
-Các lựa chọn cần được đánh giá cùng kiến trúc, không phải ghép một prefix tùy tiện rồi coi vấn đề đã giải quyết.
+Options must be evaluated with the architecture, not by prepending an arbitrary prefix and considering the problem solved.
 
-### 4.4. Retry không đồng nghĩa mã hóa lại với nonce cũ
+### 4.4. Retrying Does Not Mean Re-Encrypting with the Old Nonce
 
-Nếu một ciphertext đã được tạo hợp lệ nhưng việc ghi storage thất bại, có thể có hai hành vi khác nhau:
+If ciphertext has already been generated validly yet saving to storage fails, two distinct behaviors are possible:
 
-- Ghi lại chính envelope đã tạo, không chạy phép mã hóa mới.
-- Chạy một phép mã hóa mới, phải xin nonce phù hợp cho lần mới.
+- Rewrite the exact envelope already generated, without running a new encryption operation.
+- Run a new encryption operation, which must request a suitable nonce for the new run.
 
-Không nên gọi lại encryption với nonce cũ như một cách retry mặc định.
+Do not call encryption again with the old nonce as a default retry behavior.
 
-Việc giải mã lại một envelope hợp lệ không phải là tái sử dụng nonce cho mã hóa. Replay và uniqueness là hai vấn đề khác nhau.
+Decrypting a valid envelope again is not reusing a nonce for encryption. Replay and uniqueness are two different issues.
 
-### 4.5. Khi không cấp được nonce
+### 4.5. When a Nonce Cannot Be Issued
 
-Nếu allocator lỗi, mất trạng thái hoặc đạt giới hạn, hệ thống phải dừng mã hóa mới theo chính sách.
+If the allocator fails, loses state, or hits limits, the system must stop new encryptions per policy.
 
-Không fallback sang nonce bằng 0, thời gian hiện tại hoặc một bộ đếm mới khởi tạo. Một lỗi khả dụng không được âm thầm chuyển thành vi phạm điều kiện an toàn của thuật toán.
+Do not fall back to an all-zero nonce, current time, or a freshly reset counter. An availability error must not silently turn into a violation of the algorithm's security conditions.
 
-## 5. AAD: gắn dữ liệu với ngữ cảnh
+## 5. AAD: Binding Data to Context
 
-### 5.1. Ngăn chuyển ciphertext sang đối tượng khác
+### 5.1. Preventing Ciphertext Transplantation to Another Object
 
-Giả sử hai tài liệu dùng cùng một khóa dữ liệu. Nếu ciphertext của tài liệu A được sao chép vào vị trí tài liệu B, phép giải mã có thể vẫn hợp lệ nếu ứng dụng không gắn ngữ cảnh đối tượng.
+Suppose two documents share the same data key. If ciphertext from document A is copied into document B's slot, decryption may still succeed if the application does not bind object context.
 
-Một thiết kế AAD có thể dùng:
+An AAD design may use:
 
 ```text
 formatVersion
@@ -211,54 +211,54 @@ fieldName
 contentVersion
 ```
 
-Khi đọc tài liệu B, service tái tạo expected AAD từ ngữ cảnh B đáng tin. Ciphertext đã tạo cho A không phù hợp với AAD đó.
+When reading document B, the service reconstructs expected AAD from trusted context B. Ciphertext created for A does not match that AAD.
 
-Điều quan trọng là expected context phải đến từ đối tượng và quyền mà service đã xác định, không chỉ được chép nguyên từ metadata mà bên cung cấp ciphertext tự khai.
+Crucially, expected context must come from the object and permissions the service has established, rather than being copied straight from metadata self-declared by the party supplying the ciphertext.
 
-### 5.2. Xác thực một lời khai chưa chứng minh lời khai phù hợp
+### 5.2. Authenticating a Claim Does Not Prove the Claim Is Appropriate
 
-Một envelope có thể mang tenantId trong header và gắn nó vào tag. Điều đó chỉ có ích đúng mục tiêu nếu service còn đối chiếu tenantId với tenant được phép trong request.
+An envelope can carry `tenantId` in its header and bind it into the tag. That only serves the intended goal if the service also checks `tenantId` against the tenant authorized in the request.
 
-Nếu service luôn dùng tenantId từ envelope để giải mã rồi trả dữ liệu cho bất kỳ caller nào, tag hợp lệ không ngăn truy cập chéo tenant.
+If the service always uses `tenantId` from the envelope to decrypt and return data to any caller, a valid tag does not prevent cross-tenant access.
 
-Luồng đúng:
+Proper flow:
 
 ```text
-Xác thực và kiểm tra quyền
-    → xác định object/tenant dự kiến
-    → tạo expected AAD
-    → chọn khóa được phép
-    → xác minh và giải mã
-    → sử dụng plaintext
+Authenticate and check authorization
+    → determine expected object/tenant
+    → construct expected AAD
+    → select permitted key
+    → verify and decrypt
+    → use plaintext
 ```
 
-### 5.3. Encoding AAD phải không nhập nhằng
+### 5.3. AAD Encoding Must Be Unambiguous
 
-Ghép chuỗi không có cấu trúc:
+Unstructured string concatenation:
 
 ```text
 tenantId + objectId
 ```
 
-có thể làm các bộ trường khác nhau tạo cùng một byte string.
+can allow different field tuples to produce the same byte string.
 
-Thiết kế cần một định dạng xác định, chẳng hạn trường có độ dài cố định hoặc encoding có chiều dài, kiểu và thứ tự được mô tả rõ. Nếu dùng JSON, phải có quy tắc canonicalization phù hợp; không giả định mọi serializer luôn sinh byte giống nhau.
+Designs need a deterministic format, such as fixed-length fields or encoding with clearly described lengths, types, and order. If JSON is used, appropriate canonicalization rules are required; do not assume all serializers always emit identical bytes.
 
-RFC 5116 yêu cầu cách xây dựng đầu vào nhiều thành phần phải không nhập nhằng. Đây là lý do đặc tả phải nói về byte, charset, thứ tự và version, thay vì chỉ liệt kê tên field.
+RFC 5116 requires multi-component input construction to be unambiguous. This is why specifications must address bytes, charsets, ordering, and versions rather than just listing field names.
 
-### 5.4. Chọn thuộc tính ổn định
+### 5.4. Choose Stable Attributes
 
-Nếu đưa title vào AAD, đổi title có thể yêu cầu tạo lại ciphertext hoặc có cơ chế chuyển đổi được thiết kế.
+If `title` is placed in AAD, changing the title may require regenerating ciphertext or having a designed transition mechanism.
 
-Một số thuộc tính nên ổn định theo tuổi thọ ciphertext; một số khác cần được thay đổi độc lập. Hãy xác định điều đó trước để tránh việc đội vận hành phải bỏ kiểm tra AAD khi dữ liệu đổi.
+Some attributes should remain stable across ciphertext lifetime; others need to change independently. Identify this upfront so operations does not end up removing AAD checks when data changes.
 
-Đưa timestamp vào AAD không tự làm dữ liệu hết hạn. Hệ thống vẫn phải kiểm tra thời gian theo đồng hồ và policy đáng tin khi expiry là yêu cầu.
+Putting a timestamp into AAD does not automatically make data expire. The system must still check time against a trusted clock and policy when expiration is a requirement.
 
-## 6. Envelope và quản lý metadata
+## 6. Envelopes and Metadata Management
 
-### 6.1. Một định dạng cần có hợp đồng
+### 6.1. A Format Needs a Contract
 
-Một envelope logic có thể gồm:
+A logical envelope may contain:
 
 ```json
 {
@@ -270,46 +270,46 @@ Một envelope logic có thể gồm:
 }
 ```
 
-Đây là ví dụ mô hình, không phải dữ liệu mã hóa thực tế.
+This is a model example, not actual encrypted data.
 
-Cần đặc tả:
+Must specify:
 
-- Những field bắt buộc.
-- Dạng encoding, padding và quy tắc canonicalization nếu có.
-- Độ dài tối đa trước và sau decode.
-- Profile và version được phép.
-- Cách ràng buộc metadata có ý nghĩa bảo mật.
-- Cách tạo expected AAD.
-- Hành vi với dữ liệu thiếu hoặc thừa theo schema.
+- Mandatory fields.
+- Encoding form, padding, and canonicalization rules if any.
+- Maximum lengths before and after decoding.
+- Permitted profiles and versions.
+- How security-relevant metadata is bound.
+- How expected AAD is constructed.
+- Behavior for missing or extra fields per schema.
 
-Base64 chỉ biểu diễn byte. Nó không thay encryption, tag hoặc xác thực nguồn dữ liệu.
+Base64 only represents bytes. It does not replace encryption, tags, or data origin authentication.
 
-### 6.2. Metadata chưa được tin chỉ vì đã parse
+### 6.2. Metadata Is Not Trusted Merely Because It Parsed
 
-version hoặc keyVersion có thể cần được đọc trước để chọn đường xử lý. Nhưng các giá trị đó vẫn là đầu vào không tin cậy cho đến khi được kiểm tra phù hợp.
+`version` or `keyVersion` may need to be read first to select the processing path. Yet those values remain untrusted input until properly validated.
 
-Không cho phép keyVersion là URL tùy ý tới một dịch vụ khóa. Resolver phải chỉ truy cập những key reference trong phạm vi được cấu hình.
+Do not allow `keyVersion` to be an arbitrary URL to a key service. Resolvers must only access key references within configured scope.
 
-Không cho phép profile chọn một thuật toán legacy không có xác thực hoặc một cấu hình tag yếu hơn. Mỗi version cần ánh xạ tới một profile hữu hạn được ứng dụng quản lý.
+Do not allow `profile` to pick an unauthenticated legacy algorithm or a weaker tag configuration. Each version must map to a finite profile managed by the application.
 
-### 6.3. Bind metadata ở đúng lớp
+### 6.3. Bind Metadata at the Right Layer
 
-Thông tin như format version, mục đích và định danh khóa dữ liệu có thể cần được gắn vào AAD theo profile.
+Information like format version, purpose, and data key identifier may need to be bound into AAD per profile.
 
-Nếu có envelope encryption với DEK được bọc bằng KEK, cần phân biệt:
+If using envelope encryption where a DEK is wrapped by a KEK, distinguish:
 
-- Nội dung được mã hóa bằng DEK.
-- Metadata xác thực của nội dung.
-- DEK đã bọc và metadata của lớp wrapping.
-- Những trường được phép đổi khi rewrap.
+- Content encrypted with the DEK.
+- Authenticated metadata of the content.
+- Wrapped DEK and wrapping-layer metadata.
+- Fields permitted to change during rewrapping.
 
-Không đưa mọi metadata có thể thay đổi vào AAD một cách máy móc. Nếu muốn thay KEK mà giữ nguyên ciphertext dữ liệu, định dạng phải hỗ trợ việc đó mà vẫn bảo vệ những ràng buộc cần thiết.
+Do not mechanically put all mutable metadata into AAD. If you want to change the KEK while keeping data ciphertext unchanged, the format must support that while still protecting necessary bindings.
 
-## 7. Ví dụ Java: primitive AES-GCM với nonce đã cấp
+## 7. Java Example: AES-GCM Primitive with Allocated Nonce
 
-Đoạn code Java 17 trở lên dưới đây minh họa cách gọi JCA. Nó nhận nonce từ một allocator đáng tin ở lớp bao ngoài; không tự thực hiện uniqueness phân tán, quản lý khóa hoặc authorization.
+The Java 17+ snippet below illustrates calling JCA. It receives nonces from a trusted allocator in an outer layer; it does not implement distributed uniqueness, key management, or authorization itself.
 
-Profile minh họa dùng nonce 12 byte, tag 128 bit và giới hạn dữ liệu nhỏ.
+The illustrative profile uses a 12-byte nonce, 128-bit tag, and a small data limit.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -328,8 +328,8 @@ public final class AesGcmPrimitive {
     private AesGcmPrimitive() {
     }
 
-    // freshNonce đã được allocator cấp riêng cho lần mã hóa này,
-    // trong miền của đúng key material, không do request tự chọn.
+    // freshNonce has been allocated specifically for this encryption,
+    // within the domain of the exact key material, not chosen by the request.
     public static byte[] encryptWithAllocatedNonce(
             SecretKey key,
             byte[] freshNonce,
@@ -352,7 +352,7 @@ public final class AesGcmPrimitive {
         return cipher.doFinal(plaintext);
     }
 
-    // expectedAad được tạo từ ngữ cảnh ứng dụng đã xác minh.
+    // expectedAad is constructed from verified application context.
     public static byte[] decrypt(
             SecretKey key,
             byte[] storedNonce,
@@ -380,7 +380,7 @@ public final class AesGcmPrimitive {
         );
         cipher.updateAAD(expectedAad);
 
-        // Chỉ trả kết quả sau khi doFinal thành công.
+        // Return result only after doFinal succeeds.
         return cipher.doFinal(ciphertextAndTag);
     }
 
@@ -406,338 +406,338 @@ public final class AesGcmPrimitive {
 }
 ```
 
-JCA mô tả transformation, thứ tự updateAAD và việc gắn/kiểm tra tag trong [Cipher API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html). Tham số tag length của [GCMParameterSpec](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html) tính bằng bit, còn buffer nonce trong ví dụ là byte.
+JCA describes transformations, `updateAAD` ordering, and tag attachment/checking in the [Cipher API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html). The tag length parameter of [GCMParameterSpec](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html) is in bits, whereas the nonce buffer in the example is in bytes.
 
-### 7.1. Hợp đồng mà code không tự chứng minh
+### 7.1. Contracts That the Code Does Not Prove on Its Own
 
-- Key được sinh hoặc cung cấp theo profile và được phép dùng cho mục đích này.
-- freshNonce là mới trong miền khóa, kể cả qua nhiều instance.
-- AAD có encoding xác định và ngữ cảnh đúng.
-- Mảng đầu vào không bị caller thay đổi đồng thời khi xử lý.
-- Envelope được lưu đầy đủ và nguyên tử theo yêu cầu storage.
-- Caller đã được kiểm tra quyền trước khi giải mã.
-- Lỗi được chuyển thành response có kiểm soát, không lộ dữ liệu.
-- Ngân sách theo khóa được theo dõi ngoài đoạn primitive.
+- The key is generated or supplied per profile and permitted for this purpose.
+- `freshNonce` is fresh within the key domain, even across multiple instances.
+- AAD has deterministic encoding and proper context.
+- Input arrays are not concurrently mutated by the caller during processing.
+- Envelopes are persisted completely and atomically per storage requirements.
+- The caller has been checked for permissions prior to decryption.
+- Errors are translated into controlled responses without leaking data.
+- Per-key budgets are tracked outside the primitive snippet.
 
-Kiểm tra độ dài nonce chỉ xác nhận kích thước, không xác nhận uniqueness. Không đưa hàm này thành public API cho người dùng tự gửi key, nonce và dữ liệu để tùy ý mã hóa.
+Checking nonce length only verifies size, not uniqueness. Do not expose this function as a public API letting users supply arbitrary keys, nonces, and data to encrypt freely.
 
-### 7.2. Lỗi tag phải chặn sử dụng plaintext
+### 7.2. Tag Errors Must Block Plaintext Usage
 
-Khi tag không được chấp nhận, provider có thể báo AEADBadTagException trong hệ thống exception của JCA.
+When a tag is rejected, the provider may throw `AEADBadTagException` within JCA's exception hierarchy.
 
-Lớp ứng dụng không được bắt lỗi rồi:
+The application layer must not catch the error and then:
 
-- Trả một buffer đã giải mã dở.
-- Bỏ tag và thử lại bằng mode khác.
-- Dùng AAD rỗng để cứu dữ liệu.
-- Thử mọi tenant hoặc mọi khóa cho tới khi có kết quả.
-- Đánh dấu dữ liệu đã xác thực chỉ vì giải mã ra JSON có vẻ hợp lệ.
+- Return a partially decrypted buffer.
+- Strip the tag and retry with another mode.
+- Use empty AAD to salvage data.
+- Try every tenant or every key until a result appears.
+- Mark data authentic just because decryption yielded seemingly valid JSON.
 
-Phân biệt lỗi cấu hình, lỗi dịch vụ khóa và lỗi xác thực dữ liệu để vận hành, nhưng không trả những chi tiết nhạy cảm không cần thiết cho caller.
+Distinguish configuration errors, key service errors, and data authentication errors for operations, without returning unnecessary sensitive details to callers.
 
-### 7.3. Không phát plaintext trước xác minh
+### 7.3. Do Not Release Plaintext Before Verification
 
-Đối với dữ liệu nhỏ, ví dụ gọi doFinal một lần và chỉ trả kết quả sau thành công.
+For small data, the example calls `doFinal` once and returns results only upon success.
 
-Với file lớn hoặc streaming, không được suy ra rằng mọi API stream đều tự cung cấp ranh giới “chỉ dùng plaintext đã xác thực”. Cần chọn một định dạng hoặc thư viện streaming AEAD được thiết kế phù hợp.
+For large files or streaming, do not assume every streaming API automatically provides the boundary "only use authenticated plaintext." Choose an appropriately designed streaming AEAD format or library.
 
-Nếu chia thành các record có xác thực, thiết kế còn phải kiểm soát thứ tự, định danh file, vị trí record và việc cắt ngắn toàn bộ dữ liệu. Không chỉ mã hóa từng chunk độc lập rồi mặc định file đầy đủ và đúng thứ tự.
+If splitting into authenticated records, the design must also control ordering, file identifier, record position, and whole-data truncation. Do not simply encrypt each chunk independently and assume the file is complete and properly ordered.
 
-## 8. Những bảo đảm AEAD không cung cấp một mình
+## 8. Guarantees AEAD Does Not Provide Alone
 
-### 8.1. Replay và rollback
+### 8.1. Replay and Rollback
 
-Một ciphertext cũ nhưng hợp lệ vẫn có thể vượt qua kiểm tra tag.
+An old yet valid ciphertext can still pass tag verification.
 
-Nếu nghiệp vụ cần ngăn:
+If the business needs to prevent:
 
-- Thay bản mới bằng bản cũ.
-- Thực hiện lại một lệnh đã xử lý.
-- Đọc dữ liệu sau thời điểm hết hạn.
-- Khôi phục trạng thái quyền cũ.
+- Replacing a newer copy with an older copy.
+- Re-executing an already processed command.
+- Reading data after expiration time.
+- Restoring old permission state.
 
-thì phải có sequence, version, expiry hoặc trạng thái chống replay thích hợp.
+then appropriate sequences, versions, expiries, or anti-replay states are required.
 
-Chỉ thêm contentVersion vào AAD chưa đủ nếu cả version và ciphertext có thể bị quay lùi cùng nhau. Cần một nguồn xác định version hiện hành theo threat model.
+Simply adding `contentVersion` to AAD is insufficient if both the version and ciphertext can be rolled back together. A trusted source determining the current version under the threat model is needed.
 
 ### 8.2. Authorization
 
-Một người có thể biết objectId và cung cấp envelope hợp lệ của người khác. Service vẫn phải xác thực, kiểm tra tenant và quyền đối tượng.
+Someone may know an `objectId` and submit another person's valid envelope. The service must still authenticate and check tenant and object permissions.
 
-Không cung cấp một endpoint giải mã chung cho mọi caller chỉ vì ciphertext có tag. Khả năng gọi decrypt là một quyền nhạy cảm cần giới hạn và audit.
+Do not provide a general-purpose decryption endpoint for all callers merely because ciphertexts carry tags. The ability to invoke decrypt is a sensitive permission requiring restriction and auditing.
 
-### 8.3. Dữ liệu đã được giải mã
+### 8.3. Decrypted Data
 
-Sau khi xác minh thành công, plaintext có thể vẫn chứa dữ liệu sai nghiệp vụ hoặc không phù hợp với ngữ cảnh xuất ra.
+After successful verification, plaintext may still hold business-invalid data or content unsuitable for the output context.
 
-Nếu plaintext là HTML, việc tag hợp lệ không cho phép chèn trực tiếp vào DOM. Nếu nó là một lệnh thanh toán, vẫn cần kiểm tra trạng thái và quyền. Tính toàn vẹn mật mã không thay validation hoặc output encoding.
+If plaintext is HTML, a valid tag does not permit inserting it straight into the DOM. If it is a payment command, state and permission checks are still needed. Cryptographic integrity does not replace validation or output encoding.
 
-### 8.4. Metadata và độ dài
+### 8.4. Metadata and Length
 
-AEAD không mặc định che độ dài plaintext hoặc mọi thuộc tính của envelope. Key reference, nonce, AAD và kích thước ciphertext có thể để lộ metadata theo định dạng.
+AEAD does not by default hide plaintext length or all envelope attributes. Key references, nonces, AAD, and ciphertext sizes may reveal metadata depending on format.
 
-Nếu threat model yêu cầu giảm rò rỉ độ dài hoặc định danh, phải có thiết kế bổ sung. Không tuyên bố “đã mã hóa nên storage không biết gì”.
+If the threat model requires reducing length or identifier leakage, additional design is required. Do not claim "it is encrypted so storage knows nothing."
 
-### 8.5. Khóa bị lộ
+### 8.5. Key Compromise
 
-Nếu khóa bị lấy, mức bảo vệ của dữ liệu dưới khóa đó bị ảnh hưởng theo khả năng của bên tấn công. Tag không bảo vệ khỏi người đã có đầy đủ quyền tạo dữ liệu hợp lệ bằng khóa.
+If a key is stolen, protection of data under that key is impacted according to the attacker's capabilities. Tags do not protect against someone who already holds full ability to generate valid data with the key.
 
-Cần kiểm soát truy cập khóa, tách quyền, quan sát sử dụng và quy trình ứng phó. Không đặt khóa cạnh ciphertext trong cùng một file cấu hình có cùng quyền truy cập rồi coi đã giải quyết threat model đọc storage.
+Key access controls, permission separation, usage monitoring, and response procedures are needed. Do not place keys next to ciphertext in the same configuration file sharing identical access permissions and consider the storage-read threat model solved.
 
-## 9. Quản lý khóa và migration
+## 9. Key Management and Migration
 
-### 9.1. Tách mục đích sử dụng
+### 9.1. Separate Usage Purposes
 
-Một key không nên được dùng tùy tiện cho mọi mục đích mã hóa, ký MAC hoặc môi trường.
+A single key should not be used arbitrarily across encryption, MAC signing, or environments.
 
-Thiết kế cần xác định scope:
+Designs must define scope:
 
-- Môi trường production và kiểm thử.
-- Tenant hoặc nhóm tài nguyên nếu cần.
-- Mục đích dữ liệu.
-- Phiên bản profile.
-- Quyền encrypt và decrypt của từng workload.
+- Production and test environments.
+- Tenant or resource group if required.
+- Data purpose.
+- Profile version.
+- Encrypt and decrypt permissions of each workload.
 
-Tách key giúp giảm ảnh hưởng khi một miền bị lộ và làm miền nonce dễ quản lý hơn, nhưng không tự thay authorization.
+Separating keys reduces blast radius when one domain is compromised and makes nonce domains easier to manage, yet does not replace authorization.
 
-### 9.2. Rotation không chỉ đổi một biến cấu hình
+### 9.2. Rotation Is Not Just Changing One Config Variable
 
-Cần phân biệt:
+Distinguish:
 
-- Khóa mới dùng cho encryption mới.
-- Khóa cũ chỉ được phép decrypt dữ liệu còn tồn tại.
-- Dữ liệu được re-encrypt hoặc DEK được rewrap.
-- Thời điểm ngừng cho phép giải mã bằng key cũ.
-- Backup và thời hạn giữ dữ liệu.
+- New key used for new encryption.
+- Old key permitted only to decrypt existing data.
+- Data re-encrypted or DEK rewrapped.
+- Point at which decryption with the old key stops being allowed.
+- Backups and data retention periods.
 
-Nếu xóa key trước khi xử lý dữ liệu và backup cần thiết, hệ thống có thể mất khả năng phục hồi. Nếu giữ key cũ không giới hạn mà không kiểm soát, mục tiêu giảm phạm vi rủi ro có thể không đạt.
+Deleting keys before handling needed data and backups can cause the system to lose recoverability. Keeping old keys indefinitely without control can fail risk-reduction objectives.
 
-### 9.3. Migration từ định dạng không có xác thực
+### 9.3. Migration from Unauthenticated Formats
 
-Không nên tự coi dữ liệu legacy là hợp lệ chỉ vì giải mã thành công. Một mode cũ không có tag không cung cấp cùng bằng chứng toàn vẹn.
+Do not automatically treat legacy data as valid merely because decryption succeeds. An older tagless mode does not provide the same integrity evidence.
 
-Một kế hoạch migration cần:
+A migration plan needs:
 
-- Phân biệt định dạng bằng metadata có kiểm soát.
-- Hạn chế ai và đường nào được xử lý legacy.
-- Có cách đánh giá nguồn và tính toàn vẹn dữ liệu cũ theo khả năng.
-- Ghi lại kết quả chuyển đổi và lỗi.
-- Không thử legacy tự động khi tag của định dạng mới thất bại.
+- Format distinction via controlled metadata.
+- Restrictions on who and which paths can process legacy data.
+- A way to assess origin and integrity of old data to the extent possible.
+- Logging of conversion results and errors.
+- No automatic legacy retry when a new-format tag fails.
 
-Nếu mỗi lỗi AEAD đều kích hoạt fallback legacy, bên sửa envelope có thể lợi dụng đường yếu hơn.
+If every AEAD error triggers a legacy fallback, someone tampering with the envelope can exploit the weaker path.
 
-### 9.4. Khi dịch vụ khóa không khả dụng
+### 9.4. When the Key Service Is Unavailable
 
-Chọn hành vi rõ cho encrypt và decrypt:
+Choose clear behavior for encrypt and decrypt:
 
-- Dừng với lỗi có kiểm soát.
-- Retry có giới hạn theo loại lỗi.
-- Không dùng key mặc định hoặc key test.
-- Không ghi plaintext tạm ra storage không được bảo vệ.
-- Không bỏ xác minh để tăng khả dụng.
+- Halt with a controlled error.
+- Bounded retries by error type.
+- Do not use default keys or test keys.
+- Do not temporarily write plaintext to unprotected storage.
+- Do not skip verification to increase availability.
 
-Những lựa chọn cache key, thời hạn và quyền truy cập trong bộ nhớ cần được đánh giá riêng. Đoạn code primitive không tự giải quyết sự cố hạ tầng khóa.
+Key caching choices, lifetimes, and in-memory access permissions must be evaluated separately. Primitive code snippets do not solve key infrastructure outages on their own.
 
-## 10. Chuyển quyết định thành yêu cầu kiểm chứng được
+## 10. Translating Decisions into Verifiable Requirements
 
-### 10.1. Phát biểu mơ hồ
+### 10.1. Vague Statement
 
-> Dữ liệu nhạy cảm phải được mã hóa an toàn.
+> Sensitive data must be encrypted securely.
 
-Phát biểu này không nói về toàn vẹn, nonce, AAD hoặc khi nào được dùng plaintext.
+This statement says nothing about integrity, nonces, AAD, or when plaintext may be used.
 
-### 10.2. Yêu cầu về profile
+### 10.2. Profile Requirement
 
-> Trường nội dung hồ sơ phải được mã hóa bằng profile AEAD được quản lý của sản phẩm. Profile xác định thuật toán, key size, nonce length, tag length, định dạng AAD và envelope. Caller không được tự chọn mode hoặc giảm tag length qua request.
+> Record content fields must be encrypted using the product's managed AEAD profile. The profile specifies algorithm, key size, nonce length, tag length, AAD format, and envelope. Callers must not select modes or reduce tag lengths via requests.
 
-### 10.3. Yêu cầu về nonce
+### 10.3. Nonce Requirement
 
-> Mọi phép mã hóa mới bằng cùng key material phải dùng nonce do thành phần cấp nonce có thẩm quyền cung cấp theo profile. Cơ chế phải đáp ứng concurrency, restart, restore và retry. Khi không cấp được nonce phù hợp hoặc đạt ngân sách sử dụng khóa, hệ thống không tạo ciphertext mới bằng khóa đó.
+> Every new encryption under the same key material must use a nonce provided by an authoritative nonce-issuing component per profile. The mechanism must handle concurrency, restarts, restores, and retries. When an appropriate nonce cannot be issued or key usage budgets are reached, the system must not create new ciphertexts with that key.
 
-### 10.4. Yêu cầu về AAD
+### 10.4. AAD Requirement
 
-> Expected AAD phải gắn dữ liệu với tenant, đối tượng, mục đích và version theo schema đã công bố. Context được tái tạo từ quyền và tài nguyên đã xác minh, không chỉ từ metadata do caller cung cấp. Encoding có version và không nhập nhằng.
+> Expected AAD must bind data to tenant, object, purpose, and version per the published schema. Context is reconstructed from verified permissions and resources, not solely from caller-supplied metadata. Encoding is versioned and unambiguous.
 
-### 10.5. Yêu cầu về giải mã
+### 10.5. Decryption Requirement
 
-> Plaintext chỉ được sử dụng hoặc trả ra sau khi xác minh thành công. Khi envelope malformed, tag sai hoặc context không khớp, không có plaintext hoặc tác dụng phụ nghiệp vụ dựa trên dữ liệu chưa xác minh được phát hành.
+> Plaintext must only be used or returned after verification succeeds. When an envelope is malformed, a tag is wrong, or context mismatches, no plaintext or business side effects based on unverified data are emitted.
 
-### 10.6. Yêu cầu về parser và tài nguyên
+### 10.6. Parser and Resource Requirement
 
-> Giới hạn kích thước envelope được kiểm tra trước decode tốn kém hoặc cấp bộ nhớ lớn. Profile, key reference và version ngoài danh sách cho phép bị từ chối. Một request không được gây chuỗi thử khóa hoặc tải key từ đích tùy ý.
+> Envelope size limits are checked before expensive decoding or large memory allocations. Profiles, key references, and versions outside the allowlist are rejected. A single request must not trigger key-guessing sequences or fetch keys from arbitrary destinations.
 
-### 10.7. Mẫu truy vết
+### 10.7. Traceability Template
 
 ```text
 ID: CRYPTO-AEAD-01
-Tài sản:
-    nội dung hồ sơ và tính toàn vẹn ngữ cảnh
-Rủi ro:
-    đọc, sửa hoặc chuyển ciphertext ngoài phạm vi
+Assets:
+    record content and context integrity
+Risk:
+    reading, altering, or transplanting ciphertext out of scope
 Profile:
-    profile dữ liệu đã được quản lý
+    managed data profile
 Nonce:
-    cấp theo miền khóa và vòng đời đã thiết kế
+    issued per key domain and designed lifecycle
 AAD:
     tenant + object + purpose + version
-Ranh giới sử dụng:
-    chỉ sau authenticated decryption thành công
-Bằng chứng:
-    round trip, sửa dữ liệu, sai context, restart và rotation
-Chủ sở hữu:
-    nhóm dữ liệu, ứng dụng và nền tảng khóa
+Usage boundary:
+    only after successful authenticated decryption
+Evidence:
+    round trip, data tampering, wrong context, restart, and rotation
+Owners:
+    data, application, and key platform teams
 ```
 
-## 11. Ma trận rủi ro và bằng chứng
+## 11. Risk and Evidence Matrix
 
-| Rủi ro | Kiểm soát | Bằng chứng chấp nhận |
+| Risk | Control | Acceptance evidence |
 |---|---|---|
-| Đọc ciphertext từ storage | AEAD với key được bảo vệ | Không có plaintext trong vùng lưu ngoài phạm vi |
-| Sửa ciphertext hoặc tag | Xác minh trước sử dụng | Dữ liệu sửa không tạo kết quả hoặc side effect hợp lệ |
-| Chuyển envelope sang object khác | Expected AAD từ context đáng tin | Sai tenant/object/purpose bị từ chối |
-| Nonce lặp qua instance | Allocator hoặc random budget phù hợp | Kiểm chứng thiết kế cấp phát, giới hạn và concurrency |
-| Counter quay lùi sau restore | Policy phục hồi nonce/key | Không mã hóa lại trong miền nonce đã dùng |
-| Caller chọn thuật toán yếu | Profile allowlist | Không có downgrade qua metadata |
-| Tag sai kích hoạt fallback | Không cứu dữ liệu bằng đường yếu | Lỗi giữ nguyên trạng thái thất bại |
-| Replay bản cũ hợp lệ | Freshness/rollback control riêng | Phiên bản cũ bị xử lý theo policy |
-| Giải mã thành công nhưng sai quyền | Authorization độc lập | Caller ngoài phạm vi không nhận plaintext |
-| Input quá lớn làm cạn tài nguyên | Giới hạn trước parse/decode | Không cấp phát hoặc gọi key service ngoài ngân sách |
+| Reading ciphertext from storage | AEAD with protected key | No plaintext in out-of-scope storage |
+| Altering ciphertext or tag | Verify before use | Altered data yields no valid results or side effects |
+| Moving envelope to another object | Expected AAD from trusted context | Wrong tenant/object/purpose rejected |
+| Nonce collision across instances | Suitable allocator or random budget | Verification of allocation design, limits, and concurrency |
+| Counter rollback after restore | Nonce/key recovery policy | No re-encryption within already used nonce domain |
+| Caller chooses weak algorithm | Profile allowlist | No downgrade via metadata |
+| Bad tag triggers fallback | Do not rescue data via weak path | Errors remain in failed state |
+| Replay of old valid copy | Separate freshness/rollback control | Old versions handled per policy |
+| Successful decrypt with wrong permissions | Independent authorization | Out-of-scope caller receives no plaintext |
+| Oversized input exhausts resources | Pre-parse/decode limits | No out-of-budget allocations or key service calls |
 
-## 12. Thiết kế kiểm chứng
+## 12. Verification Design
 
-Các tình huống trong phần này là tiêu chí cho triển khai, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios in this section are criteria for implementations, not test results already run for a specific system.
 
-### 12.1. Round trip
+### 12.1. Round Trip
 
-Với dữ liệu tổng hợp:
+With synthetic data:
 
 ```text
 Decrypt(K, N, Encrypt(K, N, P, A), A) = P
 ```
 
-Cần bao phủ plaintext rỗng nếu profile cho phép, dữ liệu nhị phân, Unicode được encode theo hợp đồng và các kích thước biên.
+Must cover empty plaintext if profile allows, binary data, contract-encoded Unicode, and boundary sizes.
 
-Round trip chưa chứng minh toàn bộ an toàn. Hai hàm cùng mắc lỗi định dạng vẫn có thể khôi phục dữ liệu trong một chương trình nhưng không đáp ứng profile hoặc tương thích với thành phần khác.
+Round-trip does not prove complete security. Two functions sharing a formatting bug can still recover data inside one program while failing the profile or interoperability with other components.
 
-### 12.2. Thay đổi đầu vào
+### 12.2. Input Modification
 
-Kiểm tra những trường hợp:
+Check these cases:
 
-| Thay đổi | Kết quả mong đợi |
+| Modification | Expected result |
 |---|---|
-| Ciphertext bị sửa | Xác thực không được chấp nhận |
-| Tag bị sửa hoặc thiếu | Từ chối, không phát plaintext |
-| Nonce không đúng | Không chấp nhận dữ liệu |
-| AAD khác | Không chấp nhận dữ liệu |
-| Dùng key khác | Không chấp nhận dữ liệu |
-| Tenant/object context khác | Không giải mã thành dữ liệu được phép |
-| Envelope sai version/profile | Từ chối theo policy |
-| Key reference ngoài phạm vi | Không gọi key tùy ý |
-| Payload quá lớn | Từ chối trước công việc vượt ngân sách |
+| Ciphertext modified | Authentication rejected |
+| Tag modified or missing | Rejected; no plaintext released |
+| Incorrect nonce | Data not accepted |
+| Different AAD | Data not accepted |
+| Different key used | Data not accepted |
+| Different tenant/object context | Does not decrypt as authorized data |
+| Invalid envelope version/profile | Rejected per policy |
+| Out-of-scope key reference | Does not call arbitrary keys |
+| Payload too large | Rejected before over-budget work |
 
-Bảo đảm xác thực có giới hạn xác suất theo cơ chế mật mã; không diễn đạt nó như một khẳng định toán học rằng không tồn tại bất kỳ giả mạo nào. Tiêu chí vận hành cần phù hợp với profile và giới hạn sử dụng đã chọn.
+Authentication guarantees carry probabilistic bounds per cryptographic mechanism; do not phrase them as a mathematical assertion that no forgery can ever exist. Operational criteria must match the chosen profile and usage limits.
 
-### 12.3. Kiểm tra không có plaintext trước thất bại
+### 12.3. Checking No Plaintext Before Failure
 
-Không chỉ kiểm tra exception. Cần quan sát:
+Do not check only exceptions. Observe:
 
-- Response không có plaintext.
-- File output chưa được công bố.
-- Không ghi plaintext vào log lỗi.
-- Không có event nghiệp vụ phát ra từ dữ liệu chưa xác minh.
-- Parser nghiệp vụ không dùng buffer giải mã dở.
-- Cache không lưu kết quả chưa được chấp nhận.
+- Response contains no plaintext.
+- Output files are not published.
+- No plaintext written to error logs.
+- No business events emitted from unverified data.
+- Business parsers do not consume partially decrypted buffers.
+- Caches do not store unaccepted results.
 
-Đây là bằng chứng của ranh giới sử dụng, không chỉ của lời gọi thư viện.
+This is evidence of the usage boundary, not merely of library calls.
 
-### 12.4. Kiểm tra nonce ở mức kiến trúc
+### 12.4. Architectural Nonce Checks
 
-Các tình huống:
+Scenarios:
 
-- Nhiều thread xin nonce đồng thời.
-- Nhiều instance dùng cùng key.
-- Tiến trình crash sau cấp nonce nhưng trước lưu ciphertext.
-- Retry sau một lỗi storage.
-- Restart hoặc restore từ snapshot.
-- Counter hoặc quota đạt giới hạn.
-- Thay alias nhưng key material không đổi.
-- Mất dịch vụ cấp nonce.
+- Multiple threads request nonces concurrently.
+- Multiple instances use the same key.
+- Process crashes after issuing nonce but before saving ciphertext.
+- Retry after a storage failure.
+- Restart or restore from snapshot.
+- Counter or quota reaches its limit.
+- Alias changes while key material remains unchanged.
+- Loss of nonce-issuing service.
 
-Không thấy trùng trong một triệu mẫu ngẫu nhiên không chứng minh uniqueness cho mọi lần sử dụng. Bằng chứng cần gồm thiết kế, miền trạng thái và ngân sách, ngoài kiểm tra hành vi.
+Seeing no duplicates in a million random samples does not prove uniqueness for all uses. Evidence must include design, state domain, and budget in addition to behavioral tests.
 
-### 12.5. Known-answer và tương thích
+### 12.5. Known-Answer and Interoperability
 
-Nếu cần kiểm chứng primitive hoặc provider theo profile, có thể dùng vector đã công bố với dữ liệu thử cố định. Những key và nonce cố định đó chỉ thuộc bộ thử, không được đưa vào đường encryption thật.
+If primitive or provider verification against a profile is needed, published vectors with fixed test data may be used. Those fixed keys and nonces belong strictly to test suites and must not enter real encryption paths.
 
-Cần kiểm tra định dạng envelope và AAD giữa các service hoặc ngôn ngữ, đặc biệt:
+Verify envelope and AAD formats across services or languages, especially:
 
 - Byte order.
 - Charset.
-- Biểu diễn số và version.
-- Vị trí hoặc cách ghép tag.
+- Number and version representations.
+- Tag placement or concatenation method.
 - Base64 variant.
-- Quy tắc canonicalization.
+- Canonicalization rules.
 
-Không khắc phục khác biệt bằng cách thử nhiều encoding cho tới khi một lần thành công; hãy sửa hợp đồng byte cụ thể.
+Do not resolve discrepancies by trying multiple encodings until one succeeds; fix the concrete byte contract.
 
-### 12.6. Rotation và phục hồi
+### 12.6. Rotation and Recovery
 
-Cần xác minh:
+Must verify:
 
-- Dữ liệu mới dùng phiên bản khóa dự kiến.
-- Dữ liệu cũ còn được giải mã trong thời hạn cho phép.
-- Khóa nghỉ không tiếp tục encrypt ngoài policy.
-- Envelope đang migration không bị ghi thiếu.
-- Backup còn khả năng phục hồi theo cam kết.
-- Restore không quay lùi nonce rồi tiếp tục mã hóa sai.
-- Việc ngừng khóa có tác động được hiểu trước.
+- New data uses the expected key version.
+- Old data remains decryptable within the allowed timeframe.
+- Retired keys do not continue encrypting out of policy.
+- Envelopes mid-migration are not written incompletely.
+- Backups remain recoverable as committed.
+- Restores do not roll back nonces and subsequently encrypt wrongly.
+- Impact of key retirement is understood beforehand.
 
-## 13. Quan sát, sự cố và những sai lầm thường gặp
+## 13. Observability, Incidents, and Common Mistakes
 
-### 13.1. Quan sát đủ mà không lộ bí mật
+### 13.1. Observe Adequately Without Exposing Secrets
 
-Có thể theo dõi:
+Can monitor:
 
-- Số lần encrypt theo profile và phiên bản khóa.
-- Trạng thái allocator và ngân sách nonce.
-- Số lỗi envelope malformed.
-- Số lỗi xác thực dữ liệu.
-- Lỗi key service hoặc provider.
-- Trạng thái rotation và migration.
+- Encryption counts by profile and key version.
+- Allocator state and nonce budget.
+- Malformed envelope error counts.
+- Data authentication failure counts.
+- Key service or provider errors.
+- Rotation and migration status.
 
-Không ghi key material, plaintext hoặc toàn bộ envelope nhạy cảm để debug. Key reference và AAD cũng cần được phân loại; không mặc định chúng luôn có thể công khai chỉ vì không được mã hóa.
+Do not log key material, plaintext, or entire sensitive envelopes for debugging. Key references and AAD also require classification; do not assume they can always be public merely because they are unencrypted.
 
-### 13.2. Khi nghi nonce đã bị lặp
+### 13.2. When Nonce Repetition Is Suspected
 
-Cần dừng hoặc giới hạn encryption mới bằng khóa liên quan theo quy trình, xác định miền sử dụng và đánh giá dữ liệu bị ảnh hưởng.
+Halt or restrict new encryptions using the relevant key per procedure, determine usage domain, and assess affected data.
 
-Không chỉ đổi random seed rồi tiếp tục coi ciphertext cũ hoàn toàn an toàn. Vi phạm có thể ảnh hưởng các bảo đảm dưới khóa đó, nên phải xử lý theo đánh giá mật mã và ứng phó sự cố phù hợp.
+Do not simply change a random seed and keep treating old ciphertexts as completely safe. Violations can compromise guarantees under that key, so handle per cryptographic assessment and appropriate incident response.
 
-### 13.3. Khi tag bắt đầu lỗi hàng loạt
+### 13.3. When Tags Start Failing in Bulk
 
-Nguyên nhân có thể gồm dữ liệu hỏng, sai AAD, key version không đúng, lỗi migration hoặc can thiệp.
+Causes can include data corruption, wrong AAD, wrong key version, migration bugs, or tampering.
 
-Không bỏ kiểm tra tag để khôi phục khả dụng. Cần phân loại lỗi bằng metadata tối thiểu và đối chiếu thay đổi cấu hình, khóa, encoding hoặc storage.
+Do not disable tag checks to restore availability. Classify errors using minimal metadata and check configuration, key, encoding, or storage changes.
 
-### 13.4. Những sai lầm cần tránh
+### 13.4. Mistakes to Avoid
 
-- Dùng AES mà không ghi mode và tag.
-- Dùng nonce cố định cho mọi bản ghi.
-- Dùng timestamp như bằng chứng không trùng.
-- Chỉ quản lý nonce trong từng process nhưng chia sẻ key toàn hệ thống.
-- Cho AAD lấy hoàn toàn từ lời khai của caller.
-- Giải mã rồi dùng plaintext trước khi tag được xác minh.
-- Dùng AEAD để thay phân quyền.
-- Coi tag hợp lệ là dữ liệu mới nhất.
-- Tự fallback sang định dạng không xác thực khi lỗi.
-- Xóa key trước khi xử lý dữ liệu và backup còn cần.
-- Tạo một định dạng streaming bằng cách ghép chunk tùy ý.
-- Đưa key hoặc plaintext vào log để tìm lỗi.
+- Using AES without specifying mode and tag.
+- Using a fixed nonce for all records.
+- Using timestamps as proof of non-duplication.
+- Managing nonces only per process while sharing keys system-wide.
+- Letting AAD come solely from caller claims.
+- Decrypting and using plaintext before tag verification.
+- Using AEAD to replace authorization.
+- Treating a valid tag as latest data.
+- Automatically falling back to an unauthenticated format on error.
+- Deleting keys before handling data and backups still needing them.
+- Inventing a streaming format by concatenating chunks arbitrarily.
+- Putting keys or plaintext into logs to troubleshoot errors.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Authenticated encryption kết hợp bí mật với xác thực thông điệp; AEAD còn gắn được ngữ cảnh không mã hóa vào kết quả kiểm tra toàn vẹn.
+Authenticated encryption combines confidentiality with message authentication; AEAD also binds unencrypted context into integrity verification.
 
-Sử dụng đúng đòi hỏi một profile đầy đủ, nguồn khóa được bảo vệ, nonce đáp ứng điều kiện của thuật toán, AAD có encoding rõ và ranh giới không phát plaintext trước xác minh thành công.
+Proper usage requires a complete profile, protected key sources, nonces meeting algorithm conditions, unambiguously encoded AAD, and a boundary prohibiting plaintext release prior to successful verification.
 
-Yêu cầu bảo mật cần bao phủ cả vòng đời: concurrency, restart, retry, restore, rotation và migration. Replay, authorization, dữ liệu sau giải mã và khả năng lộ metadata vẫn cần được thiết kế riêng. Một lời gọi Cipher đúng chỉ là một phần của hệ thống đáp ứng những yêu cầu đó.
+Security requirements must cover the full lifecycle: concurrency, restarts, retries, restores, rotation, and migration. Replay, authorization, post-decryption data, and metadata leakage still require separate design. A correct Cipher call is only one part of a system meeting those requirements.

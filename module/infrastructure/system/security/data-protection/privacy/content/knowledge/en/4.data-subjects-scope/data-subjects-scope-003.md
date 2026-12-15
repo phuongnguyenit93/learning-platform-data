@@ -1,353 +1,353 @@
-# Trẻ em và nhóm dễ bị tổn thương
+# Children and Vulnerable Groups
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao xử lý dữ liệu cá nhân của **trẻ em và những người ở hoàn cảnh dễ bị tổn thương** đòi hỏi đánh giá quyền riêng tư cẩn trọng hơn.
-2. Nhận diện các rủi ro phát sinh từ chênh lệch quyền lực, khả năng hiểu thông báo, phụ thuộc vào dịch vụ, theo dõi, lập hồ sơ và chia sẻ dữ liệu.
-3. Phân biệt việc xác định độ tuổi, xác minh quyền đại diện và xin sự đồng ý với việc bảo đảm lợi ích và quyền riêng tư thực chất.
-4. Áp dụng **Privacy by Design** xuyên suốt các bước xác định mục đích, thu thập, sử dụng, minh bạch, kiểm soát truy cập, lưu giữ, xóa dữ liệu và thực hiện quyền.
-5. Xây dựng checklist và đánh giá tác động quyền riêng tư cho một sản phẩm có người dùng thuộc các nhóm này.
+1. Explain why processing personal data of **children and people in vulnerable circumstances** requires more careful privacy assessment.
+2. Identify risks arising from power asymmetry, notice comprehension, service dependency, tracking, profiling, and data sharing.
+3. Distinguish age determination, representation verification, and obtaining consent from ensuring substantive interests and privacy.
+4. Apply **Privacy by Design** throughout purpose specification, collection, use, transparency, access control, retention, deletion, and rights fulfillment.
+5. Build a checklist and privacy impact assessment for a product with users in these groups.
 
-> **Thông điệp chính:** Cùng một hoạt động xử lý dữ liệu có thể tác động rất khác nhau đến từng người. Với trẻ em và người ở hoàn cảnh dễ bị tổn thương, thiết kế tốt cần giảm lượng dữ liệu và rủi ro ngay từ đầu, trình bày dễ hiểu, đưa ra lựa chọn thật sự có ý nghĩa, bảo đảm quyền được thực hiện an toàn và đánh giá hậu quả đối với người bị tác động.
+> **Key message:** The same data processing activity can affect different people very differently. For children and people in vulnerable circumstances, good design must minimize data volume and risk from the start, present information understandably, provide genuinely meaningful choices, ensure rights can be exercised safely, and evaluate consequences for affected individuals.
 
-## 2. Hiểu đúng về chủ thể dữ liệu và tính dễ bị tổn thương
+## 2. Properly understanding data subjects and vulnerability
 
-### 2.1. Chủ thể dữ liệu là ai?
+### 2.1. Who is the data subject?
 
-**Chủ thể dữ liệu** là cá nhân mà dữ liệu cá nhân liên quan đến. Trong một ứng dụng học tập, học sinh là chủ thể của dữ liệu bài làm, tiến độ và tương tác; phụ huynh là chủ thể của dữ liệu tài khoản, số liên hệ và giao tiếp với giáo viên; giáo viên cũng là chủ thể của dữ liệu hồ sơ công việc và hoạt động trên nền tảng. Một bản ghi có thể liên quan đến **nhiều người** cùng lúc.
+**A data subject** is the individual to whom personal data relates. In a learning app, the student is the subject of assignment, progress, and interaction data; the parent is the subject of account data, contact numbers, and communications with teachers; the teacher is also the subject of work profile data and platform activity. One record can relate to **multiple people** simultaneously.
 
-Chẳng hạn, tin nhắn giữa học sinh và phụ huynh chứa thông tin của cả người gửi lẫn người được nhắc tới. Việc một người có quyền truy cập tài khoản không tự động trao cho họ toàn quyền quyết định về mọi dữ liệu có trong cuộc hội thoại.
+For example, messages between a student and a parent contain information of both the sender and anyone mentioned. One person having account access does not automatically grant them full authority over all data in the conversation.
 
-### 2.2. “Nhóm dễ bị tổn thương” không phải một nhãn cố định
+### 2.2. “Vulnerable groups” is not a fixed label
 
-Trong bối cảnh quyền riêng tư, một người có thể dễ bị ảnh hưởng hơn khi họ khó hiểu, khó kiểm soát hoặc khó phản đối việc dữ liệu được xử lý, hoặc khi hậu quả của việc sử dụng sai dữ liệu đối với họ nghiêm trọng hơn. Mức độ dễ bị tổn thương phụ thuộc **bối cảnh, thời điểm, loại dịch vụ và mối quan hệ giữa các bên**, không chỉ phụ thuộc một đặc điểm cá nhân.
+In a privacy context, a person may be more easily affected when they have difficulty understanding, controlling, or objecting to how data is processed, or when consequences of data misuse are more severe for them. Vulnerability depends on **context, timing, service type, and relationships between parties**, not solely on a single personal trait.
 
-| Bối cảnh/người có thể cần bảo vệ tăng cường | Yếu tố làm tăng rủi ro | Câu hỏi cần đặt ra |
-| --- | --- | --- |
-| **Trẻ em và thanh thiếu niên** | Khả năng hiểu hậu quả dài hạn còn phát triển; phụ thuộc gia đình, nhà trường hoặc nền tảng | Trẻ có thực sự hiểu dữ liệu nào được thu, dùng và chia sẻ không? |
-| **Người cao tuổi trong tình huống hạn chế hỗ trợ số** | Có thể gặp giao diện khó dùng, lừa đảo hoặc phụ thuộc người hỗ trợ | Người dùng có kiểm soát được lựa chọn và yêu cầu quyền của mình không? |
-| **Người khuyết tật hoặc gặp rào cản tiếp cận** | Thông báo, biểu mẫu, xác thực hoặc hỗ trợ không phù hợp với nhu cầu tiếp cận | Có cách tương đương để đọc, hiểu và thực hiện quyền không? |
-| **Người gặp rào cản ngôn ngữ, kiến thức số hoặc điều kiện kết nối** | Khó hiểu thuật ngữ, lựa chọn bị thiết kế gây nhầm lẫn, không tiếp cận được hỗ trợ | Thông tin có được trình bày bằng ngôn ngữ và kênh phù hợp không? |
-| **Bệnh nhân hoặc người cần dịch vụ chăm sóc** | Phụ thuộc nhà cung cấp; dữ liệu sức khỏe có thể rất nhạy cảm | Có thu hoặc chia sẻ thông tin vượt nhu cầu chăm sóc không? |
-| **Người lao động, học sinh, người nhận trợ giúp** | Quan hệ quyền lực bất cân xứng; khó từ chối mà không sợ mất quyền lợi | Sự lựa chọn có thật sự tự nguyện trong bối cảnh này không? |
-| **Người trong hoàn cảnh khủng hoảng, bạo lực hoặc phải di dời** | Lộ vị trí, nơi ở hoặc quan hệ có thể gây nguy hiểm hiện hữu | Hiển thị, thông báo hoặc chia sẻ dữ liệu có vô tình đặt người đó vào rủi ro không? |
+| Context / person potentially needing heightened protection | Factors increasing risk | Questions to ask |
+|---|---|---|
+| **Children and adolescents** | Capacity to grasp long-term consequences is still developing; dependence on family, school, or platform | Do children truly understand what data is collected, used, and shared? |
+| **Older adults with limited digital support** | May face hard-to-use UIs, scams, or reliance on helpers | Can the user control their choices and rights requests? |
+| **Persons with disabilities or accessibility barriers** | Notices, forms, authentication, or support fail to fit accessibility needs | Are there equivalent ways to read, understand, and exercise rights? |
+| **People facing language, digital literacy, or connectivity barriers** | Hard-to-understand jargon, confusingly designed choices, lack of access to support | Is information presented in an appropriate language and channel? |
+| **Patients or people needing care services** | Dependence on providers; health data can be highly sensitive | Is information collected or shared beyond care needs? |
+| **Employees, students, benefit recipients** | Asymmetric power relationships; hard to refuse without fearing loss of benefits | Is the choice genuinely voluntary in this context? |
+| **People in crisis, violence, or displacement** | Exposing location, residence, or relationships can cause immediate danger | Does displaying, notifying, or sharing data inadvertently put the person at risk? |
 
-Đây là những **tình huống cần xem xét**, không phải nhận định rằng mọi người trong các nhóm trên đều thiếu năng lực tự quyết. Thiết kế cần tôn trọng phẩm giá, tính tự chủ, nhu cầu hỗ trợ và sự đa dạng của từng người; tránh dùng nhãn “dễ bị tổn thương” để mặc định tước quyền kiểm soát.
+These are **situations requiring examination**, not an assertion that everyone in those groups lacks self-determination capacity. Design must respect dignity, autonomy, support needs, and individual diversity; avoid using the label “vulnerable” to strip away control by default.
 
-### 2.3. Yếu tố làm tăng mức độ tác động
+### 2.3. Factors that increase impact level
 
-- **Khó từ chối:** Dịch vụ gắn với trường học, công việc, y tế, phúc lợi hoặc nhu cầu thiết yếu.
-- **Khó nhận biết:** Người dùng không biết đang bị theo dõi, dữ liệu bị suy luận hoặc được bán/chuyển cho bên khác.
-- **Khó khắc phục:** Dữ liệu đã công khai, được sao chép hoặc ảnh hưởng lâu dài đến uy tín, cơ hội và an toàn cá nhân.
-- **Khó thực hiện quyền:** Người dùng không thể đọc thông báo, đăng nhập vào tài khoản, chứng minh danh tính theo phương thức đang cung cấp hoặc liên hệ bộ phận hỗ trợ.
-- **Khả năng bị liên kết:** Hồ sơ học tập, sức khỏe, vị trí, gia đình và hành vi cùng được gắn với một định danh.
+- **Hard to refuse:** Services tied to school, work, healthcare, welfare, or essential needs.
+- **Hard to notice:** Users do not know they are being tracked, data is inferred, or sold/transferred to others.
+- **Hard to remediate:** Data has become public, copied, or causes lasting harm to reputation, opportunity, and personal safety.
+- **Hard to exercise rights:** Users cannot read notices, log into accounts, prove identity via offered methods, or reach support.
+- **Linkability:** Academic, health, location, family, and behavioral records are tied together under one identifier.
 
-Một người có thể đồng thời gặp nhiều yếu tố, ví dụ một thiếu niên khuyết tật dùng ứng dụng học tập qua điện thoại dùng chung trong gia đình. Không nên đánh giá từng yếu tố độc lập rồi bỏ qua tác động kết hợp.
+One person may face multiple factors at once—for example, a teenager with a disability using a learning app on a shared family phone. Factors should not be evaluated in isolation while ignoring their combined impact.
 
-## 3. Vì sao trẻ em cần cách tiếp cận riêng?
+## 3. Why do children require a tailored approach?
 
-### 3.1. Khả năng tự quyết đang phát triển
+### 3.1. Evolving capacity for self-determination
 
-Trẻ em cần được bảo vệ phù hợp độ tuổi và mức độ trưởng thành, đồng thời cần được tôn trọng tiếng nói, quyền riêng tư và khả năng tham gia vào các quyết định liên quan tới mình. Một thông báo dài bằng thuật ngữ pháp lý có thể khó hiểu đối với cả người lớn, càng không đủ cho trẻ chưa quen với hậu quả của việc chia sẻ vị trí, hình ảnh hoặc lịch sử tương tác.
+Children need protection suited to their age and maturity, while also having their voice, privacy, and ability to participate in decisions affecting them respected. A long notice full of legal jargon can be hard even for adults, let alone sufficient for children unfamiliar with the consequences of sharing location, photos, or interaction history.
 
-Nhu cầu hỗ trợ không có nghĩa trẻ phải bị giám sát không giới hạn. Ví dụ, chia sẻ vị trí liên tục cho mọi thành viên trong gia đình có thể được trình bày như một tính năng “an toàn”, nhưng vẫn cần xem xét mức độ cần thiết, nguy cơ bị lạm dụng, khả năng tắt hoặc giới hạn và ảnh hưởng đến quyền riêng tư của trẻ.
+Support needs do not mean children must undergo unlimited surveillance. For instance, continuous location sharing with all family members may be framed as a “safety” feature, yet still requires examining necessity, abuse risk, ability to turn off or limit, and impact on the child's privacy.
 
-### 3.2. Độ tuổi và vai trò của người đại diện phụ thuộc quy định áp dụng
+### 3.2. Age thresholds and representative roles depend on applicable regulations
 
-Các hệ thống pháp luật có thể đặt **ngưỡng tuổi, nghĩa vụ thông tin, điều kiện đồng ý, vai trò của cha mẹ/người giám hộ và cơ chế thực hiện quyền** khác nhau, tùy nơi cung cấp dịch vụ, nơi ở của người dùng, loại hoạt động và dữ liệu. Không nên hardcode một ngưỡng tuổi toàn cầu hoặc mặc định mọi trường hợp đều cần một chữ ký của phụ huynh.
+Legal systems may set different **age thresholds, information duties, consent conditions, parental/guardian roles, and rights-exercising mechanisms**, depending on where the service is offered, where users live, and the types of activity and data. Do not hardcode a global age threshold or assume every case simply requires a parent's signature.
 
-Khi thiết kế sản phẩm, cần xác định:
+When designing a product, determine:
 
-1. Quy định nào áp dụng đối với trẻ và hoạt động xử lý cụ thể?
-2. Khi nào trẻ được tự quyết, khi nào cần người có thẩm quyền đại diện, và khi nào cần kết hợp các yếu tố khác?
-3. Có phương thức xác minh độ tuổi hoặc tư cách đại diện **tương xứng** với rủi ro mà không thu thập quá mức không?
-4. Những thông tin nào phải được giải thích trực tiếp cho trẻ bằng ngôn ngữ phù hợp?
-5. Cách giải quyết yêu cầu của người đại diện có làm lộ dữ liệu hoặc gây nguy hiểm cho trẻ trong tình huống xung đột lợi ích không?
+1. Which regulations apply to children and the specific processing activity?
+2. When can children decide for themselves, when is an authorized representative needed, and when must other factors be combined?
+3. Is there an age-verification or representative-status check **proportionate** to risk without excessive collection?
+4. Which information must be explained directly to children in suitable language?
+5. Might fulfilling a representative's request expose data or endanger the child in conflict-of-interest situations?
 
-**Quan trọng:** Xác minh có người đại diện, thu được sự đồng ý (khi cần) và xử lý dữ liệu một cách phù hợp là **ba nhiệm vụ khác nhau**. Một bước xác nhận danh nghĩa không tự cho phép mọi hoạt động thu thập, theo dõi hay sử dụng cho mục đích quảng cáo.
+**Important:** Verifying a representative, obtaining consent (when required), and processing data appropriately are **three separate tasks**. A nominal confirmation step does not automatically authorize all collection, tracking, or advertising uses.
 
-### 3.3. Quyền riêng tư thay đổi khi trẻ lớn lên
+### 3.3. Privacy needs change as children grow up
 
-Trẻ trưởng thành dần và có nhu cầu riêng tư khác nhau theo lứa tuổi. Một hệ thống có thể cần xem lại lựa chọn, quyền truy cập của người đại diện và dữ liệu đã thu trước đó khi người dùng chuyển sang nhóm tuổi mới hoặc đủ điều kiện tự quản lý tài khoản theo quy định áp dụng.
+Children mature over time and have different privacy needs by age group. A system may need to revisit prior choices, representative access rights, and previously collected data when a user transitions to a new age tier or becomes eligible to self-manage their account under applicable rules.
 
-Ví dụ: thay vì để mặc định phụ huynh luôn nhìn thấy mọi cuộc trò chuyện của người dùng từ lúc nhỏ đến khi trưởng thành, hệ thống cần có thiết kế xem xét lại quyền xem, thông báo và quản lý dữ liệu phù hợp với độ tuổi, nhu cầu an toàn và nghĩa vụ pháp lý. Không nên suy đoán rằng đạt một mốc tuổi sẽ tự động đòi hỏi xóa mọi dữ liệu hoặc chuyển mọi quyền; quyết định phải gắn với loại dữ liệu và quy định cụ thể.
+For example, instead of letting parents by default view every conversation of a user from childhood into adulthood, the system needs a design that reviews viewing permissions, notices, and data management suited to age, safety needs, and legal obligations. Do not assume reaching a certain age milestone automatically requires deleting all data or transferring all rights; decisions must tie to specific data types and rules.
 
-## 4. Rủi ro quyền riêng tư đặc thù
+## 4. Specific privacy risks
 
-### 4.1. Theo dõi, lập hồ sơ và suy luận
+### 4.1. Tracking, profiling, and inference
 
-Lịch sử xem video, kết quả học tập, thời gian hoạt động, tương tác xã hội và vị trí có thể tạo ra chân dung sâu về thói quen, tâm lý hoặc hoàn cảnh gia đình. Việc suy luận từ dữ liệu có thể sai, thiên lệch hoặc gây tác động lâu dài khi được dùng để xếp loại, đề xuất nội dung, hạn chế cơ hội hay nhắm mục tiêu quảng cáo.
+Video watch history, academic results, active hours, social interactions, and location can paint a deep portrait of habits, psychology, or family circumstances. Inferences from data can be wrong, biased, or cause lasting effects when used to rank, recommend content, limit opportunities, or target ads.
 
-Ví dụ, một ứng dụng học tập gắn nhãn “thiếu tập trung” cho học sinh chỉ vì các em làm bài lúc đêm muộn. Kết luận đó có thể bỏ qua việc dùng chung thiết bị, điều kiện mạng hoặc thời gian chăm sóc gia đình. Lưu và chia sẻ nhãn suy luận cùng danh tính có thể tạo ra rủi ro vượt xa dữ liệu gốc.
+For example, a learning app labels students “lacking focus” simply because they do assignments late at night. That conclusion may ignore shared devices, network conditions, or family caregiving hours. Storing and sharing inferred labels alongside identity can create risks far beyond the raw data.
 
-### 4.2. Thiết kế gây áp lực hoặc thao túng lựa chọn
+### 4.2. Pressuring or manipulative choice design
 
-Các giao diện sử dụng đồng hồ đếm ngược, nút từ chối khó tìm, thuật ngữ khó hiểu hoặc phần thưởng để đổi lấy dữ liệu có thể làm suy giảm khả năng lựa chọn có ý nghĩa. Trẻ em và người khó tiếp cận thông tin có thể chịu tác động rõ hơn.
+Interfaces using countdown timers, hard-to-find decline buttons, confusing wording, or rewards in exchange for data can undermine meaningful choice. Children and people facing information barriers may feel this impact more acutely.
 
-Ví dụ: nút “Đồng ý chia sẻ vị trí mọi lúc” nổi bật, còn lựa chọn “Chỉ khi dùng tính năng” bị ẩn trong nhiều lớp cài đặt. Cách bố trí này có thể khiến người dùng cho phép xử lý rộng hơn nhu cầu thực tế. Thiết kế phù hợp là đưa ra lựa chọn rõ ràng, công bằng, phù hợp mục đích và dễ thay đổi khi quy định cho phép.
+For example: a prominent “Agree to share location at all times” button while “Only while using feature” is buried across several settings layers. Such layout can push users into allowing broader processing than actually needed. Proper design provides clear, fair, purpose-aligned choices that are easy to change when rules allow.
 
-### 4.3. Tiết lộ thông tin làm tăng nguy cơ ngoài đời thực
+### 4.3. Information disclosure increasing real-world harm
 
-Việc công khai danh sách học sinh, vị trí, lịch học, ảnh nhận diện, người thân hoặc thông tin liên hệ có thể tạo rủi ro bị quấy rối, dụ dỗ, lừa đảo hoặc bị theo dõi. Với người đang chịu bạo lực, địa chỉ tạm trú hoặc tên người hỗ trợ cũng có thể là dữ liệu đặc biệt nguy hiểm nếu lộ cho sai người.
+Publishing student lists, locations, class schedules, identifiable photos, relatives, or contact info can create risks of harassment, grooming, scams, or stalking. For people experiencing violence, shelter addresses or support worker names can also be especially dangerous if exposed to the wrong person.
 
-**Tình huống:** Một ứng dụng an toàn gửi email có nội dung “Yêu cầu hỗ trợ bạo lực gia đình của bạn đã được ghi nhận” đến hộp thư mà người dùng chia sẻ với người khác. Hệ thống có thể không bị xâm nhập nhưng chính nội dung và kênh thông báo đã tạo rủi ro. Cần xem xét **an toàn của kênh liên hệ** và quyền riêng tư của người dùng trước khi gửi thông báo nhạy cảm.
+**Scenario:** A safety app sends an email saying “Your domestic violence support request has been logged” to an inbox the user shares with someone else. The system may not have been breached, yet the message content and notification channel itself created risk. **Communication channel safety** and user privacy must be examined before sending sensitive notifications.
 
-### 4.4. Phân biệt đối xử và loại trừ
+### 4.4. Discrimination and exclusion
 
-Dữ liệu về khuyết tật, hoàn cảnh kinh tế, bệnh lý, ngôn ngữ hoặc năng lực học tập có thể bị dùng để đưa ra quyết định ảnh hưởng đến người dùng. Ngay cả khi mô hình dự đoán không sử dụng trực tiếp dữ liệu nhạy cảm, các biến đại diện như khu vực sinh sống, loại thiết bị và thời gian trực tuyến vẫn có thể tạo ra tác động bất công.
+Data about disability, economic status, medical conditions, language, or learning ability can be used to make decisions affecting users. Even when predictive models do not directly use sensitive data, proxy variables like neighborhood, device type, and online hours can still produce unfair impacts.
 
-Khi thiết kế phân loại hoặc quyết định tự động có hệ quả đáng kể, cần đánh giá dữ liệu đầu vào, chất lượng, khả năng giải thích, cơ chế phản hồi và tác động với từng nhóm; không nên coi đầu ra của mô hình là sự thật chắc chắn về một cá nhân.
+When designing profiling or automated decisions with significant consequences, evaluate input data, quality, explainability, feedback mechanisms, and impact across groups; do not treat model outputs as certain truth about an individual.
 
-## 5. Phạm vi dữ liệu cần rà soát
+## 5. Scope of data to review
 
-Dữ liệu của trẻ em và nhóm dễ bị tổn thương không chỉ gồm tên, ngày sinh hoặc hồ sơ sức khỏe. Cần xem xét cả **dữ liệu phát sinh, dữ liệu suy luận và dữ liệu liên quan đến người khác**.
+Data of children and vulnerable groups does not consist only of names, birth dates, or health records. **Generated data, inferred data, and data relating to others** must also be reviewed.
 
-| Loại dữ liệu | Ví dụ | Tác động có thể xảy ra |
-| --- | --- | --- |
-| Định danh và liên hệ | Họ tên, ảnh chân dung, số điện thoại, mã học sinh, email người giám hộ | Dễ liên kết hồ sơ và định vị người; bị liên hệ ngoài ý muốn |
-| Tuổi và thông tin gia đình | Ngày sinh, tuổi, quan hệ đại diện, địa chỉ gia đình | Xác định trẻ và thành viên liên quan; suy ra hoàn cảnh gia đình |
-| Vị trí, thời gian, lịch trình | GPS, địa điểm trường học, lịch đi lại, thời gian có mặt | Lộ thói quen và vị trí an toàn của người dùng |
-| Nội dung giao tiếp | Tin nhắn, ghi âm, hình ảnh, nội dung yêu cầu hỗ trợ | Có thể tiết lộ thông tin của nhiều người, cả thông tin rất riêng tư |
-| Hành vi và hồ sơ học tập | Thời gian sử dụng, kết quả học, lịch sử xem, phản hồi của giáo viên | Suy luận về năng lực, hành vi, trạng thái cảm xúc hoặc hoàn cảnh cá nhân |
-| Dữ liệu sức khỏe và hỗ trợ | Nhu cầu tiếp cận, điều kiện sức khỏe, các hỗ trợ được cung cấp | Rủi ro kỳ thị, tiết lộ điều kiện cá nhân hoặc sử dụng sai mục đích |
-| Dữ liệu kỹ thuật | IP, cookie, mã thiết bị, ID quảng cáo, log | Theo dõi và liên kết hoạt động dù hồ sơ không hiển thị họ tên |
-| Kết quả suy luận | Phân nhóm rủi ro, dự đoán năng lực, nhãn hành vi | Có thể sai lệch, khó phản đối và tạo ảnh hưởng dài hạn |
+| Data category | Examples | Potential impact |
+|---|---|---|
+| Identity and contact | Full name, portrait photo, phone number, student ID, guardian email | Easy profile linking and locating individuals; unwanted contact |
+| Age and family info | Date of birth, age, representative relationship, family address | Identifying children and related members; inferring family circumstances |
+| Location, time, schedule | GPS, school location, travel schedule, presence timestamps | Exposing routines and safe locations of users |
+| Communication content | Messages, audio recordings, images, support request contents | May disclose info about multiple people, including very private info |
+| Behavioral and learning records | Usage duration, learning results, watch history, teacher feedback | Inferences about ability, behavior, emotional state, or personal circumstances |
+| Health and support data | Accessibility needs, health conditions, provided accommodations | Risk of stigma, exposing personal conditions, or misuse |
+| Technical data | IP, cookies, device ID, advertising ID, logs | Tracking and linking activity even when profile hides full name |
+| Inferred results | Risk tiering, ability predictions, behavioral labels | May be inaccurate, hard to contest, and create long-term effects |
 
-**Lưu ý:** Một dữ liệu có thể không nhạy cảm khi đứng riêng nhưng trở nên nhạy cảm khi kết hợp với danh tính hoặc hoàn cảnh. Ví dụ, “điểm hẹn lúc 17 giờ” trong ứng dụng thông thường khác với cùng thông tin trong dịch vụ hỗ trợ người đang phải tìm nơi trú ẩn an toàn.
+**Note:** A piece of data may be non-sensitive in isolation yet become sensitive when combined with identity or context. For instance, “meeting point at 5 PM” in an ordinary app differs from the same detail in a service helping someone find a safe shelter.
 
-## 6. Privacy by Design cho trẻ em và nhóm dễ bị tổn thương
+## 6. Privacy by Design for children and vulnerable groups
 
-### 6.1. Thiết kế từ mục đích và nhu cầu thực tế
+### 6.1. Designing from purpose and actual need
 
-Một tính năng cần được đánh giá trước khi phát triển: phục vụ ai, lợi ích gì, có cần nhận diện từng người không, có giải pháp ít dữ liệu hơn không, dữ liệu sẽ lưu và chuyển đến đâu? Bảo vệ quyền riêng tư phải hiện diện ở yêu cầu sản phẩm, mô hình dữ liệu, kiến trúc, giao diện và vận hành.
+A feature must be evaluated before development: whom does it serve, what benefit does it bring, does it require identifying individuals, is there a lower-data solution, and where will data be stored and transferred? Privacy protection must exist across product requirements, data models, architecture, UI, and operations.
 
-| Nhu cầu | Thu thập có thể quá mức | Lựa chọn giảm rủi ro |
-| --- | --- | --- |
-| Xác nhận người dùng thuộc nhóm tuổi phù hợp | Lưu ảnh giấy tờ cho mọi tài khoản | Đánh giá phương thức xác minh tuổi tương xứng; chỉ lưu kết quả/trạng thái tối thiểu nếu đủ |
-| Cung cấp bài luyện tập cá nhân | Ghi mọi thao tác và định danh bền vững cho nhiều mục đích | Chỉ lưu tiến độ cần thiết; giới hạn phân tích và thời hạn lưu |
-| Đảm bảo học sinh nhận được thông báo lớp | Gửi công khai danh sách email/điện thoại cả lớp | Dùng kênh riêng, tránh lộ danh sách người nhận |
-| Hỗ trợ người dùng khuyết tật | Bắt buộc khai báo chẩn đoán y khoa chi tiết | Cho phép chọn chức năng hỗ trợ tiếp cận mà không cần lưu nguyên nhân y tế khi không cần |
-| Cung cấp hỗ trợ khẩn cấp | Theo dõi vị trí liên tục mọi lúc | Xác định dữ liệu và thời điểm cần thiết; tránh lưu lịch sử chi tiết khi không phù hợp |
+| Need | Potentially excessive collection | Risk-reducing option |
+|---|---|---|
+| Confirm user is in an eligible age group | Storing ID photos for all accounts | Evaluate proportionate age verification; store only minimal result/status if sufficient |
+| Provide personalized practice exercises | Logging every interaction with a persistent ID for multiple purposes | Store only needed progress; restrict analytics and retention periods |
+| Ensure students receive class notices | Broadcasting the whole class email/phone list | Use private channels, avoiding exposing recipient lists |
+| Support users with disabilities | Requiring detailed medical diagnosis disclosure | Let users pick accessibility features without storing medical causes when unnecessary |
+| Provide emergency support | Continuous location tracking at all times | Identify needed data and timing; avoid storing detailed history when inappropriate |
 
-### 6.2. Mặc định có lợi cho quyền riêng tư
+### 6.2. Privacy-protective defaults
 
-Đối với sản phẩm có trẻ em, nên thiết kế các mặc định hạn chế việc công khai hồ sơ, liên hệ từ người lạ, chia sẻ vị trí, theo dõi hành vi hoặc cá nhân hóa không cần thiết. Mức độ và các lựa chọn cụ thể phải căn cứ loại dịch vụ, yêu cầu an toàn và quy định áp dụng.
+For products involving children, defaults should restrict public profiles, contact from strangers, location sharing, behavioral tracking, or unnecessary personalization. Specific levels and options must rest on service type, safety requirements, and applicable regulations.
 
-Các cơ chế thiết kế có ích:
+Helpful design mechanisms:
 
-- Chỉ thu thập dữ liệu cần cho tính năng được sử dụng; tránh bật thu thập phụ trợ ngay từ khi tạo tài khoản.
-- Giới hạn khả năng tìm kiếm hồ sơ, hiển thị thông tin liên hệ và liên kết với mạng xã hội.
-- Thông báo khi một lựa chọn sẽ mở rộng việc chia sẻ; tránh làm khó việc từ chối hoặc thay đổi lựa chọn.
-- Tách dữ liệu phục vụ chức năng cốt lõi khỏi dữ liệu phục vụ thống kê, tiếp thị hoặc nghiên cứu khi phù hợp.
-- Giảm độ chính xác, tần suất và thời gian lưu của dữ liệu vị trí, thiết bị và hành vi nếu công việc không cần độ chi tiết cao.
+- Collect only data needed for the feature being used; avoid turning on auxiliary collection right at account creation.
+- Restrict profile discoverability, contact info display, and social network linking.
+- Notify when a choice expands sharing; avoid making refusal or changing choices difficult.
+- Separate data for core functionality from data for statistics, marketing, or research when appropriate.
+- Reduce precision, frequency, and retention of location, device, and behavioral data if the task does not need high granularity.
 
-**Mặc định riêng tư không đồng nghĩa với tắt mọi chức năng an toàn.** Ví dụ tính năng phát hiện nguy cơ hoặc liên hệ người hỗ trợ có thể cần xử lý dữ liệu nhất định, nhưng phải có mục đích cụ thể, giới hạn phạm vi, trách nhiệm rõ ràng và cơ chế rà soát nguy cơ lạm dụng.
+**Privacy by default does not mean turning off all safety functions.** For example, risk-detection or support-contact features may need to process certain data, but must have a specific purpose, bounded scope, clear accountability, and abuse-review mechanisms.
 
-### 6.3. Kiểm soát theo vai trò, không theo sự tò mò
+### 6.3. Role-based control, not curiosity-based access
 
-Trong nền tảng học tập, giáo viên có thể cần xem tiến độ học tập của lớp phụ trách, nhưng nhân viên tiếp thị không cần danh sách học sinh cùng dữ liệu hành vi chi tiết. Người hỗ trợ kỹ thuật có thể cần biết lỗi hệ thống, nhưng không cần đọc nội dung tin nhắn riêng tư để sửa lỗi giao diện.
+In a learning platform, teachers may need to view learning progress of their assigned class, while marketing staff do not need student lists with detailed behavioral data. Tech support may need system error details, without reading private message contents to fix a UI bug.
 
-Áp dụng **quyền tối thiểu**, phân tách vai trò, hạn chế truy vấn diện rộng, ghi dấu truy cập phù hợp và rà soát quyền khi người dùng đổi lớp, nghỉ học, kết thúc quan hệ dịch vụ hoặc thay đổi tư cách đại diện. Với dữ liệu có nguy cơ gây hại lớn nếu bị tiết lộ, nên xem xét kiểm soát truy cập mạnh hơn và quy trình phê duyệt truy cập ngoại lệ.
+Apply **least privilege**, role separation, broad-query restrictions, appropriate access logging, and access reviews when users change classes, leave school, end service relationships, or change representative status. For data carrying high harm risk if disclosed, consider stronger access controls and exception-approval workflows.
 
-## 7. Xác định tuổi và quyền đại diện một cách tương xứng
+## 7. Determining age and representation authority proportionately
 
-### 7.1. Phân biệt các nhiệm vụ
+### 7.1. Distinguishing tasks
 
-| Nhiệm vụ | Câu hỏi | Rủi ro khi thực hiện không phù hợp |
-| --- | --- | --- |
-| **Ước lượng/xác định nhóm tuổi** | Dịch vụ có cần biết người dùng thuộc nhóm tuổi nào để áp dụng tính năng và bảo vệ phù hợp? | Thu ngày sinh hoặc giấy tờ đầy đủ không cần thiết; nhận diện sai độ tuổi |
-| **Xác minh tư cách đại diện** | Người xác nhận có quyền đại diện cho trẻ trong hoạt động đó không? | Người giả mạo có được quyền xem hoặc quyết định dữ liệu của trẻ |
-| **Quản lý đồng ý khi áp dụng** | Ai có thẩm quyền quyết định, cho mục đích nào, bằng cách nào và có thể rút lại ra sao? | Đồng ý không hợp lệ, mơ hồ hoặc bị dùng cho mục đích ngoài phạm vi |
-| **Thông tin và tham gia của trẻ** | Trẻ có được giải thích và có kênh nêu ý kiến phù hợp không? | Chỉ chú ý người lớn mà bỏ qua trải nghiệm và quyền riêng tư của trẻ |
-| **Quyết định mức độ truy cập** | Người đại diện được xem dữ liệu nào, trong thời gian và bối cảnh nào? | Lộ thông tin riêng tư hoặc làm tăng nguy cơ đối với trẻ |
+| Task | Question | Risk when done improperly |
+|---|---|---|
+| **Estimating / determining age group** | Does the service need to know a user's age tier to apply suitable features and protections? | Unnecessarily collecting full birth date or ID docs; misidentifying age |
+| **Verifying representative status** | Does the confirming person have authority to represent the child in that activity? | Impersonators gaining access or decision power over the child's data |
+| **Managing consent when applicable** | Who has authority to decide, for what purpose, how, and how can it be withdrawn? | Invalid, vague consent or use for out-of-scope purposes |
+| **Informing and involving the child** | Is the child given explanations and a suitable channel to express views? | Focusing only on adults while ignoring the child's experience and privacy |
+| **Deciding access level** | Which data may the representative view, for how long, and in what context? | Exposing private info or increasing risks to the child |
 
-Không có phương pháp xác minh độ tuổi phù hợp cho mọi dịch vụ. Chẳng hạn, một trang cung cấp nội dung học tập phổ thông có thể có mức rủi ro khác với dịch vụ xử lý dữ liệu sức khỏe hoặc liên quan đến giao tiếp riêng tư giữa người chưa thành niên với người lạ. Phương thức xác minh cần được lựa chọn theo mức rủi ro và yêu cầu pháp lý áp dụng.
+No single age-verification method fits every service. For example, a general educational content site carries a different risk level than a service processing health data or involving private communications between minors and strangers. Verification methods must be chosen based on risk level and applicable legal requirements.
 
-### 7.2. Không biến bước xác minh thành nguồn thu thập mới
+### 7.2. Do not turn verification into a new collection source
 
-Nếu dịch vụ chỉ cần biết người dùng thuộc nhóm tuổi cho phép, việc yêu cầu tất cả người dùng tải ảnh toàn bộ giấy tờ có thể tạo rủi ro lưu trữ mới. Hãy đánh giá phương thức xác nhận thuộc nhóm tuổi, dịch vụ xác minh đáng tin cậy hoặc dấu hiệu được xác minh theo nguyên tắc tối thiểu hóa, tùy bối cảnh và quy định.
+If a service only needs to know a user is within an allowed age group, requiring everyone to upload full ID document photos can create new storage risks. Evaluate age-tier confirmation methods, trusted verification services, or verified tokens following minimization principles, depending on context and regulations.
 
-Nếu bắt buộc xử lý tài liệu chứng minh, phải giới hạn trường, người có quyền, thời hạn, khả năng sử dụng lại và dữ liệu nhận lại từ nhà cung cấp. Dữ liệu liên quan đến phụ huynh/người giám hộ cũng là dữ liệu cá nhân cần được bảo vệ, không phải dữ liệu “miễn phí” vì dùng để bảo vệ trẻ.
+If processing proof documents is mandatory, restrict fields, authorized viewers, retention period, reuse, and data returned from vendors. Data relating to parents/guardians is also personal data requiring protection, not “free” data merely because it is used to protect children.
 
-### 7.3. Minh họa luồng quyết định, không phải luật độ tuổi
+### 7.3. Illustrative decision flow, not an age law
 
 ```mermaid
 flowchart TD
-    A[Thiết kế chức năng xử lý dữ liệu] --> B{Có cần xác định nhóm tuổi?}
-    B -- Không --> C[Tránh thu tuổi nếu không cần]
-    B -- Có --> D[Đánh giá mức rủi ro và quy định áp dụng]
-    D --> E[Chọn cách xác định tuổi tối thiểu]
-    E --> F{Có yêu cầu đại diện hoặc đồng ý?}
-    F -- Có --> G[Xác minh phù hợp và quản lý phạm vi quyết định]
-    F -- Không --> H[Áp dụng kiểm soát theo nhóm tuổi và mục đích]
+    A[Design data processing feature] --> B{Need to determine age group?}
+    B -- No --> C[Avoid collecting age if unneeded]
+    B -- Yes --> D[Assess risk level and applicable rules]
+    D --> E[Choose minimal age-determination method]
+    E --> F{Representative or consent required?}
+    F -- Yes --> G[Verify appropriately and manage decision scope]
+    F -- No --> H[Apply controls by age group and purpose]
     G --> H
-    C --> I[Rà soát minh bạch, quyền và bảo mật]
+    C --> I[Review transparency, rights, and security]
     H --> I
 ```
 
-**Không suy ra ngưỡng tuổi hoặc yêu cầu xin phép cụ thể từ sơ đồ.** Tổ chức phải xác định nghĩa vụ thực tế tại nơi và trong hoạt động xử lý liên quan. Quan trọng là giảm dữ liệu ngay từ khâu xác minh và xem xét lại khi chức năng, điều kiện hoặc độ tuổi thay đổi.
+**Do not infer specific age thresholds or permission requirements from the diagram.** The organization must determine actual obligations in the relevant jurisdiction and processing activity. What matters is minimizing data right at verification and revisiting when features, conditions, or age change.
 
-## 8. Minh bạch, khả năng tiếp cận và lựa chọn có ý nghĩa
+## 8. Transparency, accessibility, and meaningful choice
 
-### 8.1. Thông báo nhiều tầng và phù hợp người đọc
+### 8.1. Layered notices suited to the reader
 
-Một bản chính sách dài không đủ nếu người dùng không hiểu thông tin cốt lõi. Nên cung cấp lời giải thích ngắn ngay tại điểm thu thập, kèm đường dẫn đến mô tả chi tiết khi cần. Với trẻ em, sử dụng câu ngắn, ví dụ cụ thể, biểu tượng rõ nghĩa; với người gặp rào cản tiếp cận, hỗ trợ phương thức đọc và thao tác phù hợp.
+A long policy document is insufficient if users do not grasp core information. Provide short explanations right at collection points, with links to detailed descriptions when needed. For children, use short sentences, concrete examples, and clear icons; for people with accessibility barriers, support suitable reading and interaction methods.
 
-Ví dụ khi ứng dụng yêu cầu vị trí để gợi ý điểm học gần nhất:
+Example when an app requests location to suggest the nearest study center:
 
-> “Ứng dụng dùng vị trí hiện tại để tìm điểm học gần bạn. Bạn có thể nhập địa điểm bằng tay. Chúng tôi không cần lưu lịch sử vị trí để hiển thị kết quả này.”
+> “The app uses your current location to find the closest study center. You can enter a location manually. We do not need to save location history to display this result.”
 
-Lời giải thích cần phản ánh **chính xác cách hệ thống hoạt động**. Nếu nhà cung cấp bản đồ, SDK hoặc log vẫn ghi IP/vị trí, nhóm sản phẩm cần đánh giá và phản ánh phù hợp trong thông tin công bố; không hứa “không lưu” khi chưa kiểm chứng toàn bộ luồng.
+Explanations must reflect **how the system actually operates**. If map providers, SDKs, or logs still record IP/location, the product team must evaluate and reflect that accurately in disclosures; never promise “not stored” without verifying the entire flow.
 
-### 8.2. Tạo các lựa chọn công bằng
+### 8.2. Creating fair choices
 
-- Nút đồng ý và không đồng ý với mục đích phụ trợ phải dễ thấy, dễ hiểu và thao tác phù hợp với yêu cầu áp dụng.
-- Không gộp nhiều mục đích khác nhau thành một lựa chọn khiến người dùng khó biết đang cho phép điều gì.
-- Cung cấp đường dẫn dễ tìm để xem, thay đổi lựa chọn và thực hiện quyền theo quy định.
-- Tránh dùng áp lực, phần thưởng không phù hợp hoặc câu chữ gây sợ hãi để thúc đẩy chia sẻ dữ liệu ngoài nhu cầu.
-- Khi quyết định ảnh hưởng đáng kể đến trẻ hoặc người phụ thuộc, cần xem xét cách giải thích và hỗ trợ phản hồi thích hợp.
+- Agree and decline buttons for secondary purposes must be visible, understandable, and operable in line with applicable requirements.
+- Do not bundle distinct purposes into a single choice that obscures what the user is permitting.
+- Provide easy-to-find paths to view, change choices, and exercise rights under regulations.
+- Avoid using pressure, inappropriate rewards, or fear-inducing wording to push data sharing beyond need.
+- When decisions significantly affect children or dependents, consider suitable explanations and feedback support.
 
-### 8.3. Tiếp cận không đồng nghĩa với thu thập chẩn đoán
+### 8.3. Accessibility does not mean collecting diagnoses
 
-Cho phép phóng to chữ, sử dụng bàn phím, trình đọc màn hình, phụ đề, bản dịch hoặc cách xác thực thay thế có thể giúp nhiều người thực hiện quyền. Không nên mặc định đòi người dùng tải hồ sơ y tế chỉ để bật một tùy chọn giao diện tiếp cận mà chức năng không cần dữ liệu đó.
+Allowing larger text, keyboard navigation, screen readers, captions, translations, or alternative authentication helps many people exercise rights. Do not by default demand medical records just to toggle a UI accessibility option that does not require such data.
 
-## 9. Quản lý toàn bộ vòng đời dữ liệu
+## 9. Managing the entire data lifecycle
 
-| Giai đoạn | Quyết định về privacy | Biện pháp thực hành |
-| --- | --- | --- |
-| **Xác định mục đích** | Mục đích có lợi ích rõ ràng và tương xứng với tác động đối với trẻ/nhóm dễ bị tổn thương không? | Viết mục đích, dữ liệu cần thiết, phương án giảm dữ liệu và người chịu trách nhiệm |
-| **Thu thập** | Ai được hỏi dữ liệu, ai có thẩm quyền quyết định, có cách ít xâm lấn hơn không? | Thu đúng trường, thời điểm và nhóm người dùng; thông báo dễ hiểu; xác minh tương xứng |
-| **Sử dụng và suy luận** | Dữ liệu có bị dùng để xếp hạng, lập hồ sơ hoặc dự đoán ngoài mục đích ban đầu không? | Giới hạn mục đích, hạn chế liên kết dữ liệu, đánh giá tác động của suy luận |
-| **Truy cập** | Ai cần xem thông tin định danh, nhạy cảm hoặc riêng tư? | Phân quyền theo vai trò, kiểm tra truy cập, giám sát truy vấn và xuất dữ liệu |
-| **Chia sẻ** | Đối tác có cần nhận dữ liệu cá nhân, độ chi tiết và thời gian bao lâu? | Giảm trường, giới hạn sử dụng lại, đánh giá đối tác và trách nhiệm với yêu cầu/sự cố |
-| **Lưu giữ** | Có cần giữ đến khi trẻ trưởng thành hoặc sau khi kết thúc dịch vụ không? | Thời hạn theo mục đích/nghĩa vụ; rà soát, tự động hết hạn và bảo vệ bản sao |
-| **Xóa/ẩn danh** | Dữ liệu nào có thể xóa hoặc giảm khả năng nhận diện khi không còn cần? | Xóa theo luồng, quản lý log, kho phân tích, sao lưu và dữ liệu ở bên nhận |
-| **Thực hiện quyền** | Người dùng có thể nêu yêu cầu an toàn, dễ tiếp cận, không bị lộ thông tin không? | Xác minh tương xứng, xử lý theo quy định, hỗ trợ thay thế khi khó thao tác |
+| Stage | Privacy decision | Practical measures |
+|---|---|---|
+| **Purpose specification** | Does the purpose have clear benefit and proportionality to impact on children/vulnerable groups? | Document purpose, needed data, data-reduction options, and owners |
+| **Collection** | Whom is data asked from, who has authority to decide, is there a less intrusive way? | Collect right fields, timing, and user groups; clear notices; proportionate verification |
+| **Use and inference** | Is data used to rank, profile, or predict beyond original purpose? | Purpose limitation, restricting data linkage, impact review of inferences |
+| **Access** | Who needs to view identifying, sensitive, or private info? | Role-based permissions, access reviews, query and export monitoring |
+| **Sharing** | Do partners need personal data, at what granularity, and for how long? | Minimize fields, restrict reuse, vet partners and obligations for requests/incidents |
+| **Retention** | Does it need to be kept until adulthood or after service ends? | Purpose/obligation-based periods; reviews, auto-expiry, and copy protection |
+| **Deletion / anonymization** | Which data can be deleted or de-identified when no longer needed? | Flow-based deletion, managing logs, analytics stores, backups, and recipient data |
+| **Exercising rights** | Can users submit requests safely, accessibly, without exposing info? | Proportionate verification, compliant handling, alternative support when hard to operate |
 
-### 9.1. Chia sẻ dữ liệu với nhà trường, phụ huynh và đối tác
+### 9.1. Sharing data with schools, parents, and partners
 
-Hãy tách bạch các vai trò: nhà trường cần dữ liệu nào để dạy và quản lý lớp? Người đại diện cần dữ liệu nào để thực hiện trách nhiệm hợp pháp? Nhà cung cấp phân tích cần trường nào để thống kê? Không nên suy ra rằng vì dữ liệu liên quan đến trẻ, **mọi bên liên quan tới trẻ đều có quyền xem mọi bản ghi**.
+Separate the roles: what data does the school need to teach and manage classes? What data does the representative need to fulfill legal responsibilities? What fields does the analytics vendor need for statistics? Do not assume that because data relates to a child, **every party connected to the child has the right to view every record**.
 
-Đặc biệt chú ý dữ liệu giao tiếp riêng tư, thông tin tư vấn, báo cáo nguy cơ, nhu cầu hỗ trợ và tình huống có xung đột giữa người dùng với người đại diện. Cần thiết kế quy trình xem xét quyền truy cập, xác minh người yêu cầu và xử lý trường hợp an toàn của trẻ bị đe dọa, theo luật và quy trình bảo vệ phù hợp.
+Pay special attention to private communications, counseling info, risk reports, support needs, and conflicts between users and representatives. Design processes to review access, verify requesters, and handle situations where a child's safety is threatened, per appropriate laws and safeguarding procedures.
 
-**Ví dụ:** Công cụ báo cáo học tập gửi biểu đồ tổng hợp tiến độ của cả lớp cho quản trị viên có thể đủ cho mục tiêu quản trị. Việc gửi toàn bộ tin nhắn riêng của học sinh, dữ liệu vị trí và hồ sơ gia đình cho nhà cung cấp báo cáo thường đòi hỏi lý do và đánh giá riêng, không thể coi là cần thiết chỉ vì đối tác đã ký thỏa thuận bảo mật.
+**Example:** A learning reporting tool sending class-wide aggregated progress charts to admins may suffice for administration. Sending all student private messages, location data, and family profiles to a reporting vendor typically requires separate justification and assessment, and cannot be deemed necessary merely because the partner signed an NDA.
 
-### 9.2. Lưu giữ: tránh lưu dữ liệu cả tuổi thơ theo mặc định
+### 9.2. Retention: avoid keeping an entire childhood of data by default
 
-Dữ liệu có thể tích lũy qua nhiều năm: bài làm, ảnh, bản ghi lớp học, đánh giá hành vi, vị trí, nhật ký tương tác và danh sách người đại diện. Việc giữ lâu có thể làm tăng khả năng kết hợp hồ sơ và hậu quả nếu lộ hoặc được sử dụng ngoài mục đích.
+Data can accumulate over years: assignments, photos, class recordings, behavioral evaluations, locations, interaction logs, and representative lists. Long retention increases profile-combining capability and consequences if leaked or misused.
 
-Thiết kế chính sách lưu giữ cần ghi rõ **loại dữ liệu → mục đích → điều kiện/thời hạn cần giữ → hệ thống/bên nhận → cách xóa hoặc giảm định danh → chủ sở hữu**. Một số hồ sơ có thể phải lưu theo nghĩa vụ hợp pháp; khi đó cần giới hạn mục đích, truy cập và thời hạn, tránh lấy đó làm lý do lưu mọi dữ liệu vô thời hạn.
+Retention policy design should specify **data category → purpose → retention condition/period → systems/recipients → deletion or de-identification method → owner**. Some records may have to be retained under legal obligations; in such cases limit purpose, access, and period rather than using it as a pretext to keep all data indefinitely.
 
-### 9.3. Xóa và bản sao
+### 9.3. Deletion and copies
 
-Xóa dữ liệu khỏi màn hình chưa bảo đảm dữ liệu đã biến mất khỏi cơ sở dữ liệu, báo cáo, công cụ hỗ trợ, log, kho lưu trữ, sao lưu hoặc hệ thống nhà cung cấp. Cần có bản đồ luồng dữ liệu và quy trình hết hạn/xóa phù hợp với khả năng kỹ thuật và nghĩa vụ áp dụng. Đối với bản sao lưu có chu kỳ, cần bảo vệ, giới hạn sử dụng và ngăn dữ liệu bị khôi phục ngoài ý muốn sau khi đã xử lý yêu cầu xóa.
+Deleting data from a screen does not guarantee it has vanished from databases, reports, support tools, logs, archives, backups, or vendor systems. Maintain a data flow map and expiry/deletion workflows aligned with technical capabilities and applicable obligations. For periodic backups, protect, restrict use, and prevent deleted data from being unintentionally restored after fulfilling a deletion request.
 
-Khi một cá nhân chuyển sang nhóm tuổi khác, đổi người giám hộ, rời trường học hoặc ngừng nhận hỗ trợ, phải xem lại quyền truy cập, mục đích, dữ liệu cần giữ và cơ chế xử lý các yêu cầu liên quan.
+When an individual transitions to another age tier, changes guardians, leaves school, or stops receiving support, review access permissions, purposes, data needing retention, and request-handling mechanisms.
 
-## 10. Quyền của chủ thể dữ liệu và tình huống đại diện
+## 10. Data subject rights and representation scenarios
 
-Tùy quy định áp dụng, chủ thể dữ liệu có thể có các quyền được thông tin, truy cập, chỉnh sửa, xóa, hạn chế/phản đối xử lý, rút lại đồng ý hoặc các quyền liên quan khác. Quyền nào được áp dụng, điều kiện thực hiện, ngoại lệ và thời hạn giải quyết cần được xác định theo chế độ pháp lý cụ thể.
+Depending on applicable rules, data subjects may have rights to be informed, access, rectification, deletion, restriction/objection to processing, consent withdrawal, or other related rights. Which rights apply, conditions, exceptions, and resolution deadlines must be determined under the specific legal regime.
 
-Đối với trẻ em hoặc người có người đại diện, quy trình phải xác định **ai đang yêu cầu, họ được thực hiện quyền nào, đối với dữ liệu nào, và có giới hạn nào nhằm bảo vệ quyền/lợi ích của người có dữ liệu hay không**. Không mặc định mọi thành viên gia đình hoặc người chăm sóc đều có cùng quyền xem dữ liệu.
+For children or people with representatives, workflows must determine **who is requesting, which rights they may exercise, for which data, and whether limits exist to protect the rights/interests of the person whose data it is**. Do not assume all family members or caregivers share identical viewing rights.
 
-### 10.1. Xác minh vừa đủ, tránh tạo thêm rủi ro
+### 10.1. Sufficient verification without creating new risk
 
-Nếu một người yêu cầu bản sao dữ liệu sức khỏe, gửi dữ liệu cho sai người là nguy cơ lớn. Nhưng buộc mọi người nộp ảnh giấy tờ đầy đủ qua email không an toàn cũng gây rủi ro. Cần lựa chọn phương thức xác minh tương xứng, ưu tiên kênh đã được xác thực khi phù hợp, hạn chế dữ liệu xác minh mới và có phương án thay thế cho người khó thao tác.
+If someone requests a copy of health data, sending it to the wrong person is a major risk. Yet forcing everyone to submit full ID photos over insecure email also creates risk. Select proportionate verification methods, prioritize authenticated channels when appropriate, minimize new verification data, and provide alternatives for people with interaction difficulties.
 
-### 10.2. Quy trình xử lý yêu cầu
+### 10.2. Request handling workflow
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu] --> B[Giải thích và hỗ trợ tiếp cận]
-    B --> C[Xác minh người yêu cầu và quyền đại diện nếu có]
-    C --> D[Phân loại dữ liệu, quyền và điều kiện áp dụng]
-    D --> E{Có rủi ro tiết lộ cho sai người hoặc gây hại?}
-    E -- Có --> F[Chuyển xử lý theo quy trình bảo vệ phù hợp]
-    E -- Không --> G[Thực hiện yêu cầu theo phạm vi hợp lệ]
+    A[Receive request] --> B[Explain and support accessibility]
+    B --> C[Verify requester and representation authority if any]
+    C --> D[Classify data, rights, and applicable conditions]
+    D --> E{Risk of exposing to wrong person or causing harm?}
+    E -- Yes --> F[Escalate to appropriate safeguarding process]
+    E -- No --> G[Fulfill request within valid scope]
     F --> G
-    G --> H[Phản hồi an toàn và ghi nhận xử lý]
+    G --> H[Respond securely and log handling]
 ```
 
-Sơ đồ là một luồng quản trị mẫu. Một số tình huống cần tạm giữ, từ chối một phần hoặc xử lý khẩn theo luật, nghĩa vụ bảo vệ và lợi ích của người liên quan. Không nên để tự động hóa hoàn toàn quyết định quyền truy cập đối với dữ liệu có nguy cơ gây hại nghiêm trọng mà thiếu cơ chế xem xét phù hợp.
+The diagram is a sample governance flow. Some situations require holding, partial refusal, or urgent handling under law, safeguarding duties, and stakeholders' interests. Do not fully automate access decisions for data carrying serious harm risk without appropriate review mechanisms.
 
-### 10.3. Dữ liệu của nhiều chủ thể trong cùng một bản ghi
+### 10.3. Multiple subjects' data in the same record
 
-Một tin nhắn, ghi chú tư vấn hoặc hình ảnh lớp học có thể chứa thông tin của nhiều người. Khi trả lời yêu cầu truy cập/xóa, cần xem xét cả quyền và lợi ích hợp pháp của những người khác; có thể phải che bớt dữ liệu, tách phần hoặc sử dụng phương thức đáp ứng khác theo quy định áp dụng.
+A message, counseling note, or class photo may contain info about multiple people. When answering access/deletion requests, consider the rights and legitimate interests of others; redacting data, splitting sections, or using alternative response methods under applicable rules may be necessary.
 
-## 11. Bảo mật và an toàn cần hỗ trợ quyền riêng tư
+## 11. Security and safety must support privacy
 
-Privacy bao gồm câu hỏi **có nên xử lý dữ liệu, với mục đích gì và trong giới hạn nào**. Security giúp bảo vệ tính bí mật, toàn vẹn và sẵn sàng của thông tin được phép xử lý. Cả hai cần phối hợp, đặc biệt khi dữ liệu có thể khiến một người gặp nguy hiểm nếu lộ hoặc sử dụng sai.
+Privacy asks **whether data should be processed, for what purpose, and within what boundaries**. Security helps protect confidentiality, integrity, and availability of information permitted to be processed. Both must work together, especially when data could endanger someone if leaked or misused.
 
-Các biện pháp quan trọng gồm xác thực và phân quyền theo vai trò, mã hóa phù hợp, quản lý khóa, bảo vệ thiết bị và API, ghi nhật ký an toàn, giới hạn tải xuất, rà soát tài khoản không còn quyền và quy trình phát hiện/ứng phó sự cố. Đồng thời phải giới hạn log, tránh ghi nội dung nhạy cảm không cần thiết và kiểm soát cả những người có quyền hợp lệ về mặt kỹ thuật.
+Key measures include authentication and role-based access control, appropriate encryption, key management, device and API protection, secure logging, export limits, reviewing stale accounts, and incident detection/response processes. Also restrict logs, avoid logging unnecessary sensitive content, and control even technically privileged personnel.
 
-### 11.1. Khi mục tiêu an toàn và quyền riêng tư có vẻ xung đột
+### 11.1. When safety goals and privacy seem to conflict
 
-Ví dụ nền tảng muốn theo dõi liên tục vị trí trẻ để “bảo vệ”. Cần đánh giá rõ tình huống đe dọa nào được giải quyết, độ chính xác và thời gian theo dõi cần thiết, ai được xem, liệu cơ chế có thể bị lạm dụng, có lựa chọn ít xâm lấn hơn, và khi nào phải dừng. Tăng giám sát không tự động đồng nghĩa với tăng an toàn.
+For example, a platform wants continuous child location tracking to “protect” them. Clearly evaluate which threat scenario is addressed, what precision and tracking duration are needed, who can view it, whether the mechanism can be abused, whether less intrusive options exist, and when it must stop. More surveillance does not automatically equal more safety.
 
-Trong một số hoạt động bảo vệ người dùng, tổ chức có thể cần xử lý thông tin nhạy cảm hoặc liên hệ khẩn cấp theo nghĩa vụ và quy trình áp dụng. Tuy nhiên, giải pháp phải **cần thiết, tương xứng, có trách nhiệm giải trình và giới hạn truy cập**, thay vì mở rộng quyền xem dữ liệu một cách chung chung.
+In some user-protection activities, organizations may need to process sensitive info or emergency contacts under applicable obligations and procedures. However, solutions must be **necessary, proportionate, accountable, and access-restricted**, rather than broadly expanding viewing rights.
 
-### 11.2. Ứng phó sự cố cần tính đến tác động đối với con người
+### 11.2. Incident response must account for human impact
 
-Khi có dấu hiệu rò rỉ dữ liệu học sinh hoặc người ở hoàn cảnh nguy hiểm, đánh giá sự cố cần xem xét nội dung nào bị lộ, khả năng nhận diện, nguy cơ bị liên hệ/theo dõi ngoài đời thực và cách thông báo an toàn. Một thông báo gửi sai kênh có thể gây thêm tác hại; người phụ trách an ninh, quyền riêng tư, bảo vệ trẻ em và vận hành cần phối hợp theo tình huống.
+When signs of a leak involving student data or people in danger appear, incident assessment must examine what content was exposed, identifiability, real-world contact/stalking risk, and safe notification methods. A notice sent over the wrong channel can cause further harm; security, privacy, child-safeguarding, and operations leads must coordinate per scenario.
 
-## 12. Đánh giá tác động quyền riêng tư (PIA/DPIA)
+## 12. Privacy Impact Assessment (PIA/DPIA)
 
-**Privacy Impact Assessment (PIA)** giúp nhận diện và giảm tác động đến cá nhân khi thiết kế hoặc thay đổi hoạt động xử lý. Một số chế độ pháp lý yêu cầu hình thức **Data Protection Impact Assessment (DPIA)** hoặc hồ sơ đánh giá tương ứng trong những trường hợp nhất định. Tên gọi, tiêu chí bắt buộc và thời hạn thực hiện phụ thuộc quy định áp dụng; không suy ra chỉ từ việc hệ thống có người dùng là trẻ em.
+A **Privacy Impact Assessment (PIA)** helps identify and reduce impact on individuals when designing or changing processing activities. Some legal regimes require a **Data Protection Impact Assessment (DPIA)** or equivalent assessment record in certain cases. Naming, mandatory criteria, and timing depend on applicable regulations; do not infer them solely from the system having child users.
 
-Khi rà soát xử lý dữ liệu của trẻ em và nhóm dễ bị tổn thương, nên đặt câu hỏi:
+When reviewing processing of children's and vulnerable groups' data, ask:
 
-1. **Mục đích:** Dịch vụ giải quyết nhu cầu gì? Có thiết yếu hoặc khó từ chối không?
-2. **Đối tượng:** Ai bị ảnh hưởng trực tiếp và gián tiếp? Có trẻ em, người phụ thuộc, người khó tiếp cận, người gặp nguy cơ an toàn không?
-3. **Phạm vi:** Thu trường nào, độ chính xác, tần suất, thời gian; có dữ liệu nhạy cảm hoặc suy luận không?
-4. **Quyền và minh bạch:** Người dùng có hiểu, lựa chọn và thực hiện quyền trong thực tế được không? Vai trò đại diện có phù hợp không?
-5. **Chia sẻ và liên kết:** Ai nhận dữ liệu? Có thể ghép nhiều nguồn để lập hồ sơ cá nhân không?
-6. **Tác động:** Nếu rò rỉ, sử dụng sai, phân loại sai hoặc trao quyền truy cập cho sai người thì hậu quả cụ thể là gì?
-7. **Biện pháp thay thế:** Có thể ngừng thu, xử lý trên thiết bị, giảm chi tiết, tổng hợp, giới hạn thời hạn hoặc người nhận không?
-8. **Trách nhiệm:** Ai duyệt, theo dõi, đo hiệu quả, tiếp nhận phản hồi và rà soát khi thay đổi?
+1. **Purpose:** What need does the service solve? Is it essential or hard to refuse?
+2. **Subjects:** Who is directly and indirectly affected? Are there children, dependents, people with accessibility barriers, or people facing safety risks?
+3. **Scope:** Which fields, precision, frequency, duration are collected; is there sensitive or inferred data?
+4. **Rights and transparency:** Can users understand, choose, and exercise rights in practice? Are representative roles appropriate?
+5. **Sharing and linking:** Who receives data? Can multiple sources be joined to build personal profiles?
+6. **Impact:** If leaked, misused, misclassified, or accessed by the wrong person, what are the concrete consequences?
+7. **Alternatives:** Can collection be stopped, processed on-device, reduced in detail, aggregated, or bounded by time or recipients?
+8. **Accountability:** Who approves, monitors, measures effectiveness, takes feedback, and reviews upon changes?
 
-### 12.1. Bảng minh họa đánh giá rủi ro
+### 12.1. Illustrative risk assessment table
 
-| Hoạt động | Tác động dự kiến | Giải pháp giảm rủi ro | Cần kiểm chứng thêm |
-| --- | --- | --- | --- |
-| Công khai ảnh và tên học sinh trên bảng xếp hạng | Có thể tạo áp lực xã hội và tiết lộ dữ liệu cho nhiều người | Ưu tiên tiến độ riêng tư; giới hạn đối tượng xem và mục đích | Người dùng có hiểu và có quyền lựa chọn thích hợp không? |
-| Thu tọa độ chính xác liên tục | Lộ nơi ở/lịch trình, tăng nguy cơ theo dõi | Chỉ truy cập khi cần, độ chính xác đủ dùng, thời hạn ngắn | Có dữ liệu ở log, SDK, đối tác bản đồ không? |
-| Suy luận “nguy cơ bỏ học” từ hành vi số | Có thể gắn nhãn sai, ảnh hưởng cơ hội và cách đối xử | Kiểm tra tính cần thiết, độ chính xác, khả năng phản biện và giám sát | Ai dùng kết quả và quyết định gì từ kết quả? |
-| Chia sẻ hồ sơ hỗ trợ cá nhân cho nhiều vai trò | Tiết lộ thông tin riêng tư và hoàn cảnh nhạy cảm | Phân quyền theo nhu cầu thực tế, che dữ liệu, nhật ký truy cập | Có kịch bản truy cập sai hoặc xung đột lợi ích không? |
-| Lưu trữ toàn bộ lịch sử tương tác từ thời thơ ấu | Tích lũy hồ sơ dài hạn, tăng hậu quả khi lộ | Hết hạn theo mục đích, xóa/giảm định danh và rà soát định kỳ | Bản sao, kho phân tích và nhà cung cấp còn lưu gì? |
+| Activity | Expected impact | Risk-reduction solution | Further verification needed |
+|---|---|---|---|
+| Publishing student photos and names on a leaderboard | May create social pressure and expose data to many people | Prefer private progress; limit audience and purpose | Do users understand and have suitable choices? |
+| Collecting continuous precise coordinates | Exposes residence/routines, increases stalking risk | Access only when needed, sufficient precision, short retention | Does data exist in logs, SDKs, or map partners? |
+| Inferring “dropout risk” from digital behavior | May mislabel, affecting opportunities and treatment | Check necessity, accuracy, contestability, and oversight | Who uses results and what decisions follow? |
+| Sharing personal support files across many roles | Exposes private info and sensitive circumstances | Need-to-know permissions, data masking, access logs | Are there misuse or conflict-of-interest scenarios? |
+| Retaining entire interaction history from childhood | Accumulates long-term profile, increasing breach severity | Purpose-based expiry, deletion/de-identification, and periodic review | What do replicas, analytics stores, and vendors still hold? |
 
-Bảng trên là **ví dụ nhận diện rủi ro**, không thay cho việc đánh giá theo dữ liệu thực tế, mức độ tác động, khả năng xảy ra và nghĩa vụ của tổ chức. Ưu tiên loại bỏ hoặc giảm hoạt động xử lý không cần thiết trước khi chỉ dựa vào mã hóa và phân quyền.
+The table above is an **example of risk identification**, not a substitute for assessing actual data, impact severity, likelihood, and organizational obligations. Prioritize eliminating or reducing unnecessary processing before relying solely on encryption and permissions.
 
-## 13. Tình huống thực hành: Nền tảng học trực tuyến cho học sinh
+## 13. Practical scenario: Online learning platform for students
 
-Một nền tảng cung cấp bài học, bài kiểm tra, nhắn tin với giáo viên và báo cáo tiến độ cho phụ huynh. Nhóm sản phẩm muốn thêm chức năng “tối ưu học tập” bằng cách ghi thời gian trực tuyến từng phút, nhận diện cảm xúc qua camera, lưu lịch sử vị trí và chuyển toàn bộ hồ sơ sang công cụ phân tích của bên thứ ba. Đội phát triển cam kết rằng tất cả dữ liệu đều được mã hóa.
+A platform provides lessons, quizzes, messaging with teachers, and progress reports for parents. The product team wants to add an “optimize learning” feature by recording minute-by-minute online time, recognizing emotions via camera, storing location history, and sending the full profile to a third-party analytics tool. The engineering team assures everyone that all data is encrypted.
 
-### 13.1. Phân tích vấn đề
+### 13.1. Issue analysis
 
-**Về mục đích:** Bài học và báo cáo tiến độ có cần nhận diện cảm xúc qua camera hoặc lưu vị trí chi tiết không? Nếu chỉ muốn biết bài nào khó, có thể dùng câu hỏi phản hồi tự nguyện, số liệu bài làm hoặc thống kê tổng hợp?
+**On purpose:** Do lessons and progress reports require camera emotion recognition or detailed location history? If the goal is simply knowing which lessons are hard, could voluntary feedback questions, exercise metrics, or aggregated statistics be used?
 
-**Về quyền và vai trò:** Học sinh có hiểu việc thu camera và hành vi kéo dài không? Nhà trường, giáo viên, phụ huynh và đối tác được xem những dữ liệu nào? Yêu cầu về quyền đại diện có được đánh giá theo độ tuổi, hoạt động và pháp luật áp dụng không?
+**On rights and roles:** Do students understand continuous camera and behavioral capture? Which data may schools, teachers, parents, and partners view? Have representation requirements been evaluated by age, activity, and applicable law?
 
-**Về tác động:** Dự đoán cảm xúc có thể thiếu chính xác, gắn nhãn người học và gây phân biệt đối xử; vị trí và lịch sinh hoạt có thể đe dọa an toàn nếu bị lộ. Dữ liệu từ camera có thể chứa cả người khác xuất hiện trong khung hình.
+**On impact:** Emotion prediction can be inaccurate, label learners, and cause discrimination; location and activity schedules can threaten safety if leaked. Camera data may also capture other people appearing in the frame.
 
-**Về bảo mật:** Mã hóa là biện pháp cần thiết khi phù hợp nhưng không giải quyết câu hỏi liệu thu thập và chia sẻ những dữ liệu trên có cần thiết, tương xứng và minh bạch hay không.
+**On security:** Encryption is a necessary measure when appropriate, but does not answer whether collecting and sharing that data is necessary, proportionate, and transparent.
 
-### 13.2. Thiết kế lại theo Privacy by Design
+### 13.2. Redesigning with Privacy by Design
 
-| Hạng mục | Phương án phù hợp hơn | Lợi ích |
-| --- | --- | --- |
-| Đo độ khó bài học | Thu kết quả bài và phản hồi ngắn khi cần; ưu tiên tổng hợp theo bài | Giảm giám sát hành vi từng phút |
-| Phát hiện nhu cầu hỗ trợ | Cho phép người học/giáo viên chủ động yêu cầu hỗ trợ; xem xét tính cần thiết trước khi dùng camera | Giảm thu dữ liệu có khả năng nhạy cảm hoặc suy luận sai |
-| Báo cáo tiến độ | Chỉ báo cáo thông tin liên quan đến việc học cho đúng vai trò | Giảm lộ nội dung riêng tư, tránh liên kết dữ liệu ngoài mục đích |
-| Tích hợp đối tác phân tích | Gửi số liệu tổng hợp hoặc dữ liệu đã giảm định danh nếu đáp ứng mục đích | Giảm số bên nắm thông tin cá nhân |
-| Vị trí | Không thu nếu chức năng học tập không cần; nếu cần thì chỉ dùng tại thời điểm phù hợp | Giảm rủi ro lộ nơi ở/lịch trình |
-| Lưu giữ | Xác định thời hạn riêng cho bài làm, báo cáo, log và dữ liệu hỗ trợ | Tránh tích lũy hồ sơ không cần thiết theo năm |
-| Quyền chủ thể | Thông báo theo lứa tuổi, kênh hỗ trợ và quy trình xác minh đại diện thích hợp | Tăng khả năng hiểu và kiểm soát thực tế |
+| Item | More suitable approach | Benefit |
+|---|---|---|
+| Measuring lesson difficulty | Collect exercise results and short feedback when needed; prefer per-lesson aggregation | Reduces minute-by-minute behavioral monitoring |
+| Detecting support needs | Let learners/teachers proactively request support; examine necessity before using cameras | Reduces collection of potentially sensitive data or flawed inferences |
+| Progress reports | Report only learning-related info to appropriate roles | Reduces exposure of private content, avoids out-of-purpose linking |
+| Analytics partner integration | Send aggregated metrics or de-identified data if purpose is met | Reduces number of parties holding personal info |
+| Location | Do not collect if learning features do not need it; if needed, use only at appropriate times | Reduces residence/routine exposure risk |
+| Retention | Set separate retention periods for exercises, reports, logs, and support data | Avoids accumulating unnecessary profiles over years |
+| Subject rights | Age-appropriate notices, support channels, and suitable representative verification flows | Increases comprehension and practical control |
 
-### 13.3. Ví dụ thiết kế payload tối thiểu
+### 13.3. Example of minimal payload design
 
-Giả sử mục tiêu chỉ là biết **tỷ lệ hoàn thành mỗi bài** để điều chỉnh nội dung. Một sự kiện gửi cho hệ thống thống kê có thể được giới hạn như sau:
+Suppose the goal is solely knowing **completion rate per lesson** to adjust content. An event sent to the statistics system can be bounded as follows:
 
 ```json
 {
@@ -358,86 +358,86 @@ Giả sử mục tiêu chỉ là biết **tỷ lệ hoàn thành mỗi bài** đ
 }
 ```
 
-Để phân tích số lượng hoàn thành theo bài, có thể tổng hợp trên máy chủ trước khi chuyển dữ liệu ra ngoài. Tránh tự động bổ sung họ tên, ngày sinh, mã học sinh, vị trí hoặc ảnh camera nếu mục đích không cần. Vẫn cần kiểm tra IP, cookie, SDK, thông tin phiên và log vì chúng có thể làm phát sinh khả năng nhận diện hoặc theo dõi dù payload tối giản.
+To analyze completion counts per lesson, aggregation can happen server-side before sending data externally. Avoid automatically adding full name, birth date, student ID, location, or camera images when the purpose does not need them. Still check IPs, cookies, SDKs, session info, and logs as they can introduce identifiability or tracking despite a minimal payload.
 
-### 13.4. Quy trình ra quyết định
+### 13.4. Decision-making workflow
 
-1. Nhóm sản phẩm mô tả kết quả học tập cần cải thiện và những dữ liệu thực sự cần để đo.
-2. Nhóm chuyên trách quyền riêng tư/pháp chế xác định nghĩa vụ, phạm vi quyền và đại diện, đánh giá tác động và cách thông báo.
-3. Kỹ sư chọn kiến trúc giảm thu thập, tách quyền và giới hạn thời hạn; đội bảo mật rà soát đe dọa, log và đối tác.
-4. Đội thiết kế kiểm tra khả năng hiểu và sử dụng của người học, phụ huynh và người có nhu cầu tiếp cận khác nhau.
-5. Tổ chức ghi nhận quyết định, chủ sở hữu và cách giám sát; rà soát lại khi có chức năng, đối tác hoặc mục đích mới.
+1. Product describes learning outcomes to improve and data genuinely needed to measure them.
+2. Privacy/legal specialists identify obligations, rights and representation scope, impact assessments, and notices.
+3. Engineers choose architectures that minimize collection, segregate permissions, and bound retention; security reviews threats, logs, and partners.
+4. Design tests comprehension and usability for learners, parents, and users with diverse accessibility needs.
+5. The organization records decisions, owners, and monitoring methods; reviews again upon new features, partners, or purposes.
 
-**Bài học từ tình huống:** Đối với trẻ em, cần đánh giá cả nhu cầu học tập, tác động tâm lý, quyền riêng tư, an toàn và khả năng tự quyết. Một tính năng “cá nhân hóa” không tự chứng minh rằng mọi dữ liệu được thu sẽ có ích hay phù hợp.
+**Lesson from the scenario:** For children, evaluate learning needs, psychological impact, privacy, safety, and autonomy together. A “personalization” feature does not prove all collected data is helpful or appropriate.
 
-## 14. Phối hợp trách nhiệm và kiểm soát vận hành
+## 14. Coordinating responsibilities and operational controls
 
-| Vai trò | Trách nhiệm thường gặp |
-| --- | --- |
-| **Chủ sở hữu sản phẩm/nghiệp vụ** | Chứng minh nhu cầu, mục đích và giá trị; cân nhắc cách ít xâm lấn hơn |
-| **Thiết kế trải nghiệm và tiếp cận** | Thông báo dễ hiểu, lựa chọn công bằng, kênh hỗ trợ phù hợp nhiều nhu cầu |
-| **Kỹ sư và kiến trúc sư** | Kiểm kê luồng dữ liệu, thu tối thiểu, tách dữ liệu, phân quyền, lưu/xóa và bảo vệ API |
-| **Security** | Mô hình hóa đe dọa, kiểm soát truy cập, giám sát phù hợp và ứng phó sự cố |
-| **Privacy/pháp chế/tuân thủ** | Xem xét căn cứ, minh bạch, quyền chủ thể, đại diện, chia sẻ và đánh giá tác động |
-| **Bộ phận chăm sóc/hỗ trợ/bảo vệ người dùng** | Tiếp nhận yêu cầu bằng kênh an toàn, xử lý tình huống nhạy cảm và chuyển tiếp phù hợp |
-| **Nhà cung cấp/đối tác** | Chỉ xử lý theo phạm vi được phép, áp dụng biện pháp bảo vệ và phối hợp yêu cầu/xóa/sự cố theo thỏa thuận và luật áp dụng |
+| Role | Common responsibilities |
+|---|---|
+| **Product / business owners** | Justify need, purpose, and value; consider less intrusive alternatives |
+| **UX and accessibility design** | Understandable notices, fair choices, support channels fitting diverse needs |
+| **Engineers and architects** | Inventory data flows, minimal collection, data isolation, permissions, retention/deletion, and API protection |
+| **Security** | Threat modeling, access controls, appropriate monitoring, and incident response |
+| **Privacy / legal / compliance** | Review bases, transparency, subject rights, representation, sharing, and impact assessments |
+| **Care / support / user safety** | Receive requests via secure channels, handle sensitive situations, and escalate appropriately |
+| **Vendors / partners** | Process only within permitted scope, apply safeguards, and cooperate on requests/deletion/incidents per agreements and law |
 
-Không một nhóm đơn lẻ có thể giải quyết toàn bộ vấn đề. Việc phân quyền kỹ thuật, văn bản đồng ý, phương án hỗ trợ trẻ và đánh giá tác động phải thống nhất với **cách sản phẩm thật sự hoạt động**.
+No single team can solve the whole problem. Technical permissions, consent text, child-support mechanisms, and impact assessments must align with **how the product actually works**.
 
-### 14.1. Chỉ số theo dõi hữu ích
+### 14.1. Useful tracking metrics
 
-Có thể theo dõi tỷ lệ trường dữ liệu có mục đích rõ ràng, số luồng chia sẻ đã được kiểm kê, thời hạn lưu đã cấu hình, yêu cầu quyền được xử lý, số lần rà soát truy cập, khả năng tiếp cận của trải nghiệm quyền riêng tư và các sự cố ảnh hưởng đến người dùng. Không nên biến việc đo lường này thành lý do để mở rộng theo dõi từng cá nhân; ưu tiên số liệu vận hành tổng hợp khi đủ dùng.
+Track the percentage of data fields with clear purposes, number of inventoried sharing flows, configured retention periods, fulfilled rights requests, access reviews, accessibility of privacy experiences, and user-impacting incidents. Do not turn this measurement into an excuse to expand individual tracking; prefer aggregated operational metrics where sufficient.
 
-## 15. Checklist trước khi đưa tính năng vào sử dụng
+## 15. Pre-launch feature checklist
 
-- [ ] Đã xác định chủ thể dữ liệu trực tiếp và gián tiếp, bao gồm trẻ em, người đại diện và những người có thể xuất hiện trong nội dung.
-- [ ] Đã đánh giá yếu tố dễ bị tổn thương theo tình huống, tránh gắn nhãn hoặc mặc định người dùng không có năng lực tự quyết.
-- [ ] Mục đích và các trường thu thập được chứng minh là cần thiết, với phương án giảm định danh hoặc không thu dữ liệu nếu có thể.
-- [ ] Đã xác định quy định áp dụng cho độ tuổi, quyền đại diện, căn cứ xử lý và cơ chế đồng ý khi cần.
-- [ ] Phương thức xác minh tuổi/tư cách đại diện phù hợp mức rủi ro và không tự tạo kho dữ liệu quá mức.
-- [ ] Thông báo rõ ràng, dễ hiểu, có cách tiếp cận thay thế và lựa chọn phù hợp người dùng.
-- [ ] Mặc định về hồ sơ công khai, vị trí, theo dõi, kết nối và chia sẻ được đánh giá theo lợi ích người dùng.
-- [ ] Dữ liệu suy luận, xếp loại và các quyết định tự động được rà soát về tính cần thiết, độ chính xác và ảnh hưởng.
-- [ ] Quyền truy cập của giáo viên, người chăm sóc, phụ huynh, nhân viên và đối tác có giới hạn theo vai trò và ngữ cảnh.
-- [ ] Đã kiểm tra log, thiết bị, SDK, hệ thống phân tích, sao lưu và bên nhận để tránh dòng dữ liệu không dự kiến.
-- [ ] Có lịch lưu giữ/xóa phù hợp và phương án xử lý khi người dùng đổi tuổi, vai trò hoặc kết thúc dịch vụ.
-- [ ] Có quy trình thực hiện quyền và kênh hỗ trợ an toàn, kể cả khi người yêu cầu hoặc người đại diện có xung đột lợi ích.
-- [ ] Đã xem xét đánh giá tác động quyền riêng tư và các nghĩa vụ cần thiết trước khi phát hành hoặc mở rộng chức năng.
-- [ ] Có chủ sở hữu, quy trình báo cáo sự cố, kế hoạch bảo vệ người bị tác động và lịch rà soát sau triển khai.
+- [ ] Have direct and indirect data subjects been identified, including children, representatives, and people who may appear in content?
+- [ ] Have vulnerability factors been evaluated situationally, avoiding labeling or assuming users lack decision-making capacity?
+- [ ] Are purposes and collected fields justified as necessary, with de-identification or non-collection options considered where possible?
+- [ ] Have applicable rules for age, representation authority, processing basis, and consent mechanisms (when needed) been identified?
+- [ ] Is the age/representation verification method proportionate to risk without creating an excessive data store?
+- [ ] Are notices clear, understandable, offering accessible alternatives and user-appropriate choices?
+- [ ] Have defaults for public profiles, location, tracking, connections, and sharing been evaluated in users' interests?
+- [ ] Have inferred data, profiling, and automated decisions been reviewed for necessity, accuracy, and impact?
+- [ ] Is access by teachers, caregivers, parents, employees, and partners scoped by role and context?
+- [ ] Have logs, devices, SDKs, analytics systems, backups, and recipients been checked to prevent unexpected data flows?
+- [ ] Are there suitable retention/deletion schedules and handling plans when users change age, roles, or end service?
+- [ ] Are there rights-fulfillment workflows and safe support channels, even when requesters or representatives have conflicts of interest?
+- [ ] Have privacy impact assessments and necessary obligations been reviewed before release or feature expansion?
+- [ ] Are there owners, incident reporting flows, affected-person protection plans, and post-launch review schedules?
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common misconceptions
 
-**“Có cha mẹ đồng ý là có thể thu mọi dữ liệu về trẻ.”** Không đúng. Việc quyết định phù hợp còn phải xét mục đích, tính cần thiết, phạm vi, minh bạch, bảo mật và các yêu cầu pháp lý khác; điều kiện đại diện và đồng ý tùy chế độ áp dụng.
+**“With parental consent, any data about children can be collected.”** Incorrect. Appropriateness also requires evaluating purpose, necessity, scope, transparency, security, and other legal requirements; representation and consent conditions vary by applicable regime.
 
-**“Cứ biết tuổi chính xác càng tốt.”** Không đúng. Nhiều tính năng chỉ cần biết nhóm tuổi hoặc trạng thái đủ điều kiện, nên việc giữ ngày sinh hoặc bản chụp giấy tờ có thể vượt nhu cầu.
+**“Knowing the exact age is always better.”** Incorrect. Many features only need an age tier or eligibility status, so keeping birth dates or ID photos may exceed need.
 
-**“Người lớn tuổi hay người khuyết tật thì không thể tự quyết dữ liệu của họ.”** Không đúng. Tính dễ bị tổn thương phụ thuộc ngữ cảnh và rào cản thực tế. Hỗ trợ tiếp cận phải tôn trọng quyền tự chủ và phẩm giá của cá nhân.
+**“Older adults or people with disabilities cannot make decisions about their own data.”** Incorrect. Vulnerability depends on context and real barriers. Accessibility support must respect individual autonomy and dignity.
 
-**“Một mã học sinh thay tên là dữ liệu đã ẩn danh.”** Không đúng nếu mã có thể tra lại danh tính hoặc nối với hồ sơ học tập, hành vi và thông tin gia đình.
+**“Replacing a name with a student ID makes data anonymous.”** Incorrect if the ID can be traced back to identity or joined with learning records, behavior, and family info.
 
-**“Càng giám sát nhiều càng bảo vệ trẻ tốt hơn.”** Chưa chắc. Giám sát quá mức có thể tạo rủi ro mới; phải chứng minh nhu cầu an toàn, tính tương xứng và giới hạn sử dụng.
+**“More surveillance protects children better.”** Not necessarily. Excessive monitoring can create new risks; safety need, proportionality, and usage limits must be demonstrated.
 
-**“Chỉ dữ liệu nhạy cảm mới gây nguy hiểm.”** Không đúng. Tên, lịch học, vị trí và quan hệ gia đình có thể gây rủi ro nghiêm trọng trong một số hoàn cảnh khi kết hợp lại.
+**“Only sensitive data causes danger.”** Incorrect. Names, class schedules, locations, and family ties can create severe risks in certain circumstances when combined.
 
-**“Thông báo pháp lý đầy đủ nghĩa là người dùng đã hiểu.”** Không đúng. Cần trình bày phù hợp độ tuổi, ngôn ngữ và khả năng tiếp cận, đồng thời thiết kế lựa chọn có ý nghĩa.
+**“A complete legal notice means users understand.”** Incorrect. Presentation must suit age, language, and accessibility, alongside meaningful choice design.
 
-**“Đã mã hóa là đã bảo đảm privacy.”** Không đúng. Mã hóa không giải quyết vấn đề thu thập vượt mức, dùng sai mục đích, lập hồ sơ quá chi tiết hoặc chia sẻ thiếu giới hạn.
+**“Encryption guarantees privacy.”** Incorrect. Encryption does not fix excessive collection, misuse, overly granular profiling, or unbounded sharing.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao không nên dùng cùng một phương thức thông báo và xác minh cho trẻ nhỏ, thanh thiếu niên và người lớn trong mọi tính năng?
-2. Một sản phẩm yêu cầu ảnh giấy tờ của tất cả học sinh chỉ để phân loại nội dung theo nhóm tuổi. Bạn sẽ hỏi gì trước khi chấp nhận thiết kế này?
-3. Khi phụ huynh yêu cầu toàn bộ tin nhắn riêng của học sinh với người hỗ trợ, những yếu tố nào phải được đánh giá trước khi cấp quyền?
-4. Vì sao dữ liệu vị trí hoặc lịch học có thể nguy hiểm dù không được phân loại là dữ liệu sức khỏe hay dữ liệu sinh trắc học?
-5. Nền tảng học tập muốn dùng camera để suy luận cảm xúc. Nêu ba phương án giảm thu thập hoặc giảm tác động trước khi bàn đến mã hóa.
-6. Cách nào giúp người gặp rào cản ngôn ngữ hoặc khuyết tật thực hiện quyền riêng tư mà không phải khai báo thêm dữ liệu nhạy cảm không cần thiết?
+1. Why should the same notice and verification method not be used for young children, teenagers, and adults across all features?
+2. A product demands ID photos from all students just to categorize content by age group. What would you ask before approving this design?
+3. When a parent requests all private messages between a student and a counselor/support worker, what factors must be evaluated before granting access?
+4. Why can location data or class schedules be dangerous even when not categorized as health or biometric data?
+5. A learning platform wants to use cameras to infer emotions. Name three ways to reduce collection or impact before discussing encryption.
+6. How can people facing language barriers or disabilities exercise privacy rights without having to disclose unnecessary extra sensitive data?
 
-**Gợi ý trả lời:** (1) Khả năng hiểu, quyền đại diện, nhu cầu tự chủ và rủi ro khác nhau; điều kiện pháp lý cũng có thể khác. (2) Mục đích thực tế, mức rủi ro, nghĩa vụ pháp lý và phương án chỉ xác định nhóm tuổi hoặc trạng thái đủ điều kiện. (3) Danh tính người yêu cầu, thẩm quyền, loại nội dung, quyền và lợi ích của học sinh/các bên liên quan, nguy cơ gây hại và quy định áp dụng. (4) Chúng có thể tiết lộ nơi ở, lịch trình và tạo nguy cơ bị theo dõi. (5) Thu phản hồi tự nguyện, dùng kết quả bài học, thống kê tổng hợp, chỉ xử lý tại thời điểm cần, bỏ tính năng nếu không chứng minh được tính cần thiết. (6) Giao diện tiếp cận được, thông báo dễ hiểu, bản dịch/kênh hỗ trợ, phương thức xác thực thay thế và hỗ trợ tương xứng.
+**Answer guidance:** (1) Comprehension, representation rights, autonomy needs, and risks differ; legal conditions may also differ. (2) Actual purpose, risk level, legal obligations, and options to only determine age tier or eligibility status. (3) Requester identity, authority, content type, student's/stakeholders' rights and interests, risk of harm, and applicable rules. (4) They can expose residence, schedules, and create stalking risk. (5) Collect voluntary feedback, use exercise results, aggregated stats, process only at needed moments, or drop the feature if necessity cannot be shown. (6) Accessible UI, plain-language notices, translations/support channels, alternative authentication, and proportionate assistance.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Tính dễ bị tổn thương là vấn đề của bối cảnh, quan hệ quyền lực và tác động**, không phải nhãn cố định để giới hạn quyền của một nhóm người.
-- **Trẻ em cần bảo vệ tăng cường và được tôn trọng tiếng nói phù hợp với sự phát triển của mình.** Ngưỡng tuổi, quyền đại diện và điều kiện đồng ý phải được xác định theo quy định áp dụng.
-- **Privacy by Design** bắt đầu từ câu hỏi có thực sự cần thu thập dữ liệu không, rồi mới lựa chọn mức thu, cách giải thích, quyền truy cập, chia sẻ và biện pháp bảo mật.
-- **Chia sẻ hợp lệ, lưu giữ giới hạn, xóa đúng phạm vi và đáp ứng quyền an toàn** là công việc xuyên suốt vòng đời dữ liệu, đặc biệt quan trọng với dữ liệu có thể gây hại lâu dài.
-- **Đánh giá tác động quyền riêng tư** cần xem xét hoàn cảnh thật của người bị ảnh hưởng, kể cả dữ liệu suy luận, khả năng xung đột lợi ích và phương án xử lý ít xâm lấn hơn.
+- **Vulnerability is a matter of context, power relations, and impact**, not a fixed label to restrict a group's rights.
+- **Children need heightened protection and respect for their voice commensurate with their development.** Age thresholds, representation rights, and consent conditions must be determined under applicable regulations.
+- **Privacy by Design** starts by asking whether data genuinely needs to be collected, before choosing collection level, explanation methods, access rights, sharing, and security controls.
+- **Valid sharing, bounded retention, properly scoped deletion, and safe rights responses** are lifecycle-wide tasks, especially critical for data capable of causing long-term harm.
+- **Privacy impact assessments** must consider the real circumstances of affected people, including inferred data, potential conflicts of interest, and less intrusive processing alternatives.

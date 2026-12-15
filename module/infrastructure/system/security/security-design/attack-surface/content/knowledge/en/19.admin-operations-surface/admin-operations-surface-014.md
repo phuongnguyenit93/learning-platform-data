@@ -1,54 +1,54 @@
-# Remote command interface
+# Remote Command Interfaces
 
-Remote command interface là giao diện cho phép quản trị viên hoặc automation gửi lệnh tới máy chủ, container, cluster, thiết bị mạng hoặc tài nguyên cloud từ xa. Các kênh thường gặp gồm SSH, RDP, WinRM/PowerShell Remoting, Kubernetes exec, cloud session manager, bastion host và agent quản trị. Những giao diện này hỗ trợ vận hành, xử lý sự cố và triển khai thay đổi, nhưng cũng có thể cung cấp quyền thực thi mã trực tiếp trên tài sản quan trọng.
+A remote command interface is an interface that allows administrators or automation to send commands to servers, containers, clusters, network devices, or cloud resources remotely. Common channels include SSH, RDP, WinRM/PowerShell Remoting, Kubernetes exec, cloud session managers, bastion hosts, and management agents. These interfaces support operations, troubleshooting, and change deployment, but can also grant direct code execution privileges on critical assets.
 
-**Remote command interface** là cơ chế xác thực, ủy quyền, truyền và thực thi lệnh trên một hệ thống ở xa. Nó bao gồm điểm vào mạng, giao thức, danh tính người dùng hoặc workload, policy quyền, phiên làm việc, command runner, truyền tệp, logging và hệ thống phê duyệt.
+A **remote command interface** is the mechanism for authenticating, authorizing, transmitting, and executing commands on a remote system. It encompasses network entry points, protocols, user or workload identities, permission policies, sessions, command runners, file transfers, logging, and approval systems.
 
-Nếu một remote command interface bị lộ credential hoặc cấp quyền quá rộng, attacker có thể thực thi lệnh, đọc secret, thay đổi cấu hình, cài persistence, di chuyển ngang hoặc tác động tới nhiều máy. Một tài khoản vận hành có quyền truy cập hàng trăm máy có thể tạo blast radius lớn hơn nhiều so với một endpoint ứng dụng thông thường.
+If credentials for a remote command interface leak or privileges are overly broad, attackers can run commands, read secrets, modify configurations, plant persistence, move laterally, or impact many machines. An operational account with access to hundreds of hosts can create a far larger blast radius than a typical application endpoint.
 
-Thiết kế an toàn cần biết ai được kết nối, từ đâu, tới tài sản nào, trong thời gian bao lâu, được chạy loại lệnh gì và hoạt động được ghi nhận ra sao. Remote access phải gắn với danh tính cá nhân hoặc workload riêng, quyền tối thiểu, xác thực mạnh, phê duyệt khi cần, mạng quản trị có kiểm soát và audit có thể truy vết.
+Secure design requires knowing who can connect, from where, to which assets, for how long, which types of commands may run, and how activity is recorded. Remote access must tie to individual or dedicated workload identities, least privilege, strong authentication, approvals when needed, controlled management networks, and traceable audits.
 
-## 1. Remote command interface trong attack surface
+## 1. Remote command interfaces in the attack surface
 
-Remote command interface tạo một đường quản trị trực tiếp vào hệ thống. Khác với API nghiệp vụ, một shell hoặc command endpoint có thể cho phép người dùng thực hiện nhiều hành động tùy ý trong phạm vi quyền của tài khoản.
+Remote command interfaces create a direct administrative path into systems. Unlike business APIs, a shell or command endpoint can allow users to execute arbitrary actions within their account's privilege scope.
 
-Các thành phần thường có:
+Common components include:
 
-- **Entry point:** SSH daemon, RDP gateway, WinRM listener, Kubernetes API, cloud session service hoặc bastion.
-- **Identity provider:** SSO, directory, certificate authority, workload identity hoặc cloud IAM.
-- **Authorization policy:** nhóm quản trị, role, sudoers, JEA endpoint, RBAC hoặc session policy.
-- **Session broker:** bastion, privileged access management (PAM), remote access gateway hoặc cloud control plane.
-- **Command execution:** shell, PowerShell, exec API, remote script runner hoặc agent.
-- **File transfer:** SCP, SFTP, RDP drive redirection, clipboard, object storage hoặc artifact repository.
-- **Audit:** authentication log, session metadata, command log, session recording và cloud audit.
-- **Target:** server, database host, node, container, network appliance hoặc cloud resource.
+- **Entry point:** SSH daemon, RDP gateway, WinRM listener, Kubernetes API, cloud session service, or bastion.
+- **Identity provider:** SSO, directory, certificate authority, workload identity, or cloud IAM.
+- **Authorization policy:** admin groups, roles, `sudoers`, JEA endpoints, RBAC, or session policies.
+- **Session broker:** bastion, privileged access management (PAM), remote access gateway, or cloud control plane.
+- **Command execution:** shell, PowerShell, exec API, remote script runner, or agent.
+- **File transfer:** SCP, SFTP, RDP drive redirection, clipboard, object storage, or artifact repositories.
+- **Audit:** authentication logs, session metadata, command logs, session recordings, and cloud audits.
+- **Target:** servers, database hosts, nodes, containers, network appliances, or cloud resources.
 
-Mỗi thành phần có thể trở thành điểm vào hoặc điểm kiểm soát. Bảo vệ SSH nhưng để bastion có quyền quản trị rộng và không có audit vẫn tạo ra rủi ro đáng kể.
+Each component can serve as an entry point or control point. Hardening SSH while leaving a bastion with broad admin rights and no auditing still leaves major risk.
 
-### 1.1. Các loại giao diện phổ biến
+### 1.1. Common interface types
 
-| Giao diện | Mục đích | Rủi ro cần xem xét |
+| Interface | Purpose | Risks to consider |
 |---|---|---|
-| SSH | Shell và file transfer trên Unix/Linux | Private key bị lộ, root login, agent forwarding, port forwarding |
-| RDP | Desktop từ xa trên Windows | Credential theft, clipboard/drive redirection, session hijack |
-| WinRM / PowerShell Remoting | Quản trị Windows và chạy script | Quyền endpoint quá rộng, delegation và credential exposure |
-| Kubernetes exec | Mở shell hoặc chạy lệnh trong container | Đọc token/secret, truy cập workload, leo thang qua service account |
-| Cloud session manager | Kết nối tới VM qua control plane | IAM role quá rộng, session logging thiếu, quyền target không giới hạn |
-| Bastion / jump host | Điểm trung gian vào mạng quản trị | Compromise bastion tạo đường tới nhiều tài sản |
-| Remote agent / orchestration | Chạy lệnh hàng loạt | Agent credential, script supply chain và blast radius |
-| Network appliance CLI | Quản trị router, firewall, switch | Thay đổi routing, ACL hoặc cấu hình bảo mật |
+| SSH | Shell and file transfer on Unix/Linux | Exposed private keys, root login, agent forwarding, port forwarding |
+| RDP | Remote desktop on Windows | Credential theft, clipboard/drive redirection, session hijacking |
+| WinRM / PowerShell Remoting | Windows administration and script execution | Overly broad endpoint permissions, delegation, and credential exposure |
+| Kubernetes exec | Open shells or run commands in containers | Reading tokens/secrets, accessing workloads, escalating via service accounts |
+| Cloud session manager | Connect to VMs via control plane | Overly broad IAM roles, missing session logging, unrestricted target permissions |
+| Bastion / jump host | Intermediary into management network | Compromising bastion opens paths to many targets |
+| Remote agent / orchestration | Run commands at scale | Agent credentials, script supply chain, and blast radius |
+| Network appliance CLI | Administer routers, firewalls, switches | Altering routing, ACLs, or security configurations |
 
-### 1.2. Phân biệt interactive và non-interactive
+### 1.2. Interactive vs. non-interactive
 
-Interactive session cho phép người vận hành nhập lệnh theo thời gian thực. Non-interactive execution chạy một lệnh hoặc script qua API, pipeline hoặc orchestration.
+Interactive sessions allow operators to enter commands in real time. Non-interactive execution runs a command or script via APIs, pipelines, or orchestration.
 
-Interactive session cần kiểm soát đăng nhập, idle timeout, session recording và quyền terminal. Non-interactive execution cần kiểm soát source code, script approval, identity của runner, tham số, output, retry và quyền target.
+Interactive sessions require login controls, idle timeouts, session recording, and terminal restrictions. Non-interactive execution requires controlling source code, script approvals, runner identities, parameters, outputs, retries, and target permissions.
 
-Không nên coi automation là an toàn hơn chỉ vì không có người gõ lệnh. Một pipeline bị xâm phạm có thể chạy lệnh trên hàng trăm máy với tốc độ cao.
+Never assume automation is safer merely because no human is typing commands. A compromised pipeline can execute commands across hundreds of machines at high speed.
 
-## 2. Trust boundary và luồng quản trị
+## 2. Trust boundaries and administrative flows
 
-Một luồng remote access thường đi qua nhiều hệ thống:
+A remote access flow typically traverses multiple systems:
 
 ~~~mermaid
 flowchart LR
@@ -62,161 +62,161 @@ flowchart LR
   policy --> deny["Deny / expire"]
 ~~~
 
-Ở mỗi ranh giới cần xác định:
+At each boundary, determine:
 
-- Ai xác thực danh tính?
-- Ai quyết định quyền truy cập target?
-- Credential nào được chuyển tiếp?
-- Ai có thể sửa policy hoặc cấu hình gateway?
-- Session có thể truy cập tài sản nào khác?
-- Log được gửi tới đâu và ai có quyền xóa?
-- Có đường truy cập trực tiếp bỏ qua bastion hoặc gateway không?
+- Who authenticates identities?
+- Who decides target access permissions?
+- Which credentials are forwarded?
+- Who can edit policies or gateway configurations?
+- Which other assets can the session reach?
+- Where are logs shipped and who can delete them?
+- Are there direct access paths bypassing the bastion or gateway?
 
-### 2.1. Không tin mạng nội bộ mặc định
+### 2.1. Do not trust internal networks by default
 
-Một máy nằm trong private subnet không tự động là đáng tin cậy. Workload có thể bị xâm phạm, VPN endpoint có thể bị chiếm quyền và một máy quản trị có thể trở thành điểm pivot. Dùng identity, device posture, network segmentation và policy theo target thay vì chỉ dựa vào địa chỉ IP nội bộ.
+A machine in a private subnet is not automatically trustworthy. Workloads can be compromised, VPN endpoints can be hijacked, and a management host can become a pivot point. Enforce identity, device posture, network segmentation, and per-target policies instead of relying solely on internal IP addresses.
 
-### 2.2. Tách control plane và data plane
+### 2.2. Separate control plane and data plane
 
-Control plane quản lý identity, policy, approval, session broker và audit. Data plane là đường kết nối tới target và lệnh được thực thi. Nếu cùng một credential hoặc cùng một host vừa quản lý policy vừa thực thi lệnh, compromise một thành phần có thể ảnh hưởng cả hai lớp.
+The control plane manages identities, policies, approvals, session brokers, and auditing. The data plane is the connection path to targets and executed commands. If the same credential or host both manages policies and executes commands, compromising one component impacts both layers.
 
-Tách quyền quản trị gateway, identity provider, logging và target. Bảo vệ control plane bằng MFA, role riêng và quy trình thay đổi có kiểm soát.
+Separate administrative permissions across gateways, identity providers, logging, and targets. Protect the control plane with MFA, dedicated roles, and controlled change workflows.
 
-### 2.3. Tránh đường truy cập bypass
+### 2.3. Prevent bypass paths
 
-Nếu chính sách yêu cầu mọi kết nối đi qua bastion nhưng SSH/RDP vẫn mở trực tiếp từ nhiều subnet, attacker có thể bỏ qua audit và approval. Dùng firewall/security group, host firewall và network policy để chỉ cho phép đường truy cập đã phê duyệt.
+If policy requires all connections to traverse a bastion, yet SSH/RDP remain open directly from many subnets, attackers can bypass auditing and approvals. Use firewalls/security groups, host firewalls, and network policies to permit only approved access paths.
 
-Kiểm tra cả IPv4, IPv6, private interface, public interface, alternate port và management agent endpoint.
+Inspect IPv4, IPv6, private interfaces, public interfaces, alternate ports, and management agent endpoints.
 
-## 3. Authentication và danh tính quản trị
+## 3. Authentication and administrative identity
 
-Remote command interface có thể cấp quyền rất cao nên danh tính phải được xác minh mạnh và có thể truy vết tới một cá nhân hoặc workload cụ thể.
+Remote command interfaces can grant very high privileges, so identities must be strongly verified and traceable to specific individuals or workloads.
 
-### 3.1. Ưu tiên danh tính cá nhân
+### 3.1. Prefer individual identities
 
-Không dùng tài khoản quản trị dùng chung cho nhiều người. Tài khoản cá nhân giúp gắn hoạt động với người thực hiện, hỗ trợ thu hồi quyền và điều tra sự cố.
+Never share administrative accounts across multiple people. Individual accounts tie activity to the actual actor, simplifying privilege revocation and incident investigation.
 
-Với automation, tạo service identity riêng cho từng pipeline hoặc nhiệm vụ. Không dùng tài khoản cá nhân của nhân viên làm credential dài hạn cho script.
+For automation, create dedicated service identities per pipeline or task. Never use an employee's personal account as a long-lived script credential.
 
-### 3.2. MFA và xác thực chống phishing
+### 3.2. MFA and phishing-resistant authentication
 
-Với truy cập quản trị, ưu tiên MFA chống phishing như security key hoặc passkey khi hệ thống hỗ trợ. MFA dựa trên OTP vẫn tốt hơn chỉ dùng password nhưng có thể dễ bị phishing hoặc relay hơn.
+For administrative access, prefer phishing-resistant MFA such as security keys or passkeys where supported. OTP-based MFA beats passwords alone but remains more susceptible to phishing or relay attacks.
 
-Yêu cầu re-authentication cho hành động nhạy cảm như cấp quyền mới, mở phiên root, truy cập production hoặc thay đổi policy.
+Require re-authentication for sensitive operations such as granting new privileges, opening root sessions, accessing production, or altering policies.
 
-### 3.3. SSH key và certificate
+### 3.3. SSH keys and certificates
 
-SSH public key xác định credential được phép đăng nhập; private key phải được bảo vệ ở endpoint người dùng hoặc HSM/agent phù hợp. SSH certificate do CA tin cậy phát hành có thể có principal, thời hạn và policy, giúp giảm nhu cầu quản lý authorized_keys tĩnh.
+SSH public keys define which credentials may log in; private keys must be protected on user endpoints or via suitable HSMs/agents. SSH certificates issued by a trusted CA can carry principals, expirations, and policies, reducing the need to manage static `authorized_keys`.
 
-Nên:
+Recommendations:
 
-- Dùng key/certificate riêng cho từng người hoặc workload.
-- Đặt passphrase và bảo vệ private key.
-- Dùng certificate ngắn hạn nếu hạ tầng hỗ trợ.
-- Thu hồi key/certificate khi mất thiết bị hoặc thay đổi nhân sự.
-- Không gửi private key qua chat, email hoặc repository.
-- Không chia sẻ cùng một private key cho nhiều host hoặc người dùng.
+- Use distinct keys/certificates per person or workload.
+- Set passphrases and protect private keys.
+- Use short-lived certificates if supported by infrastructure.
+- Revoke keys/certificates upon lost devices or personnel changes.
+- Never transmit private keys via chat, email, or repositories.
+- Never share a single private key across multiple hosts or users.
 
 ### 3.4. Host key verification
 
-Client cần xác minh host key để tránh kết nối tới máy chủ giả mạo. Quản lý known_hosts hoặc SSH host certificates qua nguồn tin cậy; không tắt host key checking trong production chỉ để tránh lỗi kết nối.
+Clients must verify host keys to avoid connecting to rogue servers. Manage `known_hosts` or SSH host certificates via trusted sources; never disable host key checking in production solely to bypass connection errors.
 
-Khi host key thay đổi, xác minh thay đổi qua kênh quản trị độc lập trước khi cập nhật trust. Cảnh báo host key mismatch không nên bị bỏ qua tự động.
+When a host key changes, verify the change via an independent administrative channel before updating trust. Host key mismatch warnings must never be ignored automatically.
 
 ### 3.5. Credential delegation
 
-Agent forwarding, credential delegation hoặc token forwarding có thể cho phép target sử dụng credential của operator để truy cập hệ thống khác. Chỉ bật khi cần, giới hạn theo host và thời gian, và ưu tiên cấp credential ngắn hạn cho đúng mục đích.
+Agent forwarding, credential delegation, or token forwarding lets targets use the operator's credentials to access other systems. Enable only when needed, restrict by host and duration, and prefer issuing short-lived credentials scoped to the exact purpose.
 
-Không để credential của operator có thể được dùng từ mọi host mà họ đăng nhập.
+Never allow an operator's credentials to be usable from every host they log into.
 
-## 4. Authorization và quyền thực thi lệnh
+## 4. Authorization and command execution privileges
 
-Xác thực cho biết ai đang kết nối; authorization quyết định họ được làm gì trên target. Quyền mở shell thường rộng hơn quyền thực hiện một thao tác vận hành cụ thể.
+Authentication establishes who is connecting; authorization decides what they may do on the target. Permission to open a shell is typically far broader than permission to execute a specific operational action.
 
 ### 4.1. Least privilege
 
-Tách quyền theo:
+Separate permissions by:
 
-- Môi trường: development, staging và production.
-- Vai trò: viewer, operator, deployer, database operator và security administrator.
-- Nhóm tài sản: application host, database host, cluster node và network device.
-- Nhiệm vụ: xem trạng thái, restart service, rotate certificate hoặc triển khai release.
-- Thời gian: quyền thường trực hoặc quyền just-in-time.
+- Environment: development, staging, and production.
+- Role: viewer, operator, deployer, database operator, and security administrator.
+- Asset group: application hosts, database hosts, cluster nodes, and network devices.
+- Task: viewing status, restarting services, rotating certificates, or deploying releases.
+- Duration: standing privileges vs. just-in-time privileges.
 
-Không cấp root, local administrator hoặc cluster-admin chỉ vì người dùng cần restart một service.
+Never grant `root`, local administrator, or `cluster-admin` merely because a user needs to restart a service.
 
-### 4.2. Command allowlist
+### 4.2. Command allowlists
 
-Với tác vụ lặp lại, ưu tiên cung cấp command hoặc workflow được định nghĩa sẵn thay vì shell tùy ý. Mỗi action cần có:
+For repetitive tasks, prefer predefined commands or workflows over arbitrary shells. Each action needs:
 
-- Tên action và mô tả nghiệp vụ.
-- Target được phép.
-- Tham số có kiểu và giới hạn rõ.
-- Kiểm tra trạng thái trước và sau.
-- Quyền cần thiết.
-- Timeout và giới hạn tài nguyên.
-- Audit event và kết quả.
+- Action name and business description.
+- Permitted targets.
+- Typed and explicitly bounded parameters.
+- Pre- and post-execution state checks.
+- Required permissions.
+- Timeouts and resource limits.
+- Audit events and outcomes.
 
-Allowlist cần kiểm tra cả tham số, đường dẫn, tên service và target. Một lệnh được phép nhưng nhận tham số tùy ý vẫn có thể trở thành đường thực thi lệnh khác.
+Allowlists must validate parameters, paths, service names, and targets. An allowed command accepting arbitrary parameters can still become a path to execute other commands.
 
-### 4.3. Sudo và privilege elevation
+### 4.3. `sudo` and privilege elevation
 
-Trên Linux, sudoers có thể giới hạn user chạy một số chương trình bằng quyền cao hơn. Cấu hình cần dùng đường dẫn tuyệt đối, command argument policy phù hợp, không cho phép chỉnh sửa file hoặc shell tùy ý nếu mục tiêu chỉ là một tác vụ hẹp.
+On Linux, `sudoers` can restrict users to running specific programs with elevated privileges. Configurations should use absolute paths, appropriate command argument policies, and prohibit editing files or spawning arbitrary shells when the goal is a narrow task.
 
-Một số chương trình như editor, pager, interpreter hoặc package manager có thể mở shell hoặc thực thi command phụ. Vì vậy, chỉ allowlist tên binary mà không xem xét hành vi và tham số có thể không giới hạn được quyền thực tế.
+Some programs—such as editors, pagers, interpreters, or package managers—can spawn shells or execute subcommands. Thus, merely allowlisting binary names without assessing behavior and arguments may fail to constrain actual privileges.
 
-### 4.4. Windows JEA và constrained endpoints
+### 4.4. Windows JEA and constrained endpoints
 
-PowerShell Just Enough Administration (JEA) cho phép tạo endpoint chỉ phơi bày một tập command/function được kiểm soát. Dùng role capability và virtual account/group phù hợp; tránh cấp full administrator cho mọi người cần chạy một vài thao tác.
+PowerShell Just Enough Administration (JEA) creates endpoints exposing only a controlled set of commands/functions. Use appropriate role capabilities and virtual accounts/groups; avoid granting full administrator rights to everyone needing a few operations.
 
-Kiểm tra command có thể gọi chương trình khác, truy cập file hoặc thay đổi cấu hình ngoài dự kiến không. Endpoint cần được test bằng đúng identity và role thực tế.
+Verify whether exposed commands can invoke other programs, access files, or alter configurations unexpectedly. Test endpoints using the exact real identities and roles.
 
 ### 4.5. Kubernetes RBAC
 
-Quyền pods/exec, pods/attach, pods/portforward và ephemeralcontainers có thể cho phép tương tác trực tiếp với workload. Quyền tạo hoặc sửa Pod/Deployment cũng có thể cho phép chọn ServiceAccount và image khác.
+Permissions like `pods/exec`, `pods/attach`, `pods/portforward`, and `ephemeralcontainers` allow direct interaction with workloads. Permissions to create or patch Pods/Deployments can also allow choosing a different ServiceAccount and image.
 
-Không cấp quyền exec rộng cho mọi namespace. Tách quyền đọc log, restart workload, exec vào container và quản trị cluster. Dùng admission policy để giới hạn workload nhạy cảm.
+Never grant broad `exec` permissions across all namespaces. Separate log reading, workload restarts, container exec, and cluster administration. Use admission policies to protect sensitive workloads.
 
-## 5. Network exposure và access gateway
+## 5. Network exposure and access gateways
 
-Remote command service không nên được mở rộng ra Internet nếu không có nhu cầu và biện pháp kiểm soát phù hợp.
+Remote command services should not be exposed to the Internet without business need and matching controls.
 
-### 5.1. Bastion và jump host
+### 5.1. Bastions and jump hosts
 
-Bastion tạo điểm vào được kiểm soát để operator truy cập mạng quản trị. Bastion cần:
+Bastions create controlled entry points for operators reaching management networks. Bastions must:
 
-- Nằm trong subnet quản trị được phân đoạn.
-- Chỉ nhận kết nối từ nguồn đã được phê duyệt.
-- Dùng identity riêng và MFA.
-- Không lưu private key hoặc credential lâu dài không cần thiết.
-- Không chạy ứng dụng nghiệp vụ không liên quan.
-- Được harden, cập nhật và giám sát.
-- Ghi session metadata và audit tập trung.
-- Không cho phép pivot tùy ý sang mọi subnet.
+- Reside in a segmented management subnet.
+- Accept connections only from approved sources.
+- Enforce individual identities and MFA.
+- Avoid storing unnecessary private keys or long-lived credentials.
+- Run no unrelated business applications.
+- Be hardened, patched, and monitored.
+- Log session metadata and audits centrally.
+- Prohibit arbitrary pivoting to all subnets.
 
-Bastion là tài sản đặc quyền. Nếu bastion bị xâm phạm, attacker có thể có đường tới nhiều target; do đó cần quản trị như một control plane nhạy cảm.
+Bastions are privileged assets. If a bastion is compromised, attackers gain paths to many targets; manage it as a sensitive control plane.
 
-### 5.2. VPN và Zero Trust Network Access
+### 5.2. VPN and Zero Trust Network Access
 
-VPN hoặc ZTNA có thể cung cấp kết nối từ xa, nhưng kết nối vào mạng không đồng nghĩa được quyền quản trị mọi máy. Tiếp tục áp dụng identity, device posture, MFA và authorization theo target.
+VPN or ZTNA provides remote connectivity, but network access does not grant permission to administer every host. Continue enforcing identity, device posture, MFA, and per-target authorization.
 
-Không dùng một VPN group duy nhất có quyền SSH/RDP tới toàn bộ production.
+Never use a single VPN group granting SSH/RDP access to all of production.
 
-### 5.3. Private endpoint và firewall
+### 5.3. Private endpoints and firewalls
 
-Chỉ mở port quản trị từ gateway hoặc subnet quản trị. Dùng host firewall và network ACL để hạn chế đường đi. Kiểm tra cả rule inbound và outbound, vì remote command session có thể được dùng để truy cập dịch vụ nội bộ hoặc tải công cụ từ Internet.
+Open administrative ports strictly from gateways or management subnets. Use host firewalls and network ACLs to constrain paths. Inspect both inbound and outbound rules, as remote command sessions can be abused to access internal services or download tools from the Internet.
 
-### 5.4. Source IP không phải identity
+### 5.4. Source IP is not identity
 
-Địa chỉ IP có thể thay đổi, bị chia sẻ qua NAT hoặc bị giả mạo trong một số lớp mạng. Dùng IP làm điều kiện phụ trợ, không dùng làm bằng chứng danh tính hay quyền.
+IP addresses can change, be shared via NAT, or be spoofed at certain network layers. Use IPs as supporting conditions, never as proof of identity or authorization.
 
 ## 6. SSH hardening
 
-SSH cung cấp shell và file transfer, vì vậy cần bảo vệ cả authentication, session và các tính năng mở rộng.
+SSH provides shells and file transfers, requiring protection across authentication, sessions, and extended features.
 
-### 6.1. Cấu hình cơ bản
+### 6.1. Baseline configuration
 
-Ví dụ định hướng cho OpenSSH server:
+Illustrative baseline for an OpenSSH server:
 
 ~~~text
 PermitRootLogin no
@@ -234,311 +234,311 @@ ClientAliveInterval 300
 ClientAliveCountMax 2
 ~~~
 
-Đây là ví dụ cần điều chỉnh theo hệ điều hành, phiên bản OpenSSH, phương thức MFA/certificate và yêu cầu vận hành. Không tắt password hoặc keyboard-interactive nếu hệ thống chưa có phương thức thay thế đã kiểm thử; thay đổi authentication có thể khóa người quản trị khỏi máy. Kiểm tra cú pháp và thử trong môi trường staging trước khi triển khai diện rộng.
+This is an example requiring adaptation to the OS, OpenSSH version, MFA/certificate method, and operational needs. Never disable password or keyboard-interactive auth without a tested alternative in place; authentication changes can lock administrators out of hosts. Validate syntax and test in staging before broad rollout.
 
-### 6.2. Giới hạn user và group
+### 6.2. Restricting users and groups
 
-Dùng AllowUsers, AllowGroups hoặc Match block khi phù hợp để giới hạn nhóm được phép kết nối. Không cấp login cho service account không cần shell. Tách tài khoản vận hành và tài khoản chạy ứng dụng.
+Use `AllowUsers`, `AllowGroups`, or `Match` blocks where appropriate to limit permitted connection groups. Never grant login shells to service accounts that do not need them. Separate operational accounts from application runtime accounts.
 
-### 6.3. Forwarding và tunneling
+### 6.3. Forwarding and tunneling
 
-Agent forwarding, TCP forwarding, X11 forwarding và tunnel có thể mở đường truy cập dịch vụ nội bộ hoặc sử dụng credential từ target. Tắt mặc định; chỉ bật cho nhóm và host cụ thể khi có use case được phê duyệt.
+Agent forwarding, TCP forwarding, X11 forwarding, and tunnels can open paths to internal services or reuse credentials from targets. Disable by default; enable only for specific groups and hosts with an approved use case.
 
 ### 6.4. Authorized keys
 
-Kiểm soát quyền file và owner của authorized_keys. Nếu cần, dùng key options để giới hạn source, command, forwarding và PTY theo use case. Tránh quản lý key bằng cách copy thủ công không có inventory hoặc expiry.
+Control file permissions and ownership of `authorized_keys`. Where needed, use key options to restrict source, command, forwarding, and PTY per use case. Avoid managing keys by manual copying without inventory or expiration.
 
-### 6.5. SSH host certificate
+### 6.5. SSH host certificates
 
-Host certificate do CA quản lý giúp client xác minh máy chủ theo principal thay vì duy trì danh sách host key tĩnh. Bảo vệ CA signing key, giới hạn principal, rotation và audit việc phát hành certificate.
+CA-managed host certificates let clients verify servers by principal rather than maintaining static host key lists. Protect CA signing keys, restrict principals, rotate, and audit certificate issuance.
 
-## 7. RDP và Windows remote administration
+## 7. RDP and Windows remote administration
 
-RDP cung cấp desktop tương tác và có thể chuyển clipboard, drive, printer hoặc thiết bị giữa client và server. Các tính năng này tạo thêm đường dữ liệu hai chiều.
+RDP provides interactive desktops and can transfer clipboards, drives, printers, or devices between clients and servers. These features introduce bidirectional data channels.
 
 ### 7.1. Network Level Authentication
 
-Bật Network Level Authentication khi hệ điều hành và client hỗ trợ. NLA yêu cầu xác thực trước khi tạo desktop session, giúp giảm một số rủi ro từ kết nối chưa xác thực. NLA không thay thế MFA, patching hoặc authorization.
+Enable Network Level Authentication (NLA) where supported by OS and clients. NLA requires authentication before creating desktop sessions, mitigating certain pre-authentication connection risks. NLA does not replace MFA, patching, or authorization.
 
-### 7.2. Giới hạn nhóm truy cập
+### 7.2. Restricting access groups
 
-Chỉ thành viên Remote Desktop Users hoặc nhóm được phê duyệt mới được đăng nhập. Local Administrators không nên là nhóm mặc định cho mọi operator.
+Only members of `Remote Desktop Users` or approved groups should be allowed to log in. `Local Administrators` should not be the default group for all operators.
 
-### 7.3. Clipboard và drive redirection
+### 7.3. Clipboard and drive redirection
 
-Tắt hoặc giới hạn clipboard, drive, printer, USB và device redirection nếu nghiệp vụ không cần. Những kênh này có thể đưa dữ liệu ra khỏi server hoặc đưa file không tin cậy vào môi trường quản trị.
+Disable or restrict clipboard, drive, printer, USB, and device redirection unless required by business needs. These channels can pull data off servers or bring untrusted files into management environments.
 
-### 7.4. Session policy
+### 7.4. Session policies
 
-Đặt idle timeout, session limit, reconnect policy và giới hạn concurrent sessions. Khi operator rời nhiệm vụ, session cần bị disconnect/logoff theo policy thay vì tồn tại vô thời hạn.
+Configure idle timeouts, session limits, reconnect policies, and concurrent session caps. When operators finish duties, sessions must disconnect/log off per policy rather than persisting indefinitely.
 
 ### 7.5. Remote PowerShell
 
-Dùng PowerShell Remoting qua kênh bảo mật, xác thực server và client phù hợp. Ưu tiên JEA endpoint, giới hạn module và command, tắt delegation không cần thiết và audit script execution.
+Use PowerShell Remoting over secure channels with proper server and client authentication. Prefer JEA endpoints, restrict modules and commands, disable unnecessary delegation, and audit script execution.
 
-## 8. Kubernetes exec và container administration
+## 8. Kubernetes exec and container administration
 
-Kubernetes exec cho phép chạy lệnh trong container đang chạy. Nó hữu ích khi chẩn đoán nhưng có thể cho phép đọc file, token, environment variable và dữ liệu mà container truy cập được.
+Kubernetes `exec` enables running commands inside live containers. It helps diagnostics but can allow reading files, tokens, environment variables, and data accessible to the container.
 
-### 8.1. Quyền nhạy cảm
+### 8.1. Sensitive permissions
 
-Rà soát riêng các quyền:
+Review these permissions specifically:
 
-- pods/exec và pods/attach.
-- pods/portforward.
-- pods/ephemeralcontainers.
-- get/list secrets.
-- create/patch deployments, jobs và daemonsets.
-- serviceaccounts/token.
-- impersonate, bind và escalate.
+- `pods/exec` and `pods/attach`.
+- `pods/portforward`.
+- `pods/ephemeralcontainers`.
+- `get`/`list` `secrets`.
+- `create`/`patch` `deployments`, `jobs`, and `daemonsets`.
+- `serviceaccounts/token`.
+- `impersonate`, `bind`, and `escalate`.
 
-Một principal có quyền tạo Pod trong namespace nhạy cảm có thể chọn ServiceAccount đặc quyền nếu admission policy không ngăn chặn. Vì vậy, kiểm soát exec cần đi cùng kiểm soát workload creation và RBAC.
+A principal permitted to create Pods in a sensitive namespace can pick a privileged ServiceAccount unless blocked by admission policies. Thus, `exec` controls must pair with workload creation controls and RBAC.
 
-### 8.2. Debug container
+### 8.2. Debug containers
 
-Ưu tiên ephemeral debug container có image được phê duyệt, thời hạn ngắn và audit thay vì thêm công cụ vĩnh viễn vào production image. Giới hạn ai được thêm ephemeral container và không cấp host access nếu không cần.
+Prefer ephemeral debug containers using approved images, short lifetimes, and auditing rather than baking permanent tools into production images. Restrict who can attach ephemeral containers and omit host access unless required.
 
-### 8.3. Audit Kubernetes
+### 8.3. Kubernetes auditing
 
-Ghi actor, verb, resource, namespace, Pod, container và thời điểm của exec/attach/portforward. Tránh ghi nội dung secret hoặc command output nhạy cảm nếu không có kiểm soát. Kết hợp audit với workload owner và change ticket để điều tra.
+Record actor, verb, resource, namespace, Pod, container, and timestamp for `exec`/`attach`/`portforward`. Avoid logging sensitive secret contents or command outputs without controls. Correlate audits with workload owners and change tickets for investigation.
 
-## 9. Cloud session manager và remote command service
+## 9. Cloud session managers and remote command services
 
-Cloud provider có thể cung cấp session manager, serial console, run-command hoặc agent để quản trị VM mà không cần mở SSH/RDP công khai.
+Cloud providers offer session managers, serial consoles, run-command services, or agents to administer VMs without opening public SSH/RDP.
 
-Mô hình này giảm một số điểm vào mạng nhưng tạo dependency vào cloud IAM, control plane, agent và logging service.
+This model reduces network entry points while creating dependencies on cloud IAM, control planes, agents, and logging services.
 
-Rà soát:
+Review:
 
-- Principal nào được start session hoặc run command?
-- Có giới hạn theo account, subscription/project, tag, resource ID và environment không?
-- Có thể truy cập metadata hoặc instance credential không?
-- Ai được sửa document/script được chạy?
-- Session có được log tới storage riêng tư và được bảo vệ không?
-- Agent có được cập nhật và xác thực với control plane không?
-- Có thể dùng command service để chạy lệnh trên hàng loạt target không?
-- Có đường fallback trực tiếp qua SSH/RDP không?
+- Which principals can start sessions or run commands?
+- Are permissions scoped by account, subscription/project, tag, resource ID, and environment?
+- Can sessions access metadata or instance credentials?
+- Who can edit documents/scripts executed by the service?
+- Are sessions logged to private, protected storage?
+- Are agents patched and authenticated to the control plane?
+- Can the command service execute commands across large fleets simultaneously?
+- Are direct fallback paths open via SSH/RDP?
 
-Không cấp quyền run-command trên toàn bộ fleet cho một developer role chỉ để tiện debug. Tách quyền session interactive, command execution, file transfer và quản trị agent.
+Never grant fleet-wide `run-command` permissions to a developer role merely for debugging convenience. Separate interactive session, command execution, file transfer, and agent administration permissions.
 
-## 10. Just-in-time access và approval
+## 10. Just-in-time access and approvals
 
-Quyền quản trị thường trực làm tăng thời gian attacker có thể sử dụng credential bị lộ. Just-in-time (JIT) access cấp quyền trong khoảng thời gian và phạm vi cụ thể.
+Standing administrative privileges expand the window attackers can exploit stolen credentials. Just-in-time (JIT) access grants privileges for a bounded time and scope.
 
-### 10.1. Quy trình JIT
+### 10.1. JIT workflow
 
-Một yêu cầu có thể gồm:
+A request flow may include:
 
-1. Người vận hành chọn target và nhiệm vụ.
-2. Hệ thống xác minh identity, MFA và device posture.
-3. Người yêu cầu cung cấp lý do, ticket hoặc incident ID.
-4. Policy xác định role, command scope và thời hạn.
-5. Người phê duyệt xác nhận nếu yêu cầu nhạy cảm.
-6. Hệ thống cấp credential hoặc session ngắn hạn.
-7. Session được audit và có thể ghi hình theo policy.
-8. Quyền tự hết hạn và credential được thu hồi.
+1. Operator selects target and task.
+2. System verifies identity, MFA, and device posture.
+3. Requester provides justification, ticket, or incident ID.
+4. Policy determines role, command scope, and duration.
+5. Approver confirms if the request is sensitive.
+6. System issues short-lived credentials or sessions.
+7. Session is audited and optionally recorded per policy.
+8. Privileges auto-expire and credentials are revoked.
 
-### 10.2. Approval theo rủi ro
+### 10.2. Risk-based approvals
 
-Không cần approval thủ công cho mọi thao tác đọc trạng thái. Nhưng truy cập production, thay đổi firewall, xóa dữ liệu, sửa IAM hoặc chạy command hàng loạt có thể cần approval kép hoặc change window.
+Manual approvals are not required for every read-only status check. However, production access, firewall changes, data deletions, IAM edits, or fleet-wide commands may require dual approval or change windows.
 
-Approval phải gắn với target, action, người thực hiện và thời gian cụ thể. Không dùng một ticket chung làm quyền không giới hạn cho nhiều thao tác.
+Approvals must bind to specific targets, actions, actors, and timeframes. Never let one generic ticket grant unbounded access for arbitrary operations.
 
 ### 10.3. Break-glass access
 
-Break-glass dành cho tình huống khẩn cấp khi quy trình thường không khả dụng. Cần credential được bảo vệ, người chịu trách nhiệm, alert tức thời, audit đầy đủ, thời hạn ngắn và review sau sự kiện.
+Break-glass is reserved for emergencies when normal workflows are unavailable. It requires protected credentials, accountable owners, immediate alerts, full auditing, short durations, and post-event reviews.
 
-Không dùng break-glass cho công việc thường ngày. Kiểm thử định kỳ để bảo đảm hoạt động khi cần, đồng thời kiểm tra việc thu hồi và thay credential sau khi sử dụng.
+Never use break-glass for routine daily work. Test periodically to verify readiness while ensuring revocation and credential rotation after use.
 
-## 11. Session lifecycle và quản lý phiên
+## 11. Session lifecycle and session management
 
-Một session remote có thể tồn tại lâu hơn nhu cầu ban đầu hoặc giữ quyền sau khi user bị thu hồi.
+Remote sessions can persist beyond initial need or retain access after a user's privileges are revoked.
 
 ### 11.1. Session controls
 
-- Idle timeout và maximum session duration.
-- Giới hạn concurrent session.
-- Re-authentication khi elevation hoặc action nhạy cảm.
-- Thu hồi session khi user bị disable hoặc role bị thu hồi.
-- Chấm dứt session khi target hoặc gateway có dấu hiệu compromise.
-- Gắn session ID với user, target, approval và ticket.
-- Không cho phép session tự nâng quyền mà không có policy.
+- Idle timeouts and maximum session durations.
+- Concurrent session limits.
+- Re-authentication on privilege elevation or sensitive actions.
+- Session revocation when users are disabled or roles revoked.
+- Session termination when targets or gateways show compromise signs.
+- Binding session IDs to users, targets, approvals, and tickets.
+- Prohibiting sessions from self-elevating without policy checks.
 
 ### 11.2. Session recording
 
-Recording có thể hỗ trợ điều tra nhưng chứa dữ liệu nhạy cảm. Đặt access control, encryption, retention và audit cho bản ghi. Thông báo và tuân thủ policy về quyền riêng tư, nhân sự và pháp lý áp dụng.
+Recordings aid investigations yet capture sensitive data. Enforce access controls, encryption, retention, and auditing on recordings. Provide notice and comply with applicable privacy, HR, and legal policies.
 
-Không ghi secret nguyên văn vào recording nếu có thể tránh; dùng secret broker hoặc cơ chế nhập secret được che. Nếu recording không phù hợp, vẫn cần audit metadata và command event đủ để điều tra.
+Avoid recording raw secrets where possible; use secret brokers or masked secret inputs. Where recording is inappropriate, retain sufficient audit metadata and command events for investigation.
 
 ### 11.3. Session termination
 
-Khi hết thời hạn hoặc quyền bị thu hồi, gateway cần chấm dứt session và ngăn reconnect bằng credential cũ. Kiểm tra cả session process còn chạy trên target, detached process và tunnel được tạo trong phiên.
+When durations expire or privileges are revoked, gateways must terminate sessions and block reconnects with old credentials. Check for lingering session processes on targets, detached processes, and tunnels created during the session.
 
-## 12. Command execution an toàn
+## 12. Secure command execution
 
-Lỗi command injection có thể xảy ra khi ứng dụng hoặc automation ghép dữ liệu không tin cậy vào lệnh shell. Một remote command API có thể trở thành điểm thực thi lệnh tùy ý nếu không giới hạn action và tham số.
+Command injection occurs when applications or automation concatenate untrusted data into shell commands. A remote command API can become arbitrary command execution if actions and parameters are not bounded.
 
-### 12.1. Tránh shell string concatenation
+### 12.1. Avoid shell string concatenation
 
-Không ghép input người dùng trực tiếp vào chuỗi command. Nếu cần gọi process từ ứng dụng, ưu tiên API truyền executable và arguments dưới dạng mảng riêng, không qua shell. Validate từng argument theo kiểu dữ liệu và allowlist.
+Never concatenate user input directly into command strings. When launching processes from applications, prefer APIs passing executable and arguments as separate arrays without invoking a shell. Validate every argument by data type and allowlist.
 
-Ví dụ tư duy an toàn:
+Safe design mindset example:
 
-- Action cố định: restart-service.
-- Service name lấy từ allowlist.
-- Target lấy từ inventory đã xác minh.
-- Timeout có giới hạn.
-- Output được xử lý như dữ liệu không tin cậy.
+- Fixed action: `restart-service`.
+- Service name drawn from an allowlist.
+- Target drawn from a verified inventory.
+- Bounded timeout.
+- Output treated as untrusted data.
 
-Tránh thiết kế API nhận một trường command tùy ý rồi chuyển nguyên văn tới shell.
+Avoid designing APIs that accept an arbitrary `command` field and pass it verbatim to a shell.
 
-### 12.2. Path và file arguments
+### 12.2. Paths and file arguments
 
-Đường dẫn cần được chuẩn hóa và giới hạn trong thư mục được phép. Kiểm tra path traversal, symbolic link, alternate data stream trên Windows và file overwrite. Không tin tên file do client gửi.
+Paths must be canonicalized and restricted to permitted directories. Check for path traversal, symbolic links, Windows alternate data streams, and file overwrites. Never trust client-sent filenames.
 
-### 12.3. Environment và PATH
+### 12.3. Environment and `PATH`
 
-Sanitize environment variables trước khi chạy lệnh. Dùng PATH cố định, executable path rõ ràng và working directory xác định. Không thừa hưởng biến môi trường từ session không tin cậy nếu chúng có thể thay đổi library loading, proxy hoặc command resolution.
+Sanitize environment variables before executing commands. Use a fixed `PATH`, explicit executable paths, and defined working directories. Never inherit environment variables from untrusted sessions if they can alter library loading, proxies, or command resolution.
 
-### 12.4. Output và exit code
+### 12.4. Output and exit codes
 
-Command output cũng là input không tin cậy. Escape khi hiển thị trên web hoặc ghi log; giới hạn dung lượng output; không để terminal control sequence làm giả nội dung. Ghi exit code và trạng thái timeout riêng.
+Command output is also untrusted input. Escape when rendering in web UIs or logging; cap output sizes; prevent terminal control sequences from spoofing content. Record exit codes and timeout states separately.
 
-### 12.5. Timeout và resource limits
+### 12.5. Timeouts and resource limits
 
-Đặt timeout, CPU, memory, process count và output size. Ngăn command tạo process nền vô hạn hoặc giữ session sau khi job hoàn tất. Có cơ chế hủy process tree theo nền tảng.
+Enforce timeouts, CPU, memory, process counts, and output sizes. Prevent commands from spawning indefinite background processes or keeping sessions alive post-job. Implement platform-specific process-tree termination.
 
-## 13. File transfer và clipboard
+## 13. File transfer and clipboard
 
-Remote command interface thường đi kèm chức năng truyền tệp. Đây là đường vào/ra khác với command execution.
+Remote command interfaces often include file transfer features. These represent separate data ingress/egress paths from command execution.
 
-### 13.1. SCP và SFTP
+### 13.1. SCP and SFTP
 
-- Giới hạn user và thư mục được phép.
-- Dùng chroot hoặc subsystem phù hợp khi cần.
-- Tách quyền upload và download.
-- Kiểm tra filename, path và symbolic link.
-- Giới hạn dung lượng và loại file.
-- Quét malware hoặc kiểm tra artifact theo policy.
-- Xác minh checksum/signature khi chuyển binary triển khai.
-- Không để upload directory được thực thi tự động.
+- Restrict permitted users and directories.
+- Use `chroot` or suitable subsystems where needed.
+- Separate upload and download permissions.
+- Validate filenames, paths, and symbolic links.
+- Limit file sizes and types.
+- Scan for malware or verify artifacts per policy.
+- Verify checksums/signatures when transferring deployment binaries.
+- Prevent upload directories from executing automatically.
 
-### 13.2. RDP clipboard và drive mapping
+### 13.2. RDP clipboard and drive mapping
 
-Clipboard và drive redirection có thể sao chép dữ liệu từ target về endpoint hoặc ngược lại. Tắt mặc định cho nhóm nhạy cảm; nếu cần, giới hạn theo device posture và ghi nhận việc bật.
+Clipboard and drive redirection can copy data between targets and endpoints. Disable by default for sensitive groups; if needed, restrict by device posture and log enablement.
 
-### 13.3. Script và artifact
+### 13.3. Scripts and artifacts
 
-Script chạy trên production cần có source repository, owner, review, version và hash. Không tải script từ URL tùy ý trong phiên quản trị rồi chạy trực tiếp. Dùng artifact repository được phê duyệt và xác minh integrity.
+Scripts run in production require a source repository, owner, review, version, and hash. Never download scripts from arbitrary URLs during admin sessions and run them directly. Use approved artifact repositories and verify integrity.
 
-## 14. Secret trong remote session
+## 14. Secrets in remote sessions
 
-Remote session có thể truy cập database password, API token, private key, kubeconfig và cloud credential.
+Remote sessions may access database passwords, API tokens, private keys, kubeconfigs, and cloud credentials.
 
-Không:
+Do not:
 
-- Gõ secret vào command line nếu process list hoặc history có thể ghi lại.
-- Đặt secret trong shell history, PowerShell transcript hoặc command output.
-- Lưu secret trong script hoặc temp file không mã hóa.
-- Copy credential production sang máy cá nhân.
-- In toàn bộ environment để debug.
-- Ghi token hoặc password vào session recording.
+- Type secrets on command lines where process lists or history can capture them.
+- Leave secrets in shell histories, PowerShell transcripts, or command outputs.
+- Store secrets in unencrypted scripts or temp files.
+- Copy production credentials onto personal machines.
+- Print entire environments during debugging.
+- Record tokens or passwords into session recordings.
 
-Ưu tiên secret manager hoặc credential broker cấp secret ngắn hạn đúng target. Hạn chế ai có thể đọc secret, rotate sau khi nghi lộ và audit việc cấp phát.
+Prefer secret managers or credential brokers issuing short-lived secrets scoped to exact targets. Limit who can read secrets, rotate upon suspected exposure, and audit issuance.
 
-## 15. Automation và remote orchestration
+## 15. Automation and remote orchestration
 
-Ansible, orchestration platform, CI/CD runner, configuration management agent hoặc cloud automation có thể chạy lệnh trên nhiều máy cùng lúc. Đây là bề mặt quản trị có blast radius lớn.
+Ansible, orchestration platforms, CI/CD runners, configuration management agents, or cloud automation can run commands across many hosts simultaneously. This is an administrative surface with a large blast radius.
 
-### 15.1. Tách identity theo job
+### 15.1. Separate identities by job
 
-Dùng identity riêng theo pipeline, environment và nhiệm vụ. Không dùng một private key hoặc token quản trị toàn bộ fleet cho mọi automation.
+Use dedicated identities per pipeline, environment, and task. Never share a fleet-wide admin private key or token across all automation.
 
 ### 15.2. Script supply chain
 
-Script, module, plugin và action có thể thay đổi hành vi remote command. Pin version, review thay đổi, xác minh source, kiểm tra dependency và lưu artifact immutable.
+Scripts, modules, plugins, and actions can alter remote command behavior. Pin versions, review changes, verify sources, inspect dependencies, and store immutable artifacts.
 
 ### 15.3. Target inventory
 
-Không nhận danh sách host tùy ý từ user rồi chạy lệnh với quyền rộng. Target phải được phân giải từ inventory có owner, environment, classification và policy.
+Never accept arbitrary host lists from users and execute commands broadly. Targets must resolve from an inventory carrying owners, environments, classifications, and policies.
 
-### 15.4. Blast radius và canary
+### 15.4. Blast radius and canaries
 
-Triển khai theo batch nhỏ, canary và giới hạn concurrency. Dừng rollout khi lỗi hoặc chỉ số bất thường vượt ngưỡng. Với thao tác phá hủy hoặc thay đổi lớn, cần approval và rollback plan.
+Roll out in small batches, canaries, and bounded concurrency. Halt rollouts if errors or anomalous metrics exceed thresholds. Destructive or wide changes require approvals and rollback plans.
 
-### 15.5. Idempotency và retry
+### 15.5. Idempotency and retries
 
-Automation nên có hành vi idempotent khi có thể. Retry phải có giới hạn và backoff; tránh thực hiện lại thao tác không thể đảo ngược như xóa dữ liệu hoặc rotate key mà không kiểm tra trạng thái.
+Automation should behave idempotently where possible. Retries must enforce limits and backoff; avoid re-executing irreversible actions like deleting data or rotating keys without checking state.
 
-## 16. Audit, logging và monitoring
+## 16. Auditing, logging, and monitoring
 
-Remote command interface cần tạo bằng chứng để biết ai truy cập, target nào, dùng quyền gì và kết quả ra sao.
+Remote command interfaces must generate evidence answering who connected, to which target, under which privileges, and with what outcome.
 
-### 16.1. Sự kiện cần ghi
+### 16.1. Events to record
 
-- Authentication success/failure và MFA result.
-- Session start, end, disconnect và timeout.
-- Actor, identity provider, device và source context.
-- Target ID, hostname, cluster, namespace hoặc resource.
-- Role, elevation, approval và ticket.
-- Command/action name, script version và argument metadata theo policy.
-- Exit code, duration, timeout và result status.
-- File upload/download, checksum và destination.
-- Port forwarding, tunnel, clipboard hoặc drive redirection nếu có.
-- Policy change, key issue/revoke và agent update.
-- Break-glass activation và post-incident review.
+- Authentication successes/failures and MFA outcomes.
+- Session start, end, disconnect, and timeout.
+- Actor, identity provider, device, and source context.
+- Target ID, hostname, cluster, namespace, or resource.
+- Role, elevation, approval, and ticket.
+- Command/action names, script versions, and argument metadata per policy.
+- Exit codes, durations, timeouts, and result statuses.
+- File uploads/downloads, checksums, and destinations.
+- Port forwarding, tunnels, clipboards, or drive redirection if enabled.
+- Policy changes, key issuance/revocation, and agent updates.
+- Break-glass activations and post-incident reviews.
 
-### 16.2. Không ghi secret
+### 16.2. Do not log secrets
 
-Command logging không được làm lộ password, token, private key hoặc dữ liệu khách hàng. Dùng redaction và structured audit event. Với command có thể chứa dữ liệu nhạy cảm, lưu action ID và parameter classification thay vì raw argument nếu phù hợp.
+Command logging must not expose passwords, tokens, private keys, or customer data. Use redaction and structured audit events. For commands potentially carrying sensitive data, store action IDs and parameter classifications rather than raw arguments where appropriate.
 
-### 16.3. Bảo vệ log
+### 16.3. Protecting logs
 
-Gửi audit tới hệ thống tập trung mà target operator không thể tự xóa hoặc sửa. Hạn chế quyền truy cập, dùng retention phù hợp và giám sát việc mất log hoặc agent ngừng gửi log.
+Ship audits to a centralized system that target operators cannot modify or delete. Restrict access, set appropriate retention, and monitor for missing logs or disconnected agents.
 
-### 16.4. Phát hiện bất thường
+### 16.4. Anomaly detection
 
-Theo dõi:
+Monitor:
 
-- Đăng nhập ngoài giờ hoặc từ device mới.
-- Nhiều lần MFA failure hoặc authentication failure.
-- Truy cập target ngoài nhóm công việc.
-- Nâng quyền hoặc break-glass không có ticket.
-- Lệnh hoặc script chưa từng xuất hiện.
-- Session kéo dài bất thường.
-- Port forwarding hoặc file transfer không được phê duyệt.
-- Command hàng loạt trên nhiều host.
-- Thay đổi authorized_keys, sudoers, local admin group hoặc remote access policy.
-- Audit agent mất kết nối hoặc log bị gián đoạn.
+- Off-hours logins or logins from new devices.
+- Repeated MFA failures or authentication failures.
+- Access to targets outside the operator's workgroup.
+- Privilege elevations or break-glass activations lacking tickets.
+- Previously unseen commands or scripts.
+- Unusually long sessions.
+- Unapproved port forwarding or file transfers.
+- Fleet-wide commands across many hosts.
+- Changes to `authorized_keys`, `sudoers`, local admin groups, or remote access policies.
+- Disconnected audit agents or logging gaps.
 
 ## 17. Remote command inventory
 
-Inventory cần kết nối entry point, identity, policy, target và audit. Danh sách port đơn thuần không cho biết ai có thể thực thi lệnh.
+Inventories must connect entry points, identities, policies, targets, and audits. A port list alone fails to show who can execute commands.
 
-### 17.1. Trường thông tin nên có
+### 17.1. Fields to include
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Interface ID | Định danh remote command interface |
-| Protocol | SSH, RDP, WinRM, Kubernetes exec hoặc cloud session |
-| Entry point | Hostname, endpoint, gateway hoặc API |
-| Owner | Nhóm vận hành |
-| Target scope | Host, cluster, namespace hoặc device |
-| Exposure | Public, private, VPN, ZTNA hoặc bastion-only |
-| Identity provider | SSO, directory, certificate CA hoặc cloud IAM |
-| Authentication | MFA, key, certificate hoặc workload identity |
-| Authorization | Role, group, sudoers, JEA hoặc RBAC |
-| Privilege level | Viewer, operator, admin hoặc root |
-| Session policy | Timeout, recording và concurrency |
+| Interface ID | Identifier for the remote command interface |
+| Protocol | SSH, RDP, WinRM, Kubernetes exec, or cloud session |
+| Entry point | Hostname, endpoint, gateway, or API |
+| Owner | Operations team |
+| Target scope | Hosts, clusters, namespaces, or devices |
+| Exposure | Public, private, VPN, ZTNA, or bastion-only |
+| Identity provider | SSO, directory, certificate CA, or cloud IAM |
+| Authentication | MFA, keys, certificates, or workload identity |
+| Authorization | Roles, groups, `sudoers`, JEA, or RBAC |
+| Privilege level | Viewer, operator, admin, or root |
+| Session policy | Timeouts, recording, and concurrency |
 | File transfer | SCP/SFTP, clipboard, drive mapping |
-| Forwarding | Agent, TCP, X11 hoặc tunnel |
-| Approval | JIT, ticket, dual approval hoặc break-glass |
-| Audit destination | Log platform và retention |
-| Credential lifecycle | Issue, rotation, revocation và expiry |
-| Agent/version | Phiên bản server, broker hoặc agent |
-| Last reviewed | Ngày rà soát |
+| Forwarding | Agent, TCP, X11, or tunnels |
+| Approval | JIT, tickets, dual approval, or break-glass |
+| Audit destination | Log platform and retention |
+| Credential lifecycle | Issuance, rotation, revocation, and expiry |
+| Agent/version | Server, broker, or agent version |
+| Last reviewed | Review date |
 
-### 17.2. Ví dụ inventory
+### 17.2. Sample inventory
 
 ~~~yaml
 remote_interface:
@@ -573,216 +573,216 @@ remote_interface:
     tamper_protection: enabled
 ~~~
 
-Các giá trị chỉ minh họa. Inventory thực tế cần phản ánh cấu hình và khả năng của nền tảng đang vận hành.
+Values are illustrative only. Live inventories must reflect the actual configuration and capabilities of the operating platform.
 
-## 18. Quy trình thiết kế remote access an toàn
+## 18. Secure remote access design process
 
-### Bước 1: Xác định use case
+### Step 1: Identify use cases
 
-Ghi rõ người dùng cần làm gì, trên tài sản nào và vì sao cần shell hoặc remote command. Nếu một workflow cố định đáp ứng được, ưu tiên action hẹp thay cho shell tổng quát.
+Specify what users need to do, on which assets, and why a shell or remote command is necessary. If a fixed workflow suffices, prefer narrow actions over a general shell.
 
-### Bước 2: Chọn entry point
+### Step 2: Select entry points
 
-Chọn bastion, ZTNA, cloud session manager hoặc private endpoint theo kiến trúc. Loại bỏ các đường truy cập không cần thiết và kiểm tra đường bypass.
+Choose bastions, ZTNA, cloud session managers, or private endpoints per architecture. Eliminate unnecessary access paths and check for bypass routes.
 
-### Bước 3: Xác thực danh tính
+### Step 3: Authenticate identities
 
-Dùng danh tính cá nhân hoặc workload riêng, MFA, certificate/token ngắn hạn và host verification.
+Enforce individual or dedicated workload identities, MFA, short-lived certificates/tokens, and host verification.
 
-### Bước 4: Cấp quyền tối thiểu
+### Step 4: Grant least privilege
 
-Giới hạn target, command, thời gian và privilege. Dùng JIT hoặc approval cho production và action nhạy cảm.
+Bound targets, commands, durations, and privileges. Use JIT or approvals for production and sensitive actions.
 
-### Bước 5: Bảo vệ session
+### Step 5: Protect sessions
 
-Đặt timeout, concurrency, re-authentication, forwarding policy, file transfer và session termination.
+Configure timeouts, concurrency, re-authentication, forwarding policies, file transfer rules, and session termination.
 
-### Bước 6: Bảo vệ command và artifact
+### Step 6: Protect commands and artifacts
 
-Dùng typed arguments, allowlist, script đã review, artifact integrity và secret broker. Không nối input tùy ý vào shell.
+Use typed arguments, allowlists, reviewed scripts, artifact integrity, and secret brokers. Never concatenate arbitrary inputs into shells.
 
-### Bước 7: Audit và giám sát
+### Step 7: Audit and monitor
 
-Ghi session lifecycle, actor, target, action, approval và kết quả. Bảo vệ log khỏi người vận hành target.
+Record session lifecycles, actors, targets, actions, approvals, and outcomes. Protect logs from target operators.
 
-### Bước 8: Kiểm thử và review
+### Step 8: Test and review
 
-Kiểm tra allow/deny, đường bypass, privilege escalation, file transfer, session expiry và khả năng thu hồi credential.
+Test allow/deny enforcement, bypass paths, privilege escalation, file transfers, session expiry, and credential revocation.
 
-## 19. Kiểm thử bảo mật remote command interface
+## 19. Security testing of remote command interfaces
 
-Chỉ kiểm thử tài sản, tài khoản và môi trường được phê duyệt. Dùng target thử nghiệm và thao tác vô hại; không chạy lệnh phá hủy hoặc kiểm thử credential trên production ngoài phạm vi.
+Test only approved assets, accounts, and environments. Use test targets and benign operations; never execute destructive commands or test credentials on production out of scope.
 
-### 19.1. Ma trận kiểm thử
+### 19.1. Testing matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Item | Scenario | Expected outcome |
 |---|---|---|
-| Authentication | Kết nối không có credential hợp lệ | Bị từ chối |
-| MFA | Truy cập admin thiếu MFA | Bị từ chối |
-| Host verification | Host key không khớp | Client cảnh báo và dừng theo policy |
-| Shared account | Nhiều người dùng chung identity | Bị loại bỏ hoặc có kiểm soát chuyển đổi |
-| Authorization | Operator truy cập target ngoài scope | Bị từ chối |
-| Privilege elevation | User thường yêu cầu root/admin | Chỉ được cấp theo policy và approval |
-| Command allowlist | Gửi action hoặc tham số ngoài allowlist | Bị từ chối |
-| Shell injection | Tham số chứa metacharacter ngoài contract | Không tạo command ngoài dự kiến |
-| Session timeout | Session idle hoặc quá thời hạn | Bị đóng |
-| Revocation | User/role bị thu hồi khi session đang mở | Session bị chấm dứt theo policy |
-| Bastion bypass | Kết nối trực tiếp tới target | Network policy chặn |
-| Forwarding | Agent/TCP/X11 forwarding không được phép | Bị từ chối |
-| File transfer | Upload/download ngoài thư mục hoặc quota | Bị chặn và audit |
-| RDP redirection | Clipboard/drive không được phép | Không khả dụng |
-| Kubernetes exec | User không có quyền exec | API server từ chối |
-| JIT approval | Không có approval cho production | Không cấp session |
-| Automation scope | Job nhắm target ngoài inventory | Bị từ chối |
-| Script integrity | Script không đúng version/hash | Không thực thi |
-| Audit | Session hoặc command event | Được ghi nhận tập trung |
-| Log protection | Target operator thử xóa audit | Không thể xóa log trung tâm |
-| Break-glass | Dùng emergency identity | Alert, audit và review sau sự kiện |
-| Credential expiry | Key/certificate hết hạn | Không thể tạo session mới |
+| Authentication | Connect without valid credentials | Denied |
+| MFA | Admin access lacking MFA | Denied |
+| Host verification | Host key mismatch | Client warns and halts per policy |
+| Shared accounts | Multiple users sharing an identity | Eliminated or controlled transition |
+| Authorization | Operator accesses out-of-scope target | Denied |
+| Privilege elevation | Standard user requests root/admin | Granted only per policy and approval |
+| Command allowlist | Send out-of-allowlist action or parameter | Denied |
+| Shell injection | Parameter contains out-of-contract metacharacters | No unintended commands executed |
+| Session timeout | Session idle or exceeds maximum duration | Closed |
+| Revocation | User/role revoked while session open | Session terminated per policy |
+| Bastion bypass | Direct connection to target | Blocked by network policy |
+| Forwarding | Unauthorized agent/TCP/X11 forwarding | Denied |
+| File transfer | Upload/download outside directory or quota | Blocked and audited |
+| RDP redirection | Disallowed clipboard/drive mapping | Unavailable |
+| Kubernetes exec | User lacking `exec` permission | Denied by API server |
+| JIT approval | Production access without approval | Session not issued |
+| Automation scope | Job targets out-of-inventory host | Denied |
+| Script integrity | Script with wrong version/hash | Not executed |
+| Audit | Session or command event | Recorded centrally |
+| Log protection | Target operator attempts to delete audits | Unable to delete central logs |
+| Break-glass | Emergency identity used | Alerted, audited, and post-event review |
+| Credential expiry | Expired key/certificate | Cannot establish new sessions |
 
-### 19.2. Kiểm tra quyền hiệu lực
+### 19.2. Verifying effective privileges
 
-Đánh giá cả quyền kết nối và quyền sau khi đăng nhập. Kiểm tra group membership, sudoers, local administrator, PowerShell endpoint, Kubernetes RBAC, cloud IAM và quyền truy cập file. Không chỉ xem cấu hình gateway.
+Assess both connection rights and post-login privileges. Inspect group memberships, `sudoers`, local administrators, PowerShell endpoints, Kubernetes RBAC, cloud IAM, and file permissions. Do not inspect gateway configs alone.
 
-### 19.3. Kiểm thử đường bypass
+### 19.3. Testing bypass paths
 
-Từ các network zone được phép và không được phép, xác minh target chỉ nhận kết nối qua entry point đã định. Kiểm tra IPv4/IPv6, private/public interface, alternate port và agent command endpoint.
+From permitted and unpermitted network zones, confirm targets accept connections strictly through designated entry points. Test IPv4/IPv6, private/public interfaces, alternate ports, and agent command endpoints.
 
-### 19.4. Kiểm thử thu hồi
+### 19.4. Testing revocation
 
-Thu hồi role, certificate hoặc session trong môi trường thử nghiệm. Xác minh session mới bị chặn và session đang mở được kết thúc theo thời hạn policy.
+Revoke roles, certificates, or sessions in a test environment. Verify new sessions are blocked and active sessions terminate within policy timeframes.
 
-## 20. Giám sát và ứng phó sự cố
+## 20. Monitoring and incident response
 
-### 20.1. Tín hiệu bất thường
+### 20.1. Anomalous signals
 
-- Đăng nhập thành công bằng key hoặc certificate không có trong inventory.
-- Một operator truy cập nhiều target ngoài baseline.
-- Có shell hoặc command session từ máy không thuộc mạng quản trị.
-- Sudo/admin elevation ngoài ticket hoặc change window.
-- Tạo user, thêm SSH key hoặc thay local admin group.
-- Tắt audit agent, EDR hoặc session recording.
-- Tạo port forward hoặc tunnel bất thường.
-- Chạy script chưa được phê duyệt trên nhiều host.
-- Cloud run-command hoặc session manager được gọi từ principal lạ.
-- Kubernetes exec vào workload nhạy cảm ngoài giờ hoặc ngoài owner.
+- Successful logins with keys or certificates absent from inventory.
+- One operator accessing many targets beyond baseline.
+- Shell or command sessions originating outside the management network.
+- `sudo`/admin elevation outside tickets or change windows.
+- Creating users, adding SSH keys, or modifying local admin groups.
+- Disabling audit agents, EDR, or session recording.
+- Unusual port forwards or tunnels.
+- Running unapproved scripts across multiple hosts.
+- Cloud `run-command` or session manager invoked by unfamiliar principals.
+- Kubernetes `exec` into sensitive workloads off-hours or by non-owners.
 
-### 20.2. Khi nghi remote access bị xâm phạm
+### 20.2. When remote access compromise is suspected
 
-1. Xác định actor, identity, source device, gateway, target và session ID.
-2. Chấm dứt session và thu hồi credential hoặc certificate liên quan.
-3. Chặn đường truy cập hoặc principal bị xâm phạm theo quy trình.
-4. Bảo toàn audit log, session recording, endpoint telemetry và command metadata.
-5. Xác định lệnh, file transfer, tunnel và target đã bị tác động.
-6. Kiểm tra persistence như key mới, account mới, scheduled task, service hoặc authorized_keys.
-7. Đánh giá secret và credential có thể đã bị đọc; rotate khi cần.
-8. Kiểm tra các target khác có thể bị truy cập từ session.
-9. Khôi phục cấu hình từ nguồn đã xác minh.
-10. Kiểm thử lại access policy, network path và audit.
-11. Review approval và quyền đã cấp trong thời gian xảy ra sự cố.
-12. Cập nhật inventory và lessons learned.
+1. Identify actor, identity, source device, gateway, target, and session ID.
+2. Terminate sessions and revoke related credentials or certificates.
+3. Block compromised access paths or principals per procedure.
+4. Preserve audit logs, session recordings, endpoint telemetry, and command metadata.
+5. Determine executed commands, file transfers, tunnels, and impacted targets.
+6. Check for persistence such as new keys, accounts, scheduled tasks, services, or `authorized_keys`.
+7. Assess secrets and credentials potentially read; rotate as needed.
+8. Inspect other targets reachable from the compromised session.
+9. Restore configurations from verified sources.
+10. Re-test access policies, network paths, and auditing.
+11. Review approvals and privileges granted during the incident window.
+12. Update inventory and lessons learned.
 
-Không chỉ đổi password rồi kết luận đã khắc phục. Cần xác định credential, session, target và đường pivot đã bị ảnh hưởng.
+Never merely change a password and declare remediation complete. Identify all impacted credentials, sessions, targets, and pivot paths.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-- **Mở SSH/RDP trực tiếp ra Internet:** tăng điểm dò quét và tấn công credential.
-- **Dùng tài khoản admin chung:** mất khả năng quy trách nhiệm và thu hồi riêng.
-- **Cấp shell khi chỉ cần một action:** tạo quyền rộng không cần thiết.
-- **Bật agent forwarding mặc định:** credential có thể bị sử dụng từ target trung gian.
-- **Cho phép port forwarding tùy ý:** tạo tunnel tới dịch vụ nội bộ.
-- **Tin bastion là đủ:** bỏ qua IAM, host hardening và target authorization.
-- **Không kiểm tra host key:** có thể kết nối tới máy giả mạo.
-- **Cấp sudo toàn quyền cho operator:** một thao tác nhỏ có thể trở thành root shell.
-- **Không kiểm soát pods/exec:** người dùng có thể đọc token và secret trong container.
-- **Dùng credential dài hạn cho automation:** tăng thời gian lạm dụng khi lộ.
-- **Không giới hạn target của run-command:** một pipeline có thể ảnh hưởng toàn fleet.
-- **Không ghi audit ngoài target:** người có quyền root có thể xóa dấu vết cục bộ.
-- **Ghi secret vào session recording:** tạo thêm kho credential nhạy cảm.
-- **Không thu hồi session đang mở:** quyền có thể tồn tại sau khi user bị disable.
-- **Không quản lý file transfer:** tạo đường đưa dữ liệu ra hoặc đưa mã vào.
+- **Opening SSH/RDP directly to the Internet:** increases scanning and credential attacks.
+- **Sharing admin accounts:** loses accountability and individual revocation.
+- **Granting a shell when one action suffices:** creates unnecessary broad privilege.
+- **Enabling agent forwarding by default:** credentials can be abused from intermediate targets.
+- **Allowing arbitrary port forwarding:** creates tunnels to internal services.
+- **Assuming a bastion alone is sufficient:** neglects IAM, host hardening, and target authorization.
+- **Skipping host key verification:** risks connecting to rogue hosts.
+- **Granting full `sudo` to operators:** minor operations escalate into root shells.
+- **Leaving `pods/exec` uncontrolled:** users can read tokens and secrets inside containers.
+- **Using long-lived credentials for automation:** prolongs abuse windows upon exposure.
+- **Not scoping `run-command` targets:** one pipeline can impact the entire fleet.
+- **Not shipping audits off-target:** root users can erase local traces.
+- **Capturing secrets in session recordings:** creates another sensitive credential store.
+- **Not revoking active sessions:** privileges survive user disablement.
+- **Neglecting file transfer management:** opens data exfiltration or code drop paths.
 
-## 22. Checklist thiết kế và vận hành
+## 22. Design and operations checklist
 
-Trước khi đưa remote command interface vào production, hãy kiểm tra:
+Before deploying a remote command interface to production, verify:
 
-- [ ] Mỗi interface có owner, mục đích và target scope rõ ràng.
-- [ ] Không có entry point hoặc port quản trị không cần thiết.
-- [ ] Truy cập đi qua gateway hoặc network path được phê duyệt.
-- [ ] Identity cá nhân/workload riêng, không dùng tài khoản chung.
-- [ ] MFA chống phishing được bật cho quyền quản trị khi hỗ trợ.
-- [ ] SSH host key hoặc server identity được xác minh.
-- [ ] Credential ngắn hạn, có rotation và revocation.
-- [ ] Root login và quyền admin mặc định bị giới hạn.
-- [ ] Command/action được allowlist và tham số được validate.
-- [ ] Sudo/JEA/RBAC chỉ cấp quyền cần thiết.
-- [ ] Agent forwarding, tunneling và port forwarding bị tắt nếu không cần.
-- [ ] RDP clipboard/drive redirection được giới hạn.
-- [ ] Kubernetes exec/attach/portforward có quyền riêng và audit.
-- [ ] Cloud session manager IAM được giới hạn theo target và action.
-- [ ] JIT, approval và break-glass có owner, expiry và review.
-- [ ] Session có idle timeout, maximum duration và revocation.
-- [ ] File transfer có path, size, integrity và malware controls.
-- [ ] Secret không xuất hiện trong command line, history hoặc log.
-- [ ] Automation dùng identity, script và inventory đã phê duyệt.
-- [ ] Audit được gửi tới hệ thống tập trung, chống sửa/xóa.
-- [ ] Có cảnh báo cho elevation, session bất thường và command hàng loạt.
-- [ ] Có kiểm thử bypass, authorization, revocation và incident response.
+- [ ] Every interface has a clear owner, purpose, and target scope.
+- [ ] No unnecessary administrative entry points or ports exist.
+- [ ] Access traverses approved gateways or network paths.
+- [ ] Individual/dedicated workload identities are used; no shared accounts.
+- [ ] Phishing-resistant MFA is enabled for administrative privileges where supported.
+- [ ] SSH host keys or server identities are verified.
+- [ ] Credentials are short-lived, rotated, and revocable.
+- [ ] Root logins and default admin rights are restricted.
+- [ ] Commands/actions are allowlisted and parameters validated.
+- [ ] `sudo`/JEA/RBAC grant only required privileges.
+- [ ] Agent forwarding, tunneling, and port forwarding are disabled unless needed.
+- [ ] RDP clipboard/drive redirection is restricted.
+- [ ] Kubernetes `exec`/`attach`/`portforward` enforce separate permissions and auditing.
+- [ ] Cloud session manager IAM is scoped by target and action.
+- [ ] JIT, approvals, and break-glass have owners, expirations, and reviews.
+- [ ] Sessions enforce idle timeouts, maximum durations, and revocation.
+- [ ] File transfers enforce path, size, integrity, and malware controls.
+- [ ] Secrets do not appear in command lines, histories, or logs.
+- [ ] Automation uses approved identities, scripts, and inventories.
+- [ ] Audits ship to centralized, tamper-resistant systems.
+- [ ] Alerts exist for elevations, anomalous sessions, and fleet-wide commands.
+- [ ] Testing covers bypasses, authorization, revocation, and incident response.
 
-## 23. Ví dụ thực hành: truy cập production Linux qua bastion
+## 23. Practical example: accessing production Linux via a bastion
 
-Giả sử nhóm platform cần restart một service trên một nhóm máy production. Người vận hành không cần quyền root shell thường trực và chỉ cần thực hiện thao tác đã được phê duyệt.
+Suppose a platform team needs to restart a service across a group of production hosts. Operators do not need permanent root shells and only need to run an approved action.
 
-### 23.1. Yêu cầu truy cập
+### 23.1. Access request
 
-1. Operator đăng nhập SSO và hoàn tất MFA.
-2. Operator chọn service, target group và ticket change.
-3. Policy xác minh membership, device posture và change window.
-4. Approval cấp JIT role trong thời hạn ngắn.
-5. SSH certificate được phát hành với principal và thời hạn phù hợp.
+1. Operator logs into SSO and completes MFA.
+2. Operator selects the service, target group, and change ticket.
+3. Policy verifies group membership, device posture, and change window.
+4. Approval grants a short-lived JIT role.
+5. An SSH certificate is issued with matching principal and expiration.
 
-### 23.2. Kết nối và thực thi
+### 23.2. Connection and execution
 
-1. Client xác minh host certificate của bastion.
-2. Firewall chỉ cho phép SSH tới target từ bastion.
-3. Bastion xác thực operator và tạo session ID.
-4. Operator gọi action restart-service đã định nghĩa sẵn.
-5. Action kiểm tra service name trong allowlist và target trong inventory.
-6. Runner dùng quyền sudo hẹp để restart service.
-7. Kết quả, exit code, target và ticket được ghi vào audit.
+1. Client verifies the bastion's host certificate.
+2. Firewall permits SSH to targets strictly from the bastion.
+3. Bastion authenticates the operator and creates a session ID.
+4. Operator invokes the predefined `restart-service` action.
+5. Action validates the service name against an allowlist and targets against inventory.
+6. Runner uses narrow `sudo` permissions to restart the service.
+7. Outcome, exit code, target, and ticket are recorded in audit logs.
 
-### 23.3. Kết thúc
+### 23.3. Closure
 
-1. Session đóng sau khi action hoàn tất hoặc timeout.
-2. JIT role và certificate hết hạn.
-3. Audit log được lưu tập trung.
-4. Approval và kết quả được liên kết với change record.
-5. Nếu có lỗi, rollback theo runbook đã được review.
+1. Session closes after the action completes or times out.
+2. JIT role and certificate expire.
+3. Audit logs are stored centrally.
+4. Approval and outcome link to the change record.
+5. On failure, roll back per reviewed runbook.
 
-### 23.4. Kiểm thử
+### 23.4. Testing
 
-- User không có role không thể nhận certificate.
-- Certificate hết hạn không mở được session mới.
-- Kết nối trực tiếp từ laptop tới target bị firewall chặn.
-- Operator không thể chạy action ngoài allowlist.
-- Tham số service không hợp lệ bị từ chối.
-- Operator không thể đọc secret không liên quan.
-- Session timeout đóng kết nối.
-- Audit có actor, target, action, approval và exit status.
+- Users without the role cannot obtain certificates.
+- Expired certificates cannot open new sessions.
+- Direct connections from laptops to targets are blocked by firewalls.
+- Operators cannot run out-of-allowlist actions.
+- Invalid service parameters are rejected.
+- Operators cannot read unrelated secrets.
+- Session timeouts close connections.
+- Audits capture actor, target, action, approval, and exit status.
 
-Ví dụ này cho thấy có thể cung cấp khả năng vận hành cần thiết mà vẫn giới hạn quyền theo action, target và thời gian. Shell tổng quát chỉ nên được cấp khi có nhu cầu được xác minh và kiểm soát tương xứng.
+This example shows operational capabilities can be provided while bounding privileges by action, target, and time. General shells should only be granted when justified and protected by commensurate controls.
 
-## 24. Tự kiểm tra
+## 24. Self-check
 
-1. Vì sao remote command interface có blast radius lớn?
-2. Bastion bảo vệ được ranh giới nào và không thay thế kiểm soát nào?
-3. SSH agent forwarding và TCP forwarding tạo rủi ro gì?
-4. Vì sao host key verification quan trọng?
-5. JIT access khác quyền quản trị thường trực như thế nào?
-6. Quyền Kubernetes pods/exec có thể dẫn tới truy cập dữ liệu nào?
-7. Vì sao command allowlist vẫn cần validate tham số?
-8. Cần kiểm soát những tính năng truyền dữ liệu nào trong RDP?
-9. Làm thế nào để thu hồi quyền và session đang mở?
-10. Audit cần ghi gì mà không làm lộ secret?
+1. Why do remote command interfaces carry a large blast radius?
+2. Which boundaries does a bastion protect, and which controls does it not replace?
+3. What risks do SSH agent forwarding and TCP forwarding introduce?
+4. Why is host key verification important?
+5. How does JIT access differ from standing administrative privileges?
+6. What data access can Kubernetes `pods/exec` lead to?
+7. Why must command allowlists still validate parameters?
+8. Which data-transfer features require control in RDP?
+9. How can privileges and open sessions be revoked?
+10. What should audits record without leaking secrets?
 
-Remote command interface là một trong những đường truy cập đặc quyền quan trọng nhất của hạ tầng. Thiết kế an toàn bắt đầu từ inventory và trust boundary, xác thực mạnh, quyền tối thiểu theo target/action, JIT và session lifecycle, network segmentation, kiểm soát command và file transfer, cùng audit tập trung. Khi các kênh SSH, RDP, WinRM, Kubernetes exec, cloud session manager và automation được quản lý theo cùng một mô hình identity và policy, tổ chức có thể giảm nguy cơ chiếm quyền vận hành và giới hạn tác động khi credential hoặc endpoint bị xâm phạm.
+Remote command interfaces are among the most critical privileged access paths in infrastructure. Secure design begins with inventory and trust boundaries, strong authentication, least privilege by target/action, JIT and session lifecycles, network segmentation, command and file transfer controls, and centralized auditing. When SSH, RDP, WinRM, Kubernetes `exec`, cloud session managers, and automation are governed under a unified identity and policy model, organizations reduce operational takeover risks and limit impact when a credential or endpoint is compromised.

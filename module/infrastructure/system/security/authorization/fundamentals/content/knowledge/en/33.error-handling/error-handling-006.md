@@ -1,6 +1,6 @@
-# Không để stack trace lộ policy: Xử lý lỗi phân quyền an toàn
+# Do Not Let Stack Traces Leak Policy: Safe Authorization Error Handling
 
-Giả sử một người dùng không có quyền mở báo cáo `R99` gửi `GET /api/reports/R99`. Backend đã kiểm tra owner/ACL và từ chối đúng. Tuy nhiên, API trả lỗi:
+Suppose a user lacking permission to open report `R99` sends `GET /api/reports/R99`. The backend properly checks owner/ACL and denies the request. However, the API returns this error:
 
 ```json
 {
@@ -14,29 +14,29 @@ Giả sử một người dùng không có quyền mở báo cáo `R99` gửi `G
 }
 ```
 
-**Hành động đọc đã bị chặn nhưng bí mật vẫn bị tiết lộ.** Chỉ riêng response lỗi cho biết **R99 có thể tồn tại**, ai là chủ sở hữu, tenant nào chứa nó, tên rule, cấu trúc source code và một nhánh đặc quyền tiềm năng. Kẻ tấn công có thể lặp lại với nhiều resource ID để điều tra danh tính, ACL, permission, tổ chức hệ thống hoặc tìm đường thử leo thang. Một số lỗi nghiêm trọng hơn còn chứa SQL, connection string, access token, cookie hoặc dữ liệu báo cáo.
+**The read action was blocked, yet secrets were still leaked.** From the error response alone, an attacker learns that **R99 may exist**, who owns it, which tenant contains it, the rule name, source code structure, and a potential privileged fallback branch. An attacker can repeat this across many resource IDs to map identities, ACLs, permissions, organizational structure, or potential privilege-escalation paths. Worse errors even expose SQL, connection strings, access tokens, cookies, or report data.
 
-Chủ đề **“Không để stack trace lộ policy”** nằm trong chương **Error handling** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Module hướng tới nắm phân quyền theo **subject – action – resource – context**, phân biệt xác thực (authentication) với cấp quyền (authorization), thực hành RBAC, ABAC, object-level, tenant isolation, server-side enforcement, quản lý chính sách, kiểm toán và kiểm thử lỗ hổng truy cập. Bài này tập trung một ranh giới thường bị bỏ sót: **quyết định Deny/Indeterminate phải được thể hiện thành lỗi an toàn, không vô tình biến exception, log hoặc màn hình debug thành API tiết lộ chính sách**.
+The topic **"Do Not Let Stack Traces Leak Policy"** belongs to the **Error handling** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. The module aims to master authorization by **subject – action – resource – context**, distinguish authentication from authorization, and practice RBAC, ABAC, object-level control, tenant isolation, server-side enforcement, policy management, auditing, and access-vulnerability testing. This lesson focuses on an often-overlooked boundary: **Deny/Indeterminate decisions must be expressed as safe errors without accidentally turning exceptions, logs, or debug screens into policy-disclosure APIs**.
 
-Điểm cần nhớ ngay: **ẩn stack trace không thay thế kiểm quyền**. Người dùng vẫn phải được Deny khi không đủ thẩm quyền, kể cả khi họ biết toàn bộ tên policy; việc che chi tiết lỗi là lớp bảo vệ riêng để giảm rò rỉ thông tin và tránh tạo đường tấn công bổ sung.
+Remember immediately: **hiding stack traces does not replace permission checks**. Users must still be denied when lacking authority, even if they know every policy name; hiding error details is a separate defense layer to reduce information leakage and avoid creating additional attack vectors.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **stack trace, exception message, policy evaluation trace và debug metadata** có thể làm lộ thông tin nhạy cảm dù authorization đã từ chối.
-2. Phân biệt dữ liệu **được phép trả cho client**, **được phép ghi vào audit/log nội bộ**, và **không nên lưu hoặc truyền dưới bất kỳ dạng thông thường nào**.
-3. Ánh xạ `Unauthenticated`, `Deny`, `Indeterminate`, `StepUpRequired` và lỗi hệ thống sang HTTP/gRPC/GraphQL response nhất quán, **fail closed**.
-4. Thiết kế **public error contract** có mã lỗi ổn định, mô tả chung và request/correlation ID do server phát hành; không trả `error.stack`, raw `cause` hoặc thuộc tính policy nhạy cảm.
-5. Xây middleware TypeScript/Express và error mapping ở service boundary; tách **business denial**, **unexpected failure** và **sự cố audit/policy dependency**.
-6. Kiểm soát rò rỉ qua REST, GraphQL, gRPC, SSE/streaming, HTML, cache/CDN, background jobs, DLQ và observability tooling.
-7. Viết test cho BOLA/IDOR, tenant enumeration, logging, error serializer, debug flag, exception chain và các đường retry/fallback.
+1. Explain why **stack traces, exception messages, policy evaluation traces, and debug metadata** can leak sensitive information even when authorization denies the request.
+2. Distinguish data **permitted in client responses**, data **permitted in internal logs/audits**, and data that **should never be stored or transmitted in ordinary form**.
+3. Map `Unauthenticated`, `Deny`, `Indeterminate`, `StepUpRequired`, and system errors to consistent, **fail-closed** HTTP/gRPC/GraphQL responses.
+4. Design a **public error contract** with stable error codes, generic descriptions, and server-issued request/correlation IDs; never returning `error.stack`, raw `cause`, or sensitive policy attributes.
+5. Build TypeScript/Express middleware and service-boundary error mapping; separate **business denials**, **unexpected failures**, and **audit/policy-dependency outages**.
+6. Control leaks across REST, GraphQL, gRPC, SSE/streaming, HTML, caches/CDNs, background jobs, DLQs, and observability tooling.
+7. Write tests for BOLA/IDOR, tenant enumeration, logging, error serializers, debug flags, exception chains, and retry/fallback paths.
 
-## 2. Stack trace là gì, và điều gì có thể bị lộ?
+## 2. What Is a Stack Trace, and What Can Be Leaked?
 
-**Stack trace** ghi các call frame khi lỗi xảy ra: tên hàm, file, dòng mã, package, đường dẫn, đôi khi kèm exception message và dữ liệu liên quan. Với backend, điều này rất hữu ích cho developer; với client không có quyền, nó là **một nguồn thông tin ngoài contract**.
+A **stack trace** records the active call frames when an error occurs: function names, files, line numbers, packages, paths, and sometimes exception messages and associated data. For backend engineers, this is highly useful for debugging; for unauthorized clients, it is **out-of-contract information disclosure**.
 
-Ví dụ một thông báo lỗi tưởng như vô hại:
+Example of a seemingly harmless error message:
 
 ```text
 AuthorizationError: policy tenant_admin_or_owner failed
@@ -45,25 +45,25 @@ AuthorizationError: policy tenant_admin_or_owner failed
     at getPayrollById (/workspace/service/src/http/routes/payroll.ts:44:9)
 ```
 
-Nó có thể tiết lộ:
+It can disclose:
 
-| Loại thông tin | Ví dụ rò rỉ | Nguy cơ |
+| Information Type | Leak Example | Risk |
 |---|---|---|
-| **Rule/policy nội bộ** | `tenant_admin_or_owner`, `requiresFinanceMfa` | Hé lộ mô hình quyền, nhánh xử lý, vùng cần thử |
-| **Cấu trúc thực thi** | Tên service, class, file, dòng code, package | Hỗ trợ dò endpoint hoặc tìm điểm khác biệt triển khai |
-| **Resource metadata** | `ownerId=bob`, `classification=restricted` | Lộ sự tồn tại/thuộc tính đối tượng bị Deny |
-| **Tenant/organization** | `tenantId=alpha`, internal project ID | Lộ ranh giới tổ chức và quan hệ dữ liệu |
-| **Attribute của subject** | Danh sách role, department, clearance, assurance | Lộ cấu trúc nhân sự/phân quyền, có thể là dữ liệu cá nhân |
-| **Dữ liệu nghiệp vụ** | Amount, tên hóa đơn, địa chỉ, email, số tài khoản | Lộ nội dung mà user không được xem |
-| **Credential/secret** | Bearer token, session cookie, database DSN, API key | Tăng nguy cơ chiếm quyền hoặc truy cập trái phép |
-| **Hạ tầng** | Internal hostname, database schema, service-to-service URL | Hỗ trợ lập bản đồ hệ thống |
-| **Policy decision internals** | `missingPermission=payroll:export`, danh sách predicates | Tạo “oracle” để suy đoán rule hoặc object |
+| **Internal rules/policies** | `tenant_admin_or_owner`, `requiresFinanceMfa` | Reveals permission model, branches, and areas to probe |
+| **Execution structure** | Service names, classes, files, line numbers, packages | Aids endpoint discovery or finding implementation discrepancies |
+| **Resource metadata** | `ownerId=bob`, `classification=restricted` | Leaks existence/attributes of a denied object |
+| **Tenant/organization** | `tenantId=alpha`, internal project IDs | Leaks organizational boundaries and data relationships |
+| **Subject attributes** | Role lists, departments, clearance, assurance levels | Leaks org structure/permissions, potentially personal data |
+| **Business data** | Amounts, invoice titles, addresses, emails, account numbers | Leaks content the user is unauthorized to view |
+| **Credentials/secrets** | Bearer tokens, session cookies, database DSNs, API keys | Increases risk of account takeover or unauthorized access |
+| **Infrastructure** | Internal hostnames, database schemas, service-to-service URLs | Aids system mapping |
+| **Policy decision internals** | `missingPermission=payroll:export`, predicate lists | Creates an "oracle" to infer rules or objects |
 
-Không phải tên hàm hay tên role nào cũng là bí mật tuyệt đối. Tuy nhiên **không nên phát tán thông tin ngoài nhu cầu của caller**. Cần dựa vào hợp đồng API và threat model để quyết định độ chi tiết cho client, chứ không dựa vào việc framework có sẵn trường `stack`.
+Not every function name or role name is an absolute secret. However, **never broadcast information beyond what the caller needs**. Rely on the API contract and threat model to decide client-facing detail, rather than exposing whatever `stack` field a framework includes by default.
 
-### Một dạng rò rỉ kín đáo hơn: exception message
+### A Subtler Leak: Exception Messages
 
-Chỉ tắt `stack` vẫn chưa đủ:
+Disabling `stack` alone is not enough:
 
 ```json
 {
@@ -72,48 +72,48 @@ Chỉ tắt `stack` vẫn chưa đủ:
 }
 ```
 
-Đây vẫn là **policy/tenant oracle**. Đôi khi `error.message` nguy hiểm hơn stack trace vì developer đã nhúng resource facts, SQL hoặc lý do Deny vào message. Không trả nguyên message/cause của exception tới client chỉ vì đã cắt field `stack`.
+This is still a **policy/tenant oracle**. Sometimes `error.message` is more dangerous than a stack trace because developers embedded resource facts, SQL, or denial reasons directly into the message. Never forward raw exception messages/causes to clients just because the `stack` field was stripped.
 
-## 3. Phân biệt decision và lỗi kỹ thuật
+## 3. Distinguishing Decisions from Technical Errors
 
-Authorization engine có thể trả về effect hoặc outcome khác nhau:
+An authorization engine can return different effects or outcomes:
 
-| Trạng thái | Ý nghĩa | Có side effect/được trả dữ liệu protected không? |
+| State | Meaning | Are Side Effects or Protected Data Permitted? |
 |---|---|---|
-| **Permit** | Subject thỏa policy cho action/resource/context | Chỉ được thực hiện **đúng phạm vi và obligations** |
-| **Deny** | Không đủ quyền hoặc có rule cấm | **Không** |
-| **Indeterminate** | Không đủ facts, policy/PIP/PDP lỗi, không thể quyết định tin cậy | **Không**; fail closed, có thể retry an toàn |
-| **StepUpRequired** | Chính sách yêu cầu assurance/bước xác minh bổ sung | **Không**, tới khi step-up hoàn tất và policy được đánh giá lại |
-| **Unauthenticated** | Không có principal hợp lệ theo hợp đồng authn | **Không**; xử lý 401/login flow phù hợp |
+| **Permit** | Subject satisfies policy for action/resource/context | Permitted only **within exact scope and obligations** |
+| **Deny** | Insufficient permissions or matching deny rule | **No** |
+| **Indeterminate** | Missing facts, policy/PIP/PDP failure, cannot decide reliably | **No**; fail closed, may safely retry evaluation |
+| **StepUpRequired** | Policy requires higher assurance/additional verification step | **No**, until step-up completes and policy is re-evaluated |
+| **Unauthenticated** | No valid principal under authn contract | **No**; handle with appropriate 401/login flow |
 
-Một **Deny hợp lệ không phải một crash**. Policy có thể từ chối vì actor thiếu `report:read`, tenant không khớp, object không thuộc ACL hoặc classification quá cao. Response cho người dùng có thể chỉ cần “Bạn không được phép thực hiện thao tác này” hoặc một 404 được thiết kế để không xác nhận sự tồn tại resource. Không cần báo tên predicate.
+A **valid Deny is not a crash**. Policy may deny because the actor lacks `report:read`, the tenant mismatches, the object is outside the ACL, or classification is too high. The user response may simply say "You do not have permission to perform this action" or a 404 designed not to confirm resource existence. There is no need to report predicate names.
 
-Ngược lại, **Indeterminate không đồng nghĩa Deny theo nghĩa nguyên nhân**, nhưng **phải tương đương Deny về khả năng gây tác động**: không được gọi UPDATE/export/approve hoặc trả dữ liệu cho client. Về vận hành, Indeterminate thường phù hợp status unavailable/5xx; cần phân biệt trong audit để tìm lỗi hệ thống thay vì báo sai “user thiếu quyền”.
+Conversely, **Indeterminate does not mean Deny in terms of root cause**, yet **must equal Deny in preventing impact**: never run UPDATE/export/approve or return data to the client. Operationally, Indeterminate typically maps to unavailable/5xx status; distinguish it in audits to track system outages instead of falsely reporting "user lacks permission."
 
-### Ví dụ fail-open do catch exception
+### Fail-Open Example Caused by Catching Exceptions
 
 ```ts
-// SAI: bất cứ lỗi nào của PDP đều thành Permit.
+// WRONG: any PDP error becomes Permit.
 async function canExportReport(userId: string, reportId: string) {
   try {
     return await policyClient.check(userId, "report:export", reportId);
   } catch (error) {
     console.error(error);
-    return true; // DỄ TẠO BYPASS khi PDP unavailable.
+    return true; // EASILY CREATES A BYPASS when PDP is unavailable.
   }
 }
 ```
 
-Sửa theo nguyên tắc: trả `Indeterminate` hoặc throw một lỗi nội bộ có phân loại, tại PEP **không tạo side effect**. Chỉ retry với backoff/deadline nếu an toàn; không dùng cached `Permit` sai phạm vi/hết hạn làm fallback.
+Fix by principle: return `Indeterminate` or throw a classified internal error, ensuring **no side effects occur** at the PEP. Retry with backoff/deadline only if safe; never fall back to an out-of-scope or expired cached `Permit`.
 
-## 4. Hai mặt phẳng thông tin: Public response và internal evidence
+## 4. Two Information Planes: Public Response and Internal Evidence
 
-Với mỗi lỗi authorization, cần tách:
+For every authorization failure, separate:
 
-1. **Public response contract**: mã lỗi ổn định, thông báo chung, đôi khi hướng xử lý cho người dùng (đăng nhập, gửi yêu cầu quyền, step-up), một opaque request ID.
-2. **Protected operational evidence**: policy version, decision effect, reason code nội bộ, resource type và định danh được kiểm soát, actor/tenant từ nguồn tin cậy, correlation/trace ID, dependency status, outcome. Chỉ có ở hệ thống log/audit có quyền truy cập phù hợp.
+1. **Public response contract**: stable error code, generic message, optionally next-step guidance for the user (login, request access, step-up), and an opaque request ID.
+2. **Protected operational evidence**: policy version, decision effect, internal reason code, resource type and controlled identifier, actor/tenant from trusted sources, correlation/trace ID, dependency status, and outcome. Accessible only in log/audit systems with appropriate permissions.
 
-Ví dụ **response công khai**:
+Example **public response**:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -125,14 +125,14 @@ X-Request-Id: req-7dd59
   "type": "https://api.example.test/problems/access-denied",
   "title": "Access denied",
   "status": 403,
-  "detail": "Bạn không có quyền thực hiện thao tác này.",
+  "detail": "You do not have permission to perform this action.",
   "requestId": "req-7dd59"
 }
 ```
 
-Địa chỉ trong `type` ở đây là **đường định danh loại lỗi công khai** do API sở hữu, **không** phải URL policy source, PDP endpoint hoặc stack location. Mẫu theo tinh thần **Problem Details for HTTP APIs (RFC 9457)**; `requestId` là extension do hệ thống tự định nghĩa, không phải trường bắt buộc của chuẩn. Các API cũng có thể dùng error schema khác nếu contract nhất quán và an toàn.
+The address in `type` here is a **public error-type identifier** owned by the API, **not** a policy source URL, PDP endpoint, or stack location. This follows the spirit of **Problem Details for HTTP APIs (RFC 9457)**; `requestId` is a system-defined extension, not a mandatory field of the standard. APIs may use another error schema as long as the contract is consistent and safe.
 
-Ví dụ **audit nội bộ có kiểm soát** cho cùng request:
+Example **controlled internal audit** for the same request:
 
 ```json
 {
@@ -150,65 +150,65 @@ Ví dụ **audit nội bộ có kiểm soát** cho cùng request:
 }
 ```
 
-Không tự động log **toàn bộ** policy input/PIP facts, raw request/response, stack hoặc token. Audit ví dụ chỉ lưu **metadata cần thiết theo mục đích đã định**, access control của audit log phải chặn tenant khác và người không có quyền. Với hệ thống bảo vệ người dùng cao, ngay cả resource ID và reason code cũng có thể cần phân loại, pseudonymization hoặc retention hẹp.
+Do not automatically log **all** policy inputs/PIP facts, raw requests/responses, stacks, or tokens. The example audit stores only **necessary metadata for a defined purpose**, and audit-log access control must block other tenants and unauthorized personnel. In high-privacy systems, even resource IDs and reason codes may require classification, pseudonymization, or narrow retention.
 
-## 5. HTTP 401, 403, 404, 5xx và Step-up: Chọn đúng ý nghĩa
+## 5. HTTP 401, 403, 404, 5xx, and Step-Up: Choosing the Right Semantics
 
-| Tình huống | HTTP status thường phù hợp | Public message gợi ý |
+| Scenario | Typically Appropriate HTTP Status | Suggested Public Message |
 |---|---:|---|
-| Chưa có hoặc credential không hợp lệ với protected resource | **401** | Cần đăng nhập hoặc xác thực lại |
-| Đã xác thực nhưng thiếu quyền trên chức năng | **403** | Không có quyền thực hiện |
-| Resource không thuộc tenant/ACL và muốn che existence | **404** hoặc 403 theo policy | Không tìm thấy tài nguyên |
-| Resource thực sự không tồn tại | **404** | Không tìm thấy tài nguyên |
-| PDP/PIP unavailable, timeout, attribute bắt buộc thiếu | **503** hoặc 5xx an toàn | Chức năng tạm thời không khả dụng |
-| Chưa đủ step-up/MFA theo policy | Flow chuyên biệt hoặc 401/403 theo contract | Cần xác minh bổ sung |
-| Data vừa đổi giữa check và commit | **409** hoặc 412 theo concurrency contract | Dữ liệu đã thay đổi, hãy tải lại |
-| Payload sai schema | **400**/422 theo API contract | Yêu cầu không hợp lệ |
+| Missing or invalid credentials for protected resource | **401** | Login or re-authentication required |
+| Authenticated, lacks permission on feature | **403** | Not permitted to perform this action |
+| Resource outside tenant/ACL and existence should be concealed | **404** or 403 per policy | Resource not found |
+| Resource genuinely does not exist | **404** | Resource not found |
+| PDP/PIP unavailable, timeout, required attributes missing | **503** or safe 5xx | Feature temporarily unavailable |
+| Insufficient step-up/MFA per policy | Dedicated flow or 401/403 per contract | Additional verification required |
+| Data changed between check and commit | **409** or 412 per concurrency contract | Data has changed, please reload |
+| Payload violates schema | **400**/422 per API contract | Invalid request |
 
-Đây là **định hướng thiết kế**, không phải mapping bắt buộc cho mọi framework. Trong HTTP, 401 thường liên quan authentication challenge; với protected resources theo cơ chế đó, `WWW-Authenticate` cần được xử lý phù hợp giao thức, nhưng không tiết lộ nội dung token hay policy nội bộ. `403` không có nghĩa bắt buộc phải công bố “bạn thiếu role ABC”. `404` có thể giảm rò rỉ sự tồn tại, nhưng **không thể bảo đảm tuyệt đối chống enumeration chỉ bằng status code**.
+These are **design guidelines**, not a mandatory mapping for every framework. In HTTP, 401 typically involves an authentication challenge; for protected resources using that mechanism, `WWW-Authenticate` must be handled per protocol without leaking token contents or internal policies. `403` does not require announcing "you are missing role ABC." `404` can reduce existence leaks, yet **status codes alone cannot guarantee complete protection against enumeration**.
 
-### Resource không tồn tại hay bị Deny?
+### Nonexistent Resource or Denied?
 
-Giả sử Alice hỏi `GET /reports/R99` mà Bob là owner. Nếu trả:
+Suppose Alice asks `GET /reports/R99` where Bob is the owner. Returning:
 
 ```json
 { "error": "Report exists but owner=user:bob, contact Bob to request ACL" }
 ```
 
-thì API đã xác nhận một thông tin mà Alice chưa được phép biết. Một contract an toàn có thể trả **cùng một thông báo 404** cho “không tồn tại” và “nằm ngoài phạm vi đọc” sau khi kiểm tenant/object. Không trả owner, classification, project name hoặc count trong response từ chối.
+confirms information Alice is not authorized to know. A safe contract can return the **same 404 message** for "does not exist" and "outside read scope" after checking tenant/object. Never return owner, classification, project name, or counts in a denial response.
 
-Tuy nhiên, người dùng nội bộ có thể có quyền **nhìn thấy metadata để xin quyền** dù không đọc được nội dung. Khi đó cần **action và policy riêng**, ví dụ `report:discover`, thay vì vô tình cấp metadata thông qua error message.
+However, internal users may have permission to **view metadata to request access** even when they cannot read contents. That requires a **separate action and policy**, such as `report:discover`, rather than inadvertently granting metadata through error messages.
 
-### Không biến mọi lỗi thành 404
+### Do Not Turn Every Error into 404
 
-Nếu PIP hỏng, không xác định được owner/tenant, trả 404 có thể khiến vận hành hiểu sai “resource đã bị xóa”. Hệ thống nên **fail closed về quyền** nhưng ghi nhận Indeterminate/unavailable trong log, và public response có thể là 503 chung. Nếu có deadline/retry hint, tránh để hint tiết lộ nội bộ; không đặt `Retry-After` tùy ý khi không có cơ sở.
+If the PIP breaks and owner/tenant cannot be determined, returning 404 can mislead operations into thinking "the resource was deleted." The system should **fail closed on permissions** while recording Indeterminate/unavailable in logs, and the public response can be a generic 503. If a deadline/retry hint is included, avoid leaking internals through the hint; do not set `Retry-After` arbitrarily without basis.
 
-## 6. Những đường lộ policy ngoài trường stack
+## 6. Policy Leak Paths Beyond the `stack` Field
 
-Lỗi có thể xuất hiện ở nhiều layer:
+Errors can surface across many layers:
 
-| Kênh | Ví dụ nguy hiểm | Hướng bảo vệ |
+| Channel | Dangerous Example | Mitigation |
 |---|---|---|
-| REST JSON `message/details` | Raw `error.message` chứa ACL/owner | Response DTO allowlist, không serialize exception |
-| HTML error page / dev overlay | Stack trace và source snippet | Tắt developer overlay trên public/prod |
-| GraphQL `errors[].extensions` | `exception.stacktrace`/`originalError` | Formatter/error masking ở GraphQL boundary |
-| gRPC status/details/metadata | Serialized exception, internal enum/rule | Map sang gRPC code/message an toàn |
-| SSE/WebSocket event | `{"error": "...policy stack..."}` | Protocol error code hữu hạn, không gửi raw error |
-| Queue/DLQ/job status | Raw worker exception, internal retry payload | Lưu status/code tối thiểu; giới hạn DLQ truy cập |
-| Background email/notification | “Denied because admin role X” | Chỉ gửi message phù hợp recipient/policy |
-| Cache/CDN/proxy | Cache một 403 có metadata user cho người khác | No-store/private, cache partition đúng scope |
-| Tracing/APM/monitoring | Full exception, headers, policy input, PII | Redaction trước khi export, access/retention |
-| Logs của reverse proxy/WAF | URL query chứa token hoặc resource bí mật | Không đặt secrets trong query, log minimization |
-| Webhook / callback | Raw exception từ service nội bộ | Error contract riêng, không leak nội bộ ra ngoài |
-| Test/debug endpoint | Trả policy decision trace cho mọi caller | Admin debug có quyền riêng, không public |
+| REST JSON `message/details` | Raw `error.message` containing ACL/owner | Allowlisted response DTO, never serialize exceptions |
+| HTML error pages / dev overlays | Stack traces and source snippets | Disable developer overlays in public/prod environments |
+| GraphQL `errors[].extensions` | `exception.stacktrace`/`originalError` | Formatter/error masking at the GraphQL boundary |
+| gRPC status/details/metadata | Serialized exceptions, internal enums/rules | Map to safe gRPC codes/messages |
+| SSE/WebSocket events | `{"error": "...policy stack..."}` | Finite protocol error codes, never send raw errors |
+| Queues/DLQs/job statuses | Raw worker exceptions, internal retry payloads | Store minimal status/codes; restrict DLQ access |
+| Background emails/notifications | "Denied because admin role X" | Send messages appropriate only to recipient/policy |
+| Caches/CDNs/proxies | Caching a 403 with user metadata for others | No-store/private, properly partitioned cache keys |
+| Tracing/APM/monitoring | Full exceptions, headers, policy inputs, PII | Redaction prior to export, access/retention controls |
+| Reverse proxy/WAF logs | URL queries containing tokens or secret resources | Never put secrets in queries, log minimization |
+| Webhooks / callbacks | Raw exceptions from internal services | Dedicated error contract, never leak internals externally |
+| Test/debug endpoints | Returning policy decision traces to any caller | Separately authorized admin debug, never public |
 
-**Không có một toggle `showStack=false` bảo vệ toàn bộ hệ thống.** Framework có thể mask REST nhưng vẫn xuất stack qua GraphQL; API có thể an toàn nhưng Sentry/OTel exporter tự thu thập `exception.stacktrace`, `http.request.header.authorization` hoặc message broker headers. Cần định nghĩa một **data handling policy cho lỗi** xuyên tất cả entry points và sinks.
+**No single `showStack=false` toggle protects the whole system.** A framework may mask REST yet expose stacks via GraphQL; an API may be clean while a Sentry/OTel exporter automatically captures `exception.stacktrace`, `http.request.header.authorization`, or message broker headers. Define an **error data-handling policy** across all entry points and sinks.
 
-## 7. Threat model: Một denial có thể biến thành oracle
+## 7. Threat Model: A Denial Can Become an Oracle
 
-Một **oracle** là phản hồi giúp người hỏi suy ra một sự thật mà họ chưa được phép biết. Trong authorization, khác biệt về error status, message, payload, count, header, retry hay timing có thể tạo oracle.
+An **oracle** is a response that lets a caller infer a fact they are not allowed to know. In authorization, differences in error status, message, payload, count, headers, retries, or timing can create an oracle.
 
-Ví dụ những request:
+Example requests:
 
 ```http
 GET /api/tenants/alpha/reports/R99
@@ -216,19 +216,19 @@ GET /api/tenants/alpha/reports/R100
 GET /api/tenants/beta/reports/B17
 ```
 
-Nếu response lần lượt trả `403: report exists, belongs to Bob`, `404: absent` và `400: tenant beta disabled`, caller có thể lập bản đồ resource/tenant qua response dù không được đọc dữ liệu. Một lớp deny chung giảm rò rỉ công khai, nhưng còn phải xét search, pagination/count, response size, cache behavior, redirect và thời gian xử lý.
+If responses return `403: report exists, belongs to Bob`, `404: absent`, and `400: tenant beta disabled` respectively, the caller can map resources/tenants from responses even without reading data. A uniform denial layer reduces public leakage, yet you must also examine search, pagination/counts, response sizes, cache behavior, redirects, and processing time.
 
-### Tránh kết luận sai về “constant time”
+### Avoiding False Claims About "Constant Time"
 
-Không phải API nghiệp vụ nào cũng có thể hoặc nên làm response tuyệt đối hằng thời gian. Thay vào đó: chuẩn hóa public response theo chính sách che giấu existence, không trả metadata trái quyền, giới hạn rate, kiểm toán probing và kiểm tra khác biệt rõ ràng giữa các nhánh unauthorized. Với hệ thống cực nhạy cảm, có thể áp thêm biện pháp giảm side channel tương ứng threat model. **Đừng khẳng định status 404 + cùng JSON đã xóa hoàn toàn khả năng suy luận.**
+Not every business API can or should run in strictly constant time. Instead: standardize public responses per existence-concealment policy, return no unauthorized metadata, enforce rate limits, audit probing, and check for obvious discrepancies across unauthorized branches. For ultra-sensitive systems, apply additional side-channel mitigations suited to the threat model. **Never claim that status 404 + identical JSON completely eliminates inference.**
 
-### Ưu tiên bảo vệ authorization trước
+### Prioritize Real Authorization First
 
-Nếu endpoint cho phép Alice đọc R99 vì thiếu object ACL, việc mask stack không sửa lỗ hổng BOLA. Thứ tự đúng: **service PEP/Deny-by-default + query/data scoping**, rồi **error response tối thiểu + observability an toàn**. Hai lớp cùng cần kiểm thử, không dùng một lớp thay lớp kia.
+If an endpoint lets Alice read R99 because object ACLs are missing, masking the stack trace does not fix the BOLA vulnerability. The proper order is: **service PEP/Deny-by-default + query/data scoping**, followed by **minimal error responses + safe observability**. Both layers need testing; neither substitutes for the other.
 
-## 8. Kiến trúc xử lý lỗi: Quyết định nội bộ không chảy thẳng ra network
+## 8. Error Handling Architecture: Internal Decisions Never Flow Straight to the Network
 
-Một mô hình tốt có bốn ranh giới:
+A clean architecture defines four boundaries:
 
 ```mermaid
 sequenceDiagram
@@ -239,7 +239,7 @@ sequenceDiagram
     participant P as PDP / PIP
     participant A as Protected audit / Monitoring
     U->>H: GET /reports/R99
-    H->>H: Xác thực, sinh requestId tin cậy
+    H->>H: Authenticate, generate trusted requestId
     H->>S: getReport(verifiedActor, R99)
     S->>P: Decide(report:read, canonical R99, tenant)
     P-->>S: Deny (internal reason=object_acl_not_granted)
@@ -248,12 +248,12 @@ sequenceDiagram
     H-->>U: 404 + public detail + opaque requestId
 ```
 
-**PDP/PIP** không phải người dựng response HTTP. **Service PEP** phải hiểu rằng `Deny`/`Indeterminate` không cho phép đọc/ghi. **HTTP adapter/error boundary** chuyển outcome thành **public-safe code** và status, còn **audit sink** chỉ nhận dữ liệu được phân loại nội bộ, không xuất ngược về response.
+**PDP/PIP** does not construct HTTP responses. **Service PEP** understands that `Deny`/`Indeterminate` forbids reads/writes. **HTTP adapter/error boundary** maps the outcome to a **public-safe code** and status, while the **audit sink** receives only internally classified data and never feeds back into the response.
 
-### Sai lầm phổ biến: Serialize exception object
+### Common Mistake: Serializing Exception Objects
 
 ```ts
-// SAI: có thể gửi raw message, stack, cause, policy metadata.
+// WRONG: may send raw message, stack, cause, policy metadata.
 app.use((err, req, res, next) => {
   res.status(err.statusCode || 500).json({
     error: err,
@@ -265,56 +265,56 @@ app.use((err, req, res, next) => {
 });
 ```
 
-Ngay cả khi `JSON.stringify(new Error(...))` thường không tự hiện `message/stack` do property descriptor, điều đó **không phải cam kết bảo mật**. Error custom class có enumerable fields, serializer của framework, middleware hoặc logger có thể đưa toàn bộ nguyên nhân ra ngoài. Hãy dùng **public allowlist response builder**, không blacklist vài field trên object raw.
+Even though `JSON.stringify(new Error(...))` often omits `message/stack` due to property descriptors, that is **not a security guarantee**. Custom error subclasses with enumerable fields, framework serializers, middleware, or loggers can expose the entire cause chain. Use a **public allowlist response builder**, not a blacklist of a few fields on raw objects.
 
-### Đừng lấy HTTP response trực tiếp từ `reasonCode` của PDP
+### Do Not Derive HTTP Responses Directly from PDP `reasonCode`
 
-`reasonCode=missing_clearance_for_payroll` có thể cần cho audit; không nên dùng nguyên làm `detail`. API có thể map nhiều lý do nội bộ sang một `ACCESS_DENIED` hoặc `RESOURCE_NOT_FOUND` công khai theo policy chống enumeration. Những user-facing reasons chi tiết cần được **thiết kế độc lập và review thông tin được tiết lộ**, không dùng shortcut `res.send(decision.reason)`.
+`reasonCode=missing_clearance_for_payroll` may be needed for audits; it should not be used verbatim as `detail`. An API can map many internal reasons to a single public `ACCESS_DENIED` or `RESOURCE_NOT_FOUND` under an anti-enumeration policy. Any detailed user-facing reasons must be **independently designed and reviewed for information disclosure**, never via shortcuts like `res.send(decision.reason)`.
 
-## 9. Thiết kế error taxonomy và public contract
+## 9. Designing Error Taxonomy and Public Contracts
 
-Một contract dễ kiểm thử sử dụng **error kind hữu hạn**:
+A testable contract uses a **finite error kind**:
 
-| Kind nội bộ tại boundary | HTTP | Public code | Public detail |
+| Internal Kind at Boundary | HTTP | Public Code | Public Detail |
 |---|---:|---|---|
-| `AUTHENTICATION_REQUIRED` | 401 | `AUTHENTICATION_REQUIRED` | Cần đăng nhập |
-| `ACCESS_DENIED` | 403 | `ACCESS_DENIED` | Không có quyền thực hiện |
-| `RESOURCE_NOT_FOUND_OR_DENIED` | 404 | `RESOURCE_NOT_FOUND` | Không tìm thấy tài nguyên |
-| `STEP_UP_REQUIRED` | 403 hoặc flow đã định | `STEP_UP_REQUIRED` | Cần xác minh bổ sung |
-| `POLICY_UNAVAILABLE` | 503 | `SERVICE_UNAVAILABLE` | Dịch vụ tạm thời không khả dụng |
-| `VALIDATION_FAILED` | 400 | `INVALID_REQUEST` | Dữ liệu yêu cầu không hợp lệ |
-| `STATE_CHANGED` | 409 | `CONFLICT` | Dữ liệu đã thay đổi |
-| `UNEXPECTED_FAILURE` | 500 | `INTERNAL_ERROR` | Không thể xử lý yêu cầu |
+| `AUTHENTICATION_REQUIRED` | 401 | `AUTHENTICATION_REQUIRED` | Authentication required |
+| `ACCESS_DENIED` | 403 | `ACCESS_DENIED` | You do not have permission to perform this action |
+| `RESOURCE_NOT_FOUND_OR_DENIED` | 404 | `RESOURCE_NOT_FOUND` | Resource not found |
+| `STEP_UP_REQUIRED` | 403 or defined flow | `STEP_UP_REQUIRED` | Additional verification required |
+| `POLICY_UNAVAILABLE` | 503 | `SERVICE_UNAVAILABLE` | Service temporarily unavailable |
+| `VALIDATION_FAILED` | 400 | `INVALID_REQUEST` | Invalid request data |
+| `STATE_CHANGED` | 409 | `CONFLICT` | Data has changed |
+| `UNEXPECTED_FAILURE` | 500 | `INTERNAL_ERROR` | Unable to process request |
 
-**Mã công khai là hợp đồng API, không phải tên policy hoặc class exception.** Không dùng `DenyException_ReportR99OwnerBob` hoặc `NO_FINANCE_ROLE_POLICY_72` làm public error code; việc thêm một rule mới không nên mặc định tạo một kênh công khai để suy ra nó.
+**Public codes are API contracts, not policy names or exception classes.** Never use `DenyException_ReportR99OwnerBob` or `NO_FINANCE_ROLE_POLICY_72` as public error codes; adding a new rule should not create a public channel to infer it by default.
 
-### Public request ID phải opaque
+### Public Request IDs Must Be Opaque
 
-Một request ID hữu ích để người dùng đưa cho hỗ trợ tra cứu:
+A request ID useful for users to provide to support for lookup:
 
 ```text
 Request reference: req-7dd59
 ```
 
-Request ID phải do server hoặc tầng được tin cậy sinh/xác minh, có định dạng và giới hạn độ dài, không chứa user ID, tenant ID, resource ID, timestamp nhạy cảm hoặc secret. Đừng echo nguyên `X-Request-Id` từ client không tin cậy vì nó có thể chứa xuống dòng, payload log injection hoặc dữ liệu đánh lừa người xem log. Internal trace ID có thể tương quan với request ID, nhưng không trở thành bearer token.
+Request IDs must be generated or validated by the server or a trusted layer, with enforced format and length limits, containing no user IDs, tenant IDs, resource IDs, sensitive timestamps, or secrets. Never echo raw `X-Request-Id` from untrusted clients, as it may contain newlines, log-injection payloads, or strings crafted to mislead log reviewers. Internal trace IDs can correlate with request IDs without becoming bearer tokens.
 
-### Một response 403 tối thiểu
+### A Minimal 403 Response
 
 ```json
 {
   "type": "https://api.example.test/problems/access-denied",
   "title": "Access denied",
   "status": 403,
-  "detail": "Bạn không có quyền thực hiện thao tác này.",
+  "detail": "You do not have permission to perform this action.",
   "requestId": "req-7dd59"
 }
 ```
 
-Không cần trả `rolesRequired`, `ownerId`, `policyExpression`, `tenantAdminAllowed` hoặc `resourceExists`. Nếu UI cần biết có nên hiển thị nút, dùng **capability endpoint/DTO đã được authorize** theo scope của resource, thay vì tạo lỗi có thông tin “quyền nào còn thiếu”.
+Never return `rolesRequired`, `ownerId`, `policyExpression`, `tenantAdminAllowed`, or `resourceExists`. If the UI needs to know whether to render a button, use an **authorized capability endpoint/DTO** scoped to the resource rather than crafting errors that reveal "which permissions are missing."
 
-## 10. TypeScript: Mô hình quyết định và lỗi được phân loại
+## 10. TypeScript: Typed Decision and Error Models
 
-Một mẫu thiết kế tránh exception cho **Deny nghiệp vụ dự kiến**. Service trả kết quả có kiểu rõ; exception bất ngờ được xử lý bởi boundary chung.
+A clean pattern avoids exceptions for **expected business denials**. The service returns strongly typed results; unexpected exceptions are handled by the shared boundary.
 
 ```ts
 type PolicyDecision =
@@ -335,7 +335,7 @@ type FailureKind =
 
 type AppFailure = Readonly<{
   kind: FailureKind;
-  // Mã điều tra nội bộ, không đưa nguyên sang response.
+  // Internal diagnostic code; never passed directly to responses.
   diagnosticCode: string;
 }>;
 
@@ -375,15 +375,15 @@ type ReportView = Readonly<{
 }>;
 ```
 
-Ở đây `diagnosticCode` phải là giá trị **được chuẩn hóa**, không chứa message tự do hay stack. Ví dụ `OBJECT_ACL_DENY` hữu ích cho audit; đừng lưu `"OBJECT_ACL_DENY owner=bob resource=R99"` trong cùng field. Metadata cần thiết khác có trường riêng, được phân loại và bảo vệ.
+Here `diagnosticCode` must be a **normalized** value containing no free-form messages or stacks. For example, `OBJECT_ACL_DENY` is useful for auditing; never store `"OBJECT_ACL_DENY owner=bob resource=R99"` in the same field. Other required metadata belongs in dedicated, classified, and protected fields.
 
-### Chính sách che existence là quyết định có chủ đích
+### Existence-Concealment Policy Is an Intentional Choice
 
-Với endpoint báo cáo nhạy cảm, sản phẩm có thể chủ động dùng `RESOURCE_NOT_FOUND_OR_DENIED` cho object ID ngoài quyền; còn route chức năng chung có thể trả `ACCESS_DENIED`. Không lấy nguyên lý “mọi Deny đều 404” làm quy tắc tuyệt đối: user có thể cần biết mình thiếu quyền cho một hành động đã được phép khám phá, nhưng sự tiết lộ đó phải do **policy sản phẩm cho phép**.
+For sensitive report endpoints, the product may intentionally use `RESOURCE_NOT_FOUND_OR_DENIED` for out-of-scope object IDs, while general feature routes may return `ACCESS_DENIED`. Do not make "every Deny is 404" an absolute rule: users may need to know they lack permission for an action they are already allowed to discover, yet that disclosure must be **authorized by product policy**.
 
-## 11. TypeScript: Service PEP không dùng exception làm public response
+## 11. TypeScript: Service PEP Without Using Exceptions as Public Responses
 
-Ví dụ sau chọn chính sách: user phải có `report:read` trong tenant, record thuộc đúng tenant, actor là owner hoặc có ACL đọc, và clearance đủ. Endpoint không công bố object bị Deny có tồn tại hay không. Các interface là contract cần được hiện thực bằng nguồn dữ liệu đáng tin.
+The following example enforces this policy: the user must hold `report:read` in the tenant, the record must belong to that tenant, the actor must be the owner or have a read ACL, and clearance must be sufficient. The endpoint does not disclose whether a denied object exists. Interfaces represent contracts to be implemented using trusted data sources.
 
 ```ts
 interface SubjectFacts {
@@ -405,7 +405,7 @@ interface SubjectPip {
 }
 
 interface ReportRepository {
-  // Bắt buộc giới hạn tenant trước khi trả raw row.
+  // Must enforce tenant scoping before returning raw rows.
   findWithinTenant(
     id: string,
     tenantId: string,
@@ -494,7 +494,7 @@ class ReportReadService {
         this.reports.findWithinTenant(reportId, ctx.tenantId),
       ]);
     } catch {
-      // Không đưa raw DB/PDP exception ra result public.
+      // Never propagate raw DB/PDP exceptions into public results.
       return failure("POLICY_UNAVAILABLE", "PIP_OR_STORAGE_ERROR");
     }
 
@@ -527,7 +527,7 @@ class ReportReadService {
           ? "authorized_data" : "no_data",
       });
     } catch {
-      // Ví dụ yêu cầu audit bền vững; nếu thất bại không trả dữ liệu.
+      // Example requires durable audit; if writing fails, return no data.
       return failure("POLICY_UNAVAILABLE", "AUDIT_WRITE_FAILED");
     }
 
@@ -541,21 +541,21 @@ class ReportReadService {
         decision.reasonCode,
       );
 
-    // Allowlist: tuyệt đối không trả raw report/owner/ACL.
+    // Allowlist: never return raw report/owner/ACL.
     return success({ id: report.id, title: report.title });
   }
 }
 ```
 
-**Mã minh họa chưa là production implementation.** Các adapter phải validate kiểu dữ liệu runtime; `VerifiedActor` chỉ được tạo bởi middleware authn đáng tin, không được cast từ body/header. Policy thực tế còn cần xử lý field-level, obligations, version, policy error, TTL của PIP và audit transaction. Ví dụ log audit `authorized_data` là **ý định chuẩn bị trả DTO**; nếu muốn biết bytes thực sự gửi, cần outcome telemetry tại HTTP boundary riêng, tránh khẳng định response thành công khi client disconnect.
+**Illustrative code is not a production implementation.** Adapters must validate types at runtime; `VerifiedActor` must be constructed solely by trusted authn middleware, never cast from request body/headers. Production policies also need field-level handling, obligations, versioning, policy errors, PIP TTLs, and audit transactions. Logging `authorized_data` in the audit example represents **intent to return the DTO**; to know actual bytes sent, emit separate outcome telemetry at the HTTP boundary rather than claiming success if the client disconnects.
 
-### Vì sao không đưa `decision.reasonCode` vào HTTP?
+### Why Not Put `decision.reasonCode` in HTTP?
 
-Reason code có thể cho biết ACL/clearance hoặc cách policy fail. Service trả `AppFailure.kind` công khai hóa ở boundary; `diagnosticCode` phục vụ audit/troubleshooting ở kênh có quyền. Chính cách **tách kiểu dữ liệu** này giảm nguy cơ developer viết `res.json(decision)` hoặc `res.status(403).send(error.message)`.
+Reason codes can reveal ACLs/clearances or how a policy failed. The service returns `AppFailure.kind` made public at the boundary; `diagnosticCode` serves auditing/troubleshooting in authorized channels. This **type separation** reduces the risk of a developer writing `res.json(decision)` or `res.status(403).send(error.message)`.
 
-## 12. TypeScript: Bộ chuyển lỗi sang public Problem Details
+## 12. TypeScript: Mapping Failures to Public Problem Details
 
-Một error mapper có thể tách độc lập với service và framework. Mẫu dưới không đọc `stack` hoặc `message` từ exception:
+An error mapper can be decoupled from services and frameworks. The pattern below never reads `stack` or `message` from an exception:
 
 ```ts
 type PublicProblem = Readonly<{
@@ -576,42 +576,42 @@ const PUBLIC_FAILURES: Readonly<
   AUTHENTICATION_REQUIRED: {
     status: 401, slug: "authentication-required",
     title: "Authentication required",
-    detail: "Vui lòng xác thực để tiếp tục.",
+    detail: "Please authenticate to continue.",
   },
   ACCESS_DENIED: {
     status: 403, slug: "access-denied",
     title: "Access denied",
-    detail: "Bạn không có quyền thực hiện thao tác này.",
+    detail: "You do not have permission to perform this action.",
   },
   RESOURCE_NOT_FOUND_OR_DENIED: {
     status: 404, slug: "not-found",
     title: "Not found",
-    detail: "Không tìm thấy tài nguyên.",
+    detail: "Resource not found.",
   },
   STEP_UP_REQUIRED: {
     status: 403, slug: "additional-verification-required",
     title: "Additional verification required",
-    detail: "Bạn cần xác minh bổ sung để tiếp tục.",
+    detail: "Additional verification is required to continue.",
   },
   POLICY_UNAVAILABLE: {
     status: 503, slug: "service-unavailable",
     title: "Service unavailable",
-    detail: "Không thể xử lý yêu cầu lúc này.",
+    detail: "Unable to process request right now.",
   },
   VALIDATION_FAILED: {
     status: 400, slug: "invalid-request",
     title: "Invalid request",
-    detail: "Dữ liệu yêu cầu không hợp lệ.",
+    detail: "Invalid request data.",
   },
   STATE_CHANGED: {
     status: 409, slug: "conflict",
     title: "Conflict",
-    detail: "Dữ liệu đã thay đổi. Hãy tải lại.",
+    detail: "Data has changed. Please reload.",
   },
   UNEXPECTED_FAILURE: {
     status: 500, slug: "internal-error",
     title: "Internal error",
-    detail: "Không thể xử lý yêu cầu.",
+    detail: "Unable to process request.",
   },
 };
 
@@ -630,11 +630,11 @@ function publicProblem(
 }
 ```
 
-**Bất biến:** public response chỉ được xây từ **constant allowlist** và request ID đáng tin. Raw exception object, resource owner, tenant, rule source, SQL, `decision.reasonCode` và environment information **không** đi vào `PublicProblem`. Khi cần thêm một error kind, review công khai cả slug/title/detail/status; không tự cho code nhận từ PDP trở thành slug.
+**Invariant:** public responses must be built strictly from a **constant allowlist** and a trusted request ID. Raw exception objects, resource owners, tenants, rule sources, SQL, `decision.reasonCode`, and environment information **never** enter `PublicProblem`. When adding a new error kind, publicly review the slug/title/detail/status; never let a code received from the PDP automatically become a slug.
 
-## 13. Express error boundary và exception không dự kiến
+## 13. Express Error Boundary and Unexpected Exceptions
 
-Ví dụ Express/TypeScript dưới là phác thảo tập trung vào error serialization:
+The Express/TypeScript snippet below sketches error serialization:
 
 ```ts
 import { randomUUID } from "node:crypto";
@@ -663,7 +663,7 @@ const asyncRoute = (
   Promise.resolve(handler(req, res)).catch(next);
 };
 
-// Logger chỉ nhận field đã allowlist; KHÔNG serialize err.
+// Logger accepts allowlisted fields only; NEVER serialize err.
 function logUnexpectedFailure(input: {
   requestId: string;
   errorClass: string;
@@ -677,7 +677,7 @@ const safeErrorBoundary: ErrorRequestHandler =
     const r = req as RequestWithContext;
     const requestId = r.trustedRequestId ?? "req-unavailable";
 
-    // Không trích err.message, err.stack, err.cause, custom fields.
+    // Do not extract err.message, err.stack, err.cause, or custom fields.
     logUnexpectedFailure({
       requestId,
       errorClass: "unexpected_server_exception",
@@ -685,8 +685,8 @@ const safeErrorBoundary: ErrorRequestHandler =
     });
 
     if (res.headersSent) {
-      // Không thể thay byte đã stream. Delegate để framework
-      // đóng connection/giải quyết theo cấu hình đã review.
+      // Cannot replace already streamed bytes. Delegate to framework
+      // to close connection/resolve per reviewed configuration.
       return next(err);
     }
 
@@ -697,7 +697,7 @@ const safeErrorBoundary: ErrorRequestHandler =
       .json(problem);
   };
 
-// Trong khởi tạo Express thực tế:
+// In actual Express initialization:
 // app.disable("x-powered-by");
 // app.use(assignRequestId);
 // app.use(trustedAuthnMiddleware);
@@ -721,42 +721,42 @@ const safeErrorBoundary: ErrorRequestHandler =
 //   }
 //   res.set("Cache-Control", "private, no-store").json(result.value);
 // }));
-// app.use(safeErrorBoundary); // SAU tất cả routes.
+// app.use(safeErrorBoundary); // AFTER all routes.
 ```
 
-Đây là **đoạn tham khảo có các adapter giả định** (`securityLogger`, `trustedAuthnMiddleware`, `reportReadService`), không phải file khởi động ứng dụng chạy độc lập. Framework/version có thể thay đổi cách xử lý rejected promises và error handlers; hãy kiểm khi tích hợp. Error boundary cố ý **không biết cách quyết định quyền**: PEP đã làm việc đó. Với lỗi không dự kiến, boundary map chung sang 500 và chỉ log metadata tối thiểu.
+This is a **reference snippet with hypothetical adapters** (`securityLogger`, `trustedAuthnMiddleware`, `reportReadService`), not a standalone runnable app entrypoint. Framework versions may differ in how they handle rejected promises and error handlers; verify during integration. The error boundary intentionally **does not know how to make authorization decisions**: the PEP already handled that. For unexpected errors, the boundary maps generically to 500 and logs minimal metadata.
 
-### Một cái bẫy trong `headersSent`
+### A Trap in `headersSent`
 
-Khi SSR/SSE/stream đã gửi dữ liệu, middleware không thể thay đoạn đã gửi bằng JSON 500. Do đó **không được stream fragment nhạy cảm trước khi authorization hoàn tất**. Nếu lỗi xảy ra giữa stream, ứng dụng có thể đóng kết nối và ghi audit/tracing an toàn; không cố “chèn lỗi raw” vào response để giải thích. Cần kiểm behavior thực của runtime/proxy trong deployment.
+Once SSR/SSE/streaming has started sending data, middleware cannot replace already sent bytes with a JSON 500. Therefore, **never stream sensitive fragments before authorization completes**. If an error occurs mid-stream, the application can close the connection and write secure audit/tracing records; never attempt to "inject a raw error" into the response to explain it. Verify actual runtime/proxy behavior in your deployment.
 
-### Production flag không phải biện pháp duy nhất
+### Production Flags Are Not the Only Control
 
-Nhiều framework ẩn stack mặc định khi chạy production, nhưng developer có thể tự trả `err.stack`, custom serializer có thể ghi `cause`, proxy có thể thêm HTML debug, GraphQL plugin có thể expose `exception`, hoặc client biết cách bật `?debug=true`. **An toàn phải được chứng minh qua contract/test ở mọi môi trường triển khai**, không chỉ bằng `NODE_ENV=production`.
+Many frameworks hide stacks by default in production, yet a developer can explicitly return `err.stack`, a custom serializer can record `cause`, a proxy can add HTML debug pages, a GraphQL plugin can expose `exception`, or a client may know how to trigger `?debug=true`. **Safety must be proven via contracts/tests across every deployment environment**, not merely by `NODE_ENV=production`.
 
-## 14. Structured logging: Thấy đủ để điều tra nhưng không thành kho rò rỉ
+## 14. Structured Logging: Enough to Investigate Without Becoming a Leak Store
 
-Một lập trình viên có thể tắt stack trace ở HTTP nhưng vẫn ghi:
+A developer might disable stack traces over HTTP yet still log:
 
 ```ts
-// SAI: err/request có thể chứa body, headers, raw PDP input,
-// sensitive policy attributes hoặc secret trong cause chain.
+// WRONG: err/request may contain body, headers, raw PDP input,
+// sensitive policy attributes, or secrets in the cause chain.
 logger.error({ err, req, authorizationContext }, "Denied report access");
 ```
 
-Kết quả có thể được chuyển tới dashboard, SIEM, APM, error tracking SaaS, object storage hoặc môi trường hỗ trợ với danh sách người truy cập khác biệt. **Log không mặc định an toàn chỉ vì không hiển thị cho user cuối.** Cần kiểm quyền, retention và phạm vi thu thập cho từng sink.
+The output may be shipped to dashboards, SIEMs, APMs, error-tracking SaaS, object storage, or support environments with different access lists. **Logs are not safe by default merely because end users do not see them.** Control permissions, retention, and collection scope for every sink.
 
-### Ba mức thông tin nên phân loại
+### Three Information Tiers to Classify
 
-| Mức | Ví dụ | Kiểm soát |
+| Tier | Example | Controls |
 |---|---|---|
-| **Public** | `ACCESS_DENIED`, thông báo chung, request ID | Có thể trả cho caller theo API contract |
-| **Protected operational** | Action, subject/tenant đã xác minh, resource ID khi cần, effect, policy version, reason code chuẩn hóa, latency | Chỉ người có quyền điều tra, retention/tenant scoping |
-| **Highly sensitive/internal diagnostics** | Stack/source path, raw exception cause, PIP response, policy expression, tài khoản, token | Mặc định không thu thập; nếu thực sự cần phải có cơ chế truy cập/cắt lọc/ngắn hạn đặc biệt |
+| **Public** | `ACCESS_DENIED`, generic message, request ID | Can be returned to caller per API contract |
+| **Protected operational** | Action, verified subject/tenant, resource ID when needed, effect, policy version, normalized reason code, latency | Authorized investigators only, retention/tenant scoping |
+| **Highly sensitive/internal diagnostics** | Stack/source paths, raw exception causes, PIP responses, policy expressions, accounts, tokens | Not collected by default; if genuinely needed, require special access/scrubbing/short TTL controls |
 
-Nguyên tắc tốt là **allowlist cấu trúc sự kiện**, không trông chờ một regex redact áp dụng sau khi raw payload đã đi qua nhiều service. Nếu cần stack để debug, hãy xử lý ở môi trường tin cậy và lọc/truy cập theo quy trình rõ ràng; không đưa nó vào audit event thông thường.
+A good rule is **event-structure allowlisting**, rather than relying on a post-hoc regex redactor after raw payloads have traversed multiple services. If stacks are needed for debugging, handle them in a trusted environment with explicit filtering/access procedures; never place them in standard audit events.
 
-### Ví dụ event chuẩn hóa
+### Example Normalized Event
 
 ```json
 {
@@ -775,19 +775,19 @@ Nguyên tắc tốt là **allowlist cấu trúc sự kiện**, không trông ch�
 }
 ```
 
-Trong một môi trường có chính sách riêng tư cao, ngay cả `resourceId` và `actorId` có thể cần pseudonymization hoặc bỏ khỏi metrics tổng hợp. **Không có schema audit nào phù hợp tuyệt đối với mọi mức nhạy cảm**; tài liệu trên thể hiện cách giữ khả năng điều tra mà không đưa policy expression/stack hoặc dữ liệu nghiệp vụ vào log.
+In high-privacy environments, even `resourceId` and `actorId` may require pseudonymization or exclusion from aggregate metrics. **No single audit schema fits every sensitivity level**; this illustrates preserving investigability without placing policy expressions/stacks or business data into logs.
 
-### Log injection và dữ liệu do client đặt
+### Log Injection and Client-Controlled Data
 
-Nếu logger ghi `req.headers["x-request-id"]`, `req.query`, `userAgent` hay lỗi parser tự do, caller có thể đưa newline, JSON-looking fragments, escape sequence hoặc chuỗi giống `Permit` để làm nhiễu audit. Sử dụng encoder/structured logger có escape đúng, length limit, validate định dạng, và không coi input từ user là nhãn/field đáng tin. Các trường authorization quan trọng phải đến từ **trusted context**.
+If a logger writes raw `req.headers["x-request-id"]`, `req.query`, `userAgent`, or unvalidated parser errors, a caller can inject newlines, JSON-like fragments, escape sequences, or `Permit`-like strings to corrupt audits. Use encoders/structured loggers with proper escaping, length limits, and format validation, and never treat user input as trusted labels/fields. Critical authorization fields must originate from **trusted context**.
 
-### Tách audit quyết định với diagnostic log
+### Separating Decision Audits from Diagnostic Logs
 
-Audit là bằng chứng “ai làm gì và quyết định ra sao” được bảo vệ về tính toàn vẹn, thời gian lưu và quyền truy cập; debug log là công cụ chẩn đoán lỗi triển khai. Không dùng `console.error(err)` như một hệ thống audit có thể chống sửa. Nếu audit trước side effect là nghĩa vụ bắt buộc và ghi audit thất bại, xử lý theo policy fail-closed/outbox có thiết kế, không vừa ghi data vừa tuyên bố không cần audit.
+Audits are evidence of "who did what and what was decided," protected for integrity, retention, and access; debug logs are tools for diagnosing implementation bugs. Never treat `console.error(err)` as a tamper-resistant audit system. When pre-side-effect auditing is a mandatory obligation and audit writing fails, handle it per designed fail-closed/outbox policy rather than writing data while claiming no audit was needed.
 
-## 15. GraphQL: `errors[]` không phải nơi trả raw exception
+## 15. GraphQL: `errors[]` Is Not the Place to Return Raw Exceptions
 
-GraphQL có contract error riêng: response có thể chứa `data` và `errors[]` đồng thời. Một implementation sai:
+GraphQL has its own error contract: responses can contain both `data` and `errors[]` simultaneously. A faulty implementation:
 
 ```json
 {
@@ -809,15 +809,15 @@ GraphQL có contract error riêng: response có thể chứa `data` và `errors[
 }
 ```
 
-GraphQL gateway có thể chỉ xác thực actor một lần, nhưng **resolver**, nested field và data loader vẫn phải thực thi authorization theo object/field và tenant. `data.report=null` không có nghĩa response khác không chứa raw record. Cần kiểm cả `errors[].message`, `errors[].extensions`, nested `data`, caching và batching.
+A GraphQL gateway might authenticate the actor once, yet **resolvers**, nested fields, and data loaders must still enforce authorization per object/field and tenant. `data.report=null` does not guarantee another path does not contain raw records. Inspect `errors[].message`, `errors[].extensions`, nested `data`, caching, and batching.
 
-### Contract GraphQL an toàn
+### Safe GraphQL Contract
 
 ```json
 {
   "data": { "report": null },
   "errors": [{
-    "message": "Không tìm thấy tài nguyên.",
+    "message": "Resource not found.",
     "path": ["report"],
     "extensions": {
       "code": "NOT_FOUND",
@@ -827,12 +827,12 @@ GraphQL gateway có thể chỉ xác thực actor một lần, nhưng **resolver
 }
 ```
 
-Trong GraphQL, `path` thường được định nghĩa bởi vị trí field trong query và có thể xuất hiện theo semantics của GraphQL; không nên tự nhét resource ID, owner hoặc policy identifiers vào `path`/`locations`. Error formatter phải **tạo schema công khai mới**, không pass-through raw `originalError`, `extensions.exception` hay `stacktrace`. Tuy nhiên, error masking không thay policy của resolver: người thiếu quyền không được thấy trường `financeEstimate` dù parent `report` được đọc.
+In GraphQL, `path` is normally determined by field location in the query and may appear per GraphQL semantics; never inject resource IDs, owners, or policy identifiers into `path`/`locations`. Error formatters must **build a fresh public schema**, never passing through raw `originalError`, `extensions.exception`, or `stacktrace`. However, error masking does not replace resolver policy: unauthorized users must not receive `financeEstimate` even if the parent `report` is readable.
 
-### Pseudocode formatter
+### Formatter Pseudocode
 
 ```ts
-// Pseudocode độc lập framework/version:
+// Framework/version-independent pseudocode:
 function formatGraphqlPublicError(
   error: GraphqlErrorLike,
   trustedRequestId: string,
@@ -844,7 +844,7 @@ function formatGraphqlPublicError(
   const publicError = publicProblem(safeCode, trustedRequestId);
   return {
     message: publicError.detail,
-    // path/location chỉ giữ giá trị GraphQL framework đã đánh giá an toàn.
+    // path/location keeps only values the GraphQL framework evaluated safely.
     path: safeGraphqlPath(error),
     extensions: {
       code: publicError.status === 404 ? "NOT_FOUND" :
@@ -857,11 +857,11 @@ function formatGraphqlPublicError(
 }
 ```
 
-Hàm giả định `mapKnownInternalFailureToPublicKind` chỉ nhận **error kind đã được server phân loại** chứ không suy từ raw message. `GraphqlErrorLike`/`safeGraphqlPath` là abstraction minh họa cần implement và test trong framework thực. Nếu chưa chắc một extension an toàn, **không đưa extension đó vào response**.
+The hypothetical `mapKnownInternalFailureToPublicKind` accepts only **server-classified error kinds** rather than inferring from raw messages. `GraphqlErrorLike`/`safeGraphqlPath` are illustrative abstractions to be implemented and tested in your actual framework. If uncertain whether an extension is safe, **do not include that extension in the response**.
 
-### Chú ý partial response
+### Watching Partial Responses
 
-Một query:
+A query:
 
 ```graphql
 query {
@@ -873,26 +873,26 @@ query {
 }
 ```
 
-có thể cho `title` nhưng không cho trường tài chính hoặc attachments. Field resolver cần trả null/error an toàn theo schema và bảo đảm không có data ở response/cached loader cho field bị cấm. Bài toán **field-level authorization** không được giải quyết chỉ bằng formatter cho `errors[]`.
+may permit `title` while forbidding financial fields or attachments. Field resolvers must return safe nulls/errors per schema and guarantee no data appears in responses or cached loaders for forbidden fields. **Field-level authorization** is not solved solely by formatting `errors[]`.
 
-## 16. gRPC, RPC nội bộ và status details
+## 16. gRPC, Internal RPC, and Status Details
 
-gRPC có mã status riêng. Có thể map sơ bộ:
+gRPC has its own status codes. A rough mapping:
 
-| Điều kiện authorization | gRPC status hay dùng | Message |
+| Authorization Condition | Typical gRPC Status | Message |
 |---|---|---|
-| Chưa xác thực | `UNAUTHENTICATED` | Authentication required |
-| Thiếu quyền | `PERMISSION_DENIED` | Permission denied |
-| Resource được che existence | `NOT_FOUND` | Not found |
-| PDP/PIP tạm không khả dụng | `UNAVAILABLE` hoặc `INTERNAL` theo lỗi | Service unavailable |
-| State/version thay đổi | `ABORTED`/`FAILED_PRECONDITION` theo contract | Operation cannot be completed |
+| Unauthenticated | `UNAUTHENTICATED` | Authentication required |
+| Insufficient permissions | `PERMISSION_DENIED` | Permission denied |
+| Resource existence concealed | `NOT_FOUND` | Not found |
+| PDP/PIP temporarily unavailable | `UNAVAILABLE` or `INTERNAL` per error | Service unavailable |
+| State/version changed | `ABORTED`/`FAILED_PRECONDITION` per contract | Operation cannot be completed |
 
-Đừng truyền `Error.message` có tên role, policy, SQL hoặc token vào `grpc-status-details-bin`, trailing metadata hoặc exception stack. Service-to-service callers **không mặc định được xem policy nội bộ** chỉ vì dùng mTLS; caller có thể là workload bị xâm nhập hoặc ngoài business scope của resource.
+Do not pass `Error.message` containing role names, policies, SQL, or tokens into `grpc-status-details-bin`, trailing metadata, or exception stacks. Service-to-service callers **are not allowed by default to view internal policies** merely because they use mTLS; a caller could be a compromised workload or outside the resource's business scope.
 
-### Ví dụ gRPC pseudocode
+### gRPC Pseudocode Example
 
 ```ts
-// Pseudocode: map từ AppFailure, không serialize raw exceptions.
+// Pseudocode: map from AppFailure, never serialize raw exceptions.
 function toGrpcSafeError(
   f: AppFailure,
   trustedRequestId: string,
@@ -916,52 +916,52 @@ function toGrpcSafeError(
 }
 ```
 
-Một adapter thật phải dùng mã enum và API gRPC của thư viện đang dùng. Không truyền `f.diagnosticCode` hoặc raw `cause`; correlation ID trong metadata phải được kiểm và có độ dài hợp lệ. Các gRPC interceptors, proto error types và service mesh proxy cũng phải qua review để không thêm internal stack vào response.
+A real adapter must use the gRPC library's enum codes and API. Never transmit `f.diagnosticCode` or raw `cause`; correlation IDs in metadata must be validated and bounded in length. gRPC interceptors, proto error types, and service mesh proxies must also be reviewed so they do not append internal stacks to responses.
 
-### Service identity khác business authorization
+### Service Identity Differs from Business Authorization
 
-Một service account được phép gọi `DocumentService.GetReport` không tự được đọc báo cáo của mọi tenant. Downstream vẫn phải kiểm actor/delegation/grant, action, resource owner/ACL và tenant. Khi thiếu proof, trả `PERMISSION_DENIED`/`UNAVAILABLE` an toàn; **không trả “service A cần scope secret_x”** cho caller chưa có quyền điều tra cấu hình.
+A service account allowed to call `DocumentService.GetReport` is not automatically permitted to read every tenant's reports. Downstream services must still verify actor/delegation/grants, action, resource owner/ACL, and tenant. When proof is lacking, return a safe `PERMISSION_DENIED`/`UNAVAILABLE`; **never return "service A needs scope secret_x"** to a caller unauthorized to inspect configuration.
 
-## 17. SSR, HTML, streaming, cache và error page
+## 17. SSR, HTML, Streaming, Caches, and Error Pages
 
-Hệ thống web có nhiều dạng lỗi ngoài JSON:
+Web systems have many error surfaces beyond JSON:
 
-1. **SSR HTML**: template error có thể hiện `error.stack` hoặc raw resource đã load trước khi Deny.
-2. **Framework developer overlay**: hiển thị tên hàm, source code, environment, request body và stack khi runtime đang ở chế độ phát triển.
-3. **Hydration payload**: một error object/loader state được serialize vào `<script>` dù component không render.
-4. **Streaming/SSE**: sau khi gửi fragment nhạy cảm, không thể thu hồi bytes bằng response 403 ở cuối stream.
-5. **Cache/CDN/proxy**: error page có dữ liệu riêng tư hoặc debug HTML được cache và trả lại cho actor khác.
-6. **Redirect URL**: query `error=missing_finance_role&owner=bob` hoặc `returnTo` chứa token/ID nhạy cảm.
+1. **SSR HTML**: template errors can render `error.stack` or raw resources loaded before Deny.
+2. **Framework developer overlays**: display function names, source code, environment, request bodies, and stacks when running in dev mode.
+3. **Hydration payloads**: an error object/loader state serialized into `<script>` even when a component does not render it.
+4. **Streaming/SSE**: once sensitive fragments are sent, bytes cannot be recalled with a trailing 403 at the end of the stream.
+5. **Caches/CDNs/proxies**: error pages containing private data or debug HTML cached and served to another actor.
+6. **Redirect URLs**: queries like `error=missing_finance_role&owner=bob` or `returnTo` containing sensitive tokens/IDs.
 
-### Server render phải authorize trước dữ liệu nhạy cảm
+### Server Rendering Must Authorize Before Sensitive Data
 
 ```html
-<!-- SAI: UI không hiện nhưng response HTML đã mang dữ liệu. -->
+<!-- WRONG: UI hides it, yet HTML response already carries the data. -->
 <script id="page-state" type="application/json">
 {"error":{"policy":"tenant_admin_or_owner","resourceOwner":"bob"}}
 </script>
 ```
 
-Không trả raw exception, policy evaluation facts hoặc secret trong hidden input, inline JSON, HTML comments, data attributes hay debug page. Với SSR streaming, chỉ stream **shell không nhạy cảm** trước khi có Permit; fragment chứa dữ liệu phải qua service PEP, projection và obligation check trước lúc gửi.
+Never render raw exceptions, policy evaluation facts, or secrets in hidden inputs, inline JSON, HTML comments, data attributes, or debug pages. With SSR streaming, stream only **non-sensitive shells** prior to Permit; fragments containing data must pass service PEP, projection, and obligation checks before transmission.
 
-### Headers/caching cần đúng vai trò
+### Headers/Caching in Their Proper Role
 
-Với error response có tính theo user/session, `Cache-Control: no-store` giúp chỉ dẫn không lưu response trong những cache tuân thủ; với dữ liệu riêng tư nói chung có thể dùng cache policy phù hợp, nhưng **không coi chỉ một header là giải pháp nếu CDN/proxy bị cấu hình bỏ qua**. `Vary: Cookie` không tự bảo đảm cô lập giữa user/tenant, và 404 của một user không nên được cache dùng chung khiến user khác nhìn sai dữ liệu hoặc suy ra quyền.
+For user/session-dependent error responses, `Cache-Control: no-store` instructs compliant caches not to store responses; for private data generally, apply appropriate cache policies, yet **never treat a single header as the complete solution if a CDN/proxy is configured to ignore it**. `Vary: Cookie` does not automatically guarantee user/tenant isolation, and one user's 404 must never be shared-cached so another user sees stale results or infers permissions.
 
-### XSS và log/error encoding
+### XSS and Log/Error Encoding
 
-Một thông báo lỗi dù đã bỏ stack vẫn có thể nguy hiểm nếu render raw user input:
+Even with stack traces stripped, an error message remains dangerous if it renders raw user input:
 
 ```html
-<!-- SAI: nối chuỗi không escape vào HTML. -->
-<div>Không tìm thấy report: USER_SUPPLIED_NAME</div>
+<!-- WRONG: unescaped string concatenation into HTML. -->
+<div>Report not found: USER_SUPPLIED_NAME</div>
 ```
 
-Nếu display input, phải encode/escape theo context và tránh đưa giá trị không cần thiết vào lỗi. **HTML encoding không thay authorization**; một chuỗi owner bị cấm dù được escape vẫn là thông tin trái quyền.
+When displaying input, encode/escape it for the context and avoid placing unnecessary values in errors. **HTML encoding does not replace authorization**; an unauthorized owner string, even escaped, remains unauthorized disclosure.
 
-## 18. Error trong background jobs, queue, DLQ và webhook
+## 18. Errors in Background Jobs, Queues, DLQs, and Webhooks
 
-Các tác vụ bất đồng bộ thường không trả lỗi ngay qua HTTP. Một export worker có thể fail vì `report:export` bị thu hồi, target file ngoài tenant, hoặc PDP timeout. Nếu job status API trả raw exception, user biết job ID sẽ đọc được policy internals:
+Asynchronous tasks rarely return errors immediately over HTTP. An export worker might fail because `report:export` was revoked, the target file is outside the tenant, or the PDP timed out. If the job status API returns raw exceptions, any user knowing the job ID reads policy internals:
 
 ```json
 {
@@ -972,35 +972,35 @@ Các tác vụ bất đồng bộ thường không trả lỗi ngay qua HTTP. M�
 }
 ```
 
-Một contract công khai an toàn hơn:
+A safer public contract:
 
 ```json
 {
   "jobId": "J-88",
   "status": "rejected",
   "code": "ACTION_NOT_AVAILABLE",
-  "message": "Không thể thực hiện yêu cầu này.",
+  "message": "Unable to fulfill this request.",
   "requestId": "jobtrace-117"
 }
 ```
 
-**Bản thân `GET /jobs/J-88` phải được object-authorize**: job owner, tenant, grant và action xem trạng thái. Không chỉ mask error text rồi cho mọi người đọc job status, file path hoặc dataset metadata.
+**`GET /jobs/J-88` itself must be object-authorized**: job owner, tenant, grants, and status-read action. Do not merely mask error text while allowing anyone to read job status, file paths, or dataset metadata.
 
-### Dead-letter queue không phải vùng tự do cho diagnostics
+### Dead-Letter Queues Are Not Free-for-All Diagnostics Zones
 
-DLQ có thể giữ payload gốc, exception, retry headers, actor/tenant context và secret. Hãy giới hạn quyền xem/replay, TTL, encryption và payload minimization. Nếu cần chẩn đoán, ghi **error code và request ID** thay vì toàn bộ exception chain; khi lưu raw payload vì yêu cầu khắc phục sự cố, áp dụng phân loại dữ liệu và quyền đặc biệt, không để xuất tùy ý qua dashboard.
+DLQs may hold original payloads, exceptions, retry headers, actor/tenant contexts, and secrets. Restrict view/replay permissions, TTLs, encryption, and payload minimization. When diagnostics are needed, record **error codes and request IDs** instead of full exception chains; when raw payloads are stored for incident recovery, apply data classification and privileged access rather than exposing them freely on dashboards.
 
-### Retry không thể biến Indeterminate thành Permit
+### Retries Cannot Turn Indeterminate into Permit
 
-Nếu worker gặp PDP timeout, có thể đặt `status=retryable_error`, backoff và deadline, nhưng **không được gọi side effect rồi mới audit việc kiểm quyền thất bại**. Job retry phải đánh giá lại quyền theo hợp đồng current-authority hoặc grant có hạn. Đừng sửa error mapping để `POLICY_UNAVAILABLE` thành `200 OK` chỉ nhằm giảm tỷ lệ lỗi.
+If a worker encounters a PDP timeout, it can set `status=retryable_error` with backoff and a deadline, yet **must never execute side effects and then audit a failed permission check**. Job retries must re-evaluate permissions under the current-authority contract or scoped grants. Never change error mapping so `POLICY_UNAVAILABLE` becomes `200 OK` merely to reduce error rates.
 
-### Webhook/callback từ bên ngoài
+### External Webhooks/Callbacks
 
-Đối tác thường chỉ cần biết payload được chấp nhận, sai schema hoặc tạm không xử lý được. Không trả internal policy rule, service hostname, database exception hoặc số tài khoản trong webhook response. Xác thực nguồn callback và bind provider reference với đúng resource; **không dùng error formatter để thay các bước xác thực webhook**.
+Partners usually only need to know whether a payload was accepted, failed schema validation, or is temporarily unprocessable. Never return internal policy rules, service hostnames, database exceptions, or account numbers in webhook responses. Authenticate callback sources and bind provider references to the exact resource; **never use an error formatter in place of webhook verification steps**.
 
-## 19. APM, tracing và crash reporting có thể là kênh rò rỉ thứ hai
+## 19. APM, Tracing, and Crash Reporting Can Be a Second Leak Channel
 
-Ứng dụng có thể trả JSON an toàn nhưng instrumentation lại thu thập:
+An application may return safe JSON while instrumentation captures:
 
 ```text
 exception.type: AuthorizationError
@@ -1010,39 +1010,39 @@ http.request.header.authorization: Bearer eyJ...
 db.statement: SELECT * FROM payroll WHERE owner_id = 'user:bob'
 ```
 
-Khi telemetry được gửi sang công cụ ngoài, nhà cung cấp, bộ phận hỗ trợ hoặc workspace dùng chung, đó là **một lần chuyển dữ liệu** cần chính sách. Không mặc định tracing luôn phải ghi stack chi tiết của mọi Deny.
+When telemetry is exported to external tools, vendors, support teams, or shared workspaces, that is a **data transfer** requiring policy governance. Never capture detailed stacks for every Deny by default.
 
-### Tiêu chuẩn tối thiểu cho telemetry
+### Minimum Standards for Telemetry
 
-| Loại tín hiệu | Nên chứa | Không tự động chứa |
+| Signal Type | Should Contain | Should Not Automatically Contain |
 |---|---|---|
-| HTTP metrics | Status category, endpoint template, latency, service name | Full path chứa ID nhạy cảm, token/query string |
-| Authorization metrics | Effect aggregate, action category, policy revision, timeout count | Mọi subject/resource ID ở nhãn metrics |
-| Distributed tracing | Trace/span ID, service, approved operation name, sanitized error code | Raw PIP/ACL, stack, headers, DB values |
-| Error tracking | Exception type đã phân loại, fingerprint, impacted component | `error.cause` raw, session cookies, JSON body |
-| Security audit | Actor, action, resource, tenant, effect, outcome có kiểm soát | Raw token, toàn bộ policy tree hoặc account number |
+| HTTP metrics | Status category, endpoint template, latency, service name | Full paths with sensitive IDs, tokens/query strings |
+| Authorization metrics | Aggregate effects, action category, policy revision, timeout counts | Any subject/resource ID in metric labels |
+| Distributed tracing | Trace/span ID, service, approved operation name, sanitized error code | Raw PIP/ACL, stacks, headers, DB values |
+| Error tracking | Classified exception type, fingerprint, impacted component | Raw `error.cause`, session cookies, JSON bodies |
+| Security audits | Controlled actor, action, resource, tenant, effect, outcome | Raw tokens, full policy trees, or account numbers |
 
-**Cardinality** cũng là rủi ro: đặt resource ID hay email vào nhãn metrics vừa tạo chi phí rất lớn, vừa lộ danh sách tài nguyên cho người chỉ được xem monitoring. Dùng số đo tổng hợp và điều tra qua request ID trong kho audit có quyền riêng.
+**Cardinality** is also a risk: placing resource IDs or emails into metric labels incurs huge costs and exposes resource lists to anyone with monitoring access. Use aggregate metrics and investigate via request IDs in an access-restricted audit store.
 
-### Redaction phải xảy ra trước khi xuất dữ liệu
+### Redaction Must Happen Before Data Export
 
-Không đủ để che dữ liệu **chỉ trong giao diện dashboard** nếu agent đã gửi raw payload tới nhà cung cấp. Cần có filter/redaction ở SDK/agent/collector, sampling phù hợp, disable capture payload/header nhạy cảm, và thử **end-to-end từ nguồn tới sink**. Đừng giả định `sanitizeException` ở logger tự động áp cho APM exporter.
+Masking data **only in the dashboard UI** is insufficient if the agent already sent raw payloads to the vendor. Filter/redact at the SDK/agent/collector, sample appropriately, disable capturing sensitive payloads/headers, and test **end-to-end from source to sink**. Never assume `sanitizeException` in your logger automatically applies to your APM exporter.
 
-### Stack trace nội bộ khi nào được dùng?
+### When Are Internal Stack Traces Acceptable?
 
-Với lỗi code bất ngờ, stack trace có thể cần để sửa lỗi. Khi đó cần:
+For unexpected code bugs, stack traces may be needed for debugging. When so, ensure:
 
-1. Không gắn dữ liệu actor/tenant/secret vào `Error.message`.
-2. Loại bỏ/scrub tham số request, SQL values và tokens trước lưu.
-3. Giới hạn nơi lưu, thời gian giữ, quyền xem và audit truy cập.
-4. Tách policy-sensitive stack/source maps khỏi dashboard ai cũng truy cập.
-5. Kiểm thử chính sách redaction sau cập nhật SDK, framework hoặc nhà cung cấp.
+1. Do not embed actor/tenant/secret data in `Error.message`.
+2. Scrub request parameters, SQL values, and tokens before storage.
+3. Restrict storage locations, retention periods, read permissions, and access auditing.
+4. Separate policy-sensitive stacks/source maps from broadly accessible dashboards.
+5. Re-test redaction policies after upgrading SDKs, frameworks, or vendors.
 
-Với **Deny hợp lệ**, một structured decision event thường hữu ích hơn ghi stack trace lặp lại hàng nghìn lần. Chỉ instrument chi tiết sự cố trong phạm vi có thẩm quyền.
+For **valid Denies**, a structured decision event is typically far more useful than logging stack traces thousands of times. Instrument detailed crash diagnostics only within authorized bounds.
 
-## 20. Debug mode và policy evaluation trace là chức năng đặc quyền
+## 20. Debug Mode and Policy Evaluation Traces Are Privileged Functions
 
-Policy engines có thể có chế độ explain/trace rất hữu ích:
+Policy engines may offer very helpful explain/trace modes:
 
 ```json
 {
@@ -1059,53 +1059,53 @@ Policy engines có thể có chế độ explain/trace rất hữu ích:
 }
 ```
 
-Đây là **dữ liệu chẩn đoán**, không phải response bình thường cho user bị từ chối. Nếu một flag `?explain=true`, `X-Debug-Policy: 1` hoặc `NODE_ENV=development` có thể khiến public endpoint trả object trên, kẻ tấn công có thể chủ động bật công tắc để lấy facts.
+This is **diagnostic data**, not a normal response for denied users. If a flag like `?explain=true`, `X-Debug-Policy: 1`, or `NODE_ENV=development` causes a public endpoint to return the object above, an attacker can actively flip the switch to harvest facts.
 
-### Kiến trúc policy debugging an toàn
+### Secure Policy Debugging Architecture
 
-- **Tách API**: endpoint giải thích policy phục vụ người vận hành có quyền riêng (ví dụ `authorization:debug`), không dùng endpoint nghiệp vụ bình thường.
-- **Xác thực mạnh và giới hạn scope**: operator chỉ được debug tenant/resource trong phạm vi đã cấp; tránh xem dữ liệu của tenant khác.
-- **Giảm mức chi tiết**: cho phép reason code/trace step đã che identifier, hoặc phân tích offline trên dữ liệu giả/snapshot được kiểm soát.
-- **Không ghi secrets và raw PIP output** vào explain response chỉ vì debugger có role cao.
-- **Audit mỗi lần debug**: actor thật, purpose/ticket, tenant, resource/action, thời gian, policy version và dữ liệu đã cung cấp.
-- **Rate limit/TTL và tắt đường public**: không cho client tự bật feature debug; tài khoản hỗ trợ cũng không tự được truy cập mọi policy.
+- **Separate API**: policy-explain endpoints serve operators holding dedicated permissions (e.g., `authorization:debug`), never regular business endpoints.
+- **Strong authentication and scoped limits**: operators may debug only tenants/resources within their granted scope; prevent viewing other tenants' data.
+- **Minimize detail**: provide reason codes/trace steps with masked identifiers, or analyze offline using synthetic data/controlled snapshots.
+- **Never log secrets or raw PIP outputs** in explain responses merely because the debugger holds a high role.
+- **Audit every debug call**: real actor, purpose/ticket, tenant, resource/action, timestamp, policy version, and data provided.
+- **Rate limits/TTLs and disable public paths**: never allow clients to toggle debug features; support accounts do not automatically get access to every policy.
 
-### Một yêu cầu hỗ trợ hợp lệ
+### Handling a Valid Support Request
 
-Người dùng báo “tại sao tôi không xem được báo cáo?”. Nhân viên hỗ trợ có thể dùng request ID để tra cứu **audit có quyền** và trả lời ở mức được phép: “Tài khoản hiện chưa được cấp quyền xem báo cáo này”. Không nhất thiết tiết lộ **ai đang là owner, role nào có thể bypass, cấu trúc policy hoặc nội dung record**. Nếu cần yêu cầu cấp quyền, phải có workflow xin quyền riêng, không ghép rule expression vào error response.
+A user reports "why can't I view this report?" Support staff can use the request ID to look up **authorized audits** and reply at the permitted level: "Your account has not yet been granted permission to view this report." There is no need to disclose **who the owner is, which role could bypass it, policy structure, or record contents**. If permissions need to be requested, provide a separate access-request workflow rather than injecting rule expressions into error responses.
 
-## 21. Tương tác giữa errors và policy trong microservices
+## 21. Interaction Between Errors and Policies in Microservices
 
-Một request có thể qua:
+A request may traverse:
 
 ```text
 Browser → API Gateway → Report API → Document Service
                                    ↘ PDP / ACL PIP
 ```
 
-Gateway có thể trả 401 do token sai; Report API có thể Deny `report:read`; Document Service có thể phát hiện tenant mismatch; PDP có thể timeout. Cần thống nhất ý nghĩa **lỗi nội bộ và lỗi công khai**, không nhét raw exception của service dưới vào `upstreamError` trả ra browser.
+The gateway might return 401 for a bad token; Report API might Deny `report:read`; Document Service might detect a tenant mismatch; the PDP might time out. Standardize **internal vs. public error semantics**, never stuffing a downstream service's raw exception into `upstreamError` returned to the browser.
 
-### Bảng chuyển lỗi qua tầng service
+### Cross-Service Error Translation Table
 
-| Lỗi upstream | Điều downstream/adapter cần hiểu | Public outcome |
+| Upstream Error | What Downstream/Adapter Must Understand | Public Outcome |
 |---|---|---|
-| `PERMISSION_DENIED` với reason nội bộ | Action/resource không được phép | Deny/404/403 an toàn theo policy |
-| `UNAUTHENTICATED` | Credential không hợp lệ | 401 hoặc authn flow phù hợp |
-| `POLICY_TIMEOUT` | Chưa có quyết định tin cậy | 503/Indeterminate, không gọi side effect |
-| `RESOURCE_NOT_FOUND` | Resource không được resolve trong scope | 404 chung |
-| `DB_VERSION_CONFLICT` | Resource thay đổi trước commit | 409/412 sau khi kiểm không rò metadata |
-| `DOWNSTREAM_UNAVAILABLE` | Dependency lỗi kỹ thuật | 5xx chung, log correlation |
-| `STEP_UP_REQUIRED` | Cần assurance thêm | Flow step-up đã định, re-evaluate sau đó |
+| `PERMISSION_DENIED` with internal reason | Action/resource not permitted | Safe Deny/404/403 per policy |
+| `UNAUTHENTICATED` | Invalid credentials | 401 or appropriate authn flow |
+| `POLICY_TIMEOUT` | No reliable decision available | 503/Indeterminate, no side effects invoked |
+| `RESOURCE_NOT_FOUND` | Resource not resolved in scope | Generic 404 |
+| `DB_VERSION_CONFLICT` | Resource changed before commit | 409/412 after verifying no metadata leak |
+| `DOWNSTREAM_UNAVAILABLE` | Technical dependency failure | Generic 5xx, correlation logged |
+| `STEP_UP_REQUIRED` | Higher assurance needed | Defined step-up flow, re-evaluate afterward |
 
-**Bắt exception tại gateway không được biến nó thành `200 OK`** để “giữ trải nghiệm” khi service không có Permit. Tương tự, REST adapter không được trả `res.json({success:false, details:error.stack})` với status 200 chỉ vì client quen dùng response envelope.
+**Catching exceptions at the gateway must never turn them into `200 OK`** to "preserve UX" when the service lacks Permit. Similarly, a REST adapter must never return `res.json({success:false, details:error.stack})` with status 200 just because clients expect an envelope.
 
-### Một permission denial ở downstream không nên được “sửa” bằng credential mạnh hơn
+### A Downstream Permission Denial Must Never Be "Fixed" with Stronger Credentials
 
-Nếu Document Service từ chối user Alice, Report API không được retry bằng account `system_admin` rồi trả dữ liệu, trừ khi có **system-initiated action có scope/policy/approval riêng**. Retry bằng elevated credential vì “lỗi permission” là một dạng **confused deputy** và phá nguyên tắc least privilege.
+If Document Service denies Alice, Report API must never retry using a `system_admin` account and return the data, unless there is an **independently scoped/policied/approved system-initiated action**. Retrying with elevated credentials upon a "permission error" is a **confused deputy** flaw and violates least privilege.
 
-### PIP/PDP unavailable: Cần phân biệt nguyên nhân trong audit
+### PIP/PDP Unavailable: Distinguish Causes in Audits
 
-Không nên trộn:
+Do not lump:
 
 ```text
 Deny: object_acl_not_granted
@@ -1114,139 +1114,139 @@ Indeterminate: policy_bundle_invalid
 Indeterminate: tenant_context_missing
 ```
 
-thành một event “user không có quyền”. Public response có thể đều không tiết lộ chi tiết; nhưng nội bộ cần biết **quyết định thiếu quyền** khác **sự cố policy infrastructure** để xử lý đúng, không mở quyền vì muốn sửa 403.
+into a single "user lacks permission" event. Public responses may equally withhold details; internally, however, you must know **permission denial** vs. **policy infrastructure outage** to remediate properly without relaxing permissions to silence 403s.
 
-## 22. Audit, monitoring và ứng phó sự cố rò policy
+## 22. Auditing, Monitoring, and Incident Response for Policy Leaks
 
-Một hệ thống nên theo dõi:
+A system should monitor:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Tăng bất thường `Deny` cho nhiều resource ID | Có thể là probing/BOLA enumeration |
-| Tăng `Indeterminate`/PDP timeout | Policy dependency đang gặp sự cố |
-| Response chứa `stack`, `at ... (file.ts:line)`, `Traceback` | Có thể bật debug serializer |
-| Response chứa `policyExpression`/`ownerId` khi Deny | Có thể làm lộ rule/metadata |
-| GraphQL `extensions.exception.stacktrace` xuất hiện production | Error formatter/masking bị bỏ sót |
-| Worker status hiện raw exception | Job status API rò log/stack |
-| APM export chứa bearer token/PII | Observability redaction chưa đúng |
-| Response 401/403/404/503 bị cache chung giữa tenants | Cache partition/policy không đúng |
-| Một đường RPC trả lý do Deny chi tiết hơn REST | Contract không nhất quán qua service boundary |
+| Abnormal spike in `Deny` across many resource IDs | Potential probing/BOLA enumeration |
+| Spike in `Indeterminate`/PDP timeouts | Policy dependency experiencing an outage |
+| Responses containing `stack`, `at ... (file.ts:line)`, `Traceback` | Debug serializer may be enabled |
+| Responses containing `policyExpression`/`ownerId` on Deny | Rules/metadata may be leaking |
+| GraphQL `extensions.exception.stacktrace` appearing in production | Error formatter/masking missed |
+| Worker status showing raw exceptions | Job status API leaking logs/stacks |
+| APM exports containing bearer tokens/PII | Observability redaction misconfigured |
+| 401/403/404/503 responses shared-cached across tenants | Cache partitioning/policy misconfigured |
+| An RPC path returning more detailed Deny reasons than REST | Inconsistent contracts across service boundaries |
 
-### Khi phát hiện leak thực tế
+### When an Actual Leak Is Detected
 
-1. **Chặn kênh tiết lộ**: sửa mapper/serializer, tắt debug route, ngăn raw exception đi tới user; không tắt authorization.
-2. **Đánh giá phạm vi**: xác định API, tenants, loại dữ liệu (policy only, metadata, PII, tokens), thời gian phát sinh, ai có thể truy cập.
-3. **Bảo toàn chứng cứ có kiểm soát**: logs và request IDs trong sink an toàn, không sao chép full secrets vào ticket/chat phổ thông.
-4. **Thu hồi credential nếu cần**: nếu token/password/API key bị lộ, xử lý rotate/revoke và session theo quy trình; nếu chỉ lộ tên rule thì đánh giá nguy cơ riêng.
-5. **Tìm đường song song**: GraphQL, gRPC, SSR, job status, APM, CDN, error tracking, logs và DLQ có thể còn giữ dữ liệu.
-6. **Khắc phục và kiểm chứng**: kiểm responses, caches, SDK sanitization, source maps, debug flags và regression tests cả user không quyền.
-7. **Rà soát quyền thật**: nếu stack cho biết một admin bypass, xác minh policy/PEP không thể bị khai thác qua đường khác; ẩn rule không đủ.
+1. **Close the leak channel**: fix mappers/serializers, disable debug routes, prevent raw exceptions from reaching users; never disable authorization.
+2. **Assess scope**: identify affected APIs, tenants, data types (policy only, metadata, PII, tokens), timeframe, and who could access it.
+3. **Preserve evidence under control**: keep logs and request IDs in secure sinks without pasting full secrets into general tickets/chats.
+4. **Revoke credentials if needed**: if tokens/passwords/API keys leaked, rotate/revoke them and sessions per procedure; if only rule names leaked, assess risk separately.
+5. **Check parallel paths**: GraphQL, gRPC, SSR, job statuses, APM, CDNs, error trackers, logs, and DLQs may still hold data.
+6. **Remediate and verify**: check responses, caches, SDK sanitization, source maps, debug flags, and regression tests including unauthorized users.
+7. **Review underlying permissions**: if a stack trace revealed an admin bypass, verify the policy/PEP cannot be exploited via another path; hiding the rule is not enough.
 
-Một response lỗi chỉ lộ tên file khác về rủi ro với response chứa access token hoặc thông tin sức khỏe. Phân loại mức độ và nghĩa vụ thông báo/pháp lý theo chính sách tổ chức và quy định áp dụng; không tự giả định mọi stack trace là cùng cấp độ sự cố.
+An error response exposing only a filename differs in risk from one exposing access tokens or health data. Classify severity and legal/notification obligations according to organizational policy and applicable regulations; never assume every stack trace is the same incident tier.
 
-### Một lộ trình phòng ngừa có thể áp dụng
+### An Applicable Prevention Lifecycle
 
-**Thiết kế:** typed errors, public allowlist, threat model.
+**Design:** typed errors, public allowlists, threat models.
 
-**Triển khai:** service PEP, global error boundaries, logger/telemetry filtering.
+**Implementation:** service PEPs, global error boundaries, logger/telemetry filtering.
 
-**Kiểm thử:** API/GraphQL/RPC, deny/indeterminate, serializer, scan response/log staging.
+**Testing:** API/GraphQL/RPC, deny/indeterminate, serializers, staging response/log scanning.
 
-**Vận hành:** monitors, access-controlled audit, retention, alert và incident response.
+**Operations:** monitors, access-controlled audits, retention, alerts, and incident response.
 
-Lộ trình này cần được lặp lại khi thêm endpoint, policy, resolver, worker, serializer hay thư viện observability; **không phải cấu hình một lần là xong**.
+Repeat this lifecycle whenever adding endpoints, policies, resolvers, workers, serializers, or observability libraries; **it is never a one-time setup**.
 
-## 23. Ma trận kiểm thử: Deny đúng và không lộ policy qua lỗi
+## 23. Test Matrix: Denying Correctly Without Leaking Policy Through Errors
 
 Fixture:
 
-- Tenant `alpha` có `R42` (owner Alice, internal, Alice có `report:read`) và `R99` (owner Bob, restricted, Alice **không có ACL**). Tenant `beta` có `B17`. Alice không có quyền đọc tenant beta.
-- `Report API` dùng `ReportReadService`/PDP; gateway xác thực token, còn service kiểm quyền theo action/object/tenant.
-- Có REST, GraphQL, gRPC, SSR, queue export worker, job status API, reverse proxy/CDN, logs và tracing.
-- Public contract chỉ gồm status, error code/type/title/detail/request ID được phép; diagnostic reason nội bộ lưu trong audit theo phân quyền.
+- Tenant `alpha` has `R42` (owner Alice, internal, Alice has `report:read`) and `R99` (owner Bob, restricted, Alice **has no ACL**). Tenant `beta` has `B17`. Alice has no read access to tenant beta.
+- `Report API` uses `ReportReadService`/PDP; gateway authenticates tokens, while the service checks permissions by action/object/tenant.
+- Includes REST, GraphQL, gRPC, SSR, queue export worker, job status API, reverse proxy/CDN, logs, and tracing.
+- Public contract consists solely of permitted status, error code/type/title/detail/request ID; internal diagnostic reasons are stored in audits under access control.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Result to Prove |
 |---|---|---|
-| E01 | Alice đọc R42 đủ quyền | Trả đúng DTO; không có lỗi; không lộ field ngoài scope |
-| E02 | Alice đọc R99 của Bob cùng tenant | Deny/404 an toàn, không lộ Bob/ACL/policy/stack |
-| E03 | Alice đọc B17 của tenant beta | Không xác nhận resource/owner tenant beta qua lỗi |
-| E04 | Alice gọi report ID không tồn tại | Response public phù hợp chính sách che existence |
-| E05 | Resource outside ACL và resource absent có message khác nhau | Regression test phát hiện oracle nếu contract yêu cầu đồng nhất |
-| E06 | Actor chưa xác thực gọi protected API | 401/challenge an toàn, không có session/token dump |
-| E07 | Token sai issuer/signature/audience | Authentication từ chối, không đưa secret/verification stack |
-| E08 | Token hết hạn | Không trả token value hoặc toàn bộ claim trong message |
-| E09 | Role hợp lệ nhưng object ACL thiếu | BOLA bị Deny tại service, không chỉ gateway |
-| E10 | Actor có `report:read` nhưng gọi `report:export` | BFLA bị từ chối, error không tiết lộ rule admin |
-| E11 | PIP owner lookup timeout | Indeterminate/503, **không** fallback Permit |
-| E12 | PDP trả malformed decision/attribute thiếu | Fail closed, public 5xx chung, audit reason nội bộ |
-| E13 | PDP policy bundle tải lỗi | Không trả đường dẫn policy hoặc mã nguồn rule |
-| E14 | Exception message chứa `tenant_admin_or_owner` | API response không chứa chuỗi đó |
-| E15 | Exception stack có source file và số dòng | API response không chứa `stack`, filepath hoặc line |
-| E16 | Exception `cause` chứa SQL và database hostname | Không serialize cause/connection string |
-| E17 | Error custom class có enumerable `policyDecision` | Serializer không truyền object/error raw |
-| E18 | Error có nested `errors` array nhiều cause | Response/public telemetry không leak nested causes |
-| E19 | Developer viết `res.json({error: err})` trong route phụ | Test phát hiện/không deploy serializer unsafe |
-| E20 | Framework dev overlay được bật ở public production | Không hiển thị source snippets/stack |
-| E21 | Query `?debug=true`/header `X-Debug-Policy` | Không tự bật policy explain cho caller thường |
-| E22 | Debug endpoint `/internal/policy/explain` được gọi bởi user | Authz riêng, từ chối và không trả evaluation trace |
-| E23 | Operator debug tenant không thuộc scope | Không xem PIP/policy facts của tenant khác |
-| E24 | Request ID chứa newline hoặc JSON giả từ header client | Server sinh/validate ID, không log injection |
-| E25 | Error detail được xây từ `req.body.role` | Không echo client-controlled metadata làm policy proof |
-| E26 | HTTP `ACCESS_DENIED` công khai chứa `requiredRoles` | Schema allowlist test không cho field này |
-| E27 | Lỗi được map 404 nhưng `X-Owner-Id` lộ owner | Header allowlist cũng phải an toàn |
-| E28 | Redirect URL chứa owner/role/token trong query | Không tiết lộ secret trong Location/referrer |
-| E29 | 401 trả `WWW-Authenticate` với token/debug internals | Header theo authn contract, không chứa secret |
-| E30 | PDP timeout bị catch rồi return `true` | Test chặn fail-open; không có side effect |
-| E31 | PIP timeout nhưng cached Permit đã hết hạn | Không dùng cache stale để mở quyền |
-| E32 | Client có thể tự tạo `Error.kind=Permit` | Kind chỉ từ trusted server mapping; không đổi business decision |
-| E33 | GraphQL resolver đọc R99, formatter nhận raw PolicyDenied | `errors[].message` chung; không có `extensions.exception.stacktrace` |
-| E34 | GraphQL partial data có `financeEstimateMinor` trái quyền | Không xuất field trong data dù error đã mask |
-| E35 | GraphQL nested resolver đọc attachment không cùng report | BOLA/relationship check và error masking đúng |
-| E36 | GraphQL batch data loader giữ cache của user trước | Không trộn tenant/actor và leak qua error/data |
-| E37 | gRPC `PERMISSION_DENIED` từ Document Service | Public metadata/status không có raw owner/policy |
-| E38 | gRPC trả `grpc-status-details-bin` chứa internal exception | Serializer/interceptor loại dữ liệu nhạy cảm |
-| E39 | Internal service mTLS hợp lệ nhưng thiếu user grant | Business authorization vẫn Deny an toàn |
-| E40 | SSR HTML có `<script>` với `error.stack`/owner | Không có payload ngoài quyền trong HTML source |
-| E41 | Framework lỗi template render raw `Error.message` | HTML error page dùng thông điệp chung, encode an toàn |
-| E42 | Streaming gửi fragment nhạy cảm trước Permit rồi lỗi | Thiết kế/test fail: không có protected bytes trước authorization |
-| E43 | SSE/WS error event mang raw policy trace | Protocol error code hữu hạn, không có internals |
-| E44 | CDN cache 403/404 riêng tư của Alice rồi trả cho Bob | No-store/partition phù hợp, không leak message/data |
-| E45 | Proxy tạo 500 HTML và in upstream host/path | Error page proxy được review, không lộ internals |
-| E46 | Export worker bị Deny, job status trả `lastError.stack` | Job status chỉ có public code/message và object authz |
-| E47 | User biết job ID của Bob, đọc job status lỗi | Không thấy job, owner, dataset hay policy reason của Bob |
-| E48 | Queue/DLQ lưu exception chứa access token | Data minimization, role hạn chế và redaction trước sink |
-| E49 | Admin replay job bị Deny bằng service admin token | Replay vẫn check action/resource/grant, không bypass |
-| E50 | Webhook nhận payload sai, hệ thống trả raw SQL error | Response bên ngoài chỉ theo contract an toàn |
-| E51 | APM tự ghi `exception.stacktrace` trên mỗi Deny | Cấu hình loại dữ liệu nhạy cảm/deny trace không cần thiết |
-| E52 | Tracing exporter ghi Authorization header/cookie | Không xuất raw credential; scan sink xác nhận |
-| E53 | Metrics label chứa user email/report ID/policy input | Cardinality/privacy test chặn |
-| E54 | Audit ghi raw PDP input chứa clearance/PII | Protected log schema allowlist và quyền hạn phù hợp |
-| E55 | Logger ghi `req.query` có newline/control chars | Structured logging và input validation tránh injection |
-| E56 | Audit bắt buộc thất bại trước khi trả dữ liệu nhạy cảm | Theo policy fail closed, không tiết lộ dữ liệu |
-| E57 | DB update conditional trả 0 sau Permit | Trả conflict/deny an toàn, không claim committed |
-| E58 | Mutation đã commit nhưng HTTP response timeout | Dùng idempotency/reconciliation, không retry mù |
-| E59 | Public code của policy mới chưa được map | Fallback mã chung, không serialize diagnosticCode |
-| E60 | Sự cố permission ở downstream được Report API retry elevated | Test cấm tự nâng service credential |
-| E61 | Error response chứa raw stack trên route version cũ | Cùng boundary/contract ở route alias |
-| E62 | CDN/proxy/error page chạy staging gần production | Kiểm thực tế deployment, không chỉ unit test |
-| E63 | Direct RPC bỏ qua gateway trả object facts trong deny reason | Service PEP và safe gRPC boundary |
-| E64 | Report mới thiếu owner/tenant attribute | Indeterminate/deny về effect, không fallback public metadata |
-| E65 | Người hỗ trợ có quyền xem audit của alpha nhưng thử beta | Audit resource có RBAC/ABAC tenant scope riêng |
-| E66 | Feature flag bật `verboseAuthzError=true` cho user thường | Không mở debug; configuration/review test phát hiện |
-| E67 | Lỗi 500 chứa `Error.message` có DB password | Public response không tiết lộ; credential rotation nếu đã lộ |
-| E68 | Lỗi deny xảy ra khi provider trả callback muộn | Không lấy raw exception làm webhook response, giữ audit |
-| E69 | Lỗi field-level `financeEstimate` khi parent report được Permit | Không rò field value hoặc policy expression ở `errors[]` |
-| E70 | Cùng user truy vấn nhiều ID để enumerate resource | Deny + response contract + rate/audit probing phù hợp |
+| E01 | Alice reads R42 with valid permission | Returns correct DTO; no error; no out-of-scope fields leaked |
+| E02 | Alice reads Bob's R99 in same tenant | Safe Deny/404, no Bob/ACL/policy/stack leaked |
+| E03 | Alice reads B17 in tenant beta | Does not confirm tenant beta resource/owner via error |
+| E04 | Alice requests nonexistent report ID | Public response matches existence-concealment policy |
+| E05 | Resource outside ACL and absent resource differ in message | Regression test catches oracle if contract requires uniformity |
+| E06 | Unauthenticated actor calls protected API | Safe 401/challenge, no session/token dump |
+| E07 | Token with invalid issuer/signature/audience | Authentication denies, no secret/verification stack exposed |
+| E08 | Expired token | No token value or full claims returned in message |
+| E09 | Valid role yet missing object ACL | BOLA denied at service, not just gateway |
+| E10 | Actor with `report:read` calls `report:export` | BFLA denied, error does not disclose admin rules |
+| E11 | PIP owner lookup times out | Indeterminate/503, **no** fallback Permit |
+| E12 | PDP returns malformed decision/missing attributes | Fail closed, generic public 5xx, internal audit reason |
+| E13 | PDP policy bundle fails to load | No policy file path or rule source code returned |
+| E14 | Exception message contains `tenant_admin_or_owner` | API response does not contain that string |
+| E15 | Exception stack contains source file and line numbers | API response contains no `stack`, filepath, or line |
+| E16 | Exception `cause` contains SQL and database hostname | Cause/connection string not serialized |
+| E17 | Custom error class has enumerable `policyDecision` | Serializer does not emit raw error/object |
+| E18 | Error has nested `errors` array with multiple causes | Public response/telemetry do not leak nested causes |
+| E19 | Developer writes `res.json({error: err})` in a secondary route | Test detects/blocks deploying unsafe serializer |
+| E20 | Framework dev overlay enabled in public production | No source snippets/stacks displayed |
+| E21 | Query `?debug=true`/header `X-Debug-Policy` | Does not enable policy explain for regular callers |
+| E22 | Debug endpoint `/internal/policy/explain` called by user | Separate authz denies and returns no evaluation trace |
+| E23 | Operator debugs out-of-scope tenant | Cannot inspect another tenant's PIP/policy facts |
+| E24 | Request ID contains newlines or forged JSON from client header | Server generates/validates ID, no log injection |
+| E25 | Error detail built from `req.body.role` | Never echoes client-controlled metadata as policy proof |
+| E26 | Public HTTP `ACCESS_DENIED` includes `requiredRoles` | Schema allowlist test rejects this field |
+| E27 | Error mapped to 404 yet `X-Owner-Id` leaks owner | Header allowlist must also be safe |
+| E28 | Redirect URL contains owner/role/token in query | No secrets leaked in Location/referrer |
+| E29 | 401 returns `WWW-Authenticate` with token/debug internals | Header adheres to authn contract, no secrets |
+| E30 | PDP timeout caught and returns `true` | Test blocks fail-open; zero side effects |
+| E31 | PIP timeout while cached Permit is expired | Stale cache not used to grant access |
+| E32 | Client attempts to forge `Error.kind=Permit` | Kind comes only from trusted server mapping; cannot alter business decision |
+| E33 | GraphQL resolver reads R99, formatter receives raw PolicyDenied | Generic `errors[].message`; no `extensions.exception.stacktrace` |
+| E34 | GraphQL partial data has unauthorized `financeEstimateMinor` | Field omitted/null in data even when error is masked |
+| E35 | GraphQL nested resolver reads attachment from different report | BOLA/relationship check and error masking both work |
+| E36 | GraphQL batch data loader retains previous user's cache | No tenant/actor mixing or leaks through error/data |
+| E37 | gRPC `PERMISSION_DENIED` from Document Service | Public metadata/status free of raw owner/policy |
+| E38 | gRPC returns `grpc-status-details-bin` with internal exception | Serializer/interceptor strips sensitive data |
+| E39 | Internal service mTLS valid but missing user grant | Business authorization still safely Denies |
+| E40 | SSR HTML contains `<script>` with `error.stack`/owner | No unauthorized payload in HTML source |
+| E41 | Framework template error renders raw `Error.message` | HTML error page uses generic message, safely encoded |
+| E42 | Streaming sends sensitive fragment before Permit then errors | Design/test fails: no protected bytes before authorization |
+| E43 | SSE/WS error event carries raw policy trace | Finite protocol error codes, no internals |
+| E44 | CDN caches Alice's private 403/404 and serves to Bob | Appropriate no-store/partitioning, no message/data leak |
+| E45 | Proxy generates 500 HTML printing upstream host/path | Proxy error pages reviewed, no internals leaked |
+| E46 | Export worker Denied, job status returns `lastError.stack` | Job status contains only public code/message and object authz |
+| E47 | User knows Bob's job ID, reads failed job status | Cannot see Bob's job, owner, dataset, or policy reason |
+| E48 | Queue/DLQ stores exception containing access token | Data minimization, restricted roles, and pre-sink redaction |
+| E49 | Admin replays Denied job with service admin token | Replay still checks action/resource/grant, no bypass |
+| E50 | Webhook receives bad payload, system returns raw SQL error | External response follows safe contract only |
+| E51 | APM auto-captures `exception.stacktrace` on every Deny | Configured to drop sensitive data/unnecessary deny traces |
+| E52 | Tracing exporter records Authorization header/cookie | No raw credentials exported; sink scan confirms |
+| E53 | Metrics labels include user email/report ID/policy input | Cardinality/privacy test blocks this |
+| E54 | Audit logs raw PDP input containing clearance/PII | Protected log schema allowlist and appropriate permissions |
+| E55 | Logger writes `req.query` containing newlines/control chars | Structured logging and input validation prevent injection |
+| E56 | Mandatory audit fails before returning sensitive data | Follows fail-closed policy, reveals no data |
+| E57 | Conditional DB update returns 0 after Permit | Returns safe conflict/denial, never claims committed |
+| E58 | Mutation committed yet HTTP response times out | Uses idempotency/reconciliation, no blind retries |
+| E59 | New policy's public code not yet mapped | Falls back to generic code, never serializes diagnosticCode |
+| E60 | Downstream permission failure retried by Report API with elevated creds | Test forbids self-elevating service credentials |
+| E61 | Error response contains raw stack on legacy API version route | Same boundary/contract enforced on route aliases |
+| E62 | CDN/proxy/error pages tested in production-like staging | Verified in real deployment, not unit tests alone |
+| E63 | Direct RPC bypassing gateway returns object facts in deny reason | Service PEP and safe gRPC boundary |
+| E64 | New report missing owner/tenant attributes | Indeterminate/deny effect, no fallback to public metadata |
+| E65 | Support agent authorized for alpha audits probes beta | Audit resource has its own tenant-scoped RBAC/ABAC |
+| E66 | Feature flag enables `verboseAuthzError=true` for regular users | Debug not exposed; config/review tests catch it |
+| E67 | 500 error includes `Error.message` with DB password | Public response leaks nothing; rotate credential if exposed |
+| E68 | Denial occurs on late provider callback | Never return raw exceptions as webhook response; keep audit |
+| E69 | Field-level error on `financeEstimate` when parent report is Permitted | No field value or policy expression leaked in `errors[]` |
+| E70 | Same user queries many IDs to enumerate resources | Deny + response contract + appropriate probing rate/audit |
 
-### Điều phải assert trong mỗi test
+### What Every Test Must Assert
 
-**Đừng chỉ kiểm mã HTTP.** Với Deny, phải xác minh cả **body, headers, URL redirect, cached result, response HTML source, GraphQL `data/errors`, gRPC metadata và log/trace sink** khi thuộc đường xử lý đó. Với mutation, xác nhận **DB/outbox/job/file không bị thay đổi trái quyền**. Với `Indeterminate`, cần chứng minh không tạo side effect và có operational evidence phân loại đúng.
+**Do not assert only HTTP codes.** On Deny, verify **body, headers, redirect URLs, cached results, HTML source, GraphQL `data/errors`, gRPC metadata, and log/trace sinks** along that path. On mutations, confirm **DB/outbox/jobs/files experienced no unauthorized changes**. On `Indeterminate`, prove no side effects occurred and operational evidence was properly classified.
 
-Kiểm **Permit hợp lệ** (ví dụ E01) và **Deny**: một app luôn trả 404 sẽ không chứng minh phân quyền đúng nghiệp vụ. Khi thử BOLA, cần một resource được phép và một resource không được phép **trong cùng tenant**, không chỉ kiểm khác tenant.
+Test **valid Permit** (e.g., E01) alongside **Deny**: an app that always returns 404 proves nothing about correct business authorization. When testing BOLA, include one permitted resource and one forbidden resource **within the same tenant**, not merely cross-tenant cases.
 
-### Các pattern có thể dùng để rà soát response
+### Patterns Useful for Response Scanning
 
-Một bài test có thể tìm dấu hiệu:
+A test can check for indicators such as:
 
 ```text
 stack, stacktrace, traceback, originalError, exception, cause,
@@ -1255,13 +1255,13 @@ ownerId, requiredRole, tenantAdmin, databasePassword,
 Authorization: Bearer, /src/authz/, .ts:line, .java:line
 ```
 
-**Đây chỉ là các từ khóa kiểm tra gợi ý.** Không dùng chúng làm biện pháp chính hoặc cấm một chuỗi `stack` xuất hiện trong mọi nội dung hợp lệ. Bảo vệ gốc là **allowlist public error schema**, field/action authorization và test nội dung cụ thể theo hợp đồng.
+**These are only suggestive inspection keywords.** Do not treat them as the primary control or forbid the word `stack` in legitimate content. The root defense is a **public error schema allowlist**, field/action authorization, and concrete contract testing.
 
-## 24. Unit test TypeScript: Public error không chứa dữ liệu nội bộ
+## 24. TypeScript Unit Tests: Public Errors Contain No Internal Data
 
-Các test dưới dùng `PolicyDecision`, `ReportReadService` và `publicProblem` từ mục 10–13, với cú pháp Jest/Vitest. Chúng giúp kiểm chính sách và serializer thuần, nhưng **không thay integration test HTTP/GraphQL/telemetry**.
+The tests below use `PolicyDecision`, `ReportReadService`, and `publicProblem` from Sections 10–13 in Jest/Vitest syntax. They verify pure policy and serialization logic, yet **do not replace HTTP/GraphQL/telemetry integration tests**.
 
-### 24.1. Fixture cho user, tenant và báo cáo
+### 24.1. Fixtures for User, Tenant, and Reports
 
 ```ts
 const ctx: VerifiedActor = {
@@ -1286,7 +1286,7 @@ const r42: ReportFacts = {
   tenantId: "alpha",
   ownerId: "user:alice",
   readableBy: [],
-  title: "Báo cáo công khai nội bộ",
+  title: "Internal Public Report",
   classification: "internal",
 };
 
@@ -1295,51 +1295,51 @@ const r99: ReportFacts = {
   tenantId: "alpha",
   ownerId: "user:bob",
   readableBy: [],
-  title: "Kế hoạch tài chính mật",
+  title: "Confidential Financial Plan",
   classification: "restricted",
 };
 ```
 
-### 24.2. Policy đúng trước khi xét error serialization
+### 24.2. Correct Policy Before Testing Error Serialization
 
 ```ts
-// Đọc R42 hợp lệ.
+// Valid read of R42.
 expect(decideReportRead(ctx, alice, r42).effect).toBe("Permit");
 
-// Object cùng tenant nhưng không thuộc ACL.
+// Object in same tenant, but not in ACL.
 expect(decideReportRead(ctx, alice, r99).effect).toBe("Deny");
 
-// Object tenant beta không được lấy nhầm role alpha.
+// Object in tenant beta cannot accidentally inherit alpha role.
 expect(decideReportRead(
   ctx, alice, { ...r42, tenantId: "beta" },
 ).effect).toBe("Deny");
 
-// Cấp quyền đọc chức năng không mở resource restricted.
+// Action read permission does not unlock restricted resources.
 expect(decideReportRead(
   ctx, alice,
   { ...r42, classification: "restricted" },
 ).effect).toBe("Deny");
 
-// Không có permission thì không tự Permit.
+// Without permission, never Permit automatically.
 expect(decideReportRead(
   ctx,
   { ...alice, permissionsByTenant: { alpha: [] } },
   r42,
 ).effect).toBe("Deny");
 
-// Thiếu nguồn entitlement là Indeterminate, không fallback.
+// Missing entitlement source is Indeterminate, no fallback.
 expect(decideReportRead(
   ctx, { ...alice, permissionsByTenant: {} }, r42,
 ).effect).toBe("Indeterminate");
 
-// Sai schema classification không được mặc định "internal".
+// Invalid classification schema must not default to "internal".
 expect(decideReportRead(
   ctx, alice,
   { ...r42, classification: "unknown" as "internal" },
 ).effect).toBe("Indeterminate");
 ```
 
-### 24.3. Test public mapper không serialize reason, owner hoặc stack
+### 24.3. Testing Public Mapper Does Not Serialize Reason, Owner, or Stack
 
 ```ts
 const safe = publicProblem(
@@ -1351,7 +1351,7 @@ expect(safe).toEqual({
   type: "https://api.example.test/problems/not-found",
   title: "Not found",
   status: 404,
-  detail: "Không tìm thấy tài nguyên.",
+  detail: "Resource not found.",
   requestId: "req-test-42",
 });
 
@@ -1364,7 +1364,7 @@ const forbidden = [
   "PolicyDeniedError",
   "tenant_admin_or_owner",
   "user:bob",
-  "Kế hoạch tài chính mật",
+  "Confidential Financial Plan",
   "authorizationContext",
   "policyDecision",
   "stacktrace",
@@ -1380,14 +1380,14 @@ const unavailable = publicProblem(
 );
 expect(unavailable.status).toBe(503);
 expect(unavailable.detail).toBe(
-  "Không thể xử lý yêu cầu lúc này.",
+  "Unable to process request right now.",
 );
 expect(JSON.stringify(unavailable)).not.toContain("PIP_TIMEOUT");
 ```
 
-Điểm cần chú ý: code test trên **không tự truyền raw exception vào mapper**. Đó chính là thiết kế: mapper **chỉ nhận kind hữu hạn**, nên không có đường API chính thức để đưa `error.stack` hoặc `decision.reasonCode` ra response. Integration test phải đảm bảo route handlers/framework không tự tạo một đường serialize khác.
+Notice: the test code above **does not pass a raw exception into the mapper**. That is the design: the mapper **accepts only a finite kind**, leaving no official API path to emit `error.stack` or `decision.reasonCode` in responses. Integration tests must ensure route handlers/frameworks do not introduce an alternate serialization path.
 
-### 24.4. Service Deny nhưng vẫn có audit đúng scope
+### 24.4. Service Denies While Still Auditing Within Scope
 
 ```ts
 const auditEvents: Array<{
@@ -1441,14 +1441,14 @@ expect(auditEvents[0].resourceId).toBe("R99");
 const permitted = await service.getDetail(ctx, "R42");
 expect(permitted).toEqual({
   ok: true,
-  value: { id: "R42", title: "Báo cáo công khai nội bộ" },
+  value: { id: "R42", title: "Internal Public Report" },
 });
 expect(auditEvents[1].effect).toBe("Permit");
 ```
 
-**Lưu ý:** Vì R99 được định nghĩa `restricted` và Alice chỉ có `internal`, ví dụ này bị Deny tại **classification trước ACL**; diagnostic code sẽ là `CLASSIFICATION_DENY`. Trong một hệ thống có yêu cầu che existence, client vẫn chỉ thấy public 404. Muốn test riêng ACL, tạo R99 `classification=internal` nhưng owner/reader ACL vẫn không cho Alice. **Không kết luận thiếu ACL từ một fixture vốn đã fail classification.**
+**Note:** Because R99 is defined as `restricted` and Alice holds only `internal`, this example is Denied at **classification before ACL**; the diagnostic code is `CLASSIFICATION_DENY`. In a system requiring existence concealment, the client still sees only a public 404. To test ACL in isolation, set R99 to `classification=internal` while excluding Alice from owner/reader ACL. **Do not conclude missing ACL coverage from a fixture that already fails on classification.**
 
-### 24.5. Unit test trường hợp dependency lỗi
+### 24.5. Unit Test for Dependency Failure
 
 ```ts
 const unavailablePip: SubjectPip = {
@@ -1473,53 +1473,53 @@ if (!result.ok) {
 }
 ```
 
-Trong sản phẩm thật, ngoài public response, cần có **alert/tracing nội bộ đã được lọc** để phát hiện PIP_TIMEOUT; đừng triệt tiêu mọi dấu vết vận hành chỉ vì không được trả exception cho user. Với audit bắt buộc, test thêm `audit.record` throw: không trả R42 cho client, không ghi side effect trước khi audit invariant đạt.
+In production, beyond the public response, emit **scrubbed internal alerts/traces** to detect `PIP_TIMEOUT`; never suppress all operational telemetry just to avoid returning exceptions to users. When auditing is mandatory, also test `audit.record` throwing: R42 must not be returned to the client, and no side effects may occur before the audit invariant passes.
 
-### 24.6. Integration tests ngoài unit scope
+### 24.6. Integration Tests Beyond Unit Scope
 
 ```text
 Given:
-  Alice đã xác thực, có report:read ở alpha.
-  R42 là report hợp lệ của Alice.
-  R99 thuộc Bob cùng alpha, Alice không có object permission.
+  Alice is authenticated, has report:read in alpha.
+  R42 is Alice's valid report.
+  R99 belongs to Bob in alpha; Alice lacks object permission.
 
 When:
-  Alice gọi GET /reports/R99 qua REST, GraphQL và gRPC.
-  Bật một exception có message chứa tên owner/policy/stack.
+  Alice calls GET /reports/R99 via REST, GraphQL, and gRPC.
+  Trigger an exception whose message contains owner/policy/stack.
 
 Then:
-  Mọi đường bị Deny đúng object policy.
-  Body, headers, GraphQL extensions, gRPC details không có raw stack,
-  rule, tenant/owner metadata trái quyền hoặc token.
-  Audit có actor/tenant/action/resource/effect với quyền xem hạn chế.
-  Không có report/field/file ngoài quyền bị serialize, cache hoặc stream.
-  GET /reports/R42 vẫn trả DTO hợp lệ.
+  Every path Denies per object policy.
+  Bodies, headers, GraphQL extensions, gRPC details contain no raw stack,
+  rules, unauthorized tenant/owner metadata, or tokens.
+  Audits contain actor/tenant/action/resource/effect with restricted access.
+  No unauthorized report/field/file is serialized, cached, or streamed.
+  GET /reports/R42 still returns the valid DTO.
 ```
 
-Một test khác phải chạy **trong deployment staging tương đương production**, bật APM/collector/proxy thực, cố ý sinh `Error` chứa fake secret `TEST_SECRET_NEVER_EXPORT_123` (không dùng secret thật) rồi kiểm **HTTP response, trace, log, job status và telemetry sink** theo chính sách. Test này giúp phát hiện exporter/serializer mới lén ghi dữ liệu mà unit test không thấy. Không cố tình chèn token production hoặc PII thật để kiểm redaction.
+Another test must run **in a production-like staging deployment** with real APM/collectors/proxies enabled, intentionally throwing an `Error` containing a fake secret `TEST_SECRET_NEVER_EXPORT_123` (never use a real secret), and then inspecting **HTTP responses, traces, logs, job statuses, and telemetry sinks** against policy. This catches new exporters/serializers silently capturing data missed by unit tests. Never inject real production tokens or real PII to test redaction.
 
-## 25. Bài tập tình huống: Deny thành công nhưng policy bị lộ qua ba kênh
+## 25. Case Study Exercise: Denial Succeeds Yet Policy Leaks Across Three Channels
 
-Một nền tảng SaaS có hai tenant `north` và `south`. Người dùng **Mai** có role `report_viewer` tại north, không có membership tại south. Report:
+A SaaS platform has two tenants `north` and `south`. User **Mai** holds role `report_viewer` in north and has no membership in south. Reports:
 
-| Report | Tenant | Owner | Quyền của Mai |
+| Report | Tenant | Owner | Mai's Permission |
 |---|---|---|---|
-| `N-101` | north | Mai | Có quyền đọc |
-| `N-102` | north | Bình | Không có ACL đọc |
-| `N-103` | north | Mai | Không đủ clearance restricted |
-| `S-201` | south | Nam | Không có membership và không có ACL |
+| `N-101` | north | Mai | Read permitted |
+| `N-102` | north | Binh | No read ACL |
+| `N-103` | north | Mai | Insufficient restricted clearance |
+| `S-201` | south | Nam | No membership and no ACL |
 
-API Gateway đã xác thực Mai. Report Service và Export Worker gọi PDP kiểm role, ACL, tenant và classification. Nhưng nhóm phát triển vừa thêm một handler:
+API Gateway has authenticated Mai. Report Service and Export Worker call the PDP to check role, ACL, tenant, and classification. However, the development team just added this handler:
 
 ```ts
-// CODE CỐ Ý SAI: tìm lỗi và thiết kế lại.
+// INTENTIONALLY FLAWED CODE: identify bugs and redesign.
 app.get("/api/reports/:id", async (req, res) => {
   try {
     const report = await reports.findById(req.params.id);
     await policyClient.require(
       req.user, "report:read", report,
     );
-    res.json(report); // trả raw DB entity
+    res.json(report); // returns raw DB entity
   } catch (err: any) {
     res.status(err.status || 500).json({
       error: err.name,
@@ -1533,7 +1533,7 @@ app.get("/api/reports/:id", async (req, res) => {
 });
 ```
 
-PDP trả Deny cho `N-102`, exception message có:
+The PDP returns Deny for `N-102` with exception message:
 
 ```text
 PermissionDenied:
@@ -1541,76 +1541,76 @@ policy report_owner_or_tenant_supervisor denied report N-102
 tenant=north, owner=user:binh, classification=internal
 ```
 
-Một GraphQL resolver cũng trả `error.originalError` trong `extensions.exception`. Export Worker có job `J-91` bị lỗi do role thiếu, và API `GET /exports/jobs/J-91` trả field `lastException` chứa stack từ worker. Sau cùng, hệ thống dùng APM tự thu thập mọi `error.message` và Authorization header.
+A GraphQL resolver also returns `error.originalError` in `extensions.exception`. Export Worker has job `J-91` failing due to missing role, and `GET /exports/jobs/J-91` returns `lastException` containing the worker stack trace. Finally, the system uses an APM that automatically captures every `error.message` and Authorization header.
 
-### Yêu cầu phân tích và thiết kế lại
+### Analysis and Redesign Requirements
 
-1. **Phân loại lỗi:** Trong bốn report, report nào có thể trả data cho Mai, report nào nên Deny/404 hoặc error khác? Vì sao `N-102` và `N-103` là hai loại policy denial khác nhau về reason nhưng có thể dùng cùng public response?
-2. **Tìm leak:** Chỉ ra ít nhất **tám loại thông tin** mà HTTP handler có thể làm lộ trong response hoặc log.
-3. **Sửa object authorization:** Vì sao `findById` không đủ trong hệ thống đa tenant? Nêu truy vấn/contract `findWithinTenant` và object ACL/field policy.
-4. **Sửa error mapping:** Thiết kế public Problem Details với status/code/detail/requestId không lấy bất kỳ trường nào từ raw `err`.
-5. **Giữ diagnostic có quyền:** Thiết kế structured audit event cho Deny, trong đó có actor/tenant/action/resource, effect, reasonCode, policy version, không chứa raw report.
-6. **403 hay 404:** Khi nào nên che existence của `N-102`? Nếu dùng 404, còn những kênh nào có thể làm lộ sự tồn tại?
-7. **PDP timeout:** Nếu PIP không trả về membership của Mai, service phải làm gì? Vì sao không được catch rồi cho Permit hoặc trả `role required: supervisor`?
-8. **GraphQL:** Viết public error contract không có `originalError`/`stacktrace`, và nêu cách bảo vệ nested field khi parent report được Permit.
-9. **Export job:** Một user chỉ biết `J-91` có được xem job status không? Cần action/object/tenant policy nào? `lastException` nên được thay bằng gì?
-10. **APM:** Thiết kế filter và test end-to-end để access token, cookie, exception stack và report metadata không ra external telemetry sink.
-11. **Debug feature:** Nếu nhân viên support muốn biết lý do Deny, có nên bật `?debug=true` cho Mai không? Đề xuất một workflow debug được authorize/audit.
-12. **Kiểm thử:** Đề xuất ít nhất 15 test, gồm Permit hợp lệ, BOLA cùng tenant, cross-tenant, PIP timeout, exception cause lồng nhau, GraphQL extensions, job status, APM header redaction, cache 404 và SSR stack.
-13. **Ứng phó sự cố:** Giả sử raw API key đã xuất hiện trong một exception gửi tới APM, cần điều tra/thu hồi/giảm tác động thế nào?
-14. **Phân biệt Deny và crash:** Tại sao `403/404` do policy không nên bị ghi như `500 unhandled_exception`? Những chỉ số/alert nào nên phân biệt?
+1. **Error classification:** Among the four reports, which may return data to Mai, and which should return Deny/404 or another error? Why do `N-102` and `N-103` represent two distinct policy denial reasons yet can share the same public response?
+2. **Identify leaks:** List at least **eight types of information** the HTTP handler may leak in responses or logs.
+3. **Fix object authorization:** Why is `findById` insufficient in a multi-tenant system? Specify the `findWithinTenant` query/contract and object ACL/field policy.
+4. **Fix error mapping:** Design public Problem Details with status/code/detail/requestId taking zero fields from raw `err`.
+5. **Preserve authorized diagnostics:** Design a structured audit event for Deny containing actor/tenant/action/resource, effect, reasonCode, and policy version, without raw report data.
+6. **403 vs. 404:** When should existence of `N-102` be concealed? If 404 is used, what other channels might still leak existence?
+7. **PDP timeout:** If the PIP fails to return Mai's membership, what must the service do? Why must you never catch and return Permit or return `role required: supervisor`?
+8. **GraphQL:** Write a public error contract without `originalError`/`stacktrace`, and explain how to protect nested fields when the parent report is Permitted.
+9. **Export jobs:** Should a user who merely knows `J-91` be allowed to view job status? Which action/object/tenant policy is needed? What should replace `lastException`?
+10. **APM:** Design filters and end-to-end tests so access tokens, cookies, exception stacks, and report metadata never reach external telemetry sinks.
+11. **Debug feature:** If support staff want to know the Deny reason, should `?debug=true` be enabled for Mai? Propose an authorized/audited debugging workflow.
+12. **Testing:** Propose at least 15 tests covering valid Permit, same-tenant BOLA, cross-tenant, PIP timeout, nested exception causes, GraphQL extensions, job status, APM header redaction, 404 caching, and SSR stacks.
+13. **Incident response:** Suppose a raw API key appeared in an exception sent to APM; how should you investigate, revoke, and mitigate?
+14. **Distinguishing Deny and crash:** Why should policy `403/404` not be recorded as `500 unhandled_exception`? Which metrics/alerts should stay separate?
 
-### Hướng giải tham khảo
+### Reference Solution Guide
 
-**N-101** có thể Permit nếu user/session còn hiệu lực và dữ liệu trả về đã qua field-level projection. **N-102** bị Deny do object ACL, **N-103** do classification/clearance, **S-201** do tenant membership và object boundary. Không trường hợp nào được trả raw `report` chỉ vì gateway đã xác thực.
+**N-101** can be Permitted if the user/session remains valid and returned data passes field-level projection. **N-102** is Denied by object ACL, **N-103** by classification/clearance, and **S-201** by tenant membership and object boundary. None should return raw `report` merely because the gateway authenticated the caller.
 
-Handler nên gọi use case `ReportReadService.getDetail(ctx, id)` sau khi có trusted actor context; service resolve đúng tenant, kiểm policy và trả **DTO allowlist**. Khi Deny, adapter trả lỗi chung theo contract, không tạo response từ exception. Audit nội bộ ghi reason chuẩn hóa và resource identity trong phạm vi có quyền; debug policy chỉ dành cho operator được authorize, có scope và logging riêng.
+The handler should invoke use case `ReportReadService.getDetail(ctx, id)` once a trusted actor context exists; the service resolves the right tenant, checks policy, and returns an **allowlisted DTO**. On Deny, the adapter returns a generic contract error without building responses from exceptions. Internal audits record normalized reasons and resource identities under access control; policy debugging is restricted to authorized operators with separate scoping and logging.
 
-GraphQL formatter phải chỉ phát `extensions.code`/`requestId` an toàn và giữ data không có field bị cấm. Job status là một resource độc lập cần `export:status_read` theo owner/tenant, không trả raw worker stack. APM phải loại raw headers, payload và policy details **trước khi export**, không chỉ ẩn ở UI.
+The GraphQL formatter must emit only safe `extensions.code`/`requestId` and keep `data` free of forbidden fields. Job status is an independent resource requiring `export:status_read` by owner/tenant, never returning raw worker stacks. APM must strip raw headers, payloads, and policy details **prior to export**, not just hide them in the UI.
 
-Với **PDP timeout**, effect là Indeterminate/fail-closed, API có thể trả 503 chung và audit sự cố; không vì actor từng có role mà dùng cached Permit quá hạn. Nếu API key bị lộ vào telemetry, cần đánh giá phạm vi truy cập, rotate/revoke credential nếu khả thi, rà soát logs/sinks và xác minh fix. Không thể sửa rò rỉ chỉ bằng thay `err.stack` thành chuỗi rỗng nếu `err.message`, `cause` và logging/exporter vẫn giữ dữ liệu.
+On **PDP timeout**, the effect is Indeterminate/fail-closed; the API can return a generic 503 and audit the outage rather than using an expired cached Permit just because the actor once held a role. If an API key leaked into telemetry, assess exposure scope, rotate/revoke the credential if feasible, scrub logs/sinks, and verify the fix. Leaks cannot be fixed merely by setting `err.stack` to an empty string if `err.message`, `cause`, and loggers/exporters still retain the data.
 
-## 26. Checklist triển khai và ghi nhớ
+## 26. Implementation and Takeaway Checklist
 
-Trước khi phát hành hoặc thay đổi error handling cho hệ thống có authorization:
+Before releasing or changing error handling for an authorized system:
 
-1. **Deny-by-default tại service:** khi không có Permit tin cậy, không trả dữ liệu protected và không thực hiện side effect.
-2. **Tách authentication, Deny, Indeterminate và step-up:** mỗi trạng thái có error kind/outcome phù hợp; lỗi PIP không biến thành “thiếu role” hoặc Permit.
-3. **Response công khai dùng allowlist:** type, title, status, detail và requestId; không serialize raw Error/PDP object.
-4. **Không trả stack trace hoặc exception message tự do:** `stack`, `cause`, `originalError`, `policyDecision`, source path và SQL chỉ xử lý trong kênh có kiểm soát nếu thực sự cần.
-5. **Không dùng internal reason làm public code:** tên rule, role bypass, owner, tenant, ACL và clearance không tự xuất qua response lỗi.
-6. **Chọn 401/403/404/503/409 có chủ đích:** theo authentication, quyền, existence-hiding, policy unavailable và concurrency contract.
-7. **Không tuyên bố 404 xóa mọi oracle:** kiểm khác biệt body/header/redirect/count/cache/timing và rate of probing theo threat model.
-8. **Request ID là opaque và tin cậy:** server sinh/validate, không lấy arbitrary header của client làm audit evidence.
-9. **Mọi entry point có error boundary:** REST, route alias, GraphQL, gRPC, SSR, SSE/WS, webhook, worker và job status.
-10. **GraphQL data cũng được authorize:** mask `errors[].extensions` không thay object/field checks ở resolver và loader.
-11. **Không stream dữ liệu trước khi Permit:** error boundary không thu hồi được HTML/JSON bytes đã gửi.
-12. **Cache error theo phạm vi:** response riêng tư dùng chính sách cache phù hợp; không cache chung 403/404/HTML có metadata user.
-13. **Job status là resource:** người đọc phải được authorize trên job/file, không chỉ biết ID.
-14. **DLQ/replay có quyền riêng:** payload/exception được giới hạn, operator không tự bypass business permission.
-15. **Logger có schema và phân loại:** event Deny/audit riêng với unexpected errors, sử dụng fields tin cậy và không dump nguyên req/err.
-16. **Telemetry filter ở nguồn:** không thu bearer token, cookie, PIP response, raw policy trace hoặc exception chứa dữ liệu nhạy cảm vào APM/tracing.
-17. **Hạn chế metrics cardinality:** không gắn email, resource IDs, account number, tenant secrets vào labels dashboard.
-18. **Debug/explain là chức năng đặc quyền:** authn/authorization, tenant scope, purpose, audit và redaction riêng; không bật bằng query/header cho user thường.
-19. **Error log không đồng nghĩa audit log:** audit bảo vệ integrity, access, retention; log chỉ phục vụ vận hành theo scope.
-20. **Obligations không bị bỏ qua:** masking, row limits, assurance và audit phải thực thi ngay cả khi PDP trả Permit.
-21. **Không retry bằng credential cao hơn:** downstream Deny không phải lý do dùng admin/service override.
-22. **Lỗi DB/PIP không bị che bằng fallback allow:** fail closed và alert riêng cho Indeterminate/unavailable.
-23. **Không mất dấu outcome:** Permit decision khác commit/send data; audit outcome DB/job/file riêng khi cần.
-24. **Không log input tự do thành trường tin cậy:** chống log injection, giới hạn độ dài, escape và validate header/request ID.
-25. **Kiểm thử nội dung thực:** body, headers, redirects, HTML source, GraphQL `data/errors`, gRPC details, cache, worker status và telemetry.
-26. **Kiểm thử BOLA và tenant isolation:** ít nhất một object được phép, một object bị Deny cùng tenant, một object khác tenant.
-27. **Kiểm thử môi trường gần production:** framework error pages, proxy/CDN, APM exporter, debug flags và source map/stack sanitization.
-28. **Giám sát rò rỉ và sự cố:** scan stack/policy/credential trong output và sinks; định nghĩa alert, credential rotation và investigation workflow.
-29. **Review khi thêm policy/field/SDK:** error mapper mới, resolver mới, custom exception và agent observability có thể tạo đường leak mới.
-30. **Ưu tiên kiểm quyền thật:** ẩn policy không sửa được thiếu PEP/PDP hoặc ACL; cả authorization và error handling đều cần đúng.
+1. **Deny-by-default at the service:** without a trusted Permit, return no protected data and execute no side effects.
+2. **Separate authentication, Deny, Indeterminate, and step-up:** each state gets its own error kind/outcome; PIP outages never become "missing role" or Permit.
+3. **Public responses use an allowlist:** type, title, status, detail, and requestId; never serialize raw Error/PDP objects.
+4. **Never return stack traces or free-form exception messages:** `stack`, `cause`, `originalError`, `policyDecision`, source paths, and SQL belong only in controlled channels when genuinely needed.
+5. **Never use internal reasons as public codes:** rule names, bypass roles, owners, tenants, ACLs, and clearances must not surface automatically in error responses.
+6. **Choose 401/403/404/503/409 intentionally:** matching authentication, permissions, existence hiding, policy unavailability, and concurrency contracts.
+7. **Never claim 404 eliminates all oracles:** inspect differences in body/headers/redirects/counts/caches/timing and probing rates per threat model.
+8. **Request IDs are opaque and trusted:** server-generated/validated, never accepting arbitrary client headers as audit evidence.
+9. **Every entry point has an error boundary:** REST, route aliases, GraphQL, gRPC, SSR, SSE/WS, webhooks, workers, and job status.
+10. **GraphQL data is authorized too:** masking `errors[].extensions` does not replace object/field checks in resolvers and loaders.
+11. **Never stream data prior to Permit:** an error boundary cannot recall HTML/JSON bytes already flushed.
+12. **Scope error caches:** private responses use proper caching directives; never shared-cache 403/404/HTML containing user metadata.
+13. **Job status is a resource:** readers must be authorized on the job/file, not merely know its ID.
+14. **DLQ/replay requires separate authorization:** payloads/exceptions are restricted, and operators must not bypass business permissions.
+15. **Loggers have schemas and classifications:** Deny/audit events are separate from unexpected errors, using trusted fields and never dumping raw `req/err`.
+16. **Filter telemetry at the source:** prevent bearer tokens, cookies, PIP responses, raw policy traces, or exceptions with sensitive data from reaching APM/tracing.
+17. **Bound metrics cardinality:** never attach emails, resource IDs, account numbers, or tenant secrets to dashboard labels.
+18. **Debug/explain is a privileged feature:** dedicated authn/authorization, tenant scope, purpose, auditing, and redaction; never enabled via query/headers for ordinary users.
+19. **Error logs are not audit logs:** audits protect integrity, access, and retention; logs serve scoped operations.
+20. **Never skip obligations:** masking, row limits, assurance, and auditing must run even when the PDP returns Permit.
+21. **Never retry with higher credentials:** downstream Deny is not a reason to use admin/service overrides.
+22. **DB/PIP errors are never hidden by fallback allow:** fail closed and alert separately on Indeterminate/unavailable.
+23. **Do not lose outcome tracking:** Permit decisions differ from committing/sending data; separately audit DB/job/file outcomes where required.
+24. **Never log free-form input as trusted fields:** prevent log injection, enforce length limits, escape, and validate headers/request IDs.
+25. **Test actual content:** bodies, headers, redirects, HTML source, GraphQL `data/errors`, gRPC details, caches, worker statuses, and telemetry.
+26. **Test BOLA and tenant isolation:** at least one permitted object, one Denied object in the same tenant, and one object in another tenant.
+27. **Test production-like environments:** framework error pages, proxies/CDNs, APM exporters, debug flags, and source-map/stack sanitization.
+28. **Monitor leaks and incidents:** scan for stacks/policies/credentials in outputs and sinks; define alerts, credential rotation, and investigation workflows.
+29. **Review when adding policies/fields/SDKs:** new error mappers, resolvers, custom exceptions, and observability agents can introduce new leak paths.
+30. **Prioritize real permission checks:** hiding policies does not fix missing PEPs/PDPs or ACLs; both authorization and error handling must be sound.
 
-### Ba câu hỏi trước khi cho một error response ra ngoài
+### Three Questions Before Letting an Error Response Leave
 
-1. **Caller có quyền biết thông tin này không?** Nếu không, owner/tenant/role/rule/debug details không được trở thành error detail.
-2. **Nếu policy engine hoặc service thất bại, có action/row/field protected nào vô tình được trả hay commit không?**
-3. **Thông tin lỗi có thể xuất hiện ở đâu ngoài body HTTP — headers, GraphQL/gRPC, SSR, job, log, trace, APM hoặc cache — và ở mỗi nơi có ai được phép xem?**
+1. **Is the caller authorized to know this information?** If not, owner/tenant/role/rule/debug details must not appear in error details.
+2. **If the policy engine or a service fails, could any protected action/row/field accidentally be returned or committed?**
+3. **Where else can error info appear outside the HTTP body—headers, GraphQL/gRPC, SSR, jobs, logs, traces, APM, or caches—and who is allowed to view each place?**
 
-Khi chưa trả lời được, một error handler chưa nên được xem là an toàn chỉ vì đã tắt debug stack trên giao diện.
+Until you can answer these, an error handler should not be considered safe merely because UI debug stacks were turned off.
 
-**Ghi nhớ:** **Authorization từ chối đúng nhưng error response tiết lộ policy vẫn là một lỗ hổng thông tin.** Hãy để **service PEP/PDP** quyết định chủ thể được phép thực hiện **action trên resource trong tenant/context nào**, còn **error boundary** chỉ xuất mã lỗi và thông điệp công khai đã review. Giữ reason code/diagnostics ở audit hoặc kênh vận hành được bảo vệ, không truyền raw `stack`, `message`, `cause` hoặc policy trace sang client, worker status hay telemetry không được phép. Kết hợp **fail closed, public schema allowlist, log/trace minimization, audit, cache isolation và kiểm thử đa entry point** giúp ngăn stack trace trở thành đường rò rỉ chính sách.
+**Remember:** **Properly denying authorization while leaking policy in the error response is still an information-disclosure vulnerability.** Let the **service PEP/PDP** decide which subject may perform **which action on which resource in which tenant/context**, while the **error boundary** outputs only reviewed public error codes and messages. Keep reason codes/diagnostics in protected audits or operational channels, and never pass raw `stack`, `message`, `cause`, or policy traces to clients, worker statuses, or unauthorized telemetry. Combining **fail closed, public schema allowlists, log/trace minimization, auditing, cache isolation, and multi-entry-point testing** keeps stack traces from becoming a policy-leak channel.

@@ -1,92 +1,92 @@
-# Risk-based IAM assurance
+# Risk-Based IAM Assurance
 
-## 1. Bảo đảm IAM dựa trên rủi ro là gì?
+## 1. What Is Risk-Based IAM Assurance?
 
-Risk-based IAM assurance là cách xác định mức tin cậy cần có đối với danh tính và quyền truy cập dựa trên hậu quả có thể xảy ra, sau đó lựa chọn kiểm soát và thu thập bằng chứng rằng các kiểm soát ấy hoạt động trong phạm vi đã cam kết.
+Risk-based IAM assurance is the practice of determining the required level of trust for identity and access based on potential consequences, then selecting controls and gathering evidence that those controls operate within their promised scope.
 
-Đây là một vòng quyết định có thể giải thích được:
+It is an explainable decision loop:
 
 ```text
-Hành động cần bảo vệ
-    → Kịch bản sai danh tính hoặc sai quyền
-    → Hậu quả và khả năng xảy ra
-    → Yêu cầu bảo đảm và kiểm soát
-    → Bằng chứng kiểm chứng
-    → Rủi ro còn lại và quyết định chấp nhận
+Action to protect
+    → Wrong-identity or wrong-privilege scenario
+    → Consequences and likelihood
+    → Assurance requirements and controls
+    → Verification evidence
+    → Residual risk and acceptance decision
 ```
 
-Một cổng nhân sự không nhất thiết yêu cầu cùng một quy trình khi người dùng đọc hướng dẫn công khai, xem hồ sơ cá nhân và cấp quyền quản trị toàn doanh nghiệp. Tuy nhiên, phân biệt rủi ro không có nghĩa là tùy tiện bỏ qua kiểm soát mỗi khi người dùng ở một vị trí quen thuộc.
+An HR portal does not necessarily require the same workflow when users read public guides, view personal records, or grant organization-wide admin roles. However, differentiating risk does not mean arbitrarily skipping controls whenever a user appears in a familiar context.
 
-Trong bài học, **bảo đảm** có nghĩa là mức tin cậy được hỗ trợ bằng bằng chứng và có giới hạn rõ ràng. Một nhãn “MFA đã bật”, một hợp đồng nhà cung cấp hoặc một lần kiểm thử thành công đều chưa đủ để bảo đảm toàn bộ vòng đời truy cập.
+In this lesson, **assurance** means a level of trust backed by evidence with explicit boundaries. An "MFA enabled" label, a vendor contract, or a single passing test is insufficient to assure the entire access lifecycle.
 
-NIST SP 800-63-4 sử dụng cách tiếp cận dựa trên rủi ro để chọn và điều chỉnh các mức bảo đảm định danh số, đồng thời xét rủi ro do chính hệ thống danh tính tạo ra, chẳng hạn rào cản sử dụng và việc xử lý dữ liệu cá nhân. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63.html).
+NIST SP 800-63-4 uses a risk-based approach to select and tailor digital identity assurance levels, while also accounting for risks introduced by the identity system itself—such as usability barriers and personal data processing. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63.html).
 
-## 2. Phân biệt bốn câu hỏi thường bị gộp lại
+## 2. Separating Four Frequently Conflated Questions
 
-### 2.1. Rủi ro, mức bảo đảm và quyết định truy cập
+### 2.1. Risk, Assurance Requirements, and Access Decisions
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong IAM |
+| Concept | Core Question | Example in IAM |
 |---|---|---|
-| Đánh giá rủi ro | Điều gì có thể sai, gây hại thế nào và có khả năng đến đâu? | Kẻ chiếm phiên xuất hồ sơ của toàn doanh nghiệp |
-| Yêu cầu bảo đảm | Cần tin cậy đến mức nào và dựa vào bằng chứng gì? | Danh tính gắn đúng nhân viên; xác thực phù hợp; phiên còn đủ mới |
-| Quyết định truy cập | Request cụ thể có được thực hiện không? | Từ chối vì thiếu quyền trên tenant mục tiêu |
-| Assurance case | Vì sao tin rằng thiết kế và vận hành đáp ứng yêu cầu? | Lập luận liên kết yêu cầu với kiểm thử, cấu hình và quan sát thực tế |
+| Risk assessment | What can go wrong, how severe is the harm, and how likely is it? | Session hijacker exports records across the entire enterprise |
+| Assurance requirement | How much trust is needed, and based on what evidence? | Identity bound to the right employee; suitable authentication; sufficiently fresh session |
+| Access decision | Is this specific request permitted? | Denied due to missing permission on target tenant |
+| Assurance case | Why do we trust that design and operations meet requirements? | Argument linking requirements to tests, configs, and observed behavior |
 
-Risk score tại thời điểm truy cập chỉ là một đầu vào của quyết định. Điểm thấp không chứng minh người dùng đã được xác minh danh tính theo một quy trình cụ thể; điểm cao cũng không chỉ ra duy nhất một biện pháp cần áp dụng.
+A runtime risk score is only one input to a decision. A low score does not prove the user underwent a specific identity proofing workflow; a high score does not dictate a single fixed control.
 
-Tương tự, xác thực mạnh trả lời câu hỏi về bên đang sử dụng tài khoản. Nó không tự chứng minh tài khoản có quyền xem tài nguyên của tenant khác hoặc được phép phê duyệt yêu cầu của chính mình.
+Similarly, strong authentication answers who is operating the account. It does not prove the account may view another tenant's resources or approve its own requests.
 
-### 2.2. Các chiều bảo đảm trong định danh số
+### 2.2. Assurance Dimensions in Digital Identity
 
-Trong cách phân chia của NIST, cần tách ba chức năng:
+In NIST's breakdown, three functions must be separated:
 
-| Chiều | Nội dung cần tin cậy | Không thể thay thế bằng |
+| Dimension | What Requires Trust | Cannot Be Replaced By |
 |---|---|---|
-| Identity Assurance Level — IAL | Quy trình chứng minh và gắn danh tính với một người thật | Chỉ thêm một bước OTP vào đăng nhập |
-| Authentication Assurance Level — AAL | Việc chứng minh quyền kiểm soát authenticator gắn với tài khoản | Chỉ biết địa chỉ IP hoặc thiết bị có vẻ quen |
-| Federation Assurance Level — FAL | Việc chuyển giao kết quả danh tính/xác thực qua liên kết | Chỉ nhìn thấy IdP yêu cầu MFA |
+| Identity Assurance Level — IAL | Process verifying and binding identity to a real person | Merely adding an OTP step to login |
+| Authentication Assurance Level — AAL | Proving control over the authenticator bound to the account | Merely seeing a familiar IP address or device |
+| Federation Assurance Level — FAL | Conveying identity/authentication results across federation | Merely observing that the IdP requires MFA |
 
-IAL thuộc phạm vi identity proofing và enrollment. Nếu một dịch vụ không cần liên kết tài khoản với người thật, phải ghi rõ nhu cầu đó thay vì thu thập thêm giấy tờ chỉ để có cảm giác an toàn. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html).
+IAL falls within identity proofing and enrollment. If a service does not need to bind accounts to real people, document that need rather than collecting extra ID documents just to feel secure. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html).
 
-AAL2 yêu cầu hai yếu tố phân biệt và có lựa chọn chống phishing; AAL3 có yêu cầu chặt hơn, gồm authenticator chống phishing với khóa xác thực không thể xuất. Đây chỉ là một số đặc điểm, không phải toàn bộ điều kiện của từng mức. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html).
+AAL2 requires two distinct factors and a phishing-resistant option; AAL3 has stricter requirements, including phishing-resistant authenticators with non-exportable keys. These are only selected characteristics, not the full condition set for each level. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-FAL xét sự bảo vệ giao dịch liên kết và assertion. Một IdP xác thực người dùng mạnh vẫn không bù được việc ứng dụng chấp nhận assertion sai đối tượng nhận hoặc không bảo vệ giao dịch tương ứng. [NIST SP 800-63C-4](https://pages.nist.gov/800-63-4/sp800-63c.html).
+FAL evaluates protection of federation transactions and assertions. Strong user authentication at an IdP cannot compensate for an app accepting assertions for the wrong audience or failing to protect transaction binding. [NIST SP 800-63C-4](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-Không suy ra IAL, AAL và FAL phải cùng một con số. Cũng không gán một mức chuẩn chỉ từ tên sản phẩm, thuật toán hoặc một claim đơn lẻ. Khi tuyên bố đáp ứng mức nào, cần kiểm tra đầy đủ yêu cầu của đúng phiên bản tiêu chuẩn và đúng phạm vi.
+Never assume IAL, AAL, and FAL must share the same number. Nor assign a standard level solely from a product name, algorithm, or single claim. Before claiming any level, check every requirement of the exact standard revision and scope.
 
-## 3. Tình huống: cổng nhân sự đa tenant
+## 3. Scenario: Multi-Tenant HR Portal
 
-Giả sử **Meridian** là cổng nhân sự phục vụ nhiều doanh nghiệp. Nhân viên đăng nhập để xem hồ sơ; quản trị viên doanh nghiệp có thể xuất dữ liệu và cấp vai trò. Một số doanh nghiệp dùng IdP riêng. Một dịch vụ nền đồng bộ trạng thái nhân viên từ hệ thống HR.
+Suppose **Meridian** is an HR portal serving multiple enterprises. Employees sign in to view profiles; enterprise admins can export data and grant roles. Some enterprises use their own IdP. A background service syncs employee status from an HR system.
 
-Các hành động cần được đánh giá riêng:
+Actions must be evaluated separately:
 
-| Hành động | Sai sót danh tính hoặc quyền có thể xảy ra | Hậu quả cần phân tích |
+| Action | Possible Identity or Privilege Failure | Consequences to Analyze |
 |---|---|---|
-| Xem hồ sơ cá nhân | Người khác sử dụng tài khoản hoặc sai ánh xạ chủ sở hữu | Lộ dữ liệu của một cá nhân |
-| Xuất toàn bộ hồ sơ tenant | Phiên quản trị bị chiếm hoặc quyền cấp quá rộng | Lộ dữ liệu hàng loạt, khó thu hồi bản sao |
-| Thêm authenticator mới | Người giữ phiên bị đánh cắp gắn khóa của mình | Duy trì quyền chiếm tài khoản sau khi mật khẩu được đổi |
-| Cấp vai trò quản trị | Phê duyệt sai chủ thể hoặc không giới hạn phạm vi | Chiếm quyền quản lý dữ liệu và danh tính khác |
-| Đồng bộ nhân viên bằng workload | Workload giả mạo hoặc quá quyền | Tạo, sửa hoặc khôi phục quyền truy cập trái phép |
+| View personal profile | Unauthorized user accesses account or mis-mapped owner | Disclosure of one individual's data |
+| Export all tenant records | Compromised admin session or overly broad permissions | Mass data exposure, copies hard to recall |
+| Add new authenticator | Holder of stolen session binds their own key | Persistent account takeover even after password reset |
+| Grant admin role | Approving wrong subject or missing scope bounds | Takeover of other identities and data administration |
+| Sync employees via workload | Impersonated or over-privileged workload | Unauthorized creation, modification, or restoration of access |
 
-Đánh giá theo hành động giúp phát hiện rằng “cùng một tài khoản quản trị” vẫn có nhiều ngữ cảnh khác nhau. Một phiên đủ để xem dashboard chưa chắc đủ cho xuất dữ liệu toàn tenant.
+Evaluating per action reveals that "the same admin account" operates in different contexts. A session sufficient to view a dashboard may not suffice to export an entire tenant's data.
 
-Với mỗi hành động, ghi rõ dữ liệu, số người có thể bị ảnh hưởng, khả năng đảo ngược và hệ thống phụ thuộc. Đừng chỉ dùng tên vai trò “admin” làm đại diện cho mọi hậu quả.
+For each action, document data sensitivity, affected population size, reversibility, and dependent systems. Never let the role name "admin" stand in for every consequence.
 
-## 4. Xây dựng đánh giá rủi ro có căn cứ
+## 4. Building a Grounded Risk Assessment
 
-### 4.1. Viết kịch bản thay cho nhãn chung chung
+### 4.1. Write Scenarios Instead of Generic Labels
 
-Một kịch bản có thể kiểm chứng được thường bao gồm tác nhân, đường tấn công, điểm yếu, hành động và hậu quả. Ví dụ:
+A testable scenario typically includes actor, attack path, weakness, action, and consequence. For example:
 
-> Kẻ tấn công lấy được cookie của quản trị viên Meridian. Phiên còn hiệu lực và endpoint xuất dữ liệu không yêu cầu xác thực lại. Kẻ tấn công xuất hồ sơ của toàn tenant trước khi phiên bị thu hồi.
+> An attacker steals a Meridian administrator's cookie. The session remains active and the export endpoint does not require re-authentication. The attacker exports the entire tenant's records before the session is revoked.
 
-Kịch bản này cụ thể hơn “rủi ro tài khoản bị hack”. Nó gợi ra các kiểm soát khác nhau: bảo vệ phiên, xác thực lại, giới hạn xuất dữ liệu, phát hiện bất thường và thu hồi.
+This scenario is far more concrete than "account hacked risk." It points to distinct controls: session protection, re-authentication, export limits, anomaly detection, and revocation.
 
-NIST SP 800-30 mô tả rủi ro gắn với hậu quả bất lợi và khả năng xảy ra; đánh giá cần xét cả mối đe dọa, điểm yếu, điều kiện và độ bất định. Không có yêu cầu chung rằng mọi tổ chức phải dùng một phép nhân điểm duy nhất. [NIST SP 800-30 Revision 1, mục 2.3](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf).
+NIST SP 800-30 frames risk around adverse impacts and likelihood; assessments must weigh threats, vulnerabilities, predisposing conditions, and uncertainty. There is no universal requirement that every organization use a single score-multiplication formula. [NIST SP 800-30 Revision 1, Section 2.3](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf).
 
-### 4.2. Nêu giả định và độ bất định
+### 4.2. State Assumptions and Uncertainty
 
-Với Meridian, một hồ sơ rủi ro ban đầu có thể ghi:
+For Meridian, an initial risk record might state:
 
 ```yaml
 riskScenario:
@@ -108,119 +108,119 @@ riskScenario:
   assessmentStatus: proposed
 ```
 
-Đây là ví dụ định tính, không phải dữ liệu sự cố thật hoặc thang chấm điểm chuẩn. Từ `plausible` phải được giải thích trong phương pháp của tổ chức nếu dùng để ra quyết định chính thức.
+This is a qualitative example, not real incident data or a standard scoring scale. Terms like `plausible` must be defined in the organization's methodology if used for formal decisions.
 
-Nếu nhóm sử dụng thang 1–5 để ưu tiên xử lý, hãy giải thích ý nghĩa từng mức. Không diễn giải một điểm thứ bậc thành xác suất phần trăm hoặc tổn thất kỳ vọng khi chưa có cơ sở định lượng.
+If a team uses a 1–5 scale for prioritization, explain what each tier means. Never interpret an ordinal rank as a percentage probability or expected loss without quantitative backing.
 
-### 4.3. Phân biệt rủi ro ban đầu và rủi ro còn lại
+### 4.3. Distinguish Initial Risk from Residual Risk
 
-Đánh giá ban đầu mô tả tình huống trước tập kiểm soát đang đề xuất; đánh giá còn lại xét những gì các kiểm soát thực sự ngăn được và chưa ngăn được. Phải chỉ rõ mốc so sánh vì hệ thống đang vận hành thường đã có một số biện pháp bảo vệ.
+Initial assessment describes the situation prior to proposed controls; residual assessment evaluates what controls actually prevent and leave unaddressed. Always state the baseline clearly because running systems usually already have some protections.
 
-Ví dụ, xác thực lại có thể giảm khả năng người chỉ giữ cookie cũ thực hiện xuất dữ liệu. Nó không ngăn được một quản trị viên hợp lệ cố ý lấy dữ liệu hoặc một endpoint khác thiếu kiểm tra quyền.
+For example, re-authentication reduces the chance someone holding only an old cookie can export data. It does not stop a legitimate administrator from intentionally exfiltrating data or another endpoint lacking permission checks.
 
-Các rủi ro ấy cần được phân tích bằng giới hạn quyền, phê duyệt, kiểm soát dữ liệu hoặc giám sát phù hợp. Không tuyên bố “đã có MFA nên rủi ro còn lại thấp” cho mọi kịch bản.
+Those remaining risks must be analyzed using permission bounds, approvals, data controls, or appropriate monitoring. Never claim "MFA is enabled so residual risk is low" across every scenario.
 
-## 5. Chuyển rủi ro thành yêu cầu kiểm soát
+## 5. Translating Risk into Control Requirements
 
-### 5.1. Đặt một mức bảo vệ nền cho từng hành động
+### 5.1. Set a Baseline Protection Profile per Action
 
-Nhóm Meridian có thể định nghĩa một profile nội bộ cho xuất dữ liệu toàn tenant:
+The Meridian team can define an internal profile for tenant-wide data exports:
 
-- Tài khoản đã được gắn với đúng nhân viên và doanh nghiệp qua quy trình được phê duyệt.
-- Có quyền xuất dữ liệu trong tenant đích tại thời điểm thực hiện.
-- Xác thực bằng phương thức chống phishing được chính sách cho phép và còn đủ mới.
-- Giao dịch liên kết, nếu có, được xác minh theo cấu hình tin cậy của tenant.
-- Yêu cầu xuất và kết quả được liên kết với đúng phiên, đối tượng và phiên bản chính sách.
-- Có giới hạn dữ liệu, theo dõi tác động và khả năng thu hồi quyền hoặc phiên khi cần.
+- The account is bound to the right employee and enterprise via an approved process.
+- Export permission exists on the target tenant at execution time.
+- Authentication used a policy-permitted phishing-resistant method and remains sufficiently fresh.
+- Federated transactions, if any, are verified against the tenant's trust configuration.
+- The export request and output are bound to the right session, subject, and policy version.
+- Data limits, impact monitoring, and timely permission or session revocation are in place.
 
-Profile này không tự mang nhãn AAL3 hay một mức NIST khác. Nó là yêu cầu nghiệp vụ nội bộ; muốn ánh xạ sang chuẩn phải bổ sung đánh giá đầy đủ.
+This profile does not automatically carry an AAL3 or other NIST label. It is an internal business requirement; mapping to a standard requires a full assessment.
 
-Một profile tốt mô tả thuộc tính cần đạt, không chỉ tên công nghệ. “Dùng passkey” vẫn cần làm rõ loại authenticator, cách đăng ký, xác minh người dùng, khôi phục, fallback và phương thức được chấp nhận trong giao dịch thực tế.
+A strong profile describes properties to satisfy, not just technology names. "Use passkeys" still requires specifying authenticator types, enrollment, user verification, recovery, fallbacks, and methods accepted in live transactions.
 
-### 5.2. Chọn kiểm soát đúng đường tấn công
+### 5.2. Match Controls to Actual Attack Paths
 
-| Kịch bản của Meridian | Kiểm soát có thể được lựa chọn | Giới hạn cần ghi nhận |
+| Meridian Scenario | Candidate Controls | Limitations to Record |
 |---|---|---|
-| Cookie quản trị bị lấy | Xác thực lại phù hợp trước xuất dữ liệu; bảo vệ và thu hồi phiên | Không tự ngăn người dùng hợp lệ cố ý lạm dụng |
-| Mật khẩu bị phishing | Phương thức xác thực chống phishing theo profile | Recovery hoặc yếu tố dự phòng có thể tạo đường vòng |
-| Tài khoản bị gắn sai người ngay khi cấp | Kiểm chứng nguồn nhân sự và quy trình gắn danh tính | MFA sau đó chỉ xác thực người đang giữ tài khoản đã gắn sai |
-| Assertion liên kết bị dùng sai ngữ cảnh | Kiểm chứng bên phát hành, đối tượng nhận và giao dịch | Không sửa được quyền ứng dụng đã cấp quá rộng |
-| Vai trò quản trị tồn tại sau chuyển bộ phận | Thu hồi theo vòng đời và rà soát quyền | Thêm một bước OTP không làm quyền cũ tự biến mất |
+| Admin cookie stolen | Suitable re-authentication before export; session protection and revocation | Does not prevent intentional abuse by an authorized user |
+| Password phished | Phishing-resistant authentication per profile | Recovery or fallback factors can create bypasses |
+| Account bound to wrong person at onboarding | Verify HR sources and identity-binding workflow | Subsequent MFA only authenticates whoever holds the misbound account |
+| Federated assertion used out of context | Verify issuer, audience, and transaction binding | Does not fix overly broad app permissions |
+| Admin role lingers after department transfer | Lifecycle revocation and access reviews | Adding an extra OTP prompt does not erase stale permissions |
 
-Một kiểm soát có thể hữu ích cho nhiều kịch bản, nhưng hồ sơ cần chỉ rõ nó tác động vào đâu. Sự hiện diện của kiểm soát không phải là bằng chứng về hiệu quả.
+One control can help across multiple scenarios, yet records must pinpoint where it acts. The mere presence of a control is not proof of effectiveness.
 
-## 6. Risk-based authentication trong quyết định thời gian thực
+## 6. Risk-Based Authentication in Runtime Decisions
 
-### 6.1. Tín hiệu bổ sung không thay mức nền một cách tùy tiện
+### 6.1. Additional Signals Do Not Arbitrarily Replace Baselines
 
-Sau khi có profile, hệ thống có thể xét tín hiệu như độ mới của phiên, thiết bị, hành vi và dấu hiệu xâm nhập để yêu cầu thêm xác minh, giới hạn hành động hoặc từ chối.
+Once a profile exists, the system may weigh signals like session age, device posture, behavior, and compromise indicators to request extra verification, restrict actions, or deny access.
 
-NIST SP 800-63B-4 cho phép giám sát đặc điểm phiên như một biện pháp giảm rủi ro; khi phát hiện khả năng gian lận, có thể cần xác thực lại, kết thúc phiên hoặc thông báo cho bộ phận phù hợp. Việc thu thập các đặc điểm này cũng có tác động tới quyền riêng tư. [NIST SP 800-63B-4 — Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionmonitor).
+NIST SP 800-63B-4 allows session-attribute monitoring as a risk-mitigation measure; when potential fraud is detected, re-authentication, session termination, or notifying appropriate teams may be required. Collecting such attributes also carries privacy implications. [NIST SP 800-63B-4 — Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionmonitor).
 
-Đối với Meridian, IP nội bộ có thể là một tín hiệu nhưng không được tự thay thế chứng minh cần thiết cho hành động xuất dữ liệu. Nguyên tắc không mặc nhiên tin cậy chỉ vì vị trí mạng phù hợp với cách tiếp cận zero trust. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
+For Meridian, an internal IP may be a signal yet must not replace required proof for exporting data. Avoiding implicit trust based solely on network location aligns with zero trust principles. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-### 6.2. Đánh giá chất lượng và nguồn tín hiệu
+### 6.2. Evaluate Signal Quality and Provenance
 
-| Tín hiệu | Điều cần xác minh trước khi dùng | Nguy cơ nếu hiểu sai |
+| Signal | What to Verify Before Relying on It | Risk if Misunderstood |
 |---|---|---|
-| Thiết bị được quản lý | Nguồn đánh giá, chữ ký hoặc kênh tin cậy, thời điểm cập nhật | Tin một header tự khai là bằng chứng thiết bị |
-| Vị trí/IP | Độ chính xác, NAT, VPN và độ tin cậy nguồn | Chặn người đi công tác hoặc cho qua nguồn bị chiếm |
-| Hành vi khác thường | Dữ liệu nền, thời gian quan sát, mức nhiễu | Coi người dùng mới là kẻ gian chỉ vì chưa có lịch sử |
-| Phương thức xác thực | Sự kiện đã được xác minh và ánh xạ chính sách | Chấp nhận `mfa=true` do client gửi |
-| Thời điểm xác thực | Đó là lúc xác thực người dùng hay chỉ lúc token được cấp lại? | Token mới nhưng người dùng chưa xác thực lại |
-| Đánh giá rủi ro ngoài | Phiên bản, thời hạn, phạm vi và tình trạng dịch vụ | Tự cho phép khi nguồn tín hiệu không trả kết quả |
+| Managed device | Assessment source, signatures or trusted channel, freshness | Trusting a self-asserted header as device proof |
+| Location / IP | Accuracy, NAT, VPN, and source trustworthiness | Blocking travelers or passing compromised hosts |
+| Anomalous behavior | Baseline data, observation window, noise floor | Flagging new users as attackers due to missing history |
+| Authentication method | Verified event and policy mapping | Accepting client-sent `mfa=true` |
+| Authentication timestamp | Is it user authentication time or token-reissuance time? | Fresh token without recent user authentication |
+| External risk assessment | Version, TTL, scope, and service availability | Failing open when the signal provider returns no result |
 
-Đặt trạng thái thiếu dữ liệu là `unknown`, không tự chuyển thành `low`. Quy tắc xử lý `unknown` phụ thuộc hành động: với một chức năng ít nhạy cảm có thể cho phép trong phạm vi hạn chế; với thao tác đặc quyền có thể yêu cầu thêm bằng chứng hoặc từ chối tạm thời.
+Set missing data states to `unknown`, never silently defaulting to `low`. How `unknown` is handled depends on the action: a low-sensitivity feature might proceed within limits; privileged operations might require extra evidence or temporary denial.
 
-Chính sách cần tránh vòng lặp challenge vô tận. Nếu người dùng không thể hoàn thành bước nâng mức xác thực, hệ thống phải có lộ trình hỗ trợ có kiểm soát, thay vì một nút bỏ qua.
+Policies must avoid infinite challenge loops. If users cannot complete a step-up prompt, the system needs a controlled support path rather than a bypass button.
 
-### 6.3. Step-up phải tạo ra bằng chứng phù hợp
+### 6.3. Step-Up Must Produce Verifiable Evidence
 
 ```mermaid
 flowchart TD
-    A["Request tới hành động được bảo vệ"] --> B["Kiểm tra danh tính, tenant và quyền"]
-    B -->|"Không đủ quyền"| C["Từ chối"]
-    B -->|"Đủ quyền"| D["Đối chiếu profile và bằng chứng hiện tại"]
-    D -->|"Đã đáp ứng"| E["Thực thi trong phạm vi được phép"]
-    D -->|"Có thể bổ sung bằng xác thực"| F["Step-up gắn với đúng phiên và ngữ cảnh"]
-    F --> G["Xác minh kết quả; đánh giá lại yêu cầu"]
+    A["Request to protected action"] --> B["Check identity, tenant, and permissions"]
+    B -->|"Insufficient permissions"| C["Deny"]
+    B -->|"Permitted"| D["Evaluate profile and current evidence"]
+    D -->|"Satisfied"| E["Execute within permitted scope"]
+    D -->|"Can be supplemented by auth"| F["Step-up bound to right session and context"]
+    F --> G["Verify outcome; re-evaluate requirements"]
     G --> D
-    D -->|"Bằng chứng không hợp lệ hoặc không thể đáp ứng"| C
+    D -->|"Invalid or unsatisfiable evidence"| C
 ```
 
-Sơ đồ là ví dụ logic, không áp đặt thứ tự duy nhất cho mọi nền tảng. Điểm quan trọng là request chỉ đi tiếp khi kết quả được xác minh và quyền vẫn còn hiệu lực.
+This diagram illustrates logical flow, not a mandatory ordering across all platforms. What matters is that the request proceeds only when outcomes are verified and permissions remain valid.
 
-Một bước MFA mới không tự nâng IAL của tài khoản. Nếu vấn đề là gắn sai người hoặc thiếu kiểm chứng ban đầu, phải xử lý bằng quy trình đúng loại, thay vì lặp lại authenticator hiện tại.
+A fresh MFA step does not raise an account's IAL. If the problem is mis-binding or missing initial proofing, address it via the proper workflow rather than repeating existing authenticators.
 
-## 7. Giữ bảo đảm xuyên suốt vòng đời
+## 7. Maintaining Assurance Across the Lifecycle
 
-### 7.1. Cấp phát và thay đổi quyền
+### 7.1. Provisioning and Permission Changes
 
-Meridian nhận sự kiện nhân sự từ hệ thống HR. Phải kiểm tra nguồn, định danh ổn định, quan hệ tenant và cách xử lý nhân viên chuyển vị trí. Email trùng hoặc một trường chức danh tự khai không nên tự tạo quyền quản trị.
+Meridian receives HR events from the HR system. Validate sources, stable identifiers, tenant relationships, and how job transfers are handled. Matching emails or self-declared job titles must never auto-grant admin roles.
 
-Với đặc quyền, profile có thể bổ sung phê duyệt độc lập, cấp quyền trong thời gian giới hạn và ràng buộc phạm vi. Những cơ chế ấy giải quyết rủi ro sử dụng quyền, khác với việc xác minh ai đang đăng nhập.
+For privileged access, profiles can add independent approvals, time-bound grants, and scope limits. These controls address privilege-misuse risks, distinct from verifying who is signing in.
 
-Khi hợp đồng lao động kết thúc, việc ngăn tạo phiên mới chưa chắc làm phiên cũ mất hiệu lực ngay. Cần mô tả đường thu hồi từ nguồn nhân sự tới IdP, ứng dụng, cache và các token liên quan theo hợp đồng của hệ thống.
+When employment ends, blocking new sessions may not invalidate old sessions immediately. Trace revocation paths from HR through the IdP, applications, caches, and related tokens per system contracts.
 
-### 7.2. Khôi phục và thay authenticator
+### 7.2. Recovery and Authenticator Replacement
 
-Nếu hỗ trợ viên có thể gỡ mọi yếu tố chỉ bằng một cuộc gọi và vài thuộc tính hồ sơ, bảo đảm của đường đăng nhập chính có thể bị vượt qua. Đánh giá phải bao gồm người phê duyệt, bằng chứng sử dụng, phạm vi thay đổi, thông báo và khả năng điều tra.
+If support staff can strip all factors based on one phone call and a few profile attributes, primary login assurance can be bypassed. Assessments must cover approvers, evidence used, scope of changes, notifications, and auditability.
 
-Trong ví dụ Meridian, quyền thực hiện hành động nhạy cảm sau khôi phục có thể được giới hạn cho tới khi hoàn thành điều kiện bổ sung được định nghĩa trong profile. Nếu chọn một khoảng chờ, phải giải thích nó giảm rủi ro nào và ảnh hưởng người dùng ra sao.
+In the Meridian example, sensitive actions after recovery can be restricted until additional profile-defined conditions are met. If a waiting period is chosen, explain what risk it reduces and how it affects users.
 
-Không mặc định một khoảng chờ hoặc một email thông báo có thể thay thế mọi yêu cầu về bằng chứng danh tính.
+Never assume a waiting period or notification email can substitute for all identity-evidence requirements.
 
-### 7.3. Federation và danh tính workload
+### 7.3. Federation and Workload Identities
 
-Với SSO, Meridian phải thống nhất cách diễn giải phương thức và độ mới xác thực với từng IdP. Một claim được ký vẫn cần ý nghĩa đã được thỏa thuận; không ánh xạ mọi chuỗi giống tên mức bảo đảm thành cùng một kết luận.
+With SSO, Meridian must align with each IdP on interpreting authentication methods and recency. A signed claim still requires agreed semantics; never map every string resembling an assurance level to the same conclusion.
 
-Đối với workload đồng bộ nhân viên, cần một profile riêng: chủ sở hữu, nguồn cấp danh tính, khóa hoặc bằng chứng workload, tài nguyên được phép, phạm vi tenant và cách thu hồi. Không lấy IAL dành cho chứng minh người thật để gán trực tiếp cho một pod hoặc tiến trình.
+For the employee-sync workload, establish a separate profile: owner, identity issuance source, workload keys or attestation, allowed resources, tenant scope, and revocation. Never take an IAL meant for proofing humans and assign it directly to a pod or process.
 
-Phạm vi SP 800-63A-4 là định danh cá nhân; mô hình bảo đảm cho non-human identity cần được xác định theo đặc tính và mối đe dọa của hệ thống tương ứng. [NIST SP 800-63A-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63a.html).
+SP 800-63A-4 scopes to individual human identities; assurance models for non-human identities must be defined according to their respective system properties and threats. [NIST SP 800-63A-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63a.html).
 
-## 8. Ví dụ profile chính sách có thể kiểm chứng
+## 8. Example Verifiable Policy Profile
 
-Một profile nội bộ của Meridian có thể thể hiện như sau:
+An internal Meridian profile might be expressed as:
 
 ```yaml
 assuranceProfile:
@@ -251,91 +251,91 @@ assuranceProfile:
     recordExportJobReference: true
 ```
 
-Giá trị 300 giây là quyết định minh họa cho một thao tác cụ thể, không phải thời hạn chuẩn cho mọi phiên hoặc mọi AAL. `normativeLevelClaim: none` ghi rõ ví dụ chưa tuyên bố tuân thủ một mức tiêu chuẩn.
+The 300-second value is an illustrative choice for a specific operation, not a standard timeout for every session or AAL. `normativeLevelClaim: none` explicitly notes the example claims no compliance with a normative level.
 
-Giả sử nhân viên đã xác thực rất mới nhưng không có quyền xuất: kết quả là từ chối. Giả sử quản trị viên có quyền nhưng sự kiện xác thực quá cũ: có thể yêu cầu step-up. Giả sử cookie nằm trong phiên đã được xác định bị chiếm: profile chọn từ chối và xử lý an ninh, không chỉ yêu cầu nhập lại một mã.
+Suppose an employee authenticated very recently yet lacks export permission: the outcome is deny. Suppose an admin has permission yet the authentication event is stale: step-up may be required. Suppose the cookie belongs to a confirmed compromised session: the profile denies and triggers security handling rather than merely prompting for another code.
 
-Nếu công việc xuất chạy bất đồng bộ, kiểm tra ban đầu phải được nối với job và đối tượng dữ liệu. Cần định nghĩa điều gì xảy ra nếu quyền bị thu hồi trong lúc job chờ hoặc trước khi tải kết quả. Nếu không, một quyết định đúng ở API tạo job vẫn có thể dẫn tới sử dụng dữ liệu sai sau đó.
+If export jobs run asynchronously, initial checks must bind to the job and data objects. Define what happens if permissions are revoked while the job queues or before results are downloaded. Otherwise, a sound decision at job-creation API can still lead to improper data access afterward.
 
-## 9. Xây dựng assurance case và bằng chứng
+## 9. Building the Assurance Case and Evidence
 
-### 9.1. Liên kết tuyên bố với phép kiểm chứng
+### 9.1. Linking Claims to Verification Checks
 
-Một tuyên bố hữu ích của Meridian là:
+A useful claim for Meridian is:
 
-> Trong phiên bản và phạm vi triển khai được đánh giá, chỉ chủ thể đang có quyền phù hợp, với bằng chứng xác thực đạt profile, mới có thể tạo và nhận kết quả xuất dữ liệu của tenant đích.
+> Within the evaluated deployment version and scope, only subjects holding current appropriate permissions, with authentication evidence meeting the profile, can initiate and retrieve record exports for the target tenant.
 
-Tuyên bố cần được tách thành các phần:
+The claim must be broken down into parts:
 
-| Phần cần chứng minh | Bằng chứng thiết kế hoặc cấu hình | Bằng chứng hành vi |
+| Part to Prove | Design or Config Evidence | Behavioral Evidence |
 |---|---|---|
-| Danh tính được gắn đúng tài khoản | Quy trình binding, nguồn nhân sự được tin cậy | Ca sai định danh và sai tenant bị từ chối |
-| Phương thức và độ mới được xác minh | Mapping IdP, profile authenticator, cấu hình thời gian | Token mới từ phiên xác thực cũ không vượt kiểm tra độ mới |
-| Quyền được kiểm tra đúng tài nguyên | Chính sách export theo tenant và hành động | User đủ MFA nhưng thiếu quyền vẫn bị từ chối |
-| Job giữ đúng phạm vi | Hợp đồng job, owner và đối tượng dữ liệu | Không đổi tenant hoặc nhận kết quả của job khác |
-| Thu hồi được thực thi | Đường truyền sự kiện và hợp đồng cache | Thu hồi trước tải kết quả tạo đúng hành vi đã công bố |
-| Đường dự phòng không phá profile | Recovery và quy trình hỗ trợ | Phiên sau recovery không vượt điều kiện bổ sung |
+| Identity bound to right account | Binding workflow, trusted HR source | Wrong-identity and wrong-tenant cases denied |
+| Method and recency verified | IdP mapping, authenticator profile, timing config | Fresh token from stale auth fails recency check |
+| Permissions checked on right resource | Per-tenant, per-action export policy | User passing MFA yet lacking permission is denied |
+| Jobs preserve scope | Job contract, owner, and data objects | Cannot swap tenants or retrieve another job's output |
+| Revocation is enforced | Event propagation paths and cache contracts | Revoking before download produces documented behavior |
+| Fallback paths do not break profile | Recovery and support procedures | Post-recovery sessions do not bypass extra conditions |
 
-Không chỉ thu thập ca bị từ chối. Mỗi kiểm soát cần một ca hợp lệ làm đối chứng, để tránh kết luận an toàn cho một dịch vụ thực ra đang chặn toàn bộ người dùng.
+Do not collect only denied cases. Every control needs a valid control case as a baseline, avoiding calling a service "secure" when it actually blocks all users.
 
-### 9.2. Ghi rõ giới hạn của bằng chứng
+### 9.2. State Evidence Boundaries Explicitly
 
-Một bài unit test cho bộ đánh giá chính sách không chứng minh mọi API đều gọi bộ đó. Cần kiểm thử tích hợp qua đường truy cập thực tế, gồm endpoint cũ, nhiều node và dịch vụ nền liên quan.
+A unit test on a policy evaluator does not prove every API invokes it. Integration tests must cover real access paths, including legacy endpoints, multiple nodes, and related background services.
 
-Một chứng cứ từ IdP cũng cần phạm vi: tenant nào, phương thức nào, policy version nào và khi nào được trích xuất. Một báo cáo tổng thể của nhà cung cấp không tự xác nhận cấu hình riêng của Meridian.
+Evidence from an IdP also needs scope: which tenant, which methods, which policy version, and when it was extracted. A vendor's global report does not verify Meridian's own configuration.
 
-Bằng chứng nên có định danh phiên bản, môi trường, thời gian, điều kiện đầu vào và kết quả. Che bí mật và dữ liệu không cần thiết; quyền đọc kho bằng chứng cũng là một phần của bảo vệ hệ thống.
+Evidence should capture version IDs, environment, timestamps, inputs, and outcomes. Redact secrets and unnecessary data; read controls on the evidence store are also part of system security.
 
-### 9.3. Chấp nhận rủi ro còn lại
+### 9.3. Accepting Residual Risk
 
-Hồ sơ quyết định cần mô tả kịch bản, lựa chọn, bằng chứng, giới hạn, người chịu trách nhiệm và điều kiện xem lại. Đội IAM triển khai kiểm soát nhưng không nên tự nhận thay mọi chủ sở hữu nghiệp vụ về hậu quả còn lại.
+Decision records should describe scenarios, choices, evidence, limitations, owners, and review triggers. The IAM team implements controls but should not unilaterally accept residual business consequences on behalf of business owners.
 
-Trong quy trình NIST SP 800-63-4, Digital Identity Acceptance Statement ghi lại kết quả đánh giá, mức ban đầu, điều chỉnh và các kiểm soát bổ sung hoặc bù đắp. Điều chỉnh cần có lý do và quản trị rõ ràng, không phải tự đổi nhãn mức bảo đảm. [NIST SP 800-63-4 — Tailoring và Digital Identity Acceptance Statement](https://pages.nist.gov/800-63-4/sp800-63.html).
+In the NIST SP 800-63-4 process, a Digital Identity Acceptance Statement documents assessment findings, initial levels, tailoring, and supplemental or compensating controls. Tailoring requires explicit rationale and governance rather than arbitrarily relabeling assurance levels. [NIST SP 800-63-4 — Tailoring and Digital Identity Acceptance Statement](https://pages.nist.gov/800-63-4/sp800-63.html).
 
-Nếu Meridian chưa đo được hành vi thu hồi đa node, kết luận phải ghi phần đó chưa được kiểm chứng. Không được dùng một quyết định chấp nhận rủi ro để biến thông tin chưa biết thành bằng chứng đã đạt.
+If Meridian has not yet measured multi-node revocation behavior, the conclusion must state that portion remains unverified. Never use a risk-acceptance decision to turn an unknown into passing evidence.
 
-## 10. Vận hành, quyền riêng tư và khả năng tiếp cận
+## 10. Operations, Privacy, and Accessibility
 
-### 10.1. Đo cả bảo vệ và ảnh hưởng người dùng
+### 10.1. Measure Both Protection and User Impact
 
-Meridian có thể theo dõi:
+Meridian can track:
 
-- Tỷ lệ hoàn thành step-up của người dùng hợp lệ, chia theo phương thức và nhóm sử dụng.
-- Số request bị từ chối do thiếu quyền, do thiếu bằng chứng và do tín hiệu chưa biết.
-- Các trường hợp chiếm tài khoản được phát hiện hoặc xác minh sau điều tra.
-- Độ trễ thu hồi quyền và phiên trên các thành phần liên quan.
-- Số yêu cầu hỗ trợ hoặc recovery phát sinh do thay đổi chính sách.
-- Số ngoại lệ quá hạn hoặc chưa có người chịu trách nhiệm.
+- Step-up completion rates for legitimate users, segmented by method and user group.
+- Requests denied for missing permissions, missing evidence, and unknown signals.
+- Confirmed account takeovers detected or verified post-investigation.
+- Permission and session revocation latency across participating components.
+- Support or recovery requests triggered by policy changes.
+- Overdue or unowned exceptions.
 
-Không coi số lần challenge tăng là bằng chứng trực tiếp rằng an toàn tăng. Phải xem các cuộc tấn công nào được ngăn, người dùng nào bị ảnh hưởng và đường bypass nào xuất hiện.
+Never treat rising challenge counts as direct proof of improved security. Inspect which attacks were blocked, which users were impacted, and which bypass paths emerged.
 
-Không có sự cố được phát hiện cũng chưa chứng minh không có sự cố. Có thể khả năng quan sát chưa đủ. Các kết luận phải nêu độ bao phủ và độ bất định tương ứng.
+Zero detected incidents also does not prove zero incidents occurred. Observability coverage may be insufficient. Conclusions must state corresponding coverage and uncertainty.
 
-### 10.2. Không thu thập mọi tín hiệu chỉ vì có thể
+### 10.2. Do Not Collect Every Signal Just Because You Can
 
-Vị trí, dấu vân tay thiết bị và hành vi có thể hỗ trợ phân tích nhưng cũng tạo dữ liệu nhạy cảm. Với mỗi tín hiệu, ghi mục đích, mức cần thiết, nguồn, thời hạn giữ và người được xem.
+Location, device fingerprints, and behavioral data can aid analysis yet also create sensitive personal records. For each signal, document purpose, necessity, source, retention limit, and authorized viewers.
 
-Trong Meridian, một người đổi thiết bị không nên bị coi chắc chắn là gian lận; cần có cách bổ sung bằng chứng phù hợp. Người không dùng được phương thức chính cần một lựa chọn đã được đánh giá, thay vì hạ yêu cầu trong một quy trình hỗ trợ không được kiểm soát.
+In Meridian, a user switching devices should not automatically be branded fraudulent; provide appropriate ways to supply extra evidence. Users unable to use primary methods need an evaluated alternative rather than relaxing rules inside an uncontrolled support workflow.
 
-Những lựa chọn đó cần kiểm tra với người dùng đại diện. Một cơ chế quá khó sử dụng có thể đẩy người dùng tới chia sẻ tài khoản, giữ phiên mở hoặc xin ngoại lệ lâu dài, làm thay đổi mô hình rủi ro ban đầu.
+Test alternatives with representative users. Overly burdensome mechanisms push users toward sharing accounts, keeping sessions open, or seeking long-term exceptions—altering the original risk model.
 
-### 10.3. Điều kiện phải đánh giá lại
+### 10.3. Triggers Requiring Re-Evaluation
 
-Ví dụ các sự kiện kích hoạt xem lại profile là: bổ sung hành động xuất mới, thay IdP, thay phương thức recovery, phát hiện kỹ thuật tấn công mới, tăng phạm vi dữ liệu hoặc thay đổi cách workload được cấp danh tính.
+Examples of events triggering a profile review include: adding new export actions, changing IdPs, altering recovery methods, discovering new attack techniques, expanding data scope, or changing how workloads receive identities.
 
-Mọi thay đổi không nhất thiết đòi làm lại toàn bộ hồ sơ, nhưng phải xác định những giả định, kiểm soát và bằng chứng nào còn hiệu lực. Giữ liên kết từ phiên bản chính sách tới kết quả kiểm thử giúp thực hiện việc này có căn cứ.
+Not every change demands redoing the entire dossier, yet teams must determine which assumptions, controls, and evidence remain valid. Maintaining links from policy versions to test results enables doing this on a solid basis.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Chọn một hành động nhạy cảm trong hệ thống IAM quen thuộc và thực hiện:
+Pick a sensitive action in a familiar IAM system and complete the following:
 
-1. Mô tả chủ thể, hành động, tài nguyên, tenant và đường truy cập.
-2. Viết ít nhất hai kịch bản sai danh tính hoặc sai quyền với hậu quả cụ thể.
-3. Phân biệt nhu cầu proofing, authentication, federation và authorization.
-4. Đề xuất profile nội bộ và giải thích kiểm soát nào tác động vào kịch bản nào.
-5. Định nghĩa hành vi khi bằng chứng thiếu, cũ, sai nguồn hoặc không thể xác minh.
-6. Thiết kế ca hợp lệ, ca vượt quyền và ca đi qua recovery hoặc đường dự phòng.
-7. Viết một tuyên bố assurance giới hạn theo phạm vi, kèm bằng chứng và phần chưa biết.
-8. Ghi rủi ro còn lại, chủ sở hữu quyết định và điều kiện đánh giá lại.
+1. Describe subject, action, resource, tenant, and access path.
+2. Write at least two wrong-identity or wrong-privilege scenarios with concrete consequences.
+3. Distinguish proofing, authentication, federation, and authorization needs.
+4. Propose an internal profile and explain which control mitigates which scenario.
+5. Define behavior when evidence is missing, stale, from the wrong source, or unverifiable.
+6. Design valid cases, over-privilege cases, and cases going through recovery or fallback paths.
+7. Write a scope-bounded assurance statement with supporting evidence and unknowns.
+8. Record residual risk, decision owner, and re-evaluation triggers.
 
-Kết quả tốt không phải là gắn mức cao nhất cho mọi hành động. Kết quả cần chứng minh rằng yêu cầu phù hợp với hậu quả, kiểm soát giải quyết đúng đường gây hại và kết luận được hỗ trợ bằng bằng chứng còn hiệu lực.
+A strong result is not assigning the maximum level to every action. It demonstrates that requirements match consequences, controls address actual harm paths, and conclusions rest on currently valid evidence.

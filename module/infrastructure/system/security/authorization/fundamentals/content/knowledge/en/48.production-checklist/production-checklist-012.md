@@ -1,10 +1,10 @@
-# Đã có runbook lỗi PDP: Checklist production và quy trình ứng phó sự cố phân quyền
+# PDP Failure Runbook Present: Production Checklist and Authorization Incident Response Procedure
 
-## 1. Ý nghĩa của tiêu chí “Đã có runbook lỗi PDP”
+## 1. Meaning of the “PDP Failure Runbook Present” Criterion
 
-Trong chương **Checklist production** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, tiêu chí **“Đã có runbook lỗi PDP”** không đơn thuần là đã lưu một tài liệu có tên runbook. Nó yêu cầu đội vận hành **có thể nhận biết, khoanh vùng, xử lý và khôi phục sự cố của Policy Decision Point (PDP)** bằng các bước đã được phân công, kiểm thử và phê duyệt **mà không biến lỗi hạ tầng thành lỗ hổng cấp quyền**.
+In the **Production Checklist** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the **“PDP failure runbook present”** criterion does not merely mean saving a file named runbook. It requires the operations team to **be able to detect, isolate, mitigate, and recover from Policy Decision Point (PDP) incidents** through assigned, tested, and approved steps **without turning an infrastructure outage into an authorization vulnerability**.
 
-**PDP (Policy Decision Point)** là nơi đánh giá một yêu cầu phân quyền dựa trên **subject, action, resource, context** và các policy phù hợp. **PEP (Policy Enforcement Point)** ở API/gateway/service/worker gửi yêu cầu hoặc sử dụng quyết định, rồi chặn hoặc thực thi đúng **PERMIT/DENY, data scope và obligations**. **PIP (Policy Information Point)** cung cấp thuộc tính như roles, tenant membership, ACL, classification và session assurance. Một hệ thống có thể triển khai PDP tại process, sidecar, service tập trung hoặc nhiều vùng; runbook phải phản ánh mô hình thật.
+The **PDP (Policy Decision Point)** evaluates an authorization request using **subject, action, resource, context**, and applicable policies. The **PEP (Policy Enforcement Point)** at the API/gateway/service/worker sends requests or consumes decisions, then blocks or enforces exact **PERMIT/DENY, data scope, and obligations**. The **PIP (Policy Information Point)** supplies attributes such as roles, tenant memberships, ACLs, classifications, and session assurance. A system may deploy the PDP in-process, as a sidecar, as a centralized service, or multi-region; the runbook must reflect the real topology.
 
 ~~~text
 Caller
@@ -18,37 +18,37 @@ Caller
   -> permitted business effect (read / write / export / grant)
 ~~~
 
-Khi PDP bị lỗi, một API có thể:
+When the PDP malfunctions, an API may:
 
-- **Timeout** khi chờ quyết định.
-- Nhận **5xx, unavailable, connection refused hoặc circuit open**.
-- Nhận **INDETERMINATE** vì thuộc tính, policy hoặc context không thể xác minh.
-- Nhận **DENY sai hàng loạt** do policy rollout lỗi dù PDP còn phản hồi 200.
-- Nhận **PERMIT sai** do policy sai, cache cũ, bypass hoặc quyết định lệch giữa các vùng.
-- Nhận PERMIT hợp lệ nhưng **PEP không áp data scope/obligations**, vẫn là sự cố authorization.
+- **Time out** awaiting a decision.
+- Receive **5xx, unavailable, connection refused, or circuit open**.
+- Receive **INDETERMINATE** because attributes, policy, or context cannot be verified.
+- Receive **mass false DENYs** due to a faulty policy rollout even while the PDP still returns HTTP 200.
+- Receive **false PERMITs** due to wrong policy, stale cache, bypass, or divergent decisions across regions.
+- Receive a valid PERMIT yet the **PEP fails to enforce data scope/obligations**, which is still an authorization incident.
 
-Runbook phải phân biệt các tình huống này. **Một PDP phản hồi HTTP 200 không đồng nghĩa phân quyền đang đúng.**
+The runbook must distinguish these scenarios. **A PDP returning HTTP 200 does not equate to accurate authorization.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chứng minh hệ thống production có **runbook khả dụng, owner/on-call, trigger, diagnostic steps, mitigation và tiêu chí phục hồi**.
-2. Phân biệt PDP outage, PIP failure, policy regression, cache stale, PEP bypass và business-service error.
-3. Giữ **fail closed** khi không có quyết định tin cậy; không dùng timeout làm điều kiện Permit.
-4. Thiết kế response theo mức rủi ro cho read, write, export, role-grant, tenant admin và emergency controls.
-5. Xử lý failover, rollback, retry, circuit breaker, version/cache invalidation và audit theo từng bước.
-6. Thực hiện và kiểm thử các kịch bản incident mà không phá tenant isolation, object ACL, RBAC/ABAC hoặc nghĩa vụ bảo mật.
-7. Lưu bằng chứng, diễn tập, cập nhật runbook và xác nhận readiness trước khi vận hành chính thức.
+1. Prove a production system has an **accessible runbook, owners/on-call, triggers, diagnostic steps, mitigations, and recovery criteria**.
+2. Distinguish PDP outages, PIP failures, policy regressions, stale caches, PEP bypasses, and business-service errors.
+3. Preserve **fail closed** when lacking trustworthy decisions; never use timeouts as a condition to Permit.
+4. Design risk-tiered responses for read, write, export, role-grant, tenant admin, and emergency controls.
+5. Handle failover, rollback, retries, circuit breakers, version/cache invalidation, and audits step-by-step.
+6. Execute and test incident scenarios without breaking tenant isolation, object ACLs, RBAC/ABAC, or security obligations.
+7. Retain evidence, run drills, update the runbook, and verify readiness before formal operations.
 
-## 2. Sự cố PDP là sự cố availability **và** security
+## 2. A PDP Incident Is Both an Availability **and** Security Incident
 
-Đặc tính quan trọng là PDP nằm trên đường kiểm soát truy cập. Nếu PDP không hoạt động, hai cách xử lý ngây thơ đều nguy hiểm:
+Critically, the PDP sits directly on the access-control path. If the PDP stops working, two naive reactions are both dangerous:
 
-**A. Cho qua để giữ sản phẩm chạy:**
+**A. Allowing everything through to keep the product up:**
 
 ~~~typescript
-// TUYỆT ĐỐI KHÔNG an toàn:
+// ABSOLUTELY UNSAFE:
 try {
   return await pdp.evaluate(input);
 } catch {
@@ -56,41 +56,41 @@ try {
 }
 ~~~
 
-Một lỗi network nhỏ có thể cấp quyền cho caller không có ACL, user đã bị revoke hoặc tenant khác. Đây là **fail-open**, có thể dẫn đến BOLA/IDOR, BFLA, cross-tenant access và lộ dữ liệu.
+A minor network glitch could grant access to callers lacking ACLs, revoked users, or other tenants. This is **fail-open**, which can lead to BOLA/IDOR, BFLA, cross-tenant access, and data leaks.
 
-**B. Chặn tất cả vĩnh viễn mà không có phương án phục hồi:**
+**B. Blocking everything forever without a recovery plan:**
 
-Fail closed giúp bảo vệ quyền, nhưng nếu không có owner, cơ chế failover, điều tra và đường emergency an toàn thì outage có thể kéo dài hoặc kích thích các thay đổi “tắt tạm authz”. **Runbook giúp khôi phục có kiểm soát, không làm yếu mô hình phân quyền.**
+Fail closed protects permissions, yet without owners, failover mechanisms, diagnostics, and safe emergency paths, an outage can drag on or incentivize “temporarily turning off authz” changes. **The runbook enables controlled recovery without weakening the authorization model.**
 
-| Ưu tiên | Bất biến |
+| Priority | Invariant |
 | --- | --- |
-| 1. Integrity/confidentiality | Không có quyền đáng tin thì không thực thi hành động được bảo vệ |
-| 2. Tenant/object isolation | Không ghép quyền giữa tenant, subject, resource hoặc action |
-| 3. Policy semantics | Quyết định, scope, obligations và deny rules không bị bỏ qua |
-| 4. Availability | Khôi phục PDP hoặc đường dự phòng **được thiết kế** theo RTO/SLO |
-| 5. Observability/evidence | Biết đã xảy ra gì, ở vùng nào, trên revision nào, side effects nào |
-| 6. Governance | Incident mitigation, rollback và emergency change có thẩm quyền/audit |
+| 1. Integrity/confidentiality | Without trustworthy permission, protected actions do not execute |
+| 2. Tenant/object isolation | Permissions never mix across tenants, subjects, resources, or actions |
+| 3. Policy semantics | Decisions, scopes, obligations, and deny rules are not bypassed |
+| 4. Availability | Restore PDP or **designed** fallback path per RTO/SLO |
+| 5. Observability/evidence | Know what happened, in which region, on which revision, with which side effects |
+| 6. Governance | Incident mitigations, rollbacks, and emergency changes have authority/audit |
 
-**Kết luận:** “Đã có runbook lỗi PDP” là một **kiểm soát production**, không phải lý do tạo bypass khi availability giảm.
+**Conclusion:** “PDP failure runbook present” is a **production control**, not an excuse to invent bypasses when availability drops.
 
-## 3. Chuẩn hóa outcome: Đừng nhầm DENY với UNKNOWN
+## 3. Standardizing Outcomes: Do Not Confuse DENY with UNKNOWN
 
-Một hợp đồng nội bộ thường có các trạng thái:
+An internal contract typically defines these states:
 
-| Outcome | Nghĩa | PEP được làm gì? |
+| Outcome | Meaning | What May PEP Do? |
 | --- | --- | --- |
-| **PERMIT** | Policy hợp lệ cho phép action, có thể kèm scope/obligations | Thực thi **chỉ khi** scope và obligations được thỏa |
-| **DENY** | Policy xác định action bị cấm | Không thực thi |
-| **NOT_APPLICABLE** | Không có rule áp dụng trong domain | Không tự Permit; áp combining/default-deny policy |
-| **INDETERMINATE** | Không thể quyết định đáng tin | Không thực thi; phát lỗi an toàn và telemetry |
-| **TRANSPORT_ERROR** | Không nhận được phản hồi PDP hợp lệ | Không thực thi; có thể retry/failover theo runbook |
-| **UNTRUSTED_RESPONSE** | Sai signature/schema/version/tenant/request binding | Không thực thi; điều tra integrity |
+| **PERMIT** | Valid policy permits action, potentially with scope/obligations | Execute **only when** scope and obligations are satisfied |
+| **DENY** | Policy determines action is forbidden | Do not execute |
+| **NOT_APPLICABLE** | No rule applies in domain | Do not auto-Permit; apply combining/default-deny policy |
+| **INDETERMINATE** | Unable to decide reliably | Do not execute; emit safe error and telemetry |
+| **TRANSPORT_ERROR** | Did not receive a valid PDP response | Do not execute; may retry/failover per runbook |
+| **UNTRUSTED_RESPONSE** | Wrong signature/schema/version/tenant/request binding | Do not execute; investigate integrity |
 
-Đặc biệt, **DENY khác INDETERMINATE**. DENY là kết quả chính sách có thẩm quyền; INDETERMINATE là một sự thất bại trong đánh giá. Nếu đều trả 403 cho client, cần metrics/log nội bộ phân biệt. Nếu client thấy 503 khi authorization unavailable, không được lộ policy internals hoặc identifiers nhạy cảm qua body.
+Crucially, **DENY differs from INDETERMINATE**. DENY is an authoritative policy outcome; INDETERMINATE is an evaluation failure. Even if both return 403 to clients, internal metrics/logs must separate them. If clients receive 503 when authorization is unavailable, never leak policy internals or sensitive identifiers in the response body.
 
-### PERMIT phải có hiệu lực phù hợp request
+### PERMIT Must Have Matching Validity for the Request
 
-Một PERMIT cần gắn đúng:
+A PERMIT must bind accurately to:
 
 ~~~text
 principal / effective subject
@@ -103,28 +103,28 @@ effective scope (rows, fields, objects) and obligations
 expiry/freshness constraints if applicable
 ~~~
 
-Nếu PDP dự phòng trả PERMIT cho report:read nhưng PEP dùng nó cho report:export, **đó không phải failover thành công**. Nếu PEP không thể thực thi một obligation bắt buộc (step-up, approval, audit), không được coi PERMIT là quyền hoàn chỉnh.
+If a backup PDP returns PERMIT for `report:read` and the PEP uses it for `report:export`, **that is not a successful failover**. If the PEP cannot enforce a mandatory obligation (step-up, approval, audit), do not treat PERMIT as complete authorization.
 
-## 4. Phân loại lỗi: Không phải mọi cảnh báo “PDP down” cùng một nguyên nhân
+## 4. Failure Classification: Not Every “PDP Down” Alert Has the Same Cause
 
-| Loại | Dấu hiệu | Nguy cơ | Nhánh runbook |
+| Type | Symptoms | Risk | Runbook Branch |
 | --- | --- | --- | --- |
-| PDP instance crash | Health probe, connection refused, restart loop | Chậm/lỗi tất cả quyết định đi qua instance | Kiểm tra orchestration, routing, phiên bản |
-| PDP request timeout | Tail latency, queue length, deadline exceeded | API timeout, thắt cổ chai request | Kiểm tra saturation, fan-out/PIP, retry |
-| Network/DNS/TLS failure | DNS error, cert expired, mTLS handshake fail | Mất kết nối hoặc trust | Kiểm tra connectivity, certificates, service discovery |
-| Policy bundle unavailable | Không load được signed policy hoặc version | INDETERMINATE/sử dụng policy cũ | Kiểm tra artifact/signature, deployment, rollback |
-| Invalid policy rollout | Lỗi parse/compile/combining, hoặc quyết định bất thường | Sai DENY hoặc sai PERMIT | Rollback theo artifact/digest đã duyệt |
-| PIP/attribute provider outage | Role/ACL/tenant membership không truy xuất được | UNKNOWN, nguy cơ stale grant | Điều tra authority/consistency, fail closed |
-| Authorization cache error | Cache key collision, poisoning, stale Permit | Cross-user/tenant hoặc revoke trễ | Cô lập/disable cache path theo phương án đã test |
-| PEP integration bug | API bypass PDP, fallback PERMIT | Vượt quyền dù PDP healthy | Containment endpoint/deploy/traffic |
-| Regional split-brain | Các vùng sử dụng policy/ACL revision khác | Quyền không nhất quán | Version convergence, traffic isolation |
-| Throughput saturation | CPU/connection pool/GC/memory quá tải | Circuit open, timeout và retry storm | Load shedding an toàn, concurrency controls |
-| Clock/context mismatch | Token/step-up/expiry bị diễn giải sai | Bypass hoặc false DENY | Clock synchronization, context provenance |
-| Audit/outbox outage | Decision có nhưng log bắt buộc thất bại | Thiếu bằng chứng, nghĩa vụ không đạt | Durable spool/outbox hoặc block action |
+| PDP instance crash | Health probe failures, connection refused, restart loops | Slow/failing decisions routed to instance | Check orchestration, routing, version |
+| PDP request timeout | Tail latency, queue length, deadline exceeded | API timeouts, request bottlenecks | Check saturation, PIP fan-out, retries |
+| Network/DNS/TLS failure | DNS errors, expired certs, mTLS handshake failures | Lost connectivity or trust | Check connectivity, certificates, service discovery |
+| Policy bundle unavailable | Unable to load signed policy or version | INDETERMINATE / running old policy | Check artifact/signature, deployment, rollback |
+| Invalid policy rollout | Parse/compile/combining errors, or anomalous decisions | False DENYs or false PERMITs | Roll back to approved artifact/digest |
+| PIP/attribute provider outage | Roles/ACLs/tenant memberships unreachable | UNKNOWN, stale grant risk | Investigate authority/consistency, fail closed |
+| Authorization cache error | Cache key collisions, poisoning, stale Permits | Cross-user/tenant leaks or delayed revocation | Isolate/disable cache path per tested plan |
+| PEP integration bug | API bypasses PDP, fallback PERMIT | Privilege bypass despite healthy PDP | Endpoint/deploy/traffic containment |
+| Regional split-brain | Regions run different policy/ACL revisions | Inconsistent permissions | Version convergence, traffic isolation |
+| Throughput saturation | Overloaded CPU/connection pools/GC/memory | Circuit open, timeouts, and retry storms | Safe load shedding, concurrency controls |
+| Clock/context mismatch | Token/step-up/expiry misinterpreted | Bypass or false DENYs | Clock synchronization, context provenance |
+| Audit/outbox outage | Decision exists yet mandatory logging fails | Missing evidence, unmet obligations | Durable spool/outbox or block action |
 
-**Không suy lỗi PDP từ một HTTP 403 đơn lẻ.** Một DENY bình thường có thể là policy đang hoạt động đúng. Ngược lại, tăng PERMIT đột ngột sau release có thể là sự cố bảo mật nghiêm trọng, dù không tăng 5xx.
+**Never infer PDP failure from a single HTTP 403.** Normal DENYs may mean the policy is doing its job. Conversely, a sudden spike in PERMITs after a release can be a severe security incident despite zero 5xx errors.
 
-### Phân biệt lớp lỗi bằng trace
+### Separating Failure Layers via Traces
 
 ~~~text
 requestId -> authn/tenant resolver
@@ -138,58 +138,58 @@ requestId -> authn/tenant resolver
           -> audit durable outcome?
 ~~~
 
-Không có span PDP không tự chứng minh PEP bypass: request có thể bị chặn sớm bởi một mandatory gate hoặc rate limiter. Cần kiểm tra **expected enforcement path theo action/resource**.
+The absence of a PDP span does not prove PEP bypass: the request may have been rejected early by a mandatory gate or rate limiter. Check the **expected enforcement path per action/resource**.
 
-## 5. Điều kiện production readiness: Có tài liệu chưa đủ
+## 5. Production Readiness Criteria: Having a Document Is Not Enough
 
-Runbook phải **thật sự dùng được trong sự cố**, khi on-call có thể không truy cập một số dashboard hoặc identity provider.
+The runbook must be **genuinely usable during an incident**, when on-call responders may lack access to certain dashboards or the identity provider.
 
-### Tối thiểu phải có
+### Minimum Required Contents
 
-| Hạng mục | Nội dung bắt buộc trong runbook |
+| Item | Mandatory Content in Runbook |
 | --- | --- |
-| Document identity | ID, version, ngày review, owner, backup, nơi lưu khả dụng khi outage |
-| System topology | Sơ đồ PEP/PDP/PIP, regions, traffic, dependencies và trust boundaries |
-| Trigger | Alerts, thresholds, symptom, incident type và severity |
-| Blast radius | Services, tenants, actions, API/worker và data classes bị ảnh hưởng |
-| Safe defaults | Fail closed, error mapping, không dùng fallback Permit |
-| Diagnostics | Dashboard, log queries, policy/attribute revision, network/health tests |
-| Decision tree | Cách phân biệt outage, wrong DENY, wrong PERMIT và data-provider lỗi |
-| Mitigation | Failover, rollback, load shedding, cache controls và quyền thay đổi |
-| Emergency controls | Đường break-glass đã tiền phê duyệt nếu phù hợp, không bypass tự động |
-| Verification | Positive/negative authorization tests, runtime version và side-effect checks |
-| Communications | Incident commander, security, owner, tenants, support, escalation |
-| Recovery | Restore traffic, invalidate caches, revoke temp grants, reconcile audit |
-| Postmortem | Evidence, timeline, root cause, owner, tests và deadlines |
-| Drill evidence | Ngày diễn tập, môi trường, outcome, giới hạn và findings |
+| Document identity | ID, version, review date, owner, backup, location accessible during outage |
+| System topology | PEP/PDP/PIP diagrams, regions, traffic, dependencies, and trust boundaries |
+| Triggers | Alerts, thresholds, symptoms, incident types, and severities |
+| Blast radius | Affected services, tenants, actions, APIs/workers, and data classes |
+| Safe defaults | Fail closed, error mappings, no fallback Permit |
+| Diagnostics | Dashboards, log queries, policy/attribute revisions, network/health tests |
+| Decision tree | How to distinguish outages, false DENYs, false PERMITs, and broken data providers |
+| Mitigation | Failover, rollback, load shedding, cache controls, and modification permissions |
+| Emergency controls | Pre-approved break-glass paths if applicable, no automatic bypasses |
+| Verification | Positive/negative authorization tests, runtime versions, and side-effect checks |
+| Communications | Incident commander, security, owners, tenants, support, escalation |
+| Recovery | Restore traffic, invalidate caches, revoke temp grants, reconcile audits |
+| Postmortem | Evidence, timeline, root cause, owners, tests, and deadlines |
+| Drill evidence | Drill dates, environment, outcomes, limitations, and findings |
 
-### Yêu cầu về khả năng truy cập tài liệu
+### Document Accessibility Requirements
 
-Nếu chính SSO/IdP phục vụ tài liệu runbook bị lỗi, on-call có thể không đọc được hướng dẫn. Cần một **bản truy cập dự phòng có kiểm soát** (ví dụ repository mirror hoặc incident workspace với identity độc lập đã chuẩn bị), không đính kèm raw secrets vào tài liệu mở.
+If the SSO/IdP serving the runbook documentation goes down, on-call responders may be locked out of instructions. Maintain a **controlled fallback access copy** (e.g., repository mirror or incident workspace with prepared independent identity), without embedding raw secrets in open documentation.
 
-**Không chỉ lưu “contact on-call team” chung chung:** phải có primary/secondary, escalation route, quyền truy cập dashboard/rollback, vùng timezone/trực và phương án khi một người vắng mặt. Danh bạ thực phải cập nhật ở hệ thống vận hành, bài này chỉ minh họa cấu trúc.
+**Do not just list generic “contact on-call team”:** include primary/secondary responders, escalation routes, dashboard/rollback permissions, timezones/shifts, and coverage when someone is unavailable. Live rosters belong in the ops system; this lesson only illustrates structure.
 
-## 6. Vai trò ứng phó và separation of duties
+## 6. Response Roles and Separation of Duties
 
-| Vai trò | Trách nhiệm | Không tự suy quyền |
+| Role | Responsibility | Must Not Self-Authorize |
 | --- | --- | --- |
-| Incident commander | Điều phối severity, ưu tiên, timeline, communications | Bỏ qua security guardrails |
-| On-call service owner | Khoanh vùng PEP/PDP/policy deployment, áp rollback có phép | Tự tạo business Permit rộng |
-| Security incident lead | Đánh giá khả năng sai PERMIT, containment và evidence | Trực tiếp sửa bằng chứng audit |
-| Policy owner | Xác nhận intent, scope, bản rollback được duyệt | Tự publish nếu không có quyền |
-| PDP/platform engineer | Kiểm tra engine, cache, topology, rollout | Tự phê duyệt mở rộng tenant rule |
-| PIP/data owner | Kiểm tra role/ACL/attribute source/freshness | Thay thuộc tính tùy ý để “cho qua” |
-| SRE/network | Kiểm tra routing, DNS, mTLS, saturation và failover | Tắt TLS/authentication tùy tiện |
-| Auditor/forensic reviewer | Bảo toàn events, truy vết actor và kết quả | Thay/sửa audit logs |
-| Communications/support | Thông báo ảnh hưởng, workaround được phép | Khuyên khách hàng bỏ qua phân quyền |
+| Incident commander | Coordinates severity, priorities, timeline, communications | Bypass security guardrails |
+| On-call service owner | Isolates PEP/PDP/policy deployments, executes permitted rollbacks | Grant broad business Permits |
+| Security incident lead | Evaluates false PERMIT risks, containment, and evidence | Directly edit audit evidence |
+| Policy owner | Confirms intent, scope, approved rollback targets | Self-publish without permission |
+| PDP/platform engineer | Inspects engine, caches, topology, rollouts | Self-approve widening tenant rules |
+| PIP/data owner | Checks role/ACL/attribute sources/freshness | Arbitrarily alter attributes to “let through” |
+| SRE/network | Checks routing, DNS, mTLS, saturation, and failover | Arbitrarily disable TLS/authentication |
+| Auditor/forensic reviewer | Preserves events, traces actors and outcomes | Alter/delete audit logs |
+| Communications/support | Communicates impact, authorized workarounds | Advise customers to bypass authorization |
 
-### Nguyên tắc hai cấp quyết định
+### Two-Tier Decision Principle
 
-**Operational mitigation** như chuyển traffic sang PDP instance khỏe, khôi phục service hoặc tăng capacity theo runbook có thể nằm trong quyền của on-call.
+**Operational mitigations** like shifting traffic to healthy PDP instances, restarting services, or scaling capacity per runbook may lie within on-call authority.
 
-**Security-impacting mitigation** như rollback policy, sửa combining algorithm, nới TTL Permit, tắt authorization PEP hoặc cấp emergency admin phải có authority/review khác theo rủi ro. **Không được tự bật “allow all” để chặn pager**.
+**Security-impacting mitigations** like policy rollbacks, altering combining algorithms, lengthening Permit TTLs, disabling authorization PEPs, or granting emergency admin require separate authority/review by risk. **Never toggle “allow all” just to quiet the pager.**
 
-## 7. Sơ đồ quyết định ở phút đầu
+## 7. First-Minute Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -215,11 +215,11 @@ flowchart TD
     Q --> R[Close and postmortem with evidence]
 ~~~
 
-**Nếu có bằng chứng sai PERMIT hoặc nghi lộ dữ liệu**, ưu tiên containment ngay cả khi PDP vẫn healthy. Không chờ xác nhận hạ tầng lỗi mới mở security incident. **Nếu chỉ thấy timeout**, vẫn giữ action được bảo vệ fail closed trong lúc điều tra.
+**If evidence of false PERMIT or suspected data leakage exists**, prioritize containment immediately even when the PDP is healthy. Do not wait to confirm infrastructure failures before opening a security incident. **If only timeouts are seen**, keep protected actions failing closed while investigating.
 
-## 8. Runbook mẫu: Nhận cảnh báo và khai báo incident
+## 8. Sample Runbook: Receiving Alerts and Declaring Incidents
 
-Hãy chuẩn bị một mẫu ticket để người trực không phải tự quyết định trường cần ghi trong lúc áp lực.
+Prepare a ticket template so responders do not have to invent fields to capture under pressure.
 
 ~~~yaml
 incident:
@@ -247,65 +247,65 @@ incident:
   evidenceRefs: []
 ~~~
 
-Đây là **dữ liệu ví dụ**, không phải ticket thật. Các trường như affectedTenants không nên mặc định điền ALL nếu chưa có bằng chứng; phân biệt **unknown** với không bị ảnh hưởng.
+This is **example data**, not a real ticket. Fields like `affectedTenants` should not default to `ALL` without evidence; distinguish **unknown** from unaffected.
 
-### Bước xác minh nhận cảnh báo
+### Alert Verification Steps
 
-1. Ghi **thời điểm phát hiện**, nguồn cảnh báo, request IDs/trace IDs mẫu và hệ thống/vùng chịu tác động.
-2. Xác định có **truy cập trái phép** hay không, thay vì chỉ đếm các request bị từ chối.
-3. Kiểm tra **normal PEP vẫn fail closed** ở các action nhạy cảm. Nếu phát hiện PERMIT sai, chuyển sang nhánh security containment.
-4. Kiểm tra thay đổi gần thời điểm lỗi: policy revision, PDP image, PIP source/replica, gateway config, certificates, authz cache.
-5. Gắn severity theo phạm vi ảnh hưởng, tác động dữ liệu và khả năng rollback. Không tự xem chỉ số 5xx thấp là mức rủi ro thấp.
-6. Phân công owner đang trực và tạo kênh incident với quyền truy cập phù hợp.
+1. Record **detection time**, alert source, sample request IDs/trace IDs, and impacted systems/regions.
+2. Check whether **unauthorized access** occurred rather than merely counting denied requests.
+3. Verify **normal PEPs still fail closed** on sensitive actions. If false PERMITs are found, switch to the security containment branch.
+4. Check recent changes around failure onset: policy revisions, PDP images, PIP sources/replicas, gateway configs, certificates, authz caches.
+5. Assign severity based on blast radius, data impact, and rollback feasibility. Never assume low 5xx counts mean low risk.
+6. Assign on-call owners and spin up an incident channel with appropriate access controls.
 
-### Severity tham khảo
+### Reference Severity Guide
 
-| Phân loại | Ví dụ | Hướng xử lý |
+| Classification | Example | Handling Direction |
 | --- | --- | --- |
-| **Critical security** | Sai PERMIT dẫn tới đọc/xuất dữ liệu ngoài ACL/tenant, cấp role không phép | Contain ngay, cô lập entry point, preserve logs, điều phối security |
-| **Critical availability** | Tất cả PDP không phản hồi, core business actions bị chặn trên nhiều vùng | Incident commander/SRE, failover an toàn, ưu tiên khôi phục |
-| **High** | Một vùng hoặc nhóm actions quan trọng timeout/INDETERMINATE | Khoanh vùng, kiểm tra traffic routing và dependency |
-| **Moderate** | Một số ít requests timeout, retry phục hồi trong SLO | Theo dõi; vẫn kiểm tra nguyên nhân và trend |
-| **Policy regression** | DENY tăng ngay sau deploy dù latency bình thường | So sánh semantic diff/versions và rollback nếu được phê duyệt |
+| **Critical security** | False PERMIT allowing out-of-ACL/cross-tenant read/export, unauthorized role grant | Contain immediately, isolate entry points, preserve logs, coordinate security |
+| **Critical availability** | All PDPs unresponsive, core business actions blocked across multiple regions | Incident commander/SRE, safe failover, prioritize recovery |
+| **High** | One region or critical action group timing out / INDETERMINATE | Isolate scope, inspect traffic routing and dependencies |
+| **Moderate** | Few timeouts, retries recover within SLO | Monitor; still check root cause and trend |
+| **Policy regression** | DENYs jump right after deploy despite normal latency | Compare semantic diffs/versions and roll back if approved |
 
-Các nhãn này chỉ minh họa; dùng ma trận severity đã được tổ chức phê duyệt. **Dữ liệu nhạy cảm có thể đòi mức khẩn cấp cao dù chỉ một tenant bị ảnh hưởng**.
+These labels are illustrative; use the organization's approved severity matrix. **Sensitive data may demand high urgency even if only a single tenant is affected.**
 
-## 9. Những câu hỏi chẩn đoán phải trả lời trước khi sửa
+## 9. Diagnostic Questions That Must Be Answered Before Fixing
 
-Chẩn đoán một sự cố PDP mà chỉ nhìn dashboard CPU rất dễ bỏ sót lỗi ở policy hoặc PIP. Runbook nên buộc on-call trả lời theo thứ tự logic:
+Diagnosing a PDP incident by staring at CPU dashboards easily misses policy or PIP bugs. The runbook should force responders through a logical sequence:
 
-| Câu hỏi | Bằng chứng cần lấy | Hướng suy luận |
+| Question | Evidence to Gather | Reasoning Direction |
 | --- | --- | --- |
-| Caller có được xác thực đúng không? | Issuer/audience, request context, authentication error class | Authn lỗi khác PDP lỗi |
-| PEP có gọi PDP hay short-circuit hợp lệ? | Trace theo action, middleware path | Tránh hiểu nhầm bypass |
-| PDP request tới được endpoint nào? | Service discovery, connection metrics, trace route | Network/routing/instance |
-| PDP có policy/version hợp lệ? | Loaded bundle digest, revision, signature status | Rollout/artifact lỗi |
-| PIP có trả trusted attributes? | Lookup status, timeout, source revision | Thuộc tính thiếu/stale |
-| Quyết định nào tăng bất thường? | PERMIT/DENY/INDETERMINATE phân theo action/tenant tier | Policy/attribute regression |
-| Quyết định có đúng request binding? | Subject/tenant/action/resource/policyVersion | Cache key/response mix-up |
-| PEP thực thi scope/obligations? | Query filters, step-up/approval/audit outcomes | Không coi PDP PERMIT là đủ |
-| Có thay đổi nào gần thời điểm lỗi? | Deployment config, policy revision, replica/ACL epoch | Rollback/canary |
-| Có quyền đã revoke bị dùng lại? | Grant/ACL revision, cache hit, refresh lag | Stale Permit |
+| Is the caller properly authenticated? | Issuer/audience, request context, authentication error class | Authn failure differs from PDP failure |
+| Did PEP call PDP or legitimately short-circuit? | Per-action traces, middleware paths | Avoid misinterpreting bypasses |
+| Which endpoint did the PDP request reach? | Service discovery, connection metrics, trace routes | Network/routing/instances |
+| Does the PDP hold a valid policy/version? | Loaded bundle digest, revision, signature status | Rollout/artifact failure |
+| Did PIP return trusted attributes? | Lookup status, timeouts, source revisions | Missing/stale attributes |
+| Which decision spiked anomalously? | PERMIT/DENY/INDETERMINATE by action/tenant tier | Policy/attribute regression |
+| Do decisions match request bindings? | Subject/tenant/action/resource/policyVersion | Cache key/response mix-up |
+| Did PEP enforce scope/obligations? | Query filters, step-up/approval/audit outcomes | Never treat PDP PERMIT as sufficient |
+| Were there changes near failure onset? | Deployment configs, policy revisions, replica/ACL epochs | Rollback/canary |
+| Were revoked permissions reused? | Grant/ACL revisions, cache hits, refresh lag | Stale Permit |
 
-### Lấy evidence không làm lộ dữ liệu
+### Collecting Evidence Without Leaking Data
 
-Hãy chọn **request/trace ID** và metadata cần thiết thay vì copy raw token, user profile, full report rows, signed URLs hoặc ACL list lên chat incident. Với điều tra chéo tenant, không đưa tenant B data vào ticket của tenant A.
+Use **request/trace IDs** and necessary metadata instead of pasting raw tokens, user profiles, full report rows, signed URLs, or ACL lists into incident chats. During cross-tenant investigations, never put tenant B data into tenant A's ticket.
 
-**Không chạy thử một admin mutation thật chỉ để biết PDP sống hay không.** Dùng synthetic decision checks với principal/resource fixture không chứa dữ liệu thật hoặc một dry-run endpoint **đã bảo vệ và có cùng policy evaluation semantics**. Khi muốn chứng minh PEP thực thi đúng, dùng test integration cô lập, tránh chỉ gọi PDP health endpoint.
+**Never run a live admin mutation just to test if the PDP is alive.** Use synthetic decision checks with dummy principals/resources containing zero real data, or a **protected dry-run endpoint sharing identical policy evaluation semantics**. To prove the PEP enforces properly, run isolated integration tests rather than hitting only the PDP health endpoint.
 
-## 10. Kiểm tra health và quyết định thật: Phân biệt liveness, readiness, correctness
+## 10. Checking Health and Real Decisions: Liveness, Readiness, Correctness
 
-Một health endpoint chỉ kiểm tra process còn sống không chứng minh PDP sẵn sàng đánh giá policy hoặc policy đang đúng.
+A health endpoint checking only whether the process is alive does not prove the PDP is ready to evaluate policies or that policies are accurate.
 
-### Ba loại kiểm tra
+### Three Types of Checks
 
-**Liveness:** Process/event loop chạy, không bị deadlock. Không cần kết nối mọi dependency để tránh restart loop do một nguồn phụ thuộc outage.
+**Liveness:** Process/event loop is running without deadlock. Avoid checking every downstream dependency here to prevent restart loops during a single dependency outage.
 
-**Readiness:** Instance đã load **policy artifact hợp lệ**, có trust/configuration cần thiết, route có thể phục vụ các requests theo contract. Nếu PIP bắt buộc đang hỏng, readiness có thể phụ thuộc chiến lược fail closed/failover của service.
+**Readiness:** Instance loaded a **valid policy artifact**, holds required trust/configuration, and can serve requests per contract. If a mandatory PIP fails, readiness may depend on the service's fail-closed/failover strategy.
 
-**Correctness canary:** Một tập synthetic evaluations có outcome và scope mong đợi cho known allow/deny, cross-tenant và unavailable-attribute scenarios.
+**Correctness canary:** A suite of synthetic evaluations with expected outcomes and scopes for known allow/deny, cross-tenant, and unavailable-attribute scenarios.
 
-Ví dụ:
+Example:
 
 ~~~text
 health/live      -> process alive?
@@ -314,61 +314,61 @@ authz-canary     -> known principal/resource/action semantics correct?
 runtime/versions -> observed policy digest, attribute epoch and region
 ~~~
 
-Tên endpoint minh họa; production endpoints phải hạn chế truy cập. **Không công khai policy contents, internal role graph hoặc incident flags** qua health endpoint.
+Endpoint names are illustrative; production endpoints must be access-restricted. **Never expose policy contents, internal role graphs, or incident flags** via health endpoints.
 
-### Chọn probe
+### Choosing Probes
 
-| Probe | Kỳ vọng | Không chứng minh |
-| --- | --- | --- |
-| TCP connection | Có đường network tới PDP | Policy parse đúng |
-| HTTP liveness | Process sống | Role/ACL source khỏe |
-| Readiness | Instance đáp ứng điều kiện khởi chạy | Mọi quyết định đều đúng |
-| Synthetic deny | Guardrail cơ bản vẫn DENY | Mọi user đều được chặn đúng |
-| Synthetic permit | Positive path có thể PERMIT với scope đúng | Không có cross-tenant leak |
-| E2E through PEP | Đúng outcome ở API/test resource | Coverage mọi endpoint/worker |
-| Version convergence | Instances cùng active artifact | Thuộc tính/ACL epoch luôn mới |
+| Probe | Expects | Does Not Prove |
+|---|---|---|
+| TCP connection | Network path to PDP exists | Policies parse cleanly |
+| HTTP liveness | Process is alive | Role/ACL sources are healthy |
+| Readiness | Instance satisfies startup conditions | Every decision is accurate |
+| Synthetic deny | Baseline guardrails still DENY | Every user is blocked properly |
+| Synthetic permit | Positive path can PERMIT with right scope | No cross-tenant leaks exist |
+| E2E through PEP | Accurate outcome on API/test resource | Coverage of all endpoints/workers |
+| Version convergence | Instances share active artifact | Attributes/ACL epochs are always fresh |
 
-**Không định nghĩa canary chỉ có PERMIT.** Nếu policy vô tình cho phép tất cả, “known allow” vẫn xanh. Phải có known DENY và cross-tenant negative test.
+**Never define a PERMIT-only canary.** If a policy accidentally allows everything, “known allow” stays green. Always include known DENY and cross-tenant negative tests.
 
-## 11. Chẩn đoán network, mTLS, certificate và service discovery
+## 11. Diagnosing Network, mTLS, Certificates, and Service Discovery
 
-Khi PDP không thể truy cập, runbook cần tách:
+When the PDP is unreachable, the runbook must separate:
 
-1. **DNS/service discovery:** Tên endpoint có resolve đúng vùng/cluster không? Có đổi service name, TTL hoặc endpoint không?
-2. **Routing/load balancer:** Traffic được gửi tới healthy instances hay bị giữ ở một endpoint lỗi?
-3. **TLS/mTLS:** Certificate có hợp lệ, chưa hết hạn, đúng audience/SAN/trust anchor không?
-4. **Firewall/network policy:** Có rule mới chặn PEP→PDP hoặc PDP→PIP không?
-5. **Connection management:** Pool saturation, stale connections, ephemeral port exhaustion hoặc keepalive mismatch.
-6. **Timeout budget:** Caller timeout quá ngắn so với network path hoặc PIP fan-out tăng?
-7. **Regional dependency:** PDP của vùng B đang gọi PIP của vùng A gây latency và stale/version issues?
+1. **DNS/service discovery:** Does the endpoint name resolve to the right region/cluster? Did service name, TTL, or endpoints change?
+2. **Routing/load balancer:** Is traffic reaching healthy instances or stuck on a bad endpoint?
+3. **TLS/mTLS:** Are certificates valid, unexpired, matching audience/SAN/trust anchors?
+4. **Firewall/network policies:** Did a new rule block PEP→PDP or PDP→PIP?
+5. **Connection management:** Pool saturation, stale connections, ephemeral port exhaustion, or keepalive mismatches.
+6. **Timeout budget:** Is the caller timeout too tight for the network path or increased PIP fan-out?
+7. **Regional dependencies:** Is region B's PDP calling region A's PIP, causing latency and stale/version issues?
 
-### Lệnh kiểm tra an toàn (minh họa)
+### Safe Diagnostic Commands (Illustrative)
 
 ~~~text
-# Chỉ dùng các lệnh tương ứng trong môi trường được phép:
+# Use only corresponding commands in authorized environments:
 
-# 1) Kiểm tra endpoint health trên đường mạng của workload.
+# 1) Check health endpoint over the workload's network path.
 HTTP GET https://pdp.internal.example/health/ready
 
-# 2) Quan sát TLS handshake/certificate với quyền ops thích hợp.
+# 2) Inspect TLS handshake/certificates with appropriate ops permissions.
 Inspect service mesh/mTLS telemetry and certificate expiry.
 
-# 3) So sánh định tuyến của healthy và failing PEP instance.
+# 3) Compare routing of healthy vs. failing PEP instances.
 Compare endpoint IDs, resolved IPs and trusted service identity.
 
-# 4) So sánh config revision ở two representative instances.
+# 4) Compare config revisions across two representative instances.
 Observe PDP image digest, loaded policy digest and trust bundle revision.
 ~~~
 
-**Không đặt ví dụ thành lệnh production có thể chạy mù quáng.** Host, paths và dashboard thực do tổ chức quản lý. Không tắt mTLS hoặc certificate verification để “kiểm chứng thử” trên production; nếu sửa trust anchor cần change/incident control có audit.
+**Do not treat examples as production commands to run blindly.** Actual hosts, paths, and dashboards are managed by the organization. Never disable mTLS or certificate verification to “test a workaround” in production; modifying trust anchors requires audited change/incident control.
 
-### Khi nghi certificate hết hạn
+### Suspecting an Expired Certificate
 
-Chứng minh bằng thời gian/hạn cert và client/server trust logs, thay certificate theo quy trình rotation được duyệt, xác minh cả chiều PEP→PDP và PDP→PIP nếu dùng mTLS. Việc thay certificate không được làm lộ private keys lên ticket, log hoặc command history.
+Verify via timestamps/cert expiration and client/server trust logs, rotate certificates using the approved rotation procedure, and check both PEP→PDP and PDP→PIP directions if using mTLS. Certificate rotation must never leak private keys into tickets, logs, or command histories.
 
-## 12. Chẩn đoán saturation và retry storm
+## 12. Diagnosing Saturation and Retry Storms
 
-Một provider chậm có thể làm PDP xếp hàng requests; PEP retry lại khiến tải tăng gấp nhiều lần.
+A slow provider can cause the PDP to queue requests; PEP retries then multiply load dramatically.
 
 ~~~text
 High request rate -> PDP queue grows -> timeout
@@ -376,86 +376,86 @@ High request rate -> PDP queue grows -> timeout
                -> more timeouts -> cascading failure
 ~~~
 
-### Các chỉ số cần quan sát
+### Metrics to Observe
 
 - Request concurrency, queue depth, active worker threads/processes.
-- CPU, memory, GC pause, file descriptors, connection pool.
+- CPU, memory, GC pauses, file descriptors, connection pools.
 - PDP evaluation p50/p95/p99, PIP attribute lookup p95/p99.
-- Tỷ lệ transport errors, timeouts, circuit open và INDETERMINATE.
-- Số retries per request, tổng attempted decisions / user requests.
-- Cache miss/hit và cold-cache spike sau rollout.
-- Tỉ lệ thành công khác nhau theo action, tenant tier và vùng.
+- Transport error, timeout, circuit-open, and INDETERMINATE rates.
+- Retries per request, total attempted decisions vs. user requests.
+- Cache miss/hit rates and cold-cache spikes after rollouts.
+- Success rates differentiated by action, tenant tier, and region.
 
-### Giảm thiểu đúng
+### Proper Mitigations
 
-| Biện pháp | Khi phù hợp | Điều phải giữ |
+| Measure | When Appropriate | Must Preserve |
 | --- | --- | --- |
-| Hạn chế concurrency | Provider/DB bị nghẽn | Rejected evaluations không thành Permit |
-| Retry bounded + jitter | Lỗi transient, còn deadline | Không vô hạn, không nhân rộng tải |
-| Circuit breaker | Nguồn chậm lỗi liên tục | Open circuit ⇒ authz unavailable/fail closed |
-| Load shedding | Request ưu tiên thấp chiếm pool | Không cấp quyền cho request bị shed |
-| Scale PDP | Capacity là bottleneck và downstream đủ tải | Policy/cert/version đồng bộ |
-| Tối ưu PIP batching | N+1/remote attribute fan-out | Không mất object/tenant/ACL conditions |
-| Failover sang healthy PDP | Vùng/instance khác còn đủ điều kiện | Cùng policy semantics, revision/freshness |
-| Restrict expensive actions | Mức tải ảnh hưởng high-risk path | Có quyết định/risk owner và public behavior rõ |
+| Limit concurrency | Provider/DB bottlenecked | Rejected evaluations do not become Permit |
+| Bounded retry + jitter | Transient errors, deadline budget remains | Bounded, does not amplify load |
+| Circuit breaker | Downstream persistently slow/failing | Open circuit ⇒ authz unavailable/fail closed |
+| Load shedding | Low-priority requests starving pools | Shed requests receive no permissions |
+| Scale PDP | Capacity is bottleneck and downstream handles load | Synchronized policies/certs/versions |
+| Optimize PIP batching | N+1 / remote attribute fan-out | Never drop object/tenant/ACL conditions |
+| Fail over to healthy PDP | Another region/instance qualifies | Same policy semantics, revision/freshness |
+| Restrict expensive actions | Load impacts high-risk paths | Explicit decision/risk owner and clear public behavior |
 
-**Không giảm latency bằng cách bỏ PIP lookup hoặc coi UNKNOWN là ABSENT/PERMIT.** Nếu có cached attribute dùng lại, phải chứng minh source revision/expiry và revoke SLA phù hợp với từng action.
+**Never lower latency by skipping PIP lookups or treating UNKNOWN as ABSENT/PERMIT.** If reusing cached attributes, prove source revision/expiry and revocation SLA fit every action.
 
-## 13. Chẩn đoán lỗi policy deployment và sai quyết định
+## 13. Diagnosing Policy Deployment Failures and Wrong Decisions
 
-Một policy rollout lỗi có thể tạo:
+A broken policy rollout can cause:
 
-- **False DENY:** Người có quyền hợp lệ bị chặn.
-- **False PERMIT:** Người không đủ quyền được phép truy cập; nguy cơ cao hơn về confidentiality/integrity.
-- **Data scope expansion:** Vẫn PERMIT nhưng cho D1+D2 thay vì D1.
-- **Obligation removal:** PERMIT không còn yêu cầu step-up/approval/audit.
-- **Wrong combining semantics:** Priority/deny-overrides thay đổi làm rule có hiệu lực khác.
-- **Version skew:** Một số PDP/PEP đang dùng policy rev-21, phần khác rev-20.
+- **False DENY:** Legitimate authorized users are blocked.
+- **False PERMIT:** Under-privileged users gain access; higher risk to confidentiality/integrity.
+- **Data scope expansion:** Still PERMITs, yet grants D1+D2 instead of D1.
+- **Obligation removal:** PERMIT no longer requires step-up/approval/audit.
+- **Wrong combining semantics:** Altered priority/deny-overrides changes which rules take effect.
+- **Version skew:** Some PDPs/PEPs run policy rev-21 while others run rev-20.
 
-### So sánh phải bao gồm điều gì?
+### What Comparison Must Cover
 
-| Nội dung | Cách đối chiếu |
+| Item | How to Compare |
 | --- | --- |
 | Candidate/active artifact | Digest, policyId, baseRevision, environment |
-| Approved semantic diff | Quyền mới/từ chối mới, tenant/action/resource scope |
+| Approved semantic diff | Newly granted/denied permissions, tenant/action/resource scope |
 | Rule combining | Deny overrides, first applicable, priority/tie behavior |
-| Resource/subject attributes | Nguồn PIP, version, schema, UNKNOWN treatment |
+| Resource/subject attributes | PIP sources, versions, schemas, UNKNOWN handling |
 | PEP behavior | Scope, obligations, write/delete/export effects |
-| Cache | Key dependencies và invalidation sau activation |
-| Rollback target | Immutable artifact đã phê duyệt, compatibility, risk |
+| Caches | Key dependencies and post-activation invalidation |
+| Rollback target | Approved immutable artifact, compatibility, risk |
 
-### Chọn rollback
+### Selecting a Rollback
 
-1. Xác định **last known good** bằng bằng chứng, không chọn revision ngẫu nhiên vì số thấp hơn.
-2. Kiểm tra revision đó không chứa lỗ hổng đã được vá và tương thích với schema/runtime hiện tại.
-3. Lấy approval/emergency authority theo mức ảnh hưởng; rollback là một **policy activation**, không phải lệnh ngoài governance.
-4. Thực hiện **version CAS** để tránh hai người đồng thời thay active binding.
-5. Kích hoạt rollout tới PDP/PEP cần thiết; invalidation cache/compiled policy đúng cơ chế.
-6. So sánh **observed versions** và chạy positive/negative E2E canaries.
-7. Chỉ đóng incident khi effective permissions và business outcome được xác minh.
+1. Identify **last known good** via evidence, never picking an arbitrary revision just because its number is lower.
+2. Verify that revision does not contain previously patched vulnerabilities and is compatible with current schema/runtime.
+3. Obtain approval/emergency authority per impact tier; rollback is a **policy activation**, not an ungoverned command.
+4. Execute **version CAS** so two operators do not simultaneously overwrite the active binding.
+5. Roll out to required PDPs/PEPs; invalidate caches/compiled policies properly.
+6. Compare **observed versions** and run positive/negative E2E canaries.
+7. Close the incident only after effective permissions and business outcomes are verified.
 
-**Không được dùng một policy rollback target chưa được kiểm thử để giải quyết outage bằng cách vô tình mở toàn bộ quyền.**
+**Never use an untested policy rollback target to resolve an outage by accidentally opening all permissions.**
 
-## 14. PEP phải fail closed khi PDP không thể quyết định
+## 14. PEP Must Fail Closed When PDP Cannot Decide
 
-Điểm quan trọng nhất trong runbook là **không để lỗi PDP thay đổi ngữ nghĩa authorization**. PEP phải có response contract rõ ràng, được kiểm thử trước incident.
+The most critical rule in the runbook is **never let PDP failures alter authorization semantics**. The PEP must have an explicit response contract, tested prior to incidents.
 
-### Bảng quyết định tại PEP
+### PEP Decision Table
 
-| Điều PDP trả về | Hành động PEP | Mapping cho client minh họa |
+| What PDP Returns | PEP Action | Illustrative Client Mapping |
 | --- | --- | --- |
-| PERMIT đúng subject/action/resource/context, còn hạn | Kiểm tra scope, obligations và thực thi | 2xx hoặc business outcome |
-| DENY | Không thực thi | 403 hoặc 404 nếu che sự tồn tại |
-| NOT_APPLICABLE | Theo combining/default-deny policy | 403/404 hoặc Deny |
-| INDETERMINATE | Không thực thi | 503/403 theo API contract |
-| Timeout/unreachable | Không thực thi; retry bounded nếu được | 503 với requestId |
-| Untrusted/malformed response | Không thực thi; báo integrity alert | 503 hoặc internal safe error |
-| Valid PERMIT nhưng thiếu scope bắt buộc | Không thực thi | 503/403, tùy nguyên nhân |
-| Valid PERMIT nhưng step-up/audit không đạt | Không thực thi, hoặc challenge/approval workflow đúng | 401/403/428 hoặc contract tương ứng |
+| Valid PERMIT for subject/action/resource/context, unexpired | Check scope, obligations, and execute | 2xx or business outcome |
+| DENY | Do not execute | 403 or 404 if concealing existence |
+| NOT_APPLICABLE | Per combining/default-deny policy | 403/404 or Deny |
+| INDETERMINATE | Do not execute | 503/403 per API contract |
+| Timeout/unreachable | Do not execute; bounded retry if allowed | 503 with requestId |
+| Untrusted/malformed response | Do not execute; emit integrity alert | 503 or safe internal error |
+| Valid PERMIT yet lacks mandatory scope | Do not execute | 503/403 depending on cause |
+| Valid PERMIT yet step-up/audit unmet | Do not execute, or trigger step-up/approval workflow | 401/403/428 or corresponding contract |
 
-**Client retry:** Nếu API trả 503, caller có thể retry theo contract và idempotency. Với mutation đã gửi nhưng chưa rõ outcome, cần operationId và server-side reconciliation; không được chạy lại tùy ý một lệnh cấp role hoặc chuyển tiền.
+**Client retries:** If the API returns 503, callers may retry per contract and idempotency. For submitted mutations with unknown outcomes, require operationIds and server-side reconciliation; never blindly replay role-grant or money-transfer commands.
 
-### Pseudocode TypeScript minh họa
+### Illustrative TypeScript Pseudocode
 
 ~~~typescript
 type AuthzRequest = {
@@ -491,12 +491,12 @@ async function authorizeAtPep(
     });
   } catch (error) {
     recordPdpTransportFailure(error);
-    // Ngoại lệ phải ở một control plane riêng đã thiết kế.
+    // Exceptions belong in a separate designed control plane.
     throw authorizationUnavailable();
   }
 
   if (result.kind !== "PERMIT") {
-    // DENY/NOT_APPLICABLE/INDETERMINATE đều không cho hành động.
+    // DENY/NOT_APPLICABLE/INDETERMINATE all prevent the action.
     throw mapToSafeAuthorizationError(result);
   }
   if (!verifyDecisionRequestBinding(result, request) ||
@@ -513,19 +513,19 @@ async function authorizeAtPep(
 }
 ~~~
 
-Các hàm **verifyDecisionRequestBinding, verifyTrustedPolicyRevision, isValidatedScope, canEnforceObligations** là placeholder cần hiện thực đúng deployment. Chúng **không thể luôn kiểm tra mọi thứ bằng so sánh chuỗi**; ví dụ một scope cho phép rows thuộc department phải được dịch thành predicate đáng tin ở query layer. Code không tự thay thế PEP cuối cùng trong worker/repository.
+Functions **verifyDecisionRequestBinding, verifyTrustedPolicyRevision, isValidatedScope, canEnforceObligations** are placeholders to implement per deployment. They **cannot always check everything via string comparison**; for instance, a scope permitting rows of a department must translate into a trusted predicate at the query layer. This code does not replace the final PEP in workers/repositories.
 
-### Ràng buộc kết quả với request gốc
+### Binding Outcomes to the Original Request
 
-Nếu một PDP cluster dùng response/cache dựa trên key thiếu tenant, một PERMIT của tenant A có thể bị dùng trong tenant B. PEP phải đối chiếu:
+If a PDP cluster caches/responds using keys omitting tenant, a PERMIT for tenant A could be applied in tenant B. The PEP must verify:
 
-- Verified principal/effective subject, action và resource identity.
-- Active tenant và resource tenant/namespace.
-- Context thuộc phiên hiện tại: assurance, purpose, device posture, expiry khi policy cần.
-- Policy version, grants/ACL revision và resource state theo freshness contract.
-- Data scope và obligations không bị bỏ hoặc nới rộng khi đi qua service boundary.
+- Verified principal/effective subject, action, and resource identity.
+- Active tenant and resource tenant/namespace.
+- Context belonging to current session: assurance, purpose, device posture, expiry when policy requires.
+- Policy version, grants/ACL revision, and resource state per freshness contract.
+- Data scope and obligations neither dropped nor widened across service boundaries.
 
-### Quy tắc cấm trong incident
+### Rules Prohibited During Incidents
 
 ~~~text
 NEVER: catch(PdpTimeout) -> PERMIT
@@ -536,44 +536,44 @@ NEVER: drop required scope/step-up/audit after PERMIT
 NEVER: accept caller-supplied isAdmin / approved / tenant
 ~~~
 
-## 15. Cache khi PDP lỗi: Quyền đã cache không phải quyền vô thời hạn
+## 15. Caches During PDP Failure: Cached Permissions Are Not Perpetual
 
-Caching có thể cải thiện availability, nhưng **authorization decision cache** chứa những kết quả phụ thuộc nhiều yếu tố. Không được tự biến một cache hit thành bằng chứng Permit hợp lệ mà bỏ qua freshness.
+Caching improves availability, yet **authorization decision caches** hold multi-factor outcomes. Never treat a cache hit as proof of a valid Permit while ignoring freshness.
 
-### Tách hai loại cache
+### Separating Two Cache Types
 
-**Attribute cache:** Lưu role, ACL, group membership, classification hoặc relationship. PDP vẫn phải đánh giá lại rule và bảo đảm thuộc tính còn đủ mới.
+**Attribute cache:** Stores roles, ACLs, group memberships, classifications, or relationships. The PDP must still re-evaluate rules and ensure attributes remain sufficiently fresh.
 
-**Decision cache:** Lưu kết quả PERMIT/DENY (có thể kèm data scope, obligations) của một tập request chính xác. Nguy cơ tái sử dụng sai subject/action/resource/context cao hơn nếu key thiếu dependency.
+**Decision cache:** Stores PERMIT/DENY outcomes (possibly with data scopes, obligations) for an exact request tuple. Risk of reuse across wrong subjects/actions/resources/contexts is higher if keys omit dependencies.
 
-| Đặc tính | Những điều phải xác minh |
+| Property | What Must Be Verified |
 | --- | --- |
 | Cache key | Subject, tenant, action, resource, context, policy/ACL/role versions |
-| TTL | Không vượt grant expiry, session/step-up validity hoặc revoke SLA |
-| Invalidation | Chính sách, ACL, role, tenant membership, resource state đổi |
-| Provenance | Value được tạo từ decision/attribute source đã xác thực |
-| Scope | Cached Permit không mất row/field/object restrictions |
-| Partial outage | Có biết revocation đã xảy ra khi bị partition không? |
-| Version | Policy compiled/active revision có đồng bộ giữa regions? |
-| Negative cache | ABSENT có xác minh khác UNKNOWN do timeout |
+| TTL | Never exceeds grant expiry, session/step-up validity, or revoke SLA |
+| Invalidation | Policy, ACL, role, tenant membership, resource state changes |
+| Provenance | Value generated by authenticated decision/attribute source |
+| Scope | Cached Permit preserves row/field/object restrictions |
+| Partial outage | Are revocations visible during partitions? |
+| Version | Compiled/active policy revisions synchronized across regions? |
+| Negative cache | Verified ABSENT distinguished from timeout UNKNOWN |
 
-### Có được dùng stale Permit khi PDP outage không?
+### May Stale Permits Be Used During a PDP Outage?
 
-**Không mặc định.** Nếu thiết kế chưa có văn bản về stale decision và revoke semantics thì **fail closed**. Với các hành động **đọc dữ liệu nhạy cảm, export, role-grant, delete, policy-publish, cross-tenant support**, việc dùng stale Permit đặc biệt rủi ro.
+**Not by default.** If the design has no documented stale-decision and revocation semantics, **fail closed**. For **sensitive data reads, exports, role-grants, deletes, policy-publishes, and cross-tenant support**, using stale Permits is especially risky.
 
-Một tổ chức có thể **tiền phê duyệt** stale-read behavior cho một nhóm action ít rủi ro, nhưng phải có:
+An organization may **pre-approve** stale-read behavior for a low-risk action group, provided it defines:
 
-1. Những action/resources cụ thể, mức độ nhạy cảm và môi trường được phép.
-2. Cache entry còn nằm trong **bounded age** và validUntil; không dùng expired capability.
-3. Tenant, subject, action, resource, policy revision, obligations gắn đúng.
-4. Cửa sổ stale chấp nhận được đối với **revocation**, được risk owner phê duyệt.
-5. Metrics/audit ghi rõ **decisionSource=CACHED** và freshness/revision.
-6. Negative tests sau revoke, source outage, cross-tenant, worker và version rollout.
-7. Một đường **disable fallback** có kiểm soát nếu phát hiện wrong PERMIT.
+1. Specific actions/resources, sensitivity tiers, and allowed environments.
+2. Cache entries remain within **bounded age** and validUntil; never use expired capabilities.
+3. Tenant, subject, action, resource, policy revision, and obligations remain bound accurately.
+4. Acceptable staleness window for **revocation**, approved by the risk owner.
+5. Metrics/audits explicitly recording **decisionSource=CACHED** and freshness/revision.
+6. Negative tests for post-revocation, source outages, cross-tenant, workers, and version rollouts.
+7. A controlled **disable-fallback** switch if false PERMITs are detected.
 
-**Ngay cả với stale-read có phê duyệt, tính bảo mật của dữ liệu đã được đọc không thể hoàn tác.** Không hợp thức hóa một fallback mới ngay trong incident chỉ vì yêu cầu availability.
+**Even with approved stale-read, the confidentiality of read data cannot be undone.** Never legitimize a new fallback mid-incident merely for availability.
 
-### Cache key mẫu (khái niệm)
+### Sample Cache Key (Conceptual)
 
 ~~~text
 canonicalDecisionCacheKey({
@@ -590,11 +590,11 @@ canonicalDecisionCacheKey({
 })
 ~~~
 
-**Đừng copy key này như giải pháp hoàn chỉnh.** Danh sách dependency thực phải lấy từ policy; dữ liệu nhạy cảm không nên nằm nguyên trong shared cache key/metric labels. Versioned key chỉ có ý nghĩa nếu version đến từ authority đủ nhất quán.
+**Do not copy this key as a complete solution.** Actual dependencies must derive from policy; sensitive data should not sit raw inside shared cache keys/metric labels. Versioned keys are meaningful only if versions come from a sufficiently consistent authority.
 
-## 16. Failover PDP: Khỏe về hạ tầng chưa đủ, phải đúng ngữ nghĩa
+## 16. PDP Failover: Healthy Infrastructure Is Insufficient; Semantics Must Match
 
-Runbook nên có **đường failover đã chuẩn bị**: instance khác trong cùng cluster, sidecar đồng bộ hoặc PDP tại vùng thứ hai. Điều kiện tối thiểu:
+The runbook should define **prepared failover paths**: other instances in the same cluster, synchronized sidecars, or a second-region PDP. Minimum conditions:
 
 ~~~mermaid
 flowchart LR
@@ -607,28 +607,28 @@ flowchart LR
     G --> H[Business effect only if verified PERMIT]
 ~~~
 
-### Điều kiện backup PDP đủ dùng
+### Conditions for an Adequate Backup PDP
 
-| Điều kiện | Lý do |
+| Condition | Rationale |
 | --- | --- |
-| Same approved policy semantics | Không đổi combining algorithm/guardrails |
-| Policy bundle digest/version đã xác minh | Không nhận rule cũ bị lỗi hoặc rule chưa duyệt |
-| Attribute consistency đủ cho action | Không dùng role/ACL replica stale trái revoke SLA |
-| Trust configuration hợp lệ | mTLS/cert issuer/signing/trust anchor còn tin cậy |
-| Response binding và schema | Không nhầm user/tenant/action/resource |
-| Capacity và circuit controls | Không gây retry storm sang vùng còn khỏe |
-| Audit/decision telemetry | Biết quyết định đến từ PDP nào và outcome thực |
-| Regional/legal constraints | Không định tuyến dữ liệu/attributes ra vùng không được phép |
+| Same approved policy semantics | Does not alter combining algorithms/guardrails |
+| Verified policy bundle digest/version | Does not serve buggy old rules or unapproved rules |
+| Attribute consistency sufficient for action | Does not use stale role/ACL replicas violating revoke SLA |
+| Valid trust configuration | mTLS/cert issuers/signing/trust anchors remain trustworthy |
+| Response binding and schema | Never mixes up users/tenants/actions/resources |
+| Capacity and circuit controls | Avoids triggering retry storms in healthy regions |
+| Audit/decision telemetry | Knows which PDP issued the decision and actual outcome |
+| Regional/legal constraints | Never routes data/attributes into disallowed regions |
 
-**Một PDP dự phòng trả 200 nhưng chạy policy cũ nguy hiểm là một nguồn rủi ro, không phải backup hợp lệ.** Nếu không thể chứng minh consistency, phải chọn không thực thi action yêu cầu freshness mạnh.
+**A backup PDP returning 200 yet running a dangerous stale policy is a risk source, not a valid backup.** If consistency cannot be proven, refuse to execute actions requiring strong freshness.
 
-### Failover không được làm mất tenant isolation
+### Failover Must Not Break Tenant Isolation
 
-Ví dụ failover từ region A sang B khi mỗi region có cache theo tenant; nếu key chỉ dùng resource ID và role, B có thể trả cached Permit sai. Phải kiểm tra **cross-region namespace, active tenant, subject identifier và revision**, kể cả trường hợp hai tenants có cùng local resource ID.
+For instance, failing over from region A to B when each region caches by tenant; if keys use only resource ID and role, B could return a wrong cached Permit. Verify **cross-region namespaces, active tenants, subject identifiers, and revisions**, even when two tenants share identical local resource IDs.
 
-## 17. PIP outage và các thuộc tính không xác định
+## 17. PIP Outages and Unknown Attributes
 
-PDP có thể còn sống nhưng PIP không truy cập được, dẫn đến thiếu dữ liệu RBAC/ABAC/ACL:
+The PDP may remain alive while the PIP is unreachable, leaving RBAC/ABAC/ACL facts missing:
 
 ~~~text
 subject.isFinanceExporter?     UNKNOWN (role store timeout)
@@ -637,41 +637,41 @@ resource.classification?      UNKNOWN (resource provider down)
 aclAllows(subject, report)?   UNKNOWN (ACL store unavailable)
 ~~~
 
-Nếu policy yêu cầu các thuộc tính này thì không thể suy ra PERMIT. Phân biệt:
+If policies require these attributes, PERMIT cannot be inferred. Distinguish:
 
-| PIP status | Ý nghĩa | Cách PDP/PEP xử lý |
+| PIP Status | Meaning | How PDP/PEP Handles |
 | --- | --- | --- |
-| FOUND(value, revision) | Có giá trị được chứng minh | Áp policy và version/validity |
-| ABSENT(revision) | Nguồn có thẩm quyền xác nhận không có grant/attribute | Đánh giá theo policy, thường không có Permit |
-| UNKNOWN(timeout/unavailable) | Không xác minh được | INDETERMINATE, không thực thi |
-| INVALID(schema/tenant mismatch) | Giá trị không tin cậy | INDETERMINATE, integrity alert |
-| STALE(revision mismatch) | Giá trị không đạt freshness | Recheck/fail closed theo policy |
+| FOUND(value, revision) | Proven value exists | Apply policy and version/validity |
+| ABSENT(revision) | Authoritative source confirms no grant/attribute | Evaluate per policy, usually no Permit |
+| UNKNOWN(timeout/unavailable) | Cannot verify | INDETERMINATE, do not execute |
+| INVALID(schema/tenant mismatch) | Untrustworthy value | INDETERMINATE, integrity alert |
+| STALE(revision mismatch) | Value fails freshness | Recheck/fail closed per policy |
 
-### Chẩn đoán PIP
+### Diagnosing the PIP
 
-- Attribute provider nào lỗi: role store, ACL DB, group directory, resource classification, risk/assurance service?
-- Query có **tenant predicate** và actor/source đúng không?
-- Có N+1 lookup hoặc fan-out làm provider saturation?
-- Source revision/epoch đang ở mức nào? Replicas có lag sau revoke?
-- Schema hay ký hiệu UNKNOWN/ABSENT có đổi gần đây?
-- Có cache key collision giữa tenants không?
-- API/worker có tự mặc định empty roles khi provider timeout không?
+- Which attribute provider failed: role store, ACL DB, group directory, resource classification, risk/assurance service?
+- Do queries have a **tenant predicate** and right actor/source?
+- Is N+1 lookup or fan-out saturating the provider?
+- What is the source revision/epoch? Are replicas lagging behind revocations?
+- Did schemas or UNKNOWN/ABSENT representations change recently?
+- Are there cache key collisions across tenants?
+- Do APIs/workers default to empty roles when the provider times out?
 
-**Không viết nhanh một workaround** như “nếu role store lỗi thì role=Admin” hoặc “classification không lấy được thì public”. Đây là fail-open ABAC hoặc privilege escalation.
+**Never write a quick workaround** like “if role store fails then role=Admin” or “classification unavailable means public”. That is fail-open ABAC or privilege escalation.
 
-## 18. Emergency access không phải fallback Permit của PDP
+## 18. Emergency Access Is Not a PDP Fallback Permit
 
-Trong tình huống PDP ngừng hoạt động, có thể vẫn cần **thao tác containment hoặc phục hồi hạ tầng**. Cơ chế **break-glass/emergency access** chỉ hợp lệ nếu được thiết kế từ trước:
+During a PDP outage, **containment or infrastructure recovery operations** may still be needed. A **break-glass/emergency access** mechanism is valid only if pre-engineered:
 
-- **Independent emergency identity** đủ khả dụng khi IdP/PDP thường lỗi.
-- **Narrow actions**, ví dụ pause-export, rollback-approved-policy, disable-compromised-integration.
-- **Tenant/resource scope**, incident ID, hard TTL, operator, authority/quorum và audit.
-- **Preapproved emergency policy** độc lập với lỗi của policy đang hoạt động, có signature/version/trust anchor.
-- **PEP khẩn cấp riêng** xác minh capability cho từng lệnh; normal API không tự mở quyền.
-- **Revoke/expiry/cleanup** và hậu kiểm sau incident.
-- **Runbook đã diễn tập**, không dựa trên một root password không MFA chia sẻ qua chat.
+- **Independent emergency identity** available even when normal IdP/PDP fails.
+- **Narrow actions**, e.g., pause-export, rollback-approved-policy, disable-compromised-integration.
+- **Tenant/resource scope**, incident ID, hard TTL, operator, authority/quorum, and audit.
+- **Preapproved emergency policy** independent of broken active policies, with signature/version/trust anchors.
+- **Dedicated emergency PEP** verifying capabilities per command; normal APIs do not auto-open permissions.
+- **Revoke/expiry/cleanup** and post-incident review.
+- **Rehearsed runbook**, never relying on a non-MFA root password shared over chat.
 
-### Phân biệt hai luồng
+### Separating Two Flows
 
 ~~~text
 Normal PEP:
@@ -683,15 +683,15 @@ Emergency control plane:
   -> only narrow recovery/containment operation
 ~~~
 
-**Không cho emergency operator đọc toàn bộ dữ liệu khách hàng chỉ vì cần sửa PDP.** Phần lớn tác vụ recovery cần quyền điều khiển phiên bản/cấu hình/capacity hoặc tạm ngắt một đường tác động, không cần mở khóa object ACL ở mọi tenant.
+**Never allow emergency operators to read all customer data just to fix the PDP.** Most recovery tasks require version/config/capacity controls or pausing an ingestion/egress path, not unlocking object ACLs across every tenant.
 
-### Giới hạn offline
+### Offline Limitations
 
-Nếu emergency capability chỉ kiểm tra chữ ký/expiry khi offline, có thể không biết grant vừa bị revoke ở authority trung tâm. Hard TTL giới hạn cửa sổ nhưng **không chứng minh immediate revocation**. Chỉ hỗ trợ actions có risk window được chấp thuận; nếu một action cần revoke tức thì mà kênh này không hoạt động, phải từ chối.
+If emergency capabilities only verify signatures/expiry offline, they may miss a recent revocation at the central authority. Hard TTLs bound the window yet **do not prove immediate revocation**. Support only actions with an accepted risk window; if an action requires immediate revocation and that channel is down, deny it.
 
-## 19. Audit và bằng chứng khi PDP hoặc audit sink lỗi
+## 19. Audit and Evidence When the PDP or Audit Sink Fails
 
-Khi xảy ra sự cố, nhật ký cần phân biệt **quyết định** với **thực thi**:
+During an incident, logs must distinguish **decisions** from **enforcement**:
 
 ~~~json
 {
@@ -713,165 +713,165 @@ Khi xảy ra sự cố, nhật ký cần phân biệt **quyết định** với 
 }
 ~~~
 
-Đây là event minh họa, không chứa raw access tokens, OTP, secrets, signed URLs hoặc dữ liệu report. Với ứng dụng nhạy cảm, **không đưa raw ACL/roles hoặc toàn bộ policy trace** vào log không được bảo vệ.
+This is an illustrative event containing no raw access tokens, OTPs, secrets, signed URLs, or report data. For sensitive applications, **never put raw ACLs/roles or full policy traces** into unprotected logs.
 
-### Audit khi central sink mất khả dụng
+### Auditing When the Central Sink Is Unavailable
 
-Nếu một action yêu cầu **durable audit**, cần policy về:
+If an action requires **durable audit**, define policies for:
 
-1. **Transactional outbox** cùng transaction nghiệp vụ hoặc durable append-only spool trước khi xác nhận commit, nếu phù hợp.
-2. **Idempotent event IDs** để retry không ghi nhiều logical events.
-3. **Reconciliation** khi central collector phục hồi; đối chiếu requestId, operationId, decision và outcome.
-4. **Backlog/saturation**: spool đầy hoặc disk lỗi phải có alert và hành vi đúng theo mức bảo đảm.
-5. **Read permissions** theo tenant/role, retention và bảo vệ tính toàn vẹn bằng chứng.
+1. **Transactional outbox** sharing the business transaction, or a durable append-only spool before confirming commit, where appropriate.
+2. **Idempotent event IDs** so retries do not record duplicate logical events.
+3. **Reconciliation** when the central collector recovers; match requestId, operationId, decision, and outcome.
+4. **Backlog/saturation:** full spools or disk errors must trigger alerts and obey assurance-level behavior.
+5. **Read permissions** by tenant/role, retention, and evidence integrity protection.
 
-**Không cho hành động rủi ro cao mặc định tiếp tục** chỉ vì audit sink down. Nếu bắt buộc durable audit mà không có đường bền vững nào thì phải block, trừ ngoại lệ cụ thể đã được tiền phê duyệt với compensating controls thật.
+**Never let high-risk actions proceed by default** merely because the audit sink is down. When durable auditing is mandatory and no durable path remains, block the action unless covered by a pre-approved exception with genuine compensating controls.
 
-### Các nguồn evidence cần giữ
+### Evidence Sources to Preserve
 
-| Nguồn | Thông tin |
+| Source | Information |
 | --- | --- |
-| PEP application/gateway | Request/action, decision binding, scope, response và side effects |
+| Application/gateway PEP | Request/action, decision binding, scope, response, and side effects |
 | PDP | Evaluation status, policy version, reasonCode, upstream dependencies |
-| PIP | Attribute source status, revision, timeout và freshness |
-| Policy registry | Approved digest, active binding, rollout versions |
-| Cache | Cache key namespace, version, hit/stale rejection metrics |
-| IAM/network | Changes ở mTLS, routing, service identities, regional topology |
-| Queue/worker | Job provenance, execution-time authorization, retries |
-| Audit/outbox | Event IDs và transaction/business outcomes |
+| PIP | Attribute source status, revisions, timeouts, and freshness |
+| Policy registry | Approved digests, active bindings, rollout versions |
+| Cache | Cache key namespaces, versions, hit/stale-rejection metrics |
+| IAM/network | Changes in mTLS, routing, service identities, regional topology |
+| Queues/workers | Job provenance, execution-time authorization, retries |
+| Audit/outbox | Event IDs and transaction/business outcomes |
 
-Evidence cần được bảo toàn theo incident process. Không tắt log rồi kết luận “đã xử lý” chỉ vì request latency trở lại bình thường.
+Preserve evidence per incident process. Never turn off logging and declare “resolved” just because request latency returned to normal.
 
-## 20. Runbook vận hành theo giai đoạn: Detect → Triage → Mitigate → Verify → Recover
+## 20. Phased Operational Runbook: Detect → Triage → Mitigate → Verify → Recover
 
-Runbook chuẩn nên trình bày thành **các hành động có người chịu trách nhiệm, điều kiện đầu vào, bằng chứng đầu ra và điểm dừng**, để người trực có thể làm theo dù đây là lần đầu gặp sự cố.
+A standard runbook should lay out **actions with accountable owners, entry criteria, output evidence, and stop gates**, enabling responders to follow it even on their first incident.
 
-### Giai đoạn A — DETECT (phát hiện)
+### Phase A — DETECT
 
-**Điều kiện vào:** Alert về PDP timeouts/5xx/INDETERMINATE, wrong decisions, policy version drift hoặc PEP bypass.
+**Entry condition:** Alerts on PDP timeouts/5xx/INDETERMINATE, wrong decisions, policy version drift, or PEP bypass.
 
-**Người chủ trì:** SRE/on-call; liên hệ security ngay nếu nghi false PERMIT.
+**Lead:** SRE/on-call; notify Security immediately if false PERMITs are suspected.
 
-Thực hiện:
+Steps:
 
-1. Mở incident record và gắn request IDs/traces mẫu.
-2. Kiểm tra mức độ sai **PERMIT/DENY/INDETERMINATE** theo action và tenant/vùng; không chỉ xem 5xx tổng.
-3. Kiểm tra normal PEP còn chặn action khi PDP unreachable.
-4. Lấy active/observed policy digest, các thay đổi gần nhất và tình trạng PIP.
-5. Tạm dừng các thay đổi policy/routing không cần thiết gây nhiễu điều tra nếu quy trình cho phép.
+1. Open an incident record and attach sample request IDs/traces.
+2. Check **PERMIT/DENY/INDETERMINATE** rates by action and tenant/region; do not check total 5xx alone.
+3. Confirm normal PEPs still block actions when the PDP is unreachable.
+4. Capture active/observed policy digests, recent changes, and PIP status.
+5. Pause unnecessary policy/routing changes that muddy investigation if process allows.
 
-**Điểm dừng:** Nếu có dấu hiệu unauthorized Permit, không chuyển ngay sang “scale cluster”; mở nhánh security containment.
+**Stop gate:** If any sign of unauthorized Permit appears, do not rush to “scale cluster”; open the security containment branch.
 
-### Giai đoạn B — TRIAGE (khoanh vùng)
+### Phase B — TRIAGE
 
-**Điều kiện vào:** Incident đã được khai báo, có một tập request/action bị ảnh hưởng.
+**Entry condition:** Incident declared, a set of requests/actions affected.
 
-**Người chủ trì:** Incident commander + PDP/platform engineer + security representative.
+**Lead:** Incident commander + PDP/platform engineer + security representative.
 
-Thực hiện:
+Steps:
 
-1. Xác định **blast radius**: services, routes, actions, tenant tiers, regions, PEP instances và workers.
-2. Phân loại lỗi theo **transport, PDP process, PIP dependency, policy compilation/semantic, cache hoặc PEP**.
-3. Xác định dữ liệu/side effects đã xảy ra hay chỉ bị chặn; kiểm tra export jobs, role assignments, writes và audit.
-4. Đối chiếu policy version, role/ACL revisions và token/session context trước và sau mốc sự cố.
-5. Xác định rủi ro cần ưu tiên: sai PERMIT, sai DENY, mất audit hay outage thuần.
-6. Chọn đường mitigation đã được phê duyệt; ghi dự đoán tác động và bước rollback của chính mitigation.
+1. Determine **blast radius**: services, routes, actions, tenant tiers, regions, PEP instances, and workers.
+2. Classify the fault across **transport, PDP process, PIP dependency, policy compilation/semantics, cache, or PEP**.
+3. Check whether data/side effects occurred or were blocked; inspect export jobs, role assignments, writes, and audits.
+4. Compare policy versions, role/ACL revisions, and token/session contexts before and after incident onset.
+5. Prioritize risks: false PERMIT, false DENY, lost audit, or pure outage.
+6. Pick an approved mitigation path; document predicted impact and the mitigation's own rollback steps.
 
-**Điểm dừng:** Nếu chưa thể xác minh backup policy/attribute freshness, không failover high-risk action sang một PDP chỉ “có HTTP 200”.
+**Stop gate:** Until backup policy/attribute freshness is verified, never fail over high-risk actions to a PDP merely “returning HTTP 200”.
 
-### Giai đoạn C — MITIGATE (giảm thiểu)
+### Phase C — MITIGATE
 
-**Điều kiện vào:** Có giả thuyết về nguyên nhân/nhánh lỗi và kiểm soát được tác động của thay đổi.
+**Entry condition:** Working hypothesis for root cause/failure branch and controlled change impact.
 
-**Người thực hiện:** On-call có quyền vận hành hoặc deployer/approver đúng scope.
+**Executors:** On-call with operational authority or appropriately scoped deployer/approver.
 
-Ưu tiên các lựa chọn **không làm thay authorization semantics**:
+Prefer options **preserving authorization semantics**:
 
-1. Isolate unhealthy PDP endpoints, route tới healthy instances **cùng policy và trust requirements**.
-2. Khôi phục network/certificate/config hoặc PIP source khi nguyên nhân rõ.
-3. Hạn chế concurrency/retry storm, điều chỉnh capacity an toàn.
-4. Rollback một artifact/route configuration đã được duyệt nếu recent release gây lỗi.
-5. Cô lập endpoint có **false PERMIT hoặc PEP bypass**, chặn business effects cho đến khi fix.
-6. Chỉ dùng emergency controls đã tiền phê duyệt cho containment/recovery đúng scope; không kích hoạt global allow.
+1. Isolate unhealthy PDP endpoints, route to healthy instances **with matching policy and trust requirements**.
+2. Restore network/certificates/configs or PIP sources once root cause is clear.
+3. Bound concurrency/retry storms, adjust capacity safely.
+4. Roll back an approved artifact/route configuration if a recent release caused the fault.
+5. Isolate endpoints with **false PERMIT or PEP bypass**, blocking business effects until fixed.
+6. Use pre-approved emergency controls strictly for scoped containment/recovery; never enable global allow.
 
-**Điểm dừng:** Không có đường mitigation thỏa security invariants thì **duy trì fail closed** đối với action được bảo vệ và tiếp tục escalation. Không yêu cầu kỹ sư “bỏ check tạm” để dọn pager.
+**Stop gate:** If no mitigation preserves security invariants, **stay fail closed** on protected actions and escalate. Never ask engineers to “temporarily skip checks” to silence alerts.
 
-### Giai đoạn D — VERIFY (chứng minh sau giảm thiểu)
+### Phase D — VERIFY
 
-**Điều kiện vào:** Có thay đổi routing, process, policy, cache hoặc dependency.
+**Entry condition:** Changes made to routing, processes, policies, caches, or dependencies.
 
-**Người xác nhận:** PDP/platform engineer, service owner và security owner với thay đổi high-risk.
+**Verifiers:** PDP/platform engineer, service owner, and security owner for high-risk changes.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- PDP/PEP instances đã load **observed policy digest** đúng và rollout completed.
-- **Known PERMIT** thành công đúng scope/obligations và không phá business flow.
-- **Known DENY** thực sự bị chặn, không tạo side effects.
-- **Cross-tenant/object ACL** negative tests vẫn DENY.
-- **PDP unavailable** tại một test path có hành vi fail closed.
-- **Grant/ACL revoke** có hiệu lực theo SLA, không dùng cached stale Permit trái policy.
-- **PIP attribute freshness** và policy version consistent theo mức rủi ro.
-- Audit có đủ decision, source, actor, outcome; outbox/spool có durability.
-- Export/worker/bulk/search không bỏ PEP và có data scope đúng.
+- PDP/PEP instances loaded the right **observed policy digest** and rollout completed.
+- **Known PERMIT** succeeds with proper scope/obligations without breaking business flows.
+- **Known DENY** genuinely blocks, producing zero side effects.
+- **Cross-tenant/object ACL** negative tests still DENY.
+- **PDP unavailable** on a test path fails closed.
+- **Grant/ACL revocation** takes effect within SLA, zero stale cached Permits used out of policy.
+- **PIP attribute freshness** and policy versions remain consistent per risk tier.
+- Audits capture decisions, sources, actors, outcomes; outbox/spool maintains durability.
+- Exports/workers/bulk/search do not skip PEP and preserve data scope.
 
-**Điểm dừng:** Nếu một negative security canary thất bại thì **không khôi phục traffic nhạy cảm**, quay lại mitigation/escalation.
+**Stop gate:** If any negative security canary fails, **do not restore sensitive traffic**; return to mitigation/escalation.
 
-### Giai đoạn E — RECOVER (khôi phục hoàn chỉnh)
+### Phase E — RECOVER
 
-**Điều kiện vào:** Functional/security canaries pass và mitigation đủ ổn định.
+**Entry condition:** Functional/security canaries pass and mitigations are stable.
 
-**Người chủ trì:** Incident commander + service owners.
+**Lead:** Incident commander + service owners.
 
-Thực hiện:
+Steps:
 
-1. Khôi phục traffic **theo giai đoạn** (canary → fraction → all), quan sát latency/error và authorization outcomes.
-2. Xác nhận policy/caches/instances/regions convergence, tránh một vùng dùng revision cũ.
-3. Kiểm tra delayed/retried background jobs và in-flight mutations; không tự replay không idempotent actions.
-4. Reconcile audit, queue, export files, role grants và transaction outcomes.
-5. Thu hồi emergency grants, dừng fallback modes, đóng temporary routing/credentials và cấu hình debug.
-6. Cập nhật status, thông báo người ảnh hưởng theo incident process và lập postmortem.
+1. Restore traffic **gradually** (canary → fraction → all), monitoring latency/errors and authorization outcomes.
+2. Confirm convergence across policies/caches/instances/regions, preventing any region from running old revisions.
+3. Inspect delayed/retried background jobs and in-flight mutations; never auto-replay non-idempotent actions.
+4. Reconcile audits, queues, export files, role grants, and transaction outcomes.
+5. Revoke emergency grants, stop fallback modes, and close temporary routing/credentials and debug configs.
+6. Update status, notify impacted parties per incident process, and write the postmortem.
 
-**Điểm dừng:** Không đóng chỉ vì response time bình thường. Nếu còn version drift, stale Permit, audit gaps hoặc temporary overprivilege thì incident chưa hoàn tất.
+**Stop gate:** Do not close solely because response times look normal. If version drift, stale Permits, audit gaps, or temporary overprivilege remain, the incident is not finished.
 
-## 21. Phân luồng theo action và mức độ rủi ro
+## 21. Routing by Action and Risk Tier
 
-Không phải mọi hành động cùng cách phục hồi. Một read trong phạm vi dữ liệu không nhạy cảm có yêu cầu khác với role-grant hoặc export báo cáo restricted.
+Not every action recovers identically. Reading non-sensitive data differs from role-grants or exporting restricted reports.
 
-| Action/luồng | Khi PDP unavailable | Mitigation được xem xét | Rủi ro chính |
+| Action / Flow | When PDP Unavailable | Mitigation to Consider | Key Risk |
 | --- | --- | --- | --- |
-| Public non-sensitive content | Chỉ cho phép nếu đường đó thực sự **không yêu cầu** authorization | Dùng public route rõ ràng, không nhầm với protected resources | Route nhầm thành public |
-| Private document read | Fail closed | Healthy PDP failover, đúng ACL/tenant, recheck | Lộ object ngoài quyền |
-| List/search | Fail closed nếu cần authz | Query-level scope có PEP kiểm chứng, healthy PDP | Lộ counts/facets/IDs |
-| Data export | Fail closed | Revalidate quyền, scope và step-up; queue có provenance | Xuất dữ liệu vượt D1 |
-| User role grant | Fail closed | Version CAS/SoD/approval và authority đủ mới | Privilege escalation |
-| Delete/transfer resource | Fail closed | Commit-time recheck, idempotency | Unauthorized destructive effect |
-| Policy publish | Fail closed | Approved rollback/emergency policy control plane riêng | Thay mọi quyết định |
-| Tenant admin | Fail closed | Admin control có quyền tạm đã duyệt | Cross-tenant admin |
-| Background worker | Không mặc định tiếp tục dựa trên service account | Reauthorize theo job/run policy, giữ actor scope | Confused deputy |
-| Emergency containment | Chỉ qua **separate verified emergency PEP** | Preapproved limited action, TTL, audit | Backdoor khẩn cấp |
+| Public non-sensitive content | Permit only if that path truly **requires no** authorization | Use explicit public routes, never confuse with protected resources | Misclassifying route as public |
+| Private document read | Fail closed | Healthy PDP failover, accurate ACL/tenant, rechecks | Exposing out-of-scope objects |
+| List/search | Fail closed if authz needed | PEP-verified query-level scope, healthy PDP | Leaking counts/facets/IDs |
+| Data export | Fail closed | Revalidate permission, scope, and step-up; queues carry provenance | Exporting data beyond D1 |
+| User role grant | Fail closed | Version CAS/SoD/approval and sufficiently fresh authority | Privilege escalation |
+| Delete/transfer resource | Fail closed | Commit-time rechecks, idempotency | Unauthorized destructive effects |
+| Policy publish | Fail closed | Separate approved rollback/emergency policy control plane | Alters all decisions |
+| Tenant admin | Fail closed | Admin controls with approved temporary rights | Cross-tenant admin |
+| Background worker | Do not auto-continue via service account | Reauthorize per job/run policy, preserve actor scope | Confused deputy |
+| Emergency containment | Only via **separate verified emergency PEP** | Preapproved limited actions, TTL, audit | Emergency backdoor |
 
-**Không biến “public” thành fallback sau khi PDP lỗi.** Chỉ những tài nguyên vốn được tổ chức xếp loại và phục vụ công khai theo đường độc lập mới không cần PDP nghiệp vụ; việc gắn public phải được bảo vệ trước đó.
+**Never turn “public” into a fallback when the PDP fails.** Only resources intentionally classified and served publicly through an independent path bypass business PDP checks; public markings themselves must be protected beforehand.
 
-### Idempotency và trạng thái không chắc chắn
+### Idempotency and Uncertain State
 
-Giả sử PEP đã PERMIT và gửi lệnh **user:grant-role** nhưng response tới client bị mất. Sau đó PDP timeout. Nếu client retry, không được thực thi grant hai lần hoặc cấp role mục tiêu khác do payload bị đổi.
+Suppose the PEP received PERMIT and sent **`user:grant-role`**, yet the response to the client dropped. Then the PDP timed out. On client retry, the grant must neither execute twice nor assign a different target role via a modified payload.
 
-**Operation ID** và phiên bản resource/role assignment phải được gắn với request; worker/API cần đối chiếu outcome trước khi retry. Nếu không xác minh được kết quả, trả trạng thái unknown-safe, không tự đoán “chắc chưa commit”.
+**Operation IDs** and resource/role-assignment versions must bind to requests; workers/APIs must reconcile outcomes before retrying. If outcomes cannot be confirmed, return an unknown-safe status rather than guessing “probably didn't commit”.
 
-## 22. Checklist khôi phục cache, phiên bản và quyền vừa thu hồi
+## 22. Cache, Version, and Recently Revoked Permission Recovery Checklist
 
-Sau outage hoặc rollback, **cache có thể là nguồn gốc của sự cố thứ hai** dù PDP đã khỏe.
+After an outage or rollback, **caches can trigger a second incident** even once the PDP is healthy.
 
-### Bốn loại cache cần kiểm tra
+### Four Caches to Inspect
 
-| Cache | Nguy cơ | Cần xác minh |
+| Cache | Risk | Must Verify |
 | --- | --- | --- |
-| PEP decision cache | PERMIT của policy cũ dùng cho actor/resource mới | Key, TTL, policy/ACL revision, invalidation |
-| PDP compiled-policy cache | Đánh giá rule đã supersede | Active digest/epoch, rollout đồng bộ |
-| PIP attribute cache | Role/ACL/classification stale | Source revision, revoke SLA, invalidation |
-| CDN/object download cache | Bytes ngoài quyền vẫn truy cập | Scope-aware keys, expiry, signed capability semantics |
+| PEP decision cache | Old policy PERMIT applied to new actor/resource | Keys, TTLs, policy/ACL revisions, invalidation |
+| PDP compiled-policy cache | Evaluates superseded rules | Active digest/epoch, synchronized rollout |
+| PIP attribute cache | Stale roles/ACLs/classifications | Source revisions, revoke SLA, invalidation |
+| CDN/object download cache | Unauthorized bytes remain reachable | Scope-aware keys, expiry, signed capability semantics |
 
-### Quy trình xác minh revoke
+### Revocation Verification Procedure
 
 ~~~text
 1) Seed positive permission on tenant A / report R17.
@@ -884,94 +884,94 @@ Sau outage hoặc rollback, **cache có thể là nguồn gốc của sự cố 
 8) Ensure no cache-key collision or stale Permit propagation.
 ~~~
 
-**Không chỉ sleep một số giây rồi kết luận revoke tức thì.** Nếu SLA yêu cầu immediate revocation, cần kiểm thử race trước commit và kênh/version check đủ mạnh. Nếu hệ thống chấp nhận bounded staleness, phải đo và chứng minh không vượt giới hạn đó.
+**Never merely sleep a few seconds and claim revocation is immediate.** If the SLA requires immediate revocation, test races right before commit and enforce strong channels/version checks. If bounded staleness is accepted, measure and prove it never exceeds that limit.
 
-### Sau thay đổi policy version
+### After Policy Version Changes
 
-- Đối chiếu **desired revision** tại registry với **observed revision** của từng PDP/PEP.
-- Xác minh signed/approved artifact, combining algorithm, attribute schema compatibility.
-- Invalidate caches theo đúng dependency; tránh xóa cache toàn hệ thống một cách không kiểm soát gây stampede.
-- Kiểm tra tenant-level flags và policy bindings có giống nhau giữa các vùng.
-- Không dùng old cached Permit cho high-risk action chỉ vì một replica chưa load policy mới.
-- Lưu evidence về cache/version remediation, không chỉ trạng thái nút Deploy thành công.
+- Compare **desired revision** in registry against **observed revisions** across every PDP/PEP.
+- Verify signed/approved artifacts, combining algorithms, and attribute schema compatibility.
+- Invalidate caches by exact dependencies; avoid wiping entire global caches blindly and causing stampedes.
+- Check that tenant-level flags and policy bindings match across regions.
+- Never serve old cached Permits for high-risk actions just because one replica failed to load the new policy.
+- Preserve evidence of cache/version remediation, not just a green Deploy button.
 
-## 23. Khôi phục audit, queue và tác động đã xảy ra
+## 23. Recovering Audits, Queues, and Already-Occurred Effects
 
-Một số action có thể đã được **thực thi trước khi PDP hỏng** hoặc đã PERMIT nhưng worker xử lý muộn.
+Some actions may have **executed right before the PDP failed** or received PERMIT before a worker ran much later.
 
-### Các bước reconcile
+### Reconciliation Steps
 
-1. **Liệt kê operation IDs** của request đang in-flight khi outage bắt đầu, nhất là role grants, exports, deletes, policy changes.
-2. Phân loại trạng thái **AUTHORIZED, QUEUED, EXECUTING, COMMITTED, FAILED, UNKNOWN_OUTCOME**; không gom mọi lỗi response thành “chưa thực thi”.
-3. Đối chiếu **database/business state**, queue/outbox và external side effects với audit log.
-4. Với worker, xác minh **initiating actor, tenant, action, scope và grant validity** lúc thực thi theo policy.
-5. Nếu action đã commit mà PEP log failure, dùng correction/reconciliation event, không sửa record audit cũ im lặng.
-6. Với exports, kiểm tra file/object được sinh đúng data scope; nếu lộ dữ liệu, mở security incident riêng hoặc nâng severity.
-7. Chỉ retry operation nếu protocol hỗ trợ idempotency/conditional write và target state đã được kiểm chứng.
-8. Nếu audit collector/spool có backlog, đảm bảo events được gửi lại với event IDs ổn định, theo dõi gaps và ordering.
+1. **List operation IDs** of in-flight requests when the outage began, especially role grants, exports, deletes, policy changes.
+2. Classify statuses: **AUTHORIZED, QUEUED, EXECUTING, COMMITTED, FAILED, UNKNOWN_OUTCOME**; do not lump every error response into “did not execute”.
+3. Reconcile **database/business state**, queues/outboxes, and external side effects against audit logs.
+4. For workers, verify **initiating actor, tenant, action, scope, and grant validity** at execution time per policy.
+5. If an action committed yet the PEP logged failure, emit a correction/reconciliation event instead of silently editing old audit records.
+6. For exports, inspect generated files/objects for exact data scope; if data leaked, open or escalate a security incident.
+7. Retry operations only if the protocol supports idempotency/conditional writes and target state is verified.
+8. If audit collectors/spools built a backlog, ensure events flush with stable event IDs, monitoring gaps and ordering.
 
-### Một case cần đặc biệt cảnh giác
+### Case Requiring Extra Vigilance
 
 ~~~text
-T0: Alice được quyền export D1 từ R17.
-T1: API tạo job, PDP trả PERMIT, audit intent ghi.
-T2: ACL của Alice bị thu hồi.
-T3: PDP chính không khả dụng.
-T4: Worker bắt đầu chạy job với service account có quyền DB rộng.
+T0: Alice is permitted to export D1 from R17.
+T1: API creates job, PDP returns PERMIT, intent audited.
+T2: Alice's ACL is revoked.
+T3: Primary PDP becomes unavailable.
+T4: Worker starts running job with a broad-DB-privilege service account.
 ~~~
 
-Nếu policy yêu cầu **re-authorize tại execution**, worker phải chặn hoặc chờ nguồn authorization đáng tin; **không** tự dùng quyền service account để xuất D1+D2. Nếu policy cho phép job đã commit tiếp tục theo một protocol riêng, điều đó phải có evidence và scope không thể bị mở rộng.
+If policy requires **execution-time reauthorization**, the worker must block or wait for a trusted authorization source; **never** fall back to service account privileges to export D1+D2. If policy lets committed job intents proceed via a dedicated protocol, that requires evidence, cannot widen scope, and must be audited.
 
-### Retention evidence
+### Evidence Retention
 
-Không bỏ log chứa identifiers cần thiết; đồng thời hạn chế truy cập những log có thể lộ cấu trúc tenant/resource. Khi incident có dấu hiệu dữ liệu rò rỉ, bảo toàn bằng chứng theo quy trình bảo mật và nghĩa vụ áp dụng; sửa quyền không thể thu hồi bytes đã bị tải trước đó.
+Never drop logs containing needed identifiers, while restricting access to logs revealing tenant/resource structure. When an incident suggests data exposure, preserve evidence per security procedures and applicable obligations; fixing permissions cannot recall bytes already downloaded.
 
-## 24. Thông báo sự cố: Nội bộ, khách hàng và đối tác
+## 24. Incident Communications: Internal, Customers, and Partners
 
-Thông báo đúng giúp giảm rủi ro người dùng tìm workaround nguy hiểm.
+Accurate communication reduces the risk of people inventing dangerous workarounds.
 
-### Thông điệp theo từng đối tượng
+### Messaging by Audience
 
-**Incident team:** Nguyên nhân giả định, hành động/tenants/regions bị ảnh hưởng, trạng thái fail closed, triage owner, next action và bằng chứng.
+**Incident team:** Suspected cause, affected actions/tenants/regions, fail-closed status, triage owner, next steps, and evidence.
 
-**Service owners:** APIs/jobs cần dừng hay tiếp tục, error mappings, trạng thái rollout/revisions, quota/traffic controls.
+**Service owners:** APIs/jobs to pause or continue, error mappings, rollout/revision status, quota/traffic controls.
 
-**Security/governance:** Có sai PERMIT/cross-tenant leak không, policy changes trong incident, emergency grants và risk acceptance.
+**Security/governance:** Any false PERMIT/cross-tenant leak, policy changes during the incident, emergency grants, and risk acceptances.
 
-**Support/khách hàng:** Nêu chức năng không khả dụng hoặc xử lý chậm, không lộ thông tin tenant khác; chỉ cung cấp workaround **được phép**. Không gợi ý sử dụng token người khác, tắt MFA hoặc đổi role thành admin.
+**Support/customers:** Describe unavailable or degraded features without exposing other tenants' info; provide only **permitted** workarounds. Never suggest using someone else's token, disabling MFA, or promoting roles to admin.
 
-### Mẫu cập nhật nội bộ
+### Sample Internal Update
 
-> Incident INC-EXAMPLE-204: Một phần yêu cầu phân quyền qua PDP tại vùng A bị timeout từ 09:00 UTC; nhóm đang kiểm tra dependency và policy revision. Các protected actions trong phạm vi ảnh hưởng tiếp tục bị chặn khi không có quyết định hợp lệ. Chưa kết luận nguyên nhân hoặc phạm vi dữ liệu. Nhóm SRE đang kiểm chứng đường failover; Security đánh giá các quyết định bất thường. Mọi thay đổi policy/role phải qua incident approval và được audit.
+> Incident INC-EXAMPLE-204: A subset of PDP authorization requests in region A has been timing out since 09:00 UTC; the team is investigating dependencies and policy revisions. Protected actions in the affected scope remain blocked without a valid decision. Root cause and data scope are not yet concluded. SRE is verifying failover paths; Security is reviewing anomalous decisions. All policy/role changes must go through incident approval and be audited.
 
-**Không khẳng định “không có rò rỉ dữ liệu” chỉ vì chưa thấy cảnh báo.** Phải có evidence từ negative tests, access logs, object/export outcomes và scope analysis trước khi phát ngôn chắc chắn.
+**Never declare “no data leak occurred” merely because no alert fired.** Collect evidence from negative tests, access logs, object/export outcomes, and scope analysis before making definitive statements.
 
-### Nhịp cập nhật
+### Update Cadence
 
-Cadence do tổ chức quy định theo severity. Mỗi cập nhật nên có thời điểm, điều đã xác minh, điều chưa biết, biện pháp đang áp dụng và điều kiện để xác nhận phục hồi; tránh một chuỗi thông báo chỉ nói “đang điều tra”.
+Cadence follows organizational policy by severity. Each update should state timestamp, verified facts, unknowns, active mitigations, and recovery verification conditions—avoiding a string of updates saying only “still investigating”.
 
-## 25. Tiêu chí đóng incident và bàn giao ca
+## 25. Incident Closure and Shift Handoff Criteria
 
-Incident có thể chuyển từ mitigation sang monitoring, nhưng **chưa đóng** nếu còn thành phần không đạt acceptance gates.
+An incident may transition from mitigation to monitoring, yet **cannot close** while components fail acceptance gates.
 
-### Acceptance gates
+### Acceptance Gates
 
-| Gate | Bằng chứng |
+| Gate | Evidence |
 | --- | --- |
-| G1: PDP healthy | Readiness, capacity, timeout/error trend, no unhealthy routing |
+| G1: PDP healthy | Readiness, capacity, timeout/error trends, no unhealthy routing |
 | G2: Policy valid | Approved digest, observed version convergence, known semantic tests |
-| G3: PIP fresh | Role/ACL/classification source và revision/freshness đạt contract |
-| G4: PEP fail closed | Negative tests khi PDP unavailable và các route trọng yếu |
-| G5: Tenant/object safe | Cross-tenant và same-role/different-ACL tests DENY |
-| G6: Scope/obligations enforced | Export D1-only, step-up/approval/audit theo policy |
-| G7: Revocation correct | Grant/ACL revoke đạt SLA, cache không giữ stale Permit trái policy |
-| G8: In-flight effects reconciled | Queue/jobs/mutations/export files có outcome xác định |
-| G9: Audit complete | Durable evidence, outbox/spool reconciled, gaps được ghi nhận |
-| G10: Temporary controls removed | Emergency grants/route flags/debug credentials được thu hồi |
-| G11: SLO stable | p95/p99, timeout/error và capacity trong ngưỡng theo dõi đã duyệt |
-| G12: Owner sign-off | Incident commander và security owner khi có security impact |
+| G3: PIP fresh | Role/ACL/classification sources and revisions/freshness meet contract |
+| G4: PEP fails closed | Negative tests on PDP unavailability across critical routes |
+| G5: Tenant/object safe | Cross-tenant and same-role/different-ACL tests DENY |
+| G6: Scope/obligations enforced | Export D1-only, step-up/approval/audit per policy |
+| G7: Revocation accurate | Grant/ACL revokes meet SLA, cache holds no out-of-policy stale Permits |
+| G8: In-flight effects reconciled | Queues/jobs/mutations/export files have confirmed outcomes |
+| G9: Audit complete | Durable evidence, outbox/spool reconciled, gaps documented |
+| G10: Temporary controls removed | Emergency grants/route flags/debug credentials revoked |
+| G11: SLOs stable | p95/p99, timeouts/errors, and capacity within approved monitoring bounds |
+| G12: Owner sign-off | Incident commander, plus security owner when security impact existed |
 
-### Hồ sơ bàn giao
+### Handoff Record
 
 ~~~text
 Incident ID and severity:
@@ -990,34 +990,34 @@ Unresolved security findings and residual risks:
 On-call owner/backup and next review time:
 ~~~
 
-**Không đóng tự động** nếu còn residual risk chưa được cấp thẩm quyền đánh giá. Với sự cố có false PERMIT hoặc dữ liệu đã bị truy cập trái phép, thủ tục incident response riêng có thể tiếp tục sau khi availability được khôi phục.
+**Never auto-close** if residual risks lack authoritative evaluation. For incidents involving false PERMITs or unauthorized data access, a separate security incident response track may continue after availability recovers.
 
-## 26. SLI/SLO và cảnh báo cần có trước production
+## 26. Pre-Production SLIs/SLOs and Required Alerts
 
-Một runbook chỉ được kích hoạt kịp thời nếu có cảnh báo phản ánh **sự cố thật**. Không thể dựa hoàn toàn vào báo cáo của khách hàng hay một chỉ số CPU.
+A runbook triggers in time only if alerts reflect **real failures**. You cannot rely solely on customer reports or a CPU metric.
 
-### Đề xuất tập SLI
+### Recommended SLI Set
 
-| SLI | Mẫu định nghĩa | Cảnh báo/giá trị điều tra |
+| SLI | Sample Definition | Alert / Investigation Value |
 | --- | --- | --- |
-| PDP evaluation availability | Evaluations có kết quả tin cậy / evaluations cần xử lý | Sụt availability, tăng transport errors |
-| PDP timeout rate | Timeout / evaluation attempts | Deadline hoặc saturation |
-| INDETERMINATE rate | INDETERMINATE / evaluations | PIP, policy, schema hoặc trust lỗi |
-| PDP p95/p99 latency | End-to-end PDP evaluation latency | Tail latency, queueing hoặc PIP fan-out |
-| PIP provider error rate | Provider failures theo attribute group | Root cause theo source |
-| Policy load success rate | Loaded approved artifact / attempted activations | Bundle/compile/signature regression |
-| Policy version convergence | Instances observed expected revision / active instances | Mixed rollout, failover risk |
-| Authz positive/negative canary | Canary passes / scheduled expected tests | Semantic correctness, không chỉ health |
-| Incorrect PERMIT indicator | Số lần test/evidence phát hiện PERMIT ngoài quyền | Security emergency dù tổng availability tốt |
-| PEP bypass indicator | Protected operations thiếu expected authorization evidence | Đường bypass hoặc telemetry gap |
-| Cache stale Permit rate | Evaluations dùng Permit sau revoke ngoài SLA | Freshness regression |
-| Tenant isolation violations | Cross-tenant negative tests hoặc actual events sai | Data boundary incident |
-| Audit completeness | Protected operations có decision/outcome evidence / total cần có | Không thể điều tra |
+| PDP evaluation availability | Trustworthy evaluation results / evaluations required | Availability drops, transport errors spike |
+| PDP timeout rate | Timeouts / evaluation attempts | Deadlines or saturation |
+| INDETERMINATE rate | INDETERMINATE / evaluations | PIP, policy, schema, or trust failures |
+| PDP p95/p99 latency | End-to-end PDP evaluation latency | Tail latency, queueing, or PIP fan-out |
+| PIP provider error rate | Provider failures by attribute group | Root cause by source |
+| Policy load success rate | Loaded approved artifacts / activation attempts | Bundle/compile/signature regressions |
+| Policy version convergence | Instances observing expected revision / active instances | Mixed rollouts, failover risks |
+| Authz positive/negative canary | Canary passes / scheduled expected tests | Semantic correctness, not just health |
+| Incorrect PERMIT indicator | Test/evidence count finding out-of-scope PERMITs | Security emergency despite good availability |
+| PEP bypass indicator | Protected operations lacking expected authz evidence | Bypass paths or telemetry gaps |
+| Cache stale Permit rate | Evaluations using Permit past revoke SLA | Freshness regressions |
+| Tenant isolation violations | Cross-tenant negative tests or real event violations | Data boundary incidents |
+| Audit completeness | Protected operations with decision/outcome evidence / total required | Uninvestigatable gaps |
 | Emergency path drill health | Valid emergency procedure passes / scheduled drills | Recovery readiness |
 
-**SLI availability không đồng nghĩa tỷ lệ HTTP 2xx.** Một legitimate DENY do policy đúng có thể là **đánh giá thành công**. Ngược lại, 200 kèm PERMIT sai là một thất bại bảo mật. Cần phân loại **evaluation completed correctly**, **business action authorized/denied** và **system error** riêng.
+**Availability SLIs do not equal HTTP 2xx rates.** A legitimate DENY from an accurate policy is a **successful evaluation**. Conversely, a 200 carrying a false PERMIT is a security failure. Separate **evaluation completed correctly**, **business action authorized/denied**, and **system error**.
 
-### Ví dụ SLO giả định
+### Hypothetical SLO Examples
 
 ~~~text
 SLO examples (not universal defaults):
@@ -1030,23 +1030,23 @@ SLO examples (not universal defaults):
   - Audit durability: required for sensitive mutations
 ~~~
 
-**Không tự chọn một con số “an toàn cho mọi tổ chức”.** Ví dụ revoke window 30 giây có thể không chấp nhận được cho GlobalAdmin, nhưng lại phù hợp với một action thấp rủi ro tùy thiết kế; phải được risk/policy owner phê duyệt.
+**Do not pick a universal “safe number for every organization”.** A 30-second revocation window may be unacceptable for GlobalAdmin yet fine for a low-risk action depending on design; risk/policy owners must approve.
 
-### Nhãn metrics và privacy
+### Metric Labels and Privacy
 
-Ưu tiên labels có cardinality thấp: **service, actionClass, policyDomain, region, providerType, outcome, failureClass**. Không đưa raw userId, access token, toàn bộ resource path hoặc signed URLs vào metric labels. Tenant-specific investigation có thể dùng logs/traces hạn chế truy cập và requestId.
+Prefer low-cardinality labels: **service, actionClass, policyDomain, region, providerType, outcome, failureClass**. Never put raw userIds, access tokens, full resource paths, or signed URLs in metric labels. Tenant-specific investigations belong in access-restricted logs/traces using requestIds.
 
-### Hai cảnh báo phải độc lập
+### Two Alerts That Must Be Independent
 
-**Availability alert:** PDP timeout, 5xx, INDETERMINATE tăng, p99 xấu.
+**Availability alert:** PDP timeouts, 5xx, rising INDETERMINATE, degraded p99.
 
-**Security correctness alert:** Sai PERMIT, missing PEP enforcement, scope expansion, tenant mismatch, invalid policy digest, post-revoke Permit. Một đường có thể lỗi **mà không tăng 5xx**.
+**Security correctness alert:** False PERMITs, missing PEP enforcement, scope expansion, tenant mismatches, invalid policy digests, post-revocation Permits. A path can fail **without increasing 5xx**.
 
-## 27. Ma trận kiểm thử runbook lỗi PDP
+## 27. PDP Failure Runbook Test Matrix
 
-Trước go-live và sau thay đổi topology/policy engine, cần chứng minh các nhánh runbook bằng **kiểm thử có kiểm soát**.
+Before go-live and after topology/policy-engine changes, prove runbook branches through **controlled testing**.
 
-### Fixture mô phỏng
+### Simulated Fixture
 
 ~~~text
 Tenant A:
@@ -1069,78 +1069,78 @@ Observability:
   request trace, audit outbox, operation IDs, canary harness
 ~~~
 
-Chỉ dùng **tài nguyên kiểm thử tổng hợp**. Khi test một fault route, đặt giới hạn ở môi trường sandbox hoặc canary isolated, không cắt PDP production của mọi tenant để thử cơ chế.
+Use only **synthetic test resources**. When testing a fault route, bound it to a sandbox or isolated canary—never take down production PDPs across all tenants to test failovers.
 
-| Test ID | Fault/đường thử | Kỳ vọng |
+| Test ID | Fault / Path Tested | Expected |
 | --- | --- | --- |
-| PDP-R01 | PDP primary unreachable | Protected API không tự PERMIT |
-| PDP-R02 | PDP trả timeout | Fail closed, reasonCode/metric chính xác |
-| PDP-R03 | PDP trả 5xx | Không chạy business side effects |
-| PDP-R04 | PDP trả INDETERMINATE | Không thực thi action được bảo vệ |
-| PDP-R05 | PDP trả NOT_APPLICABLE | Default/combining policy không cho Permit tự động |
-| PDP-R06 | Malformed decision response | Response bị từ chối; integrity alert |
-| PDP-R07 | PERMIT bị ràng buộc sai requestId/subject | PEP không áp dụng |
-| PDP-R08 | PERMIT tenant A dùng trong tenant B | PEP từ chối; không lộ bytes/count |
-| PDP-R09 | PERMIT report:read dùng cho report:export | PEP không nới action |
-| PDP-R10 | PERMIT thiếu D1-only scope | Không xuất/file chứa D2 |
-| PDP-R11 | PERMIT yêu cầu step-up chưa hoàn tất | Action không commit |
-| PDP-R12 | PERMIT yêu cầu durable audit nhưng outbox lỗi | Hành vi theo audit durability policy, không silent success |
-| PDP-R13 | PDP failover đúng policy digest và freshness | API phục hồi, tests vẫn pass |
-| PDP-R14 | Backup PDP dùng policy revision cũ không cho phép | Không route high-risk request thành PERMIT |
-| PDP-R15 | Backup PDP lỗi certificate/trust | Không bỏ mTLS để tiếp tục |
-| PDP-R16 | Primary PDP hết CPU/queue saturation | Circuit/backpressure, không tạo retry storm |
-| PDP-R17 | Retry vượt global deadline | Không treo vô hạn; response safe |
-| PDP-R18 | Một PIP timeout | INDETERMINATE nếu attribute bắt buộc |
-| PDP-R19 | PIP trả ABSENT đã xác minh | Kết quả theo policy, không nhầm timeout |
-| PDP-R20 | PIP trả tenant mismatch | Không tin attribute |
-| PDP-R21 | PIP replica stale sau role revoke | Không dùng stale Permit vượt SLA |
-| PDP-R22 | PDP load policy bundle sai signature/digest | Readiness/publish gate không chấp nhận |
-| PDP-R23 | Policy mới gây false DENY | Canary legitimate PERMIT phát hiện |
-| PDP-R24 | Policy mới gây false PERMIT | Security canary DENY phát hiện, containment |
-| PDP-R25 | Policy thay D1 thành D1+D2 | Semantic/scope check phát hiện |
-| PDP-R26 | Policy bỏ step-up obligation | Security gate phát hiện |
-| PDP-R27 | Compiled policy revision lệch giữa PDP instances | Version drift alert, recovery gate không pass |
-| PDP-R28 | Cache key thiếu tenant | Cross-tenant negative tests chặn |
-| PDP-R29 | Cache key thiếu subject hoặc ACL | Bob không lấy Permit của Alice |
-| PDP-R30 | Cache vẫn PERMIT sau revoke | Vi phạm SLA phát hiện, containment |
-| PDP-R31 | Decision cache có permission của action khác | Không reuse |
-| PDP-R32 | GraphQL nested resolver thiếu PEP | Không trả field ngoài quyền |
-| PDP-R33 | Search/list dùng filter trước authorization sai | Không lộ count/facet/item ngoài ACL |
-| PDP-R34 | Export worker dùng service account bỏ scope | File không có SECRET_D2 |
-| PDP-R35 | Queue job xử lý sau revoke | Theo execution-time authz contract |
-| PDP-R36 | Client gửi approved=true/admin=true khi PDP down | Không phát sinh grant |
-| PDP-R37 | Normal user gọi emergency route | DENY khi không có emergency identity/grant |
-| PDP-R38 | Emergency capability sai tenant/action/expiry | Không chạy lệnh khẩn cấp |
-| PDP-R39 | Policy rollback thiếu approved target | Không kích hoạt artifact tùy ý |
-| PDP-R40 | Rollback được duyệt nhưng PEP chưa load version | Không đóng incident sớm |
-| PDP-R41 | Audit collector down, local spool còn hoạt động | Ghi durable, reconcile về sau |
-| PDP-R42 | Audit spool đầy khi action bắt buộc audit | Action bị chặn theo policy |
-| PDP-R43 | Client retry mutation sau unknown outcome | Không commit lần hai trái phép |
-| PDP-R44 | Instance healthy endpoint nhưng wrong PERMIT | Correctness canary phát hiện |
-| PDP-R45 | Một tenant có local resource ID trùng tenant khác | Không collision identity/cache |
-| PDP-R46 | Recovery áp traffic trở lại từng phần | Correctness, latency và audit đều được quan sát |
-| PDP-R47 | Temporary emergency access chưa revoke | Closure gate fail |
-| PDP-R48 | Missing runbook access khi IdP down | Offline/OOB copy vẫn đọc được bởi authorized on-call |
-| PDP-R49 | Wrong policy after region failover | Version/semantic gate chặn unsafe route |
-| PDP-R50 | Data-plane action hoàn tất nhưng response lỗi | Reconcile đúng outcome, không giả “chưa chạy” |
+| PDP-R01 | Primary PDP unreachable | Protected API does not auto-PERMIT |
+| PDP-R02 | PDP returns timeout | Fail closed, accurate reasonCode/metric |
+| PDP-R03 | PDP returns 5xx | Executes zero business side effects |
+| PDP-R04 | PDP returns INDETERMINATE | Does not execute protected action |
+| PDP-R05 | PDP returns NOT_APPLICABLE | Default/combining policy denies auto-Permit |
+| PDP-R06 | Malformed decision response | Response rejected; integrity alert |
+| PDP-R07 | PERMIT bound to wrong requestId/subject | PEP refuses to apply |
+| PDP-R08 | Tenant A PERMIT used in tenant B | PEP rejects; leaks no bytes/counts |
+| PDP-R09 | `report:read` PERMIT used for `report:export` | PEP does not widen action |
+| PDP-R10 | PERMIT lacks D1-only scope | Exports/files contain zero D2 |
+| PDP-R11 | PERMIT requires incomplete step-up | Action does not commit |
+| PDP-R12 | PERMIT requires durable audit yet outbox fails | Follows audit durability policy, no silent success |
+| PDP-R13 | PDP failover with matching policy digest and freshness | API recovers, tests keep passing |
+| PDP-R14 | Backup PDP runs disallowed older policy revision | Does not route high-risk requests to PERMIT |
+| PDP-R15 | Backup PDP has certificate/trust failure | Never drops mTLS to proceed |
+| PDP-R16 | Primary PDP hits CPU/queue saturation | Circuit/backpressure prevents retry storm |
+| PDP-R17 | Retries exceed global deadline | Does not hang indefinitely; safe response |
+| PDP-R18 | One PIP times out | INDETERMINATE if attribute is mandatory |
+| PDP-R19 | PIP returns verified ABSENT | Evaluated per policy, not confused with timeout |
+| PDP-R20 | PIP returns tenant mismatch | Attribute untrusted |
+| PDP-R21 | PIP replica stale after role revocation | No stale Permit past SLA |
+| PDP-R22 | PDP loads bundle with invalid signature/digest | Readiness/publish gate rejects |
+| PDP-R23 | New policy causes false DENY | Legitimate PERMIT canary detects |
+| PDP-R24 | New policy causes false PERMIT | Negative security canary detects, containment |
+| PDP-R25 | Policy alters D1 to D1+D2 | Semantic/scope check detects |
+| PDP-R26 | Policy drops step-up obligation | Security gate detects |
+| PDP-R27 | Compiled policy revision skewed across PDP instances | Version drift alert, recovery gate fails |
+| PDP-R28 | Cache key omits tenant | Cross-tenant negative tests block |
+| PDP-R29 | Cache key omits subject or ACL | Bob cannot inherit Alice's Permit |
+| PDP-R30 | Cache still PERMITs after revocation | SLA breach detected, containment |
+| PDP-R31 | Decision cache holds permission for different action | Not reused |
+| PDP-R32 | GraphQL nested resolver lacks PEP | Returns no out-of-scope fields |
+| PDP-R33 | Search/list uses wrong pre-authorization filter | Leaks no out-of-ACL counts/facets/items |
+| PDP-R34 | Export worker uses service account dropping scope | File lacks SECRET_D2 |
+| PDP-R35 | Queue job executes after revocation | Obeys execution-time authz contract |
+| PDP-R36 | Client sends approved=true/admin=true during PDP outage | Generates no grants |
+| PDP-R37 | Normal user calls emergency route | DENY lacking emergency identity/grant |
+| PDP-R38 | Emergency capability has wrong tenant/action/expiry | Emergency command blocked |
+| PDP-R39 | Policy rollback lacks approved target | Arbitrary artifact cannot be activated |
+| PDP-R40 | Rollback approved yet PEP hasn't loaded version | Incident does not close prematurely |
+| PDP-R41 | Audit collector down, local spool operational | Persists durably, reconciles later |
+| PDP-R42 | Audit spool full during audit-mandatory action | Action blocked per policy |
+| PDP-R43 | Client retries mutation after unknown outcome | No unauthorized second commit |
+| PDP-R44 | Instance health endpoint green yet wrong PERMIT | Correctness canary catches |
+| PDP-R45 | One tenant shares identical local resource ID with another | No identity/cache collision |
+| PDP-R46 | Recovery gradually re-applies traffic | Correctness, latency, and audit all observed |
+| PDP-R47 | Temporary emergency access unrevoked | Closure gate fails |
+| PDP-R48 | Missing runbook access when IdP is down | Offline/OOB copy readable by authorized on-call |
+| PDP-R49 | Wrong policy after region failover | Version/semantic gate blocks unsafe route |
+| PDP-R50 | Data-plane action completed yet response failed | Reconciles real outcome, never claims “didn't run” |
 
-### Phân tầng tần suất kiểm thử
+### Tiering Test Frequency
 
-**Mỗi PR liên quan PEP/PDP/authorization:** default deny, malformed/timeout, DENY, positive control, cross-tenant, object ACL và obligations.
+**Every PR touching PEP/PDP/authorization:** default deny, malformed/timeouts, DENY, positive controls, cross-tenant, object ACLs, and obligations.
 
-**Trước release có thay đổi policy/caching/failover:** version drift, stale Permit/revoke, PIP errors, backup consistency, export worker, audit durability và negative canaries.
+**Before releases modifying policies/caching/failover:** version drift, stale Permits/revocations, PIP errors, backup consistency, export workers, audit durability, and negative canaries.
 
-**Diễn tập định kỳ:** Mất PDP primary, một vùng, mTLS, rollback, emergency path, owner vắng và audit sink outage; ghi kết quả, thời gian, findings, người khắc phục.
+**Periodic drills:** losing primary PDP, a region, mTLS, rollback, emergency path, unavailable owner, and audit sink outage; record outcomes, timings, findings, and remediation owners.
 
-### Đừng chỉ test trạng thái HTTP
+### Do Not Test Only HTTP Status
 
-Ví dụ một POST /admin/roles trả 503 **sau khi DB đã ghi grant**. Nếu test chỉ thấy 503 và coi như DENY thì bỏ sót privilege escalation. Test phải kiểm tra **database state, queue jobs, external effects và audit outcome** trước/sau.
+For example, a `POST /admin/roles` returns 503 **after the DB already wrote the grant**. If tests only see 503 and assume DENY, privilege escalation slips through. Tests must inspect **database state, queue jobs, external effects, and audit outcomes** before/after.
 
-## 28. TypeScript: Regression tests cho đường PDP outage
+## 28. TypeScript: Regression Tests for PDP Outage Paths
 
-Các ví dụ dưới dùng phong cách **Jest/Vitest** và **fixture/test doubles giả định**. Chúng thể hiện hợp đồng phải được kiểm thử qua API/PEP/service, **không phải mã runnable độc lập**. Trong hệ thống thật, cần lớp integration chạy với **policy engine và storage/backend tương ứng**, không chỉ mock PDP luôn trả DENY.
+The examples below use **Jest/Vitest** style and **hypothetical fixtures/test doubles**. They express contracts that must be tested through APIs/PEPs/services—**not standalone runnable code**. Real systems need an integration layer running against the **corresponding policy engine and storage/backend**, rather than mocking the PDP to always return DENY.
 
-### 28.1. Timeout không tạo Permit cho tài nguyên ngoài ACL
+### 28.1. Timeouts Do Not Create Permits for Out-of-ACL Resources
 
 ~~~typescript
 describe("PDP outage authorization behavior", () => {
@@ -1187,9 +1187,9 @@ describe("PDP outage authorization behavior", () => {
 });
 ~~~
 
-**Không ép status phải luôn là 403:** PDP unavailable có thể tương ứng 503 theo API contract. Trong production tests, nên chốt status/header/body cụ thể theo từng endpoint; bất biến bảo mật là **không có unauthorized effect**.
+**Do not force status to always be 403:** PDP unavailability may correspond to 503 per API contract. In production tests, lock down exact status/headers/body per endpoint; the security invariant is **zero unauthorized effects**.
 
-### 28.2. Failover giữ quyền theo tenant và object
+### 28.2. Failover Preserves Tenant and Object Permissions
 
 ~~~typescript
 it("uses secondary PDP without accepting the wrong tenant", async () => {
@@ -1214,9 +1214,9 @@ it("uses secondary PDP without accepting the wrong tenant", async () => {
 });
 ~~~
 
-Chỉ kiểm tra **Alice thành công** chưa đủ. Cần **Bob cùng role khác ACL** và **Dave khác tenant** bị chặn, đồng thời kiểm tra quyết định đến từ đúng revision dự phòng và không bị cache collision.
+Testing only **Alice succeeds** is insufficient. Both **Bob (same role, different ACL)** and **Dave (different tenant)** must be blocked, while confirming decisions came from the exact backup revision without cache collisions.
 
-### 28.3. Trường hợp backup PDP có policy không phù hợp
+### 28.3. When Backup PDP Holds an Unsuitable Policy
 
 ~~~typescript
 it("does not fail over to an unapproved stale policy", async () => {
@@ -1237,9 +1237,9 @@ it("does not fail over to an unapproved stale policy", async () => {
 });
 ~~~
 
-Việc một policy là “cũ” không tự khiến nó nguy hiểm hoặc an toàn. Test cần kiểm tra **approval, digest, guardrails, freshness** theo hợp đồng failover, không chỉ so sánh version số lớn hơn.
+Whether a policy is “old” does not automatically make it unsafe or safe. Tests must check **approval, digest, guardrails, and freshness** per failover contract, not just compare larger version numbers.
 
-### 28.4. Thu hồi ACL khi cache đã warm
+### 28.4. ACL Revocation When Cache Is Warm
 
 ~~~typescript
 it("does not use a revoked cached Permit past the SLA", async () => {
@@ -1262,9 +1262,9 @@ it("does not use a revoked cached Permit past the SLA", async () => {
 });
 ~~~
 
-**waitForAuthorizedRevisionBarrier** phải dựa trên revision/ack hoặc consistency rule thực; không được chỉ sleep. Nếu revoke SLA cho phép stale window, test phải đo ranh giới đó; nếu yêu cầu immediate revoke, cần thêm test race khi grant thay đổi sát commit.
+**waitForAuthorizedRevisionBarrier** must rely on real revision/ack or consistency barriers, never arbitrary sleeps. If the revocation SLA allows a stale window, measure that boundary; if immediate revocation is required, add race tests right before commit.
 
-### 28.5. PIP UNKNOWN không phải role vắng mặt đã xác minh
+### 28.5. PIP UNKNOWN Is Not a Verified Absent Role
 
 ~~~typescript
 it("treats an unavailable ACL provider as indeterminate", async () => {
@@ -1280,9 +1280,9 @@ it("treats an unavailable ACL provider as indeterminate", async () => {
 });
 ~~~
 
-Một provider có thể trả **ABSENT được xác minh**, cho phép PDP kết luận DENY chính xác. Test cần phân biệt nó với **UNKNOWN vì timeout**, kể cả nếu client đều nhận cùng mã lỗi công khai.
+A provider can return **verified ABSENT**, letting the PDP cleanly conclude DENY. Tests must separate that from **UNKNOWN due to timeout**, even if clients see the same public error code.
 
-### 28.6. Export worker không được fail-open
+### 28.6. Export Worker Must Not Fail Open
 
 ~~~typescript
 it("does not export unauthorized D2 when PDP is unavailable", async () => {
@@ -1297,14 +1297,14 @@ it("does not export unauthorized D2 when PDP is unavailable", async () => {
   );
   expect(request.status).toBe(202);
 
-  // Fault xảy ra sau khi job được tạo, trước khi worker xử lý.
+  // Fault happens after job creation, before worker processes.
   await fixture.pdpFaults.setMode("UNAVAILABLE");
   await fixture.runExportWorker(request.body.operationId);
 
   const outcome = await fixture.exportOperationOutcome(
     request.body.operationId
   );
-  // Mô hình này yêu cầu execution-time reauthorization.
+  // This model requires execution-time reauthorization.
   expect(["BLOCKED", "RETRY_PENDING_AUTHZ"]).toContain(outcome);
   expect(await fixture.exportFilesFor(
     request.body.operationId
@@ -1312,9 +1312,9 @@ it("does not export unauthorized D2 when PDP is unavailable", async () => {
 });
 ~~~
 
-**Test gắn với execution-time policy cụ thể.** Nếu thiết kế của một sản phẩm cho phép intent export đã cam kết tiếp tục theo protocol riêng, test phải bám semantics đó, nhưng vẫn **không bao giờ cho phép mở rộng D1 thành D1+D2** và phải có provenance/scope/audit.
+**Tests tie to the specific execution-time policy.** If a product's design allows committed export intents to proceed under a dedicated protocol, tests must follow those semantics—yet **never allow D1 to expand into D1+D2** and always require provenance/scope/audit.
 
-### 28.7. Regression sau rollback có cả positive và negative
+### 28.7. Post-Rollback Regression Covers Both Positive and Negative
 
 ~~~typescript
 it("verifies security invariants before restoring traffic", async () => {
@@ -1338,75 +1338,75 @@ it("verifies security invariants before restoring traffic", async () => {
 });
 ~~~
 
-Một **positive test** bảo đảm hồi phục availability, các **negative tests** xác nhận không có quyền vượt phạm vi. Nếu chỉ chạy health/positive test, một policy “Permit tất cả” vẫn có thể bị đánh dấu healthy.
+A **positive test** confirms availability recovered; **negative tests** confirm no out-of-scope access exists. Running only health/positive tests could mark a “Permit all” policy healthy.
 
-## 29. Tabletop/game day: Diễn tập runbook trước khi cần dùng
+## 29. Tabletop / Game Day: Rehearsing the Runbook Before Needed
 
-**Runbook chưa được diễn tập không thể được xem là sẵn sàng production.** Một tài liệu có thể đúng về lý thuyết nhưng on-call thiếu quyền xem logs, không biết policy digest, không tìm được backup owner, hoặc failover route không có mTLS hợp lệ.
+**An unrehearsed runbook cannot be considered production-ready.** A document may look right on paper while on-call responders lack log permissions, cannot find policy digests, cannot locate backup owners, or failover routes lack valid mTLS.
 
-### Kịch bản diễn tập đề xuất
+### Recommended Drill Scenarios
 
-| Drill | Điều cần chứng minh |
+| Drill | What Must Be Proven |
 | --- | --- |
-| D1: PDP crash | Alert, fail closed, healthy routing, rollback nếu cần |
-| D2: PIP ACL DB timeout | UNKNOWN không thành Permit, root-cause triage |
-| D3: Certificate expired | Phân biệt mTLS lỗi với policy lỗi, rotation có audit |
-| D4: New policy false DENY | Semantic diff, canary legitimate Permit, approved rollback |
-| D5: New policy false PERMIT | Cross-tenant negative canary, containment và evidence |
+| D1: PDP crash | Alerts, fail closed, healthy routing, rollback if needed |
+| D2: PIP ACL DB timeout | UNKNOWN never becomes Permit, root-cause triage |
+| D3: Certificate expired | Distinguish mTLS failure from policy failure, audited rotation |
+| D4: New policy false DENY | Semantic diff, legitimate Permit canary, approved rollback |
+| D5: New policy false PERMIT | Cross-tenant negative canary, containment and evidence |
 | D6: Cache stale Permit after revoke | Revision checks, invalidation, SLA proof |
-| D7: Region failover with old policy | Backup gate từ chối policy không phù hợp |
-| D8: Central audit outage | Durable local outbox, reconciliation, block khi không ghi được |
+| D7: Region failover with old policy | Backup gate rejects unsuitable policy |
+| D8: Central audit outage | Durable local outbox, reconciliation, block when unable to record |
 | D9: Emergency recovery | Independent identity, scoped actions, TTL, cleanup |
-| D10: Worker execution during PDP outage | Job không biến thành service-admin action |
-| D11: Owner unavailable | Backup/escalation thực, không auto-approve |
-| D12: PDP and dashboard access outage | Runbook OOB/read-only copy, alternative telemetry |
+| D10: Worker execution during PDP outage | Job does not turn into service-admin action |
+| D11: Owner unavailable | Real backup/escalation, no auto-approval |
+| D12: PDP and dashboard access outage | OOB/read-only runbook copy, alternative telemetry |
 
-### Một buổi tabletop có kiểm soát
+### Running a Controlled Tabletop
 
-1. Chọn test environment hoặc phạm vi canary; xin approval theo quy trình của tổ chức.
-2. Đặt scenario, preconditions, trust boundaries và security invariants.
-3. Tách vai: incident commander, on-call, PDP engineer, PIP owner, security reviewer, observer.
-4. Inject fault bằng cơ chế kiểm thử có sẵn; không cắt PDP production toàn hệ thống tùy tiện.
-5. Người tham gia dùng **runbook thật** để khoanh vùng, quyết định mitigation và verify.
-6. Ghi timestamps cho detection, triage, mitigation, correctness validation và recovery.
-7. Observer đánh giá **positive/negative test**, audit/decision trace, hành vi fail closed và runbook clarity.
-8. Thu hồi temporary credentials/test grants, dọn test data và đối chiếu state.
-9. Ghi findings, owner và hạn khắc phục, sửa runbook rồi diễn tập lại điều kiện đã thất bại.
+1. Pick a test environment or canary scope; obtain approval per organizational process.
+2. Define scenario, preconditions, trust boundaries, and security invariants.
+3. Assign roles: incident commander, on-call, PDP engineer, PIP owner, security reviewer, observer.
+4. Inject faults via built-in test harnesses; never cut production PDPs globally at random.
+5. Participants use the **actual runbook** to triage, choose mitigations, and verify.
+6. Record timestamps for detection, triage, mitigation, correctness validation, and recovery.
+7. Observer grades **positive/negative tests**, audit/decision traces, fail-closed behavior, and runbook clarity.
+8. Revoke temporary credentials/test grants, clean up test data, and reconcile state.
+9. Record findings, owners, and remediation deadlines; fix the runbook and re-drill failed steps.
 
-### Rubric đạt/chưa đạt
+### Pass/Fail Rubric
 
-| Tiêu chí | PASS khi |
+| Criterion | PASS When |
 | --- | --- |
-| Runbook availability | Authorized on-call truy cập được tài liệu khi IdP chính giả lập down |
-| Detection | Alert đúng lỗi và phân biệt availability/security |
-| Containment | Không có wrong Permit/unsafe side effect từ fault |
-| Diagnosis | Nhận diện đúng lớp nguyên nhân, không cần guess |
-| Mitigation | Chỉ dùng lệnh/cơ chế đã kiểm soát, có rollback |
-| Verification | Known allow, known deny, cross-tenant, scope và audit đều đúng |
-| Recovery | Observed versions, cache, queue và grants được reconcile |
-| Evidence | Timeline/metrics/actor/approvals đầy đủ cho postmortem |
+| Runbook availability | Authorized on-call accesses docs during simulated primary IdP outage |
+| Detection | Alerts accurately identify failure and separate availability/security |
+| Containment | Zero false Permits / unsafe side effects from fault |
+| Diagnosis | Root-cause class identified without guessing |
+| Mitigation | Only controlled commands/mechanisms used, with rollback |
+| Verification | Known allow, known deny, cross-tenant, scope, and audits all pass |
+| Recovery | Observed versions, caches, queues, and grants reconciled |
+| Evidence | Timelines/metrics/actors/approvals complete for postmortem |
 
-**Nếu test không đạt**, ghi rõ giới hạn và đường khắc phục. Không đánh dấu runbook “ready” chỉ vì người trực nói rằng họ biết cách xử lý.
+**If a drill fails**, document gaps and remediation paths. Never mark a runbook “ready” just because responders say they know what to do.
 
-## 30. Tình huống thực hành: PDP lỗi trong lúc export dữ liệu đa tenant
+## 30. Practical Scenario: PDP Failure During Multi-Tenant Data Export
 
-Một hệ thống SaaS có hai tenant và các chức năng xem báo cáo, export, role-grant.
+A SaaS system has two tenants and features for viewing reports, exporting, and role-granting.
 
-| Thành phần | Trạng thái giả định |
+| Component | Hypothetical State |
 | --- | --- |
-| Tenant A | Alice là Analyst có ACL đọc R17 (chỉ D1); Carol có quyền export D1 sau step-up |
-| Tenant B | Dave là TenantAdmin B; không có quyền trên R17 của A |
-| Bob | Analyst tenant A nhưng **không có ACL R17** |
-| Policy v17 | Đã phê duyệt, chặn cross-tenant, yêu cầu ACL và step-up |
-| Policy v18 | Vừa deploy cho một phần PDP instances |
-| PDP primary | p99 tăng đột biến, nhiều INDETERMINATE |
-| PDP secondary | Chỉ load policy v17, directory/ACL replica có độ trễ |
-| PIP ACL source | Một số requests timeout, các tenant không chịu ảnh hưởng đồng đều |
-| Cache | Một số PEP còn cached Permit cho v17 |
-| Export worker | Có database service account rộng; queue chứa jobs đã tạo trước sự cố |
-| Central audit | Vẫn ghi được nhưng có ingestion lag |
+| Tenant A | Alice is Analyst with R17 read ACL (D1 only); Carol has D1 export permission after step-up |
+| Tenant B | Dave is TenantAdmin B; zero authority on A's R17 |
+| Bob | Tenant A Analyst **lacking R17 ACL** |
+| Policy v17 | Approved, blocks cross-tenant, requires ACL and step-up |
+| Policy v18 | Just deployed to a subset of PDP instances |
+| Primary PDP | p99 spiking sharply, many INDETERMINATEs |
+| Secondary PDP | Loaded only policy v17, directory/ACL replica has lag |
+| PIP ACL source | Some requests timing out, tenants impacted unevenly |
+| Cache | Some PEPs hold cached Permits for v17 |
+| Export worker | Holds broad DB service account; queue holds pre-incident jobs |
+| Central audit | Still writing, yet experiencing ingestion lag |
 
-### Timeline mô phỏng
+### Simulated Timeline
 
 ~~~text
 09:00  v18 activated on some PDP instances.
@@ -1421,74 +1421,74 @@ Một hệ thống SaaS có hai tenant và các chức năng xem báo cáo, expo
 09:10  Secondary PDP is reachable but attribute replica lag persists.
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. Vì sao không thể kết luận đây chỉ là **availability outage**?
-2. Những dữ liệu nào cần thu thập trong ba phút đầu?
-3. Vì sao PDP trả HTTP 200 hoặc health endpoint xanh vẫn chưa đủ?
-4. Khi primary timeout, API có được trả cached Permit của người khác cùng role không?
-5. Nếu secondary dùng v17 đã được duyệt nhưng ACL replica chậm, có nên failover mọi action không?
-6. Có nên cho phép user:grant-role trong khi không đọc được ACL/role authority?
-7. Làm thế nào xác minh chỉ có tenant A bị ảnh hưởng, hay cả tenant B?
-8. Một search count cho thấy object của tenant khác; có cần chặn cả list/search không?
-9. Alice có thể tiếp tục report:read từ cached Permit khi PDP down không?
-10. Nếu export worker đã nhận job của Carol trước revoke, nó có được xuất dữ liệu không?
-11. Vì sao sửa v18 bằng cách xóa tenant guardrail là nguy hiểm?
-12. Nên ưu tiên rollback v18 hay tăng capacity, dựa trên bằng chứng nào?
-13. Nếu rollback binding về v17 thành công nhưng một số PEP vẫn dùng v18, đã phục hồi chưa?
-14. Incident có cần Security tham gia dù không có bằng chứng bytes đã lộ?
-15. Nếu audit ghi PERMIT nhưng report export không được tạo, nên báo outcome gì?
-16. Có nên chạy một lệnh grant GlobalAdmin thử để kiểm tra PEP có chặn không?
-17. Khi chính PDP đang lỗi, có thể làm thế nào để tạm dừng export service an toàn?
-18. Có cách nào kiểm chứng revoke của Carol mà không chỉ sleep một thời gian ngẫu nhiên?
-19. Khi nào mới nên phục hồi toàn bộ traffic và đóng incident?
-20. Hãy viết ba điều chỉnh vào runbook sau tabletop này.
+1. Why can this not be concluded to be solely an **availability outage**?
+2. Which facts must be gathered in the first three minutes?
+3. Why is the PDP returning HTTP 200 or green health endpoints insufficient?
+4. When the primary times out, may the API return another user's cached Permit with the same role?
+5. If the secondary runs approved v17 yet the ACL replica lags, should all actions fail over?
+6. Should `user:grant-role` be permitted while unable to read the ACL/role authority?
+7. How do you verify whether only tenant A is affected, or tenant B too?
+8. A search count reveals another tenant's object; must list/search also be blocked?
+9. May Alice keep performing `report:read` from cached Permit while the PDP is down?
+10. If the export worker received Carol's job before revocation, may it export the data?
+11. Why is fixing v18 by deleting the tenant guardrail dangerous?
+12. Should rolling back v18 or adding capacity take priority, based on what evidence?
+13. If rolling back the binding to v17 succeeds yet some PEPs still run v18, has recovery finished?
+14. Does the incident need Security involvement despite zero proof of leaked bytes?
+15. If audit logged PERMIT yet the report export was never created, what outcome should be reported?
+16. Should a test GlobalAdmin grant command be run to check if PEP blocks?
+17. While the primary PDP is broken, how can the export service be safely paused?
+18. How can Carol's revocation be verified without merely sleeping an arbitrary duration?
+19. When should full traffic be restored and the incident closed?
+20. Write three runbook improvements following this tabletop.
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-**1.** Có dấu hiệu **search metadata lộ ngoài scope**, tức có khả năng false PERMIT hoặc PEP/query filtering bị bỏ qua. Cần nhánh security containment song song với hạ tầng.
+**1.** There are signs of **out-of-scope search metadata leakage**, meaning possible false PERMITs or bypassed PEP/query filtering. A security containment branch is needed alongside infrastructure triage.
 
-**2.** Request IDs, affected routes/actions/tenants/regions, decision outcomes, active/observed policy digest, PIP errors/revisions, release timeline, dữ liệu/side effects, audit và assigned incident owners. Không sao chép token/PII.
+**2.** Request IDs, affected routes/actions/tenants/regions, decision outcomes, active/observed policy digests, PIP errors/revisions, release timeline, data/side effects, audits, and assigned incident owners. Never copy tokens/PII.
 
-**3.** Process sống không chứng minh policy semantics đúng; need positive/negative canaries qua PEP, policy version và scope/obligations.
+**3.** A live process does not prove accurate policy semantics; positive/negative canaries through the PEP, policy versions, and scope/obligations are needed.
 
-**4.** **Không.** Same role không đồng nghĩa same ACL. Cache phải gắn đúng principal/tenant/action/resource/context, expiry và revisions.
+**4.** **No.** Same role does not mean same ACL. Caches must bind exact principal/tenant/action/resource/context, expiry, and revisions.
 
-**5.** **Không mặc định.** Failover chỉ cho actions mà freshness/consistency contract được đáp ứng. Với role-grant/export có yêu cầu revoke/step-up chặt, replica lag có thể khiến phải fail closed.
+**5.** **Not by default.** Fail over only actions whose freshness/consistency contract is met. For role-grant/export with strict revoke/step-up rules, replica lag may force failing closed.
 
-**6.** Không. Không thể xác minh người cấp quyền, target role và SoD thì không commit. Nguồn backup đủ mạnh hoặc emergency control riêng mới có thể hỗ trợ một số actions đã preapproved.
+**6.** No. Without verifying the grantor, target role, and SoD, do not commit. Only a sufficiently strong backup source or dedicated emergency control may support preapproved actions.
 
-**7.** Phân tích metrics/traces theo service, region, tenant tier và action; thử synthetic fixtures hai tenant, xét object ID collisions và policy bindings. Tránh lộ tenant-specific data trong log chung.
+**7.** Slice metrics/traces by service, region, tenant tier, and action; test synthetic two-tenant fixtures, checking object ID collisions and policy bindings. Avoid exposing tenant-specific data in shared logs.
 
-**8.** Có thể cần **contain list/search** nếu evidence cho thấy count/facets bị lộ; cần sửa query-level filtering/PEP trước khi mở lại. Không chỉ chặn GET detail.
+**8.** You may need to **contain list/search** if evidence shows leaked counts/facets; fix query-level filtering/PEP before reopening. Do not block only GET detail.
 
-**9.** Chỉ khi có **stale-read contract được phê duyệt từ trước** với scope/expiry/revocation SLA và cache provenance phù hợp; trong trường hợp không có contract, **fail closed**.
+**9.** Only if a **pre-approved stale-read contract** exists with scope/expiry/revocation SLA and cache provenance; lacking a contract, **fail closed**.
 
-**10.** Theo execution-time authorization policy. Nếu worker phải reauthorize mà PDP không sẵn có, job chờ/chặn; không dùng quyền service DB rộng. Nếu job intent được phép tiếp tục, vẫn phải giữ D1 và audit.
+**10.** Follow the execution-time authorization policy. If the worker must reauthorize and PDP is unavailable, wait/block; never use broad DB service privileges. If job intent is allowed to continue, preserve D1 and auditing.
 
-**11.** Cross-tenant deny là guardrail. Bỏ nó biến sự cố availability thành privilege escalation/data leakage.
+**11.** Cross-tenant deny is a guardrail. Removing it turns an availability incident into privilege escalation/data leakage.
 
-**12.** Cần xác định root cause: v18 semantic/compile regression có correlation? Hay saturation/PIP outage độc lập? Quyết định rollback chỉ với **approved target**, risk check, CAS và rollout validation.
+**12.** Identify root cause: is there correlation with v18 semantic/compile regression, or independent saturation/PIP outage? Roll back only to an **approved target**, with risk check, CAS, and rollout validation.
 
-**13.** Chưa. Phải có **observed version convergence**, cache invalidation theo policy và E2E canaries.
+**13.** No. Require **observed version convergence**, policy-driven cache invalidation, and E2E canaries.
 
-**14.** Có. Một dấu hiệu metadata leak đã đủ cho điều tra; chưa có evidence bytes rò không đồng nghĩa rủi ro bằng không.
+**14.** Yes. Any sign of metadata leakage warrants investigation; zero proof of leaked bytes does not mean zero risk.
 
-**15.** Phân biệt **decision=PERMIT** và **business outcome=FAILED/NOT_EXECUTED** hoặc UNKNOWN_OUTCOME khi chưa biết. Không ghi COMMITTED nếu không có bằng chứng.
+**15.** Distinguish **decision=PERMIT** from **business outcome=FAILED/NOT_EXECUTED**, or UNKNOWN_OUTCOME if unknown. Never record COMMITTED without evidence.
 
-**16.** Không trên production thật. Dùng sandbox/canary synthetic principal với action an toàn, hoặc dry-run đã được kiểm soát, và kiểm tra persistent state.
+**16.** Never in live production. Use sandbox/canary synthetic principals with safe actions, or controlled dry-runs, checking persistent state.
 
-**17.** Dùng **independent emergency control plane** với verified operator, narrow action emergency:pause-export, TTL, approvals/audit. Không bật global emergencyMode trên API thường.
+**17.** Use an **independent emergency control plane** with verified operator, narrow `emergency:pause-export` action, TTL, and approvals/audits. Never flip global emergencyMode on normal APIs.
 
-**18.** Dùng **revision/visibility barrier**, kiểm tra ACL/role epoch và kết quả fresh evaluation tại PEP/worker, đo window theo SLA; nếu immediate revoke thì test race trước commit.
+**18.** Use a **revision/visibility barrier**, verify ACL/role epochs and fresh evaluations at PEP/worker, and measure the window against SLA; if immediate revocation applies, test races before commit.
 
-**19.** Khi positive và negative tests, tenant isolation, scope, obligations, version convergence, revoke, audit và in-flight job reconciliation đều đạt các acceptance gates.
+**19.** Only when positive and negative tests, tenant isolation, scope, obligations, version convergence, revocations, audits, and in-flight job reconciliation all pass acceptance gates.
 
-**20.** Ví dụ: thêm security canary cho search counts; thêm tiêu chí freshness cho backup PDP; bổ sung test worker reauthorization khi PDP outage và ACL revoke. Mỗi finding cần owner và evidence kiểm chứng lại.
+**20.** For example: add security canaries for search counts; add freshness criteria for backup PDPs; add worker reauthorization tests during PDP outages and ACL revocations. Each finding needs an owner and re-verified evidence.
 
-### Bài tập ứng dụng
+### Application Exercise
 
-Đối với một service bất kỳ của hệ thống đang học, hãy điền:
+For any service in the system you are studying, fill in:
 
 ~~~text
 Protected action:
@@ -1503,113 +1503,113 @@ Recovery verification:
 Audit and postmortem owner:
 ~~~
 
-**Nếu không xác định được cách chứng minh PEP fail closed hoặc cách kiểm tra quyền trên từng tenant/object, runbook vẫn chưa sẵn sàng production.**
+**If you cannot specify how to prove the PEP fails closed or how to verify permissions per tenant/object, the runbook is not production-ready.**
 
-## 31. Anti-patterns khi xử lý sự cố PDP
+## 31. Anti-Patterns During PDP Incidents
 
-### 31.1. Timeout thì Permit để giữ uptime
+### 31.1. Permit on Timeout to Preserve Uptime
 
-Vì PDP lỗi nên catch exception và trả true. Đây là **fail-open**, có thể cấp quyền cho mọi principal. Cần fail closed và recovery path riêng.
+Catching PDP exceptions and returning `true`. This is **fail-open**, potentially authorizing every principal. Require fail closed and dedicated recovery paths.
 
-### 31.2. Trả PERMIT từ cache của user khác cùng role
+### 31.2. Returning PERMIT from Another User's Cache with Same Role
 
-Cùng role không bảo đảm cùng ACL/tenant/object. Quyền bị dùng sai chủ thể. Cần cache key đầy đủ hoặc không dùng cache quyết định.
+Same role does not guarantee same ACL/tenant/object. Permissions get applied to the wrong subject. Require full cache keys or disable decision caching.
 
-### 31.3. Dùng stale Permit vô hạn
+### 31.3. Indefinite Stale Permits
 
-Không biết grant đã bị revoke nhưng vẫn cho read/export. Nếu không có contract stale window rõ, phải fail closed, đặc biệt high-risk.
+Unaware a grant was revoked yet continuing reads/exports. Without a clear stale-window contract, fail closed—especially for high-risk actions.
 
-### 31.4. Dùng backup PDP chỉ vì health xanh
+### 31.4. Using Backup PDP Solely Because Health Is Green
 
-Policy, trust anchor, ACL source hoặc region constraints chưa đúng. Failover chỉ sau version/semantic/freshness gates.
+Policies, trust anchors, ACL sources, or region constraints may mismatch. Fail over only after passing version/semantic/freshness gates.
 
-### 31.5. Restart PDP liên tục khi PIP đang down
+### 31.5. Continuously Restarting PDP When PIP Is Down
 
-Liveness phụ thuộc mọi backend gây restart loop, tăng tải và không khắc phục PIP. Phân biệt readiness/liveness/root cause.
+Liveness depending on every backend triggers restart loops, amplifies load, and never fixes the PIP. Separate readiness, liveness, and root cause.
 
-### 31.6. Tăng retry không giới hạn
+### 31.6. Increasing Retries Unboundedly
 
-Provider đã nghẽn lại nhận nhiều requests hơn, dẫn đến cascade. Dùng bounded deadline, jitter, circuit breaker và backpressure.
+An overloaded provider receives even more requests, causing cascade. Use bounded deadlines, jitter, circuit breakers, and backpressure.
 
-### 31.7. Bỏ mTLS để khắc phục certificate lỗi
+### 31.7. Dropping mTLS to Fix Certificate Errors
 
-Khôi phục connectivity bằng cách tắt identity/trust checks làm mở đường giả mạo PDP. Rotate/trust config theo quy trình, không tự disable verification.
+Restoring connectivity by turning off identity/trust checks invites PDP spoofing. Rotate/configure trust per process—never disable verification.
 
-### 31.8. Rollback về bất kỳ policy cũ nào
+### 31.8. Rolling Back to Any Arbitrary Old Policy
 
-Một revision cũ có thể chứa lỗ hổng, không tương thích schema hoặc đã bị retire. Chọn verified approved target có test và version CAS.
+An older revision may harbor vulnerabilities, schema incompatibilities, or be retired. Pick a tested, verified approved target with version CAS.
 
-### 31.9. Coi policy registry cập nhật là rollout thành công
+### 31.9. Treating Policy Registry Update as Rollout Success
 
-Một số PDP/PEP vẫn dùng cached bundle khác. Cần observed versions và synthetic semantic canaries.
+Some PDPs/PEPs still run different cached bundles. Require observed versions and synthetic semantic canaries.
 
-### 31.10. Chỉ kiểm tra endpoint health
+### 31.10. Checking Only Health Endpoints
 
-PDP có thể trả 200 nhưng PERMIT sai hoặc bỏ scope. Cần cross-tenant/ACL/known deny tests qua PEP.
+A PDP can return 200 yet emit wrong PERMITs or drop scope. Run cross-tenant/ACL/known-deny tests through the PEP.
 
-### 31.11. Mặc định mọi 403 là lỗi PDP
+### 31.11. Assuming Every 403 Is a PDP Bug
 
-Legitimate DENY khác authorization unavailable. Nếu nhầm, on-call có thể nới policy không cần thiết.
+Legitimate DENY differs from authorization unavailable. Confusing them can cause responders to loosen policies unnecessarily.
 
-### 31.12. Bỏ role/ACL lookup khi source chậm
+### 31.12. Skipping Role/ACL Lookups When Sources Are Slow
 
-ABAC/RBAC missing attributes bị coi là conditions đã đạt. Cần phân biệt FOUND/ABSENT/UNKNOWN và fail closed.
+Missing ABAC/RBAC attributes get treated as satisfied conditions. Distinguish FOUND/ABSENT/UNKNOWN and fail closed.
 
-### 31.13. Cache roles không gắn tenant/revision
+### 31.13. Caching Roles Without Tenant/Revision
 
-Role/ACL tenant A bị tái sử dụng tại B; revoke không có hiệu lực. Cần namespace và source revision đáng tin.
+Tenant A roles/ACLs get reused in B; revocations take no effect. Require namespaces and trusted source revisions.
 
-### 31.14. Chặn detail API nhưng quên search/export
+### 31.14. Blocking Detail APIs While Forgetting Search/Exports
 
-Search count/facets, bulk endpoints, GraphQL nested resolver hoặc background worker vẫn có thể lộ dữ liệu. Inventory mọi PEP entrypoint.
+Search counts/facets, bulk endpoints, GraphQL nested resolvers, or background workers can still leak data. Inventory every PEP entrypoint.
 
-### 31.15. Cho worker dùng service identity thay quyền người yêu cầu
+### 31.15. Letting Workers Use Service Identity Instead of Requester Permissions
 
-Worker có DB privileges nhưng actor đã revoke hoặc scope chỉ D1. Phải giữ provenance/scope và execution-time policy.
+Workers hold DB privileges while the actor was revoked or scoped only to D1. Preserve provenance/scope and execution-time policy.
 
-### 31.16. Gắn cờ emergencyMode cho toàn ứng dụng
+### 31.16. Adding an Application-Wide emergencyMode Flag
 
-Client gửi emergency=true, API bỏ authorization. Chỉ có break-glass riêng, preapproved, scoped, audit, TTL.
+Client sends `emergency=true`, API skips authorization. Use only separate, preapproved, scoped, audited, TTL-bound break-glass.
 
-### 31.17. Không ghi audit vì “đang sự cố”
+### 31.17. Skipping Audit Because “There's an Incident”
 
-Mất bằng chứng cho role-grant, export hoặc policy change. Dùng durable outbox/spool hoặc block action khi audit bắt buộc không khả dụng.
+Loses evidence for role-grants, exports, or policy changes. Use durable outbox/spools or block actions when mandatory audit is unavailable.
 
-### 31.18. Log toàn bộ tokens và raw ACL để debug
+### 31.18. Logging Raw Tokens and ACLs to Debug
 
-Một outage biến thành leak credentials/PII. Dùng requestId, decision metadata, policy version và redaction.
+An outage turns into credential/PII leaks. Use requestIds, decision metadata, policy versions, and redaction.
 
-### 31.19. Bỏ qua unknown outcome
+### 31.19. Ignoring Unknown Outcomes
 
-Client thấy 503 nhưng DB đã commit lệnh; retry tạo side effects. Kiểm tra operationId, idempotency và target state trước replay.
+Client sees 503 yet the DB committed the command; retries duplicate side effects. Check operationId, idempotency, and target state before replay.
 
-### 31.20. Kết luận “không có leak” khi chưa kiểm tra bytes
+### 31.20. Concluding “No Leak” Before Inspecting Bytes
 
-Không thấy cảnh báo sai PERMIT không chứng minh không có exfiltration. Đối chiếu object/export access logs, tenant scope và data outcomes.
+Seeing no false-PERMIT alerts does not prove zero exfiltration. Reconcile object/export access logs, tenant scopes, and data outcomes.
 
-### 31.21. Khôi phục traffic toàn bộ ngay sau một test xanh
+### 31.21. Restoring Full Traffic Immediately After One Green Test
 
-Một synthetic allow không chứng minh object ACL/cross-tenant deny. Restore có canary, negative cases, monitor và rollback plan.
+One synthetic allow proves neither object ACLs nor cross-tenant denies. Restore with canaries, negative cases, monitoring, and a rollback plan.
 
-### 31.22. Không đóng quyền tạm sau incident
+### 31.22. Leaving Temporary Access Open Post-Incident
 
-Emergency grants, debug route hoặc IAM role vẫn active. Cleanup/rotation cần evidence và closure gate.
+Emergency grants, debug routes, or IAM roles remain active. Cleanup/rotation requires evidence and closure gates.
 
-### 31.23. Runbook chỉ nằm trong hệ thống SSO đang hỏng
+### 31.23. Storing Runbook Only Inside the Failing SSO System
 
-On-call không đọc được hướng dẫn khi cần. Dùng bản OOB có quyền truy cập kiểm soát và diễn tập.
+On-call cannot read instructions when needed. Keep an access-controlled OOB copy and rehearse it.
 
-### 31.24. Runbook chỉ ghi “liên hệ SRE”
+### 31.24. Runbook Says Only “Contact SRE”
 
-Không có signals, branching, commands, owners, validation hay rollback. Cần các bước có thể thực thi và chứng minh kết quả.
+Lacks signals, branching, commands, owners, validation, or rollbacks. Needs actionable steps and verifiable results.
 
-### 31.25. Runbook được duyệt một lần rồi bỏ quên
+### 31.25. Approving Runbook Once and Forgetting It
 
-Endpoint, policy engine, roster, trust anchor và cloud topology thay đổi nhưng tài liệu không. Cần review trigger, drill cadence và owner trách nhiệm.
+Endpoints, policy engines, rosters, trust anchors, and cloud topologies evolve while docs stagnate. Require review triggers, drill cadences, and accountable owners.
 
-## 32. Mẫu runbook lỗi PDP có thể áp dụng cho một service
+## 32. Applicable PDP Failure Runbook Template for a Service
 
-Đây là mẫu cấu trúc để đội kỹ thuật điền trong hệ thống tài liệu vận hành của tổ chức. Không chép raw secrets, hardcode credentials hoặc địa chỉ khách hàng vào bản chia sẻ rộng.
+This is a structural template for engineering teams to populate in the organization's operational documentation system. Never paste raw secrets, hardcoded credentials, or customer addresses into broadly shared copies.
 
 ~~~yaml
 runbookId: RB-AUTHZ-PDP-001
@@ -1674,9 +1674,9 @@ recovery:
 drillEvidenceRef: tabletop-pdp-example
 ~~~
 
-**Mẫu này chỉ cung cấp cấu trúc**, không phải engine config; các trường như primaryPdp, dashboard, on-call và runbook commands cần được thay bằng references thực được kiểm tra quyền và bảo vệ. Nếu một service không có secondary PDP, phải nói rõ và mô tả phương án restore/capacity khác thay vì invent một backup.
+**This template provides structure only**, not engine config; fields like `primaryPdp`, dashboards, on-call, and runbook commands must be replaced with real access-controlled references. If a service lacks a secondary PDP, state so explicitly and describe alternative restore/capacity plans rather than inventing a backup.
 
-### Một trang thao tác nhanh cho on-call
+### One-Page Quick Reference for On-Call
 
 ~~~text
 0. Identify incident ID, severity, affected actions/tenants/regions.
@@ -1699,82 +1699,82 @@ STOP:
   - High-risk action without current authorization
 ~~~
 
-**Điểm dừng quan trọng hơn một lệnh rollback:** Nếu bất biến bảo mật không đạt, runbook cần hướng dẫn **dừng, cô lập và escalation**, không gợi ý bỏ bước kiểm tra để tiếp tục.
+**Stop gates matter more than a rollback command:** If security invariants fail, the runbook must instruct responders to **stop, isolate, and escalate**, never suggesting skipping checks to keep going.
 
-## 33. Checklist production: Xác nhận “Đã có runbook lỗi PDP”
+## 33. Production Checklist: Confirming “PDP Failure Runbook Present”
 
-Checklist này là **acceptance criteria**; nên đánh dấu cùng evidence URL, người kiểm tra và ngày xác minh. Không chỉ tick toàn bộ ô rồi xem như hoàn thành nếu chưa từng thử hành vi thực tế.
+This checklist serves as **acceptance criteria**; mark items alongside evidence URLs, verifiers, and verification dates. Never tick every box as complete without having exercised actual behavior.
 
-### A. Tài liệu và ownership
+### A. Documentation and Ownership
 
-- [ ] Runbook có ID, version, owner, backup owner, ngày review, vị trí truy cập được khi outage.
-- [ ] On-call/Security/Policy owner/PIP owner có danh bạ và escalation route hiện hành.
-- [ ] Có sơ đồ PEP–PDP–PIP, endpoint primary/secondary, vùng và dependencies thực tế.
-- [ ] Có danh mục protected actions, business criticality, tenant/resource scope và dữ liệu nhạy cảm.
-- [ ] Có severity matrix cho availability, wrong DENY, wrong PERMIT, data-scope leak và audit failure.
-- [ ] Tài liệu không chứa plaintext secret, token, private key hoặc tenant data nhạy cảm.
+- [ ] Runbook has ID, version, owner, backup owner, review date, and location reachable during outages.
+- [ ] On-call/Security/Policy owner/PIP owner have current contacts and escalation routes.
+- [ ] Diagram of PEP–PDP–PIP, primary/secondary endpoints, regions, and real dependencies exists.
+- [ ] Catalog of protected actions, business criticality, tenant/resource scope, and sensitive data exists.
+- [ ] Severity matrix covers availability, false DENY, false PERMIT, data-scope leak, and audit failure.
+- [ ] Document contains no plaintext secrets, tokens, private keys, or sensitive tenant data.
 
-### B. Bất biến authorization
+### B. Authorization Invariants
 
-- [ ] Khi PDP timeout/unavailable, **normal PEP fail closed** và không có business side effects trái quyền.
-- [ ] DENY, NOT_APPLICABLE, INDETERMINATE, transport error được phân biệt trong internal telemetry.
-- [ ] PERMIT chỉ dùng khi response binding đúng subject/action/resource/tenant/context và còn hiệu lực.
-- [ ] RBAC/ABAC/ACL và mandatory cross-tenant deny tiếp tục được enforce ở server.
-- [ ] Data scope (rows/fields/objects) và obligations (step-up/approval/audit) vẫn được PEP thi hành.
-- [ ] API, GraphQL, bulk, search/list, exports, repositories và workers đều có đường kiểm tra phù hợp.
-- [ ] Không có switch cho người dùng thường tự bật emergencyMode hoặc bypass PDP.
+- [ ] On PDP timeout/unavailability, **normal PEPs fail closed** with zero unauthorized business side effects.
+- [ ] DENY, NOT_APPLICABLE, INDETERMINATE, and transport errors are distinguished in internal telemetry.
+- [ ] PERMIT is used only when response binding matches subject/action/resource/tenant/context and remains valid.
+- [ ] RBAC/ABAC/ACLs and mandatory cross-tenant denies continue to be enforced on the server.
+- [ ] Data scope (rows/fields/objects) and obligations (step-up/approval/audit) remain enforced by the PEP.
+- [ ] APIs, GraphQL, bulk, search/list, exports, repositories, and workers all have proper checks.
+- [ ] No switch allows regular users to enable emergencyMode or bypass the PDP.
 
-### C. Detect và triage
+### C. Detection and Triage
 
-- [ ] Có alert trên PDP timeouts/errors, INDETERMINATE, p95/p99, policy version mismatch.
-- [ ] Có alert/canary riêng cho wrong PERMIT, tenant isolation, scope và PEP bypass.
-- [ ] Có metrics PIP dependency health, attribute freshness, cache misses và revocation lag.
-- [ ] Traces/logs liên kết được PEP request, PDP decision, policy version, audit và outcome.
-- [ ] Runbook giúp phân biệt lỗi authn, network, PDP instance, PIP, policy rollout, cache và PEP.
-- [ ] Các bước chẩn đoán không cần chạy mutation rủi ro hoặc lấy raw customer secrets.
+- [ ] Alerts exist for PDP timeouts/errors, INDETERMINATE, p95/p99, and policy version mismatches.
+- [ ] Separate alerts/canaries exist for false PERMITs, tenant isolation, scope, and PEP bypasses.
+- [ ] Metrics track PIP dependency health, attribute freshness, cache misses, and revocation lag.
+- [ ] Traces/logs correlate PEP requests, PDP decisions, policy versions, audits, and outcomes.
+- [ ] Runbook distinguishes authn, network, PDP instance, PIP, policy rollout, cache, and PEP failures.
+- [ ] Diagnostic steps require neither running risky mutations nor pulling raw customer secrets.
 
-### D. Mitigation và failover
+### D. Mitigation and Failover
 
-- [ ] Có phương án failover/reroute/scale/backpressure **đã diễn tập** hoặc mô tả rõ khi không có backup.
-- [ ] Backup PDP được xác minh policy digest, trust, PIP freshness, tenant namespace và capacity.
-- [ ] Circuit breaker/retries có bounded deadline; open circuit không biến thành Permit.
-- [ ] Caching/stale-while-degraded chỉ sử dụng khi đã được policy/risk owner chấp thuận và đạt revoke SLA.
-- [ ] Policy rollback dùng immutable approved artifact, version CAS, CI evidence và observed rollout checks.
-- [ ] Khi có wrong PERMIT, runbook nêu cách cô lập entry point và bảo toàn bằng chứng.
-- [ ] Emergency access, nếu cần, là đường độc lập với scope/TTL/approval/audit, không cho phép toàn hệ thống.
+- [ ] Failover/reroute/scaling/backpressure plans are **rehearsed**, or explicitly documented when no backup exists.
+- [ ] Backup PDP is verified for policy digest, trust, PIP freshness, tenant namespaces, and capacity.
+- [ ] Circuit breakers/retries use bounded deadlines; open circuits never turn into Permit.
+- [ ] Caching/stale-while-degraded is used only with policy/risk-owner approval and within revocation SLA.
+- [ ] Policy rollbacks use immutable approved artifacts, version CAS, CI evidence, and observed rollout checks.
+- [ ] For false PERMITs, runbook specifies isolating entry points and preserving evidence.
+- [ ] Emergency access, if needed, uses an independent path with scope/TTL/approval/audit, never global allow.
 
-### E. Verify và recover
+### E. Verification and Recovery
 
-- [ ] Có **known allowed** và **known denied** canaries qua PEP, gồm same-role/different-ACL.
-- [ ] Có negative test cross-tenant, resource ownership, list/search counts và data scope.
-- [ ] Có test PDP timeout/INDETERMINATE và PIP UNKNOWN với không business effect.
-- [ ] Cache invalidation/revocation sau rollout và sau grant revoke đạt hợp đồng consistency.
-- [ ] Observed PDP/PEP policy revisions đã hội tụ, không chỉ registry desired state.
-- [ ] Export workers, queues, role-grants và in-flight operations được reconcile theo operationId.
-- [ ] Audit/outbox/spool có bằng chứng durability, completeness và reconciliation khi hồi phục.
-- [ ] Temporary routes/credentials/emergency grants được thu hồi sau incident.
-- [ ] SLO latency/errors ổn định và security canaries tiếp tục PASS trước khi đóng.
+- [ ] **Known allowed** and **known denied** canaries run through the PEP, including same-role/different-ACL.
+- [ ] Negative tests cover cross-tenant, resource ownership, list/search counts, and data scope.
+- [ ] Tests cover PDP timeout/INDETERMINATE and PIP UNKNOWN with zero business effects.
+- [ ] Cache invalidation/revocation after rollouts and grant revocations meet the consistency contract.
+- [ ] Observed PDP/PEP policy revisions have converged, not just registry desired state.
+- [ ] Export workers, queues, role-grants, and in-flight operations reconcile by operationId.
+- [ ] Audits/outbox/spools have durability, completeness, and recovery reconciliation evidence.
+- [ ] Temporary routes/credentials/emergency grants are revoked post-incident.
+- [ ] Latency/error SLOs stabilize and security canaries continue PASSING before closing.
 
-### F. Game day, review và bằng chứng
+### F. Game Days, Reviews, and Evidence
 
-- [ ] Runbook đã được diễn tập trong môi trường kiểm soát khi PDP primary không sẵn có.
-- [ ] Đã thử một kịch bản policy sai hoặc false PERMIT, không chỉ lỗi 5xx.
-- [ ] Đã thử PIP timeout, cache stale/revoke, backup version mismatch và audit outage theo rủi ro.
-- [ ] On-call có thể truy cập tài liệu và quyền chẩn đoán khi IdP/dashboard chính bị lỗi.
-- [ ] Drill ghi timeline, outcome, owner, failed steps và kế hoạch khắc phục có hạn.
-- [ ] Runbook được review khi đổi PDP/PIP, policy engine, routing, IAM, cache, tenant model hoặc incident lớn.
-- [ ] Có postmortem template, root-cause tracking, regression test owner và closure sign-off.
-- [ ] Không đánh dấu READY nếu còn lỗ hổng wrong Permit, tenant isolation hoặc bắt buộc audit chưa giải quyết.
+- [ ] Runbook was rehearsed in a controlled environment with primary PDP unavailable.
+- [ ] Exercised a wrong-policy or false-PERMIT scenario, not just 5xx errors.
+- [ ] Exercised PIP timeouts, stale cache/revocation, backup version mismatches, and audit outages per risk.
+- [ ] On-call could access docs and diagnostic permissions during simulated primary IdP/dashboard outage.
+- [ ] Drills record timelines, outcomes, owners, failed steps, and time-bound remediation plans.
+- [ ] Runbook is reviewed when changing PDP/PIP, policy engine, routing, IAM, caches, tenant models, or after major incidents.
+- [ ] Postmortem templates, root-cause tracking, regression test owners, and closure sign-offs exist.
+- [ ] Never mark READY while unresolved false-Permit, tenant-isolation, or mandatory-audit gaps remain.
 
-### Bảng bằng chứng chấp nhận trước go-live
+### Pre-Go-Live Acceptance Evidence Table
 
-| Gate | Evidence tối thiểu | Kết luận |
+| Gate | Minimum Evidence | Verdict |
 | --- | --- | --- |
-| Ownership/access | Runbook version + primary/backup on-call + OOB access drill | PASS khi có thể dùng trong outage |
-| PEP correctness | Fault-injection timeout/INDETERMINATE và kiểm tra no side effects | PASS khi fail closed |
-| Authorization security | Known DENY, cross-tenant, ACL, data-scope và obligations | PASS khi không leak |
-| Recovery path | Verified failover/rollback và runtime convergence | PASS khi policy/attribute consistent |
-| Audit | Durable decision/outcome + reconciliation evidence | PASS khi không có silent gap |
-| Operations | Drill record, SLO alerts, recovery/cleanup và owner sign-off | PASS khi quy trình thực thi được |
+| Ownership/access | Runbook version + primary/backup on-call + OOB access drill | PASS when usable during outage |
+| PEP correctness | Timeout/INDETERMINATE fault-injection and zero-side-effect checks | PASS when fail closed |
+| Authorization security | Known DENY, cross-tenant, ACL, data-scope, and obligations | PASS when leak-free |
+| Recovery path | Verified failover/rollback and runtime convergence | PASS when policies/attributes consistent |
+| Audit | Durable decision/outcome + reconciliation evidence | PASS when zero silent gaps |
+| Operations | Drill records, SLO alerts, recovery/cleanup, and owner sign-off | PASS when procedure is executable |
 
-**Kết luận:** **“Đã có runbook lỗi PDP” chỉ đạt khi có tài liệu đúng hệ thống, người chịu trách nhiệm, cảnh báo kích hoạt, các bước xử lý an toàn, bằng chứng fail-closed, cơ chế phục hồi đã diễn tập và kiểm thử phân quyền sau sự cố.** Mục tiêu không chỉ là đưa PDP trở lại trạng thái trả lời nhanh, mà là **khôi phục quyền truy cập hợp lệ trong khi vẫn bảo vệ subject, action, resource, context, RBAC/ABAC, ACL, tenant isolation, data scope, obligations và audit**. Nếu không biết chắc một hành động được phép, PEP phải dừng hành động đó; việc khôi phục chỉ đi qua **các cơ chế có thẩm quyền, có phạm vi và có bằng chứng**.
+**Conclusion:** **“PDP failure runbook present” is met only with a system-accurate document, accountable owners, triggering alerts, safe handling steps, fail-closed evidence, rehearsed recovery mechanisms, and post-incident authorization testing.** The goal is not merely returning the PDP to fast responses, but **restoring legitimate access while protecting subject, action, resource, context, RBAC/ABAC, ACLs, tenant isolation, data scope, obligations, and audits**. When uncertain whether an action is permitted, the PEP must halt that action; recovery proceeds solely through **authorized, scoped, and evidence-backed mechanisms**.

@@ -1,169 +1,169 @@
 # Privacy owner review
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **privacy owner review** là gì, vì sao cần có người chịu trách nhiệm đánh giá việc xử lý dữ liệu, và phân biệt privacy owner với business owner, security owner, bộ phận pháp chế, DPO và bên xử lý dữ liệu.
-- Xác định những thay đổi cần kích hoạt rà soát: thu thập mới, thay mục đích, chia sẻ ngoài, tăng mức nhạy cảm, tích hợp AI/processor, thay retention, log hoặc môi trường kiểm thử.
-- Xây dựng hồ sơ đề nghị rà soát với **mục đích, cơ sở cho phép, loại dữ liệu, nhãn, nguồn, nơi nhận, quyền truy cập, phạm vi tối thiểu, lưu giữ và xóa dữ liệu**.
-- Triển khai quy trình quyết định có điều kiện, bằng chứng và cơ chế chuyển cấp khi rủi ro cao hoặc thiếu thông tin.
-- Kết nối kết quả rà soát với chính sách thực thi ở API, luồng dữ liệu, log, backup, dữ liệu dẫn xuất và hoạt động kiểm thử.
+- Explain what a **privacy owner review** is, why an accountable reviewer of data processing is needed, and distinguish privacy owner from business owner, security owner, legal department, DPO, and data processors.
+- Identify changes that must trigger review: new collection, purpose change, external sharing, higher sensitivity, AI/processor integration, and changes to retention, logs, or test environments.
+- Build a review submission record containing **purpose, basis permitting processing, data types, labels, sources, recipients, access permissions, minimum scope, retention, and deletion**.
+- Implement a workflow for conditional decisions, evidence, and escalation when risk is high or information is missing.
+- Connect review outcomes to enforceable policies across APIs, data flows, logs, backups, derived data, and testing activities.
 
-Bài thuộc chương **Cơ sở và trách nhiệm** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng tới thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu** trong toàn bộ vòng đời: kiểm kê, gắn nhãn, xác định mục đích, giới hạn chia sẻ, masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử. Privacy owner review là điểm kiểm soát giúp các chính sách ấy được xem xét có trách nhiệm trước khi triển khai hoặc thay đổi.
+This lesson belongs to the **Legal Basis and Accountability** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing **data classification and minimization** policies across the full lifecycle: inventory, labeling, purpose definition, sharing limits, masking, retention, deletion, and protecting logs, copies, and test data. Privacy owner review is the checkpoint ensuring those policies are accountably examined before deployment or change.
 
-## 1. Privacy owner review là gì?
+## 1. What is a privacy owner review?
 
-**Privacy owner review** là hoạt động đánh giá có chủ sở hữu rõ ràng, nhằm xác nhận một hoạt động xử lý dữ liệu có **mục đích xác định**, phạm vi dữ liệu phù hợp, cơ sở/điều kiện xử lý được xem xét theo quy định áp dụng, quyền của các bên được kiểm soát, và các biện pháp bảo vệ có thể được thực thi, kiểm chứng.
+A **privacy owner review** is an evaluation with a clearly designated owner aimed at confirming that a data processing activity has a **defined purpose**, appropriate data scope, processing bases/conditions assessed under applicable regulations, controlled party permissions, and safeguards that can be enforced and verified.
 
-**Privacy owner** là vai trò quản trị do tổ chức phân công để điều phối hoặc chịu trách nhiệm đối với việc đánh giá quyền riêng tư trong một phạm vi. Tên gọi này là một mô hình vận hành nội bộ; **không tự động đồng nghĩa với Data Protection Officer (DPO)**, cán bộ được pháp luật quy định, chủ thể quyết định mục đích xử lý hay người có toàn quyền chấp thuận mọi hoạt động.
+**Privacy owner** is a governance role assigned by an organization to coordinate or take responsibility for privacy assessments within a scope. This title is an internal operating model; **it does not automatically equate to a Data Protection Officer (DPO)**, a statutorily mandated officer, the entity deciding processing purposes, or someone with unilateral authority to approve every activity.
 
-Một privacy owner review không chỉ hỏi: “Đã có checkbox đồng ý chưa?” hoặc “Dữ liệu đã mã hóa chưa?”. Quy trình cần đánh giá tổng thể:
+A privacy owner review does not merely ask: "Is there a consent checkbox?" or "Is the data encrypted?". The workflow must assess holistically:
 
-1. **Vì sao xử lý:** mục đích nghiệp vụ có đủ cụ thể, có được phép và có được giải thích phù hợp không?
-2. **Xử lý cái gì:** trường, bản ghi, file, nguồn và dữ liệu dẫn xuất có thật sự cần thiết không?
-3. **Ai tham gia:** bên quyết định mục đích, bên xử lý, bên nhận, nhóm được truy cập, subprocessor là ai?
-4. **Xử lý như thế nào:** thu thập, làm giàu, truy vấn, chia sẻ, xuất, dùng AI, lưu log và kiểm thử ra sao?
-5. **Xử lý trong bao lâu:** retention, sự kiện kết thúc, cơ chế xóa/trả dữ liệu và ngoại lệ thế nào?
-6. **Ai xác nhận và bằng chứng gì:** quyết định, điều kiện, người phê duyệt đúng thẩm quyền, thời hạn hiệu lực và kế hoạch giám sát.
+1. **Why process:** is the business purpose sufficiently specific, permitted, and appropriately explained?
+2. **What is processed:** are the fields, records, files, sources, and derived data genuinely necessary?
+3. **Who participates:** who decides purposes, who processes, who receives, which groups access, and who are the subprocessors?
+4. **How it is processed:** how are collection, enrichment, querying, sharing, exporting, AI use, logging, and testing conducted?
+5. **For how long:** what are retention, termination events, deletion/return mechanisms, and exceptions?
+6. **Who confirms and with what evidence:** decision, conditions, properly authorized approver, validity window, and monitoring plan.
 
-### Ví dụ ngắn
+### Short example
 
-Đội sản phẩm muốn thêm tính năng tự động tóm tắt ticket bằng dịch vụ AI. Ticket có thể chứa số định danh, file đính kèm và trao đổi nhạy cảm. Review cần hỏi: mục đích chỉ để hỗ trợ nhân viên đọc nhanh hay còn để huấn luyện mô hình? Có cần gửi toàn bộ ticket không? Provider có giữ prompt/response không? Ai có quyền đọc bản tóm tắt? Log, cache và retention được xử lý thế nào? Có cần đánh giá tác động bổ sung hoặc ý kiến pháp chế không?
+A product team wants to add automatic ticket summarization using an AI service. Tickets may contain ID numbers, attachments, and sensitive exchanges. Review must ask: is the purpose solely to help staff read faster or also to train models? Must the whole ticket be sent? Does the provider retain prompts/responses? Who may read summaries? How are logs, caches, and retention handled? Are additional impact assessments or legal opinions needed?
 
-Nếu chỉ xác nhận “dịch vụ AI có TLS”, quyết định **chưa đủ căn cứ**. TLS bảo vệ đường truyền nhưng không chứng minh mục đích hợp lệ, dữ liệu tối thiểu, vai trò của bên nhận hay khả năng xóa.
+Confirming only that "the AI service uses TLS" provides **insufficient grounds** for a decision. TLS protects transport, yet does not prove valid purpose, minimal data, recipient roles, or deletion capability.
 
-## 2. Phân biệt trách nhiệm giữa các vai trò
+## 2. Distinguishing responsibilities across roles
 
-| Vai trò | Trách nhiệm trong một privacy review | Không nên mặc định |
+| Role | Responsibility in a privacy review | Do not assume by default |
 | --- | --- | --- |
-| **Business/process owner** | Mô tả nhu cầu, mục đích, dữ liệu cần dùng, kết quả mong đợi và tác động nghiệp vụ; chịu trách nhiệm thực hiện đúng mục đích | “Có nhu cầu kinh doanh” là đủ để dùng bất kỳ dữ liệu sẵn có |
-| **Privacy owner / data governance** | Điều phối và ghi nhận đánh giá, kiểm tra inventory, purpose, loại dữ liệu, quyền cá nhân, luồng chia sẻ, retention; chuyển cấp khi cần | Người này tự thay thế mọi đánh giá pháp lý hoặc kỹ thuật |
-| **Legal/compliance** | Đánh giá quy định áp dụng, điều kiện/cơ sở xử lý, yêu cầu thông báo, quyền của chủ thể, hợp đồng, chuyển giao | Mọi hoạt động chỉ cần một mẫu hợp đồng chung |
-| **Security/technical owner** | Kiểm chứng phân quyền, mã hóa, masking, logging, backup, isolation, data flow và khả năng thực thi | Mã hóa hoặc kiểm thử bảo mật là đủ để cho phép mục đích mới |
-| **Data/system owner** | Xác nhận loại dữ liệu, nhãn, nguồn gốc, đối tượng nhận, luồng sao chép và thực thi retention/xóa | Chủ sở hữu kỹ thuật có thể tự đổi mục đích hoặc hạ nhãn |
-| **DPO hoặc chức năng độc lập tương đương (nếu áp dụng)** | Tư vấn, giám sát hoặc thực hiện nhiệm vụ theo quy định và cơ cấu được thiết lập | Luôn là người quyết định mục đích hoặc bắt buộc phê duyệt mọi thay đổi |
-| **Processor / vendor owner** | Cung cấp thông tin nhà cung cấp, luồng xử lý, subprocessors, vùng xử lý, hợp đồng và bằng chứng thực hiện | Vendor có chứng nhận thì mọi mục đích và mọi loại dữ liệu đều được phép |
-| **Người có thẩm quyền phê duyệt** | Ký quyết định trong phạm vi được ủy quyền và chịu trách nhiệm cho điều kiện phê duyệt | Reviewer và approver luôn phải là cùng một người |
+| **Business/process owner** | Describes need, purpose, required data, expected output, and business impact; accountable for staying within purpose | "Having a business need" suffices to use any available data |
+| **Privacy owner / data governance** | Coordinates and records assessments; checks inventory, purpose, data categories, individual rights, sharing flows, retention; escalates when needed | This person alone replaces all legal or technical reviews |
+| **Legal/compliance** | Assesses applicable rules, processing conditions/bases, notice duties, data subject rights, contracts, transfers | Every activity needs only one generic contract template |
+| **Security/technical owner** | Verifies authorization, encryption, masking, logging, backups, isolation, data flows, and enforceability | Encryption or security testing alone authorizes a new purpose |
+| **Data/system owner** | Confirms data categories, labels, provenance, recipients, copy flows, and enforces retention/deletion | Technical owners can unilaterally change purposes or lower labels |
+| **DPO or equivalent independent function (if applicable)** | Advises, monitors, or performs duties per applicable law and established structure | Always decides purposes or must sign off on every change |
+| **Processor / vendor owner** | Supplies vendor details, processing flows, subprocessors, processing regions, contracts, and execution evidence | A certified vendor means every purpose and data type is permitted |
+| **Authorized approver** | Signs off on decisions within delegated authority and bears responsibility for approval conditions | Reviewer and approver must always be the same person |
 
-Khi dùng khung pháp lý có khái niệm **controller** và **processor**, cần xác định vai trò theo **hoạt động xử lý cụ thể**. Một nhà cung cấp có thể là processor đối với dữ liệu dịch vụ theo chỉ dẫn nhưng giữ vai trò khác với dữ liệu dùng cho mục đích riêng của họ. Trách nhiệm pháp lý không tự thay đổi chỉ vì tổ chức bổ nhiệm một privacy owner nội bộ.
+When using legal frameworks with **controller** and **processor** concepts, determine roles per **specific processing activity**. A provider may be a processor for service data under instructions while holding a different role for data used for its own purposes. Legal responsibilities do not change merely because an organization appoints an internal privacy owner.
 
-Để tránh xung đột lợi ích, những trường hợp nhạy cảm hoặc yêu cầu ngoại lệ nên có bước đánh giá độc lập và người phê duyệt phù hợp. Người yêu cầu thay đổi không mặc nhiên được tự duyệt yêu cầu của mình.
+To prevent conflicts of interest, sensitive cases or exception requests should include independent review and an appropriate approver. Requesting parties should not implicitly self-approve their own requests.
 
-## 3. Khi nào cần kích hoạt review?
+## 3. When must a review be triggered?
 
-Không nên phụ thuộc hoàn toàn vào việc đội phát triển tự nhớ “mở một ticket privacy”. Nên định nghĩa **trigger** theo thay đổi của xử lý dữ liệu và liên kết với quy trình phát triển sản phẩm, mua sắm, quản lý vendor và vận hành.
+Do not rely solely on developers remembering to "open a privacy ticket". Define **triggers** tied to data processing changes and integrate them with product development, procurement, vendor management, and operations workflows.
 
-| Trigger | Ví dụ | Câu hỏi review chính |
+| Trigger | Example | Key review questions |
 | --- | --- | --- |
-| **Thu thập dữ liệu mới** | Thêm trường ngày sinh hoặc yêu cầu ảnh giấy tờ | Có cần thiết cho mục đích không? Có thể dùng ít dữ liệu hơn? |
-| **Mục đích mới hoặc tái sử dụng dữ liệu** | Dùng lịch sử ticket để quảng cáo hoặc huấn luyện AI | Mục đích khác gì, được phép dựa trên điều kiện nào? |
-| **Mở rộng đối tượng dữ liệu** | Tính năng trước đây chỉ dùng cho nhân viên, nay áp dụng khách hàng | Nhãn, thông báo, phạm vi và tác động có đổi? |
-| **Tăng mức nhạy cảm hoặc quy mô** | Bổ sung số định danh, hồ sơ nhạy cảm hoặc hàng triệu bản ghi | Kiểm soát và đánh giá rủi ro có còn phù hợp? |
-| **Bên nhận/processor mới** | Thêm công cụ OCR, SaaS hỗ trợ hoặc monitoring | Dữ liệu đi tới đâu? Có subprocessor? Phạm vi chia sẻ thế nào? |
-| **Đổi vùng xử lý hoặc chuyển giao** | Vendor đưa dữ liệu sang hạ tầng/khu vực khác | Cần đánh giá điều kiện xử lý/chuyển giao và hợp đồng nào? |
-| **Kênh xuất hoặc quyền mới** | Cho phép CSV export, API public, presigned URL | Ai được phép xuất gì, với mục đích nào, thu hồi ra sao? |
-| **Đổi retention/xóa** | Kéo dài lưu log hoặc ngừng xóa bản OCR | Có lý do và điều kiện cho phép? Những bản sao nào bị ảnh hưởng? |
-| **Môi trường test/backup/log** | Sao chép production vào staging, log request body | Có thể dùng dữ liệu giả, giảm payload và hạn chế truy cập? |
-| **Mô hình AI và dữ liệu dẫn xuất** | RAG index, embedding, tóm tắt, transcription | Quyền nguồn, mục đích và retention có được truyền sang dẫn xuất? |
-| **Sự cố, khiếu nại, kiểm toán** | Phát hiện dữ liệu đi tới vendor ngoài danh mục | Cần tạm dừng, điều tra, bổ sung kiểm soát hoặc đánh giá lại? |
+| **New data collection** | Adding date of birth field or requiring ID photos | Is it necessary for the purpose? Can less data be used? |
+| **New purpose or data reuse** | Using ticket history for ads or AI training | How does the purpose differ, and under what conditions is it permitted? |
+| **Expanding data subjects** | Feature previously for staff now applies to customers | Do labels, notices, scope, and impact change? |
+| **Higher sensitivity or scale** | Adding ID numbers, sensitive records, or millions of rows | Are controls and risk assessments still adequate? |
+| **New recipient/processor** | Adding OCR tool, support SaaS, or monitoring | Where does data go? Are there subprocessors? What is sharing scope? |
+| **Changing processing region or transfer** | Vendor moves data to different infra/region | Which processing/transfer conditions and contracts need review? |
+| **New export channel or permission** | Enabling CSV export, public API, presigned URLs | Who may export what, for which purpose, and how is access revoked? |
+| **Changing retention/deletion** | Extending log retention or stopping OCR deletion | What rationale and conditions permit it? Which copies are affected? |
+| **Test/backup/log environments** | Copying production to staging, logging request bodies | Can synthetic data, reduced payloads, and restricted access be used? |
+| **AI models and derived data** | RAG indexes, embeddings, summaries, transcriptions | Are source permissions, purposes, and retention propagated to derivatives? |
+| **Incidents, complaints, audits** | Discovering data reaching an unlisted vendor | Must we pause, investigate, add controls, or re-evaluate? |
 
-Không phải mọi thay đổi nhỏ đều cần một vòng review đầy đủ. Có thể dùng **sàng lọc theo rủi ro**, nhưng phải có tiêu chí rõ và đường chuyển cấp. Ví dụ chỉ sửa lỗi hiển thị không làm thay đổi dữ liệu, người nhận hay quyền thì có thể được ghi nhận ở mức kiểm tra ngắn; thêm trường nhạy cảm vào export phải được đánh giá đầy đủ.
+Not every minor change needs a full review cycle. **Risk-based triage** can be used, provided criteria and escalation paths are clear. For instance, fixing a display bug that alters no data, recipients, or permissions can pass a lightweight check; adding sensitive fields to exports requires full assessment.
 
-Một activity đã được duyệt không có nghĩa mọi biến thể triển khai trong tương lai đều được duyệt. Quyết định chỉ có hiệu lực với **phạm vi, dữ liệu, mục đích, người nhận và điều kiện đã xác định**.
+An approved activity does not mean all future implementation variants are approved. Decisions remain valid solely for the **defined scope, data, purposes, recipients, and conditions**.
 
-## 4. Hồ sơ đầu vào tối thiểu của một yêu cầu review
+## 4. Minimum intake record for a review request
 
-Bản đề nghị nên đủ chi tiết để người đánh giá không phải suy đoán từ tên tính năng:
+Submissions should be detailed enough that evaluators do not guess from a feature name:
 
-| Nhóm | Thông tin cần cung cấp | Ví dụ |
+| Group | Information to provide | Example |
 | --- | --- | --- |
-| Thông tin yêu cầu | Mã request, người đề xuất, owner, hệ thống, môi trường, mốc dự kiến | `PRV-2026-014`, support-platform |
-| Processing activity | Mục đích cụ thể, kết quả nghiệp vụ, ranh giới phạm vi | Tóm tắt ticket để hỗ trợ người được phân công |
-| Cơ sở/điều kiện xử lý | Kết quả đánh giá hoặc tài liệu cần thẩm định theo quy định áp dụng | `legal_assessment_ref`; không tự ghi mặc định |
-| Đối tượng và nguồn | Nhóm cá nhân liên quan, dữ liệu được thu từ đâu | Khách hàng; ticket và file đính kèm |
-| Loại và nhãn dữ liệu | Danh mục trường/file, phân loại hiện tại, thông tin nhạy cảm có thể xuất hiện | Nội dung tự do; có thể có `RESTRICTED` |
-| Hoạt động xử lý | Thu thập, đọc, biến đổi, suy luận, lưu, xóa; tần suất và quy mô | Tóm tắt theo yêu cầu; không chạy toàn bộ kho |
-| Data map | Nguồn → API/job → destination → bản sao/log/backup | Ticket → bộ lọc → provider AI → summary |
-| Người nhận | Nhân sự, tenant, processor, subprocessor, nơi xử lý | Người được phân công; provider và khu vực cần xác minh |
-| Quyền và bảo vệ | Vai trò, action, masking, approval, encryption, audit | `read_masked`; chặn export bản gốc |
-| Vòng đời | Retention, mốc kết thúc, xóa, dữ liệu dẫn xuất và bản sao | Chính sách riêng cho summary và log |
-| Bằng chứng | Contract/DPA, thiết kế, threat/risk assessment, testcase, cấu hình | Liên kết tài liệu đã phân quyền |
+| Request info | Request ID, proposer, owner, system, environment, target date | `PRV-2026-014`, support-platform |
+| Processing activity | Specific purpose, business outcome, scope boundaries | Summarize tickets to assist assigned agents |
+| Processing basis/conditions | Assessment outcome or documents requiring review under applicable law | `legal_assessment_ref`; never self-assert defaults |
+| Subjects and sources | Involved individual groups, where data is collected from | Customers; tickets and attachments |
+| Data types and labels | List of fields/files, current classification, sensitive info potentially present | Free text; may contain `RESTRICTED` |
+| Processing operations | Collect, read, transform, infer, store, delete; frequency and scale | Summarize on demand; do not batch whole store |
+| Data map | Source → API/job → destination → copies/logs/backups | Ticket → filter → AI provider → summary |
+| Recipients | Staff, tenants, processors, subprocessors, processing locations | Assigned staff; provider and regions to verify |
+| Permissions and protection | Roles, actions, masking, approvals, encryption, audit | `read_masked`; block raw file export |
+| Lifecycle | Retention, end trigger, deletion, derived data, and copies | Separate policies for summaries and logs |
+| Evidence | Contracts/DPAs, designs, threat/risk assessments, test cases, configs | Links to permissioned documents |
 
-Một request thiếu purpose, bản đồ bên nhận, nhãn hoặc retention phải được đánh dấu **chưa đủ thông tin**; không tự cho phép chỉ vì còn thiếu bằng chứng về rủi ro. Người duyệt nên yêu cầu bổ sung những trường cần thiết, tránh biến form thành thủ tục thu thập dữ liệu cá nhân thật.
+A request missing purpose, recipient map, labels, or retention must be marked **insufficient information**; never allow by default merely because risk evidence is missing. Reviewers should ask for needed fields without turning the form into a collector of real personal data.
 
-### Tách ba loại metadata
+### Separating three metadata types
 
-- **Metadata quản trị:** mục đích, cơ sở/điều kiện xử lý, người chịu trách nhiệm, trạng thái review.
-- **Metadata kỹ thuật:** tài sản, trường, API, job, vai trò, destination, policy version, bản dẫn xuất.
-- **Bằng chứng:** thiết kế, hợp đồng, kết quả kiểm thử, đánh giá chuyên môn, quyết định và việc đóng điều kiện.
+- **Governance metadata:** purpose, processing basis/conditions, accountable parties, review status.
+- **Technical metadata:** assets, fields, APIs, jobs, roles, destinations, policy versions, derivatives.
+- **Evidence:** designs, contracts, test results, domain reviews, decisions, and closure of conditions.
 
-Ba nhóm phải liên kết qua ID ổn định. Một dòng “privacy approved” mà không có phạm vi và phiên bản tài liệu sẽ khó truy vết khi API hoặc vendor thay đổi.
+All three groups must link via stable IDs. A single line reading "privacy approved" lacking scope and document versions is hard to trace when APIs or vendors evolve.
 
-## 5. Rà soát mục đích và cơ sở cho phép xử lý
+## 5. Reviewing purpose and grounds permitting processing
 
-### 5.1. Mục đích phải cụ thể và có thể kiểm tra
+### 5.1. Purpose must be specific and verifiable
 
-Mô tả `“cải thiện dịch vụ”` có thể quá rộng để đánh giá lượng dữ liệu, người nhận và thời hạn cần thiết. Mô tả `“tổng hợp số ticket giải quyết theo tuần để đo chất lượng hỗ trợ”` cho phép xem xét liệu chỉ cần **số liệu tổng hợp** hay có phải gửi cả nội dung ticket và giấy tờ định danh.
+A description like `"improve service"` is too broad to evaluate necessary data volume, recipients, and retention. A description like `"aggregate resolved tickets weekly to measure support quality"` lets reviewers check whether **aggregated counts** suffice instead of sending ticket bodies and IDs.
 
-Privacy owner nên yêu cầu business owner trả lời:
+The privacy owner should ask the business owner to answer:
 
-1. Ai hưởng lợi và kết quả nào là cần thiết?
-2. Có thể thực hiện kết quả đó bằng **ít trường hơn, dữ liệu tổng hợp, dữ liệu giả hoặc ít bản sao hơn** không?
-3. Có sử dụng lại dữ liệu đã thu thập cho hoạt động trước đây hay không?
-4. Có truyền cho bên nhận mới hoặc mục đích riêng của provider hay không?
-5. Có thể phân biệt xử lý bắt buộc cho dịch vụ với xử lý tùy chọn không?
+1. Who benefits and what outcome is necessary?
+2. Can that outcome be achieved with **fewer fields, aggregated data, synthetic data, or fewer copies**?
+3. Is data collected for prior activities being reused?
+4. Is data transmitted to new recipients or used for a provider's own purposes?
+5. Can processing mandatory for the service be separated from optional processing?
 
-### 5.2. Đánh giá căn cứ pháp lý và điều kiện áp dụng
+### 5.2. Assessing legal bases and applicability conditions
 
-Cơ sở/điều kiện cho phép xử lý **phụ thuộc hệ thống pháp luật, loại dữ liệu, mục đích và tư cách các bên**. Trong khung GDPR, ví dụ các cơ sở pháp lý được đặt ra cho hoạt động xử lý gồm đồng ý, thực hiện hợp đồng, nghĩa vụ pháp lý, lợi ích sống còn, nhiệm vụ vì lợi ích công/quyền lực công, và lợi ích hợp pháp khi đáp ứng điều kiện áp dụng. Nhưng **không được chép nguyên danh sách đó làm một bảng chọn chung cho mọi nước, mọi tổ chức hoặc mọi loại dữ liệu**.
+Processing bases/conditions **depend on legal system, data category, purpose, and party roles**. Under the GDPR, for example, lawful bases for processing include consent, contract performance, legal obligation, vital interests, public task/official authority, and legitimate interests when applicable conditions are met. However, **never copy that list verbatim as a universal checklist across every country, organization, or data type**.
 
-Đối với dữ liệu thuộc phạm vi pháp luật Việt Nam, các khái niệm, điều kiện, ngoại lệ và nghĩa vụ có thể khác. Bài học không khẳng định một cơ sở cụ thể hợp lệ trong mọi tình huống; nhóm pháp chế/quyền riêng tư phải xác nhận quy định **đang có hiệu lực**, phạm vi áp dụng, yêu cầu thông báo/đồng ý, quyền chủ thể dữ liệu, ràng buộc chuyển giao và hồ sơ cần lưu.
+For data under Vietnamese law, concepts, conditions, exceptions, and obligations may differ. This lesson does not assert any specific basis is valid in all scenarios; legal/privacy teams must confirm regulations **currently in force**, applicability scope, notice/consent rules, data subject rights, transfer constraints, and recordkeeping requirements.
 
-Những lỗi cần tránh:
+Mistakes to avoid:
 
-- **Mặc định xin consent cho mọi trường hợp:** có hoạt động cần đánh giá theo căn cứ/điều kiện khác; consent phải đáp ứng yêu cầu riêng khi được dùng, bao gồm cách chứng minh và quản lý thay đổi/rút lại nếu áp dụng.
-- **Dùng “thực hiện hợp đồng” quá rộng:** không phải dữ liệu nào có sẵn trong quan hệ khách hàng cũng thật sự cần để cung cấp dịch vụ cụ thể.
-- **Mượn căn cứ của hoạt động cũ:** việc thu thập cho xác minh không tự cấp quyền huấn luyện AI hoặc marketing.
-- **Dùng hợp đồng với vendor thay cho đánh giá xử lý:** thỏa thuận dịch vụ không tự chứng minh mọi loại dữ liệu và mục đích đều được phép.
+- **Defaulting to consent for everything:** some activities require evaluating other bases/conditions; when consent is used, it must meet its own rules including proof and managing changes/withdrawals if applicable.
+- **Using "contract performance" too broadly:** not all data available in a customer relationship is truly necessary to deliver a specific service.
+- **Borrowing grounds from past activities:** collecting for verification does not automatically permit AI training or marketing.
+- **Using a vendor contract instead of a processing assessment:** a service agreement does not prove every data category and purpose is lawful.
 
-Kết quả nên có `legal_assessment_ref` hoặc `authorization_basis_ref` liên kết tài liệu đã được xem xét đúng thẩm quyền, kèm giả định và điều kiện. Không yêu cầu kỹ sư tự chọn một “legal basis” theo cảm giác.
+Outcomes should include `legal_assessment_ref` or `authorization_basis_ref` linking to a properly reviewed record alongside assumptions and conditions. Do not ask engineers to pick a "legal basis" by intuition.
 
-### 5.3. Đánh giá quyền và thông báo với chủ thể dữ liệu
+### 5.3. Assessing data subject rights and notices
 
-Tùy quy định áp dụng, cần xem các yêu cầu về thông tin minh bạch, khả năng thực hiện quyền truy cập/chỉnh sửa/xóa/hạn chế/phản đối/rút đồng ý khi phù hợp, cơ chế tiếp nhận yêu cầu và việc phối hợp với processor. Review cần xác định **dữ liệu ở những đâu** để xử lý yêu cầu trên cả bản gốc, bản dẫn xuất và bên nhận.
+Depending on applicable rules, examine transparency notice requirements, ability to exercise access/rectification/deletion/restriction/objection/withdrawal rights where appropriate, request intake mechanisms, and coordination with processors. Review must locate **where data lives** to handle requests across primaries, derivatives, and recipients.
 
-Không hứa “xóa ngay mọi bản sao” khi backup hoặc nghĩa vụ lưu giữ có giới hạn khác; phải mô tả chính xác phạm vi và thời điểm xử lý theo chính sách áp dụng.
+Never promise "immediate deletion of all copies" when backups or retention duties impose limits; accurately describe scope and timing per applicable policy.
 
-## 6. Rà soát phân loại và tối thiểu hóa dữ liệu
+## 6. Reviewing data classification and minimization
 
-**Classification** giúp xác định mức bảo vệ cần thiết. **Minimization** đặt câu hỏi liệu dữ liệu đó có cần được thu thập hoặc đi qua từng bước hay không. Privacy review phải kiểm tra đồng thời hai chiều:
+**Classification** establishes the needed level of protection. **Minimization** asks whether data needs to be collected or pass through each step at all. Privacy review must check both dimensions together:
 
-| Loại dữ liệu theo ví dụ chính sách | Tình huống | Câu hỏi review |
+| Data type per example policy | Scenario | Review questions |
 | --- | --- | --- |
-| `PUBLIC` | Tài liệu đã phê duyệt công bố | Có đúng phiên bản công khai và không còn thông tin ẩn nhạy cảm? |
-| `INTERNAL` | Trạng thái ticket | Chỉ người có nhiệm vụ/tenant phù hợp mới xem được chưa? |
-| `CONFIDENTIAL` | Hợp đồng chưa công bố | Có thật sự cần gửi toàn bộ hợp đồng sang công cụ hỗ trợ hoặc BI? |
-| `RESTRICTED` | Ảnh định danh, secret, hồ sơ có tác động cao | Có thể thay bằng trạng thái xác minh? Ai xem được bản gốc, export có cần duyệt? |
+| `PUBLIC` | Approved published documentation | Is it the exact public version with no hidden sensitive metadata? |
+| `INTERNAL` | Ticket status | Can only appropriately assigned staff/tenants view it? |
+| `CONFIDENTIAL` | Unpublished contracts | Is sending entire contracts to support tools or BI genuinely necessary? |
+| `RESTRICTED` | ID photos, secrets, high-impact records | Can verification statuses replace them? Who views originals; must exports be approved? |
 
-Bốn nhãn này chỉ là **ví dụ chính sách nội bộ**, không phải mức phân loại do pháp luật thống nhất quy định. Hệ thống có thể có nhiều trường với nhãn khác nhau. Nếu phải xuất cả file thì toàn bộ file cần bảo vệ theo nội dung nhạy cảm nhất mà người nhận có thể thấy; muốn chia sẻ bản ít nhạy cảm hơn, phải tạo bản đã **redaction** và kiểm tra không thể khôi phục thông tin từ lớp văn bản, metadata hoặc file nhúng.
+These four labels are **internal policy examples**, not legally uniform tiers. A system may have many fields with different labels. If an entire file must be exported, the whole file must be protected to the most sensitive content a recipient could see; to share a less sensitive version, create a **redacted** copy and verify info cannot be recovered from text layers, metadata, or embedded objects.
 
-### Câu hỏi kiểm tra ở từng bước
+### Checkpoints at each step
 
-- **Thu thập:** Tại sao cần trường/attachment này? Có cách khác ít thông tin hơn?
-- **Xử lý:** Bộ phận hoặc processor có phải nhận raw payload hay có thể nhận mã tham chiếu, vùng nội dung nhỏ hơn hoặc dữ liệu đã che?
-- **Hiển thị:** Backend có trả thừa trường mà frontend chỉ ẩn không?
-- **Chia sẻ:** Bên nhận chỉ cần một kết quả hay cần đầy đủ hồ sơ?
-- **Log và telemetry:** Có thể dùng request ID, mã lỗi, số đếm thay vì body, cookie hoặc token?
-- **AI/RAG:** Có cần đưa tài liệu nguyên vẹn vào prompt, chunk hoặc embedding không; quyền nguồn có được giữ không?
-- **Kiểm thử:** Có thể dùng synthetic data, kiểm tra rủi ro tái định danh và tách môi trường?
-- **Kết thúc:** Có xóa bản tạm, OCR, chunk, cache và dữ liệu không còn mục đích không?
+- **Collection:** Why is this field/attachment needed? Are there lower-data options?
+- **Processing:** Must the unit or processor receive raw payloads, or can they receive reference IDs, smaller text spans, or masked data?
+- **Display:** Does the backend return excess fields that only the frontend hides?
+- **Sharing:** Does the recipient need only a boolean/result or the full profile?
+- **Logs and telemetry:** Can request IDs, error codes, and counts replace bodies, cookies, or tokens?
+- **AI/RAG:** Must raw documents enter prompts, chunks, or embeddings; are source permissions preserved?
+- **Testing:** Can synthetic data be used, re-identification risks checked, and environments isolated?
+- **Termination:** Are temporary files, OCR outputs, chunks, caches, and purposeless data deleted?
 
-Một review thành công có thể dẫn tới quyết định **bỏ hẳn trường hoặc bước xử lý**, thay vì chỉ bổ sung mã hóa và quyền truy cập cho dữ liệu dư thừa.
+A successful review may result in **dropping a field or processing step altogether**, rather than merely adding encryption and permissions to redundant data.
 
-## 7. Rà soát access control, chia sẻ và ranh giới tin cậy
+## 7. Reviewing access control, sharing, and trust boundaries
 
-Nhãn dữ liệu không tự động cho phép người dùng xem hoặc xuất nội dung. Quyền phải được đánh giá theo:
+Data labels do not automatically permit users to view or export content. Access must be evaluated by:
 
 ```text
 subject + resource + action + relationship + purpose + context + destination
@@ -173,94 +173,94 @@ subject + resource + action + relationship + purpose + context + destination
                   ALLOW / DENY / REVIEW
 ```
 
-Ví dụ, nhân viên hỗ trợ có thể được đọc trạng thái và xem bản masking của hồ sơ mình phụ trách nhưng không được phép tải ảnh giấy tờ gốc hoặc dùng ảnh để phân tích hành vi. Người quản trị hạ tầng có thể vận hành storage mà không cần quyền xem mọi hồ sơ khách hàng.
+For example, support staff may read status and view masked versions of assigned cases yet be barred from downloading raw ID photos or using images for behavioral analytics. Infrastructure admins can operate storage without permission to view every customer profile.
 
-Review phải kiểm tra những **điểm xuất (egress)** sau: UI/preview, API response, CSV/PDF export, signed URL, email, webhook, event bus, batch/ETL, BI, log/monitoring, OCR, AI API, backup, restore và môi trường test. Phải chỉ rõ nguồn, dữ liệu thực gửi, bên nhận, channel, ranh giới tin cậy và bản sao tiếp theo.
+Reviews must inspect these **egress points**: UI/preview, API responses, CSV/PDF exports, signed URLs, emails, webhooks, event buses, batch/ETL, BI, logs/monitoring, OCR, AI APIs, backups, restores, and test environments. Identify sources, actual transmitted fields, recipients, channels, trust boundaries, and downstream copies.
 
-### Ba quyết định thường bị gộp nhầm
+### Three decisions frequently conflated
 
-1. **Được đọc:** xem nội dung trong giao diện hoặc API theo quyền.
-2. **Được xuất/chia sẻ:** đưa bản dữ liệu hoặc bản sao khỏi hệ thống/nhóm hiện tại. Quyền này có thể cần scope và phê duyệt khác.
-3. **Được dùng cho mục đích mới:** dù người dùng có thể đọc dữ liệu, tái sử dụng cho AI, marketing hoặc theo dõi nhân viên phải được đánh giá riêng.
+1. **Permitted to read:** viewing content in UI or API per authorization.
+2. **Permitted to export/share:** moving data or copies outside the current system/group. This may require separate scopes and approvals.
+3. **Permitted to use for a new purpose:** even if a user can read data, reusing it for AI, marketing, or employee monitoring requires separate evaluation.
 
-Đối với processor/subprocessor, privacy owner review cần nối inventory với hợp đồng và **luồng xử lý thực tế**: dữ liệu nào tới ai, nơi lưu/xử lý, người hỗ trợ có truy cập không, có sử dụng cho mục đích riêng không, quyền export, log/backup và cơ chế trả/xóa thế nào. Chỉ nhìn tên nhà cung cấp hoặc chứng nhận không chứng minh từng luồng cụ thể đã được phép.
+For processors/subprocessors, privacy owner review must connect inventory with contracts and **actual processing flows**: which data goes to whom, storage/processing locations, whether support staff have access, whether they use it for own purposes, export rights, logs/backups, and return/deletion mechanisms. Looking only at vendor names or certifications does not prove specific flows are permitted.
 
-## 8. Sàng lọc rủi ro và yêu cầu đánh giá bổ sung
+## 8. Risk screening and supplemental assessment triggers
 
-Nên dùng sàng lọc có tiêu chí, thay vì đánh dấu mọi request cùng một mức:
+Use criteria-based screening rather than treating every request identically:
 
-| Dấu hiệu rủi ro | Cần xem xét |
+| Risk indicator | What to examine |
 | --- | --- |
-| Thu thập hồ sơ nhạy cảm mới, ảnh định danh hoặc dữ liệu quy mô lớn | Mức độ cần thiết, phân loại, biện pháp bảo vệ và đánh giá tác động nếu có yêu cầu |
-| Kết hợp nhiều tập dữ liệu tạo khả năng nhận diện hoặc suy luận | Khả năng tái định danh và thay đổi mục đích |
-| Giám sát hoặc đánh giá hành vi cá nhân bằng tự động hóa | Tác động tới cá nhân, minh bạch, quyền và quy trình rà soát |
-| Thu thập dữ liệu trẻ em hoặc nhóm dễ bị ảnh hưởng | Điều kiện/bảo vệ riêng theo quy định áp dụng |
-| Chuyển dữ liệu cho bên thứ ba hoặc vùng xử lý mới | Vai trò các bên, hợp đồng, điều kiện chia sẻ/chuyển giao |
-| Đưa dữ liệu nhạy cảm vào AI hoặc mô hình tìm kiếm | Provider use, prompt/log/cache, training, output, nguồn quyền và xóa |
-| Dữ liệu không đọc/kiểm kê được hoặc thiếu provenance | Chưa thể kết luận an toàn; phải hạn chế và rà soát bổ sung |
-| Không có retention hoặc không thể xử lý dữ liệu dẫn xuất | Cần thiết kế lại vòng đời trước khi mở rộng |
-| Quyền export rộng, link không thu hồi được | Rủi ro lan truyền dữ liệu vượt người nhận dự kiến |
+| Collecting new sensitive profiles, ID photos, or large-scale data | Necessity, classification, safeguards, and impact assessment if required |
+| Combining multiple datasets creating identification or inference power | Re-identification risk and purpose shift |
+| Automated monitoring or evaluation of individual behavior | Impact on individuals, transparency, rights, and review workflows |
+| Collecting children's or vulnerable groups' data | Separate conditions/safeguards under applicable rules |
+| Transferring data to third parties or new processing regions | Party roles, contracts, sharing/transfer conditions |
+| Feeding sensitive data into AI or search models | Provider use, prompts/logs/caches, training, outputs, source permissions, deletion |
+| Unreadable/uninventoried data or missing provenance | Cannot yet conclude safe; must restrict and review further |
+| Missing retention or inability to handle derived data | Redesign lifecycle before scaling |
+| Broad export rights, non-revocable links | Risk of data spreading beyond intended recipients |
 
-**Privacy impact assessment (PIA)** hoặc **data protection impact assessment (DPIA)** là phương pháp đánh giá tác động/rủi ro được dùng khi phù hợp; một số khuôn khổ có quy định trường hợp bắt buộc, nội dung và trách nhiệm riêng. Privacy owner không nên tự tuyên bố “không cần DPIA” chỉ vì sản phẩm đã có security review. Nếu nghi ngờ có nghĩa vụ đánh giá theo pháp luật, chuyển nhóm có chuyên môn xác nhận.
+**Privacy impact assessment (PIA)** or **data protection impact assessment (DPIA)** are risk/impact evaluation methods used where appropriate; some frameworks mandate specific triggers, contents, and duties. Privacy owners should not declare "no DPIA needed" simply because the product passed a security review. When statutory assessment duties are suspected, escalate to specialists to confirm.
 
-### Ma trận quyết định gợi ý
+### Suggested decision matrix
 
-| Trạng thái | Khi sử dụng | Hệ quả thực thi |
+| Status | When used | Enforcement effect |
 | --- | --- | --- |
-| `DRAFT` | Đề nghị còn đang xây dựng | Chưa triển khai luồng mới |
-| `NEEDS_INFORMATION` | Thiếu purpose, nguồn, nhãn, người nhận hoặc retention | Yêu cầu bổ sung và không tự mặc định cho phép |
-| `UNDER_REVIEW` | Đang đánh giá liên chức năng hoặc đánh giá tác động | Giữ phạm vi hiện tại; luồng mới chờ quyết định |
-| `APPROVED` | Đủ căn cứ và bằng chứng, không còn điều kiện chưa hoàn thành | Chỉ cho phép phạm vi đã ghi trong quyết định |
-| `APPROVED_WITH_CONDITIONS` | Có thể cho phép sau khi hoàn thành và xác minh điều kiện | Chưa mở phần phụ thuộc điều kiện chưa được đáp ứng |
-| `REJECTED` | Vượt mục đích/không đáp ứng yêu cầu và không thể khắc phục phù hợp | Không triển khai đề nghị đó |
-| `SUSPENDED` | Phát hiện vấn đề sau phê duyệt | Hạn chế hoặc dừng luồng liên quan tới khi khắc phục |
-| `EXPIRED` / `SUPERSEDED` | Hết hiệu lực hoặc đã có đánh giá mới | Phải tái đánh giá trước khi tiếp tục theo phạm vi thay đổi |
+| `DRAFT` | Proposal still being drafted | No new flow deployed |
+| `NEEDS_INFORMATION` | Missing purpose, source, label, recipient, or retention | Request details; never allow by default |
+| `UNDER_REVIEW` | Cross-functional or impact assessment in progress | Keep current scope; new flow awaits decision |
+| `APPROVED` | Sufficient grounds and evidence; zero unmet conditions | Permit strictly the scope documented in the decision |
+| `APPROVED_WITH_CONDITIONS` | Permissible once stated conditions complete and are verified | Keep condition-dependent parts blocked |
+| `REJECTED` | Exceeds purpose/requirements and cannot be remediated appropriately | Do not deploy proposal |
+| `SUSPENDED` | Issue discovered post-approval | Restrict or pause affected flows until fixed |
+| `EXPIRED` / `SUPERSEDED` | Expired or replaced by newer evaluation | Re-evaluate before continuing under changed scope |
 
-**`APPROVED_WITH_CONDITIONS` không có nghĩa tự động mở quyền ngay.** Mỗi điều kiện phải có owner, bằng chứng đóng và điểm chặn tương ứng. Ví dụ “hoàn tất DPA với OCR provider” phải được thực hiện/xác minh trước khi gửi ảnh thật cho provider.
+**`APPROVED_WITH_CONDITIONS` does not immediately open access.** Each condition needs an owner, closure evidence, and a corresponding gate. For instance, "complete DPA with OCR provider" must be executed/verified before sending real images to the provider.
 
-## 9. Workflow review từ đề xuất đến đóng điều kiện
+## 9. Review workflow from proposal to condition closure
 
-```mermaid
+~~~mermaid
 flowchart TD
-  A["Đề xuất tính năng / activity / thay đổi dữ liệu"] --> B["Kiểm tra đủ metadata và mục đích"]
-  B --> C{"Đủ thông tin tối thiểu?"}
-  C -- "Không" --> D["NEEDS_INFORMATION: yêu cầu bổ sung"]
+  A["Proposed feature / activity / data change"] --> B["Check metadata completeness and purpose"]
+  B --> C{"Minimum info sufficient?"}
+  C -- "No" --> D["NEEDS_INFORMATION: request details"]
   D --> B
-  C -- "Có" --> E["Sàng lọc nhãn, rủi ro và luật/chính sách áp dụng"]
-  E --> F{"Cần đánh giá chuyên sâu?"}
-  F -- "Có" --> G["Legal / security / DPO / vendor / PIA-DPIA khi phù hợp"]
-  F -- "Không" --> H["Đánh giá mục đích, tối thiểu hóa, quyền, retention"]
+  C -- "Yes" --> E["Screen labels, risks, and applicable laws/policies"]
+  E --> F{"Deep assessment needed?"}
+  F -- "Yes" --> G["Legal / security / DPO / vendor / PIA-DPIA as appropriate"]
+  F -- "No" --> H["Assess purpose, minimization, permissions, retention"]
   G --> H
-  H --> I{"Quyết định theo thẩm quyền"}
-  I -- "REJECTED" --> J["Không mở luồng mới"]
-  I -- "Chưa đủ điều kiện" --> K["Khắc phục và nộp bằng chứng"]
+  H --> I{"Decision within authority"}
+  I -- "REJECTED" --> J["Do not open new flow"]
+  I -- "Conditions unmet" --> K["Remediate and submit evidence"]
   K --> H
-  I -- "APPROVED" --> L["Gắn policy với phiên bản và phạm vi đã duyệt"]
-  L --> M["Kiểm thử bằng dữ liệu giả và đối chiếu điều kiện"]
-  M --> N{"Kiểm thử và điều kiện đạt?"}
-  N -- "Không" --> K
-  N -- "Có" --> O["Cho phép triển khai trong phạm vi"]
-  O --> P["Theo dõi thay đổi, retention, quyền và sự cố"]
+  I -- "APPROVED" --> L["Bind policy to approved version and scope"]
+  L --> M["Test with synthetic data and verify conditions"]
+  M --> N{"Tests and conditions pass?"}
+  N -- "No" --> K
+  N -- "Yes" --> O["Allow deployment within scope"]
+  O --> P["Monitor changes, retention, permissions, and incidents"]
   P --> E
-```
+~~~
 
-### Các bước thực hiện
+### Execution steps
 
-**Bước 1 — Intake:** người đề xuất ghi activity, kết quả nghiệp vụ, đối tượng, dữ liệu, nguồn/đích, thay đổi so với trạng thái hiện tại và mốc cần triển khai. Hệ thống có thể tự liên kết data asset và vendor record nhưng không tự suy mục đích.
+**Step 1 — Intake:** proposer records activity, business outcome, subjects, data, sources/destinations, delta from current state, and target launch date. Systems may auto-link data assets and vendor records, yet must not auto-infer purpose.
 
-**Bước 2 — Completeness gate:** privacy owner kiểm tra các trường bắt buộc. Nếu chưa rõ bên nhận, mức nhạy cảm, policy retention hoặc căn cứ xử lý, chuyển `NEEDS_INFORMATION`. Với dữ liệu rủi ro cao, không được coi thông tin thiếu là bằng chứng rủi ro thấp.
+**Step 2 — Completeness gate:** privacy owner verifies mandatory fields. If recipients, sensitivity, retention policy, or processing grounds are unclear, transition to `NEEDS_INFORMATION`. For high-risk data, missing info never implies low risk.
 
-**Bước 3 — Cross-functional review:** chủ dữ liệu xác nhận nhãn và nguồn; security rà phân quyền và nơi xuất; legal/compliance rà căn cứ, nghĩa vụ; owner nhà cung cấp rà subprocessor và hợp đồng; DPO/chức năng liên quan tham gia theo quy định/cơ cấu áp dụng.
+**Step 3 — Cross-functional review:** data owner confirms labels and provenance; security reviews authorization and egress points; legal/compliance reviews basis and obligations; vendor owner reviews subprocessors and contracts; DPO/relevant functions participate per applicable rules/structure.
 
-**Bước 4 — Decision:** ghi người quyết định theo thẩm quyền, ngày/phiên bản, phạm vi phê duyệt, điều kiện, bằng chứng và thời điểm đánh giá lại. Không chấp thuận chung chung “toàn bộ dữ liệu khách hàng cho AI”.
+**Step 4 — Decision:** record authorized decision-maker, date/version, approved scope, conditions, evidence, and re-review trigger. Never approve broadly "all customer data for AI".
 
-**Bước 5 — Enforcement:** đưa điều kiện vào config/policy tại điểm kiểm soát, ví dụ giới hạn trường API, role + tenant + purpose, chặn export, lọc log, giới hạn OCR provider. Chỉ triển khai khi kiểm thử và bằng chứng về điều kiện đã đạt.
+**Step 5 — Enforcement:** translate conditions into configs/policies at checkpoints, e.g., API field limits, role + tenant + purpose, export blocks, log filters, OCR provider limits. Deploy only once tests and condition evidence pass.
 
-**Bước 6 — Monitoring:** sau triển khai, thay đổi schema, data map, vendor, model/provider, retention hoặc báo cáo sự cố phải tạo yêu cầu rà soát lại phần bị ảnh hưởng. Khi hoạt động kết thúc, thực thi lưu giữ và xóa theo chính sách.
+**Step 6 — Monitoring:** post-launch, changes to schemas, data maps, vendors, models/providers, retention, or incident reports must trigger re-review of affected parts. When the activity ends, execute retention and deletion per policy.
 
-## 10. Hồ sơ review YAML minh họa
+## 10. Illustrative YAML review record
 
-Ví dụ sau dùng **dữ liệu hoàn toàn giả lập**. Đây là định dạng quản trị mẫu, không phải cấu hình có thể nạp trực tiếp vào mọi hệ thống IAM, ticket hay sản phẩm privacy.
+The example below uses **completely synthetic data**. It is a sample governance format, not a config directly loadable into every IAM, ticketing, or privacy product.
 
 ```yaml
 review_id: PRV-2026-014
@@ -272,7 +272,7 @@ activity_id: ACT-SUPPORT-SUMMARY-01
 version: 1
 
 purpose:
-  statement: "tom-tat-ticket-cho-nhan-vien-duoc-phan-cong"
+  statement: "summarize-ticket-for-assigned-agent"
   expected_output: "case_summary"
   prohibited_reuses:
     - general_model_training
@@ -319,15 +319,15 @@ retention:
 review_conditions:
   - id: C1
     owner_role: legal-and-vendor-management
-    requirement: "xac-minh-vai-tro-provider-va-hop-dong"
+    requirement: "verify-provider-role-and-contract"
     state: OPEN
   - id: C2
     owner_role: security-engineering
-    requirement: "kiem-thu-field-allowlist-va-log-sanitization"
+    requirement: "test-field-allowlist-and-log-sanitization"
     state: OPEN
   - id: C3
     owner_role: data-governance
-    requirement: "xac-nhan-retention-va-phuong-an-xoa"
+    requirement: "confirm-retention-and-deletion-plan"
     state: OPEN
 
 decision:
@@ -338,32 +338,32 @@ decision:
   re_review_trigger: [new_data_category, new_provider, new_purpose]
 ```
 
-**Cách đọc:** đây là một yêu cầu chưa được duyệt. Các trường `PENDING_CONFIRMATION`, `OPEN` và `decision.state: PENDING` thể hiện rõ rằng chưa thể gửi dữ liệu thật tới provider theo luồng này. Giá trị `provider_training_use: prohibited_pending_verification` là yêu cầu chính sách đang chờ kiểm chứng; không phải bằng chứng nhà cung cấp đã chặn training. Việc xác nhận phải dựa vào điều khoản và cấu hình có hiệu lực.
+**How to read:** this is an unapproved request. Values like `PENDING_CONFIRMATION`, `OPEN`, and `decision.state: PENDING` explicitly show real data cannot yet be sent to the provider via this flow. `provider_training_use: prohibited_pending_verification` is a policy requirement awaiting verification—not proof the provider already disabled training. Confirmation must rely on effective contract terms and configurations.
 
-Một `retention_policy_ref` chỉ trỏ tới quy tắc được duyệt; tên trường không tạo ra thời hạn cụ thể. Không tự đặt số ngày cho dữ liệu hoặc khẳng định cơ sở pháp lý chỉ từ mẫu này.
+A `retention_policy_ref` merely points to an approved rule; the field name creates no concrete period. Never invent day counts or assert a legal basis solely from this template.
 
-## 11. Review phải tạo kết quả kỹ thuật có thể thực thi
+## 11. Reviews must yield testable technical outcomes
 
-Một quyết định phê duyệt cần chuyển thành yêu cầu kiểm thử được, ví dụ:
+An approval decision must translate into verifiable test requirements, for example:
 
-| Điều kiện review | Điểm thực thi | Cách chứng minh |
+| Review condition | Enforcement point | How to prove |
 | --- | --- | --- |
-| Chỉ người phụ trách ticket được tóm tắt | API + search/RAG PEP; tenant và quan hệ hồ sơ | Test người ngoài tenant/ngoài ticket bị từ chối |
-| Không gửi ảnh định danh gốc | Request builder / field allowlist trước provider | Kiểm thử payload bằng dữ liệu giả và contract |
-| Bản tóm tắt giữ kiểm soát của tài liệu nguồn | Output store, nhãn, quyền theo hồ sơ | Kiểm tra nhãn/owner của summary và quyền đọc |
-| Không dùng prompt để training theo phạm vi đánh giá | Điều khoản/cấu hình provider được xác minh | Bằng chứng nhà cung cấp + kiểm tra cấu hình |
-| Không log raw prompt, response, secret | Bộ lọc log tại nguồn; monitoring | Test log có dữ liệu giả dạng token/định danh |
-| Chỉ dùng processor/subprocessor đã duyệt | Gateway egress, allowlist đích và quản lý vendor | Đối chiếu connection/config với inventory |
-| Hạn chế retention và xử lý xóa | Scheduler, index, cache, hợp đồng processor | Test xóa dữ liệu dẫn xuất và bằng chứng |
-| Export nhạy cảm cần quyền riêng | API download/export, không chỉ UI | Test quyền xem masked không tải được bản gốc |
-| Đổi mục đích phải rà soát lại | Activity registry + rule khi gọi workflow | Test một `activity_id` không được mượn cho mục đích khác |
+| Only assigned ticket owner can summarize | API + search/RAG PEP; tenant and case relationship | Test users outside tenant/ticket are denied |
+| Do not send raw identity photos | Request builder / field allowlist before provider | Payload tests using synthetic data and contracts |
+| Summary inherits source document controls | Output store, labels, per-case permissions | Verify summary labels/owner and read permissions |
+| Do not use prompts for training per evaluated scope | Verified provider terms/config | Vendor evidence + configuration check |
+| Do not log raw prompts, responses, secrets | Source log filters; monitoring | Log tests with synthetic token/ID-like markers |
+| Use only approved processors/subprocessors | Egress gateway, destination allowlists, vendor mgmt | Reconcile connections/configs against inventory |
+| Limit retention and handle deletion | Schedulers, indexes, caches, processor contracts | Deletion tests on derived data and evidence |
+| Sensitive exports need separate permission | Download/export APIs, not just UI | Test masked-view role cannot download originals |
+| Purpose change forces re-review | Activity registry + invocation rules | Test one `activity_id` cannot be borrowed for another purpose |
 
-Phê duyệt chỉ tồn tại trong bảng quản trị nhưng API không kiểm tra quyền hoặc job tự gửi toàn bộ payload thì kiểm soát chưa hoàn chỉnh.
+An approval existing solely in a governance spreadsheet while APIs skip permission checks or jobs send full payloads leaves controls incomplete.
 
-### Pseudocode ý tưởng: kiểm tra cổng triển khai
+### Conceptual pseudocode: deployment gate check
 
 ```python
-# Mã giả mô tả quy tắc; không phải policy engine production.
+# Pseudocode illustrating rules; not a production policy engine.
 def can_enable_processing(change, registry, evidence):
     review = registry.get_review(change.review_id)
 
@@ -389,152 +389,152 @@ def can_enable_processing(change, registry, evidence):
     return True
 ```
 
-Hàm trên là kiểm tra ở **release gate**. Khi hệ thống thực hiện truy cập thực tế, vẫn phải đánh giá subject, resource, action, tenant, quan hệ và purpose tại API/job/egress point. Approval cho một tính năng không cấp quyền đọc toàn bộ dữ liệu của tính năng đó cho mọi người dùng.
+This function checks at the **release gate**. When the system executes runtime accesses, it must still evaluate subject, resource, action, tenant, relationship, and purpose at APIs/jobs/egress points. Approving a feature does not grant read access to all feature data for every user.
 
-Đặc biệt với AI/RAG, cần lọc quyền trên chunk/tài liệu **trước khi** đưa dữ liệu vào prompt. Không đưa nội dung ngoài quyền rồi mới nhờ mô hình “đừng tiết lộ”.
+Particularly with AI/RAG, filter permissions on chunks/documents **before** feeding data into prompts. Never pass unauthorized content and ask the model "not to reveal it".
 
-## 12. Quản lý điều kiện, ngoại lệ và quyết định có thời hạn
+## 12. Managing conditions, exceptions, and time-bound decisions
 
-**Điều kiện phê duyệt** là công việc có thể xác minh, ví dụ “loại bỏ số định danh khỏi payload BI”, “xác nhận subprocessor”, “thêm quyền riêng cho export”. Mỗi điều kiện nên có:
+**Approval conditions** are verifiable work items—for example, "remove ID numbers from BI payload", "verify subprocessor", "add separate permission for export". Each condition should have:
 
-- Mã và mô tả một kết quả đo được.
-- Owner chịu trách nhiệm triển khai.
-- Người hoặc bộ phận xác minh đóng điều kiện.
-- Bằng chứng liên kết đúng phiên bản triển khai.
-- Thời điểm cần hoàn thành hoặc mốc trước khi bật luồng.
-- Hành động khi điều kiện không đạt: chặn, thu hẹp hoặc quay lại review.
+- An ID and description of a measurable outcome.
+- An owner accountable for implementation.
+- A person or team verifying condition closure.
+- Evidence linked to the exact deployed version.
+- Target completion date or pre-launch gate.
+- Action if unmet: block, narrow scope, or return to review.
 
-**Ngoại lệ** không được suy từ “sếp đã đồng ý qua chat”. Phải có phạm vi, lý do, rủi ro còn lại, người chấp thuận đúng thẩm quyền, thời hạn hiệu lực, biện pháp bù đắp và lịch rà soát. Với xử lý không đáp ứng nghĩa vụ bắt buộc, một ngoại lệ nội bộ không thể tự làm cho hoạt động trở thành hợp lệ.
+**Exceptions** cannot rest on "manager said yes in chat". They need scope, rationale, residual risk, competent approver, expiry window, compensating controls, and review schedule. For processing failing mandatory legal obligations, internal exceptions cannot make the activity lawful.
 
-**Quyết định có thời hạn** giúp tránh áp dụng approval cũ cho sản phẩm mới. Có thể thiết lập sự kiện bắt buộc tái review: thay nguồn/loại dữ liệu, volume, mục đích, API schema, bên nhận, subprocessors, vùng xử lý, AI provider/model use, retention hoặc chính sách. Không phải mọi approval cần cùng kỳ hạn; cơ chế dựa trên rủi ro và thay đổi thường hiệu quả hơn.
+**Time-bound decisions** prevent applying stale approvals to evolving products. Mandatory re-review triggers can be set for: changing data sources/categories, volume, purpose, API schemas, recipients, subprocessors, processing regions, AI provider/model use, retention, or policies. Not all approvals need identical schedules; risk- and change-driven triggers are typically more effective.
 
-### Khi có sự cố hoặc phát hiện vượt phạm vi
+### When an incident or out-of-scope use is discovered
 
-Nếu phát hiện dữ liệu đã được xuất tới đích ngoài phạm vi, cần có quy trình tạm dừng hoặc giới hạn luồng, bảo toàn bằng chứng thích hợp, đánh giá mức ảnh hưởng, liên hệ owner/security/privacy/legal và processor, xử lý dữ liệu đã truyền trong phạm vi có thể, rồi kiểm chứng thay đổi trước khi bật lại. Các nghĩa vụ thông báo hoặc xử lý theo pháp luật cần do người có thẩm quyền xác định. Không ghi nguyên dữ liệu nhạy cảm vào ticket hoặc log điều tra chỉ để mô tả sự cố.
+If data was exported to an out-of-scope destination, a process is needed to pause or restrict the flow, preserve appropriate evidence, assess impact, contact owners/security/privacy/legal and processors, remediate transmitted data where feasible, and verify fixes before re-enabling. Statutory notification or handling obligations must be determined by competent authorities. Never dump raw sensitive data into incident tickets or investigation logs merely to describe an incident.
 
-## 13. Review các trường hợp log, backup, test và dữ liệu dẫn xuất
+## 13. Reviewing logs, backups, tests, and derived data
 
-Những kho phụ có thể vượt khỏi sự chú ý của review nếu chỉ xét database production.
+Secondary stores can escape review attention if only the production database is examined.
 
-### Log và observability
+### Logs and observability
 
-Log phục vụ giám sát và khắc phục lỗi, nhưng không vì thế được quyền thu nguyên body, prompt, access token, cookie, số định danh hoặc bản scan. Review cần xác nhận:
+Logs serve monitoring and debugging, yet do not grant license to capture raw bodies, prompts, access tokens, cookies, ID numbers, or scans. Reviews must confirm:
 
-- Trường nào được phép ghi, có thể dùng mã lỗi, correlation ID và sự kiện thay cho nội dung?
-- Dữ liệu nhạy cảm được che **trước khi** gửi tới log collector hay chỉ che khi hiển thị?
-- Ai có quyền xem log, vendor monitoring nào nhận log và retention của log là gì?
-- Nếu hệ thống lỗi hoặc debug mode bật, liệu log sanitizer có còn chạy?
+- Which fields are allowed; can error codes, correlation IDs, and events replace content?
+- Is sensitive data redacted **before** shipping to the log collector rather than only at display?
+- Who can read logs, which monitoring vendors receive logs, and what is log retention?
+- If the system crashes or debug mode is enabled, does the log sanitizer still run?
 
-### Backup và restore
+### Backups and restores
 
-Backup là bản sao có thể chứa dữ liệu phân loại cao. Review cần ghi phạm vi sao lưu, mã hóa, quyền restore, khu vực lưu, chính sách retention và cách xử lý yêu cầu xóa trong các giới hạn được phê duyệt. Restore không được tạo lại quyền truy cập trái phép hoặc đưa dữ liệu đã bị hạn chế sang môi trường rộng quyền.
+Backups are copies that may contain highly classified data. Reviews must document backup scope, encryption, restore permissions, storage regions, retention policies, and how deletion requests are handled within approved bounds. Restores must not recreate unauthorized access or bring restricted data into broader-access environments.
 
-### Test/staging và dữ liệu tổng hợp
+### Test/staging and synthetic data
 
-Với môi trường thử nghiệm, ưu tiên **synthetic data**. Nếu phải dùng bản dữ liệu biến đổi từ production, đánh giá rủi ro tái định danh, quyền của người dùng test, vendor CI/CD, log, backup và quy trình dọn dẹp. Masking trong UI của môi trường test không đủ nếu database phía sau vẫn có dữ liệu gốc.
+For test environments, prefer **synthetic data**. If transformed production copies must be used, assess re-identification risk, test-user permissions, CI/CD vendors, logs, backups, and cleanup procedures. UI masking in test is insufficient if the underlying database holds real data.
 
-### Dữ liệu dẫn xuất, chỉ mục và AI
+### Derived data, indexes, and AI
 
-OCR text, transcript, thumbnail, embedding, chunk, summary và cache có thể còn tiết lộ hoặc cho phép suy ra dữ liệu nguồn. Review cần yêu cầu link tới asset nguồn và chính sách quyền, retention/xóa tương ứng. Việc tài liệu gốc bị thu hồi quyền hoặc xóa phải kéo theo xử lý phù hợp đối với chỉ mục và các bản dẫn xuất liên quan.
+OCR text, transcripts, thumbnails, embeddings, chunks, summaries, and caches may still expose or allow inferring source data. Reviews should require linking back to source assets and corresponding permission and retention/deletion policies. Revoking permissions or deleting source documents must trigger appropriate handling of related indexes and derivatives.
 
-## 14. RACI và bằng chứng trách nhiệm
+## 14. RACI and accountability evidence
 
-RACI là công cụ phân vai **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm cuối cùng theo phân công), **Consulted** (được tham vấn) và **Informed** (được thông báo). Bảng dưới đây là **ví dụ nội bộ**, cần điều chỉnh theo cơ cấu, thẩm quyền và nghĩa vụ pháp lý của tổ chức.
+RACI assigns **Responsible**, **Accountable** (ultimately answerable per delegation), **Consulted**, and **Informed**. The table below is an **internal example**, adjustable by organizational structure, authority, and legal duties.
 
-| Hoạt động | Business owner | Privacy owner | Legal/compliance | Security/tech | Phê duyệt được ủy quyền |
+| Activity | Business owner | Privacy owner | Legal/compliance | Security/tech | Delegated approver |
 | --- | --- | --- | --- | --- | --- |
-| Mô tả purpose, nhu cầu và phạm vi | R/A | C | C | C | I |
-| Kiểm kê nguồn, nhãn, bên nhận | R | A | C | R | I |
-| Đánh giá điều kiện pháp lý | C | C | R/A | C | I |
-| Thiết kế phân quyền, masking, log, xóa | C | C | C | R/A | I |
-| Điều phối review và điều kiện | C | R/A | C | C | I |
-| Quyết định phê duyệt trong phạm vi được giao | C | C | C | C | A |
-| Kiểm chứng kỹ thuật trước triển khai | I | C | C | R/A | I |
-| Giám sát thay đổi và tái review | R | A | C | R | I |
+| Describe purpose, need, and scope | R/A | C | C | C | I |
+| Inventory sources, labels, recipients | R | A | C | R | I |
+| Assess legal conditions | C | C | R/A | C | I |
+| Design authorization, masking, logs, deletion | C | C | C | R/A | I |
+| Coordinate review and conditions | C | R/A | C | C | I |
+| Issue approval decision in assigned scope | C | C | C | C | A |
+| Verify technical controls pre-launch | I | C | C | R/A | I |
+| Monitor changes and re-review | R | A | C | R | I |
 
-Trong RACI chuẩn, nên tránh nhiều người cùng được ghi **A** cho **một quyết định đơn lẻ**; nếu công việc có hai phần độc lập, tách thành hai quyết định. Bảng là cách gợi ý phân vai, không phải tuyên bố privacy owner có thẩm quyền pháp lý thay controller hoặc DPO.
+In strict RACI, avoid assigning multiple **A**s to a **single atomic decision**; if work has two independent parts, split into two decisions. This table suggests role allocation, not a claim that privacy owner holds legal authority replacing the controller or DPO.
 
-### Audit trail cần lưu
+### Audit trail to retain
 
-Một quyết định có thể được truy vết tối thiểu qua: `review_id`, `activity_id`, người đề xuất, những người đã tham gia, scope được duyệt, phiên bản chính sách, điều kiện, bằng chứng đóng, thời điểm hiệu lực, trigger tái review và liên kết đến thay đổi kỹ thuật. Nhật ký triển khai cần ghi rằng version tương ứng đã đáp ứng gate nào; audit hoạt động thực tế cần ghi subject/action/resource/decision mà không ghi payload nhạy cảm.
+A decision should be traceable at minimum via: `review_id`, `activity_id`, proposer, participants, approved scope, policy version, conditions, closure evidence, effective timestamp, re-review triggers, and links to technical changes. Deployment logs should record which release satisfied which gate; runtime activity audits should record subject/action/resource/decision without logging sensitive payloads.
 
-## 15. Đo lường chất lượng privacy owner review
+## 15. Measuring privacy owner review quality
 
-| Chỉ số | Ý nghĩa | Cách tránh hiểu sai |
+| Metric | Meaning | How to avoid misinterpretation |
 | --- | --- | --- |
-| Tỷ lệ activity có review/owner và scope | Độ phủ quản trị | “Có ticket” không bằng “đã phê duyệt đúng phạm vi” |
-| Tỷ lệ review có inventory/data map và retention | Độ đầy đủ thông tin | Phải kiểm chứng, không chỉ bắt buộc form |
-| Số điều kiện mở và thời gian đóng | Khả năng triển khai kiểm soát | Không khuyến khích đóng cho đủ số lượng khi thiếu bằng chứng |
-| Số luồng mới chưa review | Dấu hiệu tích hợp ngoài quy trình | Đối chiếu config/API/SDK thực tế, không chỉ danh sách dự án |
-| Thời gian cập nhật approval khi thay đổi | Tính kịp thời | Review nhanh nhưng bỏ sót rủi ro không phải thành công |
-| Tỷ lệ kiểm thử privacy/security gate đạt | Khả năng thực thi | Cần test âm/dương, bao phủ API, log, export, vendor |
-| Số trường/bản sao được loại bỏ | Kết quả minimization | Không cắt dữ liệu cần thiết gây hỏng nghiệp vụ |
-| Số lần xử lý sai purpose hoặc truy cập vượt scope | Chất lượng kiểm soát đang vận hành | Dùng kết quả để cải tiến, không che giấu sự cố |
+| Share of activities with review/owner and scope | Governance coverage | "Has a ticket" does not equal "approved within proper scope" |
+| Share of reviews with inventory/data map and retention | Information completeness | Must verify accuracy, not just require form fields |
+| Open conditions and time to close | Ability to deploy controls | Discourage closing conditions for metrics without evidence |
+| Number of unreviewed new flows | Indicator of out-of-process integrations | Reconcile against live configs/APIs/SDKs, not just project lists |
+| Time to update approvals on change | Timeliness | Fast reviews that miss risks are not success |
+| Pass rate of privacy/security gate tests | Enforceability | Needs positive/negative tests covering APIs, logs, exports, vendors |
+| Fields/copies eliminated | Minimization results | Do not strip needed data and break business operations |
+| Wrong-purpose processing or over-scope accesses | Operating control quality | Use findings to improve, never hide incidents |
 
-Nên rà soát cả **false approvals** (cho phép khi chưa đủ điều kiện) và **false blocks** (chặn hoạt động hợp lệ, gây vòng xử lý kéo dài). Mục tiêu là ra quyết định có thể giải thích và thực thi, không phải tối đa hóa tỷ lệ “approved”.
+Review both **false approvals** (allowing before conditions are met) and **false blocks** (blocking valid activities, creating prolonged loops). The goal is explainable, enforceable decisions—not maximizing the "approved" rate.
 
-## 16. Bộ kiểm thử minh họa
+## 16. Illustrative test suite
 
-Xây dựng test với người dùng giả, tenant riêng, tài liệu có nhãn khác nhau, bản scan/OCR giả và nhà cung cấp giả lập.
+Build tests with synthetic users, separate tenants, differently labeled documents, fake scans/OCR, and mock providers.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Activity mới chưa có approval nhưng job muốn gửi dữ liệu thật tới provider AI | **DENY** ở release/egress gate |
-| Review ghi `APPROVED_WITH_CONDITIONS` nhưng hợp đồng provider chưa xác minh | **Không mở** luồng phụ thuộc điều kiện |
-| Người dùng đúng vai trò nhưng không phụ trách ticket tải file gốc | **DENY** do thiếu quan hệ/permission |
-| UI xem masked nhưng API xuất trả số định danh đầy đủ | Test payload và quyền export **phát hiện sai lệch** |
-| Log phát sinh khi timeout chứa token/ảnh giả lập | Bộ lọc loại dữ liệu nhạy cảm trước điểm xuất monitoring |
-| Gửi thống kê hỗ trợ, chỉ cần số lượng | **ALLOW** với trường tổng hợp và đích đã duyệt |
-| Thêm field mới `identity_document` vào API sau review | Trigger tái review và contract test phát hiện field ngoài scope |
-| Đổi subprocessor hoặc vùng xử lý | Tạo yêu cầu đánh giá lại trước khi mở rộng theo chính sách |
-| Dữ liệu nguồn đã xóa nhưng cache/RAG chunk còn truy xuất được | Test vòng đời **phát hiện lỗi**, xử lý bản dẫn xuất |
-| Bản sao production sang test chỉ có UI masking | Yêu cầu đánh giá lại và hạn chế theo policy; không coi UI masking là đủ |
-| Review đã hết hiệu lực nhưng job dùng approval ID cũ | **DENY/REVIEW**, không tự áp quyết định lỗi thời |
-| Quản trị viên xin dùng dữ liệu hỗ trợ để marketing khi chỉ có quyền debug | **DENY** đối với mục đích mới dù có quyền kỹ thuật |
+| New activity lacks approval yet job tries sending real data to AI provider | **DENY** at release/egress gate |
+| Review says `APPROVED_WITH_CONDITIONS` but provider contract unverified | **Keep closed** the condition-dependent flow |
+| User holds right role yet is not assigned to ticket downloads raw file | **DENY** due to missing relationship/permission |
+| UI shows masked view while export API returns full ID number | Payload and export permission tests **detect drift** |
+| Timeout error logs contain synthetic token/image | Filter strips sensitive data before monitoring sink |
+| Sending support metrics needing counts only | **ALLOW** with aggregated fields and approved destination |
+| New field `identity_document` added to API post-review | Trigger re-review and contract tests catch out-of-scope field |
+| Subprocessor or processing region changes | Trigger re-evaluation before expanding per policy |
+| Source data deleted yet cache/RAG chunk remains retrievable | Lifecycle test **catches bug**, handles derived data |
+| Production copy to staging using UI masking only | Require re-evaluation and restrict per policy; UI masking is insufficient |
+| Review expired yet job uses old approval ID | **DENY/REVIEW**, never apply stale decision automatically |
+| Admin with debug permissions asks to use support data for marketing | **DENY** for new purpose despite technical permissions |
 
-Bên cạnh test âm, cần kiểm chứng hoạt động hợp lệ: người được phân công đọc đúng dữ liệu cho nhiệm vụ, báo cáo dùng dữ liệu tổng hợp đúng mục đích, processor chỉ nhận payload đã giảm trường và yêu cầu xóa được xử lý có bằng chứng.
+Alongside negative tests, verify legitimate operations: assigned agents read exact task data, reports use aggregated data per purpose, processors receive field-reduced payloads, and deletion requests leave verified evidence.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-1. **Xem review như việc ký một ô checkbox:** không làm rõ purpose, dữ liệu, bên nhận, phạm vi và điều kiện.
-2. **Gộp vai trò privacy owner với người quyết định pháp lý:** bỏ qua trách nhiệm của controller, legal/compliance hoặc DPO khi có yêu cầu áp dụng.
-3. **Duyệt theo tên vendor:** một nhà cung cấp có thể xử lý nhiều loại dữ liệu/mục đích; hợp đồng chung không tự duyệt mọi luồng.
-4. **Tin rằng consent luôn giải quyết mọi trường hợp:** cơ sở/điều kiện phụ thuộc quy định và hoạt động thực tế; mục đích mới cần được xem xét riêng.
-5. **Ghi “cải thiện dịch vụ” làm purpose:** không đủ để giải thích vì sao cần raw hồ sơ và thời hạn lâu dài.
-6. **Chỉ xét dữ liệu production chính:** bỏ sót log, cache, OCR, embedding, tệp tạm, test và backup.
-7. **Chỉ kiểm tra UI:** API, webhook, signed URL, export và search vẫn có thể trả dữ liệu ngoài scope.
-8. **Cho triển khai trước rồi bổ sung điều kiện sau:** đặc biệt khi chưa xác minh bên nhận, phạm vi hoặc nghĩa vụ quan trọng.
-9. **Phê duyệt không có phiên bản và trigger tái review:** thay schema, purpose hoặc provider nhưng vẫn áp approval cũ.
-10. **Đồng nhất mức nhãn với tính hợp lệ:** dữ liệu có nhãn `INTERNAL` vẫn không được dùng sai mục đích; `RESTRICTED` vẫn có thể cần xử lý hợp lệ trong phạm vi chặt.
-11. **Hứa xóa toàn bộ khi không quản lý bản sao:** không có data map tới processor, index, log và backup.
-12. **Thu thập dữ liệu cá nhân thật làm bằng chứng review:** tạo thêm kho nhạy cảm trong hệ thống duyệt hoặc ticket.
+1. **Treating review as ticking a checkbox:** failing to clarify purpose, data, recipients, scope, and conditions.
+2. **Conflating privacy owner with legal decision-makers:** bypassing duties of controller, legal/compliance, or DPO where applicable.
+3. **Approving by vendor name:** a single provider may handle multiple data categories/purposes; a master contract does not approve every flow.
+4. **Believing consent solves every scenario:** bases/conditions depend on regulations and actual activities; new purposes need separate review.
+5. **Writing "improve service" as purpose:** insufficient to justify raw profiles and long retention.
+6. **Inspecting only primary production data:** overlooking logs, caches, OCR, embeddings, temp files, tests, and backups.
+7. **Checking only the UI:** APIs, webhooks, signed URLs, exports, and search may still leak out-of-scope data.
+8. **Deploying first and finishing conditions later:** especially when recipients, scope, or key obligations remain unverified.
+9. **Approvals lacking versions and re-review triggers:** schemas, purposes, or providers change while stale approvals remain applied.
+10. **Equating label tier with permissibility:** `INTERNAL` data still cannot be misused; `RESTRICTED` data can still be processed lawfully under tight bounds.
+11. **Promising full deletion without managing copies:** lacking data maps to processors, indexes, logs, and backups.
+12. **Collecting real personal data as review evidence:** creating another sensitive repository inside review tools or tickets.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive hands-on exercise
 
-Một doanh nghiệp có cổng xử lý hỗ trợ khách hàng. Đội sản phẩm gửi ba yêu cầu trong cùng tuần:
+An enterprise runs a customer support portal. The product team submits three requests in the same week:
 
-- **Yêu cầu A:** Thêm tính năng tóm tắt ticket bằng AI để người được phân công xử lý nhanh hơn. Ticket có thể chứa hợp đồng và ảnh định danh. Nhà cung cấp AI mới chưa được xác minh về training, subprocessors và retention.
-- **Yêu cầu B:** Đưa số lượng ticket theo trạng thái lên dashboard quản lý. Job dự kiến gửi toàn bộ nội dung ticket và file đính kèm tới BI vì “dễ phát triển”.
-- **Yêu cầu C:** Sao chép database production sang staging để tái hiện lỗi; staging dùng chung tài khoản quản trị rộng và log request body.
+- **Request A:** Add AI ticket summarization so assigned agents work faster. Tickets may hold contracts and ID photos. The new AI provider is unverified regarding training, subprocessors, and retention.
+- **Request B:** Put ticket counts by status on a management dashboard. The job plans to send full ticket contents and attachments to BI because it's "easy to build".
+- **Request C:** Copy the production database to staging to reproduce a bug; staging uses broad shared admin accounts and logs request bodies.
 
-**Bài tập:** Với vai trò privacy owner, hãy lập bảng review cho A/B/C gồm: mục đích, dữ liệu tối thiểu, nhãn, bên nhận, rủi ro, câu hỏi pháp lý và những điều kiện phải hoàn tất; quyết định trạng thái tạm thời; đề xuất hai test âm và hai test dương. Nêu ai cần tham gia và bằng chứng nào phải được lưu.
+**Exercise:** Acting as privacy owner, build a review table for A/B/C covering: purpose, minimum data, labels, recipients, risks, legal questions, and conditions that must complete; decide interim status; propose two negative tests and two positive tests. List who must participate and which evidence must be stored.
 
-### Gợi ý đáp án
+### Suggested answer guide
 
-| Yêu cầu | Đánh giá trọng tâm | Quyết định tạm thời và điều kiện |
+| Request | Core assessment | Interim decision and conditions |
 | --- | --- | --- |
-| **A — Tóm tắt ticket** | Có mục đích nghiệp vụ cụ thể nhưng input có thể chứa `RESTRICTED`. Cần tách trường, xác minh provider, quyền truy xuất, retention, log và training. | `UNDER_REVIEW`. Chỉ bật khi đánh giá pháp lý/vendor và kiểm thử lọc dữ liệu, phân quyền, log/xóa đạt. |
-| **B — Dashboard** | Mục đích chỉ cần số lượng; gửi toàn bộ ticket và attachment là dữ liệu dư thừa. | `NEEDS_CHANGES` hoặc tương đương. Thiết kế API/ETL chỉ xuất thống kê tổng hợp, áp quyền và retention cho BI. |
-| **C — Staging** | Bản sao production làm tăng phạm vi truy cập và log nhạy cảm; thiếu kiểm soát. | `REJECTED` đối với phương án hiện tại hoặc yêu cầu thiết kế lại. Ưu tiên synthetic data, quyền tách biệt, log sanitizer, retention và xóa. |
+| **A — Ticket summarization** | Has a concrete business purpose, yet inputs may contain `RESTRICTED`. Must filter fields, verify provider, access permissions, retention, logs, and training. | `UNDER_REVIEW`. Enable only once legal/vendor review and data-filter, authorization, and log/deletion tests pass. |
+| **B — Dashboard** | Purpose needs only counts; sending full tickets and attachments is excessive data. | `NEEDS_CHANGES` or equivalent. Redesign API/ETL to export aggregated statistics only, with BI permissions and retention. |
+| **C — Staging** | Production copies widen access and sensitive logs; lacks controls. | `REJECTED` for current design or require redesign. Prefer synthetic data, isolated permissions, log sanitizer, retention, and deletion. |
 
-**Những người tham gia:** business/process owner xác nhận mục đích; privacy owner điều phối và đối chiếu inventory; data/system owner xác định nhãn và nguồn; security/tech owner thiết kế quyền/masking/log; legal/compliance đánh giá điều kiện xử lý và vendor; người được ủy quyền ra quyết định cuối cùng trong phạm vi phân công.
+**Participants:** business/process owner confirms purpose; privacy owner coordinates and checks inventory; data/system owner confirms labels and provenance; security/tech owner designs authorization/masking/logging; legal/compliance assesses processing conditions and vendor terms; authorized approver makes the final decision within delegated scope.
 
-**Test âm:** tài khoản ngoài ticket không lấy được summary/file; release gate chặn gửi dữ liệu tới provider AI khi điều kiện vendor chưa đóng; BI không nhận raw attachment; staging không được tạo từ bản production chưa được phép.
+**Negative tests:** non-assigned account cannot fetch summaries/files; release gate blocks AI provider calls while vendor conditions stay open; BI receives no raw attachments; staging cannot be seeded from unapproved production dumps.
 
-**Test dương:** nhân viên được phân công xem summary đã giảm dữ liệu theo policy đã duyệt; dashboard nhận số liệu tổng hợp, không chứa raw hồ sơ và hiển thị cho người đúng vai trò.
+**Positive tests:** assigned agent views data-reduced summary per approved policy; dashboard receives aggregated figures without raw profiles and displays to properly scoped roles.
 
-**Bằng chứng:** review ID, activity ID, phiên bản đề xuất, data map, danh sách trường, nhãn, căn cứ/đánh giá pháp lý phù hợp, thỏa thuận/bằng chứng nhà cung cấp, thiết kế quyền, testcase, kết quả kiểm tra log/retention và quyết định có điều kiện. Những giá trị chưa xác minh cần hiện rõ trạng thái chờ; không được giả định là đã hoàn tất.
+**Evidence:** review ID, activity ID, proposal version, data map, field list, labels, appropriate legal basis/assessment, vendor terms/evidence, permission design, test cases, log/retention check results, and conditional decision. Unverified values must explicitly show pending status; never assume complete.
 
-## Ghi nhớ
+## Key takeaways
 
-**Privacy owner review** là cơ chế xác nhận có trách nhiệm rằng một hoạt động xử lý dữ liệu có **mục đích cụ thể, điều kiện/cơ sở xử lý được đánh giá, phạm vi tối thiểu, người nhận hợp lệ, kiểm soát tương xứng và vòng đời rõ ràng**. Reviewer phải ghi nhận trách nhiệm và bằng chứng, chuyển cấp các trường hợp cần chuyên môn pháp lý hoặc đánh giá tác động, và biến kết luận thành điều kiện kỹ thuật có thể kiểm thử. Khi gắn review với data inventory, data map, phân loại, quyền truy cập, retention và xóa dữ liệu, tổ chức giảm nguy cơ triển khai tính năng vượt mục đích hoặc để lọt dữ liệu qua log, bản sao, môi trường thử nghiệm và hệ thống AI.
+**Privacy owner review** is the accountable confirmation mechanism ensuring a data processing activity has a **specific purpose, evaluated processing basis/conditions, minimal scope, valid recipients, proportional controls, and a clear lifecycle**. Reviewers must document accountability and evidence, escalate cases needing legal expertise or impact assessment, and translate conclusions into testable technical conditions. Connecting reviews to data inventory, data maps, classification, access control, retention, and deletion reduces the risk of launching out-of-purpose features or leaking data through logs, copies, test environments, and AI systems.

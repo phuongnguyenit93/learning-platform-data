@@ -1,327 +1,327 @@
-# Quyền sửa dữ liệu không chính xác
+# Right to Rectification of Inaccurate Data
 
-Một học viên đăng ký khóa học với tên “Trần Minh An” nhưng hệ thống nhập nhầm thành “Trần Mình An”. Học viên sửa tên trong trang hồ sơ, song chứng chỉ điện tử vẫn có tên sai; dịch vụ gửi email tiếp tục dùng tên cũ và báo cáo gửi cho đơn vị tài trợ cũng chưa đổi. Trong trường hợp này, **việc cập nhật thành công một ô nhập liệu chưa có nghĩa tổ chức đã thực hiện đầy đủ yêu cầu chỉnh sửa dữ liệu cá nhân**.
+A learner registers for a course with the name "Trần Minh An", but the system mistakenly records "Trần Mình An". The learner edits the name on their profile page, yet the digital certificate still displays the wrong name; the email service keeps using the old name, and reports sent to the sponsoring organization remain unchanged. In this case, **successfully updating a single input field does not mean the organization has fully fulfilled a personal data rectification request**.
 
-Bài thuộc chương **Quyền của chủ thể dữ liệu** trong module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm là quyền sửa dữ liệu không chính xác (*right to rectification*) và cách bảo đảm thông tin đúng, đủ và cập nhật phù hợp với **mục đích xử lý**. Nội dung kết nối trực tiếp với *Privacy by Design*, giảm thu thập, xác định căn cứ và mục đích, thông báo minh bạch, chia sẻ, quyền của chủ thể, lưu giữ, xóa/hủy và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Data Subject Rights** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module. The focus is the right to rectify inaccurate data (*right to rectification*) and how to ensure information is accurate, complete, and up to date in accordance with the **processing purpose**. The content connects directly to *Privacy by Design*, collection minimization, determining bases and purposes, transparent notice, sharing, data subject rights, retention, erasure/destruction, and privacy impact assessments.
 
-> **Tư tưởng chính:** Quyền chỉnh sửa không phải quyền tùy ý ghi đè mọi bản ghi. Quy trình cần **xác định thông tin nào không chính xác, kiểm chứng theo bối cảnh, sửa đúng bản ghi nguồn, đồng bộ những bản sao cần thiết, bảo vệ lịch sử có nghĩa vụ lưu giữ và phản hồi có bằng chứng**. Nếu không thể chỉnh sửa vì lý do chính đáng, phải giải thích theo yêu cầu pháp luật áp dụng.
+> **Core idea:** The right to rectification is not a right to arbitrarily overwrite every record. The workflow must **identify what information is inaccurate, verify it in context, correct the authoritative source record, synchronize necessary copies, protect history subject to retention duties, and respond with evidence**. If rectification is impossible for legitimate reasons, explain this according to applicable legal requirements.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **dữ liệu sai**, **dữ liệu thiếu**, **dữ liệu cũ**, **dữ liệu bị tranh chấp** và **bản ghi lịch sử chính xác tại thời điểm phát sinh**.
-2. Giải thích quyền xem, chỉnh sửa hoặc yêu cầu chỉnh sửa dữ liệu cá nhân tại Việt Nam, đồng thời nhận biết quyền rectification theo GDPR.
-3. Thiết kế quy trình tiếp nhận, xác minh thẩm quyền, đánh giá bằng chứng, sửa đổi, điều phối bên nhận và phản hồi.
-4. Định nghĩa **nguồn dữ liệu có thẩm quyền**, cách xử lý bản sao, cache, data warehouse, chứng chỉ và tài liệu đã phát hành.
-5. Chọn cơ chế sửa phù hợp: thay giá trị hiện hành, bổ sung phát biểu, đánh dấu tranh chấp, tạo bản điều chỉnh hoặc giữ lịch sử có kiểm soát.
-6. Thiết kế API, sự kiện và tác vụ cập nhật idempotent, có version, không ghi đè dữ liệu mới bằng event cũ.
-7. Xây ma trận kiểm thử cho dữ liệu nhiều hệ thống, nhiều chủ thể, nhà cung cấp và trường hợp không thể chỉnh sửa.
-8. Đánh giá rủi ro và bằng chứng hoàn tất mà không thu thập thêm dữ liệu cá nhân không cần thiết.
+1. Distinguish **wrong data**, **incomplete data**, **outdated data**, **disputed data**, and **historical records accurate at the time of occurrence**.
+2. Explain the right to view, rectify, or request rectification of personal data in Vietnam, while recognizing the right to rectification under GDPR.
+3. Design a workflow for intake, authority verification, evidence evaluation, modification, recipient coordination, and response.
+4. Define the **authoritative data source**, and how to handle copies, caches, data warehouses, certificates, and issued documents.
+5. Choose the appropriate rectification mechanism: replacing current values, adding a supplementary statement, marking as disputed, creating an adjustment record, or preserving controlled history.
+6. Design idempotent, versioned APIs, events, and update jobs that do not overwrite newer data with stale events.
+7. Build a test matrix covering multi-system data, multi-subject data, vendors, and cases where rectification cannot occur.
+8. Assess risks and completion evidence without collecting unnecessary additional personal data.
 
-## 2. Vì sao độ chính xác là một nguyên tắc quyền riêng tư?
+## 2. Why Is Accuracy a Privacy Principle?
 
-Dữ liệu cá nhân được dùng để liên hệ, tính điểm, cấp chứng nhận, xác thực hoặc ra quyết định. Một giá trị không chính xác có thể gây hậu quả thực tế:
+Personal data is used to contact individuals, calculate grades, issue certificates, authenticate, or make decisions. An inaccurate value can cause real consequences:
 
-| Dữ liệu không chính xác | Tình huống | Tác động có thể xảy ra |
+| Inaccurate data | Situation | Possible impact |
 | --- | --- | --- |
-| Họ tên | Chứng chỉ sai tên | Khó xác minh thành tích, phải cấp lại |
-| Email | Email bị nhập nhầm một ký tự | Thông báo gửi đến người khác, có thể lộ thông tin |
-| Ngày sinh | Gắn sai tuổi | Xử lý sai điều kiện bảo vệ trẻ em |
-| Mã học viên | Liên kết nhầm tài khoản | Truy cập hoặc sửa dữ liệu của người khác |
-| Điểm kiểm tra | Lỗi tính toán/lấy nhầm bài | Kết quả đánh giá và quyết định học vụ sai |
-| Tiến độ | Event nạp trùng | Hệ thống cho rằng học viên hoàn thành khi chưa hoàn thành |
-| Tình trạng đồng ý | CRM giữ trạng thái cũ | Tiếp tục dùng dữ liệu theo mục đích không còn điều kiện |
-| Địa chỉ liên hệ | Thông tin đã đổi | Không nhận được thông báo có liên quan |
+| Full name | Wrong name on certificate | Difficult to verify achievement, requires re-issuance |
+| Email | Email mistyped by one character | Notifications sent to someone else, potential data leak |
+| Date of birth | Wrong age attached | Incorrect application of child protection conditions |
+| Learner ID | Linked to the wrong account | Accessing or modifying another person's data |
+| Exam score | Calculation error / wrong paper pulled | Incorrect evaluation results and academic decisions |
+| Progress | Duplicate event ingestion | System assumes learner completed a course when they did not |
+| Consent status | CRM retains stale state | Continuing to use data for a purpose without valid conditions |
+| Contact address | Information changed | Missing relevant notifications |
 
-**Độ chính xác là thuộc tính theo bối cảnh và thời điểm.** Địa chỉ liên hệ tháng trước có thể đã đúng vào tháng trước nhưng không còn phù hợp để gửi thư hôm nay. Nhận xét “giảng viên đánh giá bài là chưa đạt” có thể là một ý kiến/đánh giá cần được ghi nhận nguồn, không tự biến thành “sai sự thật” chỉ vì người học không đồng ý.
+**Accuracy is contextual and time-dependent.** A contact address from last month may have been accurate last month yet no longer suitable for sending mail today. A remark stating "instructor assessed submission as failing" may be an opinion/assessment whose source must be recorded, rather than automatically becoming "factually false" merely because the learner disagrees.
 
-### 2.1. Chính xác khác với đầy đủ, mới và nhất quán
+### 2.1. Accuracy Differs from Completeness, Currency, and Consistency
 
-- **Chính xác:** giá trị phản ánh đúng sự thật hoặc trạng thái theo mục đích, thời điểm và nguồn được kiểm chứng.
-- **Đầy đủ:** dữ liệu có đủ phần cần thiết cho mục đích; thiếu tên đệm có thể hoặc không thể là thiếu sót tùy cách dùng.
-- **Kịp thời:** bản ghi được cập nhật khi thay đổi cần được áp dụng.
-- **Nhất quán:** những nơi được kỳ vọng dùng cùng một giá trị đều tham chiếu cùng phiên bản hiện hành.
-- **Có nguồn gốc:** biết dữ liệu đến từ đâu, do ai xác nhận và được sửa khi nào.
+- **Accurate:** the value reflects reality or status relative to the purpose, time, and verified source.
+- **Complete:** data contains the parts necessary for the purpose; missing a middle name may or may not be an omission depending on usage.
+- **Timely:** records are updated when changes need to be applied.
+- **Consistent:** places expected to use the same value reference the same current version.
+- **Traceable:** knowing where data came from, who confirmed it, and when it was modified.
 
-Không nên biến yêu cầu “sửa cho đúng” thành lý do thu thêm mọi giấy tờ tùy thân, chi tiết gia đình hoặc thông tin sinh trắc học. **Tính cần thiết của bằng chứng xác minh** cũng phải được đánh giá.
+Do not turn a "fix for accuracy" request into an excuse to collect full identity documents, family details, or biometric info. **The necessity of verification evidence** must also be assessed.
 
-## 3. Nền tảng pháp lý: Việt Nam và GDPR không hoàn toàn giống nhau
+## 3. Legal Foundations: Vietnam and GDPR Are Not Identical
 
-### 3.1. Việt Nam: Điều 3, Điều 4 và Điều 13 Luật 91/2025/QH15
+### 3.1. Vietnam: Articles 3, 4, and 13 of Law 91/2025/QH15
 
-Tại Việt Nam, **Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, có hiệu lực từ **01/01/2026**, quy định:
+In Vietnam, the **Law on Personal Data Protection No. 91/2025/QH15**, effective **01/01/2026**, provides:
 
-- **Khoản 3 Điều 3:** nguyên tắc bảo đảm tính chính xác của dữ liệu cá nhân và chỉnh sửa, cập nhật, bổ sung khi cần thiết; việc lưu giữ cũng gắn với mục đích.
-- **Điểm c khoản 1 Điều 4:** chủ thể có quyền **xem, chỉnh sửa hoặc yêu cầu chỉnh sửa** dữ liệu cá nhân.
-- **Điều 13:** chủ thể có thể tự chỉnh sửa một số loại dữ liệu theo thỏa thuận với bên kiểm soát hoặc bên kiểm soát và xử lý; có thể đề nghị các bên này chỉnh sửa. Các bên có trách nhiệm chỉnh sửa theo yêu cầu/quy định, yêu cầu bên xử lý hoặc bên thứ ba chỉnh sửa khi liên quan. Việc chỉnh sửa phải bảo đảm chính xác; nếu không thể chỉnh sửa vì lý do chính đáng thì phải thông báo cho bên yêu cầu biết.
+- **Article 3(3):** principle of ensuring accuracy of personal data and rectifying, updating, and supplementing when necessary; retention is also tied to purpose.
+- **Point c, Article 4(1):** data subjects have the right to **view, rectify, or request rectification** of personal data.
+- **Article 13:** data subjects may self-rectify certain data types by agreement with the controller or controller-and-processor; or request these parties to rectify. These parties are responsible for rectifying upon request/regulation and requesting processors or third parties to rectify where relevant. Rectification must ensure accuracy; if unable to rectify for legitimate reasons, the requester must be notified.
 
-Quyền chỉnh sửa **không** có nghĩa người gửi một email bất kỳ được thay mọi hồ sơ hay yêu cầu sửa dữ liệu thuộc người khác. Điều kiện, thủ tục, danh tính/thẩm quyền, hợp đồng và các quyền, lợi ích hợp pháp liên quan phải được xem xét.
+The right to rectification does **not** mean anyone sending an arbitrary email can alter every record or demand changes to another person's data. Conditions, procedures, identity/authority, contracts, and related legitimate rights and interests must be considered.
 
-### 3.2. Việt Nam: thủ tục và thời hạn theo Nghị định 356/2025/NĐ-CP
+### 3.2. Vietnam: Procedures and Deadlines Under Decree 356/2025/NĐ-CP
 
-**Nghị định số 356/2025/NĐ-CP**, có hiệu lực từ **01/01/2026**, tại **khoản 3 Điều 5** quy định đối với yêu cầu xem, chỉnh sửa/yêu cầu chỉnh sửa hoặc cung cấp dữ liệu cá nhân **theo đúng thủ tục**:
+**Decree No. 356/2025/NĐ-CP**, effective **01/01/2026**, under **Article 5(3)** provides for requests to view, rectify/request rectification, or provide personal data **following proper procedures**:
 
-- Bên kiểm soát hoặc bên kiểm soát và xử lý phải **phản hồi trong 02 ngày làm việc**, cung cấp thông tin về thủ tục và thực hiện trong **10 ngày**.
-- Trường hợp cần yêu cầu bên xử lý hoặc bên thứ ba **chỉnh sửa** thì thực hiện trong **15 ngày**.
-- Tùy tính chất và độ phức tạp, việc gia hạn được quy định **tối đa một lần, không quá 10 ngày**, phải thông báo lý do và có trách nhiệm chứng minh việc gia hạn cần thiết, hợp lý.
+- The controller or controller-and-processor must **respond within 02 working days**, provide procedural information, and execute within **10 days**.
+- Where it is necessary to request a processor or third party to **rectify**, execution is within **15 days**.
+- Depending on nature and complexity, an extension is prescribed **at most once, not exceeding 10 days**, requiring notification of reasons and accountability to prove the extension is necessary and reasonable.
 
-Các mốc này cần được vận dụng **đúng tình huống, cách tính và thủ tục áp dụng**, không tự lấy thời hạn của quyền xóa hoặc rút đồng ý áp vào quyền chỉnh sửa. Hệ thống quản lý yêu cầu phải phân loại đúng quyền ngay từ đầu và rà soát văn bản hiện hành khi vận hành.
+These milestones must be applied **according to the exact situation, calculation method, and applicable procedure**, rather than taking deadlines from the right to erasure or consent withdrawal and applying them to rectification. Request management systems must classify the right accurately from the outset and review current legislation during operation.
 
-### 3.3. GDPR: quyền rectification và các nghĩa vụ liên quan
+### 3.3. GDPR: Right to Rectification and Related Obligations
 
-Trong khung **GDPR** của Liên minh châu Âu:
+Within the EU **GDPR** framework:
 
-- **Điều 5(1)(d)** nêu nguyên tắc về tính chính xác và việc thực hiện các bước hợp lý để sửa hoặc xóa dữ liệu không chính xác đối với mục đích xử lý.
-- **Điều 16** quy định quyền yêu cầu chỉnh sửa dữ liệu cá nhân không chính xác **không chậm trễ vô lý**; có thể hoàn thiện dữ liệu chưa đầy đủ, kể cả bằng một tuyên bố bổ sung, xét theo mục đích xử lý.
-- **Điều 18(1)(a)** liên quan quyền hạn chế xử lý trong thời gian kiểm chứng độ chính xác khi chủ thể tranh chấp độ chính xác, theo điều kiện luật.
-- **Điều 19** quy định nghĩa vụ thông báo việc chỉnh sửa cho các bên nhận đã được tiết lộ dữ liệu, trừ những trường hợp luật cho phép, và thông tin về bên nhận khi chủ thể yêu cầu.
-- **Điều 12** quy định điều kiện phản hồi và thời hạn chung đối với các quyền có liên quan.
+- **Article 5(1)(d)** sets out the accuracy principle and taking every reasonable step to ensure inaccurate data is erased or rectified having regard to the purposes of processing.
+- **Article 16** provides the right to obtain rectification of inaccurate personal data **without undue delay**; incomplete data may be completed, including by means of a supplementary statement, taking into account the purposes of processing.
+- **Article 18(1)(a)** relates to the right to restriction of processing while verifying accuracy when contested by the data subject, subject to legal conditions.
+- **Article 19** sets out the obligation to communicate rectification to each recipient to whom data was disclosed, except in legally permitted cases, and inform the data subject about recipients upon request.
+- **Article 12** sets out response conditions and general deadlines for relevant rights.
 
-**Không đồng nhất** cách diễn đạt, thời hạn và ngoại lệ của GDPR với luật Việt Nam. Nền tảng phục vụ nhiều khu vực pháp lý cần xác định khuôn khổ nào thực sự áp dụng cho từng hoạt động.
+**Do not equate** GDPR phrasing, deadlines, and exceptions with Vietnamese law. Platforms serving multiple jurisdictions must determine which framework actually applies to each activity.
 
-### 3.4. Phân biệt phạm vi trách nhiệm
+### 3.4. Distinguishing Scopes of Responsibility
 
-| Vấn đề | Cách đánh giá |
+| Issue | Assessment approach |
 | --- | --- |
-| Chủ thể tự sửa | Chỉ các trường và thao tác đã được cho phép, có xác minh phù hợp |
-| Chủ thể đề nghị sửa | Tiếp nhận, xác minh và quyết định theo thủ tục |
-| Processor giữ bản sao | Điều phối theo vai trò/chỉ dẫn, kiểm chứng kết quả |
-| Bên thứ ba độc lập nhận dữ liệu | Xác định trách nhiệm và cơ chế thông báo/phối hợp theo luật áp dụng |
-| Có tranh chấp về sự thật | Đánh giá bằng chứng, nguồn và khả năng hạn chế trong lúc xác minh |
-| Không thể sửa vì lý do chính đáng | Thông báo và giải thích phù hợp, không chỉ đóng ticket im lặng |
+| Subject self-rectifies | Only permitted fields and actions, with proportionate verification |
+| Subject requests rectification | Intake, verification, and decision per procedure |
+| Processor holds copies | Coordinate per role/instruction, verify outcomes |
+| Independent third party received data | Determine responsibility and notice/coordination mechanisms under applicable law |
+| Dispute over facts | Evaluate evidence, sources, and possible restriction during verification |
+| Cannot rectify for legitimate reasons | Notify and explain appropriately, do not simply close the ticket silently |
 
-> Tài liệu này cung cấp kiến thức và cách thiết kế hệ thống, không phải kết luận pháp lý cho một yêu cầu cụ thể. Các ví dụ vận hành phải được đối chiếu luật, loại dữ liệu, nhiệm vụ nghiệp vụ và nghĩa vụ chuyên ngành khi triển khai.
+> This document provides knowledge and system design guidance, not a legal conclusion for a specific request. Operational examples must be verified against applicable laws, data types, business duties, and sector obligations during deployment.
 
-## 4. Nhận diện chính xác “dữ liệu không chính xác”
+## 4. Accurately Identifying "Inaccurate Data"
 
-Một yêu cầu chỉnh sửa có thể thuộc nhiều loại khác nhau.
+A rectification request can fall into many distinct categories.
 
-| Nhóm | Ví dụ | Cách xử lý sơ bộ |
+| Category | Example | Preliminary handling |
 | --- | --- | --- |
-| **Nhập sai (typo)** | “Minh” thành “Mình” | Đối chiếu nguồn, sửa giá trị |
-| **Sai liên kết** | Điểm A lưu vào tài khoản B | Kiểm tra identity mapping và ảnh hưởng bảo mật |
-| **Dữ liệu đã cũ** | Email hoặc số điện thoại cũ | Xác minh cách liên hệ mới, cập nhật các đích |
-| **Thiếu thông tin cần thiết** | Họ tên chưa đủ để cấp chứng chỉ chính xác | Xác minh và bổ sung đúng mức |
-| **Sai do tính toán** | Điểm tổng cộng sai vì thuật toán làm tròn | Kiểm tra nguồn và tính lại, đánh giá tác động |
-| **Sai từ nguồn thứ ba** | Đối tác nhập sai ngày hoàn tất khóa | Xác minh trách nhiệm, sửa nguồn và bản sao |
-| **Dữ liệu suy luận sai** | Mô hình gắn nhãn “nguy cơ bỏ học” không có cơ sở | Xem khả năng kiểm chứng, mục đích và biện pháp điều chỉnh |
-| **Tranh chấp đánh giá** | Học viên cho rằng giảng viên chấm chưa công bằng | Quy trình khiếu nại/đánh giá thay vì tùy ý ghi đè |
-| **Lịch sử đúng nhưng hiện tại thay đổi** | Địa chỉ tại thời điểm giao dịch cũ | Giữ dấu vết lịch sử có kiểm soát, cập nhật liên hệ hiện hành |
+| **Typo** | "Minh" entered as "Mình" | Cross-check source, fix value |
+| **Wrong linkage** | Score A saved to account B | Check identity mapping and security impact |
+| **Outdated data** | Old email or phone number | Verify new contact method, update targets |
+| **Missing required info** | Incomplete full name for accurate certificate issuance | Verify and supplement appropriately |
+| **Computation error** | Total score wrong due to rounding bug | Check source and recalculate, evaluate impact |
+| **Error from third-party source** | Partner entered wrong course completion date | Verify responsibility, fix source and copies |
+| **Inferred data error** | Model flags "dropout risk" without basis | Assess verifiability, purpose, and corrective measures |
+| **Evaluation dispute** | Learner believes instructor graded unfairly | Appeal/review workflow instead of arbitrary overwriting |
+| **Valid history vs. changed present** | Address at time of past transaction | Keep controlled historical trail, update current contact |
 
-### 4.1. Phải trả lời “đúng cho mục đích nào, tại thời điểm nào?”
+### 4.1. Must Answer "Accurate for Which Purpose, at Which Point in Time?"
 
-Ví dụ hệ thống có:
+For example, a system has:
 
-- `current_email` để gửi thông báo hôm nay;
-- `invoice_email_at_purchase` để chứng minh thông tin trên giao dịch đã phát sinh;
-- `notification_recipient_email` tại nhà cung cấp email;
-- `marketing_contact_email` trong hệ thống tiếp thị nếu hoạt động phù hợp.
+- `current_email` for sending notifications today;
+- `invoice_email_at_purchase` to evidence details on a completed transaction;
+- `notification_recipient_email` at the email provider;
+- `marketing_contact_email` in the marketing system if the activity is appropriate.
 
-Việc người học đổi email hiện tại không nhất thiết làm hóa đơn lịch sử trở thành “sai”. Tuy nhiên, nếu hóa đơn ngay từ đầu ghi nhầm do lỗi hệ thống, cần xử lý theo quy trình chứng từ và yêu cầu pháp lý liên quan.
+When a learner changes their current email, it does not necessarily render a historical invoice "wrong". However, if the invoice was wrong from the beginning due to a system bug, handle it per accounting document procedures and applicable legal requirements.
 
-**Cùng một chuỗi dữ liệu có thể có ý nghĩa khác nhau** khi là giá trị hiện hành, bản ghi tại thời điểm hoặc dữ liệu có nguồn gốc từ người khác.
+**The same data string can have different meanings** as a current value, a point-in-time record, or data originating from another party.
 
-## 5. Phân biệt quyền chỉnh sửa với những quyền khác
+## 5. Distinguishing Rectification from Other Rights
 
-| Quyền/cơ chế | Mục tiêu | Không nên nhầm với |
+| Right / Mechanism | Goal | Do not confuse with |
 | --- | --- | --- |
-| Xem/truy cập dữ liệu | Biết dữ liệu đang xử lý | Chỉ xem không tự sửa được |
-| **Chỉnh sửa dữ liệu** | Sửa giá trị sai hoặc hoàn thiện thông tin theo điều kiện | Tự hủy hoặc tạo bản ghi tùy ý |
-| Xóa dữ liệu | Loại bỏ dữ liệu trong phạm vi và điều kiện áp dụng | Không phải cách giải quyết mọi tranh chấp về điểm |
-| Hạn chế xử lý | Giới hạn sử dụng một phần dữ liệu khi đủ điều kiện | Không nhất thiết xóa bản ghi nguồn |
-| Phản đối xử lý | Yêu cầu không tiếp tục hoạt động trong hoàn cảnh luật quy định | Không đồng nghĩa dữ liệu đang sai |
-| Rút đồng ý | Thay đổi căn cứ cho những hoạt động dựa trên consent | Không tự sửa thông tin liên hệ |
-| Khiếu nại học vụ | Xem xét phương pháp đánh giá, điểm hoặc quyết định | Không được bỏ qua chỉ vì hệ thống có nút sửa hồ sơ |
+| View / access data | Know what data is processed | Viewing alone does not allow self-editing |
+| **Rectification of data** | Fix wrong values or complete info under conditions | Arbitrary deletion or record creation |
+| Erasure of data | Remove data within applicable scope and conditions | Not the way to resolve every grade dispute |
+| Restriction of processing | Limit use of part of data when conditions met | Does not necessarily delete the source record |
+| Objection to processing | Request discontinuing an activity under statutory circumstances | Does not mean the data is inaccurate |
+| Withdrawal of consent | Change the legal basis for consent-based activities | Does not automatically update contact info |
+| Academic appeal | Review grading methodology, scores, or decisions | Must not be ignored merely because the UI has an edit-profile button |
 
-Một yêu cầu thực tế có thể chứa **nhiều quyền**. “Điểm của tôi sai, đừng dùng nó để xếp hạng trong lúc chấm lại” cần xem xét cả **sửa dữ liệu** và **xử lý trong thời gian tranh chấp**. Không nên tự cho rằng việc tiếp nhận yêu cầu sửa buộc mọi xử lý phải dừng ngay ở mọi khuôn khổ, nhưng phải đánh giá điều kiện áp dụng và nguy cơ tiếp tục dùng dữ liệu sai.
+A real request may combine **multiple rights**. "My grade is wrong, do not use it for ranking during re-grading" requires evaluating both **data rectification** and **processing during a dispute**. Do not assume receiving a rectification request forces all processing to halt immediately in every framework, yet assess applicable conditions and the risk of continuing to use wrong data.
 
-## 6. Nguồn dữ liệu có thẩm quyền: sửa ở đâu?
+## 6. Authoritative Data Source: Where to Fix?
 
-Trong kiến trúc phân tán, sửa đúng chỗ là bước khó nhất.
+In distributed architectures, fixing the right place is the hardest step.
 
-**System of Record (SoR)** là hệ thống được xác định có thẩm quyền cho một loại thông tin hoặc một thuộc tính trong ngữ cảnh cụ thể. Không nên mặc định mọi thông tin cá nhân đều có cùng một SoR.
+**System of Record (SoR)** is the system designated as authoritative for an information type or attribute in a specific context. Do not assume all personal data shares the same SoR.
 
-| Thuộc tính | Nguồn có thẩm quyền minh họa | Các bản sao/đầu ra thường gặp |
+| Attribute | Illustrative authoritative source | Common copies / outputs |
 | --- | --- | --- |
-| Email hiện hành | Identity/Profile Service | CRM, Notification, Support |
-| Họ tên hiển thị | Profile Service sau xác minh | Chứng chỉ mới, dashboard |
-| Họ tên trên chứng chỉ | Hồ sơ xác minh phục vụ cấp chứng chỉ | PDF chứng chỉ, trang xác minh |
-| Điểm kết quả | Grading/Assessment Service | Progress, Certificate, Partner reports |
-| Trạng thái hoàn thành | Learning Progress Service | Analytics warehouse, dashboard |
-| Địa chỉ ở thời điểm giao dịch | Hệ thống giao dịch/chứng từ | Báo cáo kế toán, lưu trữ chứng từ |
-| Trạng thái consent | Consent/Preference Service | Marketing worker, SDK, processor |
+| Current email | Identity/Profile Service | CRM, Notification, Support |
+| Display name | Profile Service after verification | New certificates, dashboard |
+| Name on certificate | Verified profile for certificate issuance | Certificate PDF, verification page |
+| Assessment score | Grading/Assessment Service | Progress, Certificate, Partner reports |
+| Completion status | Learning Progress Service | Analytics warehouse, dashboard |
+| Address at transaction time | Transaction/document system | Accounting reports, document archive |
+| Consent status | Consent/Preference Service | Marketing worker, SDK, processor |
 
-Lựa chọn SoR không phải chỉ theo nơi nào có dữ liệu “đầu tiên”. Cần xác định:
+Choosing the SoR is not just about where data appeared "first". Determine:
 
-- Trường nào được phép tự sửa, trường nào cần xác minh bởi đơn vị chịu trách nhiệm?
-- Có nhiều giá trị hợp lệ theo mục đích và thời điểm không?
-- Bản ghi đến từ chủ thể, tổ chức giáo dục hay cơ quan có thẩm quyền?
-- Có cần bảo toàn lịch sử và điều chỉnh bằng bản ghi bổ sung không?
-- Ai quyết định khi hai nguồn mâu thuẫn?
+- Which fields may be self-edited, and which require verification by an accountable unit?
+- Are there multiple valid values depending on purpose and time?
+- Did the record originate from the subject, an educational institution, or a competent authority?
+- Must history be preserved and adjusted via an append/adjustment record?
+- Who decides when two sources conflict?
 
-Sửa tại **bản sao read-only** rồi để đồng bộ nguồn cũ ghi đè lại là một lỗi phổ biến.
+Editing a **read-only copy** and letting source synchronization overwrite it again is a common failure.
 
-## 7. Thiết kế kênh yêu cầu chỉnh sửa và trải nghiệm người dùng
+## 7. Designing Rectification Request Channels and User Experience
 
-Một nền tảng học tập nên cung cấp ít nhất hai đường tiếp nhận phù hợp:
+A learning platform should offer at least two appropriate intake paths:
 
-1. **Tự phục vụ** cho trường cho phép sửa như email hoặc số điện thoại, có kiểm soát xác minh và tác động.
-2. **Yêu cầu cần rà soát** cho họ tên pháp lý trên chứng chỉ, điểm đánh giá, dữ liệu xuất phát từ bên thứ ba hoặc khi người dùng không còn truy cập được tài khoản.
+1. **Self-service** for editable fields like email or phone number, with verification and impact controls.
+2. **Reviewed requests** for legal names on certificates, assessment scores, data originating from third parties, or when users can no longer access their accounts.
 
-Giao diện phải giúp người dùng hiểu:
+The interface should help users understand:
 
-- Dữ liệu hiện có mà tổ chức đang dùng là gì (trong phạm vi cho phép hiển thị)?
-- Người dùng muốn sửa **trường nào** và **thành giá trị nào**?
-- Có cần giải thích/bằng chứng không và tại sao?
-- Việc đổi sẽ ảnh hưởng những chức năng nào?
-- Kênh xử lý tiếp theo, mã yêu cầu và trạng thái ở đâu?
-- Khi không sửa được hoặc chỉ sửa một phần, có lý do và kênh phản hồi không?
+- What current data the organization is using (within permitted display scope)?
+- **Which field** the user wants to fix and **to what value**?
+- Is an explanation/evidence required and why?
+- Which features will be affected by the change?
+- Where are the follow-on handling channel, request ID, and status?
+- When full rectification is impossible or only partial, are reasons and a feedback channel provided?
 
-### 7.1. Mẫu ngôn ngữ UI cho yêu cầu chỉnh sửa
+### 7.1. Sample UI Text for Rectification Requests
 
-> **Yêu cầu chỉnh sửa thông tin**
+> **Request Information Correction**
 >
-> Bạn có thể tự cập nhật một số thông tin liên hệ trong tài khoản. Nếu phát hiện họ tên trên chứng chỉ hoặc dữ liệu học tập không chính xác, hãy gửi yêu cầu qua **[kênh thực tế của nền tảng]**, cho biết thông tin cần kiểm tra và lý do. Chúng tôi sẽ xác minh theo mức cần thiết, xử lý theo quy định áp dụng và thông báo kết quả hoặc lý do không thể chỉnh sửa toàn bộ.
+> You can update certain contact details directly in your account. If you notice an inaccuracy in your certificate name or learning records, please submit a request via **[actual platform channel]**, specifying the information to check and the reason. We will verify as needed, process according to applicable regulations, and notify you of the result or why full correction cannot be performed.
 
-Đây là **mẫu học thuật**, không được đăng nguyên xi với placeholder. Thời hạn, loại chứng cứ và quy trình cụ thể phải phản ánh chính sách, pháp luật và hệ thống thực.
+This is an **academic template** and must not be published verbatim with placeholders. Specific deadlines, evidence types, and workflows must reflect actual policies, laws, and systems.
 
-### 7.2. Tránh thao tác “gây khó” hoặc thu thừa dữ liệu
+### 7.2. Avoid "Obstructive" Patterns or Excessive Data Collection
 
-- Không yêu cầu người dùng tải ảnh căn cước cho mọi lỗi chính tả có thể kiểm chứng bằng tài khoản hiện tại.
-- Không bắt người đã mất tài khoản đăng nhập lại bằng phương thức không thể thực hiện.
-- Không dùng câu “mọi dữ liệu do hệ thống tạo ra là chính xác, không thể sửa” để vô hiệu hóa yêu cầu.
-- Không buộc người dùng tạo tài khoản mới để sửa một giá trị cũ; như vậy có thể sinh thêm bản sao và mất liên kết.
-- Không tự hiển thị dữ liệu của người khác trong biểu mẫu “gợi ý hồ sơ trùng”.
+- Do not force users to upload ID card photos for every typo verifiable via their current account.
+- Do not force someone locked out of their account to log in using an impossible method.
+- Do not use statements like "all system-generated data is accurate and uneditable" to invalidate requests.
+- Do not force users to create a new account to fix an old value; doing so spawns duplicate copies and breaks linkages.
+- Do not display other people's data inside "suggested duplicate profile" forms.
 
-## 8. Xác minh danh tính và bằng chứng chỉnh sửa theo rủi ro
+## 8. Risk-Based Verification of Identity and Rectification Evidence
 
-Yêu cầu thay đổi email, điểm hoặc hồ sơ định danh có thể bị lạm dụng để chiếm tài khoản hoặc sửa hồ sơ của người khác. Cần **xác minh tương xứng** với hậu quả của thao tác.
+Requests to change emails, grades, or identity profiles can be abused to take over accounts or tamper with others' records. **Verification must be proportionate** to the consequences of the operation.
 
-| Loại sửa | Rủi ro chính | Ví dụ kiểm soát |
+| Modification type | Primary risk | Control examples |
 | --- | --- | --- |
-| Tên hiển thị không dùng cho chứng thực | Mạo danh hoặc nội dung không phù hợp | Phiên đăng nhập hợp lệ và kiểm tra dữ liệu |
-| Email đăng nhập | Chiếm quyền tài khoản, mất thông báo | Xác minh quyền kiểm soát địa chỉ mới, bảo vệ phiên hiện tại |
-| Số điện thoại khôi phục | Chiếm quyền khôi phục tài khoản | Quy trình xác minh thay đổi thông tin nhạy cảm |
-| Họ tên trên chứng chỉ | Gắn sai danh tính với thành tích | Bằng chứng phù hợp, người phụ trách duyệt |
-| Điểm hoặc kết quả | Gian lận/học vụ và ảnh hưởng nhiều người | Đối chiếu bài nộp, thang điểm, lịch sử chấm |
-| Mã học viên/tenant | Lộ/can thiệp dữ liệu người khác | Không cho client tự sửa khóa nhận dạng |
-| Thông tin từ đối tác | Sai phạm vi trách nhiệm | Xác nhận nguồn và thỏa thuận phối hợp |
+| Display name not used for certification | Impersonation or inappropriate content | Valid login session and data validation |
+| Login email | Account takeover, missed notifications | Verify control of new address, protect current session |
+| Recovery phone number | Account recovery takeover | Sensitive info change verification workflow |
+| Name on certificate | Misattributing achievement to identity | Appropriate evidence, authorized reviewer approval |
+| Grades or results | Academic/fraud manipulation affecting multiple people | Cross-check submissions, rubrics, grading history |
+| Learner ID / tenant | Exposing/altering others' data | Never allow clients to modify identifier keys |
+| Info from partners | Scope of responsibility mismatch | Confirm source and coordination agreement |
 
-Không chỉ dựa vào tên, email hoặc ID do người yêu cầu **tự khai**. Mặt khác, nếu bằng chứng đáng tin đã có trong hệ thống, không nên lặp lại yêu cầu cung cấp giấy tờ không cần.
+Do not rely solely on a name, email, or ID **self-declared** by the requester. Conversely, if reliable evidence already exists in the system, do not repeatedly ask for unnecessary documents.
 
-### 8.1. Quyền đại diện và dữ liệu trẻ em
+### 8.1. Representation Authority and Children's Data
 
-Khi phụ huynh hoặc người đại diện yêu cầu sửa dữ liệu trẻ em, cần kiểm tra thẩm quyền và điều kiện riêng theo pháp luật áp dụng. Không suy luận rằng mọi người cùng họ, cùng địa chỉ hoặc cùng đăng nhập có quyền sửa mọi hồ sơ.
+When a parent or representative requests rectifying a child's data, verify authority and specific conditions under applicable law. Do not infer that anyone sharing a surname, address, or login has the right to edit every record.
 
-Nếu một bài nộp nhóm liên quan nhiều học viên, việc sửa trường thuộc A không được làm sai dữ liệu hoặc quyền của B và C.
+If a group submission involves multiple learners, editing A's fields must not corrupt the data or rights of B and C.
 
-## 9. Chuẩn hóa quy trình xử lý yêu cầu chỉnh sửa
+## 9. Standardizing the Rectification Request Workflow
 
 ```mermaid
 flowchart TD
-    A["Người dùng phát hiện dữ liệu sai"] --> B["Tự sửa được?"]
-    B -->|"Có"| C["Xác thực, kiểm tra chính sách/kiểu dữ liệu"]
-    B -->|"Không"| D["Tiếp nhận yêu cầu, ghi mã và thời gian"]
-    C --> E["Ghi vào nguồn có thẩm quyền"]
-    D --> F["Xác minh chủ thể và thẩm quyền"]
-    F --> G["Phân tích mục đích, bối cảnh và bằng chứng"]
-    G --> H{"Có đủ cơ sở sửa?"}
-    H -->|"Cần làm rõ"| I["Yêu cầu bổ sung hợp lý / xem hạn chế khi phù hợp"]
+    A["User detects wrong data"] --> B["Self-editable?"]
+    B -->|"Yes"| C["Authenticate, validate policy/data type"]
+    B -->|"No"| D["Intake request, assign ID and timestamp"]
+    C --> E["Write to authoritative source"]
+    D --> F["Verify subject and authority"]
+    F --> G["Analyze purpose, context, and evidence"]
+    G --> H{"Sufficient basis to rectify?"}
+    H -->|"Need clarification"| I["Request reasonable info / consider restriction if appropriate"]
     I --> G
-    H -->|"Có"| E
-    H -->|"Không thể vì lý do chính đáng"| J["Thông báo lý do, xử lý phần có thể và kênh tiếp theo"]
-    E --> K["Phát sự kiện/chỉ dẫn sửa các bản sao liên quan"]
-    K --> L["Đối soát cache, search, analytics, processor và đầu ra"]
-    L --> M{"Mọi đích bắt buộc đạt?"}
-    M -->|"Chưa"| N["Theo dõi lỗi, retry, biện pháp giảm rủi ro"]
+    H -->|"Yes"| E
+    H -->|"Cannot due to legitimate reasons"| J["Notify reasons, handle possible parts, and next channel"]
+    E --> K["Emit events/instructions to update related copies"]
+    K --> L["Reconcile caches, search, analytics, processors, outputs"]
+    L --> M{"All mandatory targets reached?"}
+    M -->|"Not yet"| N["Track errors, retry, mitigate risks"]
     N --> L
-    M -->|"Đạt"| O["Phản hồi kết quả, lưu bằng chứng tối thiểu"]
+    M -->|"Reached"| O["Respond with results, store minimal evidence"]
 ```
 
-Quy trình thực tế cần kiểm tra luật áp dụng và thời hạn của từng yêu cầu; không phải tất cả trường đều được tự sửa hoặc tự động từ chối nếu thiếu bằng chứng ban đầu.
+Real-world workflows must check applicable laws and deadlines for each request; not every field is self-editable or automatically rejected if initial evidence is lacking.
 
-### 9.1. Các bước có người chịu trách nhiệm
+### 9.1. Steps with Accountable Owners
 
-1. **Nhận yêu cầu:** phân loại dữ liệu và vấn đề; ghi thời điểm, kênh, phạm vi.
-2. **Xác minh:** danh tính/thẩm quyền ở mức phù hợp, tránh lộ thông tin người khác.
-3. **Xác định nguồn:** dùng data map để tìm bản ghi gốc, bản sao và bên nhận.
-4. **Đánh giá:** dữ liệu nào là sai, mức tin cậy của chứng cứ, có tranh chấp hay lịch sử cần giữ?
-5. **Quyết định:** sửa, bổ sung, đánh dấu tranh chấp, áp dụng hạn chế khi có điều kiện, hoặc thông báo lý do không thể sửa.
-6. **Thực thi:** cập nhật đúng SoR và cơ chế phụ thuộc, không để event cũ ghi đè.
-7. **Đối soát:** kiểm tra kết quả trên mọi đích thuộc phạm vi, gồm nhà cung cấp.
-8. **Phản hồi:** nêu trường đã sửa, phần còn lại, lý do và cách tiếp tục.
-9. **Audit:** giữ bằng chứng đủ dùng nhưng không sao chép toàn bộ giấy tờ/hồ sơ nhạy cảm.
+1. **Intake:** classify data and issue; log timestamp, channel, scope.
+2. **Verify:** identity/authority at an appropriate level, avoiding exposing others' info.
+3. **Locate source:** use the data map to find original records, copies, and recipients.
+4. **Assess:** which data is wrong, reliability of evidence, is there a dispute or history to keep?
+5. **Decide:** rectify, supplement, mark disputed, apply restriction when conditions apply, or notify reasons why it cannot be fixed.
+6. **Execute:** update the true SoR and dependent mechanisms without letting stale events overwrite.
+7. **Reconcile:** check outcomes across all in-scope targets, including vendors.
+8. **Respond:** state fixed fields, remaining parts, reasons, and next steps.
+9. **Audit:** keep sufficient evidence without copying full documents or sensitive records.
 
-## 10. Trạng thái yêu cầu: không đồng nhất “đã gửi” với “đã sửa”
+## 10. Request Statuses: Do Not Equate "Submitted" with "Corrected"
 
-| Trạng thái minh họa | Ý nghĩa | Điều kiện chuyển tiếp |
+| Illustrative status | Meaning | Transition condition |
 | --- | --- | --- |
-| `received` | Đã tiếp nhận | Có mã, mốc và phân loại ban đầu |
-| `verification_pending` | Cần xác minh thẩm quyền | Chưa được cấp quyền sửa nhạy cảm |
-| `assessment_pending` | Đang đối chiếu nguồn/bằng chứng | Có người phụ trách và deadline |
-| `disputed` | Độ chính xác đang bị tranh chấp | Xem biện pháp hạn chế khi luật áp dụng |
-| `approved_for_correction` | Đã xác định phạm vi cần sửa | Có quyết định và đích xác định |
-| `source_updated` | Nguồn có thẩm quyền đã đổi | Bản sao chưa chắc hoàn tất |
-| `propagation_pending` | Đang đồng bộ/báo bên nhận | Có retry, trạng thái từng đích |
-| `partially_completed` | Một số đích chưa xong hoặc có ngoại lệ | Cần khắc phục/giải thích |
-| `verified_completed` | Đã đối soát đủ phạm vi được duyệt | Có bằng chứng và phản hồi |
-| `not_correctable_with_reason` | Không thể sửa vì lý do chính đáng đã xem xét | Có thông báo phù hợp và đường tiếp theo |
+| `received` | Request received | Assigned ID, timestamp, initial triage |
+| `verification_pending` | Authority verification needed | No sensitive edit access granted yet |
+| `assessment_pending` | Cross-checking sources/evidence | Assigned owner and deadline |
+| `disputed` | Accuracy currently contested | Assess restriction measures if law applies |
+| `approved_for_correction` | Scope to fix determined | Decision and targets defined |
+| `source_updated` | Authoritative source changed | Copies may not be complete yet |
+| `propagation_pending` | Syncing/notifying recipients | Retries and per-target status active |
+| `partially_completed` | Some targets unfinished or have exceptions | Needs remediation/explanation |
+| `verified_completed` | Reconciled across approved scope | Evidence and response ready |
+| `not_correctable_with_reason` | Cannot rectify for reviewed legitimate reasons | Appropriate notice and next path provided |
 
-Không cho phép sửa một cách tùy ý từ `received` sang `verified_completed` nếu chưa kiểm chứng. Ngược lại, không cần giả vờ sửa một dữ liệu đúng: **kết luận không chỉnh sửa có lý do chính đáng cũng cần được ghi nhận, giải thích và bảo vệ quyền liên quan**.
+Do not allow arbitrary transitions from `received` to `verified_completed` without verification. Conversely, do not pretend to fix accurate data: **a decision not to rectify for legitimate reasons must also be logged, explained, and protective of related rights**.
 
-## 11. Chọn phương pháp chỉnh sửa theo loại dữ liệu
+## 11. Choosing a Rectification Method by Data Type
 
-Có ít nhất năm chiến lược kỹ thuật/nghiệp vụ:
+There are at least five technical/business strategies:
 
-| Phương pháp | Dùng khi | Rủi ro cần kiểm soát |
+| Method | When to use | Risks to control |
 | --- | --- | --- |
-| **Sửa giá trị hiện hành** | Email, số liên hệ hiện tại được xác minh | Trạng thái cũ ở cache/processor, chiếm quyền tài khoản |
-| **Bổ sung dữ liệu** | Tên chưa đủ, thiếu yếu tố bắt buộc cho mục đích | Thu thừa, thay đổi giá trị lịch sử |
-| **Ghi bản điều chỉnh/correction event** | Chứng chỉ đã phát hành, kết quả nghiệp vụ cần dấu vết | Giữ bản cũ công khai, bản mới không được dùng |
-| **Gắn trạng thái đang tranh chấp** | Điểm thi hoặc dữ liệu đánh giá chưa thể kết luận | Tiếp tục dùng dữ liệu bị tranh chấp trong quyết định rủi ro |
-| **Sửa ánh xạ/lineage** | Dữ liệu của A bị gán nhầm cho B | Lộ/can thiệp hồ sơ người khác, báo cáo sai |
+| **Update current value** | Verified current email, contact number | Stale cache/processor state, account takeover |
+| **Supplement data** | Incomplete name, missing mandatory elements for purpose | Over-collection, altering historical values |
+| **Record adjustment / correction event** | Issued certificates, business results needing an audit trail | Old copy stays public, new copy unused |
+| **Mark as disputed** | Exam scores or evaluation data not yet conclusive | Continuing to use disputed data in risky decisions |
+| **Fix mapping / lineage** | A's data wrongly assigned to B | Exposing/tampering with another's profile, wrong reports |
 
-Sửa bản ghi không đồng nghĩa phải xóa sạch lịch sử thay đổi. **Có trường hợp cần giữ bản gốc theo nghĩa vụ**, nhưng phải bảo vệ mục đích của bản gốc, tránh sử dụng nó như dữ liệu hiện hành.
+Fixing a record does not mean erasing change history. **There are cases where originals must be retained under obligation**, yet the original's purpose must be protected so it is not used as current data.
 
-### 11.1. Ví dụ: chứng chỉ đã ký số
+### 11.1. Example: Digitally Signed Certificates
 
-Nếu tên trên chứng chỉ PDF đã được ký số, sửa trực tiếp vài byte có thể làm sai tính toàn vẹn chữ ký. Giải pháp phù hợp có thể là:
+If a name on a digitally signed PDF certificate is wrong, patching a few bytes directly breaks signature integrity. A suitable solution may be:
 
-1. Xác minh tên đúng và thẩm quyền yêu cầu.
-2. Đánh dấu bản cũ **không còn hiệu lực sử dụng** trong hệ thống xác minh khi phù hợp.
-3. Cấp bản chứng chỉ đã đính chính với mã/phiên bản và chữ ký mới.
-4. Liên kết lịch sử đính chính, bảo vệ bản cũ theo nghĩa vụ.
-5. Cập nhật trang xác minh chứng chỉ và thông báo bên nhận liên quan trong phạm vi cần thiết.
+1. Verify the correct name and request authority.
+2. Mark the old certificate **no longer valid for use** in the verification system where appropriate.
+3. Issue a corrected certificate with a new ID/version and fresh signature.
+4. Link the correction history, protecting the old copy under obligations.
+5. Update the certificate verification page and notify relevant recipients within necessary scope.
 
-Đây là quyết định thiết kế kết hợp nghiệp vụ và pháp lý, **không phải quy tắc bắt buộc giống nhau cho mọi chứng chỉ**.
+This is a combined business and legal design decision, **not a mandatory uniform rule for every certificate**.
 
-## 12. Đánh giá độ chính xác của điểm và quyết định học vụ
+## 12. Assessing Accuracy of Grades and Academic Decisions
 
-Một điểm số là **dữ liệu cá nhân liên quan đến người học**, nhưng sửa điểm cần quy trình kiểm chứng khác với sửa lỗi chính tả.
+A grade is **personal data concerning the learner**, yet correcting grades requires a verification workflow different from fixing typos.
 
-Các câu hỏi:
+Questions:
 
-- Có bị ghép nhầm bài nộp với học viên không?
-- Có lỗi tính điểm, import/export, làm tròn hoặc xử lý bài nộp muộn không?
-- Thang điểm/rubric được áp dụng đúng phiên bản không?
-- Kết quả là dữ kiện số học sai hay đánh giá chuyên môn đang bị tranh chấp?
-- Có dữ liệu của người khác, giảng viên hoặc đơn vị đánh giá độc lập không?
-- Có quyết định ảnh hưởng đáng kể đã dựa trên điểm cần xem xét lại không?
+- Was a submission mistakenly matched to the wrong learner?
+- Was there a calculation, import/export, rounding, or late-submission handling bug?
+- Was the correct version of the grading rubric applied?
+- Is the result an arithmetic error of fact or a professional evaluation under dispute?
+- Is there data belonging to others, instructors, or independent evaluators?
+- Were significant decisions already made based on the grade that need review?
 
-Ví dụ, nếu điểm hiện là 65 do hệ thống bỏ sót 20 điểm câu tự luận đã được giảng viên chấm, việc sửa có cơ sở kỹ thuật. Nếu người học không đồng ý với nhận xét chuyên môn, cần kênh phúc khảo và ghi nhận kết quả, không tự thay bằng một giá trị do học viên chọn.
+For example, if the current score is 65 because the system omitted 20 essay points already graded by the instructor, rectification has a technical basis. If the learner disagrees with professional feedback, use an appeal channel and record the outcome rather than letting the learner pick a value.
 
-### 12.1. Tranh chấp không phải lý do bỏ qua quyền
+### 12.1. A Dispute Is No Reason to Ignore Rights
 
-Nếu chưa xác định được sự thật, cần **xác minh, ghi nhận tình trạng tranh chấp và cân nhắc biện pháp đối với việc sử dụng dữ liệu** theo luật áp dụng. Trong GDPR, Điều 18(1)(a) có cơ chế hạn chế xử lý trong thời gian xác minh độ chính xác khi đủ điều kiện.
+If facts are not yet established, **verify, log the dispute status, and consider measures regarding data usage** under applicable law. Under GDPR, Article 18(1)(a) provides a mechanism to restrict processing during accuracy verification when conditions are met.
 
-Không nên tuyên bố “hệ thống tạo dữ liệu nên luôn chính xác” hoặc “bất kỳ dữ liệu nào người dùng phản đối đều phải xóa ngay”. Cả hai đều thiếu phân tích.
+Do not declare "system-generated data is always accurate" or "any data a user objects to must be deleted immediately". Both lack analysis.
 
-## 13. Mô hình trường dữ liệu: thời điểm và phiên bản
+## 13. Data Field Modeling: Timestamps and Versions
 
-Một bảng chỉ có `student_id` và `email` không phản ánh đầy đủ tình huống khi nhiều thay đổi cạnh tranh nhau.
+A table with only `student_id` and `email` fails to capture scenarios where multiple updates compete.
 
-Một bản ghi có thể phân biệt:
+A record can distinguish:
 
 ```yaml
 recordId: profile-student-demo
@@ -339,25 +339,25 @@ downstreamStatus:
   support_system: pending
 ```
 
-**Mẫu này chỉ để minh họa cấu trúc**, không phải lời khuyên đưa địa chỉ email thật lên log, bảng audit hay tài liệu hướng dẫn. Với dữ liệu nhạy cảm, bằng chứng thường nên lưu dạng tham chiếu và hạn chế đọc nội dung trước/sau khi sửa.
+**This template is solely to illustrate structure**, not advice to put real email addresses into logs, audit tables, or guides. For sensitive data, evidence should generally be stored by reference with restricted reading of pre/post-correction values.
 
-### 13.1. Thời gian hiệu lực và thời gian ghi nhận
+### 13.1. Valid Time vs. Transaction Time
 
-Phân biệt:
+Distinguish:
 
-- **Valid time:** từ khi nào giá trị được coi là đúng trong thế giới nghiệp vụ.
-- **Transaction time:** khi nào hệ thống ghi nhận hoặc sửa dữ liệu.
-- **Review time:** khi nào quyết định xác minh đã được đưa ra.
-- **Propagation time:** khi nào từng bản sao/bên nhận đã áp dụng.
+- **Valid time:** from when the value is considered true in the business domain.
+- **Transaction time:** when the system recorded or modified the data.
+- **Review time:** when the verification decision was made.
+- **Propagation time:** when each copy/recipient applied the update.
 
-Nếu một điểm được sửa ngày 20/11 do lỗi đã xảy ra từ tháng 10, hệ thống có thể cần sửa các quyết định dẫn xuất trong giai đoạn giữa hai mốc. Không được chỉ sửa timestamp `updated_at` rồi bỏ qua báo cáo hoặc chứng chỉ đã phát hành.
+If a grade is corrected on Nov 20 for a bug occurring since October, the system may need to fix derived decisions made between the two dates. Do not merely update `updated_at` and ignore already-issued reports or certificates.
 
-## 14. Cập nhật an toàn trong database: tránh ghi đè trạng thái mới
+## 14. Safe Database Updates: Preventing Stale Overwrites
 
-Ví dụ SQL minh họa **optimistic concurrency** để ngăn một yêu cầu cũ ghi đè thông tin mới:
+PostgreSQL example illustrating **optimistic concurrency** to prevent an old request from overwriting newer information:
 
 ```sql
--- Ví dụ PostgreSQL, dữ liệu và tên bảng giả lập.
+-- PostgreSQL example, simulated data and table names.
 UPDATE student_profiles
 SET
     contact_email = :verified_new_email,
@@ -369,67 +369,67 @@ WHERE student_id = :verified_student_id
 RETURNING student_id, version;
 ```
 
-Một hàng được trả về chỉ chứng minh update theo điều kiện đã diễn ra; **không tự chứng minh thẩm quyền người gọi**, việc xác minh email mới hoặc việc đồng bộ các nơi khác.
+A returned row only proves the conditional update occurred; **it does not by itself prove caller authority**, new email verification, or synchronization to other places.
 
-Nếu không có hàng nào được trả về:
+If no rows are returned:
 
-- Có thể phiên bản đã đổi; phải đọc lại trạng thái và đánh giá xung đột.
-- Có thể sai tenant hoặc ID; không tiết lộ sự tồn tại của dữ liệu người khác.
-- Không tự bỏ điều kiện `version` để “chạy cho xong”.
-- Cần kiểm tra bên nào có quyền chỉnh sửa trường này.
+- The version may have changed; re-read state and evaluate the conflict.
+- The tenant or ID may be wrong; do not reveal the existence of others' data.
+- Do not drop the `version` check just to "make it pass".
+- Verify which party has authority to modify this field.
 
-Thao tác update nên nằm trong giao dịch phù hợp với việc ghi **correction event/outbox** để tránh “DB đổi nhưng sự kiện đồng bộ không được phát”.
+Updates should occur inside a transaction paired with writing a **correction event/outbox** to avoid "DB updated but sync event never emitted".
 
-## 15. Đồng bộ các nơi lưu và dữ liệu dẫn xuất
+## 15. Synchronizing Stores and Derived Data
 
-Một sửa đổi phải được xem xét theo **bản đồ dữ liệu**, không chỉ một service.
+A correction must be traced across **the data map**, not just a single service.
 
 ```mermaid
 flowchart LR
-    U["Học viên / người đại diện hợp lệ"] --> R["Cổng yêu cầu"]
-    R --> V["Xác minh và quyết định sửa"]
+    U["Learner / valid representative"] --> R["Request portal"]
+    R --> V["Verify and decide correction"]
     V --> S[("Source of Record")]
     S --> O["Transactional Outbox"]
     O --> E["Correction Event Bus"]
     E --> C["Cache / Search"]
     E --> N["Notification / CRM"]
     E --> W["Warehouse / Analytics"]
-    E --> P["Processor / Third party theo trách nhiệm"]
-    C --> Q["Đối soát"]
+    E --> P["Processor / Third party per responsibility"]
+    C --> Q["Reconciliation"]
     N --> Q
     W --> Q
     P --> Q
-    Q --> A["Phản hồi và audit tối thiểu"]
+    Q --> A["Response and minimal audit"]
 ```
 
-### 15.1. Mỗi đích có phương án khác nhau
+### 15.1. Each Target Has Different Checks
 
-| Đích | Thường phải kiểm tra | Cạm bẫy |
+| Target | Typically must check | Pitfalls |
 | --- | --- | --- |
-| Database nguồn | Đã sửa đúng giá trị, bản ghi, tenant và phiên bản? | Sửa sai người hoặc sai nguồn |
-| Replica/cache | Có làm mới/xóa phiên bản cũ không? | UI thấy cũ dù nguồn đã mới |
-| Search index | Có reindex các trường chứa giá trị cũ không? | Kết quả tìm kiếm vẫn hiển thị sai |
-| Object/PDF | Có cấp lại/đính chính tài liệu không? | Chỉnh sửa phá chữ ký hoặc mất lịch sử |
-| Email provider | Tên/địa chỉ dùng cho lần gửi tiếp theo đã đúng? | Tiếp tục gửi cho email cũ, lộ dữ liệu |
-| CRM | Đối tác có nhận và áp dụng thay đổi theo phạm vi không? | Mới báo nhận, chưa sửa |
-| Warehouse | View/tập dữ liệu dẫn xuất có cần cập nhật hay đánh dấu lịch sử? | Tái tạo giá trị cũ trong batch job |
-| Dashboard | Hiển thị giá trị đúng hoặc cảnh báo đang tranh chấp? | Báo cáo đã xuất tiếp tục bị hiểu là hiện hành |
-| Backup/snapshot | Restore có phục hồi trạng thái cũ không? | Lấy lại dữ liệu sai sau khôi phục |
-| Logs/audit | Có cần giữ lịch sử đúng mục đích và quyền hạn? | Sửa mọi log phá bằng chứng hoặc lộ giá trị nhạy cảm |
+| Source database | Updated right value, record, tenant, and version? | Fixing wrong person or wrong source |
+| Replica / cache | Refreshed/evicted stale version? | UI shows old data even after source updated |
+| Search index | Reindexed fields holding old value? | Search results still display wrong data |
+| Object / PDF | Reissued/corrected document? | Editing breaks signatures or loses history |
+| Email provider | Name/address for next sends updated? | Continuing to send to old email, leaking data |
+| CRM | Partner received and applied change within scope? | Only acknowledged receipt, not yet fixed |
+| Warehouse | Do views/derived datasets need updates or historical flags? | Rebuilding stale value in batch jobs |
+| Dashboard | Displays accurate value or disputed warning? | Exported reports still treated as current |
+| Backup / snapshot | Does restore bring back old state? | Reintroducing wrong data after recovery |
+| Logs / audit | Must history be preserved for purpose and access control? | Rewriting all logs breaks evidence or leaks sensitive values |
 
-**Không mặc định:** tất cả log và snapshot phải bị viết lại ngay lập tức. Cần phân tích mục đích của bản ghi lịch sử, nghĩa vụ, chính sách backup, quyền truy cập và cách khôi phục dữ liệu đúng trạng thái sau sự cố. Nhưng không được tiếp tục lấy giá trị cũ làm nguồn hiện hành khi đã được xác định là sai.
+**Do not assume by default** that all logs and snapshots must be rewritten immediately. Analyze the purpose of historical records, obligations, backup policies, access rights, and how to restore correct state after an incident. Yet never keep treating an old value as current once established to be wrong.
 
-## 16. Điều phối bất đồng bộ: event không được tạo sai lệch mới
+## 16. Asynchronous Coordination: Events Must Not Introduce New Drift
 
-Ví dụ một yêu cầu sửa email được xác minh:
+Example of a verified email correction request:
 
-1. Identity Service cập nhật `email` từ v7 lên v8.
-2. Giao dịch ghi `CorrectionApproved` vào outbox.
-3. Notification Service và CRM nhận sự kiện, cập nhật bản sao.
-4. Job xuất dữ liệu cũ còn chứa email v7 đến muộn.
-5. Nếu không kiểm tra version, job cũ có thể ghi đè v8 và tái tạo thông tin sai.
+1. Identity Service updates `email` from v7 to v8.
+2. Transaction writes `CorrectionApproved` to outbox.
+3. Notification Service and CRM receive the event and update their copies.
+4. An old data export job still carrying email v7 arrives late.
+5. Without version checking, the stale job could overwrite v8 and reintroduce wrong info.
 
-### 16.1. Hợp đồng sự kiện minh họa
+### 16.1. Illustrative Event Contract
 
 ```json
 {
@@ -444,21 +444,21 @@ Ví dụ một yêu cầu sửa email được xác minh:
 }
 ```
 
-Nên truyền **tham chiếu và phiên bản** thay vì broadcast toàn bộ email cũ/mới qua event bus nếu consumer có thể đọc dữ liệu đã được bảo vệ từ API theo quyền. Nếu cần truyền giá trị để cập nhật, phải giới hạn người nhận, bảo vệ kênh, thời hạn và log.
+Pass **references and versions** rather than broadcasting full old/new emails across the event bus if consumers can fetch protected data via authorized APIs. If values must be transmitted to update, limit recipients, protect channels, retention, and logs.
 
-### 16.2. Những tính chất kỹ thuật cần có
+### 16.2. Required Technical Properties
 
-- **Idempotency:** xử lý cùng `correctionId` nhiều lần không tạo nhiều bản ghi sai.
-- **Monotonic versioning:** không áp dụng sự kiện phiên bản thấp hơn trạng thái đã ghi.
-- **Transactional outbox:** không mất sự kiện khi DB đã commit mà queue bị lỗi.
-- **Retry + dead-letter:** có cơ chế theo dõi và xử lý lỗi bền vững.
-- **Reconciliation:** kiểm tra các đích sau sự kiện, không chỉ dựa vào trạng thái “đã phát”.
-- **Scoped identity:** mã tham chiếu đúng tenant và subject, không phát lộ người dùng khác.
-- **Chặn ghi ngược:** batch import từ đối tác không tự coi dữ liệu cũ là nguồn có thẩm quyền.
+- **Idempotency:** processing the same `correctionId` multiple times creates no duplicate/wrong records.
+- **Monotonic versioning:** never apply an event with a version lower than stored state.
+- **Transactional outbox:** never lose events when DB commits but the queue fails.
+- **Retry + dead-letter:** resilient tracking and error handling.
+- **Reconciliation:** verify targets after events, not just "published" status.
+- **Scoped identity:** references scoped to tenant and subject, exposing no other users.
+- **Block write-backs:** partner batch imports do not treat stale data as authoritative.
 
-## 17. Ví dụ TypeScript: lập kế hoạch và kiểm tra sửa đổi
+## 17. TypeScript Example: Planning and Checking Modifications
 
-Đoạn mã sau minh họa cách tách **quyết định đã xác minh** khỏi **tác vụ kỹ thuật cần thực hiện**. Nó không phải công cụ tự phán định yêu cầu pháp lý.
+The following snippet illustrates separating **a verified decision** from **technical tasks to execute**. It is not a tool to adjudicate legal requests automatically.
 
 ```ts
 type Target = "identity" | "search" | "notification" | "crm";
@@ -471,7 +471,7 @@ type VerifiedCorrection = {
   verified: true;
   approved: true;
   sourceVersion: number;
-  newValueRef: string; // Tham chiếu tới giá trị được bảo vệ.
+  newValueRef: string; // Reference to protected value.
 };
 
 type Task = {
@@ -485,7 +485,7 @@ function planCorrection(
   request: VerifiedCorrection,
   mappedTargets: readonly Target[],
 ): Task[] {
-  // Phải xác thực và kiểm chứng approved ở backend trước khi gọi.
+  // Backend must authenticate and verify approved before calling.
   const unique = [...new Set(mappedTargets)];
   return unique.map((target) => ({
     target,
@@ -510,19 +510,19 @@ function isReconciled(tasks: readonly Task[]): boolean {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Kiểu `verified: true` không tự xác minh danh tính; việc tạo đối tượng phải nằm sau quy trình đáng tin cậy.
-- `mappedTargets` phải được tạo từ data map/backend đã phê duyệt, không từ client tự khai.
-- `not_applicable` cần có lý do đã kiểm tra, không là cách bỏ qua một đích lỗi.
-- Không truyền `newValueRef` nếu tham chiếu có thể bị dùng để đọc dữ liệu trái quyền.
-- Version cần có **phạm vi nhất quán**: theo chủ thể, trường, nguồn và tenant, không ghép bừa các dãy version của hệ thống khác.
-- Việc đánh giá nguồn, kiểm soát tài liệu lịch sử, ngoại lệ và quyền của người khác vẫn cần lớp nghiệp vụ.
-- Để kết luận hoàn tất, ngoài trạng thái tác vụ còn cần kiểm chứng **dữ liệu thực tế tại các đích bắt buộc**.
+- The type `verified: true` does not itself verify identity; object creation must sit behind a trusted workflow.
+- `mappedTargets` must come from an approved data map/backend, not declared by the client.
+- `not_applicable` needs a verified reason, not a way to skip a failing target.
+- Do not pass `newValueRef` if the reference can be used to read unauthorized data.
+- Versions need a **consistent scope**: per subject, field, source, and tenant; do not mix version sequences across unrelated systems.
+- Assessing sources, controlling historical documents, exceptions, and others' rights still requires the business layer.
+- To conclude completion, besides task status, **actual data at mandatory targets** must be verified.
 
-## 18. Test TypeScript: chống ghi đè và thiếu đích
+## 18. TypeScript Tests: Preventing Overwrites and Missed Targets
 
-Ví dụ dùng Vitest để minh họa kiểm thử unit; giả định các hàm ở mục trước được export từ module ứng dụng.
+Example using Vitest to illustrate unit testing; assumes functions from the previous section are exported from an application module.
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -566,139 +566,139 @@ describe("personal data rectification", () => {
 });
 ```
 
-Đây chỉ là các test **logic điều phối**. Test tích hợp phải xác nhận bản ghi thực sự được sửa đúng người, cache được làm mới, processor thực hiện thay đổi, dữ liệu cũ không trở lại sau import/replay/restore và phản hồi với chủ thể có bằng chứng. Trong production, cần thêm bảo vệ truy cập, lỗi mạng, giao dịch, timeout, tenant isolation và quản lý vòng đời log.
+These test only **orchestration logic**. Integration tests must confirm the record is genuinely corrected for the right person, caches are refreshed, processors apply the change, stale data does not return after import/replay/restore, and the response to the subject carries evidence. In production, add access controls, network failure handling, transactions, timeouts, tenant isolation, and log lifecycle management.
 
-## 19. Tranh chấp dữ liệu và nguy cơ ra quyết định từ thông tin sai
+## 19. Data Disputes and the Risk of Making Decisions on Wrong Information
 
-Không phải mọi yêu cầu có thể được kết luận ngay. Khi dữ liệu đang bị tranh chấp, rủi ro lớn nhất đôi khi là **tiếp tục sử dụng nó để đưa ra quyết định** trước khi xác minh.
+Not every request can be concluded immediately. While data is disputed, the biggest risk is sometimes **continuing to use it to make decisions** before verification.
 
-Ví dụ:
+Examples:
 
-- Điểm cuối kỳ bị tranh chấp nhưng hệ thống tự động từ chối cấp chứng nhận.
-- Sai ngày sinh khiến học viên bị phân loại sai nhóm tuổi.
-- Bản ghi cảnh báo gian lận có khả năng liên kết nhầm tài khoản.
-- Mô hình phân tích “nguy cơ bỏ học” dùng nguồn dữ liệu thiếu hoặc sai.
+- Final grade is disputed yet the system automatically denies certificate issuance.
+- Wrong birth date causes a learner to be misclassified into the wrong age group.
+- Fraud alert record may be linked to the wrong account.
+- "Dropout risk" analytics model uses incomplete or inaccurate source data.
 
-Một thiết kế có thể lưu trạng thái `accuracy_under_review` cho một trường/tập dữ liệu, sau đó xác định **những hoạt động phải được hạn chế** nếu pháp luật và mức rủi ro yêu cầu. Không nên tự hiểu “có tranh chấp” = “mọi xử lý phải dừng” hoặc “chỉ cần sửa hiển thị là xong”.
+A design may store `accuracy_under_review` for a field/dataset, then determine **which activities must be restricted** if law and risk levels require. Do not assume "disputed" = "every process must stop" or "just fixing the UI display is enough".
 
-### 19.1. Đánh giá bằng chứng
+### 19.1. Evaluating Evidence
 
-| Bằng chứng | Có thể chứng minh | Giới hạn |
+| Evidence | What it can prove | Limitation |
 | --- | --- | --- |
-| Chủ thể khai giá trị mới | Có yêu cầu cần xem xét | Không tự chứng minh mọi dữ liệu khác là sai |
-| Xác minh quyền kiểm soát email | Người dùng kiểm soát email mới | Không chứng minh họ có quyền sửa điểm |
-| Bài nộp và rubric | Nguồn để kiểm tra điểm | Vẫn có thể cần đánh giá chuyên môn |
-| Log import phiên bản | Xác định nguyên nhân lỗi nạp | Log có thể thiếu hoặc bị sai phạm vi |
-| Chứng từ đã ký | Trạng thái tài liệu ở thời điểm | Thay đổi hiện tại có thể cần điều chỉnh chứ không sửa lịch sử |
-| Xác nhận bên thứ ba | Hỗ trợ đối soát bản sao | Cần xem bên thứ ba có thẩm quyền/đủ dữ liệu không |
+| Subject declares new value | A request requiring review exists | Does not prove all other data is wrong |
+| Verification of email control | User controls the new email | Does not prove they have the right to alter grades |
+| Submission and rubric | Source to check grading | May still require professional evaluation |
+| Versioned import logs | Pinpoints cause of ingestion error | Logs may be incomplete or mis-scoped |
+| Signed documents | Document state at a point in time | Current changes may need adjustment rather than rewriting history |
+| Third-party confirmation | Helps reconcile copies | Must verify whether the third party has authority/complete data |
 
-Không nên lưu bản sao vô hạn của giấy tờ xác minh trong ticket. Nếu cần lưu chứng cứ, áp dụng mục đích, phân quyền và thời hạn phù hợp.
+Do not retain copies of verification documents indefinitely inside tickets. If evidence must be kept, apply appropriate purpose, access control, and retention periods.
 
-## 20. Quản lý bên xử lý và bên nhận độc lập
+## 20. Managing Processors and Independent Recipients
 
-Theo Điều 13 Luật Việt Nam, bên kiểm soát hoặc bên kiểm soát và xử lý cần xử lý việc chỉnh sửa theo quy định và yêu cầu bên xử lý/bên thứ ba chỉnh sửa khi liên quan. Trong GDPR, Điều 19 quy định nghĩa vụ thông báo tới các bên nhận đã nhận dữ liệu trong phạm vi và ngoại lệ được quy định.
+Under Article 13 of the Vietnamese Law, the controller or controller-and-processor must handle rectification as prescribed and request processors/third parties to rectify where relevant. Under GDPR, Article 19 sets out the duty to notify recipients to whom data was disclosed within prescribed scope and exceptions.
 
-### 20.1. Giao việc không có nghĩa đã hoàn tất
+### 20.1. Delegating Does Not Mean Completed
 
-Một quy trình nên phân biệt:
+A workflow should distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `sent` | Đã gửi thông báo/yêu cầu sửa đến bên nhận |
-| `acknowledged` | Bên nhận xác nhận tiếp nhận |
-| `applied` | Bên nhận báo đã sửa/áp dụng |
-| `verified` | Có đối soát hoặc bằng chứng cần thiết |
-| `failed` | Chưa thực hiện, cần retry hoặc xử lý sự cố |
-| `exception_reviewed` | Có giới hạn/ngoại lệ đã đánh giá, không tự coi là sửa xong |
+| `sent` | Notification/correction request sent to recipient |
+| `acknowledged` | Recipient confirmed receipt |
+| `applied` | Recipient reported fix/application done |
+| `verified` | Reconciled or necessary evidence obtained |
+| `failed` | Not executed, needs retry or incident handling |
+| `exception_reviewed` | Assessed limit/exception, not automatically treated as fixed |
 
-Hợp đồng và danh mục bên xử lý nên nêu **cách tiếp nhận chỉ dẫn sửa, định danh bản ghi, thời hạn hợp tác, xác nhận kết quả, cách xử lý bản sao và quy trình khi hợp đồng kết thúc**.
+Contracts and processor registers should state **how rectification instructions are received, record identifiers, cooperation deadlines, result confirmation, handling of copies, and end-of-contract procedures**.
 
-### 20.2. Bên nhận không phải lúc nào cũng là processor
+### 20.2. Recipients Are Not Always Processors
 
-Nếu nền tảng gửi tiến độ cho một trường đối tác để họ tự quyết định việc xét học bổng, trường đó có thể có vai trò và nghĩa vụ **độc lập**. Cần đánh giá quan hệ và cơ chế liên lạc phù hợp, không hứa “chúng tôi sửa được tất cả dữ liệu của mọi đối tác” nếu không có quyền hoặc khả năng như vậy.
+If a platform sends progress to a partner school so the school independently decides scholarship awards, that school may hold **independent** roles and obligations. Evaluate the relationship and communication mechanism appropriately, without promising "we can fix all data at every partner" if lacking that authority or capability.
 
-Tuy nhiên, thiếu quyền sửa trực tiếp ở bên độc lập không miễn trách nhiệm **xác định, thông báo và phối hợp đúng phạm vi theo luật áp dụng**.
+However, lacking direct edit rights at an independent party does not waive the responsibility to **identify, notify, and coordinate within the proper scope under applicable law**.
 
-## 21. Câu chuyện thực hành: sửa tên trên chứng chỉ đã cấp
+## 21. Practical Story: Fixing a Name on an Issued Certificate
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Học viên H có hai dữ liệu:
+Learner H has two states of data:
 
-- Profile ghi tên đúng sau khi họ tự sửa.
-- Chứng chỉ PDF cũ còn tên sai và có mã xác minh công khai.
-- Search index vẫn tìm theo tên sai.
-- Một trường đối tác đã nhận bản báo cáo thành tích trước đó.
+- Profile shows the right name after self-editing.
+- The old PDF certificate still shows the wrong name and carries a public verification code.
+- The search index still searches by the wrong name.
+- A partner school previously received an achievement report.
 
-### 21.2. Phân tích các điểm sai
+### 21.2. Analyzing the Errors
 
-| Thành phần | Trạng thái | Quy trình cần kiểm tra |
+| Component | Status | Workflow to inspect |
 | --- | --- | --- |
-| Profile Service | Đúng | Giá trị được xác minh và có version |
-| Certificate Service | Sai | Nguồn tên, chữ ký, quy trình đính chính/cấp lại |
-| Trang xác minh | Sai | Vô hiệu/đánh dấu bản cũ, liên kết bản mới |
-| Search index | Cũ | Reindex theo version đúng |
-| Partner report | Chứa tên cũ | Thông báo/điều phối theo vai trò và nghĩa vụ |
-| Analytics | Có thể có dữ liệu liên kết | Kiểm tra có tên hoặc mã dẫn xuất cần sửa không |
-| Backup | Có snapshot cũ | Restore không đưa giá trị sai trở lại làm bản hiện hành |
+| Profile Service | Correct | Verified value with version |
+| Certificate Service | Wrong | Name source, signature, correction/re-issuance workflow |
+| Verification page | Wrong | Invalidate/mark old copy, link new copy |
+| Search index | Stale | Reindex by right version |
+| Partner report | Contains old name | Notify/coordinate per role and obligations |
+| Analytics | May have linked data | Check if name or derived identifiers need correction |
+| Backup | Has old snapshots | Restore must not revert wrong value as current |
 
-### 21.3. Trình tự giải quyết
+### 21.3. Resolution Sequence
 
-1. Tiếp nhận yêu cầu đính chính, xác minh đúng học viên.
-2. Đối chiếu chứng cứ tên theo quy trình chứng chỉ.
-3. Xác định bản chứng chỉ nào đang có hiệu lực; ghi quyết định sửa.
-4. Cấp lại/đính chính phù hợp và cập nhật dịch vụ xác minh.
-5. Làm mới search index, các trang hiện hành và thông báo bên nhận có liên quan.
-6. Theo dõi partner đã nhận và áp dụng yêu cầu khi có trách nhiệm.
-7. Kiểm tra một yêu cầu truy vấn mới không trả bản chứng chỉ cũ như bản còn hiệu lực.
-8. Trả lời học viên với phạm vi đã sửa, phần còn chờ và cách kiểm chứng.
-9. Lưu bằng chứng tối thiểu, không phát hành dữ liệu cá nhân không cần.
+1. Intake the correction request, verify the right learner.
+2. Cross-check name evidence per certificate procedures.
+3. Determine which certificate copy is currently valid; record the correction decision.
+4. Reissue/correct appropriately and update the verification service.
+5. Refresh the search index, active pages, and notify relevant recipients.
+6. Track that partners received and applied the request where responsible.
+7. Test that a new query does not return the old certificate as currently valid.
+8. Reply to the learner with corrected scope, pending parts, and how to verify.
+9. Store minimal evidence without releasing unnecessary personal data.
 
-### 21.4. Tiêu chí pass/fail
+### 21.4. Pass/Fail Criteria
 
-- **Pass:** chứng chỉ mới đúng tên, chữ ký/phiên bản hợp lệ; trang xác minh thể hiện trạng thái đúng; search không tiếp tục dùng tên cũ như hiện hành; bản ghi điều phối đối tác có kết quả; phản hồi học viên trung thực.
-- **Fail:** UI sửa đúng nhưng chứng chỉ cũ vẫn được xác nhận là hiện hành; partner chưa xử lý nhưng ticket ghi hoàn tất; một job import ban đêm ghi đè lại tên sai; hồ sơ của một học viên khác bị thay do lỗi ID.
+- **Pass:** new certificate has correct name, valid signature/version; verification page reflects accurate status; search no longer treats old name as current; partner coordination records show outcomes; learner response is truthful.
+- **Fail:** UI shows fixed name yet old certificate still verifies as valid; partner has not acted yet ticket marked done; nightly import job overwrites with wrong name; another learner's profile altered due to ID bug.
 
-## 22. Bảng kiểm thử từ đầu đến cuối
+## 22. End-to-End Testing Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| RECT-01 | Học viên tự sửa tên hiển thị trong phạm vi cho phép | Cập nhật đúng nguồn và phiên bản |
-| RECT-02 | Người dùng sửa email đăng nhập nhưng chưa xác minh quyền kiểm soát | Không cho chiếm quyền hoặc chuyển thông báo nhạy cảm |
-| RECT-03 | Học viên A sửa dữ liệu học viên B bằng ID trên URL | Backend từ chối, không lộ hồ sơ B |
-| RECT-04 | Tài khoản tenant A cố sửa bản ghi tenant B | Từ chối theo bản ghi và tenant |
-| RECT-05 | Yêu cầu chỉnh sửa dữ liệu trẻ qua người đại diện | Kiểm tra thẩm quyền, không đoán quan hệ |
-| RECT-06 | Tên trên chứng chỉ sai do lỗi nhập | Đính chính/cấp lại theo quy trình, bản cũ được quản trị |
-| RECT-07 | Tranh chấp điểm thi mà chưa có kết luận | Ghi tình trạng, xác minh theo quy trình học vụ |
-| RECT-08 | Điểm bị sai do lỗi tính toán đã chứng minh | Sửa nguồn, tính lại các kết quả dẫn xuất cần thiết |
-| RECT-09 | Một yêu cầu bị từ chối vì lý do chính đáng | Thông báo lý do/phạm vi theo luật, không đóng im lặng |
-| RECT-10 | Source DB sửa xong nhưng cache còn cũ | Không đánh dấu toàn bộ đã hoàn tất |
-| RECT-11 | Search index dùng tên cũ | Reindex hoặc loại trừ phiên bản cũ |
-| RECT-12 | CRM nhận yêu cầu nhưng chưa cập nhật | Trạng thái khác `verified_completed` |
-| RECT-13 | Event phiên bản cũ đến sau bản mới | Không ghi đè giá trị hiện hành |
-| RECT-14 | Một event bị nhận nhiều lần | Không tạo sửa trùng, phiên bản sai hoặc gửi lặp ngoài kiểm soát |
-| RECT-15 | Queue thất bại khi DB đã cập nhật | Outbox/retry bảo đảm đối soát |
-| RECT-16 | Job ETL đêm nạp lại tên cũ | Phát hiện stale source và chặn ghi ngược |
-| RECT-17 | Chứng từ giao dịch giữ địa chỉ tại thời điểm phát sinh | Phân biệt lịch sử đúng và địa chỉ hiện hành |
-| RECT-18 | Bản sửa điểm ảnh hưởng chứng chỉ đã cấp | Có quy trình đánh giá và cấp lại/đính chính khi phù hợp |
-| RECT-19 | Bài nhóm chứa dữ liệu của nhiều người | Không sửa dữ liệu người khác ngoài phạm vi |
-| RECT-20 | Học viên không còn đăng nhập | Có kênh nhận và xác minh thay thế |
-| RECT-21 | Email bị gửi tới địa chỉ sai trước khi sửa | Xem nguy cơ lộ dữ liệu, giảm rủi ro và sửa luồng liên quan |
-| RECT-22 | Đã sửa tên nhưng file export cũ vẫn được dùng | Xác định phạm vi các bên nhận và xử lý theo nghĩa vụ |
-| RECT-23 | Restore backup mang dữ liệu sai quay lại | Hệ thống áp dụng lại correction event/đối soát |
-| RECT-24 | Người dùng cung cấp bằng chứng có dữ liệu nhạy cảm thừa | Không lưu thừa, kiểm soát kênh/bằng chứng |
-| RECT-25 | Yêu cầu đúng thủ tục sắp vượt mốc áp dụng | Có cảnh báo deadline và quy trình gia hạn hợp lệ khi cần |
-| RECT-26 | Người dùng yêu cầu kiểm chứng kết quả | Phản hồi rõ trường đã sửa và phần chưa thể sửa |
-| RECT-27 | Một hệ thống đích bị bỏ sót trong data map | Kiểm thử phát hiện thiếu phạm vi và khắc phục |
-| RECT-28 | Bên nhận độc lập tự quản mục đích riêng | Không hứa sửa thay mọi nơi; đánh giá phối hợp theo luật |
+| RECT-01 | Learner self-edits display name within permitted scope | Correct source and version updated |
+| RECT-02 | User edits login email without verifying control | Prevent takeover or redirecting sensitive notices |
+| RECT-03 | Learner A edits learner B's data via ID in URL | Backend rejects without exposing B's profile |
+| RECT-04 | Tenant A account attempts to edit tenant B record | Rejected by record and tenant isolation |
+| RECT-05 | Request to fix child's data via representative | Verify authority, do not guess relationship |
+| RECT-06 | Name on certificate wrong due to input typo | Corrected/reissued per workflow, old copy governed |
+| RECT-07 | Exam score dispute not yet concluded | Status logged, verified per academic process |
+| RECT-08 | Score wrong due to proven calculation bug | Source fixed, necessary derived outputs recalculated |
+| RECT-09 | Request refused for legitimate reasons | Reasons/scope notified per law, not silently closed |
+| RECT-10 | Source DB fixed yet cache remains stale | Do not mark overall case completed |
+| RECT-11 | Search index uses old name | Reindex or exclude stale version |
+| RECT-12 | CRM received request yet hasn't updated | Status remains other than `verified_completed` |
+| RECT-13 | Stale event version arrives after newer version | Does not overwrite current value |
+| RECT-14 | Single event received multiple times | Does not create duplicate edits, wrong versions, or uncontrolled resends |
+| RECT-15 | Queue fails after DB committed | Outbox/retry ensures eventual reconciliation |
+| RECT-16 | Nightly ETL job re-ingests old name | Detect stale source and block write-back |
+| RECT-17 | Transaction document preserves address at time of occurrence | Distinguishes accurate history from current address |
+| RECT-18 | Grade fix affects issued certificate | Review workflow evaluates and reissues/corrects where appropriate |
+| RECT-19 | Group submission contains multiple people's data | Does not alter others' data out of scope |
+| RECT-20 | Learner can no longer log in | Alternative intake and verification channel exists |
+| RECT-21 | Email sent to wrong address prior to correction | Assess breach risk, mitigate, and fix affected flow |
+| RECT-22 | Name fixed yet old export file remains in use | Identify recipient scope and act per obligations |
+| RECT-23 | Backup restore brings back wrong data | System replays correction events / reconciles |
+| RECT-24 | User submits evidence with excessive sensitive info | Do not over-retain, protect channel/evidence |
+| RECT-25 | Procedurally valid request nears statutory deadline | Deadline alert and valid extension workflow when needed |
+| RECT-26 | User requests verification of outcome | Clearly states fixed fields and unfixable parts |
+| RECT-27 | Target system omitted from data map | Testing catches missing scope and remediates |
+| RECT-28 | Independent recipient governs its own purpose | Do not promise fixing everywhere; assess coordination per law |
 
-**Mỗi ca test** cần nêu điều kiện trước, môi trường, dữ liệu giả lập, phạm vi pháp luật/chính sách, hành động, kết quả dự kiến và bằng chứng đầu cuối. Chỉ kiểm tra response HTTP 200 không chứng minh quyền đã được đáp ứng.
+**Each test case** must state preconditions, environment, simulated data, legal/policy scope, actions, expected results, and end-to-end evidence. Merely checking HTTP 200 responses does not prove the right was fulfilled.
 
-## 23. Kiểm tra thời hạn và chất lượng phản hồi
+## 23. Checking Deadlines and Response Quality
 
-Theo phạm vi đã nêu tại **khoản 3 Điều 5 Nghị định 356/2025/NĐ-CP**, những mốc 02 ngày làm việc phản hồi, 10 ngày thực hiện, 15 ngày khi cần bên xử lý/bên thứ ba chỉnh sửa và khả năng gia hạn một lần tối đa 10 ngày là những tham số nghiệp vụ đáng chú ý ở Việt Nam. Cần kiểm tra **đúng thời điểm bắt đầu tính, điều kiện yêu cầu hợp lệ và việc thông báo gia hạn** theo quy định, không chỉ cộng ngày trong mã nguồn.
+Within the scope cited in **Article 5(3) of Decree 356/2025/NĐ-CP**, milestones of 02 working days to respond, 10 days to execute, 15 days when requiring a processor/third party to rectify, and a single extension of up to 10 days are key operational parameters in Vietnam. Verify **the exact starting trigger, procedural validity conditions, and extension notification** under regulations, rather than simply adding days in source code.
 
-### 23.1. Một bản ghi deadline nên có
+### 23.1. What a Deadline Record Should Contain
 
 ```yaml
 requestId: CORR-DEMO-104
@@ -720,153 +720,153 @@ extension:
 ownerRole: rights_operations
 ```
 
-**Không tự biến các trường minh họa thành quyết định pháp lý.** Hệ thống thật phải làm rõ lịch ngày làm việc, thời điểm nhận hợp lệ, múi giờ, các điều kiện, ngoại lệ, phạm vi gia hạn và người phê duyệt.
+**Do not turn illustrative fields into legal determinations.** Real systems must clarify working-day calendars, valid receipt times, timezones, conditions, exceptions, extension scopes, and approvers.
 
-### 23.2. Phản hồi hoàn tất nên có gì?
+### 23.2. What Should a Completion Response Include?
 
-- Xác định yêu cầu và dữ liệu được xem xét theo phạm vi.
-- Nêu phần đã sửa, bổ sung hoặc đính chính và hiệu lực, tránh hiển thị dữ liệu nhạy cảm không cần.
-- Nêu phần còn chờ ở processor/đối tác, nếu có, và hướng tiếp tục.
-- Giải thích trường hợp không thể sửa vì lý do chính đáng theo luật.
-- Nêu cách liên hệ, khiếu nại hoặc yêu cầu xem xét lại theo quy định áp dụng.
-- Bảo vệ kênh phản hồi để không gửi thông tin nhạy cảm tới email chưa xác minh.
+- Identify the request and data reviewed within scope.
+- State what was fixed, supplemented, or corrected and effective date, avoiding unnecessary sensitive data display.
+- State what remains pending at processors/partners, if any, and next steps.
+- Explain cases where rectification is impossible due to legitimate reasons under law.
+- Provide contact, complaint, or review request channels under applicable regulations.
+- Protect the response channel so sensitive details are not sent to unverified emails.
 
-**Không nói “đã sửa toàn bộ” khi chỉ sửa bảng nguồn.** Ngược lại, nếu một bản lịch sử được giữ đúng nghĩa vụ, cần phân biệt bản đó với dữ liệu hiện hành đã được sửa.
+**Do not say "all data fixed" when only the source table changed.** Conversely, if a historical record is validly retained, distinguish it from the corrected current data.
 
-## 24. Theo dõi sự cố, rủi ro và cải tiến Privacy by Design
+## 24. Incident Tracking, Risks, and Privacy by Design Improvements
 
-Một lỗi sửa dữ liệu có thể tiết lộ vấn đề hệ thống lớn hơn:
+A rectification error can reveal broader system problems:
 
-- Nhập liệu không kiểm tra format hoặc nhập nhầm ID.
-- Không có nguồn dữ liệu có thẩm quyền rõ ràng.
-- Dữ liệu bị sao chép tới nhiều nơi mà không có lineage.
-- Không có quyền theo bản ghi/tenant.
-- ETL dùng `SELECT *` và chuyển trường liên hệ không cần thiết.
-- Bên xử lý không có kênh nhận yêu cầu chỉnh sửa.
-- Job restore không áp dụng lại các thay đổi sau snapshot.
-- Một quyết định quan trọng dựa vào dữ liệu không có chất lượng được kiểm chứng.
+- Input fields lacking format validation or wrong ID entry.
+- No clear authoritative data source.
+- Data copied to many places without lineage.
+- Missing record/tenant-level access controls.
+- ETL using `SELECT *` and copying unnecessary contact fields.
+- Processors lacking a channel to receive rectification requests.
+- Restore jobs failing to replay post-snapshot updates.
+- Critical decisions relying on data without verified quality.
 
-Nếu dữ liệu sai đã làm lộ thông tin, cấp nhầm quyền hoặc gây thiệt hại, cần xem xét **quy trình sự cố và nghĩa vụ liên quan**, không coi đó chỉ là lỗi chính tả đã sửa.
+If wrong data caused a leak, granted wrong permissions, or caused harm, invoke **incident response workflows and related obligations**, rather than treating it as just a fixed typo.
 
-### 24.1. Đánh giá tác động quyền riêng tư khi nào?
+### 24.1. When to Conduct a Privacy Impact Assessment?
 
-Nên xem xét đánh giá tác động phù hợp khi:
+Consider an appropriate impact assessment when:
 
-- Hệ thống xử lý dữ liệu nhạy cảm hoặc trẻ em.
-- Tên/mã định danh sai có thể làm lộ hồ sơ giữa các tenant.
-- Dữ liệu sai ảnh hưởng quyết định tự động có tác động đáng kể.
-- Nhiều bên nhận và kho dữ liệu khiến không thể cập nhật đồng bộ.
-- Một thuật toán suy luận tạo nhãn cá nhân khó kiểm chứng.
-- Quy trình sửa cần thu thập giấy tờ nhận dạng có rủi ro lớn.
-- Không thể xác minh nguồn/độ chính xác nhưng vẫn sử dụng dữ liệu để ra quyết định.
+- The system processes sensitive data or children's data.
+- Wrong names/identifiers could leak profiles across tenants.
+- Wrong data affects automated decisions with significant impact.
+- Multiple recipients and data stores prevent synchronous updates.
+- An inference algorithm produces hard-to-verify personal labels.
+- Rectification workflows require collecting high-risk identity documents.
+- Source/accuracy cannot be verified yet data is still used for decisions.
 
-**Cải thiện từ gốc**: thu ít dữ liệu hơn, thiết kế validation theo mục đích, chuẩn hóa identity, hạn chế bản sao, có data lineage, version và quy trình quyền từ đầu.
+**Improve at the root:** collect less data, design purpose-aligned validation, standardize identity, restrict copies, establish data lineage, versioning, and clear rights workflows from the beginning.
 
-## 25. Chỉ số để biết quyền chỉnh sửa có được thực hiện thực chất
+## 25. Metrics to Know Whether Rectification Works in Substance
 
-| Chỉ số | Ý nghĩa | Cách tránh hiểu nhầm |
+| Metric | Meaning | Avoiding misinterpretation |
 | --- | --- | --- |
-| Tỷ lệ yêu cầu có phân loại và owner | Khả năng tiếp nhận và giao việc | Có owner chưa chứng minh đã sửa |
-| Thời gian từ nhận đến phản hồi | Theo dõi mốc thủ tục | Dùng đúng lịch làm việc/luật áp dụng |
-| Thời gian từ duyệt đến sửa SoR | Hiệu quả thực thi kỹ thuật | Chưa gồm bên nhận |
-| Tỷ lệ đích đã đối soát | Độ bao phủ end-to-end | Phải biết tổng đích thực sự |
-| Số yêu cầu chưa hoàn tất theo mức độ rủi ro | Công việc còn tồn | Đừng chỉ đếm ticket đã đóng |
-| Số lỗi ghi đè bởi event cũ | Chất lượng đồng bộ | Số thấp có thể do thiếu giám sát |
-| Số tranh chấp dữ liệu lặp lại | Chất lượng nguồn/tính điểm | Phân biệt khiếu nại có cơ sở và đã giải quyết |
-| Tỷ lệ yêu cầu không thể sửa có giải thích | Minh bạch kết quả | Không dùng nhãn ngoại lệ để đóng nhanh |
-| Lỗi dữ liệu trở lại sau restore | Chất lượng khôi phục | Cần diễn tập có kiểm chứng |
-| Số trường dữ liệu không có owner | Rủi ro governance | Chỉ số độ bao phủ, không phải số vi phạm |
+| % requests triaged with owner | Intake and assignment capability | Having an owner does not prove correction |
+| Time from receipt to acknowledgement | Procedural milestone tracking | Use accurate working calendars/applicable laws |
+| Time from approval to SoR update | Technical execution efficiency | Excludes recipients |
+| % targets reconciled | End-to-end coverage | Must know actual total targets |
+| Open requests by risk level | Remaining backlog | Do not count closed tickets alone |
+| Overwrite bugs from stale events | Sync quality | Zero count might reflect lack of monitoring |
+| Repeated data disputes | Source/grading quality | Distinguish substantiated vs. resolved complaints |
+| % unrectifiable requests with explanation | Outcome transparency | Do not use exception labels to close quickly |
+| Data regression bugs after restore | Recovery quality | Requires verified drills |
+| Data fields lacking an owner | Governance risk | Coverage metric, not violation count |
 
-Đặt ngưỡng cảnh báo và SLA nội bộ theo rủi ro và quy định, không tự coi một tỷ lệ “99% đã đóng” là bằng chứng đáp ứng mọi quyền nếu 1% còn lại là dữ liệu gây quyết định sai nghiêm trọng.
+Set alert thresholds and internal SLAs by risk and regulation; do not treat "99% closed" as proof of fulfilling all rights if the remaining 1% causes severe wrongful decisions.
 
-## 26. Checklist triển khai quyền chỉnh sửa
+## 26. Rectification Implementation Checklist
 
-- [ ] Chủ thể có kênh xem và gửi yêu cầu chỉnh sửa dễ tiếp cận.
-- [ ] Có phương án cho người không còn đăng nhập và người đại diện hợp lệ.
-- [ ] Quy trình xác minh phù hợp với loại dữ liệu, không thu quá nhiều giấy tờ.
-- [ ] Mỗi trường có owner và nguồn có thẩm quyền theo mục đích.
-- [ ] Hệ thống phân biệt giá trị hiện hành, lịch sử đúng thời điểm và dữ liệu bị tranh chấp.
-- [ ] Có quy trình kiểm tra điểm/chứng chỉ/tài liệu đã ký, không sửa vô kiểm soát.
-- [ ] Có cơ chế khiếu nại hoặc xem xét bằng chứng nếu chưa thể kết luận giá trị đúng.
-- [ ] Có đánh giá khả năng hạn chế sử dụng khi dữ liệu bị tranh chấp theo luật áp dụng.
-- [ ] API không cho sửa dữ liệu của người hoặc tenant khác.
-- [ ] Database dùng giao dịch và version để tránh ghi đè thay đổi mới.
-- [ ] Có outbox/sự kiện idempotent, retry và reconciliation các hệ thống phụ thuộc.
-- [ ] Có data map cho cache, search, warehouse, object, CRM, nhà cung cấp và bản xuất.
-- [ ] Hợp đồng hoặc workflow bên xử lý có thể nhận, thực hiện và xác nhận yêu cầu.
-- [ ] Backup/restore không đưa dữ liệu sai quay lại thành giá trị hiện hành.
-- [ ] Có trạng thái phân biệt giao việc, thực hiện và xác minh hoàn tất.
-- [ ] Có phản hồi rõ ràng khi không thể sửa vì lý do chính đáng.
-- [ ] Deadline được cấu hình theo loại quyền, luật và điều kiện thủ tục đã xác minh.
-- [ ] Bằng chứng sửa đổi không lưu thừa giá trị cũ/mới hoặc giấy tờ nhạy cảm.
-- [ ] Có test cross-tenant, stale event, offline job, processor không phản hồi và restore.
-- [ ] Privacy notice mô tả đúng quyền, kênh liên hệ, điều kiện và quy trình thực tế.
+- [ ] Data subjects have accessible channels to view and request data rectification.
+- [ ] Alternatives exist for users unable to log in and for authorized representatives.
+- [ ] Verification workflows match data type without over-collecting ID documents.
+- [ ] Every field has an owner and authoritative source by purpose.
+- [ ] System distinguishes current values, point-in-time history, and disputed data.
+- [ ] Review workflows exist for grades/certificates/signed documents without uncontrolled edits.
+- [ ] Appeal or evidence-review mechanisms exist if the true value cannot yet be concluded.
+- [ ] Assessed capability to restrict usage when data is disputed under applicable law.
+- [ ] APIs prevent modifying data belonging to other users or tenants.
+- [ ] Databases use transactions and versioning to prevent overwriting newer changes.
+- [ ] Outbox/idempotent events, retries, and reconciliation cover dependent systems.
+- [ ] Data map includes caches, search, warehouses, object stores, CRM, vendors, and exports.
+- [ ] Processor contracts or workflows can receive, execute, and confirm requests.
+- [ ] Backup/restore does not revert corrected data back to stale values as current.
+- [ ] Statuses distinguish assignment, execution, and verified completion.
+- [ ] Clear responses provided when unable to rectify for legitimate reasons.
+- [ ] Deadlines configured per right type, law, and verified procedural conditions.
+- [ ] Correction evidence avoids over-retaining old/new values or sensitive documents.
+- [ ] Tests cover cross-tenant, stale events, offline jobs, unresponsive processors, and restores.
+- [ ] Privacy notice accurately describes rights, contact channels, conditions, and actual workflows.
 
-## 27. Câu hỏi tự kiểm tra và bài tập
+## 27. Self-Check Questions and Exercises
 
-### Câu hỏi
+### Questions
 
-1. Vì sao dữ liệu “đã cũ” khác với dữ liệu “sai ngay từ đầu”? Cho ví dụ về email liên hệ và hóa đơn lịch sử.
-2. Điều 13 Luật 91/2025/QH15 cho phép chủ thể thực hiện những hình thức chỉnh sửa nào?
-3. Tại sao việc người dùng tự nhập giá trị mới không luôn đủ để đổi kết quả bài thi?
-4. Một trường dữ liệu ở năm database, bạn xác định **source of truth** như thế nào?
-5. Nếu CRM vẫn có email cũ, vì sao không thể tuyên bố yêu cầu sửa đã hoàn tất toàn hệ thống?
-6. Version tăng đơn điệu giúp tránh lỗi nào khi event gửi sai thứ tự?
-7. Khi cấp lại chứng chỉ có chữ ký số, vì sao không nên sửa trực tiếp file cũ?
-8. Khi điểm bị tranh chấp, trường hợp nào cần xem xét việc hạn chế xử lý trong thời gian xác minh?
-9. Vì sao không nên dùng ảnh căn cước làm yêu cầu mặc định cho mọi lỗi nhập liệu?
-10. Nghị định 356/2025/NĐ-CP quy định các mốc xử lý gì tại khoản 3 Điều 5 và cần chú ý điều kiện nào?
-11. Một email sai từng được gửi nhầm cho người khác có thể tạo ra loại rủi ro nào ngoài độ chính xác?
-12. Sự khác nhau giữa `acknowledged`, `applied` và `verified` tại bên xử lý là gì?
-13. Nếu bản sao lưu khôi phục dữ liệu đã sửa trở lại giá trị cũ, cần cải thiện bước nào?
-14. Khi yêu cầu sửa một kết quả liên quan người khác, kiểm soát quyền nào là bắt buộc?
-15. Vì sao một test HTTP 200 không chứng minh mọi bản sao của dữ liệu đã được chỉnh sửa?
+1. Why does "outdated" data differ from "wrong from the start"? Give examples of contact emails and historical invoices.
+2. What forms of rectification does Article 13 of Law 91/2025/QH15 allow data subjects to exercise?
+3. Why is a user entering a new value not always sufficient to change an exam result?
+4. When one field resides across five databases, how do you identify the **source of truth**?
+5. If CRM still holds the old email, why can't you declare the rectification request system-wide complete?
+6. What bug does monotonic versioning prevent when events arrive out of order?
+7. When reissuing a digitally signed certificate, why shouldn't you edit the old file directly?
+8. When a grade is disputed, when should processing restriction during verification be considered?
+9. Why shouldn't ID card photos be demanded by default for every data entry typo?
+10. What handling milestones does Decree 356/2025/NĐ-CP specify in Article 5(3), and what conditions require attention?
+11. What type of risk beyond accuracy can arise if an email was previously sent to the wrong address?
+12. What is the difference between `acknowledged`, `applied`, and `verified` at a processor?
+13. If a backup restore brings back stale pre-correction data, which step needs improvement?
+14. When asked to fix an output involving multiple individuals, what permission control is mandatory?
+15. Why does an HTTP 200 test not prove all copies of data have been rectified?
 
-### Bài tập thực hành
+### Practical Exercise
 
-Nền tảng học trực tuyến có:
+An online learning platform has:
 
-- `identity_db`: tên, email, số điện thoại, khóa định danh học viên.
-- `learning_db`: bài nộp, điểm và tiến độ.
-- `certificate_service`: chứng chỉ PDF có chữ ký và trang kiểm chứng.
-- `analytics_warehouse`: tổng hợp theo khóa và báo cáo học viên.
-- `notification_provider`: tên và email dùng để gửi tin.
-- `partner_school`: đối tác nhận báo cáo điểm.
-- `backup_archive`: snapshot theo lịch.
+- `identity_db`: name, email, phone, learner identifier.
+- `learning_db`: submissions, scores, and progress.
+- `certificate_service`: signed PDF certificates and verification page.
+- `analytics_warehouse`: course aggregations and learner reports.
+- `notification_provider`: name and email used for messaging.
+- `partner_school`: partner receiving grade reports.
+- `backup_archive`: scheduled snapshots.
 
-Học viên A yêu cầu: **“Tên trên chứng chỉ sai một ký tự, điểm bài cuối kỳ thấp hơn điểm đã được thông báo, và email hiện tại của tôi đã đổi.”**
+Learner A requests: **"The name on my certificate is off by one character, my final exam score is lower than the score notified to me, and my current email has changed."**
 
-Hãy:
+Tasks:
 
-1. Phân loại thành **ba yêu cầu chỉnh sửa** riêng, nêu chứng cứ và người có thẩm quyền xác nhận mỗi loại.
-2. Lập bảng **trường → SoR → nơi có bản sao → phạm vi sửa → owner → bằng chứng**.
-3. Đề xuất quy trình bảo toàn tính toàn vẹn của chứng chỉ đã ký và phát hành bản đính chính.
-4. Xây chính sách đối với điểm đang tranh chấp, giải thích điều kiện tiếp tục/hạn chế sử dụng trong lúc xác minh.
-5. Viết ít nhất **tám ca kiểm thử**, gồm cross-tenant, email mới chưa xác minh, event cũ ghi đè, báo cáo đối tác, cache, certificate verification, restore và vendor không phản hồi.
-6. Thiết kế trạng thái từng yêu cầu và deadline theo luật áp dụng; xác định khi nào được trả lời “đã hoàn thành”.
-7. Mô tả cách giữ bằng chứng cần thiết mà không lưu thừa giấy tờ tùy thân hoặc thông tin người khác.
-8. Nếu phát hiện điểm sai đã được dùng để từ chối chứng nhận, đề xuất các bước đánh giá tác động và khắc phục quyết định dẫn xuất.
+1. Classify into **three separate rectification requests**, stating evidence and the authoritative confirmer for each.
+2. Build a table: **field → SoR → copy locations → fix scope → owner → evidence**.
+3. Propose a workflow preserving integrity of signed certificates and issuing a corrected version.
+4. Establish a policy for disputed scores, explaining conditions to continue or restrict usage during verification.
+5. Write at least **eight test cases**, including cross-tenant, unverified new email, stale event overwrite, partner report, cache, certificate verification, restore, and unresponsive vendor.
+6. Design statuses per request and deadlines under applicable law; define when "completed" can be reported.
+7. Describe how to retain necessary evidence without over-storing ID documents or others' info.
+8. If the wrong score is found to have caused a certification denial, propose steps to assess impact and remediate derived decisions.
 
-**Tiêu chí đánh giá:** Lời giải phải thể hiện được **dữ liệu nào sai, sự thật được xác minh bởi ai, sửa tại đâu, bản nào cần đính chính, bên nhận nào cần phối hợp, khi nào được coi là đã đối soát xong và người học được thông báo thế nào**.
+**Evaluation criteria:** Solutions must demonstrate **which data is wrong, who verifies the facts, where it is fixed, which copies need correction, which recipients require coordination, when reconciliation is considered complete, and how the learner is notified**.
 
-## 28. Ghi nhớ và nguồn tham khảo
+## 28. Key Takeaways and References
 
-- **Quyền chỉnh sửa không phải quyền ghi đè tùy ý.** Mục đích, thời điểm, nguồn và bằng chứng quyết định giá trị cần sửa.
-- **Tính chính xác là nguyên tắc xuyên vòng đời.** Dữ liệu sai có thể tạo ra quyết định sai hoặc rủi ro tiết lộ.
-- **Việt Nam có quy định tại Điều 3, 4 và 13 Luật 91/2025/QH15**, cùng thủ tục tại Điều 5 Nghị định 356/2025/NĐ-CP.
-- **GDPR có Điều 16 về rectification**, cùng các quy định liên quan đến tính chính xác, hạn chế xử lý và thông báo bên nhận.
-- **Sửa nguồn chưa đủ:** phải đối soát cache, search, warehouse, chứng chỉ, vendor và cơ chế khôi phục.
-- **Khi sự thật đang bị tranh chấp**, cần cơ chế đánh giá và hạn chế sử dụng nếu điều kiện áp dụng yêu cầu, không tùy tiện đổi hay bỏ qua.
-- **Đã gửi lệnh khác đã thực hiện và xác minh.** Bằng chứng phải phản ánh kết quả thật.
-- **Privacy by Design giảm sai từ gốc** bằng validation, nguồn thẩm quyền, dữ liệu tối thiểu, version và luồng quyền rõ ràng.
+- **The right to rectification is not an arbitrary overwrite right.** Purpose, time, source, and evidence govern the value to fix.
+- **Accuracy is a lifecycle-wide principle.** Wrong data can cause wrong decisions or disclosure risks.
+- **Vietnam sets rules in Articles 3, 4, and 13 of Law 91/2025/QH15**, along with procedures in Article 5 of Decree 356/2025/NĐ-CP.
+- **GDPR has Article 16 on rectification**, along with provisions on accuracy, processing restriction, and recipient notification.
+- **Fixing the source is not enough:** caches, search, warehouses, certificates, vendors, and recovery mechanisms must be reconciled.
+- **When facts are disputed**, mechanisms to evaluate and restrict usage are needed if applicable conditions require, rather than arbitrarily changing or ignoring.
+- **Sending an instruction differs from executing and verifying it.** Evidence must reflect real outcomes.
+- **Privacy by Design prevents errors at the source** via validation, authoritative sources, minimal data, versioning, and clear rights workflows.
 
-**Nguồn chính thức để kiểm chứng khi áp dụng:**
+**Official sources for verification when applying:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf), đặc biệt Điều 3, Điều 4 và Điều 13 (Công báo Chính phủ).
-2. [Nghị định 356/2025/NĐ-CP](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/356-nd.signed.pdf), đặc biệt khoản 3 Điều 5 về thủ tục yêu cầu xem/chỉnh sửa/cung cấp dữ liệu cá nhân (Cổng thông tin văn bản Chính phủ).
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Điều 5(1)(d), 12, 16, 18 và 19 (EUR-Lex).
-4. [European Data Protection Board](https://www.edpb.europa.eu/) — nguồn hướng dẫn áp dụng GDPR và quyền của chủ thể dữ liệu.
+1. [Law on Personal Data Protection No. 91/2025/QH15](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf), especially Articles 3, 4, and 13 (Official Gazette of the Government).
+2. [Decree 356/2025/NĐ-CP](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/356-nd.signed.pdf), especially Article 5(3) on procedures for requests to view/rectify/provide personal data (Government Legal Documents Portal).
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), especially Articles 5(1)(d), 12, 16, 18, and 19 (EUR-Lex).
+4. [European Data Protection Board](https://www.edpb.europa.eu/) — guidance on GDPR application and data subject rights.
 
-Nội dung bài là hướng dẫn học tập và thiết kế hệ thống. Khi triển khai thật, cần đối chiếu đầy đủ luật áp dụng, thủ tục, nghĩa vụ ngành và quy trình được tổ chức phê duyệt.
+Lesson content is for educational and system design guidance. During real deployment, verify fully against applicable laws, procedures, sector obligations, and organization-approved processes.
 
-Hãy tự hỏi sau mỗi yêu cầu: **“Chúng ta đã xác minh cái gì sai, sửa đúng nguồn nào, đồng bộ tới đâu, bảo toàn lịch sử nào và có bằng chứng cho người học biết kết quả thật hay chưa?”**
+Ask yourself after every request: **"Have we verified what was wrong, fixed the right source, synchronized downstream targets, preserved required history, and obtained evidence to truthfully inform the learner of the real outcome?"**

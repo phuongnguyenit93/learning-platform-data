@@ -1,16 +1,16 @@
-# Trộn authentication và authorization: anti-pattern nguy hiểm trong xác thực HMAC HTTP request
+# Conflating Authentication and Authorization: A Dangerous Anti-Pattern in HMAC HTTP Request Authentication
 
-## 1. Vì sao đây là anti-pattern?
+## 1. Why Is This an Anti-Pattern?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client ký HTTP request bằng **HMAC với shared secret**. Server xác minh chữ ký trên **canonical request** bao gồm HTTP method, URI và các header hoặc body được ký theo hợp đồng; kiểm tra timestamp/nonce chống replay, key rotation và trạng thái credential. Chỉ sau khi các bước này thành công, hệ thống mới có cơ sở xác định **client/principal đã được xác thực**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, clients sign HTTP requests using **HMAC with a shared secret**. The server verifies the signature over a **canonical request** including HTTP method, URI, and headers or body per contract; checks timestamp/nonce against replay, key rotation, and credential state. Only after these steps succeed does the system have grounds to establish the **authenticated client/principal**.
 
-**Authentication (xác thực)** trả lời: “Bằng chứng HMAC của request này có hợp lệ, mới, chưa phát lại, được tạo bằng credential đang được phép hay không; credential đó thuộc principal nào?”
+**Authentication** answers: "Is this request's HMAC proof valid, fresh, un-replayed, and created with a currently permitted credential; which principal owns that credential?"
 
-**Authorization (phân quyền)** trả lời: “Principal đã được xác thực này có được thực hiện **hành động cụ thể** trên **tài nguyên cụ thể**, trong **tenant/phạm vi cụ thể**, tại **thời điểm này** hay không?”
+**Authorization** answers: "Is this authenticated principal allowed to perform **this specific action** on **this specific resource**, within **this specific tenant/scope**, at **this moment**?"
 
-**Anti-pattern trộn authentication và authorization** xuất hiện khi code coi việc ký HMAC đúng là đủ quyền, dùng thông tin quyền do client tự khai để tạo `Authentication`, đặt logic nghiệp vụ vào HMAC verifier, hoặc trả sai trạng thái `401`/`403` làm che một lỗ hổng phân quyền.
+**The anti-pattern of conflating authentication and authorization** occurs when code treats a valid HMAC signature as sufficient permission, builds `Authentication` using self-asserted permission claims from the client, embeds business logic inside the HMAC verifier, or returns misleading `401`/`403` statuses that mask authorization vulnerabilities.
 
-Ví dụ một client có key HMAC hợp lệ dùng để **đọc đơn hàng của tenant A**:
+For example, suppose a client holds a valid HMAC key scoped to **read orders for tenant A**:
 
 ```http
 GET /api/tenants/tenant-b/orders/42 HTTP/1.1
@@ -20,91 +20,91 @@ X-Request-Nonce: <new-nonce>
 X-HMAC-Signature: <valid-signature-for-this-exact-request>
 ```
 
-Chữ ký hoàn toàn có thể **hợp lệ**: client sở hữu đúng key và ký đúng path tenant B. Nhưng điều đó **không chứng minh** client có quyền đọc đơn hàng tenant B. Nếu server cho qua chỉ vì `signatureValid == true`, ứng dụng có lỗi **Broken Object Level Authorization (BOLA)/IDOR**.
+The signature can be completely **valid**: the client owns a real key and validly signed the tenant B path. Yet that **does not prove** the client has permission to read tenant B's orders. If the server allows it solely because `signatureValid == true`, the application suffers from **Broken Object Level Authorization (BOLA)/IDOR**.
 
-Mục tiêu bài học là nhận diện, kiểm thử và sửa anti-pattern mà **không bỏ** các bảo đảm HMAC: canonical bytes nhất quán, so sánh chữ ký an toàn, freshness/nonce atomic, key rotation, gateway/proxy trust boundary và xử lý lỗi fail-closed.
+The goal of this lesson is to identify, test, and fix this anti-pattern **without sacrificing** HMAC guarantees: consistent canonical bytes, safe signature comparison, atomic freshness/nonces, key rotation, gateway/proxy trust boundaries, and fail-closed error handling.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt HMAC proof-of-possession, identity/principal, credential policy và quyền truy cập tài nguyên.
-2. Phát hiện các đoạn code “HMAC đúng ⇒ admin/allowed” và các biến thể tinh vi.
-3. Thiết kế pipeline xác thực trước, phân quyền sau với đối tượng đã được xác minh.
-4. Định nghĩa rõ HTTP `401`, `403` và `5xx`; không dùng lỗi một tầng để che tầng khác.
-5. Cấu hình Spring Security MVC/WebFlux, method security và resource-level authorization.
-6. Chống giả mạo tenant, scope, role, key ID và forwarded identity khi đi qua gateway.
-7. Viết ma trận kiểm thử HMAC hợp lệ nhưng **không có quyền**, multi-tenant, rotation và replay.
-8. Quan sát audit/metrics không tiết lộ shared secret, signature hoặc dữ liệu nhạy cảm.
+1. Distinguish HMAC proof-of-possession, identity/principal, credential policy, and resource access permissions.
+2. Spot "valid HMAC ⇒ admin/allowed" code patterns and their subtle variants.
+3. Design an authenticate-first, authorize-later pipeline operating on a verified subject.
+4. Clearly define HTTP `401`, `403`, and `5xx`; never let one layer's error mask another layer.
+5. Configure Spring Security MVC/WebFlux, method security, and resource-level authorization.
+6. Prevent spoofing of tenants, scopes, roles, key IDs, and forwarded identities across gateways.
+7. Write a test matrix covering valid HMAC **without permission**, multi-tenancy, rotation, and replay.
+8. Observe audits/metrics without exposing shared secrets, signatures, or sensitive data.
 
-## 2. Năm đối tượng phải phân biệt trong một request HMAC
+## 2. Five Concepts That Must Be Distinguished in an HMAC Request
 
-Một request HMAC chứa nhiều thông tin nhìn giống “danh tính”, nhưng chúng có trạng thái tin cậy khác nhau.
+An HMAC request contains multiple pieces of data that resemble "identity," yet carry very different trust statuses.
 
-| Khái niệm | Ví dụ | Ai cung cấp? | Điều chứng minh |
+| Concept | Example | Who supplies it? | What it proves |
 | --- | --- | --- | --- |
-| **Claimed key ID** | `X-Key-Id: partner-a-v3` | HTTP client, **chưa tin cậy** | Chỉ là khóa tra cứu *được đề xuất* |
-| **Shared secret/key record** | Secret version v3, key state ACTIVE | Credential registry/secret store do server kiểm soát | Chất liệu để xác minh MAC và lifecycle |
-| **Signed request evidence** | MAC, timestamp, nonce, canonical method/URI/header/body | Client tạo; server tự xác minh | Request có bằng chứng sử dụng key hợp lệ trong phạm vi hợp đồng |
-| **Verified principal** | `clientId=partner-a`, `tenantId=tenant-a` | Server ánh xạ từ key record **sau xác thực** | Danh tính/ứng dụng đã được xác thực |
-| **Authorization decision** | `ALLOW orders:read tenant-a/order-42` | Policy engine/service theo thông tin tin cậy | Quyền trên hành động và đối tượng cụ thể |
+| **Claimed key ID** | `X-Key-Id: partner-a-v3` | HTTP client, **untrusted** | Only a *proposed* lookup key |
+| **Shared secret/key record** | Secret version v3, key state `ACTIVE` | Server-controlled credential registry/secret store | Material for MAC verification and lifecycle |
+| **Signed request evidence** | MAC, timestamp, nonce, canonical method/URI/headers/body | Client creates; server verifies itself | Request carries proof of using a valid key within contract bounds |
+| **Verified principal** | `clientId=partner-a`, `tenantId=tenant-a` | Server maps from key record **post-authentication** | Authenticated client/application identity |
+| **Authorization decision** | `ALLOW orders:read tenant-a/order-42` | Policy engine/service from trusted info | Permission for specific action and target object |
 
-**Một chữ ký HMAC hợp lệ không tự tạo quyền mới.** Chữ ký ràng buộc dữ liệu client đã gửi với một secret tin cậy; nếu client ký chuỗi `role=admin`, điều đó chỉ chứng minh client đã ký yêu cầu có chuỗi đó, **không chứng minh server đã cấp vai trò admin**.
+**A valid HMAC signature does not mint new permissions.** A signature binds client-submitted data to a trusted secret; if the client signs `role=admin`, that only proves the client signed a request containing that string—**not that the server granted the admin role**.
 
-Cũng không đồng nghĩa một key HMAC là danh tính người dùng cuối. Một integration client có thể thay mặt nhiều người dùng, nhưng **ủy quyền thay mặt** cần hợp đồng delegation/token và kiểm tra riêng; không mặc nhiên suy ra end-user identity chỉ từ key ID.
+Nor does an HMAC key automatically represent an end-user identity. An integration client may act on behalf of many users, yet **delegated acting-on-behalf** requires a separate delegation/token contract and verification; never infer end-user identity solely from a key ID.
 
-### 2.1. Những câu hỏi cần có câu trả lời riêng
+### 2.1. Questions Requiring Separate Answers
 
-- **Authentication:** Chữ ký có đúng secret version, algorithm và canonical request không? Timestamp còn hạn? Nonce chưa dùng? Key đã revoke chưa?
-- **Identity resolution:** Key record đã xác minh thuộc client/tenant nào? Có bị disabled không? Có chính sách mapping nào?
-- **Authorization:** Client có `orders:read` không? Đơn hàng này thuộc tenant nào? Client có được đọc đơn hàng này? Có hạn mức, trạng thái hay business policy ngăn không?
-- **Business execution:** Request có hợp lệ theo nghiệp vụ? Đơn hàng tồn tại? Giao dịch có được ghi và có idempotency không?
+- **Authentication:** Does the signature match the secret version, algorithm, and canonical request? Is the timestamp unexpired? Nonce unused? Key unrevoked?
+- **Identity resolution:** Which client/tenant owns the verified key record? Is it disabled? Are there mapping policies?
+- **Authorization:** Does the client hold `orders:read`? Which tenant owns this order? May this client read this order? Do quotas, states, or business policies block it?
+- **Business execution:** Is the request valid per business rules? Does the order exist? Are transactions recorded with idempotency?
 
-Câu hỏi sau không thể được bỏ qua chỉ vì câu trước thành công.
+A later question cannot be skipped simply because an earlier question succeeded.
 
-## 3. Pipeline đúng: xác thực, định danh, phân quyền, rồi nghiệp vụ
+## 3. Correct Pipeline: Authenticate, Resolve Identity, Authorize, Then Execute Business Logic
 
 ```mermaid
 flowchart TD
-    A["Request từ client/gateway"] --> B["Parse/validate headers, method,\nURI, body size theo contract"]
-    B --> C["Lookup key/version từ\ntrusted credential registry"]
-    C -->|Lỗi hạ tầng| U["5xx / fail closed"]
-    C -->|Không hợp lệ| X["401 / authn rejected"]
-    C --> D["Build canonical bytes từ\nrequest thực tế"]
-    D --> E["Verify HMAC và\nkey lifecycle/policy"]
-    E -->|Sai| X
-    E --> F["Timestamp + nonce\nreserve atomic"]
+    A["Request from client/gateway"] --> B["Parse/validate headers, method,\nURI, body size per contract"]
+    B --> C["Lookup key/version from\ntrusted credential registry"]
+    C -->|Infra error| U["5xx / fail closed"]
+    C -->|Invalid| X["401 / authn rejected"]
+    C --> D["Build canonical bytes from\nactual request"]
+    D --> E["Verify HMAC and\nkey lifecycle/policy"]
+    E -->|Invalid| X
+    E --> F["Timestamp + nonce\natomic reserve"]
     F -->|Expired/replay| X
-    F -->|Nonce store lỗi| U
-    F --> G["Create verified principal\n(từ trusted key record)"]
+    F -->|Nonce store error| U
+    F --> G["Create verified principal\n(from trusted key record)"]
     G --> H["Authorization:\naction + resource + tenant"]
     H -->|Deny| Y["403 / authz denied"]
     H -->|Allow| I["Controller/service\nbusiness validation"]
     I --> J["HTTP business result"]
 ```
 
-Đây là trình tự **minh họa**. Một số bước validate timestamp về cú pháp/cửa sổ có thể diễn ra sớm để tiết kiệm chi phí, nhưng không được dùng điều đó để bỏ xác minh MAC. Điều kiện cốt lõi: **không có principal được xác thực trước khi đủ bằng chứng**, và **không có quyết định quyền chỉ dựa vào chữ ký đúng**.
+This sequence is **illustrative**. Certain syntactic/window timestamp validations can run early to save work, but must never skip MAC verification. Core rule: **no authenticated principal before sufficient proof**, and **no authorization decision based solely on a valid signature**.
 
-Về mặt thiết kế, tách trách nhiệm:
+Architecturally, separate responsibilities:
 
-| Thành phần | Trách nhiệm chính | Không nên làm |
+| Component | Primary responsibility | Must not do |
 | --- | --- | --- |
-| `HmacRequestParser` | Parse/validate header, algorithm ID, kích thước, duplicate | Cấp role từ header client |
-| `HmacRequestVerifier` | Dựng canonical bytes, xác minh MAC và freshness/nonce | Quyết định ownership từng order |
-| `CredentialRegistry` | Key state/version, client identity và policy reference tin cậy | Tin `X-Tenant-Id` do client khai |
-| `AuthenticationProvider/Manager` | Trả `Authentication` từ bằng chứng đã xác minh | Trả admin authentication khi HMAC match |
-| `AuthorizationManager`/policy service | Kiểm tra authorities, tenant, resource ownership | Tính lại HMAC để “cấp quyền” |
-| Controller/service | Thực thi khi đã qua check, kiểm tra business invariant | Dùng raw key ID thay resource policy |
-| Audit logger | Ghi authn/authz decisions tách biệt | Dump secret, MAC, canonical string |
+| `HmacRequestParser` | Parse/validate headers, algorithm ID, size bounds, duplicates | Grant roles from client headers |
+| `HmacRequestVerifier` | Construct canonical bytes, verify MAC and freshness/nonce | Decide individual order ownership |
+| `CredentialRegistry` | Trusted key state/version, client identity, policy references | Trust client-asserted `X-Tenant-Id` |
+| `AuthenticationProvider/Manager` | Return `Authentication` from verified evidence | Return admin authentication upon MAC match |
+| `AuthorizationManager`/policy service | Check authorities, tenant, resource ownership | Recompute HMAC to "grant access" |
+| Controller/service | Execute after checks pass, enforce business invariants | Use raw key ID instead of resource policy |
+| Audit logger | Log authn/authz decisions separately | Dump secrets, MACs, canonical strings |
 
-## 4. Anti-pattern số 1: “Signature hợp lệ ⇒ cho phép mọi thao tác”
+## 4. Anti-Pattern #1: "Valid Signature ⇒ Allow Any Operation"
 
-Đây là hình thức rõ nhất nhưng dễ lọt vào code khi ban đầu API chỉ có một route.
+This is the most obvious form, easily slipping in when an API initially exposes only a single route.
 
-### 4.1. Code sai
+### 4.1. Flawed Code
 
 ```java
-// SAI: thành công cryptographic verification bị nhầm thành mọi quyền.
+// WRONG: cryptographic verification success mistaken for full permission.
 if (hmacVerifier.isValid(request)) {
     orderService.deleteOrder(request.getParameter("orderId"));
     response.setStatus(200);
@@ -113,23 +113,23 @@ if (hmacVerifier.isValid(request)) {
 }
 ```
 
-Nếu shared secret phục vụ tích hợp chỉ-đọc, người sở hữu key vẫn có thể gọi route xóa khi biết cách ký đúng method/path/body. Ký được request **không đồng nghĩa** được phép thực hiện hành động đó.
+If the shared secret belongs to a read-only integration, the key holder can still call the delete route if they know how to sign the right method/path/body. Being able to sign a request **does not mean** being permitted to perform that action.
 
-Một biến thể:
+A variant:
 
 ```java
-// SAI: mọi client có HMAC đúng đều trở thành admin.
+// WRONG: every client with a valid HMAC becomes admin.
 new UsernamePasswordAuthenticationToken(
         clientId,
         null,
         List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
 ```
 
-Tạo token authenticated với `ROLE_ADMIN` ngay trong HMAC filter sẽ khiến mọi policy `hasRole("ADMIN")` chấp nhận. Đây là lỗi leo thang đặc quyền ở bước identity mapping.
+Constructing an authenticated token with `ROLE_ADMIN` straight inside the HMAC filter causes every `hasRole("ADMIN")` policy to pass. That is a privilege-escalation flaw in identity mapping.
 
-### 4.2. Thiết kế đúng
+### 4.2. Proper Design
 
-Verifier trả về một đối tượng **verified identity** tối thiểu; authorities được lấy từ server-side policy của credential/client, không từ dữ liệu HTTP tùy ý:
+The verifier returns a minimal **verified identity** object; authorities come from server-side policy for that credential/client, never arbitrary HTTP inputs:
 
 ```java
 public record VerifiedHmacClient(
@@ -141,7 +141,7 @@ public record VerifiedHmacClient(
 }
 ```
 
-Trong kiến trúc đơn giản, sau khi verifier đã hoàn thành **MAC + timestamp + nonce + key-state**, có thể tạo `Authentication`:
+In a straightforward architecture, once the verifier finishes **MAC + timestamp + nonce + key-state**, you can construct `Authentication`:
 
 ```java
 VerifiedHmacClient verified = verifier.verify(request);
@@ -158,13 +158,13 @@ Authentication authentication =
                 verified, null, authorities);
 ```
 
-Đây là **đoạn minh họa**; `verifier` và `trustedPolicy` do ứng dụng định nghĩa. Phương thức factory `authenticated(...)` **không tự kiểm tra HMAC**: nếu code gọi nó trước verifier, ứng dụng vẫn có lỗ hổng. Khi policy lookup không sẵn sàng, phải xử lý theo chính sách fail-closed, không cấp authority rộng mặc định.
+This is an **illustrative snippet**; `verifier` and `trustedPolicy` are application-defined. The factory method `authenticated(...)` **does not verify HMAC itself**: calling it ahead of the verifier still leaves the app vulnerable. When policy lookup is unavailable, fail closed rather than granting broad default authorities.
 
-Ngay cả khi token có `orders:read`, vẫn phải kiểm tra **resource ownership** trong `tenantId` cụ thể.
+Even when the token carries `orders:read`, you must still check **resource ownership** inside the specific `tenantId`.
 
-## 5. Anti-pattern số 2: lấy role/scope/tenant từ header hoặc body đã được ký
+## 5. Anti-Pattern #2: Reading Roles/Scopes/Tenants from Signed Headers or Bodies
 
-Một lỗi tinh vi hơn:
+A subtler mistake:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -176,12 +176,12 @@ X-Request-Nonce: ...
 X-HMAC-Signature: <valid-signature-over-all-signed-fields>
 ```
 
-Developer cho rằng vì `X-Tenant-Id` và `X-Role` là **signed headers**, nên giá trị đó “đáng tin”. Thực tế client có shared secret có thể ký **bất kỳ giá trị nào** trong các trường mà hợp đồng cho phép họ đặt. HMAC bảo vệ khỏi sửa đổi bởi người không biết secret, **không buộc client chỉ gửi giá trị họ được cấp quyền**.
+Developers reason that because `X-Tenant-Id` and `X-Role` are **signed headers**, their values are "trusted." In reality, a client holding the shared secret can sign **any value** inside fields the contract lets them supply. HMAC prevents modification by outsiders without the secret; it **does not force clients to submit only values they are authorized for**.
 
-### 5.1. Code sai
+### 5.1. Flawed Code
 
 ```java
-// SAI: claim do client kiểm soát, dù được ký, vẫn không cấp quyền.
+// WRONG: client-controlled claims, even when signed, do not grant permissions.
 if (hmacIsValid(request)) {
     String role = request.getHeader("X-Role");
     String tenant = request.getHeader("X-Tenant-Id");
@@ -189,56 +189,56 @@ if (hmacIsValid(request)) {
 }
 ```
 
-Cũng sai khi lấy `role=admin` từ JSON body có chữ ký và biến nó thành `GrantedAuthority("ROLE_ADMIN")`. Dữ liệu ký vẫn là **yêu cầu của client**, không phải quyết định của policy server.
+Similarly, reading `role=admin` from a signed JSON body and turning it into `GrantedAuthority("ROLE_ADMIN")` is wrong. Signed data remains a **client request**, never a policy server decision.
 
-### 5.2. Quy tắc đúng
+### 5.2. Correct Rules
 
-- `tenantId` trong URL/header/body là **requested tenant**, không phải verified tenant.
-- `scopes` trong HMAC request là **requested operations**, không phải scopes đã cấp.
-- `keyId` là **lookup hint** trước verify, không phải authenticated client.
-- Principal/authorities đến từ trusted credential record và policy.
-- Nếu client yêu cầu tenant khác, kiểm tra quyền cross-tenant **sau xác thực** và từ chối khi không đủ điều kiện.
+- `tenantId` in URL/header/body is the **requested tenant**, not the verified tenant.
+- `scopes` in an HMAC request are **requested operations**, not granted scopes.
+- `keyId` is a **lookup hint** pre-verification, not an authenticated client.
+- Principal/authorities come from the trusted credential record and policy.
+- If a client requests a different tenant, evaluate cross-tenant permission **post-authentication** and deny when conditions are unmet.
 
-Có thể dùng client-supplied claims như **input cho authorization**: “Client A muốn sửa tenant B”, nhưng quyết định vẫn dựa trên policy của server.
+Client-supplied claims may serve as **inputs to authorization**: "Client A wants to modify tenant B," while the decision still comes from server policy.
 
-## 6. Anti-pattern số 3: dùng key ID làm danh tính trước khi HMAC hợp lệ
+## 6. Anti-Pattern #3: Using Key ID as Identity Before HMAC Passes
 
-Ví dụ:
+Example:
 
 ```java
-// SAI: principal được tạo dựa vào string do client tự khai.
+// WRONG: principal built from a self-asserted client string.
 String keyId = request.getHeader("X-Key-Id");
 SecurityContextHolder.getContext().setAuthentication(
         UsernamePasswordAuthenticationToken.authenticated(
                 keyId, null, List.of(
                         new SimpleGrantedAuthority("orders:write"))));
 
-// HMAC được xác minh sau đó, hoặc có nhánh quên verify.
+// HMAC verified afterward, or a branch forgets to verify.
 hmacVerifier.verify(request);
 ```
 
-Vì header `X-Key-Id` chưa được chứng minh, attacker có thể gửi ID của client khác để nhận quyền nếu code sử dụng `Authentication` sớm, có lỗi xử lý exception hoặc downstream bắt đầu chạy trước verifier.
+Because `X-Key-Id` is unproven, an attacker can send another client's ID and gain permissions if code consumes `Authentication` early, mishandles exceptions, or runs downstream work before the verifier.
 
-**Yêu cầu:** chỉ xây authenticated token **sau khi**:
-1. Key ID đã được parse/validate, tra bản ghi tin cậy.
-2. Key version/algorithm/protocol được server cho phép.
-3. Canonical request được server tự dựng từ method/path/query/header/body đúng contract.
-4. HMAC được xác minh.
-5. Timestamp hợp lệ và nonce được reserve atomically.
-6. Key state chưa revoked/expired và client identity được xác nhận.
+**Requirement:** build the authenticated token **only after**:
+1. Key ID is parsed/validated and matched to a trusted record.
+2. Key version/algorithm/protocol are permitted by the server.
+3. Canonical request is built by the server from actual method/path/query/headers/body per contract.
+4. HMAC is verified.
+5. Timestamp is valid and nonce is atomically reserved.
+6. Key state is not revoked/expired and client identity is confirmed.
 
-Nếu nonce store timeout, không được “tạm” gắn principal rồi cho qua; đây là **authentication unavailable**, phải fail closed.
+If the nonce store times out, never "temporarily" attach a principal and proceed; that is **authentication unavailable** and must fail closed.
 
-### 6.1. Lookup success chưa phải authentication success
+### 6.1. Lookup Success Is Not Authentication Success
 
-Một request khai key ID đang tồn tại nhưng signature sai vẫn **chưa được xác thực**. Trong log, phân biệt `claimed_key_id_present` với `verified_client_tag`. Không gắn key ID do client tự khai vào `Authentication#getName()` trước khi verification thành công.
+A request claiming an existing key ID with an invalid signature remains **unauthenticated**. In logs, distinguish `claimed_key_id_present` from `verified_client_tag`. Never bind a client-asserted key ID into `Authentication#getName()` before verification succeeds.
 
-## 7. Anti-pattern số 4: nhét resource authorization vào HMAC verifier
+## 7. Anti-Pattern #4: Stuffing Resource Authorization into the HMAC Verifier
 
-Một team có thể muốn verifier trả về `true/false` cho cả chữ ký và quyền:
+A team might try making the verifier return `true/false` for both signature and permission:
 
 ```java
-// SAI THIẾT KẾ: trộn MAC verification với business ownership.
+// DESIGN FLAW: mixes MAC verification with business ownership.
 boolean verifyHmacAndPermission(HttpServletRequest request) {
     if (!verifySignature(request)) return false;
 
@@ -248,16 +248,16 @@ boolean verifyHmacAndPermission(HttpServletRequest request) {
 }
 ```
 
-Những vấn đề:
+Problems:
 
-- Verifier phải hiểu route/resource schema; thêm API mới gây coupling.
-- `false` không phân biệt invalid signature (`401`) với thiếu quyền (`403`).
-- Truy vấn quyền dùng raw key ID chưa chắc là verified identity.
-- Policy phức tạp như tenant membership, delegated access, trạng thái đơn hàng khó quản lý.
-- Caching hoặc key rotation của verifier có thể vô tình cache quyền tài nguyên.
-- Khi repository outage, code có thể gán lỗi thành bad credential hoặc tự bỏ qua check.
+- The verifier must understand route/resource schemas; every new API adds coupling.
+- `false` fails to distinguish invalid signature (`401`) from missing permission (`403`).
+- Permission queries use a raw key ID that may not match a verified identity.
+- Complex policies like tenant membership, delegated access, and order states become hard to manage.
+- Verifier caching or key rotation can accidentally cache resource permissions.
+- On repository outages, code may map errors to bad credentials or silently skip checks.
 
-### 7.1. Phân tầng đúng
+### 7.1. Proper Layering
 
 ```text
 HmacRequestVerifier.verify(request)
@@ -270,10 +270,10 @@ AuthorizationManager / application policy
     -> ALLOW or DENY(action, resource, tenant, context)
 
 Business service
-    -> data access / mutation với invariant thích hợp
+    -> data access / mutation with proper invariants
 ```
 
-Ví dụ resource policy:
+Example resource policy:
 
 ```java
 public boolean canReadOrder(
@@ -298,36 +298,36 @@ public boolean canReadOrder(
 }
 ```
 
-Đây là **pseudocode domain policy**: cần triển khai chính xác logic delegated access, query scoping, kiểm tra ownership và lỗi repository. Không coi `equals(tenantId)` là đầy đủ nếu entity có quy tắc sharing/owner khác. Khi repository/policy engine không truy cập được, phải **deny/fail closed**, không mặc định `true`.
+This is **domain policy pseudocode**: implement delegated access, query scoping, ownership checks, and repository error handling accurately. Never treat `equals(tenantId)` as sufficient if entities follow other sharing/ownership rules. When the repository/policy engine is unreachable, **deny/fail closed**, never default to `true`.
 
-### 7.2. Authorization có thể nằm ở nhiều lớp
+### 7.2. Authorization Can Span Multiple Layers
 
-Route-level authorization kiểm tra coarse authority (`orders:read`), còn service/repository kiểm tra tenant/resource ownership. Điều này không phải “trộn tầng”; đó là **phân quyền nhiều mức**, với trách nhiệm rạch ròi. Không nên chuyển resource ownership vào signer hoặc parser chỉ để giảm số class.
+Route-level authorization checks coarse authorities (`orders:read`), while service/repository layers enforce tenant/resource ownership. This is not "layer mixing"; it is **defense-in-depth multi-level authorization** with clean separation of concerns. Never move resource ownership into the signer or parser merely to reduce class counts.
 
-## 8. Anti-pattern số 5: lẫn lộn HTTP 401, 403 và 5xx
+## 8. Anti-Pattern #5: Conflating HTTP 401, 403, and 5xx
 
-Một endpoint trả `401` cho mọi lỗi “security” sẽ khiến client nghĩ secret sai ngay cả khi HMAC đã được xác thực, hoặc hệ thống đang mất nonce store.
+An endpoint returning `401` for every "security" failure misleads clients into thinking their secret is wrong even when HMAC authenticated cleanly, or when the system lost its nonce store.
 
-| Tình huống | Giai đoạn | Phản hồi thường phù hợp | Vì sao |
+| Scenario | Stage | Typical appropriate response | Why |
 | --- | --- | --- | --- |
-| Thiếu credential HMAC | Authentication | `401` | Chưa xác thực |
-| Signature sai hoặc key revoked | Authentication | `401` | Bằng chứng/credential không hợp lệ |
-| Timestamp out-of-window / nonce replay | Authentication/freshness | `401` theo contract | Chưa hoàn tất xác thực request mới |
-| Duplicate/malformed auth headers | Input/authentication | `400` hoặc `401` theo contract | Input sai grammar, không nên `500` |
-| HMAC đúng, thiếu `orders:read` | Authorization | `403` | Principal hợp lệ nhưng không có quyền |
-| HMAC đúng, truy cập order tenant khác | Resource authorization | `403` hoặc `404` theo resource-hiding policy | Không được cấp quyền tài nguyên |
-| Key/nonce store timeout | Authentication dependency | `503`/`5xx` phù hợp | **Không thể xác minh an toàn** |
-| Policy engine outage | Authorization dependency | `5xx` phù hợp và **không thực thi** | Không có quyết định ALLOW đáng tin |
-| HMAC + authz đều đúng nhưng body nghiệp vụ sai | Business validation | `400`/`422` tùy contract | Không phải lỗi HMAC |
-| HMAC + authz đúng nhưng DB nghiệp vụ lỗi | Business processing | `5xx` phù hợp | Không đổi thành invalid signature |
+| Missing HMAC credentials | Authentication | `401` | Unauthenticated |
+| Invalid signature or revoked key | Authentication | `401` | Invalid proof/credential |
+| Timestamp out-of-window / nonce replay | Authentication/freshness | `401` per contract | Fresh request authentication incomplete |
+| Duplicate/malformed auth headers | Input/authentication | `400` or `401` per contract | Malformed input grammar, should not `500` |
+| Valid HMAC, missing `orders:read` | Authorization | `403` | Valid principal lacking permission |
+| Valid HMAC, accessing another tenant's order | Resource authorization | `403` or `404` per resource-hiding policy | Not granted access to resource |
+| Key/nonce store timeout | Authentication dependency | Appropriate `503`/`5xx` | **Unable to verify safely** |
+| Policy engine outage | Authorization dependency | Appropriate `5xx` and **do not execute** | No trusted `ALLOW` decision |
+| Both HMAC + authz valid yet invalid business body | Business validation | `400`/`422` per contract | Not an HMAC failure |
+| Both HMAC + authz valid yet business DB fails | Business processing | Appropriate `5xx` | Do not convert to invalid signature |
 
-### 8.1. Spring Security ExceptionTranslationFilter không thay thế verifier
+### 8.1. Spring Security `ExceptionTranslationFilter` Does Not Replace the Verifier
 
-Trong Servlet, `ExceptionTranslationFilter` xử lý `AuthenticationException` bằng `AuthenticationEntryPoint`; đối với `AccessDeniedException`, nó có thể gọi entry point nếu request là anonymous/remember-me hoặc dùng `AccessDeniedHandler` cho principal đã xác thực.
+In Servlet, `ExceptionTranslationFilter` handles `AuthenticationException` via `AuthenticationEntryPoint`; for `AccessDeniedException`, it may call the entry point if the request is anonymous/remember-me or invoke `AccessDeniedHandler` for authenticated principals.
 
-Vì vậy không thể nói máy móc “mọi `AccessDeniedException` luôn 403”. Điều quan trọng là **trạng thái authentication thực** và chính sách route.
+Therefore, never assume mechanically that "every `AccessDeniedException` always returns 403." What matters is **the actual authentication state** and route policy.
 
-Ví dụ cấu hình rõ error paths:
+Example explicitly configured error paths:
 
 ```java
 http.exceptionHandling(errors -> errors
@@ -345,15 +345,15 @@ http.exceptionHandling(errors -> errors
     }));
 ```
 
-Đây là ví dụ tĩnh để minh họa semantics; production cần chuẩn HTTP problem details, `WWW-Authenticate` phù hợp scheme nếu contract yêu cầu, encoding và centralized response handling. Không đưa `ex.getMessage()`, expected MAC hay key status vào response.
+This is a static example illustrating semantics; production needs proper HTTP problem details, scheme-matched `WWW-Authenticate` if required by contract, encoding, and centralized response handling. Never expose `ex.getMessage()`, expected MACs, or key statuses in responses.
 
-**HMAC filter chạy trước `ExceptionTranslationFilter` có thể phải tự gọi entry point**, bởi filter downstream chưa chạy để bắt exception. Không dựa vào assumption rằng mọi exception từ custom filter sẽ tự thành `401`.
+**An HMAC filter running before `ExceptionTranslationFilter` may have to invoke the entry point itself**, because the downstream filter has not yet entered the try/catch to intercept exceptions. Never assume exceptions thrown from custom filters automatically turn into `401`.
 
-## 9. Spring Security MVC: filter chỉ xác thực, route/method policy cấp quyền
+## 9. Spring Security MVC: Filter Authenticates Only, Route/Method Policies Authorize
 
-Ở Spring MVC, có thể sử dụng `OncePerRequestFilter` kết hợp `SecurityFilterChain`. Trọng tâm là không để HMAC verifier kiểm tra order ownership hoặc tự cấp quyền admin.
+In Spring MVC, you can combine `OncePerRequestFilter` with `SecurityFilterChain`. The key is preventing the HMAC verifier from checking order ownership or granting admin permissions.
 
-### 9.1. Thiết kế filter tách trách nhiệm
+### 9.1. Separated-Responsibility Filter Design
 
 ```java
 public final class HmacAuthenticationFilter
@@ -399,8 +399,8 @@ public final class HmacAuthenticationFilter
         SecurityContextHolder.setContext(context);
 
         try {
-            // Nếu verifier đã tiêu thụ body, phải phát lại exact bytes
-            // qua wrapper do verifier cung cấp cho filter chain.
+            // If verifier consumed the body, it must replay exact bytes
+            // via a verifier-supplied wrapper down the filter chain.
             chain.doFilter(request, response);
         } finally {
             SecurityContextHolder.clearContext();
@@ -409,17 +409,17 @@ public final class HmacAuthenticationFilter
 }
 ```
 
-Đây là **khung minh họa**: `HmacRequestVerifier`, `VerifiedClientAuthorities` và `VerifiedHmacClient` là API ứng dụng giả định. Trong code thật phải bổ sung chính sách key/nonce store error tách với `AuthenticationException`, matcher route, request wrapper phát lại body, và handling async dispatch phù hợp.
+This is an **illustrative skeleton**: `HmacRequestVerifier`, `VerifiedClientAuthorities`, and `VerifiedHmacClient` are hypothetical application APIs. Real code must separate key/nonce store errors from `AuthenticationException`, add route matchers, wrap requests to replay bodies, and handle async dispatches appropriately.
 
-Những điểm cốt lõi:
+Core points:
 
-- Chỉ catch lỗi xác thực **quanh bước verify/map principal**, không bao `chain.doFilter(...)` để tránh biến lỗi authorization/controller thành `401`.
-- Không tạo authenticated token nếu chỉ parse được `X-Key-Id`.
-- Chỉ tạo authorities từ trusted policy; nếu policy store unavailable, fail closed.
-- Với Servlet, `SecurityContextHolder` cần cleanup đúng vòng đời dispatch/async; trong dự án thực, dùng context strategy và cơ chế Spring Security phù hợp.
-- `OncePerRequestFilter` cần được gắn đúng chain, tránh tự đăng ký lần hai như container filter.
+- Catch authentication errors **only around the verify/map-principal steps**, never wrapping `chain.doFilter(...)` so authorization/controller errors do not turn into `401`.
+- Never build an authenticated token merely after parsing `X-Key-Id`.
+- Derive authorities exclusively from trusted policy; if the policy store is unavailable, fail closed.
+- In Servlet, `SecurityContextHolder` requires proper cleanup across dispatch/async lifecycles; in real projects, use Spring Security's context strategy and persistence mechanisms.
+- Register `OncePerRequestFilter` strictly inside the intended chain, avoiding double registration as a global container filter.
 
-### 9.2. SecurityFilterChain chỉ thể hiện coarse policy
+### 9.2. `SecurityFilterChain` Expresses Coarse Policy Only
 
 ```java
 @Bean
@@ -429,7 +429,7 @@ SecurityFilterChain hmacApi(
 
     return http
         .securityMatcher("/api/**")
-        .csrf(csrf -> csrf.disable()) // Chỉ cho API stateless, không cookie auth.
+        .csrf(csrf -> csrf.disable()) // Only for stateless APIs without cookie auth.
         .sessionManagement(session -> session
             .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
@@ -446,11 +446,11 @@ SecurityFilterChain hmacApi(
 }
 ```
 
-Mẫu code không đại diện toàn bộ ứng dụng. Nếu `/actuator/**` hoặc public endpoints tồn tại, cần security chain khác **với matcher rõ ràng**, default deny và thứ tự filter phù hợp. Regex/wildcard trong `requestMatchers` phải được kiểm tra theo matcher implementation/version cụ thể.
+This snippet does not represent an entire application. If `/actuator/**` or public endpoints exist, configure separate security chains **with explicit matchers**, default deny, and proper filter ordering. Regexes/wildcards in `requestMatchers` must be tested against the exact matcher implementation/version.
 
-**Quan trọng:** `hasAuthority("orders:read")` chỉ xác nhận quyền loại thao tác; nó **không chứng minh** client được đọc mọi `orderId` của mọi tenant. Cần policy ở method/service layer.
+**Important:** `hasAuthority("orders:read")` only confirms operation-type permission; it **does not prove** the client can read every `orderId` across all tenants. Method/service-layer policies are required.
 
-### 9.3. Method-level + resource-level authorization
+### 9.3. Method-Level + Resource-Level Authorization
 
 ```java
 @EnableMethodSecurity
@@ -476,27 +476,27 @@ public class OrderQueryService {
     public OrderDto getOrder(
             String tenantId, String orderId) {
 
-        // Repository vẫn nên truy vấn theo tenant để giảm BOLA/race.
+        // Repository should still scope query by tenant to mitigate BOLA/races.
         return repository.findByTenantIdAndOrderId(
                 tenantId, orderId).orElseThrow(NotFoundException::new);
     }
 }
 ```
 
-`OrderAccessPolicy` kiểm tra principal đã verified, authority và ownership từ trusted store; các kiểu repository/DTO là code ứng dụng. `@PreAuthorize` chỉ phát huy tác dụng khi method security được bật và invocation đi **qua Spring proxy**; self-invocation trong cùng bean có thể bypass interceptor. Dùng integration tests cho cả đường controller → service, không chỉ gọi private helper.
+`OrderAccessPolicy` checks the verified principal, authority, and ownership from a trusted store; repository/DTO types are application code. `@PreAuthorize` takes effect only when method security is enabled and invocations pass **through the Spring proxy**; self-invocations inside the same bean can bypass the interceptor. Write integration tests covering the full controller → service path, not just private helpers.
 
-Nếu tenant/resource được đổi giữa authorization check và mutation, có nguy cơ **time-of-check/time-of-use (TOCTOU)**. Với operations nhạy cảm, kết hợp filter theo tenant trong query/transaction/conditional update; không chỉ “kiểm tra trước rồi update ID bất kỳ”.
+If tenant/resource attributes can change between the authorization check and mutation, **time-of-check/time-of-use (TOCTOU)** risk arises. For sensitive operations, enforce tenant filtering inside the query/transaction/conditional update rather than merely "check first, then update an arbitrary ID."
 
-## 10. Spring WebFlux: authentication trong reactive chain, authorization theo Reactor Context
+## 10. Spring WebFlux: Authentication in the Reactive Chain, Authorization via Reactor Context
 
-Trong WebFlux, authentication có thể dùng `AuthenticationWebFilter`, `ServerAuthenticationConverter` và `ReactiveAuthenticationManager`. Authorization có thể dùng `SecurityWebFilterChain`, reactive method security hoặc policy service bất đồng bộ.
+In WebFlux, authentication can use `AuthenticationWebFilter`, `ServerAuthenticationConverter`, and `ReactiveAuthenticationManager`. Authorization can use `SecurityWebFilterChain`, reactive method security, or asynchronous policy services.
 
-### 10.1. Không nhầm converter với authenticator
+### 10.1. Never Confuse Converter with Authenticator
 
-`ServerAuthenticationConverter` có nhiệm vụ **đọc request và tạo authentication candidate chưa verified**. Nó không được biến `X-Key-Id` thành `authenticated=true`.
+`ServerAuthenticationConverter` is responsible for **reading the request and producing an unverified authentication candidate**. It must never turn `X-Key-Id` into `authenticated=true`.
 
 ```java
-// PSEUDOCODE: tạo candidate chưa xác thực từ request.
+// PSEUDOCODE: creates unauthenticated candidate from request.
 Mono<Authentication> convert(ServerWebExchange exchange) {
     HmacEvidence evidence = extractHeadersAndRequest(exchange);
     return Mono.just(
@@ -504,11 +504,11 @@ Mono<Authentication> convert(ServerWebExchange exchange) {
 }
 ```
 
-`HmacAuthenticationCandidate` là class riêng do ứng dụng định nghĩa. Manager sẽ dựng canonical bytes, xác minh MAC, timestamp/nonce, key state và trả authentication thực sự. Không dùng `UsernamePasswordAuthenticationToken.authenticated(...)` ở converter.
+`HmacAuthenticationCandidate` is a custom application class. The manager constructs canonical bytes, verifies MAC, timestamp/nonce, and key state, and returns the real authentication. Never call `UsernamePasswordAuthenticationToken.authenticated(...)` inside the converter.
 
-### 10.2. Authorization tách biệt
+### 10.2. Separate Authorization
 
-Ví dụ policy reactive ở service:
+Reactive policy example in a service:
 
 ```java
 public Mono<OrderDto> readOrder(
@@ -533,61 +533,61 @@ public Mono<OrderDto> readOrder(
 }
 ```
 
-Đoạn này là **mẫu logic minh họa**, không phải method security hoàn chỉnh; `orderAccess` và `repository` là reactive API ứng dụng. Policy trả **`Mono<Boolean>`** với quyết định từ trusted principal và resource. Nếu policy call lỗi, không `onErrorReturn(true)`. Cũng không tự `subscribe()` hoặc `block()` trong Netty event loop.
+This is an **illustrative logic sample**, not complete method security; `orderAccess` and `repository` are reactive application APIs. The policy returns **`Mono<Boolean>`** based on the trusted principal and resource. If the policy call errors, never use `onErrorReturn(true)`. Never manually `subscribe()` or `block()` on the Netty event loop.
 
-Trong ứng dụng thực, có thể chọn `@EnableReactiveMethodSecurity` và `@PreAuthorize`, hoặc `ReactiveAuthorizationManager`. Dù chọn công cụ nào, cần **một policy nguồn tin cậy** và tests chứng minh nhiều tenant.
+In real apps, choose `@EnableReactiveMethodSecurity` with `@PreAuthorize`, or `ReactiveAuthorizationManager`. Whatever tool you choose, enforce **one trusted policy source** and write multi-tenant tests.
 
-### 10.3. Context propagation và thời điểm tạo principal
+### 10.3. Context Propagation and Principal Creation Timing
 
-`ReactiveSecurityContextHolder` dùng Reactor Context; không tin `ThreadLocal` hay MDC như identity source xuyên scheduler. Những điểm cần kiểm tra:
+`ReactiveSecurityContextHolder` uses Reactor Context; never rely on `ThreadLocal` or MDC as identity sources across schedulers. Checklist items:
 
-- Authenticated principal chỉ được emit sau HMAC + freshness/nonce thành công.
-- Khi `Mono` lỗi/cancel/retry, không phát business operation trước authz decision.
-- Khi request body là `Flux<DataBuffer>`, quản lý size limit, pooled buffer release và replay exact bytes.
-- Remote key/nonce/policy lookup không block event loop; đặt timeout/concurrency giới hạn.
-- Không chuyển thông tin nhạy cảm như secret, supplied signature, canonical string vào Reactor Context hoặc trace baggage.
-- Không reuse mutable authentication object giữa nhiều request.
+- Authenticated principal is emitted only after HMAC + freshness/nonce pass.
+- On `Mono` error/cancel/retry, never trigger business operations before the authz decision.
+- When the request body is `Flux<DataBuffer>`, manage size limits, pooled buffer release, and exact-byte replay.
+- Remote key/nonce/policy lookups never block the event loop; enforce bounded timeouts/concurrency.
+- Never push sensitive data like secrets, supplied signatures, or canonical strings into Reactor Context or trace baggage.
+- Never reuse mutable authentication objects across requests.
 
-## 11. Chữ ký HMAC đúng vẫn có thể là request vượt quyền: BOLA/IDOR
+## 11. A Valid HMAC Signature Can Still Be an Unauthorized Request: BOLA/IDOR
 
-Hãy xét API:
+Consider the API:
 
 ```text
 GET /api/tenants/{tenantId}/orders/{orderId}
 ```
 
-Client A được xác thực là `tenant-a`, có authority `orders:read` cho tenant A. Request tới:
+Client A authenticates as `tenant-a` with `orders:read` for tenant A. A request to:
 
 ```text
 GET /api/tenants/tenant-b/orders/42
 ```
 
-vẫn có thể được ký hợp lệ với secret của A. Nếu server chỉ kiểm tra `hasAuthority("orders:read")`, nó có thể tiết lộ đơn hàng tenant B.
+can still be validly signed using A's secret. If the server checks only `hasAuthority("orders:read")`, it can disclose tenant B's order.
 
-### 11.1. Cách bảo vệ nhiều tầng
+### 11.1. Layered Defense
 
-1. **Authentication:** verified client A với key active, MAC đúng, timestamp/nonce mới.
-2. **Coarse authorization:** có `orders:read`.
-3. **Tenant authorization:** client được phép truy cập requested `tenant-b` hay không? Nếu không → deny.
-4. **Object authorization:** `order-42` có thật thuộc tenant B và client có policy đọc nó không?
-5. **Data access scope:** truy vấn được ràng buộc tenant/owner, không truy cập một record bất kỳ chỉ bằng global ID.
-6. **Response shaping:** chỉ trả thuộc tính dữ liệu mà principal được quyền nhận.
+1. **Authentication:** verified client A with active key, valid MAC, fresh timestamp/nonce.
+2. **Coarse authorization:** holds `orders:read`.
+3. **Tenant authorization:** is the client allowed to access requested `tenant-b`? If not → deny.
+4. **Object authorization:** does `order-42` actually belong to tenant B and is the client permitted to read it?
+5. **Data access scope:** queries are bound by tenant/owner, never fetching arbitrary records by global ID alone.
+6. **Response shaping:** return only attributes the principal is authorized to receive.
 
-Nếu policy cố ý che sự tồn tại của tài nguyên, API có thể trả `404` thay `403` ở tầng resource. Nhưng test nội bộ vẫn phải xác nhận **authorization denied**, không coi `404` do thiếu route là bằng chứng.
+If policy deliberately hides resource existence, the API may return `404` instead of `403` at the resource layer. Still, internal tests must verify **authorization denied**—never treat a missing-route `404` as proof.
 
-### 11.2. Data access scoping quan trọng hơn kiểm tra boolean đơn độc
+### 11.2. Data Access Scoping Matters More Than Standalone Boolean Checks
 
 ```sql
--- Ví dụ truy vấn có tenant scope.
+-- Example tenant-scoped query.
 SELECT id, tenant_id, status
 FROM orders
 WHERE id = :order_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-`:authorized_tenant_id` phải đến từ **policy quyết định đã được chứng thực**, không lấy trực tiếp từ path. Khi principal có delegated cross-tenant access, scope phải được policy engine tính rõ trước khi xây query.
+`:authorized_tenant_id` must come from a **verified policy decision**, never directly from the path. When a principal holds delegated cross-tenant access, the policy engine must explicitly compute the authorized scope prior to building the query.
 
-Với thao tác ghi:
+For writes:
 
 ```sql
 UPDATE orders
@@ -597,39 +597,39 @@ WHERE id = :order_id
   AND status = :expected_old_status;
 ```
 
-Kiểm tra số hàng bị cập nhật và business invariants trong transaction. Điều này giảm nguy cơ TOCTOU và “đã check một object nhưng update object khác”.
+Verify affected row counts and business invariants inside the transaction. This reduces TOCTOU risks and "checked one object yet updated another" flaws.
 
-## 12. Key rotation và authorization policy là hai lifecycle khác nhau
+## 12. Key Rotation and Authorization Policies Are Separate Lifecycles
 
-HMAC key rotation có thể chuyển từ key v3 sang v4, giữ `v3` ở trạng thái `previous_allowed` trong overlap. Điều này **không tự thay đổi quyền của client**.
+HMAC key rotation can transition from key v3 to v4, keeping `v3` in `previous_allowed` during overlap. That **does not change the client's permissions**.
 
-| Tình huống | Authentication | Authorization |
+| Scenario | Authentication | Authorization |
 | --- | --- | --- |
-| Key v4 active, signature đúng | Accepted | Vẫn kiểm tra scopes/tenant/resource |
-| Key v3 trong overlap hợp lệ | Accepted theo policy | **Không** tự cấp quyền cao hơn |
-| Key v3 revoked sau cutoff | Rejected | Không đánh giá như authenticated principal |
-| Key v4 active nhưng quyền `orders:create` bị thu hồi | Accepted | `403` trên create |
-| Key bị lộ, attacker ký đúng | Có thể vượt HMAC cho đến khi revoke | Policy vẫn phải hạn chế phạm vi quyền |
-| Credential registry không truy cập được | Fail closed/`5xx` | Không tự dùng stale superuser policy |
-| Policy store không truy cập được | HMAC có thể xác minh được | Không thực thi thao tác thiếu quyết định ALLOW |
+| Key v4 active, valid signature | Accepted | Still checks scopes/tenant/resource |
+| Key v3 within valid overlap | Accepted per policy | **Does not** automatically grant higher permissions |
+| Key v3 revoked past cutoff | Rejected | Not evaluated as authenticated principal |
+| Key v4 active yet `orders:create` revoked | Accepted | `403` on create |
+| Key leaked, attacker signs validly | May pass HMAC until revoked | Policy must still constrain permission scope |
+| Credential registry unreachable | Fail closed/`5xx` | Never fall back to stale superuser policy |
+| Policy store unreachable | HMAC may verify | Never execute operations lacking an `ALLOW` decision |
 
-### 12.1. Không gắn quyền vĩnh viễn vào key cache
+### 12.1. Never Permanently Bind Permissions to the Key Cache
 
-Nếu cache record quyền trên key v3 trong 30 phút, admin thu hồi `orders:write` nhưng verifier vẫn cấp authority cũ đến hết TTL, đó là lỗi stale authorization. Tách:
+If permission records are cached on key v3 for 30 minutes, and an admin revokes `orders:write` yet the verifier keeps granting old authorities until TTL expires, that is stale authorization. Separate:
 
-- **Key material cache:** theo key lifecycle, revoke latency và secret manager policy.
-- **Identity mapping cache:** client/tenant identity từ registry đáng tin.
-- **Authorization policy cache:** version, invalidation, TTL và yêu cầu consistency riêng.
+- **Key material cache:** aligned with key lifecycle, revocation latency, and secret manager policy.
+- **Identity mapping cache:** client/tenant identity from trusted registry.
+- **Authorization policy cache:** separate versioning, invalidation, TTL, and consistency requirements.
 
-Nếu policy yêu cầu revoke gần như tức thời, cache quyền phải hỗ trợ invalidate/fencing phù hợp. Không dùng key rotation như biện pháp duy nhất để thu hồi quyền; quyền là một domain policy riêng, có thể thay đổi mà không cần thay shared secret.
+If policy requires near-instant revocation, the permission cache must support appropriate invalidation/fencing. Never treat key rotation as the sole mechanism to revoke permissions; permissions are a distinct policy domain that can change without replacing the shared secret.
 
-### 12.2. Không coi signed scopes là server-issued scopes
+### 12.2. Never Treat Signed Scopes as Server-Issued Scopes
 
-Một số client có thể gửi `X-Requested-Scope: orders:write` trong signed headers để mô tả yêu cầu. Server phải đối chiếu với **granted scopes** từ registry; trường signed chỉ là “requested”, không thể nâng quyền.
+Some clients may send `X-Requested-Scope: orders:write` inside signed headers to describe intent. The server must intersect against **granted scopes** from the registry; signed fields are merely "requested" and can never elevate privileges.
 
-## 13. Gateway/proxy: xác thực tại edge không thay cho phân quyền tài nguyên
+## 13. Gateway/Proxy: Edge Authentication Does Not Replace Resource Authorization
 
-Gateway có thể xác minh HMAC trước khi rewrite URL, hoặc chỉ forward request để service xác minh. Hai kiến trúc đều đòi hỏi trust boundary rõ.
+A gateway may verify HMAC prior to rewriting URLs, or simply forward requests for the service to verify. Both architectures require explicit trust boundaries.
 
 ```mermaid
 sequenceDiagram
@@ -640,32 +640,32 @@ sequenceDiagram
     participant D as Resource DB
     C->>G: Signed request: tenant-B / order-42
     G->>G: Route/sanitize headers
-    G->>S: Signed request hoặc trusted auth assertion
+    G->>S: Signed request or trusted auth assertion
     S->>S: Verify HMAC / verify edge assertion
     S->>P: Can verified Client A read order-42?
     P->>D: Check tenant/resource ownership
     D-->>P: Belongs to tenant B
     P-->>S: DENY
-    S-->>G: 403 (hoặc policy-defined resource hiding)
+    S-->>G: 403 (or policy-defined resource hiding)
     G-->>C: Denied
 ```
 
-### 13.1. Verify-at-service
+### 13.1. Verify-at-Service
 
-Service tự dựng canonical request từ method, URI, headers/body theo hợp đồng. Nếu gateway rewrite public path thành internal path:
+The service builds the canonical request from method, URI, headers/body per contract. If the gateway rewrites a public path to an internal path:
 
 ```text
 Client signs:       /public/v2/tenants/tenant-b/orders/42
 Gateway upstream:   /internal/tenants/tenant-b/orders/42
 ```
 
-Verifier phải biết **đúng target được ký ở trust boundary**, không tự thử cả public/internal paths đến khi khớp. `Forwarded` có thông tin như `for`, `by`, `host`, `proto`, nhưng không chuẩn hóa original path/query; `X-Original-URI` hoặc `X-Forwarded-Prefix` phải được gateway sanitize/overwrite và service chỉ tin ingress được cấu hình.
+The verifier must know **the exact target signed at the trust boundary**, never trying both public and internal paths until one matches. `Forwarded` carries info like `for`, `by`, `host`, `proto`, yet does not standardize original path/query; `X-Original-URI` or `X-Forwarded-Prefix` must be sanitized/overwritten by the gateway, with the service trusting only configured ingresses.
 
-Sau khi HMAC hợp lệ, service vẫn phải kiểm tra tenant/resource authorization.
+Once HMAC passes, the service must still enforce tenant/resource authorization.
 
-### 13.2. Verify-at-edge
+### 13.2. Verify-at-Edge
 
-Nếu edge là điểm xác minh HMAC duy nhất, backend cần nhận **assertion danh tính có bảo vệ** (mTLS/network isolation, trusted headers được ghi đè, hoặc signed internal assertion có audience/expiry phù hợp). Service phải ngăn client gọi thẳng backend với:
+If the edge is the sole HMAC verification point, the backend must receive a **protected identity assertion** (mTLS/network isolation, overwritten trusted headers, or signed internal assertions with proper audience/expiry). The service must prevent clients from calling the backend directly with:
 
 ```http
 X-Verified-Client: admin
@@ -673,20 +673,20 @@ X-Verified-Tenant: tenant-b
 X-Verified-Roles: ROLE_ADMIN
 ```
 
-Một header có tên “Verified” **không làm nó đáng tin**. Dù assertion được chứng thực, edge có thể chỉ cấp coarse identity/roles; service vẫn cần resource-level authorization theo tenant/order.
+A header named "Verified" **does not make it trustworthy**. Even when the assertion is authenticated, the edge may only supply coarse identity/roles; the service still needs resource-level authorization per tenant/order.
 
-### 13.3. Không quyết định quyền dựa trên URL trước khi xác minh route chính xác
+### 13.3. Never Authorize Based on URL Before Resolving the Exact Route
 
-Gateway có thể áp coarse policy như “route cần HMAC” nhưng không phải lúc nào cũng biết mapping order → tenant. Nếu chỉ so prefix `/api/tenants/tenant-a/**` rồi cho phép, encoded path, duplicate slash, path traversal hoặc rewrite có thể gây route confusion. Test cần bảo đảm **resource cuối cùng được xử lý** thuộc scope đã cho phép.
+A gateway may enforce coarse policies like "route requires HMAC," yet rarely knows order → tenant mappings. Allowing purely on prefix `/api/tenants/tenant-a/**` exposes route confusion via encoded paths, duplicate slashes, path traversal, or rewrites. Tests must guarantee **the final handled resource** falls within authorized scope.
 
-## 14. Anti-pattern số 6: dùng HMAC sai để đánh lừa phân quyền hoặc ngược lại
+## 14. Anti-Pattern #6: Misusing HMAC to Bypass Authorization or Vice Versa
 
-Một số anti-pattern không hiển nhiên:
+Several less obvious anti-patterns:
 
-### 14.1. Chữ ký sai nhưng access token khác được chấp nhận
+### 14.1. Invalid Signature Yet Another Access Token Accepted
 
 ```java
-// SAI: HMAC fail -> chuyển sang scheme yếu hơn.
+// WRONG: HMAC fails -> falls back to weaker scheme.
 try {
     return verifyHmac(request);
 } catch (BadCredentialsException ex) {
@@ -694,9 +694,9 @@ try {
 }
 ```
 
-Nếu route được quy định HMAC-only, fallback này tạo đường bỏ qua HMAC/anti-replay. Mỗi route phải có **allowed authentication schemes** rõ ràng. Một request mang HMAC sai không được “cứu” bằng legacy key chỉ vì code muốn giảm `401`.
+If a route is designated HMAC-only, this fallback creates a bypass around HMAC/anti-replay. Every route must define **allowed authentication schemes** explicitly. A request carrying a bad HMAC must never be "rescued" by a legacy key simply to lower `401` counts.
 
-### 14.2. Phân quyền deny nhưng code lại yêu cầu xác thực lần nữa
+### 14.2. Authorization Denies Yet Code Requests Re-Authentication
 
 ```text
 HMAC valid -> principal=client-A -> lacks orders:delete
@@ -704,12 +704,12 @@ Server returns 401 "invalid HMAC"
 Client retries with new secret or another scheme
 ```
 
-Đây là sai semantics, gây retry và làm mờ nguyên nhân policy. Trường hợp đã authenticated nhưng thiếu quyền thường là `403`. Nếu tài nguyên bị che theo policy `404`, hãy giữ audit nội bộ thể hiện authz denial.
+This violates semantics, triggers retries, and obscures policy causes. Authenticated principals lacking permissions normally receive `403`. When hiding resources via `404`, keep internal audits clearly showing an authz denial.
 
-### 14.3. Authorization timeout được coi là ALLOW
+### 14.3. Authorization Timeout Treated as ALLOW
 
 ```java
-// SAI: thuận lợi vận hành nhưng fail-open quyền.
+// WRONG: operationally convenient yet fails open on permissions.
 try {
     return policyService.isAllowed(principal, resource);
 } catch (Exception ex) {
@@ -717,21 +717,21 @@ try {
 }
 ```
 
-Nếu policy engine không thể kết luận, không được thực hiện nghiệp vụ protected. Trả lỗi hạ tầng phù hợp (ví dụ `503`) thay vì gán mọi outage thành `401` hay mặc định ALLOW.
+If the policy engine cannot reach a decision, never execute the protected operation. Return an appropriate infrastructure error (e.g., `503`) rather than mapping every outage to `401` or defaulting to `ALLOW`.
 
-### 14.4. “Role admin” từ key version hoặc algorithm
+### 14.4. "Admin Role" Derived from Key Version or Algorithm
 
-`HMAC-SHA512` không có nghĩa request có quyền cao hơn `HMAC-SHA256`. Một key mới cũng không mặc nhiên là key admin. Crypto strength, signing protocol version và key lifecycle **không phải nguồn quyền**.
+`HMAC-SHA512` does not mean higher privileges than `HMAC-SHA256`. A newer key version does not imply admin privileges. Crypto strength, signing protocol version, and key lifecycle **are not permission sources**.
 
-### 14.5. Authentication thành công nhưng controller đã chạy trước policy
+### 14.5. Authentication Passes and Controller Executes Before Policy
 
-Trong asynchronous/reactive pipeline, một side effect có thể bị kích hoạt sớm nếu developer tự `subscribe()` hoặc gọi service trước khi chờ authorization. Test phải kiểm tra handler/repository invocation khi policy deny, không chỉ HTTP status cuối.
+In asynchronous/reactive pipelines, side effects can fire early if developers manually `subscribe()` or invoke services without awaiting authorization. Tests must assert handler/repository invocations stay zero on policy denial, not merely inspect the final HTTP status.
 
-## 15. Dữ liệu đã ký có thể mang yêu cầu phân quyền, nhưng không phải quyết định phân quyền
+## 15. Signed Data Can Carry Permission Requests, Not Permission Decisions
 
-Có lúc ứng dụng cần ký `tenant-id` hoặc `resource-id` để ngăn trung gian thay target. Điều này **đúng và cần thiết** cho integrity. Sai lầm là suy từ “đã được ký” thành “đã được cấp phép”.
+Sometimes applications must sign `tenant-id` or `resource-id` to prevent intermediaries from altering targets. That is **valid and necessary** for integrity. The mistake is jumping from "it was signed" to "it is authorized."
 
-Ví dụ:
+Example:
 
 ```text
 Canonical request:
@@ -744,35 +744,35 @@ x-requested-tenant:tenant-b
 nonce-fresh-test
 ```
 
-Nếu client A tự ký đúng, HMAC có thể pass. Authorization vẫn phải hỏi: client A có thuộc tenant B hoặc được ủy quyền đọc order 42 không?
+If client A validly signs this, HMAC can pass. Authorization must still ask: does client A belong to tenant B or hold delegation to read order 42?
 
-Một policy có thể xem signed field `x-requested-tenant` như **input không bị tamper từ phía client**, nhưng dữ liệu này vẫn phải được kiểm tra với server-issued entitlements. Nếu policy không cho phép, trả deny ngay cả khi chữ ký khớp.
+A policy may treat signed `x-requested-tenant` as **tamper-protected input from the client**, yet must still validate it against server-issued entitlements. If policy disallows it, deny even when the signature matches.
 
-### 15.1. Nếu path bị sửa sau ký thì là lỗi authentication integrity
+### 15.1. Post-Signing Path Modification Is an Authentication Integrity Error
 
-Giả sử client ký:
+Suppose the client signs:
 
 ```text
 GET /api/tenants/tenant-a/orders/42
 ```
 
-rồi gateway/attacker đổi thành:
+and a gateway/attacker changes it to:
 
 ```text
 GET /api/tenants/tenant-b/orders/42
 ```
 
-nhưng giữ nguyên signature, server phải từ chối HMAC nếu canonical path khác. Đây là **signature mismatch/`401`**, không phải `403` resource-level decision. Để test authorization `403`, phải **ký lại đúng path tenant B** bằng key hợp lệ của client A, dùng timestamp/nonce mới. Nếu không, test 403 có thể đỗ giả vì signature fail.
+while keeping the signature; the server must reject HMAC if the canonical path differs. That is a **signature mismatch/`401`**, not a `403` resource-level decision. To test `403` authorization properly, **re-sign the exact tenant B path** using client A's valid key with a fresh timestamp/nonce. Otherwise, a `403` test could pass falsely or fail on signature mismatch.
 
-### 15.2. Query/body tương tự
+### 15.2. Query and Body Work the Same Way
 
-Đổi `quantity=1` thành `quantity=100` sau khi ký thuộc message integrity khi field được ký. Nhưng gửi `quantity=100` và ký **đúng từ đầu** vẫn cần business/policy check hạn mức. HMAC không tự cung cấp business authorization.
+Changing `quantity=1` to `quantity=100` after signing is a message integrity failure when the field is signed. Yet sending `quantity=100` and signing **validly from the start** still requires business/policy limit checks. HMAC does not provide business authorization automatically.
 
-## 16. Audit và metrics: giữ ranh giới authn/authz trong dữ liệu quan sát
+## 16. Audit and Metrics: Preserving the Authn/Authz Boundary in Telemetry
 
-Nếu audit chỉ có `security_failed`, người vận hành không biết nên kiểm tra MAC, nonce, key store hay IAM policy.
+If audits log only `security_failed`, operators cannot tell whether to inspect MACs, nonces, key stores, or IAM policies.
 
-Một event sequence minh họa:
+Illustrative event sequence:
 
 ```text
 request_id=req-1001, hmac.authentication.accepted,
@@ -782,7 +782,7 @@ request_id=req-1001, authorization.denied,
 request_id=req-1001, http_status=403
 ```
 
-Request khác:
+Another request:
 
 ```text
 request_id=req-1002, hmac.authentication.rejected,
@@ -790,7 +790,7 @@ request_id=req-1002, hmac.authentication.rejected,
 request_id=req-1002, http_status=401
 ```
 
-Và outage:
+And an outage:
 
 ```text
 request_id=req-1003, hmac.authentication.unavailable,
@@ -798,9 +798,9 @@ request_id=req-1003, hmac.authentication.unavailable,
 request_id=req-1003, http_status=503
 ```
 
-**Không phát** `hmac.authentication.accepted` chỉ vì MAC bytes trùng nếu nonce là replay hoặc key đã revoke. Accepted phải có nghĩa toàn bộ HMAC authentication policy hoàn thành.
+**Never emit** `hmac.authentication.accepted` solely because MAC bytes matched if the nonce was a replay or the key was revoked. Accepted must signify the entire HMAC authentication policy succeeded.
 
-### 16.1. Structured log an toàn
+### 16.1. Safe Structured Logs
 
 ```json
 {
@@ -814,68 +814,68 @@ request_id=req-1003, http_status=503
 }
 ```
 
-`verified_client_tag` phải đến từ **verified credential** và được pseudonym hóa theo policy. Không log raw shared secret, supplied/expected signature, full canonical request, nonce hoặc URL/body có PII.
+`verified_client_tag` must come from the **verified credential** and be pseudonymized per policy. Never log raw shared secrets, supplied/expected signatures, full canonical requests, nonces, or URLs/bodies holding PII.
 
-Không gắn **raw key ID chưa xác thực** vào `authenticated_client` của failure logs. Khi chưa có principal, ghi `key_id_present=true` hoặc nhóm kết quả, không quy kết người sở hữu key.
+Never put an **unverified raw key ID** into `authenticated_client` on failure logs. Before a principal exists, log `key_id_present=true` or outcome classes rather than attributing a key owner.
 
-### 16.2. Metrics hữu hạn
+### 16.2. Bounded Metrics
 
-| Meter gợi ý | Outcome/tag hữu hạn | Dùng để |
+| Suggested meter | Bounded outcomes/tags | Purpose |
 | --- | --- | --- |
-| `hmac.authentication.outcomes` | `accepted`/`rejected`/`unavailable` | Chẩn đoán MAC/freshness/store |
-| `hmac.authentication.rejected` | `signature_mismatch`/`replay`/`timestamp` | Phân loại authn |
-| `api.authorization.outcomes` | `allowed`/`denied`/`unavailable` | Theo dõi quyền |
-| `api.authorization.denied` | `missing_authority`/`tenant_mismatch`/`resource_policy` | Điều tra BOLA và policy |
-| `http.server.requests` | route template, status | So đối chiếu kết quả HTTP |
-| `credential.lifecycle.events` | `rotated`/`revoked`/`expired` | Theo dõi key changes |
+| `hmac.authentication.outcomes` | `accepted`/`rejected`/`unavailable` | Diagnose MAC/freshness/store |
+| `hmac.authentication.rejected` | `signature_mismatch`/`replay`/`timestamp` | Classify authn failures |
+| `api.authorization.outcomes` | `allowed`/`denied`/`unavailable` | Monitor permissions |
+| `api.authorization.denied` | `missing_authority`/`tenant_mismatch`/`resource_policy` | Investigate BOLA and policies |
+| `http.server.requests` | route template, status | Cross-reference HTTP results |
+| `credential.lifecycle.events` | `rotated`/`revoked`/`expired` | Track key changes |
 
-Các tên riêng trong bảng là **gợi ý custom meters**, không mặc định Spring Boot sinh ra. Không đưa key ID, tenant ID thô, nonce, signature, order ID, raw URI/query làm metric labels. Với dữ liệu đủ nhạy cảm, cân nhắc sampling/retention/log access riêng theo audit policy.
+Meter names in this table are **suggested custom meters**, not Spring Boot defaults. Never use key IDs, raw tenant IDs, nonces, signatures, order IDs, or raw URIs/queries as metric labels. For sensitive records, manage sampling/retention/log access per audit policy.
 
-### 16.3. Dấu hiệu anti-pattern từ production
+### 16.3. Production Indicators of the Anti-Pattern
 
-- Nhiều `200` cho route sensitive nhưng không có `authorization.allowed` tương ứng.
-- `401` tăng ngay sau thay đổi IAM nhưng HMAC verifier metric vẫn bình thường.
-- Client dùng key chỉ-đọc lại có accepted `orders:delete`.
-- Cross-tenant order reads sau đổi path/query hoặc gateway config.
-- Sau key rotation, authorities bất ngờ thay đổi dù policy không thay.
-- Service chạy tiếp khi authorization store outage.
+- Many `200`s on sensitive routes with zero corresponding `authorization.allowed` events.
+- `401` spikes immediately after IAM changes while HMAC verifier metrics remain normal.
+- Clients holding read-only keys getting accepted on `orders:delete`.
+- Cross-tenant order reads following path/query or gateway config changes.
+- Authorities unexpectedly shifting after key rotation despite unchanged policies.
+- Services continuing to process requests during authorization store outages.
 
-Đây là **tín hiệu điều tra**, chưa tự chứng minh exploit. Cần correlation, code/config review, resource-level tests và kiểm tra độ đầy đủ log.
+These are **investigative signals**, not automatic proof of an exploit. Follow up with correlation, code/config review, resource-level tests, and log completeness checks.
 
-## 17. Ma trận kiểm thử để phát hiện trộn authentication với authorization
+## 17. Test Matrix to Detect Conflation of Authentication and Authorization
 
-Chỉ test “HMAC đúng → 200” và “HMAC sai → 401” **không đủ**. Phải có **HMAC hợp lệ nhưng thiếu quyền**.
+Testing only "valid HMAC → 200" and "invalid HMAC → 401" **is insufficient**. You must include **valid HMAC without permission**.
 
-| Trường hợp | HMAC + nonce/key state | Quyền/policy | Kết quả mong đợi |
+| Case | HMAC + nonce/key state | Permission/policy | Expected result |
 | --- | --- | --- | --- |
-| Đọc order tenant A bởi client A | Hợp lệ, nonce mới | Có `orders:read`, đúng tenant | Thành công theo endpoint |
-| Đọc order tenant B bởi client A | **Hợp lệ cho đúng path B**, nonce mới | Không quyền tenant B | `403` hoặc `404` theo hiding policy, no data |
-| Xóa order bởi client read-only | Hợp lệ, nonce mới | Thiếu `orders:delete` | `403` |
-| Tạo order bởi client writer | Hợp lệ | Có `orders:create`, đúng tenant | Có thể `201` nếu business hợp lệ |
-| Chữ ký sai, client có nhiều quyền | **Sai** | Bất kể quyền | `401`, không authz as verified |
-| Path sửa sau ký | **Sai** | Không đến authz | `401` |
-| Body sửa sau ký | **Sai** | Không đến authz | `401` |
-| Timestamp expired | Không vượt freshness | Bất kể quyền | Reject theo authn policy |
-| Nonce replay | Không vượt atomic replay check | Bất kể quyền | Reject; không side effect |
-| Key revoked nhưng MAC bytes đúng | Không eligible | Bất kể quyền | `401` |
-| Key rotation previous allowed | Hợp lệ trong overlap | Quyền theo policy hiện hành | Allow/deny độc lập |
-| Key v4 active, scope bị rút | Hợp lệ | Không còn `orders:write` | `403` |
-| Policy store outage | Hợp lệ | Không thể quyết định | `5xx` phù hợp, fail closed |
-| Nonce store outage | Không thể xác minh an toàn | Không đánh giá ALLOW | `5xx` phù hợp, fail closed |
-| Header `X-Role: admin` tự khai | Hợp lệ kể cả khi header được ký | Quyền server không cho admin | `403` trên admin operation |
-| `X-Key-Id` của client khác, signature sai | Sai | Không dùng claimed identity | `401`, không forged principal |
-| Direct backend với `X-Verified-Client` giả | Không có trusted edge proof | Không đủ trust | Reject |
-| Two-node same nonce | Tối đa một request authenticated | Chỉ request accepted xét quyền | Không double execution |
-| Gateway rewrite public path đúng contract | Hợp lệ | Quyền vẫn kiểm tra tại service | Theo policy |
-| User-supplied tenant/path encoded | Hợp lệ theo một canonical target | Resource policy dựa target thực | Không BOLA/traversal |
+| Read tenant A order by client A | Valid, fresh nonce | Has `orders:read`, right tenant | Succeeds per endpoint |
+| Read tenant B order by client A | **Valid for exact path B**, fresh nonce | No tenant B permission | `403` or `404` per hiding policy, no data |
+| Delete order by read-only client | Valid, fresh nonce | Lacks `orders:delete` | `403` |
+| Create order by writer client | Valid | Has `orders:create`, right tenant | `201` if business valid |
+| Bad signature, highly privileged client | **Invalid** | Regardless of permissions | `401`, never authorized as verified |
+| Path altered post-signing | **Invalid** | Never reaches authz | `401` |
+| Body altered post-signing | **Invalid** | Never reaches authz | `401` |
+| Expired timestamp | Fails freshness | Regardless of permissions | Rejected per authn policy |
+| Nonce replay | Fails atomic replay check | Regardless of permissions | Rejected; zero side effects |
+| Revoked key with valid MAC bytes | Ineligible | Regardless of permissions | `401` |
+| Previous key allowed in rotation | Valid within overlap | Follows current policy | Allow/deny independently |
+| Key v4 active, scope revoked | Valid | No longer holds `orders:write` | `403` |
+| Policy store outage | Valid | Cannot decide | Appropriate `5xx`, fail closed |
+| Nonce store outage | Cannot verify safely | Never evaluates `ALLOW` | Appropriate `5xx`, fail closed |
+| Self-asserted `X-Role: admin` header | Valid even if header is signed | Server policy grants no admin | `403` on admin operation |
+| Another client's `X-Key-Id`, bad signature | Invalid | Claimed identity unused | `401`, no forged principal |
+| Direct backend with spoofed `X-Verified-Client` | No trusted edge proof | Insufficient trust | Reject |
+| Two-node same nonce | At most one authenticated request | Only accepted request checks authz | No double execution |
+| Gateway rewrites public path per contract | Valid | Permissions still checked at service | Per policy |
+| User-supplied encoded tenant/path | Valid under one canonical target | Resource policy checks actual target | No BOLA/traversal |
 
-**Đối chứng bắt buộc:** Để chứng minh authorization denial, test phải dựng **signature HMAC hợp lệ trên chính target bị cấm**, không tái sử dụng chữ ký path cũ. Mỗi case dùng nonce mới trừ case replay, tránh `401` do nonce trùng che mất kết quả cần quan sát.
+**Mandatory control:** To prove authorization denial, tests must construct a **valid HMAC signature over the exact forbidden target**, never reusing a signature from an old path. Use a fresh nonce for every case except the replay case so duplicate-nonce `401`s never mask the behavior under test.
 
-## 18. MockMvc integration tests: kiểm tra 401 khác 403
+## 18. MockMvc Integration Tests: Verifying 401 Differs from 403
 
-Với Spring Boot 3 và Spring Security 6, có thể dùng `@SpringBootTest` + `@AutoConfigureMockMvc` để chạy HMAC filter thực. Dùng credential test riêng, signer độc lập, fake/staging nonce store atomic và tài nguyên seed theo tenant.
+With Spring Boot 3 and Spring Security 6, use `@SpringBootTest` + `@AutoConfigureMockMvc` to run the real HMAC filter. Use dedicated test credentials, an independent signer, an atomic fake/staging nonce store, and seeded tenant resources.
 
-### 18.1. HMAC hợp lệ nhưng không đủ quyền
+### 18.1. Valid HMAC Yet Insufficient Permissions
 
 ```java
 @SpringBootTest
@@ -907,15 +907,15 @@ class HmacAuthnAuthzMvcIT {
 }
 ```
 
-`HmacTestSigner`, `SignedFixtureRequest`, `freshTimestamp()` và `freshNonce()` là test fixtures do project cung cấp; header names, signed headers, body hash và timestamp format phải tuân theo contract thật. Credential read-only phải **đang active và ký đúng request DELETE**, không bị chặn vì key/nonce.
+`HmacTestSigner`, `SignedFixtureRequest`, `freshTimestamp()`, and `freshNonce()` are project-provided test fixtures; header names, signed headers, body hash, and timestamp format must follow the real contract. The read-only credential must be **active and validly signing the DELETE request**, not blocked due to key/nonce.
 
-Thêm Mockito spy hoặc test audit sink để xác nhận:
-- `hmac.authentication.accepted` xuất hiện cho request.
-- `authorization.denied` chỉ ra `missing_authority`.
-- `orderService.delete(...)` không được gọi.
-- Không xuất hiện `signature_mismatch` hoặc `replay_detected`.
+Add a Mockito spy or test audit sink to verify:
+- `hmac.authentication.accepted` appears for the request.
+- `authorization.denied` indicates `missing_authority`.
+- `orderService.delete(...)` is never invoked.
+- Neither `signature_mismatch` nor `replay_detected` appears.
 
-### 18.2. Chữ ký sai phải dừng trước phân quyền
+### 18.2. Invalid Signature Must Stop Before Authorization
 
 ```java
 @Test
@@ -936,9 +936,9 @@ void badSignatureReturns401WithoutEnteringBusiness() throws Exception {
 }
 ```
 
-Đây là mẫu minh họa; trong test thật, `orderMutationService` là test spy, cần reset interaction history giữa các cases. Assertion `401` không đủ nếu request không khớp security chain hoặc đã bị chặn ở gateway khác; cần xác nhận verifier thực sự được gọi.
+This is an illustrative pattern; in real tests, `orderMutationService` is a test spy whose interaction history is reset between cases. Asserting `401` is insufficient if the request missed the security chain or failed at a different gateway; confirm the verifier actually executed.
 
-### 18.3. Cross-tenant test với HMAC đúng
+### 18.3. Cross-Tenant Test with Valid HMAC
 
 ```java
 @Test
@@ -948,7 +948,7 @@ void signedRequestForOtherTenantStillHasNoAccess()
     String forbiddenTarget =
         "/api/tenants/tenant-b/orders/99";
 
-    // Ký CHÍNH path tenant-b, không ký tenant-a rồi mutate.
+    // Sign the EXACT tenant-b path, do not sign tenant-a and mutate.
     SignedFixtureRequest signed = signer.sign(
         "GET", forbiddenTarget, new byte[0],
         freshTimestamp(), freshNonce(), "tenant-a-client-key");
@@ -962,11 +962,11 @@ void signedRequestForOtherTenantStillHasNoAccess()
 }
 ```
 
-Nếu API chủ động trả `404` khi không được phép thấy tài nguyên, cập nhật expected response theo policy và assert **internal authorization denied**; đừng coi `404` route missing là kiểm thử hoàn chỉnh. Seed tenant B/order 99 thật trong test database để positive control chứng minh route/resource tồn tại.
+If the API intentionally returns `404` when resource visibility is denied, update the expected status per policy and assert **internal authorization denied**; never treat a missing-route `404` as complete coverage. Seed real tenant B/order 99 in the test database alongside a positive control proving the route/resource exists.
 
-## 19. WebFlux và kiểm thử side effect không được subscribe khi deny
+## 19. WebFlux and Testing That Side Effects Are Not Subscribed on Deny
 
-Ví dụ WebFlux dùng `WebTestClient` qua `SecurityWebFilterChain`:
+WebFlux example using `WebTestClient` through `SecurityWebFilterChain`:
 
 ```java
 @Test
@@ -991,82 +991,82 @@ void validHmacButWrongScopeReturns403() {
 }
 ```
 
-`signForWriterRestrictedToTenantA`, `addSignedHeaders` và `orderWriteGateway` là test fixtures. Test phải chứng minh HMAC hợp lệ theo **exact body bytes**; `bodyValue(jsonBytes)` và signed body cần khớp encoding/serialization do client transport gửi.
+`signForWriterRestrictedToTenantA`, `addSignedHeaders`, and `orderWriteGateway` are test fixtures. Tests must prove HMAC validity over **exact body bytes**; `bodyValue(jsonBytes)` and the signed body must match the transport's serialization/encoding.
 
-Trong reactive chain, chỉ nhìn response chưa đủ nếu downstream `Mono` có side effect khi được tạo hoặc đã `subscribe()` riêng. Với service spy, kiểm tra reactive publisher không thực thi DB write khi authorization bị từ chối. Không dùng blocking driver trên Netty event loop chỉ để thuận tiện tạo policy.
+In reactive chains, checking only the response is insufficient if a downstream `Mono` triggers side effects eagerly at assembly time or via a manual `subscribe()`. Using a service spy, verify reactive publishers never execute DB writes when authorization denies. Never use blocking drivers on the Netty event loop for convenience when evaluating policies.
 
-### 19.1. Test khi policy dependency lỗi
+### 19.1. Testing When the Policy Dependency Fails
 
-Giả lập policy store timeout:
-- HMAC vẫn được xác minh bằng credential test hợp lệ.
-- Service **không trả `200`**, không bỏ qua tenant check.
-- Trả lỗi phù hợp với outage (thường `5xx`) và audit `authorization.unavailable`.
-- Không ghi principal đã “authorized” chỉ vì checker ném exception.
-- Sau recovery, request mới có nonce mới được xử lý; không dùng lại nonce của request đã có kết quả không chắc chắn như một retry vô điều kiện.
+Simulate a policy store timeout:
+- HMAC still verifies with a valid test credential.
+- Service **never returns `200`** and never skips tenant checks.
+- Returns an outage-appropriate error (typically `5xx`) and audits `authorization.unavailable`.
+- Never marks the principal "authorized" merely because the checker threw an exception.
+- After recovery, a fresh request with a fresh nonce is processed; never reuse the nonce of an uncertain-outcome request as an unconditional retry.
 
-## 20. Review checklist và phương án refactor anti-pattern
+## 20. Review Checklist and Anti-Pattern Refactoring Plan
 
-Khi review một module HMAC hiện hữu, dùng chuỗi câu hỏi sau:
+When reviewing an existing HMAC module, walk through these questions:
 
-### 20.1. Source of authority
+### 20.1. Source of Authority
 
-- Có code `ROLE_ADMIN` hoặc `orders:write` được hard-code trong filter khi signature đúng không?
-- Có dùng `X-Role`, `X-Tenant-Id`, `X-Scope` hoặc JSON field đã ký **làm quyền được cấp** không?
-- Có ánh xạ claimed `X-Key-Id` vào principal trước verification không?
-- Key rotation hoặc upgrade HMAC algorithm có vô tình tăng quyền không?
-- Có cache granted authorities không có invalidation khi revoke scope không?
+- Is `ROLE_ADMIN` or `orders:write` hard-coded in the filter when the signature passes?
+- Are signed `X-Role`, `X-Tenant-Id`, `X-Scope`, or JSON fields treated **as granted permissions**?
+- Is claimed `X-Key-Id` mapped into a principal before verification?
+- Does key rotation or HMAC algorithm upgrade accidentally elevate privileges?
+- Are granted authorities cached without invalidation when scopes are revoked?
 
-### 20.2. Pipeline boundaries
+### 20.2. Pipeline Boundaries
 
-- HMAC verifier có gọi controller/repository để quyết định ownership không?
-- Resource authorization có chạy **trước khi có verified principal** không?
-- Khi HMAC sai/nonce replay, có nhánh vẫn cho downstream chạy không?
-- Khi authorization deny, có bất kỳ side effect nào đã thực hiện trước quyết định không?
-- Có filter/exception handler nào chuyển `403` thành `401` khiến SDK retry credential không?
-- Key/nonce/policy store outage có bị convert thành allow hoặc 401 thay vì fail closed không?
+- Does the HMAC verifier call controllers/repositories to decide ownership?
+- Does resource authorization run **before a verified principal exists**?
+- When HMAC fails or a nonce replays, can any branch still run downstream?
+- When authorization denies, can any side effect occur before the decision?
+- Does any filter/exception handler turn `403` into `401`, causing SDKs to retry credentials?
+- Are key/nonce/policy store outages converted to allow or 401 instead of failing closed?
 
-### 20.3. Spring Security configuration
+### 20.3. Spring Security Configuration
 
-- Có bao nhiêu `SecurityFilterChain`/`SecurityWebFilterChain` và precedence của chúng?
-- Custom HMAC filter có bị đăng ký trùng như Servlet filter toàn cục không?
-- Có `permitAll` matcher quá rộng hoặc fallback legacy scheme không?
-- Method security có bật và thực sự được gọi qua proxy chưa?
-- Các route GET/POST/DELETE có policies phù hợp chưa?
-- Tenant/object-level policy có được thực thi trong service/repository không?
-- Với WebFlux, có `block()`, `subscribe()` thủ công hoặc context leakage không?
+- How many `SecurityFilterChain`/`SecurityWebFilterChain` beans exist, and what is their precedence?
+- Is the custom HMAC filter accidentally registered twice as a global Servlet filter?
+- Are there overly broad `permitAll` matchers or legacy scheme fallbacks?
+- Is method security enabled and genuinely invoked through Spring proxies?
+- Do GET/POST/DELETE routes all have appropriate policies?
+- Are tenant/object-level policies enforced inside services/repositories?
+- In WebFlux, are there any `block()`, manual `subscribe()`, or context leaks?
 
-### 20.4. Canonical/security invariants
+### 20.4. Canonical and Security Invariants
 
-- Method, URI/path/query, signed headers/body có đúng hợp đồng client/gateway/server không?
-- HMAC comparison có dùng bytes/algorithm allowlist và key state đúng không?
-- Timestamp/nonce có chống replay nhiều instance bằng atomic operation không?
-- Key revoked/expired có bị từ chối ngay cả khi MAC đúng không?
-- Gateway có sanitize identity/forwarded headers và không cho bypass không?
-- Đã test chữ ký **đúng cho target bị cấm** để chứng minh authorization chưa?
-- Log/metrics có tách authentication accepted, authorization denied và dependency unavailable không?
+- Do method, URI/path/query, and signed headers/body match the client/gateway/server contract?
+- Does HMAC comparison use byte comparison, algorithm allowlists, and proper key state?
+- Do timestamp/nonce prevent multi-instance replay via atomic operations?
+- Are revoked/expired keys rejected even when MACs match?
+- Does the gateway sanitize identity/forwarded headers and block bypasses?
+- Have you tested a **valid signature for a forbidden target** to prove authorization?
+- Do logs/metrics separate authentication accepted, authorization denied, and dependency unavailable?
 
-### 20.5. Refactor có kiểm chứng
+### 20.5. Verified Refactoring Plan
 
-Một kế hoạch sửa lỗi nên:
+A remediation plan should:
 
-1. Định nghĩa HMAC verifier trả `VerifiedHmacClient` chỉ sau khi đủ các điều kiện authentication.
-2. Loại bỏ hard-coded admin/scope và mọi authority do client tự khai.
-3. Tạo trusted identity mapping từ key registry.
-4. Đặt coarse route permissions ở `SecurityFilterChain`/`SecurityWebFilterChain`.
-5. Đặt tenant/resource ownership trong policy service và data access layer.
-6. Chuẩn hóa `401`/`403`/`5xx`; xử lý fail-closed.
-7. Thêm integration tests có **valid HMAC + denied resource** và không có side effects.
-8. Test proxy/public target, key rotation, nonce replay và legacy fallback.
-9. Giám sát sau rollout các event authn/authz, authorization deny rate và accidental `200`.
-10. Kiểm thử regression với nhiều client/tenant và cache invalidation.
+1. Define an HMAC verifier returning `VerifiedHmacClient` only after all authentication conditions pass.
+2. Remove hard-coded admin/scopes and all client-asserted authorities.
+3. Build trusted identity mappings from the key registry.
+4. Configure coarse route permissions in `SecurityFilterChain`/`SecurityWebFilterChain`.
+5. Enforce tenant/resource ownership in the policy service and data access layer.
+6. Standardize `401`/`403`/`5xx` with fail-closed handling.
+7. Add integration tests covering **valid HMAC + denied resource** with zero side effects.
+8. Test proxy/public targets, key rotation, nonce replay, and legacy fallbacks.
+9. Monitor post-rollout authn/authz events, authorization denial rates, and accidental `200`s.
+10. Run regression tests across multiple clients/tenants and policy-cache invalidations.
 
-Không “sửa” anti-pattern bằng cách gọi `hmacVerifier.verify(...)` thêm lần nữa trong authorization policy. Điều đó có thể gây nonce replay ngay trong cùng request hoặc làm tiêu tốn tài nguyên, trong khi vấn đề quyền vẫn chưa được giải quyết.
+Never "fix" this anti-pattern by calling `hmacVerifier.verify(...)` a second time inside the authorization policy. Doing so can trigger nonce replay on the same request or waste compute while leaving permissions broken.
 
-## 21. Bài thực hành: HMAC hợp lệ không được phép xóa order tenant khác
+## 21. Hands-on Exercise: Valid HMAC Must Not Delete Another Tenant's Order
 
-### 21.1. Đề bài
+### 21.1. Problem Statement
 
-Xây API Spring Boot bảo vệ bằng HMAC-SHA256, với signing contract bao gồm:
+Build a Spring Boot API protected by HMAC-SHA256 with a signing contract comprising:
 
 ```text
 HMAC-REQ-V2
@@ -1078,59 +1078,59 @@ TIMESTAMP
 NONCE
 ```
 
-Client có credential key ID/version được tra từ registry; server dùng shared secret, key rotation, timestamp window và Redis nonce store atomic. API chạy sau gateway rewrite public `/v2/tenants/...` sang internal `/api/tenants/...`. Tài nguyên thuộc tenant, quyền có `orders:read`, `orders:create` và `orders:delete`.
+Clients hold credential key IDs/versions resolved from a registry; the server uses shared secrets, key rotation, a timestamp window, and an atomic Redis nonce store. The API runs behind a gateway rewriting public `/v2/tenants/...` to internal `/api/tenants/...`. Resources belong to tenants, and permissions are `orders:read`, `orders:create`, and `orders:delete`.
 
-Dữ liệu kiểm thử:
+Test data:
 
-| Client đã xác thực | Thuộc tenant | Authorities | Ví dụ được phép |
+| Authenticated client | Belongs to tenant | Authorities | Allowed examples |
 | --- | --- | --- | --- |
-| `client-reader-A` | `tenant-a` | `orders:read` | GET order của tenant A |
-| `client-writer-A` | `tenant-a` | `orders:read`, `orders:create` | GET/POST ở tenant A |
-| `client-admin-B` | `tenant-b` | `orders:read`, `orders:delete` | GET/DELETE thuộc tenant B |
-| `unknown-key` | Không có | Không có | Không được xác thực |
+| `client-reader-A` | `tenant-a` | `orders:read` | GET tenant A orders |
+| `client-writer-A` | `tenant-a` | `orders:read`, `orders:create` | GET/POST in tenant A |
+| `client-admin-B` | `tenant-b` | `orders:read`, `orders:delete` | GET/DELETE in tenant B |
+| `unknown-key` | None | None | Unauthenticated |
 
-### 21.2. Yêu cầu triển khai
+### 21.2. Implementation Requirements
 
-1. **Tạo signer độc lập:** HMAC canonical method, URI/path/query, headers, raw body, timestamp, nonce; golden vectors dùng secret test.
-2. **Tạo registry:** key version/status, trusted client ID, tenant mapping và authority policy references; không lưu quyền trong raw HTTP input.
-3. **Tách verifier:** trả verified client sau MAC, timestamp, nonce atomic và key state; không gọi repository order ở verifier.
-4. **Tạo Authentication:** principal từ record đã xác minh; authorities từ policy hiện hành.
-5. **Tạo authorization:** route-level scopes và object-level tenant/order ownership; repository query có tenant scope.
-6. **Test 401:** signature sai, missing credential, expired timestamp, replay, revoked key; controller không chạy.
-7. **Test 403:** client-reader-A ký đúng `DELETE tenant-a/order-42` nhưng không có quyền; client-reader-A ký đúng `GET tenant-b/order-99` nhưng không có quyền tenant.
-8. **Test positive:** client-reader-A đọc order thuộc tenant A; client-admin-B xóa order thuộc B; dùng nonce mới cho mỗi request.
-9. **Test signed tampering:** ký tenant A, đổi path thành tenant B sau ký → signature mismatch (`401`), phân biệt với authorization deny.
-10. **Test outage:** nonce store và policy store mất khả dụng → fail closed, không side effect.
-11. **Test rotation:** key cũ allowed trong overlap và key revoked; thay đổi key không tự đổi quyền.
-12. **Test gateway:** URI rewrite bảo toàn HMAC contract; client không giả mạo `X-Verified-Client`/`X-Original-URI` để có quyền tenant khác.
-13. **Quan sát:** audit có `authn.accepted`/`authz.denied` độc lập; metrics không có raw key ID, nonce, signature hoặc order ID.
-14. **Review caching:** khi authority bị revoke, client dù có HMAC đúng vẫn không thể tiếp tục thao tác dựa vào cached grants quá hạn chính sách.
+1. **Build independent signer:** HMAC over canonical method, URI/path/query, headers, raw body, timestamp, and nonce; golden vectors with test secrets.
+2. **Build registry:** key version/status, trusted client ID, tenant mapping, and authority policy references; never store permissions in raw HTTP input.
+3. **Isolate verifier:** return verified client after MAC, timestamp, atomic nonce, and key state; never call order repositories inside the verifier.
+4. **Create `Authentication`:** principal from verified record; authorities from current policy.
+5. **Implement authorization:** route-level scopes and object-level tenant/order ownership; tenant-scoped repository queries.
+6. **Test 401:** bad signature, missing credentials, expired timestamp, replay, revoked key; controller never runs.
+7. **Test 403:** `client-reader-A` validly signs `DELETE tenant-a/order-42` yet lacks permission; `client-reader-A` validly signs `GET tenant-b/order-99` yet lacks tenant permission.
+8. **Test positive:** `client-reader-A` reads tenant A order; `client-admin-B` deletes tenant B order; fresh nonce per request.
+9. **Test signed tampering:** sign tenant A, alter path to tenant B post-signing → signature mismatch (`401`), distinct from authorization denial.
+10. **Test outages:** nonce store and policy store unavailable → fail closed, zero side effects.
+11. **Test rotation:** old key allowed during overlap and revoked key rejected; rotating keys never alters permissions.
+12. **Test gateway:** URI rewrite preserves HMAC contract; clients cannot spoof `X-Verified-Client`/`X-Original-URI` to access another tenant.
+13. **Observability:** audits emit independent `authn.accepted`/`authz.denied`; metrics omit raw key IDs, nonces, signatures, and order IDs.
+14. **Review caching:** when an authority is revoked, a client with a valid HMAC cannot continue operating on policy-expired cached grants.
 
-### 21.3. Câu hỏi tự kiểm tra
+### 21.3. Self-Check Questions
 
-- Nếu HMAC ký cả `X-Role: admin`, vì sao server không được dùng header đó để cấp `ROLE_ADMIN`?
-- Khi client A ký đúng request đọc order B, lỗi thuộc authentication hay authorization?
-- Tại sao kiểm thử path tampering không thay thế kiểm thử cross-tenant với HMAC hợp lệ?
-- Vì sao trả `401` cho một principal đã xác thực nhưng thiếu quyền có thể làm client tự retry/downgrade?
-- Nếu key v4 active nhưng client bị rút `orders:delete`, thay key có giải quyết được yêu cầu phân quyền không?
-- Nếu nonce store timeout, có được dựng principal trước rồi trả quyền theo cache cũ không?
-- Một edge gateway xác minh HMAC có làm cho service không cần resource-level authorization nữa không?
-- Tại sao test chỉ nhìn HTTP `403` chưa đủ nếu controller đã ghi DB trước đó?
-- Khi `policyService.isAllowed(...)` ném exception, hệ thống nên fail open hay fail closed?
-- Vì sao `SecurityContextHolder`/Reactor Context không được nhận identity từ raw key ID chưa xác minh?
+- If HMAC signs `X-Role: admin`, why must the server not use that header to grant `ROLE_ADMIN`?
+- When client A validly signs a request to read order B, is the error authentication or authorization?
+- Why doesn't path-tampering testing replace cross-tenant testing with a valid HMAC?
+- Why can returning `401` to an authenticated principal lacking permissions make clients auto-retry or downgrade?
+- If key v4 is active yet the client loses `orders:delete`, does rotating keys solve the authorization requirement?
+- If the nonce store times out, may we construct the principal first and return permissions from a stale cache?
+- Does an edge gateway verifying HMAC eliminate the need for resource-level authorization in the service?
+- Why is asserting HTTP `403` insufficient if the controller already wrote to the DB beforehand?
+- When `policyService.isAllowed(...)` throws an exception, should the system fail open or fail closed?
+- Why must `SecurityContextHolder`/Reactor Context never receive identity from an unverified raw key ID?
 
-### 21.4. Tiêu chí hoàn thành
+### 21.4. Completion Criteria
 
-Một triển khai được xem là sửa được anti-pattern khi chứng minh đồng thời:
+An implementation successfully eliminates the anti-pattern when it simultaneously demonstrates:
 
-- **Authentication** chỉ xác nhận credential/key state, canonical HMAC, timestamp/nonce; không gán quyền do client tự khai.
-- **Authorization** dựa trên verified principal và policy hiện hành, phân biệt authority loại thao tác với quyền trên từng tenant/resource.
-- HMAC đúng nhưng thiếu quyền bị từ chối trước mọi business side effect, thường `403` hoặc `404` theo resource-hiding policy.
-- Signature mismatch, replay, expired/revoked key không tạo authenticated principal và được phân loại `401`; dependency outage fail closed với lỗi `5xx` thích hợp.
-- Key rotation, algorithm upgrade và signed metadata không tự cấp quyền.
-- Gateway/proxy trust boundary và public/internal canonical URI được kiểm chứng bằng test đúng raw bytes.
-- Không có fallback sang legacy auth, không tin identity/role headers do Internet tự gửi.
-- Audit/log/metric tách authn và authz, không chứa shared secret, signature, raw nonce hoặc dữ liệu nhạy cảm.
-- Integration tests bao gồm **valid HMAC + forbidden action/resource**, cross-tenant, retry/replay, multi-instance và policy-cache invalidation.
+- **Authentication** verifies only credential/key state, canonical HMAC, and timestamp/nonce; never assigns client-asserted permissions.
+- **Authorization** relies on the verified principal and current policy, distinguishing action-type authorities from per-tenant/resource permissions.
+- Valid HMAC lacking permissions is denied prior to any business side effect, typically `403` or `404` per resource-hiding policy.
+- Signature mismatches, replays, and expired/revoked keys create no authenticated principal and return `401`; dependency outages fail closed with appropriate `5xx`.
+- Key rotation, algorithm upgrades, and signed metadata never grant permissions.
+- Gateway/proxy trust boundaries and public/internal canonical URIs are verified with exact raw-byte tests.
+- No fallbacks to legacy auth, and no trusting Internet-supplied identity/role headers.
+- Audits/logs/metrics separate authn and authz, containing no shared secrets, signatures, raw nonces, or sensitive data.
+- Integration tests cover **valid HMAC + forbidden action/resource**, cross-tenant access, retry/replay, multi-instance execution, and policy-cache invalidation.
 
-**Kết luận:** HMAC chứng minh quyền **sử dụng một credential để ký một HTTP request cụ thể** trong giới hạn freshness và key policy; nó **không** chứng minh client có quyền thực hiện mọi hành động trên mọi tài nguyên. Anti-pattern trộn authentication với authorization biến một bằng chứng mật mã đúng thành một quyền truy cập sai. Tách ranh giới xác thực–định danh–phân quyền–nghiệp vụ, kiểm tra tenant/resource bằng policy tin cậy và viết negative tests với **chữ ký hợp lệ nhưng quyền không hợp lệ** là cách bảo vệ hệ thống khỏi leo thang đặc quyền, BOLA và nhầm lẫn vận hành.
+**Conclusion:** HMAC proves the right **to use a credential to sign a specific HTTP request** within freshness and key-policy limits; it **does not** prove the client is permitted to perform every action on every resource. Conflating authentication with authorization turns valid cryptographic proof into unauthorized access. Separating the boundaries of authentication–identity resolution–authorization–business execution, enforcing tenant/resource checks via trusted policies, and writing negative tests with **valid signatures yet invalid permissions** protects systems against privilege escalation, BOLA, and operational confusion.

@@ -1,156 +1,156 @@
-# Nhận diện định dạng yếu khi kiểm kê password hash
+# Identifying Weak Formats During Password Hash Inventories
 
-## 1. Vì sao phải nhận diện định dạng hash trước khi nâng cấp?
+## 1. Why Identify Hash Formats Before Upgrading?
 
-Trong chương **Thuật toán lỗi thời**, bài **“Nhận diện định dạng yếu”** giải quyết một công việc thường xuất hiện ở các hệ thống vận hành lâu năm: cơ sở dữ liệu có hàng nghìn hoặc hàng triệu bản ghi mật khẩu được tạo qua nhiều thế hệ phần mềm, nhưng không phải bản ghi nào cũng được lưu bằng thuật toán password hashing phù hợp.
+In the **Deprecated Algorithms** chapter, the lesson **"Identifying Weak Formats"** tackles a recurring task in long-lived systems: a database holds thousands or millions of password records created across multiple software generations, yet not all records use an appropriate password hashing algorithm.
 
-Đôi khi một cột tên `password_hash` chứa chuỗi 32 ký tự hex; nơi khác chứa `$2b$...`; một dịch vụ LDAP lại có giá trị bắt đầu bằng `{SSHA}`. Nếu chỉ nhìn thấy chữ “hash”, người vận hành có thể tưởng tất cả đều được bảo vệ tương đương. Thực tế, định dạng lưu trữ phản ánh những lựa chọn rất khác nhau về **hàm băm nhanh, salt, work factor, thuật toán, phiên bản và khả năng chống dò đoán ngoại tuyến**.
+Sometimes a column named `password_hash` holds 32 hex characters; elsewhere it contains `$2b$...`; an LDAP service holds values starting with `{SSHA}`. Seeing the word "hash," operators might assume every record enjoys comparable protection. In reality, storage formats reflect vastly different choices in **fast hashes, salts, work factors, algorithms, versions, and offline guessing resistance**.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là lưu và xác minh mật khẩu an toàn, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành dùng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Việc nhận diện đúng các định dạng lỗi thời là bước chuẩn bị để **di trú mà không làm hỏng xác thực**.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is storing and verifying passwords safely, distinguishing password hashing from encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, practicing salting, cost tuning, hash upgrades, and login flow defense. Accurately identifying deprecated formats prepares the ground to **migrate without breaking authentication**.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-- Phân biệt định dạng dữ liệu, tên thuật toán và mức an toàn thực tế của password hash.
-- Nhận biết các dấu hiệu thường gặp của **MD5, SHA-1, fast SHA-256/SHA-512, NTLM, LDAP hash, Unix crypt, bcrypt và PHC Argon2**.
-- Hiểu vì sao **một chuỗi 32/40/64/128 ký tự hex không đủ để kết luận chính xác thuật toán**.
-- Xác định vai trò của **salt, tham số chi phí, phiên bản, pepper và chính sách quản lý hash** khi đánh giá.
-- Lập báo cáo kiểm kê chỉ chứa metadata tổng hợp, không làm lộ mật khẩu hoặc hash nguyên vẹn.
-- Xây dựng đường **verify legacy → rehash** hoặc đặt lại mật khẩu an toàn, tránh hạ cấp bảo mật.
+- Distinguish data representation format, algorithm name, and actual security strength of password hashes.
+- Recognize common indicators of **MD5, SHA-1, fast SHA-256/SHA-512, NTLM, LDAP hashes, Unix crypt, bcrypt, and PHC Argon2**.
+- Understand why **a 32/40/64/128-character hex string is insufficient to identify an algorithm with certainty**.
+- Determine the roles of **salts, cost parameters, versions, peppers, and hash management policies** during assessment.
+- Produce inventory reports containing only aggregate metadata, never exposing passwords or raw hashes.
+- Build a safe **legacy verify → rehash** path or password reset flow without introducing security downgrades.
 
-## 2. Bắt đầu từ mô hình đe dọa, không phải từ tên thuật toán
+## 2. Start from the Threat Model, Not the Algorithm Name
 
-Một bản ghi hash chỉ là một phần của cơ chế xác thực. Đánh giá an toàn phải trả lời: **Nếu kẻ tấn công lấy được bản sao kho credential, họ có thể thử những mật khẩu ứng viên với chi phí bao nhiêu?**
+A hash record is only one piece of an authentication mechanism. Security evaluation must answer: **If an attacker obtains a copy of the credential store, at what cost can they test candidate passwords?**
 
-Các hàm băm nhanh như MD5, SHA-1, SHA-256 và SHA-512 có nhiều mục đích sử dụng hợp pháp ngoài lưu mật khẩu. Tuy nhiên, chúng được thiết kế để tính digest tương đối nhanh. Dùng chúng trực tiếp làm password hash khiến mỗi lần dò đoán ngoại tuyến rẻ, ngay cả khi thuật toán có các tính chất mật mã khác hữu ích cho bài toán kiểm tra toàn vẹn.
+Fast hash functions like MD5, SHA-1, SHA-256, and SHA-512 have many legitimate uses outside password storage. However, they are engineered to compute digests relatively quickly. Using them directly as password hashes makes each offline guess cheap, even when the algorithm has other cryptographic properties valuable for integrity checking.
 
-**Password KDF** như Argon2id, scrypt, bcrypt và PBKDF2 được dùng để tăng chi phí của mỗi phép thử mật khẩu. Trong đó Argon2id/scrypt có tính memory-hard; bcrypt/PBKDF2 chủ yếu làm tăng công việc tính toán.
+**Password KDFs** like Argon2id, scrypt, bcrypt, and PBKDF2 are used to raise the cost of each password test. Among them, Argon2id/scrypt are memory-hard; bcrypt/PBKDF2 primarily increase computational work.
 
 ```mermaid
 flowchart TD
-    A["Kho credential bị lộ"]
-    B["Kiểm tra định dạng, salt, cost và nguồn gốc"]
-    C{"Password KDF có cost phù hợp?"}
-    D["Nguy cơ dò đoán ngoại tuyến cao: hash nhanh / thiết kế lỗi thời"]
-    E["Vẫn đánh giá mật khẩu yếu, cost cũ, lỗi triển khai"]
-    F["Ưu tiên kiểm kê và di trú có kiểm soát"]
+    A["Credential store exposed"]
+    B["Inspect format, salt, cost, and provenance"]
+    C{"Password KDF with appropriate cost?"}
+    D["High offline guessing risk: fast hash / deprecated design"]
+    E["Still assess weak passwords, outdated cost, implementation bugs"]
+    F["Prioritize inventory and controlled migration"]
     A --> B --> C
-    C -- "Không hoặc chưa rõ" --> D --> F
-    C -- "Có" --> E --> F
+    C -- "No or unclear" --> D --> F
+    C -- "Yes" --> E --> F
 ```
 
-**Phân biệt:** rủi ro do **thuật toán hash nhanh** không giống với một lỗ hổng **collision** đã được biết của SHA-1/MD5. Việc tìm hai thông điệp va chạm và việc thử các mật khẩu phổ biến để khớp digest là hai vấn đề khác nhau. Khi lưu mật khẩu, khả năng thử nhanh trên tập mật khẩu dễ đoán thường là yếu tố trực tiếp hơn.
+**Distinction:** risk from **fast hash algorithms** differs from a known **collision** flaw in SHA-1/MD5. Finding two colliding messages and testing common passwords to match a digest are different problems. For password storage, rapid guessing against predictable passwords is usually the more direct factor.
 
-Nếu người dùng tái sử dụng mật khẩu đã bị lộ ở một dịch vụ khác, ngay cả password KDF mạnh vẫn không ngăn người biết đúng mật khẩu thử đăng nhập trực tuyến. Vì vậy việc nâng cấp hash phải đi cùng **MFA/passkey, kiểm tra mật khẩu phổ biến/bị lộ và giới hạn thử đăng nhập**.
+If users reuse passwords breached at another service, even a strong password KDF will not stop someone holding the right password from logging in online. Therefore, hash upgrades must accompany **MFA/passkeys, common/breached password checks, and login attempt limits**.
 
-## 3. “Định dạng yếu” nghĩa là gì?
+## 3. What Does "Weak Format" Mean?
 
-Một **định dạng password hash yếu** có thể thuộc một hoặc nhiều nhóm sau:
+A **weak password hash format** may belong to one or more of these groups:
 
-1. **Hàm băm tổng quát, tính nhanh:** lưu `MD5(password)`, `SHA1(password)`, `SHA256(password)` hay `SHA512(password)` trực tiếp.
-2. **Không có salt riêng:** cùng mật khẩu có thể tạo cùng digest trên nhiều tài khoản; thuận lợi cho bảng tra cứu tính sẵn và tái sử dụng kết quả phỏng đoán.
-3. **Salt cố định, dự đoán được hoặc dùng chung:** có trường salt nhưng không mang lợi ích độc lập cần thiết giữa các bản ghi.
-4. **Thuật toán password hash đời cũ:** ví dụ DES-crypt, MD5-crypt hoặc các định dạng hệ thống cũ không còn phù hợp để tạo hash mới.
-5. **Cost quá thấp:** ngay cả bcrypt, PBKDF2, scrypt hoặc Argon2id cũng cần được đánh giá tham số; chỉ thấy tên thuật toán **chưa chứng minh mức bảo vệ đủ**.
-6. **Format thiếu metadata:** không biết chính xác thuật toán, cách encode mật khẩu, salt hay số vòng lặp, gây rủi ro xác minh và di trú.
-7. **Triển khai sai:** cắt mật khẩu mà không thông báo, dùng RNG không phù hợp, tự ghép thuật toán hoặc bỏ kiểm tra lỗi.
-8. **Lưu bản rõ hay mã hóa có thể đảo ngược:** đây không phải password hashing đúng mục đích, dù cột dữ liệu có tên “password hash”.
+1. **General-purpose, fast hash functions:** directly storing `MD5(password)`, `SHA1(password)`, `SHA256(password)`, or `SHA512(password)`.
+2. **No unique salt:** identical passwords can produce identical digests across accounts, aiding precomputed lookup tables and reuse of guessed results.
+3. **Static, predictable, or shared salts:** a salt field exists without providing the needed per-record independence.
+4. **Older password hashing schemes:** e.g., DES-crypt, MD5-crypt, or legacy system formats no longer suitable for creating new hashes.
+5. **Overly low cost:** even bcrypt, PBKDF2, scrypt, or Argon2id require parameter review; seeing the algorithm name alone **does not prove adequate protection**.
+6. **Formats lacking metadata:** unknown exact algorithm, password encoding, salt, or iteration count, creating verification and migration risks.
+7. **Flawed implementation:** silent password truncation, poor RNG, home-grown algorithm chaining, or skipped error checks.
+8. **Plaintext or reversible encryption:** this is not purpose-built password hashing, even if the column is named "password hash."
 
-Ngược lại, một chuỗi có prefix hiện đại **không tự động an toàn**. Ví dụ `$argon2id$...` vẫn phải kiểm tra chi phí bộ nhớ/thời gian và cách triển khai; bcrypt có thể được tạo bằng work factor thấp hoặc gặp giới hạn đầu vào 72 byte; PBKDF2 có thể có số vòng lặp không còn đáp ứng chính sách.
+Conversely, a string with a modern prefix is **not automatically safe**. For instance, `$argon2id$...` must still be checked for memory/time costs and implementation correctness; bcrypt may have a low work factor or hit the 72-byte input cap; PBKDF2 may use an iteration count below current policy.
 
-**Nguyên tắc nhận diện:** định dạng cho biết **nên điều tra theo hướng nào**; mức bảo vệ thực tế cần thêm metadata, lịch sử ứng dụng và kết quả kiểm tra triển khai.
+**Identification principle:** format tells you **which direction to investigate**; actual protection requires metadata, application history, and implementation verification.
 
-## 4. Dấu hiệu nhận diện các định dạng legacy
+## 4. Indicators for Identifying Legacy Formats
 
-Bảng sau đưa ra **dấu hiệu cấu trúc**, không phải một “bộ giải mã” hay kết luận tuyệt đối. Các chuỗi minh họa chỉ mô tả cấu trúc, **không phải credential thật**.
+The table below gives **structural indicators**, not a "decoder" or definitive proof. Illustrative strings depict structure only and are **not real credentials**.
 
-| Dấu hiệu thường gặp | Khả năng cần điều tra | Điểm yếu / lưu ý |
+| Common Indicator | Possibility to Investigate | Weaknesses / Caveats |
 |---|---|---|
-| **32 ký tự hex**, không có prefix | Có thể là MD5 dạng hex, NT hash/NTLM hoặc giá trị khác | **Mơ hồ**: không được kết luận “chắc chắn MD5”; cần nguồn sinh dữ liệu |
-| **40 ký tự hex** | Có thể là SHA-1 dạng hex hoặc dữ liệu khác | Nếu thật sự dùng SHA-1 trực tiếp cho password thì quá nhanh |
-| **64 ký tự hex** | Có thể là SHA-256 dạng hex, HMAC, token hoặc dữ liệu khác | Độ dài digest không nói lên entropy mật khẩu hay KDF |
-| **128 ký tự hex** | Có thể là SHA-512 dạng hex hoặc dữ liệu khác | Không có bằng chứng về salt/cost chỉ từ độ dài |
-| `{MD5}` hoặc `{SHA}` | Một số định dạng LDAP lưu digest nhanh dưới dạng Base64 | Không phải password KDF được thiết kế với work factor |
-| `{SSHA}` | LDAP salted SHA-1 thông dụng | Có salt nhưng vẫn là hash nhanh, không có work factor như Argon2id |
-| **13 ký tự trong bảng chữ cái crypt truyền thống** | Có thể là Unix DES-crypt | Thuật toán và đặc tính salt hạn chế, cần xem đây là legacy |
-| `$1$...` | Unix **md5-crypt** | Có salt/lặp xử lý nhưng là scheme legacy, không đồng nghĩa MD5 hex thuần |
-| `$apr1$...` | Apache MD5-crypt variant | Dạng lịch sử, không nên dùng cho credential mới |
-| `$5$...` | Unix **sha256-crypt** | Không phải SHA-256 thuần; có quy tắc salt/vòng lặp riêng |
-| `$6$...` | Unix **sha512-crypt** | Không phải SHA-512 thuần; phải xét rounds và chính sách legacy |
-| `md5` + **32 ký tự hex** | Có thể là định dạng xác thực PostgreSQL MD5 cũ | Có chi tiết dẫn xuất phụ thuộc username; không được tự gán thành `MD5(password)` |
-| `$2a$`, `$2b$`, `$2y$` | Các biến thể bcrypt phổ biến | Là password hash có work factor; phải xét cost, biến thể và độ dài đầu vào |
-| `$2x$` | Dấu hiệu biến thể bcrypt có lịch sử tương thích/lỗi cần xử lý riêng | Không được tự động xác minh bằng adapter không hỗ trợ |
-| `$argon2id$...` | Argon2id theo định dạng PHC thông dụng | Đọc version, memory/time/parallelism; không mặc nhiên đủ mạnh |
-| `$argon2i$...`, `$argon2d$...` | Biến thể Argon2 khác Argon2id | Không tráo đổi tùy tiện; cần đánh giá mục đích, phiên bản và chính sách |
-| Prefix chứa `pbkdf2` hoặc trường iterations/PRF | Một scheme PBKDF2 phụ thuộc framework | Phải biết định dạng cụ thể; số vòng và salt có thể khác nhau |
-| Prefix chứa `scrypt` hoặc cột N/r/p | Có thể là KDF scrypt do framework/ứng dụng lưu | Không có một cách serialize duy nhất cho mọi thư viện |
+| **32 hex characters**, no prefix | Could be hex MD5, NT hash/NTLM, or another value | **Ambiguous**: never conclude "definitely MD5"; check provenance |
+| **40 hex characters** | Could be hex SHA-1 or other data | If truly direct SHA-1 for passwords, it is far too fast |
+| **64 hex characters** | Could be hex SHA-256, HMAC, a token, or other data | Digest length says nothing about password entropy or KDF |
+| **128 hex characters** | Could be hex SHA-512 or other data | Length alone gives no evidence of salt/cost |
+| `{MD5}` or `{SHA}` | Some LDAP formats storing fast digests in Base64 | Not a password KDF designed with a work factor |
+| `{SSHA}` | Common LDAP salted SHA-1 | Salted, yet still a fast hash without a work factor like Argon2id |
+| **13 characters in traditional crypt alphabet** | Could be Unix DES-crypt | Algorithm and salt characteristics are limited; treat as legacy |
+| `$1$...` | Unix **md5-crypt** | Salted/iterated, yet a legacy scheme; not equivalent to plain hex MD5 |
+| `$apr1$...` | Apache MD5-crypt variant | Historical format; do not use for new credentials |
+| `$5$...` | Unix **sha256-crypt** | Not plain SHA-256; uses its own salting/iteration rules |
+| `$6$...` | Unix **sha512-crypt** | Not plain SHA-512; check rounds and legacy policy |
+| `md5` + **32 hex characters** | Could be legacy PostgreSQL MD5 authentication format | Derivation incorporates username; never treat as `MD5(password)` |
+| `$2a$`, `$2b$`, `$2y$` | Common bcrypt variants | Work-factored password hash; check cost, variant, and input length |
+| `$2x$` | Indicator of a bcrypt variant with compatibility/bug history needing special handling | Do not verify automatically via unsupported adapters |
+| `$argon2id$...` | Argon2id in standard PHC format | Inspect version, memory/time/parallelism; do not assume sufficient strength |
+| `$argon2i$...`, `$argon2d$...` | Argon2 variants other than Argon2id | Do not interchange arbitrarily; check purpose, version, and policy |
+| Prefix with `pbkdf2` or iterations/PRF fields | Framework-dependent PBKDF2 scheme | Must know exact serialization; iteration count and salt can vary |
+| Prefix with `scrypt` or N/r/p columns | Could be application/framework-stored scrypt KDF | No single serialization standard across all libraries |
 
-### 4.1. Hash hex không phải “chữ ký thuật toán”
+### 4.1. Hex Strings Are Not "Algorithm Signatures"
 
-Chuỗi gồm đúng 32 ký tự `0-9a-f` **không đủ bằng chứng** cho MD5. Một NT hash dùng trong hệ sinh thái Windows cũng thường xuất hiện dưới dạng 32 ký tự hex, nhưng sử dụng cách tính khác, liên quan mật khẩu UTF-16LE và MD4. Token hoặc dữ liệu kiểm tra tính toàn vẹn khác cũng có thể có cùng kích thước biểu diễn.
+A string of exactly 32 `0-9a-f` characters is **insufficient proof** of MD5. An NT hash in the Windows ecosystem also appears as 32 hex characters, yet uses a different calculation involving UTF-16LE passwords and MD4. Tokens or integrity values can also share the exact same length.
 
-Tương tự, 64 ký tự hex có thể xuất phát từ SHA-256, một HMAC-SHA-256, dữ liệu ngẫu nhiên 32 byte hoặc một scheme tự xây. **Không được chọn verifier theo độ dài chuỗi** rồi tự suy rằng đó là mật khẩu có thể xác minh bằng thuật toán tương ứng.
+Likewise, 64 hex characters could derive from SHA-256, HMAC-SHA-256, 32 random bytes, or a custom scheme. **Never pick a verifier by string length** and assume it verifies passwords under that algorithm.
 
-Đặc biệt, NTLM/NT hash, LM hash và các định dạng xác thực giao thức mạng có bối cảnh riêng. Không đánh đồng tất cả thành “MD5” hoặc giả định rằng cách dùng của chúng là password hash của một ứng dụng web thông thường.
+In particular, NTLM/NT hashes, LM hashes, and network protocol authentication formats carry specific contexts. Never lump them all together as "MD5" or assume they behave like standard web application password hashes.
 
-### 4.2. LDAP: có salt chưa đủ
+### 4.2. LDAP: Salted Is Not Enough
 
-Một số hệ thống LDAP cũ dùng `{MD5}`, `{SHA}` hoặc `{SSHA}`. Trong `{SSHA}`, salt có thể được lưu cùng digest dưới dạng dữ liệu mã hóa. Tuy nhiên, **salt giúp tách các bản ghi; nó không tạo ra work factor cao**. Vì vậy, một biến thể salted SHA-1 vẫn cần được ưu tiên kiểm kê và nâng cấp nếu dùng cho mật khẩu cần chống dò đoán ngoại tuyến.
+Some legacy LDAP directories use `{MD5}`, `{SHA}`, or `{SSHA}`. In `{SSHA}`, the salt is stored alongside the digest in encoded bytes. However, **a salt separates records; it does not create a high work factor**. Thus, a salted SHA-1 variant still warrants priority inventory and upgrading when protecting passwords against offline guessing.
 
-Các hệ thống LDAP còn có thể hỗ trợ `{CRYPT}` hoặc scheme riêng. Tên prefix **không phải bảng ánh xạ phổ quát**: phải xem phiên bản máy chủ, cấu hình password policy và cách plugin xử lý.
+LDAP servers may also support `{CRYPT}` or custom schemes. Prefix names are **not a universal lookup table**: inspect server version, password policy config, and plugin behavior.
 
-### 4.3. Unix crypt: phân biệt các họ có prefix giống nhau
+### 4.3. Unix crypt: Distinguishing Families Sharing Prefix Syntax
 
-Ở một số hệ thống Unix, tiền tố `$id$` được dùng cho nhiều scheme thuộc họ `crypt`. Vì vậy:
+On some Unix systems, a `$id$` prefix spans multiple `crypt` family schemes. Thus:
 
-- `$1$` liên quan **md5-crypt**.
-- `$5$` liên quan **sha256-crypt**.
-- `$6$` liên quan **sha512-crypt**.
-- bcrypt thông dụng có các dấu hiệu `$2...`.
-- Trường hợp DES-crypt cổ điển có thể không có prefix `$...`.
+- `$1$` corresponds to **md5-crypt**.
+- `$5$` corresponds to **sha256-crypt**.
+- `$6$` corresponds to **sha512-crypt**.
+- Common bcrypt uses `$2...` markers.
+- Classic DES-crypt may have no `$...` prefix at all.
 
-Các scheme `sha256-crypt` và `sha512-crypt` có quy tắc xử lý salt và lặp riêng; **không phải** `SHA256(password)` hoặc `SHA512(password)` thuần. Tuy vậy, sự hiện diện của vòng lặp và salt không đủ để coi chúng tương đương với Argon2id hay scrypt hiện đại.
+The `sha256-crypt` and `sha512-crypt` schemes have specific salting and iteration rules; they are **not** raw `SHA256(password)` or `SHA512(password)`. Even so, having iterations and salts does not make them equivalent to modern Argon2id or scrypt.
 
-Khi cần xác minh dữ liệu legacy, chọn implementation `crypt` tương ứng đã được kiểm chứng và đánh giá ràng buộc nền tảng; tránh tự tái hiện thuật toán bằng phép nối chuỗi hoặc hash vài vòng tùy ý.
+When legacy verification is necessary, use a vetted `crypt` implementation and evaluate platform limits; avoid re-implementing algorithms manually with string concatenation or arbitrary hash loops.
 
-### 4.4. bcrypt cũng cần xét biến thể và chi phí
+### 4.4. bcrypt Also Requires Checking Variants and Cost
 
-Một chuỗi bcrypt thường có cấu trúc kiểu:
+A bcrypt string typically follows this structure:
 
 ```text
 $2b$<cost-two-digits>$<encoded-salt-and-digest>
 ```
 
-Một số phiên bản có prefix `$2a$`, `$2y$` hoặc biến thể lịch sử khác. Chi tiết tương thích, các hành vi lỗi và byte encoding **phụ thuộc thư viện**. Bcrypt có **giới hạn đầu vào 72 byte** ở nhiều triển khai; thư viện có thể cắt ngầm hoặc từ chối mật khẩu dài tùy phiên bản.
+Some versions carry `$2a$`, `$2y$`, or other historical prefixes. Compatibility details, bug behavior, and byte encoding **depend on the library**. Bcrypt imposes a **72-byte input limit** in many implementations; libraries may silently truncate or reject long passwords depending on version.
 
-Phân loại “bcrypt” chỉ là bước đầu: còn phải xem cost, hạn chế input, salt, phiên bản library và chính sách nâng cấp. Không chấp nhận mọi prefix `$2...` bằng cùng một đường verify thiếu kiểm soát.
+Classifying something as "bcrypt" is only step one: inspect cost, input limits, salt, library version, and upgrade policy. Never route every `$2...` prefix through an unchecked single verify path.
 
-## 5. Dấu hiệu nhận diện định dạng password KDF hiện đại
+## 5. Indicators for Identifying Modern Password KDF Formats
 
-### 5.1. Argon2id và định dạng PHC
+### 5.1. Argon2id and the PHC Format
 
-Một chuỗi Argon2id có thể có dạng:
+An Argon2id string can look like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<digest-encoded>
 ```
 
-Đây là **mẫu cú pháp**; các trường trong dấu `<...>` là placeholder, không phải hash hợp lệ. Trong dạng PHC thường gặp, `m` biểu diễn memory cost theo KiB, `t` là time cost và `p` là parallelism. Chúng cho phép verifier biết tham số đã dùng và hỗ trợ kiểm tra hash có cần nâng cấp hay không.
+This is a **syntax template**; `<...>` fields are placeholders, not valid hashes. In standard PHC format, `m` expresses memory cost in KiB, `t` is time cost, and `p` is parallelism. They tell the verifier which parameters were used and indicate whether a hash needs upgrading.
 
-Một parser phải kiểm tra:
+A parser must verify:
 
-1. Biến thể có phải **argon2id** được chính sách cho phép không.
-2. Version và các trường số có hợp lệ/được hỗ trợ không.
-3. Chi phí bộ nhớ/thời gian có nằm trong **giới hạn tài nguyên có thể xác minh an toàn** không.
-4. Salt/digest có đúng định dạng và kích thước chấp nhận được không.
-5. Thư viện đang dùng có thể verify bản ghi đó và hỗ trợ quá trình nâng cấp hay không.
+1. Whether the variant is policy-approved **argon2id**.
+2. Whether version and numeric fields are valid/supported.
+3. Whether memory/time costs sit within **safe verifiable resource bounds**.
+4. Whether salt/digest follow expected format and acceptable sizes.
+5. Whether the active library can verify that record and support upgrading.
 
-**Không kết luận “có prefix Argon2id nên mọi bản ghi đều mạnh”.** Một cấu hình chi phí quá thấp hoặc salt tái sử dụng vẫn cần xử lý.
+**Never conclude "Argon2id prefix means every record is strong."** Overly low cost settings or reused salts still require remediation.
 
-### 5.2. scrypt và PBKDF2 không có một prefix chung cho mọi hệ thống
+### 5.2. scrypt and PBKDF2 Have No Universal Prefix Across All Systems
 
-Không nên thiết kế bộ quét chỉ tìm `$scrypt$` hoặc `$pbkdf2$` rồi coi các bản ghi còn lại là yếu. Nhiều framework có tên scheme, trường N/r/p, iterations, PRF hoặc bộ mã hóa riêng; một số bản ghi lưu metadata ở **nhiều cột**, không gói hết trong một chuỗi.
+Do not build a scanner that searches only for `$scrypt$` or `$pbkdf2$` and assumes everything else is weak. Many frameworks use custom scheme names, N/r/p fields, iterations, PRFs, or encoders; some store metadata across **multiple columns** rather than packing everything into one string.
 
-Ví dụ ở mức **mô tả logic**, một bản ghi có thể là:
+At a **logical description** level, a record might look like:
 
 ```text
 scheme = "scrypt"
@@ -162,93 +162,93 @@ salt = <encoded-random-salt>
 digest = <encoded-derived-key>
 ```
 
-Đây là **mô hình dữ liệu minh họa**, không phải định dạng chuẩn tương thích tất cả scrypt libraries. Tương tự, PBKDF2 cần lưu số vòng, PRF/HMAC, salt và digest. Khi kiểm kê, ưu tiên **metadata thực từ ứng dụng/framework** hơn là suy đoán bằng regex.
+This is an **illustrative data model**, not a universal wire format across all scrypt libraries. Similarly, PBKDF2 needs iteration count, PRF/HMAC, salt, and digest. During inventory, rely on **authoritative app/framework metadata** rather than guessing with regexes.
 
-### 5.3. Một số dữ liệu không phải password hash đăng nhập
+### 5.3. Some Values Are Not Login Password Hashes
 
-Trong kho dữ liệu cũng có thể xuất hiện API token hash, reset token digest, HMAC, chữ ký hoặc dữ liệu kiểm tra tính toàn vẹn. Không được đưa tất cả vào chung nhóm “password hash yếu” chỉ vì cùng có chiều dài hex hoặc prefix mật mã.
+Data stores may also hold API token hashes, reset token digests, HMACs, signatures, or integrity values. Do not lump all of them into "weak password hashes" merely because of hex lengths or cryptographic prefixes.
 
-Đầu tiên phải xác nhận **cột đó thực sự được dùng để xác minh mật khẩu** và đường code nào tạo/verify nó. Nếu chỉ có chuỗi dữ liệu mà không có nguồn gốc, kết luận đúng có thể chỉ là **“chưa xác định”**.
+First confirm **that the column genuinely verifies user passwords** and which code paths create/verify it. When faced with raw strings lacking provenance, the only accurate label may be **"undetermined."**
 
-## 6. Độ mạnh phụ thuộc cả salt và cost
+## 6. Strength Depends on Both Salt and Cost
 
-Hai bản ghi dùng cùng tên thuật toán có thể có mức rủi ro rất khác nhau. Đánh giá ít nhất bốn chiều:
+Two records sharing an algorithm name can carry vastly different risk levels. Evaluate at least four dimensions:
 
-| Chiều kiểm tra | Dấu hiệu phù hợp | Dấu hiệu cần điều tra |
+| Dimension | Healthy Indicator | Indicator Requiring Investigation |
 |---|---|---|
-| **Thuật toán** | Password KDF chuyên dụng, phiên bản được hỗ trợ | Hash nhanh thuần; scheme legacy; thuật toán tự viết |
-| **Salt** | Được sinh riêng bằng CSPRNG và lưu đủ metadata | Không salt, cùng salt hàng loạt, salt cố định/dễ dự đoán |
-| **Work factor** | Tham số được benchmark và đáp ứng chính sách hiện hành | Cost quá thấp hoặc không biết cost; chi phí vượt khả năng verify an toàn |
-| **Quy trình** | Verify bằng thư viện chính xác; chính sách nâng cấp; kiểm soát đăng nhập | Cắt ngầm, thiếu kiểm tra byte encoding, format bị đoán, lỗi không được giám sát |
+| **Algorithm** | Dedicated password KDF, supported version | Raw fast hash; legacy scheme; custom home-grown algorithm |
+| **Salt** | Generated uniquely via CSPRNG with full metadata stored | Unsalted, bulk salt reuse, static/predictable salt |
+| **Work factor** | Benchmarked parameters meeting current policy | Cost too low or unknown; cost exceeds safe verification capacity |
+| **Workflow** | Verified with accurate library; upgrade policy; login controls | Silent truncation, unverified byte encoding, guessed formats, unmonitored errors |
 
-Ví dụ:
+Examples:
 
-- Một `SHA256(salt || password)` có salt riêng vẫn **không phải** password KDF chậm.
-- Bcrypt có cost cũ quá thấp có thể cần nâng cấp dù salt và định dạng hợp lệ.
-- PBKDF2 với số vòng lặp thấp vẫn có thể dễ bị dò đoán; không thể kết luận chỉ từ tên PBKDF2.
-- Một bản ghi Argon2id có tham số memory/time hợp lệ nhưng ứng dụng không giới hạn số phép verify đồng thời có thể dẫn tới **DoS**.
-- Salt trùng không chứng minh mật khẩu trùng, nhưng có thể làm giảm khả năng cô lập các phép thử trên nhiều tài khoản.
+- Salted `SHA256(salt || password)` with unique salts is still **not** a slow password KDF.
+- Bcrypt with an old, overly low cost may need upgrading despite valid salt and formatting.
+- PBKDF2 with a low iteration count remains vulnerable to guessing; never trust the name PBKDF2 blindly.
+- An Argon2id record with valid memory/time parameters, if lacking concurrency limits in the app, can cause **DoS**.
+- Duplicate salts do not prove duplicate passwords, yet undermine isolation across accounts.
 
-**Không có một số cost áp dụng cho mọi thuật toán hoặc phần cứng.** Argon2id/scrypt có giới hạn RAM khác bcrypt/PBKDF2; cấu hình an toàn phải được kiểm tra trên hạ tầng thật cùng quy tắc quản lý tài nguyên.
+**No single cost number applies across all algorithms or hardware.** Argon2id/scrypt impose different RAM limits than bcrypt/PBKDF2; safe configurations must be tested on real hardware alongside resource caps.
 
-## 7. Quy trình kiểm kê an toàn trước khi di trú
+## 7. Safe Inventory Process Before Migration
 
-Mục tiêu kiểm kê là tạo một **bản đồ định dạng và mức rủi ro**, không phải thu thập mật khẩu người dùng hoặc xuất toàn bộ password hash ra nơi khác.
+The goal of an inventory is creating a **map of formats and risk tiers**, not collecting user passwords or exporting raw password hashes elsewhere.
 
 ```mermaid
 flowchart TD
-    A["Xác định nguồn dữ liệu và đường verify thực tế"]
-    B["Đọc metadata trong phạm vi được cấp phép"]
-    C["Nhận diện cấu trúc / schema có mức tin cậy"]
-    D{"Có đủ bằng chứng về scheme?"}
-    E["Gắn nhãn chưa xác định, điều tra nguồn gốc"]
-    F["Phân nhóm thuật toán, cost, salt, tuổi bản ghi"]
-    G["Xếp ưu tiên rủi ro và kiểm thử verifier legacy"]
-    H["Kế hoạch reset hoặc rehash có kiểm soát"]
+    A["Identify data sources and actual verify paths"]
+    B["Read metadata within authorized scope"]
+    C["Recognize structure / schema with confidence tiers"]
+    D{"Sufficient evidence of scheme?"}
+    E["Label undetermined, investigate provenance"]
+    F["Group by algorithm, cost, salt, record age"]
+    G["Prioritize risk and test legacy verifiers"]
+    H["Plan controlled reset or rehash"]
     A --> B --> C --> D
-    D -- "Chưa" --> E --> G
-    D -- "Có" --> F --> G
+    D -- "No" --> E --> G
+    D -- "Yes" --> F --> G
     G --> H
 ```
 
-### Bước 1. Xác định nguồn và quyền truy cập
+### Step 1. Identify Sources and Access Boundaries
 
-Tìm đúng **bảng credential đang hoạt động**, kho tài khoản bên ngoài, LDAP hoặc hệ thống identity provider được ứng dụng sử dụng. Phân biệt bản ghi hiện hành, lịch sử đổi mật khẩu, dữ liệu backup và tài khoản đã bị vô hiệu hóa.
+Locate the **active credential tables**, external directories, LDAP stores, or identity providers used by the application. Distinguish active records, password history tables, backups, and disabled accounts.
 
-Chỉ tiến hành trên dữ liệu/hệ thống được cấp quyền. Không sao chép kho hash sang máy cá nhân, chat, ticket công khai hoặc công cụ phân tích không được phép. Mặc dù hash không phải mật khẩu rõ, nó vẫn là **dữ liệu nhạy cảm** vì có thể dùng để thử đoán ngoại tuyến.
+Operate strictly on authorized data/systems. Never copy hash stores to personal laptops, chat, public tickets, or unauthorized analysis tools. Even though hashes are not plaintext passwords, they remain **sensitive data** usable for offline guessing.
 
-### Bước 2. Thu thập metadata tối thiểu
+### Step 2. Collect Minimal Metadata
 
-Các trường có ích (nếu tồn tại hoặc có thể trích bằng parser đáng tin cậy):
+Useful fields (where present or safely extractable via trusted parsers):
 
-- ID nội bộ của bản ghi, **không đưa vào dashboard tổng hợp**.
-- Scheme/algorithm và version.
-- Tham số cost: rounds, iterations, m/t/p hoặc N/r/p.
-- Có salt hay không, độ dài salt và số nhóm salt trùng.
-- Thời gian tạo/cập nhật hash, version ứng dụng, đường phát sinh credential.
-- Trạng thái có thể verify bằng thư viện hiện hành hay không.
+- Internal record ID—**omit from aggregate dashboards**.
+- Scheme/algorithm and version.
+- Cost parameters: rounds, iterations, m/t/p, or N/r/p.
+- Salt presence, salt length, and duplicate salt clusters.
+- Hash creation/update timestamp, app version, credential origin path.
+- Whether it is verifiable by current libraries.
 
-Không cần đọc mật khẩu rõ hoặc lưu mẫu raw hash vào báo cáo. Nếu cần giữ bằng chứng để điều tra, dùng kho bảo mật riêng, quyền tối thiểu, thời hạn lưu và audit access.
+Do not read plaintext passwords or dump raw hash samples into reports. If evidence must be retained for investigation, use an isolated secure vault with least privilege, retention limits, and access auditing.
 
-### Bước 3. Gắn nhãn theo mức độ chắc chắn
+### Step 3. Tag Confidence Levels
 
-Nên tách ba mức:
+Separate three confidence tiers:
 
-1. **Xác định:** ứng dụng/framework công bố scheme và parser thành công, hoặc metadata đã được xác minh từ đường tạo hash.
-2. **Có khả năng:** cấu trúc/prefix phù hợp với một scheme, nhưng chưa có bằng chứng về nguồn tạo.
-3. **Chưa xác định:** chỉ có chiều dài hex hoặc cấu trúc tùy biến; không đủ thông tin để chọn verifier.
+1. **Confirmed:** the app/framework explicitly records the scheme and the parser succeeds, or metadata is verified from the hash creation path.
+2. **Probable:** structure/prefix matches a known scheme, yet creation provenance is not yet verified.
+3. **Undetermined:** only hex length or custom structure exists; insufficient evidence to choose a verifier.
 
-Không tự chuyển nhãn “có khả năng” thành “xác định” khi báo cáo tỷ lệ thuật toán yếu. Điều này có thể gây kế hoạch di trú sai và làm khóa tài khoản.
+Never promote "probable" to "confirmed" when reporting weak-algorithm ratios. Doing so can skew migration plans and lock out accounts.
 
-### Bước 4. Đánh giá rủi ro và ưu tiên
+### Step 4. Risk Assessment and Prioritization
 
-Ưu tiên xử lý những nhóm **fast hash không salt, thuật toán lỗi thời, không xác định nhưng đang hoạt động và cost quá thấp**. Đồng thời xem lượng người dùng, tài khoản đặc quyền, khả năng dữ liệu bị lộ, tỷ lệ MFA, mức tái sử dụng mật khẩu và rủi ro ảnh hưởng hoạt động nếu buộc reset.
+Prioritize **unsalted fast hashes, deprecated algorithms, active undetermined formats, and overly low costs**. Account for user counts, privileged accounts, breach likelihood, MFA coverage, password reuse exposure, and operational disruption from forced resets.
 
-Định dạng hiện đại với cost phù hợp vẫn cần rà soát định kỳ, nhưng không nên chiếm nguồn lực khẩn cấp hơn một kho MD5/NTLM không salt đang được dùng cho xác thực.
+Modern formats with adequate cost still need periodic review, yet should not take precedence over an active unsalted MD5/NTLM store used for authentication.
 
-## 8. Ví dụ Python: nhận diện cấu trúc, không đoán mật khẩu
+## 8. Python Example: Structural Identification Without Guessing Passwords
 
-Đoạn mã sau chỉ minh họa một **bộ phân loại sơ bộ** trên các chuỗi giả lập hoặc dữ liệu đã được phép kiểm kê. Nó **không thử mật khẩu, không tính hash và không xác nhận một chuỗi là credential hợp lệ**. Kết quả chỉ là nhãn cấu trúc, dùng để quyết định phần nào cần điều tra bằng parser và bằng chứng từ ứng dụng.
+The code below illustrates only a **preliminary classifier** over synthetic strings or authorized inventory data. It **never tests passwords, computes hashes, or confirms a string is a valid credential**. Output consists purely of structural labels to guide deeper inspection with parsers and application evidence.
 
 ```python
 import re
@@ -262,7 +262,7 @@ def classify_structure(value: str) -> str:
     if not isinstance(value, str) or len(value) > 4096:
         return "invalid_or_oversized"
 
-    # Chỉ nhận dạng dấu hiệu, không thực hiện password verification.
+    # Pattern indicator only; performs no password verification.
     if value.startswith("$argon2id$"):
         return "argon2id_phc_candidate"
     if value.startswith(("$argon2i$", "$argon2d$")):
@@ -301,10 +301,10 @@ def classify_structure(value: str) -> str:
         }
         return by_size.get(len(value), "other_hex_unclassified")
 
-    # Không nên đoán PBKDF2/scrypt custom chỉ từ vài ký tự.
+    # Do not guess custom PBKDF2/scrypt from a few characters.
     return "unknown_needs_schema"
 
-# Dữ liệu tổng hợp: ký tự lặp chỉ tạo hình dạng, không là hash hợp lệ.
+# Synthetic data: repeated characters show shape only, not valid hashes.
 samples = [
     "0" * 32,
     "0" * 64,
@@ -314,24 +314,24 @@ samples = [
     "not-a-hash",
 ]
 
-# Chỉ xuất số đếm; không xuất raw hash và không gắn ID tài khoản.
+# Emit counts only; never output raw hashes or attach account IDs.
 counts = Counter(classify_structure(sample) for sample in samples)
 for label, count in sorted(counts.items()):
     print(label, count)
 ```
 
-### Giới hạn của ví dụ
+### Limitations of This Example
 
-- Regex bcrypt kiểm tra **hình dáng** chứ không xác minh salt/digest hợp lệ theo bcrypt.
-- Bất kỳ chuỗi nào bắt đầu `$argon2id$` cũng chỉ được gắn nhãn **candidate**; parser PHC chính thức còn phải kiểm tra toàn bộ các trường.
-- Một chuỗi 32 hex không thể tự phân biệt MD5 với NT hash hoặc dữ liệu khác.
-- Một số dạng Unix DES-crypt, PBKDF2, scrypt hoặc LDAP custom **không được bao phủ**; nhãn unknown là kết quả đúng khi thiếu schema.
-- Không dùng kết quả này làm quyền quyết định **chạy verifier nào trong đăng nhập**. Verifier phải được chọn qua metadata đáng tin và các scheme được hỗ trợ rõ ràng, không dựa vào regex phỏng đoán.
-- Không đưa raw hash vào log, báo cáo hoặc công cụ có truy cập rộng. Nếu dùng trong môi trường thật, đặt giới hạn đọc và truy cập dữ liệu nghiêm ngặt.
+- The bcrypt regex checks **shape**, not whether the salt/digest are cryptographically valid bcrypt values.
+- Any string starting with `$argon2id$` is labeled only a **candidate**; a formal PHC parser must still validate every field.
+- A 32-hex string cannot distinguish MD5 from NT hashes or other data on its own.
+- Unix DES-crypt, PBKDF2, scrypt, and custom LDAP variants **are not covered**; `unknown` is the proper output when schema is missing.
+- Never use this output to decide **which verifier to run during login**. Verifier selection must rely on trusted metadata and explicitly allowed schemes, never regex guessing.
+- Never place raw hashes in logs, reports, or broadly accessible tools. In real environments, enforce strict read and data-access limits.
 
-## 9. Báo cáo kiểm kê có thể tổng hợp mà không lộ hash
+## 9. Aggregating Inventory Reports Without Exposing Hashes
 
-Giả sử một pipeline nội bộ đã xác định metadata bằng parser được kiểm thử và lưu trong bảng tạm được cấp phép, với các trường logic:
+Suppose an internal pipeline has extracted metadata using a tested parser into an authorized staging table with logical fields:
 
 ```text
 credential_audit (
@@ -346,7 +346,7 @@ credential_audit (
 )
 ```
 
-Một báo cáo SQL (minh họa theo cú pháp PostgreSQL) có thể đếm theo nhóm thay vì xuất raw credential:
+A SQL report (illustrated in PostgreSQL syntax) can aggregate counts instead of exporting raw credentials:
 
 ```sql
 SELECT
@@ -361,174 +361,174 @@ GROUP BY scheme, confidence, cost_profile, salt_present
 ORDER BY record_count DESC;
 ```
 
-**Lưu ý:** đây là bảng giả định phục vụ kiểm kê, **không phải một bảng đã tồn tại** trong hệ thống. Không tự tạo hoặc ghi ra DB production khi chưa được cho phép. Các trường `scheme` và `cost_profile` phải được xây từ bằng chứng parser/metadata, **không chỉ từ regex**.
+**Note:** this is a hypothetical audit table, **not an existing system table**. Never create or write to production DBs without authorization. `scheme` and `cost_profile` must be built from parser/metadata evidence, **not regexes alone**.
 
-Thống kê thêm tỷ lệ chưa xác định, bản ghi lỗi parse, salt thiếu và nhóm cost thấp theo **chính sách thuật toán cụ thể**. Không trộn mọi loại cost thành một thang số chung: `bcrypt cost=12` và `Argon2id t=3` không thể so như hai số cùng đơn vị.
+Report additional metrics for undetermined share, parse failures, missing salts, and low-cost groups per **algorithm-specific policy**. Never collapse different cost models onto one numeric scale: `bcrypt cost=12` and `Argon2id t=3` are not comparable in the same unit.
 
-Có thể phân nhóm theo thời gian tạo để xem tỷ lệ scheme cũ giảm sau khi rollout. Tránh xuất thống kê ở nhóm quá nhỏ nếu nó cho phép suy ngược tới một cá nhân hoặc tài khoản nhạy cảm.
+Grouping by creation time helps track legacy scheme decline after rollout. Avoid emitting counts for tiny buckets if doing so could single out a specific individual or sensitive account.
 
-## 10. Phân loại mức độ ưu tiên xử lý
+## 10. Remediation Priority Classification
 
-| Nhóm kết quả | Nhận định an ninh | Phương án phù hợp |
+| Finding Group | Security Assessment | Appropriate Action |
 |---|---|---|
-| Xác nhận lưu **mật khẩu rõ hoặc mã hóa đảo ngược** | Bí mật có thể bị lộ trực tiếp khi dữ liệu/khóa bị đánh cắp | Ưu tiên xử lý sự cố và chuyển sang password hashing đúng loại |
-| Xác nhận **MD5/SHA-1/SHA-2 thuần không salt** cho password | Dò đoán offline rất rẻ, dùng lại tính toán trên nhiều bản ghi | Ưu tiên nâng cấp/reset và giảm rủi ro truy cập DB |
-| Fast hash có salt riêng, hoặc LDAP `{SSHA}` | Có salt nhưng vẫn thiếu work factor phù hợp | Chuyển sang password KDF được quản lý và kiểm tra cấu hình |
-| DES-crypt, MD5-crypt, scheme lịch sử | Mức bảo vệ không đáp ứng mục tiêu thiết kế mới; có thể có rủi ro tương thích | Chỉ giữ verifier legacy có kiểm soát trong thời gian di trú |
-| bcrypt/PBKDF2/scrypt/Argon2id **cost thấp** | Hợp lệ về mặt định dạng nhưng chưa đạt chính sách | Benchmark cost mới, rehash có kiểm soát |
-| Định dạng **mơ hồ** hoặc không có metadata | Không thể chọn verifier an toàn hay xác nhận mức bảo vệ | Điều tra nguồn, schema và luồng tạo; có thể cần reset |
-| KDF được hỗ trợ, salt riêng, cost phù hợp | Có cơ sở bảo vệ tốt hơn trước offline guessing | Tiếp tục quản lý cost, truy cập DB, MFA/passkey và rà soát |
+| Confirmed **plaintext or reversible encryption** for passwords | Secrets can leak directly if data/keys are stolen | Prioritize incident handling and migrate to proper password hashing |
+| Confirmed **unsalted plain MD5/SHA-1/SHA-2** for passwords | Offline guessing is very cheap; computation reused across records | Prioritize upgrade/reset and tighten DB access |
+| Salted fast hash, or LDAP `{SSHA}` | Salted, yet still lacks an adequate work factor | Migrate to managed password KDF and audit configuration |
+| DES-crypt, MD5-crypt, historical schemes | Protection misses modern design goals; compatibility risks possible | Keep legacy verifier strictly scoped only during migration |
+| bcrypt/PBKDF2/scrypt/Argon2id with **low cost** | Valid format, yet below current policy | Benchmark new cost, perform controlled rehash |
+| **Ambiguous** format or missing metadata | Cannot pick a safe verifier or confirm protection level | Investigate origin, schema, and creation code; resets may be needed |
+| Supported KDF, unique salt, adequate cost | Better baseline defense against offline guessing | Continue managing cost, DB access, MFA/passkeys, and periodic reviews |
 
-Đây là **khung ưu tiên**, không phải thang điểm rủi ro tuyệt đối. Một hệ thống đã bị lấy cắp dữ liệu có thể cần đổi mật khẩu và thu hồi phiên ngay, dù các bản ghi mang prefix hiện đại.
+This is a **prioritization framework**, not an absolute risk score. A system that already suffered data exfiltration may require immediate password changes and session revocation even if records carry modern prefixes.
 
-### Khác biệt giữa mật khẩu yếu và định dạng yếu
+### Weak Passwords vs. Weak Formats
 
-- Mật khẩu có entropy thấp là vấn đề **lựa chọn của người dùng**.
-- Định dạng hash yếu là vấn đề **chi phí và cách lưu/xác minh**.
-- Cả hai có thể xuất hiện đồng thời; tăng cost làm chậm đoán ngoại tuyến, nhưng không tự tạo mật khẩu mới khó đoán.
-- Khi nghi mật khẩu đã lộ, chỉ rehash **cùng mật khẩu cũ** không giải quyết rủi ro sử dụng lại mật khẩu đó ở luồng đăng nhập.
+- Low-entropy passwords are a **user selection** issue.
+- Weak hash formats are a **cost and storage/verification design** issue.
+- Both can coexist; raising cost slows offline guessing, yet cannot turn a weak password into a hard-to-guess one.
+- When a password is suspected compromised, rehashing **the same old password** does not stop it from being used at login.
 
-## 11. Di trú từ định dạng yếu sang password KDF mới
+## 11. Migrating from Weak Formats to a Modern Password KDF
 
-Một quy trình di trú an toàn phải tính đến việc **không thể suy ra mật khẩu gốc từ password hash đã lưu**, kể cả khi scheme cũ yếu. Không có một phép chuyển đổi tổng quát từ `MD5(password)` thành `Argon2id(password)` mà không biết mật khẩu đầu vào.
+Any safe migration must account for the fact that **original passwords cannot be derived from stored password hashes**, even when legacy schemes are weak. There is no general transformation from `MD5(password)` to `Argon2id(password)` without the input password.
 
-### 11.1. Từ verify legacy đến hash mới
+### 11.1. From Legacy Verification to New Hash
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth service
-    participant DB as Kho credential
-    participant KDF as Bộ verify được cho phép
+    participant DB as Credential store
+    participant KDF as Allowed verifier
 
-    U->>A: Đăng nhập với mật khẩu
-    A->>A: Anti-abuse và kiểm tra đầu vào
-    A->>DB: Đọc credential cùng scheme/version
-    DB-->>A: Metadata + hash cũ
-    A->>A: Chọn verifier theo metadata đã tin cậy
-    A->>KDF: Verify bằng đúng thuật toán cũ
-    KDF-->>A: Kết quả xác minh
-    alt Khớp và đủ điều kiện tiếp tục
-        A->>A: Kiểm tra MFA, rủi ro, trạng thái tài khoản
-        opt Bản ghi cần nâng cấp
-            A->>KDF: Hash mật khẩu vừa nhập bằng KDF mới + salt mới
-            KDF-->>A: Chuỗi hash mới
-            A->>DB: Cập nhật có điều kiện
+    U->>A: Log in with password
+    A->>A: Anti-abuse and input checks
+    A->>DB: Read credential with scheme/version
+    DB-->>A: Metadata + legacy hash
+    A->>A: Pick verifier from trusted metadata
+    A->>KDF: Verify using exact legacy algorithm
+    KDF-->>A: Verification result
+    alt Match and eligible to proceed
+        A->>A: Check MFA, risk, account status
+        opt Record needs upgrade
+            A->>KDF: Hash submitted password with new KDF + fresh salt
+            KDF-->>A: New hash string
+            A->>DB: Conditional update
         end
-        A-->>U: Cấp phiên sau khi xác thực đầy đủ
-    else Không khớp hoặc scheme không tin cậy
-        A-->>U: Phản hồi an toàn / luồng reset phù hợp
+        A-->>U: Issue session after full auth
+    else Mismatch or untrusted scheme
+        A-->>U: Safe response / appropriate reset flow
     end
 ```
 
-Các điều kiện quan trọng:
+Key requirements:
 
-1. **Scheme phải được xác định đáng tin cậy**, không đoán chỉ bằng độ dài hash.
-2. Chỉ giữ những verifier legacy **thực sự cần thiết** cho một giai đoạn chuyển tiếp, có thời hạn loại bỏ.
-3. Khi xác minh thành công, tạo **hash mới từ mật khẩu người dùng vừa nhập**, với salt mới và cost hiện hành.
-4. Dùng cập nhật có điều kiện (ví dụ so sánh version/hash cũ) để không ghi đè mật khẩu vừa được thay đổi ở phiên khác.
-5. Nếu legacy verifier có hành vi bất thường (ví dụ cắt ngầm bcrypt >72 byte), **không coi những byte chưa được xác minh là đáng tin**; cần quy trình step-up/đặt mật khẩu mới phù hợp.
-6. Với tài khoản không hoạt động lâu hoặc scheme không thể verify an toàn, yêu cầu **đặt lại mật khẩu** theo luồng xác minh danh tính.
-7. Theo dõi tỷ lệ di trú và lỗi nhưng không log mật khẩu/hash đầy đủ.
+1. **Schemes must be identified reliably**, never guessed from hash length alone.
+2. Retain only legacy verifiers **genuinely needed** for a bounded transition period with a retirement date.
+3. Upon successful verification, create a **new hash from the user's submitted password**, with a fresh salt and current cost.
+4. Use conditional updates (e.g., matching old version/hash) so you do not overwrite a password just changed in another session.
+5. If a legacy verifier had quirks (such as silent bcrypt truncation >72 bytes), **do not treat unverified bytes as trusted**; use a proper step-up or password-change flow.
+6. For long-inactive accounts or schemes that cannot verify safely, require a **password reset** via an identity-verified channel.
+7. Monitor migration progress and errors without logging full passwords or hashes.
 
-**Không làm:** tính `Argon2id(old_hash)` rồi coi là hash từ mật khẩu ban đầu. Bọc digest cũ có thể là một biện pháp chuyển tiếp trong một số thiết kế được đánh giá riêng, nhưng **không tương đương với di trú đúng nghĩa** và không xóa rủi ro từ bản dump cũ.
+**Do not:** compute `Argon2id(old_hash)` and treat it as a hash of the original password. Wrapping legacy digests may serve as a transitional measure in separately evaluated designs, yet **is not equivalent to true migration** and does not erase risk from an old dump.
 
-### 11.2. Không tạo đường hạ cấp tự động
+### 11.2. Never Create Automatic Downgrade Paths
 
-Một lỗi bảo mật là: “Thử Argon2id không khớp thì thử tiếp MD5/SHA-1/NTLM cho cùng tài khoản”. Nếu ứng dụng cho phép nhiều verifier dựa trên chuỗi người dùng đưa vào hoặc tự đoán format, nó có thể tạo đường hạ cấp ngoài ý muốn, gây mơ hồ thuật toán và khó kiểm soát.
+A classic security bug is: "If Argon2id doesn't match, try MD5/SHA-1/NTLM for the same account." Allowing multiple verifiers based on user input or format guessing creates unintended downgrade paths, algorithm confusion, and loss of control.
 
-Chỉ sử dụng **một scheme xác định theo metadata đáng tin** của bản ghi ở mỗi lần verify. Việc chuyển sang scheme khác phải là một **thay đổi dữ liệu có kiểm soát** sau khi xác thực thành công hoặc đặt lại mật khẩu hợp lệ.
+Run only **one scheme dictated by trusted metadata** for a record on each verification attempt. Switching to another scheme must be a **controlled data update** following successful authentication or valid password reset.
 
-Nếu một hash sai định dạng hoặc có cost quá lớn để verify an toàn, phản hồi là lỗi/đường phục hồi kiểm soát — **không tự bỏ cost check hoặc thử thuật toán yếu hơn**.
+If a hash is malformed or carries an unsafe excessive cost, return an error or controlled recovery path—**never skip cost checks or fall back to weaker algorithms**.
 
-### 11.3. Rollout, canary và rollback
+### 11.3. Rollout, Canary, and Rollback
 
-Trước khi rollout:
+Before rollout:
 
-- Tất cả instance cần hỗ trợ **verify hash mới** được tạo trong quá trình canary.
-- Tham số Argon2id/scrypt/bcrypt/PBKDF2 mới cần benchmark trên phần cứng thực.
-- Có giới hạn số KDF đang chạy đồng thời, queue có hạn và chống lạm dụng trước hash.
-- Đã có quy trình khôi phục tài khoản khi legacy hash không xác minh được.
-- Đã xác định thời điểm **ngừng tạo** scheme cũ và tiêu chí ngừng hỗ trợ verifier cũ.
+- All instances must support **verifying new hashes** generated during canary deployment.
+- New Argon2id/scrypt/bcrypt/PBKDF2 parameters must be benchmarked on real hardware.
+- Enforce concurrent KDF caps, bounded queues, and pre-hash anti-abuse controls.
+- Put an account recovery flow in place for legacy hashes that fail verification.
+- Define dates to **stop creating** old schemes and criteria to retire legacy verifiers.
 
-Rollback code không làm các hash đã nâng cấp quay về scheme trước đó. Nếu rollback về phiên bản không biết verify hash mới, người dùng có thể bị khóa đăng nhập.
+Code rollbacks do not revert upgraded hashes back to previous schemes. Rolling back to a version unable to verify new hashes can lock users out of logging in.
 
-### 11.4. Khi kho dữ liệu đã bị lộ
+### 11.4. When the Credential Store Has Already Leaked
 
-Nếu có bằng chứng password hash đã bị đánh cắp, xử lý như một sự cố thực tế, không chỉ là bài toán nâng cấp thuật toán: điều tra nguồn truy cập, bảo vệ DB và backup, đánh giá tài khoản bị ảnh hưởng, yêu cầu đổi mật khẩu khi cần, thu hồi phiên đáng ngờ và tăng cường MFA/passkey. **Nâng cấp hash hiện tại không làm bản sao hash cũ mà kẻ tấn công đang giữ trở nên khó đoán hơn.**
+If evidence shows password hashes were stolen, handle it as an actual security incident rather than purely an algorithm upgrade: investigate access vectors, secure DB and backups, assess affected accounts, force password changes as needed, revoke suspicious sessions, and enforce MFA/passkeys. **Upgrading current hashes does not make old hash copies held by attackers harder to crack.**
 
-## 12. Bài thực hành: kiểm kê hỗn hợp sau nhiều đợt nâng cấp
+## 12. Practice Exercise: Mixed Inventory After Multiple Upgrades
 
-Một ứng dụng nội bộ được chuyển qua nhiều nền tảng có kho credential như sau (số liệu **giả định**):
+An internal application migrated across platforms has the following credential store (**hypothetical** numbers):
 
-| Nhóm bản ghi | Số lượng | Thông tin sẵn có | Bước điều tra |
+| Record Group | Count | Available Info | Investigation Step |
 |---|---:|---|---|
-| Nhóm A | 12.000 | 32 ký tự hex, không có trường scheme | **Chưa xác định**: có thể MD5, NT hash hoặc dữ liệu khác |
-| Nhóm B | 18.000 | Prefix `{SSHA}`, đã xác nhận từ máy chủ LDAP cũ | Legacy salted SHA-1; lên kế hoạch chuyển verifier |
-| Nhóm C | 24.000 | Prefix `$2b$`, cost khác nhau | Phân tích phân bố cost, thư viện và input policy |
-| Nhóm D | 36.000 | Argon2id PHC, có m/t/p | Đánh giá cost, salt, thư viện và khả năng phục vụ |
-| Nhóm E | 10.000 | Trường `scheme=scrypt`, N/r/p nằm ở cột riêng | Kiểm tra profile, source version và giới hạn RAM |
+| Group A | 12,000 | 32 hex chars, no scheme field | **Undetermined**: could be MD5, NT hash, or other data |
+| Group B | 18,000 | `{SSHA}` prefix, confirmed from old LDAP server | Legacy salted SHA-1; plan verifier migration |
+| Group C | 24,000 | `$2b$` prefix, mixed costs | Analyze cost distribution, library, and input policy |
+| Group D | 36,000 | Argon2id PHC with m/t/p | Review cost, salt, library, and server capacity |
+| Group E | 10,000 | `scheme=scrypt`, N/r/p in separate columns | Check profile, source version, and RAM limits |
 
-### Bài toán đặt ra
+### The Problem
 
-Đội vận hành muốn đưa tất cả sang một scheme được phê duyệt. **Không nên** chạy đồng loạt một chương trình “đoán loại hash bằng độ dài rồi chuyển hash bằng cách hash lại digest”.
+Operations wants to unify everything onto one approved scheme. **Do not** run a blanket script that "guesses hash types by length and converts them by hashing digests again."
 
-Hướng triển khai hợp lý:
+Sound execution plan:
 
-1. **Nhóm A:** truy nguyên dữ liệu từ ứng dụng tạo hash; nếu không khôi phục được metadata đáng tin, chuẩn bị reset mật khẩu an toàn thay vì thử hàng loạt verifier suy đoán.
-2. **Nhóm B:** chỉ giữ verifier LDAP legacy trong thời gian chuyển đổi có giới hạn; sau xác minh hợp lệ, nâng cấp sang KDF mới.
-3. **Nhóm C:** không xem bcrypt mặc nhiên đủ mạnh; xem cost, phiên bản và khả năng cắt đầu vào, sau đó nâng cấp theo chính sách.
-4. **Nhóm D:** dùng thư viện Argon2id để đọc tham số, benchmark chi phí và rehash bản ghi cần nâng cấp; giữ khả năng verify hash cũ.
-5. **Nhóm E:** lưu đúng N/r/p và giới hạn memory; kiểm tra nhiều tác vụ scrypt đồng thời để tránh OOM.
+1. **Group A:** trace provenance from the hash-creating application; if reliable metadata cannot be recovered, prepare a safe password reset instead of trying speculative verifiers.
+2. **Group B:** keep the legacy LDAP verifier strictly for a time-limited transition; upon valid verification, upgrade to the new KDF.
+3. **Group C:** never assume bcrypt is automatically strong enough; audit costs, versions, and potential input truncation, then upgrade per policy.
+4. **Group D:** use the Argon2id library to parse parameters, benchmark costs, and rehash records needing upgrades; preserve ability to verify older hashes.
+5. **Group E:** preserve exact N/r/p and cap memory; test concurrent scrypt load to avoid OOM crashes.
 
-**Kết quả mong muốn:** báo cáo dạng số lượng theo scheme, confidence, cost profile, salt status và kế hoạch xử lý — **không chứa raw hash hoặc mật khẩu**. Sau mỗi giai đoạn, kiểm tra giảm số hash legacy, tỷ lệ reset, lỗi verify, thời gian đăng nhập và tải KDF.
+**Desired output:** a summary report by scheme, confidence, cost profile, salt status, and remediation plan—**containing zero raw hashes or passwords**. After each phase, monitor legacy hash decline, reset rates, verify errors, login latency, and KDF load.
 
-## 13. Những nhận định sai thường gặp
+## 13. Common False Assumptions
 
-| Nhận định sai | Điều cần hiểu đúng |
+| Misconception | What to Understand Properly |
 |---|---|
-| “32 hex chắc chắn là MD5” | Cùng độ dài có thể là NT hash, token hoặc dữ liệu khác |
-| “SHA-512 dài hơn nên là cách lưu mật khẩu an toàn hơn SHA-256” | Hai hàm đều tính nhanh; độ dài digest không thay thế password KDF |
-| “Có salt tức đã chống được brute force” | Salt cản bảng tính sẵn/tái sử dụng giữa bản ghi, không làm mỗi lần thử đắt hơn |
-| “`$6$` là SHA-512 thuần” | Thường là sha512-crypt với salt/vòng lặp và định dạng riêng |
-| “`$2b$` nghĩa là không cần rà soát” | Bcrypt có cost, thư viện và giới hạn đầu vào cần kiểm tra |
-| “`$argon2id$` luôn đủ mạnh” | Cần đánh giá m/t/p, salt, phiên bản và tài nguyên server |
-| “PBKDF2 hoặc scrypt luôn có một prefix chuẩn duy nhất” | Cách serialize phụ thuộc framework/API và có thể nằm ở nhiều cột |
-| “Regex nhận diện được prefix thì verifier có thể tin luôn” | Regex chỉ gợi ý cấu trúc, parser và metadata mới quyết định |
-| “Hash thêm digest cũ tức đã di trú đầy đủ” | Muốn hash từ mật khẩu thật phải có đầu vào hợp lệ hoặc reset |
-| “Cost càng cao càng tốt, không có tác dụng phụ” | KDF đắt có thể gây quá tải CPU/RAM nếu thiếu hạn mức và benchmark |
-| “Đổi scheme hôm nay sửa được một DB dump đã lộ từ tháng trước” | Bản dump cũ vẫn có hash/cost cũ và cần xử lý sự cố riêng |
+| "32 hex is definitely MD5" | The same length can be an NT hash, token, or other data |
+| "SHA-512 is longer, so it's safer password storage than SHA-256" | Both are fast; digest length does not replace a password KDF |
+| "Having a salt prevents brute force" | Salts thwart precomputed tables and cross-record reuse, not per-guess speed |
+| "`$6$` is raw SHA-512" | Usually sha512-crypt with its own salt/iteration loop and format |
+| "`$2b$` means no review needed" | Bcrypt still requires checking cost, library, and input length limits |
+| "`$argon2id$` is always strong enough" | Must inspect m/t/p, salt, version, and server resources |
+| "PBKDF2 or scrypt always uses one standard prefix" | Serialization depends on framework/API and may span multiple columns |
+| "If a regex matches a prefix, the verifier can trust it" | Regexes only hint at structure; parsers and trusted metadata decide |
+| "Hashing the old digest completes migration" | True password hashing requires valid password input or reset |
+| "Higher cost is always better with no downsides" | Expensive KDFs can overload CPU/RAM without limits and benchmarks |
+| "Changing schemes today fixes a DB dump leaked last month" | The old dump retains old hashes/costs and needs dedicated incident response |
 
-## 14. Checklist kiểm toán và câu hỏi tự kiểm tra
+## 14. Audit Checklist and Self-Check Questions
 
 **Checklist:**
 
-- [ ] Đã xác định nguồn dữ liệu và đường xác minh mật khẩu thực sự, không nhầm token hash với password hash.
-- [ ] Chỉ truy cập dữ liệu credential trong phạm vi được cấp phép; không xuất raw hash vào log/dashboard/chat.
-- [ ] Nhãn scheme có mức tin cậy: xác định, có khả năng hoặc chưa xác định.
-- [ ] Không kết luận thuật toán chỉ bằng độ dài 32/40/64/128 hex.
-- [ ] Đã nhận diện các dấu hiệu LDAP, Unix crypt, PostgreSQL MD5, bcrypt, Argon2id và định dạng framework riêng.
-- [ ] Đã kiểm tra salt, work factor, phiên bản, giới hạn đầu vào và độ dài metadata.
-- [ ] Có danh sách verifier legacy **được phép** và chính sách ngừng hỗ trợ, không thử fallback tùy ý.
-- [ ] Có kế hoạch rehash từ mật khẩu hợp lệ, cập nhật có điều kiện và reset an toàn khi không thể verify.
-- [ ] Các thuật toán mới được benchmark trên phần cứng thực, có giới hạn tài nguyên và anti-abuse.
-- [ ] Có MFA/passkey, kiểm tra mật khẩu yếu/bị lộ và chính sách ứng phó khi kho hash bị xâm phạm.
-- [ ] Canary/rollback bảo đảm mọi instance có thể verify hash đã tạo bằng scheme mới.
-- [ ] Báo cáo theo số liệu tổng hợp, kiểm tra tiến độ giảm hash legacy qua từng giai đoạn.
+- [ ] Verified actual data sources and password verification paths, without confusing token hashes for password hashes.
+- [ ] Accessed credential data strictly within authorized scope; never exported raw hashes to logs/dashboards/chat.
+- [ ] Tagged scheme labels with confidence levels: confirmed, probable, or undetermined.
+- [ ] Never concluded algorithms solely from 32/40/64/128-char hex length.
+- [ ] Identified indicators for LDAP, Unix crypt, PostgreSQL MD5, bcrypt, Argon2id, and custom framework formats.
+- [ ] Audited salts, work factors, versions, input limits, and metadata lengths.
+- [ ] Maintained an allowlist of **permitted** legacy verifiers with a deprecation policy, avoiding arbitrary fallbacks.
+- [ ] Planned rehash from valid passwords, conditional updates, and safe resets when unverifiable.
+- [ ] Benchmarked new algorithms on real hardware with resource caps and anti-abuse controls.
+- [ ] Enabled MFA/passkeys, weak/breached password checks, and breach-response policies.
+- [ ] Ensured canary/rollback plans preserve verification of newly created hashes across all instances.
+- [ ] Reported aggregate metrics tracking legacy hash reduction across rollout phases.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Vì sao 32 ký tự hex không đủ để xác định một bản ghi là MD5?
-2. Salt trong LDAP `{SSHA}` giúp điều gì, và vì sao vẫn không thay thế password KDF có cost?
-3. Khác biệt giữa `SHA512(password)` và một chuỗi Unix `$6$...` là gì?
-4. Vì sao bcrypt `$2b$` với cost quá thấp vẫn cần được nâng cấp?
-5. Phải xác minh những trường nào trong Argon2id PHC trước khi kết luận bản ghi được cấu hình phù hợp?
-6. Tại sao không được dùng regex gợi ý scheme làm bộ chọn verifier trực tiếp cho request đăng nhập?
-7. Nếu một ứng dụng chỉ còn 32 ký tự hex và không có metadata về nguồn tạo, có những cách xử lý an toàn nào?
-8. Vì sao tăng cost không thay đổi một bản sao DB đã bị đánh cắp trước đó?
-9. Khi chuyển sang Argon2id, vì sao cần giữ khả năng verify bcrypt/scrypt/PBKDF2 legacy đã được phê duyệt?
-10. Vì sao cơ chế “thử verifier yếu hơn khi verifier mạnh thất bại” là nguy hiểm?
-11. Salt cố định có cùng hiệu quả với salt ngẫu nhiên riêng cho từng bản ghi không?
-12. Đâu là khác biệt giữa **định dạng yếu**, **mật khẩu dễ đoán** và **luồng đăng nhập thiếu bảo vệ**?
+1. Why are 32 hex characters insufficient to identify a record as MD5?
+2. What does the salt in LDAP `{SSHA}` help with, and why does it still not replace a cost-based password KDF?
+3. What is the difference between `SHA512(password)` and a Unix `$6$...` string?
+4. Why does bcrypt `$2b$` with an overly low cost still require upgrading?
+5. Which fields in an Argon2id PHC string must be verified before concluding a record is properly configured?
+6. Why must regex-based scheme hints never act as the direct verifier selector on login requests?
+7. If an application has only 32 hex characters and zero provenance metadata, what safe options exist?
+8. Why does raising cost leave a previously stolen DB copy unchanged?
+9. When moving to Argon2id, why retain verification support for approved legacy bcrypt/scrypt/PBKDF2 records?
+10. Why is "try a weaker verifier when the strong verifier fails" dangerous?
+11. Does a static salt achieve the same security as a unique random salt per record?
+12. What distinguishes a **weak format**, a **guessable password**, and an **unprotected login flow**?
 
-**Ghi nhớ:** nhận diện định dạng hash yếu là công việc kết hợp **bằng chứng về nguồn dữ liệu, parser đáng tin, salt, chi phí KDF, phiên bản và hành vi ứng dụng**. Prefix và độ dài chuỗi chỉ là tín hiệu ban đầu, không phải bằng chứng tuyệt đối. Khi có scheme lỗi thời, hãy xây dựng đường di trú rõ ràng: **verify legacy an toàn → hash mới từ mật khẩu hợp lệ với salt và cost phù hợp**, hoặc đặt lại mật khẩu nếu không thể xác minh; đồng thời bảo vệ dữ liệu credential và luồng đăng nhập bằng nhiều lớp.
+**Key takeaway:** identifying weak hash formats combines **data provenance evidence, trusted parsers, salt inspection, KDF cost, version checks, and application behavior**. Prefixes and string lengths are merely initial clues, never absolute proof. When deprecated schemes are present, establish a clear migration path: **safe legacy verification → new hash from valid password with proper salt and cost**, or password reset when verification is impossible—while protecting credential stores and the login flow across multiple layers.

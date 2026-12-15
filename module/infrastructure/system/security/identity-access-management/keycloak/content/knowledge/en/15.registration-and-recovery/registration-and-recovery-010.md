@@ -1,299 +1,299 @@
-# Kiểm thử khi email không tới hoặc nhà cung cấp thư lỗi
+# Testing When Emails Do Not Arrive or Mail Providers Fail
 
-Trong luồng đăng ký và khôi phục tài khoản, email là một phần của đường đi bảo mật. Một thư xác minh không tới có thể khiến người dùng mới bị kẹt. Một thư đặt lại mật khẩu đến trễ có thể chứa liên kết đã hết hạn. Một sự cố SMTP còn có thể vô tình làm lộ tài khoản nào tồn tại nếu giao diện phản hồi khác nhau giữa người dùng có thật và địa chỉ không đăng ký.
+In registration and account recovery flows, email is part of the security path. A missing verification email can trap new users. A delayed password-reset email may carry an already-expired link. An SMTP outage can even accidentally disclose which accounts exist if UI feedback differs between real users and unregistered addresses.
 
-Bài học này thuộc chương **Đăng ký và khôi phục** của `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Mục tiêu là thiết kế cách kiểm thử xuyên suốt từ yêu cầu tại Keycloak, việc bàn giao thư cho SMTP, xử lý ở nhà cung cấp đến action của người dùng. Nội dung áp dụng cho hệ thống danh tính dùng chung, không phụ thuộc Java, Spring hay công nghệ của ứng dụng nghiệp vụ.
+This lesson belongs to the **Registration and Recovery** chapter of `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. The goal is designing end-to-end tests from the Keycloak request, through SMTP handoff and provider handling, down to the user's action. Content applies to shared identity systems and is independent of Java, Spring, or business application stacks.
 
-Sau bài học, người học có thể xây một ma trận lỗi có thể tái hiện, chọn bằng chứng đúng cho từng lớp và xác định hành vi an toàn khi hạ tầng thư không hoạt động.
+After this lesson, learners can build a reproducible failure matrix, choose accurate evidence per layer, and define safe behavior when mail infrastructure fails.
 
-## 1. “Gửi thành công” là thành công ở lớp nào?
+## 1. "Sent successfully" means success at which layer?
 
-Hãy tách chuỗi gửi thư thành các mốc độc lập:
+Break the mail delivery chain into independent milestones:
 
 ```mermaid
 flowchart LR
-    A[Người dùng yêu cầu action] --> B[Keycloak xử lý và tạo thư]
-    B --> C[SMTP tiếp nhận thông điệp]
-    C --> D[Nhà cung cấp chuyển phát]
-    D --> E[Hệ thống thư nhận tiếp nhận]
-    E --> F[Thư hiện trong hộp thư hoặc thư mục khác]
-    F --> G[Người dùng mở liên kết]
-    G --> H[Keycloak xác thực liên kết và hoàn thành action]
+    A[User requests action] --> B[Keycloak processes and builds email]
+    B --> C[SMTP accepts message]
+    C --> D[Provider dispatches mail]
+    D --> E[Recipient mail system accepts]
+    E --> F[Message lands in inbox or another folder]
+    F --> G[User opens link]
+    G --> H[Keycloak validates link and completes action]
 ```
 
-Các mốc có ý nghĩa khác nhau:
+Milestones carry distinct meanings:
 
-| Bằng chứng | Có thể kết luận | Chưa thể kết luận |
+| Evidence | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Trang web trả phản hồi bình thường | Yêu cầu giao diện đã được xử lý theo luồng đó | Thư chắc chắn đã đến người dùng |
-| SMTP trả mã chấp nhận sau dữ liệu thư | SMTP nhận trách nhiệm xử lý tiếp | Thư đã vào Inbox |
-| Provider báo chuyển phát | Provider ghi nhận kết quả tại lớp mà họ định nghĩa | Người dùng nhìn thấy hoặc đọc thư |
-| Người dùng mở trang chứa action | Trình duyệt đã tới đường dẫn | Action đã hoàn thành hợp lệ |
-| Trạng thái tài khoản thay đổi đúng | Điều kiện nghiệp vụ của action đã đạt | Mọi phiên hoặc credential khác đều đã được xử lý theo mong muốn |
+| Webpage returns normal response | UI request processed along that path | Mail definitely reached the user |
+| SMTP returns acceptance code after data | SMTP accepted responsibility for further processing | Mail landed in Inbox |
+| Provider reports delivery | Provider recorded outcome at its defined layer | User saw or read the message |
+| User opens action page | Browser reached the path | Action completed validly |
+| Account state updates accurately | Business conditions of action achieved | All other sessions or credentials were handled as desired |
 
-Theo SMTP, phản hồi chấp nhận sau phần dữ liệu là việc nhận trách nhiệm chuyển tiếp hoặc phát thư. Nó không bảo đảm thư nằm trong Inbox; lỗi sau khi tiếp nhận có thể được báo theo cơ chế khác. [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html#section-6.1).
+Under SMTP, an acceptance reply after the message data transfers responsibility for forwarding or delivering the mail. It does not guarantee Inbox placement; post-acceptance failures may be reported via separate mechanisms. [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html#section-6.1).
 
-Vì vậy, một ca kiểm thử chỉ bấm gửi rồi nhìn thông báo màu xanh là chưa đủ. Mỗi ca phải nói rõ đang kiểm tra mốc nào và lấy bằng chứng từ đâu.
+Therefore, a test case that merely clicks send and sees a green banner is insufficient. Every test must state which milestone it checks and where evidence comes from.
 
-## 2. Chuẩn bị môi trường kiểm thử có kiểm soát
+## 2. Prepare a controlled test environment
 
-### 2.1. Hai lớp kiểm thử bổ sung cho nhau
+### 2.1. Two complementary testing layers
 
-**Lớp tích hợp SMTP nội bộ** dùng một SMTP sink hoặc mail catcher để giữ thư trong môi trường thử nghiệm. Lớp này thuận tiện để kiểm tra nội dung, liên kết, lỗi SMTP và trạng thái Keycloak mà không gửi thư tới người thật.
+**Internal SMTP integration layer** uses an SMTP sink or mail catcher to trap emails within the test environment. This layer conveniently checks content, links, SMTP errors, and Keycloak states without sending mail to real people.
 
-**Lớp chuyển phát thực tế** dùng nhà cung cấp thử nghiệm, sandbox hoặc tập hộp thư do nhóm kiểm thử quản lý. Lớp này kiểm tra các yếu tố mà SMTP sink không mô phỏng đầy đủ: quyền gửi theo domain, chính sách provider, xử lý spam, suppression, bounce và độ trễ đến hệ thống nhận.
+**Real delivery layer** uses a test provider, sandbox, or team-controlled mailboxes. This layer tests factors an SMTP sink cannot fully simulate: domain sending permissions, provider policies, spam handling, suppression lists, bounces, and latency to recipient systems.
 
-Mail catcher không phải bằng chứng về khả năng vào Inbox trên Internet. Ngược lại, gửi thử thành công đến một hộp thư duy nhất cũng không bao phủ lỗi giao thức SMTP, quá tải hoặc đường đi qua mọi node Keycloak.
+A mail catcher is not proof of Internet Inbox deliverability. Conversely, one successful test send to a single mailbox does not cover SMTP protocol failures, overload, or paths across every Keycloak node.
 
-### 2.2. Bộ dữ liệu tối thiểu
+### 2.2. Minimum test dataset
 
-Chuẩn bị các trường hợp độc lập:
+Prepare independent cases:
 
-- Tài khoản có email chưa xác minh để thử luồng xác minh.
-- Tài khoản cục bộ có email hợp lệ để thử khôi phục mật khẩu.
-- Địa chỉ không thuộc tài khoản nào để kiểm tra khả năng dò tài khoản.
-- Tài khoản không có email hoặc có cấu hình không đủ điều kiện cho luồng đang thử.
-- Tài khoản qua IdP bên ngoài để xác định đúng nơi quản lý credential.
-- Hộp thư do nhóm kiểm thử sở hữu để nhận thư chậm, thư trùng hoặc bounce.
-- Hai realm hoặc tenant thử nghiệm nếu sản phẩm có nhiều phạm vi cấu hình.
+- Account with unverified email to test verification flows.
+- Local account with valid email to test password recovery.
+- Address belonging to no account to test account enumeration.
+- Account missing email or ineligible for the tested flow.
+- External-IdP account to verify where credentials are managed.
+- Team-owned mailboxes to observe delayed, duplicate, or bounced mail.
+- Two test realms or tenants if the product supports multiple configuration scopes.
 
-Không dùng địa chỉ ngẫu nhiên trên domain của người khác. Với dữ liệu hoàn toàn nội bộ, có thể dùng domain thử nghiệm như `example.test` trong SMTP sink. Với kiểm thử chuyển phát thật, dùng domain và hộp thư mà tổ chức kiểm soát.
+Never use random addresses on third-party domains. For strictly internal tests, use test domains such as `example.test` with an SMTP sink. For real delivery tests, use domains and mailboxes controlled by the organization.
 
-Mỗi ca nên có mã riêng và dấu thời gian. Nếu dùng cùng một hộp thư cho nhiều ca, phải có cách nhận diện thư thuộc ca nào; không lấy “thư mới nhất” khi các bài kiểm thử chạy đồng thời.
+Give every test case a unique ID and timestamp. If sharing one mailbox across tests, uniquely tag messages per case; never grab "the latest email" when tests run concurrently.
 
-### 2.3. Cô lập lỗi thử nghiệm
+### 2.3. Isolate test fault injection
 
-SMTP sink, giao diện xem thư và thông tin xác thực thử nghiệm chỉ nên có phạm vi truy cập cần thiết. Các liên kết trong thư có thể thực hiện thao tác tài khoản, dù tài khoản chỉ dùng để thử.
+SMTP sinks, mail-viewer UIs, and test credentials should restrict access strictly as needed. Email links can modify account state, even for test accounts.
 
-Chèn lỗi trên realm và đường kết nối đã xác định. Không đổi DNS, chặn mạng hoặc sửa chứng chỉ của hạ tầng dùng chung chỉ để thử một ca. Một ca lỗi có giá trị khi có thể bật, tắt và khôi phục rõ ràng.
+Inject faults on designated realms and connection paths only. Never alter shared DNS, block shared networks, or replace shared infrastructure certificates just to test one case. A fault test is valuable when it can be cleanly enabled, disabled, and restored.
 
-## 3. Ghi lại cấu hình trước khi tạo lỗi
+## 3. Record configuration before injecting faults
 
-Trong Keycloak, SMTP được cấu hình theo realm tại **Realm settings → Email**. Các nhóm thông tin cần đối chiếu gồm địa chỉ gửi, SMTP host/port, cơ chế mã hóa và xác thực. `From`, `Reply-To` và `Envelope From` có vai trò khác nhau; không nên coi chúng là một địa chỉ duy nhất. [Cấu hình email cho realm](https://www.keycloak.org/docs/latest/server_admin/#_email).
+In Keycloak, SMTP is configured per realm under **Realm settings → Email**. Settings to cross-check include sender addresses, SMTP host/port, encryption mechanism, and authentication. `From`, `Reply-To`, and `Envelope From` serve different roles; do not treat them as a single address. [Realm email configuration](https://www.keycloak.org/docs/latest/server_admin/#_email).
 
-Bảng kiểm kê nên có:
+An inventory table should capture:
 
-| Nhóm | Nội dung cần biết |
+| Group | Details to record |
 |---|---|
-| Danh tính gửi | Header From, tên hiển thị, Reply-To, envelope sender và domain được phép gửi |
-| Kết nối | Host, port, đường mạng, DNS, proxy/relay nếu có |
-| Mã hóa | TLS trực tiếp hay STARTTLS, trust chain và hostname chứng chỉ |
-| Xác thực | Cơ chế được provider hỗ trợ, nơi quản lý secret và thời điểm xoay vòng |
-| Liên kết | Public hostname, scheme HTTPS, realm và client redirect liên quan |
-| Thời gian | Thời hạn action token, phiên xác thực và mức độ trễ thư có thể chấp nhận |
-| Giao diện | Email theme, ngôn ngữ, bản HTML và bản văn bản |
-| Hạ tầng | Node Keycloak, phiên bản triển khai, cấu hình mạng và nguồn secret |
-| Provider | Hạn mức, trạng thái sandbox, danh sách chặn hoặc suppression, cách tra cứu sự kiện |
+| Sender identity | From header, display name, Reply-To, envelope sender, and permitted sending domains |
+| Connectivity | Host, port, network path, DNS, proxy/relay if present |
+| Encryption | Implicit TLS vs. STARTTLS, trust chain, and certificate hostname |
+| Authentication | Provider-supported mechanism, secret location, and rotation schedule |
+| Links | Public hostname, HTTPS scheme, realm, and related client redirects |
+| Timing | Action token lifespans, auth session timeouts, and acceptable mail latency |
+| UI/Templates | Email theme, locales, HTML and plain-text variants |
+| Infrastructure | Keycloak nodes, deployed version, network config, and secret source |
+| Provider | Quotas, sandbox status, block/suppression lists, and event lookup methods |
 
-Không ghi mật khẩu SMTP hoặc client secret vào bảng kiểm kê. Lưu tên tham chiếu đến kho secret và thông tin phiên bản cần thiết để điều tra.
+Never record SMTP passwords or client secrets in inventory tables. Record secret-store reference names and version info needed for investigation.
 
-Chức năng **Test connection** có ích để kiểm tra bước kết nối/gửi thử theo cấu hình hiện tại, nhưng không thay cho việc đi qua luồng xác minh hoặc khôi phục thật. Thư thử có thể khác người nhận, template và đường dẫn action so với thư nghiệp vụ.
+The **Test connection** button helps verify basic connectivity/test sending under current settings, yet does not replace executing real verification or recovery flows. Test emails can differ in recipients, templates, and action links from business emails.
 
-## 4. Xác định bằng chứng và tiêu chí đạt
+## 4. Define evidence and pass criteria
 
-Với mỗi ca, chuẩn bị bốn nhóm quan sát:
+For each test case, prepare four observation groups:
 
-1. **Giao diện và HTTP:** người dùng thấy gì, chờ bao lâu, có nút gửi lại hay bị mắc vòng lặp không?
-2. **Keycloak:** có lỗi xử lý, lỗi template hoặc lỗi SMTP nào; action và trạng thái tài khoản sau yêu cầu là gì?
-3. **Hệ thống thư:** có giao dịch SMTP, message ID hoặc sự kiện provider phù hợp không?
-4. **Kết quả cuối:** người dùng có thể hoàn thành đúng action, đúng tài khoản và trong thời hạn cho phép không?
+1. **UI and HTTP:** what does the user see, how long do they wait, is there a resend button, or do they hit a loop?
+2. **Keycloak:** are there processing errors, template errors, or SMTP errors; what are the action and account states afterward?
+3. **Mail system:** are there matching SMTP transactions, message IDs, or provider events?
+4. **End result:** can the user finish the right action on the right account within the allowed window?
 
-Một ca lỗi SMTP chỉ đạt khi cả khả năng vận hành và trạng thái bảo mật đều đúng. Ví dụ, kết nối bị từ chối cần tạo bằng chứng chẩn đoán đủ dùng, nhưng không được làm email tự chuyển sang trạng thái đã xác minh.
+An SMTP fault test passes only when both operational handling and security state are accurate. For instance, a refused connection should produce usable diagnostic evidence without flipping email verification to true.
 
-Đặt ngưỡng theo thiết kế của hệ thống, chẳng hạn thời gian phản hồi tối đa của yêu cầu và thời gian chờ thư trong môi trường thử nghiệm. Các con số phải là tiêu chí do nhóm chọn, không phải giá trị mặc định được suy đoán của Keycloak.
+Set thresholds per system design, such as max request latency and mail wait timeouts in test environments. Numbers must be team-selected criteria, not guessed Keycloak defaults.
 
-Không dùng một lệnh chờ cố định rồi kết luận thư không tới. Khi có thể, chờ theo điều kiện với hạn chót, ghi rõ đã quan sát được mốc nào và mốc nào chưa xuất hiện.
+Never rely on a fixed sleep command and declare mail missing. Poll conditionally up to a deadline where possible, recording which milestones appeared and which did not.
 
-## 5. Ma trận lỗi cần bao phủ
+## 5. Failure matrix to cover
 
-| Lỗi được tạo | Dấu hiệu dự kiến | Điều cần xác minh |
+| Injected fault | Expected symptom | What to verify |
 |---|---|---|
-| Host SMTP không phân giải được | Lỗi DNS ở phía gửi | Phản hồi có giới hạn thời gian; có dấu vết chẩn đoán |
-| Kết nối bị từ chối | Không mở được kết nối TCP | Không báo hoàn tất action; không treo yêu cầu vô hạn |
-| Kết nối không trả lời | Chờ đến timeout | Timeout phù hợp và tài nguyên được thu hồi |
-| TLS sai hostname hoặc không tin cậy | Handshake thất bại | Không tự bỏ kiểm tra chứng chỉ để tiếp tục |
-| Cấu hình nhầm TLS trực tiếp/STARTTLS | Lỗi giao thức hoặc handshake | Phát hiện được nguyên nhân và sửa đúng chế độ |
-| SMTP credential sai hoặc hết hiệu lực | Xác thực SMTP thất bại | Không lộ secret trong log hoặc giao diện |
-| Provider từ chối người gửi | SMTP từ chối theo chính sách | Không nhầm thành lỗi mật khẩu của người dùng |
-| Provider trả lỗi tạm thời | Phản hồi lớp `4xx` | Xác định ai chịu trách nhiệm retry và retry có giới hạn |
-| Provider trả lỗi lâu dài | Phản hồi lớp `5xx` | Không gửi lại mù quáng cùng yêu cầu sai |
-| Kết nối đứt sau khi gửi dữ liệu | Kết quả bàn giao có thể không chắc chắn | Có khả năng thư trùng; trạng thái tài khoản vẫn an toàn |
-| Provider chấp nhận rồi bounce | Keycloak có thể đã thấy SMTP thành công | Theo dõi được lỗi sau bàn giao |
-| Provider suppression | Không có thư đến dù yêu cầu hợp lệ | Tra cứu được nguyên nhân ở provider |
-| Thư bị cách ly hoặc vào Spam | Không thấy trong Inbox | Phân biệt được với lỗi Keycloak không gửi |
-| Thư đến sau thời hạn liên kết | Email có mặt nhưng action thất bại | Hướng dẫn lấy liên kết mới, không kéo dài hiệu lực ngoài chính sách |
-| Provider quá hạn mức | Từ chối hoặc trì hoãn theo cơ chế provider | Không gây bão retry hoặc làm nghẽn đăng nhập |
-| Email theme lỗi | Không tạo được thư đúng | Phân biệt lỗi template với lỗi SMTP |
-| Hostname công khai sai | Thư tới nhưng liên kết không truy cập được | Link trỏ đúng miền, HTTPS và đường đi reverse proxy |
+| Unresolvable SMTP host | Outbound DNS failure | Response times out cleanly; diagnostics logged |
+| Connection refused | TCP connection fails | Does not report action complete; request does not hang indefinitely |
+| Unresponsive connection | Waits until timeout | Appropriate timeout and resources reclaimed |
+| TLS hostname mismatch or untrusted cert | Handshake fails | Never disables certificate checks to continue |
+| Implicit TLS / STARTTLS mismatch | Protocol or handshake error | Cause identifiable and fixed to right mode |
+| Wrong or expired SMTP credential | SMTP auth fails | Secret never leaks in logs or UI |
+| Provider rejects sender | Policy-based SMTP rejection | Not confused with user password error |
+| Provider returns transient error | `4xx` response class | Clarifies who handles retries and bounds retries |
+| Provider returns permanent error | `5xx` response class | Does not blindly resend identical broken requests |
+| Connection drops after DATA | Delivery outcome uncertain | Duplicate mail possible; account state stays safe |
+| Provider accepts then bounces | Keycloak may see SMTP success | Post-handoff failure remains observable |
+| Provider suppression | No mail arrives despite valid request | Cause discoverable via provider logs |
+| Quarantined or Spam-filtered | Missing from Inbox | Distinguished from Keycloak failing to send |
+| Mail arrives after link expires | Email present yet action fails | Guides user to fresh link; never extends expiry outside policy |
+| Provider quota exceeded | Throttled or rejected by provider | Avoids retry storms or stalling login flows |
+| Broken email template | Fails to build proper mail | Distinguishes template bugs from SMTP faults |
+| Wrong public hostname | Mail arrives yet link unreachable | Links use right domain, HTTPS, and reverse-proxy path |
 
-Trong SMTP, lớp `4xx` biểu thị lỗi tạm thời và lớp `5xx` biểu thị lỗi lâu dài đối với yêu cầu đó. Tuy nhiên, ý nghĩa này không tự tạo ra cơ chế retry trong mọi thành phần. Cần xác định hệ thống nào còn giữ trách nhiệm xử lý thông điệp. [Mã phản hồi SMTP trong RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.2.1).
+In SMTP, `4xx` codes indicate transient errors and `5xx` codes indicate permanent errors for that attempt. However, those meanings do not automatically create retry logic in every component. Clarify which system still holds responsibility for the message. [SMTP reply codes in RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.2.1).
 
-## 6. Quy trình kiểm thử từng bước
+## 6. Step-by-step testing workflow
 
-### 6.1. Ca nền: gửi và hoàn tất bình thường
+### 6.1. Baseline case: normal send and completion
 
-Trước khi tạo lỗi, cần có ca nền thành công:
+Before injecting faults, establish a passing baseline:
 
-1. Đặt tài khoản về trạng thái đầu vào đã biết.
-2. Bắt đầu luồng bằng điểm vào được hỗ trợ của ứng dụng hoặc Keycloak.
-3. Ghi nhận phản hồi và thời điểm bắt đầu.
-4. Tìm đúng thư theo tài khoản, ca thử và thời gian.
-5. Kiểm tra người nhận, tiêu đề, ngôn ngữ, nội dung HTML/văn bản và liên kết.
-6. Mở liên kết bằng ngữ cảnh trình duyệt mà ca thử quy định.
-7. Hoàn thành action và kiểm tra trạng thái tài khoản.
-8. Thử lại liên kết sau khi hoàn tất theo chính sách dùng một lần của action đang kiểm tra.
+1. Reset test account to a known starting state.
+2. Start the flow via a supported application or Keycloak entry point.
+3. Record response and start timestamp.
+4. Locate the exact message by account, test ID, and time.
+5. Check recipient, subject, locale, HTML/plain-text body, and link.
+6. Open the link using the browser context specified by the test.
+7. Complete the action and verify account state.
+8. Retry the link after completion per single-use policy of the tested action.
 
-Ca nền thất bại thì chưa nên kết luận các ca tạo lỗi hoạt động đúng. Ví dụ, mọi trường hợp đều không nhận thư có thể do SMTP host sai từ đầu, không phải do từng lỗi được chèn.
+If the baseline fails, do not conclude fault-injection cases work. For example, all cases failing to receive mail might simply mean a wrong SMTP host from the start, not the fault you injected.
 
-### 6.2. Ca từ chối SMTP có thể tái hiện
+### 6.2. Reproducible SMTP rejection cases
 
-Một SMTP sink hỗ trợ tạo lỗi giúp ca thử có tính xác định. Mailpit cung cấp chức năng Chaos để trả lỗi ở các giai đoạn SMTP và có thể cấu hình xác suất lỗi. [Tài liệu Chaos của Mailpit](https://mailpit.axllent.org/docs/integration/chaos/).
+A fault-injecting SMTP sink makes tests deterministic. Mailpit offers a Chaos feature to return errors at specific SMTP stages with configurable probability. [Mailpit Chaos docs](https://mailpit.axllent.org/docs/integration/chaos/).
 
-Ví dụ tùy chọn sau dùng cho tiến trình Mailpit trong môi trường thử nghiệm:
+Example flag for a test Mailpit instance:
 
 ```text
 --chaos-triggers Sender:451:100
 ```
 
-Ví dụ có nghĩa là tạo lỗi `451` ở giai đoạn sender với xác suất 100%. Đây là tùy chọn của Mailpit, không phải cấu hình của Keycloak. Dùng lỗi xác định trước khi thử lỗi ngẫu nhiên để tránh bài kiểm thử lúc đạt, lúc trượt mà không có lời giải thích.
+This injects a `451` error at the sender stage with 100% probability. It is a Mailpit flag, not a Keycloak setting. Test deterministic failures before random ones so tests do not flake without explanation.
 
-Sau khi bật lỗi:
+After enabling the fault:
 
-1. Gửi một yêu cầu xác minh hoặc khôi phục.
-2. Quan sát SMTP sink xác nhận lỗi đã thực sự được kích hoạt.
-3. Kiểm tra phản hồi người dùng và lỗi phía Keycloak.
-4. Xác minh tài khoản chưa hoàn thành action.
-5. Tắt lỗi và bắt đầu yêu cầu hợp lệ mới.
-6. Kiểm tra đường hồi phục và số lượng thư nhận được.
+1. Submit a verification or recovery request.
+2. Check the SMTP sink to confirm the fault actually triggered.
+3. Inspect user-facing feedback and Keycloak-side errors.
+4. Verify the account did not complete the action.
+5. Disable the fault and start a fresh valid request.
+6. Verify recovery path and total emails received.
 
-Nếu chỉ ngắt kết nối mạng mà không chứng minh lỗi đã chạm đúng đường gửi thư, bài kiểm thử có thể đang kiểm tra nhầm thành phần.
+Simply cutting network connectivity without proving traffic hit the mail-sending path risks testing the wrong component.
 
-### 6.3. Ca timeout sau dữ liệu: có thể đã gửi hay chưa?
+### 6.3. Timeout after DATA: sent or not?
 
-Đây là một ca dễ bỏ sót. SMTP server có thể đã nhận thông điệp nhưng phản hồi cuối bị mất trước khi phía gửi nhận được. Phía gửi thấy timeout, còn người dùng vẫn có thể nhận thư.
+This is an easily missed edge case. The SMTP server may have received the message while the final acknowledgment dropped before reaching the sender. The sender sees a timeout, yet the user may still receive the email.
 
-Khi thử ca này, cần kiểm tra cả hai phía:
+When testing this, inspect both sides:
 
-- SMTP sink hoặc relay có lưu thông điệp không?
-- Keycloak ghi nhận lỗi hay thành công?
-- Người dùng bấm gửi lại tạo thêm bao nhiêu thư?
-- Nếu có nhiều liên kết, trạng thái tài khoản và kết quả sử dụng từng liên kết có đúng chính sách không?
+- Did the SMTP sink or relay store the message?
+- Did Keycloak log an error or success?
+- How many extra emails does clicking resend generate?
+- With multiple links, do account state and link validity follow policy?
 
-Không thể bảo đảm “chỉ có một email” bằng việc nhìn một phản hồi HTTP. Thiết kế cần chịu được thư trùng mà không tạo ra nhiều lần thay đổi mật khẩu ngoài ý muốn hoặc cho phép dùng lại action đã hoàn thành.
+You cannot guarantee "exactly one email" solely from inspecting one HTTP response. Designs must tolerate duplicate emails without causing unintended repeated password changes or allowing replay of completed actions.
 
-### 6.4. Ca nhận thư nhưng liên kết hết hạn
+### 6.4. Mail received after link expiration
 
-Dùng thời hạn thử nghiệm ngắn đã được ghi rõ, giữ lại thư và chỉ mở sau hạn. Không cần thay đổi đồng hồ của cả cụm để mô phỏng sự chậm trễ này.
+Configure an explicit short test lifespan, hold the message, and open it only after expiration. You do not need to alter cluster-wide clocks to simulate delivery delay.
 
-Kết quả mong muốn:
+Expected outcomes:
 
-- Liên kết hết hạn không thực hiện action.
-- Thông báo đủ rõ để người dùng biết cần lấy liên kết mới.
-- Gửi lại được áp dụng theo giới hạn và chính sách.
-- Không có thao tác tự đánh dấu email đã xác minh hoặc đặt mật khẩu chỉ để vượt qua lỗi.
+- Expired link does not execute the action.
+- Feedback clearly tells the user to request a new link.
+- Resending respects limits and policies.
+- No automatic marking of email as verified or setting passwords just to bypass the error.
 
-Đồng hồ hệ thống vẫn cần được đồng bộ để ca thử có ý nghĩa. Khi điều tra một link “vừa tới đã hết hạn”, đối chiếu thời điểm tạo, thời điểm provider tiếp nhận, thời điểm nhận thư và thời điểm sử dụng.
+System clocks must still be synchronized for tests to remain meaningful. When investigating a link "expired upon arrival," compare creation time, provider acceptance time, delivery time, and click time.
 
-### 6.5. Ca SMTP thành công nhưng không tới hộp thư
+### 6.5. SMTP succeeds yet mail never reaches mailbox
 
-Với provider thử nghiệm, mô phỏng hoặc sử dụng cơ chế sandbox được nhà cung cấp hỗ trợ để tạo bounce, suppression hoặc trì hoãn. Không tạo danh sách người nhận sai ngoài phạm vi kiểm soát.
+With a test provider, simulate or use provider-supported sandbox features for bounces, suppressions, or delays. Never send to real uninvolved recipient addresses.
 
-Thu thập message ID hoặc mã liên quan nếu hệ thống cung cấp. Đối chiếu sự kiện provider với thư và yêu cầu đang kiểm tra. Một trạng thái “delivered” phải được hiểu theo định nghĩa của provider; không coi đó là bằng chứng người dùng đã đọc thư.
+Collect message IDs or related tracking codes if available. Match provider events against the tested message and request. A "delivered" status must be interpreted per the provider's definition; never treat it as proof the user read the email.
 
-Kiểm tra cả miền gửi, SPF/DKIM/DMARC theo kiến trúc email của tổ chức và kết quả xác thực tại hệ thống nhận. Nếu SMTP sink nhận bình thường nhưng thư qua provider bị cách ly, tiếp tục điều tra ở lớp chuyển phát thay vì thay đổi authentication flow không liên quan.
+Check sending domains, SPF/DKIM/DMARC per organizational mail architecture, and auth results at the receiving system. If the SMTP sink receives mail fine while provider-routed mail lands in quarantine, investigate the delivery layer instead of tweaking unrelated authentication flows.
 
-## 7. Retry, gửi lại và phục hồi sau sự cố
+## 7. Retries, resending, and outage recovery
 
-### 7.1. Đừng giả định Keycloak là hàng đợi thư bền vững
+### 7.1. Do not assume Keycloak is a durable mail queue
 
-Việc cấu hình SMTP không đồng nghĩa mọi yêu cầu thất bại được lưu lại và tự gửi sau khi provider hoạt động trở lại. Hành vi phụ thuộc phiên bản, thành phần gửi thư và hạ tầng relay đang dùng. Phải kiểm tra bằng quan sát thực tế hoặc tài liệu của triển khai.
+Configuring SMTP does not mean failed requests are automatically queued and sent once the provider returns. Behavior depends on version, mail component, and relay infrastructure. Verify through observation or deployment documentation.
 
-Nếu kiến trúc có relay hoặc queue bền vững, hãy phân biệt:
+When architectures include durable relays or queues, distinguish:
 
-- Lỗi **trước khi bàn giao thành công**: phía gọi hoặc quy trình gửi lại còn phải quyết định bước tiếp theo.
-- Lỗi **sau khi relay đã tiếp nhận**: relay có thể giữ và thử chuyển phát theo chính sách của nó.
-- Kết quả **không chắc chắn** do mất phản hồi: có thể xuất hiện thư trùng nếu bên gửi thử lại.
+- Failure **before successful handoff**: caller or resend flow must still decide next steps.
+- Failure **after relay acceptance**: relay may retain and retry delivery per its policy.
+- **Ambiguous** outcome from dropped responses: duplicates may occur if the caller retries.
 
-Một cơ chế retry thêm vào hệ thống cần có thời hạn, giới hạn số lần, khoảng chờ tăng dần và cách dừng khi lỗi không còn phù hợp để thử lại. Không để yêu cầu đặt lại mật khẩu cũ nằm trong hàng đợi hàng giờ rồi liên tục phát thư hết hạn khi dịch vụ hồi phục.
+Any custom retry layer needs expiration bounds, max retry counts, exponential backoff, and stop conditions when errors become non-retryable. Never let stale password-reset requests sit in queues for hours only to blast expired links upon recovery.
 
-### 7.2. Gửi lại không chỉ là thêm một nút
+### 7.2. Resending is more than adding a button
 
-Kiểm tra ít nhất các hành vi:
+Test at minimum:
 
-| Hành vi | Câu hỏi kiểm thử |
+| Behavior | Test question |
 |---|---|
-| Bấm nhiều lần nhanh | Có giới hạn phù hợp và tránh làm ngập hộp thư không? |
-| Mở hai tab | Có tạo trạng thái lệch hoặc nhiều thông báo mâu thuẫn không? |
-| Gửi lại sau lỗi tạm thời | Người dùng có thể thử lại mà không cần thao tác quản trị không? |
-| Thư cũ đến sau thư mới | Người dùng có hiểu và lấy được link còn hợp lệ không? |
-| Dùng link cũ sau khi đã hoàn tất | Có bị từ chối theo chính sách của action không? |
-| Provider vừa hồi phục | Có bùng phát lượng gửi hoặc làm nghẽn Keycloak không? |
+| Rapid repeated clicks | Properly throttled to avoid mailbox flooding? |
+| Two open tabs | Creates conflicting state or contradictory notices? |
+| Resend after transient failure | Can user retry without admin intervention? |
+| Old email arrives after new email | Can user tell which link remains valid? |
+| Using old link after completion | Rejected per action policy? |
+| Provider just recovered | Causes send spike or chokes Keycloak? |
 
-Không mặc định gửi lại sẽ vô hiệu ngay mọi liên kết trước đó. Hành vi phụ thuộc loại action và phiên bản; cần kiểm tra trực tiếp các tổ hợp link cũ, link mới, trước và sau khi hoàn tất.
+Never assume resending instantly invalidates all prior links. Behavior varies by action type and version; test combinations of old links, new links, before and after completion directly.
 
-### 7.3. Phục hồi và chuyển provider
+### 7.3. Failover and switching providers
 
-Nếu có phương án chuyển sang provider dự phòng, kiểm thử trước domain gửi, quyền SMTP, trust, secret, giới hạn và danh tính thư. Một host dự phòng truy cập được chưa chắc đã được phép gửi cùng địa chỉ From.
+If switching to a backup provider is part of continuity plans, pre-test sending domains, SMTP auth, TLS trust, secrets, quotas, and sender identity. A reachable backup host may not yet be authorized to send for the same `From` address.
 
-Trong cụm Keycloak, kiểm tra cấu hình và đường mạng từ mọi node liên quan. Chỉ một node lỗi DNS hoặc không truy cập được secret có thể tạo hiện tượng lúc gửi được, lúc không.
+Across a Keycloak cluster, check config and network reachability from every relevant node. Just one node failing DNS or missing secret access causes intermittent failures.
 
-Sau khi phục hồi, kiểm tra số thư tồn, lượng yêu cầu gửi lại, tỷ lệ action hoàn tất và dấu hiệu thư cũ hết hạn. Khôi phục kết nối SMTP chỉ là một mốc, chưa phải bằng chứng toàn bộ hành trình người dùng đã ổn định.
+After recovery, monitor backlog counts, resend volume, action completion rates, and expired-link errors. Restoring SMTP connectivity is only one milestone, not proof the entire user journey has stabilized.
 
-## 8. Kiểm tra bảo mật trong trạng thái lỗi
+## 8. Security checks under failure states
 
-### 8.1. Không để lỗi SMTP trở thành công cụ dò tài khoản
+### 8.1. Never let SMTP errors become an enumeration oracle
 
-Thực hiện cùng một tập ca với tài khoản tồn tại và không tồn tại. So sánh:
+Run identical test pairs against existing and non-existing accounts. Compare:
 
-- Nội dung thông báo và cấu trúc trang.
-- Mã trạng thái HTTP hoặc cách redirect.
-- Kích thước phản hồi nếu khác biệt rõ.
-- Phân bố thời gian phản hồi qua nhiều mẫu.
-- Hành vi khi provider hoạt động bình thường và khi SMTP thất bại.
+- Message wording and page structure.
+- HTTP status codes or redirect behavior.
+- Response sizes for noticeable differences.
+- Latency distributions across multiple samples.
+- Behavior when the provider is healthy versus when SMTP fails.
 
-Nếu tài khoản có thật gây lỗi gửi thư công khai còn tài khoản không tồn tại luôn nhận thông báo khác, kẻ tấn công có thể dùng sự cố SMTP để dò danh tính. OWASP khuyến nghị phản hồi nhất quán cho yêu cầu quên mật khẩu, kiểm soát thời gian phản hồi và chống gửi yêu cầu tự động quá mức. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+If real accounts trigger a public mail-failure message while non-existent accounts return a different notice, attackers can exploit SMTP outages to enumerate identities. OWASP advises consistent responses on forgot-password requests, timing controls, and rate limiting automated requests. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Một câu thông báo chung có thể là: “Nếu thông tin phù hợp với một tài khoản, hướng dẫn khôi phục sẽ được gửi.” Tuy nhiên, chỉ sửa câu chữ chưa xử lý hết khác biệt về HTTP, redirect hoặc thời gian. Cần đo hành vi của flow và theme đang triển khai, không suy ra từ giao diện mặc định.
+Generic wording might say: "If the information matches an account, recovery instructions will be sent." However, changing wording alone does not fix HTTP, redirect, or timing differences. Measure the deployed flow and theme rather than inferring from default UIs.
 
-Trang xác minh email sau khi người dùng đã được nhận diện có ngữ cảnh khác với biểu mẫu quên mật khẩu công khai. Đánh giá việc hiển thị địa chỉ và lỗi theo ngữ cảnh, thay vì dùng một mẫu thông báo cho mọi trường hợp.
+Email verification screens shown after a user is already identified have a different context from public forgot-password forms. Evaluate address masking and errors per context rather than applying one message template everywhere.
 
-### 8.2. Không thay đổi trạng thái bảo mật để che lỗi thư
+### 8.2. Never alter security state to hide mail errors
 
-Khi thư lỗi, không tự động:
+When mail fails, never automatically:
 
-- Đánh dấu email đã xác minh.
-- Gỡ required action bắt buộc.
-- Tắt yêu cầu xác minh cho toàn realm.
-- Gửi liên kết khôi phục sang một địa chỉ mới chưa được xác minh theo quy trình.
-- Cho phép hỗ trợ viên đặt mật khẩu rõ rồi gửi lại qua email hoặc chat.
+- Mark email as verified.
+- Remove mandatory required actions.
+- Disable verification requirements realm-wide.
+- Send recovery links to a new unverified address outside workflow rules.
+- Let support staff set plaintext passwords and send them via email or chat.
 
-Đường hỗ trợ cần có cơ chế chứng minh quyền sở hữu tài khoản và phân quyền phù hợp. Sự cố provider không làm giảm yêu cầu nhận diện đúng người.
+Support channels need account-ownership verification and proper role controls. Provider outages never lower the requirement to verify the right person.
 
-### 8.3. Liên kết thư là dữ liệu nhạy cảm
+### 8.3. Email links are sensitive data
 
-Kiểm tra HTTPS, hostname công khai và redirect về ứng dụng. Không đưa action token vào báo cáo lỗi, log truy cập thu thập rộng rãi, ảnh chụp màn hình hoặc ticket hỗ trợ.
+Verify HTTPS, public hostnames, and app redirects. Keep action tokens out of bug reports, broad access logs, screenshots, and support tickets.
 
-Nếu thư đi qua công cụ bảo vệ liên kết hoặc bộ quét tự động, kiểm tra hành vi mở link trước khi người dùng bấm. Không giả định mỗi lần truy cập URL tương ứng một người dùng thực. Việc một lần GET có ảnh hưởng đến trạng thái hay không phải được quan sát theo loại action và phiên bản đang dùng.
+If messages pass through link-protection tools or automated scanners, test link behavior before a human clicks. Never assume every URL hit equals a real user. Observe whether a single GET alters state according to your action type and version.
 
-Thử link bị sửa, hết hạn, dùng lại và dùng trong trình duyệt khác. Kết quả phải phù hợp với chính sách của flow; không đặt tiêu chí một cách máy móc rằng mọi action chỉ được mở trên trình duyệt ban đầu, vì nhiều hành trình khôi phục được thiết kế để có thể bắt đầu ở nơi khác.
+Test tampered, expired, reused, and cross-browser links. Results must match flow policy; do not mechanically require every action to open only in the original browser, as many recovery journeys are designed to work across devices.
 
-## 9. Quan sát vận hành và chỉ số đúng nghĩa
+## 9. Meaningful operational observability and metrics
 
-Một bộ chỉ số hữu ích có thể theo dõi:
+Useful metrics to track:
 
-| Chỉ số | Ý nghĩa | Giới hạn cần nhớ |
+| Metric | Meaning | Caveat to remember |
 |---|---|---|
-| Số yêu cầu gửi theo loại action | Nhu cầu xác minh/khôi phục | Có thể gồm yêu cầu lặp hoặc không đủ điều kiện |
-| Tỷ lệ bàn giao SMTP thành công | Sức khỏe đường gửi ban đầu | Không đo Inbox |
-| Độ trễ bàn giao SMTP | Ảnh hưởng lên yêu cầu và tài nguyên | Khác độ trễ chuyển phát |
-| Tỷ lệ bounce/suppression | Lỗi sau hoặc tại provider | Phụ thuộc dữ liệu mà provider cung cấp |
-| Số lần gửi lại trên một hành trình | Khả năng người dùng gặp khó khăn | Cần phân biệt lỗi thư với hành vi lạm dụng |
-| Tỷ lệ hoàn thành action | Kết quả cuối của hành trình | Không phải mọi người nhận thư đều muốn tiếp tục |
-| Lỗi link hết hạn | Độ trễ hoặc trải nghiệm sử dụng link | Có thể tăng vì người dùng chủ động mở thư cũ |
+| Send requests by action type | Verification/recovery demand | May include retries or ineligible requests |
+| SMTP handoff success rate | Health of initial outbound hop | Does not measure Inbox delivery |
+| SMTP handoff latency | Impact on requests and resources | Differs from end-to-end delivery latency |
+| Bounce/suppression rate | Failures at or downstream of provider | Depends on data the provider surfaces |
+| Resends per journey | Friction users encounter | Distinguish mail errors from abuse |
+| Action completion rate | Final journey outcome | Not every recipient chooses to finish |
+| Expired-link errors | Latency or link-usage friction | Can rise when users intentionally reopen old emails |
 
-Không dùng địa chỉ email, user ID hoặc action token làm nhãn metric có số lượng giá trị không giới hạn. Có thể dùng loại action, môi trường, realm hoặc nhóm provider ở mức độ phù hợp với quy mô và quyền riêng tư.
+Never use email addresses, user IDs, or action tokens as unbounded metric labels. Use action type, environment, realm, or provider group at a granularity suited to scale and privacy.
 
-Một mô hình bản ghi quan sát do hệ thống thiết kế thêm có thể là:
+An example custom observability record:
 
 ```json
 {
@@ -308,41 +308,41 @@ Một mô hình bản ghi quan sát do hệ thống thiết kế thêm có thể
 }
 ```
 
-Đây là schema minh họa, không phải định dạng log mặc định của Keycloak và không phải kết quả kiểm thử đã chạy. Nếu cần liên kết dữ liệu với một tài khoản, dùng cách tham chiếu có kiểm soát trong kho điều tra, không đưa toàn bộ dữ liệu định danh vào dashboard phổ biến.
+This is an illustrative schema, not Keycloak's default log format and not an actual test run output. If records must link to accounts, use controlled references in an investigation store rather than putting raw identifiers on wide dashboards.
 
-Thông báo sự cố gửi thư không nên phụ thuộc duy nhất vào chính hệ thống email đang lỗi. Kênh báo động vận hành cần có đường hoạt động độc lập theo thiết kế của tổ chức.
+Alerting for outbound mail outages must not depend solely on the failing email system itself. Operational alerting needs an independent delivery channel per organizational design.
 
-## 10. Cách khoanh vùng khi người dùng báo “không nhận được email”
+## 10. Narrowing down "email not received" reports
 
-Một quy trình điều tra ngắn:
+A short triage workflow:
 
-1. **Xác định hành trình:** xác minh email, quên mật khẩu, action do quản trị viên gửi hay thư thông báo? Ghi realm, thời điểm và địa chỉ đích theo quy trình hỗ trợ.
-2. **Kiểm tra điều kiện gửi:** tài khoản có thuộc luồng đó không, email hiện tại có đúng không, credential được quản lý ở Keycloak hay IdP?
-3. **Tìm bằng chứng phía Keycloak:** yêu cầu có tới không, lỗi xảy ra trước tạo thư, tại template hay tại SMTP?
-4. **Xác định bàn giao:** relay/provider có nhận đúng thông điệp không? Nếu chưa có bằng chứng, điều tra DNS, mạng, TLS và xác thực.
-5. **Tra cứu provider:** bounce, suppression, giới hạn, trì hoãn hoặc trạng thái nhận tại miền đích.
-6. **Kiểm tra hộp thư và link:** thư mục Spam/quarantine, quy tắc mailbox, thời điểm thư tới, hostname và hạn sử dụng.
-7. **Khôi phục có kiểm soát:** sửa nguyên nhân, hướng dẫn yêu cầu link mới theo chính sách và kiểm tra action cuối cùng.
+1. **Identify the journey:** email verification, forgot password, admin-sent action, or notification? Record realm, timestamp, and target address per support process.
+2. **Check send eligibility:** does the account belong to that flow, is the current email valid, and are credentials managed by Keycloak or an IdP?
+3. **Check Keycloak evidence:** did the request arrive, and did errors occur before mail building, in templates, or at SMTP?
+4. **Verify handoff:** did the relay/provider receive the exact message? If unproven, inspect DNS, network, TLS, and auth.
+5. **Query the provider:** check bounces, suppressions, throttling, delays, or destination domain status.
+6. **Inspect mailbox and link:** Spam/quarantine folders, mailbox rules, arrival timestamp, hostname, and lifespan.
+7. **Recover safely:** fix root cause, instruct requesting a fresh link per policy, and verify final action completion.
 
-Không yêu cầu người dùng gửi toàn bộ liên kết đặt lại mật khẩu để chứng minh thư đã đến. Dùng metadata không chứa token và quy trình hỗ trợ phù hợp.
+Never ask users to paste full password-reset links to prove an email arrived. Use token-free metadata and proper support workflows.
 
-Nếu chỉ một tenant hoặc realm gặp lỗi, ưu tiên kiểm tra phạm vi cấu hình, domain gửi, provider account và đường đi riêng của phạm vi đó. Nếu mọi realm đều lỗi cùng thời điểm, điều tra các phụ thuộc chung trước khi sửa từng flow.
+If only one tenant or realm fails, inspect that scope's config, sending domain, provider account, and dedicated path first. If every realm fails simultaneously, inspect shared dependencies before altering individual flows.
 
-## 11. Hồ sơ kiểm thử và tiêu chí kết thúc
+## 11. Test records and exit criteria
 
-Một hồ sơ ca kiểm thử cần đủ thông tin để người khác tái hiện:
+A test record needs enough detail for others to reproduce:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 |---|---|
-| Mã và mục đích | Lỗi nào được kiểm tra và vì sao |
-| Phiên bản/cấu hình | Keycloak, SMTP sink hoặc provider, flow và theme liên quan |
-| Tiền điều kiện | Trạng thái tài khoản, email, action và dữ liệu thử |
-| Cách tạo lỗi | Điểm chèn, thời điểm, xác suất và phạm vi tác động |
-| Kết quả mong đợi | UI, thời gian, trạng thái tài khoản và bằng chứng thư |
-| Kết quả quan sát | Các mốc thực tế; không thay bằng nhận xét “có vẻ ổn” |
-| Khôi phục | Cách tắt lỗi và chứng minh hệ thống trở lại trạng thái bình thường |
-| Dữ liệu đính kèm | Log đã che dữ liệu nhạy cảm, message ID phù hợp, ảnh không chứa link bí mật |
+| ID and purpose | Which fault is tested and why |
+| Version/config | Keycloak, SMTP sink or provider, relevant flows and themes |
+| Preconditions | Account state, email, action, and test data |
+| Fault injection method | Injection point, timing, probability, and blast radius |
+| Expected result | UI, timing, account state, and mail evidence |
+| Observed result | Actual milestones; never replace with "looks fine" |
+| Recovery | How fault was disabled and proof system returned to normal |
+| Attachments | Sanitized logs, relevant message IDs, screenshots without secret links |
 
-Trước khi kết thúc đợt kiểm thử, bảo đảm không còn chế độ tạo lỗi, cấu hình SMTP thử, hạn token rút ngắn hoặc thư chứa token còn truy cập rộng rãi ngoài phạm vi dự kiến.
+Before concluding a test cycle, ensure no fault-injection flags, test SMTP configs, shortened token lifespans, or token-bearing test emails remain exposed beyond intended scope.
 
-Bài thực hành là chọn ba tình huống: SMTP trả `451`, SMTP chấp nhận nhưng thư đến sau hạn và provider hồi phục sau gián đoạn. Với mỗi tình huống, mô tả bằng chứng ở từng lớp, cách gửi lại và trạng thái tài khoản cuối cùng. Kết quả cần cho thấy hệ thống vừa có thể giúp người dùng tiếp tục hành trình, vừa giữ nguyên các điều kiện xác minh và khôi phục danh tính đã được thiết kế.
+As a hands-on exercise, pick three scenarios: SMTP returning `451`, SMTP accepting while mail arrives past expiration, and provider recovering after outage. For each scenario, document evidence at every layer, resend behavior, and final account state. Results must demonstrate the system both helps users resume their journey and preserves every designed identity verification and recovery safeguard.

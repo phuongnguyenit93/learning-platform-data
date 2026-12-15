@@ -1,62 +1,62 @@
-# Function mapping: ánh xạ chức năng sang hành động và quyền truy cập
+# Function mapping: mapping functions to actions and access permissions
 
-Một hệ thống quản lý tài liệu có các chức năng: xem danh sách, đọc nội dung, sửa bản nháp, phê duyệt, xuất CSV và quản lý quyền chia sẻ. Giao diện có thể chỉ hiển thị nút “Phê duyệt” cho người có role `approver`, nhưng attacker vẫn có thể gọi trực tiếp `POST /documents/42/approve`. Nếu API chỉ kiểm đã đăng nhập mà không biết **chức năng đó đòi quyền gì**, quyền ở giao diện không có giá trị bảo vệ.
+A document management system has these functions: listing documents, reading content, editing drafts, approving, exporting CSVs, and managing sharing permissions. The UI may display the "Approve" button only to users with the `approver` role, yet an attacker can still call `POST /documents/42/approve` directly. If the API checks only login status without knowing **which permission that function requires**, UI permissions offer zero protection.
 
-**Function mapping** trong phân quyền là việc thiết lập mối quan hệ được quản trị rõ ràng giữa **đường thực thi chức năng** (HTTP route, controller, use case, RPC method, GraphQL resolver, message handler, background job...) và **hành động nghiệp vụ/permission** mà chủ thể phải có. Ánh xạ tốt giúp Policy Enforcement Point (PEP) biết phải yêu cầu Policy Decision Point (PDP) đánh giá **action nào, trên resource nào, trong tenant và ngữ cảnh nào** trước khi có tác dụng phụ hoặc phát dữ liệu.
+**Function mapping** in authorization is establishing a clearly governed relationship between each **function execution path** (HTTP route, controller, use case, RPC method, GraphQL resolver, message handler, background job, etc.) and the **business action/permission** the subject must hold. Proper mapping tells the Policy Enforcement Point (PEP) what **action, resource, tenant, and context** to ask the Policy Decision Point (PDP) to evaluate before producing side effects or releasing data.
 
-Bài thuộc chương **Function-level** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học vận dụng mô hình **subject – action – resource – context**, RBAC/ABAC, quyền cấp đối tượng và tenant, enforcement tại server, quản trị policy, audit và kiểm thử lỗ hổng **Broken Function Level Authorization (BFLA)**.
+This lesson belongs to the **Function-level** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply the **subject – action – resource – context** model, RBAC/ABAC, object-level and tenant-level permissions, server-side enforcement, policy governance, auditing, and testing for **Broken Function Level Authorization (BFLA)**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **function mapping** và phân biệt function, endpoint, action, permission, role, resource, handler và policy.
-- Lập danh mục mọi đường vào dẫn tới chức năng cần bảo vệ, không chỉ những nút có trên UI.
-- Xây **ma trận Function → Action → Resource → Policy/Scope** và phát hiện mapping thiếu, mơ hồ hoặc quá rộng.
-- Thiết kế mapping có quy tắc **default deny** khi function hoặc action chưa được khai báo, không mặc định chức năng mới là public.
-- Phân biệt mapping **một function một action**, **nhiều endpoint một action**, **một endpoint nhiều action** và chức năng có nhiều side effect.
-- Tích hợp mapping vào PEP ở server; tính tenant principal, load resource, kiểm RBAC/ABAC/ACL và xử lý PDP lỗi.
-- Bảo vệ các đường REST, GraphQL, gRPC, WebSocket, queue consumer, cron, export và API quản trị quyền một cách nhất quán.
-- Viết kiểm thử coverage, authorization contract, BFLA, BOLA/IDOR, cross-tenant, stale policy, role escalation và TOCTOU.
+- Explain **function mapping** and distinguish function, endpoint, action, permission, role, resource, handler, and policy.
+- Inventory every entry point reaching protected functions, not only buttons visible in the UI.
+- Build a **Function → Action → Resource → Policy/Scope** matrix and spot missing, ambiguous, or overly broad mappings.
+- Design mappings with a **default deny** rule when a function or action is undeclared, never assuming new functions are public.
+- Distinguish **one-function-one-action**, **many-endpoints-one-action**, **one-endpoint-many-actions**, and multi-side-effect functions.
+- Integrate mappings into server-side PEPs; resolve tenant principals, load resources, check RBAC/ABAC/ACLs, and handle PDP errors.
+- Protect REST, GraphQL, gRPC, WebSocket, queue consumers, crons, exports, and permission-administration APIs consistently.
+- Write tests for coverage, authorization contracts, BFLA, BOLA/IDOR, cross-tenant access, stale policies, role escalation, and TOCTOU.
 
-## 2. Phân biệt function, endpoint, action và permission
+## 2. Distinguishing function, endpoint, action, and permission
 
-Một lỗi phổ biến là dùng các từ sau như thể chúng đồng nghĩa:
+A common error is treating these terms as synonyms:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Function (chức năng nghiệp vụ)** | Khả năng hệ thống cung cấp | Phê duyệt chứng từ |
-| **Entrypoint** | Nơi người dùng/hệ thống có thể kích hoạt chức năng | `POST /invoices/:id/approve` |
-| **Handler / use case** | Mã thực thi nghiệp vụ | `approveInvoice()` |
-| **Action** | Định danh thao tác để policy kiểm tra | `invoice:approve` |
-| **Permission** | Khả năng thực hiện action được cấp theo mô hình quyền | `invoice:approve` trong role `approver` |
-| **Role** | Nhóm permission gán cho principal | `finance_approver` |
-| **Resource** | Đối tượng mà action tác động | Invoice `inv-A-42` thuộc tenant A |
-| **Context** | Điều kiện lúc request | Invoice đang `PENDING`; có MFA phù hợp |
-| **Decision** | Kết quả đánh giá theo policy | `PERMIT`, `DENY` hoặc trạng thái lỗi/không áp dụng |
+| **Function (business capability)** | Capability the system provides | Approving documents |
+| **Entrypoint** | Where users/systems can trigger the function | `POST /invoices/:id/approve` |
+| **Handler / use case** | Business execution code | `approveInvoice()` |
+| **Action** | Operation identifier evaluated by policy | `invoice:approve` |
+| **Permission** | Capability to perform an action granted by the permission model | `invoice:approve` in the `approver` role |
+| **Role** | Group of permissions assigned to a principal | `finance_approver` |
+| **Resource** | Target object acted upon | Invoice `inv-A-42` in tenant A |
+| **Context** | Request-time conditions | Invoice is `PENDING`; valid MFA present |
+| **Decision** | Policy evaluation result | `PERMIT`, `DENY`, or error/not-applicable state |
 
-Tên permission có thể trùng tên action (`invoice:approve`) nhưng về mô hình, **action là điều được yêu cầu**, còn **permission/grant là cơ sở được cấp quyền**. Chức năng có action phù hợp không đồng nghĩa user nào gọi cũng được Permit.
+Permission names may match action names (`invoice:approve`), yet conceptually **an action is what is requested**, whereas **a permission/grant is the basis of authorization**. A function having an assigned action does not mean every caller receives Permit.
 
-### Phạm vi của “function-level”
+### Scope of "function-level"
 
-Function-level authorization hỏi: **chủ thể có được sử dụng loại chức năng này không?** Ví dụ `viewer` không được gọi chức năng cấp role. Sau đó, object-level authorization hỏi: **chức năng ấy có được áp dụng cho đúng object này không?**
+Function-level authorization asks: **is the subject permitted to use this kind of function?** For example, a `viewer` cannot invoke the role-assignment function. Object-level authorization then asks: **may that function be applied to this exact object?**
 
 ```text
 Function check:
-  Subject có thể thực hiện document:update không?
+  Can the Subject perform document:update?
 
 Object/context check:
-  Subject có thể update doc-A-42 không?
-  doc-A-42 có thuộc cùng tenant?
-  Subject có owner/ACL/project scope?
-  doc-A-42 có ở trạng thái cho phép update?
+  Can the Subject update doc-A-42?
+  Does doc-A-42 belong to the same tenant?
+  Does the Subject hold owner/ACL/project scope?
+  Is doc-A-42 in a state permitting update?
 ```
 
-**Hai kiểm tra phải đi cùng nhau** nếu policy yêu cầu. BFLA là lỗi thiếu kiểm tra quyền của *chức năng*; BOLA/IDOR là lỗi thiếu kiểm tra quyền trên *đối tượng cụ thể*. Một route có mapping đúng vẫn có thể bị BOLA nếu bỏ bước tải object và kiểm tenant/ACL.
+**Both checks must go together** when required by policy. BFLA is missing permission checks on the *function*; BOLA/IDOR is missing permission checks on the *specific object*. A route with accurate mapping can still suffer from BOLA if it skips loading the object and checking tenant/ACL.
 
-## 3. Vì sao function mapping quan trọng?
+## 3. Why function mapping matters
 
-Trong nhiều codebase, một chức năng tồn tại ở nhiều nơi:
+In many codebases, a single function appears in several places:
 
 ```text
 UI button "Export"
@@ -67,40 +67,40 @@ UI button "Export"
     -> Worker executeExport()
 ```
 
-Nếu chỉ REST controller kiểm `document:export` nhưng GraphQL resolver gọi thẳng `executeExport()`, một đường vào thứ hai có thể vượt quyền. Nếu chỉ ẩn nút trên UI, mọi API vẫn có thể bị gọi trực tiếp. Nếu middleware cho qua toàn bộ `POST` vì “đã đăng nhập”, chức năng có rủi ro cao bị bỏ ngỏ.
+If only the REST controller checks `document:export` while the GraphQL resolver calls `executeExport()` directly, a second entry point bypasses permissions. If only the UI button is hidden, every API can still be called directly. If middleware waves through all `POST` requests for "logged-in users," high-risk functions remain exposed.
 
-Function mapping giúp:
+Function mapping provides:
 
-1. **Nhất quán:** các entrypoint tương đương dùng action/policy tương đương.
-2. **Phát hiện thiếu coverage:** chức năng mới chưa có mapping phải bị chặn hoặc thất bại khi kiểm thử.
-3. **Quản trị:** biết thay đổi role/permission sẽ ảnh hưởng những thao tác nào.
-4. **Audit:** log được `invoice:approve` thay vì chỉ “HTTP POST”.
-5. **Least privilege:** tách `document:read` khỏi `document:export` và `role:assign`.
-6. **Testability:** có thể sinh ma trận kiểm thử từ manifest, kiểm cả Permit/Deny.
-7. **Defense in depth:** bảo vệ ở entrypoint và những điểm thực thi nhạy cảm.
+1. **Consistency:** equivalent entry points enforce equivalent actions/policies.
+2. **Gap detection:** unmapped new functions must be blocked or fail tests.
+3. **Governance:** visibility into which operations are affected when roles/permissions change.
+4. **Auditing:** logs record `invoice:approve` rather than merely "HTTP POST."
+5. **Least privilege:** separates `document:read` from `document:export` and `role:assign`.
+6. **Testability:** generates a test matrix from the manifest covering both Permit and Deny.
+7. **Defense in depth:** protects both entry points and sensitive execution boundaries.
 
-Một mapping không đầy đủ hoặc chỉ tồn tại trong tài liệu mà không được enforcement **không tạo ra an ninh**.
+An incomplete mapping or one sitting only in docs without enforcement **creates zero security**.
 
-## 4. Các bước xây inventory chức năng
+## 4. Steps to build a function inventory
 
-Trước khi gắn action, phải biết **những điểm nào có thể gây side effect hoặc phát thông tin**:
+Before binding actions, know **which points can cause side effects or disclose information**:
 
-| Nguồn | Ví dụ cần lập danh mục | Nguy cơ bỏ sót |
+| Source | Examples to catalog | Risk of omission |
 | --- | --- | --- |
-| REST | `POST /roles/assign`, `GET /documents` | API cũ không có UI vẫn truy cập được |
-| GraphQL | `approveInvoice` mutation, nested `documents` field | Root được kiểm nhưng nested resolver không |
-| gRPC/RPC | `InvoiceService.Approve` | Tin mạng nội bộ mà bỏ authorization |
-| WebSocket | Message `document.publish` | Chỉ kiểm lúc kết nối, không kiểm từng command |
-| Message consumer | `ExportRequested` handler | Message giả/tái phát dùng quyền service rộng |
-| Cron/scheduled job | `expireShareLinks`, `syncRoles` | Job chạy dưới quyền admin chung |
-| Admin/maintenance | Bulk role assignment, import CSV | Đường nội bộ không có grantable scope |
-| File/data access | Download, presigned URL, stream | API đọc được bảo vệ nhưng artifact public |
-| Search/list/report | Query, autocomplete, count, export | Lộ dữ liệu qua metadata/tập dữ liệu |
-| Webhook | Billing event, workflow callback | Nhận user/tenant giả từ payload |
+| REST | `POST /roles/assign`, `GET /documents` | Legacy APIs lacking UI remain reachable |
+| GraphQL | `approveInvoice` mutation, nested `documents` field | Root checked while nested resolver unchecked |
+| gRPC/RPC | `InvoiceService.Approve` | Trusting internal network and skipping authz |
+| WebSocket | `document.publish` message | Checking only at connect, not per command |
+| Message consumer | `ExportRequested` handler | Forged/replayed messages abusing broad service rights |
+| Cron/scheduled job | `expireShareLinks`, `syncRoles` | Jobs running under global admin rights |
+| Admin/maintenance | Bulk role assignment, CSV import | Internal paths missing grantable scope |
+| File/data access | Download, presigned URL, stream | Read API protected while artifact is public |
+| Search/list/report | Query, autocomplete, count, export | Data leaked via metadata/collections |
+| Webhook | Billing event, workflow callback | Accepting forged user/tenant from payload |
 
-Mỗi function nên ghi **owner kỹ thuật/nghiệp vụ**, danh sách entrypoint, action, resource type, tenant scope, mức nhạy cảm, kết quả tác động, policy version và kiểm thử bắt buộc. Không lấy “không thấy trên menu” làm lý do bỏ function khỏi inventory.
+For each function, record **technical/business owner**, entrypoint list, action, resource type, tenant scope, sensitivity level, effects, policy version, and required tests. Never use "not visible in the menu" as an excuse to omit a function from the inventory.
 
-### Inventory tối thiểu
+### Minimal inventory
 
 ```text
 functionId: document.approve
@@ -118,65 +118,65 @@ additionalConstraints:
 securityOwner: document-team
 ```
 
-Đây là cấu trúc manifest **minh họa**, không phải chuẩn bắt buộc. Mọi entrypoint nêu trên phải được thực thi bằng chính sách, không chỉ khai báo.
+This is an **illustrative** manifest structure, not a mandatory standard. Every listed entrypoint must enforce policies in code, not just appear in declarations.
 
-## 5. Ma trận Function → Action → Resource → Policy
+## 5. Function → Action → Resource → Policy matrix
 
-Một ma trận mapping cụ thể giúp review quyền:
+A concrete mapping matrix aids permission reviews:
 
-| Function/handler | Entrypoint | Action | Resource | Ràng buộc |
+| Function/handler | Entrypoint | Action | Resource | Constraints |
 | --- | --- | --- | --- | --- |
-| `listDocuments` | `GET /documents` | `document:list` | Collection trong tenant | Phải lọc object có quyền, count/facet an toàn |
-| `readDocument` | `GET /documents/:id` | `document:read` | Document cụ thể | Tenant + ACL/owner + classification |
-| `updateDocument` | `PATCH /documents/:id` | `document:update` | Document cụ thể | Owner/editor grant + state `DRAFT` |
-| `submitDocument` | `POST /documents/:id/submit` | `document:submit` | Document cụ thể | State transition hợp lệ |
-| `approveDocument` | `POST /documents/:id/approve` | `document:approve` | Document cụ thể | Reviewer + SoD; không tự phê duyệt |
-| `publishDocument` | `POST /documents/:id/publish` | `document:publish` | Document cụ thể | State `APPROVED`, publisher grant |
+| `listDocuments` | `GET /documents` | `document:list` | Tenant collection | Must filter permitted objects; safe counts/facets |
+| `readDocument` | `GET /documents/:id` | `document:read` | Specific Document | Tenant + ACL/owner + classification |
+| `updateDocument` | `PATCH /documents/:id` | `document:update` | Specific Document | Owner/editor grant + `DRAFT` state |
+| `submitDocument` | `POST /documents/:id/submit` | `document:submit` | Specific Document | Valid state transition |
+| `approveDocument` | `POST /documents/:id/approve` | `document:approve` | Specific Document | Reviewer + SoD; no self-approval |
+| `publishDocument` | `POST /documents/:id/publish` | `document:publish` | Specific Document | `APPROVED` state, publisher grant |
 | `exportDocuments` | `POST /documents/export` | `document:export` | Collection/project | Row/field scoping, worker recheck |
-| `shareDocument` | `POST /documents/:id/share` | `document:share` | Document + người nhận | Grantable scope, ACL, tenant |
-| `inviteMember` | `POST /members/invite` | `member:invite` | Tenant + invitee | Actor có quyền quản trị membership |
+| `shareDocument` | `POST /documents/:id/share` | `document:share` | Document + recipient | Grantable scope, ACL, tenant |
+| `inviteMember` | `POST /members/invite` | `member:invite` | Tenant + invitee | Actor holds membership-admin rights |
 | `assignRole` | `POST /roles/assign` | `role:assign` | Tenant principal + role | Grantable roles, SoD, approval |
-| `publishPolicy` | `POST /policies/publish` | `policy:publish` | Policy set/version | Quyền PAP, review/rollout độc lập |
+| `publishPolicy` | `POST /policies/publish` | `policy:publish` | Policy set/version | PAP permission, independent review/rollout |
 
-Tên endpoint và action chỉ là ví dụ. Điều quan trọng: **không suy action từ tên method, HTTP method hoặc tên role một cách tùy tiện**; dùng ý nghĩa nghiệp vụ đã được đội kỹ thuật và chủ sở hữu policy thống nhất.
+Endpoint and action names are examples only. Crucially: **never guess actions arbitrarily from method names, HTTP methods, or role names**; use business semantics agreed upon by engineering and policy owners.
 
-### Những trường hợp cần ghi rõ
+### Cases requiring explicit specification
 
-- Một function có nhiều action **tùy input** phải map nhánh nghiệp vụ, không dùng action dễ nhất.
-- Một function tạo nhiều side effect phải kiểm đủ quyền hoặc tách transaction/workflow.
-- Một function gọi một function khác không có nghĩa quyền ở điểm gọi tự động bao phủ mọi thao tác bên trong.
-- Nếu một action có phạm vi rộng như `manage`, cần làm rõ nó bao gồm gì, tránh vô ý cấp xóa/export.
+- A function with multiple actions **depending on input** must map each business branch, never picking the weakest action.
+- A function creating multiple side effects must verify all required permissions or split transactions/workflows.
+- One function calling another does not mean the caller's permission automatically covers all internal operations.
+- If a broad action like `manage` exists, clarify exactly what it covers to avoid accidentally granting delete/export.
 
-## 6. Luồng mapping từ request đến enforcement
+## 6. Mapping flow from request to enforcement
 
 ```mermaid
 flowchart TD
   A["REST / GraphQL / RPC / job / WebSocket"] --> B["Entry adapter + authentication"]
-  B --> C["Chọn function ID và action theo manifest"]
-  C --> D{"Mapping có tồn tại và hợp lệ?"}
-  D -- "Không" --> X["Deny / chặn cấu hình sai"]
-  D -- "Có" --> E["Resolve principal theo tenant yêu cầu"]
-  E --> F["Load resource/target đáng tin"]
-  F --> G["PEP hỏi PDP: subject, action, resource, context"]
-  G --> H{"Permit hợp lệ + obligations thỏa?"}
-  H -- "Không / lỗi" --> X
-  H -- "Có" --> I["Kiểm tra state/version/tenant tại điểm thực thi"]
-  I --> J["Thực thi use case / side effect"]
-  J --> K["Audit + response đúng phạm vi"]
+  B --> C["Select function ID and action from manifest"]
+  C --> D{"Mapping exists and is valid?"}
+  D -- "No" --> X["Deny / block misconfiguration"]
+  D -- "Yes" --> E["Resolve principal in requested tenant"]
+  E --> F["Load trusted resource/target"]
+  F --> G["PEP queries PDP: subject, action, resource, context"]
+  G --> H{"Valid Permit + obligations satisfied?"}
+  H -- "No / error" --> X
+  H -- "Yes" --> I["Verify state/version/tenant at execution point"]
+  I --> J["Execute use case / side effects"]
+  J --> K["Audit + scoped response"]
 ```
 
-**Mapping xác định action cần kiểm**, không tự trả Permit. PEP phải dùng identity đã xác thực, principal đúng tenant, action đã định nghĩa, resource thuộc phạm vi và context còn hợp lệ. PDP có thể dùng RBAC/ABAC/ACL hoặc engine khác; PEP chịu trách nhiệm **không tiếp tục** nếu không nhận được Permit được xác minh.
+**Mapping identifies the action to check**; it does not grant Permit by itself. The PEP must supply the authenticated identity, tenant-scoped principal, defined action, in-scope resource, and current context. The PDP may use RBAC/ABAC/ACLs or another engine; the PEP is responsible for **not proceeding** without a verified Permit.
 
-Thứ tự load resource có thể khác tùy hệ thống. Ví dụ một URL chỉ có document ID cần truy vấn an toàn để xác định tenant; việc đọc metadata trước đánh giá quyền phải giảm thiểu rò rỉ và tuyệt đối không phát dữ liệu ngoài quyền.
+Resource loading order varies by system. For instance, a URL containing only a document ID requires a safe query to resolve its tenant; reading metadata before authorization must minimize leaks and never return unauthorized data.
 
-## 7. Chức năng nghiệp vụ không phải HTTP method
+## 7. Business functions are not HTTP methods
 
-`POST` không đồng nghĩa `create`; `GET` không đồng nghĩa public:
+`POST` does not mean `create`; `GET` does not mean public:
 
-| Request | Mapping đúng về mặt ngữ nghĩa |
+| Request | Semantically accurate mapping |
 | --- | --- |
 | `GET /documents/:id` | `document:read` |
-| `GET /documents/:id/download` | `document:download` hoặc một policy đọc có định nghĩa tải rõ |
+| `GET /documents/:id/download` | `document:download` or a read policy explicitly defining download |
 | `POST /documents/:id/approve` | `document:approve` |
 | `POST /documents/:id/publish` | `document:publish` |
 | `POST /documents/export` | `document:export` |
@@ -184,11 +184,11 @@ Thứ tự load resource có thể khác tùy hệ thống. Ví dụ một URL c
 | `POST /roles/:id/assign` | `role:assign` |
 | `DELETE /documents/:id` | `document:delete` |
 
-Nếu middleware cấu hình `all GET => read, all POST => write`, action `publish`, `approve`, `share` và `export` có thể bị kiểm sai mức đặc quyền. Bản thân route có thể được thay đổi mà **ngữ nghĩa action vẫn như cũ**.
+If middleware maps `all GET => read, all POST => write`, then `publish`, `approve`, `share`, and `export` receive the wrong privilege checks. Routes can even be refactored while **action semantics stay identical**.
 
-### Một action, nhiều endpoint
+### One action, multiple endpoints
 
-Cùng khả năng đọc tài liệu có thể xuất hiện ở:
+The same ability to read a document can appear in:
 
 ```text
 REST: GET /documents/:id
@@ -197,11 +197,11 @@ gRPC: DocumentService.GetDocument
 Internal facade: getDocumentDetails()
 ```
 
-Nếu tất cả đều thực sự trả cùng loại nội dung dưới cùng policy, chúng có thể map về `document:read`. Tuy nhiên, GraphQL có thể yêu cầu thêm field-level action cho dữ liệu nhạy cảm; endpoint tải bản gốc có thể cần `document:download` riêng.
+If all return the exact same content under the exact same policy, they may map to `document:read`. However, GraphQL may need extra field-level actions for sensitive fields, and raw-file downloads may need a dedicated `document:download`.
 
-## 8. Một endpoint có nhiều action tùy nhánh
+## 8. One endpoint with multiple actions by branch
 
-Ví dụ API chung:
+Consider a generic command API:
 
 ```http
 POST /api/documents/doc-42/commands
@@ -210,9 +210,9 @@ Content-Type: application/json
 {"command": "publish"}
 ```
 
-Không an toàn nếu middleware kiểm `document:update` cho cả endpoint, sau đó handler gọi `publish()` hoặc `delete()` tùy chuỗi client gửi.
+It is unsafe if middleware checks `document:update` for the whole endpoint while the handler calls `publish()` or `delete()` based on a client-supplied string.
 
-### Map lệnh bằng allowlist
+### Mapping commands with an allowlist
 
 ```ts
 const COMMAND_ACTIONS = {
@@ -237,48 +237,48 @@ function actionForCommand(command: DocumentCommand) {
 }
 ```
 
-Client chọn **lệnh muốn thực hiện**, nhưng server quyết định action tương ứng bằng map đã review. Client không được tự gửi `requiredPermission="document:read"` để khiến một lệnh `publish` bị kiểm nhầm thành đọc.
+The client selects **the command it wants to invoke**, while the server determines the corresponding action via a reviewed map. Clients must never send `requiredPermission="document:read"` to make a `publish` command get checked as a read.
 
-### Thêm lệnh mới phải bổ sung policy
+### Adding new commands requires adding policy
 
-Nếu developer thêm `restore` vào switch mà quên bổ sung `document:restore` và kiểm quyền, CI nên phát hiện. Trong runtime, **unknown function/command phải bị từ chối**, không rơi về `document:read` hoặc `authenticated_user`. Không nên viết:
+If a developer adds `restore` to a switch without adding `document:restore` and checks, CI should catch it. At runtime, **unknown functions/commands must be rejected**, never falling back to `document:read` or `authenticated_user`. Never write:
 
 ```ts
-// SAI: function mới tự được gán action nhẹ nhất.
+// WRONG: new function gets assigned the weakest action automatically.
 const action = COMMAND_ACTIONS[command] ?? "document:read";
 ```
 
-## 9. Một function chứa nhiều side effect
+## 9. One function causing multiple side effects
 
-Function `approveAndPublish()` có thể:
+A `approveAndPublish()` function might:
 
-1. Phê duyệt một document.
-2. Chuyển state sang `PUBLISHED`.
-3. Gửi thông báo cho toàn tenant.
-4. Tạo link public hoặc export artifact.
+1. Approve a document.
+2. Transition state to `PUBLISHED`.
+3. Notify the whole tenant.
+4. Generate a public link or export artifact.
 
-Nếu caller chỉ có `document:approve`, điều đó **không tự cấp `document:publish`, `document:share` hoặc `document:export`**. Cần chọn một trong các thiết kế có chủ ý:
+Holding only `document:approve` **does not automatically grant `document:publish`, `document:share`, or `document:export`**. Pick one intentional design:
 
-- **Tách function:** `approve` rồi `publish`, từng bước có PEP/policy và state machine riêng.
-- **Composite business action:** `document:approve_and_publish` với policy quy định rõ tất cả side effect, phạm vi, obligations và reviewer.
-- **Kiểm từng action cần thiết:** thực thi trong transaction/workflow đảm bảo tất cả điều kiện bắt buộc thỏa trước khi tạo side effect không thể hoàn tác.
+- **Split functions:** `approve` then `publish`, each with its own PEP/policy and state machine.
+- **Composite business action:** `document:approve_and_publish` with a policy explicitly covering all side effects, scopes, obligations, and reviewers.
+- **Check each required action:** run inside a transaction/workflow ensuring every mandatory condition passes before producing irreversible side effects.
 
-Không chỉ kiểm action đầu tiên rồi thực hiện side effect nhạy cảm thứ hai vì “đã ở trong cùng function”.
+Never check only the first action and perform a second sensitive side effect simply because "we're already in the same function."
 
-### Cảnh báo về transaction
+### Warning on transactions
 
-Nếu function tạo nhiều side effect ở DB và hệ thống ngoài, transaction DB đơn lẻ không đảm bảo atomicity xuyên queue, email, object storage. Có thể dùng transactional outbox, workflow idempotent và bước verify/compensation khi phù hợp. **Không phát signed URL hoặc file trước khi quyền tương ứng được xác minh.**
+If a function triggers side effects across the DB and external systems, a single DB transaction cannot guarantee atomicity across queues, email, and object storage. Use transactional outboxes, idempotent workflows, and verification/compensation steps where appropriate. **Never issue signed URLs or files before corresponding permissions are verified.**
 
-## 10. Mapping manifest và mặc định từ chối
+## 10. Mapping manifests and deny by default
 
-Một cách quản trị là định nghĩa manifest dùng chung cho route registration, audit và kiểm thử. Mỗi entrypoint cần thuộc một trong hai nhóm:
+One governance pattern is defining a shared manifest used for route registration, auditing, and testing. Every entry point belongs to exactly one of two groups:
 
-1. **Protected:** có action, resource resolver, policy scope rõ ràng.
-2. **Explicit public:** được duyệt là public theo mục đích, có giới hạn riêng (rate limit, exposure) và không nhầm với “chưa cấu hình”.
+1. **Protected:** explicit action, resource resolver, and policy scope.
+2. **Explicit public:** intentionally approved as public, with its own bounds (rate limits, exposure) and never confused with "unconfigured."
 
-Không có nhóm thứ ba “chưa biết thì cho qua”.
+There is no third group of "unknown, so wave through."
 
-### Manifest TypeScript minh họa
+### Illustrative TypeScript manifest
 
 ```ts
 type ProtectedRoute = {
@@ -335,9 +335,9 @@ const routes = [
 ] satisfies readonly RouteDefinition[];
 ```
 
-**Ví dụ chưa có framework router thật**: application phải đăng ký đúng các route tương ứng, kiểm biến route params, bảo đảm không có handler được dựng ngoài manifest. Một manifest chỉ là dữ liệu; nếu không gắn với enforcement và coverage test, nó có thể bị lệch khỏi runtime.
+**No real framework router is wired here**: the application must register these exact routes, validate route parameters, and prevent handlers from being registered outside the manifest. A manifest is just data; without enforcement bindings and coverage tests, it can drift from runtime.
 
-### Mẫu kiểm tra khi khởi động
+### Startup validation sample
 
 ```ts
 function assertRouteCoverage(
@@ -363,26 +363,26 @@ function assertRouteCoverage(
 }
 ```
 
-Đoạn này chỉ kiểm **coverage cơ bản**. Production cần chuẩn hóa path template, method HEAD/OPTIONS, version và prefix router, wildcard, route precedence, plugin routes, dynamic feature flags, danh sách handler ngoài HTTP và logic kiểm public route được phê duyệt.
+This checks only **basic coverage**. Production needs normalized path templates, `HEAD`/`OPTIONS`, version and prefix routers, wildcards, route precedence, plugin routes, dynamic feature flags, non-HTTP handlers, and verification of approved public routes.
 
-## 11. Mapping tại controller hay service layer?
+## 11. Mapping at the controller or service layer?
 
-Đặt PEP ở **controller** giúp mỗi entrypoint rõ action. Nhưng một use case có thể được gọi từ controller khác, queue consumer hoặc test harness. Nếu chỉ controller kiểm quyền, đường khác gọi thẳng business service sẽ thành bypass.
+Placing a PEP in the **controller** makes each entrypoint's action clear. Yet a use case can be invoked by another controller, queue consumer, or test harness. If only controllers check permissions, alternate callers calling the business service directly become bypasses.
 
-### Hai lớp phòng vệ bổ sung
+### Two complementary defense layers
 
-- **Entry PEP:** route/method/resolver được map đúng action, xác thực actor, tenant, loại resource và trả lỗi an toàn.
-- **Use-case/domain PEP:** trước một thao tác nhạy cảm, đảm bảo caller truyền `AuthorizedContext` hoặc gọi authorization service với action/object cụ thể; đặc biệt khi cùng use case có nhiều caller.
+- **Entry PEP:** route/method/resolver maps to the right action, authenticates actor, tenant, and resource type, and returns safe errors.
+- **Use-case/domain PEP:** prior to sensitive operations, ensures callers pass an `AuthorizedContext` or invokes the authorization service with exact action/object—especially when multiple callers share a use case.
 
-Hai lớp không có nghĩa kiểm lặp mọi field vô hạn: chúng nên chia trách nhiệm rõ ràng, không sử dụng hai policy mâu thuẫn. Ví dụ entrypoint chặn caller không được gọi chức năng `role:assign`, còn domain service kiểm **role target nào actor được phép cấp** và chống self-grant.
+Two layers do not mean endlessly duplicating every field check: divide responsibilities clearly without conflicting policies. For instance, the entrypoint blocks callers barred from `role:assign`, while the domain service checks **which target roles the actor may grant** and blocks self-grants.
 
-### Trust boundary của internal API
+### Internal API trust boundaries
 
-Một service nội bộ không nên tự hiểu “request đến từ backend” nghĩa là đã được ủy quyền. Service-to-service cần xác minh workload identity, audience, tenant scope và nếu đang hành động thay user thì kiểm delegation/initiator. Không lấy `X-User-Id` hoặc `X-Role` từ caller không đáng tin.
+An internal service must not assume "request came from backend" means authorized. Service-to-service calls must verify workload identity, audience, tenant scope, and—when acting on behalf of a user—delegation/initiator. Never trust `X-User-Id` or `X-Role` from untrusted callers.
 
-## 12. TypeScript: PEP wrapper map function sang action
+## 12. TypeScript: PEP wrapper mapping functions to actions
 
-Ví dụ framework-agnostic gần pseudocode, thể hiện sự phân tách **mapping → principal → resource → decision → handler**:
+Framework-agnostic pseudocode demonstrating **mapping → principal → resource → decision → handler** separation:
 
 ```ts
 type FunctionSpec = {
@@ -441,7 +441,7 @@ async function enforceFunction(
   const resource = await loadResource(tenantId, req);
   if (!resource) throw new NotFoundError();
   if (resource.tenantId !== tenantId) {
-    throw new ForbiddenError(); // Không lộ dữ liệu resource ngoài tenant.
+    throw new ForbiddenError(); // Do not leak cross-tenant resource data.
   }
 
   const input: AuthzInput = {
@@ -490,9 +490,9 @@ async function enforceFunction(
 }
 ```
 
-Các interface và repository trong ví dụ là **hợp đồng minh họa**, không phải API có sẵn. `parseValidatedDecision` phải hiểu đúng schema của PDP đang dùng. Ví dụ nếu dùng AuthZEN Authorization API 1.0, quyết định cơ bản thường là Boolean `decision` trong response; không truyền tùy ý enum `kind` từ client.
+Interfaces and repositories in this example are **illustrative contracts**, not built-in APIs. `parseValidatedDecision` must understand your exact PDP schema. For instance, under AuthZEN Authorization API 1.0, the core decision is typically a Boolean `decision` in the response; never let clients pass an arbitrary `kind` enum.
 
-### Dùng wrapper ở handler
+### Using the wrapper in a handler
 
 ```ts
 async function publishDocument(req: Request, res: Response) {
@@ -511,8 +511,8 @@ async function publishDocument(req: Request, res: Response) {
     }
   );
 
-  // Các nghĩa vụ bắt buộc phải được xử lý theo hợp đồng,
-  // ví dụ MFA/audit/approval không được bỏ qua.
+  // Mandatory obligations must be handled per contract,
+  // e.g., MFA/audit/approval cannot be skipped.
   await obligations.prepare(ctx.obligations);
 
   const updated = await documents.publishIfCurrent({
@@ -520,48 +520,48 @@ async function publishDocument(req: Request, res: Response) {
     documentId: ctx.resource.id,
     expectedVersion: ctx.resource.version,
     expectedState: "APPROVED",
-    // Check owner/ACL/membership hiện hành nếu policy phụ thuộc.
+    // Check current owner/ACL/membership if policy depends on them.
     principalId: ctx.principal.id
   });
   if (!updated) throw new ConflictError();
 
-  // Nếu audit là obligation bắt buộc, dùng transaction/outbox
-  // thay vì commit rồi best-effort log.
+  // If audit is a mandatory obligation, use transaction/outbox
+  // instead of committing and doing best-effort logging.
   await obligations.complete(ctx.obligations, updated);
   return res.status(200).json({ id: updated.id, state: updated.state });
 }
 ```
 
-Điểm cốt lõi: mapping đảm bảo handler dùng `document:publish` chứ không lẫn `document:update`; tuy vậy **state, owner, tenant, ACL và version ở lúc commit** vẫn phải được bảo vệ. Với hệ thống nhiều nguồn quyền, `publishIfCurrent` cần transaction/conditional check hoặc re-evaluation thích hợp để tránh TOCTOU. Ví dụ không tạo một security proof hoàn chỉnh chỉ bằng `expectedVersion`.
+Core point: mapping ensures the handler uses `document:publish` rather than confusing it with `document:update`; still, **state, owner, tenant, ACL, and version at commit time** must remain guarded. With multiple permission sources, `publishIfCurrent` needs transactions/conditional checks or appropriate re-evaluation to avoid TOCTOU. `expectedVersion` alone does not constitute a complete security proof.
 
-## 13. Bản đồ đối tượng (resource mapping)
+## 13. Resource mapping
 
-Function mapping đúng action nhưng **sai resource** vẫn không đủ an toàn.
+Mapping the right action on the **wrong resource** is still insecure.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /tenants/tenant-A/documents/doc-B-9/publish
 ```
 
-Nếu PEP hỏi PDP với resource `{tenantId:"tenant-A", id:"doc-B-9"}` lấy hoàn toàn từ URL, PDP có thể đánh giá object giả không thuộc database. Server cần **tải object từ nguồn có thẩm quyền** bằng tenant + ID (hoặc canonical ID rồi kiểm ownership/tenant) trước khi xây resource context.
+If the PEP queries the PDP with `{tenantId:"tenant-A", id:"doc-B-9"}` taken purely from the URL, the PDP evaluates a fabricated object not matching the database. The server must **load the object from an authoritative source** by tenant + ID (or canonical ID followed by ownership/tenant check) before constructing the resource context.
 
-### Bảng nguồn resource
+### Resource source table
 
-| Function | Resource phải resolve từ đâu? | Vì sao? |
+| Function | Where must resource resolve from? | Why? |
 | --- | --- | --- |
-| `document:read` | Database tài liệu trong tenant | Xác định đúng object, owner, classification |
-| `document:publish` | Bản ghi tài liệu và workflow state | Kiểm `APPROVED` và object permission |
-| `role:assign` | Target tenant principal và target role | Ngăn role khác tenant/tự nâng quyền |
-| `invoice:approve` | Invoice và người tạo/approval state | Bảo vệ SoD |
-| `document:export` | Project/collection scope và tập hàng đã lọc | Không xuất object/field trái quyền |
-| `share_link:create` | Document, share recipient và policy | Không tạo link cho object ngoài quyền |
+| `document:read` | Document database within tenant | Confirm real object, owner, classification |
+| `document:publish` | Document record and workflow state | Verify `APPROVED` and object permissions |
+| `role:assign` | Target tenant principal and target role | Prevent cross-tenant roles / self-escalation |
+| `invoice:approve` | Invoice and creator/approval state | Protect SoD |
+| `document:export` | Project/collection scope and filtered rows | Avoid exporting unauthorized objects/fields |
+| `share_link:create` | Document, share recipient, and policy | Avoid creating links for out-of-scope objects |
 
-Không cho client tự định nghĩa `resource.ownerId`, `resource.state`, `targetRoleIsGrantable` để vượt policy. Với tính năng có resource chưa tồn tại như `create`, policy thường đánh giá **parent container/tenant/project**, action tạo, các thuộc tính đề xuất được validate và hạn mức; không thể dùng object ID chưa tạo như bằng chứng đã có quyền.
+Never let clients supply `resource.ownerId`, `resource.state`, or `targetRoleIsGrantable` to bypass policy. For functions whose target does not yet exist like `create`, policies typically evaluate the **parent container/tenant/project**, the create action, validated proposed attributes, and quotas; a nonexistent object ID cannot prove permission.
 
-## 14. Function mapping và RBAC/ABAC
+## 14. Function mapping and RBAC/ABAC
 
-Mapping chỉ định action, còn policy quyết định:
+Mapping specifies the action, while policy decides:
 
 ```text
 Function: publishDocument()
@@ -579,55 +579,55 @@ Context:
   membership active
   required approval evidence present
 
-PERMIT khi:
-  role/grant cấp document:publish trong A;
-  object nằm trong scope được cấp;
-  state và approval đúng;
-  không có applicable deny hoặc obligation chưa thực thi.
+PERMIT when:
+  role/grant permits document:publish in A;
+  object is within granted scope;
+  state and approval match;
+  no applicable deny or unfulfilled obligation exists.
 ```
 
-**RBAC:** role `publisher` chứa permission `document:publish`. **ABAC:** trạng thái `APPROVED`, classification/visibility, clearance, risk score hoặc ngữ cảnh nghiệp vụ. **Object-level:** project membership, ACL, owner/relationship. **Tenant-level:** user và resource thuộc cùng tenant, trừ workflow cross-tenant được phép có kiểm soát.
+**RBAC:** `publisher` role contains `document:publish`. **ABAC:** `APPROVED` state, classification/visibility, clearance, risk score, or business context. **Object-level:** project membership, ACL, owner/relationship. **Tenant-level:** user and resource share the same tenant, barring controlled cross-tenant workflows.
 
-### Không mã hóa toàn bộ policy vào mapping
+### Do not hardcode the entire policy into the mapping
 
-Một mapping `approveDocument → document:approve` nên ổn định dù role của người duyệt thay đổi theo tổ chức. Nếu mapping chỉ là `if(role=="manager")` trong mỗi controller, business owner sẽ khó quản lý quyền và dễ lệch giữa các endpoint. Đưa logic role/attribute vào policy có version và ownership rõ ràng, còn mapping giữ **ngữ nghĩa chức năng**.
+A `approveDocument → document:approve` mapping should stay stable even when the organization changes which roles may approve. If mapping turns into `if(role=="manager")` inside every controller, business owners struggle to manage permissions and endpoints drift. Place role/attribute logic in versioned, owned policies, keeping **business action semantics** in the mapping.
 
-## 15. Function mapping cho danh sách, tìm kiếm và export
+## 15. Function mapping for lists, search, and exports
 
-Một function `listDocuments()` có thể kiểm `document:list` tại route; nhưng tập document trả về còn cần **object collection filtering**:
+A `listDocuments()` function may check `document:list` at the route, yet returned items still require **object collection filtering**:
 
 ```text
 GET /documents
    -> action document:list
-   -> principal có quyền list trong tenant
-   -> query chỉ lấy object discoverable/readable theo policy
-   -> ORDER BY / LIMIT trên authorized set
-   -> chỉ serialize các field được phép
+   -> principal permitted to list in tenant
+   -> query fetches only discoverable/readable objects per policy
+   -> ORDER BY / LIMIT on authorized set
+   -> serialize only permitted fields
 ```
 
-Những sai lầm:
+Mistakes:
 
-- Kiểm `document:list` một lần rồi `SELECT * FROM documents WHERE tenant_id=?`.
-- Dùng `COUNT(*)` của toàn tenant dù item đã lọc theo ACL.
-- Lọc quyền sau `LIMIT` làm phân trang thiếu item và lộ thống kê.
-- Cho `document:read` mặc nhiên xuất CSV toàn bộ tenant.
+- Checking `document:list` once and running `SELECT * FROM documents WHERE tenant_id=?`.
+- Returning tenant-wide `COUNT(*)` even though items were ACL-filtered.
+- Filtering permissions after `LIMIT`, causing incomplete pages and statistical leaks.
+- Letting `document:read` implicitly export the entire tenant to CSV.
 
-### Action cho export
+### Actions for exports
 
-`document:export` có thể khác `document:list` và `document:download`. Function mapping phải bảo vệ:
+`document:export` can differ from `document:list` and `document:download`. Function mapping must protect:
 
-1. API **tạo job export**.
-2. Worker **thực hiện export** với service principal và initiator scope.
-3. Query **chọn object/field được phép** trong tenant.
-4. Endpoint hoặc signed URL **tải artifact** có authentication/authorization và TTL.
+1. API to **create the export job**.
+2. Worker **executing the export** with service principal and initiator scope.
+3. Query **selecting permitted objects/fields** within the tenant.
+4. Endpoint or signed URL **downloading the artifact** with authentication/authorization and TTL.
 
-Một job đã được queue **không phải giấy phép vô hạn**; khi quyền bị thu hồi trước khi thực thi, worker cần recheck theo chính sách revocation.
+A queued job **is not an unlimited license**; if permissions are revoked before execution, the worker must recheck per revocation policy.
 
-## 16. Function mapping cho GraphQL
+## 16. Function mapping for GraphQL
 
-GraphQL không nhất thiết có một HTTP route cho mỗi chức năng. Phần lớn request dùng `POST /graphql`, nên map tất cả vào `graphql:access` là quá rộng.
+GraphQL does not necessarily expose one HTTP route per function. Most requests hit `POST /graphql`, so mapping everything to `graphql:access` is far too broad.
 
-Ví dụ:
+Example:
 
 ```graphql
 mutation {
@@ -638,13 +638,13 @@ mutation {
 }
 ```
 
-Mapping đúng nên ở resolver/use case:
+Proper mapping lives at resolvers/use cases:
 
 ```text
 Mutation.approveInvoice -> invoice:approve
 Query.document(id)       -> document:read
 Query.documents          -> document:list + object filtering
-Document.owner.email     -> owner:read_contact (khi field nhạy cảm)
+Document.owner.email     -> owner:read_contact (when sensitive field)
 Mutation.assignRole      -> role:assign
 ```
 
@@ -662,13 +662,13 @@ query {
 }
 ```
 
-Đã cho `project:list` không đồng nghĩa tự cho `document:list` hoặc quyền xem `owner.email`. Các collection/field nhạy cảm cần PEP ở đúng resolver hoặc data access layer, không chỉ root. DataLoader/cache scoped theo request/tenant/principal; không dùng cache toàn cục theo document ID nếu ID có thể trùng và quyền khác nhau.
+Being permitted `project:list` does not imply `document:list` or permission to view `owner.email`. Sensitive collections/fields need PEPs at their exact resolvers or data-access layers, not only at the root. Scope DataLoaders/caches by request/tenant/principal; never use a global cache keyed only by document ID if IDs can collide or permissions differ.
 
-### GraphQL aliases và batching
+### GraphQL aliases and batching
 
-Một request có thể gửi nhiều field/mutation với aliases. Không kiểm duy nhất “operation type=mutation” rồi cho tất cả. Mỗi field/use case được gọi phải có mapping và enforcement, kể cả khi client đổi alias hoặc ghép nhiều operation hợp lệ trong một request.
+A single request can submit multiple fields/mutations with aliases. Never check only `"operation type=mutation"` and allow everything inside. Every invoked field/use case must be mapped and enforced, even when clients rename aliases or combine multiple valid operations in one request.
 
-## 17. Function mapping cho gRPC, WebSocket và message
+## 17. Function mapping for gRPC, WebSocket, and messages
 
 ### gRPC
 
@@ -678,11 +678,11 @@ DocumentService/PublishDocument   -> document:publish
 RoleService/AssignRole            -> role:assign
 ```
 
-Interceptor có thể tra service/method và áp action mapping. Nhưng object target và field quyền vẫn cần được kiểm ở service layer. Service identity qua mTLS hoặc token phải được xác thực; internal RPC không tự có `admin`.
+An interceptor can look up service/method and apply action mapping. However, target objects and field permissions still need service-layer checks. Service identities via mTLS or tokens must be authenticated; internal RPCs do not automatically hold `admin`.
 
 ### WebSocket
 
-Authentication khi mở socket **không đủ** để cấp quyền mọi message:
+Authentication when opening a socket **is not enough** to authorize every subsequent message:
 
 ```json
 {
@@ -692,36 +692,36 @@ Authentication khi mở socket **không đủ** để cấp quyền mọi messag
 }
 ```
 
-Message dispatcher map `document.publish` → `document:publish`. Mỗi command phải kiểm principal, tenant, object và trạng thái quyền còn hiệu lực. Nếu role bị thu hồi trong khi socket vẫn mở, hệ thống cần cơ chế re-evaluation hoặc invalidation để không dùng quyền từ lúc connect mãi mãi.
+The message dispatcher maps `document.publish` → `document:publish`. Every command must check principal, tenant, object, and currently valid permissions. If a role is revoked while the socket stays open, the system needs re-evaluation or invalidation rather than honoring connection-time privileges forever.
 
-### Message consumer và queue
+### Message consumers and queues
 
-Một worker nhận `DocumentPublishRequested` không được mặc nhiên coi message là lệnh đủ thẩm quyền. Cần xác thực nguồn/producer theo trust boundary, bảo vệ queue và message integrity, tra task có nguồn gốc đáng tin, kiểm idempotency/expiry và phân biệt:
+A worker receiving `DocumentPublishRequested` must not automatically treat the message as an authorized command. Authenticate the origin/producer at the trust boundary, protect queue and message integrity, look up tasks from trusted sources, check idempotency/expiry, and distinguish:
 
-- **Executor actor:** service principal của worker.
-- **Initiator:** user hoặc service đã yêu cầu chức năng.
-- **Effective authorization:** quyền, delegation và scope được phép tại thời điểm thực thi.
+- **Executor actor:** the worker's service principal.
+- **Initiator:** the user or service that requested the function.
+- **Effective authorization:** permissions, delegation, and scope permitted at execution time.
 
-Nếu worker dùng service credential có quyền toàn tenant để thực hiện một task của viewer, đó có thể là lỗi **confused deputy**. Function mapping phải bao gồm **action của worker** và cách kiểm scope của initiator.
+If a worker uses tenant-wide service credentials to execute a viewer's task, that can become a **confused deputy** flaw. Function mapping must cover **worker actions** and how initiator scopes are verified.
 
-## 18. Action quản trị: nơi function mapping dễ bị khai thác
+## 18. Administrative actions: where function mapping is most often exploited
 
-Các chức năng cấp quyền phải được map riêng:
+Permission-granting functions must be mapped individually:
 
-| Function | Action | Kiểm tra bắt buộc ngoài action |
+| Function | Action | Mandatory checks beyond action |
 | --- | --- | --- |
-| `inviteMember` | `member:invite` | Tenant, người nhận, quota/approval |
-| `removeMember` | `member:remove` | Target, SoD, quyền không làm mất owner cuối |
-| `assignRole` | `role:assign` | Target tenant, role grantable, self-grant |
-| `revokeRole` | `role:revoke` | Actor, target, role, phạm vi |
-| `editRoleDefinition` | `role:edit_definition` | Permission mới ảnh hưởng mọi member role |
-| `grantObjectAccess` | `permission:grant` | Chỉ object và permission được cấp quyền chia sẻ |
+| `inviteMember` | `member:invite` | Tenant, recipient, quota/approval |
+| `removeMember` | `member:remove` | Target, SoD, preventing removal of last owner |
+| `assignRole` | `role:assign` | Target tenant, grantable roles, self-grant |
+| `revokeRole` | `role:revoke` | Actor, target, role, scope |
+| `editRoleDefinition` | `role:edit_definition` | New permissions affect every member with role |
+| `grantObjectAccess` | `permission:grant` | Only objects and permissions shareable by grantor |
 | `publishPolicy` | `policy:publish` | PAP permission, version, approval, rollback |
 | `impersonateUser` | `identity:impersonate` | Approval, actor/effective subject, TTL, audit |
 
-Một quản trị viên tenant có thể được `member:invite` nhưng không có `role:assign`. Một người được `role:assign_limited` cũng không được gán mọi role: **target role** là một phần của resource/context trong phép kiểm, cần giới hạn **grantable roles**.
+A tenant admin may hold `member:invite` without holding `role:assign`. Someone holding `role:assign_limited` still cannot assign every role: the **target role** is part of the resource/context in the check, bounded by **grantable roles**.
 
-### Tự nâng quyền (self-escalation)
+### Self-escalation
 
 ```http
 POST /tenants/A/role-assignments
@@ -730,11 +730,11 @@ Content-Type: application/json
 {"targetPrincipalId":"me","roleCode":"system_admin"}
 ```
 
-Nếu mapping route là `member:update` hoặc chỉ kiểm “đã đăng nhập”, user có thể gán quyền cao cho chính mình. Mapping đúng `role:assign` là cần thiết **nhưng chưa đủ**: policy phải chặn role ngoài grantable scope, tự phê duyệt nếu cấm và thay đổi sai tenant.
+If the route maps to `member:update` or checks only "logged in," the user can assign high privileges to themselves. Correct `role:assign` mapping is necessary **yet insufficient**: policy must block roles outside grantable scope, disallowed self-approval, and cross-tenant edits.
 
-## 19. SQL/policy catalog phục vụ truy vết mapping
+## 19. SQL/policy catalog for mapping traceability
 
-Ngoài code manifest, hệ thống có thể quản lý action catalog và bảng registry để audit thay đổi:
+Beyond a code manifest, a system can maintain an action catalog and registry tables to audit changes:
 
 ```sql
 CREATE TABLE action_catalog (
@@ -769,64 +769,64 @@ CREATE TABLE function_mapping_audit (
 );
 ```
 
-Đây là mô hình **giáo dục**, không bắt buộc mọi ứng dụng lưu mapping trong DB. Với dynamic command mapping, một entrypoint có thể có nhiều action tùy nhánh; bảng `function_registry` một action/entrypoint sẽ cần tách bảng `function_action_rules` hoặc function ID chi tiết cho từng command. **Schema ở đây phù hợp trường hợp một function một action**, không được dùng để gộp tất cả nhánh thành quyền nhẹ nhất.
+This is an **educational** model, not a mandate that every app store mappings in a DB. For dynamic command mapping, one entrypoint can have multiple actions by branch; a one-action-per-entrypoint `function_registry` would need a separate `function_action_rules` table or granular function IDs per command. **This schema fits one-function-one-action** and must never be used to collapse all branches into the weakest permission.
 
-Một registry có lợi cho review tác động:
+A registry aids impact reviews:
 
-- Thêm action `document:archive`: endpoint/worker nào yêu cầu?
-- Đổi `role:assign` thành `role:assign_privileged`: những handler nào phải đổi?
-- Vô hiệu hóa permission: chức năng nào trở thành không dùng được?
-- Công bố action mới: đã có policy/RBAC mapping/kiểm thử tương ứng chưa?
+- Adding `document:archive`: which endpoints/workers require it?
+- Changing `role:assign` to `role:assign_privileged`: which handlers must change?
+- Disabling a permission: which functions become unusable?
+- Publishing a new action: do corresponding policies, RBAC mappings, and tests exist?
 
-Nếu source of truth là code, DB registry nên được đồng bộ bằng pipeline có kiểm soát, không trở thành nguồn thứ hai mâu thuẫn.
+If code is the source of truth, synchronize the DB registry via a controlled pipeline rather than letting it become a conflicting second source.
 
-## 20. Quản lý vòng đời mapping và quyền sở hữu
+## 20. Managing mapping lifecycle and ownership
 
-Một mapping sống cùng tính năng:
+A mapping evolves alongside the feature:
 
 ```mermaid
 flowchart LR
-  A["Đề xuất chức năng"] --> B["Định nghĩa action/resource/scope"]
+  A["Propose function"] --> B["Define action/resource/scope"]
   B --> C["Security & business review"]
-  C --> D["Cập nhật manifest + policy + role mapping"]
-  D --> E["Triển khai handler với PEP"]
+  C --> D["Update manifest + policy + role mapping"]
+  D --> E["Implement handler with PEP"]
   E --> F["Coverage & negative authorization tests"]
   F --> G["Audit + monitor production"]
   G --> H["Review/change/deprecate mapping"]
   H --> C
 ```
 
-### Checklist khi thêm một function mới
+### Checklist when adding a new function
 
-1. Liệt kê mọi entrypoint kể cả batch, GraphQL, worker và admin.
-2. Xác định action nghiệp vụ và mức rủi ro; tránh tái dùng action quá rộng.
-3. Định nghĩa resource type, tenant và cách resolve ID/owner/state.
-4. Kiểm quyền cơ sở RBAC và object/ABAC/context.
-5. Quy định response cho thiếu quyền, policy no-match và lỗi PDP/PIP.
-6. Định nghĩa obligations, approval, audit và retention nếu cần.
-7. Đăng ký mapping vào manifest/catalog có owner.
-8. Viết negative tests và coverage tests trước rollout.
-9. Kiểm đường hỗ trợ legacy và worker không bypass.
-10. Khi đổi action, phân tích tác động tới role, grants, policy và user hiện hành.
+1. List all entry points including batch, GraphQL, workers, and admin.
+2. Identify business action and risk tier; avoid reusing overly broad actions.
+3. Define resource type, tenant, and how ID/owner/state are resolved.
+4. Define baseline RBAC and object/ABAC/context checks.
+5. Define responses for insufficient permissions, policy no-match, and PDP/PIP errors.
+6. Define obligations, approvals, auditing, and retention if required.
+7. Register the mapping in an owned manifest/catalog.
+8. Write negative tests and coverage tests before rollout.
+9. Verify legacy paths and workers cannot bypass.
+10. When changing an action, analyze impact on existing roles, grants, policies, and users.
 
-### Thay mapping có thể gây tăng đặc quyền
+### Changing a mapping can escalate privileges
 
-Đổi `document:export` thành `document:read` trên export endpoint không phải một chỉnh sửa tên vô hại: mọi user có quyền read có thể được phép xuất hàng loạt. Hệ thống nên có review diff ở PR và kiểm thử các invariant, không chấp nhận mapping xuống quyền yếu hơn mà không có phê duyệt nghiệp vụ và bảo mật.
+Changing `document:export` to `document:read` on an export endpoint is not a harmless rename: every user with read permission could suddenly bulk-export. Enforce PR diff reviews and invariant tests, disallowing downgrades to weaker permissions without business and security approval.
 
-## 21. Contract tests và CI để chống route bỏ sót
+## 21. Contract tests and CI to catch missed routes
 
-Một bộ test nên kiểm:
+A test suite should verify:
 
-- Tất cả entrypoint được đăng ký đều có mapping **protected** hoặc **explicit public** được duyệt.
-- Mọi action trong manifest tồn tại trong catalog; action đã deprecated không được dùng cho function mới.
-- Một route/command không có hai mapping mâu thuẫn.
-- Function có side effect nhạy cảm không bị map sang action `read/list`.
-- Route khác dẫn đến cùng use case có cùng security contract khi ngữ nghĩa tương đương.
-- Test với principal **không quyền**, **sai tenant** và **quyền trên object khác**.
-- Test cho hành vi **PDP lỗi/timeout**, **missing attribute** và **policy no-match**.
-- CI phát hiện endpoint mới không có test hoặc metadata authorization.
+- All registered entry points have a **protected** or approved **explicit public** mapping.
+- Every action in the manifest exists in the catalog; deprecated actions cannot be used by new functions.
+- No route/command has two conflicting mappings.
+- Functions with sensitive side effects are never mapped to `read/list`.
+- Different routes reaching the same use case enforce the same security contract when semantics match.
+- Tests cover **unprivileged** principals, **wrong tenant**, and **permissions on another object**.
+- Tests verify **PDP error/timeout**, **missing attributes**, and **policy no-match**.
+- CI detects new endpoints lacking tests or authorization metadata.
 
-### Pseudocode kiểm tra coverage
+### Coverage check pseudocode
 
 ```ts
 for (const handler of runtimeEntryPoints.enumerate()) {
@@ -843,11 +843,11 @@ for (const handler of runtimeEntryPoints.enumerate()) {
 }
 ```
 
-Không có API `runtimeEntryPoints.enumerate()` chung cho mọi framework; cần adapter riêng cho framework router, GraphQL schema, gRPC descriptors, WebSocket dispatch table và message consumers. Một số handler động không thể enumerate tĩnh, khi đó phải kết hợp kiểm thử tích hợp/routing và runtime deny mặc định.
+There is no single `runtimeEntryPoints.enumerate()` API across all frameworks; build adapters per framework router, GraphQL schema, gRPC descriptors, WebSocket dispatch table, and message consumers. Some dynamic handlers cannot be statically enumerated; combine integration/routing tests with runtime default deny.
 
-### Test thay đổi action giữa hai bản phát hành
+### Testing action changes across releases
 
-Một “mapping diff gate” có thể phát hiện:
+A "mapping diff gate" can flag:
 
 ```text
 documents.export:
@@ -858,24 +858,24 @@ Result: HIGH-RISK MAPPING CHANGE
 Required: owner/security approval + negative test export-as-viewer
 ```
 
-Tác động lên quyền thực tế có thể rất lớn dù chỉ đổi một chuỗi; xem mapping như **một phần của security policy** cần review.
+Changing a single string can massively alter effective permissions; treat mappings as **part of the security policy** requiring review.
 
-## 22. Kiểm thử BFLA và BOLA cùng lúc
+## 22. Testing BFLA and BOLA together
 
-Khác biệt:
+Distinctions:
 
-| Lỗi | Ví dụ | Test đúng trọng tâm |
+| Flaw | Example | Focused test |
 | --- | --- | --- |
-| **BFLA** | Viewer trực tiếp gọi API `role:assign` | Viewer bị từ chối, không có assignment |
-| **BOLA/IDOR** | Editor update document private của người khác | Có action nhưng resource không thuộc quyền vẫn bị chặn |
-| **Cross-tenant** | Editor A dùng quyền update trên object B | Không dùng quyền tenant A ở B |
-| **Mass assignment** | User có update tự gửi `role=admin` hoặc `ownerId` | Server không sửa field vượt quyền |
-| **Confused deputy** | Worker có service privilege xuất dữ liệu thay viewer | Worker kiểm scope/initiator, không vượt quyền |
-| **Policy bypass** | GraphQL mutation gọi use case không qua PEP | Cùng policy như REST |
+| **BFLA** | Viewer calls `role:assign` API directly | Viewer denied, zero assignments created |
+| **BOLA/IDOR** | Editor updates another user's private document | Holds action yet blocked on unauthorized resource |
+| **Cross-tenant** | Editor A uses update rights on tenant B object | Tenant A role cannot operate in B |
+| **Mass assignment** | Editor sends `role=admin` or `ownerId` in update | Server modifies no privileged fields |
+| **Confused deputy** | Worker uses service privileges to export for viewer | Worker checks scope/initiator, never exceeds |
+| **Policy bypass** | GraphQL mutation calls use case skipping PEP | Enforces same policy as REST |
 
-Một ca test thành công về function permission không chứng minh mọi object đã an toàn; và một endpoint đọc object an toàn không chứng minh các function cấp quyền/administration đã được bảo vệ.
+A passing test for function permission does not prove all objects are safe; and a safe object-read endpoint does not prove administrative/granting functions are protected.
 
-### Ví dụ negative test (pseudocode)
+### Negative test examples (pseudocode)
 
 ```ts
 it("viewer cannot invoke role:assign", async () => {
@@ -888,7 +888,7 @@ it("viewer cannot invoke role:assign", async () => {
 
   expect(response.status).toBe(403);
   const after = await db.roleAssignments.count({ tenantId: "A" });
-  expect(after).toBe(before); // Không có side effect.
+  expect(after).toBe(before); // Zero side effects.
 });
 
 it("editor cannot publish other tenant's document", async () => {
@@ -902,92 +902,92 @@ it("editor cannot publish other tenant's document", async () => {
 });
 ```
 
-`api.as` và `db.documents.version` là helper giả lập. Điều quan trọng là **assert trạng thái backend và không lộ dữ liệu**, không chỉ kiểm HTTP status.
+`api.as` and `db.documents.version` are mock helpers. Crucially, **assert backend state and zero data leaks**, not just HTTP status codes.
 
-## 23. Ma trận kiểm thử Function mapping
+## 23. Function mapping test matrix
 
-Giả định:
+Assumptions:
 
-- Tenant A có Lan `editor`, Minh `viewer`, Hoa `approver`, An `tenant_admin_limited`.
-- Tenant B có user, role và document tách biệt.
-- Document `doc-A-1` do Lan tạo, state `DRAFT`; `doc-A-2` là private của Minh; `doc-B-1` thuộc B.
-- Một hệ thống có REST, GraphQL, WebSocket, queue worker và export.
-- PDP giả lập `PERMIT`, `DENY`, no-match, timeout, response sai.
+- Tenant A has Lan `editor`, Minh `viewer`, Hoa `approver`, An `tenant_admin_limited`.
+- Tenant B has isolated users, roles, and documents.
+- `doc-A-1` created by Lan, state `DRAFT`; `doc-A-2` private to Minh; `doc-B-1` in B.
+- System includes REST, GraphQL, WebSocket, queue workers, and exports.
+- Simulated PDP returns `PERMIT`, `DENY`, no-match, timeout, and malformed responses.
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1. REST read hợp lệ | Viewer đọc document được cấp ACL | Mapping `document:read` và policy cho phép |
-| 2. REST publish sai chức năng | Editor gọi publish chỉ có update | DENY, state không đổi |
-| 3. Mapping route thiếu | Thêm route `/bulk-publish` chưa khai báo | CI/startup fail hoặc runtime default deny |
-| 4. Mapping action không tồn tại | Route dùng `document:super_action` | Fail closed, cảnh báo cấu hình |
-| 5. Mapping duplicate | Hai registry entries khác action cùng route | Fail validation |
-| 6. Public route explicit | Health liveness được duyệt public | Không yêu cầu role nhưng không lộ private data |
-| 7. Public route giả | Endpoint đổi mật khẩu bị khai public | Review/test chặn sai cấu hình |
-| 8. HTTP POST nhập nhằng | Submit và approve đều POST | Kiểm action riêng |
-| 9. Client giả action | Body gửi `requiredAction=read` khi publish | Server dùng action mapping, không đọc từ body |
-| 10. Unknown command | Body gửi `command=delete_all` | Không fallback sang action ít quyền |
-| 11. Nested branch | Command approve gọi publish bên trong | Không publish khi thiếu quyền/contract |
-| 12. Một action nhiều entrypoints | REST và GraphQL đọc cùng tài liệu | Cùng chính sách object-level phù hợp |
-| 13. GraphQL mutation | Viewer gọi `approveInvoice` mutation | DENY dù `POST /graphql` được phép |
-| 14. GraphQL nested field | List project rồi đọc owner.email | Field riêng bị redaction/deny |
-| 15. GraphQL alias | Đổi alias/tạo nhiều mutation | Từng use case vẫn được kiểm |
-| 16. gRPC method | Viewer gọi `RoleService.AssignRole` | DENY theo `role:assign` |
-| 17. WebSocket command | Socket kết nối trước khi role bị revoke | Command mới bị re-evaluate/deny |
-| 18. Queue giả | Message thiếu nguồn tin cậy | Không được coi là authorized task |
-| 19. Worker confused deputy | Export worker có quyền rộng, initiator viewer | Không tạo file ngoài quyền viewer |
-| 20. Export job chạy trễ | Role bị thu hồi sau khi enqueue | Worker kiểm lại theo policy |
-| 21. Signed URL | Viewer đoán URL export của admin | Không tải được artifact |
-| 22. Tenant role | Lan editor A, viewer B, update B | DENY, không dùng role A |
-| 23. Object-level | Lan edit private doc của Minh | DENY dù có `document:update` |
-| 24. Owner/state TOCTOU | Document đổi state sau PDP Permit | Conditional update abort/recheck |
-| 25. Role assign hạn chế | An cấp role viewer cho member A | Permit khi grantable và approval hợp lệ |
-| 26. Self privilege escalation | An tự cấp system_admin | DENY |
-| 27. Cross-tenant role grant | Admin A gán role user B | DENY, không tiết lộ metadata B |
-| 28. Service-to-service | Internal RPC gửi `X-User-Id=admin` giả | Không tin header, xác thực service/delegation |
-| 29. PDP DENY | Function có role nhưng policy object deny | Không side effect |
-| 30. PDP no-match | Action mới chưa có rule | Deny by default |
-| 31. PDP timeout | Authorization service không phản hồi | Lỗi hạ tầng, không Permit |
-| 32. Malformed PDP response | Missing/wrong decision field | Không thực thi |
-| 33. List route | Có `document:list` nhưng item private | Query collection lọc object trước phân trang |
-| 34. Count/facet leak | List đúng item nhưng count toàn tenant | Không lộ count/facet trái quyền |
-| 35. Bulk operation | Một batch gồm object được và không được phép | Không side effect trái quyền |
-| 36. Field mass assignment | User update title kèm `ownerId` | Không đổi owner trái quyền |
-| 37. Cache mapping cũ | Route mới đổi action nhưng cache còn permit cũ | Không dùng cached authorization sai version |
-| 38. Deploy policy lệch version | Function action mới, PDP cũ | Deny và cảnh báo, không cấp mặc định |
-| 39. Audit | Function allowed/denied/error | Log functionId/action/tenant/resource/actor/outcome |
-| 40. Mapping coverage report | Liệt kê route, jobs và mutations | Phát hiện entrypoint thiếu/không có negative test |
+| 1. Valid REST read | Viewer reads ACL-granted document | `document:read` mapping and policy allow |
+| 2. REST publish wrong function | Editor with only update calls publish | DENY, state unchanged |
+| 3. Missing route mapping | New `/bulk-publish` route undeclared | CI/startup fails or runtime default deny |
+| 4. Nonexistent mapped action | Route maps to `document:super_action` | Fail closed, config alert |
+| 5. Duplicate mapping | Two registry entries with different actions on same route | Validation fails |
+| 6. Explicit public route | Health liveness approved public | Needs no role, leaks no private data |
+| 7. Bogus public route | Password-change endpoint marked public | Caught by review/tests |
+| 8. Ambiguous HTTP POST | Both submit and approve use POST | Separate actions checked |
+| 9. Client forged action | Body sends `requiredAction=read` on publish | Server uses mapped action, ignores body |
+| 10. Unknown command | Body sends `command=delete_all` | Never falls back to weaker action |
+| 11. Nested branch | Approve command internally calls publish | Does not publish without permission/contract |
+| 12. One action, many entrypoints | REST and GraphQL read same document | Equivalent object-level policy applied |
+| 13. GraphQL mutation | Viewer calls `approveInvoice` mutation | DENY even if `POST /graphql` is permitted |
+| 14. GraphQL nested field | List projects then read `owner.email` | Private field redacted/denied |
+| 15. GraphQL alias | Rename alias / combine multiple mutations | Each use case still checked |
+| 16. gRPC method | Viewer calls `RoleService.AssignRole` | DENY per `role:assign` |
+| 17. WebSocket command | Socket connected before role revoked | New command re-evaluated/denied |
+| 18. Forged queue message | Message lacks trusted origin | Never treated as authorized task |
+| 19. Worker confused deputy | Broad export worker, viewer initiator | Creates no files beyond viewer's scope |
+| 20. Delayed export job | Role revoked after enqueue | Worker rechecks per policy |
+| 21. Signed URL | Viewer guesses admin's export URL | Cannot download artifact |
+| 22. Tenant role | Lan editor in A, viewer in B, updates B | DENY, never uses A's role |
+| 23. Object-level | Lan edits Minh's private doc | DENY despite `document:update` |
+| 24. Owner/state TOCTOU | Document changes state after PDP Permit | Conditional update aborts/rechecks |
+| 25. Scoped role assign | An assigns viewer to member A | Permit when grantable and approval valid |
+| 26. Self privilege escalation | An assigns `system_admin` to self | DENY |
+| 27. Cross-tenant role grant | Admin A assigns role to user B | DENY, leaks no B metadata |
+| 28. Service-to-service | Internal RPC sends forged `X-User-Id=admin` | Distrusts header, checks service/delegation |
+| 29. PDP DENY | Function role matches yet object policy denies | Zero side effects |
+| 30. PDP no-match | New action has no rule | Deny by default |
+| 31. PDP timeout | Authorization service unresponsive | Infrastructure error, no Permit |
+| 32. Malformed PDP response | Missing/invalid decision field | Does not execute |
+| 33. List route | Holds `document:list`, private items exist | Collection query filters objects before pagination |
+| 34. Count/facet leak | Lists right items yet returns tenant-wide count | Leaks no unauthorized counts/facets |
+| 35. Bulk operation | Batch mixes allowed and forbidden objects | Zero unauthorized side effects |
+| 36. Field mass assignment | User updates title with `ownerId` | Does not change owner unlawfully |
+| 37. Stale mapping cache | Route changes action while cache keeps old permit | Does not reuse cached authz across versions |
+| 38. Policy deploy skew | New function action, old PDP | Denies and alerts, never grants by default |
+| 39. Auditing | Function allowed/denied/errored | Logs functionId/action/tenant/resource/actor/outcome |
+| 40. Mapping coverage report | Lists routes, jobs, and mutations | Catches unmapped or negative-test-less entry points |
 
-### Các bất biến nên kiểm bằng property-based tests
+### Invariants suited for property-based tests
 
 ```text
 Invariant A:
-  ProtectedFunction không có mapping hợp lệ
+  ProtectedFunction lacks a valid mapping
   => ProtectedSideEffects == 0.
 
 Invariant B:
-  Caller thiếu permission cho mappedAction
-  => không thực hiện function, dù đã authentication.
+  Caller lacks permission for mappedAction
+  => function never executes, even when authenticated.
 
 Invariant C:
-  Function mapping đúng action nhưng resource/tenant trái quyền
-  => không được Permit.
+  Function maps right action yet resource/tenant is out of bounds
+  => never Permitted.
 
 Invariant D:
-  Một use case xuất dữ liệu qua REST/GraphQL/worker
-  => không đường nào bypass policy hành động và object scope.
+  A use case exporting data via REST/GraphQL/worker
+  => no path bypasses action policy and object scope.
 
 Invariant E:
   PDP timeout/malformed/no-match
-  => không có protected data release hoặc write.
+  => zero protected data releases or writes.
 
 Invariant F:
-  Mapping đổi từ action mạnh sang action yếu
-  => phải có review tác động, negative tests và policy rollout.
+  Mapping changes from stronger to weaker action
+  => requires impact review, negative tests, and policy rollout.
 ```
 
-## 24. Audit và quan sát coverage
+## 24. Auditing and observing coverage
 
-Log authorization nên chứa **function ID và action code có ngữ nghĩa**, thay vì chỉ HTTP method:
+Authorization logs should record **semantic function IDs and action codes**, not just HTTP methods:
 
 ```json
 {
@@ -1008,64 +1008,64 @@ Log authorization nên chứa **function ID và action code có ngữ nghĩa**, 
 }
 ```
 
-Đây là **event nội bộ minh họa**. Không ghi raw token, cookie, secret, nội dung tài liệu hoặc toàn bộ ACL vào log. Reason code có thể lộ cấu trúc quyền; chỉ hiển thị ra client khi policy disclosure cho phép.
+This is an **illustrative internal event**. Never log raw tokens, cookies, secrets, document contents, or full ACLs. Reason codes can disclose permission structure; expose them to clients only if your disclosure policy allows.
 
-### Chỉ số cần theo dõi
+### Metrics to track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ entrypoint đã mapped | Phát hiện route, resolver hoặc job mới không được kiểm |
-| Số function mapped tới action không tồn tại | Lỗi rollout/cấu hình |
-| Lượng `DENY` theo function/action | Phát hiện thử quyền, UX sai hoặc policy drift |
-| Số `NotApplicable`/PDP errors | Phát hiện mapping-policy không khớp |
-| Authorization latency theo function | Tác động hiệu năng, N+1 PDP |
-| Số thay đổi mapping rủi ro cao | Đưa vào security review |
-| Chênh lệch REST/GraphQL/worker behavior | Phát hiện đường bypass |
-| Số protected side effect sau `DENY` | Phải bằng 0; cảnh báo nghiêm trọng |
+| Percentage of mapped entrypoints | Detects unguarded new routes, resolvers, or jobs |
+| Functions mapped to unknown actions | Rollout/configuration errors |
+| `DENY` rate by function/action | Detects probing, broken UX, or policy drift |
+| `NotApplicable`/PDP error counts | Detects mapping-policy mismatches |
+| Authorization latency per function | Performance impact, N+1 PDP calls |
+| Count of high-risk mapping changes | Triggers security review |
+| REST/GraphQL/worker behavior drift | Detects bypass paths |
+| Protected side effects after `DENY` | Must equal 0; critical alert |
 
-Không đặt user ID hoặc document ID làm metric label cardinality cao. Dùng trace/log hạn chế truy cập để điều tra từng request.
+Do not use user IDs or document IDs as high-cardinality metric labels. Use access-restricted traces/logs to investigate individual requests.
 
-## 25. Các lỗi triển khai thường gặp
+## 25. Common implementation mistakes
 
-**1. Ánh xạ theo tên HTTP method.** Mọi POST có action `create`, làm approve/publish/export dùng sai permission.
+**1. Mapping by HTTP method name.** Every POST gets action `create`, giving approve/publish/export the wrong permission.
 
-**2. Kiểm role tại frontend.** Ẩn menu nhưng API vẫn cho viewer gọi `role:assign`.
+**2. Checking roles on the frontend.** Hiding menus while the API still lets viewers call `role:assign`.
 
-**3. Route mới chưa có mapping mà vẫn chạy.** Thiếu default deny và coverage test.
+**3. Unmapped new routes still running.** Missing default deny and coverage tests.
 
-**4. Một action quá rộng.** `document:manage` mở cả share/export/delete mà role chỉ nên sửa.
+**4. One overly broad action.** `document:manage` exposes share/export/delete when a role should only edit.
 
-**5. Một endpoint nhiều nhánh nhưng chỉ kiểm một action.** `operation=publish` dùng permission `document:update`.
+**5. Single endpoint with branches checking one action.** `operation=publish` uses `document:update` permission.
 
-**6. Tin action do client tự gửi.** Client tự chọn `document:read` cho function ghi.
+**6. Trusting client-sent actions.** Client passes `document:read` for a write function.
 
-**7. Map action đúng nhưng lấy resource từ body giả.** Client khai owner/tenant/state để PDP Permit.
+**7. Right action mapping, forged resource from body.** Client supplies owner/tenant/state to earn a PDP Permit.
 
-**8. Bỏ scope tenant.** Permission tenant A được dùng trên object tenant B.
+**8. Omitting tenant scope.** Tenant A permission used on tenant B object.
 
-**9. Chỉ kiểm ở controller.** Job/GraphQL/RPC gọi thẳng use case bên dưới.
+**9. Checking only at the controller.** Jobs/GraphQL/RPC invoke the underlying use case directly.
 
-**10. Chỉ kiểm function-level.** Editor có `document:update` sửa được tài liệu private của user khác.
+**10. Checking only function-level.** Editor with `document:update` edits another user's private document.
 
-**11. Chỉ kiểm object-level.** User được đọc một object nên được gọi function export hoặc role assign.
+**11. Checking only object-level.** User permitted to read an object can invoke export or role-assign functions.
 
-**12. Quyền kế thừa bị quên.** Function gỡ role nhưng quyền vẫn đến qua group/ACL, báo cáo thu hồi sai.
+**12. Forgotten inherited permissions.** Removing a role fails to stop permissions arriving via groups/ACLs, falsely reporting revocation.
 
-**13. Mapping/policy rollout không đồng bộ.** Action mới bị no-match rồi developer sửa tạm bằng `allow all`.
+**13. Unsynchronized mapping/policy rollout.** New action returns no-match and a developer hotfixes with `allow all`.
 
-**14. PDP/PIP lỗi thành Permit.** `catch(() => true)` mở chức năng bảo vệ.
+**14. PDP/PIP error turning into Permit.** `catch(() => true)` opens protected functions.
 
-**15. Đường nội bộ dùng superuser.** Worker có thể thay user gọi chức năng ngoài quyền.
+**15. Internal paths running as superuser.** Workers run functions for users beyond their rights.
 
-**16. Không recheck khi trạng thái đổi.** Permit lúc object `DRAFT` vẫn được dùng sau khi chuyển `PUBLISHED`.
+**16. Skipping rechecks on state changes.** A `DRAFT`-time Permit is reused after transitioning to `PUBLISHED`.
 
-**17. Audit chỉ log status HTTP.** Không biết action nào bị kiểm và side effect thực tế.
+**17. Auditing only HTTP statuses.** Cannot tell which action was checked or actual side effects.
 
-**18. Không bảo vệ bulk, import và maintenance.** Một endpoint quản trị khác bypass mọi rule gán role thông thường.
+**18. Leaving bulk, import, and maintenance unguarded.** Another admin endpoint bypasses all normal role-grant rules.
 
-## 26. Bài tập tình huống: “Một endpoint cho mọi lệnh”
+## 26. Case study exercise: "One endpoint for every command"
 
-Một team triển khai:
+A team implements:
 
 ```ts
 async function documentCommands(req, res) {
@@ -1087,19 +1087,19 @@ async function documentCommands(req, res) {
 }
 ```
 
-Hãy nhận diện các lỗi:
+Identify the flaws:
 
-1. **Mapping theo role thay vì action:** `editor` không mặc định có `document:approve`, `document:publish` hoặc `document:share`.
-2. **Không dùng tenant principal:** role có thể thuộc tenant khác.
-3. **Không resolve resource đáng tin:** ID tùy ý có thể trỏ object khác owner/tenant.
-4. **Không kiểm state:** approve/publish có transition rule, SoD và obligations.
-5. **Không kiểm field/recipient:** `changes` có thể chứa owner/classification; `targetUserId` có thể nằm ngoài scope chia sẻ.
-6. **Không có PDP/PEP per command:** chức năng mới trong switch dễ tự được phép.
-7. **Không có version/transaction:** document có thể đổi giữa check và update.
-8. **Không audit action cụ thể:** khó xác minh ai đã duyệt/xuất bản/chia sẻ.
-9. **Không bảo vệ đường gọi use case khác:** GraphQL/worker có thể gọi các hàm bên dưới trực tiếp.
+1. **Mapping by role instead of action:** `editor` does not implicitly hold `document:approve`, `document:publish`, or `document:share`.
+2. **No tenant principal:** the role might belong to another tenant.
+3. **No trusted resource resolution:** an arbitrary ID could point to another owner/tenant's object.
+4. **No state checks:** approve/publish have transition rules, SoD, and obligations.
+5. **No field/recipient checks:** `changes` may contain owner/classification; `targetUserId` may fall outside sharing bounds.
+6. **No per-command PDP/PEP:** new cases in the switch silently become permitted.
+7. **No version/transaction:** the document can change between check and update.
+8. **No action-specific auditing:** hard to verify who approved/published/shared.
+9. **No protection on alternate use-case callers:** GraphQL/workers could call the underlying functions directly.
 
-### Một hướng sửa
+### A remediation direction
 
 ```text
 command == update
@@ -1115,31 +1115,31 @@ command == share
   => document:share + grantable scope + recipient checks
 
 unknown command
-  => reject; không có fallback action
+  => reject; no fallback action
 ```
 
-Sau khi map action, dùng cùng enforcement ở service layer, lấy resource từ DB/PIP đáng tin, validate input và kiểm các nghĩa vụ. Những hành động có side effect đáng kể cần audit/transaction thích hợp.
+After mapping the action, enforce uniformly at the service layer, load resources from trusted DB/PIP sources, validate inputs, and verify obligations. Significant side-effecting actions require appropriate audits and transactions.
 
-## 27. Checklist triển khai Function mapping
+## 27. Function mapping implementation checklist
 
-- Đã định nghĩa rõ **function, entrypoint, action, permission, role, resource** và phạm vi policy chưa?
-- Có kiểm kê đủ REST, GraphQL, gRPC, WebSocket, webhook, worker, cron, bulk/import và admin functions không?
-- Mọi đường thực thi bảo vệ có mapping hoặc đánh dấu **explicit public đã review** không?
-- Mapping mới/không khớp catalog có **default deny**, CI hoặc startup validation không?
-- Các command động có allowlist action theo nhánh, không tin action trong body không?
-- Chức năng một-nhiều side effect đã tách action hoặc dùng composite contract đủ chặt chưa?
-- Mọi handler có lấy actor từ authentication, tenant principal và resource từ nguồn đáng tin không?
-- Có kết hợp function permission RBAC với tenant/object ACL/ABAC/state/context tại server không?
-- API cấp role/quyền đã kiểm target role, target principal, grantable scope, SoD và self-escalation chưa?
-- Internal RPC và worker có service principal, initiator/delegation scope thay vì mặc định superuser không?
-- List/search/count/export có object filtering và field-level projection đúng không?
-- GraphQL nested resolver/DataLoader có bảo vệ từng collection và field nhạy cảm không?
-- Có xử lý TOCTOU, token/ACL revocation, mapping version và cache invalidation không?
-- PDP/PIP timeout, malformed decision, action no-match có fail closed không?
-- Mapping change có owner, review diff, migration và regression tests không?
-- Audit có ghi functionId, action, actor, tenant, resource, decision và side effect không?
-- Test matrix đã bao phủ BFLA, BOLA, cross-tenant, bypass qua worker/GraphQL, role escalation và public-route drift chưa?
+- Have **function, entrypoint, action, permission, role, resource**, and policy scope been clearly defined?
+- Are REST, GraphQL, gRPC, WebSocket, webhooks, workers, crons, bulk/imports, and admin functions all inventoried?
+- Does every protected execution path have a mapping or an approved **explicit public** marker?
+- Do new or catalog-mismatched mappings trigger **default deny**, CI, or startup validation?
+- Do dynamic commands enforce per-branch action allowlists without trusting body actions?
+- Have one-to-many side-effect functions split actions or adopted tight composite contracts?
+- Do all handlers pull actor from authentication, and tenant principal and resource from trusted sources?
+- Are RBAC function permissions combined with tenant/object ACL/ABAC/state/context on the server?
+- Do role/permission-granting APIs check target role, target principal, grantable scope, SoD, and self-escalation?
+- Do internal RPCs and workers enforce service principals and initiator/delegation scope instead of defaulting to superuser?
+- Do list/search/count/export enforce proper object filtering and field-level projections?
+- Do GraphQL nested resolvers/DataLoaders guard each collection and sensitive field?
+- Are TOCTOU, token/ACL revocation, mapping versioning, and cache invalidation handled?
+- Do PDP/PIP timeouts, malformed decisions, and action no-matches fail closed?
+- Do mapping changes have owners, diff reviews, migrations, and regression tests?
+- Do audits log functionId, action, actor, tenant, resource, decision, and side effects?
+- Does the test matrix cover BFLA, BOLA, cross-tenant, worker/GraphQL bypasses, role escalation, and public-route drift?
 
-## Tổng kết
+## Summary
 
-**Function mapping** biến một “chức năng kỹ thuật” thành một yêu cầu authorization có ngữ nghĩa: **function nào → action nào → resource nào → policy/scope nào**. Mapping phải bao phủ **mọi đường vào** (REST, GraphQL, RPC, WebSocket, worker...) và **mọi nhánh có side effect**, không dựa vào nút UI, HTTP method hoặc tên role. Nhưng mapping tự nó chưa đủ: **PEP cần xác thực principal, tải resource đúng tenant, kiểm RBAC/ABAC/ACL và chỉ thực thi sau Permit hợp lệ**, đồng thời bảo vệ state/transaction/obligations khi dữ liệu thay đổi. Khi kết hợp manifest có owner, default deny, kiểm thử coverage và negative cases, audit và review thay đổi mapping, hệ thống có thể ngăn BFLA mà vẫn giữ nguyên các ranh giới **object-level authorization, tenant isolation và least privilege**.
+**Function mapping** turns a "technical feature" into a meaningful authorization requirement: **which function → which action → which resource → which policy/scope**. Mappings must cover **every entry point** (REST, GraphQL, RPC, WebSocket, workers, etc.) and **every side-effecting branch**, never relying on UI buttons, HTTP methods, or role names. Yet mapping alone is insufficient: **the PEP must authenticate the principal, load the tenant-scoped resource, verify RBAC/ABAC/ACLs, and execute only after a valid Permit**, while guarding states, transactions, and obligations against concurrent changes. Combining owned manifests, default deny, coverage and negative tests, auditing, and mapping-change reviews stops BFLA while upholding **object-level authorization, tenant isolation, and least privilege**.

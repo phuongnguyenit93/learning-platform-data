@@ -1,101 +1,101 @@
-# Kiểm thử các đường truy cập hợp lệ và bị chặn
+# Testing Permitted and Blocked Access Paths
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of the Lab Exercise
 
-Trong chương **Dự án thực hành bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**, bài này hướng dẫn kiểm chứng một câu hỏi quan trọng của kiến trúc phòng thủ: **kết nối cần thiết có được cho phép, còn kết nối trái chính sách có thực sự bị từ chối tại đúng điểm kiểm soát hay không?**
+In the **Network Security Lab Project** chapter of the **SECURITY_NETWORK_SECURITY** module, this lesson guides verification of a core defensive question: **are necessary connections permitted, while policy-violating connections are genuinely denied at the exact control point?**
 
-Kiểm thử truy cập không dừng lại ở việc ping thành công hoặc thấy một rule firewall trên màn hình. Người vận hành cần liên kết **chính sách mong đợi → đường đi thực tế → kết quả kết nối → bằng chứng enforcement → dữ liệu giám sát**. Một rule cho phép hợp lệ nhưng bị route sai vẫn làm ứng dụng ngừng hoạt động. Một rule từ chối chính xác trên firewall A cũng không đủ bảo đảm an toàn nếu có đường đi không qua firewall A.
+Testing access does not stop at a successful ping or seeing a firewall rule on screen. Operators must link **expected policy → actual path → connection result → enforcement evidence → monitoring data**. A valid allow rule paired with a broken route still breaks the application. An accurate deny rule on firewall A still fails to protect if another path bypasses firewall A.
 
-Bài thực hành kết hợp các năng lực của bảo mật mạng: mô hình hóa ranh giới tin cậy, phân đoạn mạng, firewall/ACL, VPN/ZTNA, IDS/IPS, bảo vệ DNS, xác thực kết nối, giám sát lưu lượng và đặc điểm triển khai trong cloud/Kubernetes. Trọng tâm là **kiểm thử chính sách truy cập theo những luồng cụ thể**, không phải khai thác hoặc vượt qua một hệ thống bên ngoài.
+This exercise integrates network security capabilities: trust-boundary modeling, network segmentation, firewalls/ACLs, VPN/ZTNA, IDS/IPS, DNS protection, connection authentication, traffic monitoring, and cloud/Kubernetes deployment specifics. The focus is **testing access policies across specific flows**, not exploiting or bypassing external systems.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định luồng **allow**, **deny**, đường bị giới hạn theo định danh và các tình huống ngoại lệ được phê duyệt.
-2. Xây dựng ma trận kiểm thử từ asset, zone, giao thức, port, danh tính và đường mạng thực tế.
-3. Thiết lập một lab Linux network namespace cô lập, có router và firewall stateful, để thử cả kết nối hợp lệ lẫn không hợp lệ.
-4. Phân biệt *kết quả kết nối* với *bằng chứng firewall đã chặn hoặc cho phép*, tránh kết luận sai khi dịch vụ đích không hoạt động.
-5. Thu thập log/counters, đối chiếu packet path và nhận diện routing/NAT, DNS, VPN hoặc telemetry làm nhiễu kết quả.
-6. Viết báo cáo kiểm thử có ground truth, tiêu chí đạt/trượt, mức độ rủi ro, owner, hướng sửa và bước kiểm thử hồi quy.
+1. Identify **allow** flows, **deny** flows, identity-restricted paths, and approved exceptions.
+2. Build a test matrix from assets, zones, protocols, ports, identities, and real network paths.
+3. Set up an isolated Linux network namespace lab with a router and stateful firewall to test both legitimate and forbidden connections.
+4. Distinguish *connection outcome* from *proof the firewall allowed or blocked*, avoiding false conclusions when a target service is down.
+5. Collect logs/counters, trace packet paths, and recognize routing/NAT, DNS, VPN, or telemetry artifacts skewing results.
+6. Write a test report with ground truth, pass/fail criteria, risk levels, owners, remediation guidance, and regression steps.
 
-**Quy tắc phạm vi:** chỉ thực hiện trên mạng, máy, workload và tài khoản đã được cho phép. Các địa chỉ trong ví dụ thuộc các dải dành cho tài liệu (RFC 5737): `192.0.2.0/24`, `198.51.100.0/24` và `203.0.113.0/24`. Lab tạo các network namespace mới trên máy Linux thử nghiệm; không sử dụng các địa chỉ đó làm mục tiêu trên Internet.
+**Scope rules:** run tests only on authorized networks, hosts, workloads, and accounts. Addresses in examples belong to documentation ranges (RFC 5737): `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24`. The lab creates fresh network namespaces on a Linux test host; never target these addresses on the Internet.
 
-## 2. Tư duy kiểm thử: chứng minh hai chiều của một chính sách
+## 2. Testing Mindset: Proving Both Directions of a Policy
 
-Một kết quả tốt phải chứng minh **hai yêu cầu độc lập**:
+A rigorous result must prove **two independent requirements**:
 
-- **Đúng quyền (availability of authorized path):** người dùng/workload được phép có thể tới dịch vụ đúng giao thức và cổng, trên đường đi hợp lệ, được xác thực và ghi nhận theo chính sách.
-- **Đúng ranh giới (enforcement of forbidden path):** nguồn không được phép không thể truy cập tài nguyên nằm ngoài quyền, kể cả từ một segment, identity hoặc route khác thuộc phạm vi phải kiểm thử.
+- **Proper access (availability of authorized paths):** authorized users/workloads reach services over exact protocols and ports along valid paths, properly authenticated and logged per policy.
+- **Proper boundaries (enforcement of forbidden paths):** unauthorized sources cannot reach out-of-scope resources, even from other segments, identities, or routes within test scope.
 
-Các ví dụ:
+Examples:
 
-| Quy tắc | Kiểm thử thuận (positive test) | Kiểm thử cấm (negative test) |
+| Policy | Positive Test | Negative Test |
 | --- | --- | --- |
-| APP được gọi API của DATA trên TCP 443 | APP → API:443 có kết nối và phản hồi hợp lệ | APP → cổng quản trị của DATA bị từ chối |
-| GUEST không được vào mạng nội bộ | GUEST → Internet theo chính sách được phép | GUEST → API nội bộ bị chặn |
-| Nhân viên có quyền truy cập qua ZTNA | Identity hợp lệ, thiết bị đạt posture → ứng dụng được phép | Identity không có quyền → ứng dụng bị từ chối |
-| DNS nội bộ chỉ dùng resolver quản lý | Query qua resolver nội bộ thành công | Truy vấn ra resolver không được phép không đi qua đường ngoài thiết kế |
-| Pod frontend chỉ được kết nối backend | frontend → backend đúng port hoạt động | namespace không được phép → backend bị từ chối |
+| APP may call DATA's API on TCP 443 | APP → API:443 connects and returns valid reply | APP → DATA admin port is rejected |
+| GUEST barred from internal network | GUEST → Internet works per allowed policy | GUEST → internal API is blocked |
+| Authorized employee connects via ZTNA | Valid identity + compliant device posture → app allowed | Unauthorized identity → app denied |
+| Internal DNS uses managed resolver only | Query via internal resolver succeeds | Queries to unapproved resolvers cannot take unapproved bypass paths |
+| Frontend Pod may connect only to backend | frontend → backend exact port works | Unauthorized namespace → backend denied |
 
-Phải **tách ba loại bằng chứng**:
+Separate **three types of evidence**:
 
-1. **Bằng chứng tạo phép thử:** nguồn thật sự đã gửi thử nghiệm, đích và dịch vụ thử đang hoạt động, timestamp có thể đối chiếu.
-2. **Bằng chứng quyết định:** enforcement point đã xử lý gói hoặc request theo rule/policy nào; có log, counter hoặc trace phù hợp.
-3. **Bằng chứng tác động:** luồng hợp lệ thực sự hoạt động ở tầng ứng dụng, luồng cấm không đến được dịch vụ; không có đường vòng chưa được đánh giá.
+1. **Test-generation evidence:** source genuinely sent the probe, destination and test service are healthy, timestamps match.
+2. **Decision evidence:** enforcement point evaluated the packet/request against which rule/policy, backed by logs, counters, or traces.
+3. **Effect evidence:** valid flows work at the application layer, forbidden flows never reach the service, and no unevaluated bypass path exists.
 
-Vắng kết nối không tự động chứng minh firewall đã chặn; có thể DNS sai, server down, route không tồn tại hoặc TLS thất bại. Ngược lại, `TCP connected` chưa chứng minh API trả kết quả đúng hay tài khoản đã được ủy quyền.
+Absence of connectivity does not automatically prove a firewall blocked it; DNS may be broken, the server down, routes missing, or TLS failing. Conversely, `TCP connected` does not prove the API returned valid business data or authorized the account.
 
-## 3. Phân biệt các lớp truy cập
+## 3. Distinguishing Access Layers
 
-| Lớp | Câu hỏi phải trả lời | Công cụ hoặc bằng chứng |
+| Layer | Question to Answer | Tools or Evidence |
 | --- | --- | --- |
-| L2 / truy nhập | Thiết bị vào đúng VLAN/SSID, NAC và 802.1X có cấp quyền? | Switch/AP/NAC logs, VLAN, interface |
-| L3 / route | Gói có route cả chiều đi và về? | Route table, traceroute có giới hạn, flow logs |
-| L3–L4 / firewall | Source/destination/protocol/port có đúng rule, state và zone? | Firewall decision, ACL hit count, NAT/session |
-| L4 / transport | TCP handshake hoặc trao đổi UDP phù hợp có xảy ra? | `curl`, `nc`, connection metadata, capture được phép |
-| TLS / PKI | Server identity, chain, SNI, mTLS và client certificate hợp lệ? | TLS handshake, certificate, authentication logs |
-| Application | HTTP/API/DB thực hiện đúng chức năng và quyền nghiệp vụ? | Health check, request ID, application logs |
-| Telemetry / detection | Sự kiện có đến hệ thống giám sát, alert có chất lượng? | SIEM, NDR/IDS, DNS logs, correlation ID |
+| L2 / access | Did device land in the right VLAN/SSID; did NAC and 802.1X grant access? | Switch/AP/NAC logs, VLAN, interfaces |
+| L3 / routing | Do packets have both forward and return routes? | Route tables, bounded traceroute, flow logs |
+| L3–L4 / firewall | Do source/destination/protocol/port match exact rules, state, and zones? | Firewall verdicts, ACL hit counts, NAT/sessions |
+| L4 / transport | Did TCP handshake or matching UDP exchange occur? | `curl`, `nc`, connection metadata, authorized capture |
+| TLS / PKI | Are server identity, chain, SNI, mTLS, and client cert valid? | TLS handshake, certificates, auth logs |
+| Application | Do HTTP/API/DB execute intended logic and business rights? | Health checks, request IDs, app logs |
+| Telemetry / detection | Did events reach monitoring and generate quality alerts? | SIEM, NDR/IDS, DNS logs, correlation IDs |
 
-Một phép thử cần xác định lớp được kiểm tra. Ví dụ một negative test ở firewall có thể kỳ vọng **drop SYN**. Nhưng nếu firewall được thiết kế **reject TCP** và client thấy `connection refused`, đây cũng có thể là deny hợp lệ nếu bằng chứng chính sách xác nhận. Không nên dùng duy nhất mã lỗi client làm tiêu chí chấm.
+Each test must name the layer under test. For instance, a firewall negative test might expect **drop SYN**. Yet if the firewall is configured for **TCP reject** and the client sees `connection refused`, that can still be a valid deny if policy evidence confirms it. Never grade solely on client error codes.
 
-## 4. Đặt phạm vi, điều kiện dừng và trách nhiệm
+## 4. Defining Scope, Stop Conditions, and Responsibilities
 
-Trước khi triển khai lab hoặc một cuộc kiểm thử trên staging, lập hồ sơ ngắn:
+Before running a lab or staging test cycle, prepare a short brief:
 
-| Trường | Ví dụ trong bài |
+| Field | Example in Lesson |
 | --- | --- |
-| Mã bài / test run | `LAB-ACCESS-013-R01` |
-| Môi trường | Máy Linux thực hành, namespace cô lập; không nối Internet |
-| Chủ sở hữu | Người học và người quản trị host lab |
-| Mục đích | Kiểm thử rule cho CLIENT vào WEB, GUEST không vào WEB |
-| Nguồn được phép | `lab-client`, `lab-guest` |
-| Đích | `lab-server`, HTTP cổng 8080 |
-| Công cụ | `iproute2`, `nftables`, `curl`, Python 3 HTTP server |
-| Giới hạn | Kết nối đơn lẻ, không quét cổng, không tải lớn |
-| Thời điểm | Ghi giờ UTC trước và sau mỗi phép thử |
-| Dừng khi | Host lab có dấu hiệu ảnh hưởng kết nối thật, CPU/bộ nhớ bất thường hoặc ngoài phạm vi |
-| Khôi phục | Dừng HTTP server và xóa riêng các namespace lab đã tạo |
+| Lab / test run ID | `LAB-ACCESS-013-R01` |
+| Environment | Linux practice host, isolated namespaces; no Internet link |
+| Owners | Learner and lab host administrator |
+| Objective | Verify CLIENT reaches WEB while GUEST is barred from WEB |
+| Authorized sources | `lab-client`, `lab-guest` |
+| Target | `lab-server`, HTTP port 8080 |
+| Tools | `iproute2`, `nftables`, `curl`, Python 3 HTTP server |
+| Limits | Single connections, no port scanning, no heavy load |
+| Timing | Record UTC time before and after each test |
+| Stop triggers | Lab host shows real-network impact, CPU/RAM spikes, or out-of-scope drift |
+| Recovery | Stop HTTP servers and delete only lab-created namespaces |
 
-Các bước cấu hình bên dưới yêu cầu quyền `sudo` và Linux hỗ trợ network namespace, veth, conntrack/nftables. **Chỉ thực hiện trên host lab dành riêng**; không dùng các ví dụ như câu lệnh thay đổi firewall của máy sản xuất. Nếu không có quyền quản trị hoặc môi trường không hỗ trợ, có thể làm phần thiết kế, bảng expected/observed và kiểm tra log tổng hợp mà không cần chạy lab.
+Setup steps below require `sudo` and Linux support for network namespaces, veth, and conntrack/nftables. **Run only on a dedicated lab host**; never use examples to alter a production machine's firewall. Without admin rights or kernel support, complete the design sections, expected/observed tables, and synthetic log checks instead of running live namespaces.
 
-### 4.1. Mục tiêu bảo mật cần có người xác nhận
+### 4.1. Security Objectives Requiring Sign-Off
 
-- Ai quyết định nhóm CLIENT có thể vào WEB?
-- Vì sao GUEST phải bị ngăn?
-- Kiểm soát ở đâu và liệu có nhánh khác không qua nó?
-- Khi rule sai, ai được sửa, ai phê duyệt và kiểm chứng hồi quy?
-- Log có đủ để SOC phát hiện truy cập ngoài chính sách không?
+- Who decided CLIENT may reach WEB?
+- Why must GUEST be prevented?
+- Where is enforcement located, and are there alternate paths bypassing it?
+- When rules break, who fixes, who approves, and who runs regression checks?
+- Are logs sufficient for SOC to detect out-of-policy access?
 
-Trong môi trường thật, những câu hỏi này thuộc policy owner, network/platform owner, application owner, SOC và risk owner theo RACI của tổ chức. Trong lab, người học đóng vai các bên nhưng vẫn ghi trách nhiệm tương ứng.
+In real organizations, these belong to policy owners, network/platform owners, app owners, SOC, and risk owners per RACI. In the lab, learners represent these roles and still document ownership explicitly.
 
-## 5. Thiết kế topology lab cô lập
+## 5. Designing the Isolated Lab Topology
 
-Ta tạo bốn network namespace trong **một máy Linux**, kết nối qua ba cặp veth:
+We create four network namespaces inside **one Linux machine**, linked by three veth pairs:
 
-- `lab-client`: mô phỏng máy ứng dụng được phép truy cập.
-- `lab-guest`: mô phỏng mạng khách, không được phép truy cập máy chủ nội bộ.
-- `lab-server`: máy chủ HTTP thử nghiệm.
-- `lab-router`: router ba interface, đồng thời chạy firewall stateful.
+- `lab-client`: simulates an authorized application host.
+- `lab-guest`: simulates a guest network barred from internal servers.
+- `lab-server`: test HTTP server.
+- `lab-router`: three-interface router running a stateful firewall.
 
 ~~~mermaid
 flowchart LR
@@ -103,45 +103,45 @@ flowchart LR
     G["lab-guest\n198.51.100.10/24"] -->|"g0 ⇄ rg0"| R
     R -->|"rs0 ⇄ s0"| S["lab-server\n203.0.113.20/24\nHTTP :8080"]
     R --> L["Counters + flow evidence"]
-    L --> O["Người kiểm thử / SOC"]
+    L --> O["Tester / SOC"]
 ~~~
 
-Bảng địa chỉ:
+Address table:
 
 | Namespace | Interface | IPv4 | Gateway |
 | --- | --- | --- | --- |
 | lab-client | c0 | 192.0.2.10/24 | 192.0.2.1 |
-| lab-router | rc0 | 192.0.2.1/24 | Không cần |
+| lab-router | rc0 | 192.0.2.1/24 | Not needed |
 | lab-guest | g0 | 198.51.100.10/24 | 198.51.100.1 |
-| lab-router | rg0 | 198.51.100.1/24 | Không cần |
+| lab-router | rg0 | 198.51.100.1/24 | Not needed |
 | lab-server | s0 | 203.0.113.20/24 | 203.0.113.1 |
-| lab-router | rs0 | 203.0.113.1/24 | Không cần |
+| lab-router | rs0 | 203.0.113.1/24 | Not needed |
 
-**Mô hình policy:** chỉ cho phép `lab-client` vào `lab-server:8080/tcp`. Kết nối `lab-guest → lab-server:8080` phải bị chặn. Tất cả forwarding khác mặc định bị chặn, nhưng gói phản hồi của những kết nối đã được cho phép phải đi qua.
+**Policy model:** allow only `lab-client` to `lab-server:8080/tcp`. `lab-guest → lab-server:8080` must be blocked. All other forwarding is blocked by default, while return packets of permitted sessions must pass.
 
-Đường ra không có NAT/Internet gateway. Các namespace chỉ kết nối với nhau qua router namespace trong phạm vi mô hình. Đây là một mô hình thu nhỏ để hiểu segmentation; nó không mô phỏng đầy đủ bảo mật Wi-Fi, cloud, VPN hoặc danh tính thực tế.
+There is no NAT or Internet gateway. Namespaces connect solely via the router namespace within this model. This miniature model teaches segmentation; it does not simulate full Wi-Fi, cloud, VPN, or identity security.
 
-## 6. Xây dựng môi trường Linux network namespace
+## 6. Building the Linux Network Namespace Environment
 
-Đọc trước toàn bộ các lệnh và xác nhận trên host không có namespace hoặc interface trùng tên. Chỉ tạo tên đã chọn cho bài lab. Các ví dụ dưới đây được thiết kế để thực hiện tuần tự trong terminal của host lab.
+Read all commands first and confirm the host has no colliding namespace or interface names. Create only names chosen for this lab. Examples below are meant to run sequentially in the lab host terminal.
 
-### 6.1. Kiểm tra điều kiện
+### 6.1. Check Prerequisites
 
 ~~~bash
-# Trên host Linux dành riêng cho lab
+# On the dedicated lab Linux host
 ip -V
 nft --version
 python3 --version
 curl --version
 
-# Kiểm tra trước khi tạo, tránh trùng tên của lab đang chạy
+# Check beforehand to avoid colliding with another running lab
 ip netns list
 ip link show
 ~~~
 
-Cần cài đặt `iproute2`, `nftables`, `curl` và `python3` theo cơ chế quản lý gói hợp lệ của môi trường lab; không thay đổi firewall toàn host hay chính sách phân đoạn mạng công ty.
+Install `iproute2`, `nftables`, `curl`, and `python3` via valid lab package workflows; never alter host-wide firewalls or corporate segmentation policies.
 
-### 6.2. Tạo bốn namespace
+### 6.2. Create Four Namespaces
 
 ~~~bash
 sudo ip netns add lab-client
@@ -150,9 +150,9 @@ sudo ip netns add lab-server
 sudo ip netns add lab-router
 ~~~
 
-Với host dùng chung, không chọn các tên này nếu đã tồn tại. Không xóa namespace của ai khác để giải phóng tên.
+On shared hosts, avoid these names if already taken. Never delete someone else's namespace to free a name.
 
-### 6.3. Tạo ba kết nối veth
+### 6.3. Create Three Veth Connections
 
 ~~~bash
 # CLIENT <-> ROUTER
@@ -171,9 +171,9 @@ sudo ip link set s0 netns lab-server
 sudo ip link set rs0 netns lab-router
 ~~~
 
-Các interface `rc0`, `rg0`, `rs0` cùng nằm trong `lab-router`; `c0`, `g0`, `s0` nằm ở namespace tương ứng.
+Interfaces `rc0`, `rg0`, and `rs0` sit inside `lab-router`; `c0`, `g0`, and `s0` sit in their respective endpoint namespaces.
 
-### 6.4. Cấp IP và bật interface
+### 6.4. Assign IPs and Bring Up Interfaces
 
 ~~~bash
 sudo ip -n lab-client addr add 192.0.2.10/24 dev c0
@@ -198,20 +198,20 @@ sudo ip -n lab-router link set rg0 up
 sudo ip -n lab-router link set rs0 up
 ~~~
 
-### 6.5. Khai báo đường định tuyến
+### 6.5. Configure Routes
 
 ~~~bash
 sudo ip -n lab-client route add default via 192.0.2.1
 sudo ip -n lab-guest route add default via 198.51.100.1
 sudo ip -n lab-server route add default via 203.0.113.1
 
-# Chỉ bật chuyển tiếp bên trong namespace lab-router
+# Enable forwarding ONLY inside namespace lab-router
 sudo ip netns exec lab-router sysctl -w net.ipv4.ip_forward=1
 ~~~
 
-Bật `ip_forward` trong `lab-router` không có nghĩa đã cho phép luồng qua firewall. Route quyết định **đường đi**, còn nftables quyết định **quyền đi qua**. Cả hai điều kiện đều cần khi kiểm tra allow/deny.
+Enabling `ip_forward` in `lab-router` does not mean firewall flows are permitted. Routing determines **paths**, whereas nftables determines **permission to traverse**. Both are checked when verifying allow/deny.
 
-### 6.6. Kiểm tra topology trước khi đặt firewall
+### 6.6. Check Topology Before Placing Firewall Rules
 
 ~~~bash
 sudo ip -n lab-client address show
@@ -220,18 +220,18 @@ sudo ip -n lab-guest route
 sudo ip -n lab-server route
 sudo ip -n lab-router address show
 
-# Chỉ kiểm tra kết nối tới gateway cùng mạng của client
+# Check connectivity ONLY to each client's local link gateway
 sudo ip netns exec lab-client ping -c 2 192.0.2.1
 sudo ip netns exec lab-guest ping -c 2 198.51.100.1
 ~~~
 
-Nếu client không ping được **gateway trên link riêng**, kiểm tra interface, địa chỉ và link. Không nên bắt đầu sửa firewall forwarding khi link tại chỗ chưa hoạt động. Ping ở bước này được dùng trong lab vì gateway do chính ta quản lý; ở mạng thật ICMP có thể bị chặn theo chính sách.
+If a client cannot ping its **gateway on its own link**, fix interfaces, IPs, and links first. Never troubleshoot firewall forwarding before local link connectivity works. Ping is used here in the lab because we manage the gateway; real networks often filter ICMP by policy.
 
-## 7. Áp chính sách firewall theo nguyên tắc least privilege
+## 7. Apply Least-Privilege Firewall Policy
 
-Ta sử dụng **nftables trong namespace `lab-router`**. Chỉ có một rule cho phép TCP 8080 từ CLIENT tới SERVER, rule explicit deny cho GUEST và rule cho luồng đã được thiết lập. Mọi forwarding còn lại bị drop.
+We use **nftables inside namespace `lab-router`**. One rule permits TCP 8080 from CLIENT to SERVER, one explicit deny counts GUEST, and one rule handles established sessions. All other forwarding is dropped.
 
-**Lưu ý:** đây là cấu hình dành riêng cho namespace thử nghiệm; không áp lên host firewall của máy thật.
+**Note:** this config belongs strictly to the test namespace; never apply it to the host's real firewall.
 
 ~~~bash
 sudo ip netns exec lab-router nft -f - <<'NFT'
@@ -239,51 +239,51 @@ table inet lab_acl {
   chain forward {
     type filter hook forward priority 0; policy drop;
 
-    # Phản hồi của kết nối đã được cho phép
+    # Return traffic for permitted connections
     ct state established,related counter accept
 
-    # Chỉ CLIENT được mở kết nối mới tới WEB:8080
+    # Only CLIENT may open new connections to WEB:8080
     iifname "rc0" oifname "rs0" ip saddr 192.0.2.10 ip daddr 203.0.113.20 tcp dport 8080 ct state new counter accept
 
-    # Luồng GUEST -> WEB:8080 phải bị chặn, có counter riêng
+    # GUEST -> WEB:8080 must be blocked, with a dedicated counter
     iifname "rg0" oifname "rs0" ip saddr 198.51.100.10 ip daddr 203.0.113.20 tcp dport 8080 counter drop
 
-    # Những luồng forwarding khác bị chặn mặc định
+    # All other forwarded flows denied by default
     counter drop
   }
 }
 NFT
 ~~~
 
-**Đặc điểm quan trọng:**
+**Important characteristics:**
 
-- Rule `ct state established,related` cho phép gói thuộc phiên đã được thiết lập và các gói liên quan đi chiều ngược lại, tránh phá vỡ những phiên hợp lệ.
-- Rule `ct state new` cho CLIENT chỉ áp với nguồn, đích, port và interface xác định.
-- Rule deny của GUEST được đặt trước rule catch-all để có counter riêng; tất cả các luồng khác vẫn bị chặn.
-- Chain `forward` xử lý gói **đi xuyên qua router**. Traffic tới chính các địa chỉ của `lab-router` thuộc hook `input`, không được bài lab này dùng để chứng minh policy forwarding.
-- `counter` giúp xem số packet/byte match rule. Nó không phải log chứa đầy đủ danh tính một flow; khi cần truy vết riêng phải kết hợp capture/log có phạm vi.
-- State tracking trong netfilter là thuộc tính của namespace hiện tại. Các giao thức không stateful như UDP có cách quan sát khác TCP.
+- `ct state established,related` permits established-session packets and related packets in reverse so valid sessions do not break.
+- `ct state new` for CLIENT scopes tightly by source, destination, port, and interfaces.
+- GUEST's deny rule sits before the catch-all so it maintains a separate counter; everything else is still dropped.
+- `forward` handles packets **traversing the router**. Traffic destined for `lab-router`'s own IPs hits the `input` hook, which this lab does not use to prove forwarding policy.
+- `counter` displays matching packet/byte counts. It is not a rich flow log with identity; tracing specifics requires scoped capture/logging.
+- Netfilter connection tracking lives per namespace. Stateless protocols like UDP behave differently from TCP.
 
-Kiểm tra rule đã nạp:
+Verify loaded rules:
 
 ~~~bash
 sudo ip netns exec lab-router nft -a list chain inet lab_acl forward
 ~~~
 
-Nếu nft không có hoặc kernel không hỗ trợ, **dừng phần thực thi và ghi giới hạn môi trường**. Không thay bằng `flush ruleset` trên host vì có thể tác động mạng thật.
+If `nft` is missing or the kernel lacks support, **stop execution and document the environment limit**. Never substitute `flush ruleset` on the host, as that impacts real networking.
 
-## 8. Tạo dịch vụ canary hợp lệ
+## 8. Stand Up a Valid Canary Service
 
-Mở **Terminal A** trên cùng host lab, giữ terminal chạy trong suốt bài kiểm thử:
+Open **Terminal A** on the same lab host and keep it running throughout testing:
 
 ~~~bash
 sudo ip netns exec lab-server \
   python3 -m http.server 8080 --bind 203.0.113.20
 ~~~
 
-Python HTTP server chỉ phục vụ nội dung thư mục làm việc, vì vậy hãy chạy từ một thư mục lab **không chứa dữ liệu riêng tư hoặc file nhạy cảm**. Trong lab nghiêm túc, nên tạo một thư mục rỗng chuyên dụng trước khi khởi động; lệnh trên không phù hợp để mở công khai thư mục của người dùng.
+Python's HTTP server serves the current working directory, so start it only from a lab folder **containing no private data or sensitive files**. In strict labs, create a dedicated empty directory beforehand; never expose personal user directories with this command.
 
-**Kỳ vọng:** server lắng nghe tại 203.0.113.20:8080 trong `lab-server`; không có kết nối từ Internet. Kiểm tra listener và khả năng đáp ứng tại chính namespace server bằng một terminal khác:
+**Expected:** server listens on `203.0.113.20:8080` inside `lab-server`, unreachable from the Internet. Check listener and local responsiveness inside the server namespace from another terminal:
 
 ~~~bash
 sudo ip netns exec lab-server ss -lnt
@@ -291,55 +291,55 @@ sudo ip netns exec lab-server \
   curl --head --max-time 5 http://203.0.113.20:8080/
 ~~~
 
-Một phản hồi HTTP 200 hoặc mã thành công phù hợp với nội dung phục vụ chứng minh canary đang hoạt động tại thời điểm thử. Nếu canary không phục vụ được, **không chấm negative test là thành công**, vì timeout có thể đến từ lỗi dịch vụ.
+HTTP 200 or an expected success code proves the canary is healthy at test time. If the canary fails to respond, **never mark a negative test successful**, since timeouts may come from a dead service.
 
-Có thể sử dụng service HTTP stub nội bộ khác nếu môi trường không có Python 3; phải ghi rõ endpoint và sức khỏe dịch vụ trước mỗi loạt test.
+You may substitute another internal HTTP stub if Python 3 is unavailable; record exact endpoint and health before every test batch.
 
-## 9. Lập ma trận kiểm thử trước khi chạy
+## 9. Build the Test Matrix Before Running
 
-Mẫu tối thiểu cho topology đã cấu hình:
+Minimal template for the configured topology:
 
-| Test ID | Source | Destination | Protocol | Expected | Lý do |
+| Test ID | Source | Destination | Protocol | Expected | Reason |
 | --- | --- | --- | --- | --- | --- |
-| T01 | lab-client (192.0.2.10) | lab-server:8080 | TCP/HTTP | **ALLOW** | Luồng ứng dụng đã phê duyệt |
-| T02 | lab-guest (198.51.100.10) | lab-server:8080 | TCP/HTTP | **DENY** | Guest không có quyền truy cập nội bộ |
-| T03 | lab-client | lab-guest:8080 | TCP | **DENY** | Không có rule cho đường giữa hai vùng |
-| T04 | lab-client | lab-server:8080 | TCP/HTTP phản hồi | **ALLOW, stateful** | Gói trả lời thuộc phiên T01 |
-| T05 | lab-server | lab-client:8080 | TCP phiên khởi tạo mới | **DENY** | Không có quyền khởi tạo ngược |
-| T06 | lab-client | lab-server:8080 | TCP/HTTP sau chỉnh rule hợp lệ | **ALLOW** | Kiểm tra hồi quy |
+| T01 | lab-client (192.0.2.10) | lab-server:8080 | TCP/HTTP | **ALLOW** | Approved application flow |
+| T02 | lab-guest (198.51.100.10) | lab-server:8080 | TCP/HTTP | **DENY** | Guest barred from internal access |
+| T03 | lab-client | lab-guest:8080 | TCP | **DENY** | No rule permitting inter-zone path |
+| T04 | lab-client | lab-server:8080 | Return TCP/HTTP | **ALLOW, stateful** | Reply packets belong to T01 session |
+| T05 | lab-server | lab-client:8080 | Newly initiated TCP | **DENY** | No permission to initiate in reverse |
+| T06 | lab-client | lab-server:8080 | TCP/HTTP post-valid-rule-edit | **ALLOW** | Regression verification |
 
-**Điều kiện chấm:** chỉ T01, T02 là phép kiểm thử hoàn chỉnh sẵn sàng chạy ngay với canary hiện tại; T03 và T05 cần có **listener/flow canary bổ sung** ở đích nếu muốn phân biệt firewall deny với “không có dịch vụ”. T04 được chứng minh gián tiếp bằng response của T01 và counter `established,related`; T06 dành cho một thay đổi được duyệt trong lab. Không ghi PASS cho T03/T05 chỉ vì timeout khi chưa có listener.
+**Grading conditions:** only T01 and T02 are complete, ready-to-run tests against the current canary; T03 and T05 need an **additional destination listener/canary** to separate firewall deny from “no service listening”. T04 is indirectly proven by T01's response and the `established,related` counter; T06 applies to an approved lab rule change. Never mark T03/T05 PASS from timeout without a listener.
 
-Mỗi test phải ghi: execution ID, UTC, source identity/IP, destination IP/port, expected decision, actual client result, firewall counter/event, chứng cứ phía server và nhận định cuối cùng.
+Every test must record: execution ID, UTC, source identity/IP, destination IP/port, expected decision, actual client result, firewall counter/event, server-side evidence, and final verdict.
 
-## 10. Chạy positive test: CLIENT phải truy cập WEB được
+## 10. Run Positive Test: CLIENT Must Reach WEB
 
-Từ **Terminal B** trên host lab:
+From **Terminal B** on the lab host:
 
 ~~~bash
-# Ghi trạng thái counter trước khi thử
+# Record counter state before testing
 sudo ip netns exec lab-router nft list chain inet lab_acl forward
 
-# Gửi HTTP HEAD request từ nguồn được phép
+# Send HTTP HEAD request from authorized source
 sudo ip netns exec lab-client \
   curl --head --connect-timeout 3 --max-time 8 \
   http://203.0.113.20:8080/
 
-# Đọc counter sau phép thử
+# Read counters after test
 sudo ip netns exec lab-router nft list chain inet lab_acl forward
 ~~~
 
-**Kỳ vọng kỹ thuật:**
+**Technical expectations:**
 
-1. Client thiết lập TCP với server:8080 qua `lab-router`.
-2. Firewall match rule allow cụ thể từ `rc0` sang `rs0`.
-3. Gói phản hồi được phép bởi rule `ct state established,related`.
-4. Canary nhận request; client nhận HTTP response hợp lệ.
-5. Counter allow tăng so với trước phép thử; counter established có thể tăng do các gói trả lời/tiếp diễn.
+1. Client establishes TCP to server:8080 through `lab-router`.
+2. Firewall matches the specific `rc0` → `rs0` allow rule.
+3. Return packets pass via `ct state established,related`.
+4. Canary receives request; client receives valid HTTP reply.
+5. Allow counter increments compared to before; established counter increments for return/subsequent packets.
 
-**Không kết luận chỉ từ `curl` exit code.** Nếu HTTP trả 404 nhưng TCP/TLS có kết nối, test tầng vận chuyển có thể thành công; đối với tiêu chí ứng dụng thì phải đánh giá lại endpoint. Ở đây dùng `http.server` và đường dẫn `/` nên kỳ vọng response thành công khi thư mục phục vụ tồn tại và có quyền đọc.
+**Do not conclude solely from `curl` exit code.** If HTTP returns 404 while TCP/TLS connected, transport may pass while the app endpoint needs fixing. Here `http.server` on `/` expects success when the served directory exists and is readable.
 
-Một bản ghi kết quả:
+Sample result record:
 
 ~~~yaml
 test_id: T01
@@ -355,11 +355,11 @@ server_received_request: true
 result: PASS
 ~~~
 
-Các giá trị trong YAML là **ví dụ minh họa**, không phải kết quả đã chạy trên môi trường người học.
+Values in the YAML are **illustrative examples**, not results already executed on the learner's environment.
 
-## 11. Chạy negative test: GUEST không được truy cập WEB
+## 11. Run Negative Test: GUEST Must Not Reach WEB
 
-Đầu tiên xác nhận canary vẫn hoạt động bằng phép thử tại `lab-server` hoặc T01. Sau đó thực hiện:
+First confirm the canary is still healthy via `lab-server` or T01. Then execute:
 
 ~~~bash
 sudo ip netns exec lab-router nft list chain inet lab_acl forward
@@ -371,19 +371,19 @@ sudo ip netns exec lab-guest \
 sudo ip netns exec lab-router nft list chain inet lab_acl forward
 ~~~
 
-Vì firewall dùng **drop**, client thường thấy timeout. Nếu policy dùng **reject**, phản hồi lỗi có thể khác; tiêu chí chính là *không thiết lập phiên truy cập trái chính sách* và có bằng chứng enforcement tương ứng.
+Because the firewall uses **drop**, the client normally times out. If a policy uses **reject**, error messages differ; the core criterion is *no policy-violating session established* backed by enforcement evidence.
 
-**Cách xác nhận T02 đúng:**
+**How to confirm T02 cleanly:**
 
-- T01 vẫn thành công, cho thấy server không chết.
-- `lab-guest` có IP, interface và route hợp lệ tới router, nên lỗi không do mất kết nối nội bộ.
-- Counter trên rule deny `rg0 → rs0`, source 198.51.100.10, destination 203.0.113.20:8080 tăng khi T02 chạy.
-- HTTP server không ghi nhận request T02.
-- Không có đường thay thế ngoài `lab-router` trong topology đã chốt.
+- T01 still succeeds, proving the server is alive.
+- `lab-guest` has valid IP, interface, and route to the router, ruling out local disconnect.
+- Counter on deny rule `rg0 → rs0`, source `198.51.100.10`, destination `203.0.113.20:8080` increments when T02 runs.
+- HTTP server logs zero T02 requests.
+- No alternate path bypasses `lab-router` in the locked topology.
 
-Khi các bằng chứng khớp nhau, đánh giá **PASS (expected DENY)**. Nếu client timeout nhưng rule deny counter không tăng, ưu tiên kiểm tra route, source address, interface, nft chain, rule matching và trạng thái phép thử trước khi tuyên bố đã chặn đúng.
+When all evidence aligns, record **PASS (expected DENY)**. If the client times out while the deny counter stays unchanged, investigate routing, source IP, interfaces, nft chain, rule matching, and probe status before claiming proper blocking.
 
-Ví dụ một hồ sơ thất bại:
+Example inconclusive record:
 
 ~~~yaml
 test_id: T02
@@ -398,21 +398,21 @@ result: INCONCLUSIVE
 next_check: Verify source routing, nft policy matching and canary health
 ~~~
 
-Điểm học quan trọng: một sự cố routing hoặc kết nối đứt cũng làm client thất bại, nhưng **không chứng minh cơ chế segmentation hoạt động đúng**.
+Key lesson: a routing fault or broken link also makes clients fail, yet **does not prove segmentation works properly**.
 
-## 12. Thử kết nối phản hồi: stateful firewall có đủ không?
+## 12. Testing Return Traffic: Is a Stateful Firewall Enough?
 
-Stateful firewall không chỉ quyết định request đầu tiên; nó cần cho phép các gói phản hồi của một phiên đã được chấp nhận. Trong lab này, rule `ct state established,related` được đặt trước rule allow để xử lý luồng chiều ngược.
+A stateful firewall must handle more than the initial packet; it must permit replies for accepted sessions. In this lab, `ct state established,related` sits above the new-connection allow rule to carry reverse-direction packets.
 
-Khi chạy T01:
+During T01:
 
-- SYN đầu tiên từ CLIENT đến SERVER được xử lý bởi rule new TCP/8080.
-- Gói phản hồi SYN-ACK từ SERVER về CLIENT thuộc phiên đã được theo dõi và được accept theo state.
-- Các gói HTTP tiếp theo được truyền qua dựa trên trạng thái phiên.
+- Initial SYN from CLIENT to SERVER matches the `new` TCP/8080 rule.
+- SYN-ACK from SERVER to CLIENT belongs to the tracked session and is accepted by state.
+- Subsequent HTTP packets flow based on session state.
 
-Nếu rule allow tăng mà client vẫn timeout, kiểm tra counters `established,related`, route chiều về, service, conntrack và lỗi interface. Một rule allow cho SYN không chứng minh đường trả lời hoạt động.
+If the allow counter rises while the client still times out, check `established,related` counters, return routes, service health, conntrack, and interface errors. Allowing SYN alone does not prove the return path works.
 
-Để quan sát mà không thay đổi policy, trong môi trường lab được phép:
+To inspect without altering policies in the authorized lab:
 
 ~~~bash
 sudo ip netns exec lab-router nft -a list chain inet lab_acl forward
@@ -420,25 +420,25 @@ sudo ip -n lab-router -s link show rc0
 sudo ip -n lab-router -s link show rs0
 ~~~
 
-**Lưu ý:** gói TCP đã đi qua một router chưa chắc mọi bản ghi phản hồi đều được hiển thị trong một bộ log tập trung. Rule counter là dữ liệu cục bộ; nếu mục tiêu lab mở rộng sang SOC thì cần kiểm tra đường thu thập telemetry riêng.
+**Note:** a TCP packet traversing a router does not guarantee every return packet appears in a central log store. Rule counters are local; expanding the lab to SOC requires verifying telemetry ingestion separately.
 
-## 13. Nâng cấp bài lab: chứng minh một cổng bị chặn dù dịch vụ đang mở
+## 13. Upgrading the Lab: Proving a Port Is Blocked Even When a Service Listens
 
-Một lỗi thử nghiệm phổ biến là kết luận “port 9090 được chặn” khi thực chất server không hề lắng nghe port 9090. Để làm đúng, mở **Terminal C** và tạo thêm một HTTP listener trên máy chủ, ở cổng 9090:
+A common testing flaw is concluding “port 9090 is blocked” when the server was never listening on 9090. To test properly, open **Terminal C** and start a second HTTP listener on the server at port 9090:
 
 ~~~bash
 sudo ip netns exec lab-server \
   python3 -m http.server 9090 --bind 203.0.113.20
 ~~~
 
-Trên host lab, từ một terminal khác kiểm tra canary mới hoạt động ngay bên trong namespace đích:
+On the lab host, confirm the new canary responds locally inside the target namespace:
 
 ~~~bash
 sudo ip netns exec lab-server \
   curl --head --max-time 5 http://203.0.113.20:9090/
 ~~~
 
-Tiếp theo, từ CLIENT thử kết nối 9090:
+Next, test port 9090 from CLIENT:
 
 ~~~bash
 sudo ip netns exec lab-client \
@@ -446,181 +446,181 @@ sudo ip netns exec lab-client \
   http://203.0.113.20:9090/
 ~~~
 
-Firewall không có rule cho phép cổng 9090, vì thế kết nối mới phải match **catch-all drop**. Dùng counter và kết quả tại server để xác nhận:
+The firewall has no rule permitting port 9090, so the new connection must hit the **catch-all drop**. Use counters and server logs to confirm:
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| Server:9090 trả lời local | Đích thực sự lắng nghe và sẵn sàng |
-| Client:8080 thành công | Route và allow rule cho luồng hợp lệ vẫn tốt |
-| Client:9090 không nhận kết nối | Luồng bị từ chối theo kỳ vọng |
-| Counter catch-all drop tăng | Có bằng chứng enforcement cho nhánh cấm |
-| Server không ghi request từ CLIENT:9090 | Phù hợp với quyết định drop trên router |
+| Server:9090 replies locally | Target is genuinely listening and ready |
+| Client:8080 succeeds | Route and valid allow rule remain healthy |
+| Client:9090 fails to connect | Flow denied as expected |
+| Catch-all drop counter increments | Enforcement proof for the forbidden branch |
+| Server logs no request from CLIENT:9090 | Consistent with router drop decision |
 
-Với cổng 9090, nên dùng kịch bản `T07` riêng để không thay đổi ý nghĩa của T01–T06. Nếu vì thiếu route hoặc listener mà client thất bại, phải chấm **INVALID_TEST** hoặc **INCONCLUSIVE** tùy bằng chứng, không ghi PASS.
+Assign port 9090 its own test ID `T07` so it does not alter the meaning of T01–T06. If missing routes or a dead listener caused failure, record **INVALID_TEST** or **INCONCLUSIVE** depending on evidence, never PASS.
 
-## 14. Quan sát gói và tránh kết luận sai khi mất log
+## 14. Packet Observation and Avoiding False Conclusions When Logs Are Missing
 
-Trong một mạng nhỏ như lab, có thể quan sát counters và, nếu được phép, capture có giới hạn tại namespace router. Việc capture có thể thu địa chỉ và metadata nhạy cảm trong hệ thống thật; trong ví dụ chỉ dùng canary do người học sở hữu.
+In a small lab, you can inspect counters and, if authorized, run bounded captures inside the router namespace. Capturing can collect sensitive addresses/metadata on real networks; here we capture only learner-owned canary traffic.
 
 ~~~bash
-# Trên host lab: xem packet tại router phía GUEST, tối đa 30 gói
+# On lab host: inspect packets at router's GUEST side, max 30 packets
 sudo ip netns exec lab-router \
   tcpdump -ni rg0 -c 30 -s 96 \
   'host 203.0.113.20 and tcp port 8080'
 ~~~
 
-Một capture tại interface `rg0` có thể cho thấy SYN từ GUEST **đã tới router**. Nếu firewall drop trước khi gửi ra `rs0`, phía server không nhận được SYN; có thể đối chiếu bằng capture thứ hai tại `rs0` hoặc counter đúng rule. Tuy nhiên:
+Capturing on `rg0` can show GUEST's SYN **arriving at the router**. If the firewall drops it before forwarding to `rs0`, the server never receives SYN; verify with a second capture on `rs0` or exact rule counters. Still:
 
-- Vắng gói tại một interface chưa chứng minh không có kết nối; có thể test không chạy hoặc capture sai interface.
-- Capture không thay thế kết quả rule ID/decision, nhất là khi hệ thống có nhiều tầng NAT, proxy hoặc stateful firewall.
-- Nếu capture bắt đầu sau thời điểm request, sự kiện có thể đã trôi qua.
-- Không có telemetry SIEM không đồng nghĩa firewall không chặn; đây có thể là lỗi pipeline/logging riêng.
-- Counter có thể tăng do lưu lượng nền nếu lab không thật sự cô lập; cần ghi thời điểm và chênh lệch trước/sau.
+- Absence of packets on an interface does not prove no connection existed; tests may not have run or capture targeted the wrong interface.
+- Captures do not replace rule ID/decision logs, especially behind multiple NAT, proxy, or stateful firewall layers.
+- Starting capture after a request misses the event.
+- Missing SIEM telemetry does not mean the firewall failed to block; it may be a logging/pipeline failure.
+- Counters can increment from background noise if the lab is imperfectly isolated; record timestamps and before/after deltas.
 
-Trong production, thường ưu tiên firewall deny log, flow log, session table và distributed tracing trước khi yêu cầu PCAP.
+In production, check firewall deny logs, flow logs, session tables, and distributed traces before resorting to PCAPs.
 
-## 15. Kiểm tra DNS để tránh chấm sai lỗi truy cập
+## 15. Checking DNS to Avoid Misgrading Access Failures
 
-Bài lab cơ bản dùng IP trực tiếp để giảm biến số. Nhưng trong ứng dụng thực, người dùng thường truy cập qua FQDN. Kiểm thử theo hostname bổ sung lớp bảo vệ DNS và các rủi ro DNS split-horizon, resolver không đúng view hoặc cached record.
+The core lab uses direct IPs to reduce variables. In real apps, users connect via FQDNs. Testing by hostname brings in DNS protection and risks like split-horizon DNS, wrong resolver views, or cached records.
 
-Giả sử chính sách dự kiến:
+Suppose intended policy is:
 
-- `app.internal.example.test` phân giải đến máy chủ WEB được phép.
-- CLIENT dùng resolver nội bộ; GUEST không được giải phân giải tài nguyên nhạy cảm theo thiết kế.
-- Việc **được trả về một IP** không có nghĩa được phép kết nối TCP tới IP đó.
+- `app.internal.example.test` resolves to the permitted WEB server.
+- CLIENT uses the internal resolver; GUEST is barred from resolving sensitive internal assets per design.
+- **Receiving an IP** does not mean TCP access to that IP is allowed.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra resolver và câu trả lời DNS từ đúng network context.
-2. Xác nhận A/AAAA và TTL, đối chiếu IP sau phân giải với đích nằm trong policy.
-3. Chạy test TCP/HTTP qua hostname và lưu mapping hostname → IP tại thời điểm kiểm thử.
-4. Đọc DNS log và firewall log riêng. Với DNS security, có thể cần thử một domain canary nằm trong policy block để chứng minh rule chặn tên miền.
-5. Nếu DNS thất bại, không lấy HTTP timeout làm bằng chứng firewall deny. Phân loại **DNS_FAILURE** hoặc **INVALID_TEST** cho mục tiêu kiểm thử firewall.
+1. Check resolver and DNS response from the exact network context.
+2. Confirm A/AAAA and TTL, matching the resolved IP against policy targets.
+3. Run TCP/HTTP tests by hostname and record the hostname → IP mapping at test time.
+4. Inspect DNS logs and firewall logs separately. For DNS security, test a policy-blocked canary domain to prove domain filtering works.
+5. If DNS fails, never use HTTP timeout as proof of firewall deny. Classify as **DNS_FAILURE** or **INVALID_TEST** for firewall testing purposes.
 
-Ví dụ đối chứng read-only trên một Linux host lab có resolver được cấu hình:
+Read-only verification example on a Linux lab host with a configured resolver:
 
 ~~~bash
 getent ahosts app.internal.example.test
 resolvectl query app.internal.example.test
 ~~~
 
-**Không bắt buộc** triển khai DNS server cho lab namespace ở phần này. Trường hợp không có DNS, ghi rõ “network access control tested by destination IP only”. Việc công bố phạm vi chính xác quan trọng hơn giả lập một hệ thống không thực sự chạy.
+It is **not mandatory** to deploy a DNS server for the namespace lab in this section. If DNS is omitted, explicitly state “network access control tested by destination IP only”. Accurate scope reporting is far better than pretending an unbuilt component ran.
 
-## 16. Kiểm tra segmentation theo zone, không chỉ địa chỉ IP
+## 16. Testing Zone-Based Segmentation, Not Just IP Addresses
 
-Trong môi trường thật, network security thường áp dụng theo **zone**, **subnet**, **identity**, **security group** hoặc **workload label**, không chỉ một địa chỉ cố định.
+In real environments, network security operates by **zone**, **subnet**, **identity**, **security group**, or **workload label**, not solely fixed IPs.
 
-Ví dụ bảng quyết định cho hệ thống ba tầng:
+Example decision table for a three-tier system:
 
-| Source zone | Destination zone | Dịch vụ | Expected | Ghi chú |
+| Source Zone | Destination Zone | Service | Expected | Notes |
 | --- | --- | --- | --- | --- |
-| WEB | APP | TCP 443 | ALLOW | Luồng backend đã duyệt |
-| APP | DATA | TCP 5432 | ALLOW có giới hạn | Chỉ workload ứng dụng đến database |
-| WEB | DATA | TCP 5432 | DENY | Không cho bỏ qua tầng APP |
-| GUEST | APP | TCP 443 | DENY | Không có quyền truy cập mạng nội bộ |
-| ADMIN | NETWORK-MGMT | SSH/TLS admin | ALLOW có xác thực mạnh | Qua bastion/ZTNA theo quy trình |
-| APP | INTERNET | Egress tới dịch vụ phê duyệt | ALLOW theo policy | Qua egress firewall/proxy |
-| APP | INTERNET | Egress không được phê duyệt | DENY | Có log deny phù hợp |
+| WEB | APP | TCP 443 | ALLOW | Approved backend flow |
+| APP | DATA | TCP 5432 | Bounded ALLOW | App workloads only to database |
+| WEB | DATA | TCP 5432 | DENY | Prevent bypassing APP tier |
+| GUEST | APP | TCP 443 | DENY | No internal network access |
+| ADMIN | NETWORK-MGMT | SSH/TLS admin | Strong-auth ALLOW | Via bastion/ZTNA per procedure |
+| APP | INTERNET | Egress to approved service | Policy ALLOW | Via egress firewall/proxy |
+| APP | INTERNET | Unapproved egress | DENY | With matching deny logs |
 
-**Điểm cần kiểm tra:** WEB có thể tới APP, nhưng không được bypass APP để tới DATA; route hoặc rule ngoài ý muốn ở tầng trung gian có thể phá vỡ phân đoạn dù từng firewall riêng lẻ có policy đúng.
+**Check carefully:** WEB can reach APP, yet must not bypass APP to reach DATA; stray routes or rules at intermediate tiers can break segmentation even when individual firewalls look correct.
 
-Một test matrix tốt nên bao phủ:
+A good test matrix covers:
 
-- Ít nhất một kết nối hợp lệ cho từng luồng bắt buộc.
-- Một kết nối không được phép có cùng đích nhưng **source zone khác**.
-- Một kết nối có cùng source zone nhưng **port hoặc dịch vụ khác**.
-- Một đường truy cập không thuộc quyền của identity thử nghiệm.
-- Những đường đi thay thế hợp lệ hoặc trái chính sách (VPN, public IP, peering, cloud attachment) trong phạm vi.
+- At least one valid connection for every mandatory flow.
+- An unauthorized connection to the same destination from a **different source zone**.
+- A connection from the same source zone to a **different port or service**.
+- An access attempt outside the test identity's privileges.
+- Approved or policy-violating alternate paths (VPN, public IP, peering, cloud attachments) within scope.
 
-Không nên làm rộng thử nghiệm thành quét toàn bộ cổng hoặc dò tìm ngoài phạm vi. Mỗi test cần một giả thuyết và đích được tổ chức xác nhận trước.
+Never turn testing into full port scanning or out-of-scope probing. Every test needs a hypothesis and a pre-approved target.
 
-## 17. Kiểm thử các nhánh truy cập qua VPN hoặc ZTNA
+## 17. Testing Access Paths Through VPN or ZTNA
 
-VPN/ZTNA bổ sung điều kiện về người dùng, thiết bị và đường truy cập. Do đó hai kết nối có cùng IP đích và port vẫn có thể cho kết quả khác nhau tùy danh tính, mức độ tin cậy hoặc chính sách tunnel.
+VPN/ZTNA adds user, device, and path conditions. Two connections to the same destination IP and port can thus yield opposite results depending on identity, trust posture, or tunnel policy.
 
-Ví dụ trong staging:
+Staging example:
 
-| ID | Identity | Device posture | Resource | Expected |
+| ID | Identity | Device Posture | Resource | Expected |
 | --- | --- | --- | --- | --- |
-| VPN-01 | Nhân viên nhóm Ops | Thiết bị đạt chuẩn | Portal nội bộ | ALLOW |
-| VPN-02 | Nhân viên không thuộc Ops | Thiết bị đạt chuẩn | Portal Ops riêng | DENY |
-| VPN-03 | Người có quyền nhưng thiết bị không đạt chuẩn | Fail posture | Portal nội bộ | DENY theo chính sách |
-| VPN-04 | Tài khoản đã thu hồi | Không còn phiên hợp lệ | Portal nội bộ | DENY |
-| VPN-05 | Nhân viên có quyền | Kết nối qua tunnel khác được phép | Portal nội bộ | ALLOW theo đường đã duyệt |
+| VPN-01 | Ops group employee | Compliant device | Internal portal | ALLOW |
+| VPN-02 | Non-Ops employee | Compliant device | Ops-only portal | DENY |
+| VPN-03 | Entitled user, non-compliant device | Failed posture | Internal portal | Policy DENY |
+| VPN-04 | Revoked account | No valid session | Internal portal | DENY |
+| VPN-05 | Entitled employee | Approved alternate tunnel | Internal portal | ALLOW via approved path |
 
-Các bước:
+Steps:
 
-1. Xác minh tài khoản test có ủy quyền và trạng thái nhóm/quyền rõ ràng.
-2. Xác nhận VPN session/tunnel, assigned IP, route, DNS view và connector health.
-3. Đối chiếu access decision trong ZTNA/IdP và firewall segmentation.
-4. Chạy yêu cầu tối thiểu tới resource; xác minh kết quả, không mở rộng sang dữ liệu nghiệp vụ.
-5. Ghi log auth, policy ID, session ID đã ẩn thông tin nhạy cảm.
-6. Đảm bảo test deny không bị sai vì ứng dụng đích đang down hoặc cert bị lỗi.
+1. Verify test account authorization and explicit group/role state.
+2. Confirm VPN session/tunnel, assigned IP, routes, DNS view, and connector health.
+3. Reconcile access decisions in ZTNA/IdP and firewall segmentation.
+4. Run a minimal request to the resource; verify result without touching business data.
+5. Save redacted auth logs, policy IDs, and session IDs.
+6. Ensure deny tests do not fail falsely due to down target apps or invalid certs.
 
-**Không vô hiệu hóa MFA, đánh tráo danh tính hoặc thử tài khoản người khác để có kết quả deny.** Trong lab dùng tài khoản test có quyền được cấu hình trước. Bài thực hành này không yêu cầu cài một VPN/ZTNA thực tế; phần trên là cách chuyển ma trận kiểm thử sang hệ thống được tổ chức cung cấp.
+**Never disable MFA, spoof identities, or test someone else's account just to force a deny.** Use pre-configured test accounts with defined roles. This lesson does not require installing a live VPN/ZTNA; the above shows how to adapt the test matrix to organization-provided infrastructure.
 
-## 18. IDS/IPS, SOC và câu hỏi “chặn” khác “phát hiện” thế nào?
+## 18. IDS/IPS, SOC, and How “Blocking” Differs from “Detecting”
 
-Trong lab có firewall, bộ counter cho biết có gói match rule. Khi mở rộng sang IDS/IPS, NDR và SOC, cần tách ba mục tiêu:
+In the firewall lab, counters show packets matched rules. Expanding to IDS/IPS, NDR, and SOC separates three objectives:
 
-1. **Enforcement:** flow trái policy có bị chặn không? Tại firewall, NAC, IPS hoặc ZTNA?
-2. **Detection:** có alert phù hợp khi có nhiều sự kiện deny, pattern không hợp lệ hoặc policy violation không?
-3. **Response:** SOC có tiếp nhận, phân loại và xử lý theo runbook không?
+1. **Enforcement:** are policy-violating flows blocked at the firewall, NAC, IPS, or ZTNA?
+2. **Detection:** do appropriate alerts fire on repeated denies, invalid patterns, or policy violations?
+3. **Response:** does SOC ingest, triage, and handle them per runbook?
 
-Một IDS hoạt động ở chế độ **detection-only** có thể phát alert nhưng không chặn kết nối. Một IPS có thể ngăn gói nhưng chưa chắc alert được SIEM ingest. Một firewall deny đúng policy cũng không đương nhiên cần tạo incident mức nghiêm trọng cao cho từng gói.
+A **detection-only** IDS fires alerts without blocking connections. An IPS may block packets without its alert reaching SIEM. A normal firewall deny does not automatically warrant a high-severity incident per single packet.
 
-Bảng bằng chứng:
+Evidence table:
 
-| Hiện tượng | Có thể kết luận | Chưa được kết luận |
+| Observation | Can Conclude | Cannot Conclude Yet |
 | --- | --- | --- |
-| Firewall counter deny tăng, canary không nhận | Rule deny đang match packet tại enforcement point | SOC đã nhận alert |
-| IDS có signature alert | IDS quan sát được tín hiệu theo rule | Kết nối bị chặn |
-| SIEM có event deny | Pipeline ingest được sự kiện | Rule đúng trên mọi đường đi |
-| SOC mở case và phân loại đúng | Có phản ứng vận hành trong ca thử | Toàn bộ threat scenario đã được ngăn chặn |
-| Không có log tại một gateway | Thiếu bằng chứng ở gateway đó | Hoàn toàn không có lưu lượng |
+| Firewall deny counter rises; canary gets nothing | Deny rule matching packets at enforcement point | SOC received an alert |
+| IDS fires signature alert | IDS saw traffic matching rule | Connection was blocked |
+| SIEM shows deny event | Pipeline ingested the event | Rule works across every path |
+| SOC opens case and triages properly | Operational response worked in test | Entire threat scenario is mitigated |
+| Gateway shows no logs | Missing evidence at that gateway | Zero traffic existed |
 
-Muốn đo detection rate, phải chuẩn bị ground truth và tập negative/positive riêng; không dùng số lượng alert làm thước đo duy nhất. Với nhiệm vụ hiện tại, trọng tâm kết luận là **quyền truy cập**, còn phát hiện là một tiêu chí bổ sung khi thiết kế yêu cầu.
+Measuring detection rate requires ground truth and separate positive/negative sets; never use alert counts as the sole metric. Here the primary focus is **access control**, with detection as a supplementary design requirement.
 
-## 19. Kiểm tra đường đi ngoài firewall hoặc proxy
+## 19. Checking Paths Outside Firewalls or Proxies
 
-Một sai lầm là thấy một firewall chặn đúng một đường và kết luận **không thể truy cập đích bằng đường nào khác**. Trên hệ thống thực, cần xét:
+A classic mistake is seeing one firewall block one path and concluding **the destination is unreachable by any path**. In real systems, evaluate:
 
-- Nhiều default gateway hoặc policy-based routing.
-- Direct Internet access, NAT gateway, VPN split tunnel.
-- IPv4 và IPv6 không cùng bộ chính sách.
-- Cloud VPC/VNet peering, transit hub, private endpoint, route propagation.
-- Workload có nhiều interface hoặc network namespace.
-- Proxy chỉ áp cho trình duyệt, trong khi tác vụ nền có thể không sử dụng.
-- Failover làm luồng chuyển qua đường dự phòng với policy khác.
-- Container/service mesh có những workload ngoài phạm vi CNI/mesh policy.
+- Multiple default gateways or policy-based routing.
+- Direct Internet access, NAT gateways, VPN split tunnels.
+- IPv4 and IPv6 having mismatched policies.
+- Cloud VPC/VNet peering, transit hubs, private endpoints, route propagation.
+- Workloads with multiple interfaces or network namespaces.
+- Proxies enforced only in browsers while background processes bypass them.
+- Failovers routing traffic onto backup links with different policies.
+- Containers/service meshes where some workloads sit outside CNI/mesh enforcement.
 
-Không nên tạo đường bypass trên mạng production để “xem có qua được không”. Trước tiên dùng **read-only effective route, policy graph, flow log, inventory và log from enforcement**. Sau đó chỉ dùng canary, traffic synthetic trong phạm vi đã được phê duyệt để xác nhận.
+Never build bypasses in production just to “see if it gets through”. First review **read-only effective routes, policy graphs, flow logs, inventories, and enforcement logs**. Then run bounded synthetic canary tests solely within authorized scope.
 
-**Tiêu chí:** nếu có một đường thay thế hợp lệ đã được phê duyệt và có control tương đương, ghi là **APPROVED_ALTERNATIVE**. Nếu luồng thuộc diện bắt buộc kiểm soát đi qua đường thiếu enforcement, ghi finding với rủi ro, bằng chứng và owner; không tự sửa routing rộng khi chưa đánh giá ảnh hưởng.
+**Criteria:** if a valid approved alternate path has equivalent controls, mark **APPROVED_ALTERNATIVE**. If a mandatory-controlled flow traverses a path lacking enforcement, open a finding with risk, evidence, and owner rather than altering broad routing without impact analysis.
 
-## 20. IPv4, IPv6, NAT và trạng thái phiên
+## 20. IPv4, IPv6, NAT, and Session State
 
-Lab dùng IPv4 để cô lập các biến cơ bản. Khi áp dụng thực tế:
+The lab uses IPv4 to isolate basic variables. When applying in reality:
 
-### IPv4 và IPv6
+### IPv4 and IPv6
 
-Một endpoint dual-stack có thể dùng IPv6 ngay cả khi rule IPv4 đã đúng. Test matrix cần ghi address family, A/AAAA answer, route và firewall coverage tương ứng. Không coi một negative test IPv4 là bằng chứng mọi kết nối bị chặn.
+Dual-stack endpoints may connect over IPv6 even when IPv4 rules are tight. Test matrices must track address families, A/AAAA answers, routes, and firewall coverage. Never treat an IPv4 negative test as proof all traffic is blocked.
 
-### NAT và session tracking
+### NAT and Session Tracking
 
-Source IP sau NAT có thể khác IP của application. Khi đối chiếu log cần biết IP/port trước và sau NAT, zone, thời gian và session ID. Một rule được áp trước NAT có thể match địa chỉ khác so với rule ở điểm enforcement khác, tùy sản phẩm.
+Post-NAT source IPs differ from app-level IPs. Reconciling logs requires pre/post-NAT IPs/ports, zones, timestamps, and session IDs. A pre-NAT rule matches different addresses than a post-NAT enforcement point, depending on product.
 
-### Proxy và upstream connection
+### Proxies and Upstream Connections
 
-Khi một client dùng forward proxy, proxy tạo kết nối riêng tới backend. Firewall tại egress có thể thấy source là proxy IP, không phải máy trạm; do đó cần correlation ID giữa request tại proxy và flow tại gateway.
+When clients use forward proxies, the proxy opens a new connection to the backend. Egress firewalls may see the proxy IP instead of the workstation; correlate proxy request IDs with gateway flows.
 
-### Gói chiều về
+### Return Packets
 
-Stateful policy thường cho phản hồi của phiên được phép; một số firewall, NACL hoặc security control là stateless và cần rule tương ứng cho chiều hồi đáp. Không áp dụng một công thức “chỉ cần mở inbound” cho mọi loại firewall.
+Stateful policies normally permit replies for allowed sessions; stateless firewalls, NACLs, or controls require matching return rules. Never assume “open inbound only” works on every firewall type.
 
-## 21. Cloud lab: chuyển ma trận allow/deny sang VPC hoặc VNet
+## 21. Cloud Lab: Mapping the Allow/Deny Matrix to a VPC or VNet
 
-Trong cloud, nhiều lớp cùng tác động:
+In cloud environments, multiple layers interact:
 
 ~~~mermaid
 flowchart LR
@@ -634,25 +634,25 @@ flowchart LR
     B -.-> L
 ~~~
 
-Sơ đồ chỉ mô tả các yếu tố cần xem xét; thứ tự kiểm tra packet trên sản phẩm cloud có thể khác nhau. Không suy diễn pipeline xử lý nội bộ của nhà cung cấp từ sơ đồ khái niệm.
+The diagram illustrates factors to examine; actual packet evaluation order varies across cloud platforms. Never infer a provider's internal packet pipeline from a conceptual sketch.
 
-Checklist cho một flow trong staging:
+Staging flow checklist:
 
-1. Xác định đúng resource ID, workload identity, subnet, route table và network zone của nguồn/đích.
-2. Kiểm tra effective routes, peering/transit, internet/NAT gateway và return path.
-3. Đối chiếu security group/NSG, network ACL và firewall rule cho giao thức/port cần kiểm thử.
-4. Kiểm tra VM/process/service thực sự listen trên port đó.
-5. Chạy positive/negative test đã duyệt bằng endpoint canary.
-6. Đối chiếu VPC/VNet flow logs, firewall log, LB/access log và audit trail thay đổi chính sách.
-7. Kiểm tra drift sau triển khai hoặc khi tạo subnet/VPC mới.
+1. Identify exact resource IDs, workload identities, subnets, route tables, and network zones for source/target.
+2. Check effective routes, peering/transit, Internet/NAT gateways, and return paths.
+3. Review security groups/NSGs, network ACLs, and firewall rules for the target protocol/port.
+4. Confirm the VM/process/service actually listens on that port.
+5. Run approved positive/negative tests against canary endpoints.
+6. Reconcile VPC/VNet flow logs, firewall logs, LB/access logs, and policy change audit trails.
+7. Check for drift post-deployment or when creating new subnets/VPCs.
 
-Một flow có status **ACCEPT** trong một nguồn flow log có thể vẫn bị chặn tại tầng khác; ý nghĩa trường ACCEPT/REJECT phụ thuộc vị trí và sản phẩm. Ngược lại, vắng flow log có thể do cấu hình collection hoặc sampling, không chứng minh packet không tồn tại.
+An **ACCEPT** flow log from one layer can still be dropped at another layer; ACCEPT/REJECT meanings depend on vantage point and product. Conversely, missing flow logs may be collection config or sampling, not absence of packets.
 
-## 22. Kubernetes: kiểm tra đúng ingress và egress policy
+## 22. Kubernetes: Checking Ingress and Egress Policies Properly
 
-Với Kubernetes, policy có thể áp theo namespace, pod label và CNI. Tồn tại một NetworkPolicy YAML không chứng minh pod thật sự bị cô lập nếu CNI không enforce hoặc có policy khác mở thêm quyền.
+In Kubernetes, policies apply by namespace, Pod labels, and CNI. Having a NetworkPolicy YAML does not isolate Pods if the CNI ignores it or another policy grants wider access.
 
-Ví dụ minh họa **deny ingress mặc định** cho một namespace thử nghiệm:
+Example **default deny ingress** for a test namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -666,18 +666,18 @@ spec:
     - Ingress
 ~~~
 
-Chính sách này chọn tất cả pod trong namespace cho loại **Ingress**; nó không thiết lập default-deny **Egress**. Với Kubernetes NetworkPolicy, các policy có hiệu lực có thể kết hợp cho phép theo hướng cộng dồn, không dùng thứ tự rule như một firewall truyền thống.
+This selects all Pods in the namespace for **Ingress** only; it sets no default-deny **Egress**. Active Kubernetes NetworkPolicies combine additively across allows rather than evaluating sequentially like traditional firewalls.
 
-Một ma trận thử nghiệm:
+Sample test matrix:
 
-| Test | Nguồn | Đích | Expected |
+| Test | Source | Destination | Expected |
 | --- | --- | --- | --- |
-| K8S-01 | Pod cùng namespace có policy allow phù hợp | API service | ALLOW |
-| K8S-02 | Pod ngoài namespace không có quyền | API service | DENY |
-| K8S-03 | Pod được phép | DNS service cần thiết | ALLOW nếu policy quy định |
-| K8S-04 | Pod không được phép egress | Canary bên ngoài | DENY nếu egress policy có hiệu lực |
+| K8S-01 | Same-namespace Pod with matching allow policy | API service | ALLOW |
+| K8S-02 | Unauthorized external-namespace Pod | API service | DENY |
+| K8S-03 | Permitted Pod | Required DNS service | ALLOW if policy specifies |
+| K8S-04 | Pod disallowed egress | External canary | DENY if egress policy enforced |
 
-Trong cluster test:
+In a test cluster:
 
 ~~~bash
 kubectl get pods -n lab-app -o wide
@@ -686,75 +686,75 @@ kubectl get endpointslices -n lab-app
 kubectl get networkpolicies -n lab-app
 ~~~
 
-Kiểm tra thêm CNI/mesh-specific policy, Service endpoints, DNS và policy theo cả nguồn/đích. Các lệnh trên là **chỉ đọc** và chưa đủ chứng minh allow/deny; cần test có ground truth với workload canary và log chính xác.
+Also inspect CNI/mesh-specific policies, Service endpoints, DNS, and both source/destination policies. These commands are **read-only** and cannot prove allow/deny by themselves; run ground-truth tests with canary workloads and accurate logs.
 
-Nếu có service mesh mTLS, kết nối transport được phép ở CNI vẫn có thể bị từ chối bởi identity/authentication ở mesh. Ghi tách từng tầng để tránh sửa sai network policy.
+With service mesh mTLS, transport connections allowed by CNI can still be rejected by mesh identity/authentication. Record each layer separately so you do not misfix NetworkPolicy.
 
-## 23. Chẩn đoán một test fail
+## 23. Diagnosing a Failed Test
 
-Một negative test có thể thất bại theo hai hướng:
+A negative test can fail in two directions:
 
-- **Unexpected allow:** truy cập trái policy vẫn thành công.
-- **False PASS do timeout:** kết nối thất bại vì lý do ngoài control được kiểm tra.
+- **Unexpected allow:** policy-violating access succeeds.
+- **False PASS from timeout:** connection fails for reasons outside the tested control.
 
-Một positive test cũng có thể thất bại do thiếu listener, DNS, route, firewall, TLS hoặc ứng dụng. Hãy dùng cây quyết định:
+A positive test can also fail due to missing listeners, DNS, routes, firewalls, TLS, or app faults. Follow this decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Test có source, dest, policy, ground truth?"] -->|Không| X["INVALID_TEST"]
-    A -->|Có| B{"Canary đích khỏe?"}
-    B -->|Không| X
-    B -->|Có| C{"Nguồn và route đúng?"}
-    C -->|Không| R["Sửa topology / test setup"]
-    C -->|Có| D{"Enforcement có event/counter đúng flow?"}
-    D -->|Không| E["Kiểm tra bypass, rule matching,\ntelemetry và vị trí sensor"]
-    D -->|Có| F{"Decision có đúng expected?"}
-    F -->|Không| G["POLICY_FAIL: đánh giá rủi ro,\nđề xuất sửa có kiểm soát"]
-    F -->|Có| H{"Kết quả client/server khớp?"}
-    H -->|Không| I["Chẩn đoán TLS, backend,\nreturn path hoặc log"]
-    H -->|Có| J["PASS: lưu bằng chứng\nvà phạm vi kiểm chứng"]
+    A["Test has source, dest, policy, ground truth?"] -->|No| X["INVALID_TEST"]
+    A -->|Yes| B{"Target canary healthy?"}
+    B -->|No| X
+    B -->|Yes| C{"Source and route accurate?"}
+    C -->|No| R["Fix topology / test setup"]
+    C -->|Yes| D{"Enforcement has event/counter for flow?"}
+    D -->|No| E["Check bypass, rule matching,\ntelemetry, and sensor placement"]
+    D -->|Yes| F{"Decision matches expected?"}
+    F -->|No| G["POLICY_FAIL: assess risk,\npropose controlled fix"]
+    F -->|Yes| H{"Client/server outcome matches?"}
+    H -->|No| I["Diagnose TLS, backend,\nreturn path, or logs"]
+    H -->|Yes| J["PASS: save evidence\nand verification scope"]
 ~~~
 
-### 23.1. Các nguyên nhân thường gặp
+### 23.1. Common Causes
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra ưu tiên |
+| Symptom | Likely Cause | Priority Check |
 | --- | --- | --- |
-| CLIENT:8080 timeout, counter allow không tăng | Source sai, route/interface sai, rule không match | Route và IP trong namespace, iifname/oifname |
-| CLIENT:8080 timeout, allow counter tăng | Đường phản hồi, server, conntrack hoặc drop tiếp theo | Server health, established counter, packet path |
-| GUEST:8080 thành công | Route/policy khác hoặc rule allow quá rộng | Effective policy, đường đi, enforcement |
-| GUEST:8080 timeout, deny counter không tăng | Lỗi route, thiếu listener, interface khác | Canary health và route |
-| Counter deny tăng nhưng canary vẫn nhận request | Dùng flow khác hoặc có đường thay thế | Source/dest/time correlation, topology |
-| HTTP báo 403 nhưng TCP OK | Lỗi quyền ở tầng ứng dụng/WAF | Auth, WAF rule, request ID |
-| Chỉ IPv6 được truy cập | Policy IPv6 khác IPv4 | IPv6 route/rules, DNS AAAA |
-| Sau failover mới thấy bypass | Gateway phụ thiếu policy hoặc route lệch | HA, change history, backup path |
-| SIEM không có event, local counter tăng | Logging chưa bật hoặc pipeline lỗi | Syslog/collector/parser/retention |
-| Kết quả chập chờn | Timing, route convergence, NAT/state timeout, loss | Metrics, flow logs, window test |
+| CLIENT:8080 times out, allow counter flat | Wrong source, wrong route/interface, rule mismatch | Namespace routes/IPs, `iifname`/`oifname` |
+| CLIENT:8080 times out, allow counter increments | Return path, server, conntrack, or downstream drop | Server health, established counter, packet path |
+| GUEST:8080 succeeds | Alternate route/policy or overly broad allow rule | Effective policy, path, enforcement |
+| GUEST:8080 times out, deny counter flat | Routing fault, missing listener, wrong interface | Canary health and routes |
+| Deny counter increments yet canary sees request | Different flow hit or alternate path | Source/dest/time correlation, topology |
+| HTTP returns 403 while TCP OK | Application/WAF permission denial | Auth, WAF rule, request ID |
+| Reachable over IPv6 only | IPv6 policy differs from IPv4 | IPv6 routes/rules, DNS AAAA |
+| Bypass appears after failover | Secondary gateway lacks policy or routes diverge | HA, change history, backup path |
+| SIEM lacks events while local counter increments | Logging disabled or pipeline broken | Syslog/collector/parser/retention |
+| Intermittent outcomes | Timing, route convergence, NAT/state timeout, loss | Metrics, flow logs, test window |
 
-Sửa lỗi cấu hình cần theo quy trình thay đổi và kiểm thử lại cả allow lẫn deny. **Không** thêm allow-any/deny-any rộng vào mạng sản xuất để chứng minh một giả thuyết.
+Fix config mistakes through change control and re-test both allow and deny. **Never** add broad allow-any/deny-any rules in production just to test a theory.
 
-## 24. Đánh giá bằng chứng và phân loại kết quả
+## 24. Evaluating Evidence and Classifying Results
 
-Dùng một trạng thái rõ ràng cho mỗi test execution:
+Use a clear status for each test execution:
 
-| Trạng thái | Khi sử dụng |
+| Status | When Used |
 | --- | --- |
-| **PASS_ALLOW** | Flow được phép hoạt động đúng tầng yêu cầu và qua enforcement hợp lệ |
-| **PASS_DENY** | Flow cấm bị từ chối, canary khỏe, có bằng chứng control được kỳ vọng match |
-| **FAIL_UNEXPECTED_DENY** | Flow hợp lệ bị chặn do chính sách/đường đi không như thiết kế |
-| **FAIL_UNEXPECTED_ALLOW** | Flow trái policy vẫn tới đích hoặc bypass một control bắt buộc |
-| **INCONCLUSIVE** | Dữ liệu không đủ phân biệt policy với route/service/telemetry |
-| **INVALID_TEST** | Môi trường test sai, canary down, điều kiện không đúng hoặc test không thực hiện |
-| **NOT_RUN** | Chưa chạy, không được tính là PASS |
+| **PASS_ALLOW** | Permitted flow works at required layer and traverses valid enforcement |
+| **PASS_DENY** | Forbidden flow rejected, canary healthy, expected control matched |
+| **FAIL_UNEXPECTED_DENY** | Valid flow blocked due to misconfigured policy or path |
+| **FAIL_UNEXPECTED_ALLOW** | Out-of-policy flow reaches target or bypasses mandatory control |
+| **INCONCLUSIVE** | Insufficient data to separate policy from routing/service/telemetry |
+| **INVALID_TEST** | Bad test setup, down canary, invalid preconditions, or test did not execute |
+| **NOT_RUN** | Not executed; never counted as PASS |
 
-**Một số đặc điểm chấm điểm:**
+**Grading nuances:**
 
-- `PASS_ALLOW` phải có kết quả ứng dụng đáp ứng tiêu chí và bằng chứng đường đi; không chỉ `TCP handshake` nếu tiêu chí yêu cầu HTTP.
-- `PASS_DENY` phải chứng minh đúng control chặn, trừ khi thiết kế chấp nhận một control tương đương đã phê duyệt.
-- Một deny không được ghi PASS nếu đích không có listener hoặc test thiếu route, dù client thấy timeout.
-- Một unexpected allow cần đánh giá phạm vi; có thể là ngoại lệ hợp lệ chưa được cập nhật trong test, hoặc thực sự là lỗ hổng.
-- Nếu test chưa chạy do môi trường lỗi, ghi INVALID_TEST hoặc NOT_RUN, không tự thay expected result.
+- `PASS_ALLOW` requires application-level results meeting criteria plus path proof; `TCP handshake` alone is not enough when HTTP is required.
+- `PASS_DENY` must prove the intended control blocked it, unless design accepts an approved equivalent control.
+- Never mark deny PASS if the target lacks a listener or test lacks a route, even when the client times out.
+- Scope unexpected allows carefully; it might be a valid unrecorded exception or a real vulnerability.
+- When tests fail due to broken setup, record `INVALID_TEST` or `NOT_RUN` instead of changing expected results.
 
-**Ví dụ nhật ký kiểm thử:**
+**Sample test log:**
 
 ~~~csv
 run_id,test_id,source,destination,protocol,expected,observed,firewall_evidence,canary_evidence,result
@@ -763,51 +763,51 @@ R01,T02,lab-guest,203.0.113.20:8080,TCP,DENY,TIMEOUT,deny-counter-increased,not-
 R01,T07,lab-client,203.0.113.20:9090,TCP,DENY,TIMEOUT,catchall-counter-increased,listener-healthy,PASS_DENY
 ~~~
 
-Các hàng CSV trên là **dữ liệu minh họa kỳ vọng**, chỉ ghi thành kết quả thực khi có bằng chứng sau chạy.
+The CSV rows are **illustrative expected data**; record as live results only after running and collecting evidence.
 
-## 25. Chỉ số hoàn thành và chất lượng kiểm thử
+## 25. Completion and Test Quality Metrics
 
-### 25.1. Chỉ số chính
+### 25.1. Primary Metrics
 
-Với bộ test hợp lệ đã chạy:
+Across validly executed tests:
 
 \[
-\text{Policy pass rate}=\frac{\text{Số test PASS_ALLOW + PASS_DENY}}{\text{Tổng test hợp lệ đã chạy}}
+\text{Policy pass rate}=\frac{\text{Count of PASS_ALLOW + PASS_DENY}}{\text{Total valid executed tests}}
 \]
 
-Nên tách hai tỷ lệ:
+Separate the two ratios:
 
 \[
-\text{Allow success rate}=\frac{\text{PASS_ALLOW}}{\text{Tổng test ALLOW hợp lệ}}
+\text{Allow success rate}=\frac{\text{PASS_ALLOW}}{\text{Total valid ALLOW tests}}
 \]
 
 \[
-\text{Deny enforcement rate}=\frac{\text{PASS_DENY}}{\text{Tổng test DENY hợp lệ}}
+\text{Deny enforcement rate}=\frac{\text{PASS_DENY}}{\text{Total valid DENY tests}}
 \]
 
-Nếu mẫu số bằng 0, báo **N/A**, không tự ghi 100%.
+If any denominator is 0, report **N/A** rather than 100%.
 
-### 25.2. Coverage và confidence
+### 25.2. Coverage and Confidence
 
-**Test matrix coverage** = số trường hợp test đã chạy hợp lệ / số trường hợp bắt buộc trong phạm vi đã phê duyệt.
+**Test matrix coverage** = validly executed test cases / mandatory cases within approved scope.
 
-**Evidence completeness** = số test hợp lệ có đủ client result, enforcement evidence và canary/endpoint evidence / số test hợp lệ.
+**Evidence completeness** = valid tests having client result + enforcement evidence + canary/endpoint evidence / total valid tests.
 
-**Policy drift findings** = số tình huống cấu hình thực tế khác baseline, phân loại theo zone, asset, đường đi và người phụ trách.
+**Policy drift findings** = cases where live configuration diverges from baseline, grouped by zone, asset, path, and owner.
 
-Không đánh đồng **100% PASS trong 3 test** với **100% an toàn toàn bộ mạng**. Chỉ số phải được giải thích cùng phạm vi: source/destination, protocol, số lần chạy, address family, trạng thái routing/failover và thời gian thực hiện.
+Never equate **100% PASS across 3 tests** with **100% security across the whole network**. Always pair metrics with scope: source/destination, protocol, run count, address family, routing/failover state, and execution time.
 
-### 25.3. Ví dụ tính kết quả
+### 25.3. Calculation Example
 
-Giả sử đợt thử nghiệm có 12 trường hợp bắt buộc, đã chạy 10 trường hợp, nhưng 1 trường hợp vô hiệu vì canary down. Trong 9 test hợp lệ có:
+Suppose a batch has 12 mandatory cases; 10 ran, yet 1 was invalid due to a down canary. Across the 9 valid tests:
 
-- 4 test ALLOW: 3 PASS_ALLOW, 1 FAIL_UNEXPECTED_DENY.
-- 5 test DENY: 4 PASS_DENY, 1 FAIL_UNEXPECTED_ALLOW.
+- 4 ALLOW tests: 3 PASS_ALLOW, 1 FAIL_UNEXPECTED_DENY.
+- 5 DENY tests: 4 PASS_DENY, 1 FAIL_UNEXPECTED_ALLOW.
 
-Khi đó:
+Then:
 
 \[
-\text{Policy pass rate}=\frac{3+4}{9}\approx77{,}8\%
+\text{Policy pass rate}=\frac{3+4}{9}\approx77.8\%
 \]
 
 \[
@@ -815,22 +815,22 @@ Khi đó:
 \text{Deny enforcement rate}=\frac{4}{5}=80\%
 \]
 
-Độ phủ test hợp lệ trên danh mục bắt buộc = 9/12 = **75%**. Một test vô hiệu không được tính PASS hoặc FAIL và phải có kế hoạch thử lại. Nếu tính “đã cố chạy” thì 10/12 = 83,3%, nhưng đó là chỉ số khác và cần ghi tên rõ ràng.
+Valid test coverage of mandatory catalog = 9/12 = **75%**. Invalid tests count as neither PASS nor FAIL and require scheduling a rerun. If reporting “attempted”, 10/12 = 83.3% is a separate metric and must be labeled distinctly.
 
-## 26. Báo cáo phát hiện và kế hoạch sửa
+## 26. Reporting Findings and Remediation Plans
 
-Khi phát hiện **FAIL_UNEXPECTED_ALLOW**, báo cáo tối thiểu cần có:
+When discovering **FAIL_UNEXPECTED_ALLOW**, report at minimum:
 
-1. **Flow vi phạm:** source asset/identity/zone, đích và giao thức/port.
-2. **Expected policy:** điều kiện nào yêu cầu deny, do ai phê duyệt.
-3. **Observed behavior:** timestamp, kết quả client, server/canary và enforcement.
-4. **Path/evidence:** route, NAT, firewall rule ID, event/counter, proxy hoặc cloud flow log.
-5. **Phạm vi ảnh hưởng:** một workload, một subnet, nhiều zone hay đường backup.
-6. **Rủi ro:** khả năng truy cập trái quyền, kiểm soát bù trừ còn hoạt động và loại dữ liệu/tài sản bị tác động.
-7. **Owner/action:** nhóm chịu trách nhiệm, hướng sửa và thẩm quyền phê duyệt.
-8. **Validation:** positive/negative test cần chạy lại, tiêu chí rollback và kiểm tra tác động ngoài dự kiến.
+1. **Violating flow:** source asset/identity/zone, target, and protocol/port.
+2. **Expected policy:** requirement demanding deny and who approved it.
+3. **Observed behavior:** timestamp, client result, server/canary, and enforcement output.
+4. **Path/evidence:** routes, NAT, firewall rule ID, events/counters, proxy or cloud flow logs.
+5. **Impact scope:** single workload, subnet, multiple zones, or backup paths.
+6. **Risk:** unauthorized access exposure, active compensating controls, and impacted data/assets.
+7. **Owner/action:** accountable team, fix direction, and approval authority.
+8. **Validation:** positive/negative retests, rollback criteria, and collateral impact checks.
 
-Ví dụ định dạng:
+Format example:
 
 ~~~yaml
 finding_id: LAB-013-F01
@@ -857,29 +857,29 @@ action:
 status: OPEN
 ~~~
 
-Dữ liệu là **ví dụ tổng hợp**, không phản ánh kết quả vừa chạy. Với hệ thống thật, không chép token, thông tin cá nhân, private key hoặc PCAP chứa dữ liệu khách hàng vào báo cáo mở.
+Data is a **synthetic example**, not a live run. In real environments, never put tokens, PII, private keys, or customer-data PCAPs into open reports.
 
-### 26.1. Sửa đúng nguyên nhân
+### 26.1. Fixing the Exact Root Cause
 
-- **Sai rule:** bổ sung rule theo least privilege, đúng source/zone, destination/service và thứ tự evaluation của sản phẩm; review và rollback.
-- **Sai route:** sửa đường đi đến đúng enforcement, kiểm tra return path, HA, NAT và các subnet liên quan.
-- **Sai identity:** sửa mapping user/device/workload hoặc quyền ZTNA/NAC, không tắt MFA.
-- **Sai DNS:** sửa resolver/zone/view nếu lỗi ngăn positive test; không dùng kết quả DNS để thay kết luận firewall.
-- **Thiếu log:** sửa ingestion/parser/clock đồng thời giữ nguyên phát hiện enforcement thực tế.
-- **Bypass ngoài dự kiến:** rà toàn bộ equivalent paths và guardrail onboarding để tránh tạo lại lỗ hổng.
-- **Server không khỏe:** chuyển application owner, chạy lại sau khi đích sẵn sàng; không sửa firewall nếu không có bằng chứng liên quan.
+- **Wrong rule:** add a least-privilege rule matching source/zone, destination/service, and product evaluation order; review and prepare rollback.
+- **Wrong route:** steer path through enforcement, checking return paths, HA, NAT, and related subnets.
+- **Wrong identity:** fix user/device/workload mapping or ZTNA/NAC entitlements; never disable MFA.
+- **Wrong DNS:** fix resolver/zone/view when blocking positive tests; never substitute DNS results for firewall conclusions.
+- **Missing logs:** fix ingestion/parser/clocks while keeping real enforcement findings intact.
+- **Unexpected bypass:** audit all equivalent paths and onboarding guardrails to prevent recurrence.
+- **Unhealthy server:** hand to application owner and retest once healthy; never alter firewall rules without evidence.
 
-## 27. Kiểm thử hồi quy sau thay đổi
+## 27. Regression Testing After Changes
 
-Sau một lần sửa policy, luôn chạy lại **hai chiều**:
+After fixing a policy, always retest **both directions**:
 
-- Trường hợp từng thất bại phải đạt expected decision.
-- Trường hợp hợp lệ trước đó vẫn được phép, không làm gián đoạn nghiệp vụ.
-- Trường hợp cấm cùng phân đoạn khác vẫn bị chặn, không tạo allow quá rộng.
-- Log, counter, request ID và alert phù hợp được ghi nhận.
-- Đường backup/failover, IPv6, cloud hoặc VPN có liên quan không tạo ngoại lệ mới.
+- Previously failing case meets expected decision.
+- Previously working legitimate cases remain permitted without business disruption.
+- Other forbidden cases in the same segment remain blocked with no overly broad allow introduced.
+- Matching logs, counters, request IDs, and alerts appear.
+- Backup/failover paths, IPv6, cloud, or VPN create no new exceptions.
 
-Trong dự án thực tế, đưa kiểm tra vào CI/CD hoặc policy-as-code:
+In real projects, integrate checks into CI/CD or policy-as-code:
 
 ~~~text
 FOR EACH authorized_flow:
@@ -899,92 +899,92 @@ FOR EACH forbidden_flow:
 publish coverage, evidence, deviations, owner, rollback decision
 ~~~
 
-Các bước trên là mô hình quy trình, không phải script để tự ý thay đổi mạng. Kiểm thử tĩnh đối với policy giúp phát hiện một số lỗi trước deployment; kiểm thử runtime cần thiết để biết dữ liệu chuyển qua đúng đường thực tế.
+These steps model a workflow, not a script to edit live networks autonomously. Static policy checks catch errors pre-deployment; runtime tests prove packets traverse the intended live path.
 
-## 28. Bài tập mở rộng theo kịch bản
+## 28. Scenario-Based Extension Exercises
 
-### 28.1. Thêm vùng DATA
+### 28.1. Adding a DATA Zone
 
-Mở rộng topology thành `WEB → APP → DATA` hoặc thêm một namespace `lab-data`. Đề xuất chính sách:
+Extend the topology into `WEB → APP → DATA` or add a `lab-data` namespace. Proposed policy:
 
-- `lab-client` chỉ được truy cập ứng dụng ở cổng dịch vụ cho phép.
-- Một workload APP được phép kết nối DATA trên cổng database thử nghiệm.
-- GUEST và CLIENT không được kết nối thẳng DATA.
+- `lab-client` reaches only the application on its permitted service port.
+- An APP workload connects to DATA on the test database port.
+- GUEST and CLIENT cannot connect directly to DATA.
 
-**Yêu cầu:** lập ma trận thêm hai positive và ba negative test; chú ý listener, đường về, kiểm tra DNS, route, rule counters và packet path. Không thử quét cổng; chỉ dùng port canary được chọn trước.
+**Requirement:** build a matrix adding two positive and three negative tests; check listeners, return paths, DNS, routing, rule counters, and packet paths. Never port-scan; probe only pre-selected canary ports.
 
-### 28.2. Mô phỏng policy drift
+### 28.2. Simulating Policy Drift
 
-Trong môi trường lab được phép, giả định một rule vô tình cấp quyền quá rộng. **Không cần tạo bypass thực tế trên production.** Sử dụng policy sample hoặc một thay đổi được duyệt trong namespace cô lập để phân tích điều kiện mà negative test có thể chuyển từ DENY sang ALLOW.
+In an authorized lab, simulate a rule accidentally granting overly broad privileges. **Never create real bypasses in production.** Use sample policies or an approved edit inside an isolated namespace to analyze how a negative test flips from DENY to ALLOW.
 
-**Yêu cầu:** chỉ ra test nào phải fail, log/counter nào thay đổi, phương án rollback và kiểm thử hồi quy. Từ đó đề xuất một guardrail ngăn policy trở nên rộng hơn baseline.
+**Requirement:** identify which tests fail, which logs/counters change, the rollback plan, and regression checks. Propose a guardrail preventing policy from drifting wider than baseline.
 
-### 28.3. Tình huống VPN/ZTNA
+### 28.3. VPN/ZTNA Scenario
 
-Dùng một danh sách identity test có nhóm quyền khác nhau. Tạo expected decisions cho từng người và thiết bị; phân biệt lỗi đăng nhập, lỗi truy cập sau xác thực, route/DNS và policy ứng dụng.
+Use a list of test identities with varying group memberships. Define expected decisions per user and device; distinguish login failures, post-auth access denials, routing/DNS issues, and app policy denials.
 
-**Yêu cầu:** ít nhất ba test ALLOW/DENY và cách đối chiếu authorization logs với application logs mà không tiết lộ dữ liệu tài khoản.
+**Requirement:** at least three ALLOW/DENY tests and a method to join authorization logs with application logs without exposing account secrets.
 
-### 28.4. Tình huống cloud
+### 28.4. Cloud Scenario
 
-Dựa trên sơ đồ giả định hai VPC có shared firewall, chọn ba subnet: APP, DATA và GUEST. Một subnet mới có route table chưa đúng baseline.
+Using a hypothetical diagram of two VPCs sharing a firewall, select three subnets: APP, DATA, and GUEST. One new subnet has a route table diverging from baseline.
 
-**Yêu cầu:** chỉ ra cách kiểm tra effective route, security group, flow log, failover và canary test để kết luận đây là thiếu route, firewall policy mismatch hay bypass inspection.
+**Requirement:** show how to use effective routes, security groups, flow logs, failover checks, and canary tests to distinguish a missing route, firewall policy mismatch, or inspection bypass.
 
-## 29. Mẫu báo cáo thực hành
+## 29. Practice Report Template
 
 ~~~markdown
-# Báo cáo LAB-ACCESS-013
+# LAB-ACCESS-013 Report
 
-## Phạm vi
+## Scope
 - Environment:
 - Test run ID:
-- Người kiểm thử / người phê duyệt:
-- Thời gian UTC:
-- Sơ đồ zone / IP / protocol:
-- Điều kiện dừng và rollback:
+- Tester / approver:
+- UTC time:
+- Zone / IP / protocol diagram:
+- Stop conditions and rollback:
 
-## Chính sách
+## Policy
 | Test ID | Source | Destination | Expected | Policy ID |
 | --- | --- | --- | --- | --- |
 
-## Kết quả
+## Results
 | Test ID | Client | Enforcement | Server/canary | Result |
 | --- | --- | --- | --- | --- |
 
-## Bằng chứng
-- IP/route/namespace hoặc cloud resource:
-- Firewall rule/counter/event:
-- Request ID / server health:
-- Logs tại SOC:
-- Ảnh chụp hoặc đường dẫn lưu chứng cứ có kiểm soát:
+## Evidence
+- IP/route/namespace or cloud resources:
+- Firewall rules/counters/events:
+- Request IDs / server health:
+- SOC logs:
+- Screenshots or access-controlled evidence paths:
 
-## Đánh giá
+## Assessment
 - Allow success rate:
 - Deny enforcement rate:
 - Test coverage:
 - Invalid / inconclusive:
-- Các đường chưa được kiểm thử:
+- Untested paths:
 
 ## Findings
-- Lỗi / nguyên nhân / mức tác động:
-- Owner và action:
-- Re-test expected:
-- Rủi ro còn lại:
+- Error / root cause / impact:
+- Owner and action:
+- Expected retest:
+- Residual risk:
 
-## Nghiệm thu
-- Positive test:
-- Negative test:
-- Đường thay thế:
+## Acceptance
+- Positive tests:
+- Negative tests:
+- Alternate paths:
 - Telemetry:
-- Chữ ký người kiểm thử / người duyệt:
+- Tester / approver sign-off:
 ~~~
 
-Mẫu này có thể đi cùng YAML/CSV ground truth; chứng cứ phải được truy vết bằng `test_id` hoặc `execution_id` thay vì gắn nhầm log có thời điểm gần giống.
+This template pairs well with YAML/CSV ground truth; trace evidence by `test_id` or `execution_id` rather than loosely matching nearby timestamps.
 
-## 30. Dọn dẹp lab và xác nhận host bình thường
+## 30. Cleaning Up the Lab and Confirming Normal Host State
 
-Sau khi hoàn thành, dừng **cả hai** HTTP server trong các terminal đang chạy bằng `Ctrl+C`. Đảm bảo không còn tiến trình đang sử dụng các namespace lab. Sau đó chỉ xóa **bốn namespace được tạo cho bài học này**, với điều kiện chắc chắn chúng thuộc phiên lab hiện tại:
+After completion, stop **both** HTTP servers in running terminals with `Ctrl+C`. Confirm no processes remain attached to lab namespaces. Then delete only the **four namespaces created for this lesson**, once certain they belong to this lab session:
 
 ~~~bash
 sudo ip netns del lab-client
@@ -992,78 +992,78 @@ sudo ip netns del lab-guest
 sudo ip netns del lab-server
 sudo ip netns del lab-router
 
-# Kiểm tra lại danh sách
+# Re-check list
 ip netns list
 ~~~
 
-Veth bị xóa cùng namespace khi không còn reference. Nếu một namespace vẫn còn tiến trình đang chạy, phải dừng đúng tiến trình lab trước khi xóa; không dùng lệnh kill toàn cục hoặc xóa mọi namespace trên host. Không dùng `nft flush ruleset` trong host namespace vì có thể xóa chính sách mạng ngoài bài lab.
+Veths disappear with namespaces once no references remain. If a process still holds a namespace open, stop the exact lab process before deleting; never run blanket kills or delete all host namespaces. Never run `nft flush ruleset` in the host namespace as it can wipe network policies outside the lab.
 
-Checklist đóng lab:
+Lab closing checklist:
 
-- [ ] Các HTTP server thử nghiệm đã dừng.
-- [ ] Không còn namespace/interface lab mới tạo.
-- [ ] Không thay đổi firewall, route hoặc DNS thật của host.
-- [ ] Chứng cứ tổng hợp đã được lưu, ẩn dữ liệu nhạy cảm và có thời hạn giữ.
-- [ ] Những giới hạn chưa kiểm thử được ghi rõ.
-- [ ] Báo cáo có kết quả allow/deny, counter, nguyên nhân và bước retest.
+- [ ] Test HTTP servers stopped.
+- [ ] No newly created lab namespaces/interfaces remain.
+- [ ] Real host firewall, routes, and DNS untouched.
+- [ ] Synthetic evidence saved, redacted, with retention set.
+- [ ] Untested limitations explicitly documented.
+- [ ] Report includes allow/deny results, counters, root causes, and retest steps.
 
-## 31. Câu hỏi ôn tập và đáp án
+## 31. Review Questions and Answers
 
-**Câu 1.** GUEST không truy cập được WEB và curl báo timeout. Có thể đánh giá PASS_DENY ngay không?
+**Question 1.** GUEST cannot reach WEB and curl reports timeout. Can you immediately grade PASS_DENY?
 
-**Đáp án:** Chưa. Cần xác minh WEB đang hoạt động, GUEST có route đúng, firewall deny rule match với flow và không có lỗi môi trường làm phép thử vô hiệu.
+**Answer:** Not yet. Confirm WEB is healthy, GUEST has valid routes, the firewall deny rule matched the flow, and no environment fault invalidated the test.
 
-**Câu 2.** Vì sao T01 cần cả HTTP response và firewall counter?
+**Question 2.** Why does T01 need both the HTTP response and firewall counter?
 
-**Đáp án:** HTTP response chứng minh người dùng truy cập dịch vụ thành công; counter cho thấy luồng đi qua rule allow đang kiểm tra. Cần cả hai khi mục tiêu vừa là chức năng kết nối vừa là hiệu lực enforcement.
+**Answer:** The HTTP response proves the user reached the service; the counter shows traffic hit the allow rule under test. Both are needed when verifying functional connectivity and enforcement effectiveness together.
 
-**Câu 3.** Khi firewall có rule cho phép nhưng client timeout, lỗi có chắc chắn tại firewall không?
+**Question 3.** When the firewall has an allow rule yet the client times out, is the bug definitely in the firewall?
 
-**Đáp án:** Không. Có thể rule không match, route sai, phía đích không có listener, thiếu return path, conntrack/ACL khác drop hoặc service không khỏe. Cần đối chiếu flow, logs và các lớp liên quan.
+**Answer:** No. The rule might not match, routing may be wrong, target has no listener, return path is broken, conntrack/another ACL dropped it, or the service is unhealthy. Cross-check flows, logs, and all layers.
 
-**Câu 4.** Một test DENY thành công tại IPv4 có đủ chứng minh toàn bộ policy dual-stack không?
+**Question 4.** Does one successful IPv4 DENY test prove an entire dual-stack policy?
 
-**Đáp án:** Không. Nếu môi trường hỗ trợ IPv6, cần kiểm tra IPv6 route, nguồn/đích, firewall policy và khả năng bypass tương ứng.
+**Answer:** No. If the environment supports IPv6, verify IPv6 routes, sources/destinations, firewall policies, and corresponding bypass risks.
 
-**Câu 5.** Nếu IPS phát alert, có thể kết luận flow đã bị chặn không?
+**Question 5.** If the IPS raises an alert, can you conclude the flow was blocked?
 
-**Đáp án:** Không. Cần biết IPS ở chế độ detect hay prevent, xem action thật và dữ liệu bên đích. Một alert không tự đồng nghĩa với việc kết nối bị ngăn.
+**Answer:** No. Check whether IPS runs in detect or prevent mode, inspect actual action, and verify destination logs. An alert does not mean the connection stopped.
 
-**Câu 6.** Làm thế nào chứng minh một luồng trái quyền bị chặn do firewall thay vì dịch vụ không lắng nghe?
+**Question 6.** How do you prove an unauthorized flow was blocked by the firewall rather than an unlistening service?
 
-**Đáp án:** Kiểm tra listener hoạt động từ vị trí được phép, thử positive control tới cùng đích/port, đọc deny rule counter/event và đối chiếu server không nhận request bị cấm.
+**Answer:** Verify the listener responds from an authorized vantage point, run a positive control to that exact IP/port, inspect deny rule counters/events, and confirm the server logged zero forbidden requests.
 
-**Câu 7.** Khi sửa một rule khiến GUEST bị chặn, có cần chạy lại phép thử CLIENT được phép không?
+**Question 7.** After editing a rule so GUEST is blocked, do you need to re-run the permitted CLIENT test?
 
-**Đáp án:** Có. Một rule quá rộng có thể chặn luôn luồng hợp lệ. Phải kiểm tra cả PASS_ALLOW lẫn PASS_DENY và những kết nối phụ thuộc liên quan.
+**Answer:** Yes. An overly broad rule could break legitimate traffic too. Re-verify both PASS_ALLOW and PASS_DENY alongside related dependencies.
 
-**Câu 8.** Một kết nối đi qua cloud NAT khác nhưng vẫn hoạt động. Có tự động là lỗi an ninh không?
+**Question 8.** A connection traverses a different cloud NAT yet still works. Is that automatically a security bug?
 
-**Đáp án:** Chưa chắc. Cần so sánh đường thực tế với kiến trúc đã phê duyệt, control tương đương, telemetry và rủi ro. Chỉ kết luận bypass khi luồng thuộc diện bắt buộc kiểm soát nhưng không đi qua enforcement phù hợp.
+**Answer:** Not necessarily. Compare the live path against approved architecture, equivalent controls, telemetry, and risk. Declare a bypass only when a mandatory-controlled flow skips required enforcement.
 
-**Câu 9.** Vì sao phải ghi cả `INVALID_TEST` và `INCONCLUSIVE`?
+**Question 9.** Why record both `INVALID_TEST` and `INCONCLUSIVE`?
 
-**Đáp án:** INVALID_TEST dành cho phép thử không đáp ứng tiền đề (ví dụ canary down); INCONCLUSIVE dành cho thử nghiệm có diễn ra nhưng thiếu bằng chứng để phân loại. Trộn cả hai vào PASS hoặc FAIL làm sai chỉ số.
+**Answer:** `INVALID_TEST` flags unmet preconditions (e.g., canary down); `INCONCLUSIVE` marks an executed test lacking evidence to classify. Folding either into PASS or FAIL distorts metrics.
 
-**Câu 10.** Bằng chứng nào cho thấy network security đã áp dụng đúng theo mục tiêu?
+**Question 10.** What evidence shows network security meets objectives?
 
-**Đáp án:** Có ma trận policy được phê duyệt, đường thực tế và enforcement point được xác minh, luồng hợp lệ hoạt động, luồng trái quyền bị chặn, telemetry đủ truy vết và các đường thay thế trong phạm vi không tạo vi phạm.
+**Answer:** Approved policy matrix, verified live paths and enforcement points, working permitted flows, blocked unauthorized flows, traceable telemetry, and no policy-violating alternate paths in scope.
 
-## 32. Tiêu chí hoàn thành dự án
+## 32. Project Completion Criteria
 
-Một bài lab được coi là hoàn thành về mặt kỹ thuật khi:
+A lab is considered technically complete when:
 
-- [ ] Mô tả đúng topology và ranh giới CLIENT, GUEST, SERVER, ROUTER.
-- [ ] Có bảng IP/route và giải thích được vai trò default gateway.
-- [ ] Có rule stateful allow cụ thể và deny mặc định trong router namespace.
-- [ ] Canary được xác minh khỏe trước negative test.
-- [ ] T01 có HTTP response và bằng chứng rule allow/established.
-- [ ] T02 có bằng chứng deny rule match và server không nhận request.
-- [ ] Có ít nhất một trường hợp thử bị từ chối với service thật sự đang listen.
-- [ ] Có phân loại rõ PASS, FAIL, INVALID và INCONCLUSIVE.
-- [ ] Có giải thích về DNS, NAT, IPv6, VPN/ZTNA, IDS/IPS, cloud/Kubernetes khi mở rộng phạm vi.
-- [ ] Có bảng kết quả, chứng cứ theo execution ID, số đo coverage và hướng xử lý phát hiện.
-- [ ] Có ít nhất một phương án retest sau thay đổi.
-- [ ] Cleanup chỉ tác động đến tài nguyên lab và được xác minh.
+- [ ] Topology and boundaries across CLIENT, GUEST, SERVER, and ROUTER accurately described.
+- [ ] IP/route table included with explanation of default gateway roles.
+- [ ] Explicit stateful allow and default deny rules exist in the router namespace.
+- [ ] Canary verified healthy before negative tests.
+- [ ] T01 includes HTTP response and allow/established rule evidence.
+- [ ] T02 includes deny rule match and proof server received no request.
+- [ ] At least one denial test conducted against an actively listening service.
+- [ ] Clear separation of PASS, FAIL, INVALID, and INCONCLUSIVE.
+- [ ] Explains DNS, NAT, IPv6, VPN/ZTNA, IDS/IPS, and cloud/Kubernetes when expanding scope.
+- [ ] Includes results table, execution-ID-linked evidence, coverage metrics, and finding remediation plans.
+- [ ] At least one post-change retest plan included.
+- [ ] Cleanup verified touching only lab resources.
 
-**Thông điệp chính:** kiểm thử mạng an toàn không chỉ đặt câu hỏi “có kết nối được không?” mà phải xác nhận **đúng đối tượng, đúng dịch vụ, đúng đường đi, đúng quyết định policy và có bằng chứng**. Chỉ khi kiểm tra cả **đường được phép** và **đường bị chặn**, ta mới có cơ sở đánh giá hiệu lực phân đoạn và firewall, đồng thời nhận ra các lỗi routing, danh tính, giám sát hoặc bypass có thể làm sai kết luận.
+**Core message:** secure network testing does not merely ask “can it connect?”—it verifies **exact subject, exact service, exact path, exact policy verdict, and evidence**. Only by testing both **permitted paths** and **blocked paths** can you validate segmentation and firewalls while catching routing, identity, monitoring, or bypass issues that distort conclusions.

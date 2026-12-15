@@ -1,101 +1,101 @@
-# TLS termination và TLS passthrough trong reverse proxy và load balancing
+# TLS Termination and TLS Passthrough in Reverse Proxies and Load Balancing
 
-**TLS termination** là cách một thành phần trung gian, chẳng hạn **reverse proxy, API gateway, ingress gateway, CDN hoặc load balancer**, trở thành **đầu cuối TLS** của kết nối từ client: nó thực hiện TLS handshake, trình chứng chỉ, xác minh các điều kiện cần thiết, giải mã traffic trên chính đầu cuối đó và có thể đọc/xử lý dữ liệu lớp ứng dụng trước khi chuyển tiếp. **TLS passthrough** là cách một thành phần trung gian chuyển tiếp lưu lượng TLS mà **không kết thúc phiên TLS của client**, thường dựa trên khả năng xử lý TCP/UDP tầng vận chuyển hoặc đọc hạn chế metadata handshake khi còn quan sát được.
+**TLS termination** is a configuration where an intermediary component—such as a **reverse proxy, API gateway, ingress gateway, CDN, or load balancer**—acts as the **TLS endpoint** for client connections: it completes the TLS handshake, presents a certificate, checks required conditions, decrypts traffic at that endpoint, and can inspect or process application-layer data before forwarding. **TLS passthrough** forwards TLS traffic **without terminating the client's TLS session**, typically relying on transport-layer TCP/UDP forwarding or reading limited handshake metadata where still visible.
 
-Hai cách tổ chức này khác nhau căn bản về **ai sở hữu khóa TLS, nơi nào dữ liệu tồn tại dưới dạng plaintext, nơi áp được chính sách HTTP/WAF, cách xác thực máy chủ và client, cách bảo vệ chặng tới backend và trách nhiệm vận hành chứng chỉ**. Khái niệm thứ ba đặc biệt quan trọng là **TLS re-encryption (TLS bridging)**: proxy kết thúc một phiên TLS từ client **rồi tạo một phiên TLS độc lập** tới backend. Mô hình này không phải passthrough, dù trên sơ đồ mọi chặng đều được vẽ với chữ HTTPS.
+These two designs differ fundamentally in **who owns TLS keys, where plaintext exists, where HTTP/WAF policies can be enforced, how servers and clients are authenticated, how the backend segment is secured, and who operates certificates**. A third crucial concept is **TLS re-encryption (TLS bridging)**: the proxy terminates the client's TLS session **and opens an independent TLS session** to the backend. This model is not passthrough, even though every hop on an architecture diagram may be labeled HTTPS.
 
-Bài thuộc chương **Proxy reverse proxy và cân bằng tải** của module **SECURITY_NETWORK_SECURITY**. Trong kiến trúc mạng an toàn gồm phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi và hạ tầng cloud, lựa chọn chế độ TLS tại proxy quyết định nơi đặt WAF, nơi xác minh mTLS, nơi lưu khóa, mức khả dụng của giám sát và điểm thực thi chính sách. Bài học tập trung vào **thiết kế, quan sát, kiểm chứng và vận hành an toàn**, không chỉ vào một tùy chọn cấu hình.
+This lesson belongs to the **Proxies, Reverse Proxies, and Load Balancing** chapter of the **SECURITY_NETWORK_SECURITY** module. Within a secure network architecture spanning segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS security, Wi-Fi, and cloud infrastructure, the TLS mode at the proxy dictates where WAFs sit, where mTLS is verified, where keys are stored, what monitoring can see, and where policy is enforced. The focus here is **secure design, observability, verification, and safe operations**, not a single config flag.
 
-> **Quy ước:** các miền dạng **api.example.test**, **orders.example.test** và **internal.example.test** chỉ dành cho ví dụ. Dải **192.0.2.0/24, 198.51.100.0/24 và 203.0.113.0/24** là TEST-NET dùng trong tài liệu. Địa chỉ **10.20.0.0/16** là ví dụ mạng riêng của lab. Không dùng chứng chỉ/key minh họa trong production và chỉ chạy thử trên hệ thống được cấp quyền.
+> **Conventions:** Domains like **api.example.test**, **orders.example.test**, and **internal.example.test** are illustrative examples only. **192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24** are documentation TEST-NET ranges. **10.20.0.0/16** represents an example private lab network. Never use illustrative certificates/keys in production, and run tests only on authorized systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích ranh giới của **TLS termination, L4 TLS passthrough, TLS offloading, TLS re-encryption/TLS bridging** và sự khác biệt giữa **proxy layer 4** với **proxy layer 7**.
-2. Xác định **ai trình server certificate, ai biết private key, bên nào xác thực TLS peer**, và nơi xuất hiện plaintext trong từng mô hình.
-3. Phân tích **SNI, ALPN, ClientHello, TLS 1.3, HTTP/2, gRPC, WebSocket, HTTP/3/QUIC và ECH** trong quyết định route.
-4. Thiết kế **backend TLS verification, hostname/SAN validation, client mTLS identity và cơ chế truyền identity qua proxy** mà không mở lỗ hổng header spoofing.
-5. Phân biệt **client IP gốc**, địa chỉ NAT/source IP, **X-Forwarded-For, Forwarded** và **PROXY protocol** với phạm vi tin cậy.
-6. Chọn chiến lược **load balancing, health check, connection draining, session affinity, failover** phù hợp tầng L4/L7 và loại giao thức.
-7. Xác định nơi có thể triển khai **WAF, rate limiting theo HTTP, IDS/IPS, logging, DDoS controls** và nơi bị giới hạn vì traffic vẫn mã hóa.
-8. Xây dựng **certificate/key lifecycle, rotation, secret isolation, observability, test allow/deny và quy trình ứng cứu**.
-9. Đọc các cấu hình minh họa có phạm vi rõ ràng, thử TLS trên localhost và phân tích sự cố **502/503/504, SNI/ALPN mismatch, client IP sai hoặc lỗi certificate**.
+1. Explain the boundaries of **TLS termination, L4 TLS passthrough, TLS offloading, and TLS re-encryption/TLS bridging**, and distinguish **Layer 4 proxies** from **Layer 7 proxies**.
+2. Identify **who presents the server certificate, who holds the private key, who authenticates the TLS peer**, and where plaintext appears in each model.
+3. Analyze **SNI, ALPN, ClientHello, TLS 1.3, HTTP/2, gRPC, WebSocket, HTTP/3/QUIC, and ECH** in routing decisions.
+4. Design **backend TLS verification, hostname/SAN validation, client mTLS identity, and identity propagation** through proxies without introducing header spoofing.
+5. Distinguish **original client IP**, NAT/source IP, **X-Forwarded-For, Forwarded**, and **PROXY protocol** along with their trust scopes.
+6. Choose **load balancing, health check, connection draining, session affinity, and failover** strategies suited to L4/L7 and specific protocols.
+7. Identify where **WAF, HTTP rate limiting, IDS/IPS, logging, and DDoS controls** can run versus where encrypted traffic limits inspection.
+8. Build **certificate/key lifecycles, rotation, secret isolation, observability, allow/deny testing, and incident procedures**.
+9. Read scoped illustrative configs, test TLS on localhost, and diagnose **502/503/504, SNI/ALPN mismatches, wrong client IPs, and certificate errors**.
 
-## 2. Nền tảng: proxy, load balancer và TLS ở các tầng
+## 2. Foundations: Proxies, Load Balancers, and TLS Across Layers
 
-### 2.1. Điểm bắt đầu là một kết nối, không phải một URL
+### 2.1. Everything Starts with a Connection, Not a URL
 
-Một client muốn truy cập **https://api.example.test/** thường phải:
+A client accessing **https://api.example.test/** typically must:
 
-1. Giải tên **api.example.test** thành địa chỉ có thể kết nối được, theo DNS thực tế của client.
-2. Chọn đường qua mạng, firewall và NAT phù hợp để tạo kết nối transport: thông thường **TCP/443** cho HTTPS qua HTTP/1.1 hoặc HTTP/2; **UDP/443** cho HTTP/3/QUIC nếu được hỗ trợ.
-3. Thiết lập TLS/QUIC security handshake tới **đầu cuối mà client tin là api.example.test**; client kiểm tra certificate/hostname/trust policy.
-4. Gửi HTTP request sau khi đủ điều kiện giao thức và chính sách bảo mật.
-5. Nhận kết quả ứng dụng từ một backend mà nó có thể **không biết địa chỉ thực** vì đi qua proxy.
+1. Resolve **api.example.test** to a reachable IP via the client's DNS configuration.
+2. Traverse networks, firewalls, and NAT to open a transport connection: typically **TCP/443** for HTTPS over HTTP/1.1 or HTTP/2; **UDP/443** for HTTP/3/QUIC if supported.
+3. Complete a TLS/QUIC security handshake with the **endpoint the client believes is api.example.test**; the client checks certificate, hostname, and trust policy.
+4. Send HTTP requests once protocol and security requirements are satisfied.
+5. Receive application responses from a backend whose **actual IP it may never know** because traffic passes through a proxy.
 
-Ở mỗi chặng, **hostname logic của dịch vụ** không nhất thiết bằng địa chỉ IP của backend. DNS có thể trỏ vào virtual IP (VIP) của load balancer, còn proxy chọn backend dựa vào SNI/Host/path, health hoặc thuật toán phân phối tải.
+At each hop, the **logical service hostname** need not equal the backend's IP address. DNS may resolve to a load balancer's virtual IP (VIP), while the proxy picks a backend by SNI/Host/path, health, or load balancing algorithm.
 
-### 2.2. Layer 4 và Layer 7
+### 2.2. Layer 4 and Layer 7
 
-| Đặc điểm | L4 load balancing / transport proxy | L7 HTTP reverse proxy |
+| Characteristic | L4 load balancing / transport proxy | L7 HTTP reverse proxy |
 | --- | --- | --- |
-| Đối tượng xử lý | Connection/flow TCP, UDP, IP/port, và có thể metadata handshake | HTTP request/response, header, method, path, host, status |
-| Có phải giải mã TLS để cân bằng tải không? | **Không nhất thiết**; có thể passthrough | **Có**, nếu quyết định dựa trên nội dung HTTP trong TLS |
-| Route dựa trên | Source/destination IP, port, connection hash; SNI khi sản phẩm đọc được ClientHello | Host/path/header/cookie, JWT/identity context khi được cấu hình |
-| WAF kiểm tra body | Không, nếu traffic TLS vẫn mã hóa tại đây | Có thể tại điểm termination, tùy công nghệ và kích thước/định dạng body |
-| Chứng chỉ client nhìn thấy | Backend nếu passthrough end-to-end | Proxy/edge nếu termination |
-| Giữ source IP | Tùy kiến trúc NAT/DSR/TProxy hoặc PROXY protocol | Thường cần trusted forwarding headers hoặc cơ chế khác |
-| Health check | TCP handshake, TLS handshake có cấu hình, hoặc giám sát bên ngoài | Có thể kiểm tra HTTP status/path/body và readiness |
-| Giao thức phù hợp | Nhiều protocol trên TCP/UDP, kể cả không phải HTTP | HTTP/1.1, HTTP/2, gRPC, WebSocket theo khả năng proxy |
-| Logging | Flow/session và một số TLS metadata | HTTP status, request ID, route, latency và security rule |
+| Processing unit | TCP/UDP connection/flow, IP/port, and possibly handshake metadata | HTTP request/response, headers, method, path, host, status |
+| Must decrypt TLS to load balance? | **Not necessarily**; can passthrough | **Yes**, if decisions depend on HTTP inside TLS |
+| Routes based on | Source/dest IP, port, connection hash; SNI if product reads ClientHello | Host/path/header/cookie, JWT/identity context when configured |
+| WAF body inspection | No, if TLS remains encrypted here | Possible at termination point, subject to product and body size/format |
+| Certificate seen by client | Backend certificate if end-to-end passthrough | Proxy/edge certificate if terminated |
+| Preserving source IP | Depends on NAT/DSR/TProxy or PROXY protocol | Often requires trusted forwarding headers or alternative mechanism |
+| Health checks | TCP handshake, configured TLS handshake, or external monitoring | Can inspect HTTP status/path/body and readiness |
+| Suitable protocols | Diverse TCP/UDP protocols, including non-HTTP | HTTP/1.1, HTTP/2, gRPC, WebSocket per proxy capabilities |
+| Logging | Flow/session and limited TLS metadata | HTTP status, request ID, route, latency, and security rules |
 
-**L4 không đồng nghĩa mọi proxy L4 hoàn toàn không đọc byte đầu luồng.** Một TCP proxy passthrough có thể quan sát **TLS ClientHello** để tìm SNI/ALPN rồi route, miễn là phần cần đọc còn hiện rõ và sản phẩm hỗ trợ. Nó vẫn **không giải mã HTTP content** nếu không kết thúc TLS.
+**L4 does not mean every L4 proxy reads zero initial stream bytes.** A TCP passthrough proxy may inspect **TLS ClientHello** for SNI/ALPN to route flows, provided those fields remain unencrypted and the product supports it. It still **does not decrypt HTTP content** unless it terminates TLS.
 
-### 2.3. Ba mô hình thường gặp
+### 2.3. Three Common Models
 
 ~~~mermaid
 flowchart TB
-  subgraph T["A. TLS termination, backend HTTP"]
-    C1["Client"] -->|"TLS A (HTTPS)"| P1["L7 proxy / WAF\nKết thúc TLS A"]
-    P1 -->|"HTTP plaintext\ntrong vùng được kiểm soát"| B1["Backend"]
+  subgraph T["A. TLS termination, HTTP backend"]
+    C1["Client"] -->|"TLS A (HTTPS)"| P1["L7 proxy / WAF\nTerminates TLS A"]
+    P1 -->|"Plaintext HTTP\nin controlled zone"| B1["Backend"]
   end
   subgraph R["B. TLS re-encryption / bridging"]
-    C2["Client"] -->|"TLS A"| P2["L7 proxy / WAF\nKết thúc TLS A"]
-    P2 -->|"TLS B (độc lập)"| B2["Backend TLS server"]
+    C2["Client"] -->|"TLS A"| P2["L7 proxy / WAF\nTerminates TLS A"]
+    P2 -->|"TLS B (independent)"| B2["Backend TLS server"]
   end
   subgraph S["C. TLS passthrough"]
-    C3["Client"] -->|"TLS một mạch"| P3["L4 load balancer\nKhông kết thúc TLS"]
-    P3 -->|"TLS bytes/flow"| B3["Backend\nKết thúc TLS"]
+    C3["Client"] -->|"Single TLS session"| P3["L4 load balancer\nDoes not terminate TLS"]
+    P3 -->|"TLS bytes/flow"| B3["Backend\nTerminates TLS"]
   end
 ~~~
 
-**Cả ba mô hình có thể dùng TCP/443 phía client.** Tên cổng, từ "HTTPS" trên dashboard và một biểu tượng ổ khóa **không tiết lộ đủ** client TLS kết thúc ở đâu hoặc hop phía sau có mã hóa không. Cần đối chiếu cấu hình, certificate, đường kết nối và log của từng endpoint.
+**All three models can present TCP/443 to the client.** The port number, the word "HTTPS" on a dashboard, or a browser padlock **does not reveal** where client TLS terminates or whether the downstream hop is encrypted. Verify actual configs, certificates, connection paths, and endpoint logs.
 
-### 2.4. Proxy ngược và proxy xuôi
+### 2.4. Reverse Proxy vs. Forward Proxy
 
-**Reverse proxy** đứng ở phía dịch vụ, nhận kết nối thay mặt một hoặc nhiều backend rồi chọn nơi xử lý. **Forward proxy** thường đứng ở phía client, kiểm soát truy cập ra bên ngoài. Cả hai có thể xử lý TLS theo cách riêng; tuy nhiên khi bàn về **TLS termination vs passthrough** trong bài này, trọng tâm là **reverse proxy / load balancer**.
+A **reverse proxy** sits on the service side, accepting connections on behalf of one or more backends and choosing where requests go. A **forward proxy** typically sits on the client side, governing outbound access. Both handle TLS in distinct ways; however, in discussing **TLS termination vs. passthrough**, this lesson focuses on **reverse proxies and load balancers**.
 
-Với forward proxy, **HTTP CONNECT** có thể tạo đường tunnel tới server ngoài; nếu forward proxy thực hiện TLS interception có kiểm soát, nó phải được client tin cậy theo quy trình PKI và chính sách tổ chức. Đó là một thiết kế khác với việc reverse proxy chủ động trình server certificate cho domain dịch vụ do mình quản lý.
+For forward proxies, **HTTP CONNECT** establishes a tunnel to an external server; if a forward proxy performs controlled TLS interception, it must be explicitly trusted by clients via enterprise PKI and policy. That is fundamentally different from a reverse proxy presenting a server certificate for service domains it owns.
 
-### 2.5. Cái gọi là “end-to-end encryption” phụ thuộc điểm cuối
+### 2.5. "End-to-End Encryption" Depends on Where Endpoints Terminate
 
-Nếu **client → proxy** được mã hóa nhưng **proxy → backend** chạy HTTP plaintext, dữ liệu được bảo vệ trên mạng công cộng tới proxy, **không được mã hóa trên chặng sau proxy**. Nếu **proxy → backend** cũng có TLS, dữ liệu được mã hóa trên cả hai chặng **nhưng có một điểm trung gian được phép thấy plaintext**: chính proxy.
+If **client → proxy** is encrypted while **proxy → backend** runs plaintext HTTP, data is protected across the public network to the proxy, **not encrypted past the proxy**. If **proxy → backend** also uses TLS, both legs are encrypted **yet an authorized intermediary sees plaintext**: the proxy itself.
 
-Chỉ trong mô hình **passthrough đúng nghĩa**, TLS application data của client tới backend mới không bị proxy kết thúc/đọc. Ngay cả khi đó, proxy/đường mạng có thể thấy metadata IP/port, timing, kích thước và một số thông tin bắt tay chưa được bảo vệ; đồng thời backend phải trực tiếp quản lý certificate, mTLS, HTTP security và ứng dụng.
+Only in **true passthrough** is client-to-backend TLS application data never terminated/read by the proxy. Even then, the proxy and network still observe IP/port metadata, timing, packet sizes, and unencrypted handshake fields; meanwhile, the backend must directly manage certificates, mTLS, HTTP security, and application defenses.
 
-Không nên dùng câu “mã hóa end-to-end hoàn toàn” cho **TLS bridging** nếu đang muốn nhấn mạnh **proxy không đọc được dữ liệu**. Thuật ngữ chính xác hơn là **mã hóa trên từng chặng (hop-by-hop TLS)**.
+Avoid calling **TLS bridging** "pure end-to-end encryption" if you intend to mean **the proxy cannot read payload data**. The accurate term is **hop-by-hop TLS encryption**.
 
-## 3. TLS termination ở reverse proxy
+## 3. TLS Termination at a Reverse Proxy
 
-### 3.1. Ai đóng vai trò TLS server?
+### 3.1. Who Acts as the TLS Server?
 
-Khi client kết nối tới API qua L7 proxy:
+When a client connects to an API via an L7 proxy:
 
-- **Proxy** thực hiện handshake như một **TLS server** đối với client, trình certificate tương ứng với hostname/SNI, sở hữu hoặc được cấp quyền sử dụng server private key (hoặc key service/HSM).
-- **Client xác minh certificate của proxy** và tin rằng nó đang kết nối tới đúng hostname dịch vụ.
-- Sau handshake, proxy có thể **giải mã HTTP**, áp WAF/rate limiting, bổ sung request IDs, routing theo path và tạo kết nối mới đến backend.
-- **Backend** có thể nhận HTTP rõ hoặc một **TLS session riêng** nếu triển khai re-encryption; backend không mặc nhiên xem trực tiếp certificate client đã gửi cho proxy.
+- The **proxy** performs the handshake as a **TLS server** facing the client, presents the certificate for the hostname/SNI, and owns or has authorized access to the server private key (or key service/HSM).
+- The **client verifies the proxy's certificate** and trusts it is speaking to the service hostname.
+- After handshake, the proxy **decrypts HTTP**, applies WAF/rate limiting, injects request IDs, routes by path, and opens a new connection to the backend.
+- The **backend** receives plaintext HTTP or a **separate TLS session** under re-encryption; by default, it does not directly observe the client's TLS certificate presented to the proxy.
 
 ~~~mermaid
 sequenceDiagram
@@ -105,175 +105,175 @@ sequenceDiagram
     participant B as Backend
     C->>P: TCP connect + TLS ClientHello (SNI)
     P-->>C: Certificate + TLS handshake
-    C->>P: HTTP request bảo vệ trong TLS A
-    P->>W: Request đã giải mã
-    W-->>P: Allow / deny / transform theo policy
-    alt Request được cho phép
-        P->>B: HTTP hoặc TLS B mới, theo thiết kế
+    C->>P: HTTP request protected in TLS A
+    P->>W: Decrypted request
+    W-->>P: Allow / deny / transform per policy
+    alt Request allowed
+        P->>B: HTTP or new TLS B, per design
         B-->>P: Application response
         P-->>C: TLS A encrypted response
-    else Bị chặn
-        P-->>C: Response bị chặn qua TLS A
+    else Blocked
+        P-->>C: Blocked response over TLS A
     end
 ~~~
 
-**Proxy có thể là trust boundary và security enforcement point**, không chỉ là thiết bị tối ưu hiệu năng. Việc cho WAF xem plaintext là một quyết định kiến trúc: bảo vệ ứng dụng tốt hơn tại edge, nhưng cũng làm **tăng tác động khi proxy hoặc key quản trị bị chiếm quyền**.
+**The proxy acts as a trust boundary and security enforcement point**, not merely a performance optimizer. Giving a WAF plaintext visibility is an architectural trade-off: stronger edge protection, at the cost of **higher impact if the proxy or its keys are compromised**.
 
-### 3.2. TLS offloading khác TLS termination như thế nào?
+### 3.2. How TLS Offloading Differs from TLS Termination
 
-Thuật ngữ **SSL/TLS offloading** thường dùng khi proxy/LB kết thúc TLS và chuyển HTTP/plaintext vào mạng backend để giảm tải mã hóa ở origin. **TLS termination** là khái niệm rộng hơn: TLS kết thúc ở proxy, bất kể chặng tới origin sau đó là HTTP hay TLS mới.
+**SSL/TLS offloading** commonly refers to terminating TLS at a proxy/LB and forwarding plaintext HTTP to backends to reduce origin encryption CPU load. **TLS termination** is the broader concept: TLS ends at the proxy, regardless of whether the hop to origin uses HTTP or a new TLS session.
 
-Vì vậy:
+Thus:
 
-- **Offloading cổ điển:** client TLS → proxy → HTTP backend.
+- **Classic offloading:** client TLS → proxy → HTTP backend.
 - **Termination + re-encryption:** client TLS → proxy → TLS backend.
-- **Passthrough:** client TLS xuyên qua proxy → backend termination.
+- **Passthrough:** client TLS straight through proxy → backend termination.
 
-Không thể suy từ tên “SSL offload enabled” trong cấu hình cũ rằng mọi hệ thống đang dùng plaintext phía backend: cần kiểm tra **backend protocol** và nơi chấm dứt TLS trong triển khai thực.
+Never assume from a legacy "SSL offload enabled" toggle that the backend leg is plaintext: inspect the **backend protocol** and actual TLS termination points in production.
 
-### 3.3. Những chức năng L7 đạt được khi termination
+### 3.3. L7 Capabilities Gained with Termination
 
-| Chức năng | Vì sao termination hữu ích | Cần cảnh giác |
+| Capability | Why termination helps | Caveats to watch |
 | --- | --- | --- |
-| Route theo **Host/path/header** | Proxy đọc request HTTP | Header Host/authority có thể do client cung cấp; phải kiểm soát vhost/default route |
-| **WAF / API security** | Có thể phân tích method, URI, header, body | Payload cần chuẩn hóa, giới hạn kích thước, không thể bảo vệ mọi lỗ hổng logic |
-| HTTP **rate limiting** | Định mức theo route, identity, API key hoặc source đã xác minh | X-Forwarded-For spoofing hoặc NAT khiến chính sách sai người |
-| **Authentication gateway** | Kiểm tra JWT/session hoặc tích hợp identity provider | Không thay authorization chi tiết tại backend |
-| CORS, HSTS, cookie security, redirect | Có thể áp chính sách HTTP tập trung | Cấu hình sai có thể tạo redirect loop hoặc lộ cookie |
-| Observability chi tiết | Log HTTP response codes, routes, request IDs, latency | Không log raw token, cookie, mật khẩu và dữ liệu cá nhân không cần |
-| Content caching / compression | Tối ưu theo HTTP response | Phải tuân theo Cache-Control, Vary và bảo vệ dữ liệu theo user |
-| Protocol translation | HTTP/2 phía client, HTTP/1.1 hoặc gRPC h2 tới backend | Kiểm tra semantics streaming, timeout, trailer và Connection headers |
+| Routing by **Host/path/header** | Proxy reads HTTP requests | Host/authority is client-controllable; restrict vhosts/default routes |
+| **WAF / API security** | Inspects method, URI, headers, body | Payloads need normalization and size bounds; cannot catch all logic flaws |
+| HTTP **rate limiting** | Throttles by route, identity, API key, or verified source | X-Forwarded-For spoofing or NAT can target wrong users |
+| **Authentication gateway** | Validates JWT/session or integrates with IdP | Does not replace fine-grained backend authorization |
+| CORS, HSTS, cookie security, redirects | Centralizes HTTP security policies | Misconfiguration causes redirect loops or exposed cookies |
+| Rich observability | Logs HTTP status codes, routes, request IDs, latency | Never log raw tokens, cookies, passwords, or unneeded PII |
+| Content caching / compression | Optimizes per HTTP response | Must honor `Cache-Control`, `Vary`, and per-user isolation |
+| Protocol translation | Client HTTP/2, backend HTTP/1.1 or gRPC h2 | Verify streaming semantics, timeouts, trailers, and `Connection` headers |
 
-**Termination không tự đảm bảo an toàn:** proxy có thể xử lý HTTP nhưng vẫn route sai, tin header giả mạo, không xác thực origin, hoặc bỏ qua giới hạn upload/timeout.
+**Termination does not automatically guarantee security:** a proxy can read HTTP yet still misroute, trust forged headers, skip origin validation, or omit upload/timeout limits.
 
-### 3.4. TLS termination tập trung và private keys
+### 3.4. Centralized TLS Termination and Private Keys
 
-Một điểm termination tập trung có thể đơn giản hóa quản lý certificate so với hàng trăm backend. Tuy nhiên, nó cũng tập trung **rủi ro key compromise**:
+Centralizing termination simplifies certificate management compared to hundreds of backends, yet concentrates **key-compromise risk**:
 
-1. Chỉ những tiến trình/nodes cần thiết có quyền sử dụng private key tương ứng.
-2. Dùng secret manager/HSM/KMS hoặc dịch vụ chứng chỉ được quản lý khi hỗ trợ, có **IAM và audit**.
-3. Không đính kèm private key vào repository, image container, application log hoặc ticket troubleshooting.
-4. Có kế hoạch rotation/renewal, rollback và phát hiện certificate sắp hết hạn.
-5. Tách certificate/key theo hostname/tenant/environment cần cô lập; không dùng cùng key cho mọi dịch vụ nếu không có lý do và risk review.
-6. Bảo vệ quản trị proxy bằng RBAC/MFA, mạng quản trị riêng và giới hạn thay đổi cấu hình.
+1. Grant private-key access strictly to required processes/nodes.
+2. Use a secret manager/HSM/KMS or managed certificate service with **IAM and auditing** where supported.
+3. Never embed private keys in repositories, container images, application logs, or support tickets.
+4. Maintain rotation/renewal procedures, rollbacks, and expiration alerting.
+5. Isolate certificates/keys per hostname, tenant, and environment rather than sharing keys without risk justification.
+6. Protect proxy management planes with RBAC/MFA, dedicated management networks, and change controls.
 
-### 3.5. Backend dùng plaintext: khi nào là lựa chọn có điều kiện?
+### 3.5. Plaintext Backend Leg: When Is It Conditionally Acceptable?
 
-Một số hệ thống legacy hoạt động trong vùng mạng được kiểm soát và chọn HTTP phía backend. Điều này tạo **đường plaintext** giữa proxy và ứng dụng; việc cho phép phải dựa vào **mô hình đe dọa, tính nhạy cảm của dữ liệu, mạng/host trust, yêu cầu compliance và quyền truy cập hạ tầng**.
+Some legacy systems run inside controlled networks using HTTP to the backend. That creates a **plaintext segment** between proxy and app; allowing it must be justified by **threat model, data sensitivity, network/host trust, compliance, and infrastructure access controls**.
 
-Ngay cả trong mạng VPC private, việc có IP RFC1918 **không có nghĩa mọi workload đều đáng tin**. Nếu có lateral movement, node bị xâm nhập, hạ tầng dùng chung, packet capture hoặc quản trị viên có quyền quá rộng, plaintext trên chặng backend có thể bị lộ. Khi dữ liệu nhạy cảm, multi-tenant hoặc zero-trust yêu cầu **xác thực từng hop**, ưu tiên TLS re-encryption/mTLS theo khả năng.
+Even inside a private VPC, RFC1918 addresses **do not make every workload trustworthy**. Lateral movement, compromised nodes, shared infrastructure, packet capture, or overly broad admin access can expose plaintext on the backend leg. For sensitive, multi-tenant, or Zero Trust architectures requiring **per-hop verification**, prefer TLS re-encryption/mTLS where supported.
 
-## 4. TLS passthrough ở tầng vận chuyển
+## 4. Transport-Layer TLS Passthrough
 
-### 4.1. Đường đi “không chạm vào” TLS session của client
+### 4.1. "Untouched" Client TLS Session Path
 
-Trong **passthrough**, L4 proxy/load balancer xử lý kết nối và chuyển bytes tới backend. **Backend** là TLS server: trình certificate, sở hữu private key và quyết định cipher, mTLS, ALPN cũng như chính sách của kết nối đó. Client phải kiểm tra **certificate của backend**, dù địa chỉ TCP nó kết nối ban đầu có thể là VIP của load balancer.
+In **passthrough**, the L4 proxy/load balancer forwards connection bytes directly to the backend. The **backend** acts as the TLS server: presenting the certificate, holding the private key, and enforcing ciphers, mTLS, ALPN, and session policies. The client validates the **backend's certificate**, even though its initial TCP connection targets the load balancer's VIP.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant L as L4 load balancer
     participant B as Backend TLS server
-    C->>L: TCP connect tới VIP:443
-    L->>B: Kết nối/forward TCP flow
+    C->>L: TCP connect to VIP:443
+    L->>B: Connect/forward TCP flow
     C->>L: TLS ClientHello
-    L->>B: Chuyển tiếp ClientHello bytes
+    L->>B: Forward ClientHello bytes
     B-->>L: ServerHello + Certificate + handshake
-    L-->>C: Chuyển tiếp TLS handshake
-    C->>L: TLS application data đã mã hóa
-    L->>B: Chuyển tiếp ciphertext, không đọc HTTP
-    B-->>C: TLS application response qua L4
+    L-->>C: Forward TLS handshake
+    C->>L: Encrypted TLS application data
+    L->>B: Forward ciphertext; never reads HTTP
+    B-->>C: TLS application response via L4
 ~~~
 
-Sơ đồ minh họa **TCP proxy passthrough**. Một L4 load balancer còn có thể triển khai bằng NAT/DSR hoặc forwarding khác, do đó chi tiết source IP và connection tracking sẽ khác nhau; ý chính là **L4 không giải mã ứng dụng TLS**.
+This diagram illustrates **TCP proxy passthrough**. An L4 load balancer may also use NAT/DSR or other forwarding modes, altering source-IP and connection-tracking mechanics; the core point is **L4 does not decrypt TLS application data**.
 
-### 4.2. Passthrough vẫn có thể quan sát metadata
+### 4.2. Passthrough Can Still Observe Metadata
 
-Với TLS qua TCP, một số L4 proxy có thể đọc phần **ClientHello chưa mã hóa** để route theo **SNI** hoặc các extension như **ALPN** theo khả năng sản phẩm. Nhưng:
+For TLS over TCP, some L4 proxies inspect the unencrypted **ClientHello** to route by **SNI** or extensions like **ALPN** where supported. However:
 
-- **SNI là hostname client khai**, không phải bằng chứng đã xác thực.
-- **ALPN client chào** là các protocol ứng viên; proxy passthrough không luôn biết **protocol cuối cùng được hai đầu TLS chọn** nếu nó không giải mã handshake TLS 1.3.
-- **ECH (Encrypted ClientHello)** có thể che SNI thật/những extension trong ClientHelloInner; proxy dựa vào SNI ngoài (ClientHelloOuter) có thể **không thấy hostname ứng dụng thực**.
-- **Không thể route theo HTTP path/query/header** nếu HTTP đang mã hóa và proxy không terminate TLS.
-- Không thể đọc một raw HTTP body hoặc token để áp WAF ở điểm passthrough.
+- **SNI is a client-declared hostname**, not authenticated proof.
+- **ALPN offered by the client** is only a candidate list; a passthrough proxy may not know the **final negotiated protocol** if TLS 1.3 handshake extensions are encrypted.
+- **ECH (Encrypted ClientHello)** can conceal the true SNI/extensions inside `ClientHelloInner`; proxies reading `ClientHelloOuter` may **not see the real application hostname**.
+- **Cannot route by HTTP path/query/header** when HTTP is encrypted and the proxy does not terminate TLS.
+- Cannot inspect raw HTTP bodies or tokens for WAF enforcement at the passthrough point.
 
-**SNI-based passthrough routing** là lựa chọn hữu ích nếu backend tự xử lý TLS, nhưng cần có **default backend/unknown-SNI policy** và kiểm tra tương thích ECH/TLS 1.3.
+**SNI-based passthrough routing** works well when backends manage TLS themselves, provided there is a **safe default backend / unknown-SNI policy** and ECH/TLS 1.3 compatibility testing.
 
-### 4.3. L4 passthrough không bảo đảm giữ nguyên client source IP
+### 4.3. L4 Passthrough Does Not Guarantee Client Source IP Preservation
 
-Một TCP proxy thường tạo **một kết nối downstream khác** hoặc thực hiện NAT, khiến backend nhìn thấy **source IP của proxy/LB**. Một số L4 load balancer hỗ trợ preservation/DSR/TProxy hoặc gửi **PROXY protocol header**, nhưng không thể suy điều đó chỉ từ chữ “passthrough”.
+A TCP proxy often opens a **separate downstream connection** or applies NAT, causing the backend to see the **proxy/LB's source IP**. Some L4 LBs support IP preservation, DSR, TProxy, or **PROXY protocol headers**, but never assume this merely from the label "passthrough."
 
-Phải kiểm tra ở mỗi sản phẩm:
+Verify for each product:
 
-- Source IP trên socket/backend thật sự là gì?
-- Có SNAT hay traffic asymmetric không?
-- PROXY protocol v1/v2 được bật từ đúng peer có tin cậy không?
-- Backend có parser PROXY header tương ứng **trước TLS** không?
-- Firewall/ACL, flow logs và rate limits áp theo IP nào?
+- What is the actual source IP seen on the backend socket?
+- Is SNAT or asymmetric routing present?
+- Is PROXY protocol v1/v2 enabled strictly from trusted peers?
+- Does the backend parse the PROXY header **before TLS**?
+- Which IP do firewalls/ACLs, flow logs, and rate limits enforce against?
 
-**Một TCP passthrough LB có thể không đổi byte TLS nhưng vẫn thay IP/port của TCP connection hoặc tham gia transport proxying.** “TLS passthrough” không đồng nghĩa “IP passthrough”.
+**A TCP passthrough LB may leave TLS bytes untouched while rewriting TCP IPs/ports or proxying transport connections.** "TLS passthrough" does not mean "IP passthrough."
 
-### 4.4. Những trường hợp passthrough có lợi thế
+### 4.4. When Passthrough Has Advantages
 
-- Backend cần **trực tiếp xác thực client certificate bằng mTLS**, không muốn tin một header thay thế.
-- Ứng dụng dùng giao thức **TCP-over-TLS không phải HTTP** (database, messaging protocol, custom binary protocol) và proxy L7 không hiểu protocol.
-- Yêu cầu **backend sở hữu TLS session và private key**, edge không được phép thấy plaintext.
-- Có backend được quản trị riêng, certificate/ALPN/profile riêng theo dịch vụ.
-- Muốn giảm phạm vi plaintext tại shared edge hoặc hạn chế khả năng inspection tại reverse proxy.
+- The backend must **directly authenticate client certificates via mTLS** rather than trusting forwarded headers.
+- The application uses a **non-HTTP TCP-over-TLS protocol** (databases, messaging, custom binary protocols) unsupported by L7 proxies.
+- Policy requires the **backend to own the TLS session and private key** so the edge never sees plaintext.
+- Backends are independently managed with custom certificates, ALPN, or TLS profiles.
+- Minimizing plaintext footprint at shared edges or restricting reverse-proxy inspection.
 
-Đánh đổi là **quản lý chứng chỉ và TLS policy trên backend**, giảm khả năng WAF/L7 logging/routing tại LB, và khó phân loại lỗi ứng dụng nếu chỉ có transport health checks.
+Trade-offs include **managing certificates and TLS policies on backends**, losing WAF/L7 logging/routing at the LB, and coarser application error visibility when relying only on transport health checks.
 
-### 4.5. Passthrough không phải “an toàn hơn tuyệt đối”
+### 4.5. Passthrough Is Not "Absolutely Safer"
 
-Nếu backend certificate hết hạn, private key lộ, thiết bị không vá lỗi, dịch vụ nhận mật khẩu yếu, hoặc backend được công bố trực tiếp ngoài Internet, passthrough không tự giải quyết. **Không đặt toàn bộ trách nhiệm TLS lên backend mà bỏ qua vận hành certificate và network controls.**
+If backend certificates expire, private keys leak, servers go unpatched, apps accept weak credentials, or backends sit directly exposed to the Internet, passthrough fixes nothing. **Never offload TLS to backends while neglecting certificate operations and network controls.**
 
-Với gRPC hoặc WebSocket, passthrough cho phép backend hiểu protocol trực tiếp; nhưng điều đó không có nghĩa L4 load balancer có thể phân phối từng gRPC request/WebSocket message giữa các backend. **Đơn vị phân phối thường là cả connection**, có thể rất lâu và gây mất cân bằng tải theo số request thực.
+For gRPC or WebSocket, passthrough lets backends speak the protocol natively, yet L4 load balancers still cannot distribute individual gRPC requests or WebSocket messages across backends. **Distribution usually occurs per connection**, which can last a long time and skew request load.
 
-## 5. TLS re-encryption / TLS bridging: mã hóa hai chặng, hai lần xác thực
+## 5. TLS Re-encryption / TLS Bridging: Two-Hop Encryption, Two-Hop Verification
 
-### 5.1. Hai phiên TLS độc lập
+### 5.1. Two Independent TLS Sessions
 
-TLS bridging kết hợp **L7 termination** với **TLS tới backend**:
+TLS bridging combines **L7 termination** with **upstream TLS to the backend**:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant P as TLS proxy / WAF
     participant B as Backend TLS server
-    Note over C,P: TLS A: client xác minh certificate của proxy
+    Note over C,P: TLS A: client verifies proxy certificate
     C->>P: TLS ClientHello / handshake A
-    P-->>C: Certificate của api.example.test
-    C->>P: HTTP request mã hóa trong TLS A
-    Note over P: Giải mã và áp WAF/L7 policy
-    Note over P,B: TLS B: proxy là TLS client, backend là TLS server
-    P->>B: TLS ClientHello B với SNI phù hợp
+    P-->>C: Certificate for api.example.test
+    C->>P: HTTP request encrypted in TLS A
+    Note over P: Decrypt and apply WAF/L7 policy
+    Note over P,B: TLS B: proxy acts as TLS client, backend as TLS server
+    P->>B: TLS ClientHello B with matching SNI
     B-->>P: Backend certificate / handshake B
-    Note over P: Xác minh CA, SAN, hostname, policy của backend
-    P->>B: HTTP request mã hóa trong TLS B
-    B-->>P: Response mã hóa trong TLS B
-    P-->>C: Response mã hóa trong TLS A
+    Note over P: Verify backend CA, SAN, hostname, policy
+    P->>B: HTTP request encrypted in TLS B
+    B-->>P: Response encrypted in TLS B
+    P-->>C: Response encrypted in TLS A
 ~~~
 
-Trên chặng A, **client xác thực proxy**. Trên chặng B, **proxy phải xác thực backend**. Nếu backend yêu cầu mTLS, backend còn xác thực client certificate **của proxy trên chặng B**, không tự nhìn thấy certificate của client gốc ở chặng A. Hai TLS sessions **không chia sẻ cùng traffic secrets, sequence numbers hoặc resumption tickets** chỉ vì cùng một request HTTP đi qua chúng.
+On Leg A, **the client authenticates the proxy**. On Leg B, **the proxy must authenticate the backend**. If the backend requires mTLS, the backend authenticates the **proxy's client certificate on Leg B**, not the original client's Leg A certificate directly. Two TLS sessions **share no traffic secrets, sequence numbers, or resumption tickets** merely because they carry the same HTTP request.
 
-### 5.2. Cấu hình đúng TLS B là điều kiện bắt buộc
+### 5.2. Proper TLS B Configuration Is Mandatory
 
-Các kiểm soát quan trọng cho proxy khi **đóng vai TLS client**:
+Key controls when the proxy **acts as a TLS client**:
 
-1. **Bật kiểm tra server certificate**, không dùng chế độ “insecure” hoặc bỏ verify chỉ vì backend dùng IP private.
-2. **Xác định tên backend cần xác minh** trong Subject Alternative Name (SAN), cùng **SNI** dùng khi handshake B; chúng có thể khác public hostname nhưng phải được quản trị rõ.
-3. Chỉ tin **CA/trust roots được chấp thuận** cho backend; cân nhắc PKI nội bộ thay vì tin mọi CA hoặc mọi self-signed certificate.
-4. Kiểm tra certificate expiry, rotation, key usage/extended key usage và chính sách định danh máy chủ mà TLS stack hỗ trợ.
-5. Đảm bảo **backend IP/port** và **tuyến mạng** thực sự được phê duyệt; hostname verification không thay route/firewall.
-6. Định nghĩa **ALPN và protocol** giữa proxy–backend: HTTP/1.1, HTTP/2 hoặc gRPC, không đoán từ giao thức phía client.
-7. Nếu dùng **mTLS trên chặng B**, quản lý certificate riêng của proxy và CA tin cậy tại backend; cấp quyền theo service identity.
-8. Khi proxy chọn lại backend, phải xác thực **từng peer mới**, không chấp nhận certificate của backend A như bằng chứng cho backend B nếu danh tính khác.
+1. **Enable server certificate verification**—never use "insecure" modes or skip verification just because the backend uses a private IP.
+2. **Specify the expected backend name** to validate in the Subject Alternative Name (SAN) alongside the **SNI** for handshake B; these may differ from the public hostname but must be explicitly governed.
+3. Trust only **approved backend CAs / trust roots**; prefer an internal PKI rather than trusting all public CAs or arbitrary self-signed certificates.
+4. Enforce certificate expiration, rotation, key usage / extended key usage, and hostname validation rules supported by the TLS stack.
+5. Ensure the **backend IP/port** and **network path** are authorized; hostname verification does not replace routing or firewalls.
+6. Explicitly configure **ALPN and protocol** between proxy and backend (HTTP/1.1, HTTP/2, or gRPC) instead of guessing from client-side negotiation.
+7. If using **mTLS on Leg B**, manage the proxy's client certificate and backend trust CA separately, enforcing permissions by service identity.
+8. When failing over to another backend, verify **each new peer**, never accepting Backend A's certificate as valid for Backend B if identities differ.
 
-**Chỉ bật TLS mà không kiểm tra backend certificate có thể chống nghe lén thụ động trong một số tình huống nhưng vẫn cho phép kết nối với peer không đáng tin**, làm hỏng mục tiêu xác thực đầu cuối. Nhiều reverse proxy yêu cầu tùy chọn **verify server** riêng cho upstream; không giả định cấu hình HTTPS upstream tự bật mọi kiểm tra cần thiết.
+**Enabling TLS without validating the backend certificate may deter passive eavesdropping in some cases yet still allows connecting to untrusted peers**, defeating endpoint authentication. Many reverse proxies require an explicit **upstream verify** flag; never assume specifying an `https://` upstream enables full validation automatically.
 
-### 5.3. SNI, Host và tên certificate ở hai chặng
+### 5.3. SNI, Host, and Certificate Names Across Two Hops
 
-Một request có thể có nhiều tên hợp lệ với vai trò khác nhau:
+A single request can legitimately involve several distinct names:
 
 ~~~text
 Client URL:          https://api.example.test/v1/orders
@@ -282,221 +282,221 @@ HTTP Host/authority: api.example.test
 Proxy upstream IP:   10.20.10.11
 Proxy TLS B SNI:     orders.internal.example.test
 Backend cert SAN:    orders.internal.example.test
-Backend HTTP Host:   api.example.test hoặc một giá trị được thiết kế
+Backend HTTP Host:   api.example.test or a designed internal value
 ~~~
 
-**Không bắt buộc upstream SNI bằng public Host**, nhưng phải nhất quán giữa mục đích định tuyến, backend certificate và kiểm soát ứng dụng. Đặt Host và SNI bừa bãi chỉ để “certificate hết lỗi” có thể làm request tới virtual host hoặc tenant không dự kiến.
+**Upstream SNI need not equal the public Host**, but routing intent, backend certificates, and application validation must align. Tweaking Host and SNI arbitrarily just to "make certificate errors go away" can misroute requests to unintended virtual hosts or tenants.
 
-Đặc biệt lưu ý:
+Note specifically:
 
-- HTTP/2 dùng **:authority pseudo-header** thay cho cách biểu diễn Host của HTTP/1.1; proxy phải chuẩn hóa đúng semantics.
-- **SNI không xác thực user**, chỉ là thông tin hostname được client đề nghị khi bắt tay.
-- **HTTP Host/authority do client gửi** có thể bị giả; cần chặn unknown hosts, không dùng nó một mình để chọn backend quản trị.
-- Nếu proxy upstream dùng địa chỉ IP nhưng backend certificate chỉ chứa DNS SAN, phải chọn hostname validation đúng thay vì tắt verify.
-- Nếu một backend có nhiều virtual hosts, **SNI của TLS B** quyết định certificate/tenant phía backend theo cấu hình của nó, còn **Host** có thể quyết định route HTTP; cả hai cần được kiểm thử.
+- HTTP/2 uses the **:authority pseudo-header** instead of HTTP/1.1's `Host` header; the proxy must normalize semantics consistently.
+- **SNI does not authenticate the user**; it is merely the client's proposed hostname during handshake.
+- **Client-sent HTTP Host/authority** can be spoofed; reject unknown hosts and never let it select administrative backends alone.
+- If the proxy connects by IP while the backend certificate lists only a DNS SAN, configure proper hostname verification rather than turning off checks.
+- If a backend hosts multiple virtual hosts, **TLS B's SNI** selects the backend certificate/tenant per server config, while **Host** steers HTTP routing; test both.
 
-### 5.4. So sánh trường hợp HTTPS nhưng không tương đương an toàn
+### 5.4. Comparing HTTPS Setups That Do Not Provide Equal Security
 
-| Cấu hình | Client → proxy | Proxy → backend | WAF nhìn thấy HTTP? | Backend được xác thực bởi proxy? |
+| Configuration | Client → proxy | Proxy → backend | Does WAF see HTTP? | Does proxy verify backend? |
 | --- | --- | --- | --- | --- |
-| Termination + HTTP | TLS A | HTTP plaintext | Có | **Không có TLS server authentication** ở chặng B |
-| Bridging có verify | TLS A | TLS B, CA/SAN được kiểm tra | Có | Có, theo trust policy |
-| Bridging nhưng bỏ verify | TLS A | TLS B, kiểm tra peer không đầy đủ | Có | **Không đảm bảo** xác thực backend |
-| Passthrough | TLS xuyên proxy | Cùng phiên TLS client–backend | Không tại LB | **Client** xác thực backend, proxy không tạo phiên TLS B |
-| Passthrough rồi backend thêm proxy nội bộ | TLS client–backend ingress | Có thể có hop mới sau termination tại backend ingress | Tùy nơi terminate | Phải đánh giá riêng chặng tiếp theo |
+| Termination + HTTP | TLS A | Plaintext HTTP | Yes | **No TLS server authentication** on Leg B |
+| Bridging with verify | TLS A | TLS B, CA/SAN verified | Yes | Yes, per trust policy |
+| Bridging with verify skipped | TLS A | TLS B, incomplete peer checks | Yes | **No guaranteed** backend authentication |
+| Passthrough | TLS through proxy | Same client–backend TLS session | Not at LB | **Client** verifies backend; proxy opens no TLS B |
+| Passthrough then internal backend proxy | Client–backend ingress TLS | New hop possible after backend ingress termination | Depends on termination point | Next hop must be evaluated separately |
 
-**Một biểu tượng HTTPS ở backend không đủ** để chứng minh kiểm tra certificate đang bật. Khi review cần chứng cứ cấu hình verify, CA, hostname, kết quả test certificate sai và log handshake thực.
+**An HTTPS icon or scheme on the backend is insufficient** to prove certificate verification is enabled. Audits require evidence of verification settings, CA bundles, expected hostnames, negative wrong-cert tests, and handshake logs.
 
-## 6. Quyết định route bằng TLS metadata: SNI, ALPN, ECH và TLS 1.3
+## 6. Routing via TLS Metadata: SNI, ALPN, ECH, and TLS 1.3
 
-### 6.1. SNI và sự khác biệt giữa ba cách dùng
+### 6.1. SNI and Three Distinct Usage Patterns
 
-**Server Name Indication (SNI)** cho phép client khai báo tên server mong muốn trong ClientHello. Các tình huống:
+**Server Name Indication (SNI)** lets clients declare their intended server name in `ClientHello`. Scenarios:
 
-| Mô hình | Proxy làm gì với SNI? | Nó có thấy HTTP URL/path không? |
+| Model | What does the proxy do with SNI? | Can it see HTTP URL/path? |
 | --- | --- | --- |
-| L7 TLS termination | Chọn certificate/virtual server, sau đó giải mã HTTP để route tiếp | **Có**, sau khi handshake thành công |
-| L4 TCP TLS passthrough có sniff ClientHello | Có thể chọn upstream dựa trên SNI quan sát được, không chấm dứt TLS | **Không** |
-| L4 TCP passthrough không inspect SNI | Route theo IP/port/flow policy | **Không** |
-| TLS bridging | Dùng SNI A ở downstream và có thể chủ động gửi SNI B ở upstream | **Có tại proxy**, vì nó terminate TLS A |
+| L7 TLS termination | Selects certificate/virtual server, then decrypts HTTP for routing | **Yes**, after successful handshake |
+| L4 TCP TLS passthrough sniffing ClientHello | Can select upstream from observed SNI without terminating TLS | **No** |
+| L4 TCP passthrough without SNI inspection | Routes by IP/port/flow policy | **No** |
+| TLS bridging | Uses SNI A downstream and can actively send SNI B upstream | **Yes at the proxy**, since it terminates TLS A |
 
-**Không dùng SNI làm identity hoặc access token.** Client có thể gửi SNI tùy ý; server/proxy cần kiểm soát hostname được phục vụ, certificate được cấp và quyền ứng dụng sau đó.
+**Never use SNI as an identity or access token.** Clients can send arbitrary SNI strings; servers and proxies must govern served hostnames, issued certificates, and downstream application permissions.
 
-### 6.2. Unknown SNI và catch-all backend
+### 6.2. Unknown SNI and Catch-All Backends
 
-Một sai lầm vận hành là cấu hình L4 SNI passthrough:
+A common operational mistake in L4 SNI passthrough is:
 
 ~~~text
-api.example.test    -> backend API
-admin.example.test  -> backend quản trị
-anything else       -> backend quản trị   # SAI
+api.example.test    -> API backend
+admin.example.test  -> admin backend
+anything else       -> admin backend   # WRONG
 ~~~
 
-Nếu unknown SNI rơi vào backend quản trị, attacker hoặc client vô tình có thể tiếp cận dịch vụ ngoài phạm vi thiết kế. **Default route** phải được review: có thể từ chối kết nối hoặc chuyển tới endpoint không nhạy cảm có policy rõ, nhưng không gửi unknown SNI đến backend có quyền cao.
+If unknown SNI falls through to an admin backend, attackers or misconfigured clients may reach privileged services unintentionally. **Default routes must be reviewed**: reject connections or route to an explicit non-sensitive endpoint under strict policy, never to high-privilege backends.
 
-Không dùng cách “nếu SNI rỗng thì coi là api.example.test” khi hệ thống cần phân biệt tenant/security domains mà chưa đánh giá client không gửi SNI. TLS passthrough **không có cách đọc HTTP Host bên trong ciphertext** để sửa quyết định route sai ở bước này.
+Do not default "empty SNI → `api.example.test`" in multi-tenant/multi-domain systems without testing non-SNI clients. TLS passthrough **cannot inspect encrypted HTTP Host headers** to recover from an upstream routing mistake made here.
 
-### 6.3. ALPN và protocol selection
+### 6.3. ALPN and Protocol Selection
 
-**Application-Layer Protocol Negotiation (ALPN)** giúp TLS peers thống nhất application protocol như **h2** hoặc **http/1.1**; còn một số giao thức TLS-based khác có identifier riêng. Những điểm thường gây nhầm:
+**Application-Layer Protocol Negotiation (ALPN)** lets TLS peers agree on an application protocol such as `h2` or `http/1.1`, while other TLS protocols use distinct identifiers. Common pitfalls:
 
-- Trong L7 termination, **proxy** và client thương lượng ALPN cho **TLS A**.
-- Trong TLS bridging, **proxy** và backend thương lượng ALPN **riêng cho TLS B**.
-- HTTP/2 phía client và HTTP/1.1 phía backend là kiến trúc có thể hợp lệ khi proxy hỗ trợ chuyển đổi request/response semantics.
-- **gRPC thường yêu cầu HTTP/2 semantics ở chặng phù hợp**; không mặc định proxy HTTP/1.1 tới backend vẫn xử lý đầy đủ gRPC.
-- Trong TLS passthrough, proxy L4 có thể đọc **ALPN client offered list** từ ClientHello khi hiện rõ, nhưng không đồng nghĩa đã xác định protocol được server chọn, đặc biệt trong TLS 1.3.
-- HTTP/3/QUIC không dùng cùng cách proxy TCP/443; cần data path UDP/443 và TLS-in-QUIC được hỗ trợ.
+- In L7 termination, **proxy** and client negotiate ALPN for **TLS A**.
+- In TLS bridging, **proxy** and backend negotiate ALPN **independently for TLS B**.
+- Client-side HTTP/2 with backend HTTP/1.1 is valid when the proxy handles request/response translation accurately.
+- **gRPC generally requires HTTP/2 semantics on relevant hops**; never assume an HTTP/1.1 backend proxy handles full gRPC properly.
+- In TLS passthrough, an L4 proxy may read the **client's offered ALPN list** from ClientHello when visible, yet this does not reveal which protocol the server ultimately chose, especially in TLS 1.3.
+- HTTP/3/QUIC does not use TCP/443 proxying; it requires dedicated UDP/443 and TLS-in-QUIC data paths.
 
-### 6.4. TLS 1.3 không cho phép sniff mọi dữ liệu handshake
+### 6.4. TLS 1.3 Restricts Handshake Sniffing
 
-Trong TLS 1.3, nhiều thông điệp sau ServerHello, bao gồm certificate server và lựa chọn ALPN trong EncryptedExtensions, được **mã hóa**. Vì vậy một L4 passthrough proxy thụ động **không thể kiểm tra đầy đủ certificate/ALPN cuối cùng** theo cách có thể nhìn thấy ở một số trường hợp TLS 1.2.
+In TLS 1.3, messages following `ServerHello`—including the server certificate and selected ALPN in `EncryptedExtensions`—are **encrypted**. Thus, a passive L4 passthrough proxy **cannot inspect the full final certificate or negotiated ALPN** as was sometimes possible in TLS 1.2.
 
-Một hệ giám sát passthrough có thể biết:
+A passthrough monitor can observe:
 
-- Có kết nối TCP/UDP mới, source/destination IP/port.
-- SNI và ALPN offered khi còn quan sát được trong ClientHello.
-- TLS version/capability ở mức giới hạn theo dữ liệu bắt tay còn hiển thị.
-- Số bytes, packet timing, connection durations, lỗi TCP và flow metadata.
+- New TCP/UDP connections, source/destination IP/port.
+- Offered SNI and ALPN when still visible in ClientHello.
+- Limited TLS version/capability indicators from unencrypted handshake fields.
+- Byte counts, packet timing, connection durations, TCP errors, and flow metadata.
 
-Nó **không tự thấy**:
+It **cannot natively see**:
 
-- HTTP method/path, Cookie, Authorization, request body hoặc response body.
-- Certificate server của TLS 1.3 sau khi được bảo vệ, nếu không phải endpoint TLS.
-- HTTP status 401/403/500 hoặc rule WAF theo nội dung ứng dụng.
+- HTTP method/path, Cookies, Authorization headers, request bodies, or response bodies.
+- TLS 1.3 server certificates once encrypted, unless it is a TLS endpoint.
+- HTTP status 401/403/500 or payload-based WAF rules.
 
-**Không khẳng định “IDS không thấy gì”**: network IDS có thể phân tích flow metadata, bất thường TLS ClientHello, JA3/JA4-like fingerprints theo phương pháp hỗ trợ; nhưng các tín hiệu này có giới hạn và không thay HTTP payload inspection.
+**Never claim "an IDS sees nothing"**: network IDS tools can analyze flow metadata, TLS ClientHello anomalies, and JA3/JA4-style fingerprints where supported, though these signals are limited and never replace HTTP payload inspection.
 
-### 6.5. ECH thay đổi route-by-SNI
+### 6.5. ECH Changes Route-by-SNI
 
-**Encrypted ClientHello (ECH)** bảo vệ những thông tin trong ClientHelloInner, trong đó có hostname thực của client khi triển khai đúng. Một proxy passthrough chỉ thấy ClientHelloOuter có thể không biết **SNI thật** cần route, do đó:
+**Encrypted ClientHello (ECH)** protects fields inside `ClientHelloInner`, including the client's true hostname when properly deployed. A passthrough proxy seeing only `ClientHelloOuter` may not know the **real SNI** needed for routing, meaning:
 
-- Không thể mặc định dùng **plaintext SNI inspection** để chia nhiều backend khi client dùng ECH và các tên nội bộ được che.
-- Có thể cần một **ECH-capable TLS terminator** được cấp quyền giữ cấu hình/khóa ECH, hoặc thiết kế route theo VIP/IP/outer name được phép.
-- Phải kiểm tra cách DNS HTTPS/SVCB, ECH config, certificate và reverse proxy phối hợp trong sản phẩm thực.
-- Không xem ECH như một lỗi của client cần ép tắt đại trà; đây là thay đổi về quyền riêng tư và mô hình khả năng quan sát.
-- Nếu một nền tảng không hỗ trợ ECH, ghi nhận giới hạn và kiểm thử với các client có/không có khả năng ECH theo chính sách.
+- You cannot assume **plaintext SNI inspection** can separate backends when clients use ECH and conceal internal names.
+- You may need an **ECH-capable TLS terminator** holding ECH configs/keys, or routing based on VIP/IP/allowed outer names.
+- Verify how DNS HTTPS/SVCB records, ECH configs, certificates, and reverse proxies interact in your real platform.
+- Never treat ECH as a client bug to disable universally; it changes privacy and observability models.
+- If a platform lacks ECH support, document the limitation and test ECH-enabled and non-ECH clients per policy.
 
-**Egress firewall hoặc IDS** cũng có thể bị giới hạn bởi ECH, QUIC và mã hóa ứng dụng; cần chính sách được đặt tại điểm có quyền quan sát thích hợp thay vì hứa hẹn một cảm biến thụ động có thể đọc mọi hostname.
+**Egress firewalls and IDSs** face similar blind spots from ECH, QUIC, and application encryption; place policies where authorized visibility exists rather than promising passive sensors can read every hostname.
 
-### 6.6. Session resumption và 0-RTT tại proxy
+### 6.6. Session Resumption and 0-RTT at Proxies
 
-Trong termination hoặc bridging, mỗi chặng TLS có **session tickets, resumption PSK và khóa riêng** khi tính năng được hỗ trợ. Việc **TLS A resumed** không chứng minh **TLS B resumed**. Với passthrough, backend là bên phát/nhận ticket cho TLS client; L4 LB không có quyền giải mã/đánh giá PSK ứng dụng.
+In termination or bridging, each TLS leg maintains independent **session tickets, resumption PSKs, and keys** where supported. **TLS A resuming** does not mean **TLS B resumed**. In passthrough, the **backend** issues/consumes tickets for client TLS; the L4 LB cannot decrypt or validate application PSKs.
 
-**0-RTT TLS 1.3/QUIC** có nguy cơ **replay**. Nếu proxy terminate TLS và chấp nhận early data rồi chuyển request vào backend có tác dụng phụ, backend có thể không biết đó là early data. Cần:
+**TLS 1.3/QUIC 0-RTT** introduces **replay risk**. If a proxy terminates TLS, accepts early data, and forwards side-effecting requests to a backend, the backend may not know the request arrived as early data. Controls:
 
-1. **Tắt 0-RTT theo mặc định** cho API có state changes, thanh toán, admin và thao tác nhạy cảm, trừ khi có thiết kế chống replay đã được duyệt.
-2. Khi thật sự dùng, giới hạn route/method theo **ngữ nghĩa ứng dụng**, idempotency và xử lý **425 Too Early** nếu phù hợp.
-3. Theo dõi early_data_accepted/rejected và các duplicate side effects; không tự cho rằng nhận ticket là có thể gửi early data.
-4. Đánh giá nhiều edge nodes/regions vì anti-replay cache phân tán có thể không nhất quán.
+1. **Disable 0-RTT by default** on APIs with state changes, payments, admin actions, or sensitive mutations unless an approved anti-replay architecture exists.
+2. When enabled, restrict by **route/method semantics**, idempotency, and **425 Too Early** handling where appropriate.
+3. Monitor `early_data_accepted`/`rejected` and duplicate side effects; never assume possessing a ticket makes early data safe.
+4. Evaluate multi-node/multi-region edges where distributed anti-replay caches may diverge.
 
-Nếu **passthrough**, policy 0-RTT thuộc TLS backend. Nếu **termination**, policy 0-RTT thuộc TLS edge, và proxy phải phối hợp với backend. Không coi “đã bật TLS 1.3” đồng nghĩa “đã bật 0-RTT”.
+In **passthrough**, 0-RTT policy belongs to the backend TLS stack. In **termination**, 0-RTT policy belongs to the edge TLS stack, coordinated with backends. Never equate "TLS 1.3 enabled" with "0-RTT enabled."
 
-## 7. Bảng quyết định chọn kiến trúc
+## 7. Architecture Decision Matrix
 
-### 7.1. So sánh theo yêu cầu bảo mật và vận hành
+### 7.1. Security and Operational Comparison
 
-| Tiêu chí | TLS termination + HTTP | TLS re-encryption (bridging) | TLS passthrough |
+| Criterion | TLS termination + HTTP | TLS re-encryption (bridging) | TLS passthrough |
 | --- | --- | --- | --- |
-| Ai giữ certificate/key client-facing? | L7 edge | L7 edge | Backend |
-| Ai xác thực server với client? | Client xác thực edge | Client xác thực edge | Client xác thực backend |
-| Ai xử lý HTTP application plaintext? | Edge + backend, qua hop plaintext | Edge + backend, mỗi hop TLS riêng | Backend, không phải LB |
-| Mã hóa edge → backend | **Không** | **Có**, nếu được bật đúng | **Cùng TLS session client–backend** |
-| WAF/HTTP routing ở LB | Có | Có | Không, trừ giải mã tại nơi khác |
-| SNI-based traffic steering | Có | Có | Có thể khi ClientHello thấy được |
-| Route theo path/HTTP header tại LB | Có | Có | Không |
-| Backend trực tiếp thấy client mTLS cert | Không mặc định | Không mặc định | Có nếu mTLS kết thúc ở backend |
-| TLS policy/cert tập trung ở edge | Có | Có ở edge; thêm upstream TLS policy | Phân tán tới backend |
-| Chứng minh backend identity bằng TLS ở chặng sau | Không có | Proxy xác minh backend | Client xác minh backend |
-| Kết nối non-HTTP TLS | Cần L7/protocol support | Cần L7/protocol support | Thường phù hợp hơn với TCP/TLS |
-| Client IP tại backend | Header/PROXY/transport theo thiết kế | Header/PROXY/transport theo thiết kế | Tùy SNAT, DSR hoặc PROXY protocol |
-| Application metrics tại LB | Đầy đủ hơn | Đầy đủ hơn | Chủ yếu flow/connection-level |
-| Điểm rủi ro chính | Plaintext backend và edge key compromise | Hai trust boundaries và upstream verify sai | Backend cert/mTLS, WAF blindness tại LB và L4 policy |
+| Who holds client-facing cert/key? | L7 edge | L7 edge | Backend |
+| Who proves server identity to client? | Client verifies edge | Client verifies edge | Client verifies backend |
+| Who sees HTTP plaintext? | Edge + backend, via plaintext hop | Edge + backend, each hop TLS-encrypted | Backend, never LB |
+| Encryption edge → backend | **No** | **Yes**, if configured properly | **Same client–backend TLS session** |
+| WAF/HTTP routing at LB | Yes | Yes | No, unless decrypted elsewhere |
+| SNI-based traffic steering | Yes | Yes | Possible when ClientHello is visible |
+| Route by HTTP path/header at LB | Yes | Yes | No |
+| Backend sees client mTLS cert directly | Not by default | Not by default | Yes if mTLS terminates at backend |
+| Centralized edge TLS policy/certs | Yes | Yes at edge; plus upstream TLS policy | Distributed across backends |
+| Cryptographic backend identity on hop B | None | Proxy verifies backend | Client verifies backend |
+| Non-HTTP TLS protocols | Requires L7/protocol support | Requires L7/protocol support | Generally better suited for TCP/TLS |
+| Client IP at backend | Header/PROXY/transport per design | Header/PROXY/transport per design | Depends on SNAT, DSR, or PROXY protocol |
+| Application metrics at LB | Richer | Richer | Primarily flow/connection-level |
+| Primary risk focus | Plaintext backend hop & edge key compromise | Two trust boundaries & misconfigured upstream verify | Backend cert/mTLS ops, LB WAF blindness & L4 limits |
 
-### 7.2. Khi nào nên ưu tiên mỗi mô hình?
+### 7.2. When to Prefer Each Model
 
-**Termination + HTTP** chỉ phù hợp khi môi trường và chính sách cho phép plaintext trên chặng backend, có kiểm soát rõ network/host, không có yêu cầu end-to-end peer authentication ở hop đó và rủi ro đã được chấp nhận. Đừng chọn nó chỉ vì “backend ở private subnet”.
+**Termination + HTTP** is suitable only when environment and policy permit plaintext on the backend leg, with strong network/host controls, no requirement for per-hop peer authentication there, and explicit risk acceptance. Never pick it simply because "backends sit in a private subnet."
 
-**Bridging** là phương án thường hợp lý khi cần **L7 WAF, API routing, centralized observability** và vẫn muốn **TLS/mTLS cho traffic trong mạng backend**. Đây là phương án mạnh nếu upstream certificate/hostname validation được thiết kế đúng và proxy được bảo vệ như một vùng tin cậy.
+**Bridging** is typically appropriate when you need **L7 WAF, API routing, and centralized observability** while still enforcing **TLS/mTLS inside backend networks**. It is robust when upstream certificate/hostname validation is properly configured and the proxy is hardened as a trusted boundary.
 
-**Passthrough** phù hợp khi backend phải trực tiếp kết thúc mTLS hoặc ứng dụng không phải HTTP, khi chính sách không cho L7 edge đọc payload, hoặc khi cần backend sở hữu TLS identity. Đánh đổi là không thể kiểm tra path/header/body tại LB, nên phải đặt **WAF/API gateway bên trong điểm termination** nếu ứng dụng cần kiểm tra HTTP.
+**Passthrough** fits when backends must terminate client mTLS directly, protocols are non-HTTP, policy prohibits L7 edges from reading payloads, or backends must retain TLS identity. The trade-off is losing path/header/body inspection at the LB, requiring an **internal WAF/API gateway behind the termination point** if HTTP inspection is needed.
 
-### 7.3. Không chọn theo hiệu năng trước khi có threat model
+### 7.3. Never Choose by Performance Before Threat Modeling
 
-Một benchmark có thể cho thấy passthrough giảm CPU mã hóa ở LB; nhưng chi phí mã hóa sẽ chuyển sang backend. Bridging thêm một TLS connection (và có thể thêm CPU/latency), nhưng cho phép WAF và bảo vệ chặng nội bộ. Termination + HTTP giảm một lớp mã hóa nhưng phơi lộ plaintext trên hop đó.
+Benchmarks may show passthrough saves LB encryption CPU—simply shifting that cost onto backends. Bridging adds a second TLS session (plus CPU/latency) while enabling WAF and backend-link encryption. Termination + HTTP removes one encryption layer at the expense of exposing plaintext on that hop.
 
-Đo **end-to-end throughput/latency, CPU, TLS handshake rate, connection pooling, backend load và cache hit rate** dưới cùng một workload; không dựa chỉ vào biểu đồ CPU ở edge. Chính sách **dữ liệu, quyền truy cập, mTLS và compliance** là các ràng buộc phải xét trước tối ưu.
+Measure **end-to-end throughput/latency, CPU, TLS handshake rates, connection pooling, backend load, and cache hit rates** under the same workload rather than looking solely at edge CPU graphs. **Data sensitivity, access control, mTLS, and compliance** constraints must precede micro-optimizations.
 
-## 8. mTLS và truyền danh tính qua proxy
+## 8. mTLS and Identity Propagation Through Proxies
 
-### 8.1. mTLS ở ba mô hình
+### 8.1. mTLS Across the Three Models
 
-**mTLS (mutual TLS)** cho phép hai phía TLS xác thực chứng chỉ lẫn nhau theo policy. Trong ba mô hình:
+**mTLS (mutual TLS)** enables both TLS peers to verify each other's certificates per policy. Across the three models:
 
-| Mô hình | Ai yêu cầu và kiểm tra client certificate gốc? | Backend nhận được gì? |
+| Model | Who requests and checks the original client certificate? | What does the backend receive? |
 | --- | --- | --- |
-| Termination ở edge | Edge proxy yêu cầu/kiểm tra mTLS trên TLS A | Mặc định chỉ có request HTTP; phải có cơ chế truyền identity đáng tin |
-| Bridging | Edge kiểm tra client cert trên TLS A; backend có thể kiểm tra **proxy cert** trên TLS B | Identity của proxy trên hop B, cộng identity gốc nếu được truyền có bảo vệ |
-| Passthrough | Backend yêu cầu/kiểm tra mTLS với client | Trực tiếp thấy TLS client certificate trên cùng phiên |
+| Edge termination | Edge proxy enforces/verifies mTLS on TLS A | Plain HTTP request by default; needs trusted identity propagation |
+| Bridging | Edge verifies client cert on TLS A; backend may verify **proxy cert** on TLS B | Proxy's hop-B identity, plus protected original identity if forwarded |
+| Passthrough | Backend enforces/verifies client mTLS | Directly observes client's TLS certificate on the shared session |
 
-**Không nhầm proxy mTLS certificate ở chặng B với end-user/client certificate của chặng A.** Hai certificate có thể đại diện cho các principal khác nhau, có phạm vi tin cậy khác nhau.
+**Never confuse the proxy's hop-B mTLS certificate with the end-user/client certificate from hop A.** They often represent completely different principals with different trust scopes.
 
-### 8.2. Danh tính client truyền xuống backend phải có nguồn đáng tin
+### 8.2. Propagated Client Identity Must Come from a Trusted Source
 
-Nếu TLS được terminate ở edge, backend không nhìn thấy trực tiếp TLS client handshake gốc. Một số proxy có thể chuyển identity đã xác minh vào header hoặc metadata riêng, ví dụ:
+When TLS terminates at the edge, the backend does not observe the client's original TLS handshake. Proxies may pass verified identity in dedicated headers or metadata, such as:
 
 ~~~text
 X-Authenticated-Client: service-account-orders
-X-Verified-Client-Cert-Fingerprint: <fingerprint được edge xác thực>
+X-Verified-Client-Cert-Fingerprint: <edge-verified fingerprint>
 X-Request-ID: req-...
 ~~~
 
-**Đây là các header minh họa, không có tiêu chuẩn tự động an toàn vì đặt tên bắt đầu bằng X-.** Nếu client có thể gửi chính những header đó và backend tin luôn, có thể xảy ra **identity spoofing**. Muốn dùng cách truyền này phải:
+**These are illustrative header names—nothing starting with `X-` is inherently secure.** If clients can supply those same headers and the backend trusts them, **identity spoofing** occurs. Safe propagation requires:
 
-1. Edge **xóa mọi bản do client cung cấp** của các header định danh đáng tin trước khi xử lý.
-2. Edge chỉ **tạo lại metadata** từ kết quả xác thực mTLS thực tế, sau khi kiểm chứng certificate chain, EKU, SAN/SPIFFE ID và chính sách.
-3. Backend chỉ nhận request từ **edge đã xác thực**, ví dụ qua mTLS B, allowlist/segmentation và authorization theo service identity.
-4. Backend kiểm tra **đúng header/metadata format, trust source và mapping principal → quyền**, không tự cấp quyền chỉ vì chuỗi header có giá trị.
-5. Khi có nhiều proxy, phải xác định **điểm cuối tin cậy nào ghi header** và chuỗi proxy nào có quyền duy trì/đổi chúng.
-6. Nếu dùng signed identity assertion hoặc JWT trao giữa gateway và backend, cần xác minh chữ ký, audience, issuer, expiry và replay/rotation controls như token ứng dụng; không xem transport header là bằng chứng mật mã.
+1. The edge **strips any client-supplied copies** of trusted identity headers before processing.
+2. The edge **populates metadata only from actual mTLS verification**, after validating certificate chain, EKU, SAN/SPIFFE ID, and policy.
+3. The backend accepts requests only from **authenticated edges**, e.g., via TLS/mTLS B, allowlists/segmentation, and service-identity authorization.
+4. The backend validates **header/metadata format, trust provenance, and principal-to-permission mapping**, never granting access merely because a header string is non-empty.
+5. Across multiple proxies, define **which trusted hop sets the headers** and which hops may preserve or transform them.
+6. If passing signed identity assertions or JWTs between gateway and backend, validate signature, audience, issuer, expiry, and replay/rotation controls just like app tokens; never treat plain transport headers as cryptographic proof.
 
-### 8.3. mTLS identity không tương đương HTTP authorization
+### 8.3. mTLS Identity Does Not Equal HTTP Authorization
 
-Backend có thể thấy “TLS peer hợp lệ” nhưng request vẫn không được quyền truy cập tài nguyên. Các lớp khác nhau:
+A backend may see a "valid TLS peer," yet the request still lacks permission for the target resource. Distinct layers:
 
-- **Transport peer identity:** cert/PSK/trust chain xác minh ai đang kết nối.
-- **User/service principal:** account, workload identity, OAuth/OIDC claims hoặc ánh xạ mTLS.
-- **Authorization:** quyền với endpoint, tài nguyên, tenant, hành động và ngữ cảnh hiện tại.
-- **Network policy:** firewall, ACL hoặc service mesh cho phép nguồn/đích/cổng nào.
+- **Transport peer identity:** cert/PSK/trust chain proving who opened the connection.
+- **User/service principal:** account, workload identity, OAuth/OIDC claims, or mapped mTLS subject.
+- **Authorization:** permissions for the specific endpoint, resource, tenant, action, and context.
+- **Network policy:** firewalls, ACLs, or service mesh rules permitting source/dest/ports.
 
-Client bị thu hồi certificate hoặc quyền ứng dụng không được tiếp tục thao tác nhạy cảm chỉ vì **TLS resumption/session ticket** còn hiệu lực từ lần kết nối trước. Cần quản lý revocation/reauthentication và **đánh giá authorization cho từng request** theo policy.
+A client whose certificate or app permissions were revoked must not continue sensitive actions merely because a **TLS resumption/session ticket** from an earlier session remains valid. Enforce revocation/reauthentication and **per-request authorization** per policy.
 
-### 8.4. Chứng chỉ client qua passthrough
+### 8.4. Client Certificates Under Passthrough
 
-Trong passthrough, backend có thể cấu hình bắt buộc mTLS, nên client kết nối thẳng về mặt TLS identity. Tuy nhiên:
+With passthrough, backends can mandate mTLS so clients present TLS identity directly. Still:
 
-- L4 LB vẫn có thể làm **SNAT** hoặc dùng TCP proxy: IP nguồn nhìn từ backend không chắc là IP client.
-- Backend cần tự quản **client CA, certificate revocation, hostname/server identity, ALPN, session tickets** và phân tách service tenants.
-- Backend app cần tự áp WAF/API controls hoặc nhận traffic qua một ingress nội bộ có các policy đó.
-- Nếu nhiều backend phục vụ cùng public hostname, **tất cả phải có certificate hợp lệ cho hostname đó** hoặc cơ chế TLS virtual hosting được thiết kế đúng.
-- Không thể dùng **mTLS chặng B** từ proxy termination như một chứng cứ client gốc đã trình certificate; cần có identity delegation rõ ràng nếu yêu cầu.
+- An L4 LB may apply **SNAT** or TCP proxying: the backend-observed source IP may not be the client's IP.
+- Backends must manage **client CAs, certificate revocation, server hostname/identity, ALPN, session tickets**, and tenant separation.
+- Backends must enforce WAF/API controls themselves or receive traffic via an internal ingress enforcing those policies.
+- If multiple backends share a public hostname, **all must hold valid certificates for that hostname** or use a properly designed TLS virtual hosting setup.
+- **Leg-B mTLS** from a terminating proxy cannot be passed off as proof that the original client presented a certificate unless explicit identity delegation is designed.
 
-### 8.5. Chính sách client certificate khi sử dụng TLS 1.3 resumption
+### 8.5. Client Certificate Policy Under TLS 1.3 Resumption
 
-Một resumed TLS 1.3 PSK handshake có thể không yêu cầu client trình lại certificate theo cách full handshake; ngữ cảnh xác thực từ phiên trước có thể được tái dùng theo TLS stack/policy. Nếu client certificate bị thu hồi hoặc quyền đổi, hãy kiểm tra:
+A resumed TLS 1.3 PSK handshake may not require the client to re-present its certificate as in a full handshake; prior authentication context may be reused per TLS stack/policy. When client certificates are revoked or permissions change, verify:
 
-- Ticket lifetime và resumption scope.
-- Điều kiện buộc **fresh client certificate authentication**.
-- Cơ chế invalidation khi identity/CA/policy thay đổi.
-- Authorization ở gateway/backend vẫn theo trạng thái mới.
-- Tác động tới mTLS trên **cả hai chặng** nếu bridging.
+- Ticket lifetime and resumption scope.
+- Conditions forcing **fresh client certificate authentication**.
+- Invalidation mechanisms when identity, CA, or policy changes.
+- That gateway/backend authorization still checks current state.
+- Impact on mTLS across **both legs** when bridging.
 
-Không coi một cờ “resumed=true” là kết quả xác thực mTLS vừa được kiểm tra ở thời điểm hiện tại.
+Never treat a `resumed=true` flag as proof that mTLS validation ran against current revocation state just now.
 
-## 9. Giữ và xác thực địa chỉ client: X-Forwarded-For, Forwarded và PROXY protocol
+## 9. Preserving and Validating Client IP: X-Forwarded-For, Forwarded, and PROXY Protocol
 
-### 9.1. Tại sao client IP trở nên phức tạp?
+### 9.1. Why Client IP Gets Complicated
 
-Với một reverse proxy/LB ở giữa, backend có thể thấy **peer TCP source** là proxy thay vì IP public của client. Thêm một hoặc nhiều tầng NAT, CDN, sidecar, VPN hay load balancer làm thay đổi bức tranh:
+Behind a reverse proxy/LB, backends see the **proxy's TCP source IP** instead of the client's public IP. Adding NAT, CDNs, sidecars, VPNs, or multiple LBs complicates this further:
 
 ~~~text
 Client public IP:         198.51.100.25
@@ -505,40 +505,40 @@ Edge proxy:               10.20.1.10
 Backend:                  10.20.2.11
 
 Backend TCP peer:         10.20.1.10
-HTTP X-Forwarded-For:     có thể ghi 198.51.100.25, 203.0.113.10
-                          nếu chuỗi proxy được cấu hình đáng tin
+HTTP X-Forwarded-For:     may contain 198.51.100.25, 203.0.113.10
+                          if the proxy chain is configured trustworthily
 ~~~
 
-**Không coi X-Forwarded-For là bằng chứng định danh người dùng.** Một client trực tiếp có thể tự gửi header tương tự nếu edge không xóa/thay/chuẩn hóa, và nhiều người dùng sau NAT có thể cùng IP public.
+**Never treat X-Forwarded-For as user authentication.** Direct clients can spoof it if the edge fails to strip/replace/normalize it, and many users behind NAT share one public IP.
 
-### 9.2. Các loại metadata không thay thế nhau
+### 9.2. Metadata Mechanisms Are Not Interchangeable
 
-| Cơ chế | Vị trí | Thông tin | Điều kiện tin cậy |
+| Mechanism | Location | Information | Trust requirement |
 | --- | --- | --- | --- |
-| **TCP socket peer address** | Network/transport | IP/port peer mà endpoint nhìn thấy | Có thể là IP proxy/NAT, không nhất thiết client gốc |
-| **X-Forwarded-For (XFF)** | HTTP header phổ biến nhưng không phải cơ chế xác thực | Danh sách IP liên quan chuỗi proxy | Chỉ tin từ reverse proxy/CDN đã xác thực và cấu hình đúng |
-| **Forwarded (RFC 7239)** | HTTP header chuẩn hóa cú pháp | for, by, host, proto theo format quy định | Vẫn do bên gửi cung cấp; phải xác minh proxy chain |
-| **X-Forwarded-Proto** | HTTP header phổ biến | Scheme client-facing (http/https) do proxy cung cấp | Cần trusted proxy và overwrite; không cho client tự quyết định |
-| **X-Forwarded-Host** | HTTP header phổ biến | Host gốc ở edge khi được chấp nhận | Tránh Host/header injection và redirect/open redirect |
-| **PROXY protocol v1/v2** | Header ở đầu transport connection, **ngoài TLS payload** | Có thể mang IP/port nguồn/đích và metadata mở rộng theo version/ứng dụng | **Chỉ bật trên listener nhận từ peer LB đáng tin**, parser phải hỗ trợ |
-| **TPROXY/DSR/source-IP preservation** | Cơ chế network | Có thể giữ source IP thực ở backend theo topology | Route, return path, kernel/network controls phải phù hợp |
-| **X-Request-ID/trace context** | Ứng dụng/log | Liên kết sự kiện nhiều hop | Không phải nhận dạng user hay bằng chứng chống spoof |
+| **TCP socket peer address** | Network/transport | Peer IP/port seen by endpoint | May be proxy/NAT IP, not necessarily origin client |
+| **X-Forwarded-For (XFF)** | Widely used HTTP header (not an auth mechanism) | List of IPs in proxy chain | Trust only from authenticated, properly configured proxies/CDNs |
+| **Forwarded (RFC 7239)** | Standardized HTTP header | `for`, `by`, `host`, `proto` in defined syntax | Still sender-supplied; verify proxy chain |
+| **X-Forwarded-Proto** | Common HTTP header | Client-facing scheme (`http`/`https`) asserted by proxy | Requires trusted proxy and overwrite; never client-controlled |
+| **X-Forwarded-Host** | Common HTTP header | Original edge host where accepted | Prevent Host/header injection and open redirects |
+| **PROXY protocol v1/v2** | Header at start of transport connection, **outside TLS payload** | Source/dest IP/port and version-specific extensions | **Enable only on listeners accepting trusted LB peers**; backend must support |
+| **TPROXY/DSR/source-IP preservation** | Network mechanism | Can preserve real source IP at backend by topology | Routes, return paths, kernel/network controls must align |
+| **X-Request-ID/trace context** | App/logging | Correlates multi-hop events | Not user identity or anti-spoofing proof |
 
-### 9.3. Trusted proxy chain
+### 9.3. Trusted Proxy Chain
 
-Với chuỗi **Client → CDN → WAF → Reverse proxy → App**, cách an toàn là:
+For **Client → CDN → WAF → Reverse proxy → App**, safe rules are:
 
-1. Điểm đầu tiên thực sự tin cậy và nhận từ Internet **không tin dữ liệu Forwarded/XFF do client cung cấp** khi dùng cho security decisions; làm sạch hoặc tạo chuỗi đáng tin theo policy.
-2. Mỗi proxy trung gian chỉ tin header từ **đúng IP/certificate/service identity upstream đã cấp quyền**.
-3. Backend cấu hình **trusted proxies** chính xác, không đánh dấu toàn bộ Internet hoặc mọi mạng private là trusted.
-4. Các proxy thống nhất **thứ tự hop**, cách xử lý IPv4/IPv6, port, unknown identifiers và nhiều header trùng lặp.
-5. IP client được chuẩn hóa có thể dùng cho **rate limiting và điều tra**, nhưng authorization nhạy cảm vẫn cần identity được xác thực riêng.
+1. The first organization-trusted edge facing the Internet **must not trust client-supplied Forwarded/XFF** for security decisions; sanitize or rebuild the chain per policy.
+2. Each downstream proxy trusts headers only from **authorized upstream IPs/certificates/service identities**.
+3. The backend explicitly configures **trusted proxies**, never marking the entire Internet or all private subnets as trusted.
+4. Proxies agree on **hop ordering**, IPv4/IPv6 formatting, ports, `unknown` tokens, and duplicate headers.
+5. Normalized client IPs may inform **rate limiting and investigations**, while sensitive authorization still requires authenticated identity.
 
-Nếu cloud LB cho phép lưu lượng trực tiếp bypass CDN/WAF, attacker có thể gửi XFF giả làm IP được allowlist. Do đó **network origin restriction** phải đi kèm header trust policy.
+If a cloud LB permits direct traffic bypassing the CDN/WAF, callers can forge XFF to match an allowlisted IP. Therefore **network origin restrictions** must accompany header trust policies.
 
-### 9.4. PROXY protocol và TLS passthrough
+### 9.4. PROXY Protocol and TLS Passthrough
 
-**PROXY protocol** giúp gửi metadata transport từ LB tới backend trong môi trường passthrough hoặc termination theo khả năng. Trong một luồng TCP passthrough có PROXY protocol:
+**PROXY protocol** passes transport metadata from an LB to backends in passthrough or termination modes where supported. In a TCP passthrough flow using PROXY protocol:
 
 ~~~text
 LB -> Backend TCP bytes:
@@ -546,379 +546,379 @@ LB -> Backend TCP bytes:
 [PROXY protocol header][TLS ClientHello][TLS handshake/data...]
 ~~~
 
-Backend phải hiểu PROXY protocol để **đọc header trước khi đưa bytes TLS vào TLS parser**. Nếu backend không hỗ trợ hoặc không bật tính năng:
+The backend must parse PROXY protocol to **strip the header before passing TLS bytes to the TLS parser**. If the backend lacks support or has it disabled:
 
-- TLS server có thể nhận byte ASCII/binary của PROXY header thay vì TLS record và báo handshake error.
-- Ngược lại, nếu backend bật bắt buộc PROXY protocol nhưng LB không gửi, backend có thể chờ/sai định dạng và lỗi kết nối.
-- Nếu listener cho client Internet trực tiếp gửi PROXY header, attacker có thể **giả source IP/metadata** vì bản thân PROXY protocol không tự xác thực sender.
+- The TLS server sees ASCII/binary PROXY bytes instead of a TLS record and fails the handshake.
+- Conversely, if the backend requires PROXY protocol and the LB omits it, connections stall or fail parsing.
+- If a listener lets arbitrary Internet clients send PROXY headers directly, attackers can **spoof source IP/metadata** because PROXY protocol performs no sender authentication.
 
-**PROXY protocol không phải TLS proxy và không tự mã hóa phần header.** Nếu link giữa LB và backend cần bảo vệ metadata, thiết kế tunnel/mạng hoặc cơ chế thích hợp riêng; không dựa vào một prefix header như bảo vệ mật mã.
+**PROXY protocol is not a TLS proxy and does not encrypt its header.** If metadata on the LB–backend link needs confidentiality/integrity, use encrypted tunnels or network protections—never treat a framing prefix as cryptographic security.
 
-### 9.5. Forwarded scheme và rủi ro redirect/cookie
+### 9.5. Forwarded Scheme and Redirect/Cookie Risks
 
-Khi client dùng HTTPS nhưng proxy gửi HTTP tới backend, ứng dụng có thể nhìn socket scheme HTTP và tạo:
+When clients use HTTPS while the proxy speaks HTTP to the backend, the app sees an HTTP socket and may emit:
 
-- Redirect từ HTTPS về HTTP hoặc **vòng lặp 301/302** khi middleware tự redirect HTTPS.
-- Link tuyệt đối sai host/scheme.
-- Cookie thiếu Secure hoặc cấu hình SameSite không phù hợp.
-- OAuth/OIDC redirect URI/callback sai.
-- WebSocket URL ws:// thay vì wss:// và lỗi upgrade.
+- Redirects from HTTPS to HTTP, or **301/302 redirect loops** if middleware forces HTTPS redirects.
+- Absolute links with the wrong host/scheme.
+- Cookies missing `Secure` or having misconfigured `SameSite`.
+- Broken OAuth/OIDC redirect URIs/callbacks.
+- WebSocket URLs using `ws://` instead of `wss://`, breaking upgrades.
 
-Cần để backend nhận **thông tin external scheme/host đáng tin** từ proxy qua cơ chế/framework hỗ trợ, đồng thời chỉ tin **trusted proxy list**. Không bật “trust all forwarded headers” ở service có thể bị truy cập trực tiếp.
+Provide **trusted external scheme/host** metadata from the proxy via framework-supported mechanisms, trusting only the **trusted proxy list**. Never enable "trust all forwarded headers" on directly reachable services.
 
-**HSTS** nên được phát ở host HTTPS phù hợp theo policy, nhưng không sử dụng HSTS như một cách sửa TLS verification tới backend. Cookie Secure và forward scheme phải phản ánh kết nối client-facing đã được xác minh, không cho client tự gắn X-Forwarded-Proto: https để đánh lừa server.
+Issue **HSTS** on HTTPS hosts per policy, but never treat HSTS as a fix for unverified backend TLS. `Secure` cookies and forwarded schemes must reflect the verified client-facing connection—never let clients inject `X-Forwarded-Proto: https` to fool the server.
 
-### 9.6. NAT, địa chỉ nguồn và giới hạn quy nguồn
+### 9.6. NAT, Source Addresses, and Attribution Limits
 
-Trong mạng doanh nghiệp, một client VPN hoặc nhiều thiết bị Wi-Fi có thể bị **SNAT** trước khi tới LB. XFF/PROXY protocol giúp truyền thông tin ở **điểm quan sát được**, nhưng không tự tìm lại user gốc nếu phía trước đã NAT mà không lưu mapping. Khi điều tra, cần **NAT source-port translation logs, DHCP lease, VPN/NAC identity, timestamp và application session** phù hợp.
+In enterprise networks, VPN clients or Wi-Fi devices often undergo **SNAT** before reaching the LB. XFF/PROXY protocol preserves what was observed at **the proxy boundary**, not behind upstream NAT unless mappings are logged. Attribution requires correlating **NAT translation logs, DHCP leases, VPN/NAC identities, timestamps, and app sessions**.
 
-Nếu rate limiting dựa IP được áp tại nơi đã NAT cả trăm người dùng thành một địa chỉ, có nguy cơ **chặn nhầm cả nhóm**. Với authenticated API, ưu tiên bổ sung rate limit theo principal/tenant/API key đã xác thực, kết hợp IP khi hợp lý.
+Applying IP-based rate limits behind large NAT gateways risks **blocking entire offices or carrier groups**. For authenticated APIs, prefer rate limits keyed by verified principal/tenant/API key alongside IP where sensible.
 
-## 10. HTTP/1.1, HTTP/2, gRPC, WebSocket, SSE và HTTP/3/QUIC
+## 10. HTTP/1.1, HTTP/2, gRPC, WebSocket, SSE, and HTTP/3/QUIC
 
-### 10.1. Một reverse proxy không tự hiểu mọi protocol
+### 10.1. One Reverse Proxy Does Not Automatically Understand Every Protocol
 
-| Protocol/tình huống | Termination + L7 | Passthrough + L4 | Điểm cần kiểm chứng |
+| Protocol / Scenario | Termination + L7 | Passthrough + L4 | Key checks |
 | --- | --- | --- | --- |
-| HTTP/1.1 HTTPS | Route Host/path/header, WAF và caching | Backend trực tiếp nhận HTTPS | Keep-alive, Host validation, header normalization |
-| HTTP/2 over TLS | Multiplex streams, có thể route per-request khi L7 hiểu H2 | Cả HTTP/2 connection tới một backend | ALPN h2, pseudo-headers, flow control, max streams |
-| gRPC over HTTP/2 | Cần gateway hỗ trợ gRPC/H2 và trailers | Backend xử lý gRPC trực tiếp | gRPC status/trailers, streaming, deadline/timeout, H2 upstream |
-| WebSocket qua HTTP/1.1 | Proxy phải hỗ trợ Upgrade và connection lifetime | Backend xử lý upgrade | Idle timeout, sticky connection và graceful close |
-| Server-Sent Events (SSE) | Có thể proxy HTTP response streaming | Backend tự stream trong TLS | Buffering, timeout, connection drain |
-| HTTP/3 over QUIC | L7 proxy cần hỗ trợ QUIC/HTTP3, có thể chuyển sang H2/H1 upstream | L4 UDP/QUIC LB theo flow/connection ID nếu hỗ trợ | UDP/443, QUIC CID, TLS-in-QUIC, retry/migration |
-| TLS custom TCP protocol | Cần proxy ứng dụng hiểu protocol hoặc TCP mode | Phù hợp với TCP passthrough | Không áp HTTP WAF nếu payload không phải HTTP |
-| Database TLS | Thường không dùng HTTP reverse proxy để xử lý SQL packets | Có thể load balance theo TCP tùy giao thức DB | Authentication, transactions, connection persistence |
-| MQTT over TLS hoặc custom IoT | Nếu có gateway hiểu protocol có thể terminate | L4 passthrough | Client cert, keepalive, stateful sessions, gateway policy |
+| HTTP/1.1 HTTPS | Host/path/header routing, WAF, caching | Backend terminates HTTPS directly | Keep-alive, Host validation, header normalization |
+| HTTP/2 over TLS | Stream multiplexing; per-request routing if L7 speaks H2 | Entire HTTP/2 connection pinned to one backend | ALPN `h2`, pseudo-headers, flow control, max streams |
+| gRPC over HTTP/2 | Gateway must support gRPC/H2 and trailers | Backend handles gRPC directly | gRPC status/trailers, streaming, deadlines/timeouts, H2 upstream |
+| WebSocket over HTTP/1.1 | Proxy must support Upgrade and connection lifetime | Backend handles upgrade | Idle timeout, sticky connection, graceful close |
+| Server-Sent Events (SSE) | Supports streaming HTTP responses | Backend streams inside TLS | Buffering, timeouts, connection drain |
+| HTTP/3 over QUIC | L7 proxy must support QUIC/HTTP/3; may translate to H2/H1 upstream | L4 UDP/QUIC LB by flow/CID if supported | UDP/443, QUIC CID, TLS-in-QUIC, retries/migration |
+| Custom TLS over TCP | Needs protocol-aware app proxy or TCP mode | Well suited to TCP passthrough | Never apply HTTP WAF to non-HTTP payloads |
+| Database TLS | Do not route raw SQL packets through HTTP reverse proxies | TCP load balancing possible depending on DB protocol | Auth, transactions, connection persistence |
+| MQTT over TLS / custom IoT | Terminate only with protocol-aware gateway | L4 passthrough | Client certs, keepalive, stateful sessions, gateway policy |
 
-**gRPC không chỉ là “HTTPS request bình thường”.** Proxy phải giữ đúng semantics HTTP/2, metadata, trailers và stream lifetimes. L4 passthrough tránh HTTP protocol translation tại LB nhưng khả năng cân bằng theo **request** thấp hơn vì routing thường theo **connection**.
+**gRPC is not just "ordinary HTTPS requests."** Proxies must preserve HTTP/2 semantics, metadata, trailers, and stream lifetimes. L4 passthrough avoids HTTP translation at the LB yet offers weaker **per-request** load distribution because routing binds per **connection**.
 
-### 10.2. HTTP/2 connection pooling, coalescing và route fairness
+### 10.2. HTTP/2 Connection Pooling, Coalescing, and Route Fairness
 
-Một HTTP/2 connection có thể chứa **nhiều streams**, dẫn đến:
+A single HTTP/2 connection carries **many concurrent streams**, meaning:
 
-- L4 least-connections có thể coi một client với hàng trăm streams chỉ là **một TCP connection**.
-- L7 proxy có thể cân bằng tải **theo request/stream** ở backend nếu product hỗ trợ và thiết kế đúng.
-- Một long-lived gRPC stream có thể giữ backend lâu, gây **imbalanced load** khi dùng connection hashing.
-- Client connection coalescing có các điều kiện certificate/origin riêng; không mặc định một TLS session thuộc domain A có thể xử lý domain B mà bỏ Host/authority authorization.
+- L4 least-connections sees one client with hundreds of streams as **a single TCP connection**.
+- L7 proxies can balance **per request/stream** across backends if supported and properly configured.
+- A long-lived gRPC stream can pin load onto one backend, creating **imbalanced load** under connection hashing.
+- Client connection coalescing carries strict certificate/origin conditions; never assume a TLS session for domain A can serve domain B without Host/authority authorization.
 
-Đo **active connections và active streams/requests** riêng; không giả định số TCP connections tỷ lệ với tổng số API requests.
+Measure **active connections and active streams/requests** separately; never assume TCP connection counts reflect API request volume.
 
-### 10.3. WebSocket và idle timeouts
+### 10.3. WebSocket and Idle Timeouts
 
-WebSocket có thể duy trì kết nối lâu, làm chiến lược load balancing theo connection trở thành **gắn backend cho cả phiên**. Nếu proxy terminate TLS, nó cần hỗ trợ WebSocket handshake/upgrade hoặc cơ chế phù hợp của HTTP/2/HTTP/3 khi có, giữ đúng **ping/pong, idle timeout và connection draining**.
+WebSockets hold long-lived connections, effectively making connection-level load balancing **session-sticky**. When terminating TLS, proxies must support WebSocket handshakes/upgrades (or HTTP/2/HTTP/3 equivalents) while managing **ping/pong, idle timeouts, and connection draining**.
 
-Đổi chế độ termination sang passthrough mà không test WebSocket có thể làm client thấy certificate khác, route tới backend chưa sẵn sàng hoặc mất thống kê WAF trên handshake. Ngược lại, chuyển passthrough sang L7 proxy có thể làm fail vì **proxy timeout/buffering** nếu backend dùng stream dài.
+Switching from termination to passthrough without testing WebSockets can expose clients to different certificates, unready backends, or lost WAF inspection on handshakes. Switching passthrough to L7 can break long streams due to **proxy timeouts or buffering**.
 
-### 10.4. HTTP/3 và QUIC có đường đi khác TCP
+### 10.4. HTTP/3 and QUIC Take a Different Path from TCP
 
-HTTP/3 chạy trên **QUIC qua UDP**, với TLS 1.3 handshake tích hợp bên trong QUIC CRYPTO frames. Một TCP stream proxy dùng SNI preread **không thể tự cân bằng HTTP/3** trên UDP/443; cần hỗ trợ QUIC/UDP đặc thù.
+HTTP/3 runs over **QUIC over UDP**, embedding TLS 1.3 inside QUIC CRYPTO frames. A TCP proxy using SNI preread **cannot balance HTTP/3** on UDP/443; dedicated QUIC/UDP support is required.
 
-**QUIC connection ID (CID)** có thể hỗ trợ route/connection migration; load balancer phải xử lý chính xác flow và CID theo cơ chế được sản phẩm hỗ trợ. Không thay QUIC routing bằng cách chỉ hash UDP 5-tuple rồi cho rằng mọi client migration đều ổn.
+**QUIC Connection IDs (CIDs)** enable connection migration and routing; load balancers must honor flows and CIDs per platform support. Never assume 5-tuple UDP hashing handles client IP migration smoothly.
 
-Nếu hệ thống phục vụ cả HTTPS/TCP và HTTP/3/UDP, hai policy paths có thể khác nhau:
+When serving both HTTPS/TCP and HTTP/3/UDP, traffic follows two paths:
 
 ~~~text
-Client TCP/443  -> HTTPS HTTP/1.1 hoặc HTTP/2 -> TLS TCP proxy/LB path
-Client UDP/443  -> HTTP/3 QUIC                 -> QUIC-aware LB/path
+Client TCP/443  -> HTTPS HTTP/1.1 or HTTP/2 -> TLS TCP proxy/LB path
+Client UDP/443  -> HTTP/3 QUIC              -> QUIC-aware LB/path
 ~~~
 
-Phải kiểm tra **firewall cả TCP/443 và UDP/443**, WAF/DoS policy tương đương về ý định, observability cả hai đường và chiến lược fallback khi UDP bị chặn. Không được ngầm giả định “port 443” chỉ là TCP.
+Verify **firewalls on both TCP/443 and UDP/443**, equivalent WAF/DoS policies, dual-path observability, and fallback behavior when UDP is blocked. Never assume "port 443" means TCP only.
 
-### 10.5. TLS passthrough cho protocol không phải HTTP
+### 10.5. TLS Passthrough for Non-HTTP Protocols
 
-Một hệ thống xử lý Postgres/TLS, AMQP/TLS, MQTT/TLS hoặc các protocol tùy chỉnh có thể dùng L4 passthrough để backend vẫn tự xác thực và xử lý ứng dụng. Nhưng:
+Systems running Postgres/TLS, AMQP/TLS, MQTT/TLS, or custom binary protocols often use L4 passthrough so backends handle authentication natively. Keep in mind:
 
-- Kết nối lâu dài hoặc transaction stateful cần **drain/affinity** phù hợp.
-- Health check TCP thành công chưa xác minh broker/DB có thể phục vụ nghiệp vụ.
-- Client cert mTLS hoặc SASL/DB auth là kiểm soát riêng.
-- **Database failover và consistency** không thể giải quyết chỉ bằng L4 LB lựa chọn backend ngẫu nhiên.
-- Các thuật toán load balancing trên connection có thể không tính tới pending queries, transaction length hoặc stream load.
+- Long-lived connections and stateful transactions need tailored **draining and affinity**.
+- TCP health checks passing do not prove a broker or DB can process queries.
+- Client mTLS or SASL/DB auth requires separate enforcement.
+- **Database failover and consistency** cannot be solved by an L4 LB picking random backends.
+- Connection-based balancing ignores pending queries, transaction durations, and stream load.
 
-## 11. Cân bằng tải, health check, failover và connection draining
+## 11. Load Balancing, Health Checks, Failover, and Connection Draining
 
-### 11.1. Thuật toán chọn backend không phụ thuộc hoàn toàn vào TLS
+### 11.1. Backend Selection Algorithms Are Largely Independent of TLS
 
-Các thuật toán phổ biến:
+Common algorithms:
 
-| Thuật toán | Đơn vị quyết định | Ưu điểm | Rủi ro / giới hạn |
+| Algorithm | Decision unit | Pros | Risks / limitations |
 | --- | --- | --- | --- |
-| **Round robin** | Mỗi connection hoặc request tùy L4/L7 | Đơn giản khi backend tương đương | Backend chậm/ít tài nguyên vẫn nhận lượng như nhau |
-| **Weighted round robin** | Connection/request theo trọng số | Hỗ trợ backend khác công suất | Weight không tự theo kịp CPU/latency thực |
-| **Least connections** | Số connection đang hoạt động | Hữu ích với connection lifetimes biến thiên | Một HTTP/2 connection có thể chứa nhiều requests |
-| **Least requests / least outstanding** | Request đang xử lý khi proxy L7 có dữ liệu | Tốt hơn khi requests khác thời gian | Không luôn có ở L4; stream dài cần đánh giá riêng |
-| **Source-IP hash** | IP nguồn thấy tại LB | Một dạng affinity có tính xác định | Nhiều client sau NAT cùng IP; thay IP/VPN tạo redistribution |
-| **Consistent hash** | Khóa định danh/routing được chọn | Hạn chế xáo trộn khi backend thay đổi | Không dùng input client-controlled cho vùng nhạy cảm mà không kiểm soát |
-| **Cookie-based persistence** | Cookie do proxy/app quản lý | Giữ session/tenant khi ứng dụng cần | Cookie phải có integrity, lifetime và SameSite/Secure phù hợp |
-| **Random choices / power of two** | Tập backend healthy, số liệu connection/load | Hiệu quả ở một số workload lớn | Phụ thuộc dữ liệu load và implementation |
+| **Round robin** | Each connection or request (L4 vs. L7) | Simple for homogeneous backends | Slow or smaller backends receive equal share |
+| **Weighted round robin** | Connections/requests by weight | Accounts for varying backend capacity | Static weights lag real-time CPU/latency |
+| **Least connections** | Active connections | Helpful for varying connection lifetimes | Single HTTP/2 connection can hold many requests |
+| **Least requests / least outstanding** | Active requests (when L7 proxy tracks them) | Better for variable request durations | Often unavailable at L4; long streams need separate handling |
+| **Source-IP hash** | Client IP seen at LB | Deterministic affinity | Shared NAT collapses users; IP/VPN shifts redistribute |
+| **Consistent hash** | Chosen routing/identity key | Minimizes churn on pool changes | Guard against client-controlled keys causing hot spots |
+| **Cookie-based persistence** | LB/app-managed cookie | Preserves session/tenant affinity | Cookies need integrity, lifetime, and SameSite/Secure flags |
+| **Random / power of two choices** | Healthy pool subset, load stats | Scales well on large pools | Depends on load metrics and implementation |
 
-**Phân phối connection ở L4** không đồng nghĩa **phân phối HTTP request ở L7**. Nếu một gRPC channel chứa 50.000 requests, LB L4 có thể luôn gửi chúng tới một backend trong suốt lifetime của connection.
+**Distributing L4 connections** is not **distributing L7 HTTP requests**. A single gRPC channel carrying 50,000 requests may hit a single backend for the entire life of that L4 TCP connection.
 
-### 11.2. Health check nhiều mức
+### 11.2. Multi-Level Health Checks
 
-| Mức health check | Kiểm tra được | Không chứng minh |
+| Health check level | Verifies | Does NOT prove |
 | --- | --- | --- |
-| **TCP connect** | IP/port nhận kết nối tại thời điểm thử | TLS/certificate hợp lệ, HTTP app hoạt động |
-| **TLS handshake** | Đầu cuối có thể bắt tay TLS theo client test; có thể xác minh certificate nếu cấu hình | API business path, database, authorization |
-| **HTTP health endpoint** | HTTP status/path/content theo policy | Tất cả downstream dependencies hoặc mọi tenant đều khỏe |
-| **Readiness application** | Service sẵn sàng nhận traffic theo định nghĩa của app | Mọi request nghiệp vụ đều thành công |
-| **Synthetic end-to-end** | DNS→TLS→HTTP/API/identity trên đường thực của một client | Mọi vùng địa lý và tình huống traffic |
+| **TCP connect** | IP/port accepts connections | Valid TLS/cert, functioning HTTP app |
+| **TLS handshake** | Endpoint completes TLS handshake; checks cert if configured | API business paths, DB, authorization |
+| **HTTP health endpoint** | HTTP status/path/content per policy | Downstream dependencies or all tenants healthy |
+| **Application readiness** | Service is ready for traffic per app definition | Every business transaction succeeds |
+| **Synthetic end-to-end** | DNS → TLS → HTTP/API/identity on real client path | Every region or edge case |
 
-Với **passthrough**, health check của LB L4 chỉ **mở TCP tới backend** có thể trả “healthy” ngay cả khi certificate backend đã hết hạn hoặc TLS handshake fail với SNI cụ thể. Nếu LB có thể làm **active TLS check** như một client được phép, cần chọn **SNI, ALPN, trust CA và hostname validation** tương ứng; nếu không có, bổ sung synthetic probe từ hệ thống giám sát ngoài LB.
+Under **passthrough**, an L4 LB running only **TCP checks** can report "healthy" even when the backend's TLS certificate has expired or SNI fails. If the LB supports **active TLS checks**, configure matching **SNI, ALPN, CA trust, and hostname validation**; otherwise add external synthetic probes.
 
-Với **bridging**, proxy có thể nhận request HTTPS thành công từ client, nhưng TLS B tới backend bị lỗi. Lỗi có thể biểu hiện như **502 Bad Gateway** hoặc biến thể tùy proxy, không phải một vấn đề certificate của client.
+Under **bridging**, the proxy can accept client HTTPS while Leg-B TLS to the backend fails—often manifesting as **502 Bad Gateway** or proxy-specific errors, unrelated to the client's certificate.
 
-### 11.3. Quản lý readiness và startup
+### 11.3. Readiness and Startup Management
 
-Không nên đưa backend vào pool chỉ vì cổng TCP đã mở; service có thể vẫn đang:
+Do not admit a backend into the pool solely because a TCP port opened; it may still be:
 
-- Nạp key/certificate, CA bundle hoặc cấu hình mTLS.
-- Khởi tạo DB connection pool hoặc cache.
-- Đồng bộ routing/tenant configuration.
-- Đợi workload certificate từ service mesh.
-- Khôi phục state sau restart.
+- Loading keys/certificates, CA bundles, or mTLS configs.
+- Initializing DB connection pools or caches.
+- Syncing routing/tenant metadata.
+- Waiting for a service mesh workload certificate.
+- Recovering state after restart.
 
-Readiness nên kiểm tra **những phụ thuộc thiết yếu để nhận lưu lượng** mà không gây side effects nguy hiểm. Một health endpoint chứa nhiều thao tác nặng hoặc gọi full dependency graph mỗi giây có thể tự tạo sự cố tải. Thiết kế **liveness** và **readiness** với ngữ nghĩa khác nhau.
+Readiness probes should check **essential traffic-serving prerequisites** without dangerous side effects. Probes executing heavy operations or full dependency graphs every second can trigger self-inflicted overload. Keep **liveness** and **readiness** semantically distinct.
 
-### 11.4. Graceful drain và long-lived connections
+### 11.4. Graceful Drain and Long-Lived Connections
 
-Khi loại một backend khỏi pool để deploy hoặc rotate certificate:
+When removing a backend for deployment or certificate rotation:
 
-1. Đánh dấu backend **không nhận connection/request mới** theo cơ chế LB.
-2. Cho những connection/stream đang hoạt động hoàn tất trong giới hạn được chấp thuận.
-3. Đối với HTTP/2/gRPC, có thể dùng cơ chế như **GOAWAY** khi proxy/server hỗ trợ để client chuyển dần stream mới.
-4. Đối với WebSocket hoặc custom TCP, phải có policy timeout, client reconnect/backoff và state recovery.
-5. Sau drain, xác nhận backend không còn phiên cần thiết rồi mới shutdown/rotate.
+1. Mark the backend **ineligible for new connections/requests** via the LB.
+2. Let existing connections/streams finish within an approved deadline.
+3. For HTTP/2/gRPC, emit **GOAWAY** where supported so clients migrate new streams smoothly.
+4. For WebSocket or custom TCP, enforce idle/max lifetimes, client reconnect backoff, and state recovery.
+5. Shut down or rotate only after draining confirms critical sessions have closed.
 
-Một L4 passthrough LB không thể đọc HTTP/2 stream metadata để biết request nào còn đang xử lý; nó thường chỉ biết **connection state**. Vì vậy drain một TCP connection giữ nhiều gRPC streams có thể lâu hơn so với L7 proxy hiểu ứng dụng.
+An L4 passthrough LB cannot read HTTP/2 stream frames to know which requests remain active; it tracks only **TCP connection state**. Draining a multiplexed gRPC connection can therefore take longer than on an application-aware L7 proxy.
 
-### 11.5. Affinity, sticky sessions và login state
+### 11.5. Affinity, Sticky Sessions, and Login State
 
-Nếu ứng dụng yêu cầu mọi request của một user vào cùng backend vì state chỉ nằm trong RAM, source-IP hash hoặc sticky cookie có thể giảm lỗi tạm thời. Tuy nhiên:
+If an app holds session state in node RAM, source-IP hashing or sticky cookies can reduce short-term errors, but note:
 
-- Affinity **không thay database/session store bền vững** nếu cần HA thực sự.
-- Cookie affinity khác với **HTTP session cookie đăng nhập** và **TLS session ticket**.
-- Client mobile/VPN/CGNAT có thể đổi IP hoặc nhiều người cùng IP; source-IP hash không đại diện user.
-- Một backend bị lỗi cần failover; affinity không được giữ client mãi ở backend down.
-- Trong passthrough, backend trực tiếp xử lý TLS và cookie HTTP; L4 LB không thể dựa vào cookie nằm trong HTTPS ciphertext để route.
+- Affinity **does not replace durable databases/session stores** for true HA.
+- Affinity cookies differ from **HTTP login session cookies** and **TLS session tickets**.
+- Mobile/VPN/CGNAT clients change IPs or share IPs; source-IP hashing does not identify users.
+- Failed backends must fail over; affinity must never pin clients to dead nodes.
+- Under passthrough, backends handle TLS and HTTP cookies directly; L4 LBs cannot route on cookies encrypted inside HTTPS.
 
-### 11.6. TLS session resumption qua nhiều backend
+### 11.6. TLS Session Resumption Across Multiple Backends
 
-Trong termination ở edge, resumption giữa client và edge phụ thuộc trạng thái/ticket keys **của edge**. Với passthrough, **backend** phát ticket; khi L4 LB chuyển client sang backend khác không chia sẻ resumption state, client có thể phải full handshake.
+With edge termination, resumption between client and edge depends on **edge** state/ticket keys. With passthrough, **backends** issue tickets; if an L4 LB shifts a client to a backend lacking shared resumption state, the client falls back to a full handshake.
 
-Với bridging, có **hai cơ chế nối phiên độc lập**. Nếu node A edge có ticket TLS A còn proxy → backend B tạo TLS B mới, tỷ lệ resumption hai chặng có thể khác nhau.
+With bridging, **two independent resumption mechanisms** exist. If edge node A holds TLS A tickets while proxy → backend B opens fresh TLS B connections, resumption rates differ per leg.
 
-Không chia sẻ ticket keys rộng vô hạn chỉ để làm dashboard “resumption hit 100%”. Cần bảo vệ **key scope, lifetime, rotation, failover và cách fallback full handshake**; đặc biệt với mTLS và nhiều tenant.
+Never share ticket keys indiscriminately across environments or tenants just to show "100% resumption hit rate." Protect **key scope, lifetime, rotation, failover, and full-handshake fallback**, especially with mTLS and multi-tenancy.
 
-### 11.7. Đường trả lời và stateful firewall
+### 11.7. Return Paths and Stateful Firewalls
 
-Một thiết kế LB có thể sử dụng **SNAT**, **DSR (Direct Server Return)**, TProxy hoặc các cách chuyển tiếp khác. Nếu traffic yêu cầu quay lại cùng điểm stateful firewall/NAT mà đường phản hồi đi nơi khác, có thể xảy ra timeout dù health check ở một số vị trí thành công.
+LBs may use **SNAT**, **DSR (Direct Server Return)**, TProxy, or other forwarding modes. If traffic must traverse a stateful firewall/NAT symmetrically and the return path diverges, connections time out even when health checks pass.
 
-Khi triển khai:
+When deploying:
 
-- Vẽ route từ client tới VIP, từ LB tới backend và từ backend trả về.
-- Ghi chú mọi IP/port được NAT và điểm thấy source IP thật.
-- Đảm bảo firewall/ACL cho phép đường cần thiết mà **không mở quá rộng**.
-- Với DSR/source-IP preservation, kiểm tra network routing, ARP/ND, VIP ownership và tính bất đối xứng theo sản phẩm.
-- Giám sát connection resets, retransmissions, SYN backlog, ephemeral port exhaustion và conntrack state.
+- Map paths from client to VIP, LB to backend, and backend return.
+- Note every NATed IP/port and where true source IP is visible.
+- Restrict firewall/ACL rules to necessary paths without **opening overly broad rules**.
+- For DSR/source-IP preservation, verify routing, ARP/ND, VIP ownership, and intentional asymmetry per platform.
+- Monitor connection resets, retransmissions, SYN backlogs, ephemeral port exhaustion, and conntrack state.
 
-**TLS handshake fail có thể là triệu chứng của network path**, không phải luôn do certificate. Ví dụ backend nhận ClientHello nhưng server response không về vì route asymmetry, trong khi công cụ hiển thị “SSL handshake timeout”.
+**TLS handshake failures can stem from network paths**, not just certificates—for example, when a backend receives ClientHello and its reply is dropped by asymmetric routing, surfacing on clients as "SSL handshake timeout."
 
-## 12. PKI, chứng chỉ, private keys và vòng đời cấu hình
+## 12. PKI, Certificates, Private Keys, and Configuration Lifecycle
 
-### 12.1. Bản đồ chứng chỉ theo endpoint
+### 12.1. Certificate Map by Endpoint
 
-| Mô hình | Certificate client-facing | Certificate nội bộ | Private key cần ở đâu? |
+| Model | Client-facing certificate | Internal certificate | Where must private keys reside? |
 | --- | --- | --- | --- |
-| Termination + HTTP | api.example.test tại edge | Không có TLS phía backend | Edge hoặc key service của edge |
-| Bridging | api.example.test tại edge | orders.internal.example.test tại backend | Edge giữ key A; backend giữ key B; proxy có thể giữ client cert cho mTLS B |
-| Passthrough | api.example.test tại từng backend TLS | Có thể có downstream TLS tiếp sau backend ingress | Backend (hoặc TLS service của backend), không phải L4 LB |
-| Multi-tenant virtual host | Cert/SAN theo tenant/host phục vụ | Cert service-specific theo tầng | Tách key scope, IAM và rotation |
+| Termination + HTTP | `api.example.test` at edge | None on backend leg | Edge or edge key service |
+| Bridging | `api.example.test` at edge | `orders.internal.example.test` at backend | Edge holds key A; backend holds key B; proxy may hold mTLS-B client key |
+| Passthrough | `api.example.test` on each TLS backend | Optional downstream TLS behind backend ingress | Backend (or backend TLS service), never L4 LB |
+| Multi-tenant virtual host | Per-tenant/host cert/SAN | Per-layer service cert | Isolated key scopes, IAM, and rotation |
 
-Đây là những vị trí **logic**; thực tế HSM, hardware accelerator hoặc managed certificate service có thể giữ private key không xuất ra file. Quan trọng là **những identity/nhóm vận hành nào có quyền sử dụng khóa**, không phải chỉ file nằm ở thư mục nào.
+These represent **logical ownership**; in practice, HSMs, hardware accelerators, or managed certificate services hold private keys without exporting files. What matters is **which identities/teams can use the keys**, not merely directory paths.
 
-### 12.2. Kiểm tra certificate đúng
+### 12.2. Proper Certificate Validation
 
-Khi client xác thực server hoặc proxy xác thực backend, cần kiểm tra:
+Whenever a client verifies a server or a proxy verifies a backend, check:
 
-1. Certificate chain dẫn đến CA/trust anchor được phép.
-2. Thời gian hiệu lực certificate và đồng hồ máy.
-3. Hostname/identity nằm trong SAN phù hợp; không chỉ nhìn Common Name tùy tiện.
-4. Mục đích sử dụng/chính sách xác thực phù hợp (serverAuth/clientAuth khi có).
-5. Signature algorithms, key sizes và TLS versions theo baseline bảo mật.
-6. Revocation policy theo khả năng và yêu cầu tổ chức, gồm OCSP/CRL hoặc cơ chế kiểm soát khác phù hợp.
-7. Trust store/CA bundle được cập nhật và phân phối đồng bộ trong cluster.
+1. Certificate chain leads to an approved CA/trust anchor.
+2. Certificate validity window and synchronized system clocks.
+3. Hostname/identity matches an appropriate SAN; never rely arbitrarily on Common Name alone.
+4. Key usage / extended key usage policies match (`serverAuth`/`clientAuth` as applicable).
+5. Signature algorithms, key sizes, and TLS versions meet security baselines.
+6. Revocation controls per platform and policy (OCSP/CRL or alternative mechanisms).
+7. Trust stores / CA bundles stay updated and synchronized across clusters.
 
-**Không dùng insecure skip verify / verify none trong production** để chữa lỗi certificate khi bridging. Hãy điều chỉnh **CA, SAN/SNI, DNS và lifecycle** theo thiết kế đúng. Nếu backend certificate thiếu SAN hợp lệ, cấp đúng certificate thay vì chấp nhận một peer chưa xác thực.
+**Never use `insecure skip verify` / `verify none` in production** to silence bridging certificate errors. Fix the **CA, SAN/SNI, DNS, and lifecycle** properly. If a backend lacks a valid SAN, issue a proper certificate rather than accepting an unverified peer.
 
-### 12.3. Rotation không gây downtime
+### 12.3. Zero-Downtime Rotation
 
-Một quy trình phổ biến:
+A standard workflow:
 
-1. Kiểm kê certificate sắp hết hạn và nơi được dùng, kể cả **edge, origin, mTLS proxy và service mesh**.
-2. Cấp certificate/key mới và lưu qua secret manager/managed service được phép.
-3. Bảo đảm trust roots phù hợp đã được phân phối **trước** khi chuyển certificate nếu thay CA.
-4. Nạp cấu hình mới bằng hot reload/graceful deployment theo sản phẩm, kiểm soát quyền file/secret.
-5. Kiểm tra **full TLS handshake** và certificate chain tại từng hostname/SNI/ALPN, không chỉ dựa vào resumed session cũ.
-6. Kiểm tra kết nối proxy→backend **từ đúng node**, gồm backend name verification và client mTLS khi có.
-7. Theo dõi handshake failures, 5xx, p95, active connections và cert expiry.
-8. Loại bỏ key/cert cũ sau thời gian phù hợp, ghi audit và đảm bảo rollback có kiểm soát.
+1. Inventory expiring certificates and every consumer, including **edges, origins, mTLS proxies, and service meshes**.
+2. Issue new certificates/keys and store them via an approved secret manager/managed service.
+3. Distribute updated trust roots **before** switching certificates if the CA changes.
+4. Apply via hot reload / graceful deployment with strict file/secret permissions.
+5. Verify a **fresh full TLS handshake** and chain for every hostname/SNI/ALPN—do not rely on resumed sessions.
+6. Test proxy → backend connections **from the actual proxy nodes**, checking backend name validation and client mTLS if enabled.
+7. Monitor handshake failures, 5xx, p95, active connections, and certificate expiry.
+8. Retire old certs/keys after the grace window, keeping audit logs and controlled rollback options.
 
-**Session resumption có thể không gửi certificate mới trong lần resumed handshake.** Một probe dùng session ticket cũ **không đủ để xác nhận certificate vừa triển khai**. Để kiểm tra rotation, dùng fresh full handshake với SNI đúng và xác minh chain thực.
+**Session resumption may skip resending the server certificate.** A probe reusing an old session ticket **does not prove the new certificate is active**. Always force a fresh full handshake with the expected SNI and verify the live chain.
 
-### 12.4. Rủi ro chia sẻ key giữa môi trường
+### 12.4. Risks of Sharing Keys Across Environments
 
-Một wildcard certificate có thể được dùng ở nhiều subdomain theo chính sách, nhưng **cùng certificate/key** trên production, staging và dịch vụ nhà thầu làm **mở rộng blast radius nếu private key bị lộ**. Tương tự, TLS ticket keys chia sẻ giữa nhiều edge clusters/tenants cần được review.
+A wildcard certificate may legitimately span subdomains under policy, yet sharing **one certificate/key** across production, staging, and contractor services **expands blast radius if the key leaks**. Similarly, review TLS ticket keys shared across multiple edge clusters or tenants.
 
-Nếu các tenant có yêu cầu cách ly cao:
+For strong tenant isolation:
 
-- Cân nhắc certificate/keys riêng cho từng tenant/hostname.
-- Tách secret store/IAM/RBAC và deployment pipeline.
-- Phân biệt quyền đọc certificate public với quyền sử dụng private key.
-- Không cho một worker staging nạp key production chỉ vì chung LB.
-- Audit những nơi có thể export secret, thời gian và người/identity thực hiện.
+- Prefer separate certificates/keys per tenant or hostname.
+- Isolate secret stores, IAM/RBAC, and deployment pipelines.
+- Separate permission to read public certificates from permission to use private keys.
+- Never allow staging workers to load production keys merely because they share an LB.
+- Audit secret exports/accesses, timestamps, and principals.
 
-### 12.5. Cơ chế mã hóa và protocol policy
+### 12.5. Cryptographic and Protocol Baseline
 
-Đặt baseline:
+Establish clear baselines:
 
-- Ưu tiên **TLS 1.3** ở những endpoint/client hỗ trợ; chỉ giữ **TLS 1.2** nếu yêu cầu tương thích được chấp thuận và dùng bộ mã mạnh.
-- Vô hiệu **TLS 1.0/1.1** và cipher/kex lỗi thời theo baseline tổ chức.
-- Ưu tiên forward secrecy, groups/ciphers được phép, quản lý ticket lifetime và resumption phù hợp.
-- Giới hạn **ALPN protocols** theo nhu cầu, ví dụ HTTP/2/gRPC và HTTP/1.1.
-- Kiểm tra HTTPS redirect, **HSTS** và certificate hostname ở client-facing edge.
-- Khi TLS B dùng PKI nội bộ, **trust store/CA** phải được bảo vệ, không dùng “tin mọi self-signed”.
+- Prefer **TLS 1.3** where supported; retain **TLS 1.2** only with approved compatibility requirements and strong cipher suites.
+- Disable **TLS 1.0/1.1** and weak ciphers/key exchanges per organizational standards.
+- Require forward secrecy, approved groups/ciphers, and bounded ticket lifetimes/resumption.
+- Restrict **ALPN protocols** to required sets (e.g., HTTP/2, gRPC, HTTP/1.1).
+- Validate HTTPS redirects, **HSTS**, and certificate hostnames at client-facing edges.
+- When TLS B uses internal PKI, protect the **trust store/CA** rather than trusting arbitrary self-signed certs.
 
-**TLS version và cipher policy có thể khác giữa hai hops bridging**, nhưng sự khác biệt phải được chủ động đánh giá, không để một hop yếu trở thành đường bị bỏ quên.
+**TLS versions and ciphers may differ between the two bridging hops**, but any divergence must be intentionally reviewed so neither leg becomes a neglected weak link.
 
-### 12.6. Sự cố lộ private key
+### 12.6. Private Key Compromise Incident
 
-Khi nghi certificate private key bị lộ:
+When private key compromise is suspected:
 
-1. Xác định những **hostnames, endpoints, nodes, regions, tenants** sử dụng key.
-2. Thu hồi/rotate certificate theo quy trình PKI và xử lý secret compromise.
-3. Kiểm tra **ticket keys, TLS session resumption state và client/server auth** bị ảnh hưởng nếu có.
-4. Không cho traffic đi qua endpoint với key nghi lộ chỉ vì rollback khó.
-5. Kiểm tra từng TLS hop, certificate mới và application authorization.
-6. Điều tra log truy cập secret/key, cấu hình export và khả năng bị lộ payload.
+1. Identify all **hostnames, endpoints, nodes, regions, and tenants** using the key.
+2. Revoke and rotate the certificate under PKI and secret-compromise procedures.
+3. Rotate affected **ticket keys, TLS session resumption state, and client/server auth** if impacted.
+4. Never keep traffic flowing on a suspected compromised key just because rollback is inconvenient.
+5. Re-verify every TLS hop, new certificates, and application authorization.
+6. Audit secret access logs, export paths, and potential payload exposure.
 
-Không khẳng định **mọi traffic TLS trong quá khứ đều giải mã được** khi key lộ: tác động phụ thuộc phiên bản, trao đổi khóa, forward secrecy, ticket key/state và dữ liệu thu thập. Cần đánh giá theo chứng cứ và thuật toán đang dùng.
+Never claim **all past TLS traffic can be decrypted** upon key theft: actual impact depends on TLS version, key exchange (forward secrecy), ticket keys/state, and captured data. Assess strictly from evidence and negotiated algorithms.
 
-## 13. WAF, IDS/IPS, firewall và các ranh giới tin cậy
+## 13. WAF, IDS/IPS, Firewalls, and Trust Boundaries
 
-### 13.1. WAF chỉ xử lý được những gì nó thấy
+### 13.1. A WAF Can Only Inspect What It Can See
 
-Một **Web Application Firewall (WAF)** áp chính sách HTTP tại điểm xử lý request. Khi TLS terminate trước WAF hoặc tại WAF, nó có thể kiểm tra:
+A **Web Application Firewall (WAF)** enforces HTTP policies at the inspection point. When TLS terminates before or at the WAF, it can inspect:
 
-- HTTP method, path, query, headers, body theo hỗ trợ.
-- Signatures và patterns của SQL injection/XSS hoặc hành vi đáng ngờ.
-- API schema/JSON validation khi cấu hình, rate limits và bot rules.
-- Session/identity context được các hệ thống tin cậy cung cấp.
+- HTTP method, path, query, headers, and body per capabilities.
+- SQLi/XSS signatures, patterns, and suspicious behavior.
+- API schema/JSON validation where configured, rate limits, and bot rules.
+- Trusted session/identity context.
 
-Nếu TLS **passthrough xuyên qua vị trí WAF** mà không có thành phần giải mã phù hợp, WAF ở vị trí đó **không đọc được HTTP payload**. Có thể đặt WAF **tại backend ingress sau khi TLS được terminate**, nhưng đó là **điểm thực thi khác**, cần đánh giá latency/coverage và quyền quản trị tương ứng.
+If TLS **passes through the WAF** without decryption, the WAF at that point **cannot inspect HTTP payloads**. You may place a WAF at an **internal backend ingress after TLS termination**, which represents a **different enforcement point** with distinct latency, coverage, and management properties.
 
-**WAF không bảo đảm chặn mọi hành vi nguy hiểm**, nhất là lỗi authorization nghiệp vụ, IDOR/BOLA, SSRF tại backend, logic giao dịch hoặc traffic không đi qua WAF. Phải giữ authn/authz, input validation và controls ở ứng dụng.
+**A WAF does not catch everything**, especially business authorization flaws, IDOR/BOLA, backend SSRF, transaction logic bugs, or bypass traffic. Maintain app-level authn/authz, input validation, and security controls.
 
-### 13.2. Firewall và IDS/IPS bên ngoài TLS
+### 13.2. Firewalls and IDS/IPS Outside TLS
 
-Trong passthrough, thiết bị mạng vẫn có thể kiểm soát **IP, port, connection rate, traffic volume và TLS metadata quan sát được**. NIDS/IPS có thể dùng thông tin flow, TLS handshake fingerprints và anomaly detection theo sản phẩm, nhưng không kiểm tra plaintext HTTP không được giải mã.
+Under passthrough, network devices can still control **IPs, ports, connection rates, volume, and visible TLS metadata**. NIDS/IPS can evaluate flows, TLS handshake fingerprints, and anomalies per product, without inspecting undecrypted plaintext HTTP.
 
-Trong termination, edge có thể tạo **HTTP/WAF logs** đầy đủ hơn; tuy nhiên sensor nằm trên đoạn **client→edge** vẫn thường thấy **ciphertext**, còn sensor ở đoạn **edge→backend HTTP** có thể thấy plaintext nếu nó được đặt ở vùng cho phép. Nếu có TLS bridging, sensor mạng phía sau edge cũng thấy ciphertext trừ khi có log/visibility từ endpoint.
+Under termination, edges produce richer **HTTP/WAF logs**; sensors on **client→edge** still see **ciphertext**, while sensors on **edge→backend HTTP** see plaintext if placed inside an authorized zone. Under TLS bridging, network sensors behind the edge also see ciphertext unless endpoint logging/visibility is collected.
 
-Do đó, để xây dựng **IDS/IPS + SIEM correlation**, cần biết **sensor nằm trước hay sau TLS termination**, tuyến traffic nào bị bypass và việc đặt sensor có phù hợp quyền riêng tư/compliance không.
+Therefore, **IDS/IPS + SIEM correlation** requires knowing **whether each sensor sits before or after TLS termination**, which paths bypass sensors, and whether sensor placement complies with privacy/compliance rules.
 
-### 13.3. Bảo vệ origin khỏi truy cập bỏ qua edge
+### 13.3. Protecting Origins from Edge-Bypass Access
 
-Một kiến trúc không an toàn thường gặp:
+A common insecure architecture:
 
 ~~~text
-Client Internet -> CDN/WAF -> origin API
-                   (có WAF)
+Internet Client -> CDN/WAF -> origin API
+                   (WAF enforced)
 
-Client Internet ------------> origin API public IP
-                   (bypass WAF)
+Internet Client ------------> origin API public IP
+                   (WAF bypassed)
 ~~~
 
-Nếu origin có IP public/cổng mở và chỉ dựa vào HTTP header “đây là request qua CDN”, một client có thể thử kết nối trực tiếp, gửi header giống CDN và tránh WAF. Phòng vệ:
+If an origin exposes a public IP/port and relies solely on an HTTP header claiming "came through CDN," callers can connect directly, forge that header, and bypass the WAF. Defenses:
 
-1. Giới hạn network reachability tới origin bằng **firewall/security groups/ACL/private link** theo khả năng.
-2. Xác thực **identity của edge/proxy** ở hop tới origin, ví dụ mTLS hoặc cơ chế được nhà cung cấp hỗ trợ.
-3. Không tin **X-Forwarded-For/Host/Proto hoặc client-cert header** từ nguồn chưa xác thực.
-4. Đặt backend authorization độc lập ngay cả khi route đi qua WAF.
-5. Theo dõi **direct-origin attempts** và thay đổi DNS/route/network policies.
+1. Restrict origin network reachability via **firewalls/security groups/ACLs/private links** where possible.
+2. Authenticate **edge/proxy identity** on the origin hop (e.g., mTLS or provider-supported mechanisms).
+3. Never trust **X-Forwarded-For/Host/Proto or client-cert headers** from unauthenticated sources.
+4. Enforce independent backend authorization even for traffic arriving through the WAF.
+5. Monitor **direct-origin attempts** and changes to DNS, routes, or network policies.
 
-Một allowlist theo IP CDN chỉ hiệu quả khi **danh sách IP và tính chất origin access** được quản lý đúng; nếu dải IP dùng chung cho nhiều khách hàng, cần **xác thực bổ sung** theo mô hình nhà cung cấp.
+CDN-IP allowlists work only if **IP lists and shared-infrastructure risks** are managed; if CDN IPs are shared across tenants, enforce **additional authentication** per provider guidance.
 
-### 13.4. Host confusion, SSRF và request smuggling
+### 13.4. Host Confusion, SSRF, and Request Smuggling
 
-Khi L7 proxy terminate TLS và chuyển HTTP tới backend, nó có thể tạo ra lỗ hổng nếu **proxy và backend diễn giải HTTP không nhất quán**:
+When an L7 proxy terminates TLS and forwards HTTP to backends, vulnerabilities arise if **proxy and backend parse HTTP inconsistently**:
 
-- **Host-header injection:** dùng Host/authority do client cung cấp để tạo redirect, reset link hoặc chọn tenant mà không allowlist.
-- **HTTP request smuggling/desync:** các hop không thống nhất ranh giới request, Content-Length/Transfer-Encoding hoặc HTTP/2→HTTP/1.1 translation.
-- **SSRF qua proxy route:** client điều khiển upstream URL hoặc internal host mà proxy chấp nhận làm đích.
-- **Forwarded header spoof:** backend tin IP/identity/scheme do client tự khai.
-- **Path normalization mismatch:** proxy và backend chuẩn hóa percent-encoding, dot segments, duplicate slashes khác nhau.
-- **Cache poisoning:** cache key không bao gồm đúng Host/headers/identity hoặc cache dữ liệu riêng tư.
+- **Host-header injection:** building redirects, reset links, or tenant selection from unvalidated client-sent Host/authority.
+- **HTTP request smuggling/desync:** hops disagreeing on request boundaries, `Content-Length`/`Transfer-Encoding`, or HTTP/2→HTTP/1.1 translation.
+- **SSRF via proxy routing:** clients controlling upstream URLs or internal destinations accepted by the proxy.
+- **Forwarded header spoofing:** backends trusting client-forged IP/identity/scheme headers.
+- **Path normalization mismatch:** differing handling of percent-encoding, dot segments, or repeated slashes.
+- **Cache poisoning:** cache keys omitting Host/headers/identity or caching private data.
 
-**Kiểm soát theo thiết kế**: allowlist backend origins/vhosts, chuẩn hóa HTTP nhất quán, giới hạn header/body, tránh dynamic upstream từ input chưa xác thực, dùng trusted forwarding metadata và kiểm thử các tình huống mâu thuẫn protocol bằng môi trường được cấp quyền.
+**Design controls:** allowlist backend origins/vhosts, normalize HTTP consistently, cap headers/bodies, prohibit dynamic upstreams from untrusted input, rely on trusted forwarding metadata, and test protocol edge cases in authorized labs.
 
-### 13.5. DDoS và hiệu năng TLS handshake
+### 13.5. DDoS and TLS Handshake Performance
 
-TLS termination phải xử lý **CPU cho handshake, certificate operations, connection state, request parsing và WAF rules**. Những đợt kết nối mới lớn có thể gây quá tải dù mỗi client chưa gửi request HTTP.
+TLS termination consumes **CPU for handshakes, certificate operations, connection state, HTTP parsing, and WAF rules**. Connection floods can exhaust resources before clients send complete HTTP requests.
 
-Biện pháp tùy nền tảng:
+Platform controls include:
 
-- Edge capacity, connection admission/rate limiting và SYN protection ở tầng phù hợp.
-- TLS 1.3, session resumption được quản lý an toàn, keep-alive/HTTP/2 pooling.
-- WAF/API rate limits theo route/identity đã xác thực sau termination.
-- L4 controls trước TLS cho transport-level flood.
-- Backpressure, max connections, queues và thời gian chờ phù hợp.
-- Monitoring **full/resumed handshakes, handshake failures, TCP resets, CPU, p95/p99**.
+- Edge capacity, connection admission/rate limiting, and SYN protection at the right layer.
+- TLS 1.3, properly scoped session resumption, and keep-alive/HTTP/2 pooling.
+- WAF/API rate limits keyed by route and verified identity post-termination.
+- L4 controls ahead of TLS for transport floods.
+- Backpressure, max connections, bounded queues, and sensible timeouts.
+- Monitoring **full/resumed handshakes, handshake failures, TCP resets, CPU, and p95/p99**.
 
-**Không bật 0-RTT đại trà để chống DDoS**: early data vẫn cần xử lý và có replay risk; nó không thay connection admission controls.
+**Never enable 0-RTT globally as a DDoS mitigation**: early data adds replay risk and still requires processing without replacing admission controls.
 
-### 13.6. Mạng nội bộ và phân đoạn
+### 13.6. Internal Networks and Segmentation
 
-Backend dùng IP private không có nghĩa mọi workload trong VPC đều được phép truy cập. Thiết kế:
+A private-IP backend does not mean every workload in the VPC should reach it. Architecture:
 
 ~~~text
 Internet client
    |
-Edge WAF/VIP: only TCP/443 (và UDP/443 nếu hỗ trợ HTTP/3)
+Edge WAF/VIP: only TCP/443 (and UDP/443 if HTTP/3 supported)
    |
-Edge -> API backends: chỉ port TLS/HTTP được duyệt
+Edge -> API backends: approved TLS/HTTP ports only
    |
-API -> Database: chỉ identity/port/flow cần thiết
+API -> Database: required identity/port/flow only
    |
-Management network: admin APIs, TLS secrets, logging riêng
+Management network: admin APIs, TLS secrets, isolated logging
 ~~~
 
-Các hệ thống phải có **security group/firewall/NetworkPolicy, identity/authorization và audit** phù hợp. Nếu passthrough, backend tự bảo vệ HTTP và peer TLS; nếu bridging, proxy phải chứng thực backend; nếu offloading plaintext, rủi ro truy cập network/host phải được chấp nhận rõ.
+Enforce **security groups/firewalls/NetworkPolicies, identity/authorization, and auditing**. Under passthrough, backends defend HTTP and peer TLS directly; under bridging, proxies authenticate backends; under plaintext offloading, network/host exposure risks must be explicitly accepted.
 
-## 14. Triển khai trên cloud, Kubernetes và service mesh
+## 14. Cloud, Kubernetes, and Service Mesh Deployments
 
-### 14.1. Phân biệt lớp dịch vụ thay vì dựa vào tên sản phẩm
+### 14.1. Classify Service Layers Rather Than Relying on Product Names
 
-Trong các nền tảng cloud, các tên như **application load balancer, network load balancer, application gateway, ingress proxy, edge front door** gợi ý về tính năng, nhưng **không đủ để suy chế độ TLS thực tế**. Một network LB có thể có TLS listener hoặc chỉ TCP passthrough tùy nhà cung cấp và loại target. Một application LB thường hỗ trợ HTTPS termination và HTTP-aware routing, nhưng khả năng TLS re-encryption, mTLS và HTTP/3 lại khác nhau.
+Cloud names such as **application load balancer, network load balancer, application gateway, ingress proxy, or edge front door** suggest capabilities, yet **do not tell you the active TLS mode**. Depending on provider and target type, a network LB may offer a TLS listener or pure TCP passthrough; application LBs commonly terminate HTTPS and route HTTP, while re-encryption, mTLS, and HTTP/3 support vary.
 
-| Nhóm dịch vụ | Mô hình có thể gặp | Điểm bắt buộc phải xác minh |
+| Service category | Possible models | Must verify |
 | --- | --- | --- |
-| Cloud **L7 application LB** | Client TLS termination, HTTP routing, có thể HTTPS target | Có verify backend certificate/SAN không? Có mTLS/HTTP2/gRPC/QUIC không? |
-| Cloud **L4 network LB** | TCP/UDP passthrough, NAT/DSR hoặc TLS listener tùy dịch vụ | TLS thật sự kết thúc ở LB hay target? Source-IP preservation và PROXY protocol? |
-| CDN / managed WAF | Client TLS termination, L7 WAF, TLS tới origin | Origin network restrictions, origin certificate/mTLS, key scope và logging |
-| Managed API gateway | TLS termination, authn/authz và API routing | Backend TLS, request/header normalization, quotas và identity propagation |
-| Kubernetes Ingress Controller | HTTP(S) reverse proxy, TLS termination ở ingress phổ biến | TLS Secret/reference, IngressClass/controller behavior, upstream scheme |
-| Kubernetes Service type LoadBalancer | L4 network exposure theo cloud integration | Không mặc định Kubernetes Service tự kết thúc TLS |
-| Kubernetes Gateway API implementation | Gateway/listeners/HTTPRoute hoặc TLSRoute theo hỗ trợ | TLS mode, certificates, route attachment, feature support của controller |
-| Service mesh gateway/sidecar | TLS termination, mTLS origination hoặc passthrough theo mesh | Sidecar identity, trust domain, certificate rotation, authorization |
+| Cloud **L7 application LB** | Client TLS termination, HTTP routing, optional HTTPS targets | Does it verify backend cert/SAN? Support mTLS/HTTP2/gRPC/QUIC? |
+| Cloud **L4 network LB** | TCP/UDP passthrough, NAT/DSR, or TLS listener | Does TLS really end at LB or target? Source-IP preservation & PROXY protocol? |
+| CDN / managed WAF | Client TLS termination, L7 WAF, TLS to origin | Origin network locks, origin cert/mTLS, key scope, logging |
+| Managed API gateway | TLS termination, authn/authz, API routing | Backend TLS, request/header normalization, quotas, identity propagation |
+| Kubernetes Ingress Controller | HTTP(S) reverse proxy, typically edge TLS termination | TLS Secret/refs, IngressClass/controller behavior, upstream scheme |
+| Kubernetes Service `LoadBalancer` | L4 network exposure via cloud integration | Do not assume K8s Service terminates TLS by itself |
+| Kubernetes Gateway API implementation | Gateway/listeners/HTTPRoute or TLSRoute as supported | TLS mode, certificates, route attachment, controller feature parity |
+| Service mesh gateway/sidecar | TLS termination, mTLS origination, or mesh passthrough | Sidecar identity, trust domain, cert rotation, authorization |
 
-**Ví dụ khái niệm:** ở AWS có các loại Application Load Balancer và Network Load Balancer với đặc tính khác nhau; ở Azure có Application Gateway/Front Door và Load Balancer; ở Google Cloud có nhiều loại application/network load balancers. Không sao chép cấu hình từ một loại vào loại khác chỉ vì đều là “load balancer”. Phiên bản, vùng, listener, target group và kiểu backend phải được kiểm tra theo môi trường vận hành.
+**Conceptual examples:** AWS offers Application Load Balancers and Network Load Balancers with distinct behaviors; Azure offers Application Gateway/Front Door and Load Balancer; Google Cloud offers multiple application and network load balancers. Never copy settings across types just because they are called "load balancers." Verify version, region, listeners, target groups, and backend types in your live environment.
 
-### 14.2. Kubernetes Ingress và TLS Secret
+### 14.2. Kubernetes Ingress and TLS Secrets
 
-Một cấu hình Kubernetes Ingress điển hình cho HTTPS termination có thể khai báo:
+A typical Kubernetes Ingress manifest for HTTPS termination looks like:
 
 ~~~yaml
-# CẤU TRÚC MINH HỌA, không phải manifest được phép triển khai ngay.
+# ILLUSTRATIVE STRUCTURE ONLY — not a deploy-ready production manifest.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -943,85 +943,85 @@ spec:
                   number: 8080
 ~~~
 
-**Ý nghĩa:** trong nhiều Ingress controllers, controller đọc certificate/key từ Secret phù hợp, terminate TLS và chuyển HTTP tới Service port 8080. Nhưng **Ingress API không tự bảo đảm mTLS, upstream HTTPS verification hay mọi security headers**; chúng phụ thuộc **IngressClass, controller implementation và policy**.
+**Meaning:** in many Ingress controllers, the controller loads the certificate/key from the referenced Secret, terminates TLS, and forwards HTTP to Service port 8080. However, the **Ingress API does not inherently guarantee mTLS, upstream HTTPS verification, or security headers**; those depend on the **IngressClass, controller implementation, and annotations/policies**.
 
-Đặc biệt:
+Specifically:
 
-- Secret chứa private key phải được bảo vệ bằng **Kubernetes RBAC, encryption at rest theo nền tảng, namespace controls và secret management**; tránh copy vào Git.
-- Một namespace hoặc service account không nên tự được phép đọc Secret TLS production của namespace/tenant khác.
-- Nếu muốn **TLS tới pod/backend**, cần cấu hình **HTTPS upstream/mTLS** theo controller hoặc Gateway/mesh hỗ trợ; không suy từ việc khai báo TLS cho ingress.
-- Cấu hình **passthrough** không phải tính năng được bảo đảm bởi mọi Ingress implementation/API thông thường; một số controllers dùng extension/CRD hoặc Gateway API mode riêng.
-- Service type **LoadBalancer** có thể tạo VIP external nhưng không tự động mang lại HTTP WAF hoặc certificate verification.
+- Protect private-key Secrets via **Kubernetes RBAC, encryption at rest, namespace boundaries, and secret management**; never commit them to Git.
+- Other namespaces or service accounts must never read another namespace/tenant's production TLS Secrets.
+- To enforce **TLS to pods/backends**, explicitly configure **upstream HTTPS/mTLS** per controller, Gateway, or mesh support—never assume ingress TLS implies upstream TLS.
+- **Passthrough** is not universally guaranteed across all standard Ingress implementations; some require controller extensions/CRDs or Gateway API modes.
+- Service `type: LoadBalancer` exposes an external VIP without automatically providing HTTP WAF or certificate verification.
 
-### 14.3. Gateway API và route delegation
+### 14.3. Gateway API and Route Delegation
 
-Trong Gateway API, một **Gateway** có listeners và các **Routes** đi kèm. Theo controller/phiên bản hỗ trợ, HTTPS listener có thể terminate TLS rồi dùng HTTPRoute để route ở L7; TLS passthrough có thể dùng **TLSRoute** hoặc một khả năng tương đương của implementation.
+In the Gateway API, a **Gateway** defines listeners paired with **Routes**. Depending on controller/version support, an HTTPS listener can terminate TLS and route L7 via `HTTPRoute`, while TLS passthrough may use **TLSRoute** or an implementation-supported mode.
 
-Cần kiểm tra:
+Verify:
 
-1. **Listener protocol/TLS mode** thực sự là terminate hay passthrough.
-2. Route nào được phép **attach** vào listener, theo namespace policy và route admission.
-3. **CertificateRefs** thuộc namespace/Secret nào và quyền tham chiếu cross-namespace nếu được hỗ trợ.
-4. SNI/hostname matching, unknown hosts và conflict resolution giữa routes.
-5. BackendRefs, TLS policy/BackendTLSPolicy hoặc cơ chế xác minh backend được implementation hỗ trợ.
-6. Cách Controller báo **Accepted, ResolvedRefs, Programmed** hoặc các trạng thái hiệu lực tương đương.
+1. Whether the **listener protocol/TLS mode** is actually terminate or passthrough.
+2. Which routes may **attach** to the listener under namespace and route admission policies.
+3. Which namespace/Secret **CertificateRefs** point to, and cross-namespace reference controls if permitted.
+4. SNI/hostname matching, unknown-host handling, and route conflict resolution.
+5. `BackendRefs`, `BackendTLSPolicy`, or implementation-supported backend verification.
+6. Controller status conditions such as **Accepted, ResolvedRefs, Programmed**, or equivalents.
 
-Không đồng nhất **“Gateway API đã chấp nhận YAML”** với **“network dataplane đã áp backend TLS verification và isolation đúng”**. Cần kiểm tra cấu hình thực tế do controller tạo và phép thử TLS/API đầu-cuối.
+Never equate **"Gateway API accepted the YAML"** with **"the network dataplane enforces backend TLS verification and isolation."** Inspect the generated controller config and run end-to-end TLS/API tests.
 
-### 14.4. Service mesh và workload identity
+### 14.4. Service Mesh and Workload Identity
 
-Trong mesh, traffic có thể đi:
+Within a mesh, traffic may flow:
 
 ~~~text
 Client
   -> External Gateway (TLS A, edge policy)
   -> Ingress/sidecar (mTLS B)
   -> Orders sidecar (mTLS C)
-  -> Orders process (HTTP localhost hoặc một TLS hop khác)
+  -> Orders process (localhost HTTP or another TLS hop)
 ~~~
 
-Mỗi điểm kết thúc TLS **định nghĩa một trust boundary**. Workload certificate có thể mang danh tính service/namespace/trust domain; authorization ở mesh nên được thiết kế theo principal/service, không chỉ IP. Nhưng:
+Every TLS termination point **marks a trust boundary**. Workload certificates encode service/namespace/trust-domain identities; mesh authorization should enforce principals/services rather than IPs alone. Still:
 
-- NetworkPolicy vẫn cần khi mục tiêu là hạn chế reachability/egress.
-- Proxy sidecar không tự bảo vệ dữ liệu trong process khi application bị xâm nhập.
-- Chứng chỉ workload có lifecycle và rotation riêng so với certificate public client-facing.
-- Nếu sidecar terminate mTLS và gửi plaintext vào local process, phải kiểm soát host/pod security và trust boundary tương ứng.
-- Những kết nối bypass sidecar hoặc ports không thuộc mesh policy có thể không được kiểm tra theo cùng một tiêu chuẩn.
+- NetworkPolicies remain necessary to constrain reachability and egress.
+- A sidecar proxy cannot protect in-process data if the application itself is compromised.
+- Workload certificates have distinct lifecycles and rotations from client-facing public certificates.
+- If a sidecar terminates mTLS and sends plaintext to the local process, secure host/pod isolation and local trust boundaries accordingly.
+- Connections bypassing the sidecar or targeting excluded ports may evade mesh policies.
 
-### 14.5. Multi-cluster và multi-region
+### 14.5. Multi-Cluster and Multi-Region
 
-Một application gateway ở Region A có thể terminate TLS rồi chuyển tới backend Region B. Khi có traffic cross-region:
+An application gateway in Region A may terminate TLS and forward to backends in Region B. Across regions:
 
-- **Chặng nội bộ dài hơn** và có nhiều miền quản trị, nên không coi plaintext backend là “nội bộ an toàn” chỉ vì cùng tổ chức.
-- DNS private zone/peering/VPN route và firewall phải được kiểm tra cho các backend IP thực.
-- Certificate SAN/CA ở backend Region B phải hợp lệ với proxy Region A, đặc biệt khi failover.
-- TLS session resumption state ở edge và upstream có thể đổi khi LB chọn node/region khác.
-- Health check cần phân biệt **region unavailable** với **backend TLS invalid**.
-- Ngăn share key giữa tenants/clusters vượt phạm vi cho phép chỉ để tăng resumption hit rate.
+- **Internal hops are longer** and cross administrative boundaries, so never treat plaintext backends as "safe internal traffic" merely because both regions belong to the same organization.
+- Verify private DNS zones, peering/VPN routes, and firewalls for real backend IPs.
+- Backend SANs/CAs in Region B must validate cleanly from Region A proxies, especially during failover.
+- Edge and upstream TLS session resumption states shift when LBs steer across nodes/regions.
+- Health checks must separate **region unreachable** from **invalid backend TLS**.
+- Prevent over-sharing ticket keys across tenants/clusters purely to boost resumption hit rates.
 
-**Một cloud health check pass không thay cho phép thử application/TLS từ vùng client thật**, đặc biệt khi có split DNS, WAF, header routing hoặc SNI virtual hosting.
+**Passing a cloud health check does not replace application/TLS tests from real client regions**, especially with split DNS, WAF, header routing, or SNI virtual hosting.
 
-### 14.6. Nhiều miền tin cậy và mô hình Zero Trust
+### 14.6. Multiple Trust Domains and Zero Trust Models
 
-Nếu tổ chức áp dụng Zero Trust, không đủ kết luận “nội bộ VPC thì tin cậy”. Nên:
+Under Zero Trust, "inside the VPC" is never automatically trusted. Requirements:
 
-1. Xác thực danh tính của **mỗi hop** phù hợp.
-2. Cấp quyền truy cập theo **service identity, user identity và resource policy**.
-3. Giới hạn backend networks chỉ cho traffic từ gateways được phép.
-4. Giám sát thay đổi TLS secret/certificate và proxy routes.
-5. Đưa WAF/authorization vào đúng điểm plaintext được phép.
-6. Phân tách production/staging, tenants và trust domains trong key/route policy.
+1. Authenticate **each hop** appropriately.
+2. Authorize access by **service identity, user identity, and resource policy**.
+3. Restrict backend networks strictly to authorized gateways.
+4. Monitor changes to TLS secrets, certificates, and proxy routes.
+5. Place WAF/authorization at authorized plaintext inspection points.
+6. Separate production/staging, tenants, and trust domains across keys and routes.
 
-## 15. Cấu hình minh họa: NGINX termination + re-encryption và stream passthrough
+## 15. Illustrative Configs: NGINX Termination + Re-encryption and Stream Passthrough
 
-Mục này cung cấp **mẫu học tập** để thấy rõ vị trí những cài đặt cần thiết. Chúng là **hai cấu hình thay thế nhau** trên cùng listener TCP/443, không phải hai block có thể chạy song song cùng IP:port. **Không dùng nguyên mẫu trong production**: cần bổ sung rate limiting, monitoring, timeout, CA/certificate lifecycle, config validation, trusted ingress, policy mTLS và version-specific syntax.
+This section gives **learning templates** highlighting key settings. They are **two mutually exclusive configs** on the same TCP/443 listener, not two blocks to run simultaneously on the same IP:port. **Never deploy templates verbatim to production**: add rate limiting, monitoring, timeouts, CA/cert lifecycle, config validation, trusted ingress, mTLS policies, and version-verified syntax.
 
-### 15.1. L7 HTTPS termination + HTTPS upstream
+### 15.1. L7 HTTPS Termination + HTTPS Upstream
 
-Ví dụ máy chạy NGINX hỗ trợ HTTP/TLS proxying. Trong mạng lab, backend ở 10.20.10.11:8443 với certificate SAN **orders.internal.example.test** được CA nội bộ đã tin cậy ký.
+Assume NGINX runs with HTTP/TLS proxying support. In the lab network, backends listen at `10.20.10.11:8443` with certificate SAN **orders.internal.example.test** signed by a trusted internal CA.
 
 ~~~nginx
-# MINH HỌA: phần cấu hình thuộc ngữ cảnh http { ... } của NGINX.
+# ILLUSTRATIVE: snippet belonging inside NGINX's http { ... } context.
 upstream orders_pool {
     server 10.20.10.11:8443;
     server 10.20.10.12:8443;
@@ -1039,15 +1039,15 @@ server {
     location / {
         proxy_pass https://orders_pool;
 
-        # TLS B: proxy xác minh đúng backend hostname + CA.
+        # TLS B: proxy verifies exact backend hostname + CA.
         proxy_ssl_server_name on;
         proxy_ssl_name orders.internal.example.test;
         proxy_ssl_verify on;
         proxy_ssl_trusted_certificate /etc/nginx/pki/backend-ca.pem;
         proxy_ssl_verify_depth 3;
 
-        # Edge trực tiếp nhận client, overwrite các metadata đã biết.
-        # Nếu có CDN phía trước, phải thiết kế lại trusted proxy chain.
+        # Edge directly faces clients; overwrite known metadata.
+        # If placed behind a CDN, redesign trusted proxy chain handling.
         proxy_set_header Host api.example.test;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -1059,28 +1059,28 @@ server {
 }
 ~~~
 
-**Đọc cấu hình:**
+**Reading the configuration:**
 
-- **listen 443 ssl** làm NGINX kết thúc TLS A.
-- **proxy_pass https://orders_pool** mở kết nối TLS B tới backend, **không phải passthrough**.
-- **proxy_ssl_server_name on** và **proxy_ssl_name** chọn SNI/hostname phía backend; **proxy_ssl_verify on** cùng CA đáng tin là điều kiện xác minh.
-- **proxy_set_header X-Forwarded-For $remote_addr** thay XFF mà client gửi, phù hợp mô hình NGINX là edge đầu tiên nhận trực tiếp từ client; **không giữ nguyên source IP gốc của CDN nếu CDN đứng trước**. Khi có CDN, phải xác thực CDN peer và cấu hình real-IP/trusted chain đúng.
-- **proxy_http_version 1.1** là lựa chọn minh họa cho HTTP upstream; **không được dùng như cấu hình gRPC upstream**, vì gRPC có đường proxying/HTTP2 khác.
-- Mẫu chưa trình bày WAF, HSTS, default server, body limits, timeout, DNS resolver, upstream mTLS certificate, active health checks hoặc error pages.
+- **listen 443 ssl** terminates TLS A at NGINX.
+- **proxy_pass https://orders_pool** opens TLS B to backends—**not passthrough**.
+- **proxy_ssl_server_name on** and **proxy_ssl_name** set upstream SNI/verified name; **proxy_ssl_verify on** with a trusted CA enforces verification.
+- **proxy_set_header X-Forwarded-For $remote_addr** overwrites client-supplied XFF when NGINX is the first Internet-facing edge; **it would lose the client IP behind a CDN**, where you must authenticate CDN peers and configure `real_ip`/trusted chains.
+- **proxy_http_version 1.1** is illustrative for HTTP upstreams; **do not reuse as-is for gRPC upstreams**, which require gRPC/HTTP/2 proxying.
+- Omitted here for brevity: WAF, HSTS, default server, body limits, timeouts, DNS resolver, upstream mTLS client cert, active health checks, and error pages.
 
-Nếu backend dùng **mTLS B**, cần thêm chứng chỉ client dành cho NGINX và cấu hình CA/policy tại backend theo sản phẩm; **certificate của NGINX không đại diện cho certificate client bên ngoài**.
+If backends require **mTLS B**, add NGINX's client certificate and configure backend CA/policy; **NGINX's certificate does not represent external clients**.
 
-**Quan trọng:** NGINX bản OSS/Plus, module, runtime và version có thể khác nhau về health checks, HTTP/2 upstream hoặc tính năng TLS. Chỉ áp dụng cấu hình có **syntax check và thử behavior** trên đúng bản được quản trị.
+**Important:** NGINX OSS vs. Plus, modules, runtimes, and versions differ in health checks, upstream HTTP/2, and TLS directives. Always run **syntax checks and functional/negative tests** on your exact managed build.
 
-### 15.2. L4 TCP TLS passthrough dựa SNI
+### 15.2. L4 TCP TLS Passthrough by SNI
 
-Ví dụ NGINX **stream** với module **ssl_preread** được build/bật theo cấu hình nền tảng:
+Example using NGINX **stream** with the **ssl_preread** module compiled/enabled:
 
 ~~~nginx
-# MINH HỌA: phần cấu hình thuộc ngữ cảnh stream { ... }.
+# ILLUSTRATIVE: snippet belonging inside NGINX's stream { ... } context.
 map $ssl_preread_server_name $tls_upstream {
     api.example.test 10.20.10.11:8443;
-    default          127.0.0.1:9;  # không route tới backend nhạy cảm
+    default          127.0.0.1:9;  # never route unknown SNI to sensitive backends
 }
 
 server {
@@ -1092,24 +1092,24 @@ server {
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Không có chỉ thị listen ssl, không chỉ định server certificate/private key ở NGINX stream listener; chính backend **10.20.10.11:8443** trình certificate cho **api.example.test**.
-- **ssl_preread** chỉ đọc metadata phù hợp từ ClientHello khi còn hiện rõ, **không giải mã HTTP**.
-- Unknown SNI được gửi đến local port không có dịch vụ trong lab để fail connection; production nên thiết kế **explicit reject/default policy** theo hỗ trợ và giám sát hiệu quả.
-- Nếu backend certificate là **orders.internal.example.test** mà client muốn **api.example.test**, handshake **không tự đúng**: backend phải có certificate hợp lệ cho tên **api.example.test** hoặc một cơ chế TLS routing/virtual hosting tương ứng.
-- Với ECH, ClientHelloOuter có thể không chứa SNI thực; **SNI preread routing không bảo đảm chọn được backend đích**.
-- TCP connection đến backend không nhất thiết giữ source IP client; cần kiểm tra SNAT/PROXY protocol và backend listener.
+- No `listen ... ssl`, no server certificate/private key on the NGINX stream listener; backend **10.20.10.11:8443** presents the certificate for **api.example.test**.
+- **ssl_preread** reads visible ClientHello metadata **without decrypting HTTP**.
+- Unknown SNI routes to an unused local lab port so connections fail closed; production should enforce an **explicit reject/default policy** and monitor attempts.
+- If the backend certificate lists **orders.internal.example.test** while clients request **api.example.test**, handshakes **will fail**: the backend must hold a valid certificate for **api.example.test** (or use matching TLS virtual hosting).
+- With ECH, `ClientHelloOuter` may hide true SNI; **SNI preread routing cannot guarantee target selection**.
+- Backend TCP connections do not automatically preserve client source IPs; check SNAT/PROXY protocol and backend listeners.
 
-Hai ví dụ đều dùng **TCP/443**; để phục vụ HTTP/3/QUIC cần thiết kế riêng **UDP/443**, không thêm một tham số TCP vào NGINX stream rồi coi như đã hỗ trợ QUIC.
+Both snippets use **TCP/443**; supporting HTTP/3/QUIC requires a dedicated **UDP/443** path rather than tweaking TCP stream parameters.
 
-### 15.3. PROXY protocol: bên gửi và bên nhận phải đồng bộ
+### 15.3. PROXY Protocol: Sender and Receiver Must Match
 
-Nếu muốn LB gửi PROXY protocol tới backend TLS:
+To send PROXY protocol from an LB to a TLS backend:
 
 ~~~text
 L4 LB:
-  proxy_protocol = enabled, chỉ gửi đến trusted backend
+  proxy_protocol = enabled, sent only to trusted backends
 
 Backend TCP listener:
   expect_proxy_protocol = enabled
@@ -1120,12 +1120,12 @@ Firewall:
   backend port reachable only from trusted LB source identities/networks
 ~~~
 
-Đây là **pseudo-configuration**, không phải cú pháp áp vào một sản phẩm cụ thể. Khi bên gửi không bật mà bên nhận bật, hoặc ngược lại, **TLS handshake thường lỗi**. Nếu backend mở listener PROXY protocol trực tiếp cho client không được cấp quyền, client có thể tự khai IP giả.
+This is **pseudo-configuration**, not vendor syntax. Mismatches where one side enables PROXY protocol and the other does not **break TLS handshakes**. Exposing a PROXY-protocol listener directly to untrusted clients lets callers spoof source IPs.
 
-### 15.4. Policy YAML mô tả ý định bảo mật
+### 15.4. Security-Intent YAML Policy
 
 ~~~yaml
-# Ý định thiết kế, KHÔNG phải manifest cho cloud/NGINX/HAProxy.
+# Design intent ONLY — NOT a manifest for cloud/NGINX/HAProxy.
 service: orders-api
 public_host: api.example.test
 client_transport: HTTPS-over-TCP
@@ -1157,29 +1157,29 @@ monitoring:
   do_not_log_secrets: true
 ~~~
 
-Khi chuyển ý định này sang sản phẩm thật, các chức năng như **per-route mTLS, least requests, active HTTPS health checks hoặc upstream validation** có thể thiếu hoặc cần license/feature khác. Không thay chúng bằng “verify none” hoặc bỏ qua policy mà không báo giới hạn kiến trúc.
+When translating intent to real products, features like **per-route mTLS, least requests, active HTTPS health checks, or upstream validation** may differ by edition or license. Never substitute `verify none` or silently drop policies without documenting the architectural gap.
 
-## 16. Bài lab có kiểm soát: chứng minh điểm kết thúc TLS
+## 16. Controlled Lab: Proving Where TLS Terminates
 
-**Mục tiêu:** phân biệt certificate client nhìn thấy với certificate origin, quan sát TLS A/TLS B, thử passthrough với SNI, kiểm tra unknown host và phân tích metadata client IP. Chỉ dùng localhost hoặc mạng lab mà người học có quyền; không thu packet của người khác hoặc gửi request thử vào ứng dụng production.
+**Objective:** distinguish client-observed certificates from origin certificates, observe TLS A vs. TLS B, test SNI passthrough, test unknown hosts, and analyze client-IP metadata. Use only localhost or authorized lab networks; never sniff others' traffic or probe production apps.
 
-### 16.1. Mô hình giả định
+### 16.1. Lab Topology
 
-| Thành phần | Endpoint lab | Certificate theo vai trò |
+| Component | Lab endpoint | Certificate by role |
 | --- | --- | --- |
-| Client giả lập | localhost | Tin CA của lab hoặc certificate test được chỉ định |
-| Edge HTTPS proxy | 127.0.0.1:443 (hoặc port lab khác) | SAN: api.example.test |
-| Backend Orders TLS | 10.20.10.11:8443 | SAN: orders.internal.example.test (bridging) hoặc api.example.test (passthrough) |
-| Backend dự phòng | 10.20.10.12:8443 | Certificate tương ứng với mode |
-| WAF/L7 policy | Chạy tại edge termination | Có thể thấy HTTP sau TLS A |
-| Client origin identity | Certificate/mTLS lab nếu chọn thử | Chỉ được tin khi đã được xác minh |
-| Monitoring | Proxy/backend logs | TLS handshake, SNI, verified peer, backend và HTTP code khi có |
+| Simulated client | localhost | Trusts lab CA or specified test certificate |
+| Edge HTTPS proxy | `127.0.0.1:443` (or alternate lab port) | SAN: `api.example.test` |
+| Backend Orders TLS | `10.20.10.11:8443` | SAN: `orders.internal.example.test` (bridging) or `api.example.test` (passthrough) |
+| Standby backend | `10.20.10.12:8443` | Certificate matching active mode |
+| WAF/L7 policy | Runs at edge termination | Sees HTTP after TLS A |
+| Client origin identity | Lab mTLS cert if tested | Trusted only after verification |
+| Monitoring | Proxy/backend logs | TLS handshake, SNI, verified peer, backend, and HTTP code |
 
-**Cùng tên service không bắt buộc cùng certificate trên tất cả hops**, nhưng certificate từng hop phải hợp lệ cho tên được peer kiểm tra. Trong passthrough, client thấy certificate **của backend**; trong bridging, client thấy certificate **của proxy**.
+**The same service need not share identical certificates across all hops**, yet each hop's certificate must validate for the name checked by its peer. Under passthrough, the client sees the **backend's** certificate; under bridging, the client sees the **proxy's** certificate.
 
-### 16.2. Chuẩn bị certificate thử nghiệm
+### 16.2. Preparing Test Certificates
 
-Trên máy lab Linux/macOS hoặc shell hỗ trợ OpenSSL:
+On a Linux/macOS lab host or OpenSSL shell:
 
 ~~~bash
 umask 077
@@ -1187,7 +1187,7 @@ mkdir -p "$HOME/tls-proxy-lab"
 cd "$HOME/tls-proxy-lab"
 chmod 700 .
 
-# Chứng chỉ tự ký chỉ dùng trong bài lab.
+# Self-signed certificates strictly for lab exercises.
 openssl req -x509 -newkey rsa:2048 -nodes \
   -keyout edge.key -out edge.crt -days 1 \
   -subj "/CN=api.example.test" \
@@ -1199,23 +1199,23 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -addext "subjectAltName=DNS:orders.internal.example.test"
 ~~~
 
-Mỗi certificate tự ký trong lab được **tin riêng bằng -CAfile hoặc --cacert**, không dùng tùy chọn vô hiệu kiểm tra TLS. Nếu muốn dùng PKI nội bộ gần thực tế hơn, có thể lập CA lab và ký chứng chỉ cho hai names; bảo vệ CA key và không commit files key/cert nhạy cảm vào Git.
+Trust each self-signed lab certificate **explicitly with `-CAfile` or `--cacert`** rather than disabling TLS checks. To mirror production PKI more closely, create a lab CA signing both names, protect the CA key, and never commit keys/certs to Git.
 
-Hai certificates trong ví dụ phục vụ **bridging**. Để chạy passthrough cho hostname api.example.test, **backend phải có certificate hợp lệ cho api.example.test**, không thể dùng backend.crt chỉ có SAN orders.internal.example.test.
+The two certificates above serve **bridging**. To run passthrough for `api.example.test`, the **backend must hold a certificate valid for `api.example.test`**, not `backend.crt` bearing only `orders.internal.example.test`.
 
-### 16.3. Thử backend TLS trực tiếp
+### 16.3. Testing Backend TLS Directly
 
-Nếu backend lab được khởi động bằng TLS server trên loopback/port 8443:
+If the lab backend runs as a TLS server on loopback port 8443:
 
 ~~~bash
-# Terminal A: chỉ lắng nghe loopback trong lab.
+# Terminal A: listen strictly on loopback in the lab.
 openssl s_server \
   -accept 127.0.0.1:8443 \
   -cert backend.crt -key backend.key \
   -tls1_3 -www
 ~~~
 
-Terminal B test với hostname backend thực:
+Terminal B tests with the actual backend hostname:
 
 ~~~bash
 openssl s_client \
@@ -1226,11 +1226,11 @@ openssl s_client \
   -CAfile backend.crt -brief
 ~~~
 
-**Kỳ vọng:** certificate trust và hostname verification thành công theo CA file lab; nếu yêu cầu kiểm tra api.example.test trên certificate này thì **phải thất bại** về hostname. Không dùng tham số tắt verification để che lỗi tên. Cú pháp option khác nhau theo OpenSSL version; đọc trợ giúp bản cài thực nếu cần điều chỉnh.
+**Expected:** trust and hostname verification succeed against the lab CA file; verifying `api.example.test` against this certificate **must fail** hostname validation. Never pass flags that disable verification to bypass hostname errors. Option syntax varies across OpenSSL versions; check `--help` on your installed build.
 
-### 16.4. Thử client-facing TLS sau termination
+### 16.4. Testing Client-Facing TLS Under Termination
 
-Khi proxy lab được cấu hình TLS termination cho api.example.test, dùng lệnh gửi **SNI và HTTP Host đúng** dù DNS không trỏ hostname vào localhost:
+When the lab proxy terminates TLS for `api.example.test`, pass **matching SNI and HTTP Host** even without DNS pointing to localhost:
 
 ~~~bash
 curl --resolve api.example.test:443:127.0.0.1 \
@@ -1239,20 +1239,20 @@ curl --resolve api.example.test:443:127.0.0.1 \
   https://api.example.test/
 ~~~
 
-Xác minh:
+Verify:
 
-1. Client thấy certificate **edge.crt**, SAN chứa api.example.test.
-2. HTTPS handshake với proxy thành công; không bỏ qua CA/hostname verification.
-3. Proxy có HTTP access log tương ứng với request.
-4. Nếu bridging, proxy mở TLS B và **phải xác minh** backend certificate.
-5. Backend có thể thấy TLS peer là proxy, nhưng **không tự nhận certificate client gốc** chỉ qua TLS B.
-6. Nếu backend không đáp ứng, proxy có thể trả 502/503/504 tùy sản phẩm trong khi TLS A vẫn thành công.
+1. The client receives **edge.crt** with SAN `api.example.test`.
+2. The proxy HTTPS handshake succeeds without disabling CA or hostname checks.
+3. The proxy records the corresponding HTTP access log.
+4. Under bridging, the proxy opens TLS B and **verifies** the backend certificate.
+5. The backend sees the proxy as TLS peer and **does not automatically see original client certs** across TLS B.
+6. If the backend is unreachable, the proxy returns 502/503/504 while TLS A still succeeds.
 
-**Nếu chỉ curl tới edge và nhận HTTP 200, chưa chứng minh upstream TLS verification bật.** Cần negative test certificate sai hoặc xem cấu hình/log TLS B.
+**Getting HTTP 200 from `curl` to the edge does not prove upstream TLS verification is active.** Run negative wrong-cert tests and inspect TLS B logs/configs.
 
-### 16.5. Phân biệt passthrough
+### 16.5. Verifying Passthrough
 
-Chạy **cấu hình L4 TCP passthrough thay thế**, không đồng thời chiếm listener TCP/443 của L7 termination. Backend lab cần certificate **api.example.test**:
+Switch to the **alternative L4 TCP passthrough configuration** (not sharing TCP/443 simultaneously with L7 termination). The lab backend needs a certificate for **api.example.test**:
 
 ~~~bash
 openssl s_client \
@@ -1263,9 +1263,9 @@ openssl s_client \
   -brief
 ~~~
 
-File passthrough-backend-api.crt ở đây **là đầu vào giả định** được tạo trong lab với SAN api.example.test. **Kỳ vọng:** client thấy certificate do backend trình; L4 LB không ghi HTTP path/body, nhưng có thể ghi TCP flow và hostname SNI nếu module hỗ trợ. Backend nhận TLS ClientHello và xử lý certificate/mTLS trực tiếp.
+`passthrough-backend-api.crt` here represents a **lab-generated backend certificate** carrying SAN `api.example.test`. **Expected:** the client sees the backend's certificate; the L4 LB logs no HTTP path/body, though it may log TCP flows and SNI if enabled. The backend receives ClientHello and handles certificates/mTLS directly.
 
-### 16.6. Unknown SNI phải fail closed theo policy
+### 16.6. Unknown SNI Must Fail Closed per Policy
 
 ~~~bash
 openssl s_client \
@@ -1274,11 +1274,11 @@ openssl s_client \
   -brief
 ~~~
 
-Ở mode **passthrough SNI routing**, unknown hostname **không được tự chuyển vào backend quản trị hoặc tenant khác**. Kết nối có thể bị từ chối theo cấu hình lab; ghi log quyết định route. Ở mode **L7 termination**, default virtual host cũng phải có policy rõ, không route theo Host bất kỳ.
+In **SNI passthrough routing**, unknown hostnames **must never route to admin or alternate-tenant backends**. Connections should reject per lab policy with route decisions logged. In **L7 termination**, the default virtual host must similarly reject arbitrary Hosts.
 
-### 16.7. Test client IP/header spoofing trong lab
+### 16.7. Testing Client IP/Header Spoofing in the Lab
 
-Khi edge trực tiếp nhận client và đã cấu hình **thay X-Forwarded-For**, một phép thử vô hại có thể gửi header giả:
+When the edge directly faces clients and is configured to **replace X-Forwarded-For**, a harmless test sends forged headers:
 
 ~~~bash
 curl --resolve api.example.test:443:127.0.0.1 \
@@ -1289,138 +1289,138 @@ curl --resolve api.example.test:443:127.0.0.1 \
   https://api.example.test/debug/request-metadata
 ~~~
 
-Endpoint **/debug/request-metadata** chỉ là **service mock lab** do người học tự tạo, không mở trên production. Phải xác minh:
+`/debug/request-metadata` is solely a **self-created lab mock endpoint**, never exposed in production. Verify:
 
-- Backend **không coi 192.0.2.200 là client IP đáng tin** nếu edge là hop đầu tiên và đã override XFF.
-- Backend không chấp nhận chuỗi **forged-lab** như danh tính mTLS đã xác thực.
-- Scheme external là HTTPS theo proxy policy, không bị client ghi đè thành HTTP.
-- Debug endpoint không log credential/secret/địa chỉ riêng tư quá mức.
+- The backend **does not treat `192.0.2.200` as trusted client IP** when the edge is the first hop overriding XFF.
+- The backend rejects **`forged-lab`** as verified mTLS identity.
+- The external scheme remains HTTPS per proxy policy rather than client-overridden HTTP.
+- Debug endpoints do not dump credentials, secrets, or excessive private data into logs.
 
-Một số framework tự đọc forwarded headers; cần cấu hình trusted proxies ở ứng dụng. Override tại edge chưa đủ nếu còn đường bypass khác.
+Some frameworks parse forwarded headers automatically; configure trusted proxies at the app layer too, since edge overrides alone fail if bypass paths exist.
 
-### 16.8. Test backend certificate verification
+### 16.8. Testing Backend Certificate Verification
 
-Cho backend lab trình certificate **không chứa SAN orders.internal.example.test** hoặc do CA khác không được proxy tin, rồi gọi edge:
+Configure the lab backend to present a certificate **without SAN `orders.internal.example.test`** or signed by an untrusted CA, then query the edge:
 
 ~~~text
 Client TLS A:
-    Edge certificate api.example.test: hợp lệ.
+    Edge certificate api.example.test: valid.
 
 Proxy TLS B:
-    Backend certificate orders.internal.example.test: KHÔNG HỢP LỆ
-    vì sai SAN hoặc CA.
+    Backend certificate orders.internal.example.test: INVALID
+    due to wrong SAN or untrusted CA.
 
-Kỳ vọng:
-    Proxy KHÔNG gửi HTTP request vào backend trái danh tính.
-    Proxy báo upstream TLS verification failure.
-    Client có thể nhận 502/503/5xx theo proxy, không nhận
-    200 từ một backend chưa xác thực.
+Expected:
+    Proxy does NOT send HTTP requests to the misidentified backend.
+    Proxy logs upstream TLS verification failure.
+    Client receives 502/503/5xx per proxy, NEVER
+    200 from an unverified backend.
 ~~~
 
-**Không chữa negative test bằng cách tắt verify**. Sửa SAN/CA/SNI và quản lý vòng đời certificate. Nếu proxy vẫn trả HTTP 200 với backend certificate sai, kiểm tra có thật sự đi qua backend đã đổi hay proxy đang không verify.
+**Never "fix" a failing negative test by disabling verification.** Correct the SAN, CA, SNI, and certificate lifecycle. If the proxy still returns HTTP 200 with an invalid backend cert, verify whether traffic actually hit the altered backend or verification is turned off.
 
-### 16.9. Ma trận thử nghiệm allow/deny
+### 16.9. Allow/Deny Test Matrix
 
-| ID | Tình huống | Kỳ vọng | Chứng cứ |
+| ID | Scenario | Expected outcome | Evidence |
 | --- | --- | --- | --- |
-| L01 | Client TLS hợp lệ vào edge termination | TLS A thành công | Edge certificate SAN, TLS version/cipher |
-| L02 | Client vào passthrough | Backend certificate xuất hiện trực tiếp | Client TLS trace và backend handshake log |
-| L03 | Bridging với backend cert hợp lệ | TLS B được xác minh, HTTP trả theo app | Proxy verify logs, backend request |
-| L04 | Bridging với backend SAN sai | **Không cho upstream request thành công** | TLS verify error tại proxy, 5xx phù hợp |
-| L05 | Bridging với CA không đáng tin | Reject backend peer | Verify chain error, no backend processing |
-| L06 | L4 unknown SNI | Fail closed, không route backend nhạy cảm | Route log và backend access count |
-| L07 | Client giả XFF/XFP | Edge loại bỏ/overwrite theo policy | Backend metadata khác giá trị giả |
-| L08 | Client giả mTLS identity header | Không được xem là authenticated principal | Header stripping và app deny |
-| L09 | HTTP/2 client, HTTP/1.1 upstream | Chỉ khi proxy hỗ trợ, semantics đúng | ALPN và backend logs |
-| L10 | gRPC qua L7 | H2/trailers/stream hoạt động | gRPC status/deadlines |
-| L11 | Client mTLS hợp lệ/không hợp lệ | Allow/deny đúng ở TLS endpoint có trách nhiệm | Certificate verification và authorization |
-| L12 | Backend TCP listener mở nhưng app chưa sẵn sàng | Health readiness không đánh dấu sai | App/synthetic check và backend selector |
-| L13 | Backend failover, draining | Kết nối mới chuyển healthy node, stream cũ kết thúc theo policy | Connection/stream counts, error rate |
-| L14 | PROXY protocol mismatch lab | Handshake fail được phân loại đúng | Backend parser/log và LB config |
-| L15 | Ticket sau key rotation | Full handshake fallback vẫn đúng | Full/resumed metrics và TLS success |
-| L16 | UDP/443 blocked | HTTP/3 fallback theo client policy; TCP/443 vẫn hoạt động | QUIC/TCP logs |
-| L17 | Edge HTTPS OK nhưng origin certificate sai | Cảnh báo TLS B, không bỏ verify | Edge/origin per-hop metrics |
-| L18 | ECH hoặc SNI ẩn theo khả năng lab | Ghi nhận giới hạn SNI-preread | Effective route và policy hỗ trợ |
-| L19 | Direct origin request ngoài edge | Bị chặn bằng network/identity policy | SG/ACL, origin access logs |
-| L20 | Unauthorized network tới backend | Bị deny dù biết private IP | Firewall/NetworkPolicy counters |
+| L01 | Valid client TLS to edge termination | TLS A succeeds | Edge certificate SAN, TLS version/cipher |
+| L02 | Client connecting via passthrough | Backend certificate presented directly | Client TLS trace and backend handshake log |
+| L03 | Bridging with valid backend cert | TLS B verified; app serves HTTP | Proxy verify logs, backend request |
+| L04 | Bridging with wrong backend SAN | **Upstream request blocked** | Proxy TLS verify error, appropriate 5xx |
+| L05 | Bridging with untrusted backend CA | Reject backend peer | Chain verify error, no backend processing |
+| L06 | L4 unknown SNI | Fails closed; never routes to sensitive backend | Route log and backend access counts |
+| L07 | Client spoofs XFF/XFP | Edge strips/overwrites per policy | Backend metadata excludes forged values |
+| L08 | Client spoofs mTLS identity header | Never treated as authenticated principal | Header stripping and app denial |
+| L09 | HTTP/2 client, HTTP/1.1 upstream | Supported semantics preserved if enabled | ALPN and backend logs |
+| L10 | gRPC over L7 | H2/trailers/streams function properly | gRPC status/deadlines |
+| L11 | Valid vs. invalid client mTLS | Allowed/denied accurately at responsible TLS endpoint | Certificate verification and authorization |
+| L12 | Backend TCP port open while app unready | Health readiness does not mark healthy falsely | App/synthetic check and backend selector |
+| L13 | Backend failover and draining | New connections shift to healthy nodes; existing streams drain | Connection/stream counts, error rates |
+| L14 | Lab PROXY protocol mismatch | Handshake failure categorized cleanly | Backend parser/log and LB config |
+| L15 | Tickets after key rotation | Full handshake fallback works cleanly | Full/resumed metrics and TLS success |
+| L16 | UDP/443 blocked | HTTP/3 falls back per client policy; TCP/443 stays up | QUIC/TCP logs |
+| L17 | Edge HTTPS OK while origin cert fails | TLS B alert raised; verification remains enabled | Edge/origin per-hop metrics |
+| L18 | ECH or hidden SNI per lab capabilities | SNI-preread limits documented | Effective route and policy coverage |
+| L19 | Direct origin request bypassing edge | Blocked by network/identity policy | SG/ACL, origin access logs |
+| L20 | Unauthorized network path to backend | Denied even when private IP is known | Firewall/NetworkPolicy counters |
 
-**Lưu ý:** L14, L16 và L18 chỉ thực hiện nếu lab hỗ trợ, không tạo tình huống gây gián đoạn trên mạng chung. Mỗi test ghi **timestamp, nguồn, TLS endpoint, certificate, kết quả kỳ vọng, quan sát thực tế và sai khác**.
+**Note:** Execute L14, L16, and L18 only where lab-supported without disrupting shared networks. Record **timestamp, source, TLS endpoint, certificate, expected outcome, observed outcome, and deviations** for each test.
 
-## 17. Troubleshooting: xác định lỗi thuộc TLS A, TLS B, L4 hay ứng dụng
+## 17. Troubleshooting: Pinpointing TLS A, TLS B, L4, or Application Failures
 
-### 17.1. Đừng bắt đầu bằng câu hỏi “SSL có lỗi không?”
+### 17.1. Don't Start by Asking "Is SSL Broken?"
 
-Khi client báo lỗi HTTPS, hãy xác minh **đường đi, vị trí TLS termination và thời điểm lỗi**:
+When a client reports an HTTPS error, verify **the path, TLS termination point, and failure stage**:
 
-1. Client đang dùng **DNS** nào và kết nối đến **VIP/IP nào**?
-2. Client dùng **TCP/443 hay UDP/443 (HTTP/3)**?
-3. TLS thực sự terminate ở **edge hay backend**?
-4. Client có gửi **SNI, ALPN** đúng và endpoint trình certificate cho hostname nào?
-5. Trong bridging, **TLS B tới backend** có được xác minh CA/SAN và có route/firewall đúng không?
-6. Sau handshake, lỗi xảy ra ở **HTTP parser, WAF, auth, route, health check hay backend**?
-7. Có sự khác nhau giữa các node, regions, SNI hosts, TLS versions và request types không?
+1. Which **DNS** answer and **VIP/IP** is the client hitting?
+2. Is the client using **TCP/443 or UDP/443 (HTTP/3)**?
+3. Does TLS actually terminate at the **edge or backend**?
+4. Did the client send the right **SNI and ALPN**, and which hostname's cert did the endpoint present?
+5. Under bridging, does **TLS B to the backend** validate CA/SAN and pass routing/firewalls?
+6. Post-handshake, did failure occur at **HTTP parsing, WAF, auth, routing, health checks, or the backend**?
+7. Do failures vary across nodes, regions, SNI hosts, TLS versions, or request types?
 
-Một packet capture thụ động bên ngoài TLS termination thường không thấy HTTP body. Ưu tiên kết hợp **TLS termination logs**, proxy access/error logs, health check status, flow logs và application logs.
+Passive packet captures outside the TLS termination point cannot read HTTP bodies. Combine **TLS termination logs**, proxy access/error logs, health status, flow logs, and application logs.
 
-### 17.2. Sơ đồ quyết định điều tra
+### 17.2. Investigation Decision Tree
 
 ~~~mermaid
 flowchart TD
-  A["Client lỗi HTTPS / TLS / 5xx"] --> B{"DNS và transport tới VIP đúng?"}
-  B -- "Không" --> B1["Kiểm tra DNS, route, firewall,\nNAT, TCP/UDP, QUIC fallback"]
-  B -- "Có" --> C{"TLS A / client-facing TLS hợp lệ?"}
-  C -- "Không" --> C1["Kiểm tra SNI, certificate SAN/CA,\nTLS versions, ALPN, mTLS"]
-  C -- "Có" --> D{"Đang termination/bridging hay passthrough?"}
-  D -- "Termination / bridging" --> E{"Proxy chọn đúng HTTP route/backend?"}
-  E -- "Không" --> E1["Host, path, trusted headers,\nWAF policy và route rules"]
-  E -- "Có" --> F{"Upstream TLS B hoặc backend HTTP có hoạt động?"}
-  F -- "Không" --> F1["Backend CA/SAN/SNI, health,\nnetwork, mTLS B và timeouts"]
-  F -- "Có" --> G["Kiểm tra application auth,\nHTTP status, database và SLO"]
-  D -- "Passthrough" --> H{"SNI route và backend TLS hợp lệ?"}
-  H -- "Không" --> H1["SNI/ECH, backend cert,\nPROXY header, backend listener"]
-  H -- "Có" --> I["Kiểm tra backend application\nvà connection/stream state"]
+  A["Client sees HTTPS / TLS / 5xx error"] --> B{"DNS and transport to VIP valid?"}
+  B -- "No" --> B1["Check DNS, routing, firewall,\nNAT, TCP/UDP, QUIC fallback"]
+  B -- "Yes" --> C{"TLS A / client-facing TLS valid?"}
+  C -- "No" --> C1["Check SNI, cert SAN/CA,\nTLS versions, ALPN, mTLS"]
+  C -- "Yes" --> D{"Termination/bridging or passthrough?"}
+  D -- "Termination / bridging" --> E{"Proxy selected right HTTP route/backend?"}
+  E -- "No" --> E1["Host, path, trusted headers,\nWAF policy, and route rules"]
+  E -- "Yes" --> F{"Upstream TLS B or backend HTTP working?"}
+  F -- "No" --> F1["Backend CA/SAN/SNI, health,\nnetwork, mTLS B, and timeouts"]
+  F -- "Yes" --> G["Check application auth,\nHTTP status, database, and SLOs"]
+  D -- "Passthrough" --> H{"SNI route and backend TLS valid?"}
+  H -- "No" --> H1["SNI/ECH, backend cert,\nPROXY header, backend listener"]
+  H -- "Yes" --> I["Check backend application\nand connection/stream state"]
 ~~~
 
-**Nếu client TLS A thành công và nhận HTTP 502**, đừng lập tức kết luận lỗi server certificate của client. Rất có thể **edge đã nhận HTTPS thành công** nhưng bị lỗi khi chọn/upstream tới backend, trong đó có lỗi xác minh certificate TLS B.
+**If client TLS A succeeds and returns HTTP 502**, do not blame the client-facing server certificate. The **edge likely completed HTTPS cleanly** and failed upstream—potentially due to TLS B certificate verification failure.
 
-### 17.3. Ma trận triệu chứng và nguyên nhân
+### 17.3. Symptom-to-Cause Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra ưu tiên |
+| Symptom | Common causes | Priority checks |
 | --- | --- | --- |
-| Client certificate hostname mismatch | SNI đi sai virtual host, backend cert sai SAN trong passthrough, DNS/VIP sai | Certificate client thấy, SNI, backend selected |
-| TLS handshake timeout trước HTTP | Firewall/route/NAT, TLS mode mismatch, backend listener lỗi | TCP/QUIC flow, TLS ClientHello và response, route |
-| Proxy trả 502 Bad Gateway | Backend TLS verification fail, port/protocol mismatch, upstream reset | Proxy error log, backend TLS B, service readiness |
-| Proxy trả 503 Service Unavailable | Pool không có healthy backend, circuit breaker hoặc quota policy | Upstream health list, readiness, capacity |
-| Proxy trả 504 Gateway Timeout | Upstream chậm/không phản hồi, timeout hoặc network return path | Request trace, backend latency, firewall conntrack |
-| HTTP redirect loop | Backend nghĩ request là HTTP, forwarded scheme không đáng tin/sai | X-Forwarded-Proto, trusted proxy config, redirect rules |
-| Client IP đều thành IP của proxy | SNAT/TCP proxy, thiếu trusted XFF/PROXY | L4 topology, backend socket peer, forwarding config |
-| Có thể giả XFF làm vượt IP allowlist | Backend tin header client gửi hoặc trực tiếp bypass edge | Header overwrite, trusted proxy list, origin ACL |
-| Passthrough gửi TLS lỗi đầu tiên | LB bật PROXY protocol nhưng backend không parse, hoặc ngược lại | Bytes đầu luồng, proxy/backend listener config |
-| Passthrough route nhầm backend | SNI không có, ECH, default route sai, ClientHello inspect timeout | SNI policy, unknown hosts, effective backend |
-| gRPC lỗi dù HTTPS trang web thường chạy | ALPN h2, HTTP2 upstream, trailers, streaming/buffering | gRPC-specific proxy support, h2 hop B |
-| WebSocket bị ngắt sau 60s | Idle timeout/proxy buffering/drain | Per-hop timeout, Upgrade/stream log |
-| HTTP/3 không hoạt động nhưng H2 chạy | UDP/443 bị chặn, QUIC listener thiếu, LB không route CID | UDP flow, QUIC handshake, fallback policy |
-| Full TLS A thành công nhưng origin 401/403 | Backend authn/authz khác với TLS validation | API gateway token/session, mTLS identity propagation |
-| Backend mTLS từ chối proxy | Proxy không gửi client cert B, CA/subject policy sai | Upstream mTLS cert and trust, authentication logs |
-| Một backend trả chứng chỉ sai sau deploy | Certificate/key rotation không đồng bộ trong pool | Per-node cert inspect, rollout and health |
-| Certificate mới nhưng client vẫn thấy cũ | VIP route tới node cũ, reload chưa hoàn tất, client session resumption | Forced full handshake, per-node cert inventory |
-| Backend ghi HTTP plaintext dù thiết kế yêu cầu TLS | Proxy pass nhầm http scheme, TLS B không bật | Effective upstream config, packet/endpoint logs |
-| Connection count phân phối đều nhưng request rate lệch | HTTP/2/gRPC multiplexing, long-lived connections | Streams/request metrics và thuật toán L4/L7 |
-| Nhiều 400 sau chuyển HTTP/2→H1 | Host/authority, Content-Length, Transfer-Encoding hoặc headers sai | Request normalization, proxy/backend parser |
-| WAF không thấy request qua IP backend | Origin bypass hoặc traffic passthrough | Effective route, security group, WAF placement |
+| Client certificate hostname mismatch | SNI routed to wrong vhost, wrong backend SAN in passthrough, wrong DNS/VIP | Cert seen by client, SNI, selected backend |
+| TLS handshake timeout before HTTP | Firewall/route/NAT, TLS mode mismatch, dead backend listener | TCP/QUIC flows, ClientHello & reply, routing |
+| Proxy returns 502 Bad Gateway | Backend TLS verification failed, port/protocol mismatch, upstream reset | Proxy error log, backend TLS B, service readiness |
+| Proxy returns 503 Service Unavailable | No healthy backend in pool, circuit breaker, or quota policy | Upstream health list, readiness, capacity |
+| Proxy returns 504 Gateway Timeout | Slow/unresponsive upstream, timeout, or asymmetric return path | Request trace, backend latency, firewall conntrack |
+| HTTP redirect loop | Backend sees HTTP and misreads untrusted/wrong scheme | `X-Forwarded-Proto`, trusted proxy config, redirect rules |
+| All client IPs show proxy IP | SNAT/TCP proxy, missing trusted XFF/PROXY | L4 topology, backend socket peer, forwarding config |
+| Forged XFF bypasses IP allowlist | Backend trusts client-sent headers or allows edge bypass | Header overwrite, trusted proxy list, origin ACL |
+| Passthrough breaks immediately on TLS | LB sends PROXY protocol while backend doesn't parse it (or vice versa) | Initial stream bytes, proxy/backend listener configs |
+| Passthrough hits wrong backend | Missing SNI, ECH, bad default route, ClientHello inspect timeout | SNI policy, unknown hosts, effective backend |
+| gRPC fails while web HTTPS works | ALPN `h2`, upstream HTTP/2, trailers, streaming/buffering | Proxy gRPC support, h2 on hop B |
+| WebSocket disconnects after 60s | Idle timeout / proxy buffering / drain | Per-hop timeouts, Upgrade/stream logs |
+| HTTP/3 fails while H2 works | UDP/443 blocked, missing QUIC listener, LB ignores CID | UDP flows, QUIC handshake, fallback policy |
+| Full TLS A succeeds, origin returns 401/403 | Backend authn/authz separate from TLS validation | API gateway token/session, mTLS identity propagation |
+| Backend mTLS rejects proxy | Proxy omits client cert B, wrong CA/subject policy | Upstream mTLS cert and trust, auth logs |
+| One backend serves stale cert after deploy | Desynchronized cert/key rotation across pool | Per-node cert inspection, rollout & health |
+| New cert deployed, client still sees old cert | VIP hits un-reloaded node or client session resumption | Forced full handshake, per-node cert inventory |
+| Backend logs plaintext HTTP despite TLS design | `proxy_pass` accidentally uses `http://`, TLS B disabled | Effective upstream config, packet/endpoint logs |
+| Connections balanced, request rate skewed | HTTP/2/gRPC multiplexing, long-lived connections | Stream/request metrics and L4/L7 algorithm |
+| 400 surge after HTTP/2→H1 translation | Host/authority, Content-Length, Transfer-Encoding, or invalid headers | Request normalization, proxy/backend parsers |
+| WAF misses requests hitting backend IP | Origin bypass or passthrough traffic | Effective route, security groups, WAF placement |
 
-**Mã 502/503/504 phụ thuộc sản phẩm và cấu hình**; một TLS handshake từ client đôi khi bị reset trực tiếp thay vì nhận HTTP status. Dựa trên **evidence của từng hop**, không suy đoán nguyên nhân từ mã 5xx đơn lẻ.
+**Exact 502/503/504 codes depend on product and configuration**; TLS failures may also reset connections directly without an HTTP response. Rely on **per-hop evidence**, never guesswork from a lone 5xx code.
 
-### 17.4. Khi backend certificate fail
+### 17.4. When a Backend Certificate Fails
 
-Giả sử:
+Scenario:
 
 ~~~text
 Client:
-  TLS A tới api.example.test -> OK.
+  TLS A to api.example.test -> OK.
 
 NGINX:
-  proxy_pass tới 10.20.10.11:8443;
+  proxy_pass to 10.20.10.11:8443;
   SNI B = orders.internal.example.test;
   verify_hostname = orders.internal.example.test.
 
@@ -1428,110 +1428,110 @@ Backend:
   SAN = legacy.internal.example.test.
 
 Result:
-  TLS B verification FAIL.
-  Client có thể thấy HTTP 502 hoặc proxy-specific upstream error.
+  TLS B verification FAILS.
+  Client may see HTTP 502 or proxy-specific upstream error.
 ~~~
 
-Sửa đúng bằng **cấp chứng chỉ SAN phù hợp, chọn đúng SNI/CA hoặc route tới backend đúng**, không tắt verification. Đồng thời xác minh **chặng A vẫn hợp lệ**, vì có thể có hai lỗi certificate độc lập.
+Remediate properly by **issuing a certificate with the right SAN, setting the right SNI/CA, or routing to the right backend**—never disable verification. Also verify **Leg A stays healthy**, since two independent certificate issues can overlap.
 
-### 17.5. Khi upstream network fail nhưng DNS đúng
+### 17.5. When Upstream Network Fails Despite Valid DNS
 
-Client có thể phân giải đúng DNS tới VIP và thực hiện TLS A thành công, nhưng proxy không tạo được TCP/TLS B tới backend do:
+A client can resolve DNS to the VIP and finish TLS A cleanly while the proxy fails TCP/TLS B to the backend due to:
 
-- Private DNS zone của proxy khác nguồn client, trả IP cũ.
-- VPC/VNet peering/VPN route không tới backend.
-- Firewall/SG chặn proxy source IP hoặc backend port.
-- NAT/connection tracking làm return path không phù hợp.
-- Proxy backend pool chứa endpoint đã thay/thu hồi.
-- Backend listener chưa sẵn sàng hoặc quá tải accept queue.
+- Proxy's private DNS zone differs from the client's and returns a stale IP.
+- VPC/VNet peering/VPN routes do not reach the backend.
+- Firewall/SG blocks proxy source IP or backend port.
+- NAT/conntrack breaks the return path.
+- Proxy pool retains decommissioned endpoints.
+- Backend listener isn't ready or accept queues are full.
 
-Để phân biệt, kiểm tra:
+To isolate, test:
 
-1. DNS query **từ proxy node** cho upstream hostname.
-2. Route/flow của **proxy → backend**, không chỉ client → VIP.
-3. TLS handshake trực tiếp tới backend trong phạm vi lab/production được cấp quyền, với **SNI và hostname validation thật**.
-4. Backend readiness/health và error logs.
-5. Trạng thái connection pool, pending requests và upstream timeouts.
+1. DNS queries **from the proxy node** for the upstream hostname.
+2. **Proxy → backend** routing/flows, not just client → VIP.
+3. Direct backend TLS handshakes from authorized infra with **real SNI and hostname validation**.
+4. Backend readiness/health and error logs.
+5. Connection pool saturation, pending queues, and upstream timeouts.
 
-### 17.6. Chứng chỉ proxy và backend có thời hạn khác nhau
+### 17.6. Proxy and Backend Certificates Expire Independently
 
-Trong bridging, certificate edge hết hạn sẽ làm **client không tin** ngay ở TLS A, thường trước khi request đến WAF/backend. Ngược lại certificate backend hết hạn có thể làm proxy **từ chối TLS B** khi client vẫn kết nối HTTPS hợp lệ với edge.
+Under bridging, an expired edge certificate causes **client distrust** at TLS A before reaching WAF/backends. An expired backend certificate causes the proxy to **reject TLS B** while client-to-edge HTTPS still succeeds.
 
-Do đó monitoring phải có **hai chỉ số expiry**, hai bộ CA/certificate owners, và các synthetic tests cho từng hop. Một cảnh báo “TLS certificate sắp hết hạn” không đủ nếu thiếu hostname, endpoint, owner và vị trí trong đường traffic.
+Track **two expiry metrics**, two CA/certificate owners, and per-hop synthetic probes. A generic "TLS cert expiring soon" alert is incomplete without hostname, endpoint, owner, and position in the traffic path.
 
-### 17.7. Kiểm tra PROXY protocol không làm hỏng TLS
+### 17.7. Verifying PROXY Protocol Without Breaking TLS
 
-Khi áp PROXY protocol vào một backend TLS, hãy thử cả:
+When adding PROXY protocol to a TLS backend, test both:
 
-- **Đường được phép** từ LB có header PROXY đúng version/format và backend parser đã bật.
-- **Đường không được phép** từ một client trực tiếp: phải bị firewall/identity policy chặn trước khi backend có cơ hội tin header do client tự gửi.
-- **Version mismatch** giữa v1/v2 nếu một bên không hỗ trợ.
-- **IPv4/IPv6 và địa chỉ port** được ghi đúng trong backend log.
-- **TLS SNI/certificate** vẫn đúng sau khi parser bóc header.
+- **Allowed path** from the LB sending matching PROXY format/version to the enabled backend parser.
+- **Disallowed path** from a direct client: firewalls/identity policies must block it before the backend trusts spoofed headers.
+- **Version mismatches** (v1 vs. v2) if one side lacks support.
+- Accurate **IPv4/IPv6 addresses and ports** in backend logs.
+- **TLS SNI/certificates** still validating cleanly after header parsing.
 
-Không xem một header PROXY có IP “trông hợp lệ” là bằng chứng nguồn đã được xác thực nếu listener có thể truy cập từ ngoài LB.
+Never treat a plausible-looking IP inside a PROXY header as verified provenance if non-LB peers can reach that listener.
 
-## 18. Threat modeling: rủi ro đặc thù của termination và passthrough
+## 18. Threat Modeling: Termination vs. Passthrough Risks
 
-### 18.1. Tài sản và ranh giới tin cậy
+### 18.1. Assets and Trust Boundaries
 
-Các tài sản quan trọng:
+Critical assets:
 
-1. **Public server certificate/private key** tại edge hoặc backend.
-2. **Origin certificate, internal CA và mTLS proxy/workload credentials**.
-3. **Đường dữ liệu plaintext** khi termination và proxy xử lý HTTP.
-4. **Route table, SNI/Host/ALPN mapping** và pool backend.
-5. **WAF/security policies, client identity propagation và trusted headers**.
-6. **NAT, source IP mapping, PROXY protocol** và network access to origin.
-7. **TLS session tickets, resumption keys, 0-RTT policy**.
-8. **Observability, health checks, audit/config versions**.
+1. **Public server certificates and private keys** at edge or backend.
+2. **Origin certificates, internal CAs, and proxy/workload mTLS credentials**.
+3. **Plaintext data paths** during termination and proxy HTTP processing.
+4. **Route tables, SNI/Host/ALPN mappings**, and backend pools.
+5. **WAF/security policies, client identity propagation, and trusted headers**.
+6. **NAT, source-IP mappings, PROXY protocol**, and origin network access.
+7. **TLS session tickets, resumption keys, and 0-RTT policies**.
+8. **Observability, health checks, audit trails, and config versions**.
 
-### 18.2. Ma trận đe dọa
+### 18.2. Threat Matrix
 
-| ID | Tình huống | Điều kiện | Hậu quả | Kiểm soát / phép thử |
+| ID | Scenario | Precondition | Impact | Control / Test |
 | --- | --- | --- | --- | --- |
-| P-T01 | Proxy terminate TLS nhưng chặng B plaintext bị nghe lén | Workload/host/network nội bộ không đủ tin cậy | Lộ HTTP payload/credential | Re-encryption/mTLS, segmentation, hạn chế sniffing; kiểm chứng hop B |
-| P-T02 | Proxy bật HTTPS upstream nhưng bỏ xác minh certificate | Upstream peer không đáng tin có thể nhận kết nối | MITM/đổi backend không phát hiện | CA + SAN/SNI verification, negative cert tests |
-| P-T03 | L4 passthrough rơi unknown SNI vào admin backend | Default route quá rộng | Truy cập endpoint quản trị không mong muốn | Fail closed, backend network ACL, test SNI rỗng/lạ |
-| P-T04 | ECH che true SNI | L4 route chỉ dựa SNI quan sát được | Không route đúng/gián đoạn | ECH-aware architecture, per-VIP route, capability tests |
-| P-T05 | Header giả XFF/Proto/Identity | Backend tin metadata do client gửi | IP allowlist bypass, identity confusion, redirect sai | Strip/overwrite, trusted proxy list, authenticated upstream |
-| P-T06 | Origin public accessible bypass WAF | Không có ingress ACL/mTLS | Request tránh kiểm soát L7 | Origin restriction, mTLS, direct-origin negative test |
-| P-T07 | PROXY protocol exposed to untrusted clients | Backend tin header trước TLS không kiểm tra nguồn | Spoof client IP/port, policy sai | Backend chỉ nhận LB tin cậy, correct parser |
-| P-T08 | Cross-tenant certificate/key sharing | RBAC/secret scopes quá rộng | Một key compromise tác động nhiều tenants | Tách keys/secret stores, audit và rotation |
-| P-T09 | Client mTLS tại edge nhưng backend tin header giả | Identity delegation không được bảo vệ | Vượt quyền API nếu backend không auth | Edge identity stripping/signing, backend mTLS, per-request auth |
-| P-T10 | TLS 1.3 resumption dùng auth context cũ | Certificate hoặc role bị thu hồi | Tiếp tục nhận request ngoài policy | Ticket invalidation, fresh auth, application authorization |
-| P-T11 | 0-RTT early data được gửi tới payment/admin | Replay hoặc retry dẫn đến duplicate side effects | Giao dịch trùng, thay trạng thái sai | Tắt 0-RTT route nhạy cảm, idempotency/anti-replay |
-| P-T12 | HTTP protocol translation desync | H1/H2 parsing không nhất quán | Request smuggling/cache poisoning | Header normalization, hardening, regression tests |
-| P-T13 | Host/authority injection | Dynamic backend/redirect tin client Host | SSRF, sai tenant, open redirect | Host allowlist, fixed upstream policy, app validation |
-| P-T14 | LB health chỉ TCP | Backend listener sống nhưng TLS/app hỏng | Route traffic vào node không phục vụ được | TLS+app readiness health, synthetic probes |
-| P-T15 | Rotation không đồng bộ | Một node còn cert cũ/CA cũ | Intermittent TLS failures/5xx | Per-node inventory, canary, forced full handshake tests |
-| P-T16 | L4 balancing long-lived gRPC/TCP | Connection hashing không xét request/stream load | Hotspot/DoS ở một backend | Request-aware balancing khi có, max connection/drain |
-| P-T17 | Quản trị proxy bị chiếm | RBAC/MFA/management network yếu | Thay route, xóa WAF, sử dụng private keys | IAM, least privilege, config drift/audit |
-| P-T18 | QUIC path không có WAF tương đương | Chỉ kiểm TCP/443 | Policy bypass qua UDP/443 | QUIC-aware gateway/WAF, test TCP/UDP parity |
-| P-T19 | Dữ liệu giải mã bị log quá mức | HTTP body/token/PII vào SIEM | Lộ dữ liệu từ log | Redaction, RBAC, retention, exclude secrets |
-| P-T20 | Stateful firewall bị bypass do route/DSR | Return path bất đối xứng | Timeout, sai enforcement/visibility | Route/conntrack tests và segmentation |
+| P-T01 | Proxy terminates TLS; plaintext Leg B eavesdropped | Untrusted internal workload/host/network | Exposure of HTTP payloads/credentials | Re-encryption/mTLS, segmentation, sniff restrictions; verify Leg B |
+| P-T02 | Proxy enables upstream HTTPS with verify disabled | Untrusted upstream peer accepted | Undetected MITM / wrong backend | CA + SAN/SNI verification, negative cert tests |
+| P-T03 | L4 passthrough sends unknown SNI to admin backend | Overly broad default route | Unintended reachability to admin endpoints | Fail closed, backend network ACL, test empty/unknown SNI |
+| P-T04 | ECH conceals true SNI | L4 routes solely on observed SNI | Misrouting or outage | ECH-aware design, per-VIP routing, capability tests |
+| P-T05 | Forged XFF/Proto/Identity headers | Backend trusts client-sent metadata | IP allowlist bypass, identity confusion, bad redirects | Strip/overwrite, trusted proxy list, authenticated upstream |
+| P-T06 | Public origin reachable bypassing WAF | Missing ingress ACL/mTLS | Requests evade L7 inspection | Origin restriction, mTLS, direct-origin negative test |
+| P-T07 | PROXY protocol exposed to untrusted clients | Backend trusts pre-TLS header unchecked | Spoofed client IP/port, wrong policy | Accept strictly from trusted LB, proper parser |
+| P-T08 | Cross-tenant cert/key sharing | Overly broad RBAC/secret scopes | One key compromise impacts multiple tenants | Isolate keys/secret stores, audit, rotate |
+| P-T09 | Client mTLS at edge, backend trusts spoofable header | Unprotected identity delegation | API privilege bypass without backend auth | Edge header stripping/signing, backend mTLS, per-request auth |
+| P-T10 | TLS 1.3 resumption reuses stale auth context | Revoked cert or changed role | Continued unauthorized access | Ticket invalidation, fresh auth, app authorization |
+| P-T11 | 0-RTT early data reaches payment/admin endpoints | Replay or retry triggers duplicate side effects | Duplicate transactions, state corruption | Disable 0-RTT on sensitive routes, idempotency/anti-replay |
+| P-T12 | HTTP protocol translation desync | Inconsistent H1/H2 parsing | Request smuggling / cache poisoning | Header normalization, hardening, regression tests |
+| P-T13 | Host/authority injection | Dynamic backend/redirect trusts client Host | SSRF, wrong tenant, open redirect | Host allowlist, fixed upstream policy, app validation |
+| P-T14 | TCP-only LB health check | Listener open while TLS/app broken | Routes traffic to broken nodes | TLS+app readiness health, synthetic probes |
+| P-T15 | Desynchronized rotation | One node holds stale cert/CA | Intermittent TLS failures/5xx | Per-node inventory, canary, forced full handshake tests |
+| P-T16 | L4 balancing long-lived gRPC/TCP | Connection hashing ignores request/stream load | Hotspot/DoS on one backend | Request-aware balancing where supported, max conn/drain |
+| P-T17 | Proxy control plane compromised | Weak RBAC/MFA/management network | Alter routes, drop WAF, steal private keys | IAM, least privilege, config drift/audit |
+| P-T18 | QUIC path lacks equivalent WAF | Rules cover only TCP/443 | Policy bypass via UDP/443 | QUIC-aware gateway/WAF, test TCP/UDP parity |
+| P-T19 | Over-logging decrypted payloads | HTTP bodies/tokens/PII sent to SIEM | Data leakage via logs | Redaction, RBAC, retention, exclude secrets |
+| P-T20 | Stateful firewall bypassed by routing/DSR | Asymmetric return path | Timeouts, enforcement/visibility gaps | Route/conntrack tests and segmentation |
 
-### 18.3. STRIDE cho ranh giới proxy
+### 18.3. STRIDE for Proxy Boundaries
 
-- **Spoofing:** giả danh client IP bằng XFF/PROXY, giả backend khi proxy không verify TLS B, giả mTLS identity qua header.
-- **Tampering:** sửa proxy route/Host handling, WAF policy, certificate/CA hoặc HTTP request trên hop plaintext.
-- **Repudiation:** thiếu config audit, request IDs, backend selection/verify logs, không truy ra ai đổi TLS mode.
-- **Information disclosure:** key compromise, plaintext backend, raw tokens trong HTTP logs hoặc metadata exposed.
-- **Denial of Service:** TLS handshake flood, connection exhaustion, HTTP/2 stream overload, unhealthy backends và rotation lỗi.
-- **Elevation of privilege:** WAF/origin bypass, tenant confusion, authorization dựa vào header hoặc mTLS context cũ.
+- **Spoofing:** forging client IP via XFF/PROXY, impersonating a backend when proxy skips TLS B verification, forging mTLS identity headers.
+- **Tampering:** altering proxy routes/Host handling, WAF rules, certificates/CAs, or HTTP payloads on plaintext hops.
+- **Repudiation:** missing config audits, request IDs, or backend selection/verify logs, hiding who altered TLS modes.
+- **Information disclosure:** key compromise, plaintext backend hops, raw tokens in HTTP logs, exposed metadata.
+- **Denial of Service:** TLS handshake floods, connection exhaustion, HTTP/2 stream overload, unhealthy backends, botched rotations.
+- **Elevation of privilege:** WAF/origin bypass, tenant confusion, authorization trusting stale headers or mTLS resumption state.
 
-### 18.4. Attack tree mức phòng vệ
+### 18.4. Defensive Attack Tree
 
 ~~~mermaid
 flowchart TD
-  G["Rủi ro: dịch vụ qua proxy mất bí mật,\ntính toàn vẹn hoặc khả dụng"] --> A{"Bề mặt"}
+  G["Risk: proxied service loses confidentiality,\nintegrity, or availability"] --> A{"Surface"}
   A --> T["TLS termination/keys"]
   A --> R["Route/SNI/ALPN/Host"]
   A --> I["Client identity / headers"]
   A --> B["Backend TLS/network"]
   A --> H["HA/health/observability"]
   T --> T1["PKI, RBAC, rotation,\nTLS policy, log redaction"]
-  R --> R1["SNI/host allowlist,\nECH/QUIC capabilities"]
+  R --> R1["SNI/host allowlists,\nECH/QUIC capabilities"]
   I --> I1["mTLS, trusted proxy chain,\nper-request authorization"]
   B --> B1["CA/SAN verification,\norigin ACL, segmentation"]
   H --> H1["Readiness, graceful drain,\nper-hop SLO and recovery"]
@@ -1542,120 +1542,120 @@ flowchart TD
   H1 --> V
 ~~~
 
-Sơ đồ nhằm **tổ chức kiểm soát phòng vệ**, không phải trình tự khai thác. Mỗi nhánh chỉ thành rủi ro thực khi có điều kiện và tài sản cụ thể; không coi một header lỗi tự động là compromise đã xảy ra.
+This diagram **organizes defensive controls**, not an exploitation sequence. Each branch creates real risk only under specific conditions and assets; a single bad header does not automatically indicate compromise.
 
-## 19. Quy trình triển khai, giám sát và quản lý thay đổi
+## 19. Deployment, Monitoring, and Change Management Process
 
-### 19.1. Bước 1 — Inventory TLS termination và trust boundaries
+### 19.1. Step 1 — Inventory TLS Termination and Trust Boundaries
 
-Lập bảng cho **từng ứng dụng và hostname**:
+Build a table covering **every application and hostname**:
 
-| Trường | Ví dụ lab | Tại sao cần? |
+| Field | Lab example | Why it matters |
 | --- | --- | --- |
-| Service/owner | Orders API / Platform team | Người chịu trách nhiệm thay đổi và ứng cứu |
-| Public hostname | api.example.test | SNI/SAN/Host mong đợi |
-| Client entry | TCP/443 VIP, HTTP/2; UDP/443 nếu có | Chỉ ra cả transport paths |
-| TLS mode | Bridging | Phân biệt termination và passthrough |
-| Frontend certificate owner | Edge security | Quyền private key và rotation |
-| Frontend client auth | Public HTTPS hoặc mTLS theo route | Kiểm soát identity client |
-| L7 policy | WAF, rate limit, API authorization | Chỉ ra nơi HTTP được đọc |
-| Upstream endpoint/name | 10.20.10.11:8443, orders.internal.example.test | SNI B/SAN và route |
-| Upstream trust | CA nội bộ, verify required | Xác định nguồn tin cậy thật |
-| Forwarded metadata | XFF/XFP/identity từ edge, trusted proxy | Ngăn header spoof |
-| Backend firewall | Chỉ edge/proxy service identity | Chống origin bypass |
-| Load-balancing algorithm | Least requests/round robin theo workload | Hiểu đơn vị request/connection |
-| Health check | HTTPS TLS verify + readiness | Không chỉ TCP connect |
-| Observability | TLS A/B errors, HTTP statuses, WAF, flow | Căn cứ điều tra từng hop |
-| Rollback owner | Network + Application + Security | Xử lý khi release lỗi |
+| Service/owner | Orders API / Platform team | Accountable for changes and incident response |
+| Public hostname | `api.example.test` | Expected SNI/SAN/Host |
+| Client entry | TCP/443 VIP, HTTP/2; UDP/443 if enabled | Captures all transport paths |
+| TLS mode | Bridging | Distinguishes termination vs. passthrough |
+| Frontend cert owner | Edge security | Controls private keys and rotation |
+| Frontend client auth | Public HTTPS or per-route mTLS | Defines client identity enforcement |
+| L7 policy | WAF, rate limits, API authorization | Pinpoints where HTTP is inspected |
+| Upstream endpoint/name | `10.20.10.11:8443`, `orders.internal.example.test` | SNI B / SAN and routing target |
+| Upstream trust | Internal CA, verify required | Defines genuine trust root |
+| Forwarded metadata | XFF/XFP/identity from edge, trusted proxy | Prevents header spoofing |
+| Backend firewall | Edge/proxy service identity only | Blocks origin bypass |
+| Load-balancing algorithm | Least requests / round robin by workload | Clarifies request vs. connection unit |
+| Health check | HTTPS TLS verify + readiness | Goes beyond TCP connect |
+| Observability | TLS A/B errors, HTTP status, WAF, flows | Enables per-hop investigation |
+| Rollback owner | Network + Application + Security | Handles faulty releases |
 
-**Inventory phải bám cấu hình hiệu lực**, không chỉ tên gọi kiến trúc trong sơ đồ. Nếu một service cũ chạy passthrough còn service mới dùng bridging trên cùng gateway, phải ghi **từng listener/hostname/port** để tránh khái quát sai.
+**Keep inventories aligned with live effective configs**, not just architecture slide decks. If a legacy service uses passthrough while a new one uses bridging on the same gateway, document **each listener/hostname/port** individually to prevent false generalizations.
 
-### 19.2. Bước 2 — Xác định yêu cầu bảo mật
+### 19.2. Step 2 — Define Security Requirements
 
-Trả lời:
+Answer:
 
-1. Có **dữ liệu nhạy cảm** nào đi qua proxy/backend, thuộc ràng buộc compliance nào?
-2. Có cần **client mTLS trực tiếp ở backend** hay edge được phép xác thực thay mặt?
-3. Có cần **WAF kiểm tra HTTP body** hay chỉ network/transport policy?
-4. Có chấp nhận **HTTP plaintext trên chặng nội bộ** không, với điều kiện nào?
-5. Có cần **HTTP/2/gRPC/WebSocket/HTTP/3** và route theo Host/path?
-6. Có nhiều tenant/region/cloud/account và vùng trust khác nhau không?
-7. Nếu client IP được dùng cho rate limit/authorization, nguồn IP nào **thực sự đáng tin**?
-8. Cần điều gì khi backend bị thu hồi credential, certificate hoặc service identity?
-9. Có dự phòng/failover và SLO nào quan trọng hơn resumption hit rate?
-10. Nếu TLS termination bị chiếm, **blast radius** gồm những keys, tenant và traffic nào?
+1. What **sensitive data** crosses the proxy/backend, and under which compliance rules?
+2. Must backends **verify client mTLS directly**, or may the edge authenticate on their behalf?
+3. Is **L7 WAF HTTP body inspection** required, or only network/transport policy?
+4. Is **plaintext HTTP on the internal hop** acceptable, and under what compensating controls?
+5. Are **HTTP/2, gRPC, WebSocket, HTTP/3**, and Host/path routing needed?
+6. Are there multiple tenants, regions, clouds, or accounts with distinct trust zones?
+7. If client IP informs rate limits or authorization, which IP source is **actually trustworthy**?
+8. What must happen when a backend credential, certificate, or service identity is revoked?
+9. Which redundancy/failover and SLO targets outweigh session resumption hit rates?
+10. If TLS termination is compromised, what is the **blast radius** across keys, tenants, and traffic?
 
-Sau đó chọn termination, bridging hoặc passthrough từ **nhu cầu xác thực và policy**; không chọn vì vài câu lệnh proxy ngắn nhất.
+Choose termination, bridging, or passthrough based on **authentication and policy requirements**, never because a config block takes fewer lines.
 
-### 19.3. Bước 3 — Thiết kế chính sách cấu hình và cấp quyền
+### 19.3. Step 3 — Design Config Policies and Access Controls
 
-- Tách **dev/staging/prod** secrets và config pipelines.
-- Gắn mỗi virtual host, route và upstream với một **owner** và quy tắc default deny.
-- Định nghĩa TLS versions/ciphers, certificate, CA trust, SNI/ALPN, mTLS và ticket scope.
-- Định nghĩa **trusted proxies** và loại bỏ các forwarded/identity headers client tự đưa.
-- Đặt origin/private endpoints chỉ cho **authorized gateway**.
-- Định nghĩa health probes, timeout, body/header limits, retry policy và long-lived connection behavior.
-- Kiểm soát quyền sửa WAF, SSL policies, backend pool và secret bằng IAM/RBAC/audit.
-- Tách quản trị/observability traffic khỏi application traffic theo segmentation.
+- Separate **dev/staging/prod** secrets and config pipelines.
+- Assign an **owner** and default-deny behavior to every virtual host, route, and upstream.
+- Specify TLS versions/ciphers, certificates, CA trust, SNI/ALPN, mTLS, and ticket scopes.
+- Define **trusted proxies** and strip client-supplied forwarded/identity headers.
+- Restrict origin/private endpoints exclusively to **authorized gateways**.
+- Configure health probes, timeouts, body/header limits, retry policies, and long-lived stream behavior.
+- Govern WAF, SSL policies, backend pools, and secret changes with IAM/RBAC/auditing.
+- Segment management/observability traffic from application data traffic.
 
-### 19.4. Bước 4 — Validation ở nhiều lớp
+### 19.4. Step 4 — Multi-Layer Validation
 
-Một thay đổi TLS mode ảnh hưởng ít nhất bốn lớp:
+Changing TLS mode impacts at least four layers:
 
-| Lớp | Phép thử chính |
+| Layer | Core checks |
 | --- | --- |
-| **Network** | DNS, route, TCP/UDP port, NAT, return path, firewall allow/deny |
-| **TLS** | Client-facing certificate, backend TLS verify, SNI/ALPN, mTLS, revocation, fallback |
+| **Network** | DNS, routing, TCP/UDP ports, NAT, return paths, firewall allow/deny |
+| **TLS** | Client-facing cert, backend TLS verify, SNI/ALPN, mTLS, revocation, fallback |
 | **HTTP/application** | Host/path routing, WAF, headers, gRPC/WebSocket/QUIC compatibility, authn/authz |
-| **Operations** | Health, load balancing, drain, rollover, secrets lifecycle, logging, capacity, rollback |
+| **Operations** | Health, load balancing, draining, rollover, secrets lifecycle, logging, capacity, rollback |
 
-**Negative tests quan trọng ngang positive tests**: thử unknown SNI, certificate backend sai SAN, client giả XFF, direct-origin bypass, backend unready và guest→management. Không thể kết luận kiến trúc an toàn chỉ từ một request HTTPS trả 200.
+**Negative tests matter as much as positive tests**: test unknown SNI, backend certs with wrong SANs, forged XFF headers, direct-origin bypass, unready backends, and guest→management flows. Never declare an architecture secure from a single HTTPS 200 response.
 
-### 19.5. Bước 5 — Canary/rollout có quan sát
+### 19.5. Step 5 — Observed Canary / Rollout
 
-Nếu chuyển từ passthrough sang bridging:
+When migrating from passthrough to bridging:
 
-1. **Kiểm tra certificate frontend mới** và đối chiếu mTLS client authentication có còn đúng không.
-2. Cấu hình **upstream TLS B** với CA/SAN verification và mTLS khi cần.
-3. Thử WAF/L7 rules, header normalization, body limit, authn/authz.
-4. Thử HTTP/2, gRPC streams, WebSocket và timeouts với traffic đại diện.
-5. Giữ **một nhóm canary** hoặc hostname lab được phép trước khi chuyển toàn bộ traffic.
-6. Quan sát 4xx/5xx, handshake failures, CPU, p95/p99, origin bypass attempts, backend connection count và client IP correctness.
-7. Kiểm tra failover/draining và session continuity.
-8. Chỉ mở rộng tỷ lệ nếu đạt SLO và security gates.
+1. **Validate the new frontend certificate** and verify client mTLS authentication parity.
+2. Configure **upstream TLS B** with CA/SAN verification and mTLS where required.
+3. Test WAF/L7 rules, header normalization, body limits, and authn/authz.
+4. Test HTTP/2, gRPC streams, WebSockets, and timeouts with representative traffic.
+5. Shift a **canary group** or authorized lab hostname before full cutover.
+6. Watch 4xx/5xx, handshake failures, CPU, p95/p99, origin bypass attempts, backend connection counts, and client IP accuracy.
+7. Test failover/draining and session continuity.
+8. Expand traffic only when SLOs and security gates pass.
 
-Nếu chuyển từ bridging sang passthrough, phải **chuyển trách nhiệm certificate client-facing, mTLS/WAF/API policy và logs** về backend hoặc một điểm termination sâu hơn. Không tắt WAF ở edge mà không có lớp tương đương khi yêu cầu WAF vẫn còn.
+When migrating from bridging to passthrough, **transfer client-facing certificates, mTLS/WAF/API policies, and logging** to the backend or a deeper termination point. Never drop edge WAF without deploying an equivalent control if WAF remains mandatory.
 
-### 19.6. Bước 6 — Rollback nhưng không bỏ xác minh
+### 19.6. Step 6 — Rollback Without Dropping Verification
 
-Khi gặp lỗi sau rollout:
+When post-rollout errors occur:
 
-- Dùng cấu hình **đã kiểm thử** còn đáp ứng TLS/mTLS/security policy.
-- Tách riêng lỗi **certificate trust** khỏi lỗi **routing/health**.
-- Nếu policy mới bật verify backend và phát hiện certificate backend sai, **không quay lại trạng thái verify none** chỉ để khôi phục nhanh, trừ khi có quyết định ngoại lệ an ninh được phê duyệt rõ ràng và kiểm soát rủi ro.
-- Kiểm tra thời điểm hiệu lực secret/certificate/trust store và khả năng roll forward cấp cert đúng.
-- Đảm bảo mọi backend vẫn được cô lập khỏi direct-origin traffic.
-- Giữ lại audit diff, incident timeline và phép thử để tránh lặp lại.
+- Revert to a **tested configuration** that preserves TLS/mTLS/security policies.
+- Separate **certificate trust** errors from **routing/health** errors.
+- If a new policy enables backend verification and uncovers a bad backend cert, **do not revert to `verify none`** solely for a quick fix unless formally approved as a risk-managed security exception.
+- Verify secret/cert/trust-store validity windows and consider rolling forward with a valid certificate.
+- Ensure backends stay isolated from direct-origin traffic.
+- Retain audit diffs, incident timelines, and test results to prevent recurrence.
 
-Rollback an toàn thường là **khôi phục một cấu hình bảo mật đã được chấp thuận** hoặc **tạm giảm traffic tới backend lỗi**, chứ không phải xóa ranh giới xác thực.
+Safe rollback means **restoring an approved secure state** or **throttling traffic to the broken backend**—never erasing authentication boundaries.
 
-### 19.7. Theo dõi hàng ngày và báo cáo
+### 19.7. Daily Monitoring and Reporting
 
-| Nhóm chỉ số | Chỉ số gợi ý | Điều cần phát hiện |
+| Metric group | Suggested metrics | What to detect |
 | --- | --- | --- |
-| TLS A | Full/resumed handshakes, versions, cipher, SNI, client cert failures | Khách không bắt tay được, cert sai/hết hạn |
-| TLS B | Upstream verification failures, mTLS errors, cert expiry | Proxy chọn backend không hợp lệ |
-| L4 | TCP/UDP opens, resets, bytes, flows, PROXY protocol errors | Dữ liệu bị rơi/sai metadata transport |
-| L7 | 4xx/5xx, WAF rule hits, upstream route, request IDs | Lỗi backend, WAF block, header routing |
-| SLO | p50/p95/p99 latency, active streams, throughput | Regression sau đổi TLS mode |
-| HA | Backend health, pool size, queue, drain and failover | Cạn pool/traffic dồn vào một node |
-| Security | Direct-origin attempts, unexpected Host/SNI, XFF spoof suspicion | Bypass hoặc policy mismatch |
-| Secrets | Cert TTL, key rotation, unexpected secret access | Key compromise, out-of-date nodes |
-| Pipeline | Collector heartbeat, log delay, schema parse errors | Mất visibility bị nhầm với ít sự cố hơn |
+| TLS A | Full/resumed handshakes, versions, ciphers, SNI, client cert failures | Clients failing handshakes, wrong/expired certs |
+| TLS B | Upstream verification failures, mTLS errors, cert expiry | Proxy rejecting invalid backends |
+| L4 | TCP/UDP opens, resets, bytes, flows, PROXY protocol errors | Dropped traffic or corrupt transport metadata |
+| L7 | 4xx/5xx, WAF rule hits, upstream routes, request IDs | Backend errors, WAF blocks, header routing issues |
+| SLO | p50/p95/p99 latency, active streams, throughput | Regressions after TLS mode changes |
+| HA | Backend health, pool sizes, queues, drain and failover | Pool exhaustion or traffic skew onto one node |
+| Security | Direct-origin attempts, unexpected Host/SNI, suspected XFF spoofing | Bypass attempts or policy mismatches |
+| Secrets | Cert TTLs, key rotations, unexpected secret reads | Key compromise or out-of-date nodes |
+| Pipeline | Collector heartbeats, log lag, schema parse errors | Telemetry loss mistaken for fewer incidents |
 
-### 19.8. Dữ liệu sự kiện mẫu cho SIEM
+### 19.8. Sample SIEM Event
 
-Ví dụ **synthetic JSON**, không phải schema cố định của proxy:
+**Synthetic JSON** example, not a fixed proxy schema:
 
 ~~~json
 {
@@ -1690,292 +1690,292 @@ Ví dụ **synthetic JSON**, không phải schema cố định của proxy:
 }
 ~~~
 
-Mẫu chỉ ghi **metadata cấu hình và kết quả kiểm tra**, không ghi raw certificate private key, HTTP Authorization/Cookie, TLS tickets hoặc payload dữ liệu khách hàng. Ở mode passthrough, phần upstream TLS verify của **LB** không tồn tại như trong ví dụ: **client/backend** mới có kết quả xác thực TLS tương ứng. SIEM phải ghi đúng điểm quan sát thay vì gán “verified=true” một cách suy diễn.
+This sample logs **configuration metadata and check outcomes**, never raw private keys, HTTP Authorization/Cookies, TLS tickets, or customer payloads. In passthrough mode, the **LB** produces no upstream TLS verification record as shown above; the **client and backend** perform TLS validation. SIEM logs must record the actual observation point rather than inferring `verified=true`.
 
-### 19.9. Theo dõi sự thay đổi không còn phù hợp kiến trúc
+### 19.9. Triggers Requiring Architecture Re-Review
 
-Các trigger cần review lại TLS mode:
+Revisit your TLS mode whenever:
 
-- Dịch vụ chuyển từ REST/HTTP sang gRPC bidirectional streaming.
-- Bật HTTP/3/QUIC hoặc ECH cho public hostname.
-- Thêm partner mTLS yêu cầu backend trực tiếp kiểm tra identity.
-- Bổ sung WAF/Bot management cần nhìn HTTP payload.
-- Chuyển sang multi-tenant/multi-region với key isolation nghiêm ngặt.
-- Đổi cloud LB, Ingress controller hoặc service mesh.
-- Certificate CA/SAN hoặc trust domain thay đổi.
-- Backend được chuyển sang private link, network segmentation mới.
-- Lượng kết nối dài (WebSocket, IoT/MQTT) tăng đột biến.
-- Sự cố origin bypass, header spoof hoặc mTLS revocation.
+- A service shifts from REST/HTTP to gRPC bidirectional streaming.
+- HTTP/3/QUIC or ECH is enabled for public hostnames.
+- Partner mTLS requires backends to inspect client certificates directly.
+- Adding WAF/bot controls that need HTTP payload visibility.
+- Moving to multi-tenant/multi-region with strict key isolation.
+- Changing cloud LBs, Ingress controllers, or service meshes.
+- Certificate CAs/SANs or trust domains change.
+- Backends move to private links or new network segments.
+- Long-lived connections (WebSocket, IoT/MQTT) grow sharply.
+- Origin bypass, header spoofing, or mTLS revocation incidents occur.
 
-Mỗi thay đổi đều có thể làm **giả định ban đầu về visibility, identity hoặc health** không còn đúng. Thiết kế theo ranh giới tin cậy giúp thay đổi mà không hy sinh bảo mật để “giữ nguyên cách cũ”.
+Any of these shifts can invalidate **earlier assumptions about visibility, identity, or health**. Trust-boundary-driven design supports adaptation without sacrificing security just to "keep the old setup working."
 
-## 20. Tình huống vận hành thực tế
+## 20. Real-World Operational Scenarios
 
-### Tình huống A — WAF bị bỏ qua khi chuyển sang passthrough
+### Scenario A — WAF Bypassed After Switching to Passthrough
 
-Một nhóm chuyển public API từ TLS termination tại edge sang TCP passthrough để backend nhận trực tiếp client certificates. Sau deployment, WAF ở edge không còn ghi HTTP requests nhưng dashboard vẫn báo “TLS traffic healthy”.
+A team switches a public API from edge TLS termination to TCP passthrough so backends see client certificates directly. After deployment, edge WAF logs show zero HTTP requests while dashboards report "TLS traffic healthy."
 
-**Phân tích:** đây là hệ quả kiến trúc: **L4 edge không giải mã HTTP** nên WAF ở vị trí đó không áp rule theo body/path. Nếu ứng dụng vẫn yêu cầu WAF, cần chuyển WAF tới **điểm termination trong backend ingress**, hoặc dùng mô hình termination/bridging và **identity delegation** được thiết kế đúng. Không coi "không có WAF alerts" là "không có HTTP attacks".
+**Analysis:** this is an architectural consequence: **an L4 edge does not decrypt HTTP**, so a WAF placed there cannot inspect paths or bodies. If WAF remains mandatory, move the WAF to an **internal termination ingress on the backend**, or use termination/bridging with properly designed **identity delegation**. Never interpret "zero WAF alerts" as "zero HTTP attacks."
 
-### Tình huống B — HTTPS client xanh nhưng 502 từ upstream
+### Scenario B — Client HTTPS Green, Upstream Returns 502
 
-Client xác minh **api.example.test** thành công, nhưng tất cả request trả 502 ngay sau khi cấu hình proxy dùng HTTPS upstream. Log cho thấy certificate backend SAN là **orders-old.internal.example.test**, còn proxy verify **orders.internal.example.test**.
+Clients verify **api.example.test** cleanly, yet all requests return 502 right after configuring upstream HTTPS on the proxy. Logs show the backend certificate SAN is **orders-old.internal.example.test**, whereas the proxy verifies **orders.internal.example.test**.
 
-**Phân tích:** TLS A hoạt động; **TLS B lỗi hostname verification**. Cần cấp backend certificate đúng SAN hoặc chỉnh cấu hình upstream tới hostname/certificate thật sự được phê duyệt. **Không sửa bằng cách bỏ proxy_ssl_verify**. Kiểm thử âm với wrong SAN sau khi sửa để đảm bảo proxy thật sự chặn peer sai.
+**Analysis:** TLS A succeeds; **TLS B fails hostname verification**. Issue a backend cert with the right SAN or point the upstream config to the approved hostname/certificate. **Never remove `proxy_ssl_verify`.** Run a negative wrong-SAN test afterward to confirm bad peers are still rejected.
 
-### Tình huống C — Client mTLS hợp lệ nhưng backend không thấy chứng chỉ
+### Scenario C — Valid Client mTLS, Backend Sees Wrong Certificate
 
-Proxy terminate mTLS ở edge. Backend đọc TLS client certificate từ socket nhưng thấy certificate của **proxy trên TLS B**, không phải certificate client bên ngoài; rule backend từ chối.
+The proxy terminates mTLS at the edge. The backend reads the socket's TLS client certificate and sees the **proxy's TLS B certificate**, not the external client's certificate, causing backend rules to reject requests.
 
-**Phân tích:** trong bridging, TLS A và TLS B là hai phiên độc lập. Nếu backend cần identity client gốc, thiết kế một cơ chế **identity propagation đáng tin** từ edge tới backend kèm mTLS giữa proxies và authorization. Nếu yêu cầu backend tự xác minh client certificate nguyên gốc là bắt buộc, cân nhắc passthrough cho flow tương ứng. Không copy raw client-cert header do client tự cung cấp để đánh lừa backend.
+**Analysis:** under bridging, TLS A and TLS B are two distinct sessions. If the backend needs original client identity, build **trusted identity propagation** from edge to backend backed by inter-proxy mTLS and authorization. If backend validation of the raw client certificate is mandatory, consider passthrough for that flow. Never trust raw client-cert headers sent unchecked by clients.
 
-### Tình huống D — Rate limit khóa cả văn phòng
+### Scenario D — Rate Limit Locks Out an Entire Office
 
-Nhiều nhân viên truy cập API qua NAT/VPN, backend chỉ nhìn source IP của edge. Sau khi bật rate limit theo remote address, toàn bộ traffic của nhóm bị gom vào một IP và khóa nhầm.
+Many employees reach an API through a corporate NAT/VPN, while the backend sees only the edge's source IP. Enabling remote-address rate limiting collapses the whole office onto one IP and triggers collateral lockouts.
 
-**Phân tích:** xác định trusted proxy chain và NAT mapping; sau đó dùng **authenticated principal/tenant** để rate limit theo quyền, bổ sung IP khi phù hợp. Không tin XFF không được kiểm soát và không gán mọi người dùng của một NAT IP thành cùng identity.
+**Analysis:** map the trusted proxy chain and NAT boundaries, then rate limit by **authenticated principal/tenant** paired with IP where appropriate. Never trust unchecked XFF or merge every user behind one NAT IP into a single identity.
 
-### Tình huống E — Bật PROXY protocol gây TLS handshake failures
+### Scenario E — Enabling PROXY Protocol Breaks TLS Handshakes
 
-L4 LB thêm PROXY v2 header tới backend TLS, trong khi backend chỉ đọc TLS record. Kết nối vốn chạy nay lỗi handshake ngay khi bắt đầu.
+An L4 LB prepends PROXY v2 headers toward a TLS backend that expects raw TLS records. Previously working connections now fail immediately at handshake.
 
-**Phân tích:** backend nhận **PROXY header trước ClientHello** nhưng không biết cách parse. Cần cấu hình listener hỗ trợ PROXY v2 hoặc bỏ PROXY protocol theo thiết kế, cùng giới hạn nguồn kết nối từ LB. Không để client không đáng tin gửi PROXY header tự nhận client IP.
+**Analysis:** the backend reads **PROXY bytes ahead of ClientHello** without parsing them. Enable PROXY v2 on the backend listener (or disable it on the LB per design), while restricting connections strictly to the LB. Never let untrusted clients inject PROXY headers to spoof IPs.
 
-### Tình huống F — Chỉ HTTP/3 thất bại
+### Scenario F — Only HTTP/3 Fails
 
-API chạy tốt với HTTP/2/TCP nhưng mobile client ở một mạng dùng QUIC bị timeout. Firewall chỉ cho phép TCP/443, hoặc LB không có UDP/443 listener.
+An API works over HTTP/2/TCP, yet mobile clients on QUIC-capable networks time out. Firewalls permit only TCP/443, or the LB lacks a UDP/443 listener.
 
-**Phân tích:** phân biệt transport; HTTP/3 dùng QUIC/UDP và có policy/lifecycle riêng. Nếu muốn hỗ trợ, mở đúng UDP path có kiểm soát, bổ sung QUIC-aware LB/WAF và monitor. Không mở mọi UDP chỉ để chữa lỗi. Nếu client fallback HTTP/2, kiểm tra trải nghiệm thực và các trường hợp không fallback.
+**Analysis:** separate transports; HTTP/3 uses QUIC/UDP with its own policies and lifecycles. If supported, open scoped UDP paths, add QUIC-aware LB/WAF, and monitor them—never open all UDP blindly. Test HTTP/2 fallback behavior and cases where clients fail to fall back.
 
-### Tình huống G — Chuyển region, backend certificate trust khác nhau
+### Scenario G — Regional Failover Encounters Divergent Backend Trust
 
-Edge ở Region A xác minh CA nội bộ tốt; khi failover sang Region B, các backend có certificate do CA mới ký nhưng proxy chưa cập nhật trust store. Health TCP còn xanh; HTTPS requests trả 502.
+Edge in Region A validates the internal CA; upon failover to Region B, backends present certificates from a new CA missing from the proxy's trust store. TCP health checks stay green while HTTPS requests return 502.
 
-**Phân tích:** TLS B trust chain/CA rollout không đồng bộ. Cần cập nhật trusted roots và kiểm tra SAN/mTLS theo quy trình, thử per-region forced full handshake và readiness. Sau đó kiểm tra key retirement để không giữ mọi CA cũ vĩnh viễn.
+**Analysis:** TLS B trust-chain/CA rollout was out of sync. Update trusted roots, verify SANs/mTLS consistently, and test per-region forced full handshakes and readiness. Retire legacy CAs orderly rather than keeping old roots forever.
 
-### Tình huống H — SNI passthrough đưa traffic vào backend sai
+### Scenario H — SNI Passthrough Routes Traffic to Wrong Backend
 
-Gateway L4 dùng SNI preread để chọn backend. Một client không gửi SNI, hoặc dùng cơ chế làm hostname thực không quan sát được. Default route lại trỏ tới backend admin.
+An L4 gateway uses SNI preread to pick backends. A client omits SNI or hides the real hostname via ECH, and the default route points to an admin backend.
 
-**Phân tích:** thiết kế vi phạm fail-closed. Phải đưa unknown/hidden SNI về một policy được chấp thuận, không để tới backend đặc quyền. Nếu ECH là yêu cầu sản phẩm, đánh giá kiến trúc route theo VIP hoặc termination có khả năng ECH, thay vì ép tất cả traffic rơi vào cùng backend nhạy cảm.
+**Analysis:** violates fail-closed design. Route unknown/hidden SNI to an approved non-privileged policy rather than privileged backends. If ECH is required, evaluate per-VIP routing or ECH-capable termination instead of dumping unmatched traffic into a sensitive backend.
 
-### Tình huống I — gRPC timeout khi proxy đổi từ passthrough sang L7
+### Scenario I — gRPC Timeouts After Moving from Passthrough to L7
 
-Trước đây gRPC client kết nối thẳng tới backend qua L4 passthrough. Khi chuyển sang TLS termination, edge dùng HTTP/1.1 upstream với buffer/timeouts như API REST. Một số gRPC bidirectional streams bị lỗi hoặc mất trailers.
+Previously, gRPC clients connected through L4 passthrough. After enabling TLS termination, the edge used HTTP/1.1 upstreams with REST-style buffering and timeouts, breaking bidirectional gRPC streams and dropping trailers.
 
-**Phân tích:** L7 proxy phải **hỗ trợ gRPC/HTTP2 upstream** và giữ semantics stream/trailers, deadlines, keepalive. Cần sửa route/protocol/timeouts, kiểm thử long-lived streams và application logs; không suy rằng gRPC phải luôn đi passthrough, nhưng cũng không ép nó qua HTTP/1.1 reverse proxy không có gRPC support.
+**Analysis:** the L7 proxy must **support upstream gRPC/HTTP/2**, preserving stream/trailer semantics, deadlines, and keepalives. Fix routing, protocol, and timeouts, testing long-lived streams and app logs; gRPC need not stay on passthrough, nor can it be forced through an HTTP/1.1-only reverse proxy.
 
-### Tình huống J — WAF logs bình thường dù có direct-origin abuse
+### Scenario J — WAF Logs Look Clean During Direct-Origin Abuse
 
-Origin có public IP để “dễ troubleshoot”. Một client trực tiếp gọi origin mà không qua CDN/WAF, gửi Host giống public website và được backend trả dữ liệu. SIEM chỉ quan sát edge nên không thấy request.
+The origin retained a public IP "for easy troubleshooting." A caller bypasses the CDN/WAF, sends the production Host header straight to the origin, and receives data. SIEM monitors only the edge and misses the requests.
 
-**Phân tích:** cần **origin ingress restriction và xác thực edge–origin**, đồng thời bổ sung backend access logs, direct-origin alert và network controls. Host header, DNS hay certificate public **không phải cơ chế buộc client phải đi qua WAF**.
+**Analysis:** enforce **origin ingress restrictions and edge–origin authentication**, add backend access logs, direct-origin alerts, and network controls. Host headers, DNS, and public certificates **never force clients through a WAF**.
 
-### Tình huống K — Rotate certificate thành công một node nhưng client vẫn lỗi ngẫu nhiên
+### Scenario K — Certificate Rotation Succeeds on One Node While Clients See Intermittent Errors
 
-Một load balancer có ba edge nodes. Hai node nạp certificate mới, node thứ ba chưa reload. Monitoring chỉ nhìn VIP và nhiều kết nối resumed nên không thấy certificate cũ ngay.
+A load balancer has three edge nodes; two reload the new certificate while the third lags. Monitoring checks only the VIP, and resumed client sessions mask the stale cert briefly.
 
-**Phân tích:** kiểm tra **fresh full TLS handshake tới từng node/region**, SNI/certificate serial/SAN và rollout version. Thêm canary bằng key/cert metadata an toàn, đồng bộ reload và drain. Không chỉ chạy một request từ laptop rồi kết luận rotation hoàn tất.
+**Analysis:** run **fresh full TLS handshakes against every node/region**, checking SNI, serials, SANs, and rollout versions. Use safe cert-metadata canaries, synchronized reloads, and draining. Never check one request from a laptop and declare rotation complete.
 
-### Tình huống L — Backend không cho phép TLS B nhưng health TCP vẫn “up”
+### Scenario L — Backend Drops TLS B While TCP Health Stays "Up"
 
-Gateway bridging cần HTTPS tới origin port 8443. Backend sau release chỉ còn HTTP plaintext trên port đó. L4 TCP health tiếp tục thành công, nhưng mọi TLS B handshake thất bại.
+A bridging gateway expects HTTPS on origin port 8443. After a release, the backend serves plaintext HTTP on that port. L4 TCP checks continue passing while every TLS B handshake fails.
 
-**Phân tích:** dùng HTTPS readiness hoặc synthetic check kiểm tra **TLS/HTTP**, không chỉ mở TCP. Khôi phục backend TLS đúng thay vì sửa proxy sang HTTP ngoài kiến trúc đã phê duyệt. Kiểm tra release procedure để TLS mode client-facing và upstream không thay đổi bất ngờ.
+**Analysis:** use HTTPS readiness or synthetic checks validating **TLS and HTTP**, not just open TCP sockets. Restore proper backend TLS rather than downgrading the proxy to HTTP outside approved architecture. Verify release checklists so client-facing and upstream TLS modes do not drift unexpectedly.
 
-## 21. Checklist thiết kế, kiểm thử và nghiệm thu bảo mật
+## 21. Security Design, Testing, and Acceptance Checklist
 
-### 21.1. TLS mode và quyền sở hữu
+### 21.1. TLS Mode and Ownership
 
-- [ ] Có sơ đồ xác định đúng **client-facing TLS termination point** cho từng hostname/listener/port.
-- [ ] Xác định rõ **termination + HTTP**, **re-encryption** hay **passthrough**, không nhầm vì cả ba dùng TCP/443.
-- [ ] Có sơ đồ **từng TLS hop**, nơi tồn tại plaintext, ai sở hữu private key/certificate/CA và người vận hành.
-- [ ] Không mô tả bridging là end-to-end TLS không có trung gian có thể đọc nội dung.
-- [ ] Có quy định khi nào **backend phải trực tiếp kiểm tra mTLS client** và khi nào edge có quyền xác thực thay.
-- [ ] Nếu yêu cầu WAF/L7 authorization, có **điểm termination với khả năng thực thi** trước endpoint cần bảo vệ.
-- [ ] Unknown/missing SNI hoặc hostname được xử lý theo **default policy không đưa vào admin/tenant sai**.
-- [ ] Cấu hình riêng TCP/443 và UDP/443 khi cần HTTP/3/QUIC.
+- [ ] Architecture diagram pinpoints the exact **client-facing TLS termination point** for each hostname/listener/port.
+- [ ] Explicitly distinguishes **termination + HTTP**, **re-encryption**, and **passthrough** rather than assuming from TCP/443.
+- [ ] Maps **every TLS hop**, plaintext segments, private key/cert/CA ownership, and operators.
+- [ ] Never describes bridging as proxy-unreadable end-to-end TLS.
+- [ ] Defines when **backends must verify client mTLS directly** versus when the edge authenticates on their behalf.
+- [ ] Ensures **an inspecting termination point** sits ahead of protected endpoints whenever WAF/L7 authz is required.
+- [ ] Unknown/missing SNI or hostname hits a **safe default policy**, never leaking to admin or other tenants.
+- [ ] Separately configures TCP/443 and UDP/443 where HTTP/3/QUIC is used.
 
-### 21.2. PKI và backend TLS verification
+### 21.2. PKI and Backend TLS Verification
 
-- [ ] Client kiểm tra certificate chain, hostname/SAN và TLS policy tại endpoint mà nó kết nối.
-- [ ] Proxy bridging **bật backend CA/certificate/hostname verification** cho TLS B.
-- [ ] Upstream SNI, tên xác minh và Backend Host được thiết kế nhất quán theo từng service/tenant.
-- [ ] Backend certificate private keys và proxy private keys nằm trong secret store/vùng phù hợp với IAM/audit.
-- [ ] Cert expiry/rotation được giám sát **tại edge và origin**, kể cả mTLS CA/trust roots.
-- [ ] Có test **wrong SAN, wrong CA, expired certificate và unknown SNI** theo quy trình lab.
-- [ ] Session resumption/ticket key scope được review; không dùng ticket cũ để bỏ qua cập nhật quyền/mTLS.
-- [ ] TLS versions/ciphers/ALPN và forward secrecy phù hợp baseline đã duyệt.
-- [ ] Không có cấu hình **skip verification/insecure TLS fallback** ngoài ngoại lệ được quản trị.
+- [ ] Clients validate certificate chains, hostnames/SANs, and TLS policy against the connected endpoint.
+- [ ] Bridging proxies **enforce backend CA/certificate/hostname verification** on TLS B.
+- [ ] Upstream SNI, verified name, and Backend Host align cleanly per service/tenant.
+- [ ] Backend and proxy private keys reside in scoped secret stores with IAM and auditing.
+- [ ] Cert expiry/rotation is monitored at **both edge and origin**, including mTLS CAs/trust roots.
+- [ ] Lab procedures test **wrong SAN, wrong CA, expired certs, and unknown SNI**.
+- [ ] Session resumption / ticket-key scopes are reviewed so stale tickets cannot bypass mTLS/permission updates.
+- [ ] TLS versions/ciphers/ALPN and forward secrecy match approved baselines.
+- [ ] Zero **skip-verification / insecure TLS fallbacks** exist outside governed exceptions.
 
-### 21.3. Danh tính, headers và access controls
+### 21.3. Identity, Headers, and Access Controls
 
-- [ ] Edge **strip/overwrite** XFF/XFP/identity headers từ nguồn chưa được tin cậy.
-- [ ] Ứng dụng chỉ tin forwarded metadata từ **đúng proxy peers** đã được xác thực/allowlisted.
-- [ ] mTLS client identity qua bridging có cơ chế truyền xuống được bảo vệ, backend không tin header giả.
-- [ ] **PROXY protocol** chỉ được bật khi bên gửi/nhận cùng version/semantics và backend chỉ nhận peer đáng tin.
-- [ ] Origin không thể truy cập trực tiếp để bypass WAF hoặc auth gateway ngoài kiến trúc được duyệt.
-- [ ] Host/authority và routes được allowlist, không dùng client Host tùy ý làm upstream SSRF destination.
-- [ ] Application authn/authz độc lập với TLS session/ticket và network allowlist.
-- [ ] Backend nhận đúng client IP/identity trong điều kiện NAT/VPN/CDN theo metadata đã được xác minh.
-- [ ] Guest/IoT/untrusted networks không được vào backend production dù biết private IP.
+- [ ] Edge **strips/overwrites** untrusted XFF/XFP/identity headers.
+- [ ] Apps trust forwarded metadata only from **authenticated/allowlisted proxy peers**.
+- [ ] Client mTLS identity over bridging uses protected propagation; backends reject forged headers.
+- [ ] **PROXY protocol** is enabled only when sender/receiver versions align and backends restrict accepted peers.
+- [ ] Origins cannot be reached directly to bypass WAF or auth gateways outside approved design.
+- [ ] Hosts/authorities and routes are allowlisted; client Host never drives arbitrary SSRF upstreams.
+- [ ] Application authn/authz operate independently of TLS sessions/tickets and network allowlists.
+- [ ] Backends receive accurate client IP/identity across NAT/VPN/CDN using verified metadata.
+- [ ] Guest/IoT/untrusted networks cannot reach production backends even if private IPs are known.
 
-### 21.4. Load balancing và tính sẵn sàng
+### 21.4. Load Balancing and Availability
 
-- [ ] LB algorithm phù hợp **connection vs request/stream** semantics.
-- [ ] Backend health check đủ mức **TCP, TLS và HTTP/readiness** theo khả năng sản phẩm.
-- [ ] Có kế hoạch **failover, graceful drain, WebSocket/gRPC long-lived streams và retry idempotency**.
-- [ ] Đường reply qua NAT/stateful firewall và route dự phòng đã được kiểm tra.
-- [ ] Các proxy/edge có CPU/connection limits và khả năng chịu thêm full handshakes khi rotate keys.
-- [ ] Không để TCP health pass che giấu backend TLS/certificate sai.
-- [ ] HTTP/3/QUIC có network, LB, WAF/DoS và logging riêng tương đương theo mục tiêu.
-- [ ] Có synthetic probes từ các mạng/region/tenant quan trọng, không chỉ một VIP health check.
+- [ ] LB algorithms match **connection vs. request/stream** semantics.
+- [ ] Backend health checks cover **TCP, TLS, and HTTP/readiness** as supported.
+- [ ] Plans exist for **failover, graceful drain, long-lived WebSocket/gRPC streams, and retry idempotency**.
+- [ ] Return paths through NAT/stateful firewalls and failover routes are verified.
+- [ ] Proxies/edges have CPU/connection headroom for full-handshake spikes during key rotation.
+- [ ] TCP health checks never mask broken backend TLS/certificates.
+- [ ] HTTP/3/QUIC maintains parity across networking, LB, WAF/DoS, and logging.
+- [ ] Synthetic probes run from key networks/regions/tenants rather than relying on one VIP check.
 
-### 21.5. Giám sát, bảo mật dữ liệu và vận hành
+### 21.5. Monitoring, Data Protection, and Operations
 
-- [ ] Log **downstream TLS A và upstream TLS B** riêng biệt; mode passthrough ghi đúng giới hạn quan sát.
-- [ ] Log request ID, selected backend, route, WAF rule, TLS error category, latency mà không lưu secret.
-- [ ] Không ghi raw private keys, TLS tickets/PSKs, Authorization/Cookie, tài liệu nhạy cảm vào SIEM.
-- [ ] Có cảnh báo **certificate expiry, upstream verify fail, unknown SNI, direct-origin attempts, 0-RTT state và header spoof**.
-- [ ] Collector heartbeat/data-lag được giám sát để phân biệt **mất telemetry** với ít cảnh báo hơn.
-- [ ] Config changes và secret usage có owner, change ticket, RBAC/MFA khi phù hợp và audit.
-- [ ] Negative tests chạy lại sau thay **LB, Ingress controller, service mesh, CA, SNI, ALPN hoặc cloud route**.
-- [ ] Có runbook khôi phục mà **không tắt certificate validation, không mở origin bypass và không nới authorization**.
+- [ ] Logs distinguish **downstream TLS A and upstream TLS B**; passthrough logs note visibility limits accurately.
+- [ ] Logs capture request ID, selected backend, route, WAF rules, TLS error categories, and latency without secrets.
+- [ ] Never store raw private keys, TLS tickets/PSKs, Authorization/Cookies, or sensitive payloads in SIEM.
+- [ ] Alerts cover **cert expiry, upstream verify failures, unknown SNI, direct-origin attempts, 0-RTT anomalies, and header spoofing**.
+- [ ] Collector heartbeats/ingestion lag are monitored to distinguish **telemetry loss** from quiet periods.
+- [ ] Config changes and secret accesses require owners, change tickets, RBAC/MFA, and auditing.
+- [ ] Negative tests re-run after changing **LBs, Ingress controllers, service meshes, CAs, SNI, ALPN, or cloud routes**.
+- [ ] Recovery runbooks never **disable certificate validation, open origin bypasses, or weaken authorization**.
 
-## 22. Bài tập thiết kế và câu hỏi ôn tập
+## 22. Design Exercises and Review Questions
 
-### 22.1. Đề bài tổng hợp
+### 22.1. Comprehensive Prompt
 
-Một công ty triển khai **Orders API** và **Payment API** trên nhiều vùng, có:
+A company deploys an **Orders API** and a **Payment API** across multiple regions featuring:
 
-- Ứng dụng web/mobile truy cập qua **CDN/WAF**.
-- Một **API gateway** route theo Host/path và kiểm tra OAuth/JWT.
-- Hai cụm backend trong hai VPC/VNet khác nhau; Orders có HTTP/2/gRPC, Payment có giao dịch ghi trạng thái.
-- Một nhóm đối tác dùng **mTLS client certificate**, một nhóm user dùng cookie/JWT.
-- Một số workload backend dùng **service mesh mTLS**.
-- Mạng công ty có **VPN, IDS/IPS, firewall/NetworkPolicy, private DNS** cho các backend.
-- HTTP/3 được cân nhắc ở edge; session resumption TLS 1.3 được bật, **0-RTT chưa bật**.
+- Web/mobile clients connecting through a **CDN/WAF**.
+- An **API gateway** routing by Host/path and validating OAuth/JWTs.
+- Two backend clusters in separate VPCs/VNets; Orders uses HTTP/2/gRPC, while Payment executes state-changing writes.
+- Partner callers using **mTLS client certificates**, and end users using cookies/JWTs.
+- Backend workloads using **service mesh mTLS**.
+- Corporate **VPN, IDS/IPS, firewalls/NetworkPolicies, and private DNS** for backends.
+- HTTP/3 under evaluation at the edge; TLS 1.3 session resumption enabled, **0-RTT disabled**.
 
-Nhiệm vụ:
+Tasks:
 
-1. Vẽ sơ đồ định tuyến từ client qua CDN/WAF/API gateway tới hai cụm backend, **đánh dấu mọi TLS termination và plaintext boundary**.
-2. Chọn **TLS termination/bridging/passthrough** cho từng dịch vụ, giải thích dựa trên WAF requirement, mTLS identity và protocol.
-3. Chỉ ra **certificate SAN/CA và private key owner** cho từng hop; bảo đảm verify TLS B.
-4. Thiết kế **trusted forwarded headers và identity propagation** để client không giả IP hoặc mTLS identity.
-5. Thiết kế **firewall/SG/NetworkPolicy** chặn direct-origin access và traffic Guest/IoT vào production.
-6. Lựa chọn **load-balancing algorithm**, health check, graceful draining cho gRPC và traffic REST.
-7. Thiết kế **HTTP/3/QUIC path** và kiểm tra fallback về HTTP/2 khi UDP/443 không được phép.
-8. Xác định **20 test cases**, gồm 10 positive và 10 negative: certificate đúng/sai, SNI lạ, mTLS invalid, gRPC, 502 backend, PROXY mismatch, HTTP header spoof, origin bypass, failover và WAF blocking.
-9. Lập **SIEM event schema** phản ánh TLS A/B, route, mTLS identity, selected backend và kết quả WAF mà không log secrets.
-10. Viết **playbook** khi phát hiện certificate backend bị cấp nhầm SAN và when client-facing certificate bị lộ, có phân loại phạm vi ảnh hưởng và rollback an toàn.
+1. Diagram routing from clients through CDN/WAF/API gateway to both backend clusters, **marking every TLS termination and plaintext boundary**.
+2. Choose **TLS termination/bridging/passthrough** for each service, justified by WAF requirements, mTLS identity, and protocols.
+3. Identify **certificate SAN/CA and private key owners** per hop, ensuring TLS B verification.
+4. Design **trusted forwarded headers and identity propagation** so clients cannot spoof IPs or mTLS identity.
+5. Design **firewalls/SGs/NetworkPolicies** blocking direct-origin access and Guest/IoT traffic to production.
+6. Select **load-balancing algorithms**, health checks, and graceful draining for gRPC and REST traffic.
+7. Design the **HTTP/3/QUIC path** and test fallback to HTTP/2 when UDP/443 is blocked.
+8. Define **20 test cases** (10 positive, 10 negative): valid/invalid certs, unknown SNI, invalid mTLS, gRPC, backend 502s, PROXY mismatches, HTTP header spoofing, origin bypass, failover, and WAF blocking.
+9. Define a **SIEM event schema** capturing TLS A/B, route, mTLS identity, selected backend, and WAF outcome without logging secrets.
+10. Write a **playbook** for when a backend certificate gets issued with a wrong SAN and when a client-facing certificate is compromised, including blast-radius scoping and safe rollback.
 
-**Tiêu chí đạt:** giải thích đúng điểm TLS terminate, không gọi bridging là passthrough; WAF nằm ở nơi thực sự thấy HTTP; backend TLS được xác minh; client IP/identity chỉ tin từ nguồn được kiểm soát; các test negative pass và giải pháp có khả năng vận hành.
+**Passing criteria:** accurate explanation of TLS termination points without calling bridging passthrough; WAF positioned where HTTP is readable; backend TLS verified; client IP/identity trusted strictly by provenance; negative tests pass; operations remain viable.
 
-### 22.2. Câu hỏi kiểm tra
+### 22.2. Review Questions
 
-**Câu 1.** TLS termination khác TLS passthrough ở điểm then chốt nào?
+**Question 1.** What is the fundamental difference between TLS termination and TLS passthrough?
 
-*Gợi ý:* Termination biến proxy thành TLS endpoint, có thể giải mã/xử lý HTTP; passthrough chuyển TLS flow đến backend là TLS endpoint, không giải mã HTTP tại LB.
+*Hint:* Termination makes the proxy the TLS endpoint capable of decrypting/processing HTTP; passthrough forwards the TLS flow to the backend as the TLS endpoint without decrypting HTTP at the LB.
 
-**Câu 2.** Vì sao TLS bridging không phải một TLS session duy nhất giữa client và backend?
+**Question 2.** Why is TLS bridging not a single TLS session between client and backend?
 
-*Gợi ý:* Có hai handshake, hai cặp peer và hai bộ traffic secrets; proxy thấy plaintext ở giữa, dù mỗi hop đều mã hóa.
+*Hint:* There are two handshakes, two peer pairs, and two sets of traffic secrets; the proxy sees plaintext in the middle even though both legs are encrypted.
 
-**Câu 3.** Có thể dùng một WAF kiểm tra request body trong L4 TLS passthrough thuần túy tại vị trí LB không?
+**Question 3.** Can a WAF inspect request bodies under pure L4 TLS passthrough at the LB?
 
-*Gợi ý:* Không. Nội dung HTTP nằm trong ciphertext; cần một điểm termination có quyền kiểm tra, có thể ở backend ingress.
+*Hint:* No. HTTP payloads remain ciphertext; inspection requires a termination point, potentially at a backend ingress.
 
-**Câu 4.** Proxy dùng HTTPS upstream có chắc đang xác minh server certificate của backend không?
+**Question 4.** Does configuring an `https://` upstream prove the proxy verifies the backend's server certificate?
 
-*Gợi ý:* Không. Phải xác minh tùy chọn verify, CA bundle và hostname/SAN/SNI cụ thể; không chỉ nhìn URI HTTPS.
+*Hint:* No. Check explicit verify flags, CA bundles, and hostname/SAN/SNI validation rather than assuming from the URI scheme.
 
-**Câu 5.** Khi client truy cập api.example.test qua passthrough, certificate cần chứa SAN nào?
+**Question 5.** When a client accesses `api.example.test` via passthrough, what SAN must the certificate contain?
 
-*Gợi ý:* Backend TLS server trình certificate hợp lệ cho hostname mà client xác minh, ở đây api.example.test; private hostname riêng không tự đáp ứng.
+*Hint:* The backend TLS server presents the certificate verified by the client—so it must include `api.example.test`, not merely an internal private name.
 
-**Câu 6.** Khi bridging, proxy gửi SNI B khác public Host có luôn sai không?
+**Question 6.** Under bridging, is sending an upstream SNI B different from the public Host always wrong?
 
-*Gợi ý:* Không. Có thể hợp lệ khi backend TLS identity và application Host policy được thiết kế thống nhất; vẫn phải verify SAN/CA.
+*Hint:* No. It is valid when backend TLS identity and application Host policy are intentionally aligned; SAN/CA validation still applies.
 
-**Câu 7.** SNI có thể dùng để chứng minh danh tính người dùng hoặc tenant authorization không?
+**Question 7.** Can SNI prove user identity or tenant authorization?
 
-*Gợi ý:* Không. SNI do client khai; chỉ giúp chọn context/route/certificate. Quyền cần authn/authz độc lập.
+*Hint:* No. SNI is client-declared; it only selects TLS context/route/cert. Permissions require independent authn/authz.
 
-**Câu 8.** Vì sao ECH gây khó khăn cho L4 SNI-based passthrough routing?
+**Question 8.** Why does ECH complicate L4 SNI-based passthrough routing?
 
-*Gợi ý:* ClientHelloInner có thể che hostname thực, proxy chỉ thấy outer metadata; cần ECH-capable termination hoặc route theo cách khác đã được thiết kế.
+*Hint:* `ClientHelloInner` conceals the true hostname, leaving proxies seeing only outer metadata; use ECH-capable termination or alternative designed routing.
 
-**Câu 9.** TLS 1.3 passthrough proxy có thấy HTTP status code hoặc server certificate nội dung không?
+**Question 9.** Does a TLS 1.3 passthrough proxy see HTTP status codes or server certificate contents?
 
-*Gợi ý:* Không thấy HTTP ciphertext, và certificate server TLS 1.3 nằm trong phần handshake được bảo vệ khi proxy không terminate.
+*Hint:* It sees neither HTTP ciphertext nor TLS 1.3 server certificates encrypted during the handshake when not terminating TLS.
 
-**Câu 10.** Sự khác nhau giữa X-Forwarded-For và PROXY protocol là gì?
+**Question 10.** What distinguishes X-Forwarded-For from PROXY protocol?
 
-*Gợi ý:* XFF là HTTP header qua proxy chain, PROXY protocol là transport preamble trước TLS/ứng dụng; cả hai đòi nguồn tin cậy, không tự chứng minh user identity.
+*Hint:* XFF is an HTTP header across proxy chains; PROXY protocol is a transport preamble preceding TLS/application data. Both require trusted senders and never prove user identity.
 
-**Câu 11.** Một backend chỉ bật TLS listener nhưng không hỗ trợ PROXY protocol; L4 LB bật PROXY v2 sẽ thế nào?
+**Question 11.** A backend runs a TLS listener without PROXY protocol support, while an L4 LB sends PROXY v2. What happens?
 
-*Gợi ý:* Backend có thể đọc PROXY bytes như TLS record và handshake fail. Cả hai bên phải đồng bộ format và giới hạn nguồn.
+*Hint:* The backend tries to parse PROXY bytes as a TLS record and fails the handshake. Both sides must align format and restrict accepted senders.
 
-**Câu 12.** Client gửi X-Forwarded-For giả có thể vượt API rate limit không?
+**Question 12.** Can a client forging `X-Forwarded-For` bypass an API rate limit?
 
-*Gợi ý:* Có nguy cơ nếu backend/edge tin header từ client. Strip/overwrite và trusted proxy configuration là điều kiện bắt buộc.
+*Hint:* Yes, if the edge or backend trusts client-sent headers. Stripping/overwriting and trusted proxy configs are mandatory.
 
-**Câu 13.** Khi nào backend trực tiếp kiểm tra mTLS client certificate?
+**Question 13.** When does a backend directly inspect the client's mTLS certificate?
 
-*Gợi ý:* Thường khi passthrough và TLS terminate tại backend. Trong bridging, backend trực tiếp xác thực proxy trên TLS B, client identity gốc cần được ủy quyền/đưa xuống an toàn.
+*Hint:* Typically under passthrough where TLS terminates at the backend. Under bridging, the backend verifies the proxy on TLS B, requiring secure delegation for original client identity.
 
-**Câu 14.** Tại sao một HTTP/2/gRPC connection có thể làm least-connections L4 phân phối tải không đều?
+**Question 14.** Why can an HTTP/2/gRPC connection unbalance L4 least-connections distribution?
 
-*Gợi ý:* Một kết nối có nhiều streams/requests; L4 chỉ thấy số connections, không biết lượng request thực.
+*Hint:* One connection multiplexes many streams/requests; L4 counts connections, blind to actual request load.
 
-**Câu 15.** Một HTTP GET qua L7 thành công nhưng gRPC bidirectional stream lỗi; có thể do gì?
+**Question 15.** An HTTP GET succeeds over L7 while bidirectional gRPC streams fail. Why?
 
-*Gợi ý:* H2/ALPN, upstream gRPC support, trailers, buffering, timeout, connection drain; không chỉ certificate TLS.
+*Hint:* Check H2/ALPN, upstream gRPC support, trailers, buffering, timeouts, and connection draining—not just TLS certificates.
 
-**Câu 16.** Vì sao TCP health check thành công không chứng minh backend HTTPS an toàn?
+**Question 16.** Why doesn't a passing TCP health check prove backend HTTPS is healthy?
 
-*Gợi ý:* TCP listener mở không xác minh certificate/SNI/mTLS, readiness hoặc khả năng trả HTTP hợp lệ.
+*Hint:* An open TCP port does not validate certificates, SNI, mTLS, readiness, or valid HTTP responses.
 
-**Câu 17.** Khi client nhận 502 sau TLS A thành công, nên xem log nào?
+**Question 17.** When a client sees 502 after TLS A succeeds, which logs should you inspect?
 
-*Gợi ý:* Proxy upstream/backend routing, TLS B verification, health, timeout và application; certificate phía client có thể hoàn toàn hợp lệ.
+*Hint:* Proxy upstream/backend routing, TLS B verification, health, timeouts, and application logs; the client-facing certificate may be completely healthy.
 
-**Câu 18.** Vì sao phải phân biệt TCP/443 và UDP/443?
+**Question 18.** Why must TCP/443 and UDP/443 be tracked separately?
 
-*Gợi ý:* HTTP/1.1/H2 HTTPS thường TCP+TLS, HTTP/3 dùng QUIC/UDP+TLS 1.3; load balancing và firewall/observability khác nhau.
+*Hint:* HTTP/1.1 and H2 HTTPS run over TCP+TLS, while HTTP/3 runs over QUIC/UDP+TLS 1.3; load balancing, firewalls, and observability differ.
 
-**Câu 19.** Session ticket client–edge có được dùng để resume proxy–backend không?
+**Question 19.** Can a client–edge session ticket resume a proxy–backend session?
 
-*Gợi ý:* Không tự động. TLS A và TLS B là phiên độc lập với peer, ticket key và policy riêng.
+*Hint:* Not automatically. TLS A and TLS B are separate sessions with distinct peers, ticket keys, and policies.
 
-**Câu 20.** Tắt 0-RTT có làm mất TLS 1.3 session resumption không?
+**Question 20.** Does disabling 0-RTT disable TLS 1.3 session resumption?
 
-*Gợi ý:* Không. TLS 1.3 có thể resume 1-RTT mà không gửi early data; 0-RTT là tính năng bổ sung có replay risk.
+*Hint:* No. TLS 1.3 resumes cleanly in 1-RTT without early data; 0-RTT is an optional feature carrying replay risk.
 
-**Câu 21.** Tại sao chỉ cho CDN IP vào origin không luôn đủ chống bypass?
+**Question 21.** Why isn't allowlisting CDN IPs at the origin always enough to prevent bypass?
 
-*Gợi ý:* IP range có thể dùng chung; cần đánh giá product model, origin mTLS/service identity và các network restrictions phù hợp.
+*Hint:* CDN IP ranges may be shared across customers; assess provider architecture and add origin mTLS/service identity and network controls.
 
-**Câu 22.** Một service đã bật TLS ở backend nhưng certificate được proxy chấp nhận dù không đúng tên. Có gì sai?
+**Question 22.** A service enables backend TLS, yet the proxy accepts certificates with the wrong hostname. What is wrong?
 
-*Gợi ý:* Bảo vệ mã hóa mà không xác minh đúng peer không đạt mục tiêu xác thực. Phải bật hostname validation và trust CA đúng.
+*Hint:* Encryption without verifying peer identity fails authentication. Enable hostname validation and proper CA trust.
 
-**Câu 23.** Bật passthrough có mặc định giữ source IP của client ở backend không?
+**Question 23.** Does enabling passthrough automatically preserve client source IP at the backend?
 
-*Gợi ý:* Không. NAT/TCP proxy có thể thay IP; preservation, DSR hoặc PROXY protocol cần thiết kế riêng.
+*Hint:* No. NAT or TCP proxying can overwrite the IP; preservation, DSR, or PROXY protocol must be explicitly engineered.
 
-**Câu 24.** Backend có thể tin Authorization hay mTLS identity từ một HTTP header do khách tự đặt không?
+**Question 24.** May a backend trust Authorization or mTLS identity headers supplied directly by clients?
 
-*Gợi ý:* Không. Trusted metadata phải được edge xác minh và thay thế, backend nhận qua nguồn được xác thực; authorization vẫn độc lập.
+*Hint:* No. Trusted metadata must be verified and replaced by the edge, accepted by the backend only over authenticated channels, with independent authorization.
 
-**Câu 25.** Tại sao testing certificate rotation phải ép một full handshake mới?
+**Question 25.** Why must testing certificate rotation force a fresh full handshake?
 
-*Gợi ý:* Session resumption có thể không gửi lại certificate server; một resumed connection không đủ chứng minh cert mới đã được nạp.
+*Hint:* Session resumption can skip sending the server certificate; a resumed connection does not prove the new cert is served.
 
-### 22.3. Bài tập phân tích log giả
+### 22.3. Synthetic Log Analysis Exercise
 
-Một proxy có số liệu sau:
+A proxy reports the following metrics:
 
 ~~~text
 Client-facing edge:
@@ -1997,32 +1997,32 @@ Routing:
   Weighted round robin 70:30 approximately.
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Lỗi thuộc TLS A hay TLS B? Chứng cứ nào hỗ trợ?
-2. Có nên tắt verify backend để toàn bộ request trả 200 không?
-3. Tại sao TCP health check lại báo node-2 UP?
-4. Khi tạm loại node-2, cần kiểm tra gì về capacity và drain?
-5. Sau khi cấp đúng certificate SAN cho node-2, cần kiểm tra gì trước khi đưa vào pool?
+1. Is the failure on TLS A or TLS B? Which evidence supports this?
+2. Should you disable backend verification so all requests return 200?
+3. Why did the TCP health check mark `node-2` UP?
+4. When temporarily removing `node-2`, what capacity and draining checks are needed?
+5. After issuing a valid SAN certificate to `node-2`, what must be verified before returning it to the pool?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-- **TLS A thành công** theo log; các lỗi 502 tương quan với **TLS B certificate verification failures**, chưa đủ nói có rủi ro dữ liệu bị lộ.
-- **Không tắt verify**: cấp đúng SAN/CA và kiểm chứng proxy xác thực backend.
-- **TCP health** chỉ chứng minh port nhận kết nối; cần HTTPS check/readiness nếu hỗ trợ.
-- **Tạm remove node-2** có thể làm node-1 quá tải; đánh giá backlog, connection draining, backend scaling và user SLO.
-- Sau khi sửa certificate, thử **fresh TLS B handshake từ proxy với SNI/CA đúng**, chứng minh wrong-SAN test vẫn bị chặn, kiểm tra app readiness rồi canary đưa node vào pool.
+- **TLS A succeeded** per logs; the 502s correlate with **TLS B certificate verification failures**, which alone does not imply data exposure.
+- **Never disable verification**: issue the proper SAN/CA and confirm the proxy validates the backend.
+- **TCP health checks** verify only port reachability; use HTTPS checks/readiness where supported.
+- **Removing `node-2`** may overload `node-1`; check queue backlogs, connection draining, backend scaling, and user SLOs.
+- After fixing the certificate, test a **fresh TLS B handshake from the proxy with matching SNI/CA**, verify wrong-SAN negative tests still fail, check app readiness, and canary `node-2` back into the pool.
 
-## 23. Tổng kết
+## 23. Summary
 
-- **TLS termination** biến reverse proxy thành đầu cuối TLS của client. Nó thấy HTTP plaintext và có thể áp WAF/L7 routing/authorization, nhưng phải quản lý private key, plaintext boundary và chính sách backend.
-- **TLS passthrough** chuyển TLS flow tới backend làm TLS endpoint; L4 LB không đọc HTTP payload. Nó có thể route theo SNI khi ClientHello còn quan sát được, nhưng không có HTTP path/body để áp WAF tại đó.
-- **TLS re-encryption/bridging** là **hai TLS sessions độc lập**: client→edge và proxy→backend. Nó cho phép WAF ở edge và mã hóa hop nội bộ, nhưng proxy phải **xác minh CA/SAN/hostname của backend**, không chỉ bật HTTPS upstream.
-- **mTLS client identity** qua termination không tự đến backend. Backend sẽ thấy proxy TLS peer trên hop B nếu mTLS ở đó; việc truyền identity gốc phải có **trust boundary, header stripping/signing và authorization** rõ ràng.
-- **SNI/ALPN/ECH** quyết định giới hạn route: SNI không chứng minh danh tính, ALPN có thể khác giữa hai TLS hops, và ECH có thể che hostname thật khỏi L4 passthrough.
-- **X-Forwarded-For/Forwarded và PROXY protocol** mang metadata khác nhau, đều cần tin cậy nguồn gửi. Passthrough không mặc định giữ client IP, và IP qua NAT không đại diện một người dùng.
-- **HTTP/2/gRPC/WebSocket và HTTP/3/QUIC** có đặc điểm connection/stream và transport riêng; phải kiểm thử routing, protocol translation, timeouts, draining và UDP/443 khi cần.
-- **Health check TCP, TLS và application readiness khác nhau**. Một cổng mở không chứng minh certificate hợp lệ hoặc app khỏe, còn HTTP 502 sau handshake A có thể do TLS B.
-- **PKI, certificate rotation, secret isolation, resumption, 0-RTT, WAF và firewall/segmentation** là những lớp phòng vệ bổ trợ; không dùng một khóa/ticket, một IP allowlist hoặc một header để thay quyền ứng dụng.
-- **Chọn TLS mode theo trust boundaries, dữ liệu nhạy cảm, yêu cầu WAF, mTLS và protocol**, sau đó đo hiệu năng bằng telemetry cả hai hops. Không đánh đổi certificate verification và origin access restriction chỉ để tăng throughput hoặc giảm số lỗi tạm thời.
-- **Kiểm thử thành công bao gồm cả negative cases**: unknown SNI, wrong backend certificate, forwarded header spoofing, direct-origin access, PROXY protocol mismatch, HTTP/3 fallback và lỗi node/region. Kết quả cần có **bằng chứng từng chặng**, không chỉ một request HTTPS trả 200.
+- **TLS termination** makes the reverse proxy the client's TLS endpoint. It gains plaintext HTTP visibility for WAF/L7 routing/authorization, while requiring strict protection of private keys, plaintext hops, and backend policies.
+- **TLS passthrough** forwards TLS flows to the backend as the TLS endpoint; the L4 LB cannot inspect HTTP payloads. It can route by SNI when ClientHello is visible, but lacks HTTP path/body access for WAF enforcement there.
+- **TLS re-encryption/bridging** creates **two independent TLS sessions**: client→edge and proxy→backend. It enables edge WAF plus internal hop encryption, provided the proxy **verifies the backend's CA/SAN/hostname** rather than merely enabling upstream HTTPS.
+- **mTLS client identity** terminated at the edge does not reach the backend automatically. Backends see the proxy's TLS identity on hop B; propagating original identity requires **clear trust boundaries, header stripping/signing, and authorization**.
+- **SNI/ALPN/ECH** govern routing scope: SNI does not prove identity, ALPN can differ across hops, and ECH can conceal true hostnames from L4 passthrough.
+- **X-Forwarded-For/Forwarded and PROXY protocol** carry distinct metadata requiring trusted senders. Passthrough does not automatically preserve client IPs, and NATed IPs do not represent single users.
+- **HTTP/2/gRPC/WebSocket and HTTP/3/QUIC** carry distinct connection/stream and transport traits; verify routing, protocol translation, timeouts, draining, and UDP/443 explicitly.
+- **TCP, TLS, and application readiness health checks differ.** Open ports do not prove valid certs or healthy apps, and HTTP 502 after a clean TLS A handshake often points to TLS B.
+- **PKI, certificate rotation, secret isolation, resumption, 0-RTT, WAF, and firewalls/segmentation** form layered defenses; never let a ticket, IP allowlist, or header replace application authorization.
+- **Choose TLS modes based on trust boundaries, data sensitivity, WAF, mTLS, and protocols**, then measure performance across both hops. Never trade away certificate verification or origin access controls just for throughput or quick fixes.
+- **Complete verification includes negative tests**: unknown SNI, wrong backend certs, spoofed forwarded headers, direct-origin access, PROXY protocol mismatches, HTTP/3 fallback, and node/region failures—backed by **per-hop evidence**, not a single HTTP 200.

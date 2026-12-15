@@ -1,55 +1,55 @@
-# Connection state: trạng thái kết nối trong TCP/IP
+# Connection State in TCP/IP
 
-> **Chương:** TCP IP  
-> **Học phần:** SECURITY_NETWORK_SECURITY — An ninh mạng  
-> **Chủ đề:** Vòng đời kết nối TCP, máy trạng thái của hai đầu kết nối, theo dõi trạng thái tại firewall/NAT và ứng dụng trong giám sát, phân tích lưu lượng, phòng vệ mạng.
+> **Chapter:** TCP IP  
+> **Module:** SECURITY_NETWORK_SECURITY — Network Security  
+> **Topic:** TCP connection lifecycle, endpoint state machines, stateful tracking in firewalls/NAT, and applications in monitoring, traffic analysis, and network defense.
 
-Một yêu cầu HTTPS có thể thất bại dù máy khách phân giải DNS đúng và router có đường tới máy chủ. Nguyên nhân có thể là quá trình bắt tay TCP chưa hoàn tất, kết nối đã bị đóng, bảng trạng thái của firewall hết chỗ, hoặc ứng dụng giữ những socket đáng lẽ phải giải phóng. Để xác định đúng điểm lỗi, cần hiểu **connection state**: trạng thái mà mỗi thành phần duy trì về một kết nối trong từng giai đoạn.
+An HTTPS request can fail even when the client resolves DNS correctly and routers have a path to the server. Causes can include an incomplete TCP handshake, a closed connection, a full firewall state table, or an application holding sockets it should have released. Pinpointing the exact failure requires understanding **connection state**: the state each component maintains about a connection at every stage.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, khái niệm này liên kết trực tiếp với firewall có trạng thái (*stateful firewall*), NAT, VPN, IDS/IPS, phân đoạn mạng, giám sát xâm nhập và kiến trúc cloud. Điểm quan trọng là **TCP endpoint**, **thiết bị theo dõi luồng mạng** và **ứng dụng** có thể nhìn cùng một kết nối qua những hệ trạng thái khác nhau.
+In **SECURITY_NETWORK_SECURITY**, this concept connects directly to *stateful firewalls*, NAT, VPNs, IDS/IPS, network segmentation, intrusion monitoring, and cloud architecture. Crucially, **TCP endpoints**, **network flow-tracking devices**, and **applications** can view the same connection through different state models.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích TCP duy trì trạng thái để truyền dữ liệu tin cậy như thế nào và nhận biết một kết nối qua địa chỉ, cổng, giao thức.
-2. Mô tả **three-way handshake**, quá trình đóng bằng **FIN/ACK**, vai trò **RST** và ý nghĩa của các trạng thái TCP chính.
-3. Phân biệt **CLOSED, LISTEN, SYN-SENT, SYN-RECEIVED, ESTABLISHED, FIN-WAIT-1, FIN-WAIT-2, CLOSE-WAIT, CLOSING, LAST-ACK, TIME-WAIT**.
-4. Phân biệt máy trạng thái TCP của host với các trạng thái **NEW, ESTABLISHED, RELATED, INVALID** của hệ thống connection tracking.
-5. Phân tích các tình huống bảo mật như SYN flood, cạn kiệt bảng trạng thái, giả mạo RST, timeout và đường về bất đối xứng.
-6. Dùng công cụ quan sát ở mức cơ bản để khoanh vùng sự cố kết nối trước khi điều chỉnh cấu hình.
+1. Explain how TCP maintains state for reliable delivery and identify a connection by addresses, ports, and protocol.
+2. Describe the **three-way handshake**, closing via **FIN/ACK**, the role of **RST**, and the meaning of key TCP states.
+3. Distinguish **CLOSED, LISTEN, SYN-SENT, SYN-RECEIVED, ESTABLISHED, FIN-WAIT-1, FIN-WAIT-2, CLOSE-WAIT, CLOSING, LAST-ACK, TIME-WAIT**.
+4. Distinguish a host's TCP state machine from **NEW, ESTABLISHED, RELATED, INVALID** states in connection tracking systems.
+5. Analyze security scenarios such as SYN floods, state-table exhaustion, forged RSTs, timeouts, and asymmetric return paths.
+6. Use basic observation tools to isolate connection faults before modifying configuration.
 
-## 2. Một kết nối TCP được nhận diện như thế nào?
+## 2. How Is a TCP Connection Identified?
 
-TCP (*Transmission Control Protocol*) là giao thức hướng kết nối ở tầng vận chuyển. Trước khi trao đổi dữ liệu thông thường, hai đầu thiết lập trạng thái thông qua quá trình bắt tay. Trong quá trình truyền, mỗi đầu duy trì thông tin như số thứ tự (*sequence number*), số xác nhận (*acknowledgment number*), cửa sổ nhận, bộ đệm, bộ hẹn giờ và trạng thái đóng/mở.
+TCP (*Transmission Control Protocol*) is a connection-oriented transport protocol. Before normal data exchange, both endpoints establish state via a handshake. During transmission, each side maintains sequence numbers, acknowledgment numbers, receive windows, buffers, timers, and open/close state.
 
-Một kết nối giữa hai endpoint thường được phân biệt bằng **bộ bốn giá trị**:
+A connection between two endpoints is commonly distinguished by a **4-tuple**:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| IP nguồn | 10.10.10.25 | Địa chỉ của máy khách |
-| Cổng nguồn | 51514 | Cổng tạm thời (*ephemeral port*) phía máy khách |
-| IP đích | 10.20.30.50 | Địa chỉ máy chủ API |
-| Cổng đích | 443 | Cổng dịch vụ HTTPS |
+| Source IP | 10.10.10.25 | Client address |
+| Source port | 51514 | Client *ephemeral port* |
+| Destination IP | 10.20.30.50 | API server address |
+| Destination port | 443 | HTTPS service port |
 
-Kèm **giao thức TCP**, nhiều hệ thống mạng gọi mô tả luồng này là **5-tuple**: IP nguồn, cổng nguồn, IP đích, cổng đích và protocol. Chiều phản hồi sử dụng cặp nguồn/đích đảo lại. Các cơ chế NAT có thể thay đổi một hoặc nhiều giá trị giữa các đoạn mạng nhưng vẫn phải duy trì ánh xạ phù hợp để phản hồi quay về đúng luồng.
+With the **TCP protocol**, many network systems refer to this flow descriptor as a **5-tuple**: source IP, source port, destination IP, destination port, and protocol. Return traffic reverses the source/destination pairs. NAT mechanisms may rewrite one or more fields across network segments while maintaining mappings so replies return to the matching flow.
 
-**Đừng nhầm kết nối với yêu cầu ứng dụng.** Một kết nối TCP có thể mang nhiều HTTP request khi dùng HTTP keep-alive; HTTP/2 còn ghép nhiều stream vào cùng một kết nối. Ngược lại, một phiên làm việc của người dùng có thể trải qua nhiều kết nối TCP. Trạng thái **ESTABLISHED** chỉ mô tả kết nối TCP ở một đầu, không chứng minh người dùng đã đăng nhập hay API đã phân quyền thành công.
+**Do not confuse a connection with an application request.** A single TCP connection can carry multiple HTTP requests via HTTP keep-alive; HTTP/2 further multiplexes multiple streams over one connection. Conversely, one user session can span multiple TCP connections. The **ESTABLISHED** state only describes TCP state at one endpoint—it does not prove the user is logged in or API authorization succeeded.
 
-### 2.1. Trạng thái được lưu ở đâu?
+### 2.1. Where Is State Stored?
 
-Mỗi bên giữ trạng thái của chính mình:
+Each participant keeps its own state:
 
-- **Máy khách:** hệ điều hành ghi nhận socket đang gửi SYN, đã thiết lập, đang chờ FIN hay đã đóng.
-- **Máy chủ:** một socket lắng nghe ở trạng thái LISTEN; mỗi kết nối được chấp nhận có trạng thái riêng. Tùy hệ điều hành và cách triển khai, trạng thái chờ bắt tay có thể được quản lý bằng cấu trúc riêng.
-- **Firewall/NAT:** có thể giữ entry theo dõi luồng, timeout, hướng lưu lượng và thông tin dịch địa chỉ. Đây là **trạng thái của thiết bị trung gian**, không phải bản sao chính xác máy trạng thái TCP của một endpoint.
-- **Ứng dụng:** giữ trạng thái phiên đăng nhập, giao dịch, TLS hoặc HTTP độc lập với trạng thái TCP.
+- **Client:** OS tracks sockets sending SYN, established, waiting for FIN, or closed.
+- **Server:** a listening socket remains in LISTEN; each accepted connection has its own state. Depending on OS and implementation, pending handshake state may reside in separate structures.
+- **Firewall/NAT:** may hold flow-tracking entries, timeouts, traffic direction, and address translation info. This is **middlebox state**, not an exact mirror of an endpoint's TCP state machine.
+- **Application:** tracks login sessions, transactions, TLS, or HTTP state independently of TCP state.
 
-Không có một “trạng thái duy nhất của toàn mạng” được mọi thiết bị cùng cập nhật tức thời. Các góc nhìn có thể khác nhau trong lúc mất gói, thay đổi tuyến, timeout hoặc khi thiết bị trung gian không quan sát được đủ hai chiều.
+There is no "single network-wide state" updated instantaneously across all devices. Views can diverge during packet loss, route changes, timeouts, or when a middlebox does not observe both directions.
 
-## 3. Thiết lập kết nối: TCP three-way handshake
+## 3. Connection Establishment: TCP Three-Way Handshake
 
-Giả sử máy khách **10.10.10.25:51514** muốn kết nối đến **10.20.30.50:443**. Cổng 443 thường được sử dụng cho HTTPS, nhưng đây vẫn là quá trình bắt tay TCP trước khi các bên trao đổi thông điệp TLS trên kết nối đó.
+Suppose client **10.10.10.25:51514** wants to connect to **10.20.30.50:443**. Port 443 is commonly used for HTTPS, yet this is still the TCP handshake before the parties exchange TLS messages over that connection.
 
 ~~~mermaid
 sequenceDiagram
@@ -63,63 +63,63 @@ sequenceDiagram
     Note over C: ESTABLISHED
     C->>S: ACK, Ack=y+1
     Note over S: ESTABLISHED
-    C->>S: Dữ liệu ứng dụng sau khi thiết lập
+    C->>S: Application data after setup
 ~~~
 
-### Bước 1 — Client gửi SYN
+### Step 1 — Client Sends SYN
 
-Ứng dụng gọi thao tác kết nối (ví dụ hàm `connect()` trên một socket). TCP client chọn số thứ tự khởi đầu (*Initial Sequence Number — ISN*) và gửi gói có cờ **SYN**. Trạng thái phía client chuyển từ **CLOSED** sang **SYN-SENT**.
+The app invokes a connect operation (e.g., `connect()` on a socket). The TCP client selects an *Initial Sequence Number (ISN)* and sends a packet with the **SYN** flag. Client state transitions from **CLOSED** to **SYN-SENT**.
 
-Máy chủ thường có socket ở trạng thái **LISTEN** để chấp nhận kết nối mới. Khi nhận SYN hợp lệ, máy chủ có thể cấp phát hoặc ghi nhận thông tin chờ bắt tay, chọn ISN của mình và gửi phản hồi. Việc lưu trữ cụ thể phụ thuộc hệ điều hành, cấu hình backlog và cơ chế chống SYN flood.
+The server normally has a socket in **LISTEN** to accept new connections. Upon receiving a valid SYN, the server allocates or records pending handshake state, chooses its own ISN, and replies. Exact storage depends on OS, backlog settings, and SYN flood defenses.
 
-### Bước 2 — Server trả SYN + ACK
+### Step 2 — Server Returns SYN + ACK
 
-Máy chủ gửi **SYN, ACK**: vừa yêu cầu đồng bộ số thứ tự của nó, vừa xác nhận SYN của client. Trạng thái bên máy chủ đi tới **SYN-RECEIVED** (có thể hiển thị là `SYN-RECV` trong công cụ của một số hệ điều hành).
+The server sends **SYN, ACK**: both requesting synchronization of its sequence number and acknowledging the client's SYN. Server state moves to **SYN-RECEIVED** (displayed as `SYN-RECV` in some OS tools).
 
-Trong ví dụ đơn giản, SYN chiếm một vị trí trong không gian số thứ tự TCP nên ACK của server xác nhận `x + 1`. SYN của server cũng cần được client xác nhận.
+In the simple example, SYN occupies one position in the TCP sequence space, so the server's ACK confirms `x + 1`. The server's SYN must also be acknowledged by the client.
 
-### Bước 3 — Client gửi ACK
+### Step 3 — Client Sends ACK
 
-Khi nhận SYN + ACK hợp lệ, client gửi ACK xác nhận `y + 1` và chuyển sang **ESTABLISHED**. Sau khi server nhận ACK hợp lệ này, phía server cũng chuyển sang **ESTABLISHED**.
+Upon receiving a valid SYN + ACK, the client sends ACK confirming `y + 1` and transitions to **ESTABLISHED**. After receiving that valid ACK, the server also moves to **ESTABLISHED**.
 
-**Trạng thái ở hai phía không thay đổi đồng thời.** Client có thể đã ở ESTABLISHED trong lúc ACK cuối vẫn đang trên đường tới server. Mất gói hoặc truyền lại có thể làm các trạng thái tạm thời khác nhau.
+**State on both sides does not change simultaneously.** The client may already be ESTABLISHED while the final ACK is still in flight toward the server. Packet loss or retransmissions can leave states temporarily out of sync.
 
-### 3.1. Bắt tay xác nhận điều gì?
+### 3.1. What Does the Handshake Confirm?
 
-Three-way handshake giúp hai đầu đồng bộ số thứ tự ban đầu và xác nhận khả năng trao đổi các gói điều khiển cần thiết qua đường mạng. TCP còn có thể thương lượng một số tùy chọn như **MSS**, **window scaling** và **SACK permitted** trong SYN/SYN+ACK khi được hỗ trợ.
+The three-way handshake synchronizes initial sequence numbers and confirms the network path can exchange required control packets in both directions. TCP can also negotiate options such as **MSS**, **window scaling**, and **SACK permitted** in SYN/SYN+ACK when supported.
 
-Quá trình này **không tự xác thực danh tính người dùng**, **không mã hóa dữ liệu** và **không xác minh quyền gọi API**. Với HTTPS, bắt tay TLS diễn ra sau khi kết nối TCP được hình thành (bỏ qua các cơ chế mở rộng tối ưu hóa đặc thù); TLS xác thực điểm cuối và thiết lập bảo vệ mật mã, còn ứng dụng tiếp tục áp dụng xác thực và phân quyền nghiệp vụ.
+This process **does not authenticate user identity**, **does not encrypt data**, and **does not verify API permissions**. For HTTPS, the TLS handshake follows after the TCP connection forms (barring specialized optimizations); TLS authenticates endpoints and establishes cryptographic protection, while the app enforces business authentication and authorization.
 
-### 3.2. Điều gì xảy ra nếu gói bắt tay bị mất?
+### 3.2. What Happens If a Handshake Packet Is Lost?
 
-- **SYN không đến server:** client có thể truyền lại SYN theo cơ chế timeout; kết nối cuối cùng có thể thất bại.
-- **SYN + ACK bị mất:** server có thể truyền lại SYN + ACK khi còn trạng thái chờ; client chưa nhận phản hồi nên chưa hoàn tất bắt tay.
-- **ACK cuối bị mất:** hai phía có thể tạm thời ở trạng thái khác nhau. Server có thể gửi lại SYN + ACK; client xác nhận lại theo quy tắc TCP.
-- **Firewall chặn một chiều:** một phía liên tục chờ phản hồi; chỉ nhìn capture tại client dễ nhầm với server bị hỏng.
+- **SYN never reaches server:** client may retransmit SYN per timeout mechanics; connection may eventually fail.
+- **SYN + ACK is lost:** server may retransmit SYN + ACK while holding pending state; client has received no reply and has not completed setup.
+- **Final ACK is lost:** both sides may temporarily hold differing states. Server may resend SYN + ACK; client re-acknowledges per TCP rules.
+- **One-way firewall block:** one side repeatedly waits for a reply; inspecting captures only at the client makes it easy to blame a broken server.
 
-Số lần truyền lại và bộ hẹn giờ là chi tiết của TCP stack và cấu hình; không có một timeout cố định áp dụng cho mọi hệ điều hành hoặc mạng.
+Retransmission counts and timers are TCP stack and config details; no single fixed timeout applies to every OS or network.
 
-## 4. Các trạng thái của máy trạng thái TCP
+## 4. States in the TCP State Machine
 
-Đặc tả TCP hiện đại mô tả **11 trạng thái điển hình**. Chúng phản ánh tiến trình kết nối của **một endpoint**, vì vậy trong cùng thời điểm client và server có thể ở hai trạng thái khác nhau.
+Modern TCP specifications describe **11 typical states**. They reflect the connection progress of **one endpoint**, so at the same instant client and server can be in different states.
 
-| Trạng thái | Ý nghĩa thực tế | Thường thấy khi |
+| State | Practical Meaning | Commonly Seen When |
 |---|---|---|
-| **CLOSED** | Không có trạng thái kết nối đang tồn tại tại endpoint | Chưa kết nối hoặc đã giải phóng kết nối |
-| **LISTEN** | Socket phía server chờ yêu cầu kết nối đến | Dịch vụ mở cổng để chấp nhận kết nối |
-| **SYN-SENT** | Đã gửi SYN, đang chờ phản hồi phù hợp | Client bắt đầu `connect()` |
-| **SYN-RECEIVED** | Đã nhận SYN và gửi SYN + ACK, đang chờ hoàn tất bắt tay | Server đang xử lý yêu cầu mở kết nối; cũng có thể xuất hiện khi mở đồng thời |
-| **ESTABLISHED** | Kết nối TCP đã thiết lập, có thể truyền và xác nhận dữ liệu | Trao đổi ứng dụng bình thường |
-| **FIN-WAIT-1** | Đã gửi FIN để đóng chiều gửi, đang chờ ACK cho FIN và/hoặc FIN từ bên kia | Endpoint chủ động đóng |
-| **FIN-WAIT-2** | FIN của mình đã được xác nhận, đang chờ phía kia gửi FIN | Một bên đã đóng chiều gửi |
-| **CLOSE-WAIT** | Đã nhận FIN từ peer và xác nhận; ứng dụng cục bộ chưa đóng chiều gửi | Peer chủ động đóng, ứng dụng local còn phải xử lý/đóng |
-| **CLOSING** | Hai bên gần như đồng thời gửi FIN, đang chờ ACK cho FIN của mình | Đóng đồng thời |
-| **LAST-ACK** | Đã gửi FIN sau khi nhận FIN từ peer, đang chờ ACK cuối | Endpoint phản ứng với yêu cầu đóng của bên kia |
-| **TIME-WAIT** | Đã hoàn tất một đường đóng bình thường và giữ trạng thái trong khoảng an toàn | Bên gửi ACK cuối theo trình tự đóng chủ động điển hình |
+| **CLOSED** | No active connection state exists at the endpoint | Before connecting or after connection cleanup |
+| **LISTEN** | Server-side socket awaiting incoming connection requests | Service opens a port to accept connections |
+| **SYN-SENT** | Sent SYN, waiting for a matching reply | Client initiates `connect()` |
+| **SYN-RECEIVED** | Received SYN and sent SYN + ACK, awaiting handshake completion | Server is processing connection open; can also appear in simultaneous open |
+| **ESTABLISHED** | TCP connection established; data can be sent and acknowledged | Normal application exchange |
+| **FIN-WAIT-1** | Sent FIN to close sending direction, awaiting ACK for FIN and/or peer's FIN | Endpoint initiates close |
+| **FIN-WAIT-2** | Own FIN acknowledged, waiting for peer to send FIN | One side has closed its send direction |
+| **CLOSE-WAIT** | Received FIN from peer and acknowledged; local app hasn't closed its send side yet | Peer initiated close; local app still finishing/closing |
+| **CLOSING** | Both sides nearly simultaneously sent FIN, awaiting ACK for own FIN | Simultaneous close |
+| **LAST-ACK** | Sent FIN after receiving peer's FIN, awaiting final ACK | Endpoint responds to peer's close request |
+| **TIME-WAIT** | Completed normal close path and holding state for a safe interval | Side sending the final ACK in a typical active close |
 
-Tên hiển thị có thể khác: `SYN-RECV` thay cho SYN-RECEIVED, `FIN-WAIT-1` hoặc `FIN-WAIT1`, `TIME-WAIT` hay `TIME_WAIT`. Khi đọc công cụ, cần biết hệ điều hành và nguồn dữ liệu đang hiển thị.
+Display names vary: `SYN-RECV` instead of SYN-RECEIVED, `FIN-WAIT-1` or `FIN-WAIT1`, `TIME-WAIT` or `TIME_WAIT`. When reading tool output, know your OS and data source.
 
-### 4.1. Sơ đồ chuyển trạng thái rút gọn
+### 4.1. Abbreviated State Transition Diagram
 
 ~~~mermaid
 stateDiagram-v2
@@ -141,126 +141,126 @@ stateDiagram-v2
     TIME_WAIT --> CLOSED: TIME-WAIT timer expires
 ~~~
 
-Sơ đồ tập trung vào các nhánh thường gặp, chưa vẽ tất cả trường hợp như **simultaneous open**, hủy bắt tay, retransmission, RST, lỗi hệ thống hoặc các thay đổi do timeout. Trong thực tế, xử lý một gói tin còn phải thỏa điều kiện sequence/ACK và các quy tắc kiểm tra TCP.
+This diagram focuses on common branches and omits cases such as **simultaneous open**, aborted handshakes, retransmissions, RST, system errors, or timeout transitions. In practice, packet processing must also satisfy sequence/ACK checks and TCP validation rules.
 
-### 4.2. Những điểm dễ nhầm
+### 4.2. Common Misconceptions
 
-**LISTEN không phải ESTABLISHED.** Một ứng dụng có thể đang lắng nghe cổng 443 trong khi chưa có client nào kết nối. Socket LISTEN và các socket kết nối cụ thể là các đối tượng khác nhau.
+**LISTEN is not ESTABLISHED.** An app may listen on port 443 with zero connected clients. The LISTEN socket and specific connected sockets are distinct objects.
 
-**SYN-RECEIVED không đồng nghĩa bị tấn công.** Đây là giai đoạn hợp lệ trong bắt tay; điều đáng chú ý là số lượng/trạng thái kéo dài bất thường so với lưu lượng bình thường và khả năng của máy chủ.
+**SYN-RECEIVED does not automatically mean an attack.** It is a valid handshake stage; what warrants attention is an abnormal count or lingering duration compared to baseline traffic and server capacity.
 
-**CLOSE-WAIT khác TIME-WAIT.** CLOSE-WAIT thường cho biết ứng dụng cục bộ đã nhận yêu cầu đóng nhưng vẫn chưa đóng socket theo luồng ứng dụng. TIME-WAIT là trạng thái quản lý an toàn sau một trình tự đóng bình thường, không mặc định là dấu hiệu rò rỉ.
+**CLOSE-WAIT differs from TIME-WAIT.** CLOSE-WAIT usually indicates the local app received a close request yet has not closed its socket in application code. TIME-WAIT is a normal safety state after orderly teardown, not a leak by default.
 
-**ESTABLISHED không chứng minh kết nối đang hữu dụng.** Peer có thể đã mất điện hoặc đường mạng bị cắt mà phía local chưa nhận được sự kiện hay chưa có lần truyền/timeout để phát hiện.
+**ESTABLISHED does not prove a connection is still usable.** The peer may have lost power or the link may have severed without local notification or a send/timeout occurring yet to detect it.
 
-## 5. Đóng kết nối: FIN, ACK, RST và TIME-WAIT
+## 5. Closing Connections: FIN, ACK, RST, and TIME-WAIT
 
-TCP là luồng dữ liệu **song công** (*full-duplex*): mỗi hướng gửi có thể được đóng độc lập. Một bên gửi **FIN** để báo rằng nó sẽ không gửi thêm dữ liệu theo hướng đó; bên kia vẫn có thể gửi dữ liệu cho đến khi nó cũng đóng chiều gửi của mình.
+TCP is a **full-duplex** byte stream: each sending direction can close independently. One side sends **FIN** to declare it will send no more data in that direction; the other side can keep sending data until it also closes its sending direction.
 
-### 5.1. Đóng bình thường theo hai hướng
+### 5.1. Normal Bidirectional Close
 
-Giả sử client chủ động đóng trước, server đóng sau:
+Suppose the client actively closes first and the server closes afterward:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    Note over C,S: Trước đó cả hai ESTABLISHED
+    Note over C,S: Previously both ESTABLISHED
     C->>S: FIN
     Note over C: FIN-WAIT-1
-    S-->>C: ACK của FIN
+    S-->>C: ACK of FIN
     Note over S: CLOSE-WAIT
     Note over C: FIN-WAIT-2
-    Note over S: Ứng dụng xử lý phần còn lại rồi đóng
+    Note over S: App finishes remaining work then closes
     S-->>C: FIN
     Note over S: LAST-ACK
-    C->>S: ACK của FIN
+    C->>S: ACK of FIN
     Note over C: TIME-WAIT
     Note over S: CLOSED
-    Note over C: Chờ hết thời gian an toàn rồi CLOSED
+    Note over C: Wait safe duration then CLOSED
 ~~~
 
-Đây thường được mô tả bằng **bốn thông điệp**, nhưng thực tế ACK và FIN có thể được gộp trong cùng một segment nếu phù hợp. Số segment trên mạng không phải lúc nào cũng là bốn.
+This is often described as **four messages**, though in practice ACK and FIN can be combined into a single segment when suitable. The number of segments on the wire is not always four.
 
-### 5.2. Vì sao cần TIME-WAIT?
+### 5.2. Why Is TIME-WAIT Needed?
 
-TIME-WAIT giúp xử lý những segment trễ của kết nối cũ và cho phép gửi lại ACK cuối nếu peer gửi lại FIN vì chưa nhận được ACK. Trong mô hình TCP cổ điển, thời gian chờ liên quan đến **2 × MSL** (*Maximum Segment Lifetime*) — khoảng được dùng để giới hạn tuổi thọ tối đa của segment trong mạng.
+TIME-WAIT handles delayed segments from an old connection and allows resending the final ACK if the peer retransmits FIN after missing the ACK. In classic TCP models, the wait relates to **2 × MSL** (*Maximum Segment Lifetime*)—an interval bounding how long a segment can live in the network.
 
-Độ dài TIME-WAIT và cách quản lý entry là **phụ thuộc TCP stack/hệ điều hành**. Không nên lấy một con số quan sát ở hệ thống A để mặc định áp dụng cho tất cả thiết bị. Cũng không nên tùy tiện rút ngắn hoặc vô hiệu hóa cơ chế này chỉ để giảm số dòng `TIME-WAIT`; thay đổi đó có thể ảnh hưởng an toàn khi tái sử dụng kết nối.
+TIME-WAIT duration and entry management **depend on the TCP stack/OS**. Never take a number observed on System A and assume it applies universally. Nor should you arbitrarily shorten or disable TIME-WAIT just to shrink `TIME-WAIT` counts; doing so can compromise safety when reusing connections.
 
-TIME-WAIT thường xuất hiện ở phía hoàn tất nhánh đóng chủ động và gửi ACK cuối. Nếu hai bên cùng đóng gần như đồng thời, luồng chuyển trạng thái sẽ khác và cả hai bên có thể có TIME-WAIT.
+TIME-WAIT normally appears on the side completing active close and sending the final ACK. If both sides close nearly simultaneously, state transitions differ and both sides can enter TIME-WAIT.
 
-### 5.3. RST khác FIN
+### 5.3. RST vs. FIN
 
-**RST** (*Reset*) được dùng để từ chối hoặc chấm dứt kết nối theo cách đặt lại trạng thái thay vì hoàn tất trình tự đóng có thứ tự bằng FIN. Ví dụ, kết nối đến cổng không có tiến trình lắng nghe có thể nhận RST từ máy đích, nếu hệ thống không lọc gói theo một chính sách khác.
+**RST** (*Reset*) is used to reject or abruptly terminate a connection by resetting state rather than completing orderly teardown with FIN. For instance, connecting to a port with no listening process may receive RST from the destination host unless a different packet-filtering policy applies.
 
-RST hợp lệ phải được xử lý theo các quy tắc kiểm tra TCP, đặc biệt là tính phù hợp của thông tin sequence với trạng thái kết nối. Việc nhìn thấy gói có cờ RST trong capture **chưa đủ** để chứng minh endpoint đã chấp nhận reset.
+Valid RSTs must pass TCP validation rules, particularly matching sequence numbers with connection state. Seeing a packet with the RST flag in a capture **is not enough** to prove the endpoint accepted the reset.
 
-| Đặc điểm | Đóng bằng FIN | Đóng bằng RST |
+| Characteristic | Closing via FIN | Closing via RST |
 |---|---|---|
-| Ý định | Kết thúc có trật tự một hướng truyền và phối hợp đóng hai chiều | Đặt lại hoặc từ chối kết nối |
-| Dữ liệu đang đợi | Thiết kế cho phép kết thúc luồng và xử lý dữ liệu theo cơ chế TCP | Dữ liệu chưa được xử lý có thể bị mất/không được ứng dụng nhận |
-| Dấu hiệu | FIN, ACK; các trạng thái FIN-WAIT, CLOSE-WAIT, LAST-ACK, TIME-WAIT | RST; kết nối có thể bị hủy nếu reset được chấp nhận |
-| Khi điều tra | Kiểm tra ai đóng trước, ứng dụng local có hoàn tất đóng không | Kiểm tra bên gửi, sequence hợp lệ, policy của firewall/load balancer và log ứng dụng |
+| Intent | Orderly end of one transmit direction and coordinated two-way close | Reset or reject a connection |
+| In-flight data | Designed to finish stream and deliver pending data per TCP | Unprocessed data may be lost or undelivered to the app |
+| Signals | FIN, ACK; states FIN-WAIT, CLOSE-WAIT, LAST-ACK, TIME-WAIT | RST; connection may abort immediately if reset is accepted |
+| When investigating | Check who closed first and whether local app finished closing | Check sender, valid sequence, firewall/LB policies, and app logs |
 
-### 5.4. Half-close và “half-open” không giống nhau
+### 5.4. Half-Close and "Half-Open" Are Not the Same
 
-**Half-close** là trạng thái hợp lệ khi một bên đã gửi FIN, ngừng truyền theo chiều của nó nhưng vẫn có thể nhận dữ liệu từ bên kia. Ví dụ: client gửi hết nội dung rồi thông báo kết thúc chiều gửi, server vẫn trả kết quả.
+**Half-close** is a valid state where one side has sent FIN, stopping transmission in its direction, while still able to receive data from the peer. For example: the client finishes uploading content and signals end-of-send, while the server still returns the response.
 
-Thuật ngữ **half-open connection** có nhiều cách dùng trong tài liệu:
+The term **half-open connection** is used in multiple ways in literature:
 
-- Trong bảo mật/SYN flood, thường chỉ yêu cầu kết nối **chưa hoàn tất three-way handshake**, chẳng hạn server còn đợi ACK cuối.
-- Trong mô tả lỗi TCP, đôi khi chỉ trường hợp một endpoint vẫn tin kết nối tồn tại trong khi peer đã mất trạng thái do crash/restart hoặc sự cố mạng.
+- In security/SYN floods, it typically refers to a connection request **that has not completed the three-way handshake**, e.g., the server awaiting the final ACK.
+- In TCP fault descriptions, it sometimes refers to one endpoint believing a connection still exists while the peer lost state due to crash/restart or network outage.
 
-Vì vậy khi báo cáo sự cố, hãy dùng tên trạng thái cụ thể như `SYN-RECEIVED`, `ESTABLISHED` hoặc `CLOSE-WAIT` cùng vị trí quan sát, tránh chỉ ghi “half-open” mà không giải thích.
+Therefore, when reporting incidents, use exact state names like `SYN-RECEIVED`, `ESTABLISHED`, or `CLOSE-WAIT` along with the observation point, rather than writing "half-open" without explanation.
 
-## 6. Các bộ hẹn giờ và cơ chế duy trì trạng thái
+## 6. Timers and State Maintenance Mechanisms
 
-TCP không chỉ chuyển trạng thái khi thấy cờ SYN/FIN/RST. Những bộ hẹn giờ và phản hồi cũng ảnh hưởng đến tính sẵn sàng của kết nối.
+TCP does not transition solely on SYN/FIN/RST flags. Timers and feedback also govern connection availability.
 
-| Cơ chế | Vấn đề giải quyết | Quan sát có thể gặp |
+| Mechanism | Problem Solved | Common Observations |
 |---|---|---|
-| **Retransmission timeout (RTO)** | Gửi lại dữ liệu/segment cần thiết chưa được ACK | Lặp SYN hoặc retransmission, tăng độ trễ, có thể timeout |
-| **Idle/application timeout** | Giới hạn thời gian không hoạt động theo chính sách dịch vụ hoặc proxy | Endpoint/proxy đóng kết nối khi không có hoạt động |
-| **TCP keepalive** | Thử phát hiện peer không còn phản hồi trong một số kết nối không hoạt động | Gói probe sau khoảng nhàn rỗi; tùy hệ điều hành/cấu hình và có thể bị tắt |
-| **TCP user timeout** | Giới hạn thời gian dữ liệu gửi mà chưa được xác nhận theo khả năng stack/API | Ứng dụng phát hiện kết nối không tiến triển dù socket từng ESTABLISHED |
-| **FIN/close timeout** | Tránh giữ vô hạn một số trạng thái đóng hoặc mồ côi | Entry còn ở FIN-WAIT-2 hoặc trạng thái khác theo chính sách stack |
-| **TIME-WAIT timer** | Giữ trạng thái sau khi đóng để xử lý segment trễ/retransmission | Nhiều entry TIME-WAIT trong dịch vụ nhiều kết nối ngắn |
+| **Retransmission timeout (RTO)** | Resend unacknowledged data/control segments | Repeated SYNs or retransmissions, increased latency, possible timeout |
+| **Idle/application timeout** | Cap inactivity per service or proxy policy | Endpoint/proxy closes idle connections |
+| **TCP keepalive** | Probe whether an idle peer is still alive | Probes sent after idle period; OS/config-dependent and often disabled |
+| **TCP user timeout** | Cap how long sent data can go unacknowledged per stack/API | App detects stalled connection even when socket was ESTABLISHED |
+| **FIN/close timeout** | Prevent holding orphaned/closing states indefinitely | Entries lingering in FIN-WAIT-2 or other states per stack policy |
+| **TIME-WAIT timer** | Hold post-close state to catch late segments/retransmissions | Many TIME-WAIT entries in services with high short-connection churn |
 
-Điều kiện và thời gian thực tế thay đổi theo hệ điều hành, phiên bản, tài nguyên và loại socket. **Không có keepalive không đồng nghĩa lỗi mạng được phát hiện ngay lập tức.** Một kết nối không gửi/nhận gì có thể trông như còn sống trong khi đường truyền đã đứt.
+Exact thresholds and behavior vary by OS, version, resources, and socket options. **Without keepalive, network failures are not detected immediately.** An idle connection sending/receiving nothing can look alive while the physical link is down.
 
-### 6.1. Tại sao cổng tạm thời có thể cạn?
+### 6.1. Why Can Ephemeral Ports Run Out?
 
-Client thường dùng một cổng nguồn tạm thời khi kết nối tới server. Nếu ứng dụng tạo rất nhiều kết nối mới trong thời gian ngắn, giữ quá nhiều socket hoặc liên tục đóng/mở tới cùng tập đích, nó có thể gặp giới hạn cổng nguồn khả dụng, bộ đếm kết nối hoặc tài nguyên hệ điều hành.
+Clients typically use an ephemeral source port when connecting to a server. If an application opens huge numbers of connections rapidly, leaks sockets, or constantly opens/closes to the same target set, it can hit limits on available source ports, connection counters, or OS resources.
 
-Để cải thiện, cần tìm nguyên nhân: ứng dụng có mở kết nối trùng lặp không, có pool/keep-alive phù hợp không, server có đang phản hồi và đóng kết nối đúng không? TIME-WAIT là tín hiệu cần diễn giải trong **bối cảnh tổng lưu lượng và giới hạn tài nguyên**, không mặc định là thủ phạm.
+To improve this, find the root cause: is the app opening redundant connections, lacking proper pooling/keep-alive, or is the server failing to reply and close properly? TIME-WAIT is a signal to interpret in the **context of total traffic and resource limits**, not automatically the culprit.
 
-## 7. Trạng thái TCP và trạng thái connection tracking của firewall
+## 7. TCP State vs. Firewall Connection Tracking State
 
-**Đây là hai khái niệm khác nhau.** Máy trạng thái TCP mô tả vòng đời socket ở endpoint. Stateful firewall hoặc NAT duy trì **bảng connection tracking** (*conntrack*) để ghi nhớ các luồng mà nó quan sát, từ đó áp dụng chính sách và xử lý lưu lượng phản hồi.
+**These are two distinct concepts.** The TCP state machine describes socket lifecycle at an endpoint. A stateful firewall or NAT maintains a **connection tracking table** (*conntrack*) recording observed flows to enforce policy and handle reply traffic.
 
-Trong hệ sinh thái Linux Netfilter, các nhãn trạng thái conntrack thường được dùng trong rule gồm:
+In the Linux Netfilter ecosystem, common conntrack labels used in rules include:
 
-| Trạng thái conntrack | Ý nghĩa theo ngữ cảnh theo dõi kết nối | Lưu ý |
+| Conntrack State | Meaning in Connection Tracking | Notes |
 |---|---|---|
-| **NEW** | Gói được hệ thống phân loại như bắt đầu luồng/chưa thấy phản hồi cần thiết, theo giao thức và cấu hình | Không đồng nghĩa tuyệt đối với TCP `SYN-SENT` hoặc một gói SYN duy nhất |
-| **ESTABLISHED** | Hệ thống theo dõi xác định luồng đã có hoạt động phù hợp theo cả hai chiều hoặc được xem là đã thiết lập theo cơ chế của nó | Không phải bằng chứng API đã xác thực người dùng; không luôn trùng thời điểm endpoint chuyển TCP ESTABLISHED |
-| **RELATED** | Luồng mới có quan hệ được hệ thống xác định với luồng đã theo dõi, ví dụ một số thông điệp lỗi ICMP hoặc giao thức có helper | Không có nghĩa mọi kết nối giữa cùng hai IP tự động RELATED |
-| **INVALID** | Gói không xác định được trạng thái hợp lệ theo logic theo dõi, hoặc không phù hợp ngữ cảnh đang có | Có thể do gói bất thường, thiếu trạng thái, timeout hoặc bất đối xứng; cần điều tra trước khi kết luận tấn công |
-| **UNTRACKED** | Gói được cấu hình bỏ qua connection tracking ở một số hệ thống | Chỉ xuất hiện khi nền tảng/chính sách hỗ trợ và có sử dụng |
+| **NEW** | Packet classified as starting a flow / not yet seeing required reply, per protocol and config | Not strictly synonymous with TCP `SYN-SENT` or only a SYN packet |
+| **ESTABLISHED** | Tracking system sees valid bidirectional flow activity or treats it as established per its rules | Not proof an API authenticated a user; does not always match endpoint TCP ESTABLISHED timing |
+| **RELATED** | New flow determined by the tracker to relate to an existing tracked flow, e.g., certain ICMP errors or protocol helpers | Does not mean any two connections between the same IPs are automatically RELATED |
+| **INVALID** | Packet lacks valid state per tracking logic or mismatches active context | Can stem from malformed packets, missing state, timeouts, or asymmetry; investigate before assuming attack |
+| **UNTRACKED** | Packet configured to bypass connection tracking on some systems | Appears only where platform/policy supports and configures it |
 
-Một conntrack entry còn có thể có trạng thái *protocol-specific* như `SYN_SENT`, `SYN_RECV`, `ESTABLISHED`, `FIN_WAIT`, `TIME_WAIT` trong công cụ xem trạng thái. Chúng **không thay thế** các nhãn tổng quát dùng trong rule như `ct state established`, và không cần ánh xạ một-một với trạng thái socket của cả hai endpoint.
+A conntrack entry may also display *protocol-specific* sub-states such as `SYN_SENT`, `SYN_RECV`, `ESTABLISHED`, `FIN_WAIT`, `TIME_WAIT` in inspection tools. These **do not replace** generic rule match labels like `ct state established`, nor do they map 1:1 with socket states at both endpoints.
 
-### 7.1. Stateful firewall cho phép lưu lượng chiều về ra sao?
+### 7.1. How Does a Stateful Firewall Allow Return Traffic?
 
-Giả sử chính sách mong muốn là:
+Suppose the intended policy is:
 
-1. Máy khách trong mạng ứng dụng được phép **khởi tạo** TCP tới API:443.
-2. Firewall tạo entry conntrack khi thấy luồng phù hợp và kiểm tra rule.
-3. Khi phản hồi từ API quay lại, firewall nhận ra nó thuộc luồng đã theo dõi và có thể cho phép theo chính sách cho traffic hồi đáp.
-4. Khi có FIN/RST hoặc timeout, entry được cập nhật/xóa theo cơ chế tracking của thiết bị.
+1. Clients in the app network may **initiate** TCP to API:443.
+2. The firewall creates a conntrack entry when matching the flow and evaluating rules.
+3. When replies return from the API, the firewall recognizes them as belonging to the tracked flow and permits reply traffic per policy.
+4. Upon FIN/RST or timeout, the entry updates/expires per device tracking rules.
 
-Một mô tả **chính sách logic**:
+A **logical policy** description:
 
 ~~~text
 IF packet is part of tracked ESTABLISHED or permitted RELATED traffic
@@ -271,148 +271,148 @@ ELSE
     THEN deny and record suitable counters
 ~~~
 
-Đây không phải cấu hình firewall hoàn chỉnh. Quy tắc thực tế còn phụ thuộc **zone/interface, hướng, NAT, thứ tự rule, loại giao thức và chính sách egress/ingress**. Cần cân nhắc ICMP cần thiết cho hoạt động mạng (ví dụ thông báo phục vụ path MTU discovery) khi xây dựng chính sách.
+This is not a complete firewall configuration. Real rules also depend on **zones/interfaces, direction, NAT, rule order, protocol type, and ingress/egress policies**. Required ICMP for network health (such as messages supporting path MTU discovery) must also be accounted for when building policies.
 
-**Sai lầm phổ biến:** vì đã có rule `ESTABLISHED,RELATED`, người quản trị cho rằng mọi phản hồi phải luôn được cho qua. Nếu bảng trạng thái bị xóa, thời gian chờ hết hạn, hoặc đường phản hồi đi qua thiết bị khác chưa thấy chiều khởi tạo, firewall có thể không nhận ra luồng và từ chối gói.
+**Common mistake:** assuming that having an `ESTABLISHED,RELATED` rule guarantees all replies always pass. If the state table is cleared, timeouts expire, or return packets take a different device that never saw the initial flow, the firewall can fail to recognize the flow and drop packets.
 
-### 7.2. NAT cần trạng thái để chuyển phản hồi
+### 7.2. NAT Needs State to Forward Replies
 
-Ví dụ máy nội bộ **10.10.10.25:51514** truy cập **203.0.113.20:443** qua cổng NAT có địa chỉ công cộng **198.51.100.5**. Thiết bị có thể tạo ánh xạ:
+Suppose internal host **10.10.10.25:51514** accesses **203.0.113.20:443** via a NAT gateway with public IP **198.51.100.5**. The device creates a mapping:
 
 ~~~text
-Trước NAT: 10.10.10.25:51514   -> 203.0.113.20:443 (TCP)
-Sau NAT:   198.51.100.5:62010 -> 203.0.113.20:443 (TCP)
-Phản hồi:  203.0.113.20:443    -> 198.51.100.5:62010
-                           NAT ánh xạ về 10.10.10.25:51514
+Before NAT: 10.10.10.25:51514   -> 203.0.113.20:443 (TCP)
+After NAT:  198.51.100.5:62010 -> 203.0.113.20:443 (TCP)
+Reply:      203.0.113.20:443    -> 198.51.100.5:62010
+                           NAT translates back to 10.10.10.25:51514
 ~~~
 
-Các IP công cộng trong ví dụ lấy từ dải dành cho tài liệu (**198.51.100.0/24**, **203.0.113.0/24**) và không đại diện endpoint thật. Cổng `62010` chỉ để minh họa: cổng NAT chọn có thể khác theo thuật toán và trạng thái đang dùng.
+Public IPs in the example come from documentation blocks (**198.51.100.0/24**, **203.0.113.0/24**) and do not represent live endpoints. Port `62010` is illustrative: NAT port selection varies by algorithm and active mappings.
 
-Khi entry hết hạn hoặc bị xóa do lỗi thiết bị/failover thiếu đồng bộ, phản hồi có thể không còn tìm được ánh xạ. Vì thế **timeout NAT, timeouts của load balancer và chính sách firewall** là thành phần quan trọng khi phân tích các kết nối “mất sau một lúc không hoạt động”.
+When an entry expires or disappears due to device error or unsynchronized failover, replies lose their mapping. Thus **NAT timeouts, load balancer timeouts, and firewall policies** are critical when diagnosing connections that "drop after sitting idle."
 
-### 7.3. Đường đi bất đối xứng
+### 7.3. Asymmetric Routing
 
-Nếu gói đi qua firewall A nhưng gói phản hồi đi qua firewall B, B có thể không biết trạng thái của luồng được A khởi tạo. Tùy thiết bị, kiến trúc đồng bộ session, chế độ kiểm tra và policy, phản hồi có thể bị chặn.
+If outbound packets cross Firewall A while return packets cross Firewall B, B may have no state for the flow initiated through A. Depending on devices, session-sync architecture, inspection mode, and policy, replies may be dropped.
 
 ~~~mermaid
 flowchart LR
     C["Client"]
-    FWA["Firewall A<br/>Thấy SYN, tạo state"]
+    FWA["Firewall A<br/>Sees SYN, creates state"]
     S["Server"]
-    FWB["Firewall B<br/>Không có entry tương ứng"]
+    FWB["Firewall B<br/>No matching entry"]
     C -->|"SYN / request"| FWA --> S
     S -->|"SYN+ACK / response"| FWB
-    FWB -. "Có thể DROP" .-> C
+    FWB -. "May DROP" .-> C
 ~~~
 
-Giải pháp thiết kế có thể là giữ đường hai chiều nhất quán, đồng bộ trạng thái khi nền tảng hỗ trợ, điều chỉnh định tuyến hoặc áp dụng điểm kiểm soát có hiểu topology. **Không nên tắt stateful inspection chỉ để che một lỗi định tuyến** khi chưa đánh giá tác động bảo mật.
+Design remedies include keeping bidirectional paths symmetric, synchronizing state where platforms support it, adjusting routing, or placing topology-aware control points. **Do not disable stateful inspection just to paper over a routing bug** without assessing security impact.
 
-## 8. Connection state trong VPN, cloud và ứng dụng
+## 8. Connection State in VPNs, Cloud, and Applications
 
-### 8.1. VPN và các kết nối nằm trong tunnel
+### 8.1. VPNs and Connections Inside Tunnels
 
-Trạng thái **tunnel VPN** và trạng thái **kết nối TCP bên trong VPN** khác nhau. IKE/IPsec hoặc giao thức VPN khác có trạng thái phiên/khóa/tunnel riêng; một tunnel báo “up” không chứng minh tất cả TCP flow bên trong đang hoạt động. Có thể đường VPN tồn tại nhưng firewall ở phía xa từ chối TCP/443, MTU gây lỗi hoặc dịch vụ đích không lắng nghe.
+**VPN tunnel state** and **TCP connection state inside the VPN** are separate. IKE/IPsec or other VPN protocols maintain their own session/key/tunnel states; a tunnel reporting "up" does not prove every TCP flow inside it works. The VPN path may exist while a remote firewall blocks TCP/443, MTU breaks packets, or the destination service is not listening.
 
-Một gói TCP nằm trong tunnel có thể chỉ được firewall ngoài tunnel nhìn thấy dưới dạng lưu lượng được mã hóa. Để quan sát TCP flags/trạng thái bên trong, sensor cần ở vị trí phù hợp sau giải mã hoặc nơi lưu lượng còn ở dạng rõ.
+A TCP packet inside a tunnel may appear to an outer firewall solely as encrypted traffic. Observing inner TCP flags/state requires placing sensors after decryption or where traffic is plaintext.
 
-### 8.2. Cloud security group và load balancer
+### 8.2. Cloud Security Groups and Load Balancers
 
-Một số nền tảng cloud cung cấp security group/stateful filtering: cho phép kết nối khởi tạo theo quy tắc, và luồng phản hồi có thể được xử lý dựa trên trạng thái nền tảng. Nhưng **khả năng theo dõi, quy tắc đặc biệt, thời gian chờ và hành vi khi thay đổi rule phụ thuộc nhà cung cấp và loại dịch vụ**.
+Cloud platforms often offer security groups/stateful filtering: allowing initiated connections per rules while handling return flows via platform state. Yet **tracking capabilities, special rules, timeouts, and rule-change behavior depend on provider and service type**.
 
-Load balancer hoặc proxy có thể kết thúc TCP từ client rồi mở **một kết nối TCP khác** tới backend:
+A load balancer or proxy can terminate the client TCP connection and open **a separate TCP connection** to the backend:
 
 ~~~mermaid
 flowchart LR
     C["Client<br/>TCP connection A"]
-    LB["Load balancer / reverse proxy<br/>Hai trạng thái socket độc lập"]
+    LB["Load balancer / reverse proxy<br/>Two independent socket states"]
     APP["Backend API<br/>TCP connection B"]
     C <-->|"A: Client ↔ LB"| LB
     LB <-->|"B: LB ↔ Backend"| APP
 ~~~
 
-Một kết nối client ESTABLISHED **không đảm bảo** kết nối backend ESTABLISHED. Khi xử lý sự cố, kiểm tra riêng timeout, RST, health check và log của từng leg, cũng như TLS có kết thúc ở proxy hay chuyển xuyên qua.
+A client connection in ESTABLISHED **does not guarantee** the backend connection is ESTABLISHED. When troubleshooting, separately check timeouts, RSTs, health checks, and logs for each leg, as well as whether TLS terminates at the proxy or passes through.
 
-### 8.3. TCP không phải toàn bộ trạng thái của ứng dụng
+### 8.3. TCP Is Not the Whole Application State
 
-| Lớp | Ví dụ trạng thái | Điều nó chứng minh |
+| Layer | Example State | What It Proves |
 |---|---|---|
-| **TCP** | ESTABLISHED | Endpoint đã hoàn thành bắt tay TCP theo quan sát tại endpoint |
-| **TLS** | Handshake thành công | Kênh TLS được thiết lập theo chính sách xác thực/mật mã đã áp dụng |
-| **HTTP** | Request đang chờ, 200, 401, 403, 503 | Kết quả xử lý ở tầng giao thức/ứng dụng |
-| **Danh tính** | Session/token hợp lệ hoặc hết hạn | Một số bằng chứng về chủ thể và phiên |
-| **Nghiệp vụ** | Đơn hàng thuộc khách hàng hiện tại hay không | Quyền và điều kiện thao tác với dữ liệu cụ thể |
+| **TCP** | ESTABLISHED | Endpoint finished TCP handshake as observed at that endpoint |
+| **TLS** | Handshake succeeded | TLS channel established per applied auth/crypto policy |
+| **HTTP** | Request pending, 200, 401, 403, 503 | Protocol/application processing result |
+| **Identity** | Valid or expired session/token | Evidence about principal and session |
+| **Business** | Whether order belongs to current customer | Permission and conditions to act on specific data |
 
-Ví dụ `ss` báo ESTABLISHED, nhưng client nhận **HTTP 403**: khả năng kết nối TCP thường đã đạt mục đích; cần xem xác thực/phân quyền, policy API hoặc WAF, thay vì chỉ điều chỉnh routing.
+For example, `ss` shows ESTABLISHED yet the client gets **HTTP 403**: TCP connectivity likely succeeded; inspect authentication/authorization, API policy, or WAF rather than adjusting routing.
 
-### 8.4. UDP và QUIC khác TCP như thế nào?
+### 8.4. How Do UDP and QUIC Differ from TCP?
 
-**UDP không có máy trạng thái bắt tay TCP** với các trạng thái SYN-SENT, ESTABLISHED, TIME-WAIT. Tuy vậy, firewall/NAT vẫn có thể tạo entry conntrack cho các luồng UDP quan sát được và đặt timeout theo chính sách. Do đó, nhãn “ESTABLISHED” của một entry UDP trong firewall không có nghĩa UDP đã thực hiện bắt tay TCP.
+**UDP has no TCP handshake state machine** with SYN-SENT, ESTABLISHED, or TIME-WAIT states. Still, firewalls/NAT can create conntrack entries for observed UDP flows with policy-based timeouts. Therefore, an "ESTABLISHED" label on a UDP firewall entry does not mean UDP performed a TCP handshake.
 
-**QUIC** chạy trên UDP nhưng tự duy trì trạng thái kết nối, xác thực và mã hóa ở tầng giao thức của QUIC/TLS; QUIC không dùng ba gói SYN, SYN+ACK, ACK kiểu TCP. Khi điều tra HTTP/3, cần dùng telemetry phù hợp với QUIC thay vì chỉ tìm trạng thái TCP của socket.
+**QUIC** runs over UDP while maintaining its own connection state, authentication, and encryption at the QUIC/TLS protocol layer; QUIC does not use TCP's SYN, SYN+ACK, ACK packets. When investigating HTTP/3, use QUIC-capable telemetry rather than looking only for TCP socket states.
 
-## 9. Mối đe dọa dựa trên trạng thái kết nối
+## 9. Threats Targeting Connection State
 
-Theo dõi connection state giúp ngăn traffic bất thường, nhưng đồng thời tạo ra **tài nguyên hữu hạn** mà kẻ tấn công có thể gây áp lực.
+Tracking connection state helps stop anomalous traffic, yet simultaneously introduces **finite resources** an attacker can pressure.
 
-| Kịch bản | Trạng thái/tín hiệu liên quan | Tác động có thể xảy ra | Biện pháp phòng vệ |
+| Scenario | Related State / Signals | Potential Impact | Defenses |
 |---|---|---|---|
-| **SYN flood** | Nhiều yêu cầu SYN; server tăng trạng thái chờ bắt tay, SYN/ACK retransmit | Đầy hàng đợi/kết cấu phục vụ kết nối mới; cạn tài nguyên | SYN cookies khi phù hợp, SYN proxy, rate limit và bảo vệ DDoS tại mạng biên |
-| **Cạn bảng conntrack** | Entry/usage tiến gần giới hạn; thông báo table full/drops | Kết nối hợp lệ mới có thể bị từ chối hoặc mất trạng thái | Giới hạn traffic mới, capacity planning, tối ưu timeout theo yêu cầu, scale và giám sát |
-| **Ứng dụng giữ socket sau FIN** | Nhiều CLOSE-WAIT kéo dài trên máy chủ | Tiêu tốn file descriptor/socket, có thể dừng tiếp nhận kết nối | Sửa luồng đóng socket, timeout ứng dụng, giám sát fd và số socket |
-| **RST giả mạo hoặc bất thường** | Nhiều RST ngoài dự kiến, các phiên bị chấm dứt | Gián đoạn kết nối nếu RST được endpoint chấp nhận | Kiểm tra nguồn và sequence RST, anti-spoofing, bảo vệ đường kết nối và giám sát |
-| **Kết nối nhàn rỗi bị thiết bị trung gian quên** | Conntrack/NAT/LB timeout khi endpoint còn nghĩ ESTABLISHED | Kết nối “treo”, lần gửi tiếp theo có thể thất bại | Căn chỉnh timeout, keepalive phù hợp, retry/backoff tại ứng dụng |
-| **Quá nhiều kết nối ngắn** | TIME-WAIT lớn, tăng tốc độ mở/đóng kết nối | Áp lực socket, cổng nguồn, CPU hoặc NAT state tùy kiến trúc | Connection pooling, reuse HTTP hợp lý, tìm lỗi churn và đánh giá khả năng chịu tải |
-| **Slow client ở lớp HTTP** | TCP vẫn ESTABLISHED nhưng request hoàn tất rất chậm | Chiếm worker/buffer/tài nguyên ứng dụng | Timeout đọc/ghi và giới hạn tài nguyên HTTP, reverse proxy và rate limit phù hợp |
+| **SYN flood** | Many SYN requests; server pending handshake state grows, SYN/ACK retransmits | Fills queues/structures for new connections; resource exhaustion | SYN cookies where appropriate, SYN proxy, rate limits, edge DDoS protection |
+| **Conntrack table exhaustion** | Entries/utilization near limit; table full/drop alerts | New legitimate connections dropped or state lost | Rate limit new traffic, capacity planning, tune timeouts per need, scale and monitor |
+| **App holds sockets after FIN** | Many lingering CLOSE-WAIT sockets on server | Exhausts file descriptors/sockets, may halt accepting connections | Fix socket close paths, app timeouts, monitor fds and socket counts |
+| **Spoofed or abnormal RSTs** | Unexpected RST spikes, sessions terminated | Disrupts connections if RST is accepted by endpoints | Validate RST source and sequence, anti-spoofing, protect paths, monitor |
+| **Idle connection forgotten by middlebox** | Conntrack/NAT/LB times out while endpoint thinks ESTABLISHED | Connection "hangs," next send fails | Align timeouts, appropriate keepalive, controlled app retry/backoff |
+| **Excessive short-lived connections** | Huge TIME-WAIT counts, high open/close rate | Socket, source port, CPU, or NAT state pressure depending on architecture | Connection pooling, proper HTTP reuse, fix churn bugs, capacity sizing |
+| **Slow client at HTTP layer** | TCP stays ESTABLISHED while request finishes very slowly | Ties up app workers/buffers/resources | HTTP read/write timeouts and resource limits, reverse proxy, rate limiting |
 
-Những tín hiệu này **không đủ để tự kết luận tấn công**. Ví dụ TIME-WAIT tăng có thể là hệ quả bình thường của lượng kết nối ngắn cao; SYN-RECEIVED tăng có thể do đường về đang mất gói. Cần đối chiếu baseline, băng thông, tỷ lệ hoàn tất handshake, tài nguyên và log từ nhiều lớp.
+These signals **do not by themselves prove an attack**. For example, rising TIME-WAIT can be normal during high short-connection traffic; rising SYN-RECEIVED can stem from return-path packet loss. Correlate baselines, bandwidth, handshake completion ratios, resources, and multi-layer logs.
 
-### 9.1. SYN flood khai thác giai đoạn nào?
+### 9.1. Which Stage Does a SYN Flood Exploit?
 
-SYN flood thường tạo nhiều yêu cầu bắt đầu kết nối mà không hoàn thành bắt tay bình thường. Server hoặc thiết bị trung gian có thể phải giữ trạng thái/bộ đếm trong lúc đợi ACK, làm ảnh hưởng khả năng phục vụ client thật.
+SYN floods typically generate numerous connection-start requests without completing normal handshakes. Servers or middleboxes may retain pending state/counters while awaiting ACKs, degrading service for real clients.
 
-**SYN cookies** cho phép một số TCP stack tránh giữ toàn bộ trạng thái chờ cho mọi SYN khi áp dụng cơ chế này. Tuy nhiên đây không phải giải pháp duy nhất cho DDoS: băng thông đường vào, năng lực firewall/LB, CPU và các nguồn lực khác vẫn có thể bị quá tải. Cơ chế và giới hạn tùy nền tảng.
+**SYN cookies** allow some TCP stacks to avoid allocating full pending state for every SYN when enabled. However, this is not a complete DDoS cure: inbound bandwidth, firewall/LB throughput, CPU, and other resources can still saturate. Mechanisms and limits vary by platform.
 
-### 9.2. Vì sao stateful firewall vẫn cần phòng vệ trước DoS?
+### 9.2. Why Do Stateful Firewalls Still Need DoS Protection?
 
-Để lọc dựa trên trạng thái, thiết bị có thể tạo và tra cứu entry cho từng luồng. Nếu mỗi flow tiêu tốn tài nguyên, lưu lượng kết nối mới quá lớn có thể làm đầy bảng, tăng chi phí xử lý hoặc đẩy entry hợp lệ ra khỏi thời gian sống mong đợi.
+To filter by state, devices create and look up entries per flow. If each flow consumes memory/CPU, huge rates of new connections can fill tables, raise processing cost, or evict valid entries early.
 
-Khi thiết kế, cần quan sát đồng thời **connection rate**, **concurrent connections**, **table utilization**, **drops**, **latency** và năng lực xử lý của thiết bị. Việc tăng dung lượng bảng chỉ xử lý một phần vấn đề; bảo vệ tuyến vào, rate limit và giới hạn theo nguồn/vùng sử dụng thường cần phối hợp.
+In design, monitor **connection rate**, **concurrent connections**, **table utilization**, **drops**, **latency**, and device throughput together. Simply increasing table capacity addresses only part of the issue; edge filtering, rate limits, and source/zone quotas usually must work together.
 
-### 9.3. IDS/IPS cần nhìn đúng hướng và đúng giai đoạn
+### 9.3. IDS/IPS Must See the Right Direction and Stage
 
-IDS/IPS phân tích TCP flags, sequence, window và cấu trúc session để nhận diện dấu hiệu bất thường. Nếu sensor chỉ thấy một chiều, có thể khó xác định handshake đã hoàn tất hay chưa. Một IPS inline có thể chặn gói theo rule, nhưng cần cẩn thận với traffic hợp lệ bị rớt do mất gói hoặc đường đi bất đối xứng.
+IDS/IPS inspect TCP flags, sequences, windows, and session structure to spot anomalies. If a sensor sees only one direction, it may struggle to tell whether a handshake completed. An inline IPS can block packets by rule, yet care is needed so legitimate traffic is not dropped during packet loss or asymmetric routing.
 
-TLS mã hóa payload HTTP sau khi thiết lập; sensor không có điểm giải mã hợp lệ thường chủ yếu dựa vào metadata của TCP/TLS và mẫu lưu lượng. **Trạng thái TCP là tín hiệu hữu ích, nhưng không thể thay thế log ứng dụng, IdP hay phân quyền dữ liệu.**
+TLS encrypts HTTP payloads once established; sensors without authorized decryption rely primarily on TCP/TLS metadata and traffic patterns. **TCP state is a useful signal, but cannot replace application, IdP, or data-authorization logs.**
 
-## 10. Công cụ quan sát connection state
+## 10. Tools for Observing Connection State
 
-Trên Linux, công cụ `ss` cho biết trạng thái socket được kernel ghi nhận; công cụ conntrack (nếu được cài và có quyền thích hợp) cung cấp góc nhìn bảng theo dõi luồng. Chúng trả lời **hai câu hỏi khác nhau**, cần so sánh khi điều tra.
+On Linux, `ss` reports kernel-recorded socket state; `conntrack` tools (if installed and permitted) expose the flow-tracking table. They answer **two different questions** and should be compared during investigations.
 
-### 10.1. Quan sát socket TCP bằng ss
+### 10.1. Observing TCP Sockets with `ss`
 
-Các lệnh dưới đây **chỉ đọc trạng thái**:
+The commands below **only read state**:
 
 ~~~bash
-# Liệt kê kết nối TCP, kèm địa chỉ/cổng dạng số
+# List TCP connections with numeric addresses/ports
 ss -tan
 
-# Thống kê trạng thái socket
+# Socket state summary statistics
 ss -s
 
-# Các socket đang chờ hoàn tất bắt tay ở phía nhận
+# Sockets awaiting handshake completion on the receiving side
 ss -tan state syn-recv
 
-# Các socket đang chờ ứng dụng cục bộ đóng sau khi peer gửi FIN
+# Sockets waiting for local app close after peer sent FIN
 ss -tan state close-wait
 
-# Các socket TIME-WAIT
+# TIME-WAIT sockets
 ss -tan state time-wait
 
-# Các socket đang lắng nghe TCP
+# Listening TCP sockets
 ss -tln
 ~~~
 
-Ví dụ đầu ra **minh họa**, các cột/tên trạng thái có thể thay đổi:
+**Illustrative** sample output; columns/state names may vary:
 
 ~~~text
 State       Recv-Q Send-Q Local Address:Port      Peer Address:Port
@@ -421,179 +421,179 @@ ESTAB       0      0      10.20.30.50:443         10.10.10.25:51514
 TIME-WAIT   0      0      10.20.30.50:443         10.10.10.26:51515
 ~~~
 
-`Recv-Q` và `Send-Q` cần được giải thích theo **loại socket và trạng thái**. Đối với LISTEN, các giá trị này có thể liên quan tới hàng đợi kết nối; không nên diễn giải giống hàng đợi byte trên một socket ESTABLISHED.
+`Recv-Q` and `Send-Q` must be interpreted according to **socket type and state**. For LISTEN sockets, these relate to connection queues; do not interpret them identically to byte queues on an ESTABLISHED socket.
 
-Muốn biết tiến trình nào giữ socket, có thể dùng `ss -tanp` với quyền xem thông tin tiến trình phù hợp. Thiếu quyền có thể khiến phần tên tiến trình trống, trong khi kết nối vẫn tồn tại.
+To see which process owns each socket, use `ss -tanp` with appropriate privileges. Insufficient permissions may leave process names blank even while connections exist.
 
-### 10.2. Xem trạng thái conntrack
+### 10.2. Viewing Conntrack State
 
-Nếu host dùng Linux Netfilter conntrack và có công cụ `conntrack`, ví dụ đọc bảng:
+If the host uses Linux Netfilter conntrack and has the `conntrack` utility, read the table via:
 
 ~~~bash
-# Xem các entry TCP đang được theo dõi; có thể cần quyền quản trị
+# View tracked TCP entries; may require admin privileges
 sudo conntrack -L -p tcp
 ~~~
 
-Bảng này có thể lớn và chứa địa chỉ/mô tả lưu lượng nhạy cảm; chỉ thu thập trong môi trường có quyền, lọc và lưu giữ theo chính sách. Không phải mọi firewall, cloud gateway hoặc reverse proxy đều dùng chung cơ chế conntrack hay cung cấp góc nhìn này.
+This table can be large and contain sensitive traffic metadata; collect only in authorized environments, filtering and retaining per policy. Not all firewalls, cloud gateways, or reverse proxies use the same conntrack mechanism or expose this view.
 
-Điểm cần kiểm tra gồm bộ địa chỉ/cổng hai chiều, timeout, trạng thái được hệ thống báo, dấu hiệu đã thấy traffic chiều về và số lượng entry. Một entry bị mất trong khi socket endpoint vẫn báo ESTABLISHED là tình huống hoàn toàn có thể xảy ra.
+Things to inspect include bidirectional addresses/ports, timeouts, reported protocol state, signs of return traffic seen, and entry counts. A missing conntrack entry while an endpoint socket still reports ESTABLISHED is completely possible.
 
-### 10.3. Đọc TCP flags trong packet capture
+### 10.3. Reading TCP Flags in Packet Captures
 
-Khi được phép capture ở đúng interface, có thể dùng Wireshark hoặc `tcpdump` để xem chuỗi SYN/SYN+ACK/ACK, FIN, RST và các lần truyền lại. Ví dụ lệnh **quan sát**, giới hạn vào một cặp host:
+When authorized to capture on the proper interface, use Wireshark or `tcpdump` to view SYN/SYN+ACK/ACK, FIN, RST, and retransmissions. **Read-only** capture command scoped to a host pair:
 
 ~~~bash
 sudo tcpdump -ni eth0 'tcp and host 10.10.10.25 and host 10.20.30.50'
 ~~~
 
-Lưu ý interface thực tế có thể không phải `eth0`; capture có thể chứa dữ liệu nhạy cảm. Áp dụng phạm vi, thời gian thu thập và quyền truy cập phù hợp. Đối với các kết nối qua load balancer/NAT/VPN, hãy ghi rõ **điểm capture** vì 5-tuple, địa chỉ hoặc khả năng quan sát payload có thể thay đổi theo từng đoạn.
+Note the real interface may not be `eth0`; captures can contain sensitive data. Apply appropriate scope, capture duration, and access controls. For connections crossing load balancers/NAT/VPNs, document the **capture point** because 5-tuples, addresses, or payload visibility can change per segment.
 
-### 10.4. Tín hiệu kết hợp khi giám sát
+### 10.4. Correlating Combined Signals When Monitoring
 
-| Nguồn | Dữ liệu quan trọng | Gợi ý phân tích |
+| Source | Key Data | Analysis Hint |
 |---|---|---|
-| Socket host | SYN-RECV, ESTAB, CLOSE-WAIT, FIN-WAIT, TIME-WAIT, retransmission | Giai đoạn và tài nguyên của endpoint |
-| Firewall/NAT | Connection count, NEW rate, state table utilization, drops/timeouts | Áp lực trạng thái và hiệu lực chính sách |
-| Load balancer | Active connections, backend resets, idle timeout, health | Lỗi giữa kết nối client và backend |
-| IDS/IPS / packet capture | Flags, RTT, retransmission, sequence bất thường | Chuỗi giao tiếp thực tế và hành vi đáng ngờ |
-| Ứng dụng / API | Accept/connect timeout, TLS failure, HTTP status, request ID | Lỗi vận hành ở lớp cao hơn TCP |
-| Router / VPN | Link, route, tunnel state, packet loss, MTU, ACL counter | Khả năng chuyển tiếp và chính sách trên đường đi |
+| Host sockets | SYN-RECV, ESTAB, CLOSE-WAIT, FIN-WAIT, TIME-WAIT, retransmissions | Endpoint stage and resource health |
+| Firewall/NAT | Connection count, NEW rate, state table utilization, drops/timeouts | State pressure and policy enforcement |
+| Load balancer | Active connections, backend resets, idle timeout, health | Mismatch between client and backend legs |
+| IDS/IPS / packet capture | Flags, RTT, retransmissions, anomalous sequences | Actual packet sequence and suspicious behavior |
+| Application / API | Accept/connect timeouts, TLS failures, HTTP status, request ID | Operational errors above TCP |
+| Router / VPN | Links, routes, tunnel state, packet loss, MTU, ACL counters | Forwarding reachability and on-path policies |
 
-## 11. Phân tích các tình huống thường gặp
+## 11. Analyzing Common Scenarios
 
-### Tình huống A — Client gửi SYN nhưng không thấy SYN + ACK
+### Scenario A — Client Sends SYN, Sees No SYN + ACK
 
-**Triệu chứng:** client liên tục truyền lại SYN; ứng dụng báo connect timeout.
+**Symptom:** client repeatedly retransmits SYN; app reports connect timeout.
 
-**Giả thuyết:** firewall chặn SYN; tuyến đi/tuyến về không hoạt động; gói tới server nhưng server không có dịch vụ đang lắng nghe; SYN + ACK bị chặn trên đường về; server hoặc thiết bị trung gian quá tải. Nếu host nhận SYN tới cổng đóng và được phép phản hồi, nó có thể gửi RST thay vì im lặng.
+**Hypotheses:** firewall blocks SYN; outbound/return path broken; packet reaches server yet server has no listening service; SYN + ACK blocked on return path; server or middlebox overloaded. If the host receives SYN on a closed port and is allowed to reply, it may emit RST instead of silence.
 
-**Cách phân biệt:** capture ở client và gần server, xem route hai chiều, rule/counter firewall, trạng thái LISTEN và tải máy chủ. Nếu server nhận SYN mà không gửi phản hồi, hướng điều tra khác với trường hợp server gửi SYN + ACK nhưng client không bao giờ nhận.
+**How to isolate:** capture at client and near server, inspect bidirectional routes, firewall rules/counters, LISTEN state, and server load. If the server receives SYN without replying, investigation diverges from the case where the server sends SYN + ACK yet the client never receives it.
 
-### Tình huống B — Nhiều SYN-RECV trên server
+### Scenario B — Many SYN-RECV Entries on Server
 
-**Triệu chứng:** số lượng yêu cầu đang chờ bắt tay tăng, tỷ lệ kết nối thành công giảm.
+**Symptom:** pending handshake requests climb, connection success rate drops.
 
-**Giả thuyết:** SYN flood, mất ACK cuối do lỗi mạng/chính sách, backlog hoặc năng lực server không phù hợp, sensor quan sát sai giai đoạn.
+**Hypotheses:** SYN flood, lost final ACKs due to network/policy error, insufficient server backlog or capacity, or sensor observing the wrong stage.
 
-**Cách phân biệt:** đo SYN/s, SYN+ACK/s, ACK hoàn tất, địa chỉ nguồn và phân bố, thời gian chờ, CPU, backlog và trạng thái thiết bị biên. Không nên chỉ căn cứ vào một ảnh chụp `ss` để kết luận nguồn traffic độc hại.
+**How to isolate:** measure SYN/s, SYN+ACK/s, completed ACKs, source IP distribution, wait durations, CPU, backlog, and edge device health. Never rely on a single `ss` snapshot alone to declare malicious traffic.
 
-### Tình huống C — CLOSE-WAIT tăng liên tục
+### Scenario C — CLOSE-WAIT Climbing Steadily
 
-**Triệu chứng:** nhiều socket nằm lâu ở CLOSE-WAIT; số file descriptor của tiến trình tăng.
+**Symptom:** many sockets stuck in CLOSE-WAIT; process file descriptor count rises.
 
-**Giải thích thường gặp:** peer đã gửi FIN, TCP stack cục bộ đã xác nhận, nhưng ứng dụng vẫn chưa đóng socket của mình. Có thể luồng xử lý bị treo, bỏ sót nhánh cleanup hoặc giữ tham chiếu đến connection.
+**Common explanation:** peer sent FIN, local TCP stack acknowledged it, yet the application still has not closed its own socket. A handler thread may be hung, missing a cleanup branch, or retaining a connection reference.
 
-**Cách tiếp cận:** kiểm tra tiến trình sở hữu socket, logs, cơ chế xử lý EOF, timeout và đường cleanup trong ứng dụng. Thay đổi routing hoặc đột ngột hạ thời gian TIME-WAIT không sửa được nguyên nhân của CLOSE-WAIT.
+**Approach:** inspect owning process, logs, EOF handling, timeouts, and cleanup code paths. Changing routing or abruptly lowering TIME-WAIT duration will not fix the root cause of CLOSE-WAIT.
 
-### Tình huống D — TIME-WAIT rất nhiều ở máy chủ
+### Scenario D — Very High TIME-WAIT on Server
 
-**Triệu chứng:** số entry TIME-WAIT cao sau một đợt tăng traffic.
+**Symptom:** high TIME-WAIT entries following a traffic spike.
 
-**Cách hiểu:** phía quan sát có thể là bên chủ động hoàn tất nhiều kết nối ngắn. Cần xem thêm tỷ lệ mở/đóng, thiết kế keep-alive/connection pool, giới hạn tài nguyên, cổng nguồn và timeout. Nhiều TIME-WAIT **có thể là bình thường** nếu hệ thống đủ năng lực và không có lỗi.
+**Interpretation:** the observed side may be actively completing many short-lived connections. Check open/close rates, keep-alive/connection pool design, resource limits, ephemeral ports, and timeouts. High TIME-WAIT **can be normal** if the system has sufficient capacity and shows no errors.
 
-**Hướng cải thiện:** giảm churn không cần thiết, tái sử dụng kết nối khi giao thức cho phép, đặt timeout ứng dụng/proxy phù hợp; tránh can thiệp tham số TCP một cách cơ học.
+**Improvement:** reduce unnecessary churn, reuse connections where protocols allow, configure sensible app/proxy timeouts; avoid mechanically tweaking TCP parameters.
 
-### Tình huống E — TCP báo ESTABLISHED nhưng API không phản hồi
+### Scenario E — TCP Reports ESTABLISHED Yet API Never Replies
 
-**Triệu chứng:** có socket ESTABLISHED, nhưng request chờ hoặc timeout.
+**Symptom:** socket is ESTABLISHED, yet requests hang or time out.
 
-**Giả thuyết:** phía đối diện đã mất kết nối nhưng local chưa phát hiện; mất gói/PMTU; proxy idle timeout; ứng dụng bị nghẽn, deadlock hoặc chờ DB; TLS/HTTP đang lỗi; authz từ chối nhưng client chưa xử lý phù hợp.
+**Hypotheses:** remote peer lost connection without local detection yet; packet loss/PMTU; proxy idle timeout; app blocked, deadlocked, or waiting on DB; TLS/HTTP error; authz rejected without clean client handling.
 
-**Cách phân biệt:** xem retransmission, thời gian chờ socket, log proxy/API, tín hiệu TLS, trạng thái thread/connection pool và các yêu cầu độc lập. **TCP ESTABLISHED chỉ là một lớp của chuỗi phục vụ ứng dụng.**
+**How to isolate:** check retransmissions, socket wait durations, proxy/API logs, TLS signals, thread/connection pool state, and independent requests. **TCP ESTABLISHED is only one layer in the application serving chain.**
 
-### Tình huống F — Kết nối chỉ lỗi khi qua firewall hoặc NAT
+### Scenario F — Connections Fail Only Across Firewall or NAT
 
-**Triệu chứng:** gọi trực tiếp từ cùng subnet được; qua vùng mạng hoặc VPN thì lỗi ngắt quãng.
+**Symptom:** direct calls within the same subnet work; cross-zone or VPN calls fail intermittently.
 
-**Giả thuyết:** bảng conntrack đầy, NAT entry hết hạn, route bất đối xứng, ACL giữa các zone không nhất quán hoặc MTU khác nhau.
+**Hypotheses:** full conntrack table, expired NAT entries, asymmetric routing, inconsistent inter-zone ACLs, or mismatched MTU.
 
-**Cách phân biệt:** so 5-tuple và timestamp ở hai phía, xem drops/conntrack events, đường đi hai chiều, tình trạng state replication khi HA failover, NAT mapping và cờ TCP. Tránh chỉ sửa timeout theo cảm tính trước khi xác định điểm mất trạng thái.
+**How to isolate:** compare 5-tuples and timestamps on both sides, inspect drops/conntrack events, bidirectional paths, HA failover state replication, NAT mappings, and TCP flags. Avoid blindly raising timeouts before finding where state is lost.
 
-## 12. Bảo vệ kết nối khi thiết kế kiến trúc mạng
+## 12. Protecting Connections in Network Architecture Design
 
-Các nguyên tắc sau kết nối trực tiếp kiến thức TCP state với học phần bảo mật mạng:
+These principles link TCP state knowledge directly to network security:
 
-1. **Phân đoạn theo chức năng:** chỉ cho phép khởi tạo kết nối TCP giữa các vùng thực sự cần thiết; chiều phản hồi áp dụng theo policy và cơ chế stateful của thiết bị.
-2. **Giữ đường đi phù hợp:** với firewall/NAT stateful, đánh giá tuyến cả hai chiều, load balancing, failover và khả năng đồng bộ trạng thái.
-3. **Bảo vệ năng lực xử lý kết nối:** dự kiến concurrent flow, connection rate, SYN backlog, conntrack/NAT table, CPU, bandwidth và timeout theo tải bình thường lẫn tình huống bất thường.
-4. **Giảm khả năng lạm dụng:** rate limit, SYN flood protection, anti-spoofing, ACL và biện pháp DDoS phù hợp với vị trí mạng.
-5. **Đồng bộ timeout giữa các tầng:** client, proxy, load balancer, firewall, VPN và API phải có chính sách nhất quán đủ cho nghiệp vụ; nếu khác, ứng dụng cần xử lý đóng/retry có kiểm soát.
-6. **Đặt giám sát đúng vị trí:** sensor ở trước/giữa/sau điểm kết thúc TLS hay NAT sẽ quan sát những trường khác nhau; ghi rõ nguồn sự kiện và đường đi dữ liệu.
-7. **Không suy diễn quyền từ trạng thái:** một kết nối TCP hợp lệ vẫn cần TLS phù hợp, xác thực danh tính, phân quyền API và giới hạn dữ liệu.
+1. **Segment by function:** permit initiating TCP connections only between zones that truly need them; handle return traffic via policy and stateful tracking.
+2. **Keep paths consistent:** for stateful firewalls/NAT, verify bidirectional routes, load balancing, failover, and state synchronization capabilities.
+3. **Protect connection capacity:** size concurrent flows, connection rate, SYN backlog, conntrack/NAT tables, CPU, bandwidth, and timeouts for both normal load and anomalies.
+4. **Reduce abuse potential:** apply rate limiting, SYN flood protection, anti-spoofing, ACLs, and DDoS defenses suited to network placement.
+5. **Align timeouts across layers:** client, proxy, load balancer, firewall, VPN, and API must have consistent policies sufficient for business traffic; where they differ, apps need controlled close/retry handling.
+6. **Place monitoring accurately:** sensors before/between/after TLS termination or NAT observe different fields; record exact event sources and data paths.
+7. **Do not infer permissions from state:** a valid TCP connection still requires proper TLS, identity authentication, API authorization, and data limits.
 
-### 12.1. Một ma trận chính sách tham khảo
+### 12.1. Reference Policy Matrix
 
-Với kiến trúc gồm mạng client, gateway, API và database:
+For an architecture with client network, gateway, API, and database:
 
-| Đường kết nối | Ý định policy | Cơ chế cần phối hợp |
+| Connection Path | Policy Intent | Mechanisms to Coordinate |
 |---|---|---|
-| Client → gateway TCP/443 | Cho phép trong phạm vi dịch vụ công khai | Rate limit, DDoS protection, TLS, WAF nếu phù hợp |
-| Gateway → API TCP/cổng nội bộ | Chỉ gateway/nguồn tin cậy khởi tạo | Segmentation, identity giữa service, kiểm tra request |
-| API → database TCP/cổng DB | Chỉ workload được phép khởi tạo | Security group/ACL, DB identity và quyền tối thiểu |
-| Client → database TCP/cổng DB | Từ chối trực tiếp | Phân đoạn, rule ở ranh giới mạng dữ liệu |
-| Mạng người dùng → giao diện quản trị firewall | Từ chối | Tách management plane, MFA/RBAC ở mạng quản trị |
+| Client → gateway TCP/443 | Allow within public service scope | Rate limit, DDoS protection, TLS, WAF where appropriate |
+| Gateway → API internal TCP port | Initiated only by gateway/trusted sources | Segmentation, service-to-service identity, request validation |
+| API → database DB TCP port | Initiated only by approved workloads | Security group/ACL, DB identity, least privilege |
+| Client → database DB TCP port | Deny directly | Segmentation, rules at data-network boundary |
+| User network → firewall admin UI | Deny | Separate management plane, MFA/RBAC on admin network |
 
-Mục tiêu là để mỗi thiết bị biết **luồng nào được phép khởi tạo**, **luồng phản hồi nào thuộc trạng thái hợp lệ** và **điều kiện nào phải từ chối**. Ví dụ chỉ là chính sách logic; cấu hình thực tế tùy thiết bị và kiến trúc.
+The goal is ensuring every device knows **which flows may initiate**, **which return flows belong to valid state**, and **which conditions must be denied**. Examples reflect logical policy only; exact syntax varies by product and architecture.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài tập 1 — Dự đoán trạng thái
+### Exercise 1 — Predict the State
 
-Một client gọi `connect()` đến server đang LISTEN. Hãy điền trạng thái của từng phía sau các mốc:
+A client calls `connect()` to a listening server. Fill in each side's state after these milestones:
 
-1. Client đã gửi SYN nhưng chưa nhận phản hồi.
-2. Server nhận SYN và đã gửi SYN + ACK.
-3. Client nhận SYN + ACK và gửi ACK cuối.
-4. Server nhận ACK cuối.
+1. Client has sent SYN, no reply received yet.
+2. Server received SYN and sent SYN + ACK.
+3. Client received SYN + ACK and sent final ACK.
+4. Server received final ACK.
 
-**Đáp án định hướng:** (1) client SYN-SENT; (2) server SYN-RECEIVED; (3) client ESTABLISHED, server có thể còn SYN-RECEIVED nếu ACK đang trên đường; (4) server ESTABLISHED.
+**Guiding answer:** (1) client SYN-SENT; (2) server SYN-RECEIVED; (3) client ESTABLISHED, server may still be SYN-RECEIVED while ACK is in flight; (4) server ESTABLISHED.
 
-### Bài tập 2 — Đọc quá trình đóng
+### Exercise 2 — Reading Connection Close
 
-Client gửi FIN, server ACK nhưng chưa gửi FIN. Client đang ở trạng thái gì nếu ACK đã tới? Server thường ở trạng thái gì?
+Client sends FIN; server sends ACK but has not yet sent FIN. What state is the client in once ACK arrives? What state is the server normally in?
 
-**Đáp án định hướng:** client **FIN-WAIT-2**; server **CLOSE-WAIT**. Khi server đóng chiều gửi và phát FIN, server vào LAST-ACK; client ACK FIN và vào TIME-WAIT trong trình tự thông thường.
+**Guiding answer:** client **FIN-WAIT-2**; server **CLOSE-WAIT**. When the server closes its send direction and sends FIN, server enters LAST-ACK; client ACKs FIN and enters TIME-WAIT in the normal sequence.
 
-### Bài tập 3 — Điều tra sự cố bảo mật
+### Exercise 3 — Security Incident Investigation
 
-Một firewall ghi nhận tăng đột biến **NEW connections**, sau đó xuất hiện thông báo cạn bảng conntrack. Đồng thời ứng dụng không mở được thêm kết nối dù CPU ứng dụng vẫn bình thường.
+A firewall logs a sharp spike in **NEW connections**, followed by conntrack table exhaustion alerts. Simultaneously, the application cannot open new connections even though app CPU looks normal.
 
-Hãy nêu ít nhất ba nguồn dữ liệu cần kiểm tra và hai nhóm biện pháp ngắn hạn/dài hạn.
+Name at least three data sources to inspect and two groups of short-term/long-term actions.
 
-**Đáp án định hướng:** đối chiếu connection rate tại biên, số entry và drops/timeout của firewall, số TCP SYN và tỷ lệ hoàn tất handshake tại server, router/flow logs và dữ liệu DDoS. Biện pháp trước mắt có thể gồm giới hạn traffic bất thường tại biên và bảo vệ tài nguyên cho luồng hợp lệ; dài hạn cần rà soát capacity, timeout theo loại luồng, phân đoạn, scaling và hành vi mở/đóng kết nối của ứng dụng. Chỉ thay đổi giới hạn bảng khi đã hiểu nguyên nhân.
+**Guiding answer:** compare edge connection rates, firewall entry counts and drops/timeouts, server TCP SYNs and handshake completion rates, router/flow logs, and DDoS telemetry. Short-term actions can include throttling anomalous traffic at the edge and protecting resources for valid flows; long-term actions require reviewing capacity, per-flow timeouts, segmentation, scaling, and application open/close behavior. Only raise table limits after understanding the root cause.
 
-### Bài tập 4 — Phân biệt các lớp trạng thái
+### Exercise 4 — Separating State Layers
 
-Một packet capture cho thấy TCP bắt tay hoàn tất, nhưng trình duyệt nhận HTTP 403. Có thể kết luận firewall “không cho kết nối TCP” không?
+A packet capture shows the TCP handshake completed, yet the browser receives HTTP 403. Can you conclude the firewall "blocked the TCP connection"?
 
-**Đáp án định hướng:** không. TCP đã thiết lập tại những điểm quan sát được; HTTP 403 thường thuộc tầng HTTP/ứng dụng hoặc thành phần gateway/WAF phát sinh phản hồi. Cần xác định nguồn trả 403 và kiểm tra xác thực, phân quyền, policy của API/gateway.
+**Guiding answer:** no. TCP was established at the observed points; HTTP 403 typically comes from the HTTP/application layer or a gateway/WAF generating the response. Identify which component returned 403 and inspect authentication, authorization, and API/gateway policies.
 
-### Bài tập 5 — Vẽ sơ đồ quan sát
+### Exercise 5 — Drawing Observation Points
 
-Với client → NAT → load balancer → API, hãy vẽ số lượng kết nối TCP có thể tồn tại, đánh dấu nơi đổi địa chỉ/cổng, nơi kết thúc TLS và nơi lưu connection state. Nếu load balancer làm TCP proxy, hãy phân biệt kết nối **client ↔ LB** và **LB ↔ API**. Chỉ ra ít nhất một tình huống mà client còn ESTABLISHED nhưng kết nối backend đã bị reset.
+For client → NAT → load balancer → API, draw how many TCP connections can exist, marking where addresses/ports change, where TLS terminates, and where connection state is stored. If the load balancer acts as a TCP proxy, distinguish **client ↔ LB** and **LB ↔ API**. Point out at least one scenario where the client remains ESTABLISHED while the backend connection has already been reset.
 
-## 14. Thuật ngữ cần nhớ
+## 14. Key Terminology
 
-| Thuật ngữ | Ghi nhớ |
+| Term | Remember |
 |---|---|
-| **TCP connection state** | Trạng thái máy TCP của một endpoint trong vòng đời kết nối |
-| **Three-way handshake** | SYN → SYN + ACK → ACK để thiết lập trạng thái TCP |
-| **SYN-SENT / SYN-RECEIVED** | Đang chờ phản hồi hoặc hoàn tất bắt tay |
-| **ESTABLISHED** | Kết nối TCP đã được thiết lập theo phía quan sát |
-| **FIN / RST** | Kết thúc một chiều có thứ tự / đặt lại hoặc từ chối kết nối |
-| **CLOSE-WAIT** | Đã nhận FIN, đang chờ ứng dụng cục bộ đóng |
-| **TIME-WAIT** | Giữ trạng thái trong một khoảng sau khi hoàn tất đóng thông thường |
-| **Half-close** | Một chiều gửi đã đóng, chiều còn lại vẫn có thể truyền dữ liệu |
-| **Conntrack** | Cơ chế thiết bị trung gian theo dõi trạng thái luồng để áp policy/NAT |
-| **NEW / ESTABLISHED / RELATED / INVALID** | Nhãn trạng thái của connection tracking, không phải máy trạng thái TCP endpoint |
-| **5-tuple** | IP nguồn, cổng nguồn, IP đích, cổng đích, giao thức |
-| **Backlog** | Hàng đợi/cấu trúc giới hạn các yêu cầu hoặc kết nối đang chờ được xử lý theo thiết kế stack |
-| **SYN cookies** | Một kỹ thuật giảm nhu cầu giữ state chờ SYN khi áp dụng |
-| **Idle timeout** | Khoảng không hoạt động trước khi một thành phần quyết định đóng/quên trạng thái |
-| **State exhaustion** | Cạn tài nguyên phục vụ lưu trữ/xử lý trạng thái kết nối |
+| **TCP connection state** | An endpoint's TCP state machine status during the connection lifecycle |
+| **Three-way handshake** | SYN → SYN + ACK → ACK to establish TCP state |
+| **SYN-SENT / SYN-RECEIVED** | Awaiting reply or handshake completion |
+| **ESTABLISHED** | TCP connection established from the observer's side |
+| **FIN / RST** | Orderly end of one direction / immediate connection reset or rejection |
+| **CLOSE-WAIT** | Received FIN, waiting for local application to close |
+| **TIME-WAIT** | Holding state briefly after completing normal teardown |
+| **Half-close** | One send direction closed while the other can still transmit data |
+| **Conntrack** | Middlebox mechanism tracking flow state for policy/NAT |
+| **NEW / ESTABLISHED / RELATED / INVALID** | Connection tracking state labels, not endpoint TCP state machine states |
+| **5-tuple** | Source IP, source port, destination IP, destination port, protocol |
+| **Backlog** | Queue/structure bounding pending connection requests or ready connections per stack design |
+| **SYN cookies** | Technique reducing state storage needed for pending SYNs when active |
+| **Idle timeout** | Inactivity period before a component closes or evicts state |
+| **State exhaustion** | Depleting resources used to store/process connection state |
 
-## 15. Tổng kết
+## 15. Summary
 
-**Connection state là chìa khóa để hiểu thời điểm một kết nối TCP được mở, đang truyền dữ liệu, đóng lại hoặc thất bại.** Máy khách và máy chủ duy trì trạng thái TCP riêng; firewall, NAT, VPN gateway và load balancer còn duy trì trạng thái theo dõi luồng riêng, với timeout và quy tắc thực thi có thể khác nhau. Một kết nối chỉ vận hành ổn định khi các thành phần này có thông tin và chính sách tương thích dọc theo đường đi hai chiều.
+**Connection state is the key to understanding when a TCP connection opens, transfers data, closes, or fails.** Clients and servers maintain their own TCP state; firewalls, NAT devices, VPN gateways, and load balancers also maintain their own flow-tracking state, often with different timeouts and enforcement rules. A connection operates reliably only when all these components hold compatible state and policies along both directions of the path.
 
-Khi điều tra sự cố hoặc xây dựng kiến trúc an ninh mạng, hãy luôn xác định **trạng thái đang được quan sát ở đâu**, **gói SYN/ACK/FIN/RST nào đã thật sự đi qua**, **thiết bị trung gian còn entry hay không**, và **ứng dụng/TLS/authorization đã xử lý đến bước nào**. Từ đó mới chọn đúng biện pháp: sửa luồng đóng socket, điều chỉnh timeout có cơ sở, tăng năng lực stateful firewall, khắc phục định tuyến bất đối xứng hoặc bảo vệ hệ thống trước SYN flood và DDoS.
+When investigating incidents or designing network security architecture, always identify **where state is being observed**, **which SYN/ACK/FIN/RST packets actually traversed the path**, **whether middleboxes still hold valid entries**, and **which stage TLS/application/authorization reached**. Only then can you pick the right fix: repairing socket close logic, adjusting timeouts with evidence, scaling stateful firewalls, fixing asymmetric routing, or defending against SYN floods and DDoS.

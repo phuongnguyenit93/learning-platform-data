@@ -1,244 +1,244 @@
-# Nguồn gốc và quyền sử dụng dữ liệu trong Machine Learning và AI
+# Data Provenance and Usage Rights in Machine Learning and AI
 
-## 1. Vì sao nguồn gốc dữ liệu quyết định tính hợp lệ của AI?
+## 1. Why Does Data Provenance Determine AI Validity?
 
-Một nhóm phát triển mô hình ngôn ngữ muốn thu thập dữ liệu từ website, kho mã nguồn mở, tài liệu nội bộ và bộ dữ liệu mua từ nhà cung cấp. Kỹ sư có thể tải các tệp về, chuẩn hóa chúng và bắt đầu huấn luyện. Tuy nhiên, việc **có thể truy cập hoặc tải xuống dữ liệu không tự chứng minh rằng tổ chức có quyền dùng dữ liệu đó để huấn luyện, tinh chỉnh, đánh giá hoặc cung cấp dịch vụ AI**.
+A team building a language model wants to collect data from websites, open-source repositories, internal documents, and datasets purchased from vendors. Engineers can download the files, normalize them, and begin training. However, **being able to access or download data does not prove that the organization has the right to use that data for training, fine-tuning, evaluation, or providing AI services**.
 
-Một tập dữ liệu có thể chứa thông tin cá nhân, nội dung có bản quyền, bí mật kinh doanh, dữ liệu được cung cấp theo điều khoản hạn chế hoặc thông tin đã được thu thập cho mục đích khác. Một website công khai có thể cho phép đọc nội dung nhưng không cho phép thu thập tự động quy mô lớn; một khách hàng gửi dữ liệu để được hỗ trợ có thể không kỳ vọng dữ liệu đó được dùng để huấn luyện mô hình cho các khách hàng khác.
+A dataset may contain personal information, copyrighted content, trade secrets, data supplied under restrictive terms, or information collected for a different purpose. A public website may allow reading content without permitting large-scale automated scraping; a customer submitting data for support may not expect that data to be used to train a model for other customers.
 
-**Nguồn gốc dữ liệu (data provenance)** là thông tin cho biết dữ liệu đến từ đâu, được thu thập hoặc tạo ra bằng cách nào, ai cung cấp, điều kiện nào áp dụng và các biến đổi quan trọng trong quá trình xử lý. **Quyền sử dụng dữ liệu (data usage rights)** xác định tổ chức có thể thực hiện hoạt động nào với dữ liệu, cho mục đích nào, trong phạm vi, thời hạn, địa điểm và điều kiện nào.
+**Data provenance** is information showing where data came from, how it was collected or created, who supplied it, what conditions apply, and key transformations during processing. **Data usage rights** define which activities an organization may perform with the data, for which purposes, within what scope, duration, location, and conditions.
 
-Trong module SECURITY_DATA_PROTECTION_PRIVACY, nội dung này kết nối việc xây dựng AI/ML với bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể và đánh giá tác động quyền riêng tư.
+Within the SECURITY_DATA_PROTECTION_PRIVACY module, this topic connects AI/ML engineering with privacy protection throughout the personal data lifecycle: purpose specification, collection minimization, transparency, Privacy by Design, sharing management, retention, deletion, data subject rights, and privacy impact assessments.
 
-**Nguyên tắc cốt lõi:** trước khi đưa dữ liệu vào pipeline AI, phải trả lời được ít nhất ba câu hỏi:
+**Core principle:** before introducing data into an AI pipeline, at least three questions must be answered:
 
-1. **Dữ liệu đến từ đâu và có đáng tin không?**
-2. **Tổ chức có quyền thực hiện chính xác hoạt động đang dự định không?**
-3. **Có thể chứng minh, giới hạn và thực thi quyền đó trong toàn bộ vòng đời dữ liệu và mô hình không?**
+1. **Where did the data come from, and is it trustworthy?**
+2. **Does the organization have the right to perform the exact intended activity?**
+3. **Can those rights be evidenced, bounded, and enforced across the entire data and model lifecycle?**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nguồn gốc dữ liệu, lineage, quyền sở hữu, quyền truy cập và quyền sử dụng.
-- Kiểm tra điều kiện dùng dữ liệu cá nhân cho thu thập, huấn luyện, tinh chỉnh, đánh giá, suy luận và chia sẻ output.
-- Đánh giá dữ liệu từ website công khai, bộ dữ liệu mở, nhà cung cấp, khách hàng và dữ liệu nội bộ.
-- Xây dựng hồ sơ provenance, data contract và metadata cho tập dữ liệu.
-- Quản lý hạn chế giấy phép, mục đích, thời hạn, lãnh thổ, bên nhận và subprocessor.
-- Thiết kế quy trình xử lý yêu cầu truy cập, chỉnh sửa, xóa hoặc rút quyền khi dữ liệu đã đi vào pipeline/model.
-- Xác định rủi ro, bằng chứng và điểm kiểm soát cần đưa vào PIA/DPIA khi phù hợp.
+- Distinguish data provenance, lineage, ownership, access rights, and usage rights.
+- Verify conditions for using personal data in collection, training, fine-tuning, evaluation, inference, and output sharing.
+- Evaluate data from public websites, open datasets, vendors, customers, and internal sources.
+- Build provenance records, data contracts, and metadata for datasets.
+- Manage restrictions on licenses, purposes, duration, territories, recipients, and subprocessors.
+- Design workflows to handle access, rectification, deletion, or right withdrawal requests once data has entered a pipeline/model.
+- Identify risks, evidence, and controls to include in a PIA/DPIA where appropriate.
 
-## 2. Phân biệt các khái niệm nền tảng
+## 2. Distinguishing Foundational Concepts
 
-Các thuật ngữ liên quan đến nguồn dữ liệu thường bị dùng thay thế cho nhau, nhưng chúng trả lời những câu hỏi khác nhau.
+Terms related to data origin are often used interchangeably, yet they answer different questions.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Data provenance | Dữ liệu đến từ đâu, bằng cách nào, qua những bước nào? | Tải từ kho dữ liệu của nhà cung cấp vào ngày xác định |
-| Data lineage | Dữ liệu đã đi qua các hệ thống, phép biến đổi và phiên bản nào? | CSV → lọc PII → chuẩn hóa → dataset v3 |
-| Data ownership | Ai nắm quyền hoặc trách nhiệm liên quan đến dữ liệu theo pháp luật/hợp đồng? | Tổ chức khách hàng, tác giả nội dung hoặc chủ thể dữ liệu |
-| Data access | Ai được truy cập dữ liệu và trong điều kiện nào? | Data engineer có quyền đọc bucket được phân công |
-| Data usage rights | Có thể dùng dữ liệu để làm gì và theo giới hạn nào? | Chỉ phân tích nội bộ, không huấn luyện mô hình thương mại |
-| Data license | Điều khoản cấp phép cho phép hoặc hạn chế hành vi nào? | Cho phép sử dụng phi thương mại, yêu cầu ghi nhận tác giả |
-| Legal basis / lawful basis | Căn cứ xử lý dữ liệu cá nhân nào áp dụng? | Căn cứ được xác định theo luật và hoàn cảnh cụ thể |
-| Consent / permission | Cá nhân hoặc bên cấp dữ liệu đã đưa ra lựa chọn/cho phép gì? | Đồng ý cho một mục đích xử lý cụ thể khi cần |
-| Data quality | Dữ liệu chính xác, đầy đủ, đại diện và phù hợp đến đâu? | Nhãn lỗi, dữ liệu cũ hoặc thiên lệch nguồn |
-| Chain of custody | Bằng chứng về việc tiếp nhận, bảo quản và chuyển giao dữ liệu | Hash file, người nhận, thời điểm và bản ghi thao tác |
+| Data provenance | Where did the data come from, how, and through which steps? | Downloaded from a vendor's data repository on a specified date |
+| Data lineage | Which systems, transformations, and versions has the data passed through? | CSV → PII filtering → normalization → dataset v3 |
+| Data ownership | Who holds rights or responsibilities over the data by law/contract? | Client organization, content author, or data subject |
+| Data access | Who is permitted to access the data and under what conditions? | A data engineer has read permissions on an assigned bucket |
+| Data usage rights | What may the data be used for and under what limits? | Internal analytics only; no commercial model training |
+| Data license | Which actions do licensing terms permit or restrict? | Non-commercial use permitted; attribution required |
+| Legal basis / lawful basis | Which legal ground for processing personal data applies? | Basis determined under applicable law and specific circumstances |
+| Consent / permission | What choice/authorization has the individual or data supplier given? | Consent for a specific processing purpose when required |
+| Data quality | How accurate, complete, representative, and fit is the data? | Erroneous labels, stale data, or source bias |
+| Chain of custody | Evidence of receipt, custody, and transfer of data | File hashes, recipients, timestamps, and operation logs |
 
-**Quyền sở hữu dữ liệu không đồng nghĩa mọi quyền sử dụng.** Một tổ chức có thể sở hữu cơ sở dữ liệu hoặc trả tiền mua bộ dữ liệu nhưng vẫn bị giới hạn bởi quyền của chủ thể, quyền tác giả, hợp đồng, bí mật hoặc quy định bảo vệ dữ liệu.
+**Data ownership does not equal unrestricted usage rights.** An organization may own a database or pay to purchase a dataset yet still be constrained by data subject rights, copyright, contracts, confidentiality, or data protection regulations.
 
-Tương tự, **quyền truy cập kỹ thuật không đồng nghĩa quyền xử lý hợp pháp**. Nhân viên có thể đọc được dữ liệu trong một bucket nhưng không có quyền đưa dữ liệu đó vào tập huấn luyện.
+Similarly, **technical access rights do not equal lawful processing rights**. An employee may be able to read data in a bucket without having the right to feed that data into a training set.
 
-## 3. Các chiều của provenance cần ghi nhận
+## 3. Provenance Dimensions to Document
 
-Một hồ sơ provenance có ích phải mô tả nguồn dữ liệu đủ cụ thể để một người khác có thể kiểm tra và đưa ra quyết định. Chỉ ghi “Internet”, “open data” hoặc “vendor” thường không đủ.
+A useful provenance record must describe a data source specifically enough for someone else to audit and make decisions. Simply writing "Internet", "open data", or "vendor" is usually insufficient.
 
-| Chiều thông tin | Nội dung cần ghi | Ví dụ |
+| Dimension | Content to Record | Example |
 | --- | --- | --- |
-| Nguồn gốc | Tổ chức, website, hệ thống, bộ dữ liệu, người cung cấp | Cổng dữ liệu công khai của cơ quan X |
-| Chủ thể cung cấp | Tác giả, khách hàng, đối tác, nhân viên, nhà cung cấp | Nhà cung cấp dữ liệu theo hợp đồng số V-123 |
-| Phương pháp thu thập | API, upload, scraping, export, khảo sát, cảm biến | API có xác thực, lấy theo lịch |
-| Thời điểm | Ngày nhận, kỳ dữ liệu, thời gian thu thập | Snapshot ngày 2026-11-30 |
-| Phạm vi | Quốc gia, ngôn ngữ, nhóm cá nhân, loại bản ghi | Tài liệu kỹ thuật tiếng Việt |
-| Mục đích ban đầu | Dữ liệu được thu thập ban đầu để làm gì | Xử lý yêu cầu hỗ trợ khách hàng |
-| Điều kiện quyền | License, hợp đồng, thông báo, lựa chọn và hạn chế | Chỉ dùng để cung cấp dịch vụ |
-| Nhóm dữ liệu | Cá nhân, nhạy cảm, công khai, bí mật, dữ liệu tổng hợp | Log có user ID và IP |
-| Biến đổi | Làm sạch, lọc, gắn nhãn, khử định danh, kết hợp | Bỏ email, chuẩn hóa Unicode |
-| Bên nhận | Nhóm nội bộ, nhà thầu, cloud, nhà cung cấp model | Cloud account của đội ML |
-| Vòng đời | Lưu giữ, backup, cập nhật, xóa và ngừng sử dụng | Giữ dữ liệu thô theo chính sách được duyệt |
-| Bằng chứng | Tài liệu nguồn, manifest, chữ ký, hash, phê duyệt | Hợp đồng, snapshot điều khoản, biên bản kiểm tra |
+| Origin | Organization, website, system, dataset, supplier | Public data portal of Agency X |
+| Supplying party | Author, customer, partner, employee, vendor | Data provider under contract no. V-123 |
+| Collection method | API, upload, scraping, export, survey, sensor | Authenticated API, scheduled ingestion |
+| Timing | Receipt date, data period, collection timestamp | Snapshot dated 2026-11-30 |
+| Scope | Country, language, individual group, record type | Vietnamese technical documentation |
+| Original purpose | Why the data was initially collected | Handling customer support tickets |
+| Rights conditions | License, contract, notice, choices, and restrictions | Service delivery only |
+| Data categories | Personal, sensitive, public, confidential, synthetic data | Logs containing user ID and IP |
+| Transformations | Cleaning, filtering, labeling, de-identification, joining | Strip emails, normalize Unicode |
+| Recipients | Internal teams, contractors, cloud, model providers | ML team cloud account |
+| Lifecycle | Retention, backups, updates, deletion, and retirement | Retain raw data per approved policy |
+| Evidence | Source docs, manifests, signatures, hashes, approvals | Contracts, terms snapshot, review records |
 
-Ngày, thời hạn và tên phiên bản trong ví dụ chỉ minh họa cách ghi chép, không phải khuyến nghị thời gian chung.
+Dates, retention periods, and version names in examples only illustrate documentation practices and are not universal time recommendations.
 
-### Vì sao phải ghi nguồn ở cấp bản ghi hoặc nhóm bản ghi?
+### Why Record Provenance at the Record or Record-Group Level?
 
-Một file dataset lớn có thể chứa dữ liệu từ nhiều nguồn với các quyền khác nhau. Nếu chỉ gắn một license chung cho cả file, tổ chức có thể vô tình áp dụng quyền của nguồn A cho dữ liệu nguồn B.
+A large dataset file may combine data from multiple sources with different rights. Assigning a single blanket license to the entire file risks accidentally applying Source A's permissions to Source B's data.
 
-Có thể theo dõi provenance theo các cấp:
+Provenance can be tracked at multiple levels:
 
-- **Dataset-level:** nguồn chính, mục đích, hợp đồng, version, owner.
-- **Record-level:** nguồn hoặc nhóm nguồn của từng bản ghi khi có thể và cần thiết.
-- **Field-level:** nguồn của thuộc tính được lấy từ hệ thống khác hoặc được suy luận.
-- **Transformation-level:** phép biến đổi, bộ lọc, mapping và phiên bản code.
-- **Model-level:** các dataset/version đã tham gia huấn luyện, fine-tuning, evaluation hoặc retrieval.
+- **Dataset-level:** primary source, purpose, contract, version, owner.
+- **Record-level:** source or source group of individual records when feasible and necessary.
+- **Field-level:** origin of attributes pulled from other systems or inferred.
+- **Transformation-level:** transformations, filters, mappings, and code versions.
+- **Model-level:** datasets/versions involved in training, fine-tuning, evaluation, or retrieval.
 
-Mức chi tiết phải cân bằng khả năng truy xuất với việc không tạo thêm kho dữ liệu cá nhân không cần thiết. Provenance có thể chứa ID liên kết đến cá nhân và bản thân nó cần được bảo vệ.
+Granularity must balance traceability against avoiding creating unnecessary personal data stores. Provenance itself may contain IDs linking to individuals and must be protected accordingly.
 
-## 4. Quyền sử dụng phải được xác định theo từng hoạt động AI
+## 4. Usage Rights Must Be Defined per AI Activity
 
-Không có một nhãn “được phép dùng cho AI” áp dụng cho mọi bước. Một nguồn có thể cho phép phân tích thống kê nhưng không cho phép huấn luyện; cho phép huấn luyện nội bộ nhưng không cho phép chia sẻ dữ liệu hoặc mô hình cho bên khác.
+There is no single "permitted for AI" label applying to every step. A source may allow statistical analysis but prohibit training; allow internal training but prohibit sharing data or models externally.
 
-### Vòng đời AI/ML và những quyền cần kiểm tra
+### AI/ML Lifecycle and Rights to Verify
 
-| Hoạt động | Điều cần xác minh |
+| Activity | Items to Verify |
 | --- | --- |
-| Thu thập / acquisition | Có quyền truy cập và thu thập theo phương pháp, quy mô, nguồn và mục đích không? |
-| Lưu trữ / staging | Có được lưu bản sao, cache, backup và lưu ở địa điểm dự định không? |
-| Làm sạch / transformation | Có được xử lý, lọc, kết hợp, gắn nhãn hoặc tạo dẫn xuất không? |
-| Feature engineering | Có thể sử dụng thuộc tính cá nhân để tạo đặc trưng, hồ sơ hoặc suy luận không? |
-| Training / pre-training | Điều kiện có bao gồm huấn luyện mô hình, loại mô hình và mục đích triển khai không? |
-| Fine-tuning / adaptation | Quyền có cho phép tinh chỉnh model, adapter, embedding hoặc checkpoint không? |
-| Validation / evaluation | Có được dùng dữ liệu để kiểm thử, benchmark hoặc so sánh mô hình không? |
-| Inference / retrieval | Có thể gửi prompt, context, truy vấn và dữ liệu cá nhân cho model/API không? |
-| Output / distribution | Output có thể tiết lộ dữ liệu, nội dung có quyền hoặc bí mật không? |
-| Sharing / commercialization | Có được cung cấp model, dataset, output hoặc dịch vụ cho bên khác không? |
-| Retention / deletion | Có thời hạn và cơ chế xóa dữ liệu, bản sao, vector, checkpoint và model artifact không? |
+| Collection / acquisition | Are access and collection permitted for the method, scale, source, and purpose? |
+| Storage / staging | Are storing copies, caches, backups, and intended storage locations permitted? |
+| Cleaning / transformation | Is processing, filtering, combining, labeling, or creating derivatives permitted? |
+| Feature engineering | Can personal attributes be used to create features, profiles, or inferences? |
+| Training / pre-training | Do terms cover model training, model type, and deployment purpose? |
+| Fine-tuning / adaptation | Do rights allow tuning models, adapters, embeddings, or checkpoints? |
+| Validation / evaluation | Can data be used for testing, benchmarking, or comparing models? |
+| Inference / retrieval | Can prompts, context, queries, and personal data be sent to models/APIs? |
+| Output / distribution | Can outputs disclose data, proprietary content, or secrets? |
+| Sharing / commercialization | Can models, datasets, outputs, or services be provided to third parties? |
+| Retention / deletion | Are retention limits and deletion mechanisms established for data, copies, vectors, checkpoints, and model artifacts? |
 
-### Ví dụ: dữ liệu khách hàng gửi để hỗ trợ
+### Example: Customer-Submitted Support Data
 
-Khách hàng gửi một file chứa thông tin giao dịch vào ticket để đội hỗ trợ tìm lỗi.
+A customer submits a file containing transaction details in a ticket so support can troubleshoot an error.
 
-- Quyền xử lý file để giải quyết ticket có thể nằm trong phạm vi dịch vụ và các điều kiện áp dụng.
-- Việc tái sử dụng file để huấn luyện mô hình hỗ trợ mọi khách hàng là **một mục đích khác cần đánh giá riêng**.
-- Việc ẩn tên nhưng giữ mã giao dịch có thể vẫn cho phép liên kết với một người.
-- Việc dùng dữ liệu làm benchmark nội bộ hoặc gửi cho nhà cung cấp model cũng cần xem xét quyền và giới hạn tương ứng.
+- Processing the file to resolve the ticket may fall within the service scope and applicable conditions.
+- Reusing the file to train a model supporting all customers is **a distinct purpose requiring separate assessment**.
+- Masking names while keeping transaction IDs may still allow linkage to a person.
+- Using the data as an internal benchmark or sending it to a model provider also requires reviewing corresponding rights and limits.
 
-Không nên suy luận rằng dữ liệu đã được khách hàng gửi cho tổ chức thì tổ chức được tự do dùng cho mọi hoạt động AI.
+Do not assume that because a customer sent data to the organization, the organization is free to use it for all AI activities.
 
-## 5. Phân biệt căn cứ xử lý dữ liệu cá nhân, sự đồng ý và giấy phép nội dung
+## 5. Distinguishing Processing Basis, Consent, and Content Licenses
 
-Ba khái niệm này thường cùng xuất hiện nhưng không thay thế lẫn nhau.
+These three concepts often appear together but do not replace one another.
 
-### 5.1. Căn cứ xử lý dữ liệu cá nhân
+### 5.1. Legal Basis for Processing Personal Data
 
-Cơ sở/căn cứ xử lý là điều kiện pháp lý cho hoạt động xử lý dữ liệu cá nhân theo khuôn khổ áp dụng. Việc xác định phải dựa trên luật, vai trò của tổ chức, mục đích cụ thể, loại dữ liệu, mối quan hệ với chủ thể và tình huống thực tế.
+A processing basis is the legal ground for personal data processing under the applicable framework. Determination must rely on law, organizational role, specific purpose, data type, relationship with the subject, and concrete circumstances.
 
-Một dataset có license bản quyền cho phép sao chép **không tự động tạo ra căn cứ xử lý hợp pháp đối với dữ liệu cá nhân chứa trong đó**.
+A dataset with a copyright license permitting copying **does not automatically create a lawful basis to process personal data contained within it**.
 
-### 5.2. Sự đồng ý hoặc lựa chọn của cá nhân
+### 5.2. Individual Consent or Choice
 
-Khi đồng ý là căn cứ hoặc điều kiện cần thiết, cần xem sự đồng ý có cụ thể, có thông tin, tự nguyện và có thể được chứng minh hay không theo luật áp dụng. Phạm vi lựa chọn phải gắn với mục đích thực tế.
+Where consent is the required basis or condition, evaluate whether consent is specific, informed, freely given, and demonstrable under applicable law. Choice scope must tie to actual purposes.
 
-Một người có thể đồng ý cho tổ chức xử lý dữ liệu nhằm cung cấp dịch vụ nhưng chưa chắc đã đồng ý cho mục đích huấn luyện AI, quảng cáo hoặc chia sẻ cho bên thứ ba. Không dùng một ô đồng ý chung, mơ hồ để hợp thức hóa mọi mục đích tương lai.
+A person may consent to an organization processing data to deliver a service without necessarily consenting to AI training, advertising, or third-party sharing. Do not use a single broad, vague checkbox to legitimize all future purposes.
 
-### 5.3. Giấy phép bản quyền và điều khoản sử dụng
+### 5.3. Copyright Licenses and Terms of Use
 
-License hoặc điều khoản sử dụng có thể đặt điều kiện về sao chép, sửa đổi, phân phối, tạo tác phẩm phái sinh, ghi công, chia sẻ tương tự, hạn chế thương mại hoặc các nghĩa vụ khác. Cần đọc đúng phiên bản và phạm vi áp dụng.
+Licenses or terms of use may impose conditions on copying, modification, distribution, derivative works, attribution, share-alike, commercial restrictions, or other obligations. Read the exact version and scope.
 
-Giấy phép sử dụng nội dung không tự giải quyết quyền riêng tư của người xuất hiện trong nội dung. Ngược lại, có cơ sở xử lý dữ liệu cá nhân cũng không tự cấp quyền tác giả hoặc quyền sở hữu trí tuệ đối với tác phẩm.
+A content license does not automatically resolve privacy rights of people depicted in the content. Conversely, having a basis to process personal data does not automatically grant copyright or intellectual property rights to the work.
 
-### 5.4. Quyền của bên cung cấp dữ liệu
+### 5.4. Data Supplier Rights
 
-Một nhà cung cấp có thể cam kết rằng họ “có quyền cung cấp dữ liệu”. Tổ chức vẫn cần xác định phạm vi cam kết, nguồn dữ liệu, quyền cấp lại, giới hạn và trách nhiệm nếu bảo đảm không đúng. Không nên coi một câu bảo đảm tổng quát là bằng chứng đầy đủ cho tất cả bản ghi.
+A vendor may warrant that they "have the right to supply the data". The organization still needs to verify warranty scope, data origin, sublicensing rights, limitations, and liability if the warranty proves false. Do not treat a generic warranty statement as complete proof for all records.
 
-### Ma trận ví dụ
+### Illustrative Matrix
 
-| Điều kiện | Cho phép việc gì? | Không tự động cho phép |
+| Condition | What It Permits | What It Does Not Automatically Permit |
 | --- | --- | --- |
-| Truy cập công khai | Xem dữ liệu theo cách được phép | Scrape, lưu lâu dài, huấn luyện hoặc phân phối lại |
-| License nội dung | Hành vi được nêu trong license | Xử lý dữ liệu cá nhân ngoài căn cứ/điều kiện áp dụng |
-| Hợp đồng mua dataset | Quyền được cấp trong phạm vi hợp đồng | Vượt mục đích, chia sẻ tiếp hoặc chuyển quyền ngoài hợp đồng |
-| Đồng ý của chủ thể | Mục đích và phạm vi đã được đồng ý hợp lệ | Mọi mục đích AI khác không nằm trong lựa chọn |
-| Dữ liệu tổng hợp/được khử định danh | Có thể giảm rủi ro nếu đạt tiêu chí thực chất | Tuyên bố vô danh khi vẫn có thể liên kết hoặc tái định danh |
-| Quyền sở hữu cơ sở dữ liệu | Quyền của bên sở hữu theo phạm vi pháp luật | Quyền không giới hạn với mọi dữ liệu cá nhân bên trong |
+| Public access | Viewing data in permitted ways | Scraping, long-term storage, training, or redistribution |
+| Content license | Actions stated in the license | Processing personal data outside applicable legal bases/conditions |
+| Dataset purchase contract | Rights granted within contract scope | Exceeding purpose, onward sharing, or transferring rights outside contract |
+| Subject consent | Validly consented purpose and scope | Other AI purposes outside the choice |
+| Aggregated/de-identified data | May reduce risk if substantive criteria are met | Claiming anonymity when linkage or re-identification remains possible |
+| Database ownership | Owner rights under legal scope | Unlimited rights over all personal data inside |
 
-## 6. Dữ liệu công khai, web scraping và bộ dữ liệu mở
+## 6. Public Data, Web Scraping, and Open Datasets
 
-Một trong những lỗi suy luận thường gặp là: “Thông tin nằm trên Internet nên ai cũng được dùng”. **Khả năng nhìn thấy công khai không đồng nghĩa không có quyền riêng tư hoặc không có hạn chế sử dụng.**
+A common reasoning error is: "The information is on the Internet, so anyone can use it." **Public visibility does not mean there are no privacy rights or usage restrictions.**
 
-Khi thu thập dữ liệu từ website, cần xem xét:
+When collecting data from websites, review:
 
-- Điều khoản sử dụng tại thời điểm thu thập và phạm vi cấp phép.
-- License của nội dung hoặc bộ dữ liệu; quyền tác giả và quyền cơ sở dữ liệu nếu có.
-- Chính sách truy cập tự động, API, hạn chế tốc độ và quy tắc kỹ thuật áp dụng.
-- Dữ liệu cá nhân, thông tin nhạy cảm và kỳ vọng hợp lý của cá nhân.
-- Mục đích gốc và mục đích mới, quy mô, cách kết hợp và thời hạn lưu.
-- Thông báo, quyền lựa chọn hoặc yêu cầu từ chối/loại trừ khi phù hợp.
-- Rủi ro suy luận thông tin nhạy cảm từ các nội dung tưởng như vô hại.
-- Khả năng truy cập lại nguồn, cập nhật và xóa khi cần.
+- Terms of use at collection time and licensing scope.
+- Content or dataset licenses; copyright and database rights if applicable.
+- Automated access policies, APIs, rate limits, and applicable technical rules.
+- Personal data, sensitive information, and reasonable expectations of individuals.
+- Original vs. new purpose, scale, combination methods, and retention period.
+- Notice, choice, or opt-out/exclusion requests where appropriate.
+- Risks of inferring sensitive information from seemingly benign content.
+- Ability to revisit sources, update, and delete when necessary.
 
-### 6.1. robots.txt không phải giấy phép toàn diện
+### 6.1. robots.txt Is Not a Blanket License
 
-Tệp robots.txt là một cơ chế chỉ dẫn crawler về đường dẫn mà chủ website yêu cầu bot tuân thủ. Nó **không tự cấp giấy phép bản quyền, không tạo căn cứ xử lý dữ liệu cá nhân và không thay thế điều khoản dịch vụ**. Việc website không chặn một đường dẫn cũng không chứng minh mọi mục đích sử dụng đều được phép.
+The `robots.txt` file is a mechanism instructing crawlers which paths a site owner asks bots to respect. It **does not grant copyright licenses, create a lawful basis to process personal data, or replace terms of service**. A site not blocking a path does not prove all uses are permitted.
 
-### 6.2. Website công khai vẫn có thể chứa dữ liệu cá nhân
+### 6.2. Public Websites Can Still Contain Personal Data
 
-Ví dụ một trang đăng danh bạ nhân viên công khai có tên và email công việc. Việc thu thập hàng triệu email rồi tạo mô hình suy đoán quan hệ công việc, vị trí hoặc khả năng tiếp cận của từng cá nhân có thể tạo tác động khác hẳn mục đích công bố ban đầu.
+For example, a page publishing a public staff directory containing names and work emails. Collecting millions of emails to build a model inferring workplace relationships, locations, or individual reachability may create an impact entirely different from the original publication purpose.
 
-Tổ chức cần đánh giá việc thu thập theo quy mô, mục đích, căn cứ và kỳ vọng; không dùng cụm “publicly available” để bỏ qua mọi kiểm soát.
+Organizations must evaluate collection by scale, purpose, legal basis, and expectations; do not use "publicly available" to bypass all controls.
 
-### 6.3. Bộ dữ liệu mở
+### 6.3. Open Datasets
 
-Bộ dữ liệu mở có thể sử dụng license cụ thể. Cần kiểm tra:
+Open datasets may carry specific licenses. Verify:
 
-- Tên license, phiên bản, chủ thể cấp và thời điểm.
-- Các điều kiện ghi công, chia sẻ tương tự, giới hạn thương mại hoặc quyền phân phối.
-- Dữ liệu của bên thứ ba được nhúng trong bộ dữ liệu.
-- Điều khoản riêng của từng phần hoặc bản ghi nếu dataset tổng hợp từ nhiều nguồn.
-- Phạm vi quyền đối với phiên bản cập nhật.
-- Giới hạn về dữ liệu cá nhân, dữ liệu nhạy cảm hoặc dữ liệu được thu thập cho nghiên cứu.
+- License name, version, licensor, and effective date.
+- Conditions on attribution, share-alike, commercial limits, or distribution rights.
+- Third-party data embedded in the dataset.
+- Separate terms for specific subsets or records if aggregated from multiple sources.
+- Rights scope for updated versions.
+- Restrictions on personal data, sensitive data, or research-only data.
 
-Không chỉ ghi tên “Open Data” hoặc “Creative Commons”; cần xác định chính xác license và điều kiện của nó.
+Do not just record "Open Data" or "Creative Commons"; identify the exact license and its conditions.
 
-## 7. Dữ liệu do khách hàng, nhân viên và đối tác cung cấp
+## 7. Data Provided by Customers, Employees, and Partners
 
-Các nguồn nội bộ không mặc nhiên là nguồn không có rủi ro.
+Internal sources are not inherently risk-free.
 
-### Khách hàng
+### Customers
 
-Dữ liệu được gửi nhằm xử lý hợp đồng, giao dịch, support hoặc cung cấp dịch vụ. Cần đánh giá mục đích đã thông báo, phạm vi sử dụng thứ cấp, điều khoản hợp đồng và yêu cầu của khách hàng. Dữ liệu có thể bao gồm thông tin của người khác mà khách hàng tải lên, nên cần kiểm tra cả quyền cung cấp của người gửi.
+Data is submitted to fulfill contracts, transactions, support, or service delivery. Assess notified purposes, secondary-use scope, contract terms, and customer requests. Data may include information about other people uploaded by the customer, so verify the submitter's authority to supply it as well.
 
-### Nhân viên
+### Employees
 
-Dữ liệu HR, đánh giá, ghi âm, hoạt động truy cập và hiệu suất công việc có thể nhạy cảm. Việc dùng dữ liệu cho AI chấm điểm nhân viên, dự đoán hành vi hoặc phân loại hiệu suất có thể tạo tác động lớn, đặc biệt trong quan hệ lao động có bất cân xứng quyền lực. Cần xem yêu cầu pháp lý, minh bạch, tính cần thiết và sự tham gia của các bên liên quan phù hợp.
+HR data, performance reviews, recordings, access logs, and work metrics can be sensitive. Using data for AI employee scoring, behavior prediction, or performance classification can create severe impacts, especially in employment relationships with power asymmetries. Review legal requirements, transparency, necessity, and involvement of appropriate stakeholders.
 
-### Đối tác
+### Partners
 
-Một đối tác có thể gửi dữ liệu theo hợp đồng với giới hạn rõ. Cần kiểm tra quyền cấp lại, mục đích, bên nhận tiếp, địa điểm xử lý và nghĩa vụ hỗ trợ quyền chủ thể. Hợp đồng mua bán dữ liệu không nên được xem như giấy phép không giới hạn.
+A partner may supply data under a contract with explicit limits. Check sublicensing rights, purpose, onward recipients, processing locations, and obligations to support subject rights. A data purchase contract should not be treated as an unlimited license.
 
-### Hệ thống vận hành và log
+### Operational Systems and Logs
 
-Dữ liệu log thường chứa IP, email, user ID, session ID, request payload, nội dung lỗi hoặc trace. Khi dùng log để huấn luyện mô hình phát hiện bất thường, cần:
+Log data frequently contains IPs, emails, user IDs, session IDs, request payloads, error contents, or traces. When using logs to train anomaly detection models:
 
-- Xác định mục đích an ninh riêng biệt.
-- Loại trường không cần, làm mờ hoặc giả danh khi phù hợp.
-- Giới hạn người xem, thời hạn và môi trường.
-- Tránh đưa token, bí mật, nội dung ticket hoặc URL nhạy cảm vào tập huấn luyện.
-- Đánh giá việc liên kết log với tài khoản và khả năng tái nhận diện.
+- Specify a distinct security purpose.
+- Strip unnecessary fields, mask, or pseudonymize where appropriate.
+- Restrict viewers, retention, and environments.
+- Avoid feeding tokens, secrets, ticket contents, or sensitive URLs into training sets.
+- Evaluate linkage of logs to accounts and re-identifiability.
 
-## 8. Dữ liệu bên thứ ba và chuỗi cung ứng dataset
+## 8. Third-Party Data and Dataset Supply Chains
 
-Một vendor có thể mua dữ liệu từ nhiều nhà cung cấp khác. Việc vendor ký hợp đồng trực tiếp với tổ chức không chứng minh mọi nguồn trong chuỗi đều có quyền cấp cho mục đích AI dự định.
+A vendor may purchase data from multiple upstream suppliers. A vendor signing a direct contract with the organization does not prove every source in the chain holds rights for the intended AI purpose.
 
-### Những câu hỏi cần đặt ra
+### Questions to Ask
 
-1. Nguồn gốc cấp một của dữ liệu là gì?
-2. Vendor có quyền thu thập, lưu, sửa đổi, ghép và cấp lại không?
-3. Giấy phép có cho phép sử dụng cho huấn luyện AI/ML và sản phẩm thương mại cụ thể không?
-4. Có dữ liệu cá nhân hoặc dữ liệu nhạy cảm không? Quyền xử lý được xác định ra sao?
-5. Có subprocessor, data broker hoặc nguồn dữ liệu bên thứ ba khác không?
-6. Có điều kiện ghi công, hạn chế phân phối hoặc yêu cầu xóa không?
-7. Vendor có thể cung cấp manifest, lineage, version và chứng cứ theo nhóm nguồn không?
-8. Nếu có khiếu nại về quyền, vendor có thể xác định và cách ly các bản ghi liên quan không?
-9. Nếu một nguồn bị phát hiện không hợp lệ, có thể tìm các dataset, checkpoint và model bị ảnh hưởng không?
-10. Hợp đồng quy định trách nhiệm cung cấp thông tin, hợp tác điều tra và xử lý thiệt hại ra sao?
+1. What is the primary origin of the data?
+2. Does the vendor have rights to collect, store, modify, combine, and sublicense?
+3. Do licenses permit use for AI/ML training and specific commercial products?
+4. Is there personal or sensitive data? How are processing rights established?
+5. Are there subprocessors, data brokers, or other third-party data sources?
+6. Are there attribution conditions, distribution limits, or deletion requirements?
+7. Can the vendor provide manifests, lineage, versions, and evidence per source group?
+8. If a rights claim arises, can the vendor identify and isolate affected records?
+9. If a source is found invalid, can affected datasets, checkpoints, and models be traced?
+10. How does the contract allocate duties for information disclosure, investigation cooperation, and remediation?
 
-### Manifest nguồn dữ liệu minh họa
+### Illustrative Data Source Manifest
 
 ```yaml
 dataset:
   dataset_id: support-docs-v3
-  name: "Tài liệu hỗ trợ đã được phê duyệt"
+  name: "Approved support documentation"
   owner: "ML Platform"
   created_at: "2026-11-30"
   version: "3.0"
@@ -246,7 +246,7 @@ dataset:
     - source_id: internal-kb-01
       source_type: internal_knowledge_base
       collection_method: approved_export
-      purpose: "Trả lời câu hỏi hỗ trợ nội bộ"
+      purpose: "Answer internal support questions"
       personal_data_status: reviewed
       rights_status: approved_with_scope
       permitted_uses:
@@ -254,7 +254,7 @@ dataset:
         - internal_fine_tuning
       prohibited_uses:
         - public_dataset_release
-      retention_rule: "Theo chính sách nguồn và quyết định đánh giá"
+      retention_rule: "Per source policy and review decision"
       evidence_ref: "evidence://vendor-or-source-review-001"
   transformations:
     - step: remove_unapproved_fields
@@ -269,129 +269,129 @@ dataset:
     status: "illustrative"
 ```
 
-Đây là mẫu cấu trúc minh họa, không phải xác nhận một bộ dữ liệu hoặc quyền sử dụng thực tế. Manifest cần tham chiếu tới kho bằng chứng có phân quyền. Tránh nhúng trực tiếp hồ sơ cá nhân, nội dung hợp đồng bí mật hoặc bản sao giấy tờ vào file metadata phổ biến.
+This is an illustrative schema, not validation of an actual dataset or usage rights. Manifests should reference an access-controlled evidence repository. Avoid embedding raw personal records, confidential contract text, or document copies directly in widely accessible metadata files.
 
-## 9. Đánh giá quyền sử dụng theo mục đích huấn luyện
+## 9. Assessing Usage Rights by Training Purpose
 
-Một quyền “được dùng dữ liệu” cần được phân rã thành câu hỏi có thể kiểm chứng.
+A right to "use data" must be decomposed into verifiable questions.
 
-| Hạng mục | Câu hỏi trước khi đưa vào training |
+| Item | Pre-Training Question |
 | --- | --- |
-| Đối tượng dữ liệu | Có dữ liệu cá nhân của ai? Có thông tin người thứ ba hoặc trẻ em không? |
-| Mục đích | Huấn luyện mô hình nào, để làm gì, phục vụ ai? |
-| Căn cứ xử lý | Căn cứ nào áp dụng cho hoạt động cụ thể theo pháp luật? |
-| Phạm vi quyền | Có cho phép ML training, fine-tuning, evaluation và thương mại hóa không? |
-| Loại mô hình | Mô hình nội bộ, dịch vụ khách hàng, mô hình phân phối công khai hay foundation model? |
-| Bên xử lý | Cloud, vendor, labeling service và human annotator nào tiếp cận? |
-| Dẫn xuất | Embedding, feature, label, synthetic data có giữ khả năng liên kết không? |
-| Retention | Dataset thô, cache, training shard và checkpoint được giữ bao lâu? |
-| Quyền chủ thể | Có thể tìm và xử lý dữ liệu của cá nhân trong pipeline/model không? |
-| Chia sẻ | Model, weights, output hoặc dataset dẫn xuất có được phân phối ra ngoài không? |
-| Điều kiện giới hạn | Có cấm tái phân phối, yêu cầu xóa hoặc hạn chế lãnh thổ không? |
-| Bằng chứng | Có thể chứng minh quyền đã được xem xét trước khi job chạy không? |
+| Data subjects | Whose personal data is present? Is there third-party or children's data? |
+| Purpose | Which model is trained, for what task, serving whom? |
+| Processing basis | Which legal ground applies to the specific activity under law? |
+| Rights scope | Does it permit ML training, fine-tuning, evaluation, and commercialization? |
+| Model type | Internal model, customer service, publicly distributed model, or foundation model? |
+| Processors | Which cloud, vendors, labeling services, and human annotators have access? |
+| Derivatives | Do embeddings, features, labels, or synthetic data retain linkability? |
+| Retention | How long are raw datasets, caches, training shards, and checkpoints kept? |
+| Subject rights | Can individual data be located and processed in the pipeline/model? |
+| Sharing | Will models, weights, outputs, or derived datasets be distributed externally? |
+| Restrictions | Are there prohibitions on redistribution, deletion rules, or territorial limits? |
+| Evidence | Can it be proven that rights were reviewed before the job ran? |
 
-### Training và inference không phải một hoạt động duy nhất
+### Training and Inference Are Not a Single Activity
 
-- **Training:** mô hình điều chỉnh tham số từ dữ liệu. Dữ liệu có thể ảnh hưởng đến weights và biểu diễn học được.
-- **Fine-tuning:** dùng dữ liệu để điều chỉnh một mô hình có sẵn; không tự loại bỏ vấn đề quyền từ model hoặc dữ liệu gốc.
-- **Evaluation:** dùng dữ liệu đo hiệu năng. Dữ liệu evaluation cũng cần quyền truy cập, lưu giữ và bảo vệ.
-- **Inference:** gửi prompt, file hoặc context cho model để tạo output. Dữ liệu vẫn được xử lý, kể cả khi mô hình không được cập nhật weights.
-- **Retrieval-augmented generation (RAG):** dữ liệu được lưu trong kho tìm kiếm/embedding và truy xuất khi hỏi; đây vẫn là một luồng xử lý, không phải “không dùng dữ liệu cho AI”.
-- **Model distribution:** phân phối weights, adapter, model endpoint hoặc output có thể tạo thêm bên nhận và quyền sử dụng mới.
+- **Training:** the model adjusts parameters from data. Data can influence learned weights and representations.
+- **Fine-tuning:** using data to adapt an existing model; does not automatically remove rights issues from the base model or source data.
+- **Evaluation:** using data to measure performance. Evaluation data also requires access control, retention, and protection.
+- **Inference:** sending prompts, files, or context to a model to generate outputs. Data is still processed even when model weights are not updated.
+- **Retrieval-augmented generation (RAG):** data is stored in a search/embedding store and retrieved upon query; this remains a processing flow, not "not using data for AI".
+- **Model distribution:** distributing weights, adapters, model endpoints, or outputs can introduce new recipients and usage rights.
 
-Không thể kết luận một hoạt động hợp lệ chỉ vì nhà cung cấp nói “input không dùng để train”. Cần xem cả logging, human review, abuse monitoring, retention, support access, subprocessor và điều khoản của dịch vụ.
+Do not conclude an activity is valid simply because a provider states "inputs are not used for training". Review logging, human review, abuse monitoring, retention, support access, subprocessors, and service terms as well.
 
-## 10. Quyền sử dụng có điều kiện và thời hạn
+## 10. Conditional and Time-Limited Usage Rights
 
-Một quyền có thể chỉ có hiệu lực:
+A right may only be valid:
 
-- Cho một mục đích xác định.
-- Trong thời hạn giấy phép hoặc hợp đồng.
-- Tại một quốc gia/vùng lãnh thổ.
-- Cho một loại mô hình hoặc nhóm người nhận nhất định.
-- Với điều kiện không tái phân phối, không dùng cho quảng cáo hoặc phải ghi công.
-- Khi đáp ứng một số yêu cầu bảo vệ, thông báo hoặc phê duyệt.
-- Trong khoảng thời gian mà cơ sở xử lý và mục đích vẫn còn phù hợp.
+- For a specified purpose.
+- During a license or contract term.
+- Within a specific country/territory.
+- For a particular model type or recipient group.
+- Subject to non-redistribution, non-advertising, or attribution conditions.
+- When specific safeguards, notices, or approvals are satisfied.
+- For as long as the processing basis and purpose remain valid.
 
-### Ma trận quyền cho pipeline
+### Pipeline Rights Matrix
 
-| Dataset | Training nội bộ | Training thương mại | Evaluation | RAG nội bộ | Công bố dataset |
+| Dataset | Internal Training | Commercial Training | Evaluation | Internal RAG | Public Dataset Release |
 | --- | --- | --- | --- | --- | --- |
-| A – Tài liệu nội bộ đã phê duyệt | Có điều kiện | Cần kiểm tra thêm | Có điều kiện | Có điều kiện | Không mặc định |
-| B – Dữ liệu mua theo hợp đồng | Theo hợp đồng | Theo phạm vi hợp đồng | Theo hợp đồng | Cần xác nhận | Chỉ nếu quyền phân phối cho phép |
-| C – Nội dung license mở | Theo điều kiện license | Theo điều kiện license | Theo điều kiện license | Theo điều kiện license | Theo điều kiện license |
-| D – Ticket khách hàng | Chưa được phép mặc định | Chưa được phép mặc định | Có thể có phạm vi riêng | Chỉ cho xử lý ticket theo quyền | Không mặc định |
-| E – Log sản xuất | Cần đánh giá mục đích/căn cứ và giảm dữ liệu | Không mặc định | Có thể dùng test an ninh với giới hạn | Không mặc định | Không |
+| A – Approved internal docs | Conditional | Requires further check | Conditional | Conditional | Not by default |
+| B – Contracted purchased data | Per contract | Per contract scope | Per contract | Needs confirmation | Only if distribution rights permit |
+| C – Open-licensed content | Per license terms | Per license terms | Per license terms | Per license terms | Per license terms |
+| D – Customer tickets | Not permitted by default | Not permitted by default | May have separate scope | Only for scoped ticket handling | Not by default |
+| E – Production logs | Requires purpose/basis review & minimization | Not by default | May be used for security testing with limits | Not by default | No |
 
-Bảng chỉ gợi ý cấu trúc đánh giá. “Có điều kiện” không phải phê duyệt; phải ghi rõ điều kiện, người duyệt và bằng chứng. Nếu còn thiếu căn cứ hoặc quyền thiết yếu, trạng thái thích hợp là pending thay vì suy đoán cho phép.
+This table only illustrates an evaluation structure. "Conditional" is not approval; conditions, approvers, and evidence must be documented. If essential legal bases or rights are missing, the appropriate status is pending rather than assuming permission.
 
-## 11. Dữ liệu cá nhân, dữ liệu nhạy cảm và tái nhận diện
+## 11. Personal Data, Sensitive Data, and Re-identification
 
-Một dataset có thể không chứa tên nhưng vẫn cho phép nhận diện khi kết hợp với dữ liệu khác. Những trường sau có thể có khả năng liên kết:
+A dataset may lack names yet still allow identification when combined with other data. The following fields can be linkable:
 
-- Email băm hoặc số điện thoại đã chuyển dạng.
-- ID cookie, ID thiết bị, IP, session ID ổn định.
-- Tọa độ, dấu thời gian, lịch sử giao dịch.
-- Embedding của giọng nói, khuôn mặt hoặc văn bản có đặc trưng cá nhân.
-- Nội dung tự do có tên, trường học, nơi làm việc, sự kiện hiếm hoặc thông tin đời sống riêng.
-- Tập thuộc tính hiếm đủ để phân biệt một người trong nhóm nhỏ.
+- Hashed emails or transformed phone numbers.
+- Cookie IDs, device IDs, IPs, persistent session IDs.
+- Coordinates, timestamps, transaction histories.
+- Voice, facial, or text embeddings carrying personal characteristics.
+- Free text containing names, schools, workplaces, rare events, or private life details.
+- Sets of rare attributes sufficient to distinguish a person within a small group.
 
-### Pseudonymization khác anonymization
+### Pseudonymization Differs from Anonymization
 
-**Pseudonymization (giả danh hóa)** thay định danh trực tiếp bằng mã hoặc tách bảng ánh xạ. Nếu có thể tái liên kết bằng khóa, bảng phụ hoặc nguồn thông tin hợp lý, dữ liệu vẫn có thể là dữ liệu cá nhân theo khuôn khổ áp dụng.
+**Pseudonymization** replaces direct identifiers with codes or separates mapping tables. If re-linkage is possible via keys, auxiliary tables, or reasonable information sources, the data may still constitute personal data under applicable frameworks.
 
-**Anonymization (ẩn danh hóa)** nhằm làm cho cá nhân không còn nhận diện được bằng phương tiện hợp lý trong hoàn cảnh liên quan. Cần đánh giá khả năng tái nhận diện, dữ liệu phụ trợ, chi phí và công nghệ hiện có; không chỉ dựa vào việc bỏ tên.
+**Anonymization** aims to ensure individuals are no longer identifiable by reasonable means in the relevant context. Re-identifiability, auxiliary data, costs, and available technology must be assessed; do not rely merely on stripping names.
 
-**Hashing không phải một phép ẩn danh tự động.** Email có không gian giá trị dễ đoán có thể bị dò bằng từ điển nếu không dùng thiết kế thích hợp; và ngay cả khi không đảo ngược được, hash ổn định vẫn có thể liên kết các lần xuất hiện.
+**Hashing is not an automatic anonymization method.** Emails have predictable value spaces vulnerable to dictionary attacks without proper design; even when irreversible, a stable hash still links occurrences across records.
 
-### Dữ liệu đã lọc PII vẫn cần provenance
+### PII-Filtered Data Still Needs Provenance
 
-Nếu một pipeline xóa cột email, cần ghi:
+If a pipeline drops an email column, record:
 
-- Phiên bản nguồn trước lọc.
-- Trường đã loại và quy tắc lọc.
-- Bằng chứng kiểm tra các vị trí ẩn khác như URL, nội dung tự do và metadata.
-- Phiên bản code/dataset sau lọc.
-- Người phê duyệt và mục đích được phép.
-- Giới hạn: có thể vẫn còn thông tin suy luận hoặc liên kết.
+- Pre-filtering source version.
+- Removed fields and filtering rules.
+- Evidence of checking hidden locations such as URLs, free text, and metadata.
+- Post-filtering code/dataset version.
+- Approver and permitted purpose.
+- Limitations: inferred or linkable information may remain.
 
-Không tuyên bố “không còn dữ liệu cá nhân” nếu chỉ kiểm tra vài cột cấu trúc.
+Do not claim "no personal data remains" after inspecting only a few structured columns.
 
-## 12. Data lineage: theo dõi từ nguồn tới model artifact
+## 12. Data Lineage: Tracing from Source to Model Artifact
 
-Trong AI/ML, dữ liệu hiếm khi đi thẳng từ nguồn vào model. Nó có thể đi qua staging, làm sạch, gắn nhãn, sampling, feature store, embedding, training shards, checkpoint và kho model.
+In AI/ML, data rarely moves straight from source to model. It may pass through staging, cleaning, labeling, sampling, feature stores, embeddings, training shards, checkpoints, and model registries.
 
 ```mermaid
 flowchart TD
     A[Source datasets] --> B[Source manifest / rights review]
-    B --> C[Raw staging có kiểm soát]
-    C --> D[Cleaning và filtering]
+    B --> C[Controlled raw staging]
+    C --> D[Cleaning and filtering]
     D --> E[Curated dataset vN]
     E --> F[Labeling / feature engineering]
     F --> G[Training / fine-tuning / evaluation]
-    G --> H[Checkpoint và model artifact]
+    G --> H[Checkpoints and model artifacts]
     H --> I[Model registry / deployment]
     E --> J[Vector store / retrieval index]
     J --> K[Inference context]
     I --> K
-    B --> L[Retention, rights và deletion rules]
+    B --> L[Retention, rights and deletion rules]
     L --> M[Review / revoke / impact workflow]
 ```
 
-### Manifest của mỗi lần chạy
+### Run Manifest for Every Execution
 
-Một training run nên có thể trả lời:
+A training run should be able to answer:
 
-- Dataset ID và version nào đã dùng?
-- Source ID nào tạo ra từng dataset?
-- Quy tắc lọc, chuẩn hóa, deduplicate và gắn nhãn ở phiên bản nào?
-- Model/base checkpoint và hyperparameters nào?
-- Ai phê duyệt sử dụng dữ liệu, thời điểm và điều kiện nào?
-- Có ngoại lệ về quyền hoặc nguồn chưa xác minh không?
-- Model artifact, vector store và bản sao nào được tạo ra?
-- Chính sách retention/deletion nào áp dụng?
+- Which dataset IDs and versions were used?
+- Which source IDs produced each dataset?
+- Which versions of filtering, normalization, deduplication, and labeling rules ran?
+- Which base model/checkpoint and hyperparameters were used?
+- Who approved data usage, when, and under what conditions?
+- Are there any rights exceptions or unverified sources?
+- Which model artifacts, vector stores, and copies were produced?
+- Which retention/deletion policies apply?
 
-Ví dụ manifest training:
+Example training manifest:
 
 ```yaml
 training_run:
@@ -417,211 +417,211 @@ training_run:
   unresolved_sources: []
 ```
 
-Mẫu chỉ minh họa metadata quản trị. Không lưu token, nội dung cá nhân thô hoặc bí mật hợp đồng trong manifest mở. Reference phải trỏ đến kho bằng chứng có quyền truy cập.
+This sample only illustrates governance metadata. Do not store tokens, raw personal content, or confidential contract terms in open manifests. References must point to access-controlled evidence stores.
 
-### Lưu ý về dữ liệu dẫn xuất
+### Note on Derived Data
 
-Embedding, vector index, feature, label, synthetic record hoặc checkpoint có thể tiếp tục chứa hoặc phản ánh thông tin về cá nhân. Việc chuyển đổi định dạng không tự làm mất nghĩa vụ quản lý nguồn gốc, quyền và retention. Cần đánh giá khả năng truy xuất, suy luận, liên kết và khôi phục thông tin theo cách sử dụng cụ thể.
+Embeddings, vector indexes, features, labels, synthetic records, or checkpoints may continue containing or reflecting personal information. Changing format does not eliminate provenance, rights, and retention obligations. Evaluate retrieval, inference, linkage, and reconstruction capabilities according to the specific use case.
 
-## 13. Synthetic data và dữ liệu dẫn xuất có thay thế được dữ liệu gốc không?
+## 13. Can Synthetic and Derived Data Replace Original Data?
 
-**Synthetic data (dữ liệu tổng hợp)** được tạo ra bằng quy tắc hoặc mô hình để mô phỏng đặc điểm của dữ liệu nguồn. Nó có thể giảm nhu cầu dùng dữ liệu thật trong phát triển, test và chia sẻ, nhưng không tự động bảo đảm vô danh.
+**Synthetic data** is generated by rules or models to simulate characteristics of source data. It can reduce reliance on real data in development, testing, and sharing, but does not automatically guarantee anonymity.
 
-Rủi ro cần đánh giá:
+Risks to evaluate:
 
-- Mô hình tạo dữ liệu tổng hợp có thể ghi nhớ và tái tạo mẫu hiếm từ dữ liệu huấn luyện.
-- Synthetic sample có thể giống một cá nhân thật quá mức.
-- Phân phối dữ liệu tổng hợp có thể tiết lộ sự hiện diện hoặc thuộc tính của nhóm nhỏ.
-- Dữ liệu dẫn xuất có thể vẫn mang bản quyền, bí mật hoặc hạn chế từ nguồn tùy pháp luật/hợp đồng.
-- Quá trình tạo synthetic data cũng xử lý dữ liệu cá nhân và cần được đánh giá.
+- Generative models may memorize and reproduce rare samples from training data.
+- Synthetic samples may closely resemble a real individual.
+- Synthetic distributions may reveal the presence or traits of small groups.
+- Derived data may still carry copyright, confidentiality, or source restrictions depending on law/contract.
+- Generating synthetic data also processes personal data and must be assessed.
 
-### Các bước kiểm chứng
+### Verification Steps
 
-1. Xác định nguồn và quyền sử dụng của dữ liệu đầu vào.
-2. Mô tả mục đích tạo dữ liệu tổng hợp và người nhận.
-3. Đánh giá độ tương tự, dữ liệu hiếm, rủi ro membership inference hoặc memorization khi phù hợp.
-4. Kiểm tra khả năng tái nhận diện với dữ liệu phụ trợ hợp lý.
-5. Kiểm soát output, lưu giữ và phân phối.
-6. Ghi rõ giới hạn đánh giá, không gắn nhãn anonymous khi chưa đủ bằng chứng.
+1. Identify sources and usage rights of input data.
+2. Describe the purpose of generating synthetic data and its recipients.
+3. Evaluate similarity, rare records, membership inference, or memorization risks where appropriate.
+4. Test re-identifiability against reasonably available auxiliary data.
+5. Control outputs, retention, and distribution.
+6. Document assessment limitations; do not label anonymous without sufficient evidence.
 
-Synthetic data hữu ích để giảm rủi ro, nhưng **không phải lá chắn để bỏ qua quyền đối với nguồn dữ liệu hoặc trách nhiệm của quy trình tạo ra nó**.
+Synthetic data helps reduce risk, but is **not a shield to bypass source data rights or accountability for the generation process**.
 
-## 14. Xử lý yêu cầu của chủ thể dữ liệu trong pipeline AI
+## 14. Handling Data Subject Requests in AI Pipelines
 
-Một cá nhân có thể yêu cầu truy cập, chỉnh sửa, xóa, hạn chế hoặc thực hiện quyền khác theo pháp luật áp dụng. Nếu dữ liệu của họ đã đi qua nhiều pipeline, việc xử lý không chỉ là xóa một dòng trong bảng nguồn.
+An individual may request access, rectification, deletion, restriction, or exercise other rights under applicable law. If their data traversed multiple pipelines, handling it is not just deleting one row in a source table.
 
-### Những nơi có thể chứa bản sao
+### Locations That May Hold Copies
 
-- Hệ thống thu thập ban đầu và raw staging.
-- Dataset đã chuẩn hóa, bản train/validation/evaluation.
-- Feature store, label store, vector database và search index.
-- Cache, object storage, export, backup và kho annotation.
-- Training shard, checkpoint, adapter, model registry.
-- Log, audit trail, telemetry và ticket hỗ trợ.
-- Nhà cung cấp AI/ML, labeling service và subprocessor.
+- Initial collection systems and raw staging.
+- Curated datasets, train/validation/evaluation splits.
+- Feature stores, label stores, vector databases, and search indexes.
+- Caches, object storage, exports, backups, and annotation repositories.
+- Training shards, checkpoints, adapters, model registries.
+- Logs, audit trails, telemetry, and support tickets.
+- AI/ML vendors, labeling services, and subprocessors.
 
-Không phải mọi quyền trong mọi khuôn khổ đều được áp dụng giống nhau hoặc luôn dẫn tới xóa toàn bộ artifact. Cần xác minh căn cứ, phạm vi, ngoại lệ và khả năng thực hiện theo pháp luật thực tế.
+Not every right in every framework applies identically or automatically mandates deleting all artifacts. Verify legal grounds, scope, exceptions, and feasibility under applicable law.
 
-### Quy trình xử lý có kiểm soát
+### Controlled Handling Workflow
 
-1. **Xác minh yêu cầu:** nhận diện người yêu cầu bằng phương pháp phù hợp, hạn chế thu thêm dữ liệu.
-2. **Xác định phạm vi:** tìm nguồn dữ liệu, bản ghi, mục đích và dataset/model version có liên quan.
-3. **Phân loại nghĩa vụ:** xem quyền và ngoại lệ lưu giữ theo luật/hợp đồng.
-4. **Ngăn tiếp tục xử lý ngoài phạm vi:** loại bản ghi khỏi pipeline/job tương lai nếu cần và khi được phép.
-5. **Xử lý bản sao:** xóa, sửa, khóa hoặc giới hạn dữ liệu tại các hệ thống liên quan theo quyết định.
-6. **Đánh giá artifact/model:** xem dữ liệu có đi vào training hay chỉ inference/retrieval; chọn biện pháp có căn cứ.
-7. **Phối hợp bên nhận:** gửi yêu cầu và theo dõi xác nhận với vendor/subprocessor.
-8. **Kiểm tra và tài liệu hóa:** bằng chứng kết quả, ngoại lệ, giới hạn và ngày hoàn thành.
-9. **Phản hồi chủ thể:** thông tin rõ trong phạm vi nghĩa vụ, không tuyên bố xóa toàn bộ nếu chưa chứng minh.
+1. **Verify request:** authenticate the requester via appropriate methods while minimizing extra data collection.
+2. **Determine scope:** locate data sources, records, purposes, and associated dataset/model versions.
+3. **Classify obligations:** evaluate applicable rights and statutory/contractual retention exceptions.
+4. **Halt out-of-scope processing:** exclude records from future pipelines/jobs when required and permitted.
+5. **Process copies:** delete, rectify, lock, or restrict data across relevant systems per decision.
+6. **Assess artifacts/models:** check whether data entered training or only inference/retrieval; select substantiated measures.
+7. **Coordinate with recipients:** transmit requests and track confirmations with vendors/subprocessors.
+8. **Verify and document:** evidence of outcomes, exceptions, limitations, and completion dates.
+9. **Respond to subject:** communicate clearly within obligation scope; do not claim total deletion unless proven.
 
-### Training data khác với retrieval data
+### Training Data Differs from Retrieval Data
 
-- Với RAG, dữ liệu có thể được xóa khỏi vector index hoặc kho nguồn và ngừng truy xuất, nhưng các bản sao/backup và log vẫn cần xem xét.
-- Với training, dữ liệu có thể ảnh hưởng đến tham số mô hình. Xóa một bản ghi ở dataset hiện tại không chứng minh model đã “quên” thông tin đó.
-- Với inference API, input có thể được ghi log hoặc giữ tại nhà cung cấp dù model không được huấn luyện lại.
+- For RAG, data can be deleted from vector indexes or source stores and stop being retrieved, though backups and logs still require review.
+- For training, data may influence model parameters. Deleting a record from the current dataset does not prove the model has "forgotten" it.
+- For inference APIs, inputs may be logged or retained at a provider even if the model is not retrained.
 
-**Không hứa rằng xóa dữ liệu nguồn đồng nghĩa xóa hoàn toàn ảnh hưởng trong model.** Cần đánh giá biện pháp phù hợp với mô hình và yêu cầu, như loại bỏ khỏi lần huấn luyện sau, retraining, machine unlearning hoặc biện pháp khác có thể kiểm chứng; tính khả thi và yêu cầu áp dụng phải được đánh giá riêng.
+**Do not promise that deleting source data equals completely erasing influence inside the model.** Evaluate measures suited to the model and request—such as excluding from future runs, retraining, machine unlearning, or other verifiable methods; feasibility and legal requirements must be assessed separately.
 
-## 15. Khi nào cần xóa, loại trừ hoặc huấn luyện lại?
+## 15. When Must Data Be Deleted, Excluded, or Models Retrained?
 
-Một quyền sử dụng có thể bị chấm dứt do hết hạn license, thay đổi hợp đồng, rút lựa chọn khi áp dụng, phát hiện nguồn không hợp lệ hoặc yêu cầu hợp lệ của chủ thể. Tổ chức cần có **quy trình xử lý sự kiện mất quyền**.
+Usage rights can terminate due to license expiration, contract changes, choice withdrawal where applicable, discovery of an invalid source, or valid subject requests. Organizations need a **rights-loss response workflow**.
 
-| Tình huống | Bước cần đánh giá |
+| Situation | Steps to Evaluate |
 | --- | --- |
-| License hết hạn | Ngừng hành vi bị giới hạn; xem dataset, output, model artifact theo điều khoản |
-| Nhà cung cấp thông báo dữ liệu nguồn có vấn đề | Cách ly dataset/version và các run liên quan; xác minh phạm vi |
-| Chủ thể yêu cầu xóa hợp lệ | Tìm dữ liệu nguồn/dẫn xuất và thực hiện theo nghĩa vụ |
-| Phát hiện dữ liệu huấn luyện có PII ngoài dự kiến | Dừng sử dụng nguồn/bản ghi liên quan, đánh giá tác động và remediate |
-| Điều khoản vendor thay đổi mục đích | Re-review quyền sử dụng, không tự chấp nhận thay đổi |
-| Một subprocessor không còn được phê duyệt | Ngừng/điều chỉnh luồng và xử lý dữ liệu đã chuyển |
-| Model output tái tạo thông tin nhạy cảm | Điều tra nguồn, đánh giá rò rỉ và biện pháp giảm/loại bỏ |
-| Dataset gốc bị thay bằng phiên bản mới | Giữ lineage/version; không overwrite mất dấu dataset đã dùng |
+| License expires | Halt restricted actions; review datasets, outputs, and model artifacts per terms |
+| Vendor reports defective source data | Quarantine affected datasets/versions and runs; verify scope |
+| Subject submits valid deletion request | Locate source/derived data and execute per obligations |
+| Unexpected PII discovered in training data | Stop using affected sources/records, assess impact, and remediate |
+| Vendor terms change purpose | Re-review usage rights; do not auto-accept changes |
+| Subprocessor loses approval | Halt/reroute flows and handle transferred data |
+| Model outputs reproduce sensitive info | Investigate sources, assess leakage, and implement reduction/removal controls |
+| Source dataset overwritten by new version | Maintain lineage/versions; do not overwrite away tracking of used datasets |
 
-### Retraining và machine unlearning
+### Retraining and Machine Unlearning
 
-- **Retraining:** tạo model mới từ dataset đã điều chỉnh/loại trừ. Có thể tốn tài nguyên và không tự chứng minh toàn bộ bản sao/đầu ra cũ đã được xóa.
-- **Machine unlearning:** kỹ thuật nhằm làm giảm hoặc loại ảnh hưởng của dữ liệu cụ thể trong model. Hiệu quả phụ thuộc phương pháp, kiến trúc, dữ liệu, tiêu chí và kiểm thử; không nên coi tên kỹ thuật là bảo đảm.
-- **Model replacement/withdrawal:** thay model hiện hành hoặc ngừng cung cấp artifact khi không thể chứng minh quyền hoặc kiểm soát cần thiết.
-- **Output restriction:** tạm giới hạn tính năng, truy vấn hoặc đường retrieval nếu phát hiện nguy cơ tiết lộ trong lúc điều tra.
+- **Retraining:** creates a new model from an adjusted/excluded dataset. Can be resource-intensive and does not automatically prove all old copies/outputs are gone.
+- **Machine unlearning:** techniques aimed at reducing or removing the influence of specific data in a model. Effectiveness depends on method, architecture, data, criteria, and testing; do not treat the technique name as a guarantee.
+- **Model replacement/withdrawal:** swap the active model or retire artifacts when required rights or controls cannot be demonstrated.
+- **Output restriction:** temporarily restrict features, queries, or retrieval paths if disclosure risk is detected during investigation.
 
-Phải giữ lịch sử run, checkpoint và quyết định đủ để truy xuất tác động. Không ghi đè model registry khiến tổ chức mất khả năng biết artifact nào đã dùng dữ liệu có vấn đề.
+Retain run history, checkpoints, and decisions sufficiently to trace impact. Never overwrite model registries in ways that blind the organization to which artifacts used problematic data.
 
-## 16. Quản lý hạn chế license và nghĩa vụ ghi công
+## 16. Managing License Restrictions and Attribution Obligations
 
-Một số license cho phép dùng dữ liệu với điều kiện cụ thể. Tổ chức phải chuyển điều kiện thành kiểm soát có thể thực thi.
+Some licenses permit data use under specific conditions. Organizations must translate conditions into enforceable controls.
 
-Ví dụ các loại điều kiện có thể xuất hiện (cần đọc license cụ thể, không suy diễn chỉ từ tên):
+Examples of conditions that may appear (read the actual license; do not infer from name alone):
 
-- Ghi công tác giả/nguồn.
-- Giữ nguyên thông báo bản quyền hoặc điều khoản khi phân phối.
-- Chia sẻ tác phẩm/phần dẫn xuất theo điều kiện tương ứng.
-- Không dùng cho mục đích thương mại.
-- Không phân phối lại dataset hoặc bản sao đáng kể.
-- Không xóa thông báo hoặc dấu hiệu nguồn gốc.
-- Chỉ sử dụng trong phạm vi lãnh thổ/thời hạn hoặc loại dịch vụ nhất định.
-- Cấm một số mục đích nhạy cảm hoặc yêu cầu phê duyệt riêng.
+- Author/source attribution.
+- Preserving copyright notices or terms upon distribution.
+- Sharing works/derivatives under corresponding terms.
+- Non-commercial use only.
+- Prohibiting redistribution of datasets or substantial copies.
+- Not removing origin notices or markers.
+- Restricting use to specific territories/durations or service types.
+- Prohibiting certain sensitive purposes or requiring separate approval.
 
-### License compatibility
+### License Compatibility
 
-Khi dataset kết hợp từ nhiều nguồn, cần xem các điều kiện có xung đột hay không. Ví dụ một nguồn hạn chế phân phối và nguồn khác yêu cầu chia sẻ dẫn xuất theo điều kiện riêng. Không nên gộp toàn bộ dataset và áp dụng nhãn license dễ nhất.
+When a dataset combines multiple sources, check whether conditions conflict. For instance, one source restricts distribution while another requires sharing derivatives under specific terms. Do not merge everything and apply the most permissive license label.
 
-Một bảng tương thích nội bộ có thể ghi:
+An internal compatibility matrix may record:
 
-| Source | License/version | Commercial use | Redistribution | Attribution | AI training | Decision |
+| Source | License/Version | Commercial Use | Redistribution | Attribution | AI Training | Decision |
 | --- | --- | --- | --- | --- | --- | --- |
-| Source A | License X, v1 | Theo điều khoản | Có điều kiện | Có | Cần xác minh phạm vi | Pending |
-| Source B | Contract B-17 | Theo hợp đồng | Không mặc định | Theo hợp đồng | Chỉ fine-tune nội bộ | Conditional |
-| Source C | Public domain claim | Cần xác minh nguồn/đối tượng | Theo căn cứ xác nhận | Có thể tự nguyện | Cần kiểm tra quyền riêng tư | Review |
+| Source A | License X, v1 | Per terms | Conditional | Yes | Scope verification needed | Pending |
+| Source B | Contract B-17 | Per contract | Not by default | Per contract | Internal fine-tuning only | Conditional |
+| Source C | Public domain claim | Needs source/subject check | Per confirmed basis | Optional | Needs privacy check | Review |
 
-Các giá trị trên hoàn toàn minh họa. **AI training không phải lúc nào cũng được nêu riêng trong license**, do đó cần phân tích điều khoản, luật sở hữu trí tuệ và hoàn cảnh cụ thể thay vì tự suy ra cho phép/cấm.
+The values above are purely illustrative. **AI training is not always explicitly mentioned in licenses**, requiring analysis of terms, intellectual property law, and specific context rather than assuming permission or prohibition.
 
-## 17. Kiểm tra chất lượng và tính toàn vẹn của provenance
+## 17. Verifying Provenance Quality and Integrity
 
-Quyền sử dụng không chỉ cần được ghi trong tài liệu; phải bảo đảm dataset đang chạy đúng là dataset đã được đánh giá.
+Usage rights must not merely exist on paper; verify that the running dataset matches the assessed dataset.
 
-### Những kiểm tra kỹ thuật
+### Technical Checks
 
-- Hash hoặc fingerprint của file/snapshot để phát hiện thay đổi ngoài dự kiến.
-- Manifest có dataset ID, version, source và transformation.
-- Schema và field allowlist; ngăn thêm cột PII ngoài dự kiến.
-- Kiểm tra duplicate, record counts, nulls, drift và dữ liệu bị lỗi.
-- Kiểm tra tập dữ liệu có trường nhạy cảm trong nội dung tự do, metadata, URL, ảnh và OCR khi có xử lý.
-- Đối chiếu pipeline/code version với hồ sơ phê duyệt.
-- Kiểm soát quyền đọc/write vào raw dataset, curated dataset và model artifact.
-- Audit các lần export hoặc sao chép dataset.
-- Kiểm tra bản backup và cơ chế hết hạn/xóa.
-- Duy trì liên kết giữa source manifest và training run.
+- File/snapshot hashes or fingerprints to detect unexpected changes.
+- Manifests containing dataset ID, version, source, and transformations.
+- Schemas and field allowlists; preventing unexpected PII columns from being added.
+- Checks for duplicates, record counts, nulls, drift, and corrupted data.
+- Inspection for sensitive fields in free text, metadata, URLs, images, and OCR where processed.
+- Cross-checking pipeline/code versions against approval records.
+- Read/write access controls on raw datasets, curated datasets, and model artifacts.
+- Auditing dataset exports or copies.
+- Checking backups and expiration/deletion mechanisms.
+- Maintaining links between source manifests and training runs.
 
-### Dấu hiệu cần cách ly dataset
+### Signals Requiring Dataset Quarantine
 
-- Không xác định được nguồn hoặc bên cấp dữ liệu.
-- Điều khoản cấp quyền không rõ phạm vi hoặc không có phiên bản lưu.
-- Vendor không chứng minh được quyền cấp lại.
-- Có dữ liệu cá nhân nhạy cảm ngoài dự kiến.
-- Dataset hash/version không khớp với bản đã review.
-- License hoặc hợp đồng đã hết hạn hoặc thay đổi.
-- Có yêu cầu xóa/thu hồi liên quan chưa được xử lý.
-- Xuất hiện bản ghi có vẻ là bí mật, thông tin xác thực hoặc dữ liệu người thứ ba không thuộc mục đích.
+- Source or data supplier cannot be identified.
+- Licensing terms lack clear scope or no archived version exists.
+- Vendor cannot substantiate sublicensing rights.
+- Unexpected sensitive personal data is present.
+- Dataset hash/version mismatches the reviewed version.
+- License or contract has expired or changed.
+- Unresolved deletion/revocation requests exist.
+- Records appear to be secrets, credentials, or out-of-purpose third-party data.
 
-Khi cách ly, không xóa bằng chứng provenance cần cho điều tra; hạn chế truy cập và ngăn pipeline tiếp tục sử dụng cho đến khi có quyết định.
+During quarantine, preserve provenance evidence needed for investigation; restrict access and block pipelines from continuing use until a decision is made.
 
-## 18. Rủi ro và biện pháp giảm thiểu
+## 18. Risks and Mitigation Controls
 
-| Kịch bản | Tác động có thể có | Kiểm soát đề xuất |
+| Scenario | Potential Impact | Recommended Controls |
 | --- | --- | --- |
-| Scraping dữ liệu công khai chứa thông tin cá nhân | Thu thập vượt kỳ vọng, theo dõi hoặc lập hồ sơ | Xác minh điều kiện, giảm thu thập, screening và PIA/DPIA khi phù hợp |
-| Vendor không có quyền cấp lại dataset | Sử dụng dữ liệu ngoài phạm vi | Due diligence, bảo đảm hợp đồng và bằng chứng nguồn |
-| Dữ liệu khách hàng được dùng lại để train | Mở rộng mục đích, mất kiểm soát | Tách mục đích, kiểm tra căn cứ/điều kiện, giới hạn pipeline |
-| Dataset có email/ID ẩn trong log | Liên kết hoặc tái nhận diện | Scan schema/nội dung, redaction và allowlist |
-| Không có lineage từ model về dataset | Không thể xác định model bị ảnh hưởng | Dataset versioning và training manifest |
-| License hết hạn nhưng job tiếp tục | Tiếp tục sử dụng ngoài quyền | Quyền theo thời hạn, gate trước training và alert hết hạn |
-| Subprocessor giữ prompt/dataset | Chia sẻ tiếp ngoài phạm vi | DPA, inventory, retention và test xóa |
-| Yêu cầu xóa không thể định vị trong pipeline | Không xử lý được quyền chủ thể | Mapping ID/record provenance có kiểm soát và run lineage |
-| Synthetic data ghi nhớ người thật | Tái tạo thông tin cá nhân | Membership/memorization assessment và hạn chế output |
-| Model output tiết lộ dữ liệu huấn luyện | Lộ thông tin hoặc nội dung có quyền | Evaluation, red-team có phạm vi, output guardrails và xử lý nguồn |
-| Dataset bị thay sau review | Model dùng dữ liệu chưa được đánh giá | Hash, version pinning, access control và re-approval |
+| Scraping public data containing personal info | Collection beyond expectations, tracking, or profiling | Verify terms, minimize collection, screening, and PIA/DPIA when appropriate |
+| Vendor lacks sublicensing rights | Out-of-scope data usage | Due diligence, contractual warranties, and source evidence |
+| Customer data reused for training | Purpose creep, loss of control | Separate purposes, verify basis/conditions, restrict pipelines |
+| Dataset has emails/IDs hidden in logs | Linkage or re-identification | Scan schemas/content, redaction, and allowlists |
+| No lineage from model back to dataset | Unable to identify affected models | Dataset versioning and training manifests |
+| License expires while jobs continue | Continued unauthorized use | Time-bound rights, pre-training gates, and expiry alerts |
+| Subprocessor retains prompts/datasets | Out-of-scope onward sharing | DPA, inventory, retention, and deletion tests |
+| Deletion request untraceable in pipeline | Unable to fulfill subject rights | Controlled ID/record provenance mapping and run lineage |
+| Synthetic data memorizes real people | Reconstruction of personal info | Membership/memorization assessment and output restrictions |
+| Model outputs disclose training data | Exposure of info or proprietary content | Evaluation, scoped red-teaming, output guardrails, and source remediation |
+| Dataset altered after review | Model trains on unassessed data | Hashes, version pinning, access control, and re-approval |
 
-Đánh giá cần xem cả **khả năng xảy ra và mức nghiêm trọng đối với cá nhân**, không chỉ tác động pháp lý hoặc chi phí cho tổ chức.
+Assessments must weigh **likelihood and severity for individuals**, not solely legal penalties or organizational costs.
 
-## 19. Vai trò và trách nhiệm trong quản trị dữ liệu AI
+## 19. Roles and Responsibilities in AI Data Governance
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Data owner | Xác nhận nguồn, mục đích, nhóm dữ liệu và quyền dùng |
-| Data steward | Duy trì metadata, provenance, quality, lineage và quy tắc dữ liệu |
-| ML/data engineer | Xây pipeline có version, lọc trường, kiểm tra schema và thực thi điều kiện |
-| Model owner | Quản lý model run, artifact, giới hạn sử dụng và đánh giá output |
-| Privacy/DPO hoặc đầu mối quyền riêng tư | Đánh giá ảnh hưởng, mục đích, quyền chủ thể, minh bạch và DPIA khi phù hợp |
-| Legal/IP | Xem xét license, hợp đồng, quyền tác giả, điều kiện chuyển giao và căn cứ pháp lý |
-| Security | Kiểm soát IAM, secret, storage, audit, mã hóa và xử lý sự cố |
-| Procurement/vendor manager | Due diligence, DPA, subprocessor, gia hạn và offboarding |
-| Approver/risk owner | Quyết định phạm vi, điều kiện, rủi ro còn lại và ngoại lệ trong thẩm quyền |
+| Data owner | Confirm sources, purposes, data categories, and usage rights |
+| Data steward | Maintain metadata, provenance, quality, lineage, and data rules |
+| ML/data engineer | Build versioned pipelines, filter fields, validate schemas, enforce conditions |
+| Model owner | Manage model runs, artifacts, usage limits, and output evaluation |
+| Privacy/DPO or privacy lead | Assess impact, purpose, subject rights, transparency, and DPIA when appropriate |
+| Legal/IP | Review licenses, contracts, copyrights, transfer conditions, and legal bases |
+| Security | Control IAM, secrets, storage, audits, encryption, and incident response |
+| Procurement/vendor manager | Due diligence, DPA, subprocessors, renewals, and offboarding |
+| Approver/risk owner | Decide scope, conditions, residual risk, and exceptions within authority |
 
-Không nên giao toàn bộ quyền quyết định dataset cho một kỹ sư chỉ vì họ là người tải dữ liệu. Người tạo pipeline có thể xác nhận kỹ thuật, nhưng quyền và mục đích cần được chủ sở hữu dữ liệu, privacy/legal và các vai trò liên quan xem xét theo quy định tổ chức.
+Do not delegate all dataset decisions to one engineer simply because they downloaded the data. Pipeline builders can validate technical aspects, while rights and purposes must be reviewed by data owners, privacy/legal, and relevant roles per organizational policy.
 
-## 20. Tích hợp kiểm soát provenance vào pipeline
+## 20. Integrating Provenance Controls into Pipelines
 
-Một pipeline tốt kiểm tra quyền **trước khi dữ liệu được sử dụng**, không đợi audit sau khi mô hình đã phát hành.
+A sound pipeline checks rights **before data is used**, rather than waiting for an audit after model release.
 
 ```mermaid
 flowchart TD
-    A[Đăng ký nguồn/dataset] --> B[Kiểm tra provenance và bằng chứng quyền]
-    B --> C{Đủ quyền cho mục đích và phạm vi?}
-    C -->|Không rõ hoặc không| D[Quarantine / không đưa vào job]
-    C -->|Có| E[Privacy screening và kiểm tra dữ liệu]
-    E --> F{PIA/DPIA hoặc phê duyệt bổ sung cần thiết?}
-    F -->|Có| G[Hoàn thành review và điều kiện]
-    F -->|Không| H[Phê duyệt theo quy trình]
+    A[Register source/dataset] --> B[Check provenance and rights evidence]
+    B --> C{Sufficient rights for purpose and scope?}
+    C -->|Unclear or no| D[Quarantine / block from jobs]
+    C -->|Yes| E[Privacy screening and data checks]
+    E --> F{PIA/DPIA or extra approval needed?}
+    F -->|Yes| G[Complete review and conditions]
+    F -->|No| H[Approve per workflow]
     G --> H
-    H --> I[Pin dataset version và pipeline version]
+    H --> I[Pin dataset version and pipeline version]
     I --> J[Training/evaluation/inference]
-    J --> K[Đăng ký model artifact và lineage]
-    K --> L[Monitoring, retention, rights và deletion]
-    D --> M[Điều tra/cập nhật bằng chứng]
+    J --> K[Register model artifact and lineage]
+    K --> L[Monitoring, retention, rights and deletion]
+    D --> M[Investigate/update evidence]
     M --> B
 ```
 
-### Pseudocode gate trước training
+### Pre-Training Gate Pseudocode
 
 ```text
 start_training(run_request):
@@ -639,53 +639,53 @@ start_training(run_request):
     return launch_training_with_auditable_manifest(run_request, dataset)
 ```
 
-Đây là mã giả nêu kiểm soát mong muốn, không phải thư viện triển khai. Trạng thái approved phải do quy trình đáng tin cậy cấp; không cho người gửi job tự khai. Các điều kiện cụ thể thay đổi theo nguồn, mục đích và luật áp dụng.
+This pseudocode illustrates desired controls, not an implementation library. The approved status must be issued by a trusted workflow; do not allow job submitters to self-attest. Specific conditions vary by source, purpose, and applicable law.
 
-### Kiểm tra tại nhiều ranh giới
+### Checks at Multiple Boundaries
 
-- Khi nhận file/API.
-- Khi chuyển raw sang curated.
-- Khi thêm nguồn/field mới.
-- Khi tạo embedding hoặc feature.
-- Khi launch training/fine-tuning/evaluation.
-- Khi gửi dữ liệu cho cloud/vendor.
-- Khi phát hành model hoặc dataset.
-- Khi có yêu cầu quyền chủ thể, thay đổi license hoặc sự cố.
+- Upon receiving files/APIs.
+- When promoting raw to curated.
+- When adding new sources/fields.
+- When generating embeddings or features.
+- When launching training/fine-tuning/evaluation.
+- When sending data to clouds/vendors.
+- When releasing models or datasets.
+- Upon subject rights requests, license changes, or incidents.
 
-Một gate duy nhất lúc upload không đủ nếu dataset bị nối thêm nguồn hoặc thay đổi sau đó.
+A single gate at upload is insufficient if datasets are later appended with new sources or modified.
 
-## 21. Đánh giá tác động quyền riêng tư (PIA/DPIA) cho nguồn và quyền dữ liệu AI
+## 21. Privacy Impact Assessment (PIA/DPIA) for AI Data Sources and Rights
 
-PIA/DPIA có thể cần xem xét khi hoạt động xử lý đạt các tiêu chí pháp lý hoặc có rủi ro đáng kể, chẳng hạn dữ liệu nhạy cảm, quy mô lớn, giám sát có hệ thống, lập hồ sơ hoặc công nghệ/mục đích mới. Điều kiện bắt buộc cụ thể phải được xác định theo luật áp dụng.
+A PIA/DPIA may be required when processing meets statutory criteria or poses significant risk, such as sensitive data, large scale, systematic monitoring, profiling, or novel technologies/purposes. Specific mandatory triggers must be determined under applicable law.
 
-### Câu hỏi đánh giá
+### Assessment Questions
 
-1. Nguồn có thể xác minh, quyền cấp và mục đích có rõ không?
-2. Dữ liệu có được thu thập cho mục đích khác với hoạt động AI hiện tại không?
-3. Cá nhân có thể dự đoán dữ liệu của họ sẽ được dùng theo cách này không?
-4. Có thể đạt mục đích với dữ liệu tổng hợp, ít định danh hoặc ít chi tiết hơn không?
-5. Có thể liên kết dữ liệu với danh tính hoặc suy ra thuộc tính nhạy cảm không?
-6. Việc huấn luyện có thể ảnh hưởng đến cá nhân qua phân loại, chấm điểm hoặc quyết định tự động không?
-7. Dữ liệu/embedding/checkpoint được chia sẻ tới ai và giữ bao lâu?
-8. Có thể thực hiện quyền truy cập, chỉnh sửa, xóa và giới hạn sử dụng không?
-9. Có thể truy xuất dữ liệu nào đã góp phần tạo model artifact không?
-10. Rủi ro còn lại và các điều kiện phê duyệt là gì?
+1. Are sources verifiable, granted rights documented, and purposes clear?
+2. Was the data collected for a different purpose than the current AI activity?
+3. Could individuals reasonably anticipate their data being used this way?
+4. Can the purpose be achieved with synthetic, less identifiable, or coarser data?
+5. Can the data be linked to identities or used to infer sensitive attributes?
+6. Could training affect individuals via classification, scoring, or automated decisions?
+7. Who receives data/embeddings/checkpoints, and how long are they kept?
+8. Can access, rectification, deletion, and processing restriction rights be fulfilled?
+9. Is it traceable which data contributed to a model artifact?
+10. What are the residual risks and approval conditions?
 
-### Ví dụ mô tả rủi ro
+### Risk Description Example
 
-Không nên ghi: “Dữ liệu không hợp pháp”.
+Avoid writing: "Unlawful data."
 
-Nên mô tả: “Pipeline thu thập hồ sơ công khai có email và chức vụ của cá nhân, sau đó liên kết các bản ghi theo ID ổn định để huấn luyện mô hình dự đoán quan hệ nghề nghiệp. Nếu không xác minh điều kiện sử dụng và mục đích, hoạt động có thể tạo hồ sơ về cá nhân vượt kỳ vọng, làm tăng khả năng tiếp thị không mong muốn hoặc suy luận thông tin nhạy cảm.”
+Describe instead: "The pipeline collects public profiles containing individuals' emails and job titles, then links records via stable IDs to train a model predicting professional relationships. Without verifying usage terms and purpose, the activity may profile individuals beyond expectations, increasing risks of unwanted marketing or sensitive inferences."
 
-Mô tả cụ thể giúp chọn biện pháp: loại bỏ nguồn, giới hạn mục đích, bỏ ID ổn định, giảm dữ liệu, thay bằng tổng hợp hoặc dừng hoạt động.
+Specific descriptions guide control selection: dropping sources, narrowing purpose, removing stable IDs, minimizing data, substituting synthetic data, or halting the activity.
 
-### Rủi ro còn lại
+### Residual Risk
 
-Rủi ro còn lại phải dựa trên kiểm soát đã triển khai và kiểm chứng. Một biện pháp “sẽ lọc PII” trong backlog chưa làm giảm rủi ro hiện tại. Nếu vẫn còn khả năng liên kết, tái nhận diện hoặc sử dụng thứ cấp, phải ghi rõ người quyết định, điều kiện, giới hạn và trigger đánh giá lại.
+Residual risk must reflect implemented and verified controls. A "will filter PII" item in the backlog does not reduce current risk. If linkability, re-identifiability, or secondary use risks remain, record the decision maker, conditions, limits, and re-assessment triggers.
 
-## 22. Mẫu review nguồn dữ liệu
+## 22. Data Source Review Template
 
-Một form nội bộ có thể dùng cấu trúc sau để hướng dẫn đánh giá. Đây là ví dụ, cần tùy chỉnh theo tổ chức và pháp luật áp dụng.
+An internal form may use the following structure to guide reviews. This is an example and must be tailored to the organization and applicable law.
 
 ```yaml
 source_review:
@@ -733,87 +733,87 @@ source_review:
       - "Confirm personal data scope"
 ```
 
-Mẫu này minh họa cách quản lý các trường **chưa biết** và tránh gán nhãn được phép khi chưa có bằng chứng. Các giá trị như pending và unknown không phải kết luận tiêu cực; chúng báo rằng pipeline chưa nên tự động sử dụng nguồn cho đến khi người có trách nhiệm đánh giá.
+This template illustrates how to manage **unknown** fields and avoid marking sources permitted without evidence. Values like pending and unknown are not negative conclusions; they signal that the pipeline must not automatically consume the source until responsible reviewers evaluate it.
 
-## 23. Checklist trước khi đưa dataset vào AI/ML
+## 23. Pre-Ingestion Checklist for AI/ML Datasets
 
-**Nguồn và provenance**
+**Sources and Provenance**
 
-- [ ] Xác định được nguồn, pháp nhân/người cung cấp và phương pháp thu thập.
-- [ ] Có ngày, phiên bản, phạm vi, hash/manifest và bằng chứng phù hợp.
-- [ ] Xác định nguồn phụ, subprocessor và các bên nhận tiếp.
-- [ ] Có lineage từ nguồn tới dataset đã biến đổi và model run.
-- [ ] Có thể phân biệt bản ghi hoặc nhóm dữ liệu có điều kiện quyền khác nhau.
+- [ ] Source, supplying legal entity/person, and collection method are identified.
+- [ ] Dates, versions, scope, hashes/manifests, and appropriate evidence exist.
+- [ ] Sub-sources, subprocessors, and onward recipients are identified.
+- [ ] Lineage exists from source to transformed datasets and model runs.
+- [ ] Records or data groups with differing rights conditions can be distinguished.
 
-**Quyền và mục đích**
+**Rights and Purpose**
 
-- [ ] Có căn cứ/điều kiện xử lý dữ liệu cá nhân phù hợp với luật áp dụng.
-- [ ] Đã đọc license/hợp đồng và phiên bản tại thời điểm liên quan.
-- [ ] Quyền bao phủ đúng mục đích và hoạt động: training, fine-tuning, evaluation, inference, chia sẻ hoặc thương mại hóa.
-- [ ] Không suy diễn quyền từ việc dữ liệu công khai hoặc tải được.
-- [ ] Điều kiện ghi công, giới hạn lãnh thổ, thời hạn và phân phối được ghi nhận.
-- [ ] Sử dụng thứ cấp, huấn luyện mô hình và chia sẻ vendor đã được xem xét riêng.
+- [ ] An appropriate legal basis/condition for processing personal data exists under applicable law.
+- [ ] Licenses/contracts and their effective versions at the relevant time have been read.
+- [ ] Rights cover the exact purpose and activities: training, fine-tuning, evaluation, inference, sharing, or commercialization.
+- [ ] Rights are not inferred merely because data is public or downloadable.
+- [ ] Attribution rules, territorial limits, durations, and distribution constraints are documented.
+- [ ] Secondary use, model training, and vendor sharing have been reviewed separately.
 
-**Privacy by Design và vòng đời**
+**Privacy by Design and Lifecycle**
 
-- [ ] Đã phân loại dữ liệu cá nhân/nhạy cảm và khả năng tái nhận diện.
-- [ ] Đã giảm trường, loại bí mật và dữ liệu không cần.
-- [ ] Có minh bạch/cơ chế lựa chọn khi pháp luật và bối cảnh yêu cầu.
-- [ ] Có TTL, backup, retention và xóa cho nguồn, dataset, embedding, log và vendor.
-- [ ] Có quy trình quyền chủ thể và sự kiện mất quyền sử dụng.
-- [ ] PIA/DPIA hoặc screening cần thiết đã được hoàn tất.
-- [ ] Model artifact, vector store và training run có thể truy xuất nguồn.
+- [ ] Personal/sensitive data and re-identifiability have been classified.
+- [ ] Unnecessary fields, secrets, and out-of-scope data have been removed.
+- [ ] Transparency/choice mechanisms exist where required by law and context.
+- [ ] TTL, backups, retention, and deletion exist for sources, datasets, embeddings, logs, and vendors.
+- [ ] Workflows exist for subject rights and rights-loss events.
+- [ ] Required PIA/DPIA or screening has been completed.
+- [ ] Model artifacts, vector stores, and training runs are traceable to sources.
 
-**Phê duyệt và vận hành**
+**Approval and Operations**
 
-- [ ] Data owner, privacy/legal và các bên liên quan đã review.
-- [ ] Bằng chứng và quyết định được lưu có phân quyền.
-- [ ] Dataset version/hash được pin trước training.
-- [ ] Pipeline từ chối nguồn chưa được phê duyệt hoặc có rights hold.
-- [ ] Có trigger đánh giá lại khi license, nguồn, dữ liệu, mục đích hoặc subprocessor thay đổi.
-- [ ] Có phương án cách ly, loại trừ, retraining hoặc xử lý model khi phát sinh vấn đề.
+- [ ] Data owner, privacy/legal, and relevant stakeholders have reviewed.
+- [ ] Evidence and decisions are stored with access controls.
+- [ ] Dataset version/hash is pinned prior to training.
+- [ ] Pipelines reject unapproved sources or sources with active rights holds.
+- [ ] Re-assessment triggers exist when licenses, sources, data, purposes, or subprocessors change.
+- [ ] Plans exist for quarantine, exclusion, retraining, or model handling when issues arise.
 
-## 24. Tình huống thực hành và câu hỏi tự đánh giá
+## 24. Practical Scenarios and Self-Assessment Questions
 
-### Tình huống A: Thu thập bài viết công khai để huấn luyện chatbot
+### Scenario A: Collecting Public Articles to Train a Chatbot
 
-Một đội ML scrape hàng triệu bài viết công khai. Metadata chỉ ghi URL và thời điểm crawl; không có license/version, thông tin tác giả, điều khoản sử dụng hoặc sàng lọc dữ liệu cá nhân.
+An ML team scrapes millions of public articles. Metadata records only URLs and crawl timestamps; there are no licenses/versions, author details, terms of use, or personal data screening.
 
-**Cần làm:** tạm cách ly nguồn chưa xác minh; xác định loại trang, license/terms theo nguồn và thời điểm, phương pháp thu thập, dữ liệu cá nhân/nhạy cảm, mục đích training và rủi ro liên kết. Phân nhóm nguồn, không áp dụng một nhãn quyền cho toàn bộ corpus. Đánh giá xem có thể loại nguồn rủi ro cao hoặc chuyển sang nguồn đã được cấp quyền rõ ràng.
+**Action required:** temporarily quarantine the unverified source; identify site types, licenses/terms per source and timestamp, collection methods, personal/sensitive data, training purpose, and linkage risks. Partition sources rather than applying one rights label across the entire corpus. Evaluate removing high-risk sources or switching to clearly licensed sources.
 
-### Tình huống B: Khách hàng yêu cầu xóa dữ liệu sau khi fine-tune
+### Scenario B: Customer Requests Data Deletion After Fine-Tuning
 
-Một file hỗ trợ chứa thông tin cá nhân đã được đưa vào dataset và fine-tune model. Chủ thể gửi yêu cầu xóa hợp lệ theo cơ chế áp dụng.
+A support file containing personal information entered a dataset and fine-tuned a model. The subject submits a valid deletion request under applicable mechanisms.
 
-**Cần làm:** xác minh yêu cầu và nghĩa vụ; tìm record qua provenance và lineage; xác định model run/checkpoint đã dùng file; xem các bản sao, embedding, output/log và vendor; cách ly khỏi lần huấn luyện tiếp; chọn xử lý phù hợp cho dữ liệu nguồn và model artifact, có kiểm thử và tài liệu về giới hạn. Không trả lời rằng “đã xóa file nên model chắc chắn quên”.
+**Action required:** verify request and obligations; trace records via provenance and lineage; identify model runs/checkpoints using the file; review copies, embeddings, outputs/logs, and vendors; exclude from future training; select appropriate handling for source data and model artifacts, with testing and documented limitations. Do not reply that "deleting the file guarantees the model forgot".
 
-### Tình huống C: Nhà cung cấp tuyên bố dataset “fully anonymized”
+### Scenario C: Vendor Claims Dataset Is "Fully Anonymized"
 
-Nhà cung cấp bỏ tên và email nhưng giữ ID ổn định, ngày sinh, mã bưu chính và lịch sử sự kiện.
+The vendor stripped names and emails but retained persistent IDs, dates of birth, postal codes, and event histories.
 
-**Cần làm:** kiểm tra nguy cơ liên kết/tái nhận diện, dữ liệu phụ trợ và độ hiếm của tổ hợp thuộc tính. Xác định đây là giả danh hay đã đạt tiêu chí ẩn danh theo bối cảnh pháp lý. Nếu vẫn liên kết được cá nhân, tiếp tục áp dụng kiểm soát dữ liệu cá nhân và quyền sử dụng tương ứng.
+**Action required:** check linkage/re-identification risks, auxiliary data, and uniqueness of attribute combinations. Determine whether this is pseudonymization or meets anonymization criteria under the legal context. If individuals remain linkable, continue applying personal data controls and corresponding usage rights.
 
-### Tình huống D: License chỉ cho dùng phi thương mại
+### Scenario D: License Permits Non-Commercial Use Only
 
-Nhóm sản phẩm muốn dùng dataset này để xây một dịch vụ AI miễn phí lúc đầu, nhưng sau đó dự định đưa vào gói thuê bao.
+A product team wants to use this dataset to build an AI service that is free initially, then plans to include it in paid subscription tiers.
 
-**Cần làm:** không suy luận “sản phẩm miễn phí” đồng nghĩa mục đích phi thương mại; kiểm tra chính xác điều khoản, cấu trúc kinh doanh, phân phối và hoạt động dự định, yêu cầu legal/IP xác nhận trước khi mở rộng. Nếu không có quyền phù hợp, thay nguồn hoặc xin quyền mới.
+**Action required:** do not equate "free product" with non-commercial purpose; examine exact terms, business structure, distribution, and planned activities, and obtain legal/IP confirmation before expansion. If suitable rights are lacking, replace the source or obtain new rights.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Sự khác nhau giữa “có thể tải xuống”, “có quyền truy cập” và “có quyền dùng để huấn luyện” là gì?
-2. Vì sao license nội dung không tự động giải quyết quyền xử lý dữ liệu cá nhân?
-3. Một dataset công khai có thể tạo rủi ro quyền riêng tư nào sau khi được kết hợp và lập hồ sơ ở quy mô lớn?
-4. Vì sao cần lưu version và hash của dataset trước mỗi training run?
-5. Khi một vendor không tiết lộ subprocessor, nên ghi trạng thái review như thế nào?
-6. Dữ liệu embedding hoặc synthetic có thể vẫn liên quan đến nguồn cá nhân ra sao?
-7. Khác biệt giữa xóa dữ liệu khỏi RAG index và loại bỏ ảnh hưởng dữ liệu khỏi model đã huấn luyện là gì?
-8. Vì sao một yêu cầu xóa cần truy xuất lineage tới dataset và model artifact?
-9. Những điều kiện nào có thể khiến quyền sử dụng chỉ có hiệu lực trong một thời hạn hoặc một mục đích?
-10. Nếu phát hiện dataset có nguồn không rõ sau khi model đã phát hành, những hệ thống và quyết định nào cần được rà soát?
+1. What is the difference between "downloadable", "having access rights", and "having rights to use for training"?
+2. Why does a content license not automatically resolve personal data processing rights?
+3. What privacy risks can a public dataset create after large-scale combination and profiling?
+4. Why must dataset versions and hashes be recorded before each training run?
+5. When a vendor does not disclose subprocessors, how should the review status be recorded?
+6. How can embeddings or synthetic data remain linked to personal sources?
+7. What is the difference between deleting data from a RAG index and removing data influence from a trained model?
+8. Why must a deletion request trace lineage to datasets and model artifacts?
+9. What conditions might restrict usage rights to a specific duration or purpose?
+10. If a dataset is discovered to have an unknown source after model release, which systems and decisions must be reviewed?
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Nguồn gốc và quyền sử dụng dữ liệu là nền móng của một quy trình AI/ML có trách nhiệm.** Có dữ liệu trong tay hoặc truy cập được qua Internet không chứng minh tổ chức được quyền thu thập, huấn luyện, chia sẻ hay thương mại hóa. Phải xác định nguồn, bên cung cấp, điều kiện cấp quyền, căn cứ xử lý dữ liệu cá nhân, mục đích, người nhận, thời hạn và giới hạn sử dụng cho từng hoạt động.
+**Data provenance and usage rights form the foundation of a responsible AI/ML workflow.** Having data in hand or accessing it via the Internet does not prove the organization is entitled to collect, train on, share, or commercialize it. Sources, suppliers, licensing terms, personal data processing bases, purposes, recipients, retention limits, and usage constraints must be established for each activity.
 
-Với **Privacy by Design**, hãy duy trì provenance và lineage từ nguồn đến model artifact; chỉ đưa vào pipeline dữ liệu đã được xem xét; giảm dữ liệu cá nhân không cần thiết; quản lý vendor, subprocessor và chuyển dữ liệu; xây quy trình đáp ứng quyền của chủ thể, retention và xóa; đánh giá rủi ro và kiểm chứng bằng bằng chứng. Khi nguồn hoặc quyền chưa rõ, ghi nhận khoảng trống và cách ly dữ liệu cho đến khi có quyết định có trách nhiệm. Đó là cách giúp hệ thống AI/ML có thể giải thích **đã dùng dữ liệu nào, vì sao được dùng và phải xử lý thế nào khi quyền hoặc mục đích thay đổi**.
+With **Privacy by Design**, maintain provenance and lineage from source to model artifact; admit only reviewed data into pipelines; minimize unnecessary personal data; govern vendors, subprocessors, and data transfers; build workflows for subject rights, retention, and deletion; and assess risks and verify with evidence. When provenance or rights are unclear, document the gap and quarantine the data until a responsible decision is made. That is how AI/ML systems remain accountable for **what data was used, why it was used, and how to respond when rights or purposes change**.

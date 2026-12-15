@@ -1,453 +1,453 @@
-# Keychain và keystore
+# Keychain and keystore
 
-## Mục tiêu học tập
+## Learning objectives
 
-Một ứng dụng di động thường cần giữ refresh token, khóa riêng dùng xác thực thiết bị, seed mã hóa hoặc thông tin đăng nhập của một dịch vụ. Nếu lưu các giá trị này trong file cấu hình, cơ sở dữ liệu ứng dụng hoặc vùng lưu trữ có thể đọc trực tiếp, việc sao chép dữ liệu ứng dụng có thể làm lộ credential và cho phép attacker mạo danh người dùng.
+A mobile application often needs to keep refresh tokens, device-authentication private keys, encryption seeds, or service credentials. If these values are stored in configuration files, app databases, or directly readable storage, copying app data can expose credentials and allow attackers to impersonate users.
 
-**Keychain** trên nền tảng Apple và **Android Keystore** trên Android là các cơ chế nền tảng để lưu trữ hoặc sử dụng credential, khóa mật mã và dữ liệu nhạy cảm với sự bảo vệ của hệ điều hành. Chúng cung cấp ranh giới truy cập, chính sách sử dụng khóa và trong một số thiết bị khả năng bảo vệ bằng phần cứng. Ứng dụng có thể yêu cầu hệ điều hành thực hiện thao tác ký hoặc giải mã mà không cần lấy private key thô ra khỏi vùng bảo vệ.
+**Keychain** on Apple platforms and **Android Keystore** on Android are platform mechanisms for storing or using credentials, cryptographic keys, and sensitive data under operating system protection. They provide access boundaries, key usage policies, and on some devices hardware-backed protection. Applications can ask the OS to perform signing or decryption operations without ever pulling the raw private key out of the protected boundary.
 
-Keychain và Keystore không phải là một giải pháp thần kỳ chống mọi loại malware. Chúng giảm nguy cơ lộ dữ liệu khi file ứng dụng hoặc backup bị sao chép, nhưng một ứng dụng đang chạy dưới quyền người dùng vẫn có thể được phép sử dụng credential. Nếu process bị chiếm quyền, attacker có thể gọi API hợp lệ, đọc dữ liệu sau giải mã hoặc thao túng giao diện để lừa người dùng xác thực.
+Keychain and Keystore are not a silver bullet against all malware. They reduce the risk of data exposure when app files or backups are copied, but an application running under the user's privileges may still be permitted to use the credential. If a process is compromised, an attacker can invoke legitimate APIs, read data after decryption, or manipulate the UI to trick the user into authenticating.
 
-Bài học thuộc chương **Lưu trữ credential** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Keychain và Keystore là lớp lưu trữ phía thiết bị giúp bảo vệ token, khóa và credential trong suốt vòng đời xác thực.
+This lesson belongs to the **Credential Storage** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Keychain and Keystore form the device-side storage layer protecting tokens, keys, and credentials throughout the authentication lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt secure storage, key management, encryption at rest và hardware-backed key protection.
-- Mô tả vai trò của Apple Keychain, Secure Enclave, Android Keystore và StrongBox.
-- Chọn loại dữ liệu phù hợp để lưu trực tiếp, mã hóa rồi lưu, hoặc không lưu trên thiết bị.
-- Thiết kế lưu access token, refresh token, private key, TOTP seed và recovery material.
-- Cấu hình quyền truy cập theo trạng thái khóa thiết bị, passcode, biometric và mục đích sử dụng.
-- Hiểu access group, app sandbox, key alias, key attestation và giới hạn backup/synchronization.
-- Thiết kế enrollment, rotation, revocation, logout và xử lý khi thiết bị bị mất.
-- Tránh hardcode secret, lưu token trong log, local storage hoặc file không được bảo vệ.
-- Viết ví dụ Swift và Kotlin/Java, cùng bộ kiểm thử và checklist triển khai.
+- Distinguish among secure storage, key management, encryption at rest, and hardware-backed key protection.
+- Describe the roles of Apple Keychain, Secure Enclave, Android Keystore, and StrongBox.
+- Choose which data types should be stored directly, encrypted before storage, or not stored on the device.
+- Design storage for access tokens, refresh tokens, private keys, TOTP seeds, and recovery material.
+- Configure access permissions based on device lock state, passcode, biometrics, and intended purpose.
+- Understand access groups, app sandboxes, key aliases, key attestation, and backup/synchronization boundaries.
+- Design enrollment, rotation, revocation, logout, and lost-device handling.
+- Avoid hardcoding secrets or storing tokens in logs, local storage, or unprotected files.
+- Write Swift and Kotlin/Java examples, along with test suites and implementation checklists.
 
-## 1. Credential storage giải quyết vấn đề gì?
+## 1. What problems does credential storage solve?
 
-Credential là dữ liệu hoặc vật mang bí mật/khóa mà hệ thống dùng để xác thực hoặc cho phép một thao tác. Trên thiết bị di động, credential có thể gồm:
+A credential is data or an artifact carrying a secret/key that a system uses to authenticate or authorize an operation. On mobile devices, credentials can include:
 
-- Refresh token hoặc access token.
-- Private key của thiết bị dùng ký challenge.
-- Client certificate hoặc khóa riêng tương ứng.
-- Seed TOTP, recovery code hoặc secret dùng cho một giao thức.
-- Mật khẩu được lưu theo yêu cầu đặc biệt của ứng dụng (thường nên tránh lưu).
-- Khóa mã hóa dữ liệu cục bộ hoặc khóa bọc khóa.
-- Cookie phiên trong ứng dụng có embedded browser hoặc web view.
+- Refresh tokens or access tokens.
+- Device private keys used to sign challenges.
+- Client certificates or their corresponding private keys.
+- TOTP seeds, recovery codes, or protocol secrets.
+- Passwords saved under special app requirements (generally should be avoided).
+- Local data encryption keys or key-wrapping keys.
+- Session cookies in apps with embedded browsers or web views.
 
-Rủi ro không chỉ nằm ở việc attacker đọc được file. Credential có thể lộ qua backup, crash dump, log, analytics, clipboard, screenshot, debug build, thiết bị đã root/jailbreak, thư viện bên thứ ba hoặc một API chẩn đoán quá rộng.
+Risks do not stop at an attacker reading a file. Credentials can leak via backups, crash dumps, logs, analytics, the clipboard, screenshots, debug builds, rooted/jailbroken devices, third-party libraries, or overly broad diagnostic APIs.
 
-### Mục tiêu bảo vệ
+### Protection goals
 
-Một thiết kế lưu trữ credential cần xem xét:
+A credential storage design must consider:
 
-1. **Confidentiality:** người không được phép không thể đọc secret hoặc private key.
-2. **Integrity:** attacker không thể thay credential, metadata hoặc policy mà ứng dụng tin cậy.
-3. **Isolation:** ứng dụng khác không thể đọc dữ liệu của app.
-4. **Key non-exportability:** private key có thể được sử dụng nhưng không xuất ra dạng byte thô.
-5. **Access control:** thao tác nhạy cảm chỉ diễn ra khi điều kiện thiết bị/người dùng phù hợp.
-6. **Lifecycle:** credential có thể được tạo, dùng, xoay vòng, thu hồi và xóa.
-7. **Recovery:** mất thiết bị hoặc gỡ ứng dụng không tạo ra đường khôi phục yếu.
-8. **Auditability:** hệ thống backend có thể phát hiện credential bị thay thế, thu hồi hoặc sử dụng bất thường.
+1. **Confidentiality:** unauthorized parties cannot read secrets or private keys.
+2. **Integrity:** attackers cannot alter credentials, metadata, or policies trusted by the app.
+3. **Isolation:** other applications cannot read the app's data.
+4. **Key non-exportability:** private keys can be used without being exported as raw bytes.
+5. **Access control:** sensitive operations occur only when device/user conditions are met.
+6. **Lifecycle:** credentials can be created, used, rotated, revoked, and deleted.
+7. **Recovery:** device loss or app uninstallation does not create weak recovery paths.
+8. **Auditability:** backend systems can detect replaced, revoked, or anomalously used credentials.
 
-### Phân biệt các lớp bảo vệ
+### Distinguishing protection layers
 
-| Lớp | Bảo vệ điều gì | Ví dụ |
+| Layer | What it protects | Example |
 | --- | --- | --- |
-| App sandbox | Cách ly file và process giữa ứng dụng | App A không đọc thư mục riêng của App B |
-| Keychain/Keystore | Lưu hoặc thao tác với credential/key theo policy | Lưu refresh token, ký challenge |
-| Secure Enclave/StrongBox | Bảo vệ một số thao tác và key material bằng phần cứng | Private key không xuất được |
-| File/data encryption | Mã hóa dữ liệu ứng dụng trước khi lưu | SQLite được mã hóa bằng data key |
-| Server-side control | Thu hồi và giới hạn quyền credential | Revoke refresh-token family |
-| Device integrity/attestation | Cung cấp tín hiệu về trạng thái thiết bị/app | Kiểm tra key attestation hoặc app integrity |
+| App sandbox | Isolates files and processes between apps | App A cannot read App B's private directory |
+| Keychain/Keystore | Stores or operates on credentials/keys per policy | Storing refresh tokens, signing challenges |
+| Secure Enclave/StrongBox | Protects specific operations and key material in hardware | Non-exportable private keys |
+| File/data encryption | Encrypts app data before persistence | SQLite encrypted with a data key |
+| Server-side control | Revokes and limits credential scope | Revoking a refresh-token family |
+| Device integrity/attestation | Provides signals on device/app state | Verifying key attestation or app integrity |
 
-Không lớp nào thay thế toàn bộ các lớp khác. Keychain/Keystore không tự quyết định người dùng được phép đọc đơn hàng nào; backend vẫn phải xác minh token và authorization.
+No single layer replaces all others. Keychain/Keystore does not decide which orders a user is allowed to read; the backend must still verify tokens and authorization.
 
-## 2. Chọn đúng nơi lưu dữ liệu
+## 2. Choosing the right storage location
 
-Không phải dữ liệu nào cũng cần đưa vào Keychain hoặc Keystore. Trước tiên cần phân loại dữ liệu theo giá trị, khả năng tái tạo, thời hạn và tác động nếu bị lộ.
+Not all data belongs in Keychain or Keystore. First classify data by value, recoverability, lifetime, and impact if compromised.
 
-| Dữ liệu | Cách lưu phù hợp thường gặp | Lưu ý |
+| Data | Common appropriate storage | Notes |
 | --- | --- | --- |
-| Access token ngắn hạn | Memory khi có thể | Tránh lưu lâu; không log |
-| Refresh token | Keychain hoặc encrypted storage dựa trên Keystore | Có rotation và revocation phía server |
-| Private key thiết bị | Tạo và giữ trong Keychain/Secure Enclave hoặc Android Keystore | Ưu tiên non-exportable khi phù hợp |
-| Public key | App database hoặc server | Không phải secret; vẫn cần integrity và identity binding |
-| TOTP seed | Secret store được bảo vệ, thường mã hóa bằng key trong Keystore | Chỉ app cần xác minh mới được đọc |
-| Recovery code | Tránh lưu lâu trên thiết bị; nếu cần thì mã hóa và giới hạn truy cập | Ưu tiên hiển thị một lần và lưu ở nơi an toàn do người dùng kiểm soát |
-| Password | Thông thường không lưu | Dùng password manager/OS autofill thay vì tự giữ plaintext |
-| User profile/cache | App storage; mã hóa nếu nhạy cảm | Không phải mọi dữ liệu đều cần Keychain |
-| Khóa mã hóa dữ liệu | Keychain/Keystore/KMS tùy nơi dữ liệu tồn tại | Tách data key và key-encryption key |
-| API secret dùng chung | Không nhúng vào app mobile | Secret trong app có thể bị trích xuất |
+| Short-lived access token | Memory when possible | Avoid long persistence; never log |
+| Refresh token | Keychain or Keystore-backed encrypted storage | Pair with server-side rotation and revocation |
+| Device private key | Generate and keep in Keychain/Secure Enclave or Android Keystore | Prefer non-exportable when appropriate |
+| Public key | App database or server | Not a secret; still requires integrity and identity binding |
+| TOTP seed | Protected secret store, often encrypted with a Keystore key | Only the verifying app should read it |
+| Recovery code | Avoid long-term device storage; if needed, encrypt and restrict access | Prefer one-time display saved in user-controlled secure storage |
+| Password | Generally do not store | Use password managers/OS autofill instead of holding plaintext |
+| User profile/cache | App storage; encrypt if sensitive | Not every piece of data belongs in Keychain |
+| Data encryption key | Keychain/Keystore/KMS depending on where data resides | Separate data keys from key-encryption keys |
+| Shared API secret | Never embed in mobile apps | Secrets in apps can be extracted |
 
-### Không lưu mật khẩu để “đăng nhập tự động”
+### Never store passwords for "auto-login"
 
-Ứng dụng native nên dùng OAuth/OIDC Authorization Code Flow với PKCE và browser/system authentication session khi phù hợp. Sau khi đổi authorization code, lưu refresh token trong secure storage; access token nên giữ trong memory nếu kiến trúc cho phép. Khi cần xác thực lại, dùng passkey, system credential provider hoặc flow chuẩn thay vì lưu password người dùng.
+Native apps should use OAuth/OIDC Authorization Code Flow with PKCE and browser/system authentication sessions where appropriate. After exchanging the authorization code, store the refresh token in secure storage; keep access tokens in memory if the architecture allows. When reauthentication is needed, use passkeys, system credential providers, or standard flows instead of saving user passwords.
 
-### Không nhúng client secret vào ứng dụng public
+### Never embed client secrets in public apps
 
-Ứng dụng mobile và browser không thể giữ client secret lâu dài trước người dùng kiểm soát thiết bị. Secret nhúng trong APK, IPA, JavaScript bundle hoặc native binary có thể bị trích xuất. Dùng public client với PKCE; credential của backend confidential client phải ở server-side secret manager.
+Mobile and browser apps cannot keep long-lived client secrets hidden from users who control the device. Secrets embedded in APKs, IPAs, JavaScript bundles, or native binaries can be extracted. Use public clients with PKCE; confidential client credentials belong in a server-side secret manager.
 
-## 3. Apple Keychain là gì?
+## 3. What is Apple Keychain?
 
-Keychain là dịch vụ lưu trữ an toàn của các nền tảng Apple. Ứng dụng thao tác với Keychain qua Security framework, tạo item có thuộc tính và access control. Hệ điều hành quản lý việc lưu trữ, bảo vệ và kiểm soát truy cập theo entitlement, access group và accessibility class.
+Keychain is the secure storage service on Apple platforms. Applications interact with Keychain via the Security framework, creating items with attributes and access controls. The OS manages storage, protection, and access control based on entitlements, access groups, and accessibility classes.
 
-Keychain có thể lưu password, token, certificate, key và dữ liệu nhỏ nhạy cảm. Private key có thể được tạo hoặc sử dụng thông qua API mật mã; với một số loại key và thiết bị, private key có thể được bảo vệ bởi Secure Enclave.
+Keychain can store passwords, tokens, certificates, keys, and small sensitive data blobs. Private keys can be generated or used through cryptographic APIs; for certain key types and devices, private keys can be protected by the Secure Enclave.
 
-### Keychain item
+### Keychain items
 
-Một item có thể gồm:
+An item may include:
 
-- Class: generic password, internet password, key, certificate hoặc identity.
-- Account/service/server: thuộc tính định danh item.
-- Access group: nhóm ứng dụng được phép chia sẻ item theo entitlement.
-- Accessibility: thời điểm và điều kiện thiết bị cho phép truy cập.
-- Access control: điều kiện xác thực người dùng như passcode hoặc biometric.
-- Value data hoặc key reference: dữ liệu hoặc tham chiếu khóa được bảo vệ.
+- Class: generic password, internet password, key, certificate, or identity.
+- Account/service/server: attributes identifying the item.
+- Access group: group of apps allowed to share the item per entitlements.
+- Accessibility: when and under what device conditions access is permitted.
+- Access control: user authentication conditions such as passcode or biometrics.
+- Value data or key reference: protected data or key reference.
 
-Không dùng một service/account cố định cho mọi credential nếu điều đó khiến các token hoặc tài khoản khác nhau ghi đè nhau. Đặt namespace rõ ràng, quản lý version và xử lý duplicate item.
+Do not use a single fixed service/account pair for all credentials if doing so causes different tokens or accounts to overwrite one another. Use clear namespaces, manage versions, and handle duplicate items.
 
-### Accessibility class
+### Accessibility classes
 
-Accessibility class quy định khi nào item có thể được truy cập, ví dụ khi thiết bị đang mở khóa hoặc sau lần mở khóa đầu tiên sau khi khởi động. Các biến thể chỉ dùng trên thiết bị hiện tại giúp giới hạn việc di chuyển item qua backup/restore hoặc đồng bộ.
+Accessibility classes specify when an item can be accessed, such as while the device is unlocked or after the first unlock following boot. "This device only" variants restrict items from migrating through backups/restores or syncing.
 
-Các lựa chọn thường gặp trong Keychain Services gồm:
+Common choices in Keychain Services include:
 
-- **When unlocked:** chỉ truy cập khi thiết bị đang mở khóa.
-- **After first unlock:** có thể truy cập sau khi người dùng mở khóa thiết bị lần đầu sau khi khởi động; phù hợp một số tác vụ nền nhưng phải cân nhắc rủi ro.
-- **When passcode set:** yêu cầu thiết bị có passcode và có thể gắn với Secure Enclave/access control tùy loại key.
-- **This device only:** item không được migrate theo backup/restore hoặc sync theo semantics của class tương ứng.
+- **When unlocked:** accessible only while the device is unlocked.
+- **After first unlock:** accessible after the user unlocks the device for the first time following reboot; suitable for certain background tasks, though risks must be weighed.
+- **When passcode set:** requires the device to have a passcode configured and can combine with Secure Enclave/access control depending on key type.
+- **This device only:** item is not migrated via backup/restore or synced under the semantics of the corresponding class.
 
-Tên class và khả năng kết hợp thay đổi theo API/platform version. Chọn theo yêu cầu thực tế, không mặc định class tiện nhất là an toàn nhất.
+Class names and valid combinations vary across API/platform versions. Select based on actual requirements rather than assuming the most convenient class is secure enough.
 
-### Access group và Keychain sharing
+### Access groups and Keychain sharing
 
-Nhiều ứng dụng cùng nhà phát triển có thể chia sẻ Keychain item qua Keychain access group nếu được cấp entitlement phù hợp. Đây là ranh giới tin cậy giữa các ứng dụng cùng nhóm phát triển.
+Multiple apps from the same developer can share Keychain items through a Keychain access group if granted matching entitlements. This creates a trust boundary among apps from the same development team.
 
-- Chỉ chia sẻ credential khi có nhu cầu sản phẩm rõ ràng.
-- Không cấp access group rộng cho mọi app chỉ để tiện tích hợp.
-- Kiểm tra entitlement trong signing/provisioning.
-- Không xem bundle identifier giống nhau là bằng chứng đủ để chia sẻ.
-- Khi gỡ hoặc chuyển ứng dụng, xử lý item cũ theo policy; không giả định uninstall luôn xóa sạch Keychain item.
+- Share credentials only when there is a clear product requirement.
+- Do not grant broad access groups to all apps merely for integration convenience.
+- Verify entitlements during signing/provisioning.
+- Do not treat matching bundle identifiers alone as sufficient proof for sharing.
+- When removing or migrating apps, handle old items per policy; never assume uninstallation wipes Keychain items cleanly.
 
-Keychain item có thể tồn tại sau khi app bị gỡ trong một số trường hợp. Nếu dữ liệu cần bị xóa khi người dùng xóa tài khoản hoặc gỡ app, phải thiết kế thao tác xóa rõ ràng và có server-side revocation; đừng dựa vào uninstall làm cơ chế xóa credential.
+Keychain items may persist after an app is uninstalled in certain cases. If data must be purged when a user deletes an account or uninstalls an app, implement explicit deletion and server-side revocation; do not rely on uninstall as a credential-deletion mechanism.
 
-## 4. Secure Enclave trên thiết bị Apple
+## 4. Secure Enclave on Apple devices
 
-Secure Enclave là một subsystem bảo mật dựa trên phần cứng, tách biệt với application processor. Nó hỗ trợ tạo và sử dụng một số loại khóa theo policy, đồng thời bảo vệ key material khỏi việc trích xuất trực tiếp qua API thông thường.
+The Secure Enclave is a hardware-based security subsystem isolated from the application processor. It supports generating and using specific key types under policy while protecting key material from direct extraction via standard APIs.
 
-### Non-exportable private key
+### Non-exportable private keys
 
-Với private key được bảo vệ bởi Secure Enclave, ứng dụng có thể yêu cầu ký dữ liệu bằng key reference. Ứng dụng nhận chữ ký nhưng không nhận private key thô.
+With a private key protected by the Secure Enclave, an app can request data signing using a key reference. The app receives the signature, never the raw private key.
 
-Điều này giúp giảm hậu quả khi attacker đọc được file app hoặc memory của một số thành phần. Tuy nhiên:
+This reduces the blast radius if an attacker reads app files or memory from certain components. However:
 
-- App bị chiếm quyền vẫn có thể gọi thao tác ký nếu policy cho phép.
-- Attacker có thể điều khiển dữ liệu được ký nếu app không xác minh transaction/context.
-- Secure Enclave không thay thế server-side authorization.
-- Khả năng hỗ trợ thuật toán/key type phụ thuộc thiết bị và API.
-- Backup/restore không biến private key Secure Enclave thành key có thể xuất.
+- A compromised app can still invoke signing operations if policy permits.
+- An attacker can control what gets signed if the app does not verify transaction/context details.
+- The Secure Enclave does not replace server-side authorization.
+- Algorithm/key type support depends on the device and API.
+- Backup/restore does not turn a Secure Enclave private key into an exportable key.
 
-### User presence và biometric access control
+### User presence and biometric access control
 
-Ứng dụng có thể yêu cầu thao tác với key/item sau khi người dùng xác thực bằng passcode hoặc biometric. Access control có thể gắn với trạng thái biometric enrollment, tập biometric hiện tại hoặc yêu cầu user presence.
+Applications can require user authentication via passcode or biometrics before operating on a key/item. Access controls can bind to biometric enrollment state, the current biometric set, or user presence requirements.
 
-Ví dụ, một private key dùng ký giao dịch có thể yêu cầu biometric mỗi lần sử dụng. Khi biometric set thay đổi, policy có thể làm key không còn dùng được và yêu cầu đăng ký lại.
+For example, a private key used to sign transactions may require biometric authentication on every use. When the biometric set changes, policy can invalidate the key and require re-enrollment.
 
-Không nên yêu cầu biometric cho mọi thao tác nhỏ nếu điều đó làm UX khó dùng. Chọn policy theo hậu quả: mở ứng dụng, xem dữ liệu, xuất dữ liệu, thay authenticator hoặc ký giao dịch có thể có yêu cầu khác nhau.
+Do not prompt for biometrics on every minor action if doing so harms UX. Choose policies proportional to impact: opening the app, viewing data, exporting data, changing authenticators, or signing transactions may warrant different rules.
 
-### Biometric không phải secret mà server nhận
+### Biometrics are not a secret sent to the server
 
-Face ID/Touch ID xác minh người dùng cục bộ qua hệ điều hành. Ứng dụng thường nhận kết quả cho phép thao tác hoặc key được sử dụng; không nhận mẫu sinh trắc học thô. Không gửi dữ liệu sinh trắc học đến backend và không tuyên bố server đã nhận diện khuôn mặt/vân tay chỉ vì local biometric prompt thành công.
+Face ID/Touch ID verify the user locally via the OS. The app typically receives permission to proceed or access the key, never raw biometric templates. Never send biometric data to the backend, and never claim the server authenticated a face or fingerprint merely because a local biometric prompt succeeded.
 
-## 5. Android Keystore là gì?
+## 5. What is Android Keystore?
 
-Android Keystore là hệ thống cho phép ứng dụng tạo, lưu và sử dụng key material thông qua API Android. Key có thể được giữ trong software-backed Keystore hoặc được bảo vệ bởi phần cứng như Trusted Execution Environment (TEE) hay StrongBox nếu thiết bị hỗ trợ.
+Android Keystore is a system enabling apps to create, store, and use key material via Android APIs. Keys can live in a software-backed Keystore or be protected by hardware such as a Trusted Execution Environment (TEE) or StrongBox where supported by the device.
 
-Điểm quan trọng là ứng dụng thường giữ alias/tham chiếu khóa, còn thao tác mật mã được thực hiện bởi provider. Private key có thể không xuất được khỏi Keystore; ứng dụng yêu cầu ký/giải mã mà không đọc key bytes.
+Crucially, the app typically holds an alias/key reference while cryptographic operations are executed by the provider. Private keys can be non-exportable from Keystore; the app requests signing/decryption without reading key bytes.
 
-### Alias và key entry
+### Aliases and key entries
 
-Mỗi key entry có alias trong namespace của ứng dụng. Alias không phải secret; nó là tên tham chiếu. Bảo vệ nằm ở quyền truy cập key, trạng thái và policy.
+Each key entry has an alias within the app's namespace. An alias is not a secret; it is a reference name. Protection lies in key access permissions, state, and policy.
 
-- Tạo alias riêng theo mục đích, ví dụ khóa ký challenge và khóa mã hóa database.
-- Không dùng một key cho nhiều mục đích mật mã khác nhau.
-- Có version trong alias hoặc metadata để hỗ trợ rotation.
-- Kiểm tra key còn tồn tại và có thể dùng sau update/restore.
-- Xử lý trường hợp thiết bị không hỗ trợ hardware-backed key.
-- Không lưu private key bytes vào file chỉ vì Keystore không khả dụng.
+- Create separate aliases per purpose, such as challenge signing vs. database encryption.
+- Never reuse a single key across different cryptographic purposes.
+- Include versions in aliases or metadata to support rotation.
+- Verify the key still exists and remains usable after updates/restores.
+- Handle devices that do not support hardware-backed keys.
+- Never fall back to writing raw private key bytes to a file simply because Keystore is unavailable.
 
-### TEE và StrongBox
+### TEE and StrongBox
 
-TEE là môi trường thực thi được cô lập bằng phần cứng/firmware trên một số thiết bị. StrongBox là môi trường bảo mật chuyên dụng có yêu cầu bảo vệ cao hơn, nếu thiết bị có hỗ trợ.
+A TEE is an execution environment isolated by hardware/firmware on some devices. StrongBox is a dedicated security environment with stricter protection guarantees when supported by hardware.
 
-Hardware-backed key có thể giảm nguy cơ trích xuất key, nhưng mức bảo đảm phụ thuộc thiết bị, nhà sản xuất, phiên bản Android và triển khai. Ứng dụng cần kiểm tra security level/attestation khi policy yêu cầu, không suy ra StrongBox chỉ từ việc tạo key thành công.
+Hardware-backed keys reduce key extraction risks, though exact assurance depends on the device, manufacturer, Android version, and implementation. Apps must check security levels/attestation when required by policy, rather than inferring StrongBox solely because key generation succeeded.
 
-### User authentication requirement
+### User authentication requirements
 
-Android Keystore có thể cấu hình key chỉ dùng sau khi người dùng xác thực bằng cơ chế được nền tảng hỗ trợ. Tùy API level và cấu hình, key có thể yêu cầu xác thực cho mỗi thao tác hoặc trong một validity window.
+Android Keystore can configure keys to be usable only after user authentication via platform-supported mechanisms. Depending on API level and configuration, keys can require authentication on every operation or within a validity window.
 
-Cần phân biệt:
+Distinguish among:
 
-- Key được bảo vệ bằng phần cứng.
-- Key yêu cầu user authentication.
-- Prompt biometric hiển thị.
-- Key được ràng buộc với biometric enrollment hoặc device credential.
+- A hardware-protected key.
+- A key requiring user authentication.
+- Displaying a biometric prompt.
+- A key bound to biometric enrollment or device credentials.
 
-Đây là các thuộc tính khác nhau. Một key có thể hardware-backed nhưng không yêu cầu biometric; một key yêu cầu biometric không nhất thiết nằm trong StrongBox.
+These are distinct properties. A key can be hardware-backed without requiring biometrics; a key requiring biometrics does not necessarily live inside StrongBox.
 
-## 6. StrongBox và key attestation
+## 6. StrongBox and key attestation
 
-StrongBox có thể cung cấp môi trường lưu và sử dụng key độc lập hơn TEE, với các bảo vệ phần cứng bổ sung. Không phải thiết bị Android nào cũng có StrongBox; ứng dụng phải có fallback policy rõ ràng.
+StrongBox can provide a more isolated environment for storing and using keys than a TEE, with additional hardware protections. Not every Android device has StrongBox; apps must define a clear fallback policy.
 
-### Khi nào yêu cầu StrongBox?
+### When to require StrongBox?
 
-Có thể yêu cầu StrongBox cho private key có giá trị cao nếu:
+Require StrongBox for high-value private keys when:
 
-- Thiết bị hỗ trợ.
-- Hiệu năng và thuật toán đáp ứng use case.
-- Chính sách sản phẩm yêu cầu mức bảo vệ phần cứng cụ thể.
-- Có quy trình fallback hoặc từ chối rõ ràng khi không hỗ trợ.
+- The device supports it.
+- Performance and algorithms meet the use case.
+- Product policy mandates a specific hardware protection level.
+- A clear fallback or denial workflow exists when unsupported.
 
-Không nên bắt mọi thiết bị dùng StrongBox nếu nghiệp vụ không cần và người dùng sẽ bị loại khỏi dịch vụ mà không có phương án thay thế.
+Do not mandate StrongBox across all devices if the business case does not require it and users would be locked out without an alternative.
 
 ### Key attestation
 
-Android key attestation có thể cung cấp bằng chứng về thuộc tính key generation, security level và trạng thái boot/OS theo cấu trúc attestation được nền tảng hỗ trợ. Backend cần xác minh attestation chain, challenge, thời gian, trạng thái chứng thư và các extension liên quan.
+Android key attestation can provide evidence of key generation properties, security level, and boot/OS state in a platform-supported attestation structure. The backend must verify the attestation chain, challenge, timestamps, certificate status, and relevant extensions.
 
-Quy trình khái quát:
+General workflow:
 
-1. Backend tạo challenge ngẫu nhiên, một lần và gắn với enrollment transaction.
-2. App tạo key pair trong Android Keystore, yêu cầu attestation challenge.
-3. App gửi certificate chain và public key về backend.
-4. Backend xác minh chain tới trust anchor phù hợp, kiểm tra challenge khớp và chưa dùng.
-5. Backend đánh giá security level, application identity, verified boot và thuộc tính policy.
-6. Backend gắn public key với account/device theo policy.
-7. Backend consume challenge và hoàn tất enrollment.
+1. The backend generates a random, single-use challenge bound to an enrollment transaction.
+2. The app creates a key pair in Android Keystore, passing the attestation challenge.
+3. The app sends the certificate chain and public key to the backend.
+4. The backend verifies the chain up to an appropriate trust anchor, confirms the challenge matches and has not been used.
+5. The backend evaluates security level, application identity, verified boot, and policy attributes.
+6. The backend binds the public key to the account/device per policy.
+7. The backend consumes the challenge and completes enrollment.
 
-Attestation không chứng minh thiết bị hoàn toàn không bị compromise. Nó là tín hiệu về môi trường và key theo thời điểm tạo; backend vẫn cần authorization, risk assessment, revocation và kiểm tra hành vi.
+Attestation does not prove a device is completely uncompromised. It is a point-in-time signal about the environment and key at creation; the backend still needs authorization, risk assessment, revocation, and behavioral checks.
 
-### Không gửi private key lên server
+### Never send private keys to the server
 
-Server chỉ cần public key và bằng chứng attestation theo protocol. Nếu app gửi private key để “đăng ký thiết bị”, thiết kế đã mất lợi ích chính của Keystore.
+The server only needs the public key and protocol-defined attestation proof. If an app sends a private key to "register the device," the design defeats the primary benefit of Keystore.
 
-## 7. Keychain và Keystore: điểm giống và khác
+## 7. Keychain vs. Keystore: similarities and differences
 
-| Khía cạnh | Apple Keychain / Secure Enclave | Android Keystore / StrongBox |
+| Aspect | Apple Keychain / Secure Enclave | Android Keystore / StrongBox |
 | --- | --- | --- |
-| Mục đích | Lưu credential và quản lý key/access control | Quản lý key và thao tác mật mã |
-| Secret/token | Keychain item | Thường mã hóa secret rồi lưu app storage; key bảo vệ nằm trong Keystore |
-| Private key | Có thể tạo/sử dụng key trong Secure Enclave khi hỗ trợ | Có thể tạo/sử dụng key hardware-backed trong TEE/StrongBox |
-| Non-exportable key | Có với loại key và thiết bị hỗ trợ | Có với key được tạo trong Keystore |
-| User authentication | Keychain access control, passcode/biometric policy | Key authorization và user-auth requirement |
-| App sharing | Keychain access groups/entitlements | App UID/sandbox; chia sẻ qua cơ chế Android identity/IPC, không chia sẻ alias tùy tiện |
-| Backup/sync | Accessibility class, synchronizable và iCloud Keychain semantics | Key material Keystore thường gắn với thiết bị; app data backup cần policy riêng |
-| Attestation | Có cơ chế chứng minh key/device theo API và hệ sinh thái Apple phù hợp | Android key attestation với certificate chain |
-| Hardware assurance | Secure Enclave trên thiết bị hỗ trợ | TEE/StrongBox tùy thiết bị |
-| Khả năng tương thích | Khác theo OS/device/API | Khác theo API level, nhà sản xuất và phần cứng |
+| Purpose | Credential storage and key/access-control management | Key management and cryptographic operations |
+| Secrets/tokens | Keychain items | Typically encrypt secret and store in app storage; protecting key resides in Keystore |
+| Private keys | Can generate/use keys in Secure Enclave where supported | Can generate/use hardware-backed keys in TEE/StrongBox |
+| Non-exportable keys | Yes, for supported key types and devices | Yes, for keys generated inside Keystore |
+| User authentication | Keychain access control, passcode/biometric policy | Key authorization and user-auth requirements |
+| App sharing | Keychain access groups/entitlements | App UID/sandbox; share via Android identity/IPC mechanisms, never arbitrary alias sharing |
+| Backup/sync | Accessibility class, synchronizable flag, and iCloud Keychain semantics | Keystore key material is typically device-bound; app data backups need separate policies |
+| Attestation | Mechanisms proving key/device properties via appropriate Apple APIs and ecosystem | Android key attestation with certificate chains |
+| Hardware assurance | Secure Enclave on supported devices | TEE/StrongBox depending on device |
+| Compatibility | Varies by OS/device/API | Varies by API level, manufacturer, and hardware |
 
-Không cố tạo một abstraction giả định hai nền tảng giống nhau hoàn toàn. Có thể xây interface chung như SecureCredentialStore hoặc DeviceKeyProvider, nhưng adapter iOS/Android cần giữ semantics riêng về accessibility, biometric, backup, attestation và key lifecycle.
+Do not build a naive abstraction assuming both platforms behave identically. You can define a shared interface like `SecureCredentialStore` or `DeviceKeyProvider`, but iOS/Android adapters must preserve platform-specific semantics for accessibility, biometrics, backups, attestation, and key lifecycles.
 
-## 8. Lưu token và credential ứng dụng native
+## 8. Storing tokens and credentials in native apps
 
-Ứng dụng native cần quyết định token nào được lưu, token nào chỉ ở memory và khi nào phải xóa.
+Native apps must decide which tokens are persisted, which remain in memory only, and when they must be deleted.
 
-### OAuth/OIDC cho ứng dụng native
+### OAuth/OIDC for native apps
 
-Flow phổ biến:
+Standard flow:
 
-1. Mở system browser hoặc authentication session do nền tảng cung cấp.
-2. Dùng Authorization Code Flow với PKCE.
-3. Kiểm tra state và OIDC nonce theo transaction.
-4. Đổi authorization code tại token endpoint bằng PKCE verifier.
-5. Xác minh ID token theo OIDC client library.
-6. Lưu refresh token trong Keychain/Keystore-backed storage.
-7. Giữ access token trong memory nếu có thể; refresh khi cần.
-8. Khi logout, xóa token local và gọi revocation/logout endpoint phù hợp.
-9. Khi refresh-token reuse hoặc credential compromise, xử lý theo server-side revocation policy.
+1. Open the system browser or platform-provided authentication session.
+2. Use Authorization Code Flow with PKCE.
+3. Validate `state` and OIDC `nonce` per transaction.
+4. Exchange the authorization code at the token endpoint with the PKCE verifier.
+5. Verify the ID token using an OIDC client library.
+6. Store the refresh token in Keychain/Keystore-backed storage.
+7. Keep access tokens in memory where possible; refresh when needed.
+8. Upon logout, delete local tokens and invoke appropriate revocation/logout endpoints.
+9. Upon refresh-token reuse or credential compromise, follow server-side revocation policy.
 
-Không dùng embedded web view để thu thập mật khẩu nếu platform/system browser flow phù hợp. Không tự triển khai OAuth protocol parsing bằng chuỗi thủ công khi có thư viện chuẩn.
+Never use an embedded WebView to collect passwords when a platform/system browser flow is appropriate. Never parse OAuth protocols manually with string manipulation when standard libraries exist.
 
-### Access token và refresh token
+### Access tokens and refresh tokens
 
-- Access token thường có thời hạn ngắn và audience cụ thể.
-- Refresh token có giá trị cao hơn vì có thể tạo access token mới.
-- Refresh token nên được bảo vệ bằng secure storage và rotation/reuse detection phía server.
-- Nếu refresh token bị mất, attacker có thể duy trì truy cập cho tới khi token family bị thu hồi.
-- Không lưu token trong preferences không mã hóa, SQLite plaintext hoặc log.
-- Xóa token khỏi memory/cache khi logout hoặc account switch.
+- Access tokens typically have short lifetimes and specific audiences.
+- Refresh tokens carry higher value because they can mint new access tokens.
+- Protect refresh tokens with secure storage and server-side rotation/reuse detection.
+- If a refresh token is stolen, an attacker can maintain access until the token family is revoked.
+- Never store tokens in unencrypted preferences, plaintext SQLite, or logs.
+- Purge tokens from memory/caches upon logout or account switch.
 
-### Cookie và WebView
+### Cookies and WebViews
 
-Nếu ứng dụng dùng web session, cookie nên được quản lý bởi cookie store của nền tảng với Secure, HttpOnly, SameSite và domain/path phù hợp. Không copy session cookie vào custom preferences hoặc JavaScript storage. Local logout cần kết thúc server session; xóa cookie chỉ là bước client-side.
+If an app uses web sessions, cookies should be managed by the platform's cookie store with appropriate Secure, HttpOnly, SameSite, and domain/path attributes. Never copy session cookies into custom preferences or JavaScript storage. Local logout must terminate the server session; deleting cookies is only a client-side step.
 
 ### Browser storage
 
-Đối với web app, tránh lưu bearer token dài hạn trong localStorage hoặc sessionStorage vì JavaScript chạy trong origin có thể đọc được khi XSS xảy ra. Ưu tiên kiến trúc BFF/server-side session hoặc cookie HttpOnly, Secure, SameSite phù hợp. Cookie tự động gửi theo request cần CSRF protection. Không có lựa chọn lưu trữ nào bù được việc XSS và CSRF không được xử lý.
+For web apps, avoid storing long-lived bearer tokens in `localStorage` or `sessionStorage` because JavaScript running in the origin can read them if XSS occurs. Prefer a BFF/server-side session architecture or properly configured HttpOnly, Secure, SameSite cookies. Cookies automatically sent with requests require CSRF protection. No storage choice compensates for unmitigated XSS and CSRF.
 
-## 9. Lưu secret và data key trên thiết bị
+## 9. Storing secrets and data keys on devices
 
-Một số ứng dụng cần mã hóa dữ liệu offline như ghi chú, tài liệu hoặc cơ sở dữ liệu cục bộ. Keychain/Keystore có thể bảo vệ key-encryption key, còn dữ liệu lớn được mã hóa trong file/database.
+Some apps must encrypt offline data such as notes, documents, or local databases. Keychain/Keystore can protect a key-encryption key while larger data is encrypted in files/databases.
 
 ### Envelope encryption
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. Sinh Data Encryption Key (DEK) ngẫu nhiên.
-2. Mã hóa dữ liệu bằng DEK với AEAD như AES-GCM.
-3. Bọc DEK bằng Key Encryption Key (KEK) được giữ trong Keychain/Keystore hoặc KMS.
-4. Lưu ciphertext, nonce/IV, authentication tag và metadata version.
-5. Khi đọc, lấy KEK/key handle, unwrap DEK và xác minh AEAD tag.
-6. Khi rotation KEK, rewrap DEK; khi rotation DEK, mã hóa lại dữ liệu.
+1. Generate a random Data Encryption Key (DEK).
+2. Encrypt data with the DEK using AEAD such as AES-GCM.
+3. Wrap the DEK with a Key Encryption Key (KEK) held in Keychain/Keystore or KMS.
+4. Store the ciphertext, nonce/IV, authentication tag, and version metadata.
+5. When reading, obtain the KEK/key handle, unwrap the DEK, and verify the AEAD tag.
+6. On KEK rotation, rewrap the DEK; on DEK rotation, re-encrypt the data.
 
-Không mã hóa mọi file trực tiếp bằng một key cứng nhúng trong app. Nếu key được hardcode hoặc lưu cùng ciphertext, attacker có thể lấy cả hai từ package.
+Never encrypt all files directly with a static hardcoded key embedded in the app. If a key is hardcoded or stored alongside ciphertext, attackers can extract both from the app package.
 
-### Nonce của AEAD
+### AEAD nonces
 
-Với AES-GCM, nonce/IV phải tuân thủ yêu cầu uniqueness cho mỗi key. Tái sử dụng nonce với cùng key có thể phá vỡ bảo đảm bảo mật. Nonce này là tham số của thuật toán AEAD; nó không tự ngăn replay một ciphertext hợp lệ. Nếu ứng dụng cần từ chối dữ liệu cũ, cần version/counter hoặc integrity-protected state riêng.
+With AES-GCM, nonces/IVs must obey per-key uniqueness requirements. Reusing a nonce under the same key can break security guarantees. This nonce is an AEAD algorithm parameter; it does not prevent replay of a valid ciphertext on its own. If the app must reject stale data, maintain a separate version/counter or integrity-protected state.
 
-### Không tự xây thuật toán
+### Never roll your own crypto
 
-Dùng API crypto của nền tảng hoặc thư viện được duy trì. Không tự viết AES, RSA, PBKDF2 hoặc thuật toán serialize key. Cấu hình algorithm, key size, mode và padding theo profile hiện hành của nền tảng và threat model.
+Use platform crypto APIs or maintained libraries. Never implement custom AES, RSA, PBKDF2, or key serialization routines. Configure algorithms, key sizes, modes, and padding to current platform profiles and threat models.
 
-## 10. Biometric, passcode và policy truy cập
+## 10. Biometrics, passcodes, and access policies
 
-Biometric có thể tạo UX thuận tiện nhưng không phải lúc nào cũng là lựa chọn đúng cho mọi credential.
+Biometrics provide convenient UX, but are not always the right gate for every credential.
 
-### Chọn policy theo thao tác
+### Choosing policies by operation
 
-| Thao tác | Policy gợi ý |
+| Operation | Recommended policy |
 | --- | --- |
-| Đọc preference không nhạy cảm | App sandbox thông thường |
-| Lấy refresh token để duy trì phiên | Secure storage; có thể yêu cầu thiết bị đã mở khóa |
-| Ký giao dịch giá trị cao | Non-exportable key, user presence/verification và transaction binding |
-| Thêm/xóa authenticator | Reauthentication mạnh, notification và audit |
-| Đọc dữ liệu offline nhạy cảm | Mã hóa dữ liệu và key access policy phù hợp |
-| Khôi phục sau mất thiết bị | Recovery ceremony riêng; không dựa duy nhất vào biometric |
+| Reading non-sensitive preferences | Standard app sandbox |
+| Retrieving refresh token to sustain a session | Secure storage; may require device unlocked |
+| Signing high-value transactions | Non-exportable key, user presence/verification, and transaction binding |
+| Adding/removing an authenticator | Strong reauthentication, notification, and audit |
+| Reading sensitive offline data | Data encryption and appropriate key access policy |
+| Recovering after device loss | Dedicated recovery ceremony; never rely solely on biometrics |
 
-### Biometric enrollment thay đổi
+### Biometric enrollment changes
 
-Một số policy có thể ràng buộc key với tập biometric hiện tại. Khi người dùng thêm hoặc xóa biometric, key/item có thể không còn truy cập được. Ứng dụng cần:
+Some policies bind a key to the current biometric set. When a user adds or removes a biometric, the key/item may become inaccessible. The app should:
 
-- Thông báo rõ khi enrollment mới làm credential không dùng được.
-- Yêu cầu reauthentication hoặc recovery theo policy.
-- Không tự động hạ xuống password yếu mà không có quyết định.
-- Có authenticator dự phòng hoặc quy trình khôi phục.
-- Thu hồi key cũ trên server nếu thiết bị bị mất hoặc nghi compromise.
+- Clearly inform the user when new enrollment invalidates credentials.
+- Require reauthentication or recovery per policy.
+- Never silently downgrade to a weak password without an explicit policy decision.
+- Provide backup authenticators or recovery workflows.
+- Revoke old keys on the server if the device is lost or compromise is suspected.
 
 ### Device passcode fallback
 
-Nếu policy cho phép device passcode, người dùng có thể truy cập key bằng passcode khi biometric không khả dụng. Đây là quyết định assurance của ứng dụng. Không mô tả mọi biometric prompt là “chỉ Face ID” nếu hệ điều hành có thể cho phép passcode fallback.
+If policy allows device passcodes, users can access the key via passcode when biometrics are unavailable. This is an application assurance decision. Never describe a biometric prompt as "Face ID only" if the OS can allow passcode fallback.
 
-## 11. Backup, restore, synchronization và migration
+## 11. Backup, restore, synchronization, and migration
 
-Backup/sync là nơi dễ làm sai mô hình credential storage. Một item có thể an toàn trong Keychain nhưng không nên được sao chép sang thiết bị khác hoặc cloud backup.
+Backup/sync is a common place where credential storage models break down. An item may be safe inside Keychain yet should never be copied to another device or cloud backup.
 
 ### Apple
 
-- Accessibility class và thuộc tính synchronizable quyết định hành vi truy cập/sync.
-- Một số item có thể đồng bộ qua iCloud Keychain theo semantics nền tảng.
-- Item có thuộc tính this-device-only được thiết kế để không migrate theo một số đường backup/restore.
-- Private key trong Secure Enclave gắn với phần cứng và không được khôi phục như byte key thông thường.
-- Khi đổi thiết bị, cần enrollment credential mới hoặc quy trình sync/recovery được hỗ trợ.
-- Không coi iCloud sync là bằng chứng rằng mọi app item đều được đồng bộ.
+- Accessibility classes and the `synchronizable` attribute govern access/sync behavior.
+- Certain items can sync via iCloud Keychain per platform semantics.
+- Items marked `this-device-only` are designed not to migrate across certain backup/restore paths.
+- Private keys in the Secure Enclave are hardware-bound and are not restored like ordinary key bytes.
+- When changing devices, require enrolling new credentials or using supported sync/recovery workflows.
+- Never treat iCloud sync as proof that every app item is synchronized.
 
 ### Android
 
-- Key material trong Android Keystore thường gắn với thiết bị và không được backup như dữ liệu ứng dụng thông thường.
-- Khi gỡ ứng dụng Android, key thuộc namespace/UID của ứng dụng thường bị hệ thống xóa; không thiết kế dựa trên giả định alias sẽ còn sau khi cài lại.
-- Backup app data có thể sao chép ciphertext nhưng thiết bị mới không có key để giải mã.
-- Cấu hình backup/restore phải loại trừ dữ liệu nhạy cảm hoặc thiết kế migration có chủ đích.
-- Khi restore, app phải phát hiện key alias không còn tồn tại hoặc không dùng được.
-- Người dùng cần reauthenticate/re-enroll thay vì cố khôi phục private key đã mất.
-- Không export private key chỉ để làm cho backup hoạt động.
+- Key material in Android Keystore is typically device-bound and is not backed up like normal app data.
+- When an Android app is uninstalled, keys under the app's namespace/UID are typically wiped by the system; do not design assuming aliases survive reinstall.
+- App data backups may copy ciphertexts, leaving the new device without the key to decrypt them.
+- Backup/restore configurations must exclude sensitive data or implement intentional migration.
+- Upon restore, the app must detect missing or unusable key aliases.
+- Users should reauthenticate/re-enroll rather than trying to recover lost private keys.
+- Never export private keys just to make backups work.
 
-### Quyết định sync
+### Sync decisions
 
-Cần trả lời:
+Answer these questions:
 
-- Dữ liệu có được phép sync giữa các thiết bị không?
-- Nếu sync, dữ liệu là ciphertext hay plaintext?
-- Khóa giải mã được đồng bộ bằng cơ chế nào?
-- Thiết bị mới phải xác minh thế nào để nhận key?
-- Người dùng mất mọi thiết bị thì recovery ra sao?
-- Thu hồi một thiết bị có làm mất khả năng đọc dữ liệu của thiết bị khác không?
+- Is data allowed to sync across devices?
+- If synced, is it ciphertext or plaintext?
+- By what mechanism are decryption keys synchronized?
+- How must a new device authenticate to receive keys?
+- How does a user recover if they lose all devices?
+- Does revoking one device revoke other devices' ability to read data?
 
-Đồng bộ token hoặc private key không phải mặc định an toàn. Với credential gắn thiết bị, thường nên enroll key riêng cho từng thiết bị và lưu public key ở server.
+Synchronizing tokens or private keys is not secure by default. For device-bound credentials, it is usually better to enroll separate keys per device and store public keys on the server.
 
-## 12. Lifecycle: enrollment, rotation, revocation và logout
+## 12. Lifecycle: enrollment, rotation, revocation, and logout
 
-Secure storage là một phần của lifecycle, không phải thao tác ghi một lần rồi quên.
+Secure storage is part of a lifecycle, not a write-once-and-forget action.
 
 ### Enrollment
 
-- Tạo key trong Keychain/Keystore.
-- Lấy public key hoặc credential reference.
-- Gửi public key và bằng chứng cần thiết lên server.
-- Server gắn key với subject/device và policy.
-- Lưu metadata về key ID, algorithm, createdAt, status và attestation nếu có.
-- Không gửi private key lên server.
+- Generate the key inside Keychain/Keystore.
+- Retrieve the public key or credential reference.
+- Send the public key and required proof to the server.
+- The server binds the key to the subject/device and policy.
+- Store metadata on key ID, algorithm, createdAt, status, and attestation if available.
+- Never send the private key to the server.
 
 ### Rotation
 
-- Tạo key version mới.
-- Đăng ký public key mới với server.
-- Xác minh thao tác ký bằng key mới.
-- Chuyển client sang key mới.
-- Thu hồi key cũ khi an toàn.
-- Xóa alias/item cũ theo policy.
-- Giữ audit metadata.
+- Generate a new key version.
+- Register the new public key with the server.
+- Verify signing operations with the new key.
+- Transition the client to the new key.
+- Revoke the old key when safe.
+- Delete old aliases/items per policy.
+- Retain audit metadata.
 
 ### Revocation
 
-Khi thiết bị bị mất, app bị gỡ khỏi tổ chức hoặc key bị nghi lộ:
+When a device is lost, an app is removed from an organization, or a key is suspected compromised:
 
-- Server thu hồi device credential/public key.
-- Thu hồi refresh-token family và session gắn với thiết bị.
-- Đánh dấu thiết bị không còn trusted.
-- App xóa local item nếu còn truy cập được.
-- Backend từ chối assertion/challenge từ key cũ.
-- Thông báo chủ tài khoản và ghi audit.
+- The server revokes the device credential/public key.
+- Revoke the refresh-token family and sessions tied to the device.
+- Mark the device as no longer trusted.
+- The app deletes local items if still accessible.
+- The backend rejects assertions/challenges from the old key.
+- Notify the account owner and write an audit entry.
 
-Xóa item local không thu hồi public key đã đăng ký trên server. Thu hồi server-side là bước bắt buộc để ngăn attacker tiếp tục dùng credential đã sao chép.
+Deleting a local item does not revoke the public key registered on the server. Server-side revocation is mandatory to stop attackers from using copied credentials.
 
 ### Logout
 
-Logout nên xóa refresh token và dữ liệu phiên khỏi secure storage, đồng thời gọi server-side revocation khi có kết nối. Nếu logout offline, app có thể xóa local credential và ghi nhận trạng thái pending theo thiết kế; không tuyên bố đã thu hồi mọi session nếu server chưa xác nhận.
+Logout should delete refresh tokens and session data from secure storage and call server-side revocation when online. If logging out offline, the app can delete local credentials and record pending status per design; never claim all sessions were revoked until the server confirms.
 
-### Gỡ ứng dụng
+### Uninstalling the app
 
-Không dựa vào uninstall để bảo đảm credential bị xóa. Keychain item có thể tồn tại sau khi app bị gỡ; Android app data thường bị xóa theo uninstall nhưng backup, shared storage hoặc server credential vẫn tồn tại. Cần thao tác account removal/revocation riêng.
+Do not rely on uninstallation to guarantee credential removal. Keychain items can survive app deletion; Android app data is usually removed on uninstall, yet backups, shared storage, or server credentials persist. Implement dedicated account removal/revocation actions.
 
-## 13. Threat model và giới hạn bảo vệ
+## 13. Threat model and protection limits
 
-Keychain/Keystore bảo vệ key material ở một ranh giới nhất định. Chúng không biến thiết bị thành môi trường hoàn toàn đáng tin.
+Keychain/Keystore protects key material within a defined boundary. They do not turn a device into a completely trusted environment.
 
-| Mối đe dọa | Keychain/Keystore giúp gì? | Kiểm soát bổ sung |
+| Threat | How Keychain/Keystore helps | Additional controls |
 | --- | --- | --- |
-| Sao chép app database | Giữ key riêng khỏi file app hoặc mã hóa key | Mã hóa dữ liệu, backup policy |
-| App khác đọc dữ liệu | Sandbox và access control | Entitlement, UID isolation |
-| Trích xuất private key | Non-exportable/hardware-backed key giảm khả năng | Attestation, server-side risk |
-| Malware điều khiển app | Có thể không đọc key nhưng có thể gọi API hợp lệ | Transaction binding, step-up, integrity signals |
-| Thiết bị root/jailbreak | Có thể làm suy yếu sandbox và runtime trust | Risk policy, limit action, revoke |
-| XSS/WebView injection | Secure storage không ngăn JavaScript điều khiển phiên nếu token được đưa vào JS | HttpOnly cookie/BFF, CSP, input/output security |
-| Backup bị lộ | This-device-only và backup exclusion giảm rủi ro | Mã hóa backup, không backup secret |
-| Debug/log leakage | Keychain/Keystore không bảo vệ dữ liệu đã log | Redaction, disable sensitive debug |
-| Người dùng bị lừa xác thực | Biometric/passcode có thể bị dụ bấm | Hiển thị transaction context, anti-phishing |
-| Server compromise | Device key có thể bị server giả yêu cầu dùng nếu protocol yếu | Audience binding, challenge, authorization, key revocation |
+| App database copied | Keeps keys separate from app files or encrypts keys | Data encryption, backup policy |
+| Another app reads data | Sandbox and access control | Entitlements, UID isolation |
+| Private key extraction | Non-exportable/hardware-backed keys reduce feasibility | Attestation, server-side risk checks |
+| Malware controlling the app | May not read key bytes, but can invoke valid APIs | Transaction binding, step-up, integrity signals |
+| Rooted/jailbroken device | Can weaken sandbox and runtime trust | Risk policy, restrict actions, revoke |
+| XSS/WebView injection | Secure storage does not stop JS from abusing sessions if tokens enter JS | HttpOnly cookies/BFF, CSP, input/output security |
+| Backup exposure | This-device-only and backup exclusions reduce risk | Encrypt backups, exclude secrets from backups |
+| Debug/log leakage | Keychain/Keystore does not protect already-logged data | Redaction, disable sensitive debug output |
+| Social engineering user auth | Users may be tricked into approving biometric/passcode prompts | Display transaction context, anti-phishing |
+| Server compromise | Weak protocols let rogue servers abuse device keys | Audience binding, challenges, authorization, key revocation |
 
 ### Runtime compromise
 
-Nếu attacker điều khiển process của ứng dụng, họ có thể gọi API đọc Keychain item mà app được phép đọc, yêu cầu Keystore ký dữ liệu hoặc lấy token sau khi app giải mã. Non-exportable key ngăn trích xuất key bytes nhưng không tự ngăn việc sử dụng key như một signing oracle.
+If an attacker controls the app's process, they can call APIs to read Keychain items accessible to the app, ask Keystore to sign data, or grab tokens after the app decrypts them. Non-exportable keys prevent extracting key bytes, but do not stop the key from being abused as a signing oracle.
 
-Vì vậy, với thao tác có giá trị cao, cần ràng buộc chữ ký với transaction digest, audience, nonce và action. Backend phải xác minh proof rồi kiểm tra quyền; không coi “chữ ký hợp lệ từ thiết bị” là cho phép mọi thao tác.
+Therefore, for high-value actions, bind signatures to the transaction digest, audience, nonce, and action. The backend must verify the proof and enforce authorization; never treat "a valid signature from the device" as authorization for everything.
 
 ### Jailbreak/root signals
 
-Không nên dựa vào một dấu hiệu root/jailbreak duy nhất. Detection có thể bị bypass và có false positive. Dùng nhiều tín hiệu và quyết định theo rủi ro: yêu cầu step-up, giới hạn tính năng nhạy cảm, từ chối thao tác đặc biệt hoặc thu hồi session khi có bằng chứng compromise.
+Never rely on a single root/jailbreak indicator. Detection can be bypassed and produces false positives. Combine multiple signals and apply risk-based decisions: require step-up auth, limit sensitive features, deny high-privilege operations, or revoke sessions when evidence of compromise exists.
 
-## 14. Swift: lưu refresh token trong Keychain
+## 14. Swift: storing a refresh token in Keychain
 
-Ví dụ sau minh họa thao tác thêm, đọc và xóa generic password item bằng Security framework. Ứng dụng cần kiểm soát service/account, accessibility và lỗi duplicate/update. Không ghi token ra log.
+The example below illustrates adding, reading, and deleting a generic password item via the Security framework. Applications must manage service/account identifiers, accessibility, and duplicate/update errors. Never log tokens.
 
 ```swift
 import Foundation
@@ -537,15 +537,15 @@ final class RefreshTokenStore {
 }
 ```
 
-Đây là ví dụ tối giản. Production cần xử lý migration/version, account switching, access group, accessibility class, concurrency và lỗi thiết bị bị khóa. Nếu token cần biometric hoặc passcode mỗi lần đọc, dùng access control phù hợp thay vì chỉ đặt accessibility. Với refresh token, server vẫn cần rotation/reuse detection và revocation.
+This is a minimal example. Production code must handle migrations/versioning, account switching, access groups, accessibility classes, concurrency, and locked-device errors. If a token requires biometric or passcode verification on every read, configure appropriate access control rather than accessibility alone. For refresh tokens, the server still requires rotation/reuse detection and revocation.
 
-### Lưu private key trong Secure Enclave
+### Storing private keys in Secure Enclave
 
-Với key dùng ký challenge, có thể tạo key pair qua API Security và chỉ lưu key reference/metadata. Public key được gửi lên server; private key không được export. Cần cấu hình access control theo policy và xác minh challenge do server cấp trước khi ký. Không dùng private key này để mã hóa dữ liệu tùy tiện nếu key được tạo cho mục đích signing.
+For keys signing challenges, generate the key pair via Security APIs and store only the key reference/metadata. Send the public key to the server; keep the private key non-exportable. Configure access controls per policy and validate server-issued challenges before signing. Never arbitrarily use this signing key to encrypt data if created solely for signing.
 
-## 15. Kotlin/Java: tạo key trong Android Keystore
+## 15. Kotlin/Java: generating keys in Android Keystore
 
-Ví dụ Kotlin sau tạo cặp EC key cho signing trong Android Keystore. Tùy phiên bản Android, thiết bị và provider, thuật toán/curve/StrongBox có thể khác; cần kiểm tra khả năng hỗ trợ và có fallback policy.
+The following Kotlin example generates an EC signing key pair in Android Keystore. Depending on Android version, device, and provider, supported algorithms/curves/StrongBox vary; check support and define a fallback policy.
 
 ```kotlin
 import android.security.keystore.KeyGenParameterSpec
@@ -596,122 +596,122 @@ class DeviceSigningKey(private val alias: String) {
 }
 ```
 
-Ví dụ minh họa luồng cơ bản; production phải xử lý user-auth validity, biometric prompt/crypto object, key invalidation, hardware security level, StrongBox fallback, attestation và lỗi key không còn tồn tại. Không gọi sign trên challenge tùy ý từ client; challenge phải có expiry, nonce, audience và transaction binding được backend xác minh.
+This illustrates the basic flow; production code must handle user-auth validity windows, biometric prompt/crypto objects, key invalidation, hardware security levels, StrongBox fallbacks, attestation, and missing-key errors. Never sign arbitrary client-supplied challenges; challenges must carry expiry, nonces, audiences, and transaction binding verified by the backend.
 
-### Phân biệt tạo key và lưu secret
+### Distinguishing key generation from secret storage
 
-Android Keystore chủ yếu bảo vệ key material và thao tác mật mã. Nếu cần lưu một refresh token hoặc secret dạng chuỗi, thường tạo một AES key trong Keystore, mã hóa secret bằng AEAD rồi lưu ciphertext trong app-private storage. Khi đọc, dùng key trong Keystore để giải mã. Thiết kế này vẫn phải quản lý nonce uniqueness, authentication tag, backup/restore và key invalidation.
+Android Keystore primarily protects key material and cryptographic operations. To store a refresh token or string secret, typically generate an AES key in Keystore, encrypt the secret using AEAD, and store the ciphertext in app-private storage. When reading, use the Keystore key to decrypt. This design still requires managing nonce uniqueness, authentication tags, backup/restore, and key invalidation.
 
-## 16. Kiểm thử và vận hành
+## 16. Testing and operations
 
-Secure storage cần được kiểm thử trên thiết bị thật và nhiều trạng thái vòng đời. Emulator/simulator có thể không mô phỏng đầy đủ phần cứng, biometric hoặc key attestation.
+Secure storage must be tested on real physical devices across lifecycle states. Emulators/simulators may not accurately model hardware, biometrics, or key attestation.
 
-### Bảng kiểm thử
+### Test matrix
 
-| Trường hợp | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected outcome |
 | --- | --- | --- |
-| Lưu token | Lưu refresh token mới | Đọc lại đúng token, không ghi log |
-| Token bị sửa | Thay ciphertext hoặc tag | Giải mã thất bại |
-| Item không tồn tại | Đọc lần đầu hoặc sau delete | Trả trạng thái không có item, không crash |
-| Duplicate item | Lưu cùng service/account | Update có kiểm soát, không tạo item cạnh tranh |
-| Account switch | Đăng xuất user A, đăng nhập user B | Không trả token của A |
-| Thiết bị khóa | Đọc item có accessibility yêu cầu unlocked | API trả lỗi phù hợp; app không fallback yếu |
-| Biometric enrollment đổi | Thêm/xóa biometric | Key theo policy bị invalidated hoặc yêu cầu recovery |
-| Biometric bị khóa | Nhiều lần xác thực thất bại | Xử lý theo OS policy, không lộ token |
-| App reinstall | Cài lại ứng dụng | Xử lý item còn sót theo policy, xác minh account |
-| Backup/restore iOS | Restore sang thiết bị khác | This-device-only item không được giả định migrate |
-| Backup/restore Android | Restore ciphertext không có Keystore key | App phát hiện key thiếu và yêu cầu recovery |
-| StrongBox không hỗ trợ | Tạo key trên thiết bị không có StrongBox | Fallback hoặc từ chối theo policy |
-| Key attestation sai | Chain/challenge/identity không hợp lệ | Backend từ chối enrollment |
-| Key bị xóa | Xóa alias/item | App yêu cầu enroll lại, backend xử lý key status |
-| Thiết bị mất | Admin/user revoke device | Backend từ chối assertion và refresh token |
-| Logout | Xóa token local và revoke server-side | Session/token family bị xử lý đúng scope |
-| Root/jailbreak | Chạy trong môi trường rủi ro | Risk policy được áp dụng, không dựa một tín hiệu đơn |
-| Debug build | Kiểm tra log/crash report | Không có token, key hoặc secret |
-| Memory/runtime compromise | Điều khiển app process | Backend vẫn yêu cầu proof/context và authorization |
-| Concurrent access | Nhiều luồng đọc/ghi token | Không trả token cũ sau account switch |
-| Key rotation | Enroll key mới và revoke key cũ | Key mới hoạt động; key cũ bị từ chối |
-| App data backup | Kiểm tra file backup | Không có plaintext secret hoặc private key |
-| Access group | App không thuộc entitlement cố đọc item | Keychain từ chối truy cập |
-| WebView/XSS | Script cố đọc token | Token không nằm trong JavaScript storage |
-| Refresh token reuse | Dùng lại token đã rotate | Server phát hiện và áp dụng family revocation policy |
+| Save token | Save a new refresh token | Reads back exact token, nothing written to logs |
+| Tampered token | Modify ciphertext or tag | Decryption fails |
+| Missing item | Read initially or after deletion | Returns absent state without crashing |
+| Duplicate item | Save with same service/account | Controlled update without competing items |
+| Account switch | Log out user A, log in user B | Never returns A's token |
+| Locked device | Read item requiring unlocked state | API returns appropriate error; app avoids weak fallbacks |
+| Biometric enrollment changed | Add/remove biometric | Policy-bound key invalidated or recovery required |
+| Biometrics locked out | Repeated failed auth attempts | Handled per OS policy without leaking tokens |
+| App reinstall | Reinstall the app | Residual items handled per policy, account verified |
+| iOS backup/restore | Restore onto another device | This-device-only items are not assumed to migrate |
+| Android backup/restore | Restore ciphertext without Keystore key | App detects missing key and requires recovery |
+| StrongBox unsupported | Generate key on non-StrongBox device | Falls back or denies per policy |
+| Invalid key attestation | Invalid chain/challenge/identity | Backend rejects enrollment |
+| Deleted key | Delete alias/item | App prompts re-enrollment, backend updates key status |
+| Lost device | Admin/user revokes device | Backend rejects assertions and refresh tokens |
+| Logout | Delete local token and revoke server-side | Session/token family handled within proper scope |
+| Root/jailbreak | Run in high-risk environment | Risk policy applied without relying on a single signal |
+| Debug build | Inspect logs/crash reports | No tokens, keys, or secrets |
+| Memory/runtime compromise | Manipulate app process | Backend still enforces proof/context and authorization |
+| Concurrent access | Multiple threads reading/writing tokens | Never returns stale token after account switch |
+| Key rotation | Enroll new key and revoke old key | New key works; old key rejected |
+| App data backup | Inspect backup files | No plaintext secrets or private keys |
+| Access group | App lacking entitlement attempts item read | Keychain denies access |
+| WebView/XSS | Script attempts to read token | Token does not reside in JavaScript storage |
+| Refresh token reuse | Reuse already-rotated token | Server detects and applies family revocation policy |
 
 ### Observability
 
-Có thể ghi nhận metadata như:
+Safe metadata to record:
 
-- Credential reference hoặc key ID không nhạy cảm.
-- Loại thao tác: create, read, sign, refresh, revoke hoặc delete.
-- Kết quả và reason code.
-- App version, OS version và security level nếu policy cho phép.
-- Thời điểm, device reference và correlation ID.
+- Non-sensitive credential reference or key ID.
+- Operation type: create, read, sign, refresh, revoke, or delete.
+- Outcome and reason code.
+- App version, OS version, and security level if permitted by policy.
+- Timestamp, device reference, and correlation ID.
 
-Không ghi token, password, private key, TOTP seed, recovery code, plaintext secret, biometric data hoặc toàn bộ assertion vào log. Hạn chế thu thập device fingerprint và dữ liệu môi trường quá mức cần thiết.
+Never log tokens, passwords, private keys, TOTP seeds, recovery codes, plaintext secrets, biometric data, or full assertions. Avoid excessive collection of device fingerprints and environment data.
 
-## 17. Lỗi triển khai thường gặp
+## 17. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Lưu refresh token trong preferences plaintext | Token bị lộ khi app data bị sao chép | Keychain/Keystore-backed storage |
-| Hardcode API secret trong binary | Attacker trích xuất secret từ app | Không đặt confidential secret trong public client |
-| Lưu private key dạng file | Key có thể bị sao chép | Tạo non-exportable key trong platform store |
-| Nghĩ Keystore tự lưu mọi chuỗi secret | Lưu sai API hoặc để token plaintext | Mã hóa secret bằng key trong Keystore |
-| Dùng một key cho mọi mục đích | Key compromise ảnh hưởng nhiều chức năng | Key riêng theo purpose và usage |
-| Bỏ qua accessibility/access control | Credential truy cập trong trạng thái không phù hợp | Chọn policy theo threat model |
-| Mặc định biometric luôn có mặt | Người dùng bị khóa khi biometric thay đổi | Fallback/recovery có assurance phù hợp |
-| Tin hardware-backed key tuyệt đối | Runtime malware vẫn có thể gọi key | Transaction binding, attestation và backend checks |
-| Gửi private key lên server | Mất lợi ích non-exportable | Chỉ gửi public key và attestation |
-| Tin attestation không xác minh chain | Chấp nhận key giả hoặc challenge cũ | Verify chain, challenge và policy server-side |
-| Coi uninstall là xóa Keychain | Item có thể còn tồn tại | Xóa/revoke credential theo lifecycle |
-| Backup ciphertext nhưng không quản lý key | Restore không thể giải mã | Backup policy và recovery/migration |
-| Sync credential thiết bị không giới hạn | Mất một account cloud ảnh hưởng nhiều thiết bị | Phân biệt sync và device-bound key |
-| Dùng localStorage cho bearer token | XSS có thể đọc token | BFF/HttpOnly cookie hoặc secure storage phù hợp |
-| Không xóa token khi đổi account | User B có thể dùng session của user A | Account-scoped keychain item và logout |
-| Không revoke server khi xóa local item | Attacker vẫn dùng bản sao token/key đã đăng ký | Server-side revocation |
-| Log lỗi kèm secret | Credential lộ trong telemetry | Redaction và metadata tối thiểu |
-| Không xử lý key invalidation | App crash hoặc fallback yếu | State machine và re-enrollment |
-| Dùng một API abstraction làm mất semantics nền tảng | Sai khác backup/biometric/accessibility bị bỏ qua | Adapter riêng cho từng OS |
-| Không kiểm tra thiết bị thật | Bỏ sót khác biệt phần cứng/provider | Ma trận test thiết bị/OS |
+| Storing refresh tokens in plaintext preferences | Tokens exposed if app data is copied | Keychain/Keystore-backed storage |
+| Hardcoding API secrets in binaries | Attackers extract secrets from the app | Never embed confidential secrets in public clients |
+| Saving private keys as files | Keys can be copied | Generate non-exportable keys in platform store |
+| Thinking Keystore stores raw strings directly | Misused APIs or plaintext tokens | Encrypt secrets using a Keystore key |
+| Reusing one key for all purposes | Key compromise affects multiple features | Dedicated keys per purpose and usage |
+| Ignoring accessibility/access controls | Credentials accessible in improper states | Choose policies aligned with threat model |
+| Assuming biometrics are always available | Users locked out on biometric changes | Provide fallback/recovery with matching assurance |
+| Trusting hardware-backed keys blindly | Runtime malware can still invoke keys | Transaction binding, attestation, and backend checks |
+| Sending private keys to the server | Defeats non-exportable protection | Send only public keys and attestation |
+| Trusting attestation without verifying chain | Accepts forged keys or replayed challenges | Verify chain, challenge, and policy server-side |
+| Treating uninstall as Keychain wipe | Items can persist | Delete/revoke credentials explicitly via lifecycle |
+| Backing up ciphertext without key management | Restores cannot decrypt | Backup policies and recovery/migration flows |
+| Unlimited device credential syncing | Losing one cloud account impacts many devices | Distinguish synced vs. device-bound keys |
+| Putting bearer tokens in localStorage | XSS can steal tokens | BFF/HttpOnly cookies or appropriate secure storage |
+| Failing to clear tokens on account switch | User B can use User A's session | Account-scoped keychain items and logout cleanup |
+| Deleting locally without server revocation | Attackers continue using registered tokens/keys | Server-side revocation |
+| Logging errors with secrets | Credentials leak into telemetry | Redaction and minimal metadata |
+| Failing to handle key invalidation | App crashes or weak fallbacks | State machines and re-enrollment |
+| Unified wrapper erasing platform semantics | Backup/biometric/accessibility nuances overlooked | OS-specific adapters |
+| Skipping real-device testing | Hardware/provider differences missed | Physical device/OS test matrix |
 
-## 18. Checklist thiết kế Keychain và Keystore
+## 18. Keychain and Keystore design checklist
 
-Trước khi phát hành, hãy trả lời:
+Before release, answer:
 
-1. **Data inventory:** Dữ liệu nào là secret, token, private key, public key hay dữ liệu thông thường?
-2. **Purpose:** Mỗi key dùng cho signing, encryption, wrapping hay authentication?
-3. **Storage:** Secret lưu trực tiếp trong Keychain hay mã hóa bằng key trong Keystore?
-4. **Non-exportability:** Có cần private key không xuất được không? Thiết bị hỗ trợ mức nào?
-5. **Hardware:** Secure Enclave, TEE hoặc StrongBox có được yêu cầu hay chỉ là tín hiệu bổ sung?
-6. **Access control:** Khi nào key/item được truy cập? Có cần passcode, biometric hoặc user presence không?
-7. **Fallback:** Khi biometric thay đổi, thiết bị không hỗ trợ hoặc key invalidated, recovery ra sao?
-8. **Token lifecycle:** Refresh token được rotate/revoke thế nào? Access token giữ trong memory bao lâu?
-9. **Backup/sync:** Dữ liệu nào được backup/sync? Key nào device-bound? Restore xử lý ra sao?
-10. **App boundary:** Access group, UID, entitlement và IPC có được giới hạn đúng không?
-11. **Runtime:** App process bị chiếm quyền thì attacker có thể đọc hoặc gọi key thế nào?
-12. **Server binding:** Public key gắn với subject/device ra sao? Challenge có nonce, audience và expiry không?
-13. **Revocation:** Thiết bị mất hoặc credential compromise thì backend thu hồi gì?
-14. **Logout/account switch:** Local item, cookie, cache và server session được xử lý thế nào?
-15. **Logging:** Có loại bỏ token, seed, private key và dữ liệu nhạy cảm khỏi telemetry không?
-16. **Testing:** Có test thiết bị khóa, biometric change, backup/restore, key invalidation, root/jailbreak và app reinstall không?
+1. **Data inventory:** Which items are secrets, tokens, private keys, public keys, or ordinary data?
+2. **Purpose:** Is each key used for signing, encryption, wrapping, or authentication?
+3. **Storage:** Is the secret stored directly in Keychain or encrypted using a Keystore key?
+4. **Non-exportability:** Is a non-exportable private key needed? What protection level does the device support?
+5. **Hardware:** Are Secure Enclave, TEE, or StrongBox required, or treated as supplementary signals?
+6. **Access control:** When can the key/item be accessed? Are passcode, biometrics, or user presence required?
+7. **Fallback:** How is recovery handled when biometrics change, devices lack support, or keys are invalidated?
+8. **Token lifecycle:** How are refresh tokens rotated/revoked? How long do access tokens remain in memory?
+9. **Backup/sync:** Which data is backed up/synced? Which keys are device-bound? How are restores handled?
+10. **App boundary:** Are access groups, UIDs, entitlements, and IPC strictly scoped?
+11. **Runtime:** If the app process is compromised, how could an attacker read or invoke keys?
+12. **Server binding:** How is the public key bound to subject/device? Do challenges have nonces, audiences, and expiry?
+13. **Revocation:** What does the backend revoke if a device is lost or a credential compromised?
+14. **Logout/account switch:** How are local items, cookies, caches, and server sessions handled?
+15. **Logging:** Are tokens, seeds, private keys, and sensitive data stripped from telemetry?
+16. **Testing:** Have you tested locked devices, biometric changes, backup/restore, key invalidation, root/jailbreak, and app reinstall?
 
-## 19. Bài tập vận dụng
+## 19. Practical exercise
 
-Một ứng dụng tài chính trên iOS và Android lưu access token và refresh token trong file preferences. Ứng dụng tạo một RSA private key dạng file để ký yêu cầu chuyển tiền. Khi người dùng bật Face ID hoặc vân tay, app chỉ kiểm tra kết quả prompt ở giao diện rồi vẫn đọc private key từ file. Khi logout, app xóa preferences nhưng không gọi server revocation. Backup tự động sao chép toàn bộ thư mục dữ liệu app. Backend chỉ kiểm tra chữ ký mà không ràng buộc challenge với nội dung giao dịch.
+A financial app on iOS and Android stores access tokens and refresh tokens in a preferences file. The app creates an RSA private key saved as a file to sign money transfer requests. When users enable Face ID or fingerprint authentication, the app checks only the UI prompt result and still reads the private key from the file. On logout, the app deletes preferences without calling server revocation. Automatic backups copy the entire app data directory. The backend verifies only the signature without binding the challenge to the transaction details.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Liệt kê rủi ro của cách lưu token và private key hiện tại.
-2. Thiết kế lưu refresh token bằng Keychain trên iOS và Keystore-backed encryption trên Android.
-3. Đề xuất tạo private key non-exportable trong Secure Enclave/Android Keystore; nêu điều kiện dùng StrongBox và fallback.
-4. Thiết kế access control yêu cầu biometric hoặc device credential tại thời điểm ký.
-5. Mô tả enrollment public key, key attestation và cách backend kiểm tra challenge.
-6. Ràng buộc chữ ký với nonce, audience, action, người nhận và số tiền của giao dịch.
-7. Thiết kế backup/restore và account recovery khi người dùng đổi hoặc mất thiết bị.
-8. Thiết kế logout và revoke session/refresh-token family/key trên server.
-9. Viết test cho backup restore, biometric enrollment change, app reinstall, root/jailbreak, key invalidation và replay transaction.
+1. List the risks of the current token and private key storage approach.
+2. Design refresh token storage using Keychain on iOS and Keystore-backed encryption on Android.
+3. Propose generating non-exportable private keys in Secure Enclave/Android Keystore; state conditions for StrongBox and fallbacks.
+4. Design access controls requiring biometrics or device credentials at signing time.
+5. Describe public key enrollment, key attestation, and how the backend verifies challenges.
+6. Bind signatures to nonce, audience, action, recipient, and transaction amount.
+7. Design backup/restore and account recovery when users switch or lose devices.
+8. Design logout and server-side revocation for sessions/refresh-token families/keys.
+9. Write tests for backup restore, biometric enrollment changes, app reinstall, root/jailbreak, key invalidation, and transaction replay.
 
-**Gợi ý tự đánh giá:** Prompt biometric ở giao diện không bảo vệ private key nếu app vẫn đọc key từ file. Private key cần được tạo và sử dụng trong platform keystore; server chỉ nhận public key. Token phải được lưu bằng cơ chế secure storage, nhưng logout vẫn cần revocation server-side. Chữ ký phải gắn với transaction digest và challenge một lần để không thể dùng lại cho giao dịch khác.
+**Self-assessment hints:** UI biometric prompts do not protect a private key if the app still reads the key from a file. Private keys must be created and used inside the platform keystore; the server receives only the public key. Tokens must use secure storage, yet logout still requires server-side revocation. Signatures must bind to a transaction digest and a single-use challenge so they cannot be replayed for another transaction.
 
 ---
 
-**Điểm cần nhớ:** Keychain và Keystore cung cấp ranh giới lưu trữ và sử dụng credential do hệ điều hành quản lý. Thiết kế an toàn cần **phân loại dữ liệu, giữ private key không xuất được khi phù hợp, áp dụng access control theo rủi ro, quản lý backup/sync và vòng đời, đồng thời thu hồi credential phía server**. Hardware-backed key giảm khả năng trích xuất nhưng không ngăn process bị chiếm quyền gọi key; backend vẫn phải xác minh challenge, transaction binding và authorization.
+**Key takeaway:** Keychain and Keystore provide OS-managed boundaries for storing and using credentials. Secure design requires **classifying data, keeping private keys non-exportable where appropriate, applying risk-based access controls, managing backups/sync and lifecycles, and revoking credentials server-side**. Hardware-backed keys reduce extraction risk but do not stop a compromised process from calling the key; backends must still verify challenges, transaction binding, and authorization.

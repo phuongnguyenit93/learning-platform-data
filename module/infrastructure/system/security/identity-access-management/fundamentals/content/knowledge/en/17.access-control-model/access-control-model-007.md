@@ -1,67 +1,67 @@
 # Fine-grained access
 
-## 1. Fine-grained access là gì?
+## 1. What is fine-grained access?
 
-**Fine-grained access**, hay kiểm soát truy cập chi tiết, là cách quyết định quyền ở mức đủ nhỏ để phản ánh đúng phạm vi được phép: không chỉ người dùng có được vào một chức năng, mà còn được làm hành động nào, trên tài nguyên cụ thể nào, với những trường dữ liệu nào và trong ngữ cảnh nào.
+**Fine-grained access** is making authorization decisions at a granular enough level to reflect the exact permitted scope: not merely whether a user can enter a feature, but which action they may perform, on which specific resource, on which data fields, and under what context.
 
-Ví dụ, hai người cùng có vai trò Reviewer nhưng được giao hai nhóm khác nhau. Việc cả hai được mở màn hình duyệt chi phí không có nghĩa họ được duyệt mọi yêu cầu hoàn chi của tổ chức.
+For example, two users both hold the `Reviewer` role yet are assigned to different teams. Allowing both to open the expense-review screen does not mean they may approve every reimbursement request in the organization.
 
-Một quyết định có thể cần trả lời:
+A decision may need to answer:
 
 ```text
-Bình có được phê duyệt yêu cầu hoàn chi e-104
-của tenant-a, thuộc team-7,
-với số tiền hiện tại và trạng thái hiện tại,
-trong phiên đang sử dụng hay không?
+Is Binh allowed to approve reimbursement request e-104
+of tenant-a, belonging to team-7,
+at its current amount and current status,
+within the active session?
 ```
 
-Tính “chi tiết” không nằm ở số lượng tên role hoặc số bảng dữ liệu. Nó nằm ở việc những khác biệt ảnh hưởng đến quyền thực sự được mô hình hóa và thực thi.
+“Granularity” does not come from the number of role names or database tables. It comes from modeling and enforcing the distinctions that actually govern access.
 
-| Mức kiểm soát | Câu hỏi minh họa |
+| Control level | Illustrative question |
 |---|---|
-| Chức năng | Người dùng có được sử dụng chức năng quản lý chi phí không? |
-| Hành động | Người dùng được đọc, sửa, gửi hay phê duyệt? |
-| Đối tượng hoặc bản ghi | Người dùng được thao tác trên yêu cầu hoàn chi nào? |
-| Thuộc tính hoặc trường | Người dùng được xem hoặc sửa những field nào? |
-| Ngữ cảnh và trạng thái | Phiên, hạn mức, quan hệ nhóm và trạng thái nghiệp vụ có đáp ứng không? |
+| Feature | Is the user allowed to use the expense management feature? |
+| Action | May the user read, edit, submit, or approve? |
+| Object or record | Which reimbursement requests may the user act on? |
+| Attribute or field | Which fields may the user view or modify? |
+| Context and state | Do session assurance, limits, team relations, and business state qualify? |
 
-Một cổng kiểm tra tổng quát vẫn có ích để chặn người hoàn toàn không được sử dụng chức năng. Tuy nhiên, các giới hạn trên từng đối tượng và dữ liệu phải được kiểm tra tiếp ở nơi có đủ ngữ cảnh.
+A coarse gate remains useful to block callers who have no business using a feature at all. However, per-object and data-level constraints must be checked where full context is available.
 
-## 2. Phân quyền theo đối tượng và theo thuộc tính
+## 2. Object-level and property-level authorization
 
-Hai phạm vi dễ bị bỏ sót là quyền trên từng đối tượng và quyền trên các thuộc tính của đối tượng đó.
+Two boundaries commonly missed are permissions on individual objects and permissions on properties of those objects.
 
-**Object-level authorization** xác nhận chủ thể có được thực hiện hành động yêu cầu trên đúng đối tượng hay không. Một người được đọc yêu cầu hoàn chi của mình không tự được đọc yêu cầu của người khác bằng cách đổi ID trong URL. OWASP mô tả đây là trọng tâm của rủi ro Broken Object Level Authorization. [OWASP API1:2023](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/)
+**Object-level authorization** confirms whether the subject may perform the requested action on the exact object. Being allowed to read one’s own reimbursement request does not automatically grant permission to read someone else’s by swapping an ID in the URL. OWASP highlights this as the core of Broken Object Level Authorization. [OWASP API1:2023](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/)
 
-**Property-level authorization** xác nhận chủ thể được đọc hoặc thay đổi những thuộc tính cụ thể nào. Được xem một yêu cầu hoàn chi không đồng nghĩa được xem số tài khoản thanh toán; được sửa mô tả không đồng nghĩa được sửa người tạo hoặc trạng thái phê duyệt. OWASP phân biệt cả việc lộ thuộc tính nhạy cảm và việc cho sửa thuộc tính không được phép trong Broken Object Property Level Authorization. [OWASP API3:2023](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/)
+**Property-level authorization** confirms which specific attributes the subject may read or modify. Viewing a reimbursement request does not imply viewing payout bank account numbers; editing a description does not imply editing the submitter or approval state. OWASP covers both sensitive property exposure and unauthorized property modification under Broken Object Property Level Authorization. [OWASP API3:2023](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/)
 
-Hai lớp kiểm tra này bổ sung nhau. Một API lọc đúng bản ghi nhưng serialize toàn bộ entity vẫn có thể lộ field nhạy cảm. Một API lọc field rất kỹ nhưng tải bản ghi không thuộc quyền người dùng vẫn sai.
+These two layers complement each other. An API that filters records properly yet serializes the whole entity can still leak sensitive fields. An API that filters fields carefully yet loads an unauthorized record is still broken.
 
-### 2.1. Fine-grained access không đồng nghĩa với một mô hình duy nhất
+### 2.1. Fine-grained access is not tied to a single model
 
-Có thể dùng nhiều cách để thể hiện quyền chi tiết:
+Several mechanisms can express granular permissions:
 
-| Cách mô tả | Vai trò trong một quyết định |
+| Representation | Role in a decision |
 |---|---|
-| RBAC | Xác định loại chức năng hoặc tập hành động mà một vai trò có thể sử dụng |
-| ACL | Ghi grant trên từng tài nguyên cho user, group hoặc workload |
-| ABAC | Xét thuộc tính của chủ thể, tài nguyên và ngữ cảnh |
-| ReBAC | Xét quan hệ như thành viên nhóm, người được giao hoặc chủ sở hữu |
-| Policy nghiệp vụ | Ràng buộc trạng thái, hạn mức, phân tách nhiệm vụ và chuyển trạng thái |
+| RBAC | Defines feature categories or action sets available to a role |
+| ACL | Records per-resource grants for users, groups, or workloads |
+| ABAC | Evaluates attributes of the subject, resource, and context |
+| ReBAC | Evaluates relationships such as team membership, assignee, or owner |
+| Business policies | Enforces state transitions, limits, separation of duties, and workflow rules |
 
-Ví dụ, role Reviewer cho phép tham gia quy trình duyệt; quan hệ được giao team xác định phạm vi; hạn mức và tiền tệ xác định yêu cầu nào được duyệt; chính sách phiên yêu cầu mức bảo đảm phù hợp.
+For example, the `Reviewer` role unlocks participation in reviews; team-assignment relations define scope; amount limits and currency determine which requests are approvable; session policy requires adequate authentication assurance.
 
-Không cần tạo một role mới cho mọi tổ hợp team, số tiền và trạng thái. Những chiều dữ liệu thay đổi thường xuyên có thể được biểu diễn bằng quan hệ hoặc thuộc tính thay vì nhân bản vai trò.
+You do not need a new role for every combination of team, amount, and state. Frequently changing dimensions can be represented via relationships or attributes rather than multiplying roles.
 
-### 2.2. Cấp quyền chi tiết phải có ý nghĩa sản phẩm
+### 2.2. Granular permissions must reflect product semantics
 
-Tách thành quá nhiều permission mà không có khác biệt nghiệp vụ làm cấu hình khó hiểu. Ngược lại, gộp đọc, sửa, chia sẻ và phê duyệt thành một quyền “manage” có thể làm quyền rộng hơn nhu cầu.
+Splitting into too many permissions with no business distinction makes configuration hard to understand. Conversely, collapsing reading, editing, sharing, and approving into a single “manage” permission grants broader rights than needed.
 
-Một ranh giới permission hữu ích thường gắn với khác biệt về tác dụng, độ nhạy dữ liệu, người được phép thực hiện hoặc điều kiện kiểm soát. Cần giải thích được vì sao hai hành động phải có quyền khác nhau.
+A useful permission boundary aligns with differences in effect, data sensitivity, authorized actors, or control requirements. You should be able to explain why two actions need distinct permissions.
 
-## 3. Ví dụ xuyên suốt: nền tảng hoàn chi nhiều tenant
+## 3. End-to-end example: multi-tenant reimbursement platform
 
-Giả sử một ứng dụng xử lý yêu cầu hoàn chi cho nhiều tổ chức. Một bản ghi có các trường:
+Suppose an application processes reimbursement requests across multiple organizations. A record has these fields:
 
 ```text
 expenseId
@@ -77,139 +77,139 @@ internalRiskNote
 version
 ```
 
-`amountMinor` là số nguyên biểu diễn số tiền theo đơn vị nhỏ nhất mà ứng dụng quy định cho loại tiền tương ứng. So sánh hạn mức phải dùng cùng loại tiền và quy ước đơn vị; không so trực tiếp hai con số thuộc hai currency khác nhau.
+`amountMinor` is an integer representing the amount in the currency’s smallest unit defined by the application. Comparing approval limits must use matching currency and unit conventions; never compare raw integers across different currencies directly.
 
-Trạng thái ví dụ gồm `DRAFT`, `SUBMITTED`, `APPROVED` và `REJECTED`. Các giá trị là một phần hợp đồng sản phẩm, không phải chuẩn chung cho mọi quy trình hoàn chi.
+Example states include `DRAFT`, `SUBMITTED`, `APPROVED`, and `REJECTED`. These values are part of the product contract, not a universal standard for every reimbursement flow.
 
-### 3.1. Các quy tắc của ví dụ
+### 3.1. Example rules
 
-Tất cả thao tác yêu cầu danh tính hợp lệ, tài khoản hoạt động và phạm vi tenant được xác minh. Trên nền đó, ta chọn các quy tắc:
+All operations require a valid identity, active account, and verified tenant scope. On top of that, we define these rules:
 
-| Hành động | Điều kiện chính |
+| Action | Key conditions |
 |---|---|
-| Đọc thông tin cơ bản | Người tạo đọc yêu cầu của mình; reviewer được giao team đọc yêu cầu của team khi ở SUBMITTED, APPROVED hoặc REJECTED |
-| Sửa nội dung nháp | Người tạo sửa yêu cầu của mình khi còn DRAFT, trong tập field được cho phép |
-| Gửi yêu cầu | Người tạo chuyển DRAFT sang SUBMITTED sau khi dữ liệu được kiểm tra |
-| Phê duyệt | Reviewer được giao đúng team, không tự duyệt, yêu cầu còn SUBMITTED, số tiền không vượt hạn mức cùng currency, phiên đạt mức bảo đảm quy định |
-| Xem số tài khoản đầy đủ | Không được cấp qua hành động đọc thông tin cơ bản; cần một hành động và chủ thể thanh toán riêng |
-| Xem ghi chú rủi ro nội bộ | Không được cấp cho người tạo hoặc reviewer chỉ nhờ quyền đọc cơ bản |
+| Read basic info | Submitter reads own requests; team-assigned reviewer reads team requests in `SUBMITTED`, `APPROVED`, or `REJECTED` |
+| Edit draft content | Submitter edits own request while `DRAFT`, restricted to allowed fields |
+| Submit request | Submitter transitions `DRAFT` to `SUBMITTED` after data validation |
+| Approve | Reviewer assigned to the right team, not self-approving, request is `SUBMITTED`, amount within limit in matching currency, session meets required assurance |
+| View full bank account | Not granted via basic read; requires dedicated payout action and actor |
+| View internal risk notes | Not granted to submitters or reviewers via basic read |
 
-Đây là policy minh họa. Một hệ thống thực tế có thể có nhiều cấp duyệt, quyền kế toán riêng hoặc quy trình ngoại lệ; những trường hợp đó cần được bổ sung rõ ràng.
+This is an illustrative policy. Real systems may have multi-tier approvals, dedicated accounting permissions, or exception workflows; those cases must be modeled explicitly.
 
-### 3.2. Dữ liệu cụ thể để lần theo quyết định
+### 3.2. Concrete data for tracing decisions
 
 ```text
 Expense:            e-104
 Tenant:             tenant-a
 Team:               team-7
-Người tạo:          user:an
-Số tiền:            2_000_000 đơn vị
+Submitter:          user:an
+Amount:             2_000_000 minor units
 Currency:           VND
-Trạng thái:         SUBMITTED
+Status:             SUBMITTED
 Version:            12
 
 Reviewer:           user:binh
-Phạm vi được giao:  tenant-a / team-7
-Hạn mức:            5_000_000 đơn vị VND
-Mức phiên:          HIGH
+Assigned scope:     tenant-a / team-7
+Limit:              5_000_000 VND minor units
+Session assurance:  HIGH
 ```
 
-Theo quy tắc trên, Bình có thể phê duyệt e-104 nếu các dữ kiện đều còn hiệu lực tại thời điểm thực thi.
+Under these rules, Binh may approve `e-104` if all facts remain valid at enforcement time.
 
-Nếu e-104 thuộc team-9, Bình không được duyệt chỉ vì vẫn có cùng role. Nếu Bình chính là người tạo, điều kiện không tự duyệt chặn thao tác. Nếu currency của yêu cầu khác currency của hạn mức, không được bỏ qua sự khác biệt đó rồi so số nguyên.
+If `e-104` belongs to `team-9`, Binh cannot approve it merely by holding the same role. If Binh is the submitter, the no-self-approval rule blocks it. If the request currency differs from the limit currency, do not ignore that difference and compare raw integers.
 
-### 3.3. Vai trò không thay thế phạm vi
+### 3.3. Roles do not replace scope
 
-Một kiểu kiểm tra quá rộng là:
+An overly broad check looks like:
 
 ```text
-nếu actor có role REVIEWER:
-    cho phép phê duyệt expenseId bất kỳ
+if actor has role REVIEWER:
+    allow approving any expenseId
 ```
 
-Nó chưa xét tenant, team, người tạo, số tiền, trạng thái hay phiên. Fine-grained access bổ sung đúng những khác biệt có ảnh hưởng đến quyết định, thay vì coi một tên role là câu trả lời đầy đủ.
+It ignores tenant, team, submitter, amount, status, and session. Fine-grained access adds the exact distinctions that change the decision rather than treating a role name as the whole answer.
 
-## 4. Đầu vào phải đến từ nguồn có thẩm quyền
+## 4. Inputs must come from authoritative sources
 
-Một biểu thức policy chính xác vẫn cho kết quả sai nếu dữ liệu đầu vào bị người gọi kiểm soát.
+An accurate policy expression still yields wrong results if inputs are controlled by the caller.
 
-| Dữ kiện | Nguồn có thẩm quyền trong ví dụ |
+| Fact | Authoritative source in the example |
 |---|---|
-| Danh tính user và mức phiên | Ngữ cảnh xác thực đã được backend kiểm tra |
-| Trạng thái tài khoản | Nguồn quản lý vòng đời danh tính |
-| Tenant được sử dụng | Quan hệ hoặc grant tenant đã được xác minh |
-| Team, người tạo, số tiền, trạng thái yêu cầu | Bản ghi nghiệp vụ từ kho hoàn chi |
-| Team được giao cho reviewer | Nguồn phân công hoặc quan hệ quyền được quản trị |
-| Hạn mức, currency của hạn mức | Cấu hình quyền phê duyệt có kiểm soát |
-| Field client muốn thay đổi | Payload không đáng tin cậy, cần đối chiếu chính sách |
+| User identity and session level | Authentication context verified by the backend |
+| Account status | Identity lifecycle management source |
+| Active tenant | Verified tenant membership or grant |
+| Team, submitter, amount, request status | Business record from the expense store |
+| Reviewer’s assigned team | Governed assignment or permission-relation store |
+| Approval limit and limit currency | Controlled approval-authority configuration |
+| Fields client wants to change | Untrusted payload, checked against policy |
 
-Client có thể gửi ID tài nguyên và các thay đổi mà họ đề nghị. Client không được tự xác nhận “tôi là reviewer của team này”, “tài nguyên thuộc tenant tôi” hoặc “phiên của tôi là HIGH”.
+Clients may send resource IDs and proposed changes. Clients must never self-assert “I review this team”, “this resource belongs to my tenant”, or “my session assurance is HIGH”.
 
-Chính backend cũng cần phân biệt dữ liệu đã xác minh với dữ liệu chỉ được chuyển tiếp. Một service có danh tính workload hợp lệ nhưng sao chép nguyên các claim do frontend tự khai vẫn có thể cung cấp đầu vào sai cho evaluator.
+Even backends must separate verified facts from forwarded data. A service with a valid workload identity that forwards frontend-declared claims verbatim can still feed corrupted inputs to the evaluator.
 
-### 4.1. Scope và định danh cần rõ nghĩa
+### 4.1. Scope and identifiers need unambiguous meaning
 
-Một yêu cầu quyết định có thể được biểu diễn:
+A decision request can be represented as:
 
 ```text
 subject:   user:binh
 action:    expense:approve
 resource:  expense:e-104
 tenant:    tenant-a
-context:   phiên, phân công team, hạn mức và snapshot dữ liệu
+context:   session, team assignment, limit, and record snapshot
 ```
 
-Không đồng nhất HTTP method với toàn bộ ý nghĩa hành động. Cả gửi yêu cầu, phê duyệt và từ chối đều có thể dùng POST nhưng cần policy khác nhau.
+Do not equate HTTP methods with full action semantics. Submitting, approving, and rejecting may all use `POST` while requiring different policies.
 
-Tương tự, một OAuth scope cho phép gọi nhóm API hoàn chi chưa đủ để chọn mọi bản ghi được truy cập. Scope và quyền trên từng đối tượng cần được kết hợp theo hợp đồng của ứng dụng.
+Similarly, an OAuth scope permitting calls to the reimbursement API group does not select which records may be accessed. Scopes and per-object permissions must be combined per application contract.
 
-### 4.2. Dữ liệu thiếu không phải bằng chứng cho phép
+### 4.2. Missing data is not evidence permitting access
 
-Nếu không lấy được phân công team hoặc hạn mức, hệ thống chưa có đủ căn cứ để phê duyệt. Không mặc định hạn mức thành vô hạn hoặc team thành toàn bộ tenant.
+If team assignment or approval limits cannot be fetched, the system lacks sufficient basis to approve. Never default limits to infinity or teams to the entire tenant.
 
-Có thể phân biệt lỗi đầu vào, lỗi phụ thuộc và từ chối theo policy để vận hành, nhưng chỉ một quyết định cho phép hợp lệ mới mở đường thực thi. Trạng thái không có kết quả không được dùng như PERMIT.
+Operational tooling can distinguish input errors, dependency failures, and policy denials, yet only a valid permit decision opens execution. Indeterminate states must never be treated as `PERMIT`.
 
-## 5. Tách quyết định khỏi thực thi
+## 5. Separating decision from enforcement
 
-Trong kiến trúc dựa trên policy, PDP đánh giá quyền; PEP nằm trên đường thao tác tài nguyên và áp dụng kết quả. Hai vai trò có thể cùng ở một tiến trình hoặc tách qua dịch vụ.
+In a policy-based architecture, the PDP evaluates rights while the PEP sits on the resource operation path and enforces outcomes. Both roles may run in one process or across separate services.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Expense service / PEP
-    participant A as Nguồn thuộc tính và quan hệ
-    participant P as Bộ đánh giá / PDP
-    participant D as Kho hoàn chi
+    participant A as Attribute and relation source
+    participant P as Policy evaluator / PDP
+    participant D as Expense store
 
-    U->>S: Yêu cầu phê duyệt e-104
-    S->>D: Lấy snapshot bản ghi trong phạm vi tenant
+    U->>S: Request to approve e-104
+    S->>D: Fetch record snapshot within tenant scope
     D-->>S: e-104, version 12
-    S->>A: Lấy phân công, hạn mức và ngữ cảnh hợp lệ
-    A-->>S: Các dữ kiện đã xác minh
-    S->>P: Đánh giá expense:approve
-    P-->>S: Quyết định cho đúng subject/action/resource
-    alt Được phép và trạng thái vẫn phù hợp
-        S->>D: Chuyển SUBMITTED sang APPROVED có điều kiện
-        D-->>S: Kết quả cập nhật
-        S-->>U: Kết quả nghiệp vụ
-    else Không có quyết định cho phép hợp lệ
-        S-->>U: Không thực hiện phê duyệt
+    S->>A: Fetch assignments, limits, and valid context
+    A-->>S: Verified facts
+    S->>P: Evaluate expense:approve
+    P-->>S: Decision for exact subject/action/resource
+    alt Permitted and state still valid
+        S->>D: Conditional transition SUBMITTED -> APPROVED
+        D-->>S: Update result
+        S-->>U: Business response
+    else No valid permit decision
+        S-->>U: Do not execute approval
     end
 ```
 
-Một PDP trả PERMIT không tự thay đổi bản ghi. PEP vẫn phải áp dụng đúng hành động, đúng đối tượng và những điều kiện thực thi được yêu cầu.
+A PDP returning `PERMIT` does not mutate the record by itself. The PEP must still apply the exact action, target object, and required enforcement conditions.
 
-Ngược lại, một API trả DENY sau khi đã cập nhật dữ liệu không bảo vệ được thao tác. Kiểm tra phải hoàn tất trước tác dụng được bảo vệ, đồng thời được phối hợp với trạng thái dữ liệu tại lúc thực thi.
+Conversely, an API returning `DENY` after already updating data fails to protect the operation. Checks must complete before protected side effects and coordinate with data state at execution time.
 
-## 6. Truy cập một bản ghi và truy vấn nhiều bản ghi
+## 6. Single-record access vs. multi-record queries
 
-Kiểm tra một expense cụ thể trả lời câu hỏi: “Bình có được đọc e-104 không?”. Endpoint danh sách lại cần trả lời: “Những expense nào Bình được đọc?”.
+Checking one specific expense answers: “May Binh read `e-104`?”. A listing endpoint must answer: “Which expenses may Binh read?”.
 
-Đây là hai dạng bài toán liên quan nhưng không giống nhau. OPA phân biệt đánh giá một yêu cầu đã biết đối tượng với tìm kiếm các giá trị hoặc tài nguyên thỏa policy; dạng thứ hai có thể tạo ra dữ liệu đã lọc hoặc điều kiện lọc. [OPA, Data Filtering](https://www.openpolicyagent.org/docs/filtering)
+These are related but distinct problems. OPA distinguishes evaluating a request with a known target from finding values or resources that satisfy policy; the latter can yield filtered data or filter predicates. [OPA, Data Filtering](https://www.openpolicyagent.org/docs/filtering)
 
-### 6.1. Lọc theo quyền trước khi công bố kết quả
+### 6.1. Filter by permissions before exposing results
 
-Với nhánh nhân viên chỉ đọc yêu cầu của mình, truy vấn minh họa có thể là:
+For the branch where employees read only their own submissions, an illustrative query is:
 
 ```sql
 SELECT expense_id, amount_minor, currency, description, status
@@ -220,49 +220,49 @@ ORDER BY expense_id
 LIMIT :page_size;
 ```
 
-Các tham số có tên là ký hiệu cho giá trị được bind qua lớp truy cập dữ liệu, không phải nối chuỗi SQL từ request.
+Named parameters represent values bound through the data-access layer, never string concatenation from requests.
 
-Truy vấn này chỉ minh họa nhánh người tạo đọc dữ liệu của mình. Nó chưa thể hiện quyền của reviewer, điều kiện trạng thái của reviewer hoặc những đường cấp quyền khác. Muốn hỗ trợ các nhánh đó cần biểu thức tương ứng với policy, không chỉ bỏ điều kiện submitter.
+This query illustrates only the submitter-reads-own branch. It does not express reviewer rights, reviewer status constraints, or other grant paths. Supporting those requires predicates matching the policy rather than simply dropping the submitter condition.
 
-Điều kiện tenant và subject phải đến từ ngữ cảnh backend đã xác minh. Nếu lấy `verified_subject_id` bằng cách đổi tên biến `userId` do client tự gửi, truy vấn vẫn không có căn cứ đáng tin cậy.
+Tenant and subject parameters must originate from verified backend context. Renaming a client-supplied `userId` parameter to `verified_subject_id` does not establish trustworthiness.
 
-### 6.2. Phân trang và số lượng phải cùng phạm vi
+### 6.2. Pagination and counts must share the same scope
 
-Nếu lấy 100 bản ghi bất kỳ rồi bỏ những bản ghi không có quyền, một trang có thể rỗng dù phía sau vẫn còn dữ liệu hợp lệ. Nếu trả tổng số của toàn tenant nhưng nội dung chỉ được lọc theo user, con số đó cũng có thể tiết lộ thông tin ngoài phạm vi.
+Fetching 100 arbitrary records and discarding unauthorized ones can yield empty pages even when valid records follow. Returning a tenant-wide total count alongside user-filtered items can also leak out-of-scope information.
 
-Có thể chọn lọc quyền tại nguồn truy vấn, dùng một cơ chế tìm tài nguyên được phép hoặc xử lý theo lô với hợp đồng phân trang phù hợp. Điều quan trọng là tập dữ liệu, count, cursor và thứ tự trả về không làm lộ dữ liệu ngoài quyền.
+You can push permission filters to the query source, use an authorized-resource index, or process batches with an appropriate pagination contract. What matters is that datasets, counts, cursors, and ordering never leak unauthorized data.
 
-Không được mặc định mọi policy đều chuyển chính xác thành một mệnh đề SQL. Nếu dùng bộ chuyển hoặc partial evaluation, cần giới hạn các cấu trúc được hỗ trợ và kiểm tra rằng biểu thức lọc có cùng ý nghĩa với policy quyết định.
+Do not assume every policy translates faithfully into a single SQL clause. If using a translator or partial evaluation, restrict supported constructs and verify that filter predicates match decision policy semantics.
 
-Một lỗi chuyển policy thành filter không nên khiến hệ thống bỏ điều kiện quyền để tiếp tục trả danh sách.
+A policy-to-filter translation error must never cause the system to drop permission clauses and return the unfiltered list anyway.
 
-### 6.3. Tìm kiếm và tổng hợp cũng là dữ liệu được bảo vệ
+### 6.3. Search and aggregations are protected data too
 
-Tên người tạo, đoạn trích hóa đơn, gợi ý tìm kiếm, số lượng và tổng tiền đều có thể nhạy cảm. Bảo vệ endpoint đọc chi tiết chưa đủ nếu endpoint thống kê đã công bố dữ liệu của các team khác.
+Submitter names, invoice snippets, autocomplete suggestions, counts, and total amounts can all be sensitive. Protecting the detail endpoint is insufficient if a statistics endpoint exposes other teams’ data.
 
-Ngay cả khi từng dòng bị ẩn, một tập truy vấn tổng hợp có thể cho phép suy ra giá trị của một bản ghi. Nếu sản phẩm cần hạn chế khả năng suy luận đó, phải thiết kế chính sách tổng hợp phù hợp; quyền đọc từng bản ghi không tự giải quyết toàn bộ bài toán.
+Even when individual rows are hidden, repeated aggregate queries can allow inferring single-record values. If the product must curb inference, design appropriate aggregation policies; row-level read permissions alone do not solve that entire problem.
 
-## 7. Quyền đọc bản ghi không đồng nghĩa đọc mọi field
+## 7. Permission to read a record does not mean reading every field
 
-Giả sử Bình được đọc thông tin cơ bản của e-104. Response có thể gồm:
+Suppose Binh may read basic details of `e-104`. The response might include:
 
 ```json
 {
   "expenseId": "e-104",
   "amountMinor": 2000000,
   "currency": "VND",
-  "description": "Chi phí công tác",
+  "description": "Business travel expense",
   "status": "SUBMITTED"
 }
 ```
 
-Response không tự động có `bankAccountNumber` hoặc `internalRiskNote`. Những field đó không thuộc quyền đọc cơ bản của ví dụ, dù backend đã tải chúng để phục vụ một tác vụ nội bộ khác.
+The response does not automatically include `bankAccountNumber` or `internalRiskNote`. Those fields fall outside basic read permission in this example, even if the backend loaded them for another internal task.
 
-Một cách triển khai là tạo DTO hoặc projection tường minh cho từng loại quyền đọc. Khi thêm field mới vào entity, field đó không tự xuất hiện trong API chỉ vì serializer đang trả toàn bộ entity.
+One implementation uses explicit DTOs or projections per read privilege. When a new field is added to the domain entity, it will not automatically appear in APIs just because a serializer dumps the entity.
 
-### 7.1. Field mask là một hợp đồng thực thi
+### 7.1. A field mask is an enforcement contract
 
-Nếu PDP trả field mask, một response minh họa có thể là:
+If a PDP returns a field mask, an illustrative response might be:
 
 ```json
 {
@@ -280,27 +280,27 @@ Nếu PDP trả field mask, một response minh họa có thể là:
 }
 ```
 
-Đây là JSON tự định nghĩa để giải thích thiết kế, không phải schema chuẩn của một sản phẩm.
+This is a custom JSON format explaining the design, not a standard schema of any specific product.
 
-PEP phải kiểm tra đúng response cho đúng request rồi thực sự áp dụng tập field. Nếu PEP chỉ đọc `effect` và bỏ qua `readableFields`, kết quả thực thi không còn tương ứng quyết định chi tiết.
+The PEP must verify that the response matches the request and then strictly apply the field set. If the PEP reads only `effect` and ignores `readableFields`, enforcement no longer matches the granular decision.
 
-Tên field từ policy cần được đối chiếu với tập thuộc tính nội bộ được hỗ trợ. Không dùng chuỗi field tùy ý để xây SQL hoặc truy cập đối tượng bằng reflection mà không có ánh xạ và giới hạn.
+Policy field names must map against an internal allowlist of supported attributes. Never pass arbitrary field strings into dynamic SQL or unrestricted reflection.
 
-Nếu một field bắt buộc của hợp đồng response không thể cung cấp trong phạm vi được phép, hệ thống cần hành vi đã định nghĩa. Không tự thêm field nhạy cảm để làm response “đủ dữ liệu”.
+If a contractually required response field cannot be disclosed under granted permissions, the system needs defined handling. Never include sensitive fields just to make a response “complete”.
 
-### 7.2. Che dữ liệu phải xảy ra trước khi phát hành
+### 7.2. Masking must happen before release
 
-Trả số tài khoản đầy đủ trong JSON rồi che nó bằng CSS không bảo vệ dữ liệu. Giá trị vẫn nằm trong response, công cụ phát triển của trình duyệt hoặc log frontend.
+Returning full bank account numbers in JSON and hiding them with CSS does not protect data. The raw value remains in the payload, browser DevTools, and frontend logs.
 
-Mask một phần, bỏ hẳn field và trả một giá trị đã biến đổi là ba lựa chọn khác nhau. Cần xác định ai được xem phần nào và mức rò rỉ thông tin được sản phẩm chấp nhận.
+Partial masking, omitting the field completely, and returning a transformed value are three distinct options. Decide who sees what and how much disclosure is acceptable.
 
-Đối với GraphQL, field được yêu cầu không đồng nghĩa field được phép. Resolver hoặc lớp tạo dữ liệu phải áp dụng cùng chính sách với các đường REST tương ứng; không coi schema có một field là quyền công khai field đó cho mọi người gọi.
+In GraphQL, a requested field is not a permitted field. Resolvers or data-assembly layers must enforce the same policies as corresponding REST paths; never treat a schema field’s existence as authorization to expose it to every caller.
 
-## 8. Quyền ghi cần kiểm soát từng thay đổi
+## 8. Write permissions must control each change
 
-Một nhân viên được sửa expense của mình khi còn DRAFT. Theo ví dụ, họ có thể sửa `description`, `amountMinor` và `currency` nếu dữ liệu hợp lệ.
+An employee may edit their own expense while it is `DRAFT`. Per the example, they may edit `description`, `amountMinor`, and `currency` when valid.
 
-Họ không được sửa trực tiếp:
+They must not directly modify:
 
 ```text
 tenantId
@@ -310,44 +310,44 @@ status
 approvedBy
 bankAccountNumber
 internalRiskNote
-version do hệ thống quản lý
+system-managed version
 ```
 
-Một số field có thể được cập nhật qua hành động chuyên biệt ở nơi khác, chẳng hạn gửi yêu cầu hoặc xử lý thanh toán. Điều đó không làm chúng trở thành field được sửa qua endpoint cập nhật nháp.
+Some fields change through dedicated actions elsewhere, such as submission or payout processing. That does not make them editable via the draft-update endpoint.
 
-### 8.1. Đối chiếu tập field yêu cầu
+### 8.1. Validate the set of requested fields
 
-Có thể biểu diễn kiểm tra:
+The check can be expressed as:
 
 ```text
 requested_fields ⊆ allowed_fields(actor, action, resource, context)
 ```
 
-Trong thiết kế minh họa, nếu payload có field không được phép, toàn request cập nhật bị từ chối. Lựa chọn này giúp client nhận ra thay đổi chưa được chấp nhận, thay vì âm thầm bỏ một field trong khi vẫn báo thành công.
+In this illustrative design, if a payload includes any disallowed field, the entire update request is rejected. This lets callers recognize unaccepted changes rather than silently dropping fields while reporting success.
 
-Một sản phẩm có thể chọn cập nhật một phần, nhưng phải công bố rõ cách trả kết quả và tránh làm người gọi tưởng toàn bộ thao tác đã hoàn tất.
+Other products may allow partial updates, provided they document return behavior clearly and avoid misleading callers into thinking everything succeeded.
 
-Cần kiểm tra field ngay cả khi giá trị client gửi có vẻ giống hiện tại. Cách chuẩn hóa và so sánh có thể thay đổi; một field không được phép ghi không nên trở thành đầu vào điều khiển chỉ vì ở một request nó chưa làm giá trị khác đi.
+Check fields even when the client-supplied value appears identical to the current value. Normalization and equality rules can vary; a write-protected field should not become a controllable input merely because one request leaves it unchanged.
 
-### 8.2. Kiểm tra cả trạng thái trước và trạng thái dự kiến
+### 8.2. Check both prior state and intended target state
 
-Quyền sửa bản nháp không cho phép dùng payload để chuyển nó thành APPROVED. Quyền sửa số tiền cũng không cho phép gửi giá trị âm hoặc làm sai đơn vị tiền.
+Draft-editing rights do not allow using the payload to flip status to `APPROVED`. Amount-editing rights do not allow submitting negative amounts or corrupting currency units.
 
-Luồng cập nhật nên xác định:
+An update flow should verify:
 
 ```text
-Trạng thái hiện tại có cho phép action này không?
-Actor có quyền trên đúng bản ghi không?
-Tập field thay đổi có nằm trong phạm vi không?
-Trạng thái dự kiến sau cập nhật có hợp lệ không?
-Việc ghi có còn dựa trên đúng version đã kiểm tra không?
+Does the current state permit this action?
+Does the actor have permission on this exact record?
+Are all modified fields within allowed scope?
+Is the resulting target state valid?
+Is the write still bound to the checked version?
 ```
 
-Validation dữ liệu và authorization là hai kiểm tra khác nhau. Số tiền hợp lệ không chứng minh actor được sửa nó; actor có quyền sửa cũng không làm số tiền âm trở thành dữ liệu hợp lệ.
+Data validation and authorization are separate checks. A valid amount does not prove the actor may change it; an authorized actor does not make a negative amount valid.
 
-### 8.3. Endpoint chuyển trạng thái cần action riêng
+### 8.3. State-transition endpoints need distinct actions
 
-Có thể tách:
+You can separate endpoints:
 
 ```text
 PATCH /expenses/e-104/draft
@@ -356,13 +356,13 @@ POST  /expenses/e-104/approve
 POST  /expenses/e-104/reject
 ```
 
-Việc tách endpoint giúp thể hiện ý nghĩa nghiệp vụ, nhưng bản thân tên đường dẫn không bảo vệ thao tác. Mỗi đường vẫn phải kiểm tra hành động, đối tượng, trạng thái và các điều kiện liên quan.
+Splitting endpoints expresses business intent, yet path names alone do not protect operations. Every route must still check action, object, state, and relevant conditions.
 
-Nếu hệ thống dùng một endpoint chung, phần phân loại thay đổi phải ánh xạ chính xác sang các hành động cần được cấp quyền, thay vì kiểm tra một quyền update tổng quát cho tất cả.
+If a system uses a unified endpoint, change classification must map accurately to the specific actions requiring authorization instead of checking one generic `update` permission for all mutations.
 
-## 9. Ví dụ logic phê duyệt theo cú pháp Java
+## 9. Java-syntax illustration of approval policy logic
 
-Đoạn dưới là mã giả theo cú pháp Java để làm rõ các điều kiện của policy. Các kiểu và hàm trợ giúp mang tên minh họa; đây không phải API của một thư viện hay một service có thể đưa trực tiếp vào production.
+The following is Java-syntax pseudocode clarifying policy conditions. Types and helpers carry illustrative names; this is not a library API or production-ready service.
 
 ```java
 Decision canApprove(
@@ -411,27 +411,27 @@ Decision canApprove(
 }
 ```
 
-`inputsValid` trong mô tả này bao gồm sự đầy đủ của định danh, kiểu dữ liệu, số tiền dương, hạn mức không âm và các thuộc tính bắt buộc. Việc nguồn có thẩm quyền và độ mới đáp ứng policy được thực hiện ở lớp tạo các snapshot đã xác minh.
+`inputsValid` here checks identifier completeness, data types, positive amounts, non-negative limits, and required attributes. Authoritative sourcing and freshness belong to the layer building these verified snapshots.
 
-Các từ `Verified` trong tên kiểu chỉ mô tả hợp đồng đầu vào. Đổi tên một object do client gửi thành VerifiedSubject không tạo ra bằng chứng xác thực.
+The `Verified` prefix describes an input contract only. Renaming a client-submitted object to `VerifiedSubject` does not create verification proof.
 
-### 9.1. Không tự duyệt là điều kiện trên đối tượng
+### 9.1. No self-approval is an object-level condition
 
-Một người có thể vừa có vai trò nhân viên vừa có vai trò reviewer. Nếu chỉ kiểm tra reviewer, người đó có thể phê duyệt yêu cầu của chính mình.
+One user may hold both employee and reviewer roles. Checking only the reviewer role allows that user to approve their own requests.
 
-Điều kiện `expense.submitterId() != actor.id()` gắn với bản ghi cụ thể. Nó cần được áp dụng cùng quyền reviewer theo phạm vi, thay vì coi việc có hai role là lỗi hoặc bỏ qua điều kiện khi role thứ hai xuất hiện.
+The condition `expense.submitterId() != actor.id()` binds to the specific record. It must apply alongside scoped reviewer permissions rather than treating dual roles as an error or skipping the rule when the second role exists.
 
-Đây là một ví dụ phân tách nhiệm vụ. Những quy trình cần hai người phê duyệt hoặc cấm người tạo thanh toán cũng phải mô tả các quan hệ và chuyển trạng thái tương ứng.
+This is an example of separation of duties. Flows requiring dual approval or barring creators from executing payouts must likewise model those relationships and state transitions.
 
-### 9.2. Mức bảo đảm phiên phải có định nghĩa
+### 9.2. Session assurance needs an explicit definition
 
-`HIGH` trong ví dụ là một mức được ứng dụng ánh xạ từ bằng chứng xác thực và chính sách của hệ thống. Nó không phải một cờ boolean do frontend chọn.
+`HIGH` here is an application-mapped level derived from authentication evidence and system policy. It is not a boolean chosen by the frontend.
 
-Nếu người dùng cần tăng cường xác thực, hoàn tất bước đó phải tạo ngữ cảnh mới được backend chấp nhận, sau đó đánh giá lại trên trạng thái tài nguyên hiện tại. Không tái dùng vô điều kiện một quyết định đã được tạo trước đó.
+If a user must step up authentication, completing step-up must produce a new backend-accepted context, followed by re-evaluating against current resource state. Never unconditionally reuse a decision generated beforehand.
 
-## 10. Quyền trên snapshot phải khớp thao tác được ghi
+## 10. Snapshot decisions must match the persisted mutation
 
-Sau khi policy cho phép e-104 ở version 12, lệnh cập nhật minh họa có thể dùng điều kiện:
+After policy permits `e-104` at version 12, an illustrative conditional update is:
 
 ```sql
 UPDATE expenses
@@ -445,41 +445,41 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_version;
 ```
 
-Câu lệnh này minh họa điều kiện trên bản ghi khi thực thi. Nó không thay thế toàn bộ policy: quyền reviewer, grant theo team, hạn mức và mức phiên đã được kiểm tra ở luồng quyết định.
+This statement illustrates record-level preconditions at execution time. It does not replace the full policy: reviewer rights, team grants, limits, and session assurance were verified in the decision flow.
 
-Nếu không có dòng nào được cập nhật, không được báo phê duyệt thành công chỉ vì bước kiểm tra trước đó đã trả PERMIT. Có thể bản ghi đã đổi trạng thái, version hoặc không còn nằm trong phạm vi; hệ thống cần xử lý theo hợp đồng xung đột và quyền công bố thông tin.
+If zero rows are updated, never report approval succeeded merely because the earlier check returned `PERMIT`. The record may have changed state, version, or scope; handle it per conflict and disclosure contracts.
 
-Điều kiện version chỉ có giá trị khi mọi thay đổi liên quan của bản ghi làm version thay đổi theo quy tắc nhất quán. Nếu thay team hoặc số tiền mà giữ nguyên version, thao tác có thể dựa trên policy của dữ liệu cũ.
+Version checks work only when every relevant field mutation bumps the version consistently. Changing team or amount without incrementing `version` lets operations act under stale-data decisions.
 
-### 10.1. Có những dữ kiện nằm ngoài giao dịch của bản ghi
+### 10.1. Some facts live outside the record’s transaction
 
-Grant phê duyệt có thể bị thu hồi ở nguồn phân quyền trong khi expense vẫn giữ version 12. Một điều kiện theo version expense không tự phát hiện việc đó.
+An approval grant can be revoked in the authorization store while the expense stays at version 12. An expense version check alone cannot detect that change.
 
-Tùy yêu cầu sản phẩm, có thể cần kiểm tra lại grant sát lúc thực thi, dùng một cơ chế revision hoặc phối hợp trạng thái phù hợp. Không có một câu UPDATE riêng lẻ tự biến nhiều hệ thống độc lập thành một giao dịch chung.
+Depending on product requirements, re-check grants close to execution, use a revision mechanism, or coordinate state explicitly. No single `UPDATE` statement merges independent systems into one atomic transaction.
 
-Hai request cùng phê duyệt cũng cần được xử lý để không tạo tác dụng lặp. Chuyển trạng thái có điều kiện và cơ chế idempotency phù hợp giúp kiểm soát việc thực thi; chúng bổ sung cho kiểm tra quyền, không thay thế quyền.
+Concurrent approval requests must also avoid duplicate side effects. Conditional state transitions and idempotency controls complement authorization checks; they do not replace them.
 
-### 10.2. Chỉ PERMIT chưa chắc đủ nếu có yêu cầu đi kèm
+### 10.2. `PERMIT` alone may be insufficient when obligations apply
 
-Một engine có thể cho phép kèm điều kiện thực thi, như chỉ công bố một tập field hoặc phải ghi nhận sự kiện bắt buộc trước khi phát hành dữ liệu.
+An engine may issue a permit paired with obligations, such as disclosing only a subset of fields or persisting a mandatory audit event before releasing data.
 
-Nếu PEP không hỗ trợ hoặc không thực hiện được điều kiện bắt buộc, nó không được coi phần PERMIT đứng riêng là đủ. Hợp đồng giữa bộ quyết định và điểm thực thi cần quy định trường hợp này từ trước.
+If the PEP cannot support or fulfill a required obligation, it must not treat `PERMIT` alone as sufficient. Contracts between decision and enforcement layers must govern this upfront.
 
-## 11. Cơ sở dữ liệu có thể hỗ trợ, nhưng phạm vi bảo vệ phải rõ
+## 11. Databases can assist, with clear protection boundaries
 
-Quyền ở service có thể được bổ sung bằng kiểm soát tại cơ sở dữ liệu. Ví dụ, Row-Level Security giới hạn những dòng được đọc hoặc thay đổi theo policy.
+Service-layer checks can be reinforced with database controls such as Row-Level Security restricting readable or mutable rows by policy.
 
-PostgreSQL áp dụng chính sách từ chối mặc định khi RLS đã bật nhưng không có policy áp dụng. Tuy nhiên, superuser và role có BYPASSRLS vượt qua RLS; owner bảng thông thường cũng vượt qua nếu chưa bị buộc chịu RLS. Vì vậy, cần xem cả policy lẫn role kết nối thực tế. [PostgreSQL, Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+PostgreSQL enforces default deny when RLS is enabled with no matching policies. However, superusers and roles with `BYPASSRLS` bypass RLS; table owners also bypass it unless forced. Inspect both policies and actual runtime connection roles. [PostgreSQL, Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
 
-RLS không tự bảo đảm field nhạy cảm đã được loại khỏi response, reviewer không tự duyệt hoặc mức phiên đủ mạnh. Những điều kiện đó cần được thực thi ở lớp có dữ kiện và thẩm quyền tương ứng.
+RLS alone does not guarantee sensitive fields are stripped from API responses, prevent self-approval, or verify session assurance. Enforce those at layers holding the necessary facts and authority.
 
-Nếu dùng connection pool, ngữ cảnh user hoặc tenant của request phải được thiết lập và dọn đúng phạm vi. Không để request sau thừa hưởng ngữ cảnh của request trước, và không đồng nhất tài khoản database dùng chung với danh tính người dùng cuối.
+When using connection pools, set and clear request user/tenant context within proper scope. Never let a subsequent request inherit a previous request’s context, and never confuse a shared database login with end-user identities.
 
-Một cơ chế bổ sung có ích khi đường truy cập dữ liệu thật sự đi qua nó. Công cụ quản trị, tác vụ nền và role có đặc quyền khác cần được xét trong cùng thiết kế.
+Supplementary controls help only when data access paths actually traverse them. Admin tools, background jobs, and privileged roles must be evaluated within the same design.
 
-## 12. Danh tính workload và thao tác thay mặt người dùng
+## 12. Workload identity vs. acting on behalf of users
 
-Trong kiến trúc nhiều service, cần phân biệt danh tính kỹ thuật của bên gọi với danh tính mà công việc được thực hiện thay mặt.
+In multi-service architectures, separate the caller’s technical identity from the user identity on whose behalf work runs.
 
 ```text
 caller workload: expense-api
@@ -488,27 +488,27 @@ action:          expense:approve
 resource:        expense:e-104
 ```
 
-Việc expense-api có quyền kỹ thuật gọi bộ đánh giá hoặc cập nhật kho dữ liệu không tự cho phép Bình phê duyệt mọi bản ghi.
+`expense-api` having technical permission to call the evaluator or update the database does not permit Binh to approve arbitrary records.
 
-### 12.1. Tránh dùng quyền rộng của service cho mọi request
+### 12.1. Avoid applying broad service privileges to user requests
 
-Một lỗi thiết kế là gateway xác thực user, service sau đó dùng tài khoản máy có quyền rộng và bỏ qua quyền trên user. Khi đó, tất cả user được gateway cho vào có thể thừa hưởng phạm vi của service.
+A common flaw is letting a gateway authenticate the user while downstream services use a broad machine account and skip user checks. Every authenticated user then effectively inherits the service’s scope.
 
-Trong mô hình thay mặt người dùng của ví dụ, cần xác nhận workload được phép thực hiện loại công việc đó, danh tính user được truyền qua đường tin cậy, và policy của user vẫn được áp dụng trên tài nguyên.
+In the example’s delegated model, verify the workload is permitted to perform that category of work, propagate user identity over trusted channels, and enforce user policy on the resource.
 
-Header chứa `X-User-Id` không tự tạo bằng chứng ủy quyền. Nếu dùng header nội bộ, phải xác định ai có quyền đặt nó và ngăn client bên ngoài giả mạo; có thể dùng cơ chế truyền danh tính khác phù hợp với kiến trúc.
+An `X-User-Id` header does not prove delegation by itself. If internal headers are used, govern who can set them and strip forged values from external callers; use identity-propagation mechanisms suited to the architecture.
 
-### 12.2. Tác vụ dưới quyền workload là trường hợp riêng
+### 12.2. Autonomous workload tasks are a separate case
 
-Một tiến trình thanh toán có thể được cấp hành động `payout:prepare` cho các expense đã APPROVED trong một phạm vi tenant cụ thể. Đây là quyền của workload, không phải quyền đọc thông tin cơ bản của reviewer.
+A payout service may hold `payout:prepare` for `APPROVED` expenses in a specific tenant scope. That is a workload permission, not a reviewer’s basic read permission.
 
-Nếu tác vụ cần số tài khoản đầy đủ, tập field được phép cho hành động thanh toán có thể khác tập field của API đọc expense. Không cấp cùng dữ liệu nhạy cảm cho reviewer chỉ để tái sử dụng một response chung.
+If the task needs full bank account numbers, the allowed field set for payout preparation differs from the expense-reading API. Never expose those sensitive fields to reviewers merely to reuse one shared response type.
 
-Quyền workload cũng cần vòng đời: chủ thể sở hữu, phạm vi tài nguyên, loại hành động, thời hạn hoặc điều kiện và cơ chế thu hồi. Tên service không nên trở thành một vai trò toàn năng ẩn trong mã.
+Workload rights also need a lifecycle: owning team, resource scope, action set, lifetime or conditions, and revocation. A service name must never act as an undocumented superuser role in code.
 
-## 13. Tác vụ theo lô và bất đồng bộ vẫn cần quyền chi tiết
+## 13. Batch and asynchronous operations still need granular permissions
 
-Một request có thể chứa danh sách expense:
+A request may contain a list of expenses:
 
 ```json
 {
@@ -516,150 +516,150 @@ Một request có thể chứa danh sách expense:
 }
 ```
 
-Không thể kiểm tra expense đầu tiên rồi áp dụng quyết định cho toàn danh sách. Mỗi đối tượng có thể khác tenant, team, người tạo, số tiền hoặc trạng thái.
+You cannot check the first expense and apply that decision to the entire list. Each item may differ in tenant, team, submitter, amount, or state.
 
-### 13.1. Chọn rõ tính nguyên khối của thao tác
+### 13.1. Choose operation atomicity explicitly
 
-Có hai hợp đồng sản phẩm thường gặp:
+Two common product contracts:
 
-| Hợp đồng | Hành vi khi một phần tử không được phép |
+| Contract | Behavior when one element is unauthorized |
 |---|---|
-| Toàn bộ hoặc không phần nào | Không thực thi cả lô nếu không đáp ứng điều kiện cho toàn tập theo thiết kế |
-| Cho phép kết quả từng phần | Chỉ thực thi những phần tử được phép và trả kết quả có cấu trúc cho từng phần |
+| All-or-nothing | Execute none of the batch if the full set fails design conditions |
+| Per-item results | Execute only authorized items and return structured per-item outcomes |
 
-Đây là lựa chọn nghiệp vụ và giao dịch, không phải mặc định của fine-grained access. Cần xác định cả cách xử lý phần tử không tồn tại và mức thông tin được công bố khi báo lỗi.
+This is a business and transactional choice, not an automatic property of fine-grained access. Also specify handling for non-existent IDs and error disclosure depth.
 
-Một phản hồi từng phần cũng không nên tiết lộ chi tiết của expense mà người dùng không có quyền biết đến.
+A partial-outcome response should not leak details about expenses the caller is unauthorized to know exist.
 
-### 13.2. Quyền tạo job, quyền thực thi và quyền lấy kết quả
+### 13.2. Permission to create, run, and download jobs
 
-Một job xuất dữ liệu có ít nhất ba thời điểm cần xem xét:
+An export job has at least three moments to examine:
 
 ```text
-1. Người dùng yêu cầu tạo job.
-2. Worker đọc và xử lý dữ liệu.
-3. Một chủ thể tải file kết quả.
+1. User requests creating the job.
+2. Worker reads and processes data.
+3. A principal downloads the output file.
 ```
 
-Tạo job thành công không tự bảo đảm quyền không đổi đến lúc worker chạy. Tùy yêu cầu, job có thể cần được kiểm tra lại theo phạm vi và quyền còn hiệu lực, hoặc dùng một cơ chế ủy quyền có thời hạn được thiết kế riêng.
+Permission at creation time does not guarantee permissions stayed unchanged until execution. Depending on requirements, the job may re-verify active scope and rights, or rely on a dedicated time-bounded delegated authorization.
 
-File xuất cũng là một tài nguyên. Cần kiểm soát ai được tải và trong bao lâu, thay vì chỉ dựa vào một URL được gửi ra sau khi job hoàn tất.
+Export files are resources too. Control who may download them and for how long, rather than relying solely on sharing a generated URL upon completion.
 
-Quyền đọc từng expense không nhất thiết bao gồm xuất hàng loạt. Hành động xuất có thể tạo mức độ tập hợp và khả năng sao chép dữ liệu khác, nên sản phẩm có thể cần permission riêng.
+Permission to read individual expenses does not necessarily imply bulk export. Exporting creates higher aggregation and copying risk, so products may require a dedicated permission.
 
-## 14. Thu hồi quyền và cache theo từng chiều quyết định
+## 14. Revocation and caching across decision dimensions
 
-Fine-grained access làm rõ nhiều yếu tố có thể thay đổi kết quả. Cache chỉ theo user và resource thường chưa đủ nếu action, field, mức phiên, team hoặc hạn mức cũng ảnh hưởng quyền.
+Fine-grained access highlights multiple factors that alter outcomes. Caching solely by user and resource is usually insufficient when action, fields, session assurance, team, or limits also affect decisions.
 
-Trong ví dụ, kết quả phê duyệt phụ thuộc vào:
+In the example, approval depends on:
 
 ```text
-Danh tính và trạng thái tài khoản
-Tenant được phép sử dụng
-Phân công reviewer theo team
-Hạn mức và currency
-Người tạo, trạng thái, số tiền và version expense
-Mức bảo đảm của phiên
-Phiên bản policy
+Identity and account status
+Authorized tenant
+Reviewer team assignment
+Limit and currency
+Submitter, status, amount, and expense version
+Session assurance level
+Policy version
 ```
 
-Thiết kế có thể dùng revision, invalidation, thời hạn sử dụng lại hoặc đánh giá sát thời điểm thực thi. Điều quan trọng là biết thay đổi nào phải làm kết quả cũ không còn được sử dụng.
+Designs can use revisions, invalidation, bounded reuse windows, or evaluation close to execution. What matters is knowing which changes must invalidate prior results.
 
-### 14.1. Cache quyết định và cache dữ liệu có yêu cầu khác nhau
+### 14.1. Decision caches vs. data caches have different requirements
 
-Cache entity đầy đủ có thể chỉ phục vụ nội bộ. Trước khi trả cho từng người gọi, PEP vẫn phải áp dụng quyền bản ghi và projection field tương ứng.
+Full entity caches may serve internal callers only. Before returning data to a caller, the PEP must still enforce record permissions and field projections.
 
-Nếu cache response đã được tạo cho workload thanh toán rồi trả nguyên response đó cho reviewer, số tài khoản có thể bị lộ dù cả hai đều được phép thao tác trên cùng expense.
+If a response cached for a payout workload is returned verbatim to a reviewer, bank account numbers leak even though both actors may access the same expense.
 
-Một cache response cần phản ánh phạm vi nhìn dữ liệu hoặc được thiết kế để tạo projection an toàn cho từng request. Chỉ có cùng resource ID không chứng minh hai người được xem cùng tập field.
+Response caches must incorporate visibility scope or build safe per-request projections. Sharing a resource ID does not mean two callers see the same fields.
 
-### 14.2. Thu hồi scope không đồng nghĩa token biến mất
+### 14.2. Revoking scope does not make tokens vanish
 
-Bình bị gỡ phân công team có thể vẫn đang giữ phiên hoặc token được cấp trước đó. Hệ thống cần xác định điều gì được đọc từ token, điều gì cần tải lại và thời gian thu hồi hiệu lực.
+If Binh loses a team assignment, Binh may still hold an existing session or token. Define what is read from tokens, what is reloaded live, and effective revocation latency.
 
-Không nên sao chép toàn bộ quyền động vào token rồi mặc định rằng token hợp lệ luôn phản ánh trạng thái hiện tại. Việc xác minh chữ ký và hạn dùng giải quyết tính hợp lệ của token theo hợp đồng; nó không tự cập nhật grant đã đổi ở nguồn khác.
+Do not pack all dynamic permissions into tokens and assume valid tokens always reflect live state. Signature and expiration checks validate token integrity per contract; they do not reflect grants modified elsewhere.
 
-Với một quyết định đã cache, cũng cần phân biệt thu hồi một đường quyền với mất toàn bộ quyền. Người dùng có thể còn một grant trực tiếp khác; điều tra cần lần theo đường đang tạo ra PERMIT thay vì chỉ nhìn role vừa bị xóa.
+For cached decisions, also distinguish revoking one grant path from losing all access. A user may hold another direct grant; investigation must trace the path producing `PERMIT` rather than inspecting only the recently removed role.
 
-### 14.3. Lỗi phụ thuộc cần được biểu diễn đúng
+### 14.3. Dependency failures must be represented accurately
 
-Timeout khi lấy hạn mức, lỗi PDP và trạng thái không có policy áp dụng là những tình huống khác nhau. Trong thiết kế của bài, không tình huống nào tự tạo căn cứ cho phép phê duyệt.
+Timeouts reading limits, PDP errors, and no-matching-policy states are distinct outcomes. In this article’s design, none of them provides a basis to permit approval.
 
-Hệ thống có thể dùng snapshot còn hiệu lực theo một giới hạn đã phê duyệt. Tuy nhiên, “đã từng có dữ liệu” không chứng minh snapshot vẫn đủ mới cho hành động hiện tại.
+A system may use a valid snapshot within an approved window. Still, “we had data earlier” does not prove the snapshot is fresh enough for the current action.
 
-Cải thiện tính sẵn sàng cần dựa vào cách triển khai, nguồn dữ liệu và ngân sách độ cũ phù hợp; không biến lỗi quyền thành đường cấp quyền mặc định.
+Improving availability should rely on deployment architecture, data sourcing, and suitable staleness budgets—not turning authorization failures into default permits.
 
-## 15. Kiểm toán cần thể hiện lý do và phạm vi thực thi
+## 15. Audits must capture reasons and enforcement scope
 
-Khi điều tra một quyết định, câu trả lời “Bình là reviewer” quá rộng. Một dấu vết hữu ích cần cho biết Bình được cấp phạm vi team nào, expense nào đã được đánh giá và điều kiện nào tạo ra kết quả.
+When investigating a decision, “Binh is a reviewer” is too vague. A useful trace shows which team scope Binh held, which expense was evaluated, and which conditions produced the outcome.
 
-Thông tin có thể gồm:
+Recorded details may include:
 
 ```text
-requestId và decisionId
-caller workload và subject
+requestId and decisionId
+caller workload and subject
 tenant, action, resource
 policy revision
-phiên bản expense đã đánh giá
-revision hoặc mốc quan sát phân công và hạn mức
-effect và reasonCode
-projection field hoặc thay đổi field được phép
-kết quả thực thi tại PEP
+evaluated expense version
+observed assignment and limit revisions or markers
+effect and reasonCode
+permitted field projection or allowed field changes
+PEP enforcement outcome
 ```
 
-Không phải mọi nguồn đều cung cấp revision toàn cục. Cần ghi bằng chứng độ mới phù hợp với khả năng thực tế, tránh làm log tạo cảm giác có một snapshot thống nhất khi hệ thống chưa có cơ chế đó.
+Not every source provides global revisions. Record freshness evidence matching real capabilities rather than inventing markers that imply a unified snapshot where none exists.
 
-### 15.1. Quyết định và tác dụng nghiệp vụ là hai sự kiện khác nhau
+### 15.1. Decision and business effect are distinct events
 
-Một PERMIT có thể không dẫn đến cập nhật vì version expense đã đổi. Ngược lại, một bản ghi đã được APPROVED cần có căn cứ cho phép và actor tương ứng.
+A `PERMIT` may lead to no update if the expense version changed. Conversely, an `APPROVED` record requires a corresponding permit basis and actor.
 
-Liên kết dấu vết quyết định với kết quả thực thi giúp phân biệt lỗi policy, lỗi dữ liệu và lỗi tích hợp. Nếu chỉ log PDP, hệ thống có thể bỏ sót một đường service thực thi không kiểm tra quyền.
+Linking decision traces with enforcement outcomes helps separate policy bugs, data errors, and integration mistakes. Logging only at the PDP misses service paths that skip enforcement.
 
-Việc log cũng phải có giới hạn dữ liệu. Không cần đưa số tài khoản đầy đủ, token nguyên vẹn hoặc nội dung hóa đơn vào log chỉ để giải thích quyền. Tập field được phép công bố không đồng nghĩa được ghi vô hạn ở mọi hệ thống quan sát.
+Logging must also minimize exposure. Never dump full bank account numbers, raw tokens, or invoice contents into logs merely to explain authorization. Fields permitted in API responses are not necessarily safe to replicate across every observability store.
 
-### 15.2. Thay đổi quyền cũng là thao tác cần kiểm soát
+### 15.2. Permission changes are privileged operations too
 
-Ai được giao reviewer, ai được tăng hạn mức và ai được đổi policy phiên đều là những quyết định quản trị có ảnh hưởng quyền.
+Who assigns reviewers, who raises approval limits, and who edits session policy are administrative decisions affecting authorization.
 
-Không nên bảo vệ endpoint phê duyệt rất chi tiết nhưng cho một người dùng thông thường tự sửa hạn mức hoặc team assignment của mình. Đường cấp và thay đổi quyền phải được kiểm soát theo phạm vi và khả năng ủy quyền phù hợp.
+Do not guard the approval endpoint finely while letting ordinary users edit their own limits or team assignments. Granting and modifying permissions must be bounded by scope and delegation rules.
 
-Khi cần cơ chế ngoại lệ hoặc break-glass, hãy xác định hành động, phạm vi, thời hạn và dấu vết sử dụng. Tránh một nhánh “admin luôn được phép” không giải thích được các giới hạn còn áp dụng.
+When emergency or break-glass paths are needed, define actions, scope, duration, and audit trails. Avoid an unexplained “admin is always allowed” branch hiding remaining constraints.
 
-## 16. Các ca dùng để kiểm tra thiết kế
+## 16. Design verification scenarios
 
-Bảng sau là tình huống học tập cho policy minh họa, không phải kết quả chạy kiểm thử trên một hệ thống thực tế:
+The table below lists learning scenarios for the illustrative policy, not test results from a real system:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Người tạo đọc expense của mình trong tenant hợp lệ | Được đọc projection thông tin cơ bản |
-| Người tạo đổi ID thành expense của người khác | Không được phép chỉ nhờ biết ID |
-| Reviewer được giao team-7 đọc expense của team-9 | Bị từ chối nếu không có đường quyền khác |
-| Reviewer cùng team đọc expense ở tenant khác | Bị chặn bởi phạm vi tenant |
-| Reviewer đọc expense đúng phạm vi nhưng yêu cầu bankAccountNumber | Không phát hành field ngoài quyền đọc cơ bản |
-| Nhân viên sửa description trên expense của mình còn DRAFT | Được phép khi dữ liệu hợp lệ |
-| Cùng request sửa thêm submitterId hoặc status | Toàn request bị từ chối theo hợp đồng ví dụ |
-| Reviewer phê duyệt yêu cầu của chính mình | Bị từ chối |
-| Số tiền vượt hạn mức cùng currency | Bị từ chối |
-| Currency yêu cầu khác currency hạn mức | Không so số nguyên rồi cho phép |
-| Phiên chưa đạt mức bảo đảm quy định | Chưa được phê duyệt; cần ngữ cảnh xác thực phù hợp rồi đánh giá lại |
-| Bản ghi đổi số tiền hoặc team sau khi đánh giá | Phát hiện xung đột theo cơ chế version phù hợp |
-| Grant reviewer bị thu hồi nhưng bản ghi chưa đổi | Không dựa riêng vào version expense để kết luận quyền còn hiệu lực |
-| Một phần tử trong lô không được phép | Áp dụng đúng hợp đồng toàn bộ hoặc từng phần đã công bố |
-| Cache chứa response nhiều field hơn quyền của người gọi | Không trả nguyên response ngoài phạm vi |
-| Worker xuất dữ liệu sau khi quyền người yêu cầu thay đổi | Áp dụng đúng chính sách ủy quyền và kiểm tra lại của job |
-| PDP lỗi hoặc response thiếu điều kiện bắt buộc | Không thực thi chỉ vì thiếu một DENY rõ ràng |
-| Có quyền tại service nhưng kết nối database vượt RLS | Nhận diện phạm vi bảo vệ thực tế, không giả định RLS đang chặn |
+| Submitter reads own expense in valid tenant | Reads basic info projection |
+| Submitter swaps ID to another person’s expense | Denied; knowing ID grants nothing |
+| Reviewer assigned to `team-7` reads `team-9` expense | Denied unless another grant path applies |
+| Same-team reviewer reads expense in another tenant | Blocked by tenant boundary |
+| In-scope reviewer requests `bankAccountNumber` | Field omitted outside basic read rights |
+| Employee edits `description` on own `DRAFT` expense | Allowed when input is valid |
+| Same request also edits `submitterId` or `status` | Whole request rejected per example contract |
+| Reviewer approves own submission | Denied |
+| Amount exceeds limit in matching currency | Denied |
+| Request currency differs from limit currency | Does not compare raw integers and allow |
+| Session below required assurance level | Not approved; needs upgraded auth context and re-check |
+| Record changes amount or team after evaluation | Conflict detected via appropriate version check |
+| Reviewer grant revoked while record unchanged | Do not rely solely on expense version to assume grant remains valid |
+| One item in batch is unauthorized | Enforces published all-or-nothing or per-item contract |
+| Cache holds response with more fields than caller may view | Never returns over-broad cached payload |
+| Export worker runs after requester loses rights | Follows defined job authorization and re-check policy |
+| PDP fails or response lacks required condition | Does not execute merely because explicit `DENY` is absent |
+| Service holds permission yet DB connection bypasses RLS | Recognize real protection scope rather than assuming RLS blocks it |
 
-Một ca kiểm tra có giá trị cần quan sát cả dữ liệu được trả, tập field được ghi và tác dụng nghiệp vụ. Chỉ kiểm tra một hàm trả boolean không đủ nếu serializer, truy vấn danh sách hoặc tác vụ nền dùng một đường khác.
+Meaningful tests inspect returned payloads, mutated fields, and business side effects. Testing a boolean function alone misses serializers, list queries, and background tasks taking alternate paths.
 
-Nên kiểm tra các cặp chỉ khác một chiều: cùng user khác tenant, cùng tenant khác team, cùng expense khác action, cùng action khác field hoặc cùng dữ liệu nhưng phiên khác mức bảo đảm. Cách này giúp phát hiện rõ chiều nào đang bị bỏ sót.
+Test pairs differing along a single dimension: same user different tenant, same tenant different team, same expense different action, same action different field, or same data with different session assurance. That pinpoints exactly which dimension was overlooked.
 
-## 17. Thiết kế đủ chi tiết nhưng vẫn quản lý được
+## 17. Designing granularity without losing maintainability
 
-Fine-grained access có thể được tổ chức từ một danh sách hành động và phạm vi tài nguyên rõ ràng, thay vì bắt đầu bằng nhiều tên role hoặc nhiều ngoại lệ.
+Fine-grained access can be built around a clear list of actions and resource scopes rather than starting with dozens of role names or ad-hoc exceptions.
 
-Với mỗi hành động, hãy xác định dữ liệu nào quyết định quyền, nguồn nào có thẩm quyền, nơi nào thực thi và thay đổi nào làm quyết định cũ hết phù hợp. Sau đó, xác định riêng cách bảo vệ bản ghi, field, danh sách và chuyển trạng thái.
+For each action, identify which facts govern permission, which sources are authoritative, where enforcement sits, and which mutations invalidate prior decisions. Then define protections for records, fields, listings, and state transitions.
 
-Có thể dùng thư viện nhúng, policy engine hoặc dịch vụ quyền riêng tùy kiến trúc. Việc tách thành một dịch vụ không tự làm quyền chi tiết hơn; một hàm trong service cũng có thể áp dụng policy chi tiết nếu đầu vào và mọi đường thực thi được kiểm soát đúng.
+Depending on architecture, you can use an embedded library, a policy engine, or a dedicated authorization service. Splitting out a separate service does not automatically make permissions finer; a service-layer function can enforce fine policies cleanly when inputs and all execution paths are controlled.
 
-Điều cần giữ xuyên suốt là phạm vi của quyết định phải khớp phạm vi của dữ liệu và tác dụng được phát hành. Quyền sử dụng một chức năng là điểm bắt đầu; quyền trên đúng đối tượng, đúng trường, đúng hành động và đúng thời điểm mới hoàn tất việc kiểm soát truy cập của thao tác đó.
+The invariant to preserve is matching decision scope to the scope of disclosed data and executed side effects. Feature-level access is the entry point; permission on the exact object, exact fields, exact action, and exact moment completes access control for that operation.

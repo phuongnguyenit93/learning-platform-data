@@ -1,50 +1,50 @@
-# Cấu hình network
+# Network Configuration
 
-Một công ty vận hành hệ thống SaaS quản lý tài liệu cho nhiều tenant. Kiến trúc dự kiến rất rõ: Internet chỉ được đến API Gateway qua HTTPS; ứng dụng chỉ được kết nối database, hàng đợi và những dịch vụ nội bộ cần thiết; database không có địa chỉ công khai; export worker chỉ được truy cập object storage và các điểm đến được phê duyệt. Nhóm hạ tầng quản lý phần lớn tài nguyên bằng Infrastructure as Code (IaC), và dashboard cloud cho thấy các firewall rule đã được tạo.
+A company operates a multi-tenant document management SaaS. The intended architecture is clear: the Internet may reach only the API Gateway over HTTPS; the application may connect only to the database, message queue, and required internal services; the database has no public IP address; and the export worker may reach only object storage and approved destinations. Infrastructure is largely managed via Infrastructure as Code (IaC), and the cloud dashboard shows firewall rules have been created.
 
-Trong một lần kiểm tra trước phát hành, nhóm phát hiện một security group tạm thời cho phép truy cập database từ mạng rộng hơn dự kiến; một namespace Kubernetes chưa thực thi NetworkPolicy vì thành phần mạng không hỗ trợ enforcement; đồng thời một worker vẫn có thể kết nối Internet qua NAT dù tài liệu kiến trúc ghi “không có egress”. Sơ đồ thiết kế nhìn đúng, tệp IaC cũng có vẻ đúng, nhưng **đường kết nối thực tế** không còn đáp ứng mục tiêu bảo mật.
+During a pre-release check, the team discovers a temporary security group allowing database access from a broader network than intended; a Kubernetes namespace not enforcing NetworkPolicy because the network plugin does not support enforcement; and a worker still able to reach the Internet via NAT even though architecture docs state "no egress." The design diagram looks right and the IaC files look right, yet **actual connectivity paths** no longer satisfy security objectives.
 
-Đây là vấn đề của **cấu hình network (network configuration)** trong **configuration assurance**: phải chứng minh rằng các rule về lưu lượng, phân vùng tin cậy, định tuyến và bảo vệ giao tiếp được **định nghĩa, áp dụng và vận hành đúng** — chứ không chỉ xuất hiện trong một tệp cấu hình.
+This is the problem of **network configuration** in **configuration assurance**: proving that rules for traffic, trust zones, routing, and communication protection are **properly defined, applied, and operating**—not merely present in a configuration file.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, cấu hình mạng là một phần của chuỗi bảo đảm có bằng chứng: **security objective → threat/risk → security requirement → network control → cấu hình mong muốn → cấu hình có hiệu lực → kiểm chứng → evidence → finding/khắc phục → assurance decision**. Bài học này tập trung cách đánh giá mạng của ứng dụng, cloud và container ở góc độ người phát triển, vận hành và security reviewer.
+Within the **SECURITY_SECURITY_ASSURANCE** module, network configuration is part of an evidence-backed assurance chain: **security objective → threat/risk → security requirement → network control → desired configuration → effective configuration → verification → evidence → finding/remediation → assurance decision**. This lesson focuses on evaluating application, cloud, and container networking from the perspectives of developers, operators, and security reviewers.
 
-## 1. Cấu hình network là gì?
+## 1. What is network configuration?
 
-**Network configuration** là tập thiết lập quyết định **thành phần nào được giao tiếp với thành phần nào, qua đường nào, bằng giao thức/cổng gì và dưới điều kiện bảo vệ nào**. Nó có thể bao gồm địa chỉ IP/CIDR, subnet, VLAN, route, ACL, firewall, security group, NAT, load balancer, API gateway, proxy, DNS, TLS, Kubernetes NetworkPolicy, service mesh và chính sách kết nối ra ngoài.
+**Network configuration** is the set of settings determining **which components may communicate with which components, over what paths, on which protocols/ports, and under what protection conditions**. It may include IP addresses/CIDRs, subnets, VLANs, routes, ACLs, firewalls, security groups, NAT, load balancers, API gateways, proxies, DNS, TLS, Kubernetes NetworkPolicies, service meshes, and outbound connectivity policies.
 
-**Network configuration assurance** là quá trình hình thành **niềm tin có căn cứ** rằng các cấu hình này đáp ứng mục tiêu bảo mật, được thực thi trong phạm vi cần bảo vệ và được duy trì khi hệ thống thay đổi.
+**Network configuration assurance** is the process of establishing **well-founded confidence** that these configurations meet security objectives, are enforced across the protected scope, and are maintained as the system changes.
 
-### 1.1. Phân biệt cấu hình mong muốn, được áp dụng và được quan sát
+### 1.1. Distinguishing desired, applied, and observed configurations
 
-| Trạng thái | Câu hỏi cần trả lời | Ví dụ bằng chứng | Giới hạn |
+| State | Question to answer | Example evidence | Limitations |
 | --- | --- | --- | --- |
-| **Intended / desired** | Kiến trúc và policy mong muốn điều gì? | Threat model, network matrix, IaC | Không chứng minh môi trường đang đúng |
-| **Declared** | Tệp cấu hình nói điều gì? | Terraform, Kubernetes YAML, firewall policy | Có thể chưa deploy hoặc bị override |
-| **Applied / effective** | Control nào thực sự có hiệu lực trên các tài nguyên? | Cloud API, cluster policy, route/firewall snapshot | Có thể bỏ sót lớp khác trong datapath |
-| **Observed** | Lưu lượng được phép/chặn trong tình huống kiểm chứng nào? | Test kết nối, flow logs, metrics | Chỉ chứng minh các đường và thời điểm đã thử |
-| **Assured** | Tập bằng chứng có đủ hỗ trợ claim ở phạm vi đã định không? | Evidence matrix, review, quyết định rủi ro | Vẫn tồn tại giả định và rủi ro còn lại |
+| **Intended / desired** | What do architecture and policy intend? | Threat model, network matrix, IaC | Does not prove the environment matches |
+| **Declared** | What do the configuration files state? | Terraform, Kubernetes YAML, firewall policies | May be undeployed or overridden |
+| **Applied / effective** | Which controls are actually in effect on resources? | Cloud APIs, cluster policies, route/firewall snapshots | May miss another layer in the datapath |
+| **Observed** | What traffic is allowed/blocked in verified scenarios? | Connectivity tests, flow logs, metrics | Proves only tested paths and timestamps |
+| **Assured** | Does the evidence set support the claim for the defined scope? | Evidence matrix, reviews, risk decisions | Assumptions and residual risks remain |
 
-Có một quy tắc `deny` trong tệp YAML không có nghĩa packet thực tế bị chặn. Cần kiểm tra cơ chế nào thực thi rule, đối tượng nào được chọn, có lớp chính sách khác can thiệp không và có đường đi vòng nào tồn tại.
+Having a `deny` rule in a YAML file does not mean packets are actually blocked. Check which mechanism enforces the rule, which targets are selected, whether another policy layer interferes, and whether bypass routes exist.
 
-### 1.2. Mục tiêu bảo mật liên quan
+### 1.2. Related security objectives
 
-- **Confidentiality:** ngăn thành phần hoặc người không có quyền truy cập dịch vụ/dữ liệu.
-- **Integrity:** giới hạn đường điều khiển, quản trị và sửa dữ liệu.
-- **Availability:** hạn chế blast radius, phụ thuộc mạng và thay đổi gây mất dịch vụ.
-- **Least privilege:** chỉ mở kết nối cần cho mục đích nghiệp vụ.
-- **Segmentation:** giảm khả năng lan truyền giữa các vùng tin cậy.
-- **Observability:** có log, tín hiệu và đường điều tra khi cấu hình bị thay.
-- **Recoverability:** có quy trình thay đổi, rollback/roll-forward và xác minh sau sửa.
+- **Confidentiality:** prevent unauthorized components or actors from accessing services/data.
+- **Integrity:** restrict control, management, and data-modification paths.
+- **Availability:** limit blast radius, network dependencies, and service-disrupting changes.
+- **Least privilege:** open only connections required for business purposes.
+- **Segmentation:** reduce lateral propagation across trust zones.
+- **Observability:** retain logs, signals, and audit trails when configs change.
+- **Recoverability:** maintain change workflows, rollback/roll-forward, and post-fix verification.
 
-Mạng không thay thế xác thực và phân quyền ở ứng dụng. Ví dụ cho phép API kết nối database không đồng nghĩa mọi câu truy vấn đều được phép đọc dữ liệu của tenant khác.
+Networking does not replace application authentication and authorization. For instance, allowing an API to connect to a database does not mean every query is authorized to read another tenant's data.
 
-## 2. Những lớp cần quan sát trong một kiến trúc mạng
+## 2. Layers to observe in a network architecture
 
-Đường đi của một request có thể qua nhiều loại control.
+A request path can traverse multiple control types.
 
 ```mermaid
 flowchart LR
-    U["Người dùng Internet"] --> DNS["DNS / CDN / WAF"]
+    U["Internet user"] --> DNS["DNS / CDN / WAF"]
     DNS --> LB["Load Balancer / Ingress"]
     LB --> API["API workload"]
     API --> DB[("Database")]
@@ -52,220 +52,220 @@ flowchart LR
     MQ --> W["Export worker"]
     W --> OBJ[("Object storage")]
     API --> IDP["Identity provider"]
-    API -. "Egress qua NAT/proxy?" .-> EXT["Dịch vụ bên ngoài"]
+    API -. "Egress via NAT/proxy?" .-> EXT["External service"]
 ```
 
-Khi đánh giá, cần biết **control nào nằm trên đường đi thực tế**:
+When evaluating, identify **which controls lie on the actual datapath**:
 
-| Lớp | Thành phần cấu hình điển hình | Rủi ro thường gặp |
+| Layer | Typical configuration elements | Common risks |
 | --- | --- | --- |
-| **Địa chỉ và subnet** | IP, CIDR, subnet, VLAN, VPC/VNet | Chồng lấn dải, chia vùng sai, đường truy cập không mong muốn |
-| **Định tuyến** | Route table, peering, VPN, transit gateway, BGP | Kết nối sang vùng khác dù security model không tính đến |
-| **Lọc gói L3/L4** | Firewall, ACL, cloud security group | Mở CIDR/port quá rộng, thiếu outbound rules |
-| **L7 / gateway** | Reverse proxy, WAF, API gateway | Route công khai ngoài ý muốn, bypass gateway |
-| **Tên và phân giải** | DNS nội bộ/công khai, resolver, split-horizon | Trả địa chỉ sai, shadow endpoint, resolver ngoài policy |
-| **Bảo vệ giao tiếp** | TLS, mTLS, certificate, trust bundle | Mất xác minh peer, hết hạn chứng chỉ, plaintext ở một hop |
-| **Workload networking** | Kubernetes Services, NetworkPolicy, CNI, service mesh | Namespace/pod selectors sai, policy không được thực thi |
-| **Egress và kết nối ngoài** | NAT, proxy, endpoint policy, destination allowlist | SSRF, exfiltration, liên hệ endpoint không được phê duyệt |
-| **Quản trị và quan sát** | Bastion, VPN, private endpoints, flow logs | Management plane lộ Internet, thiếu audit |
+| **Addressing and subnets** | IPs, CIDRs, subnets, VLANs, VPC/VNet | Overlapping ranges, mis-zoning, unintended access paths |
+| **Routing** | Route tables, peering, VPN, transit gateway, BGP | Cross-zone reachability overlooked by the security model |
+| **L3/L4 packet filtering** | Firewalls, ACLs, cloud security groups | Overly broad CIDRs/ports, missing outbound rules |
+| **L7 / gateway** | Reverse proxies, WAFs, API gateways | Unintended public routes, gateway bypasses |
+| **Naming and resolution** | Internal/public DNS, resolvers, split-horizon | Wrong addresses returned, shadow endpoints, rogue resolvers |
+| **Communication protection** | TLS, mTLS, certificates, trust bundles | Missing peer validation, expired certs, plaintext hops |
+| **Workload networking** | Kubernetes Services, NetworkPolicy, CNI, service mesh | Wrong namespace/pod selectors, unenforced policies |
+| **Egress and external links** | NAT, proxies, endpoint policies, destination allowlists | SSRF, exfiltration, contacting unapproved endpoints |
+| **Management and observability** | Bastions, VPNs, private endpoints, flow logs | Management plane exposed to Internet, missing audit trails |
 
-**Defense in depth** nghĩa là nhiều control bổ trợ. Một security group có thể hạn chế port database, nhưng vẫn cần xác thực database, quyền truy vấn tối thiểu và logging. Ngược lại, WAF không bảo vệ đường đi nội bộ trực tiếp tới service nếu route đó bỏ qua WAF.
+**Defense in depth** means multiple controls reinforce each other. A security group may restrict the database port, yet database authentication, least-privilege queries, and logging remain necessary. Conversely, a WAF does not protect a direct internal path to a service if that route bypasses the WAF.
 
-## 3. Network baseline và connectivity matrix
+## 3. Network baseline and connectivity matrix
 
-Một **baseline** ghi cách mạng *phải* hoạt động. Baseline phải xuất phát từ nhu cầu nghiệp vụ, security requirements và trust boundaries, không phải sao chép toàn bộ kết nối đang thấy rồi mặc định chúng hợp lệ.
+A **baseline** documents how the network *must* behave. Baselines must derive from business needs, security requirements, and trust boundaries—not by copying all currently observed connections and assuming they are valid.
 
 ### 3.1. Network connectivity matrix
 
-| Source | Destination | Protocol/port | Mục đích | Quyết định mặc định |
+| Source | Destination | Protocol/port | Purpose | Default decision |
 | --- | --- | --- | --- | --- |
-| Internet | Public gateway | HTTPS/TCP 443 | Người dùng vào API | ALLOW có kiểm soát |
-| Internet | Database | PostgreSQL/TCP 5432 | Không có lý do trực tiếp | DENY |
-| Gateway | Document API | HTTP/TCP 8080 trong mạng tin cậy hoặc TLS theo thiết kế | Chuyển tiếp request | ALLOW giới hạn workload |
-| Document API | Database | PostgreSQL/TCP 5432 | Metadata | ALLOW đúng service/identity |
-| Document API | Message queue | Broker port theo triển khai | Tạo export job | ALLOW có điều kiện |
-| Export worker | Test object storage/private endpoint | HTTPS/TCP 443 | Đọc/ghi kết quả | ALLOW đúng destination |
-| Export worker | Internet bất kỳ | Mọi port | Không có nhu cầu được duyệt | DENY |
-| Admin workstation | Management API | HTTPS/TCP 443 qua VPN/ZTNA/bastion | Vận hành | ALLOW theo danh tính và đường quản trị |
-| Mọi workload | DNS resolver được phê duyệt | DNS UDP/TCP 53 hoặc giao thức được tổ chức dùng | Phân giải tên | ALLOW có giới hạn |
+| Internet | Public gateway | HTTPS/TCP 443 | Users accessing API | Controlled ALLOW |
+| Internet | Database | PostgreSQL/TCP 5432 | No direct justification | DENY |
+| Gateway | Document API | HTTP/TCP 8080 inside trusted net or TLS per design | Forward requests | Workload-scoped ALLOW |
+| Document API | Database | PostgreSQL/TCP 5432 | Metadata | Service/identity-scoped ALLOW |
+| Document API | Message queue | Broker port per deployment | Enqueue export jobs | Conditional ALLOW |
+| Export worker | Test object storage/private endpoint | HTTPS/TCP 443 | Read/write results | Destination-scoped ALLOW |
+| Export worker | Any Internet | Any port | No approved need | DENY |
+| Admin workstation | Management API | HTTPS/TCP 443 via VPN/ZTNA/bastion | Operations | Identity and admin-path ALLOW |
+| Any workload | Approved DNS resolver | DNS UDP/TCP 53 or org protocol | Name resolution | Bounded ALLOW |
 
-Các tên service, port và quyết định trên chỉ mang tính minh họa. Trong ứng dụng thật, không được tự suy rằng `8080` là an toàn vì chỉ dùng nội bộ; nếu đường cần mã hóa/chứng thực theo threat model thì phải có TLS hoặc cơ chế bảo vệ tương đương.
+Service names, ports, and decisions above are illustrative. In real applications, never assume `8080` is safe merely because it is internal; if the path requires encryption/authentication under the threat model, apply TLS or equivalent protection.
 
-### 3.2. Các trường nên có cho mỗi luồng
+### 3.2. Fields recommended for each flow
 
-Một connectivity record đủ phục vụ assurance thường gồm:
+An assurance-ready connectivity record typically contains:
 
-- ID bất biến của luồng (flow ID);
-- source/destination theo **service identity**, subnet/CIDR và environment khi cần;
-- direction (ingress/egress), protocol/port và loại kết nối;
-- business justification và security requirement;
-- owner của cả hai đầu, người phê duyệt và hạn hiệu lực nếu tạm thời;
-- rule hoặc policy triển khai (ID, repository path, version);
-- tiêu chí positive/negative verification;
-- loại dữ liệu đi qua, yêu cầu mã hóa/xác thực;
-- log/monitoring và điều kiện kiểm tra lại;
-- ngoại lệ và rủi ro còn lại.
+- immutable flow ID;
+- source/destination by **service identity**, subnet/CIDR, and environment where needed;
+- direction (ingress/egress), protocol/port, and connection type;
+- business justification and security requirement;
+- owners of both ends, approver, and expiration if temporary;
+- implementing rule or policy (ID, repository path, version);
+- positive/negative verification criteria;
+- data classification traversing the path, encryption/authentication requirements;
+- logging/monitoring and reassessment conditions;
+- exceptions and residual risk.
 
-Không nên dùng duy nhất IP để nhận diện workload trong hệ thống thay đổi nhanh: pod, instance và dịch vụ có thể đổi IP. Dùng nhãn, security group reference, workload identity hoặc service discovery khi nền tảng hỗ trợ; đồng thời phải kiểm soát việc ai được sửa nhãn/identity đó.
+Do not rely solely on IPs to identify workloads in dynamic systems: pods, instances, and services change IPs. Use labels, security group references, workload identities, or service discovery where supported, while also controlling who may modify those labels/identities.
 
-### 3.3. Baseline phải có phạm vi
+### 3.3. Baselines must be scoped
 
-Một policy cho production không tự áp cho staging, và ngược lại. Baseline cần gắn môi trường, vùng/region, tài khoản cloud, cluster, namespace hoặc mạng vật lý mà nó điều khiển. Khi có nhiều region, phải kiểm tra từng deployment hoặc có lý do tin cậy cho phép suy luận.
+A production policy does not automatically apply to staging, and vice versa. Baselines must specify the environment, region, cloud account, cluster, namespace, or physical network they govern. Across multiple regions, check each deployment or provide sound justification for inference.
 
-## 4. Phân vùng mạng và trust boundaries
+## 4. Network segmentation and trust boundaries
 
-**Network segmentation** chia hệ thống thành vùng có mức tin cậy và quyền truy cập khác nhau. Mục tiêu là thu nhỏ bề mặt tấn công và **hạn chế lateral movement** nếu một thành phần bị xâm phạm.
+**Network segmentation** divides a system into zones with different trust levels and access rights. The objective is to shrink the attack surface and **limit lateral movement** if a component is compromised.
 
-Ví dụ phân vùng:
+Example zones:
 
-- **Public edge:** CDN/WAF/gateway nhận traffic từ Internet.
-- **Application:** API/business services, chỉ mở cổng cần thiết.
-- **Data:** database, cache, object storage/private endpoints.
-- **Management:** control plane, bastion, monitoring, CI/CD administrative access.
-- **Build/CI:** runner, registry, signing systems; cần boundary riêng với runtime.
-- **Third-party integration:** destination được phê duyệt, có egress controls.
-- **Tenant isolation:** thông thường cần thêm phân quyền ở tầng ứng dụng/dữ liệu; không mặc định mỗi tenant có một mạng riêng.
+- **Public edge:** CDN/WAF/gateway accepting Internet traffic.
+- **Application:** API/business services, exposing only required ports.
+- **Data:** databases, caches, object storage/private endpoints.
+- **Management:** control plane, bastions, monitoring, CI/CD administrative access.
+- **Build/CI:** runners, registries, signing systems; separated from runtime.
+- **Third-party integrations:** approved destinations with egress controls.
+- **Tenant isolation:** usually requires additional application/data-layer authorization; never assume each tenant has a separate network.
 
-### 4.1. Default deny và allowlist có kiểm soát
+### 4.1. Default deny and controlled allowlists
 
-Ở mỗi boundary, một chiến lược phổ biến là **deny by default, allow explicit required flows**. Nhưng cần xác định control đang nói tới:
+At each boundary, a common strategy is **deny by default, allow explicit required flows**. Yet specify which control is under discussion:
 
-- Tường lửa truyền thống có thể có default policy của chain;
-- cloud security group thường cho phép theo các rule và có hành vi stateful theo provider;
-- network ACL có thể hoạt động stateless, cần xét luồng phản hồi;
-- Kubernetes NetworkPolicy dùng **mô hình isolation theo direction và additive allow rules**;
-- service mesh có thể có policy L7 ngoài NetworkPolicy.
+- Traditional firewalls may use chain default policies;
+- Cloud security groups typically allow via rules and behave statefully per provider;
+- Network ACLs may be stateless, requiring return-traffic rules;
+- Kubernetes NetworkPolicy uses a **directional isolation and additive allow-rule model**;
+- Service meshes may enforce L7 policies beyond NetworkPolicy.
 
-Do đó câu “đã bật default deny” **không đủ** nếu không chỉ ra **đối tượng và chiều traffic** thực sự bị cô lập, engine có thực thi không, và có lớp khác tạo bypass không.
+Thus, saying "default deny is enabled" is **insufficient** without stating **which targets and traffic directions** are actually isolated, whether the engine enforces it, and whether other layers create bypasses.
 
 ### 4.2. Microsegmentation
 
-Microsegmentation đưa việc hạn chế kết nối tới từng nhóm workload hoặc service thay vì chỉ tin subnet. Chẳng hạn, hai service cùng một namespace có thể bị hạn chế giao tiếp dựa trên label và policy, miễn là hệ thống mạng hỗ trợ.
+Microsegmentation restricts connectivity down to individual workload groups or services rather than trusting entire subnets. For example, two services in the same namespace can be restricted based on labels and policies, provided the network stack supports it.
 
-Hiệu quả phụ thuộc tính chính xác của workload identity, cơ chế áp dụng policy và khả năng kiểm soát nhãn. Nếu mọi pod đều có thể tự gắn nhãn `role=trusted` và policy cho phép tất cả pod có nhãn đó, boundary có thể bị yếu đi.
+Effectiveness depends on workload identity integrity, policy enforcement mechanisms, and label governance. If any pod can self-assign `role=trusted` and policies permit all pods with that label, the boundary weakens.
 
-### 4.3. Zero Trust không chỉ là “chia nhiều subnet”
+### 4.3. Zero Trust is more than "adding subnets"
 
-Zero Trust nhấn mạnh **không cấp quyền dựa duy nhất trên vị trí mạng**, mà kết hợp xác thực danh tính, kiểm tra điều kiện, least privilege và giám sát. Segmentation hỗ trợ giảm phạm vi tấn công, nhưng không thay thế:
-- xác thực service-to-service;
-- authorization theo tài nguyên/tenant;
-- bảo vệ session, secret và dữ liệu;
-- đánh giá thiết bị hoặc workload posture khi có yêu cầu;
-- logging và phát hiện hành vi bất thường.
+Zero Trust emphasizes **never granting trust based solely on network location**, instead combining identity authentication, conditional checks, least privilege, and monitoring. Segmentation helps reduce blast radius, yet does not replace:
+- service-to-service authentication;
+- resource/tenant authorization;
+- protection of sessions, secrets, and data;
+- device or workload posture evaluation where required;
+- logging and anomaly detection.
 
-## 5. Cấu hình ingress: kiểm soát đường đi vào
+## 5. Ingress configuration: controlling inbound paths
 
-**Ingress** nói tới lưu lượng đi vào một mạng hoặc workload. Trong web/API architecture, thường có Internet → DNS/CDN/WAF → load balancer/ingress → service → pod/process.
+**Ingress** covers traffic entering a network or workload. In web/API architectures, the path commonly flows Internet → DNS/CDN/WAF → load balancer/ingress → service → pod/process.
 
-### 5.1. Những nguyên tắc cần kiểm tra
+### 5.1. Principles to verify
 
-1. Chỉ công khai những endpoint thực sự cần.
-2. Cổng quản trị, metrics, debug và database không công khai ngoài ý muốn.
-3. Các route tới internal service không bypass gateway/proxy bắt buộc.
-4. TLS được cấu hình và kiểm tra nơi cần; redirect HTTP sang HTTPS nếu chính sách yêu cầu.
-5. Trust chain cho client IP/header được định nghĩa; không tin tùy ý `X-Forwarded-*` từ Internet.
-6. Service backend chỉ nhận kết nối từ đúng gateway/lớp nguồn đã xác định.
-7. Health check được giới hạn thông tin và quyền phù hợp.
-8. Các IPv6 listener, địa chỉ phụ, region dự phòng và cổng khác cũng được đánh giá.
-9. Authentication/authorization của endpoint vẫn do service hoặc control được thiết kế bảo vệ, không chỉ gateway.
+1. Expose only genuinely required endpoints.
+2. Admin, metrics, debug, and database ports are not accidentally exposed.
+3. Routes to internal services do not bypass mandatory gateways/proxies.
+4. TLS is configured and verified where needed; redirect HTTP to HTTPS if required by policy.
+5. Client IP/header trust chains are defined; do not blindly trust `X-Forwarded-*` from the Internet.
+6. Backend services accept connections only from defined upstream gateways/sources.
+7. Health checks disclose minimal information and hold appropriate privileges.
+8. IPv6 listeners, secondary addresses, backup regions, and alternate ports are also evaluated.
+9. Endpoint authentication/authorization remains enforced by the service or designated control, not solely the gateway.
 
-### 5.2. Một lỗi thường gặp: public origin bỏ qua WAF
+### 5.2. Common mistake: public origin bypassing WAF
 
-Đội triển khai nghĩ mọi request đều đi qua CDN/WAF. Nhưng load balancer origin hoặc host backend vẫn có địa chỉ public và cho phép Internet kết nối trực tiếp. Nếu WAF là control bắt buộc, đây là **bypass** dù CDN được cấu hình đúng.
+A deployment team believes all requests traverse the CDN/WAF. Yet the origin load balancer or backend host retains a public IP accepting direct Internet connections. If WAF is a mandatory control, this is a **bypass** even if the CDN is configured properly.
 
-Cần kiểm tra đường route, nguồn được chấp nhận bởi origin, các alias DNS, host headers và policy tại backend. Nếu sử dụng secret header hoặc danh tính service giữa CDN và origin, phải đánh giá khả năng giả mạo và quy trình rotation; một header bí mật đơn lẻ có thể không đủ.
+Check routes, origin-accepted sources, DNS aliases, host headers, and backend policies. If using a secret header or service identity between CDN and origin, evaluate spoofing risk and rotation; a single static secret header may be insufficient.
 
-### 5.3. L7 authorization khác L3/L4 filtering
+### 5.3. L7 authorization differs from L3/L4 filtering
 
-Firewall cho phép TCP 443 từ người dùng đến gateway không quyết định user được xem tài liệu nào. Ngay cả khi API chỉ truy cập được từ một subnet nội bộ, một workload bị xâm phạm trong subnet đó có thể vẫn gọi API. Cần xác thực service và authorization theo chính sách ở lớp ứng dụng.
+A firewall permitting TCP 443 from users to the gateway does not govern which documents a user can view. Even if an API is reachable only from an internal subnet, a compromised workload in that subnet can still call the API. Service authentication and policy-driven authorization at the application layer remain essential.
 
-## 6. Cấu hình egress: kiểm soát đường đi ra
+## 6. Egress configuration: controlling outbound paths
 
-**Egress** là lưu lượng rời khỏi workload/network đến các điểm đích khác. Nó thường bị xem nhẹ vì đội tập trung chặn request từ Internet vào.
+**Egress** is traffic leaving a workload/network toward external or other destinations. It is often overlooked because teams focus on blocking inbound Internet requests.
 
-### 6.1. Vì sao egress quan trọng?
+### 6.1. Why egress matters
 
-Nếu một worker xử lý dữ liệu không tin cậy có thể tạo outbound connection tới bất kỳ địa chỉ nào, một lỗi SSRF hoặc compromise có thể cho phép kết nối tới dịch vụ ngoài ý muốn, metadata endpoint hoặc điểm nhận dữ liệu do kẻ tấn công kiểm soát.
+If a worker processing untrusted data can open outbound connections to arbitrary addresses, an SSRF flaw or compromise enables connections to unintended services, metadata endpoints, or attacker-controlled exfiltration targets.
 
-Egress control cần xét:
-- những destination/service thật sự cần cho nghiệp vụ;
-- DNS resolver và cách hostname được giải thành IP;
-- proxy, NAT, private endpoint và bypass routes;
-- quyền của workload và dữ liệu có thể đi ra;
-- trường hợp endpoint động/CDN dùng nhiều IP;
-- telemetry của outbound traffic và cảnh báo vi phạm.
+Egress controls should examine:
+- destinations/services genuinely needed for business logic;
+- DNS resolvers and how hostnames resolve to IPs;
+- proxies, NAT, private endpoints, and bypass routes;
+- workload permissions and outbound data sensitivity;
+- dynamic endpoints/CDNs spanning multiple IPs;
+- outbound traffic telemetry and violation alerts.
 
-### 6.2. Deny all Internet không có nghĩa không có egress
+### 6.2. "Deny all Internet" does not mean zero egress
 
-Một worker có thể vẫn kết nối qua NAT gateway, HTTP proxy, service mesh egress gateway, một VPN hoặc private route. Ngược lại, một service không có public IP vẫn có thể đi Internet thông qua NAT.
+A worker may still connect via a NAT gateway, HTTP proxy, service mesh egress gateway, VPN, or private route. Conversely, a service without a public IP can still reach the Internet through NAT.
 
-**Không đánh đồng “private subnet” với “không có đường egress”.** Phải xem route table, NAT/proxy, security rules, DNS và hiệu lực thực tế của từng lớp.
+**Do not equate "private subnet" with "no egress path."** Inspect route tables, NAT/proxies, security rules, DNS, and effective behavior across each layer.
 
-### 6.3. Egress allowlist và giới hạn theo danh tính đích
+### 6.3. Egress allowlists and destination-identity restrictions
 
-Đối với điểm đến cố định, có thể dùng subnet/security group reference hoặc private endpoint. Với dịch vụ bên ngoài dùng hostname động, allowlist IP đơn giản có thể khó vận hành; cần giải pháp proxy hoặc policy hiểu FQDN, mTLS hay identity khi nền tảng hỗ trợ.
+For fixed destinations, subnet/security group references or private endpoints work well. For external services using dynamic hostnames, plain IP allowlists are fragile; use FQDN-aware proxies or policies, mTLS, or identity-based controls where supported.
 
-Không phải Kubernetes NetworkPolicy chuẩn nào cũng hỗ trợ allowlist theo FQDN. Tránh viết cấu hình như thể thuộc tính `toFQDNs` là một phần của NetworkPolicy chuẩn nếu đó là phần mở rộng riêng của CNI.
+Not every standard Kubernetes NetworkPolicy implementation supports FQDN allowlists. Avoid writing configs as if `toFQDNs` were part of standard NetworkPolicy when it is a CNI-specific extension.
 
-### 6.4. DNS là một phần của egress policy
+### 6.4. DNS is part of egress policy
 
-Chỉ cho phép DNS tới resolver đã duyệt không chứng minh mọi kết nối sau phân giải đều đúng. Một endpoint có thể dùng IP trực tiếp, kết nối qua proxy hoặc DNS-over-HTTPS nếu được phép. Cần mô tả chính sách đầy đủ, không xem “chặn UDP 53” là biện pháp hoàn chỉnh để kiểm soát mọi đích.
+Allowing DNS solely to an approved resolver does not prove all subsequent connections are valid. An endpoint might connect directly by IP, tunnel through a proxy, or use DNS-over-HTTPS if permitted. Document the full policy rather than treating "block UDP 53" as complete destination control.
 
-### 6.5. Bảo vệ cloud metadata và các đích nội bộ nhạy cảm
+### 6.5. Protecting cloud metadata and sensitive internal targets
 
-Trên cloud, metadata service hoặc endpoint quản trị nội bộ có thể chứa dữ liệu nhạy cảm tùy cấu hình và quyền. Cần áp các cơ chế bảo vệ do nền tảng hỗ trợ (chẳng hạn cấu hình metadata, least privilege, workload identity và network restrictions phù hợp), không chỉ đặt một IP cụ thể vào denylist rồi cho rằng mọi đường đã bị chặn.
+In the cloud, metadata services or internal management endpoints can hold sensitive data depending on settings and permissions. Apply platform-supported protections (such as metadata configuration, least privilege, workload identity, and appropriate network restrictions) rather than placing one IP on a denylist and assuming all paths are blocked.
 
-## 7. Cloud network: security group, ACL, route và private endpoint
+## 7. Cloud networking: security groups, ACLs, routes, and private endpoints
 
-Trên cloud, nhiều control tương tác tạo thành đường kết nối thực tế. Cần hiểu rõ **ngữ nghĩa của từng lớp** theo nhà cung cấp và môi trường triển khai.
+In the cloud, multiple controls interact to form the actual connectivity path. Understand **layer-by-layer semantics** for the specific provider and deployment environment.
 
-### 7.1. Cloud security group
+### 7.1. Cloud security groups
 
-Security group thường đóng vai trò lọc các luồng kết nối tới/ra từ tài nguyên được gắn rule. Với nền tảng có tính **stateful**, lưu lượng phản hồi thuộc phiên đã được cho phép có thể được xử lý khác với một rule inbound mới. Nhưng cần đọc đúng tài liệu và cấu hình của provider; không suy rằng mọi firewall đều stateful.
+Security groups filter traffic to/from attached resources. On **stateful** platforms, return traffic for an allowed session may be handled differently from a new inbound rule. Always consult provider documentation and actual configs; never assume all firewalls are stateful.
 
-Một rule như:
+A rule like:
 
 `Ingress TCP 5432 from 0.0.0.0/0`
 
-là dấu hiệu rủi ro cao nếu được áp cho database production, kể cả khi host không có public IP ở thời điểm review. Vì route hoặc địa chỉ có thể thay đổi, cần đánh giá **mục tiêu và nguyên tắc least privilege**, không chỉ tình huống kết nối hiện tại.
+is a high-risk signal when attached to a production database, even if the host has no public IP at review time. Because routes or addresses can change, evaluate against **intent and least privilege**, not just present reachability.
 
-### 7.2. Network ACL có thể là stateless
+### 7.2. Network ACLs may be stateless
 
-Với ACL stateless, phải xét cả hai chiều giao tiếp và các cổng phản hồi phù hợp. Không nên copy logic security group stateful sang ACL rồi kỳ vọng ứng dụng vẫn hoạt động.
+With stateless ACLs, evaluate both directions of communication and appropriate ephemeral return ports. Never copy stateful security group logic into an ACL and expect the application to work.
 
-Ví dụ, giới hạn egress tới port database nhưng quên return-path rule cần thiết có thể gây lỗi kết nối khó hiểu. Việc mở “mọi cổng phản hồi” không kiểm soát cũng cần đánh giá theo kiến trúc, không được làm bừa.
+For example, restricting egress to a database port while omitting the required return-path rule causes confusing connection failures. Opening "all return ports" indiscriminately also requires architectural evaluation rather than ad hoc edits.
 
-### 7.3. Route table, peering, transit và NAT
+### 7.3. Route tables, peering, transit, and NAT
 
-Route không tự là permission ở lớp ứng dụng, nhưng nó quyết định **đường có thể đi qua**. Một route mới sang mạng peered có thể thay đổi phạm vi mà firewall rule rộng vô tình bao phủ. Cần kiểm tra:
-- nguồn và đích có route hai chiều khi cần;
-- peering/transit/VPN tạo kết nối tới tài sản nào;
-- NAT/proxy có cho phép outbound ngoài dự kiến;
-- local/blackhole/overlapping CIDR;
-- network path được kiểm tra có đúng đường production hay không;
-- các route động hoặc thay đổi do nhà cung cấp.
+Routes are not application-layer permissions, yet they dictate **reachable paths**. A new route to a peered network can expand the reach of an overly broad firewall rule. Check:
+- bidirectional routes between source and destination where needed;
+- which assets peering/transit/VPN connects to;
+- whether NAT/proxies permit unexpected outbound traffic;
+- local/blackhole/overlapping CIDRs;
+- whether tested network paths match actual production paths;
+- dynamic or provider-managed routes.
 
-### 7.4. Private endpoint
+### 7.4. Private endpoints
 
-Private endpoint có thể giảm việc phải đi qua Internet công khai tới một dịch vụ cloud. Nhưng cần kiểm tra DNS, route, endpoint policy, quyền dịch vụ và egress thực tế. **“Private” không đồng nghĩa “đã có phân quyền ứng dụng”**: nếu principal có quyền quá rộng hoặc route sang endpoint khác vẫn mở, dữ liệu vẫn có thể bị truy cập sai.
+Private endpoints can avoid traversing the public Internet to reach a cloud service. Still inspect DNS, routes, endpoint policies, service permissions, and actual egress. **"Private" does not mean "application-authorized"**: if a principal holds broad rights or routes to another endpoint remain open, data can still be accessed improperly.
 
-## 8. Kubernetes NetworkPolicy: hiểu ngữ nghĩa trước khi viết YAML
+## 8. Kubernetes NetworkPolicy: understand semantics before writing YAML
 
-**Kubernetes NetworkPolicy** là API cho việc mô tả chính sách lưu lượng giữa các pod và một số đích mạng. Nó cần **network plugin/CNI thực sự hỗ trợ và thực thi NetworkPolicy**. Tạo một object YAML thành công **không tự đảm bảo lưu lượng bị chặn**.
+**Kubernetes NetworkPolicy** is an API for describing traffic policies between pods and network destinations. It requires a **network plugin/CNI that actually supports and enforces NetworkPolicy**. Creating a YAML object successfully **does not guarantee traffic is blocked**.
 
-### 8.1. Những nguyên tắc dễ nhầm
+### 8.1. Commonly misunderstood rules
 
-- NetworkPolicy áp dụng cho **các pod được chọn bởi `podSelector`** trong namespace chứa policy.
-- Chính sách **cho phép** lưu lượng bằng các rule; các allow rules từ nhiều policy có thể kết hợp. NetworkPolicy chuẩn không có rule “explicit deny” với precedence như firewall truyền thống.
-- **Ingress isolation** và **egress isolation** được xét riêng theo `policyTypes` và các policy chọn pod.
-- Với kết nối pod-to-pod, khi cả source egress và destination ingress đều bị cô lập, luồng cần được cho phép ở các phía liên quan.
-- Selector rỗng, selector namespace và pod có ý nghĩa khác nhau; YAML thụt dòng sai có thể làm phạm vi thay đổi mạnh.
-- Các trường hợp service IP, NAT, hostNetwork, traffic từ node và egress tới external endpoint có thể khác nhau theo CNI/cluster; phải kiểm tra datapath thực.
-- NetworkPolicy không tự cung cấp mTLS, xác thực dịch vụ hoặc authorization tầng ứng dụng.
+- NetworkPolicies apply to **pods selected by `podSelector`** within the policy's namespace.
+- Policies **allow** traffic via rules; allow rules from multiple policies combine additively. Standard NetworkPolicy has no "explicit deny" rule with traditional firewall precedence.
+- **Ingress isolation** and **egress isolation** are evaluated independently based on `policyTypes` and policies selecting the pod.
+- For pod-to-pod traffic, when both source egress and destination ingress are isolated, the flow must be permitted on both sides.
+- Empty selectors, namespace selectors, and pod selectors have distinct meanings; YAML indentation errors can drastically alter scope.
+- Service IPs, NAT, hostNetwork, node-originating traffic, and egress to external endpoints vary by CNI/cluster; inspect the actual datapath.
+- NetworkPolicy does not provide mTLS, service authentication, or application-layer authorization.
 
-### 8.2. Ví dụ default deny ingress/egress trong namespace test
+### 8.2. Example: default deny ingress/egress in a test namespace
 
-Giả sử namespace dành riêng cho test là `docs-test` và CNI đã được xác nhận có enforcement:
+Suppose a dedicated test namespace is `docs-test` and CNI enforcement has been confirmed:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -280,16 +280,16 @@ spec:
     - Egress
 ```
 
-Policy này khiến các pod thuộc namespace trở nên **bị cô lập về ingress và egress theo ngữ nghĩa NetworkPolicy**, trừ những lưu lượng được cho phép qua policy khác hoặc các ngoại lệ của datapath/CNI. Việc áp dụng có thể làm hỏng DNS, health checks, metric scraping hoặc các luồng dịch vụ nếu chưa bổ sung allow rules cần thiết.
+This policy **isolates pods in the namespace for both ingress and egress under NetworkPolicy semantics**, except for traffic allowed by other policies or datapath/CNI exceptions. Applying it can break DNS, health checks, metric scraping, or service flows unless required allow rules are added.
 
-**Không áp mẫu default deny trực tiếp lên production khi chưa có inventory luồng, kiểm thử, kế hoạch thay đổi và phương án phục hồi.**
+**Never apply a default-deny sample directly to production without a flow inventory, testing, a change plan, and a recovery path.**
 
-### 8.3. Ví dụ chỉ cho API nhận từ gateway và đi DB/DNS
+### 8.3. Example: allowing API ingress only from gateway and egress to DB/DNS
 
-Ví dụ NetworkPolicy sau chọn pod `app: document-api` trong namespace `docs-test`. Nó minh họa:
-- ingress TCP 8080 chỉ từ các gateway pod được gắn nhãn trong namespace `edge-test`;
-- egress TCP 5432 tới các pod DB được gắn nhãn trong namespace `data-test`;
-- egress DNS UDP/TCP 53 tới các pod resolver mang nhãn được định nghĩa.
+The following NetworkPolicy selects pods `app: document-api` in namespace `docs-test`. It illustrates:
+- ingress TCP 8080 only from labeled gateway pods in namespace `edge-test`;
+- egress TCP 5432 to labeled DB pods in namespace `data-test`;
+- egress DNS UDP/TCP 53 to labeled resolver pods as defined.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -340,17 +340,17 @@ spec:
           port: 53
 ```
 
-Đây là **minh họa có điều kiện**, không phải manifest production hoàn chỉnh. Cần xác minh nhãn namespace/pod thực tế; selector `k8s-app: kube-dns` không tồn tại trong mọi cluster, DNS có thể chạy ở node-local resolver hoặc dùng kiến trúc khác. API còn có thể cần message queue, IdP, object storage, telemetry và các đường health check. Nếu các luồng đó cần thiết, phải thiết kế và kiểm thử rule đúng requirement trước khi rollout.
+This is a **conditional illustration**, not a complete production manifest. Verify actual namespace/pod labels; `k8s-app: kube-dns` does not exist in every cluster, and DNS may run on node-local resolvers or use another architecture. The API may also require message queues, IdP, object storage, telemetry, and health check paths. Where those flows are required, design and test rules per requirements prior to rollout.
 
-Nếu DB namespace có **ingress isolation**, phía DB cũng cần policy cho phép source API phù hợp. Không được coi một rule API egress là đã đủ mở kết nối hai chiều dưới mọi cấu hình.
+If the DB namespace has **ingress isolation**, the DB side also needs a policy permitting the appropriate API source. Do not assume an API egress rule alone opens bidirectional connectivity under all setups.
 
-### 8.4. Lỗi selector có thể làm scope thay đổi lớn
+### 8.4. Selector mistakes can drastically change scope
 
-Trong NetworkPolicy, cấu trúc:
+In NetworkPolicy, the structure:
 
 ```yaml
-# Minh họa KHÁC BIỆT NGỮ NGHĨA; không phải policy hoàn chỉnh.
-# Một phần tử peer có cả namespaceSelector và podSelector:
+# Illustrates SEMANTIC DIFFERENCE; not a complete policy.
+# One peer item containing both namespaceSelector and podSelector:
 from:
   - namespaceSelector:
       matchLabels:
@@ -359,7 +359,7 @@ from:
       matchLabels:
         app: edge-gateway
 
-# Hai phần tử peer riêng biệt là phép HOẶC và thường rộng hơn:
+# Two separate peer items act as logical OR and are typically broader:
 from:
   - namespaceSelector:
       matchLabels:
@@ -369,31 +369,31 @@ from:
         app: edge-gateway
 ```
 
-Trường hợp đầu có ý định chọn gateway pods **trong namespace cụ thể**; trường hợp sau có thể cho phép **tất cả pods trong namespace edge-test** hoặc các pods mang nhãn gateway trong namespace của policy, tùy ngữ nghĩa selector. Đây là lý do review cấu trúc YAML và kiểm tra kết nối thực tế đều quan trọng.
+The first intends to select gateway pods **within the specific namespace**; the second may allow **all pods in namespace edge-test** OR gateway-labeled pods in the policy's own namespace, depending on selector semantics. This is why both YAML structure review and live connectivity testing are essential.
 
-### 8.5. Test âm tính là phần bắt buộc
+### 8.5. Negative testing is mandatory
 
-Sau khi áp policy trên môi trường được phép, cần kiểm tra:
-- gateway được duyệt **kết nối được** API 8080;
-- pod không thuộc nguồn được phép **không kết nối được** API 8080;
-- API **kết nối được** DB đúng cổng;
-- một pod API **không kết nối được** DB cổng quản trị không cần thiết;
-- API **không ra được** destination Internet không nằm trong baseline;
-- DNS và các dependency nghiệp vụ được phép vẫn hoạt động;
-- lỗi/timeout được diễn giải đúng: có thể là service down, DNS fail, policy hoặc route, không tự coi mọi timeout là security deny.
+After applying policies in an authorized environment, verify:
+- approved gateway **can connect** to API 8080;
+- pods outside approved sources **cannot connect** to API 8080;
+- API **can connect** to DB on the right port;
+- an API pod **cannot connect** to unneeded DB management ports;
+- API **cannot reach** Internet destinations outside the baseline;
+- DNS and permitted business dependencies continue working;
+- errors/timeouts are interpreted accurately: could be service down, DNS failure, policy, or route—never assume every timeout is a security deny.
 
-**Positive controls và negative controls phải đi cùng nhau.** Nếu service đích đang down, cả request được phép và bị cấm đều thất bại; không được tuyên bố network policy đã bảo vệ đúng.
+**Positive controls and negative controls must go together.** If the target service is down, both allowed and forbidden requests fail; never claim the network policy properly protected the target.
 
-## 9. Terraform và Infrastructure as Code
+## 9. Terraform and Infrastructure as Code
 
-IaC giúp review và tái lập network baseline, nhưng **source hợp lệ không tự chứng minh state đang chạy khớp**. Network assurance cần so sánh cấu hình được khai báo với effective configuration và hành vi mạng.
+IaC enables review and repeatability of network baselines, yet **valid source code does not prove running state matches**. Network assurance requires comparing declared config against effective configuration and network behavior.
 
-### 9.1. Ví dụ Terraform security group có scope hạn chế
+### 9.1. Example: tightly scoped Terraform security group
 
-Mẫu AWS dưới đây chỉ minh họa cách diễn tả rule có nguồn/đích giới hạn. Nó **không bao gồm toàn bộ Terraform provider, VPC, subnet, database security group hay cách cấp biến**:
+The AWS snippet below illustrates only how to express rules with bounded sources/destinations. It **omits full Terraform providers, VPC, subnets, database security groups, and variable provisioning**:
 
 ```hcl
-# Chỉ minh họa; không áp dụng trực tiếp nếu chưa review IaC/architecture.
+# Illustrative only; do not apply directly without reviewing IaC/architecture.
 resource "aws_security_group" "document_api" {
   name        = "document-api-restricted"
   description = "Permit only approved API inbound traffic"
@@ -419,20 +419,20 @@ resource "aws_vpc_security_group_egress_rule" "to_database" {
 }
 ```
 
-**Quan trọng:** cần xác minh default/out-of-band rules, phiên bản provider, quyền tham chiếu SG, ingress phía database, route, DNS và các egress thực tế khác. Nếu Terraform resource hoặc module tạo rule egress bổ sung, ví dụ allow-all mặc định hoặc rule từ module khác, kết quả có thể rộng hơn mẫu. Đọc toàn bộ effective security group/ENI association thay vì chỉ nhìn một đoạn HCL.
+**Important:** verify default/out-of-band rules, provider version, SG reference permissions, database-side ingress, routes, DNS, and other actual egress paths. If Terraform resources or modules attach additional egress rules—such as a default allow-all or rules from another module—the outcome may be broader than the snippet. Inspect full effective security groups/ENI associations rather than a single HCL excerpt.
 
-### 9.2. Policy-as-code để ngăn rule nguy hiểm
+### 9.2. Policy-as-code to prevent dangerous rules
 
-Tổ chức có thể dùng kiểm tra trên IaC plan để phát hiện:
-- tài nguyên DB mở cổng quản trị cho Internet;
-- security group có dải `0.0.0.0/0` hoặc `::/0` ở những cổng bị cấm;
-- load balancer public cho service thuộc data zone;
-- NetworkPolicy mặc định không tồn tại ở namespace bắt buộc;
-- route/NAT egress không có justification;
-- logging bị tắt hoặc flow logs thiếu ở network nhạy cảm;
-- ngoại lệ hết hạn nhưng vẫn được khai báo.
+Organizations can run IaC plan checks to detect:
+- DB resources exposing administrative ports to the Internet;
+- security groups with `0.0.0.0/0` or `::/0` on prohibited ports;
+- public load balancers for services in the data zone;
+- missing default NetworkPolicies in mandatory namespaces;
+- unjustified egress routes/NAT;
+- disabled logging or missing flow logs on sensitive networks;
+- expired exceptions still present in declarations.
 
-Ví dụ chính sách **giả mã**:
+**Pseudocode** policy example:
 
 ```text
 for each proposed_network_change:
@@ -454,363 +454,363 @@ for each proposed_network_change:
     record policy_version, change_ref, evaluated_rules and decision
 ```
 
-Đây là mô tả kiến trúc kiểm soát, không phải mã thực thi của OPA/Terraform. Một rule policy-as-code chỉ đáng tin nếu được review, test và không bị chính PR đang đánh giá tự ý tắt.
+This describes control architecture, not executable OPA/Terraform code. A policy-as-code rule is trustworthy only if reviewed, tested, and protected from being disabled by the very PR under evaluation.
 
-## 10. DNS assurance: tên dịch vụ có dẫn tới đúng đích?
+## 10. DNS assurance: do service names resolve to the right targets?
 
-DNS ảnh hưởng trực tiếp đến routing theo tên, các control egress và khả năng phát hiện đường đi ngoài dự kiến.
+DNS directly affects name-based routing, egress controls, and the ability to detect unintended paths.
 
-### 10.1. Những điểm cần kiểm tra
+### 10.1. Points to check
 
-- DNS zone công khai/nội bộ có chủ sở hữu và quyền sửa rõ.
-- Record của admin/debug service không trỏ ra public IP ngoài thiết kế.
-- Split-horizon DNS có kết quả phù hợp từng mạng.
-- Resolver cho workloads là resolver được phép, có logging khi chính sách yêu cầu.
-- DNS search suffix, wildcard records và CNAME không vô tình mở rộng phạm vi.
-- TTL và cache được xét khi thay endpoint khẩn hoặc thu hồi.
-- DNS thay đổi được đối chiếu với route, TLS certificate và destination policy.
-- Service discovery trong cluster phản ánh đúng endpoint và namespace.
+- Public/internal DNS zones have clear owners and restricted edit rights.
+- Records for admin/debug services do not point to unintended public IPs.
+- Split-horizon DNS returns appropriate results per network.
+- Workload resolvers are approved resolvers, with logging where policy requires.
+- DNS search suffixes, wildcard records, and CNAMEs do not inadvertently broaden scope.
+- TTLs and caches are accounted for during emergency endpoint switches or revocations.
+- DNS changes are reconciled with routes, TLS certificates, and destination policies.
+- In-cluster service discovery reflects accurate endpoints and namespaces.
 
-**Không mặc định một lookup DNS thành công có nghĩa dịch vụ đích hợp lệ hoặc an toàn.** Cần xác minh certificate/peer identity và authorization khi yêu cầu.
+**Never assume a successful DNS lookup means the destination service is legitimate or secure.** Verify certificates/peer identities and authorization where required.
 
-### 10.2. DNS rebinding và destination validation
+### 10.2. DNS rebinding and destination validation
 
-Với ứng dụng nhận URL do người dùng cung cấp, chỉ kiểm tra hostname trước khi kết nối có thể không đủ nếu phân giải thay đổi, redirect được theo hoặc có đường bypass proxy. Các biện pháp cần được thiết kế theo framework và network boundary: kiểm tra destination tại thời điểm kết nối, kiểm soát redirect, egress policy và quyền workload.
+For applications accepting user-supplied URLs, checking hostname resolution before connecting may be insufficient if resolution changes, redirects are followed, or proxy bypasses exist. Safeguards must span frameworks and network boundaries: connect-time destination checks, redirect controls, egress policies, and workload permissions.
 
-Không xem DNS allowlist là thay thế duy nhất cho thiết kế SSRF-safe hoặc authorization tới tài nguyên nội bộ.
+Do not treat a DNS allowlist as the sole substitute for SSRF-safe design or internal resource authorization.
 
-## 11. TLS, mTLS và bảo vệ traffic giữa các hop
+## 11. TLS, mTLS, and protecting traffic across hops
 
-Cấu hình mạng còn liên quan đến **tính xác thực và bảo mật của kênh giao tiếp**.
+Network configuration also encompasses **authenticity and confidentiality of communication channels**.
 
-### 11.1. Những câu hỏi quan trọng
+### 11.1. Key questions
 
-1. Có sử dụng TLS ở những đường mà security requirement yêu cầu không?
-2. Chứng chỉ server được xác minh chain of trust, hostname và thời hạn?
-3. Có đoạn plaintext sau TLS termination không, và đoạn đó có thuộc trust model được phê duyệt?
-4. Internal service-to-service có cần mTLS hoặc cơ chế xác thực service khác?
-5. Ai cấp, luân chuyển và thu hồi certificates/trust roots?
-6. Có tắt certificate validation ở môi trường production không?
-7. Policy về protocol/cipher suite có phù hợp tiêu chuẩn tổ chức tại thời điểm đánh giá?
-8. Các bản sao ở region khác, worker hoặc đường batch có cùng chính sách không?
-9. Key material có được bảo vệ và không bị ghi log hoặc gắn vào config công khai?
-10. Monitoring có phát hiện certificate hết hạn và kết nối downgraded không?
+1. Is TLS used on every path required by security requirements?
+2. Are server certificates validated for chain of trust, hostname, and expiration?
+3. Are there plaintext segments after TLS termination, and are they inside an approved trust model?
+4. Does internal service-to-service traffic require mTLS or another service authentication mechanism?
+5. Who issues, rotates, and revokes certificates/trust roots?
+6. Is certificate validation disabled anywhere in production?
+7. Do protocol/cipher suite policies match organizational standards at assessment time?
+8. Do replicas in other regions, workers, or batch paths enforce the same policies?
+9. Is key material protected and kept out of logs or public configs?
+10. Does monitoring catch expiring certificates and downgraded connections?
 
-### 11.2. TLS termination không tự chứng minh end-to-end confidentiality
+### 11.2. TLS termination does not prove end-to-end confidentiality
 
-Nếu TLS được terminate ở gateway rồi gửi HTTP plaintext tới backend, cần đánh giá đoạn này có được bảo vệ bằng mạng tin cậy và control phù hợp hay không. Với threat model yêu cầu mã hóa từng hop, phải thiết kế thêm TLS/mTLS nội bộ.
+If TLS terminates at the gateway and forwards plaintext HTTP to the backend, evaluate whether that segment is protected by a trusted network and appropriate controls. When the threat model requires hop-by-hop encryption, add internal TLS/mTLS.
 
-Ngược lại, có mTLS giữa service cũng không tự làm API an toàn trước IDOR/BOLA. Chứng chỉ xác thực **service identity**; authorization vẫn phải xét principal, hành động, tài nguyên và tenant.
+Conversely, mTLS between services does not protect an API against IDOR/BOLA. Certificates authenticate **service identity**; authorization must still evaluate principal, action, resource, and tenant.
 
-### 11.3. Service mesh có ích nhưng có phạm vi
+### 11.3. Service meshes help, within limits
 
-Service mesh có thể hỗ trợ mTLS, traffic policy và telemetry. Tuy nhiên, cần biết mode triển khai, proxy bypass, workload không được inject, egress exceptions và khả năng thay đổi runtime. Một policy cho service mesh không thay thế firewall hoặc NetworkPolicy ở mọi lớp; cần hiểu đường traffic không đi qua sidecar/gateway.
+A service mesh can support mTLS, traffic policies, and telemetry. However, understand deployment modes, proxy bypasses, uninjected workloads, egress exceptions, and runtime modifiability. A service mesh policy does not replace firewalls or NetworkPolicies at every layer; trace traffic that bypasses sidecars/gateways.
 
-## 12. IPv4, IPv6 và những đường bị bỏ sót
+## 12. IPv4, IPv6, and overlooked paths
 
-Một lỗi phổ biến là chỉ kiểm tra IPv4 nhưng dịch vụ đồng thời lắng nghe trên IPv6.
+A common mistake is inspecting only IPv4 while a service simultaneously listens on IPv6.
 
-### 12.1. Những câu hỏi cho dual-stack
+### 12.1. Dual-stack questions
 
-- Có listener và địa chỉ IPv6 nào đang được cấp?
-- Firewall/security group có rule riêng cho `::/0` hay dải IPv6 cụ thể không?
-- DNS AAAA record có công khai một đường không dự kiến?
-- Route, load balancer, WAF/CDN và policy áp trên cả hai giao thức không?
-- DNS/API allowlist và egress controls có xử lý địa chỉ IPv6?
-- Pod/network CNI có dual-stack và NetworkPolicy enforcement phù hợp không?
-- Các điểm quản trị có bị lộ qua IPv6 dù IPv4 đã bị hạn chế?
+- Which IPv6 listeners and addresses are assigned?
+- Do firewalls/security groups have separate rules for `::/0` or specific IPv6 ranges?
+- Do DNS AAAA records expose an unintended path?
+- Do routes, load balancers, WAF/CDN, and policies cover both protocols?
+- Do DNS/API allowlists and egress controls handle IPv6 addresses?
+- Does the pod/network CNI support dual-stack with matching NetworkPolicy enforcement?
+- Are management endpoints exposed over IPv6 even when IPv4 is locked down?
 
-Một quy tắc chặn `0.0.0.0/0` chỉ mô tả địa chỉ IPv4; nó không phải biểu diễn của toàn bộ IPv6. Review cần xác định rõ cả hai address families và runtime effective listeners.
+A rule blocking `0.0.0.0/0` describes only IPv4 addresses; it does not represent IPv6. Reviews must explicitly cover both address families and effective runtime listeners.
 
-### 12.2. Đừng suy luận thiếu IPv6 từ việc không có test
+### 12.2. Do not infer absence of IPv6 from missing tests
 
-Nếu công cụ kiểm tra chỉ sử dụng IPv4, báo cáo phải ghi **IPv6 not assessed** khi môi trường có khả năng hỗ trợ. Việc không thấy AAAA record cho một host cũng không tự chứng minh mọi internal/alternative path đều không có IPv6.
+If testing tools use IPv4 only, reports must state **IPv6 not assessed** wherever the environment may support it. Seeing no AAAA record for a host does not prove all internal/alternative paths lack IPv6.
 
-## 13. Network configuration và phân quyền theo tenant
+## 13. Network configuration and tenant authorization
 
-Trong SaaS multi-tenant, network segmentation hỗ trợ kiểm soát tiếp cận nhưng **không thay thế phân quyền dữ liệu**.
+In multi-tenant SaaS, network segmentation supports access control yet **does not replace data authorization**.
 
-Ví dụ: API và export worker cùng thuộc application zone, đều được phép kết nối database. Một worker mắc lỗi lấy object theo ID mà không kiểm tra tenant vẫn có thể đọc sai dữ liệu mặc dù mọi firewall rule đúng.
+For example, the API and export worker sit in the same application zone and both connect to the database. A worker bug fetching objects by ID without tenant checks can still read the wrong tenant's data even when every firewall rule is right.
 
-### 13.1. Một mô hình control nhiều lớp
+### 13.1. A layered control model
 
-| Security boundary | Control cần có | Điều nó không tự chứng minh |
+| Security boundary | Required controls | What it does not prove on its own |
 | --- | --- | --- |
-| Internet → Gateway | HTTPS, WAF, rate limit, public exposure rules | User có quyền với từng tài liệu |
-| Gateway → API | Network allowlist, service authentication | API xử lý authorization đúng mọi endpoint |
-| API → DB | SG/NetworkPolicy, DB authentication, least privilege | Mỗi truy vấn đều có tenant constraint |
-| API → Queue | Broker access policy và network restrictions | Job metadata không bị giả mạo |
-| Worker → Storage | Egress/destination control, workload identity | Worker chỉ lấy object thuộc job hợp lệ |
-| Admin → Control plane | VPN/ZTNA/bastion, MFA, RBAC | Mọi hành động quản trị đều đúng chính sách |
+| Internet → Gateway | HTTPS, WAF, rate limits, public exposure rules | User is authorized for specific documents |
+| Gateway → API | Network allowlist, service authentication | API enforces authorization on every endpoint |
+| API → DB | SG/NetworkPolicy, DB authentication, least privilege | Every query enforces tenant constraints |
+| API → Queue | Broker access policy and network restrictions | Job metadata is untampered |
+| Worker → Storage | Egress/destination control, workload identity | Worker fetches only objects belonging to valid jobs |
+| Admin → Control plane | VPN/ZTNA/bastion, MFA, RBAC | Every admin action follows policy |
 
-**Network isolation** và **logical tenant isolation** là hai mục tiêu khác nhau. Network assurance nên liên kết với access-control/identity assurance để người đánh giá không phóng đại phạm vi của kết luận.
+**Network isolation** and **logical tenant isolation** are separate objectives. Network assurance should link with access-control/identity assurance so reviewers do not overstate the scope of conclusions.
 
-## 14. Kiểm chứng effective network configuration
+## 14. Verifying effective network configuration
 
-Một bài review đáng tin nên kết hợp **configuration inspection** với **behavior verification**.
+A credible review combines **configuration inspection** with **behavioral verification**.
 
-### 14.1. Bốn nguồn bằng chứng bổ trợ
+### 14.1. Four complementary evidence sources
 
-1. **IaC/design evidence:** rule mong muốn, quyền review và thay đổi được phê duyệt.
-2. **Runtime configuration evidence:** security groups, routes, NetworkPolicy objects, firewall config và resource attachment thực tế.
-3. **Connectivity evidence:** phép thử positive/negative từ các nguồn và đích đại diện, với phiên bản/môi trường xác định.
-4. **Telemetry/audit evidence:** flow logs, firewall counters, denied events, change logs và alert.
+1. **IaC/design evidence:** desired rules, review rights, and approved changes.
+2. **Runtime configuration evidence:** actual security groups, routes, NetworkPolicy objects, firewall configs, and resource attachments.
+3. **Connectivity evidence:** positive/negative tests from representative sources and destinations, tied to specific versions/environments.
+4. **Telemetry/audit evidence:** flow logs, firewall counters, denied events, change logs, and alerts.
 
-Không một nguồn nào một mình chứng minh mọi thứ. IaC có thể drift; runtime snapshot có thể đúng nhưng test dùng sai đường; logs có thể chưa bật hoặc được sampling; connectivity test có thể thất bại vì service down thay vì firewall block.
+No single source proves everything alone. IaC can drift; runtime snapshots may look clean while tests use the wrong path; logs may be disabled or sampled; connectivity tests may fail because a service is down rather than blocked by a firewall.
 
-### 14.2. Positive và negative test matrix
+### 14.2. Positive and negative test matrix
 
-| Test ID | Source | Destination | Kỳ vọng | Căn cứ giải thích |
+| Test ID | Source | Destination | Expected | Explanatory basis |
 | --- | --- | --- | --- | --- |
-| `NET-01` | Approved gateway | API TCP 8080 | ALLOW | Luồng nghiệp vụ bắt buộc |
+| `NET-01` | Approved gateway | API TCP 8080 | ALLOW | Mandatory business flow |
 | `NET-02` | Untrusted test pod | API TCP 8080 | DENY | Ingress segmentation |
-| `NET-03` | Document API | DB TCP 5432 | ALLOW | Luồng database |
-| `NET-04` | Document API | DB management port | DENY | Không có nhu cầu |
-| `NET-05` | Export worker | Approved object storage | ALLOW | Luồng export |
+| `NET-03` | Document API | DB TCP 5432 | ALLOW | Database flow |
+| `NET-04` | Document API | DB management port | DENY | No business need |
+| `NET-05` | Export worker | Approved object storage | ALLOW | Export flow |
 | `NET-06` | Export worker | Unapproved test destination | DENY | Egress restriction |
-| `NET-07` | Internet test client | Database port | DENY | Database private |
-| `NET-08` | Admin via approved access path | Management endpoint | ALLOW có authentication | Phép thử đường quản trị |
-| `NET-09` | Untrusted external client | Management endpoint | DENY | Không công khai control plane |
+| `NET-07` | Internet test client | Database port | DENY | Private database |
+| `NET-08` | Admin via approved access path | Management endpoint | ALLOW with authentication | Admin path check |
+| `NET-09` | Untrusted external client | Management endpoint | DENY | Control plane non-public |
 
-Các test cần **được phê duyệt, dùng điểm đến test có chủ sở hữu**, không quét hàng loạt hệ thống của người khác. Đối với đích “không được phép”, tốt nhất dùng một endpoint canary giả lập do tổ chức kiểm soát thay vì gửi traffic tới host ngẫu nhiên bên ngoài.
+Tests must be **approved and target owned test destinations**, never bulk-scanning third-party systems. For "unauthorized" targets, ideally use an organization-controlled canary endpoint rather than sending traffic to arbitrary external hosts.
 
-### 14.3. Tách lỗi kết nối với bằng chứng chặn
+### 14.3. Separating connection failures from blocking evidence
 
-Một kết nối thất bại có thể do:
-- DNS không phân giải;
-- service chưa khởi động;
-- network route không tồn tại;
-- cổng không lắng nghe;
-- TLS handshake lỗi;
-- authentication từ chối ở L7;
+A failed connection may result from:
+- DNS resolution failure;
+- service not started;
+- missing network route;
+- port not listening;
+- TLS handshake failure;
+- L7 authentication denial;
 - firewall/NetworkPolicy deny;
-- timeout hoặc test runner lỗi.
+- timeout or test runner error.
 
-Nếu mục tiêu là kiểm tra **network filtering**, cần đủ chứng cứ để gán nguyên nhân: positive control cùng đích/cổng từ nguồn được phép, effective rules, counters/flow logs nếu có, và test setup đúng. Một HTTP `403` từ ứng dụng chứng minh request đã đến lớp ứng dụng, không chứng minh L3/L4 firewall chặn.
+When testing **network filtering**, gather enough evidence to attribute root cause: a concurrent positive control to the same target/port from an authorized source, effective rules, counters/flow logs if available, and verified test setup. An HTTP `403` from the application proves the request reached the application layer—not that L3/L4 firewalls blocked it.
 
-### 14.4. Kiểm tra kết nối bằng công cụ trên môi trường được phép
+### 14.4. Tool-based connectivity checks in authorized environments
 
-Ví dụ trên **test namespace/host do tổ chức kiểm soát**, không phải script quét mạng công cộng:
+Examples in an **organization-controlled test namespace/host**, not a public network scanning script:
 
 ```bash
-# Minh họa: thử truy cập API health endpoint test đã được phê duyệt.
+# Illustrative: test access to an approved test API health endpoint.
 curl --fail --silent --show-error \
   --max-time 5 \
   "http://document-api.docs-test.svc.cluster.local:8080/health"
 
-# Kiểm tra một dịch vụ test có thể kết nối theo port định trước.
-# 'nc' chỉ có nếu môi trường test được cài công cụ tương ứng.
+# Check whether a test service is reachable on a predefined port.
+# 'nc' is available only if installed in the test environment.
 nc -vz -w 3 documents-db.data-test.svc.cluster.local 5432
 
-# Kiểm tra network policy objects trong namespace được cấp quyền xem.
+# Inspect network policy objects in an authorized namespace.
 kubectl -n docs-test get networkpolicy
 kubectl -n docs-test describe networkpolicy document-api-allow-required
 ```
 
-Các lệnh trên chỉ **minh họa công cụ**, không được chạy trong quá trình soạn bài và không đủ để chứng minh toàn bộ policy. Việc chạy từ một pod có identity phù hợp cần được thực hiện trong test harness được cấp quyền; tránh chạy từ chính node host nếu datapath host khác pod và test không đại diện cho workload.
+These commands merely **illustrate tooling**; they were not executed while authoring this lesson and do not prove an entire policy. Running from a pod with an appropriate identity must occur inside an authorized test harness; avoid running from a host node if host datapaths differ from pods and would yield unrepresentative tests.
 
-### 14.5. Xác minh theo đường đi
+### 14.5. Path-based verification
 
 ```mermaid
 flowchart TD
-    R["Requirement + flow matrix"] --> D["Đọc intended policy / IaC"]
-    D --> A["Lấy effective config + attachments"]
-    A --> P["Chọn source/destination test đại diện"]
-    P --> T["Positive và negative connectivity tests"]
-    T --> F{"Kết quả có phù hợp policy?"}
-    F -->|"Có"| E["Evidence + scope + timestamp"]
-    F -->|"Không/chưa rõ"| I["Điều tra route, DNS, listener, firewall, CNI, TLS"]
+    R["Requirement + flow matrix"] --> D["Read intended policy / IaC"]
+    D --> A["Collect effective config + attachments"]
+    A --> P["Select representative test sources/destinations"]
+    P --> T["Positive and negative connectivity tests"]
+    T --> F{"Results match policy?"}
+    F -->|"Yes"| E["Evidence + scope + timestamp"]
+    F -->|"No / unclear"| I["Investigate route, DNS, listener, firewall, CNI, TLS"]
     I --> C["Fix / exception / retest"]
     C --> A
-    E --> M["Continuous monitoring và drift detection"]
+    E --> M["Continuous monitoring and drift detection"]
 ```
 
-### 14.6. Một snapshot không thể chứng minh liên tục
+### 14.6. A single snapshot cannot prove continuous compliance
 
-Network config có thể thay đổi ngay sau khi scan. Vì vậy, assurance cần liên kết kết quả với **timestamp, release, change ID, cluster/region** và bổ sung monitoring/detect drift. Claim nên được giới hạn thời gian/phạm vi thay vì tuyên bố “mạng luôn an toàn”.
+Network configs can change immediately after a scan. Therefore, tie assurance results to **timestamps, releases, change IDs, and clusters/regions**, supplemented with monitoring/drift detection. Limit claims to a time window/scope rather than declaring "the network is always secure."
 
-## 15. Kiểm soát thay đổi và configuration drift
+## 15. Change control and configuration drift
 
-**Configuration drift** là sự khác biệt giữa baseline đã phê duyệt và cấu hình đang tồn tại. Nó có thể đến từ sửa thủ công, incident mitigation, provider defaults, auto-scaling, nâng cấp chart, thay nhãn hoặc cập nhật policy ngoài IaC.
+**Configuration drift** is the divergence between the approved baseline and existing configuration. It can arise from manual edits, incident mitigations, provider defaults, auto-scaling, chart upgrades, label changes, or policy updates outside IaC.
 
-### 15.1. Nguồn drift thường gặp
+### 15.1. Common drift sources
 
-- Cloud console thay security group để “debug nhanh”.
-- Rule tạm mở port không được xóa sau sự cố.
-- Helm chart mới bỏ NetworkPolicy hoặc đổi labels.
-- Một namespace mới không được áp baseline.
-- NAT/route được thêm cho dependency bên ngoài rồi giữ nguyên.
-- Security group gắn nhầm ENI/instance.
-- Ingress được tạo với public load balancer thay vì internal.
-- Certificate validation bị vô hiệu hóa khi sửa lỗi integration.
-- IPv6 bật mặc định ở môi trường mới nhưng policy chỉ có IPv4.
+- Cloud console security group edits for "quick debugging."
+- Temporary port-opening rules left behind post-incident.
+- New Helm chart dropping NetworkPolicy or changing labels.
+- A new namespace provisioned without applying the baseline.
+- NAT/routes added for an external dependency and never removed.
+- Security groups attached to the wrong ENI/instance.
+- Ingress provisioned with a public load balancer instead of internal.
+- Certificate validation disabled while troubleshooting an integration.
+- IPv6 enabled by default in a new environment while policies cover only IPv4.
 
-### 15.2. Không nên tự động sửa drift mà không xét tác động
+### 15.2. Never auto-remediate drift without assessing impact
 
-Một drift detection job có thể báo rule rộng bất thường. Một số thay đổi cần xử lý ngay; một số khác có thể liên quan incident response hoặc cutover đang được phê duyệt. Nên có:
-1. Phân loại drift và owner;
-2. So sánh với change record/exception;
-3. Đánh giá security và availability impact;
-4. Sửa lại theo IaC hoặc qua quy trình khẩn có audit;
-5. Test lại effective behavior;
-6. Ghi thời điểm, phạm vi và kết quả;
-7. Chặn việc rule sai tái xuất hiện qua pipeline.
+A drift detection job may flag an unusually broad rule. Some changes need immediate action; others may relate to incident response or an approved cutover. Establish:
+1. Drift classification and owner;
+2. Comparison against change records/exceptions;
+3. Security and availability impact assessment;
+4. Remediation via IaC or audited emergency workflow;
+5. Retesting effective behavior;
+6. Recording timestamps, scope, and results;
+7. Blocking recurrence via pipeline gates.
 
-Tự ý rollback một firewall rule trong thời điểm incident có thể cắt kết nối ứng cứu. **Drift correction phải có guardrails**, đặc biệt với control plane và dịch vụ trọng yếu.
+Blindly rolling back a firewall rule during an incident can sever recovery connectivity. **Drift correction needs guardrails**, especially for control planes and critical services.
 
-### 15.3. Tài nguyên ngắn hạn cũng cần baseline
+### 15.3. Ephemeral resources also require baselines
 
-Ephemeral pods, preview environments, CI runner và autoscaling instances có thể tồn tại trong thời gian ngắn nhưng vẫn có quyền network. Chỉ quét định kỳ mỗi tháng có thể bỏ qua chúng. Cần control ở admission/provisioning, policy trên template và logs thay đổi phù hợp.
+Ephemeral pods, preview environments, CI runners, and autoscaling instances may exist briefly yet still hold network privileges. Monthly periodic scans miss them. Enforce controls at admission/provisioning, on templates, and via appropriate change logs.
 
-## 16. Quy trình configuration assurance trong CI/CD
+## 16. Configuration assurance workflow in CI/CD
 
-Luồng kiểm soát đề xuất:
+Recommended control flow:
 
-1. **Design:** cập nhật connectivity matrix và threat model khi thay đổi mạng.
-2. **Implement:** sửa Terraform/Kubernetes manifests hoặc policy theo source control.
-3. **Review:** owner và security reviewer đánh giá thay đổi trust boundary.
-4. **Static/policy checks:** validate cấu hình, policy-as-code, secret/permission checks.
-5. **Plan/diff:** xem những tài nguyên/rule nào sẽ thay đổi.
-6. **Deploy có kiểm soát:** dùng identity và quyền phù hợp, có audit.
-7. **Read back effective state:** đối chiếu resource attachment, rule, route, labels, policy enforcement.
-8. **Connectivity verification:** chạy allowed/denied tests trên môi trường được phép.
-9. **Release gate/assurance decision:** tổng hợp evidence, findings và residual risk.
-10. **Monitor:** phát hiện drift, rule hết hạn, đường egress mới, certificate và changes.
+1. **Design:** update connectivity matrix and threat model when network changes occur.
+2. **Implement:** modify Terraform/Kubernetes manifests or policies under source control.
+3. **Review:** owners and security reviewers evaluate trust boundary changes.
+4. **Static/policy checks:** validate syntax, policy-as-code, secret/permission checks.
+5. **Plan/diff:** review which resources/rules will change.
+6. **Controlled deploy:** use appropriate identities and permissions with auditing.
+7. **Read back effective state:** reconcile resource attachments, rules, routes, labels, and policy enforcement.
+8. **Connectivity verification:** run allowed/denied tests in an authorized environment.
+9. **Release gate/assurance decision:** aggregate evidence, findings, and residual risk.
+10. **Monitor:** detect drift, expired rules, new egress paths, certificates, and changes.
 
 ```mermaid
 flowchart TD
-    A["Architecture / requirement change"] --> B["Connectivity matrix và IaC update"]
+    A["Architecture / requirement change"] --> B["Connectivity matrix and IaC update"]
     B --> C["Peer/security review + policy-as-code"]
-    C --> D{"Có violation hoặc thiếu owner?"}
-    D -->|"Có"| X["Chặn / xin review rủi ro"]
-    D -->|"Không"| E["Plan + approval + deploy"]
+    C --> D{"Violation or missing owner?"}
+    D -->|"Yes"| X["Block / request risk review"]
+    D -->|"No"| E["Plan + approval + deploy"]
     E --> F["Readback effective config"]
     F --> G["Test allowed/denied paths"]
-    G --> H{"Đạt theo phạm vi?"}
-    H -->|"Không"| I["Remediate / time-bound exception"]
+    G --> H{"Passes within scope?"}
+    H -->|"No"| I["Remediate / time-bound exception"]
     I --> B
-    H -->|"Có"| J["Evidence + release decision"]
+    H -->|"Yes"| J["Evidence + release decision"]
     J --> K["Drift + telemetry monitoring"]
     K --> B
 ```
 
-### 16.1. Release gate không phải chỉ là lint YAML
+### 16.1. Release gates are more than YAML linting
 
-Một manifest hợp lệ cú pháp không có nghĩa chính sách đúng. Gate có thể yêu cầu:
-- cấu hình có owner và flow justification;
-- không mở cổng nhạy cảm ngoài baseline;
-- IaC plan được review với risk impact;
-- policy engine/admission đã thực thi;
-- network policies thực sự chọn đúng workloads;
-- không có route/SG attachment khác mở rộng đường đi;
-- test kết nối bắt buộc đã chạy;
-- không còn finding vượt ngưỡng chưa xử lý;
-- artifact/config/evidence khớp release target.
+A syntactically valid manifest does not mean the policy is right. Gates can require:
+- configs have owners and flow justifications;
+- no sensitive ports exposed outside the baseline;
+- IaC plans reviewed for risk impact;
+- policy engine/admission enforcement active;
+- network policies accurately select target workloads;
+- no other routes/SG attachments widen paths;
+- mandatory connectivity tests executed;
+- no unresolved findings above threshold;
+- artifacts/configs/evidence match the release target.
 
-Nếu scanner hoặc policy check lỗi, không mặc định kết luận PASS. **NOT_RUN/ERROR** phải là trạng thái riêng.
+If a scanner or policy check errors out, never default to PASS. **NOT_RUN/ERROR** must be a distinct status.
 
-### 16.2. Exception không thể trở thành phép cho phép vĩnh viễn
+### 16.2. Exceptions cannot become permanent permissions
 
-Đôi khi đội vận hành cần mở tạm một kết nối để migrate dữ liệu hoặc khắc phục sự cố. Nếu policy cho phép, exception phải ghi:
-- rule/asset và source/destination cụ thể;
-- lý do nghiệp vụ, threat/risk và mức ảnh hưởng;
-- control bù, logging và kiểm chứng;
-- người duyệt có thẩm quyền;
-- thời điểm bắt đầu/hết hạn, cleanup plan;
-- trigger đánh giá lại;
-- audit trail các thay đổi và ngày đóng.
+Occasionally operations must open a temporary connection for data migration or incident recovery. If policy allows, exceptions must record:
+- specific rule/asset and source/destination;
+- business justification, threat/risk, and impact level;
+- compensating controls, logging, and verification;
+- authorized approver;
+- start/expiration timestamps and cleanup plan;
+- reassessment triggers;
+- change audit trail and closure date.
 
-Không dùng “temporary” trong mô tả mà không có expiry và owner.
+Never write "temporary" in a description without an expiry and owner.
 
-## 17. Ví dụ tình huống: SaaS đa tenant có network drift
+## 17. Scenario example: Multi-tenant SaaS with network drift
 
-### 17.1. Kiến trúc mong muốn
+### 17.1. Desired architecture
 
-Giả định một hệ thống:
-- `document-gateway` công khai HTTPS;
-- `document-api` không có public listener;
-- `documents-db` chỉ nhận kết nối từ API;
-- `export-worker` nhận job từ queue, đi object storage qua private endpoint;
-- `idp-adapter` kết nối tới identity provider được phê duyệt;
-- admin truy cập qua access path riêng có xác thực mạnh;
-- tenant A/B được phân quyền logic trong ứng dụng/DB.
+Assume a system where:
+- `document-gateway` serves public HTTPS;
+- `document-api` has no public listener;
+- `documents-db` accepts connections only from the API;
+- `export-worker` pulls jobs from queue and accesses object storage via private endpoint;
+- `idp-adapter` connects to an approved identity provider;
+- admins connect via a dedicated strongly authenticated access path;
+- tenants A/B are logically isolated in the application/DB.
 
-### 17.2. Các phát hiện trong audit
+### 17.2. Audit findings
 
-| Finding | Quan sát | Rủi ro | Điều cần kiểm chứng |
+| Finding | Observation | Risk | What to verify |
 | --- | --- | --- | --- |
-| `FIND-NET-01` | Security group DB mở TCP 5432 từ CIDR quá rộng | Mở rộng bề mặt truy cập dữ liệu | SG attachment, route, listener, source test |
-| `FIND-NET-02` | Namespace `export` có default deny nhưng CNI không enforcement | Policy tồn tại nhưng không có tác dụng mong muốn | CNI capabilities và negative test |
-| `FIND-NET-03` | Worker có route NAT outbound mọi đích | Egress ngoài baseline, tăng nguy cơ dữ liệu rời mạng | Effective SG/route/proxy và test canary |
-| `FIND-NET-04` | Ingress internal API có public IP do chart default | Có thể bypass gateway/WAF | Endpoint exposure, listener và access policies |
-| `FIND-NET-05` | Certificate check bị tắt trong HTTP client ở staging | Kênh không bảo đảm peer authenticity theo policy | Config đang chạy, test xác minh cert |
-| `FIND-NET-06` | API test từ user B đọc tài liệu A | Lỗi logic authorization | Security regression, không giải bằng SG đơn thuần |
+| `FIND-NET-01` | DB security group opens TCP 5432 to an overly broad CIDR | Expands data access surface | SG attachments, routes, listeners, source tests |
+| `FIND-NET-02` | Namespace `export` has default deny, yet CNI does not enforce | Policy exists without intended effect | CNI capabilities and negative tests |
+| `FIND-NET-03` | Worker has outbound NAT route to any destination | Egress outside baseline, increases exfiltration risk | Effective SG/routes/proxies and canary tests |
+| `FIND-NET-04` | Internal API ingress has a public IP from chart defaults | Possible gateway/WAF bypass | Endpoint exposure, listeners, and access policies |
+| `FIND-NET-05` | Certificate check disabled in staging HTTP client | Channel lacks peer authenticity per policy | Running config, cert validation tests |
+| `FIND-NET-06` | Test API call from user B reads tenant A document | Authorization logic flaw | Security regression; cannot solve via SG alone |
 
-### 17.3. Ưu tiên xử lý dựa trên rủi ro
+### 17.3. Risk-based prioritization
 
-Đừng chỉ đếm sáu findings rồi sửa theo thứ tự phát hiện. Xem:
-- Có asset production nào công khai và có route khai thác thực tế?
-- Database chứa dữ liệu nhạy cảm, privilege của tài khoản là gì?
-- Worker có input không tin cậy và quyền/secret ra sao?
-- CNI không thực thi là trên staging hay production?
-- Có dấu hiệu exploitation hoặc incident không?
-- Có biện pháp containment an toàn nào trước khi thay đổi cấu hình?
-- Các thay đổi có gây outage hoặc làm hỏng dependency cần thiết không?
+Do not simply count six findings and fix them in discovery order. Examine:
+- Are any production assets public with exploitable routes?
+- Does the database hold sensitive data, and what are account privileges?
+- Does the worker handle untrusted input, and what permissions/secrets does it hold?
+- Is the unenforced CNI in staging or production?
+- Are there signs of exploitation or an active incident?
+- Are safe containment steps available before altering configurations?
+- Could changes cause outages or break essential dependencies?
 
-**Severity của cấu hình** và **rủi ro của dịch vụ** không nhất thiết trùng nhau. Một rule “allow rộng” trên subnet không có route có thể khác với rule tương tự trên database public. Tuy nhiên, thiếu route hiện tại không phải lý do giữ cấu hình quá rộng nếu security baseline yêu cầu least privilege.
+**Configuration severity** and **service risk** do not always align. An "overly broad allow" rule on a routeless subnet differs from the same rule on a public database. Still, lacking a current route is no excuse to retain overly broad rules when the security baseline mandates least privilege.
 
-### 17.4. Kế hoạch khắc phục có thể kiểm chứng
+### 17.4. Verifiable remediation plan
 
-Đối với `FIND-NET-01`:
-1. Xác nhận source hợp lệ trong connectivity matrix.
-2. Sửa IaC/SG để chỉ cho phép API sources cần thiết.
-3. Kiểm tra ingress phía database và các SG khác cùng gắn.
-4. Deploy có review và phương án phục hồi.
-5. Test API kết nối DB thành công.
-6. Test từ nguồn không được phép bị chặn (có positive control).
-7. Xác minh effective rules/route và log thay đổi.
-8. Đóng finding sau khi evidence chứng minh phạm vi liên quan.
+For `FIND-NET-01`:
+1. Confirm valid sources in the connectivity matrix.
+2. Update IaC/SG to permit only necessary API sources.
+3. Inspect database-side ingress and any co-attached SGs.
+4. Deploy with review and recovery plan.
+5. Test that API connects to DB successfully.
+6. Test that unauthorized sources are blocked (with positive control).
+7. Verify effective rules/routes and change logs.
+8. Close finding once evidence proves the relevant scope.
 
-Đối với `FIND-NET-02`, việc sửa YAML không đủ: phải bảo đảm CNI có NetworkPolicy enforcement, hoặc dùng một control mạng khác được đánh giá tương đương; sau đó test thực tế. Đối với `FIND-NET-06`, cần sửa authorization tại API/worker và chạy negative regression tests, không thể dùng network segmentation để tự kết luận đã xử lý lỗi logic.
+For `FIND-NET-02`, editing YAML is insufficient: ensure the CNI enforces NetworkPolicy or deploy an equivalently evaluated network control, then test in practice. For `FIND-NET-06`, fix authorization in the API/worker and run negative regression tests; network segmentation cannot be used to claim logic flaws are resolved.
 
-## 18. Claim – Argument – Evidence cho cấu hình network
+## 18. Claim – Argument – Evidence for network configuration
 
-Security assurance yêu cầu **claim có phạm vi**, lập luận phù hợp và evidence hỗ trợ trực tiếp.
+Security assurance requires **scoped claims**, sound arguments, and direct supporting evidence.
 
-### 18.1. Claim ví dụ
+### 18.1. Example claim
 
-> **CLM-NET-01:** Đối với release và môi trường production được xác định, các đường kết nối tới service và data stores trong phạm vi được hạn chế theo connectivity baseline đã phê duyệt; các network controls bắt buộc được thực thi và có bằng chứng kiểm chứng cho những luồng được phép/bị cấm đại diện.
+> **CLM-NET-01:** For the specified release and production environment, connectivity paths to in-scope services and data stores are restricted per the approved connectivity baseline; mandatory network controls are enforced, with verification evidence covering representative allowed and denied flows.
 
-Claim này **không có nghĩa** mạng không có đường tấn công mới, không có cấu hình sai chưa biết hoặc authorization của ứng dụng đã hoàn toàn đúng.
+This claim **does not imply** the network has zero novel attack paths, zero unknown misconfigurations, or fully bug-free application authorization.
 
-### 18.2. Lập luận
+### 18.2. Argument
 
-1. Có inventory tài sản, dataflow và trust boundaries đủ chính xác.
-2. Connectivity baseline được phê duyệt theo security requirements.
-3. IaC/ruleset được quản lý phiên bản và review trước triển khai.
-4. Effective network controls được đọc lại từ nguồn vận hành.
-5. NetworkPolicy/CNI, SG, firewall, routes và service attachments được xem xét ở các lớp liên quan.
-6. Có positive và negative connectivity tests được thực hiện an toàn.
-7. Những luồng quan trọng chưa kiểm tra, control không hoạt động hoặc exceptions được ghi rõ.
-8. Findings có owner, remediation plan, retest và closure evidence.
-9. Có monitoring/drift detection để đánh giá lại khi cấu hình thay đổi.
+1. Asset inventory, dataflows, and trust boundaries are sufficiently accurate.
+2. Connectivity baseline is approved against security requirements.
+3. IaC/rulesets are version-controlled and reviewed prior to deployment.
+4. Effective network controls are read back from operational sources.
+5. NetworkPolicy/CNI, SGs, firewalls, routes, and service attachments are reviewed across relevant layers.
+6. Positive and negative connectivity tests are safely executed.
+7. Untested critical flows, inactive controls, or exceptions are explicitly disclosed.
+8. Findings have owners, remediation plans, retests, and closure evidence.
+9. Monitoring/drift detection triggers re-evaluation upon config changes.
 
 ### 18.3. Evidence matrix
 
-| Evidence ID | Hiện vật | Kết luận hỗ trợ | Giới hạn |
+| Evidence ID | Artifact | Claim supported | Limitations |
 | --- | --- | --- | --- |
-| `EV-NET-01` | Approved network topology và connectivity matrix | Những luồng nào được phép | Không chứng minh đã áp |
-| `EV-NET-02` | IaC commit, plan, review | Cấu hình mong muốn được duyệt | Có thể không phản ánh thay đổi thủ công |
-| `EV-NET-03` | Effective SG/ACL/firewall, route và attachment snapshot | Control thực sự đang gắn tài nguyên | Chỉ tại thời điểm snapshot |
-| `EV-NET-04` | Kubernetes NetworkPolicy/CNI enforcement record | Policy được chọn và có cơ chế thực thi | Cần test datapath và exclusions |
-| `EV-NET-05` | Positive connectivity results | Luồng nghiệp vụ cần thiết hoạt động | Không chứng minh đường khác bị chặn |
-| `EV-NET-06` | Negative connectivity results + diagnostic | Luồng không được phép bị chặn trong test | Có thể có false conclusion nếu service down |
-| `EV-NET-07` | TLS/certificate/mTLS validation | Đường được kiểm tra đáp ứng bảo vệ kênh | Không bao phủ mọi hop nếu chưa thử |
-| `EV-NET-08` | DNS/ingress/egress and IPv6 checks | Những path thay thế được xét | Không bảo đảm discovery hoàn toàn |
-| `EV-NET-09` | Flow logs, config-change events, drift alerts | Monitoring và lịch sử thay đổi | Có thể sampling/retention gap |
-| `EV-NET-10` | Findings, risk exceptions, remediation/retest | Sai lệch được xử lý | Không đồng nghĩa mọi finding đã đóng |
+| `EV-NET-01` | Approved network topology and connectivity matrix | Which flows are permitted | Does not prove applied |
+| `EV-NET-02` | IaC commits, plans, reviews | Desired configuration approved | May miss manual changes |
+| `EV-NET-03` | Effective SG/ACL/firewall, route, and attachment snapshots | Controls actually bound to resources | Point-in-time snapshot only |
+| `EV-NET-04` | Kubernetes NetworkPolicy/CNI enforcement records | Policies selected with active enforcement | Requires datapath and exclusion tests |
+| `EV-NET-05` | Positive connectivity results | Required business flows work | Does not prove forbidden paths blocked |
+| `EV-NET-06` | Negative connectivity results + diagnostics | Unauthorized flows blocked in test | Possible false conclusions if service down |
+| `EV-NET-07` | TLS/certificate/mTLS validation | Tested paths meet channel protection | Does not cover untested hops |
+| `EV-NET-08` | DNS/ingress/egress and IPv6 checks | Alternate paths examined | Does not guarantee complete discovery |
+| `EV-NET-09` | Flow logs, config-change events, drift alerts | Monitoring and change history | Possible sampling/retention gaps |
+| `EV-NET-10` | Findings, risk exceptions, remediation/retests | Discrepancies handled | Does not imply all findings closed |
 
-### 18.4. Mẫu assurance record
+### 18.4. Sample assurance record
 
 ```yaml
 network_configuration_assurance:
@@ -877,9 +877,9 @@ network_configuration_assurance:
     limitations: ["<unknowns-and-coverage-gaps>"]
 ```
 
-**Chú ý:** bản ghi trên là **mẫu minh họa**, không phải schema tool đang chạy và không phải bằng chứng đã có. Các placeholder phải liên kết tới artifact/log/record thực, được bảo vệ tính toàn vẹn và quyền truy cập theo chính sách.
+**Note:** the record above is an **illustrative template**, not a live tool schema or existing evidence. Placeholders must link to real artifacts/logs/records protected for integrity and access control per policy.
 
-## 19. Traceability từ yêu cầu đến network control
+## 19. Traceability from requirements to network controls
 
 ```mermaid
 flowchart LR
@@ -894,177 +894,177 @@ flowchart LR
     D --> A["Assurance claim"]
 ```
 
-Một yêu cầu có thể cần **nhiều controls** và **nhiều test**. Ví dụ yêu cầu “database không truy cập được từ Internet” cần review public addressing, routes, security groups, firewall và kiểm tra kết nối. Nếu môi trường dùng cả IPv4 và IPv6, test IPv4 đơn độc không đủ cho claim bao phủ hai address families.
+One requirement may demand **multiple controls** and **multiple tests**. For instance, "the database is unreachable from the Internet" requires reviewing public addressing, routes, security groups, firewalls, and connectivity tests. If the environment uses both IPv4 and IPv6, IPv4-only testing cannot support a dual-stack claim.
 
-## 20. Phân vai và trách nhiệm
+## 20. Roles and responsibilities
 
-| Vai trò | Trách nhiệm chính | Ví dụ evidence |
+| Role | Primary responsibility | Example evidence |
 | --- | --- | --- |
-| **System / architecture owner** | Xác định trust boundaries và connectivity requirements | Threat model, flow matrix |
-| **Network / cloud engineer** | Thiết kế và duy trì route, firewall, SG, private endpoints | IaC, cloud snapshots, plan review |
+| **System / architecture owner** | Define trust boundaries and connectivity requirements | Threat model, flow matrix |
+| **Network / cloud engineer** | Design and maintain routes, firewalls, SGs, private endpoints | IaC, cloud snapshots, plan reviews |
 | **Platform/Kubernetes engineer** | CNI, NetworkPolicy, ingress, service networking | Manifests, enforcement checks |
-| **Application developer** | Định nghĩa dependency/service ports, authentication và authorization | API diagram, config, integration tests |
-| **Security engineer** | Review exposure, egress, exceptions và test sufficiency | Risk assessment, findings, policy checks |
-| **SRE/Operations** | Triển khai, monitoring, drift response và recovery | Runtime evidence, telemetry |
-| **Risk owner** | Phê duyệt rủi ro còn lại trong thẩm quyền | Exception/approval |
-| **Assurance/audit reviewer** | Đánh giá claim, evidence và những khoảng trống | Assurance case, audit findings |
+| **Application developer** | Define dependencies/service ports, authentication, and authorization | API diagrams, configs, integration tests |
+| **Security engineer** | Review exposure, egress, exceptions, and test sufficiency | Risk assessments, findings, policy checks |
+| **SRE/Operations** | Deploy, monitor, respond to drift, and recover | Runtime evidence, telemetry |
+| **Risk owner** | Approve residual risk within authority | Exceptions/approvals |
+| **Assurance/audit reviewer** | Evaluate claims, evidence, and coverage gaps | Assurance case, audit findings |
 
-Với nhóm nhỏ có thể kiêm vai trò, nhưng **quyền mở một boundary quan trọng và quyền phê duyệt ngoại lệ** nên được kiểm soát, không mặc định chính người thay đổi được tự xác nhận mọi risk decision.
+In small teams roles may overlap, yet **authority to open a critical boundary and authority to approve exceptions** should be governed so that the person making a change does not automatically self-approve all risk decisions.
 
-## 21. Metrics của chương trình network configuration assurance
+## 21. Metrics for a network configuration assurance program
 
-| Chỉ số | Câu hỏi trả lời | Giới hạn cần nhớ |
+| Metric | Question answered | Caveats to keep in mind |
 | --- | --- | --- |
-| **Baseline coverage** | Bao nhiêu môi trường/asset quan trọng có connectivity matrix? | Có ma trận chưa chứng minh thực thi |
-| **Effective policy coverage** | Bao nhiêu workload có control hoạt động đúng? | Resource object tồn tại không đồng nghĩa enforcement |
-| **Denied-path verification coverage** | Bao nhiêu ranh giới quan trọng có negative tests? | Test âm tính cần positive control |
-| **Unjustified open rules** | Có bao nhiêu rule mở rộng mà thiếu business justification? | Cần xét route và exposure thật |
-| **Egress visibility** | Những luồng ra ngoài nào được đo/kiểm soát? | Flow logs có thể thiếu nội dung L7 |
-| **Configuration drift age** | Drift tồn tại bao lâu trước khi xử lý? | Phải biết thời điểm phát hiện đầu tiên |
-| **Temporary rule expiration compliance** | Exception/rule tạm có được thu hồi đúng hạn? | Lưu cả những lần quá hạn |
-| **Network change failure rate** | Bao nhiêu thay đổi gây outage hoặc security regression? | Cần phân biệt lỗi thiết kế/test/triển khai |
-| **Time to remediate exposed path** | Mất bao lâu để xử lý đường lộ không mong muốn? | Closure phải dựa trên effective verification |
-| **IPv6 / secondary path coverage** | Có kiểm tra đường dual-stack và đường đi vòng? | Đếm rule IPv4 không thể thay thế |
-| **Control-plane exposure incidents** | Có quản trị/debug endpoint bị lộ không? | Có thể phản ánh chất lượng monitoring |
+| **Baseline coverage** | How many critical environments/assets have a connectivity matrix? | Having a matrix does not prove enforcement |
+| **Effective policy coverage** | How many workloads have properly functioning controls? | Resource object existence does not mean enforcement |
+| **Denied-path verification coverage** | How many critical boundaries have negative tests? | Negative tests require positive controls |
+| **Unjustified open rules** | How many broad rules lack business justification? | Weigh actual routes and exposure |
+| **Egress visibility** | Which outbound flows are measured/controlled? | Flow logs may lack L7 detail |
+| **Configuration drift age** | How long does drift persist before handling? | Must know initial detection timestamp |
+| **Temporary rule expiration compliance** | Are temporary exceptions/rules revoked on time? | Track overdue instances as well |
+| **Network change failure rate** | How many changes cause outages or security regressions? | Separate design/test/deploy errors |
+| **Time to remediate exposed path** | How long to fix an unintended exposed path? | Closure must rely on effective verification |
+| **IPv6 / secondary path coverage** | Are dual-stack and bypass paths checked? | Counting IPv4 rules cannot substitute |
+| **Control-plane exposure incidents** | Were any admin/debug endpoints exposed? | May reflect monitoring quality |
 
-Dashboard “0 public database” không đủ nếu kiểm kê bỏ sót tài khoản cloud hoặc region. **Coverage/freshness** phải được trình bày bên cạnh số findings.
+A dashboard reading "0 public databases" is insufficient if inventory omits a cloud account or region. **Coverage/freshness** must be presented alongside finding counts.
 
-## 22. Những sai lầm thường gặp
+## 22. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why dangerous | Improvement |
 | --- | --- | --- |
-| Chỉ xem sơ đồ mạng | Không biết effective state | Readback runtime + test |
-| Có tệp NetworkPolicy nên cho rằng đã chặn | CNI có thể không enforcement | Xác minh CNI và negative tests |
-| Dùng allow-all SG vì “đây là private subnet” | Route/NAT/peering có thể thay đổi | Least privilege và scoped source/destination |
-| Chỉ kiểm tra ingress | Outbound có thể dẫn tới exfiltration/SSRF | Egress baseline và verification |
-| Mở `0.0.0.0/0` rồi quên `::/0` | Dual-stack không đồng nhất | IPv4/IPv6 review |
-| Copy policy giữa namespace mà không kiểm labels | Selector có thể rộng/hẹp sai | Validate selectors, pod selection |
-| Mở DNS cho mọi đích để sửa lỗi | Mất kiểm soát resolver/destination | Thiết kế resolver được duyệt |
-| Coi private endpoint đã có auth | Network path không là resource authorization | Workload identity + IAM + authz |
-| Chỉ test denied connection | Service down cũng làm test thất bại | Positive control cùng thời điểm |
-| Chỉ test allowed connection | Không chứng minh đường cấm bị chặn | Negative test có giới hạn |
-| Chỉ kiểm tra IPv4 | IPv6 có thể mở đường khác | Dual-stack evidence |
-| Không xét route, proxy, NAT | SG đúng nhưng datapath khác dự kiến | Effective path review |
-| Không kiểm đường direct origin | Gateway/WAF có thể bị bypass | Origin restrictions và exposure checks |
-| Tin TLS gateway là mọi hop đã mã hóa | Backend có thể dùng plaintext | Hop-by-hop TLS requirements |
-| Tin mTLS tự sửa lỗi IDOR | Service identity ≠ quyền dữ liệu | Authorization tests bổ sung |
-| Terraform plan xanh là đã an toàn | Effective state có drift/override | Runtime readback và tests |
-| Tự động sửa drift không xem impact | Có thể cắt đường incident/business cần thiết | Review và safe rollout |
-| Tắt logging để giảm chi phí không có review | Mất khả năng điều tra | Monitoring policy và retention |
-| Không quản lý temporary rules | Debug exception tồn tại lâu dài | Owner, expiry, alert |
-| Đóng finding ngay khi sửa YAML | Policy có thể chưa áp hoặc chưa test | Verify deployment và effective behavior |
+| Reading only network diagrams | Unknown effective state | Runtime readbacks + tests |
+| Assuming NetworkPolicy YAML blocks traffic | CNI might not enforce | Verify CNI and negative tests |
+| Using allow-all SGs because "it's a private subnet" | Routes/NAT/peering can change | Least privilege and scoped source/destination |
+| Checking only ingress | Outbound enables exfiltration/SSRF | Egress baseline and verification |
+| Opening `0.0.0.0/0` and forgetting `::/0` | Dual-stack inconsistency | IPv4/IPv6 review |
+| Copying policies across namespaces without checking labels | Selectors may be too broad or narrow | Validate selectors and pod selection |
+| Opening DNS to all targets to fix errors | Loses resolver/destination control | Design approved resolvers |
+| Treating private endpoints as having auth | Network path is not resource authorization | Workload identity + IAM + authz |
+| Testing only denied connections | Service down also fails the test | Concurrent positive controls |
+| Testing only allowed connections | Does not prove forbidden paths blocked | Bounded negative tests |
+| Checking only IPv4 | IPv6 may open another path | Dual-stack evidence |
+| Ignoring routes, proxies, NAT | SG looks right, yet datapath differs | Effective path review |
+| Missing direct origin paths | Gateway/WAF can be bypassed | Origin restrictions and exposure checks |
+| Assuming gateway TLS encrypts every hop | Backend may use plaintext | Hop-by-hop TLS requirements |
+| Thinking mTLS fixes IDOR | Service identity ≠ data rights | Additional authorization tests |
+| Green Terraform plan means secure | Effective state has drift/overrides | Runtime readbacks and tests |
+| Auto-fixing drift without impact review | Can sever needed incident/business paths | Review and safe rollout |
+| Disabling logging to cut costs without review | Loses investigative capability | Monitoring policy and retention |
+| Unmanaged temporary rules | Debug exceptions persist indefinitely | Owners, expiry, alerts |
+| Closing findings upon editing YAML | Policy might be unapplied or untested | Verify deployment and effective behavior |
 
-## 23. Checklist đánh giá cấu hình network
+## 23. Network configuration assessment checklist
 
-- [ ] Đã xác định security objectives, threat scenarios và trust boundaries.
-- [ ] Có asset/network inventory đúng cloud account, region, cluster và environment.
-- [ ] Có connectivity matrix gồm source, destination, direction, protocol, port, owner, justification.
-- [ ] Đã tách intended, declared, effective và observed state.
-- [ ] Internet ingress chỉ mở endpoint được phép; origin/backend không có bypass không mong muốn.
-- [ ] DB, secrets, management/control plane không có exposure ngoài thiết kế.
-- [ ] SG/firewall/ACL áp least privilege; hiểu stateful/stateless semantics theo nền tảng.
-- [ ] Routes, NAT, peering, VPN, transit và proxy được đánh giá cùng security rules.
-- [ ] Egress được quản lý, gồm DNS, external destinations, private endpoints và metadata.
-- [ ] DNS, hostname, resolver và các alias công khai/nội bộ được kiểm tra.
-- [ ] TLS/mTLS/certificate validation đạt yêu cầu trên các hop cần bảo vệ.
-- [ ] IPv4/IPv6 và đường secondary endpoints được xét theo phạm vi thật.
-- [ ] Kubernetes NetworkPolicy selectors đúng; CNI enforcement được xác minh.
-- [ ] Ingress và egress isolation được kiểm tra theo từng direction.
-- [ ] Có positive controls cho các luồng nghiệp vụ phải chạy.
-- [ ] Có negative tests cho các đường nguy hiểm phải bị chặn.
-- [ ] Kết quả test chỉ được dùng khi có xác minh source/destination và service readiness.
-- [ ] Policy-as-code/IaC checks có version, review và điều kiện fail-safe.
-- [ ] Effective config readback gắn timestamp, resource IDs và release/config version.
-- [ ] Test không tạo tải hoặc tác động ngoài quyền đã phê duyệt.
-- [ ] Flow logs/audit/change events được bảo vệ và dùng đúng phạm vi.
-- [ ] Drift detection có owner, escalation và quy trình sửa có kiểm soát.
-- [ ] Temporary rule/exception có ngày hết hạn, rủi ro còn lại và kế hoạch thu hồi.
-- [ ] Không dùng network isolation thay cho application/tenant authorization.
-- [ ] Findings có owner, priority, remediation và retest.
-- [ ] Evidence hỗ trợ đúng claim, công khai unknowns và exclusions.
-- [ ] Release gate phân biệt PASS, BLOCK, INCOMPLETE và approved conditional.
-- [ ] Có post-deploy verification và đánh giá lại khi kiến trúc/network thay đổi.
+- [ ] Security objectives, threat scenarios, and trust boundaries defined.
+- [ ] Asset/network inventory accurate across cloud accounts, regions, clusters, and environments.
+- [ ] Connectivity matrix covers source, destination, direction, protocol, port, owner, and justification.
+- [ ] Intended, declared, effective, and observed states distinguished.
+- [ ] Internet ingress opens only approved endpoints; origin/backend has no unintended bypasses.
+- [ ] DBs, secrets, and management/control planes have no unintended exposure.
+- [ ] SGs/firewalls/ACLs enforce least privilege; platform stateful/stateless semantics understood.
+- [ ] Routes, NAT, peering, VPN, transit, and proxies evaluated alongside security rules.
+- [ ] Egress governed, including DNS, external destinations, private endpoints, and metadata.
+- [ ] DNS, hostnames, resolvers, and public/internal aliases checked.
+- [ ] TLS/mTLS/certificate validation meets requirements on protected hops.
+- [ ] IPv4/IPv6 and secondary endpoints evaluated per real scope.
+- [ ] Kubernetes NetworkPolicy selectors accurate; CNI enforcement verified.
+- [ ] Ingress and egress isolation verified per direction.
+- [ ] Positive controls exist for required business flows.
+- [ ] Negative tests exist for dangerous paths that must be blocked.
+- [ ] Test results used only after verifying source/destination and service readiness.
+- [ ] Policy-as-code/IaC checks versioned, reviewed, with fail-safe conditions.
+- [ ] Effective config readbacks carry timestamps, resource IDs, and release/config versions.
+- [ ] Tests stay within authorized load and impact limits.
+- [ ] Flow logs/audit/change events protected and properly scoped.
+- [ ] Drift detection has owners, escalation, and controlled remediation workflows.
+- [ ] Temporary rules/exceptions carry expiration dates, residual risks, and revocation plans.
+- [ ] Network isolation never substituted for application/tenant authorization.
+- [ ] Findings have owners, priorities, remediation, and retests.
+- [ ] Evidence supports claims accurately, disclosing unknowns and exclusions.
+- [ ] Release gates distinguish PASS, BLOCK, INCOMPLETE, and approved conditional.
+- [ ] Post-deploy verification and re-evaluation on architecture/network changes established.
 
-## 24. Câu hỏi tình huống và lời giải
+## 24. Scenario questions and answers
 
-### Tình huống A: NetworkPolicy đã tạo nhưng pod vẫn truy cập được
+### Scenario A: NetworkPolicy created yet pods still communicate
 
-Namespace đã có `default-deny-all`; hai pod ngoài flow matrix vẫn kết nối được. Có thể giải thích bằng “Kubernetes bị lỗi” không?
+A namespace has `default-deny-all`; two pods outside the flow matrix still connect. Can we blame a "Kubernetes bug"?
 
-**Chưa đủ cơ sở.** Cần kiểm tra CNI có enforcement, policy có chọn đúng pod/direction không, có policy khác mở luồng, traffic từ host/node, đường NAT/service và testcase có phù hợp datapath không. Policy object tồn tại không chứng minh deny có hiệu lực.
+**Insufficient basis.** Check whether the CNI enforces policies, whether policies select the right pods/directions, whether another policy permits the flow, host/node traffic, NAT/service paths, and whether test cases reflect the datapath. Policy object existence does not prove deny enforcement.
 
-### Tình huống B: Không có public IP nên chắc chắn DB không lộ
+### Scenario B: No public IP guarantees DB is unexposed
 
-Database không có public IP nhưng security group cho phép 5432 từ dải quá rộng, VPC có peering với mạng khác. Có thể coi an toàn không?
+A database lacks a public IP, yet its security group allows 5432 from an overly broad range and the VPC peers with another network. Can it be considered secure?
 
-**Không tự động.** Không có public IP là một điều kiện giảm exposure, nhưng peering/private connectivity có thể đưa traffic từ vùng khác đến. Cần giới hạn nguồn theo baseline và kiểm tra route, SG attachment, authentication và allowed/denied paths.
+**Not automatically.** Lacking a public IP reduces exposure, yet peering/private connectivity can carry traffic from other zones. Restrict sources per baseline and check routes, SG attachments, authentication, and allowed/denied paths.
 
-### Tình huống C: Denied test thất bại vì service không chạy
+### Scenario C: Denied test fails because service is stopped
 
-Tester thử truy cập DB từ pod không được phép và bị timeout; DB đang dừng bảo trì. Có thể đánh dấu policy chặn đúng không?
+A tester attempts to reach the DB from an unauthorized pod and gets a timeout; the DB is down for maintenance. Can the policy be marked as blocking properly?
 
-**Không.** Không có positive control khi DB hoạt động nên không phân biệt được policy deny với service unavailable. Phải chạy lại trong môi trường và thời điểm phù hợp, hoặc có bằng chứng bổ sung đủ hỗ trợ kết luận theo phương pháp đánh giá.
+**No.** Without a positive control while the DB is running, policy denial cannot be distinguished from service unavailability. Re-run in an appropriate environment and window, or gather sufficient supplementary evidence per the evaluation methodology.
 
-### Tình huống D: Ingress đã an toàn nhưng egress không giới hạn
+### Scenario D: Ingress secured yet egress unrestricted
 
-Ứng dụng không có public IP và chỉ nhận request qua gateway, nhưng export worker có thể gọi mọi IP bên ngoài qua NAT. Có đạt least privilege network không?
+An application has no public IP and receives requests only via the gateway, yet its export worker can call any external IP via NAT. Does this meet network least privilege?
 
-**Chưa.** Egress là boundary riêng. Cần xác định điểm đến thực sự cần, proxy/private endpoint/destination controls và kiểm tra negative test phù hợp. Đường ingress an toàn không chứng minh outbound đã được hạn chế.
+**Not yet.** Egress is a distinct boundary. Identify genuinely needed destinations, apply proxy/private endpoint/destination controls, and run appropriate negative tests. Secure ingress does not prove restricted outbound paths.
 
-### Tình huống E: HTTPS tại gateway, HTTP tới backend
+### Scenario E: HTTPS at gateway, HTTP to backend
 
-Tất cả client đều dùng HTTPS, nhưng gateway nói chuyện với API qua HTTP. Có phải lúc nào cũng sai?
+All clients use HTTPS, while the gateway talks to the API over HTTP. Is this always wrong?
 
-**Phụ thuộc yêu cầu và threat model.** Nếu chính sách yêu cầu encryption từng hop, cấu hình hiện tại không đạt. Nếu thiết kế cho phép một trust boundary được kiểm soát, cần bằng chứng về bảo vệ đoạn nội bộ và lý do chấp nhận. Không tuyên bố “end-to-end TLS” khi thực tế chỉ terminate ở gateway.
+**Depends on requirements and threat model.** If policy mandates hop-by-hop encryption, the setup fails. If design permits a controlled trust boundary, provide evidence of internal segment protection and acceptance rationale. Never claim "end-to-end TLS" when terminating at the gateway.
 
-### Tình huống F: IPv4 chặn, IPv6 mở
+### Scenario F: IPv4 blocked, IPv6 open
 
-Cloud rule IPv4 chỉ cho phép VPN vào admin endpoint, còn IPv6 rule cho phép `::/0`. Một đợt scan chỉ dùng IPv4 báo pass. Có thể dùng kết quả đó để kết luận admin endpoint không công khai không?
+An IPv4 cloud rule permits only VPN into an admin endpoint, while an IPv6 rule allows `::/0`. An IPv4-only scan reports pass. Can that result prove the admin endpoint is non-public?
 
-**Không.** Claim bao phủ dual-stack cần kiểm tra IPv6 policy, listener, route và DNS AAAA; IPv4 scan không kiểm tra đường IPv6.
+**No.** Dual-stack claims require inspecting IPv6 policies, listeners, routes, and DNS AAAA records; IPv4 scans do not test IPv6 paths.
 
-### Tình huống G: Terraform plan không có thay đổi
+### Scenario G: Terraform plan shows no changes
 
-IaC kiểm tra cho thấy no-op, nhưng security group bị sửa thủ công trên cloud console. Có nên chấp nhận kết quả assurance từ IaC?
+IaC checks show no-op, yet a security group was manually edited in the cloud console. Should assurance rely on the IaC result?
 
-**Không chỉ dựa vào plan.** Cần đối chiếu effective rules, cloud audit logs và drift. Sau khi xác nhận, sửa theo quy trình, kiểm chứng lại và điều tra vì sao thay đổi thủ công không được phát hiện sớm.
+**Never rely on plan alone.** Reconcile effective rules, cloud audit logs, and drift. After confirming, fix through the workflow, re-verify, and investigate why manual edits were not caught earlier.
 
-### Tình huống H: API và worker cùng private namespace
+### Scenario H: API and worker share a private namespace
 
-Hai workload cùng namespace, nhưng worker có thể đọc dữ liệu tenant khác qua API nội bộ. Đưa chúng vào hai namespace và thêm NetworkPolicy có giải quyết triệt để không?
+Both workloads share a namespace, and the worker can read another tenant's data via an internal API. Separating them into two namespaces with a NetworkPolicy completely solves the issue—true?
 
-**Không.** Phân vùng mạng có thể giảm đường tiếp cận, nhưng lỗ hổng về quyền dữ liệu phải được xử lý bằng principal/workload authorization và tenant/object checks. Cần integration/negative regression test cho hành vi trái quyền.
+**No.** Network segmentation can reduce reachability, yet data-privilege flaws must be fixed via principal/workload authorization and tenant/object checks. Add integration/negative regression tests for unauthorized actions.
 
-### Tình huống I: Egress allowlist IP gây outage
+### Scenario I: IP-based egress allowlist causes an outage
 
-Một SaaS provider dùng nhiều IP động, nhóm pin một IP rồi dịch vụ ngừng hoạt động khi IP đổi. Có nên mở outbound mọi địa chỉ để hệ thống chạy lại?
+A SaaS provider uses dynamic IPs; the team pinned one IP, and the service broke when the IP changed. Should they open outbound to all addresses to restore service?
 
-**Không mặc định.** Cần đánh giá giải pháp DNS-aware egress proxy, private endpoint hoặc kiểm soát theo identity khi nền tảng hỗ trợ, với logging và exceptions có hạn. Mở all-egress đánh đổi bảo mật lớn và có thể trái baseline.
+**Not by default.** Evaluate a DNS-aware egress proxy, private endpoint, or identity-based control where supported, with logging and time-bound exceptions. Opening all-egress trades away major security and may violate the baseline.
 
-### Tình huống J: Tạo namespace mới và quên default deny
+### Scenario J: New namespace created without default deny
 
-Một preview namespace được tạo tự động cho PR, không có NetworkPolicy. Team cho rằng chỉ tồn tại vài giờ nên không cần kiểm soát. Nhận định đúng không?
+A preview namespace is auto-created for a PR without a NetworkPolicy. The team argues it lives only a few hours so no control is needed. Is that valid?
 
-**Không.** Namespace tạm thời có thể xử lý source code, token CI hoặc dữ liệu thử. Cần baseline/admission/provisioning rules để bảo vệ tài nguyên ngay khi tạo, với chính sách phù hợp môi trường.
+**No.** Temporary namespaces may process source code, CI tokens, or test data. Apply baseline/admission/provisioning rules to protect resources upon creation with environment-appropriate policies.
 
-### Tình huống K: Security group đúng nhưng origin public
+### Scenario K: Security group clean yet public origin exposed
 
-WAF đã chặn một loại request, nhưng host backend có địa chỉ công khai và nhận traffic trực tiếp trên một cổng khác. Có thể kết luận WAF bảo vệ mọi ingress không?
+The WAF blocks a class of requests, yet the backend host has a public IP accepting direct traffic on another port. Can we conclude the WAF protects all ingress?
 
-**Không.** Cần giới hạn direct origin, xem route/SG/ingress listener và xác minh đường đi vòng; WAF chỉ bảo vệ traffic thực sự qua nó.
+**No.** Restrict direct origin access, inspect routes/SGs/ingress listeners, and verify bypass paths; a WAF protects only traffic actually traversing it.
 
-### Tình huống L: Network policy chặn ứng dụng sau triển khai
+### Scenario L: Network policy breaks application post-deploy
 
-Một default deny được áp ngay trên production, API mất DNS và ngừng xử lý job. Có nên xóa policy rồi bỏ hẳn segmentation?
+Applying default deny directly in production breaks API DNS and halts job processing. Should the team delete the policy and abandon segmentation?
 
-**Không nhất thiết.** Cần thực hiện quy trình khôi phục an toàn và xác định luồng DNS/job cần thiết, cập nhật flow matrix, thêm allow rules hẹp, kiểm thử trên môi trường được phép rồi rollout có canary. Policy làm hỏng nghiệp vụ không chứng minh segmentation sai về mục tiêu; nó cho thấy thiết kế/verification chưa đủ.
+**Not necessarily.** Execute safe recovery procedures, identify required DNS/job flows, update the flow matrix, add narrow allow rules, test in an authorized environment, and roll out via canary. A policy breaking business functionality proves insufficient design/verification—not that segmentation itself is misguided.
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Cấu hình network** là lớp security control quyết định những đường kết nối được phép, bị cấm và được bảo vệ giữa người dùng, dịch vụ, dữ liệu và hệ thống quản trị. Trong môi trường cloud/container, network assurance phải vượt qua việc đọc một tệp firewall hay IaC: cần hiểu **trust boundaries, effective routes và resource attachments, ingress/egress, DNS, IPv4/IPv6, TLS/mTLS, workload identity và khả năng thực thi thực tế của NetworkPolicy**.
+**Network configuration** is a security control layer determining which paths are allowed, prohibited, and protected among users, services, data, and management systems. In cloud/container environments, network assurance must go beyond reading a firewall or IaC file: it requires understanding **trust boundaries, effective routes and resource attachments, ingress/egress, DNS, IPv4/IPv6, TLS/mTLS, workload identities, and actual NetworkPolicy enforcement**.
 
-Một chương trình đáng tin duy trì **connectivity baseline**, dùng IaC/policy-as-code có review, kiểm tra **positive và negative paths**, phát hiện drift, quản lý ngoại lệ có thời hạn và liên kết findings với remediation/retest. Kết quả được gắn với đúng tài sản, môi trường, cấu hình và thời điểm; các vùng chưa kiểm tra phải được công khai.
+A trustworthy program maintains a **connectivity baseline**, uses reviewed IaC/policy-as-code, tests **positive and negative paths**, detects drift, governs time-bound exceptions, and links findings to remediation/retesting. Results are bound to exact assets, environments, configurations, and timestamps, with untested areas disclosed openly.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải “có nhiều firewall rule” mà là **chứng minh các luồng cần thiết hoạt động, các luồng không được phép bị hạn chế đúng, những control bảo vệ mạng có hiệu lực và những quyết định rủi ro đều có bằng chứng kiểm tra được**.
+In **SECURITY_SECURITY_ASSURANCE**, the goal is not "having many firewall rules" but **proving that required flows work, unauthorized flows are properly restricted, network protection controls are effective, and risk decisions rest on verifiable evidence**.
 
-**Một cấu hình network chỉ có giá trị security assurance khi cấu hình mong muốn, cấu hình đang được thực thi và hành vi mạng quan sát được đủ nhất quán để hỗ trợ đúng claim bảo mật trong phạm vi đã xác định.**
+**A network configuration holds security assurance value only when desired configuration, enforced configuration, and observed network behavior align closely enough to support the exact security claim within the defined scope.**

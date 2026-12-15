@@ -1,39 +1,39 @@
-# Batch function: phân quyền an toàn cho chức năng xử lý hàng loạt
+# Batch function: secure authorization for bulk-processing functions
 
-Một nhân viên có quyền duyệt **một** hóa đơn được giao không có nghĩa được phép gửi danh sách một nghìn hóa đơn để duyệt hàng loạt. Tương tự, người có quyền chỉnh sửa tài liệu trong một dự án không được tự sử dụng chức năng **bulk delete** để xóa tài liệu của toàn tenant. Khi ứng dụng cung cấp batch API, import/export, mass update, job nền hay nhiều mutation trong một request, **phạm vi tác động của một lần gọi tăng lên**, và lỗi phân quyền có thể ảnh hưởng nhiều đối tượng cùng lúc.
+An employee authorized to approve **one** assigned invoice is not thereby permitted to submit a list of a thousand invoices for bulk approval. Likewise, someone allowed to edit documents in a project must not automatically use a **bulk delete** function to wipe documents across an entire tenant. When an application offers batch APIs, imports/exports, mass updates, background jobs, or multiple mutations in one request, **the blast radius of a single call grows**, and an authorization flaw can affect many objects at once.
 
-**Batch function** trong authorization là chức năng thực hiện hoặc yêu cầu thực hiện **nhiều thao tác liên quan trong một request, giao dịch hoặc tác vụ nền**. Nó có thể nhận một tập ID, một bộ lọc, một danh sách lệnh hoặc một job chạy bất đồng bộ. Bảo vệ batch function đòi hỏi đồng thời:
+A **batch function** in authorization is a function that performs or requests **multiple related operations in a single request, transaction, or background task**. It may accept a set of IDs, a filter, a list of commands, or an asynchronous job. Securing batch functions requires simultaneously:
 
-1. Kiểm tra **subject có được gọi loại chức năng hàng loạt này không** (*function-level authorization*).
-2. Kiểm tra **từng đối tượng, hành động và ranh giới dữ liệu thực sự bị tác động** (*object-level/attribute-level authorization*).
-3. Thực thi đúng hợp đồng **all-or-nothing, partial success, retry, idempotency và audit**; không để một item bị từ chối vẫn bị xử lý.
+1. Checking whether **the subject may invoke this batch function** (*function-level authorization*).
+2. Checking **each affected object, action, and data boundary** (*object-level/attribute-level authorization*).
+3. Enforcing the exact **all-or-nothing, partial-success, retry, idempotency, and audit** contract—never letting a denied item still be processed.
 
-Bài thuộc chương **Function-level** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung liên hệ đến mô hình **subject – action – resource – context**, RBAC, ABAC, tenant, server-side enforcement, policy management và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Function-level** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It connects to the **subject – action – resource – context** model, RBAC, ABAC, tenant isolation, server-side enforcement, policy management, and access-vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa batch function và phân biệt nó với chức năng xử lý một đối tượng.
-2. Phân biệt **BFLA** (Broken Function Level Authorization) với **BOLA** (Broken Object Level Authorization) trong thao tác hàng loạt.
-3. Thiết kế permission riêng cho **batch invocation** và permission trên **từng item/action/resource** khi nghiệp vụ yêu cầu.
-4. Xác định scope tenant, project, owner, status, giới hạn số lượng và các thuộc tính ABAC cần thiết.
-5. Chọn **atomic all-or-nothing** hoặc **partial success** có hợp đồng rõ, không để dữ liệu bị sửa trái phép.
-6. Xây dựng API batch an toàn bằng TypeScript và truy vấn SQL có điều kiện, xử lý TOCTOU và idempotency.
-7. Bảo vệ queue/job, worker, GraphQL batching, import/export và các tài nguyên dẫn xuất.
-8. Giải thích hành vi fail closed khi thiếu Permit, PDP/PIP unavailable hoặc role/cache lỗi thời.
-9. Thiết kế audit, giới hạn tài nguyên và bộ kiểm thử gồm các ca quyền chức năng, quyền đối tượng và lỗi đồng thời.
+1. Define batch functions and distinguish them from single-object functions.
+2. Distinguish **BFLA** (Broken Function Level Authorization) from **BOLA** (Broken Object Level Authorization) in bulk operations.
+3. Design separate permissions for **batch invocation** and for **each item/action/resource** when required by business rules.
+4. Determine required tenant, project, owner, status, quantity limits, and ABAC attributes.
+5. Choose **atomic all-or-nothing** or **partial success** with an explicit contract so unauthorized data is never modified.
+6. Build secure batch APIs in TypeScript and conditional SQL queries handling TOCTOU and idempotency.
+7. Protect queues/jobs, workers, GraphQL batching, imports/exports, and derived resources.
+8. Explain fail-closed behavior when lacking a Permit, when PDP/PIP is unavailable, or when roles/caches are stale.
+9. Design auditing, resource limits, and a test suite covering function-level, object-level, and concurrency flaws.
 
-## 2. Batch function là gì?
+## 2. What is a batch function?
 
-Một **single-object function** thường xử lý một resource, ví dụ:
+A **single-object function** typically operates on one resource, for example:
 
 ~~~http
 POST /api/invoices/I-101/approve HTTP/1.1
 Authorization: Bearer <TEST_TOKEN>
 ~~~
 
-Một **batch function** xử lý tập resource:
+A **batch function** operates on a set of resources:
 
 ~~~http
 POST /api/invoices/batch-approve HTTP/1.1
@@ -45,246 +45,246 @@ Content-Type: application/json
 }
 ~~~
 
-Cả hai đều liên quan đến hành động **invoice:approve**, nhưng batch có thêm câu hỏi: người này có được sử dụng chức năng duyệt nhiều hóa đơn không, số lượng tối đa là bao nhiêu, có cùng tenant không, có hóa đơn nào do chính họ tạo không, khi một mục bị cấm thì cả request phải xử lý ra sao?
+Both involve **invoice:approve**, yet batching adds questions: is this user permitted to invoke multi-invoice approval, what is the maximum count, do they share the same tenant, did the caller create any of them, and if one item is forbidden, how must the entire request behave?
 
-Batch function không chỉ có endpoint chứa chữ **batch** hoặc **bulk**. Nó có thể là:
+Batch functions are not limited to endpoints containing **batch** or **bulk**. They can be:
 
-| Loại chức năng | Ví dụ | Tài nguyên chịu tác động |
+| Function type | Example | Affected resources |
 |---|---|---|
-| Batch theo danh sách ID | Duyệt 100 hóa đơn | Từng Invoice |
-| Bulk theo filter | Đổi trạng thái mọi task của project P-10 | TaskCollection và từng Task |
-| Import | Import 500 thành viên với role mới | TenantMembership và RoleAssignment |
-| Export | Xuất CSV của nhiều khách hàng | DataCollection, ExportJob, File |
-| Batch GraphQL | Gửi nhiều mutation trong một request | Các object do từng mutation nhắm đến |
-| Async job | Yêu cầu worker xử lý nhiều invoice | Job, từng Invoice và dữ liệu dẫn xuất |
-| Cleanup/admin | Xóa hàng loạt tài liệu cũ | DocumentCollection và từng Document |
-| Bulk API nội bộ | Đồng bộ thông tin của nhiều account | Account/Principal và thuộc tính của chúng |
+| Batch by ID list | Approve 100 invoices | Each Invoice |
+| Bulk by filter | Update status of all tasks in project P-10 | TaskCollection and each Task |
+| Import | Import 500 members with new roles | TenantMembership and RoleAssignment |
+| Export | Export CSV of multiple customers | DataCollection, ExportJob, File |
+| Batch GraphQL | Send multiple mutations in one request | Objects targeted by each mutation |
+| Async job | Request worker to process multiple invoices | Job, each Invoice, and derived data |
+| Cleanup/admin | Bulk-delete old documents | DocumentCollection and each Document |
+| Internal bulk API | Sync attributes of multiple accounts | Accounts/Principals and their properties |
 
-Batch làm tăng hiệu suất, giảm số lần gọi mạng và hỗ trợ workflow. Nhưng batch **không được làm giảm số kiểm tra quyền cần thiết**.
+Batching boosts throughput, cuts network round trips, and supports workflows. Yet batching **must never reduce the required permission checks**.
 
-### 2.1. Batch không tự cho phép gộp mọi item vào một quyết định
+### 2.1. Batching does not allow collapsing all items into one decision
 
-Một request có ba ID không phải một resource đồng nhất nếu ba ID thuộc các tenant, owner, project hoặc trạng thái khác nhau. Có thể có một quyết định trên **collection** để cho phép gọi chức năng, nhưng còn cần kiểm tra khả năng thực thi **trên từng item** hoặc bằng một predicate dữ liệu tương đương đã được kiểm duyệt.
+A request with three IDs is not a uniform resource if those three IDs differ in tenant, owner, project, or status. There may be a decision on the **collection** to permit invoking the function, while still requiring execution checks **on each item** or an audited, equivalent data predicate.
 
-### 2.2. Một request nhiều lệnh khác một lệnh trên nhiều đối tượng
+### 2.2. One request with many commands differs from one command on many objects
 
-Hai mô hình cần phân biệt:
+Distinguish two models:
 
-- **Homogeneous batch:** Một action áp dụng cho nhiều resource, như approve 100 invoice.
-- **Heterogeneous batch:** Nhiều action khác nhau trong một request, như read D-101, update D-102 và delete D-103.
+- **Homogeneous batch:** One action applied to multiple resources, like approving 100 invoices.
+- **Heterogeneous batch:** Multiple distinct actions in one request, such as reading D-101, updating D-102, and deleting D-103.
 
-Với homogeneous batch, server có thể cố định action từ endpoint. Với heterogeneous batch, **từng operation cần policy và allowlist riêng**, không thể chỉ kiểm tra permission **batch:execute** rồi chấp nhận action tùy ý do client gửi.
+For homogeneous batches, the server can fix the action from the endpoint. For heterogeneous batches, **each operation requires its own policy and allowlist**—never check only a generic **batch:execute** permission and accept arbitrary client-supplied actions.
 
-## 3. BFLA và BOLA trong batch function
+## 3. BFLA and BOLA in batch functions
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi người gọi được sử dụng một chức năng mà họ không có thẩm quyền, ví dụ Viewer gọi endpoint dành riêng cho Admin để xóa hàng loạt tài liệu.
+**Broken Function Level Authorization (BFLA)** occurs when a caller can use a function they lack authority for—for instance, a Viewer invoking an Admin-only endpoint to bulk-delete documents.
 
-**Broken Object Level Authorization (BOLA)** xảy ra khi caller có thể được phép dùng chức năng nhưng xử lý **object không thuộc quyền**, ví dụ Approver hợp lệ duyệt một invoice của tenant khác bằng cách thêm ID vào batch.
+**Broken Object Level Authorization (BOLA)** occurs when a caller may use the function yet acts on **objects outside their authority**—for instance, a legitimate Approver approving another tenant's invoice by adding its ID to a batch.
 
-| Lỗi | Câu hỏi bị bỏ qua | Ví dụ |
+| Flaw | Omitted question | Example |
 |---|---|---|
-| **BFLA** | Caller có được chạy chức năng batch này không? | Viewer gọi POST /admin/bulk-delete |
-| **BOLA** | Caller có được tác động item này không? | Editor T-ALPHA cập nhật Task T-BETA |
-| **Property-level authorization** | Caller có được đọc/sửa thuộc tính này không? | Import thay trường role=GlobalAdmin trái phép |
-| **Tenant boundary** | Quyền đã gán áp dụng tenant/project nào? | TenantAdmin A xóa membership tenant B |
-| **Workflow/SoD** | Item có đáp ứng quy tắc nghiệp vụ? | Approver tự duyệt invoice do chính mình tạo |
-| **TOCTOU** | Điều kiện còn đúng lúc thực thi không? | Invoice chuyển paid sau lúc kiểm tra pending |
+| **BFLA** | May the caller run this batch function? | Viewer calls POST /admin/bulk-delete |
+| **BOLA** | May the caller act on this item? | Editor in T-ALPHA updates a T-BETA Task |
+| **Property-level authorization** | May the caller read/edit this property? | Import sets `role=GlobalAdmin` unlawfully |
+| **Tenant boundary** | Which tenant/project do the grants apply to? | TenantAdmin A removes tenant B memberships |
+| **Workflow/SoD** | Does the item satisfy business rules? | Approver self-approves an invoice they created |
+| **TOCTOU** | Do conditions still hold at execution time? | Invoice becomes paid after pending check |
 
-Một API batch có thể mắc **nhiều lỗi cùng lúc**. Sửa BFLA bằng cách thêm kiểm tra role không giải quyết BOLA nếu handler vẫn dùng tất cả object ID từ request mà không lọc scope.
+A single batch API can have **multiple flaws simultaneously**. Fixing BFLA by adding a role check does not solve BOLA if the handler still processes all request object IDs without scope filtering.
 
-### 3.1. Không coi single endpoint an toàn thì batch endpoint cũng an toàn
+### 3.1. A safe single endpoint does not make the batch endpoint safe
 
-Một API **POST /invoices/:id/approve** đã có PEP không có nghĩa **POST /invoices/batch-approve** được bảo vệ tự động. Batch endpoint có thể dùng repository hoặc service khác, bỏ qua policy evaluator của single endpoint, hoặc chạy qua worker có credential rộng hơn.
+Having a PEP on **POST /invoices/:id/approve** does not automatically protect **POST /invoices/batch-approve**. The batch endpoint might call a different repository or service, bypass the single-endpoint policy evaluator, or execute via a worker holding broader credentials.
 
-Cần kiểm thử cả hai đường, và nếu hợp đồng authorization giống nhau cho từng item, nên **tái sử dụng cùng policy/action ở tầng domain** thay vì sao chép điều kiện role rời rạc trong từng controller.
+Test both paths, and when per-item authorization contracts match, **reuse the same domain-layer policy/action** rather than duplicating scattered role checks across controllers.
 
-## 4. Mô hình subject – action – resource – context cho batch
+## 4. Subject – action – resource – context model for batches
 
-Ví dụ U-17 gọi chức năng duyệt ba invoice:
+Example of U-17 calling the function to approve three invoices:
 
-| Thành phần | Thuộc tính cần xét | Giá trị minh họa |
+| Component | Attributes to evaluate | Illustrative values |
 |---|---|---|
-| **Subject** | Identity, trạng thái, role assignments, tenant memberships | U-17, enabled, Approver ở T-ALPHA |
-| **Batch action** | Loại chức năng được gọi | invoice:approve:batch |
-| **Item action** | Thao tác áp dụng trên mỗi item | invoice:approve |
-| **Collection resource** | Scope yêu cầu, số phần tử, loại resource | InvoiceCollection thuộc T-ALPHA, 3 IDs |
-| **Item resource** | ID, tenant, owner/creator, trạng thái, version | I-101, T-ALPHA, pending, v7 |
-| **Context** | Active tenant đã xác minh, thời điểm, policyVersion, hạn mức | T-ALPHA, production, max 100 |
-| **Decision** | Permit/Deny/Indeterminate | Kết quả batch và từng item |
-| **Enforcement** | Số item đã sửa, giao dịch, response, audit | 0 hoặc 3 tùy atomic policy |
+| **Subject** | Identity, status, role assignments, tenant memberships | U-17, enabled, Approver in T-ALPHA |
+| **Batch action** | Function category invoked | invoice:approve:batch |
+| **Item action** | Operation applied per item | invoice:approve |
+| **Collection resource** | Request scope, element count, resource kind | InvoiceCollection in T-ALPHA, 3 IDs |
+| **Item resource** | ID, tenant, owner/creator, status, version | I-101, T-ALPHA, pending, v7 |
+| **Context** | Verified active tenant, timestamp, policyVersion, quota | T-ALPHA, production, max 100 |
+| **Decision** | Permit/Deny/Indeterminate | Batch outcome and per-item outcomes |
+| **Enforcement** | Items modified, transaction, response, audit | 0 or 3 depending on atomic policy |
 
-Hai câu hỏi cần được giữ độc lập:
+Keep two questions independent:
 
-> **Có được gọi chức năng batch không?** — Kiểm tra quyền ở cấp function/collection.
+> **May the caller invoke the batch function?** — Checks permission at the function/collection level.
 
-> **Có được thực hiện hành động này trên mỗi item không?** — Kiểm tra quyền theo object, state, tenant và context.
+> **May the caller perform this action on each item?** — Checks permission by object, state, tenant, and context.
 
-Một số sản phẩm chỉ dùng permission **invoice:approve** và cho phép gọi cả single lẫn batch, nếu quyền batch không tạo rủi ro chức năng bổ sung. Nhưng quyết định ấy phải **được thiết kế có chủ đích**; không tự suy ra “có quyền trên một item thì có quyền xử lý mọi item” hoặc “có quyền batch thì bỏ qua từng item”.
+Some products use only **invoice:approve** for both single and batch calls if batching adds no extra functional risk. Even so, that choice must be **deliberately designed**; never infer "permission on one item means permission on all items" or "batch permission skips per-item checks."
 
-## 5. Thiết kế permission ở cấp chức năng
+## 5. Designing permissions at the function level
 
-Một danh mục permission có thể gồm:
+A permission catalog might include:
 
-| Permission | Ý nghĩa | Ranh giới |
+| Permission | Meaning | Boundary |
 |---|---|---|
-| **invoice:read** | Đọc invoice cụ thể | Object + tenant + field |
-| **invoice:approve** | Duyệt một invoice đủ điều kiện | Item-level policy |
-| **invoice:approve:batch** | Gửi/thi hành yêu cầu duyệt nhiều invoice | Function-level scope + hạn mức |
-| **invoice:export** | Xuất dữ liệu invoice | Collection + từng item/field |
-| **member:import:tenant** | Nhập thành viên hàng loạt | Tenant membership + target role |
-| **document:delete:batch** | Xóa nhiều document | Function-level + từng document |
-| **job:submit** | Tạo một job được phép | Loại job và scope cụ thể |
-| **job:read / job:download** | Theo dõi/tải kết quả job | Owner, tenant, output sensitivity |
+| **invoice:read** | Read a specific invoice | Object + tenant + fields |
+| **invoice:approve** | Approve one eligible invoice | Item-level policy |
+| **invoice:approve:batch** | Submit/execute a multi-invoice approval request | Function-level scope + limits |
+| **invoice:export** | Export invoice data | Collection + each item/field |
+| **member:import:tenant** | Bulk-import members | Tenant membership + target role |
+| **document:delete:batch** | Delete multiple documents | Function-level + each document |
+| **job:submit** | Create an allowed job | Specific job type and scope |
+| **job:read / job:download** | Track/download job results | Owner, tenant, output sensitivity |
 
-Một role **InvoiceApprover** có thể có invoice:approve nhưng không có invoice:approve:batch. Một role **InvoiceBatchOperator** có thêm quyền batch trong **tenant được gán**, nhưng không được bỏ qua quy tắc không tự duyệt hoặc invoice.status.
+An **InvoiceApprover** role might hold `invoice:approve` without holding `invoice:approve:batch`. An **InvoiceBatchOperator** role adds batch rights in the **assigned tenant**, yet cannot bypass no-self-approval or `invoice.status`.
 
-### 5.1. Không dùng permission “batch:execute” vô điều kiện
+### 5.1. Do not use an unconditional "batch:execute" permission
 
-Một permission quá rộng như **batch:execute** có thể vô tình cho caller gửi action **deleteUser**, **grantGlobalAdmin**, **exportAll**, **approveInvoice** tùy ý. Nếu cần một batch orchestration endpoint, phải có **allowlist operation** và kiểm tra từng action trên đúng loại resource, tenant và field.
+An overly broad **batch:execute** permission can inadvertently let callers submit arbitrary `deleteUser`, `grantGlobalAdmin`, `exportAll`, or `approveInvoice` actions. If a unified batch orchestration endpoint is required, enforce an **operation allowlist** and check each action on the exact resource type, tenant, and fields.
 
-### 5.2. Role assignment phải có scope
+### 5.2. Role assignments must be scoped
 
-U-17 có role InvoiceBatchOperator tại **T-ALPHA** không đồng nghĩa họ có thể thao tác trên **T-BETA**. Frontend có thể hiển thị nút **Duyệt hàng loạt** khi ở T-ALPHA, nhưng backend vẫn phải xác minh tenant thực của mỗi invoice.
+U-17 holding `InvoiceBatchOperator` in **T-ALPHA** does not allow operating in **T-BETA**. The frontend may display the **Bulk approve** button when viewing T-ALPHA, yet the backend must still verify the real tenant of every invoice.
 
-### 5.3. Attribute và quan hệ vẫn có hiệu lực
+### 5.3. Attributes and relationships remain in force
 
-Quyền batch có thể chịu các điều kiện:
+Batch permissions may enforce conditions:
 
-- Subject đang active, có tenant membership phù hợp.
-- Số item không vượt giới hạn được phê duyệt.
-- Mọi item thuộc tenant/project trong scope.
-- Mọi item có trạng thái **pending**.
-- Caller không là người tạo invoice.
-- Invoice có amount không vượt ngưỡng duyệt của caller.
-- Không có explicit Deny hoặc policy mới thu hồi quyền.
+- Subject is active with a matching tenant membership.
+- Item count does not exceed the approved limit.
+- Every item belongs to an in-scope tenant/project.
+- Every item has status **pending**.
+- Caller is not the invoice creator.
+- Invoice amount does not exceed the caller's approval limit.
+- No explicit Deny or newer policy revoking permissions applies.
 
-Role cấp chức năng chỉ là một phần của quyết định.
+Function-level roles are only one part of the decision.
 
-## 6. Dữ liệu giả để thực hành
+## 6. Sample dataset for practice
 
-Một SaaS có hai tenant T-ALPHA và T-BETA:
+A SaaS has two tenants, T-ALPHA and T-BETA:
 
 | Invoice | Tenant | Creator | Status | Amount | Version |
 |---|---|---|---|---:|---:|
-| **I-101** | T-ALPHA | U-29 | pending | 2.000 | 7 |
-| **I-102** | T-ALPHA | U-17 | pending | 3.000 | 4 |
+| **I-101** | T-ALPHA | U-29 | pending | 2,000 | 7 |
+| **I-102** | T-ALPHA | U-17 | pending | 3,000 | 4 |
 | **I-103** | T-ALPHA | U-29 | paid | 900 | 8 |
-| **I-104** | T-ALPHA | U-29 | pending | 80.000 | 2 |
-| **I-201** | T-BETA | U-34 | pending | 2.500 | 5 |
+| **I-104** | T-ALPHA | U-29 | pending | 80,000 | 2 |
+| **I-201** | T-BETA | U-34 | pending | 2,500 | 5 |
 
-Principal:
+Principals:
 
-- **U-17:** Approver và BatchOperator trong T-ALPHA, hạn mức duyệt dưới 10.000, không được tự duyệt.
-- **U-29:** Viewer trong T-ALPHA, không có invoice:approve.
-- **U-34:** Approver trong T-BETA.
-- **billing-batch-worker:** Workload xử lý các job batch đã được xác minh; không tự được dùng làm tài khoản duyệt toàn cục.
+- **U-17:** Approver and BatchOperator in T-ALPHA, approval limit under 10,000, no self-approval.
+- **U-29:** Viewer in T-ALPHA, lacks `invoice:approve`.
+- **U-34:** Approver in T-BETA.
+- **billing-batch-worker:** Workload processing verified batch jobs; must not be used as a global approval account.
 
-Ma trận nhanh:
+Quick matrix:
 
-| Request của U-17 | Quyết định item | Lý do |
+| Request from U-17 | Item decision | Reason |
 |---|---|---|
-| Approve I-101 | Permit | Đúng tenant, creator khác, pending, amount hợp lệ |
-| Approve I-102 | Deny | Tự duyệt |
-| Approve I-103 | Deny | Đã paid |
-| Approve I-104 | Deny | Vượt hạn mức |
-| Approve I-201 | Deny | Khác tenant |
-| Gọi batch-approve không có permission batch | Deny cấp function | Không được dùng chức năng, dù I-101 hợp lệ |
+| Approve I-101 | Permit | Matching tenant, distinct creator, pending, valid amount |
+| Approve I-102 | Deny | Self-approval |
+| Approve I-103 | Deny | Already paid |
+| Approve I-104 | Deny | Exceeds limit |
+| Approve I-201 | Deny | Cross-tenant |
+| Calls batch-approve without batch permission | Function-level Deny | Cannot use function, even though I-101 is eligible |
 
-Batch gồm **I-101, I-102** phải xử lý thế nào? Câu trả lời phụ thuộc **atomic all-or-nothing** hay **partial success** và phải được quy định trước, không phát sinh ngẫu nhiên vì cách viết vòng lặp.
+How should a batch of **[I-101, I-102]** be handled? The answer depends on **atomic all-or-nothing** vs. **partial success** and must be specified upfront—never emerge accidentally from how a loop is written.
 
-## 7. Quy tắc: quyết định batch và quyết định từng item
+## 7. Rules: batch decision vs. per-item decisions
 
-Có thể hình dung luồng:
+We can visualize the flow:
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi danh sách IDs hoặc filter"] --> B["PEP xác thực caller và validate request"]
-    B --> C["PDP: quyền gọi batch function"]
-    C --> D{"Permit cho batch?"}
-    D -- "Không / lỗi" --> E["Chặn toàn bộ, không side effect"]
-    D -- "Có" --> F["Resolve scope và danh sách item từ server"]
-    F --> G["Đánh giá từng item bằng cùng policy item"]
-    G --> H{"Chế độ thực thi?"}
-    H -- "Atomic" --> I{"Tất cả item Permit và hợp lệ?"}
-    I -- "Không" --> E
-    I -- "Có" --> J["Transaction: cập nhật tất cả có điều kiện"]
-    H -- "Partial" --> K["Chỉ xử lý từng item có Permit"]
-    J --> L["Audit và kết quả không tiết lộ ngoài scope"]
+    A["Client sends list of IDs or filter"] --> B["PEP authenticates caller and validates request"]
+    B --> C["PDP: permission to invoke batch function"]
+    C --> D{"Permit for batch?"}
+    D -- "No / error" --> E["Block entire batch, zero side effects"]
+    D -- "Yes" --> F["Resolve scope and item list on server"]
+    F --> G["Evaluate each item with the same item policy"]
+    G --> H{"Execution mode?"}
+    H -- "Atomic" --> I{"All items Permit and valid?"}
+    I -- "No" --> E
+    I -- "Yes" --> J["Transaction: conditional update on all"]
+    H -- "Partial" --> K["Process only items with Permit"]
+    J --> L["Audit and non-leaking out-of-scope response"]
     K --> L
 ~~~
 
-**Bất biến bảo mật:** Không được có item nào bị đọc, sửa, xóa hoặc xuất ngoài quyền, kể cả khi yêu cầu chung có ít nhất một item hợp lệ.
+**Security invariant:** No item may ever be read, modified, deleted, or exported outside permissions, even when the overall request contains at least one valid item.
 
-### 7.1. Thứ tự kiểm tra
+### 7.1. Order of checks
 
-Một thứ tự hữu ích:
+A practical sequence:
 
-1. Xác thực caller và xác minh active tenant từ session/assignment.
-2. Kiểm tra syntax, kích thước, action, ID format và idempotency key.
-3. Kiểm tra **batch-level permission**, role scope, quota và context.
-4. Resolve item từ nguồn tin cậy, không dùng owner/tenant do client cung cấp.
-5. Kiểm tra mỗi item với **action tương ứng** và toàn bộ guardrail.
-6. Chọn phương thức thực thi đúng hợp đồng atomic/partial.
-7. Thực thi tại điểm ghi với điều kiện tenant/status/version, bảo vệ thay đổi đồng thời.
-8. Ghi audit và trả response không tiết lộ dữ liệu ngoài scope.
+1. Authenticate caller and verify active tenant from session/assignment.
+2. Validate syntax, size, action, ID format, and idempotency key.
+3. Check **batch-level permission**, role scope, quota, and context.
+4. Resolve items from a trusted source; ignore client-supplied owner/tenant.
+5. Evaluate each item against its **exact action** and all guardrails.
+6. Execute according to the atomic/partial contract.
+7. Guard writes with tenant/status/version conditions against concurrent changes.
+8. Audit and return responses leaking no out-of-scope data.
 
-Với hệ thống có thể tiết lộ sự tồn tại của ID qua lỗi, bước 3 nên thực hiện trước khi trả thông tin chi tiết về item.
+Where errors could disclose ID existence, step 3 should precede returning per-item details.
 
-### 7.2. Cho phép theo collection không có nghĩa mọi item đều được phép
+### 7.2. Collection permission does not grant every action on every item
 
-Một user có permission **document:list** có thể nhìn được tập object đã lọc. Nó không tạo Permit **document:delete** trên từng object của collection. Tương tự, permission **invoice:approve:batch** chỉ cho sử dụng chức năng batch theo phạm vi đã định; mỗi invoice vẫn chịu rule approve riêng.
+A user with **document:list** can see a filtered set of objects. That does not create a **document:delete** Permit for each object in the collection. Similarly, **invoice:approve:batch** only permits using the batch function within defined bounds; each invoice still faces its own approval rules.
 
-## 8. All-or-nothing và partial success
+## 8. All-or-nothing vs. partial success
 
 ### 8.1. Atomic all-or-nothing
 
-**Atomic** nghĩa là toàn bộ item hợp lệ và được phép thì tất cả thành công, nếu không **không item nào được thay đổi**.
+**Atomic** means every item is valid and permitted so all succeed; otherwise **no item is modified**.
 
-Ví dụ U-17 gửi [I-101, I-102]. I-102 bị cấm vì tự duyệt. Với atomic mode, **I-101 cũng không được duyệt**.
+For example, U-17 sends [I-101, I-102]. I-102 is forbidden due to self-approval. In atomic mode, **I-101 is not approved either**.
 
-Ưu điểm:
+Pros:
 
-- Dễ hiểu khi nghiệp vụ yêu cầu trạng thái đồng nhất.
-- Không xảy ra thành công một phần ngoài dự kiến.
-- Thuận tiện để dùng transaction trên cùng một database.
+- Intuitive when business rules require uniform state.
+- Prevents unexpected partial outcomes.
+- Fits naturally with single-database transactions.
 
-Nhược điểm:
+Cons:
 
-- Một item sai làm hỏng cả batch.
-- Với batch quá lớn hoặc nhiều hệ thống, giao dịch có thể tốn tài nguyên hoặc khó thực hiện.
-- Phải xử lý race và rollback thực sự, không chỉ trả status lỗi.
+- One invalid item fails the entire batch.
+- Large batches or cross-system batches can make transactions costly or complex.
+- Requires real rollbacks and race handling, not merely returning an error status.
 
 ### 8.2. Partial success
 
-**Partial success** cho phép xử lý các item có Permit và báo kết quả những item không thể xử lý theo hợp đồng.
+**Partial success** processes permitted items and reports unprocessable items per contract.
 
-Ví dụ U-17 gửi [I-101, I-102]. Hệ thống có thể duyệt **I-101**, từ chối **I-102**; không được để việc thất bại ở I-102 làm backend tự bỏ qua kiểm tra quyền rồi cố xử lý tiếp.
+For example, U-17 sends [I-101, I-102]. The system may approve **I-101** and reject **I-102**; failure on I-102 must never cause the backend to skip permission checks and proceed anyway.
 
-Ưu điểm:
+Pros:
 
-- Hữu ích cho import, xử lý dữ liệu hàng loạt độc lập.
-- Không phải retry toàn bộ khi một item không hợp lệ.
+- Useful for imports and independent bulk processing.
+- Avoids retrying the whole batch when one item is invalid.
 
-Rủi ro:
+Risks:
 
-- Response per-item có thể tiết lộ ID tồn tại ở tenant khác.
-- Client cần hiểu trạng thái từng item và retry an toàn.
-- Dễ xử lý sai khi item bị denied nhưng vẫn có side effect.
-- Thứ tự thực hiện và phụ thuộc giữa item có thể ảnh hưởng kết quả.
+- Per-item responses can leak whether IDs exist in another tenant.
+- Clients must understand per-item statuses and retry safely.
+- Easy to mis-handle denied items that still cause side effects.
+- Execution ordering and inter-item dependencies can alter outcomes.
 
-### 8.3. Không chọn mode bằng cách tin client tuyệt đối
+### 8.3. Never let the client pick the mode unchecked
 
-Nếu nghiệp vụ quy định **atomic**, client không thể chuyển sang **partial** chỉ bằng trường request **mode=partial** để vượt chính sách. Server phải giới hạn mode theo endpoint, tenant, operation và permission. Với thao tác rủi ro cao, không nên hỗ trợ mode khác nếu chưa được review.
+If business rules mandate **atomic**, the client must not switch to **partial** merely by passing **mode=partial** to bypass policy. The server must constrain allowed modes by endpoint, tenant, operation, and permission. For high-risk operations, avoid supporting alternate modes unless explicitly reviewed.
 
-### 8.4. Response không làm lộ dữ liệu ngoài quyền
+### 8.4. Responses must not leak unauthorized data
 
-Trong atomic mode, có thể trả lỗi chung như **BATCH_NOT_AUTHORIZED_OR_INVALID** mà không nói cụ thể “I-201 thuộc tenant B” hoặc “I-102 do U-17 tạo” nếu không được tiết lộ.
+In atomic mode, return a generic error such as **BATCH_NOT_AUTHORIZED_OR_INVALID** without revealing "I-201 belongs to tenant B" or "I-102 was created by U-17" when undisclosed.
 
-Trong partial mode, có thể trả kết quả cho từng ID mà caller đã gửi, với trạng thái chung **not_processed** cho item không được phép hoặc không tồn tại. Không trả owner, tenant, classification hoặc tên resource từ các item bị cấm.
+In partial mode, return results per caller-supplied ID with a uniform status like **not_processed** for both unauthorized and nonexistent items. Never include owner, tenant, classification, or resource names from denied items.
 
-## 9. Thiết kế API batch theo hợp đồng rõ ràng
+## 9. Designing a batch API with an explicit contract
 
-Một request có giới hạn:
+A bounded request:
 
 ~~~http
 POST /api/invoices/batch-approve HTTP/1.1
@@ -297,36 +297,36 @@ Content-Type: application/json
 }
 ~~~
 
-Những tiêu chí cần thiết:
+Essential criteria:
 
-- Action cố định **invoice:approve:batch**; không nhận tên hàm server tùy ý từ client.
-- Danh sách ID không rỗng, có giới hạn kích thước và tổng payload.
-- Xác thực định dạng ID, số phần tử tối đa, quy tắc xử lý trùng ID.
-- Active tenant do server xác minh; không tin tenantId body.
-- Các thuộc tính quyết định quyền (creator, status, amount) lấy từ DB/PIP đáng tin.
-- Có quota/rate limit phù hợp rủi ro và tài nguyên.
-- Nếu yêu cầu có thể retry, dùng **idempotency key** ràng buộc với principal, scope, operation và request hash.
-- Xử lý chính xác một request có nhiều item lỗi/khác tenant.
-- Không chấp nhận “skipAuthorization=true”, “force=true” hoặc “dryRun=false” nếu caller không có permission đặc biệt đã định nghĩa rõ.
+- Fixed action **invoice:approve:batch**; never accept arbitrary server function names from the client.
+- Non-empty ID list with max item count and payload size limits.
+- Validate ID format, max elements, and duplicate-ID handling rules.
+- Active tenant verified by server; distrust `tenantId` in body.
+- Authorization attributes (creator, status, amount) loaded from trusted DB/PIP.
+- Quota/rate limits aligned with risk and resources.
+- If retryable, bind an **idempotency key** to principal, scope, operation, and request hash.
+- Handle requests containing multiple invalid/cross-tenant items cleanly.
+- Reject `"skipAuthorization=true"`, `"force=true"`, or `"dryRun=false"` unless the caller holds a separately defined special permission.
 
-### 9.1. Chống trùng ID
+### 9.1. Duplicate ID handling
 
-Request **[I-101, I-101]** có thể gây đếm sai, tác động lặp hoặc tạo hai sự kiện nếu không có chuẩn xử lý.
+A request **[I-101, I-101]** can distort counts, repeat side effects, or emit duplicate events without explicit rules.
 
-Có thể:
+Options:
 
-1. **Reject duplicates** với lỗi validation; hoặc
-2. **Deduplicate** có kiểm soát và phản hồi nói rõ quy tắc.
+1. **Reject duplicates** with a validation error; or
+2. **Deduplicate** deterministically and document the rule in the response.
 
-Với thao tác tài chính, lựa chọn reject duplicates thường dễ kiểm thử hơn. Không để duplicate ID tạo hai lần duyệt hoặc khiến row count của transaction bị đánh giá sai.
+For financial operations, rejecting duplicates is usually easier to test. Never let duplicate IDs approve twice or skew transaction row-count checks.
 
-### 9.2. Giới hạn số lượng không phải authorization
+### 9.2. Quantity limits are not authorization
 
-Giới hạn tối đa 100 item/request giúp chống quá tải, nhưng không ngăn ID của tenant khác. Ngược lại, một batch chỉ có một ID vẫn cần kiểm tra đủ quyền. Rate limit và quota là lớp bảo vệ tài nguyên, không thay thế PEP.
+Capping requests at 100 items prevents overload, yet does not stop IDs from another tenant. Conversely, a single-item batch still needs full authorization checks. Rate limits and quotas protect resources; they never replace the PEP.
 
-### 9.3. Input không được chỉ định quyền cho chính nó
+### 9.3. Input must not grant its own permissions
 
-Không dùng JSON như:
+Never accept JSON like:
 
 ~~~json
 {
@@ -337,11 +337,11 @@ Không dùng JSON như:
 }
 ~~~
 
-để làm bằng chứng caller có quyền. Role, tenant active, membership và target scope phải được xác minh bằng nguồn server tin cậy.
+as proof of caller authority. Roles, active tenant, memberships, and target scopes must be verified from trusted server sources.
 
-## 10. TypeScript: mô hình quyết định hai lớp
+## 10. TypeScript: two-layer decision model
 
-Ví dụ dưới minh họa một policy tách **batch permission** và **item permission**. Các con số và role là dữ liệu giả định cho bài học.
+The example below illustrates a policy separating **batch permission** and **item permission**. Numbers and roles are hypothetical lesson data.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
@@ -380,7 +380,7 @@ async function canInvokeBatch(
     return decision("Deny", "BATCH_SIZE_NOT_ALLOWED");
   }
 
-  // Đọc permission/assignment thực từ nguồn tin cậy, đúng tenant.
+  // Read real permission/assignment from trusted source, scoped to tenant.
   const allowed = await authz.hasPermission({
     subjectId: subject.id,
     tenantId: subject.activeTenantId,
@@ -417,35 +417,35 @@ async function canApproveItem(
 }
 ~~~
 
-**Giới hạn:** Đây là logic minh họa. Trong sản phẩm thật, **authz** phải xác minh membership, policy version, trạng thái principal, các Deny ưu tiên và freshness của thuộc tính. Mỗi exception khi lấy role, membership hoặc invoice metadata phải được xử lý thành **không có Permit**, không được chuyển thành Allow. Giá trị amount phải có đơn vị/tiền tệ, tránh lỗi so sánh giữa các loại tiền.
+**Limitations:** This is illustrative logic. In production, **authz** must verify memberships, policy version, principal status, overriding Denies, and attribute freshness. Any exception fetching roles, memberships, or invoice metadata must yield **no Permit**, never turning into Allow. Monetary amounts must carry units/currency to prevent cross-currency comparison bugs.
 
-### 10.1. Không chỉ kiểm tra một item đầu tiên
+### 10.1. Never check only the first item
 
 ~~~ts
-// SAI: Kiểm tra ID đầu tiên rồi xử lý toàn bộ mảng.
+// WRONG: checks only the first ID then processes the entire array.
 const first = await invoiceRepo.get(ids[0]);
 if ((await canApproveItem(principal, first)).effect === "Permit") {
   await invoiceRepo.approveAll(ids);
 }
 ~~~
 
-Một batch có thể chứa I-101 hợp lệ rồi I-201 của tenant khác. Permit của I-101 không có hiệu lực với I-201.
+A batch can contain a valid I-101 followed by a cross-tenant I-201. A Permit on I-101 gives zero authority over I-201.
 
-### 10.2. Không dùng phép OR “chỉ cần một mục có quyền”
+### 10.2. Never use OR logic ("at least one item permitted")
 
-Nếu code dùng **some(isAuthorized)** để quyết định cho cả batch, một item được phép sẽ mở đường xử lý các item khác. Với atomic mode, yêu cầu mỗi item được Permit; với partial mode, chỉ thực thi trên tập item được Permit, không trên toàn bộ IDs.
+If code uses **some(isAuthorized)** to decide for the whole batch, one permitted item unlocks processing 99 forbidden items. Atomic mode requires every item to be Permitted; partial mode executes only on the Permitted subset, never on all IDs.
 
-## 11. TypeScript/Express: batch approval atomic
+## 11. TypeScript/Express: atomic batch approval
 
-Ví dụ tiếp theo minh họa endpoint **all-or-nothing**. Giả định **requireAuthentication** tạo principal có active tenant đã được xác minh; **invoiceRepo**, **authorization** và **auditOutbox** là các giao diện do hệ thống triển khai.
+The next example illustrates an **all-or-nothing** endpoint. Assume **requireAuthentication** produces a principal with a verified active tenant; **invoiceRepo**, **authorization**, and **auditOutbox** are system-implemented interfaces.
 
-Mục tiêu kỹ thuật:
+Technical goals:
 
-- Không thực hiện UPDATE nếu batch-level permission hoặc bất kỳ item nào bị Deny.
-- Không trả thông tin thuộc tenant khác qua kết quả.
-- Sử dụng transaction và khóa/điều kiện trạng thái cho các item trong cùng database.
-- Xử lý lỗi authorization, version conflict và lưu sự kiện audit.
-- Tránh thực thi trùng khi retry bằng tầng idempotency được bổ sung theo contract.
+- Execute no UPDATE if batch-level permission or any item is Denied.
+- Return no cross-tenant information in results.
+- Use transactions and locks/state conditions across items in the same database.
+- Handle authorization failures, version conflicts, and audit event persistence.
+- Prevent duplicate execution on retry via an idempotency layer per contract.
 
 ~~~ts
 type BatchApproveInput = { invoiceIds: string[] };
@@ -493,15 +493,15 @@ app.post(
     let result: BatchResult;
     try {
       result = await db.transaction(async (tx): Promise<BatchResult> => {
-        // Lock trong tenant của subject. Không lấy tenant từ body.
+        // Lock within subject's tenant. Never read tenant from body.
         const invoices: Invoice[] =
           await tx.invoices.lockByIdsWithinTenant({
             ids: input.invoiceIds,
             tenantId: subject.activeTenantId
           });
 
-        // Thiếu bất kỳ ID nào (không tồn tại hoặc ngoài tenant)
-        // thì chặn toàn bộ, không tiết lộ ID đích.
+        // If any ID is missing (nonexistent or out of tenant),
+        // block the whole batch without leaking target IDs.
         if (invoices.length !== input.invoiceIds.length) {
           return { kind: "blocked" };
         }
@@ -512,15 +512,15 @@ app.post(
           if (d.effect !== "Permit") return { kind: "unavailable" };
         }
 
-        // Repo thực thi UPDATE có điều kiện tenant/status/creator/version
-        // trên chính những item đã lock và kiểm tra.
+        // Repo executes conditional UPDATE on tenant/status/creator/version
+        // for the exact locked and checked items.
         const changed = await tx.invoices.approveIfStillEligible({
           ids: input.invoiceIds,
           tenantId: subject.activeTenantId,
           forbiddenCreatorId: subject.id
         });
         if (changed !== input.invoiceIds.length) {
-          // Exception phải dẫn tới ROLLBACK toàn transaction.
+          // Exception must trigger full transaction ROLLBACK.
           throw new Error("BATCH_CONFLICT");
         }
 
@@ -534,7 +534,7 @@ app.post(
         return { kind: "approved", count: changed };
       });
     } catch (error) {
-      // Hệ thống thật phân loại conflict vs lỗi hạ tầng bằng typed error.
+      // Production systems separate conflicts from infra errors via typed errors.
       return res.status(503).json({ code: "BATCH_NOT_COMPLETED" });
     }
 
@@ -551,31 +551,31 @@ app.post(
 );
 ~~~
 
-**Cảnh báo về tính triển khai:** Đây là ví dụ giảng giải, chưa có đủ logic production. Nó giả định **tx.invoices.lockByIdsWithinTenant** thực sự khóa các hàng, **approveIfStillEligible** có predicate tương thích với policy và **db.transaction** rollback khi exception. Repo phải kiểm tra chính xác điều kiện, không dùng câu lệnh UPDATE chỉ dựa trên ID. Nếu có ID trùng hoặc thiếu, parser đã từ chối/trừ count, nhưng vẫn cần đảm bảo query và row count không tạo lỗi logic.
+**Implementation warning:** This is a teaching example, lacking full production logic. It assumes **tx.invoices.lockByIdsWithinTenant** truly locks rows, **approveIfStillEligible** has predicates matching the policy, and **db.transaction** rolls back on exceptions. The repository must check exact preconditions rather than running an ID-only UPDATE. Even with duplicates/missing IDs rejected by the parser, ensure query semantics and row counts cannot introduce logic flaws.
 
-**Một điểm quan trọng khác:** Hàm canApproveItem có thể gọi role/PIP từ xa **bên trong transaction**, gây khóa DB lâu và deadlock/timeout. Production nên thiết kế việc đánh giá quyền tại thời điểm phù hợp, giảm lời gọi mạng khi giữ khóa, dùng version fence/snapshot/conditional write hoặc policy evaluator cục bộ đã được kiểm duyệt. Mục tiêu là vừa không dùng dữ liệu quyền lỗi thời ngoài hợp đồng, vừa không giữ transaction quá lâu.
+**Another critical point:** `canApproveItem` might make remote role/PIP calls **inside the transaction**, holding DB locks too long and risking deadlocks/timeouts. Production should evaluate permissions at an appropriate point, minimize network calls under lock, and use version fences, snapshots, conditional writes, or vetted local policy evaluators—avoiding both stale permissions beyond contract and long-held transactions.
 
-Trong ví dụ, nếu **bất kỳ item nào không được Permit**, transaction chưa UPDATE gì nên trả blocked/unavailable an toàn. Với lỗi ở UPDATE hoặc auditOutbox, transaction phải rollback toàn bộ. Ở production, cần typed errors và phân loại **409 Conflict** cho trạng thái thay đổi, **503** cho dependency, thay vì gộp mọi exception như minh họa.
+In this example, if **any item is not Permitted**, the transaction executes zero UPDATEs and safely returns blocked/unavailable. Errors during UPDATE or `auditOutbox` must roll back the entire transaction. In production, use typed errors to return **409 Conflict** on state changes and **503** on dependency outages instead of merging all exceptions as illustrated.
 
-### 11.1. Chính xác hóa trường hợp quyền bị thu hồi giữa check và write
+### 11.1. Handling permissions revoked between check and write
 
-Ngay cả transaction có row lock trên invoice cũng **không tự khóa role/membership** ở hệ thống IAM riêng. Nếu U-17 bị revoke trong khoảng giữa quyết định và ghi, cần contract về hiệu lực thu hồi, có thể dùng membership/version fence, transaction gắn nguồn quyền hoặc reauthorization gần điểm commit. Không thể coi một row lock invoice là đủ cho mọi nguồn thuộc tính.
+Even a transaction locking invoice rows **does not lock roles/memberships** in a separate IAM system. If U-17 is revoked between decision and write, enforce your revocation consistency contract via membership/version fences, permission-coupled transactions, or reauthorization close to commit. Never treat an invoice row lock as sufficient for all attribute sources.
 
-### 11.2. Tránh response thành công nếu audit bắt buộc bị lỗi
+### 11.2. Never return success if mandatory auditing fails
 
-Nếu nghiệp vụ yêu cầu audit ghi thành công trước commit, sử dụng transactional outbox trong cùng transaction là một cách phù hợp. Việc publish sự kiện ra hệ thống bên ngoài có thể diễn ra sau commit, kèm retry/idempotency. Không trả success nếu hệ thống đã quyết định **audit là điều kiện bắt buộc** mà việc ghi outbox thất bại.
+If business rules require audit persistence before commit, a transactional outbox inside the same transaction is appropriate. Publishing events externally can follow commit with retries and idempotency. Never return success when **auditing is mandatory** and outbox insertion failed.
 
-## 12. SQL: cập nhật có điều kiện và atomicity
+## 12. SQL: conditional updates and atomicity
 
-Trong PostgreSQL, một cách minh họa atomic batch:
+In PostgreSQL, an illustrative atomic batch pattern:
 
 ~~~sql
 BEGIN;
 
--- 1. Các ID đã validate, deduplicate và được bind parameter.
--- 2. Caller có permission batch, membership và item policy hợp lệ
---    theo cơ chế server trước khi đến bước ghi.
--- 3. Trong transaction, lock các hàng thuộc tenant đã xác minh.
+-- 1. IDs are validated, deduplicated, and bound via parameters.
+-- 2. Caller passed batch permission, membership, and item policy checks
+--    per server enforcement before reaching the write step.
+-- 3. Inside the transaction, lock rows in the verified tenant.
 SELECT id, tenant_id, created_by, status, amount, version
 FROM invoices
 WHERE id = ANY(:invoice_ids)
@@ -583,8 +583,8 @@ WHERE id = ANY(:invoice_ids)
 ORDER BY id
 FOR UPDATE;
 
--- Kiểm tra số hàng và policy trên tất cả invoice đã lock.
--- Nếu có một invoice thiếu hoặc Deny: ROLLBACK, KHÔNG UPDATE.
+-- Verify row count and policy across all locked invoices.
+-- If any invoice is missing or Denied: ROLLBACK, DO NOT UPDATE.
 
 UPDATE invoices
 SET status = 'approved',
@@ -595,18 +595,18 @@ WHERE id = ANY(:invoice_ids)
   AND created_by <> :verified_actor_id
 RETURNING id;
 
--- Nếu số hàng RETURNING không bằng số ID mong đợi:
--- ROLLBACK, không COMMIT một phần.
--- Khi đủ hàng, ghi audit/outbox trong transaction rồi COMMIT.
+-- If RETURNING row count != expected ID count:
+-- ROLLBACK, do not partially COMMIT.
+-- Once count matches, write audit/outbox in the transaction then COMMIT.
 
 COMMIT;
 ~~~
 
-Đây là **phác thảo giao dịch có điều kiện**, không phải script có thể copy chạy nguyên khối. Các bước **kiểm tra kết quả SELECT và RETURNING rồi quyết định COMMIT/ROLLBACK** phải được hiện thực bằng code/SQL transaction thực tế. Ví dụ cũng chưa đưa điều kiện amount/clearance và role version vào UPDATE; những rule đó phải được bảo đảm qua policy evaluator, row locks và cơ chế đồng bộ quyền tương ứng. Nếu không thỏa được, không được coi query là bảo vệ hoàn chỉnh.
+This is a **conditional transaction outline**, not a copy-paste runnable script. Checking **SELECT and RETURNING counts before deciding COMMIT vs. ROLLBACK** must be implemented in real application/SQL transaction code. The example also omits amount/clearance and role-version predicates in the UPDATE; enforce those via the policy evaluator, row locks, and permission synchronization. Without those guarantees, the query alone is not complete protection.
 
-### 12.1. Không chuyển UPDATE thành thao tác lọc ngầm
+### 12.1. Do not turn UPDATE into a silent filter
 
-Một câu lệnh:
+A statement like:
 
 ~~~sql
 UPDATE invoices
@@ -615,15 +615,15 @@ WHERE id = ANY(:invoice_ids)
   AND tenant_id = :verified_tenant_id;
 ~~~
 
-có thể chỉ sửa subset do khác tenant rồi trả về thành công; điều đó **không** tự thỏa hợp đồng atomic all-or-nothing, chưa xét trạng thái pending và quy tắc không tự duyệt. Phải kiểm tra row count, policy, trạng thái và transaction.
+might update only an in-tenant subset and report success; that **violates** an atomic all-or-nothing contract and ignores pending state and self-approval rules. Verify row counts, policies, states, and transactions.
 
-### 12.2. Đọc/ghi qua một transaction không giải quyết mọi BOLA
+### 12.2. A single transaction does not solve every BOLA
 
-Transaction giúp bảo vệ nhất quán dữ liệu trong database tương ứng. Nếu permission từ IAM, sharing từ relationship service và dữ liệu invoice từ Billing DB, các nguồn có thể thay đổi độc lập. Cần định nghĩa **consistency/freshness contract** và điểm thực thi thích hợp cho từng quyền.
+Transactions protect consistency inside one database. When permissions live in IAM, sharing lives in a relationship service, and invoice data lives in Billing DB, sources can change independently. Define a **consistency/freshness contract** and appropriate enforcement points for each permission.
 
-## 13. Partial success: tránh xử lý nhầm và rò rỉ kết quả
+## 13. Partial success: avoiding misprocessing and data leaks
 
-Một API partial cần công bố rõ semantics, ví dụ:
+A partial API must publish clear semantics, for instance:
 
 ~~~json
 {
@@ -637,30 +637,30 @@ Một API partial cần công bố rõ semantics, ví dụ:
 }
 ~~~
 
-**clientItemKey** do client cung cấp để tương quan với item đã gửi, nhưng không phải bằng chứng quyền hay nguồn ID thực. Không trả tên, owner hoặc tenant của item bị Deny. Nếu endpoint có hợp đồng trả ID, chỉ trả đúng ID caller đã đưa vào; không bổ sung metadata không được phép.
+**clientItemKey** is supplied by the client to correlate submitted items, not as proof of authority or a real ID source. Never return names, owners, or tenants of Denied items. If the endpoint contract returns IDs, echo only IDs the caller provided without adding unauthorized metadata.
 
-### 13.1. Quy tắc partial an toàn
+### 13.1. Safe partial-mode rules
 
-1. Chỉ cho partial mode khi chức năng và tenant policy cho phép.
-2. Kiểm tra permission batch trước khi xử lý.
-3. Kiểm tra authorization **từng item**, không suy từ item đầu.
-4. Không chạy UPDATE đối với item Deny/Indeterminate.
-5. Mỗi item có transaction hoặc update điều kiện phù hợp.
-6. Ghi kết quả và audit theo từng item hoặc summary có bảo vệ.
-7. Thiết kế retry/idempotency tránh xử lý lặp item đã thành công.
-8. Không tiết lộ lý do chi tiết của item ngoài scope nếu caller không được biết.
+1. Allow partial mode only when both function and tenant policies permit it.
+2. Check batch permission before processing.
+3. Authorize **every item**, never inferring from the first item.
+4. Never run UPDATE on Denied/Indeterminate items.
+5. Give each item an appropriate transaction or conditional update.
+6. Record outcomes and audits per item or in a protected summary.
+7. Design retries/idempotency to avoid reprocessing succeeded items.
+8. Never reveal detailed reasons for out-of-scope items if undisclosed to caller.
 
-### 13.2. Khi kết quả 207 Multi-Status có phù hợp?
+### 13.2. When is 207 Multi-Status appropriate?
 
-HTTP 207 có nguồn gốc từ WebDAV và một số API dùng để mô tả nhiều kết quả. Một sản phẩm có thể dùng **200 hoặc 207** với body per-item theo hợp đồng rõ, nhưng không có quy tắc bắt buộc mọi partial batch phải dùng 207. Điều quan trọng hơn là **response nhất quán, máy đọc được và không lộ thông tin**, cộng với trạng thái ghi thực tế.
+HTTP 207 originated in WebDAV and some APIs use it for multiple outcomes. A product may use **200 or 207** with a clear per-item body contract, yet there is no strict mandate that every partial batch use 207. Far more important are **consistent, machine-readable, non-leaking responses** matching actual persisted state.
 
-### 13.3. Không bỏ qua hiệu lực của việc lọc item
+### 13.3. Never ignore the effect of item filtering
 
-Nếu caller chỉ được xử lý 1 trong 100 item, hệ thống không được ngầm coi tổng request thành công với 100 item chỉ vì vòng lặp không báo lỗi. Response, audit và metric phải phản ánh **số item được xử lý thật**, tránh gây nhầm lẫn và retry nguy hiểm.
+If a caller is allowed to process only 1 of 100 items, the system must not implicitly treat the whole request as 100 successes merely because the loop threw no errors. Responses, audits, and metrics must reflect the **actual processed item count**, avoiding confusion and dangerous retries.
 
-## 14. Batch theo filter: rủi ro lớn hơn mảng ID
+## 14. Filter-based batches: higher risk than ID arrays
 
-Một chức năng bulk có thể nhận:
+A bulk function may accept:
 
 ~~~json
 {
@@ -672,11 +672,11 @@ Một chức năng bulk có thể nhận:
 }
 ~~~
 
-Khác với danh sách ID cố định, **filter định nghĩa tập item có thể đổi trong lúc xử lý**. Không được cho caller đặt filter **tenantId=T-BETA** để mở quyền nếu assignment chỉ ở T-ALPHA.
+Unlike a fixed ID list, **a filter defines a set of items that can change mid-processing**. Never let callers supply `tenantId=T-BETA` to widen scope when their assignment is in T-ALPHA.
 
-### 14.1. Scope trước khi chọn dữ liệu
+### 14.1. Scope before selecting data
 
-Backend phải xây dựng query từ **scope được xác minh**, rồi áp dụng filter do client cung cấp trong tập đó:
+The backend must build the query from the **verified scope**, applying client filters only inside that set:
 
 ~~~sql
 SELECT t.id
@@ -689,26 +689,26 @@ ORDER BY t.id
 LIMIT :validated_batch_limit;
 ~~~
 
-Điều kiện **:verified_project_id** phải là project mà principal được quyền thao tác theo policy, không phải giá trị chưa xác minh từ client. Nếu user được phép nhiều project, cần join membership/relationship hoặc predicate tương đương.
+**:verified_project_id** must be a project the principal is authorized to act on under policy, not an unverified client value. When a user spans multiple projects, join memberships/relationships or apply an equivalent predicate.
 
-### 14.2. Count, preview và dry run không được làm lộ dữ liệu
+### 14.2. Counts, previews, and dry runs must not leak data
 
-Một nút **Preview 4.500 items sẽ thay đổi** có thể tiết lộ số tài nguyên của tenant khác nếu count tính trên toàn database. Preview, count, filter facet và dry-run phải sử dụng **cùng visibility scope** với tác vụ thật.
+A **"Preview 4,500 items will change"** button can disclose resource counts of other tenants if counted database-wide. Previews, counts, filter facets, and dry runs must enforce the **exact same visibility scope** as the real job.
 
-Một dry-run không gây cập nhật vẫn có thể tiết lộ ID/metadata; nó cần authorization đọc/list tương ứng. Không coi dryRun=true là miễn kiểm tra quyền.
+A dry run that makes no updates can still leak IDs/metadata; it requires corresponding read/list authorization. Never treat `dryRun=true` as exempt from permission checks.
 
-### 14.3. Snapshot vs live filter
+### 14.3. Snapshot vs. live filter
 
-Cần đặc tả:
+Specify explicitly:
 
-- **Snapshot:** Tập item được chốt tại thời điểm tạo job, rồi revalidate quyền khi xử lý.
-- **Live filter:** Worker chạy lại filter tại thời điểm thực thi, tập item có thể khác.
+- **Snapshot:** Item set locked at job creation time, with permissions revalidated during processing.
+- **Live filter:** Worker re-runs the filter at execution time; the item set may differ.
 
-Không dùng snapshot cũ để bỏ qua việc quyền bị thu hồi; không dùng live filter mở rộng tập dữ liệu bất ngờ mà không có hợp đồng và hạn mức.
+Never use a stale snapshot to bypass permission revocation; never let a live filter expand the dataset unexpectedly without contracts and limits.
 
-## 15. Batch GraphQL và API đa lệnh
+## 15. GraphQL batching and multi-operation APIs
 
-GraphQL cho phép nhiều field/mutation hoặc sử dụng alias, nhưng **việc gộp request không tạo thêm quyền**.
+GraphQL supports multiple fields/mutations and aliases, yet **combining operations in one request creates zero extra permissions**.
 
 ~~~graphql
 mutation {
@@ -723,176 +723,175 @@ mutation {
 }
 ~~~
 
-Resolver cho **first** và **second** đều phải kiểm tra subject/action/resource/context cho chính invoice đó. Không chỉ kiểm tra permission trên GraphQL endpoint **POST /graphql**, vì endpoint đó có thể phục vụ nhiều chức năng với độ nhạy cảm khác nhau.
+Resolvers for both **first** and **second** must check subject/action/resource/context for their respective invoices. Never authorize solely on the **POST /graphql** endpoint, which serves many functions of varying sensitivity.
 
-### 15.1. Multi-operation không đương nhiên atomic
+### 15.1. Multi-operation is not automatically atomic
 
-GraphQL execution semantics, transaction boundaries và error handling phụ thuộc triển khai. Không tự suy rằng hai mutation trong một request sẽ cùng rollback khi một mutation bị Deny. Nếu sản phẩm hứa atomic, phải thực hiện bằng transaction/workflow có kiểm soát, không chỉ vì cả hai nằm trong cùng HTTP request.
+GraphQL execution semantics, transaction boundaries, and error handling depend on implementation. Never assume two mutations in one request roll back together when one is Denied. If a product promises atomicity, implement it via controlled transactions/workflows—not merely by sharing an HTTP request.
 
-### 15.2. DataLoader và cache
+### 15.2. DataLoader and caching
 
-Nếu DataLoader hoặc cache toàn cục trả Invoice I-201 đã load cho principal khác mà không kiểm tra scope, một mutation hoặc query có thể bypass BOLA. Nên scope cache theo request/principal/tenant/version hoặc tái kiểm tra authorization khi dùng kết quả, nhất là với dữ liệu nhạy cảm.
+If a DataLoader or global cache returns Invoice I-201 loaded for another principal without checking scope, a mutation or query can bypass BOLA. Scope caches by request/principal/tenant/version or re-check authorization on use, especially for sensitive data.
 
-### 15.3. REST batch và GraphQL phải cùng policy
+### 15.3. REST batch and GraphQL must share the same policy
 
-Không để REST single approve có policy đầy đủ nhưng mutation GraphQL approveMany bỏ qua rule **self-approval**, tenant, status hoặc amount. Các đường truy cập nên dùng domain authorization service chung.
+Never enforce full rules on REST single-approve while a GraphQL `approveMany` mutation skips **self-approval**, tenant, status, or amount rules. All entry points should call a shared domain authorization service.
 
-## 16. Async batch: job, queue và worker
+## 16. Async batch: jobs, queues, and workers
 
-Nhiều batch quá lớn để hoàn thành trong một HTTP request. API có thể tạo **BatchJob** và trả 202 Accepted, sau đó worker xử lý.
+Many batches are too large to finish within an HTTP request. The API can create a **BatchJob** and return 202 Accepted, letting a worker process it.
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu batch job"] --> B["API: AuthN và Batch AuthZ"]
-    B --> C{"Permit tạo job?"}
-    C -- "Không" --> Z["Từ chối, không enqueue"]
-    C -- "Có" --> D["Lưu job, actor, tenant, scope, policyVersion"]
+    A["Client requests batch job"] --> B["API: AuthN and Batch AuthZ"]
+    B --> C{"Permit job creation?"}
+    C -- "No" --> Z["Reject, do not enqueue"]
+    C -- "Yes" --> D["Persist job, actor, tenant, scope, policyVersion"]
     D --> E["Queue / Worker identity"]
-    E --> F["Worker xác minh job và quyền hiệu lực"]
-    F --> G{"Có Permit phù hợp?"}
-    G -- "Không / lỗi" --> H["Chặn hoặc pending_authz"]
-    G -- "Có" --> I["Thực thi từng item trong scope"]
-    I --> J["Kết quả job và audit"]
+    E --> F["Worker verifies job and current permissions"]
+    F --> G{"Valid Permit?"}
+    G -- "No / error" --> H["Block or pending_authz"]
+    G -- "Yes" --> I["Execute each in-scope item"]
+    I --> J["Job outcome and audit"]
 ~~~
 
-### 16.1. Phân quyền khi tạo job
+### 16.1. Authorization at job creation
 
-**job:submit** không đồng nghĩa quyền chạy mọi loại job. API cần xác định operation, active tenant, filter/IDs và quyền chức năng tương ứng. Lưu actorId, loại action, policy version, idempotency key, scope và dữ liệu đầu vào đã được chuẩn hóa từ nguồn tin cậy.
+**job:submit** does not authorize running every job type. The API must fix the operation, active tenant, filter/IDs, and corresponding function permission. Persist `actorId`, action type, policy version, idempotency key, scope, and inputs normalized from trusted sources.
 
-Nếu chưa có Permit batch, không tạo job ở trạng thái **approved** rồi hy vọng worker sẽ tự sửa.
+Without a batch Permit, never create a job in **approved** status hoping the worker will fix it.
 
-### 16.2. Phân quyền khi worker chạy
+### 16.2. Authorization when the worker executes
 
-Worker có workload credential riêng và có thể có quyền SQL rộng để thao tác nhiều object. Nhưng credential ấy **không chứng minh job được cấp quyền nghiệp vụ**. Worker cần xác minh:
+Workers hold their own workload credentials and may have broad SQL privileges to handle many objects. Yet those credentials **do not prove the job is business-authorized**. Workers must verify:
 
-- Job do nguồn tin cậy tạo và chưa bị sửa.
-- Actor hoặc delegation có quyền phù hợp theo hợp đồng lúc job chạy.
-- Tenant/resource scope được ràng buộc đúng.
-- Các item vẫn thỏa điều kiện trạng thái và policy.
-- Quyền bị thu hồi hoặc policy mới có hiệu lực đã được xử lý.
-- Job không chạy lặp gây side effect.
+- Job came from a trusted source and was not tampered with.
+- Actor or delegation holds valid permissions under the execution-time contract.
+- Tenant/resource scopes are properly bound.
+- Items still meet state and policy conditions.
+- Revoked permissions or newer active policies have been accounted for.
+- The job does not run repeatedly causing duplicate side effects.
 
-### 16.3. Quyền tại thời điểm submit hay execute?
+### 16.3. Permissions at submit time vs. execute time?
 
-Có hai chiến lược:
+Two strategies exist:
 
-| Chiến lược | Ý nghĩa | Rủi ro/cách kiểm soát |
+| Strategy | Meaning | Risk if misconfigured |
 |---|---|---|
-| **Reauthorize at execution** | Kiểm tra lại quyền và item khi worker bắt đầu/chạm dữ liệu | Phù hợp với quyền có thể bị thu hồi; cần PDP/PIP khả dụng |
-| **Delegated authorization snapshot** | Lưu bằng chứng ủy quyền có scope, thời hạn và chính sách rõ | Có nguy cơ quyền bị thu hồi; phải có revoke/expiry và giới hạn phạm vi |
+| **Revalidate at execute time** | Worker checks actor membership, object, and current policy | Needs fast PIP/authz lookup or version fences |
+| **Scoped, expiring delegation** | Job receives a signed/persisted capability with short TTL and narrow scope | Must handle revocation and stale permissions within SLA |
 
-Không có lựa chọn đúng cho mọi tác vụ. Với delete, export PII hoặc cấp quyền admin, thường cần **ủy quyền hiện hành hoặc cơ chế delegate có thể thu hồi**. Không dùng token sống vô hạn để hợp thức hóa job chạy nhiều ngày sau.
+For sensitive operations like bulk financial approvals, role imports, or PII exports, relying solely on submit-time checks while a queued job runs hours later after an admin was revoked is dangerous. Define the **effective revocation SLA** clearly and enforce it.
 
-### 16.4. Job status, result và download cũng cần quyền
+### 16.4. Job status, results, and downloads also require authorization
 
-Ngay cả khi tạo job hợp lệ, **GET /jobs/:id**, **GET /jobs/:id/results** hoặc **download report** có thể bị BOLA nếu chỉ kiểm tra jobId. Phải kiểm tra actor/tenant, quyền xem job và quyền đọc file kết quả. Signed URL có thời hạn và phạm vi đúng, tránh link dùng chung không được kiểm soát.
+Even when a job is created legitimately, **GET /jobs/:id**, **GET /jobs/:id/results**, or **download report** endpoints are vulnerable to BOLA if they only check `jobId`. Verify the actor and tenant, permission to view the job, and permission to read the result file. Signed URLs must have short expirations and proper scope, avoiding uncontrolled shared links.
 
-## 17. Retry, idempotency và side effect
+## 17. Idempotency and retry safety in batches
 
-Batch API thường dễ bị retry do timeout mạng. Một caller có thể nhận 503 nhưng không biết job hoặc một phần item đã được xử lý chưa.
+Batch calls frequently time out and get retried by clients or workers.
 
-### 17.1. Idempotency key
+### 17.1. Binding idempotency keys
 
-Ví dụ key được ràng buộc với:
+An **Idempotency-Key** must bind to:
 
-- Principal ID hoặc workload identity;
-- Active tenant;
-- Action/batch operation;
-- Hash của payload chuẩn hóa;
-- Khoảng thời gian hiệu lực và trạng thái hoàn tất.
+- Verified `actorId` and `activeTenantId` (never share keys across users or tenants);
+- Operation/endpoint (`invoice:approve:batch`);
+- Hash of the normalized payload;
+- Validity window and completion state.
 
-Nếu cùng key nhưng payload khác, phải trả lỗi rõ ràng, không dùng kết quả cũ. Nếu cùng key và cùng payload, có thể trả lại kết quả đã ghi theo hợp đồng, thay vì thực thi lần hai.
+If the same key arrives with a different payload, return an explicit error rather than replaying the old result. If the same key arrives with the same payload, replay the recorded outcome per contract instead of executing a second time.
 
-### 17.2. Một key không thay thế permission check
+### 17.2. A key never replaces permission checks
 
-Kẻ gọi có thể biết một idempotency key cũ. API phải bảo đảm key thuộc đúng principal, tenant và operation, và không tiết lộ kết quả job của user khác. Đồng thời cần quy định khi role đã bị thu hồi: có được xem lại kết quả cũ không, được tải file cũ không — đó là các quyết định authorization riêng.
+A caller might guess or obtain an old idempotency key. The API must ensure the key belongs to the exact principal, tenant, and operation, and never expose another user's job output. Also specify what happens if a role was revoked: may the caller still view old results or download old files? Those are separate authorization decisions.
 
-### 17.3. Exactly-once là mục tiêu khó
+### 17.3. Exactly-once is a hard goal
 
-Với message broker và worker, delivery có thể **at least once**. Thiết kế cần trạng thái job, idempotent operation, deduplication, lock hoặc unique constraint để tránh duyệt/xóa/chi trả lặp. Không tuyên bố “exactly once” nếu chưa có bảo đảm đầu cuối về transaction và side effect.
+In message brokers and workers, delivery may be **at least once**. Design job state machines, idempotent operations, deduplication, locks, or unique constraints to avoid duplicate approvals, deletions, or payouts. Never claim "exactly once" without end-to-end transaction and side-effect guarantees.
 
-## 18. Những endpoint và thuộc tính nhạy cảm cần kiểm soát
+## 18. Sensitive endpoints and properties needing control
 
-| Function | Sai lầm thường gặp | Guardrail đề xuất |
+| Function | Common mistake | Recommended guardrail |
 |---|---|---|
-| Bulk delete | Editor gọi deleteAll từ UI ẩn | Permission delete:batch, object checks, soft-delete/approval phù hợp |
-| Batch approve | Approver duyệt luôn invoice tự tạo | SoD theo creator và trạng thái |
-| Import users | Import gán role GlobalAdmin | Role target allowlist, tenant, approval |
-| Mass update | Client sửa cả ownerId/tenantId | Field allowlist/property-level |
-| Bulk export | Viewer export mọi hàng tenant | Collection visibility, export permission và field scope |
-| Bulk change classification | Editor hạ confidentiality để đọc | Permission riêng và audit classification |
-| Batch share | Dùng quyền share của một document cho nhiều object | Kiểm tra quan hệ từng document |
-| Purge old records | Operator xóa dữ liệu chưa đủ điều kiện lưu trữ | Retention policy, approval và object status |
-| Async report | JobId bị người khác đoán | Job/read/download authorization |
-| Bulk internal API | Workload identity dùng thay quyền caller | Delegation/tenant/action scope rõ |
+| Bulk delete | Editor calls deleteAll from hidden UI | `delete:batch` permission, object checks, soft-delete/approval |
+| Batch approve | Approver approves self-created invoices | Creator SoD and state checks |
+| Import users | Import assigns `GlobalAdmin` role | Target role allowlist, tenant, approval |
+| Mass update | Client updates `ownerId`/`tenantId` too | Field allowlist / property-level checks |
+| Bulk export | Viewer exports every tenant row | Collection visibility, export permission, field scope |
+| Bulk change classification | Editor lowers confidentiality to read | Separate permission and classification audit |
+| Batch share | Reuses share rights from one document for many | Check relationships for each document |
+| Purge old records | Operator deletes records under retention | Retention policy, approval, and object state |
+| Async report | JobId guessed by another user | Job/read/download authorization |
+| Bulk internal API | Workload identity replaces caller permissions | Explicit delegation/tenant/action scope |
 
-**Nguyên tắc:** Chức năng batch nhạy cảm cần permission riêng hoặc một chính sách có ý thức tương đương, chứ không được kế thừa ngầm từ quyền xem màn hình hay từ đường single API không tương thích.
+**Principle:** Sensitive batch functions need dedicated permissions or an intentionally equivalent policy, never implicit inheritance from screen-viewing rights or incompatible single-item endpoints.
 
-## 19. Fail closed khi PDP/PIP hoặc nguồn dữ liệu lỗi
+## 19. Fail closed when PDP/PIP or data sources fail
 
-Một batch có thể đang xử lý thì PDP timeout hoặc PIP không trả đủ membership. Phải phân biệt:
+Mid-batch, the PDP may time out or the PIP may fail to return memberships. Distinguish clearly:
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 |---|---|
-| AuthN không hợp lệ | Chặn trước batch, thường 401 |
-| Caller thiếu quyền batch | Deny cấp function, thường 403 |
-| Caller được gọi batch, item không đủ quyền | Atomic: chặn toàn bộ; partial: không xử lý item đó |
-| Item thuộc tenant khác | Không đọc/trả/ghi item, response không lộ metadata |
-| PDP/PIP không thể quyết định | Không tự Allow; 503 hoặc giữ job pending_authz |
-| Resource status/version đổi | Conflict hoặc từ chối cập nhật có điều kiện |
-| Audit bắt buộc không ghi được | Tuân thủ hợp đồng fail-safe, không báo success giả |
-| Cache Permit cũ sau revoke | Không sử dụng ngoài TTL/consistency contract |
+| Invalid AuthN | Block before batch, typically 401 |
+| Caller lacks batch permission | Function-level Deny, typically 403 |
+| Caller permitted for batch, item lacks rights | Atomic: block whole batch; partial: skip that item |
+| Item belongs to another tenant | Do not read/return/write item; leak no metadata |
+| PDP/PIP cannot decide | Never auto-Allow; 503 or hold job `pending_authz` |
+| Resource status/version changed | Conflict or conditional update rejection |
+| Mandatory audit write failed | Follow fail-safe contract; never report false success |
+| Stale cached Permit after revocation | Never use beyond TTL/consistency contract |
 
-**Fail closed** không bắt buộc mọi lỗi là 403. Đúng hơn là PEP **không thực thi item nào không có Permit hợp lệ**. Deny do policy, Indeterminate do thuộc tính và unavailable do hạ tầng nên có reason code/audit khác nhau.
+**Fail closed** does not force every error to be 403. Rather, the PEP **executes zero items without a valid Permit**. Policy Denies, attribute Indeterminates, and infra unavailabilities should carry distinct reason codes and audit entries.
 
-### 19.1. Sự cố giữa batch partial
+### 19.1. Failures mid-way through a partial batch
 
-Nếu xử lý 30 item thành công rồi PDP lỗi trước item 31, hệ thống partial phải lưu rõ 30 item đã xử lý và không xử lý các item còn lại khi thiếu Permit. Không được trả “tất cả thành công” hoặc tiếp tục với cached Permit không còn hợp lệ.
+If 30 items succeed and the PDP fails before item 31, a partial system must accurately record the 30 processed items and stop processing remaining items without Permits. Never report "all succeeded" or proceed using invalid cached Permits.
 
-Với atomic mode, nếu phụ thuộc lỗi trước commit thì toàn transaction phải rollback theo hợp đồng. Nếu batch trải trên nhiều dịch vụ không thể transaction xuyên hệ thống, cần workflow/saga hoặc cơ chế bù trừ được thiết kế, không tuyên bố atomic chỉ vì endpoint gọi một lần.
+In atomic mode, if a dependency fails before commit, the entire transaction must roll back per contract. If a batch spans multiple services where distributed transactions are impossible, build a workflow/saga or compensation mechanism—never claim atomicity merely because the endpoint was called once.
 
-## 20. Tenant, scope và least privilege
+## 20. Tenant, scope, and least privilege
 
-Batch dễ làm khuếch đại quyền khi role có phạm vi rộng. Một role **TenantBulkOperator** nên được gán **ở tenant cụ thể**, không tự có quyền global.
+Batching easily amplifies privileges when roles have wide scope. A **TenantBulkOperator** role should be assigned **per specific tenant**, never implicitly global.
 
-Các kiểm soát:
+Controls:
 
-1. Active tenant và subject membership lấy từ nguồn tin cậy.
-2. Resource tenant/project được xác minh từ database.
-3. Permission batch và item permission được đánh giá trong cùng scope.
-4. Nếu batch chứa nhiều tenant, chỉ cho khi có **chức năng cross-tenant được phê duyệt rõ**, thường thuộc quản trị nền tảng và có kiểm toán tăng cường.
-5. Worker dùng credential DB tối thiểu cho loại job, không dùng admin toàn quyền thường trực.
-6. Quota, page size và concurrency phù hợp phạm vi resource.
-7. Dữ liệu audit/report tách tenant, không để một batch lộ tổng số object tenant khác.
+1. Active tenant and subject membership come from trusted sources.
+2. Resource tenant/project is verified from the database.
+3. Batch permission and item permissions are evaluated in the same scope.
+4. Multi-tenant batches are allowed only via an **explicitly approved cross-tenant function**, typically platform-admin-only with heightened auditing.
+5. Workers use least-privilege DB credentials tailored to the job type, never standing all-powerful admin credentials.
+6. Quotas, page sizes, and concurrency match resource bounds.
+7. Audit/report data isolates tenants; never let one batch reveal object counts of other tenants.
 
-### 20.1. Tránh “gộp quyền” giữa tenant
+### 20.1. Avoid "merging permissions" across tenants
 
-Một principal có Approver ở T-ALPHA và Viewer ở T-BETA không thể ghép hai assignment thành Approver của T-BETA. Batch endpoint phải ràng buộc quyền với **tenant của từng invoice**, không chỉ kiểm tra rằng principal “có Approver ở đâu đó”.
+A principal who is Approver in T-ALPHA and Viewer in T-BETA cannot combine those two assignments into Approver in T-BETA. The batch endpoint must bind permissions to **each invoice's tenant**, not merely check whether the principal "is an Approver somewhere."
 
-### 20.2. Không tin filter từ client là toàn bộ scope
+### 20.2. Never trust a client filter as the full scope
 
-Một filter **projectId=P-10** có thể không thuộc tenant active của user. Backend phải xác minh projectId và tenant association; không chỉ gắn projectId vào query rồi tin rằng filter nhỏ là an toàn.
+A filter `projectId=P-10` might not belong to the user's active tenant. The backend must verify the project-tenant association; never plug `projectId` straight into a query assuming a narrower filter is safe.
 
-## 21. Audit và quan sát batch authorization
+## 21. Auditing and observing batch authorization
 
-Một sự kiện audit batch cần liên kết giữa yêu cầu cấp chức năng và các item cụ thể.
+A batch audit event must link the function-level request to the specific items.
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| requestId / jobId | req-batch-201 | Liên kết HTTP, worker, DB |
-| actorId / workloadId | U-17 / billing-batch-worker | Ai yêu cầu và ai xử lý |
-| batchAction | invoice:approve:batch | Quyền cấp chức năng |
-| itemAction | invoice:approve | Quyền áp dụng từng object |
-| verifiedTenantId | T-ALPHA | Scope đáng tin |
-| requestedCount | 3 | Kích thước yêu cầu |
-| approved/denied/unavailable counts | 1/1/1 | Tóm tắt quyết định |
-| executionMode | atomic hoặc partial | Hợp đồng |
-| executionOutcome | blocked/partial/completed | Side effect thực tế |
-| policyVersion | v13 | Phiên bản thực tế đánh giá |
-| idempotencyKeyHash | hash hoặc reference | Correlation không lộ secret |
-| failureReason | NO_BATCH_PERMISSION | Chẩn đoán nội bộ |
+| requestId / jobId | req-batch-201 | Correlate HTTP, worker, DB |
+| actorId / workloadId | U-17 / billing-batch-worker | Who requested and who executed |
+| batchAction | invoice:approve:batch | Function-level permission |
+| itemAction | invoice:approve | Per-object applied permission |
+| verifiedTenantId | T-ALPHA | Trusted scope |
+| requestedCount | 3 | Request size |
+| approved/denied/unavailable counts | 1/1/1 | Decision summary |
+| executionMode | atomic or partial | Contract |
+| executionOutcome | blocked/partial/completed | Actual side effects |
+| policyVersion | v13 | Actual evaluated policy version |
+| idempotencyKeyHash | hash or reference | Secret-free correlation |
+| failureReason | NO_BATCH_PERMISSION | Internal diagnostics |
 
-Ví dụ audit một batch bị chặn toàn bộ:
+Example audit of a fully blocked batch:
 
 ~~~json
 {
@@ -909,27 +908,27 @@ Ví dụ audit một batch bị chặn toàn bộ:
 }
 ~~~
 
-Không ghi access token, password, toàn bộ nội dung invoice hay dữ liệu cá nhân không cần thiết. Nếu cần audit item-level, lưu trong kho có kiểm soát truy cập và retention rõ.
+Never log access tokens, passwords, full invoice contents, or unnecessary personal data. When per-item auditing is required, store it in an access-controlled store with explicit retention.
 
-### 21.1. Metric cần theo dõi
+### 21.1. Metrics to monitor
 
-- Số request batch theo action/tenant/role scope.
-- Tỷ lệ **batch-level Deny** so với **item-level Deny**.
-- Số item yêu cầu, được xử lý, bị từ chối, lỗi và retry.
-- Batch latency, transaction duration, lock wait và deadlock.
-- Queue backlog, job age và retry/idempotency conflict.
-- Tỷ lệ PDP/PIP timeout, policy version drift và stale permission.
-- Tỷ lệ bulk action vượt quota hoặc kích thước tối đa.
-- Số lần request chứa ID ngoài tenant hoặc thay đổi ID không hợp lệ.
+- Batch request volume by action/tenant/role scope.
+- Ratio of **batch-level Deny** vs. **item-level Deny**.
+- Counts of requested, processed, denied, errored, and retried items.
+- Batch latency, transaction duration, lock waits, and deadlocks.
+- Queue backlog, job age, and retry/idempotency conflicts.
+- PDP/PIP timeout rates, policy version drift, and stale permissions.
+- Rate of bulk actions hitting quotas or max sizes.
+- Frequency of requests containing cross-tenant or invalid IDs.
 
-Không tự suy rằng tất cả batch bị Deny là tấn công; nó có thể do UI gửi dữ liệu lỗi thời hoặc nghiệp vụ thay đổi. Kết hợp metric, audit và event để điều tra.
+Never assume every Denied batch is an attack; it may stem from stale UI data or changing business rules. Combine metrics, audits, and events when investigating.
 
-## 22. Các lỗi triển khai thường gặp
+## 22. Common implementation mistakes
 
-### Lỗi 1: Chỉ kiểm tra authentication
+### Mistake 1: Checking only authentication
 
 ~~~ts
-// SAI: Đăng nhập hợp lệ là đủ để chạy chức năng bulk.
+// WRONG: valid login is treated as enough to run bulk delete.
 app.post("/api/documents/bulk-delete", requireAuthentication,
   async (req, res) => {
     await documents.deleteMany(req.body.ids);
@@ -938,128 +937,128 @@ app.post("/api/documents/bulk-delete", requireAuthentication,
 );
 ~~~
 
-Sửa bằng kiểm tra permission **document:delete:batch**, tenant và quyền delete từng object, rồi thực thi có điều kiện.
+Fix by checking **document:delete:batch**, tenant, and per-object delete permissions, then executing conditionally.
 
-### Lỗi 2: Chỉ kiểm tra chức năng batch
+### Mistake 2: Checking only the batch function
 
-User có invoice:approve:batch nhưng gửi cả hóa đơn tenant khác. Nếu handler chỉ kiểm tra quyền batch rồi update tất cả IDs, vẫn là BOLA.
+A user holds `invoice:approve:batch` yet submits invoices from another tenant. If the handler checks only batch permission and updates all IDs, it remains BOLA.
 
-### Lỗi 3: Chỉ kiểm tra item đầu tiên
+### Mistake 3: Checking only the first item
 
-Item đầu hợp lệ, các item sau bị cấm. Permission của item đầu không áp dụng cho những ID còn lại.
+The first item is valid while subsequent items are forbidden. The first item's permission does not apply to the remaining IDs.
 
-### Lỗi 4: Dùng “ít nhất một Permit” cho toàn batch
+### Mistake 4: Using "at least one Permit" for the whole batch
 
-Hàm some() trên kết quả policy có thể biến một Permit thành quyền xử lý 99 item bị Deny. Atomic phải kiểm tra **tất cả**, partial chỉ xử lý subset được Permit.
+A `some()` check over policy results turns one Permit into authorization to process 99 Denied items. Atomic must verify **all**; partial processes only the Permitted subset.
 
-### Lỗi 5: Batch action được chọn tùy ý
+### Mistake 5: Arbitrary client-selected batch actions
 
-Một API nhận operationName và gọi hàm nội bộ theo tên từ input, chỉ kiểm tra một permission batch chung. Cần allowlist và policy riêng cho từng operation, không gọi trực tiếp các hàm quản trị tùy ý.
+An API accepts `operationName` and dynamically dispatches internal functions by input name while checking only a generic batch permission. Use an operation allowlist and separate policies instead of calling arbitrary admin functions.
 
-### Lỗi 6: Tin tenantId/roleId/ownerId do client gửi
+### Mistake 6: Trusting client-supplied tenantId/roleId/ownerId
 
-Nhập role hàng loạt với targetRole=GlobalAdmin hay invoiceIds từ tenant khác có thể dẫn tới leo thang quyền. Source scope và role target phải được xác minh ở server.
+Bulk-importing roles with `targetRole=GlobalAdmin` or `invoiceIds` from another tenant enables privilege escalation. Source scope and target roles must be server-verified.
 
-### Lỗi 7: Báo atomic nhưng đã ghi một phần
+### Mistake 7: Claiming atomic after partial writes
 
-Code dùng vòng lặp UPDATE rồi phát hiện item cuối bị Deny và trả 403. Những UPDATE trước đó vẫn đã commit. Cần transaction/rollback hoặc workflow theo semantics đã định.
+Code loops over UPDATEs, detects a Denied last item, and returns 403—while earlier UPDATEs already committed. Use real transactions/rollbacks or workflows matching the defined semantics.
 
-### Lỗi 8: Partial response làm lộ object ngoài tenant
+### Mistake 8: Partial responses leaking cross-tenant objects
 
-Response ghi “I-201 là hóa đơn của T-BETA do Chi tạo”. Caller không có quyền biết thông tin đó. Dùng status chung và không đưa metadata ngoài quyền.
+A response says `"I-201 is a T-BETA invoice created by Chi"`. The caller has no right to that metadata. Return generic statuses without out-of-scope details.
 
-### Lỗi 9: Worker tin job từ queue
+### Mistake 9: Workers trusting queue jobs blindly
 
-Một kẻ có khả năng đưa job payload vào queue hoặc sửa jobId có thể khiến worker dùng service credential rộng để xử lý ID ngoài scope. Worker phải xác minh job, actor/delegation, tenant và item policy.
+Anyone able to enqueue a payload or tamper with `jobId` could make a worker use broad service credentials to process out-of-scope IDs. Workers must verify job authenticity, actor/delegation, tenant, and item policies.
 
-### Lỗi 10: Retry không idempotent
+### Mistake 10: Non-idempotent retries
 
-Client timeout và gửi lại, khiến một invoice được duyệt hoặc một khoản tiền được xử lý hai lần. Thiết kế idempotency cho action nghiệp vụ và job.
+Client timeouts and retries cause an invoice to be approved or a payout issued twice. Design idempotency across business actions and jobs.
 
-### Lỗi 11: Chỉ bảo vệ REST nhưng quên GraphQL/import/export
+### Mistake 11: Protecting REST while forgetting GraphQL/import/export
 
-Một GraphQL mutation approveMany hoặc CSV import dùng service khác có thể bỏ qua policy. Map mọi entry point vào cùng domain authorization.
+A GraphQL `approveMany` mutation or CSV import uses another service path and bypasses policy. Route every entry point through shared domain authorization.
 
-### Lỗi 12: Chỉ giới hạn page size mà không giới hạn quyền
+### Mistake 12: Limiting page size without limiting permissions
 
-maxItems=100 giúp chống quá tải nhưng 100 ID khác tenant vẫn phải Deny.
+`maxItems=100` prevents overload, yet 100 cross-tenant IDs must still be Denied.
 
-### Lỗi 13: Cache quyền theo batch ID đơn thuần
+### Mistake 13: Caching permissions by bare batch IDs
 
-Cached Permit của U-17 trên [I-101] không được dùng cho U-29, action delete hoặc batch có thêm I-201. Key và TTL cần đầy đủ subject/action/scope/resource/policy version, có cơ chế revoke.
+A cached Permit for U-17 on `[I-101]` must never apply to U-29, a delete action, or a batch adding `I-201`. Cache keys and TTLs need full subject/action/scope/resource/policy version bindings and revocation support.
 
-### Lỗi 14: Đổi policy mà quên job đang chờ
+### Mistake 14: Updating policy while forgetting queued jobs
 
-Một policy mới cấm xuất confidential nhưng job tạo trước đó vẫn chạy theo policy cũ. Cần contract reauthorization và policyVersion tối thiểu cho action nhạy cảm.
+A new policy forbids exporting confidential records, yet earlier queued jobs still run under old rules. Enforce reauthorization contracts and minimum `policyVersion` checks for sensitive actions.
 
-## 23. Ma trận kiểm thử batch function
+## 23. Batch function test matrix
 
-Dùng fixtures U-17, U-29, U-34 và I-101/I-102/I-103/I-104/I-201 từ phần 6. Với atomic mode, mọi item phải được Permit và đủ điều kiện trước khi có bất kỳ UPDATE nào. Với partial mode, chỉ item được Permit được xử lý.
+Use fixtures U-17, U-29, U-34 and I-101/I-102/I-103/I-104/I-201 from section 6. In atomic mode, every item must be Permitted and eligible before any UPDATE runs. In partial mode, only Permitted items are processed.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Caller chưa xác thực gửi batch approve | Chặn, không UPDATE |
-| 2 | U-29 Viewer gọi batch approve | Deny cấp function |
-| 3 | U-17 Approver single nhưng bị thu hồi quyền batch | Không gọi batch, single vẫn theo policy riêng |
-| 4 | U-17 có quyền batch, gửi [I-101] | Permit khi item thỏa các điều kiện |
-| 5 | U-17 gửi [I-101, I-102] ở atomic mode | Chặn toàn bộ do tự duyệt I-102 |
-| 6 | U-17 gửi [I-101, I-201] atomic | Chặn toàn bộ do cross-tenant |
-| 7 | U-17 gửi [I-101, I-103] atomic | Chặn toàn bộ do I-103 đã paid |
-| 8 | U-17 gửi [I-101, I-104] atomic | Chặn toàn bộ do hạn mức amount |
-| 9 | U-17 gửi [I-101, I-102] partial được cho phép | Chỉ I-101 được xử lý |
-| 10 | U-17 gửi [I-101, I-201] partial | Không sửa I-201; không tiết lộ metadata |
-| 11 | Không có một ID nào hợp lệ | Không side effect |
-| 12 | Danh sách ID rỗng | Validation error, không xử lý |
-| 13 | Danh sách > giới hạn đã duyệt | Reject hoặc cơ chế job riêng theo hợp đồng |
-| 14 | ID không đúng định dạng | Validation error |
-| 15 | ID bị lặp [I-101, I-101] | Reject/dedup đúng thiết kế, không xử lý hai lần |
-| 16 | Body gửi tenantId=T-BETA | Không dùng để mở scope |
-| 17 | Body gửi actorRole=Admin | Không nâng quyền |
-| 18 | Body gửi force=true hoặc skipAuthorization=true | Không bỏ qua rule |
-| 19 | User có Approver T-ALPHA và Viewer T-BETA | Không gộp thành Approver T-BETA |
-| 20 | TenantAdmin A cố chạy admin bulk delete B | Deny |
-| 21 | Request batch thiếu permission chức năng nhưng mỗi item có quyền | Deny cấp function theo model đã chọn |
-| 22 | Caller có quyền batch nhưng thiếu quyền trên một item | Không xử lý item đó |
-| 23 | Một item bị xóa trước khi lock trong atomic mode | Không tự thành công một phần |
-| 24 | Một item chuyển pending → paid giữa check và update | Conditional write/transaction chặn |
-| 25 | Role/membership bị thu hồi khi job đang chờ | Reauthorization theo contract |
-| 26 | PDP timeout trước batch-level decision | Không enqueue/UPDATE |
-| 27 | PDP timeout khi đang đánh giá item thứ hai | Atomic rollback hoặc partial dừng an toàn |
-| 28 | PIP thiếu createdBy hoặc tenantId | Không tự Permit |
-| 29 | PDP dùng policy version cũ có Permit rộng hơn | Minimum version/freshness policy phát hiện |
-| 30 | Transaction gặp conflict sau một UPDATE | Rollback toàn bộ atomic batch |
-| 31 | Audit outbox bắt buộc không ghi được | Không commit thành công nếu policy yêu cầu |
-| 32 | SQL update chỉ theo ID bỏ tenant/status | Security test phát hiện |
-| 33 | GraphQL approveMany bỏ qua domain policy | Test phát hiện bypass |
-| 34 | GraphQL có hai mutation, một Deny | Không coi cả hai Permit; semantics transaction rõ |
-| 35 | Worker nhận job giả tenant hoặc đổi IDs | Không xử lý ngoài job scope tin cậy |
-| 36 | Export filter làm lộ dữ liệu tenant khác | Chặn/giới hạn trước truy vấn/xuất |
-| 37 | Preview count gồm item không được xem | Không lộ số lượng ngoài scope |
-| 38 | Job status/result xem bằng jobId của user khác | Deny object-level |
-| 39 | Job download URL phát cho user không được phép | Không cấp URL, scope/expiry đúng |
-| 40 | Retry cùng idempotency key và payload | Không chạy lại side effect |
-| 41 | Cùng key nhưng payload khác | Conflict, không dùng kết quả cũ |
-| 42 | Key của U-17 được U-29 gửi lại | Không lộ kết quả và không dùng chéo |
-| 43 | Batch partial có 30 item thành công rồi PIP lỗi | Dừng item còn lại, ghi kết quả đã thực thi |
-| 44 | Batch atomic trả 403 nhưng I-101 đã approved | FAIL: vi phạm atomicity |
-| 45 | Batch trả 403 nhưng enqueue job đã được phê duyệt | FAIL: side effect trước quyền |
-| 46 | Role batch bị revoke nhưng cache Permit còn | Không dùng ngoài hiệu lực revocation |
-| 47 | Report-worker dùng credential DB rộng | Vẫn kiểm tra job, item scope và dữ liệu |
-| 48 | Audit batch bị chặn | Ghi actor/action/count/mode/reason/version |
-| 49 | List/search/export có query thiếu visibility predicate | Không lộ object ngoài scope |
-| 50 | Import members cho phép target role=GlobalAdmin trái quyền | Chặn và không tạo assignment |
+| 1 | Unauthenticated caller submits batch approve | Blocked, zero UPDATEs |
+| 2 | U-29 Viewer calls batch approve | Function-level Deny |
+| 3 | U-17 Single Approver with revoked batch permission | Batch blocked; single remains per separate policy |
+| 4 | U-17 with batch permission sends [I-101] | Permit when item conditions hold |
+| 5 | U-17 sends [I-101, I-102] in atomic mode | Whole batch blocked due to self-approval on I-102 |
+| 6 | U-17 sends [I-101, I-201] atomic | Whole batch blocked due to cross-tenant |
+| 7 | U-17 sends [I-101, I-103] atomic | Whole batch blocked because I-103 is paid |
+| 8 | U-17 sends [I-101, I-104] atomic | Whole batch blocked due to amount limit |
+| 9 | U-17 sends [I-101, I-102] when partial is allowed | Only I-101 is processed |
+| 10 | U-17 sends [I-101, I-201] partial | I-201 untouched; no metadata leaked |
+| 11 | Zero valid IDs | Zero side effects |
+| 12 | Empty ID list | Validation error, nothing processed |
+| 13 | List > approved limit | Reject or dedicated job flow per contract |
+| 14 | Malformed ID | Validation error |
+| 15 | Duplicate IDs [I-101, I-101] | Rejected/deduped per design, never processed twice |
+| 16 | Body sets `tenantId=T-BETA` | Ignored for scope expansion |
+| 17 | Body sets `actorRole=Admin` | No privilege escalation |
+| 18 | Body sets `force=true` or `skipAuthorization=true` | Rules not bypassed |
+| 19 | User is Approver in T-ALPHA and Viewer in T-BETA | Never merged into Approver in T-BETA |
+| 20 | TenantAdmin A attempts admin bulk delete in B | Deny |
+| 21 | Batch request lacks function permission yet each item is allowed | Function-level Deny per chosen model |
+| 22 | Caller has batch permission but lacks rights on one item | That item is not processed |
+| 23 | One item deleted before lock in atomic mode | Does not silently succeed partially |
+| 24 | One item moves pending → paid between check and update | Blocked by conditional write/transaction |
+| 25 | Role/membership revoked while job is queued | Reauthorized per contract |
+| 26 | PDP times out before batch-level decision | Nothing enqueued/UPDATED |
+| 27 | PDP times out while evaluating second item | Atomic rollback or safe partial stop |
+| 28 | PIP missing `createdBy` or `tenantId` | Never auto-Permit |
+| 29 | PDP uses stale policy version with broader Permit | Caught by minimum version/freshness check |
+| 30 | Transaction hits conflict after one UPDATE | Whole atomic batch rolls back |
+| 31 | Mandatory audit outbox write fails | Do not commit success if policy requires |
+| 32 | SQL update filters only by ID ignoring tenant/status | Detected by security test |
+| 33 | GraphQL `approveMany` bypasses domain policy | Detected by bypass test |
+| 34 | GraphQL has two mutations, one Denied | Never treat both as Permit; explicit transaction semantics |
+| 35 | Worker receives job with forged tenant or altered IDs | Does not process outside trusted job scope |
+| 36 | Export filter leaks another tenant's data | Blocked/scoped prior to query/export |
+| 37 | Preview count includes unreadable items | Never leaks out-of-scope counts |
+| 38 | Job status/result viewed using another user's `jobId` | Object-level Deny |
+| 39 | Job download URL issued to unauthorized user | No URL issued; scope/expiry enforced |
+| 40 | Retry with same idempotency key and payload | Side effects do not repeat |
+| 41 | Same key with different payload | Conflict; old result not reused |
+| 42 | U-17's key replayed by U-29 | Neither leaks results nor executes cross-user |
+| 43 | Partial batch succeeds on 30 items then PIP fails | Stops remaining items; logs executed items |
+| 44 | Atomic batch returns 403 while I-101 was approved | FAIL: atomicity violated |
+| 45 | Batch returns 403 while an approved job was enqueued | FAIL: side effect before authorization |
+| 46 | Batch role revoked while Permit remains cached | Not used past revocation SLA |
+| 47 | Report-worker holds broad DB credentials | Still enforces job, item scope, and data rules |
+| 48 | Blocked batch audit | Logs actor/action/count/mode/reason/version |
+| 49 | List/search/export query lacks visibility predicate | Leaks no out-of-scope objects |
+| 50 | Member import allows unauthorized `targetRole=GlobalAdmin` | Blocked; no assignment created |
 
-### 23.1. Kiểm thử cấp chức năng và cấp item riêng
+### 23.1. Testing function-level and item-level separately
 
-Cần có ít nhất ba nhóm test:
+Include at least three test groups:
 
-**Nhóm A – function-level:** Ai có quyền gọi endpoint batch? Role/scope/method/action có đúng không? Viewer có gọi được admin function không? Permission batch có bị bỏ qua ở GraphQL hoặc worker không?
+**Group A – function-level:** Who may invoke the batch endpoint? Are role/scope/method/action right? Can a viewer call admin functions? Is batch permission skipped in GraphQL or workers?
 
-**Nhóm B – object-level:** Trong batch hợp lệ, item nào thuộc tenant khác, owner khác, đã paid hoặc bị chia sẻ/permission thu hồi? Có item nào bị thực thi trái quyền không?
+**Group B – object-level:** Within a valid batch, which items belong to another tenant, another owner, are already paid, or lost shared permissions? Was any item processed unlawfully?
 
-**Nhóm C – execution semantics:** Khi item lỗi giữa chừng, hệ thống có rollback đúng atomic không, partial có chỉ xử lý subset được Permit không, retry có gây trùng không, audit/response có phản ánh sự thật không?
+**Group C – execution semantics:** When an item fails mid-way, does atomic roll back cleanly, does partial process only the Permitted subset, do retries avoid duplicates, and do audits/responses reflect reality?
 
-### 23.2. Ví dụ kiểm thử tích hợp
+### 23.2. Integration test example
 
 ~~~ts
 describe("Batch invoice approval authorization", () => {
@@ -1101,11 +1100,11 @@ describe("Batch invoice approval authorization", () => {
 });
 ~~~
 
-**TEST_TOKEN_U17/U29** là placeholders cho fixture test được phép; test runner phải dùng session/credential test. Nên kiểm tra thêm **I-101 không đổi** trong ca atomic cross-tenant, và đảm bảo worker/queue không có job đã được tạo trái phép.
+**TEST_TOKEN_U17/U29** are placeholders for authorized test fixtures; test runners must use valid test sessions/credentials. Also assert **I-101 remains unchanged** in the atomic cross-tenant test and verify no unauthorized jobs exist in worker/queue stores.
 
-## 24. Tình huống thực hành: import và bulk role assignment
+## 24. Practical scenario: bulk import and role assignment
 
-Một ứng dụng SaaS cho TenantRoleManager của T-ALPHA import danh sách thành viên và role từ CSV. File chứa:
+A SaaS lets `TenantRoleManager` of T-ALPHA import members and roles from a CSV. The file contains:
 
 ~~~text
 userId,tenantId,role
@@ -1115,59 +1114,59 @@ U-93,T-BETA,TenantAdmin
 U-94,T-ALPHA,GlobalAdmin
 ~~~
 
-Backend chỉ kiểm tra người gọi có role **TenantRoleManager**, sau đó dùng service account tạo mọi assignment.
+The backend checks only that the caller holds **TenantRoleManager**, then uses a service account to create every assignment.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây là BFLA, BOLA hay property-level authorization nếu API chấp nhận cả bốn dòng?
-2. Permission batch và item nào phải có?
-3. Những thuộc tính nào phải lấy từ nguồn server thay vì CSV?
-4. Khi gặp U-93 và U-94, nên xử lý atomic và partial thế nào?
-5. Nếu import chạy trong worker sau 30 phút, cần kiểm tra gì?
-6. Audit cần ghi gì để giải thích hành động?
-7. Đề xuất ít nhất năm test âm tính để ngăn leo thang quyền.
+1. Is this BFLA, BOLA, or property-level authorization if the API accepts all four rows?
+2. Which batch and item permissions are required?
+3. Which attributes must come from server sources rather than the CSV?
+4. When encountering U-93 and U-94, how should atomic vs. partial modes behave?
+5. If the import runs in a worker 30 minutes later, what must be checked?
+6. What should the audit log record to explain the action?
+7. Propose at least five negative tests to prevent privilege escalation.
 
-### Gợi ý đáp án
+### Suggested answers
 
-**1. Nhiều lớp:** Nếu caller không có quyền import mà vẫn gọi được là BFLA. Nếu role manager T-ALPHA gán role cho user/tenant B là BOLA hoặc sai scope. Nếu tự cấp GlobalAdmin qua trường CSV là lỗi authorization ở thuộc tính role target và chức năng cấp quyền.
+**1. Multiple layers:** If a caller lacks import permission yet can invoke it, that is BFLA. If T-ALPHA's role manager assigns roles to a user/tenant B, that is BOLA or scope violation. Granting `GlobalAdmin` via a CSV field is a target-role property authorization and privileged-function failure.
 
-**2. Permissions:** **member:import:tenant** cho chức năng; **role:assign:tenant** cho từng assignment, kèm kiểm tra role target thuộc allowlist và người nhận có membership hợp lệ. Nếu cần role đặc quyền, dùng workflow phê duyệt riêng.
+**2. Permissions:** **member:import:tenant** for the function; **role:assign:tenant** for each assignment, plus verifying the target role is in the allowlist and the recipient holds a valid membership. High-privilege roles require separate approval workflows.
 
-**3. Dữ liệu tin cậy:** Actor identity và tenant scope phải được server xác minh. CSV chỉ là yêu cầu nhập; tenantId, target role, membership và giới hạn người nhận đều phải được kiểm chứng.
+**3. Trusted data:** Actor identity and tenant scope must be server-verified. The CSV is merely input intent; `tenantId`, target role, membership, and recipient bounds must all be verified.
 
-**4. Atomic/partial:** Atomic mode chặn toàn bộ nếu có dòng sai. Partial mode có thể xử lý hai dòng hợp lệ U-91/U-92, không tạo assignment của U-93/U-94; response không lộ dữ liệu tenant B.
+**4. Atomic/partial:** Atomic mode blocks the entire import if any row fails. Partial mode can process valid rows U-91/U-92 while creating no assignments for U-93/U-94; responses must not leak tenant B data.
 
-**5. Worker:** Xác minh job source, tenant scope, permission hiện hành hoặc delegation có thời hạn, policy version, idempotency và quyền của workload.
+**5. Worker:** Verify job origin, tenant scope, active permissions or expiring delegation, policy version, idempotency, and workload permissions.
 
-**6. Audit:** Actor, jobId, action, tenant, số dòng, role target, thành công/từ chối, reasonCode, policy version và người duyệt nếu có, bảo vệ PII.
+**6. Audit:** Actor, `jobId`, action, tenant, row counts, target roles, succeeded/denied counts, `reasonCode`, policy version, and approver if any, while protecting PII.
 
-**7. Test:** Viewer gọi import, CSV tenant B, GlobalAdmin target, actor tự nâng quyền, role vừa revoke, user không phải member, partial leak, duplicate job retry, policy service timeout.
+**7. Tests:** Viewer calling import, CSV targeting tenant B, `GlobalAdmin` target role, actor self-escalation, recently revoked role, non-member user, partial metadata leak, duplicate job retry, and policy service timeout.
 
-## 25. Checklist bảo vệ batch function
+## 25. Batch function protection checklist
 
-- [ ] Batch function được định danh bằng action/permission rõ ràng, không dựa vào tên URL hay UI.
-- [ ] Caller phải có quyền sử dụng chức năng batch trong tenant/scope phù hợp.
-- [ ] Mọi item có quyết định authorization riêng hoặc predicate dữ liệu được chứng minh tương đương.
-- [ ] Role RBAC kết hợp owner, project, tenant, status, classification và rule ABAC khi cần.
-- [ ] Client không tự tạo quyền bằng tenantId, role, force, allow hoặc tên hàm.
-- [ ] Input có giới hạn kích thước, định dạng ID, số phần tử, duplicate và quota.
-- [ ] Batch-by-filter tạo tập item từ scope đáng tin trước khi áp filter của client.
-- [ ] All-or-nothing/partial success được định nghĩa rõ, không tự đổi mode.
-- [ ] Atomic có transaction/rollback thực sự; partial không thao tác item Deny.
-- [ ] Response và preview không tiết lộ ID/owner/tenant ngoài quyền.
-- [ ] SQL UPDATE/DELETE ràng buộc tenant, status, owner/relation và version khi phù hợp.
-- [ ] Không có side effect trước khi có Permit phù hợp, kể cả enqueue job.
-- [ ] TOCTOU, attribute freshness, revoke và policy version drift được xử lý.
-- [ ] PDP/PIP unavailable không làm batch fail open.
-- [ ] REST, GraphQL, import, export, bulk, background worker dùng cùng domain policy.
-- [ ] Worker xác minh job source, actor/delegation, workload identity và scope.
-- [ ] Job status, result và download được phân quyền riêng theo object.
-- [ ] Có idempotency khi retry và xử lý message delivery trùng.
-- [ ] Audit có actor/action/tenant/mode/item counts/decision/policyVersion và correlation IDs.
-- [ ] Kiểm thử BFLA, BOLA, property-level, cross-tenant, mixed batch và xung đột transaction.
-- [ ] Kiểm tra DB, queue, output file và audit sau Deny, không chỉ HTTP status.
-- [ ] Trước khi phát hành, review policy và permission change ảnh hưởng tới hàng loạt item.
+- [ ] Batch functions are identified by explicit actions/permissions, never URL names or UI elements.
+- [ ] Caller is authorized to invoke the batch function in the right tenant/scope.
+- [ ] Every item receives its own authorization decision or a proven equivalent data predicate.
+- [ ] RBAC roles combine with owner, project, tenant, status, classification, and ABAC rules as needed.
+- [ ] Clients cannot self-grant permissions via `tenantId`, `role`, `force`, `allow`, or function name.
+- [ ] Inputs enforce size limits, ID formats, max item counts, duplicate rules, and quotas.
+- [ ] Batch-by-filter builds the item set from a trusted scope before applying client filters.
+- [ ] All-or-nothing vs. partial success is explicitly defined; clients cannot flip modes arbitrarily.
+- [ ] Atomic enforces true transactions/rollbacks; partial never touches Denied items.
+- [ ] Responses and previews leak no out-of-scope IDs, owners, or tenants.
+- [ ] SQL UPDATE/DELETE statements constrain tenant, status, owner/relationship, and version where appropriate.
+- [ ] Zero side effects occur before a valid Permit, including job enqueues.
+- [ ] TOCTOU, attribute freshness, revocation, and policy version drift are handled.
+- [ ] PDP/PIP unavailability never causes the batch to fail open.
+- [ ] REST, GraphQL, import, export, bulk, and background workers share the same domain policy.
+- [ ] Workers verify job authenticity, actor/delegation, workload identity, and scope.
+- [ ] Job status, results, and downloads enforce separate object-level permissions.
+- [ ] Retries enforce idempotency and handle duplicate message delivery safely.
+- [ ] Audits capture actor, action, tenant, mode, item counts, decision, policyVersion, and correlation IDs.
+- [ ] Tests cover BFLA, BOLA, property-level, cross-tenant, mixed batches, and transaction conflicts.
+- [ ] Verify DB, queues, output files, and audits after Deny—not just HTTP status.
+- [ ] Before release, review policy and permission changes affecting bulk items.
 
-## Ghi nhớ
+## Key takeaways
 
-**Batch function làm tăng phạm vi và tác động của một lần gọi, nên authorization phải diễn ra ở cả cấp chức năng lẫn cấp từng đối tượng.** Một user có quyền thao tác một invoice chưa chắc có quyền chạy batch, và một người được gọi batch cũng không tự được thao tác mọi invoice. Thiết kế đúng cần **subject – action – resource – context**, scoped RBAC, ABAC/SoD theo item, lựa chọn rõ **atomic hoặc partial**, kiểm tra ở server và tại điểm ghi, idempotency cho retry, bảo vệ worker/job và audit. Khi thiếu Permit hợp lệ cho chức năng hoặc item, PEP không được thực hiện hành động trái quyền; đặc biệt cần kiểm tra cross-tenant, side effect và batch chạy qua nhiều đường API.
+**Batch functions amplify the scope and impact of a single call, so authorization must run at both the function level and the per-object level.** A user permitted to operate on one invoice may not be allowed to run a batch, and someone permitted to invoke a batch may not touch every invoice. Sound design requires **subject – action – resource – context**, scoped RBAC, per-item ABAC/SoD, an explicit **atomic or partial** choice, server- and write-time checks, retry idempotency, worker/job protection, and auditing. Without a valid Permit for both the function and each item, the PEP must execute zero unauthorized actions—especially across tenants, side effects, and multiple API entry points.

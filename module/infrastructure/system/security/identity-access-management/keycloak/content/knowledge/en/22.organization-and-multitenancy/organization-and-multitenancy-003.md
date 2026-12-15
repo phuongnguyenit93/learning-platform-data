@@ -1,67 +1,67 @@
-# Tên miền tổ chức và định tuyến đăng nhập
+# Organization Domains and Login Routing
 
-## 1. Tên miền giúp tìm đường đăng nhập, nhưng chưa chứng minh quyền tenant
+## 1. Domains Help Find the Login Path, Not Prove Tenant Authorization
 
-Một nền tảng B2B phục vụ nhiều doanh nghiệp có thể nhận địa chỉ `lan@acme.example` và đề xuất đăng nhập qua nhà cung cấp danh tính của Acme. Cách này giúp người dùng không phải tự chọn giữa nhiều nút đăng nhập.
+A B2B platform serving multiple enterprises can accept `lan@acme.example` and suggest logging in through Acme's identity provider. This saves users from having to choose manually among many login buttons.
 
-Tuy nhiên, chuỗi email mà người dùng nhập là một **gợi ý định tuyến**, không phải bằng chứng rằng người đó đã được xác thực hoặc là thành viên của tổ chức.
+However, the email string a user enters is a **routing hint**, not proof that the person is authenticated or is a member of the organization.
 
-Ba quyết định cần tách riêng:
+Three decisions must be kept separate:
 
-| Quyết định | Câu hỏi | Bằng chứng cần thiết |
+| Decision | Question | Required Evidence |
 | --- | --- | --- |
-| Định tuyến | Nên đưa người dùng tới luồng hoặc IdP nào? | Cấu hình domain, tổ chức và ngữ cảnh được chấp nhận |
-| Xác thực | Người quay về là ai? | Kết quả OIDC/SAML hợp lệ từ nguồn tin cậy |
-| Phân quyền tenant | Người đó được làm gì trong tổ chức nào? | Membership, role, permission và dữ liệu tenant được kiểm tra |
+| Routing | Which flow or IdP should the user be directed to? | Accepted domain, organization, and context configuration |
+| Authentication | Who returned? | Valid OIDC/SAML result from a trusted source |
+| Tenant authorization | What can that person do in which organization? | Verified membership, roles, permissions, and tenant data |
 
-Keycloak Organizations có thể tham gia mô hình tổ chức, domain và liên kết identity provider. Khả năng, tên trường và hành vi identity-first login phải được đối chiếu với phiên bản và authentication flow đang triển khai.
+Keycloak Organizations can participate in modeling organizations, domains, and identity provider links. Capabilities, field names, and identity-first login behavior must be verified against the deployed version and authentication flow.
 
-Bài học tập trung vào thiết kế định tuyến có ranh giới rõ ràng, tránh biến một tiện ích đăng nhập thành đường cấp quyền ngoài dự kiến.
+This lesson focuses on designing routing with clear boundaries, avoiding turning a login convenience into an unintended permission-granting path.
 
-## 2. Những loại tên miền dễ bị nhầm lẫn
+## 2. Types of Domains Commonly Confused
 
-Trong một hệ thống có nhiều tổ chức, từ “domain” có thể chỉ những thứ khác nhau:
+In a multi-organization system, the word "domain" can refer to different things:
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 | --- | --- | --- |
-| Domain email của tổ chức | `acme.example` | Dùng nhận diện hoặc định tuyến theo miền email đã cấu hình |
-| Hostname Keycloak | `sso.platform.example` | Địa chỉ dịch vụ xác thực được ứng dụng tin cậy |
-| Hostname portal tenant | `acme.portal.example` | Điểm vào ứng dụng gắn với một tenant theo cấu hình |
-| Hostname IdP doanh nghiệp | `identity.acme.example` | Máy chủ danh tính upstream của khách hàng |
-| Issuer của realm | `https://sso.platform.example/realms/b2b` | Định danh nguồn phát hành token OIDC |
+| Organization email domain | `acme.example` | Used for identification or routing by configured email domain |
+| Keycloak hostname | `sso.platform.example` | Authentication service address trusted by applications |
+| Tenant portal hostname | `acme.portal.example` | Application entry point associated with a tenant by configuration |
+| Enterprise IdP hostname | `identity.acme.example` | Customer's upstream identity server |
+| Realm issuer | `https://sso.platform.example/realms/b2b` | Identifier of the OIDC token issuing authority |
 
-Thêm `acme.example` vào domain của một organization không tự tạo DNS, chứng thư TLS, hostname đăng nhập riêng hoặc một realm mới.
+Adding `acme.example` to an organization's domains does not automatically create DNS records, TLS certificates, a dedicated login hostname, or a new realm.
 
-Tương tự, mở portal bằng `acme.portal.example` không tự chứng minh caller là thành viên Acme. Hostname có thể cung cấp ngữ cảnh tenant, nhưng ứng dụng vẫn phải kiểm tra membership sau xác thực.
+Similarly, opening the portal at `acme.portal.example` does not prove the caller is an Acme member. The hostname can supply tenant context, but the application must still verify membership after authentication.
 
-Nếu nhiều organization nằm trong cùng realm, chúng thường dùng cùng issuer của realm theo cấu hình đó. Organization không tự trở thành một issuer độc lập chỉ vì có domain riêng.
+If multiple organizations reside in the same realm, they generally share the realm's issuer under that configuration. An organization does not become an independent issuer simply by having its own domain.
 
-## 3. Mô hình ánh xạ domain, organization và IdP
+## 3. Domain, Organization, and IdP Mapping Model
 
-Một tổ chức có thể sở hữu nhiều domain và có một hoặc nhiều đường đăng nhập được chấp nhận.
+An organization can own multiple domains and have one or more accepted login paths.
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 Organization: Acme
-  ID ổn định: org-acme
-  Domain:
+  Stable ID: org-acme
+  Domains:
     acme.example
     acme.vn
-  Identity provider đã liên kết:
+  Linked identity providers:
     acme-oidc
 
 Organization: Northwind
-  ID ổn định: org-northwind
-  Domain:
+  Stable ID: org-northwind
+  Domains:
     northwind.example
-  Identity provider đã liên kết:
+  Linked identity providers:
     northwind-saml
 ```
 
-`org-acme` và các alias ở đây chỉ là tên minh họa. Cần phân biệt ID tổ chức ổn định với tên hiển thị hoặc alias có thể thay đổi.
+`org-acme` and the aliases here are illustrative names only. Distinguish a stable organization ID from a mutable display name or alias.
 
-Một bảng định tuyến có thể được mô tả về mặt logic như sau:
+A routing table can be described logically as follows:
 
 ```json
 {
@@ -80,196 +80,196 @@ Một bảng định tuyến có thể được mô tả về mặt logic như s
 }
 ```
 
-Đây là mô hình thiết kế, không phải schema request quản trị Keycloak. Một phần hoặc toàn bộ ánh xạ có thể nằm trong cấu hình Organizations và flow phù hợp thay vì một file riêng của ứng dụng.
+This is a design model, not a Keycloak admin request schema. Part or all of the mapping may live inside Organizations configuration and the appropriate flow rather than a separate application file.
 
-Nên thiết kế domain có chủ thể chịu trách nhiệm rõ ràng và xử lý xung đột đăng ký theo chính sách. Không để hai khách hàng độc lập cùng được tự động chọn từ một domain mà không có cách phân biệt đáng tin cậy. Kiểm tra cả ràng buộc của phiên bản Keycloak lẫn quy trình quản trị của nền tảng.
+Domains should have clear ownership and policy-driven conflict resolution. Do not allow two independent customers to be auto-selected from a single domain without a reliable disambiguation method. Check both Keycloak version constraints and the platform's administrative procedures.
 
-## 4. Cấu hình và kiểm chứng quyền kiểm soát domain
+## 4. Configuring and Verifying Domain Control
 
-Trước khi dùng một domain để định tuyến đăng nhập doanh nghiệp, cần xác định ai được phép khai báo domain cho organization.
+Before using a domain for enterprise login routing, define who is permitted to claim a domain for an organization.
 
-Một quy trình onboarding có thể gồm:
+An onboarding workflow may include:
 
-1. Xác nhận quản trị viên khách hàng có thẩm quyền với tổ chức.
-2. Kiểm tra domain chưa thuộc một đăng ký xung đột theo chính sách.
-3. Thu thập bằng chứng quyền kiểm soát domain, chẳng hạn một thử thách DNS hoặc quy trình xác minh doanh nghiệp phù hợp.
-4. Xác minh độc lập cấu hình IdP và nguồn danh tính được tin cậy.
-5. Thêm domain vào organization và bật quy tắc định tuyến cần thiết.
-6. Chạy kiểm thử với người dùng được phép, người dùng ngoài tổ chức và trường hợp lỗi.
-7. Ghi dấu vết người thực hiện, thời điểm và cơ sở chấp thuận.
+1. Confirming the customer administrator has authority over the organization.
+2. Checking that the domain does not belong to a conflicting registration under policy.
+3. Collecting evidence of domain control, such as a DNS challenge or appropriate business verification process.
+4. Independently verifying the IdP configuration and trusted identity source.
+5. Adding the domain to the organization and enabling required routing rules.
+6. Testing with authorized users, non-organization users, and failure cases.
+7. Recording an audit trail of who performed the action, when, and the basis for approval.
 
-Nếu giao diện hoặc API có trạng thái như domain đã xác minh, phải hiểu cơ chế thật của trạng thái đó trên phiên bản đang dùng. Không mặc định một dấu chọn quản trị đồng nghĩa Keycloak đã tự thực hiện thử thách DNS và xác minh quyền sở hữu bên ngoài.
+If a UI or API has a status such as domain verified, understand the actual mechanism behind that status in the version in use. Do not assume an administrative checkbox means Keycloak has automatically performed an external DNS challenge and verified ownership.
 
-Chứng minh kiểm soát DNS cũng chưa chứng minh mọi địa chỉ cùng domain đều là người dùng được cấp quyền. Nó phục vụ quản trị tên miền; membership và quyền vẫn cần được thiết lập theo chính sách.
+Proving DNS control also does not prove every address under that domain is an authorized user. It governs domain administration; membership and permissions must still be established by policy.
 
-Một hộp thư như `admin@acme.example` hoặc một email đã được xác minh có thể là dữ liệu của quy trình, nhưng không nên tự trở thành quyền quản trị toàn bộ organization nếu chưa có cơ chế cấp quyền phù hợp.
+A mailbox like `admin@acme.example` or a verified email can be an input to a workflow, but should not automatically confer administrative rights over the entire organization without a proper authorization mechanism.
 
-## 5. Chuẩn hóa domain trước khi đối chiếu
+## 5. Normalize Domains Before Matching
 
-Đối chiếu domain cần rõ ràng và nhất quán giữa onboarding, đăng nhập và các thành phần quản trị.
+Domain matching must be explicit and consistent across onboarding, login, and administrative components.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Phân tích địa chỉ theo quy tắc email mà ứng dụng chấp nhận, không suy domain từ một URL bất kỳ.
-- Chuẩn hóa phần domain theo quy tắc DNS/IDNA phù hợp; thống nhất cách lưu và so sánh tên miền quốc tế hóa.
-- Xử lý khoảng trắng, dấu chấm cuối và dữ liệu không hợp lệ theo chính sách xác định trước.
-- Không tự thay đổi ý nghĩa phần local của địa chỉ email chỉ để đơn giản hóa định tuyến.
-- Đặt giới hạn độ dài và xử lý đầu vào có kiểm soát.
+- Parse addresses according to the email rules accepted by the application; do not infer domains from an arbitrary URL.
+- Normalize the domain portion using appropriate DNS/IDNA rules; standardize how internationalized domain names are stored and compared.
+- Handle whitespace, trailing dots, and invalid input according to a predefined policy.
+- Do not alter the semantics of the local part of an email address merely to simplify routing.
+- Enforce length limits and controlled input handling.
 
-Ví dụ khi domain được đăng ký là `acme.example`:
+Example when the registered domain is `acme.example`:
 
-| Đầu vào | Cách xử lý cần cân nhắc |
+| Input | Handling Considerations |
 | --- | --- |
-| `lan@acme.example` | Khớp domain đã đăng ký |
-| `lan@ACME.EXAMPLE` | Có thể khớp sau chuẩn hóa phần domain |
-| `lan@dept.acme.example` | Không tự khớp nếu chưa có chính sách cho subdomain |
-| `lan@acme.example.attacker.example` | Không được khớp `acme.example` |
-| `lan@notacme.example` | Không được khớp bằng phép tìm chuỗi con |
-| Một domain Unicode nhìn gần giống | Phải đối chiếu giá trị đã chuẩn hóa, không dựa vào hình thức hiển thị |
+| `lan@acme.example` | Matches the registered domain |
+| `lan@ACME.EXAMPLE` | Can match after domain normalization |
+| `lan@dept.acme.example` | Should not auto-match without a subdomain policy |
+| `lan@acme.example.attacker.example` | Must not match `acme.example` |
+| `lan@notacme.example` | Must not match via substring search |
+| A visually similar Unicode domain | Must compare normalized values, not visual appearance |
 
-Không dùng điều kiện kiểu:
+Do not use conditions like:
 
 ```text
 email contains "acme.example"
 ```
 
-Nếu cho phép subdomain, phải có quy tắc ranh giới nhãn DNS chính xác và quy trình xác nhận phạm vi. Một phép so sánh hậu tố thiếu dấu phân cách có thể khớp cả domain không liên quan.
+If subdomains are permitted, enforce exact DNS label boundary rules and a scope confirmation process. A suffix comparison missing a delimiter can match unrelated domains.
 
-Không mặc định đăng ký domain gốc tự cấp quyền cho mọi subdomain, cũng không coi một wildcard được hỗ trợ ở nơi khác là wildcard domain của Organizations.
+Do not assume registering a root domain automatically authorizes all subdomains, nor treat a wildcard supported elsewhere as an Organizations wildcard domain.
 
-## 6. Luồng identity-first login
+## 6. Identity-First Login Flow
 
-Identity-first login thường bắt đầu bằng một thông tin nhận diện như email hoặc username, rồi xác định cách đăng nhập tiếp theo.
+Identity-first login typically starts with an identifier such as an email or username, then determines the next login step.
 
 ```mermaid
 flowchart TD
-    START[Người dùng mở ứng dụng] --> CTX[Xác định ngữ cảnh tổ chức nếu có]
-    CTX --> EMAIL[Nhận thông tin đăng nhập ban đầu]
-    EMAIL --> LOOKUP[Đối chiếu domain với cấu hình tin cậy]
-    LOOKUP --> MATCH{Có tuyến phù hợp?}
-    MATCH -->|Có| IDP[Chọn IdP hoặc bước đăng nhập được cấu hình]
-    MATCH -->|Không| FALLBACK[Luồng chung hoặc lựa chọn có kiểm soát]
-    IDP --> AUTH[Xác thực tại nguồn tin cậy]
+    START[User opens application] --> CTX[Determine organization context if present]
+    CTX --> EMAIL[Receive initial login identifier]
+    EMAIL --> LOOKUP[Match domain against trusted configuration]
+    LOOKUP --> MATCH{Matching route?}
+    MATCH -->|Yes| IDP[Select configured IdP or login step]
+    MATCH -->|No| FALLBACK[Generic flow or controlled selection]
+    IDP --> AUTH[Authenticate at trusted source]
     FALLBACK --> AUTH
-    AUTH --> MEMBER[Kiểm tra danh tính và membership]
-    MEMBER --> TENANT[Thiết lập tenant được phép cho ứng dụng]
+    AUTH --> MEMBER[Verify identity and membership]
+    MEMBER --> TENANT[Establish permitted tenant for application]
 ```
 
-Trong Keycloak, việc dùng domain tổ chức, identity provider liên kết và các tùy chọn tự động redirect cần đúng với authentication flow đã cấu hình. Không chỉ thêm một domain rồi giả định mọi client và mọi flow sẽ tự có cùng hành vi.
+In Keycloak, using organization domains, linked identity providers, and auto-redirect options must align with the configured authentication flow. Do not simply add a domain and assume all clients and flows will automatically exhibit the same behavior.
 
-Những thông tin như `login_hint` có thể giúp điền hoặc định tuyến, nhưng không xác thực người dùng. Nếu dùng `kc_idp_hint`, đó là gợi ý tới alias IdP được cấu hình trong Keycloak, không phải một URL IdP tùy ý do caller cung cấp.
+Hints such as `login_hint` can help pre-fill or route, but do not authenticate the user. If using `kc_idp_hint`, it hints at an IdP alias configured in Keycloak, not an arbitrary IdP URL supplied by the caller.
 
-Không tự tạo tên tham số như `tenant_hint` rồi coi nó là tính năng chuẩn tự được Keycloak thực thi. Ứng dụng có thể có tham số riêng, nhưng phải mô tả rõ nơi xử lý và kiểm tra.
+Do not invent parameter names like `tenant_hint` and treat them as a standard feature automatically enforced by Keycloak. An application can have its own parameters, but must clearly document where they are processed and validated.
 
-## 7. Giữ ngữ cảnh tổ chức qua giao dịch đăng nhập
+## 7. Preserving Organization Context Across the Login Transaction
 
-Người dùng có thể bắt đầu tại portal của Acme hoặc từ một lời mời vào Acme. Ngữ cảnh ban đầu cần được lưu trong giao dịch đăng nhập phía đáng tin cậy.
+A user may start at the Acme portal or from an invitation into Acme. The initial context must be stored in a trusted login transaction state.
 
-Ví dụ:
+Example:
 
 ```text
-Giao dịch đăng nhập:
-  issuer được chấp nhận
+Login transaction:
+  accepted issuer
   client ID
-  organization ID dự kiến
-  state và nonce
-  dữ liệu PKCE
-  đích quay về đã kiểm tra
-  thời hạn
+  expected organization ID
+  state and nonce
+  PKCE data
+  validated return destination
+  expiration
 ```
 
-Không giữ organization ID chỉ trong một tham số mà callback nhận lại rồi tin nguyên trạng. `state` và kho giao dịch cần ràng buộc callback với ngữ cảnh đã khởi tạo theo khả năng của thư viện.
+Do not store the organization ID solely in a parameter echoed back to the callback and trust it verbatim. `state` and the transaction store must bind the callback to the initiated context according to the library's capabilities.
 
-Sau khi xác thực:
+After authentication:
 
-1. Xác minh kết quả OIDC/SAML theo giao thức.
-2. Xác định danh tính ổn định, không chỉ đọc email hiển thị.
-3. Kiểm tra membership hoặc quy trình chấp nhận lời mời phù hợp.
-4. Xác nhận organization được chọn là một organization mà chủ thể được phép sử dụng.
-5. Chỉ sau đó mới thiết lập ngữ cảnh tenant cho phiên ứng dụng.
+1. Verify the OIDC/SAML result per protocol.
+2. Identify the stable identity, not merely reading the display email.
+3. Verify membership or the appropriate invitation acceptance workflow.
+4. Confirm the selected organization is one the subject is permitted to use.
+5. Only then establish the tenant context for the application session.
 
-Nếu token chứa thông tin organization theo client scope hoặc mapper đã cấu hình, ứng dụng phải hiểu đúng hợp đồng của claim đó. Không mặc định mọi token đều có cùng cấu trúc hoặc chứa đúng organization mà caller tự chọn trên URL.
+If the token contains organization information via configured client scopes or mappers, the application must understand that claim's contract accurately. Do not assume every token has the same structure or contains the exact organization the caller picked in the URL.
 
-Nếu claim không đủ cho quyết định, dùng một nguồn membership đáng tin cậy hoặc bước kiểm tra được thiết kế rõ. Không tự điền organization vào principal chỉ từ domain của email vừa nhập.
+If claims are insufficient for a decision, use a trustworthy membership source or an explicitly designed verification step. Do not populate an organization onto the principal solely from the domain of the email just entered.
 
-## 8. Người ngoài domain và người thuộc nhiều tổ chức
+## 8. External-Domain Users and Multi-Organization Users
 
-Domain routing không bao phủ mọi quan hệ B2B.
+Domain routing does not cover every B2B relationship.
 
-### Khách mời dùng email khác domain
+### Guests Using a Different Domain Email
 
-Một chuyên gia dùng `consultant@partner.example` có thể được mời vào Acme. Nếu chính sách cho phép, việc email không thuộc `acme.example` không tự phủ nhận membership đã được thiết lập hợp lệ.
+A consultant using `consultant@partner.example` may be invited into Acme. If policy permits, the email not belonging to `acme.example` does not invalidate a properly established membership.
 
-Cần có đường vào phù hợp như lời mời hoặc lựa chọn organization sau xác thực. Đường này vẫn phải kiểm tra quyền, không phải ngoại lệ “bỏ qua tenant”.
+Provide an appropriate entry path such as an invitation or post-authentication organization selection. This path must still enforce permission checks, not act as a "bypass tenant" exception.
 
-### Một người thuộc nhiều organization
+### One Person Belonging to Multiple Organizations
 
-Một tài khoản có thể có nhiều membership theo mô hình triển khai. Domain email có thể gợi ý một organization nhưng không tự xác định toàn bộ các organization mà người đó được phép làm việc.
+An account can hold multiple memberships depending on the deployed model. An email domain may suggest one organization, but does not determine all organizations that person is permitted to work in.
 
-Ứng dụng có thể cho chọn một organization trong tập được phép sau xác thực. Khi đổi organization, kiểm tra lại membership và quyền; không chỉ thay một biến `tenantId` ở trình duyệt.
+The application can let the user select an organization from the permitted set after authentication. When switching organizations, re-verify membership and permissions; do not merely swap a `tenantId` variable in the browser.
 
-### Domain công cộng hoặc dùng chung
+### Public or Shared Domains
 
-Không dùng một domain email công cộng làm căn cứ tự động đưa mọi người dùng vào cùng một khách hàng. Những domain chia sẻ cần một cơ chế phân biệt khác, chẳng hạn invitation hoặc ngữ cảnh organization được xác minh.
+Do not use a public email domain as grounds to automatically place all users into the same customer. Shared domains require another disambiguation mechanism, such as invitations or verified organization context.
 
-Nếu không có tuyến duy nhất, hiển thị lựa chọn có kiểm soát hoặc dùng luồng chung. Không chọn một khách hàng ngẫu nhiên hoặc lấy bản ghi đầu tiên trong kết quả.
+If there is no unique route, present a controlled selection or use a generic flow. Do not pick a random customer or take the first record in the result set.
 
-## 9. Liên kết IdP không đồng nghĩa tin mọi email upstream
+## 9. IdP Linking Does Not Mean Trusting Every Upstream Email
 
-Một IdP doanh nghiệp phải được cấu hình và kiểm chứng riêng: issuer hoặc entity ID, khóa/chứng thư, endpoint, audience và các quy tắc xác minh của giao thức.
+An enterprise IdP must be configured and verified independently: issuer or entity ID, keys/certificates, endpoints, audience, and protocol verification rules.
 
-Sau đó cần quyết định claim nào được dùng cho liên kết tài khoản, email và membership. Không coi mọi giá trị `email` trong một assertion hoặc token là bằng chứng tổ chức nếu nguồn phát hành chưa được xác minh đúng.
+Then decide which claims are used for account linking, email, and membership. Do not treat every `email` value in an assertion or token as organizational proof if the issuing source has not been properly verified.
 
-Ngay cả email đã được xác minh cũng không tự mô tả role nghiệp vụ. Một người kiểm soát hộp thư thuộc domain không nhất thiết là quản trị viên hay người phê duyệt của tenant.
+Even a verified email does not describe business roles. Someone controlling a mailbox in the domain is not necessarily a tenant administrator or approver.
 
-Việc liên kết tài khoản cần dựa trên quan hệ định danh đáng tin cậy theo mô hình broker. Không tự gộp tài khoản khác nhau chỉ vì email trùng, đặc biệt khi thay IdP hoặc chuyển domain.
+Account linking should rely on trusted identity relationships per the broker model. Do not automatically merge distinct accounts solely on matching email, especially when changing IdPs or switching domains.
 
-Nếu một organization có nhiều IdP, định nghĩa khi nào chọn từng IdP hoặc cho người dùng lựa chọn. Không để một hint do caller tự sửa chuyển sang IdP không được chấp nhận cho ngữ cảnh đó rồi tự động giữ nguyên quyền tenant.
+If an organization has multiple IdPs, define when each is selected or let the user choose. Do not let a caller-modified hint switch to an unaccepted IdP for that context and automatically retain tenant privileges.
 
-Ứng dụng cũng không nên tự khám phá issuer từ domain email bằng cách gọi tới mọi URL suy đoán. Cấu hình IdP tin cậy phải được quản lý, tránh gửi người dùng hoặc dữ liệu xác thực tới nơi không được kiểm soát.
+Applications should also not dynamically discover issuers from email domains by calling arbitrary guessed URLs. Trusted IdP configurations must be governed to avoid sending users or authentication data to uncontrolled destinations.
 
-## 10. Định tuyến lỗi phải có điểm dừng
+## 10. Failed Routing Must Have a Stopping Point
 
-Những tình huống sau cần hành vi rõ ràng:
+The following situations require explicit behavior:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 | --- | --- |
-| Domain không được biết | Luồng chung, lựa chọn tổ chức hoặc thông báo phù hợp |
-| Organization bị vô hiệu hóa | Dừng theo chính sách, không dùng tuyến cũ để tiếp tục |
-| Nhiều IdP có thể phù hợp | Lựa chọn hoặc quy tắc đã xác định, không chọn tùy tiện |
-| Người xác thực không có membership | Từ chối tenant hoặc xử lý invitation, không tự cấp quyền |
-| IdP upstream lỗi | Thông báo hoặc fallback đã được phê duyệt, không mở một đường đăng nhập yếu hơn mặc định |
-| Context organization mất hoặc không khớp | Kết thúc giao dịch hoặc yêu cầu chọn lại có kiểm soát |
+| Unknown domain | Generic flow, organization selector, or appropriate message |
+| Disabled organization | Stop per policy; do not continue via stale routes |
+| Multiple IdPs could match | Selection or defined rule; do not pick arbitrarily |
+| Authenticated user lacks membership | Deny tenant or process invitation; do not auto-grant permissions |
+| Upstream IdP error | Message or approved fallback; do not open a weaker login path by default |
+| Missing or mismatched organization context | Terminate transaction or require controlled re-selection |
 
-Một lỗi thiếu membership không nên tự động redirect tới cùng IdP mãi. Người dùng có thể đã xác thực thành công nhưng không được phép vào organization đang chọn.
+A missing-membership error should not redirect back to the same IdP in a loop. The user may have authenticated successfully yet not be permitted into the selected organization.
 
-Nếu cho phép fallback từ IdP doanh nghiệp sang tài khoản cục bộ, phải đánh giá ảnh hưởng tới chính sách xác thực của khách hàng. Fallback không được vô tình bỏ MFA, yêu cầu nguồn danh tính hoặc quy tắc bắt buộc khác.
+If fallback from an enterprise IdP to a local account is permitted, assess the impact on the customer's authentication policy. Fallback must not accidentally bypass MFA, identity-source requirements, or other mandatory rules.
 
-Thông báo và tốc độ phản hồi cũng cần được thiết kế để hạn chế việc dò tên khách hàng hoặc tài khoản ngoài nhu cầu sản phẩm. Có thể dùng thông báo chung và giới hạn tần suất thay vì trả toàn bộ ánh xạ domain/IdP cho mọi caller.
+Error messages and response timing should also be designed to limit customer or account enumeration beyond product needs. Generic messages and rate limiting can be used instead of returning the full domain/IdP mapping to every caller.
 
-## 11. Domain thay đổi là một sự kiện vòng đời
+## 11. Domain Changes Are a Lifecycle Event
 
-Doanh nghiệp có thể đổi tên, mua thêm domain, tách công ty hoặc ngừng sử dụng một miền email. Thay domain routing không tự tương đương việc di chuyển hoặc xóa membership hiện có.
+Enterprises may rebrand, acquire additional domains, split companies, or retire an email domain. Changing domain routing is not automatically equivalent to migrating or deleting existing memberships.
 
-Quy trình thay đổi nên xem xét:
+A change process should consider:
 
-1. Bằng chứng quyền kiểm soát domain mới.
-2. Xung đột với organization khác.
-3. Ánh xạ tới IdP cũ hay IdP mới.
-4. Tài khoản và liên kết danh tính hiện có.
-5. Invitation chưa sử dụng và những link chứa ngữ cảnh cũ.
-6. Phiên ứng dụng, token và cache đã được tạo trước thay đổi.
-7. Thời điểm ngừng tuyến cũ và khả năng quay lại khi có lỗi.
+1. Evidence of control over the new domain.
+2. Conflicts with other organizations.
+3. Mapping to the old or new IdP.
+4. Existing accounts and identity links.
+5. Unused invitations and links carrying old context.
+6. Application sessions, tokens, and caches created before the change.
+7. Retirement timing for the old route and rollback capability on error.
 
-Không tự chuyển tenant của người dùng chỉ vì thuộc tính email thay đổi. Membership phải được quản lý bằng chính sách và quy trình riêng.
+Do not automatically move a user's tenant just because their email attribute changed. Membership must be managed through separate policies and workflows.
 
-Khi domain rời khỏi một organization, cần quyết định cách ngăn người khác nhận lại domain rồi kế thừa một ánh xạ cũ không còn phù hợp. Xác minh lại quyền kiểm soát, rà soát liên kết và giữ dấu vết thay đổi.
+When a domain leaves an organization, decide how to prevent another party from claiming the domain and inheriting a stale mapping. Re-verify control, review links, and maintain an audit trail of changes.
 
-Thay hoặc tạo lại một IdP dưới alias quen thuộc cũng là thay đổi tin cậy. Không coi tên alias giống nhau là bằng chứng nguồn danh tính không đổi.
+Replacing or recreating an IdP under a familiar alias is also a trust change. Do not treat an identical alias name as proof that the identity source is unchanged.
 
-## 12. API không được dùng định tuyến làm phân quyền dữ liệu
+## 12. APIs Must Not Use Routing as Data Authorization
 
-Sau đăng nhập, một request có thể mang:
+After login, a request might carry:
 
 ```http
 GET /invoices/INV-1042 HTTP/1.1
@@ -278,50 +278,50 @@ Authorization: Bearer <access-token>
 X-Tenant-Id: org-acme
 ```
 
-Header tenant do caller gửi chỉ là một lựa chọn hoặc yêu cầu ngữ cảnh. API phải xác minh token, kiểm tra chủ thể có quyền trong organization đó và đối chiếu tenant của hóa đơn.
+A caller-supplied tenant header is only a selection or context request. The API must verify the token, check that the subject has permissions in that organization, and verify the invoice's tenant.
 
-Không suy rằng người dùng đã đi qua `acme.portal.example` nên mọi request sau đó đều thuộc Acme. Không tin header proxy hoặc hostname do caller tự tạo nếu chúng không đến từ một chuỗi tin cậy được cấu hình đúng.
+Do not infer that because the user came through `acme.portal.example`, all subsequent requests belong to Acme. Do not trust proxy headers or caller-constructed hostnames unless they come from a properly configured trust chain.
 
-Nếu ứng dụng dùng claim organization trong token, phải kiểm tra issuer, audience và ý nghĩa claim theo hợp đồng trước khi dùng. Một role trùng tên ở hai tenant không nhất thiết có cùng phạm vi.
+If the application uses organization claims in tokens, validate issuer, audience, and claim semantics against the contract before use. A role with the same name across two tenants does not necessarily have the same scope.
 
-Các endpoint danh sách, export, job nền và dịch vụ gọi tiếp cũng phải giữ đúng ngữ cảnh tenant. Domain routing chỉ giúp chọn điểm vào, không tạo cách ly dữ liệu tự động trên toàn hệ thống.
+List endpoints, exports, background jobs, and downstream service calls must also preserve proper tenant context. Domain routing only helps select an entry point; it does not create automatic data isolation across the system.
 
-## 13. Ma trận kiểm thử định tuyến đăng nhập
+## 13. Login Routing Test Matrix
 
-| Ca thử | Kết quả mong muốn |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Email thuộc domain Acme đã cấu hình | Chọn đúng luồng hoặc IdP của Acme |
-| Domain viết hoa hoặc dạng IDNA tương đương theo chính sách | Đối chiếu nhất quán |
-| Domain chứa chuỗi giống Acme nhưng khác nhãn DNS | Không nhận nhầm |
-| Subdomain chưa được cho phép | Không tự khớp domain gốc |
-| Domain không biết | Có fallback rõ ràng, không cấp membership tùy tiện |
-| Khách mời khác domain nhưng có membership hợp lệ | Vào được theo chính sách khách mời |
-| Người cùng domain nhưng chưa được cấp quyền | Không tự có role hoặc dữ liệu tenant ngoài chính sách |
-| Người thuộc nhiều organization | Chỉ chọn được organization trong tập được phép |
-| Caller sửa organization hoặc IdP hint | Không vượt qua các ràng buộc membership và nguồn tin cậy |
-| Context Acme nhưng xác thực về một danh tính không thuộc Acme | Không tự tạo phiên tenant Acme |
-| IdP trả claim không đáp ứng hợp đồng | Bị từ chối hoặc xử lý lỗi theo chính sách |
-| Domain hoặc organization bị ngừng sử dụng | Tuyến cũ và quyền còn hiệu lực được xử lý theo kế hoạch |
-| Callback bị phát lại hoặc state sai | Không tạo phiên hợp lệ |
-| Đăng nhập đúng nhưng gọi API tenant khác | API từ chối truy cập chéo tenant |
-| Thay domain trong lúc token hoặc cache cũ còn tồn tại | Hiệu lực thực tế khớp chính sách thời hạn |
+| Email in configured Acme domain | Selects the correct Acme flow or IdP |
+| Uppercase domain or IDNA equivalent per policy | Matched consistently |
+| Domain containing an Acme-like string but different DNS label | Not misidentified |
+| Unapproved subdomain | Does not auto-match root domain |
+| Unknown domain | Clear fallback; no arbitrary membership granted |
+| Guest with different domain but valid membership | Allowed according to guest policy |
+| Same-domain user not yet granted permissions | Does not gain tenant roles or data outside policy |
+| User belonging to multiple organizations | Can only select organizations within permitted set |
+| Caller modifies organization or IdP hint | Does not bypass membership and trust-source constraints |
+| Acme context but authenticated as an identity outside Acme | Does not create an Acme tenant session |
+| IdP returns claims not meeting contract | Rejected or handled as an error per policy |
+| Retired domain or organization | Stale routes and active permissions handled per plan |
+| Replayed callback or invalid state | Does not establish a valid session |
+| Valid login calling another tenant's API | API rejects cross-tenant access |
+| Domain change while stale tokens or caches still exist | Effective enforcement matches lifetime policy |
 
-Kiểm tra từ trình duyệt thật để quan sát identity-first login, chuyển hướng IdP và callback. Đồng thời gọi API trực tiếp để chứng minh rằng thay đổi URL, hint hoặc header không làm tăng quyền.
+Test from a real browser to observe identity-first login, IdP redirects, and callbacks. Also call APIs directly to prove that altering URLs, hints, or headers does not escalate privileges.
 
-## 14. Tiêu chí vận hành một tuyến domain đáng tin cậy
+## 14. Operational Criteria for a Trustworthy Domain Route
 
-Với mỗi tuyến, nên có:
+For each route, maintain:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Domain chuẩn hóa và organization ID | Tránh nhầm tên hiển thị hoặc domain gần giống |
-| Cơ sở xác minh và người chịu trách nhiệm | Quản lý quyền khai báo tên miền |
-| IdP alias cùng định danh nguồn tin cậy | Giữ đúng liên kết xác thực |
-| Chính sách khách mời và nhiều membership | Xử lý trường hợp ngoài email doanh nghiệp |
-| Fallback được phép | Tránh tự mở đường xác thực yếu hơn |
-| Ngày kiểm thử và phiên bản cấu hình | Tái hiện hành vi sau nâng cấp |
-| Quy trình đổi hoặc thu hồi domain | Quản lý vòng đời và ánh xạ cũ |
+| Normalized domain and organization ID | Avoid confusing display names or lookalike domains |
+| Verification basis and accountable owner | Govern authority to claim domains |
+| IdP alias and trusted source identifier | Preserve accurate authentication binding |
+| Guest and multi-membership policy | Handle cases outside corporate email |
+| Permitted fallback | Avoid opening a weaker authentication path |
+| Test date and configuration version | Reproduce behavior after upgrades |
+| Domain change or revocation workflow | Manage lifecycle and stale mappings |
 
-Log nên ghi kết quả định tuyến, mã tổ chức hoặc mã liên kết phù hợp mà không phát tán token, assertion hoặc toàn bộ dữ liệu cá nhân không cần thiết.
+Logs should record routing outcomes and appropriate organization or link identifiers without leaking tokens, assertions, or unnecessary full personal data.
 
-Tên miền tổ chức là công cụ tổ chức trải nghiệm đăng nhập. Nó có giá trị khi được gắn với cấu hình và nguồn danh tính đã xác minh, trong khi membership và quyền tenant vẫn được kiểm tra độc lập sau xác thực và tại API sở hữu dữ liệu.
+Organization domains are a tool for organizing the login experience. They provide value when paired with verified configurations and identity sources, while membership and tenant permissions remain independently verified after authentication and at the data-owning API.

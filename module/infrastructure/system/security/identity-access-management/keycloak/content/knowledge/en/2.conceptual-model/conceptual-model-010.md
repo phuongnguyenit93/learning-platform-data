@@ -1,24 +1,24 @@
-# Phân biệt tên hiển thị với mã định danh kỹ thuật
+# Distinguishing Display Names from Technical Identifiers
 
-Một quản trị viên thấy ứng dụng “Cổng nhân viên” trong giao diện nhưng cấu hình OIDC dùng `employee-portal`, còn Admin REST API yêu cầu một giá trị `id` khác. Cả ba đều liên quan tới cùng client nhưng không thể thay thế nhau tùy ý.
+An administrator sees the application "Cổng nhân viên" in the UI, while the OIDC configuration uses `employee-portal`, and the Admin REST API requires a different `id` value. All three refer to the same client, yet they cannot be used interchangeably at will.
 
-Bài học phân biệt ba lớp: **nhãn dành cho con người**, **tên kỹ thuật trong giao thức hoặc cấu hình** và **ID của đối tượng trong hệ thống quản trị**. Hiểu đúng lớp nào đang được dùng giúp tránh sửa nhầm đối tượng, mất liên kết tài khoản hoặc gây gián đoạn khi đổi tên.
+This lesson distinguishes three layers: **human-facing labels**, **technical names in protocols or configurations**, and **object IDs in administrative systems**. Understanding which layer is being used prevents modifying the wrong object, losing account links, or causing outages during a rename.
 
-## 1. Ba lớp định danh
+## 1. Three identifier layers
 
-| Lớp | Mục đích | Ví dụ với một client |
+| Layer | Purpose | Example for a client |
 | --- | --- | --- |
-| Tên hiển thị | Giúp người dùng nhận biết ứng dụng | `Cổng nhân viên` |
-| Tên kỹ thuật trong hợp đồng tích hợp | Được ứng dụng dùng khi giao tiếp giao thức | `clientId = employee-portal` |
-| ID đối tượng quản trị | Tham chiếu chính xác bản ghi trong Admin API và quan hệ nội bộ | `id = 7c4e3d91-0c9a-4d13-9444-cd3fa21d07ad` |
+| Display name | Helps users recognize the application | `Cổng nhân viên` |
+| Technical name in integration contract | Used by applications in protocol communication | `clientId = employee-portal` |
+| Administrative object ID | Precisely references a record in Admin APIs and internal relationships | `id = 7c4e3d91-0c9a-4d13-9444-cd3fa21d07ad` |
 
-Tên hiển thị có thể được viết bằng ngôn ngữ của người dùng và có thể thay đổi theo nhu cầu thương hiệu. Tên kỹ thuật thường được đưa vào cấu hình ứng dụng, thông điệp hoặc URL. ID đối tượng thường được phần mềm dùng để tham chiếu bản ghi cụ thể.
+Display names can be written in the user's language and updated for branding needs. Technical names typically go into application configuration, protocol messages, or URLs. Object IDs are typically used by software to reference specific records.
 
-Đừng kết luận một trường là “chỉ hiển thị” vì nó có tên `name`. Với một loại đối tượng khác, `name` có thể là tên role được phát hành trong token. Luôn đọc schema của đúng loại đối tượng và tham số của đúng endpoint.
+Do not conclude a field is "display only" simply because it is named `name`. For another object type, `name` may be the role name emitted in tokens. Always read the schema for the exact object type and the parameters of the exact endpoint.
 
-## 2. Client: `name`, `clientId` và `id`
+## 2. Client: `name`, `clientId`, and `id`
 
-Một biểu diễn rút gọn minh họa:
+An illustrative abbreviated representation:
 
 ```json
 {
@@ -29,116 +29,116 @@ Một biểu diễn rút gọn minh họa:
 }
 ```
 
-- `name` giúp người dùng và quản trị viên nhận biết client trên giao diện sử dụng nó.
-- `clientId` định danh client trong hợp đồng giao thức, chẳng hạn tham số `client_id` của một yêu cầu OIDC.
-- `id` định danh đối tượng client trong Admin REST API.
+- `name` helps users and administrators recognize the client on UIs that display it.
+- `clientId` identifies the client in the protocol contract, such as the `client_id` parameter of an OIDC request.
+- `id` identifies the client object in the Admin REST API.
 
-Ví dụ giao thức:
+Protocol example:
 
 ```text
 client_id=employee-portal
 ```
 
-Ví dụ endpoint quản trị:
+Administrative endpoint example:
 
 ```http
 GET /admin/realms/workforce/clients/7c4e3d91-0c9a-4d13-9444-cd3fa21d07ad
 ```
 
-Admin REST API phân biệt rõ `{client-uuid}` là ID của client, không phải `clientId`; đồng thời `{realm}` trong các endpoint này là tên realm. Xem [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+The Admin REST API clearly distinguishes `{client-uuid}` as the client's ID rather than `clientId`, while `{realm}` in these endpoints is the realm name. See [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Nếu đưa `employee-portal` vào vị trí yêu cầu ID đối tượng, request có thể không tìm thấy client. Không “sửa” bằng cách tạo thêm một client cùng ý nghĩa trước khi xác minh loại định danh đang dùng.
+If you pass `employee-portal` where an object ID is expected, the request may fail to find the client. Do not "fix" it by creating another client with the same meaning before verifying which identifier type is expected.
 
-## 3. Realm: tên trong URL và tên hiển thị
+## 3. Realm: name in URL vs. display name
 
-Một realm có thể mang tên kỹ thuật `workforce` nhưng hiển thị cho người dùng là “Đăng nhập công ty”. Tên kỹ thuật tham gia các đường dẫn như:
+A realm may have the technical name `workforce` while displaying "Đăng nhập công ty" to users. The technical name appears in paths such as:
 
 ```text
 https://login.example.test/realms/workforce
 https://login.example.test/realms/workforce/.well-known/openid-configuration
 ```
 
-Tên hiển thị có vai trò giao diện; nó không thay thế `workforce` trong những URL trên.
+The display name serves a UI role; it does not replace `workforce` in those URLs.
 
-Điểm đặc biệt cần nhớ: nhiều endpoint Admin API dùng tên realm trong đường dẫn dù realm representation cũng có trường `id`. Không áp dụng quy tắc “mọi path parameter đều là UUID”.
+An important detail to remember: many Admin API endpoints use the realm name in the path even though the realm representation also contains an `id` field. Do not apply a blanket rule that "every path parameter is a UUID."
 
-Đổi tên kỹ thuật realm có thể ảnh hưởng issuer và các URL tích hợp. Vì issuer là một phần hợp đồng tin cậy của OIDC, thay đổi này cần được xem như thay đổi tích hợp có kế hoạch. Đổi nhãn hiển thị cũng cần kiểm tra trải nghiệm, nhưng phạm vi tác động khác với đổi tên trong URL.
+Changing a realm's technical name can affect the issuer and integration URLs. Because the issuer is part of the OIDC trust contract, such a change must be treated as a planned integration migration. Changing a display label also warrants checking user experience, but its blast radius differs from changing a name in URLs.
 
-## 4. Người dùng: tên thật, username, email, ID và subject
+## 4. Users: full name, username, email, ID, and subject
 
-Một người dùng có nhiều thuộc tính cùng có vẻ dùng để “nhận diện”:
+A user has multiple attributes that all appear to "identify" them:
 
-| Thuộc tính | Dùng cho việc gì? | Giới hạn cần hiểu |
+| Attribute | What is it used for? | Limits to understand |
 | --- | --- | --- |
-| Họ tên | Hiển thị và giao tiếp với người dùng | Có thể trùng hoặc thay đổi |
-| Username | Tên đăng nhập theo chính sách realm | Không nên coi là bất biến qua mọi quy trình |
-| Email | Liên hệ, đăng nhập hoặc claim theo cấu hình | Có thể đổi, chưa xác minh hoặc trùng giữa các phạm vi |
-| User `id` | Tham chiếu đối tượng người dùng trong quản trị | Có phạm vi và vòng đời của hệ thống lưu danh tính |
-| OIDC `sub` | Subject do issuer phát hành cho client theo giao thức | Không được giả định bằng email hoặc luôn bằng user ID nội bộ |
+| Full name | Display and communication with the user | May collide or change |
+| Username | Login name per realm policy | Should not be treated as immutable across all processes |
+| Email | Contact, login, or claims per configuration | Can change, be unverified, or collide across scopes |
+| User `id` | Referencing the user object in administration | Scoped to the identity store and its lifecycle |
+| OIDC `sub` | Subject issued by the issuer for the client per protocol | Must not be assumed equal to email or always equal to internal user ID |
 
-Với ứng dụng OIDC, cặp `iss` và `sub` là nền tảng để liên kết tài khoản theo contract danh tính. OpenID Connect phân biệt subject public và pairwise; một subject có thể được thiết kế khác nhau theo phạm vi client. Xem [Subject Identifier Types trong OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
+For OIDC applications, the `iss` and `sub` pair forms the basis for linking accounts under the identity contract. OpenID Connect distinguishes public and pairwise subjects; a subject can be designed differently per client scope. See [Subject Identifier Types in OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
 
-Ví dụ hai tài khoản đều hiển thị là “Nguyễn Văn An” không đồng nghĩa cùng danh tính. Cùng email ở hai issuer khác nhau cũng không đủ căn cứ tự gộp tài khoản.
+For example, two accounts both displaying "Nguyễn Văn An" do not mean the same identity. Matching emails across two different issuers are also insufficient grounds to merge accounts automatically.
 
-Nếu một nhân viên đổi họ tên hoặc địa chỉ email, dữ liệu đơn hàng của ứng dụng không nên bị chuyển sang một người khác chỉ vì khóa liên kết được xây bằng nhãn hiển thị. Việc nối danh tính giữa các issuer, realm hoặc hệ thống cần quy trình liên kết được kiểm chứng.
+If an employee changes their full name or email address, application order data should not transfer to a different person simply because the link key was built from a display label. Connecting identities across issuers, realms, or systems requires a verified linking procedure.
 
-## 5. Role và group: tên dễ đọc vẫn có thể là hợp đồng kỹ thuật
+## 5. Roles and groups: readable names can still be technical contracts
 
 ### Role
 
-Một role có thể có ID đối tượng và tên như `approve-invoice`. Tên role có thể xuất hiện trong claim mà API dùng để ra quyết định. Do đó đổi tên role có thể làm API không tìm thấy quyền dự kiến dù người dùng vẫn được gán đúng bản ghi role trong Keycloak.
+A role can have an object ID and a name such as `approve-invoice`. The role name can appear in claims that an API uses for authorization decisions. Therefore, renaming a role can prevent the API from finding the expected permission even though users remain assigned to the same role record in Keycloak.
 
-Đổi mô tả role để người quản trị hiểu rõ hơn khác với đổi tên role được API sử dụng. Trước khi đổi tên, cần tìm nơi tiêu thụ role: token mapper, policy, mã ứng dụng, tài liệu tích hợp và các công cụ provisioning.
+Changing a role description to make it clearer for administrators differs from changing the role name consumed by APIs. Before renaming, locate every consumer of that role: token mappers, policies, application code, integration docs, and provisioning tools.
 
-Ngoài tên role, còn phải giữ phạm vi của nó:
+In addition to the role name, preserve its scope:
 
 ```text
 Realm role: employee
-Client role thuộc invoice-api: approve
-Client role thuộc inventory-api: approve
+Client role in invoice-api: approve
+Client role in inventory-api: approve
 ```
 
-Hai client role cùng tên `approve` là hai đối tượng và hai ý nghĩa khác nhau. Tên đơn lẻ không đủ để chọn role khi gán quyền tự động.
+Two client roles both named `approve` are two distinct objects with two distinct meanings. A name alone is not enough to select a role in automated permission assignments.
 
 ### Group
 
-Group có tên, ID và vị trí trong cây. Một đường dẫn như `/employees/finance` giúp con người thấy quan hệ phân cấp, nhưng có thể thay đổi khi đổi tên hoặc chuyển group.
+A group has a name, an ID, and a position in the tree. A path like `/employees/finance` helps humans see hierarchical relationships, yet it can change if the group is renamed or moved.
 
-Nếu ứng dụng dùng group path trong claim để quyết định quyền, thao tác chuyển nhánh là thay đổi hợp đồng quyền. Nếu automation dùng group ID, nó vẫn cần kiểm tra quan hệ và quyền kế thừa sau thay đổi; ID không thay thế việc hiểu nội dung đối tượng.
+If an application relies on group paths in claims for permission decisions, moving a branch changes the authorization contract. If automation uses group IDs, it still needs to check relationships and inherited permissions after changes; an ID does not replace understanding the object's contents.
 
-## 6. Bản đồ tham chiếu khi làm việc với Keycloak
+## 6. Reference map when working with Keycloak
 
-| Đối tượng | Nhãn/tên thường thấy | Định danh cần đối chiếu trong kỹ thuật |
+| Object | Commonly seen label/name | Technical identifier to verify |
 | --- | --- | --- |
-| Realm | Tên hiển thị của màn hình đăng nhập | Realm name trong URL/issuer; ID theo schema quản trị |
-| Client | Tên ứng dụng | `clientId` cho giao thức; `id` cho các endpoint yêu cầu client UUID |
-| Người dùng | Họ tên, username, email | User ID trong quản trị; issuer–subject trong OIDC |
-| Role | Tên và mô tả role | ID hoặc tên theo endpoint, kèm phạm vi realm/client |
-| Group | Tên và path | Group ID trong endpoint tương ứng; path có thể được mapper phát hành |
-| Identity provider | Nhãn nhà cung cấp để người dùng chọn | Alias và các tham chiếu kỹ thuật theo cấu hình |
+| Realm | Display name on login screen | Realm name in URL/issuer; ID per admin schema |
+| Client | Application name | `clientId` for protocol; `id` for endpoints requiring client UUID |
+| User | Full name, username, email | User ID in administration; issuer–subject in OIDC |
+| Role | Role name and description | ID or name per endpoint, plus realm/client scope |
+| Group | Name and path | Group ID in respective endpoints; path may be emitted by mappers |
+| Identity provider | Provider label shown to users | Alias and technical references per configuration |
 
-Bảng là cách đặt câu hỏi, không phải quy tắc thay thế tài liệu API. Một endpoint có thể nhận tên role, endpoint khác nhận ID. Trước thao tác, xác định schema và đọc lại đối tượng đã được resolve.
+This table is a checklist of questions, not a rule replacing API documentation. One endpoint may accept a role name while another expects an ID. Before operating, verify the schema and read back the resolved object.
 
-## 7. Resolve đúng đối tượng trước khi thao tác
+## 7. Resolve the right object before operating
 
-Giả sử automation nhận cấu hình:
+Suppose automation receives this configuration:
 
 ```text
 realmName = workforce
 clientId  = employee-portal
 ```
 
-Quy trình đọc an toàn về mặt định danh:
+An identifier-safe read procedure:
 
-1. Xác định đúng môi trường và hostname quản trị.
-2. Dùng `realmName` theo contract endpoint.
-3. Tìm client theo `clientId` trong đúng realm.
-4. Kiểm tra kết quả khớp chính xác và có đúng một đối tượng dự kiến.
-5. Lấy `id` của đối tượng đó cho endpoint yêu cầu client UUID.
-6. Đọc lại đối tượng qua ID và đối chiếu `clientId` cùng các thuộc tính quan trọng.
-7. Mới thực hiện thay đổi trong phạm vi đã xác định.
+1. Verify the target environment and administrative hostname.
+2. Use `realmName` according to the endpoint contract.
+3. Look up the client by `clientId` inside the right realm.
+4. Verify an exact match and confirm there is strictly one expected object.
+5. Extract that object's `id` for endpoints requiring a client UUID.
+6. Read the object back by ID and cross-check `clientId` and key properties.
+7. Only then perform changes within the confirmed scope.
 
-Ví dụ các request đọc minh họa, chưa bao gồm xác thực quản trị:
+Illustrative read requests, excluding administrative authentication:
 
 ```http
 GET /admin/realms/workforce/clients?clientId=employee-portal
@@ -146,65 +146,65 @@ GET /admin/realms/workforce/clients?clientId=employee-portal
 GET /admin/realms/workforce/clients/7c4e3d91-0c9a-4d13-9444-cd3fa21d07ad
 ```
 
-Không chọn phần tử đầu tiên của một kết quả tìm kiếm mơ hồ rồi sửa nó. Tên hiển thị giống nhau, kết quả phân trang hoặc bộ lọc tìm kiếm khác kỳ vọng đều có thể khiến thao tác trúng sai đối tượng.
+Do not pick the first element from an ambiguous search result and modify it. Similar display names, pagination, or unexpected search filters can cause an operation to hit the wrong object.
 
-## 8. Định danh kỹ thuật cũng có vòng đời
+## 8. Technical identifiers also have a lifecycle
 
-### Đổi nhãn hiển thị
+### Changing a display label
 
-Thông thường nhằm cập nhật thương hiệu hoặc cách trình bày. Cần kiểm tra màn hình đăng nhập, account console hoặc nơi hiển thị có liên quan. Không mặc định phải đổi `clientId` chỉ để nhãn người dùng dễ hiểu hơn.
+Usually done for branding or presentation updates. Check the login screen, account console, or other places where it appears. Do not assume `clientId` must change just to make a user-facing label clearer.
 
-### Đổi tên kỹ thuật
+### Changing a technical name
 
-Có thể ảnh hưởng cấu hình client, role claim, URL hoặc issuer. Cần kiểm kê các bên tiêu thụ và thử cả đăng nhập, refresh, logout, API cùng tác vụ quản trị.
+Can affect client configurations, role claims, URLs, or issuers. Inventory consumers and test login, refresh, logout, APIs, and administrative jobs.
 
-### Xóa rồi tạo lại
+### Deleting and recreating
 
-Một đối tượng được tạo lại có thể mang cùng tên nhưng có ID khác. Những tham chiếu cũ hoặc liên kết dữ liệu không tự được sửa chỉ vì nhãn mới nhìn giống nhãn cũ.
+A recreated object may carry the same name yet have a different ID. Old references or data links are not automatically repaired simply because the new label looks like the old one.
 
-### Import, di chuyển hoặc phục hồi
+### Importing, migrating, or restoring
 
-Việc giữ hay thay ID phụ thuộc công cụ, dữ liệu đầu vào và quy trình. Không giả định mọi import đều bảo toàn định danh. Phải đối chiếu sau thao tác, đặc biệt với user ID/subject, client ID và các role/group được ứng dụng tham chiếu.
+Whether IDs are preserved or regenerated depends on tooling, input data, and procedures. Do not assume every import preserves identifiers. Cross-check afterward, especially user IDs/subjects, client IDs, and roles/groups referenced by applications.
 
-Độ ổn định của một định danh cần được xem trong phạm vi cụ thể: cùng đối tượng, cùng hệ thống và quy trình nào. UUID không có nghĩa là “toàn cầu, bất biến và tự liên kết giữa mọi môi trường”.
+An identifier's stability must be evaluated within a specific scope: the same object, the same system, and which process. UUID does not mean "global, immutable, and automatically linked across all environments."
 
-## 9. Ví dụ thay thương hiệu ứng dụng
+## 9. Example of application rebranding
 
-Công ty đổi “Cổng nhân viên” thành “Không gian làm việc”. Nhu cầu thực sự chỉ là người dùng thấy nhãn mới khi đăng nhập.
+The company rebrands "Cổng nhân viên" to "Không gian làm việc". The actual requirement is simply that users see the new label at login.
 
-| Giá trị | Trước | Sau dự kiến |
+| Value | Before | Expected after |
 | --- | --- | --- |
-| Tên hiển thị client | Cổng nhân viên | Không gian làm việc |
-| `clientId` | `employee-portal` | Giữ theo hợp đồng tích hợp hiện tại |
-| ID đối tượng | `7c4e...07ad` | Vẫn là cùng đối tượng |
-| Callback của ứng dụng | Địa chỉ đã đăng ký | Chỉ đổi nếu ứng dụng thực sự đổi URL |
+| Client display name | Cổng nhân viên | Không gian làm việc |
+| `clientId` | `employee-portal` | Kept under the current integration contract |
+| Object ID | `7c4e...07ad` | Remains the same object |
+| Application callback | Registered address | Change only if the application actually changes URLs |
 
-ID ở bảng được rút gọn cho dễ đọc; khi gọi API phải dùng giá trị đầy đủ đã được xác minh.
+The ID in the table is shortened for readability; when calling APIs, use the full verified value.
 
-Nếu nhóm triển khai đồng thời đổi `clientId`, xóa client cũ và tạo client mới chỉ để thay nhãn, phạm vi công việc đã rộng hơn nhu cầu hiển thị. Cần đánh giá tác động tới secret, cấu hình ứng dụng, quyền, mapper và liên kết quản trị như một migration thực sự.
+If an implementation team simultaneously changes `clientId`, deletes the old client, and creates a new client just to change a label, the scope of work has expanded beyond a display update. Impact on secrets, application configs, permissions, mappers, and administrative links must be assessed as an actual migration.
 
-## 10. Tên hiển thị không phải dữ liệu đáng tin để cấp quyền
+## 10. Display names are not trustworthy data for granting permissions
 
-Một nhãn có thể giống tên ứng dụng nội bộ đáng tin, nhưng không chứng minh quan hệ tin cậy. Một client có `name` là “Quản trị công ty” không tự được cấp quyền quản trị; một người dùng đặt họ tên thành “Administrator” không có quyền đặc biệt.
+A label may resemble a trusted internal application name, yet it proves no trust relationship. A client whose `name` is "Quản trị công ty" is not automatically granted administrative permissions; a user setting their full name to "Administrator" holds no special privileges.
 
-Các quyết định truy cập phải dựa trên bằng chứng đã kiểm chứng và hợp đồng phân quyền:
+Access decisions must rely on verified proof and authorization contracts:
 
 ```text
-Không dùng:
+Do not use:
     displayName == "Quản trị viên"
 
-Cần kiểm tra theo thiết kế:
-    token hợp lệ từ issuer được tin cậy
-    audience phù hợp
-    role/permission đúng phạm vi
-    điều kiện đối với tài nguyên hiện tại
+Must verify per design:
+    valid token from a trusted issuer
+    matching audience
+    properly scoped roles/permissions
+    conditions on the target resource
 ```
 
-ID cũng không phải bí mật hay bằng chứng quyền sở hữu. Biết user ID hoặc group ID của người khác không cho phép đọc/sửa đối tượng. Endpoint vẫn cần xác thực và phân quyền thích hợp.
+An ID is neither a secret nor proof of ownership. Knowing someone else's user ID or group ID does not permit reading or modifying the object. Endpoints still require proper authentication and authorization.
 
-## 11. Cách ghi log và tài liệu để tránh mơ hồ
+## 11. Logging and documenting to avoid ambiguity
 
-Một dòng sự kiện hữu ích nên phân biệt trường:
+A useful event record should separate fields clearly:
 
 ```json
 {
@@ -217,20 +217,20 @@ Một dòng sự kiện hữu ích nên phân biệt trường:
 }
 ```
 
-Không đặt mọi giá trị vào một field chung tên `client`. Khi sự cố xảy ra, người đọc cần biết đó là tên giao thức hay ID đối tượng.
+Do not put all values into one generic `client` field. When an incident occurs, readers need to know whether a value is the protocol name or the object ID.
 
-Với người dùng, log phải tuân theo nhu cầu và chính sách bảo vệ dữ liệu: định danh kỹ thuật vẫn có thể là dữ liệu cá nhân. Không ghi token, mật khẩu hoặc secret để bổ sung ngữ cảnh định danh. Dùng mã tương quan và tập thuộc tính tối thiểu phù hợp với hệ thống quan sát.
+For users, logs must comply with data-protection requirements and policies: technical identifiers can still be personal data. Never log tokens, passwords, or secrets to add identification context. Use correlation IDs and the minimal attribute set suited to your observability system.
 
-## 12. Bài thực hành kiểm tra hiểu biết
+## 12. Hands-on exercise to check understanding
 
-Trong lab với dữ liệu giả:
+In a lab with dummy data:
 
-1. Tạo client có `clientId` dễ nhận diện và tên hiển thị bằng tiếng Việt.
-2. Đọc representation để phân biệt `id`, `clientId` và `name`.
-3. Đổi tên hiển thị, kiểm tra đăng nhập vẫn dùng `client_id` nào.
-4. Thực hiện hai request đọc: tìm theo `clientId`, sau đó đọc lại bằng client object ID.
-5. Tạo hai người có tên hiển thị giống nhau; chứng minh không được nối tài khoản bằng tên đó.
-6. Đổi email một người dùng giả và quan sát định danh mà ứng dụng dùng để liên kết tài khoản.
-7. Với role/group trong lab, chỉ ra tên nào được đưa vào token và tác động dự kiến nếu đổi tên.
+1. Create a client with a recognizable `clientId` and a Vietnamese display name.
+2. Read the representation to distinguish `id`, `clientId`, and `name`.
+3. Change the display name and verify which `client_id` login still uses.
+4. Perform two read requests: look up by `clientId`, then read back by client object ID.
+5. Create two users with identical display names; demonstrate why accounts must not be linked by that name.
+6. Change a dummy user's email and observe which identifier the application uses to link the account.
+7. For roles/groups in the lab, show which names are emitted into tokens and the expected impact of renaming them.
 
-Khi đọc một giá trị như “Cổng nhân viên”, `employee-portal` hoặc một chuỗi UUID, hãy luôn trả lời ba câu: **đây là loại định danh nào, có hiệu lực trong phạm vi nào và bên tiêu thụ nào phụ thuộc vào nó**. Trả lời rõ ba câu này giúp những thay đổi tưởng đơn giản về tên không trở thành lỗi danh tính và quyền truy cập.
+Whenever reading a value such as "Cổng nhân viên", `employee-portal`, or a UUID string, always answer three questions: **what kind of identifier is this, in which scope is it valid, and which consumers depend on it**. Answering these three questions clearly keeps simple naming changes from turning into identity and access-control bugs.

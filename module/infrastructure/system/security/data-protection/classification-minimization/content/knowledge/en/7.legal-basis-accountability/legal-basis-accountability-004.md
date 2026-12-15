@@ -1,135 +1,135 @@
-# Legal obligation: Nghĩa vụ pháp lý và trách nhiệm giải trình khi xử lý dữ liệu
+# Legal obligation: legal obligations and accountability in data processing
 
-> **Chương:** Cơ sở và trách nhiệm  
-> **Phạm vi:** Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Legal Basis and Accountability  
+> **Scope:** Designing data classification and minimization policies from inventory, sensitivity labeling, purpose definition, and sharing scope to masking, collection restriction, retention, deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **legal obligation** (nghĩa vụ pháp lý) như một lý do hoặc, trong những khung pháp lý phù hợp, một căn cứ xử lý dữ liệu; phân biệt nó với hợp đồng thương mại và chính sách nội bộ.
-2. Xác định các yếu tố phải kiểm tra trước khi viện dẫn nghĩa vụ: quy định áp dụng, chủ thể có nghĩa vụ, hoạt động bắt buộc, dữ liệu cần thiết, nơi nhận và thời điểm thực hiện.
-3. Chứng minh việc có nghĩa vụ lưu giữ hoặc báo cáo **không đồng nghĩa** được thu thập, sao chép hay sử dụng mọi dữ liệu.
-4. Thiết kế ma trận `obligation → purpose → data → recipient → retention` liên kết với phân loại, masking, giới hạn quyền và xóa dữ liệu.
-5. Xử lý xung đột có vẻ xảy ra giữa yêu cầu xóa, lịch retention, yêu cầu cung cấp dữ liệu và nhu cầu vận hành.
-6. Tạo bằng chứng có thể kiểm toán: nguồn nghĩa vụ, quyết định pháp lý/nghiệp vụ, chính sách và kết quả kiểm soát thực tế.
-7. Áp dụng nguyên tắc này vào API, báo cáo, log, backup, môi trường test và hệ thống đối tác.
+1. Explain **legal obligation** as a reason or, in appropriate legal frameworks, a lawful basis for processing data; distinguish it from commercial contracts and internal policies.
+2. Identify the elements that must be verified before invoking an obligation: applicable regulation, obliged entity, mandatory action, necessary data, recipients, and execution timing.
+3. Demonstrate that having a retention or reporting obligation **does not mean** collecting, copying, or using all data is permitted.
+4. Design an `obligation → purpose → data → recipient → retention` matrix linked to classification, masking, access restrictions, and data deletion.
+5. Resolve apparent conflicts between deletion requests, retention schedules, data disclosure requests, and operational needs.
+6. Produce auditable evidence: source of obligation, legal/business decisions, policies, and actual control results.
+7. Apply these principles to APIs, reports, logs, backups, test environments, and partner systems.
 
-## 1. Legal obligation là gì?
+## 1. What is a legal obligation?
 
-**Legal obligation** là một **nghĩa vụ do nguồn pháp luật có hiệu lực và áp dụng cho một chủ thể nhất định đặt ra**. Nghĩa vụ có thể đòi hỏi tổ chức ghi nhận, xử lý, bảo quản hoặc cung cấp một số dữ liệu cho một nhiệm vụ được xác định. Trong một số hệ thống pháp luật về bảo vệ dữ liệu, việc xử lý *cần thiết để tuân thủ nghĩa vụ pháp lý áp dụng cho bên chịu trách nhiệm xử lý* có thể là một căn cứ xử lý riêng.
+A **legal obligation** is a **duty imposed by a valid, applicable source of law on a specific entity**. The obligation may require the organization to record, process, preserve, or disclose certain data for a defined task. In some data protection legal systems, processing *necessary for compliance with a legal obligation to which the controller/accountable party is subject* can serve as a distinct processing ground.
 
-Ví dụ khái niệm: doanh nghiệp có thể phải giữ những chứng từ và trường thông tin nhất định để thực hiện nghĩa vụ kế toán, thuế hoặc báo cáo theo quy định áp dụng. Điều đó không tự tạo quyền lưu toàn bộ lịch sử duyệt web, mọi nội dung trao đổi với khách hàng hoặc dữ liệu không liên quan tới chứng từ phải giữ.
+Conceptual example: a business may have to retain specific records and information fields to fulfill accounting, tax, or reporting obligations under applicable regulations. That does not automatically grant permission to store all browsing history, all customer communications, or data unrelated to the records required to be kept.
 
-Điểm mấu chốt là **xác định chính xác nghĩa vụ và chứng minh từng hoạt động xử lý thực sự cần để tuân thủ nghĩa vụ đó**. Chỉ ghi `legal_obligation=true` trong catalog không đủ để giải thích dữ liệu nào bắt buộc, ai được xem và khi nào có thể xóa.
+The key point is to **pinpoint the exact obligation and demonstrate that each processing activity is genuinely necessary to comply with it**. Merely setting `legal_obligation=true` in a catalog does not explain which data is mandatory, who may view it, or when it may be deleted.
 
-### 1.1. Tại sao chủ đề này thuộc phân loại và tối thiểu hóa dữ liệu?
+### 1.1. Why does this topic belong in data classification and minimization?
 
-Trong vòng đời dữ liệu, một tổ chức thường cần ra các quyết định:
+Across the data lifecycle, an organization often must decide:
 
-- Có **bắt buộc phải thu thập** trường nào không, hay chỉ có nghĩa vụ lưu những thông tin đã phát sinh hợp lệ?
-- Thông tin phải lưu ở **dạng gốc**, dưới dạng chứng từ, bản tóm tắt hay bản ghi đã giảm độ chi tiết?
-- Nghĩa vụ áp dụng cho **mọi người dùng**, hay chỉ trường hợp, sản phẩm, loại giao dịch hoặc đối tượng cụ thể?
-- Có phải **chuyển dữ liệu** cho một cơ quan, tổ chức nhận hoặc đối tác nào không, với quy trình xác minh thẩm quyền ra sao?
-- Nếu mục đích dịch vụ đã kết thúc, dữ liệu nào **vẫn phải giữ** vì nghĩa vụ khác và dữ liệu nào nên xóa?
-- Log, cache, bản sao lưu và dữ liệu kiểm thử có thực sự thuộc **phạm vi phải giữ** không?
+- Is it **mandatory to collect** a particular field, or is there only a duty to retain information that has already arisen validly?
+- Must the information be stored in **raw form**, as a formal record, a summary, or a reduced-granularity record?
+- Does the obligation apply to **all users**, or only specific cases, products, transaction types, or subjects?
+- Must data be **transferred** to an agency, receiving organization, or partner, and under what authority-verification procedure?
+- Once the service purpose has ended, which data **must still be retained** under another obligation and which should be deleted?
+- Do logs, caches, backups, and test data genuinely fall within the **mandatory retention scope**?
 
-Mỗi câu trả lời giúp giảm phạm vi dữ liệu mà vẫn bảo đảm hoàn thành nghĩa vụ phù hợp.
+Each answer helps narrow data scope while ensuring appropriate fulfillment of the obligation.
 
-## 2. Phân biệt legal obligation với các khái niệm gần nhau
+## 2. Distinguishing legal obligation from closely related concepts
 
-| Khái niệm | Bản chất | Ví dụ | Lưu ý khi thiết kế |
+| Concept | Nature | Example | Design consideration |
 | --- | --- | --- | --- |
-| **Nghĩa vụ pháp lý** | Trách nhiệm do nguồn pháp luật có hiệu lực áp dụng cho tổ chức/chủ thể | Lưu một loại chứng từ bắt buộc theo luật áp dụng | Ghi nguồn, điều kiện và đúng dữ liệu cần thiết |
-| **Nghĩa vụ hợp đồng** | Cam kết giữa các bên trong một thỏa thuận | Nhà cung cấp yêu cầu gửi toàn bộ hồ sơ khách hàng | Hợp đồng tự thân không biến mọi yêu cầu của nhà cung cấp thành nghĩa vụ pháp lý theo căn cứ này |
-| **Chính sách nội bộ** | Quy tắc tự tổ chức ban hành | “Giữ tất cả log trong 5 năm để tiện tra cứu” | Phải đánh giá mục đích, tính cần thiết và điều kiện áp dụng; không viện dẫn như luật |
-| **Căn cứ xử lý** | Điều kiện cho phép xử lý theo khuôn khổ pháp lý liên quan | Nghĩa vụ pháp lý có thể là một căn cứ trong một số khuôn khổ | Không đồng nhất với mục đích hoặc việc có quyền truy cập |
-| **Mục đích xử lý** | Kết quả cụ thể cần đạt | Lập và lưu chứng từ phục vụ nghĩa vụ báo cáo | Phải đủ rõ để chọn dữ liệu và hệ thống liên quan |
-| **Quyền truy cập** | Khả năng một vai trò đọc/sửa/xuất dữ liệu | Tài khoản bộ phận kế toán | Có quyền kỹ thuật chưa chứng minh nhu cầu ở từng giao dịch |
-| **Yêu cầu cung cấp dữ liệu** | Một yêu cầu từ cơ quan/tổ chức/cá nhân | Văn bản đề nghị cung cấp hồ sơ | Phải kiểm tra căn cứ, thẩm quyền, phạm vi và thủ tục; yêu cầu không mặc nhiên hợp lệ |
-| **Legal hold / tạm giữ** | Giữ dữ liệu vì một yêu cầu tố tụng/tranh chấp hoặc nghĩa vụ cụ thể | Tạm dừng xóa chứng cứ liên quan đến vụ việc | Phải có phạm vi, chủ sở hữu, điều kiện gỡ và kiểm soát truy cập riêng |
+| **Legal obligation** | Duty imposed by an applicable, valid source of law on an organization/entity | Retaining a mandatory record type under applicable law | Record source, conditions, and strictly necessary data |
+| **Contractual obligation** | Commitments between parties in an agreement | A vendor asks for full customer profiles to be sent | A contract alone does not turn every vendor request into a legal obligation under this ground |
+| **Internal policy** | Rules issued by the organization itself | "Keep all logs for 5 years for convenient lookup" | Must assess purpose, necessity, and applicability conditions; do not invoke as law |
+| **Lawful basis** | Condition permitting processing under the relevant legal framework | Legal obligation may be a basis in certain frameworks | Not identical to purpose or having access permissions |
+| **Processing purpose** | Concrete outcome to be achieved | Generating and retaining records for reporting duties | Must be specific enough to select relevant data and systems |
+| **Access permission** | Capability for a role to read/modify/export data | Accounting department account | Technical permission does not prove necessity on every transaction |
+| **Data disclosure request** | A request from an agency/organization/individual | Formal written request for records | Must verify ground, authority, scope, and procedure; a request is not automatically valid |
+| **Legal hold / preservation** | Retaining data due to litigation/dispute or a specific duty | Pausing deletion of evidence related to a case | Must have separate scope, owner, release condition, and access controls |
 
-Một thỏa thuận giữa doanh nghiệp và nhà cung cấp dịch vụ có thể chứa điều khoản ràng buộc về mặt hợp đồng, nhưng **không nên tự suy** rằng nghĩa vụ hợp đồng đó đủ để dùng căn cứ “legal obligation” trong mọi khuôn khổ bảo vệ dữ liệu. Tương tự, một quyết định kinh doanh như “giữ toàn bộ dữ liệu để tránh rủi ro” không phải bản mô tả một nghĩa vụ pháp lý cụ thể.
+An agreement between a business and a service provider may contain contractually binding clauses, yet **one must not assume** that contractual duty qualifies as a "legal obligation" basis under every data protection framework. Similarly, a business decision like "keep all data to avoid risk" does not describe a specific legal obligation.
 
-### 2.1. Ví dụ về khuôn khổ GDPR
+### 2.1. Example from the GDPR framework
 
-Trong GDPR của Liên minh châu Âu, **Điều 6(1)(c)** đề cập việc xử lý cần thiết để tuân thủ nghĩa vụ pháp lý áp dụng cho **controller** (bên kiểm soát dữ liệu). **Điều 6(3)** liên quan đến cơ sở trong luật Liên minh hoặc luật quốc gia thành viên, tùy trường hợp. Đây là ví dụ để hiểu cách một khung pháp lý mô hình hóa căn cứ; không thể dùng nhãn `GDPR_6_1_C` để hợp thức hóa một nghĩa vụ không đáp ứng các điều kiện đó.
+Under the European Union's GDPR, **Article 6(1)(c)** addresses processing necessary for compliance with a legal obligation to which the **controller** is subject. **Article 6(3)** relates to the basis in Union or Member State law, as applicable. This is an example to understand how one legal framework models the ground; you cannot apply a `GDPR_6_1_C` label to legitimize an obligation that fails those conditions.
 
-Đối với hệ thống triển khai ở Việt Nam hoặc nhiều quốc gia, phải đánh giá **quy định có hiệu lực tại thời điểm xử lý, phạm vi lãnh thổ, lĩnh vực và vai trò của tổ chức**. Cấu trúc, quyền, thời hạn và điều kiện áp dụng có thể khác; không sao chép máy móc một căn cứ từ GDPR sang hệ thống pháp luật khác.
+For systems deployed in Vietnam or across multiple countries, you must assess **regulations in effect at the time of processing, territorial scope, sector, and the organization's role**. Structure, rights, retention periods, and applicability conditions may differ; do not mechanically copy a ground from the GDPR into another legal system.
 
-## 3. Điều kiện cần kiểm tra trước khi viện dẫn nghĩa vụ
+## 3. Conditions to verify before invoking an obligation
 
-Một nghĩa vụ chỉ có ý nghĩa thiết kế khi trả lời được từng câu hỏi:
+An obligation is useful for design only when each of these questions can be answered:
 
-1. **Nguồn:** Quy định, quyết định hoặc yêu cầu có giá trị pháp lý nào tạo ra nghĩa vụ? Phiên bản và ngày hiệu lực?
-2. **Chủ thể:** Nghĩa vụ áp dụng cho pháp nhân/bộ phận/vai trò nào? Tổ chức là bên kiểm soát, bên xử lý hay chỉ là nhà cung cấp dịch vụ?
-3. **Điều kiện kích hoạt:** Loại giao dịch, người dùng, vùng lãnh thổ, sự kiện, kỳ báo cáo hoặc tình huống nào làm nghĩa vụ phát sinh?
-4. **Hành động bắt buộc:** Thu thập, ghi nhận, bảo quản, xác minh, báo cáo hay cung cấp theo yêu cầu? Không nên nhập các hành động này thành một.
-5. **Dữ liệu tối thiểu:** Trường nào cần để thực hiện hành động; có bắt buộc bản gốc hay một bản tổng hợp/chứng từ phù hợp đã đủ?
-6. **Người nhận và quyền:** Cơ quan, vai trò hoặc đơn vị nào được nhận; kênh và giới hạn tiếp cận ra sao?
-7. **Thời gian:** Bắt đầu, thời hạn, mốc kết thúc, ngoại lệ hợp lệ và điều kiện xóa?
-8. **Trách nhiệm giải trình:** Ai phê duyệt cách diễn giải, ai triển khai, bằng chứng nào xác nhận tuân thủ?
+1. **Source:** Which statute, decision, or legally binding requirement creates the obligation? What version and effective date?
+2. **Obliged entity:** To which legal entity/department/role does the obligation apply? Is the organization a controller, processor, or simply a service provider?
+3. **Trigger:** Which transaction type, user, jurisdiction, event, reporting period, or scenario triggers the obligation?
+4. **Mandatory action:** Collecting, recording, preserving, verifying, reporting, or disclosing upon request? Do not lump these actions together.
+5. **Minimum data:** Which fields are needed to perform the action; is the raw original required, or is a summary/appropriate record sufficient?
+6. **Recipients and permissions:** Which authority, role, or unit may receive it; through what channel and access limits?
+7. **Timing:** Start point, retention duration, end milestone, valid exceptions, and deletion conditions?
+8. **Accountability:** Who approves the interpretation, who implements it, and what evidence confirms compliance?
 
-Nếu thiếu nguồn hoặc chưa xác định được điều kiện áp dụng, ghi trạng thái `pending_legal_review` thay vì tự gán chắc chắn một căn cứ cho toàn bộ dữ liệu.
+If the source is missing or applicability conditions remain undetermined, record status `pending_legal_review` instead of definitively assigning one ground across all data.
 
-### 3.1. Cần thiết để tuân thủ không đồng nghĩa hữu ích về sau
+### 3.1. Necessary for compliance does not mean useful later
 
-Tính cần thiết phải gắn với **nghĩa vụ đã xác định**. Ví dụ, nghĩa vụ lưu chứng từ giao dịch có thể đòi hỏi các thuộc tính chứng từ cụ thể, nhưng không nhất thiết cần:
+Necessity must tie to the **identified obligation**. For example, a transaction recordkeeping obligation may require specific document attributes, yet does not necessarily require:
 
-- ảnh đại diện và ngày sinh của mọi người mua;
-- vị trí GPS liên tục của khách hàng;
-- nội dung từng request/response và token truy cập trong log;
-- toàn bộ bản sao hồ sơ khách sang môi trường thử nghiệm;
-- quyền truy cập chung cho mọi nhân viên của tổ chức.
+- every buyer's profile photo and date of birth;
+- continuous GPS location of customers;
+- full request/response bodies and access tokens in logs;
+- copying entire customer profiles to test environments;
+- blanket read access for every employee in the organization.
 
-Một tập dữ liệu rất rộng có thể thuận tiện cho bộ phận vận hành nhưng vẫn vượt khỏi điều kiện cần để thực hiện nghĩa vụ.
+A very broad dataset may be convenient for operations while still exceeding what is necessary to fulfill the obligation.
 
-## 4. Từ nghĩa vụ pháp lý đến mục đích xử lý tường minh
+## 4. From legal obligation to explicit processing purpose
 
-**Nghĩa vụ** là yêu cầu phải đáp ứng; **mục đích xử lý** diễn tả hoạt động và kết quả cần tạo từ dữ liệu.
+An **obligation** is the requirement to satisfy; a **processing purpose** describes the activity and outcome to produce from data.
 
-Ví dụ mô tả chưa đủ: “Lưu thông tin theo luật”.  
-Mô tả đủ cụ thể hơn: “Lưu loại chứng từ giao dịch và các trường bắt buộc trong khoảng thời gian do quy định áp dụng yêu cầu, để phục vụ lập báo cáo và cung cấp chứng từ theo đúng thẩm quyền.”
+Insufficient description example: "Store info per law".  
+Sufficiently specific description: "Retain mandatory transaction record types and required fields for the duration required by applicable regulation, in order to prepare reports and provide records under proper authority."
 
-Tuyên bố mục đích có thể liên kết với **mã nghĩa vụ**, **sự kiện kích hoạt**, **đối tượng**, **phạm vi xử lý** và **chính sách lưu giữ**.
+A purpose statement can link to an **obligation ID**, **trigger event**, **data subjects**, **processing scope**, and **retention policy**.
 
 ```text
-Nguồn nghĩa vụ có hiệu lực
-    -> Chủ thể và điều kiện áp dụng
-    -> Hành động bắt buộc
-    -> Mục đích xử lý tường minh
-    -> Dữ liệu đủ và cần thiết
-    -> Người dùng / người nhận được phép
-    -> Vòng đời và cách kết thúc
-    -> Kiểm chứng và bằng chứng giải trình
+Valid source of obligation
+    -> Obliged entity and applicability conditions
+    -> Mandatory action
+    -> Explicit processing purpose
+    -> Sufficient and necessary data
+    -> Authorized users / recipients
+    -> Lifecycle and termination method
+    -> Verification and accountability evidence
 ```
 
-Một hệ thống có thể xử lý cùng một trường cho nhiều mục đích, chẳng hạn email để gửi xác nhận giao dịch và địa chỉ liên hệ cho chứng từ bắt buộc trong một trường hợp cụ thể. Các mục đích phải có **đánh giá và vòng đời riêng**. Đừng gắn “nghĩa vụ pháp lý” cho toàn bộ hồ sơ chỉ vì một phần nhỏ của hồ sơ phải lưu.
+A system may process the same field for multiple purposes—for instance, email for sending transaction confirmations and as a contact detail on a mandatory document in a specific case. Purposes must have **separate evaluations and lifecycles**. Do not attach "legal obligation" to an entire profile simply because a small part of the profile must be kept.
 
-## 5. Mô hình ma trận obligation → purpose → data → retention
+## 5. The obligation → purpose → data → retention matrix model
 
-Một bảng tham chiếu làm rõ cách chọn dữ liệu:
+A reference table clarifying how data is selected:
 
-| Thuộc tính | Câu hỏi phải trả lời | Ví dụ minh họa |
+| Attribute | Question to answer | Illustrative example |
 | --- | --- | --- |
-| `obligation_id` | Nghĩa vụ được nhận diện bằng mã nào? | `FINANCIAL_RECORD_KEEPING` |
-| `source_reference` | Nguồn pháp lý và phiên bản nào? | Tham chiếu văn bản/điều khoản đã được đánh giá |
-| `applicable_entity` | Tổ chức hoặc nhóm giao dịch nào chịu nghĩa vụ? | Pháp nhân và loại giao dịch áp dụng |
-| `trigger` | Khi nào nghĩa vụ phát sinh? | Giao dịch hoàn tất và phát sinh chứng từ |
-| `purpose_id` | Xử lý để tạo ra kết quả cụ thể nào? | `RETAIN_REQUIRED_TRANSACTION_RECORD` |
-| `required_records` | Chứng từ/trường thông tin tối thiểu nào? | Những trường thực sự được quy định hoặc cần cho chứng từ |
-| `sensitivity` | Dữ liệu thuộc nhóm nhạy cảm nào? | Nhãn theo taxonomy nội bộ |
-| `recipient` | Ai được truy cập/nhận theo điều kiện nào? | Vai trò kế toán được phân quyền; nơi nhận hợp lệ khi có yêu cầu |
-| `retention_rule` | Điều kiện tính hạn, thời gian giữ và ngoại lệ? | Quy tắc đã được bộ phận có trách nhiệm phê duyệt |
-| `deletion_action` | Sau khi hết cần xử lý thì làm gì? | Xóa, giảm chi tiết hoặc giữ tiếp theo ngoại lệ hợp lệ |
-| `owner` / `reviewed_at` | Ai chịu trách nhiệm và lần xem gần nhất? | Chủ nghĩa vụ; ngày rà soát |
-| `evidence_ref` | Bằng chứng nào hỗ trợ quyết định? | Mã hồ sơ đánh giá và kiểm tra kiểm soát |
+| `obligation_id` | By what code is the obligation identified? | `FINANCIAL_RECORD_KEEPING` |
+| `source_reference` | Which legal source and version? | Reference to evaluated statutory text/clause |
+| `applicable_entity` | Which legal entity or transaction class bears the duty? | Applicable legal entity and transaction type |
+| `trigger` | When does the obligation arise? | Transaction completes and record is generated |
+| `purpose_id` | Processed to produce which concrete outcome? | `RETAIN_REQUIRED_TRANSACTION_RECORD` |
+| `required_records` | Minimum required documents/fields? | Fields actually prescribed or needed for the record |
+| `sensitivity` | Which sensitivity category does the data belong to? | Label per internal taxonomy |
+| `recipient` | Who may access/receive under what conditions? | Authorized finance role; valid recipient upon verified request |
+| `retention_rule` | Duration calculation rule, retention period, and exceptions? | Rule approved by responsible function |
+| `deletion_action` | What happens once processing is no longer needed? | Delete, minimize granularity, or retain under valid exception |
+| `owner` / `reviewed_at` | Who is accountable and when was it last reviewed? | Obligation owner; review date |
+| `evidence_ref` | What evidence supports the decision? | Assessment record ID and control check ID |
 
-Đừng lưu toàn văn hồ sơ cá nhân vào ma trận chỉ để chứng minh một trường thuộc nhóm nào. Metadata về tên trường, lý do, nguồn và tham chiếu bằng chứng thường đủ cho công việc quản trị.
+Do not store full personal records inside the matrix just to show which category a field belongs to. Metadata on field names, rationale, sources, and evidence references is usually sufficient for governance.
 
-### 5.1. Ví dụ policy metadata bằng YAML
+### 5.1. Example YAML policy metadata
 
-Đây là **cấu trúc minh họa** để bàn về thiết kế. Nó không phải file cấu hình thực thi của một engine và không đại diện cho quy định pháp luật tại một quốc gia cụ thể.
+This is an **illustrative structure** for discussing design. It is not an executable config file for an engine and does not represent the law of any specific country.
 
 ```yaml
 obligation_id: FINANCIAL_RECORD_KEEPING
@@ -140,7 +140,7 @@ applicable_to:
   transactions: "qualifying_transactions_only"
 purpose:
   id: RETAIN_REQUIRED_TRANSACTION_RECORD
-  description: "Lưu chứng từ bắt buộc cho nghĩa vụ được xác nhận"
+  description: "Retain mandatory records for a confirmed obligation"
 data:
   required_fields_ref: "approved_record_schema"
   classification_ref: "transaction_record_classification"
@@ -160,48 +160,48 @@ accountability:
   status: "pending_confirmation"
 ```
 
-Khi chưa xác minh nguồn và hiệu lực, việc để trạng thái chờ đánh giá quan trọng hơn việc điền số năm hoặc điều khoản đoán định.
+When source and validity remain unconfirmed, preserving a pending-review status is more important than filling in guessed numbers of years or statutory clauses.
 
-## 6. Ví dụ xuyên suốt: đơn hàng, chứng từ và vận chuyển
+## 6. End-to-end example: orders, records, and shipping
 
-Giả sử một nền tảng bán hàng xử lý ba hoạt động:
+Suppose a commerce platform handles three activities:
 
-1. **Giao hàng** theo đơn đặt mua sản phẩm vật lý.
-2. **Lập và lưu chứng từ giao dịch** theo nghĩa vụ áp dụng.
-3. **Tổng hợp số đơn theo khu vực** để lập báo cáo vận hành.
+1. **Delivery** for orders of physical goods.
+2. **Issuing and retaining transaction records** under an applicable obligation.
+3. **Aggregating order counts by region** for operational reporting.
 
-Mỗi hoạt động có mục đích và tập dữ liệu riêng:
+Each activity has its own purpose and dataset:
 
-| Hoạt động | Dữ liệu có thể đủ | Lý do có thể phù hợp | Không nên chuyển theo mặc định |
+| Activity | Potentially sufficient data | Why it may fit | Should not pass by default |
 | --- | --- | --- | --- |
-| Giao hàng | Mã đơn, tên người nhận, địa chỉ đủ giao; liên hệ nếu có điều kiện | Thực hiện việc giao kiện hàng | Toàn bộ lịch sử truy cập, dữ liệu nhân khẩu học |
-| Lưu chứng từ bắt buộc | Những trường chứng từ mà nguồn nghĩa vụ áp dụng yêu cầu | Đáp ứng nghĩa vụ đã được xác nhận | Payload giao hàng thô, token đăng nhập, chat hỗ trợ không liên quan |
-| Thống kê theo khu vực | Mã vùng, thời điểm và số liệu tổng hợp | Hoạch định năng lực | Họ tên, số liên hệ, địa chỉ chi tiết của mọi người mua |
+| Delivery | Order ID, recipient name, sufficient delivery address; contact if conditional | Performing parcel delivery | Full browsing history, demographic data |
+| Retaining mandatory records | Record fields required by the applicable obligation source | Fulfilling a confirmed obligation | Raw shipping payloads, login tokens, unrelated support chat |
+| Regional statistics | Region code, timestamp, aggregated figures | Capacity planning | Full names, phone numbers, exact street addresses of all buyers |
 
-Các trường của chứng từ bắt buộc phải được xác định **từ nghĩa vụ thực sự áp dụng**, không suy ra theo ví dụ này. Trường phù hợp cho giao hàng không tự động bắt buộc trong chứng từ kế toán và ngược lại.
+Mandatory record fields must be determined **from the genuinely applicable obligation**, not inferred from this example. A field appropriate for delivery is not automatically mandatory in an accounting record and vice versa.
 
-### 6.1. Tách dữ liệu phục vụ nghĩa vụ khỏi hồ sơ rộng
+### 6.1. Separating obligation-serving data from broad profiles
 
-Có thể thiết kế một tập dữ liệu lưu chứng từ được chuẩn hóa, có quyền truy cập và lịch giữ riêng. Chỉ những bản ghi/trường đã xác nhận là cần cho nghĩa vụ mới được chuyển vào luồng này.
+A normalized record-retention dataset can be designed with its own access permissions and retention schedule. Only records/fields confirmed as needed for the obligation flow into this path.
 
 ```mermaid
 flowchart LR
-    A[Đơn hàng được tạo] --> B[Service giao hàng]
-    A --> C[Luồng chứng từ theo nghĩa vụ đã xác nhận]
-    A --> D[Thống kê theo khu vực]
-    B --> E[Đối tác vận chuyển nhận trường được duyệt]
-    C --> F[(Kho chứng từ có retention và phân quyền)]
-    D --> G[Báo cáo tổng hợp]
-    A --> H[Log có schema và dữ liệu chẩn đoán tối thiểu]
+    A[Order created] --> B[Delivery service]
+    A --> C[Confirmed-obligation record flow]
+    A --> D[Regional statistics]
+    B --> E[Carrier partner receives approved fields]
+    C --> F[(Record store with retention and authorization)]
+    D --> G[Aggregated reports]
+    A --> H[Logs with schema and minimal diagnostic data]
 ```
 
-Khi đơn hàng hoàn tất, một số trường có thể hết cần cho giao nhận, nhưng những bản ghi chứng từ khác có thể tiếp tục được lưu theo nghĩa vụ hợp lệ. Cần quản lý **đúng bản ghi và bản sao phải giữ**, không kéo dài vòng đời toàn bộ bảng chỉ vì một mục đích khác còn hiệu lực.
+Once an order completes, certain fields may no longer be needed for delivery, whereas other record entries may continue to be retained under a valid obligation. Manage **the exact records and copies that must be kept**, rather than extending the entire table's lifecycle just because another purpose remains active.
 
-### 6.2. Lưu đúng lượng dữ liệu
+### 6.2. Retaining the right amount of data
 
-Nếu hệ thống chỉ cần mã chứng từ, ngày lập và các thành phần đã được quy định, một bản dump đầy đủ `Customer` là sai lệch thiết kế. Với ORM và database, sử dụng projection/hợp đồng dữ liệu rõ ràng, tránh `SELECT *` hoặc serialize nguyên entity vào kho lưu chứng từ.
+If the system only needs a record ID, issue date, and prescribed elements, dumping the full `Customer` entity is a design flaw. With ORMs and databases, use explicit projections/data contracts and avoid `SELECT *` or serializing entire entities into the record archive.
 
-Ví dụ pseudocode về ranh giới:
+Illustrative boundary pseudocode:
 
 ```text
 eligible = applicabilityPolicy.applies(transaction, legalEntity)
@@ -213,129 +213,129 @@ else:
     skipLegalObligationRetentionForThisPurpose()
 ```
 
-Logic trên chỉ minh họa mối liên hệ; muốn triển khai cần định nghĩa chính xác rule, thời gian, quyền và kiểm soát lỗi. Một rule trả về `false` chưa chắc cho phép xóa dữ liệu nếu còn mục đích/ nghĩa vụ hợp lệ khác.
+This logic illustrates only the relationship; production implementation requires defining exact rules, timing, permissions, and error handling. A rule returning `false` does not automatically permit deleting data if another valid purpose/obligation remains.
 
-## 7. Cần dữ liệu gì và với độ chi tiết nào?
+## 7. Which data is needed and at what granularity?
 
-Một nghĩa vụ có thể quy định rõ trường, loại tài liệu, mẫu chứng từ hoặc chỉ kết quả cần báo cáo. Khi đó phải đánh giá mức chi tiết cần thiết theo nguồn áp dụng.
+An obligation may prescribe exact fields, document types, record templates, or solely reportable outcomes. Granularity must be assessed from the applicable source.
 
-| Câu hỏi | Ví dụ điều chỉnh |
+| Question | Adjustment example |
 | --- | --- |
-| Có cần thông tin cá nhân trực tiếp không? | Nếu báo cáo chỉ cần tổng số, ưu tiên số liệu tổng hợp, trừ khi nghĩa vụ yêu cầu bản ghi chi tiết |
-| Có cần bản scan giấy tờ hay một trạng thái xác minh? | Chỉ lưu bản scan khi thực sự có yêu cầu hoặc căn cứ riêng và kiểm soát phù hợp |
-| Có cần toàn bộ lịch sử hay chỉ kỳ báo cáo? | Chọn đúng kỳ và loại chứng từ, tránh kéo tất cả |
-| Có cần lưu bản dữ liệu chưa xử lý? | Nếu một chứng từ đã xác thực đủ, hạn chế lưu thêm raw request hoặc bản sao tạm |
-| Có phải nêu rõ nơi nhận không? | Chỉ cấp quyền cho chức năng/bên được phép nhận theo điều kiện cụ thể |
-| Có cần định danh cả dữ liệu thử nghiệm không? | Thường có thể dùng dữ liệu giả lập, không đồng nhất môi trường test với nghĩa vụ lưu hồ sơ |
+| Is direct personal information needed? | If a report only needs totals, prefer aggregated figures unless the obligation requires detailed records |
+| Is a document scan needed or a verification status? | Store scans only when genuinely required or separately grounded with appropriate controls |
+| Is full history needed or only a reporting period? | Select the exact period and record type instead of pulling everything |
+| Must unprocessed data be kept? | If a validated record suffices, limit retaining raw requests or temporary copies |
+| Must recipients be specified? | Grant access only to functions/parties authorized to receive under concrete conditions |
+| Must test data also be identifiable? | Usually synthetic data works; do not conflate test environments with record-keeping obligations |
 
-Với trường **thực sự bắt buộc nhưng nhạy cảm**, giải pháp là kết hợp thu thập đúng nhu cầu và biện pháp bảo vệ: phân loại, hạn chế quyền, mã hóa phù hợp, masking khi hiển thị, kiểm toán và thời hạn lưu được quản lý.
+For fields that are **genuinely mandatory yet sensitive**, the solution combines strictly scoped collection with protective controls: classification, restricted permissions, appropriate encryption, display masking, auditing, and governed retention periods.
 
-## 8. Legal obligation và phân loại dữ liệu
+## 8. Legal obligation and data classification
 
-Nhãn có thể mang nhiều thuộc tính độc lập:
+Labels can carry multiple independent attributes:
 
-| Chiều metadata | Ví dụ | Ý nghĩa |
+| Metadata dimension | Example | Meaning |
 | --- | --- | --- |
-| `data_category` | `transaction.financial` | Dữ liệu thuộc nhóm nào |
-| `sensitivity` | `confidential` | Mức bảo vệ theo taxonomy tổ chức |
-| `purpose_id` | `RETAIN_REQUIRED_TRANSACTION_RECORD` | Hoạt động cần dùng dữ liệu |
-| `legal_basis_ref` | `obligation_registry:FINANCIAL_RECORD_KEEPING` | Tham chiếu hồ sơ nghĩa vụ đã được xác minh |
-| `retention_rule` | `finance_record_schedule` | Lịch giữ/xóa theo điều kiện |
-| `allowed_recipients` | `authorized_finance` | Người nhận có điều kiện |
-| `classification_state` | `confirmed` / `pending_review` | Độ tin cậy và trạng thái quyết định |
+| `data_category` | `transaction.financial` | Which category the data belongs to |
+| `sensitivity` | `confidential` | Protection tier under internal taxonomy |
+| `purpose_id` | `RETAIN_REQUIRED_TRANSACTION_RECORD` | Activity using the data |
+| `legal_basis_ref` | `obligation_registry:FINANCIAL_RECORD_KEEPING` | Reference to verified obligation record |
+| `retention_rule` | `finance_record_schedule` | Conditional retention/deletion schedule |
+| `allowed_recipients` | `authorized_finance` | Conditional recipients |
+| `classification_state` | `confirmed` / `pending_review` | Confidence and status of decision |
 
-Nhãn `legal_basis_ref` không tự đủ chứng minh nguồn quy định đang có hiệu lực hay đang áp dụng cho một bản ghi. Khi các điều kiện thay đổi, hệ thống phải đánh giá lại trên **đúng người dùng, loại giao dịch, thời điểm và khu vực pháp lý**.
+A `legal_basis_ref` label alone does not prove the regulatory source remains in force or applies to a given record. When conditions change, the system must re-evaluate against the **exact user, transaction type, timestamp, and jurisdiction**.
 
-### 8.1. Gắn nhãn căn cứ không cho phép thay đổi mục đích
+### 8.1. Labeling a legal ground does not permit changing purpose
 
-Một record lưu để đáp ứng nghĩa vụ pháp lý không mặc nhiên được phép tái sử dụng cho **tiếp thị, phân tích hành vi, huấn luyện mô hình hoặc thử nghiệm sản phẩm**. Những hoạt động mới phải được đánh giá riêng về mục đích, điều kiện xử lý và mức dữ liệu cần thiết.
+A record retained to comply with a legal obligation is not automatically cleared for reuse in **marketing, behavioral analytics, model training, or product experimentation**. New activities must be evaluated separately for purpose, processing conditions, and necessary data level.
 
-Kể cả khi hệ thống có quyền truy cập database, chức năng xuất báo cáo chỉ nên nhận tập trường cần cho báo cáo đó. **Có thể lưu hợp lệ không đồng nghĩa mọi cách dùng đều hợp lệ.**
+Even when a system has database access, a report export function should receive only the fields needed for that report. **Permissible retention does not make every downstream use permissible.**
 
-## 9. Legal obligation và quyền truy cập, chia sẻ dữ liệu
+## 9. Legal obligation and data access and sharing
 
-Cần phân biệt ba trường hợp:
+Three cases must be distinguished:
 
-1. **Người trong tổ chức dùng dữ liệu để hoàn thành nghĩa vụ:** cấp quyền theo công việc, tài sản và tình trạng xử lý.
-2. **Bên nhận được pháp luật chỉ định hoặc được xác định theo thủ tục hợp lệ:** kiểm tra yêu cầu, thẩm quyền, phạm vi, thời hạn, kênh truyền và bằng chứng cung cấp.
-3. **Bên thứ ba thực hiện dịch vụ kỹ thuật:** hợp đồng xử lý hoặc hoạt động hỗ trợ không mặc nhiên biến họ thành người có quyền nhận mọi thông tin; giới hạn tập trường và mục đích.
+1. **Internal staff using data to fulfill the obligation:** grant permissions by task, asset, and processing state.
+2. **Recipients designated by law or identified through valid procedure:** verify request, authority, scope, timeframe, transmission channel, and disclosure evidence.
+3. **Third parties providing technical services:** a processing contract or support function does not automatically entitle them to receive all information; restrict field sets and purposes.
 
-Nếu một văn bản đề nghị cung cấp “toàn bộ thông tin khách hàng”, không nên lấy yêu cầu đó làm chỉ thị kỹ thuật chạy `SELECT *` ngay. Bộ phận có thẩm quyền của tổ chức cần xác minh căn cứ, phạm vi pháp lý, đối tượng, khoảng thời gian, tính phù hợp của yêu cầu và quy trình phê duyệt.
+If a letter asks for "all customer information", do not treat that request as a technical instruction to immediately run `SELECT *`. Competent functions in the organization must verify the legal ground, legal scope, subjects, timeframe, proportionality/validity of the request, and approval workflow.
 
-### 9.1. Mô hình luồng cung cấp dữ liệu có kiểm soát
+### 9.1. Controlled data disclosure workflow model
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu báo cáo/cung cấp dữ liệu] --> B[Xác minh nguồn và thẩm quyền]
-    B --> C[Đối chiếu nghĩa vụ, chủ thể, thời điểm và phạm vi]
-    C --> D{Yêu cầu hợp lệ và đủ thông tin?}
-    D -->|Không| E[Chuyển đánh giá hoặc yêu cầu làm rõ]
-    D -->|Có| F[Chọn đúng tập bản ghi và trường cần thiết]
-    F --> G[Người có thẩm quyền duyệt theo quy trình]
-    G --> H[Truyền qua kênh được kiểm soát]
-    H --> I[Ghi bằng chứng tối thiểu về quyết định và phạm vi]
+    A[Receive reporting/data disclosure request] --> B[Verify source and authority]
+    B --> C[Cross-check obligation, subjects, timeframe, and scope]
+    C --> D{Is request valid and sufficiently detailed?}
+    D -->|No| E[Escalate for review or request clarification]
+    D -->|Yes| F[Select exact matching records and necessary fields]
+    F --> G[Authorized approver signs off per workflow]
+    G --> H[Transmit over controlled channel]
+    H --> I[Record minimal evidence of decision and scope]
 ```
 
-Bằng chứng kiểm toán nên ghi **mã yêu cầu, căn cứ đã kiểm tra, người duyệt, danh mục dữ liệu, thời điểm, nơi nhận và kết quả**, thay vì nhân bản toàn bộ hồ sơ cá nhân vào audit log.
+Audit evidence should record **request ID, verified basis, approver, data categories, timestamp, recipient, and outcome**, rather than duplicating entire personal profiles into the audit log.
 
-## 10. Nghĩa vụ lưu giữ và quyền yêu cầu xóa
+## 10. Retention obligations and deletion requests
 
-Một yêu cầu xóa dữ liệu không nên được xử lý bằng hai cực đoan: **xóa mọi thứ ngay bất kể nghĩa vụ** hoặc **từ chối toàn bộ vì “cần lưu theo luật”**.
+A deletion request should not be handled by either extreme: **deleting everything immediately regardless of obligations** or **rejecting everything because "we must keep per law"**.
 
-Cần đánh giá theo từng nhóm dữ liệu, mục đích và nguồn nghĩa vụ:
+Evaluate per data group, purpose, and obligation source:
 
-- Trường nào cần cho nghĩa vụ đã xác định, ở bản ghi nào và trong bao lâu?
-- Mục đích dịch vụ ban đầu đã kết thúc chưa?
-- Có ngoại lệ lưu giữ được pháp luật liên quan cho phép/yêu cầu không?
-- Có thể **hạn chế sử dụng** trong thời gian giữ bắt buộc không?
-- Dữ liệu nào ở cache, bản sao phân tích, hệ thống thử nghiệm và log **không thuộc phần phải giữ**?
-- Khi hết điều kiện giữ, làm thế nào kích hoạt xóa/giảm chi tiết và kiểm tra bản sao?
+- Which fields are needed for the identified obligation, in which records, and for how long?
+- Has the original service purpose ended?
+- Is there a retention exception permitted/required by applicable law?
+- Can **use be restricted** during mandatory retention?
+- Which data in caches, analytics copies, test systems, and logs **does not belong to the mandatory retention scope**?
+- When the retention condition expires, how are deletion/minimization and copy verification triggered?
 
-Quy trình xử lý quyền của người có dữ liệu và các ngoại lệ phụ thuộc khung pháp lý áp dụng. **Không nên tuyên bố rằng mọi yêu cầu xóa đều phải được chấp nhận hoặc đều được miễn trừ** nếu chưa kiểm tra căn cứ và loại dữ liệu.
+Workflows for handling data subject rights and exceptions depend on the applicable legal framework. **Never declare that all deletion requests must be granted or all are exempt** without verifying the grounds and data categories.
 
-### 10.1. Phân tách dữ liệu theo nhu cầu lưu
+### 10.1. Separating data by retention need
 
-Giả sử:
+Suppose:
 
-- Một bản ghi chứng từ bắt buộc cần tiếp tục giữ.
-- Số điện thoại trong cache giao hàng đã hết tác dụng.
-- Dữ liệu lịch sử thao tác trong dashboard vận hành đã vượt mức cần thiết.
-- Một bản sao production ở test không có lý do hợp lệ tiếp tục tồn tại.
+- A mandatory document record must continue to be kept.
+- Phone numbers in the delivery cache are no longer useful.
+- Operational dashboard interaction histories exceed what is necessary.
+- A production copy in test has no valid reason to persist.
 
-Đáp án có thể là **giữ chứng từ đúng phạm vi, giảm quyền truy cập và cấm dùng ngoài mục đích**, đồng thời **xóa hoặc giảm chi tiết các bản sao không còn cần**. Không cần kéo dài cùng một retention cho mọi dữ liệu liên quan tới đơn hàng.
+The answer can be **retain the record strictly within scope, narrow access permissions, and prohibit out-of-purpose use**, while **deleting or minimizing copies no longer needed**. There is no need to extend one retention period across every piece of data tied to the order.
 
-## 11. Retention và hồ sơ ngoại lệ
+## 11. Retention and exception records
 
-Lịch retention chỉ có thể chính xác khi xác định được:
+A retention schedule can be accurate only when it specifies:
 
-| Yếu tố | Nội dung cần ghi |
+| Element | What must be recorded |
 | --- | --- |
-| **Nguồn** | Điều khoản/nghĩa vụ và phiên bản đã được xác minh |
-| **Đối tượng** | Loại hồ sơ, giao dịch, chủ thể và hệ thống liên quan |
-| **Mốc bắt đầu** | Sự kiện bắt đầu tính thời hạn, chẳng hạn lập chứng từ hoặc kết thúc kỳ |
-| **Thời hạn** | Quy định cụ thể được phê duyệt sau đánh giá, không phải con số mặc định |
-| **Ngoại lệ** | Trường hợp tạm giữ, tranh chấp hoặc nghĩa vụ khác còn hiệu lực |
-| **Hành động cuối** | Xóa, giảm chi tiết, chuyển archive hoặc ngừng truy cập theo điều kiện |
-| **Bản sao** | Cơ sở dữ liệu, file xuất, cache, DLQ, log, backup, môi trường test |
-| **Bằng chứng** | Nhật ký thực thi, kết quả kiểm tra và người chịu trách nhiệm |
+| **Source** | Verified regulation/obligation and version |
+| **Scope** | Record types, transactions, subjects, and affected systems |
+| **Start trigger** | Event starting the clock, e.g., record issuance or period close |
+| **Duration** | Specific rule approved after evaluation, not a default guess |
+| **Exceptions** | Active holds, disputes, or other valid remaining obligations |
+| **Final action** | Delete, reduce granularity, archive, or disable access under conditions |
+| **Copies** | Databases, export files, caches, DLQs, logs, backups, test environments |
+| **Evidence** | Execution logs, verification results, and accountable owner |
 
-### 11.1. Legal hold không phải giữ vô hạn
+### 11.1. Legal holds are not infinite retention
 
-Khi có yêu cầu tạm giữ hợp lệ cho một vụ việc, hệ thống cần ghi nhận: **vụ việc, bản ghi/tài sản liên quan, người yêu cầu có thẩm quyền, lý do, ngày áp dụng, điều kiện gỡ giữ và quyền truy cập**. Giữ theo phạm vi; tránh “đóng băng” toàn bộ kho dữ liệu vì một yêu cầu hẹp.
+When a valid hold applies to a matter, the system must record: **matter ID, affected records/assets, authorized requester, rationale, effective date, release condition, and access permissions**. Keep scope narrow; avoid freezing entire data stores for a narrow claim.
 
-Sau khi kết thúc yêu cầu tạm giữ, cần đánh giá các lịch giữ còn hiệu lực khác trước khi xóa. Không mặc định xóa ngay mọi thứ hoặc mặc định kéo dài vô thời hạn.
+Once a hold ends, evaluate any other still-valid retention schedules before deleting. Do not default to deleting everything immediately or extending retention indefinitely.
 
-### 11.2. Bản sao lưu và phục hồi
+### 11.2. Backups and recovery
 
-Một hệ thống có thể không sửa/xóa từng bản ghi trong backup bất biến ngay lập tức. Điều đó không có nghĩa backup được giữ tùy ý; cần xác định vòng đời riêng, giới hạn người truy cập, quy trình hủy backup khi hết hạn và cách **ngăn dữ liệu đã hết hạn hoặc bị hạn chế sử dụng quay lại hệ thống hoạt động sau restore**.
+A system may not be able to edit/delete individual records inside immutable backups immediately. That does not mean backups may be kept arbitrarily; define a separate lifecycle, restrict who can access them, define backup expiry destruction workflows, and design how to **prevent expired or restricted data from re-entering active systems after restore**.
 
-Khi áp dụng nghĩa vụ lưu giữ, phải phân biệt **bản ghi chứng từ bắt buộc** với backup toàn hệ thống chứa nhiều dữ liệu không liên quan. Chỉ viện dẫn nghĩa vụ ở phần thực sự thuộc phạm vi.
+When invoking a retention obligation, distinguish **mandatory document records** from full-system backups containing lots of unrelated data. Invoke the obligation only for the portion genuinely in scope.
 
-## 12. Nghĩa vụ pháp lý không hợp thức hóa log quá mức
+## 12. Legal obligations do not legitimize excessive logging
 
-Một hệ thống có thể cần audit để chứng minh việc cung cấp dữ liệu, xử lý giao dịch hoặc kiểm soát truy cập. Tuy nhiên, mục đích audit **không tự yêu cầu lưu nguyên nội dung mọi request/response**.
+A system may need auditing to prove data disclosures, transaction processing, or access controls. However, an audit purpose **does not automatically require storing raw bodies of every request/response**.
 
-Ví dụ log sự kiện kiểm tra chứng từ:
+Example record-check event log:
 
 ```json
 {
@@ -349,179 +349,178 @@ Ví dụ log sự kiện kiểm tra chứng từ:
 }
 ```
 
-Đây chỉ là ví dụ dữ liệu giả và mô hình log. Các trường `recordRef` hoặc `correlationId` vẫn có thể liên kết tới cá nhân, nên cần quyền truy cập và retention phù hợp.
+This is only synthetic example data and a log model. Fields like `recordRef` or `correlationId` may still link to individuals, so they require appropriate access controls and retention.
 
-| Nguồn phụ | Sai lệch thường gặp | Hướng kiểm soát |
+| Secondary source | Common pitfall | Control direction |
 | --- | --- | --- |
-| Application log | Log body chứa thông tin nhận dạng/chứng từ đầy đủ | Event schema allowlist, loại giá trị không cần |
-| API gateway / proxy | URL, query, token trong access log | Tránh thông tin nhạy cảm trên URL, giới hạn header/log |
-| APM / tracing | Span attribute hoặc baggage chứa PII | Chỉ dùng metadata chẩn đoán cần thiết |
-| Error tracking | Exception message chép nguyên dữ liệu người dùng | Chuẩn hóa mã lỗi, không phản chiếu dữ liệu đầu vào |
-| DLQ / retry | Lưu nhiều bản payload và giữ lâu | Giảm trường và TTL, giới hạn replay |
-| File export | Lưu hồ sơ hoàn chỉnh dù chỉ cần danh mục báo cáo | Projection theo nghĩa vụ, quyền và thời hạn |
-| Data test | Sao chép chứng từ production để kiểm thử | Dữ liệu tổng hợp hoặc quy trình đặc biệt có đánh giá |
+| Application logs | Logging bodies with full identifiers/documents | Event schema allowlist; drop unnecessary values |
+| API gateway / proxy | URLs, query strings, tokens in access logs | Avoid sensitive info in URLs; limit headers/logs |
+| APM / tracing | Span attributes or baggage containing PII | Use only necessary diagnostic metadata |
+| Error tracking | Exception messages echoing raw user data | Standardize error codes; do not echo input data |
+| DLQ / retries | Storing multiple payload copies for long periods | Minimize fields and TTL; restrict replay |
+| Export files | Saving complete profiles when only a summary list is needed | Obligation-scoped projection, permissions, and expiry |
+| Test data | Copying production records for testing | Synthetic data or specially reviewed exception process |
 
-Nếu một quy định thực sự yêu cầu giữ loại audit record cụ thể, cần định nghĩa dữ liệu phải lưu theo quy định đó; không biến audit thành lý do thu thập mọi loại dữ liệu không liên quan.
+If a regulation genuinely requires keeping specific audit records, define what must be retained per that regulation; do not turn auditing into an excuse to collect arbitrary unrelated data.
 
-## 13. Dữ liệu kiểm thử, phân tích và các mục đích khác
+## 13. Test data, analytics, and other purposes
 
-### 13.1. Môi trường test
+### 13.1. Test environments
 
-Nghĩa vụ lưu chứng từ production không có nghĩa phải sao chép chứng từ thật sang dev/test. Một bộ kiểm thử thường chỉ cần dữ liệu **giả lập đúng cấu trúc và các tình huống nghiệp vụ**.
+An obligation to keep production records does not mean copying real records into dev/test. A test suite typically only needs **synthetic data matching structure and business edge cases**.
 
-Nếu vì lý do được phê duyệt phải dùng dữ liệu thực, cần đánh giá mục đích kiểm thử riêng, phạm vi giảm định danh, quyền truy cập, bản sao, log, thời hạn và điều kiện xóa. Đổi tên giả nhưng vẫn giữ các thuộc tính có thể liên kết về cá nhân **chưa chắc tạo ra dữ liệu ẩn danh**.
+If real data must be used for an approved reason, evaluate the separate testing purpose, de-identification scope, access permissions, copies, logs, time limit, and deletion conditions. Replacing names with fake ones while retaining linkable attributes **does not necessarily create anonymous data**.
 
-### 13.2. Phân tích và báo cáo
+### 13.2. Analytics and reporting
 
-Một báo cáo chỉ yêu cầu số lượng giao dịch theo tháng có thể dùng dữ liệu tổng hợp. Nếu quy định hoặc nghiệp vụ hợp lệ đòi hỏi bản ghi chi tiết, phải có lý do và quyền tương ứng. Không lấy sự tồn tại của kho chứng từ bắt buộc làm căn cứ để tạo pipeline marketing hoặc huấn luyện mô hình trên toàn bộ kho.
+A report requiring only monthly transaction counts can use aggregated data. If a regulation or valid business need requires granular records, document the rationale and matching permissions. Do not use the existence of a mandatory record store as grounds to build marketing pipelines or train models across the entire store.
 
-### 13.3. Đối tác xử lý dữ liệu
+### 13.3. Data processing partners
 
-Nhà cung cấp lưu trữ, sao lưu hay xử lý chứng từ có thể tham gia thực hiện nghĩa vụ. Cần xác định **vai trò, hợp đồng xử lý, trường được nhận, vùng lưu, quyền vận hành, thời gian giữ và quy trình trả/xóa dữ liệu khi kết thúc dịch vụ** tùy điều kiện áp dụng.
+Hosting, backup, or document-processing providers may assist in fulfilling an obligation. Determine **roles, processing contracts, permitted fields, storage regions, operational permissions, retention durations, and return/deletion procedures at contract end** depending on applicable conditions.
 
-## 14. Accountability: Chứng minh việc xử lý đúng nghĩa vụ
+## 14. Accountability: proving processing complies with the obligation
 
-**Accountability** (trách nhiệm giải trình) trong bối cảnh này là khả năng nêu rõ **ai đưa ra quyết định, dựa trên nguồn nào, chính sách nào đã được áp dụng và có bằng chứng gì chứng minh hệ thống hoạt động đúng phạm vi**.
+**Accountability** in this context is the ability to state clearly **who made the decision, based on which source, which policy was applied, and what evidence proves the system operates within scope**.
 
-Các bằng chứng hữu ích gồm:
+Useful evidence includes:
 
-1. Hồ sơ đánh giá nghĩa vụ, nguồn và phạm vi áp dụng, ngày và người phê duyệt.
-2. Purpose catalog và bảng ánh xạ loại hồ sơ/trường dữ liệu tới hoạt động bắt buộc.
-3. Nhãn phân loại nhạy cảm, người sở hữu dữ liệu, quyền truy cập và danh sách nơi nhận.
-4. Hợp đồng API/event/export và field allowlist phù hợp với mục đích.
-5. Cấu hình retention, ngoại lệ, phiên bản rule và kết quả chạy job.
-6. Quy trình cung cấp dữ liệu có kiểm tra căn cứ, phê duyệt và ghi nhận phạm vi.
-7. Kiểm thử đường thành công/thất bại cho logging, masking, xóa và phục hồi backup.
-8. Hồ sơ thay đổi khi nguồn quy định, nghiệp vụ, nguồn dữ liệu hoặc đối tác thay đổi.
+1. Obligation assessment record, source and applicability scope, date, and approver.
+2. Purpose catalog and mapping table from record types/fields to mandatory activities.
+3. Sensitivity labels, data owners, access permissions, and recipient lists.
+4. API/event/export contracts and purpose-aligned field allowlists.
+5. Retention configs, exceptions, rule versions, and job execution outputs.
+6. Data disclosure workflow with basis verification, approvals, and scope logging.
+7. Positive/negative tests for logging, masking, deletion, and backup restore.
+8. Change records whenever legal sources, business rules, data sources, or partners change.
 
-Để hồ sơ giải trình không tạo rủi ro mới, chỉ ghi **bằng chứng đủ để truy vết quyết định**, không gắn bản sao dữ liệu thô vào mọi ticket, dashboard hay pipeline kiểm toán.
+To keep accountability records from introducing new risk, record only **evidence sufficient to trace decisions**, rather than attaching raw data copies to every ticket, dashboard, or audit pipeline.
 
-### 14.1. Gợi ý phân vai
+### 14.1. Suggested role allocation
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Pháp chế/tuân thủ** | Xác minh nguồn, phạm vi áp dụng, ngoại lệ và thay đổi pháp lý |
-| **Chủ nghiệp vụ** | Diễn giải thao tác thực tế, hồ sơ nào cần giữ/báo cáo và điều kiện kích hoạt |
-| **Chủ dữ liệu / data steward** | Liên kết inventory, phân loại, nhãn mục đích và chủ sở hữu |
-| **Bảo mật/quyền riêng tư** | Rà soát quyền, chia sẻ, bảo vệ dữ liệu và sai lệch |
-| **Kỹ sư hệ thống** | Triển khai schema, policy, egress, retention và khả năng chứng minh bằng kiểm thử |
-| **Vận hành** | Giám sát job, backup, log, yêu cầu cung cấp dữ liệu và trạng thái xử lý ngoại lệ |
+| **Legal / compliance** | Verify sources, applicability scope, exceptions, and legal changes |
+| **Business owner** | Interpret operational steps, which records need retention/reporting, and triggers |
+| **Data owner / data steward** | Link inventory, classification, purpose labels, and ownership |
+| **Security / privacy** | Review permissions, sharing, data protection, and drift |
+| **System engineers** | Implement schemas, policies, egress, retention, and testability |
+| **Operations** | Monitor jobs, backups, logs, disclosure requests, and exception states |
 
-Mỗi nghĩa vụ nên có người chịu trách nhiệm xác nhận cuối cùng; phân vai có thể khác theo tổ chức.
+Each obligation should have someone accountable for final confirmation; role splits may vary across organizations.
 
-## 15. Xử lý khi quy định thay đổi hoặc chưa rõ
+## 15. Handling regulatory changes or uncertainty
 
-Một nguồn nghĩa vụ có thể được sửa đổi, thay thế, chấm dứt hiệu lực hoặc áp dụng khác cho từng loại giao dịch. Do đó cần xem nghĩa vụ như **metadata có phiên bản và thời điểm hiệu lực**.
+A legal source may be amended, replaced, repealed, or applied differently across transaction classes. Therefore, treat obligations as **versioned metadata with effective dates**.
 
-Quy trình cập nhật:
+Update workflow:
 
-1. Theo dõi nguồn chính thức và xác định quy định mới/thay đổi.
-2. Kiểm tra thời điểm hiệu lực, phạm vi chuyển tiếp, chủ thể chịu nghĩa vụ, loại dữ liệu và yêu cầu lưu giữ.
-3. Liệt kê purpose, schema, policy, retention, quyền, log và đối tác đang liên kết tới nghĩa vụ cũ.
-4. Đánh giá xem cần tăng/giảm trường thu thập, điều chỉnh biểu mẫu, thay thời hạn hoặc xử lý bản ghi đã tồn tại ra sao.
-5. Phê duyệt thay đổi theo chức năng có thẩm quyền, version metadata và cập nhật kiểm thử.
-6. Đối soát cấu hình/đường dữ liệu thực tế với quyết định mới và theo dõi sai lệch.
-7. Lưu bằng chứng tại thời điểm quyết định để có thể giải thích việc áp dụng cho bản ghi lịch sử.
+1. Monitor official sources and identify new/changed regulations.
+2. Check effective dates, transition scope, obliged entities, data categories, and retention requirements.
+3. List purposes, schemas, policies, retention rules, permissions, logs, and partners linked to the old obligation.
+4. Assess whether to add/remove collected fields, adjust forms, change retention durations, or handle existing records.
+5. Approve changes through competent functions, version metadata, and update tests.
+6. Reconcile actual configs/data paths against new decisions and track drift.
+7. Retain point-in-time decision evidence to explain how rules applied to historical records.
 
-Khi nguồn chưa rõ, không bịa căn cứ, điều khoản hay thời hạn. Có thể **tạm hạn chế truy cập hoặc xuất dữ liệu theo mức rủi ro** trong khi chờ xem xét, nhưng lựa chọn cụ thể phải phù hợp nghĩa vụ và tính liên tục của hệ thống.
+When a source is unclear, do not fabricate grounds, clauses, or retention periods. You may **temporarily restrict access or data exports proportional to risk** while awaiting review, provided the specific choice aligns with obligations and system continuity.
 
-## 16. Kiểm thử tính đúng phạm vi nghĩa vụ
+## 16. Testing accurate obligation scope
 
-Một test case có thể kiểm tra việc hệ thống giữ đúng hồ sơ nhưng không mở rộng phạm vi sang các kho không liên quan.
+A test case can verify that the system keeps the right records without expanding scope to unrelated stores.
 
 ```text
 Given:
-  - một giao dịch thuộc loại đã được xác nhận phát sinh nghĩa vụ lưu chứng từ
-  - hệ thống có các thuộc tính giao hàng và thông tin khách hàng khác
+  - a transaction confirmed as triggering a record-retention obligation
+  - the system holds additional delivery attributes and customer info
 When:
-  - giao dịch hoàn tất và workflow lưu chứng từ chạy
+  - the transaction completes and the record-retention workflow runs
 Then:
-  - chỉ các trường bắt buộc trong approved_record_schema được lưu
-  - quyền đọc chỉ cấp cho vai trò/người nhận có nhiệm vụ phù hợp
-  - giá trị nhạy cảm không bị ghi thêm vào application log hoặc trace
-  - retention được gắn với sự kiện, chính sách và ngoại lệ tương ứng
-  - cache/test/export không tự nhận cùng thời hạn giữ của chứng từ
-  - có bằng chứng tối thiểu để kiểm tra workflow đã chạy
+  - only mandatory fields in approved_record_schema are saved
+  - read access is granted only to roles/recipients with matching duties
+  - sensitive values are not additionally logged to application logs or traces
+  - retention is bound to the corresponding event, policy, and exceptions
+  - caches/test/exports do not automatically inherit the record's retention period
+  - minimal evidence exists to verify the workflow executed
 ```
 
-Nên có thêm các ca:
+Additional cases to include:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Giao dịch không thuộc loại chịu nghĩa vụ | Không gắn chính sách lưu theo nghĩa vụ này; vẫn xét các mục đích khác nếu có |
-| Trường mới xuất hiện trong hồ sơ nguồn | Không tự mở rộng tập chứng từ; tạo yêu cầu review |
-| Người không có nhiệm vụ cố xem bản lưu | Quyền bị từ chối hoặc xử lý theo chính sách, có audit phù hợp |
-| Yêu cầu cung cấp dữ liệu thiếu thông tin thẩm quyền | Chưa xuất dữ liệu, chuyển bước làm rõ/xác minh |
-| Yêu cầu xóa phát sinh khi còn nghĩa vụ giữ một phần hồ sơ | Đánh giá theo từng tập dữ liệu, giữ đúng phần cần và xử lý phần còn lại |
-| Kết thúc legal hold | Kiểm tra các lịch giữ khác, bỏ hold và áp dụng hành động phù hợp |
-| Job xóa lỗi hoặc restore backup cũ | Phát hiện sai lệch, kiểm tra/khắc phục và tránh tái sử dụng dữ liệu quá hạn |
-| Developer bật debug log ghi nguyên record | Kiểm thử/giám sát phát hiện và sửa cấu hình |
-| Bản dữ liệu production được đề xuất cho test | Yêu cầu dữ liệu tổng hợp hoặc đánh giá riêng nếu thật sự cần |
-| Thay đổi nguồn pháp lý hoặc ngày hiệu lực | Kích hoạt review phiên bản policy và ảnh hưởng tới bản ghi |
+| Transaction outside obligation scope | Do not attach this obligation's retention policy; evaluate other purposes if any |
+| New field appears in source profile | Do not auto-expand record set; trigger a review request |
+| Unauthorized person tries to view archive | Access denied or handled per policy, with appropriate audit |
+| Disclosure request lacks authority details | Do not export data; route to clarification/verification |
+| Deletion request arrives while partial obligation remains | Evaluate per dataset, keep strictly necessary subset, handle the rest |
+| Legal hold ends | Check other retention schedules, lift hold, and apply appropriate action |
+| Deletion job fails or old backup restores | Detect drift, inspect/remediate, prevent expired data reuse |
+| Developer enables debug log dumping full records | Tests/monitoring detect and fix configuration |
+| Production dataset proposed for test | Require synthetic data or separate review if genuinely necessary |
+| Legal source or effective date changes | Trigger policy version review and impact assessment on records |
 
-Một tỉ lệ “100% hồ sơ có nhãn legal obligation” không đủ chứng minh hệ thống tuân thủ. Cần xác minh **nhãn đúng phạm vi, dữ liệu thực tế đúng trường, thời hạn phù hợp và đường phụ không nhân bản quá mức**.
+A metric like "100% of records labeled legal obligation" does not prove compliance. You must verify **accurate scoping of labels, accurate runtime fields, appropriate durations, and no excessive duplication along secondary paths**.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-**Sai lầm 1 — “Pháp luật yêu cầu lưu dữ liệu” nhưng không xác định nguồn.**  
-Cần tham chiếu quy định, chủ thể, loại bản ghi và điều kiện áp dụng; thiếu căn cứ thì chuyển đánh giá, không tự ghi `legal_obligation` vào mọi trường.
+**Mistake 1 — "Law requires keeping data" without identifying the source.**  
+Reference the regulation, entity, record type, and applicability conditions; if grounds are missing, escalate for review rather than tagging `legal_obligation` across every field.
 
-**Sai lầm 2 — Nhầm nghĩa vụ pháp lý với yêu cầu hợp đồng của đối tác.**  
-Một điều khoản nhà cung cấp muốn thêm dữ liệu không tự trở thành căn cứ xử lý “legal obligation” trong mọi khuôn khổ. Đánh giá tính cần thiết và điều kiện pháp lý riêng.
+**Mistake 2 — Confusing legal obligations with a partner's contractual demands.**  
+A vendor clause asking for extra data does not automatically become a "legal obligation" basis across every framework. Assess necessity and legal conditions separately.
 
-**Sai lầm 3 — Nghĩa vụ áp dụng cho một tập chứng từ nhưng giữ nguyên toàn bộ hồ sơ khách.**  
-Tách projection, phân quyền và retention đúng nhóm dữ liệu; trường dư không trở nên cần thiết vì nó nằm cùng bản ghi.
+**Mistake 3 — An obligation applies to a set of documents, yet the whole customer profile is kept intact.**  
+Separate projections, permissions, and retention per data group; excess fields do not become necessary merely by sitting in the same row.
 
-**Sai lầm 4 — Có nghĩa vụ lưu thì mọi nhân viên được xem.**  
-Cần quyền dựa trên nhiệm vụ, trạng thái và loại tài sản. Trách nhiệm lưu không mở rộng phạm vi người dùng hay mục đích sử dụng.
+**Mistake 4 — Retention obligation means every employee can view the records.**  
+Permissions must align with duties, status, and asset type. A duty to retain does not broaden user scope or usage purposes.
 
-**Sai lầm 5 — Dùng nghĩa vụ làm lý do ghi raw log hoặc sao chép sang test.**  
-Audit, debug và kiểm thử là các hoạt động khác nhau; phải đánh giá mức dữ liệu đủ cho từng hoạt động.
+**Mistake 5 — Using an obligation as an excuse to log raw bodies or copy to test.**  
+Auditing, debugging, and testing are distinct activities; assess sufficient data levels for each.
 
-**Sai lầm 6 — Từ chối mọi yêu cầu xóa bằng một câu “phải lưu theo luật”.**  
-Xác định đúng phần dữ liệu phải giữ, lịch giữ và quyền/xử lý tương ứng; phần không còn nhu cầu có thể cần được xóa hoặc giảm chi tiết theo quy định áp dụng.
+**Mistake 6 — Rejecting every deletion request with "we must keep by law".**  
+Identify the exact subset requiring retention, schedule, and corresponding rights/handling; unneeded portions may need deletion or minimization under applicable law.
 
-**Sai lầm 7 — Đặt thời hạn mặc định cho mọi quốc gia, mọi hồ sơ.**  
-Ngày hiệu lực, loại tài liệu, mốc bắt đầu và ngoại lệ có thể khác. Không đặt một con số đoán định làm tiêu chuẩn toàn hệ thống.
+**Mistake 7 — Setting one default retention period across all countries and records.**  
+Effective dates, document types, start triggers, and exceptions can vary. Never make a guessed number the system-wide standard.
 
-**Sai lầm 8 — Xóa DB chính rồi cho rằng toàn bộ vòng đời đã kết thúc.**  
-Cần xem xét export, cache, DLQ, log, archive, backup và test; kiểm soát các bản sao có tồn tại sau restore.
+**Mistake 8 — Deleting from the primary DB and assuming the lifecycle is over.**  
+Inspect exports, caches, DLQs, logs, archives, backups, and test systems; control copies that survive or return after restore.
 
-**Sai lầm 9 — Hồ sơ policy đã được duyệt thì không cần kiểm chứng runtime.**  
-Schema, event, logging, API đối tác và job có thể thay đổi. Đối soát thực tế và kiểm thử là bằng chứng để chứng minh chính sách còn hiệu lực.
+**Mistake 9 — Policy docs are approved so runtime checks aren't needed.**  
+Schemas, events, logging, partner APIs, and jobs evolve. Runtime reconciliation and testing provide evidence that policies remain effective.
 
-## 18. Bài tập tình huống có hướng giải
+## 18. Case study exercise with guided solution
 
-Một công ty bán thiết bị điện tử có các dữ liệu: `order_id`, `invoice_ref`, `buyer_name`, `delivery_address`, `recipient_phone`, `product_items`, `payment_reference`, `support_chat` và `web_activity`. Đội kế toán nói “chúng ta phải giữ hồ sơ giao dịch theo quy định”, rồi yêu cầu ứng dụng lưu **toàn bộ các trường trên trong 10 năm** ở database, gửi bản CSV hằng tháng cho nhà cung cấp lưu trữ, đồng thời giữ nguyên bản sao production trong staging để điều tra lỗi. Khi người mua yêu cầu xóa thông tin, nhóm vận hành dự định từ chối toàn bộ.
+An electronics retailer stores: `order_id`, `invoice_ref`, `buyer_name`, `delivery_address`, `recipient_phone`, `product_items`, `payment_reference`, `support_chat`, and `web_activity`. The accounting team says "we must keep transaction records per regulations", then asks the app to store **all fields above for 10 years** in the database, send monthly CSVs to an archival vendor, and keep an intact production copy in staging for bug investigation. When buyers ask to delete their info, operations plans to refuse everything.
 
-**Yêu cầu:** Xác định những điều chưa được chứng minh; đề xuất phương án thiết kế có thể kiểm toán, thực hiện được nghĩa vụ thực sự và vẫn tối thiểu hóa dữ liệu.
+**Task:** Identify what has not been substantiated; propose an auditable design that fulfills genuine obligations while minimizing data.
 
-### Hướng giải
+### Guided solution
 
-1. **Xác minh nghĩa vụ.** Yêu cầu pháp chế/tuân thủ ghi nguồn quy định đang áp dụng, loại chứng từ, pháp nhân, đối tượng giao dịch, ngày hiệu lực, mốc bắt đầu tính hạn và ngoại lệ. Không chấp nhận số “10 năm” như một tham số đúng chỉ vì đội kế toán đề xuất.
-2. **Tách mục đích.** Giao hàng, lưu chứng từ, chăm sóc khách, điều tra lỗi và phân tích hành vi là các hoạt động khác nhau, cần mục đích/điều kiện riêng.
-3. **Lập approved record schema.** Chỉ chọn trường được xác nhận cần để lập/lưu chứng từ; `support_chat` và `web_activity` không mặc nhiên nằm trong nghĩa vụ chỉ vì chúng có trong hệ thống.
-4. **Phân loại và kiểm soát truy cập.** Nhãn các trường định danh/giao dịch theo mức nhạy cảm; giới hạn người xem chứng từ và kiểm soát việc truy cập hồ sơ gốc.
-5. **Đánh giá bên lưu trữ.** Nếu dùng bên xử lý ngoài, xác định vai trò, loại dữ liệu họ cần, điều kiện chia sẻ, bảo vệ và kết thúc hợp đồng; không xuất CSV rộng hơn cần thiết.
-6. **Xử lý staging.** Dùng dữ liệu giả lập phù hợp điều tra; trường hợp thực sự phải dùng dữ liệu thật cần lý do, quyền, giới hạn, mức giảm định danh và thời hạn được phê duyệt.
-7. **Thiết kế retention riêng.** Kho chứng từ có quy tắc được xác nhận. Cache giao hàng, log, backup, file export và chat hỗ trợ có lịch giữ theo mục đích riêng; không kéo tất cả lên cùng thời hạn.
-8. **Xử lý yêu cầu xóa.** Đánh giá từng nhóm dữ liệu: phần còn nghĩa vụ giữ được xử lý theo ngoại lệ phù hợp, giới hạn sử dụng; phần không còn mục đích/nghĩa vụ được xử lý theo quy tắc xóa hoặc giảm chi tiết áp dụng.
-9. **Định nghĩa bằng chứng.** Lưu hồ sơ nguồn nghĩa vụ, schema, quyền, quyết định chia sẻ, kết quả job và đối soát bản sao; không sao chép giá trị cá nhân thô vào ticket kiểm toán.
-10. **Kiểm thử trước triển khai.** Xác minh cả giao dịch thuộc/không thuộc nghĩa vụ, trường mới, lỗi log, export, backup restore và yêu cầu xóa có ngoại lệ.
+1. **Verify the obligation.** Ask legal/compliance to document the applicable regulatory source, document types, legal entity, qualifying transactions, effective date, retention clock start trigger, and exceptions. Do not accept "10 years" as a valid parameter merely because accounting proposed it.
+2. **Separate purposes.** Delivery, mandatory recordkeeping, customer support, bug investigation, and behavioral analytics are distinct activities requiring separate purposes/conditions.
+3. **Define an approved record schema.** Select only fields confirmed as needed to issue/retain mandatory records; `support_chat` and `web_activity` do not automatically fall under the obligation just because they exist in the system.
+4. **Classify and control access.** Label identifying/transaction fields by sensitivity; restrict who can view records and control access to raw profiles.
+5. **Assess the storage partner.** If using an external processor, clarify roles, data types they need, sharing terms, protections, and contract termination; do not export broader CSVs than needed.
+6. **Handle staging.** Use synthetic data suited for investigation; cases genuinely needing real data require approved justification, permissions, scope, de-identification level, and time limit.
+7. **Design separate retention.** The record store uses its confirmed rule. Delivery caches, logs, backups, exports, and support chats follow purpose-specific schedules; do not raise everything to the same retention period.
+8. **Handle deletion requests.** Evaluate each data group: subsets still under retention duty are handled under appropriate exceptions with restricted use; subsets without remaining purpose/duty follow applicable deletion or minimization rules.
+9. **Define evidence.** Store obligation source records, schemas, permissions, sharing decisions, job results, and copy reconciliations; do not copy raw personal values into audit tickets.
+10. **Test before deployment.** Verify transactions inside/outside obligation scope, new fields, log errors, exports, backup restores, and deletion requests with exceptions.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một điều khoản hợp đồng không tự động trở thành “legal obligation” trong mọi khung pháp lý bảo vệ dữ liệu?
-2. Khi một trường cần được giữ vì nghĩa vụ pháp lý, liệu một bộ phận khác có thể tái dùng nó để tiếp thị không?
-3. Nếu nghĩa vụ yêu cầu lưu chứng từ, phải làm gì để chứng minh lựa chọn từng trường và thời hạn lưu?
-4. Khi nhận yêu cầu từ cơ quan bên ngoài, cần xác minh gì trước khi xuất dữ liệu?
-5. Vì sao giữ một chứng từ bắt buộc không đồng nghĩa có quyền giữ mã token, raw log và bản sao test vô hạn?
-6. Legal hold ảnh hưởng thế nào đến job xóa và khi nào phải gỡ hold?
-7. Khi luật hoặc điều kiện áp dụng thay đổi, những metadata và kiểm soát runtime nào phải được đánh giá lại?
+1. Why does a contractual clause not automatically become a "legal obligation" across every data protection framework?
+2. When a field must be retained due to a legal obligation, can another department reuse it for marketing?
+3. If an obligation requires keeping records, what must you do to justify each chosen field and retention period?
+4. When receiving a request from an external authority, what must be verified before exporting data?
+5. Why does retaining a mandatory record not grant the right to keep tokens, raw logs, and test copies indefinitely?
+6. How does a legal hold affect deletion jobs and when must the hold be lifted?
+7. When laws or applicability conditions change, which metadata and runtime controls must be re-evaluated?
 
-## 19. Điểm ghi nhớ
+## 19. Key takeaways
 
-**Legal obligation** phải là một nghĩa vụ **xác định được nguồn, chủ thể, điều kiện và hành động bắt buộc**, được đánh giá theo khuôn khổ pháp lý thực sự áp dụng. Nếu nó được sử dụng làm căn cứ xử lý, vẫn phải chứng minh **mục đích rõ ràng, tính cần thiết, dữ liệu đủ nhưng không thừa, người nhận phù hợp và vòng đời có kiểm soát**.
+A **legal obligation** must be a duty with an **identifiable source, obliged entity, trigger conditions, and mandatory action**, evaluated under the genuinely applicable legal framework. Even when used as a processing ground, you must still prove **clear purpose, necessity, sufficient yet non-excessive data, appropriate recipients, and a controlled lifecycle**.
 
-Trong hệ thống phân loại và tối thiểu hóa dữ liệu, cách làm hiệu quả là **ghi nghĩa vụ vào catalog có chủ sở hữu → ánh xạ tới loại hồ sơ và trường dữ liệu → thực thi bằng schema, quyền và retention riêng → bảo vệ log/bản sao/test → kiểm chứng bằng kết quả vận hành**. Trách nhiệm giải trình được tạo ra bởi sự nhất quán giữa nguồn nghĩa vụ, quyết định thiết kế và dữ liệu thực tế đang tồn tại.
-
+In a data classification and minimization system, an effective workflow is **record the obligation in an owned catalog → map to record types and data fields → enforce via dedicated schemas, permissions, and retention → protect logs/copies/tests → verify through operational outcomes**. Accountability is created by consistency among the legal source, design decisions, and the data actually existing at runtime.

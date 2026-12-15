@@ -1,401 +1,401 @@
-# Account Console và khả năng tự quản lý của người dùng
+# Account Console and User Self-Service Capabilities
 
-Account Console là giao diện để người dùng tự quản lý tài khoản của mình trong một realm Keycloak. Tùy cấu hình, người dùng có thể cập nhật thông tin cá nhân, quản lý phương thức đăng nhập, xem và kết thúc phiên, quản lý liên kết với nhà cung cấp danh tính, hoặc kiểm tra các ứng dụng đang sử dụng tài khoản.
+The Account Console is the interface where users self-manage their own accounts within a Keycloak realm. Depending on configuration, users can update personal info, manage login methods, view and terminate sessions, manage links to external identity providers, or review applications using their account.
 
-Trong một nền tảng danh tính tập trung, khả năng tự phục vụ giúp giảm công việc hỗ trợ và cho người dùng quyền kiểm soát tài khoản. Tuy nhiên, mọi thay đổi qua Account Console đều đi qua ranh giới bảo mật: ai được sửa thuộc tính nào, thay đổi đó tác động đến nguồn danh tính nào và quyền truy cập nào có thể phát sinh sau đó. Vì vậy, Account Console cần được thiết kế cùng chính sách hồ sơ, xác thực, phiên và liên kết danh tính.
+In a centralized identity platform, self-service reduces support overhead and gives users control over their accounts. Yet every change made through the Account Console crosses a security boundary: who may edit which attributes, which identity sources those edits affect, and what access changes might result afterward. Therefore, the Account Console must be designed alongside profile, authentication, session, and identity-linking policies.
 
-Bài học thuộc chương **Người dùng và hồ sơ**, áp dụng cho hệ thống dùng OIDC hoặc SAML và cho ứng dụng ở nhiều nền tảng. Nội dung không phụ thuộc ngôn ngữ lập trình hay framework bảo mật của ứng dụng.
+This lesson belongs to the **Users and Profiles** chapter and applies to systems using OIDC or SAML across diverse application platforms. Its content does not depend on any application programming language or security framework.
 
-## 1. Account Console phục vụ ai?
+## 1. Who Does the Account Console Serve?
 
-### 1.1. Người dùng quản lý tài khoản của chính mình
+### 1.1. Users Managing Their Own Accounts
 
-Một học viên muốn đổi tên hiển thị, thêm phương thức xác thực hoặc đăng xuất một phiên không nhận ra. Thay vì yêu cầu đội vận hành chỉnh từng mục, học viên mở Account Console và thực hiện các hành động được realm cho phép.
+A learner wants to change their display name, add an authentication factor, or sign out an unfamiliar session. Rather than asking operations to adjust each setting, the learner opens the Account Console and performs actions permitted by the realm.
 
-Những hành động này phải giới hạn ở danh tính đang đăng nhập. Biết mã người dùng khác không được tạo ra quyền xem hồ sơ hay xóa credential của người đó.
+These actions must stay restricted to the currently authenticated identity. Knowing another user's ID must never grant permission to view their profile or delete their credentials.
 
-### 1.2. Phân biệt các giao diện
+### 1.2. Distinguishing Interfaces
 
-| Giao diện hoặc thành phần | Đối tượng chính | Trách nhiệm |
+| Interface or Component | Primary Audience | Responsibility |
 |---|---|---|
-| Trang đăng nhập và các bước xác thực | Người đang xác thực | Đăng nhập, nhập MFA, thực hiện bước bắt buộc trong luồng xác thực |
-| Account Console | Người dùng cuối | Tự quản lý tài khoản hiện tại trong phạm vi được cấp |
-| Admin Console | Quản trị viên | Quản lý realm, client, người dùng, role, group và cấu hình hệ thống theo quyền quản trị |
-| Trang hồ sơ của ứng dụng | Người dùng của ứng dụng | Quản lý dữ liệu nghiệp vụ và thông tin mà ứng dụng sở hữu |
+| Login pages and auth steps | Authenticating user | Log in, enter MFA, complete required actions in auth flows |
+| Account Console | End user | Self-manage current account within granted scope |
+| Admin Console | Administrator | Manage realms, clients, users, roles, groups, and system config per admin rights |
+| Application profile page | Application user | Manage business data and information owned by the application |
 
-Một người có quyền sửa hồ sơ cá nhân trong Account Console không vì thế có quyền quản trị người dùng. Ngược lại, cấp role quản trị realm để làm nút đổi tên hoạt động là mở rộng quyền không cần thiết.
+Having permission to edit a personal profile in the Account Console does not grant user administration rights. Conversely, granting a realm admin role just to make a rename button work is unnecessary privilege expansion.
 
-Các trang đăng nhập, Account Console và Admin Console cũng có thể dùng những loại theme khác nhau. Chỉnh giao diện đăng nhập không tự động chỉnh giao diện tài khoản.
+Login pages, Account Console, and Admin Console may also use distinct theme types. Editing the login theme does not automatically update the account interface.
 
-## 2. Vị trí trong kiến trúc Keycloak
+## 2. Position in Keycloak Architecture
 
-Account Console thuộc phạm vi một realm. URL thường có dạng:
+The Account Console is scoped to a realm. Its URL typically takes the form:
 
 ```text
 https://sso.example.com/realms/learning/account/
 ```
 
-Địa chỉ thực tế còn phụ thuộc hostname, reverse proxy và context path mà hệ thống triển khai. Nếu có prefix đường dẫn, prefix đó phải được giữ đúng. Ứng dụng nên tạo liên kết từ cấu hình tin cậy thay vì ghép URL từ một realm hoặc hostname do người dùng tùy ý nhập.
+The actual address also depends on hostname, reverse proxy, and deployed context path. If a path prefix exists, preserve it accurately. Applications should construct links from trusted configuration rather than assembling URLs from arbitrary user-supplied realms or hostnames.
 
-Khi người dùng chưa có phiên phù hợp, truy cập giao diện tài khoản sẽ dẫn tới quá trình xác thực. Phiên SSO có thể giúp người đã đăng nhập vào một ứng dụng mở Account Console mà không nhập lại mật khẩu, tùy chính sách xác thực.
+When a user lacks a suitable session, visiting the account interface triggers authentication. An SSO session may let someone already signed into an app open the Account Console without re-entering a password, depending on authentication policy.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
+    participant U as User
+    participant A as Application
     participant C as Account Console
     participant K as Keycloak
-    U->>A: Chọn Quản lý tài khoản
-    A-->>U: Liên kết tới Account Console của realm
-    U->>C: Mở giao diện tài khoản
-    C->>K: Kiểm tra hoặc thiết lập phiên xác thực
-    K-->>C: Danh tính và quyền tự phục vụ
-    U->>C: Yêu cầu cập nhật hồ sơ
-    C->>K: Gửi thao tác cho tài khoản hiện tại
-    K->>K: Kiểm tra quyền, chính sách hồ sơ và nguồn lưu trữ
-    K-->>C: Kết quả hoặc lỗi có thể xử lý
+    U->>A: Select Manage Account
+    A-->>U: Link to realm's Account Console
+    U->>C: Open account interface
+    C->>K: Check or establish auth session
+    K-->>C: Identity and self-service permissions
+    U->>C: Request profile update
+    C->>K: Submit operation for current account
+    K->>K: Check permissions, profile policy, and storage source
+    K-->>C: Outcome or actionable error
 ```
 
-Giao diện không quyết định cuối cùng một thao tác có được phép hay không. Keycloak phải kiểm tra yêu cầu tại phía máy chủ, kể cả khi người dùng bỏ qua giao diện và tự gửi HTTP request.
+The UI does not make the final authorization decision on whether an operation is permitted. Keycloak must validate requests server-side even if a user bypasses the UI and sends HTTP requests directly.
 
-### 2.1. Các client và role liên quan
+### 2.1. Related Clients and Roles
 
-Trong các realm Keycloak thông thường có các client tích hợp phục vụ chức năng tài khoản, thường gặp tên `account` và `account-console`. Các role tài khoản như `view-profile` hoặc `manage-account` có thể tham gia vào việc cho phép người dùng sử dụng chức năng tự phục vụ.
+Standard Keycloak realms include built-in clients serving account functionality, commonly `account` and `account-console`. Account roles such as `view-profile` or `manage-account` may govern whether users can use self-service features.
 
-Cần kiểm tra client, role mapping hiệu lực, composite role và default role trong realm thực tế. Không coi một danh sách role trên phiên bản khác là cấu hình mặc định bất biến, và không xóa hoặc đổi thiết lập client tích hợp trước khi hiểu quan hệ giữa chúng.
+Inspect clients, effective role mappings, composite roles, and default roles in your actual realm. Do not assume a role list from another version is an unchanging default, and never delete or alter built-in client settings without understanding their relationships.
 
-Có ba lớp cần xét cùng nhau:
+Three layers must be evaluated together:
 
-1. **Quyền của tài khoản:** người dùng có quyền sử dụng hành động tự phục vụ không?
-2. **Chính sách dữ liệu:** thuộc tính hoặc credential đó có được chỉnh sửa trong ngữ cảnh người dùng không?
-3. **Khả năng của nguồn lưu trữ:** kho cục bộ hoặc provider bên ngoài có chấp nhận thay đổi không?
+1. **Account permissions:** does the user have permission to use the self-service action?
+2. **Data policy:** is that attribute or credential editable in the user context?
+3. **Storage source capability:** does the local store or external provider accept the modification?
 
-Có role quản lý tài khoản không có nghĩa mọi thuộc tính đều được sửa, mọi nguồn LDAP đều cho ghi và mọi hành động nhạy cảm đều bỏ qua yêu cầu xác thực bổ sung.
+Holding an account-management role does not mean every attribute is editable, every LDAP source allows writes, or every sensitive action skips step-up authentication.
 
-## 3. Bản đồ chức năng tự phục vụ
+## 3. Map of Self-Service Capabilities
 
-Tên menu và khả năng hiển thị thay đổi theo phiên bản, theme, tính năng đã bật, quyền và cấu hình realm. Khi thiết kế tài liệu cho người dùng, nên dựa vào bản triển khai thực tế.
+Menu names and visible features vary by version, theme, enabled features, permissions, and realm configuration. Base user documentation on your actual deployment.
 
-| Nhóm khả năng | Ví dụ | Điều kiện cần xét |
+| Capability Group | Examples | Conditions to Check |
 |---|---|---|
-| Thông tin cá nhân | Họ tên, email, thuộc tính hồ sơ | User Profile, validator, quyền sửa, nguồn có thẩm quyền |
-| Phương thức đăng nhập | Mật khẩu, OTP, WebAuthn hoặc passkey | Chính sách credential, luồng xác thực, khả năng provider |
-| Hoạt động và phiên | Xem phiên, đăng xuất phiên | Thông tin được cung cấp và tác động tới client |
-| Tài khoản liên kết | Quản lý liên kết tới IdP bên ngoài | Cấu hình broker, quyền liên kết, bằng chứng sở hữu danh tính |
-| Ứng dụng và chấp thuận | Xem ứng dụng hoặc chấp thuận đã cấp | Quyền tài khoản, chính sách consent và cấu hình client |
-| Đóng tài khoản | Quy trình tự yêu cầu xóa nếu được hỗ trợ và cho phép | Chính sách realm, nguồn danh tính và quy trình dữ liệu |
+| Personal info | Name, email, profile attributes | User Profile, validators, edit permissions, authoritative source |
+| Signing in | Password, OTP, WebAuthn or passkeys | Credential policy, auth flows, provider capabilities |
+| Device activity and sessions | View sessions, sign out sessions | Provided metadata and client impact |
+| Linked accounts | Manage links to external IdPs | Broker config, linking permissions, proof of identity ownership |
+| Applications and consent | View apps or granted consents | Account permissions, consent policy, client config |
+| Account deletion | Self-deletion request workflow if supported and allowed | Realm policy, identity source, data workflows |
 
-Không phải realm nào cũng cung cấp đầy đủ các nhóm này. Chức năng không xuất hiện có thể là chủ đích của chính sách, chưa có credential tương ứng hoặc không được phiên bản/theme đang dùng hỗ trợ.
+Not every realm exposes all of these groups. A missing feature may be intentional policy, absence of applicable credentials, or lack of support in the active version/theme.
 
-## 4. Quản lý thông tin cá nhân bằng User Profile
+## 4. Managing Personal Info with User Profile
 
-### 4.1. Không phải mọi trường hồ sơ đều là dữ liệu tự khai báo
+### 4.1. Not Every Profile Field Is Self-Asserted
 
-Một hồ sơ có thể chứa:
+A profile may contain:
 
-- Tên hiển thị và ngôn ngữ giao diện do người dùng chọn.
-- Email dùng để nhận thông báo hoặc khôi phục truy cập.
-- Mã nhân viên do hệ thống nhân sự cấp.
-- Mã khách hàng do ứng dụng quản lý.
-- Thuộc tính tổ chức dùng để xác định tenant hoặc phạm vi truy cập.
+- Display name and UI language chosen by the user.
+- Email used for notifications or access recovery.
+- Employee number issued by HR.
+- Customer ID managed by the application.
+- Organizational attributes used to identify tenants or access scopes.
 
-Các trường này có mức độ tin cậy khác nhau. Người dùng có thể sửa tên hiển thị nhưng không nên tự sửa mã tổ chức nếu hệ thống dùng mã đó để cấp quyền truy cập dữ liệu của tổ chức.
+These fields carry different trust levels. Users can edit their display name, but must not edit their organization code if the system relies on it to grant access to organizational data.
 
-| Thuộc tính ví dụ | Cho người dùng sửa? | Nguồn có thẩm quyền |
+| Example Attribute | User-Editable? | Authoritative Source |
 |---|---|---|
-| Tên hiển thị | Thường có thể | Người dùng, theo chính sách hồ sơ |
-| Ngôn ngữ ưu tiên | Thường có thể | Người dùng |
-| Email liên hệ | Tùy chính sách và cơ chế xác minh | Người dùng kết hợp xác minh, hoặc nguồn tổ chức |
-| Mã nhân viên | Thường không | Hệ thống nhân sự hoặc thư mục |
-| Mã tenant | Không cho tự đổi nếu quyết định quyền | Hệ thống quản trị tenant |
-| Cấp quyền phê duyệt | Không dùng như trường tự khai báo | Quy trình cấp quyền có kiểm soát |
+| Display name | Usually yes | User, per profile policy |
+| Preferred language | Usually yes | User |
+| Contact email | Depends on policy and verification | User with verification, or org source |
+| Employee number | Usually no | HR system or directory |
+| Tenant ID | Not self-editable if deciding access | Tenant governance system |
+| Approval level | Never as a self-asserted field | Controlled authorization workflow |
 
-### 4.2. Vai trò của cấu hình User Profile
+### 4.2. Role of User Profile Configuration
 
-Cấu hình User Profile giúp mô tả thuộc tính, điều kiện bắt buộc, validator, quyền xem và quyền chỉnh sửa theo ngữ cảnh. Các cấu hình này giúp Account Console hiển thị trường phù hợp và giúp máy chủ kiểm tra dữ liệu được gửi lên.
+User Profile configuration defines attributes, required conditions, validators, view permissions, and context-based edit permissions. These settings guide how the Account Console renders fields and help the server validate submitted inputs.
 
-Cần phân biệt:
+Distinguish:
 
-- **Ẩn khỏi giao diện:** người dùng không nhìn thấy một trường trong trang hiện tại.
-- **Không có quyền ghi:** máy chủ từ chối người dùng sửa trường đó.
-- **Chỉ đọc từ nguồn ngoài:** giá trị có thể được hiển thị nhưng thay đổi phải diễn ra tại hệ thống nguồn.
+- **Hidden in UI:** users do not see a field on the current page.
+- **No write permission:** the server rejects user attempts to edit that field.
+- **Read-only from external source:** values may display, yet edits must occur in the source system.
 
-Chỉ ẩn trường bằng CSS không tạo ra kiểm soát truy cập. Nếu trường có ý nghĩa bảo mật, chính sách máy chủ phải ngăn việc ghi trực tiếp.
+Hiding a field with CSS does not create access control. For security-sensitive fields, server policy must reject direct writes.
 
-Validator cũng không thay thế phân quyền. Một chuỗi `tenant_b` có thể đúng định dạng nhưng người thuộc `tenant_a` vẫn không được tự chuyển sang tenant đó.
+Validators also do not replace authorization. A string `tenant_b` may satisfy format checks while a user in `tenant_a` must still be blocked from moving themselves into that tenant.
 
-### 4.3. Username và email có chính sách riêng
+### 4.3. Username and Email Have Dedicated Policies
 
-Khả năng chỉnh username và cách email được sử dụng còn phụ thuộc thiết lập realm. Không coi hai trường này như thuộc tính văn bản thông thường.
+Username editability and how email is used also depend on realm settings. Never treat these two fields as ordinary text attributes.
 
-Đổi email cần được xem xét cùng:
+Changing an email must be evaluated alongside:
 
-1. Vai trò của email trong đăng nhập và khôi phục tài khoản.
-2. Việc địa chỉ mới có cần được xác minh không.
-3. Cách trạng thái xác minh được xử lý sau thay đổi.
-4. Tác động tới ứng dụng và nguồn dữ liệu bên ngoài.
-5. Cách thông báo hoặc phát hiện thay đổi đáng ngờ theo chính sách tổ chức.
+1. Email's role in login and account recovery.
+2. Whether the new address requires verification.
+3. How verification status updates after the change.
+4. Impacts on applications and external data stores.
+5. How suspicious changes are alerted or detected per org policy.
 
-Phải kiểm thử cấu hình thực tế để xác nhận quy trình đổi email yêu cầu và ghi nhận xác minh đúng mong muốn. Không cho người dùng tự sửa một cờ xác minh hoặc tự khai rằng họ đã sở hữu địa chỉ mới.
+Test your actual setup to verify email updates demand and record verification as intended. Never let users edit a verification flag or self-assert ownership of a new address.
 
-Trong OIDC, ứng dụng nên dùng định danh chủ thể phù hợp, thường là cặp `iss` và `sub`, để liên kết tài khoản; không dùng email làm khóa định danh bất biến. Nếu email đổi mà ứng dụng tạo một tài khoản nghiệp vụ mới hoặc chuyển dữ liệu sang người khác, lỗi nằm ở mô hình liên kết danh tính của ứng dụng.
+In OIDC, applications should use an appropriate subject identifier—typically `iss` and `sub`—to link accounts rather than using email as an immutable key. If an email change causes an application to create a new business account or reassign data to someone else, the flaw lies in the application's identity linking model.
 
-### 4.4. Thuộc tính trong token chưa chắc thay đổi ngay
+### 4.4. Attributes in Tokens May Not Update Immediately
 
-Giả sử người dùng đổi tên từ `Lan` thành `Lan Anh`. Account Console đã lưu thành công nhưng ứng dụng vẫn hiển thị `Lan` vì đang dùng claim từ token cũ hoặc bản sao hồ sơ trong cơ sở dữ liệu riêng.
+Suppose a user changes their name from `Lan` to `Lan Anh`. The Account Console saves successfully, yet an application keeps displaying `Lan` because it reads claims from an older token or a cached profile copy in its own database.
 
-Cập nhật hồ sơ không viết lại token đã phát hành. Cần xác định khi nào ứng dụng đọc lại hồ sơ, lấy token mới hoặc đồng bộ giá trị đã thay đổi. Với trường ảnh hưởng quyền truy cập, cơ chế cập nhật và cache phải được thiết kế cẩn thận hơn một thay đổi tên hiển thị.
+Updating a profile does not rewrite already-issued tokens. Determine when applications re-read profiles, fetch fresh tokens, or sync changed values. For access-affecting fields, update and caching mechanisms require stricter design than display-name changes.
 
-## 5. Tự quản lý phương thức đăng nhập
+## 5. Self-Managing Login Methods
 
-### 5.1. Đổi mật khẩu
+### 5.1. Changing Passwords
 
-Khi tài khoản có mật khẩu do Keycloak quản lý hoặc nguồn liên bang hỗ trợ thao tác ghi tương ứng, Account Console có thể cung cấp hành động đổi hoặc cập nhật mật khẩu theo chính sách.
+When an account has a Keycloak-managed password or a federated source supporting password writes, the Account Console can offer a password change or update action per policy.
 
-Các điểm cần thiết kế gồm:
+Design considerations include:
 
-- Mật khẩu mới phải đáp ứng chính sách đang áp dụng.
-- Hoạt động nhạy cảm cần mức xác thực phù hợp với chính sách của hệ thống.
-- Lỗi từ nguồn ngoài phải được xử lý rõ ràng, không hiển thị thành công khi nguồn chưa chấp nhận.
-- Tác động tới các phiên và token cũ cần được xác định và kiểm thử riêng.
+- New passwords must meet active policies.
+- Sensitive operations require authentication strength suited to system policy.
+- External source failures must surface clearly rather than showing success when the source rejected the change.
+- Impact on old sessions and tokens must be defined and tested separately.
 
-Không mặc định đổi mật khẩu tự đăng xuất mọi thiết bị. Nếu chính sách yêu cầu chấm dứt các phiên khác, cần xác nhận hành vi thực tế hoặc bổ sung bước xử lý phiên có chủ đích.
+Do not assume changing a password automatically signs out all devices. If policy requires ending other sessions, verify actual behavior or add an explicit session-termination step.
 
-Người chỉ đăng nhập qua IdP bên ngoài có thể không có mật khẩu cục bộ. Quy trình đổi mật khẩu tại IdP phải do IdP hoặc hệ thống có thẩm quyền cung cấp. Thêm mật khẩu cục bộ cho một tài khoản broker là thêm một đường đăng nhập mới và phải là quyết định chính sách rõ ràng.
+Users logging in only via an external IdP may have no local password. Password changes at the IdP must happen at the IdP or authoritative system. Adding a local password to a brokered account creates a new login path and must be an explicit policy decision.
 
-### 5.2. OTP và các yếu tố bổ sung
+### 5.2. OTP and Additional Factors
 
-Nếu được cấu hình, người dùng có thể đăng ký ứng dụng OTP thông qua quy trình thiết lập được Keycloak cung cấp. Việc thêm credential cần chứng minh người dùng đã hoàn tất thiết lập, chẳng hạn xác nhận mã OTP trong luồng tương ứng.
+When configured, users can enroll OTP authenticator apps via Keycloak's setup flow. Adding a credential requires proving setup completion, such as confirming an OTP code in that flow.
 
-Mã QR và bí mật dùng để đăng ký OTP là dữ liệu nhạy cảm. Không đưa chúng vào ảnh hướng dẫn có thông tin thật, log hỗ trợ hoặc công cụ phân tích giao diện.
+QR codes and secrets used for OTP enrollment are sensitive data. Keep them out of guides with real data, support logs, and UI analytics tools.
 
-Việc xóa một credential OTP cũng nhạy cảm như việc thêm credential. Nếu chính sách tổ chức yêu cầu MFA, không được cho rằng một màn hình quản lý credential tự bảo đảm người dùng luôn còn yếu tố thứ hai hợp lệ. Cần xem xét luồng xác thực, required action và đường khôi phục sau khi credential bị xóa hoặc thiết bị bị mất.
+Removing an OTP credential is just as sensitive as adding one. If organizational policy mandates MFA, do not assume a credential screen automatically guarantees users retain a valid second factor. Review authentication flows, required actions, and recovery paths after credential removal or device loss.
 
-### 5.3. WebAuthn và passkey
+### 5.3. WebAuthn and Passkeys
 
-Khi realm hỗ trợ WebAuthn hoặc passkey theo cấu hình triển khai, Account Console có thể tham gia vào việc đăng ký và quản lý credential tương ứng. Trải nghiệm cụ thể còn phụ thuộc trình duyệt, authenticator, chính sách và phiên bản Keycloak.
+When a realm supports WebAuthn or passkeys per deployment config, the Account Console can handle registering and managing those credentials. Exact UX depends on browser, authenticator, policies, and Keycloak version.
 
-Người dùng nên đặt nhãn dễ nhận biết cho credential nếu giao diện hỗ trợ, ví dụ `Khóa bảo mật dự phòng` hoặc `Điện thoại cá nhân`. Nhãn chỉ giúp quản lý; nó không phải bằng chứng đáng tin về loại thiết bị hoặc người đang giữ thiết bị.
+Users should give credentials recognizable labels if the UI supports it, such as `Backup Security Key` or `Personal Phone`. Labels aid management; they are not reliable proof of device hardware or who holds it.
 
-Xóa credential khỏi Keycloak làm thay đổi khả năng dùng credential đó để xác thực ở realm. Nó không có nghĩa dữ liệu đã được xóa khỏi thiết bị, trình quản lý passkey hoặc hệ thống đồng bộ credential của người dùng.
+Removing a credential from Keycloak changes whether it can authenticate in that realm. It does not erase the credential from the user's device, passkey manager, or credential sync service.
 
-### 5.4. Khôi phục phải được thiết kế cùng tự phục vụ
+### 5.4. Recovery Must Be Designed Alongside Self-Service
 
-Một hệ thống khuyến khích người dùng tự thêm phương thức đăng nhập cũng cần câu trả lời cho các trường hợp:
+Any system encouraging users to add login methods must also answer what happens when:
 
-- Điện thoại giữ OTP bị mất.
-- Khóa bảo mật duy nhất bị hỏng.
-- Người dùng mất quyền truy cập IdP đã liên kết.
-- Tài khoản không có email khôi phục phù hợp.
-- Người dùng xóa nhầm phương thức cuối cùng có thể sử dụng.
+- An OTP phone is lost.
+- The sole security key breaks.
+- The user loses access to a linked IdP.
+- The account lacks a suitable recovery email.
+- The user accidentally removes their last usable login method.
 
-Nếu triển khai có hỗ trợ mã khôi phục, cần có hướng dẫn tạo, lưu giữ và thay thế theo chức năng thực tế. Nếu không có, phải có quy trình hỗ trợ với bước xác minh danh tính tương xứng; không dùng câu hỏi dễ đoán để thay thế MFA.
+If your deployment supports recovery codes, provide guidance on generating, storing, and rotating them per actual features. Otherwise, establish a support workflow with proportional identity verification; never use easily guessed questions to bypass MFA.
 
-Mục tiêu là giúp người dùng phục hồi truy cập mà không tạo đường vòng yếu hơn chính cơ chế xác thực đang bảo vệ tài khoản.
+The goal is helping users regain access without creating a weaker backdoor than the authentication mechanisms protecting the account.
 
-## 6. Xem hoạt động và kết thúc phiên
+## 6. Viewing Activity and Terminating Sessions
 
-### 6.1. Phiên hiển thị không đồng nghĩa một thiết bị vật lý
+### 6.1. Displayed Sessions Do Not Equal Physical Devices
 
-Giao diện có thể hiển thị các phiên hoặc hoạt động với thông tin như thời điểm sử dụng, ứng dụng và dấu hiệu về trình duyệt hoặc địa chỉ mạng. Đây là dữ liệu hỗ trợ nhận biết, không phải bản kiểm kê phần cứng chính xác.
+The UI may display sessions or activity with details such as timestamps, applications, and browser or IP hints. These aid recognition rather than forming an exact hardware inventory.
 
-Một thiết bị có thể có nhiều phiên; nhiều thiết bị có thể dùng cùng địa chỉ IP; user agent có thể không đủ để xác định chủ thể. Không kết luận tài khoản bị chiếm đoạt chỉ từ việc xuất hiện một tên trình duyệt khác lạ, nhưng phải cung cấp đường xử lý khi người dùng nghi ngờ.
+One device can hold multiple sessions; many devices can share an IP address; user agents are not sufficient to prove identity. Do not conclude an account is compromised solely from an unfamiliar browser label, though do provide a clear remediation path when users suspect misuse.
 
-### 6.2. Đăng xuất một phiên và đăng xuất toàn bộ
+### 6.2. Signing Out One Session vs. All Sessions
 
-Khi tính năng được cung cấp, người dùng có thể kết thúc một phiên hoặc các phiên trong phạm vi giao diện cho phép. Cần giải thích rõ phiên hiện tại có bị kết thúc hay không và thao tác tác động đến những ứng dụng nào.
+When available, users can terminate a single session or all sessions within UI scope. Clarify whether the current session also terminates and which applications the action affects.
 
-Có ba lớp thường bị nhầm lẫn:
+Three layers are often confused:
 
 ```text
-Phiên SSO ở Keycloak
-        ↓ liên quan nhưng không đồng nhất
-Phiên đăng nhập của từng client
-        ↓ có thể còn cookie hoặc cache riêng
-Phiên riêng do ứng dụng quản lý
+SSO session in Keycloak
+        ↓ related but not identical
+Per-client login sessions
+        ↓ may retain separate cookies or caches
+App-managed local sessions
 ```
 
-Nếu ứng dụng hỗ trợ thông báo logout và xử lý đúng, phiên riêng có thể được đóng khi có thông báo tương ứng. Nếu ứng dụng giữ cookie độc lập mà không nhận hoặc không xử lý logout, chỉ kết thúc phiên tại Keycloak có thể chưa kết thúc trải nghiệm đã đăng nhập tại ứng dụng.
+If an application supports logout notifications and handles them properly, its local session can close upon notification. If an app maintains independent cookies without listening for or handling logout, ending the Keycloak session alone may leave the user logged into the app.
 
-### 6.3. Access token và phiên ngoại tuyến
+### 6.3. Access Tokens and Offline Sessions
 
-JWT đã phát hành vẫn giữ nội dung và chữ ký cho tới khi hết hạn. Một API chỉ xác minh token cục bộ có thể tiếp tục chấp nhận token cũ sau khi người dùng bấm đăng xuất, tùy thiết kế thu hồi của hệ thống.
+Issued JWTs retain their claims and signatures until expiry. An API validating tokens locally may keep accepting old tokens after a user clicks sign out, depending on the system's revocation design.
 
-Offline session và offline token cũng cần được kiểm tra riêng nếu được sử dụng. Không coi danh sách phiên thông thường là bằng chứng bao phủ mọi hình thức truy cập nền.
+Offline sessions and offline tokens also require separate checks if used. Never treat a standard active-session list as proof covering all background access methods.
 
-Vì vậy, hướng dẫn người dùng nên nói chính xác phạm vi thao tác. Đội kỹ thuật phải kiểm thử khả năng đăng nhập lại, refresh token và truy cập API sau logout để xác nhận mức bảo vệ mà sản phẩm cam kết.
+User documentation should state the exact scope of the action accurately. Engineering teams must test re-login, token refresh, and API calls after logout to verify the protection level the product promises.
 
-## 7. Quản lý tài khoản liên kết với IdP
+## 7. Managing Linked IdP Accounts
 
-Liên kết danh tính cho phép một tài khoản trong realm có quan hệ với danh tính tại IdP bên ngoài. Chức năng này hữu ích khi người dùng có nhiều cách đăng nhập nhưng vẫn cần dùng cùng một hồ sơ và dữ liệu nghiệp vụ.
+Identity linking associates a realm account with an external IdP identity. This helps when users have multiple login paths yet need the same profile and business data.
 
-### 7.1. Thêm liên kết phải chứng minh quyền sở hữu
+### 7.1. Adding a Link Must Prove Ownership
 
-Quy trình an toàn phải xác nhận người thao tác sở hữu tài khoản hiện tại và danh tính bên ngoài muốn liên kết theo chính sách đã đặt ra. Không tự động liên kết chỉ vì hai nguồn trả về cùng chuỗi email mà không đánh giá mức độ tin cậy và cấu hình broker.
+A secure workflow verifies that the operator controls both the current account and the external identity to link per established policy. Never auto-link solely because two sources return the same email string without evaluating trust levels and broker settings.
 
-Ví dụ, nếu một IdP cho phép tài khoản tự khai email chưa được xác minh, coi email đó là bằng chứng sở hữu tài khoản trong realm có thể dẫn đến chiếm đoạt tài khoản.
+For instance, if an IdP allows users to self-assert unverified emails, treating that email as proof of ownership in your realm can enable account takeover.
 
-Account Console không thay thế các quyết định trong First Broker Login flow, chính sách tin cậy email và quy trình xử lý trùng danh tính. Những cấu hình đó phải nhất quán với hành vi liên kết mà sản phẩm cung cấp.
+The Account Console does not replace decisions in the First Broker Login flow, email trust policies, and duplicate-identity handling. Those settings must align with the linking behavior exposed by the product.
 
-### 7.2. Gỡ liên kết không xóa tài khoản ở IdP
+### 7.2. Unlinking Does Not Delete the IdP Account
 
-Gỡ liên kết chỉ bỏ quan hệ trong phạm vi được thao tác. Tài khoản Google, Microsoft Entra ID hoặc IdP khác vẫn có thể tồn tại. Phiên đăng nhập tại IdP cũng không mặc nhiên kết thúc.
+Unlinking only removes the association within the scope of the operation. The Google, Microsoft Entra ID, or other IdP account continues to exist. Nor does the IdP session automatically end.
 
-Trước khi cho người dùng gỡ một liên kết, cần làm rõ họ còn cách đăng nhập nào khác được phép sử dụng. Với tổ chức yêu cầu chỉ đăng nhập qua IdP công ty, cho phép gỡ liên kết hoặc tự thêm đường đăng nhập cục bộ có thể mâu thuẫn với chính sách.
+Before letting users unlink an identity, clarify which other login methods remain permitted. For organizations requiring corporate IdP login only, permitting unlinking or adding local login paths may conflict with policy.
 
-Cần kiểm tra thêm lần đăng nhập sau: broker có tạo tài khoản mới, yêu cầu liên kết lại hay từ chối theo cấu hình? Nếu không làm rõ, người dùng có thể vô tình tạo hai hồ sơ và không tìm thấy dữ liệu cũ.
+Also check what happens on the next login: does the broker create a new account, prompt to re-link, or reject per configuration? Without clarity, users can accidentally create duplicate profiles and lose access to their data.
 
-### 7.3. Federation khác với liên kết broker
+### 7.3. Federation Differs from Broker Linking
 
-Liên kết tới IdP và User Federation không phải cùng một quan hệ. Một tài khoản LDAP có thể bị giới hạn chỉnh sửa vì thư mục là nguồn có thẩm quyền, trong khi một tài khoản cục bộ liên kết với IdP có cách quản lý khác.
+IdP linking and User Federation are not the same relationship. An LDAP account may restrict edits because the directory is authoritative, whereas a local account linked to an IdP is governed differently.
 
-Account Console phải phản ánh đúng khả năng của provider. Nếu một trường chỉ được sửa tại hệ thống nhân sự hoặc thư mục, giao diện nên chỉ rõ nơi xử lý thay vì cho nhập rồi trả lỗi khó hiểu.
+The Account Console should reflect provider capabilities accurately. If a field can only be changed in HR or the directory, the UI should guide users there rather than letting them submit edits that fail with cryptic errors.
 
-## 8. Ứng dụng và chấp thuận của người dùng
+## 8. Applications and User Consents
 
-Nếu realm và quyền tài khoản cho phép, người dùng có thể xem thông tin các ứng dụng liên quan hoặc các chấp thuận đã cấp.
+If realm and account permissions allow, users can view connected applications or granted consents.
 
-Cần tách ba khái niệm:
+Separate three concepts:
 
-- **Consent:** người dùng đã đồng ý cho một client yêu cầu phạm vi hoặc dữ liệu nào theo luồng của hệ thống.
-- **Quyền truy cập nghiệp vụ:** ứng dụng có cho người đó xem khóa học, duyệt hóa đơn hoặc quản lý tổ chức hay không.
-- **Dữ liệu đã được ứng dụng nhận:** thông tin đã gửi cho ứng dụng và có thể đang nằm trong kho dữ liệu của ứng dụng đó.
+- **Consent:** which scopes or data the user agreed to let a client request per system flows.
+- **Business access:** whether the application lets the person view courses, approve invoices, or administer an organization.
+- **Data already received by the app:** information previously sent to the app that may now reside in its own database.
 
-Thu hồi consent không tự động xóa dữ liệu đã được chuyển trước đó. Nó cũng không tương đương việc gỡ mọi role hoặc thu hồi mọi quyền nghiệp vụ. Tác động tới phiên, refresh token và lần cấp token tiếp theo phải được kiểm tra theo hành động cụ thể mà giao diện thực hiện.
+Revoking consent does not automatically delete previously transferred data. Nor does it remove roles or revoke business permissions. Impacts on sessions, refresh tokens, and subsequent token issuance must be tested against the exact UI action.
 
-Một nút mang nghĩa `Ngừng sử dụng ứng dụng` cần được diễn đạt theo hành vi thực tế. Không nên cam kết `Xóa mọi dữ liệu của tôi khỏi ứng dụng` nếu hệ thống chỉ thu hồi chấp thuận tại Keycloak.
+A button labeled `Stop using application` must be described accurately. Never promise `Delete all my data from the application` if the system only revokes consent in Keycloak.
 
-## 9. Tự yêu cầu xóa tài khoản
+## 9. Self-Service Account Deletion Requests
 
-Nếu phiên bản, tính năng và chính sách realm cung cấp khả năng tự xóa hoặc tự yêu cầu đóng tài khoản, chức năng đó cần một quy trình riêng. Không phải cứ có Account Console là người dùng được phép xóa tài khoản.
+If the version, features, and realm policy provide self-deletion or account-closure requests, that feature requires a dedicated workflow. Having the Account Console enabled does not automatically allow users to delete accounts.
 
-Quy trình cần xem xét:
+The workflow must check:
 
-1. Người thao tác đã được xác thực ở mức phù hợp chưa?
-2. Tài khoản có sở hữu tài nguyên hoặc vai trò phải chuyển giao không?
-3. Nguồn danh tính bên ngoài có nằm trong phạm vi xóa không?
-4. Dữ liệu nghiệp vụ được xóa, chuyển giao hoặc giữ lại theo chính sách nào?
-5. Các phiên và token đang tồn tại được xử lý ra sao?
-6. Hệ thống có cho phép đăng ký lại hoặc tự cấp lại tài khoản không?
+1. Has the operator authenticated at an appropriate assurance level?
+2. Does the account own assets or roles requiring transfer?
+3. Are external identity sources inside deletion scope?
+4. How is business data deleted, transferred, or retained per policy?
+5. How are active sessions and tokens handled?
+6. Does the system permit re-registration or auto-reprovisioning?
 
-Xóa bản ghi Keycloak không tự xóa dữ liệu ở mọi ứng dụng. Nếu sản phẩm chưa có điều phối xử lý dữ liệu liên quan, có thể cung cấp luồng gửi yêu cầu đóng tài khoản thay cho một nút tự xóa được mô tả quá mức.
+Deleting the Keycloak record does not delete data across all applications. If the product lacks cross-app data orchestration, offer a closure-request workflow instead of an overpromising self-delete button.
 
-## 10. Đưa liên kết quản lý tài khoản vào ứng dụng
+## 10. Integrating Account Management Links into Applications
 
-### 10.1. Dùng cấu hình tin cậy
+### 10.1. Use Trusted Configuration
 
-Một cách tích hợp đơn giản là cung cấp liên kết tới Account Console của realm đã cấu hình:
+A straightforward integration links directly to the configured realm's Account Console:
 
 ```html
 <a href="https://sso.example.com/realms/learning/account/">
-  Quản lý tài khoản
+  Manage Account
 </a>
 ```
 
-Ví dụ này chỉ điều hướng người dùng, không cấp thêm quyền và không đưa token vào URL. Trong hệ thống nhiều realm, địa chỉ phải được chọn từ quan hệ tenant–realm do máy chủ kiểm soát hoặc cấu hình đã xác nhận.
+This example only navigates the user, grants no extra permissions, and puts no tokens in URLs. In multi-realm systems, select the address from a server-controlled tenant–realm mapping or verified configuration.
 
-Không nhận một URL tùy ý từ tham số rồi dùng nó làm địa chỉ quản lý tài khoản. Khi hỗ trợ quay lại ứng dụng hoặc gọi các luồng OIDC chuyên biệt, phải dùng cơ chế được phiên bản hỗ trợ và kiểm tra redirect URI theo danh sách được phép.
+Never accept an arbitrary URL parameter as the account management target. When supporting return links to applications or specialized OIDC flows, use version-supported mechanisms and validate redirect URIs against an allowlist.
 
-### 10.2. Không đưa quyền quản trị vào trình duyệt
+### 10.2. Never Put Admin Privileges in the Browser
 
-Một ứng dụng không cần nhúng management token hay tài khoản quản trị chỉ để người dùng đổi thông tin cá nhân. Giao diện tài khoản tích hợp sử dụng luồng và API tự phục vụ tương ứng, không phải là lý do cấp quyền gọi Admin REST API cho mọi người dùng.
+An application does not need embedded management tokens or admin accounts just for users to edit personal info. The built-in account UI uses dedicated self-service flows and APIs—it is never a reason to grant Admin REST API access to end users.
 
-Nếu xây giao diện tự phục vụ riêng, đội phát triển phải lựa chọn API được hỗ trợ, xác định đầy đủ quyền, xử lý xác thực và kiểm tra giới hạn đối tượng. Việc sao chép một HTTP request nội bộ từ công cụ phát triển của trình duyệt không tạo thành hợp đồng API ổn định cho các lần nâng cấp.
+If building a custom self-service UI, developers must choose supported APIs, define full permissions, handle authentication, and enforce object ownership checks. Copying internal HTTP requests from browser DevTools does not form an upgrade-safe API contract.
 
-### 10.3. Không nhúng tùy tiện bằng iframe
+### 10.3. Do Not Embed Arbitrarily in Iframes
 
-Ưu tiên điều hướng tới trang tài khoản theo thiết kế của hệ thống. Nhúng bằng iframe có thể gặp hạn chế về frame policy, cookie và trải nghiệm xác thực; đồng thời cần xét nguy cơ thao túng giao diện. Không gỡ bỏ cơ chế bảo vệ trình duyệt chỉ để làm một cách nhúng hoạt động mà chưa đánh giá thiết kế.
+Prefer navigating to the account page as designed. Embedding in iframes can hit frame-policy restrictions, cookie issues, and auth UX glitches, alongside UI redressing (clickjacking) risks. Never strip browser security headers just to make an iframe work without evaluating the design.
 
-## 11. Bảo vệ và tùy biến Account Console
+## 11. Securing and Customizing the Account Console
 
-### 11.1. Tự phục vụ là một bề mặt nhạy cảm
+### 11.1. Self-Service Is a Sensitive Surface
 
-Cần bảo vệ Account Console như một phần của hệ thống danh tính:
+Protect the Account Console as part of the identity platform:
 
-- Phục vụ qua HTTPS và cấu hình hostname, proxy header đúng với topology triển khai.
-- Giữ redirect URI, nguồn truy cập và cấu hình client trong phạm vi cần thiết.
-- Áp dụng chính sách xác thực và xác thực lại phù hợp với các hành động nhạy cảm.
-- Kiểm soát quyền ghi thuộc tính ở máy chủ.
-- Theo dõi thay đổi credential, liên kết và hồ sơ có ý nghĩa bảo mật.
+- Serve over HTTPS with hostname and proxy headers matching deployment topology.
+- Constrain redirect URIs, origins, and client settings to necessary scopes.
+- Apply authentication and step-up re-authentication policies suited to sensitive actions.
+- Enforce attribute write permissions on the server.
+- Monitor security-relevant changes to credentials, links, and profiles.
 
-Không mặc định mọi hành động đều yêu cầu nhập lại mật khẩu chỉ vì người dùng đang ở trang tài khoản. Cần kiểm thử điểm nào thực sự yêu cầu xác thực gần đây, yếu tố nào được sử dụng và hành vi khi phiên đã cũ. Với người dùng đăng nhập qua IdP, chính sách còn phải tương thích với phương thức xác thực có sẵn của họ.
+Do not assume every action demands password re-entry merely because the user is on the account page. Test which actions require recent authentication, which factors apply, and behavior on stale sessions. For IdP-authenticated users, policies must also work with their available authentication methods.
 
-### 11.2. Tùy biến giao diện không thay thế chính sách
+### 11.2. UI Customization Does Not Replace Policy
 
-Có thể điều chỉnh nhận diện thương hiệu, bản dịch và cách giải thích chức năng bằng cơ chế theme phù hợp. Tuy nhiên:
+Branding, translations, and functional explanations can be tailored with themes. However:
 
-- Xóa nút khỏi giao diện không thu hồi quyền ở máy chủ.
-- Đổi nhãn không làm thay đổi hành vi API.
-- Thêm trường nhập không tự tạo ra chính sách lưu trữ và phân quyền an toàn.
-- Đưa mã theo dõi bên thứ ba vào trang tài khoản có thể làm tăng phạm vi tiếp cận dữ liệu nhạy cảm.
+- Removing a button from the UI does not revoke server permissions.
+- Renaming a label does not alter API behavior.
+- Adding an input field does not create secure storage and authorization policies.
+- Embedding third-party tracking scripts on account pages can widen exposure of sensitive data.
 
-Theme cần tương thích với phiên bản Keycloak được nâng cấp. Sau nâng cấp, phải kiểm tra cả chức năng lẫn cách giao diện diễn đạt các thao tác nhạy cảm, đặc biệt là quản lý credential và phiên.
+Themes must remain compatible when upgrading Keycloak. After upgrades, test both functionality and how the UI explains sensitive operations, especially credential and session management.
 
-### 11.3. Ghi nhận sự kiện có chọn lọc
+### 11.3. Selective Event Logging
 
-Tùy cấu hình event và hệ thống quan sát, có thể theo dõi thay đổi hồ sơ, credential, liên kết và hoạt động đăng nhập. Không giả định mọi thay đổi từ Account Console đều được ghi dưới dạng admin event; tự phục vụ và thao tác quản trị có ngữ cảnh khác nhau.
+Depending on event config and observability setups, track changes to profiles, credentials, links, and login activity. Do not assume every Account Console change is logged as an admin event; self-service and administrative operations carry different contexts.
 
-Chỉ ghi dữ liệu cần thiết để điều tra và vận hành. Không ghi password, OTP, bí mật đăng ký, token hay thông tin credential nhạy cảm vào log. Phân quyền truy cập log và thời hạn lưu giữ phải phù hợp với mục đích sử dụng.
+Log only what is needed for investigation and operations. Never log passwords, OTPs, registration secrets, tokens, or sensitive credential details. Log access controls and retention periods must fit their purpose.
 
-## 12. Ví dụ thiết kế cho nền tảng đào tạo nhiều tổ chức
+## 12. Design Example for a Multi-Org Training Platform
 
-Nền tảng có hai nhóm người dùng:
+The platform serves two user groups:
 
-- Học viên cá nhân dùng tài khoản cục bộ hoặc IdP xã hội.
-- Nhân viên công ty dùng IdP doanh nghiệp, với mã tổ chức do hệ thống cấp phát quản lý.
+- Individual learners using local accounts or social IdPs.
+- Corporate employees using an enterprise IdP, with org codes managed by provisioning.
 
-Một thiết kế tự phục vụ phù hợp:
+An appropriate self-service design:
 
-| Chức năng | Học viên cá nhân | Nhân viên công ty |
+| Feature | Individual Learner | Corporate Employee |
 |---|---|---|
-| Sửa tên hiển thị | Cho phép theo chính sách hồ sơ | Theo quyết định trường nào lấy từ nguồn công ty |
-| Đổi email | Có quy trình xác minh phù hợp | Chuyển tới nguồn công ty nếu email thuộc nguồn đó |
-| Quản lý mật khẩu cục bộ | Cho tài khoản có phương thức này | Không tự thêm nếu tổ chức yêu cầu chỉ dùng IdP |
-| Thêm phương thức MFA | Theo chính sách realm | Theo yêu cầu của tổ chức và nguồn xác thực |
-| Sửa mã tổ chức | Không | Không |
-| Gỡ liên kết IdP công ty | Không áp dụng hoặc theo chính sách | Hạn chế theo chính sách đăng nhập công ty |
-| Xem và kết thúc phiên | Trong phạm vi được cung cấp | Trong phạm vi được cung cấp |
-| Đóng tài khoản | Quy trình cá nhân đã xác định | Phối hợp quản trị tổ chức và nguồn cấp phát |
+| Edit display name | Allowed per profile policy | Follows decision on which fields come from corporate source |
+| Change email | Supported verification workflow | Directed to corporate source if corporate-owned |
+| Manage local password | Allowed for accounts using passwords | Do not self-add if org mandates IdP-only |
+| Add MFA method | Per realm policy | Per org and auth source requirements |
+| Edit org code | No | No |
+| Unlink corporate IdP | Not applicable or per policy | Restricted per corporate login policy |
+| View and end sessions | Within provided scope | Within provided scope |
+| Close account | Defined individual workflow | Coordinated with org admin and provisioning source |
 
-Khi một học viên đổi tên, ứng dụng cập nhật cách hiển thị mà không đổi khóa sở hữu dữ liệu. Khi một nhân viên rời công ty, việc thu hồi tư cách tổ chức phải đi từ hệ thống có thẩm quyền; không chờ người đó tự gỡ liên kết trong Account Console.
+When a learner updates their name, applications update display rendering without changing data ownership keys. When an employee leaves a company, revoking organizational membership must originate from the authoritative system rather than waiting for the user to unlink in the Account Console.
 
-Nếu nhiều tổ chức dùng chung realm, Account Console không tự tạo ranh giới tenant cho mọi thuộc tính tùy chỉnh. Các trường có thể ảnh hưởng đến tenant, role hoặc group phải được quản lý bằng chính sách cấp quyền đáng tin cậy và không được mở cho tự sửa.
+If multiple organizations share a realm, the Account Console does not automatically enforce tenant boundaries on arbitrary custom attributes. Fields affecting tenants, roles, or groups must be governed by trusted authorization policies and locked against self-editing.
 
-## 13. Kiểm tra trước khi mở cho người dùng
+## 13. Pre-Launch Checklist
 
-Nên kiểm tra trên cấu hình tương đương môi trường thật, với tài khoản thử nghiệm đại diện cho các nguồn danh tính khác nhau.
+Test on an environment matching production, using test accounts representing each identity source.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Confirm |
 |---|---|
-| Người chưa đăng nhập mở Account Console | Đi qua luồng xác thực đúng realm |
-| Người dùng sửa tên hợp lệ | Lưu thành công và ứng dụng cập nhật theo cơ chế đã định |
-| Gửi trực tiếp yêu cầu sửa thuộc tính chỉ dành cho quản trị | Máy chủ từ chối hoặc không chấp nhận thay đổi trái quyền |
-| Người dùng thay email | Trạng thái xác minh và khả năng đăng nhập theo đúng chính sách |
-| Người dùng LDAP sửa trường chỉ đọc | Không ghi sai nguồn; có thông báo phù hợp |
-| Đổi mật khẩu | Chính sách mật khẩu và tác động phiên đúng mong muốn |
-| Thêm và xóa credential MFA | Đúng quyền, đúng mức xác thực và có đường khôi phục phù hợp |
-| Gỡ liên kết đăng nhập | Không tạo đường vượt chính sách và không gây kết quả ngoài dự kiến |
-| Đăng xuất một phiên | Kết quả tại Keycloak và ứng dụng được xác nhận riêng |
-| Dùng access token cũ sau logout | Hành vi khớp với thiết kế thời hạn và thu hồi |
-| Tài khoản không có quyền tự phục vụ cần thiết | Chức năng được bảo vệ cả ở giao diện và máy chủ |
-| Hai người dùng cùng realm | Người này không đọc hoặc sửa tài nguyên tự phục vụ của người kia |
-| Hai tenant dùng chung realm | Thuộc tính tự sửa không cho phép chuyển tenant hoặc nâng quyền |
-| Nâng cấp Keycloak hoặc đổi theme | Các luồng tài khoản quan trọng vẫn hoạt động và hiển thị đúng |
+| Unauthenticated user opens Account Console | Routed through the right realm's auth flow |
+| User updates valid name | Saves cleanly and app updates per defined mechanism |
+| Direct request attempts to edit admin-only attribute | Server rejects or ignores unauthorized change |
+| User changes email | Verification status and login behavior match policy |
+| LDAP user edits read-only field | Does not corrupt source; clear error shown |
+| Password change | Password policy and session impact behave as designed |
+| Add and remove MFA credential | Correct permissions, auth assurance, and recovery path |
+| Unlink login method | Does not bypass policy or cause unexpected results |
+| Sign out one session | Keycloak and application results verified independently |
+| Reuse old access token after logout | Matches designed lifetime and revocation behavior |
+| Account lacks self-service permissions | Feature blocked in both UI and server |
+| Two users in same realm | One cannot read or edit the other's self-service resources |
+| Two tenants sharing a realm | Self-editable attributes cannot switch tenants or escalate rights |
+| Keycloak upgrade or theme swap | Core account flows still function and render accurately |
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Cho phép sửa thuộc tính dùng để cấp quyền.** Một trường tùy chỉnh bị coi là hồ sơ thông thường nhưng lại được mapper đưa vào claim quản trị. Cần phân loại dữ liệu theo mức tin cậy và khóa quyền sửa tại máy chủ.
+**Allowing edits to authorization-affecting attributes.** A custom field treated as casual profile data gets mapped into an authorization claim. Classify data by trust level and lock write permissions on the server.
 
-**Dùng email làm khóa tài khoản.** Khi đổi email hoặc email được tái sử dụng, dữ liệu có thể bị tách nhầm hoặc gắn sang người khác. Dùng định danh chủ thể phù hợp và quản lý email như một thuộc tính có thể thay đổi.
+**Using email as the account key.** Email changes or reuse can split records or attach data to the wrong person. Use proper subject identifiers and treat email as mutable.
 
-**Bảo vệ bằng cách giấu menu.** Người dùng vẫn có thể gửi yêu cầu trực tiếp. Quyền phải được kiểm tra ở phía máy chủ.
+**Protecting features by hiding menus.** Users can still send direct requests. Permissions must be enforced server-side.
 
-**Cấp quyền Admin API để sửa hồ sơ cá nhân.** Điều này mở rộng quá mức quyền của trình duyệt hoặc ứng dụng. Dùng cơ chế tự phục vụ phù hợp và giữ quyền quản trị cho tác vụ quản trị.
+**Granting Admin API rights for personal profile edits.** This over-exposes browser or app privileges. Use proper self-service APIs and reserve admin rights for admin tasks.
 
-**Cho rằng logout là thu hồi tức thì mọi token.** Cần xác nhận tác động tới access token, refresh token, phiên ngoại tuyến và cookie ứng dụng theo thiết kế thực tế.
+**Assuming logout immediately invalidates every token.** Verify impacts on access tokens, refresh tokens, offline sessions, and app cookies against actual design.
 
-**Cho phép gỡ đường đăng nhập cuối cùng mà không có phương án phục hồi.** Cần thiết kế chính sách credential, liên kết và hỗ trợ như một chuỗi thống nhất.
+**Allowing users to remove their last login path without recovery.** Design credential, linking, and support policies as a unified chain.
 
-**Hứa xóa toàn bộ dữ liệu khi chỉ xóa tài khoản Keycloak.** Cần điều phối với ứng dụng và mô tả đúng tiến trình xử lý dữ liệu.
+**Promising full data erasure when only deleting the Keycloak account.** Coordinate with applications and describe data-processing steps accurately.
 
-Account Console phát huy giá trị khi người dùng có thể tự thực hiện các thay đổi hợp lệ, hiểu tác động của từng thao tác và được bảo vệ khỏi việc vô tình làm mất khả năng truy cập. Nền tảng IAM chịu trách nhiệm duy trì ranh giới quyền, nguồn dữ liệu có thẩm quyền và sự nhất quán giữa hồ sơ, credential, phiên cùng các ứng dụng sử dụng danh tính.
+The Account Console delivers value when users can safely make valid changes, understand the consequences of each action, and stay protected against accidentally locking themselves out. The IAM platform remains responsible for enforcing permission boundaries, authoritative data sources, and consistency across profiles, credentials, sessions, and consuming applications.

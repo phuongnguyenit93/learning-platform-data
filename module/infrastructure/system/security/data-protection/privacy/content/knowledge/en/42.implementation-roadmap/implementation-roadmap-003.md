@@ -1,199 +1,199 @@
-# Từ quyền người dùng đến workflow
+# From User Rights to Workflows
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Quyền riêng tư chỉ có ý nghĩa khi cá nhân có thể thực hiện quyền của mình và tổ chức có thể xử lý yêu cầu nhất quán. Một trang web ghi “bạn có thể yêu cầu truy cập hoặc xóa dữ liệu” chưa chứng minh tổ chức làm được điều đó. Khi yêu cầu đến, đội tiếp nhận cần biết xác minh người yêu cầu thế nào, tìm dữ liệu ở đâu, ai phê duyệt, hệ thống nào phải xử lý, nhà cung cấp nào cần phối hợp, ngoại lệ nào được áp dụng và bằng chứng nào chứng minh yêu cầu đã hoàn tất.
+Privacy is only meaningful when individuals can exercise their rights and the organization can handle requests consistently. A web page stating "you can request access to or deletion of your data" does not prove the organization can actually do so. When a request arrives, the intake team must know how to verify the requester, where to find the data, who approves, which systems must act, which vendors need coordination, what exceptions apply, and what evidence proves the request is complete.
 
-**Workflow quyền dữ liệu** chuyển một quyền được công bố thành quy trình vận hành có đầu vào, người chịu trách nhiệm, trạng thái, thời hạn, quyết định, hành động trên hệ thống và phản hồi cho cá nhân. Đây là cầu nối giữa chính sách quyền riêng tư, data inventory/ROPA, kiến trúc hệ thống, đội vận hành, nhà cung cấp và bộ phận hỗ trợ.
+**A data rights workflow** turns a published right into an operational process with inputs, accountable owners, statuses, deadlines, decisions, system actions, and responses to the individual. It bridges privacy policies, data inventory/ROPA, system architecture, operations teams, vendors, and support.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bài học gắn việc thực hiện quyền của chủ thể dữ liệu với bảo vệ quyền riêng tư xuyên suốt vòng đời: xác định mục đích và dữ liệu, giảm thu thập, minh bạch, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư. Quyền phải được thiết kế vào sản phẩm và quy trình từ đầu theo **Privacy by Design**.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson connects exercising data subject rights with privacy protection across the lifecycle: specifying purposes and data, minimizing collection, transparency, sharing controls, retention, deletion, and privacy impact assessment. Rights must be designed into products and processes from the start under **Privacy by Design**.
 
-Sau bài học, người học có thể chuyển quyền thành workflow có owner và tiêu chí hoàn thành; phân loại yêu cầu; xác minh người yêu cầu và người đại diện phù hợp; dùng ROPA/data inventory để định tuyến; quản lý deadline và ngoại lệ; phối hợp nhà cung cấp; tạo bằng chứng có thể kiểm toán; và đo hiệu quả để cải tiến.
+After this lesson, learners will be able to turn rights into workflows with owners and completion criteria; classify requests; appropriately verify requesters and authorized representatives; use ROPA/data inventory for routing; manage deadlines and exceptions; coordinate with vendors; produce auditable evidence; and measure effectiveness for improvement.
 
-## 2. Từ lời hứa về quyền đến năng lực thực thi
+## 2. From Rights Promises to Execution Capability
 
-Một quyền dữ liệu được trình bày bằng ngôn ngữ đơn giản cho cá nhân, nhưng để thực hiện tổ chức cần kết nối nhiều thành phần:
+A data right is presented to individuals in plain language, yet fulfilling it requires the organization to connect multiple components:
 
-- **Giao diện và kênh tiếp nhận:** web, ứng dụng, email, tổng đài, văn bản hoặc đại diện hợp pháp.
-- **Danh tính và thẩm quyền:** xác định đúng cá nhân, người đại diện, phạm vi ủy quyền và trường hợp cần bảo vệ bổ sung.
-- **Phân loại yêu cầu:** cá nhân muốn biết, nhận bản sao, sửa, xóa, hạn chế, phản đối, rút lại lựa chọn hay thực hiện quyền khác?
-- **Bản đồ dữ liệu:** hệ thống nào lưu, bản sao nào tồn tại và bên nhận nào đang xử lý?
-- **Quy tắc quyết định:** điều kiện đáp ứng, ngoại lệ, giới hạn và người có thẩm quyền phê duyệt.
-- **Hành động thực tế:** truy xuất, sửa, xóa, khóa xử lý, ngừng chia sẻ, cập nhật hoặc gửi chỉ dẫn tới bên liên quan.
-- **Phản hồi và bằng chứng:** thông báo kết quả, phạm vi đã xử lý, phần chưa thể xử lý và cơ chế review/khiếu nại.
+- **Interfaces and intake channels:** web, mobile app, email, call center, postal mail, or authorized representative.
+- **Identity and authority:** confirming the right individual, representative, scope of authorization, and cases needing additional protection.
+- **Request classification:** does the individual want to know, receive a copy, rectify, delete, restrict, object, withdraw a choice, or exercise another right?
+- **Data map:** which systems store the data, what copies exist, and which recipients are processing it?
+- **Decision rules:** conditions for fulfillment, exceptions, limits, and authorized approvers.
+- **Actual actions:** retrieve, rectify, delete, lock processing, stop sharing, update, or send instructions to relevant parties.
+- **Response and evidence:** notify results, scope handled, parts that cannot be fulfilled, and review/complaint mechanisms.
 
-Nếu thiếu một mắt xích, cá nhân có thể nhận câu trả lời không đầy đủ. Ví dụ, hệ thống chính xác nhận đã xóa tài khoản nhưng bản sao vẫn còn trong data warehouse hoặc ở nhà cung cấp email. Workflow tốt cần nhận diện cả các bản sao đó và mô tả cách xử lý.
+If one link is missing, the individual may receive an incomplete response. For example, the primary system confirms account deletion, while copies remain in the data warehouse or with an email provider. A good workflow must identify those copies and describe how they are handled.
 
-### 2.1. Quyền phổ biến và công việc phía sau
+### 2.1. Common Rights and the Work Behind Them
 
-| Nhóm yêu cầu | Ý định của cá nhân | Công việc vận hành có thể cần |
-| --- | --- | --- |
-| Truy cập/thông tin | Biết dữ liệu nào được xử lý, vì sao, chia sẻ với ai | Tìm nguồn, phạm vi, mục đích, người nhận và bản ghi phù hợp |
-| Nhận bản sao | Nhận dữ liệu liên quan ở định dạng phù hợp | Tập hợp nhiều nguồn, chuẩn hóa, loại dữ liệu người khác và gửi an toàn |
-| Chỉnh sửa | Sửa dữ liệu không chính xác/không đầy đủ | Xác minh trường, cập nhật nguồn chính và đồng bộ bản sao/đối tác |
-| Xóa | Xóa dữ liệu trong phạm vi quyền | Đánh giá điều kiện/ngoại lệ, xử lý các kho, bản sao và backup theo chính sách |
-| Hạn chế xử lý | Giới hạn việc sử dụng dữ liệu khi phù hợp | Áp dụng trạng thái ở API, search, job, export và vendor |
-| Phản đối | Phản đối hoạt động xử lý nhất định | Xác định mục đích, điều kiện ngoại lệ và dừng khi phải dừng |
-| Rút lại lựa chọn | Ngừng xử lý dựa vào lựa chọn đã rút | Cập nhật nguồn, SDK, queue, pipeline và bên nhận |
-| Di chuyển dữ liệu hoặc quyền khác | Nhận/chuyển dữ liệu hoặc thực hiện quyền khác | Xác định phạm vi, định dạng, tính khả thi và điều kiện tương ứng |
+| Request category | Individual's intent | Operational work that may be required |
+|---|---|---|
+| Access/information | Know what data is processed, why, and with whom it is shared | Locate sources, scope, purposes, recipients, and relevant records |
+| Receive a copy | Obtain relevant data in a suitable format | Aggregate across sources, standardize, exclude third-party data, and deliver securely |
+| Rectification | Correct inaccurate/incomplete data | Verify fields, update the authoritative source, and sync copies/partners |
+| Erasure | Delete data within the scope of the right | Assess conditions/exceptions, act across stores, copies, and backups per policy |
+| Restriction of processing | Limit use of data where applicable | Apply status across APIs, search, jobs, exports, and vendors |
+| Objection | Object to specific processing activities | Identify purposes, exception criteria, and stop when required |
+| Withdraw a choice | Stop processing based on a withdrawn choice | Update source, SDKs, queues, pipelines, and recipients |
+| Data portability or other rights | Receive/transfer data or exercise other rights | Determine scope, format, feasibility, and corresponding conditions |
 
-Danh mục quyền, tên gọi, điều kiện, ngoại lệ và thời hạn **không giống nhau ở mọi quốc gia hoặc với mọi tổ chức**. Workflow cần cấu hình theo quy định, vai trò, lĩnh vực và chính sách áp dụng; không dùng một bảng thời hạn hoặc phản hồi mẫu như quy tắc pháp lý phổ quát.
+The catalog of rights, terminology, conditions, exceptions, and deadlines **is not identical across all jurisdictions or organizations**. Workflows must be configurable by applicable regulations, roles, sectors, and policies; do not treat one table of deadlines or template responses as a universal legal rule.
 
-## 3. Thiết kế workflow tổng thể
+## 3. Designing the Overall Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu qua kênh công bố] --> B[Tạo request ID và ghi thời điểm]
-    B --> C[Phân loại quyền và phạm vi]
-    C --> D[Xác minh danh tính/thẩm quyền phù hợp]
-    D --> E{Đủ điều kiện xử lý?}
-    E -- Chưa --> F[Yêu cầu bổ sung an toàn hoặc review]
+    A[Receive request via published channel] --> B[Generate request ID and record timestamp]
+    B --> C[Classify right and scope]
+    C --> D[Verify identity/authority appropriately]
+    D --> E{Eligible for processing?}
+    E -- Not yet --> F[Request more info securely or review]
     F --> D
-    E -- Có --> G[Tra cứu ROPA, inventory và lineage]
-    G --> H[Định tuyến tới owner, hệ thống và vendor]
-    H --> I[Đánh giá điều kiện, ngoại lệ và deadline]
-    I --> J[Phê duyệt theo thẩm quyền]
-    J --> K[Thực hiện hành động trên hệ thống]
-    K --> L[Đối soát kết quả và bản sao]
-    L --> M[Phản hồi cá nhân qua kênh an toàn]
-    M --> N[Đóng hồ sơ và lưu evidence tối thiểu]
-    N --> O[Đo lường và cải tiến]
+    E -- Yes --> G[Look up ROPA, inventory, and lineage]
+    G --> H[Route to owners, systems, and vendors]
+    H --> I[Assess conditions, exceptions, and deadlines]
+    I --> J[Approve per authority]
+    J --> K[Execute actions on systems]
+    K --> L[Reconcile results and copies]
+    L --> M[Respond to individual via secure channel]
+    M --> N[Close case and store minimal evidence]
+    N --> O[Measure and improve]
 ~~~
 
-Workflow phải cho phép **tách yêu cầu thành nhiều phần**. Một yêu cầu truy cập có thể được đáp ứng hoàn toàn; một yêu cầu xóa có thể được đáp ứng ở dữ liệu không còn căn cứ lưu nhưng một số bản ghi phải được giữ theo điều kiện đã xác định. Không nên ép toàn bộ yêu cầu vào trạng thái “đã xong” nếu còn phần đang xử lý.
+The workflow must allow **splitting a request into multiple parts**. An access request may be fulfilled completely; a deletion request may be fulfilled for data without a retention basis while certain records must be kept under identified conditions. Do not force the entire request into a "done" state while parts remain in progress.
 
-### 3.1. Trạng thái đề xuất
+### 3.1. Recommended Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| RECEIVED | Đã tiếp nhận, có request ID |
-| TRIAGED | Đã phân loại quyền/phạm vi, có owner và deadline rule |
-| IDENTITY_PENDING | Cần xác minh danh tính hoặc thẩm quyền |
-| IN_PROGRESS | Đang tìm dữ liệu hoặc thực hiện hành động |
-| THIRD_PARTY_PENDING | Chờ bên xử lý/nhận phản hồi |
-| EXCEPTION_REVIEW | Có ngoại lệ hoặc xung đột cần quyết định |
-| PARTIALLY_COMPLETED | Một phần đã xong, phần khác còn mở hoặc bị giới hạn |
-| RESPONDED | Đã gửi phản hồi phù hợp |
-| CLOSED | Đã đối soát, hoàn tất và không còn task mở |
-| REOPENED | Có thông tin mới hoặc khiếu nại cần xử lý lại |
+| RECEIVED | Received, assigned a request ID |
+| TRIAGED | Right/scope classified, assigned owner and deadline rule |
+| IDENTITY_PENDING | Identity or authority verification needed |
+| IN_PROGRESS | Locating data or executing actions |
+| THIRD_PARTY_PENDING | Waiting for processor/recipient response |
+| EXCEPTION_REVIEW | Exception or conflict requires a decision |
+| PARTIALLY_COMPLETED | One part is finished; other parts remain open or restricted |
+| RESPONDED | Appropriate response sent |
+| CLOSED | Reconciled, completed, with no open tasks remaining |
+| REOPENED | New information or complaint requires re-handling |
 
-Một yêu cầu có thể có task con cho nhiều kho dữ liệu và bên nhận. Trạng thái tổng không được che việc một task đang trễ hoặc chưa có bằng chứng.
+A request may have subtasks across multiple data stores and recipients. The overall status must not hide a subtask that is overdue or lacks evidence.
 
-## 4. Bước 1 — Tiếp nhận và ghi nhận yêu cầu
+## 4. Step 1 — Intake and Request Logging
 
-Tùy mô hình, tổ chức có thể nhận yêu cầu qua trang quyền riêng tư, ứng dụng, email công bố, tổng đài, văn bản hoặc người đại diện. Kênh cần dễ tìm, hướng dẫn rõ và không buộc cá nhân cung cấp dữ liệu nhiều hơn mức cần để thực hiện quyền.
+Depending on the model, an organization may receive requests via a privacy portal, app, published email, call center, mail, or representative. Channels must be easy to find, clearly guided, and not force individuals to provide more data than necessary to exercise their rights.
 
-Nếu nhận qua kênh không chính thức, nhân viên cần biết cách chuyển vào workflow mà không để nội dung nhạy cảm lan truyền qua nhiều hộp thư.
+If received through an informal channel, staff must know how to route it into the workflow without letting sensitive contents spread across multiple inboxes.
 
-### 4.1. Metadata tối thiểu
+### 4.1. Minimal Metadata
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| request_id | Mã ngẫu nhiên để tra cứu |
-| received_at | Thời điểm nhận có timezone |
-| channel | Kênh gửi yêu cầu |
-| request_type | Nhóm quyền được yêu cầu |
-| subject_reference | Tham chiếu chủ thể trong hệ thống phù hợp |
-| scope_description | Phạm vi dữ liệu/dịch vụ được yêu cầu |
-| requester_relationship | Chính chủ, đại diện hoặc quan hệ cần xác minh |
-| jurisdiction/policy_ref | Quy tắc xác định điều kiện và thời hạn |
-| assigned_owner | Đầu mối chịu trách nhiệm |
-| status | Trạng thái workflow |
+| request_id | Random identifier for tracking |
+| received_at | Timestamp of receipt with timezone |
+| channel | Channel used to submit the request |
+| request_type | Category of right requested |
+| subject_reference | Subject reference in the appropriate system |
+| scope_description | Scope of data/services requested |
+| requester_relationship | Data subject, representative, or relationship needing verification |
+| jurisdiction/policy_ref | Rule determining conditions and deadlines |
+| assigned_owner | Accountable point of contact |
+| status | Workflow status |
 
-Không cần lưu nguyên văn mọi giấy tờ nhận dạng hoặc toàn bộ email nếu chỉ cần kết quả xác minh và evidence reference. Nội dung hồ sơ cần được phân quyền và có thời hạn lưu riêng.
+There is no need to store full copies of every identity document or entire email threads if only the verification result and an evidence reference are needed. Case contents must have access controls and a separate retention period.
 
-### 4.2. Không biến yêu cầu thành form khó tiếp cận
+### 4.2. Do Not Turn Requests into Hard-to-Use Forms
 
-Form có thể giúp thu đủ thông tin, nhưng không nên bắt cá nhân biết thuật ngữ pháp lý hoặc tên hệ thống nội bộ. Dùng ngôn ngữ dễ hiểu như “Bạn muốn biết dữ liệu nào chúng tôi đang xử lý?” hoặc “Bạn muốn sửa thông tin nào?”. Nhân viên/workflow hỗ trợ phân loại.
+Forms can help gather necessary details, but should not force individuals to know legal terms or internal system names. Use plain language such as "What data would you like to know we are processing?" or "What information would you like to correct?". Staff/workflows handle classification.
 
-Không nên từ chối chỉ vì cá nhân gọi sai tên quyền nếu nội dung thể hiện rõ ý định. Workflow cần cho phép phân loại lại và ghi lý do.
+Do not reject a request solely because the individual used the wrong legal name for a right if their intent is clear. The workflow should allow reclassification with a recorded reason.
 
-## 5. Bước 2 — Xác minh danh tính và thẩm quyền
+## 5. Step 2 — Verify Identity and Authority
 
-Xác minh giúp bảo đảm dữ liệu được cung cấp, chỉnh sửa hoặc xóa cho đúng người. Nhưng **xác minh quá mức cũng tạo thêm rủi ro**, vì tổ chức có thể thu bản sao giấy tờ hoặc dữ liệu nhạy cảm không cần thiết.
+Verification ensures data is provided, corrected, or deleted for the right person. Yet **excessive verification also creates risk**, because the organization may collect copies of IDs or unnecessary sensitive data.
 
-Nguyên tắc thực hành:
+Practical principles:
 
-- Dùng phương thức xác thực hiện có và đáng tin cậy khi phù hợp, như phiên tài khoản đã xác thực.
-- Đánh giá mức kiểm theo loại dữ liệu, hành động và hậu quả nếu xử lý nhầm.
-- Chỉ yêu cầu thêm thông tin khi thực sự cần.
-- Nêu rõ lý do, cách gửi và cách bảo vệ thông tin bổ sung.
-- Không yêu cầu password, OTP hoặc secret; nhân viên không được hỏi các thông tin đó.
-- Lưu kết quả/phương pháp xác minh ở mức cần thiết thay vì sao chép quá nhiều giấy tờ.
+- Use existing reliable authentication methods when appropriate, such as an authenticated account session.
+- Calibrate verification level to data type, action, and consequence of misdirected action.
+- Request additional information only when truly necessary.
+- Clearly state the reason, submission method, and how supplemental information is protected.
+- Never ask for passwords, OTPs, or secrets; staff must never request them.
+- Store verification outcomes/methods at the necessary level rather than copying excessive identity documents.
 
-### 5.1. Người đại diện và người giám hộ
+### 5.1. Representatives and Guardians
 
-Với yêu cầu qua đại diện, cần xác minh **danh tính người gửi và thẩm quyền đại diện** theo luật/policy áp dụng. Với dữ liệu trẻ em, xem xét độ tuổi, quyền của trẻ, lợi ích tốt nhất, loại thông tin và quy định liên quan. Không giả định chỉ cần biết quan hệ cha/mẹ là được truy cập mọi nội dung riêng tư của trẻ.
+For requests submitted via a representative, verify both **the submitter's identity and their authority to act** per applicable law/policy. For children's data, consider age, the child's rights, best interests, type of information, and relevant regulations. Do not assume that merely knowing a parent/guardian relationship grants access to all private content of a child.
 
-Nếu có tranh chấp, nguy cơ gây hại hoặc thẩm quyền chưa rõ, chuyển review chuyên trách thay vì tiết lộ ngay.
+If there is a dispute, risk of harm, or unclear authority, escalate to specialized review rather than disclosing immediately.
 
-### 5.2. Khi xác minh chưa đủ
+### 5.2. When Verification Is Insufficient
 
-IDENTITY_PENDING không đồng nghĩa từ chối. Workflow cần ghi thông tin còn thiếu, gửi hướng dẫn an toàn, theo dõi thời gian và xử lý tiếp theo quy tắc áp dụng. Nếu hết điều kiện hoặc có thể từ chối một phần, người có thẩm quyền cần quyết định và giải thích phù hợp.
+`IDENTITY_PENDING` does not mean rejection. The workflow should record missing information, send secure instructions, track elapsed time, and continue per applicable rules. If requirements expire or a partial refusal applies, an authorized person must decide and explain appropriately.
 
-## 6. Bước 3 — Phân loại quyền và xác định phạm vi
+## 6. Step 3 — Classify Rights and Define Scope
 
-Một yêu cầu có thể bao gồm nhiều quyền. Ví dụ “cho tôi biết dữ liệu đang có, sửa ngày sinh và xóa tài khoản quảng cáo” nên được tách thành yêu cầu truy cập, chỉnh sửa và xóa/ngừng một mục đích riêng. Mỗi phần có thể có điều kiện, owner và kết quả khác nhau.
+A single request may involve multiple rights. For example, "tell me what data you have, fix my date of birth, and delete my advertising profile" should be split into access, rectification, and deletion/cessation of a specific purpose. Each part may have different conditions, owners, and outcomes.
 
-Xác định rõ:
+Clarify:
 
-- Tất cả dữ liệu hay chỉ một dịch vụ/tài khoản?
-- Dữ liệu do cá nhân cung cấp, được quan sát, suy ra hay do bên thứ ba cung cấp?
-- Báo cáo, metadata, log, file, bản sao, dữ liệu đã chia sẻ hoặc kết quả AI có trong phạm vi?
-- Có dữ liệu người khác xen trong cùng tài liệu/cuộc hội thoại?
-- Có trường hợp được loại trừ hoặc giới hạn theo quy định không?
+- All data or only a specific service/account?
+- Data provided by the individual, observed, inferred, or supplied by third parties?
+- Are reports, metadata, logs, files, copies, shared data, or AI outputs in scope?
+- Is third-party data mixed into the same document or conversation?
+- Do statutory exclusions or limitations apply?
 
-Không trả lời vượt phạm vi rồi tiết lộ dữ liệu người khác. Ví dụ email hỗ trợ có thông tin của người thứ ba; bản sao cần được rà soát và biên tập phù hợp.
+Do not over-respond and disclose someone else's data. For instance, support emails containing third-party details must be reviewed and appropriately redacted.
 
-Một cá nhân có thể yêu cầu dừng quảng cáo nhưng vẫn muốn duy trì tài khoản dịch vụ. Rút lại một lựa chọn không tự động nghĩa là phải xóa mọi dữ liệu có căn cứ xử lý khác. Workflow nên liên kết purpose ID để dừng đúng hoạt động.
+An individual may ask to stop advertising while keeping their service account. Withdrawing one choice does not automatically mean deleting all data supported by other processing grounds. Workflows should link purpose IDs to stop only the relevant activity.
 
-## 7. Bước 4 — Dùng ROPA và data inventory để định tuyến
+## 7. Step 4 — Use ROPA and Data Inventory for Routing
 
-Nếu không biết dữ liệu nằm ở đâu, tổ chức dễ chỉ xử lý hệ thống chính và bỏ sót bản sao.
+Without knowing where data resides, organizations easily act only on the primary system and miss copies.
 
-Mỗi processing activity trong ROPA nên liên kết với:
+Each processing activity in ROPA should link to:
 
-- Nhóm chủ thể và trường dữ liệu.
-- Nguồn thu thập, API, service, database và nơi lưu.
-- Search index, cache, warehouse, analytics, log và backup.
-- Bên nhận, processor, sub-processor và đối tác.
-- Data owner, system owner, privacy owner và đầu mối liên hệ.
-- Retention policy, phương pháp xóa và ngoại lệ.
-- Data lineage và workflow quyền hiện có.
+- Data subject groups and data fields.
+- Collection sources, APIs, services, databases, and storage locations.
+- Search indexes, caches, warehouses, analytics, logs, and backups.
+- Recipients, processors, sub-processors, and partners.
+- Data owner, system owner, privacy owner, and points of contact.
+- Retention policies, deletion methods, and exceptions.
+- Data lineage and existing rights workflows.
 
-### 7.1. Ví dụ ma trận định tuyến
+### 7.1. Example Routing Matrix
 
-| Nơi lưu/nhận | Dữ liệu có thể có | Owner/task |
+| Storage/recipient | Data that may exist | Owner/task |
 | --- | --- | --- |
-| Customer database | Hồ sơ tài khoản và liên hệ | Account platform |
-| Support ticket | Nội dung yêu cầu và file đính kèm | Support system owner |
-| Search index | Bản sao phục vụ tìm kiếm | Search platform |
-| Analytics warehouse | Sự kiện và trường phân tích | Data platform |
-| Log/APM | Metadata request, có thể có payload | SRE/observability |
-| Email service | Địa chỉ nhận và trạng thái gửi | Messaging owner/vendor |
-| Cloud storage | File upload và export | Storage owner |
-| Nhà cung cấp | Dữ liệu xử lý thay mặt hoặc nhận theo mục đích riêng | Vendor owner |
+| Customer database | Account profile and contact details | Account platform |
+| Support tickets | Request content and attachments | Support system owner |
+| Search index | Copies serving search | Search platform |
+| Analytics warehouse | Events and analytical fields | Data platform |
+| Logs/APM | Request metadata, possibly payloads | SRE/observability |
+| Email service | Recipient addresses and delivery status | Messaging owner/vendor |
+| Cloud storage | Uploaded files and exports | Storage owner |
+| Vendors | Data processed on behalf or received for own purposes | Vendor owner |
 
-Đây chỉ là ví dụ. Lấy hệ thống thực tế từ inventory/ROPA và lineage hiện hành. Nguồn chưa xác minh phải tạo task UNKNOWN/NOT_VERIFIED, không giả định nguồn đó không tồn tại.
+This is an example only. Pull actual systems from current inventory/ROPA and lineage. Unverified sources must generate an `UNKNOWN/NOT_VERIFIED` task rather than assuming the source does not exist.
 
-### 7.2. Tự động hóa định tuyến
+### 7.2. Routing Automation
 
-Workflow engine có thể tạo task cho owner theo loại dữ liệu hoặc processing activity. Nhưng quyết định về quyền, căn cứ, xung đột, ngoại lệ hoặc từ chối cần người có thẩm quyền khi chính sách yêu cầu. Tự động hóa giúp không quên bước, không thay đánh giá chuyên môn.
+A workflow engine can create tasks for owners by data type or processing activity. However, decisions regarding rights, bases, conflicts, exceptions, or refusals require an authorized human when policy requires. Automation prevents missed steps; it does not replace expert judgment.
 
-## 8. Bước 5 — Xác định thời hạn và theo dõi SLA
+## 8. Step 5 — Determine Deadlines and Track SLAs
 
-Thời hạn xử lý quyền dữ liệu phụ thuộc luật, vai trò, loại yêu cầu, thông tin bổ sung và hoàn cảnh. Không lấy một con số phổ biến áp dụng cho mọi trường hợp.
+Deadlines for data rights depend on law, role, request type, supplemental information, and circumstances. Do not apply one common number across every case.
 
-Một deadline rule nên xác định:
+A deadline rule should specify:
 
-- Quy định/chính sách và phiên bản áp dụng.
-- Mốc bắt đầu tính và múi giờ.
-- Cách tính ngày làm việc/ngày lịch nếu có.
-- Trường hợp gia hạn, tạm dừng hoặc cần thông tin bổ sung.
-- Thời điểm cần thông báo cá nhân nếu có thay đổi.
-- Người được quyền phê duyệt gia hạn hoặc từ chối.
+- Applicable regulation/policy and version.
+- Start trigger and timezone.
+- How business days/calendar days are counted, if applicable.
+- Cases of extension, suspension ("clock stop"), or requests for additional information.
+- When the individual must be notified of changes.
+- Who is authorized to approve extensions or refusals.
 
-Mẫu metadata giả lập:
+Illustrative metadata sample:
 
 ~~~yaml
 deadline_rule_id: DSR-RULE-EXAMPLE-03
@@ -205,143 +205,143 @@ extension_allowed: requires-authorized-review
 notice_required_for_change: true
 ~~~
 
-Đây là schema minh họa, không đưa ra thời hạn pháp lý cụ thể.
+This is an illustrative schema and does not prescribe specific legal deadlines.
 
-Một yêu cầu có nhiều owner có thể bị chậm ở vendor hoặc hệ thống cũ. Cần deadline tổng theo quy tắc, due date nội bộ cho task, ngưỡng escalation trước hạn và audit trail cho thay đổi due date. Không để việc chờ vendor tự động làm mất mốc tổng.
+A request spanning multiple owners can stall at a vendor or legacy system. Track an overall statutory/policy deadline, internal task due dates, pre-deadline escalation thresholds, and an audit trail for due-date changes. Do not let waiting on a vendor silently breach the overall deadline.
 
-## 9. Bước 6 — Quyết định ngoại lệ, giới hạn và từ chối
+## 9. Step 6 — Decide Exceptions, Restrictions, and Refusals
 
-Không phải mọi yêu cầu đều được đáp ứng nguyên trạng. Có thể cần bảo vệ quyền người khác, giữ dữ liệu theo nghĩa vụ hoặc áp dụng ngoại lệ được quy định. Ngoại lệ phải có căn cứ, không được dùng tùy tiện để né workflow.
+Not every request can be fulfilled as submitted. It may be necessary to protect others' rights, retain data under an obligation, or apply a prescribed exception. Exceptions must be justified and must not be used arbitrarily to bypass the workflow.
 
-### 9.1. Hồ sơ ngoại lệ
+### 9.1. Exception Record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| exception_id | Mã ngoại lệ |
-| request_id | Yêu cầu liên quan |
-| requested_action | Hành động cá nhân yêu cầu |
-| scope_limited | Phần dữ liệu/hành động bị giới hạn |
-| policy_or_legal_reference | Quy tắc/điều kiện làm cơ sở |
-| reasoning_summary | Lý do và căn cứ |
-| approver_role | Vai trò có thẩm quyền |
-| reviewed_at | Thời điểm review |
-| reassessment_trigger | Ngày hoặc sự kiện đánh giá lại |
-| notice_plan | Nội dung phản hồi cho cá nhân |
+| exception_id | Exception identifier |
+| request_id | Related request |
+| requested_action | Action requested by the individual |
+| scope_limited | Portion of data/action restricted |
+| policy_or_legal_reference | Rule/condition serving as basis |
+| reasoning_summary | Rationale and basis |
+| approver_role | Authorized role |
+| reviewed_at | Review timestamp |
+| reassessment_trigger | Date or event for re-evaluation |
+| notice_plan | Response content for the individual |
 
-### 9.2. Ví dụ yêu cầu xóa một phần
+### 9.2. Example Partial Deletion Request
 
-Một cá nhân yêu cầu xóa toàn bộ dữ liệu:
+An individual requests deletion of all data:
 
-- Dữ liệu marketing không còn mục đích và không có lý do giữ phù hợp: chuyển sang xóa.
-- Một số hồ sơ giao dịch cần giữ theo điều kiện đã xác minh: hạn chế sử dụng, áp dụng thời hạn.
-- Ticket chứa dữ liệu của người thứ ba: xem cách tách/biên tập thay vì cung cấp hoặc xóa mù quáng.
-- Backup theo chu kỳ còn tồn tại: kiểm soát restore, access và thời điểm hết vòng đời.
+- Marketing data with no remaining purpose or valid retention basis: move to deletion.
+- Certain transaction records required to be kept under verified conditions: restrict use and apply a retention period.
+- Tickets containing third-party data: evaluate separation/redaction instead of blind disclosure or deletion.
+- Periodic backups still existing: control restores, access, and end-of-lifecycle timing.
 
-Kết quả có thể là PARTIALLY_COMPLETED cho đến khi task còn lại được xử lý. Phản hồi cần giải thích phần đã xóa, phần được giữ/giới hạn và lý do ở mức phù hợp.
+The result may be `PARTIALLY_COMPLETED` until remaining tasks are handled. The response should explain what was deleted, what is retained/restricted, and the reason at an appropriate level.
 
-### 9.3. Từ chối một phần
+### 9.3. Partial Refusal
 
-Nếu không thể đáp ứng một phần, ghi căn cứ, evidence, người có thẩm quyền, phần bị ảnh hưởng và cách cá nhân có thể yêu cầu review/khiếu nại theo chính sách áp dụng. Tránh câu trả lời chung “không thể xử lý” cho mọi trường hợp.
+If a portion cannot be fulfilled, record the basis, evidence, authorized decision-maker, affected portion, and how the individual can request a review or lodge a complaint per applicable policy. Avoid a generic "cannot process" reply for all cases.
 
-## 10. Bước 7 — Thực hiện hành động trên hệ thống
+## 10. Step 7 — Execute Actions on Systems
 
-Mỗi task cần xác định rõ đối tượng, thao tác, phạm vi, owner, trạng thái trước/sau và bằng chứng.
+Each task must clearly identify the target, operation, scope, owner, before/after state, and evidence.
 
-### 10.1. Truy cập và cung cấp bản sao
+### 10.1. Access and Providing a Copy
 
-- Tập hợp dữ liệu từ các nguồn trong phạm vi.
-- Lọc theo chủ thể và mục đích; kiểm dữ liệu người khác.
-- Chuẩn hóa định dạng dễ đọc, giải thích mã/field khi cần.
-- Kiểm tra file, loại metadata thừa và nội dung không liên quan.
-- Chuyển qua kênh an toàn và xác minh đúng người nhận.
+- Gather data from in-scope sources.
+- Filter by subject and purpose; check for third-party data.
+- Standardize into a readable format, explaining codes/fields when needed.
+- Inspect files, strip unnecessary metadata and unrelated content.
+- Deliver via a secure channel and verify the right recipient.
 
-### 10.2. Chỉnh sửa
+### 10.2. Rectification
 
-- Xác minh trường cần sửa và nguồn có thẩm quyền.
-- Cập nhật hệ thống chính, tránh sửa một bản sao thủ công không đồng bộ.
-- Xem hệ thống phụ, index, cache và bên nhận cần thông báo cập nhật.
-- Giữ lịch sử thay đổi phù hợp, không làm lộ dữ liệu cũ không cần thiết.
-- Xác minh sau cập nhật bằng test được cấp phép.
+- Verify fields to correct and the authoritative source.
+- Update the primary system; avoid editing one copy manually out of sync.
+- Check secondary systems, indexes, caches, and recipients needing update notices.
+- Keep an appropriate change history without unnecessarily exposing old data.
+- Verify post-update via authorized tests.
 
-### 10.3. Xóa
+### 10.3. Deletion
 
-Workflow xóa cần xem xét database, search index, cache, event store, warehouse, file storage, queue, vendor, export và backup theo lineage.
+Deletion workflows must consider databases, search indexes, caches, event stores, warehouses, file storage, queues, vendors, exports, and backups following lineage.
 
-**Không dùng HTTP 200 hoặc thông báo UI “đã xóa” làm bằng chứng toàn bộ dữ liệu đã bị xóa.** Mỗi nơi cần phương pháp và kết quả phù hợp. Khi backup hoặc nghĩa vụ giữ có ngoại lệ, ghi điều kiện, giới hạn truy cập, retention và xử lý sau restore.
+**Do not use HTTP 200 or a UI "deleted" message as proof that all data has been deleted.** Each location needs an appropriate method and outcome. Where backups or retention obligations have exceptions, record conditions, access restrictions, retention, and post-restore handling.
 
-### 10.4. Hạn chế hoặc phản đối
+### 10.4. Restriction or Objection
 
-Hành động hạn chế cần tác động tới pipeline đang dùng dữ liệu: API, recommendation, profiling, campaign, export, background job và vendor. Một trường trạng thái trên UI không đủ nếu job vẫn tiếp tục xử lý.
+Restriction actions must reach pipelines using the data: APIs, recommendations, profiling, campaigns, exports, background jobs, and vendors. A status field in the UI is insufficient if jobs continue processing.
 
-### 10.5. Rút lại lựa chọn
+### 10.5. Withdrawing a Choice
 
-Khi lựa chọn được rút lại, cập nhật trạng thái tin cậy tại nguồn và kiểm mọi consumer. Queue offline, retry, SDK và vendor không được tiếp tục mục đích đã dừng ngoài phạm vi được phép. Dữ liệu đã thu trước đó được quản lý theo căn cứ và chính sách áp dụng; không tự động xóa tất cả nếu có mục đích khác hợp lệ.
+When a choice is withdrawn, update the authoritative state at the source and check all consumers. Offline queues, retries, SDKs, and vendors must not continue the stopped purpose outside permitted scope. Previously collected data is managed per applicable bases and policies; do not automatically delete everything if another valid purpose exists.
 
-## 11. Bước 8 — Phối hợp nhà cung cấp và bên nhận
+## 11. Step 8 — Coordinate Vendors and Recipients
 
-Yêu cầu có thể liên quan processor, sub-processor hoặc bên nhận độc lập. Khả năng tìm và xử lý dữ liệu phụ thuộc hợp đồng, vai trò và năng lực từng bên.
+Requests may involve processors, sub-processors, or independent recipients. The ability to locate and act on data depends on contracts, roles, and each party's capabilities.
 
-Quy trình phối hợp:
+Coordination process:
 
-1. Xác định bên nhận từ ROPA, vendor inventory và lineage.
-2. Tạo task có request ID, tham chiếu tối thiểu, loại quyền và hành động cần phối hợp.
-3. Gửi qua contact point và kênh bảo mật đã xác minh.
-4. Theo dõi tiếp nhận, trạng thái và thời hạn nội bộ.
-5. Đánh giá phản hồi/bằng chứng, không chỉ chấp nhận lời xác nhận chung khi cần kiểm sâu hơn.
-6. Đối soát dữ liệu đã trả về, sửa, hạn chế hoặc xóa.
-7. Đóng task và lưu evidence reference trong workflow chính.
+1. Identify recipients from ROPA, vendor inventory, and lineage.
+2. Create a task with request ID, minimal reference, right type, and required coordination action.
+3. Send via verified contact point and secure channel.
+4. Track acknowledgment, status, and internal due dates.
+5. Evaluate responses/evidence; do not accept generic confirmations when deeper verification is needed.
+6. Reconcile data returned, corrected, restricted, or deleted.
+7. Close task and store evidence reference in the main workflow.
 
-Nếu một bên xử lý theo chỉ dẫn, trách nhiệm hỗ trợ quyền cần được quy định trong thỏa thuận. Nếu bên nhận tự quyết mục đích riêng, phải đánh giá vai trò và trách nhiệm theo hoạt động đó. Vendor không phản hồi phải có escalation, đánh giá rủi ro và phương án theo luật/hợp đồng; không đóng request chỉ vì đã gửi email.
+If a party processes on instructions, assistance duties for rights must be specified in the agreement. If a recipient determines its own purposes, evaluate roles and responsibilities for that activity. Unresponsive vendors require escalation, risk assessment, and legal/contractual remedies; do not close a request merely because an email was sent.
 
-## 12. Bước 9 — Phản hồi cá nhân và đóng yêu cầu
+## 12. Step 9 — Respond to the Individual and Close the Request
 
-Một phản hồi tốt thường nêu:
+A good response typically includes:
 
-- Mã yêu cầu hoặc cách tham chiếu để trao đổi.
-- Loại quyền đã xử lý và phạm vi.
-- Kết quả đã thực hiện.
-- Phần không thể đáp ứng hoặc được giới hạn cùng lý do phù hợp.
-- Trạng thái phần còn đang xử lý nếu cần phản hồi theo giai đoạn.
-- Cách liên hệ, review hoặc khiếu nại theo quy định áp dụng.
-- Cách nhận kết quả an toàn nếu có bản sao dữ liệu.
+- Request ID or reference for follow-up communication.
+- Type of right processed and scope.
+- Actions taken and outcomes.
+- Any part that could not be fulfilled or was restricted, with an appropriate explanation.
+- Status of parts still in progress if phased responses are needed.
+- How to contact, request review, or lodge a complaint under applicable regulations.
+- How to retrieve results securely if a data copy is provided.
 
-Không đưa vào phản hồi nội dung kỹ thuật nhạy cảm, dữ liệu người khác hoặc chi tiết có thể làm lộ biện pháp an ninh.
+Do not include sensitive technical details, other people's data, or details that could expose security controls in the response.
 
-Trước khi đóng, kiểm tra các task con, trạng thái vendor, ngoại lệ/phê duyệt, phản hồi đúng người và kênh, evidence có retention/access phù hợp và không còn task mở bị ẩn dưới trạng thái tổng.
+Before closing, verify subtasks, vendor statuses, exceptions/approvals, response to the right person and channel, appropriate retention/access on evidence, and that no open tasks are hidden beneath an overall status.
 
-## 13. Ví dụ workflow: yêu cầu xóa tài khoản LearnBridge
+## 13. Workflow Example: LearnBridge Account Deletion Request
 
-Đây là tình huống giả lập để minh họa định tuyến, không phải kết luận pháp lý cho một quốc gia cụ thể.
+This is an illustrative scenario to demonstrate routing, not a legal conclusion for a specific country.
 
-| Task | Owner | Hành động | Evidence |
+| Task | Owner | Action | Evidence |
 | --- | --- | --- | --- |
-| Xác minh người yêu cầu | Identity/support | Xác minh qua tài khoản/kênh phù hợp | Verification result ref |
-| Xác định phạm vi | Privacy operations | Tách tài khoản, học tập, marketing và support | ROPA/inventory refs |
-| Marketing | Marketing platform | Dừng mục đích và xử lý theo quyết định | Deletion result |
-| Hồ sơ học tập | Learning platform | Xóa hoặc áp dụng ngoại lệ đã duyệt | Job result/reconciliation |
-| Ticket hỗ trợ | Support platform | Kiểm dữ liệu người khác và điều kiện giữ | Ticket action ref |
-| Search/warehouse | Data platform | Xóa/cập nhật index và bản sao | Verification ref |
-| Email provider | Vendor owner | Gửi task theo vai trò/thỏa thuận | Vendor response ref |
-| Backup | Infrastructure | Áp dụng retention, kiểm soát restore | Backup policy/test ref |
-| Phản hồi | Privacy operations | Gửi kết quả/giới hạn | Response record ref |
+| Verify requester | Identity/support | Verify via appropriate account/channel | Verification result ref |
+| Determine scope | Privacy operations | Separate account, learning, marketing, and support | ROPA/inventory refs |
+| Marketing | Marketing platform | Stop purpose and handle per decision | Deletion result |
+| Learning profile | Learning platform | Delete or apply approved exception | Job result/reconciliation |
+| Support tickets | Support platform | Check third-party data and retention conditions | Ticket action ref |
+| Search/warehouse | Data platform | Delete/update index and copies | Verification ref |
+| Email provider | Vendor owner | Send task per role/agreement | Vendor response ref |
+| Backup | Infrastructure | Apply retention, control restore | Backup policy/test ref |
+| Response | Privacy operations | Send results/limitations | Response record ref |
 
-Timeline minh họa:
+Illustrative timeline:
 
-| Mốc giả lập | Sự kiện | Trạng thái |
+| Illustrative milestone | Event | Status |
 | --- | --- | --- |
-| 01/12 09:00 | Nhận yêu cầu qua cổng tài khoản | RECEIVED |
-| 01/12 09:04 | Xác minh hoàn tất | TRIAGED |
-| 01/12 09:20 | Inventory xác định hệ thống liên quan | IN_PROGRESS |
-| 01/12 11:10 | Task marketing và support hoàn tất | PARTIALLY_COMPLETED |
-| 02/12 10:00 | Data platform xác minh index/warehouse | IN_PROGRESS |
-| 02/12 15:00 | Vendor xác nhận tiếp nhận | THIRD_PARTY_PENDING |
-| Sau đó | Đối soát, quyết định ngoại lệ/backup và phản hồi | Tùy kết quả |
+| 12/01 09:00 | Request received via account portal | RECEIVED |
+| 12/01 09:04 | Verification completed | TRIAGED |
+| 12/01 09:20 | Inventory identifies relevant systems | IN_PROGRESS |
+| 12/01 11:10 | Marketing and support tasks completed | PARTIALLY_COMPLETED |
+| 12/02 10:00 | Data platform verifies index/warehouse | IN_PROGRESS |
+| 12/02 15:00 | Vendor confirms receipt | THIRD_PARTY_PENDING |
+| Later | Reconciliation, exception/backup decisions, and response | Depends on outcome |
 
-Các mốc chỉ minh họa cách ghi. **Thời hạn thực tế phải lấy từ deadline rule được xác định cho yêu cầu**, không suy ra từ bảng.
+Milestones illustrate logging only. **Actual deadlines must come from the deadline rule defined for the request**, not inferred from the table.
 
-## 14. Dữ liệu workflow và audit trail
+## 14. Workflow Data and Audit Trail
 
-### 14.1. Hồ sơ mẫu
+### 14.1. Sample Case Record
 
 ~~~yaml
 request_id: DSR-EXAMPLE-00042
@@ -372,194 +372,194 @@ response:
 closed_at: null
 ~~~
 
-Đây là dữ liệu giả lập. Mẫu thể hiện một yêu cầu nhiều task. Không lưu password, OTP hoặc token trong hồ sơ.
+This is synthetic data. The sample represents a multi-task request. Do not store passwords, OTPs, or tokens in the case record.
 
-### 14.2. Audit trail cần giữ gì?
+### 14.2. What Should the Audit Trail Keep?
 
-Audit trail có thể ghi request ID, loại thao tác, actor/role, thời điểm, hệ thống và task, kết quả dạng trạng thái/mã outcome, evidence/decision reference, mốc deadline và lý do thay đổi trạng thái.
+The audit trail can record request ID, operation type, actor/role, timestamp, system and task, outcome as status/outcome code, evidence/decision reference, deadline milestone, and reason for status changes.
 
-Chỉ ghi nội dung cần chứng minh hoạt động. Không lưu mặc định bản sao dữ liệu cá nhân, token, giấy tờ định danh hoặc toàn bộ nội dung trao đổi trong audit log. Evidence nhạy cảm nếu thật sự cần nên nằm ở kho riêng với quyền và retention riêng.
+Record only what is needed to prove the activity. Do not store copies of personal data, identity documents, tokens, or entire correspondence threads in audit logs by default. Sensitive evidence, if truly needed, should sit in a separate repository with dedicated permissions and retention.
 
-## 15. Tự động hóa nhưng vẫn giữ trách nhiệm
+## 15. Automating While Preserving Accountability
 
-Workflow engine, ticketing hoặc API orchestration có thể:
+A workflow engine, ticketing system, or API orchestration can:
 
-- Tạo task theo hệ thống và processing activity từ inventory.
-- Gửi nhắc việc, escalation và cảnh báo task bị kẹt.
-- Kiểm trạng thái hoàn tất và thiếu evidence.
-- Gọi API xóa/sửa đã có kiểm soát.
-- Ghi sự kiện workflow và tổng hợp KPI.
+- Create tasks by system and processing activity from inventory.
+- Send reminders, escalations, and alerts for stalled tasks.
+- Check completion status and missing evidence.
+- Call controlled deletion/rectification APIs.
+- Log workflow events and aggregate KPIs.
 
-Các quyết định cần review con người gồm xác minh đại diện hoặc nghi ngờ giả mạo; xung đột với quyền người khác; ngoại lệ/từ chối một phần; rủi ro cao, dữ liệu nhạy cảm hoặc trẻ em; mâu thuẫn luật/hợp đồng/retention; và kết luận nguồn không còn dữ liệu khi evidence chưa đủ.
+Decisions requiring human review include representative verification or suspected spoofing; conflicts with others' rights; exceptions/partial refusals; high risk, sensitive data, or children's data; conflicts between law/contract/retention; and concluding a source has no data when evidence is insufficient.
 
-### 15.1. Quy tắc an toàn cho API thực hiện quyền
+### 15.1. Safety Rules for Rights-Execution APIs
 
-API xóa không nên chỉ nhận subject ID do client tự gửi rồi xóa tất cả. Cần:
+A deletion API should not simply accept a client-supplied subject ID and delete everything. It must:
 
-1. Xác thực principal và quyền thực hiện.
-2. Lấy subject reference từ ngữ cảnh tin cậy.
-3. Kiểm request ID, loại quyền và quyết định được phê duyệt.
-4. Xác định phạm vi hệ thống/trường, policy và ngoại lệ.
-5. Thực hiện thao tác có tính idempotent hoặc retry an toàn.
-6. Trả trạng thái và evidence reference, không trả payload nhạy cảm không cần.
-7. Đối soát downstream và bản sao.
+1. Authenticate the principal and execution permissions.
+2. Obtain the subject reference from a trusted context.
+3. Verify request ID, right type, and approved decision.
+4. Determine system/field scope, policies, and exceptions.
+5. Perform idempotent or safely retryable operations.
+6. Return status and evidence reference without returning unnecessary sensitive payloads.
+7. Reconcile downstream systems and copies.
 
-Job chạy lại không được tạo tác dụng phụ bất ngờ hoặc bỏ qua ngoại lệ đã duyệt. API cần xử lý trạng thái trung gian và lỗi một phần.
+Re-running a job must not cause unexpected side effects or bypass approved exceptions. APIs must handle intermediate states and partial failures.
 
-## 16. Đo lường hiệu quả workflow
+## 16. Measuring Workflow Effectiveness
 
-| Chỉ số | Cách hiểu | Giới hạn cần ghi |
+| Metric | Interpretation | Caveats to record |
 | --- | --- | --- |
-| Request volume by right | Số yêu cầu theo quyền và kênh | Khối lượng tăng có thể do khả năng tiếp cận tốt hơn. |
-| Time to triage | Thời gian từ nhận đến phân loại/owner | Phụ thuộc độ phức tạp và chất lượng intake. |
-| On-time response rate | Tỷ lệ phản hồi trong deadline rule | Cần thống nhất gia hạn/tạm dừng và quy tắc thị trường. |
-| First-pass completion | Hoàn tất không phải mở lại do thiếu nguồn | Không khuyến khích đóng sớm để tăng tỷ lệ. |
-| Partial fulfillment rate | Tỷ lệ đáp ứng một phần | Phân tích nguyên nhân, không coi mọi phần là lỗi. |
-| Vendor task completion | Task bên ngoài có xác nhận đúng điều kiện/thời gian | Email đã gửi không phải bằng chứng vendor đã làm. |
-| Reopen/complaint rate | Yêu cầu mở lại hoặc khiếu nại | Phản ánh phản hồi chưa rõ hoặc xử lý thiếu. |
-| Evidence completeness | Task có evidence đủ theo tiêu chí | Nhiều tài liệu không đồng nghĩa evidence tốt. |
-| Search coverage | Nguồn trong inventory có đường thực hiện quyền | Công khai nguồn chưa kiểm kê. |
+| Request volume by right | Volume by right and channel | Higher volume may reflect better accessibility. |
+| Time to triage | Time from receipt to classification/owner | Depends on complexity and intake quality. |
+| On-time response rate | Rate of responses within deadline rule | Must align on extensions/pauses and market rules. |
+| First-pass completion | Completed without reopening due to missed sources | Must not incentivize premature closure to boost rate. |
+| Partial fulfillment rate | Rate of partial fulfillments | Analyze root causes; do not treat every partial case as a failure. |
+| Vendor task completion | External tasks with confirmation matching conditions/timelines | A sent email is not proof the vendor executed it. |
+| Reopen/complaint rate | Reopened requests or complaints | Reflects unclear responses or incomplete execution. |
+| Evidence completeness | Tasks with evidence meeting criteria | Volume of documents does not equal good evidence. |
+| Search coverage | Sources in inventory with a rights execution path | Disclose uninventoried sources. |
 
-### 16.1. Đọc KPI đúng cách
+### 16.1. Interpreting KPIs Properly
 
-Trong một kỳ, tổ chức nhận 100 yêu cầu: 70 đã đóng, 20 chờ vendor, 10 chờ xác minh. Tỷ lệ đóng 70% không tự chứng minh hiệu quả tốt hay xấu. Cần xem vendor task đã được escalation chưa; yêu cầu xác minh có được hướng dẫn hợp lý không; 70 request đóng có evidence và phản hồi phù hợp không; có request nào mở lại vì bỏ sót backup hoặc index không.
+In one period, an organization receives 100 requests: 70 closed, 20 waiting on vendors, 10 pending verification. A 70% closure rate does not by itself prove good or bad performance. You must check whether vendor tasks were escalated; whether verification requests included reasonable guidance; whether the 70 closed requests have proper evidence and responses; and whether any were reopened due to missed backups or indexes.
 
-KPI phải thúc đẩy **hoàn tất chính xác và công bằng**, không khuyến khích từ chối hoặc đóng sớm.
+KPIs must drive **accurate and fair completion**, not encourage refusals or premature closures.
 
-## 17. Lỗi vận hành thường gặp
+## 17. Common Operational Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xử lý database chính | Bỏ sót index, log, vendor và backup | Định tuyến từ inventory/lineage |
-| Yêu cầu giấy tờ quá mức | Thu thêm dữ liệu nhạy cảm và cản trở quyền | Xác minh theo rủi ro, dùng phiên xác thực khi phù hợp |
-| Dùng một thời hạn cho mọi yêu cầu | Sai quy tắc theo quyền/thị trường | Deadline rule có nguồn, version và owner |
-| Gộp mọi yêu cầu vào một trạng thái | Che phần đã hoàn tất và task bị kẹt | Tách task theo quyền, hệ thống, bên nhận |
-| Gửi email vendor nhưng không theo dõi | Không biết yêu cầu đã thực hiện chưa | Owner, due date, escalation và evidence |
-| Xóa mọi dữ liệu ngay | Có thể bỏ qua nghĩa vụ giữ hoặc quyền người khác | Review ngoại lệ theo thẩm quyền |
-| Giữ tất cả vô thời hạn | Tăng rủi ro và trái minimization | Retention policy và review ngoại lệ |
-| Ghi PII đầy đủ vào audit log | Tạo kho dữ liệu nhạy cảm mới | Metadata tối thiểu và evidence reference |
-| Chỉ tin trạng thái UI | Backend/job/vendor có thể vẫn xử lý | Verify runtime ở consumer và nơi nhận |
-| Không có mở lại/khiếu nại | Không sửa được kết quả sai | Reopen state và escalation |
+| Acting only on primary DB | Misses indexes, logs, vendors, and backups | Route from inventory/lineage |
+| Demanding excessive ID documents | Collects extra sensitive data and obstructs rights | Risk-based verification; use authenticated sessions when suitable |
+| Using one deadline for all requests | Violates right/market rules | Deadline rules with source, version, and owner |
+| Collapsing all requests into one status | Hides completed parts and stalled tasks | Split tasks by right, system, and recipient |
+| Emailing vendor without tracking | Unknown if the request was executed | Owner, due date, escalation, and evidence |
+| Deleting everything immediately | May violate retention obligations or others' rights | Exception review by authorized role |
+| Keeping everything indefinitely | Increases risk and violates minimization | Retention policy and exception review |
+| Logging full PII in audit logs | Creates a new sensitive data store | Minimal metadata and evidence references |
+| Trusting only UI status | Backend/jobs/vendors may still process | Verify runtime at consumers and recipients |
+| No reopen/complaint path | Cannot correct wrong outcomes | Reopen state and escalation |
 
-## 18. Bài tập tình huống
+## 18. Case Exercises
 
-### Tình huống A — Xóa tài khoản nhưng có hồ sơ giao dịch cần giữ
+### Scenario A — Delete Account While Transaction Records Must Be Kept
 
-Người dùng yêu cầu xóa tài khoản và toàn bộ thông tin. Bộ phận phụ trách cho biết một số hồ sơ giao dịch phải lưu theo điều kiện áp dụng.
+A user requests deletion of their account and all information. The responsible department states certain transaction records must be retained under applicable conditions.
 
-**Gợi ý:** Tách dữ liệu theo mục đích/nguồn; xác minh điều kiện giữ với người có thẩm quyền; xóa hoặc ngừng mục đích không còn cần; hạn chế sử dụng và truy cập phần phải giữ; đặt điều kiện đánh giá lại; phản hồi phần đã xử lý và phần bị giới hạn.
+**Hint:** Separate data by purpose/source; verify retention conditions with an authorized person; delete or stop purposes no longer needed; restrict use and access for the retained portion; set reassessment conditions; respond explaining what was handled and what was restricted.
 
-### Tình huống B — Người đại diện yêu cầu hồ sơ của trẻ
+### Scenario B — Representative Requests a Child's Records
 
-Một người tự nhận là phụ huynh yêu cầu toàn bộ thông tin học tập và ghi chú riêng của trẻ.
+Someone claiming to be a parent requests all learning information and private notes of a child.
 
-**Gợi ý:** Không gửi ngay tới email họ cung cấp. Xác minh danh tính và thẩm quyền, cân nhắc quyền/lợi ích của trẻ, kiểm dữ liệu người khác và giới hạn nội dung. Chuyển review chuyên trách nếu có tranh chấp hoặc nguy cơ gây hại.
+**Hint:** Do not send immediately to the email they provided. Verify identity and authority, weigh the child's rights/interests, check for third-party data, and limit content. Escalate to specialized review if there is a dispute or risk of harm.
 
-### Tình huống C — Tài khoản xóa nhưng analytics vẫn nhận event
+### Scenario C — Account Deleted Yet Analytics Still Receives Events
 
-Workflow đánh dấu CLOSED nhưng SDK vẫn gửi sự kiện có subject reference.
+The workflow marks `CLOSED`, yet the SDK continues sending events with a subject reference.
 
-**Gợi ý:** Chưa thể coi là hoàn tất. Kiểm client, queue, backend, event bus, vendor và cache; xác minh ngừng xử lý theo mục đích liên quan và đối soát dữ liệu đã gửi.
+**Hint:** Cannot be considered complete. Check client, queues, backend, event bus, vendors, and caches; verify cessation of processing for the related purpose and reconcile data already sent.
 
-### Tình huống D — Vendor không phản hồi
+### Scenario D — Unresponsive Vendor
 
-Nhà cung cấp email chưa trả lời task xóa sau nhiều lần nhắc.
+An email provider has not answered a deletion task after multiple reminders.
 
-**Gợi ý:** Không đóng chỉ vì đã gửi email. Escalate theo owner/hợp đồng, xem nghĩa vụ và năng lực, đánh giá rủi ro, phản ánh trạng thái chưa hoàn tất và thông báo phù hợp.
+**Hint:** Do not close just because emails were sent. Escalate via owner/contract, review obligations and capabilities, assess risk, reflect incomplete status, and notify appropriately.
 
-### Tình huống E — Yêu cầu truy cập chứa dữ liệu người khác
+### Scenario E — Access Request Contains Third-Party Data
 
-Người dùng yêu cầu bản sao email hỗ trợ có thông tin của một khách hàng khác.
+A user requests copies of support emails that include information about another customer.
 
-**Gợi ý:** Rà phạm vi quyền và dữ liệu bên thứ ba; biên tập/loại nội dung cần bảo vệ theo quy tắc áp dụng hoặc giải thích phần giới hạn. Lưu evidence của phiên bản đã rà soát.
+**Hint:** Review right scope and third-party data; redact/exclude content needing protection per applicable rules or explain restrictions. Retain evidence of the reviewed version.
 
-### Tình huống F — Hết thời hạn nhưng task con vẫn mở
+### Scenario F — Deadline Passed While Subtask Remains Open
 
-Dashboard cho thấy phản hồi đúng hạn nhưng task ở search index chưa hoàn tất.
+The dashboard shows an on-time response, yet the search index task is unfinished.
 
-**Gợi ý:** Không dùng trạng thái phản hồi che việc thực thi chưa xong. Ghi riêng mốc phản hồi và hành động, kiểm tra nội dung phản hồi có minh bạch, escalation và theo dõi kết quả. KPI cần phản ánh cả phản hồi và hành động.
+**Hint:** Do not use the response status to mask unfinished execution. Track response milestones and action milestones separately, verify transparency of the response, escalate, and track outcomes. KPIs must reflect both response and action.
 
-## 19. Lộ trình triển khai workflow quyền dữ liệu
+## 19. Data Rights Workflow Implementation Roadmap
 
-| Giai đoạn | Công việc | Kết quả cần có |
+| Phase | Work | Required deliverables |
 | --- | --- | --- |
-| 1. Baseline | Kiểm kê quyền, đầu mối, kênh; xác định luật/policy theo hoạt động | Ma trận quyền, owner, deadline rule và gap list |
-| 2. Data mapping | Kết nối ROPA, catalog, lineage, vendor và retention | Danh sách nguồn, bản sao, người nhận và đường định tuyến |
-| 3. Minimum viable workflow | Intake, request ID, triage, xác minh, owner, status và escalation | Quy trình thống nhất có audit |
-| 4. System integration | Tích hợp API xóa/sửa, search, warehouse, vendor và backup | Hành động và đối soát |
-| 5. Security/privacy controls | Quyền truy cập, evidence, đại diện, ngoại lệ | Quy tắc kiểm soát và phê duyệt |
-| 6. Metrics and assurance | Dashboard, kiểm thử, diễn tập, audit mẫu | Chỉ số có định nghĩa và bằng chứng |
-| 7. Continuous improvement | Review thay đổi, khiếu nại, sự cố và finding | Workflow cập nhật theo sản phẩm/quy định |
+| 1. Baseline | Inventory rights, contacts, channels; map laws/policies per activity | Rights matrix, owners, deadline rules, and gap list |
+| 2. Data mapping | Connect ROPA, catalog, lineage, vendors, and retention | List of sources, copies, recipients, and routing paths |
+| 3. Minimum viable workflow | Intake, request ID, triage, verification, owners, status, and escalation | Unified audited process |
+| 4. System integration | Integrate delete/rectify APIs, search, warehouse, vendors, and backups | Actions and reconciliation |
+| 5. Security/privacy controls | Access permissions, evidence, representatives, exceptions | Control and approval rules |
+| 6. Metrics and assurance | Dashboards, testing, drills, sample audits | Defined metrics and evidence |
+| 7. Continuous improvement | Review changes, complaints, incidents, and findings | Workflow updated to product/regulations |
 
-### 19.1. Bắt đầu từ phạm vi đủ nhỏ
+### 19.1. Start Small Enough
 
-Có thể chọn một sản phẩm và một loại yêu cầu phổ biến để thí điểm. Phạm vi vẫn cần có đường xử lý ngoại lệ, vendor và nguồn dữ liệu phụ; không chọn một case dễ rồi tuyên bố toàn tổ chức đã có năng lực.
+You may select one product and one common request type to pilot. The scope must still include exception handling, vendors, and secondary data sources; do not pick an easy case and claim organization-wide capability.
 
-Sau thí điểm, đo task trễ, nguồn không tìm thấy và bước cần thao tác tay; kiểm trường hợp dữ liệu người khác hoặc đại diện; xác minh kết quả ở hệ thống/bản sao; thu phản hồi; điều chỉnh schema, owner, deadline rule và escalation trước khi mở rộng.
+After the pilot, measure overdue tasks, unlocated sources, and manual steps; test third-party data and representative cases; verify outcomes in systems/copies; gather feedback; and refine schemas, owners, deadline rules, and escalations before scaling.
 
-## 20. Ma trận nghiệm thu workflow
+## 20. Workflow Acceptance Matrix
 
-| ID | Tiêu chí | Bằng chứng mong đợi |
+| ID | Criterion | Expected evidence |
 | --- | --- | --- |
-| DSR-AC-01 | Yêu cầu qua kênh công bố được ghi nhận và cấp ID | Intake log đã giảm dữ liệu, test đa kênh |
-| DSR-AC-02 | Có phân loại quyền và deadline rule phù hợp | Triage record, rule reference |
-| DSR-AC-03 | Xác minh danh tính/thẩm quyền theo rủi ro | Verification outcome, test đại diện |
-| DSR-AC-04 | Định tuyến tới hệ thống/bên nhận trong data map | ROPA/inventory mapping, task coverage |
-| DSR-AC-05 | Ngoại lệ được review đúng thẩm quyền | Decision record, policy/legal reference |
-| DSR-AC-06 | Xóa/sửa/hạn chế được kiểm ở nguồn liên quan | Result, reconciliation, evidence ref |
-| DSR-AC-07 | Vendor task có owner, due date, escalation và kết quả | Vendor request/response, verification |
-| DSR-AC-08 | Phản hồi đúng người, kênh và phạm vi | Response record, channel verification |
-| DSR-AC-09 | Audit trail tối thiểu và được bảo vệ | Access review, retention, log sample |
-| DSR-AC-10 | Task chưa xong không bị che bởi trạng thái tổng | Workflow state test, dashboard reconciliation |
-| DSR-AC-11 | Có mở lại/complaint và review | Reopen test, escalation record |
-| DSR-AC-12 | Metrics có định nghĩa, phạm vi, mẫu số và nguồn | KPI specification, sample report |
+| DSR-AC-01 | Requests via published channels are logged and assigned an ID | Minimized intake log, multi-channel test |
+| DSR-AC-02 | Proper right classification and deadline rule applied | Triage record, rule reference |
+| DSR-AC-03 | Risk-based identity/authority verification | Verification outcome, representative test |
+| DSR-AC-04 | Routed to systems/recipients in the data map | ROPA/inventory mapping, task coverage |
+| DSR-AC-05 | Exceptions reviewed by proper authority | Decision record, policy/legal reference |
+| DSR-AC-06 | Deletion/rectification/restriction verified across relevant sources | Result, reconciliation, evidence ref |
+| DSR-AC-07 | Vendor tasks have owner, due date, escalation, and outcome | Vendor request/response, verification |
+| DSR-AC-08 | Response sent to right person, channel, and scope | Response record, channel verification |
+| DSR-AC-09 | Audit trail is minimal and protected | Access review, retention, log sample |
+| DSR-AC-10 | Unfinished tasks are not masked by overall status | Workflow state test, dashboard reconciliation |
+| DSR-AC-11 | Reopen/complaint and review mechanism exists | Reopen test, escalation record |
+| DSR-AC-12 | Metrics have definitions, scope, denominators, and sources | KPI specification, sample report |
 
-## 21. Checklist vận hành
+## 21. Operational Checklist
 
-**Khi nhận yêu cầu**
+**Upon Receiving a Request**
 
-- [ ] Kênh tiếp nhận và hướng dẫn dễ tìm, phù hợp cá nhân.
-- [ ] Có request ID, thời điểm nhận, loại quyền và owner.
-- [ ] Xác minh ở mức cần thiết và qua kênh an toàn.
-- [ ] Đã xem xét đại diện, trẻ em hoặc tình huống cần review đặc biệt.
-- [ ] Tách nhiều quyền/phạm vi trong cùng một yêu cầu.
-- [ ] Deadline rule có nguồn, phiên bản, mốc bắt đầu và người điều chỉnh.
+- [ ] Intake channel and instructions are easy to find and user-appropriate.
+- [ ] Request ID, receipt timestamp, right type, and owner assigned.
+- [ ] Verification conducted at necessary level via secure channel.
+- [ ] Representatives, children, or special-review cases considered.
+- [ ] Multiple rights/scopes split within the same request.
+- [ ] Deadline rule includes source, version, start trigger, and modifier authority.
 
-**Trong xử lý**
+**During Processing**
 
-- [ ] Tra cứu ROPA, inventory, lineage, vendor và bản sao.
-- [ ] Có task owner, due date, status và escalation.
-- [ ] Ngoại lệ/từ chối có căn cứ và người phê duyệt.
-- [ ] Xóa/sửa/hạn chế được kiểm ở hệ thống, queue, index, log và bên nhận trong phạm vi phù hợp.
-- [ ] Backup và dữ liệu phải giữ có kiểm soát retention, restore và quyền.
-- [ ] Evidence giảm thiểu dữ liệu và được lưu ở kho phù hợp.
+- [ ] Consult ROPA, inventory, lineage, vendors, and copies.
+- [ ] Task owner, due date, status, and escalation defined.
+- [ ] Exceptions/refusals have basis and authorized approver.
+- [ ] Deletion/rectification/restriction checked across systems, queues, indexes, logs, and recipients as appropriate.
+- [ ] Backups and retained data have retention, restore, and access controls.
+- [ ] Evidence is data-minimized and stored in an appropriate repository.
 
-**Trước khi đóng**
+**Before Closing**
 
-- [ ] Task con đã đối soát; phần chưa xong không bị ẩn.
-- [ ] Phản hồi giải thích kết quả và giới hạn phù hợp.
-- [ ] Đúng người nhận và kênh an toàn.
-- [ ] Có đường review/khiếu nại hoặc mở lại.
-- [ ] Audit trail và retention được áp dụng.
-- [ ] KPI/finding phản ánh chất lượng và thời gian xử lý.
+- [ ] Subtasks reconciled; unfinished parts are not hidden.
+- [ ] Response explains outcomes and limitations appropriately.
+- [ ] Correct recipient and secure channel confirmed.
+- [ ] Review/complaint or reopen path available.
+- [ ] Audit trail and retention applied.
+- [ ] KPIs/findings reflect execution quality and timeliness.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao công bố quyền trên trang web chưa đủ chứng minh có thể thực hiện quyền?
-2. Vì sao xác minh danh tính cần theo rủi ro và nguyên tắc giảm dữ liệu?
-3. Một yêu cầu có thể cần nhiều task và trạng thái con vì sao?
-4. ROPA và data inventory giúp workflow ở bước nào?
-5. Vì sao không dùng một thời hạn cố định cho mọi loại yêu cầu/thị trường?
-6. Xóa một phần và giữ dữ liệu theo điều kiện hợp lệ nên biểu diễn thế nào?
-7. Tại sao gửi email yêu cầu vendor xóa chưa đủ đóng task?
-8. Vì sao audit trail không nên lưu nguyên giấy tờ hoặc nội dung nhạy cảm mặc định?
-9. Cần làm gì khi SDK tiếp tục gửi event sau khi quyền đã được thực hiện?
-10. KPI nào có thể khiến workflow hành xử sai nếu chỉ tối ưu số request đóng?
+1. Why is publishing rights on a website insufficient proof of capability to fulfill them?
+2. Why should identity verification follow risk and data minimization principles?
+3. Why might a single request require multiple tasks and sub-statuses?
+4. At which step do ROPA and data inventory assist the workflow?
+5. Why not use one fixed deadline for every request type/market?
+6. How should partial deletion and retention under valid conditions be represented?
+7. Why is emailing a vendor to delete data insufficient to close a task?
+8. Why should audit trails not store raw ID documents or sensitive content by default?
+9. What must be done if an SDK keeps sending events after a right has been executed?
+10. Which KPI could incentivize bad workflow behavior if optimizing only for closed requests?
 
-**Gợi ý đáp án:** (1) Cần nguồn dữ liệu, owner, quyền, hệ thống, vendor và cách thực hiện. (2) Xác minh quá mức tạo thêm dữ liệu nhạy cảm và cản trở quyền. (3) Nhiều loại quyền, hệ thống và bên nhận có điều kiện/hành động khác nhau. (4) Định tuyến tới nơi lưu, hoạt động, owner và recipient. (5) Quy định, vai trò, quyền, mốc bắt đầu và ngoại lệ khác nhau. (6) PARTIALLY_COMPLETED hoặc trạng thái tương đương, nêu phần đã xong và phần được giữ/đang xử lý. (7) Gửi yêu cầu không chứng minh bên nhận đã làm hoặc có evidence. (8) Tránh tạo kho PII/secret mới. (9) Kiểm source/queue/vendor, ngăn mục đích đã dừng và đối soát dữ liệu đã gửi. (10) Tỷ lệ đóng hoặc thời gian trung bình nếu khuyến khích đóng sớm, bỏ sót task hoặc từ chối.
+**Answer hints:** (1) Requires data sources, owners, permissions, systems, vendors, and execution mechanisms. (2) Excessive verification creates additional sensitive data and obstructs rights. (3) Multiple rights, systems, and recipients have differing conditions/actions. (4) Routing to storage locations, activities, owners, and recipients. (5) Regulations, roles, rights, start triggers, and exceptions differ. (6) `PARTIALLY_COMPLETED` or equivalent status, stating completed parts and retained/in-progress parts. (7) Sending a request does not prove the recipient acted or produced evidence. (8) Avoids creating a new PII/secrets store. (9) Check sources/queues/vendors, stop the terminated purpose, and reconcile sent data. (10) Closure rate or average time if it encourages premature closures, skipped tasks, or refusals.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**Workflow là cách biến quyền dữ liệu thành hành động có thể thực hiện và kiểm chứng.** Bắt đầu bằng tiếp nhận và xác minh phù hợp, phân loại yêu cầu, dùng ROPA/data inventory để tìm đúng nguồn, định tuyến tới owner và vendor, quyết định ngoại lệ theo thẩm quyền, thực hiện trên các nơi lưu liên quan, đối soát rồi phản hồi cá nhân.
+**A workflow is how data rights become executable and verifiable actions.** Start with appropriate intake and verification, classify the request, use ROPA/data inventory to find the right sources, route to owners and vendors, decide exceptions under proper authority, execute across relevant stores, reconcile, and respond to the individual.
 
-Theo **Privacy by Design**, quyền cần có mặt trong thiết kế dữ liệu và sản phẩm ngay từ đầu: mỗi mục đích có owner, mỗi nơi lưu có đường thực hiện quyền, mỗi bên nhận có trách nhiệm phối hợp, mỗi ngoại lệ có căn cứ và mỗi trạng thái có bằng chứng. Đo lường không chỉ xem yêu cầu đóng nhanh hay chậm mà còn xem kết quả có đầy đủ, chính xác, an toàn và dễ hiểu với cá nhân hay không.
+Under **Privacy by Design**, rights must be built into data and product design from the beginning: every purpose has an owner, every store has a rights-execution path, every recipient has coordination duties, every exception has a basis, and every status has evidence. Measurement looks not only at whether requests close quickly, but also at whether outcomes are complete, accurate, secure, and understandable to the individual.

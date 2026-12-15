@@ -1,49 +1,49 @@
-# Kiểm tra token type và usage
+# Token Type and Usage Validation
 
-Trong hệ thống OAuth 2.0/OpenID Connect (OIDC), một chuỗi có chữ ký hợp lệ **chưa đủ để được sử dụng ở bất kỳ endpoint nào**. Hệ thống còn phải xác định **đó là loại token gì, được phát hành cho mục đích nào, ai được nhận và cách sử dụng có đúng giao thức hay không**. Ví dụ, **ID token** có thể được ký bằng cùng một hệ thống khóa với access token nhưng **không được dùng như access token để gọi API**. Refresh token có thể còn hiệu lực tại Authorization Server (AS), nhưng **không phải credential để gọi Resource Server**.
+In OAuth 2.0/OpenID Connect (OIDC) systems, a string with a valid signature **is not enough to be accepted at just any endpoint**. The system must also verify **what kind of token it is, what purpose it was issued for, who is allowed to receive it, and whether it is being used according to protocol**. For instance, an **ID token** may be signed with the exact same key system as an access token, yet **must not be used as an access token to call APIs**. A refresh token may still be valid at the Authorization Server (AS), yet **is not a credential for calling a Resource Server**.
 
-Bài học này thuộc chương **Token validation** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, tập trung vào **“Kiểm tra token type và usage”**. Nội dung kết nối mô hình tin cậy và vòng đời token: JWT, opaque token, access token, refresh token, phát hành và xác minh claims, scope, audience, OAuth 2.0/OIDC, lưu trữ, thu hồi và phòng chống việc token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token validation** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, focusing on **"Token type and usage validation."** It connects the trust model and token lifecycles: JWTs, opaque tokens, access tokens, refresh tokens, issuance and claims validation, scope, audience, OAuth 2.0/OIDC, storage, revocation, and preventing stolen or replayed tokens.
 
-**Nguyên tắc cốt lõi:** trước khi chấp nhận credential, thành phần nhận phải trả lời được **“Tôi có phải bên nhận được chỉ định không, đây có đúng loại token tôi mong đợi không, và request hiện tại có đúng cách sử dụng được phép không?”**. Chỉ khi các điều kiện đó và những kiểm tra mật mã/trạng thái cùng thành công, hệ thống mới xét quyền nghiệp vụ.
+**Core principle:** before accepting a credential, the receiving component must be able to answer **"Am I the intended recipient, is this the exact token type I expect, and is the current request using it in an allowed manner?"** Only when those conditions and cryptographic/status checks succeed together does the system evaluate business permissions.
 
-## 1. “Token type” và “usage” không chỉ có một nghĩa
+## 1. "Token type" and "usage" have more than one meaning
 
-Trong tài liệu và API OAuth/JOSE, cụm từ *token type* có thể nói tới nhiều lớp thông tin. Cần tách rõ để tránh nhầm lẫn:
+In OAuth/JOSE specifications and APIs, the phrase *token type* can refer to several layers of information. Keep them distinct to avoid confusion:
 
-| Khái niệm | Ví dụ | Câu hỏi cần trả lời |
+| Concept | Example | Question to answer |
 |---|---|---|
-| **Mục đích/loại hiện vật** | Access token, refresh token, ID token, authorization code, client assertion, DPoP proof | Token/hiện vật này **được phép làm gì**? |
-| **OAuth token type trong token response** | `"token_type": "Bearer"` hoặc `"DPoP"` | Client phải **trình access token theo cơ chế nào**? |
-| **Định dạng token** | JWT được ký bằng JWS, JWT được mã hóa bằng JWE, opaque string | Bên nhận **xác minh bằng kỹ thuật nào**? |
-| **JOSE protected header `typ`** | `"at+jwt"`, `"JWT"`, `"dpop+jwt"` | Profile JWT **tự công bố loại đối tượng nào**? |
-| **Claims/metadata ràng buộc usage** | `iss`, `aud`, `scope`, `client_id`, `cnf`, `exp` | Token dành cho **issuer, audience, quyền, thời gian và chủ thể** nào? |
-| **Vị trí/giao thức sử dụng** | `Authorization: Bearer`, token endpoint `grant_type=refresh_token`, OIDC client validation | **Endpoint nào** có quyền chấp nhận hiện vật này? |
+| **Purpose/artifact kind** | Access token, refresh token, ID token, authorization code, client assertion, DPoP proof | What is this token/artifact **permitted to do**? |
+| **OAuth `token_type` in token response** | `"token_type": "Bearer"` or `"DPoP"` | By **which mechanism** must the client present the access token? |
+| **Token format** | JWS-signed JWT, JWE-encrypted JWT, opaque string | By **which technique** does the recipient verify it? |
+| **JOSE protected header `typ`** | `"at+jwt"`, `"JWT"`, `"dpop+jwt"` | What object type does the JWT profile **self-declare**? |
+| **Usage-binding claims/metadata** | `iss`, `aud`, `scope`, `client_id`, `cnf`, `exp` | Which **issuer, audience, permissions, timeframe, and subject** is the token bound to? |
+| **Usage location/protocol** | `Authorization: Bearer`, token endpoint `grant_type=refresh_token`, OIDC client validation | **Which endpoint** is authorized to accept this artifact? |
 
-Ba ví dụ dễ nhầm:
+Three easily confused examples:
 
-- `token_type: Bearer` trong OAuth token response **không nói** access token là JWT hay opaque. Nó mô tả cách trình bearer token.
-- `typ: at+jwt` trong JWS header biểu thị một **JWT access token theo profile phù hợp**; nó không có nghĩa client phải dùng OAuth `token_type=at+jwt`.
-- `grant_type=refresh_token` là **loại grant** gửi tới token endpoint, **không phải** JOSE `typ` và cũng không phải định dạng của refresh token.
+- `token_type: Bearer` in an OAuth token response **does not state** whether the access token is a JWT or opaque. It describes how to present the bearer token.
+- `typ: at+jwt` in a JWS header indicates a **JWT access token under the appropriate profile**; it does not mean the client sends OAuth `token_type=at+jwt`.
+- `grant_type=refresh_token` is a **grant type** sent to the token endpoint, **not** a JOSE `typ` and not the format of the refresh token.
 
-**Phải kiểm tra đồng thời nhiều lớp phù hợp với điểm nhận**, thay vì so sánh một trường tên `type` rồi chấp nhận tất cả.
+**All layers relevant to the receiving point must be checked together**, rather than matching a single field named `type` and accepting everything.
 
-## 2. Bản đồ các hiện vật và nơi chúng được dùng
+## 2. Map of artifacts and where they belong
 
-| Hiện vật | Bên phát hành/tạo | Bên nhận đúng | Cách sử dụng chính | Sai lầm cần chặn |
+| Artifact | Issuer/creator | Proper recipient | Primary usage | Misuse to block |
 |---|---|---|---|---|
-| **Access token** | Authorization Server | Resource Server có audience phù hợp | Client gửi theo cơ chế được cấp (Bearer hoặc sender-constrained) | Dùng token API A ở API B; dùng ID token thay thế |
-| **Refresh token** | Authorization Server | Token endpoint của AS | Client xin access token mới theo grant còn hợp lệ | Gửi tới API nghiệp vụ; dùng với client khác |
-| **ID token (OIDC)** | OpenID Provider | OIDC Client/Relying Party | Client xác minh sự kiện xác thực user | API coi ID token là access token |
-| **Authorization code** | AS | Token endpoint qua client | Đổi một lần theo client/redirect/PKCE | Dùng code trực tiếp gọi API hoặc đổi nhiều lần |
-| **Client assertion JWT** | Confidential client | AS token endpoint | Xác thực client, ví dụ `private_key_jwt` | API nhận assertion như access token |
-| **DPoP proof JWT** | Bên sở hữu khóa DPoP | AS/RS theo request cụ thể | Chứng minh sở hữu khóa, ràng buộc request và token | Dùng proof đơn lẻ như access token |
-| **Cookie phiên AS/ứng dụng** | Server quản lý phiên | Miền/server phiên tương ứng | Duy trì session theo chính sách | Cho rằng cookie phiên là bearer access token API |
+| **Access token** | Authorization Server | Resource Server with matching audience | Client presents via granted scheme (Bearer or sender-constrained) | Using API A's token at API B; substituting an ID token |
+| **Refresh token** | Authorization Server | AS token endpoint | Client requests new access tokens under an active grant | Sending to business APIs; using from another client |
+| **ID token (OIDC)** | OpenID Provider | OIDC Client/Relying Party | Client verifies user authentication event | API treating ID token as access token |
+| **Authorization code** | AS | Token endpoint via client | Single-use exchange bound to client/redirect/PKCE | Calling API directly with code or exchanging multiple times |
+| **Client assertion JWT** | Confidential client | AS token endpoint | Authenticates client, e.g., `private_key_jwt` | API accepting assertion as access token |
+| **DPoP proof JWT** | Holder of DPoP key | AS/RS for a specific request | Proves key possession bound to request and token | Using standalone proof as an access token |
+| **AS/application session cookie** | Session-managing server | Corresponding session domain/server | Maintains session per policy | Treating session cookie as an API bearer access token |
 
-**Không phải tất cả các dòng trong bảng đều là “token” theo cùng một chuẩn.** Authorization code và cookie là các hiện vật giao thức/phiên; bảng dùng để so sánh *usage*, không khẳng định chúng có cấu trúc JWT.
+**Not every row in the table is a "token" under the same specification.** Authorization codes and cookies are protocol/session artifacts; the table compares *usage*, not claiming they share JWT structure.
 
-**Lưu ý:** cùng một access token có thể được gửi trong nhiều request hợp lệ đến **API được chỉ định**, nhưng authorization code thường dùng một lần, refresh token có quy tắc rotation, và DPoP proof có cơ chế chống replay riêng. Không suy luận vòng đời của hiện vật này từ hiện vật khác.
+**Note:** the same access token may be sent across multiple valid requests to the **designated API**, whereas authorization codes are typically single-use, refresh tokens follow rotation rules, and DPoP proofs have dedicated replay protections. Never infer one artifact's lifecycle from another.
 
-## 3. Mô hình tin cậy: mỗi bên kiểm tra token theo mục đích của mình
+## 3. Trust model: every party validates tokens according to its purpose
 
 ~~~mermaid
 flowchart LR
@@ -53,61 +53,61 @@ flowchart LR
     RS["Resource Server: Orders API"]
     DB[("Orders + ACL / tenant policy")]
 
-    U -->|"Authentication / consent khi cần"| AS
+    U -->|"Authentication / consent when needed"| AS
     C -->|"Authorization request + code exchange"| AS
-    AS -->|"Access token cho Orders API"| C
-    AS -->|"ID token cho client khi OIDC"| C
-    AS -->|"Refresh token nếu được phép"| C
-    C -->|"Access token đúng usage"| RS
-    C -->|"Refresh token chỉ đến token endpoint"| AS
-    RS -->|"Kiểm tra claims, scope và quyền object"| DB
+    AS -->|"Access token for Orders API"| C
+    AS -->|"ID token for client when OIDC"| C
+    AS -->|"Refresh token if permitted"| C
+    C -->|"Access token with proper usage"| RS
+    C -->|"Refresh token only to token endpoint"| AS
+    RS -->|"Check claims, scope, and object permissions"| DB
 ~~~
 
-Các ranh giới cần phân biệt:
+Boundaries to keep separate:
 
-1. **AS phát hành hoặc quản lý token:** chịu trách nhiệm kiểm tra grant, client, người dùng/chính sách, loại token, audience, scope và thời hạn.
-2. **Client OIDC kiểm tra ID token:** xác minh issuer, audience là client ID, chữ ký, thời gian, `nonce` nếu gửi và các quy tắc OIDC liên quan **trước khi tạo phiên ứng dụng**.
-3. **Resource Server kiểm tra access token:** xác minh nguồn phát hành, đúng loại/usage, audience của API, thời hạn, quyền và trạng thái phù hợp **trước khi trả dữ liệu**.
-4. **Token endpoint kiểm tra refresh token:** xác minh đúng loại grant, client binding, trạng thái, rotation/replay và scope; không trả token mới chỉ vì refresh token trông giống JWT hợp lệ.
-5. **Request sender-constrained:** Resource Server còn phải kiểm tra bằng chứng sở hữu khóa nếu access token được ràng buộc bằng DPoP/mTLS.
+1. **AS issuing or managing tokens:** responsible for checking grant, client, user/policy, token type, audience, scope, and expiry.
+2. **OIDC Client verifying ID tokens:** verifies issuer, audience as client ID, signature, timestamps, `nonce` if sent, and related OIDC rules **before establishing an application session**.
+3. **Resource Server verifying access tokens:** verifies issuer, right type/usage, API audience, timestamps, permissions, and applicable status **before returning data**.
+4. **Token endpoint verifying refresh tokens:** checks grant type, client binding, status, rotation/replay, and scope; never issues new tokens just because a refresh token looks like a valid JWT.
+5. **Sender-constrained requests:** the Resource Server must also verify proof of key possession if the access token is bound via DPoP/mTLS.
 
-Nếu một Resource Server chấp nhận bất kỳ JWT nào có chữ ký đúng từ issuer, nó đã bỏ qua **mục đích sử dụng** và tạo điều kiện cho *token confusion* hoặc *cross-JWT confusion*.
+If a Resource Server accepts any JWT with a valid signature from the issuer, it skips **intended usage** and enables *token confusion* or *cross-JWT confusion*.
 
-## 4. Cần một “token acceptance policy” cho từng điểm nhận
+## 4. A "token acceptance policy" is needed for each receiving point
 
-Một chính sách chấp nhận token (acceptance policy) cần mô tả tường minh:
+An explicit token acceptance policy should specify:
 
-| Thuộc tính | Ví dụ tại Orders API | Vì sao quan trọng |
+| Attribute | Example at Orders API | Why it matters |
 |---|---|---|
-| **Đường nhận** | Header `Authorization` theo Bearer/DPoP được hỗ trợ | Ngăn credential bị đưa qua đường không mong đợi |
-| **Issuer tin cậy** | `https://auth.example.test` | Ngăn token từ issuer khác |
-| **Token purpose** | **Access token**, không ID/refresh/client assertion | Ngăn token confusion |
-| **JOSE/profile** | RFC 9068 JWT access token với `typ=at+jwt`, hoặc opaque introspection theo cấu hình | Ràng buộc cách parse và xác minh |
-| **Audience** | `https://orders-api.example.test` | Không nhận token dành cho Billing API hoặc client đăng nhập |
-| **Thuật toán/khóa** | Các thuật toán allowlist và JWKS của issuer đã cấu hình | Không để header untrusted chọn nguồn/thuật toán tùy ý |
-| **Thời gian** | `exp`, `nbf`, chính sách clock skew | Không chấp nhận token quá hạn/chưa hiệu lực |
-| **Quyền** | Scope `orders:read` hoặc `orders:write` theo endpoint | Token hợp lệ vẫn có thể thiếu quyền |
-| **Quyền đối tượng** | ACL/tenant/chủ đơn hàng | Scope không thay thế quyền với từng bản ghi |
-| **Trạng thái/ràng buộc** | Revocation khi cần; DPoP/mTLS proof nếu `cnf` yêu cầu | Ngăn replay hoặc lạm dụng token bị thu hồi |
+| **Acceptance channel** | `Authorization` header under supported Bearer/DPoP scheme | Prevents credentials arriving through unexpected paths |
+| **Trusted issuer** | `https://auth.example.test` | Blocks tokens from other issuers |
+| **Token purpose** | **Access token**, no ID/refresh/client assertions | Prevents token confusion |
+| **JOSE/profile** | RFC 9068 JWT access token with `typ=at+jwt`, or configured opaque introspection | Governs parsing and verification |
+| **Audience** | `https://orders-api.example.test` | Rejects tokens intended for Billing API or login client |
+| **Algorithms/keys** | Allowlisted algorithms and configured issuer JWKS | Prevents untrusted headers choosing arbitrary sources/algorithms |
+| **Timestamps** | `exp`, `nbf`, clock skew policy | Rejects expired or not-yet-valid tokens |
+| **Permissions** | Scope `orders:read` or `orders:write` per endpoint | A valid token can still lack permissions |
+| **Object permissions** | ACL/tenant/order owner | Scope never replaces record-level authorization |
+| **Status/binding** | Revocation when needed; DPoP/mTLS proof if `cnf` requires | Prevents replay or abuse of revoked tokens |
 
-Một công ty có thể chấp nhận nhiều issuer hoặc nhiều định dạng, nhưng cần **cấu hình chính sách riêng cho từng issuer/audience/profile**, tránh “thử tất cả decoder đến khi có cái nhận” mà không xác định token thuộc miền tin cậy nào.
+An organization can accept multiple issuers or formats, provided it configures **dedicated policies per issuer/audience/profile**, avoiding "try every decoder until one succeeds" without knowing which trust domain the token belongs to.
 
-### Điểm khác biệt giữa parse, validate và authorize
+### Difference between parse, validate, and authorize
 
 ~~~text
-parse      -> Nhận biết cấu trúc, chưa có tin cậy
-validate   -> Xác minh chữ ký/trạng thái, issuer, audience, mục đích,
-              thời gian và các ràng buộc giao thức
-authorize  -> Kiểm tra scope, client/user, ACL, tenant và đối tượng cụ thể
+parse      -> Recognize structure; no trust yet
+validate   -> Verify signature/status, issuer, audience, purpose,
+              timestamps, and protocol constraints
+authorize  -> Check scope, client/user, ACL, tenant, and specific object
 ~~~
 
-**Decode Base64url không phải validation.** JWT JWS có payload đọc được mà không cần khóa, nhưng mọi claim chỉ đáng tin **sau khi** xác minh và áp dụng đúng profile.
+**Base64url decoding is not validation.** A JWS JWT has a readable payload without needing a key, yet claims are trustworthy **only after** verification and applying the right profile.
 
-## 5. JWT header `typ`: “at+jwt” không đồng nghĩa mọi JWT
+## 5. JWT header `typ`: `"at+jwt"` is not every JWT
 
-JOSE header có thể có `typ` nhằm xác định loại đối tượng. Theo **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**, JWT access token được phát hành theo profile này phải có protected header `typ` phù hợp như `at+jwt` (hoặc dạng media-type `application/at+jwt` theo profile).
+A JOSE header can carry `typ` to declare the object type. Under **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**, JWT access tokens issued under this profile must carry an appropriate `typ` protected header such as `at+jwt` (or the `application/at+jwt` media-type form per profile).
 
-Header access token minh họa:
+Illustrative access token header:
 
 ~~~json
 {
@@ -117,7 +117,7 @@ Header access token minh họa:
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -133,23 +133,23 @@ Payload minh họa:
 }
 ~~~
 
-Hai khối trên chỉ là **header và payload JSON để học**, chưa phải token có chữ ký. Các timestamp là Unix seconds minh họa.
+These two blocks are **study JSON headers and payloads**, not a signed token. Timestamps are illustrative Unix seconds.
 
-**Resource Server áp dụng RFC 9068** cần thực hiện **explicit typing**: chỉ chấp nhận loại header đã quy định cho JWT access token, kiểm tra đúng issuer, audience, chữ ký, thời gian và claims bắt buộc. Nếu token có `typ: JWT` chung chung hoặc thiếu `typ`, không mặc định nó đáp ứng RFC 9068.
+**A Resource Server enforcing RFC 9068** must perform **explicit typing**: accept only the header type specified for JWT access tokens, while validating issuer, audience, signature, timestamps, and mandatory claims. If a token has generic `typ: JWT` or lacks `typ`, do not assume it satisfies RFC 9068.
 
-### Header `typ` có phải “sự thật” khi vừa decode?
+### Is the `typ` header "truth" right upon decoding?
 
-Không. Trước khi chữ ký và cấu hình được xác minh, cả protected header và payload đều là **dữ liệu do người gửi token cung cấp**. `typ` giúp parser chọn một **chính sách xác minh đã được cấu hình**, nhưng **không tự xác thực nguồn phát hành**. Nếu cho phép các thuật toán hoặc URL JWKS tùy ý từ header, attacker có thể lách hệ thống xác minh dù có `typ=at+jwt`.
+No. Before signature and configuration are verified, both protected header and payload are **data supplied by the token sender**. `typ` helps the parser pick a **configured verification policy**, but **never authenticates the issuer by itself**. Allowing arbitrary algorithms or JWKS URLs from headers lets an attacker bypass verification even with `typ=at+jwt`.
 
-### Nếu hệ thống dùng JWT access token không theo RFC 9068?
+### What if the system uses JWT access tokens not following RFC 9068?
 
-Không phải mọi AS đều phát hành JWT access token RFC 9068. Một hệ thống legacy có thể dùng `typ: JWT` hoặc thiếu `typ`. Khi đó, phải có **hợp đồng token được cấu hình riêng**, với ranh giới xác nhận đủ mạnh bằng issuer, audience, khóa, claims bắt buộc và nơi nhận; có thể cần phân tách khóa/profile hoặc chuyển dần sang explicit typing.
+Not every AS issues RFC 9068 JWT access tokens. Legacy systems may use `typ: JWT` or omit `typ`. In that case, an **explicitly configured token contract** is needed, with strong boundaries via issuer, audience, keys, mandatory claims, and target recipient; isolating keys/profiles or migrating gradually to explicit typing may be necessary.
 
-**Không “sửa” bằng cách tắt kiểm tra type toàn hệ thống.** Nếu API A có policy mới còn API B là legacy, cấu hình ngoại lệ nên được giới hạn rõ cho đúng issuer/API và được kiểm thử chống nhầm ID token. Hệ thống mới nên ưu tiên kiểu token có chỉ báo mục đích rõ ràng.
+**Do not "fix" this by disabling type checks system-wide.** If API A enforces the new policy while API B is legacy, scope exceptions narrowly to the specific issuer/API and test against ID-token confusion. New systems should prefer token types with explicit purpose indicators.
 
-## 6. OAuth `token_type`: Bearer hay DPoP là cách trình access token
+## 6. OAuth `token_type`: Bearer vs. DPoP defines how access tokens are presented
 
-Một token response OAuth có thể trông như sau:
+An OAuth token response may look like:
 
 ~~~json
 {
@@ -160,7 +160,7 @@ Một token response OAuth có thể trông như sau:
 }
 ~~~
 
-Ở đây `token_type=Bearer` quy định **cơ chế sử dụng** access token: client gửi giá trị token theo RFC 6750, phổ biến là header:
+Here `token_type=Bearer` defines the **presentation mechanism** for the access token: the client sends the token value per RFC 6750, typically via header:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -168,7 +168,7 @@ Host: orders-api.example.test
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Trong trường hợp sender-constrained DPoP được hỗ trợ, response có thể sử dụng:
+When sender-constrained DPoP is supported, the response may use:
 
 ~~~json
 {
@@ -179,52 +179,52 @@ Trong trường hợp sender-constrained DPoP được hỗ trợ, response có 
 }
 ~~~
 
-Client cần trình token bằng cơ chế DPoP tương ứng, bao gồm proof hợp lệ. Cả Bearer và DPoP **không nói token bên trong là JWT hay opaque**. Mặt khác, JWT có `typ: at+jwt` không tự chứng minh nó được gửi theo cơ chế Bearer thay vì DPoP; AS/RS phải thỏa thuận và kiểm tra binding.
+The client must present the token under the corresponding DPoP scheme, including a valid proof. Neither Bearer nor DPoP **tells whether the underlying token is JWT or opaque**. Conversely, a JWT with `typ: at+jwt` does not prove it is presented as Bearer rather than DPoP; AS/RS must agree on and verify the binding.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `token_type` trong token response: *cách dùng access token*.
-- `typ` trong JOSE protected header: *loại đối tượng JWT* theo profile.
-- `token_type_hint` khi introspection/revocation: *gợi ý để AS tìm token*, không phải bằng chứng quyền/loại token.
-- `grant_type`: *cách client yêu cầu token*, không phải usage tại API.
+- `token_type` in a token response: *how the access token is presented*.
+- `typ` in a JOSE protected header: *JWT object type* per profile.
+- `token_type_hint` in introspection/revocation: *a hint for the AS to locate the token*, not proof of permissions/token type.
+- `grant_type`: *how the client requests a token*, not its usage at an API.
 
-## 7. API phải xác minh JWT access token theo đúng purpose
+## 7. APIs must verify JWT access tokens for the right purpose
 
-Một Resource Server kiểm tra JWT đã ký (JWS) cần dùng thư viện xác minh được duy trì và một chính sách xác minh **riêng cho access token**.
+A Resource Server verifying signed JWTs (JWS) must use a maintained verification library and a verification policy **dedicated to access tokens**.
 
-Quy trình khuyến nghị:
+Recommended pipeline:
 
-1. **Nhận token từ đường hỗ trợ:** lấy từ `Authorization` theo scheme được cấu hình, giới hạn kích thước và từ chối nhiều credential mâu thuẫn.
-2. **Chọn profile tin cậy từ cấu hình endpoint:** biết issuer, audience, JOSE algorithm allowlist và token purpose cần nhận; không để attacker chọn verifier không kiểm soát.
-3. **Kiểm tra cấu trúc JOSE và token type:** nếu áp dụng RFC 9068, header `typ` phải hợp lệ cho JWT access token; không lấy một ID token có `typ=JWT` để “thử tiếp” như access token.
-4. **Xác minh mật mã:** chữ ký JWS và khóa đã đăng ký từ issuer; kiểm soát `alg`, `kid` và nguồn JWKS. Từ chối `alg=none`, key confusion, URL `jku`/`x5u` tùy ý và sự hạ cấp thuật toán.
-5. **Xác minh claims ràng buộc:** `iss` đúng, `aud` chứa resource/API dự kiến, `exp` và `nbf` hợp lệ, các claim bắt buộc theo profile. Độ lệch đồng hồ phải nhỏ và có giới hạn.
-6. **Kiểm tra mục đích một cách độc lập:** không nhận JWT client assertion, ID token, DPoP proof hoặc JWT khác thay access token, dù có cùng issuer và thuật toán.
-7. **Kiểm tra trạng thái/binding:** thu hồi/denylist nếu cần; nếu token ràng buộc DPoP/mTLS, yêu cầu bằng chứng sở hữu khóa trên request.
-8. **Kiểm tra scope và quyền đối tượng:** token có `orders:read` chưa chắc cho phép đọc đơn của người khác; kiểm tra ACL/tenant và chính sách nghiệp vụ.
-9. **Fail closed:** khi có lỗi, trả phản hồi thích hợp, không dùng payload chưa xác minh để lấy user ID hoặc role.
+1. **Receive token via supported path:** extract from `Authorization` under configured scheme, enforce size limits, and reject conflicting credentials.
+2. **Select trusted profile from endpoint config:** know expected issuer, audience, JOSE algorithm allowlist, and token purpose; never let an attacker pick an uncontrolled verifier.
+3. **Verify JOSE structure and token type:** if enforcing RFC 9068, `typ` header must be valid for JWT access tokens; never take an ID token with `typ=JWT` and "try anyway" as an access token.
+4. **Verify cryptography:** JWS signature and registered keys from issuer; validate `alg`, `kid`, and JWKS source. Reject `alg=none`, key confusion, arbitrary `jku`/`x5u` URLs, and algorithm downgrades.
+5. **Verify binding claims:** right `iss`, `aud` containing expected resource/API, valid `exp` and `nbf`, mandatory profile claims. Clock skew must be small and bounded.
+6. **Verify purpose independently:** never accept JWT client assertions, ID tokens, DPoP proofs, or other JWTs in place of access tokens, even from the same issuer and algorithm.
+7. **Verify status/binding:** revocation/denylist if needed; if DPoP/mTLS-bound, require proof of key possession on the request.
+8. **Verify scope and object permissions:** a token with `orders:read` does not necessarily allow reading someone else's order; check ACL/tenant and business policy.
+9. **Fail closed:** on error, return an appropriate response and never read user ID or role from an unverified payload.
 
-### Ma trận kiểm tra claim
+### Claim verification matrix
 
-| Trường | Ý nghĩa | Không được chấp nhận khi |
+| Field | Meaning | Must reject when |
 |---|---|---|
-| `iss` | Nguồn phát hành token | Không khớp issuer được cấu hình/tin cậy |
-| `aud` | Resource Server dự kiến | Token dành cho API hoặc client khác |
-| `exp` | Hạn cuối hiệu lực | Đã hết hạn theo đồng hồ tin cậy |
-| `nbf` | Thời điểm bắt đầu hiệu lực nếu có | Chưa tới thời điểm hiệu lực |
-| `iat` | Thời điểm phát hành | Bất thường/không hợp lệ theo policy và profile |
-| `scope` | Phạm vi quyền đã cấp | Thiếu scope endpoint yêu cầu |
-| `client_id` | Client đã được cấp token theo profile | Client bị policy hạn chế hoặc token không ràng buộc đúng client khi cần |
-| `sub` | Chủ thể theo profile issuer | Subject không được phép truy cập object; không tự đoán là email |
-| `cnf` | Bằng chứng khóa liên kết khi sender-constrained | Request không chứng minh khóa tương ứng |
+| `iss` | Token issuer | Does not match configured/trusted issuer |
+| `aud` | Intended Resource Server | Token is for another API or client |
+| `exp` | Expiration deadline | Already expired per trusted clock |
+| `nbf` | Effective start time if present | Not yet valid |
+| `iat` | Issuance time | Anomalous/invalid per policy and profile |
+| `scope` | Granted permission scope | Lacks scope required by endpoint |
+| `client_id` | Client issued the token per profile | Client restricted by policy or token not bound to right client when required |
+| `sub` | Subject per issuer profile | Subject unauthorized for object; never assume it is an email |
+| `cnf` | Bound key proof when sender-constrained | Request fails to prove possession of matching key |
 
-Trạng thái thu hồi có thể **không** thể hiện ngay trong JWT được ký. Nếu quyền user bị gỡ hoặc grant bị revoke, API cần cơ chế bổ sung (denylist/introspection/policy lookup/token ngắn hạn) theo mức độ cần chặn ngay.
+Revocation status may **not** appear immediately inside a signed JWT. If user permissions are removed or a grant is revoked, the API needs a supplementary mechanism (denylist/introspection/policy lookup/short-lived tokens) matching how urgently blocks must take effect.
 
-## 8. ID token dùng cho OIDC client, không dùng để gọi API
+## 8. ID tokens are for OIDC clients, not for calling APIs
 
-Trong OIDC, **ID token** thông báo cho client về sự kiện xác thực người dùng. Nó thường được ký dưới dạng JWT; tuy nhiên, `typ` trong ID token có thể là `JWT` hoặc không có tùy profile, nên **không dùng một giá trị `typ` duy nhất để xác định và chấp nhận ID token**.
+In OIDC, an **ID token** informs the client of a user authentication event. It is normally signed as a JWT; however, `typ` in an ID token may be `JWT` or omitted depending on profile, so **never rely solely on a `typ` value to identify and accept an ID token**.
 
-Payload ID token minh họa:
+Illustrative ID token payload:
 
 ~~~json
 {
@@ -238,40 +238,40 @@ Payload ID token minh họa:
 }
 ~~~
 
-So sánh với access token ở mục 5:
+Compare with the access token in section 5:
 
-| Câu hỏi | Access token cho Orders API | ID token OIDC |
+| Question | Access token for Orders API | OIDC ID token |
 |---|---|---|
-| **Bên nhận dự kiến** | Resource Server / Orders API | Relying Party / `orders-web` |
-| **Audience thường gặp** | `https://orders-api.example.test` | Client ID `orders-web` |
-| **Mục đích** | Cấp quyền truy cập API | Cung cấp thông tin xác thực user cho client |
-| **Kiểm tra tiêu biểu** | Token profile, signature/status, `iss`, `aud`, `exp`, scope, object policy | Signature, `iss`, `aud` client ID, `exp`, `nonce` khi đã gửi, `azp`/`auth_time` khi yêu cầu |
-| **Có gửi tới API nghiệp vụ không?** | Có, nếu đúng audience và usage | **Không**, trừ một giao thức khác được định nghĩa riêng; không coi nó là access token |
-| **Đủ điều kiện tạo session?** | Không tự động khẳng định đã login | Client có thể tạo session sau khi kiểm tra OIDC thành công |
+| **Intended recipient** | Resource Server / Orders API | Relying Party / `orders-web` |
+| **Typical audience** | `https://orders-api.example.test` | Client ID `orders-web` |
+| **Purpose** | Authorize API access | Convey user authentication info to client |
+| **Typical checks** | Token profile, signature/status, `iss`, `aud`, `exp`, scope, object policy | Signature, `iss`, `aud` client ID, `exp`, `nonce` if sent, `azp`/`auth_time` when required |
+| **Sent to business APIs?** | Yes, if matching audience and usage | **No**, unless a distinct protocol is explicitly defined; never treat as access token |
+| **Sufficient to start session?** | Does not automatically prove login | Client can create session after OIDC checks succeed |
 
-**Client OIDC cần xác minh** chữ ký của issuer đáng tin, audience của chính client, các mốc thời gian, `nonce` nếu request đã dùng, `azp` nếu áp dụng và `auth_time` khi yêu cầu xác thực gần đây; đồng thời kiểm tra các yêu cầu khác của profile và flow.
+**An OIDC client must verify** trusted issuer signature, client's own audience, timestamps, `nonce` if used in the request, `azp` if applicable, and `auth_time` when recent authentication is required, alongside other profile and flow checks.
 
-Một **ID token có chữ ký hợp lệ** và `aud=orders-web` vẫn phải bị **Orders API từ chối** vì API không phải audience tương ứng và token không phải access token dành cho Resource Server.
+A **validly signed ID token** with `aud=orders-web` must still be **rejected by the Orders API** because the API is not its audience and the token is not a Resource Server access token.
 
-### Trường hợp nguy hiểm: cùng issuer, cùng khóa ký
+### Dangerous scenario: same issuer, same signing key
 
-AS có thể sử dụng một nhóm khóa để ký nhiều loại JWT. Nếu API chỉ kiểm tra **chữ ký đúng với JWKS của AS và `sub` tồn tại**, một ID token được đưa vào `Authorization: Bearer` có thể bị chấp nhận sai.
+An AS may use one key group to sign multiple JWT types. If an API checks only **valid signature against AS JWKS and existence of `sub`**, an ID token supplied in `Authorization: Bearer` can be mistakenly accepted.
 
-Cách chống:
+Defenses:
 
-- Explicit typing khi profile cho phép, ví dụ `typ=at+jwt` với RFC 9068.
-- **Audience riêng biệt**: ID token cho client ID, access token cho API.
-- Các claim và validation rule **khác nhau** cho từng loại token.
-- Phân tách khóa/issuer/validation endpoints theo khả năng thiết kế, giảm việc một loại JWT bị dùng thay loại khác.
-- Test âm tính: ID token ký đúng vẫn không gọi được API.
+- Explicit typing when profile supports it, e.g., `typ=at+jwt` with RFC 9068.
+- **Separate audiences**: ID tokens target client ID; access tokens target API.
+- **Distinct claims and validation rules** per token type.
+- Separate keys/issuers/validation endpoints where architecturally feasible to prevent one JWT type substituting for another.
+- Negative testing: a validly signed ID token still cannot call the API.
 
-Đây là **cross-JWT confusion**: chữ ký là điều kiện cần nhưng **không đủ để quyết định cách sử dụng token**.
+This is **cross-JWT confusion**: a valid signature is a necessary condition, **not sufficient to determine token usage**.
 
-## 9. Refresh token chỉ dùng tại token endpoint
+## 9. Refresh tokens are used only at the token endpoint
 
-**Refresh token** đại diện khả năng xin access token mới theo grant đã cấp. Nó thường là chuỗi **opaque bí mật**; nếu hệ thống chọn định dạng khác, nó vẫn không trở thành access token.
+A **refresh token** represents the capability to request new access tokens under an existing grant. It is typically a **confidential opaque string**; even if a system chooses another format, it still never becomes an access token.
 
-Client có thể gửi:
+A client may send:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -282,36 +282,36 @@ Authorization: Basic <AUTHENTICATED_CONFIDENTIAL_CLIENT>
 grant_type=refresh_token&refresh_token=<REFRESH_TOKEN>&scope=orders%3Aread
 ~~~
 
-Token endpoint cần xác minh:
+The token endpoint must verify:
 
-1. Refresh token có do AS này cấp và đúng **loại refresh token** không; còn hiệu lực, chưa thu hồi hay rotation không?
-2. Client có đúng là client được cấp refresh token không; confidential client đã xác thực theo phương thức đăng ký chưa?
-3. Refresh token/grant có còn được phép sử dụng, có đúng tenant/resource/user context không?
-4. Scope được yêu cầu có nằm trong phạm vi grant đã cấp (không tự nâng quyền) không?
-5. Nếu có rotation/sender constraint, token family, reuse detection và bằng chứng khóa đã được kiểm tra chưa?
-6. Khi cấp access token mới, scope, audience, TTL và chính sách hiện tại có đúng không?
+1. Was the refresh token issued by this AS and of the right **refresh token type**; is it unexpired, unrevoked, and unrotated?
+2. Is the client the exact client issued the refresh token; has a confidential client authenticated via its registered method?
+3. Is the refresh token/grant still authorized, matching tenant/resource/user context?
+4. Is the requested scope within the granted scope (no privilege escalation)?
+5. If using rotation/sender constraints, have token family, reuse detection, and key proofs been checked?
+6. When issuing a new access token, are scope, audience, TTL, and current policies accurate?
 
-**API nghiệp vụ không bao giờ chấp nhận refresh token làm access token** chỉ vì chuỗi có thể parse thành JWT hoặc introspection trả một vài trường. Token không đúng usage phải bị từ chối.
+**A business API must never accept a refresh token as an access token** simply because the string parses as a JWT or introspection returns some fields. Tokens used outside their intended purpose must be rejected.
 
-### Reuse và replay
+### Reuse and replay
 
-Với refresh token rotation, `RT1` được đổi thành `RT2`; AS vô hiệu hóa `RT1`. Nếu có request tiếp tục dùng `RT1`, đó có thể là dấu hiệu replay và AS cần phản ứng theo chính sách (ví dụ revoke token family). Cũng phải xét các request refresh đồng thời hợp lệ để tránh false positive.
+With refresh token rotation, `RT1` is exchanged for `RT2`; the AS invalidates `RT1`. If a subsequent request tries `RT1`, it can signal replay and the AS must react per policy (e.g., revoke the token family). Valid concurrent refresh requests must also be handled carefully to avoid false positives.
 
-Client authentication bằng secret/private key **không tự thay thế kiểm tra refresh token-client binding**. Một client A đã xác thực hợp lệ vẫn không được dùng refresh token cấp cho client B.
+Client authentication via secret/private key **does not replace checking refresh-token-to-client binding**. An authenticated client A still must not use a refresh token issued to client B.
 
-## 10. Authorization code và client assertion không phải access token
+## 10. Authorization codes and client assertions are not access tokens
 
-Một số hiện vật khác cũng có thể trông giống token JWT hoặc chuỗi ngẫu nhiên:
+Several other artifacts may also resemble JWTs or random strings:
 
-| Hiện vật | Cơ chế và nơi sử dụng | API nghiệp vụ có nhận không? |
+| Artifact | Mechanism and usage site | Do business APIs accept it? |
 |---|---|---|
-| **Authorization code** | Dùng một lần tại AS token endpoint với ràng buộc client, redirect URI, PKCE | Không |
-| **Client assertion JWT** | Confidential client ký assertion và gửi token endpoint để xác thực client | Không |
-| **JWT bearer authorization grant** (khi có profile RFC 7523) | Client gửi assertion tới AS theo một grant được cấu hình, AS kiểm tra audience và các claim đặc thù | Không phải access token API |
-| **DPoP proof JWT** | Chứng minh người gửi sở hữu khóa gắn với request và token | Không thay access token |
-| **OIDC logout token** (nếu có OpenID Connect Back-Channel Logout) | Thông báo sự kiện logout đến endpoint client đúng profile | Không |
+| **Authorization code** | Single-use at AS token endpoint bound to client, redirect URI, PKCE | No |
+| **Client assertion JWT** | Confidential client signs assertion and sends to token endpoint for client auth | No |
+| **JWT bearer authorization grant** (when RFC 7523 profile used) | Client sends assertion to AS under a configured grant; AS checks audience and specific claims | Not an API access token |
+| **DPoP proof JWT** | Proves sender possesses key bound to request and token | Does not replace access token |
+| **OIDC logout token** (with OpenID Connect Back-Channel Logout) | Notifies client endpoint of logout event per profile | No |
 
-Ví dụ client assertion `private_key_jwt` có thể chứa:
+Example `private_key_jwt` client assertion might contain:
 
 ~~~json
 {
@@ -324,15 +324,15 @@ Ví dụ client assertion `private_key_jwt` có thể chứa:
 }
 ~~~
 
-Assertion này **dành cho AS**. Resource Server không được coi nó là access token dù chữ ký hợp lệ vì audience là token endpoint và claims nói về **danh tính client**, không phải grant truy cập API.
+This assertion **is intended for the AS**. The Resource Server must not treat it as an access token even with a valid signature, because the audience is the token endpoint and claims describe **client identity**, not an API access grant.
 
-AS cũng không được nhận một **ID token** làm client assertion chỉ vì cả hai đều là JWT có chữ ký, hoặc nhận một authorization code thuộc client khác chỉ vì request có credential client hợp lệ. Mỗi loại có **quy tắc issuer, audience, client binding, hạn dùng và chống replay riêng**.
+Likewise, the AS must not accept an **ID token** as a client assertion merely because both are signed JWTs, nor accept another client's authorization code simply because the request carries valid client credentials. Each type has its own **issuer, audience, client binding, lifetime, and replay-protection rules**.
 
-## 11. Opaque token: không nhìn hình thức để đoán mục đích
+## 11. Opaque tokens: never judge purpose by appearance
 
-Opaque access token thường không có claims mà API tự decode được. API phải dùng **introspection hoặc cơ chế tra trạng thái đáng tin cậy** mà AS và Resource Server đã thỏa thuận.
+Opaque access tokens usually carry no claims the API can decode itself. The API must use **introspection or a trusted status-lookup mechanism** agreed upon between AS and Resource Server.
 
-Ví dụ Resource Server yêu cầu introspection:
+Example Resource Server introspection request:
 
 ~~~http
 POST /introspect HTTP/1.1
@@ -343,7 +343,7 @@ Authorization: Basic <RESOURCE_SERVER_AUTHENTICATION>
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-AS có thể trả:
+The AS may respond:
 
 ~~~json
 {
@@ -358,29 +358,29 @@ AS có thể trả:
 }
 ~~~
 
-**Quan trọng về `token_type_hint`:** `access_token` trong request introspection là một **gợi ý** để AS tìm đúng token hiệu quả, không phải bằng chứng rằng chuỗi nhận được thực sự là access token. AS phải kiểm tra token trong hệ thống của mình, còn API chỉ được tin **kết quả từ nguồn introspection đã xác thực và đúng hợp đồng**.
+**Important note on `token_type_hint`:** `access_token` in the introspection request is a **hint** helping the AS locate the token efficiently, not proof that the received string is actually an access token. The AS must inspect the token in its own store, and the API may trust **only results from an authenticated, contract-compliant introspection source**.
 
-Tương tự, `token_type: Bearer` trong introspection phản ánh cơ chế bearer, **không phải bằng chứng độc lập rằng token có purpose “access token”**. Cần bảo đảm AS/introspection endpoint chỉ cung cấp thông tin thích hợp cho Resource Server đang xác thực, và rằng API không thể được lừa sử dụng refresh token hoặc hiện vật khác làm access token.
+Similarly, `token_type: Bearer` in introspection reflects the bearer scheme, **not independent proof that the token has purpose "access token"**. Ensure the AS/introspection endpoint exposes data appropriately only to the authenticating Resource Server, and that the API cannot be tricked into accepting refresh tokens or other artifacts as access tokens.
 
-### Cách sử dụng kết quả introspection
+### How to use introspection results
 
-1. Gọi endpoint qua TLS, **xác thực Resource Server** theo quy tắc AS.
-2. Chỉ tin response từ AS đã cấu hình; không cho client chọn introspection URL.
-3. Từ chối nếu `active` không phải `true` hoặc thiếu thông tin bắt buộc.
-4. Kiểm tra issuer/resource/audience, scope, expiry và token purpose theo hợp đồng AS/RS.
-5. Kiểm tra sender constraint nếu introspection trả token-bound metadata.
-6. Kiểm tra quyền user/client và đối tượng dữ liệu.
-7. Giới hạn cache theo `exp` và yêu cầu thu hồi; cache có thể làm chậm tác dụng revocation.
+1. Call the endpoint over TLS, **authenticating the Resource Server** per AS rules.
+2. Trust responses only from the configured AS; never let the client pick the introspection URL.
+3. Reject if `active` is not `true` or mandatory info is missing.
+4. Check issuer/resource/audience, scope, expiry, and token purpose per the AS/RS contract.
+5. Check sender constraints if introspection returns token-bound metadata.
+6. Check user/client permissions and data objects.
+7. Bound caching by `exp` and revocation needs; caching can delay revocation enforcement.
 
-**Không có quy tắc “JWT Compact ba phân đoạn là access token, còn chuỗi không có dấu chấm là refresh token”**. Hình thức không bảo đảm mục đích, đặc biệt khi AS dùng nhiều token format hoặc nested/JWE token.
+**There is no rule saying "a three-segment Compact JWT is an access token while a dotless string is a refresh token."** Shape never guarantees purpose, especially when an AS uses multiple token formats or nested/JWE tokens.
 
-## 12. DPoP và mTLS: token usage có thể yêu cầu bằng chứng khóa
+## 12. DPoP and mTLS: token usage may require proof of key possession
 
-Một access token **sender-constrained** không chỉ cần được ký/xác minh đúng mà còn cần **bên gọi chứng minh sở hữu khóa** tương ứng. Điều này giảm khả năng dùng một bản sao token riêng lẻ.
+A **sender-constrained** access token requires not only valid signing/verification, but also **the caller proving possession of the corresponding key**. This reduces abuse of a stolen token copy alone.
 
 ### DPoP
 
-Trong OAuth 2.0 DPoP (RFC 9449), access token có thể được cấp với `token_type: DPoP`. Một request điển hình:
+In OAuth 2.0 DPoP (RFC 9449), an access token can be issued with `token_type: DPoP`. A typical request:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -389,17 +389,17 @@ Authorization: DPoP <DPOP_BOUND_ACCESS_TOKEN>
 DPoP: <SIGNED_DPOP_PROOF_JWT>
 ~~~
 
-Resource Server phải xác minh ít nhất các ràng buộc thích hợp:
+The Resource Server must verify at least the appropriate constraints:
 
-- Access token hợp lệ, đúng issuer, audience, scope và thời gian.
-- Proof JWT có JOSE type `dpop+jwt`, chữ ký hợp lệ bằng public key được chỉ ra đúng chuẩn; thuật toán phù hợp, không dùng `none`.
-- `htm` và `htu` trong proof tương ứng HTTP method và URI mục tiêu theo quy tắc chuẩn hóa của DPoP.
-- `iat` nằm trong cửa sổ chấp nhận; `jti` chưa dùng lại theo chính sách chống replay.
-- `ath` trong proof ràng buộc với **access token thực sự được trình**; tính/hash theo RFC 9449.
-- JWK thumbprint của khóa proof khớp ràng buộc trong token, thường là `cnf.jkt`.
-- `nonce` khi AS/RS yêu cầu, cùng các bước kiểm tra bổ sung theo profile.
+- Access token is valid, matching issuer, audience, scope, and time.
+- Proof JWT has JOSE type `dpop+jwt`, valid signature with the properly specified public key; acceptable algorithm, never `none`.
+- `htm` and `htu` in the proof match the HTTP method and target URI per DPoP normalization rules.
+- `iat` falls within the accepted window; `jti` has not been replayed under anti-replay policy.
+- `ath` in the proof binds to the **actual presented access token**, hashed per RFC 9449.
+- JWK thumbprint of the proof key matches the binding in the token, typically `cnf.jkt`.
+- `nonce` when required by AS/RS, along with additional profile checks.
 
-Claims proof minh họa (chỉ payload, **không phải proof JWT đã ký**):
+Illustrative proof claims (payload only, **not a signed proof JWT**):
 
 ~~~json
 {
@@ -411,35 +411,35 @@ Claims proof minh họa (chỉ payload, **không phải proof JWT đã ký**):
 }
 ~~~
 
-**Không nhận DPoP proof thay access token.** Proof là bằng chứng sở hữu khóa liên quan **request và access token**, không có `scope` hoặc grant API thay thế access token. DPoP proof cũng **không tự động là client authentication** cho danh tính client được đăng ký.
+**Never accept a DPoP proof in place of an access token.** The proof proves key possession tied to the **request and access token**; it carries no `scope` or API grant replacing the access token. A DPoP proof is also **not client authentication** for a registered client identity.
 
-### mTLS certificate-bound access token
+### mTLS certificate-bound access tokens
 
-Theo RFC 8705, AS có thể phát hành access token ràng buộc với client certificate; metadata token có thể chứa `cnf` với thumbprint certificate như `x5t#S256`. Resource Server phải đối chiếu bằng chứng TLS client certificate tương ứng tại request API. Chỉ kiểm tra signature của token mà **bỏ qua certificate binding** sẽ làm mất ý nghĩa sender constraint.
+Per RFC 8705, an AS can issue access tokens bound to a client certificate; token metadata may carry `cnf` with a certificate thumbprint such as `x5t#S256`. The Resource Server must compare the actual mTLS client certificate on the API request. Checking only the token signature while **ignoring certificate binding** defeats sender constraining.
 
-**mTLS client authentication tại token endpoint** và **mTLS-bound access token tại API** là hai cơ chế liên quan nhưng độc lập: xác thực client khi xin token không tự bảo đảm mọi API call sau đó được chứng minh bằng certificate.
+**mTLS client authentication at the token endpoint** and **mTLS-bound access tokens at the API** are related yet independent: authenticating the client when obtaining a token does not automatically prove every subsequent API call via certificate.
 
-## 13. JWE, nested JWT và format-specific validation
+## 13. JWE, nested JWTs, and format-specific validation
 
-JWT có thể ở dạng **JWS** (thường ba phân đoạn trong Compact Serialization) hoặc **JWE** (thường năm phân đoạn). Điều đó nói về **cách bảo vệ nội dung** chứ không tự chỉ ra token là access hay ID token.
+A JWT can be formatted as **JWS** (typically three Compact Serialization segments) or **JWE** (typically five segments). That specifies **how contents are protected**, not whether the token is an access or ID token.
 
-Với JWE, payload mã hóa không thể Base64url decode trực tiếp thành JSON claims. Resource Server/Client cần **giải mã bằng khóa phù hợp, xác minh cơ chế xác thực mã hóa, rồi kiểm tra token purpose và claims**. Nếu JWE chứa JWS (nested JWT), cần thực hiện đúng thứ tự xử lý/kiểm tra của profile, không dừng ở bước “giải mã thành công”.
+With JWE, the encrypted payload cannot simply be Base64url-decoded into JSON claims. The Resource Server/Client must **decrypt with the right key, verify authenticated encryption, and then validate token purpose and claims**. If a JWE wraps a JWS (nested JWT), execute the profile's processing/verification steps in order rather than stopping at "decryption succeeded."
 
-Một hệ thống có thể gặp:
+A system might encounter:
 
-- JWT access token JWS: chữ ký và claims được API xác minh.
-- JWT access token JWE: API hoặc thành phần được chỉ định giải mã/xác minh theo profile.
-- OIDC ID token ký/mã hóa: chỉ client OIDC được chỉ định xử lý để xác nhận authentication.
-- Opaque access token: API dùng introspection.
-- Refresh token dạng opaque hay định dạng nội bộ: chỉ AS token endpoint xử lý.
+- JWS JWT access tokens: signature and claims verified by the API.
+- JWE JWT access tokens: designated API or component decrypts/verifies per profile.
+- Signed/encrypted OIDC ID tokens: handled solely by the designated OIDC client to confirm authentication.
+- Opaque access tokens: API uses introspection.
+- Opaque or internal-format refresh tokens: handled solely by the AS token endpoint.
 
-**Không xây thuật toán tự đoán usage dựa vào số dấu chấm, độ dài, ký tự Base64url hoặc việc payload có `sub`.** Token purpose là hợp đồng giữa issuer và bên nhận, được thực thi bằng profile/metadata, audience và kiểm tra bảo mật.
+**Never build heuristics guessing usage from dot counts, string lengths, Base64url characters, or the presence of `sub`.** Token purpose is a contract between issuer and recipient, enforced through profiles/metadata, audience, and security checks.
 
-## 14. Java: tách bộ xác minh theo từng token purpose
+## 14. Java: separating verifiers by token purpose
 
-Trong ứng dụng Java/Spring Security, nên cấu hình **bộ xác minh access token riêng cho Resource Server**, **bộ kiểm tra ID token riêng tại OIDC Client** và **logic refresh token riêng tại AS**. Không dùng một hàm `decodeJwt()` chung rồi trả claims cho mọi endpoint.
+In Java/Spring Security applications, configure **a dedicated access token verifier for the Resource Server**, **a dedicated ID token validator at the OIDC Client**, and **dedicated refresh token logic at the AS**. Never write a shared `decodeJwt()` returning claims to every endpoint.
 
-Pseudo-interface Java 17 sau cho thấy cách **tách trách nhiệm**, không phải API thực của thư viện; implementation cần dùng thư viện JWT/OAuth đã được kiểm thử:
+The Java 17 pseudo-interface below shows how to **separate responsibilities**, not a real library API; real implementations must use tested JWT/OAuth libraries:
 
 ~~~java
 import java.time.Instant;
@@ -448,9 +448,9 @@ import java.util.Set;
 public final class TokenPurposeExample {
     private TokenPurposeExample() {}
 
-    // Chỉ được tạo sau khi verifier đáng tin đã kiểm tra
-    // format/profile, signature hoặc introspection, type,
-    // issuer, audience, expiry và sender constraint nếu có.
+    // Constructed ONLY after a trusted verifier checks
+    // format/profile, signature or introspection, type,
+    // issuer, audience, expiry, and sender constraint if any.
     public record VerifiedApiAccess(
             String issuer,
             Set<String> audiences,
@@ -484,8 +484,8 @@ public final class TokenPurposeExample {
             String orderId,
             OrderPolicy policy
     ) {
-        // Một lớp phòng vệ bổ sung. Bộ verifier vẫn phải
-        // từ chối token sai type, issuer, audience hoặc time.
+        // Defense-in-depth layer. The verifier must still
+        // reject tokens with wrong type, issuer, audience, or time.
         if (!access.audiences().contains(
                 "https://orders-api.example.test")) {
             return 401;
@@ -504,14 +504,14 @@ public final class TokenPurposeExample {
 }
 ~~~
 
-**Giới hạn bảo mật của ví dụ:**
+**Security limitations of this example:**
 
-- `VerifiedApiAccess` là dữ liệu **đã xác minh**, không phải kết quả Base64url decode hoặc JSON do client gửi. Java record này không tự chống được việc một lập trình viên tạo instance giả, vì vậy trong triển khai thật cần tổ chức API/middleware để chỉ verifier có quyền tạo security principal được tin cậy.
-- Method `verifyForOrdersApi` cần ràng buộc **đúng token purpose (access)**, issuer, audience, JOSE type/profile, signature/introspection, TTL và DPoP/mTLS proof (nếu được yêu cầu); interface không tự thực hiện các bước đó.
-- Scope và `OrderPolicy` chỉ được dùng **sau khi verifier thành công**. Không dùng ID token OIDC hoặc refresh token để tạo `VerifiedApiAccess`.
-- Kết quả 401/403 chỉ minh họa phân loại. Code ứng dụng cần xây HTTP response và `WWW-Authenticate` đúng giao thức, tránh lộ thông tin đối tượng; kết quả đọc dữ liệu thật còn phụ thuộc controller/database.
+- `VerifiedApiAccess` represents **verified** data, not Base64url-decoded bytes or client-sent JSON. This Java record does not by itself prevent a developer from instantiating a fake record, so real implementations must structure APIs/middleware so only the verifier constructs trusted security principals.
+- `verifyForOrdersApi` must enforce **proper token purpose (access)**, issuer, audience, JOSE type/profile, signature/introspection, TTL, and DPoP/mTLS proof (if required); the interface does not enforce those by itself.
+- Scope and `OrderPolicy` are evaluated **only after the verifier succeeds**. Never build `VerifiedApiAccess` from an OIDC ID token or refresh token.
+- 401/403 codes illustrate classification only. Application code must craft protocol-compliant HTTP responses and `WWW-Authenticate` headers without leaking object info; real data access also depends on controllers/databases.
 
-### Pseudocode Resource Server cho token type/usage
+### Resource Server pseudocode for token type/usage
 
 ~~~text
 function authenticateApiRequest(request):
@@ -521,7 +521,7 @@ function authenticateApiRequest(request):
         reject(401)
 
     policy = ordersApiTokenAcceptancePolicy
-    // Ví dụ: trusted issuer, accepted token formats and profiles,
+    // E.g.: trusted issuer, accepted token formats and profiles,
     // purpose=ACCESS, audience=Orders API, allowed auth schemes.
 
     if scheme == "Bearer":
@@ -538,137 +538,137 @@ function authenticateApiRequest(request):
     reject if access invalid or wrong token purpose
 
     require scope for endpoint
-    require resource ownership, tenant and application policy
+    require resource ownership, tenant, and application policy
     continue request
 ~~~
 
-Việc `validateBearer`/`validateDpopBound` có thể sử dụng JWS verifier hoặc opaque introspection tùy contract. Không nên dùng mẹo “thử ID-token verifier nếu access-token verifier lỗi”, vì như vậy đã mở đường cho token confusion.
+`validateBearer`/`validateDpopBound` may use a JWS verifier or opaque introspection per contract. Never use the trick "try the ID-token verifier if the access-token verifier fails," as that opens the door to token confusion.
 
-## 15. Phản hồi lỗi và audit theo nguyên nhân, không chỉ theo chữ ký
+## 15. Error responses and auditing by cause, not just signature
 
-Khi token sai mục đích, API cần phản hồi có kiểm soát, không tiết lộ raw token hoặc thông tin cấu hình nhạy cảm.
+When a token is used for the wrong purpose, the API must respond safely without exposing raw tokens or sensitive configuration.
 
-| Tình huống | Cách xử lý phù hợp | Nhóm audit nội bộ |
+| Situation | Appropriate handling | Internal audit category |
 |---|---|---|
-| Thiếu access token | Thường `401` và Bearer challenge nếu dùng Bearer | `TOKEN_MISSING` |
-| ID token được trình như access token | Từ chối `401`/`invalid_token` theo profile | `WRONG_TOKEN_PURPOSE` |
-| JWT access token thiếu `typ=at+jwt` khi policy RFC 9068 bắt buộc | Từ chối | `INVALID_TOKEN_TYPE` |
-| Access token đúng purpose nhưng sai `aud` | Từ chối `401` | `INVALID_AUDIENCE` |
-| Access token hết hạn | Từ chối `401` | `EXPIRED_TOKEN` |
-| Token hợp lệ nhưng thiếu `orders:read` | Thường `403`, có thể `insufficient_scope` | `INSUFFICIENT_SCOPE` |
-| Token hợp lệ, đủ scope nhưng user không có quyền trên order | `403` hoặc `404` theo policy | `OBJECT_POLICY_DENIED` |
-| DPoP-bound token không có proof hoặc proof sai | Từ chối theo DPoP profile | `DPOP_PROOF_INVALID` |
-| Refresh token gửi trực tiếp tới API | Từ chối, không chuyển sang token endpoint thay client | `WRONG_TOKEN_PURPOSE` |
-| Refresh token sai client hoặc đã rotation | AS từ chối grant; dùng error phù hợp như `invalid_grant` | `REFRESH_BINDING_OR_REUSE` |
+| Missing access token | Typically `401` and Bearer challenge if using Bearer | `TOKEN_MISSING` |
+| ID token presented as access token | Reject `401`/`invalid_token` per profile | `WRONG_TOKEN_PURPOSE` |
+| JWT access token missing `typ=at+jwt` when RFC 9068 policy requires it | Reject | `INVALID_TOKEN_TYPE` |
+| Access token right purpose but wrong `aud` | Reject `401` | `INVALID_AUDIENCE` |
+| Expired access token | Reject `401` | `EXPIRED_TOKEN` |
+| Valid token lacking `orders:read` | Typically `403`, optionally `insufficient_scope` | `INSUFFICIENT_SCOPE` |
+| Valid token, sufficient scope, user lacks permission on order | `403` or `404` per policy | `OBJECT_POLICY_DENIED` |
+| DPoP-bound token missing proof or invalid proof | Reject per DPoP profile | `DPOP_PROOF_INVALID` |
+| Refresh token sent directly to API | Reject; do not forward to token endpoint on client's behalf | `WRONG_TOKEN_PURPOSE` |
+| Refresh token wrong client or rotated | AS rejects grant; use appropriate error such as `invalid_grant` | `REFRESH_BINDING_OR_REUSE` |
 
-Ví dụ Bearer challenge khi access token không hợp lệ:
+Example Bearer challenge for invalid access token:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 ~~~
 
-Khi token hợp lệ nhưng thiếu scope, Resource Server có thể trả:
+When a token is valid but lacks scope, the Resource Server can return:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="orders:read"
 ~~~
 
-Lỗi DPoP có thể có cách challenge và nonce riêng theo RFC 9449; không áp dụng mù quáng mọi mã lỗi Bearer sang DPoP.
+DPoP errors can follow distinct challenge and nonce rules per RFC 9449; never blindly apply every Bearer error code to DPoP.
 
-**Không log raw access/refresh/ID token, DPoP proof, client assertion, authorization code, PKCE verifier, secret hoặc session cookie.** Log nên dùng mã sự kiện, issuer/client ID hợp lệ, audience, route template, reason code, token reference pseudonym, correlation ID và thời điểm. Nếu token chưa được xác minh, không ghi `sub` của payload untrusted như một chủ thể đã xác thực.
+**Never log raw access/refresh/ID tokens, DPoP proofs, client assertions, authorization codes, PKCE verifiers, secrets, or session cookies.** Logs should record event codes, validated issuer/client IDs, audience, route templates, reason codes, pseudonymized token references, correlation IDs, and timestamps. If a token failed verification, never log `sub` from an untrusted payload as a verified subject.
 
-## 16. Case study: bốn token cùng một AS, nhưng chỉ một token hợp lệ cho API
+## 16. Case study: four tokens from one AS, only one valid for the API
 
-Giả sử `auth.example.test` là issuer tin cậy. Ứng dụng `orders-web` đăng nhập user `user-42` và được cấp:
+Suppose `auth.example.test` is a trusted issuer. App `orders-web` logs in user `user-42` and receives:
 
-1. **Access token A**: JWT theo RFC 9068, `typ=at+jwt`, `aud=https://orders-api.example.test`, `scope=orders:read`, còn hiệu lực.
-2. **ID token I**: JWT OIDC, `aud=orders-web`, `nonce` khớp login request, chữ ký hợp lệ.
-3. **Refresh token R**: opaque, chỉ dùng ở `/oauth2/token` để xin token mới và ràng buộc với `orders-web`.
-4. **Client assertion C**: JWT ký bởi `orders-bff`, `aud=https://auth.example.test/oauth2/token`, dùng xác thực client.
+1. **Access token A**: RFC 9068 JWT, `typ=at+jwt`, `aud=https://orders-api.example.test`, `scope=orders:read`, unexpired.
+2. **ID token I**: OIDC JWT, `aud=orders-web`, `nonce` matching login request, valid signature.
+3. **Refresh token R**: opaque, used only at `/oauth2/token` to obtain new tokens and bound to `orders-web`.
+4. **Client assertion C**: JWT signed by `orders-bff`, `aud=https://auth.example.test/oauth2/token`, used for client auth.
 
-Orders API có policy **chỉ nhận access token dành cho chính nó**. Kết quả:
+Orders API has a policy **accepting only access tokens intended for itself**. Outcomes:
 
-| Credential mà client trình cho Orders API | Kết quả | Lý do |
+| Credential client presents to Orders API | Result | Reason |
 |---|---|---|
-| Token A, Bearer đúng, scope và quyền trên order phù hợp | **Có thể cho phép** | Đúng type, issuer, audience, time và policy |
-| Token I, chữ ký hợp lệ | **Từ chối** | ID token dành cho OIDC client, `aud` sai API |
-| Token R (opaque) | **Từ chối** | Refresh token dành cho AS token endpoint |
-| Assertion C (JWT) | **Từ chối** | Dùng xác thực client tại AS, audience là token endpoint |
-| Token A gửi tới Billing API | **Từ chối ở Billing API** | Sai audience |
-| Token A bị sửa scope thành `orders:write` rồi Base64url encode lại | **Từ chối** | Chữ ký JWS không còn hợp lệ |
-| Token A hợp lệ nhưng user không được xem order `999` | **Từ chối** | Thiếu quyền tài nguyên, dù token hợp lệ |
-| Token A đã hết `exp` | **Từ chối** | Hết hạn; client cần token mới theo grant |
-| Access token DPoP-bound nhưng chỉ gửi Bearer token, không proof | **Từ chối** | Thiếu bằng chứng khóa theo usage |
-| Token A bị thu hồi nhưng API không kiểm tra trạng thái thu hồi | **Có rủi ro còn được chấp nhận đến `exp`** | Cần cơ chế revoke/denylist/introspection hoặc thời hạn ngắn theo policy |
+| Token A, proper Bearer, matching scope and order permission | **May permit** | Right type, issuer, audience, time, and policy |
+| Token I, valid signature | **Reject** | ID token meant for OIDC client, wrong `aud` for API |
+| Token R (opaque) | **Reject** | Refresh token meant for AS token endpoint |
+| Assertion C (JWT) | **Reject** | Used for client auth at AS, audience is token endpoint |
+| Token A sent to Billing API | **Rejected at Billing API** | Wrong audience |
+| Token A with scope altered to `orders:write` and re-encoded Base64url | **Reject** | JWS signature no longer valid |
+| Valid Token A, but user lacks permission for order `999` | **Reject** | Missing resource permission despite valid token |
+| Token A past `exp` | **Reject** | Expired; client must obtain a new token via grant |
+| DPoP-bound access token sent as Bearer without proof | **Reject** | Missing key proof matching usage |
+| Token A revoked, API does not check revocation status | **Risks still being accepted until `exp`** | Needs revoke/denylist/introspection or short TTL per policy |
 
-**Điểm mấu chốt:** token I và assertion C **có thể có chữ ký số hợp lệ**; đó không phải lỗi ký. Việc sử dụng chúng ở Orders API vẫn sai vì **purpose và audience**. Ngược lại, access token A đúng type cũng không tự cấp quyền trên mọi đơn hàng.
+**Key takeaway:** Token I and assertion C **can carry valid digital signatures**; that is not a signing flaw. Using them at Orders API is still wrong because of **purpose and audience**. Conversely, right-type access token A does not grant access to every order.
 
-### Những quyết định tại AS
+### Decisions at the AS
 
-Khi `orders-web` gửi R để xin token mới, AS cần kiểm tra refresh token còn hiệu lực, chưa dùng lại ngoài chính sách rotation, đúng client/grant, scope và audience được phép. AS **không** lấy nội dung từ ID token I để tự cấp access token A mới chỉ vì cả hai có `sub=user-42`.
+When `orders-web` sends R to request a new token, the AS must verify the refresh token is valid, not reused outside rotation policy, matches client/grant, and grants permitted scope and audience. The AS **never** uses contents from ID token I to issue a new access token A simply because both share `sub=user-42`.
 
-Khi `orders-bff` gửi assertion C, AS xác minh private key JWT client authentication theo registration; assertion chỉ chứng minh client theo profile, **không thay** việc kiểm tra authorization code hoặc refresh grant.
+When `orders-bff` sends assertion C, the AS verifies `private_key_jwt` client authentication against registration; the assertion authenticates the client per profile, **not replacing** authorization code or refresh grant checks.
 
-## 17. Ma trận kiểm thử âm tính chống token confusion
+## 17. Negative test matrix against token confusion
 
-Một bộ kiểm thử tốt phải **cố ý đưa đúng token vào sai chỗ**, không chỉ kiểm tra case thành công.
+A thorough test suite must **deliberately feed valid tokens into the wrong places**, not just test happy paths.
 
-| Test | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected result |
 |---|---|---|
-| **T1 — Correct access token** | JWT `at+jwt`, đúng issuer/aud/scope/expiry | Qua lớp token validation; vẫn xét quyền tài nguyên |
-| **T2 — ID token substitution** | ID token ký đúng cùng issuer nhưng `aud=client_id` | Resource Server từ chối |
-| **T3 — Refresh token substitution** | Refresh token opaque gửi vào `Authorization` API | API từ chối |
-| **T4 — Client assertion substitution** | Assertion JWT có `aud=token endpoint` | API từ chối |
-| **T5 — DPoP proof substitution** | Chỉ có DPoP proof JWT mà không có access token | API từ chối |
-| **T6 — Wrong audience** | Access token Orders tại Billing API | Billing từ chối |
-| **T7 — Wrong type** | JWT `typ=JWT` hoặc thiếu `typ` khi API buộc RFC 9068 | API từ chối, không fallback tùy tiện |
-| **T8 — Forged type** | Sửa `typ` hoặc `scope` rồi giữ chữ ký cũ | Xác minh chữ ký thất bại |
-| **T9 — Unknown issuer/key** | JWT có `jku` trỏ endpoint attacker | Không tải/tin khóa tùy ý; từ chối |
-| **T10 — Expired/not-yet-valid** | `exp` quá hạn hoặc `nbf` ở tương lai | Từ chối |
-| **T11 — Missing scope** | Access token hợp lệ nhưng thiếu scope | Thường `403 insufficient_scope` |
-| **T12 — BOLA/tenant** | Đủ scope, sai quyền trên object | Từ chối theo object policy |
-| **T13 — DPoP mismatch** | DPoP access token + proof sai `ath`/`htm`/`htu`/`jkt` | Từ chối |
-| **T14 — DPoP replay** | Dùng lại proof `jti` trong cửa sổ chống replay | Từ chối theo policy |
-| **T15 — Refresh token cross-client** | Client B dùng refresh token của A | AS từ chối `invalid_grant`/chính sách phù hợp |
-| **T16 — Revocation** | Token/grant bị thu hồi, tiếp tục request | Kết quả theo chiến lược chặn và SLA thu hồi; không mặc định revoke tức thì với JWT offline |
+| **T1 — Correct access token** | `at+jwt` JWT, valid issuer/aud/scope/expiry | Passes token validation; still evaluates resource permissions |
+| **T2 — ID token substitution** | Validly signed ID token from same issuer with `aud=client_id` | Resource Server rejects |
+| **T3 — Refresh token substitution** | Opaque refresh token sent in API `Authorization` header | API rejects |
+| **T4 — Client assertion substitution** | Assertion JWT with `aud=token endpoint` | API rejects |
+| **T5 — DPoP proof substitution** | DPoP proof JWT alone without an access token | API rejects |
+| **T6 — Wrong audience** | Orders access token sent to Billing API | Billing rejects |
+| **T7 — Wrong type** | JWT with `typ=JWT` or missing `typ` when API requires RFC 9068 | API rejects; no arbitrary fallback |
+| **T8 — Forged type** | Tampered `typ` or `scope` keeping old signature | Signature verification fails |
+| **T9 — Unknown issuer/key** | JWT with `jku` pointing to attacker endpoint | Does not fetch/trust arbitrary key; rejects |
+| **T10 — Expired/not-yet-valid** | Past `exp` or future `nbf` | Rejects |
+| **T11 — Missing scope** | Valid access token lacking scope | Usually `403 insufficient_scope` |
+| **T12 — BOLA/tenant** | Sufficient scope, unauthorized on object | Denies per object policy |
+| **T13 — DPoP mismatch** | DPoP access token + proof with wrong `ath`/`htm`/`htu`/`jkt` | Rejects |
+| **T14 — DPoP replay** | Proof `jti` reused within replay-protection window | Rejects per policy |
+| **T15 — Refresh token cross-client** | Client B presents A's refresh token | AS rejects `invalid_grant`/appropriate policy |
+| **T16 — Revocation** | Token/grant revoked, subsequent request sent | Outcome matches blocking strategy and revocation SLA; never assume instant revoke for offline JWTs |
 
-Khi chạy test, cần đặt **cùng issuer, cùng khóa ký** cho một số token thuộc các purpose khác nhau để chắc chắn API không chỉ dựa vào chữ ký. Cũng cần test khi có hai issuer hoặc các profile legacy để ngăn “cross-issuer confusion”.
+When running tests, configure the **same issuer and same signing key** for several tokens of different purposes to ensure the API is not relying on signature alone. Also test with two issuers or legacy profiles to guard against "cross-issuer confusion."
 
-Lưu ý **test T16**: nếu policy yêu cầu từ chối ngay sau thu hồi, hệ thống phải có biện pháp trạng thái tương ứng. Nếu chấp nhận token hết hạn tự nhiên, test cần xác nhận giới hạn thời gian/không có refresh tiếp; không được hứa bảo đảm tức thời khi kiến trúc không có.
+Note on **test T16**: if policy requires immediate rejection after revocation, the system must have a matching stateful mechanism. If natural expiration is accepted, tests must verify bounded lifetimes and no further refreshes; never promise immediate guarantees the architecture does not provide.
 
-## 18. Checklist triển khai kiểm tra type và usage
+## 18. Implementation checklist for type and usage validation
 
-1. **Định nghĩa acceptance policy theo từng endpoint:** loại token, issuer, audience, thuật toán, format, claim bắt buộc và cách sử dụng.
-2. **Tách các hiện vật:** access token cho Resource Server, ID token cho OIDC client, refresh token cho token endpoint, authorization code cho code exchange, client assertion cho AS.
-3. **Không nhầm các trường tên gần giống:** `token_type` (Bearer/DPoP), JWT `typ` (at+jwt/dpop+jwt), `token_type_hint` và `grant_type`.
-4. **Áp dụng explicit typing khi profile hỗ trợ:** với RFC 9068, yêu cầu JWT `typ=at+jwt` đúng quy tắc; không mặc định mọi JWT đều là access token.
-5. **Xác minh chữ ký hoặc introspection trước khi tin claims:** không dựa trên Base64url decode, `kid`/`jku` tự khai hoặc thuật toán tùy ý.
-6. **Luôn kiểm tra `iss` và `aud`:** token API A không được dùng cho API B; ID token cho client không được dùng gọi API.
-7. **Kiểm tra thời gian và trạng thái:** `exp`, `nbf`, clock skew hợp lý, revocation/denylist khi cần.
-8. **Kiểm tra sender constraint:** DPoP `ath`, `htm`, `htu`, `jti`, `cnf.jkt`; mTLS-bound certificate thumbprint nếu áp dụng.
-9. **Phân quyền đúng:** scope được cấp, client/user/tenant và quyền đối tượng; không thay object policy bằng kiểm tra type.
-10. **Bảo vệ refresh token tại AS:** đúng client/grant, rotation/reuse detection, không cấp thêm scope ngoài grant.
-11. **Không trộn verifier:** Resource Server không “thử” OIDC ID token decoder sau khi access token validator từ chối.
-12. **Không suy đoán theo hình thức:** JWT/opaque/JWE và số dấu chấm không phải tiêu chí xác định purpose.
-13. **Ghi audit an toàn:** token purpose, failure reason, issuer/audience phù hợp và correlation; không log raw token hoặc secret.
-14. **Test các trường hợp sai usage:** ID/refresh/assertion/proof tại API, access token sai audience, typ giả, replay và token sau thu hồi.
-15. **Rà soát chuẩn/profile khi nâng cấp:** nhiều issuer, legacy token, token exchange và downstream API cần policy mục đích riêng.
+1. **Define acceptance policy per endpoint:** token types, issuers, audiences, algorithms, formats, mandatory claims, and presentation methods.
+2. **Isolate artifacts:** access tokens for Resource Servers, ID tokens for OIDC clients, refresh tokens for token endpoints, authorization codes for code exchange, client assertions for AS.
+3. **Never confuse similarly named fields:** `token_type` (Bearer/DPoP), JWT `typ` (`at+jwt`/`dpop+jwt`), `token_type_hint`, and `grant_type`.
+4. **Enforce explicit typing when supported:** with RFC 9068, enforce `typ=at+jwt` per rules; never assume every JWT is an access token.
+5. **Verify signatures or introspection before trusting claims:** never rely on Base64url decoding, self-declared `kid`/`jku`, or arbitrary algorithms.
+6. **Always verify `iss` and `aud`:** API A tokens cannot be used at API B; client ID tokens cannot call APIs.
+7. **Check time and status:** `exp`, `nbf`, reasonable clock skew, revocation/denylist when needed.
+8. **Check sender constraints:** DPoP `ath`, `htm`, `htu`, `jti`, `cnf.jkt`; mTLS-bound certificate thumbprint if applicable.
+9. **Authorize properly:** granted scope, client/user/tenant, and object permissions; type validation never replaces object policy.
+10. **Protect refresh tokens at the AS:** right client/grant, rotation/reuse detection, never granting scopes beyond the grant.
+11. **Never mix verifiers:** Resource Server must never "try" the OIDC ID token decoder after the access token validator rejects.
+12. **Never guess by appearance:** JWT/opaque/JWE and dot counts are not criteria for determining purpose.
+13. **Safe audit logging:** token purpose, failure reason, appropriate issuer/audience, and correlation; never log raw tokens or secrets.
+14. **Test invalid usage cases:** ID/refresh/assertion/proof at API, wrong-audience access token, forged `typ`, replay, and post-revocation tokens.
+15. **Review specs/profiles on upgrades:** multiple issuers, legacy tokens, token exchange, and downstream APIs need dedicated purpose policies.
 
-**Ghi nhớ:** một token chỉ được chấp nhận khi **đúng điểm nhận, đúng mục đích, đúng cách trình, được xác minh bằng nguồn tin cậy, còn hiệu lực và đáp ứng scope/chính sách tài nguyên**. Kiểm tra chữ ký, giải mã JWT hoặc thấy `active: true` chỉ là **một phần** của quá trình đó. Việc tách đúng *token type* và *usage* là lớp bảo vệ quan trọng chống **token substitution, cross-JWT confusion và replay**.
+**Remember:** a token is accepted only when **at the right receiving point, for the right purpose, presented properly, verified from a trusted source, unexpired, and compliant with scope and resource policy**. Verifying a signature, decoding a JWT, or seeing `active: true` is only **part** of that process. Separating *token type* and *usage* cleanly is an essential defense against **token substitution, cross-JWT confusion, and replay**.
 
-### Tài liệu chuẩn để tham khảo
+### Standard references
 
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization grant, access token, refresh token, `token_type` và token endpoint.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách trình bearer token và xử lý lỗi.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims và `typ` trong JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) và [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): bảo vệ mật mã và định dạng JOSE.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, algorithm validation và cross-JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token profile và `typ=at+jwt`.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token validation và audience dành cho client.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`, `token_type` và trạng thái opaque token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint và `token_type_hint`.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof, thumbprint binding và chống replay.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc certificate và token usage.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): quản lý token, refresh và yêu cầu bảo mật OAuth hiện đại.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization grants, access tokens, refresh tokens, `token_type`, and token endpoint.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): presenting bearer tokens and error handling.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims and `typ` in JWTs.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) and [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cryptographic protection and JOSE formats.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, algorithm validation, and cross-JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token profile and `typ=at+jwt`.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token validation and client-targeted audience.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`, `token_type`, and opaque token status.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint and `token_type_hint`.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof, thumbprint binding, and replay protection.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): certificate binding and token usage.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token management, refresh handling, and modern OAuth security requirements.

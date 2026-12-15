@@ -1,16 +1,16 @@
-# Log reason tổng quát khi xác thực HTTP request bằng HMAC
+# Logging General Reasons When Authenticating HTTP Requests with HMAC
 
-## 1. Vì sao cần log reason tổng quát?
+## 1. Why Log General Reasons?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, một HTTP request được xác thực bằng HMAC tạo từ **shared secret** và **canonical request** đã thỏa thuận. Hợp đồng ký có thể bao gồm method, URI, các header và/hoặc digest của body. Server phải kiểm tra chữ ký, timestamp/nonce để chống replay, trạng thái key khi rotation và tác động của proxy/gateway. Khi đã xác thực được principal, hệ thống vẫn cần **phân quyền** độc lập.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, an HTTP request is authenticated using an HMAC computed from a **shared secret** and an agreed **canonical request**. The signing contract may cover the method, URI, headers, and/or body digest. The server must verify the signature, check timestamp/nonce against replay, enforce key state during rotation, and account for proxy/gateway effects. Once the principal is authenticated, the system must still enforce **authorization** independently.
 
-Chương **Security logging** tập trung vào việc ghi nhận các sự kiện bảo mật mà không biến hệ thống log thành nơi lộ bí mật. Bài **Log reason tổng quát** trả lời ba câu hỏi:
+The **Security logging** chapter focuses on recording security events without turning the logging system into a secret-leakage vector. The **Log general reasons** lesson answers three questions:
 
-1. Khi HMAC verification thất bại, **nên ghi nhận nhóm nguyên nhân nào** để vận hành và điều tra có thể hành động?
-2. Thông tin **nào được trả cho client**, thông tin nào chỉ được giữ trong log nội bộ?
-3. Làm sao bảo đảm log không chứa shared secret, chữ ký, canonical request nhạy cảm, body, dữ liệu định danh không cần thiết hoặc chuỗi do đối tượng tấn công điều khiển?
+1. When HMAC verification fails, **which reason categories should be recorded** so operations and investigations can take action?
+2. Which details **may be returned to the client**, and which must stay strictly in internal logs?
+3. How do we ensure logs never contain shared secrets, signatures, sensitive canonical requests, bodies, unnecessary identifying data, or attacker-controlled strings?
 
-Ví dụ đối tác gọi:
+Example partner call:
 
 ~~~http
 POST /api/signed/payments HTTP/1.1
@@ -23,64 +23,64 @@ X-Signature: <base64-signature>
 {"amount":125000,"currency":"VND"}
 ~~~
 
-Nếu chữ ký sai, service trả lỗi xác thực nhất quán. Ở nội bộ, service vẫn cần biết lỗi đến từ input thiếu, signature không hợp lệ, replay, lệch đồng hồ hoặc hệ thống xác minh không khả dụng. **“Log reason tổng quát”** nghĩa là ghi các **mã lý do có kiểm soát, ổn định, đủ phân nhóm**, thay vì ghi toàn bộ exception message, canonical string hoặc giá trị do client cung cấp.
+If the signature is invalid, the service returns a consistent authentication error. Internally, the service still needs to know whether the failure came from missing input, an invalid signature, replay, clock skew, or an unavailable verification store. **"Logging general reasons"** means recording **controlled, stable, well-grouped reason codes** instead of dumping full exception messages, canonical strings, or client-supplied values.
 
-## 2. Hai nơi tiêu thụ thông tin lỗi có mục đích khác nhau
+## 2. Two Consumers of Error Information with Different Goals
 
-Client cần biết **hành động tiếp theo**: ký lại request, điều chỉnh thời gian hệ thống, kiểm tra quyền truy cập hoặc thử lại khi hệ thống đang gián đoạn. Đội vận hành cần số liệu để chẩn đoán lỗi tích hợp, phát hiện replay và xác định sự cố key/nonce store. Hai nhu cầu này không đòi hỏi phải công khai mọi nguyên nhân xác minh.
+Clients need to know **what action to take next**: re-sign the request, adjust system clocks, verify permissions, or retry when the system is temporarily unavailable. Operations teams need metrics to diagnose integration bugs, detect replays, and pinpoint key/nonce store outages. Neither need requires disclosing every internal verification reason publicly.
 
-| Kênh | Nội dung nên cung cấp | Nội dung cần tránh |
+| Channel | Content to Provide | Content to Avoid |
 |---|---|---|
-| HTTP response cho client | HTTP status chính xác, error code công khai ổn định, request ID được chuẩn hóa | Key có tồn tại không, secret, MAC kỳ vọng, canonical string, nonce đã dùng lúc nào |
-| Security event nội bộ | Mã reason từ enum có kiểm soát, trạng thái, route template, trace ID, kết quả authn/authz | Header HMAC nguyên văn, request/response body, raw query chứa dữ liệu nhạy cảm |
-| Metrics | Bộ đếm theo reason/status/route nhóm và số liệu độ trễ | Key ID/nonce/signature/trace ID làm nhãn metric |
-| Trace | Span xác minh và trạng thái tổng quát, correlation giữa gateway và service | Tự động ghi nguyên header/body, URL chứa token hoặc query nhạy cảm |
-| Điều tra có kiểm soát | Có thể cần bằng chứng bổ sung từ hệ thống chuyên dụng, theo thời hạn và quyền riêng | Bật debug toàn bộ credential trong production |
+| HTTP response to client | Accurate HTTP status, stable public error code, normalized request ID | Whether key exists, secret, expected MAC, canonical string, when nonce was previously used |
+| Internal security event | Controlled enum reason code, status, route template, trace ID, authn/authz outcome | Verbatim HMAC headers, request/response bodies, raw queries holding sensitive data |
+| Metrics | Counters by reason/status/route group and latency metrics | Key ID/nonce/signature/trace ID as metric labels |
+| Trace | Verification span and overall status, correlation across gateway and service | Auto-capturing raw headers/bodies, URLs containing tokens or sensitive queries |
+| Controlled investigation | May require supplemental evidence from a dedicated system with strict TTL and separate permissions | Turning on full credential debug logging in production |
 
-Một API có thể trả cùng lỗi **401 Unauthorized** cho key ID không tồn tại, chữ ký sai, timestamp bị từ chối và nonce replay. Điều này hạn chế khả năng dùng response làm **oracle** suy đoán key/secret và giúp client xử lý lỗi nhất quán.
+An API can return the same **401 Unauthorized** for a non-existent key ID, wrong signature, rejected timestamp, and replayed nonce. This limits using responses as an **oracle** to guess keys/secrets and lets clients handle errors uniformly.
 
-Ngược lại, lỗi kho nonce/secret không khả dụng là vấn đề vận hành: response **503 Service Unavailable** có thể phù hợp hơn 401 vì không có đủ cơ sở kết luận credential sai. Tuy vậy, request **vẫn phải bị chặn** vì không thể bảo đảm xác thực/chống replay.
+Conversely, an unavailable nonce/secret store is an operational issue: **503 Service Unavailable** may be more appropriate than 401 since there is no basis to conclude the credentials are wrong. Even so, the request **must still be blocked** because authentication/anti-replay cannot be guaranteed.
 
-## 3. Một taxonomy reason đủ rộng và ổn định
+## 3. A Broad, Stable Reason Taxonomy
 
-### 3.1. Các mã reason dành cho nội bộ
+### 3.1. Internal Reason Codes
 
-Taxonomy đề xuất cho service HMAC (tên mã chỉ là ví dụ, cần version và thống nhất trong hệ thống):
+Suggested taxonomy for an HMAC service (code names are illustrative and should be versioned and standardized system-wide):
 
-| Reason code nội bộ | Khi nào ghi | Nhóm sự kiện |
+| Internal Reason Code | When Logged | Event Group |
 |---|---|---|
-| `CREDENTIAL_MISSING` | Route yêu cầu HMAC nhưng thiếu một hoặc nhiều trường ký | `authn_rejected` |
-| `CREDENTIAL_MALFORMED` | Header lặp, signature encoding sai, timestamp/nonce sai cú pháp | `authn_rejected` |
-| `CREDENTIAL_INVALID` | Key không còn được chấp nhận, signature không khớp, canonical contract không xác minh được | `authn_rejected` |
-| `FRESHNESS_REJECTED` | Timestamp ngoài cửa sổ đã cấu hình | `authn_rejected` |
-| `REPLAY_REJECTED` | Nonce đã được claim trong phạm vi client/key tương ứng | `authn_rejected` |
-| `VERIFICATION_UNAVAILABLE` | Lỗi key store, nonce store hoặc thành phần cần thiết để xác minh | `authn_unavailable` |
-| `AUTHORIZATION_DENIED` | Principal HMAC hợp lệ nhưng không đủ quyền/không được truy cập resource | `authz_denied` |
-| `PAYLOAD_LIMIT_REJECTED` | Body vượt giới hạn kích thước trước khi xác minh | `input_rejected` |
-| `AUTHENTICATED` | Request xác thực HMAC thành công | `authn_accepted` |
+| `CREDENTIAL_MISSING` | Route requires HMAC but one or more signing fields are missing | `authn_rejected` |
+| `CREDENTIAL_MALFORMED` | Duplicate headers, invalid signature encoding, invalid timestamp/nonce syntax | `authn_rejected` |
+| `CREDENTIAL_INVALID` | Key no longer accepted, signature mismatch, canonical contract cannot be verified | `authn_rejected` |
+| `FRESHNESS_REJECTED` | Timestamp outside configured window | `authn_rejected` |
+| `REPLAY_REJECTED` | Nonce already claimed within the corresponding client/key scope | `authn_rejected` |
+| `VERIFICATION_UNAVAILABLE` | Key store, nonce store, or required verification component failed | `authn_unavailable` |
+| `AUTHORIZATION_DENIED` | Valid HMAC principal lacks permission or resource access | `authz_denied` |
+| `PAYLOAD_LIMIT_REJECTED` | Body exceeded size limit prior to verification | `input_rejected` |
+| `AUTHENTICATED` | Request passed HMAC authentication | `authn_accepted` |
 
-**Reason phải đến từ một enum hoặc bảng ánh xạ cố định**, do phía server lựa chọn theo kết quả xử lý. Không nhận `reason` từ header, không ghép `exception.getMessage()` vào log, không dùng raw client input làm tên reason.
+**Reasons must come from a fixed enum or mapping table**, chosen by the server based on processing outcomes. Never take `reason` from a header, never interpolate `exception.getMessage()` into logs, and never use raw client input as a reason name.
 
-Một quyết định hữu ích là **gộp “unknown key”, “key revoked”, “wrong secret”, “bad body digest” vào `CREDENTIAL_INVALID`** ở log thông thường. Nếu hệ thống thật sự cần phân tích sâu, sử dụng một trường chẩn đoán riêng có bảo vệ và kiểm soát quyền, không để trạng thái tồn tại của một key trở thành dữ liệu quan sát rộng rãi.
+A useful design choice is **grouping "unknown key," "key revoked," "wrong secret," and "bad body digest" under `CREDENTIAL_INVALID`** in routine logs. If the system genuinely needs deeper differentiation, use a separate protected diagnostic field with strict access controls so a key's existence never becomes broadly observable.
 
-**Không gán `BODY_MISMATCH` chỉ từ việc HMAC không khớp.** Signature sai có thể do method, raw URI, header, body, phiên bản canonical hoặc secret khác nhau. Chỉ khi có bằng chứng độc lập rằng byte body client gửi khác byte verifier nhận (ví dụ test fixture và digest trong môi trường kiểm thử) mới có cơ sở phân loại cụ thể hơn.
+**Do not assign `BODY_MISMATCH` solely from an HMAC mismatch.** A wrong signature can stem from differences in method, raw URI, headers, body, canonical version, or secret. Only when independent evidence proves the client's body bytes differed from what the verifier received (such as test fixtures and digests in a test environment) is a more specific classification justified.
 
-### 3.2. Mã lỗi HTTP và reason không phải cùng một khái niệm
+### 3.2. HTTP Status Codes and Reasons Are Not the Same Concept
 
-| Bước bị từ chối | Reason nội bộ | Response gợi ý |
+| Rejected Step | Internal Reason | Suggested Response |
 |---|---|---|
-| Thiếu/sai định dạng credential bắt buộc | `CREDENTIAL_MISSING` hoặc `CREDENTIAL_MALFORMED` | 401 theo policy của ví dụ; trường hợp lỗi cú pháp HTTP có thể là 400 |
-| Không kiểm tra được HMAC trên request | `CREDENTIAL_INVALID` | 401 |
-| Timestamp sai cửa sổ | `FRESHNESS_REJECTED` | 401 |
-| Nonce trùng | `REPLAY_REJECTED` | 401 |
-| Không truy cập được kho key/nonce | `VERIFICATION_UNAVAILABLE` | 503; fail closed |
-| Xác thực xong nhưng thiếu authority | `AUTHORIZATION_DENIED` | 403 |
-| Body vượt giới hạn | `PAYLOAD_LIMIT_REJECTED` | 413 |
-| HMAC hợp lệ, đủ quyền | `AUTHENTICATED` (và authorization outcome riêng nếu cần) | Theo kết quả nghiệp vụ |
+| Missing/malformed required credential | `CREDENTIAL_MISSING` or `CREDENTIAL_MALFORMED` | 401 per example policy; HTTP syntax errors may be 400 |
+| Unable to verify HMAC on request | `CREDENTIAL_INVALID` | 401 |
+| Timestamp outside window | `FRESHNESS_REJECTED` | 401 |
+| Duplicate nonce | `REPLAY_REJECTED` | 401 |
+| Key/nonce store unreachable | `VERIFICATION_UNAVAILABLE` | 503; fail closed |
+| Authenticated but missing authority | `AUTHORIZATION_DENIED` | 403 |
+| Body exceeds limit | `PAYLOAD_LIMIT_REJECTED` | 413 |
+| Valid HMAC, sufficient permission | `AUTHENTICATED` (and separate authorization outcome if needed) | Per business result |
 
-Đối với HTTP 401, server phải gửi header `WWW-Authenticate` với challenge áp dụng cho tài nguyên. Nếu API tự định nghĩa scheme HMAC, ví dụ `WWW-Authenticate: HMAC realm="signed-api"` là **quy ước riêng của hợp đồng**, không phải một scheme được mặc định chuẩn hóa bởi Spring Security.
+For HTTP 401, the server must send a `WWW-Authenticate` header with a challenge applicable to the resource. When an API defines a custom HMAC scheme, e.g., `WWW-Authenticate: HMAC realm="signed-api"`, this is an **API-contract convention**, not a scheme standardized out of the box by Spring Security.
 
-Ví dụ response cho nhiều nguyên nhân xác thực khác nhau:
+Example response shared across several authentication failures:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -92,51 +92,51 @@ X-Request-Id: 22a7c641a5494aa9
 {"type":"about:blank","title":"Unauthorized","status":401}
 ~~~
 
-Không gửi reason nội bộ như `REPLAY_REJECTED` hay `CREDENTIAL_INVALID` trong body lỗi nếu chính sách công khai không cho phép. Với hệ thống cần thông báo hướng dẫn “clock skew” cho client, phải cân nhắc mức độ tiết lộ và hợp đồng; trong mô hình cơ bản hãy dùng phản hồi chung, rồi đối chiếu mã request trong kênh hỗ trợ được xác thực.
+Do not send internal reasons like `REPLAY_REJECTED` or `CREDENTIAL_INVALID` in error bodies unless public policy permits. For systems needing to hint "clock skew" to clients, weigh disclosure risks and the API contract; in the baseline model, return a generic response and look up the request ID over an authenticated support channel.
 
-## 4. Luồng ghi nhận sự kiện đúng vị trí
+## 4. Emitting Events at the Right Place in the Flow
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request qua gateway] --> B[HMAC filter / verifier]
-    B --> C{Kiểm tra thế nào?}
-    C -- Thiếu/sai format/MAC --> D[401 chung cho client]
-    C -- Lệch timestamp / nonce replay --> D
-    C -- Kho key hoặc nonce lỗi --> E[503; fail closed]
-    C -- Xác thực thành công --> F[SecurityContext / principal]
-    F --> G{Đủ authority?}
-    G -- Không --> H[403]
-    G -- Có --> I[Handler nghiệp vụ]
+    A[HTTP request via gateway] --> B[HMAC filter / verifier]
+    B --> C{How did checks fare?}
+    C -- Missing/bad format/MAC --> D[Generic 401 to client]
+    C -- Clock skew / nonce replay --> D
+    C -- Key or nonce store error --> E[503; fail closed]
+    C -- Authentication succeeded --> F[SecurityContext / principal]
+    F --> G{Sufficient authority?}
+    G -- No --> H[403]
+    G -- Yes --> I[Business handler]
     D --> J[Security audit: reason enum]
     E --> J
     H --> J
-    F --> K[Authn success event, nếu policy yêu cầu]
-    J --> L[Metrics + cảnh báo + log tập trung]
+    F --> K[Authn success event, if policy requires]
+    J --> L[Metrics + alerts + centralized logs]
     K --> L
 ~~~
 
-**Tách “quyết định xác thực” và “ghi log quyết định”**: verifier xác định trạng thái có chứng cứ; lớp security/audit biến trạng thái đó thành event với schema cố định. Không để caller tự cung cấp reason hoặc message chứa dữ liệu request tùy ý.
+**Separate "making the authentication decision" from "logging the decision"**: the verifier determines an evidence-backed state; the security/audit layer turns that state into a fixed-schema event. Never allow callers to supply reasons or messages holding arbitrary request data.
 
-Thời điểm phát event:
+When to emit events:
 
-1. Tạo correlation/request ID tin cậy khi nhận request (hoặc xác thực một ID có sẵn theo quy tắc của gateway).
-2. Kiểm tra phạm vi route HMAC; không tạo failure reason cho các route cố ý không dùng HMAC.
-3. Từ kết quả verifier, ghi **một event authn outcome** cho mỗi lần kiểm tra có kết luận.
-4. Nếu xác thực thành công nhưng authorization từ chối, ghi **event authz riêng**, không đổi authn success thành “bad signature”.
-5. Khi xảy ra lỗi hạ tầng, ghi event `VERIFICATION_UNAVAILABLE` theo cách không chứa secret hoặc exception message.
-6. Dừng request theo HTTP status phù hợp; không tiếp tục chain sau khi từ chối.
+1. Generate a trusted correlation/request ID upon receiving the request (or validate an existing ID per gateway rules).
+2. Check the HMAC route scope; do not emit HMAC failure reasons on routes intentionally excluded from HMAC.
+3. From the verifier's verdict, emit **one authn outcome event** per conclusive verification check.
+4. If authentication succeeds but authorization denies access, emit a **separate authz event**; never turn authn success into "bad signature."
+5. When an infrastructure error occurs, emit `VERIFICATION_UNAVAILABLE` without secrets or exception messages.
+6. Halt the request with the appropriate HTTP status; never continue the filter chain after rejection.
 
-Trong hệ thống có nhiều filter, cần tránh ghi trùng một sự kiện ở cả verifier, filter, entry point và exception handler. Một cơ chế **centralized audit publisher** tại nơi kết luận outcome giúp event nhất quán; các bước chi tiết có thể phát metric riêng khi cần.
+In systems with multiple filters, avoid emitting duplicate events across verifier, filter, entry point, and exception handler. A **centralized audit publisher** at the decision point keeps events consistent; granular sub-steps can emit separate metrics when needed.
 
-## 5. Schema log an toàn và dễ truy vấn
+## 5. A Safe, Queryable Log Schema
 
-Thay vì ghi một câu tự do:
+Instead of writing a free-form sentence:
 
 ~~~text
 HMAC failed for keyId=merchant-a-v2 signature=abc... body={"amount":...}
 ~~~
 
-hãy ghi sự kiện có cấu trúc (JSON minh họa):
+emit a structured event (illustrative JSON):
 
 ~~~json
 {
@@ -153,46 +153,46 @@ hãy ghi sự kiện có cấu trúc (JSON minh họa):
 }
 ~~~
 
-Timestamp thường được hệ thống log tự gắn bằng clock UTC. Có thể bổ sung trace/span ID, deployment environment, gateway identity đã xác thực hoặc revision hợp đồng HMAC nếu có giá trị vận hành. Tránh các label có cardinality không giới hạn trong metric.
+Timestamps are normally attached automatically by the logging system using a UTC clock. You may add trace/span IDs, deployment environment, authenticated gateway identity, or HMAC contract revision if operationally valuable. Avoid unbounded-cardinality labels in metrics.
 
-| Field | Cách tạo an toàn |
+| Field | Safe Generation |
 |---|---|
-| `event`, `schema_version` | Hằng số của ứng dụng; thay đổi có quản lý phiên bản |
-| `outcome` và `reason` | Enum cố định từ kết quả server xác minh |
-| `http_status` | Mã thực tế được trả, do response handler quyết định |
-| `route` | **Route template** hoặc route ID được server xác định; không phải raw URL/query người dùng gửi |
-| `request_id` | ID do hệ thống tạo hoặc nhận từ gateway tin cậy, kiểm tra giới hạn dài/ký tự |
-| `principal_ref` | `anonymous` trước xác thực; sau xác thực có thể là mã tham chiếu giả danh phía server |
-| `duration_ms` | Đo từ clock đơn điệu cho elapsed time, không dùng timestamp do client khai báo |
-| `service` | Tên service do cấu hình nội bộ cung cấp |
+| `event`, `schema_version` | Application constants; version-managed on change |
+| `outcome` and `reason` | Fixed enums from server verification result |
+| `http_status` | Actual returned status code, set by the response handler |
+| `route` | Server-determined **route template** or route ID; never raw user-sent URL/query |
+| `request_id` | System-generated ID or received from trusted gateway, validated for length/charset |
+| `principal_ref` | `anonymous` prior to auth; server-side pseudonymous reference after auth |
+| `duration_ms` | Measured via monotonic clock for elapsed time, never client-declared timestamp |
+| `service` | Service name from internal configuration |
 
-**Key ID, client ID, tenant ID, IP và user agent đều có thể là dữ liệu nhận dạng.** Nếu bài toán thực sự cần truy vết theo client, hãy dùng mã tham chiếu nội bộ có kiểm soát hoặc pseudonymization theo chính sách (ví dụ một HMAC riêng cho mục đích log, với secret tách khỏi secret xác thực). Đừng đưa raw `X-Key-Id` chưa xác thực vào log hoặc metric như một định danh đáng tin; đối tượng tấn công có thể tạo giá trị tùy ý, gây log injection/cardinality explosion.
+**Key ID, client ID, tenant ID, IP, and user agent can all be identifying data.** If client-level tracing is genuinely required, use a controlled internal reference or policy-governed pseudonymization (e.g., a dedicated logging HMAC with a secret separate from authentication secrets). Never place an unverified raw `X-Key-Id` into logs or metrics as a trusted identifier; attackers can inject arbitrary values, causing log injection and cardinality explosions.
 
-### 5.1. Những thứ không nên log
+### 5.1. What Not to Log
 
-- Shared secret, chuỗi secret mã hóa Base64/hex, khóa đang rotate hoặc thông tin trong secret manager.
-- `X-Signature` nguyên văn, HMAC kỳ vọng, byte canonical request có dữ liệu nhạy cảm, raw body hoặc raw query chứa token/PII.
-- `Authorization`, cookie/session ID, API key, `X-Nonce` nguyên văn hoặc toàn bộ header map.
-- Full stack trace của lỗi credential khi exception message chứa request data/secret. Với lỗi hạ tầng, chỉ ghi loại exception và mã sự cố đã kiểm soát; chi tiết kỹ thuật cần cân nhắc quyền truy cập.
-- Bản sao toàn bộ HTTP request/response từ reverse proxy, tracing agent hoặc debug filter khi route có dữ liệu tài chính hay credential.
+- Shared secrets, Base64/hex-encoded secrets, rotating keys, or secret manager details.
+- Verbatim `X-Signature`, expected HMACs, canonical request bytes with sensitive data, raw bodies, or raw queries holding tokens/PII.
+- `Authorization`, cookie/session IDs, API keys, verbatim `X-Nonce`, or full header maps.
+- Full stack traces for credential failures when exception messages hold request data/secrets. For infrastructure failures, log only the exception class and a controlled incident code; restrict access to deep technical details.
+- Full copies of HTTP requests/responses from reverse proxies, tracing agents, or debug filters on routes carrying financial or credential data.
 
-Hash không đồng nghĩa ẩn danh: SHA-256 của thông tin có không gian giá trị nhỏ có thể bị dò; digest payload cố định có thể cho phép liên kết các giao dịch. Chỉ lưu digest khi có mục đích điều tra và chính sách retention thích hợp, ưu tiên môi trường test với payload giả.
+Hashing is not anonymization: SHA-256 over small value spaces can be brute-forced; fixed payload digests enable cross-transaction linking. Store digests only for explicit investigative needs with matching retention policies, preferring synthetic payloads in test environments.
 
-### 5.2. Chống log injection
+### 5.2. Preventing Log Injection
 
-Header từ client có thể chứa ký tự bất thường, ký tự xuống dòng sau các lớp decode hoặc chuỗi dài. Nếu nối trực tiếp vào message log, đầu vào không đáng tin có thể làm giả dòng log hoặc phá parser:
+Client headers can contain unusual characters, decoded newlines, or overly long strings. Concatenating them straight into log messages lets untrusted input forge log lines or break parsers:
 
 ~~~java
-// Không nên: đưa nội dung của client hoặc exception message vào log.
+// Avoid: placing client input or exception messages directly into logs.
 log.warn("HMAC rejected: " + request.getHeader("X-Key-Id")
         + " reason=" + exception.getMessage());
 ~~~
 
-Chỉ ghi **enum/hằng số**, giới hạn độ dài và làm sạch mọi trường cần thiết phải có nguồn từ client; để logging library thực hiện escaping JSON khi dùng structured logging. Parameterized logging giúp tránh dựng chuỗi thừa nhưng **không tự động khiến giá trị không đáng tin trở thành an toàn**.
+Log only **enums/constants**, bound lengths, and sanitize any client-influenced field that must appear; let the logging library perform JSON escaping in structured logs. Parameterized logging avoids unnecessary string building, yet **does not automatically make untrusted values safe**.
 
-## 6. Ví dụ Java 17+ với SLF4J: phát event reason tổng quát
+## 6. Java 17+ Example with SLF4J: Emitting General Reason Events
 
-Ví dụ dưới đây độc lập với cách tạo canonical request. Verifier phải trả kết quả hoặc exception đã phân loại; lớp audit chỉ nhận các field được server kiểm soát. `routeTemplate` đến từ route registry, `requestId` được phát hành/kiểm tra tại boundary, `actorRef` là danh tính giả danh từ principal đáng tin, không lấy nguyên từ HTTP header.
+The example below is independent of canonical request construction. The verifier must return a classified result or exception; the audit layer accepts only server-controlled fields. `routeTemplate` comes from the route registry, `requestId` is issued/validated at the boundary, and `actorRef` is a pseudonymous identity from the trusted principal—never copied verbatim from HTTP headers.
 
 ~~~java
 public enum HmacReason {
@@ -216,7 +216,7 @@ public record HmacAuditEvent(
         HmacReason reason,
         Integer httpStatus,
         long durationMs) {
-    // Caller chỉ truyền ID/route đã được tạo hoặc chuẩn hóa phía server.
+    // Callers pass only server-generated or server-normalized IDs/routes.
 }
 ~~~
 
@@ -235,8 +235,8 @@ public final class HmacSecurityAuditLogger {
             default -> "rejected";
         };
 
-        // Các giá trị field đã được kiểm soát tại boundary.
-        // Dùng log encoder cấu trúc (JSON) của ứng dụng trong production.
+        // Field values are already controlled at the boundary.
+        // Use the app's structured (JSON) log encoder in production.
         LOG.info(
             "security_event=hmac outcome={} reason={} status={} "
                 + "route={} request_id={} principal_ref={} duration_ms={}",
@@ -252,10 +252,10 @@ public final class HmacSecurityAuditLogger {
 }
 ~~~
 
-Một lần ghi nhận tại filter sau khi verifier kết luận:
+Emitting inside the filter right after the verifier concludes:
 
 ~~~java
-// Pseudocode điều phối; mỗi nhánh trả response và dừng chain đúng chỗ.
+// Coordination pseudocode; each branch sends a response and halts the chain cleanly.
 try {
     Authentication auth = verifier.verify(request);
     audit.record(new HmacAuditEvent(
@@ -275,19 +275,19 @@ try {
 }
 ~~~
 
-Đây là **pseudocode** để diễn tả vị trí event, không phải một servlet filter đầy đủ. Trong triển khai thực, `BadCredentialsException` có thể đại diện cho nhiều dạng sai credential; chỉ ghi reason chi tiết hơn nếu **verifier có kết quả đáng tin cậy**. `httpStatus = null` trong event success ví dụ thể hiện **chưa có HTTP response cuối cùng**; JSON encoder có thể bỏ field status khi chưa biết. Nếu cần status thực tế, hãy ghi thêm event khi response được commit hoặc tách `planned_status` và `response_status`.
+This is **pseudocode** showing event placement, not a complete servlet filter. In real implementations, `BadCredentialsException` may cover multiple credential error variants; emit a more granular reason only when the **verifier provides a trustworthy classification**. `httpStatus = null` in the success event signifies that **no final HTTP response exists yet**; JSON encoders can omit unknown status fields. To record the actual status, emit a separate event on response commit or distinguish `planned_status` from `response_status`.
 
-Để log chính xác một lần và tránh trùng lặp, có thể dùng một audit result duy nhất từ authentication/authorization decision, còn HTTP status cuối cùng được capture trong một response observer độc lập. Nếu một request đã xác thực nhưng handler trả lỗi 500, event authentication vẫn là **`AUTHENTICATED`**; không tự đổi nó thành credential failure.
+To log exactly once without duplicates, emit one authoritative audit event from the authentication/authorization decision, while capturing final HTTP status in an independent response observer. If an authenticated request hits a 500 error in the handler, the authentication event remains **`AUTHENTICATED`**; never retroactively change it to a credential failure.
 
-### 6.1. Servlet và WebFlux có điểm khác nhau
+### 6.1. Differences Between Servlet and WebFlux
 
-**Spring MVC/Servlet:** có thể gắn request ID vào `MDC` khi bắt đầu request, nhưng phải `MDC.remove(...)` hoặc `MDC.clear()` trong `finally` để tránh rò context giữa các request được xử lý trên thread pool. `AuthenticationEntryPoint` và `AccessDeniedHandler` là điểm xử lý 401/403 phù hợp, còn audit publisher ghi reason ở nơi kết luận.
+**Spring MVC/Servlet:** you can attach request ID to `MDC` at request start, provided you call `MDC.remove(...)` or `MDC.clear()` in `finally` to prevent context leaking across requests on the thread pool. `AuthenticationEntryPoint` and `AccessDeniedHandler` are appropriate points for 401/403 responses, while the audit publisher records the reason at the decision point.
 
-**Spring WebFlux:** `MDC` dựa trên `ThreadLocal` không tự đi theo chuỗi reactive khi đổi thread. Hãy dùng **Reactor Context** và cơ chế context propagation/observability tương thích (hoặc truyền correlation data tường minh). Không gọi `block()` để log và không dùng các thao tác log network blocking trên Netty event-loop. Nếu pipeline logging bất đồng bộ có hàng đợi giới hạn, cần quy tắc rõ khi đầy queue.
+**Spring WebFlux:** `ThreadLocal`-based `MDC` does not automatically follow reactive chains across thread hops. Use **Reactor Context** and compatible context-propagation/observability mechanisms (or pass correlation data explicitly). Never call `block()` to log, and never perform blocking network log I/O on the Netty event loop. If an async logging pipeline uses a bounded queue, define explicit behavior when the queue is full.
 
-## 7. Correlation qua gateway/proxy và multi-tenant
+## 7. Correlation Across Gateways/Proxies and Multi-Tenancy
 
-Một giao dịch có thể đi qua gateway, service mesh và service:
+A transaction may traverse a gateway, service mesh, and backend service:
 
 ~~~text
 Client → Gateway  →  Payment service  →  Nonce store
@@ -296,19 +296,19 @@ Client → Gateway  →  Payment service  →  Nonce store
           route map       HMAC reason
 ~~~
 
-Cho phép một correlation ID dùng để liên kết sự kiện theo request, nhưng phải xác định **ai là bên đáng tin cậy tạo ID**. Nếu client gửi `X-Request-Id`, gateway có thể tạo lại hoặc chuẩn hóa/giới hạn giá trị. Không dùng chuỗi do client gửi không giới hạn làm log field hay làm khoá phân quyền.
+A correlation ID can join events per request, provided **a trusted party generates the ID**. If the client sends `X-Request-Id`, the gateway can regenerate it or validate/bound it. Never use unbounded client strings as log fields or authorization keys.
 
-Khi gateway rewrite `/public/v1/payments` thành `/payments`, log tại service nên có **route template nội bộ** và, nếu thật sự cần, **public route ID đã được xác thực bởi gateway**. Không log toàn bộ raw URI để “so sánh cho nhanh”, bởi raw query có thể chứa token, email hay dữ liệu nhạy cảm.
+When a gateway rewrites `/public/v1/payments` to `/payments`, service logs should capture the **internal route template** and, if genuinely required, the **gateway-verified public route ID**. Never log the entire raw URI for "quick comparison," because raw queries can carry tokens, emails, or sensitive data.
 
-Trong multi-tenant, key ID có thể thuộc client/tenant khác nhau. Log `principal_ref=anonymous` khi chưa chứng thực, rồi mới gắn tenant/client reference từ key store **sau khi HMAC hợp lệ**. Không suy ra tenant đáng tin từ `X-Tenant-Id` của request chưa được xác thực.
+In multi-tenant environments, key IDs belong to different clients/tenants. Log `principal_ref=anonymous` before verification, then attach the tenant/client reference from the key store **after HMAC validates**. Never infer a trusted tenant from an unauthenticated request's `X-Tenant-Id`.
 
-Khi cần theo dõi tỷ lệ lỗi theo một đối tác, chỉ tạo nhãn định danh theo chính sách bảo vệ dữ liệu và giới hạn cardinality. Thường nên dùng dashboard theo service/route/reason, rồi tra cứu một request cụ thể bằng correlation ID trong log nội bộ có quyền.
+When tracking failure rates per partner, add identifying labels only per data-protection policy and cardinality limits. Typically, group dashboards by service/route/reason and inspect individual requests by correlation ID in access-controlled internal logs.
 
-## 8. Phân tích vận hành bằng metrics, logs và cảnh báo
+## 8. Operational Analysis Using Metrics, Logs, and Alerts
 
-### 8.1. Chọn metric có cardinality giới hạn
+### 8.1. Choosing Bounded-Cardinality Metrics
 
-Một metric dạng counter hữu ích:
+A useful counter metric:
 
 ~~~text
 hmac_auth_requests_total{
@@ -319,54 +319,54 @@ hmac_auth_requests_total{
 }
 ~~~
 
-Các label như `reason`, `outcome` và route ID là tập giá trị có thể dự đoán trước. **Không** dùng nonce, signature, raw path, request ID, key ID tự khai báo hoặc IP làm metric label; số lượng chuỗi tùy ý có thể khiến chi phí và dung lượng bộ nhớ bùng nổ.
+Labels like `reason`, `outcome`, and route ID have predictable finite sets. **Never** use nonces, signatures, raw paths, request IDs, self-declared key IDs, or IPs as metric labels; arbitrary string values explode memory and storage costs.
 
-Một số tín hiệu vận hành cần quan sát:
+Operational signals to watch:
 
-| Tín hiệu | Khả năng gợi ý | Việc kiểm tra tiếp theo |
+| Signal | Likely Indication | Next Diagnostic Step |
 |---|---|---|
-| `CREDENTIAL_INVALID` tăng đồng loạt trên một route | Proxy rewrite sai canonical, secret/algorithm đổi, client ký sai hoặc truy cập độc hại | So sánh version canonical và deployment gần nhất; dùng test vector |
-| `FRESHNESS_REJECTED` tăng | Đồng hồ client/server lệch, timestamp format hoặc retry cũ | Kiểm tra NTP/clock, skew và thời gian trung gian |
-| `REPLAY_REJECTED` tăng | Retry dùng lại nonce, duplicate delivery hoặc replay attack | Kiểm tra nonce scope, idempotency và request correlation |
-| `VERIFICATION_UNAVAILABLE` xuất hiện | Redis/key store/secret manager lỗi | Kiểm tra timeout, dependency saturation và fail closed |
-| `AUTHORIZATION_DENIED` tăng sau thay đổi role/policy | Quyền client/tenant bị thay đổi hoặc route map sai | Kiểm tra policy/authority, không sửa xác minh HMAC |
-| `PAYLOAD_LIMIT_REJECTED` tăng | SDK gửi payload lớn hoặc traffic bất thường | Kiểm tra giới hạn body và phương án streaming |
+| Sudden rise in `CREDENTIAL_INVALID` on one route | Proxy rewrite broke canonicalization, secret/algorithm changed, client mis-signed, or malicious traffic | Compare canonical versions and recent deployments; verify with test vectors |
+| Spike in `FRESHNESS_REJECTED` | Client/server clock drift, timestamp formatting issue, or stale retries | Check NTP/clocks, skew windows, and transit latency |
+| Spike in `REPLAY_REJECTED` | Retries reusing nonces, duplicate delivery, or replay attack | Check nonce scope, idempotency, and request correlation |
+| `VERIFICATION_UNAVAILABLE` appears | Redis/key store/secret manager outage | Check timeouts, dependency saturation, and fail-closed behavior |
+| Rise in `AUTHORIZATION_DENIED` after role/policy change | Client/tenant permissions changed or route mapping misconfigured | Inspect policies/authorities; do not alter HMAC verification |
+| Rise in `PAYLOAD_LIMIT_REJECTED` | SDK sending oversized payloads or anomalous traffic | Inspect body limits and streaming strategy |
 
-Không kết luận chắc chắn “đang bị tấn công” chỉ vì 401 tăng. Một bản deploy gateway thay path hoặc chính sách canonical sai có thể tạo triệu chứng tương tự. Cần đối chiếu thay đổi cấu hình, đường đi request, tỷ lệ theo route và sự cố các dịch vụ phụ thuộc.
+Do not immediately conclude "we are under attack" solely because 401s rise. A gateway deployment altering paths or canonical rules produces identical symptoms. Cross-check config changes, request paths, per-route ratios, and dependency health.
 
-### 8.2. Sampling, retention và bảo vệ luồng log
+### 8.2. Sampling, Retention, and Protecting the Log Stream
 
-Request hợp lệ có thể có lưu lượng cao; có thể tổng hợp bằng metrics, sampling log success hoặc chỉ ghi audit những thao tác quan trọng theo chính sách. Event lỗi xác thực và lỗi kho nonce cần đủ bằng chứng để giám sát, nhưng **bản thân logging không được tạo đường DoS**: giới hạn dung lượng event, số trường, kích thước queue và rate; không lấy toàn bộ request làm payload log.
+Valid requests can generate high traffic; summarize them with metrics, sample success logs, or audit only sensitive operations per policy. Auth failure and nonce store error events need enough evidence for monitoring, yet **logging itself must never become a DoS vector**: bound event size, field count, queue depth, and write rate; never capture whole requests as log payloads.
 
-Áp dụng retention theo mục đích và quy định, phân quyền truy cập log/trace, mã hóa đường truyền và nơi lưu, audit việc truy cập kho log. Đặt lại quyền định danh khi dữ liệu đi vào SIEM hoặc dịch vụ quan sát bên ngoài; tránh gửi credential tới vendor mặc định.
+Enforce purpose-based and regulatory retention, role-based access to logs/traces, encryption in transit and at rest, and auditing of log store access. Re-evaluate identification controls when shipping data to external SIEMs or observability vendors; avoid sending credentials to vendors by default.
 
-Lỗi hệ thống logging thông thường **không phải bằng chứng để cho qua HMAC**. Quyết định xác thực vẫn phải được thực thi độc lập. Nếu nghiệp vụ thuộc diện bắt buộc audit bền vững trước khi thực hiện, cần thiết kế chính sách fail closed/transactional audit riêng, đo lường hậu quả về availability; không tự ngầm biến log thành điểm cho phép xác thực.
+Routine logging system failures **are never justification to bypass HMAC**. Authentication decisions must remain independently enforced. If a business flow mandates durable auditing prior to execution, design an explicit fail-closed/transactional audit policy and measure availability impact; never let logging silently become an authentication bypass.
 
-## 9. Kiểm thử reason và tính an toàn của log
+## 9. Testing Reasons and Log Safety
 
-Để kiểm thử đúng, cần assert cả **HTTP status**, **không có side effect** khi từ chối và **audit event được phân loại đúng**. Nên có một audit sink in-memory/fake để quan sát event mà không phụ thuộc log text formatter. Test phải kiểm tra rằng không có field chứa secret hoặc raw user input.
+Proper tests must assert **HTTP status**, **absence of side effects** on rejection, and **accurate audit event classification**. Use an in-memory/fake audit sink to inspect events independently of text log formatters. Verify no field contains secrets or raw user input.
 
-| Test case | HTTP | Event reason mong đợi |
+| Test Case | HTTP | Expected Event Reason |
 |---|---|---|
-| Thiếu tất cả header HMAC trên signed route | 401 | `CREDENTIAL_MISSING` |
-| Trùng `X-Signature` hoặc signature không phải Base64 hợp lệ | 401 theo policy | `CREDENTIAL_MALFORMED` |
-| Key ID không hợp lệ hoặc MAC không khớp | 401 | `CREDENTIAL_INVALID` (không lộ key có tồn tại) |
-| Thay một byte body đã ký | 401 | `CREDENTIAL_INVALID`; không suy diễn body là nguyên nhân duy nhất |
-| Timestamp quá cũ/quá xa tương lai | 401 | `FRESHNESS_REJECTED` |
-| Gửi lại request có cùng nonce đã claim | 401 | `REPLAY_REJECTED` |
-| Hai request cạnh tranh nonce giữa hai replica | Tối đa một request qua authn | Mỗi attempt có một outcome; replay được phân nhóm đúng |
-| Key hoặc nonce store bị timeout | 503 | `VERIFICATION_UNAVAILABLE` |
-| HMAC đúng nhưng thiếu `payments:write` | 403 | Authn success và authz `AUTHORIZATION_DENIED` |
-| Body vượt hạn mức trước verify | 413 | `PAYLOAD_LIMIT_REJECTED` |
-| Proxy rewrite public path sai | 401 hoặc lỗi route theo hợp đồng | Chỉ phân loại nội bộ theo bằng chứng verifier có |
-| Request tới endpoint công khai ngoài HMAC filter | Theo route đó | Không có event lỗi HMAC giả |
-| Client gửi key ID/header chứa CRLF hoặc chuỗi rất dài | 401/400 theo policy | Log không bị chèn dòng, không in chuỗi tùy ý |
-| Client gửi signature, secret giả, JSON chứa PII | 401 | Không có credential/body trong log hoặc trace |
+| Missing all HMAC headers on signed route | 401 | `CREDENTIAL_MISSING` |
+| Duplicate `X-Signature` or invalid Base64 signature | 401 per policy | `CREDENTIAL_MALFORMED` |
+| Invalid key ID or MAC mismatch | 401 | `CREDENTIAL_INVALID` (does not reveal key existence) |
+| Single byte altered in signed body | 401 | `CREDENTIAL_INVALID`; does not assume body is sole cause |
+| Timestamp too old or too far in future | 401 | `FRESHNESS_REJECTED` |
+| Re-send request with already-claimed nonce | 401 | `REPLAY_REJECTED` |
+| Two requests race for the same nonce across two replicas | At most one passes authn | Each attempt records one outcome; replay properly classified |
+| Key or nonce store timeout | 503 | `VERIFICATION_UNAVAILABLE` |
+| Valid HMAC but missing `payments:write` | 403 | Authn success and authz `AUTHORIZATION_DENIED` |
+| Body exceeds limit before verification | 413 | `PAYLOAD_LIMIT_REJECTED` |
+| Proxy rewrites public path incorrectly | 401 or route error per contract | Classify internally strictly by verifier evidence |
+| Request to public endpoint outside HMAC filter | Per that route | No spurious HMAC failure event |
+| Client sends key ID/header with CRLF or huge string | 401/400 per policy | Logs suffer no line injection; arbitrary strings omitted |
+| Client sends signature, fake secret, JSON with PII | 401 | No credentials/body in logs or traces |
 
-Ví dụ cách kiểm thử một record event sau thất bại:
+Example verifying a rejected event:
 
 ~~~java
-// Pseudocode JUnit/Mockito: verifier trả BadCredentialsException.
+// JUnit/Mockito pseudocode: verifier throws BadCredentialsException.
 mockMvc.perform(post("/api/signed/payments")
         .header("X-Key-Id", "untrusted-attacker-value")
         .header("X-Signature", "bad-signature")
@@ -380,11 +380,11 @@ verify(auditSink).publish(argThat(event ->
 verifyNoInteractions(paymentService);
 ~~~
 
-Ở ứng dụng thật, test còn cần kiểm tra các nhánh `AuthenticationServiceException` → 503, authorization → 403, filter không gọi tiếp chain sau từ chối, request ID do gateway/service cấp an toàn và không có bản sao header/body trong auto-instrumentation.
+In real applications, also test `AuthenticationServiceException` → 503, authorization → 403, that the filter stops the chain on rejection, that request IDs are safely issued by gateway/service, and that auto-instrumentation leaves no header/body copies.
 
-### 9.1. Test “không lộ dữ liệu”
+### 9.1. "Zero Data Leak" Testing
 
-Một test có thể dùng secret/nonce/body giả có chuỗi nhận diện đặc trưng:
+Tests can inject fake secrets/nonces/bodies with recognizable sentinel strings:
 
 ~~~text
 TEST_SECRET_MUST_NOT_APPEAR
@@ -393,43 +393,43 @@ TEST_BODY_PII_MUST_NOT_APPEAR
 TEST_NONCE_MUST_NOT_APPEAR
 ~~~
 
-Sau khi chạy các request thành công và thất bại, kiểm tra output từ log encoder, trace exporter hoặc in-memory appender; mọi chuỗi nhạy cảm này phải **vắng mặt**. Chạy lại test với gateway/proxy bật access log để chắc chắn hệ thống quan sát ở biên không ghi raw URL/query hay header xác thực ngoài chính sách.
+After executing both passing and failing requests, inspect outputs from the log encoder, trace exporter, and in-memory appender; every sentinel string must be **absent**. Re-run with gateway/proxy access logging enabled to verify edge observability omits raw URLs/queries and auth headers per policy.
 
-Khi cần test log injection, tạo dữ liệu untrusted chứa newline/control characters và chuỗi dài rồi xác minh event vẫn là **một record có cấu trúc**, reason là một giá trị enum; không có sự kiện giả được sinh ra từ dữ liệu client.
+To test log injection, send untrusted inputs containing newlines/control characters and oversized strings, then confirm the output remains **a single structured record** with an enum reason and zero forged events from client input.
 
-## 10. Các lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-**Ghi `exception.getMessage()` để chẩn đoán “nhanh”.** Message từ thư viện hoặc do người viết verifier tạo có thể chứa key ID, signature, canonical request hay body; hãy ánh xạ exception sang enum reason và chỉ lưu loại lỗi kỹ thuật đã kiểm soát.
+**Logging `exception.getMessage()` for "quick" debugging.** Library or custom verifier messages can hold key IDs, signatures, canonical requests, or bodies; map exceptions to reason enums and record only controlled technical error types.
 
-**Gửi reason rất chi tiết cho client.** Phản hồi khác nhau giữa “key tồn tại nhưng MAC sai” và “key không tồn tại” có thể tạo oracle. Giữ response chung cho các nguyên nhân credential, cân nhắc chi tiết hỗ trợ qua kênh xác thực riêng.
+**Sending overly granular reasons to clients.** Differing responses between "key exists but MAC failed" and "key does not exist" create an oracle. Keep public credential responses uniform, reserving diagnostic detail for authenticated support channels.
 
-**Đưa nonce/signature/route raw vào metric label.** Dữ liệu đầu vào có cardinality gần vô hạn. Dùng route template, enum reason và service ID để lập biểu đồ; tra cứu từng request bằng trace ID trong log.
+**Putting nonces/signatures/raw routes into metric labels.** Input values have virtually infinite cardinality. Build dashboards from route templates, reason enums, and service IDs; look up individual requests in logs via trace/request ID.
 
-**Đồng nhất mọi 401 thành body mismatch.** HMAC sai còn có thể do URI, header, thuật toán, key rotation hoặc timestamp; reason tổng quát giúp tránh kết luận khi chưa có chứng cứ.
+**Equating every 401 with a body mismatch.** HMAC failures also stem from URI, headers, algorithms, key rotation, or timestamps; general reasons prevent premature assumptions without proof.
 
-**Xem 403 như thất bại xác thực HMAC.** HMAC đúng mới có principal; nếu principal thiếu quyền, đó là `AUTHORIZATION_DENIED`, không nên tăng counter signature mismatch.
+**Treating 403 as an HMAC authentication failure.** Only a valid HMAC establishes a principal; if that principal lacks permissions, it is `AUTHORIZATION_DENIED` and should not increment signature-mismatch counters.
 
-**Nuốt exception hạ tầng thành “bad credentials” rồi trả 401.** Khi kho nonce không hoạt động, cần fail closed và ghi reason hạ tầng. Không được “cho qua tạm” để tránh gián đoạn.
+**Swallowing infrastructure exceptions as "bad credentials" returning 401.** When the nonce store is down, fail closed and log the infrastructure reason. Never "temporarily pass traffic" to avoid disruption.
 
-**Ghi trùng mỗi lỗi ở nhiều lớp.** Một request có thể tạo nhiều dòng với các reason mâu thuẫn. Thiết kế một nguồn phát audit quyết định và cho tracing/metrics sử dụng cùng outcome.
+**Logging each failure redundantly across layers.** One request can spawn conflicting log lines with different reasons. Design one authoritative audit emitter and share that outcome with tracing and metrics.
 
-**Dựa vào ThreadLocal MDC trong pipeline WebFlux.** Khi đổi thread, log có thể mất/nhầm correlation ID. Dùng Reactor Context hoặc cơ chế propagation đã kiểm chứng.
+**Relying on ThreadLocal MDC in WebFlux pipelines.** Across thread hops, logs lose or swap correlation IDs. Use Reactor Context or verified context propagation.
 
-**Giữ log vĩnh viễn vì cho rằng không có secret.** Ngay cả reason, ID đã băm và route cũng có thể trở thành dữ liệu nhạy cảm khi ghép chéo; retention và truy cập phải được quản lý.
+**Retaining logs forever assuming they lack secrets.** Even reasons, hashed IDs, and routes become sensitive when correlated; manage retention and access strictly.
 
-## 11. Checklist áp dụng
+## 11. Adoption Checklist
 
-- [ ] Reason được lấy từ enum/taxonomy nội bộ, có schema version và quy tắc ánh xạ rõ ràng.
-- [ ] 401 cho chứng thực không hợp lệ; 403 cho thiếu quyền sau xác thực; 503 khi không thể xác minh; 413 khi body vượt giới hạn.
-- [ ] HTTP response không tiết lộ key tồn tại hay không, expected signature, shared secret hoặc nonce state.
-- [ ] Security event có route template, trusted correlation ID, outcome/reason, status và thời gian xử lý; không chứa raw URL/body/header HMAC.
-- [ ] Trước xác thực không coi key ID/tenant từ header là danh tính đáng tin; principal reference chỉ phát từ dữ liệu server sau khi xác minh.
-- [ ] Structured logging bảo vệ trước log injection, giới hạn kích thước event và không đưa nguyên giá trị untrusted vào log.
-- [ ] Metrics dùng label ít giá trị (reason/outcome/route), không dùng signature, nonce, key ID hoặc request ID làm label.
-- [ ] Có cơ chế bảo vệ log/trace (quyền truy cập, mã hóa, retention, audit và chia sẻ đúng mục đích).
-- [ ] Servlet MDC được dọn ở cuối request; WebFlux dùng context propagation phù hợp.
-- [ ] Mỗi attempt có outcome audit nhất quán, không ghi trùng từ nhiều security handler.
-- [ ] Key/nonce store lỗi không cho request đi qua; replay và key rotation được theo dõi bằng reason/metric riêng.
-- [ ] Kiểm thử HTTP status, side effect, mã reason và sự vắng mặt của secret/PII trong log/trace.
+- [ ] Reasons come from an internal enum/taxonomy with explicit schema versioning and mapping rules.
+- [ ] 401 for invalid authentication; 403 for missing permissions post-auth; 503 when unable to verify; 413 when body exceeds limits.
+- [ ] HTTP responses never disclose key existence, expected signatures, shared secrets, or nonce state.
+- [ ] Security events include route template, trusted correlation ID, outcome/reason, status, and processing duration; omit raw URLs/bodies/HMAC headers.
+- [ ] Pre-authentication never treats header-claimed key IDs/tenants as trusted identity; principal references come strictly from server data post-verification.
+- [ ] Structured logging defends against log injection, bounds event sizes, and never logs untrusted values verbatim.
+- [ ] Metrics use low-cardinality labels (`reason`/`outcome`/`route`), never signatures, nonces, key IDs, or request IDs.
+- [ ] Logs and traces enforce access controls, encryption, retention, auditing, and purpose-limited sharing.
+- [ ] Servlet MDC is cleared at request end; WebFlux uses proper context propagation.
+- [ ] Each attempt logs a single consistent audit outcome without duplication across security handlers.
+- [ ] Key/nonce store outages block requests; replays and key rotations are tracked with dedicated reasons/metrics.
+- [ ] Tests verify HTTP status, absence of side effects, reason codes, and absence of secrets/PII in logs and traces.
 
-**Điểm cốt lõi:** reason tổng quát là một **ngôn ngữ sự kiện có kiểm soát** giữa verifier HMAC và hệ thống quan sát. Nó giúp phân biệt lỗi credential, freshness, replay, phân quyền và hạ tầng mà không buộc ứng dụng công khai dữ liệu có thể hỗ trợ tấn công. Khi được ghi đúng thời điểm, đúng phạm vi và bảo vệ theo vòng đời dữ liệu, security logging vừa hữu ích cho vận hành vừa giữ nguyên ranh giới xác thực và phân quyền.
+**Core Takeaway:** General reason codes form a **controlled event vocabulary** between the HMAC verifier and observability systems. They distinguish credential, freshness, replay, authorization, and infrastructure issues without forcing applications to expose attack-aiding details. Logged at the right point, with the right scope, and governed across their data lifecycle, security logs assist operations while preserving authentication and authorization boundaries.

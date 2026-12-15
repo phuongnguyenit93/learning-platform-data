@@ -1,371 +1,371 @@
-# Deprovisioning test: kiểm chứng việc thu hồi truy cập đầu cuối
+# Deprovisioning Test: Verifying End-to-End Access Revocation
 
-## 1. Đã xử lý yêu cầu chưa có nghĩa đã thu hồi được truy cập
+## 1. Processing a Request Does Not Mean Access Was Revoked
 
-Deprovisioning là quá trình kết thúc hoặc giảm khả năng truy cập khi một tài khoản, quan hệ hoặc quyền không còn cần thiết. Nó có thể bao gồm vô hiệu hóa tài khoản, gỡ quyền, kết thúc phiên, thu hồi credential và xử lý các liên kết với hệ thống đích.
+Deprovisioning is the process of terminating or reducing access when an account, relationship, or privilege is no longer needed. It can include disabling accounts, removing permissions, ending sessions, revoking credentials, and handling links with target systems.
 
-Deprovisioning test kiểm tra rằng quá trình này tạo ra kết quả truy cập đúng theo phạm vi và thời hạn đã xác định.
+A deprovisioning test verifies that this process produces accurate access outcomes within defined scope and timeframes.
 
-Ví dụ, An Bình vô hiệu hóa một nhân viên tại nguồn quản lý danh tính. Connector báo thành công và directory hiển thị tài khoản không còn hoạt động. Tuy nhiên, một phiên cổng hợp đồng đã tạo trước đó vẫn có thể xuất dữ liệu.
+Running example: An Binh disables an employee in the identity management source. The connector reports success and the directory shows the account inactive. However, a previously established contract-portal session can still export data.
 
-Trong tình huống đó, kiểm tra cờ tài khoản là chưa đủ. Cần biết phiên còn được chấp nhận tới khi nào, token nào còn hiệu lực và điểm kiểm soát nào đã áp dụng thay đổi.
+In that situation, checking an account flag is insufficient. You need to know how long sessions remain accepted, which tokens stay valid, and which enforcement points have applied the change.
 
-Mục tiêu của bài là thiết kế bộ kiểm thử cho những câu hỏi này. Các tình huống và dữ liệu minh họa không phải thao tác thu hồi trên tài khoản thật.
+This lesson covers designing test suites for these questions. Illustrative scenarios and data are not live revocation operations against real accounts.
 
-## 2. Xác định rõ loại thu hồi đang kiểm tra
+## 2. Clearly Defining the Type of Revocation Under Test
 
-Không phải mọi yêu cầu deprovisioning đều có nghĩa xóa toàn bộ tài khoản.
+Not every deprovisioning request means deleting the entire account.
 
-| Tình huống | Phạm vi cần xác định |
+| Scenario | Scope to Define |
 | --- | --- |
-| Nhân viên kết thúc quan hệ với tổ chức | Những tài khoản, quyền và credential nào phải kết thúc? |
-| Nhân viên chuyển nhóm | Quyền cũ nào cần gỡ và quyền nào vẫn hợp lệ? |
-| Nhà thầu hết hạn hợp đồng | Mốc hiệu lực và các hệ thống liên quan |
-| Người dùng rời một tenant | Chỉ thu hồi tenant đó hay toàn bộ tài khoản? |
-| Vai trò tạm thời hết hiệu lực | Quyền đặc quyền và những phiên hoặc khả năng liên quan |
-| Ứng dụng ngừng sử dụng một tài khoản | Tài khoản đích, liên kết và dữ liệu cần xử lý |
-| Workload kết thúc vòng đời | Danh tính máy, credential và quyền của workload |
+| Employee leaves organization | Which accounts, permissions, and credentials must end? |
+| Employee changes teams | Which old rights must be removed and which remain valid? |
+| Contractor contract expires | Effective timestamp and affected systems |
+| User leaves one tenant | Revoke only that tenant or the whole account? |
+| Temporary role expires | Privileged rights and related sessions or capabilities |
+| App stops using an account | Target account, links, and data handling |
+| Workload reaches end of life | Machine identity, credentials, and workload permissions |
 
-Test cần chứng minh đúng phạm vi, bao gồm việc không thu hồi ngoài dự kiến. Một người rời tenant A nhưng vẫn có quan hệ hợp lệ với tenant B không nhất thiết phải mất mọi quyền ở B.
+Tests must prove exact scoping, including not revoking outside intended bounds. Someone leaving tenant A while holding a valid relationship in tenant B should not necessarily lose all rights in B.
 
-Cũng cần phân biệt kết thúc truy cập với xóa dữ liệu. Hồ sơ hoặc bằng chứng kiểm toán có thể đi theo vòng đời riêng, nhưng việc còn giữ dữ liệu không nên làm chủ thể tiếp tục có quyền ngoài phạm vi đã thu hồi.
+Also distinguish terminating access from deleting data. Audit records or files may follow separate retention lifecycles, but retaining data must never let the subject retain access outside revoked scope.
 
-Nếu chưa rõ phạm vi hoặc thời hạn, cần làm rõ yêu cầu trước khi đặt kỳ vọng. Không dùng hành vi hiện tại của connector như định nghĩa mặc định cho kết quả đúng.
+If scope or deadlines are unclear, clarify requirements before setting expectations. Never treat current connector behavior as the default definition of correctness.
 
-## 3. Lập bản đồ từ nguồn thay đổi tới điểm thực thi
+## 3. Mapping from Source of Change to Enforcement Points
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart TD
-    A[Nguồn có thẩm quyền ghi nhận thay đổi] --> B[Điều phối vòng đời]
-    B --> C[Vô hiệu hóa tài khoản hoặc gỡ quyền]
-    B --> D[Connector tới ứng dụng đích]
-    B --> E[Xử lý credential và phiên theo thiết kế]
-    C --> F[Thuộc tính và cache quyền]
-    D --> G[Trạng thái tại hệ thống đích]
-    E --> H[Điểm chấp nhận token và phiên]
-    F --> I[Yêu cầu truy cập thực tế]
+    A[Authoritative source records change] --> B[Lifecycle orchestration]
+    B --> C[Disable account or remove rights]
+    B --> D[Connector to target apps]
+    B --> E[Handle credentials and sessions per design]
+    C --> F[Attributes and permission caches]
+    D --> G[State at target system]
+    E --> H[Token and session acceptance points]
+    F --> I[Actual access requests]
     G --> I
     H --> I
-    I --> J[Đối chiếu kết quả và thời hạn]
+    I --> J[Reconcile outcome and deadlines]
 ~~~
 
-Không phải hệ thống nào cũng có đủ các nhánh. Bộ test cần theo đúng kiến trúc đang có và chỉ rõ nhánh nào nằm ngoài phạm vi.
+Not every system has all these branches. Suites must follow the actual architecture and mark out-of-scope branches explicitly.
 
-Với mỗi nhánh, cần xác định nguồn sự thật, chủ sở hữu thao tác và bằng chứng xác nhận:
+For each branch, identify source of truth, operation owner, and verification evidence:
 
-| Lớp | Bằng chứng có thể cần |
+| Layer | Evidence Potentially Needed |
 | --- | --- |
-| Nguồn vòng đời | Sự kiện hoặc trạng thái có mốc hiệu lực rõ |
-| Điều phối | Yêu cầu đã được tiếp nhận và những đích cần xử lý |
-| Connector | Kết quả thực hiện và lỗi theo từng hệ thống |
-| Hệ thống đích | Trạng thái tài khoản, membership hoặc quyền |
-| Phiên và credential | Trạng thái hiệu lực theo cơ chế tương ứng |
-| Ứng dụng | Yêu cầu thực tế không còn được thực hiện trong phạm vi đã thu hồi |
+| Lifecycle source | Event or state with explicit effective timestamp |
+| Orchestration | Request accepted and list of targets to process |
+| Connector | Execution outcome and errors per system |
+| Target system | Account, membership, or permission state |
+| Sessions and credentials | Validity state per corresponding mechanism |
+| Application | Real requests no longer execute in revoked scope |
 
-Một sự kiện được gửi không chứng minh đã được áp dụng. Một request tới hệ thống đích thành công cũng chưa chứng minh mọi đường truy cập của chủ thể đã bị chặn.
+An emitted event does not prove it was applied. A successful request to a target system does not prove every access path for the subject is blocked.
 
-## 4. Chuẩn bị tài khoản và trạng thái ban đầu có ý nghĩa
+## 4. Preparing Meaningful Accounts and Initial State
 
-Một ca thu hồi không có giá trị nếu tài khoản thử vốn đã không truy cập được trước khi bắt đầu.
+A revocation case is worthless if the test account already lacked access before starting.
 
-Nên chuẩn bị tài khoản tổng hợp với những quyền và đường truy cập đã biết, chẳng hạn:
+Prepare synthetic accounts with known rights and access paths, such as:
 
-- Một quyền cấp trực tiếp.
-- Một quyền đến từ membership.
-- Một phiên ứng dụng đang hoạt động.
-- Access token hoặc credential thử nghiệm còn hiệu lực.
-- Một hệ thống đích có tài khoản được cấp phát.
-- Một tác vụ đang chờ nếu luồng cần bao phủ.
+- A directly granted permission.
+- A permission derived from membership.
+- An active application session.
+- Valid test access tokens or credentials.
+- A target system with a provisioned account.
+- A pending task if the flow must cover it.
 
-Không cần mọi ca đều có tất cả trạng thái trên. Chọn theo mục tiêu, nhưng phải xác nhận điều kiện ban đầu.
+Not every case needs all states above. Select per test goal, while verifying preconditions.
 
-Ví dụ, trước ca thu hồi quyền đọc hợp đồng, cần chứng minh tài khoản đọc được hợp đồng tổng hợp tương ứng. Sau thu hồi, kiểm tra lại cùng loại hành động và tài nguyên.
+For instance, before testing revocation of contract-read rights, prove the account can read the matching synthetic contract. Afterward, test the exact same action and resource type.
 
-Cần có chủ thể đối chứng vẫn hợp lệ để nhận biết hệ thống đang chặn đúng người hay toàn bộ ứng dụng đã gặp lỗi.
+Keep a still-valid control subject to distinguish blocking the right person from an application-wide outage.
 
-Dữ liệu thử nên có định danh ổn định và phạm vi tenant rõ. Không dùng một email chung làm khóa đối chiếu duy nhất nếu có thể thay đổi hoặc xuất hiện ở nhiều nguồn.
+Test data should use stable identifiers and clear tenant scope. Never rely solely on a shared email as the matching key if it can change or exist across sources.
 
-Không dùng tài khoản quản trị của người vận hành làm đối tượng deprovisioning. Ca thử cần nằm trong môi trường và phạm vi được kiểm soát.
+Never use operator admin accounts as deprovisioning subjects. Cases must remain within controlled test environments and scopes.
 
-## 5. Đặt tiêu chí đầu cuối và mốc thời gian
+## 5. Setting End-to-End Criteria and Timestamps
 
-Một yêu cầu có thể được mô tả như sau:
+A requirement might be stated as:
 
 ~~~text
-Sau mốc hiệu lực đã xác định,
-trong thời hạn thu hồi của từng đường truy cập:
+Past the defined effective timestamp,
+within each access path's revocation deadline:
 
-    chủ thể không tạo được truy cập mới thuộc phạm vi bị thu hồi
-    trạng thái truy cập đang có được xử lý theo policy
-    các hệ thống đích đạt trạng thái mong đợi
-    dữ liệu hoặc quyền không liên quan không bị thay đổi ngoài phạm vi
-    kết quả còn có thể được đối chiếu
+    subject cannot establish new access in revoked scope
+    existing access state is handled per policy
+    target systems reach desired state
+    unrelated data or rights are untouched out of scope
+    outcomes remain reconcilable
 ~~~
 
-Cần phân biệt các mốc:
+Distinguish these timestamps:
 
-| Mốc | Ví dụ ý nghĩa |
+| Milestone | Example Meaning |
 | --- | --- |
-| Thời điểm nguồn xác lập thay đổi | Nguồn xác nhận quan hệ phải kết thúc |
-| Mốc hiệu lực nghiệp vụ | Khi quyền phải bắt đầu kết thúc theo yêu cầu |
-| Thời điểm tiếp nhận sự kiện | Hệ thống điều phối nhận được thông tin |
-| Thời điểm áp dụng tại đích | Đích ghi nhận trạng thái mới |
-| Thời điểm quan sát không còn truy cập | Ca thử thấy điểm thực thi từ chối hành động |
+| Source change recorded | Source confirms relationship must end |
+| Business effective timestamp | When rights must start ending per requirement |
+| Event accepted | Orchestrator receives notification |
+| Applied at target | Target persists updated state |
+| Access blocked observed | Test observes enforcement point denying action |
 
-Nếu sự kiện tới muộn, chỉ đo từ lúc connector tiếp nhận có thể che phần chậm trước đó. Cần chọn mốc đo phù hợp với yêu cầu thực tế.
+If events arrive late, measuring only from connector acceptance hides upstream delay. Pick measurement anchors aligned with real requirements.
 
-Có thể tính độ trễ quan sát của một đường:
+Observed latency for a path can be calculated as:
 
 ~~~text
-Độ trễ quan sát
-    = thời điểm đầu tiên ghi nhận kết quả truy cập mong đợi
-      - mốc bắt đầu đo đã xác định
+Observed latency
+    = first timestamp observing expected access outcome
+      - defined measurement start timestamp
 ~~~
 
-Khi dùng polling, thời điểm quan sát không phải thời điểm chính xác trạng thái thực sự chuyển. Báo cáo cần nêu khoảng lấy mẫu và giới hạn này.
+When polling, observation time is not the exact instant state transitioned. Reports should state polling intervals and this precision limit.
 
-Không lấy thời gian trung bình của các đích rồi coi toàn bộ quy trình đạt. Một đích quan trọng vẫn còn quyền truy cập có thể làm yêu cầu đầu cuối không đạt, dù những đích khác xử lý rất nhanh.
+Never average target timings and call the whole process passing. One critical target still granting access can fail end-to-end requirements even if all other targets processed rapidly.
 
-## 6. Kiểm thử vô hiệu hóa, gỡ quyền và xóa theo đúng ngữ nghĩa
+## 6. Testing Disable, Permission Removal, and Deletion Semantics
 
-Nếu tích hợp SCIM, không nên suy diễn ý nghĩa đầy đủ của mọi trạng thái chỉ từ tên thuộc tính. RFC 7643 mô tả active là trạng thái quản trị, với ngữ nghĩa cụ thể do service provider xác định. Vì vậy, cần đối chiếu tài liệu của đích và hành vi truy cập thực tế. [RFC 7643, User resource](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.1)
+When integrating SCIM, do not infer full semantics of every state solely from attribute names. RFC 7643 describes `active` as an administrative status whose exact semantics are service-provider-defined. Cross-check target docs and actual access behavior. [RFC 7643, User resource](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.1)
 
-Với thao tác xóa SCIM, RFC 7644 cho phép bên cung cấp không xóa vĩnh viễn dữ liệu vật lý, nhưng phải xử lý tài nguyên đã xóa theo những quy tắc truy cập của giao thức. Kết quả đó không tự là bằng chứng mọi bản sao dữ liệu đã bị xóa. [RFC 7644, Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6)
+For SCIM delete operations, RFC 7644 permits providers not to permanently purge physical data, provided deleted resources are handled per protocol access rules. That outcome alone does not prove every data copy was erased. [RFC 7644, Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6)
 
-Các ca thử nên tách:
+Separate cases for:
 
-| Thao tác | Điều cần kiểm tra thêm |
+| Operation | Additional Checks Needed |
 | --- | --- |
-| Vô hiệu hóa tài khoản | Đăng nhập và các đường truy cập nào bị chặn |
-| Gỡ membership | Những quyền suy ra từ membership có thay đổi đúng không |
-| Gỡ quyền trực tiếp | Quyền có còn đến từ một đường cấp khác không |
-| Thu hồi vai trò tạm thời | Khả năng đặc quyền còn hoạt động ở đâu |
-| Xóa tài khoản đích | Kết quả đọc, tìm kiếm và liên kết theo ngữ nghĩa của đích |
-| Giữ hồ sơ nhưng chặn truy cập | Hồ sơ còn lưu không làm tiếp tục cấp quyền |
+| Disable account | Which logins and access paths are blocked |
+| Remove membership | Whether derived permissions update accurately |
+| Remove direct permission | Whether access still arrives via another grant path |
+| Revoke temporary role | Where privileged capabilities remain active |
+| Delete target account | Read, search, and link behavior per target semantics |
+| Retain profile while blocking access | Retained profile does not keep granting access |
 
-Nếu quyền được cấp qua nhiều đường, xóa một bản ghi chưa chứng minh quyền có hiệu lực đã mất. Test cần hiểu tập quyền mong đợi sau thay đổi.
+If rights come from multiple paths, deleting one record does not prove effective access is gone. Tests must know the exact post-change permission set.
 
-Ngược lại, nếu chỉ gỡ một quyền cụ thể, không được coi việc mọi quyền của người dùng biến mất là kết quả tốt hơn.
+Conversely, when removing a single specific permission, never treat all user permissions vanishing as a better outcome.
 
-## 7. Kiểm tra đăng nhập mới và các đường vào thay thế
+## 7. Testing New Logins and Alternate Entry Paths
 
-Sau thay đổi, cần thử những đường đăng nhập hoặc tạo phiên nằm trong phạm vi, không chỉ một màn hình.
+After changes, test all in-scope login or session-creation paths, not just one screen.
 
-Có thể bao gồm:
+These may include:
 
-- Đăng nhập trực tiếp tại ứng dụng.
-- Đăng nhập qua SSO.
-- Luồng liên kết từ một nhà cung cấp bên ngoài.
-- Client web và client khác nếu có hợp đồng khác nhau.
-- Cơ chế khôi phục hoặc đặt lại phương tiện.
-- Tài khoản cục bộ còn tồn tại bên cạnh tài khoản liên kết.
+- Direct application login.
+- SSO login.
+- Federated flows from external providers.
+- Web clients and other clients if contracts differ.
+- Factor recovery or reset flows.
+- Local accounts remaining alongside linked accounts.
 
-Một người bị chặn tại IdP nhưng còn tài khoản cục bộ hoạt động ở ứng dụng đích có thể vẫn truy cập được qua một đường khác.
+Someone blocked at the IdP who still holds an active local account in a target app might still log in via that alternate path.
 
-Đồng thời, không coi một lần đăng nhập thất bại do mật khẩu thử sai là bằng chứng deprovisioning có hiệu lực. Cần xác nhận nguyên nhân bằng trạng thái và bằng chứng thích hợp.
+Equally, never treat a login failing due to a mistyped test password as proof deprovisioning took effect. Confirm root cause via state and appropriate evidence.
 
-Kiểm tra nên đi qua giao diện hoặc API đúng với đường sử dụng thực tế. Một endpoint trạng thái quản trị có thể không phản ánh đầy đủ quyết định tại endpoint tài nguyên.
+Checks should traverse real UIs or APIs matching real usage. An admin status endpoint might not reflect decisions enforced at resource endpoints.
 
-Nếu chính sách có ngoại lệ truy cập giới hạn sau khi kết thúc quan hệ, test phải kiểm tra đúng ngoại lệ đó: đúng hành động, dữ liệu, thời gian và chủ thể. Không coi ngoại lệ là quyền chung.
+If policy grants a limited post-termination access exception, test that exact exception: right action, data, timeframe, and subject. Never treat an exception as blanket access.
 
-## 8. Kiểm tra phiên cũ, access token và refresh token
+## 8. Testing Existing Sessions, Access Tokens, and Refresh Tokens
 
-Đây là nhóm dễ bị bỏ sót nếu chỉ thử đăng nhập mới.
+This category is easily missed when testing only new logins.
 
-| Loại trạng thái | Câu hỏi kiểm thử |
+| State Type | Test Question |
 | --- | --- |
-| Phiên web đã có | Yêu cầu tiếp theo có còn được chấp nhận không? |
-| Access token đã phát hành | Điểm tài nguyên phản ánh thu hồi vào mốc nào? |
-| Refresh token | Có tiếp tục xin được quyền truy cập mới không? |
-| Phiên tại ứng dụng đích | Đích có xử lý thay đổi vòng đời không? |
-| Kết nối tồn tại lâu | Có mốc đánh giá lại hoặc kết thúc phù hợp không? |
-| Cache quyết định | Quyền cũ có tiếp tục được dùng ngoài thời hạn thiết kế không? |
+| Existing web session | Are subsequent requests still accepted? |
+| Issued access tokens | At what milestone do resource points reflect revocation? |
+| Refresh tokens | Can they still obtain fresh access rights? |
+| Target app sessions | Does the target handle lifecycle changes? |
+| Long-lived connections | Are there re-evaluation or termination milestones? |
+| Decision caches | Are stale rights used past designed lifetimes? |
 
-Thu hồi token có thể cần truyền trạng thái tới các nơi xác minh. RFC 7009 có lưu ý về độ trễ truyền thông tin vô hiệu hóa trong triển khai thực tế. Vì vậy, kiểm thử cần quan sát tại các điểm sử dụng liên quan và đối chiếu với yêu cầu thời gian. [RFC 7009, Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1)
+Token revocation may require propagating state to verification points. RFC 7009 notes invalidation propagation delays in real deployments. Tests must therefore observe relevant usage points and check against timing requirements. [RFC 7009, Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1)
 
-Không suy ra rằng logout ở trình duyệt đã thu hồi mọi token. Tương tự, chặn cấp token mới không tự chứng minh token đã phát hành không còn được chấp nhận.
+Never infer that browser logout revoked every token. Likewise, blocking new token issuance does not automatically prove already-issued tokens are rejected.
 
-Bộ test nên chuẩn bị token còn hiệu lực đủ để kiểm tra mốc thu hồi. Nếu token tự hết hạn trước khi phép kiểm tra chạy, một kết quả từ chối có thể không chứng minh cơ chế deprovisioning đã hoạt động.
+Test suites should prepare tokens with enough remaining lifetime to test revocation timing. If a token expires naturally before checks run, rejection fails to prove deprovisioning worked.
 
-Với từng cơ chế, cần nêu rõ hệ thống hứa hẹn thu hồi như thế nào. Không đặt kỳ vọng vô hiệu hóa tức thì nếu kiến trúc hiện tại chỉ kiểm tra bằng chứng cục bộ mà không có đường cập nhật tương ứng; nếu yêu cầu nghiệp vụ cần nhanh hơn, đó là khoảng trống thiết kế cần được thể hiện.
+For each mechanism, clarify what revocation the system promises. Never assert instant invalidation if the current architecture verifies purely local evidence without an update channel; if business needs faster revocation, surface that as a design gap.
 
-## 9. Kiểm tra quyền, cache và các đích phân tán
+## 9. Testing Permissions, Caches, and Distributed Targets
 
-Một nguồn danh tính đã cập nhật không chứng minh mọi điểm thực thi đã cập nhật.
+An updated identity source does not prove every enforcement point has updated.
 
-Nên kiểm tra các đường đại diện cho:
+Test paths representing:
 
-- Quyền cấp trực tiếp và quyền suy ra từ nhóm.
-- Vai trò có phạm vi tenant hoặc tài nguyên.
-- Quyền đặc quyền hoặc truy cập tạm thời.
-- Cache thuộc tính và cache quyết định.
-- Replica hoặc vùng phục vụ lưu lượng khác.
-- Ứng dụng đích có cách lưu trạng thái riêng.
+- Direct permissions and group-derived permissions.
+- Tenant- or resource-scoped roles.
+- Privileged rights or temporary access.
+- Attribute caches and decision caches.
+- Replicas or regions serving other traffic.
+- Target apps maintaining separate state.
 
-Nếu chỉ thử một instance, có thể bỏ sót instance khác giữ cache cũ. Nếu chỉ đọc kho chính, có thể bỏ sót replica đang phục vụ ứng dụng.
+Testing only one instance can miss another instance holding stale cache. Reading only the primary store can miss replicas serving the application.
 
-Bộ test cần định vị được điểm quan sát: yêu cầu tới ứng dụng nào, vùng nào và phiên bản nào. Tổng hợp tất cả thành một nhãn “không truy cập được” sẽ làm khó điều tra khi một đích vẫn còn quyền.
+Suites must pinpoint observation targets: which app, region, and version received each request. Lumping everything under "cannot access" complicates debugging when one target retains rights.
 
-Kết quả từ chối cũng phải được hiểu đúng. Timeout hoặc lỗi server không tương đương quyết định từ chối truy cập đã được thực thi. Cần phân biệt “đã chặn đúng” với “không thể xác minh vì phụ thuộc lỗi”.
+Denial outcomes must also be interpreted accurately. Timeouts or server errors do not equal enforced access denial. Distinguish "properly blocked" from "unverifiable due to dependency error."
 
-Các quan sát trước và sau cần cùng phạm vi. Không thử hợp đồng A trước thay đổi rồi thử một hợp đồng B vốn không có quyền sau thay đổi.
+Before and after observations must match scope. Never test contract A before change and then check contract B—which lacked rights anyway—after change.
 
-## 10. Retry, sự kiện trùng và thứ tự thay đổi
+## 10. Retries, Duplicate Events, and Out-of-Order Changes
 
-Luồng vòng đời thường có tính bất đồng bộ. Sự kiện có thể bị gửi lại, xử lý chậm hoặc tới khác thứ tự mong đợi.
+Lifecycle pipelines are typically asynchronous. Events may be redelivered, delayed, or arrive out of expected order.
 
-Các ca quan trọng:
+Critical cases:
 
-| Tình huống | Kỳ vọng thiết kế cần được kiểm chứng |
+| Scenario | Design Expectation to Verify |
 | --- | --- |
-| Cùng sự kiện kết thúc được xử lý lại | Không tạo tác động ngoài dự kiến |
-| Connector đã áp dụng nhưng mất response | Retry không làm sai trạng thái đích |
-| Một đích thành công, đích khác lỗi | Không báo toàn bộ hoàn tất |
-| Cập nhật cũ tới sau lệnh kết thúc | Không tự khôi phục quyền trái trạng thái mong đợi |
-| Job cấp quyền cũ tiếp tục chạy | Không cấp lại quyền đã kết thúc |
-| Điều phối khởi động lại | Tiến độ và trạng thái cần thiết không bị mất |
-| Đối soát toàn bộ chạy sau thu hồi | Không tái tạo tài khoản hoặc membership ngoài policy |
+| Same termination event reprocessed | Produces no unintended side effects |
+| Connector applied change but response lost | Retry does not corrupt target state |
+| One target succeeds, another fails | Does not report full completion |
+| Stale update arrives after termination | Does not restore rights contrary to desired state |
+| Old permission-grant job keeps running | Does not re-grant ended rights |
+| Orchestrator restarts | Progress and necessary state are preserved |
+| Full reconciliation runs after revocation | Does not recreate accounts or memberships outside policy |
 
-Ví dụ, một sự kiện cập nhật membership cũ nằm trong hàng đợi có thể tới sau sự kiện nghỉ việc. Test cần kiểm tra cơ chế quyết định thứ tự và trạng thái mong đợi của hệ thống.
+For example, a queued membership update might arrive after a termination event. Tests must verify the system's ordering and desired-state resolution mechanisms.
 
-Không giả định mọi giao thức tự cung cấp đủ giải pháp cho thứ tự nghiệp vụ. Phiên bản dữ liệu, kiểm tra điều kiện cập nhật hoặc logic đối soát cần được thiết kế trong đúng phạm vi chịu trách nhiệm.
+Do not assume every protocol automatically solves business ordering. Data versions, conditional updates, or reconciliation logic must be tested within responsible boundaries.
 
-Một ca retry đạt không chỉ là endpoint không báo lỗi. Cần xác nhận trạng thái cuối đúng, tài khoản khác không bị ảnh hưởng và các lần xử lý vẫn có thể đối chiếu.
+A passing retry case means more than no HTTP error. Confirm accurate final state, untouched unrelated accounts, and reconcilable processing history.
 
-Không tự động khôi phục quyền đã thu hồi thành công chỉ vì một hệ thống đích khác tạm thời chưa xử lý được. Hành vi khi thất bại từng phần phải được xác định rõ theo yêu cầu bảo vệ truy cập.
+Never auto-restore successfully revoked permissions simply because another target temporarily failed. Partial-failure behavior must be explicitly governed by access-protection requirements.
 
-## 11. Job, ủy quyền, credential cá nhân và workload liên quan
+## 11. Jobs, Delegations, Personal Credentials, and Related Workloads
 
-Deprovisioning có thể ảnh hưởng tới những khả năng không xuất hiện trên trang tài khoản.
+Deprovisioning can impact capabilities absent from the user profile page.
 
-Ví dụ:
+Examples:
 
-- Job xuất dữ liệu do người dùng khởi tạo.
-- Quyền ủy quyền cho ứng dụng khác.
-- Khóa API cá nhân.
-- Phiên hoặc credential đặc quyền.
-- Thông tin kết nối lưu trong công cụ.
-- Tài nguyên hoặc workload mà người đó là chủ sở hữu quản trị.
+- User-initiated data export jobs.
+- Delegated authorizations to other apps.
+- Personal API keys.
+- Privileged sessions or credentials.
+- Connection credentials stored in tools.
+- Resources or workloads where the user is administrative owner.
 
-Cần xác định trước những gì phải kết thúc và những gì phải chuyển trách nhiệm.
+Determine beforehand what must be terminated versus what must transfer ownership.
 
-Một workload dùng chung cho nghiệp vụ không nhất thiết phải bị tắt khi chủ sở hữu nhân sự nghỉ việc. Có thể cần chuyển người chịu trách nhiệm và xử lý những credential liên quan theo phạm vi đã xác lập.
+A shared business workload need not shut down when its human owner leaves. It may require ownership transfer and scoped handling of associated credentials.
 
-Ngược lại, một khóa API cá nhân không nên tiếp tục có toàn quyền chỉ vì không sử dụng màn hình đăng nhập.
+Conversely, a personal API key must not keep full access simply because it bypasses login screens.
 
-Với job đang chờ hoặc đang chạy, test cần đối chiếu policy về mốc kiểm tra quyền. Nếu thiết kế yêu cầu đánh giá lại trước thực thi, cần thử việc thu hồi xảy ra giữa lúc tạo job và lúc chạy.
+For queued or running jobs, check policy on permission evaluation timing. If re-checking before execution is required, test revocation occurring between job creation and execution.
 
-Nếu có thao tác đã bắt đầu, cần kiểm tra ranh giới xử lý phù hợp với nghiệp vụ. Không tự hứa rằng mọi thay đổi quyền có thể hủy tức thì mọi giao dịch đang diễn ra.
+For operations already underway, test business-appropriate processing boundaries. Never promise every permission change instantaneously cancels all in-flight transactions.
 
-## 12. Tài nguyên, dữ liệu và việc quay lại tổ chức
+## 12. Resources, Data, and Rejoining the Organization
 
-Thu hồi truy cập không nên làm mất dữ liệu nghiệp vụ ngoài phạm vi đã xác định.
+Revoking access must not destroy business data outside defined scope.
 
-Các ca cần xem xét gồm:
+Cases to consider:
 
-| Nội dung | Điều cần kiểm tra |
+| Item | What to Check |
 | --- | --- |
-| Tài nguyên do tài khoản tạo | Còn được quản lý bởi chủ thể có trách nhiệm không |
-| Quyền sở hữu | Chuyển đúng người hoặc nhóm theo quy trình |
-| Bản ghi kiểm toán | Vẫn đối chiếu được hành động với chủ thể phù hợp |
-| Hồ sơ giữ lại | Không vô tình cho phép truy cập tiếp |
-| Bí danh hoặc định danh được tái sử dụng | Không gắn quyền cũ cho người khác |
-| Nhân viên quay lại | Chỉ nhận quyền theo phê duyệt và trạng thái hiện tại |
+| User-created resources | Remain manageable by accountable subjects |
+| Ownership | Transferred to right person or group per process |
+| Audit records | Actions remain traceable to the right subject |
+| Retained profiles | Do not inadvertently allow continued access |
+| Reused aliases or identifiers | Never attach old rights to a different person |
+| Returning employees | Receive rights strictly per current approval and state |
 
-Nếu một người quay lại, không mặc định khôi phục toàn bộ membership và đặc quyền trước đây. Bộ test cần có ca cho chính sách tái kích hoạt hoặc cấp mới tương ứng.
+If someone returns, never assume restoring all prior memberships and privileges is right. Test suites need cases covering reactivation or fresh-grant policies.
 
-Một email được tái cấp cho người mới cũng không phải lý do để liên kết người mới với toàn bộ tài nguyên và quyền của người cũ.
+An email address reassigned to a new hire is also no reason to link the new hire to all resources and rights of the former employee.
 
-Khi cleanup dữ liệu kiểm thử, cần phân biệt việc dọn môi trường với hành vi của chính luồng deprovisioning. Không xóa thủ công mọi tài khoản ở cuối test rồi coi đó là bằng chứng hệ thống đã tự thu hồi đúng.
+When cleaning up test data, distinguish environment cleanup from deprovisioning flow behavior. Never manually delete all accounts at test end and claim that proves the system revokes automatically.
 
-## 13. Thiết kế test có thể lặp lại và quan sát được
+## 13. Designing Repeatable and Observable Tests
 
-Có thể kết hợp các lớp:
+Combine test layers:
 
-- Unit test cho chuyển trạng thái và điều kiện thứ tự.
-- Integration test cho connector và hệ thống đích.
-- Kiểm thử hợp đồng cho request, response và lỗi.
-- End-to-end test từ thay đổi tại nguồn tới yêu cầu truy cập.
-- Kiểm thử lỗi từng phần, retry và xử lý đồng thời.
-- Kiểm thử đối soát hoặc khôi phục tiến độ sau gián đoạn.
+- Unit tests for state transitions and ordering rules.
+- Integration tests for connectors and target systems.
+- Contract tests for requests, responses, and errors.
+- End-to-end tests from source changes to access requests.
+- Partial-failure, retry, and concurrency tests.
+- Reconciliation or recovery tests after interruption.
 
-Mock thành công ở connector chỉ chứng minh nhánh điều phối trong phạm vi test. Nó không chứng minh đích đã vô hiệu hóa phiên hoặc quyền.
+A mock connector returning success only proves orchestration within test scope. It does not prove the target invalidated sessions or permissions.
 
-Với quá trình hội tụ, nên dùng kiểm tra điều kiện có giới hạn thời gian. Không chỉ chờ một khoảng cố định rồi đoán rằng mọi thứ đã xong.
+For convergence processes, use time-bounded condition checks. Never sleep a fixed duration and assume everything finished.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ~~~text
-xác nhận chủ thể tổng hợp đang có quyền cần kiểm tra
-chuẩn bị các phiên và credential thử nghiệm cần bao phủ
+verify synthetic subject currently holds rights under test
+prepare test sessions and credentials to cover
 
-ghi nhận mốc bắt đầu theo tiêu chí
-phát thay đổi vòng đời qua đường nguồn được kiểm thử
+record start timestamp per criteria
+trigger lifecycle change via source path under test
 
-trong giới hạn thời gian của từng mục tiêu:
-    quan sát trạng thái và thử hành động đại diện
-    ghi lại kết quả theo từng đích
-    kết thúc quan sát mục tiêu khi đạt điều kiện đã định
+within each target's time bound:
+    observe state and test representative action
+    record outcome per target
+    stop observing target once defined condition is met
 
-nếu có mục tiêu quá hạn, lỗi hoặc chưa xác minh được:
-    không đánh dấu toàn bộ ca đạt
+if any target times out, errors, or remains unverified:
+    do not mark overall case passing
 
-xác nhận các chủ thể và quyền ngoài phạm vi vẫn đúng
+verify out-of-scope subjects and rights remain intact
 ~~~
 
-Kết quả quan sát phải đủ chi tiết để biết đích nào chậm hoặc lỗi. Việc polling trả rỗng vì tài khoản kiểm thử không có quyền đọc trạng thái quản trị cũng cần được phân biệt với việc đích đã xóa tài khoản.
+Observations must be granular enough to show which target lagged or failed. Polling returning empty results because the test account lacks admin read rights must also be distinguished from the target having deleted the account.
 
-## 14. Một ca đầu cuối minh họa
+## 14. An Illustrative End-to-End Case
 
 ~~~yaml
 testId: DEPROVISION-E2E-01
-scope: Kết thúc truy cập của tài khoản tổng hợp trong tenant thử nghiệm
+scope: Terminate access of synthetic account in test tenant
 preconditions:
-  - Tài khoản đang hoạt động và truy cập được tài nguyên tổng hợp
-  - Có một phiên web và credential API thử nghiệm còn hiệu lực
-  - Các hệ thống đích cần xử lý đã được định danh
+  - Account is active and can access synthetic resource
+  - Valid web session and test API credential exist
+  - Target systems to process are identified
 trigger:
-  - Nguồn có thẩm quyền xác lập thay đổi kết thúc truy cập
+  - Authoritative source records access-termination change
 expected:
-  - Đăng nhập mới bị chặn theo mốc quy định
-  - Phiên và credential cũ được xử lý trong thời hạn tương ứng
-  - Quyền đích đạt trạng thái mong đợi
-  - Không có job cũ tự cấp lại quyền
-  - Tài khoản đối chứng tiếp tục có truy cập hợp lệ
+  - New logins blocked per defined milestone
+  - Existing sessions and credentials handled within respective deadlines
+  - Target permissions reach desired state
+  - No stale jobs re-grant permissions
+  - Control account retains valid access
 evidence:
-  - Tham chiếu sự kiện vòng đời
-  - Kết quả connector theo từng đích
-  - Trạng thái và kết quả truy cập đã giảm thông tin
-  - Những mốc thời gian và giới hạn quan sát
+  - Lifecycle event reference
+  - Per-target connector outcomes
+  - Redacted state and access outcomes
+  - Timestamps and observation limits
 ~~~
 
-Thời hạn cụ thể phải được điền theo yêu cầu của hệ thống. Mẫu không đặt ra một con số chung cho mọi ứng dụng.
+Specific deadlines must be filled from system requirements. The template imposes no universal number across all apps.
 
-Tại An Bình, test phát hiện đăng nhập mới đã bị chặn nhưng một phiên ở ứng dụng đích vẫn xuất được báo cáo sau mốc yêu cầu. Ca thử không được đánh dấu đạt chỉ vì các đích còn lại đã hoàn tất.
+At An Binh, tests caught that new logins were blocked while a target-app session could still export reports past the required deadline. The case was not marked passing merely because other targets finished.
 
-Nhóm xác định đường phiên chưa nhận thay đổi và bổ sung cơ chế xử lý phù hợp. Sau đó, ca hồi quy kiểm tra cả phiên cũ và việc job xuất đã tạo trước đó không tiếp tục ngoài policy.
+The team identified the session path had missed the change and added appropriate handling. Afterward, regression cases verified both old sessions and pre-created export jobs could not continue outside policy.
 
-Đây là sự khác biệt giữa xác minh thao tác quản trị và xác minh kết quả bảo vệ tài nguyên.
+That is the difference between verifying an admin action and verifying resource-protection outcomes.
 
-## 15. Bằng chứng, dữ liệu kiểm thử và tiêu chí hoàn tất
+## 15. Evidence, Test Data, and Completion Criteria
 
-Báo cáo nên ghi rõ:
+Reports should document:
 
-| Nội dung | Mục đích |
+| Item | Purpose |
 | --- | --- |
-| Phiên bản triển khai và policy | Biết kết quả thuộc trạng thái hệ thống nào |
-| Phạm vi chủ thể, tenant và quyền | Tránh kết luận rộng hơn ca thử |
-| Các đường truy cập đã chuẩn bị | Biết baseline thực sự có ý nghĩa |
-| Mốc hiệu lực và thời hạn | Đối chiếu tiêu chí thời gian |
-| Kết quả theo từng đích | Nhận biết thất bại từng phần |
-| Kết quả truy cập thực tế | Chứng minh tại điểm thực thi |
-| Ngoại lệ và phần chưa xác minh | Không biến thiếu bằng chứng thành đạt |
-| Dữ liệu hoặc quyền ngoài phạm vi | Kiểm tra tác động ngoài dự kiến |
+| Deployment and policy version | Know which system state results belong to |
+| Subject, tenant, and permission scope | Avoid generalizing beyond the test case |
+| Prepared access paths | Confirm baseline was genuinely meaningful |
+| Effective timestamps and deadlines | Evaluate against timing criteria |
+| Per-target outcomes | Identify partial failures |
+| Actual access outcomes | Prove enforcement at execution points |
+| Exceptions and unverified gaps | Never turn missing proof into a pass |
+| Out-of-scope data or rights | Check for unintended side effects |
 
-Không lưu mật khẩu, token, khóa API hoặc nội dung tài nguyên nhạy cảm vào log CI để chứng minh ca thử. Dùng tham chiếu, trạng thái và dữ liệu tổng hợp vừa đủ.
+Never store passwords, tokens, API keys, or sensitive resource content in CI logs as proof. Use references, states, and minimal synthetic data.
 
-Các tài khoản thử, credential và dữ liệu tạo ra cần có phạm vi riêng để dọn an toàn. Không dùng quy tắc cleanup rộng có thể tác động tài khoản thật.
+Test accounts, credentials, and generated data need isolated scope for safe cleanup. Never use broad cleanup rules that could touch real accounts.
 
-Một bộ deprovisioning test đạt cần chứng minh quyền cần kết thúc đã được thực thi ở những đường quan trọng trong phạm vi và thời hạn đã xác định. Đồng thời, nó phải nhận ra các đích còn lỗi, trạng thái có thể tái cấp quyền và tác động tới phần không thuộc yêu cầu thu hồi.
+A passing deprovisioning suite must prove ended rights are enforced across critical paths within defined scope and deadlines. Simultaneously, it must catch lagging targets, state that could re-grant rights, and side effects on out-of-scope resources.

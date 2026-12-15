@@ -1,403 +1,403 @@
-# User lifecycle — Đặc tả vòng đời người dùng
+# User lifecycle — User lifecycle specification
 
-## 1. Vòng đời người dùng là một yêu cầu bảo mật
+## 1. User lifecycle is a security requirement
 
-**User lifecycle** là quá trình quản lý một người dùng từ lúc có nhu cầu tạo danh tính, được cấp quyền sử dụng, thay đổi nhiệm vụ, bị tạm ngưng, rời hệ thống đến khi dữ liệu liên quan được xử lý theo chính sách lưu giữ. Vòng đời không chỉ là tạo và xóa một dòng trong bảng `users`.
+**User lifecycle** is the process of managing a user from the time a need arises to create an identity, be granted usage permissions, change roles or assignments, be suspended, or leave the system until the related data is processed according to the retention policy. The lifecycle is not merely creating and deleting a row in the `users` table.
 
-Trong chương **Quản trị identity**, nhiệm vụ của người đặc tả là biến các sự kiện như “nhân viên bắt đầu làm việc”, “chuyển dự án” hoặc “chấm dứt hợp tác” thành điều kiện chuyển trạng thái cụ thể. Mỗi chuyển trạng thái cần nêu ai có thẩm quyền, khi nào có hiệu lực, quyền nào được cấp hoặc mất, credential và phiên nào bị ảnh hưởng, cùng bằng chứng nghiệm thu.
+In the **Identity management** chapter, the specifier's task is to turn events such as "an employee starts working", "transfers to another project", or "terminates collaboration" into concrete state transition conditions. Each state transition needs to specify who has authority, when it takes effect, which permissions are granted or lost, which credentials and sessions are affected, along with acceptance evidence.
 
-Một tài khoản có cơ chế đăng nhập mạnh vẫn có thể gây rủi ro nếu giữ quyền sau khi chủ tài khoản chuyển vị trí hoặc rời tổ chức. Ngược lại, vô hiệu hóa nhầm một tài khoản có thể làm gián đoạn công việc. Vì vậy, vòng đời người dùng phải kết hợp tính đúng của danh tính, giới hạn quyền, tính kịp thời và khả năng phục hồi vận hành.
+An account with a strong login mechanism can still pose a risk if it retains permissions after the account owner changes positions or leaves the organization. Conversely, mistakenly disabling an account can disrupt work. Therefore, the user lifecycle must combine identity correctness, permission boundaries, timeliness, and operational recoverability.
 
-Ví dụ xuyên suốt là một cổng làm việc nhiều tenant dành cho nhân viên và đối tác. Một người có thể tham gia nhiều tenant với nhiệm vụ khác nhau. Một số người dùng được quản lý từ hệ thống nhân sự hoặc IdP; những người khác được mời bởi quản trị viên tenant.
+The running example is a multi-tenant workspace portal for employees and partners. One person may participate in multiple tenants with different duties. Some users are managed from an HR system or IdP; others are invited by a tenant administrator.
 
-## 2. Phân biệt người, tài khoản, membership và credential
+## 2. Distinguishing people, accounts, memberships, and credentials
 
-| Khái niệm | Ý nghĩa | Hệ quả với vòng đời |
+| Concept | Meaning | Lifecycle implication |
 |---|---|---|
-| Người hoặc chủ thể thực tế | Cá nhân mà tổ chức đang quản lý quan hệ | Cần bằng chứng phù hợp để liên kết với danh tính số |
-| Identity | Bản ghi và định danh dùng để nhận diện chủ thể trong một phạm vi | Có mã ổn định và nguồn quản lý rõ ràng |
-| Tài khoản ứng dụng | Đối tượng có trạng thái truy cập trong sản phẩm | Có thể bị đình chỉ dù người đó vẫn tồn tại ở nguồn danh tính |
-| Membership | Quan hệ giữa tài khoản với tenant, dự án hoặc nhóm | Kết thúc một quan hệ không nhất thiết đóng mọi quan hệ khác |
-| Assignment hoặc entitlement | Vai trò, quyền hay phạm vi được cấp | Phải thay đổi theo nhiệm vụ và có nguồn cấp chịu trách nhiệm |
-| Credential và authenticator | Bằng chứng hoặc phương tiện dùng để xác thực | Cần cấp, bảo vệ, thu hồi hoặc đăng ký lại theo sự kiện |
-| Phiên và token | Trạng thái truy cập được phát sau xác thực | Không tự mất hiệu lực chỉ vì sửa bản ghi tài khoản |
+| Person or real-world subject | The individual whose relationship the organization is managing | Requires appropriate evidence to link with a digital identity |
+| Identity | The record and identifier used to recognize a subject within a scope | Has a stable ID and a clear authoritative source |
+| Application account | The entity with an access state in the product | Can be suspended even though the person still exists in the identity source |
+| Membership | The relationship between an account and a tenant, project, or group | Ending one relationship does not necessarily close all other relationships |
+| Assignment or entitlement | Roles, permissions, or scopes granted | Must change according to duties and have an accountable granting source |
+| Credential and authenticator | Evidence or means used for authentication | Needs to be issued, protected, revoked, or re-registered based on events |
+| Session and token | Access state issued after authentication | Does not automatically become invalid just by updating an account record |
 
-Ví dụ, người dùng Linh có membership tại tenant A và tenant B. Khi kết thúc hợp tác với A, hệ thống phải thu hồi quyền thuộc A. Nếu quan hệ tại B độc lập và vẫn hợp lệ, không mặc định đóng tài khoản toàn cục. Ngược lại, khi tài khoản nghi bị chiếm quyền, biện pháp đình chỉ toàn cục có thể cần chặn cả hai.
+For example, user Linh has memberships in tenant A and tenant B. When collaboration with A ends, the system must revoke permissions belonging to A. If the relationship in B is independent and still valid, do not close the global account by default. Conversely, when an account is suspected of compromise, a global suspension measure may need to block both.
 
-> **UL-SCOPE-01:** Mỗi sự kiện vòng đời phải xác định phạm vi tác động: tài khoản toàn cục, membership tenant, quan hệ dự án hay một tập quyền cụ thể. Người quản trị tenant không được đóng tài khoản toàn cục hoặc thay đổi membership của tenant khác chỉ từ quyền quản trị tenant của mình.
+> **UL-SCOPE-01:** Each lifecycle event must specify the scope of impact: global account, tenant membership, project relationship, or a specific permission set. A tenant administrator must not close a global account or alter memberships of another tenant solely from their own tenant administrator privilege.
 
-Phải xác định phạm vi của từng loại credential. Khóa API của người dùng cho tenant A có thể cần thu hồi khi rời A; credential dịch vụ độc lập do người đó từng quản lý cần xử lý theo quy trình chuyển giao và đánh giá rủi ro riêng.
+The scope of each credential type must be defined. A user's API key for tenant A may need to be revoked upon leaving A; an independent service credential that the person previously managed needs to be handled under a separate handover and risk assessment process.
 
-## 3. Nguồn có thẩm quyền và khóa định danh ổn định
+## 3. Authoritative sources and stable identity keys
 
-### 3.1. Không để mọi nguồn cùng ghi mọi thuộc tính
+### 3.1. Do not let every source write every attribute
 
-Một hệ thống có thể nhận dữ liệu từ HR, IdP, quản trị viên, người dùng tự phục vụ và tác vụ đồng bộ. Cần quy định nguồn có thẩm quyền theo thuộc tính và theo chuyển trạng thái.
+A system may receive data from HR, an IdP, administrators, user self-service, and sync jobs. Authoritative sources must be defined per attribute and per state transition.
 
-| Dữ liệu hoặc quyết định | Nguồn có thẩm quyền minh họa | Kiểm soát cần có |
+| Data or decision | Illustrative authoritative source | Required control |
 |---|---|---|
-| Quan hệ lao động và ngày kết thúc | Hệ thống nhân sự đã tích hợp | Xác thực nguồn, phiên bản và thời điểm có hiệu lực |
-| Định danh đăng nhập liên kết | IdP được phê duyệt | Liên kết bằng định danh ổn định có phạm vi nhà phát hành |
-| Vai trò trong tenant | Chủ sở hữu nghiệp vụ hoặc quản trị viên được ủy quyền | Giới hạn vai trò được cấp và kiểm tra phân tách nhiệm vụ |
-| Tên hiển thị và tùy chọn cá nhân | Người dùng trong tập trường cho phép | Không cho tự sửa trạng thái hoặc quyền qua cùng API |
-| Đình chỉ do sự cố bảo mật | Vai trò ứng cứu được phê duyệt | Có lý do, phạm vi và điều kiện gỡ đình chỉ riêng |
-| Đóng hoặc xóa tài khoản | Quy trình được phê duyệt theo phạm vi | Không đánh đồng yêu cầu gửi đi với kết quả đã hoàn tất |
+| Employment relationship and end date | Integrated HR system | Source authentication, revision/version, and effective timestamp |
+| Federated login identity | Approved IdP | Link using a stable identifier scoped to the issuer |
+| Role within a tenant | Business owner or delegated administrator | Restrict grantable roles and check separation of duties |
+| Display name and personal preferences | User within an allowed field set | Do not allow self-modifying state or permissions via the same API |
+| Suspension due to security incident | Approved incident response role | Separate reason, scope, and unsuspension conditions |
+| Account closure or deletion | Approved process per scope | Do not equate an outbound request with a completed result |
 
-Trong mô hình minh họa, một bản cập nhật HR “đang làm việc” không tự gỡ lệnh đình chỉ bảo mật. Đó là hai điều kiện có nguồn và mục đích khác nhau. Cần tách chúng trong mô hình trạng thái thay vì cho nguồn ghi sau cùng thắng mọi quyết định.
+In the illustrative model, an HR "active" update does not automatically clear a security suspension. Those are two conditions with different sources and purposes. They must be separated in the state model instead of letting the last-write source win all decisions.
 
-### 3.2. Định danh không được phụ thuộc vào email
+### 3.2. Identifiers must not depend on email
 
-Mã tài khoản nội bộ cần ổn định, không tái cấp cho người khác. Email, tên đăng nhập và mã nhân sự có thể thay đổi hoặc được tái sử dụng theo hệ thống nguồn; không mặc định mọi giá trị đó là khóa bất biến.
+Internal account IDs must be stable and never reassigned to another person. Email addresses, usernames, and employee IDs may change or be reused by source systems; do not assume all such values are immutable keys.
 
-Với danh tính liên kết OIDC, cặp issuer và subject là cơ sở thường dùng để nhận diện trong phạm vi nhà phát hành. Các nguồn khác cần thỏa thuận tương đương về tính ổn định và khả năng tái cấp định danh.
+For OIDC federated identities, the issuer and subject pair is the standard basis for identification within the issuer's scope. Other sources need an equivalent agreement on identifier stability and reuse behavior.
 
-> **UL-ID-01:** Việc tạo, đồng bộ hoặc khôi phục tài khoản không được tự ghép hai người chỉ vì email hoặc tên hiển thị giống nhau. Liên kết phải dựa trên khóa nguồn đã được phê duyệt hoặc quy trình chứng minh quyền kiểm soát phù hợp. Mã tài khoản nội bộ đã dùng không được cấp lại cho người khác.
+> **UL-ID-01:** Account creation, synchronization, or recovery must not automatically merge two people merely because their email addresses or display names match. Linking must rely on an approved source key or an appropriate proof-of-control workflow. A previously used internal account ID must not be reissued to someone else.
 
-Nếu email cũ được cấp cho một nhân viên mới, nhân viên mới không được nhận lịch sử, quyền hoặc tệp của người trước. Khi phát hiện xung đột định danh, hệ thống cần chuyển sang trạng thái xử lý có kiểm soát thay vì tự chọn một tài khoản để cập nhật.
+If an old email address is assigned to a new employee, the new employee must not receive the previous person's history, permissions, or files. When an identity conflict is detected, the system must transition to a controlled handling state instead of arbitrarily picking an account to update.
 
-## 4. Mô hình trạng thái và điều kiện chuyển
+## 4. State model and transition conditions
 
-Một mô hình tài khoản minh họa:
+An illustrative account model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Đề nghị tạo hoặc mời
-    Pending --> Active: Đủ bằng chứng và điều kiện kích hoạt
-    Pending --> Cancelled: Hủy hoặc quá hạn
-    Active --> Suspended: Tạm ngưng có lý do
-    Suspended --> Active: Được phép khôi phục
-    Active --> Disabled: Kết thúc quyền truy cập
-    Suspended --> Disabled: Kết thúc quan hệ hoặc xử lý sự cố
-    Disabled --> Active: Tái kích hoạt qua quy trình mới
-    Disabled --> Closed: Đóng tài khoản theo chính sách
-    Closed --> DeletedOrAnonymized: Hoàn tất xử lý dữ liệu theo phạm vi
+    [*] --> Pending: Creation request or invitation
+    Pending --> Active: Sufficient evidence and activation conditions met
+    Pending --> Cancelled: Cancelled or expired
+    Active --> Suspended: Suspended with reason
+    Suspended --> Active: Permitted to restore
+    Active --> Disabled: Access ended
+    Suspended --> Disabled: Relationship ended or incident handling
+    Disabled --> Active: Reactivated through a new workflow
+    Disabled --> Closed: Account closed per policy
+    Closed --> DeletedOrAnonymized: Scoped data processing completed
 ```
 
-Tên trạng thái có thể khác giữa sản phẩm. Điều quan trọng là định nghĩa hành vi, không chỉ danh sách giá trị.
+State names may differ across products. What matters is defining the behavior, not just the list of values.
 
-| Trạng thái | Truy cập thông thường | Điều kiện hoặc trách nhiệm chính |
+| State | Normal access | Primary conditions or responsibilities |
 |---|---|---|
-| `Pending` | Chưa được dùng chức năng nghiệp vụ | Chờ xác minh, phê duyệt hoặc ngày bắt đầu; token kích hoạt có phạm vi hẹp |
-| `Active` | Chỉ trong quyền và membership còn hiệu lực | Không đồng nghĩa có mọi quyền của tổ chức |
-| `Suspended` | Chặn theo phạm vi đình chỉ | Có nguyên nhân, nguồn quyết định và điều kiện mở lại |
-| `Disabled` | Không được tạo hoặc dùng truy cập thuộc phạm vi đã kết thúc | Thu hồi phiên, credential và quyền liên quan theo hợp đồng |
-| `Closed` | Tài khoản đã đóng, không có đường đăng nhập thông thường | Chờ hoặc đang thực hiện xử lý dữ liệu theo chính sách |
-| `DeletedOrAnonymized` | Không còn khả năng truy cập qua bản ghi đã xử lý | Tác động dữ liệu phải được mô tả cụ thể, không chỉ đổi nhãn trạng thái |
+| `Pending` | Cannot use business functions yet | Awaiting verification, approval, or start date; activation token has narrow scope |
+| `Active` | Only within valid permissions and memberships | Does not mean having all organization permissions |
+| `Suspended` | Blocked according to suspension scope | Has reason, decision source, and reinstatement conditions |
+| `Disabled` | Cannot create or use access in the terminated scope | Revoke related sessions, credentials, and permissions per contract |
+| `Closed` | Account is closed, no normal login path | Pending or executing data processing per policy |
+| `DeletedOrAnonymized` | No longer accessible via the processed record | Data impact must be explicitly described, not merely changing a state label |
 
-Membership và assignment có vòng đời riêng. Không nên ép mọi thay đổi nhóm hoặc dự án thành một thay đổi trạng thái toàn cục. Khi xét truy cập, cần kết hợp tài khoản hoạt động, không có lệnh chặn áp dụng, membership còn hiệu lực và quyền hiện tại.
+Memberships and assignments have their own lifecycles. Do not force every group or project change into a global state change. When evaluating access, combine an active account, absence of applicable blocking holds, valid membership, and current permissions.
 
-Một bản ghi có thể có nhiều lý do chặn cùng lúc. Gỡ lý do tạm ngưng bảo mật không được tự bỏ một quyết định kết thúc hợp tác vẫn còn hiệu lực. Thiết kế phải quản lý được các điều kiện độc lập đó.
+A record may have multiple blocking reasons simultaneously. Removing a security suspension reason must not automatically discard a still-valid collaboration termination decision. The design must manage these independent conditions.
 
-## 5. Từ mô hình đe dọa đến yêu cầu vòng đời
+## 5. From threat model to lifecycle requirements
 
-| Mã rủi ro | Tình huống đe dọa | Mục tiêu kiểm soát |
+| Risk ID | Threat scenario | Control objective |
 |---|---|---|
-| R-01 | Tạo tài khoản nhầm người hoặc liên kết theo email tái cấp | Xác minh nguồn và định danh ổn định |
-| R-02 | Tài khoản được kích hoạt trước ngày bắt đầu hoặc chưa được duyệt | Điều kiện kích hoạt rõ và được cưỡng chế ở server |
-| R-03 | Người chuyển nhiệm vụ tích lũy quyền cũ | Tính lại quyền từ nhiệm vụ hiện tại, kết thúc quyền không còn căn cứ |
-| R-04 | Người đã rời tổ chức vẫn dùng phiên hoặc khóa cũ | Thu hồi đồng bộ trên mọi đường truy cập thuộc phạm vi |
-| R-05 | Sự kiện cũ làm tài khoản bị vô hiệu hóa hoạt động lại | Phiên bản, thứ tự và kiểm tra trạng thái mong muốn |
-| R-06 | Quản trị viên tenant tác động tài khoản ngoài quyền | Ràng buộc chức năng và phạm vi quản trị |
-| R-07 | Tái kích hoạt làm sống lại credential và quyền cũ | Quy trình cấp lại có kiểm soát, không khôi phục mù quáng |
-| R-08 | Tài khoản nghỉ việc để lại tác vụ, tệp và tích hợp vô chủ | Kiểm kê, chuyển giao và chấm dứt các phụ thuộc |
-| R-09 | Xóa thiếu hoặc giữ thừa dữ liệu danh tính | Chính sách xử lý theo loại dữ liệu và bằng chứng hoàn tất |
-| R-10 | Khôi phục bản sao cũ mở lại truy cập đã thu hồi | Đối soát trạng thái bảo mật trước khi mở hệ thống |
+| R-01 | Creating an account for the wrong person or linking via a recycled email | Source verification and stable identifier |
+| R-02 | Account activated before start date or without approval | Explicit activation conditions enforced server-side |
+| R-03 | User changing roles accumulates old permissions | Recompute permissions from current duties, terminate ungrounded permissions |
+| R-04 | Departed user continues using old sessions or keys | Consistent revocation across all access paths in scope |
+| R-05 | Stale event reactivates a disabled account | Versioning, ordering, and desired-state checks |
+| R-06 | Tenant administrator modifies accounts outside their authority | Functional constraints and administrative scope |
+| R-07 | Reactivation revives old credentials and permissions | Controlled re-issuance workflow, no blind restoration |
+| R-08 | Departed account leaves orphaned jobs, files, and integrations | Inventory, handover, and termination of dependencies |
+| R-09 | Incomplete deletion or excessive retention of identity data | Processing policy by data type and completion evidence |
+| R-10 | Restoring an old backup reopens revoked access | Reconcile security state before opening the system |
 
-Yêu cầu vòng đời cần gắn rủi ro với điểm thực thi, chủ sở hữu và phép đo. Các giới hạn như “thu hồi ngay” hoặc “xóa sớm” phải được thay bằng mốc bắt đầu, mốc kết thúc và phạm vi đo cụ thể.
+Lifecycle requirements must tie risks to enforcement points, owners, and measurements. Terms like "revoke immediately" or "delete soon" must be replaced with concrete start markers, end markers, and measurement scopes.
 
-## 6. Joiner — Tiếp nhận và kích hoạt người dùng
+## 6. Joiner — Onboarding and activating users
 
-### 6.1. Cấp trước tài khoản không đồng nghĩa cấp trước truy cập
+### 6.1. Pre-provisioning an account does not mean pre-granting access
 
-Hệ thống có thể tạo bản ghi trước ngày bắt đầu để chuẩn bị thiết bị, membership hoặc lời mời. Trong thời gian đó, trạng thái `Pending` không được cho phép dùng nghiệp vụ nếu chưa đủ điều kiện.
+The system may create a record before the start date to prepare devices, memberships, or invitations. During that time, the `Pending` state must not allow business usage if conditions are not yet satisfied.
 
-> **UL-JOIN-01:** Tài khoản chỉ được kích hoạt khi nguồn tạo hợp lệ, bằng chứng cần thiết đã hoàn tất, các phê duyệt bắt buộc còn hiệu lực và thời gian server không sớm hơn thời điểm bắt đầu được phép. Các quyền ban đầu phải thuộc danh mục tối thiểu của nhiệm vụ được phê duyệt.
+> **UL-JOIN-01:** An account may only be activated when the creation source is valid, required evidence is complete, mandatory approvals are still valid, and server time is no earlier than the permitted start time. Initial permissions must belong to the minimal catalog of the approved duty.
 
-Không cho người dùng tự điền role quản trị, trạng thái active hoặc tenant bất kỳ qua form đăng ký. Gói quyền mặc định cũng cần có chủ sở hữu và được rà soát; “mặc định” không có nghĩa không cần căn cứ nghiệp vụ.
+Do not allow users to self-populate admin roles, active state, or arbitrary tenants via a registration form. Default permission bundles also need an owner and periodic review; "default" does not mean lacking business justification.
 
-### 6.2. Lời mời và xác minh
+### 6.2. Invitations and verification
 
-Lời mời cần gắn với tenant, vai trò hoặc gói quyền đã duyệt, người nhận dự kiến và thời hạn. Token phải khó đoán, có mục đích hẹp, dùng một lần và được bảo vệ khỏi log hoặc chuyển tiếp ngoài ý muốn.
+An invitation must bind to a tenant, an approved role or permission bundle, the intended recipient, and an expiration time. Tokens must be unpredictable, narrowly scoped, single-use, and protected from logs or unintended forwarding.
 
-Trong ví dụ, lời mời có hạn 24 giờ tính từ lúc cấp tại server. Người nhận cần đăng nhập hoặc xác minh kênh phù hợp, và hệ thống phải kiểm tra danh tính nhận đúng với điều kiện của lời mời trước khi tạo membership. Token hết hạn hoặc đã thu hồi không tạo được quyền.
+In the example, an invitation expires 24 hours from server issuance. The recipient must sign in or verify an appropriate channel, and the system must verify that the receiving identity matches the invitation's conditions before creating a membership. Expired or revoked tokens must not grant permissions.
 
-Quyền kiểm soát email chứng minh quyền kiểm soát kênh đó trong bối cảnh xác minh, không tự chứng minh quan hệ lao động, chức danh hoặc quyền quản trị. Nếu nghiệp vụ cần các bằng chứng khác, phải có điều kiện bổ sung.
+Control of an email address proves control of that channel in the verification context; it does not by itself prove employment, job title, or administrative authority. If the business process requires other evidence, additional conditions must be enforced.
 
-> **UL-INV-01:** Việc tiêu thụ lời mời và cấp membership phải nhất quán; hai yêu cầu đồng thời không được tạo hai kết quả cấp quyền trái hợp đồng. Mở liên kết để xem hướng dẫn không được tự hoàn tất một thao tác cấp quyền ngoài luồng xác nhận đã thiết kế.
+> **UL-INV-01:** Consuming an invitation and granting membership must be consistent; two concurrent requests must not produce two grant outcomes violating the contract. Opening a link to view instructions must not automatically complete a grant action outside the designed confirmation flow.
 
-### 6.3. Provisioning xuống các hệ thống đích
+### 6.3. Provisioning to target systems
 
-Tạo tài khoản có thể kéo theo tạo thư mục, cấp license hoặc đăng ký vào ứng dụng khác. Cần có trạng thái từng hệ thống đích: đang chờ, thành công, thất bại và cần can thiệp.
+Creating an account may entail creating directory entries, assigning licenses, or registering in other applications. Per-target status is needed: pending, succeeded, failed, and requires intervention.
 
-Không báo hoàn tất toàn bộ nếu mới ghi được sự kiện vào hàng đợi. Nếu chỉ một phần hoàn tất, hệ thống phải biết phần nào đã hoạt động và quyền nào chưa được mở. Tác vụ thử lại không được tạo tài khoản trùng hoặc cấp thêm quyền mỗi lần chạy.
+Do not report overall completion when only an event has been enqueued. If only part has completed, the system must know which parts are active and which permissions are not yet opened. Retries must not create duplicate accounts or grant extra permissions on each run.
 
-## 7. Mover — Thay đổi nhiệm vụ và phạm vi truy cập
+## 7. Mover — Changing duties and access scope
 
-### 7.1. Thay quyền, không chỉ cộng quyền
+### 7.1. Replace permissions, do not merely add permissions
 
-Khi người dùng đổi nhóm, tenant hoặc chức năng, cần xác định tập quyền mong muốn từ các quan hệ hiện tại. Một quyền có thể vẫn hợp lệ vì còn nguồn cấp độc lập khác; cũng có thể phải kết thúc ngay khi nhiệm vụ cũ chấm dứt.
+When a user changes groups, tenants, or functions, the desired permission set must be determined from current relationships. A permission may remain valid because another independent granting source exists; or it may need to terminate immediately when the old duty ends.
 
-Ví dụ, Linh chuyển từ dự án Đỏ sang dự án Xanh trong tenant A. Quyền của dự án Đỏ phải kết thúc theo thời điểm chuyển, còn quyền dự án Xanh được cấp sau các điều kiện phê duyệt tương ứng. Quyền không liên quan tại tenant B chỉ được giữ nếu vẫn có căn cứ độc lập.
+For example, Linh transfers from project Red to project Blue in tenant A. Project Red permissions must end at the transfer time, while project Blue permissions are granted after corresponding approval conditions. Unrelated permissions in tenant B are kept only if they still have an independent basis.
 
-> **UL-MOVE-01:** Mỗi thay đổi nhiệm vụ phải tính lại assignment thuộc phạm vi từ các nguồn cấp còn hợp lệ. Hệ thống phải ghi nhận quyền được giữ, được thêm và bị kết thúc cùng lý do. Không mặc định cộng gói quyền mới vào toàn bộ quyền cũ.
+> **UL-MOVE-01:** Every duty change must recompute assignments within scope from still-valid granting sources. The system must record permissions kept, added, and terminated along with reasons. Do not blindly append the new permission bundle onto all old permissions.
 
-### 7.2. Không tạo khoảng chồng quyền ngoài ý muốn
+### 7.2. Do not create unintended permission overlap windows
 
-Nếu hai nhiệm vụ không được cùng tồn tại do phân tách trách nhiệm, quy trình chuyển phải ngăn giai đoạn người dùng có cả hai. Trong hồ sơ mẫu, hệ thống kết thúc quyền xung đột trước khi mở quyền mới; khoảng chờ được thể hiện rõ để vận hành xử lý.
+If two duties cannot coexist due to separation of duties, the transfer workflow must prevent a period where the user holds both. In the sample profile, the system terminates conflicting permissions before opening new ones; any waiting period is explicitly surfaced for operations to handle.
 
-Nếu các hệ thống đích không cập nhật nguyên tử, cần thiết kế thứ tự, điểm chặn và cơ chế bù phù hợp. “Gửi hai sự kiện” không chứng minh không có giai đoạn chồng quyền. Ngoại lệ chuyển giao cần thời hạn, phạm vi, phê duyệt và giám sát riêng.
+If target systems do not update atomically, appropriate ordering, blocking points, and compensation mechanisms must be designed. "Emitting two events" does not prove there is no overlap window. Transition exceptions require separate expiration, scope, approval, and monitoring.
 
-### 7.3. Thay thuộc tính nhạy cảm
+### 7.3. Changing sensitive attributes
 
-Đổi email chính, kênh phục hồi, liên kết IdP hoặc thông tin nguồn cần xác thực và kiểm soát riêng. Không cho API sửa tên hiển thị đồng thời ghi các trường ảnh hưởng đến danh tính và quyền.
+Changing primary email, recovery channels, IdP links, or source identifiers requires separate authentication and controls. Do not allow an API that edits a display name to simultaneously write fields affecting identity and permissions.
 
-Thông báo thay đổi phải gửi tới kênh phù hợp theo chính sách, không chỉ địa chỉ mới vừa được nhập. Các phiên, token phục hồi hoặc credential bị ảnh hưởng cần được xử lý theo loại thay đổi và mô hình đe dọa.
+Change notifications must be sent to appropriate channels per policy, not solely to the newly entered address. Affected sessions, recovery tokens, or credentials must be handled according to the change type and threat model.
 
-## 8. Leaver — Kết thúc quyền truy cập
+## 8. Leaver — Terminating access
 
-### 8.1. Xác định mốc hiệu lực và phạm vi thu hồi
+### 8.1. Defining the effective timestamp and revocation scope
 
-Một sự kiện kết thúc có thể có hiệu lực ngay hoặc tại thời điểm đã lên lịch. Cần phân biệt lúc nguồn ghi nhận, lúc ứng dụng nhận, lúc commit trạng thái cục bộ và lúc từng hệ thống đích thực sự từ chối truy cập.
+A termination event may take effect immediately or at a scheduled time. Distinguish when the source records it, when the application receives it, when local state commits, and when each target system actually denies access.
 
-| Mã | Yêu cầu minh họa | Cách đo |
+| ID | Illustrative requirement | How to measure |
 |---|---|---|
-| UL-LEAVE-01 | Sau khi quyết định đình chỉ hoặc vô hiệu hóa cục bộ commit tại T0, mọi yêu cầu mới bắt đầu tại hoặc sau T0 cộng 60 giây phải bị từ chối trong phạm vi đã chặn | Kiểm tra mọi vùng, API, phiên và credential thuộc phạm vi |
-| UL-LEAVE-02 | Với sự kiện kết thúc có hiệu lực ngay tại nguồn quản lý, truy cập thuộc phạm vi phải dừng trong tối đa 5 phút từ lúc nguồn ghi nhận sự kiện | Đo toàn bộ đường từ nguồn, connector, xử lý đến điểm thực thi |
-| UL-LEAVE-03 | Với ngày kết thúc đã được tiếp nhận và lên lịch hợp lệ, truy cập phải dừng không muộn hơn 60 giây sau thời điểm có hiệu lực | Kiểm thử thời gian tại biên và khi tác vụ định kỳ bị trễ |
+| UL-LEAVE-01 | After a local suspension or disable decision commits at T0, every new request starting at or after T0 plus 60 seconds must be denied within the blocked scope | Test all regions, APIs, sessions, and credentials in scope |
+| UL-LEAVE-02 | For an immediate termination event at an authoritative source, access in scope must stop within at most 5 minutes from when the source records the event | Measure the full path from source, connector, processing, to enforcement points |
+| UL-LEAVE-03 | For a validly received and scheduled end date, access must stop no later than 60 seconds after the effective time | Test boundary times and when scheduled jobs are delayed |
 
-Các giá trị 60 giây và 5 phút là quyết định minh họa. Để đạt 5 phút, ngân sách phát hiện, vận chuyển và áp dụng phải cộng lại trong giới hạn đó. Phát hiện tối đa 4 phút và áp dụng tối đa 1 phút là một phân bổ có thể đánh giá; polling mỗi 5 phút cộng thêm thời gian xử lý không tự đáp ứng.
+The 60-second and 5-minute values are illustrative decisions. To achieve 5 minutes, detection, transport, and enforcement budgets must sum within that limit. Up to 4 minutes for detection and up to 1 minute for enforcement is one evaluable allocation; polling every 5 minutes plus processing time does not satisfy it on its own.
 
-Nếu hệ thống nguồn không cung cấp tín hiệu đủ nhanh, cần thay kiến trúc hoặc ghi nhận quyết định điều chỉnh yêu cầu và rủi ro. Không cam kết thời gian mà ứng dụng không có khả năng quan sát hay cưỡng chế.
+If the source system cannot provide signals fast enough, either change the architecture or document the requirement adjustment and risk decision. Do not commit to a timeframe the application cannot observe or enforce.
 
-Đối với thời điểm lên lịch, không chỉ dựa vào một job chạy thưa để đổi nhãn trạng thái. Điểm quyết định truy cập cần tôn trọng `active_until` hoặc điều kiện tương đương. Quy tắc múi giờ, thời gian server và độ lệch đồng hồ phải được quản lý để không mở truy cập ngoài thời hạn.
+For scheduled timestamps, do not rely solely on an infrequent job to flip a status label. Access decision points must respect `active_until` or an equivalent condition. Timezone rules, server time, and clock skew must be managed so access is not left open beyond the deadline.
 
-### 8.2. Những gì phải bị ảnh hưởng
+### 8.2. What must be affected
 
-Khi kết thúc truy cập cần kiểm kê:
+When terminating access, inventory:
 
-- Khả năng tạo phiên mới, kể cả đăng nhập qua IdP vẫn trả bằng chứng hợp lệ.
-- Phiên web, phiên di động, refresh token và access token do ứng dụng quản lý.
-- Khóa API và credential cá nhân thuộc quan hệ đã kết thúc.
-- Token kích hoạt, đặt lại mật khẩu và phục hồi có thể tạo lại truy cập trái phạm vi.
-- Membership, role, group và các quyền chia sẻ hoặc liên kết tải đang có hiệu lực.
-- Tác vụ nền đã xếp hàng, lịch xuất dữ liệu và quyền tải kết quả.
-- Tài khoản hoặc quyền tại những hệ thống đích thuộc hợp đồng quản lý.
+- Ability to create new sessions, including logins via an IdP that still returns valid assertions.
+- Web sessions, mobile sessions, refresh tokens, and access tokens managed by the application.
+- API keys and personal credentials belonging to the terminated relationship.
+- Activation, password reset, and recovery tokens that could recreate out-of-scope access.
+- Memberships, roles, groups, and active sharing permissions or download links.
+- Queued background jobs, data export schedules, and result download permissions.
+- Accounts or permissions in target systems covered by the management contract.
 
-Đổi trạng thái trong bảng `users` không tự vô hiệu hóa token tự chứa. Nếu API chỉ kiểm tra chữ ký và thời hạn, token cũ có thể vẫn dùng được. Cần kiểm tra trạng thái, phiên bản bảo mật hoặc cơ chế tương đương để đáp ứng giới hạn đã chọn.
+Changing a status in the `users` table does not automatically invalidate self-contained tokens. If an API only checks signature and expiration, old tokens may still work. Status checks, security versions, or equivalent mechanisms are needed to meet the chosen limit.
 
-Một lần đăng nhập thành công tại IdP không được tự kích hoạt lại tài khoản cục bộ đã bị chặn. Luồng tạo tài khoản khi đăng nhập lần đầu cũng phải nhận ra liên kết đã bị vô hiệu hóa, không tạo tài khoản thay thế để vượt quyết định kết thúc.
+A successful login at the IdP must not automatically reactivate a blocked local account. First-login account creation flows must also recognize disabled links rather than creating an alternate account to bypass a termination decision.
 
-### 8.3. Chuyển giao dữ liệu và trách nhiệm vận hành
+### 8.3. Data handover and operational accountability
 
-Hồ sơ, tài liệu, tác vụ phê duyệt và tích hợp có thể cần chủ sở hữu mới. Chuyển giao không được sửa lịch sử tác giả hoặc làm người nhận thừa hưởng credential cá nhân của người rời hệ thống.
+Records, documents, approval tasks, and integrations may need a new owner. Handover must not rewrite authorship history or make the recipient inherit the departing user's personal credentials.
 
-Nếu người đó quản lý một service account, cần chuyển trách nhiệm, kiểm tra quyền truy cập secret và quyết định có phải thay secret hay không theo rủi ro. Không xóa một danh tính dịch vụ đang chạy nghiệp vụ chỉ vì tên người phụ trách đã nghỉ, nhưng cũng không để danh tính đó vô chủ.
+If the person managed a service account, transfer responsibility, review secret access permissions, and decide whether to rotate secrets based on risk. Do not delete a business-critical service identity merely because the custodian left, nor leave that identity ownerless.
 
-Tác vụ đang chạy cần ngữ nghĩa riêng: có thể hủy, dừng ở điểm kiểm tra tiếp theo hoặc chuyển sang quyền dịch vụ độc lập đã được phê duyệt. Không tự tiếp tục bằng quyền cá nhân đã mất. Dữ liệu đã được tải hợp lệ ra ngoài hệ thống trước đó không thể được lấy lại chỉ bằng thao tác vô hiệu hóa.
+In-flight tasks need explicit semantics: they may be cancelled, stopped at the next checkpoint, or transferred to an approved independent service permission. Do not continue automatically under lost personal permissions. Data validly downloaded outside the system earlier cannot be clawed back solely by disabling the account.
 
-## 9. Tạm ngưng, tái kích hoạt và người quay lại
+## 9. Suspension, reactivation, and returners
 
-### 9.1. Tạm ngưng cần lý do và điều kiện kết thúc
+### 9.1. Suspension requires a reason and termination conditions
 
-Tài khoản có thể tạm ngưng vì nghi bị chiếm quyền, yêu cầu quản trị, chưa đủ bằng chứng hoặc một điều kiện nghiệp vụ. Mỗi lý do cần có phạm vi, nguồn quyết định và người được phép gỡ.
+An account may be suspended due to suspected compromise, administrative request, insufficient evidence, or a business condition. Each reason needs a scope, a decision source, and who is permitted to lift it.
 
-Không coi mọi tài khoản ít đăng nhập là người đã rời hệ thống. Một đối tác theo mùa hoặc người trực dự phòng có thể ít sử dụng nhưng vẫn còn nhiệm vụ. Tín hiệu không hoạt động nên kích hoạt rà soát theo chính sách thay vì tự suy ra sự kiện nhân sự.
+Do not treat every infrequently logged-in account as a leaver. A seasonal partner or on-call backup user may have low usage while still holding active duties. Inactivity signals should trigger a policy-based review rather than automatically inferring an HR termination event.
 
-### 9.2. Tái kích hoạt là một quyết định mới
+### 9.2. Reactivation is a new decision
 
-> **UL-REACT-01:** Tái kích hoạt phải kiểm tra căn cứ quan hệ hiện tại, quyền thực hiện thao tác, các lý do chặn còn tồn tại và tập quyền mong muốn. Không tự khôi phục credential đã thu hồi, phiên cũ hoặc toàn bộ assignment lịch sử.
+> **UL-REACT-01:** Reactivation must verify current relationship grounds, authority to perform the action, any remaining blocking reasons, and the desired permission set. Do not automatically restore revoked credentials, old sessions, or all historical assignments.
 
-Nếu tạm ngưng do sự cố, có thể cần đặt lại credential hoặc đăng ký lại authenticator sau khi xác minh phù hợp. Mở lại trạng thái không có nghĩa các khóa đã bị lộ trở nên an toàn. Nếu quan hệ đã kết thúc, cần quy trình cấp quyền mới dựa trên nhiệm vụ hiện tại.
+If suspended due to an incident, credential reset or authenticator re-registration may be required after appropriate verification. Reopening state does not make exposed keys safe. If the relationship had ended, a new permission-granting process based on current duties is required.
 
-Người quay lại có thể được liên kết với tài khoản cũ nếu có căn cứ ổn định và chính sách cho phép, hoặc được tạo tài khoản mới. Quyết định phải rõ ràng và không dựa duy nhất vào email giống nhau. Dù chọn cách nào, quyền của nhiệm vụ cũ không tự quay lại.
+A returning user may be linked to an old account if stable grounds exist and policy permits, or given a new account. The decision must be explicit and never based solely on a matching email. Whichever approach is chosen, permissions from old duties must not automatically return.
 
-Nếu bản ghi đã được xử lý dữ liệu đến mức không còn khả năng xác minh liên kết cũ, không được suy đoán để ghép lại. Cần quy trình tiếp nhận phù hợp với bằng chứng hiện có.
+If the record has already undergone data processing to the extent that the old link can no longer be verified, do not guess to merge them. An onboarding workflow matching available evidence is required.
 
-## 10. Sự kiện, đồng bộ và tính nhất quán
+## 10. Events, synchronization, and consistency
 
-### 10.1. Hợp đồng dữ liệu sự kiện
+### 10.1. Event data contract
 
-Một sự kiện vòng đời cần đủ ngữ cảnh để xử lý đúng chủ thể, đúng phạm vi và đúng thứ tự. Ví dụ khái niệm:
+A lifecycle event needs sufficient context to process the right subject, right scope, and right order. Conceptual example:
 
 ```text
 UserLifecycleEvent
-  event_id                 định danh chống xử lý trùng
-  source_id                nguồn phát đã được xác thực
-  source_subject_id        khóa chủ thể trong phạm vi nguồn
+  event_id                 idempotency / deduplication identifier
+  source_id                authenticated emitting source
+  source_subject_id        subject key within source scope
   entity_scope             ACCOUNT / TENANT_MEMBERSHIP / PROJECT_ASSIGNMENT
-  target_scope_id          phạm vi đích nếu áp dụng
-  source_revision          phiên bản của thực thể tại nguồn
-  event_type               loại thay đổi được phép
-  effective_at             thời điểm bắt đầu có hiệu lực
-  emitted_at               thời điểm nguồn phát
-  received_at              thời điểm hệ thống nhận
-  reason_code              lý do đã phân loại, hạn chế dữ liệu cá nhân
-  correlation_id           mã theo dõi xuyên thành phần
+  target_scope_id          target scope if applicable
+  source_revision          revision of the entity at the source
+  event_type               permitted change type
+  effective_at             effective start timestamp
+  emitted_at               timestamp emitted by source
+  received_at              timestamp received by system
+  reason_code              categorized reason, minimizing personal data
+  correlation_id           cross-component tracing identifier
 ```
 
-Đây là cấu trúc minh họa trách nhiệm, không phải lược đồ bắt buộc cho mọi hệ thống. `received_at` không thay `effective_at`; thời điểm nhận muộn không được làm lùi thời điểm kết thúc đã có thẩm quyền.
+This is a responsibility-illustrating structure, not a mandatory schema for every system. `received_at` does not replace `effective_at`; late receipt must not push back an authoritative termination time.
 
-### 10.2. Chống trùng và sự kiện sai thứ tự
+### 10.2. Deduplication and out-of-order events
 
-> **UL-SYNC-01:** Xử lý lại cùng một sự kiện không được tạo thêm tài khoản, cấp thêm quyền hoặc kéo dài thời hạn. Sự kiện cũ từ cùng nguồn và phạm vi không được ghi đè trạng thái mới hơn theo quy tắc phiên bản đã thỏa thuận.
+> **UL-SYNC-01:** Reprocessing the same event must not create extra accounts, grant extra permissions, or extend validity periods. Stale events from the same source and scope must not overwrite newer state per agreed versioning rules.
 
-Không chỉ dùng thời gian trên message để so thứ tự nếu đồng hồ nguồn không đáng tin hoặc có thể trùng. Có thể dùng revision tăng đơn điệu hoặc cơ chế thứ tự khác được nguồn hỗ trợ. Phiên bản của HR và phiên bản của một lệnh chặn bảo mật là hai phạm vi khác nhau; không lấy số lớn hơn giữa chúng để quyết định bên nào thắng.
+Do not rely solely on message timestamps for ordering if source clocks are untrusted or can collide. Monotonically increasing revisions or another source-supported ordering mechanism may be used. HR revisions and security hold revisions are two different scopes; do not take the larger number between them to decide which side wins.
 
-Một sự kiện có hiệu lực trong tương lai cần được hủy hoặc thay thế đúng khi nguồn gửi bản sửa mới hơn. Nếu không, lịch kết thúc cũ có thể chạy sau khi hợp đồng đã được gia hạn hợp lệ. Việc thực thi lịch phải kiểm tra phiên bản mong muốn hiện tại.
+A future-dated effective event must be properly cancelled or superseded when the source sends a newer correction. Otherwise, an old scheduled termination might run after a contract was validly renewed. Schedule execution must verify the current desired version.
 
-### 10.3. Tách trạng thái mong muốn và kết quả đã áp dụng
+### 10.3. Separating desired state from applied results
 
 ```text
-Sự kiện được chấp nhận
-  -> Kiểm tra nguồn, phạm vi, phiên bản và chuyển trạng thái
-  -> Commit trạng thái mong muốn, phiên bản bảo mật và ý định đồng bộ
-  -> Connector áp dụng tại từng hệ thống đích
-  -> Ghi kết quả, thử lại có kiểm soát và đối soát
-  -> Chỉ xác nhận hoàn tất theo tiêu chí của phạm vi cam kết
+Accepted event
+  -> Validate source, scope, revision, and state transition
+  -> Commit desired state, security version, and sync intent
+  -> Connector applies at each target system
+  -> Record results, controlled retries, and reconcile
+  -> Confirm completion only against committed scope criteria
 ```
 
-Có thể dùng giao dịch cùng outbox để tránh trạng thái cục bộ đã đổi nhưng mất sự kiện cần gửi. Consumer phải có tính lặp an toàn và kiểm tra trạng thái hiện tại trước khi áp dụng. Không để một lệnh tạo tài khoản cũ còn trong hàng đợi bật lại người dùng vừa bị vô hiệu hóa.
+Transactions with an outbox pattern can prevent local state from changing while losing outbound events. Consumers must be idempotent and check current state before applying. Do not let an old queued account-creation command re-enable a user who was just disabled.
 
-Với sự kiện rời hệ thống, cổng truy cập cục bộ cần chặn theo trạng thái có thẩm quyền ngay trong ngân sách thiết kế; không chờ mọi thao tác dọn dữ liệu hoàn tất. Kết quả provisioning xuống hệ thống đích vẫn phải được theo dõi đến khi đạt phạm vi cam kết.
+For a leaver event, local access gates must block based on authoritative state within the design budget; do not wait for all data cleanup operations to finish. Provisioning results to target systems must still be tracked until the committed scope criteria are met.
 
-### 10.4. Đối soát và lỗi một phần
+### 10.4. Reconciliation and partial failures
 
-Đối soát định kỳ cần phát hiện tài khoản mồ côi, membership dư, trạng thái lệch và assignment không còn nguồn cấp. Thử lại phải có giới hạn tải, cảnh báo và đường can thiệp; không giấu lỗi bằng một trạng thái “đã gửi”.
+Periodic reconciliation must detect orphaned accounts, excess memberships, drifted state, and assignments without a granting source. Retries must have load limits, alerting, and intervention paths; do not hide failures behind a "sent" status.
 
-Khi nguồn danh tính gián đoạn, hệ thống cần ngưỡng độ cũ cho dữ liệu, hành vi với đăng nhập mới, quyền nhạy cảm và yêu cầu cấp mới. Không tự cấp quyền từ dữ liệu thiếu hoặc bỏ lệnh chặn vì không liên lạc được với nguồn. Nếu có cơ chế vận hành khẩn cấp, phải có phạm vi và kiểm toán riêng.
+When an identity source is unavailable, the system needs staleness thresholds for data, behavior for new logins, sensitive permissions, and new grant requests. Do not auto-grant permissions from missing data or drop holds because the source is unreachable. If an emergency operating mechanism exists, it must have separate scope and auditing.
 
-## 11. Đóng tài khoản và xử lý dữ liệu
+## 11. Account closure and data handling
 
-Vô hiệu hóa truy cập, đóng tài khoản và xóa dữ liệu là ba việc khác nhau. Dữ liệu nghiệp vụ có thể thuộc tenant; một số sự kiện kiểm toán có thể cần lưu theo chính sách; credential và token phục hồi thường không cần tiếp tục tồn tại sau khi hết mục đích.
+Disabling access, closing an account, and deleting data are three different things. Business data may belong to a tenant; some audit events may need retention per policy; credentials and recovery tokens typically should not continue existing once their purpose ends.
 
-| Loại dữ liệu | Quyết định cần đặc tả |
+| Data type | Decision to specify |
 |---|---|
-| Credential, authenticator và token phục hồi | Thu hồi khi nào, xóa vật liệu nào và cách ngăn dùng lại |
-| Hồ sơ cá nhân và kênh liên hệ | Trường cần giữ, xóa hoặc biến đổi; mốc bắt đầu tính thời hạn |
-| Tài liệu và dữ liệu nghiệp vụ | Quyền sở hữu tenant, người nhận chuyển giao và quyền truy cập sau khi người dùng rời hệ thống |
-| Audit và lịch sử quyết định | Nội dung tối thiểu, quyền đọc, thời hạn và cách giữ tính quy trách nhiệm |
-| Liên kết định danh bên ngoài | Cách ngăn tái cấp nhầm hoặc tự tạo lại tài khoản trái quyết định |
-| Bản sao lưu, chỉ mục và hệ thống đích | Thời gian xử lý bản sao và hành vi khi phục hồi |
+| Credentials, authenticators, and recovery tokens | When to revoke, what material to delete, and how to prevent reuse |
+| Personal profile and contact channels | Fields to retain, delete, or transform; start point for retention period |
+| Business documents and data | Tenant ownership, handover recipients, and access after user departure |
+| Audit and decision history | Minimum content, read permissions, retention period, and how to preserve accountability |
+| External identity links | How to prevent mistaken reassignment or unauthorized account recreation |
+| Backups, indexes, and target systems | Copy processing timeframes and behavior upon restore |
 
-> **UL-DATA-01:** Kết quả đóng hoặc xóa tài khoản phải được báo theo phạm vi thực tế. Không đánh dấu “đã xóa toàn bộ” nếu dữ liệu còn trong hệ thống đích hoặc đang chờ xử lý theo chính sách. Mỗi loại dữ liệu phải có chủ sở hữu, thời hạn và bằng chứng xử lý tương ứng.
+> **UL-DATA-01:** Account closure or deletion results must be reported according to actual scope. Do not mark "fully deleted" if data remains in target systems or is pending policy processing. Each data type must have a corresponding owner, retention period, and processing evidence.
 
-Giữ một mã thay tên không tự làm dữ liệu trở thành ẩn danh nếu vẫn có thể liên kết ngược với cá nhân. Nếu giữ bản ghi tối thiểu để ngăn tái sử dụng định danh hoặc phục vụ kiểm toán, cần mô tả dữ liệu đó, mục đích và quyền truy cập, thay vì gọi chung là đã xóa.
+Keeping a pseudonymized ID does not automatically make data anonymous if it can still be linked back to an individual. If retaining a minimal record to prevent identifier reuse or support audits, describe that data, its purpose, and access permissions instead of broadly calling it deleted.
 
-Yêu cầu lưu giữ và xóa phải dựa trên chính sách dữ liệu cùng nghĩa vụ áp dụng đã được tổ chức xác định. Không tự chọn một thời hạn cho mọi loại dữ liệu chỉ vì cùng gắn với một người dùng.
+Retention and deletion requirements must be grounded in the organization's data policies and applicable obligations. Do not pick one arbitrary timeframe for all data types simply because they belong to the same user.
 
-## 12. Logging, phép đo và phục hồi an toàn
+## 12. Logging, metrics, and safe recovery
 
-### 12.1. Bằng chứng cần ghi
+### 12.1. Required evidence
 
-Một chuyển trạng thái cần truy được người hoặc nguồn khởi tạo, phạm vi tác động, trạng thái trước và sau, mã lý do, nguồn phê duyệt, revision, thời điểm có hiệu lực và kết quả tại các hệ thống đích. Các sự kiện cấp quyền, thu hồi và tái kích hoạt cần có mã tương quan xuyên thành phần.
+A state transition must trace the initiating person or source, impacted scope, before and after states, reason code, approval source, revision, effective timestamp, and results at target systems. Grant, revocation, and reactivation events need cross-component correlation IDs.
 
-Không đưa mật khẩu, token, seed MFA hoặc nội dung nhân sự chi tiết vào log. Mã lý do và quyền đọc audit cần hạn chế để việc điều tra không trở thành đường tiết lộ dữ liệu cá nhân.
+Do not log passwords, tokens, MFA seeds, or detailed HR content. Reason codes and audit read access must be restricted so investigations do not become a leak path for personal data.
 
-| Mục tiêu minh họa | Cách đo |
+| Illustrative target | How to measure |
 |---|---|
-| 100% assignment nhạy cảm có nguồn cấp và chủ sở hữu | Đối chiếu danh mục assignment đang hiệu lực với nguồn quản lý |
-| Thu hồi cục bộ trong tối đa 60 giây | Từ commit đến lần từ chối tại từng điểm thực thi |
-| Sự kiện kết thúc từ nguồn có hiệu lực trong tối đa 5 phút | Từ lúc nguồn ghi nhận tới truy cập bị chặn, không chỉ tới lúc nhận message |
-| Không có tài khoản mới trùng do thử lại | Gửi lại cùng sự kiện và kiểm tra tài khoản, membership, quyền |
-| Mọi lỗi deprovisioning đều có trạng thái và trách nhiệm xử lý | Đối chiếu công việc thất bại, cảnh báo và kết quả khắc phục |
+| 100% of sensitive assignments have a granting source and owner | Reconcile active assignment catalog against authoritative sources |
+| Local revocation within at most 60 seconds | From commit to denial at each enforcement point |
+| Termination events from source take effect within at most 5 minutes | From source recording time until access is blocked, not just until message receipt |
+| Zero duplicate accounts from retries | Replay the same event and verify accounts, memberships, and permissions |
+| Every deprovisioning failure has status and handling ownership | Reconcile failed jobs, alerts, and remediation outcomes |
 
-Các chỉ số phần trăm phải có mẫu số rõ ràng. Nếu chưa kiểm kê API cũ, hệ thống đích hoặc credential cá nhân, báo cáo thu hồi hoàn tất có thể bỏ sót đường truy cập vẫn hoạt động.
+Percentage metrics must have a clear denominator. If legacy APIs, target systems, or personal credentials have not been inventoried, revocation completion reports may miss still-active access paths.
 
-### 12.2. Phục hồi không được làm sống lại truy cập cũ
+### 12.2. Recovery must not revive old access
 
-> **UL-REC-01:** Trước khi mở dịch vụ sau khôi phục dữ liệu, hệ thống phải đối soát tài khoản đã bị chặn, membership đã kết thúc, quyền đã thu hồi và phiên bản bảo mật phát sinh sau thời điểm sao lưu. Khi không xác định được trạng thái hiện tại, không được tự khôi phục truy cập từ bản ghi cũ.
+> **UL-REC-01:** Before opening service after data restoration, the system must reconcile blocked accounts, terminated memberships, revoked permissions, and security versions generated after the backup timestamp. When current state cannot be determined, access must not be automatically restored from old records.
 
-Tùy kiến trúc, có thể cần phát lại lịch sử có thẩm quyền, đồng bộ lại trạng thái mong muốn hoặc vô hiệu hóa phiên và token cũ. Các message còn tồn và lịch kích hoạt cũng phải kiểm tra lại để không cấp quyền ngoài trạng thái hiện tại.
+Depending on the architecture, replaying authoritative history, resynchronizing desired state, or invalidating old sessions and tokens may be required. Queued messages and activation schedules must also be rechecked so permissions are not granted outside current state.
 
-## 13. Ma trận truy vết và tiêu chí nghiệm thu
+## 13. Traceability matrix and acceptance criteria
 
-| Rủi ro | Yêu cầu hoặc nhóm kiểm soát | Thành phần thực thi | Bằng chứng nghiệm thu |
+| Risk | Requirement or control group | Enforcement component | Acceptance evidence |
 |---|---|---|---|
-| R-01: nhầm danh tính | UL-ID-01 | Kho danh tính và connector | Email tái cấp không ghép vào người trước; xung đột được xử lý có kiểm soát |
-| R-02: kích hoạt sớm | UL-JOIN-01, UL-INV-01 | API tiếp nhận, lời mời và điểm kiểm tra truy cập | Chưa tới ngày bắt đầu hoặc chưa đủ bằng chứng thì không có truy cập nghiệp vụ |
-| R-03: tích lũy quyền | UL-MOVE-01 | Dịch vụ quyền và provisioning | Chuyển nhiệm vụ kết thúc quyền cũ không còn căn cứ, giữ quyền độc lập hợp lệ |
-| R-04: truy cập tồn dư | UL-LEAVE-01 đến UL-LEAVE-03 | Kho phiên, API, worker và hệ thống đích | Token, phiên và khóa cũ bị chặn theo thời gian cam kết |
-| R-05: sự kiện cũ | UL-SYNC-01 | Consumer và kho trạng thái mong muốn | Bản cập nhật cũ không mở lại tài khoản; thử lại không cấp trùng |
-| R-06: sai phạm vi quản trị | UL-SCOPE-01 | API quản trị và service layer | Quản trị viên A không sửa membership B hoặc đóng tài khoản toàn cục |
-| R-07: tái kích hoạt quá rộng | UL-REACT-01 | Luồng phục hồi và cấp quyền | Phiên, credential đã thu hồi và role cũ không tự sống lại |
-| R-08: tài nguyên vô chủ | Kiểm kê và chuyển giao | Quản lý tác vụ, dữ liệu và tích hợp | Tác vụ có người chịu trách nhiệm mới hoặc bị chấm dứt đúng chính sách |
-| R-09: xử lý dữ liệu thiếu | UL-DATA-01 | Kho dữ liệu và hệ thống đích | Báo cáo chỉ hoàn tất khi đạt phạm vi xử lý đã công bố |
-| R-10: khôi phục trạng thái cũ | UL-REC-01 | Quy trình phục hồi | Tài khoản và membership đã kết thúc vẫn bị chặn sau phục hồi |
+| R-01: identity confusion | UL-ID-01 | Identity store and connector | Reused email does not merge into prior person; conflicts handled safely |
+| R-02: premature activation | UL-JOIN-01, UL-INV-01 | Onboarding API, invitations, and access checkpoints | Before start date or without sufficient evidence, no business access |
+| R-03: privilege creep | UL-MOVE-01 | Entitlement service and provisioning | Duty change terminates ungrounded old permissions, keeps valid independent ones |
+| R-04: residual access | UL-LEAVE-01 through UL-LEAVE-03 | Session store, APIs, workers, and targets | Old tokens, sessions, and keys blocked within committed timeframes |
+| R-05: stale events | UL-SYNC-01 | Consumer and desired-state store | Stale updates do not reopen account; retries do not duplicate grants |
+| R-06: wrong admin scope | UL-SCOPE-01 | Admin API and service layer | Admin A cannot edit membership B or close global account |
+| R-07: overly broad reactivation | UL-REACT-01 | Recovery and grant workflows | Revoked sessions, credentials, and old roles do not automatically revive |
+| R-08: orphaned resources | Inventory and handover | Task, data, and integration managers | Tasks have a new accountable owner or are terminated per policy |
+| R-09: incomplete data handling | UL-DATA-01 | Data stores and target systems | Reports mark complete only upon reaching declared processing scope |
+| R-10: restoring old state | UL-REC-01 | Recovery procedure | Terminated accounts and memberships remain blocked after restore |
 
-### Kịch bản kiểm thử hành vi
+### Behavioral test scenarios
 
 ```gherkin
-Scenario: Tài khoản được chuẩn bị nhưng chưa được kích hoạt sớm
-  Given tài khoản có active_from là T và còn ở trạng thái Pending
-  And các điều kiện khác đã được đáp ứng
-  When người dùng yêu cầu truy cập nghiệp vụ trước T
-  Then hệ thống từ chối truy cập
-  And việc đã có bản ghi tài khoản không bỏ qua điều kiện thời gian
+Scenario: Account is prepared but not activated early
+  Given an account has active_from equal to T and is still in Pending state
+  And other conditions have been met
+  When the user requests business access before T
+  Then the system denies access
+  And having an existing account record does not bypass the time condition
 
-Scenario: Chuyển nhiệm vụ không tích lũy quyền
-  Given Linh có quyền dự án Đỏ từ nhiệm vụ cũ
-  And nhiệm vụ mới chỉ cấp quyền dự án Xanh
-  When thay đổi nhiệm vụ có hiệu lực
-  Then quyền dự án Đỏ không còn nguồn hợp lệ bị kết thúc
-  And quyền dự án Xanh chỉ được mở sau điều kiện phê duyệt tương ứng
+Scenario: Changing duties does not accumulate permissions
+  Given Linh has project Red permissions from an old duty
+  And the new duty only grants project Blue permissions
+  When the duty change takes effect
+  Then project Red permissions without a valid source are terminated
+  And project Blue permissions are opened only after corresponding approval conditions
 
-Scenario: Rời một tenant không đóng quan hệ độc lập khác
-  Given Linh có membership hợp lệ tại tenant A và B
-  When sự kiện chỉ kết thúc membership tại A
-  Then yêu cầu thuộc A bị chặn theo hợp đồng
-  And membership tại B không bị đóng bởi sự kiện sai phạm vi
+Scenario: Leaving one tenant does not close another independent relationship
+  Given Linh has valid memberships in tenants A and B
+  When an event terminates only the membership in A
+  Then requests belonging to A are blocked per contract
+  And membership in B is not closed by an out-of-scope event
 
-Scenario: Phiên và khóa cũ không vượt quyết định kết thúc
-  Given tài khoản có phiên và khóa API thuộc phạm vi đang hoạt động
-  When quyết định vô hiệu hóa cục bộ commit tại T0
-  Then yêu cầu mới bắt đầu tại hoặc sau T0 cộng 60 giây đều bị từ chối
-  And đăng nhập liên kết thành công không tự mở lại tài khoản
+Scenario: Old sessions and keys do not bypass termination decision
+  Given an account has active sessions and API keys within scope
+  When a local disable decision commits at T0
+  Then new requests starting at or after T0 plus 60 seconds are denied
+  And a successful federated login does not automatically reopen the account
 
-Scenario: Sự kiện cũ không kích hoạt lại người đã rời hệ thống
-  Given revision 12 đã kết thúc một membership
-  When consumer nhận lại revision 11 yêu cầu active cho cùng nguồn và phạm vi
-  Then membership vẫn bị kết thúc
-  And không tạo lại assignment hoặc phiên cho quan hệ đó
+Scenario: Stale event does not reactivate a departed user
+  Given revision 12 terminated a membership
+  When the consumer receives revision 11 requesting active for the same source and scope
+  Then the membership remains terminated
+  And no assignments or sessions are recreated for that relationship
 
-Scenario: HR không tự gỡ đình chỉ bảo mật
-  Given tài khoản có một lệnh đình chỉ bảo mật còn hiệu lực
-  When nguồn HR cập nhật quan hệ lao động vẫn active
-  Then lệnh đình chỉ vẫn được giữ
-  And truy cập chỉ mở khi mọi điều kiện chặn tương ứng được giải quyết
+Scenario: HR does not automatically clear a security suspension
+  Given an account has an active security suspension
+  When the HR source updates employment status as still active
+  Then the suspension remains in place
+  And access opens only when all corresponding blocking conditions are resolved
 
-Scenario: Tái kích hoạt không khôi phục credential cũ
-  Given tài khoản đã bị vô hiệu hóa và credential cũ đã thu hồi
-  When quy trình tái kích hoạt được phê duyệt
-  Then chỉ các quyền hiện tại được cấp theo chính sách
-  And credential cũ cùng phiên cũ vẫn không dùng được
+Scenario: Reactivation does not restore old credentials
+  Given an account was disabled and old credentials were revoked
+  When the reactivation workflow is approved
+  Then only current permissions are granted per policy
+  And old credentials and old sessions remain unusable
 
-Scenario: Email tái cấp không chuyển quyền cho người mới
-  Given tài khoản cũ có email E và định danh nguồn S1
-  When nguồn tạo người mới S2 với cùng email E
-  Then không tự ghép S2 vào tài khoản của S1
-  And người mới không nhận quyền hoặc lịch sử của người trước
+Scenario: Reused email does not transfer permissions to a new person
+  Given an old account has email E and source identifier S1
+  When the source creates a new person S2 with the same email E
+  Then S2 is not automatically merged into S1's account
+  And the new person does not inherit permissions or history of the previous person
 ```
 
-Cần kiểm thử thêm tại biên thời gian kết thúc, sự kiện trùng, hai yêu cầu đồng thời, sự kiện sửa lịch và lỗi một phần ở hệ thống đích. Ca thu hồi phải kiểm tra cả cache đang có dữ liệu cũ và phiên đang tồn tại. Dùng nguồn thời gian có thể điều khiển trong môi trường thử để chứng minh chính xác các mốc hiệu lực.
+Additional testing is needed at termination time boundaries, duplicate events, concurrent requests, schedule-modification events, and partial target failures. Revocation cases must test both caches holding stale data and existing active sessions. Use a controllable clock in test environments to verify exact effective timestamps.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách viết hoặc quyết định | Vấn đề | Cách làm rõ |
+| Phrasing or decision | Problem | How to clarify |
 |---|---|---|
-| “Tạo user là cho đăng nhập” | Bỏ qua xác minh, phê duyệt và ngày bắt đầu | Tách bản ghi chuẩn bị với điều kiện kích hoạt |
-| “Email giống nhau thì cùng người” | Email có thể thay hoặc tái cấp | Khóa định danh ổn định và quy trình liên kết |
-| “Chuyển nhóm thì thêm role mới” | Quyền cũ tích lũy qua thời gian | Tính lại quyền từ các nguồn còn hợp lệ |
-| “Disabled trong bảng là đã thu hồi” | Phiên, token và hệ thống đích có thể còn hoạt động | Có hợp đồng thời gian và kiểm tra mọi điểm thực thi |
-| “Nguồn gửi active thì mở lại” | Có thể bỏ qua đình chỉ bảo mật hoặc sự kiện mới hơn | Tách nguồn có thẩm quyền, phiên bản và lý do chặn |
-| “Rời tenant là xóa tài khoản toàn cục” | Có thể ảnh hưởng quan hệ độc lập khác | Xác định phạm vi sự kiện và quyền quản trị |
-| “Tái kích hoạt là phục hồi mọi role” | Nhiệm vụ mới có thể khác nhiệm vụ cũ | Cấp lại theo căn cứ hiện tại, giữ credential đã thu hồi vô hiệu |
-| “Đã gửi deprovision là hoàn tất” | Hệ thống đích có thể chưa áp dụng hoặc đang lỗi | Theo dõi kết quả thực tế và đối soát |
-| “Xóa user là xóa mọi dữ liệu” | Tệp, audit, bản sao và dữ liệu tenant có vòng đời khác | Chính sách xử lý theo loại dữ liệu và phạm vi công bố |
+| "Creating a user lets them log in" | Bypasses verification, approval, and start date | Separate preparation record from activation conditions |
+| "Same email means same person" | Emails can change or be recycled | Stable identity keys and linking workflow |
+| "Changing groups adds the new role" | Old permissions accumulate over time | Recompute permissions from still-valid sources |
+| "Disabled in the table means revoked" | Sessions, tokens, and targets may still be active | Define timing contracts and check all enforcement points |
+| "Source sends active so reopen" | May bypass security holds or newer events | Separate authoritative sources, revisions, and blocking reasons |
+| "Leaving a tenant deletes the global account" | May affect other independent relationships | Define event scope and administrative authority |
+| "Reactivation restores all roles" | New duties may differ from old duties | Re-grant per current grounds, keep revoked credentials invalid |
+| "Sent deprovision means complete" | Target systems may not have applied it or may be failing | Track actual results and reconcile |
+| "Deleting a user deletes all data" | Files, audits, backups, and tenant data have different lifecycles | Processing policy by data type and declared scope |
 
-## 15. Đầu ra cần có trước khi triển khai
+## 15. Outputs required before implementation
 
-Đặc tả user lifecycle cần có mô hình tài khoản, membership và assignment; nguồn có thẩm quyền; trạng thái và điều kiện chuyển; cùng quy trình joiner, mover, leaver, tạm ngưng và tái kích hoạt. Mỗi chuyển trạng thái phải chỉ ra tác động tới quyền, credential, phiên, dữ liệu và hệ thống đích.
+A user lifecycle specification must include the account, membership, and assignment model; authoritative sources; states and transition conditions; plus joiner, mover, leaver, suspension, and reactivation workflows. Each state transition must specify its impact on permissions, credentials, sessions, data, and target systems.
 
-Nhóm phát triển cần hợp đồng sự kiện, quy tắc xử lý trùng và sai thứ tự, cơ chế nhất quán cùng hành vi khi lỗi. Nhóm kiểm thử cần ma trận ca hợp lệ, ca bị từ chối và phép đo từ sự kiện nguồn đến truy cập thực tế. Nhóm vận hành cần biết phần nào đã hoàn tất, phần nào đang lỗi và cách phục hồi mà không mở lại quyền cũ.
+The development team needs event contracts, deduplication and out-of-order rules, consistency mechanisms, and error behavior. The testing team needs a matrix of allowed cases, denied cases, and measurements from source event to actual access. Operations needs to know what has completed, what is failing, and how to recover without reopening old permissions.
 
-Kết quả mong muốn là mỗi thay đổi vòng đời trả lời được: ai có thẩm quyền yêu cầu, tác động đến danh tính và phạm vi nào, có hiệu lực khi nào, cần đóng hoặc mở những đường truy cập nào và bằng chứng nào xác nhận hệ thống đã thực hiện đầy đủ.
+The expected outcome is that every lifecycle change answers: who has authority to request it, which identity and scope are impacted, when it takes effect, which access paths must be closed or opened, and what evidence confirms the system has executed it completely.

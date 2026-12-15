@@ -1,52 +1,52 @@
-# Database audit: ghi nhận, đối chiếu và điều tra hành vi truy cập dữ liệu trong phòng ngừa injection
+# Database audit: recording, correlating, and investigating data access behavior in injection prevention
 
-> **Chương:** Database layer  
-> **Bài học:** Database audit  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Database layer  
+> **Lesson:** Database audit  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax. Content connects SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defenses.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt **database audit** với query log thông thường, transaction log/WAL, change data capture (CDC), application audit và metrics.
-2. Xác định **ai, làm gì, trên tài nguyên nào, khi nào, từ đâu, kết quả ra sao** cần được chứng minh sau sự cố SQL injection, NoSQL injection hoặc lạm dụng quyền truy cập.
-3. Thiết kế taxonomy sự kiện cho **authentication, authorization, schema/role changes, truy cập dữ liệu nhạy cảm, ghi dữ liệu, truy vấn rủi ro, audit-policy changes và lỗi kiểm soát**.
-4. Thiết lập liên kết giữa **principal từ ứng dụng**, **database login/service account**, **request/trace ID**, **transaction ID** và **tenant/resource scope**, đồng thời nhận ra trường nào có thể bị giả mạo.
-5. Hiểu lựa chọn và giới hạn của PostgreSQL logging/pgAudit/triggers, SQL Server Audit, MySQL auditing, Oracle Unified Auditing và MongoDB auditing theo phiên bản/edition.
-6. Thiết kế thu thập, chuyển tiếp, bảo vệ và lưu trữ audit records **không thể bị ứng dụng thường xuyên sửa/xóa tùy ý**.
-7. Kiểm soát rò rỉ PII/secrets/parameter values trong log, cân bằng độ bao phủ với hiệu năng, chi phí và nghĩa vụ lưu giữ.
-8. Viết kiểm thử positive/negative, kiểm chứng **evidence thực tế** khi có hoặc không có sự kiện, kể cả trường hợp rollback, connection pool, batch jobs và lỗi pipeline.
-9. Áp dụng audit như một **detective control** trong chiến lược defense-in-depth, không nhầm với kỹ thuật ngăn injection tại source.
+1. Distinguish **database auditing** from ordinary query logs, transaction logs/WAL, change data capture (CDC), application audits, and metrics.
+2. Identify **who, did what, on which resource, when, from where, with what outcome** must be proven after a SQL injection, NoSQL injection, or access-abuse incident.
+3. Design an event taxonomy for **authentication, authorization, schema/role changes, sensitive data access, data writes, risky queries, audit-policy changes, and control failures**.
+4. Establish correlation among the **application principal**, **database login/service account**, **request/trace ID**, **transaction ID**, and **tenant/resource scope**, while recognizing which fields can be spoofed.
+5. Understand options and limits of PostgreSQL logging/pgAudit/triggers, SQL Server Audit, MySQL auditing, Oracle Unified Auditing, and MongoDB auditing by version/edition.
+6. Design collection, forwarding, protection, and storage of audit records **that cannot be modified/deleted arbitrarily by routine application workloads**.
+7. Control PII/secrets/parameter value leakage in logs, balancing coverage against performance, cost, and retention obligations.
+8. Write positive/negative tests verifying **real evidence** when events occur or are absent, including rollbacks, connection pools, batch jobs, and pipeline failures.
+9. Apply auditing as a **detective control** in a defense-in-depth strategy, without mistaking it for a technique that prevents injection at the source.
 
-## 1. Database audit là gì?
+## 1. What is database auditing?
 
-**Database audit** là việc ghi nhận có chủ đích những hoạt động liên quan hệ quản trị dữ liệu nhằm hỗ trợ **truy vết, phát hiện bất thường, điều tra và kiểm chứng việc tuân thủ**.
+**Database auditing** is the intentional recording of activities related to a database management system to support **traceability, anomaly detection, investigation, and compliance verification**.
 
-Một audit record có thể trả lời:
+An audit record can answer:
 
-- Hệ thống hay danh tính nào gửi yêu cầu?
-- Kết nối bằng database role/user nào?
-- Có thao tác đọc, cập nhật, xóa, thay đổi schema hay quyền nào?
-- Đối tượng liên quan là bảng, collection, row/resource hoặc role nào?
-- Thao tác được thực hiện lúc nào và kết quả thành công/thất bại ra sao?
-- Yêu cầu nào, tenant nào và transaction nào liên quan?
-- Bằng chứng này có được bảo vệ khỏi sửa/xóa ngoài ý định không?
+- Which system or identity submitted the request?
+- Which database role/user opened the connection?
+- Was there a read, update, delete, schema change, or privilege change?
+- Which table, collection, row/resource, or role was involved?
+- When was the operation executed, and did it succeed or fail?
+- Which request, tenant, and transaction were involved?
+- Is this evidence protected against unintended modification or deletion?
 
-Ví dụ nghiệp vụ:
+Business example:
 
 ```text
-Một dịch vụ hỗ trợ chỉ được đọc hóa đơn của đúng khách hàng.
-Sau một lỗi kiểm tra quyền, xuất hiện nhiều truy vấn hóa đơn khác tenant.
-Database audit giúp điều tra: DB role nào thực hiện truy vấn, khi nào,
-trên bảng nào, có bao nhiêu hoạt động bất thường, và yêu cầu ứng dụng
-nào có thể tương quan với chúng.
+A support service is allowed to read invoices only for the exact customer.
+After an authorization bug, many queries for invoices of other tenants appear.
+Database auditing aids investigation: which DB role ran the queries, when,
+on which tables, how much anomalous activity occurred, and which application
+requests correlate with them.
 ```
 
-Audit **không khẳng định chắc chắn người cuối đã truy cập** nếu mọi request đều dùng một tài khoản DB chung và log không có correlation đáng tin. Thiết kế audit phải nói rõ **điều biết được** và **điều không thể suy ra từ dữ liệu hiện có**.
+Auditing **does not conclusively prove which end user accessed data** if every request shares one DB account and logs lack trustworthy correlation. Audit designs must state clearly **what can be known** and **what cannot be inferred from available data**.
 
-## 2. Vai trò trong Injection Prevention
+## 2. Role in Injection Prevention
 
-Một hệ thống chống injection tốt cần các lớp:
+A strong anti-injection system needs layers:
 
 ```text
 Untrusted input
@@ -67,28 +67,28 @@ Database engine / row security / constraints
 Audit events + monitoring + investigation
 ```
 
-**Preventive controls** gồm parameter binding, allowlist identifiers, cố định cấu trúc truy vấn, least privilege và policy kiểm soát tài nguyên. **Database audit** chủ yếu là một **detective và forensic control**: quan sát điều đã xảy ra, kiểm chứng policy được thực thi và tạo dấu vết khi một kiểm soát khác bị vượt qua.
+**Preventive controls** include parameter binding, allowlisting identifiers, fixing query structure, least privilege, and resource control policies. **Database auditing** is primarily a **detective and forensic control**: observing what happened, verifying policies are enforced, and leaving traces when another control is bypassed.
 
-Ví dụ: nếu ứng dụng vô tình ghép `ORDER BY` từ query parameter thành SQL syntax, audit có thể cho thấy loại truy vấn hoặc database permission failures tăng đột biến. Nhưng audit **không làm cho chuỗi SQL ghép động trở nên an toàn**. Cần sửa query construction tận gốc.
+For example: if an application accidentally concatenates `ORDER BY` from a query parameter into SQL syntax, auditing can reveal novel query shapes or a spike in database permission failures. Yet auditing **does not make dynamically concatenated SQL strings safe**. Query construction must be fixed at the root.
 
-Ngoài SQL injection, database audit còn giúp điều tra NoSQL operator injection, misuse của stored procedures, mass assignment, nested authorization errors, exfiltration qua quyền SELECT hợp lệ nhưng sai phạm vi và thay đổi quyền bất thường.
+Beyond SQL injection, database auditing helps investigate NoSQL operator injection, stored procedure misuse, mass assignment, nested authorization bugs, exfiltration via valid yet mis-scoped SELECT rights, and anomalous privilege changes.
 
-## 3. Không đánh đồng audit với logging nói chung
+## 3. Do not equate auditing with general logging
 
-| Cơ chế | Mục đích chính | Giới hạn thường gặp |
+| Mechanism | Primary purpose | Common limitations |
 |---|---|---|
-| **Database audit** | Truy vết hành động/quyền/đối tượng phục vụ điều tra | Phải định nghĩa scope, cấu hình, chuyển tiếp, retention |
-| **Application log** | Lỗi, luồng nghiệp vụ, request/trace correlation | App bị xâm nhập có thể bỏ hoặc sửa log |
-| **General/statement query log** | Quan sát SQL/requests được xử lý | Có thể rất ồn, chứa dữ liệu nhạy cảm, không đầy đủ actor business |
-| **Error log** | Database/runtime faults | Chỉ ghi lỗi; truy vấn nguy hiểm thành công có thể không xuất hiện |
-| **WAL/transaction log** | Khôi phục, tính nhất quán, replication | Không phải hồ sơ đầy đủ về đọc dữ liệu và ai đã đọc |
-| **Binlog/redo/CDC** | Sao chép hoặc theo dõi thay đổi dữ liệu | Thường không bao quát SELECT/failed attempts hoặc principal cuối |
-| **Metrics** | Thống kê tỷ lệ/latency/volume | Không tự đủ dữ kiện forensic cho một request |
-| **Row-change audit table** | Lưu trước/sau của những field thay đổi | Thường không ghi SELECT; có thể rollback cùng transaction |
+| **Database audit** | Trace actions/privileges/objects for investigation | Must define scope, configuration, forwarding, retention |
+| **Application log** | Errors, business flows, request/trace correlation | A compromised app may skip or alter logs |
+| **General/statement query log** | Observe processed SQL/requests | Can be very noisy, contain sensitive data, lack business actor |
+| **Error log** | Database/runtime faults | Logs errors only; successful dangerous queries may not appear |
+| **WAL/transaction log** | Recovery, consistency, replication | Not a complete record of data reads and who read them |
+| **Binlog/redo/CDC** | Replication or tracking data changes | Often omits SELECTs, failed attempts, or end principals |
+| **Metrics** | Rate/latency/volume statistics | Insufficient forensic detail for an individual request |
+| **Row-change audit table** | Record before/after values of changed fields | Usually does not record SELECT; can roll back with transaction |
 
-**WAL không phải database audit log.** Một giao dịch chỉ đọc dữ liệu nhạy cảm có thể không tạo record row change mà hệ thống CDC nắm được. Ngược lại, audit statement có thể không ghi chính xác row values đã trả về.
+**WAL is not a database audit log.** A transaction that only reads sensitive data may produce no row-change record captured by CDC. Conversely, statement audits may not record the exact row values returned.
 
-## 4. Mô hình ranh giới tin cậy
+## 4. Trust boundary model
 
 ```text
 End user / external client
@@ -128,51 +128,51 @@ DB audit/statement logs     App security events
           Alerting / investigation
 ```
 
-Có hai danh tính cần phân biệt:
+Two identities must be distinguished:
 
-1. **End-user/business principal**, được ứng dụng xác thực và phân quyền.
-2. **Database principal**, chẳng hạn `orders_api_rw` hoặc `reporting_ro`, thực hiện truy vấn qua connection pool.
+1. **End-user/business principal**, authenticated and authorized by the application.
+2. **Database principal**, such as `orders_api_rw` or `reporting_ro`, executing queries via the connection pool.
 
-Database thường chỉ nhìn thấy database principal và SQL/context được truyền xuống. Nếu ứng dụng đặt `app.user_id` vào session metadata, giá trị đó hữu ích để tương quan **nhưng không tự có giá trị xác thực độc lập** khi cùng database role có thể tự đặt metadata.
+The database typically sees only the database principal and passed SQL/context. If the app sets `app.user_id` in session metadata, that value aids correlation **yet carries no independent authentication weight** when the same database role can set metadata itself.
 
-Một báo cáo điều tra cần chỉ rõ: database quan sát trực tiếp trường nào, application khẳng định trường nào và bằng chứng nào có integrity độc lập.
+An investigative report must state clearly which fields the database directly observed, which fields the application asserted, and which evidence has independent integrity.
 
-## 5. Xác định mục tiêu kiểm toán trước khi bật logging
+## 5. Define audit goals before enabling logging
 
-Trả lời năm câu hỏi:
+Answer five questions:
 
-1. **Tài sản quan trọng?** Customer PII, payment metadata, secrets, bảng phân quyền, dữ liệu đa tenant, schema và credentials.
-2. **Hành vi cần nhận biết?** SELECT nhạy cảm, export hàng loạt, DDL, privilege changes, failed access, login bất thường, sửa hồ sơ audit.
-3. **Ai là actor?** User, service account, operator, migration job, DBA, automation, provider.
-4. **Cần truy vết tới mức nào?** Database object, statement class, statement identifier, transaction, record ID, affected row count, request ID.
-5. **Làm gì khi có sự kiện?** Alert, investigation, revoke credentials, stop job, kiểm chứng blast radius, lưu evidence.
+1. **Critical assets?** Customer PII, payment metadata, secrets, authorization tables, multi-tenant data, schemas, and credentials.
+2. **Behaviors to detect?** Sensitive SELECTs, bulk exports, DDL, privilege changes, failed access, anomalous logins, audit-record tampering.
+3. **Who are the actors?** Users, service accounts, operators, migration jobs, DBAs, automation, providers.
+4. **What granularity is needed?** Database object, statement class, statement identifier, transaction, record ID, affected row count, request ID.
+5. **What happens on an event?** Alert, investigate, revoke credentials, halt job, verify blast radius, preserve evidence.
 
-Một bảng audit “ghi tất cả mọi thứ” có thể tạo quá tải, lộ dữ liệu và khiến security team không phân biệt tín hiệu quan trọng. Một bảng audit “chỉ ghi lỗi ứng dụng” có thể bỏ qua toàn bộ thao tác sai đã thành công.
+An audit setup that "logs everything" can overload systems, leak data, and bury critical signals for the security team. An audit setup that "logs only application errors" can miss every unauthorized operation that succeeded.
 
-**Audit policy là sản phẩm của threat model, quyền truy cập và khả năng điều tra**, không chỉ một tham số logging.
+**Audit policy is a product of the threat model, access rights, and investigative needs**, not just a logging flag.
 
-## 6. Taxonomy sự kiện đề xuất
+## 6. Recommended event taxonomy
 
-| Nhóm | Sự kiện ví dụ | Lý do |
+| Category | Example events | Rationale |
 |---|---|---|
-| Authentication | DB login thành công/thất bại, certificate/auth config changes | Nhận biết credential misuse |
-| Authorization | Access denied, policy violation, role changes | Tìm đường vượt quyền |
-| Read operations | SELECT nhạy cảm, bulk exports | Điều tra truy cập dữ liệu |
-| Write operations | UPDATE/DELETE/INSERT trên bảng quan trọng | Theo dõi thay đổi |
-| Privilege management | GRANT/REVOKE, role memberships | Phát hiện privilege escalation |
-| Schema changes | CREATE/ALTER/DROP, security policy changes | Nhận diện thay đổi cấu trúc |
-| Stored procedures | EXECUTE trên thủ tục đặc quyền | Kiểm tra function call surface |
-| Data access policy | RLS policy change, encryption setting, network controls | Theo dõi security posture |
-| Audit configuration | Disable/modify audit settings, retention/pipeline changes | Phát hiện audit evasion |
-| Infrastructure | Backup, restore, snapshot export, key rotation | Các đường truy cập dữ liệu khác |
-| Incident signals | Query anomaly, unusual result volume, denied statements | Kích hoạt triage |
-| Workflow | Tenant-wide export approved/rejected | Tương quan business intent |
+| Authentication | DB login success/failure, certificate/auth config changes | Detect credential misuse |
+| Authorization | Access denied, policy violation, role changes | Find privilege bypass paths |
+| Read operations | Sensitive SELECTs, bulk exports | Investigate data access |
+| Write operations | UPDATE/DELETE/INSERT on critical tables | Track modifications |
+| Privilege management | GRANT/REVOKE, role memberships | Detect privilege escalation |
+| Schema changes | CREATE/ALTER/DROP, security policy changes | Identify structural changes |
+| Stored procedures | EXECUTE on privileged routines | Audit function call surface |
+| Data access policy | RLS policy changes, encryption settings, network controls | Track security posture |
+| Audit configuration | Disable/modify audit settings, retention/pipeline changes | Detect audit evasion |
+| Infrastructure | Backup, restore, snapshot export, key rotation | Alternative data access paths |
+| Incident signals | Query anomaly, unusual result volume, denied statements | Trigger triage |
+| Workflow | Tenant-wide export approved/rejected | Correlate business intent |
 
-Hệ quản trị khác nhau hỗ trợ các loại events và mức độ chi tiết khác nhau. Không được nói mọi database sẽ tự log row-level reads, affected rows hoặc true end user.
+Different DBMSs support different event types and granularity levels. Never claim every database automatically logs row-level reads, affected rows, or true end users.
 
-## 7. Cấu trúc một audit event chuẩn hóa
+## 7. Structure of a normalized audit event
 
-Một sự kiện do pipeline trung tâm chuẩn hóa có thể có:
+An event normalized by a central pipeline might look like:
 
 ```json
 {
@@ -200,52 +200,52 @@ Một sự kiện do pipeline trung tâm chuẩn hóa có thể có:
 }
 ```
 
-Đây là **schema tham khảo do hệ thống chuẩn hóa**, không phải payload mặc định của PostgreSQL/pgAudit hay sản phẩm cụ thể.
+This is a **reference schema produced by a normalizing system**, not the default payload of PostgreSQL/pgAudit or a specific product.
 
-Mỗi field cần có **provenance**:
+Every field needs **provenance**:
 
-- `dbPrincipal` và action/object có thể đến từ DB log theo cấu hình.
-- `requestId`/`tenantScope` có thể do application cung cấp, mức tin cậy khác.
-- `statementFingerprint` có thể do một bộ chuẩn hóa tin cậy sinh, không được tin từ caller.
-- `outcome` phải định nghĩa “thành công” là parse/permission/statement success hay transaction commit.
-- `observedAt` là thời điểm collector nhìn thấy, có thể khác `occurredAt`.
-- `collectorEventId` hỗ trợ dedup, nhưng có thể không đại diện một thứ tự toàn cục.
+- `dbPrincipal` and action/object can come from DB logs as configured.
+- `requestId`/`tenantScope` may be supplied by the application, with different trust levels.
+- `statementFingerprint` should be generated by a trusted normalizer, never trusted from the caller.
+- `outcome` must clarify whether "success" means parse/permission/statement success or transaction commit.
+- `observedAt` is when the collector saw it, which can differ from `occurredAt`.
+- `collectorEventId` supports deduplication, though it may not represent a global ordering.
 
-Không lưu payload raw, số thẻ, mật khẩu hoặc secrets chỉ để làm audit “chi tiết hơn”.
+Never store raw payloads, card numbers, passwords, or secrets just to make audits "more detailed".
 
-## 8. Event nào là bằng chứng, event nào chỉ là tín hiệu?
+## 8. Which events are proof, and which are merely signals?
 
-Các loại dữ liệu audit có mức chứng minh khác nhau:
+Different types of audit data have different evidentiary weight:
 
-| Dữ liệu | Có thể chứng minh | Không tự chứng minh |
+| Data | Can prove | Cannot prove on its own |
 |---|---|---|
-| DB statement SELECT | Một statement được DB quan sát theo policy | Những row cụ thể đã được app/client nhận |
-| Permission denied | DB từ chối thao tác được ghi | Không có thao tác khác thành công |
-| DB role change | Thay đổi role/privilege được quan sát | Ai là người dùng cuối nếu role dùng chung |
-| App request ID | Tương quan với request log | ID đó không thể bị giả nếu nhận từ header client |
-| Row trigger event | Một row-change được ghi trong transaction thành công | Không có failed UPDATE hoặc SELECT |
-| CDC record | Một thay đổi đã được phản ánh trong change stream | Đầy đủ mọi attempt hay read |
-| SIEM alert | Điều kiện detection được thỏa | Một vụ tấn công đã được xác nhận |
-| Object storage integrity proof | Dữ liệu audit không đổi so với checkpoint/trust root | Sự kiện bị thiếu từ đầu không tồn tại |
+| DB statement SELECT | A statement was observed by the DB per policy | Which specific rows the app/client received |
+| Permission denied | The DB logged a denied operation | That no other operation succeeded |
+| DB role change | An observed role/privilege change | Which end user did it if the role is shared |
+| App request ID | Correlation with request logs | That the ID wasn't forged if taken from client headers |
+| Row trigger event | A row change was recorded in a committed transaction | Failed UPDATEs or SELECTs |
+| CDC record | A change appeared in the change stream | All attempts or reads |
+| SIEM alert | A detection rule matched | A confirmed attack |
+| Object storage integrity proof | Audit data matches a checkpoint/trust root | That missing events never existed |
 
-**Audit là evidence có phạm vi**, không phải camera toàn năng. Một kết luận forensic đáng tin cần đối chiếu nhiều nguồn và ghi rõ gaps.
+**Audits are scoped evidence**, not an omniscient camera. A reliable forensic conclusion requires cross-referencing multiple sources and stating gaps explicitly.
 
-## 9. Audit scope theo mức độ nhạy cảm
+## 9. Audit scope by sensitivity level
 
-Không phải mọi query đều cần cùng độ chi tiết.
+Not every query requires the same level of detail.
 
-Ví dụ policy:
+Example policy:
 
-- **Mức cao:** bảng users/roles, payment references, credentials metadata, tenant mapping, bulk export, DDL, GRANT/REVOKE, audit configuration. Theo dõi với mức độ cao và bảo vệ log nghiêm ngặt.
-- **Mức vừa:** CRUD các bảng nghiệp vụ quan trọng, stored procedures được phép chạy rộng, cross-tenant access checks; có sampling/aggregation khi phù hợp với yêu cầu forensic.
-- **Mức thấp:** health checks, reads của catalog công khai, metadata rỗng và hệ thống test; ưu tiên metrics.
-- **Ngoại lệ cần ghi rõ:** migration/backup/admin jobs có lịch trình, quyền và danh tính riêng, không đơn giản tắt audit cho mọi admin.
+- **High:** users/roles tables, payment references, credential metadata, tenant mappings, bulk exports, DDL, GRANT/REVOKE, audit configuration. Monitor closely and protect logs strictly.
+- **Medium:** CRUD on core business tables, broadly callable stored procedures, cross-tenant access checks; apply sampling/aggregation when consistent with forensic needs.
+- **Low:** health checks, reads of public catalogs, empty metadata, and test systems; prefer metrics.
+- **Documented exceptions:** migration/backup/admin jobs have dedicated schedules, permissions, and identities, rather than simply turning off auditing for all admins.
 
-Khi có nghĩa vụ chứng minh mọi truy cập một nhóm dữ liệu, **sampling có thể không đáp ứng yêu cầu**. Phải lựa chọn scope dựa trên threat model, nhu cầu pháp lý/hợp đồng và hiệu năng, đồng thời ghi rõ phần không được bao phủ.
+When obligated to prove every access to a data class, **sampling may fail requirements**. Choose scope based on threat model, legal/contractual duties, and performance, and document uncovered areas.
 
-## 10. Tương quan actor: user, service và database
+## 10. Correlating actors: user, service, and database
 
-Một request có thể đi qua nhiều lớp:
+A request can cross multiple layers:
 
 ```text
 User U-42, tenant T-7
@@ -263,23 +263,23 @@ Pool connection: db user=billing_ro
 SELECT ... WHERE id = $1 AND tenant_id = $2
 ```
 
-Để điều tra, cần kết hợp:
+Investigations need to combine:
 
-- Principal đã được authentication middleware xác minh.
-- Tenant context thực sự được authorization service quyết định.
-- Request/trace ID **server-generated**.
+- Principal verified by authentication middleware.
+- Actual tenant context decided by the authorization service.
+- **Server-generated** request/trace ID.
 - Database role/connection identity.
-- Statement fingerprint hoặc object access.
+- Statement fingerprint or object access.
 - DB transaction/statement timestamps.
-- Authorization decision và policy version.
+- Authorization decision and policy version.
 
-**Không tin `X-Request-ID` từ Internet như bằng chứng duy nhất**. Nếu chấp nhận header để liên kết tracing, ghi nguồn và dùng ID server-generated độc lập cho security correlation.
+**Never trust `X-Request-ID` from the Internet as sole proof.** If accepting headers for tracing links, record their source and keep an independent server-generated ID for security correlation.
 
-Một connection pool thường dùng chung DB role cho rất nhiều users. Đừng ghi “database login = U-42” khi thực tế DB chỉ biết `billing_ro`.
+A connection pool usually shares one DB role across many users. Never log "database login = U-42" when the DB actually knows only `billing_ro`.
 
-## 11. Session metadata và nguy cơ giả mạo
+## 11. Session metadata and spoofing risks
 
-Một ứng dụng PostgreSQL có thể đặt request context vào transaction:
+A PostgreSQL app can attach request context to a transaction:
 
 ```sql
 BEGIN;
@@ -291,24 +291,24 @@ WHERE tenant_id = $1 AND id = $2;
 COMMIT;
 ```
 
-Ở đây `$1` và `$2` tượng trưng **bind parameters do driver truyền riêng**; đây là ví dụ SQL minh họa, không phải một query string chứa literal `$1` bị nối từ request.
+Here `$1` and `$2` symbolize **bind parameters passed separately by the driver**; this is illustrative SQL, not a query string containing literal `$1` concatenated from a request.
 
-Cần phân biệt:
+Distinguish:
 
-1. `SET LOCAL` giới hạn giá trị trong transaction, giảm rò rỉ context giữa các requests qua connection pool.
-2. `app.request_id` là custom setting; một session có quyền đặt setting có thể tự thay đổi nó.
-3. **Không xem `app.tenant_id` là authority của Row-Level Security nếu caller không đáng tin và có thể tự `SET` tùy ý.** Kiến trúc RLS phải kiểm soát danh tính, truy cập DB trực tiếp và cách gán session context.
-4. Dùng parameterized queries cho dữ liệu nghiệp vụ; đừng nối text `request_id` vào câu `SET LOCAL` từ client.
-5. Kiểm tra transaction cleanup trên success/rollback/cancellation.
-6. Nếu pooler dùng transaction pooling, session state outside transaction không đáng tin như connection-local state thông thường.
+1. `SET LOCAL` confines the value to the transaction, reducing context leakage across requests via the connection pool.
+2. `app.request_id` is a custom setting; a session permitted to set settings can alter it itself.
+3. **Do not treat `app.tenant_id` as Row-Level Security authority if callers are untrusted and can run `SET` arbitrarily.** RLS architecture must control identity, direct DB access, and how session context is assigned.
+4. Use parameterized queries for business data; never concatenate client `request_id` text into `SET LOCAL`.
+5. Verify transaction cleanup on success/rollback/cancellation.
+6. If a pooler uses transaction pooling, session state outside transactions is unreliable compared to ordinary connection-local state.
 
-Custom session metadata là **correlation hint** hữu ích, không tự biến thành danh tính được DB chứng nhận.
+Custom session metadata is a helpful **correlation hint**, not an identity certified by the DB.
 
-## 12. Prepared statements có audit được không?
+## 12. Can prepared statements be audited?
 
-**Có thể**, nhưng chi tiết event phụ thuộc database, log settings, driver và cơ chế audit.
+**Yes**, though event details depend on database, log settings, driver, and audit mechanism.
 
-Với:
+For:
 
 ```sql
 SELECT id, total
@@ -316,35 +316,35 @@ FROM app.orders
 WHERE tenant_id = $1 AND customer_id = $2;
 ```
 
-nên ưu tiên audit về **statement shape/fingerprint**, database object, role, thời gian, outcome và quyền — không nhất thiết lưu toàn bộ bind values.
+prioritize auditing **statement shape/fingerprint**, database object, role, timestamp, outcome, and permissions — not necessarily storing all bind values.
 
-**Đừng bật log parameter values mặc định chỉ để “tìm SQL injection”.** Bind values có thể chứa passwords, session tokens, PII, free-text messages hoặc payload nhạy cảm. Một log statement với placeholders và một log chứa bind values có rủi ro bảo mật khác nhau.
+**Do not enable parameter-value logging by default just to "hunt for SQL injection".** Bind values can hold passwords, session tokens, PII, free-text messages, or sensitive payloads. A log of statements with placeholders and a log containing bind values carry different security risks.
 
-Một số hệ quản trị có thể log query text kèm literals khi ứng dụng vẫn dùng SQL string concatenation. Khi đó redaction cần được thực hiện an toàn và không làm mất evidence quan trọng. Tuy nhiên, **redaction sau khi ghi raw SQL vào kho log khác đã là quá muộn đối với kho đó**.
+Some DBMSs log query text with literals when the app still uses SQL string concatenation. Redaction must then happen safely without stripping vital evidence. However, **redacting after writing raw SQL to another log store is already too late for that store**.
 
-## 13. SQL injection có thể biểu hiện thế nào trong audit?
+## 13. How can SQL injection show up in audits?
 
-Những dấu hiệu **có thể** liên quan injection:
+Signals that **may** relate to injection:
 
-- Tăng đột biến lỗi SQL syntax từ một endpoint.
-- Nhiều truy vấn có hình dạng khác baseline do input ảnh hưởng cấu trúc SQL.
-- Một service role xuất hiện câu `UNION`/DDL/DML ngoài tập queries đã duyệt.
-- Truy cập bảng hệ thống/metadata từ role thông thường.
-- Nhiều permission denied liên tục trên các bảng không thuộc workflow.
-- Tăng đột biến query fanout, result volumes hoặc export actions.
-- Khác biệt bất thường giữa user/API action và DB objects accessed.
-- Stored procedure thực thi dynamic SQL ngoài intent.
-- DB role được đổi privilege hoặc một connection truy cập dữ liệu khác tenant.
+- Sudden spikes in SQL syntax errors from an endpoint.
+- Queries with shapes deviating from baseline because input altered SQL structure.
+- A service role issuing `UNION`/DDL/DML outside its approved query set.
+- Access to system/metadata tables from a normal role.
+- Repeated permission-denied errors on tables outside the workflow.
+- Spikes in query fan-out, result volumes, or export actions.
+- Unusual divergence between user/API actions and accessed DB objects.
+- Stored procedures executing dynamic SQL outside intent.
+- A DB role having its privileges changed or a connection accessing another tenant's data.
 
-**Không kết luận chỉ vì có chữ `UNION`, quote, semicolon hoặc comment marker trong một SQL text.** Chúng có thể xuất hiện trong queries hợp lệ, dữ liệu văn bản, migration hoặc operation của DBA.
+**Do not conclude injection solely because `UNION`, quotes, semicolons, or comment markers appear in SQL text.** They can appear in valid queries, text literals, migrations, or DBA operations.
 
-Audit hỗ trợ **bằng chứng hành vi**, còn phân loại có injection hay không cần code review, query construction analysis, request correlation và xác minh quyền.
+Audits supply **behavioral evidence**; classifying something as injection requires code review, query-construction analysis, request correlation, and permission verification.
 
-## 14. Detection dựa trên query fingerprint
+## 14. Query-fingerprint-based detection
 
-Một cách giảm nhiễu là nhóm câu SQL theo **cấu trúc đã chuẩn hóa**, thay vì tạo một rule tìm các chuỗi tấn công trong raw payload.
+One way to reduce noise is grouping SQL statements by **normalized structure**, rather than writing rules searching for attack strings in raw payloads.
 
-Ví dụ application có các query families:
+For example, an application has query families:
 
 ```text
 billing.list_by_tenant
@@ -353,70 +353,70 @@ billing.update_status
 billing.count_pending
 ```
 
-Một detection có thể theo dõi:
+Detection can track:
 
-1. Query fingerprints thuộc tập được deploy/chấp thuận.
-2. DB object types và role permissions.
-3. Query families theo service/endpoint.
-4. Tần suất và cardinality thay đổi theo baseline.
-5. Row counts/latency khi engine/driver cung cấp và logging policy cho phép.
-6. Thao tác bất thường như DDL hoặc cross-schema reads.
-7. Những queries mới xuất hiện sau release hoặc config change.
+1. Query fingerprints belonging to the deployed/approved set.
+2. DB object types and role permissions.
+3. Query families per service/endpoint.
+4. Frequency and cardinality shifts against baseline.
+5. Row counts/latencies when supplied by the engine/driver and permitted by logging policy.
+6. Anomalous operations like DDL or cross-schema reads.
+7. Novel queries appearing after releases or config changes.
 
-**Fingerprint là khái niệm/thuật toán cần định nghĩa rõ**: có thể bị collision, chuẩn hóa literals/identifiers khác nhau và không luôn tương đương một truy vấn an toàn. Một query injection có thể nằm cùng một nhóm fingerprint với query hợp lệ nếu normalization quá thô.
+**Fingerprinting is a concept/algorithm needing explicit definition**: collisions can happen, normalization of literals/identifiers varies, and a fingerprint does not always equal a safe query. An injected query can land in the same fingerprint group as a valid query if normalization is too coarse.
 
-Một query mới cũng có thể do **release hợp lệ**; detection phải phân biệt thay đổi dự kiến với hành vi bất thường.
+A novel query can also come from a **legitimate release**; detection must separate expected changes from anomalous behavior.
 
-## 15. Bẫy của rule “phát hiện chuỗi SQL injection”
+## 15. Traps of "SQL injection string detection" rules
 
-Một rule kiểu:
+A rule like:
 
 ```text
-Alert nếu log có dấu nháy đơn hoặc chuỗi UNION SELECT
+Alert if logs contain a single quote or the string UNION SELECT
 ```
 
-thường có nhiều false positives và false negatives:
+often produces many false positives and false negatives:
 
-- App có thể log text từ user dưới dạng dữ liệu, không phải SQL syntax.
-- SQL hợp lệ có `UNION` hoặc literals.
-- Queries được parameterize vẫn có query syntax phức tạp.
-- App có thể xây SQL sai theo cách không có các chuỗi phổ biến.
-- Một số DB logs cắt/truncate statement text.
-- Encodings/normalization/proxy làm chuỗi hiện ra khác.
-- Query fingerprint có thể giống nhau dù authorization khác nhau.
+- The app may log user text as data, not SQL syntax.
+- Valid SQL contains `UNION` or literals.
+- Parameterized queries can still have complex query syntax.
+- Apps can build unsafe SQL in ways lacking common signatures.
+- Some DB logs truncate statement text.
+- Encodings/normalization/proxies make strings appear differently.
+- Query fingerprints can look identical even when authorization differs.
 
-Ưu tiên kết hợp:
+Prefer combining:
 
 - Prepared-statement compliance.
-- Static/code review cho dynamic SQL construction.
+- Static/code reviews for dynamic SQL construction.
 - Privilege/RLS checks.
 - Role-object-action anomaly detection.
-- Correlation với authorization failures.
-- Query family baseline và giới hạn về kết quả/truy cập.
+- Correlation with authorization failures.
+- Query family baselines and result/access limits.
 
-**Audit detection là lớp bổ sung; không nên tạo một “SQL injection WAF” chỉ dựa trên log text.**
+**Audit detection is a complementary layer; do not build a "SQL injection WAF" solely from log text.**
 
-## 16. Audit về hành vi bị từ chối cũng quan trọng
+## 16. Auditing denied actions is equally important
 
-Một attempted operation bị từ chối có thể là dấu hiệu reconnaissance hoặc một ứng dụng cấu hình sai.
+A denied operation attempt can signal reconnaissance or a misconfigured application.
 
-Cần quan sát:
+Watch for:
 
-- Authentication failure.
-- Permission denied.
-- RLS violations theo khả năng được lộ qua hệ thống.
+- Authentication failures.
+- Permission denied errors.
+- RLS violations where surfaced by the system.
 - Attempts to access unknown relations/collections.
-- Repeated malformed statements nếu engine log.
+- Repeated malformed statements if logged by the engine.
 - Invalid role switching/privilege changes.
-- Repeated attempts to disable logging/audit.
+- Repeated attempts to disable logging/auditing.
 
-Tuy nhiên, **lỗi 403 ở API không tương đương database permission denied**. Một ứng dụng authorize request và reject trước khi tạo query có thể chỉ ghi application security event, không có DB statement event tương ứng. Đó là **hành vi tốt**, không phải “audit bị thiếu”.
+However, **an API 403 error is not equivalent to a database permission denied**. An app that authorizes requests and rejects before generating a query may emit only an application security event, with no matching DB statement event. That is **good behavior**, not "missing audit".
 
-Thiết kế điều tra cần liên kết cả **application-level deny** và **database-level reject**, với nguồn chứng cứ được mô tả trung thực.
+Investigative designs must link both **application-level denials** and **database-level rejections**, describing evidence sources honestly.
 
-## 17. Audit SELECT khác với audit UPDATE/DELETE
+## 17. Auditing SELECT differs from auditing UPDATE/DELETE
 
-Một `AFTER UPDATE` trigger trên bảng có thể lưu:
+An `AFTER UPDATE` trigger on a table can store:
 
 ```text
 order_id=42
@@ -425,32 +425,32 @@ new_status=paid
 occurred_at=...
 ```
 
-Nhưng **row trigger không bao quát SELECT** — việc đọc dữ liệu không kích hoạt DML row triggers thông thường.
+Yet **row triggers do not cover SELECT** — reading data does not fire standard DML row triggers.
 
-Nếu threat model có “user đọc trộm dữ liệu khác tenant”, audit cần khả năng theo dõi **read access** ở database engine/query/statement layer và authorization logic của ứng dụng, chứ không thể chỉ dùng change-history table.
+If the threat model includes "user stealthily reads another tenant's data", auditing needs the ability to track **read access** at the database engine/query/statement layer and in application authorization logic, rather than relying solely on a change-history table.
 
-Ngược lại, statement-level audit của `UPDATE` có thể không chứng minh từng giá trị cột trước/sau. Nếu cần **bằng chứng thay đổi field cụ thể**, dùng row-change audit với chính sách bảo mật/retention riêng và lưu tối thiểu dữ liệu cần thiết.
+Conversely, statement-level auditing of `UPDATE` may not prove individual before/after column values. If **field-specific change evidence** is required, use row-change auditing with its own security/retention policy and store minimal required data.
 
-Không có một giải pháp audit duy nhất trả lời tất cả câu hỏi về **đọc, ghi, quyền và lịch sử giá trị**.
+No single audit mechanism answers every question about **reads, writes, privileges, and value history**.
 
-## 18. PostgreSQL: các nguồn dữ liệu audit liên quan
+## 18. PostgreSQL: relevant audit data sources
 
-PostgreSQL có nhiều cơ chế có thể phục vụ các mục tiêu khác nhau:
+PostgreSQL offers several mechanisms serving different goals:
 
-- Server logs với thông tin connection/disconnection, statements, duration/errors theo settings.
-- `log_statement` cho các lớp SQL statement theo cấu hình.
-- `log_min_duration_statement` cho các statements vượt latency threshold.
-- `log_line_prefix`/structured logging formats để có timestamp, PID, DB user, database, application name và correlation fields theo khả năng.
-- `pgAudit` extension để có session/object audit logging theo nhóm hành động, khi được cài đặt và cấu hình thích hợp.
-- Trigger tables cho thay đổi row/field quan trọng.
-- WAL/logical decoding/CDC cho replication/change streams, không thay session/query audit.
-- Catalog/monitoring views như `pg_stat_activity` hoặc thống kê query, không phải immutable forensic history.
+- Server logs with connection/disconnection, statements, duration/errors per settings.
+- `log_statement` for configured SQL statement classes.
+- `log_min_duration_statement` for statements exceeding a latency threshold.
+- `log_line_prefix`/structured logging formats for timestamps, PIDs, DB users, databases, application names, and correlation fields where supported.
+- `pgAudit` extension for session/object audit logging by action category, when installed and configured properly.
+- Trigger tables for critical row/field changes.
+- WAL/logical decoding/CDC for replication/change streams, not substituting for session/query audits.
+- Catalog/monitoring views like `pg_stat_activity` or query stats, which are not immutable forensic histories.
 
-**Tính năng nào đã khả dụng còn tùy version, quyền, deployment và nhà cung cấp managed PostgreSQL.** Không giả định mọi managed service cho phép mọi extension hoặc custom logging option.
+**Which features are available depends on version, permissions, deployment, and managed PostgreSQL provider.** Never assume every managed service allows all extensions or custom logging options.
 
-## 19. PostgreSQL: logging configuration minh họa
+## 19. PostgreSQL: illustrative logging configuration
 
-Một số tham số PostgreSQL liên quan:
+Relevant PostgreSQL parameters:
 
 ```text
 log_connections = on
@@ -460,70 +460,70 @@ log_min_duration_statement = '500ms'
 log_line_prefix = '%m [%p] %u@%d %a '
 ```
 
-Đây là **ví dụ cấu hình để thảo luận**, không phải baseline bắt buộc cho mọi production:
+These are **configuration examples for discussion**, not a mandatory baseline for all production systems:
 
-- `log_statement='ddl'` ghi một số DDL, không bao phủ SELECT/DML thông thường.
-- `log_min_duration_statement` lấy mẫu những queries chậm theo threshold, **không phải audit tất cả truy vấn**.
-- `log_line_prefix` mang thông tin session/process, không tự có verified end-user principal.
-- Logging statement text có thể chứa literals hoặc thông tin nhạy cảm.
-- Logs có thể bị rotate, truncate, mất hoặc bị actor có quyền sửa nếu không chuyển tiếp ra nơi bảo vệ.
-- Quyền bật/tắt và tác động hiệu năng phụ thuộc quyền/quy trình vận hành.
+- `log_statement='ddl'` records certain DDL, not ordinary SELECT/DML.
+- `log_min_duration_statement` samples slow queries past a threshold, **not auditing all queries**.
+- `log_line_prefix` carries session/process details, not automatically a verified end-user principal.
+- Logging statement text can capture literals or sensitive details.
+- Logs can rotate, truncate, drop, or be modified by privileged actors unless forwarded to protected storage.
+- Permission to toggle settings and performance overhead depend on operational rights and processes.
 
-Nếu chính sách yêu cầu “mọi truy cập bảng nhạy cảm”, một cấu hình chỉ dựa vào latency threshold **không đáp ứng yêu cầu**.
+If policy requires "every access to sensitive tables", a configuration based solely on latency thresholds **fails the requirement**.
 
-## 20. PostgreSQL pgAudit: phạm vi và cấu hình
+## 20. PostgreSQL pgAudit: scope and configuration
 
-`pgAudit` là một extension phổ biến bổ sung logging phục vụ kiểm toán vào PostgreSQL khi được build/cài và cấu hình đúng với phiên bản. Nó có thể giúp ghi nhận nhóm hành động như **READ, WRITE, FUNCTION, ROLE, DDL, MISC** tùy phiên bản/cấu hình.
+`pgAudit` is a popular extension adding audit-oriented logging to PostgreSQL when properly built/installed and configured for your version. It can log action categories such as **READ, WRITE, FUNCTION, ROLE, DDL, MISC** depending on version/configuration.
 
-Minh họa (cần xác minh version và policy trước triển khai):
+Illustration (verify version and policy before deploying):
 
 ```text
-# postgresql.conf / managed-service parameter set (minh họa)
+# postgresql.conf / managed-service parameter set (illustrative)
 shared_preload_libraries = 'pgaudit'
 pgaudit.log = 'write,ddl,role'
 pgaudit.log_parameter = off
 ```
 
-Một triển khai thường cần:
+A deployment typically requires:
 
-1. Extension binary có sẵn và tương thích server.
-2. Cấu hình `shared_preload_libraries` phù hợp; thay đổi thường cần **restart**.
-3. `CREATE EXTENSION pgaudit;` được thực hiện trong database liên quan, với quyền phù hợp, theo hướng dẫn của extension/version.
-4. Chọn nhóm events theo threat model, không bật tất cả blindly.
-5. Xác định nơi PostgreSQL server log đi tới và ai có quyền truy cập.
-6. Kiểm tra captured fields, events bị bỏ qua, statement truncation và performance.
-7. Chuyển tiếp log ra collector được bảo vệ; retention và quyền đọc riêng.
+1. Extension binary available and server-compatible.
+2. Proper `shared_preload_libraries` configuration; changes generally require a **restart**.
+3. `CREATE EXTENSION pgaudit;` executed in the relevant database with proper privileges per extension/version docs.
+4. Selecting event categories per threat model, rather than blindly enabling everything.
+5. Determining where PostgreSQL server logs go and who can access them.
+6. Testing captured fields, ignored events, statement truncation, and performance.
+7. Forwarding logs to a protected collector with separate retention and read rights.
 
-**Không coi `pgAudit` là “trình ngăn SQL injection”.** Nó là một công cụ quan sát; parameterized queries và least privilege vẫn là phòng vệ chính.
+**Never treat `pgAudit` as a "SQL injection blocker".** It is an observation tool; parameterized queries and least privilege remain primary defenses.
 
-## 21. pgAudit và việc ghi bind parameters
+## 21. pgAudit and logging bind parameters
 
-Đối với dữ liệu nhạy cảm, cấu hình logging parameter values cần được xem là quyết định security/privacy riêng.
+For sensitive data, configuring parameter-value logging must be treated as an independent security/privacy decision.
 
-Tại sao?
+Why?
 
-- Query bind values có thể chứa email, số điện thoại, token, mã xác thực hoặc nội dung người dùng.
-- Một người đọc log có thể không được phép xem toàn bộ data trong database.
-- Log thường được chuyển tới nhiều dịch vụ/agents; mỗi bản sao tăng bề mặt lộ.
-- Một parameter rất dài có thể tăng storage và làm khó điều tra.
-- Redaction từ phía application có thể không ảnh hưởng raw logs của DB.
+- Query bind values can contain emails, phone numbers, tokens, auth codes, or user content.
+- Someone reading logs may lack clearance to view all database contents.
+- Logs often ship to multiple services/agents; each copy widens the exposure surface.
+- Huge parameters inflate storage and hinder investigation.
+- Application-side redaction may not affect raw DB logs.
 
-Mẫu audit an toàn hơn thường ưu tiên **query class, object, outcome, database principal, request/transaction correlation** và lưu *giá trị tối thiểu* khi thực sự cần cho điều tra được ủy quyền.
+Safer audit patterns generally prefer **query class, object, outcome, database principal, request/transaction correlation**, storing *minimal values* only when genuinely required for authorized investigations.
 
-Tùy version, pgAudit và PostgreSQL có options về parameter logging; phải xác minh tên/tác dụng theo bản chạy. **Không suy rằng đặt một tham số trong file cấu hình là đủ nếu extension chưa được load hoặc setting chưa có hiệu lực**.
+Depending on version, pgAudit and PostgreSQL offer options for parameter logging; verify exact names/effects on the running build. **Never assume setting a config file parameter suffices if the extension is unloaded or the setting has not taken effect.**
 
-## 22. PostgreSQL: row-change audit dùng trigger có giới hạn
+## 22. PostgreSQL: bounded trigger-based row-change auditing
 
-Một case cụ thể: cần theo dõi thay đổi `status` của đơn hàng; không cần lưu toàn bộ customer PII.
+A specific case: tracking changes to order `status` without storing full customer PII.
 
-Giả sử đã có:
+Assume an existing table:
 
 ```sql
--- Ví dụ bảng nghiệp vụ hiện hữu (không phải migration bắt buộc).
+-- Illustrative existing business table (not a mandatory migration).
 -- app.orders(id bigint PRIMARY KEY, status text NOT NULL, ...)
 ```
 
-Một bảng audit riêng:
+A separate audit table:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS audit;
@@ -541,13 +541,13 @@ CREATE TABLE audit.order_status_events (
 );
 ```
 
-Giữ schema `audit`, bảng audit và migration quyền thuộc **role quản trị/migration tin cậy**; application role không được tùy ý `UPDATE`/`DELETE` các audit records.
+Keep the `audit` schema, audit table, and migration rights under a **trusted admin/migration role**; application roles must not be able to arbitrarily `UPDATE`/`DELETE` audit records.
 
-Ví dụ này **chỉ ghi một số field đã lựa chọn**. Nếu sản phẩm cần theo dõi dữ liệu nhạy cảm khác, phải xét legal basis, masking, encryption và retention trước khi mở rộng.
+This example **records only selected fields**. If the product needs to track other sensitive data, assess legal basis, masking, encryption, and retention before expanding.
 
-## 23. PostgreSQL: function/trigger ghi thay đổi status
+## 23. PostgreSQL: function/trigger recording status changes
 
-Ví dụ dành cho DBA/repository migration được review:
+Example for reviewed DBA/repository migrations:
 
 ```sql
 CREATE OR REPLACE FUNCTION audit.record_order_status()
@@ -586,38 +586,38 @@ WHEN (OLD.status IS DISTINCT FROM NEW.status)
 EXECUTE FUNCTION audit.record_order_status();
 ```
 
-Điểm quan trọng:
+Key details:
 
-- `AFTER UPDATE OF status` theo dõi các statements cập nhật cột status; `WHEN` bỏ qua trường hợp old/new giống nhau trong phạm vi trigger này.
-- `SECURITY DEFINER` chỉ dùng khi cần ghi vào audit schema mà application role không có quyền INSERT; **owner của function phải là role tin cậy có đặc quyền tối thiểu**, không superuser nếu không cần.
-- `search_path` được cố định nhằm giảm nguy cơ gọi objects bị shadow; table reference có schema rõ.
-- `session_user` là session database identity, không phải business user cuối.
-- `current_setting('app.request_id', true)` là correlation hint và có thể bị app/session có quyền đặt giả mạo.
-- `txid_current()` giúp tương quan transaction trong PostgreSQL; không phải event ID toàn cục hoặc commit marker.
-- Function/trigger này là **minh họa**, cần áp quyền EXECUTE/DDL, ownership, migrations, test và overhead trong môi trường thật.
+- `AFTER UPDATE OF status` tracks statements updating the status column; `WHEN` skips rows where old and new match within this trigger's scope.
+- `SECURITY DEFINER` is used only when needing to write to an `audit` schema where the app role lacks INSERT rights; **the function owner must be a trusted least-privilege role**, not superuser if unnecessary.
+- `search_path` is fixed to reduce shadowing risks; table references are schema-qualified.
+- `session_user` is the database session identity, not the end business user.
+- `current_setting('app.request_id', true)` is a correlation hint and can be spoofed by an app/session permitted to set it.
+- `txid_current()` helps correlate transactions in PostgreSQL; it is not a global event ID or commit marker.
+- This function/trigger is **illustrative** and needs proper EXECUTE/DDL permissions, ownership, migrations, testing, and overhead evaluation in a real environment.
 
-Nếu business logic update status gián tiếp qua một trigger khác mà cột không xuất hiện trong SET list, semantics `UPDATE OF status` có thể không bao phủ mọi ý định. Review kỹ các đường thay đổi dữ liệu.
+If business logic updates `status` indirectly via another trigger without the column appearing in the SET list, `UPDATE OF status` semantics may not cover every case. Carefully review all data-modification paths.
 
-## 24. Hạn chế của row-trigger audit
+## 24. Limitations of row-trigger auditing
 
-Một row trigger:
+A row trigger:
 
-- Chỉ ghi được những DML và object/column mà trigger được gắn.
-- Không ghi SELECT.
-- Thường chạy **trong cùng database transaction** với thao tác nghiệp vụ.
-- Audit row có thể **rollback** cùng transaction; failed/aborted attempts không còn trong bảng audit.
-- Người có quyền đủ cao có thể disable trigger, đổi function, sửa audit table hoặc can thiệp dữ liệu.
-- Bulk updates có thể tạo rất nhiều audit rows, tăng latency/storage/locking.
-- Một trigger `SECURITY DEFINER` viết không an toàn lại tạo bề mặt privilege escalation.
-- Nếu trigger lỗi, ghi dữ liệu nghiệp vụ có thể cũng thất bại; cần định nghĩa fail behavior.
-- Logical replication, maintenance pathways, trigger settings và các hoạt động DBA có thể có hành vi đặc thù.
-- Audit table trong cùng database không phải kho evidence độc lập khi database bị kiểm soát toàn phần.
+- Captures only the DML and objects/columns it is attached to.
+- Does not capture SELECTs.
+- Typically runs **in the same database transaction** as the business operation.
+- Audit rows can **roll back** with the transaction; failed/aborted attempts leave no row in the audit table.
+- Users with high enough privileges can disable triggers, alter functions, modify audit tables, or tamper with data.
+- Bulk updates can generate huge numbers of audit rows, increasing latency/storage/locking.
+- An unsafely written `SECURITY DEFINER` trigger creates a privilege-escalation surface.
+- If the trigger errors, business data writes can fail too; define failure behavior explicitly.
+- Logical replication, maintenance paths, trigger settings, and DBA activities can behave uniquely.
+- An audit table in the same database is not an independent evidence store if the database itself is fully compromised.
 
-**Không quảng cáo một audit table có trigger là “immutable log toàn hệ thống”.** Đây là change history có phạm vi, cần bổ sung database statement/audit logging và collector độc lập.
+**Never advertise a trigger-backed audit table as a "system-wide immutable log".** It is scoped change history, requiring complementary database statement/audit logging and an independent collector.
 
-## 25. Ghi nhận rollback và attempts
+## 25. Recording rollbacks and attempts
 
-Vì row audit trigger thường chung transaction, giả sử:
+Because row audit triggers usually share the transaction, suppose:
 
 ```text
 BEGIN
@@ -627,104 +627,104 @@ BEGIN
 ROLLBACK
 ```
 
-Cả row change và row audit event đều bị rollback. Điều này hợp lý cho **lịch sử các thay đổi đã commit**, nhưng không trả lời câu hỏi “đã có attempts bị từ chối nào?”.
+Both the row change and the row audit event roll back. That makes sense for **history of committed changes**, yet fails to answer "which denied attempts occurred?".
 
-Nếu cần attempts:
+If attempts are needed:
 
-- Ghi **application security event** khi request bị từ chối, với metadata an toàn và độ tin cậy phù hợp.
-- Dùng database audit/statement/error logs cho các thao tác DB đã chạy và thất bại, theo khả năng engine.
-- Chuyển event ra pipeline độc lập với transaction nghiệp vụ khi yêu cầu forensic.
-- Phân biệt trạng thái `attempted`, `statement_success`, `committed`, `rolled_back` theo evidence có thật.
-- Tránh tạo một transaction ngoại để tự ghi log trong cùng request nếu mô hình tính nhất quán và quyền chưa được thiết kế kỹ.
-- Kiểm tra retry/idempotency để không đếm cùng một attempt nhiều lần thành nhiều incidents.
+- Emit an **application security event** when requests are denied, with safe metadata and matching trust level.
+- Use database audit/statement/error logs for DB operations that executed and failed, per engine capability.
+- Forward events to a pipeline independent of business transactions when forensic evidence is required.
+- Distinguish `attempted`, `statement_success`, `committed`, and `rolled_back` states per actual evidence.
+- Avoid creating an external autonomous transaction to write logs inside the same request without careful consistency and privilege design.
+- Handle retries/idempotency so one attempt is not counted multiple times as separate incidents.
 
-**Một audit entry vắng mặt trong bảng transaction-bound không có nghĩa chưa từng có request hoặc truy vấn.**
+**Absence of an entry in a transaction-bound audit table does not mean no request or query occurred.**
 
-## 26. SQL Server Audit: nhóm audit server và database
+## 26. SQL Server Audit: server and database audit specifications
 
-Microsoft SQL Server có cơ chế **SQL Server Audit** để tạo audit destination và chọn hành động/nhóm hành động cần kiểm toán qua **server audit specification** và **database audit specification**, theo edition/version và deployment.
+Microsoft SQL Server provides **SQL Server Audit** to create audit destinations and choose audited actions/action groups via **server audit specifications** and **database audit specifications**, depending on edition/version and deployment.
 
-Ý tưởng cấu hình:
+Configuration concept:
 
 ```text
-1. DBA tạo SQL Server Audit trỏ đến destination được bảo vệ.
-2. Tạo audit specification cho login/role/permission events
-   và các database actions trên object nhạy cảm.
-3. Enable audit và specification theo quy trình change control.
-4. Xác nhận audit events thật, quyền đọc log và failure action.
-5. Chuyển/đọc records bằng phương tiện kiểm soát truy cập.
+1. DBA creates a SQL Server Audit pointing to a protected destination.
+2. Create audit specifications for login/role/permission events
+   and database actions on sensitive objects.
+3. Enable audit and specifications under change control.
+4. Verify actual audit events, log read permissions, and failure action.
+5. Forward/read records via access-controlled tooling.
 ```
 
-Ví dụ các đối tượng/phân quyền quan trọng có thể cần theo dõi là `SELECT` trên bảng nhạy cảm, `INSERT`/`UPDATE`/`DELETE`, `EXECUTE` trên stored procedures và privilege modifications. Cú pháp cụ thể, nhóm action và destination constraints cần kiểm chứng trong **documentation đúng SQL Server version/edition** trước khi dùng migration production.
+Critical objects/actions to monitor may include `SELECT` on sensitive tables, `INSERT`/`UPDATE`/`DELETE`, `EXECUTE` on stored procedures, and privilege modifications. Exact syntax, action groups, and destination constraints must be verified in **documentation for the exact SQL Server version/edition** before production migration.
 
-**SQL Server Audit không đồng nghĩa SQL Server transaction log, Change Tracking, CDC hay Extended Events**. Các công cụ có mục tiêu, retention và khả năng liên kết actor khác nhau; có thể kết hợp chứ không thay thế lẫn nhau.
+**SQL Server Audit is not synonymous with SQL Server transaction logs, Change Tracking, CDC, or Extended Events.** Each tool differs in purpose, retention, and actor correlation; they complement rather than replace one another.
 
-## 27. MySQL/MariaDB: audit plugin và log phải phân biệt
+## 27. MySQL/MariaDB: audit plugins and logs must be distinguished
 
-Trong hệ sinh thái MySQL/MariaDB, khả năng **audit** phụ thuộc distribution, edition, version và nhà cung cấp managed database.
+In the MySQL/MariaDB ecosystem, **auditing** capabilities depend on distribution, edition, version, and managed database provider.
 
-Cần phân biệt:
+Distinguish:
 
-- **MySQL Enterprise Audit**: tính năng/plug-in audit trong các môi trường được cấp quyền phù hợp.
-- **MariaDB Server Audit Plugin** và các cơ chế riêng tương ứng.
-- **Cloud/managed database audit facilities** theo provider.
-- **General query log / slow query log**: phục vụ giám sát/diagnostics nhưng chưa chắc có cấu trúc kiểm toán hoặc retention như một audit service.
-- **Binary log**: dùng cho replication/recovery/change stream, không tự cung cấp mọi SELECT và actor business.
-- **Performance Schema**: thống kê/quan sát nội bộ, không tự là kho audit bất biến.
+- **MySQL Enterprise Audit**: audit feature/plugin in appropriately licensed environments.
+- **MariaDB Server Audit Plugin** and its respective mechanisms.
+- **Cloud/managed database audit facilities** per provider.
+- **General query log / slow query log**: useful for monitoring/diagnostics, not guaranteed to provide audit-grade structure or retention like an audit service.
+- **Binary log**: used for replication/recovery/change streams; does not automatically capture all SELECTs and business actors.
+- **Performance Schema**: internal statistics/observation, not an immutable audit store.
 
-Với một môi trường cụ thể, hỏi:
+For a specific environment, ask:
 
-1. Có audit plugin nào thực sự được hỗ trợ/cấp phép?
-2. Có thể ghi loại statement nào và outcome ra sao?
-3. Có bao gồm parameters/literals/secrets không?
-4. Log chuyển về đâu, quyền đọc/ghi/disable thuộc ai?
-5. Có bắt kịp read-only replicas/failover không?
-6. Có bản ghi cho DDL/GRANT/REVOKE và truy vấn nhạy cảm không?
-7. Có retention/rotation/protection phù hợp không?
+1. Which audit plugin is actually supported/licensed?
+2. Which statement types and outcomes can it record?
+3. Does it include parameters/literals/secrets?
+4. Where do logs ship, and who holds read/write/disable rights?
+5. Does coverage extend to read-only replicas/failovers?
+6. Are DDL/GRANT/REVOKE and sensitive queries recorded?
+7. Are retention/rotation/protection adequate?
 
-Không viết “bật binary log là đủ database audit” vì nó không đáp ứng nhiều yêu cầu điều tra truy cập đọc.
+Never claim "enabling binary log is enough database auditing", as it cannot satisfy read-access investigation requirements.
 
 ## 28. Oracle Unified Auditing
 
-Trong Oracle Database, **Unified Auditing** hỗ trợ chính sách audit cho những nhóm hành động/privileges/object access nhất định, với cách cấu hình và phạm vi phụ thuộc version/deployment.
+In Oracle Database, **Unified Auditing** supports audit policies for designated action groups/privileges/object accesses, with configuration and scope dependent on version/deployment.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-- Những **unified audit policies** nào được enable?
-- Có giám sát thay đổi quyền, DDL, logon/logoff, truy cập bảng nhạy cảm và admin operations không?
-- Có phân biệt database user, proxy/application user và session identifier đáng tin không?
-- Có ghi quá nhiều SQL text/bind values hoặc dữ liệu nhạy cảm không?
-- Ai đọc/export/purge audit records và có cơ chế bảo vệ độc lập không?
-- Kết quả theo audit policy được định nghĩa là statement attempt, success/failure hay transaction outcome?
-- Có thống nhất giữa primary/standby và cơ chế database-as-a-service không?
+- Which **unified audit policies** are enabled?
+- Do they monitor privilege changes, DDL, logon/logoff, sensitive table access, and admin operations?
+- Do they distinguish database users, proxy/application users, and trusted session identifiers?
+- Do they capture excessive SQL text/bind values or sensitive data?
+- Who reads/exports/purges audit records, and is there independent protection?
+- Are outcomes per audit policy defined as statement attempt, success/failure, or transaction outcome?
+- Are policies consistent across primary/standby and database-as-a-service offerings?
 
-Một số chế độ/phiên bản lịch sử có khác biệt giữa auditing truyền thống và unified audit. **Không copy một script cài audit Oracle cũ sang môi trường mới nếu chưa kiểm tra compatibility**, quyền DBA và sự thay đổi của audit subsystem.
+Historical versions/modes differ between traditional auditing and unified auditing. **Never copy an old Oracle audit setup script to a new environment without checking compatibility**, DBA rights, and audit subsystem differences.
 
-Trong điều tra, kết hợp audit policies với application authorization events và dữ liệu monitoring; không mặc định một bản ghi audit SELECT cho biết những row nào được trả tới client.
+In investigations, combine audit policies with application authorization events and monitoring data; never assume a SELECT audit record alone reveals which rows reached the client.
 
-## 29. MongoDB auditing và NoSQL-specific controls
+## 29. MongoDB auditing and NoSQL-specific controls
 
-MongoDB có cơ chế auditing trong những **edition/hosting offerings hỗ trợ**; khả năng, cấu hình và event types cần xác minh theo MongoDB Server/Atlas version và kế hoạch triển khai.
+MongoDB provides auditing in **supported editions/hosting offerings**; exact capabilities, config, and event types must be verified against your MongoDB Server/Atlas version and deployment plan.
 
-Các hành vi đáng quan sát:
+Behaviors worth observing:
 
 - Authentication/authorization events.
-- Thay đổi users, roles và privileges.
-- Thao tác thay đổi cấu hình security.
-- Những data-access operations được audit policy bao phủ.
-- Những hoạt động đọc/xuất dữ liệu bất thường theo telemetry của dịch vụ.
-- Thao tác với collections vượt business permission.
+- Changes to users, roles, and privileges.
+- Operations modifying security configurations.
+- Data-access operations covered by audit policy.
+- Unusual read/export activity in service telemetry.
+- Operations on collections exceeding business permissions.
 
-**NoSQL operator injection** xảy ra khi caller kiểm soát cấu trúc query/filter, không chỉ values. Ví dụ anti-pattern:
+**NoSQL operator injection** occurs when a caller controls query/filter structure rather than values alone. Anti-pattern example:
 
 ```javascript
-// Không an toàn nếu req.body.filter do user chọn toàn bộ cấu trúc.
+// Unsafe if req.body.filter lets the user choose the entire structure.
 const results = await db.collection("orders")
   .find(req.body.filter)
   .toArray();
 ```
 
-Một thiết kế tốt giữ operator keys trong mã:
+A better design keeps operator keys in code:
 
 ```javascript
 const filter = {
@@ -738,13 +738,13 @@ const results = await db.collection("orders")
   .toArray();
 ```
 
-Audit có thể giúp phát hiện query shapes/capabilities bất thường, nhưng **schema allowlist, server-owned operators, authorization và limits** mới là lớp phòng vệ trước khi truy vấn.
+Auditing helps detect anomalous query shapes/capabilities, yet **schema allowlists, server-owned operators, authorization, and limits** are the preventive defense before querying.
 
-Không giả định MongoDB auditing tự liên kết mọi thao tác với user cuối nếu application dùng chung database account.
+Never assume MongoDB auditing automatically links every operation to the end user when the app shares one database account.
 
-## 30. Managed/cloud databases: audit coverage không tự đồng nhất
+## 30. Managed/cloud databases: audit coverage is not automatically uniform
 
-Với database quản lý bởi cloud provider, người vận hành có thể có nhiều nguồn:
+With cloud-managed databases, operators often have multiple sources:
 
 ```text
 Application logs
@@ -759,154 +759,154 @@ Cloud control-plane audit
 Cloud object storage / log service
 ```
 
-**Control-plane audit** có thể ghi việc tạo cluster, thay firewall rules, restore snapshot, rotate key hoặc thay cấu hình. Nó **không tự thay data-plane audit** ghi truy vấn SELECT/UPDATE trong DB.
+**Control-plane auditing** can record cluster creation, firewall rule edits, snapshot restores, key rotations, or configuration edits. It **does not automatically replace data-plane auditing** that records in-DB SELECT/UPDATE queries.
 
-Cần lập coverage matrix:
+Build a coverage matrix:
 
-| Hành vi | App logs | DB audit | Cloud control plane | Backup/access logs |
+| Behavior | App logs | DB audit | Cloud control plane | Backup/access logs |
 |---|---|---|---|---|
-| Một user được API cho xem đơn | Thường có nếu app ghi | DB role/query nếu bật | Thường không | Không |
-| GRANT/REVOKE trong DB | Có thể thiếu | Có thể audit | Tùy provider | Không |
-| Thay firewall/security group | Có thể thiếu | Không phải mọi DB log | Thường là nguồn chính | Không |
-| Tạo snapshot/export | App có thể thiếu | Tùy engine | Có thể quan sát | Storage logs tùy cấu hình |
-| DBA đọc dữ liệu trực tiếp | Không đi qua app | Cần DB audit/read policy | Không đủ chi tiết | Không |
-| Mất hoặc tắt log pipeline | Có thể phát hiện health | Tùy DB | Có thể ghi thay đổi config | Theo pipeline |
+| API lets user view an order | Usually yes if app logs | DB role/query if enabled | Usually no | No |
+| GRANT/REVOKE inside DB | Possibly missing | Auditable | Depends on provider | No |
+| Firewall/security group change | Possibly missing | Not in all DB logs | Usually primary source | No |
+| Snapshot/export creation | App may miss it | Engine-dependent | Observable | Storage logs per config |
+| DBA reads data directly | Bypasses app | Needs DB audit/read policy | Lacks detail | No |
+| Log pipeline stopped or dropped | Health monitoring | DB-dependent | May log config change | Pipeline-dependent |
 
-Khi failover/scale replicas/upgrade service, xác minh **policy audit được kế thừa và collector vẫn nhận records**. Không suy rằng vì một dashboard có tên “Audit” thì mọi nguồn đã được bật.
+During failover/replica scaling/service upgrades, verify **audit policies are inherited and collectors still receive records**. Never assume a dashboard named "Audit" means every source is enabled.
 
-## 31. Stored procedures, functions và dynamic SQL
+## 31. Stored procedures, functions, and dynamic SQL
 
-Stored procedure đôi khi được xem là “an toàn vì truy vấn ở database”, nhưng có thể tự dựng SQL động bằng string concatenation.
+Stored procedures are sometimes assumed "safe because queries live in the database", yet they can build dynamic SQL via string concatenation themselves.
 
-Ví dụ cần review:
+Example to review:
 
 ```sql
--- Ví dụ khái niệm, không dùng trong production:
+-- Conceptual example, never use in production:
 -- EXECUTE 'SELECT ... ORDER BY ' || caller_selected_column
 ```
 
-Khi audit, có thể thấy:
+When auditing, you may see:
 
-- Application gọi một function/procedure cố định.
-- Function chạy một hoặc nhiều statements nội bộ.
-- Quyền trên các tables có thể đến từ execution context/definer.
-- Truy vấn nội bộ có thể dùng dynamic identifiers hoặc schema resolution.
-- Log chỉ thấy top-level call hoặc statement internals tùy engine/config.
+- The application invokes a fixed function/procedure.
+- The function runs one or more internal statements.
+- Table permissions may derive from execution context/definer.
+- Internal queries may use dynamic identifiers or schema resolution.
+- Logs may capture only the top-level call or internal statements depending on engine/config.
 
-Phòng vệ:
+Defenses:
 
-1. Với data values, parameter binding.
-2. Với dynamic column/table/order identifiers, **strict server-owned allowlist**.
-3. Tránh đưa raw client SQL source vào stored procedure.
-4. Quyền EXECUTE tối thiểu và definer rights có kiểm soát.
-5. Audit DDL/permission/EXECUTE và những objects quan trọng theo khả năng.
-6. Regression tests khi thay procedure definition hoặc database role grants.
+1. For data values, parameter binding.
+2. For dynamic column/table/order identifiers, a **strict server-owned allowlist**.
+3. Avoid passing raw client SQL source into stored procedures.
+4. Minimal EXECUTE privileges and controlled definer rights.
+5. Audit DDL/permission/EXECUTE and critical objects where supported.
+6. Regression tests when changing procedure definitions or database role grants.
 
-**Một event “EXECUTE procedure thành công” không chứng minh mọi dynamic SQL bên trong đều an toàn.** Cần phân tích code/procedure và quyền database.
+**An "EXECUTE procedure succeeded" event does not prove all internal dynamic SQL is safe.** Inspect procedure code and database privileges.
 
-## 32. SELECT và dữ liệu bị lộ: audit gì để không log quá mức?
+## 32. SELECT and exposed data: what to audit without over-logging?
 
-Giả sử cần phát hiện đọc dữ liệu khách hàng quá rộng. Có thể cần:
+Suppose you need to detect overly broad customer data reads. You might need:
 
 - Statement/query fingerprint.
-- Tên relation/collection.
+- Relation/collection name.
 - DB principal/service.
-- Request ID đã được tạo bởi backend.
-- Tenant scope theo context tin cậy.
-- Số lượng rows được trả khi telemetry/API có dữ liệu.
-- Số bytes/records của **business export job**.
-- Authorization decision từ application.
-- Result destination/object storage key ID (không log signed URL/token).
+- Backend-generated request ID.
+- Tenant scope from trusted context.
+- Row count returned when API/telemetry has it.
+- Record/byte counts of **business export jobs**.
+- Application authorization decision.
+- Result destination/object storage key ID (never log signed URLs/tokens).
 
-**Không nhất thiết phải log toàn bộ các rows đã SELECT**. Việc ghi mọi kết quả sẽ nhân đôi kho PII và có thể tạo một đường exfiltration mới qua hệ thống log.
+**Do not log every SELECTed row.** Recording all results duplicates PII stores and can create a new exfiltration path through the logging system.
 
-Để xác nhận có rò rỉ dữ liệu thật hay không, phối hợp:
+To confirm real data exposure, correlate:
 
-- DB audit: hoạt động theo role/object.
+- DB audit: activity by role/object.
 - Application/service access events: user/action/response size.
-- Egress/provider logs: truyền dữ liệu ra đâu.
-- Business export/attachment logs: file nào đã được tạo.
-- Snapshots/retention evidence cho giai đoạn điều tra.
+- Egress/provider logs: where data traveled.
+- Business export/attachment logs: which files were generated.
+- Snapshots/retention evidence during investigation.
 
-Nhận định về mức độ lộ dữ liệu phải dựa trên evidence có thật, không ước lượng tùy ý từ số statements.
+Assess exposure scale from real evidence, rather than guessing arbitrarily from statement counts.
 
-## 33. Least privilege cho database roles và audit system
+## 33. Least privilege for database roles and the audit system
 
-Ví dụ phân lớp database roles:
+Example database role layering:
 
 ```text
-orders_api_ro       SELECT subset tables/views
-orders_api_rw       SELECT/INSERT/UPDATE subset tables
+orders_api_ro       SELECT subset of tables/views
+orders_api_rw       SELECT/INSERT/UPDATE subset of tables
 reports_export_ro   restricted read-only export views
 migration_role      DDL under change control
 audit_collector     access to audit collection/stream
 audit_admin         configure and protect audit policies
 ```
 
-Chính sách:
+Policy:
 
-- Application role không được `CREATE EXTENSION`, `ALTER ROLE`, `DROP TABLE`, `DISABLE TRIGGER` nếu không cần.
-- Không dùng admin/root/superuser account cho HTTP request handling.
-- Read-only role vẫn có thể **đọc trộm** nhiều dữ liệu nếu quyền quá rộng.
-- Audit tables/log destinations không writable/deleteable bởi application user thông thường.
-- Audit policy changes cần approval/tách nhiệm vụ.
-- Role cho backup/export phải có scoped permissions và lịch hoạt động rõ.
-- Service accounts được rotate credentials và giám sát auth failures.
-- Nếu có row-level security, kiểm tra role bypass capabilities và policy ownership.
+- Application roles must not `CREATE EXTENSION`, `ALTER ROLE`, `DROP TABLE`, or `DISABLE TRIGGER` needlessly.
+- Never use admin/root/superuser accounts for HTTP request handling.
+- Read-only roles can still **exfiltrate** data if permissions are overly broad.
+- Audit tables/log destinations must not be writable/deletable by ordinary application users.
+- Audit policy changes require approval/separation of duties.
+- Backup/export roles need scoped permissions and explicit schedules.
+- Service accounts rotate credentials and monitor auth failures.
+- If using row-level security, check role bypass capabilities and policy ownership.
 
-**Least privilege giúp giảm blast radius của injection; audit giúp phát hiện việc quyền được dùng sai hoặc bị thay đổi.** Hai cơ chế bổ trợ nhau.
+**Least privilege shrinks the injection blast radius; auditing detects when privileges are misused or altered.** Both controls reinforce each other.
 
-## 34. Row-Level Security (RLS) và thông tin audit
+## 34. Row-Level Security (RLS) and audit information
 
-Một DB có row-level security có thể giảm rủi ro cross-tenant access. Nhưng:
+A DB with row-level security can reduce cross-tenant access risk. However:
 
-- Chính sách RLS chỉ hiệu lực đối với roles/tables và cách truy vấn được cấu hình.
-- Một số role/privilege có thể bypass RLS tùy engine.
-- Application session variables tự đặt không tự là identity đáng tin.
-- Truy vấn dùng role có quyền rộng có thể vô hiệu hóa mục tiêu isolation.
-- Một SELECT bị RLS lọc tới không row thường **không tạo “permission denied” event**; nó có thể hoàn thành thành công với kết quả rỗng.
-- Audit SELECT statement không tự cho biết những row đã bị filter hoặc đã trả.
+- RLS policies apply only to configured roles/tables and query paths.
+- Certain roles/privileges can bypass RLS depending on the engine.
+- Self-set application session variables are not trustworthy identities on their own.
+- Queries under high-privilege roles can defeat isolation goals.
+- A SELECT filtered down to zero rows by RLS normally **does not generate a "permission denied" event**; it can succeed with an empty result.
+- Auditing a SELECT statement does not reveal which rows were filtered out or returned.
 
-Do đó:
+Therefore:
 
-1. Kiểm chứng RLS với role và connection pool thực.
-2. Test user/tenant boundaries ở application và database.
-3. Audit policy/role changes, đặc biệt `BYPASSRLS`-like capabilities theo DB engine.
-4. Ghi authorization decision ở app khi cần forensic.
-5. Tách business tenant identity khỏi string caller có thể tùy ý đặt.
-6. Có regression tests cho import/jobs/DB admin và đường đọc bypass API.
+1. Verify RLS with actual roles and connection pools.
+2. Test user/tenant boundaries in both application and database.
+3. Audit policy/role changes, especially `BYPASSRLS`-like capabilities per DB engine.
+4. Log application authorization decisions when needed for forensics.
+5. Separate business tenant identity from strings the caller can arbitrarily set.
+6. Maintain regression tests for imports/jobs/DB admins and API-bypassing read paths.
 
-**Không dùng số lượng permission denied bằng 0 làm bằng chứng không có cross-tenant data exposure.**
+**Never treat zero permission-denied events as proof of zero cross-tenant data exposure.**
 
-## 35. Bảo vệ tính toàn vẹn của evidence
+## 35. Protecting evidence integrity
 
-Một kẻ có quyền truy cập vào database có thể cố:
+Someone with database access might attempt to:
 
-- Xóa hoặc sửa audit table.
-- Disable trigger hoặc audit policy.
-- Thay log destination.
-- Rotate/truncate log nhanh bất thường.
-- Dừng collector.
-- Xóa dữ liệu khỏi storage bucket.
-- Tạo flood events che giấu hoạt động.
-- Backdate events qua time/settings không tin cậy.
+- Delete or alter audit tables.
+- Disable triggers or audit policies.
+- Change log destinations.
+- Abnormally rotate/truncate logs quickly.
+- Stop the collector.
+- Delete data from storage buckets.
+- Flood events to obscure activity.
+- Backdate events using untrusted clocks/settings.
 
-Các lớp phòng vệ:
+Defense layers:
 
-- Chuyển log từ DB/app sang **collector/namespace bảo mật độc lập**.
-- Dùng account ghi log có quyền **append/put** nhưng không tùy ý đọc/xóa.
-- Hạn chế quyền update/delete trên audit storage.
-- Retention/immutability controls theo khả năng của storage provider.
-- Encryption in transit/at rest và key access separation.
-- Hash chaining, signed batches hoặc checkpoints khi cần yêu cầu integrity cao.
-- Audit cả hành động thay đổi **audit configuration** và quyền truy cập log.
-- Giám sát sequence gaps, collector health, drop counters và gaps trong thời gian.
+- Forward logs from DB/app to an **independent secured collector/namespace**.
+- Use a logging account granted **append/put** without arbitrary read/delete rights.
+- Restrict update/delete permissions on audit storage.
+- Apply retention/immutability controls per storage provider capabilities.
+- Encrypt in transit/at rest with separated key access.
+- Use hash chaining, signed batches, or checkpoints for high-integrity needs.
+- Audit changes to **audit configuration** and log access rights themselves.
+- Monitor sequence gaps, collector health, drop counters, and time gaps.
 
-Không có cơ chế nào tự chứng minh **sự kiện không bị bỏ qua ngay lúc phát sinh**; cần coverage tests và theo dõi completeness.
+No mechanism alone proves **events were never omitted at generation time**; pair with coverage tests and completeness monitoring.
 
-## 36. Hash chain không đồng nghĩa chống mất event
+## 36. Hash chains do not automatically prevent missing events
 
-Một chuỗi hash có thể được mô tả:
+A hash chain can be expressed as:
 
 ```text
 H0 = trusted checkpoint
@@ -915,20 +915,20 @@ H2 = H(H1 || canonical_event_2)
 H3 = H(H2 || canonical_event_3)
 ```
 
-Nó có thể giúp phát hiện **sửa hoặc đổi thứ tự records đã được đưa vào chain**, nếu checkpoint/keys được bảo vệ độc lập.
+It helps detect **tampering or reordering of records already in the chain**, provided checkpoints/keys are protected independently.
 
-Nhưng:
+However:
 
-- Một attacker có thể ngăn sự kiện vào chain ngay từ đầu.
-- Nếu cả audit store và checkpoint đều do cùng actor kiểm soát, actor có thể tính lại chain.
-- Distributed logging cần định nghĩa thứ tự và partition semantics; “một chain toàn cục” không tự có trong nhiều collectors.
-- Canonical serialization phải ổn định.
-- Lost events, delayed events và duplicates cần xử lý.
-- Timestamps có thể sai lệch giữa nodes.
+- An attacker can stop events from entering the chain initially.
+- If the same actor controls both the audit store and checkpoints, they can recompute the chain.
+- Distributed logging must define ordering and partition semantics; "one global chain" does not arise automatically across collectors.
+- Canonical serialization must be stable.
+- Lost, delayed, and duplicate events must be handled.
+- Clocks can drift across nodes.
 
-Do đó hash chaining là một thành phần **integrity**, không phải giải pháp duy nhất cho **completeness, availability và authenticity** của audit.
+Thus hash chaining is one **integrity** piece, not a standalone solution for audit **completeness, availability, and authenticity**.
 
-## 37. Thu thập log: async pipeline, backpressure và điểm thất bại
+## 37. Log collection: async pipelines, backpressure, and failure points
 
 ```text
 DB audit events
@@ -949,50 +949,50 @@ Encrypted storage + index
 Detection / investigation
 ```
 
-Cần cân nhắc:
+Consider:
 
-1. Buffer có giới hạn.
-2. Bảo đảm delivery level: at-most-once, at-least-once hoặc semantics riêng.
-3. Dedupe bằng source event identity khi có thể.
-4. Backpressure và drop policy.
-5. Collector restart/replay.
-6. Database failover và log rotation.
-7. Network partition.
-8. Credential expiry của collector.
-9. Sensitive data redaction đúng stage.
+1. Bounded buffers.
+2. Delivery guarantees: at-most-once, at-least-once, or custom semantics.
+3. Deduplication using source event identity where available.
+4. Backpressure and drop policies.
+5. Collector restarts/replays.
+6. Database failovers and log rotation.
+7. Network partitions.
+8. Collector credential expiration.
+9. Sensitive data redaction at the right stage.
 10. Monitoring end-to-end ingest lag.
 
-**Audit completeness và latency có thể trade off với availability/performance của business system**. Một pipeline "fail closed" có thể làm request ghi dữ liệu bị từ chối khi audit backend không sẵn sàng; một pipeline "fail open" có thể mất evidence. Chính sách phải chọn rõ theo phân loại hoạt động và nghĩa vụ, không để mặc định ngẫu nhiên.
+**Audit completeness and latency can trade off against business system availability/performance.** A "fail closed" pipeline can reject writes when the audit backend is down; a "fail open" pipeline can lose evidence. Policies must choose deliberately by operation classification and obligations, never leave it to chance.
 
-## 38. Bảo mật thông tin trong audit records
+## 38. Securing information inside audit records
 
-Một audit log có thể chứa:
+An audit log may contain:
 
-- SQL literals hoặc bind parameters.
-- Tên bảng, schema và cột nhạy cảm.
+- SQL literals or bind parameters.
+- Sensitive table, schema, and column names.
 - Account identifiers, emails, phone numbers.
 - IP/network metadata.
-- Session IDs, tokens, auth headers nếu ứng dụng log sai.
-- Tên file hoặc cloud object keys.
+- Session IDs, tokens, auth headers if logged carelessly.
+- Filenames or cloud object keys.
 - Free-form JSON content.
-- Những markers/tên người gửi có control characters.
+- User-submitted markers/names containing control characters.
 
-Mỗi loại có risk riêng. Nên:
+Each carries distinct risk. Follow these practices:
 
-- **Không log secrets, passwords, raw credentials hoặc authentication tokens**.
-- Ưu tiên field allowlist và structured events.
-- Redact/hash/pseudonymize identifiers theo use case và khả năng điều tra.
-- Giới hạn độ dài, escaping control characters trước khi đưa vào log viewer.
-- Chia access theo vai trò: vận hành không mặc nhiên được đọc mọi dữ liệu audit nhạy cảm.
-- Đặt retention, deletion, legal hold theo quy trình được phê duyệt.
-- Chỉ index fields cần truy vấn, tránh đẩy PII dư vào nhiều hệ thống.
-- Cẩn trọng với masked SQL: cố chuẩn hóa SQL string bằng regex đơn giản có thể làm lộ literals hoặc sai grammar.
+- **Never log secrets, passwords, raw credentials, or authentication tokens.**
+- Prefer field allowlists and structured events.
+- Redact/hash/pseudonymize identifiers per use case and investigative needs.
+- Bound lengths and escape control characters before rendering in log viewers.
+- Partition access by role: operators should not read all sensitive audit data by default.
+- Set retention, deletion, and legal hold per approved workflow.
+- Index only queryable fields, avoiding spraying excess PII across systems.
+- Be cautious with masked SQL: naive regex normalization can leak literals or misparse grammar.
 
-**Audit không được tạo ra một kho dữ liệu nhạy cảm thứ hai không có bảo vệ tương xứng với database gốc.**
+**Auditing must never create a second sensitive data store lacking protections commensurate with the source database.**
 
-## 39. Application audit event: ví dụ Python có cấu trúc
+## 39. Application audit event: structured Python example
 
-Một backend có thể ghi security event **trước khi gọi DB** hoặc sau khi kiểm tra quyền, theo outcome rõ. Ví dụ minh họa:
+A backend can emit security events **before calling the DB** or after authorization checks, with clear outcomes. Illustrative example:
 
 ```python
 from dataclasses import dataclass
@@ -1029,27 +1029,27 @@ def record_access_decision(
     audit_sink.emit(event)
 ```
 
-Giả định:
+Assumptions:
 
-- `request_id` được tạo/kiểm tra từ server, không lấy nguyên một chuỗi request tùy ý.
-- `actor_token`/`tenant_token` được sinh từ principal đã xác thực và policy privacy; không để request tự chọn.
-- `audit_sink.emit` là interface đáng tin, có bounded queue, failure policy và protected storage.
-- Những union annotations mô tả typing, nhưng `action` runtime vẫn được kiểm tra.
-- Đây là **application authorization audit**, chưa phải chứng cứ trực tiếp từ DB.
-- Không log raw query params, response body hoặc order data để có thể điều tra.
+- `request_id` is server-generated/verified, not taken verbatim from an arbitrary request string.
+- `actor_token`/`tenant_token` come from the authenticated principal and privacy policy, never self-selected by the request.
+- `audit_sink.emit` is a trusted interface with bounded queues, failure policy, and protected storage.
+- Union annotations describe typing, while runtime still validates `action`.
+- This is an **application authorization audit**, not direct DB evidence yet.
+- Do not log raw query params, response bodies, or order data just for investigation convenience.
 
-App-level audit cần tương quan với DB events để phân biệt “user xin quyền” và “database thực sự chạy câu lệnh gì”.
+App-level audits must correlate with DB events to distinguish "what the user asked for" from "what statements the database actually executed".
 
-## 40. Python SQLAlchemy: parameterization và context correlation
+## 40. Python SQLAlchemy: parameterization and context correlation
 
-Một workflow SQLAlchemy có thể đảm bảo **giá trị dữ liệu được bind** và request ID được đặt trong một transaction:
+A SQLAlchemy workflow can ensure **data values are bound** and request ID is attached inside a transaction:
 
 ```python
 from sqlalchemy import text
 
 def get_order(engine, request_id, tenant_id, order_id):
-    # Hàm gọi phải nhận tenant_id đã được authorize,
-    # request_id do server tạo, không lấy làm quyền truy cập.
+    # Caller must supply authorized tenant_id and server-generated
+    # request_id, never treating request_id as access authority.
 
     with engine.begin() as conn:
         conn.execute(
@@ -1073,69 +1073,69 @@ def get_order(engine, request_id, tenant_id, order_id):
         return row
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `set_config(..., true)` đặt setting theo transaction-local scope trong PostgreSQL, phù hợp với việc thu hồi context khi transaction kết thúc.
-- `rid` được bind parameter, không ghép vào SQL source.
-- `tenant_id` và `order_id` được bind; yêu cầu nghiệp vụ vẫn phải xác minh quyền với tenant/resource.
-- Một DB role vẫn có thể tự đặt custom setting, do đó nó **không là bằng chứng danh tính cuối độc lập**.
-- Audit row trigger ở ví dụ trước có thể đọc request ID này nếu hoạt động trong cùng transaction.
-- Nếu cần read statement audit, phải có DB audit/logging ngoài trigger.
-- Thao tác này không tự tạo audit event; nó chỉ đặt **correlation metadata** để cơ chế khác sử dụng.
+- `set_config(..., true)` sets a transaction-local scope in PostgreSQL, aligned with clearing context when the transaction ends.
+- `rid` is bound as a parameter, not concatenated into SQL source.
+- `tenant_id` and `order_id` are bound; business logic must still verify tenant/resource permissions.
+- A DB role can still set custom settings itself, so it **is not independent proof of final identity**.
+- The audit row trigger in the earlier example can read this request ID when running inside the same transaction.
+- If read statement auditing is required, configure DB auditing/logging outside triggers.
+- This operation emits no audit event itself; it only sets **correlation metadata** for other mechanisms to consume.
 
-Không cài `SET LOCAL` toàn cục ở connection pool rồi quên reset state, hoặc dùng request header trực tiếp làm principal.
+Never set `SET LOCAL` globally on a connection pool and forget to reset state, or use a raw request header directly as principal.
 
-## 41. Tránh leak dữ liệu qua ORM/debug logging
+## 41. Avoiding data leaks via ORM/debug logging
 
-Một ORM thường có chế độ ghi statements, parameters, query values hoặc detailed exceptions. Khi bật debug quá mức ở production:
+ORMs often have modes logging statements, parameters, query values, or detailed exceptions. When debug logging is over-enabled in production:
 
-- Có thể log tài khoản, token, PII và free text từ request.
-- Số lượng log tăng mạnh theo N+1 queries.
-- Thông tin truy vấn cùng parameters xuất hiện ở nhiều sinks.
-- Các giá trị nguyên gốc có thể bị hiển thị qua traces/exception dumps.
-- Log đọc bởi operator không có quyền đọc database.
-- Query text có thể chứa user-controlled content, gây log forging nếu không cấu trúc.
+- Accounts, tokens, PII, and free text from requests can be logged.
+- Log volume explodes under N+1 queries.
+- Queries with parameters spread across multiple sinks.
+- Original values can surface in traces/exception dumps.
+- Logs may be read by operators lacking database read clearance.
+- Query text containing user-controlled content can cause log forging if unstructured.
 
-Khuyến nghị:
+Recommendations:
 
-1. Tách **operational debug logs** khỏi **security audit events**.
-2. Dùng structured query identifiers/fingerprints khi phù hợp.
-3. Bật parameter logging chỉ theo quy trình có phê duyệt và retention ngắn nếu thật sự cần.
-4. Mask sensitive fields ở nguồn trước phát tán, không chỉ ở dashboard.
-5. Cấm logs chứa secrets bằng tests và detectors.
-6. Theo dõi log volume/size/cardinality.
-7. Không giữ SQL debug logs vô hạn “để sau này điều tra”.
+1. Separate **operational debug logs** from **security audit events**.
+2. Use structured query identifiers/fingerprints where appropriate.
+3. Enable parameter logging only via approved processes with short retention if truly necessary.
+4. Mask sensitive fields at the source before propagation, not just in dashboards.
+5. Prohibit secrets in logs via tests and detectors.
+6. Monitor log volume/size/cardinality.
+7. Never retain SQL debug logs indefinitely "just in case for future investigation".
 
-**Log càng nhiều dữ liệu chưa chắc audit càng hữu ích; evidence phải được thu thập theo câu hỏi cần trả lời.**
+**Logging more raw data does not automatically make audits more useful; collect evidence matching the questions you need to answer.**
 
-## 42. Detection rules theo role, object, time và baseline
+## 42. Detection rules by role, object, time, and baseline
 
-Ví dụ hệ thống cho `billing_api_ro`:
+For example, a system expects `billing_api_ro` to:
 
-- Chỉ đọc views thuộc `billing_public`.
-- Hoạt động chủ yếu vào giờ API traffic.
-- Không có quyền `ALTER ROLE`/`DROP TABLE`.
-- Truy cập số lượng order theo limit có kiểm soát.
+- Read only views in `billing_public`.
+- Operate primarily during API traffic hours.
+- Have no `ALTER ROLE`/`DROP TABLE` privileges.
+- Access bounded order counts.
 
-Các cảnh báo có thể dựa trên:
+Alerts can rely on:
 
-| Điều kiện | Độ ưu tiên gợi ý | Giải thích |
+| Condition | Suggested priority | Explanation |
 |---|---|---|
-| Privileged DDL/GRANT từ API role | Cao | Quyền hoặc query construction bất thường |
-| Tắt audit/log export hoặc collector | Cao | Giảm khả năng điều tra |
-| Role đọc schema nhạy cảm ngoài policy | Cao | Có thể vượt scope |
-| Tăng đột biến permission denied | Vừa–cao | Recon, cấu hình lỗi hoặc code mới |
-| Query fingerprint mới sau deploy | Vừa | Có thể release hợp lệ hoặc injection |
-| Volume SELECT/export bất thường | Vừa–cao | Có thể lạm dụng dữ liệu |
-| Query latency tăng đột biến | Vừa | Có thể heavy query/DoS |
-| Login thất bại lặp lại | Vừa | Credentials hoặc automation |
-| Audit ingestion lag vượt SLO | Cao nếu cần forensic liên tục | Có risk mất evidence |
+| Privileged DDL/GRANT from API role | High | Anomalous privileges or query construction |
+| Audit/log export or collector disabled | High | Loss of investigative capability |
+| Role reading sensitive schema out of policy | High | Possible scope violation |
+| Spike in permission denied errors | Medium–high | Recon, misconfiguration, or new code |
+| New query fingerprint after deploy | Medium | Legitimate release or injection |
+| Anomalous SELECT/export volume | Medium–high | Potential data abuse |
+| Sudden query latency spike | Medium | Heavy queries/DoS |
+| Repeated failed logins | Medium | Credential or automation issue |
+| Audit ingest lag exceeds SLO | High if continuous forensics required | Risk of evidence loss |
 
-**Không biến bảng thành luật tự động khóa mọi connection**. Mức độ phụ thuộc baseline, môi trường, approvals, mức nhạy cảm và khả năng false positives. Detection phải có quy trình triage và hậu quả được quản lý.
+**Do not turn this table into rules automatically locking every connection.** Severity depends on baselines, environments, approvals, sensitivity, and false-positive rates. Detection requires triage processes and managed consequences.
 
-## 43. Pseudocode detector không lấy raw SQL làm authority
+## 43. Detector pseudocode without taking raw SQL as authority
 
-Ví dụ một signal detector cho ứng dụng chỉ được thực hiện một nhóm statements:
+Example signal detector for an application limited to a fixed statement set:
 
 ```text
 on every trusted DB audit event:
@@ -1156,135 +1156,135 @@ on every trusted DB audit event:
     do not display raw query parameters in generic alerts
 ```
 
-Điểm cần thực hiện trong hệ thống thật:
+What must be built in a real system:
 
-- Mapping action categories theo engine sản sinh events.
-- Fingerprint algorithm/version rõ và kiểm soát false positives.
+- Engine-specific action-category mappings.
+- Explicit fingerprint algorithm/version and false-positive tuning.
 - Source authenticity/provenance.
-- Normalization của object identity (schema/table) và identifier case.
-- Allowlist/approval exceptions có thời hạn.
-- Bounded cardinality khi tổng hợp.
-- Dedup/correlation giữa log duplicates.
+- Normalization of object identity (schema/table) and identifier case.
+- Time-bound allowlist/approval exceptions.
+- Bounded cardinality when aggregating.
+- Deduplication/correlation across duplicate logs.
 - Alert status/escalation/severity.
-- Kiểm tra các blind spots do audit scope không bao phủ.
+- Tracking blind spots uncovered by the audit scope.
 
-**Detector phát hiện hành vi lệch policy; việc xác nhận exploit cần sự kiện, code và diễn biến hệ thống.**
+**Detectors catch out-of-policy behavior; confirming an exploit requires events, code, and system context.**
 
-## 44. Audit changes phải tự được kiểm toán
+## 44. Audit changes must themselves be audited
 
-Những sự kiện cần được giám sát đặc biệt:
+Events requiring special monitoring:
 
-- Tắt/giảm logging/audit.
-- Sửa extension/audit policy.
-- Thay destination/retention.
-- Cấp quyền xem/xóa audit data.
-- Đổi owner của audit schema hoặc functions.
-- Disable/drop row triggers.
-- Đổi logging level từ production.
-- Khởi động lại DB với setting khác baseline.
-- Tạo privileged user hoặc thay network access.
-- Tắt cảnh báo/collector.
+- Disabling/reducing logging/auditing.
+- Modifying extensions/audit policies.
+- Changing destinations/retention.
+- Granting permissions to view/delete audit data.
+- Changing owners of audit schemas or functions.
+- Disabling/dropping row triggers.
+- Changing logging levels in production.
+- Restarting DB with settings differing from baseline.
+- Creating privileged users or altering network access.
+- Disabling alerts/collectors.
 
-Dùng **control-plane/IaC change logs, DB administrative audit và storage access logs** như các nguồn độc lập khi khả thi. Đừng dựa hoàn toàn vào chính hệ thống audit đang bị tắt để ghi nhận việc nó bị tắt.
+Use **control-plane/IaC change logs, DB administrative audits, and storage access logs** as independent sources whenever feasible. Never rely solely on the disabled audit system itself to log that it was disabled.
 
-Một bài kiểm tra coverage nên chủ động thực hiện **thay đổi cấu hình trong sandbox/staging được phép**, rồi xác nhận hệ thống giám sát có tín hiệu và trạng thái cuối đúng như kỳ vọng.
+A coverage test should deliberately perform **an authorized configuration change in a sandbox/staging environment**, then confirm monitoring emits a signal and final state matches expectations.
 
-## 45. Quy trình ứng phó sự cố SQL injection dựa trên audit
+## 45. Audit-driven SQL injection incident response workflow
 
-Một playbook có thể gồm:
+A playbook might include:
 
-1. **Triage:** cảnh báo gì, nguồn nào, thời gian nào, detector confidence ra sao?
-2. **Preserve evidence:** bảo vệ log slices, config snapshots, query fingerprints, auth events; hạn chế thao tác phá hủy.
-3. **Scope:** DB principals, bảng/schemas, endpoints, tenants, thời gian và hệ thống liên quan.
+1. **Triage:** what alerted, from which source, at what time, with what detector confidence?
+2. **Preserve evidence:** protect log slices, config snapshots, query fingerprints, auth events; avoid destructive actions.
+3. **Scope:** affected DB principals, tables/schemas, endpoints, tenants, timeframes, and systems.
 4. **Correlate:** request IDs, trace IDs, app releases, account sessions, database event IDs.
-5. **Confirm:** phân biệt input là dữ liệu bind với cú pháp SQL bị user điều khiển; đọc code/query construction.
-6. **Contain:** giảm quyền/rotate credentials, giới hạn endpoint, chặn đường lỗi hoặc rollback bản phát hành theo quy trình được duyệt.
-7. **Assess impact:** hành động nào thực sự được thực hiện, tài nguyên nào có thể bị truy cập, dữ liệu nào có bằng chứng rò rỉ.
-8. **Remediate:** parameterized SQL/identifier allowlists, quyền tối thiểu, tests, review stored procs.
-9. **Verify:** replay test an toàn trong sandbox, so audit traces và DB behavior.
-10. **Postmortem:** gaps trong evidence, missed alerts, logging configuration và thời gian điều tra.
+5. **Confirm:** distinguish bound data values from user-controlled SQL syntax; read code/query construction.
+6. **Contain:** restrict privileges/rotate credentials, throttle endpoints, block buggy paths, or roll back releases per approved workflow.
+7. **Assess impact:** which actions actually ran, which resources were reachable, what data has exposure evidence.
+8. **Remediate:** parameterized SQL/identifier allowlists, least privilege, tests, stored procedure reviews.
+9. **Verify:** safe replay tests in sandbox comparing audit traces and DB behavior.
+10. **Postmortem:** evidence gaps, missed alerts, logging configuration, and investigation time.
 
-**Không tự suy “tất cả dữ liệu đã lộ” từ một alarm**, cũng không khẳng định “chưa có rò rỉ” khi audit scope không ghi SELECT hoặc log đã bị mất.
+**Never infer "all data leaked" from a single alarm**, nor claim "zero leakage" when audit scope skipped SELECT or logs were lost.
 
-## 46. Chain of custody và khả năng chứng minh
+## 46. Chain of custody and evidentiary strength
 
-Nếu audit logs được dùng cho điều tra chính thức hoặc nghĩa vụ chứng cứ, cần biết:
+If audit logs serve formal investigations or evidentiary duties, establish:
 
-- Log/event nguồn gốc từ hệ thống nào?
-- Ai thu thập, vào lúc nào?
-- Dữ liệu có được biến đổi/redact/normalize không?
-- Schema/version của sự kiện là gì?
-- Có hash/checksum/signature/checkpoint đáng tin không?
-- Có bản gốc read-only và bản phân tích riêng không?
-- Ai đã truy cập/xuất evidence?
-- Clock/timezone và độ lệch thời gian có được ghi lại không?
-- Log bị mất/truncated/sampled những chỗ nào?
-- Quy trình retention/legal hold đã được tuân thủ không?
+- Which system originated the log/event?
+- Who collected it, and when?
+- Was data transformed/redacted/normalized?
+- What is the event schema/version?
+- Are there trusted hashes/checksums/signatures/checkpoints?
+- Is there a read-only original alongside an analysis copy?
+- Who accessed/exported evidence?
+- Are clocks/timezones and skew documented?
+- Where were logs dropped/truncated/sampled?
+- Were retention/legal-hold processes followed?
 
-Đối với hoạt động kỹ thuật thường ngày, không cần biến mọi log thành bằng chứng pháp lý, nhưng **provenance và integrity** luôn có giá trị trong phân tích sự cố.
+For routine engineering, not every log needs legal-grade evidence handling, yet **provenance and integrity** remain valuable during incident analysis.
 
-## 47. Độ chính xác thời gian, sequence và transaction
+## 47. Time accuracy, ordering, and transactions
 
-Timestamps của app, DB và collector có thể không bằng nhau. Cần phân biệt:
+Timestamps from apps, DBs, and collectors may disagree. Distinguish:
 
-- `occurredAt`: thời điểm sự kiện tại nguồn.
-- `observedAt`: thời điểm collector nhận.
-- `ingestedAt`: thời điểm pipeline lưu/index.
-- Transaction ID: nhóm các statement trong một transaction ở DB có cơ chế tương ứng.
-- Commit time/LSN/sequence: có hoặc không tùy engine/settings.
-- Query duration: có thể bắt đầu/kết thúc khác event time.
-- Request ID: tương quan app-level, không phải thứ tự toàn cục.
+- `occurredAt`: time of the event at the source.
+- `observedAt`: time received by the collector.
+- `ingestedAt`: time stored/indexed by the pipeline.
+- Transaction ID: groups statements within a transaction on engines supporting it.
+- Commit time/LSN/sequence: present or absent depending on engine/settings.
+- Query duration: start/end may differ from event time.
+- Request ID: app-level correlation, not a global ordering.
 
-Khi điều tra race conditions, **đừng sắp xếp tất cả events theo timestamp rồi tuyên bố chính xác thứ tự thực thi giữa hosts** nếu không có chứng cứ thứ tự mạnh hơn.
+When investigating race conditions, **never sort all events by timestamp across hosts and claim exact execution order** without stronger ordering evidence.
 
-Nên dùng clock synchronization, source sequence metadata và transaction boundaries khi có. Audit pipelines cần xử lý late-arriving events và duplicates.
+Use clock synchronization, source sequence metadata, and transaction boundaries where available. Audit pipelines must handle late-arriving events and duplicates.
 
-## 48. Audit và hiệu năng
+## 48. Auditing and performance
 
-Audit logging có chi phí:
+Audit logging incurs costs:
 
-- CPU format/serialize statements/events.
-- IO ghi local logs.
-- Network egress tới collector.
-- Storage/index cost.
-- Churn/retention/quota.
-- Overhead của triggers khi UPDATE hàng loạt.
-- Chi phí read audit với volumetric queries.
-- Locking/transaction latency khi audit writes nằm trong cùng transaction.
+- CPU to format/serialize statements/events.
+- I/O writing local logs.
+- Network egress to collectors.
+- Storage/index costs.
+- Churn/retention/quotas.
+- Trigger overhead during bulk UPDATEs.
+- Audit read overhead on volumetric queries.
+- Locking/transaction latency when audit writes share transactions.
 
-Một policy ghi tất cả statements kèm full parameters có thể tăng chi phí mạnh và lộ dữ liệu. Một policy chỉ sample 0.01% có thể không đủ điều tra bảng nhạy cảm.
+A policy logging every statement with full parameters can spike costs and expose data. A policy sampling 0.01% may fail investigations on sensitive tables.
 
-**Đánh giá hiệu năng theo workload thực:**
+**Benchmark performance on real workloads:**
 
-1. Baseline trước audit.
+1. Baseline before auditing.
 2. Throughput/latency P50/P95/P99.
-3. Audit event volume và bytes/s.
-4. Disk/network usage.
+3. Audit event volume and bytes/sec.
+4. Disk/network utilization.
 5. Collector lag/drops.
 6. Database transaction latency.
-7. Batch imports/maintenance/peak.
-8. Failure behavior khi log destination đầy.
-9. Privacy cost và retention/storage cost.
+7. Batch imports/maintenance/peaks.
+8. Failure behavior when log destinations fill.
+9. Privacy cost and retention/storage cost.
 
-Không giảm audit scope tùy tiện để làm benchmark nhanh; phải xem những events nào là **bắt buộc** và tối ưu collection pipeline cho phù hợp.
+Never arbitrarily shrink audit scope just to pass a benchmark faster; determine which events are **mandatory** and optimize the collection pipeline instead.
 
-## 49. Kiểm thử unit: schema và chuẩn hóa audit events
+## 49. Unit testing: schema and normalization of audit events
 
-Với một schema chuẩn hóa, test không chỉ “có object” mà cần:
+With a normalized schema, tests check more than "an object exists":
 
-- `eventType` đúng allowlist và version.
-- `occurredAt` là timestamp hợp lệ.
-- `dbPrincipal` lấy từ nguồn đáng tin, không từ HTTP body.
-- `action` nằm trong tập giá trị chuẩn hóa.
-- `outcome` chỉ định đúng semantics (attempt/success/failure/commit).
-- `requestId` có kiểu, độ dài và nguồn rõ.
-- Không có password, token, raw bind values.
-- Trường text có độ dài hợp lý và escape controls.
-- Không có arbitrary dynamic keys.
-- Không nhận cả raw SQL text làm label metrics.
-- Có source event ID/correlation khi hệ thống yêu cầu.
+- `eventType` matches allowlist and version.
+- `occurredAt` is a valid timestamp.
+- `dbPrincipal` comes from a trusted source, not the HTTP body.
+- `action` belongs to the normalized value set.
+- `outcome` specifies exact semantics (attempt/success/failure/commit).
+- `requestId` has clear type, length, and provenance.
+- No passwords, tokens, or raw bind values.
+- Text fields have bounded lengths and escaped controls.
+- No arbitrary dynamic keys.
+- Never pass raw SQL text as metric labels.
+- Source event IDs/correlations exist where required.
 
-Ví dụ nhỏ theo Python standard library:
+Small Python standard-library example:
 
 ```python
 def validate_audit_event(event: dict) -> None:
@@ -1314,11 +1314,11 @@ def validate_audit_event(event: dict) -> None:
         raise ValueError("Sensitive field not allowed")
 ```
 
-**Đây chỉ là một subset validator**, chưa phải schema đầy đủ: nó không tự xác thực source, timestamp, các nested fields, unknown keys hoặc provenance. Production cần typed/strict schema và access control riêng.
+**This is only a subset validator**, not a full schema: it does not verify source authenticity, timestamps, nested fields, unknown keys, or provenance. Production needs strict typed schemas and separate access controls.
 
-## 50. Integration test: audit thực sự ghi event không?
+## 50. Integration testing: does auditing actually record events?
 
-Một unit test của audit serializer không chứng minh database có bật audit đúng. Cần test toàn bộ đường:
+A unit test of an audit serializer does not prove the database actually has auditing enabled properly. Test the entire path:
 
 ```text
 Test authenticated request
@@ -1342,93 +1342,93 @@ Query by source event ID / trace ID
 Assert expected evidence
 ```
 
-Các tình huống:
+Scenarios:
 
-1. SELECT bảng nhạy cảm qua service role → có DB read audit nếu scope yêu cầu và công cụ hỗ trợ.
-2. UPDATE một status → row-change audit đúng một entry nếu transaction commit.
-3. UPDATE rồi ROLLBACK → row-change audit transactional không còn; sự kiện attempt/statement tùy DB logging.
-4. Role không có quyền UPDATE → database reject và có deny/error event theo policy.
-5. App authorization từ chối trước DB → có app deny event, không bắt buộc có DB SELECT event.
-6. Stored procedure chạy dưới role giới hạn → audit những loại action đã cấu hình, không mặc định có từng statement nội bộ.
-7. Database migration hợp lệ → event có actor/job identity, change ticket correlation.
-8. Collector ngừng hoạt động trong sandbox → alert về pipeline health và retry/drop behavior đúng chính sách.
-9. Quyền ứng dụng cố UPDATE audit table → bị DB từ chối.
-10. Raw request ID chứa control characters → không trở thành log forging/metric label.
+1. SELECT on a sensitive table via service role → DB read audit appears if required by scope and supported by tooling.
+2. UPDATE a status → row-change audit gets one entry if transaction commits.
+3. UPDATE then ROLLBACK → transactional row-change audit absent; attempt/statement event depends on DB logging.
+4. Role lacks UPDATE permission → database rejects and emits deny/error event per policy.
+5. App authorization denies before DB → app deny event appears, no DB SELECT event required.
+6. Stored procedure runs under restricted role → audits configured action types, not necessarily every internal statement.
+7. Valid database migration → event records actor/job identity, change-ticket correlation.
+8. Collector stopped in sandbox → alerts on pipeline health and retry/drop behavior match policy.
+9. App role attempts UPDATE on audit table → rejected by DB.
+10. Raw request ID containing control characters → does not become log forging or a metric label.
 
-**Test phải thực hiện trong database/test environment được phép** và không ghi nhận dữ liệu khách hàng thật. Mẫu log của pgAudit/SQL Server Audit hay provider cụ thể phải được parser riêng của deployment kiểm tra.
+**Tests must run in an authorized database/test environment** and never record real customer data. Log output formats from pgAudit/SQL Server Audit or specific providers must be verified by your deployment's parser.
 
-## 51. Kiểm thử negative và privacy-sensitive cases
+## 51. Testing negative and privacy-sensitive cases
 
-Một bộ negative tests cần bao quát:
+A negative test suite should cover:
 
-| Ca | Phạm vi | Kỳ vọng |
+| Case | Scope | Expected |
 |---|---|---|
-| Caller ngoài tenant | Authorization + app audit | Deny event và không đọc dữ liệu sai quyền |
-| DB role SELECT ngoài scope | DB privilege | Permission denied; có event nếu audit policy bao phủ |
-| Service role DDL | Least privilege | Không có quyền thực hiện |
+| Out-of-tenant caller | Authorization + app audit | Deny event and no unauthorized data read |
+| DB role SELECT out of scope | DB privilege | Permission denied; event emitted if covered by audit policy |
+| Service role DDL | Least privilege | Lacks permission to execute |
 | App role DELETE audit table | Integrity | Denied |
-| Tắt trigger không có quyền | Integrity/DDL | Denied và có change attempt signal phù hợp |
-| Query parameter chứa text đặc biệt | Prepared statement | Vẫn là data; không trở thành SQL structure |
-| Statement shape khác baseline | Detection | Signal + triage, không kết luận auto-attack |
-| Password/token trong value | Data minimization | Audit sinks không lưu raw secret ngoài policy |
-| ROLLBACK | Transactional audit | Không nhầm trigger row history với attempted event |
-| Audit collector mất kết nối | Reliability | Bounded buffer, health alert, failure behavior đúng policy |
-| Log rotation/failover | Completeness | Không rơi sự kiện ngoài SLO được định nghĩa |
-| Nhiều events cùng request ID | Correlation | Không coi cùng request ID là cùng một statement |
-| Replay/duplicate audit delivery | Ingest dedup | Không tạo false incident do duplicate |
-| SQL parameter cực dài | Privacy/resource | Không ghi toàn payload hoặc làm cạn log storage |
-| Custom session metadata giả | Trust boundary | Không dùng làm identity authority |
-| Time lệch giữa nodes | Forensics | Dùng event/observed times và sequence sources phù hợp |
-| Audit policy bị đổi | Configuration monitoring | Có evidence từ nguồn kiểm soát độc lập |
+| Disable trigger without rights | Integrity/DDL | Denied and emits appropriate change-attempt signal |
+| Query parameter with special text | Prepared statement | Remains data; never becomes SQL structure |
+| Statement shape deviates from baseline | Detection | Signal + triage, not automatic attack conclusion |
+| Password/token in value | Data minimization | Audit sinks store no raw secrets outside policy |
+| ROLLBACK | Transactional audit | Does not mistake trigger row history for attempted events |
+| Audit collector disconnected | Reliability | Bounded buffer, health alert, failure behavior matches policy |
+| Log rotation/failover | Completeness | No dropped events beyond defined SLO |
+| Multiple events sharing request ID | Correlation | Never mistakes shared request ID for a single statement |
+| Replay/duplicate audit delivery | Ingest dedup | Does not trigger false incidents from duplicates |
+| Extremely long SQL parameter | Privacy/resource | Does not log entire payload or exhaust log storage |
+| Forged custom session metadata | Trust boundary | Never treated as identity authority |
+| Clock skew between nodes | Forensics | Uses event/observed times and sequence sources appropriately |
+| Audit policy altered | Configuration monitoring | Evidence captured from an independent control source |
 
-**Test phải kiểm chứng outcome và nguồn event cụ thể**, không viết assertion “log có từ khóa SELECT” rồi kết luận đủ coverage.
+**Tests must verify exact outcomes and event sources**, never asserting "log contains keyword SELECT" and concluding coverage is sufficient.
 
-## 52. Bài tập thực hành: định nghĩa audit policy cho API đơn hàng
+## 52. Practical exercise: defining an audit policy for an orders API
 
-Cho hệ thống giả định:
+Given a hypothetical system:
 
-- `orders-api` dùng role `orders_api_rw`.
-- `reports-job` dùng role `reports_ro`.
-- `migration-job` dùng role `schema_migrator`.
-- Bảng `app.orders` gồm thông tin giao dịch; `app.customer_secrets` là dữ liệu hạn chế.
-- Tất cả queries ứng dụng đều dùng parameter binding, nhưng code có một chỗ dynamic sort field cần review.
-- DB ghi logs về collector riêng.
+- `orders-api` uses role `orders_api_rw`.
+- `reports-job` uses role `reports_ro`.
+- `migration-job` uses role `schema_migrator`.
+- `app.orders` stores transactions; `app.customer_secrets` is restricted data.
+- All application queries use parameter binding, though code has one dynamic sort field needing review.
+- DB ships logs to a separate collector.
 
-Hãy đề xuất:
+Propose:
 
-1. Những bảng/operations nào cần audit SELECT hoặc DML.
-2. Roles nào phải **không** có quyền DDL.
-3. Cần log role changes và audit config changes ở tầng nào.
-4. Correlation giữa end user và DB session khi dùng connection pool.
-5. Cách tránh lưu raw customer secrets trong SQL parameters/logs.
-6. Cách phân biệt export được phê duyệt và truy cập bất thường.
-7. Điều gì còn không thể biết nếu DB audit chỉ có statement và relation names.
-8. Một bộ negative tests cho role privilege, cross-tenant reads và audit integrity.
+1. Which tables/operations need SELECT or DML auditing.
+2. Which roles must **not** hold DDL privileges.
+3. At which layers role changes and audit config changes should be logged.
+4. Correlation between end users and DB sessions across connection pools.
+5. How to avoid storing raw customer secrets in SQL parameters/logs.
+6. How to distinguish approved exports from anomalous access.
+7. What remains unknowable if DB audits record only statements and relation names.
+8. A negative test suite for role privileges, cross-tenant reads, and audit integrity.
 
-Một đáp án khả thi:
+One feasible solution:
 
-- `orders_api_rw` chỉ có quyền trên schema/bảng cần thiết, không có quyền thay audit policy.
-- `reports_ro` chỉ đọc views/reporting objects giới hạn; exporter có business audit event cho số bản ghi và destination.
-- `schema_migrator` sử dụng credentials tách biệt theo change control, với audit DDL/role events.
-- DB audit ghi principal/object/action/time; app audit ghi verified user/tenant/action/request ID.
-- Query fingerprints không đi kèm raw sensitive bind values mặc định.
-- Correlation event được bảo vệ bằng IDs từ server/collector, không tin text do caller khai.
-- Những truy vấn SELECT không đủ làm bằng chứng các rows cụ thể đã lộ; cần đối chiếu app export/egress logs.
-- Cấu hình collector có kiểm thử ingestion loss và audit configuration change.
+- `orders_api_rw` holds permissions only on needed schemas/tables, with no rights to alter audit policies.
+- `reports_ro` reads only restricted reporting views/objects; the exporter emits business audit events for record counts and destinations.
+- `schema_migrator` uses separate credentials under change control, auditing DDL/role events.
+- DB audits record principal/object/action/time; app audits record verified user/tenant/action/request ID.
+- Query fingerprints omit raw sensitive bind values by default.
+- Correlation events are protected using server/collector-issued IDs, never trusting caller-declared text.
+- SELECT queries alone do not prove which exact rows leaked; cross-reference app export/egress logs.
+- Collector config includes tests for ingestion loss and audit configuration changes.
 
-Bài tập này yêu cầu **thiết kế evidence và quyền**, không yêu cầu thực thi truy vấn tấn công.
+This exercise asks you to **design evidence and permissions**, not execute attack queries.
 
-## 53. Case study: truy cập dữ liệu đơn hàng ngoài scope
+## 53. Case study: out-of-scope order data access
 
-### 53.1. Bối cảnh
+### 53.1. Context
 
-Một API:
+An API:
 
 ```text
 GET /orders?sort=<requested-sort-field>
 ```
 
-cho phép user xem đơn hàng thuộc tenant hiện tại. Query lẽ ra phải:
+allows users to view orders in their current tenant. The query should be:
 
 ```sql
 SELECT id, created_at, status
@@ -1438,37 +1438,37 @@ ORDER BY created_at DESC
 LIMIT :page_size;
 ```
 
-Nhưng một phiên bản cũ tự nối `sort` vào câu SQL mà không có allowlist. Khi chạy với một role có quyền đọc quá rộng, đây là điểm rủi ro **SQL syntax injection**.
+However, an older version concatenated `sort` straight into SQL without an allowlist. Running under an overly broad read role, this creates a **SQL syntax injection** risk.
 
-### 53.2. Dấu hiệu trong audit
+### 53.2. Signals in the audit trail
 
-Những tín hiệu có thể quan sát:
+Observable signals:
 
-- Query fingerprints mới từ `orders-api` ngoài baseline.
-- Read events trên relations không liên quan nghiệp vụ, nếu audit SELECT được bật.
-- Query text có cấu trúc không đúng các templates được duyệt.
-- Tăng permission denials nếu role vẫn còn phần quyền hạn chế.
-- App request logs cho thấy một số request sorting có latency/response size bất thường.
-- Một vài request IDs tương quan với read operations lệch policy.
+- New query fingerprints from `orders-api` outside baseline.
+- Read events on relations unrelated to the business flow, if SELECT auditing is enabled.
+- Query text structures not matching approved templates.
+- Increased permission denials if the role still has partial restrictions.
+- App request logs showing sorting requests with unusual latency/response sizes.
+- Request IDs correlating with out-of-policy read operations.
 
-**Không giả định tất cả nguồn đều có dữ liệu này**. Nếu DB chỉ log DDL, sự kiện read có thể không tồn tại; nếu application dùng một tài khoản DB chung, audit chỉ thấy service role.
+**Never assume every source has all these signals.** If the DB logs only DDL, read events may be absent; if the app shares one DB account, audits show only the service role.
 
-### 53.3. Phân tích nguyên nhân
+### 53.3. Root-cause analysis
 
-Điều tra cần xác minh:
+Investigation must verify:
 
-1. Query string thực sự được xây thế nào (không đoán từ log).
-2. Driver có dùng bind parameters cho values không?
-3. `ORDER BY` identifier có được chọn từ server allowlist không?
-4. Role có quyền SELECT những bảng nào?
-5. Có RLS/tenant scoping thực sự hiệu lực không?
-6. Những statements đã chạy thành công là gì?
-7. Logs có chỉ ra result volume/exfiltration hay chỉ có statement execution?
-8. Có đường xuất dữ liệu khác như background export hoặc object storage không?
+1. How the query string was actually constructed (do not guess from logs).
+2. Whether the driver used bind parameters for values.
+3. Whether the `ORDER BY` identifier came from a server allowlist.
+4. Which tables the role has SELECT rights on.
+5. Whether RLS/tenant scoping is genuinely active.
+6. Which statements executed successfully.
+7. Whether logs show result volume/exfiltration or statement execution only.
+8. Whether other export paths like background exports or object storage exist.
 
-### 53.4. Cách sửa
+### 53.4. Remediation
 
-Không truyền raw sort field vào SQL source. Ví dụ Python với SQLAlchemy:
+Never pass raw sort fields into SQL source. Python example with SQLAlchemy:
 
 ```python
 from sqlalchemy import text
@@ -1504,250 +1504,248 @@ def list_orders(conn, tenant_id, sort_key, limit):
     ).mappings().all()
 ```
 
-Ở đây chỉ có **SQL fragments do code sở hữu** được ghép; `tenant_id`/`limit` được bind. Production vẫn cần:
+Here only **code-owned SQL fragments** are concatenated; `tenant_id`/`limit` are bound. Production still requires:
 
-- Tenant context đã qua authorization, không lấy tùy ý từ request.
-- Pagination quotas và limits.
-- DB role chỉ đọc đúng relations.
-- Không log values bí mật.
-- Audit/detection mapping tới query families mới.
-- Kiểm thử mọi sort keys, unknown keys và cross-tenant queries.
+- Authorized tenant context, never taken arbitrarily from requests.
+- Pagination quotas and limits.
+- DB role restricted to reading exact relations.
+- No logging of secret values.
+- Audit/detection mapping to the new query families.
+- Testing all valid sort keys, unknown keys, and cross-tenant queries.
 
-### 53.5. Regression test
+### 53.5. Regression tests
 
-| Ca | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| `sort=created_newest` | Query có sort fragment hằng được duyệt |
-| `sort=status_asc` | Query đúng cấu trúc cho key hợp lệ |
-| Sort key ngoài allowlist | Reject trước DB |
-| Limit là string/boolean/quá 100 | Reject |
-| Tenant scope lấy từ request | Không có quyền tự định tenant |
-| Service role cố DDL | Denied |
-| Query xuất hiện ngoài baseline | Audit detection sinh signal |
-| Audit collector down | Failure behavior đúng policy |
-| App request fail vì auth | App deny event, không DB SELECT |
-| Query tới view nhạy cảm | DB role bị giới hạn + audit policy bao phủ |
+| `sort=created_newest` | Query uses approved constant sort fragment |
+| `sort=status_asc` | Query structure matches valid key |
+| Sort key outside allowlist | Rejected before DB |
+| Limit is string/boolean/over 100 | Rejected |
+| Tenant scope from request | No authority to choose tenant |
+| Service role attempts DDL | Denied |
+| Query appears outside baseline | Audit detection emits signal |
+| Audit collector down | Failure behavior matches policy |
+| App request fails auth | App deny event, no DB SELECT |
+| Query to sensitive view | DB role restricted + audit policy covers it |
 
-### 53.6. Bài học
+### 53.6. Lesson learned
 
-**Audit hỗ trợ nhận biết và điều tra hành vi SQL ngoài dự kiến, nhưng biện pháp ngăn chặn gốc là query allowlist + bind parameters + least-privilege role + authorization.** Audit hữu ích nhất khi có khả năng so sánh hành vi thực với **contract truy vấn được phép**.
+**Auditing helps detect and investigate unintended SQL behavior, while root prevention rests on query allowlists + bind parameters + least-privilege roles + authorization.** Auditing is most effective when comparing actual behavior against an **allowed query contract**.
 
-## 54. Giám sát audit theo SLO và kiểm tra tính đầy đủ
+## 54. Monitoring auditing by SLO and verifying completeness
 
-Đặt một số chỉ số mà đội vận hành có thể hành động:
+Set actionable operational metrics:
 
-- **Audit ingest lag:** thời gian từ source tới protected storage.
+- **Audit ingest lag:** time from source to protected storage.
 - **Collector health:** process, credentials, network, buffer occupancy.
-- **Dropped event count:** số lượng records bị mất hoặc overflow theo nguồn.
-- **Unparsed event count:** format/version thay đổi.
-- **Audit-policy coverage:** bảng/roles/categories quan trọng có đang được bật?
-- **Configuration drift:** runtime settings khác baseline/IaC.
-- **Storage integrity/retention:** logs có đúng lớp lưu giữ/protection?
-- **Alert-to-triage latency:** thời gian từ sự kiện đến người xử lý.
-- **Read/write audit volume:** theo bounded labels, không theo raw SQL/user input.
-- **Canary event visibility:** một event thử nghiệm có kiểm soát có xuất hiện theo đường pipeline mong đợi?
+- **Dropped event count:** records lost or overflowed per source.
+- **Unparsed event count:** format/version shifts.
+- **Audit-policy coverage:** are critical tables/roles/categories enabled?
+- **Configuration drift:** runtime settings diverging from baseline/IaC.
+- **Storage integrity/retention:** do logs reside in the proper retention/protection tier?
+- **Alert-to-triage latency:** time from event to responder triage.
+- **Read/write audit volume:** by bounded labels, never raw SQL/user input.
+- **Canary event visibility:** does a controlled test event traverse the pipeline as expected?
 
-**Các SLO phải gắn với phân loại dữ liệu và yêu cầu điều tra**. Một hệ thống phải chứng minh đầy đủ mọi quyền truy cập nhạy cảm có yêu cầu completeness khác một hệ thống chỉ dùng audit làm operational signal.
+**SLOs must tie to data classification and investigative obligations.** A system obligated to prove all sensitive access has different completeness needs from one using audits purely as operational signals.
 
-Canary events nên chạy qua môi trường/đường được phép và không thay đổi dữ liệu khách hàng. Với database production, việc phát canary phải thuộc quy trình thay đổi/monitoring được phê duyệt.
+Canary events must run through authorized environments/paths without altering customer data. On production databases, emitting canaries belongs under approved change/monitoring procedures.
 
-## 55. Chọn fail-open hay fail-closed khi audit gặp lỗi?
+## 55. Choosing fail-open or fail-closed when auditing fails?
 
-Không có một đáp án duy nhất:
+There is no single answer:
 
-- **Fail closed:** không cho một hành động nhạy cảm diễn ra nếu không thể ghi bằng chứng bắt buộc. Có thể bảo vệ compliance nhưng gây gián đoạn nghiệp vụ khi log pipeline lỗi.
-- **Fail open:** tiếp tục nghiệp vụ nếu audit backend lỗi, có thể duy trì availability nhưng để lại forensic gap.
-- **Buffered/queued:** tiếp tục trong ngưỡng khi buffer còn capacity; khi đầy phải có chính sách dừng/drop/alert đã định.
-- **Risk-tiered:** hoạt động đặc biệt nhạy cảm có thể fail closed, còn các hoạt động công khai có thể fail open và alert.
+- **Fail closed:** disallow a sensitive action if mandatory evidence cannot be recorded. Protects compliance, yet interrupts business if the log pipeline fails.
+- **Fail open:** continue business if the audit backend errors, preserving availability while leaving a forensic gap.
+- **Buffered/queued:** continue within thresholds while buffers have capacity; once full, apply defined stop/drop/alert policy.
+- **Risk-tiered:** highly sensitive actions fail closed, while public actions fail open and alert.
 
-Cần làm rõ:
+Clarify:
 
-1. **Điểm bắt buộc ghi audit** là DB commit, application event, hay ingress ở collector?
-2. Một event được “acknowledged” nghĩa đã lưu bền hay chỉ vào RAM buffer?
-3. Nếu log bị mất, có thể reconstruct từ independent source không?
-4. Nếu fail closed, có làm những thao tác cứu hệ thống/migration không thể thực hiện không?
-5. Nếu fail open, mức thiếu evidence có vượt policy hay yêu cầu hợp đồng không?
-6. Ai có quyền bật chế độ khẩn cấp và hành động đó được ghi ở nguồn độc lập nào?
+1. **The mandatory audit point:** DB commit, application event, or collector ingress?
+2. Does "acknowledged" mean durable storage or RAM buffer?
+3. If logs are lost, can they be reconstructed from an independent source?
+4. If failing closed, does it block emergency recovery/migrations?
+5. If failing open, does the evidence gap violate policies or contractual terms?
+6. Who has rights to toggle emergency mode, and where is that action recorded independently?
 
-**Failure mode là một quyết định security/availability**, không phải xử lý exception mặc định.
+**Failure mode is a security/availability decision**, not a default exception handler.
 
-## 56. Những hiểu nhầm phổ biến
+## 56. Common misconceptions
 
-### “Bật audit là đã chống được SQL injection”
+### "Turning on auditing prevents SQL injection"
 
-Sai. Audit là detective control; code vẫn phải parameterize, allowlist dynamic identifiers, giới hạn quyền và phân quyền dữ liệu.
+False. Auditing is a detective control; code must still parameterize, allowlist dynamic identifiers, restrict privileges, and enforce data authorization.
 
-### “WAL hoặc binlog là đủ để biết ai đã SELECT”
+### "WAL or binlog is enough to know who ran SELECT"
 
-Sai. WAL/binlog/CDC có mục tiêu replication/change history, không ghi đầy đủ người đọc dữ liệu.
+False. WAL/binlog/CDC serve replication/change history and do not thoroughly record data readers.
 
-### “Có audit trigger thì mọi hành động đều được ghi”
+### "Having audit triggers means every action is logged"
 
-Sai. Row trigger không ghi SELECT và audit rows thường rollback cùng transaction.
+False. Row triggers do not capture SELECT, and audit rows normally roll back with transactions.
 
-### “Thấy một SQL statement thì biết chắc đã lộ những hàng nào”
+### "Seeing a SQL statement proves exactly which rows leaked"
 
-Không. Statement log không tự chứng minh result sets và dữ liệu được gửi ra client.
+No. Statement logs do not prove result sets or what data was sent to clients.
 
-### “Có `app.user_id` trong DB session thì DB đã xác minh user đó”
+### "Seeing `app.user_id` in the DB session means the DB authenticated that user"
 
-Không. Custom session setting có thể bị service/role tự đặt; cần provenance, app authentication và controls riêng.
+No. Custom session settings can be set by the service/role itself; separate provenance, app auth, and controls are needed.
 
-### “Ghi toàn bộ SQL parameters giúp điều tra tốt hơn”
+### "Logging all SQL parameters makes investigations better"
 
-Không mặc nhiên. Nó có thể làm lộ credentials, PII và tạo kho nhạy cảm thứ hai.
+Not by default. It can expose credentials, PII, and create a second sensitive data store.
 
-### “Đã bật pgAudit ở config thì mọi database đều được audit”
+### "pgAudit is enabled in config, so all databases are audited"
 
-Không. Cần xác minh extension loaded, runtime settings, DB scope, event categories, collector và điều kiện provider/version.
+No. Verify loaded extensions, runtime settings, DB scope, event categories, collectors, and provider/version constraints.
 
-### “Database audit storage ở cùng DB luôn chống sửa xóa”
+### "Database audit storage inside the same DB is always tamper-proof"
 
-Không. Roles đặc quyền, owner, DBA hoặc sự cố DB có thể tác động log; cần bảo vệ ở tầng độc lập.
+No. Privileged roles, owners, DBAs, or DB compromises can tamper with logs; protect at an independent layer.
 
-### “Log có chữ UNION là SQL injection”
+### "A log containing UNION means SQL injection"
 
-Không. Phải xem query construction, statement structure, source, baseline và behavior thực.
+No. Inspect query construction, statement structure, source, baseline, and actual behavior.
 
-### “Không có alert nghĩa là không có tấn công”
+### "No alerts means no attack"
 
-Không. Có thể thiếu audit scope, detection rule, pipeline events hoặc correlation.
+No. Audit scope, detection rules, pipeline events, or correlation could be missing.
 
-### “Chỉ cần request logs là đủ truy vết DB”
+### "Request logs alone suffice to trace the DB"
 
-Không. Request logs có thể thiếu truy vấn nội bộ, background jobs hoặc các truy cập trực tiếp ngoài API.
+No. Request logs miss internal queries, background jobs, or direct out-of-band DB access.
 
-### “Audit không ảnh hưởng hiệu năng”
+### "Auditing has no performance impact"
 
-Sai. Audit statements/row triggers/ingest đều có chi phí và cần benchmark.
+False. Statement audits, row triggers, and ingestion all carry costs and must be benchmarked.
 
-### “Mỗi log event đều phải có raw SQL hoặc raw row data”
+### "Every log event must contain raw SQL or raw row data"
 
-Sai. Dùng evidence tối thiểu phù hợp threat model, bảo vệ dữ liệu và retention.
+False. Capture minimal evidence matching the threat model, data protection, and retention rules.
 
-### “Một alert cũng là bằng chứng đủ để kết luận incident”
+### "One alert is enough proof to declare an incident"
 
-Không. Alert là signal, còn xác nhận cần đối chiếu records đáng tin và điều tra.
+No. Alerts are signals; confirmation requires cross-checking trusted records and investigating.
 
-## 57. Checklist triển khai Database audit
+## 57. Database audit implementation checklist
 
-- [ ] Phân biệt audit, diagnostic logging, WAL/binlog, CDC, app audit và metrics.
-- [ ] Xác định mục tiêu forensic theo tài sản, threat model và yêu cầu tuân thủ.
-- [ ] Định nghĩa cụ thể events: auth, SELECT, DML, DDL, role, audit config, exports.
-- [ ] Có ma trận DB object/role/action nào được bao phủ và cái nào không.
-- [ ] Không dùng audit như thay thế cho prepared statements hoặc query allowlists.
-- [ ] Database roles tuân least privilege; web app không dùng DBA/superuser.
-- [ ] Có quyền tách biệt cho migrations, admin, audit collector và audit policy management.
-- [ ] Bảo vệ access đến audit schemas, triggers/functions và log destinations.
-- [ ] Có log/audit cho việc thay quyền, đổi audit settings và tắt collector.
-- [ ] Không nhầm transaction log với audit SELECT.
-- [ ] Biết row triggers rollback cùng transaction và không ghi SELECT.
-- [ ] Biết query logs không tự có principal cuối nếu DB role được share.
-- [ ] Có request/trace IDs server-generated và correlation với auth decisions.
-- [ ] Không dùng custom session metadata như verified identity/authorization authority.
-- [ ] Với connection pool, context được đặt transaction-locally và cleanup đúng.
-- [ ] Có policy về SQL statement/parameter logging và secrets/PII minimization.
-- [ ] Không để raw query parameters trở thành log hoặc metric label vô hạn.
-- [ ] Query fingerprints và role-object-action baselines được định nghĩa rõ.
-- [ ] Detection rules có false positive handling và thay đổi theo deployments.
-- [ ] Có monitoring/alerting về DDL, GRANT/REVOKE, privileged access và audit evasion.
-- [ ] Audit collection có bounded buffers, backpressure, rotation và source identifiers.
-- [ ] Audit pipeline có health/drop/lag metrics và kiểm thử failover.
-- [ ] Storage có encryption, access separation, retention và integrity controls.
-- [ ] Có cơ chế backup/evidence preservation và chain of custody khi cần.
-- [ ] Biết khi nào fail open, fail closed hoặc buffer; chính sách được test.
-- [ ] Đã đánh giá cost/performance/latency khi bật auditing trên workload thật.
-- [ ] Logging settings/pgAudit/managed-provider options được xác minh theo version/deployment.
-- [ ] Tests xác nhận read/write/role/DDL categories theo scope đã chọn.
-- [ ] Tests xác nhận SELECT không được suy từ row trigger.
-- [ ] Tests xác nhận transactional audit row bị rollback cùng transaction.
-- [ ] Tests bảo đảm app role không thể xóa/đổi audit evidence.
-- [ ] Tests bảo đảm request bị từ chối không có side effects và có event đúng nguồn.
-- [ ] Tests xác nhận raw password/token không được lưu trong audit path.
-- [ ] Tests check correlation, connection pool reuse, cross-tenant contexts và background jobs.
-- [ ] Tests xử lý collector down, rotate, duplicate, replay, retry và delayed events.
-- [ ] Có incident-response playbook dựa trên audit evidence có phạm vi.
-- [ ] Có regression suite khi đổi DB/extension/plugin/ORM/managed provider.
-- [ ] Các tuyên bố về khả năng audit đều ghi rõ giới hạn và gaps.
+- [ ] Distinguish auditing, diagnostic logging, WAL/binlog, CDC, app audits, and metrics.
+- [ ] Define forensic goals by assets, threat model, and compliance needs.
+- [ ] Specify events explicitly: auth, SELECT, DML, DDL, roles, audit config, exports.
+- [ ] Maintain a matrix showing which DB objects/roles/actions are covered and uncovered.
+- [ ] Never substitute auditing for prepared statements or query allowlists.
+- [ ] Database roles follow least privilege; web apps never use DBA/superuser.
+- [ ] Separate privileges for migrations, admins, audit collectors, and audit policy management.
+- [ ] Protect access to audit schemas, triggers/functions, and log destinations.
+- [ ] Log/audit privilege changes, audit setting changes, and collector shutdowns.
+- [ ] Never confuse transaction logs with SELECT audits.
+- [ ] Recognize row triggers roll back with transactions and miss SELECTs.
+- [ ] Recognize query logs lack end-user principals when DB roles are shared.
+- [ ] Generate server-side request/trace IDs and correlate with auth decisions.
+- [ ] Never treat custom session metadata as verified identity/authorization authority.
+- [ ] With connection pools, set context transaction-locally and clean up properly.
+- [ ] Enforce policies on SQL statement/parameter logging and secrets/PII minimization.
+- [ ] Never let raw query parameters become logs or unbounded metric labels.
+- [ ] Clearly define query fingerprints and role-object-action baselines.
+- [ ] Give detection rules false-positive handling and deployment adaptation.
+- [ ] Monitor/alert on DDL, GRANT/REVOKE, privileged access, and audit evasion.
+- [ ] Equip audit collection with bounded buffers, backpressure, rotation, and source IDs.
+- [ ] Track health/drop/lag metrics and test pipeline failover.
+- [ ] Secure storage with encryption, access separation, retention, and integrity controls.
+- [ ] Support backups/evidence preservation and chain of custody where required.
+- [ ] Define and test when to fail open, fail closed, or buffer.
+- [ ] Benchmark cost/performance/latency of auditing on realistic workloads.
+- [ ] Verify logging settings/pgAudit/managed-provider options on the exact version/deployment.
+- [ ] Test read/write/role/DDL categories against chosen scope.
+- [ ] Test confirming SELECT is never inferred from row triggers.
+- [ ] Test confirming transactional audit rows roll back with transactions.
+- [ ] Test ensuring app roles cannot delete/alter audit evidence.
+- [ ] Test ensuring denied requests produce zero side effects and emit properly sourced events.
+- [ ] Test confirming raw passwords/tokens never enter audit paths.
+- [ ] Test correlation, connection pool reuse, cross-tenant contexts, and background jobs.
+- [ ] Test collector outages, rotation, duplicates, replays, retries, and delayed events.
+- [ ] Maintain an incident-response playbook grounded in scoped audit evidence.
+- [ ] Maintain regression suites across DB/extension/plugin/ORM/managed-provider changes.
+- [ ] Document limitations and gaps in all claims about audit capabilities.
 
-## 58. Liên hệ với các nhóm injection khác
+## 58. Relation to other injection categories
 
-Database audit quan trọng nhất ở **database layer**, nhưng một request thường đi qua nhiều interpreter:
+Database auditing centers on the **database layer**, yet a single request often crosses multiple interpreters:
 
-| Nhóm | Bề mặt lỗi | Audit/quan sát hữu ích | Phòng vệ trực tiếp |
+| Category | Failure surface | Useful audit/observation | Direct prevention |
 |---|---|---|---|
-| **SQL injection** | Text thành SQL syntax | Query shape/object/role/outcome | Bind values, allowlist dynamic identifiers |
+| **SQL injection** | Text becomes SQL syntax | Query shape/object/role/outcome | Bind values, allowlist dynamic identifiers |
 | **NoSQL injection** | JSON operators/filter structure | DB command shape, auth events | Typed DSL/schema, server-owned operators |
-| **Stored-procedure injection** | Dynamic SQL trong function | EXECUTE/DDL/object events | Fixed queries, parameter binding, least privilege |
-| **Mass assignment** | Request fields thành DB updates | Field/change history + app actions | DTO field allowlist, authorization |
-| **BOLA/IDOR** | Đọc/ghi ID khác tenant | App deny/allow + DB read patterns | Per-resource authorization, scoped queries/RLS |
-| **OS command injection** | Input thành shell syntax | Process execution audit, not DB-only | No shell concatenation, fixed argv |
-| **LDAP/XPath injection** | Input thành filter/expression | LDAP/XML service logs | Variable binding, grammar-aware escaping |
-| **Template injection** | User text thành template source | Render/app error events | Trusted template source and data binding |
-| **XSS/HTML injection** | Data thành browser markup/script | App/browser security signals | Contextual encoding, safe DOM APIs |
-| **HTTP/email header injection** | Data thành metadata syntax | Gateway/mail logs | Structured header APIs |
-| **CSV formula injection** | Text thành spreadsheet formula | Export/download audit | Formula-safe CSV export policy |
-| **Deserialization/ReDoS** | Input gây tài nguyên bất thường | Parse duration/errors/CPU metrics | Parser/regex limits and isolation |
-| **Prompt injection** | Untrusted content thành tool instruction | Tool authorization and action logs | Instructions/data separation, least-privilege tools |
+| **Stored-procedure injection** | Dynamic SQL inside functions | EXECUTE/DDL/object events | Fixed queries, parameter binding, least privilege |
+| **Mass assignment** | Request fields become DB updates | Field/change history + app actions | DTO field allowlists, authorization |
+| **BOLA/IDOR** | Read/write other tenant's ID | App deny/allow + DB read patterns | Per-resource authorization, scoped queries/RLS |
+| **OS command injection** | Input becomes shell syntax | Process execution audit, not DB-only | No shell concatenation, fixed argv |
+| **LDAP/XPath injection** | Input becomes filter/expression | LDAP/XML service logs | Variable binding, grammar-aware escaping |
+| **Template injection** | User text becomes template source | Render/app error events | Trusted template source and data binding |
+| **XSS/HTML injection** | Data becomes browser markup/script | App/browser security signals | Contextual encoding, safe DOM APIs |
+| **HTTP/email header injection** | Data becomes metadata syntax | Gateway/mail logs | Structured header APIs |
+| **CSV formula injection** | Text becomes spreadsheet formula | Export/download audits | Formula-safe CSV export policy |
+| **Deserialization/ReDoS** | Input causes abnormal resource use | Parse duration/errors/CPU metrics | Parser/regex limits and isolation |
+| **Prompt injection** | Untrusted content becomes tool instructions | Tool authorization and action logs | Instruction/data separation, least-privilege tools |
 
-**Một DB audit log không thể phát hiện đầy đủ mọi injection ngoài database**. Audit phải đi cùng monitoring của những interpreters khác khi cần.
+**A DB audit log cannot detect every injection outside the database.** Auditing must pair with monitoring across other interpreters as needed.
 
-Ví dụ: một backend có thể ghi tất cả SQL query an toàn nhưng lại đưa nội dung DB vào HTML mà không encode, dẫn đến XSS. SQL audit sẽ không chứng minh HTML output đã an toàn.
+For instance, a backend can execute all SQL queries safely yet insert DB content into HTML unencoded, causing XSS. SQL audits will not prove HTML outputs are safe.
 
-## 59. Kế hoạch triển khai theo giai đoạn
+## 59. Phased implementation plan
 
-### Giai đoạn 1 — Inventory và bảo vệ quyền
+### Phase 1 — Inventory and privilege hardening
 
-- Lập danh sách databases, roles, schemas, bảng nhạy cảm và endpoints liên quan.
-- Kiểm tra parameterized queries/dynamic SQL và privilege grants.
-- Định nghĩa audit use cases/required coverage.
-- Tách security audit scope với operational debug logging.
+- Inventory databases, roles, schemas, sensitive tables, and related endpoints.
+- Audit parameterized queries/dynamic SQL and privilege grants.
+- Define audit use cases and required coverage.
+- Separate security audit scope from operational debug logging.
 
-### Giai đoạn 2 — Cấu hình và thử nghiệm trên staging
+### Phase 2 — Staging configuration and testing
 
-- Cấu hình audit theo engine/version/provider thực.
-- Dựng protected collector/storage và IAM.
-- Giới hạn log parameters/PII.
-- Chạy positive/negative/rollback/permission tests.
-- Đo latency, storage và audit event rate.
+- Configure auditing per real engine/version/provider.
+- Deploy protected collectors/storage and IAM.
+- Restrict parameter/PII logging.
+- Run positive/negative/rollback/permission tests.
+- Measure latency, storage, and audit event rates.
 
-### Giai đoạn 3 — Correlation và detection
+### Phase 3 — Correlation and detection
 
-- Bổ sung server-generated request/trace IDs.
-- Xác minh pool transaction metadata.
-- Liên kết app authorization và DB event theo provenance.
-- Tạo baseline query families/roles/object access.
-- Thiết lập triage playbook và false-positive review.
+- Add server-generated request/trace IDs.
+- Verify pool transaction metadata.
+- Link app authorization and DB events by provenance.
+- Build baselines for query families/roles/object access.
+- Establish triage playbooks and false-positive reviews.
 
-### Giai đoạn 4 — Production rollout có kiểm soát
+### Phase 4 — Controlled production rollout
 
-- Bật theo cụm/tài sản được phép và change window.
-- Xác minh audit completeness/collector health.
-- Theo dõi P95/P99 và chi phí storage.
-- Bảo vệ quyền admin/audit changes.
-- Có rollback/config recovery khi logging gây sự cố.
+- Roll out across authorized clusters/assets during change windows.
+- Verify audit completeness and collector health.
+- Monitor P95/P99 and storage costs.
+- Protect admin/audit-change privileges.
+- Prepare rollback/config recovery if logging triggers incidents.
 
-### Giai đoạn 5 — Duy trì
+### Phase 5 — Maintenance
 
-- Kiểm tra định kỳ quyền và audit coverage.
-- Re-test sau database failover/upgrade/extension change.
+- Periodically audit permissions and audit coverage.
+- Retest after database failovers/upgrades/extension changes.
 - Review retention/privacy.
-- Diễn tập điều tra với evidence đã ẩn thông tin.
-- Cập nhật tests/detectors theo phát triển ứng dụng.
+- Run investigation drills using redacted evidence.
+- Update tests/detectors as the application evolves.
 
-**Triển khai audit không kết thúc ở việc ghi một tham số config.** Nó chỉ hữu ích khi có data được thu đúng, protected, người xử lý biết dùng và kết luận phù hợp phạm vi bằng chứng.
+**Audit implementation does not end with writing a config parameter.** It becomes useful only when data is properly collected, protected, understood by responders, and used within evidentiary limits.
 
-## 60. Tổng kết
+## 60. Summary
 
-**Database audit** là lớp ghi nhận và đối chiếu hành vi liên quan database, giúp phát hiện bất thường, điều tra truy cập dữ liệu và kiểm chứng rằng quyền, chính sách và workflow đang hoạt động như dự kiến.
+**Database auditing** is the layer that records and correlates database-related behavior, helping detect anomalies, investigate data access, and verify that permissions, policies, and workflows operate as intended.
 
-Bốn nguyên tắc cần nhớ:
+Four principles to remember:
 
-1. **Phân biệt ngăn chặn với quan sát.** SQL/NoSQL injection phải được ngăn bằng parameterization, schema/operator allowlists, least privilege và authorization; audit hỗ trợ phát hiện/điều tra khi có lỗi hoặc hành vi lạm dụng.
-2. **Biết chính xác bằng chứng nói gì.** Database statement logs, app events, row triggers, transaction logs, CDC và cloud control-plane logs có scopes khác nhau. Không suy ra end user, row content hoặc transaction commit nếu source không cho phép.
-3. **Bảo vệ audit như một tài sản nhạy cảm.** Giảm raw SQL parameters/PII, tách quyền ghi/đọc/xóa, chuyển tới collector độc lập, có retention, integrity, health monitoring và failure policy.
-4. **Kiểm thử cả khả năng ghi và khả năng thiếu dữ liệu.** Bao gồm SELECT, DML, DDL, role, rollback, app deny, pool reuse, injection regression, producer/collector outages, duplicates và privacy.
+1. **Separate prevention from observation.** SQL/NoSQL injection must be prevented via parameterization, schema/operator allowlists, least privilege, and authorization; auditing supports detection/investigation when bugs or abuse occur.
+2. **Know exactly what evidence proves.** Database statement logs, app events, row triggers, transaction logs, CDC, and cloud control-plane logs have distinct scopes. Never infer end users, row contents, or transaction commits when the source cannot prove them.
+3. **Protect audits as sensitive assets.** Minimize raw SQL parameters/PII, separate write/read/delete rights, ship to independent collectors, and maintain retention, integrity, health monitoring, and failure policies.
+4. **Test both recording and absence of data.** Cover SELECT, DML, DDL, roles, rollbacks, app denials, pool reuse, injection regressions, producer/collector outages, duplicates, and privacy.
 
-Mục tiêu của Database audit không phải tạo ra thật nhiều log, mà là tạo **dấu vết đủ tin cậy, có phạm vi rõ và có thể hành động**, đồng thời không biến audit pipeline thành bề mặt rò rỉ dữ liệu hoặc DoS mới. Trong phòng ngừa injection, **một truy vấn được xây dựng an toàn phải được bảo vệ ngay từ đầu; audit giúp chúng ta biết khi nào hành vi hệ thống lệch khỏi điều đó và điều tra bằng bằng chứng thay vì phỏng đoán**.
-
-
+The goal of database auditing is not generating mountains of logs, but building **trustworthy, clearly scoped, actionable trails** without turning the audit pipeline into a new data leak or DoS surface. In injection prevention, **safe query construction must protect from the start; auditing tells us when system behavior drifts from that baseline and enables evidence-driven investigation instead of guesswork**.

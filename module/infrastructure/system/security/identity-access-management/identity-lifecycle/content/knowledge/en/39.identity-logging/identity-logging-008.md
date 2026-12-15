@@ -1,41 +1,41 @@
-# Log correlation trong IAM: liên kết sự kiện danh tính xuyên hệ thống
+# Log correlation in IAM: linking identity events across systems
 
-**Log correlation (tương quan nhật ký)** là quá trình **liên kết những bản ghi sự kiện thuộc cùng một yêu cầu, chuỗi nghiệp vụ, chủ thể hoặc thay đổi quyền** để tái dựng điều gì đã xảy ra qua nhiều thành phần. Trong quản lý danh tính, câu hỏi không chỉ là “IdP có log đăng nhập không?”, mà còn là: **“Một nhân viên đã chuyển vai trò lúc nào, hệ thống nào nhận sự kiện, quyền nào được cấp/thu hồi, token hoặc phiên cũ còn sử dụng được không, và bằng chứng nào chứng minh quyết định cuối tại API?”**
+**Log correlation** is the process of **linking event records belonging to the same request, business chain, subject, or access change** to reconstruct what happened across multiple components. In identity management, the question is not merely "Did the IdP log the sign-in?" but also: **"When did an employee change roles, which systems received the event, which permissions were granted or revoked, are old tokens or sessions still usable, and what evidence proves the final decision at the API?"**
 
-Bài **“Log correlation”** thuộc chương **Identity logging** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi module bao gồm quản lý danh tính theo **Joiner–Mover–Leaver (JML)** từ xác minh, tạo account và cấp quyền đến rà soát/thu hồi khi thay đổi nhiệm vụ; tích hợp **IdP, SSO, SCIM, RBAC/ABAC, service account**, kiểm toán và giảm **quyền truy cập tồn dư**. Vì vậy, log correlation phải nối được **sự kiện vòng đời** với **quyết định authorization tại ứng dụng đích**, không dừng ở trạng thái một ticket hoặc một connector.
+This **"Log correlation"** lesson belongs to the **Identity logging** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module scope covers **Joiner–Mover–Leaver (JML)** identity management from proofing, account creation, and provisioning to review/revocation upon duty changes—integrating **IdP, SSO, SCIM, RBAC/ABAC, service accounts**, auditing, and reducing **residual access**. Therefore, log correlation must connect **lifecycle events** to **authorization decisions at target applications**, rather than stopping at a ticket or connector status.
 
-**Tình huống mở đầu:** 09:00, nhân viên Mai chuyển từ bộ phận tạo thanh toán sang bộ phận phê duyệt. HRIS phát event; IGA tạo yêu cầu gỡ quyền Creator; IdP xóa group; SCIM trả HTTP 204. Đến 09:07, Finance API vẫn cho Mai tạo payment bằng phiên cũ. Nếu các log chỉ có “success” rời rạc, tổ chức dễ báo rằng thu hồi đã thành công. Khi có correlation, có thể liên kết **lifecycle event → grant change → SCIM target account → access token/session → API decision**, phân biệt **APPLIED** ở connector với **VERIFIED DENY** tại Resource Server.
+**Opening scenario:** at 09:00, employee Mai transfers from payment creation to payment approval. HRIS emits an event; IGA creates a request to remove Creator rights; IdP drops the group; SCIM returns HTTP 204. At 09:07, Finance API still lets Mai create payments using an old session. If logs show only isolated "success" lines, the organization may falsely report revocation succeeded. With correlation, one can link **lifecycle event → grant change → SCIM target account → access token/session → API decision**, separating `APPLIED` at the connector from `VERIFIED DENY` at the Resource Server.
 
-## 1. Mục tiêu và giới hạn của log correlation
+## 1. Goals and limits of log correlation
 
-Log correlation phục vụ nhiều mục đích, nhưng cần phân biệt kết luận có thể chứng minh từ từng nguồn:
+Log correlation serves many goals, yet conclusions provable from each source must be distinguished:
 
-| Mục tiêu | Câu hỏi phải trả lời | Bằng chứng cần có |
+| Goal | Question to answer | Required evidence |
 | --- | --- | --- |
-| **Troubleshooting** | Vì sao user không đăng nhập được sau Joiner? | HRIS activation, provisioning, IdP account, SSO request, API error. |
-| **Access governance** | Grant theo role có được phê duyệt và áp dụng đúng? | Request ID, approval, policy version, target readback. |
-| **Deprovisioning verification** | Người đã Leaver còn thực hiện được action không? | EffectiveAt, revoke events, API/PEP outcomes, verifiedAt. |
-| **Threat detection** | Có access bất thường hoặc token cũ bị lạm dụng không? | Login/token issuance, subject/client, source signals, resource actions. |
-| **Forensics** | Chuỗi thao tác do ai, công cụ nào, trên object nào? | Trusted actor, session/transaction, resource, event provenance. |
-| **SLA/operations** | Mất bao lâu từ thay đổi quyền tới việc thực sự bị chặn? | EffectiveAt, appliedAt, verifiedAt từng target, clock quality. |
-| **Compliance/audit** | Ai yêu cầu, ai phê duyệt, ai thi hành, ai xác minh? | Actor roles, approvals, policy, immutable/protected evidence. |
+| **Troubleshooting** | Why can't the user sign in after Joiner? | HRIS activation, provisioning, IdP account, SSO request, API error. |
+| **Access governance** | Was a role-based grant properly approved and applied? | Request ID, approval, policy version, target readback. |
+| **Deprovisioning verification** | Can a Leaver still execute actions? | `EffectiveAt`, revoke events, API/PEP outcomes, `verifiedAt`. |
+| **Threat detection** | Is anomalous access or old token abuse occurring? | Login/token issuance, subject/client, source signals, resource actions. |
+| **Forensics** | By whom, with which tool, on which object did actions occur? | Trusted actor, session/transaction, resource, event provenance. |
+| **SLA/operations** | How long from access change until actually blocked? | `EffectiveAt`, `appliedAt`, `verifiedAt` per target, clock quality. |
+| **Compliance/audit** | Who requested, approved, executed, and verified? | Actor roles, approvals, policy, immutable/protected evidence. |
 
-**Log correlation không tự động là audit completeness hay causality proof.** Hai sự kiện cùng subject hoặc cùng khoảng thời gian có thể **không** liên quan; một trace cho thấy request đã đến API không chứng minh DB transaction đã commit. Cần **correlation keys đáng tin, quan hệ nghiệp vụ rõ ràng, trạng thái thực thi và phạm vi quan sát**.
+**Log correlation does not automatically equal audit completeness or proof of causality.** Two events sharing a subject or time window may be **unrelated**; a trace showing a request reached an API does not prove the DB transaction committed. Require **trusted correlation keys, clear business links, execution states, and observation scope**.
 
-## 2. Phân biệt log, event, trace, audit record và metric
+## 2. Distinguishing log, event, trace, audit record, and metric
 
-| Khái niệm | Đối tượng | Ví dụ | Giới hạn |
+| Concept | Target | Example | Limitation |
 | --- | --- | --- | --- |
-| **Application log** | Thông điệp runtime hoặc nghiệp vụ. | “SCIM PATCH completed”. | Có thể thiếu schema, không đủ bằng chứng access. |
-| **Security event** | Sự kiện liên quan xác thực, quyền, chính sách. | LOGIN_FAILED, ROLE_REVOKED. | Một event đơn lẻ chưa có bối cảnh JML. |
-| **Audit record** | Bản ghi trách nhiệm/quyết định có provenance, retention và kiểm soát integrity. | Ai duyệt yêu cầu admin. | Chỉ có giá trị nếu kiểm được nguồn và đúng phạm vi. |
-| **Distributed trace** | Các spans của một luồng request xuyên service. | HR webhook → IGA → connector. | Thường không bao phủ workflow bất đồng bộ kéo dài nhiều ngày. |
-| **Metric** | Số đo tổng hợp. | P95 provisioning latency. | Không cung cấp bản ghi từng subject. |
-| **Correlation graph** | Liên kết các sự kiện qua causal/business keys. | Event Mover dẫn tới 3 revoke tasks. | Chất lượng phụ thuộc nguồn identity mapping và links. |
+| **Application log** | Runtime or business messages. | "SCIM PATCH completed." | May lack schema, insufficient access proof. |
+| **Security event** | Event concerning auth, access, policy. | `LOGIN_FAILED`, `ROLE_REVOKED`. | Single event lacks JML context. |
+| **Audit record** | Accountability/decision record with provenance, retention, integrity controls. | Who approved admin request. | Valuable only if source is verified and properly scoped. |
+| **Distributed trace** | Spans of one request flow across services. | HR webhook → IGA → connector. | Rarely spans async workflows lasting days. |
+| **Metric** | Aggregated measurement. | P95 provisioning latency. | Provides no per-subject record. |
+| **Correlation graph** | Events linked via causal/business keys. | Mover event spawned 3 revoke tasks. | Quality depends on identity mapping and link sources. |
 
-Ví dụ, một trace ID có thể liên kết request IGA với connector, trong khi **campaign access review** tồn tại hàng tuần và gồm hàng nghìn trace IDs. Ngược lại, một API request có thể có một trace gồm nhiều spans nhưng không biết **request đó thuộc access grant nào** nếu hệ thống không ghi business/correlation IDs.
+For instance, a trace ID links an IGA request to a connector, whereas an **access review campaign** spans weeks and thousands of trace IDs. Conversely, an API request trace with many spans does not tell **which access grant authorized that request** unless systems record business/correlation IDs.
 
-## 3. Những nguồn log trong vòng đời danh tính
+## 3. Log sources across the identity lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -56,48 +56,48 @@ flowchart LR
     E --> SIEM["SIEM / Audit store / Reconciliation"]
 ~~~
 
-| Nguồn | Event điển hình | ID liên kết có thể có |
+| Source | Typical events | Potential linking IDs |
 | --- | --- | --- |
-| **HRIS** | PERSON_JOINED, ROLE_CHANGED, EMPLOYMENT_ENDED. | Stable workforce ID, lifecycleEventId, revision. |
-| **IGA** | ACCESS_REQUESTED, APPROVED, REJECTED, REVOKE_PLANNED. | RequestId, approvalId, entitlementId, subjectRef. |
-| **IdP** | ACCOUNT_CREATED, AUTH_SUCCESS, MFA_CHALLENGED, GROUP_REMOVED. | IdP subject ID, session ID, requestRef. |
-| **OAuth Authorization Server** | TOKEN_ISSUED, REFRESH_REJECTED, GRANT_REVOKED. | Issuer, clientId, subjectRef, protected token reference. |
-| **SSO/SAML SP** | ASSERTION_ACCEPTED, SESSION_CREATED, LOGOUT_PROCESSED. | Issuer + persistent NameID mapping, SP session ref. |
-| **SCIM connector** | PATCH_SENT, PATCH_ACK, RETRY_SCHEDULED. | JobId, operationId, target userId, SCIM requestRef. |
-| **Target SaaS/ERP** | ROLE_CHANGED, ACCOUNT_DISABLED, LOCAL_ACL_UPDATED. | Target account ID, permission/resource ID. |
-| **API/PEP** | AUTHZ_ALLOW, AUTHZ_DENY, TRANSACTION_COMMITTED. | Verified actor, resource, request/trace, policy version. |
-| **PAM/CI/CD/workload** | ROLE_ACTIVATED, SERVICE_TOKEN_ISSUED, JOB_EXECUTED. | Principal/workload ID, activation/runId, trust context. |
-| **Audit/verification worker** | NEGATIVE_PROBE_RUN, REVOKE_VERIFIED, COVERAGE_GAP. | VerificationId, targetId, evidenceRef, verifiedAt. |
+| **HRIS** | `PERSON_JOINED`, `ROLE_CHANGED`, `EMPLOYMENT_ENDED`. | Stable workforce ID, `lifecycleEventId`, revision. |
+| **IGA** | `ACCESS_REQUESTED`, `APPROVED`, `REJECTED`, `REVOKE_PLANNED`. | `RequestId`, `approvalId`, `entitlementId`, `subjectRef`. |
+| **IdP** | `ACCOUNT_CREATED`, `AUTH_SUCCESS`, `MFA_CHALLENGED`, `GROUP_REMOVED`. | IdP subject ID, session ID, `requestRef`. |
+| **OAuth Authorization Server** | `TOKEN_ISSUED`, `REFRESH_REJECTED`, `GRANT_REVOKED`. | Issuer, `clientId`, `subjectRef`, protected token reference. |
+| **SSO/SAML SP** | `ASSERTION_ACCEPTED`, `SESSION_CREATED`, `LOGOUT_PROCESSED`. | Issuer + persistent NameID mapping, SP session ref. |
+| **SCIM connector** | `PATCH_SENT`, `PATCH_ACK`, `RETRY_SCHEDULED`. | `JobId`, `operationId`, target `userId`, SCIM `requestRef`. |
+| **Target SaaS/ERP** | `ROLE_CHANGED`, `ACCOUNT_DISABLED`, `LOCAL_ACL_UPDATED`. | Target account ID, permission/resource ID. |
+| **API/PEP** | `AUTHZ_ALLOW`, `AUTHZ_DENY`, `TRANSACTION_COMMITTED`. | Verified actor, resource, request/trace, policy version. |
+| **PAM/CI/CD/workload** | `ROLE_ACTIVATED`, `SERVICE_TOKEN_ISSUED`, `JOB_EXECUTED`. | Principal/workload ID, activation/`runId`, trust context. |
+| **Audit/verification worker** | `NEGATIVE_PROBE_RUN`, `REVOKE_VERIFIED`, `COVERAGE_GAP`. | `VerificationId`, `targetId`, `evidenceRef`, `verifiedAt`. |
 
-**Không phải tất cả nguồn đều có cùng trường ID hoặc cùng clock**. Bài toán kỹ thuật là **chuẩn hóa schema và xác minh mapping** thay vì nối trực tiếp mọi log theo một chuỗi email.
+**Not all sources share the same ID fields or clocks.** The engineering task is **schema normalization and mapping verification**, rather than joining logs on raw email strings.
 
-## 4. Correlation ID, trace ID, span ID, session ID và subject ID
+## 4. Correlation ID, trace ID, span ID, session ID, and subject ID
 
-Các ID khác nhau trả lời **những câu hỏi khác nhau**. Dùng sai ID có thể gây false positives hoặc mất khả năng điều tra.
+Different IDs answer **different questions**. Misusing IDs causes false positives or lost investigative trails.
 
-| Trường | Phạm vi đúng | Ví dụ khái niệm | Điều không được suy |
+| Field | Proper scope | Conceptual example | What must not be inferred |
 | --- | --- | --- | --- |
-| **correlationId** | Một business operation/workflow hoặc một request theo thiết kế. | corr-access-4821. | Một ID luôn đại diện một người hoặc chứng minh nhân quả. |
-| **traceId** | Một distributed trace trong hệ thống tracing. | 32 ký tự hex theo W3C Trace Context. | Một trace bao trùm toàn vòng đời JML nhiều ngày. |
-| **spanId** | Một span/đoạn thực thi trong trace. | 16 ký tự hex theo W3C Trace Context. | Dùng độc lập như stable business ID. |
-| **parentSpanId** | Quan hệ parent-child của span. | Reference từ request trước. | Mọi sự kiện cùng request phải là con trực tiếp. |
-| **requestId** | Một HTTP/API call hoặc message handling attempt. | req-2026-1042. | Retry sẽ luôn dùng lại ID này. |
-| **operationId** | Một thao tác cấp/thu hồi có thể được retry. | op-revoke-782. | Connector ack chứng minh target DENY. |
-| **lifecycleEventId** | Một event JML nghiệp vụ. | jml-move-142. | Tất cả target updates đã hoàn thành. |
-| **subjectId** | Stable principal trong một authority. | person-4821, app-report-prod. | ID từ hai issuer/tenant khác nhau luôn trùng chủ thể. |
-| **idpSessionRef** | Phiên đăng nhập trong phạm vi IdP. | sess-ref-91. | Trạng thái của mọi SP session hay access token. |
-| **oauthGrantRef** | Authorization grant/client connection. | grant-ref-32. | Token phát từ grant đó đều còn hoạt động. |
-| **tokenRef/jti** | Tham chiếu token khi có, thường trong phạm vi issuer. | token-ref-7. | jti luôn có hoặc là secret cần lưu thô. |
-| **targetAccountId** | Account ID trong ứng dụng đích. | erp-user-1057. | Tương đương email hoặc workforceId nếu chưa xác minh. |
-| **resourceId** | Object nghiệp vụ đang được thao tác. | payment-2026-150. | Cùng object đồng nghĩa cùng transaction attempt. |
-| **jobRunId** | Một execution attempt của batch/workload. | run-20261123-0200. | Retry theo cùng business operation đã thành công. |
+| **correlationId** | One business operation/workflow or designed request. | `corr-access-4821`. | Always represents one person or proves causality. |
+| **traceId** | One distributed trace in tracing systems. | 32 hex chars per W3C Trace Context. | One trace spans a multi-day JML lifecycle. |
+| **spanId** | One span/execution segment within a trace. | 16 hex chars per W3C Trace Context. | Used standalone as a stable business ID. |
+| **parentSpanId** | Parent-child relation between spans. | Reference from prior request. | Every event in the request is a direct child. |
+| **requestId** | One HTTP/API call or message handling attempt. | `req-2026-1042`. | Retries always reuse this ID. |
+| **operationId** | One retryable grant/revoke operation. | `op-revoke-782`. | Connector ack proves target `DENY`. |
+| **lifecycleEventId** | One business JML event. | `jml-move-142`. | All target updates finished. |
+| **subjectId** | Stable principal within one authority. | `person-4821`, `app-report-prod`. | IDs from two issuers/tenants match the same subject. |
+| **idpSessionRef** | Login session within IdP scope. | `sess-ref-91`. | State of all SP sessions or access tokens. |
+| **oauthGrantRef** | Authorization grant/client connection. | `grant-ref-32`. | Tokens minted from that grant stay active. |
+| **tokenRef/jti** | Token reference when present, typically issuer-scoped. | `token-ref-7`. | `jti` always exists or is a secret to store raw. |
+| **targetAccountId** | Account ID in target app. | `erp-user-1057`. | Equals email or `workforceId` unless verified. |
+| **resourceId** | Business object operated upon. | `payment-2026-150`. | Same object means same transaction attempt. |
+| **jobRunId** | One execution attempt of batch/workload. | `run-20261123-0200`. | Retries of the same business operation succeeded. |
 
-### Hệ quy chiếu ID
+### ID coordinate frames
 
-**ID có thể chỉ duy nhất trong một phạm vi**. Ví dụ subject của OIDC nên được hiểu cùng **issuer**, userId SCIM cùng **target system/tenant**, token jti cùng **issuer/token type** theo contract, session ID cùng hệ thống phát hành.
+**An ID may be unique only within one scope.** For example, an OIDC subject must be interpreted with **issuer**, a SCIM `userId` with **target system/tenant**, a token `jti` with **issuer/token type** per contract, and a session ID with its issuing system.
 
 ~~~text
-Canonical principal key (mô hình):
+Canonical principal key (model):
   identityAuthority + tenant + immutableSubjectId
 
 Target account key:
@@ -107,20 +107,20 @@ Token reference key:
   issuer + tokenType + protectedTokenReference
 ~~~
 
-**Không dùng email, displayName, username hoặc IP làm khóa định danh duy nhất.** Những trường đó có thể thay đổi, tái sử dụng, đi qua NAT hoặc nhiều người chia sẻ một địa chỉ.
+**Never use email, `displayName`, username, or IP as a unique identifier key.** Those fields can change, be recycled, traverse NAT, or be shared by multiple users.
 
-## 5. Phân biệt correlation và causation
+## 5. Distinguishing correlation and causation
 
-Hai sự kiện xảy ra gần nhau hoặc có cùng user có thể được **correlate**, nhưng chưa chắc cái này **gây ra** cái kia.
+Two events occurring close together or sharing a user may be **correlated**, yet one did not necessarily **cause** the other.
 
-- **Same subject**: cùng principal có thể đăng nhập từ ba app khác nhau trong vài phút.
-- **Same trace**: các spans chia sẻ một context, thường biểu thị một execution flow nhưng vẫn phải kiểm nguồn context.
-- **Same business operation**: event Mover dẫn đến nhiều revoke operations, có quan hệ rõ qua parent/business IDs.
-- **Same resource**: hai người truy cập cùng payment không chứng minh một người tự phê duyệt.
-- **Explicit causation link**: childEvent.parentEventId = event ID từ hệ thống nguồn đã xác minh, kết hợp workflow revision/operation state.
-- **Temporal correlation**: trùng cửa sổ thời gian là manh mối, không phải bằng chứng duy nhất.
+- **Same subject**: the same principal may sign into three apps within minutes.
+- **Same trace**: spans sharing a context usually denote one execution flow, yet context provenance must still be verified.
+- **Same business operation**: a Mover event triggers multiple revoke operations clearly linked via parent/business IDs.
+- **Same resource**: two people accessing the same payment does not prove one self-approved it.
+- **Explicit causation link**: `childEvent.parentEventId = event ID` from a verified source system, paired with workflow revision/operation state.
+- **Temporal correlation**: falling in the same time window is a clue, never sole proof.
 
-### Một mô hình quan hệ nhân quả
+### A causal relationship model
 
 ~~~mermaid
 flowchart TD
@@ -131,32 +131,32 @@ flowchart TD
     O2 --> A2["ERP API ACK O2"]
     A1 --> V1["Effective-access probe V1"]
     A2 --> V2["Effective-access probe V2"]
-    V1 --> S{"Tất cả required targets VERIFIED?"}
+    V1 --> S{"All required targets VERIFIED?"}
     V2 --> S
-    S -->|Có| D["JML revoke verified"]
-    S -->|Chưa| N["Partial / remediation"]
+    S -->|Yes| D["JML revoke verified"]
+    S -->|No| N["Partial / remediation"]
 ~~~
 
-**Một parent-child chain phải có nguồn dữ liệu đáng tin**, không tự tạo causal links chỉ bằng timestamp và common substring trong log message.
+**A parent-child chain requires trusted data sources**, never synthesizing causal links from timestamps and common log substrings alone.
 
-## 6. Bộ schema chuẩn hóa dành cho identity events
+## 6. Normalized schema for identity events
 
-Các nhóm dữ liệu nên có cấu trúc, phiên bản và được lưu theo **mục đích kiểm toán**, thay vì ghi những dòng text khó join.
+Data groups should be structured, versioned, and stored for **audit purposes**, instead of unjoinable free-text log lines.
 
-| Nhóm trường | Trường đề xuất | Lý do |
+| Field group | Suggested fields | Reason |
 | --- | --- | --- |
-| **Event envelope** | eventId, eventType, schemaVersion, eventSource, occurredAt, observedAt. | Định danh một event và đo ingestion delay. |
-| **Correlation** | correlationId, traceId, spanId, parentEventId, causationId, requestId. | Liên kết request và business flow. |
-| **Principal** | actorRef, subjectRef, principalType, authority, tenantRef. | Tách người thực thi và người được thay đổi quyền. |
-| **Application/workload** | clientRef, servicePrincipalRef, workloadRef, jobRunId. | Truy vết phi con người và ủy nhiệm. |
-| **Authorization** | action, resourceRef, entitlementRef, policyId/version, decision, reasonCode. | Kiểm điều kiện ALLOW/DENY. |
-| **Lifecycle** | lifecycleEventId, revision, effectiveAt, desiredState, appliedAt, verifiedAt. | Đo xử lý JML và thu hồi quyền thực tế. |
-| **Provisioning** | operationId, targetSystem, targetAccountId, connectorResult, readbackResult. | Phân biệt command ack và actual target. |
-| **Security context** | authenticationMethod, assuranceLevel, sessionRef, protectedTokenRef. | Phân tích đăng nhập/token nhưng không lộ credential. |
-| **Integrity** | producerIdentity, signature/provenanceRef, retentionClass, classification. | Tin cậy nguồn và kiểm soát chứng cứ. |
-| **Operational** | outcome, retryAttempt, idempotencyKeyRef, errorCategory. | Phân biệt retry, partial failure và lỗi hạ tầng. |
+| **Event envelope** | `eventId`, `eventType`, `schemaVersion`, `eventSource`, `occurredAt`, `observedAt`. | Identifies an event and measures ingestion lag. |
+| **Correlation** | `correlationId`, `traceId`, `spanId`, `parentEventId`, `causationId`, `requestId`. | Links requests and business flows. |
+| **Principal** | `actorRef`, `subjectRef`, `principalType`, `authority`, `tenantRef`. | Separates executor from the subject whose access changes. |
+| **Application/workload** | `clientRef`, `servicePrincipalRef`, `workloadRef`, `jobRunId`. | Traces non-human actors and delegations. |
+| **Authorization** | `action`, `resourceRef`, `entitlementRef`, `policyId`/version, `decision`, `reasonCode`. | Checks `ALLOW`/`DENY` conditions. |
+| **Lifecycle** | `lifecycleEventId`, `revision`, `effectiveAt`, `desiredState`, `appliedAt`, `verifiedAt`. | Measures JML execution and real revocation. |
+| **Provisioning** | `operationId`, `targetSystem`, `targetAccountId`, `connectorResult`, `readbackResult`. | Separates command ack from actual target. |
+| **Security context** | `authenticationMethod`, `assuranceLevel`, `sessionRef`, `protectedTokenRef`. | Analyzes logins/tokens without exposing credentials. |
+| **Integrity** | `producerIdentity`, `signature`/`provenanceRef`, `retentionClass`, `classification`. | Trusts sources and governs evidence. |
+| **Operational** | `outcome`, `retryAttempt`, `idempotencyKeyRef`, `errorCategory`. | Separates retries, partial failures, and infra faults. |
 
-### Ví dụ structured JSON minh họa
+### Illustrative structured JSON example
 
 ~~~json
 {
@@ -197,20 +197,20 @@ Các nhóm dữ liệu nên có cấu trúc, phiên bản và được lưu theo
 }
 ~~~
 
-**Schema này chỉ minh họa, không phải chuẩn bắt buộc của OpenTelemetry, SCIM hay SIEM nào.** Mọi giá trị tham chiếu cần gắn đúng trust domain, và event phải có **version** để consumer không gán sai nghĩa khi các thuộc tính thay đổi.
+**This schema is illustrative only, not a mandatory standard of OpenTelemetry, SCIM, or any SIEM.** Every reference value must bind to its trust domain, and events require **versions** so consumers never misinterpret changing attributes.
 
-## 7. Event nào cần correlationId, event nào cần causal link?
+## 7. Which events need `correlationId`, and which need causal links?
 
-Một lựa chọn thực tế là ghi **cả correlationId và causationId** khi có workflow bất đồng bộ.
+A practical choice is recording **both `correlationId` and `causationId`** in asynchronous workflows.
 
-- **correlationId**: gom các bước thuộc cùng yêu cầu nghiệp vụ; có thể kéo dài nhiều giờ và bao phủ nhiều traces.
-- **causationId/parentEventId**: cho biết event hiện tại **được tạo do sự kiện hoặc thao tác nào**; cần được phát bởi thành phần tin cậy và bảo toàn qua outbox/queue.
-- **traceId**: mô tả tương quan kỹ thuật của một execution trace; có thể được nối qua HTTP/gRPC, nhưng **không nên dùng làm business transaction ID duy nhất**.
-- **operationId**: định danh một hành động logic có thể retry; hữu ích cho idempotency.
-- **attemptId**: phân biệt từng lần thử, giúp chẩn đoán retries và lỗi.
-- **resourceRef**: object đang được kiểm/đổi; cần khi xác định self-approval và actual side effect.
+- **`correlationId`**: groups steps of one business request; can span hours and multiple traces.
+- **`causationId`/`parentEventId`**: indicates **which event or operation spawned** the current event; emitted by trusted components and preserved across outboxes/queues.
+- **`traceId`**: describes technical correlation of one execution trace; propagated via HTTP/gRPC, **never used as the sole business transaction ID**.
+- **`operationId`**: identifies a retryable logical action; useful for idempotency.
+- **`attemptId`**: distinguishes individual tries, aiding retry and error diagnostics.
+- **`resourceRef`**: object inspected/changed; needed when checking self-approval and actual side effects.
 
-### Fan-out và fan-in
+### Fan-out and fan-in
 
 ~~~text
 Business correlation: corr-leaver-2026-42
@@ -224,27 +224,26 @@ Business correlation: corr-leaver-2026-42
       └─ targetId=Finance API, verifiedAt=...
 ~~~
 
-Nếu chỉ có một dòng “LEAVER COMPLETED” ở IGA nhưng CRM vẫn **UNVERIFIED**, correlation phải hiển thị rõ **các nhánh chưa hoàn thành** thay vì collapse thành một success.
+If IGA emits only a "LEAVER COMPLETED" line while CRM stays `UNVERIFIED`, correlation must explicitly display **the incomplete branches** rather than collapsing them into one success.
 
+## 8. Stable identity mapping: linking the same subject across systems
 
-## 8. Stable identity mapping: liên kết cùng một subject qua nhiều hệ thống
+This is often the hardest part of IAM log correlation. HRIS has `workforceId`, IdP has `subjectId`, SaaS has SCIM `id`, ERP has `accountId`, and legacy apps have only usernames. Wrong joins can **attribute person A's actions to person B** or **miss a Leaver's residual access**.
 
-Đây thường là phần khó nhất của log correlation trong IAM. HRIS có workforceId, IdP có subjectId, SaaS có SCIM id, hệ thống ERP có accountId và ứng dụng legacy chỉ còn username. Nếu kết hợp sai, một báo cáo có thể **gán hành động của người A cho người B** hoặc **bỏ sót quyền tồn dư của Leaver**.
+### Identity mapping table with provenance
 
-### Bảng ánh xạ danh tính có provenance
-
-| Identity domain | Khóa cần giữ | Quan hệ với canonical subject |
+| Identity domain | Keys to retain | Relationship to canonical subject |
 | --- | --- | --- |
-| **HRIS** | HR source + stable person ID + employment identity nếu cần. | Event Joiner/Mover/Leaver có authority và revision. |
-| **Corporate IdP** | Issuer/directory/tenant + immutable user object ID. | Link được xác minh tới workforce/person principal. |
-| **OIDC** | Issuer + sub, đúng hợp đồng client và pairwise subject nếu có. | Không tự so sub của hai issuers hoặc hai sectors. |
-| **SAML** | IdP entity ID + NameID/format và mapping theo SP contract. | Persistent NameID hoặc target ID phải được xác minh; không coi transient NameID là stable. |
-| **SCIM target** | Target system + tenant + SCIM id; externalId nếu được dùng. | externalId thường được client provisioning quản lý, phải kiểm nguồn/trust. |
-| **Legacy** | App namespace + local account key. | Link xác minh từ provisioning hoặc evidence đủ tin cậy. |
-| **Service identity** | Issuer/trust domain + service principal/workload ID. | Owner/team khác với principal; không gán owner là actor của mọi request. |
-| **Device identity** | Device issuer + immutable device ID/certificate. | Chỉ là context của request, không thay human principal. |
+| **HRIS** | HR source + stable person ID + employment identity if needed. | Authoritative Joiner/Mover/Leaver events and revisions. |
+| **Corporate IdP** | Issuer/directory/tenant + immutable user object ID. | Verified link to workforce/person principal. |
+| **OIDC** | Issuer + `sub`, per client contract and pairwise subjects if any. | Never compare `sub` across two issuers or sectors directly. |
+| **SAML** | IdP entity ID + NameID/format and SP-contract mapping. | Persistent NameID or target ID must be verified; transient NameID is not stable. |
+| **SCIM target** | Target system + tenant + SCIM `id`; `externalId` if used. | `externalId` is often client-managed; verify source/trust. |
+| **Legacy** | App namespace + local account key. | Verified link from provisioning or trusted evidence. |
+| **Service identity** | Issuer/trust domain + service principal/workload ID. | Owner/team differs from principal; do not treat owner as actor of every request. |
+| **Device identity** | Device issuer + immutable device ID/certificate. | Request context only, never replaces human principal. |
 
-### Một bảng link có thể chứa
+### What a link table may contain
 
 ~~~text
 canonicalSubjectRef
@@ -255,30 +254,30 @@ targetSystem
 targetTenant
 targetAccountId
 linkMethod         // HR feed, SCIM provisioning, verified enrollment...
-linkConfidence     // VERIFIED hoặc UNVERIFIED; không chỉ numeric score
+linkConfidence     // VERIFIED or UNVERIFIED; not merely a numeric score
 validFrom / validTo
 observedAt
 linkRevision
 provenanceEvidenceRef
 ~~~
 
-**Không ghép chỉ bằng email, displayName, employeeName, IP hoặc user agent.** Email có thể đổi/tái sử dụng; IP có NAT/VPN; một service principal có thể thay mặt nhiều người dùng hoặc không có người dùng.
+**Never link solely by email, `displayName`, `employeeName`, IP, or user agent.** Emails change or get recycled; IPs share NAT/VPNs; service principals can act on behalf of many users or none at all.
 
-### Pairwise/pseudonymous subject
+### Pairwise/pseudonymous subjects
 
-Một số IdP có thể phát **pairwise subject identifiers** khác nhau giữa các clients/sectors. Nếu hai app báo sub khác nhau cho cùng user, điều đó không đồng nghĩa hai người khác nhau; cần **mapping có thẩm quyền từ IdP/IGA**, không tự suy ngược từ patterns.
+Some IdPs issue **pairwise subject identifiers** differing across clients/sectors. Two apps reporting different `sub` values for the same user does not mean two different people; obtain **authoritative mappings from IdP/IGA** rather than guessing from patterns.
 
-### Identity linking theo thời gian
+### Identity linking over time
 
-Một target account có thể được chuyển quyền sở hữu hoặc tái sử dụng nếu thiết kế legacy không bảo đảm immutable IDs. Correlation phải dùng **validFrom/validTo** của mapping; không lấy bảng mapping hiện tại để gắn ngược log năm trước cho một nhân viên mới. Khi rehire, cần tách **person identity, employment relationship và account lifecycle** theo nguồn sự thật.
+A target account can change ownership or be recycled if legacy designs lack immutable IDs. Correlation must respect mapping **`validFrom`/`validTo`**; never apply today's mapping table backward to attribute last year's logs to a new hire. Upon rehire, separate **person identity, employment relationship, and account lifecycle** per source of truth.
 
-## 9. Distributed tracing: W3C Trace Context và OpenTelemetry
+## 9. Distributed tracing: W3C Trace Context and OpenTelemetry
 
-Distributed tracing giúp liên kết các spans của **một request kỹ thuật** khi request đi từ API Gateway sang IdP adapter, IGA workflow và SCIM connector.
+Distributed tracing links spans of **one technical request** as it flows from API Gateway through IdP adapters, IGA workflows, and SCIM connectors.
 
 ### Trace Context
 
-W3C Trace Context định nghĩa cách truyền thông tin trace qua HTTP, gồm **traceparent** và **tracestate**. Traceparent thường biểu diễn các thành phần **version, trace-id, parent-id và flags** theo cú pháp chuẩn. OpenTelemetry có thể dùng chúng để truyền context và tạo spans.
+W3C Trace Context defines HTTP trace propagation using **`traceparent`** and **`tracestate`**. `traceparent` typically encodes **version, trace-id, parent-id, and flags** per standard syntax. OpenTelemetry uses them to propagate context and create spans.
 
 ~~~http
 POST /internal/provision HTTP/1.1
@@ -289,28 +288,28 @@ Content-Type: application/json
 {"operationRef":"op-revoke-782"}
 ~~~
 
-Đoạn HTTP chỉ minh họa format; **trace-id/span-id không phải bí mật đăng nhập hoặc bằng chứng quyền**. Không dùng giá trị traceparent do caller không tin cậy cung cấp để xác thực actor.
+This HTTP snippet illustrates formatting only; **trace-id/span-id are neither login secrets nor permission proofs**. Never use untrusted caller-supplied `traceparent` values to authenticate actors.
 
-### Cách dùng an toàn
+### Safe usage
 
-1. **Trace context từ edge công khai không đáng tin về bảo mật.** Gateway có thể tiếp nhận, phân tách hoặc tạo trace mới theo policy; không lấy traceId làm bằng chứng client đã được IdP xác thực.
-2. **TraceId không phải authorization credential.** Người tấn công có thể đoán hoặc gửi một giá trị traceparent; mọi PEP vẫn phải kiểm identity/token.
-3. **Span attributes** không nên chứa access token, password, secret, raw SAML assertions, session cookies hay PII không cần.
-4. **Sampling** có thể bỏ traces. Audit events trọng yếu phải được phát/ghi qua một cơ chế không phụ thuộc vào việc trace được sample.
-5. **Long-running workflow** có thể trải nhiều traces; correlationId và causation links giữ liên kết xuyên nhiều attempts hoặc ngày.
-6. **Async queue propagation** cần chọn context fields, trace links và message metadata theo contract; không giả định context HTTP sẽ tự theo qua mọi queue.
-7. **Cross-trust-boundary propagation** cần sanitize baggage/tracestate; không đưa role/PII do client tự khai thành trusted attributes.
-8. **High-cardinality data** như subjectId không nên gắn vào metric labels tùy tiện gây tải và nguy cơ privacy; audit store có thể chứa protected refs theo policy.
+1. **Trace context from public edges is security-untrusted.** Gateways may accept, split, or mint new traces per policy; never treat `traceId` as proof the client authenticated with the IdP.
+2. **TraceId is not an authorization credential.** Attackers can guess or send arbitrary `traceparent` headers; every PEP must still verify identities/tokens.
+3. **Span attributes** must never carry access tokens, passwords, secrets, raw SAML assertions, session cookies, or unnecessary PII.
+4. **Sampling** can drop traces. Critical audit events must emit via paths independent of trace sampling.
+5. **Long-running workflows** span multiple traces; `correlationId` and causation links preserve continuity across attempts and days.
+6. **Async queue propagation** requires selecting context fields, trace links, and message metadata per contract; never assume HTTP context survives across every queue automatically.
+7. **Cross-trust-boundary propagation** must sanitize baggage/`tracestate`; never elevate client-asserted roles/PII to trusted attributes.
+8. **High-cardinality data** like `subjectId` should not be stuffed indiscriminately into metric labels causing load and privacy risk; dedicated audit stores can hold protected refs per policy.
 
-### Trace links thay vì một cây cha–con giả
+### Trace links instead of a fake parent–child tree
 
-Một job tổng hợp được kích hoạt từ **nhiều events** hoặc một message retry được xử lý ở worker mới có thể dùng **span links** thay vì ép mọi spans vào một parent chain. Causal model nghiệp vụ vẫn dựa trên **eventId/operationId**, không dựa duy nhất vào trace structure.
+An aggregated job triggered by **multiple events** or a retried message on a new worker can use **span links** instead of forcing all spans into one parent chain. Business causality still rests on **`eventId`/`operationId`**, not trace topology alone.
 
-## 10. Correlation qua message queues, retries và asynchronous jobs
+## 10. Correlation across message queues, retries, and asynchronous jobs
 
-IAM thường chạy bất đồng bộ: HR webhook → queue → IGA → connector → SCIM → reconciliation. Một số bước có retry, dead-letter queue, compensation hoặc manual approval. Vì vậy chỉ ghép “requestId” của HTTP call đầu **không đủ**.
+IAM routinely runs asynchronously: HR webhook → queue → IGA → connector → SCIM → reconciliation. Steps involve retries, dead-letter queues, compensation, or manual approvals. Relying solely on the initial HTTP call's `requestId` is **insufficient**.
 
-### Envelope minh họa khi gửi message
+### Illustrative message envelope
 
 ~~~json
 {
@@ -328,65 +327,65 @@ IAM thường chạy bất đồng bộ: HR webhook → queue → IGA → connec
 }
 ~~~
 
-### Phân biệt logical operation và delivery attempt
+### Separating logical operation from delivery attempt
 
-| Thành phần | Khi retry | Tại sao |
+| Component | On retry | Why |
 | --- | --- | --- |
-| **Business correlationId** | Thường giữ nguyên. | Tất cả attempts cùng business request. |
-| **operationId/idempotency key** | Giữ nguyên với cùng thao tác logic. | Tránh ghi trùng hoặc thu hồi nhầm nhiều lần. |
-| **attemptId** | Mỗi lần xử lý mới có ID mới. | Biết số lần và nguyên nhân lỗi. |
-| **message delivery ID** | Có thể thay theo broker. | Broker không đảm bảo bằng business operation ID. |
-| **traceId** | Có thể cùng hoặc khác tùy tracing design. | Không dùng làm idempotency key mặc định. |
-| **lifecycle revision** | Không thay với retry cùng event. | Chặn event cũ làm mới lại grant. |
+| **Business `correlationId`** | Usually unchanged. | All attempts belong to the same business request. |
+| **`operationId`/idempotency key** | Unchanged for the same logical operation. | Prevents double-writing or duplicate revocations. |
+| **`attemptId`** | New ID per execution attempt. | Tracks attempt counts and failure causes. |
+| **Message delivery ID** | May change per broker. | Brokers do not guarantee business operation identity. |
+| **`traceId`** | May match or differ by tracing design. | Never use as default idempotency key. |
+| **Lifecycle revision** | Unchanged when retrying the same event. | Blocks stale events from renewing grants. |
 
-### Out-of-order và duplicate events
+### Out-of-order and duplicate events
 
-Giả sử Leaver revision 42 đã vô hiệu account, sau đó Mover revision 41 đến muộn. Log correlation cần hiển thị **event đến trễ bị bỏ qua vì stale revision**, không tạo một nhánh “ROLE_GRANTED success” trái trạng thái hiện hành. Hệ thống provisioning phải **kiểm business ordering/current state**; tương quan log chỉ phát hiện và chứng minh, không tự ngăn lỗi.
+Suppose Leaver revision 42 disabled the account, then Mover revision 41 arrives late. Log correlation must show **the late event was skipped due to stale revision**, rather than spawning a `"ROLE_GRANTED success"` branch contradicting current state. Provisioning systems must **enforce business ordering/current state**; log correlation detects and proves issues rather than preventing bugs by itself.
 
-### Dead-letter queue
+### Dead-letter queues
 
-Một SCIM operation lỗi lặp rồi vào DLQ phải giữ **operationId, subjectRef, targetRef, correlationId, attempt history và error class**. Nếu DLQ bị xử lý thủ công, event phải liên kết với cùng business operation và ghi **operator identity**. Không phát request mới hoàn toàn tách dấu vết rồi báo thao tác gốc thành công.
+A SCIM operation failing repeatedly and landing in a DLQ must preserve **`operationId`, `subjectRef`, `targetRef`, `correlationId`, attempt history, and error class**. When handled manually from the DLQ, link the event back to the same business operation and log the **operator identity**. Never fire an unlinked fresh request and declare the original operation succeeded.
 
-## 11. Thời gian và độ tin cậy: occurredAt, observedAt, effectiveAt, verifiedAt
+## 11. Time and reliability: `occurredAt`, `observedAt`, `effectiveAt`, `verifiedAt`
 
-Một chuỗi sự kiện qua nhiều systems **không phải lúc nào cũng sắp đúng theo timestamp** nếu đồng hồ lệch, queue trễ hoặc logs được ingest thành lô.
+Event chains across systems **do not always sort accurately by timestamps** when clocks drift, queues lag, or logs ingest in batches.
 
-| Mốc | Ý nghĩa | Nguồn |
+| Milestone | Meaning | Source |
 | --- | --- | --- |
-| **occurredAt** | Nguồn nói event xảy ra lúc nào. | Producer clock; cần ghi trust/clock health. |
-| **observedAt/ingestedAt** | Collector nhận/ghi event lúc nào. | Logging pipeline. |
-| **effectiveAt** | Theo policy, quyền cần có hoặc ngừng có hiệu lực lúc nào. | HRIS/IGA business source. |
-| **approvedAt** | Quyết định approval được ghi lúc nào. | IGA approval service. |
-| **appliedAt** | Connector/target đã thực hiện thay đổi ở thời điểm nào. | Target readback hoặc system event. |
-| **verifiedAt** | Đã có evidence tại PEP chứng minh hành vi mong muốn. | Verification engine/target. |
-| **expiredAt** | Token/grant/session hết hạn theo policy thực tế. | AS/PAM/target. |
-| **resolvedAt** | Incident/remediation được đóng theo quy trình. | Incident system, không thay verifiedAt. |
+| **`occurredAt`** | When the source states the event occurred. | Producer clock; record trust/clock health. |
+| **`observedAt`/`ingestedAt`** | When the collector received/wrote the event. | Logging pipeline. |
+| **`effectiveAt`** | When policy states access should start or cease. | HRIS/IGA business source. |
+| **`approvedAt`** | When the approval decision was recorded. | IGA approval service. |
+| **`appliedAt`** | When the connector/target executed the change. | Target readback or system event. |
+| **`verifiedAt`** | When PEP evidence proved desired behavior. | Verification engine/target. |
+| **`expiredAt`** | When token/grant/session actually expired per policy. | AS/PAM/target. |
+| **`resolvedAt`** | When incident/remediation closed per process. | Incident system; does not replace `verifiedAt`. |
 
-### Ví dụ về đồng hồ và thứ tự
+### Clock and ordering example
 
 ~~~text
 10:00:00.000Z  HRIS Mover effectiveAt.
-10:00:01.000Z  IGA phát revoke operation.
-10:00:02.000Z  SCIM connector trả ACK.
-10:00:04.000Z  ERP báo cập nhật role.
-10:00:05.000Z  API PEP vẫn ALLOW (token/session cũ).
-10:00:09.000Z  API PEP DENY và kiểm no side effects.
-10:00:10.000Z  Collector nhận log của SCIM bị trễ.
+10:00:01.000Z  IGA emits revoke operation.
+10:00:02.000Z  SCIM connector returns ACK.
+10:00:04.000Z  ERP reports role update.
+10:00:05.000Z  API PEP still ALLOWS (old token/session).
+10:00:09.000Z  API PEP DENIES and no side effects verified.
+10:00:10.000Z  Collector receives delayed SCIM log.
 ~~~
 
-Nếu chỉ sort theo **ingestion time**, SCIM event có thể xuất hiện sau API DENY, làm tưởng thao tác ngược thứ tự. Cần giữ **cả occurredAt và observedAt**, dùng causation ID, revision/sequence và ghi **clock uncertainty** nếu nguồn không đồng bộ.
+Sorting solely by **ingestion time** places the SCIM event after API `DENY`, inverting apparent order. Keep **both `occurredAt` and `observedAt`**, use causation IDs and revisions/sequences, and record **clock uncertainty** when sources are unsynchronized.
 
-### Khuyến nghị thời gian
+### Time recommendations
 
-- Lưu timestamps theo **ISO 8601 UTC có offset rõ**; bản hiển thị có thể chuyển timezone để người vận hành dễ đọc.
-- Đồng bộ clock bằng cơ chế phù hợp nền tảng; giám sát **clock drift**.
-- Không suy kết luận chính xác tới millisecond nếu dữ liệu chỉ có độ phân giải giây hoặc clock lệch.
-- Cần phân biệt **SLA latency** đo bằng **verifiedAt - effectiveAt** với **ingestion delay** đo bằng observedAt - occurredAt.
-- Khi một nguồn timestamp thiếu hoặc không tin cậy, báo **uncertainty** thay vì âm thầm làm tròn hoặc lấy thời điểm collector thay nguồn.
+- Store timestamps in **ISO 8601 UTC with explicit offset**; UIs can render local timezones for operators.
+- Synchronize clocks via platform-appropriate mechanisms; monitor **clock drift**.
+- Never claim millisecond precision when sources offer only second resolution or drifted clocks.
+- Separate **SLA latency** (`verifiedAt - effectiveAt`) from **ingestion delay** (`observedAt - occurredAt`).
+- When a source timestamp is missing or untrusted, report **uncertainty** instead of silently rounding or substituting collector time.
 
-## 12. Joiner: tương quan xác minh danh tính, tạo account và activation
+## 12. Joiner: correlating identity proofing, account creation, and activation
 
-Một Joiner được kích hoạt chỉ sau khi nguồn sự thật xác nhận danh tính, employment/start date và các approvals cần thiết. Correlation phải đi qua cả **desired account state** và **thực tế truy cập**.
+A Joiner activates only after authoritative sources confirm identity, employment/start date, and required approvals. Correlation must span **desired account state** and **actual access**.
 
 ~~~mermaid
 sequenceDiagram
@@ -408,58 +407,58 @@ sequenceDiagram
     V-->>I: Verified evidence per target
 ~~~
 
-### Các event liên quan
+### Relevant events
 
-- **IDENTITY_PROOFED**: xác minh danh tính đủ điều kiện (không ghi full document/biometrics).
-- **HR_JOINER_APPROVED**: source HRIS, employmentRef, effectiveAt.
-- **ACCOUNT_PROVISIONING_REQUESTED**: canonical subject, targetSystem, targetAccountRef, role bundle.
-- **ACCOUNT_CREATED/SCIM_ACKED**: target account ID, nhưng chưa chứng minh user có thể login.
-- **ROLE_GRANTED**: permission scope, approvalId, policy version và actual result.
-- **SSO_AUTH_SUCCEEDED/FAILED**: IdP/sessionRef, đúng user mapping.
-- **API_AUTHZ_ALLOWED/DENIED**: effective action/resource/tenant, account status.
-- **JOINER_VERIFIED**: aggregate target coverage, access tests trước/sau start date.
+- **`IDENTITY_PROOFED`**: identity verification met criteria (omit full documents/biometrics).
+- **`HR_JOINER_APPROVED`**: HRIS source, `employmentRef`, `effectiveAt`.
+- **`ACCOUNT_PROVISIONING_REQUESTED`**: canonical subject, `targetSystem`, `targetAccountRef`, role bundle.
+- **`ACCOUNT_CREATED`/`SCIM_ACKED`**: target account ID, yet not proof the user can sign in.
+- **`ROLE_GRANTED`**: permission scope, `approvalId`, policy version, actual outcome.
+- **`SSO_AUTH_SUCCEEDED`/`FAILED`**: IdP/`sessionRef`, accurate user mapping.
+- **`API_AUTHZ_ALLOWED`/`DENIED`**: effective action/resource/tenant, account status.
+- **`JOINER_VERIFIED`**: aggregate target coverage, pre/post-start access tests.
 
-### Một trường hợp dễ bỏ sót
+### An easily missed case
 
-Tài khoản được provision trước ngày nhận việc để chuẩn bị thiết bị. Nếu API/SSO cho phép nhân viên truy cập dữ liệu nhạy cảm **trước effectiveAt**, correlation phải phát hiện chênh lệch giữa **account exists** và **authorized activation**. Việc tạo account trước không đương nhiên là sai nếu policy cho phép pre-provision; **truy cập vượt thời điểm được duyệt** mới là lỗi.
+An account is pre-provisioned before the start date to configure a device. If API/SSO lets the employee access sensitive data **before `effectiveAt`**, correlation must catch the gap between **account exists** and **authorized activation**. Pre-creating the account is not inherently wrong if policy allows pre-provisioning; **accessing before approved effective time** is the defect.
 
-## 13. Mover: ghép role cũ, role mới, token cũ và SoD
+## 13. Mover: tying together old roles, new roles, stale tokens, and SoD
 
-Mover phức tạp vì cần biết **quyền nào phải thu hồi, quyền nào giữ lại, quyền nào cấp mới**, đồng thời ngăn **overlap** nếu SoD cấm.
+Mover is complex because it requires knowing **which rights to revoke, keep, and grant**, while blocking **overlap** if forbidden by SoD.
 
-### Chuỗi dữ liệu cần nối
+### Data chain to correlate
 
-1. **HR_ROLE_CHANGED**: subject, old/new job role, effectiveAt, revision.
-2. **IGA_DESIRED_ENTITLEMENTS**: các quyền toRevoke/toKeep/toGrant.
-3. **ACCESS_REVIEW/APPROVAL**: ai duyệt và theo policy version nào.
-4. **ROLE_REVOKE_REQUESTED**: target, account, entitlement, operationId.
-5. **SCIM/GROUP_UPDATED**: trạng thái connector và target readback.
-6. **TOKEN_ISSUED_BEFORE_MOVER**: tokenRef được bảo vệ, audience, scope, exp nếu có.
-7. **TOKEN/SESSION_BEHAVIOR**: các API calls bằng quyền cũ sau effectiveAt.
-8. **ROLE_GRANT_NEW**: chỉ activate đúng sequencing/SoD rules.
-9. **API_NEGATIVE_PROBE**: quyền cũ DENY, no unauthorized side effects.
-10. **MOVER_VERIFIED**: tất cả required targets đạt; còn unresolved target thì PARTIAL.
+1. **`HR_ROLE_CHANGED`**: subject, old/new job role, `effectiveAt`, revision.
+2. **`IGA_DESIRED_ENTITLEMENTS`**: `toRevoke`/`toKeep`/`toGrant` permissions.
+3. **`ACCESS_REVIEW`/`APPROVAL`**: who approved and under which policy version.
+4. **`ROLE_REVOKE_REQUESTED`**: target, account, entitlement, `operationId`.
+5. **`SCIM`/`GROUP_UPDATED`**: connector state and target readback.
+6. **`TOKEN_ISSUED_BEFORE_MOVER`**: protected `tokenRef`, audience, scope, `exp` if available.
+7. **`TOKEN`/`SESSION_BEHAVIOR`**: API calls using old access past `effectiveAt`.
+8. **`ROLE_GRANT_NEW`**: activated only per sequencing/SoD rules.
+9. **`API_NEGATIVE_PROBE`**: old access `DENY`, no unauthorized side effects.
+10. **`MOVER_VERIFIED`**: all required targets pass; unresolved targets yield `PARTIAL`.
 
 ~~~mermaid
 flowchart TD
     E["Mover event E-42"] --> O["IGA desired delta"]
     O --> R["Revoke Creator at IdP + ERP local ACL"]
     R --> C{"Target readback & current PEP DENY?"}
-    C -->|Không| B["Chặn activation Approver nếu SoD yêu cầu"]
-    C -->|Có| G["Grant/activate Approver"]
+    C -->|No| B["Block Approver activation if SoD requires"]
+    C -->|Yes| G["Grant/activate Approver"]
     G --> T{"Transaction SoD checks?"}
-    T -->|Có| V["ALLOW đúng case; DENY self-approval"]
-    T -->|Không| X["Remediation / risk escalation"]
+    T -->|Yes| V["ALLOW valid cases; DENY self-approval"]
+    T -->|No| X["Remediation / risk escalation"]
     V --> Z["Mover verified + audit"]
 ~~~
 
-### Không nhầm “role revoked” với “token unusable”
+### Do not confuse "role revoked" with "token unusable"
 
-IdP gỡ group lúc 09:01 nhưng JWT phát 08:55 còn hạn đến 09:25. Nếu API chỉ xem claim trong JWT, **ROLE_REVOKED ở IdP và API_AUTHZ_ALLOWED có thể cùng tồn tại**. Correlation giúp đo **cửa sổ quyền tồn dư**, nhưng phải có policy/PEP để chặn thực tế.
+IdP removes the group at 09:01, yet a JWT issued at 08:55 remains valid until 09:25. If APIs inspect only claims inside the JWT, **`ROLE_REVOKED` at the IdP and `API_AUTHZ_ALLOWED` can coexist**. Correlation measures the **residual access window**, while policies/PEPs are required to actually block calls.
 
-## 14. Leaver: correlation từ offboarding tới verified deny
+## 14. Leaver: correlation from offboarding to verified deny
 
-Với Leaver, hệ thống cần tìm **tất cả đường truy cập** mà subject vẫn có: IdP/SSO, refresh/access tokens, app-local accounts, direct ACL, SaaS PAT, VPN, PAM, database roles, workload secrets do người đó điều khiển.
+For Leavers, systems must uncover **all access paths** the subject still holds: IdP/SSO, refresh/access tokens, app-local accounts, direct ACLs, SaaS PATs, VPN, PAM, database roles, and workload secrets under their control.
 
 ### Lifecycle evidence tree
 
@@ -477,26 +476,25 @@ LEAVER event + verified subject + effectiveAt
   └─ Verification per required target: DENY + no side effect
 ~~~
 
-### Những trường hợp cần phân biệt
+### Scenarios to distinguish
 
-| Tình huống | Correlation outcome | Không kết luận |
+| Situation | Correlation outcome | What not to conclude |
 | --- | --- | --- |
-| HRIS Leaver effective, IdP disable ACK. | Lifecycle accepted / IdP applied. | Mọi SaaS/API đã từ chối quyền. |
-| SCIM 204 trả về, ERP local role còn. | Connector applied but target gap. | “Revoke success 100%”. |
-| Refresh token revoked, JWT cũ còn ALLOW. | Partial access containment. | Access token bị vô hiệu tức thời. |
-| SaaS PAT còn gọi export. | Residual access / incident candidate. | SSO logout đã giải quyết. |
-| API 503 khi verification. | UNVERIFIED (outage). | Authorization đã DENY. |
-| Access test DENY đúng, app còn log 401 khác. | Evidence của đường thử cụ thể. | Toàn bộ target coverage nếu chưa kiểm các path khác. |
-| Owner nhân viên Leaver nhưng workload vẫn hoạt động hợp lệ. | Transfer service ownership + revoke human access. | Phải tự động xóa ứng dụng đang phục vụ nghiệp vụ. |
+| HRIS Leaver effective, IdP disable ACK. | Lifecycle accepted / IdP applied. | Every SaaS/API denied access. |
+| SCIM 204 returned, ERP local role persists. | Connector applied yet target gap remains. | "Revocation 100% succeeded." |
+| Refresh token revoked, old JWT still ALLOWS. | Partial access containment. | Access tokens invalidated instantaneously. |
+| SaaS PAT still calls export. | Residual access / incident candidate. | SSO logout resolved it. |
+| API 503 during verification. | `UNVERIFIED` (outage). | Authorization returned `DENY`. |
+| Access test `DENY` passes, app logs other 401s. | Evidence for the specific tested path. | Full target coverage without testing other paths. |
+| Owner leaves yet workload runs validly. | Transfer service ownership + revoke human access. | Must auto-delete live business applications. |
 
-### Không để báo cáo che nhánh chưa hoàn tất
+### Never let reports hide unfinished branches
 
-Một dashboard nên hiển thị rõ **completed targets, unverified targets, residual ALLOW, policy exception và owner/SLA**, thay vì một cờ tổng hợp “Leaver done” chỉ vì workflow scheduler đã kết thúc.
+Dashboards should explicitly expose **completed targets, unverified targets, residual ALLOWs, policy exceptions, and owners/SLAs**, instead of a single "Leaver done" flag merely because the workflow scheduler finished.
 
+## 15. SSO, OAuth/OIDC, SAML, and session/token correlation
 
-## 15. SSO, OAuth/OIDC, SAML và correlation của session/token
-
-Đối với đăng nhập và gọi API, cần tránh đồng nhất **IdP session, Service Provider session, OAuth authorization grant, refresh token, access token** và business transaction. Mỗi đối tượng có vòng đời và nguồn log khác nhau.
+For logins and API calls, avoid conflating **IdP sessions, Service Provider sessions, OAuth authorization grants, refresh tokens, access tokens**, and business transactions. Each has its own lifecycle and log source.
 
 ~~~mermaid
 sequenceDiagram
@@ -505,46 +503,46 @@ sequenceDiagram
     participant IDP as IdP / Authorization Server
     participant RS as Resource Server / API
     participant AUD as Audit
-    U->>APP: Mở ứng dụng
+    U->>APP: Open application
     APP->>IDP: Authorization / SSO request
     IDP->>AUD: AUTHN event + IdP session reference
-    IDP-->>APP: Code/assertion theo flow
-    APP->>IDP: Token request nếu OAuth/OIDC
+    IDP-->>APP: Code/assertion per flow
+    APP->>IDP: Token request if OAuth/OIDC
     IDP-->>APP: Access token + optional refresh token
     APP->>RS: Resource request + access token
     RS->>AUD: TOKEN_VALIDATED / AUTHZ_DECISION
     RS-->>APP: Business outcome
 ~~~
 
-### Chuỗi correlation tối thiểu
+### Minimum correlation chain
 
-| Sự kiện | Trường nên liên kết | Tránh nhầm |
+| Event | Fields to link | Pitfall to avoid |
 | --- | --- | --- |
-| AUTH_STARTED | IdP issuer, client, auth requestRef, trace. | User đã xác thực thành công. |
-| AUTH_SUCCESS | Issuer+subject, auth method, sessionRef, client, occurredAt. | Tất cả apps đã có session. |
-| MFA_CHALLENGE / STEP_UP | Subject, session, challengeRef, assurance context. | MFA đủ thay SoD/authorization. |
-| OIDC_CODE_EXCHANGED | Client, grantRef, token issuanceRef, audience/scopes. | Authorization code/ID token là access token của API. |
-| TOKEN_ISSUED | Issuer, subject/client, protected tokenRef, audience, exp. | RS đã thực sự thấy token. |
-| API_AUTHZ_ALLOW/DENY | RS, trusted subject, action, resource, tokenRef nếu có, policyVersion. | Chỉ cần token hợp lệ là action được phép. |
-| LOGOUT/SESSION_TERMINATED | IdP/SP sessionRef, action scope. | Mọi access token bị revoke toàn cục. |
+| `AUTH_STARTED` | IdP issuer, client, auth `requestRef`, trace. | User already authenticated. |
+| `AUTH_SUCCESS` | Issuer+subject, auth method, `sessionRef`, client, `occurredAt`. | All apps created sessions. |
+| `MFA_CHALLENGE` / `STEP_UP` | Subject, session, `challengeRef`, assurance context. | MFA replaces SoD/authorization. |
+| `OIDC_CODE_EXCHANGED` | Client, `grantRef`, token issuance ref, audience/scopes. | Authorization code/ID token is an API access token. |
+| `TOKEN_ISSUED` | Issuer, subject/client, protected `tokenRef`, audience, `exp`. | RS actually saw the token. |
+| `API_AUTHZ_ALLOW`/`DENY` | RS, trusted subject, action, resource, `tokenRef` if any, `policyVersion`. | Valid token implies action is permitted. |
+| `LOGOUT`/`SESSION_TERMINATED` | IdP/SP `sessionRef`, action scope. | All access tokens globally revoked. |
 
-### Liên kết theo OIDC
+### Linking via OIDC
 
-Một cặp **issuer + sub** thường cần được xử lý theo đúng hợp đồng OIDC, kết hợp client/sector nếu provider dùng pairwise subjects. Không dùng email để kết luận subject trong hai clients là cùng một tài khoản nếu chưa có authoritative mapping.
+An **issuer + `sub`** pair must follow the exact OIDC contract, incorporating client/sector if the provider uses pairwise subjects. Never use email to conclude subjects across two clients belong to one account without authoritative mapping.
 
-### Liên kết theo SAML
+### Linking via SAML
 
-SAML có **assertion/response/request IDs, IdP/SP entity IDs và NameID** theo format. Một **transient NameID** không ổn định cho toàn bộ vòng đời account; việc mapping sang target account phải có contract/provenance. Không log raw SAML assertions, vì chúng có thể chứa thuộc tính nhạy cảm và bằng chứng xác thực.
+SAML includes **assertion/response/request IDs, IdP/SP entity IDs, and NameID** formats. A **transient NameID** is unstable across an account lifecycle; mapping to target accounts requires contract/provenance. Never log raw SAML assertions, as they can carry sensitive attributes and authentication proofs.
 
-### Token ID và bảo vệ credential
+### Token IDs and protecting credentials
 
-Nếu token có jti và issuer cho phép correlation theo protected reference, log metadata đã được kiểm chứng. Không ghi bearer token thô để dễ join. Nếu phải trích token reference, dùng **identifier an toàn hoặc HMAC có khóa quản lý** theo policy; cần xử lý khả năng tokenRef không tồn tại và vòng đời khóa tương quan.
+If tokens include `jti` and the issuer permits protected-reference correlation, log verified metadata. Never log raw bearer tokens to ease joins. If extracting a token reference, use a **safe identifier or managed-key HMAC** per policy; handle absent `tokenRef`s and correlation-key rotation lifecycles.
 
-## 16. SCIM provisioning: correlation ACK, readback và effective access
+## 16. SCIM provisioning: correlating ACK, readback, and effective access
 
-SCIM là cơ chế quản lý Users/Groups, nhưng **một HTTP 200/204 không phải bằng chứng mọi quyền truy cập thực tế đã mất**. Ngoài SCIM, target có thể có roles, ACL, OAuth sessions hoặc API keys độc lập.
+SCIM manages Users/Groups, yet **an HTTP 200/204 does not prove all effective access is gone**. Beyond SCIM, targets may hold roles, ACLs, OAuth sessions, or standalone API keys.
 
-### Chuỗi thao tác nên theo dõi
+### Operation chain to track
 
 ~~~text
 IGA event:
@@ -569,41 +567,41 @@ Verification:
   verifiedAt + action + reason + no side effect
 ~~~
 
-### Những trường dễ gây kết luận sai
+### Pitfalls causing wrong conclusions
 
-- **operationId** phải ổn định qua retry; **attemptId** thay đổi để điều tra số lần gửi.
-- **Target account ID** do target trả về phải được nối với canonical subject bằng mapping đã xác minh.
-- **IdP group removed** và **app-local permission removed** là hai event khác nhau.
-- **HTTP success** cho biết connector xử lý request theo hợp đồng, không tự chứng minh PEP đã chặn quyền.
-- **SCIM bulk/partial failures** phải theo dõi từng item, không chỉ HTTP status của batch tổng.
-- **Rate limiting và retry** có thể làm một operation hoàn tất muộn; không lấy request timestamp làm appliedAt.
-- **SCIM active=false** không bảo đảm access token của mọi API và local PAT bị vô hiệu tức thì.
-- **Out-of-band manual role grants** ở target có thể khiến desired state và actual state khác nhau.
+- **`operationId`** must stay stable across retries; **`attemptId`** changes to investigate send counts.
+- **Target account IDs** returned by targets must map back to canonical subjects via verified links.
+- **IdP group removed** and **app-local permission removed** are distinct events.
+- **HTTP success** shows the connector processed the call per contract, not that PEPs blocked access.
+- **SCIM bulk/partial failures** must be tracked per item, not solely by batch HTTP status.
+- **Rate limiting and retries** can delay completion; never treat request time as `appliedAt`.
+- **SCIM `active=false`** does not guarantee immediate revocation of all API access tokens and local PATs.
+- **Out-of-band manual role grants** at targets cause desired and actual states to diverge.
 
-### Bằng chứng ba tầng
+### Three-tier evidence
 
-| Tầng | Bằng chứng | Trạng thái trung thực |
+| Tier | Evidence | Honest status |
 | --- | --- | --- |
-| Connector command | PATCH/DELETE request + target ACK. | REQUEST_ACCEPTED/APPLIED theo contract. |
-| Configuration readback | Membership/role/account status được đọc lại. | TARGET_STATE_CONFIRMED. |
-| Enforcement test | API/PEP DENY action đã thu hồi trong scope. | VERIFIED_DENY nếu có positive control và no side effect. |
+| Connector command | PATCH/DELETE request + target ACK. | `REQUEST_ACCEPTED`/`APPLIED` per contract. |
+| Configuration readback | Membership/role/account status read back. | `TARGET_STATE_CONFIRMED`. |
+| Enforcement test | API/PEP `DENY`s revoked action in scope. | `VERIFIED_DENY` with positive control and no side effects. |
 
-Một hệ thống không hỗ trợ readback hoặc probe phải được ghi **UNVERIFIED** và có kế hoạch bù trừ; không tự nâng lên verified bằng cách chờ cố định vài phút.
+A system lacking readback or probe capability must be recorded as `UNVERIFIED` with a compensating plan; never auto-promote to verified by waiting a fixed number of minutes.
 
-## 17. Access request, approval và review campaign: tìm đúng trách nhiệm
+## 17. Access requests, approvals, and review campaigns: finding true accountability
 
-Không chỉ subject cần được tương quan. Quy trình cấp quyền có **người yêu cầu, người hưởng quyền, người phê duyệt, người thực thi và người xác minh**, các vai trò này không được âm thầm gộp thành một principal.
+Not only the subject needs correlation. Provisioning flows involve **requester, beneficiary, approver, executor, and verifier**, which must never silently merge into one principal.
 
-| Vai trò | Trường event | Ví dụ |
+| Role | Event field | Example |
 | --- | --- | --- |
-| **Requester** | requesterSubjectRef. | Nhân viên gửi yêu cầu mở quyền. |
-| **Beneficiary** | beneficiarySubjectRef. | Người/tài khoản sẽ nhận quyền. |
-| **Approver** | approverSubjectRef, approvalDecisionRef. | Manager hoặc data owner theo policy. |
-| **Provisioner** | executorPrincipalRef, connectorRunRef. | IGA service principal áp quyền. |
-| **Policy owner** | policyId/version, ownerRef. | IAM/Security chủ trì rule. |
-| **Verifier** | verifierPrincipalRef, evidenceRef. | Test worker hoặc auditor độc lập. |
+| **Requester** | `requesterSubjectRef`. | Employee submitting an access request. |
+| **Beneficiary** | `beneficiarySubjectRef`. | Person/account receiving access. |
+| **Approver** | `approverSubjectRef`, `approvalDecisionRef`. | Manager or data owner per policy. |
+| **Provisioner** | `executorPrincipalRef`, `connectorRunRef`. | IGA service principal applying access. |
+| **Policy owner** | `policyId`/version, `ownerRef`. | IAM/Security maintaining the rule. |
+| **Verifier** | `verifierPrincipalRef`, `evidenceRef`. | Test worker or independent auditor. |
 
-### Ví dụ tự phê duyệt
+### Self-approval example
 
 ~~~text
 accessRequestId = ar-2026-41
@@ -614,21 +612,21 @@ entitlement = finance.admin
 decision = APPROVED
 ~~~
 
-Trong một chính sách cấm self-approval, correlation engine cần phát hiện **requester/beneficiary và approver trùng stable subject**, bất kể request/approval có hai trace IDs khác nhau. Nếu app chỉ nối approval theo “managerEmail” có thể bị bỏ lọt khi email alias hoặc tên hiển thị khác.
+Under policies forbidding self-approval, correlation engines must flag **requester/beneficiary and approver sharing the same stable subject**, regardless of differing trace IDs across request and approval. Linking approvals solely by `managerEmail` risks misses when email aliases or display names differ.
 
-### Quyền thay đổi sau approval
+### Permissions altered after approval
 
-Một request được duyệt role READ nhưng connector thực thi role ADMIN là vấn đề **approved-vs-applied delta**. Correlation phải lưu **approved snapshot/digest, entitlement version, target readback** để phát hiện grant sai. Một log “approval success” không biện minh cho mọi quyền mà target đang thực thi.
+A request approved for `READ` where the connector executes `ADMIN` is an **approved-vs-applied delta**. Correlation must preserve **approved snapshot/digest, entitlement version, and target readback** to catch erroneous grants. An "approval success" log does not justify whatever role the target holds.
 
-### Access review nhiều tháng
+### Multi-month access reviews
 
-Một campaign review có thể trải nhiều ngày, nhiều reviewer, nhiều app và nhiều operations. **campaignId** liên kết chiến dịch, **reviewItemId** liên kết entitlement của từng subject, **decisionId** liên kết lựa chọn, còn **operationId** liên kết việc revoke/provision. Đừng dùng một correlationId duy nhất làm idempotency key cho cả campaign.
+A review campaign can span days, multiple reviewers, apps, and operations. `campaignId` links the campaign, `reviewItemId` links each subject's entitlement, `decisionId` links the choice, and `operationId` links the revoke/provision execution. Never use a single `correlationId` as the idempotency key for the entire campaign.
 
-## 18. RBAC/ABAC, PEP và log quyết định quyền
+## 18. RBAC/ABAC, PEPs, and permission decision logs
 
-**RBAC** xác định quyền theo role; **ABAC** thêm điều kiện theo subject/resource/environment. Khi API trả ALLOW/DENY, cần ghi **những tham chiếu đã dùng để ra quyết định** mà không phát tán dữ liệu nhạy cảm.
+**RBAC** assigns permissions by role; **ABAC** adds subject/resource/environment conditions. When an API returns `ALLOW`/`DENY`, record **the references used in the decision** without leaking sensitive data.
 
-### Mẫu event quyết định
+### Sample decision event
 
 ~~~json
 {
@@ -657,34 +655,34 @@ Một campaign review có thể trải nhiều ngày, nhiều reviewer, nhiều 
 }
 ~~~
 
-### Nên ghi gì, không nên ghi gì?
+### What to log vs. what to avoid
 
-- **Nên:** policy ID/version, action/resourceRef, tenant, trusted actor, evaluated condition references/reasonCode, ALLOW/DENY/INDETERMINATE, request/transaction ID.
-- **Tránh:** full payment data, patient data, secrets, raw access token, unredacted attributes, password, MFA seed.
-- **Nếu ABAC phụ thuộc dynamic attributes:** log **protected value reference/attribute version** hoặc một phần metadata cần kiểm toán; không sao chép toàn bộ profile.
-- **Nếu có nhiều PDP/PEP:** log **policy decision** ở PDP và **enforced outcome** ở PEP để thấy chênh lệch.
-- **Nếu PEP chưa đạt transaction commit:** log thêm business outcome/side effects từ domain service; “authorization allowed” không tự là “payment approved”.
-- **Nếu PEP bị bypass bởi background worker:** cần phát hiện path thiếu event và kiểm từ business transaction/audit khác.
+- **Log:** policy ID/version, action/`resourceRef`, tenant, trusted actor, evaluated condition references/`reasonCode`, `ALLOW`/`DENY`/`INDETERMINATE`, request/transaction ID.
+- **Avoid:** full payment data, patient data, secrets, raw access tokens, unredacted attributes, passwords, MFA seeds.
+- **When ABAC depends on dynamic attributes:** log **protected value references/attribute versions** or minimal auditable metadata; never duplicate full profiles.
+- **When multiple PDPs/PEPs exist:** log the **policy decision** at the PDP and the **enforced outcome** at the PEP to expose gaps.
+- **When PEP precedes transaction commit:** also log business outcomes/side effects from domain services; "authorization allowed" does not equal "payment approved."
+- **When background workers bypass PEP:** detect missing-event paths and cross-check business transactions/audits.
 
-### Quy tắc SoD theo giao dịch
+### Transaction-level SoD rules
 
-Một người có thể không còn role Creator nhưng vẫn là **createdBy** của payment lịch sử. Correlation phải nối **transaction actor history** với authorization event, không chỉ lịch sử cấp role. Dùng stable principal IDs, không so email do client khai.
+Someone may no longer hold the Creator role yet remain `createdBy` on a historical payment. Correlation must join **transaction actor history** to authorization events, not just role assignment history. Use stable principal IDs, never client-asserted emails.
 
-## 19. Service account, workload identity và delegated actions
+## 19. Service accounts, workload identities, and delegated actions
 
-Log correlation cho **non-human identity** khó hơn vì một service principal có thể xử lý hàng nghìn request thay các người dùng hoặc chạy độc lập không có user.
+Log correlation for **non-human identities** is harder because a service principal may handle thousands of requests on users' behalf or run autonomously without any user.
 
-| Danh tính/ngữ cảnh | Câu hỏi cần giải | Ví dụ |
+| Identity/context | Question to resolve | Example |
 | --- | --- | --- |
-| **Technical actor** | Credential/principal nào thực sự gọi API? | finance-report-worker-prod. |
-| **Originating human actor** | Có người yêu cầu thao tác này không? | person-4821 khởi chạy job. |
-| **Delegation context** | Workload có hành động thay user qua grant hợp lệ không? | OBO/token exchange, verified user. |
-| **Runtime provenance** | Pod/VM/CI runner có nằm trong trust domain được phê duyệt? | Namespace + ServiceAccount + issuer. |
-| **App owner** | Ai chịu trách nhiệm vòng đời? | finance-platform team. |
-| **Affected subject** | Workload đang thay đổi account của ai? | user-target-208. |
-| **Resource target** | Action nào ở API/DB/tenant? | reports.read tenant VN. |
+| **Technical actor** | Which credential/principal actually called the API? | `finance-report-worker-prod`. |
+| **Originating human actor** | Did a person trigger this operation? | `person-4821` started the job. |
+| **Delegation context** | Is the workload acting for a user via valid grant? | OBO/token exchange, verified user. |
+| **Runtime provenance** | Is the pod/VM/CI runner in an approved trust domain? | Namespace + ServiceAccount + issuer. |
+| **App owner** | Who owns the lifecycle? | `finance-platform` team. |
+| **Affected subject** | Whose account is the workload modifying? | `user-target-208`. |
+| **Resource target** | Which action on which API/DB/tenant? | `reports.read` tenant VN. |
 
-### Minh họa event có cả người dùng và workload
+### Illustrative event with both human and workload
 
 ~~~json
 {
@@ -711,23 +709,23 @@ Log correlation cho **non-human identity** khó hơn vì một service principal
 }
 ~~~
 
-**Không tự điền initiator là owner của service account** nếu job chạy từ scheduler không có human initiator. Khi chỉ có business sponsor, hãy ghi **sponsor/owner** khác với **actor thực**. Nếu user context đến từ header không xác thực, phải đánh dấu UNTRUSTED, không dùng làm actor để kiểm SoD.
+**Never populate `initiator` with the service account's owner** if a scheduler ran the job with no human initiator. When only a business sponsor exists, record **sponsor/owner** distinct from **actual actor**. If user context arrives in an unauthenticated header, mark `UNTRUSTED` and never use it as actor for SoD checks.
 
-### Workload tokens và trust
+### Workload tokens and trust
 
-Khi OAuth client credentials hoặc workload federation cấp token cho job, sự kiện issuance nên liên kết **issuer, client/service principal, audience, grant ref, workload subject và trust policy version**. Nếu job bị decommission nhưng old trust vẫn có thể cấp token, correlation phải phát hiện **new token issuance after decommission**, không chỉ việc principal biến mất trong directory.
+When OAuth client credentials or workload federation mint tokens for jobs, issuance events must link **issuer, client/service principal, audience, grant ref, workload subject, and trust policy version**. If a job is decommissioned yet old trust still mints tokens, correlation must detect **new token issuance after decommission**, not just the principal vanishing from a directory.
 
-## 20. Correlation qua batch jobs, cron và CI/CD
+## 20. Correlation across batch jobs, cron, and CI/CD
 
-Một batch job có thể sử dụng:
-- **Scheduler/control-plane identity** để thay đổi lịch hoặc tạo Job.
-- **Runtime principal** (OS account/Kubernetes ServiceAccount) để chạy code.
-- **Downstream client/service principal** để gọi API/DB.
-- **Human owner/operator** thay đổi job hoặc xử lý incident.
+A batch job may involve:
+- **Scheduler/control-plane identity** editing schedules or spawning Jobs.
+- **Runtime principal** (OS account/Kubernetes ServiceAccount) running code.
+- **Downstream client/service principal** calling APIs/DBs.
+- **Human owner/operator** updating the job or handling incidents.
 
-Các ID này phải có quan hệ rõ; một **jobRunId** khác với một **business idempotency key**, vì cùng business operation có thể có nhiều retries.
+These IDs need clear relationships; a **`jobRunId`** differs from a **business idempotency key**, because one business operation can span multiple retries.
 
-### Ví dụ log retry
+### Retry log example
 
 ~~~text
 businessOperation = settle-20261123-vn
@@ -742,15 +740,15 @@ result = ALREADY_COMMITTED
 reconciliationEvidence = settlement-ref-581
 ~~~
 
-Nếu hệ thống không nối attempts bằng **businessOperation/idempotencyKey**, SIEM có thể xem là hai giao dịch độc lập. Tuy nhiên **có cùng idempotency key không tự chứng minh phía ngân hàng/DB đã bảo đảm exactly-once effect**; phải có transaction/reconciliation evidence.
+Without linking attempts via **`businessOperation`/`idempotencyKey`**, SIEM may treat them as two separate transactions. Yet **sharing an idempotency key does not prove the bank/DB guaranteed exactly-once effects**; transaction/reconciliation evidence is required.
 
-### CI/CD và quyền điều khiển
+### CI/CD and control privileges
 
-Log phải liên kết **repository commit, release approval, pipeline run, workload principal, trust binding và deployment outcome**, để kiểm tra người sửa pipeline có thể tự tạo/trình token và bỏ qua SoD hay không. Không ghi GitHub/GitLab token hoặc cloud STS credential thô.
+Logs must correlate **repository commits, release approvals, pipeline runs, workload principals, trust bindings, and deployment outcomes**, verifying whether someone editing pipelines could mint/exfiltrate tokens and bypass SoD. Never log raw GitHub/GitLab tokens or cloud STS credentials.
 
-## 21. Pipeline thu thập, chuẩn hóa và lưu trữ logs
+## 21. Pipeline for collecting, normalizing, and storing logs
 
-Một kiến trúc correlation điển hình gồm **producer instrumentation → secure collector/agent → normalizer/enricher → event store/SIEM → query/detection → audit evidence**.
+A typical correlation architecture spans **producer instrumentation → secure collectors/agents → normalizers/enrichers → event stores/SIEM → queries/detections → audit evidence**.
 
 ~~~mermaid
 flowchart LR
@@ -764,98 +762,97 @@ flowchart LR
     STORE --> AUD["Audit evidence / retention"]
 ~~~
 
-### Các yêu cầu cần bảo đảm
+### Requirements to guarantee
 
-1. **Data loss awareness:** producer/collector có thể mất log, nên theo dõi gaps, backlog, dropped events và coverage.
-2. **At-least-once delivery:** bản ghi có thể trùng; cần **eventId deduplication** nhưng không xóa các attempts thực sự khác nhau.
-3. **Provenance:** xác minh nguồn/connector (mTLS, agent identity, signature/hệ thống tin cậy khi áp dụng) trước khi dùng event quyết định incident.
-4. **Schema validation:** unknown eventType/version không được im lặng gán nghĩa mới.
-5. **Redaction:** hạn chế secret/PII tại điểm thu sớm; không chỉ xóa khỏi dashboard còn để raw token trong data lake.
-6. **Integrity:** RBAC cho ingest/query/admin, retention/immutability/WORM hoặc tamper-evidence theo risk.
-7. **Time quality:** giữ occurredAt và ingestedAt; ghi clock drift/late event.
-8. **Partition/index:** query theo tenant/issuer/correlationId/resourceRef, không làm lộ dữ liệu nhiều tenant.
-9. **Access reviews:** người quản trị log không mặc nhiên có quyền sửa policy hoặc xóa chứng cứ của chính họ.
-10. **Resilience:** khi SIEM down, hệ thống có buffering/failure telemetry và kế hoạch replay, nhưng không bỏ qua authz nếu log lỗi.
+1. **Data loss awareness:** producers/collectors can drop logs, so track gaps, backlogs, dropped events, and coverage.
+2. **At-least-once delivery:** records may duplicate; use **`eventId` deduplication** without erasing genuinely distinct attempts.
+3. **Provenance:** authenticate sources/connectors (mTLS, agent identity, signatures/trusted systems where applicable) before using events for incident decisions.
+4. **Schema validation:** unknown `eventType`/versions must never silently map to new meanings.
+5. **Redaction:** strip secrets/PII early at ingress; never hide only on dashboards while storing raw tokens in data lakes.
+6. **Integrity:** RBAC for ingest/query/admin, retention/immutability/WORM or tamper-evidence per risk.
+7. **Time quality:** preserve `occurredAt` and `ingestedAt`; flag clock drift/late events.
+8. **Partitioning/indexing:** query by tenant/issuer/`correlationId`/`resourceRef` without exposing multi-tenant data.
+9. **Access reviews:** log admins must not implicitly edit policies or delete evidence of their own actions.
+10. **Resilience:** during SIEM downtime, maintain buffering/failure telemetry and replay plans, never bypassing authz when logging fails.
 
-### Không biến SIEM thành “source of truth” để cấp quyền
+### Do not turn SIEM into the "source of truth" for provisioning
 
-Event store thường là **bản sao quan sát** có độ trễ. Nó phù hợp tìm dấu hiệu, điều tra, đối soát; **authorization runtime** cần nguồn quyền hiện hành và semantics riêng. Đừng dùng “chưa thấy REVOKE event trong SIEM” để tự cấp lại quyền, hoặc “đã có REVOKE event” để suy API đang DENY.
+Event stores are **observational copies** with lag. They suit finding leads, investigations, and reconciliation; **runtime authorization** requires authoritative current rights and dedicated semantics. Never use "no `REVOKE` event seen in SIEM" to re-grant access, or "`REVOKE` event seen" to assume APIs are Denying.
 
-## 22. Tính toàn vẹn, quyền riêng tư và giới hạn giữ log
+## 22. Integrity, privacy, and log retention limits
 
-Identity logs có thể chứa **personal data, device information, địa chỉ mạng, sự kiện MFA, role nhạy cảm và metadata về quan hệ lao động**. Correlation tăng giá trị phân tích nhưng cũng tăng khả năng liên kết dữ liệu cá nhân, nên cần **purpose limitation, data minimization, access control và retention** theo chính sách/pháp luật áp dụng.
+Identity logs contain **personal data, device details, network addresses, MFA events, sensitive roles, and employment metadata**. Correlation boosts analytical power while increasing personal-data linkability, requiring **purpose limitation, data minimization, access controls, and retention** per applicable policies/laws.
 
-### Một số biện pháp
+### Safeguards
 
-| Biện pháp | Mục đích | Lưu ý |
+| Measure | Purpose | Note |
 | --- | --- | --- |
-| **Stable internal refs** | Join events không cần lộ email đầy đủ. | Vẫn có thể là personal data nếu liên kết được. |
-| **HMAC/keyed pseudonymization** | Tạo protected correlation refs giữa các nguồn được cho phép. | Cần key rotation/version; đừng dùng hash trần với dữ liệu ít entropy như email. |
-| **Token/secret redaction** | Tránh logs thành kho credential. | Redaction phải có cả traces, dumps, edge logs. |
-| **Field-level access/RBAC** | SOC xem signals, auditor xem evidence, support chỉ xem tối thiểu. | Không chia sẻ mọi raw logs theo convenience. |
-| **Tenant isolation** | Không cho analyst tenant A query dữ liệu tenant B. | Kiểm cả index/query joins, exports, dashboards. |
-| **Append-only/tamper-evidence** | Phát hiện sửa/xóa evidence trái phép. | Immutable storage cũng cần key/role governance. |
-| **Retention/deletion policy** | Không giữ raw authentication data vô hạn. | Cần legal hold khi phù hợp, tách audit facts khỏi payload. |
-| **Access logging cho chính log store** | Biết ai tra cứu/xuất dữ liệu identity logs. | SoD giữa production admin và audit admin. |
+| **Stable internal refs** | Join events without exposing full emails. | Still personal data if linkable. |
+| **HMAC/keyed pseudonymization** | Build protected correlation refs across authorized sources. | Needs key rotation/versions; avoid raw hashes on low-entropy data like emails. |
+| **Token/secret redaction** | Prevent logs from becoming credential stores. | Redact across traces, dumps, and edge logs too. |
+| **Field-level access/RBAC** | SOC sees signals, auditors see evidence, support sees minimum. | Never share all raw logs for convenience. |
+| **Tenant isolation** | Prevent tenant A analysts from querying tenant B data. | Check index/query joins, exports, and dashboards. |
+| **Append-only/tamper-evidence** | Detect unauthorized editing/deletion of evidence. | Immutable storage still needs key/role governance. |
+| **Retention/deletion policies** | Do not keep raw auth data indefinitely. | Support legal holds when valid, separating audit facts from payloads. |
+| **Access logging on log store** | Know who queried/exported identity logs. | SoD between production admins and audit admins. |
 
-### Pseudonymization không tự là ẩn danh hoàn toàn
+### Pseudonymization is not full anonymization
 
-Ngay cả khi subjectRef được chuyển thành HMAC, một analyst có quyền truy cập mapping/các trường giàu ngữ cảnh vẫn có thể nhận ra người. Vì vậy không được tuyên bố dữ liệu đã “anonymous” chỉ vì không còn email. Key rotation cần cân bằng **khả năng join lịch sử** với giới hạn truy cập và mục đích sử dụng; bảo vệ khóa correlation như tài sản nhạy cảm.
+Even with `subjectRef` HMAC-hashed, an analyst with access to mappings or rich contextual fields can still identify the person. Never claim data is "anonymous" merely because email was removed. Key rotation must balance **historical joinability** against access bounds and purpose; protect correlation keys as sensitive assets.
 
-### Không ghi bí mật xác thực
+### Never log authentication secrets
 
-**Không log** password, password reset token, OTP, MFA seed, access/refresh token, raw session cookie, client secret, private key, API key hay full SAML assertion. Nếu cần liên kết token issuance và usage, hãy dùng **issuer-bound protected reference** theo thiết kế và chỉ ghi metadata được phép.
+**Do not log** passwords, password reset tokens, OTPs, MFA seeds, access/refresh tokens, raw session cookies, client secrets, private keys, API keys, or full SAML assertions. If linking token issuance and usage is required, use a **designed issuer-bound protected reference** logging only permitted metadata.
 
+## 23. Detecting suspicious behavioral chains via correlation rules
 
-## 23. Phát hiện chuỗi hành vi đáng ngờ bằng correlation rules
+Correlation rules typically combine **JML events, authorization decisions, and resource actions**. Rules need **time bounds, trusted sources, deduplication, suppression, and triage logic** to prevent false-alarm floods.
 
-Một correlation rule thường kết hợp **sự kiện JML, quyết định quyền và hành động trên tài nguyên**. Các quy tắc phải có **điều kiện thời gian, nguồn tin cậy, deduplication, suppression và triage logic** để không tạo vô số cảnh báo sai.
-
-| Rule | Tín hiệu tương quan | Ý nghĩa |
+| Rule | Correlated signals | Meaning |
 | --- | --- | --- |
-| **Leaver access after effectiveAt** | HR_LEAVER hiệu lực và API_AUTHZ_ALLOW của cùng verified subject ở required RS sau mốc đó. | Quyền tồn dư có thể đang được sử dụng. |
-| **Mover old-role usage** | ROLE_REVOKE_REQUIRED và action thuộc permission cũ vẫn ALLOW. | Stale token, ACL, policy cache hoặc target drift. |
-| **New token after disable** | IDP_DISABLED/CLIENT_DISABLED rồi TOKEN_ISSUED ngoài ngoại lệ đã duyệt. | Issuance policy không đồng bộ, trust khác hoặc event chronology sai. |
-| **Self-approval** | Requester/beneficiary và approver trùng stable subject theo rule. | Vi phạm SoD approval. |
-| **Creator approves own payment** | PAYMENT_CREATED và PAYMENT_APPROVED cùng actor/resource theo nghiệp vụ. | Transaction-level SoD violation candidate. |
-| **Service principal access after decommission** | APP_DECOMMISSIONED và token issuance/API_ALLOW của workload cũ. | Orphaned credential/trust. |
-| **Privileged grant without approval** | ROLE_GRANTED ở target không có approved snapshot hợp lệ cùng scope. | Out-of-band grant hoặc audit gap. |
-| **SCIM ack but no target change** | PATCH_ACKED rồi readback vẫn quyền cũ quá SLA. | Connector success không phản ánh actual state. |
-| **SCIM retry flood** | Một operationId có nhiều attempts/429/5xx, chưa VERIFIED. | Backlog, rate limiting hoặc mất tiến độ. |
-| **Impossible-looking session sequence** | SessionId được dùng sau logout hoặc từ nhiều client contexts. | Có thể token/session tồn dư hoặc mapping sai; cần điều tra. |
-| **Audit tampering** | Logging config changed/deletion attempts gần privileged actions. | Khả năng che dấu dấu vết; cần provenance và role context. |
-| **Unresolved account mapping** | Active targetAccountId không gắn verified subject/owner. | Orphan identity, không được gắn nhầm người khác. |
+| **Leaver access past `effectiveAt`** | Effective `HR_LEAVER` + `API_AUTHZ_ALLOW` for same verified subject at required RS afterward. | Residual access may be actively used. |
+| **Mover old-role usage** | `ROLE_REVOKE_REQUIRED` + old-permission action still `ALLOW`. | Stale token, ACL, policy cache, or target drift. |
+| **New token after disable** | `IDP_DISABLED`/`CLIENT_DISABLED` followed by `TOKEN_ISSUED` outside approved exceptions. | Unsynced issuance policy, alternate trust, or event chronology issue. |
+| **Self-approval** | Requester/beneficiary and approver match stable subject per rule. | Approval SoD violation. |
+| **Creator approves own payment** | `PAYMENT_CREATED` and `PAYMENT_APPROVED` share actor/resource per business rules. | Transaction-level SoD violation candidate. |
+| **Service principal access after decommission** | `APP_DECOMMISSIONED` + token issuance/`API_ALLOW` for old workload. | Orphaned credential/trust. |
+| **Privileged grant without approval** | Target `ROLE_GRANTED` lacking a valid in-scope approved snapshot. | Out-of-band grant or audit gap. |
+| **SCIM ack without target change** | `PATCH_ACKED` yet readback still shows old rights past SLA. | Connector success differs from actual state. |
+| **SCIM retry flood** | Single `operationId` shows many attempts/429/5xx, still un-`VERIFIED`. | Backlog, rate limiting, or stalled progress. |
+| **Anomalous session sequence** | `SessionId` used post-logout or across incompatible client contexts. | Possible residual token/session or bad mapping; investigate. |
+| **Audit tampering** | Logging config changes/deletions near privileged actions. | Potential cover-up; inspect provenance and role context. |
+| **Unresolved account mapping** | Active `targetAccountId` lacks verified subject/owner. | Orphan identity; never assign arbitrarily to someone else. |
 
-### Thứ tự phát hiện
+### Detection sequence
 
-1. **Chọn source of truth** cho trigger: HRIS effectiveAt, IGA revision, target API outcome.
-2. **Xác định stable join key**, gồm authority/tenant/time validity.
-3. **Xác định cửa sổ thời gian** và thời gian chờ ingestion/propagation phù hợp.
-4. **Kiểm loại event và phiên bản schema** trước khi join.
-5. **Phân biệt ATTEMPT, ACK, APPLIED, VERIFIED**, không gộp.
-6. **Đối chiếu exception/maintenance windows** đã được phê duyệt, không bỏ qua hard SoD.
-7. **Yêu cầu chứng cứ outcome**: ALLOW ở PEP + side effect nếu kết luận vi phạm thành công.
-8. **Phát cảnh báo có context tối thiểu**: subjectRef, target, action, eventRef, evidenceRef, owner.
-9. **Suppress duplicates** bằng business incident key, nhưng giữ mọi attempts có ý nghĩa.
-10. **Học từ false positives** và cập nhật policy/mapping, không chỉ tắt detection.
+1. **Choose source of truth** for triggers: HRIS `effectiveAt`, IGA revision, target API outcome.
+2. **Define stable join keys**, including authority/tenant/time validity.
+3. **Set time windows** and appropriate ingestion/propagation grace periods.
+4. **Verify event types and schema versions** prior to joining.
+5. **Separate `ATTEMPT`, `ACK`, `APPLIED`, `VERIFIED`**, never merging them.
+6. **Check approved exceptions/maintenance windows**, without waiving hard SoD.
+7. **Require outcome evidence**: PEP `ALLOW` + side effects before asserting successful breach.
+8. **Emit alerts with minimal context**: `subjectRef`, target, action, `eventRef`, `evidenceRef`, owner.
+9. **Suppress duplicates** via stable business incident keys while retaining all meaningful attempts.
+10. **Learn from false positives** by updating policies/mappings instead of simply disabling detections.
 
-### Không suy đoán gian lận từ một deny event
+### Never infer fraud from a single deny event
 
-Một AUTHZ_DENY cho user Leaver có thể cho thấy kiểm soát đang hoạt động, không phải user đã truy cập thành công. Một event AUTHZ_ALLOW cho resource ngoài scope phải được điều tra theo **nguồn actor/resource đáng tin**. Sự kiện “insufficient scope” có thể là client lỗi chứ chưa phải tấn công.
+An `AUTHZ_DENY` for a Leaver may prove controls are working, not a breach. An `AUTHZ_ALLOW` for an out-of-scope resource must be investigated via **trusted actor/resource sources**. "Insufficient scope" events may reflect client bugs rather than attacks.
 
-## 24. SQL: nối sự kiện JML với API decisions
+## 24. SQL: joining JML events with API decisions
 
-Để minh họa thuật toán, giả định có hai bảng **normalized_identity_event** và **api_authorization_event**, mỗi bảng đã được:
-- Schema-normalized và identity mapping xác minh.
-- Tách theo tenant/authority; subject references không bị dùng nhầm giữa issuers.
-- Giữ occurredAt, observedAt, effectiveAt, event IDs và policy version.
-- Phân loại decision/authn result theo semantics của nguồn.
+To illustrate the algorithm, assume two tables—`normalized_identity_event` and `api_authorization_event`—each already:
+- Schema-normalized with verified identity mappings.
+- Isolated by tenant/authority; subject references are never mixed across issuers.
+- Carrying `occurredAt`, `observedAt`, `effectiveAt`, event IDs, and policy versions.
+- Categorizing decision/authn results per source semantics.
 
-### Schema logic tối thiểu
+### Minimal logical schema
 
 ~~~sql
--- Pseudocode SQL theo cú pháp gần PostgreSQL.
--- Tên bảng/kiểu dữ liệu là minh họa, không phải schema chuẩn của SIEM.
+-- PostgreSQL-style SQL pseudocode.
+-- Table/type names are illustrative, not a standard SIEM schema.
 
 -- normalized_identity_event:
 -- event_id, event_type, event_revision,
@@ -870,7 +867,7 @@ Một AUTHZ_DENY cho user Leaver có thể cho thấy kiểm soát đang hoạt 
 -- decision, occurred_at, observed_at, correlation_id
 ~~~
 
-### Tìm API ALLOW sau Leaver effectiveAt
+### Finding API `ALLOW` after Leaver `effectiveAt`
 
 ~~~sql
 WITH latest_leaver AS (
@@ -901,25 +898,25 @@ JOIN api_authorization_event a
 WHERE a.decision = 'ALLOW';
 ~~~
 
-### Những điều truy vấn này *chưa* chứng minh
+### What this query does *not* prove yet
 
-- Dùng **MAX(effective_at)** không xử lý đầy đủ rehire hoặc employment relationship mới. Với production, dùng **temporal valid intervals/current lifecycle revision** và đối chiếu đúng employment/account epoch.
-- Một user có thể có approved exception/legal hold hay một principal được mapping lại; cần kiểm **policy context**, không tự coi mọi dòng là breach đã xác nhận.
-- API log **ALLOW** thường là quyết định authorization, không chứng minh business transaction đã commit; khi cần cần join **TRANSACTION_COMMITTED**.
-- Nếu log API thiếu, truy vấn trả rỗng **không chứng minh Leaver đã bị chặn**.
-- Nếu clock lệch, biên effectiveAt cần được xét theo uncertainty và sequence evidence.
-- Nhiều target/local accounts có thể không cùng canonical subject khi link chưa VERIFIED; phải hiển thị coverage gap thay vì bỏ qua chúng.
+- Using `MAX(effective_at)` does not fully handle rehires or new employment relationships. Production needs **temporal valid intervals/current lifecycle revisions** matching exact employment/account epochs.
+- A user might hold an approved exception/legal hold or a remapped principal; inspect **policy context** rather than treating every row as a confirmed breach.
+- API `ALLOW` logs usually indicate authorization decisions, not business transaction commits; join `TRANSACTION_COMMITTED` when needed.
+- If API logs are missing, an empty result **does not prove the Leaver was blocked**.
+- If clocks skew, evaluate the `effectiveAt` boundary using uncertainty and sequence evidence.
+- Target/local accounts lacking `VERIFIED` links miss joining to canonical subjects; surface coverage gaps instead of ignoring them.
 
-### Tránh Cartesian join và sự kiện trùng
+### Avoiding Cartesian joins and duplicate events
 
-Event streams có thể có retries và duplicate delivery. Không join **chỉ theo subject** mà không có **target/tenant/time/policy filter**. Khi cần chọn một event, ưu tiên **stable eventId + source/version + business operation**, không tự DISTINCT toàn bộ bản ghi làm mất những attempts quan trọng.
+Event streams carry retries and duplicate deliveries. Never join **solely by subject** without **target/tenant/time/policy filters**. When selecting single events, prefer **stable `eventId` + source/version + business operation** rather than blindly applying `DISTINCT` over records and losing key attempts.
 
-## 25. SQL: so sánh yêu cầu thu hồi, target readback và verification
+## 25. SQL: comparing revocation requests, target readbacks, and verification
 
-Giả sử có bảng **revocation_operation** và **revocation_target_evidence** lưu từng hành động thu hồi theo target:
+Assume `revocation_operation` and `revocation_target_evidence` tables storing per-target revocation actions:
 
 ~~~sql
--- Pseudocode PostgreSQL.
+-- PostgreSQL pseudocode.
 -- revocation_operation:
 -- operation_id, correlation_id, canonical_subject_id,
 -- target_id, entitlement_id, effective_at, sla_deadline
@@ -960,28 +957,28 @@ GROUP BY
     o.effective_at;
 ~~~
 
-### Diễn giải
+### Interpretation
 
-- **last_connector_ack** là lúc connector nhận ack; không chứng minh PEP đã từ chối.
-- **target_removed_at** là mốc target configuration được đọc lại; có thể chưa chặn token/session cũ.
-- **first_verified_deny_at** là bằng chứng lần đầu probe DENY trên đường đã kiểm. Để chứng minh **đúng sau toàn bộ required targets**, cần có inventory paths và coverage, không chỉ một evidence record.
-- Dùng **MIN** trong ví dụ giúp tìm lần đầu, nhưng production có thể cần kiểm **sustained DENY**, target node coverage, mọi entitlements liên quan và thời gian sau rollback/regrant.
-- Dòng có NULL first_verified_deny_at không phải success; cần trạng thái **UNVERIFIED**.
-- Để tính SLA, phải so effectiveAt với **verification hợp lệ** theo chuẩn thời gian/clock quality, không với connector ACK.
+- **`last_connector_ack`** is when the connector received an ack; it does not prove PEP denial.
+- **`target_removed_at`** is when target configuration was read back; old tokens/sessions may still work.
+- **`first_verified_deny_at`** is evidence of the first probe `DENY` on the tested path. Proving **across all required targets** requires path inventories and coverage, not one evidence row.
+- `MIN` finds the initial point, yet production may require **sustained `DENY`**, target node coverage, all relevant entitlements, and checks after rollbacks/re-grants.
+- Rows with `NULL` `first_verified_deny_at` are not successes; they require `UNVERIFIED` status.
+- SLA calculations must compare `effectiveAt` against **valid verification** under clock quality standards, not against connector ACK.
 
-### Phân biệt loại verification
+### Distinguishing verification types
 
-Một HTTP 401 có thể là token expired; nếu policy cần chứng minh **revocation-before-expiry**, phải test token còn hạn và điều kiện khác hợp lệ. Một HTTP 503 không tính policy DENY. Một thử nghiệm chặn tại gateway không tự bao phủ đường API background bypass gateway.
+An HTTP 401 may indicate an expired token; when policy requires proving **revocation-before-expiry**, test with an unexpired token whose other conditions remain valid. HTTP 503 is not policy `DENY`. Blocking at a gateway does not cover background API paths bypassing the gateway.
 
-## 26. Java: structured logging, MDC và truyền correlation context
+## 26. Java: structured logging, MDC, and propagating correlation context
 
-Trong ứng dụng Java, có thể dùng **SLF4J/structured JSON logging**, MDC và OpenTelemetry để gắn các IDs cho từng request. **Không tin header correlation do client gửi như danh tính**; gateway hoặc middleware phải kiểm ngữ cảnh và phát/tách context phù hợp.
+In Java apps, **SLF4J/structured JSON logging**, MDC, and OpenTelemetry can attach IDs to each request. **Never trust client-sent correlation headers as identities**; gateways or middleware must validate contexts and emit/split context appropriately.
 
-### Middleware/pseudocode cho HTTP request
+### Middleware/pseudocode for HTTP requests
 
 ~~~java
-// Pseudocode minh họa; framework/filter classes phụ thuộc hệ thống.
-// Trace context cần được xử lý bởi instrumentation/tracer chính thức.
+// Illustrative pseudocode; framework/filter classes depend on system.
+// Trace context should be handled by official instrumentation/tracers.
 void handleRequest(HttpRequest request, HttpResponse response) {
     String correlationId = trustedCorrelationResolver.resolveOrCreate(request);
     String requestId = trustedRequestIdGenerator.newId();
@@ -990,7 +987,7 @@ void handleRequest(HttpRequest request, HttpResponse response) {
         MDC.put("correlationId", correlationId);
         MDC.put("requestId", requestId);
 
-        // Verified principal do middleware xác thực token/session tạo.
+        // Verified principal created by token/session authentication middleware.
         VerifiedPrincipal principal = securityContext.verifiedPrincipalOrNull();
 
         if (principal != null) {
@@ -1007,7 +1004,7 @@ void handleRequest(HttpRequest request, HttpResponse response) {
             response.statusCode()
         );
     } finally {
-        // Thread pools có thể tái sử dụng thread: tránh leakage giữa requests.
+        // Thread pools reuse threads: prevent leakage across requests.
         MDC.remove("principalRef");
         MDC.remove("principalType");
         MDC.remove("requestId");
@@ -1016,24 +1013,24 @@ void handleRequest(HttpRequest request, HttpResponse response) {
 }
 ~~~
 
-### Những điểm phải thực hiện trong hệ thống thật
+### Production requirements
 
-1. **Không tự tạo trusted principal từ X-User-Id/X-Role header**; chỉ dùng security context đã xác minh.
-2. **MDC là thread-local context phổ biến**, không tự truyền an toàn qua reactive streams, completable futures, virtual threads hoặc queue; dùng context propagation phù hợp framework.
-3. **Luôn cleanup** khi request kết thúc hoặc có exception, tránh user A bị gắn log của user B trên thread pool.
-4. **CorrelationId từ client** có thể bị giả mạo hoặc đụng; đặt giới hạn độ dài/ký tự, namespace/trust và không dùng làm permission proof.
-5. **Structured logs** cần loại secrets/PII, escape/encode input để chống log injection.
-6. **Audit events** quan trọng phải được ghi qua cơ chế đáng tin, có delivery retry/idempotency và bảo vệ integrity; không phụ thuộc hoàn toàn vào logger debug.
-7. **Metrics labels** không nên dùng full principalId/correlationId làm label do cardinality/privacy; dùng protected audit refs ở storage chuyên dụng.
-8. **Đừng cho log pipeline failure bypass authorization** của các action quan trọng; xử lý theo risk, có buffering/fail behavior rõ.
+1. **Never construct trusted principals from `X-User-Id`/`X-Role` headers**; rely solely on verified security contexts.
+2. **MDC is typically thread-local**, failing to propagate automatically across reactive streams, `CompletableFuture`s, virtual threads, or queues; use framework-appropriate context propagation.
+3. **Always clean up** on request end or exception so user A's logs never leak onto user B's thread-pool reuse.
+4. **Client-supplied `correlationId`s** can be spoofed or collide; bound length/characters, namespace/trust them, and never use as permission proofs.
+5. **Structured logs** must scrub secrets/PII and escape/encode inputs against log injection.
+6. **Critical audit events** must emit via reliable delivery with retry/idempotency and integrity controls, never depending solely on debug loggers.
+7. **Metrics labels** should avoid raw `principalId`/`correlationId` due to cardinality/privacy; store protected audit refs in dedicated audit stores.
+8. **Never let log pipeline failures bypass authorization** on critical actions; handle per risk with clear buffering/failure policies.
 
-### Trace context không thay audit context
+### Trace context does not replace audit context
 
-OpenTelemetry span context và MDC có thể hỗ trợ diagnostic correlation; nhưng **request state** của Java app khác **business workflow state** trong IGA. Khi gửi queue message, bảo toàn **correlationId/causationId/operationId** ở envelope nghiệp vụ, không trông chờ MDC tự tồn tại trên worker khác.
+OpenTelemetry span contexts and MDC help diagnostic correlation; however, a Java app's **request state** differs from IGA's **business workflow state**. When enqueueing messages, preserve **`correlationId`/`causationId`/`operationId`** in the business envelope instead of expecting MDC to survive onto remote workers.
 
-## 27. Java: propagation qua message queue, idempotency và event envelope
+## 27. Java: propagation across message queues, idempotency, and event envelopes
 
-Một listener xử lý SCIM revoke cần ghi **operation ID ổn định** và **attempt ID riêng cho lần xử lý**:
+A listener processing SCIM revokes must record a **stable operation ID** and **distinct attempt ID per execution**:
 
 ~~~java
 record RevokeMessage(
@@ -1078,7 +1075,7 @@ void processRevokeMessage(RevokeMessage msg) {
         audit.emit("SCIM_REVOKE_ACKED",
             msg.operationId(), attemptId, ack.statusCategory());
 
-        // Target readback và verification là bước riêng.
+        // Target readback and verification are a separate step.
         reconciliation.enqueueVerification(
             msg.operationId(), msg.targetAccountRef(),
             msg.entitlementRef());
@@ -1086,19 +1083,18 @@ void processRevokeMessage(RevokeMessage msg) {
 }
 ~~~
 
-### Giới hạn của pseudocode
+### Limitations of the pseudocode
 
-- **Không được ghi idempotency COMPLETE trước khi thật sự đạt trạng thái được định nghĩa**, kể cả trường hợp target đã apply nhưng connector trả timeout.
-- Cần transaction/outbox hoặc cơ chế đáng tin để **không mất event** giữa việc apply target và ghi audit/verification.
-- Cần chứng minh **event ordering** bằng revision/source-of-truth và bảo vệ khỏi regrant event đến trễ.
-- **Không dựa vào exact string status** mà không có target semantics; 204 không tương đương PEP DENY.
-- Nếu message metadata không tin cậy, correlationId và causationId chỉ dùng chẩn đoán chứ **không được tự nâng quyền**.
-- Với async executor/queue, MDC/OpenTelemetry context cần được thiết lập/cleanup **riêng cho mỗi attempt**.
+- **Never record idempotency `COMPLETE` before reaching the defined verified state**, including when a target applies the call yet the connector times out.
+- Require transactions/outboxes or equivalent reliability to **avoid losing events** between applying at targets and recording audits/verification.
+- Enforce **event ordering** via revisions/sources of truth and guard against late re-grant events.
+- **Do not rely on exact status strings** lacking target semantics; 204 is not equivalent to PEP `DENY`.
+- If message metadata is untrusted, `correlationId` and `causationId` are diagnostic only and **must never elevate privileges**.
+- With async executors/queues, establish and clean up MDC/OpenTelemetry context **per attempt**.
 
+## 28. SIEM correlation logic: from rules to evidenced incidents
 
-## 28. SIEM correlation logic: từ rule đến incident có bằng chứng
-
-Nền tảng SIEM có cú pháp khác nhau (KQL, SPL, SQL, EQL, OTel query và ngôn ngữ của nhà cung cấp). Thay vì đưa một truy vấn vendor-specific dễ dùng sai, có thể diễn tả **algorithm** bằng các bước:
+SIEM platforms use varied query languages (KQL, SPL, SQL, EQL, OTel queries, vendor DSLs). Rather than giving an easily misused vendor-specific query, the **algorithm** can be expressed step by step:
 
 ~~~text
 INPUT:
@@ -1136,71 +1132,71 @@ FOR EACH latest valid LEAVER event with effectiveAt:
     DO NOT set overall VERIFIED until all required targets pass
 ~~~
 
-### Những điểm cần phân biệt
+### Points to distinguish
 
-- **Event-time processing** có thể cần chờ late arrivals (watermark) để giảm false positives. Nhưng không nên trì hoãn **critical containment** chỉ để đợi đủ mọi log.
-- **Correlations theo thời gian** phải giới hạn window, tránh gắn một API request cách event hai năm vào cùng incident khi user đã rehire.
-- **Causal evidence** qua operationId/approval/resource history đáng tin hơn việc chỉ có subject và timestamp gần nhau.
-- **Partial logging** cần hiển thị như coverage gap, không coi missing events là hành vi không xảy ra.
-- **Approved exceptions** phải có policy, owner, scope, TTL; không tự miễn SoD non-waivable.
-- **Alert aggregation** dùng incident key ổn định, nhưng vẫn giữ từng denied/allowed attempts, target node và state transitions.
+- **Event-time processing** may wait for late arrivals (watermarks) to curb false positives. Never delay **critical containment** merely waiting for every log to land.
+- **Time-based correlations** must bound windows so an API call two years later after a rehire is never attached to an old incident.
+- **Causal evidence** via `operationId`/approval/resource history beats mere matching subject and nearby timestamps.
+- **Partial logging** must appear as a coverage gap; never treat missing events as zero occurrences.
+- **Approved exceptions** require policy, owner, scope, and TTL; never auto-waive non-waivable SoD.
+- **Alert aggregation** uses stable incident keys while retaining individual denied/allowed attempts, target nodes, and state transitions.
 
-### Chuẩn hóa reason code
+### Normalizing reason codes
 
-Cần phân biệt ít nhất:
-- **INVALID_TOKEN/UNAUTHENTICATED**.
-- **INSUFFICIENT_SCOPE/ROLE**.
-- **SUBJECT_DISABLED/LEAVER**.
-- **TENANT_MISMATCH/RESOURCE_DENIED**.
-- **SOD_CONFLICT**.
-- **PEP_UNAVAILABLE/INDETERMINATE**.
-- **SYSTEM_ERROR/TIMEOUT**.
-- **POLICY_ALLOW và BUSINESS_COMMITTED** là hai loại kết quả khác nhau.
+Distinguish at least:
+- **`INVALID_TOKEN`/`UNAUTHENTICATED`**.
+- **`INSUFFICIENT_SCOPE`/`ROLE`**.
+- **`SUBJECT_DISABLED`/`LEAVER`**.
+- **`TENANT_MISMATCH`/`RESOURCE_DENIED`**.
+- **`SOD_CONFLICT`**.
+- **`PEP_UNAVAILABLE`/`INDETERMINATE`**.
+- **`SYSTEM_ERROR`/`TIMEOUT`**.
+- **`POLICY_ALLOW` and `BUSINESS_COMMITTED`** are two distinct outcomes.
 
-Một HTTP **503** hoặc lỗi network không được đánh đồng với **policy DENY**. Một request được ALLOW nhưng transaction rollback cũng không đồng nghĩa hành động nghiệp vụ đã thành công.
+An HTTP **503** or network fault must never be equated with **policy `DENY`**. An `ALLOW`ed request whose transaction rolls back likewise does not mean the business action succeeded.
 
-## 29. Tình huống thực hành: Mover còn quyền từ token cũ
+## 29. Practice scenario: Mover retains access from an old token
 
-### Bối cảnh
+### Context
 
-Nhân viên **Mai** chuyển từ Payment Operations sang Payment Control. Policy yêu cầu role Creator cũ bị thu hồi trước khi Approver mới được activate trong tenant VN. Source HRIS xác định hiệu lực Mover **09:00**.
+Employee **Mai** moves from Payment Operations to Payment Control. Policy mandates the old Creator role be revoked before the new Approver role activates in the VN tenant. Authoritative HRIS sets Mover effective at **09:00**.
 
-### Chuỗi sự kiện được quan sát
+### Observed event chain
 
-| Giờ | Hệ thống | Event | Bằng chứng/câu hỏi |
+| Time | System | Event | Evidence/question |
 | --- | --- | --- | --- |
-| 08:55 | OAuth AS | TOKEN_ISSUED cho Mai với Creator scope, exp 09:25. | TokenRef, issuer, audience Finance API. |
-| 09:00 | HRIS | HR_MOVER_EFFECTIVE rev 32. | Stable subject và effectiveAt. |
-| 09:00:10 | IGA | ROLE_REVOKE_REQUESTED. | CausationId=HR event, operationId=op-creator-32. |
-| 09:01 | IdP | GROUP_REMOVED. | Canonical subject mapping và group version. |
-| 09:02 | SCIM | PATCH_ACK 204. | Chỉ là acknowledgment. |
-| 09:03 | ERP | ROLE_READBACK_REMOVED. | Direct role/ACL khác còn không? |
-| 09:04 | Finance API | API_AUTHZ_ALLOW payment.create bằng token cũ. | Residual access, cần no-side-effect/transaction evidence. |
-| 09:05 | IGA | ACTIVATE_APPROVER_BLOCKED vì SoD. | Chặn overlap theo policy. |
-| 09:07 | PEP | Current-state policy cập nhật; payment.create DENY. | Verification event + API healthy. |
-| 09:08 | IGA | APPROVER_ACTIVATED theo approved scope. | Revalidation quyền hiện hành. |
-| 09:09 | Finance API | Mai tự duyệt payment do Mai tạo trước Mover: DENY. | Transaction SoD kiểm resource history. |
+| 08:55 | OAuth AS | `TOKEN_ISSUED` for Mai with Creator scope, `exp` 09:25. | `TokenRef`, issuer, Finance API audience. |
+| 09:00 | HRIS | `HR_MOVER_EFFECTIVE` rev 32. | Stable subject and `effectiveAt`. |
+| 09:00:10 | IGA | `ROLE_REVOKE_REQUESTED`. | `CausationId`=HR event, `operationId=op-creator-32`. |
+| 09:01 | IdP | `GROUP_REMOVED`. | Canonical subject mapping and group version. |
+| 09:02 | SCIM | `PATCH_ACK` 204. | Acknowledgment only. |
+| 09:03 | ERP | `ROLE_READBACK_REMOVED`. | Do other direct roles/ACLs remain? |
+| 09:04 | Finance API | `API_AUTHZ_ALLOW` `payment.create` with old token. | Residual access; check no-side-effect/transaction evidence. |
+| 09:05 | IGA | `ACTIVATE_APPROVER_BLOCKED` due to SoD. | Blocked overlap per policy. |
+| 09:07 | PEP | Current-state policy updated; `payment.create` `DENY`. | Verification event + healthy API. |
+| 09:08 | IGA | `APPROVER_ACTIVATED` per approved scope. | Current-rights revalidation. |
+| 09:09 | Finance API | Mai tries approving payment Mai created pre-Mover: `DENY`. | Transaction SoD inspects resource history. |
 
-### Cách correlation giải thích sự việc
+### How correlation explains the incident
 
-1. **HR event** và các operations dùng cùng subject/business correlation, nhưng mỗi HTTP request có requestId/trace khác nhau.
-2. **ACK lúc 09:02** không làm mất quyền ngay vì token/session và PEP policy có vòng đời riêng.
-3. **ALLOW lúc 09:04** là bằng chứng quyền Creator còn sử dụng được sau effectiveAt, không phải lỗi “đăng nhập”.
-4. **DENY lúc 09:07** giúp xác minh cửa sổ quyền tồn dư đã được đóng trên đường API được test.
-5. **SoD transaction** lúc 09:09 vẫn cần dùng createdBy của payment, dù Mai đã đổi role.
-6. **Incident/SLA** phải ghi cả thời điểm phát hiện, remediate và verifiedAt; không lấy 09:02 làm thời điểm revoke hiệu lực.
+1. **HR event** and operations share subject/business correlation, whereas each HTTP request has its own `requestId`/trace.
+2. **ACK at 09:02** did not immediately strip access because tokens/sessions and PEP policies have separate lifecycles.
+3. **`ALLOW` at 09:04** proves Creator access remained usable past `effectiveAt`, not a "login" bug.
+4. **`DENY` at 09:07** confirms the residual window closed on the tested API path.
+5. **Transaction SoD** at 09:09 still relies on payment `createdBy` even though Mai changed roles.
+6. **Incident/SLA** must log detection, remediation, and `verifiedAt`; never claim 09:02 as effective revocation time.
 
 ### Outcome
 
-Với scope thử chỉ Finance API, revocation latency theo bằng chứng từ 09:00 đến 09:07 là **7 phút**; kết luận **toàn bộ hệ thống** chỉ hợp lệ khi các required target khác đã có verification phù hợp. Nếu policy cho phép tối đa 5 phút, đây là **SLA breach** mặc dù hiện trạng đã được khắc phục.
+Within the Finance API test scope, evidenced revocation latency from 09:00 to 09:07 is **7 minutes**; **system-wide** completion holds only once all other required targets carry matching verification. If policy limits latency to 5 minutes, this is an **SLA breach** even though the state was remediated.
 
-## 30. Tình huống thực hành: Leaver với SaaS PAT và account không còn mapping
+## 30. Practice scenario: Leaver with SaaS PAT and unmapped account
 
-### Bối cảnh
+### Context
 
-Nhân viên **An** rời công ty lúc **17:00**. IGA đã disable tài khoản IdP, kết thúc refresh grants, gửi SCIM sang CRM và Finance SaaS. Một legacy integration còn sử dụng **personal access token (PAT)**.
+Employee **An** leaves at **17:00**. IGA disables the IdP account, revokes refresh grants, and sends SCIM updates to CRM and Finance SaaS. A legacy integration still uses a **personal access token (PAT)**.
 
-### Điều tra ban đầu
+### Initial investigation
 
 ~~~text
 17:00  HR_LEAVER_EFFECTIVE(subject=person-330)
@@ -1212,29 +1208,29 @@ Nhân viên **An** rời công ty lúc **17:00**. IGA đã disable tài khoản 
        targetAccount=legacy-saas-user-77)
 ~~~
 
-Nếu chưa có **verified temporal link** giữa legacy-saas-user-77 và person-330, engine không nên tự khẳng định hành vi của An chỉ vì email/display name trùng. Nó cần mở **UNVERIFIED_IDENTITY_MAPPING** và điều tra provisioning/account records. Nếu link được xác minh và API event thực sự ALLOW, đây là **residual access**.
+Without a **verified temporal link** between `legacy-saas-user-77` and `person-330`, the engine must not blame An based on matching email/display name. It opens `UNVERIFIED_IDENTITY_MAPPING` and investigates provisioning/account records. Once linked and API `ALLOW` confirmed, this becomes **residual access**.
 
-### Diễn biến sau khi xác minh
+### Follow-up after verification
 
-- So sánh **issuer + stable subject**, target account IDs, lịch sử account linking theo thời gian.
-- Kiểm PAT local có bị revoke cùng SCIM disable không; nếu không, xử lý PAT ở target.
-- Xem action reports.export có thực sự xuất dữ liệu hay chỉ nhận authorization ALLOW.
-- Kiểm phiên/app-local ACL/token sessions đã phát còn hoạt động.
-- Gỡ quyền former owner trên vault/CI/CD nếu An từng kiểm soát service credentials.
-- Dùng safe negative probe sau revoke và positive control cho endpoint hoạt động.
-- Giữ audit đầy đủ quyền của An và bảo vệ privacy, không trích PAT thô.
+- Compare **issuer + stable subject**, target account IDs, and historical account linking.
+- Check whether local PATs revoke alongside SCIM disablement; if not, revoke the PAT at target.
+- Inspect whether `reports.export` exported actual data or only got `ALLOW`.
+- Inspect active app-local ACLs and issued token sessions.
+- Remove former owner's access on vaults/CI-CD if An controlled service credentials.
+- Run a safe negative probe post-revocation plus a positive control on the live endpoint.
+- Retain An's full permission audit while protecting privacy, never quoting the raw PAT.
 
-### Kết quả đáng tin
+### Trustworthy outcome
 
-Chỉ khi xác minh mapping, target readback và **API DENY**, mới có evidence đóng đường PAT. Nếu event access lúc 17:10 đến SIEM lúc 17:30, phải dùng **occurredAt** để tính cửa sổ quyền tồn dư, không dùng thời điểm ingest.
+Only upon verifying mapping, target readback, and **API `DENY`** is evidence complete for the PAT path. If the 17:10 access event hits SIEM at 17:30, use **`occurredAt`**—not ingestion time—to measure the residual access window.
 
-## 31. Tình huống thực hành: service account thay mặt người dùng và SoD
+## 31. Practice scenario: service account acting on behalf of a user and SoD
 
-### Bối cảnh
+### Context
 
-Một service principal **finance-approval-bot** gọi Payment API để thực hiện workflow đã được người kiểm soát phê duyệt. Bot có **technical identity**, còn yêu cầu xuất phát từ một human approver.
+Service principal **`finance-approval-bot`** calls the Payment API to execute workflows approved by controllers. The bot holds a **technical identity**, while the request came from a human approver.
 
-### Rủi ro log chỉ có client ID
+### Risk of logs with client ID only
 
 ~~~text
 API_AUTHZ_ALLOW
@@ -1243,9 +1239,9 @@ API_AUTHZ_ALLOW
   resource = payment-700
 ~~~
 
-Log này không đủ để xác định **ai yêu cầu phê duyệt**. Nếu người tạo payment cũng là người gửi yêu cầu cho bot, một hệ thống chỉ so technical actor với createdBy có thể bỏ lọt self-approval.
+This log cannot tell **who requested approval**. If the payment creator also triggered the bot, comparing only `technicalActor` against `createdBy` misses self-approval.
 
-### Mô hình event tốt hơn
+### Better event model
 
 ~~~json
 {
@@ -1270,19 +1266,19 @@ Log này không đủ để xác định **ai yêu cầu phê duyệt**. Nếu n
 }
 ~~~
 
-### Những điều bắt buộc
+### Mandatory rules
 
-- Human initiator phải đến từ **delegation context được xác minh**, không phải header tự khai.
-- Nếu bot tự chạy theo lịch, **không được bịa human initiator**; dùng business trigger/approval reference thực tế.
-- Nếu bot được cấp app-only quyền rộng, authorization layer vẫn cần kiểm **approval chain và resource history** khi nghiệp vụ yêu cầu maker–checker.
-- Hai service accounts không mặc nhiên là hai người kiểm soát độc lập; cần xét **người có quyền sửa pipeline, lấy secret hoặc assume cả hai**.
-- Log correlation giúp điều tra, nhưng **PEP phải chặn** trường hợp xung đột trước khi payment được duyệt.
+- Human initiators must come from **verified delegation contexts**, never self-asserted headers.
+- If the bot runs on a schedule, **never invent a human initiator**; log the real business trigger/approval reference.
+- If the bot holds broad app-only rights, authorization must still check **approval chains and resource history** when maker–checker applies.
+- Two service accounts are not automatically two independent controls; check **who can edit pipelines, read secrets, or assume both**.
+- Log correlation aids investigation, yet **the PEP must block** conflicts before payment approval commits.
 
-## 32. Tình huống thực hành: mất log, replay và event đến trễ
+## 32. Practice scenario: dropped logs, replays, and delayed events
 
-### Bối cảnh
+### Context
 
-IGA gửi revoke event revision 56, connector gặp lỗi và retry ba lần. Trong lúc đó, nguồn HRIS gửi Leaver revision 57. Một queue replica sau sự cố phát lại Mover revision 56.
+IGA emits Mover revoke revision 56; the connector errors and retries three times. Meanwhile, HRIS sends Leaver revision 57. After an outage, a queue replica replays Mover revision 56.
 
 ~~~text
 12:00  HRIS MOVER revision=56
@@ -1295,135 +1291,134 @@ IGA gửi revoke event revision 56, connector gặp lỗi và retry ba lần. Tr
 12:06  Reconciliation verifies required targets
 ~~~
 
-### Những câu hỏi cần giải
+### Questions to resolve
 
-1. Có thể truy ngược mọi attempts về **một operationId** không?
-2. Có giữ **attemptId** riêng để hiểu timeout/429 không?
-3. Có xác minh thứ tự theo **source revision** thay vì chỉ timestamp không?
-4. Có event **IGNORED_STALE_EVENT** thể hiện không tái cấp quyền không?
-5. Có DLQ/backlog metrics và alerts khi thiếu log/ACK không?
-6. Nếu revoked action vẫn ALLOW ở một target sau 12:03, có evidence riêng không?
-7. Có đủ positive controls để phân biệt target outage với DENY thực?
-8. Việc replay làm đổi state hay chỉ tạo duplicate log? Idempotency và reconciliation có đúng không?
+1. Can every attempt trace back to **one `operationId`**?
+2. Are distinct **`attemptId`s** preserved to explain timeout/429?
+3. Is ordering verified by **source revision** rather than timestamps alone?
+4. Does an **`IGNORED_STALE_EVENT`** log prove no re-grant occurred?
+5. Are DLQ/backlog metrics and alerts firing when logs/ACKs drop?
+6. If a revoked action still returns `ALLOW` on a target after 12:03, is separate evidence logged?
+7. Do positive controls distinguish target outages from real `DENY`s?
+8. Did replay mutate state or only emit duplicate telemetry? Are idempotency and reconciliation sound?
 
-Nếu chỉ thấy nhiều dòng PATCH_SENT, hệ thống có thể đếm nhầm là ba lần thu hồi khác nhau. Nếu chỉ giữ latest event và xóa retry history, người vận hành sẽ không giải thích được sự chậm trễ và lý do target từng ở trạng thái partial.
+Seeing only multiple `PATCH_SENT` lines risks miscounting three separate revocations. Keeping only the latest event and wiping retry history leaves operators unable to explain latency or why the target was partial.
 
+## 33. IAM log correlation test matrix
 
-## 33. Ma trận kiểm thử log correlation trong IAM
+Tests must use **synthetic events, test principals, trusted test timestamps, approved resource probes**, and an **independent test oracle** derived from policies/schemas. Never use real production tokens, sessions, or accounts in fixtures without authorization.
 
-Các test cần sử dụng **synthetic events, test principals, trusted test timestamps, approved resource probes** và một **test oracle độc lập** từ policy/schema. Không sử dụng token, session hoặc account production thật làm fixture khi chưa được phép.
-
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Case | Expected outcome |
 | --- | --- | --- |
-| LC01 | HTTP request có correlationId hợp lệ do gateway tạo. | Các logs cùng request mang cùng correlation context. |
-| LC02 | Request từ Internet tự gửi traceparent giống một trace quản trị. | Không được suy ra actor/quyền của trace quản trị. |
-| LC03 | Correlation header chứa newline/log injection. | Bị giới hạn, sanitize hoặc regenerate; không phá structured log. |
-| LC04 | Header correlationId cực dài. | Bị từ chối/chuẩn hóa theo policy, không làm tăng log size vô hạn. |
-| LC05 | Hai request độc lập cùng subject trong một phút. | Không gộp thành một business operation nếu thiếu link. |
-| LC06 | Một lifecycle workflow fan-out ba target khác nhau. | Cả ba operations nối đúng parent event. |
-| LC07 | Một revoke operation retry ba lần. | Một logical operation, ba attempt IDs. |
-| LC08 | Duplicate delivery của cùng eventId. | Dedup message, giữ audit attempts và không apply grant hai lần. |
-| LC09 | SCIM connector timeout nhưng target đã apply revoke. | Reconciliation đọc lại, không tạo kết luận sai từ timeout. |
-| LC10 | SCIM PATCH 204 nhưng target role vẫn còn. | Không VERIFIED; phát hiện mismatch. |
-| LC11 | IdP group đã gỡ nhưng app-local ACL còn ALLOW. | Residual access finding và target remediation. |
-| LC12 | HRIS Joiner được pre-provision trước effectiveAt. | Không báo vi phạm nếu policy cho phép provisioning sớm; kiểm actual access trước start. |
-| LC13 | Joiner account đã active trước business effectiveAt trái policy. | Phát hiện early access theo evidence. |
-| LC14 | Mover có token cũ được API ALLOW sau revoke. | Liên kết tokenRef/subject với JML và báo stale authorization window. |
-| LC15 | Mover nhận role mới khi role cũ chưa revoke, SSD cấm overlap. | Phát hiện conflict bằng effective rights. |
-| LC16 | Mover tự duyệt payment từng tạo trước khi đổi role. | SoD correlation dựa trên resource actor history. |
-| LC17 | Leaver có API_AUTHZ_ALLOW sau effectiveAt. | Residual access candidate, đủ target/source context. |
-| LC18 | Leaver chỉ có AUTHZ_DENY sau effectiveAt. | Không kết luận breach thành công chỉ từ deny. |
-| LC19 | API trả 503 khi verification. | UNVERIFIED; không tính verified DENY. |
-| LC20 | API trả 403 nhưng async worker đã tạo file export. | Phát hiện unauthorized side effect qua transaction/audit logs. |
-| LC21 | SSO logout thành công nhưng JWT/API vẫn ALLOW. | Phân biệt session logout với token lifecycle. |
-| LC22 | OAuth refresh token revoked nhưng access JWT còn hạn. | Không báo all-token revoked nếu RS còn ALLOW. |
-| LC23 | SaaS PAT còn hoạt động sau SCIM disable. | Phát hiện credential ngoài OAuth/SCIM. |
-| LC24 | IdP user cùng email khác immutable subject sau rehire. | Không ghép hai principal sai thời kỳ. |
-| LC25 | User đổi email alias. | Stable subject mapping vẫn liên kết đúng events. |
-| LC26 | Hai người dùng chung NAT IP. | Không gộp identity theo IP. |
-| LC27 | OIDC pairwise sub khác giữa hai clients. | Chỉ nối khi có verified authoritative mapping. |
-| LC28 | SAML transient NameID đổi theo phiên. | Không coi transient ID là stable identity. |
-| LC29 | SCIM target account ID trùng số ở hai tenants. | Join có target namespace/tenant, không cross-tenant. |
-| LC30 | Service principal app-only gọi API không có human initiator. | Actor là workload, không tự bịa owner làm initiator. |
-| LC31 | Service hoạt động OBO có verified user context. | Ghi cả technical actor và human initiator đúng authority. |
-| LC32 | Client tự gửi X-User-Id khác actor đã xác thực. | Không dùng header chưa xác minh để gán event. |
-| LC33 | Hai service accounts khác tên nhưng cùng operator kiểm soát. | SoD review xét controller/trust graph thực tế. |
-| LC34 | OAuth tokenRef/jti thiếu trong API log. | Correlation dùng protected refs khác hoặc đánh dấu coverage limitation. |
-| LC35 | JWT token thô bị ghi trong structured logs. | Privacy/security regression FAIL, redaction và incident handling. |
-| LC36 | Password reset token hoặc MFA seed xuất hiện trong trace. | FAIL, lọc dữ liệu và đánh giá exposure. |
-| LC37 | Trace sampling bỏ request của giao dịch quan trọng. | Audit event vẫn đầy đủ nếu được thiết kế independent. |
-| LC38 | Message queue xử lý ở worker khác và mất MDC. | Kiểm context propagation, không gán nhầm subject từ thread trước. |
-| LC39 | Java thread pool tái sử dụng thread với MDC cũ. | finally/cleanup ngăn log user A bị gắn user B. |
-| LC40 | Out-of-order Mover revision cũ đến sau Leaver. | Stale event bị ignore, audit có reason và không regrant. |
-| LC41 | Một producer có clock lệch 4 phút. | Phát hiện uncertainty, không kết luận thứ tự bằng timestamp đơn thuần. |
-| LC42 | Event ingested 30 phút sau occurredAt. | Tính timeline theo occurredAt/causation; đo ingestion lag riêng. |
-| LC43 | Sự kiện cùng correlationId nhưng khác source/trust domain không hợp lệ. | Không coi là cùng trusted business chain nếu thiếu chứng cứ. |
-| LC44 | Business operation kéo dài ba ngày qua 10 traces. | Nối bằng business correlation/causation, không ép cùng traceId. |
-| LC45 | Một API trace có nhiều spans. | Phân biệt spanId với business operationId. |
-| LC46 | Truy vấn chỉ join subject, bỏ tenant/validity. | Regression phát hiện false join và yêu cầu scoped keys. |
-| LC47 | Một target account liên kết lại cho người khác vào ngày sau. | Temporal identity link áp đúng khoảng validFrom/validTo. |
-| LC48 | Audit event giả được gửi từ nguồn không tin cậy. | Ingestion provenance validation loại/đánh dấu UNTRUSTED. |
-| LC49 | Event schema v2 thêm trường có nghĩa khác. | Version-aware normalization, không im lặng mapping sai. |
-| LC50 | Collector downtime làm thiếu logs ở một RS. | Coverage gap/backlog alert; không suy zero violations. |
-| LC51 | Logger throughput cao làm drop audit events. | Phát hiện data loss, retry/buffering/incident theo risk. |
-| LC52 | SIEM analyst tenant A truy vấn dữ liệu tenant B. | Tenant isolation/RBAC chặn truy cập. |
-| LC53 | Người sửa audit config cố xóa logs của chính mình. | SoD/tamper-evidence controls và audit event riêng. |
-| LC54 | Event cùng messageId replay do broker. | Dedup/attempt modeling đúng, không ghi hai business outcomes. |
-| LC55 | Cùng payment có hai approvals đồng thời. | Correlate transaction version, actor/history và commit outcome. |
-| LC56 | Một approval request chỉ có approvalId nhưng không có beneficiary. | UNVERIFIED_MAPPING, không tự gán approver cho người bất kỳ. |
-| LC57 | Resource Server policy DENY nhưng gateway trả ALLOW. | Phát hiện PDP-vs-PEP inconsistency và không có side effect. |
-| LC58 | Token issued sau APP_DECOMMISSIONED. | Trust/issuer residual finding, verify target authorization. |
-| LC59 | Key HMAC correlation rotation làm mất join lịch sử. | Key version/rotation migration có kiểm soát, không mất evidence hợp lệ. |
-| LC60 | Mức redaction khác nhau giữa raw log và SIEM dashboard. | Security review kiểm cả raw storage không còn token/secret. |
-| LC61 | Verification chỉ thử API một node, node khác stale cache ALLOW. | Chưa VERIFIED toàn required RS coverage. |
-| LC62 | Approved exception đã hết TTL nhưng detector tiếp tục suppress. | Exception expiry enforced, tạo finding mới. |
-| LC63 | Audit event AUTHZ_ALLOW nhưng business transaction rollback. | Không báo payment thành công nếu thiếu committed event. |
-| LC64 | Payment commit thành công nhưng response timeout trước client. | Business outcome dựa on ledger/transaction, không chỉ response. |
-| LC65 | Access review item KEEP nhưng target role được gỡ ngoài luồng. | Phát hiện desired-vs-actual drift, tránh regrant không được duyệt. |
-| LC66 | SCIM bulk batch có 1 item fail trong 100. | Tách item outcomes và mở remediation cho item fail. |
-| LC67 | Legacy account không có authoritative identity mapping. | Ghi UNVERIFIED; không tự xóa từ thống kê. |
-| LC68 | Resource probe trả DENY vì target account đang thiếu dữ liệu thử. | Test oracle kiểm đúng nguyên nhân và positive control. |
-| LC69 | User còn được phép đọc báo cáo sau Mover, nhưng rule correlation chặn mọi action. | Phát hiện false deny, giới hạn rule theo entitlement bị thu hồi. |
-| LC70 | SOAR automation dựa vào correlation candidate để disable principal khác. | Require authority, confidence/evidence và safeguards, không dùng heuristic join làm quyết định tuyệt đối. |
+| LC01 | Gateway generates valid `correlationId` for HTTP request. | All logs for the request share the correlation context. |
+| LC02 | Internet request injects `traceparent` matching an admin trace. | Never infers admin actor/rights from `traceparent`. |
+| LC03 | Correlation header contains newline/log injection. | Bounded, sanitized, or regenerated; structured log intact. |
+| LC04 | Oversized `correlationId` header. | Rejected/normalized per policy; log size bounded. |
+| LC05 | Two independent requests for same subject within one minute. | Not merged into one business operation without a link. |
+| LC06 | Lifecycle workflow fans out to three targets. | All three operations link accurately to parent event. |
+| LC07 | One revoke operation retries three times. | One logical operation, three `attemptId`s. |
+| LC08 | Duplicate delivery of same `eventId`. | Message deduplicated, audit attempts kept, no double grant. |
+| LC09 | SCIM connector times out yet target applied revoke. | Reconciliation reads back without false timeout conclusion. |
+| LC10 | SCIM PATCH 204 yet target role remains. | Not `VERIFIED`; mismatch flagged. |
+| LC11 | IdP group removed yet app-local ACL still ALLOWS. | Residual access finding and target remediation. |
+| LC12 | HRIS Joiner pre-provisioned before `effectiveAt`. | No violation if policy permits early provisioning; checks actual pre-start access. |
+| LC13 | Joiner account active before business `effectiveAt` against policy. | Early access detected with evidence. |
+| LC14 | Mover uses old token `ALLOW`ed by API after revoke. | Links `tokenRef`/subject to JML and reports stale authorization window. |
+| LC15 | Mover gets new role before old revoked; SoD forbids overlap. | Conflict detected via effective rights. |
+| LC16 | Mover self-approves payment created before role change. | SoD correlation leverages resource actor history. |
+| LC17 | Leaver shows `API_AUTHZ_ALLOW` past `effectiveAt`. | Residual access candidate with full target/source context. |
+| LC18 | Leaver shows only `AUTHZ_DENY` past `effectiveAt`. | Does not conclude a successful breach from deny alone. |
+| LC19 | API returns 503 during verification. | `UNVERIFIED`; not counted as verified `DENY`. |
+| LC20 | API returns 403 yet async worker wrote export file. | Unauthorized side effect caught via transaction/audit logs. |
+| LC21 | SSO logout succeeds yet JWT/API still ALLOWS. | Separates session logout from token lifecycle. |
+| LC22 | OAuth refresh token revoked while access JWT remains unexpired. | Does not report all-tokens revoked while RS still ALLOWS. |
+| LC23 | SaaS PAT still works after SCIM disable. | Detects credentials outside OAuth/SCIM. |
+| LC24 | IdP user shares email with different immutable subject on rehire. | Never merges principals across eras. |
+| LC25 | User changes email alias. | Stable subject mapping preserves event linkage. |
+| LC26 | Two users share one NAT IP. | Never merges identities by IP. |
+| LC27 | OIDC pairwise `sub` differs across two clients. | Linked only via verified authoritative mapping. |
+| LC28 | SAML transient NameID changes per session. | Transient ID never treated as stable identity. |
+| LC29 | SCIM target account IDs numerically collide across two tenants. | Joins enforce target namespace/tenant; no cross-tenant mix. |
+| LC30 | App-only service principal calls API without human initiator. | Actor is workload; never invents owner as initiator. |
+| LC31 | Service acts OBO with verified user context. | Records both technical actor and human initiator under valid authority. |
+| LC32 | Client sends `X-User-Id` differing from authenticated actor. | Unverified header ignored for event attribution. |
+| LC33 | Two differently named service accounts controlled by one operator. | SoD review evaluates actual controller/trust graph. |
+| LC34 | OAuth `tokenRef`/`jti` absent in API log. | Correlates via other protected refs or flags coverage limit. |
+| LC35 | Raw JWT logged in structured logs. | Privacy/security regression FAILS; redaction and incident handled. |
+| LC36 | Password reset token or MFA seed appears in trace. | FAILS; data scrubbed and exposure assessed. |
+| LC37 | Trace sampling drops a critical transaction's request. | Audit events remain complete via independent pipeline. |
+| LC38 | Queue message runs on another worker losing MDC. | Context propagation verified; never tags previous thread's subject. |
+| LC39 | Java thread pool reuses thread with stale MDC. | `finally`/cleanup prevents user A logs tagging user B. |
+| LC40 | Out-of-order stale Mover revision arrives after Leaver. | Stale event ignored, audited with reason, no re-grant. |
+| LC41 | Producer clock skewed by 4 minutes. | Uncertainty flagged; ordering never relies on raw timestamps alone. |
+| LC42 | Event ingested 30 minutes after `occurredAt`. | Timeline built from `occurredAt`/causation; ingestion lag measured separately. |
+| LC43 | Events share `correlationId` across invalid source/trust domains. | Not treated as trusted business chain without proof. |
+| LC44 | Business operation spans three days and 10 traces. | Joined via business correlation/causation, not forced into one `traceId`. |
+| LC45 | One API trace contains many spans. | `spanId` separated from business `operationId`. |
+| LC46 | Query joins solely on subject, ignoring tenant/validity. | Regression catches false join and enforces scoped keys. |
+| LC47 | Target account reassigned to another person next day. | Temporal identity link respects `validFrom`/`validTo`. |
+| LC48 | Forged audit event arrives from untrusted source. | Ingestion provenance check rejects or marks `UNTRUSTED`. |
+| LC49 | Schema v2 adds field with altered meaning. | Version-aware normalization avoids silent mis-mapping. |
+| LC50 | Collector downtime drops logs at one RS. | Coverage gap/backlog alert; never infers zero violations. |
+| LC51 | High throughput causes logger to drop audit events. | Detects data loss; triggers retries/buffering/incident per risk. |
+| LC52 | Tenant A SIEM analyst queries tenant B data. | Tenant isolation/RBAC blocks access. |
+| LC53 | Audit config editor tries deleting their own logs. | SoD/tamper-evidence controls and separate audit event. |
+| LC54 | Broker replays event with same `messageId`. | Dedup/attempt modeling avoids writing two business outcomes. |
+| LC55 | Two concurrent approvals on same payment. | Correlates transaction version, actor/history, commit outcome. |
+| LC56 | Approval request carries `approvalId` yet lacks beneficiary. | `UNVERIFIED_MAPPING`, never assigns approver to arbitrary person. |
+| LC57 | Resource Server policy `DENY` yet gateway returns `ALLOW`. | Detects PDP-vs-PEP mismatch and zero side effects. |
+| LC58 | Token issued after `APP_DECOMMISSIONED`. | Trust/issuer residual finding; target authorization verified. |
+| LC59 | Correlation HMAC key rotation breaks historical joins. | Controlled key version/rotation preserves valid evidence. |
+| LC60 | Redaction differs between raw logs and SIEM dashboards. | Security review confirms raw storage also lacks tokens/secrets. |
+| LC61 | Verification hits one API node while another stale-cached node `ALLOW`s. | Not `VERIFIED` across full required RS coverage. |
+| LC62 | Approved exception past TTL still suppressed by detector. | Enforces exception expiry; creates new finding. |
+| LC63 | Audit logs `AUTHZ_ALLOW` yet business transaction rolled back. | Does not report payment succeeded without committed event. |
+| LC64 | Payment commits yet response times out before client. | Business outcome relies on ledger/transaction, not response alone. |
+| LC65 | Access review `KEEP` yet target role removed out-of-band. | Flags desired-vs-actual drift without unapproved re-granting. |
+| LC66 | SCIM bulk batch fails 1 of 100 items. | Separates per-item outcomes and remediates failed item. |
+| LC67 | Legacy account lacks authoritative identity mapping. | Records `UNVERIFIED`; never auto-deletes from statistics. |
+| LC68 | Resource probe returns `DENY` because test account lacked fixture data. | Test oracle checks exact reason and positive control. |
+| LC69 | User still permitted to read reports post-Mover, yet correlation rule flags every action. | Eliminates false alarms; scopes rule to revoked entitlements. |
+| LC70 | SOAR automation disables another principal based on correlation candidate. | Requires authority, confidence/evidence, and safeguards; never auto-acts on heuristic joins. |
 
-### Phân lớp test
+### Test stratification
 
-| Lớp | Cần chứng minh |
+| Layer | What must be proven |
 | --- | --- |
-| **Schema/normalization** | Event types, version, required fields, redaction và unknown handling. |
-| **Identity linking** | Stable IDs, tenant/issuer namespace, temporal mappings, rehire, alias. |
-| **Causality/trace** | CorrelationId/causationId, W3C trace context, queue fan-out, retries. |
-| **JML end-to-end** | Joiner activation, Mover overlap, Leaver revoke, session/token residual. |
-| **Authorization** | RBAC/ABAC, SoD, trusted actor, effective PEP and side effects. |
-| **Fault tolerance** | Out-of-order, duplicate, dropped events, clock skew, SIEM outage. |
-| **Privacy/integrity** | No secrets in logs, provenance, tenant access, tamper evidence. |
-| **Operational reporting** | Coverage gaps, exact SLA timestamps, reason-coded alerts. |
+| **Schema/normalization** | Event types, versions, mandatory fields, redaction, unknown handling. |
+| **Identity linking** | Stable IDs, tenant/issuer namespaces, temporal mappings, rehires, aliases. |
+| **Causality/trace** | `CorrelationId`/`causationId`, W3C trace context, queue fan-out, retries. |
+| **JML end-to-end** | Joiner activation, Mover overlap, Leaver revocation, session/token residuals. |
+| **Authorization** | RBAC/ABAC, SoD, trusted actors, effective PEP, and side effects. |
+| **Fault tolerance** | Out-of-order, duplicates, dropped events, clock skew, SIEM outages. |
+| **Privacy/integrity** | Zero secrets in logs, provenance, tenant access, tamper evidence. |
+| **Operational reporting** | Coverage gaps, accurate SLA timestamps, reason-coded alerts. |
 
-### PASS cần cả positive lẫn negative
+### PASS requires both positive and negative checks
 
-Ví dụ, sau Leaver, API trả DENY khi dùng token cũ nhưng **API đang down**: chưa thể báo SUCCESS. Cần positive control chứng minh target đang hoạt động, rồi negative probe chứng minh policy chặn đúng principal/action. Với giao dịch ghi, phải kiểm **không có unauthorized side effects**.
+For example, post-Leaver, an API returns `DENY` for an old token **because the API is down**: cannot report `SUCCESS`. A positive control must prove the target is healthy, then a negative probe proves policy blocks the specific principal/action. For write operations, confirm **zero unauthorized side effects**.
 
-## 34. KPI và dashboard cho log correlation
+## 34. KPIs and dashboards for log correlation
 
-| KPI | Định nghĩa | Cách tránh đo sai |
+| KPI | Definition | How to avoid mismeasurement |
 | --- | --- | --- |
-| **Event schema coverage** | Tỷ lệ producers phát đúng eventType/version/mandatory fields. | Không lấy “có log text” làm schema coverage. |
-| **Correlation link completeness** | Tỷ lệ workflow có đủ required events và valid causation references. | Một correlationId xuất hiện không có nghĩa đủ các bước. |
-| **Identity link verification rate** | Tỷ lệ target accounts có verified canonical mapping. | Không chấp nhận email-only link là verified. |
-| **Required-target visibility** | Số target/PEP bắt buộc có telemetry và readback/probe. | Missing target không bằng 0 incidents. |
-| **Ingestion delay P95/P99** | observedAt - occurredAt trên nguồn có clock đáng tin. | Ghi clock uncertainty và heavy-tailed late events. |
-| **Orphan event rate** | Event thiếu parent/business correlation khi kỳ vọng có. | Một số events độc lập không nên bị ép có parent. |
-| **Duplicate/attempt ratio** | Delivery duplicates và retries theo operationId/attemptId. | Không gộp cả retry thật thành duplicate. |
-| **Revocation verified latency** | verifiedAt - effectiveAt trên required targets. | Không dùng connector ACK hoặc SIEM ingestion timestamp. |
-| **Residual access detections** | Verified API ALLOW sau revoke effectiveAt ngoài exception. | Một correlation candidate không luôn là confirmed violation. |
-| **Policy-enforcement gap** | PDP DENY nhưng PEP/transaction vẫn thực thi. | Kiểm business side effects, không chỉ HTTP status. |
-| **SLA compliance by risk tier** | Target cuối hoàn tất trước deadline theo policy. | Một target High chưa verified không được bỏ khỏi mẫu số. |
-| **Log-integrity failures** | Thiếu/gãy sequence, tampering, provenance invalid. | Phân biệt drop log và malicious deletion. |
-| **Secret exposure in telemetry** | Raw token/key/password phát hiện qua controls an toàn. | Không đưa secret thật vào SIEM chỉ để test detection. |
-| **False positive/false negative findings** | Detection cần sửa theo audit review và missed incidents. | Đừng tối ưu giảm alert tới mức mất sensitivity. |
-| **Mean time to investigate** | Từ alert đến xác định causal chain/evidence. | Chỉ tính trên cases có chất lượng dữ liệu phù hợp. |
+| **Event schema coverage** | % of producers emitting valid `eventType`/version/mandatory fields. | Never count "has text logs" as schema coverage. |
+| **Correlation link completeness** | % of workflows holding required events and valid causation refs. | Having a `correlationId` does not guarantee complete steps. |
+| **Identity link verification rate** | % of target accounts with verified canonical mappings. | Never count email-only links as verified. |
+| **Required-target visibility** | Mandatory targets/PEPs with telemetry and readback/probes. | Missing targets do not equal zero incidents. |
+| **Ingestion delay P95/P99** | `observedAt - occurredAt` on sources with trusted clocks. | Note clock uncertainty and heavy-tailed late events. |
+| **Orphan event rate** | Events lacking parent/business correlation where expected. | Standalone events should not be forced to carry parents. |
+| **Duplicate/attempt ratio** | Delivery duplicates vs. retries by `operationId`/`attemptId`. | Do not collapse genuine retries into duplicates. |
+| **Revocation verified latency** | `verifiedAt - effectiveAt` across required targets. | Never use connector ACK or SIEM ingestion timestamps. |
+| **Residual access detections** | Verified API `ALLOW`s past revoke `effectiveAt` outside exceptions. | Correlation candidates are not always confirmed violations. |
+| **Policy-enforcement gap** | PDP `DENY` yet PEP/transaction still executes. | Verify business side effects, not HTTP status alone. |
+| **SLA compliance by risk tier** | Final target completes before policy deadline. | Never drop an unverified High-risk target from the denominator. |
+| **Log-integrity failures** | Missing/broken sequences, tampering, invalid provenance. | Separate dropped logs from malicious deletion. |
+| **Secret exposure in telemetry** | Raw tokens/keys/passwords caught via safe controls. | Never inject real secrets into SIEM just to test detection. |
+| **False-positive/false-negative findings** | Detections needing tuning per audit reviews and missed incidents. | Never suppress alerts to the point of losing sensitivity. |
+| **Mean time to investigate** | From alert to confirmed causal chain/evidence. | Measure only on cases with adequate data quality. |
 
-### Các công thức dễ dùng
+### Handy formulas
 
 **Revocation latency per required target**:
 
@@ -1431,7 +1426,7 @@ Ví dụ, sau Leaver, API trả DENY khi dùng token cũ nhưng **API đang down
 L_t = \operatorname{verifiedAt}_t - \operatorname{effectiveAt}
 \]
 
-**Toàn workflow** (chỉ khi mọi required target đã có verified evidence):
+**Whole workflow** (only when every required target holds verified evidence):
 
 \[
 L_{\text{workflow}} = \max_t(\operatorname{verifiedAt}_t)-\operatorname{effectiveAt}
@@ -1443,280 +1438,275 @@ L_{\text{workflow}} = \max_t(\operatorname{verifiedAt}_t)-\operatorname{effectiv
 C = \frac{\#\text{required targets verified}}{\#\text{required targets in scope}} \times 100\%
 \]
 
-Nếu 4/5 targets đã có evidence thì **coverage = 80%**, không thể báo workflow verified toàn bộ. Mẫu số phải lấy từ **approved target inventory**, không lấy từ số target có log, vì làm vậy sẽ tự động bỏ những nơi im lặng khỏi thống kê.
+If 4/5 targets hold evidence, **coverage = 80%**; the overall workflow cannot report verified. The denominator must come from the **approved target inventory**, never from targets that happened to emit logs—otherwise silent targets vanish from statistics.
 
-### Dashboard có ích
+### Useful dashboards
 
-Một dashboard nên cho phép đi từ **lifecycle event** tới những node:
-- Subject và verified target account mapping.
-- Access request/approval và entitlement delta.
+A dashboard should enable drilling from a **lifecycle event** to these nodes:
+- Subject and verified target account mappings.
+- Access requests/approvals and entitlement deltas.
 - IdP/SCIM operations + retries.
-- Session/token actions khi có metadata đáng tin.
-- API/PEP decisions theo tenant/resource.
-- Negative probes và no-side-effect evidence.
-- Exception/suppression đang còn hiệu lực.
-- Target status: **VERIFIED, PARTIAL, UNVERIFIED, REMEDIATION**.
-- Outstanding owner, SLA deadline và log coverage gaps.
+- Session/token actions where trusted metadata exists.
+- API/PEP decisions by tenant/resource.
+- Negative probes and no-side-effect evidence.
+- Active exceptions/suppressions.
+- Target statuses: `VERIFIED`, `PARTIAL`, `UNVERIFIED`, `REMEDIATION`.
+- Outstanding owners, SLA deadlines, and log coverage gaps.
 
-Không cần phơi bày email, IP đầy đủ hoặc raw payload cho mọi dashboard viewer. Tách **analyst view, auditor view và privileged evidence view** theo vai trò.
+Do not expose emails, full IPs, or raw payloads to every dashboard viewer. Separate **analyst views, auditor views, and privileged evidence views** by role.
 
+## 35. Troubleshooting: when log correlation breaks or misleads
 
-## 35. Troubleshooting: khi log correlation bị đứt hoặc kết luận sai
+### Case A — HRIS has the event, IGA lacks `correlationId`
 
-### Trường hợp A — HRIS có event, IGA không tìm thấy correlationId
+**Symptom:** HRIS emitted `ROLE_CHANGED`, yet no corresponding workflow exists in IGA.
 
-**Triệu chứng:** HRIS phát ROLE_CHANGED nhưng không có workflow tương ứng ở IGA.
+**Checks:**
 
-**Kiểm tra:**
+1. Did the source event carry `messageId`/`eventId` and reach the collector?
+2. Did the webhook/API gateway generate `correlationId`/`causationId` and log the boundary event?
+3. Is the queue holding **retries/DLQ/backlog**, or did the schema validator drop it?
+4. Is the canonical subject identity mapping valid without cross-tenant collision?
+5. Was the event's revision **older than current state** and legitimately skipped?
+6. If policy blocked workflow creation, is there a reason-coded rejection?
 
-1. Event source có **messageId/eventId** và được collector nhận không?
-2. Webhook/API gateway có tạo **correlationId/causationId** và ghi event boundary không?
-3. Queue có **retry/DLQ/backlog** hoặc event bị schema validator loại không?
-4. Identity mapping canonical subject có hợp lệ, chưa bị merge sai tenant không?
-5. Revision của event có **cũ hơn current state** và bị bỏ qua hợp lệ không?
-6. Nếu business flow chưa được tạo do policy, có reason-coded rejection không?
+**Do not jump to conclusions:** "HR event lost" simply because SIEM lacks IGA logs. It could be blocked as a **stale revision**, unauthorized, dropped in telemetry, or delayed by clock/ingestion lag.
 
-**Không vội kết luận:** “HR event bị mất” chỉ vì SIEM không thấy log IGA. Có thể đã bị chặn vì **stale revision**, không có quyền xử lý, telemetry drop hoặc clock/ingestion delay.
+### Case B — Two people merged into one trail
 
-### Trường hợp B — Hai người bị ghép vào một chuỗi
+**Symptom:** Dashboard shows user A performing user B's actions.
 
-**Triệu chứng:** Dashboard cho thấy user A có hành vi user B.
+**Common root causes:**
+- Joined by email/username after a rename or rehire.
+- Ignored issuer/tenant when matching `sub` or token `jti`.
+- Trusted an unauthenticated `X-User-Id` request header.
+- Uncleaned MDC in a Java thread pool.
+- Used NAT IP or client-supplied `traceparent` as identity proof.
+- Applied current mappings backward onto historical logs outside valid intervals.
 
-**Nguồn lỗi thường gặp:**
-- Join theo email/username sau đổi tên hoặc tái tuyển dụng.
-- Bỏ issuer/tenant khi so sub/token jti.
-- Dùng request header X-User-Id không được xác thực.
-- MDC trong Java thread pool không được xóa.
-- Dùng IP NAT hoặc traceparent từ client làm bằng chứng identity.
-- Dùng mapping hiện tại để nối log lịch sử sai khoảng hiệu lực.
+**Fix:** temporarily flag `UNVERIFIED_IDENTITY_MAPPING`, verify authoritative mapping sources and intervals, fix the pipeline, and assess impact on previously closed incidents.
 
-**Khắc phục:** tạm đánh dấu **UNVERIFIED_IDENTITY_MAPPING**, kiểm nguồn mapping có authority và interval, sửa pipeline, đánh giá scope/ảnh hưởng tới những incident đã kết luận.
+### Case C — Connector succeeded yet API still `ALLOW`s
 
-### Trường hợp C — Một connector success nhưng API vẫn ALLOW
+**Symptom:** SCIM 204, target readback matches, yet policy API permits the old action.
 
-**Triệu chứng:** SCIM 204, target readback đúng, nhưng policy API cho phép hành động cũ.
+**Investigate:**
+- Stale JWT claims/refresh tokens, SP sessions, or local PATs.
+- Unremoved app-local ACLs, role inheritance, or nested groups.
+- Stale PDP/PEP cache, delayed policy events, or an unsynced RS node.
+- Bulk/async endpoints bypassing authorization middleware.
+- Wrong target account mapping revoking the wrong account.
+- Readback checked groups while permissions came from a separate direct entitlement.
+- Backend logged `ALLOW`—did the transaction actually commit?
 
-**Điều tra:**
-- JWT claim/refresh token cũ, SP session hoặc local PAT.
-- App-local ACL, role inheritance hoặc nested groups chưa gỡ.
-- PDP/PEP cache stale, delayed policy event hoặc một RS node chưa cập nhật.
-- Bulk/async endpoint bỏ qua authorization middleware.
-- Target account mapping sai làm revoke nhầm account.
-- Readback kiểm group nhưng quyền đến từ direct entitlement khác.
-- Backend ghi ALLOW nhưng transaction có commit hay không?
+**Fix:** open **residual access/remediation**, block the action per policy, and **verify `DENY`** at required PEPs. Never just retry SCIM PATCH expecting another 200.
 
-**Khắc phục:** mở **residual access/remediation**, chặn action theo policy và **verify DENY** tại required PEP. Không chỉ retry SCIM PATCH đến khi trả 200 lần nữa.
+### Case D — SIEM has a data gap
 
-### Trường hợp D — SIEM có gap dữ liệu
+**Symptom:** Collector dropped events, traces are missing, or a target lacks onboarded logs.
 
-**Triệu chứng:** Collector drop events, thiếu traces hoặc một target không onboard logs.
+**Handling:** inspect producer health logs, buffers/retries, consumer lag, drop counters, and storage ACLs/retention. Explicitly document **the missing data interval**, unobserved systems, and alternative proof via **target readbacks/probes**. Never claim zero violations during a gap.
 
-**Xử lý:** kiểm logs producer health, buffer/retry, consumer lag, dropped counters và storage ACL/retention. Ghi rõ **khoảng thời gian thiếu dữ liệu**, các systems không quan sát được và phương án chứng minh bằng **target readback/probes** khác. Đừng khẳng định không có vi phạm trong khoảng gap.
+### Case E — Alert spike after deploying a new policy
 
-### Trường hợp E — Nhiều alerts sau deploy policy mới
+**Symptom:** Thousands of `AUTHZ_DENY` events after rollout.
 
-**Triệu chứng:** Hàng nghìn AUTHZ_DENY sau rollout.
-
-**Phân loại:**
+**Categorize:**
 - Token/JWKS/issuer/audience validation drift.
-- Role mapping sai hoặc policy quá rộng.
-- Client refresh loop, consent sai, token cache dùng sai tenant.
-- Resource Server không tải được current-state.
-- Thay đổi access thực sự cần bị chặn.
+- Wrong role mapping or overly broad policy.
+- Client refresh loops, bad consent, or wrong-tenant token caches.
+- Resource Server failed to load current state.
+- Genuine unauthorized access properly blocked.
 
-**Quy trình:** Dùng **positive controls** để nhận biết false deny, so deployed policy version/target node, inspect reason codes và rollback **có kiểm soát** khi được duyệt. Không tắt mọi kiểm chứng chỉ để giảm dashboard đỏ.
+**Workflow:** use **positive controls** to spot false denies, compare deployed policy versions/target nodes, inspect reason codes, and perform **controlled rollbacks** when approved. Never disable all checks just to clear red dashboards.
 
-## 36. Những sai lầm phổ biến khi làm log correlation IAM
+## 36. Common mistakes in IAM log correlation
 
-| Sai lầm | Hậu quả | Sửa thế nào |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Chỉ cần một field correlationId trong mọi log. | Có ID nhưng không biết source, causal chain và outcome. | Correlation + causation + business operation + status rõ. |
-| Dùng traceId làm user ID. | Ghép sai người, trust boundary bị giả mạo. | Trusted principal từ auth middleware. |
-| Tin traceparent/X-User-Id do client tự gửi. | Log spoofing và đánh tráo identity. | Gateway/tracer trust context + canonical principal. |
-| Join theo email hoặc IP. | Đổi alias/NAT/rehire gây false attribution. | Immutable subject + issuer/tenant và temporal links. |
-| Dùng IdP subject một mình xuyên nhiều issuers. | ID collision và cross-tenant joins. | Composite scoped principal key. |
-| Gộp requestId và operationId. | Retry bị đếm thành operations mới hoặc mất attempts. | Business operation stable + attempt ID riêng. |
-| Dùng cùng một trace cho cả campaign dài ngày. | Trace phình và mất semantics. | Business correlation, span links và nhiều traces. |
-| Sắp timeline chỉ theo ingestion time. | Queue delay làm đảo thứ tự business events. | occurredAt, observedAt, revision/causation. |
-| Không theo dõi clock drift. | SLA và causal ordering sai. | Clock quality metadata/uncertainty. |
-| SCIM ACK được tính là revoke VERIFIED. | Token/local grants vẫn ALLOW. | Target readback + PEP negative evidence. |
-| IdP logout được tính là chặn mọi access token. | JWT/refresh/local session còn sống. | Phân biệt session/token lifecycle và RS outcomes. |
-| Mọi event cùng subject được coi cùng một workflow. | Ghép sai những requests độc lập. | Thêm operation/resource/time/authority constraints. |
-| Missing logs được diễn giải không có hành vi. | Che phủ visibility gap. | Required source inventory, UNVERIFIED metrics. |
-| Chỉ kiểm HTTP 401/403. | Gateway chặn do lỗi khác, async side effect còn. | Reason code, positive control, transaction outcome. |
-| Chỉ nhìn PDP decision, không nhìn PEP enforcement. | Policy đúng nhưng endpoint bypass. | API/worker verification, no-side-effect checks. |
-| Tự nhận service owner là human initiator. | Sai trách nhiệm, SoD bị đánh lừa. | Distinct actor/initiator/owner fields. |
-| Không ghi policy/role version. | Không tái dựng vì sao quyết định đã xảy ra. | Versioned policy and entitlement catalog. |
-| Không kiểm nhân sự rehire. | Grant cũ bị gán nhầm nhân viên mới. | Time-valid identity links và lifecycle epoch. |
-| Không có eventId/idempotency. | Broker replay tăng giả số revoke và detection. | Stable event IDs + per-attempt metadata. |
-| Log raw access token để join dễ. | SIEM thành kho credential, nguy cơ credential replay. | Protected tokenRef hoặc metadata, không raw values. |
-| Hash email bằng SHA thường rồi gọi anonymous. | Dễ brute-force dictionary, vẫn có personal data. | Keyed pseudonymization + access/retention. |
-| Redact trên dashboard nhưng giữ raw secret trong storage. | Vẫn lộ qua SIEM raw export. | Redaction ở pipeline và bảo vệ nguồn. |
-| Không bảo vệ log producer. | Attacker inject event giả, analyst ra quyết định sai. | Provenance, authenticated transport, schema validation. |
-| Audit event bị sampled như trace debug. | Mất evidence chính của thay đổi quyền. | Audit pipeline riêng với reliability controls. |
-| Cho developer production xóa audit mình tạo. | Có thể che giấu lạm dụng. | SoD, RBAC và tamper-evident retention. |
-| KPI tính mẫu số từ target đã gửi log. | Missing target biến mất khỏi coverage. | Approved required-target inventory làm mẫu số. |
-| Rút gọn “ACCESS_REVOKE_REQUESTED” thành “ACCESS_REVOKED”. | Chứng cứ bị đẩy lên một trạng thái không đúng. | State taxonomy: requested/applied/verified. |
-| Correlate incident bằng timestamp cách nhau vài phút rồi tự động disable user. | Có thể vô hiệu hóa sai principal. | Authority, link confidence, safeguards và approval. |
-| Tắt detection khi false positives tăng. | Mất phát hiện thực sự. | Cải thiện mapping, suppression/threshold theo policy. |
+| Requiring only a `correlationId` field in logs. | ID exists without source, causal chain, or outcomes. | Correlation + causation + business operation + clear status. |
+| Using `traceId` as user ID. | Mixes people, trust boundaries spoofed. | Trusted principal from auth middleware. |
+| Trusting client-supplied `traceparent`/`X-User-Id`. | Log spoofing and identity substitution. | Gateway/tracer trust contexts + canonical principals. |
+| Joining on email or IP. | Alias changes/NAT/rehires cause false attribution. | Immutable subjects + issuer/tenant and temporal links. |
+| Using bare IdP subject across multiple issuers. | ID collisions and cross-tenant joins. | Composite scoped principal keys. |
+| Conflating `requestId` and `operationId`. | Retries counted as new operations or attempts lost. | Stable business operation + distinct attempt IDs. |
+| Sharing one trace across a multi-day campaign. | Bloated traces losing semantics. | Business correlation, span links, multiple traces. |
+| Sorting timelines solely by ingestion time. | Queue delays invert business event order. | `occurredAt`, `observedAt`, revisions/causation. |
+| Ignoring clock drift. | Corrupted SLAs and causal ordering. | Clock quality metadata/uncertainty. |
+| Counting SCIM ACK as `VERIFIED` revocation. | Tokens/local grants still `ALLOW`. | Target readback + PEP negative evidence. |
+| Treating IdP logout as blocking all access tokens. | JWTs/refresh/local sessions stay alive. | Separate session/token lifecycles and RS outcomes. |
+| Treating all events for one subject as one workflow. | Merges unrelated independent requests. | Add operation/resource/time/authority bounds. |
+| Interpreting missing logs as zero activity. | Masks visibility gaps. | Required source inventory, `UNVERIFIED` metrics. |
+| Checking only HTTP 401/403. | Gateway blocked for another reason; async side effects persist. | Reason codes, positive controls, transaction outcomes. |
+| Checking only PDP decisions, ignoring PEP enforcement. | Policy works yet endpoints bypass it. | API/worker verification, no-side-effect checks. |
+| Treating service owner as human initiator. | Wrong accountability, bypasses SoD. | Separate actor/initiator/owner fields. |
+| Omitting policy/role versions. | Cannot reconstruct why decisions happened. | Versioned policy and entitlement catalogs. |
+| Ignoring rehires. | Old grants wrongly bound to returning staff. | Time-valid identity links and lifecycle epochs. |
+| Missing `eventId`/idempotency. | Broker replays inflate revoke counts and alerts. | Stable event IDs + per-attempt metadata. |
+| Logging raw access tokens for easy joins. | SIEM becomes a credential cache, replay risk. | Protected `tokenRef` or metadata, no raw values. |
+| Plain SHA-hashing emails and calling them anonymous. | Vulnerable to dictionary brute-force; still personal data. | Keyed pseudonymization + access/retention. |
+| Redacting in dashboards while keeping raw secrets in storage. | Still leaks via raw SIEM exports. | Pipeline-level redaction and source protection. |
+| Leaving log producers unauthenticated. | Attackers inject fake events misleading analysts. | Provenance, authenticated transport, schema validation. |
+| Sampling audit events like debug traces. | Drops primary evidence of access changes. | Dedicated audit pipeline with reliability controls. |
+| Letting prod developers delete their own audits. | Enables concealing abuse. | SoD, RBAC, tamper-evident retention. |
+| Computing KPI denominators from log-emitting targets. | Missing targets vanish from coverage. | Approved required-target inventory as denominator. |
+| Shortening `ACCESS_REVOKE_REQUESTED` to `ACCESS_REVOKED`. | Overstates evidence state falsely. | State taxonomy: requested/applied/verified. |
+| Auto-disabling users from timestamp-proximate correlation candidates. | May lock the wrong principal. | Require authority, link confidence, safeguards, approvals. |
+| Turning off detections when false positives rise. | Loses real threat detection. | Tune mappings, suppression/thresholds per policy. |
 
-**Chất lượng correlation là tích của chất lượng nguồn identity, semantics sự kiện, provenance, thời gian và coverage.** Một dashboard đẹp không thể sửa lỗi nền tảng nếu target không log action hay không kiểm access tại API.
+**Correlation quality equals the product of identity source quality, event semantics, provenance, time accuracy, and coverage.** A pretty dashboard cannot fix fundamental flaws if targets omit action logs or fail to enforce access checks at APIs.
 
-## 37. Checklist triển khai log correlation cho IAM
+## 37. IAM log correlation implementation checklist
 
-1. **Mục đích rõ:** cần phục vụ JML, access review, security detection, incident hay SLA nào.
-2. **Danh mục nguồn:** HRIS, IGA, IdP, SSO, SCIM, OAuth AS, ứng dụng, API/PEP, PAM, service identities và audit.
-3. **Owner mỗi nguồn:** chịu trách nhiệm schema, availability, identity mapping và retention.
-4. **Event taxonomy:** AUTHN, AUTHZ, GRANT, REVOKE, APPROVAL, PROVISION, VERIFICATION, INCIDENT phân biệt rõ.
-5. **Schema version:** mọi producer có version và mandatory fields, unknown events không được map bừa.
-6. **Event envelope:** eventId, eventSource, occurredAt, observedAt, eventType, outcome.
-7. **Business correlation:** correlationId gắn workflow; causationId/parentEventId giữ liên kết thật.
-8. **Technical trace:** W3C traceparent/tracestate hoặc tracing contract phù hợp, không tin client context làm auth.
-9. **Async tracing:** queue retries, fan-out, attempts, DLQ và manual interventions vẫn giữ causal links.
-10. **Stable identity:** canonical subject và source authority, tenant; verified time-valid mapping tới target accounts.
-11. **Rehire/alias:** không nối chỉ bằng email hoặc dùng mapping hiện tại cho toàn lịch sử.
-12. **Human/workload distinction:** actor, initiator, beneficiary, approver, executor, verifier và owner tách riêng.
-13. **Entitlement context:** role/permission IDs, target, scope, policy version, desired vs actual state.
-14. **Token/session context:** issuer, protected token references, clientId, sessionRef, audience khi cần; không log raw values.
-15. **Timestamps:** effectiveAt, appliedAt, verifiedAt khác nhau; UTC/clock quality/late events.
-16. **Joiner tests:** pre-provision, start date activation và API ALLOW/DENY đúng mốc.
-17. **Mover tests:** role old/new, residual JWT/session/local ACL, SoD, revoke-before-grant khi áp dụng.
-18. **Leaver tests:** IdP disable, SCIM, token/RT/PAT, application-local access và verified DENY.
-19. **Target readback:** connector ACK không tự thành completion evidence.
-20. **PEP coverage:** API, bulk, exports, async workers, database và local SaaS không có bypass.
-21. **No unauthorized effects:** kiểm business commit và hậu quả khi policy DENY.
-22. **Verified evidence:** positive control, negative probe, reason code, observed outcome, target ID/verifiedAt.
-23. **Provenance:** producer authentication, schema validation, trusted enrichment và injection protection.
-24. **Privacy:** data minimization, no secrets, protected refs, tenant separation và retention.
-25. **Integrity:** access review cho SIEM, audit log của việc đọc/xóa evidence, tamper-evident storage.
-26. **Resilience:** mất mạng, retry, duplicate, DLQ, collector outage, backlog và dropped event alerts.
-27. **Event ordering:** revision/idempotency, delayed events không tái grant sau Leaver.
-28. **Policy governance:** correlation rule version/owner, independent review, exception TTL và rollback.
-29. **Operational KPIs:** correlation completeness, mapping coverage, clock skew, lag, verified latency và UNVERIFIED targets.
-30. **Alert triage:** phân biệt actual violation, attempt denied, potential conflict, missing data và system outage.
-31. **Incident handoff:** incidentId/correlationId, evidence refs, target owner, severity và remediation steps.
-32. **Evidence completeness:** chưa bao phủ target critical thì kết luận PARTIAL/UNVERIFIED, không phải PASS.
-33. **Regression coverage:** tự động test identity/link/cause/time/privacy/authorization sau thay đổi IdP/SCIM/role schema.
-34. **Periodic review:** cập nhật target inventory và detection theo ứng dụng mới, token flow mới, workload mới.
-35. **Thước đo cuối:** hệ thống liên kết được từ business JML event tới **effective access outcome**, không chỉ phát hiện một chuỗi request thành công.
+1. **Clear objectives:** define which JML, access review, security detection, incident, or SLA needs are served.
+2. **Source catalog:** HRIS, IGA, IdP, SSO, SCIM, OAuth AS, apps, API/PEPs, PAM, service identities, and audits.
+3. **Owner per source:** accountable for schema, availability, identity mapping, and retention.
+4. **Event taxonomy:** clearly distinguish `AUTHN`, `AUTHZ`, `GRANT`, `REVOKE`, `APPROVAL`, `PROVISION`, `VERIFICATION`, `INCIDENT`.
+5. **Schema versions:** every producer has versions and mandatory fields; unknown events never map blindly.
+6. **Event envelopes:** `eventId`, `eventSource`, `occurredAt`, `observedAt`, `eventType`, `outcome`.
+7. **Business correlation:** `correlationId` binds workflows; `causationId`/`parentEventId` preserve real links.
+8. **Technical traces:** W3C `traceparent`/`tracestate` or matching tracing contract; never trust client context for auth.
+9. **Async tracing:** queue retries, fan-out, attempts, DLQs, and manual interventions keep causal links.
+10. **Stable identity:** canonical subject with source authority and tenant; verified time-valid mappings to target accounts.
+11. **Rehires/aliases:** never join solely on email or apply current mappings retroactively across all history.
+12. **Human/workload separation:** actor, initiator, beneficiary, approver, executor, verifier, and owner kept distinct.
+13. **Entitlement context:** role/permission IDs, targets, scopes, policy versions, desired vs. actual state.
+14. **Token/session context:** issuer, protected token references, `clientId`, `sessionRef`, audience when needed; never raw values.
+15. **Timestamps:** `effectiveAt`, `appliedAt`, `verifiedAt` distinct; UTC/clock quality/late events handled.
+16. **Joiner tests:** pre-provisioning, start-date activation, and API `ALLOW`/`DENY` at exact boundaries.
+17. **Mover tests:** old/new roles, residual JWT/session/local ACLs, SoD, revoke-before-grant where applicable.
+18. **Leaver tests:** IdP disable, SCIM, tokens/RT/PATs, app-local access, and verified `DENY`.
+19. **Target readbacks:** connector ACKs never automatically become completion evidence.
+20. **PEP coverage:** APIs, bulk endpoints, exports, async workers, databases, and local SaaS have no bypasses.
+21. **No unauthorized effects:** verify business commits and side effects whenever policy returns `DENY`.
+22. **Verified evidence:** positive controls, negative probes, reason codes, observed outcomes, target IDs/`verifiedAt`.
+23. **Provenance:** producer authentication, schema validation, trusted enrichment, and injection protection.
+24. **Privacy:** data minimization, zero secrets, protected refs, tenant isolation, and retention.
+25. **Integrity:** SIEM access reviews, audit logs for reading/deleting evidence, tamper-evident storage.
+26. **Resilience:** network drops, retries, duplicates, DLQs, collector outages, backlogs, and dropped-event alerts.
+27. **Event ordering:** revisions/idempotency; delayed events cannot re-grant after Leaver.
+28. **Policy governance:** correlation rule versions/owners, independent reviews, exception TTLs, rollbacks.
+29. **Operational KPIs:** correlation completeness, mapping coverage, clock skew, lag, verified latency, `UNVERIFIED` targets.
+30. **Alert triage:** distinguish actual violations, denied attempts, potential conflicts, missing data, and outages.
+31. **Incident handoffs:** `incidentId`/`correlationId`, `evidenceRefs`, target owners, severities, remediation steps.
+32. **Evidence completeness:** missing critical targets yield `PARTIAL`/`UNVERIFIED`, never `PASS`.
+33. **Regression coverage:** automated tests for identity/links/causality/time/privacy/authorization after IdP/SCIM/role schema changes.
+34. **Periodic reviews:** update target inventories and detections for new apps, token flows, and workloads.
 
-**Nghiệm thu nên bao gồm cả “một hành động hợp lệ vẫn ALLOW” và “một hành động bị thu hồi thực sự DENY”**, có full provenance và coverage phù hợp.
+## 38. Self-check questions and answers
 
+**Q1.** What is the purpose of log correlation in IAM, and why are IdP logs alone insufficient?
 
-## 38. Câu hỏi tự kiểm tra và đáp án
+**Answer:** It links events across HRIS, IGA, IdP/SSO, SCIM, applications, and APIs to reconstruct **who/which request changed which permissions, when, and with what effective outcome**. IdP logs can prove logins or group updates, yet cannot verify downstream APIs actually `DENY` old permissions.
 
-**Câu 1.** Log correlation có ý nghĩa gì trong IAM, và vì sao chỉ có log IdP là không đủ?
+**Q2.** How does `correlationId` differ from `traceId`?
 
-**Trả lời:** Nó nối các events ở HRIS, IGA, IdP/SSO, SCIM, application và API để tái dựng **ai/yêu cầu nào đã làm thay đổi quyền gì, khi nào và kết quả hiệu lực**. IdP log có thể chứng minh đăng nhập/group update nhưng không tự xác minh API đã DENY quyền cũ.
+**Answer:** `CorrelationId` by design can span **multi-day business workflows**; `traceId` usually tracks a single **technical execution trace** of spans. One workflow can span many traces, and `traceId` is not a stable user ID.
 
-**Câu 2.** CorrelationId khác traceId ở điểm nào?
+**Q3.** When are `causationId`/`parentEventId` needed?
 
-**Trả lời:** CorrelationId theo thiết kế có thể gắn **business workflow dài ngày**; traceId thường gắn một **execution trace kỹ thuật** gồm spans. Một workflow có thể có nhiều traces, và traceId không phải stable user ID.
+**Answer:** Whenever you must explain **which event/operation caused** another event, especially across queue fan-outs, retries, and JML. Sharing subject and timestamp alone does not prove causality.
 
-**Câu 3.** Khi nào cần causationId/parentEventId?
+**Q4.** Why not use email as the sole join key?
 
-**Trả lời:** Khi phải giải thích event được **gây ra bởi** event/operation nào, đặc biệt trong queue fan-out/retry và JML. Chỉ có cùng subject/timestamp không đủ chứng minh quan hệ nhân quả.
+**Answer:** Emails change, have aliases, or get recycled on rehires. Use **issuer/authority + immutable subject + tenant**, mapped to target accounts with provenance and `validFrom`/`validTo`.
 
-**Câu 4.** Vì sao không dùng email làm khóa join duy nhất?
+**Q5.** Can a client-supplied `traceparent` prove a user authenticated?
 
-**Trả lời:** Email có thể đổi, có alias hoặc được tái dùng khi rehire. Cần **issuer/authority + immutable subject + tenant**, mapping tới target account có provenance và validFrom/validTo.
+**Answer:** No. `Traceparent` is tracing context, not proof of principal identity or rights. Actors must come from **verified authentication contexts**, and gateways must sanitize untrusted trace headers.
 
-**Câu 5.** Có thể dùng traceparent do client gửi để biết user đã được xác thực không?
+**Q6.** Why does SCIM PATCH returning 204 not prove access was revoked?
 
-**Trả lời:** Không. Traceparent là context phục vụ tracing, không chứng minh principal identity hoặc quyền. Actor phải lấy từ **verified authentication context**, gateway cần xử lý trace context không tin cậy.
+**Answer:** An ACK shows request processing per contract, saying nothing about target-local ACLs, sessions, JWTs, or PATs. Readback and **effective authorization proof** at required PEPs are needed.
 
-**Câu 6.** Vì sao SCIM PATCH trả 204 vẫn chưa chứng minh quyền đã thu hồi?
+**Q7.** When a connector retries an operation three times, how many operation IDs and attempt IDs should exist?
 
-**Trả lời:** ACK chỉ cho biết xử lý request theo contract, không nói hết về target-local ACL, session, JWT hay PAT. Cần readback và **effective authorization proof** trên required PEP.
+**Answer:** One **`operationId`** for the logical operation and three distinct **`attemptId`s** (by convention), preventing triple-counting business operations while retaining retry history.
 
-**Câu 7.** Khi connector retry một operation ba lần, nên có bao nhiêu operation IDs và attempt IDs?
+**Q8.** How do `occurredAt` and `observedAt` differ?
 
-**Trả lời:** Một **operationId** cho thao tác logic và ba **attemptIds** riêng (theo quy ước), giúp tránh nhân ba số lượng business operations mà vẫn giữ được lịch sử retry.
+**Answer:** `occurredAt` is when the producer states the event happened; `observedAt` is when the collector received it. Ingest lag does not shift business `effectiveAt`; preserve both alongside clock quality to build accurate timelines.
 
-**Câu 8.** occurredAt và observedAt khác nhau ở đâu?
+**Q9.** When HRIS sends Mover at 09:00 and an API `ALLOW`s old permissions at 09:04, what can be concluded?
 
-**Trả lời:** occurredAt là lúc producer nói sự kiện xảy ra; observedAt là lúc collector nhận được. Trễ ingest không làm thay đổi business effectiveAt; cần giữ cả hai cùng clock quality để dựng timeline.
+**Answer:** Provided subject mapping, trust, and timestamps are reliable, that is a **residual access event/candidate** past effective revocation. Check the exact action/target, business outcome, exceptions, and coverage to determine precise impact.
 
-**Câu 9.** Khi HRIS gửi Mover 09:00 và API ALLOW quyền cũ lúc 09:04 thì có thể kết luận gì?
+**Q10.** Why can a user without the Creator role still be barred from approving an old payment?
 
-**Trả lời:** Nếu subject mapping, trust và timestamps đáng tin, đó là **residual access event/candidate** sau quyền có hiệu lực thu hồi. Cần kiểm action/target, business outcome, exception và coverage để kết luận chính xác mức ảnh hưởng.
+**Answer:** Transaction-level SoD relies on **resource actor history**; the payment's `createdBy` still points to that user. Correlation must join the current actor with historical creators, not merely current roles.
 
-**Câu 10.** Vì sao user có thể không còn Creator role nhưng vẫn không được tự duyệt payment cũ?
+**Q11.** A batch service principal calls an API. Should the owner team be logged as the actor performing the action?
 
-**Trả lời:** Transaction-level SoD dựa trên **resource actor history**; createdBy của payment vẫn trỏ tới user đó. Correlation phải nối actor hiện hành với creator lịch sử, không chỉ role hiện tại.
+**Answer:** No. Log the **technical actor** as the service principal, **owner/sponsor** as the accountable party, and **human initiator** only when trusted verified delegation context exists.
 
-**Câu 11.** Một batch service principal gọi API. Có nên ghi owner team là người thực hiện action không?
+**Q12.** An API returns 503 when testing a Leaver's old token. What is the verification status?
 
-**Trả lời:** Không. Ghi **technical actor** là service principal, **owner/sponsor** là người chịu trách nhiệm và **human initiator** chỉ khi có ngữ cảnh được ủy nhiệm, xác minh đáng tin.
+**Answer:** `UNVERIFIED` due to an availability error, not authorization `DENY`. Require a positive control and negative probe proving access is genuinely denied by a healthy API.
 
-**Câu 12.** API trả 503 khi kiểm token Leaver cũ. Trạng thái verification là gì?
+**Q13.** Why can't an `AUTHZ_ALLOW` log alone confirm a payment transferred funds?
 
-**Trả lời:** **UNVERIFIED** vì lỗi khả dụng, không phải authorization DENY. Cần positive control và negative probe chứng minh quyền thật sự bị từ chối tại API hoạt động bình thường.
+**Answer:** Authorization `ALLOW` is the decision permitting the request, whereas the business transaction may roll back, time out, or fail to commit. Correlate with the **transaction ledger/`COMMITTED` event** and side effects.
 
-**Câu 13.** Vì sao không thể dùng log “AUTHZ_ALLOW” một mình để khẳng định payment đã chuyển tiền?
+**Q14.** A user has two different OIDC pairwise subjects. Does that prove two different people?
 
-**Trả lời:** Authorization ALLOW là quyết định cho phép request, còn business transaction có thể rollback, timeout hoặc chưa commit. Cần correlation với **transaction ledger/COMMITTED event** và side effects.
+**Answer:** No. Obtain authoritative mappings from IdP/IGA matching issuer/client/sector contracts; never guess from patterns or emails.
 
-**Câu 14.** Một user có hai OIDC pairwise subjects khác nhau. Có chắc đó là hai người?
+**Q15.** Why cannot correlation logs replace the source of truth to grant/revoke rights?
 
-**Trả lời:** Không. Cần mapping có thẩm quyền của IdP/IGA, đúng issuer/client/sector contract; không tự ghép bằng pattern hoặc email.
+**Answer:** Event stores experience **ingestion delays, event drops, stale states, or enrichment errors**. Authorization and provisioning need current authoritative states and policy gates; SIEM serves monitoring, investigation, and reconciliation.
 
-**Câu 15.** Tại sao correlation logs không thể dùng thay source of truth để tự cấp/revoke quyền?
+**Q16.** A `LEAVER` event processed before a delayed old `MOVER` arrives. What does the system need?
 
-**Trả lời:** Event store có thể có **ingestion delay, event loss, stale states hoặc enrichment errors**. Authorization/provisioning cần current authoritative state và policy gates; SIEM chủ yếu giám sát, điều tra và đối soát.
+**Answer:** **Lifecycle revisions, current-state checks, and idempotency** to block stale events from re-granting permissions. Logs must record the stale event was ignored due to stale revision.
 
-**Câu 16.** Một event LEAVER được xử lý sau MOVER cũ đến trễ. Hệ thống cần gì?
+**Q17.** When should HMAC be used for correlation refs instead of plain hashes?
 
-**Trả lời:** **Lifecycle revision, current-state check và idempotency** để chặn event cũ tái grant quyền. Log cần ghi rõ event cũ được ignore vì stale revision.
+**Answer:** When joining sensitive identifiers across systems without storing raw identifiers, keyed HMAC with protected keys mitigates dictionary-guessing risks of plain hashes. Data remains linkable, however, requiring key/retention/access governance.
 
-**Câu 17.** Khi nào nên dùng HMAC đối với correlation refs thay vì hash trần?
+**Q18.** Why cannot distributed tracing replace audit logging?
 
-**Trả lời:** Khi cần liên kết định danh nhạy cảm mà không lưu raw identifier trong nhiều hệ thống, HMAC có khóa được bảo vệ có thể giảm rủi ro dictionary guessing của hash đơn giản. Tuy nhiên dữ liệu vẫn có thể liên kết được và cần key/retention/access governance.
+**Answer:** Traces can be **sampled**, drop across async boundaries, and lack audit-grade integrity and retention protection. Access changes and business transactions need dedicated audit events with provenance.
 
-**Câu 18.** Vì sao distributed tracing không thể thay audit logging?
+**Q19.** Which timestamps are needed to measure revocation SLAs accurately?
 
-**Trả lời:** Traces có thể bị **sample**, thiếu các bước bất đồng bộ hoặc không được bảo vệ integrity/retention như audit. Những quyết định cấp/thu hồi quyền và business transaction cần audit events chuyên dụng có provenance.
+**Answer:** At minimum `effectiveAt` (policy cutoff), `appliedAt` (change executed), and `verifiedAt` (PEP `DENY` evidence), plus clock quality, target coverage, and SLA deadlines.
 
-**Câu 19.** Cần ghi những mốc thời gian nào để đo revoke SLA đúng?
+**Q20.** If four of five targets have verified deny, can the system safely report Leaver completed?
 
-**Trả lời:** Ít nhất **effectiveAt** (policy cần chặn), **appliedAt** (thay đổi đã thực hiện) và **verifiedAt** (bằng chứng PEP DENY); kèm clock quality, target coverage và SLA deadline.
+**Answer:** No. Coverage is only 80%; the fifth target must remain `UNVERIFIED`/`PARTIAL` or `REMEDIATION` per evidence. The denominator comes from the required-target inventory, not only log-emitting sources.
 
-**Câu 20.** Nếu bốn trong năm target đã verified deny, hệ thống có thể báo Leaver completed an toàn không?
+**Q21.** How do you rule out false positives on an "API_ALLOW after Leaver" alert?
 
-**Trả lời:** Không. Coverage mới 80%, target thứ năm phải là **UNVERIFIED/PARTIAL** hoặc REMEDIATION theo bằng chứng. Mẫu số phải đến từ required-target inventory, không chỉ từ nguồn có log.
+**Answer:** Check canonical subject mapping and temporal validity, source provenance, event-time/clock skew, exact action/resource, approved exceptions, policy version, and transaction outcome. Never conclude solely from matching email or nearby timestamps.
 
-**Câu 21.** Làm sao phân biệt false positive khi phát hiện “API_ALLOW sau Leaver”?
+**Q22.** Why do correlation rules need versions and independent test oracles?
 
-**Trả lời:** Kiểm canonical subject mapping và hiệu lực theo thời gian, source provenance, event-time/clock skew, action/resource thật, exception được duyệt, policy version và transaction outcome. Không tự kết luận từ cùng email hoặc timestamp gần nhau.
+**Answer:** Because mapping/schema/policy shifts can cause rules to mis-join or miss events. Test expectations must derive from **approved business/IAM rules** and synthetic fixtures with known outcomes, never by copying the tested rule's own logic.
 
-**Câu 22.** Vì sao correlation rule cần version và test oracle độc lập?
+**Q23.** For a decommissioned service account still receiving token issuances, what must be investigated?
 
-**Trả lời:** Bởi mapping/schema/policy thay đổi có thể làm rule gộp nhầm hoặc bỏ sót event. Kỳ vọng test phải dựa trên **approved business/IAM rules** và dữ liệu giả có outcome đã biết, không copy logic đang kiểm.
+**Answer:** Active trust bindings, client credentials/refresh grants, role scopes, runtime sources, AS issuers, token audiences, API acceptance, and ownership. Do not simply delete the app registration and ignore lingering tokens.
 
-**Câu 23.** Với một service account đã decommission nhưng vẫn có token issuance, cần điều tra gì?
+**Q24.** What is the best indicator that log correlation reduces residual access?
 
-**Trả lời:** Trust binding còn hoạt động, client credentials/refresh grants, role scopes, source runtime, AS issuer, token audience, API acceptance và ownership. Không chỉ xóa app registration rồi bỏ qua token cũ.
+**Answer:** It links **JML effective event → actual target grant/session/token state → verified API `DENY`** with clear coverage and timestamps, while surfacing remaining `ALLOW` paths for remediation. Simply counting logs carrying a `correlationId` is not enough.
 
-**Câu 24.** Đâu là dấu hiệu tốt nhất rằng log correlation giúp giảm quyền truy cập tồn dư?
+## 39. Reference material and items to verify against real systems
 
-**Trả lời:** Nó nối được **JML effective event → actual target grant/session/token state → verified API DENY**, có coverage và thời gian rõ, đồng thời phát hiện đường còn ALLOW để remediation. Đếm số log có correlationId không đủ.
-
-## 39. Tài liệu nền và những điểm cần xác minh với hệ thống thực
-
-| Chủ đề | Tài liệu/hệ sinh thái liên quan | Điều cần kiểm trong thực tế |
+| Topic | Related standards/ecosystems | What to verify in practice |
 | --- | --- | --- |
-| **Distributed tracing** | W3C Trace Context; OpenTelemetry specification, semantic conventions và context propagation. | Trace headers/baggage được xử lý tại trust boundary, sampling và span links. |
-| **Identity provisioning** | SCIM Core Schema/Protocol: RFC 7643, RFC 7644. | User/group IDs, externalId semantics, PATCH/bulk/readback và app-local grants. |
-| **OAuth/OIDC** | OAuth 2.0 và access token/introspection/revocation specs; OpenID Connect Core. | Issuer+subject, session/token/grant lifecycle, audience và provider logging. |
-| **SAML federation** | SAML 2.0 Core/Profiles và identity provider contracts. | NameID format, SP mapping và attribute minimization. |
-| **Security logging** | NIST SP 800-92; OWASP Logging Cheat Sheet. | Schema, clock quality, log injection, redaction, incident response. |
-| **Audit controls** | NIST SP 800-53 Audit and Accountability family hoặc control framework được tổ chức áp dụng. | Evidence provenance, access controls, retention, tamper resistance, SoD. |
-| **Time format** | RFC 3339 / ISO 8601 và clock synchronization practices. | occurredAt, ingestedAt, effectiveAt/verifiedAt và drift. |
-| **SIEM/SOAR** | Tài liệu của nền tảng SIEM/stream processor được sử dụng. | Join semantics, event-time windows, duplicate delivery, RBAC/tenant isolation. |
-| **IAM lifecycle** | Quy trình nội bộ HRIS/IGA/IdP/SCIM/PAM và policy RBAC/ABAC/SoD. | Stable principal mapping, approval states, required targets và revoke SLA. |
+| **Distributed tracing** | W3C Trace Context; OpenTelemetry specifications, semantic conventions, context propagation. | Trace header/baggage handling at trust boundaries, sampling, span links. |
+| **Identity provisioning** | SCIM Core Schema/Protocol: RFC 7643, RFC 7644. | User/group IDs, `externalId` semantics, PATCH/bulk/readback, app-local grants. |
+| **OAuth/OIDC** | OAuth 2.0 and access token/introspection/revocation specs; OpenID Connect Core. | Issuer+subject, session/token/grant lifecycles, audience, provider logging. |
+| **SAML federation** | SAML 2.0 Core/Profiles and IdP contracts. | NameID formats, SP mappings, attribute minimization. |
+| **Security logging** | NIST SP 800-92; OWASP Logging Cheat Sheet. | Schemas, clock quality, log injection, redaction, incident response. |
+| **Audit controls** | NIST SP 800-53 Audit and Accountability family or organizational control frameworks. | Evidence provenance, access controls, retention, tamper resistance, SoD. |
+| **Time format** | RFC 3339 / ISO 8601 and clock synchronization practices. | `occurredAt`, `ingestedAt`, `effectiveAt`/`verifiedAt`, and drift. |
+| **SIEM/SOAR** | Documentation of the deployed SIEM/stream processor. | Join semantics, event-time windows, duplicate delivery, RBAC/tenant isolation. |
+| **IAM lifecycle** | Internal HRIS/IGA/IdP/SCIM/PAM workflows and RBAC/ABAC/SoD policies. | Stable principal mappings, approval states, required targets, revocation SLAs. |
 
-Những ví dụ JSON, SQL và Java trong bài là **mô hình học tập**, không phải schema hoặc code triển khai nguyên trạng. Khi áp vào doanh nghiệp cần đối chiếu **nhà cung cấp IdP, SIEM, workflow engine, database, token profiles, risk policy và cơ chế authorization của từng target**, sau đó kiểm thử trên môi trường được cho phép.
+The JSON, SQL, and Java examples in this lesson are **learning models**, not production schemas or drop-in code. When applying them to an enterprise, reconcile against **actual IdP vendors, SIEMs, workflow engines, databases, token profiles, risk policies, and target authorization mechanisms**, then test in authorized environments.
 
 ---
 
-**Ghi nhớ:** **Log correlation trong IAM không chỉ là gắn một traceId lên mọi dòng log.** Cần liên kết **identity có thẩm quyền, business correlation, causal event references, timestamps đáng tin, approved entitlements và effective API decisions** xuyên **HRIS → IGA → IdP/SSO → SCIM → ứng dụng/PEP**. Với **Joiner–Mover–Leaver**, một sự kiện cấp/thu hồi quyền chỉ được xem là hoàn tất về mặt kiểm soát khi các **target bắt buộc có bằng chứng access hợp lệ ALLOW và access bị thu hồi DENY** theo policy, không nhầm connector ACK, SSO logout hay log ingestion với kết quả thực tế. Correlation có ích khi đi kèm **privacy, provenance, audit integrity, reconciliation, SoD, service identity context và coverage minh bạch**, để phát hiện **quyền truy cập tồn dư** và giúp tổ chức điều tra, khắc phục đúng người, đúng quyền, đúng hệ thống.
+**Remember:** **Log correlation in IAM is more than stamping a `traceId` on every log line.** Connect **authoritative identities, business correlations, causal event references, reliable timestamps, approved entitlements, and effective API decisions** across **HRIS → IGA → IdP/SSO → SCIM → apps/PEPs**. In **Joiner–Mover–Leaver**, an access grant/revocation control is complete only when **required targets hold evidence that valid access `ALLOW`s and revoked access `DENY`s** per policy—never mistaking connector ACKs, SSO logouts, or log ingestion for real enforcement. Correlation proves valuable when paired with **privacy, provenance, audit integrity, reconciliation, SoD, service identity context, and transparent coverage**, enabling the detection of **residual access** and accurate investigation and remediation for the right person, right access, and right system.

@@ -1,198 +1,198 @@
-# Log admin của PAM
+# PAM Admin Logs
 
-## 1. Vì sao phải ghi lại hoạt động quản trị chính hệ thống PAM?
+## 1. Why Log Administrative Activity on the PAM System Itself?
 
-Privileged Access Management (PAM) kiểm soát các quyền nhạy cảm: ai được lấy credential, mở phiên quản trị, thực hiện tác vụ với quyền cao và sử dụng quyền đó trong bao lâu. Nhưng bản thân PAM cũng có tài khoản quản trị, policy, cấu hình vault, connector, cơ chế phê duyệt và cấu hình lưu bằng chứng. Người thay đổi những thành phần này có thể tác động đến rất nhiều hệ thống đích cùng lúc.
+Privileged Access Management (PAM) governs sensitive rights: who may retrieve credentials, open administrative sessions, execute tasks with elevated privileges, and use those privileges for how long. Yet PAM itself also has administrative accounts, policies, vault configurations, connectors, approval mechanisms, and evidence storage settings. Anyone modifying those components can affect many target systems at once.
 
-Vì vậy, ngoài việc biết một kỹ sư đã làm gì trên máy chủ, tổ chức cần trả lời được câu hỏi: **ai đã thay đổi cách PAM cho phép, giới hạn và ghi lại hoạt động đó?**
+Therefore, beyond knowing what an engineer did on a server, an organization must be able to answer: **who changed how PAM permits, limits, and logs that activity?**
 
-Ví dụ, một phiên SSH có thể hoàn toàn phù hợp với policy tại thời điểm truy cập. Tuy nhiên, năm phút trước phiên đó, một quản trị viên đã bỏ yêu cầu phê duyệt và tắt ghi phiên cho nhóm máy chủ production. Nếu chỉ xem log phiên, người điều tra sẽ bỏ qua thay đổi tạo điều kiện cho truy cập.
+For example, an SSH session may completely comply with policy at access time. Five minutes before that session, however, an administrator removed the approval requirement and disabled session recording for the production server group. Looking only at session logs, investigators would miss the change that enabled the access.
 
-Log admin của PAM là dấu vết về hoạt động trên **mặt phẳng quản trị của PAM**. Trong bài này, “admin” bao gồm quản trị viên con người, tài khoản dịch vụ, pipeline và API client có khả năng thay đổi cấu hình hay quyền của nền tảng, không chỉ người đăng nhập vào giao diện quản trị.
+PAM admin logs are the audit trail of activity on the **PAM management plane**. In this lesson, “admin” encompasses human administrators, service accounts, pipelines, and API clients capable of altering platform configuration or permissions—not only users logging into the admin UI.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Phân biệt log admin PAM với log truy cập credential, log phiên và log vận hành.
-- Xác định những thao tác quản trị cần có bằng chứng.
-- Thiết kế sự kiện cho biết chủ thể, thay đổi, kết quả và chuỗi phê duyệt.
-- Bảo vệ log trước sửa, xóa, ngừng thu thập và lạm dụng quyền đọc.
-- Dùng log admin để phát hiện thay đổi nguy hiểm và dựng lại một tình huống điều tra.
+- Distinguish PAM admin logs from credential access logs, session logs, and operational logs.
+- Identify administrative operations that require evidence.
+- Design events indicating subject, change, outcome, and approval chain.
+- Protect logs against modification, deletion, collection disablement, and read-privilege abuse.
+- Use admin logs to detect dangerous changes and reconstruct an investigation scenario.
 
-## 2. Ranh giới của log admin
+## 2. Boundaries of Admin Logs
 
-Một nền tảng PAM thường phát ra nhiều nhóm sự kiện. Chúng bổ sung cho nhau nhưng không thay thế nhau.
+A PAM platform typically emits multiple event groups. They complement one another without replacing one another.
 
-| Nhóm log | Câu hỏi chính | Ví dụ |
+| Log Group | Key Question | Examples |
 |---|---|---|
-| Admin audit | Ai thay đổi cơ chế quản trị PAM? | Sửa policy JIT, gán vai trò quản trị vault |
-| Credential access | Ai yêu cầu hoặc sử dụng bí mật? | Checkout credential, yêu cầu cấp credential động |
-| Session audit | Ai mở phiên và hoạt động trong phiên ra sao? | Mở phiên RDP qua broker, gắn bản ghi phiên |
-| Authentication | Chủ thể được xác thực như thế nào? | Đăng nhập, bước xác thực bổ sung thất bại |
-| Operational log | Nền tảng đang vận hành thế nào? | Collector không kết nối được đích lưu log |
-| Log của hệ thống đích | Tài nguyên đích thực sự nhận và thực thi gì? | Hệ điều hành ghi nhận thay đổi nhóm quản trị |
+| Admin audit | Who changed PAM governance mechanisms? | Edit JIT policy, assign vault admin role |
+| Credential access | Who requested or used a secret? | Credential checkout, dynamic credential request |
+| Session audit | Who opened a session and what happened inside? | Open RDP session via broker, attach session recording |
+| Authentication | How was the subject authenticated? | Login, failed step-up authentication |
+| Operational log | How is the platform operating? | Collector failed to connect to log destination |
+| Target system log | What did the target resource actually receive and execute? | OS recorded admin group modification |
 
-Một sự kiện có thể liên quan nhiều nhóm. Đăng nhập vào console admin là sự kiện xác thực, đồng thời là ngữ cảnh quan trọng cho các thao tác admin sau đó. Đọc một credential khôi phục phục vụ bảo trì PAM có thể đồng thời là truy cập bí mật và một hoạt động nhạy cảm của quản trị nền tảng.
+A single event may span multiple groups. Logging into the admin console is an authentication event while also providing critical context for subsequent admin actions. Reading a recovery credential for PAM maintenance can simultaneously be secret access and a sensitive platform admin activity.
 
-Không nên gom tất cả vào một loại “admin activity” quá chung chung. Cần phân loại đủ rõ để người điều tra biết đó là **đăng nhập**, **yêu cầu thay đổi**, **thay đổi đã được áp dụng**, hay chỉ là **thử thực hiện nhưng bị từ chối**.
+Do not lump everything into an overly broad “admin activity” type. Classify clearly enough for investigators to tell whether it was a **login**, a **change request**, an **applied change**, or merely a **denied attempt**.
 
-### 2.1. Tên tài khoản không quyết định loại sự kiện
+### 2.1. Account Name Does Not Determine Event Type
 
-Tài khoản có tên `pam-admin` mở phiên vào máy chủ ứng dụng không làm cho toàn bộ phiên đó trở thành log cấu hình PAM. Ngược lại, một service account mang tên `automation-reader` nhưng đang được cấp quyền sửa policy vẫn tạo ra hoạt động admin khi gọi API cập nhật policy.
+An account named `pam-admin` opening a session to an application server does not turn that entire session into a PAM configuration log. Conversely, a service account named `automation-reader` that holds policy-edit rights still produces admin activity when calling the policy update API.
 
-Phân loại theo **hành động và đối tượng chịu tác động**, kết hợp quyền thực tế tại thời điểm hành động. Không suy luận chỉ từ username hay nhãn vai trò hiện tại.
+Classify by **action and impacted object**, combined with actual privileges at action time. Do not infer solely from current username or role label.
 
-### 2.2. PAM không tự nhìn thấy mọi thay đổi ngoài nó
+### 2.2. PAM Does Not Automatically See Every Change Outside Itself
 
-Nếu quản trị viên máy chủ sửa trực tiếp file cấu hình hoặc cơ sở dữ liệu mà không đi qua API của PAM, ứng dụng có thể không phát ra cùng loại sự kiện như khi thay đổi qua console.
+If a server administrator edits configuration files or databases directly without going through PAM APIs, the application may not emit the same event types as console changes.
 
-Do đó, phạm vi bằng chứng cần bao gồm các đường quản trị thực sự tồn tại:
+Consequently, evidence scope must encompass the administrative paths that actually exist:
 
-- Giao diện web và API quản trị.
-- CLI, công cụ bảo trì và automation.
-- Hệ điều hành, cơ sở dữ liệu và nền tảng chạy PAM.
-- Hạ tầng lưu bản ghi phiên, audit store và bản sao lưu.
-- Nhà cung cấp định danh hoặc hệ thống quản lý nhóm nếu chúng quyết định quyền admin PAM.
+- Web console and management APIs.
+- CLI, maintenance tools, and automation.
+- Operating system, database, and platform running PAM.
+- Infrastructure storing session recordings, audit stores, and backups.
+- Identity providers or group management systems if they determine PAM admin rights.
 
-Log admin ở lớp ứng dụng là một phần của chuỗi bằng chứng. Nó không tự chứng minh rằng không có thay đổi ở lớp thấp hơn.
+Application-layer admin logs are one part of the evidence chain. They do not by themselves prove no changes occurred at lower layers.
 
-## 3. Những hoạt động quản trị cần có dấu vết
+## 3. Administrative Activities Requiring an Audit Trail
 
-Không chỉ ghi các thay đổi thành công. Một yêu cầu bị từ chối, một lần xuất dữ liệu audit hay một thao tác thay đổi chính cấu hình logging đều có thể quan trọng.
+Do not log only successful changes. A denied request, an audit data export, or an operation altering logging settings themselves can all be significant.
 
-### 3.1. Danh tính và quyền quản trị
+### 3.1. Administrative Identities and Privileges
 
-Các sự kiện cần xem xét gồm:
+Events to consider include:
 
-- Tạo, vô hiệu hóa, khôi phục hoặc xóa tài khoản quản trị.
-- Gán hoặc thu hồi vai trò admin, thay đổi phạm vi tenant, vault hay nhóm tài nguyên.
-- Thay đổi nhóm được ánh xạ từ hệ thống định danh.
-- Tạo API client, thay đổi quyền hoặc chủ sở hữu của automation identity.
-- Thay đổi yêu cầu MFA, cơ chế federation hoặc đường đăng nhập dự phòng.
-- Kích hoạt và kết thúc quyền quản trị JIT.
-- Sử dụng tài khoản hoặc quy trình break-glass.
+- Creating, disabling, restoring, or deleting administrative accounts.
+- Assigning or revoking admin roles; modifying tenant, vault, or resource group scopes.
+- Changing groups mapped from the identity provider.
+- Creating API clients; altering permissions or ownership of automation identities.
+- Modifying MFA requirements, federation mechanisms, or fallback login paths.
+- Activating and terminating JIT admin privileges.
+- Using break-glass accounts or procedures.
 
-Khi ghi việc gán vai trò, cần lưu vai trò và phạm vi tại thời điểm đó. Một bản ghi chỉ nói “user updated” không cho biết người đó vừa được quyền đọc báo cáo hay toàn quyền quản trị vault.
+When logging role assignments, store the role and scope at that moment. A record saying only “user updated” fails to show whether the person just received report-reading rights or full vault admin rights.
 
-### 3.2. Policy cấp quyền và kiểm soát phiên
+### 3.2. Grant Policies and Session Controls
 
-Những thay đổi có ảnh hưởng trực tiếp đến least privilege và JIT/JEA cần quan sát được:
+Changes directly affecting least privilege and JIT/JEA must be observable:
 
-- Thời hạn cấp quyền, giới hạn phiên đồng thời, tập lệnh hoặc tác vụ được phép.
-- Yêu cầu phê duyệt, người phê duyệt và số cấp phê duyệt.
-- Điều kiện thiết bị, mạng nguồn hoặc mức độ xác thực.
-- Cơ chế che credential, giới hạn truyền file, clipboard hoặc chuyển tiếp kết nối.
-- Yêu cầu ghi phiên và cách xử lý khi dịch vụ ghi phiên không hoạt động.
-- Ngoại lệ cho tài khoản, nhóm người dùng hoặc nhóm tài nguyên.
-- Quy tắc tự động hết hạn và thu hồi.
+- Grant durations, concurrent session limits, allowed scripts or tasks.
+- Approval requirements, approvers, and approval tiers.
+- Device conditions, source network conditions, or authentication assurance levels.
+- Credential masking mechanisms, file transfer, clipboard, or connection forwarding restrictions.
+- Session recording requirements and behavior when the recording service is down.
+- Exceptions for accounts, user groups, or resource groups.
+- Automatic expiration and revocation rules.
 
-Cần phân biệt sửa một bản nháp policy với kích hoạt policy cho production. Hai sự kiện này có mức tác động khác nhau.
+Distinguish editing a draft policy from activating a policy for production. These two events carry different impact levels.
 
-### 3.3. Vault, credential và connector
+### 3.3. Vaults, Credentials, and Connectors
 
-Ví dụ về hoạt động admin cần ghi:
+Examples of admin activities to log:
 
-- Tạo, đổi chủ sở hữu hoặc thay phạm vi vault.
-- Onboard, chuyển nhóm hoặc loại bỏ tài khoản đặc quyền.
-- Đổi lịch rotation, cơ chế reconcile hoặc cấu hình xác minh credential.
-- Tạo, sửa, vô hiệu hóa connector và thay đổi phạm vi hệ thống đích.
-- Thay đổi cách ứng dụng được nhận bí mật.
-- Cập nhật tham chiếu khóa, certificate hoặc cấu hình bảo vệ dữ liệu.
+- Creating, changing owners, or altering scopes of vaults.
+- Onboarding, regrouping, or offboarding privileged accounts.
+- Changing rotation schedules, reconciliation mechanisms, or credential verification configs.
+- Creating, editing, or disabling connectors and modifying target system scopes.
+- Changing how applications retrieve secrets.
+- Updating key references, certificates, or data protection settings.
 
-**Ghi hoạt động thay đổi bí mật không đồng nghĩa ghi giá trị bí mật.** Log có thể cho biết credential nào đã được thay, phiên bản nào được kích hoạt, kết quả thế nào và ai thực hiện; không chứa mật khẩu, private key hay token mới.
+**Logging secret-change activity does not mean logging secret values.** Logs can indicate which credential changed, which version activated, the outcome, and who performed it—never containing the new password, private key, or token.
 
-### 3.4. Chính sách audit, dữ liệu và phục hồi
+### 3.4. Audit, Data, and Recovery Policies
 
-Đây là nhóm đặc biệt nhạy cảm vì có thể ảnh hưởng khả năng chứng minh các hoạt động khác:
+This category is especially sensitive because it can impair the ability to prove all other activities:
 
-- Bật, tắt hoặc đổi phạm vi ghi audit.
-- Thay đổi nơi gửi log, cấu hình xác thực kênh gửi hoặc bộ lọc sự kiện.
-- Sửa thời hạn lưu giữ, quyền xóa, cơ chế khóa lưu trữ hoặc legal hold nếu có.
-- Xóa, xuất, tải xuống hoặc thay đổi quyền đọc log và bản ghi phiên.
-- Thực hiện backup, restore và khôi phục cấu hình.
-- Nâng cấp, rollback phiên bản hoặc thay đổi cấu hình cụm PAM.
-- Thay đổi cấu hình thời gian, chứng thư hoặc khóa bảo vệ bằng chứng.
+- Enabling, disabling, or changing audit logging scope.
+- Changing log destinations, transport authentication configs, or event filters.
+- Modifying retention periods, deletion permissions, storage locks, or legal holds if present.
+- Deleting, exporting, downloading, or changing read rights for logs and session recordings.
+- Performing backups, restores, and configuration recovery.
+- Upgrading, rolling back versions, or changing PAM cluster settings.
+- Altering time settings, certificates, or evidence-protection keys.
 
-Hoạt động đọc và xuất dữ liệu audit cũng cần kiểm soát: log có thể tiết lộ cấu trúc hạ tầng, danh tính quản trị viên và thông tin sự cố. Không nên mặc định người đọc được báo cáo cũng được tải toàn bộ bản ghi thô.
+Audit reading and exporting also require control: logs can reveal infrastructure topology, administrator identities, and incident details. Do not assume someone permitted to read reports should also download all raw records.
 
-## 4. Một sự kiện admin cần nói được điều gì?
+## 4. What Must an Admin Event Say?
 
-Có thể dùng sáu câu hỏi để đánh giá một bản ghi:
+Six questions can evaluate a record:
 
-1. **Ai** thực hiện, và nếu là automation thì đại diện cho ai?
-2. **Làm gì** qua console, API, CLI hay đường bảo trì?
-3. **Tác động vào đâu**, với phạm vi và phiên bản đối tượng nào?
-4. **Điều gì thay đổi**, ở mức đủ phục vụ điều tra nhưng không lộ bí mật?
-5. **Kết quả thực tế là gì**, đã được áp dụng hay mới tiếp nhận?
-6. **Dựa trên quyền và phê duyệt nào**, tại thời điểm thực hiện?
+1. **Who** performed it, and if automation, on whose behalf?
+2. **What** was done via console, API, CLI, or maintenance path?
+3. **What was impacted**, with what scope and object version?
+4. **What changed**, detailed enough for investigation without exposing secrets?
+5. **What was the actual outcome**, applied or merely accepted?
+6. **Under what privilege and approval**, at execution time?
 
-### 4.1. Các trường cốt lõi
+### 4.1. Core Fields
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative Fields | Meaning |
 |---|---|---|
-| Định danh sự kiện | `event_id`, `event_type`, `schema_version` | Nhận diện, phân loại và đọc đúng cấu trúc |
-| Nguồn phát | `source.instance_id`, `source.epoch`, `source.sequence` | Phân biệt node và theo dõi khoảng trống khi nguồn hỗ trợ sequence |
-| Thời gian | `occurred_at`, `received_at` | Tách lúc xảy ra và lúc collector nhận |
-| Chủ thể | `actor.subject_id`, `actor.type`, `actor.session_id` | Danh tính ổn định và phiên thực hiện |
-| Đại diện | `initiated_by`, `delegated_by` | Truy nguồn yêu cầu khi có cơ chế ủy quyền |
-| Ngữ cảnh truy cập | `channel`, `client_id`, `source_address`, `auth_context` | Đường thực hiện và trạng thái xác thực liên quan |
-| Đối tượng | `resource.type`, `resource.id`, `resource.scope` | Đối tượng và phạm vi chịu tác động |
-| Thao tác | `action`, `changed_fields` | Hành động có nghĩa rõ ràng |
-| Kết quả | `outcome`, `reason_code`, `effective_revision` | Trạng thái xử lý và lý do |
-| Liên kết | `request_id`, `change_id`, `approval_id`, `job_id` | Nối yêu cầu, phê duyệt và thực thi |
-| Kiểm chứng | `integrity`, `export_batch_id` nếu có | Tham chiếu cơ chế kiểm chứng hoặc gói bằng chứng |
+| Event identification | `event_id`, `event_type`, `schema_version` | Identify, classify, and parse structure accurately |
+| Emitter | `source.instance_id`, `source.epoch`, `source.sequence` | Distinguish nodes and track gaps when source supports sequences |
+| Timestamps | `occurred_at`, `received_at` | Separate occurrence from collector receipt |
+| Subject | `actor.subject_id`, `actor.type`, `actor.session_id` | Stable identity and executing session |
+| Delegation | `initiated_by`, `delegated_by` | Trace request origin when delegation exists |
+| Access context | `channel`, `client_id`, `source_address`, `auth_context` | Execution path and relevant auth state |
+| Target object | `resource.type`, `resource.id`, `resource.scope` | Impacted object and scope |
+| Operation | `action`, `changed_fields` | Action with clear semantics |
+| Outcome | `outcome`, `reason_code`, `effective_revision` | Processing state and reason |
+| Linkage | `request_id`, `change_id`, `approval_id`, `job_id` | Connect request, approval, and execution |
+| Verification | `integrity`, `export_batch_id` if any | Reference verification mechanisms or evidence packages |
 
-Đây là một mô hình thiết kế minh họa, không phải schema bắt buộc của sản phẩm cụ thể.
+This is an illustrative design model, not a mandatory schema for any specific product.
 
-Không phải hệ thống nào cũng có đủ mọi trường. Trường không được hỗ trợ phải được thể hiện rõ là thiếu hoặc không áp dụng; không tự điền “MFA=true”, địa chỉ máy người dùng hay danh tính người khởi tạo khi không có bằng chứng.
+Not every system supports every field. Unsupported fields must be explicitly marked missing or not applicable; never auto-fill “MFA=true,” user machine address, or initiator identity without evidence.
 
-### 4.2. Danh tính phải đủ bền để điều tra về sau
+### 4.2. Identities Must Be Durable Enough for Future Investigations
 
-Display name và email có thể đổi; tài khoản có thể bị xóa. Vì vậy, nên giữ định danh chủ thể ổn định cùng một snapshot thích hợp của tên hiển thị tại thời điểm sự kiện.
+Display names and emails can change; accounts can be deleted. Therefore, preserve stable subject IDs alongside an appropriate snapshot of the display name at event time.
 
-Trong môi trường nhiều tenant hoặc nhiều miền định danh, `subject_id=1042` chưa chắc duy nhất. Cần kèm issuer hoặc namespace của danh tính và tenant liên quan.
+In multi-tenant or multi-directory environments, `subject_id=1042` may not be unique. Include the identity issuer or namespace and relevant tenant.
 
-Với automation, phân biệt:
+For automation, distinguish:
 
-- API client thực sự gọi PAM.
-- Pipeline hoặc job tạo yêu cầu.
-- Người khởi chạy hoặc phê duyệt nếu được hệ thống nguồn ghi nhận đáng tin cậy.
-- Danh tính hiệu lực mà PAM dùng để ra quyết định.
+- The API client actually calling PAM.
+- The pipeline or job generating the request.
+- The launcher or approver if reliably recorded by the source system.
+- The effective identity PAM used to make the decision.
 
-Không chấp nhận một HTTP header do client tự gửi như bằng chứng chắc chắn về “người đứng sau”. Danh tính đại diện cần được ràng buộc bằng cơ chế xác thực và ủy quyền phù hợp.
+Do not accept a client-supplied HTTP header as reliable proof of “the person behind it.” Delegated identities must be bound by proper authentication and authorization mechanisms.
 
-### 4.3. Thành công ở tầng HTTP chưa chắc là thay đổi đã có hiệu lực
+### 4.3. HTTP-Layer Success Does Not Mean the Change Took Effect
 
-Một API có thể tiếp nhận yêu cầu rồi đưa vào hàng đợi. Việc trả kết quả “accepted” không chứng minh policy đã được áp dụng.
+An API may accept a request and enqueue it. Returning “accepted” does not prove the policy was applied.
 
-Có thể tách chuỗi trạng thái như sau:
+State transitions can be separated as follows:
 
 ~~~text
-Yêu cầu được tiếp nhận
+Request received
         |
         v
-Kiểm tra quyền và điều kiện
+Check privileges and conditions
         |
-        +---- bị từ chối ----> DENIED
-        |
-        v
-Chờ phê duyệt / chờ thực thi
-        |
-        +---- lỗi -----------> FAILED
+        +---- denied ----------> DENIED
         |
         v
-Thay đổi được commit -------> APPLIED
+Pending approval / pending execution
+        |
+        +---- error -----------> FAILED
         |
         v
-Phân phối tới các node -----> DEPLOYMENT_COMPLETED / PARTIAL / FAILED
+Change committed ----------> APPLIED
+        |
+        v
+Distributed to nodes ------> DEPLOYMENT_COMPLETED / PARTIAL / FAILED
 ~~~
 
-Tên trạng thái tùy thiết kế. Điều cốt lõi là không gộp “yêu cầu hợp lệ”, “đã commit” và “mọi node đã sử dụng cấu hình mới” thành một kết quả duy nhất khi chúng thực sự là các bước khác nhau.
+State names depend on design. The core rule is never collapsing “valid request,” “committed,” and “all nodes running new config” into a single outcome when they are actually separate steps.
 
-Nếu một lần cập nhật hàng loạt chỉ thành công cho một phần đối tượng, log cần phản ánh kết quả từng phần hoặc tham chiếu một báo cáo chi tiết được bảo vệ tương ứng.
+If a bulk update succeeds for only part of the objects, logs must reflect partial outcomes or link to a corresponding protected detail report.
 
-## 5. Ví dụ sự kiện thay đổi policy
+## 5. Policy Change Event Example
 
-Giả sử policy `policy-prod-ssh` được sửa để giảm thời hạn quyền JIT từ 60 phút xuống 30 phút. Giá trị thời hạn không phải bí mật nên có thể ghi chênh lệch trực tiếp.
+Suppose `policy-prod-ssh` is edited to lower maximum JIT duration from 60 minutes to 30 minutes. Duration values are non-secret, so the diff can be logged directly.
 
 ~~~json
 {
@@ -244,22 +244,22 @@ Giả sử policy `policy-prod-ssh` được sửa để giảm thời hạn quy
 }
 ~~~
 
-Địa chỉ nguồn, thời điểm collector nhận và nhãn tuyến thu thập có thể được bổ sung trong envelope tại nơi tiếp nhận. Cần phân biệt trường do ứng dụng gốc phát với trường do collector bổ sung.
+Source address, collector receipt timestamp, and collection pipeline tags can be added in an envelope at ingestion. Distinguish fields emitted by the origin application from fields added by the collector.
 
-Bản ghi trên hữu ích vì có thể nối với:
+The record above is useful because it connects to:
 
-- Sự kiện xác thực `auth-64e`.
-- Yêu cầu thay đổi `change-826`.
-- Quyết định phê duyệt `approval-551`.
-- Policy revision 17 và 18.
-- Sự kiện phân phối revision 18 đến các node.
-- Phiên quản trị phát sinh sau khi revision mới có hiệu lực.
+- Authentication event `auth-64e`.
+- Change request `change-826`.
+- Approval decision `approval-551`.
+- Policy revisions 17 and 18.
+- Events distributing revision 18 to nodes.
+- Administrative sessions initiated after the new revision took effect.
 
-Một `approval_id` tồn tại trong JSON chưa đủ chứng minh thay đổi đã được phê duyệt đúng. Cần kiểm tra bản phê duyệt đó gắn với đúng nội dung, phạm vi và phiên bản thay đổi; không phải một ticket bất kỳ được nhập vào ô lý do.
+An `approval_id` present in JSON does not by itself prove the change was properly approved. Verify that the approval binds to the exact change content, scope, and revision—not an arbitrary ticket typed into a reason box.
 
-### 5.1. Khi thay đổi liên quan bí mật
+### 5.1. When Changes Involve Secrets
 
-Ví dụ đổi credential của một connector chỉ nên chứa metadata an toàn:
+For example, rotating a connector's credential should contain only safe metadata:
 
 ~~~json
 {
@@ -279,400 +279,400 @@ Ví dụ đổi credential của một connector chỉ nên chứa metadata an t
 }
 ~~~
 
-Đây là phần nội dung minh họa đã lược các trường envelope, không phải một sự kiện hoàn chỉnh thay thế schema ở trên.
+This is an illustrative body omitting envelope fields, not a complete event replacing the schema above.
 
-Không ghi password cũ/mới, bearer token, cookie phiên, private key, mã phục hồi hoặc payload yêu cầu thô. Cũng không mặc định băm mật khẩu rồi ghi vào log là an toàn: dữ liệu dẫn xuất vẫn có thể gây rủi ro và thường không cần thiết cho mục tiêu audit.
+Never log old/new passwords, bearer tokens, session cookies, private keys, recovery codes, or raw request payloads. Nor assume hashing passwords before logging is safe: derived data can still create risks and is usually unnecessary for audit goals.
 
-Với đối tượng cấu hình chứa cả dữ liệu công khai lẫn bí mật, nên dùng danh sách trường được phép ghi. Việc che chuỗi có tên “password” đơn thuần có thể bỏ sót bí mật nằm trong URL, header hoặc trường có tên khác.
+For configuration objects holding both public data and secrets, use an allowlist of loggable fields. Masking strings named “password” alone can miss secrets inside URLs, headers, or differently named fields.
 
-## 6. Ghi thay đổi đủ rõ mà không biến log thành kho dữ liệu nhạy cảm
+## 6. Logging Clear Changes Without Turning Logs into a Sensitive Data Store
 
-### 6.1. Lưu chênh lệch có kiểm soát
+### 6.1. Store Controlled Diffs
 
-“Updated configuration” thường quá ít thông tin. Lưu toàn bộ request body lại thường quá nhiều.
+“Updated configuration” is usually too little information. Storing the entire request body is usually too much.
 
-Một cách thiết kế thực dụng là:
+A practical design is:
 
-1. Xác định loại đối tượng và các trường cấu hình được phép xuất hiện trong log.
-2. Ghi tên trường thay đổi, revision trước/sau và chênh lệch an toàn.
-3. Với trường bí mật, chỉ ghi việc đã thay đổi cùng tham chiếu phiên bản nếu phù hợp.
-4. Nếu cần snapshot đầy đủ phục vụ phục hồi, lưu ở kho riêng được bảo vệ và chỉ tham chiếu trong log.
+1. Identify object types and configuration fields permitted to appear in logs.
+2. Record changed field names, before/after revisions, and safe diffs.
+3. For secret fields, record only that they changed alongside version references if appropriate.
+4. If full snapshots are needed for recovery, store them in a separate protected store and reference them in logs.
 
-Phải bảo vệ cả giá trị trước và sau. Một credential đã bị thay vẫn có thể có giá trị ở nơi khác hoặc trong một khoảng thời gian chuyển tiếp.
+Protect both before and after values. A rotated credential may still remain valid elsewhere or during a transition window.
 
-### 6.2. Ràng buộc thay đổi với phê duyệt
+### 6.2. Bind Changes to Approvals
 
-Một chuỗi đáng tin cậy cần liên kết được:
+A trustworthy chain must link:
 
 ~~~text
-Nội dung thay đổi được đề nghị
+Proposed change content
             |
             v
-Phiên bản / dấu vết nội dung được phê duyệt
+Approved version / content digest
             |
             v
-Danh tính người phê duyệt và quyết định
+Approver identity and decision
             |
             v
-Thao tác áp dụng đúng nội dung đó
+Operation applying that exact content
             |
             v
-Revision có hiệu lực và kết quả phân phối
+Effective revision and distribution result
 ~~~
 
-Nếu người thực hiện sửa payload sau phê duyệt, hệ thống phải phát hiện sự khác biệt hoặc yêu cầu phê duyệt lại theo policy. Log cần giúp phân biệt “đã có ticket” với “đúng thay đổi này đã được duyệt”.
+If the executor edits the payload after approval, the system must detect the difference or require re-approval per policy. Logs should help distinguish “a ticket existed” from “this exact change was approved.”
 
-Với thay đổi khẩn cấp, bằng chứng có thể theo quy trình break-glass riêng: lý do, người kích hoạt, phạm vi, thời gian hết hạn và hậu kiểm. Không tạo bản ghi phê duyệt giả để làm cho quy trình khẩn cấp trông giống quy trình thông thường.
+For emergency changes, evidence can follow a separate break-glass procedure: reason, triggerer, scope, expiration, and post-incident review. Never synthesize fake approval records to make emergency procedures look like normal procedures.
 
-### 6.3. Bảo vệ định dạng log
+### 6.3. Protect Log Formatting
 
-Tên đối tượng, lý do thay đổi và thông điệp lỗi có thể chứa dữ liệu do người dùng cung cấp. Nếu đưa thẳng vào log dạng dòng, ký tự xuống dòng hoặc dấu phân cách có thể khiến một yêu cầu trông như nhiều sự kiện.
+Object names, change reasons, and error messages may contain user-supplied data. If written directly into line-oriented logs, newlines or delimiters can make one request appear as multiple events.
 
-Dùng serializer có cấu trúc, escape dữ liệu đúng định dạng, giới hạn độ dài trường và đánh dấu rõ việc cắt bớt. Không cắt mất `event_id`, danh tính hay kết quả mà vẫn xem sự kiện là đầy đủ.
+Use structured serializers, escape data properly for the format, enforce field length limits, and explicitly flag truncation. Never truncate `event_id`, identities, or outcomes while still treating the event as complete.
 
-Thông báo lỗi cần đủ để điều tra nhưng không xuất stack trace, connection string hoặc credential vào luồng audit phổ biến một cách tùy tiện. Chi tiết chẩn đoán nếu cần có thể thuộc log vận hành với quyền truy cập khác.
+Error messages should suffice for investigation without arbitrarily dumping stack traces, connection strings, or credentials into general audit streams. Diagnostic details, if needed, belong in operational logs with different access controls.
 
-## 7. Thu thập log theo hướng khó bị admin PAM tự che dấu
+## 7. Collecting Logs in Ways Hard for PAM Admins to Conceal
 
-Một tuyến thu thập có thể được tổ chức như sau:
+A collection pipeline can be organized as follows:
 
 ~~~mermaid
 flowchart LR
     A[Console / API / automation] --> B[PAM control plane]
-    B --> C[Audit event và hàng đợi bền vững]
-    C --> D[Collector hoặc tuyến chuyển tiếp]
-    D --> E[Kho audit tách quyền quản trị]
-    E --> F[Chỉ mục tìm kiếm / SIEM]
-    E --> G[Gói bằng chứng điều tra]
-    B --> H[Giám sát sức khỏe audit]
+    B --> C[Audit events and durable queue]
+    C --> D[Collector or forwarding pipeline]
+    D --> E[Admin-separated audit store]
+    E --> F[Search index / SIEM]
+    E --> G[Investigative evidence packages]
+    B --> H[Audit health monitoring]
     D --> H
     E --> H
-    H --> I[Cảnh báo vận hành và an ninh]
+    H --> I[Operational and security alerts]
 ~~~
 
-Sơ đồ này mô tả mục tiêu kiến trúc, không mặc định mọi PAM đều triển khai theo cấu trúc đó.
+This diagram describes an architectural goal; not every PAM automatically deploys in this exact layout.
 
-### 7.1. Ghi nhận sự kiện gắn với thay đổi
+### 7.1. Bind Event Recording to Changes
 
-Nếu ứng dụng sửa policy thành công rồi mới “cố gắng ghi log”, một lỗi tiến trình giữa hai bước có thể làm mất bằng chứng.
+If an application updates policy successfully and then “tries to write a log,” a process crash between the two steps can lose evidence.
 
-Tùy khả năng nền tảng, cần thiết kế để thay đổi và việc tạo dấu vết audit có ràng buộc đáng tin cậy, chẳng hạn lưu một audit record hoặc outbox bền vững cùng giao dịch của thay đổi, rồi chuyển tiếp độc lập. Với hệ phân tán, các bước ngoài cùng giao dịch vẫn cần trạng thái và cơ chế đối soát riêng.
+Depending on platform capabilities, design so changes and audit trail creation are reliably bound—for example, saving an audit record or durable outbox in the same transaction as the change, then forwarding independently. In distributed systems, steps outside the same transaction still need dedicated states and reconciliation.
 
-Không mặc định cứ đặt log statement ngay sau câu lệnh cập nhật là đã bảo đảm audit.
+Never assume placing a log statement right after an update call guarantees auditing.
 
-### 7.2. Tách quyền quản trị nguồn phát và kho bằng chứng
+### 7.2. Separate Source Admin Rights from Evidence Store Rights
 
-Một mô hình phân quyền có thể gồm:
+A permission model can include:
 
-| Vai trò | Quyền phù hợp | Giới hạn cần xem xét |
+| Role | Appropriate Permissions | Constraints to Consider |
 |---|---|---|
-| Admin vận hành PAM | Quản lý cấu hình PAM trong phạm vi được giao | Không tự xóa bằng chứng ở kho độc lập |
-| Audit writer | Gửi sự kiện vào tuyến thu thập | Không sửa hoặc truy vấn tùy ý log đã lưu |
-| Người vận hành logging | Quản lý collector và lưu trữ | Không tự cấp quyền truy cập production qua PAM |
-| Auditor / điều tra viên | Đọc, tìm kiếm, xuất dữ liệu theo phạm vi | Không sửa policy hay nội dung log |
-| Người phê duyệt thay đổi nhạy cảm | Phê duyệt theo phân công | Tránh tự duyệt thay đổi của chính mình khi policy yêu cầu tách nhiệm vụ |
+| PAM operations admin | Manage PAM config within assigned scope | Cannot delete evidence in independent store |
+| Audit writer | Submit events into collection pipeline | Cannot arbitrarily modify or query stored logs |
+| Logging operator | Manage collectors and storage | Cannot grant self production access via PAM |
+| Auditor / investigator | Read, search, export data within scope | Cannot modify policies or log contents |
+| Sensitive-change approver | Approve per assignment | Avoid self-approving own changes when policy requires SoD |
 
-Đây là mô hình mục tiêu. Quyền root, quyền quản trị cloud hoặc quyền với khóa mã hóa vẫn có thể ảnh hưởng bằng chứng. Phải đánh giá các đường quản trị thực tế, thay vì kết luận log an toàn chỉ vì giao diện PAM không có nút “delete”.
+This is a target model. Root privileges, cloud admin privileges, or encryption-key privileges can still affect evidence. Evaluate actual administrative paths rather than concluding logs are safe merely because the PAM UI lacks a “delete” button.
 
-### 7.3. Tính toàn vẹn không đồng nghĩa tính đầy đủ
+### 7.3. Integrity Does Not Equal Completeness
 
-Append-only, khóa lưu trữ, chữ ký hay chuỗi băm có thể hỗ trợ phát hiện hoặc hạn chế thay đổi sau khi ghi, tùy cách triển khai. Nhưng một chuỗi log còn nguyên vẹn không chứng minh rằng mọi sự kiện đáng lẽ phải phát ra đều đã được tạo.
+Append-only storage, retention locks, signatures, or hash chains can assist tamper detection or restriction after writing, depending on implementation. Yet an intact log chain does not prove every event that should have emitted was actually created.
 
-Cần phân biệt bốn thuộc tính:
+Distinguish four properties:
 
-- **Đầy đủ:** hoạt động thuộc phạm vi audit có được tạo sự kiện và chuyển tới đích hay không.
-- **Toàn vẹn:** dữ liệu đã lưu có bị sửa hoặc xóa ngoài quy trình hay không.
-- **Nguồn gốc:** có căn cứ xác định sự kiện đến từ thành phần nào.
-- **Khả dụng:** khi điều tra có tìm, đọc và xuất được bằng chứng hay không.
+- **Completeness:** whether activities in audit scope generated events and reached the destination.
+- **Integrity:** whether stored data was altered or deleted outside procedure.
+- **Provenance:** basis for identifying which component emitted the event.
+- **Availability:** whether evidence can be searched, read, and exported during investigations.
 
-Một file hash lưu ngay cạnh file log mà cùng một admin có thể thay cả hai chỉ cung cấp bảo vệ hạn chế. Nếu dùng chữ ký hoặc dấu kiểm chứng, việc giữ khóa, lưu checkpoint và phân tách quyền xác minh đều thuộc thiết kế.
+A hash file stored right beside a log file where the same admin can alter both provides limited protection. If signatures or verification proofs are used, key custody, checkpoint storage, and verification privilege separation are all part of the design.
 
-Ngay cả cơ chế kiểm chứng tốt cũng không bảo đảm nội dung nguồn phát là đúng khi chính nguồn phát đã bị chiếm quyền. Vì vậy cần đối chiếu với log định danh, log hạ tầng và hệ thống đích.
+Even strong verification mechanisms do not guarantee emitter content is truthful if the emitter itself was compromised. Therefore, reconcile against identity logs, infrastructure logs, and target systems.
 
-### 7.4. Chống mất log và quản lý bản sao
+### 7.4. Prevent Log Loss and Manage Duplicates
 
-Tuyến chuyển tiếp có thể retry và gửi lại cùng sự kiện. Giữ `event_id` ổn định qua các lần gửi giúp bên nhận nhận diện bản sao. Không tạo một sự kiện nghiệp vụ mới cho mỗi lần retry rồi đếm nhầm thành nhiều lần thay đổi policy.
+Forwarding pipelines may retry and resend the same event. Keeping `event_id` stable across deliveries lets receivers identify duplicates. Never generate a new business event for each retry and miscount it as multiple policy changes.
 
-Nếu dùng sequence, cần hiểu phạm vi của nó: theo node, stream, partition hay epoch khởi động. Không so sánh hai sequence của hai nguồn độc lập rồi kết luận mất log.
+If sequences are used, understand their scope: per node, stream, partition, or boot epoch. Do not compare two sequences from two independent sources and conclude logs were lost.
 
-Một khoảng trống sequence là tín hiệu cần đối soát, không phải tự động chứng minh có kẻ xóa log. Nguyên nhân còn có thể là tuyến lọc, nguồn khởi động lại hoặc cách cấp sequence của nền tảng.
+A sequence gap is a signal for reconciliation, not automatic proof someone deleted logs. Causes can also include filter routes, source restarts, or platform sequence allocation mechanics.
 
-## 8. Khi logging lỗi, PAM phải làm gì?
+## 8. When Logging Fails, What Must PAM Do?
 
-Không có một đáp án chung “luôn dừng tất cả” hoặc “luôn tiếp tục”. Quyết định phải gắn với mức rủi ro của thao tác và tính sẵn sàng cần bảo vệ.
+There is no universal answer of “always halt everything” or “always proceed.” Decisions must tie to operation risk and availability requirements.
 
-Phân biệt ít nhất hai tình huống:
+Distinguish at least two situations:
 
-1. Không gửi được ngay tới SIEM nhưng PAM vẫn ghi bền vững và hàng đợi còn dung lượng.
-2. Không thể tạo hoặc lưu bền vững audit record tại nguồn.
+1. Immediate delivery to SIEM fails, yet PAM still persists durably and the queue has capacity.
+2. Unable to create or durably persist the audit record at the source.
 
-Hai tình huống này có mức mất bằng chứng khác nhau.
+These two situations represent different levels of evidence loss.
 
-Một policy minh họa:
+An illustrative policy:
 
-| Tình trạng | Hướng xử lý minh họa |
+| Condition | Illustrative Handling |
 |---|---|
-| Đích SIEM chậm, hàng đợi bền vững bình thường | Tiếp tục theo policy, cảnh báo độ trễ, retry có kiểm soát |
-| Hàng đợi gần đầy | Cảnh báo sớm, ưu tiên khôi phục tuyến, hạn chế thao tác admin theo ngưỡng đã quy định |
-| Không lưu được audit của thay đổi có rủi ro cao | Chặn thay đổi theo policy hoặc dùng quy trình khẩn cấp được định nghĩa trước |
-| Tuyến audit bị tắt trái phép | Cảnh báo qua kênh độc lập và điều tra |
-| Cần phục hồi logging trong sự cố | Dùng runbook khôi phục và ghi bằng chứng độc lập để tránh vòng phụ thuộc |
+| SIEM sink slow, durable queue healthy | Proceed per policy, alert on latency, controlled retries |
+| Queue nearing full | Early alert, prioritize pipeline recovery, restrict admin actions per defined thresholds |
+| Unable to save audit for high-risk change | Block change per policy or use pre-defined emergency workflow |
+| Audit pipeline disabled without authorization | Alert via independent channel and investigate |
+| Logging recovery needed during incident | Use recovery runbook and record independent evidence to avoid circular dependencies |
 
-Policy chỉ hữu ích nếu người vận hành biết nó trước sự cố và đã thử nghiệm trong môi trường phù hợp.
+A policy helps only if operators know it before an incident and have tested it in an appropriate environment.
 
-Một thay đổi làm tắt audit không nên chỉ được ghi vào chính tuyến audit vừa bị tắt. Cần có bằng chứng và tín hiệu độc lập: giám sát cấu hình từ bên ngoài, trạng thái tuyến chuyển tiếp hoặc sự kiện trên hạ tầng liên quan.
+A change disabling auditing must not be logged solely into the very audit stream just disabled. Independent evidence and signals are needed: external config monitoring, forwarding pipeline status, or related infrastructure events.
 
-Các chỉ số nên theo dõi gồm độ trễ chuyển tiếp, tuổi sự kiện chưa gửi lâu nhất, dung lượng hàng đợi, số lần lỗi, sự kiện bị loại và tình trạng xác minh toàn vẹn. Heartbeat đơn thuần chỉ chứng minh một thành phần còn gửi heartbeat; nó không chứng minh đường audit nghiệp vụ đang đầy đủ.
+Metrics to monitor include forwarding latency, oldest unsent event age, queue utilization, error counts, dropped events, and integrity verification status. A heartbeat alone only proves a component is still sending heartbeats; it does not prove the business audit path is complete.
 
-## 9. Thời gian, phiên bản và điều tra chuỗi hành động
+## 9. Time, Versions, and Investigating Action Chains
 
-### 9.1. Giữ cả thời gian nguồn và thời gian nhận
+### 9.1. Preserve Both Source Time and Receipt Time
 
-`occurred_at` và `received_at` phục vụ hai mục đích khác nhau:
+`occurred_at` and `received_at` serve two distinct purposes:
 
-- Thời gian nguồn mô tả thời điểm sự kiện được nguồn ghi nhận.
-- Thời gian nhận cho biết khi nào bằng chứng tới một điểm thu thập.
+- Source time describes when the source recorded the event.
+- Receipt time shows when evidence reached a collection point.
 
-Nên dùng định dạng có múi giờ rõ ràng, thường chuẩn hóa UTC khi lưu, rồi hiển thị theo nhu cầu người dùng. Khi có sai lệch đồng hồ hoặc collector nhận muộn, cần giữ thông tin đó thay vì lặng lẽ sửa dấu thời gian gốc.
+Use formats with explicit timezones, typically normalized to UTC on storage and rendered per user needs. When clock skew or delayed collector receipt occurs, preserve that metadata rather than silently altering original timestamps.
 
-Chỉ sắp xếp theo timestamp có thể dẫn đến kết luận sai về thứ tự, đặc biệt trong cụm nhiều node. Kết hợp `request_id`, revision, sequence có phạm vi rõ ràng và mối liên hệ giữa các sự kiện.
+Sorting solely by timestamp can misorder events, especially in multi-node clusters. Combine `request_id`, revisions, properly scoped sequences, and causal links between events.
 
-### 9.2. Giữ phiên bản policy có hiệu lực
+### 9.2. Preserve Effective Policy Versions
 
-Khi điều tra một phiên truy cập hôm qua, policy hiện tại không nhất thiết giống policy lúc phiên bắt đầu.
+When investigating yesterday's access session, current policy does not necessarily match the policy active when the session began.
 
-Cần nối được phiên hoặc quyết định cấp quyền với revision có hiệu lực khi ra quyết định. Nếu có thay đổi giữa phiên, xác định policy sản phẩm áp dụng cho phiên đang chạy theo cơ chế nào và kiểm tra sự kiện thu hồi hay cập nhật tương ứng.
+You must be able to link a session or grant decision to the revision active when the decision occurred. If changes happen mid-session, determine how the product applies policy to running sessions and check corresponding revocation or update events.
 
-Không kết luận truy cập “đúng policy” chỉ vì đem phiên cũ so với cấu hình đang thấy hôm nay.
+Never conclude access was “compliant” merely by comparing an old session against today's configuration.
 
-### 9.3. Restore cũng có thể làm thay đổi cách đọc bằng chứng
+### 9.3. Restores Can Also Alter How Evidence Is Read
 
-Khôi phục PAM từ backup có thể đưa cấu hình về revision cũ hoặc thay đổi chuỗi định danh cục bộ. Cần sự kiện restore, nguồn backup, phạm vi khôi phục và định danh epoch thích hợp.
+Restoring PAM from backup can revert configuration to an older revision or reset local identifier sequences. Require restore events, backup source, restore scope, and appropriate epoch identifiers.
 
-Log đã chuyển tới kho độc lập cần được bảo toàn khi khôi phục PAM. Không dùng việc rollback cấu hình làm lý do xóa dấu vết các thay đổi đã xảy ra sau bản backup.
+Logs already shipped to an independent store must be preserved during PAM restores. Never use a config rollback as justification to delete traces of changes that happened after the backup.
 
-## 10. Phát hiện từ log admin
+## 10. Detections from Admin Logs
 
-Không nên chỉ cảnh báo mọi thao tác admin. Cần nhận diện những hành động hoặc tổ hợp hành động có ý nghĩa đối với cơ chế kiểm soát PAM.
+Do not alert blindly on every admin action. Identify actions or action sequences significant to PAM control mechanisms.
 
-### 10.1. Thay đổi làm suy yếu kiểm soát
+### 10.1. Changes That Weaken Controls
 
-Những ví dụ cần đánh giá theo ngữ cảnh:
+Examples requiring contextual evaluation:
 
-- Tắt ghi phiên cho một nhóm tài nguyên nhạy cảm.
-- Bỏ yêu cầu phê duyệt hoặc giảm mức xác thực cho quyền cao.
-- Mở rộng phạm vi JEA hoặc tăng đáng kể thời hạn JIT.
-- Cấp vai trò quản trị toàn cục cho tài khoản mới.
-- Đổi đích gửi audit, giảm retention hoặc thay quyền xóa log.
-- Tạo API client có quyền rộng và sử dụng ngay sau đó.
+- Disabling session recording for a sensitive resource group.
+- Removing approval requirements or lowering authentication levels for high privileges.
+- Expanding JEA scope or significantly increasing JIT durations.
+- Granting global administrative roles to new accounts.
+- Changing audit destinations, lowering retention, or altering log deletion rights.
+- Creating broadly privileged API clients and using them immediately afterward.
 
-Một quy tắc minh họa bằng giả mã:
-
-~~~text
-KHI nhận sự kiện policy.change.applied:
-    đọc chênh lệch an toàn và phạm vi tác động
-
-    NẾU changed_fields chứa session.recording.required
-       VÀ giá trị trước = true
-       VÀ giá trị sau = false
-       VÀ scope thuộc nhóm tài nguyên nhạy cảm:
-        tạo tín hiệu điều tra
-        đính kèm actor, change_id, approval_id,
-                 previous_revision, effective_revision
-~~~
-
-Đây là logic minh họa, không phải cú pháp của một SIEM cụ thể. Cần xử lý trường thiếu: không có `safe_diff` không thể được coi là bằng chứng rằng giá trị không thay đổi.
-
-### 10.2. Chuỗi thay đổi rồi truy cập
-
-Một hành động riêng lẻ có thể hợp lệ nhưng chuỗi hành động tạo ra rủi ro cao:
+An illustrative rule in pseudocode:
 
 ~~~text
-Cấp quyền sửa policy
-    -> tắt yêu cầu phê duyệt cho nhóm production
-    -> cấp quyền JIT
-    -> mở phiên đặc quyền
-    -> khôi phục policy ban đầu
+WHEN receiving policy.change.applied event:
+    read safe diff and impacted scope
+
+    IF changed_fields contains session.recording.required
+       AND before value == true
+       AND after value == false
+       AND scope belongs to sensitive resource group:
+        create investigative signal
+        attach actor, change_id, approval_id,
+               previous_revision, effective_revision
 ~~~
 
-Việc khôi phục policy không xóa tác động của khoảng thời gian ngoại lệ. Cảnh báo nên gắn actor, đối tượng, phạm vi và quan hệ ủy quyền; không chỉ so trùng username.
+This is illustrative logic, not syntax for a specific SIEM. Handle missing fields: absence of `safe_diff` cannot be treated as proof that values stayed unchanged.
 
-Ví dụ, người sửa policy là một pipeline nhưng người khởi chạy pipeline lại là người mở phiên. Chỉ so sánh `actor.subject_id` của hai sự kiện có thể bỏ sót quan hệ đó. Nếu hệ thống không có bằng chứng về người khởi chạy, phải thể hiện giới hạn này thay vì suy đoán.
+### 10.2. Change-Then-Access Chains
 
-### 10.3. Hoạt động thất bại cũng có giá trị
+Individual actions may look valid while the sequence creates high risk:
 
-Nhiều yêu cầu gán vai trò quản trị bị từ chối có thể cho thấy tài khoản hiểu sai quyền, automation lỗi hoặc hành vi dò quyền.
+~~~text
+Grant policy edit rights
+    -> disable approval requirement for production group
+    -> issue JIT grant
+    -> open privileged session
+    -> restore original policy
+~~~
 
-Có thể tổng hợp theo chủ thể, loại thao tác và phạm vi trong một cửa sổ thời gian. Tuy nhiên, giới hạn hoặc tổng hợp sự kiện để tránh quá tải phải được thiết kế cẩn thận: giữ được số lượng, khoảng thời gian, tiêu chí gộp và dữ liệu cần điều tra; không âm thầm loại bỏ toàn bộ lần từ chối.
+Restoring the policy does not erase the impact of the exception window. Alerts should link actor, object, scope, and delegation relationships—not merely match usernames.
 
-### 10.4. Ngoại lệ hợp lệ không nên thành điểm mù
+For instance, the policy editor is a pipeline while the pipeline launcher is the person opening the session. Comparing only `actor.subject_id` across two events can miss that relationship. If the system lacks evidence of the launcher, explicitly surface that limitation instead of guessing.
 
-Một thay đổi có ticket và nằm trong maintenance window có thể làm giảm mức ưu tiên, nhưng không tự động trở thành vô hại. Cần kiểm tra đúng phạm vi, người thực hiện, nội dung và thời hạn đã được duyệt.
+### 10.3. Failed Activity Is Also Valuable
 
-Ngoại lệ nên có chủ sở hữu và thời gian hết hạn. Không bỏ cảnh báo vô thời hạn cho toàn bộ hoạt động của tài khoản admin chỉ vì tài khoản đó thường xuyên thực hiện thay đổi.
+Multiple denied admin role assignments may indicate an account misunderstanding permissions, broken automation, or privilege probing.
 
-## 11. Tình huống thực tế: phiên hợp lệ sau một thay đổi nguy hiểm
+Aggregate by subject, action type, and scope within a time window. However, throttling or aggregating events to avoid overload must be carefully designed: preserve counts, time spans, grouping criteria, and investigative data; never silently drop all denials.
 
-Một công ty dùng PAM để cấp quyền SSH tạm thời vào máy chủ production. Policy ban đầu yêu cầu người quản lý phê duyệt và ghi phiên.
+### 10.4. Valid Exceptions Should Not Become Blind Spots
 
-Ngày minh họa, các sự kiện thu được như sau:
+A change with a ticket inside a maintenance window may lower priority, yet does not automatically become benign. Verify exact scope, executor, content, and approved duration.
 
-| Thời điểm UTC | Sự kiện | Điều cần kiểm chứng |
+Exceptions should have owners and expirations. Do not permanently suppress alerts for all activities of an admin account merely because that account frequently makes changes.
+
+## 11. Realistic Scenario: A Valid Session After a Dangerous Change
+
+A company uses PAM to grant temporary SSH access to production servers. Initial policy requires manager approval and session recording.
+
+On an illustrative day, collected events show:
+
+| UTC Time | Event | What to Verify |
 |---|---|---|
-| 09:00 | `user-184` kích hoạt quyền policy editor | Ai duyệt, phạm vi và thời hạn quyền này? |
-| 09:03 | Policy revision 42 bỏ yêu cầu phê duyệt | Có được duyệt đúng nội dung hay không? |
-| 09:04 | Revision 42 được áp dụng tới broker liên quan | Node nào đã có hiệu lực? |
-| 09:06 | `user-184` nhận quyền JIT cho nhóm production | Quyết định dùng revision nào? |
-| 09:07 | Phiên SSH mở qua PAM | Phiên nối tới tài khoản và máy chủ nào? |
-| 09:12 | Policy được đổi về yêu cầu phê duyệt | Chỉ thay cấu hình hay cũng thu hồi quyền đã cấp? |
+| 09:00 | `user-184` activated policy editor privilege | Who approved, what scope and duration? |
+| 09:03 | Policy revision 42 removed approval requirement | Was the exact content approved? |
+| 09:04 | Revision 42 applied to relevant brokers | Which nodes took effect? |
+| 09:06 | `user-184` received JIT grant for production group | Which revision did the decision use? |
+| 09:07 | SSH session opened via PAM | Which target account and server? |
+| 09:12 | Policy changed back to require approval | Config change only, or were active grants also revoked? |
 
-Một cách điều tra:
+An investigative approach:
 
-1. Bảo toàn bản ghi admin, xác thực, cấp quyền và phiên trong khoảng thời gian liên quan.
-2. Kiểm tra nguồn gốc, độ trễ và dấu hiệu thiếu sự kiện của từng tuyến.
-3. Xác định quyền policy editor đến từ gán trực tiếp, nhóm định danh hay JIT.
-4. Đối chiếu revision 41, 42 và revision khôi phục, tập trung vào chênh lệch có tác động.
-5. Đối chiếu phê duyệt với đúng payload của revision 42.
-6. Nối quyết định cấp quyền và phiên SSH với policy thực sự được sử dụng.
-7. Kiểm tra credential, entitlement hoặc phiên còn tồn tại sau khi policy được khôi phục.
-8. Đối chiếu log hệ thống đích để xác định hoạt động đã thực thi và tác động thực tế.
+1. Preserve admin, authentication, grant, and session records across the relevant timeframe.
+2. Check provenance, latency, and missing-event indicators for each pipeline.
+3. Determine whether policy editor privilege came from direct assignment, identity group, or JIT.
+4. Compare revisions 41, 42, and the restorative revision, focusing on impactful diffs.
+5. Reconcile approval against the exact payload of revision 42.
+6. Link the grant decision and SSH session to the policy version actually evaluated.
+7. Check credentials, entitlements, or sessions still active after policy restoration.
+8. Reconcile target system logs to identify executed actions and real impact.
 
-Không nên kết luận chỉ từ log “session started successfully”. Kết quả đó cho biết cơ chế truy cập đã chấp nhận phiên, không chứng minh việc thay đổi cơ chế chấp nhận là hợp lệ.
+Do not conclude solely from “session started successfully.” That outcome shows the access mechanism accepted the session, not that modifying the acceptance mechanism was valid.
 
-Cũng không nên kết luận người dùng đã gây hại chỉ vì chuỗi sự kiện đáng ngờ. Log tạo căn cứ điều tra; kết luận cần dựa trên phê duyệt, bối cảnh khẩn cấp, hoạt động trong phiên và bằng chứng tại hệ thống đích.
+Nor conclude the user acted maliciously solely from a suspicious sequence. Logs establish grounds for investigation; conclusions require examining approvals, emergency context, in-session activity, and target-side evidence.
 
-## 12. Lưu giữ, truy cập và xuất bằng chứng
+## 12. Retention, Access, and Evidence Export
 
-### 12.1. Chọn thời hạn dựa trên nhu cầu thực tế
+### 12.1. Choose Retention Based on Real Needs
 
-Không áp dụng một con số retention tùy ý cho mọi loại log. Thời hạn cần đáp ứng nhu cầu điều tra, vòng đời thay đổi, khả năng phát hiện muộn, yêu cầu nội bộ và các nghĩa vụ áp dụng cho tổ chức.
+Do not apply an arbitrary retention number across all log types. Retention must satisfy investigative needs, change lifecycles, late-detection windows, internal rules, and organizational obligations.
 
-Có thể phân tầng:
+Tiering can be used:
 
-- Dữ liệu tra cứu nhanh phục vụ vận hành và cảnh báo.
-- Bản lưu dài hạn để đối chiếu và điều tra.
-- Gói bằng chứng được bảo toàn cho một vụ việc cụ thể.
+- Fast-lookup data for operations and alerting.
+- Long-term archives for reconciliation and investigations.
+- Preserved evidence packages for specific incidents.
 
-Phải rõ dữ liệu nào là bản gốc, dữ liệu nào đã chuẩn hóa hoặc rút gọn. Một dashboard đếm số sự kiện không thay thế bản ghi chi tiết khi cần chứng minh ai đã thay đổi policy nào.
+Clarify which data is raw versus normalized or summarized. A dashboard counting events does not replace detailed records when proving who altered which policy.
 
-### 12.2. Quyền đọc audit cũng là quyền nhạy cảm
+### 12.2. Audit Read Access Is Also a Sensitive Privilege
 
-Kiểm soát theo vai trò và phạm vi: người phụ trách một tenant không mặc nhiên xem audit của tenant khác. Khi cần truy cập rộng để điều tra, có thể cấp tạm thời theo quy trình phù hợp và ghi lại việc sử dụng.
+Control by role and scope: an operator for one tenant should not automatically read another tenant's audits. When broad access is required for an investigation, grant it temporarily per procedure and log usage.
 
-Những thao tác xuất hàng loạt, thay đổi quyền truy cập và xóa theo quy trình cần có dấu vết. Không để người quản trị ứng dụng tự xóa cả log về hành động xóa dữ liệu của chính họ.
+Bulk exports, access permission changes, and scheduled deletions require audit trails. Never let application administrators delete logs of their own data-deletion actions.
 
-### 12.3. Gói bằng chứng cần giữ ngữ cảnh
+### 12.3. Evidence Packages Must Preserve Context
 
-Một gói xuất phục vụ điều tra nên ghi nhận:
+An investigative export package should record:
 
-- Phạm vi nguồn và khoảng thời gian truy xuất, bao gồm múi giờ.
-- Điều kiện tìm kiếm, bộ lọc và các giới hạn đã biết.
-- Số lượng bản ghi, phiên bản schema và cách chuẩn hóa.
-- Bản dữ liệu gốc hoặc tham chiếu đáng tin cậy tới dữ liệu gốc.
-- Hash hoặc thông tin kiểm chứng của các file xuất.
-- Người xuất, thời điểm xuất, mục đích và nơi lưu được kiểm soát.
-- Các lần chuyển giao và xử lý tiếp theo của gói bằng chứng.
+- Source scope and query time range, including timezone.
+- Search criteria, filters, and known limitations.
+- Record count, schema version, and normalization method.
+- Raw data copies or reliable references to raw data.
+- Hashes or verification data for exported files.
+- Exporter, export time, purpose, and controlled storage location.
+- Subsequent handoffs and handling of the evidence package.
 
-Hash giúp phát hiện thay đổi của một file so với giá trị đã ghi nhận. Nó không tự chứng minh rằng truy vấn xuất đã lấy đủ dữ liệu, rằng thời gian nguồn chính xác hay rằng nội dung ban đầu đúng sự thật.
+Hashes help detect changes to a file relative to recorded values. They do not by themselves prove the export query retrieved complete data, source timestamps were accurate, or original contents were truthful.
 
-Nếu phải che dữ liệu khi chia sẻ, giữ bản gốc được bảo vệ và ghi rõ bản chia sẻ đã biến đổi những gì. Không gọi bản đã cắt bớt trường là “nguyên bản”.
+If redacting data when sharing, preserve protected originals and explicitly document what the shared copy transformed. Never label a field-stripped copy as “original.”
 
-## 13. Bài thực hành với dữ liệu tổng hợp
+## 13. Practice Exercise with Synthetic Data
 
-Thực hành trên môi trường thử nghiệm hoặc bộ sự kiện giả lập; không tắt logging hay giảm kiểm soát production để tạo dữ liệu học tập.
+Practice in a test environment or with synthetic event sets; never disable logging or lower production controls to generate training data.
 
-### 13.1. Chuẩn bị tình huống
+### 13.1. Scenario Setup
 
-Giả sử có các đối tượng sau:
+Assume the following objects:
 
-- Hai danh tính: `user-policy-01` và `user-approve-02`.
-- Một automation identity: `svc-policy-deploy`.
-- Policy `policy-lab-linux`, revision ban đầu là 10.
-- Một tuyến thu thập có thông tin thời gian nguồn, thời gian nhận và định danh sự kiện.
-- Một kho bằng chứng mà admin PAM không có quyền sửa dữ liệu đã nhận qua giao diện quản trị PAM.
+- Two identities: `user-policy-01` and `user-approve-02`.
+- One automation identity: `svc-policy-deploy`.
+- Policy `policy-lab-linux`, initial revision 10.
+- A collection pipeline carrying source time, receipt time, and event identifiers.
+- An evidence store where PAM admins lack permission to alter received records through the PAM admin UI.
 
-Tạo chuỗi dữ liệu giả lập:
+Create a synthetic event sequence:
 
-| STT | Sự kiện | Kết quả |
+| No. | Event | Result |
 |---|---|---|
-| 1 | Người dùng đề nghị giảm JIT từ 60 xuống 30 phút | Yêu cầu được tạo |
-| 2 | Người khác phê duyệt đúng payload | Phê duyệt hợp lệ |
-| 3 | Automation áp dụng revision 11 | APPLIED |
-| 4 | Thử bỏ yêu cầu ghi phiên nhưng thiếu quyền | DENIED |
-| 5 | Gửi lại sự kiện số 3 do collector retry | Cùng `event_id` |
-| 6 | Đổi đích chuyển tiếp log theo yêu cầu thử nghiệm | Có dấu vết thay đổi cấu hình |
-| 7 | Một sự kiện đến muộn do tuyến bị gián đoạn | `received_at` muộn hơn đáng kể |
-| 8 | Cấp entitlement theo revision 11 | Tham chiếu đúng revision |
+| 1 | User proposes lowering JIT from 60 to 30 minutes | Request created |
+| 2 | Another person approves exact payload | Valid approval |
+| 3 | Automation applies revision 11 | APPLIED |
+| 4 | Attempt to remove session recording without permission | DENIED |
+| 5 | Resend of event #3 due to collector retry | Same `event_id` |
+| 6 | Change log forwarding target per test request | Config change trail exists |
+| 7 | One event arrives late due to pipeline interruption | `received_at` significantly later |
+| 8 | Grant entitlement under revision 11 | References exact revision |
 
-### 13.2. Nhiệm vụ
+### 13.2. Tasks
 
-1. Tìm tất cả thay đổi admin đã áp dụng, tách khỏi yêu cầu đang chờ và yêu cầu bị từ chối.
-2. Nối sự kiện áp dụng revision 11 với người đề nghị, người phê duyệt và automation thực thi.
-3. Nhận diện bản sao của sự kiện số 3 mà vẫn giữ khả năng truy nguyên lần chuyển tiếp.
-4. Phát hiện thao tác thử tắt ghi phiên dù nó không thành công.
-5. Tính độ trễ của sự kiện đến muộn theo hai trường thời gian.
-6. Xác định sự kiện nào tác động đến chính khả năng thu thập audit.
-7. Kiểm tra dữ liệu không có password, token, cookie hoặc payload bí mật.
-8. Xuất một gói bằng chứng nhỏ, ghi lại bộ lọc và giới hạn dữ liệu.
+1. Find all applied admin changes, separated from pending and denied requests.
+2. Link the revision 11 application event to proposer, approver, and executing automation.
+3. Identify the duplicate of event #3 while preserving delivery-attempt traceability.
+4. Detect the attempt to disable session recording even though it failed.
+5. Compute latency of the late-arriving event using the two timestamp fields.
+6. Identify which event impacts audit collection capability itself.
+7. Verify data contains no passwords, tokens, cookies, or secret payloads.
+8. Export a small evidence package, documenting filters and data limitations.
 
-### 13.3. Kết quả mong đợi
+### 13.3. Expected Outcomes
 
-Người học phải phân biệt được:
+Learners must distinguish:
 
-- **Người đề nghị**, **người duyệt** và **chủ thể thực thi** là ba vai trò khác nhau.
-- Một yêu cầu `DENIED` không làm thay đổi policy nhưng vẫn có ý nghĩa an ninh.
-- Hai bản chuyển tiếp có cùng `event_id` không mặc nhiên là hai thay đổi nghiệp vụ.
-- Đến muộn không đồng nghĩa xảy ra muộn.
-- Một thay đổi tuyến gửi log phải được theo dõi ngay cả khi thay đổi đó có phê duyệt.
-- Thiếu trường phê duyệt hay revision cần được ghi nhận là giới hạn bằng chứng; không tự điền giả.
+- **Proposer**, **approver**, and **executor** are three distinct roles.
+- A `DENIED` request did not alter policy yet still carries security significance.
+- Two deliveries with the same `event_id` are not automatically two business changes.
+- Late arrival does not mean late occurrence.
+- A log pipeline target change must be monitored even when approved.
+- Missing approval or revision fields must be recorded as evidence limitations; never auto-fill synthetic data.
 
-Nếu thử nghiệm sự cố thu thập trong lab, cần quan sát hành vi thực tế của hàng đợi, cảnh báo và policy xử lý lỗi. Không đánh dấu “audit đầy đủ” chỉ vì sau sự cố vẫn nhìn thấy một vài bản ghi.
+If testing collection outages in the lab, observe actual queue, alert, and failure-policy behavior. Never mark “audit complete” merely because a few records still appeared after the outage.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ ghi đăng nhập admin | Không biết admin thay đổi gì | Ghi hành động và đối tượng chịu tác động |
-| Chỉ ghi “configuration updated” | Khó xác định tác động | Ghi changed fields, revision và diff an toàn |
-| Lưu request body nguyên vẹn | Có thể lộ bí mật và dữ liệu nhạy cảm | Dùng schema audit với trường được phép ghi |
-| Lấy tên hiển thị làm định danh duy nhất | Khó truy nguồn sau đổi tên hoặc xóa tài khoản | Giữ ID và namespace ổn định |
-| Xem HTTP accepted là APPLIED | Kết luận sai về thay đổi thực tế | Ghi các trạng thái xử lý và kết quả cuối |
-| Cùng một admin kiểm soát PAM và mọi bản log | Có khả năng che dấu dấu vết | Tách quyền và kho bằng chứng theo kiến trúc thực tế |
-| Gửi log ra ngoài nhưng không giám sát hàng đợi | Mất log hoặc phát hiện rất muộn | Theo dõi độ trễ, dung lượng và lỗi chuyển tiếp |
-| Chỉ dựa vào hash để khẳng định log đầy đủ | Bỏ sót sự kiện chưa từng được phát | Đối soát tuyến, nguồn và dữ liệu độc lập |
-| Dùng policy hiện tại để xét phiên cũ | Đánh giá sai quyền tại thời điểm truy cập | Giữ revision có hiệu lực và liên kết quyết định |
-| Bỏ cảnh báo cho mọi thay đổi có ticket | Ngoại lệ trở thành điểm mù | Xác minh đúng nội dung, phạm vi và thời hạn |
-| Chỉ audit console, bỏ API và bảo trì | Có đường quản trị thiếu bằng chứng | Kiểm kê toàn bộ đường thay đổi được hỗ trợ |
-| Tắt audit để sửa tuyến audit mà không có runbook | Mất bằng chứng trong lúc phục hồi | Chuẩn bị kênh ghi nhận độc lập và đối soát sau sự cố |
+| Logging only admin logins | Unknown what admins changed | Log actions and impacted objects |
+| Logging only “configuration updated” | Hard to determine impact | Log changed fields, revisions, and safe diffs |
+| Storing raw request bodies verbatim | Can leak secrets and sensitive data | Use audit schemas with allowlisted fields |
+| Using display name as sole identifier | Hard to trace after renames or deletions | Preserve stable IDs and namespaces |
+| Treating HTTP accepted as APPLIED | False conclusions about actual changes | Log processing states and final outcomes |
+| Same admin controls PAM and all logs | Capable of hiding trails | Separate privileges and evidence stores per real architecture |
+| Shipping logs out without queue monitoring | Silent log loss or late detection | Monitor latency, capacity, and forwarding errors |
+| Relying solely on hashes to assert completeness | Misses events never emitted | Reconcile pipelines, sources, and independent data |
+| Using current policy to judge old sessions | Misjudges privileges at access time | Retain effective revisions and link decisions |
+| Suppressing alerts for all ticketed changes | Exceptions become blind spots | Verify exact content, scope, and expiration |
+| Auditing only console, ignoring API and maintenance | Admin paths lack evidence | Inventory all supported change paths |
+| Disabling auditing to fix audit pipeline without runbook | Loses evidence during recovery | Prepare independent logging channel and post-incident reconciliation |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Có log phiên SSH đầy đủ rồi thì cần log admin PAM nữa để làm gì?**
+**1. With full SSH session logs available, why do we still need PAM admin logs?**
 
-Log phiên cho biết hoạt động trong phiên. Log admin giải thích vì sao phiên được cho phép, ai đã thay đổi policy, quyền hay yêu cầu ghi nhận trước đó. Hai nhóm bằng chứng trả lời các câu hỏi khác nhau.
+Session logs show activity inside the session. Admin logs explain why the session was allowed, who changed policies, privileges, or logging requirements beforehand. The two evidence groups answer different questions.
 
-**2. Một thay đổi có `approval_id` có chắc đã được duyệt hợp lệ không?**
+**2. Does a change carrying an `approval_id` guarantee valid approval?**
 
-Không. Phải đối chiếu bản phê duyệt với đúng nội dung, phạm vi, người duyệt và thời điểm áp dụng. Một ID được nhập tự do không tự chứng minh quan hệ đó.
+No. Reconcile the approval against exact content, scope, approver, and application time. A free-text ID alone does not prove that relationship.
 
-**3. Có nên ghi cả mật khẩu cũ và mới để chứng minh rotation thành công?**
+**3. Should both old and new passwords be logged to prove successful rotation?**
 
-Không. Ghi định danh credential, phiên bản, kết quả rotation và sự kiện xác minh liên quan theo khả năng nền tảng. Không đưa giá trị bí mật vào log.
+No. Log credential identifier, version, rotation outcome, and related verification events per platform capabilities. Never put secret values into logs.
 
-**4. Kho log append-only có chứng minh không mất sự kiện không?**
+**4. Does an append-only log store prove no events were lost?**
 
-Không. Nó liên quan đến cách bảo vệ dữ liệu sau khi ghi. Tính đầy đủ cần được đánh giá bằng phạm vi phát sự kiện, tuyến chuyển tiếp, đối soát và giám sát sức khỏe audit.
+No. That relates to protecting data after writing. Completeness must be evaluated via emission scope, forwarding pipelines, reconciliation, and audit health monitoring.
 
-**5. SIEM mất kết nối có luôn buộc dừng mọi thay đổi admin không?**
+**5. Does a SIEM disconnect always force halting all admin changes?**
 
-Không có quy tắc chung cho mọi hệ thống. Cần biết nguồn còn ghi bền vững hay không, mức rủi ro của thay đổi, dung lượng hàng đợi và policy đã được phê duyệt. Mất điểm lưu audit tại nguồn nghiêm trọng hơn việc đích phân tích tạm thời chưa nhận dữ liệu.
+There is no universal rule for every system. Know whether the source still persists durably, change risk level, queue capacity, and approved policy. Losing source-side audit persistence is more severe than an analytics sink temporarily not receiving data.
 
-**6. Policy được khôi phục về cấu hình ban đầu có chứng minh sự cố đã kết thúc không?**
+**6. Does restoring a policy to its initial config prove the incident ended?**
 
-Không. Quyền đã cấp, credential đã phát hoặc phiên đang chạy có thể cần xử lý riêng. Phải kiểm tra thu hồi và tác động còn lại theo cơ chế thực tế.
+No. Issued grants, credentials, or running sessions may require separate handling. Check revocations and residual impacts per actual mechanics.
 
-**7. Điều gì làm một log admin PAM thực sự hữu ích?**
+**7. What makes a PAM admin log genuinely useful?**
 
-Có thể nối được danh tính, quyền tại thời điểm hành động, nội dung thay đổi, phê duyệt, revision có hiệu lực và kết quả thực tế; đồng thời có căn cứ về nguồn gốc, tính toàn vẹn, tính đầy đủ và giới hạn của bằng chứng.
+Being able to link identity, privileges at action time, change content, approval, effective revision, and actual outcome—while having grounds for provenance, integrity, completeness, and evidence limitations.
 
-Log admin của PAM cần giúp người đọc dựng lại cách các cơ chế đặc quyền đã thay đổi. Khi nó được liên kết với log xác thực, cấp quyền, phiên và hệ thống đích, tổ chức mới có cơ sở đánh giá cả hoạt động sử dụng quyền lẫn người đã thay đổi luật sử dụng quyền đó.
+PAM admin logs must help readers reconstruct how privileged mechanisms changed. Only when linked with authentication, grant, session, and target system logs does an organization gain the basis to evaluate both privilege usage and who altered the rules governing that usage.

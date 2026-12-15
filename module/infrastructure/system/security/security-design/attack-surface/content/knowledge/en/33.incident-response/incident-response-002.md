@@ -1,508 +1,508 @@
 # Publicly exposed secret
 
-Publicly exposed secret là tình huống credential hoặc vật liệu xác thực nhạy cảm bị đưa ra một vị trí mà người không được phép có thể truy cập. Secret có thể là API key, access key, password, token, private key, certificate private key, database credential, signing key, webhook secret, cloud credential hoặc chuỗi kết nối chứa thông tin xác thực. Nơi lộ có thể là repository công khai, package hoặc container image, file cấu hình, log, ticket, paste site, tài liệu chia sẻ, artifact build, bucket công khai, website, ứng dụng client hoặc lịch sử commit.
+A publicly exposed secret is a situation where sensitive credentials or authentication material are placed in a location accessible to unauthorized parties. A secret can be an API key, access key, password, token, private key, certificate private key, database credential, signing key, webhook secret, cloud credential, or connection string containing authentication information. Exposure locations can include public repositories, packages or container images, configuration files, logs, tickets, paste sites, shared documents, build artifacts, public buckets, websites, client applications, or commit history.
 
-Một secret bị lộ cần được coi là có khả năng đã bị sao chép. Xóa dòng chứa secret khỏi trang hiện tại không làm credential mất hiệu lực; bản sao có thể còn trong Git history, fork, cache, log, artifact, backup, search index hoặc hệ thống của bên thứ ba. Nếu secret vẫn có quyền truy cập, attacker có thể dùng nó để truy cập dữ liệu, gọi API, tạo workload, thay đổi cấu hình, phát hành phần mềm hoặc di chuyển sang hệ thống khác.
+An exposed secret must be assumed to have potentially been copied. Deleting the line containing the secret from the current page does not invalidate the credential; copies may remain in Git history, forks, caches, logs, artifacts, backups, search indexes, or third-party systems. If the secret still grants access, an attacker can use it to access data, call APIs, create workloads, modify configurations, release software, or pivot to other systems.
 
-Xử lý cần kết hợp containment, bảo toàn evidence, xác định phạm vi, thu hồi hoặc xoay vòng credential, tìm mọi bản sao, đánh giá hành động đã xảy ra và kiểm tra sau remediation. Mục tiêu là làm credential cũ mất hiệu lực, giới hạn tác động của việc lộ, khôi phục trạng thái tin cậy và ngăn secret xuất hiện lại trong quy trình phát triển hoặc vận hành.
+Handling requires combining containment, evidence preservation, scoping, credential revocation or rotation, locating all copies, assessing actions that occurred, and post-remediation verification. The goal is to invalidate old credentials, limit the impact of exposure, restore a trusted state, and prevent secrets from reappearing in development or operational workflows.
 
-Bài học này trình bày cách nhận diện public exposure, phân loại secret, đánh giá blast radius, phối hợp incident response, revoke/rotate an toàn, xử lý Git và artifact, rà soát log và cloud, xác minh việc khắc phục và xây dựng kiểm soát phòng ngừa.
+This lesson covers identifying public exposure, classifying secrets, assessing blast radius, coordinating incident response, safely revoking/rotating, handling Git and artifacts, reviewing logs and cloud environments, verifying remediation, and building preventive controls.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các dạng secret và vị trí có thể bị công khai.
-- Phân biệt secret exposure, credential misuse và credential compromise.
-- Đánh giá mức độ rủi ro dựa trên loại credential, quyền, thời gian lộ và khả năng truy cập.
-- Thực hiện containment và bảo toàn evidence theo quy trình incident response.
-- Xác định owner, issuer, scope, audience, expiry và hệ thống sử dụng secret.
-- Lập kế hoạch revoke hoặc rotate để giảm thời gian credential cũ còn hiệu lực.
-- Tìm bản sao secret trong Git history, artifact, image, log, cache và hệ thống bên thứ ba.
-- Điều tra dấu hiệu sử dụng trái phép và mở rộng phạm vi khi cần.
-- Kiểm tra credential mới, workload và policy sau khi remediation.
-- Thiết kế secret management, scanning, least privilege và prevention guardrail.
+- Identify types of secrets and locations where they can become publicly exposed.
+- Distinguish between secret exposure, credential misuse, and credential compromise.
+- Assess severity based on credential type, permissions, exposure duration, and reachability.
+- Perform containment and evidence preservation following incident response procedures.
+- Identify the owner, issuer, scope, audience, expiry, and systems using the secret.
+- Plan revocation or rotation to minimize the window in which old credentials remain valid.
+- Locate secret copies in Git history, artifacts, images, logs, caches, and third-party systems.
+- Investigate signs of unauthorized usage and expand scope when necessary.
+- Verify new credentials, workloads, and policies after remediation.
+- Design secret management, scanning, least privilege, and prevention guardrails.
 
-## 1. Publicly exposed secret là gì?
+## 1. What is a publicly exposed secret?
 
-Secret là dữ liệu xác thực hoặc dữ liệu mật mà người nắm giữ có thể dùng để chứng minh danh tính, ký dữ liệu, giải mã hoặc được cấp quyền truy cập. Publicly exposed secret xảy ra khi giá trị đó xuất hiện ở nơi người không được phép có thể lấy được, trực tiếp hoặc qua bản sao.
+A secret is authentication data or confidential material that a holder can use to prove identity, sign data, decrypt information, or obtain access permissions. A publicly exposed secret occurs when that value appears where unauthorized parties can retrieve it, directly or via copies.
 
-Ví dụ:
+Examples:
 
-- Cloud access key được commit vào repository public.
-- API token xuất hiện trong JavaScript bundle hoặc mobile application.
-- Database password được ghi trong log hoặc file cấu hình có quyền đọc công khai.
-- Private SSH key được đính kèm vào issue hoặc tài liệu chia sẻ.
-- Signing key nằm trong artifact build không được bảo vệ.
-- Webhook secret được công khai trong tài liệu tích hợp.
-- OAuth client secret xuất hiện trong source map.
-- Kubernetes secret hoặc environment dump được lưu trong storage public.
-- Backup chứa credential được chia sẻ sai quyền.
-- Password hoặc recovery code được gửi qua kênh không phù hợp.
+- Cloud access key committed to a public repository.
+- API token appearing in a JavaScript bundle or mobile application.
+- Database password written to logs or configuration files with public read permissions.
+- Private SSH key attached to an issue or shared document.
+- Signing key residing inside an unprotected build artifact.
+- Webhook secret published in integration documentation.
+- OAuth client secret appearing in a source map.
+- Kubernetes secret or environment dump stored in public storage.
+- Backup containing credentials shared with improper permissions.
+- Password or recovery code sent over an inappropriate channel.
 
-Secret không cần có tiền tố hoặc định dạng quen thuộc mới là nguy hiểm. Một URL kết nối, JSON blob, certificate bundle hoặc chuỗi có entropy cao có thể chứa thông tin xác thực.
+A secret does not need a familiar prefix or format to be dangerous. A connection URL, JSON blob, certificate bundle, or high-entropy string can contain authentication information.
 
-## 2. Phân biệt exposure, misuse và compromise
+## 2. Distinguishing exposure, misuse, and compromise
 
-Ba trạng thái có liên quan nhưng không đồng nghĩa.
+These three states are related but not synonymous.
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| Exposed | Secret xuất hiện ở vị trí người không được phép có thể truy cập. | Contain exposure, xác định scope và đánh giá khả năng bị sao chép. |
-| Misused | Có evidence secret được dùng ngoài mục đích hoặc bởi actor không hợp lệ. | Incident response, revoke, điều tra hoạt động và tác động. |
-| Compromised | Có căn cứ cho thấy bí mật hoặc quyền kiểm soát đã bị người không được phép nắm giữ. | Xử lý như credential compromise, revoke/rotate và kiểm tra persistence. |
-| Suspected | Chưa đủ evidence để kết luận, nhưng điều kiện exposure có thể đã xảy ra. | Giữ trạng thái điều tra, bảo toàn evidence và ưu tiên containment phù hợp. |
+| Exposed | Secret appears in a location accessible to unauthorized parties. | Contain exposure, determine scope, and assess likelihood of copying. |
+| Misused | Evidence exists that the secret was used outside its intended purpose or by an invalid actor. | Incident response, revoke, investigate activity and impact. |
+| Compromised | Grounds indicate the secret or control was obtained by an unauthorized party. | Handle as credential compromise, revoke/rotate, and check for persistence. |
+| Suspected | Insufficient evidence to conclude, but exposure conditions may have occurred. | Maintain investigation state, preserve evidence, and prioritize appropriate containment. |
 
-Một secret public trong repository có thể chưa có dấu hiệu bị sử dụng trái phép, nhưng vẫn phải coi là đã lộ cho tới khi chứng minh được khả năng truy cập và thời gian exposure rất hạn chế theo policy. Không chờ log xuất hiện hành vi bất thường mới bắt đầu revoke một credential có quyền cao.
+A public secret in a repository may not yet show signs of unauthorized use, but must still be treated as exposed until very limited access and exposure duration are proven per policy. Do not wait for anomalous behavior in logs before starting revocation of a high-privilege credential.
 
-## 3. Các loại secret thường gặp
+## 3. Common types of secrets
 
-| Loại | Ví dụ | Tác động nếu bị lộ |
+| Type | Examples | Impact if exposed |
 |---|---|---|
-| Cloud credential | Access key, service principal secret | Truy cập resource, tạo workload, thay đổi IAM. |
-| API key | SaaS, payment, messaging, maps API | Gọi API, tiêu thụ quota hoặc truy cập dữ liệu. |
-| User password | Tài khoản quản trị, database, service | Đăng nhập hoặc truy cập hệ thống. |
-| OAuth token | Access token, refresh token | Thực hiện hành động theo scope và audience. |
-| Private key | SSH, TLS, signing key | Xác thực, giải mã hoặc ký dữ liệu. |
-| Database credential | Username/password, connection string | Đọc, sửa hoặc xóa dữ liệu. |
-| Webhook secret | Shared signing secret | Giả mạo hoặc xác minh sai event. |
-| Encryption key | Data encryption key, KMS material | Giải mã dữ liệu hoặc làm mất khả năng bảo vệ dữ liệu. |
-| Recovery material | Recovery code, backup credential | Vượt qua quy trình khôi phục tài khoản. |
-| Machine identity | Client certificate, workload token | Mạo danh service hoặc workload. |
+| Cloud credential | Access key, service principal secret | Access resources, create workloads, modify IAM. |
+| API key | SaaS, payment, messaging, maps API | Call APIs, consume quota, or access data. |
+| User password | Admin, database, service account | Log in or access systems. |
+| OAuth token | Access token, refresh token | Perform actions according to scope and audience. |
+| Private key | SSH, TLS, signing key | Authenticate, decrypt, or sign data. |
+| Database credential | Username/password, connection string | Read, modify, or delete data. |
+| Webhook secret | Shared signing secret | Spoof or falsely verify events. |
+| Encryption key | Data encryption key, KMS material | Decrypt data or undermine data protection. |
+| Recovery material | Recovery code, backup credential | Bypass account recovery flows. |
+| Machine identity | Client certificate, workload token | Impersonate a service or workload. |
 
-Phân loại cần xét cả chức năng và quyền hiệu lực. Một API key chỉ đọc metadata có thể ít tác động hơn signing key phát hành firmware. Một credential hết hạn có thể vẫn cần điều tra nếu token đã được đổi thành credential dài hạn khác.
+Classification must consider both function and effective permissions. A metadata-read-only API key may carry lower impact than a firmware release signing key. An expired credential may still require investigation if the token could have been exchanged for another long-lived credential.
 
-## 4. Những vị trí secret có thể bị công khai
+## 4. Locations where secrets can become public
 
-Secret có thể xuất hiện ở nhiều lớp trong vòng đời phát triển và vận hành.
+Secrets can appear across many layers of the development and operational lifecycle.
 
-- Source repository, branch, tag, fork và Git history.
-- Pull request, issue, code review, discussion và release note.
-- CI/CD log, build output, test report và pipeline variable dump.
-- Container image, image layer, package, binary và source map.
-- Public bucket, object storage, backup, snapshot và export.
-- Website, frontend bundle, mobile application và static asset.
-- Application log, debug trace, crash dump và telemetry.
-- Ticketing system, chat, email và tài liệu chia sẻ.
-- Paste site, forum, public gist và search index.
-- Vendor portal, support attachment và SaaS integration.
-- Environment file, shell history, notebook và temporary file.
-- Monitoring dashboard, alert payload và notification channel.
-- Terraform state, deployment manifest và configuration archive.
-- Kubernetes manifest, secret export và diagnostic bundle.
+- Source repository, branches, tags, forks, and Git history.
+- Pull requests, issues, code reviews, discussions, and release notes.
+- CI/CD logs, build outputs, test reports, and pipeline variable dumps.
+- Container images, image layers, packages, binaries, and source maps.
+- Public buckets, object storage, backups, snapshots, and exports.
+- Websites, frontend bundles, mobile applications, and static assets.
+- Application logs, debug traces, crash dumps, and telemetry.
+- Ticketing systems, chat, email, and shared documents.
+- Paste sites, forums, public gists, and search indexes.
+- Vendor portals, support attachments, and SaaS integrations.
+- Environment files, shell history, notebooks, and temporary files.
+- Monitoring dashboards, alert payloads, and notification channels.
+- Terraform state, deployment manifests, and configuration archives.
+- Kubernetes manifests, secret exports, and diagnostic bundles.
 
-Rà soát phải theo dấu secret qua các bản sao và hệ thống downstream. Xóa khỏi nguồn gốc chỉ là một phần của remediation.
+Reviews must trace the secret through copies and downstream systems. Deleting from the original source is only one part of remediation.
 
-## 5. Vì sao secret bị lộ?
+## 5. Why do secrets get exposed?
 
-Nguyên nhân thường liên quan tới quy trình lưu trữ, chia sẻ, build và vận hành.
+Causes usually relate to storage, sharing, build, and operational processes.
 
-- Credential được hardcode trong source code hoặc config.
-- Developer commit nhầm file environment.
-- Secret được ghi vào log khi bật debug.
-- CI/CD in biến môi trường hoặc command line.
-- Build artifact chứa file cấu hình hoặc source map.
-- Public bucket hoặc repository có quyền truy cập sai.
-- Credential được chia sẻ qua chat, email hoặc ticket.
-- Secret được tái sử dụng giữa development và production.
-- Một key có scope quá rộng hoặc thời hạn quá dài.
-- Secret không được rotate sau khi nhân sự hoặc vendor rời đi.
-- Secret scanner không chạy trên branch, fork hoặc artifact.
-- Quy trình incident không xác định mọi bản sao.
-- Secret được đưa vào backup hoặc snapshot không được kiểm soát.
-- Mobile/web client chứa credential vốn không thể giữ bí mật ở phía client.
+- Credentials hardcoded in source code or configuration.
+- Developer accidentally committing an environment file.
+- Secrets logged when debug mode is enabled.
+- CI/CD printing environment variables or command lines.
+- Build artifacts containing configuration files or source maps.
+- Public buckets or repositories with misconfigured access permissions.
+- Credentials shared over chat, email, or tickets.
+- Secrets reused between development and production.
+- A single key having overly broad scope or excessively long lifetime.
+- Secrets not rotated after personnel or vendors depart.
+- Secret scanners not running on branches, forks, or artifacts.
+- Incident procedures failing to identify all copies.
+- Secrets included in uncontrolled backups or snapshots.
+- Mobile/web clients embedding credentials that cannot remain secret client-side.
 
-Rà soát nguyên nhân gốc cần tìm vì sao secret được tạo, lưu, sử dụng và chia sẻ theo cách đó. Chỉ xóa một commit mà không sửa pipeline hoặc secret management sẽ khiến vấn đề tái diễn.
+Root cause review must examine why the secret was created, stored, used, and shared that way. Simply deleting a commit without fixing the pipeline or secret management will cause the issue to recur.
 
-## 6. Phân loại mức độ nghiêm trọng
+## 6. Severity classification
 
-Ưu tiên xử lý dựa trên quyền và tác động tiềm năng, không chỉ dựa vào nơi phát hiện.
+Prioritize handling based on permissions and potential impact, not solely on where it was found.
 
-Các yếu tố:
+Factors:
 
-- Loại secret và hệ thống phát hành.
-- Scope, role, permission và audience.
-- Có quyền production, admin, control plane hoặc dữ liệu nhạy cảm không.
-- Secret còn hiệu lực hay đã hết hạn/revoke.
-- Thời gian public exposure và khả năng truy cập của vị trí lộ.
-- Có fork, mirror, cache, download hoặc clone không.
-- Credential được tái sử dụng ở hệ thống khác không.
-- Có audit log và telemetry để điều tra không.
-- Có evidence misuse, token issuance hoặc data access không.
-- Có thể revoke ngay hay cần chuyển đổi workload trước.
-- Secret có thể dùng để ký hoặc giải mã dữ liệu dài hạn không.
+- Secret type and issuing system.
+- Scope, role, permissions, and audience.
+- Whether it grants production, admin, control plane, or sensitive data access.
+- Whether the secret is still active or expired/revoked.
+- Public exposure duration and reachability of the exposed location.
+- Whether forks, mirrors, caches, downloads, or clones exist.
+- Whether the credential is reused in other systems.
+- Whether audit logs and telemetry exist for investigation.
+- Whether there is evidence of misuse, token issuance, or data access.
+- Whether it can be revoked immediately or workloads must transition first.
+- Whether the secret can sign or decrypt long-lived data.
 
-Ma trận tham khảo:
+Reference matrix:
 
-| Mức | Ví dụ | Hướng xử lý |
+| Level | Example | Handling direction |
 |---|---|---|
-| Critical | Root/admin cloud key, signing key production, private key truy cập hệ thống trọng yếu | Incident response khẩn cấp, revoke/rotate và đánh giá blast radius. |
-| High | Production database credential, token đọc dữ liệu nhạy cảm, vendor remote access | Containment sớm, xác minh usage và rotate có điều phối. |
-| Medium | API key giới hạn scope hoặc credential staging có network boundary | Revoke/rotate, kiểm tra reuse và môi trường liên quan. |
-| Low | Credential test đã hết hạn, không còn quyền và có evidence xác minh | Ghi nhận, xác minh trạng thái và loại bỏ bản sao. |
-| Unknown | Không rõ owner, quyền hoặc hiệu lực | Giữ trạng thái điều tra, xác định issuer và ưu tiên làm rõ. |
+| Critical | Root/admin cloud key, production signing key, private key accessing critical systems | Emergency incident response, revoke/rotate, and blast radius assessment. |
+| High | Production database credential, token reading sensitive data, vendor remote access | Early containment, verify usage, and coordinated rotation. |
+| Medium | Scoped API key or staging credential with network boundary | Revoke/rotate, check reuse and related environments. |
+| Low | Expired test credential with no remaining permissions and verified evidence | Record, verify status, and remove copies. |
+| Unknown | Unknown owner, permissions, or validity | Keep in investigation status, identify issuer, and prioritize clarification. |
 
-Nếu không xác định được scope hoặc trạng thái, không tự hạ mức rủi ro. Ghi rõ bất định và hành động thu thập bằng chứng.
+If scope or status cannot be determined, do not unilaterally downgrade risk. Clearly document uncertainties and evidence collection actions.
 
-## 7. Containment ban đầu
+## 7. Initial containment
 
-Khi phát hiện secret public, cần giảm khả năng tiếp tục truy cập và hạn chế bản sao mới.
+When a public secret is detected, reduce continued access and limit new copies.
 
-Các bước ban đầu:
+Initial steps:
 
-1. Ghi nhận URL, repository, artifact hoặc vị trí lộ và thời điểm phát hiện.
-2. Xác định loại secret, issuer và owner nếu có thể mà không phát tán giá trị.
-3. Hạn chế quyền truy cập tại nguồn public theo quy trình.
-4. Bảo toàn evidence tối thiểu cần thiết trước khi thay đổi.
-5. Thông báo incident/security owner theo quy trình nội bộ.
-6. Xác định credential còn hiệu lực và quyền của nó.
-7. Lập kế hoạch revoke/rotate phù hợp với mức độ khẩn cấp.
-8. Tìm các bản sao đã biết và ngăn chia sẻ tiếp.
-9. Theo dõi log xác thực và hoạt động bất thường.
-10. Ghi timeline và người chịu trách nhiệm.
+1. Record the URL, repository, artifact, or exposure location and detection timestamp.
+2. Identify secret type, issuer, and owner if possible without spreading the value.
+3. Restrict access at the public source per procedure.
+4. Preserve minimum necessary evidence before making changes.
+5. Notify incident/security owners per internal process.
+6. Determine whether the credential is still valid and its permissions.
+7. Plan revocation/rotation matching the urgency level.
+8. Locate known copies and prevent further sharing.
+9. Monitor authentication logs and anomalous activity.
+10. Record the timeline and accountable owners.
 
-Không sao chép secret nguyên vẹn vào incident ticket, chat hoặc báo cáo. Dùng secret ID, fingerprint đã được phê duyệt, tên issuer hoặc reference tới kho evidence được kiểm soát.
+Do not copy the full secret value into incident tickets, chat, or reports. Use a secret ID, approved fingerprint, issuer name, or reference to a controlled evidence store.
 
-## 8. Bảo toàn evidence trước khi dọn dẹp
+## 8. Preserving evidence before cleanup
 
-Xóa nội dung public có thể làm mất một phần bằng chứng về vị trí, thời gian và phạm vi exposure. Tuy nhiên, không trì hoãn containment nguy cấp chỉ để thu thập quá nhiều dữ liệu.
+Deleting public content can destroy partial evidence of location, timing, and exposure scope. However, do not delay critical containment solely to over-collect data.
 
-Evidence cần cân bằng giữa preservation và containment:
+Evidence needs to balance preservation and containment:
 
-- URL hoặc resource ID của nơi lộ.
-- Repository, commit hash, branch, tag và thời điểm push.
-- Artifact digest, image digest hoặc package version.
-- Timestamp phát hiện và thời gian public access nếu biết.
-- Permission/access setting tại thời điểm xác minh.
-- Secret identifier hoặc issuer metadata, không cần giá trị rõ.
-- Credential creation, rotation, expiry và revoke history.
-- Authentication log, API audit và resource access log.
-- CI/CD run ID, pipeline version và job metadata.
-- Các bản sao đã tìm thấy và hệ thống liên quan.
-- Hash của evidence đã thu thập nếu quy trình yêu cầu.
+- URL or resource ID of the exposure location.
+- Repository, commit hash, branch, tag, and push timestamp.
+- Artifact digest, image digest, or package version.
+- Detection timestamp and public access duration if known.
+- Permission/access settings at the time of verification.
+- Secret identifier or issuer metadata, without the plaintext value.
+- Credential creation, rotation, expiry, and revocation history.
+- Authentication logs, API audit, and resource access logs.
+- CI/CD run ID, pipeline version, and job metadata.
+- Copies found and related systems.
+- Hash of collected evidence if required by procedure.
 
-Giữ bản sao theo chain of custody và retention phù hợp. Redact secret trước khi chia sẻ cho nhóm không cần truy cập. Ghi rõ nguồn nào thiếu log hoặc không thể xác định thời điểm đầu tiên bị lộ.
+Maintain copies according to proper chain of custody and retention. Redact secrets before sharing with teams that do not require access. Explicitly note which sources lack logs or where initial exposure time cannot be determined.
 
-## 9. Xác định issuer, owner và credential scope
+## 9. Identifying issuer, owner, and credential scope
 
-Trước khi rotate, xác định chính xác secret thuộc hệ thống nào và được dùng ở đâu.
+Before rotating, accurately determine which system owns the secret and where it is used.
 
-Thông tin cần thu thập:
+Information to gather:
 
-- Secret ID, key ID, certificate serial hoặc token reference.
-- Issuer, identity provider hoặc cloud account.
-- Owner team và service/application.
-- Scope, role, policy và permission boundary.
-- Audience, subject, tenant và allowed resource.
-- Expiry, last-used và rotation policy.
-- Workload, job, pipeline hoặc vendor integration sử dụng.
-- Môi trường và region.
-- Secret manager reference và version.
-- Credential có được tái sử dụng hoặc kế thừa từ template không.
+- Secret ID, key ID, certificate serial, or token reference.
+- Issuer, identity provider, or cloud account.
+- Owner team and service/application.
+- Scope, role, policy, and permission boundary.
+- Audience, subject, tenant, and allowed resources.
+- Expiry, last-used timestamp, and rotation policy.
+- Workloads, jobs, pipelines, or vendor integrations using it.
+- Environment and region.
+- Secret manager reference and version.
+- Whether the credential is reused or inherited from a template.
 
-Không xác định owner chỉ từ tên biến môi trường hoặc chuỗi prefix. Đối chiếu issuer metadata, secret manager, deployment manifest và audit log.
+Do not determine ownership solely from an environment variable name or string prefix. Cross-check issuer metadata, secret manager, deployment manifests, and audit logs.
 
-Nếu secret được dùng bởi nhiều service, tạo danh sách consumer trước khi rotate trừ trường hợp cần revoke ngay để chặn active abuse. Ghi rõ dependency chưa xác minh để không bỏ sót workload.
+If a secret is used by multiple services, build a consumer list before rotating unless immediate revocation is needed to stop active abuse. Document unverified dependencies so workloads are not missed.
 
-## 10. Revoke và rotate credential
+## 10. Revoking and rotating credentials
 
-Revoke làm credential cũ mất hiệu lực. Rotate tạo credential mới và chuyển workload hợp lệ sang dùng giá trị mới. Tùy loại secret, hai thao tác có thể diễn ra theo thứ tự khác nhau.
+Revoking invalidates the old credential. Rotating generates a new credential and transitions legitimate workloads to the new value. Depending on the secret type, the two operations may occur in different orders.
 
-### 10.1. Khi cần revoke ngay
+### 10.1. When immediate revocation is needed
 
-Ưu tiên revoke ngay theo quy trình khẩn cấp khi:
+Prioritize immediate revocation under emergency procedures when:
 
-- Có evidence credential đang bị lạm dụng.
-- Secret có quyền admin hoặc truy cập dữ liệu nhạy cảm.
-- Private key hoặc signing key production bị public.
-- Credential có thể tạo thêm identity hoặc cấp token.
-- Không thể giới hạn exposure nhanh và an toàn.
-- Chính sách incident yêu cầu thu hồi ngay.
+- Evidence shows the credential is actively being abused.
+- The secret holds admin privileges or sensitive data access.
+- A production private key or signing key is public.
+- The credential can create additional identities or issue tokens.
+- Exposure cannot be quickly and safely restricted.
+- Incident policy requires immediate revocation.
 
-Sau revoke, kiểm tra các workload hợp lệ bị ảnh hưởng và chuyển sang credential mới qua quy trình an toàn.
+After revocation, check affected legitimate workloads and transition them to new credentials via a secure workflow.
 
-### 10.2. Khi cần rotation có điều phối
+### 10.2. When coordinated rotation is needed
 
-Với service credential đang phục vụ hệ thống, kế hoạch có thể gồm:
+For service credentials serving live systems, a plan may include:
 
-1. Tạo credential mới với scope tối thiểu.
-2. Lưu vào secret manager được phê duyệt.
-3. Cập nhật workload và pipeline theo thứ tự.
-4. Xác minh service dùng credential mới.
-5. Thu hồi credential cũ theo thời điểm đã duyệt.
-6. Kiểm tra mọi replica, worker và scheduled job.
-7. Theo dõi authentication failure và retry.
-8. Xác nhận credential cũ không còn hiệu lực.
+1. Create a new credential with minimal scope.
+2. Store it in an approved secret manager.
+3. Update workloads and pipelines in sequence.
+4. Verify services use the new credential.
+5. Revoke the old credential at the approved time.
+6. Check all replicas, workers, and scheduled jobs.
+7. Monitor authentication failures and retries.
+8. Confirm the old credential is no longer valid.
 
-Không duy trì hai credential cùng quyền rộng lâu hơn cần thiết. Nếu active abuse đang diễn ra, containment và revoke có thể được ưu tiên hơn tính liên tục; phối hợp incident commander và service owner để quản lý outage.
+Do not keep two broadly privileged credentials active longer than necessary. If active abuse is occurring, containment and revocation may take priority over continuity; coordinate with the incident commander and service owner to manage any outage.
 
-## 11. Trình tự rotation theo loại secret
+## 11. Rotation sequence by secret type
 
-| Secret | Hành động chính | Điểm cần xác minh |
+| Secret | Primary action | Verification points |
 |---|---|---|
-| Cloud access key | Disable/revoke key cũ, tạo key hoặc workload identity mới | Mọi account, role, region và workload consumer. |
-| API key | Revoke hoặc regenerate tại issuer | Scope, quota, allowed origin/IP và downstream client. |
-| Database password | Đổi credential, cập nhật secret store và connection pool | Replica, batch job, backup tool và connection string. |
-| OAuth refresh token | Revoke token/grant hoặc session theo issuer | Token family, consent grant và app integration. |
-| SSH private key | Remove public key tương ứng khỏi authorized trust, cấp key mới | Bastion, server, automation và known_hosts context. |
-| TLS private key | Reissue certificate/key pair và thay ở endpoint | Chain, SAN, mTLS client, pinning và edge/origin. |
-| Signing key | Rotate theo quy trình key management | Trust store, verifier, release pipeline và artifact signature. |
-| Webhook secret | Tạo secret mới và cập nhật sender/receiver | Signature verification, retry queue và event replay. |
-| Encryption key | Theo key management/crypto-shredding procedure | Khả năng giải mã dữ liệu, wrapped key và backup. |
+| Cloud access key | Disable/revoke old key, create new key or workload identity | All accounts, roles, regions, and workload consumers. |
+| API key | Revoke or regenerate at issuer | Scope, quota, allowed origins/IPs, and downstream clients. |
+| Database password | Change credential, update secret store and connection pools | Replicas, batch jobs, backup tools, and connection strings. |
+| OAuth refresh token | Revoke token/grant or session at issuer | Token family, consent grants, and app integrations. |
+| SSH private key | Remove corresponding public key from authorized trust, issue new key | Bastions, servers, automation, and known_hosts context. |
+| TLS private key | Reissue certificate/key pair and replace at endpoints | Chain, SAN, mTLS clients, pinning, and edge/origin. |
+| Signing key | Rotate per key management procedure | Trust stores, verifiers, release pipelines, and artifact signatures. |
+| Webhook secret | Create new secret and update sender/receiver | Signature verification, retry queues, and event replay. |
+| Encryption key | Follow key management/crypto-shredding procedure | Data decryption capability, wrapped keys, and backups. |
 
-Với encryption hoặc signing key, không thực hiện thay đổi tùy tiện. Cần xác định tác động tới dữ liệu đã mã hóa, chữ ký đã phát hành, client trust và khả năng xác minh artifact lịch sử.
+For encryption or signing keys, do not make arbitrary changes. Assess impact on encrypted data, issued signatures, client trust, and ability to verify historical artifacts.
 
-## 12. Tìm bản sao trong Git và source control
+## 12. Finding copies in Git and source control
 
-Secret có thể còn trong commit cũ dù đã bị xóa khỏi file hiện tại.
+Secrets can persist in old commits even after deletion from current files.
 
-Rà soát:
+Review:
 
-- Commit history và deleted file.
-- Branch, tag, release và pull request.
-- Fork, mirror và clone nội bộ.
-- Public gist, issue, discussion và patch.
-- CI checkout cache và source archive.
-- Git bundle, backup và developer clone theo quy trình.
-- Generated documentation và source map.
+- Commit history and deleted files.
+- Branches, tags, releases, and pull requests.
+- Forks, mirrors, and internal clones.
+- Public gists, issues, discussions, and patches.
+- CI checkout caches and source archives.
+- Git bundles, backups, and developer clones per procedure.
+- Generated documentation and source maps.
 
-Lưu commit hash, repository ID và path để truy vết. Dùng secret scanning hoặc công cụ được duyệt để tìm fingerprint mà không in giá trị secret ra terminal hoặc log.
+Save commit hashes, repository IDs, and paths for traceability. Use secret scanning or approved tools to search for fingerprints without printing secret values to terminals or logs.
 
-Rewrite history có thể giảm khả năng người khác tìm thấy secret trong repository hiện tại, nhưng không thu hồi credential đã lộ. Fork và clone có thể giữ bản cũ. Thực hiện history rewrite theo quy trình source control, phối hợp với owner và thông báo người dùng repository để tránh làm mất công việc hợp lệ.
+History rewriting can reduce the chance others find the secret in the current repository, but it does not revoke an exposed credential. Forks and clones may retain old copies. Perform history rewrites according to source control procedures, coordinating with owners and notifying repository users to avoid losing legitimate work.
 
-## 13. Tìm bản sao trong artifact, image và package
+## 13. Finding copies in artifacts, images, and packages
 
-Build artifact có thể giữ secret ngay cả khi source đã được sửa.
+Build artifacts can retain secrets even after source code is fixed.
 
-Kiểm tra:
+Inspect:
 
-- Container image layer và metadata.
-- Package archive, wheel, jar, zip và installer.
-- Binary, bundle, source map và static asset.
-- Build output, test report và generated config.
-- Release attachment và artifact registry.
-- Mobile application package và embedded resource.
-- VM image, machine image, snapshot và template.
-- Cache build và mirror registry.
-- SBOM hoặc provenance metadata nếu chứa thông tin nhạy cảm.
+- Container image layers and metadata.
+- Package archives, wheels, jars, zips, and installers.
+- Binaries, bundles, source maps, and static assets.
+- Build outputs, test reports, and generated configs.
+- Release attachments and artifact registries.
+- Mobile application packages and embedded resources.
+- VM images, machine images, snapshots, and templates.
+- Build caches and mirror registries.
+- SBOM or provenance metadata if containing sensitive information.
 
-Nếu artifact public hoặc đang được triển khai, xác định digest, nơi tải và workload sử dụng. Rebuild artifact từ source sạch sau khi loại bỏ secret, phát hành version mới và ngăn deploy lại digest cũ.
+If an artifact is public or deployed, identify its digest, download locations, and consuming workloads. Rebuild the artifact from clean source after removing the secret, release a new version, and block redeployment of the old digest.
 
-Không chỉ xóa tag hoặc đổi tên package. Artifact cũ có thể vẫn truy cập bằng digest hoặc URL trực tiếp. Cần revoke quyền tải, quarantine hoặc purge theo policy và retention.
+Do not merely delete tags or rename packages. Old artifacts may still be accessible by digest or direct URL. Revoke download permissions, quarantine, or purge per policy and retention rules.
 
-## 14. Tìm bản sao trong log, ticket và kênh trao đổi
+## 14. Finding copies in logs, tickets, and communication channels
 
-Secret thường bị lộ qua diagnostic output hoặc chia sẻ tiện lợi.
+Secrets frequently leak through diagnostic output or convenient sharing.
 
-Nguồn cần kiểm tra:
+Sources to check:
 
-- Application log và debug trace.
-- CI/CD job log và test output.
-- Shell history, notebook và terminal capture theo quy trình.
-- APM, tracing, error reporting và crash dump.
-- Alert payload và notification channel.
-- Issue tracker, code review và support ticket.
-- Chat, email và file attachment.
-- Shared document, spreadsheet và knowledge base.
-- Customer support bundle và vendor portal.
-- Monitoring dashboard và exported report.
+- Application logs and debug traces.
+- CI/CD job logs and test outputs.
+- Shell history, notebooks, and terminal captures per procedure.
+- APM, tracing, error reporting, and crash dumps.
+- Alert payloads and notification channels.
+- Issue trackers, code reviews, and support tickets.
+- Chat, email, and file attachments.
+- Shared documents, spreadsheets, and knowledge bases.
+- Customer support bundles and vendor portals.
+- Monitoring dashboards and exported reports.
 
-Xác định retention, access permission, export và khả năng xóa/ẩn theo policy. Một số log cần giữ để điều tra; khi đó hạn chế quyền, redaction theo quy trình và ghi evidence thay vì xóa tùy tiện.
+Determine retention, access permissions, exports, and deletion/redaction capabilities per policy. Some logs must be kept for investigation; in that case, restrict access, redact per procedure, and record evidence rather than deleting arbitrarily.
 
-Không yêu cầu nhân viên gửi lại secret để chứng minh. Dùng secret reference, metadata và log đã redaction.
+Do not ask employees to resend the secret as proof. Use secret references, metadata, and redacted logs.
 
-## 15. Kiểm tra cloud, storage và backup
+## 15. Checking cloud, storage, and backups
 
-Secret có thể nằm trong resource cloud không được quản lý hoặc đã bị chia sẻ công khai.
+Secrets may reside in unmanaged cloud resources or publicly shared storage.
 
-Rà soát:
+Review:
 
-- Public bucket/object và access policy.
-- Snapshot, disk image và backup archive.
-- Terraform state và deployment state.
-- Environment variable dump và function configuration.
-- Instance metadata hoặc diagnostic export.
-- Secret manager replication và version history.
-- KMS key policy, grants và wrapped key.
-- Cloud audit log và resource access log.
-- Cross-account sharing và external principal.
-- CDN cache, static website và signed URL.
+- Public buckets/objects and access policies.
+- Snapshots, disk images, and backup archives.
+- Terraform state and deployment state.
+- Environment variable dumps and function configurations.
+- Instance metadata or diagnostic exports.
+- Secret manager replication and version history.
+- KMS key policies, grants, and wrapped keys.
+- Cloud audit logs and resource access logs.
+- Cross-account sharing and external principals.
+- CDN caches, static websites, and signed URLs.
 
-Nếu secret nằm trong backup hoặc snapshot, xác định có thể xóa bản sao theo retention hay cần giữ làm evidence. Revoke credential vẫn là hành động cốt lõi để làm mất hiệu lực; xóa file khỏi một bucket không thay thế revoke.
+If a secret is in backups or snapshots, determine whether copies can be deleted per retention or must be kept as evidence. Credential revocation remains the core action to invalidate access; deleting a file from one bucket does not replace revocation.
 
-## 16. Kiểm tra frontend, mobile và client-side secret
+## 16. Checking frontend, mobile, and client-side secrets
 
-Bất kỳ giá trị nào được phân phối tới browser hoặc thiết bị người dùng đều có thể bị người dùng hoặc phần mềm trên thiết bị quan sát. Không dùng secret server-side trong client bundle.
+Any value distributed to a browser or user device can be observed by users or software on the device. Never embed server-side secrets in client bundles.
 
-Rà soát:
+Review:
 
-- JavaScript bundle và source map.
-- Mobile app package và resource.
-- Local storage, IndexedDB và browser cache.
-- URL query, fragment và redirect.
-- Client configuration và feature flag.
-- Public API key được nhúng có restriction hay không.
-- Analytics event, crash report và telemetry.
-- Browser extension hoặc plugin.
-- Documentation và sample application.
+- JavaScript bundles and source maps.
+- Mobile app packages and resources.
+- Local storage, IndexedDB, and browser caches.
+- URL queries, fragments, and redirects.
+- Client configurations and feature flags.
+- Whether embedded public API keys have restrictions.
+- Analytics events, crash reports, and telemetry.
+- Browser extensions or plugins.
+- Documentation and sample applications.
 
-Một số public identifier hoặc client key được thiết kế để xuất hiện ở client nhưng phải có restriction phù hợp, quota và monitoring. Phân biệt public key có kiểm soát với credential có quyền truy cập dữ liệu hoặc thực hiện hành động đặc quyền.
+Certain public identifiers or client keys are designed to appear client-side but must have appropriate restrictions, quotas, and monitoring. Distinguish controlled public keys from credentials with data access or privileged action rights.
 
-Nếu client cần truy cập backend, dùng flow phù hợp như user authentication, short-lived token, audience/scope hạn chế và server-side authorization. Không dựa vào việc obfuscate hoặc encode để bảo vệ secret.
+If a client needs backend access, use appropriate flows such as user authentication, short-lived tokens, restricted audience/scope, and server-side authorization. Do not rely on obfuscation or encoding to protect secrets.
 
-## 17. Điều tra việc sử dụng trái phép
+## 17. Investigating unauthorized usage
 
-Sau khi xác định secret, rà soát xem credential có bị sử dụng trong khoảng thời gian exposure không.
+After identifying the secret, check whether the credential was used during the exposure window.
 
-Tìm:
+Look for:
 
-- Authentication từ IP, ASN, region hoặc device bất thường.
-- API call ngoài baseline hoặc ngoài giờ.
-- Token issuance, role assumption và permission change.
-- Resource mới, key mới, user mới hoặc policy mới.
-- Data read, export, download hoặc deletion.
-- Secret access từ workload không liên quan.
-- Failed/successful login và MFA event.
-- CI/CD deployment, build hoặc release bất thường.
-- DNS, network egress và cloud control plane activity.
-- Thay đổi webhook, OAuth consent hoặc callback.
+- Authentication from unusual IPs, ASNs, regions, or devices.
+- Out-of-baseline or off-hours API calls.
+- Token issuance, role assumptions, and permission changes.
+- New resources, new keys, new users, or new policies.
+- Data reads, exports, downloads, or deletions.
+- Secret access from unrelated workloads.
+- Failed/successful logins and MFA events.
+- Unusual CI/CD deployments, builds, or releases.
+- DNS, network egress, and cloud control plane activity.
+- Changes to webhooks, OAuth consents, or callbacks.
 
-Đối chiếu timestamp của secret exposure, credential issuance, log retention và revoke. Không kết luận không bị sử dụng chỉ vì không có log; hệ thống có thể không ghi đầy đủ hoặc log đã hết hạn.
+Correlate timestamps of secret exposure, credential issuance, log retention, and revocation. Do not conclude there was no usage solely because logs are absent; systems may not log completely or logs may have expired.
 
-Nếu có evidence misuse, mở rộng incident scope tới resource, identity và data path liên quan. Kiểm tra persistence và credential được tạo từ secret ban đầu.
+If misuse evidence exists, expand the incident scope to related resources, identities, and data paths. Check for persistence and credentials created using the original secret.
 
-## 18. Đánh giá blast radius
+## 18. Assessing blast radius
 
-Một secret có thể cho phép truy cập nhiều tài nguyên hơn hệ thống nơi nó được phát hiện.
+A secret can grant access to more resources than the system where it was discovered.
 
-Lập bản đồ:
+Map out:
 
-- Issuer và principal tương ứng.
-- Permission, role, scope và policy attachment.
-- Account, subscription, project và tenant.
-- API, database, bucket và service có thể truy cập.
-- Các token hoặc credential có thể được phát hành tiếp.
-- Trust relationship và role assumption.
-- Workload, pipeline và vendor sử dụng.
-- Dữ liệu có thể đọc, sửa, export hoặc xóa.
-- Các secret khác có thể được truy cập từ resource ban đầu.
-- Backup, replica và recovery system liên quan.
+- Issuer and corresponding principal.
+- Permissions, roles, scopes, and policy attachments.
+- Accounts, subscriptions, projects, and tenants.
+- Accessible APIs, databases, buckets, and services.
+- Further tokens or credentials that can be issued.
+- Trust relationships and role assumptions.
+- Consuming workloads, pipelines, and vendors.
+- Data that can be read, modified, exported, or deleted.
+- Other secrets accessible from the initial resources.
+- Related backups, replicas, and recovery systems.
 
-Tạo sơ đồ blast radius theo quyền hiệu lực, không chỉ dựa trên tên role. Một role có policy condition hoặc permission boundary có thể khác với quyền thể hiện trong một file policy đơn lẻ.
+Build the blast radius map based on effective permissions, not just role names. A role with policy conditions or permission boundaries may differ from permissions shown in a single policy file.
 
-Ưu tiên containment theo quyền cao nhất có thể đạt được và tác động lớn nhất. Ghi rõ phần chưa xác minh.
+Prioritize containment by highest achievable privilege and greatest impact. Clearly mark unverified areas.
 
-## 19. Secret rotation trong hệ thống phân tán
+## 19. Secret rotation in distributed systems
 
-Một secret có thể được cache hoặc sử dụng bởi nhiều replica và tác vụ chạy không đồng thời.
+A secret may be cached or used by multiple replicas and asynchronous tasks.
 
-Kiểm tra:
+Check:
 
-- Replica, pod, VM và serverless instance.
-- Background worker, cron job và scheduled pipeline.
-- Connection pool và long-lived session.
-- Sidecar, init container và service mesh.
-- Queue message hoặc retry payload.
-- Regional deployment và disaster recovery.
-- Local cache và secret refresh interval.
-- CI/CD environment và deployment agent.
-- Vendor integration và external client.
+- Replicas, pods, VMs, and serverless instances.
+- Background workers, cron jobs, and scheduled pipelines.
+- Connection pools and long-lived sessions.
+- Sidecars, init containers, and service meshes.
+- Queue messages or retry payloads.
+- Regional deployments and disaster recovery.
+- Local caches and secret refresh intervals.
+- CI/CD environments and deployment agents.
+- Vendor integrations and external clients.
 
-Sau rotation, xác minh từng consumer đã nhận credential mới. Token đã được phát hành trước thời điểm revoke có thể có vòng đời riêng; cần kiểm tra session/token revocation theo khả năng của issuer.
+After rotation, verify every consumer has received the new credential. Tokens issued prior to revocation may have independent lifetimes; check session/token revocation capabilities at the issuer.
 
-Nếu credential cũ vẫn được dùng sau rotation, xác định consumer bị bỏ sót hoặc nguồn secret cũ chưa được cập nhật. Không kéo dài credential cũ vô thời hạn để giữ tương thích.
+If the old credential continues to be used after rotation, identify missed consumers or un-updated secret sources. Do not extend the old credential indefinitely for compatibility.
 
-## 20. Xử lý signing key và certificate private key
+## 20. Handling signing keys and certificate private keys
 
-Signing key có thể ảnh hưởng đến niềm tin lâu dài của phần mềm, package, firmware, document hoặc token. Certificate private key có thể cho phép mạo danh endpoint hoặc giải mã một số luồng tùy cấu hình.
+Signing keys can impact long-term trust of software, packages, firmware, documents, or tokens. Certificate private keys can allow endpoint impersonation or decryption of certain traffic depending on configuration.
 
-Cần:
+Actions needed:
 
-- Xác định key ID, algorithm, usage và trust chain.
-- Kiểm tra hệ thống và artifact được ký trong thời gian exposure.
-- Xác định certificate serial, SAN, issuer và relying party.
-- Revoke certificate hoặc thay key theo quy trình CA/KMS/HSM.
-- Phát hành key/certificate mới và cập nhật trust store.
-- Xem xét artifact đã ký bằng key cũ và chính sách chấp nhận.
-- Kiểm tra pinning, mTLS, certificate renewal và backup.
-- Lưu evidence về key version và thời điểm revoke.
-- Đánh giá khả năng giả mạo hoặc thay đổi phần mềm.
-- Phối hợp với downstream consumer và vendor khi cần.
+- Identify key ID, algorithm, usage, and trust chain.
+- Inspect systems and artifacts signed during the exposure window.
+- Identify certificate serial, SAN, issuer, and relying parties.
+- Revoke the certificate or replace the key per CA/KMS/HSM procedures.
+- Issue new keys/certificates and update trust stores.
+- Review artifacts signed with the old key and acceptance policies.
+- Check pinning, mTLS, certificate renewal, and backups.
+- Preserve evidence of key versions and revocation timestamps.
+- Assess potential software tampering or spoofing.
+- Coordinate with downstream consumers and vendors when necessary.
 
-Không xóa key material hoặc certificate record trước khi xác định yêu cầu điều tra và khả năng xác minh artifact lịch sử. Việc rotate signing key có thể cần quy trình trust transition và thông báo cho hệ thống tiêu thụ.
+Do not delete key material or certificate records before determining investigation needs and historical artifact verification requirements. Rotating a signing key may require a trust transition process and notifying consuming systems.
 
-## 21. Làm sạch nguồn lộ và các bản sao
+## 21. Cleaning the exposure source and copies
 
-Sau containment và revoke/rotate, loại bỏ secret khỏi vị trí không được phép theo quy trình.
+After containment and revocation/rotation, remove the secret from unauthorized locations per procedure.
 
-Hành động có thể gồm:
+Actions may include:
 
-- Gỡ secret khỏi file hiện tại và thay bằng secret reference.
-- Rewrite Git history khi được phê duyệt và có kế hoạch phối hợp.
-- Rebuild artifact và image sạch.
-- Quarantine hoặc purge artifact public theo retention.
-- Redact log, ticket hoặc attachment theo policy.
-- Thu hồi link chia sẻ và sửa quyền truy cập.
-- Xóa cache hoặc static asset cũ khi có thể.
-- Yêu cầu vendor xóa bản sao và cung cấp xác nhận nếu hợp đồng yêu cầu.
-- Kiểm tra backup và snapshot theo retention/legal hold.
-- Cập nhật documentation và sample code.
+- Remove the secret from current files and replace with a secret reference.
+- Rewrite Git history when approved and with a coordinated plan.
+- Rebuild clean artifacts and images.
+- Quarantine or purge public artifacts per retention policy.
+- Redact logs, tickets, or attachments per policy.
+- Revoke sharing links and fix access permissions.
+- Purge old caches or static assets where possible.
+- Request vendors delete copies and provide confirmation if contractually required.
+- Check backups and snapshots against retention/legal hold.
+- Update documentation and sample code.
 
-Thứ tự dọn dẹp cần bảo toàn evidence và tránh làm gián đoạn điều tra. Không xóa bản gốc có thể là evidence trước khi incident owner xác nhận. Không coi việc làm sạch bản sao là thay thế revoke credential.
+Cleanup order must preserve evidence and avoid disrupting investigation. Do not delete originals that may serve as evidence before the incident owner confirms. Do not treat cleaning copies as a substitute for credential revocation.
 
-## 22. Phòng ngừa bằng secret manager
+## 22. Prevention via secret manager
 
-Secret nên được lưu trong hệ thống quản lý chuyên dụng với quyền truy cập, audit, version và rotation policy.
+Secrets should be stored in a dedicated management system with access control, auditing, versioning, and rotation policies.
 
-Kiểm soát:
+Controls:
 
-- Centralized secret manager hoặc vault được phê duyệt.
-- Workload identity thay cho static credential khi có thể.
-- Least privilege theo service, action và resource.
-- Short-lived token và audience hạn chế.
-- Automatic rotation cho loại credential hỗ trợ.
-- Versioning và rollback có kiểm soát.
-- Audit log cho read, write, rotate và revoke.
-- Access review định kỳ.
-- Separation giữa production và non-production.
-- Không đưa secret vào source code hoặc image.
-- Không truyền secret qua command line hoặc log nếu có cách an toàn hơn.
-- Hạn chế secret retrieval từ developer workstation.
-- Alert khi secret được đọc bởi workload hoặc principal bất thường.
+- Approved centralized secret manager or vault.
+- Workload identity instead of static credentials whenever possible.
+- Least privilege per service, action, and resource.
+- Short-lived tokens and restricted audiences.
+- Automatic rotation for supported credential types.
+- Controlled versioning and rollback.
+- Audit logs for read, write, rotate, and revoke operations.
+- Periodic access reviews.
+- Separation between production and non-production.
+- Never place secrets in source code or images.
+- Avoid passing secrets via command line or logs when safer methods exist.
+- Restrict secret retrieval from developer workstations.
+- Alert when secrets are read by unusual workloads or principals.
 
-Secret manager không tự động giải quyết mọi rủi ro. Nếu workload có quyền đọc toàn bộ vault, compromise của workload vẫn có thể làm lộ nhiều secret. Phân chia vault, path, role và policy theo service boundary.
+A secret manager does not automatically solve all risks. If a workload can read the entire vault, compromising that workload can still expose many secrets. Partition vaults, paths, roles, and policies along service boundaries.
 
-## 23. Secret scanning và prevention trong SDLC
+## 23. Secret scanning and prevention in the SDLC
 
-Secret scanning cần được triển khai ở nhiều điểm của vòng đời source và artifact.
+Secret scanning should be deployed at multiple points in the source and artifact lifecycle.
 
-Các lớp kiểm soát:
+Control layers:
 
-- Pre-commit hoặc local scanner.
-- Pull request và branch protection.
-- Repository full-history scan.
-- CI/CD pipeline scan.
-- Container image và package scan.
-- Artifact registry scan.
-- IaC/configuration scan.
-- Public exposure monitoring theo scope được phép.
-- Runtime log scanning với redaction.
-- Secret manager audit và anomaly detection.
+- Pre-commit or local scanners.
+- Pull request and branch protection.
+- Repository full-history scans.
+- CI/CD pipeline scans.
+- Container image and package scans.
+- Artifact registry scans.
+- IaC/configuration scans.
+- Public exposure monitoring within authorized scope.
+- Runtime log scanning with redaction.
+- Secret manager auditing and anomaly detection.
 
-Khi scanner phát hiện secret:
+When a scanner detects a secret:
 
-1. Không in giá trị đầy đủ vào output.
-2. Xác định loại, issuer và confidence.
-3. Tạo finding có reference an toàn.
-4. Gắn owner và SLA theo risk.
-5. Revoke/rotate nếu credential thật đã lộ.
-6. Làm sạch source và artifact.
-7. Thêm regression test hoặc rule nếu cần.
-8. Đóng finding sau khi xác minh.
+1. Do not print the full value into output.
+2. Identify type, issuer, and confidence.
+3. Create a finding with a safe reference.
+4. Assign an owner and SLA based on risk.
+5. Revoke/rotate if a real credential was exposed.
+6. Clean source and artifacts.
+7. Add regression tests or rules if needed.
+8. Close the finding after verification.
 
-Allowlist phải có lý do, scope và review date. Không allowlist toàn bộ file hoặc repository chỉ vì scanner có false positive.
+Allowlists must include justification, scope, and a review date. Never allowlist an entire file or repository merely because a scanner produced a false positive.
 
-## 24. Quy trình incident response cho publicly exposed secret
+## 24. Incident response workflow for a publicly exposed secret
 
 ~~~mermaid
 flowchart TD
@@ -520,190 +520,189 @@ flowchart TD
     K --> L[Update finding and prevention controls]
 ~~~
 
-Quy trình chi tiết:
+Detailed workflow:
 
-1. Detect: xác định vị trí và loại secret.
-2. Preserve: ghi nhận evidence tối thiểu và bảo vệ bản gốc.
-3. Identify: xác định issuer, owner, quyền và consumer.
-4. Contain: giới hạn public access và revoke credential theo mức khẩn cấp.
-5. Rotate: cấp credential mới và chuyển workload hợp lệ.
-6. Investigate: rà soát usage, data access và persistence.
-7. Eradicate copies: làm sạch Git, artifact, log và hệ thống chia sẻ.
-8. Verify: kiểm tra credential cũ bị từ chối và workload mới hoạt động.
-9. Recover: khôi phục chức năng và theo dõi lỗi.
-10. Learn: cập nhật policy, scanning và ownership.
+1. Detect: identify exposure location and secret type.
+2. Preserve: record minimum evidence and protect originals.
+3. Identify: determine issuer, owner, permissions, and consumers.
+4. Contain: restrict public access and revoke credential based on urgency.
+5. Rotate: issue new credential and transition legitimate workloads.
+6. Investigate: review usage, data access, and persistence.
+7. Eradicate copies: clean Git, artifacts, logs, and sharing systems.
+8. Verify: confirm old credential is rejected and new workloads operate properly.
+9. Recover: restore functionality and monitor for errors.
+10. Learn: update policies, scanning, and ownership.
 
-Nếu có dấu hiệu credential bị lạm dụng, phối hợp incident commander và mở rộng quy trình điều tra. Không giới hạn sự cố ở file chứa secret.
+If signs indicate credential abuse, coordinate with the incident commander and expand the investigation workflow. Do not limit the incident to the file containing the secret.
 
-## 25. Kiểm thử sau remediation
+## 25. Post-remediation testing
 
-Retest cần chứng minh cả credential cũ không còn hiệu lực và secret mới được sử dụng đúng cách.
+Retesting must prove both that the old credential is no longer valid and that the new secret is used properly.
 
-Kiểm tra:
+Verify:
 
-- Credential cũ bị revoke/disable tại issuer.
-- Authentication hoặc API request dùng credential cũ bị từ chối.
-- Token/session liên quan được revoke theo khả năng issuer.
-- Mọi workload hợp lệ dùng credential mới.
-- Các replica, worker, pipeline và region đã cập nhật.
-- Scope của credential mới được giới hạn đúng.
-- Secret không còn trong source hiện tại, artifact đang phát hành và log được rà soát.
-- Git history/fork/cache đã được xử lý theo kế hoạch.
-- Audit log không còn hoạt động bất thường.
-- Application health và business workflow hoạt động.
-- Detection rule phát hiện thử nghiệm secret exposure đúng cách.
-- Evidence được redaction và gắn với finding.
+- Old credential is revoked/disabled at the issuer.
+- Authentication or API requests using the old credential are rejected.
+- Related tokens/sessions are revoked per issuer capability.
+- All legitimate workloads use the new credential.
+- Replicas, workers, pipelines, and regions are updated.
+- Scope of the new credential is properly restricted.
+- Secret no longer appears in current source, released artifacts, or reviewed logs.
+- Git history/forks/caches have been handled per plan.
+- Audit logs show no remaining anomalous activity.
+- Application health and business workflows function properly.
+- Detection rules properly catch test secret exposure cases.
+- Evidence is redacted and linked to the finding.
 
-Không ghi giá trị secret cũ hoặc mới trong test report. Dùng secret ID/version, issuer response, authentication result và log reference.
+Do not record old or new secret values in test reports. Use secret ID/version, issuer response, authentication result, and log references.
 
-## 26. Kết quả và closure
+## 26. Outcomes and closure
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| Contained | Nguồn public đã được hạn chế nhưng credential chưa chắc đã mất hiệu lực. | Tiếp tục revoke/rotate và kiểm tra bản sao. |
-| Revoked | Credential cũ không còn được issuer chấp nhận. | Xác minh token/session và consumer. |
-| Rotated | Credential mới đã được cấp và workload chuyển đổi. | Kiểm tra coverage và scope mới. |
-| Partially remediated | Một số consumer hoặc bản sao chưa xử lý. | Giữ finding mở và theo dõi residual exposure. |
-| Inconclusive | Không thể xác minh hiệu lực hoặc phạm vi. | Thu thập evidence và giữ trạng thái điều tra. |
-| Closed | Credential cũ bị vô hiệu, consumer hợp lệ hoạt động và evidence đủ. | Đóng theo approval policy và theo dõi recurrence. |
-| Reopened | Credential cũ còn hiệu lực hoặc secret tái xuất. | Mở lại incident/finding và đánh giá blast radius. |
+| Contained | Public source has been restricted, but the credential is not yet proven invalid. | Continue revoking/rotating and checking copies. |
+| Revoked | Old credential is no longer accepted by the issuer. | Verify tokens/sessions and consumers. |
+| Rotated | New credential issued and workloads transitioned. | Verify coverage and new scope. |
+| Partially remediated | Some consumers or copies remain unhandled. | Keep finding open and track residual exposure. |
+| Inconclusive | Unable to verify validity or scope. | Collect evidence and keep investigation open. |
+| Closed | Old credential invalidated, legitimate consumers working, and sufficient evidence exists. | Close per approval policy and monitor for recurrence. |
+| Reopened | Old credential still valid or secret reappears. | Reopen incident/finding and assess blast radius. |
 
-Không đóng finding chỉ vì secret đã bị xóa khỏi trang public. Closure phải dựa trên hiệu lực revoke, xử lý consumer, bản sao quan trọng và kết quả điều tra.
+Do not close a finding simply because the secret was deleted from a public page. Closure must rely on revocation effectiveness, consumer transition, critical copies handled, and investigation findings.
 
-## 27. Tình huống thực hành: cloud access key trong repository public
+## 27. Practical scenario: cloud access key in a public repository
 
-Một repository công khai chứa file cấu hình với cloud access key. Scanner phát hiện commit cách đây ba tuần. Repository hiện đã xóa file, nhưng key vẫn đang active và thuộc một principal có quyền đọc storage cùng tạo instance.
+A public repository contains a configuration file with a cloud access key. A scanner detects a commit from three weeks ago. The repository has now deleted the file, but the key remains active and belongs to a principal with permissions to read storage and create instances.
 
-### Phân tích
+### Analysis
 
-- Xác định issuer, key ID, principal và policy hiệu lực.
-- Kiểm tra repository, commit, fork, pull request và clone mirror.
-- Xác định public visibility và thời gian file có thể tải.
-- Kiểm tra authentication, API audit, storage access và resource creation trong khoảng exposure.
-- Xác định workload hợp lệ có dùng key này không.
-- Tìm key trong pipeline, environment, image và backup.
+- Identify issuer, key ID, principal, and active policies.
+- Inspect the repository, commits, forks, pull requests, and clone mirrors.
+- Determine public visibility and the window during which the file could be downloaded.
+- Check authentication, API audits, storage access, and resource creation during the exposure window.
+- Identify whether legitimate workloads use this key.
+- Search for the key in pipelines, environments, images, and backups.
 
-### Xử lý
+### Handling
 
-1. Bảo toàn commit hash và evidence đã redaction.
-2. Revoke key theo incident procedure.
-3. Kiểm tra token/session hoặc credential dẫn xuất.
-4. Tạo workload identity hoặc credential mới với scope tối thiểu.
-5. Chuyển workload hợp lệ và xác minh mọi consumer.
-6. Rà soát hoạt động của principal trong thời gian key bị lộ.
-7. Làm sạch Git history theo quy trình và thông báo owner repository.
-8. Quét artifact, fork và repository liên quan.
-9. Thêm secret scanning vào pull request và full-history scan.
-10. Retest key cũ bị từ chối và workload mới hoạt động.
+1. Preserve the commit hash and redacted evidence.
+2. Revoke the key per incident procedure.
+3. Check derived tokens/sessions or credentials.
+4. Create a new workload identity or credential with minimal scope.
+5. Transition legitimate workloads and verify all consumers.
+6. Review principal activity during the exposed period.
+7. Clean Git history per procedure and notify repository owners.
+8. Scan related artifacts, forks, and repositories.
+9. Add secret scanning to pull requests and full-history scans.
+10. Retest that the old key is rejected and new workloads operate properly.
 
-Nếu audit log cho thấy principal tạo instance hoặc đọc dữ liệu ngoài baseline, mở rộng incident scope tới các resource và dữ liệu liên quan.
+If audit logs show the principal created instances or read data outside baseline, expand the incident scope to the affected resources and data.
 
-## 28. Tình huống thực hành: private key trong container image
+## 28. Practical scenario: private key in a container image
 
-Một private key được phát hiện trong layer của container image đã được đẩy lên registry public. Image tag đã bị xóa khỏi danh sách hiển thị, nhưng image digest vẫn có thể truy cập bằng URL đã biết. Một số production workload cũng đang chạy image này.
+A private key is discovered inside a layer of a container image pushed to a public registry. The image tag was deleted from the visible listing, but the image digest remains accessible via its known URL. Several production workloads are also running this image.
 
-Cần thực hiện:
+Required actions:
 
-- Xác định image digest, tag, layer và thời điểm push.
-- Xác định loại private key, issuer, certificate và endpoint sử dụng.
-- Kiểm tra registry access log, image pull và workload inventory.
-- Revoke/reissue certificate hoặc key theo trust model.
-- Xây dựng image mới từ source sạch và xác minh không chứa key.
-- Deploy image mới tới mọi replica, region và worker.
-- Quarantine/purge image cũ theo retention và evidence policy.
-- Kiểm tra backup, cache và registry mirror.
-- Xác minh client trust, pinning và mTLS sau rotation.
-- Theo dõi authentication bằng certificate cũ.
+- Identify image digest, tag, layers, and push timestamp.
+- Identify private key type, issuer, certificate, and using endpoints.
+- Inspect registry access logs, image pulls, and workload inventory.
+- Revoke/reissue certificate or key per the trust model.
+- Build a new image from clean source and verify it contains no key.
+- Deploy the new image to all replicas, regions, and workers.
+- Quarantine/purge the old image per retention and evidence policies.
+- Check backups, caches, and registry mirrors.
+- Verify client trust, pinning, and mTLS after rotation.
+- Monitor authentication attempts using the old certificate.
 
-Không coi xóa tag là xóa image. Digest và mirror có thể giữ artifact cũ.
+Do not equate tag deletion with image deletion. Digests and mirrors can retain old artifacts.
 
-## 29. Checklist xử lý publicly exposed secret
+## 29. Checklist for handling a publicly exposed secret
 
-### Phát hiện và phân loại
+### Detection and triage
 
-- [ ] Vị trí lộ, timestamp và source được ghi nhận.
-- [ ] Secret được phân loại theo issuer, loại và quyền.
-- [ ] Owner, consumer, scope và expiry được xác định.
-- [ ] Public visibility, thời gian exposure và bản sao được đánh giá.
-- [ ] Evidence được bảo toàn mà không phát tán giá trị secret.
+- [ ] Exposure location, timestamp, and source are recorded.
+- [ ] Secret is classified by issuer, type, and permissions.
+- [ ] Owner, consumers, scope, and expiry are identified.
+- [ ] Public visibility, exposure duration, and copies are assessed.
+- [ ] Evidence is preserved without spreading the secret value.
 
-### Containment và rotation
+### Containment and rotation
 
-- [ ] Incident/security owner được thông báo theo quy trình.
-- [ ] Credential cũ được revoke hoặc có kế hoạch rotation được duyệt.
-- [ ] Token/session liên quan được xem xét.
-- [ ] Credential mới có scope tối thiểu và được lưu trong secret manager.
-- [ ] Mọi workload, replica, worker và pipeline đã chuyển đổi.
-- [ ] Hoạt động sử dụng trái phép được điều tra.
+- [ ] Incident/security owner is notified per procedure.
+- [ ] Old credential is revoked or has an approved rotation plan.
+- [ ] Related tokens/sessions are reviewed.
+- [ ] New credential has minimal scope and is stored in secret manager.
+- [ ] All workloads, replicas, workers, and pipelines have transitioned.
+- [ ] Unauthorized usage is investigated.
 
-### Làm sạch và xác minh
+### Cleanup and verification
 
-- [ ] Git history, fork, artifact và image được rà soát.
-- [ ] Log, ticket, chat, backup và vendor copy được đánh giá.
-- [ ] Credential cũ bị từ chối khi retest.
-- [ ] Workload hợp lệ hoạt động với credential mới.
-- [ ] Secret không còn trong artifact và source đang phát hành.
-- [ ] Evidence được redaction và gắn với finding.
-- [ ] Secret scanning, rotation và ownership control được cải thiện.
+- [ ] Git history, forks, artifacts, and images are reviewed.
+- [ ] Logs, tickets, chat, backups, and vendor copies are assessed.
+- [ ] Old credential is rejected upon retest.
+- [ ] Legitimate workloads function with the new credential.
+- [ ] Secret no longer exists in released artifacts or source.
+- [ ] Evidence is redacted and linked to the finding.
+- [ ] Secret scanning, rotation, and ownership controls are improved.
 
-## 30. Những sai lầm thường gặp
+## 30. Common mistakes
 
-**Chỉ xóa secret khỏi file hiện tại.** Git history, fork và artifact có thể còn bản sao. Revoke credential và tìm mọi nơi đã phát tán.
+**Only deleting the secret from the current file.** Git history, forks, and artifacts may still retain copies. Revoke the credential and find all places it propagated.
 
-**Đợi có bằng chứng misuse mới revoke.** Credential public có thể đã được sao chép. Đánh giá quyền và thời gian lộ để containment kịp thời.
+**Waiting for evidence of misuse before revoking.** Public credentials may already be copied. Evaluate permissions and exposure duration for timely containment.
 
-**Rotate nhưng quên consumer.** Worker hoặc region khác có thể tiếp tục dùng key cũ. Kiểm tra dependency và rollout đầy đủ.
+**Rotating while forgetting consumers.** Workers or other regions may continue using the old key. Verify dependencies and complete rollout.
 
-**Tạo credential mới với quyền rộng tương đương.** Sự cố có thể lặp lại. Cấp scope tối thiểu và thời hạn phù hợp.
+**Creating a new credential with equally broad permissions.** Incidents can repeat. Grant minimal scope and appropriate lifetimes.
 
-**Ghi secret vào ticket để tiện điều tra.** Ticket và notification có thể mở rộng exposure. Dùng reference an toàn và evidence đã redaction.
+**Pasting the secret into tickets for convenience.** Tickets and notifications can widen exposure. Use safe references and redacted evidence.
 
-**Xóa log trước khi bảo toàn evidence.** Mất khả năng xác định usage và blast radius. Phối hợp preservation và redaction theo policy.
+**Deleting logs before preserving evidence.** Loses visibility into usage and blast radius. Coordinate preservation and redaction per policy.
 
-**Chỉ xóa tag image.** Digest hoặc mirror vẫn có thể tải được. Xác định artifact identity và xử lý các bản sao.
+**Only deleting an image tag.** Digests or mirrors may still be downloadable. Identify artifact identity and handle copies.
 
-**Coi secret trong frontend là an toàn vì đã obfuscate.** Người dùng có thể quan sát client asset. Dùng public key có restriction hoặc flow xác thực server-side.
+**Treating frontend secrets as safe because they are obfuscated.** Users can inspect client assets. Use restricted public keys or server-side authentication flows.
 
-**Không kiểm tra token/session đã phát hành.** Revoke key có thể không tự vô hiệu mọi session. Xác minh cơ chế revoke của issuer.
+**Not checking issued tokens/sessions.** Revoking a key may not automatically invalidate all sessions. Verify issuer revocation mechanics.
 
-**Không xử lý nguyên nhân gốc.** Secret tiếp tục được commit hoặc log. Thêm secret manager, scanning và guardrail vào SDLC.
+**Not addressing root causes.** Secrets continue to be committed or logged. Add secret managers, scanning, and guardrails to the SDLC.
 
-## 31. Tiêu chí hoàn thành
+## 31. Completion criteria
 
-Một incident publicly exposed secret chỉ nên được xem là đã xử lý khi có thể chứng minh:
+A publicly exposed secret incident should only be considered handled when it can be proven that:
 
-- Secret và vị trí exposure được xác định bằng evidence.
-- Issuer, owner, scope, audience và consumer đã được xác minh.
-- Credential cũ đã bị revoke hoặc vô hiệu theo cơ chế của issuer.
-- Token/session hoặc credential dẫn xuất đã được đánh giá.
-- Workload hợp lệ đã chuyển sang credential mới với least privilege.
-- Các replica, pipeline, worker và region trong scope đã được cập nhật.
-- Hoạt động sử dụng trái phép và blast radius đã được điều tra.
-- Git, artifact, image, log, backup và bản sao bên thứ ba đã được rà soát.
-- Secret không còn trong source/artifact đang phát hành.
-- Retest chứng minh credential cũ bị từ chối và workload mới hoạt động.
-- Evidence được bảo toàn, redaction và liên kết với finding.
-- Secret scanning, ownership, rotation và prevention guardrail được cải thiện.
-- Residual risk và phần chưa xác minh có owner, thời hạn và kế hoạch xử lý.
+- The secret and exposure location are identified with evidence.
+- Issuer, owner, scope, audience, and consumers are verified.
+- The old credential is revoked or invalidated per issuer mechanism.
+- Derived tokens/sessions or credentials are assessed.
+- Legitimate workloads transitioned to a new credential with least privilege.
+- In-scope replicas, pipelines, workers, and regions are updated.
+- Unauthorized usage and blast radius are investigated.
+- Git, artifacts, images, logs, backups, and third-party copies are reviewed.
+- The secret no longer exists in released source/artifacts.
+- Retesting proves the old credential is rejected and new workloads operate properly.
+- Evidence is preserved, redacted, and linked to the finding.
+- Secret scanning, ownership, rotation, and prevention guardrails are improved.
+- Residual risks and unverified items have owners, deadlines, and handling plans.
 
-Nếu chưa xác minh được credential cũ đã mất hiệu lực hoặc còn consumer chưa chuyển đổi, giữ finding mở. Việc xóa chuỗi secret khỏi nơi phát hiện không đủ để chứng minh rủi ro đã được loại bỏ.
+If invalidation of the old credential is not yet verified or unmigrated consumers remain, keep the finding open. Deleting the secret string from where it was found is insufficient to prove risk has been eliminated.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Secret:** dữ liệu xác thực hoặc vật liệu mật dùng để xác minh, ký, giải mã hoặc cấp quyền.
-- **Public exposure:** secret có thể được người không được phép truy cập.
-- **Credential compromise:** credential hoặc quyền kiểm soát đã bị người không được phép nắm giữ.
-- **Issuer:** hệ thống phát hành hoặc quản lý credential.
-- **Scope:** tập hành động hoặc tài nguyên credential được phép truy cập.
-- **Audience:** hệ thống hoặc dịch vụ mà token được phát hành để sử dụng.
-- **Revoke:** làm credential hoặc token mất hiệu lực.
-- **Rotate:** thay credential hiện tại bằng credential mới.
-- **Blast radius:** phạm vi hệ thống, dữ liệu và quyền có thể bị ảnh hưởng.
-- **Secret manager:** hệ thống lưu trữ, phân phối và quản lý vòng đời secret.
-- **Git history:** lịch sử commit và thay đổi của repository.
-- **Artifact:** sản phẩm build như package, binary, image hoặc release archive.
-- **Workload identity:** danh tính được cấp cho ứng dụng hoặc workload.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-- **Evidence preservation:** bảo toàn bằng chứng để phục vụ điều tra và kiểm toán.
-- **Residual exposure:** bản sao hoặc đường truy cập còn tồn tại sau containment.
-
+- **Secret:** authentication data or confidential material used to verify identity, sign, decrypt, or grant permissions.
+- **Public exposure:** a secret accessible to unauthorized parties.
+- **Credential compromise:** a credential or control obtained by an unauthorized party.
+- **Issuer:** the system that issues or manages credentials.
+- **Scope:** the set of actions or resources a credential is permitted to access.
+- **Audience:** the system or service for which a token is issued.
+- **Revoke:** invalidate a credential or token.
+- **Rotate:** replace a current credential with a new one.
+- **Blast radius:** the scope of systems, data, and permissions potentially impacted.
+- **Secret manager:** a system for storing, distributing, and managing secret lifecycles.
+- **Git history:** commit and change history of a repository.
+- **Artifact:** a build output such as a package, binary, image, or release archive.
+- **Workload identity:** an identity issued to an application or workload.
+- **Least privilege:** granting only the minimum permissions necessary.
+- **Evidence preservation:** safeguarding evidence for investigation and auditing.
+- **Residual exposure:** copies or access paths remaining after containment.

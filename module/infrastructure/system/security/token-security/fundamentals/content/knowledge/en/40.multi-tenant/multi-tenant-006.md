@@ -1,31 +1,31 @@
-# Tenant-specific signing key trong hệ thống multi-tenant
+# Tenant-Specific Signing Keys in Multi-Tenant Systems
 
-## 1. Vì sao mỗi tenant có thể cần khóa ký riêng?
+## 1. Why Might Each Tenant Need a Dedicated Signing Key?
 
-Trong hệ thống **multi-tenant**, nhiều tổ chức hoặc khách hàng cùng sử dụng một nền tảng API. Mỗi tenant có người dùng, dữ liệu và chính sách truy cập riêng. Authorization Server có thể phát hành JWT access token cho public API hoặc API nội bộ. Một câu hỏi quan trọng là: **có nên dùng cùng một khóa ký JWT cho tất cả tenant, hay mỗi tenant có một signing key riêng?**
+In a **multi-tenant** system, multiple organizations or customers share a single API platform. Each tenant has its own users, data, and access policies. The Authorization Server may issue JWT access tokens for public or internal APIs. An important design question is: **should all tenants share one JWT signing key, or should each tenant have its own signing key?**
 
-**Tenant-specific signing key** là cách quản lý khóa trong đó mỗi tenant được gắn với một khóa ký riêng (hoặc một bộ khóa theo phiên bản). Authorization Server dùng private key của tenant để ký token; Resource Server dùng public key tương ứng để xác minh chữ ký và kiểm tra tenant context.
+A **tenant-specific signing key** is a key management approach where each tenant is associated with a dedicated signing key (or a versioned key set). The Authorization Server uses the tenant's private key to sign tokens; the Resource Server uses the corresponding public key to verify the signature and check the tenant context.
 
-Ví dụ: hệ thống SaaS có tenant `acme` và `northwind`. Một access token của Acme được ký bằng private key `K_acme_v3`; token của Northwind dùng `K_northwind_v2`. Khi API xác minh token, nó phải xác nhận chữ ký bằng public key đúng tenant, đồng thời kiểm tra `iss`, `aud`, thời hạn, scope và tenant claim.
+For example: a SaaS system has tenants `acme` and `northwind`. An Acme access token is signed with private key `K_acme_v3`; a Northwind token uses `K_northwind_v2`. When the API validates a token, it must verify the signature using the right tenant's public key while also validating `iss`, `aud`, expiration, scope, and tenant claim.
 
-Mục tiêu chính:
+Primary goals:
 
-- **Giới hạn phạm vi ảnh hưởng:** nếu một signing key của tenant bị lộ, việc thay khóa và vô hiệu hóa token có thể giới hạn ở tenant đó.
-- **Tách biệt niềm tin:** một token ký cho tenant A không được chấp nhận như token của tenant B.
-- **Hỗ trợ vòng đời độc lập:** mỗi tenant có thể được provision, rotate hoặc disable khóa theo chính sách riêng.
-- **Phục vụ yêu cầu quản trị:** audit, key ownership, HSM/KMS policy và kiểm soát truy cập có thể gắn với tenant.
+- **Limit blast radius:** if one tenant's signing key is compromised, key replacement and token invalidation can be confined to that tenant.
+- **Separate trust:** a token signed for tenant A must not be accepted as a token for tenant B.
+- **Support independent lifecycles:** each tenant can provision, rotate, or disable keys under its own policy.
+- **Meet governance requirements:** auditing, key ownership, HSM/KMS policies, and access controls can be scoped to each tenant.
 
-Tuy vậy, khóa riêng từng tenant **không tự động bảo đảm cô lập dữ liệu**. API vẫn phải kiểm tra tenant của token với tenant của tài nguyên và tenant context đã xác thực. Nếu truy vấn database thiếu điều kiện tenant, attacker vẫn có thể khai thác lỗi phân quyền dù JWT được ký bằng khóa riêng.
+However, per-tenant keys **do not automatically guarantee data isolation**. The API must still verify the token's tenant against the resource's tenant and the verified tenant context. If database queries omit the tenant condition, an attacker can still exploit authorization bugs even when JWTs are signed with dedicated keys.
 
-## 2. Khóa ký, token và tenant context
+## 2. Signing Keys, Tokens, and Tenant Context
 
-Một JWT access token dạng JWS thường có ba phần: header, payload và signature.
+A JWS-based JWT access token typically has three parts: header, payload, and signature.
 
 ```text
 base64url(header).base64url(payload).base64url(signature)
 ```
 
-Header có thể chứa thuật toán và `kid`:
+The header may include the algorithm and `kid`:
 
 ```json
 {
@@ -35,7 +35,7 @@ Header có thể chứa thuật toán và `kid`:
 }
 ```
 
-Payload có thể chứa claims:
+The payload may include claims:
 
 ```json
 {
@@ -50,65 +50,65 @@ Payload có thể chứa claims:
 }
 ```
 
-Đây là ví dụ minh họa, không phải JWT đã ký hợp lệ. `tid` là tenant claim theo quy ước của hệ thống; cần thống nhất tên và semantics giữa issuer và resource servers. Các trường `iss`, `sub`, `aud`, `iat`, `exp`, `jti` có semantics theo JWT/OAuth profile tương ứng.
+This is an illustrative example, not a validly signed JWT. `tid` is a system-defined tenant claim; naming and semantics must be agreed upon between the issuer and resource servers. Fields `iss`, `sub`, `aud`, `iat`, `exp`, and `jti` follow their corresponding JWT/OAuth profile semantics.
 
-Cần phân biệt:
+Distinguish between:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **Tenant** | Không gian dữ liệu/chính sách của một khách hàng hoặc tổ chức |
-| **Signing key** | Khóa private dùng để ký JWS hoặc khóa tương ứng trong hệ thống ký |
-| **Verification key** | Public key mà Resource Server dùng để xác minh chữ ký |
-| **`kid`** | Key ID trong JOSE header, gợi ý chọn key trong tập key đáng tin |
-| **`tid` / tenant claim** | Claim đã ký thể hiện tenant mà token đại diện |
-| **`iss`** | Issuer phát hành token; phải khớp issuer được cấu hình tin cậy |
-| **`aud`** | Resource server hoặc nhóm resource mà token được cấp cho |
-| **`scope`** | Quyền mà token thể hiện trong API contract |
+| **Tenant** | The data/policy space of a customer or organization |
+| **Signing key** | The private key used to sign JWS or the corresponding key in a signing system |
+| **Verification key** | The public key used by the Resource Server to verify signatures |
+| **`kid`** | Key ID in the JOSE header, a hint for selecting a key within a trusted key set |
+| **`tid` / tenant claim** | Signed claim representing the tenant the token acts on behalf of |
+| **`iss`** | Issuer that issued the token; must match a configured trusted issuer |
+| **`aud`** | Resource server or resource group the token was issued for |
+| **`scope`** | Permissions expressed by the token under the API contract |
 
-`kid` **không phải bằng chứng xác thực**. Đây chỉ là giá trị chọn key; attacker có thể tự tạo header với `kid` bất kỳ. Chỉ sau khi chữ ký được xác minh bằng key nằm trong trust configuration, claims mới được sử dụng cho quyết định bảo mật.
+`kid` is **not authentication proof**. It is merely a key selector; an attacker can craft a header with any `kid`. Only after the signature is verified using a key from a trusted configuration may claims be used for security decisions.
 
-## 3. Ba mô hình quản lý signing key
+## 3. Three Signing Key Management Models
 
-### 3.1. Một khóa dùng chung cho mọi tenant
+### 3.1. One Shared Key for All Tenants
 
-Tất cả token của mọi tenant được ký bằng một private key chung.
+All tokens across all tenants are signed with a single shared private key.
 
-**Ưu điểm:** triển khai đơn giản, ít key phải quản lý, JWKS nhỏ và vận hành rotation dễ hơn.
+**Pros:** simple implementation, few keys to manage, small JWKS, and easier rotation operations.
 
-**Nhược điểm:** nếu khóa bị lộ, mọi tenant có thể bị ảnh hưởng. Lỗi cấp quyền hoặc cấu hình sai ở issuer có phạm vi tác động lớn. Khó đáp ứng yêu cầu cô lập khóa theo tenant.
+**Cons:** if the key is compromised, every tenant may be affected. Issuance bugs or misconfigurations at the issuer have a wide impact. Harder to satisfy per-tenant key isolation requirements.
 
-Mô hình này có thể phù hợp hệ thống nhỏ hoặc threat model chấp nhận được, nhưng cần tenant claim, tenant authorization và audit độc lập. Một khóa dùng chung không nên được xem là ranh giới cách ly giữa tenant.
+This model can work for small systems or when the threat model permits, provided tenant claims, tenant authorization, and auditing remain independent. A shared key must never be viewed as an isolation boundary between tenants.
 
-### 3.2. Một signing key riêng cho mỗi tenant
+### 3.2. One Dedicated Signing Key per Tenant
 
-Mỗi tenant có một key riêng; có thể có nhiều key version trong giai đoạn rotation.
+Each tenant has its own key, potentially with multiple key versions during rotation windows.
 
-**Ưu điểm:** giới hạn blast radius theo tenant, hỗ trợ rotate/disable độc lập, có thể áp dụng KMS policy và audit theo tenant.
+**Pros:** limits blast radius per tenant, supports independent rotation/disabling, and allows per-tenant KMS policies and audits.
 
-**Nhược điểm:** số lượng key tăng theo số tenant và phiên bản; cần quản lý JWKS, cache, quota KMS/HSM, backup, rotation và trạng thái tenant. Một lỗi mapping `tenant → key` có thể gây từ chối hợp lệ hoặc nghiêm trọng hơn là xác minh nhầm tenant.
+**Cons:** key count scales with tenants and versions; requires managing JWKS, caching, KMS/HSM quotas, backups, rotation, and tenant states. A `tenant → key` mapping bug can cause legitimate rejections or, worse, cross-tenant verification.
 
-Đây là mô hình bài học tập trung. Nó phù hợp khi yêu cầu isolation, compliance hoặc tenant có vòng đời bảo mật riêng đủ mạnh để biện minh chi phí vận hành.
+This is the model this lesson focuses on. It fits when isolation requirements, compliance mandates, or independent tenant security lifecycles justify the operational cost.
 
-### 3.3. Mỗi tenant có issuer và JWKS namespace riêng
+### 3.3. Dedicated Issuer and JWKS Namespace per Tenant
 
-Ngoài key riêng, mỗi tenant có issuer riêng, ví dụ:
+In addition to separate keys, each tenant has its own issuer, for example:
 
 - `https://acme.auth.example.com/`
 - `https://northwind.auth.example.com/`
 
-Mỗi issuer công bố metadata/JWKS theo cấu hình riêng. Cách này làm namespace tin cậy rõ ràng hơn, nhưng tăng số lượng issuer, metadata, domain, cache và cấu hình Resource Server.
+Each issuer publishes its own metadata/JWKS configuration. This makes trust namespaces clearer, though it increases the number of issuers, metadata endpoints, domains, caches, and Resource Server configurations.
 
-Không nhất thiết phải tạo một hostname riêng cho từng tenant. Có thể dùng issuer path hoặc một issuer chung cùng key registry nội bộ. Quyết định phụ thuộc vào OIDC discovery, khả năng triển khai của thư viện và yêu cầu tenant isolation.
+A separate hostname per tenant is not strictly required. You can use issuer paths or a single shared issuer backed by an internal key registry. The choice depends on OIDC discovery needs, library capabilities, and tenant isolation requirements.
 
-| Mô hình | Cô lập khóa | Độ phức tạp | Blast radius khi lộ key |
+| Model | Key Isolation | Complexity | Blast Radius on Key Compromise |
 |---|---|---|---|
-| Shared key | Thấp | Thấp | Có thể ảnh hưởng toàn hệ thống |
-| Per-tenant key, shared issuer | Cao hơn | Trung bình/cao | Có thể giới hạn theo tenant nếu mapping đúng |
-| Per-tenant key + issuer riêng | Cao, namespace tách rõ | Cao | Thường giới hạn theo tenant/issuer |
+| Shared key | Low | Low | Potentially system-wide |
+| Per-tenant key, shared issuer | Higher | Medium/high | Confined to the tenant if mapping is correct |
+| Per-tenant key + dedicated issuer | High, clearly separated namespaces | High | Usually confined to the tenant/issuer |
 
-## 4. Kiến trúc phát hành và xác minh token
+## 4. Token Issuance and Verification Architecture
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ```mermaid
 flowchart LR
@@ -124,106 +124,106 @@ flowchart LR
     V --> Z["Tenant authorization + resource policy"]
 ```
 
-Issuer phải xác định tenant từ **nguồn tin cậy** như authenticated client, tenant membership đã được xác minh, route/domain mapping đã kiểm soát hoặc phiên đăng nhập hợp lệ. Không được để caller tự chọn `tid` rồi yêu cầu signer ký mọi claim theo giá trị đó.
+The issuer must resolve the tenant from a **trusted source** such as an authenticated client, verified tenant membership, controlled route/domain mapping, or valid login session. Never let callers choose an arbitrary `tid` and ask the signer to sign claims with that value.
 
-Signing service nên nhận yêu cầu ở mức nghiệp vụ, ví dụ `issueAccessToken(principal, tenantContext, audience, scopes)`, rồi tự kiểm tra:
+The signing service should accept business-level requests, e.g., `issueAccessToken(principal, tenantContext, audience, scopes)`, and internally verify:
 
-1. Tenant tồn tại và đang hoạt động.
-2. Principal được phép hoạt động trong tenant đó.
-3. OAuth client được phép xin token cho audience đã chọn.
-4. Scope yêu cầu nằm trong policy tối đa.
-5. Signing key được registry ánh xạ cho tenant và đang ở trạng thái active.
-6. Claims được tạo bởi issuer; caller không được tự ghi đè `iss`, `sub`, `tid`, `aud`, `exp` hoặc `jti`.
+1. The tenant exists and is active.
+2. The principal is permitted to operate within that tenant.
+3. The OAuth client is authorized to request tokens for the chosen audience.
+4. Requested scopes fall within the maximum allowed policy.
+5. The signing key is mapped to the tenant in the registry and is in active status.
+6. Claims are constructed by the issuer; callers cannot override `iss`, `sub`, `tid`, `aud`, `exp`, or `jti`.
 
-Resource Server nhận token và cần xác minh:
+The Resource Server receives the token and must verify:
 
-1. Chữ ký bằng public key trong tập key tin cậy.
-2. Thuật toán và key type phù hợp allowlist.
-3. `iss` đúng issuer đã cấu hình.
-4. `aud` chứa đúng API hiện tại.
-5. `exp`, `nbf`, `iat` theo chính sách thời gian.
-6. Tenant claim khớp tenant context của request đã được xác minh.
-7. Scope/permission cho phép endpoint.
-8. Quyền trên bản ghi/tài nguyên cụ thể thuộc tenant đó.
+1. Signature using a public key from the trusted key set.
+2. Algorithm and key type match the allowlist.
+3. `iss` matches the configured issuer.
+4. `aud` includes the current API.
+5. `exp`, `nbf`, and `iat` satisfy timing policies.
+6. Tenant claim matches the request's verified tenant context.
+7. Scope/permissions allow the endpoint.
+8. Permissions on the specific record/resource belonging to that tenant.
 
-## 5. Chọn đúng tenant key khi xác minh JWT
+## 5. Selecting the Right Tenant Key During JWT Verification
 
-Đây là một trong những điểm dễ tạo lỗ hổng nhất. **Không chọn signing key chỉ vì token chưa xác minh tự khai `tid`.**
+This is one of the easiest places to introduce vulnerabilities. **Never select a signing key solely because an unverified token claims `tid`.**
 
-Ví dụ attacker tạo JWT giả với payload `tid=northwind`, header `kid=northwind-key`, rồi gửi vào endpoint tenant `acme`. Nếu server tin các giá trị chưa xác minh để tự động tải key hoặc chọn issuer tùy ý, có thể dẫn tới key confusion, SSRF hoặc cross-tenant acceptance.
+For instance, an attacker crafts a fake JWT with payload `tid=northwind` and header `kid=northwind-key`, then sends it to an `acme` tenant endpoint. If the server trusts unverified values to dynamically load keys or choose arbitrary issuers, this can cause key confusion, SSRF, or cross-tenant acceptance.
 
-Một quy trình an toàn:
+A secure workflow:
 
-1. Xác định tenant context từ host/route/client/session đã được xác minh; không tin raw `Host`, query parameter hoặc header client tự gửi nếu chúng chưa qua proxy/tenant resolution tin cậy.
-2. Chọn issuer và key namespace được cấu hình cho tenant đó.
-3. Đọc `kid` từ JOSE header như **selector không đáng tin**, chỉ tìm trong key registry/JWKS của issuer/tenant đã chọn.
-4. Chỉ cho phép thuật toán đã cấu hình và key type tương ứng; không để `alg` do token quyết định tự do.
-5. Xác minh chữ ký.
-6. Sau khi verify thành công, kiểm tra `iss`, `aud`, `exp`, `nbf` và tenant claim.
-7. So sánh tenant claim đã ký với tenant context của request. Nếu khác, từ chối.
+1. Determine the tenant context from a verified host/route/client/session; never trust raw `Host`, query parameters, or client-supplied headers unless they have passed a trusted proxy/tenant resolver.
+2. Select the issuer and key namespace configured for that tenant.
+3. Treat `kid` from the JOSE header as an **untrusted selector**, looking it up only inside the key registry/JWKS for the chosen issuer/tenant.
+4. Permit only configured algorithms and matching key types; never let the token dictate `alg` freely.
+5. Verify the signature.
+6. After verification succeeds, validate `iss`, `aud`, `exp`, `nbf`, and the tenant claim.
+7. Compare the signed tenant claim against the request's tenant context. If they differ, deny.
 
-Trong một số kiến trúc, issuer chung và JWKS chứa public key của nhiều tenant. Khi đó cần một registry nội bộ ánh xạ key ID → tenant/key metadata; sau khi xác minh phải kiểm tra tenant claim khớp owner của key. Dùng `kid` globally unique giúp giảm ambiguity, nhưng không thay thế kiểm tra tenant binding.
+In some architectures, a shared issuer and JWKS hold public keys for multiple tenants. In that case, an internal registry must map key ID → tenant/key metadata; after verification, confirm the tenant claim matches the key owner. Using globally unique `kid` values reduces ambiguity, but does not replace checking tenant binding.
 
-**Không dùng `jku` hoặc `x5u` tùy ý từ token để tải khóa.** JWKS endpoint/certificate URL phải đến từ issuer metadata hoặc cấu hình tin cậy. Nếu tải URL do attacker kiểm soát, token có thể biến Resource Server thành SSRF client hoặc khiến nó tin một public key do attacker tạo.
+**Never fetch keys from arbitrary `jku` or `x5u` URLs in a token.** JWKS endpoints/certificate URLs must come from trusted issuer metadata or static configuration. Fetching attacker-controlled URLs turns the Resource Server into an SSRF client or tricks it into trusting an attacker-generated public key.
 
-## 6. Thuật toán và loại khóa
+## 6. Algorithms and Key Types
 
-### 6.1. Asymmetric signing: RS256, PS256 hoặc ES256
+### 6.1. Asymmetric Signing: RS256, PS256, or ES256
 
-Với chữ ký bất đối xứng, Authorization Server giữ private key; Resource Server chỉ cần public key để xác minh. Đây thường là lựa chọn phù hợp khi nhiều API cần xác minh token nhưng không được phép tự phát hành token.
+With asymmetric signatures, the Authorization Server holds the private key while Resource Servers only need the public key to verify. This is usually ideal when multiple APIs must verify tokens without being able to mint them.
 
-- **RS256:** RSA PKCS#1 v1.5 với SHA-256; cần key size và chính sách phù hợp.
-- **PS256:** RSA-PSS với SHA-256; cần thư viện và profile tương thích.
-- **ES256:** ECDSA P-256 với SHA-256; cần quản lý đúng curve và định dạng chữ ký JOSE.
+- **RS256:** RSA PKCS#1 v1.5 with SHA-256; requires appropriate key sizes and policies.
+- **PS256:** RSA-PSS with SHA-256; requires compatible libraries and profiles.
+- **ES256:** ECDSA P-256 with SHA-256; requires proper curve management and JOSE signature formatting.
 
-Chọn thuật toán cố định theo cấu hình hệ thống. Không cho token header tự bật thuật toán bất kỳ. Key type, curve, modulus và thuật toán phải tương thích; không cho phép thuật toán `none`.
+Pin algorithms via system configuration. Never allow a token header to switch algorithms arbitrarily. Key type, curve, modulus, and algorithm must be compatible; never allow the `none` algorithm.
 
-### 6.2. Symmetric signing: HS256
+### 6.2. Symmetric Signing: HS256
 
-Với HMAC, issuer và mọi verifier đều phải giữ cùng secret. Nếu một Resource Server có secret HMAC, nó cũng có khả năng ký token mới. Vì vậy, dùng HS256 trong môi trường nhiều service làm tăng số nơi có thể phát hành token.
+With HMAC, the issuer and every verifier must hold the exact same secret. If a Resource Server holds the HMAC secret, it also gains the ability to sign new tokens. Thus, using HS256 in a multi-service environment increases the number of places capable of minting tokens.
 
-Per-tenant HMAC secret có thể giảm blast radius so với một secret dùng chung, nhưng việc phân phối secret tới từng API tạo gánh nặng bảo vệ. Nếu cần nhiều resource server chỉ xác minh, asymmetric signing thường có ranh giới quyền rõ hơn.
+Per-tenant HMAC secrets can shrink the blast radius compared to a single shared secret, but distributing secrets to each API adds heavy protection overhead. When multiple resource servers only need verification, asymmetric signing provides cleaner privilege boundaries.
 
-### 6.3. Không tự tạo thuật toán hoặc key derivation
+### 6.3. Never Invent Algorithms or Key Derivation Schemes
 
-Không lấy một master secret rồi nối chuỗi tenant ID để tạo “khóa ký” bằng cách tự nghĩ ra công thức. Nếu dùng hierarchical key derivation hoặc envelope encryption, cần thiết kế dựa trên KMS/HSM, KDF chuẩn, quản lý phiên bản và threat model được review. Mặc định an toàn là key riêng được KMS/HSM quản lý hoặc key hierarchy có kiểm soát rõ ràng.
+Never concatenate a master secret with a tenant ID using a homegrown formula to derive a "signing key". If hierarchical key derivation or envelope encryption is used, design it on top of KMS/HSM, standard KDFs, version management, and a reviewed threat model. A safe default is separate KMS/HSM-managed keys or an explicitly controlled key hierarchy.
 
-## 7. Quản lý key registry và KMS/HSM
+## 7. Managing the Key Registry and KMS/HSM
 
-Một registry nội bộ có thể lưu metadata:
+An internal registry may store metadata:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `tenant_id` | `acme` | Chủ sở hữu key |
-| `issuer` | `https://auth.example.com/` | Namespace issuer |
+| `tenant_id` | `acme` | Key owner |
+| `issuer` | `https://auth.example.com/` | Issuer namespace |
 | `kid` | `acme-signing-2026-03` | Key ID |
-| `kms_key_ref` | `kms://prod/tenant/acme/signing-v3` | Tham chiếu key trong KMS |
-| `algorithm` | `RS256` | Thuật toán được cho phép |
-| `key_version` | `3` | Phiên bản key |
-| `status` | `ACTIVE` | Trạng thái sử dụng |
-| `not_before` | thời điểm bắt đầu | Ngăn dùng key trước khi kích hoạt |
-| `sign_until` | thời điểm dừng ký | Kiểm soát phát hành token mới |
-| `verify_until` | thời điểm ngừng xác minh | Giữ public key trong rotation overlap |
+| `kms_key_ref` | `kms://prod/tenant/acme/signing-v3` | Key reference in KMS |
+| `algorithm` | `RS256` | Allowed algorithm |
+| `key_version` | `3` | Key version |
+| `status` | `ACTIVE` | Usage status |
+| `not_before` | start timestamp | Prevents using key before activation |
+| `sign_until` | stop-signing timestamp | Controls new token issuance |
+| `verify_until` | stop-verifying timestamp | Retains public key during rotation overlap |
 
-Private key nên được giữ trong **KMS/HSM** hoặc cơ chế bảo vệ khóa tương đương. Ứng dụng ký token gọi thao tác ký được phân quyền; không cần tải private key thô về memory nếu KMS hỗ trợ ký từ xa.
+Private keys should reside in a **KMS/HSM** or equivalent key-protection mechanism. Token-signing applications invoke authorized signing operations; raw private keys need not be loaded into memory if KMS supports remote signing.
 
-Các biện pháp quản trị:
+Governance controls:
 
-- Tách quyền **provision key**, **sign token**, **rotate key**, **disable key** và **read public JWKS**.
-- Dùng IAM policy ràng buộc tenant/key reference; signer của tenant A không được gọi key của tenant B.
-- Ghi audit ai/ứng dụng nào ký, rotate hoặc disable key, nhưng không log key material hoặc token nguyên văn.
-- Có quy trình backup/recovery phù hợp KMS/HSM; không xuất private key hàng loạt để tiện vận hành.
-- Giới hạn quota và rate cho signing operation để tránh một tenant làm cạn tài nguyên ký của toàn hệ thống.
-- Theo dõi lỗi key not found, permission denied, KMS throttling và latency.
-- Khi tenant bị suspend, chặn phát hành token mới theo tenant policy; không chỉ dựa vào việc xóa tenant khỏi UI.
+- Separate permissions for **provision key**, **sign token**, **rotate key**, **disable key**, and **read public JWKS**.
+- Use IAM policies bound to tenant/key references; tenant A's signer must not be able to invoke tenant B's key.
+- Audit who/which app signs, rotates, or disables keys, without logging key material or raw tokens.
+- Maintain KMS/HSM-appropriate backup/recovery workflows; never bulk-export private keys for operational convenience.
+- Enforce quotas and rate limits on signing operations so one tenant cannot exhaust signing capacity for the entire platform.
+- Monitor key-not-found errors, permission denials, KMS throttling, and latency.
+- When a tenant is suspended, block new token issuance per tenant policy; do not rely solely on hiding the tenant from the UI.
 
-KMS key per tenant có thể là key vật lý riêng hoặc key logical được quản lý bằng policy tùy nền tảng. Cần đọc rõ ranh giới cô lập thực tế của dịch vụ KMS/HSM đang dùng; không tuyên bố “physical isolation” nếu dịch vụ chỉ cung cấp logical access control.
+Whether a per-tenant KMS key is physically isolated or logically isolated via access policies depends on the platform. Read your KMS/HSM service's actual isolation guarantees; never claim "physical isolation" if the service only enforces logical access control.
 
-## 8. JWKS: công bố public key cho Resource Server
+## 8. JWKS: Publishing Public Keys for Resource Servers
 
-Với asymmetric JWT, Authorization Server có thể công bố public keys dưới dạng **JSON Web Key Set (JWKS)**. Mỗi JWK thường có metadata như `kty`, `kid`, `use`, `alg` và public key parameters. Không công bố private parameters như RSA `d`, `p`, `q` hoặc EC private scalar.
+For asymmetric JWTs, the Authorization Server can publish public keys as a **JSON Web Key Set (JWKS)**. Each JWK typically includes metadata such as `kty`, `kid`, `use`, `alg`, and public key parameters. Never publish private parameters such as RSA `d`, `p`, `q`, or EC private scalars.
 
-Ví dụ JWKS rút gọn:
+Abbreviated JWKS example:
 
 ```json
 {
@@ -248,26 +248,26 @@ Ví dụ JWKS rút gọn:
 }
 ```
 
-Đây là dữ liệu minh họa, không chứa key thật. Trong thực tế, issuer có thể dùng một JWKS endpoint chung chứa key của nhiều tenant hoặc endpoint riêng cho từng issuer/tenant. Resource Server chỉ tải JWKS từ issuer đã cấu hình tin cậy.
+This is illustrative data containing no real keys. In practice, an issuer may expose a shared JWKS endpoint containing keys for multiple tenants or separate endpoints per issuer/tenant. Resource Servers must fetch JWKS only from trusted configured issuers.
 
-Không đưa private key vào JWKS. `kid` phải duy nhất trong phạm vi resolver sử dụng; nếu endpoint chung chứa nhiều tenant, nên dùng ID không đụng nhau và registry giữ mapping owner. JWK `use=sig` và `alg` có thể hỗ trợ lựa chọn key nhưng verifier vẫn phải áp dụng allowlist riêng.
+Never put private keys into JWKS. `kid` must be unique within the resolver's scope; if a shared endpoint serves multiple tenants, use collision-free IDs and keep owner mappings in the registry. JWK `use=sig` and `alg` can assist key selection, but verifiers must still enforce their own allowlists.
 
-### 8.1. JWKS cache và key rotation
+### 8.1. JWKS Caching and Key Rotation
 
-Resource Server thường cache JWKS để giảm tải. Vì vậy, khi rotate key cần phối hợp thời điểm:
+Resource Servers normally cache JWKS to reduce load. Consequently, key rotation requires timing coordination:
 
-1. Tạo key version mới ở KMS/HSM.
-2. Đưa **public key mới** vào JWKS trước khi ký token bằng key đó.
-3. Chờ cache TTL hoặc cơ chế refresh để verifier nhìn thấy key mới.
-4. Chuyển issuer sang ký bằng key mới, với `kid` mới.
-5. Tiếp tục giữ public key cũ trong thời gian các token cũ còn hiệu lực, cộng clock skew và khoảng đệm cache.
-6. Sau khi token cũ hết hạn và không còn cần xác minh, loại public key cũ khỏi JWKS theo policy.
+1. Create a new key version in KMS/HSM.
+2. Publish the **new public key** in JWKS before signing any tokens with it.
+3. Wait for cache TTLs or refresh mechanisms so verifiers see the new key.
+4. Switch the issuer to sign with the new key and new `kid`.
+5. Retain the old public key while previously issued tokens remain valid, plus clock skew and cache buffer margins.
+6. Once old tokens expire and no longer need verification, remove the old public key from JWKS per policy.
 
-Nếu xóa public key cũ ngay khi bắt đầu ký key mới, các token cũ còn hiệu lực sẽ bị từ chối. Nếu giữ key cũ quá lâu sau sự cố compromise, attacker có thể tiếp tục dùng token đã ký bằng key đó nếu resource server vẫn tin.
+Removing the old public key as soon as the new key starts signing will cause valid unexpired tokens to fail verification. Keeping an old key too long after a compromise allows attackers to continue using tokens signed by that key while resource servers still trust it.
 
-## 9. Quy trình rotation và thu hồi
+## 9. Rotation and Revocation Workflows
 
-Một tenant có thể có các trạng thái key:
+A tenant key may transition through states:
 
 ```text
 PENDING -> ACTIVE -> VERIFY_ONLY -> RETIRED
@@ -275,84 +275,84 @@ PENDING -> ACTIVE -> VERIFY_ONLY -> RETIRED
                     +-> COMPROMISED / REVOKED
 ```
 
-- **PENDING:** key đã tạo nhưng chưa được dùng để ký.
-- **ACTIVE:** key được phép ký token mới và xác minh token tương ứng.
-- **VERIFY_ONLY:** ngừng ký mới, nhưng vẫn xác minh token còn hiệu lực đã phát hành.
-- **RETIRED:** không còn dùng sau khi hết cửa sổ xác minh.
-- **COMPROMISED/REVOKED:** key bị nghi lộ; ngừng ký ngay và loại khỏi trust theo quy trình sự cố.
+- **PENDING:** key created but not yet used for signing.
+- **ACTIVE:** key permitted to sign new tokens and verify corresponding tokens.
+- **VERIFY_ONLY:** stopped signing new tokens, still verifies previously issued valid tokens.
+- **RETIRED:** no longer used after the verification window ends.
+- **COMPROMISED/REVOKED:** key suspected of exposure; stop signing immediately and remove from trust per incident procedure.
 
-### 9.1. Rotation bình thường
+### 9.1. Normal Rotation
 
-Giả sử Acme chuyển từ `K_acme_v3` sang `K_acme_v4`:
+Suppose Acme rotates from `K_acme_v3` to `K_acme_v4`:
 
-| Giai đoạn | Issuer ký bằng | Verifier chấp nhận |
+| Phase | Issuer Signs With | Verifier Accepts |
 |---|---|---|
-| Trước rotation | `v3` | `v3` |
-| Publish key mới | `v3` | `v3`, `v4` |
-| Chuyển signing | `v4` | `v3`, `v4` |
-| Hết token cũ | `v4` | `v4` |
-| Hoàn tất | `v4` | `v4` |
+| Before rotation | `v3` | `v3` |
+| Publish new key | `v3` | `v3`, `v4` |
+| Switch signing | `v4` | `v3`, `v4` |
+| Old tokens expire | `v4` | `v4` |
+| Complete | `v4` | `v4` |
 
-Cửa sổ giữ key cũ phải dựa trên **maximum token lifetime + clock skew + JWKS cache/refresh behavior** và yêu cầu thu hồi thực tế. Không dùng một con số cố định cho mọi tenant nếu chính sách token khác nhau.
+The overlap window for keeping the old key must account for **maximum token lifetime + clock skew + JWKS cache/refresh behavior** as well as actual revocation requirements. Do not hardcode one constant across all tenants if their token policies differ.
 
-### 9.2. Key bị compromise
+### 9.2. Key Compromise
 
-Nếu private key của tenant Acme bị lộ:
+If tenant Acme's private key is compromised:
 
-1. Dừng ký token mới bằng key bị compromise.
-2. Disable key trong KMS/HSM hoặc chặn thao tác ký.
-3. Phát hành key version mới và publish public key mới.
-4. Cập nhật verifier/cache để **không còn tin key cũ** theo mức khẩn cấp.
-5. Xử lý token đã ký bằng key cũ: denylist theo `jti`, introspection, thu hồi session hoặc policy chặn key tùy kiến trúc.
-6. Đánh giá log/audit để xác định khoảng thời gian và phạm vi bị ảnh hưởng.
-7. Thông báo và điều phối tenant theo incident process; không lộ key material trong báo cáo.
+1. Immediately stop signing new tokens with the compromised key.
+2. Disable the key in KMS/HSM or block signing operations.
+3. Issue a new key version and publish the new public key.
+4. Update verifiers/caches to **stop trusting the old key** with emergency priority.
+5. Handle tokens already signed with the old key: `jti` denylist, introspection, session revocation, or key-blocking policy depending on architecture.
+6. Review logs/audits to determine the exposure timeframe and affected scope.
+7. Notify and coordinate with the tenant per incident response procedures; never leak key material in reports.
 
-Thu hồi public key ngay sẽ làm mọi token còn hạn ký bằng key đó không xác minh được. Đây có thể là hành vi cần thiết khi compromise nhưng sẽ gây gián đoạn cho tenant. Phải có kế hoạch phục hồi và phân biệt sự cố của một tenant với sự cố issuer toàn hệ thống.
+Revoking a public key immediately invalidates all unexpired tokens signed by it. This may be necessary during a compromise, though it disrupts the tenant. Have a recovery plan ready and distinguish single-tenant incidents from platform-wide issuer compromises.
 
-**JWT signature validation offline không tự cung cấp revocation tức thời.** Nếu yêu cầu thu hồi gần thời gian thực, cân nhắc opaque token + introspection, token status/revocation service hoặc denylist có đồng bộ; mỗi lựa chọn có chi phí độ trễ và khả năng sẵn sàng riêng.
+**Offline JWT signature validation does not provide immediate revocation on its own.** If near-real-time revocation is required, consider opaque tokens + introspection, token status/revocation services, or synchronized denylists; each carries its own latency and availability trade-offs.
 
-## 10. Ngăn cross-tenant token substitution
+## 10. Preventing Cross-Tenant Token Substitution
 
-Một lỗi nguy hiểm là token ký hợp lệ cho tenant A được sử dụng trong request tenant B. Ví dụ:
+A dangerous bug occurs when a token validly signed for tenant A is accepted in a tenant B request. For example:
 
-- Client đang ở tenant `northwind`.
-- Nó gửi token hợp lệ của tenant `acme`.
-- API chỉ kiểm tra chữ ký, issuer và audience chung `orders-api`.
-- API lấy `tid=acme` từ token nhưng query database theo tenant từ header `X-Tenant: northwind`, hoặc ngược lại.
+- The client is operating in tenant `northwind`.
+- It sends a valid token belonging to tenant `acme`.
+- The API checks only the signature, issuer, and shared audience `orders-api`.
+- The API reads `tid=acme` from the token but queries the database using the tenant from header `X-Tenant: northwind`, or vice versa.
 
-Hệ quả có thể là truy cập chéo dữ liệu, confused deputy hoặc ghi dữ liệu vào sai tenant.
+This can cause cross-tenant data access, confused deputy vulnerabilities, or writing data into the wrong tenant.
 
-**Quy tắc bắt buộc:** tenant context dùng để quyết định quyền phải được ràng buộc với danh tính đã xác thực. Sau khi xác minh token, service so sánh tenant claim đã ký với tenant context đã được resolve từ request/authenticated client. Nếu mismatch, từ chối. Mọi truy vấn dữ liệu cần áp dụng tenant filter ở lớp repository/database hoặc cơ chế row-level security phù hợp.
+**Mandatory rule:** the tenant context used for authorization decisions must be bound to the verified identity. After validating the token, the service compares the signed tenant claim with the tenant context resolved from the request/authenticated client. On mismatch, deny. Every data query must apply a tenant filter in the repository/database layer or an appropriate row-level security mechanism.
 
-Các kiểm tra cần phối hợp:
+Checks that must work together:
 
-| Kiểm tra | Mục tiêu |
+| Check | Goal |
 |---|---|
-| Tenant context từ nguồn tin cậy | Không cho client tự chuyển tenant bằng header/query |
-| `iss` | Token đến từ issuer đúng |
-| `kid` và key ownership | Key thuộc trust namespace/tenant được phép |
-| Chữ ký | Claims không bị sửa sau khi ký |
-| `tid` claim | Tenant trong token khớp tenant đã xác thực |
-| `aud` | Token dành đúng resource server |
-| Scope/role | Chỉ cho phép hành động được cấp |
-| Resource ownership | Bản ghi thực sự thuộc tenant đang hoạt động |
+| Tenant context from trusted source | Prevent client from switching tenants via header/query |
+| `iss` | Token comes from the right issuer |
+| `kid` and key ownership | Key belongs to an authorized trust namespace/tenant |
+| Signature | Claims were not altered after signing |
+| `tid` claim | Tenant in token matches the verified tenant |
+| `aud` | Token intended for the right resource server |
+| Scope/role | Permit only granted actions |
+| Resource ownership | Record genuinely belongs to the active tenant |
 
-Không coi `kid` là tenant identity. Cũng không coi `tid` trong JWT chưa xác minh là nguồn chân lý để mở database connection hoặc tải key từ một URL do client điều khiển.
+Never treat `kid` as a tenant identity. Nor should `tid` in an unverified JWT be treated as truth to open a database connection or fetch keys from a client-controlled URL.
 
-## 11. Mẫu logic xác minh token an toàn
+## 11. Secure Token Verification Logic Pattern
 
-Mã giả dưới đây minh họa thứ tự xử lý. Các API cụ thể phụ thuộc thư viện JWT/OIDC đang dùng:
+The pseudocode below illustrates the processing order. Exact APIs depend on the JWT/OIDC library used:
 
 ```java
 VerifiedTenantToken verify(
         String rawToken,
         TrustedTenantContext requestTenant) {
 
-    // Tenant context đến từ route/client/session đã xác minh.
+    // Tenant context comes from verified route/client/session.
     TenantKeySet keySet = trustedKeyRegistry
             .keySetForIssuer(requestTenant.issuer());
 
-    // Header chưa xác minh: chỉ dùng kid như selector trong key set tin cậy.
+    // Unverified header: use kid only as a selector within the trusted key set.
     UntrustedHeader header = jwtParser.readHeaderOnly(rawToken);
 
     requireAllowedAlgorithm(header.algorithm(), keySet.allowedAlgorithms());
@@ -361,7 +361,7 @@ VerifiedTenantToken verify(
     require(key.tenantId().equals(requestTenant.tenantId()),
             "key belongs to another tenant");
 
-    // Chữ ký phải được verify trước khi dùng claims.
+    // Signature must be verified before trusting claims.
     VerifiedJwt jwt = jwtParser.verify(rawToken, key.publicKey());
 
     require(jwt.issuer().equals(requestTenant.issuer()), "wrong issuer");
@@ -374,20 +374,20 @@ VerifiedTenantToken verify(
 }
 ```
 
-Đây là **pseudocode**, không phải một JWT verifier production hoàn chỉnh. Trong triển khai thật:
+This is **pseudocode**, not a complete production JWT verifier. In real implementations:
 
-- Dùng thư viện JOSE/JWT được duy trì, cấu hình algorithm allowlist và issuer/audience validators rõ ràng.
-- Không parse/verify bằng cách tự viết crypto.
-- Xử lý `nbf`, `iat`, clock skew, key type/size, token type và claim profile theo policy.
-- Key resolver chỉ đọc JWKS/registry đã được tin cậy; không truy cập `jku`/`x5u` tùy ý từ token.
-- Khi `kid` không tồn tại, refresh JWKS có kiểm soát một lần rồi từ chối; tránh mỗi token giả gây request vô hạn tới JWKS.
-- Sau verify, vẫn kiểm tra scope và quyền trên resource, không dừng ở tenant claim.
+- Use maintained JOSE/JWT libraries with explicit algorithm allowlists and issuer/audience validators.
+- Never parse/verify by writing custom cryptography.
+- Handle `nbf`, `iat`, clock skew, key type/size, token type, and claim profiles per policy.
+- Key resolvers must read only trusted JWKS/registries; never access arbitrary `jku`/`x5u` URLs from tokens.
+- When `kid` is missing, perform at most a rate-limited JWKS refresh once before rejecting; prevent forged tokens from triggering unbounded requests to JWKS.
+- After verification, still check scopes and resource permissions rather than stopping at the tenant claim.
 
-## 12. Tenant-specific signing key có thay thế tenant authorization không?
+## 12. Do Tenant-Specific Signing Keys Replace Tenant Authorization?
 
-**Không.** Khóa riêng tenant giúp phân biệt nguồn ký và giới hạn blast radius, nhưng không trả lời mọi câu hỏi phân quyền.
+**No.** Per-tenant keys separate signing origins and limit blast radius, but they do not answer every authorization question.
 
-Ví dụ token hợp lệ:
+Example valid token:
 
 ```json
 {
@@ -399,106 +399,106 @@ Ví dụ token hợp lệ:
 }
 ```
 
-Token này không tự cho phép service đọc mọi đơn hàng của Acme. API cần xác minh service account có quyền trong tenant Acme, scope phù hợp và resource cụ thể thuộc tenant đó. Nếu user/service có nhiều tenant membership, token cần đại diện cho tenant context đã được chọn và xác minh trong phiên hiện tại.
+This token does not automatically permit the service to read all orders in Acme. The API must verify that the service account is authorized in tenant Acme, has the right scope, and that the specific resource belongs to that tenant. If a user/service holds memberships across multiple tenants, the token must represent the tenant context selected and verified in the current session.
 
-Một policy có thể yêu cầu:
+A policy may require:
 
-- Principal được phép hoạt động trong tenant.
-- Client/service có quyền gọi API.
-- Token có scope tương ứng.
-- Resource thuộc đúng tenant.
-- Tenant đang active và không bị suspend.
-- Với tác vụ thay người dùng, actor/delegation hợp lệ.
+- The principal is allowed to operate in the tenant.
+- The client/service is permitted to call the API.
+- The token carries the corresponding scope.
+- The resource belongs to the right tenant.
+- The tenant is active and not suspended.
+- For delegated actions, a valid actor/delegation exists.
 
-Đây là **authorization** ở tầng ứng dụng. Chữ ký chỉ bảo vệ tính toàn vẹn và nguồn phát hành của token.
+This is application-layer **authorization**. Signatures only protect token integrity and issuer origin.
 
-## 13. Vận hành ở quy mô nhiều tenant
+## 13. Operating at Multi-Tenant Scale
 
-Khi có hàng nghìn hoặc hàng trăm nghìn tenant, key riêng từng tenant làm thay đổi đáng kể cách vận hành.
+At thousands or hundreds of thousands of tenants, per-tenant keys significantly change operations.
 
-### 13.1. Provisioning và onboarding
+### 13.1. Provisioning and Onboarding
 
-Khi tạo tenant mới:
+When creating a new tenant:
 
-1. Tạo tenant record và trạng thái ban đầu.
-2. Provision signing key theo policy KMS/HSM.
-3. Tạo key ID duy nhất và metadata key registry.
-4. Publish public key vào JWKS hoặc tenant-specific discovery endpoint.
-5. Kiểm tra verifier đã nhận key.
-6. Chỉ sau khi trust setup hoàn tất mới bật phát hành token cho tenant.
+1. Create the tenant record and initial state.
+2. Provision a signing key per KMS/HSM policy.
+3. Generate a unique key ID and key registry metadata.
+4. Publish the public key to JWKS or a tenant-specific discovery endpoint.
+5. Verify that verifiers have picked up the key.
+6. Enable token issuance for the tenant only after trust setup completes.
 
-Không phát token bằng shared fallback key nếu provision key tenant thất bại. Hệ thống phải fail closed hoặc đưa tenant về trạng thái onboarding pending.
+Never issue tokens using a shared fallback key if provisioning the tenant's key fails. The system must fail closed or keep the tenant in onboarding pending status.
 
-### 13.2. Disable và xóa tenant
+### 13.2. Disabling and Deleting Tenants
 
-Khi tenant bị suspend, có thể cần:
+When a tenant is suspended, you may need to:
 
-- Chặn phát hành token mới.
-- Thu hồi refresh/session theo policy.
-- Ngừng chấp nhận token/key tenant đó.
-- Chặn access vào data plane và background jobs.
-- Lưu audit theo retention policy.
-- Xử lý yêu cầu export/deletion dữ liệu theo quy trình riêng.
+- Block new token issuance.
+- Revoke refresh tokens/sessions per policy.
+- Stop accepting tokens/keys for that tenant.
+- Block access to the data plane and background jobs.
+- Retain audits per retention policy.
+- Handle data export/deletion requests through a separate workflow.
 
-Xóa key không đồng nghĩa xóa hết dữ liệu hoặc chặn mọi cache. Các resource server và token cache cần nhận biết trạng thái tenant. Cần phân biệt **suspend tạm thời**, **offboarding**, **key compromise** và **deletion**.
+Deleting a key does not automatically wipe all data or invalidate every cache. Resource servers and token caches must be aware of tenant status. Distinguish **temporary suspension**, **offboarding**, **key compromise**, and **deletion**.
 
-### 13.3. Quota và chi phí
+### 13.3. Quotas and Cost
 
-Per-tenant key tăng số key, số lần KMS operation, số metadata/JWKS entries và công việc rotation. Cần:
+Per-tenant keys increase key counts, KMS operations, metadata/JWKS entries, and rotation overhead. You should:
 
-- Theo dõi số key active/retired theo tenant.
-- Giới hạn provisioning và signing rate.
-- Dùng cache public key có TTL và refresh hợp lý.
-- Giảm JWKS refresh storm khi gặp `kid` không biết.
-- Theo dõi KMS latency, quota, throttling và error rate.
-- Có quy trình xử lý key orphaned sau tenant deletion.
-- Đảm bảo một tenant có traffic lớn không làm cạn tài nguyên ký của tenant khác.
+- Monitor active/retired key counts per tenant.
+- Rate-limit provisioning and signing operations.
+- Cache public keys with sensible TTLs and refresh rules.
+- Mitigate JWKS refresh storms on unknown `kid` values.
+- Monitor KMS latency, quotas, throttling, and error rates.
+- Establish a cleanup process for orphaned keys after tenant deletion.
+- Ensure one high-traffic tenant cannot exhaust signing capacity for other tenants.
 
-Nếu JWKS endpoint gom public key của rất nhiều tenant, cần pagination/sharding hoặc tenant-specific endpoint khi quy mô khiến response quá lớn. Việc chọn cách nào phải bảo đảm verifier vẫn có thể lấy key tin cậy và rotation không tạo khoảng trống xác minh.
+If a shared JWKS endpoint aggregates public keys for vast numbers of tenants, use pagination/sharding or tenant-specific endpoints once response sizes grow too large. Whichever approach is chosen, ensure verifiers can still fetch trusted keys reliably and rotation creates no verification gaps.
 
-## 14. Kiểm thử và tình huống tấn công
+## 14. Testing and Attack Scenarios
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Token Acme ký bằng key Acme, `tid=acme`, đúng audience | Xác minh thành công nếu scope và quyền resource hợp lệ |
-| Token Acme gửi vào tenant Northwind | Từ chối do tenant context/key ownership mismatch |
-| Header `kid` không tồn tại | Refresh key set có giới hạn rồi từ chối |
-| Attacker thay `tid` trong payload nhưng giữ signature cũ | Chữ ký thất bại |
-| Attacker tự ký JWT bằng key do nó tạo, cùng `kid` | Không được tin vì key không thuộc registry/JWKS tin cậy |
-| JWT tự đặt `alg=none` hoặc thuật toán không allowlist | Từ chối |
-| JWT có `jku` trỏ tới server attacker | Verifier bỏ qua URL không tin cậy; không fetch |
-| Hai tenant vô tình có cùng `kid` trong một resolver chung | Registry phát hiện collision hoặc dùng namespace tách rõ; không chọn nhầm key |
-| Key tenant A bị disable | Token ký bằng key đó bị từ chối theo trạng thái compromise/revocation policy |
-| Rotation trong lúc JWKS cache cũ | Verifier xử lý overlap; không lỗi hàng loạt với token mới |
-| Token đúng tenant nhưng thiếu scope | 403 theo policy |
-| Token đúng chữ ký nhưng resource thuộc tenant khác | Từ chối ở resource authorization/data layer |
-| KMS timeout khi phát hành token | Không fallback sang shared key hoặc key tenant khác |
-| Tenant suspended nhưng token chưa hết hạn | Resource server kiểm tra trạng thái/policy theo yêu cầu thu hồi |
-| Tenant key metadata bị sửa trái phép | Integrity/access control/audit phát hiện; signer không dùng mapping sai |
+| Acme token signed with Acme key, `tid=acme`, right audience | Verification succeeds if scope and resource permissions pass |
+| Acme token sent to Northwind tenant | Rejected due to tenant context/key ownership mismatch |
+| Non-existent `kid` header | Bounded key-set refresh then reject |
+| Attacker alters `tid` in payload while keeping old signature | Signature verification fails |
+| Attacker self-signs JWT with own key using same `kid` | Untrusted because key is not in trusted registry/JWKS |
+| JWT sets `alg=none` or non-allowlisted algorithm | Rejected |
+| JWT has `jku` pointing to attacker server | Verifier ignores untrusted URL; does not fetch |
+| Two tenants accidentally share `kid` in a shared resolver | Registry detects collision or uses separated namespaces; never picks wrong key |
+| Tenant A key disabled | Tokens signed by that key rejected per compromise/revocation policy |
+| Rotation while JWKS cache is stale | Verifiers handle overlap; no mass failures on new tokens |
+| Right-tenant token missing scope | 403 per policy |
+| Valid signature but resource belongs to another tenant | Rejected at resource authorization/data layer |
+| KMS timeout during token issuance | Never fall back to shared key or another tenant's key |
+| Tenant suspended while token unexpired | Resource server checks status/policy per revocation requirements |
+| Unauthorized modification of tenant key metadata | Integrity/access control/audit catches it; signer refuses invalid mapping |
 
-Test cần bao gồm cả **positive và negative cases**. Chỉ kiểm tra token của tenant hợp lệ chưa đủ; quan trọng là chứng minh token của tenant A không thể thay thế token tenant B và key resolver không bị điều khiển từ header/JWT untrusted.
+Tests must cover both **positive and negative cases**. Validating happy-path tenant tokens alone is insufficient; it is essential to prove that tenant A's token cannot substitute for tenant B's token and that the key resolver cannot be steered by untrusted headers/JWT fields.
 
-## 15. Checklist triển khai production
+## 15. Production Deployment Checklist
 
-1. **Chọn mô hình key:** shared key, per-tenant key hay issuer riêng; ghi rõ isolation requirement và blast radius.
-2. **Provision key có kiểm soát:** KMS/HSM, tenant registry, key ID duy nhất và IAM policy ràng buộc tenant.
-3. **Ký token ở issuer đáng tin:** tenant context và claims được xác minh server-side; caller không tự chọn `tid`, `iss`, `aud`, `scope`, `exp`.
-4. **Verify JWT đúng thứ tự:** trusted issuer/key set → `kid` selector → algorithm allowlist → signature → issuer/audience/time/tenant claims.
-5. **Ngăn key confusion:** không tải `jku`/`x5u` tùy ý; không chọn key chỉ từ unverified tenant claim.
-6. **Cô lập tenant ở data plane:** tenant claim khớp request context, scope đúng, resource ownership và tenant filter được kiểm tra.
-7. **Rotation có overlap:** publish public key mới trước khi ký, giữ key cũ theo lifetime/cache policy; có quy trình emergency revoke.
-8. **Vận hành tenant lifecycle:** onboarding, suspend, offboarding, deletion và key compromise có trạng thái riêng.
-9. **Giám sát:** KMS usage, JWKS refresh, unknown `kid`, signature failure, tenant mismatch, cross-tenant denial và key rotation.
-10. **Kiểm thử âm:** forged JWT, wrong issuer/audience, key substitution, `alg` confusion, tenant mismatch, stale JWKS và KMS outage.
+1. **Choose a key model:** shared key, per-tenant key, or dedicated issuer; document isolation requirements and blast radius.
+2. **Controlled key provisioning:** KMS/HSM, tenant registry, unique key IDs, and tenant-bound IAM policies.
+3. **Sign tokens at a trusted issuer:** tenant context and claims verified server-side; callers never pick `tid`, `iss`, `aud`, `scope`, or `exp`.
+4. **Verify JWTs in the right order:** trusted issuer/key set → `kid` selector → algorithm allowlist → signature → issuer/audience/time/tenant claims.
+5. **Prevent key confusion:** never fetch arbitrary `jku`/`x5u`; never select keys solely from an unverified tenant claim.
+6. **Isolate tenants in the data plane:** tenant claim matches request context, scope is valid, resource ownership and tenant filters are enforced.
+7. **Rotate with overlap:** publish new public key before signing, keep old key per lifetime/cache policy; maintain an emergency revocation runbook.
+8. **Operate tenant lifecycle:** separate states for onboarding, suspension, offboarding, deletion, and key compromise.
+9. **Monitor:** KMS usage, JWKS refreshes, unknown `kid`, signature failures, tenant mismatches, cross-tenant denials, and key rotations.
+10. **Negative testing:** forged JWTs, wrong issuer/audience, key substitution, `alg` confusion, tenant mismatch, stale JWKS, and KMS outages.
 
-**Nguyên tắc cốt lõi:** Tenant-specific signing key giúp ràng buộc token với một miền tin cậy và giới hạn phạm vi sự cố. Nhưng chỉ khi kết hợp **key registry đáng tin, issuer/audience/algorithm validation, tenant-context matching, resource authorization và quy trình rotation/revocation** thì hệ thống multi-tenant mới bảo vệ được ranh giới giữa các tenant.
+**Core principle:** Tenant-specific signing keys bind tokens to a trust domain and bound incident blast radius. Yet only when combined with a **trusted key registry, issuer/audience/algorithm validation, tenant-context matching, resource authorization, and rotation/revocation workflows** can a multi-tenant system truly protect boundaries between tenants.
 
-### Tài liệu tiêu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc và xác minh chữ ký JOSE.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn public/private key và JWKS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và cấu trúc token.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): discovery metadata của Authorization Server.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra thuật toán, issuer, audience và ngăn JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE signature structure and verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): public/private key representation and JWKS.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and token structure.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): Authorization Server discovery metadata.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validating algorithms, issuer, audience, and preventing JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth 2.0 security recommendations.

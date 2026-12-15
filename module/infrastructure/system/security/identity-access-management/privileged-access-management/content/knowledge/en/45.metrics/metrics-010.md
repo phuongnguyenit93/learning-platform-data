@@ -1,93 +1,93 @@
-# Unauthorized attempt count — Đếm lần truy cập đặc quyền không được phép
+# Unauthorized attempt count — Counting unauthorized privileged access attempts
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), một yêu cầu vào máy chủ, lấy credential từ vault, nâng quyền hoặc thực thi tác vụ quản trị có thể bị từ chối vì không đáp ứng chính sách. **Unauthorized attempt count** đo số lần thử như vậy trong một phạm vi và khoảng thời gian đã xác định.
+In Privileged Access Management (PAM), a request to enter a server, retrieve a credential from a vault, elevate privileges, or execute an administrative task can be denied for failing policy. **Unauthorized attempt count** measures how many such attempts occur within a defined scope and time window.
 
-Một con số như “1.200 lần không được phép trong ngày” chỉ có ích khi người đọc biết hệ thống đã đếm gì: 1.200 bản ghi log, 1.200 yêu cầu thực sự, hay 1.200 phiên có ít nhất một lệnh bị chặn? Ba cách đếm có thể cho kết quả rất khác nhau. Bài học này xây dựng một định nghĩa dùng được trong vận hành PAM, cách xử lý log trùng, ví dụ tính toán và cách sử dụng số liệu để điều tra hoặc cải thiện kiểm soát truy cập.
+A number such as "1,200 unauthorized attempts today" is useful only when readers know what the system counted: 1,200 log lines, 1,200 actual requests, or 1,200 sessions containing at least one blocked command? Three counting methods can yield vastly different numbers. This lesson builds an operationally usable definition for PAM, covers duplicate-log handling, walks through calculation examples, and shows how to use figures to investigate or improve access controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đơn vị đếm, cửa sổ thời gian và phạm vi của unauthorized attempt count.
-- Phân biệt từ chối xác thực, từ chối cấp quyền, yêu cầu bổ sung xác minh và lỗi kỹ thuật.
-- Thiết kế luồng dữ liệu từ điểm thực thi chính sách đến bảng chỉ số có thể truy nguyên.
-- Khử trùng sự kiện mà vẫn giữ lại những lần thử độc lập, kể cả retry liên tục.
-- Đọc số đếm cùng tỷ lệ, độ phủ telemetry và bối cảnh JIT/JEA, vault, tài khoản dịch vụ, phiên quản trị.
-- Biến biến động chỉ số thành một hành động có người chịu trách nhiệm và bằng chứng kiểm chứng.
+- Define the counting unit, time window, and scope for unauthorized attempt count.
+- Distinguish authentication failures, authorization denials, step-up verification challenges, and technical errors.
+- Design a traceable data flow from policy enforcement points to metric tables.
+- Deduplicate events while preserving independent attempts, including rapid retries.
+- Interpret counts alongside rates, telemetry coverage, and context from JIT/JEA, vaults, service accounts, and privileged sessions.
+- Turn metric movements into actions with accountable owners and verifiable evidence.
 
-## 2. Chốt định nghĩa trước khi xây dashboard
+## 2. Locking down definitions before building dashboards
 
-### 2.1. Định nghĩa vận hành của bài học
+### 2.1. Operational definition in this lesson
 
-Trong bài này, **một unauthorized attempt** là một lần thử truy cập đặc quyền riêng biệt, thuộc phạm vi báo cáo, đã nhận quyết định từ chối thực sự tại điểm thực thi chính sách cấp quyền.
+In this lesson, **an unauthorized attempt** is one distinct privileged access attempt, within reporting scope, that received an actual denial decision at an authorization policy enforcement point.
 
-Định nghĩa này có bốn điều kiện:
+This definition has four conditions:
 
-1. Có một lần thử hoặc yêu cầu có thể phân biệt với lần thử khác.
-2. Yêu cầu thuộc loại truy cập đặc quyền đang đo.
-3. Có bằng chứng quyết định cấp quyền là từ chối, không suy ra từ việc thiếu log thành công.
-4. Chính sách ở chế độ thực thi, không chỉ mô phỏng hoặc ghi nhận “sẽ từ chối”.
+1. An attempt or request is distinguishable from other attempts.
+2. The request belongs to the privileged access types being measured.
+3. Evidence confirms an authorization decision of deny, rather than inferring from missing success logs.
+4. Policy is in enforcement mode, not merely simulating or logging "would deny."
 
-Tên chỉ số trên dashboard nên làm rõ phạm vi, chẳng hạn **“Số lần thử bị PAM từ chối cấp quyền — production”**. Nếu tổ chức dùng “unauthorized attempts” để bao gồm cả đăng nhập thất bại, hãy công bố định nghĩa rộng đó và tách các thành phần. Không trộn hai nghĩa trong cùng một chuỗi thời gian mà không đổi phiên bản định nghĩa.
+Dashboard metric names should clarify scope, such as **"PAM enforced authorization denials — production."** If an organization uses "unauthorized attempts" to include failed logins too, publish that broader definition and separate its components. Do not mix two meanings in the same time series without versioning the definition.
 
-Một lần bị chặn chỉ chứng minh rằng yêu cầu cụ thể không được chính sách cho phép tại thời điểm đánh giá. Nó chưa chứng minh người thực hiện là kẻ tấn công, cũng chưa chứng minh chính sách được cấu hình đúng.
+A blocked attempt proves only that the specific request was disallowed by policy at evaluation time. It does not prove the actor is an attacker, nor does it prove the policy itself is configured properly.
 
-### 2.2. Đơn vị đếm phải có ranh giới rõ ràng
+### 2.2. Counting units must have clear boundaries
 
-| Đơn vị | Ví dụ | Câu hỏi mà số liệu trả lời |
+| Unit | Example | Question the figure answers |
 |---|---|---|
-| Lần thử cấp quyền | Một yêu cầu mở phiên SSH bị từ chối | Có bao nhiêu lần yêu cầu đã nhận quyết định từ chối? |
-| Bản ghi quan sát | Gateway và connector cùng ghi một lần từ chối | Hệ thống log đã thu được bao nhiêu bản ghi? |
-| Phiên | Một phiên có ba lệnh bị chặn | Có bao nhiêu phiên chứa ít nhất một hành vi bị chặn? |
-| Chủ thể | Một service account bị chặn 500 lần | Có bao nhiêu chủ thể khác nhau gặp từ chối? |
-| Tài nguyên | Mười máy chủ bị truy cập ngoài quyền | Có bao nhiêu tài nguyên khác nhau được nhắm đến? |
-| Cụm hành vi | Một chiến dịch dò nhiều tài nguyên | Có bao nhiêu nhóm hoạt động liên quan cần điều tra? |
+| Authorization attempt | One SSH session-open request is denied | How many requests received a deny decision? |
+| Observation record | Gateway and connector both log one denial | How many records did the logging system collect? |
+| Session | One session has three blocked commands | How many sessions contained at least one blocked action? |
+| Principal | One service account is blocked 500 times | How many distinct principals encountered denials? |
+| Resource | Ten servers are accessed without authorization | How many distinct resources were targeted? |
+| Behavior cluster | One probing campaign across many resources | How many related activity groups require investigation? |
 
-Các đơn vị bổ sung giúp giải thích số đếm nhưng không thay thế cho nhau. Nếu một tài khoản thử 500 yêu cầu độc lập, unauthorized attempt count là 500; unique subject count có thể chỉ là 1.
+Companion units help explain counts, but do not replace one another. If one account fires 500 independent requests, unauthorized attempt count is 500; unique subject count may be just 1.
 
-### 2.3. Chọn mức đo cho từng cơ chế PAM
+### 2.3. Choosing measurement granularity per PAM mechanism
 
-| Cơ chế kiểm soát | Lần thử được tính | Lưu ý về ranh giới |
+| Control mechanism | Counted attempt | Boundary note |
 |---|---|---|
-| Mở phiên quản trị | Yêu cầu kết nối bị từ chối vì thiếu quyền tới target | Một phiên đã mở không đồng nghĩa mọi hành động sau đó đều hợp lệ |
-| Truy cập vault | Yêu cầu đọc hoặc checkout secret bị từ chối | Không ghi giá trị secret vào dữ liệu chỉ số |
-| JIT | Yêu cầu kích hoạt quyền bị policy engine từ chối | Yêu cầu đang chờ duyệt chưa phải quyết định từ chối cuối cùng |
-| JEA hoặc giới hạn lệnh | Một yêu cầu thực thi lệnh ngoài tập cho phép bị chặn | Phân biệt lần mở phiên với lần thực thi lệnh trong phiên |
-| Nâng quyền | Yêu cầu nâng quyền quản trị bị từ chối | Cần biết điểm thực thi và kết quả thực tế |
-| Tài khoản dịch vụ | Một lời gọi có đặc quyền bị từ chối theo chính sách | Retry tự động có thể tạo nhiều lần thử hợp lệ về đơn vị đếm |
+| Privileged session opening | Connection request denied for lacking target entitlement | An already-open session does not mean all subsequent actions are allowed |
+| Vault access | Secret read or checkout request denied | Never write secret values into metric data |
+| JIT | Privilege activation request denied by policy engine | A request pending approval is not yet a final deny decision |
+| JEA or command restriction | Request to execute an unpermitted command blocked | Distinguish session opening from in-session command execution |
+| Privilege elevation | Administrative elevation request denied | Requires knowing enforcement point and actual outcome |
+| Service account | Privileged API/service call denied under policy | Automated retries can generate multiple valid attempt units |
 
-Không cộng vô điều kiện số từ chối mở phiên, số lệnh bị chặn và số lần checkout secret rồi gọi đó là “số lần đăng nhập thất bại”. Nếu cần tổng chung, đặt tên “tổng yêu cầu đặc quyền bị từ chối”, ghi rõ các loại yêu cầu được đưa vào và cho phép phân rã theo loại.
+Do not blindly sum session-open denials, blocked commands, and secret checkout denials and label them "failed logins." If a combined total is needed, name it "total denied privileged requests," state the included request types, and enable slicing by type.
 
-## 3. Từ chối cấp quyền khác với thất bại xác thực
+## 3. Authorization denials differ from authentication failures
 
-Một luồng truy cập đặc quyền thường có nhiều bước: nhận diện chủ thể, xác thực, đánh giá chính sách, duyệt hoặc xác minh bổ sung, rồi thực thi. Kết quả ở mỗi bước có ý nghĩa riêng.
+A privileged access flow typically involves multiple steps: principal identification, authentication, policy evaluation, approval or step-up verification, and execution. Outcomes at each step carry distinct meanings.
 
-| Quan sát | Đưa vào số đếm của bài này? | Lý do |
+| Observation | Include in this lesson's count? | Reason |
 |---|---|---|
-| Mật khẩu sai trước khi xác thực thành công | Không | Đây là authentication failure; nên có chỉ số riêng |
-| Đã xác thực nhưng thiếu entitlement vào máy chủ | Có | Quyết định cấp quyền đã từ chối và được thực thi |
-| Chưa có grant JIT tại thời điểm yêu cầu, hệ thống từ chối | Có | Chưa đáp ứng điều kiện cấp quyền hiện hành |
-| Yêu cầu JIT đang chờ người phê duyệt | Chưa | Trạng thái trung gian, chưa có quyết định cuối cùng |
-| Hệ thống yêu cầu MFA bổ sung | Chưa | Challenge chưa tự nó là từ chối cuối cùng |
-| Challenge thất bại, sau đó hệ thống ghi quyết định deny cuối cùng | Tùy hợp đồng phân loại | Chỉ tính nếu đây là quyết định cấp quyền terminal thuộc phạm vi đã công bố |
-| Proxy timeout và không xác định được quyết định | Không đưa vào deny mặc định | Ghi nhận lỗi hoặc unknown; thiếu bằng chứng về quyết định |
-| Policy ở audit-only ghi “would deny”, tác vụ vẫn chạy | Không | Đây là vi phạm mô phỏng, cần chỉ số riêng |
-| JEA chặn một lệnh trong phiên đã được mở hợp lệ | Có ở mức lệnh | Quyền mở phiên và quyền thực thi lệnh là hai quyết định khác nhau |
-| Không có log kết nối thành công | Không đủ dữ kiện | Không thể suy ra một lần từ chối từ sự vắng mặt của log |
+| Wrong password before authentication succeeds | No | This is an authentication failure; requires its own metric |
+| Authenticated, lacking target server entitlement | Yes | Authorization decision denied and enforced |
+| No active JIT grant at request time, system denies | Yes | Active authorization criteria unmet |
+| JIT request waiting for human approver | Not yet | Intermediate state, no final decision yet |
+| System prompts for step-up MFA | Not yet | Challenge itself is not a final denial |
+| Challenge fails, then system records terminal deny decision | Depends on classification contract | Count only if this is an in-scope terminal authorization decision |
+| Proxy times out and decision undetermined | Do not default into deny | Record error or unknown; lacks decision evidence |
+| Audit-only policy logs "would deny," task still runs | No | Simulated violation, requires a separate metric |
+| JEA blocks a command inside a validly opened session | Yes at command level | Opening a session and executing commands are distinct decisions |
+| No successful connection log exists | Insufficient evidence | Cannot infer a denial from log absence |
 
-Lỗi kỹ thuật có thể khiến hệ thống fail closed và chặn truy cập, nhưng vẫn nên tách **technical block** khỏi **policy deny** nếu log không thể hiện quyết định chính sách đáng tin cậy. Nếu tổ chức muốn báo cáo tổng mọi yêu cầu bị chặn, hãy công bố chỉ số tổng đó và các thành phần bên dưới.
+Technical failures can cause systems to fail closed and block access, yet **technical block** should still be separated from **policy deny** if logs do not show a trustworthy policy decision. If an organization wants to report total blocked requests, publish that total alongside its underlying components.
 
-Tương tự, việc người dùng tự hủy một yêu cầu không phải từ chối cấp quyền. Một yêu cầu đang chờ duyệt hết hạn cũng không nên tự động ánh xạ thành “bị tấn công”; cách phân loại phải phản ánh ngữ nghĩa của hệ thống và hợp đồng chỉ số.
+Likewise, a user canceling their own request is not an authorization denial. An expired pending approval request should not automatically map to "under attack"; classification must reflect system semantics and the metric contract.
 
-## 4. Công thức và mẫu số
+## 4. Formulas and denominators
 
-### 4.1. Số đếm cơ bản
+### 4.1. Basic count
 
-Với cửa sổ nửa mở `W = [t0, t1)`, gọi `A(W)` là tập các lần thử riêng biệt có thời điểm quyết định trong cửa sổ. Gọi `eligible(a)` là điều kiện thuộc phạm vi báo cáo.
+For a half-open window `W = [t0, t1)`, let `A(W)` be the set of distinct attempts whose decision timestamps fall inside the window. Let `eligible(a)` be the condition of belonging to reporting scope.
 
 ```text
 UnauthorizedAttemptCount(W)
-  = số phần tử a trong A(W) thỏa mãn:
+  = count of elements a in A(W) satisfying:
       eligible(a) = true
       event_kind = AUTHORIZATION
       decision = DENY
@@ -96,13 +96,13 @@ UnauthorizedAttemptCount(W)
       record_state = VALID
 ```
 
-Cửa sổ `[t0, t1)` lấy sự kiện tại `t0`, loại sự kiện tại `t1`. Hai cửa sổ kế tiếp nhau vì vậy không đếm đôi một sự kiện đúng ranh giới.
+The window `[t0, t1)` includes events at `t0` and excludes events at `t1`. Two adjacent windows thus never double-count boundary events.
 
-`record_state = VALID` ở đây là nhãn chất lượng dữ liệu: bản ghi có đủ trường bắt buộc, không có xung đột chưa xử lý và đã qua quy trình khử trùng. Nó không có nghĩa hành động của chủ thể là hợp lệ.
+`record_state = VALID` here is a data-quality label: the record has all mandatory fields, no unresolved conflicts, and passed deduplication. It does not mean the principal's action was authorized.
 
-### 4.2. Tỷ lệ từ chối
+### 4.2. Deny rate
 
-Để so sánh các thời kỳ có khối lượng truy cập khác nhau, dùng thêm:
+To compare periods with different access volumes, add:
 
 ```text
 DenyRate(W)
@@ -111,65 +111,65 @@ DenyRate(W)
     × 100%
 ```
 
-Trong hợp đồng của bài học, mẫu số là số lần thử cấp quyền terminal, ở chế độ thực thi, thuộc cùng phạm vi, có kết quả đáng tin cậy `ALLOW` hoặc `DENY`. `ERROR`, `UNKNOWN`, sự kiện xác thực và quyết định mô phỏng không nằm trong mẫu số này; chúng được báo cáo riêng.
+Under this lesson's contract, the denominator is terminal authorization attempts, in enforcement mode, within the same scope, with reliable outcomes `ALLOW` or `DENY`. `ERROR`, `UNKNOWN`, authentication events, and simulated decisions are excluded from this denominator and reported separately.
 
-Nếu mẫu số bằng 0, kết quả tỷ lệ là **N/A**, không mặc định là 0%. “Không có yêu cầu đã phân loại được” khác với “có yêu cầu và không có lần nào bị từ chối”.
+If the denominator is 0, the rate is **N/A**, not 0% by default. "Zero classified requests" differs from "requests occurred and none were denied."
 
-Khi tính tỷ lệ toàn module, cộng tử số và mẫu số của các nhóm tương thích rồi chia. Không lấy trung bình đơn giản tỷ lệ của một nhóm có 2 yêu cầu với nhóm có 20.000 yêu cầu.
+When calculating module-wide rates, sum numerators and denominators of compatible groups before dividing. Do not take a simple average between a group with 2 requests and a group with 20,000 requests.
 
-### 4.3. Chỉ số bổ sung nên đi cùng
+### 4.3. Companion metrics to include
 
-- **Unique denied subjects:** số chủ thể riêng biệt có ít nhất một lần bị từ chối.
-- **Unique targeted resources:** số tài nguyên bị nhắm đến bởi các lần thử bị từ chối.
-- **Deny count theo reason:** thiếu entitlement, grant hết hạn, ngoài giờ, ngoài tập lệnh cho phép hoặc lý do đã chuẩn hóa khác.
-- **Unknown/error count:** số yêu cầu hoặc quan sát chưa phân loại được và số lỗi trong luồng quyết định.
-- **Telemetry freshness và coverage:** dữ liệu có mới, đầy đủ trong phạm vi dự kiến hay không.
+- **Unique denied subjects:** distinct principals experiencing at least one denial.
+- **Unique targeted resources:** distinct resources targeted by denied attempts.
+- **Deny count by reason:** missing entitlement, expired grant, outside allowed hours, unpermitted command, or other normalized codes.
+- **Unknown/error count:** unclassified requests/observations and decision-flow errors.
+- **Telemetry freshness and coverage:** whether data is current and complete across expected scope.
 
-Một dashboard hữu ích không chỉ nêu số đếm mà còn cho biết **dữ liệu nào đang vắng mặt**.
+A useful dashboard states not only what was counted, but also **which data is absent**.
 
-## 5. Hợp đồng chỉ số tối thiểu
+## 5. Minimum metric contract
 
-Trước khi công bố chỉ số, chủ sở hữu PAM và nhóm dữ liệu nên thống nhất một bản mô tả ngắn. Ví dụ dưới đây là hợp đồng minh họa, không phải cấu hình bắt buộc của một sản phẩm.
+Before publishing metrics, PAM owners and data teams should align on a brief specification. Below is an illustrative contract, not a mandatory product configuration.
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
-| Tên | PAM enforced authorization deny count |
-| Phiên bản ngữ nghĩa | `authz-attempt-v1` |
-| Đơn vị | Một lần thử cấp quyền terminal riêng biệt |
-| Phạm vi | Các điểm thực thi PAM đã đăng ký, môi trường production |
-| Loại yêu cầu | Session open, secret read/checkout, JIT activation, command execution |
-| Điều kiện đưa vào | Deny terminal, enforce, dữ liệu valid |
-| Điều kiện loại ra | Authentication-only, dry-run, test, pending, challenge trung gian, unknown |
-| Thời gian | Thời điểm quyết định; lưu UTC; hiển thị múi giờ công bố |
-| Khử trùng | Event ID theo nguồn, sau đó attempt ID theo hợp đồng tương quan |
-| Dữ liệu đến muộn | Cửa sổ provisional trước khi kết thúc thời gian chờ đã quy định |
-| Chủ sở hữu | Nhóm vận hành PAM; nhóm dữ liệu chịu trách nhiệm pipeline |
-| Phản hồi | Drill-down tới bằng chứng và ticket xử lý theo mức độ |
+| Name | PAM enforced authorization deny count |
+| Semantic version | `authz-attempt-v1` |
+| Unit | One distinct terminal authorization attempt |
+| Scope | Registered PAM enforcement points, production environment |
+| Request types | Session open, secret read/checkout, JIT activation, command execution |
+| Inclusion criteria | Terminal deny, enforced, valid record |
+| Exclusion criteria | Authentication-only, dry-run, test, pending, intermediate challenge, unknown |
+| Time | Decision timestamp; stored in UTC; displayed in published time zone |
+| Deduplication | Event ID per source, then attempt ID per correlation contract |
+| Late data | Provisional window before specified wait timeout closes |
+| Owners | PAM operations owns metric; data team owns pipeline |
+| Response | Drill-down to evidence and remediation tickets by severity |
 
-Nếu thay đổi từ đếm log sang đếm attempt, từ một gateway sang toàn hạ tầng, hoặc bổ sung chặn lệnh vào phạm vi, cần đánh dấu thay đổi trên biểu đồ. Một bước nhảy do mở rộng phạm vi không được trình bày như một đợt tấn công mới.
+If changing from counting logs to counting attempts, from one gateway to full infrastructure, or adding command blocking to scope, annotate the change on charts. A jump caused by expanding scope must not be presented as a new attack wave.
 
-## 6. Mô hình sự kiện và khả năng truy nguyên
+## 6. Event model and traceability
 
-### 6.1. Các trường cần thiết
+### 6.1. Required fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `source_system`, `source_event_id` | Nhận diện một quan sát trong phạm vi nguồn, chống thu lại cùng log |
-| `attempt_uid` | Nhận diện lần thử cấp quyền sau bước tương quan |
-| `parent_request_id` | Liên kết các bước hoặc quyết định con khi có hợp đồng rõ ràng |
-| `event_time`, `ingested_at` | Phân biệt thời điểm quyết định và thời điểm tiếp nhận |
-| `environment`, `enforcement_point` | Xác định phạm vi và điểm thực thi |
-| `subject_ref`, `subject_type` | Nhận diện tham chiếu tới người dùng, workload hoặc tài khoản dịch vụ |
-| `resource_ref`, `resource_tier` | Xác định target và mức nhạy cảm |
-| `action_class` | Phân loại mở phiên, lấy secret, kích hoạt quyền hoặc thực thi lệnh |
-| `event_kind`, `decision`, `is_terminal` | Xác định loại sự kiện và quyết định cuối cùng |
-| `control_mode`, `enforcement_result` | Phân biệt thực thi với mô phỏng, ghi nhận kết quả tại điểm chặn |
-| `reason_code`, `policy_version` | Giải thích vì sao bị từ chối và chính sách nào có hiệu lực |
-| `record_state`, `semantic_version` | Kiểm soát chất lượng và phiên bản định nghĩa |
+| `source_system`, `source_event_id` | Identify one observation within source scope, preventing log re-ingestion |
+| `attempt_uid` | Identify the authorization attempt after correlation |
+| `parent_request_id` | Link sub-steps or child decisions under an explicit contract |
+| `event_time`, `ingested_at` | Separate decision timestamp from ingestion timestamp |
+| `environment`, `enforcement_point` | Identify scope and enforcement point |
+| `subject_ref`, `subject_type` | Reference the human user, workload, or service account |
+| `resource_ref`, `resource_tier` | Identify target and sensitivity tier |
+| `action_class` | Classify session open, secret retrieval, privilege activation, or command execution |
+| `event_kind`, `decision`, `is_terminal` | Identify event kind and final decision |
+| `control_mode`, `enforcement_result` | Separate enforcement from simulation, record blocking outcome |
+| `reason_code`, `policy_version` | Explain denial reason and active policy |
+| `record_state`, `semantic_version` | Quality control and definition versioning |
 
-Không phải sản phẩm nào cũng cung cấp đủ các trường này. Khi thiếu, ghi rõ giới hạn. Không tự sinh một ID tương quan có vẻ chính xác rồi công bố là đã khử trùng hoàn toàn.
+Not every product supplies all these fields. When fields are missing, document the limitation. Do not synthesize a fake-precise correlation ID and claim full deduplication.
 
-### 6.2. Sự kiện minh họa
+### 6.2. Illustrative event
 
 ```json
 {
@@ -197,74 +197,74 @@ Không phải sản phẩm nào cũng cung cấp đủ các trường này. Khi 
 }
 ```
 
-Các định danh trong ví dụ là giả lập. Trong dữ liệu thật, không lưu password, token, private key, nội dung secret hay toàn bộ dòng lệnh có thể chứa credential. Dùng tham chiếu tới bằng chứng được kiểm soát quyền truy cập khi cần điều tra chi tiết.
+Identifiers in this example are synthetic. In live data, never store passwords, tokens, private keys, secret contents, or full command lines that might contain credentials. Use references to access-controlled evidence when detailed investigation is needed.
 
-Nếu giả danh hóa chủ thể, cơ chế phải cho phép tương quan trong phạm vi báo cáo cần thiết. Một keyed HMAC có quản lý khóa phù hợp thường giải quyết bài toán khác với việc băm không khóa một tên người dùng dễ đoán. Việc đổi khóa hoặc đổi quy tắc chuẩn hóa phải được tính đến khi đếm chủ thể duy nhất qua nhiều kỳ.
+If pseudonymizing principals, the mechanism must still support correlation across required reporting scopes. Keyed HMAC with proper key management behaves differently from unkeyed hashing of predictable usernames. Key rotations or normalization-rule updates must be accounted for when counting unique principals across periods.
 
-## 7. Khử trùng mà không làm mất hành vi
+## 7. Deduplicating without erasing real behavior
 
-### 7.1. Trùng do vận chuyển
+### 7.1. Transport-level duplicates
 
-Một collector có thể gửi lại cùng sự kiện khi mất kết nối hoặc chưa nhận được xác nhận. Nếu `source_system` và `source_event_id` giống nhau, đây thường là cùng một quan sát được chuyển lại.
+A collector may resend the same event after network loss or missing acknowledgment. If `source_system` and `source_event_id` match, it is usually the same observation retransmitted.
 
 ```text
 ObservationKey = (source_system, source_event_id)
 ```
 
-Không giả định `source_event_id` duy nhất trên toàn tổ chức. Hai hệ thống khác nhau có thể cùng dùng số thứ tự `1001`.
+Do not assume `source_event_id` is globally unique across the enterprise. Two different systems can both emit sequence number `1001`.
 
-Nếu cùng ObservationKey nhưng nội dung quyết định mâu thuẫn, không âm thầm chọn bản ghi mới nhất rồi coi là dữ liệu sạch. Giữ bằng chứng, đánh dấu xung đột và xử lý theo quy tắc nguồn; số liệu liên quan cần hiển thị trạng thái chưa xác nhận.
+If the same `ObservationKey` arrives with conflicting decision payloads, do not silently pick the newest record and call the data clean. Retain evidence, flag the conflict, and handle per source rules; affected metrics should display unconfirmed status.
 
-### 7.2. Trùng do nhiều tầng cùng quan sát
+### 7.2. Multi-layer observation duplicates
 
-Gateway, policy engine và connector có thể cùng ghi một lần từ chối. Sau khi khử trùng vận chuyển, vẫn có ba quan sát về một lần thử.
-
-```text
-Gateway observation ─┐
-Policy observation ─┼─> attempt_uid = A01 ─> một lần thử bị từ chối
-Connector observation ┘
-```
-
-Chỉ gộp khi hợp đồng tương quan chứng minh đó là cùng một quyết định hoặc cùng lần thử ở đơn vị đang đo. Một trace ID dùng cho toàn bộ workflow chưa chắc là attempt ID: cùng workflow có thể chứa một quyết định mở phiên và nhiều quyết định thực thi lệnh.
-
-Quy tắc tương quan cần phân biệt:
-
-- Quan sát lặp của cùng quyết định.
-- Nhiều bước trung gian của cùng lần thử.
-- Nhiều quyết định con khác nhau trong cùng yêu cầu nghiệp vụ.
-- Nhiều retry thực sự tạo lần thử mới.
-
-### 7.3. Retry là lần thử mới khi có quyết định mới
-
-Một service account gửi lại 100 yêu cầu đọc secret, mỗi yêu cầu đều được hệ thống đánh giá và từ chối riêng, tạo ra 100 lần thử. Không gộp thành một chỉ vì subject, resource và action giống nhau trong một phút.
-
-Có thể xây thêm **incident group** để điều tra 100 lần đó như một cụm. Chỉ số nhóm sự cố và số lần thử vẫn phải giữ riêng.
-
-Ngược lại, việc collector chuyển lại một log 100 lần không tạo ra 100 lần thử. Khi không có ID đủ tin cậy để phân biệt hai trường hợp, báo giới hạn dữ liệu và tách số đếm ước lượng khỏi số đếm đã xác nhận.
-
-### 7.4. Không gộp theo phiên một cách tùy tiện
-
-Một phiên quản trị có thể mở thành công nhưng bị chặn ba yêu cầu lệnh khác nhau. Với đơn vị `COMMAND_EXECUTION`, số đếm là 3. Dùng session ID làm khóa duy nhất sẽ làm mất hai lần thử.
-
-Tương tự, một chính sách chặn nhiều điều kiện của cùng yêu cầu không nhất thiết tạo nhiều attempt. Có thể giữ nhiều reason trên một attempt hoặc chọn primary reason theo hợp đồng, nhưng tổng số reason không được mặc định bằng tổng số lần thử.
-
-## 8. Luồng xử lý dữ liệu
+Gateway, policy engine, and connector can all log the same denial. Even after transport deduplication, three observations exist for one attempt.
 
 ```text
-Log từ điểm thực thi PAM
-  → xác minh nguồn và chuẩn hóa schema
-  → lưu quan sát gốc theo quyền truy cập phù hợp
-  → khử trùng theo ObservationKey
-  → tương quan quan sát thành lần thử
-  → phân loại terminal / enforce / deny / phạm vi
-  → cập nhật bảng lần thử chuẩn hóa
-  → tổng hợp theo cửa sổ và các chiều hữu hạn
-  → dashboard, cảnh báo, liên kết bằng chứng
+Gateway observation   -\
+Policy observation    -+-> attempt_uid = A01 -> one denied attempt
+Connector observation -/
 ```
 
-Bảng lần thử chuẩn hóa cần có một dòng cho mỗi `attempt_uid` theo phiên bản ngữ nghĩa. Nó phải bảo toàn tham chiếu về các quan sát nguồn đã tạo ra dòng đó.
+Merge only when the correlation contract proves they represent the same decision or attempt at the measured unit. A workflow-wide trace ID is not necessarily an attempt ID: one workflow may contain one session-open decision and multiple command-execution decisions.
 
-Pseudocode minh họa:
+Correlation rules must distinguish:
+
+- Repeated observations of the same decision.
+- Intermediate steps of the same attempt.
+- Distinct child decisions within one business request.
+- Genuine retries creating new attempts.
+
+### 7.3. Retries are new attempts when newly evaluated
+
+A service account sending 100 secret-read requests, each individually evaluated and denied, produces 100 attempts. Do not collapse them into one merely because subject, resource, and action match within one minute.
+
+You can build an **incident group** to investigate those 100 events as one cluster. Cluster count and attempt count must still remain separate.
+
+Conversely, a collector resending one log 100 times does not create 100 attempts. When lacking reliable IDs to separate these two cases, disclose data limitations and separate estimated counts from confirmed counts.
+
+### 7.4. Do not arbitrarily collapse by session
+
+An open privileged session may validly start yet have three distinct command requests blocked. Under unit `COMMAND_EXECUTION`, the count is 3. Using session ID as the unique key would drop two attempts.
+
+Similarly, one policy failing multiple conditions on the same request does not necessarily generate multiple attempts. Multiple reasons can attach to one attempt or a primary reason can be selected per contract, but total reasons must not automatically equal total attempts.
+
+## 8. Data processing flow
+
+```text
+Logs from PAM enforcement points
+  -> verify source and normalize schema
+  -> store raw observations under appropriate access controls
+  -> deduplicate by ObservationKey
+  -> correlate observations into attempts
+  -> classify terminal / enforce / deny / scope
+  -> update canonical attempts table
+  -> aggregate by time windows and bounded dimensions
+  -> dashboards, alerts, evidence links
+```
+
+The canonical attempts table must hold one row per `attempt_uid` per semantic version. It must preserve references back to the source observations that produced that row.
+
+Illustrative pseudocode:
 
 ```text
 for each observation:
@@ -289,49 +289,49 @@ for each observation:
     recompute affected event-time aggregates when required
 ```
 
-Một pipeline chỉ tăng counter mỗi khi nhận được log sẽ khó sửa sai khi một sự kiện đến muộn, một bản ghi bị nhận lại hoặc một quyết định được phân loại lại. Vì vậy, bảng sự kiện hoặc bảng lần thử có thể truy nguyên thường là nền tảng cho báo cáo; counter vận hành là một cách trình bày bổ sung.
+A pipeline that merely increments a counter on each log arrival struggles to correct late events, re-delivered records, or reclassified decisions. Therefore, traceable event or attempt tables form the reporting foundation; streaming operational counters serve as a supplementary view.
 
-## 9. Ví dụ đếm từ dữ liệu thô
+## 9. Counting example from raw data
 
-Giả sử báo cáo cho production trong cửa sổ UTC **`[10:00, 10:15)`**, chỉ đo quyết định cấp quyền thực thi. Dữ liệu giả lập sau đã có hợp đồng liên kết attempt rõ ràng.
+Suppose reporting covers production during UTC window **`[10:00, 10:15)`**, measuring only enforced authorization decisions. The simulated observations below have an explicit attempt-correlation contract.
 
-| Quan sát | Attempt | Nội dung | Cách xử lý |
+| Observation | Attempt | Content | Handling |
 |---|---|---|---|
-| O01 | A01 | Gateway ghi deny terminal lúc 10:01 | Một lần từ chối |
-| O02 | A01 | Bản chuyển lại của đúng event ở O01 | Bỏ trùng vận chuyển |
-| O03 | A01 | Connector xác nhận cùng quyết định O01 | Gắn bằng chứng vào A01, không tăng số đếm |
-| O04 | A02 | Deny terminal lúc 10:02 | Một lần từ chối |
-| O05 | A03 | Retry mới, deny terminal lúc 10:02:05 | Một lần từ chối khác |
-| O06 | A04 | Sai mật khẩu, dừng ở bước authentication | Sang chỉ số xác thực |
-| O07 | A05 | Yêu cầu xác minh bổ sung lúc 10:04 | Trạng thái trung gian |
-| O08 | A05 | Allow terminal sau xác minh lúc 10:05 | Một lần cho phép trong mẫu số |
-| O09 | A06 | Would deny nhưng policy ở dry-run | Sang chỉ số mô phỏng |
-| O10 | A07 | Lỗi nguồn, không xác định được quyết định | Một trường hợp unknown/error |
-| O11 | A08 | Deny thuộc môi trường test | Ngoài phạm vi production |
-| O12 | A09 | Deny terminal lúc 10:10 | Một lần từ chối |
-| O13 | A10 | Deny terminal đúng 10:15 | Thuộc cửa sổ kế tiếp |
-| O14 | A11 | Allow terminal lúc 10:12 | Một lần cho phép trong mẫu số |
+| O01 | A01 | Gateway logs terminal deny at 10:01 | One denial |
+| O02 | A01 | Redelivery of exact event in O01 | Drop transport duplicate |
+| O03 | A01 | Connector confirms same O01 decision | Attach evidence to A01, do not increment count |
+| O04 | A02 | Terminal deny at 10:02 | One denial |
+| O05 | A03 | New retry, terminal deny at 10:02:05 | Another denial |
+| O06 | A04 | Wrong password, stopped at authentication | Route to auth metric |
+| O07 | A05 | Step-up verification required at 10:04 | Intermediate state |
+| O08 | A05 | Terminal allow after verification at 10:05 | One allow in denominator |
+| O09 | A06 | Would deny, policy in dry-run | Route to simulation metric |
+| O10 | A07 | Source error, decision undetermined | One unknown/error case |
+| O11 | A08 | Deny in test environment | Outside production scope |
+| O12 | A09 | Terminal deny at 10:10 | One denial |
+| O13 | A10 | Terminal deny at exactly 10:15 | Belongs to next window |
+| O14 | A11 | Terminal allow at 10:12 | One allow in denominator |
 
-Kết quả của cửa sổ:
+Window results:
 
 ```text
-Raw observations                         = 14
-Unique enforced terminal DENY attempts   = 4  (A01, A02, A03, A09)
-Unique enforced terminal ALLOW attempts  = 2  (A05, A11)
+Raw observations                        = 14
+Unique enforced terminal DENY attempts  = 4  (A01, A02, A03, A09)
+Unique enforced terminal ALLOW attempts = 2  (A05, A11)
 Terminal authorization denominator      = 6
-Deny rate                               = 4 / 6 ≈ 66,7%
-Unknown/error attempts                   = 1  (A07, báo riêng)
+Deny rate                               = 4 / 6 ≈ 66.7%
+Unknown/error attempts                  = 1  (A07, reported separately)
 ```
 
-Đếm dòng log có chữ `deny` sẽ làm sai kết quả vì O02, O03, O09, O11 và O13 không được đưa vào theo cùng cách với O01. Đếm subject duy nhất cũng không thay thế được số lần thử, đặc biệt khi A02 và A03 là retry của cùng một tài khoản.
+Counting log lines containing `deny` produces wrong numbers because O02, O03, O09, O11, and O13 are not handled identically to O01. Counting unique subjects also cannot replace attempt counts, especially when A02 and A03 are retries from the same account.
 
-Giả sử sau đó nhận thêm A12: quyết định deny xảy ra lúc 10:12 nhưng tới collector lúc 10:22. Với báo cáo theo event time và quy tắc nhận dữ liệu muộn cho phép, cửa sổ cần được sửa thành **5 deny / 7 quyết định terminal ≈ 71,4%**. Dashboard phải cho biết cửa sổ đã được cập nhật, thay vì âm thầm coi cả hai phiên bản đều là số cuối cùng.
+Suppose A12 arrives later: a deny decision occurred at 10:12 but reached the collector at 10:22. Under event-time reporting and allowed late-data rules, the window must revise to **5 denies / 7 terminal decisions ≈ 71.4%**. Dashboards must indicate the window was updated, rather than silently treating both versions as final.
 
-## 10. Truy vấn tổng hợp minh họa
+## 10. Illustrative aggregation query
 
-Ví dụ SQL sau dùng cú pháp PostgreSQL và giả định bảng `pam_authz_attempts` đã là bảng lần thử chuẩn hóa. Pipeline phải bảo đảm `attempt_uid` duy nhất trong phạm vi bảng và phiên bản định nghĩa; truy vấn này không tự giải quyết tương quan log thô.
+The SQL example below uses PostgreSQL syntax and assumes table `pam_authz_attempts` is already the normalized attempts table. The pipeline must guarantee uniqueness of `attempt_uid` within table scope and definition version; this query does not perform raw log correlation itself.
 
-Các cột thời gian dùng kiểu có thông tin múi giờ. Thời điểm trong ví dụ chỉ là dữ liệu giả lập.
+Timestamp columns use timezone-aware types. Timestamps in the example are simulated data.
 
 ```sql
 WITH eligible_terminal AS (
@@ -366,237 +366,237 @@ SELECT
 FROM totals;
 ```
 
-Với tập dữ liệu ví dụ trước khi A12 tới muộn, kết quả mong đợi là:
+For the example dataset before A12 arrives late, expected output is:
 
 ```text
 denied_attempts | terminal_attempts | deny_rate_percent
-4              | 6                 | 66.67
+4               | 6                 | 66.67
 ```
 
-Để phân tích lý do, giữ cùng bộ lọc và thay phần tổng hợp bằng nhóm `action_class`, `reason_code`. Một attempt có nhiều reason phải được biểu diễn theo quy tắc đã thống nhất; nếu bung một dòng thành nhiều reason, tổng các nhóm có thể vượt tổng attempt và cần ghi rõ điều đó.
+For reason breakdown, keep the same filters and group by `action_class`, `reason_code`. An attempt with multiple reasons must be represented under an agreed rule; if exploding one row into multiple reasons, group sums can exceed total attempts and this must be stated explicitly.
 
-Không dùng `COUNT(DISTINCT attempt_uid)` như cách che mọi lỗi dữ liệu. Nó có thể che bản ghi lặp nhưng không giải quyết việc cùng attempt xuất hiện với cả allow và deny, hoặc một ID bị dùng lại cho hai quyết định khác nhau. Những trường hợp đó phải được xử lý trước khi tổng hợp.
+Do not use `COUNT(DISTINCT attempt_uid)` as a band-aid for data bugs. It may hide duplicate records, yet fails to resolve one attempt appearing with both allow and deny, or one ID reused across two different decisions. Those issues must be resolved prior to aggregation.
 
-### Đối soát dữ liệu bị loại
+### Reconciling excluded data
 
-Ngoài truy vấn chỉ số, lưu số lượng quan sát bị loại theo nhóm: trùng vận chuyển, ngoài phạm vi, dry-run, authentication-only, chưa terminal, thiếu trường, xung đột và đến muộn chưa xử lý. Các nhóm cần có quy tắc ưu tiên nếu muốn cộng thành một phép đối soát không chồng lấn.
+Alongside the metric query, store counts of excluded observations by category: transport duplicate, out of scope, dry-run, authentication-only, non-terminal, missing fields, conflicts, and unhandled late arrivals. Categories require priority rules if summing into a non-overlapping reconciliation.
 
-Không kỳ vọng lấy “tổng log trừ tất cả nhóm loại” sẽ luôn bằng số attempt: nhiều log hợp lệ có thể cùng thuộc một attempt. Phép đối soát phải tách hai tầng **quan sát** và **lần thử**.
+Do not expect "total logs minus all excluded groups" to always equal attempt count: multiple valid logs may belong to one attempt. Reconciliation must separate the **observation** layer and the **attempt** layer.
 
-## 11. Cửa sổ thời gian, dữ liệu đến muộn và độ phủ
+## 11. Time windows, late-arriving data, and coverage
 
-### 11.1. Event time và ingestion time
+### 11.1. Event time vs. ingestion time
 
-Event time trả lời “quyết định xảy ra khi nào”; ingestion time trả lời “hệ thống báo cáo biết việc đó khi nào”. Dùng ingestion time cho báo cáo hành vi sẽ đẩy một đợt sự kiện cũ vào thời điểm collector khôi phục kết nối.
+Event time answers "when did the decision occur?"; ingestion time answers "when did the reporting system learn of it?" Using ingestion time for behavioral reporting dumps a backlog of old events onto the moment a collector reconnects.
 
-Với phát hiện gần thời gian thực, nên theo dõi cả hai:
+For near-real-time visibility, track both:
 
-- Tổng hợp hành vi theo event time.
-- Theo dõi độ trễ tiếp nhận bằng chênh lệch `ingested_at - event_time`, có xử lý đồng hồ nguồn sai lệch.
-- Gắn nhãn provisional cho cửa sổ còn có thể nhận dữ liệu muộn.
-- Có cơ chế sửa tổng hợp, backfill và lưu lần cập nhật báo cáo.
+- Aggregate behavior by event time.
+- Monitor ingestion lag via `ingested_at - event_time`, accounting for source clock skew.
+- Label windows still open to late arrivals as provisional.
+- Maintain mechanisms for revising aggregates, backfilling, and recording report updates.
 
-Ví dụ chính sách nội bộ có thể đặt thời gian chờ dữ liệu muộn là 15 phút. Đây là lựa chọn vận hành cần dựa trên đặc điểm nguồn và yêu cầu báo cáo, không phải ngưỡng mặc định áp dụng cho mọi PAM. Sự kiện đến sau thời gian chờ vẫn cần một chính sách: sửa báo cáo lịch sử, ghi bản điều chỉnh hoặc đưa vào hàng đợi đối soát.
+An internal policy example might set a 15-minute late-data wait window. This is an operational choice driven by source traits and reporting needs, not a default threshold for every PAM. Events arriving after the wait window still require policy handling: revising historical reports, logging an adjustment, or sending to a reconciliation queue.
 
-Watermark là thông tin tiến độ xử lý theo hợp đồng pipeline, không phải bằng chứng tuyệt đối rằng mọi nguồn đã gửi đủ log.
+Watermarks indicate pipeline processing progress under contract, not absolute proof that every source has finished sending logs.
 
-### 11.2. Độ phủ phải có mẫu số
+### 11.2. Coverage requires a denominator
 
-“Đã nhận log từ 80 điểm thực thi” chưa cho biết độ phủ nếu không biết có bao nhiêu điểm nằm trong phạm vi. Có thể theo dõi:
+"Received logs from 80 enforcement points" does not indicate coverage without knowing how many points are in scope. Track:
 
 ```text
 SourceCoverage
-  = số điểm thực thi trong phạm vi có telemetry đạt điều kiện
-    / tổng số điểm thực thi phải được giám sát
+  = in-scope enforcement points with compliant telemetry
+    / total enforcement points requiring monitoring
 ```
 
-Điều kiện “đạt” cần công bố, chẳng hạn có heartbeat mới và có bằng chứng luồng audit hoạt động. Heartbeat của collector không tự chứng minh sự kiện cấp quyền đang được thu đủ.
+Define "compliant," such as having a fresh heartbeat and evidence of an active audit stream. A collector heartbeat alone does not prove authorization events are being captured completely.
 
-Độ phủ theo số điểm thực thi cũng không tương đương độ phủ rủi ro. Mất log của một gateway phục vụ tài nguyên trọng yếu có thể nghiêm trọng hơn nhiều nguồn test cùng mất log. Dashboard nên cho biết các điểm thiếu dữ liệu và mức nhạy cảm của tài nguyên liên quan.
+Coverage by enforcement-point count also does not equal risk coverage. Losing logs from one gateway serving critical assets can matter more than losing logs from multiple test sources. Dashboards should identify missing points and sensitivity of associated assets.
 
-### 11.3. Số 0 không luôn là tín hiệu tốt
+### 11.3. Zero is not always good news
 
-Unauthorized attempt count bằng 0 có thể do:
+An unauthorized attempt count of 0 may be caused by:
 
-- Không phát sinh yêu cầu bị từ chối trong phạm vi đã quan sát.
-- Không có hoạt động quản trị trong kỳ.
-- Audit pipeline ngừng nhận dữ liệu.
-- Policy bị chuyển sang audit-only hoặc nới quyền quá mức.
-- Truy cập đang đi qua đường ngoài PAM, không nằm trong telemetry hiện có.
+- Zero denied requests occurred within observed scope.
+- Zero administrative activity occurred during the period.
+- The audit pipeline stopped receiving data.
+- Policies were switched to audit-only or overly permissive rules.
+- Access is taking routes outside PAM, absent from current telemetry.
 
-Chỉ số này đo các lần từ chối **đã quan sát**, không đo đầy đủ mọi ý định truy cập trái phép trên toàn hạ tầng. Muốn đánh giá đường vòng PAM, cần thêm bằng chứng từ tài nguyên đích, mạng hoặc các hệ thống giám sát khác trong phạm vi được phép.
+This metric measures **observed** denials, not all unauthorized access attempts across the entire infrastructure. Assessing PAM bypasses requires additional evidence from target resources, networks, or other authorized monitoring systems.
 
-## 12. Diễn giải số liệu trong bối cảnh PAM
+## 12. Interpreting numbers in a PAM context
 
-### 12.1. Tăng do kiểm soát được cải thiện
+### 12.1. Increase due to improved controls
 
-Sau khi triển khai least privilege, những hành động trước đây được cho phép có thể bắt đầu bị chặn. Số deny tăng trong thời gian đầu có thể phản ánh kiểm soát hoạt động, yêu cầu cũ chưa được điều chỉnh hoặc cả hai.
+After rolling out least privilege, previously permitted actions may start getting blocked. Early spikes in denials can reflect functioning controls, unadjusted legacy workflows, or both.
 
-Đối chiếu với thời điểm rollout, action class và reason code. Không kết luận chính sách sai chỉ vì số tăng; cũng không kết luận hệ thống an toàn hơn chỉ vì chặn được nhiều yêu cầu.
+Cross-check rollout timestamps, `action_class`, and `reason_code`. Do not conclude a policy is wrong merely because counts increased, nor conclude the system is safer merely because more requests were blocked.
 
-### 12.2. Tăng do lỗi tích hợp hoặc retry storm
+### 12.2. Increase due to integration bugs or retry storms
 
-Một workload liên tục gọi vault bằng grant đã hết hạn có thể tạo hàng nghìn lần từ chối. Dấu hiệu thường gồm một số ít subject, cùng target, cùng action và reason, bắt đầu ngay sau một thay đổi cấu hình hoặc vòng đời credential.
+A workload repeatedly calling the vault with an expired grant can generate thousands of denials. Common signatures include few subjects, same target, same action and reason, starting right after a config or credential-lifecycle change.
 
-Hành động phù hợp là xác minh chủ sở hữu workload, grant, thời điểm luân chuyển credential và chính sách retry. Dừng retry không cần thiết hoặc sửa cấu hình hợp lệ có thể giảm số đếm, nhưng không cấp thêm quyền rộng chỉ để làm dashboard đẹp hơn.
+Appropriate action is verifying workload owner, grants, credential rotation timing, and retry policy. Stopping unneeded retries or fixing valid configuration reduces counts, whereas granting broad permissions just to make dashboards look nicer does not solve the issue securely.
 
-### 12.3. Tăng do hành vi cần điều tra
+### 12.3. Increase due to behavior needing investigation
 
-Một chủ thể thử nhiều tài nguyên nhạy cảm ngoài phạm vi công việc, liên tục kích hoạt quyền hoặc thử các lệnh ngoài tập JEA cần được xem xét. Mức ưu tiên tăng khi có thêm bằng chứng như nguồn truy cập bất thường, thay đổi credential gần đó hoặc một lần allow đáng chú ý sau chuỗi deny.
+A principal probing multiple sensitive resources outside work scope, repeatedly activating rights, or attempting commands outside JEA sets warrants review. Priority rises with supporting evidence such as unusual access origins, nearby credential changes, or a notable `ALLOW` following a series of `DENY` events.
 
-Một lần allow sau deny có thể là quyền JIT vừa được phê duyệt hợp lệ. Nó cũng có thể là thay đổi chính sách sai. Vì vậy cần nối sự kiện với phê duyệt và phiên bản policy, không tự coi quan hệ thời gian là bằng chứng xâm nhập.
+An `ALLOW` after `DENY` could be a validly approved JIT grant. It could also be an erroneous policy change. Correlate events with approvals and policy versions rather than treating temporal sequence alone as proof of intrusion.
 
-### 12.4. Giảm do mất hiệu lực kiểm soát
+### 12.4. Drop due to lost control effectiveness
 
-Số deny giảm mạnh cùng lúc tỷ lệ allow tăng, phạm vi policy giảm hoặc một điểm thực thi ngừng gửi audit cần được kiểm tra. Giảm số từ chối không phải mục tiêu độc lập; mục tiêu là truy cập hợp lệ thông suốt và truy cập ngoài quyền được kiểm soát đúng.
+Sharp drops in denials paired with rising allow rates, narrowed policy scopes, or silent enforcement points must be investigated. Lowering denial counts is not a standalone goal; the goal is smooth legitimate access while out-of-policy access is properly controlled.
 
-## 13. Dashboard và cảnh báo có thể hành động
+## 13. Actionable dashboards and alerting
 
-### 13.1. Một nhóm thông tin đủ để ra quyết định
+### 13.1. A decision-ready information set
 
-Một màn hình vận hành có thể hiển thị:
+An operational screen can display:
 
-1. Số deny theo cửa sổ, cùng phạm vi và trạng thái provisional/final.
-2. Deny rate với tử số, mẫu số và lượng unknown/error.
-3. Xu hướng theo action class, reason code và resource tier.
-4. Số subject, tài nguyên riêng biệt liên quan; drill-down có kiểm soát quyền.
-5. Độ mới dữ liệu, nguồn thiếu và các thay đổi policy gần thời điểm biến động.
+1. Denials per window, alongside scope and provisional/final status.
+2. Deny rate with numerator, denominator, and unknown/error counts.
+3. Trends by `action_class`, `reason_code`, and `resource_tier`.
+4. Distinct subjects and resources involved; access-controlled drill-down.
+5. Data freshness, missing sources, and policy changes near fluctuations.
 
-Không dùng duy nhất bảng “top người bị từ chối” để đánh giá cá nhân. Một tài khoản dịch vụ lỗi có thể đứng đầu nhưng không thể so trực tiếp với người dùng có vài yêu cầu quản trị hiếm gặp.
+Do not rely solely on a "top denied users" leaderboard to judge individuals. A misconfigured service account may top the chart yet cannot be compared directly against a human user making rare administrative requests.
 
-### 13.2. Chọn chiều tổng hợp hữu hạn
+### 13.2. Choosing bounded aggregation dimensions
 
-Các nhãn như môi trường, action class, reason code chuẩn hóa và resource tier thường phù hợp để tổng hợp. User ID, request ID, địa chỉ IP hoặc nguyên văn command có độ phân biệt cao nên đặt trong kho sự kiện phục vụ drill-down, không tùy tiện đưa vào nhãn của hệ thống time-series.
+Labels such as environment, `action_class`, normalized `reason_code`, and `resource_tier` are well suited for aggregation. High-cardinality fields like user ID, request ID, IP address, or raw command text belong in the event store for drill-down, not arbitrarily placed into time-series metric labels.
 
-Không để reason code trở thành thông điệp tự do chứa username, đường dẫn secret hoặc đối số lệnh. Ngoài vấn đề kích thước dữ liệu, các giá trị này có thể làm lộ thông tin nhạy cảm.
+Do not let `reason_code` become free-form text containing usernames, secret paths, or command arguments. Beyond data bloat, those values can leak sensitive information.
 
-### 13.3. Kết hợp ngưỡng tuyệt đối và bối cảnh
+### 13.3. Combining absolute thresholds and context
 
-Quy tắc minh họa, cần hiệu chỉnh trong môi trường thật:
+Illustrative rules requiring tuning in production environments:
 
 ```text
-Nếu số deny trong 5 phút tăng mạnh so với nền tương ứng
-và đạt lượng tối thiểu đủ ý nghĩa
-và telemetry của nguồn liên quan đang đủ mới:
-    tạo tín hiệu để phân loại nguyên nhân
+If 5-minute denials spike sharply above corresponding baseline
+and meet a meaningful minimum volume
+and telemetry from relevant sources is fresh:
+    generate signal for root-cause triage
 
-Nếu có deny hướng vào tài nguyên trọng yếu
-với điều kiện rủi ro đã được tổ chức xác định:
-    áp dụng tuyến ưu tiên riêng, kể cả số lượng thấp
+If denials target critical assets
+under organization-defined risk conditions:
+    route via dedicated priority queue, even at low counts
 
-Nếu dữ liệu không đủ mới hoặc có xung đột lớn:
-    tạo cảnh báo chất lượng dữ liệu
-    hiển thị giới hạn của chỉ số hành vi
+If data is stale or conflicts are high:
+    raise data-quality alert
+    display behavioral metric caveats
 ```
 
-Không có một ngưỡng “100 lần là tấn công” áp dụng chung. Nền của một hệ thống có ít thao tác quản trị khác với nền của một hạ tầng tự động hóa nhiều workload.
+No universal "100 attempts equals an attack" threshold exists. The baseline of a low-change system differs from that of a heavily automated workload infrastructure.
 
-Tỷ lệ cũng cần điều kiện lượng tối thiểu: 1 deny trên 1 yêu cầu là 100%, nhưng khác về quy mô với 10.000 deny trên 10.000 yêu cầu. Với tài nguyên rất nhạy cảm, một lần thử vẫn có thể đáng điều tra theo ngữ cảnh riêng.
+Rates also need minimum-volume context: 1 deny out of 1 request is 100%, vastly different in scale from 10,000 denies out of 10,000 requests. For ultra-sensitive assets, even a single attempt may warrant investigation in its own context.
 
-### 13.4. Hạn chế cảnh báo lặp
+### 13.4. Reducing alert fatigue
 
-Có thể gộp thông báo của cùng subject, action và target trong thời gian ngắn, ghi số lần phát sinh bổ sung vào cùng ticket. Việc gộp thông báo không được thay đổi số attempt gốc.
+Notifications for the same subject, action, and target in a short span can be grouped, appending additional occurrences to the same ticket. Grouping alerts must never alter underlying attempt counts.
 
-Một cảnh báo hữu ích cần chứa cửa sổ thời gian, số deny, mẫu số, action/reason chính, tài nguyên liên quan, tình trạng telemetry và đường dẫn tới bằng chứng. Không gửi credential hoặc nội dung secret vào thông báo.
+A useful alert needs the time window, deny count, denominator, primary action/reason, affected assets, telemetry status, and link to evidence. Never include credentials or secret contents in notifications.
 
-## 14. Runbook xử lý một đợt tăng bất thường
+## 14. Runbook for investigating an unusual spike
 
-### Bước 1 — Xác nhận số liệu có đáng tin
+### Step 1 — Verify data trustworthiness
 
-Kiểm tra phạm vi, cửa sổ, trạng thái dữ liệu muộn, nguồn mới được thêm và thay đổi phiên bản định nghĩa. Xác minh đây là số attempt, không phải log thô hoặc số alert.
+Check scope, window, late-data status, newly onboarded sources, and definition versions. Confirm the figure counts attempts, not raw logs or alert counts.
 
-Kiểm tra xung đột decision, sự kiện chuyển lại, độ lệch đồng hồ và nguồn bị mất. Nếu chỉ số chưa đáng tin, mở nhánh sửa telemetry đồng thời bảo toàn quan sát liên quan.
+Check decision conflicts, redelivered events, clock skew, and missing sources. If data is unreliable, open a telemetry-repair track while preserving relevant observations.
 
-### Bước 2 — Thu hẹp cụm hành vi
+### Step 2 — Narrow the behavior cluster
 
-Xem action class, reason, subject type, resource tier và thời điểm bắt đầu. Phân biệt một workload retry với nhiều chủ thể dò nhiều target. Tìm thay đổi policy, grant JIT, luân chuyển credential hoặc thay đổi tích hợp tương ứng.
+Inspect `action_class`, `reason_code`, `subject_type`, `resource_tier`, and start timestamp. Distinguish a retrying workload from multiple principals probing many targets. Check matching policy updates, JIT grants, credential rotations, or integration changes.
 
-### Bước 3 — Xác minh nghiệp vụ và quyền hiện hành
+### Step 3 — Verify business context and active permissions
 
-Đối chiếu entitlement, phê duyệt JIT, giới hạn JEA, tài nguyên đích và thời gian hiệu lực. Với tài khoản dịch vụ, xác định workload owner và quy trình cấp credential; không mặc định service account là chủ thể không có người chịu trách nhiệm.
+Reconcile entitlements, JIT approvals, JEA limits, target resources, and validity windows. For service accounts, identify the workload owner and credential provisioning flow; never treat service accounts as ownerless entities.
 
-Với break-glass, đối chiếu việc kích hoạt, thời hạn và bằng chứng duyệt theo quy trình riêng. Không đưa mọi hoạt động break-glass vào allowlist vô điều kiện chỉ vì là truy cập khẩn cấp.
+For break-glass, reconcile activation, duration, and approval evidence under dedicated workflows. Do not unconditionally allowlist all break-glass activity merely because it is emergency access.
 
-### Bước 4 — Chọn hành động theo bằng chứng
+### Step 4 — Select evidence-backed action
 
-| Kết luận đã có bằng chứng | Hành động minh họa |
+| Evidence-backed finding | Illustrative action |
 |---|---|
-| Workload dùng grant hết hạn, nhu cầu vẫn hợp lệ | Sửa luồng xin quyền hoặc vòng đời credential theo phạm vi cần thiết |
-| Người dùng chọn nhầm target | Hướng dẫn lại danh mục target và quy trình yêu cầu quyền |
-| Policy mapping sai với yêu cầu đã được duyệt | Sửa mapping có kiểm soát, ghi thay đổi và kiểm tra lại |
-| Hành vi không phù hợp nhiệm vụ, có thêm tín hiệu rủi ro | Chuyển quy trình điều tra và ứng phó được ủy quyền |
-| Pipeline thu lại cùng log hoặc tương quan sai | Sửa xử lý dữ liệu, tính lại cửa sổ và ghi nhận điều chỉnh |
+| Workload using expired grant, legitimate need persists | Fix privilege request flow or credential lifecycle within needed scope |
+| User picked wrong target | Retrain on target catalog and access request workflows |
+| Policy mapping mismatch against approved requirement | Fix mapping under change control, log change, and re-verify |
+| Activity misaligned with duties, paired with risk signals | Escalate to authorized investigation and response workflow |
+| Pipeline re-ingesting logs or mis-correlating | Fix data processing, recompute window, and log revision |
 
-Không tự thu hồi tài khoản, chấm dứt phiên hoặc mở rộng quyền chỉ từ số đếm. Các hành động đó phải theo thẩm quyền và quy trình ứng phó tương ứng.
+Do not automatically disable accounts, terminate sessions, or widen permissions solely from a count. Those actions must follow appropriate authority and response procedures.
 
-### Bước 5 — Đóng vòng phản hồi
+### Step 5 — Close the feedback loop
 
-Ghi nguyên nhân, quyết định xử lý, ticket, người phụ trách, thời điểm thay đổi và bằng chứng sau xử lý. Theo dõi lại cả deny, allow, unknown và tác động đến tác vụ quản trị hợp lệ.
+Record root cause, handling decision, ticket, assignee, change timestamp, and post-remediation evidence. Re-check denies, allows, unknowns, and impact on valid administrative tasks.
 
-Nếu số deny giảm vì sửa retry storm nhưng tổng yêu cầu cũng giảm, đó là kết quả khác với giảm do cấp quyền mới. Báo cáo nên giải thích cơ chế thay đổi thay vì chỉ đưa phần trăm cải thiện.
+If denials drop because a retry storm was fixed while total requests also dropped, that differs from a drop caused by granting new permissions. Reports should explain the mechanism of change rather than posting only a percentage improvement.
 
-## 15. Thực hành với dữ liệu giả lập
+## 15. Practice with simulated data
 
-Bài tập không cần thử truy cập trái phép vào hạ tầng thật. Có thể dùng tập sự kiện giả lập hoặc môi trường lab đã được cấp quyền để kiểm chứng logic đo lường.
+Exercises do not require attempting unauthorized access against live infrastructure. Use synthetic events or an authorized lab environment to verify measurement logic.
 
-### Phần A — Tạo hợp đồng và tập dữ liệu
+### Part A — Build contract and dataset
 
-Viết một hợp đồng ngắn dùng định nghĩa của bài học. Tạo các quan sát O01–O14 ở phần ví dụ, gồm ID nguồn, attempt, loại sự kiện, quyết định, chế độ, môi trường và hai timestamp.
+Write a short contract using this lesson's definition. Create observations O01–O14 from the example section, including source ID, attempt, event kind, decision, mode, environment, and both timestamps.
 
-Lưu riêng quan sát gốc và danh sách attempt sau tương quan. A01 phải còn ba tham chiếu quan sát nhưng chỉ tạo một attempt. A02 và A03 phải là hai attempt dù cùng subject và resource.
+Store raw observations separately from correlated attempts. A01 must retain three observation references yet yield only one attempt. A02 and A03 must remain two attempts despite sharing subject and resource.
 
-### Phần B — Tính kết quả cơ sở
+### Part B — Compute baseline results
 
-Áp dụng bộ lọc và tạo báo cáo cho `[10:00, 10:15)` UTC. Kết quả mong đợi là 4 deny, 2 allow, mẫu số 6 và tỷ lệ xấp xỉ 66,7%. Unknown/error A07 phải được nhìn thấy trong phần chất lượng hoặc trạng thái xử lý, không biến mất khỏi mọi báo cáo.
+Apply filters and generate the report for `[10:00, 10:15)` UTC. Expected outcomes are 4 denies, 2 allows, denominator 6, and rate roughly 66.7%. Unknown/error A07 must remain visible in data-quality or processing status, never vanishing from all reports.
 
-### Phần C — Kiểm tra các tình huống dễ sai
+### Part C — Test error-prone edge cases
 
-| Thay đổi dữ liệu | Kết quả mong đợi |
+| Data change | Expected outcome |
 |---|---|
-| Gửi lại O01 thêm 10 lần với cùng khóa quan sát | Số deny vẫn là 4 |
-| Thêm một retry thật có attempt mới, deny trong cửa sổ | Số deny tăng thành 5, mẫu số thành 7 |
-| Thêm một quan sát connector của A02 | Số deny không tăng nếu đã chứng minh cùng quyết định |
-| Đổi A06 từ dry-run sang một attempt enforce mới, có bằng chứng chặn | Attempt enforce mới được tính theo thời điểm của nó; không sửa lịch sử mô phỏng để giả thành thực thi |
-| Thêm deny lúc đúng 10:15 | Cửa sổ hiện tại không tăng |
-| Nhận A12 tới muộn với event time 10:12 | Điều chỉnh cửa sổ theo chính sách dữ liệu muộn |
-| Loại hết allow và deny khỏi cửa sổ | Số deny 0, mẫu số 0, tỷ lệ N/A |
-| Cùng khóa quan sát nhưng payload đổi từ deny sang allow | Đánh dấu xung đột, không âm thầm chọn một phía |
-| Một phiên có ba lệnh riêng biệt bị JEA chặn | Có ba attempt ở mức command, không gộp theo session |
+| Re-send O01 10 more times with same observation key | Deny count stays 4 |
+| Add a real retry with new attempt ID, denied inside window | Deny count rises to 5, denominator to 7 |
+| Add a connector observation for A02 | Deny count unchanged if proved same decision |
+| Change A06 from dry-run to a new enforced attempt with block evidence | New enforced attempt counted at its timestamp; do not alter historical simulation to fake enforcement |
+| Add deny at exactly 10:15 | Current window unchanged |
+| Receive A12 late with event time 10:12 | Revise window per late-data policy |
+| Remove all allows and denies from window | Deny count 0, denominator 0, rate N/A |
+| Same observation key but payload flips from deny to allow | Flag conflict, do not silently pick one side |
+| One session has three distinct commands blocked by JEA | Three attempts at command level, not collapsed by session |
 
-Các hàng thay đổi là những kịch bản độc lập so với tập cơ sở, trừ khi bài lab quy định rõ cộng dồn.
+Rows represent independent scenarios against the baseline dataset unless a lab explicitly specifies cumulative stacking.
 
-### Phần D — Viết diễn giải
+### Part D — Write an interpretation
 
-Viết ba câu cho người trực vận hành: số đã quan sát, giới hạn dữ liệu, hành động kế tiếp. Ví dụ:
+Write three sentences for an on-call operator: observed figures, data limitations, and next action. Example:
 
-> Trong cửa sổ 15 phút, PAM ghi nhận 4 lần từ chối cấp quyền trên 6 quyết định terminal đã phân loại, tương ứng 66,7%. Một yêu cầu khác chưa xác định được quyết định; cửa sổ còn provisional. Ưu tiên kiểm tra cụm retry A02–A03 và đối soát nguồn của A07 trước khi kết luận nguyên nhân biến động.
+> Within the 15-minute window, PAM recorded 4 authorization denials out of 6 classified terminal decisions, corresponding to 66.7%. One additional request has an undetermined decision; the window remains provisional. Prioritize checking retry cluster A02–A03 and reconciling source data for A07 before concluding the cause of fluctuation.
 
-Đây là cách diễn giải có thể kiểm chứng; nó không gán toàn bộ từ chối thành tấn công và không che phần dữ liệu chưa rõ.
+This is a verifiable interpretation; it neither labels every denial an attack nor conceals undetermined data.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm mọi dòng chứa chữ “denied” | Trùng log, lẫn dry-run và sai phạm vi | Chuẩn hóa decision và đếm theo attempt |
-| Dùng cùng subject + target trong một phút làm khóa | Làm mất retry hoặc hành vi dò lặp | Dùng định danh lần thử theo hợp đồng nguồn |
-| Trộn authentication failure với authorization deny | Không biết kiểm soát nào đang gặp vấn đề | Tách chỉ số, công bố định nghĩa tổng nếu cần |
-| Dùng tổng phiên làm mẫu số cho deny ở mức lệnh | Tỷ lệ sai đơn vị, có thể khó diễn giải | Tử số và mẫu số cùng đơn vị quyết định |
-| Trừ lỗi/unknown rồi không hiển thị chúng | Dashboard tạo cảm giác đầy đủ giả tạo | Báo riêng mức thiếu dữ liệu và chất lượng |
-| Lấy trung bình tỷ lệ của các nhóm | Sai trọng số khi lưu lượng khác nhau | Cộng tử, cộng mẫu rồi chia |
-| Mục tiêu quản trị là giảm deny về 0 | Khuyến khích nới quyền hoặc tắt log | Đánh giá hiệu lực kiểm soát và tác vụ hợp lệ cùng nhau |
-| Dùng nguyên văn command hoặc secret path làm metric label | Dữ liệu phình lớn, có thể lộ thông tin | Dùng action/reason chuẩn hóa và tham chiếu bằng chứng |
-| Không đánh dấu rollout hoặc mở rộng coverage | Nhầm thay đổi phạm vi với hành vi bất thường | Ghi chú thay đổi trên chuỗi thời gian |
-| Xem log deny là bằng chứng mọi đường truy cập đều được chặn | Bỏ sót đường vòng PAM | Đánh giá thêm độ phủ và bằng chứng từ target |
+| Counting every line containing "denied" | Duplicate logs, mixed dry-run, wrong scope | Normalize decisions and count by attempt |
+| Using same subject + target within one minute as key | Loses retries or repeated probing | Use source-contract attempt identifiers |
+| Mixing authentication failure with authorization deny | Unclear which control has an issue | Separate metrics, publish combined definition if needed |
+| Using total sessions as denominator for command-level denies | Mismatched unit rate, hard to interpret | Keep numerator and denominator at same decision unit |
+| Dropping errors/unknowns without displaying them | Creates false sense of completeness on dashboards | Report data gaps and quality separately |
+| Averaging group rates | Misweights groups with unequal traffic | Sum numerators, sum denominators, then divide |
+| Setting governance goal to reduce denies to 0 | Encourages loosening policies or disabling logs | Evaluate control effectiveness alongside valid task flow |
+| Putting raw commands or secret paths in metric labels | Data bloat and potential info exposure | Use normalized actions/reasons and evidence references |
+| Failing to mark rollouts or coverage expansions | Confuses scope changes with behavioral anomalies | Annotate changes on time series |
+| Treating deny logs as proof all access routes are blocked | Misses PAM bypass paths | Evaluate coverage and target-side evidence |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Một lần thử có ba log từ gateway, engine và connector thì đếm bao nhiêu? Điều kiện nào cho phép gộp chúng?
-2. Vì sao 500 retry bị đánh giá riêng không nên bị gộp thành một attempt?
-3. Tại sao audit-only “would deny” không chứng minh truy cập đã bị ngăn?
-4. Một phiên được mở hợp lệ nhưng có ba lệnh bị chặn nên được biểu diễn thế nào?
-5. Nếu không có yêu cầu terminal trong cửa sổ, vì sao deny rate là N/A?
-6. Số deny giảm về 0 trong khi một gateway mất log cần được diễn giải ra sao?
-7. Khi một sự kiện deny tới muộn, dữ liệu lịch sử và trạng thái báo cáo phải thay đổi thế nào?
-8. Những bằng chứng nào cần xem trước khi quy một đợt tăng deny thành hành vi tấn công?
+1. One attempt produces three logs from gateway, engine, and connector—how many are counted? What conditions allow merging them?
+2. Why should 500 individually evaluated retries not be collapsed into one attempt?
+3. Why does audit-only "would deny" not prove access was prevented?
+4. How should a validly opened session with three blocked commands be represented?
+5. If zero terminal requests occur in a window, why is deny rate `N/A`?
+6. How should denials dropping to 0 while a gateway stops logging be interpreted?
+7. When a deny event arrives late, how should historical data and report status change?
+8. What evidence must be reviewed before attributing a denial spike to an attack?
 
-Unauthorized attempt count hữu ích khi mỗi con số truy nguyên được về một đơn vị đã định nghĩa, một quyết định thực thi và một phạm vi quan sát rõ ràng. Trong vận hành PAM, hãy dùng nó để nhận ra nơi quyền truy cập, chính sách và hành vi đang không khớp nhau; sau đó kết hợp dữ liệu chất lượng, ngữ cảnh nghiệp vụ và bằng chứng phiên để chọn hành động phù hợp.
+Unauthorized attempt count is useful when every number traces to a defined unit, an enforced decision, and an explicit observation scope. In PAM operations, use it to spot mismatches between access permissions, policies, and behavior; then combine data quality, business context, and session evidence to choose the right action.

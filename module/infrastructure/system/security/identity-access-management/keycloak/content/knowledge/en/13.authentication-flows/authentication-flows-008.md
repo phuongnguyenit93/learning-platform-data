@@ -1,142 +1,142 @@
-# Ràng buộc flow riêng cho client theo khả năng hỗ trợ
+# Binding Client-Specific Flows According to Supported Capabilities
 
-Trong cùng một realm Keycloak, cổng học viên và cổng quản trị có thể cần những trải nghiệm đăng nhập khác nhau. Cổng học viên dùng chính sách chung, còn cổng quản trị cần một đường xác thực được kiểm soát chặt hơn. Client flow override cho phép chọn flow riêng ở những điểm Keycloak hỗ trợ mà không phải thay binding mặc định của cả realm.
+Within the same Keycloak realm, a learner portal and an admin portal may need different login experiences. The learner portal uses the general policy, while the admin portal requires a tighter authentication path. Client flow overrides let you choose a dedicated flow at points Keycloak supports without replacing the default binding of the entire realm.
 
-Tuy nhiên, override không phải một bộ quy tắc bao phủ mọi cách lấy token. Muốn ràng buộc đúng, phải biết ứng dụng dùng giao thức và grant nào, Keycloak chọn flow tại đâu, flow có những đường thành công nào và phiên SSO sẵn có được xử lý ra sao.
+However, an override is not a blanket rule covering every way tokens are obtained. To bind correctly, you must know which protocol and grant the application uses, where Keycloak selects the flow, which successful paths the flow permits, and how existing SSO sessions are handled.
 
-Bài này giải thích cách xác định phạm vi hỗ trợ, thiết lập binding có thể kiểm tra và quản lý thay đổi an toàn ở cấp hệ thống, không phụ thuộc ngôn ngữ hay framework ứng dụng.
+This lesson explains how to determine supported scope, configure verifiable bindings, and manage changes safely at the system level, independent of application language or framework.
 
-## 1. Phân biệt ba đối tượng trước khi cấu hình
+## 1. Distinguish Three Objects Before Configuring
 
-| Đối tượng | Chức năng |
+| Object | Function |
 |---|---|
-| Định nghĩa flow | Cây execution, subflow, requirement và cấu hình authenticator |
-| Binding của realm | Chọn flow mặc định cho một loại hoạt động của realm |
-| Override của client | Chọn flow thay thế cho client tại một loại binding được hỗ trợ |
+| Flow definition | Tree of executions, subflows, requirements, and authenticator configs |
+| Realm binding | Selects the default flow for a realm operation type |
+| Client override | Selects an alternate flow for a client at a supported binding type |
 
-Một flow được tạo mới chưa tự được sử dụng. Một client có override cũng chưa chắc gọi đúng loại hoạt động mà override đó áp dụng.
+A newly created flow is not used automatically. A client with an override also does not necessarily invoke the exact operation type that override applies to.
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 Realm employees
 
-Mặc định Browser:
+Browser default:
   browser-standard-v1
 
 Client learning-portal:
-  không override Browser
+  no Browser override
 
 Client platform-admin:
   Browser override → browser-admin-v1
 ```
 
-Nếu chưa có cơ chế chọn flow động khác tham gia, ý định là yêu cầu browser của `learning-portal` dùng mặc định, còn `platform-admin` dùng flow được chọn riêng.
+If no other dynamic flow selection mechanism participates, the intent is that browser requests for `learning-portal` use the default, while `platform-admin` uses the individually selected flow.
 
-Việc bind `browser-admin-v1` cho client không tự tạo một bản sao của flow. Nếu nhiều client cùng tham chiếu một flow, sửa định nghĩa flow đó có thể tác động tất cả chúng.
+Binding `browser-admin-v1` to a client does not create a private copy of the flow. If multiple clients reference the same flow, editing that flow definition can affect all of them.
 
-## 2. “Theo khả năng hỗ trợ” phải kiểm tra những gì?
+## 2. What Must Be Checked for "According to Supported Capabilities"?
 
-Không suy ra khả năng override từ việc một loại flow xuất hiện trong danh sách Authentication. Cần kiểm tra đồng thời:
+Do not infer override capability merely because a flow type appears in the Authentication list. Check all of the following together:
 
-1. Bản Keycloak đang triển khai hỗ trợ điểm override nào.
-2. Client dùng giao thức gì.
-3. Ứng dụng sử dụng đường đăng nhập hoặc grant nào.
-4. Flow được chọn có execution phù hợp với đường đó không.
-5. Có Client Policies hoặc cấu hình khác ảnh hưởng việc chọn flow không.
+1. Which override points the deployed Keycloak version supports.
+2. Which protocol the client uses.
+3. Which login path or grant the application uses.
+4. Whether the selected flow has executions suitable for that path.
+5. Whether Client Policies or other settings affect flow selection.
 
-Một điểm tham chiếu cụ thể: Admin UI chính thức của Keycloak 26.8.1 có trường override `browser`; trường `direct_grant` chỉ được hiển thị khi client dùng `openid-connect`. UI lưu flow ID và hiển thị alias cho người quản trị. Xem [mã cấu hình Authentication Overrides của Keycloak](https://github.com/keycloak/keycloak/blob/26.8.1/js/apps/admin-ui/src/clients/advanced/AuthenticationOverrides.tsx).
+One concrete reference point: the official Keycloak 26.8.1 Admin UI provides the `browser` override field; the `direct_grant` field is shown only when the client uses `openid-connect`. The UI stores the flow ID and displays its alias to the administrator. See [Keycloak Authentication Overrides configuration code](https://github.com/keycloak/keycloak/blob/26.8.1/js/apps/admin-ui/src/clients/advanced/AuthenticationOverrides.tsx).
 
-Thông tin này giúp xác định phạm vi cấu hình của bản tham chiếu. Nó không có nghĩa mọi flow trong realm đều có một trường override tương ứng ở client, hoặc có thể tự thêm một khóa tùy ý để tạo chức năng mới.
+This information defines the configuration scope of the reference release. It does not mean every flow in a realm has a corresponding override field on a client, or that you can add an arbitrary key to invent new functionality.
 
-### Ma trận phạm vi cần hiểu
+### Scope Matrix to Understand
 
-| Hoạt động | Cách liên hệ với flow riêng |
+| Operation | Relation to Client-Specific Flow |
 |---|---|
-| Đăng nhập browser OIDC | Kiểm tra Browser override và chính sách chọn flow hiệu lực |
-| Đăng nhập SAML qua browser | Kiểm tra Browser override cho client SAML và luồng thực tế |
-| OIDC Direct Access Grant | Điểm override Direct Grant riêng nếu được hỗ trợ và đang được dùng |
-| Refresh token | Không coi là chạy lại toàn bộ Browser flow |
-| Client credentials | Xác thực ứng dụng/service account; không phải browser login của người dùng |
-| Reset credential, registration | Không mặc định có client override chỉ vì có flow tương ứng ở realm |
-| First broker login, post broker login | Cần kiểm tra điểm cấu hình tại IdP và quan hệ broker |
-| Device flow, CIBA, token exchange | Kiểm tra đường xử lý cụ thể; không suy từ việc cùng liên quan token endpoint |
+| OIDC browser login | Check Browser override and effective flow selection policies |
+| Browser-based SAML login | Check Browser override for the SAML client and actual flow |
+| OIDC Direct Access Grant | Separate Direct Grant override point if supported and used |
+| Refresh token | Not treated as re-running the entire Browser flow |
+| Client credentials | Application/service account authentication; not user browser login |
+| Reset credential, registration | Do not assume client overrides exist merely because realm flows exist |
+| First broker login, post broker login | Check configuration points on the IdP and broker relationship |
+| Device flow, CIBA, token exchange | Check specific handling path; do not infer from sharing the token endpoint |
 
-Bảng là hướng phân loại và điều tra. Khi một khả năng chưa được xác minh ở bản triển khai, ghi là chưa được kiểm chứng thay vì coi nó đã được bao phủ bởi Browser override.
+This table is a classification and investigation guide. When a capability has not been verified on the deployed version, record it as unverified rather than assuming it is covered by Browser override.
 
-## 3. Browser flow và client authentication là hai việc khác nhau
+## 3. Browser Flow and Client Authentication Are Two Different Things
 
-Tên “flow riêng cho client” dễ bị hiểu thành flow xác thực chính client đó. Cần phân biệt:
+The phrase "client-specific flow" is easily misread as a flow that authenticates the client itself. Distinguish:
 
 ```text
-Xác thực người dùng khi đăng nhập ứng dụng:
-  Ai là người dùng? Họ đáp ứng bằng chứng nào?
+Authenticating the user when logging into the app:
+  Who is the user? Which proofs did they satisfy?
 
-Xác thực client tại endpoint phù hợp:
-  Ứng dụng gọi đến có thật là client đã đăng ký không?
+Authenticating the client at the appropriate endpoint:
+  Is the calling app genuinely the registered client?
 ```
 
-Client secret, private key hoặc phương thức xác thực client thuộc trách nhiệm thứ hai. Mật khẩu người dùng, OTP, passkey và sử dụng phiên SSO thuộc trách nhiệm thứ nhất.
+Client secret, private key, or client authentication methods belong to the second responsibility. User passwords, OTP, passkeys, and SSO session reuse belong to the first.
 
-Một ứng dụng confidential vẫn có thể dùng Authorization Code Flow với browser. “Confidential” không có nghĩa nó tự động sử dụng Direct Grant, cũng không có nghĩa Browser override vô hiệu.
+A confidential application can still use the Authorization Code Flow with a browser. "Confidential" does not mean it automatically uses Direct Grant, nor does it make Browser override ineffective.
 
-Tương tự, ứng dụng native/mobile có thể mở system browser để thực hiện Authorization Code Flow với PKCE. Không chọn Direct Grant chỉ vì ứng dụng không phải website truyền thống.
+Similarly, native/mobile apps can open the system browser to perform Authorization Code Flow with PKCE. Do not choose Direct Grant simply because the app is not a traditional website.
 
-Khi tạo hoặc sao chép flow, chọn đúng loại và các authenticator tương thích với mục đích. Không dùng flow xác thực client làm flow xác thực người dùng chỉ vì cùng xuất hiện dưới khu vực Authentication.
+When creating or copying a flow, pick the right type and compatible authenticators for the goal. Do not use a client authentication flow as a user authentication flow just because both appear under Authentication.
 
-## 4. Cách chọn flow trong mô hình override tĩnh
+## 4. Flow Selection in the Static Override Model
 
-Với trường hợp đơn giản chỉ dùng binding mặc định và client override tĩnh, có thể hình dung:
+For the simple case using only realm defaults and static client overrides, picture:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu xác thực hợp lệ] --> B[Xác định realm, client và loại hoạt động]
-    B --> C{Loại hoạt động có hỗ trợ override này?}
-    C -->|Có| D{Client có override hợp lệ?}
-    D -->|Có| E[Chọn flow của client]
-    D -->|Không khai báo| F[Chọn binding mặc định của realm]
-    C -->|Không| G[Xử lý qua điểm cấu hình của hoạt động tương ứng]
-    E --> H[Thực thi flow được chọn]
+    A[Valid authentication request] --> B[Identify realm, client, and operation type]
+    B --> C{Does operation type support this override?}
+    C -->|Yes| D{Does client have a valid override?}
+    D -->|Yes| E[Select client's flow]
+    D -->|Not declared| F[Select realm's default binding]
+    C -->|No| G[Handle via the corresponding operation's config point]
+    E --> H[Execute selected flow]
     F --> H
 ```
 
-Sơ đồ không mô tả mọi tầng ưu tiên trong một hệ thống có Client Policies hoặc các tính năng chọn flow khác. Nếu có nhiều cơ chế, phải kiểm tra kết quả chọn flow thực tế theo phiên bản, không áp dụng một thứ tự ưu tiên tự suy đoán.
+This diagram does not capture all priority layers in a system with Client Policies or other flow selection features. If multiple mechanisms exist, check the actual flow selection outcome for the version rather than applying an assumed priority order.
 
-Cũng cần phân biệt “không khai báo override” với “override tham chiếu flow không tồn tại”. Trường hợp đầu là sử dụng cấu hình mặc định theo thiết kế; trường hợp sau là lỗi tham chiếu cần phát hiện. Không trông chờ hệ thống luôn tự quay về flow mặc định một cách an toàn khi cấu hình sai.
+Also distinguish "override not declared" from "override references a non-existent flow." The former uses the default configuration by design; the latter is a reference error that must be caught. Do not count on the system always falling back safely to the default flow on misconfiguration.
 
-## 5. Thiết lập một Browser override có thể kiểm tra
+## 5. Setting Up a Verifiable Browser Override
 
-Ví dụ mục tiêu: chỉ client `platform-admin` dùng flow `browser-admin-v1`, còn client học viên giữ mặc định.
+Target example: only client `platform-admin` uses flow `browser-admin-v1`, while learner clients keep the default.
 
-### Chuẩn bị flow
+### Prepare the Flow
 
-Trong Authentication, sao chép một flow phù hợp hoặc tạo flow mới theo khả năng của bản đang dùng. Ghi rõ yêu cầu nghiệp vụ trước khi thay execution: yếu tố xác thực cần đạt, cách dùng lại SSO, đường đăng ký credential và cách xử lý người chưa đáp ứng yêu cầu.
+In Authentication, copy an appropriate flow or create a new one per the version's capabilities. Write down business requirements before changing executions: authentication factors to reach, SSO reuse rules, credential enrollment path, and handling for users not meeting requirements.
 
-Đừng đặt tên “admin-strong” rồi coi tên đó là bảo đảm. Cần đọc các đường thành công của cây flow. Đặc biệt, một Cookie ALTERNATIVE ở ngoài có thể khiến một nhánh biểu mẫu chứa MFA không được chạy.
+Do not name it "admin-strong" and treat the name as assurance. Read all successful paths in the flow tree. In particular, an outer Cookie ALTERNATIVE can cause a forms branch containing MFA to be skipped.
 
-### Chọn override tại client
+### Select Override on the Client
 
-Mở đúng realm và đúng client. Trong khu vực cấu hình nâng cao của client, tìm **Authentication flow overrides**, chọn flow ở trường Browser rồi lưu. Tên tab hoặc cách bố trí có thể khác theo phiên bản; đối chiếu mục đang thao tác với đúng client và giao thức.
+Open the right realm and client. Under the client's advanced configuration area, locate **Authentication flow overrides**, select the flow in the Browser field, and save. Tab names or layouts may vary by version; match the edited entry with the exact client and protocol.
 
-Trước khi kết luận đã xong, đọc lại cấu hình vừa lưu và xác nhận:
+Before concluding it is done, re-read the saved configuration and confirm:
 
 ```text
 Realm: employees
 Client ID: platform-admin
-Loại binding: browser
-Flow hiển thị: browser-admin-v1
-Flow tham chiếu: ID của flow tại realm này
+Binding type: browser
+Displayed flow: browser-admin-v1
+Referenced flow: flow ID in this realm
 ```
 
-Sau đó thực hiện một yêu cầu đăng nhập thật từ ứng dụng. Chọn flow trong dropdown là bằng chứng cấu hình, chưa phải bằng chứng flow đã chạy đúng hoặc đáp ứng chính sách.
+Then perform a real login request from the application. Selecting a flow in a dropdown is configuration evidence, not proof that the flow ran properly or satisfies policy.
 
-### Kiểm tra ứng dụng dùng đúng client
+### Verify the Application Uses the Right Client
 
-Một ứng dụng có thể có nhiều client theo môi trường hoặc chức năng. Xác nhận authorization request thật sự dùng `client_id=platform-admin` trong realm dự kiến. Sửa client `platform-admin-dev` không tác động yêu cầu đang gửi đến client production, dù hai ứng dụng hiển thị cùng một tên thương mại.
+An application may have multiple clients per environment or function. Confirm the authorization request actually sends `client_id=platform-admin` in the intended realm. Editing client `platform-admin-dev` does not affect requests sent to the production client, even if both apps display the same brand name.
 
-## 6. Dữ liệu quản trị: ID, alias và client ID không đồng nhất
+## 6. Administrative Data: ID, Alias, and Client ID Are Not Identical
 
-API quản trị biểu diễn override qua `authenticationFlowBindingOverrides`. Ví dụ sau là một **mảnh biểu diễn minh họa**, không phải một payload đầy đủ để gửi nguyên văn:
+The Admin API represents overrides via `authenticationFlowBindingOverrides`. The following example is an **illustrative representation snippet**, not a complete payload to send verbatim:
 
 ```json
 {
@@ -147,9 +147,9 @@ API quản trị biểu diễn override qua `authenticationFlowBindingOverrides`
 }
 ```
 
-Alias giúp con người nhận diện flow. Giá trị mà client tham chiếu phải phù hợp cách biểu diễn và API của bản đang dùng. Không chép ID từ realm thử nghiệm rồi giả định realm đích có cùng ID.
+Aliases help humans identify flows. The value referenced by the client must match the representation and API of the version in use. Do not copy an ID from a test realm and assume the target realm shares the same ID.
 
-Các request đọc phục vụ đối chiếu có thể gồm:
+Read requests for cross-checking can include:
 
 ```http
 GET /admin/realms/employees/clients?clientId=platform-admin
@@ -158,190 +158,190 @@ GET /admin/realms/employees/authentication/flows
 GET /admin/realms/employees/authentication/flows/{flowAlias}/executions
 ```
 
-Trong đường dẫn quản trị client, `client-uuid` là ID nội bộ của client, khác `clientId` mà ứng dụng dùng trong yêu cầu OIDC. Endpoint executions ở ví dụ dùng alias của flow; cần mã hóa đường dẫn đúng nếu alias có ký tự đặc biệt. Xem [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+In client admin paths, `client-uuid` is the internal ID of the client, different from `clientId` used by the app in OIDC requests. The executions endpoint in the example uses the flow alias; URL-encode path segments properly if the alias contains special characters. See [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Khi tự động triển khai, một quy trình có thể:
+During automated deployment, a pipeline can:
 
-1. Tạo hoặc cập nhật định nghĩa flow tại realm đích.
-2. Đọc lại và xác nhận flow có nội dung mong muốn.
-3. Resolve alias logic sang ID tại môi trường đích.
-4. Cập nhật binding của đúng client bằng công cụ quản lý cấu hình phù hợp.
-5. Đọc lại cả tham chiếu lẫn định nghĩa và chạy kiểm thử hành vi.
+1. Create or update the flow definition in the target realm.
+2. Read back and confirm the flow matches desired content.
+3. Resolve the logical alias to the ID in the target environment.
+4. Update the binding of the right client with an appropriate config management tool.
+5. Read back both reference and definition and run behavioral tests.
 
-Không cập nhật client từ một bản JSON cũ mà bỏ qua khả năng các trường khác đã thay đổi. Quản lý đúng phạm vi thay đổi và đối chiếu cấu hình trước/sau để tránh ghi đè ngoài ý định.
+Do not update a client from an old JSON snapshot while ignoring that other fields may have changed. Manage exact change scope and compare before/after configurations to avoid unintended overwrites.
 
-## 7. Browser override không bao phủ mọi grant của cùng client
+## 7. Browser Override Does Not Cover Every Grant of the Same Client
 
-Giả sử `platform-admin` được gán Browser flow có MFA, nhưng vẫn bật một đường lấy token khác không đi qua flow đó. Việc MFA xuất hiện khi login browser chưa chứng minh token lấy từ đường khác cũng đáp ứng cùng yêu cầu.
+Suppose `platform-admin` is assigned a Browser flow with MFA, yet another token issuance path remains enabled that does not go through that flow. MFA appearing during browser login does not prove tokens obtained via other paths meet the same requirement.
 
-Cần lập bản kiểm kê theo đường cấp token:
+Create an inventory by token issuance path:
 
-| Đường sử dụng | Điều cần kiểm chứng |
+| Usage Path | What to Verify |
 |---|---|
-| Authorization Code qua browser | Flow được chọn, điều kiện MFA, SSO và kết quả phát hành |
-| Refresh | Phiên, thời hạn và chính sách refresh; không tự có challenge browser mới |
-| Client credentials | Quyền service account và chính sách xác thực client |
-| Direct Grant nếu còn tồn tại | Cấu hình riêng của đường đó, khả năng đáp ứng yêu cầu và kế hoạch xử lý |
-| Token exchange nếu sử dụng | Điều kiện được phép exchange và quyền của token kết quả |
+| Authorization Code via browser | Selected flow, MFA conditions, SSO, and issuance outcome |
+| Refresh | Session, lifetimes, and refresh policy; no automatic new browser challenge |
+| Client credentials | Service account permissions and client authentication policy |
+| Direct Grant if still present | Separate configuration of that path, ability to meet requirements, and retirement plan |
+| Token exchange if used | Permitted exchange conditions and resulting token permissions |
 
-Keycloak mô tả các vai trò khác nhau của authorization, token và các endpoint liên quan trong [hướng dẫn OIDC cho ứng dụng](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak describes the distinct roles of authorization, token, and related endpoints in [OIDC guide for applications](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Đối với hệ thống mới, không chọn Resource Owner Password Credentials Grant như cách thay thế trải nghiệm browser. OAuth Security BCP quy định không sử dụng grant này; nó không phù hợp với nhiều yêu cầu tương tác xác thực hiện đại. Xem [RFC 9700, Resource Owner Password Credentials Grant](https://datatracker.ietf.org/doc/html/rfc9700#section-2.4).
+For new systems, do not choose the Resource Owner Password Credentials Grant as a substitute for browser experience. OAuth Security BCP prohibits using this grant; it is unsuitable for many modern interactive authentication needs. See [RFC 9700, Resource Owner Password Credentials Grant](https://datatracker.ietf.org/doc/html/rfc9700#section-2.4).
 
-Nếu đang xử lý một hệ thống cũ còn Direct Grant, Browser override và Direct Grant override là hai điểm cấu hình riêng. Không sao chép một flow chứa biểu mẫu browser vào Direct Grant rồi kỳ vọng client nhận được quy trình tương tác tương đương.
+If maintaining a legacy system still using Direct Grant, Browser override and Direct Grant override are two separate configuration points. Do not copy a flow containing browser forms into Direct Grant expecting the client to get an equivalent interactive process.
 
-## 8. SSO dùng chung có thể làm khác kỳ vọng về flow riêng
+## 8. Shared SSO Can Defy Expectations of Client-Specific Flows
 
-Một realm vẫn có thể cung cấp SSO cho nhiều client dù mỗi client có Browser override khác nhau. Override không tạo một realm mới hoặc một vùng phiên riêng cho client.
+A realm can still provide SSO across multiple clients even when each client has a different Browser override. Overrides do not create a new realm or a separate per-client session zone.
 
-Tình huống cần kiểm thử:
+Scenario to test:
 
 ```text
-1. Người dùng đăng nhập learning-portal theo chính sách cơ bản.
-2. Browser có phiên SSO trong realm employees.
-3. Người dùng mở platform-admin.
-4. Browser flow riêng được chọn, nhưng có thể dùng lại phiên
-   theo các execution và điều kiện bên trong flow đó.
+1. User logs into learning-portal under baseline policy.
+2. Browser holds an SSO session in realm employees.
+3. User opens platform-admin.
+4. Client-specific Browser flow is selected, yet may reuse the session
+   per the executions and conditions inside that flow.
 ```
 
-Nếu `browser-admin-v1` chứa Cookie thành công rồi bỏ qua nhánh có OTP, đổi binding đúng vẫn chưa đạt yêu cầu “phải có bảo đảm cao hơn trước khi vào quản trị”. Đây là lỗi thiết kế đường thực thi, không nhất thiết là lỗi client override.
+If `browser-admin-v1` contains a succeeding Cookie branch that skips the branch with OTP, binding it properly still fails the requirement "must have higher assurance before entering admin." This is an execution-path design flaw, not necessarily a client override bug.
 
-Cần mô tả rõ mục tiêu:
+Clearly state the goal:
 
-- Dùng lại phiên khi đã đáp ứng mức bảo đảm cần thiết.
-- Yêu cầu step-up nếu phiên mới chỉ đáp ứng mức thấp hơn.
-- Yêu cầu bằng chứng đủ mới cho thao tác nhạy cảm.
-- Hoặc thực hiện lại một bước trong những tình huống được chỉ định.
+- Reuse session when it already satisfies the required assurance level.
+- Require step-up if the existing session only met a lower level.
+- Require sufficiently fresh proof for sensitive operations.
+- Or re-execute a step in designated situations.
 
-Các mục tiêu khác nhau cần cấu trúc và cơ chế hỗ trợ tương ứng. Không thay tất cả bằng việc xóa Cookie khỏi flow mà chưa đánh giá tác động SSO và trải nghiệm người dùng.
+Different goals require corresponding structures and supporting mechanisms. Do not solve everything by deleting Cookie from the flow without evaluating SSO and user experience impact.
 
-Ứng dụng cũng cần kiểm tra kết quả xác thực phù hợp với chính sách tài nguyên. Chọn đúng flow chỉ là một phần của bảo đảm đầu cuối; nó không thay việc kiểm tra quyền tenant, role hoặc tài nguyên tại ứng dụng/API.
+Applications also need to validate authentication results against resource policy. Selecting the right flow is only part of end-to-end assurance; it does not replace checking tenant, role, or resource permissions at the application/API.
 
-## 9. Reset credential, required action và broker có điểm cấu hình khác
+## 9. Reset Credentials, Required Actions, and Brokers Have Different Config Points
 
-Một Browser override không phải bản sao toàn bộ hành vi danh tính của realm cho client đó. Các hoạt động sau cần được đánh giá riêng:
+A Browser override is not a full copy of all realm identity behavior for that client. The following operations need separate evaluation:
 
-| Hoạt động | Điểm phải làm rõ |
+| Operation | Points to Clarify |
 |---|---|
-| Quên mật khẩu | Flow reset được chọn và đường quay về client |
-| Đăng ký người dùng | Chính sách registration và xác minh liên quan |
-| Required action | Điều kiện kích hoạt, phạm vi user và khả năng thực hiện |
-| First broker login | Tạo/liên kết tài khoản khi lần đầu vào qua IdP |
-| Post broker login | Bước kiểm tra bổ sung sau khi IdP xác thực |
+| Forgot password | Selected reset flow and return path to client |
+| User registration | Registration policy and related verification |
+| Required actions | Trigger conditions, user scope, and execution feasibility |
+| First broker login | Account creation/linking on initial entry via IdP |
+| Post broker login | Additional check steps after IdP authenticates |
 
-Đặc biệt, người đăng nhập qua IdP có thể không thực hiện nhánh mật khẩu cục bộ. Nếu yêu cầu client nhạy cảm phải có một kiểm tra bổ sung, cần kiểm thử đường broker thay vì chỉ tài khoản local.
+In particular, users logging in via an IdP may not execute the local password branch. If a sensitive client requires an extra check, test the broker path rather than only local accounts.
 
-Không tự thêm các khóa như `reset_credentials` hoặc `registration` vào map override để “ràng buộc cho đủ”. Một trường kiểu map trong API không tự chứng minh server có logic đọc mọi khóa có thể nghĩ ra.
+Do not arbitrarily add keys like `reset_credentials` or `registration` to the override map to "bind everything." A map-typed field in an API does not mean the server has logic to read every conceivable key.
 
-Nếu bản Keycloak không hỗ trợ điểm override mong muốn, chọn một cơ chế được hỗ trợ và có phạm vi phù hợp: chính sách trong flow, điểm cấu hình của IdP, Client Policies hoặc thiết kế ranh giới realm khi thật sự cần. Mỗi lựa chọn có tác động khác nhau; không dùng việc đổi giao diện đăng nhập để thay một ràng buộc server chưa có.
+If your Keycloak version lacks a desired override point, pick a supported mechanism with suitable scope: in-flow policies, IdP config points, Client Policies, or realm boundary design when truly needed. Each choice carries different implications; do not use login-screen changes to stand in for an unavailable server constraint.
 
-## 10. Override tĩnh và chọn flow bằng Client Policies
+## 10. Static Overrides vs. Flow Selection via Client Policies
 
-Override tĩnh phù hợp khi một client có chính sách xác thực riêng ổn định. Một số nhu cầu lại phụ thuộc scope hoặc mức xác thực được yêu cầu trong từng lần đăng nhập.
+Static overrides suit cases where a client has a stable, dedicated authentication policy. Other needs depend on scopes or authentication levels requested per login attempt.
 
-Tài liệu Keycloak mô tả việc dùng Client Policies để chọn authentication flow dựa trên các điều kiện như scope hoặc ACR, kết hợp executor chọn flow. Xem [Using Client Policies to Select an Authentication Flow](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak documentation describes using Client Policies to select authentication flows based on conditions like scope or ACR, paired with a flow-selecting executor. See [Using Client Policies to Select an Authentication Flow](https://www.keycloak.org/docs/latest/server_admin/).
 
-Cần phân biệt:
+Distinguish:
 
-| Cách tổ chức | Tình huống phù hợp về mặt ý tưởng |
+| Organization Method | Conceptually Suitable Scenario |
 |---|---|
-| Realm binding chung | Chính sách nền cho các client không có ngoại lệ |
-| Client override tĩnh | Một client luôn cần một cấu trúc đăng nhập riêng |
-| Chính sách chọn flow theo điều kiện | Chọn flow theo yêu cầu hoặc ngữ cảnh được hỗ trợ |
-| Một flow có conditional subflow | Điều chỉnh bước bên trong một cấu trúc chung |
+| General realm binding | Baseline policy for clients without exceptions |
+| Static client override | One client always needs a dedicated login structure |
+| Conditional flow selection policy | Select flow based on supported requests or context |
+| One flow with conditional subflows | Adjust steps inside a shared structure |
 
-Nếu cùng dùng nhiều cơ chế, ghi rõ chính sách nào có thể chọn flow nào và thử các trường hợp giao nhau. Không chỉ xem giá trị Browser override rồi kết luận đó chắc chắn là flow cuối cùng trong mọi yêu cầu.
+When combining multiple mechanisms, document which policy can select which flow and test intersecting cases. Do not inspect only the Browser override field and assume it is definitely the final flow for every request.
 
-Với điều kiện do caller có thể lựa chọn, chẳng hạn optional scope, phải tránh tình huống caller bỏ tham số để nhận mức xác thực thấp hơn nhưng vẫn được ứng dụng cho thực hiện thao tác nhạy cảm. Yêu cầu bảo đảm và kiểm tra quyền phải được nối với kết quả xác thực đã được xác minh.
+For caller-selectable conditions such as optional scopes, prevent situations where callers omit the parameter to receive lower authentication assurance yet still get permitted by the app to run sensitive operations. Assurance requirements and authorization checks must connect to verified authentication outcomes.
 
-## 11. Quản lý nhiều client mà không làm cấu hình phân nhánh ngoài kiểm soát
+## 11. Managing Many Clients Without Uncontrolled Flow Sprawl
 
-Một flow riêng cho mỗi client có thể dễ bắt đầu nhưng khó duy trì khi số lượng tăng. Các bản sao có thể dần khác nhau ở enrollment, recovery, broker hoặc xử lý SSO.
+Creating a separate flow per client is easy to start but hard to maintain as counts grow. Copies can drift on enrollment, recovery, brokering, or SSO handling.
 
-Trước khi tạo bản sao mới, phân loại khác biệt:
+Before creating a new copy, classify the difference:
 
 ```text
-Khác trải nghiệm hiển thị?
-Khác phương thức xác thực?
-Khác mức bảo đảm hoặc độ mới?
-Khác IdP được phép sử dụng?
-Khác đường cấp token?
+Different display experience?
+Different authentication methods?
+Different assurance level or freshness?
+Different permitted IdPs?
+Different token issuance paths?
 ```
 
-Không phải mọi khác biệt đều cần một flow mới. Ngược lại, không cố nhét tất cả ngoại lệ vào một cây quá khó kiểm tra.
+Not every difference warrants a new flow. Conversely, do not cram every exception into one tree too complex to verify.
 
-Một bản kiểm kê có thể như sau:
+An inventory table may look like:
 
-| Client | Giao thức | Binding riêng | Flow logic | Chủ sở hữu chính sách |
+| Client | Protocol | Dedicated Binding | Flow Logic | Policy Owner |
 |---|---|---|---|---|
-| learning-portal | OIDC | Không | Kế thừa realm | Nhóm nền tảng |
-| platform-admin | OIDC | Browser | browser-admin-v1 | Nhóm quản trị dữ liệu |
-| reporting-legacy | SAML | Browser nếu được hỗ trợ và kiểm chứng | browser-staff-v1 | Nhóm báo cáo |
-| nightly-sync | OIDC service account | Không dùng browser login | Chính sách client/service account | Nhóm tích hợp |
+| learning-portal | OIDC | None | Inherits realm | Platform team |
+| platform-admin | OIDC | Browser | browser-admin-v1 | Data admin team |
+| reporting-legacy | SAML | Browser if supported and verified | browser-staff-v1 | Reporting team |
+| nightly-sync | OIDC service account | No browser login | Client/service account policy | Integration team |
 
-Nếu hai client dùng chung `browser-staff-v1`, coi flow đó là tài nguyên dùng chung. Nếu chỉ muốn thay một client, tạo và kiểm thử phiên bản mới rồi chuyển tham chiếu của client mục tiêu, thay vì sửa flow chung mà quên các bên đang dùng.
+If two clients share `browser-staff-v1`, treat that flow as a shared resource. If changing only one client, create and test a new version then switch the target client's reference, instead of editing the shared flow and forgetting other consumers.
 
-## 12. Triển khai, thay phiên bản và quay lui
+## 12. Rollout, Versioning, and Rollback
 
-Một thay đổi có thể kiểm soát theo trình tự:
+A controllable change sequence:
 
-1. Ghi cấu hình binding hiện tại và phạm vi client bị ảnh hưởng.
-2. Chuẩn bị flow mới cùng các dependency cần thiết trong môi trường đích.
-3. Kiểm thử bằng client thử nghiệm hoặc phạm vi thử đã chọn.
-4. Chuyển override của client mục tiêu sang flow mới.
-5. Đọc lại cấu hình và kiểm tra các đường đăng nhập đại diện.
-6. Theo dõi lỗi và xác nhận các client ngoài phạm vi vẫn dùng chính sách dự kiến.
+1. Record current binding config and affected client scope.
+2. Prepare the new flow and needed dependencies in the target environment.
+3. Test with a pilot client or chosen test scope.
+4. Switch the target client's override to the new flow.
+5. Read back configuration and test representative login paths.
+6. Monitor errors and confirm out-of-scope clients retain expected policies.
 
-Giữ flow cũ trong giai đoạn xác minh nếu quy trình quản lý cấu hình cho phép, để việc quay lui có thể chuyển lại tham chiếu. Không xóa một flow khi chưa kiểm tra các client, binding hoặc chính sách đang tham chiếu nó.
+Keep the old flow during verification if configuration management allows, so rollback can simply switch the reference back. Do not delete a flow before checking which clients, bindings, or policies still reference it.
 
-Quay lui binding không tự thu hồi token đã phát hành hay hoàn nguyên mọi phiên đang tồn tại. Nếu thay đổi làm yếu bảo đảm và cần xử lý các phiên đã tạo, lập thao tác quản lý phiên riêng theo phạm vi sự cố.
+Rolling back a binding does not automatically revoke issued tokens or revert active sessions. If a change weakened assurance and issued sessions need handling, run separate session management actions per incident scope.
 
-Cũng không mặc định một lần chuyển binding sẽ thay đổi mọi giao dịch login đang dở theo cùng cách. Thử cả login mới và những trường hợp giao dịch đã bắt đầu trước thay đổi nếu phạm vi triển khai yêu cầu.
+Also do not assume a binding switch affects all in-progress login transactions identically. Test both new logins and transactions started prior to the change if deployment scope requires.
 
-## 13. Ma trận kiểm thử ràng buộc client
+## 13. Client Binding Test Matrix
 
-| Ca thử | Kết quả cần xác nhận |
+| Test Case | Outcome to Confirm |
 |---|---|
-| Client có override, browser chưa có SSO | Flow riêng được thực thi và đáp ứng chính sách |
-| Client không có override | Tiếp tục dùng mặc định theo thiết kế |
-| Client có override sau khi đăng nhập client khác | Không dùng lại phiên dưới mức bảo đảm yêu cầu |
-| User đã và chưa có credential bắt buộc | Enrollment/recovery đúng chính sách, không có đường rỗng |
-| Login local và qua IdP | Đường broker không bỏ mất yêu cầu riêng |
-| Thay đổi realm Browser mặc định | Những client có override và không override chịu tác động đúng phạm vi |
-| Hai client cùng tham chiếu một flow | Hiểu và kiểm chứng tác động khi flow thay đổi |
-| OIDC grant khác browser | Không nhầm là đã được bảo vệ chỉ vì Browser override |
-| SAML client nếu nằm trong phạm vi | Kiểm chứng flow và kết quả SAML thực tế |
-| Bỏ override có chủ đích | Quay về chính sách mặc định mong muốn |
-| Flow ID hoặc dependency sai ở môi trường thử | Lỗi được phát hiện trước khi áp dụng rộng |
-| Client Policies cũng tham gia chọn flow | Kết quả chọn flow cuối đúng từng điều kiện |
+| Client with override, browser has no SSO | Dedicated flow runs and satisfies policy |
+| Client without override | Continues using default as designed |
+| Client with override after logging into another client | Does not reuse session below required assurance |
+| Users with and without mandatory credential | Enrollment/recovery matches policy, no empty pass-through |
+| Local login and IdP login | Broker path does not drop dedicated requirements |
+| Change realm Browser default | Overridden and non-overridden clients are affected in proper scope |
+| Two clients referencing one flow | Impact understood and verified when flow changes |
+| Non-browser OIDC grant | Not mistakenly assumed protected merely via Browser override |
+| SAML client if in scope | Verify flow and actual SAML outcome |
+| Intentionally clear override | Returns to desired default policy |
+| Wrong flow ID or dependency in test env | Errors caught before wide rollout |
+| Client Policies also selecting flow | Final flow selection accurate per condition |
 
-Mỗi kết quả nên ghi realm, client ID, giao thức/grant, phiên bản flow, trạng thái SSO ban đầu và bằng chứng xác thực cuối. Không ghi mật khẩu, OTP, token hoặc cookie vào báo cáo.
+Each result should record realm, client ID, protocol/grant, flow version, initial SSO state, and final authentication evidence. Never record passwords, OTPs, tokens, or cookies in reports.
 
-Đối với client nhạy cảm, kiểm tra tới tài nguyên được bảo vệ. Màn hình đúng chỉ cho biết một phần trải nghiệm; kết quả token/assertion và quyết định của ứng dụng mới giúp đánh giá chính sách đầu cuối.
+For sensitive clients, test through to protected resources. Correct screens confirm only part of the experience; token/assertion outcomes and app decisions evaluate end-to-end policy.
 
-## 14. Chẩn đoán khi “đã bind nhưng không chạy”
+## 14. Diagnosing "Bound Yet Not Running"
 
-| Triệu chứng | Điểm kiểm tra trước |
+| Symptom | First Points to Check |
 |---|---|
-| Vẫn thấy luồng cũ | Đúng realm/client chưa, override có được lưu không, có cơ chế chọn flow khác không? |
-| Browser không hỏi thêm yếu tố | Cookie/SSO hoặc nhánh ALTERNATIVE có bỏ qua phần cần chạy không? |
-| Gọi token endpoint không thấy màn hình | Đang dùng grant nào; có thật là browser login không? |
-| Chỉ client OIDC có trường Direct Grant | Đây là phạm vi hỗ trợ của loại client, không phải thiếu flow trong realm |
-| Staging chạy, production lỗi | Flow ID, định nghĩa, dependency và phiên bản có đúng ở đích không? |
-| Client khác bị thay đổi hành vi | Có sửa binding realm hoặc flow được nhiều client dùng chung không? |
-| Tài khoản local đúng, broker khác | Kiểm tra đường xác thực IdP và các điểm broker liên quan |
-| Flow có tên mạnh nhưng kết quả yếu | Đọc mọi đường thành công và cách dùng lại phiên; không dựa vào alias |
+| Still seeing old flow | Right realm/client, override saved, other flow selection mechanisms? |
+| Browser does not ask extra factor | Did Cookie/SSO or an ALTERNATIVE branch skip the part that should run? |
+| Token endpoint call shows no screen | Which grant is used; is it truly browser login? |
+| Only OIDC clients show Direct Grant field | That is supported scope per client type, not a missing realm flow |
+| Works in staging, fails in production | Are flow ID, definition, dependencies, and version right at target? |
+| Other clients changed behavior | Was realm binding or a shared flow edited? |
+| Local account works, broker differs | Inspect IdP authentication path and related broker points |
+| Flow has strong name yet weak outcome | Read all successful paths and session reuse; do not rely on alias |
 
-Điều tra theo chuỗi: yêu cầu thực tế → client được xác định → cơ chế chọn flow → flow được chọn → đường execution → kết quả xác thực. Cách này giúp phân biệt lỗi ràng buộc với lỗi thiết kế bên trong flow.
+Investigate along the chain: actual request → identified client → flow selection mechanism → selected flow → execution path → authentication outcome. This separates binding errors from internal flow design bugs.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercise
 
-Một realm có hai client `learning-portal` và `platform-admin`. Cả hai đang dùng mặc định. Đội vận hành muốn `platform-admin` phải có MFA nên tạo `browser-admin-v1`, trong đó Cookie và một subflow mật khẩu cộng OTP đều là ALTERNATIVE. Họ gán Browser override cho `platform-admin`.
+A realm has two clients `learning-portal` and `platform-admin`. Both use the default. Operations wants MFA for `platform-admin`, so they create `browser-admin-v1` where Cookie and a password-plus-OTP subflow are both ALTERNATIVE. They assign the Browser override to `platform-admin`.
 
-Người dùng đăng nhập `learning-portal`, sau đó mở `platform-admin` và không thấy OTP. Một kỹ sư đề nghị đổi Browser binding của toàn realm sang `browser-admin-v1` để sửa lỗi.
+A user logs into `learning-portal`, then opens `platform-admin` and sees no OTP. An engineer proposes changing the entire realm's Browser binding to `browser-admin-v1` to fix the bug.
 
-Hãy xác định điều cần kiểm tra và đánh giá đề nghị đó.
+Identify what to check and evaluate that proposal.
 
-Một lời giải phù hợp là trước hết xác nhận override thực sự được lưu trên đúng client và flow đó được chọn. Nếu đã chọn đúng, Cookie có thể thành công và bỏ qua subflow chứa OTP. Khi đó nguyên nhân nằm ở cấu trúc và chính sách dùng lại SSO, không phải thiếu binding realm.
+A sound answer is to first confirm the override is actually saved on the right client and that flow is selected. If selected properly, Cookie may succeed and bypass the OTP-containing subflow. In that case the root cause is execution structure and SSO reuse policy, not a missing realm binding.
 
-Đổi mặc định của cả realm có thể mở rộng tác động sang `learning-portal` và các client khác, trong khi vẫn giữ đường Cookie bỏ qua OTP trong chính flow đó. Cần sửa thiết kế bảo đảm xác thực, kiểm thử trạng thái đã có SSO và xác minh các grant được bật của client nhạy cảm. Sau đó giữ ràng buộc ở phạm vi phù hợp thay vì mở rộng thay đổi chỉ để làm một màn hình xuất hiện.
+Changing the realm default could broaden impact to `learning-portal` and other clients, while still keeping the Cookie bypass of OTP inside that very flow. Fix the authentication assurance design, test with existing SSO state, and verify enabled grants of the sensitive client. Then keep the binding at the proper scope instead of expanding changes just to make a screen appear.

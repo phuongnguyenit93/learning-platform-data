@@ -1,266 +1,266 @@
-# Nonce, thời hạn ngắn và ràng buộc với ngữ cảnh yêu cầu
+# Nonces, Short Lifetimes, and Request Context Binding
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Chống phát lại. Bài viết áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình, nền tảng hoặc framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Replay Prevention. This article applies to JWT systems in general, independent of programming language, platform, or framework.
 
-## 1. Replay là gì và vì sao JWT có nguy cơ bị phát lại?
+## 1. What Is Replay and Why Are JWTs at Risk?
 
-Replay attack (tấn công phát lại) xảy ra khi kẻ tấn công thu được một thông điệp hoặc credential hợp lệ rồi gửi lại nó để lặp lại hành động, truy cập tài nguyên hoặc hoàn tất một giao dịch. Thông điệp ban đầu có thể hoàn toàn hợp lệ; vấn đề nằm ở việc hệ thống chấp nhận cùng một bằng chứng nhiều lần hoặc trong một ngữ cảnh khác.
+A replay attack occurs when an attacker obtains a valid message or credential and re-sends it to repeat an action, access a resource, or complete a transaction. The original message may be completely valid; the problem lies in the system accepting the same proof multiple times or in a different context.
 
-JWT dạng bearer thường được gửi trong mỗi request bằng Authorization header. Bất kỳ ai có được bearer token đều có thể sử dụng token đó trong phạm vi mà resource server chấp nhận. Chữ ký JWT chứng minh token được phát hành bởi issuer giữ khóa tương ứng và nội dung chưa bị sửa; chữ ký **không chứng minh người gửi request hiện tại chính là client ban đầu**.
+Bearer JWTs are typically sent in each request via the `Authorization` header. Anyone possessing a bearer token can use it within whatever scope the resource server accepts. A JWT signature proves the token was issued by an issuer holding the corresponding key and that its content was not altered; the signature **does not prove the sender of the current request is the original client**.
 
-Ví dụ: client nhận access token hợp lệ có quyền `payments:transfer`. Token bị lộ qua log hoặc thiết bị bị xâm nhập. Kẻ tấn công sao chép token và gửi request tới Payments API. Resource server xác minh chữ ký, issuer, audience, thời hạn và scope; tất cả đều hợp lệ. Vì token là bearer credential, server có thể chấp nhận request của kẻ tấn công.
+Example: a client receives a valid access token with `payments:transfer` permission. The token leaks via logs or a compromised device. An attacker copies the token and sends a request to the Payments API. The resource server verifies signature, issuer, audience, lifetime, and scope; all are valid. Because the token is a bearer credential, the server may accept the attacker's request.
 
-Replay có thể xuất hiện ở nhiều lớp:
+Replay can occur across multiple layers:
 
-| Đối tượng bị phát lại | Ví dụ | Mục tiêu bảo vệ |
+| Replayed Object | Example | Protection Goal |
 | --- | --- | --- |
-| Access token bearer | Gửi lại JWT bị đánh cắp để gọi API | Giảm thời gian hữu dụng và ràng buộc token với người giữ khóa |
-| ID Token | Gửi lại ID Token từ giao dịch đăng nhập trước | Liên kết ID Token với Authentication Request hiện tại |
-| JWT assertion | Dùng lại assertion đã được chấp nhận để xin token | Định danh assertion duy nhất và lưu trạng thái đã dùng |
-| Proof/request | Phát lại một proof ký hợp lệ hoặc request nhạy cảm | Ràng buộc proof với request, nonce và cửa sổ thời gian |
-| Business operation | Gửi lại lệnh chuyển tiền hoặc tạo đơn hàng | Transaction ID dùng một lần và xử lý nghiệp vụ nguyên tử |
+| Bearer access token | Re-sending a stolen JWT to call an API | Reduce useful window and bind the token to a key holder |
+| ID Token | Re-sending an ID Token from a previous login transaction | Link the ID Token to the current Authentication Request |
+| JWT assertion | Reusing an already-accepted assertion to request a token | Uniquely identify the assertion and record used state |
+| Proof/request | Replaying a validly signed proof or sensitive request | Bind the proof to the request, nonce, and time window |
+| Business operation | Re-sending a money transfer or order creation command | Single-use Transaction ID and atomic business processing |
 
-Không có một claim đơn lẻ nào giải quyết mọi dạng replay. Cần kết hợp nonce, thời hạn, định danh duy nhất, ràng buộc ngữ cảnh, proof-of-possession và trạng thái tiêu thụ theo đúng threat model.
+No single claim solves every form of replay. Nonces, lifetimes, unique identifiers, context binding, proof-of-possession, and consumption state must be combined according to the threat model.
 
-## 2. Phân biệt nonce, jti, exp và request binding
+## 2. Distinguishing nonce, jti, exp, and Request Binding
 
-| Cơ chế | Vai trò | Tự ngăn replay không? |
+| Mechanism | Role | Prevents Replay on Its Own? |
 | --- | --- | --- |
-| `nonce` | Liên kết token/proof với challenge hoặc giao dịch cụ thể | Không, nếu không kiểm tra và quản lý trạng thái |
-| `jti` | Định danh duy nhất của một JWT | Không; verifier phải lưu và từ chối ID đã dùng nếu cần one-time |
-| `exp` | Giới hạn thời điểm token còn được chấp nhận | Chỉ thu hẹp cửa sổ replay |
-| `iat` | Cho biết thời điểm token/proof được tạo | Chỉ hỗ trợ kiểm tra độ mới; không chứng minh chưa từng được dùng |
-| `nbf` | Xác định thời điểm token bắt đầu có hiệu lực | Không ngăn phát lại trong khoảng hợp lệ |
-| `aud` | Ràng buộc token với recipient/resource dự kiến | Ngăn dùng token sai audience, không ngăn replay tại đúng audience |
-| Request binding | Gắn proof với method, URI, client, transaction hoặc nội dung request | Có thể ngăn chuyển proof sang request khác nếu kiểm tra đầy đủ |
-| Proof-of-possession | Yêu cầu người gửi chứng minh đang giữ khóa tương ứng | Ngăn người chỉ đánh cắp token dùng nó nếu khóa vẫn an toàn |
-| Replay cache / one-time state | Ghi nhận nonce, jti hoặc transaction đã tiêu thụ | Có thể ngăn lần dùng lặp nếu thao tác kiểm tra và ghi là nguyên tử |
+| `nonce` | Links a token/proof to a specific challenge or transaction | No, unless verified and state-managed |
+| `jti` | Unique identifier of a JWT | No; verifier must store and reject used IDs if one-time use is needed |
+| `exp` | Limits how long the token remains accepted | Only narrows the replay window |
+| `iat` | Indicates when the token/proof was created | Only assists freshness checks; does not prove it was never used |
+| `nbf` | Defines when the token starts taking effect | Does not prevent replay within the valid period |
+| `aud` | Binds the token to the intended recipient/resource | Prevents cross-audience misuse, not replay at the intended audience |
+| Request binding | Ties proof to method, URI, client, transaction, or request content | Can prevent moving a proof to another request if fully checked |
+| Proof-of-possession | Requires the sender to prove possession of the corresponding key | Stops someone who only stole the token from using it if the key stays safe |
+| Replay cache / one-time state | Records consumed `nonce`, `jti`, or transactions | Can prevent duplicate use if check-and-write is atomic |
 
-**Định danh không đồng nghĩa với trạng thái.** `jti` có thể khác nhau cho từng JWT nhưng nếu server không ghi nhận nó, cùng một JWT vẫn được chấp nhận nhiều lần trước khi hết hạn. Tương tự, nonce ngẫu nhiên có thể gắn một proof với challenge, nhưng nếu server không kiểm tra challenge còn tồn tại, chưa hết hạn và chưa được tiêu thụ, nonce chỉ là một chuỗi dữ liệu trong token.
+**An identifier is not state.** `jti` can differ per JWT, yet if the server does not record it, the same JWT will still be accepted multiple times before expiring. Similarly, a random nonce can tie a proof to a challenge, but if the server does not verify that the challenge still exists, has not expired, and has not been consumed, the nonce is just a string inside the token.
 
-## 3. Nonce: giá trị dùng một lần để ràng buộc giao dịch
+## 3. Nonce: A Single-Use Value for Transaction Binding
 
-### 3.1. Khái niệm và thuộc tính
+### 3.1. Concept and Properties
 
-Nonce (number used once) là giá trị được tạo để sử dụng trong một giao dịch hoặc proof cụ thể. Bên xác minh dùng nonce để kiểm tra thông điệp đang xử lý gắn với đúng challenge/giao dịch đã được khởi tạo và chưa bị tiêu thụ.
+A nonce (number used once) is a value generated for use in a specific transaction or proof. The verifier uses the nonce to confirm the message being processed belongs to the exact challenge/transaction that was initiated and has not yet been consumed.
 
-Một nonce an toàn thường có các thuộc tính:
+A secure nonce typically has these properties:
 
-- được tạo bằng CSPRNG;
-- đủ entropy để không thể đoán thực tế;
-- duy nhất trong phạm vi giao dịch và thời gian chấp nhận;
-- có ngữ cảnh sử dụng rõ ràng;
-- có thời hạn ngắn;
-- chỉ được chấp nhận một lần khi policy yêu cầu one-time;
-- được tiêu thụ theo thao tác nguyên tử.
+- generated using a CSPRNG;
+- enough entropy to be practically unguessable;
+- unique within the transaction scope and acceptance window;
+- explicit usage context;
+- short lifetime;
+- accepted strictly once when policy requires single-use;
+- consumed via an atomic operation.
 
-128 bit entropy ngẫu nhiên trở lên là một lựa chọn thực tế phổ biến cho challenge khó đoán. Hệ thống có yêu cầu cao hơn có thể dùng giá trị dài hơn. Không dùng timestamp, counter đơn giản, username, email, session ID tuần tự hoặc giá trị do client tự chọn làm nonce bí mật.
+128 bits or more of random entropy is a common practical choice for unpredictable challenges. Systems with higher requirements can use longer values. Never use timestamps, simple counters, usernames, emails, sequential session IDs, or client-chosen values as secret nonces.
 
-Nonce không cần mang ý nghĩa nghiệp vụ. Không mã hóa user ID, tenant hoặc quyền vào nonce; lưu ngữ cảnh ở server và liên kết nonce với transaction bằng khóa tra cứu phù hợp.
+A nonce does not need to carry business meaning. Do not encode user IDs, tenants, or permissions into the nonce; store context server-side and link the nonce to the transaction via an appropriate lookup key.
 
-### 3.2. Ai tạo nonce?
+### 3.2. Who Generates the Nonce?
 
-Có hai mô hình phổ biến:
+There are two common models:
 
-- **Client-generated nonce:** client tạo nonce trước khi gửi Authentication Request. OP đưa lại giá trị vào ID Token theo quy tắc OIDC. Client kiểm tra giá trị trả về có khớp transaction đang chờ hay không.
-- **Server-generated challenge nonce:** server tạo nonce và trả cho client trước khi client tạo proof/request. Client đưa nonce vào proof; server xác minh nonce thuộc challenge còn hiệu lực và chưa được dùng.
+- **Client-generated nonce:** the client generates a nonce before sending an Authentication Request. The OP returns the value in the ID Token per OIDC rules. The client checks whether the returned value matches the pending transaction.
+- **Server-generated challenge nonce:** the server generates a nonce and returns it to the client before the client builds a proof/request. The client includes the nonce in the proof; the server verifies that the nonce belongs to a still-valid, unused challenge.
 
-Không nhầm hai mô hình. OIDC nonce trong ID Token là claim liên kết Authentication Request; DPoP có thể dùng nonce do authorization server hoặc resource server phát hành để ràng buộc proof với challenge hiện tại. Tên trường giống nhau nhưng giao thức, nơi lưu và quy tắc kiểm tra khác nhau.
+Do not confuse the two models. An OIDC `nonce` in an ID Token is a claim linking an Authentication Request; DPoP can use a nonce issued by an authorization server or resource server to bind a proof to a current challenge. The field name is identical, but the protocol, storage location, and validation rules differ.
 
-### 3.3. Quản lý nonce phía server
+### 3.3. Server-Side Nonce Management
 
-Nếu nonce phải dùng một lần, server cần giữ trạng thái tối thiểu:
+If a nonce must be single-use, the server needs minimal state:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Nonce digest/reference | Tra cứu challenge mà không phải lưu giá trị nguyên bản nếu không cần |
-| Transaction ID | Liên kết với giao dịch đang chờ |
-| Subject/session reference | Giới hạn người dùng hoặc phiên được dùng |
-| Client ID | Ràng buộc với client đã xác minh |
-| Operation/purpose | Giới hạn mục đích, ví dụ `payment-confirm` |
-| Resource/audience | Giới hạn API hoặc resource được phép |
-| Expected method/URI | Ràng buộc request nếu giao thức yêu cầu |
-| Created/expiry time | Xác định cửa sổ hợp lệ |
-| Status | Issued, consumed, expired hoặc revoked |
+| Nonce digest/reference | Look up the challenge without storing the raw value if unnecessary |
+| Transaction ID | Link to the pending transaction |
+| Subject/session reference | Restrict which user or session may use it |
+| Client ID | Bind to the verified client |
+| Operation/purpose | Restrict purpose, e.g., `payment-confirm` |
+| Resource/audience | Restrict permitted API or resource |
+| Expected method/URI | Bind the request if required by protocol |
+| Created/expiry time | Define the valid window |
+| Status | Issued, consumed, expired, or revoked |
 
-Không nhất thiết lưu tất cả trường trong mọi hệ thống. Tuy nhiên, server phải đủ thông tin để không chấp nhận nonce từ transaction, client, subject hoặc operation khác.
+Not every field must be stored in every system. However, the server must hold sufficient context to never accept a nonce from a different transaction, client, subject, or operation.
 
-Có thể lưu digest/HMAC của nonce thay vì nonce nguyên bản. Khi client gửi nonce, server tính digest tương ứng và tra cứu. Nếu dùng HMAC, khóa HMAC phải được quản lý riêng và bảo vệ. Với nonce entropy cao, hash phù hợp có thể đủ cho mục đích tra cứu; không dùng digest làm cơ chế thay thế cho kiểm soát truy cập.
+A digest/HMAC of the nonce can be stored instead of the raw nonce. When the client sends the nonce, the server computes the corresponding digest and looks it up. If using HMAC, the HMAC key must be managed separately and protected. For high-entropy nonces, an appropriate hash may suffice for lookup; do not use digests as a substitute for access control.
 
-### 3.4. Tiêu thụ nonce đúng cách
+### 3.4. Consuming a Nonce Properly
 
-Quy trình one-time:
+One-time flow:
 
-1. Tra cứu nonce trong namespace đúng.
-2. Kiểm tra nonce tồn tại, chưa hết hạn và đang ở trạng thái `issued`.
-3. Kiểm tra transaction, client, subject, resource và purpose khớp.
-4. Xác minh proof/chữ ký và các điều kiện liên quan.
-5. Chuyển trạng thái nonce sang `consumed` theo thao tác nguyên tử.
-6. Chỉ thực hiện hành động sau khi thao tác tiêu thụ thành công.
+1. Look up the nonce in the proper namespace.
+2. Verify the nonce exists, has not expired, and is in `issued` status.
+3. Verify matching transaction, client, subject, resource, and purpose.
+4. Verify proof/signature and related conditions.
+5. Transition the nonce status to `consumed` using an atomic operation.
+6. Execute the action only after consumption succeeds.
 
-Không thực hiện theo kiểu “đọc nonce còn active, xử lý giao dịch, rồi cuối cùng mới đánh dấu used” nếu hai request có thể chạy đồng thời. Cả hai request có thể cùng đọc trạng thái active và cùng thực hiện hành động.
+Do not implement "read active nonce, process transaction, then finally mark used" if two requests can run concurrently. Both requests could read active status and both execute the action.
 
-Với thao tác nghiệp vụ quan trọng, việc tiêu thụ nonce và ghi nhận trạng thái giao dịch nên được phối hợp trong một transaction bền vững hoặc cơ chế chống xử lý trùng tương đương.
+For critical business operations, nonce consumption and transaction state recording should be coordinated within a durable transaction or equivalent duplicate-prevention mechanism.
 
-## 4. Nonce trong OpenID Connect
+## 4. Nonces in OpenID Connect
 
-OIDC dùng claim `nonce` để liên kết ID Token với Authentication Request. Client có thể tạo nonce, gửi trong request và lưu giá trị gắn với transaction. Nếu request đã gửi nonce, ID Token trả về phải chứa giá trị tương ứng theo OIDC Core.
+OIDC uses the `nonce` claim to bind an ID Token to an Authentication Request. The client can generate a nonce, send it in the request, and store the value associated with the transaction. If the request included a nonce, the returned ID Token must contain the matching value per OIDC Core.
 
-Quy trình:
+Flow:
 
-1. Client tạo nonce ngẫu nhiên riêng cho Authentication Request.
-2. Client lưu nonce cùng state/transaction đang chờ.
-3. Client gửi nonce tới OpenID Provider.
-4. OP đưa nonce vào ID Token khi request có nonce.
-5. Client xác minh chữ ký, issuer, audience, thời gian và các quy tắc ID Token.
-6. Client so sánh nonce trong ID Token với giá trị của đúng transaction.
-7. Client từ chối nếu nonce thiếu, sai hoặc transaction không còn hiệu lực; sau đó tiêu thụ transaction.
+1. Client generates a fresh random nonce for the Authentication Request.
+2. Client stores the nonce alongside the pending state/transaction.
+3. Client sends the nonce to the OpenID Provider.
+4. OP embeds the nonce in the ID Token when the request contained one.
+5. Client verifies signature, issuer, audience, timestamps, and ID Token rules.
+6. Client compares the `nonce` in the ID Token against the value for that exact transaction.
+7. Client rejects if the nonce is missing, wrong, or the transaction is no longer valid; then consumes the transaction.
 
-OIDC nonce giúp ngăn ID Token từ một lần đăng nhập trước bị gắn nhầm vào giao dịch hiện tại. Nó không biến access token bearer thành proof-of-possession và không tự ngăn việc phát lại một API request đã được xác thực.
+An OIDC nonce prevents an ID Token from a previous login from being injected into the current transaction. It does not turn a bearer access token into proof-of-possession and does not inherently prevent replaying an authenticated API request.
 
-`state` và PKCE vẫn có vai trò riêng:
+`state` and PKCE still serve distinct roles:
 
-- `state` liên kết request với callback và hỗ trợ bảo vệ luồng điều hướng khỏi CSRF.
-- `nonce` liên kết ID Token với Authentication Request.
-- PKCE ràng buộc việc đổi authorization code với client giữ `code_verifier`.
+- `state` links the request to the callback and helps protect the redirect flow against CSRF.
+- `nonce` links the ID Token to the Authentication Request.
+- PKCE binds exchanging the authorization code to the client holding `code_verifier`.
 
-Không dùng nonce thay state hoặc PKCE; cũng không coi việc kiểm tra nonce là thay thế xác minh chữ ký và issuer của ID Token.
+Do not use `nonce` in place of `state` or PKCE; nor treat nonce checking as a replacement for verifying the ID Token's signature and issuer.
 
-## 5. Nonce trong DPoP và proof-of-possession
+## 5. Nonces in DPoP and Proof-of-Possession
 
-### 5.1. Vì sao bearer token cần ràng buộc người gửi?
+### 5.1. Why Do Bearer Tokens Need Sender Binding?
 
-Với bearer token, việc có token là đủ để sử dụng. Proof-of-possession (PoP) thay đổi mô hình: client phải chứng minh đang kiểm soát khóa được ràng buộc với token.
+With a bearer token, having the token is enough to use it. Proof-of-possession (PoP) changes the model: the client must prove control over the key bound to the token.
 
-DPoP là cơ chế ở tầng ứng dụng trong OAuth 2.0 để client tạo proof JWT ký bằng khóa riêng. Access token có thể được ràng buộc với public key tương ứng; resource server kiểm tra proof và token binding trước khi chấp nhận request.
+DPoP is an application-layer mechanism in OAuth 2.0 allowing a client to create a proof JWT signed with a private key. The access token can be bound to the corresponding public key; the resource server checks both the proof and token binding before accepting the request.
 
-Một DPoP proof thường chứa các thông tin như:
+A DPoP proof typically contains details such as:
 
-- `jti`: định danh proof duy nhất;
+- `jti`: unique proof identifier;
 - `htm`: HTTP method;
 - `htu`: HTTP target URI;
-- `iat`: thời điểm tạo proof;
-- `ath`: hash của access token khi proof được gửi cùng access token;
-- `nonce`: challenge nonce nếu server yêu cầu.
+- `iat`: proof creation timestamp;
+- `ath`: hash of the access token when the proof accompanies an access token;
+- `nonce`: challenge nonce if required by the server.
 
-DPoP proof không phải access token. Nó là bằng chứng client đang giữ khóa và proof được tạo cho một request cụ thể.
+A DPoP proof is not an access token. It is evidence that the client holds the key and that the proof was created for a specific request.
 
-### 5.2. Server nonce trong DPoP
+### 5.2. Server Nonces in DPoP
 
-Authorization server hoặc resource server có thể yêu cầu client sử dụng nonce bằng cách gửi challenge nonce trong response. Client tạo DPoP proof tiếp theo và đưa nonce vào claim `nonce`.
+An authorization server or resource server can require the client to use a nonce by sending a challenge nonce in a response. The client creates a subsequent DPoP proof and includes the nonce in the `nonce` claim.
 
-Verifier kiểm tra nonce proof khớp nonce server đã phát hành và nonce vẫn trong thời hạn. Nonce server giúp chống việc kẻ tấn công tạo trước proof hoặc dùng proof trong một challenge/ngữ cảnh khác. Tuy nhiên, nếu cùng nonce vẫn được chấp nhận cho nhiều proof trong cửa sổ hiệu lực, một proof đã bị thu thập vẫn có thể bị gửi lại trong cửa sổ đó. Khi cần chống phát lại proof đã dùng, verifier còn phải áp dụng phát hiện `jti` trùng lặp hoặc cơ chế trạng thái one-time tương đương.
+The verifier checks that the proof's nonce matches a server-issued nonce and is still valid. Server nonces help prevent attackers from pre-generating proofs or using proofs in another challenge/context. However, if the same nonce remains accepted for multiple proofs within its validity window, an intercepted proof could still be re-sent within that window. When preventing replay of already-used proofs is required, the verifier must also enforce duplicate `jti` detection or an equivalent one-time state mechanism.
 
-Cần phân biệt:
+Distinguish:
 
-- nonce do server phát hành là challenge;
-- nonce được client đưa vào proof là bằng chứng trả lời challenge;
-- `jti` của proof định danh proof cụ thể;
-- `iat` giới hạn tuổi proof;
-- `htm`/`htu` gắn proof với method và URI;
-- `ath` gắn proof với access token được dùng.
+- server-issued nonce is the challenge;
+- client-provided nonce in the proof is the response to the challenge;
+- proof `jti` identifies the specific proof;
+- `iat` limits proof age;
+- `htm`/`htu` tie the proof to method and URI;
+- `ath` ties the proof to the access token being used.
 
-DPoP nonce không phải claim `nonce` của ID Token OIDC, dù tên giống nhau.
+A DPoP nonce is not the OIDC ID Token `nonce` claim, even though they share the same name.
 
-### 5.3. Ràng buộc access token với khóa
+### 5.3. Binding Access Tokens to Keys
 
-Trong DPoP, access token có thể chứa confirmation claim `cnf` với thumbprint của public key (ví dụ `jkt`). Resource server xác minh proof được ký bởi private key tương ứng với public key mà token ràng buộc.
+In DPoP, an access token can carry a `cnf` confirmation claim containing the public key's thumbprint (e.g., `jkt`). The resource server verifies that the proof is signed by the private key corresponding to the public key bound to the token.
 
-Nếu kẻ tấn công chỉ đánh cắp access token nhưng không có private key, họ không thể tạo proof hợp lệ cho request. Nếu token và private key cùng bị xâm nhập, cơ chế này không còn ngăn được kẻ tấn công.
+If an attacker steals only the access token without the private key, they cannot create a valid proof for a request. If both the token and private key are compromised, this mechanism no longer stops the attacker.
 
-DPoP giảm nguy cơ sử dụng token bị đánh cắp đơn lẻ; nó không thay thế bảo vệ thiết bị, khóa, TLS, TTL, authorization và giám sát.
+DPoP reduces the risk of using an isolated stolen token; it does not replace protecting devices, keys, TLS, TTL, authorization, and monitoring.
 
-### 5.4. Không tự mở rộng ý nghĩa chuẩn của DPoP
+### 5.4. Do Not Extend Standard DPoP Semantics Arbitrarily
 
-DPoP chuẩn ràng buộc proof với HTTP method, URI, access token và các thông tin proof như `jti`, `iat`, nonce. Nó không mặc định ký toàn bộ request body. Nếu ứng dụng cần chống thay đổi hoặc phát lại nội dung body cụ thể, phải dùng cơ chế request signing/body digest có đặc tả rõ ràng, canonicalization thống nhất và kiểm tra ở bên nhận.
+Standard DPoP binds the proof to the HTTP method, URI, access token, and proof attributes like `jti`, `iat`, and `nonce`. It does not sign the entire request body by default. If an application needs to prevent tampering or replay of specific body contents, it must use a request-signing/body-digest mechanism with an explicit specification, agreed canonicalization, and recipient verification.
 
-Không tự thêm claim body hash rồi tuyên bố đó là DPoP chuẩn. Có thể thiết kế extension hoặc dùng chuẩn ký thông điệp HTTP phù hợp, nhưng mọi bên phải thống nhất semantics và cách canonicalize dữ liệu.
+Do not invent a body hash claim and claim it is standard DPoP. Extensions or appropriate HTTP message signing standards can be used, provided all parties agree on semantics and data canonicalization.
 
-## 6. Thời hạn ngắn: thu hẹp cửa sổ replay
+## 6. Short Lifetimes: Narrowing the Replay Window
 
-### 6.1. Access token TTL ngắn
+### 6.1. Short Access Token TTL
 
-Claim `exp` xác định thời điểm JWT hết hạn. Access token có TTL ngắn làm giảm khoảng thời gian kẻ tấn công có thể sử dụng bearer token bị lộ.
+The `exp` claim specifies when a JWT expires. Access tokens with short TTLs reduce the time window during which an attacker can use an exposed bearer token.
 
-TTL nên được chọn dựa trên:
+TTL should be chosen based on:
 
-- độ nhạy cảm của API và dữ liệu;
-- scope/permission được cấp;
-- loại client và khả năng bảo vệ token;
-- khả năng revoke/introspection hoặc kiểm tra trạng thái;
-- tần suất refresh và năng lực authorization server;
-- yêu cầu trải nghiệm và khả năng chịu lỗi.
+- sensitivity of the API and data;
+- granted scopes/permissions;
+- client type and token protection capability;
+- revocation/introspection or state-checking capability;
+- refresh frequency and authorization server capacity;
+- user experience and fault tolerance requirements.
 
-Không có một giá trị TTL duy nhất đúng cho mọi hệ thống. Một access token có quyền thanh toán hoặc quản trị có thể cần TTL ngắn hơn token chỉ đọc dữ liệu ít nhạy cảm.
+There is no single TTL value right for every system. An access token with payment or administrative permissions may need a shorter TTL than a read-only token for low-sensitivity data.
 
-### 6.2. TTL ngắn không ngăn replay trong cửa sổ hợp lệ
+### 6.2. Short TTL Does Not Prevent Replay Within the Valid Window
 
-Giả sử access token có TTL 5 phút và bị đánh cắp ngay sau khi phát hành. Kẻ tấn công vẫn có thể sử dụng nó trong gần 5 phút nếu resource server chấp nhận bearer token.
+Suppose an access token has a 5-minute TTL and is stolen right after issuance. An attacker can still use it for nearly 5 minutes if the resource server accepts bearer tokens.
 
-Do đó:
+Therefore:
 
-- TTL ngắn **giảm thời gian phơi nhiễm**;
-- nonce/challenge **liên kết thông điệp với giao dịch**;
-- `jti` và replay cache **phát hiện hoặc từ chối lần dùng lặp**;
-- PoP **ràng buộc người gửi với khóa**;
-- request binding **giới hạn proof vào ngữ cảnh request**;
-- revoke/introspection **cho phép kiểm tra trạng thái hiện tại**.
+- Short TTL **reduces exposure time**;
+- `nonce`/challenge **links a message to a transaction**;
+- `jti` and a replay cache **detect or reject duplicate use**;
+- PoP **binds the sender to a key**;
+- request binding **restricts the proof to request context**;
+- revocation/introspection **allows checking current status**.
 
-Các biện pháp bổ sung nhau, không thay thế nhau.
+These controls complement rather than replace each other.
 
-### 6.3. Kiểm tra iat, exp và nbf
+### 6.3. Validating iat, exp, and nbf
 
-Verifier nên kiểm tra:
+Verifiers should validate that:
 
-- `exp` tồn tại nếu token profile yêu cầu và có kiểu NumericDate hợp lệ;
-- token chưa hết hạn, với clock skew nhỏ được cấu hình;
-- `iat` không nằm trong tương lai vượt leeway;
-- tuổi token không vượt giới hạn tối đa của profile;
-- `nbf` nếu có phải phù hợp thời điểm hiện tại;
-- thời gian phát hành và hết hạn không mâu thuẫn.
+- `exp` is present if required by the token profile and is a valid NumericDate;
+- the token has not expired, allowing a small configured clock skew;
+- `iat` is not in the future beyond leeway;
+- token age does not exceed the profile's maximum limit;
+- `nbf`, if present, is valid relative to current time;
+- issuance and expiration timestamps do not contradict each other.
 
-Với proof ngắn hạn, verifier thường cần kiểm tra `iat` nằm trong một cửa sổ tuổi hẹp hơn TTL access token. Không chỉ kiểm tra `exp`: một proof có thể được phát hành từ lâu nhưng vẫn chưa hết hạn theo một cấu hình quá rộng.
+For short-lived proofs, verifiers typically need to check that `iat` lies within an age window narrower than the access token TTL. Do not check only `exp`: a proof could have been issued long ago yet still not be expired under an overly permissive configuration.
 
-### 6.4. Clock skew và đồng bộ thời gian
+### 6.4. Clock Skew and Time Synchronization
 
-Các node có thể lệch đồng hồ. Nếu mỗi node dùng một leeway khác nhau, token/proof có thể được chấp nhận ở node này nhưng bị từ chối ở node khác.
+Nodes can experience clock drift. If each node uses a different leeway, a token/proof might be accepted on one node and rejected on another.
 
-- Đồng bộ đồng hồ bằng nguồn thời gian tin cậy.
-- Đặt clock skew nhỏ, thống nhất.
-- Tính thời gian replay cache bao phủ cả cửa sổ chấp nhận và leeway.
-- Không tăng leeway lớn để che lỗi đồng bộ.
-- Dùng UTC/NumericDate nhất quán khi tạo và xác minh.
+- Synchronize clocks using a trusted time source.
+- Configure a small, uniform clock skew.
+- Size replay cache retention to cover both the acceptance window and leeway.
+- Do not inflate leeway to mask synchronization errors.
+- Consistently use UTC/NumericDate when issuing and verifying.
 
-## 7. jti và replay cache cho JWT dùng một lần
+## 7. jti and Replay Caches for One-Time JWTs
 
-### 7.1. jti không tự tạo one-time semantics
+### 7.1. jti Does Not Automatically Create One-Time Semantics
 
-`jti` là registered claim định danh JWT. Issuer nên tạo giá trị duy nhất cho mỗi token trong phạm vi phù hợp. Tuy nhiên, cùng một JWT có thể được gửi nhiều lần và vẫn có cùng `jti`; verifier chỉ từ chối lần thứ hai nếu có lưu trạng thái đã dùng.
+`jti` is a registered claim identifying a JWT. Issuers should generate a unique value per token within the appropriate scope. However, the exact same JWT can be sent multiple times with the same `jti`; the verifier only rejects the second attempt if it tracks used state.
 
-Một verifier có thể xây dựng replay key từ:
+A verifier can construct a replay key from:
 
 - issuer (`iss`);
-- client hoặc subject theo profile;
-- loại token/purpose;
+- client or subject per profile;
+- token type/purpose;
 - `jti`.
 
-Namespace tránh việc hai issuer độc lập vô tình dùng cùng một `jti` hoặc một loại token bị lẫn với loại khác.
+Namespacing avoids collisions if two independent issuers happen to generate the same `jti` or if different token types mix.
 
-### 7.2. Khi nào cần lưu jti đã dùng?
+### 7.2. When Must Used jti Values Be Stored?
 
-Replay cache phù hợp với:
+A replay cache suits:
 
-- JWT client assertion dùng một lần để xác thực client;
-- JWT bearer assertion trong một giao thức yêu cầu chống replay;
-- token xác nhận một hành động hoặc giao dịch duy nhất;
-- proof JWT có `jti` cần từ chối sử dụng lại;
-- thông điệp ký có thời hạn ngắn và semantics one-time.
+- single-use JWT client assertions for client authentication;
+- JWT bearer assertions in a protocol requiring replay prevention;
+- tokens confirming a single action or transaction;
+- proof JWTs with `jti` whose reuse must be rejected;
+- short-lived signed messages with one-time semantics.
 
-Không phải mọi access token JWT đều cần đánh dấu `jti` đã dùng sau request đầu tiên. Access token thường được thiết kế để dùng nhiều lần trong TTL; nếu resource server tiêu thụ `jti` sau request đầu, token sẽ không thể gọi API tiếp theo. Chỉ áp dụng one-time semantics khi giao thức hoặc nghiệp vụ thực sự yêu cầu.
+Not every JWT access token should have its `jti` marked as used after the first request. Access tokens are usually designed for reuse within their TTL; if the resource server consumes `jti` on the first request, the token cannot make subsequent API calls. Apply one-time semantics only when the protocol or business logic genuinely requires it.
 
-### 7.3. Thao tác insert-if-absent nguyên tử
+### 7.3. Atomic insert-if-absent Operation
 
-Một mẫu replay cache:
+A replay cache pattern:
 
 ~~~text
 function acceptOneTimeJwt(token):
@@ -286,76 +286,76 @@ function acceptOneTimeJwt(token):
     return ACCEPT
 ~~~
 
-Điểm quyết định là `insertIfAbsent` phải nguyên tử. Không dùng thao tác riêng biệt `GET` rồi `SET`, vì hai request đồng thời có thể cùng thấy key chưa tồn tại và cùng được chấp nhận.
+The critical point is that `insertIfAbsent` must be atomic. Do not use separate `GET` then `SET` operations, because two concurrent requests could both observe the key missing and both be accepted.
 
-TTL của cache entry phải bao phủ toàn bộ khoảng thời gian token còn có thể được chấp nhận, gồm leeway và độ trễ cần thiết. Nếu xóa entry quá sớm, token cũ có thể được replay trong khi verifier vẫn chấp nhận theo clock skew.
+Cache entry TTL must cover the entire period during which the token can still be accepted, including leeway and necessary propagation delay. If an entry expires too early, an old token could be replayed while the verifier still accepts it under clock skew.
 
-## 8. Ràng buộc proof với ngữ cảnh yêu cầu
+## 8. Binding Proofs to Request Context
 
-Một proof hoặc token cần được kiểm tra trong ngữ cảnh mà nó được tạo ra. Tùy giao thức, ngữ cảnh có thể gồm:
+A proof or token must be validated within the context for which it was created. Depending on the protocol, context may include:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Issuer | Ai phát hành token/proof |
-| Subject | Danh tính hoặc chủ thể được đại diện |
-| Client/actor | Thành phần đang thực hiện request |
-| Audience/resource | API hoặc tài nguyên đích |
+| Issuer | Who issued the token/proof |
+| Subject | Represented identity or principal |
+| Client/actor | Party executing the request |
+| Audience/resource | Target API or resource |
 | HTTP method | GET, POST, PATCH, DELETE... |
-| Target URI | Endpoint cụ thể mà proof được tạo cho |
-| Access token hash | Token mà proof đang sử dụng |
-| Transaction ID | Giao dịch nghiệp vụ đang chờ |
-| Tenant | Phạm vi tổ chức/dữ liệu |
-| Purpose/action | Hành động cụ thể như xác nhận thanh toán |
-| Body digest | Hash nội dung request nếu cơ chế ký hỗ trợ và quy định rõ |
+| Target URI | Specific endpoint the proof was created for |
+| Access token hash | The token being used with the proof |
+| Transaction ID | Pending business transaction |
+| Tenant | Organization/data scope |
+| Purpose/action | Specific action such as payment confirmation |
+| Body digest | Request body hash if supported and explicitly defined by the signing scheme |
 
-### 8.1. Audience và resource
+### 8.1. Audience and Resource
 
-`aud` ràng buộc token với recipient dự kiến. Verifier phải kiểm tra audience phù hợp với API hiện tại. Không chấp nhận token chỉ vì chữ ký đúng.
+`aud` binds a token to its intended recipient. The verifier must confirm the audience matches the current API. Do not accept a token just because its signature is valid.
 
-Tuy nhiên, audience đúng không ngăn replay tại đúng API đó. Nếu bearer token dành cho Payments API bị đánh cắp, kẻ tấn công vẫn có thể gửi tới Payments API cho đến khi token hết hạn hoặc bị chặn. Cần PoP, request binding hoặc kiểm tra trạng thái nếu threat model yêu cầu.
+However, a matching audience does not stop replay at that exact API. If a bearer token intended for the Payments API is stolen, an attacker can still send it to the Payments API until it expires or is blocked. PoP, request binding, or state checks are needed if the threat model demands it.
 
-### 8.2. HTTP method và URI
+### 8.2. HTTP Method and URI
 
-Proof gắn với `POST /payments/confirm` không nên được chấp nhận cho `DELETE /payments/123` hoặc một URI khác. DPoP dùng `htm` và `htu` để ràng buộc proof với method và target URI theo quy tắc chuẩn.
+A proof bound to `POST /payments/confirm` must not be accepted for `DELETE /payments/123` or a different URI. DPoP uses `htm` and `htu` to bind proofs to the method and target URI per standard rules.
 
-Khi xác minh URI, các bên phải áp dụng cùng quy tắc chuẩn hóa. Reverse proxy có thể thay đổi scheme, host hoặc path được nhìn thấy ở phía ứng dụng. Chỉ tin forwarded headers từ proxy được cấu hình tin cậy; không lấy Host hoặc forwarding header do client tự khai để tạo ngữ cảnh xác minh.
+When verifying URIs, both sides must apply identical normalization rules. Reverse proxies can alter the scheme, host, or path observed by the application. Only trust forwarded headers from explicitly trusted proxies; never use client-supplied `Host` or forwarding headers to construct verification context.
 
-Không tự ý decode, đổi thứ tự query parameters hoặc chuẩn hóa path khác nhau giữa signer và verifier. Nếu hai bên tính URI khác nhau, proof hợp lệ có thể bị từ chối hoặc binding có thể bị suy yếu.
+Do not arbitrarily decode, reorder query parameters, or normalize paths differently between signer and verifier. If both sides compute different URIs, legitimate proofs may be rejected or binding weakened.
 
-### 8.3. Access token hash
+### 8.3. Access Token Hash
 
-Với DPoP, `ath` là hash của access token theo quy tắc giao thức. Nó liên kết proof với đúng access token đang được gửi. Proof được tạo cho token A không thể tùy ý dùng kèm token B nếu verifier kiểm tra `ath`.
+With DPoP, `ath` is the hash of the access token per protocol rules. It links the proof to the exact access token being sent. A proof created for token A cannot be arbitrarily paired with token B if the verifier checks `ath`.
 
-Không tự thay thuật toán hash hoặc cách mã hóa digest. Hãy tuân thủ chính xác profile DPoP và thư viện JOSE tương thích.
+Do not swap hash algorithms or digest encodings on your own. Strictly follow the DPoP profile and compatible JOSE libraries.
 
-### 8.4. Body digest và request signing
+### 8.4. Body Digest and Request Signing
 
-Nếu nghiệp vụ yêu cầu proof bao phủ nội dung body, phải xác định:
+If business logic requires proofs to cover body contents, specify:
 
-- byte sequence nào được hash;
-- encoding và canonicalization của JSON;
-- có tính các header quan trọng hay không;
-- digest được ký ở đâu và bằng thuật toán nào;
-- server kiểm tra digest trên đúng byte nhận được hay trên bản parse/serialize lại;
-- cách xử lý content encoding, multipart hoặc streaming body.
+- which byte sequence is hashed;
+- JSON encoding and canonicalization;
+- whether critical headers are included;
+- where and with what algorithm the digest is signed;
+- whether the server verifies the digest over the exact received bytes or a re-parsed/re-serialized version;
+- how content encoding, multipart, or streaming bodies are handled.
 
-JSON có thể có nhiều biểu diễn byte khác nhau nhưng cùng ý nghĩa. Nếu signer hash JSON trước serialization còn server hash JSON sau khi serialize lại, digest có thể khác. Ngược lại, nếu canonicalization không rõ, hai payload khác nhau có thể bị coi là tương đương.
+JSON can have multiple byte representations with identical semantics. If the signer hashes JSON before serialization while the server hashes JSON after re-serializing, digests may differ. Conversely, if canonicalization is ambiguous, two different payloads could be treated as equivalent.
 
-DPoP chuẩn không tự ràng buộc body. Với yêu cầu ký request đầy đủ, cân nhắc chuẩn HTTP Message Signatures (RFC 9421) hoặc profile ứng dụng được đặc tả rõ, thay vì tự thêm một claim tùy ý rồi gọi đó là DPoP.
+Standard DPoP does not automatically bind the body. For full request signing needs, consider HTTP Message Signatures (RFC 9421) or a clearly specified application profile rather than adding an arbitrary claim and calling it DPoP.
 
-## 9. Kết hợp nonce, thời hạn, jti và request binding
+## 9. Combining Nonces, Lifetimes, jti, and Request Binding
 
-Một mô hình proof one-time có thể dùng:
+A one-time proof model might use:
 
-- server tạo nonce ngẫu nhiên và gắn với client/session/operation;
-- client tạo proof JWT có `jti` mới, `iat` mới và nonce challenge;
-- proof mang audience/resource, method/URI hoặc các thành phần request theo profile;
-- proof được ký bằng private key mà client kiểm soát;
-- server xác minh chữ ký, key binding, nonce, thời gian, request context;
-- server tiêu thụ nonce và `jti` theo thao tác nguyên tử;
-- server chỉ thực hiện nghiệp vụ sau khi proof được chấp nhận.
+- server generates a random nonce bound to client/session/operation;
+- client creates a proof JWT with a fresh `jti`, fresh `iat`, and the challenge nonce;
+- proof carries audience/resource, method/URI, or request elements per profile;
+- proof is signed with the client-controlled private key;
+- server verifies signature, key binding, nonce, timestamps, and request context;
+- server atomically consumes the nonce and `jti`;
+- server executes business logic only after the proof is accepted.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -363,117 +363,117 @@ sequenceDiagram
     participant S as Server
     participant R as Replay Store
 
-    C->>S: Yêu cầu challenge cho operation
-    S->>R: Lưu nonce + context + expiry
+    C->>S: Request challenge for operation
+    S->>R: Store nonce + context + expiry
     S-->>C: Nonce challenge
-    C->>C: Tạo proof (jti, iat, nonce, request binding)
+    C->>C: Create proof (jti, iat, nonce, request binding)
     C->>S: Request + access token + proof
     S->>S: Verify token, proof, key, time, method/URI
     S->>R: Atomic consume nonce/jti
-    alt Challenge còn hợp lệ và chưa dùng
-        R-->>S: Consume thành công
-        S->>S: Thực hiện operation
-        S-->>C: Kết quả
-    else Đã hết hạn hoặc đã dùng
-        R-->>S: Consume thất bại
-        S-->>C: Từ chối request
+    alt Challenge is valid and unused
+        R-->>S: Consume succeeds
+        S->>S: Execute operation
+        S-->>C: Result
+    else Expired or already used
+        R-->>S: Consume fails
+        S-->>C: Reject request
     end
 ~~~
 
-Trình tự có thể khác theo giao thức cụ thể. Điều quan trọng là không thực hiện side effect trước khi xác minh proof và bảo đảm trạng thái one-time không bị race.
+The sequence may vary by specific protocol. What matters is not executing side effects before verifying the proof and ensuring one-time state is free from race conditions.
 
-## 10. Thời hạn nonce và cache entry
+## 10. Nonce and Cache Entry Lifetimes
 
-Nonce/challenge thường cần thời hạn ngắn để giảm cơ hội bị đánh cắp và phát lại. Thời hạn phải đủ để client nhận challenge, tạo proof và gửi request trong điều kiện mạng thực tế.
+Nonces/challenges usually require short lifetimes to reduce theft and replay opportunities. The lifetime must be long enough for the client to receive the challenge, generate the proof, and send the request under realistic network conditions.
 
-Khi chọn TTL, cân nhắc:
+When choosing TTL, consider:
 
-- độ trễ mạng p95/p99;
-- thao tác người dùng có cần xác nhận hoặc tương tác không;
-- thời gian client tạo proof;
-- clock skew giữa client/server;
-- số lần retry được phép;
-- độ trễ đồng bộ trạng thái giữa các node;
-- mức độ nhạy cảm của operation.
+- p95/p99 network latency;
+- whether the user action requires confirmation or interaction;
+- client proof generation time;
+- client/server clock skew;
+- allowed retry count;
+- state synchronization latency across nodes;
+- sensitivity of the operation.
 
-Không dùng TTL dài chỉ để tránh người dùng phải lấy challenge lại. Với thao tác có tương tác lâu, có thể tách transaction lifetime khỏi proof nonce lifetime: transaction có thể còn chờ, nhưng mỗi proof cần nonce mới theo chính sách.
+Do not use long TTLs merely to avoid having users fetch a fresh challenge. For long-running interactive operations, separate transaction lifetime from proof nonce lifetime: the transaction may remain pending while each proof requires a fresh nonce per policy.
 
-Replay cache phải giữ entry ít nhất đến khi token/proof không còn được chấp nhận ở bất kỳ verifier nào. Nếu `exp` là 10:00 và server chấp nhận clock skew 30 giây, entry không nên bị xóa trước khi mọi verifier chắc chắn từ chối token sau cửa sổ đó. Cần tính thêm độ trễ replication hoặc propagation nếu cache phân tán.
+The replay cache must keep entries at least until the token/proof is no longer accepted by any verifier. If `exp` is 10:00 and the server accepts 30 seconds of clock skew, the entry must not be deleted before every verifier reliably rejects the token past that window. Account for replication or propagation delay if the cache is distributed.
 
-## 11. Concurrency, retry và phân tán
+## 11. Concurrency, Retries, and Distributed Systems
 
-### 11.1. Race condition khi dùng một nonce
+### 11.1. Race Conditions When Using a Nonce
 
-Hai request có thể cùng trình một nonce hợp lệ gần như đồng thời. Nếu hệ thống chỉ đọc trạng thái rồi mới ghi used, cả hai có thể vượt qua.
+Two requests can present the same valid nonce almost simultaneously. If the system simply reads state and then writes used, both can slip through.
 
-Giải pháp:
+Solutions:
 
-- thao tác compare-and-set hoặc insert-if-absent nguyên tử;
-- khóa theo transaction/nonce khi cần;
-- unique constraint trong kho dữ liệu bền vững;
-- cập nhật trạng thái transaction và side effect trong cùng ranh giới giao dịch nếu có thể;
-- idempotency record cho kết quả nghiệp vụ khi client retry.
+- atomic compare-and-set or insert-if-absent operations;
+- transaction/nonce locking when needed;
+- unique constraints in a durable data store;
+- updating transaction state and side effects within the same transaction boundary if possible;
+- idempotency records for business results when clients retry.
 
-### 11.2. Nhiều node và nhiều region
+### 11.2. Multiple Nodes and Multiple Regions
 
-Replay cache local trên từng node không đủ nếu cùng một proof có thể được gửi tới node khác. Ví dụ request đầu tới Region A, request phát lại tới Region B trước khi trạng thái replay được đồng bộ; cả hai có thể được chấp nhận.
+Per-node local replay caches are insufficient if the same proof can reach another node. For example, the first request hits Region A, and a replay hits Region B before replay state synchronizes; both could be accepted.
 
-Các lựa chọn:
+Options:
 
-- kho trạng thái dùng chung với consistency phù hợp;
-- phân vùng nonce theo transaction và định tuyến request về một vùng có thẩm quyền;
-- dùng cơ chế consensus/atomic uniqueness khi mức rủi ro yêu cầu;
-- dùng lease hoặc partitioned ownership có giới hạn rõ;
-- chấp nhận cửa sổ propagation chỉ khi threat model và nghiệp vụ cho phép.
+- shared state store with appropriate consistency;
+- partitioning nonces by transaction and routing requests to an authoritative region;
+- consensus/atomic uniqueness mechanisms when risk demands it;
+- bounded leases or partitioned ownership;
+- accepting propagation windows only when the threat model and business permit.
 
-Không giả định eventual consistency đủ cho one-time payment hoặc thao tác không thể hoàn tác. Với hành động tài chính hoặc side effect quan trọng, cần kiểm soát duplicate ở tầng nghiệp vụ/database.
+Do not assume eventual consistency suffices for one-time payments or irreversible operations. For financial actions or critical side effects, enforce duplicate control at the business/database layer.
 
-### 11.3. Retry không đồng nghĩa replay attack
+### 11.3. Retry Does Not Equal Replay Attack
 
-Client có thể không nhận được response dù server đã thực hiện operation. Khi retry, cùng một request có thể xuất hiện lần nữa. Hệ thống cần phân biệt retry hợp lệ và replay độc hại bằng transaction/idempotency key, proof mới hoặc trạng thái giao dịch.
+A client may fail to receive a response even though the server already executed the operation. On retry, the same request can appear again. The system must distinguish legitimate retries from malicious replays using transaction/idempotency keys, fresh proofs, or transaction state.
 
-- **Nonce/proof one-time:** bảo đảm proof cụ thể chỉ được chấp nhận một lần.
-- **Idempotency key:** cho phép cùng một thao tác được gửi lại mà không thực hiện side effect lần hai, thường trả lại kết quả đã lưu.
-- **Transaction ID:** liên kết các lần thử vào cùng một nghiệp vụ.
-- **Replay cache:** từ chối credential/proof đã được dùng.
+- **One-time nonce/proof:** ensures a specific proof is accepted only once.
+- **Idempotency key:** allows the same logical operation to be re-sent without executing side effects twice, typically returning the saved result.
+- **Transaction ID:** links attempts to the same business workflow.
+- **Replay cache:** rejects already-used credentials/proofs.
 
-Idempotency key không phải bằng chứng xác thực và không thay thế nonce/PoP. Một kẻ tấn công có thể gửi idempotency key giống request hợp lệ; server vẫn phải xác minh quyền và proof. Ngược lại, từ chối mọi request retry chỉ vì nonce đã dùng có thể làm client không khôi phục được kết quả khi response bị mất.
+An idempotency key is not authentication evidence and does not replace nonces/PoP. An attacker can submit the same idempotency key as a legitimate request; the server must still verify authorization and proofs. Conversely, rejecting every retry solely because the nonce was used can prevent the client from recovering the outcome when a response is lost.
 
-### 11.4. Thứ tự xử lý với side effect
+### 11.4. Processing Order with Side Effects
 
-Với giao dịch nhạy cảm, cần phối hợp:
+For sensitive transactions, coordinate:
 
-1. xác minh access token và proof;
-2. kiểm tra request context và quyền;
-3. kiểm tra trạng thái transaction;
-4. tiêu thụ proof/nonce một cách nguyên tử;
-5. ghi nhận operation hoặc idempotency result;
-6. thực hiện side effect theo transaction/outbox phù hợp;
-7. trả kết quả và ghi audit.
+1. verify access token and proof;
+2. validate request context and authorization;
+3. check transaction state;
+4. atomically consume proof/nonce;
+5. record operation or idempotency result;
+6. execute side effects via appropriate transaction/outbox;
+7. return result and record audit log.
 
-Nếu hệ thống không thể gộp tất cả trong một transaction, phải có state machine và cơ chế recovery rõ ràng. Tránh tình huống nonce đã consumed nhưng nghiệp vụ chưa thực hiện và không thể retry, hoặc nghiệp vụ đã thực hiện nhưng nonce chưa consumed nên bị chạy lại.
+If everything cannot fit in one transaction, define an explicit state machine and recovery mechanism. Avoid cases where the nonce is consumed yet the business action never ran and cannot retry, or where the business action executed yet the nonce remained unconsumed and ran again.
 
-## 12. Ví dụ: xác nhận thanh toán một lần
+## 12. Example: One-Time Payment Confirmation
 
-Một ứng dụng yêu cầu người dùng xác nhận khoản thanh toán. Chỉ có access token bearer ngắn hạn là chưa đủ để ngăn request bị phát lại trong thời hạn token.
+An application asks a user to confirm a payment. A short-lived bearer access token alone is insufficient to prevent the request from being replayed within the token's lifetime.
 
-Mô hình có challenge:
+Challenge-based model:
 
-1. Client đã có phiên và access token hợp lệ.
-2. Client yêu cầu server tạo challenge cho payment transaction cụ thể.
-3. Server tạo nonce ngẫu nhiên, liên kết với subject, client, payment ID, amount, currency, purpose và expiry.
-4. Client ký proof hoặc dùng cơ chế PoP đã thỏa thuận để chứng minh quyền kiểm soát khóa.
-5. Request gửi kèm access token, proof và payment data.
-6. Server xác minh token, chữ ký proof, nonce, transaction context và quyền.
-7. Server kiểm tra amount/currency/payment ID khớp dữ liệu giao dịch đã lưu.
-8. Server atomically consume challenge và chuyển payment transaction sang trạng thái xử lý.
-9. Nếu cùng proof hoặc challenge được gửi lại, server từ chối hoặc trả kết quả idempotent đã lưu mà không thực hiện thanh toán lần hai.
+1. Client already holds a valid session and access token.
+2. Client asks the server to create a challenge for the specific payment transaction.
+3. Server generates a random nonce, binding it to subject, client, payment ID, amount, currency, purpose, and expiry.
+4. Client signs a proof or uses the agreed PoP mechanism to prove key control.
+5. Request carries access token, proof, and payment data.
+6. Server verifies token, proof signature, nonce, transaction context, and permissions.
+7. Server confirms amount/currency/payment ID match stored transaction data.
+8. Server atomically consumes the challenge and moves the payment transaction to processing state.
+9. If the same proof or challenge is re-sent, the server rejects or returns the stored idempotent result without paying a second time.
 
-Không chỉ đưa `payment_id` vào JWT rồi coi đó là chống replay. Kẻ tấn công có thể phát lại toàn bộ JWT. Phải kiểm tra trạng thái giao dịch và đảm bảo side effect chỉ xảy ra một lần.
+Do not merely embed `payment_id` in a JWT and consider it replay protection. An attacker can replay the entire JWT. Transaction state must be checked and side effects guaranteed to run once.
 
-## 13. Mã giả tạo và xác minh challenge
+## 13. Pseudocode for Creating and Verifying Challenges
 
-### 13.1. Tạo challenge
+### 13.1. Creating a Challenge
 
 ~~~text
 function createChallenge(authenticatedContext, operation):
@@ -503,9 +503,9 @@ function createChallenge(authenticatedContext, operation):
     }
 ~~~
 
-Ví dụ dùng 32 byte ngẫu nhiên (256 bit). Kích thước thực tế phải phù hợp protocol và threat model. Giá trị nonce trả về là challenge, không phải access token.
+This example uses 32 random bytes (256 bits). Actual size must fit the protocol and threat model. The returned nonce is a challenge, not an access token.
 
-### 13.2. Xác minh proof và tiêu thụ challenge
+### 13.2. Verifying Proof and Consuming Challenge
 
 ~~~text
 function verifyOneTimeRequest(request):
@@ -542,132 +542,131 @@ function verifyOneTimeRequest(request):
     return executeOperationIdempotently(request)
 ~~~
 
-Mã giả minh họa ranh giới kiểm tra. Thực tế cần phối hợp việc tiêu thụ challenge, ghi `jti` đã dùng, idempotency result và side effect trong một giao dịch hoặc state machine bền vững. Nếu các bước không thể nằm trong cùng transaction, cần có cơ chế rollback/recovery rõ ràng để tránh trạng thái nửa chừng. Với DPoP, dùng đúng claim và quy tắc RFC 9449; không tự coi các trường pseudocode là claim chuẩn DPoP.
+The pseudocode illustrates verification boundaries. In practice, challenge consumption, recording used `jti`, idempotency results, and side effects must be coordinated in a durable transaction or state machine. If steps cannot share a single transaction, provide clear rollback/recovery mechanisms to prevent partial states. For DPoP, use exact RFC 9449 claims and rules; do not treat pseudocode fields as standard DPoP claims.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why Dangerous | Remediation |
 | --- | --- | --- |
-| Nghĩ nonce trong JWT tự ngăn token bị phát lại | Token vẫn có thể được gửi lại nguyên vẹn | Kiểm tra nonce theo transaction và trạng thái |
-| Chỉ dùng `exp` | Replay vẫn xảy ra trong TTL | Kết hợp PoP, jti/replay cache hoặc one-time challenge |
-| Dùng `jti` nhưng không lưu trạng thái đã dùng | Verifier không biết JWT đã được chấp nhận trước đó | Dùng replay cache nguyên tử khi one-time semantics cần thiết |
-| Tái sử dụng nonce | Proof cũ có thể được gắn vào giao dịch khác | Nonce mới cho từng challenge/transaction |
-| Nonce không gắn với subject/client/purpose | Challenge có thể bị chuyển giữa người dùng hoặc operation | Lưu và kiểm tra ngữ cảnh |
-| TTL challenge quá dài | Tăng cửa sổ replay | TTL ngắn theo thời gian thực hiện và threat model |
-| Replay cache local theo node | Phát lại tới node khác có thể được chấp nhận | Dùng state chung/partition có thẩm quyền |
-| Kiểm tra nonce rồi mới đánh dấu used không nguyên tử | Hai request đồng thời cùng vượt qua | Atomic consume/unique constraint |
-| Tiêu thụ nonce trước khi kiểm tra proof | Request không hợp lệ có thể làm cạn challenge | Xác minh proof và context trước; consume nguyên tử ở ranh giới commit |
-| Tin forwarded headers tùy ý | URI binding có thể bị giả mạo | Chỉ tin proxy headers từ intermediary đã cấu hình |
-| Dùng IP/User-Agent làm sender binding | Dễ thay đổi, chia sẻ hoặc giả mạo | Dùng PoP/khóa và transaction binding |
-| Coi DPoP tự ký body | Proof chuẩn không bao phủ body theo mặc định | Dùng request signing/body digest được đặc tả |
-| Nhầm idempotency key với nonce | Idempotency không chứng minh danh tính/người giữ khóa | Kết hợp idempotency với authentication và PoP |
-| Refresh token làm mới access token nhưng giữ nguyên quyền cũ | Quyền đã thu hồi có thể được cấp lại | Tính lại policy/grant trước mỗi lần refresh |
+| Thinking a nonce inside a JWT automatically prevents token replay | The token can still be re-sent intact | Validate the nonce against transaction and state |
+| Relying only on `exp` | Replay still occurs within the TTL | Combine PoP, `jti`/replay cache, or one-time challenges |
+| Using `jti` without storing used state | Verifier cannot tell the JWT was accepted before | Use an atomic replay cache when one-time semantics are needed |
+| Reusing nonces | Old proofs could be attached to another transaction | Fresh nonce per challenge/transaction |
+| Nonce not bound to subject/client/purpose | Challenge could be transferred across users or operations | Store and verify context |
+| Challenge TTL too long | Widens the replay window | Short TTL aligned with execution time and threat model |
+| Per-node local replay cache | Replay hitting another node can be accepted | Use shared state or authoritative partitioning |
+| Checking nonce then non-atomically marking used | Two concurrent requests both pass | Atomic consume/unique constraint |
+| Consuming nonce before validating proof | Invalid requests can exhaust challenges | Verify proof and context first; consume atomically at commit boundary |
+| Trusting arbitrary forwarded headers | URI binding can be spoofed | Trust proxy headers only from configured intermediaries |
+| Using IP/User-Agent as sender binding | Easily changes, is shared, or is spoofed | Use PoP/keys and transaction binding |
+| Assuming DPoP automatically signs the body | Standard proofs do not cover the body by default | Use specified request signing/body digests |
+| Confusing idempotency keys with nonces | Idempotency does not prove identity/key possession | Combine idempotency with authentication and PoP |
+| Refresh token renews access token while keeping stale permissions | Revoked permissions might be re-granted | Re-evaluate policy/grants before every refresh |
 
-## 15. Kiểm thử chống replay
+## 15. Anti-Replay Testing
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Case | Expected Result |
 | --- | --- | --- |
-| Nonce | Nonce đúng, còn hạn, đúng transaction | Chấp nhận một lần |
-| Nonce | Nonce sai hoặc không tồn tại | Từ chối |
-| Nonce | Nonce hết hạn | Từ chối |
-| Nonce | Nonce đã consumed | Từ chối lần dùng lại |
-| Context | Nonce của subject A dùng bởi subject B | Từ chối |
-| Context | Nonce của client A dùng bởi client B | Từ chối |
-| Purpose | Challenge xác nhận payment dùng cho thao tác khác | Từ chối |
-| Request binding | Proof cho POST được gửi tới DELETE | Từ chối |
-| Request binding | Proof cho URI A gửi tới URI B | Từ chối |
-| Token binding | DPoP proof gắn token A nhưng request gửi token B | Từ chối |
-| Proof age | `iat` quá cũ hoặc nằm trong tương lai ngoài leeway | Từ chối |
-| jti | Proof `jti` đã được chấp nhận trước đó | Từ chối |
-| Concurrency | Hai request đồng thời dùng cùng nonce/jti | Chỉ một request tiêu thụ thành công |
-| Distributed | Request đầu vào node/region A, replay vào B | Replay bị từ chối |
-| Lost response | Server đã xử lý nhưng client retry | Không tạo side effect lần hai; trả kết quả theo idempotency policy |
-| Access token | Bearer token bị phát lại trong TTL | Bị hạn chế bởi PoP/revoke hoặc policy được chọn; không giả định TTL tự ngăn |
-| Cache expiry | Replay entry bị xóa trước cửa sổ chấp nhận kết thúc | Test phải phát hiện và ngăn cấu hình sai |
-| Key compromise | Token và khóa PoP cùng bị lộ | Hành vi được giới hạn bằng revoke, TTL, monitoring và recovery |
+| Nonce | Valid, unexpired nonce matching transaction | Accepted once |
+| Nonce | Wrong or non-existent nonce | Rejected |
+| Nonce | Expired nonce | Rejected |
+| Nonce | Already consumed nonce | Reuse rejected |
+| Context | Subject A's nonce used by subject B | Rejected |
+| Context | Client A's nonce used by client B | Rejected |
+| Purpose | Payment confirmation challenge used for another operation | Rejected |
+| Request binding | Proof for POST sent to DELETE | Rejected |
+| Request binding | Proof for URI A sent to URI B | Rejected |
+| Token binding | DPoP proof bound to token A sent with token B | Rejected |
+| Proof age | `iat` too old or in the future outside leeway | Rejected |
+| jti | Previously accepted proof `jti` | Rejected |
+| Concurrency | Two concurrent requests using the same nonce/`jti` | Only one request consumes successfully |
+| Distributed | Initial request to node/region A, replay to B | Replay rejected |
+| Lost response | Server processed request but client retries | No second side effect; return result per idempotency policy |
+| Access token | Bearer token replayed within TTL | Mitigated by PoP/revocation or chosen policy; do not assume TTL alone stops it |
+| Cache expiry | Replay entry removed before acceptance window ends | Test must catch and prevent misconfiguration |
+| Key compromise | Both token and PoP key exposed | Impact bounded via revocation, TTL, monitoring, and recovery |
 
-Nên kiểm thử fuzzing các trường nonce, `jti`, URI, method, timestamp và token header. Kiểm thử tải đồng thời và multi-region đặc biệt quan trọng vì lỗi replay thường xuất hiện ở race condition hoặc độ trễ đồng bộ trạng thái.
+Fuzz testing should cover `nonce`, `jti`, URI, method, timestamp, and token header fields. Concurrency and multi-region load testing are especially important because replay bugs often surface in race conditions or state replication delays.
 
-## 16. Giám sát và ứng phó khi phát hiện replay
+## 16. Monitoring and Incident Response Upon Detecting Replay
 
-Các sự kiện nên được ghi nhận ở mức đủ điều tra:
+Events should be logged with enough detail for investigation:
 
-- nonce không tồn tại, hết hạn hoặc đã dùng;
-- `jti` trùng lặp;
-- DPoP proof sai method/URI hoặc token hash;
-- proof có `iat` ngoài cửa sổ;
-- sender constraint thất bại;
-- cùng transaction được gửi từ nhiều client/device;
-- cùng refresh token/proof xuất hiện bất thường;
-- replay cache lỗi, mất kết nối hoặc consistency suy giảm.
+- non-existent, expired, or already-used nonce;
+- duplicate `jti`;
+- DPoP proof method/URI or token hash mismatch;
+- proof `iat` outside window;
+- sender constraint failure;
+- same transaction sent from multiple clients/devices;
+- anomalous appearance of the same refresh token/proof;
+- replay cache failures, lost connectivity, or degraded consistency.
 
-Event nên có issuer, client, subject reference đã giả danh hóa, transaction ID, purpose, audience, reason code và thời điểm. Không log access token, refresh token, private key hoặc nonce nguyên vẹn.
+Events should include issuer, client, pseudonymized subject reference, transaction ID, purpose, audience, reason code, and timestamp. Never log raw access tokens, refresh tokens, private keys, or nonces.
 
-Khi phát hiện replay:
+When replay is detected:
 
-1. Từ chối proof/request lặp.
-2. Xác định credential, transaction, client và resource bị ảnh hưởng.
-3. Đánh giá token hoặc khóa có thể đã bị lộ hay không.
-4. Thu hồi grant/token hoặc yêu cầu xác thực lại khi cần.
-5. Bảo toàn audit event và điều tra side effect đã xảy ra.
-6. Kiểm tra cache/atomicity/replication để xác định vì sao replay vượt qua.
-7. Cập nhật policy, TTL, key binding hoặc quy trình recovery.
+1. Reject the repeated proof/request.
+2. Identify the affected credentials, transactions, clients, and resources.
+3. Assess whether tokens or keys may have been compromised.
+4. Revoke grants/tokens or require re-authentication as needed.
+5. Preserve audit events and investigate any side effects that occurred.
+6. Inspect cache/atomicity/replication to determine how any replay bypassed controls.
+7. Update policies, TTLs, key bindings, or recovery procedures.
 
-Không tự động khóa mọi tài khoản từ cùng một IP; có thể có NAT hoặc proxy dùng chung. Hành động phải dựa trên nhiều tín hiệu và phạm vi ảnh hưởng.
+Do not automatically lock all accounts sharing an IP; NAT or shared proxies may be involved. Actions must rely on multiple signals and impact scope.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-**Nonce và transaction:**
+**Nonces and transactions:**
 
-- [ ] Nonce được tạo bằng CSPRNG với entropy phù hợp.
-- [ ] Mỗi transaction/challenge có nonce riêng.
-- [ ] Nonce gắn với client, subject/session, resource và purpose khi cần.
-- [ ] Challenge có expiry ngắn và được lưu ở nơi bảo vệ.
-- [ ] Nonce được tiêu thụ nguyên tử; không chấp nhận lần dùng lại.
-- [ ] Phân biệt OIDC nonce, server challenge và DPoP nonce.
+- [ ] Nonces are generated via CSPRNG with adequate entropy.
+- [ ] Each transaction/challenge has its own nonce.
+- [ ] Nonces are bound to client, subject/session, resource, and purpose as needed.
+- [ ] Challenges have short expiry and are stored securely.
+- [ ] Nonces are consumed atomically; reuse is rejected.
+- [ ] OIDC nonces, server challenges, and DPoP nonces are kept distinct.
 
 **Token/proof freshness:**
 
-- [ ] Access token có TTL phù hợp rủi ro và audience.
-- [ ] Verifier kiểm tra `iat`, `nbf`, `exp` và clock skew.
-- [ ] Proof có `jti` mới và cửa sổ tuổi ngắn khi profile yêu cầu.
-- [ ] Replay cache giữ entry tới hết cửa sổ chấp nhận.
-- [ ] Không coi `jti`, `nonce` hoặc `exp` riêng lẻ là replay protection hoàn chỉnh.
+- [ ] Access tokens have TTLs aligned with risk and audience.
+- [ ] Verifiers check `iat`, `nbf`, `exp`, and clock skew.
+- [ ] Proofs carry fresh `jti` values and short age windows when required by profile.
+- [ ] Replay caches retain entries until the end of the acceptance window.
+- [ ] `jti`, `nonce`, or `exp` alone are never treated as complete replay protection.
 
-**Request binding và PoP:**
+**Request binding and PoP:**
 
-- [ ] Audience/resource được kiểm tra.
-- [ ] Method/URI được ràng buộc theo profile.
-- [ ] URI canonicalization và proxy trust được thống nhất.
-- [ ] DPoP proof được kiểm tra với đúng access token (`ath`) và khóa (`cnf`/key thumbprint).
-- [ ] mTLS/DPoP sender constraint được kiểm tra khi token yêu cầu.
-- [ ] Body digest chỉ dùng khi có đặc tả ký request rõ ràng.
+- [ ] Audience/resource is validated.
+- [ ] Method/URI are bound per profile.
+- [ ] URI canonicalization and proxy trust are aligned.
+- [ ] DPoP proofs are checked against the exact access token (`ath`) and key (`cnf`/key thumbprint).
+- [ ] mTLS/DPoP sender constraints are enforced when required by the token.
+- [ ] Body digests are used only with an explicit request-signing specification.
 
-**Phân tán và nghiệp vụ:**
+**Distributed systems and business logic:**
 
-- [ ] Replay cache có thao tác nguyên tử.
-- [ ] Nhiều node/region không chấp nhận cùng proof do propagation delay.
-- [ ] Retry được phân biệt với replay bằng transaction/idempotency state.
-- [ ] Side effect và trạng thái one-time có recovery/transaction rõ.
-- [ ] Có kiểm thử concurrency, lost response và replay cross-region.
+- [ ] Replay cache supports atomic operations.
+- [ ] Multiple nodes/regions cannot accept the same proof due to propagation delay.
+- [ ] Retries are distinguished from replays using transaction/idempotency state.
+- [ ] Side effects and one-time state have clear recovery/transaction handling.
+- [ ] Tests cover concurrency, lost responses, and cross-region replays.
 
-**Vận hành:**
+**Operations:**
 
-- [ ] Có metric/alert cho nonce reuse, jti duplicate và proof failure.
-- [ ] Không log token, secret, private key hoặc nonce nguyên vẹn.
-- [ ] Có quy trình revoke và điều tra credential bị lộ.
-- [ ] Có chính sách khi replay store unavailable; thao tác nhạy cảm không âm thầm bỏ qua kiểm tra one-time.
+- [ ] Metrics/alerts exist for nonce reuse, `jti` duplicates, and proof failures.
+- [ ] Raw tokens, secrets, private keys, and nonces are never logged.
+- [ ] Revocation and investigation procedures exist for compromised credentials.
+- [ ] Policy exists for replay store unavailability; sensitive operations never silently skip one-time checks.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims `jti`, `iat`, `nbf`, `exp`, `iss` và `aud`.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT theo profile và tránh nhầm lẫn giữa các loại token.
-- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): claim nonce và xác minh ID Token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof, `jti`, `htm`, `htu`, `ath`, nonce và token binding.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc access token với chứng thư client.
-- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertion và các claim dùng trong OAuth.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): ký các thành phần HTTP message và ràng buộc chữ ký với request.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và authorization server.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims `jti`, `iat`, `nbf`, `exp`, `iss`, and `aud`.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): profile-based JWT verification and avoiding token type confusion.
+- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): `nonce` claim and ID Token verification.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof, `jti`, `htm`, `htu`, `ath`, nonce, and token binding.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding access tokens to client certificates.
+- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertions and claims used in OAuth.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): signing HTTP message components and binding signatures to requests.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and authorization servers.
 
-**Ghi nhớ:** Nonce liên kết proof hoặc token với một challenge/giao dịch; thời hạn ngắn chỉ thu hẹp cửa sổ replay; `jti` chỉ là định danh cho tới khi verifier lưu trạng thái đã dùng; request binding và proof-of-possession giúp giới hạn ai có thể dùng proof và dùng trong ngữ cảnh nào. Muốn chống replay thực sự, hãy xác minh đầy đủ token/proof, kiểm tra freshness và context, tiêu thụ trạng thái one-time một cách nguyên tử, đồng thời thiết kế retry và side effect để không thực hiện giao dịch hai lần.
-
+**Remember:** A nonce links a proof or token to a challenge/transaction; short lifetimes only shrink the replay window; `jti` is merely an identifier until the verifier stores used state; request binding and proof-of-possession restrict who can use a proof and in what context. For genuine replay prevention, fully verify tokens/proofs, validate freshness and context, atomically consume one-time state, and design retries and side effects so transactions never execute twice.

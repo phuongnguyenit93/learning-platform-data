@@ -1,43 +1,43 @@
-# Recovery threat documentation — Tài liệu hóa đe dọa trong khôi phục tài khoản
+# Recovery threat documentation — Documenting threats in account recovery
 
-## 1. Tài liệu này giúp ra quyết định gì?
+## 1. What decisions does this documentation support?
 
-Một sơ đồ “gửi mã → kiểm tra mã → đặt lại mật khẩu” chưa cho biết hệ thống bảo vệ tài khoản thế nào khi hộp thư đã bị chiếm, nhân viên hỗ trợ bị đánh lừa hoặc một grant được dùng đồng thời ở hai vùng xử lý. Nếu các giả định này chỉ nằm trong trí nhớ người thiết kế, nhóm triển khai và vận hành rất dễ hiểu khác nhau về quyền mà recovery được phép cấp.
+A diagram showing "send code → verify code → reset password" does not explain how the system protects accounts when a mailbox is compromised, a support agent is deceived, or a grant is used concurrently across two processing regions. When such assumptions live only in designers' memories, implementation and operations teams easily disagree on what authority recovery may grant.
 
-**Recovery threat documentation** là hồ sơ mô tả những điều có thể gây hại trong luồng khôi phục tài khoản, điều kiện để chúng xảy ra, tác động, cách xử lý và căn cứ để kiểm tra cách xử lý đó. Hồ sơ cần giúp người đọc trả lời: “Tình huống nào đang được xét, ranh giới nào có thể bị vượt qua, ai chịu trách nhiệm và còn phần nào chưa biết?”.
+**Recovery threat documentation** is the dossier describing what can go wrong in account recovery flows, conditions enabling it, impacts, mitigations, and grounds to verify those mitigations. The dossier must help readers answer: "Which scenario is under examination, which boundary could be crossed, who is accountable, and what remains unknown?"
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, phạm vi bao gồm việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; việc cấp quyền thay thế phương tiện và kiểm soát session sau recovery cũng thuộc phân tích. Không kết thúc mô hình ngay khi người dùng mở được trang đặt mật khẩu mới.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, scope covers lost passwords, MFA, passkeys, or authentication devices; granting replacement authority and post-recovery session controls also belong in the analysis. Never stop modeling the moment a user reaches the new-password screen.
 
-Tài liệu threat hỗ trợ thiết kế và đánh giá rủi ro. Nó không thay thế runbook xử lý sự cố, hướng dẫn người dùng hay báo cáo kiểm thử. Một threat được mô tả không có nghĩa đã tìm thấy lỗ hổng thực tế; một kiểm soát được liệt kê cũng không có nghĩa đã được triển khai hoặc xác minh.
+Threat documentation supports design and risk assessment. It does not replace incident runbooks, user guides, or test reports. A documented threat does not mean a real vulnerability was found; a listed control does not mean it has been implemented or verified.
 
-Các sơ đồ, ID, policy và tình huống trong bài là ví dụ học tập. Chúng không phải kết luận kiểm toán đối với module hoặc bằng chứng một hệ thống đã bị khai thác.
+Diagrams, IDs, policies, and scenarios in this lesson are educational examples. They are neither audit conclusions on the module nor proof a system was exploited.
 
-## 2. Dùng thuật ngữ để tránh biến giả định thành sự thật
+## 2. Use precise terminology to avoid turning assumptions into facts
 
-| Khái niệm | Ý nghĩa trong hồ sơ | Ví dụ recovery |
+| Concept | Meaning in dossier | Recovery example |
 | --- | --- | --- |
-| Tài sản | Thứ cần được bảo vệ | Quyền gắn authenticator mới vào account |
-| Tác nhân | Người hoặc hệ thống có thể tác động | Người lạ, người đang giữ session bị đánh cắp, nhân viên có quyền giới hạn |
-| Đe dọa, threat | Tình huống có thể gây hại | Grant reset password được dùng để thay MFA |
-| Điểm yếu, vulnerability | Một thiếu sót có bằng chứng trong triển khai hoặc thiết kế | Backend quản lý MFA thực sự chấp nhận grant sai purpose |
-| Rủi ro | Đánh giá khả năng và hậu quả trong một bối cảnh | Tài khoản đặc quyền có thể bị chuyển quyền kiểm soát |
-| Giả định | Điều được tạm coi đúng để phân tích | Chứng cứ từ provider được gắn với đúng transaction |
-| Bất biến bảo vệ | Tính chất cần giữ trên mọi đường đi thuộc phạm vi | Reset một yếu tố không tự cấp quyền thay yếu tố khác |
-| Biện pháp | Cách ngăn, giảm hoặc phát hiện tình huống | Kiểm tra purpose và quyền thao tác tại backend |
-| Bằng chứng | Dữ liệu hỗ trợ kết luận về biện pháp | Test tích hợp, cấu hình deployment, dấu quyết định đã che dữ liệu |
-| Sự cố | Sự kiện gây hại hoặc nghi gây hại đang được xử lý | Có dấu hiệu recovery không được chủ tài khoản công nhận |
+| Asset | What needs protection | Authority to bind a new authenticator to an account |
+| Actor | Person or system able to act | Stranger, holder of stolen session, staff with limited rights |
+| Threat | Scenario that could cause harm | Password-reset grant used to replace MFA |
+| Vulnerability | Proven flaw in design or implementation | MFA backend actually accepts wrong-purpose grants |
+| Risk | Assessment of likelihood and impact in context | Privileged account control could be transferred |
+| Assumption | Statement provisionally treated as true for analysis | Provider evidence binds to the right transaction |
+| Security invariant | Property that must hold across all in-scope paths | Resetting one factor never authorizes replacing another |
+| Mitigation / Control | Way to prevent, reduce, or detect a scenario | Checking purpose and action rights at backend |
+| Evidence | Data supporting conclusions about a control | Integration tests, deployment configs, redacted decision traces |
+| Incident | Harmful or suspected harmful event being handled | Signs of recovery unrecognized by account owner |
 
-Không viết “đã có vulnerability chiếm account” chỉ vì có một kịch bản khả dĩ chưa được xác nhận. Ghi rõ mức thông tin: giả thuyết cần kiểm tra, kết quả review thiết kế, lỗi đã tái hiện trong môi trường được phép hoặc sự kiện vận hành đã xác minh.
+Do not write "there is an account takeover vulnerability" merely from an unverified plausible scenario. State the exact status: hypothesis to test, design review finding, issue reproduced in an approved environment, or verified operational event.
 
-Tương tự, không dùng “provider an toàn” như một sự thật vô điều kiện. Cần nêu thuộc tính nào đang dựa vào provider, phần nào do ứng dụng phải kiểm tra và khi giả định đó không còn đúng thì điều gì xảy ra.
+Similarly, never treat `"provider is secure"` as an unconditional fact. State which properties rely on the provider, what the application must check, and what happens when that assumption fails.
 
-## 3. Chốt phạm vi và nguồn trước khi viết danh sách threat
+## 3. Lock scope and sources before listing threats
 
-### 3.1. Phạm vi phải có đường vào và tác động cuối
+### 3.1. Scope must capture entry points and final effects
 
-Hồ sơ nên nhận diện sản phẩm, loại tài khoản, tenant hoặc nhóm tenant, phiên bản kiến trúc, loại recovery, kênh hỗ trợ và những hệ thống có thể tạo tác động cuối. Nếu có IdP, phải nói rõ phần nào do IdP sở hữu và phần nào ứng dụng vẫn quyết định.
+The dossier should identify the product, account classes, tenants or tenant groups, architecture baseline, recovery types, support channels, and systems capable of producing final effects. If an IdP exists, clarify what the IdP owns versus what the application still decides.
 
-Một phạm vi minh họa:
+An illustrative scope:
 
 ```text
 Model: TM-RECOVERY-EXAMPLE
@@ -51,202 +51,202 @@ Not assessed: implementation outside the example architecture
 Open questions: recorded separately; not treated as verified assumptions
 ```
 
-Nếu loại trừ một thành phần, ghi lý do và những phụ thuộc còn lại. “Provider ngoài phạm vi” không đủ để bỏ qua tình huống callback sai account, kết quả bị phát lại hoặc provider timeout khiến ứng dụng mở nhánh yếu hơn.
+If excluding a component, state why and what dependencies remain. `"Provider out of scope"` does not justify ignoring callbacks targeting wrong accounts, replayed results, or provider timeouts pushing the app onto weaker paths.
 
-### 3.2. Nguồn tham chiếu và giới hạn sử dụng
+### 3.2. Reference sources and usage limits
 
-OWASP mô tả threat modeling như một quá trình có hệ thống, cần mô hình hóa hệ thống, nhận diện điều có thể sai, chọn cách xử lý và kiểm tra kết quả. Sơ đồ cần làm rõ luồng dữ liệu và ranh giới tin cậy. Xem [OWASP — Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html).
+OWASP describes threat modeling as a systematic process requiring modeling the system, identifying what can go wrong, choosing responses, and checking results. Diagrams must clarify data flows and trust boundaries. See [OWASP — Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html).
 
-OWASP Forgot Password Cheat Sheet nêu các điểm như tránh tiết lộ account, bảo vệ token và không dựa tùy ý vào Host header để dựng reset URL. Các điểm đó là đầu vào để đặt câu hỏi, không thay thế mô hình của mọi luồng MFA hoặc passkey. Xem [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP Forgot Password Cheat Sheet highlights avoiding account disclosure, protecting tokens, and not relying arbitrarily on Host headers to build reset URLs. Those points are inputs for questioning rather than replacements for modeling every MFA or passkey flow. See [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-OWASP cũng nhấn mạnh quy trình reset MFA cần tránh trở thành đường vượt MFA; cách phục hồi phải được đánh giá theo bối cảnh ứng dụng. Xem [OWASP — Multifactor Authentication Cheat Sheet, Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP also stresses that MFA reset flows must avoid becoming MFA bypasses; recovery methods must be evaluated in application context. See [OWASP — Multifactor Authentication Cheat Sheet, Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-NIST SP 800-63B-4 phân biệt recovery với trường hợp thay authenticator khi vẫn còn phương tiện xác thực khác; yêu cầu cụ thể liên quan đến mô hình bảo đảm và phương thức áp dụng. Không tự suy một email OTP đủ cho mọi loại account. Xem [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST SP 800-63B-4 separates recovery from replacing an authenticator when another authentication factor remains available; concrete requirements relate to assurance models and applicable methods. Do not assume an email OTP suffices for every account class. See [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Các nguồn được đối chiếu ngày 24/11/2026. Những mã threat và tiêu chí kỹ thuật bên dưới do bài học đề xuất để tổ chức hồ sơ, không phải mã yêu cầu chính thức của các nguồn trên.
+Sources were referenced as of 24/11/2026. Threat IDs and technical criteria below are proposed by this lesson to organize dossiers, not official requirement IDs from those standards.
 
-## 4. Kiểm kê tài sản và năng lực tác nhân
+## 4. Inventory assets and actor capabilities
 
-### 4.1. Tài sản không chỉ là mật khẩu
+### 4.1. Assets go beyond passwords
 
-| Tài sản | Tại sao cần bảo vệ? | Tác động nếu bị sử dụng sai |
+| Asset | Why protect it? | Impact if misused |
 | --- | --- | --- |
-| Quyền quyết định account nào được recovery | Xác định đối tượng của toàn bộ quy trình | Chuyển quyền sang account hoặc tenant khác |
-| Token, mã và recovery grant | Mang quyền thực hiện một bước | Người có bí mật hoặc quyền sai có thể tiếp tục luồng |
-| Bằng chứng danh tính và kết quả xác minh | Căn cứ cấp quyền thay phương tiện | Gắn bằng chứng sai chủ thể, dùng lại quyết định cũ |
-| Danh sách authenticator | Quy định phương tiện nào có thể xác thực | Gắn phương tiện của đối phương hoặc loại bỏ phương tiện hợp lệ |
-| Địa chỉ recovery và notification | Kênh chứng minh quyền hoặc phát hiện thay đổi | Đối phương nhận mã hoặc chủ account không biết có thay đổi |
-| Session, refresh token và access token | Quyền truy cập tiếp diễn | Đối phương vẫn hoạt động sau khi người dùng tưởng đã lấy lại account |
-| Quyền của nhân viên hỗ trợ | Khả năng xem dữ liệu và phê duyệt ngoại lệ | Lạm dụng hoặc vượt quy trình bằng công cụ nội bộ |
-| Dấu quyết định và cấu hình policy | Khả năng giải thích, điều tra và thực thi | Không biết ai cấp quyền; policy bị đổi ngoài kiểm soát |
-| Khả năng recovery của người dùng hợp lệ | Tính sẵn sàng của tài khoản | Quấy rối, làm cạn giới hạn hoặc khóa người dùng ra ngoài |
+| Authority deciding which account recovers | Determines target of the entire workflow | Transfers rights to another account or tenant |
+| Tokens, codes, and recovery grants | Carry authority to perform a step | Unauthorized holder continues flow |
+| Identity evidence and verification results | Basis for granting replacement rights | Binds evidence to wrong subject, reuses stale decisions |
+| Authenticator list | Defines which means can authenticate | Binds adversary's factor or removes valid factors |
+| Recovery and notification addresses | Channels proving access or detecting changes | Adversary receives codes or owner misses change notice |
+| Sessions, refresh tokens, access tokens | Ongoing access privileges | Adversary stays active after user thinks account recovered |
+| Support staff privileges | Ability to view data and approve exceptions | Abuse or policy bypass via internal tools |
+| Decision traces and policy configs | Explainability, investigation, and enforcement | Unknown who granted access; policy altered unchecked |
+| Legitimate user's recovery capability | Account availability | Harassment, exhausting limits, or locking owner out |
 
-### 4.2. Ghi năng lực cụ thể thay vì gọi chung là “hacker”
+### 4.2. State concrete capabilities instead of calling everyone a "hacker"
 
-Các nhóm tác nhân có thể khác nhau rất nhiều: người chỉ biết email, người đã kiểm soát hộp thư, người có một recovery code, người giữ session bị đánh cắp, nhân viên hỗ trợ có quyền hạn giới hạn hoặc bên có khả năng gửi request đồng thời.
+Actor profiles vary widely: someone knowing only an email, someone controlling the mailbox, someone holding a recovery code, someone holding a stolen session, support staff with limited rights, or an actor able to send concurrent requests.
 
-Một kịch bản phải nói tác nhân đang có gì và chưa có gì. Ví dụ “đối phương có hộp thư nhưng không có MFA” khác với “đối phương đã có session được cấp sau xác thực đủ yếu tố”. Nếu gộp hai trường hợp, nhóm dễ đánh giá sai điều kiện để thay authenticator.
+A scenario must state what the actor already holds and what they lack. For instance, `"adversary holds mailbox without MFA"` differs from `"adversary holds a session issued after full-factor sign-in."` Conflating the two leads teams to misjudge conditions for replacing authenticators.
 
-Không giả định mọi kẻ tấn công có thể sửa database hoặc chiếm toàn bộ IdP. Có thể xét các tình huống xâm phạm mạnh hơn, nhưng phải ghi thành lớp năng lực riêng để không làm mọi threat đều trở thành cùng một kịch bản toàn quyền.
+Do not assume every attacker can edit databases or compromise the whole IdP. Stronger compromise scenarios can be analyzed, yet must be placed in separate capability tiers so every threat does not collapse into an omnipotent attacker.
 
-## 5. Vẽ dữ liệu và ranh giới quyền
+## 5. Map data flows and privilege boundaries
 
-Sơ đồ kiến trúc minh họa dưới đây chưa thể hiện mọi chi tiết triển khai. Mã cạnh `F*` và ranh giới `TB*` dùng để tham chiếu trong threat record.
+The illustrative architecture diagram below omits many implementation details. Edge IDs `F*` and boundaries `TB*` serve as references inside threat records.
 
 ```mermaid
 flowchart LR
-    subgraph TB1["TB1: Client và kênh người yêu cầu"]
-        U["Người yêu cầu / trình duyệt"]
+    subgraph TB1["TB1: Client and requester channel"]
+        U["Requester / browser"]
     end
-    subgraph TB2["TB2: Dịch vụ recovery"]
-        R["Recovery API và policy"]
+    subgraph TB2["TB2: Recovery service"]
+        R["Recovery API and policy"]
         T[("Transaction / grant state")]
-        R -->|F2: kiểm tra và chuyển trạng thái| T
+        R -->|F2: check and transition state| T
     end
-    subgraph TB3["TB3: Quản lý quyền truy cập"]
+    subgraph TB3["TB3: Access management"]
         C["Credential service"]
         S["Session / token service"]
     end
-    subgraph TB4["TB4: Hệ thống hỗ trợ"]
-        H["Helpdesk và approval"]
+    subgraph TB4["TB4: Support systems"]
+        H["Helpdesk and approval"]
     end
-    subgraph TB5["TB5: Nhà cung cấp ngoài"]
-        P["Gửi tin / xác minh chứng cứ"]
+    subgraph TB5["TB5: External providers"]
+        P["Messaging / evidence verification"]
     end
-    U -->|F1: yêu cầu và proof| R
-    R -->|F3: yêu cầu xử lý| P
-    P -->|F4: kết quả / callback| R
-    H -->|F5: quyết định có phạm vi| R
-    R -->|F6: quyền thay credential| C
-    R -->|F7: quyết định session| S
+    U -->|F1: requests and proofs| R
+    R -->|F3: processing request| P
+    P -->|F4: result / callback| R
+    H -->|F5: scoped decision| R
+    R -->|F6: credential change authority| C
+    R -->|F7: session decision| S
 ```
 
-Nằm trong một subgraph không có nghĩa mọi lời gọi đều đáng tin. Sơ đồ biểu diễn vùng có trách nhiệm hoặc quyền hạn khác nhau; vẫn phải xác thực và kiểm tra quyền ở các điểm cần thiết. Một mạng nội bộ không thay thế ràng buộc account, tenant, purpose và transaction.
+Sitting inside one subgraph does not mean every call is trusted. Diagrams show zones with distinct responsibilities or authorities; authentication and authorization checks remain required at necessary points. An internal network does not replace account, tenant, purpose, and transaction bindings.
 
-### 5.1. Bảng cạnh làm sơ đồ có thể kiểm tra
+### 5.1. Edge tables make diagrams inspectable
 
-| Cạnh | Dữ liệu hoặc quyết định đi qua | Câu hỏi cần ghi trong tài liệu |
+| Edge | Data or decision crossing | Question to document |
 | --- | --- | --- |
-| F1 | Định danh, proof, tín hiệu request | Trường nào người yêu cầu kiểm soát; trường nào backend tự lấy? |
-| F2 | Trạng thái và quyền dùng một lần | Ai có quyền chuyển trạng thái; có tranh chấp đồng thời không? |
-| F3 | Địa chỉ liên hệ hoặc chứng cứ cần xử lý | Dữ liệu tối thiểu là gì; tuyến provider nào được phép? |
-| F4 | Kết quả gửi, kết quả xác minh hoặc callback | Làm sao biết nguồn, độ mới và ngữ cảnh của kết quả? |
-| F5 | Phê duyệt hoặc yêu cầu ngoại lệ | Vai trò nào được làm gì; có tách quyền cần thiết không? |
-| F6 | Quyền đổi mật khẩu hoặc authenticator | Service đích tự kiểm tra quyền nào thay vì tin lời gọi chung? |
-| F7 | Thu hồi hoặc hạn chế quyền tiếp diễn | Hành động có hiệu lực ở đâu, khi nào và lỗi được xử lý ra sao? |
+| F1 | Identifier, proof, request signals | Which fields does the requester control; which does backend resolve? |
+| F2 | State and single-use authority | Who can transition state; are there concurrency races? |
+| F3 | Contact address or evidence to process | What is the minimum data; which provider routes are permitted? |
+| F4 | Delivery result, verification outcome, or callback | How are source, freshness, and context verified? |
+| F5 | Approval or exception request | Which role does what; is separation of duties required? |
+| F6 | Authority to change password or authenticator | Which privileges does target service check itself vs. trusting generic calls? |
+| F7 | Revoke or restrict ongoing access | Where and when do actions take effect, and how are errors handled? |
 
-Tài liệu nên bổ sung luồng log, backup, tác vụ nền và IdP nếu tồn tại trong kiến trúc thật. Không bỏ chúng chỉ vì sơ đồ ban đầu đã đẹp; chúng có thể giữ token, quyết định hoặc dữ liệu cần bảo vệ.
+Documentation should add logs, backups, background jobs, and IdPs if present in real architecture. Do not omit them simply to keep the initial diagram tidy; they may hold tokens, decisions, or protected data.
 
-### 5.2. Liên kết threat với ranh giới
+### 5.2. Link threats to boundaries
 
-Một dòng “rủi ro giả mạo callback” cần chỉ rõ F4, nguồn phát callback, bằng chứng nguồn gửi, cách gắn với transaction và service sử dụng kết quả. Nếu chỉ ghi tên rủi ro, người triển khai không biết phải chặn ở đâu.
+A bullet saying `"risk of spoofed callbacks"` needs to specify `F4`, callback origin, sender proof, transaction binding, and the consuming service. Listing only the risk name leaves implementers unsure where to block it.
 
-Tương tự, rủi ro helpdesk vượt quyền cần xem cả F5 và F6. Phê duyệt trên giao diện không đủ nếu credential service cho phép một lời gọi nội bộ khác bỏ qua toàn bộ điều kiện.
+Similarly, helpdesk privilege escalation must examine both `F5` and `F6`. UI-level approvals are insufficient if the credential service lets another internal call skip all conditions.
 
-## 6. Ghi trạng thái và các bất biến bảo vệ
+## 6. Document states and protective invariants
 
-Một mô hình trạng thái phục vụ thảo luận:
+An illustrative state model for discussion:
 
 ```text
 REQUESTED → EVIDENCE_PENDING → VERIFIED_FOR_PURPOSE
           → POLICY_CONDITIONS_MET → ACTION_COMMITTED → COMPLETED
 
-Các nhánh kết thúc khác: DENIED / EXPIRED / CANCELLED / REVOKED
-Các trạng thái chờ kỹ thuật cần được mô tả riêng nếu thực tế có tồn tại.
+Other terminal branches: DENIED / EXPIRED / CANCELLED / REVOKED
+Technical waiting states must be described separately if they exist in practice.
 ```
 
-Đây là mô hình minh họa, không phải yêu cầu code phải có đúng các enum này. Điều quan trọng là phân biệt “có proof”, “proof đã được kiểm tra”, “đủ quyền cho purpose cụ thể” và “hành động đã có hiệu lực”.
+This is an illustrative model, not a requirement that code use these exact enums. What matters is distinguishing `"has proof"`, `"proof verified"`, `"authorized for specific purpose"`, and `"action effective."`
 
-Một bộ bất biến nội bộ có thể được viết như sau:
+An internal set of invariants might read:
 
-- Một grant chỉ cho phép các hành động đã được cấp cho đúng account, tenant và transaction.
-- Proof dùng cho transaction này không tự dùng được ở transaction khác.
-- Trạng thái do client khai không đủ để chuyển backend sang đã xác minh.
-- Quyền dùng một lần không tạo thêm tác động khi replay hoặc request đồng thời.
-- Reset mật khẩu không tự cấp quyền thay MFA hoặc gắn passkey.
-- Lỗi provider hoặc hết thời gian chờ không tự làm điều kiện xác minh biến mất.
-- Thay địa chỉ nhận mã hoặc notification phải tuân thủ quyền riêng của hành động đó.
-- Kết thúc recovery không được tuyên bố mạnh hơn trạng thái credential và session thực tế đã đạt.
+- A grant permits only actions issued for the exact account, tenant, and transaction.
+- Proof used for one transaction cannot be reused in another transaction.
+- Client-declared state cannot transition the backend to verified.
+- Single-use authority creates no extra effects under replay or concurrent requests.
+- Password reset never automatically grants MFA replacement or passkey binding rights.
+- Provider failures or timeouts never make verification conditions disappear.
+- Changing code-delivery or notification addresses must obey separate action authority.
+- Recovery completion must never be claimed more strongly than actual credential and session state achieved.
 
-Mỗi bất biến cần được nối tới điểm thực thi và phép kiểm tra. Không viết “mọi thứ đều fail-closed” như một câu bảo đảm chung: phải chỉ rõ lỗi nào dẫn tới dừng, chờ, retry hoặc chuyển cấp, và có quyền nào đã được cấp trước lúc lỗi hay chưa.
+Each invariant must link to enforcement points and checks. Never write `"everything fails closed"` as a blanket guarantee: specify which errors halt, wait, retry, or escalate, and whether any authority was granted prior to the failure.
 
-## 7. Danh mục gợi ý để không bỏ sót đường khôi phục
+## 7. Checklist to avoid missing recovery paths
 
-Bảng dưới là tập câu hỏi cho kiến trúc minh họa. Mỗi dòng cần được đánh giá theo phạm vi thực tế; không tự coi tất cả là lỗ hổng đã tồn tại. Các mã `T-REC-*` do bài học đặt.
+The table below lists questions for the illustrative architecture. Each row must be evaluated against real scope; do not automatically assume all are existing vulnerabilities. `T-REC-*` IDs are lesson-assigned.
 
-| Mã | Kịch bản cần xem xét | Điểm hoặc ranh giới liên quan | Tác động cần đánh giá |
+| ID | Scenario to review | Relevant point or boundary | Impact to assess |
 | --- | --- | --- | --- |
-| T-REC-01 | Phản hồi hoặc timing cho biết một định danh có account | F1 và luồng tạo transaction | Tiết lộ danh tính và hỗ trợ nhắm mục tiêu |
-| T-REC-02 | Token hoặc reset link bị lộ qua URL, log, referrer hoặc đích gửi sai | F1, F3 và luồng telemetry | Chủ thể không được phép có quyền tiếp tục recovery |
-| T-REC-03 | Proof hoặc kết quả xác minh bị gắn sang account/transaction khác | F1, F2, F4 | Dùng bằng chứng hợp lệ cho chủ thể không tương ứng |
-| T-REC-04 | Grant đúng chữ ký nhưng được dùng sai purpose | F2, F6 | Từ quyền reset mật khẩu sang thay MFA hoặc gắn passkey |
-| T-REC-05 | Replay hoặc request đồng thời tạo nhiều tác động | F2, F6 và tác vụ nền | Một lần cấp quyền dẫn tới nhiều lần thay đổi ngoài ý định |
-| T-REC-06 | Nhân viên hỗ trợ bị đánh lừa hoặc vượt phạm vi quyền | F5, F6 | Recovery thủ công đi vòng qua policy |
-| T-REC-07 | Callback giả, cũ hoặc hợp lệ về nguồn nhưng sai ngữ cảnh | F4 | Backend tin nhầm kết quả gửi hoặc xác minh |
-| T-REC-08 | Grant hết hạn hoặc bị thu hồi vẫn được dùng ở một nhánh | F2, F6 | Quyền cũ tiếp tục có tác dụng |
-| T-REC-09 | Tráo tenant hoặc dùng định danh không gắn tenant | F1, F4, F5, F6 | Thay đổi tài khoản ngoài phạm vi tenant được phép |
-| T-REC-10 | Credential được thay nhưng quyền truy cập của đối phương còn hiệu lực ngoài policy | F7 và các service kiểm tra token | Chiếm account tiếp diễn sau recovery |
-| T-REC-11 | Spam recovery làm cạn giới hạn, tài nguyên hoặc khả năng nhận tin | F1, F3, hàng đợi hỗ trợ | Người dùng hợp lệ khó lấy lại account hoặc bị quấy rối |
-| T-REC-12 | Provider timeout hoặc failover làm hệ thống chọn nhánh yếu hơn | F3, F4 và bộ chọn policy | Thiếu bằng chứng nhưng vẫn được cấp quyền |
-| T-REC-13 | Log thiếu hoặc chứa bí mật recovery | Các luồng ghi dấu quyết định | Không truy vết được, hoặc telemetry thành nguồn lộ quyền |
-| T-REC-14 | Thay địa chỉ recovery trước rồi dùng ngay để khôi phục | Luồng quản lý địa chỉ và F3 | Biến thay đổi thông tin liên hệ thành đường chiếm account |
+| T-REC-01 | Response or timing reveals whether identifier has an account | F1 and transaction creation flow | Identity disclosure aiding targeting |
+| T-REC-02 | Token or reset link leaked via URL, logs, referrer, or wrong recipient | F1, F3, and telemetry flows | Unauthorized party gains ability to continue recovery |
+| T-REC-03 | Proof or verification result bound to wrong account/transaction | F1, F2, F4 | Valid evidence applied to non-matching subject |
+| T-REC-04 | Correctly signed grant used for wrong purpose | F2, F6 | Escalating password-reset rights to MFA/passkey change |
+| T-REC-05 | Replay or concurrent requests produce multiple mutations | F2, F6, and background jobs | Single grant yields unintended multiple changes |
+| T-REC-06 | Support staff deceived or exceeds authority scope | F5, F6 | Manual recovery bypasses policy |
+| T-REC-07 | Spoofed, stale, or authentic-source yet mis-scoped callback | F4 | Backend falsely trusts delivery or verification outcome |
+| T-REC-08 | Expired or revoked grant still accepted on one branch | F2, F6 | Stale authority remains effective |
+| T-REC-09 | Tenant swap or tenant-unbound identifier | F1, F4, F5, F6 | Mutating accounts outside permitted tenant scope |
+| T-REC-10 | Credential changed yet adversary access persists out of policy | F7 and token-checking services | Ongoing account takeover post-recovery |
+| T-REC-11 | Recovery spam exhausts budgets, resources, or messaging capacity | F1, F3, support queues | Legitimate user struggles to recover or faces harassment |
+| T-REC-12 | Provider timeout or failover shifts system onto weaker branch | F3, F4, and policy selector | Access granted despite missing evidence |
+| T-REC-13 | Missing logs or logs containing recovery secrets | Decision-logging flows | Unauditable, or telemetry leaks capabilities |
+| T-REC-14 | Changing recovery address first and immediately using it to recover | Address management and F3 | Turning contact edit into account takeover path |
 
-Có thể dùng STRIDE như bộ câu hỏi bổ sung: giả mạo, sửa đổi trái phép, chối bỏ, lộ thông tin, từ chối dịch vụ và nâng quyền. Các nhóm đó giúp rà soát có cấu trúc; tên nhóm không thay thế câu chuyện recovery cụ thể. Cách dùng STRIDE trong threat modeling được giới thiệu trong [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#threat-identification).
+STRIDE can serve as a supplementary prompt set: spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege. Categories aid structured review; category labels do not replace concrete recovery stories. STRIDE usage in threat modeling is introduced in [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#threat-identification).
 
-Không cần tạo đúng một threat cho mỗi nhóm hoặc ép đủ số lượng. Một kịch bản có thể liên quan nhiều nhóm; điều cần giữ là tác nhân, điều kiện, đường đi và hậu quả.
+There is no need to force one threat per category or hit a quota. One scenario may touch multiple categories; what must remain clear are actor, conditions, path, and consequence.
 
-## 8. Cách viết một threat để người khác kiểm tra được
+## 8. How to write a threat others can test
 
-Một cấu trúc câu hữu ích:
+A useful sentence template:
 
-> Khi [điều kiện ban đầu], [tác nhân có năng lực cụ thể] có thể [hành động] qua [điểm vào hoặc luồng], khiến [bất biến bị vi phạm] và dẫn tới [tác động].
+> Given [initial condition], [actor with specific capability] can [action] via [entry point or flow], violating [security invariant] and resulting in [impact].
 
-Ví dụ chưa tốt:
+Poor example:
 
-> MFA có nguy cơ bị bypass.
+> MFA risks being bypassed.
 
-Ví dụ có thể làm việc tiếp:
+Actionable example:
 
-> Khi đối phương đã kiểm soát hộp thư nhưng chưa có MFA của account, họ có thể dùng grant của luồng reset password tại chức năng thay MFA nếu backend đích không kiểm tra purpose. Khi đó quyền reset một yếu tố bị mở rộng thành quyền đăng ký phương tiện của đối phương.
+> When an adversary already controls the mailbox yet lacks the account's MFA, they can submit a password-reset flow grant at the MFA replacement function if the target backend fails to check purpose. Authority to reset one factor would then expand into authority to enroll the adversary's authenticator.
 
-Câu thứ hai vẫn là giả thuyết nếu chưa có bằng chứng về backend. Tài liệu cần ghi điều kiện “nếu backend không kiểm tra” và kế hoạch xác minh, thay vì khẳng định triển khai đang sai.
+The second sentence remains a hypothesis until backend evidence exists. Documentation must preserve `"if the target backend fails to check"` and a verification plan rather than asserting the implementation is broken.
 
-### 8.1. Tiền điều kiện và điều kiện thành công
+### 8.1. Preconditions and success conditions
 
-Tiền điều kiện mô tả thứ tác nhân đã có trước kịch bản. Điều kiện thành công mô tả tác động cuối được xem là vi phạm. Không dùng response `200` làm điều kiện thành công duy nhất nếu hành động gây hại là gắn một authenticator mới.
+Preconditions describe what the actor already possesses prior to the scenario. Success conditions describe the final effect considered a violation. Do not use a `200` response as the sole success criterion if the harmful effect is binding a new authenticator.
 
-Một kết quả idempotent có thể trả cùng response cho retry mà không tạo thêm tác động. Ngược lại, response lỗi vẫn có thể xuất hiện sau khi một phần tác động đã được commit. Tài liệu phải chỉ ra trạng thái và quyền cần quan sát sau phép thử.
+An idempotent call may return the same response on retry without creating extra mutations. Conversely, an error response may still appear after part of a mutation already committed. Documentation must identify states and privileges to observe after the test.
 
-### 8.2. Chuỗi nhiều bước và quan hệ AND/OR
+### 8.2. Multi-step chains and AND/OR relationships
 
-Một cây mục tiêu giả định:
+A hypothetical goal tree:
 
 ```text
-Mục tiêu: có phương tiện xác thực do đối phương kiểm soát trên account nạn nhân
+Goal: possess an adversary-controlled authenticator on victim account
 |
-+-- Nhánh A [AND]
-|   +-- Đã kiểm soát hộp thư theo kịch bản giả định
-|   +-- Nhận được quyền reset mật khẩu
-|   +-- Tìm thấy đường dùng quyền đó cho hành động thay MFA/passkey
++-- Branch A [AND]
+|   +-- Mailbox compromised per assumed scenario
+|   +-- Obtained password-reset authority
+|   +-- Found path using that authority on MFA/passkey replacement
 |
-+-- Nhánh B [AND]
-|   +-- Có thể tiếp cận quy trình hỗ trợ
-|   +-- Làm quy trình chấp nhận bằng chứng không đủ hoặc sai chủ thể
-|   +-- Có đường phê duyệt dẫn tới quyền gắn authenticator
++-- Branch B [AND]
+|   +-- Can reach support workflow
+|   +-- Causes workflow to accept insufficient or wrong-subject evidence
+|   +-- Approval path leads to authenticator-binding authority
 |
-+-- Nhánh C [AND]
-    +-- Có grant hoặc quyết định đã được cấp trong một ngữ cảnh
-    +-- Có thể đổi account/tenant hoặc phát lại sang ngữ cảnh khác
-    +-- Điểm thực thi không giữ ràng buộc tương ứng
++-- Branch C [AND]
+    +-- Holds grant or decision issued in one context
+    +-- Can swap account/tenant or replay into another context
+    +-- Enforcement point fails to preserve matching bindings
 ```
 
-Các nhánh A, B, C là những khả năng thay thế ở mức mục tiêu; các điều kiện trong từng nhánh phải phối hợp. Cây này không nói hệ thống thật có tất cả các đường trên. Nó giúp nhóm thấy cần kiểm tra ranh giới nào và điều kiện nào chưa biết.
+Branches A, B, and C are alternative paths at the goal level; conditions inside each branch must combine. This tree does not assert the real system contains all these paths. It helps teams see which boundaries need checking and which conditions remain unknown.
 
-Nếu bỏ nhãn AND/OR, người đọc có thể hiểu nhầm chỉ cần biết email là đã đủ chiếm account. Tài liệu threat cần mô tả mối liên hệ có điều kiện, không phóng đại năng lực của tác nhân.
+Omitting AND/OR labels can mislead readers into thinking knowing an email suffices to take over an account. Threat docs must express conditional relationships without exaggerating actor capabilities.
 
-## 9. Threat record minh họa
+## 9. Illustrative threat record
 
-YAML sau là mẫu hồ sơ threat độc lập, không phải schema của file thông tin bài học và không phải cấu hình đang áp dụng. Các ID, owner và tham chiếu đều là dữ liệu giả; hồ sơ được để ở trạng thái chưa xác minh.
+The YAML below is a standalone threat record template, not a lesson-info schema or active configuration. IDs, owners, and references are synthetic data; the record sits in an unverified state.
 
 ```yaml
 threatId: T-REC-04-EXAMPLE
@@ -324,254 +324,251 @@ response:
   nextAction: inspect-and-test-target-authorization-in-approved-environment
 ```
 
-`scenarioState: hypothesis` không đồng nghĩa đã có vulnerability. `controls[].state: proposed` không đồng nghĩa đã có code. `verification.state: planned` không đồng nghĩa test đã chạy. Giữ các mức này riêng giúp người đọc không suy quá mức từ việc hồ sơ được điền đầy đủ.
+`scenarioState: hypothesis` does not mean a vulnerability exists. `controls[].state: proposed` does not mean code exists. `verification.state: planned` does not mean tests ran. Keeping these layers distinct prevents readers from over-interpreting a neatly filled record.
 
-Trong hồ sơ thực tế, mỗi open question cần người xử lý và điều kiện hoặc thời hạn xem xét lại phù hợp. Không điền một đường dẫn báo cáo giả hoặc tên người phê duyệt không tồn tại để tránh giá trị `null`.
+In real records, each open question needs an assignee and an appropriate review condition or deadline. Never plug in fake report paths or nonexistent approver names just to avoid `null` values.
 
-## 10. Ví dụ chi tiết: hộp thư bị chiếm và ranh giới MFA
+## 10. Detailed example: compromised mailbox and MFA boundary
 
-### 10.1. Bối cảnh và điều cần bảo vệ
+### 10.1. Context and what must be protected
 
-Kiến trúc giả định cho phép người kiểm soát một kênh đã đăng ký bắt đầu reset password, nhưng việc thay MFA cần một kế hoạch recovery khác. Threat model chủ động xét trường hợp hộp thư đã bị đối phương kiểm soát; không giả định kênh đó luôn an toàn.
+The hypothetical architecture allows someone controlling a registered channel to initiate a password reset, whereas replacing MFA requires a separate recovery plan. The threat model proactively considers the mailbox already under adversary control; it does not assume that channel is always safe.
 
-Tài sản cần giữ là quyền quản lý authenticator. Mục tiêu không phải ngăn mọi người đang giữ hộp thư đi tới trang reset, mà là ngăn quyền của một luồng bị mở rộng sang hành động khác ngoài policy.
+The asset to protect is authenticator management authority. The goal is not stopping mailbox holders from reaching the reset page, but preventing one flow's authority from expanding into out-of-policy actions.
 
-### 10.2. Điểm quyết định phải được mô tả
+### 10.2. Decision points that must be documented
 
-Tài liệu nên ghi grant chứa hoặc tham chiếu những ràng buộc nào, service nào có thẩm quyền kiểm tra và endpoint nào tạo tác động cuối. Kiểm tra ở giao diện hoặc ở một API gateway chưa chứng minh mọi đường nội bộ đều bị giới hạn.
+Documentation should state which bindings a grant contains or references, which service has authority to verify them, and which endpoints commit final effects. UI or API-gateway checks do not prove every internal path is restricted.
 
-Một biện pháp đề xuất có thể là credential service tự xác minh purpose, account, tenant, trạng thái, thời hạn và quyền cho hành động cụ thể. Các lời gọi từ web, mobile, helpdesk và tác vụ nền phải đi qua ranh giới quyền tương ứng hoặc có cơ chế tương đương được mô tả.
+A proposed control may have the credential service independently verify purpose, account, tenant, state, expiration, and action-specific permissions. Calls from web, mobile, helpdesk, and background jobs must cross corresponding authorization boundaries or have equivalent documented mechanisms.
 
-Không dùng “token đã ký” làm kết luận đủ quyền. Chữ ký có thể giúp xác minh tính toàn vẹn và nguồn cấp theo thiết kế, nhưng ý nghĩa quyền vẫn phụ thuộc kiểm tra ngữ cảnh và hành động được phép.
+Do not treat `"signed token"` as sufficient proof of authorization. Signatures can verify integrity and issuer per design, yet authorization semantics still depend on context and permitted-action checks.
 
-### 10.3. Tiêu chí kiểm tra có thể bác bỏ tuyên bố
+### 10.3. Test criteria capable of falsifying claims
 
-| Phép kiểm tra dự kiến | Kết quả cần quan sát |
+| Planned check | Observable outcome required |
 | --- | --- |
-| Dùng grant reset password tại thao tác thay MFA | Backend từ chối vì thiếu quyền phù hợp; không xóa hoặc thay yếu tố hiện có |
-| Dùng grant đó để đăng ký passkey | Không tạo registration có hiệu lực nếu chưa có thẩm quyền tương ứng |
-| Thực hiện cùng tác động qua công cụ hỗ trợ | Không có đường mở rộng quyền chỉ vì request xuất phát từ giao diện nội bộ |
-| Thử grant account hoặc tenant khác | Không đọc hoặc thay đổi đối tượng ngoài phạm vi |
-| Thử sau thời hạn hoặc sau thu hồi | Quyền không tiếp tục có tác dụng |
-| Thực hiện password reset hợp lệ | Chỉ có tác động mà policy của luồng đó cho phép |
+| Submit password-reset grant at MFA replacement operation | Backend rejects for missing matching authority; existing factors preserved |
+| Submit that grant to enroll a passkey | No valid registration created without matching authority |
+| Trigger same mutation via support tool | No privilege escalation simply because request came from internal UI |
+| Attempt grant for different account or tenant | Neither reads nor mutates out-of-scope objects |
+| Attempt past expiry or post-revocation | Authority no longer takes effect |
+| Execute valid password reset | Produces only effects permitted by that flow's policy |
 
-Đây là kế hoạch kiểm tra, chưa phải bằng chứng PASS. Kết quả cần gắn với phiên bản code, policy, cấu hình và phạm vi đã thử. Nếu còn một đường helpdesk chưa được kiểm tra, hồ sơ phải giữ giới hạn đó.
+This is a test plan, not `PASS` evidence. Outcomes must bind to code version, policy, config, and tested scope. If a helpdesk path remains untested, the dossier must preserve that limitation.
 
-### 10.4. Rủi ro còn lại
+### 10.4. Residual risk
 
-Chặn sai purpose không giải quyết mọi rủi ro khi hộp thư bị chiếm. Đối phương vẫn có thể tác động trong những quyền mà policy hợp lệ cấp qua kênh đó. Threat record cần nêu rõ rủi ro còn lại, thay vì đóng toàn bộ chủ đề “mailbox compromise” sau một test từ chối.
+Blocking wrong-purpose grants does not solve all mailbox-compromise risks. The adversary can still act within whatever privileges valid policy grants through that channel. The threat record must state residual risks rather than closing `"mailbox compromise"` after one rejection test.
 
-Nếu có thay đổi chính sách cho phép recovery mạnh hơn qua tổ hợp bằng chứng khác, đánh giá lại tổ hợp và các giả định về sự độc lập của bằng chứng. Không tự coi hai lần kiểm tra qua cùng một kênh đã bị chiếm là hai nguồn bảo vệ độc lập.
+If policy later permits stronger recovery via another evidence combination, re-evaluate the combination and evidence-independence assumptions. Never treat two checks over the same compromised channel as two independent protections.
 
-## 11. Ví dụ chi tiết: quyền một lần và lỗi phân tán
+## 11. Detailed example: single-use authority and distributed failures
 
-### 11.1. Mô tả threat theo tác động
+### 11.1. Threat statement by impact
 
-Một mô tả kiểm tra được:
+A testable description:
 
-> Khi một grant còn hợp lệ có thể được tiêu thụ bởi nhiều tiến trình, request đồng thời hoặc retry sau lỗi có thể tạo nhiều thay đổi authenticator nếu việc nhận quyền và thực hiện tác động không giữ đúng bất biến dùng một lần.
+> When a valid grant can be consumed by multiple processes, concurrent requests or error retries can produce multiple authenticator changes if claiming authority and executing the mutation do not preserve the single-use invariant.
 
-Threat này không đòi tác nhân biết cách giả chữ ký. Ngay một grant hợp lệ cũng có thể bị sử dụng ngoài số lần cho phép nếu hệ thống xử lý sai trạng thái. Tác nhân và mục đích thử cần được ghi rõ; không đánh đồng mọi retry của người dùng với hành vi tấn công.
+This threat does not require an actor capable of forging signatures. Even a valid grant can be exercised beyond its allowed count if the system mismanages state. Actor profiles and test intent must be recorded clearly; do not equate all user retries with attacks.
 
-### 11.2. Tài liệu phải nói tới nơi có thẩm quyền tiêu thụ
+### 11.2. Documentation must name the authoritative consumption point
 
-Cần chỉ ra grant lưu ở đâu, điểm nào chuyển nó sang đã tiêu thụ, tác động credential nằm trong cùng hay khác transaction, và retry sau từng điểm lỗi đi về trạng thái nào.
+Specify where grants live, which step transitions them to consumed, whether credential effects share the same transaction or span another, and which states retries reach after each failure point.
 
-Nếu grant và credential ở cùng database, có thể phân tích cơ chế transaction hoặc conditional update đang được chọn. Nếu credential ở service khác, một transaction cục bộ không tự bao phủ cả lời gọi từ xa. Tài liệu phải mô tả giao thức idempotency, trạng thái trung gian và khôi phục sau lỗi tương ứng.
+If grants and credentials share one database, analyze the chosen transaction or conditional-update mechanism. If credentials reside in a separate service, a local transaction does not cover the remote call. Documentation must describe idempotency protocols, intermediate states, and failure recovery.
 
-Outbox hỗ trợ nhất quán giữa trạng thái cục bộ và việc phát ý định hoặc sự kiện theo thiết kế; nó không tự khiến mọi side effect ở provider hoặc service ngoài xảy ra đúng một lần. Đừng dùng tên một mẫu kiến trúc để thay phần phân tích ranh giới.
+An outbox pattern aids consistency between local state and emitting intents/events per design; it does not magically make external provider or service side effects happen exactly once. Never substitute an architectural pattern name for boundary analysis.
 
-### 11.3. Kế hoạch kiểm tra và quan sát
+### 11.3. Test and observation plan
 
-| Điểm gây lỗi hoặc cạnh tranh | Điều cần kiểm tra |
+| Failure or race point | What to verify |
 | --- | --- |
-| Hai tiến trình nhận cùng grant | Chỉ tác động được phép có hiệu lực; không có credential bổ sung ngoài ý định |
-| Crash sau giữ quyền nhưng trước thay credential | Có trạng thái phục hồi rõ; không kẹt vĩnh viễn hoặc tự cấp quyền mới không kiểm soát |
-| Timeout sau khi service đích có thể đã commit | Retry có thể xác định hoặc đối soát kết quả; không nhân side effect |
-| Callback hoặc sự kiện tới lặp | Không tạo thêm quyền từ một quyết định đã xử lý |
-| Chuyển vùng khi bản sao trạng thái chậm | Không tự dùng bản sao cũ để cho phép lại grant đã bị tiêu thụ |
-| Response lỗi nhưng đã có thay đổi | Hệ thống phát hiện và xử lý trạng thái thực tế; không chỉ dựa vào HTTP code |
+| Two processes claim the same grant | Only the permitted effect takes hold; no unintended extra credentials |
+| Crash after claiming authority before changing credential | Clear recovery state; neither permanently stuck nor minting unchecked privileges |
+| Timeout after target service may have committed | Retries determine or reconcile outcome; no multiplied side effects |
+| Duplicate callbacks or events | No extra privileges minted from an already-handled decision |
+| Regional failover while state replica lags | Stale replica never re-permits a consumed grant |
+| Error response despite committed mutation | System detects and reconciles true state rather than trusting HTTP codes alone |
 
-Kết luận cần dựa trên thay đổi bền vững, authenticator có hiệu lực và quyền sau thao tác. Hai response giống nhau có thể là idempotency hợp lệ; một response báo lỗi chưa chứng minh không có tác động.
+Conclusions must rely on persisted mutations, active authenticators, and post-action privileges. Identical responses may be valid idempotency; an error response does not prove zero effect occurred.
 
-## 12. Nối threat với biện pháp và bằng chứng
+## 12. Link threats to controls and evidence
 
-Một threat có ích khi dẫn tới quyết định có chủ sở hữu. Các biện pháp cần tách thành những việc ngăn chặn, phát hiện hoặc hỗ trợ phản ứng, vì chúng tạo hiệu quả khác nhau.
+A threat becomes useful when it drives owned decisions. Controls must separate into preventive, detective, or response-supporting measures, because they yield different effects.
 
-Gửi notification có thể giúp chủ account phát hiện một thay đổi. Nó không tự ngăn thay đổi sai quyền. Rate limit có thể làm việc đoán mã khó hơn; nó không sửa grant bị dùng sai purpose. Nhật ký đầy đủ giúp điều tra; nó không tự thu hồi session của đối phương.
+Sending notifications helps account owners detect changes. It does not prevent unauthorized changes. Rate limits make code guessing harder; they do not fix wrong-purpose grants. Complete logs aid investigations; they do not revoke adversary sessions.
 
-| Threat hoặc mục tiêu | Biện pháp đề xuất trong ví dụ | Bằng chứng phù hợp cần có | Giới hạn của bằng chứng |
+| Threat or objective | Example proposed control | Appropriate evidence needed | Limits of evidence |
 | --- | --- | --- | --- |
-| Sai purpose | Kiểm tra quyền theo hành động tại service tạo tác động | Test grant khác purpose qua các đường vào; review điểm thực thi | Test một endpoint chưa bao phủ mọi đường nội bộ |
-| Replay hoặc race | Cơ chế trạng thái và idempotency phù hợp với ranh giới dữ liệu | Test đồng thời, timeout, crash và đối soát side effect | Unit test đơn luồng chưa chứng minh hành vi phân tán |
-| Sai tenant | Ràng buộc tenant trong quyết định và đối tượng đích | Test request/callback/approval sai tenant | Tenant ID có trong payload chưa chứng minh được kiểm tra |
-| Helpdesk vượt quyền | Quyền theo thao tác, vụ việc và policy; phê duyệt nếu mô hình yêu cầu | Ma trận quyền, test vai trò không đủ quyền, mẫu quyết định đã che dữ liệu | Tài liệu đào tạo chưa chứng minh backend giới hạn quyền |
-| Callback sai ngữ cảnh | Xác minh nguồn và liên kết với request, account, transaction, purpose | Test callback giả, cũ, lặp và gắn sai đối tượng | Xác minh nguồn không chứng minh nội dung đủ để cấp mọi quyền |
-| Session tiếp diễn ngoài policy | Quy trình thu hồi hoặc hạn chế có phạm vi và thời điểm rõ | Test token cũ ở từng nơi kiểm tra thuộc phạm vi | Xóa một bản ghi session chưa chứng minh gateway đều chặn |
-| Lộ token qua telemetry | Schema log theo trường cho phép; kiểm soát pipeline | Kiểm tra log, trace, proxy và hàng đợi với dữ liệu thử nghiệm | Kiểm tra log ứng dụng chưa bao phủ provider hoặc edge |
-| Quấy rối qua recovery | Giới hạn phù hợp, xử lý resend và cơ chế khôi phục cho người hợp lệ | Thử tải và lạm dụng trên account thử nghiệm | Chặn theo IP đơn lẻ chưa bao phủ nguồn phân tán |
+| Wrong purpose | Action-level authorization check at mutating service | Cross-purpose grant tests across entry paths; enforcement review | Testing one endpoint does not cover all internal paths |
+| Replay or race | State and idempotency mechanisms aligned to data boundaries | Concurrency, timeout, crash, and side-effect reconciliation tests | Single-threaded unit tests do not prove distributed behavior |
+| Wrong tenant | Tenant bindings in decisions and target objects | Cross-tenant request/callback/approval tests | Payload having tenant ID does not prove enforcement |
+| Helpdesk overreach | Action, case, and policy-scoped rights; dual approval if modeled | Permission matrices, under-privileged role tests, redacted decision samples | Training docs do not prove backend enforces limits |
+| Mis-scoped callback | Source auth and bindings to request, account, transaction, purpose | Spoofed, stale, duplicate, and mis-bound callback tests | Source verification does not prove payload grants all rights |
+| Out-of-policy lingering sessions | Scoped revocation or restriction process with clear timing | Old-token tests at every in-scope enforcement point | Deleting one session row does not prove gateways block it |
+| Token exposure via telemetry | Allowlisted log schemas; pipeline controls | Log, trace, proxy, and queue checks with synthetic data | App log inspection misses providers or edge |
+| Recovery harassment | Appropriate limits, resend handling, and owner recovery options | Load and abuse tests on test accounts | Single-IP throttling misses distributed sources |
 
-Một evidence record nên xác định phiên bản code, policy, cấu hình, môi trường, phạm vi thử, phương pháp, kết quả và giới hạn. Nếu chưa có evidence, ghi thiếu và next action; không điền `PASS` chỉ vì đã liên kết một pull request.
+An evidence record should specify code version, policy, config, environment, test scope, methodology, outcome, and limits. When missing evidence, record the gap and next action; never mark `PASS` simply for linking a pull request.
 
-### 12.1. Mỗi kết luận phải có phạm vi
+### 12.1. Every conclusion must carry scope
 
-Có thể ghi: “Đã xác minh đường web và mobile ở baseline được nêu; đường helpdesk còn chờ kiểm tra”. Câu này hữu ích hơn “đã xử lý threat” khi vẫn còn một đường có cùng quyền tạo tác động chưa được đánh giá.
+One can write: `"Verified web and mobile paths at stated baseline; helpdesk path awaiting testing."` This is far more useful than `"threat mitigated"` while an equally capable mutation path remains unevaluated.
 
-Không cần phủ định giá trị của evidence cũ khi có khoảng trống mới. Giữ bằng chứng theo đúng phạm vi của nó, ghi phần bị ảnh hưởng và mở lại những kết luận không còn đủ căn cứ.
+Do not discard old evidence's value when a new gap appears. Keep evidence scoped to what it covered, note affected areas, and reopen unsupported conclusions.
 
-### 12.2. Dấu quyết định phải hỗ trợ đối soát
+### 12.2. Decision traces must support reconciliation
 
-Một sự kiện quyết định có thể ghi mã tham chiếu transaction, policy version, loại hành động, nhóm kết quả, mã lý do và vai trò thực hiện. Những trường này giúp nối thao tác với threat và test mà không lưu bí mật.
+A decision event may record transaction reference, policy version, action type, outcome category, reason code, and executing role. These fields link operations to threats and tests without storing secrets.
 
-Nếu dùng công cụ hỗ trợ tự động phân tích ticket hoặc tài liệu, nội dung người yêu cầu gửi vẫn là dữ liệu không đáng tin cậy. Văn bản trong ticket không được tự trở thành chỉ thị thay policy, bỏ xác minh hoặc gọi công cụ cấp quyền. Tài liệu threat cần mô tả ranh giới giữa nội dung hỗ trợ và thẩm quyền backend nếu thành phần đó thực sự tồn tại.
+If automated tooling parses support tickets or documents, requester-submitted content remains untrusted data. Text inside a ticket must never become instructions altering policy, skipping verification, or invoking privileged tools. Threat documentation must describe boundaries between support content and backend authority if such components exist.
 
-## 13. Ưu tiên rủi ro và ghi phần chưa chắc chắn
+## 13. Prioritize risks and record uncertainty
 
-Một threat record nên mô tả hậu quả, khả năng thực hiện trong bối cảnh đã chọn, số đối tượng có thể bị ảnh hưởng và mức độ tin cậy của đánh giá. Không phải mọi câu hỏi chưa rõ đều cần cùng mức ưu tiên, nhưng “chưa biết” cũng không thể mặc nhiên bằng “rủi ro thấp”.
+A threat record should capture consequence, feasibility in the chosen context, potentially affected population, and assessment confidence. Not every open question deserves equal priority, yet `"unknown"` must never default to `"low risk."`
 
-Một cách ghi định tính trong ví dụ:
+An illustrative qualitative entry:
 
 ```text
 Threat: T-REC-04-EXAMPLE
-Impact: có thể chuyển quyền quản lý authenticator của account
-Exposure: phụ thuộc các endpoint và loại grant thực tế; chưa kiểm kê đủ
-Likelihood basis: kịch bản đã giả định đối phương kiểm soát hộp thư
-Confidence: thấp về triển khai đích, cần xác minh enforcement
-Priority rationale: hậu quả lớn và ranh giới quyền chưa có bằng chứng
-Next action: kiểm kê đường tạo tác động, review và test trong phạm vi được phép
+Impact: may transfer account authenticator management authority
+Exposure: depends on actual endpoints and grant types; inventory incomplete
+Likelihood basis: scenario explicitly assumes adversary controls mailbox
+Confidence: low regarding target implementation; enforcement check needed
+Priority rationale: high consequence and unverified privilege boundary
+Next action: inventory mutating paths, review, and test in approved scope
 ```
 
-Không gọi “khả năng cao” chỉ vì kịch bản đáng sợ. Nếu lý do là endpoint public, tác nhân chỉ cần một quyền phổ biến hoặc có bằng chứng lỗi tương tự trong hệ thống, ghi lý do đó. Nếu là giả định để stress-test thiết kế, ghi đúng là giả định.
+Never call likelihood `"high"` simply because a scenario sounds scary. If due to public endpoints, common actor privileges, or evidence of similar flaws in the system, cite those reasons. If assumed to stress-test design, label it clearly as an assumption.
 
-### 13.1. Điểm số không tự tạo độ chính xác
+### 13.1. Scores do not manufacture precision
 
-Tổ chức có thể dùng thang định tính hoặc phương pháp chấm điểm đã chọn. Khi đó cần định nghĩa ý nghĩa các mức, nguồn căn cứ và cách ưu tiên xử lý. Nhân hai số do nhóm tự ước lượng không tự tạo ra xác suất hay giá trị thiệt hại đã được hiệu chuẩn.
+Organizations may choose qualitative scales or scoring methods. Define what levels mean, evidence bases, and prioritization rules. Multiplying two self-estimated numbers does not produce calibrated probabilities or loss figures.
 
-Đối với recovery của account đặc quyền, hậu quả có thể khác account thông thường. Nếu cùng một điểm yếu có tác động rất khác theo loại account, giữ phân tích đó thay vì lấy một điểm trung bình che mất nhóm nghiêm trọng.
+For privileged account recovery, consequences can differ sharply from ordinary accounts. When one flaw carries vastly different impact by account class, preserve that breakdown rather than averaging away the critical group.
 
-### 13.2. Phản ứng và rủi ro còn lại
+### 13.2. Responses and residual risk
 
-Một quyết định có thể là loại bỏ đường tạo quyền không cần thiết, bổ sung kiểm soát, giới hạn phạm vi hoặc chấp nhận phần rủi ro còn lại theo thẩm quyền. Dựa vào provider không làm rủi ro biến mất; phải xác định phần được chuyển trách nhiệm và phần nhóm vẫn phải thực thi.
+A decision may eliminate unnecessary privilege paths, add controls, restrict scope, or formally accept residual risk under authority. Relying on a provider does not erase risk; identify what responsibility shifts versus what the team must still enforce.
 
-Nếu chấp nhận rủi ro, ghi người hoặc vai trò có thẩm quyền, lý do, phạm vi, thời hạn hoặc điều kiện đánh giá lại và các biện pháp kèm theo. Không coi im lặng của người review hoặc một issue đóng là bằng chứng chấp nhận.
+If accepting risk, record the authorized person/role, rationale, scope, expiration or review trigger, and compensating measures. Never treat reviewer silence or a closed issue as risk acceptance.
 
-Không đóng threat chỉ vì một biện pháp phát hiện đã được thêm. Nếu mục tiêu ban đầu là ngăn cấp sai quyền, một cảnh báo sau khi cấp quyền chỉ xử lý một phần; phần còn lại phải được đánh giá và công bố.
+Do not close a threat solely because detection was added. If the original goal was preventing unauthorized grants, post-grant alerts address only part of the problem; the remainder must be assessed and disclosed.
 
-## 14. Tổ chức hồ sơ để vừa dùng được vừa bảo vệ được
+## 14. Organize dossiers to stay usable and secure
 
-Một bộ hồ sơ threat có thể gồm phần tóm tắt, sơ đồ hệ thống, danh sách tài sản, giả định, threat register, quyết định xử lý, liên kết test và lịch sử thay đổi. Không nhất thiết phải dùng nhiều tệp; cấu trúc phải đủ rõ để người có trách nhiệm tìm được thông tin.
+A threat dossier may include a summary, architecture diagrams, asset lists, assumptions, threat register, handling decisions, test links, and change history. Multiple files are unnecessary; structure simply needs clarity so accountable roles can locate facts.
 
-### 14.1. Phân lớp nội dung theo nhu cầu truy cập
+### 14.1. Tier content by access need
 
-| Nhóm nội dung | Người cần dùng | Cách bảo vệ cần xem xét |
+| Content group | Who needs it | Protections to consider |
 | --- | --- | --- |
-| Nguyên tắc và mô hình khái quát | Nhóm phát triển, vận hành và hỗ trợ phù hợp | Dễ tìm, có phiên bản và owner |
-| Chi tiết enforcement và kịch bản kiểm thử | Người triển khai và người kiểm tra có thẩm quyền | Quyền truy cập theo phạm vi công việc |
-| Evidence có dữ liệu nhạy cảm | Nhóm được phép điều tra hoặc đánh giá | Kho riêng, kiểm soát đọc/xuất và lưu giữ phù hợp |
-| Runbook sự cố | Nhóm trực và người phản ứng được chỉ định | Hướng dẫn hành động cụ thể, kiểm soát thay đổi |
-| Hướng dẫn recovery công khai | Người sử dụng dịch vụ | Không chứa bí mật, cấu hình nhạy cảm hoặc dữ liệu người khác |
+| Principles and conceptual models | Relevant dev, ops, and support teams | Discoverable, versioned, and owned |
+| Enforcement details and test scenarios | Authorized implementers and testers | Job-scoped access permissions |
+| Evidence containing sensitive data | Authorized investigators or reviewers | Separate vault, read/export controls, proper retention |
+| Incident runbooks | On-call teams and designated responders | Concrete action guides, change control |
+| Public recovery guidance | Service users | Free of secrets, sensitive configs, or others' data |
 
-Phân quyền tài liệu không thay thế kiểm soát kỹ thuật của sản phẩm. Mục đích là bảo vệ dữ liệu và thông tin vận hành không cần công khai, đồng thời vẫn cho đúng người tiếp cận đủ để review.
+Document access controls do not replace product technical controls. Their purpose is safeguarding data and operational details that need not be public while giving the right people enough access to review.
 
-Không đặt reset URL còn hiệu lực, OTP, recovery code, session cookie, khóa hoặc ảnh giấy tờ thật trong ví dụ. Dùng dữ liệu tổng hợp và liên kết evidence được phân quyền. Một đường dẫn evidence chỉ có giá trị khi người có trách nhiệm có thể xác minh được nó theo quy trình phù hợp.
+Never put live reset URLs, OTPs, recovery codes, session cookies, keys, or real ID scans in examples. Use synthetic data and role-restricted evidence links. An evidence link holds value only when accountable personnel can verify it under proper procedures.
 
-### 14.2. Giữ traceability mà không sao chép bí mật
+### 14.2. Preserve traceability without copying secrets
 
-Threat ID nên ổn định qua các lần chỉnh sửa để liên kết tới quyết định, test và issue. Khi tách một threat thành nhiều kịch bản, giữ quan hệ với ID cũ và giải thích phần nào đã đổi; không tái sử dụng ID cũ cho một ý nghĩa không liên quan.
+Threat IDs should remain stable across edits to link decisions, tests, and issues. When splitting a threat into multiple scenarios, keep links to the old ID and explain what changed; never reuse old IDs for unrelated meanings.
 
-Liên kết evidence bằng mã hoặc đường dẫn tới kho được quản lý. Tài liệu tóm tắt có thể nói kết quả, phạm vi và giới hạn mà không nhúng toàn bộ payload nhạy cảm.
+Link evidence via IDs or paths to managed repositories. Summary documents can state results, scope, and limits without embedding full sensitive payloads.
 
-Bản chụp cấu hình hoặc checksum có thể hỗ trợ xác nhận phiên bản và phát hiện thay đổi. Chúng không tự chứng minh kiểm soát đúng hoặc evidence phản ánh sự thật; vẫn cần nguồn gốc, phương pháp kiểm tra và người đánh giá.
+Config snapshots or checksums aid confirming versions and detecting edits. They do not prove controls work or evidence reflects truth; provenance, test methods, and reviewers remain necessary.
 
-## 15. Cập nhật threat model cùng thay đổi hệ thống
+## 15. Update the threat model alongside system changes
 
-Một threat model có thể đúng ở một baseline nhưng trở nên thiếu khi thêm đường recovery mới. Vì vậy cần owner của mô hình, owner từng threat hoặc biện pháp, phiên bản kiến trúc/policy và các tín hiệu bắt buộc xem xét lại.
+A threat model accurate for one baseline becomes incomplete when a new recovery path ships. Maintain a model owner, per-threat/control owners, architecture/policy versions, and mandatory review triggers.
 
-| Thay đổi | Phần tài liệu cần rà soát |
+| Change | Documentation sections to review |
 | --- | --- |
-| Thêm luồng mobile hoặc API đối tác | Inventory đường vào và quyền tạo tác động cuối |
-| Cho helpdesk thao tác mới | Tác nhân nội bộ, ranh giới quyền và phê duyệt |
-| Thay provider gửi tin hoặc xác minh | Dữ liệu qua ranh giới, callback, lỗi và trách nhiệm chia sẻ |
-| Thêm recovery code hoặc phương án mất toàn bộ thiết bị | Năng lực tác nhân, phương thức, trạng thái và bất biến |
-| Thay đổi luồng quản lý email/số điện thoại | Đường đổi kênh trước khi nhận mã và notification |
-| Thay grant hoặc cách kiểm tra token | Purpose, audience/ngữ cảnh theo thiết kế, hết hạn, thu hồi và replay |
-| Thêm vùng xử lý hoặc đổi cơ chế lưu trạng thái | Race, nhất quán, failover, backup và hồi sinh quyền cũ |
-| Đổi session/IdP integration | Hiệu lực thu hồi và quyền truy cập tiếp diễn |
-| Có sự cố hoặc kết quả test mới | Giả định, likelihood, bằng chứng, biện pháp và rủi ro còn lại |
+| Adding mobile flow or partner API | Entry-point inventory and final-effect privileges |
+| Granting helpdesk new operations | Internal actors, privilege boundaries, and approvals |
+| Changing messaging or verification provider | Cross-boundary data, callbacks, failures, shared responsibility |
+| Adding recovery codes or lost-all-devices path | Actor capabilities, methods, states, and invariants |
+| Changing email/phone management flow | Pre-code channel-change paths and notifications |
+| Changing grants or token checks | Purpose, designed audience/context, expiry, revocation, replay |
+| Adding regions or changing state storage | Races, consistency, failover, backups, privilege resurrection |
+| Changing session/IdP integration | Revocation effectiveness and ongoing access rights |
+| New incident or test finding | Assumptions, likelihood, evidence, controls, residual risk |
 
-Thay đổi tài liệu cần giữ được lịch sử quyết định. Một threat đã được xác minh ở phiên bản cũ không tự tiếp tục được coi là verified nếu điểm enforcement hoặc policy liên quan đã đổi.
+Document updates must preserve decision history. A threat verified on an older version does not automatically remain `verified` if relevant enforcement points or policies changed.
 
-### 15.1. Giả định có owner và điều kiện xem xét lại
+### 15.1. Assumptions need owners and review conditions
 
-Ví dụ “callback luôn gắn đúng transaction” phải được tách thành hợp đồng hoặc kiểm soát có thể kiểm tra. Nếu chưa biết provider có hỗ trợ ngữ cảnh đó hay không, ghi open question và giao người xác minh. Không dùng giả định làm chỗ đẩy một ranh giới an toàn chưa được thiết kế.
+For example, `"callbacks always bind to the right transaction"` must split into a verifiable contract or control. If it is unknown whether the provider supports that context, log an open question and assign someone to verify. Never use assumptions to sweep an undesigned security boundary under the rug.
 
-Một giả định phục vụ mô hình năng lực đối phương, như “hộp thư có thể bị chiếm”, khác với một giả định về hệ thống, như “credential service kiểm tra purpose”. Giả định thứ nhất chọn tình huống phân tích; giả định thứ hai có thể cần evidence trước khi kết luận biện pháp hiệu quả.
+An assumption modeling adversary capability, such as `"mailboxes can be compromised"`, differs from a system assumption, such as `"credential service checks purpose."` The first scopes the analysis scenario; the second may require evidence before concluding a control is effective.
 
-### 15.2. Review không chỉ là xin một dấu phê duyệt
+### 15.2. Reviews are not rubber-stamp sign-offs
 
-Người review cần có đủ thông tin để đặt câu hỏi về đường bị bỏ sót, quyền sau recovery và các giả định chưa có căn cứ. Đại diện backend, vận hành, hỗ trợ và các owner phụ thuộc có thể nắm những phần khác nhau của hệ thống.
+Reviewers need enough visibility to question missed paths, post-recovery privileges, and unsubstantiated assumptions. Backend, operations, support, and dependency owners each hold different pieces of the system.
 
-Ghi rõ quyết định, câu hỏi còn mở và next action. Nếu một câu hỏi quan trọng chưa có câu trả lời, hồ sơ không nên biểu diễn rằng toàn bộ mô hình đã được xác nhận chỉ vì cuộc họp đã kết thúc.
+Record decisions, open questions, and next actions. If critical questions remain unanswered, dossiers must not portray the entire model as confirmed merely because a meeting ended.
 
-## 16. Những lỗi tài liệu làm mất giá trị phân tích
+## 16. Documentation mistakes that destroy analytical value
 
-| Cách viết hoặc tổ chức sai | Vấn đề | Cách làm rõ |
+| Flawed writing or organization | Problem | How to clarify |
 | --- | --- | --- |
-| Chỉ có danh sách từ khóa như phishing, replay, MFA bypass | Không biết kịch bản áp dụng ở đâu | Ghi tác nhân, điều kiện, luồng và hậu quả |
-| Mọi tác nhân đều được giả định toàn quyền | Không phân biệt ranh giới còn cần bảo vệ | Chia lớp năng lực và xét từng kịch bản |
-| “Có HTTPS nên token an toàn” | Chưa xét đích gửi, log, client hoặc quyền sử dụng | Theo dõi vòng đời token qua từng tuyến |
-| “Token có chữ ký nên được phép thay MFA” | Nhầm toàn vẹn với quyền hành động | Ghi purpose và kiểm tra quyền tại điểm tác động |
-| “Helpdesk được tin cậy” | Bỏ qua lừa đảo, sai sót và vượt quyền | Mô tả quyền cụ thể, phạm vi dữ liệu và backend enforcement |
-| “Có unit test” được dùng để đóng threat race | Thiếu bằng chứng về cạnh tranh và lỗi phân tán | Thiết kế test đúng ranh giới và quan sát side effect |
-| Issue đã đóng được hiểu là rủi ro đã hết | Trạng thái công việc khác với kết luận bảo vệ | Ghi evidence và residual risk riêng |
-| Sơ đồ chỉ có web reset password | Bỏ mobile, hỗ trợ, callback và session | Kiểm kê mọi đường có cùng tác động |
-| Tệp chứa token hoặc chứng cứ thật để minh họa | Tạo thêm nguồn lộ bí mật | Dùng dữ liệu tổng hợp và kho evidence được phân quyền |
-| Model không gắn phiên bản | Không biết kết luận áp dụng deployment nào | Gắn baseline và điều kiện xem xét lại |
+| Only listing keywords like phishing, replay, MFA bypass | Unclear where scenarios apply | State actor, conditions, flow, and consequence |
+| Every actor assumed omnipotent | Fails to distinguish boundaries still needing protection | Tier capabilities and analyze per scenario |
+| `"Uses HTTPS so tokens are safe"` | Ignores recipients, logs, clients, or usage rights | Trace token lifecycle across every hop |
+| `"Signed token so allowed to replace MFA"` | Confuses integrity with action authority | Record purpose and check authority at mutation point |
+| `"Helpdesk is trusted"` | Ignores social engineering, mistakes, and overreach | Detail specific permissions, data scope, backend enforcement |
+| `"Has unit tests"` used to close race threat | Lacks concurrency and distributed-failure evidence | Design boundary-aligned tests observing side effects |
+| Closed issue read as zero risk | Work status differs from security conclusion | Record evidence and residual risk separately |
+| Diagram shows only web password reset | Misses mobile, support, callbacks, and sessions | Inventory every path producing the same effect |
+| Files contain real tokens or evidence for illustration | Creates another secret exposure vector | Use synthetic data and restricted evidence vaults |
+| Model lacks version bindings | Unclear which deployment conclusions cover | Pin baseline and review triggers |
 
-Tài liệu quá dài nhưng không chỉ ra owner, quyết định hoặc phép kiểm tra vẫn khó sử dụng. Ngược lại, một threat record ngắn nhưng có đầy đủ điều kiện, điểm thực thi và next action có thể giúp nhóm giải quyết vấn đề ngay.
+Overly long documents lacking owners, decisions, or checks remain hard to use. Conversely, a concise threat record complete with conditions, enforcement points, and next actions helps teams resolve issues right away.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercise
 
-**Tình huống:** Một ứng dụng có web recovery, mobile API và công cụ hỗ trợ. Nhóm ghi “reset password không bypass MFA” vì giao diện web không hiển thị nút thay MFA. Công cụ hỗ trợ có chức năng gắn authenticator sau khi ticket được đánh dấu đã xử lý. Chưa rõ backend kiểm tra quyền nào ở thao tác đó.
+**Scenario:** An application has web recovery, a mobile API, and a support tool. The team wrote `"password reset does not bypass MFA"` because the web UI hides the MFA replacement button. The support tool can bind an authenticator after a ticket is marked processed. It is unclear which permissions the backend checks on that operation.
 
-**Câu 1: Có thể khẳng định đã tìm thấy vulnerability chưa?**
+**Question 1: Can we conclude a vulnerability has been found?**
 
-Chưa chỉ từ mô tả trên. Có một ranh giới chưa được xác minh và một threat cần đánh giá. Cần kiểm tra quyền backend và điều kiện thực hiện trong môi trường được phép trước khi khẳng định triển khai có lỗi.
+Not from this description alone. There is an unverified boundary and a threat needing evaluation. Backend permissions and execution conditions must be inspected in an approved environment before claiming the implementation is flawed.
 
-**Câu 2: Bất biến cần ghi là gì?**
+**Question 2: What invariant should be recorded?**
 
-Quyền của luồng reset password hoặc trạng thái ticket không tự cấp thẩm quyền gắn MFA/passkey. Hành động đó phải được cấp quyền theo policy tương ứng cho đúng account, tenant và transaction.
+Password-reset flow authority or ticket status does not grant authority to bind MFA/passkeys. That action must be authorized under matching policy for the exact account, tenant, and transaction.
 
-**Câu 3: Những đường nào cần kiểm tra?**
+**Question 3: Which paths must be inspected?**
 
-Các đường có thể tạo cùng tác động: web, mobile, API của công cụ hỗ trợ và tác vụ nền nếu tồn tại. Không cần giả định đường chưa được biết là chắc chắn có; cần inventory và ghi open question.
+Paths capable of producing the same mutation: web, mobile, support tool APIs, and background jobs if present. Do not assume unconfirmed paths definitely exist; inventory them and log open questions.
 
-**Câu 4: Bằng chứng nào có sức thuyết phục hơn ảnh chụp giao diện không có nút?**
+**Question 4: What evidence is stronger than a screenshot showing no button?**
 
-Review điểm backend tạo tác động, ma trận quyền và các test dùng grant hoặc vai trò không đủ quyền, kèm quan sát authenticator không bị thay đổi. Kết quả phải ghi baseline, phạm vi và phần chưa kiểm tra.
+Review of the mutating backend point, permission matrices, and tests using under-privileged grants or roles confirming existing authenticators remain untouched. Results must record baseline, scope, and untested areas.
 
-**Câu 5: Nếu test từ chối đúng qua web và mobile nhưng helpdesk chưa được thử thì ghi trạng thái thế nào?**
+**Question 5: If tests properly reject via web and mobile while helpdesk remains untested, how should status be recorded?**
 
-Ghi phần đã xác minh theo hai đường đó và giữ khoảng trống helpdesk. Không nâng kết luận thành bao phủ toàn hệ thống; giao owner và next action cho phần còn lại.
+Record what was verified across those two paths and leave the helpdesk gap explicit. Never promote the conclusion to system-wide coverage; assign an owner and next action for the remainder.
 
-**Câu 6: Nếu thêm notification sau thao tác, có thể đóng threat cấp sai quyền không?**
+**Question 6: If post-action notifications are added, can the privilege-escalation threat be closed?**
 
-Không chỉ vì thêm notification. Nó có thể hỗ trợ phát hiện và phản ứng, nhưng không tự sửa cơ chế cấp quyền. Cần đánh giá phần giảm rủi ro thực tế và phần rủi ro còn lại.
+Not solely by adding notifications. They support detection and response, yet do not fix authorization checks. Assess the actual risk reduction and remaining residual risk.
 
-## 18. Điều kiện để bàn giao một tài liệu threat có thể sử dụng
+## 18. Criteria for handing over a usable threat document
 
-Trước khi dùng hồ sơ để hỗ trợ quyết định triển khai, người đọc cần tìm được các nội dung sau:
+Before using the dossier to guide implementation decisions, readers should find:
 
-- Phạm vi, baseline kiến trúc và các đường recovery có thể tạo tác động.
-- Tài sản, tác nhân, năng lực ban đầu, sơ đồ dữ liệu và ranh giới quyền.
-- Giả định được phân biệt với sự thật đã xác minh và câu hỏi chưa rõ.
-- Các threat có điều kiện, đường đi, bất biến bị đe dọa và tác động cụ thể.
-- Biện pháp có owner, trạng thái triển khai và điểm thực thi rõ.
-- Kế hoạch kiểm tra, evidence thực tế nếu có, phạm vi kết luận và giới hạn.
-- Rủi ro còn lại, quyết định xử lý và điều kiện mở lại khi hệ thống thay đổi.
-- Quyền truy cập tài liệu và cách bảo vệ dữ liệu dùng làm bằng chứng.
+- Scope, architecture baseline, and recovery paths capable of creating effects.
+- Assets, actors, initial capabilities, data flows, and privilege boundaries.
+- Assumptions separated from verified facts and open questions.
+- Threats with concrete conditions, paths, threatened invariants, and impacts.
+- Controls with owners, implementation states, and clear enforcement points.
+- Test plans, actual evidence if present, conclusion scope, and limits.
+- Residual risks, handling decisions, and reopening triggers upon system changes.
+- Document access controls and protections for evidentiary data.
 
-Một hồ sơ tốt cho phép nhóm lần từ câu chuyện gây hại tới quyết định thiết kế và phép kiểm tra tương ứng, rồi lần ngược từ thay đổi triển khai tới các threat cần đánh giá lại. Nó giữ cho quyền khôi phục mật khẩu, MFA, passkey và session được giải thích bằng các ranh giới có thể kiểm chứng, thay vì bằng sự tin tưởng ngầm giữa các thành phần.
-
-
-
+A solid dossier lets teams trace from harmful stories to design decisions and matching checks, then trace back from deployment changes to threats needing re-evaluation. It keeps password, MFA, passkey, and session recovery authority grounded in verifiable boundaries rather than implicit trust across components.

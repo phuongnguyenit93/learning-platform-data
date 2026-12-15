@@ -1,203 +1,203 @@
-# Key backup là gì
+# What is Key Backup
 
-Trong chương **Backup và recovery** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`, bài học này giải thích cách tạo và bảo vệ bản sao dự phòng của khóa mật mã để có thể khôi phục khi xảy ra mất mát, hỏng thiết bị, xóa nhầm hoặc thảm họa tại một khu vực vận hành. Đây là một phần của vòng đời quản lý khóa: khóa cần được tạo, lưu trữ và sử dụng an toàn, đồng thời phải có phương án phục hồi phù hợp trong suốt thời gian dữ liệu hoặc dịch vụ còn phụ thuộc vào khóa đó.
+In the **Backup and recovery** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson explains how to create and protect backup copies of cryptographic keys so they can be restored in the event of loss, hardware failure, accidental deletion, or a disaster in an operating region. This is part of the key management lifecycle: keys must be generated, stored, and used securely, while maintaining an appropriate recovery plan for as long as data or services still depend on those keys.
 
-## 1. Khái niệm key backup
+## 1. The Concept of Key Backup
 
-**Key backup** là quy trình tạo, bảo vệ và duy trì một bản sao có thể phục hồi của khóa mật mã, hoặc một cơ chế khôi phục tương đương do KMS/HSM cung cấp. Bản sao có thể chứa key material đã được mã hóa (wrapped key), được lưu trong thiết bị backup bảo mật, hoặc được giữ dưới dạng bản sao/replica do dịch vụ quản lý. Mục tiêu là khôi phục được đúng khóa cần thiết khi bản đang hoạt động bị mất hoặc không thể truy cập.
+**Key backup** is the process of creating, protecting, and maintaining a recoverable copy of a cryptographic key, or an equivalent recovery mechanism provided by a KMS/HSM. The copy may contain encrypted key material (wrapped key), be stored in a secure backup device, or be maintained as a replica managed by the service. The goal is to restore the exact key required when the active copy is lost or inaccessible.
 
-Khóa mật mã có vai trò đặc biệt vì dữ liệu đã mã hóa thường không thể đọc được nếu thiếu khóa phù hợp. Một bản backup dữ liệu có thể vẫn nguyên vẹn nhưng trở nên vô dụng nếu khóa giải mã duy nhất bị xóa hoặc thất lạc. Ngược lại, giữ được khóa mà không giữ được ciphertext cũng không khôi phục được dữ liệu đã mất. Vì vậy, kế hoạch backup và recovery phải xem dữ liệu, khóa và các thành phần phụ thuộc vào nhau như một hệ thống.
+Cryptographic keys play a special role because encrypted data is usually unreadable without the corresponding key. A data backup may remain intact yet become useless if the sole decryption key is deleted or misplaced. Conversely, retaining the key without retaining the ciphertext cannot recover lost data either. Therefore, a backup and recovery plan must treat data, keys, and their interdependent components as a single system.
 
-Key backup không đơn giản là sao chép một tệp chứa khóa. Bản sao phải được bảo vệ khỏi truy cập trái phép, sửa đổi và phá hủy; đồng thời tổ chức phải có đủ thông tin, quyền hạn và thiết bị để phục hồi nó. Nếu chỉ lưu một bản sao mà không còn khóa dùng để mở bản sao đó, không có quyền truy cập KMS/HSM hoặc không biết phiên bản khóa nào đã bảo vệ dữ liệu, việc backup sẽ không đem lại khả năng phục hồi thực tế.
+Key backup is not simply copying a file containing a key. The copy must be protected against unauthorized access, modification, and destruction; at the same time, the organization must have sufficient information, permissions, and hardware to restore it. Simply storing a copy without keeping the key needed to unwrap that copy, lacking KMS/HSM access permissions, or not knowing which key version protected the data will prevent the backup from providing practical recoverability.
 
-### Phân biệt backup với các khái niệm liên quan
+### Distinguishing Backup from Related Concepts
 
-| Khái niệm | Mục đích | Điểm cần phân biệt |
+| Concept | Purpose | Key Distinctions |
 |---|---|---|
-| Key backup | Khôi phục lại khóa khi bản đang dùng bị mất hoặc hỏng | Cần giữ được bản sao và toàn bộ chuỗi phụ thuộc để mở, xác minh và sử dụng khóa |
-| Key replication | Duy trì khả năng phục vụ từ một bản sao ở hệ thống hoặc khu vực khác | Replication thường đồng bộ thay đổi; thao tác xóa hoặc cấu hình sai có thể lan sang replica. Nó không tự động cung cấp điểm khôi phục lịch sử |
-| Key rotation | Thay khóa hiện tại bằng khóa mới theo chính sách hoặc khi có rủi ro | Rotation tạo hoặc kích hoạt khóa mới; backup giúp phục hồi khóa cũ khi còn được phép sử dụng |
-| Key escrow | Gửi hoặc lưu một bản khóa dưới quyền kiểm soát của bên/cá nhân được chỉ định | Escrow là mô hình lưu giữ và quản trị quyền truy cập; nó có thể là một phần của phương án backup nhưng có mục tiêu và ràng buộc riêng |
-| Data backup | Khôi phục dữ liệu và trạng thái ứng dụng | Không đảm bảo khôi phục được khóa cần để giải mã dữ liệu đó |
+| Key backup | Restore a key when the active copy is lost or corrupted | Must preserve both the copy and the entire dependency chain to unwrap, verify, and use the key |
+| Key replication | Maintain service availability from a copy in another system or region | Replication usually synchronizes changes; deletions or misconfigurations can propagate to replicas. It does not automatically provide historical recovery points |
+| Key rotation | Replace the current key with a new key per policy or upon risk | Rotation creates or activates a new key; backup helps restore old keys while they are still permitted for use |
+| Key escrow | Deposit or store a copy of a key under the control of a designated party/individual | Escrow is a custody and access governance model; it may be part of a backup plan but has distinct objectives and constraints |
+| Data backup | Restore data and application state | Does not guarantee recovery of the key needed to decrypt that data |
 
-Một hệ thống có thể dùng đồng thời replication và backup. Replica giúp chuyển hoạt động sang một vùng khác khi vùng chính gặp sự cố; bản backup có phiên bản và chính sách lưu giữ giúp phục hồi trạng thái trước khi xảy ra xóa nhầm, hỏng dữ liệu hoặc cấu hình sai.
+A system can use replication and backup simultaneously. Replicas help fail over operations to another region when the primary region experiences an outage; versioned backups with retention policies help restore state prior to accidental deletion, data corruption, or misconfiguration.
 
-## 2. Vì sao cần backup khóa
+## 2. Why Key Backup is Needed
 
-Mất khóa có thể gây ra hậu quả khác nhau tùy mục đích sử dụng:
+Losing a key can cause different consequences depending on its intended purpose:
 
-- **Khóa mã hóa dữ liệu:** nếu mất khóa giải mã, dữ liệu lưu trữ có thể không còn truy cập được, kể cả khi ciphertext vẫn tồn tại và không bị hỏng.
-- **Khóa mã hóa khóa (KEK):** nếu KEK dùng để bọc các DEK bị mất, những DEK đã được bọc có thể không mở được. Điều này có thể ảnh hưởng đến rất nhiều bản ghi hoặc tệp cùng lúc.
-- **Khóa giải mã bất đối xứng:** nếu hệ thống cần khóa riêng để giải mã dữ liệu cũ, mất khóa có thể khiến các thông điệp hoặc bản lưu trữ trước đây không thể đọc lại.
-- **Khóa ký số:** mất khóa riêng có thể làm gián đoạn việc ký mới. Tuy nhiên, nếu khóa riêng bị lộ hoặc bị khôi phục sai cách, kẻ tấn công có thể tạo chữ ký giả mạo. Vì vậy, backup khóa ký số cần được cân nhắc kỹ theo chính sách và mô hình tin cậy.
-- **Khóa gốc hoặc khóa miền HSM:** nếu thiếu cơ chế phục hồi, tổ chức có thể mất quyền truy cập vào nhiều khóa được bảo vệ bên dưới.
+- **Data encryption keys:** if a decryption key is lost, stored data may become permanently inaccessible, even if the ciphertext still exists and is uncorrupted.
+- **Key Encryption Keys (KEK):** if a KEK used to wrap DEKs is lost, the wrapped DEKs may no longer be unwrapped. This can impact a large number of records or files at once.
+- **Asymmetric decryption keys:** if a system needs a private key to decrypt legacy data, losing the key can render past messages or archives unreadable.
+- **Digital signing keys:** losing a private key can disrupt new signing operations. However, if a private key is exposed or improperly restored, an attacker can forge signatures. Therefore, backing up signing keys must be carefully weighed against policy and the trust model.
+- **Root keys or HSM domain keys:** without a recovery mechanism, the organization may lose access to many keys protected beneath them.
 
-Backup phù hợp giúp giảm nguy cơ gián đoạn dịch vụ, mất khả năng giải mã dữ liệu lưu trữ dài hạn và phụ thuộc vào một thiết bị hoặc một khu vực duy nhất. Nó cũng hỗ trợ kế hoạch khôi phục thảm họa, nhưng chỉ hiệu quả khi thời gian phục hồi và phạm vi dữ liệu có thể phục hồi đáp ứng yêu cầu nghiệp vụ.
+Appropriate backups reduce the risk of service disruption, loss of ability to decrypt long-term archived data, and dependence on a single device or single region. They also support disaster recovery plans, though they are only effective when recovery time and recoverable data scope meet business requirements.
 
-## 3. Những gì cần được bảo vệ trong một bản key backup
+## 3. What Needs to be Protected in a Key Backup
 
-Đối tượng cần backup phụ thuộc vào loại khóa, cách triển khai và chính sách bảo mật. Một gói phục hồi thường cần nhiều hơn key material:
+What needs to be backed up depends on the key type, implementation approach, and security policy. A recovery package usually requires more than just key material:
 
-| Thành phần | Vai trò trong phục hồi |
+| Component | Role in Recovery |
 |---|---|
-| Key material hoặc bản biểu diễn có thể phục hồi | Cung cấp chính khóa bí mật/khóa riêng, hoặc tham chiếu đến cơ chế phục hồi do KMS/HSM quản lý |
-| Key ID và phiên bản | Xác định đúng khóa mà ứng dụng hoặc dữ liệu đang tham chiếu |
-| Thuật toán, độ dài khóa và mục đích sử dụng | Giúp xác minh khóa được khôi phục đúng loại và đúng chức năng |
-| Trạng thái và mốc thời gian | Cho biết khóa đang hoạt động, đã hết hạn, bị thu hồi hay chỉ còn được giữ để giải mã dữ liệu cũ |
-| Thông tin wrapping | Xác định khóa nào đã dùng để bọc bản backup và cách phục hồi khóa wrapping đó |
-| Thông tin KMS/HSM | Ghi nhận tenant, miền bảo mật, thiết bị hoặc dịch vụ cần thiết cho quy trình phục hồi |
-| Chính sách và tham chiếu quyền truy cập | Hỗ trợ khôi phục quyền sử dụng theo nguyên tắc đặc quyền tối thiểu |
-| Chứng thư, khóa công khai hoặc fingerprint | Hỗ trợ xác minh danh tính và tính toàn vẹn của khóa bất đối xứng |
-| Dữ liệu đã mã hóa và DEK đã bọc | Cần thiết trong hệ thống envelope encryption để dữ liệu và khóa dữ liệu có thể được phục hồi cùng nhau |
+| Key material or recoverable representation | Provides the secret/private key itself, or a reference to a KMS/HSM-managed recovery mechanism |
+| Key ID and version | Identifies the exact key referenced by the application or data |
+| Algorithm, key length, and intended usage | Helps verify that the restored key has the right type and function |
+| State and timestamps | Indicates whether the key is active, expired, revoked, or retained solely for decrypting historical data |
+| Wrapping information | Identifies which key wrapped the backup and how to recover that wrapping key |
+| KMS/HSM information | Records the tenant, security domain, device, or service required for the recovery procedure |
+| Policies and access permission references | Supports restoring usage permissions under the principle of least privilege |
+| Certificates, public keys, or fingerprints | Supports verifying the identity and integrity of asymmetric keys |
+| Encrypted data and wrapped DEKs | Required in envelope encryption systems so data and data keys can be recovered together |
 
-Metadata không phải bí mật như key material, nhưng vẫn cần được bảo vệ khỏi sửa đổi. Nếu một bản backup bị gắn nhầm key ID, phiên bản hoặc mục đích sử dụng, hệ thống có thể phục hồi nhầm khóa hoặc từ chối xử lý dữ liệu hợp lệ.
+Metadata is not secret like key material, yet it must still be protected against tampering. If a backup is tagged with the wrong key ID, version, or intended usage, the system may restore the wrong key or reject valid data.
 
-Một số loại khóa không cần hoặc không nên backup. Khóa phiên có thời hạn rất ngắn, khóa dẫn xuất có thể tạo lại an toàn từ đầu vào gốc, hoặc khóa chỉ dùng cho một phiên giao tiếp thường có thể được tạo mới khi phiên mới bắt đầu. Quyết định phải dựa trên việc dữ liệu có cần được giải mã về sau hay không, khả năng tái tạo khóa, thời hạn lưu trữ và chính sách của tổ chức.
+Some types of keys do not need or should not be backed up. Very short-lived session keys, derived keys that can be safely regenerated from root inputs, or keys used only for a single communication session can usually be freshly generated when a new session begins. The decision must be based on whether data will need to be decrypted later, key regenerability, retention periods, and organizational policy.
 
-Khóa công khai thường không cần giữ bí mật, nhưng vẫn cần được lưu và xác minh tính toàn vẹn để kiểm tra chữ ký hoặc duy trì chuỗi tin cậy. Khóa riêng và khóa đối xứng cần mức bảo vệ nghiêm ngặt hơn vì người có được chúng có thể giải mã dữ liệu hoặc thực hiện thao tác mật mã thay mặt hệ thống.
+Public keys generally do not need to be kept secret, but they still need to be stored and integrity-verified to validate signatures or maintain the trust chain. Private keys and symmetric keys require stricter protection because anyone obtaining them can decrypt data or perform cryptographic operations on behalf of the system.
 
-## 4. Các cách triển khai key backup
+## 4. Key Backup Implementation Approaches
 
-Không có một cách backup áp dụng cho mọi loại khóa. Cách triển khai phải phù hợp với nơi khóa được tạo và lưu trữ.
+There is no single backup method that applies to every type of key. The implementation must fit where the key is generated and stored.
 
-### 4.1. Backup khóa phần mềm
+### 4.1. Software Key Backup
 
-Với khóa được quản lý trong phần mềm và được phép xuất, hệ thống có thể tạo một bản export đã mã hóa. Key material phải được bọc bằng một khóa bảo vệ backup độc lập, thường gọi là backup wrapping key. Khóa bảo vệ này cần được lưu trong HSM hoặc một miền bảo mật riêng có cơ chế kiểm soát truy cập chặt chẽ.
+For keys managed in software that are permitted to be exported, the system can create an encrypted export. The key material must be wrapped with an independent backup protection key, commonly called a backup wrapping key. This protection key should be stored in an HSM or a separate security domain with strict access controls.
 
-Không xuất khóa ở dạng plaintext để đưa vào thư mục dùng chung, email, hệ thống quản lý mã nguồn, log hoặc bản backup máy chủ thông thường. Nếu quy trình bắt buộc phải đi qua bộ nhớ tạm, cần giới hạn quyền truy cập, thời gian tồn tại và khả năng ghi ra đĩa; sau khi hoàn tất phải xóa an toàn theo cơ chế của nền tảng.
+Do not export keys in plaintext into shared folders, emails, source code management systems, logs, or regular server backups. If the workflow must pass through temporary memory, restrict access permissions, lifetime, and disk paging; once completed, securely erase it according to platform mechanisms.
 
-### 4.2. Backup khóa trong HSM
+### 4.2. Key Backup in an HSM
 
-HSM thường được thiết kế để hạn chế việc xuất key material. Với khóa không thể xuất, tổ chức phải sử dụng cơ chế backup/restore được nhà cung cấp HSM hỗ trợ, chẳng hạn bản backup được mã hóa và ràng buộc với một miền bảo mật hoặc thiết bị tương thích. Việc phục hồi có thể yêu cầu thiết bị thay thế, backup domain key, nhiều quản trị viên hoặc quy trình xác nhận theo ngưỡng.
+HSMs are typically designed to restrict exporting key material. For non-exportable keys, the organization must use backup/restore mechanisms supported by the HSM vendor, such as encrypted backups bound to a security domain or compatible device. Restoration may require a replacement device, a backup domain key, multiple administrators, or a threshold confirmation workflow.
 
-Không nên giả định rằng một bản sao đồng bộ giữa các HSM trong cụm có thể thay thế backup. Cụm HA giúp duy trì hoạt động khi một thiết bị lỗi, còn backup có phiên bản và được bảo vệ độc lập giúp phục hồi khi thiết bị, cấu hình hoặc toàn bộ miền vận hành gặp sự cố.
+Do not assume that synchronous replication across HSMs in a cluster can replace backups. An HA cluster maintains availability when one device fails, whereas an independently protected, versioned backup helps recover when devices, configurations, or an entire operational domain fail.
 
-### 4.3. Backup khóa trong KMS
+### 4.3. Key Backup in a KMS
 
-KMS có thể quản lý vòng đời và key material thay cho ứng dụng. Với khóa do nhà cung cấp quản lý, key material thường không được phép xuất trực tiếp. Khả năng phục hồi có thể dựa vào replica đa vùng, cơ chế backup nội bộ, thời gian chờ xóa hoặc tính năng khôi phục do dịch vụ cung cấp.
+A KMS can manage key lifecycle and key material on behalf of applications. For provider-managed keys, direct export of key material is typically not permitted. Recoverability may rely on multi-region replicas, internal backup mechanisms, deletion waiting periods, or recovery features provided by the service.
 
-Vì mỗi KMS có giới hạn và hành vi khác nhau, cần xác minh rõ khóa nào có thể export, khóa nào chỉ có thể replicate, thời gian lưu giữ sau khi yêu cầu xóa, điều kiện khôi phục và trách nhiệm của nhà cung cấp. Thiết kế phải dựa trên tính năng thực tế của dịch vụ và tài liệu vận hành đã được kiểm chứng. Không được xem một key ID hoặc cấu hình KMS là bản backup nếu dịch vụ không còn khả năng phục hồi key material tương ứng.
+Because each KMS has different limitations and behaviors, clearly verify which keys can be exported, which can only be replicated, retention windows after a deletion request, recovery conditions, and provider responsibilities. The design must be based on actual service capabilities and verified operational documentation. Do not treat a key ID or KMS configuration as a backup if the service can no longer recover the corresponding key material.
 
-### 4.4. Escrow và lưu giữ bản sao có kiểm soát
+### 4.4. Escrow and Controlled Copy Retention
 
-Một số tổ chức cần escrow để đáp ứng yêu cầu phục hồi dài hạn, phân quyền hoặc nghĩa vụ pháp lý. Bản khóa được giao cho một custodian hoặc nhóm được chỉ định, kèm điều kiện truy cập, mục đích sử dụng, thời hạn lưu giữ và quy trình phê duyệt. Escrow làm tăng số nơi có thể tiếp cận khóa, vì vậy phải kiểm soát chặt danh tính, trách nhiệm và nhật ký sử dụng.
+Some organizations require escrow to meet long-term recovery needs, separation of authority, or legal obligations. A copy of the key is entrusted to a designated custodian or group, accompanied by access conditions, intended usage, retention periods, and approval workflows. Escrow increases the number of places where a key can be accessed, so identity, accountability, and usage logs must be strictly controlled.
 
-## 5. Bảo vệ bản backup
+## 5. Protecting Backups
 
-Bản backup chứa hoặc cho phép khôi phục bí mật mật mã nên bản thân nó là tài sản nhạy cảm. Nếu kẻ tấn công lấy được backup và khóa dùng để mở backup, họ có thể có quyền tương đương với việc lấy khóa gốc.
+A backup contains or enables recovery of cryptographic secrets, making it a sensitive asset itself. If an attacker obtains both the backup and the key used to unwrap it, they may gain capabilities equivalent to obtaining the original key.
 
-### 5.1. Mã hóa bằng khóa bảo vệ độc lập
+### 5.1. Encryption with an Independent Protection Key
 
-Khi backup key material, hãy bọc nó bằng một backup wrapping key được quản lý độc lập. Không dùng chính khóa đang được backup để mã hóa bản sao của nó. Nếu khóa gốc bị mất hoặc hỏng, bản backup cũng có thể trở nên không thể mở; đây là một phụ thuộc vòng tròn.
+When backing up key material, wrap it with an independently managed backup wrapping key. Do not use the key being backed up to encrypt its own copy. If the original key is lost or corrupted, the backup may also become impossible to open; this creates a circular dependency.
 
-Khóa wrapping cần có đường phục hồi riêng, được bảo vệ trong HSM hoặc một miền quản lý khóa tách biệt. Nếu bản backup chỉ có thể được mở bằng một khóa nằm trong cùng thiết bị hoặc cùng tài khoản có thể bị mất, thiết kế vẫn còn một điểm lỗi duy nhất. Cần xác định trước cách khôi phục backup wrapping key khi thiết bị hoặc tài khoản chính không còn khả dụng.
+The wrapping key needs its own recovery path, protected inside an HSM or a separate key management domain. If a backup can only be opened by a key residing in the same device or the same account that could be lost, the design still has a single point of failure. Define in advance how to recover the backup wrapping key when the primary device or account is no longer available.
 
-### 5.2. Tách biệt quyền và nơi lưu trữ
+### 5.2. Separation of Permissions and Storage Locations
 
-- Áp dụng quyền tối thiểu: người tạo backup không mặc nhiên có quyền khôi phục hoặc sử dụng khóa.
-- Dùng dual control hoặc cơ chế M-of-N khi mức độ nhạy cảm yêu cầu nhiều người cùng phê duyệt.
-- Tách quyền quản trị KMS/HSM, quyền quản lý kho backup và quyền sử dụng khóa trong ứng dụng.
-- Lưu bản sao ở miền lỗi khác với hệ thống chính; cân nhắc bản sao offline hoặc immutable để giảm nguy cơ bị xóa cùng lúc.
-- Mã hóa đường truyền và nơi lưu trữ; giới hạn ai có thể tải xuống, sao chép, xóa hoặc thay thế bản backup.
-- Ghi audit log cho thao tác tạo, đọc, phục hồi, thay đổi chính sách và hủy backup.
+- Apply least privilege: the principal creating a backup does not automatically have permission to restore or use the key.
+- Use dual control or an M-of-N mechanism when sensitivity requires multi-person approval.
+- Separate KMS/HSM administration permissions, backup repository management permissions, and application key-usage permissions.
+- Store copies in a different failure domain from the primary system; consider offline or immutable copies to reduce the risk of simultaneous deletion.
+- Encrypt data in transit and at rest; restrict who can download, copy, delete, or replace backups.
+- Write audit logs for backup creation, reading, restoration, policy changes, and destruction.
 
-Phân tách địa lý giúp chống lại sự cố tại một địa điểm, nhưng không tự động bảo vệ khỏi việc cùng một tài khoản quản trị bị chiếm quyền. Cần tách cả miền quyền hạn và thông tin xác thực.
+Geographic separation protects against site-level incidents, but does not automatically protect against compromise of a shared administrator account. Both permission domains and authentication credentials must be separated.
 
-### 5.3. Kiểm tra tính toàn vẹn và quản lý phiên bản
+### 5.3. Integrity Checking and Version Management
 
-Mỗi bản backup nên có manifest mô tả key ID, phiên bản, thuật toán, thời điểm tạo, phương thức wrapping và thông tin kiểm tra tính toàn vẹn. Manifest có thể được ký số hoặc lưu trong hệ thống chống sửa đổi. Checksum giúp phát hiện dữ liệu bị hỏng; chữ ký hoặc cơ chế xác thực giúp phát hiện manifest bị thay đổi bởi người không có quyền.
+Each backup should have a manifest describing the key ID, version, algorithm, creation timestamp, wrapping method, and integrity verification information. The manifest can be digitally signed or stored in a tamper-resistant system. Checksums detect data corruption; signatures or authentication mechanisms detect unauthorized manifest modifications.
 
-Giữ lịch sử phiên bản theo chính sách lưu giữ. Khi khóa được rotate, bản backup của khóa cũ có thể vẫn cần thiết để giải mã dữ liệu đã lưu trước đó. Nếu backup wrapping key được rotate, phải bảo đảm các bản backup cũ vẫn mở được trong suốt thời gian lưu giữ: có thể giữ phiên bản wrapping key cũ trong miền bảo mật, hoặc thực hiện quy trình rewrap đã được kiểm chứng.
+Retain version history according to the retention policy. When a key is rotated, backups of old keys may still be needed to decrypt previously stored data. If the backup wrapping key is rotated, ensure old backups remain readable throughout their retention period: old wrapping key versions can be retained in a secure domain, or a verified rewrap process can be performed.
 
-## 6. Quy trình tạo key backup
+## 6. Key Backup Creation Workflow
 
-Một quy trình có thể triển khai theo các bước sau:
+A workflow can be implemented with the following steps:
 
-1. **Kiểm kê và phân loại khóa.** Xác định chủ sở hữu, mục đích, mức độ nhạy cảm, thời gian cần giữ và hậu quả nếu mất khóa. Đánh dấu khóa nào cần backup, khóa nào được phục hồi bằng replica và khóa nào có thể tạo mới.
-2. **Chọn phương thức được hỗ trợ.** Xác minh khả năng export, backup, replication và restore của phần mềm, HSM hoặc KMS. Không xây dựng quy trình dựa trên giả định rằng mọi khóa đều có thể xuất.
-3. **Tạo bản backup.** Thực hiện bằng công cụ hoặc API được phê duyệt. Gắn đúng key ID và phiên bản để tránh nhầm lẫn giữa các khóa có cùng mục đích.
-4. **Bọc và bảo vệ bản sao.** Dùng backup wrapping key độc lập; lưu bản sao trong kho được kiểm soát, tách khỏi miền lỗi của hệ thống chính.
-5. **Ghi metadata và audit.** Lưu manifest, người thực hiện, thời điểm, kết quả và vị trí lưu trữ. Không ghi key material hoặc bí mật có thể mở khóa vào log.
-6. **Xác minh bản backup.** Kiểm tra tính toàn vẹn, khả năng đọc và các điều kiện cần thiết cho restore. Việc xác minh phải tránh làm lộ key material.
-7. **Lập lịch và lưu giữ.** Tạo backup sau các thay đổi quan trọng như tạo khóa, thay đổi cấu hình bảo vệ hoặc rotate; đồng thời thực hiện theo chu kỳ phù hợp với mức độ quan trọng của hệ thống.
+1. **Inventory and classify keys.** Identify owner, purpose, sensitivity level, required retention period, and consequences of key loss. Mark which keys require backup, which are recovered via replica, and which can be regenerated.
+2. **Select a supported method.** Verify export, backup, replication, and restore capabilities of the software, HSM, or KMS. Do not build workflows on the assumption that every key can be exported.
+3. **Create the backup.** Execute using approved tools or APIs. Attach the exact key ID and version to avoid confusion among keys serving the same purpose.
+4. **Wrap and protect the copy.** Use an independent backup wrapping key; store the copy in a controlled repository isolated from the primary system's failure domain.
+5. **Record metadata and audit logs.** Save the manifest, actor, timestamp, outcome, and storage location. Do not log key material or secrets capable of unwrapping keys.
+6. **Verify the backup.** Check integrity, readability, and prerequisites for restoration. Verification must avoid exposing key material.
+7. **Schedule and retain.** Create backups after critical changes such as key generation, protection configuration changes, or rotation; also execute on a cadence matching system criticality.
 
-Chính sách cần quy định tần suất backup, số phiên bản giữ lại, nơi lưu, người có quyền phục hồi, thời hạn hoàn thành restore và cách hủy bản sao hết hạn. Các mốc này phải phù hợp với RPO (mức mất dữ liệu chấp nhận được) và RTO (thời gian khôi phục mục tiêu) của dịch vụ.
+Policy must specify backup frequency, number of retained versions, storage locations, personnel authorized to restore, target restoration timelines, and how expired copies are destroyed. These parameters must align with the service's RPO (acceptable data loss) and RTO (recovery time objective).
 
-## 7. Quy trình phục hồi khóa
+## 7. Key Restoration Workflow
 
-Backup chỉ có giá trị khi tổ chức có thể phục hồi nó trong điều kiện thực tế. Quy trình restore cần được ghi thành runbook, có người chịu trách nhiệm và được diễn tập định kỳ.
+A backup is only valuable when the organization can restore it under real-world conditions. The restore procedure must be documented in a runbook, assigned an accountable owner, and rehearsed periodically.
 
-1. **Xác nhận sự cố và thẩm quyền.** Xác định khóa bị mất, hỏng hay chỉ tạm thời không truy cập được; xác minh người yêu cầu và phê duyệt theo chính sách.
-2. **Đánh giá trạng thái bảo mật của khóa.** Xác định khóa có bị lộ hoặc bị nghi ngờ xâm phạm hay không. Nếu khóa bị compromise, không khôi phục nó để tiếp tục sử dụng như khóa tin cậy; cần thực hiện quy trình thu hồi, thay khóa và xử lý dữ liệu liên quan.
-3. **Chọn đúng bản backup.** Kiểm tra key ID, phiên bản, trạng thái, thời điểm tạo và manifest. Chỉ chọn bản được xác định là hợp lệ và chưa bị ảnh hưởng bởi sự cố.
-4. **Khôi phục khóa bảo vệ backup.** Đảm bảo backup wrapping key hoặc backup domain key có thể được truy cập qua quy trình độc lập, đủ phê duyệt và có audit.
-5. **Phục hồi vào môi trường tin cậy.** Dùng quy trình import/restore được KMS/HSM hỗ trợ. Giữ nguyên mục đích sử dụng và các giới hạn xuất khóa; không cấp quyền rộng hơn chỉ để làm cho restore thành công.
-6. **Xác minh khóa.** Với khóa bất đối xứng, có thể đối chiếu fingerprint của khóa công khai hoặc chứng thư đã biết. Với khóa đối xứng, dùng cơ chế kiểm tra an toàn do nền tảng hỗ trợ và kiểm thử trên dữ liệu thử nghiệm; không in hoặc so sánh plaintext key material trong log.
-7. **Kiểm tra hoạt động và khôi phục dịch vụ.** Thử đúng thao tác mà ứng dụng cần, chẳng hạn giải mã một mẫu ciphertext đã biết hoặc xác minh chữ ký kiểm thử. Sau khi đạt yêu cầu, mới đưa khóa vào luồng xử lý thật.
-8. **Ghi nhận và rà soát.** Lưu người phê duyệt, bản backup được dùng, thiết bị đích, kết quả kiểm tra và thời điểm hoàn tất. Theo dõi hệ thống sau khi phục hồi để phát hiện lỗi hoặc truy cập bất thường.
+1. **Confirm the incident and authority.** Determine whether the key is lost, corrupted, or only temporarily inaccessible; verify the requester and approvals per policy.
+2. **Assess the key's security state.** Determine whether the key has been exposed or is suspected of compromise. If the key is compromised, do not restore it to continue using it as a trusted key; follow revocation, key replacement, and related data handling procedures.
+3. **Select the correct backup.** Verify key ID, version, state, creation timestamp, and manifest. Select only a copy verified as valid and unaffected by the incident.
+4. **Recover the backup protection key.** Ensure the backup wrapping key or backup domain key can be accessed through an independent, properly approved, and audited workflow.
+5. **Restore into a trusted environment.** Use the import/restore procedure supported by the KMS/HSM. Preserve intended usage and key export restrictions; do not grant broader permissions just to make the restore succeed.
+6. **Verify the key.** For asymmetric keys, compare the public key fingerprint or known certificate. For symmetric keys, use platform-supported verification mechanisms and test on sample test data; do not print or compare plaintext key material in logs.
+7. **Verify functionality and restore service.** Test the exact operation the application requires, such as decrypting a known ciphertext sample or verifying a test signature. Only put the key into live processing after verification succeeds.
+8. **Document and review.** Record approvers, backup used, target device, test results, and completion timestamp. Monitor the system post-recovery to detect errors or anomalous access.
 
-Không nên phục hồi trực tiếp vào môi trường production trước khi xác minh tính toàn vẹn và trạng thái bảo mật. Môi trường phục hồi tách biệt giúp giảm nguy cơ đưa bản backup hỏng hoặc khóa đã bị xâm phạm trở lại hệ thống.
+Do not restore directly into production before verifying integrity and security state. An isolated recovery environment reduces the risk of reintroducing a corrupted backup or a compromised key into the system.
 
-## 8. Ví dụ: backup trong envelope encryption
+## 8. Example: Backup in Envelope Encryption
 
-Trong envelope encryption, ứng dụng tạo một Data Encryption Key (DEK) để mã hóa dữ liệu. Sau đó, DEK được Key Encryption Key (KEK) trong KMS/HSM bọc lại. Ứng dụng có thể lưu ciphertext cùng wrapped DEK mà không cần lưu DEK ở dạng plaintext.
+In envelope encryption, an application generates a Data Encryption Key (DEK) to encrypt data. The DEK is then wrapped by a Key Encryption Key (KEK) inside a KMS/HSM. The application can store the ciphertext alongside the wrapped DEK without storing the DEK in plaintext.
 
 ```mermaid
 flowchart TD
-    A[Plaintext] -->|Mã hóa bằng DEK| B[Ciphertext]
-    D[DEK] -->|Bọc bằng KEK| E[Wrapped DEK]
-    B --> F[Backup dữ liệu]
+    A[Plaintext] -->|Encrypt with DEK| B[Ciphertext]
+    D[DEK] -->|Wrap with KEK| E[Wrapped DEK]
+    B --> F[Data Backup]
     E --> F
-    G[KEK trong KMS hoặc HSM] --> H[Cơ chế backup hoặc phục hồi KEK]
-    F --> I[Khôi phục dữ liệu]
+    G[KEK in KMS or HSM] --> H[KEK backup or recovery mechanism]
+    F --> I[Data Recovery]
     H --> I
-    I -->|Mở Wrapped DEK rồi giải mã| J[Plaintext được phục hồi]
+    I -->|Unwrap DEK then decrypt| J[Recovered Plaintext]
 ```
 
-Để phục hồi dữ liệu, hệ thống cần đồng thời có ciphertext, wrapped DEK và khả năng sử dụng KEK tương ứng. Nếu chỉ backup ciphertext và wrapped DEK nhưng KEK đã bị xóa vĩnh viễn, DEK không thể được mở. Nếu chỉ backup KEK nhưng bản dữ liệu và wrapped DEK đã mất, khóa cũng không thể tái tạo nội dung dữ liệu.
+To recover data, the system simultaneously needs the ciphertext, the wrapped DEK, and access to use the corresponding KEK. Backing up only the ciphertext and wrapped DEK while the KEK is permanently deleted leaves the DEK impossible to unwrap. Backing up only the KEK while the data and wrapped DEK are lost also cannot reconstruct the data content.
 
-Ví dụ, một hệ thống lưu trữ hồ sơ nhiều năm cần backup dữ liệu ở kho lưu trữ và giữ khả năng phục hồi KEK trong suốt thời hạn lưu hồ sơ. Khi rotate KEK, tổ chức phải bảo đảm wrapped DEK cũ vẫn có thể được mở bằng phiên bản KEK cũ, hoặc thực hiện rewrap toàn bộ DEK và xác minh kết quả trước khi ngừng giữ phiên bản cũ.
+For example, a multi-year record archiving system needs to back up data in archival storage and maintain KEK recoverability throughout the record retention period. When rotating the KEK, the organization must ensure old wrapped DEKs can still be unwrapped with the old KEK version, or perform a full DEK rewrap and verify results before retiring the old version.
 
-## 9. Xử lý các tình huống thường gặp
+## 9. Handling Common Scenarios
 
-### Xóa nhầm khóa
+### Accidental Key Deletion
 
-Trước hết kiểm tra khóa có đang trong thời gian chờ xóa hoặc có thể khôi phục bằng tính năng của KMS hay không. Nếu không, dùng bản backup hợp lệ và thực hiện quy trình restore. Sau đó kiểm tra ứng dụng có tham chiếu đúng key ID và phiên bản đã phục hồi hay không.
+First check whether the key is in a pending deletion waiting period or can be recovered using a native KMS feature. If not, use a valid backup and execute the restore procedure. Afterward, verify that applications reference the restored key ID and version correctly.
 
-### HSM hoặc thiết bị lưu khóa bị hỏng
+### HSM or Key Storage Device Failure
 
-Thực hiện quy trình thay thế thiết bị và restore theo hướng dẫn của nhà cung cấp. Cần có sẵn backup domain key, thiết bị backup tương thích, quyền của các quản trị viên cần thiết và runbook đã được thử nghiệm. Bản sao HA trong cụm có thể giúp dịch vụ tiếp tục chạy, nhưng không nên xem đó là phương án duy nhất cho thảm họa làm mất toàn bộ cụm.
+Execute device replacement and restore procedures per vendor instructions. A backup domain key, compatible backup hardware, required administrator credentials, and a tested runbook must be ready. HA cluster replicas can keep services running, but should not be treated as the sole plan for a disaster destroying the entire cluster.
 
-### KMS ở một khu vực không khả dụng
+### KMS Unavailability in a Region
 
-Nếu kiến trúc có replica đa vùng, có thể chuyển hoạt động theo quy trình đã thiết kế. Cần kiểm tra replica có cùng key material và chính sách cần thiết hay không, ứng dụng có thể truy cập endpoint thay thế hay không, và thao tác chuyển vùng có tạo ra rủi ro ghi hoặc xóa không mong muốn hay không. Khả năng chuyển vùng phụ thuộc vào tính năng và giới hạn của KMS cụ thể.
+If the architecture includes multi-region replicas, operations can fail over following the designed procedure. Verify whether the replica holds the same key material and required policies, whether applications can reach the alternate endpoint, and whether failover introduces unintended write or deletion risks. Failover capability depends on the specific KMS's features and limitations.
 
-### Khóa bị compromise
+### Key Compromise
 
-Đây là tình huống xử lý sự cố bảo mật, không phải phục hồi mất mát thông thường. Khóa bị compromise phải được cô lập, vô hiệu hóa hoặc thu hồi theo chính sách; tạo khóa thay thế và đánh giá dữ liệu có thể đã bị truy cập. Với dữ liệu mã hóa, cần xem xét mã hóa lại bằng khóa mới nếu mô hình đe dọa và yêu cầu bảo mật đòi hỏi. Không khôi phục bản backup của khóa bị compromise rồi đưa nó trở lại sử dụng chỉ vì bản sao còn nguyên vẹn.
+This is a security incident response scenario, not routine loss recovery. A compromised key must be isolated, disabled, or revoked per policy; generate a replacement key and assess potentially accessed data. For encrypted data, evaluate re-encryption under a new key if the threat model and security requirements demand it. Do not restore a backup of a compromised key and return it to active use merely because the backup copy is intact.
 
-## 10. Những lỗi thiết kế cần tránh
+## 10. Design Mistakes to Avoid
 
-- **Mã hóa backup bằng chính khóa đang được backup:** khi khóa gốc mất, bản backup cũng không thể mở.
-- **Để backup và khóa bảo vệ backup cùng một miền lỗi:** một sự cố hoặc tài khoản bị chiếm quyền có thể làm mất cả hai.
-- **Nhầm replication với backup:** thao tác xóa hoặc thay đổi sai có thể lan sang các replica.
-- **Không giữ phiên bản khóa cũ:** dữ liệu lưu trữ dài hạn có thể vẫn phụ thuộc vào khóa đã rotate.
-- **Không backup metadata và quyền cần thiết:** có key material nhưng không xác định được key ID, wrapping key hoặc cách truy cập thì vẫn không phục hồi được.
-- **Không diễn tập restore:** backup có thể bị hỏng, thiếu phụ thuộc hoặc không tương thích với thiết bị mới mà tổ chức không phát hiện cho đến khi xảy ra sự cố.
-- **Cho quá nhiều người quyền restore:** bản backup có thể trở thành đường tắt để lấy khóa nhạy cảm.
-- **Khôi phục khóa đã bị compromise:** hành động này có thể tái tạo chính rủi ro mà quy trình ứng phó sự cố đang cố loại bỏ.
+- **Encrypting a backup with the key being backed up:** when the original key is lost, the backup cannot be opened either.
+- **Placing the backup and its protection key in the same failure domain:** a single outage or compromised account can destroy both.
+- **Confusing replication with backup:** accidental deletions or erroneous changes can propagate to replicas.
+- **Not retaining old key versions:** long-term archived data may still depend on rotated keys.
+- **Not backing up required metadata and permissions:** having key material without knowing the key ID, wrapping key, or access path still prevents recovery.
+- **Never rehearsing restore:** backups may be corrupted, missing dependencies, or incompatible with new hardware without the organization noticing until an incident occurs.
+- **Granting restore permissions to too many people:** backups can become a shortcut to obtain sensitive keys.
+- **Restoring a compromised key:** this action can reintroduce the very risk incident response is trying to eliminate.
 
-## 11. Tiêu chí đánh giá một phương án key backup
+## 11. Criteria for Evaluating a Key Backup Plan
 
-Một phương án tốt cần trả lời được các câu hỏi sau:
+A solid plan should answer the following questions:
 
-- Khóa nào cần backup, vì sao cần giữ lại và giữ trong bao lâu?
-- Bản backup được tạo bằng cơ chế nào, có được nền tảng hỗ trợ và kiểm chứng không?
-- Khóa dùng để mở backup được bảo vệ và phục hồi độc lập ra sao?
-- Ai có quyền tạo, đọc, phục hồi và hủy backup? Có yêu cầu nhiều người phê duyệt không?
-- Bản backup có đủ metadata, phiên bản và thông tin phụ thuộc để chọn đúng khóa không?
-- Có thể phục hồi trong một miền lỗi khác với hệ thống chính không?
-- Restore mất bao lâu, có đáp ứng RTO/RPO và có được diễn tập định kỳ không?
-- Có cách phân biệt khóa bị mất với khóa bị compromise để tránh phục hồi sai mục đích không?
+- Which keys need backup, why must they be retained, and for how long?
+- By what mechanism is the backup created, and is it platform-supported and verified?
+- How is the key used to unwrap the backup independently protected and recovered?
+- Who has permission to create, read, restore, and destroy backups? Is multi-person approval required?
+- Does the backup contain sufficient metadata, versions, and dependency info to select the right key?
+- Can restoration be performed in a different failure domain from the primary system?
+- How long does restoration take, does it meet RTO/RPO, and is it rehearsed periodically?
+- Is there a way to distinguish a lost key from a compromised key to avoid improper restoration?
 
-Key backup là một cơ chế duy trì khả năng sử dụng dữ liệu và dịch vụ trong suốt vòng đời của khóa. Giá trị của nó được quyết định bởi khả năng phục hồi đã được kiểm chứng, mức độ bảo vệ bản sao và việc quản lý đầy đủ các phụ thuộc như wrapping key, KMS/HSM, metadata, quyền truy cập và phiên bản khóa. Một bản backup chỉ thực sự hữu ích khi tổ chức có thể khôi phục đúng khóa, đúng trạng thái và đúng quyền trong thời điểm cần thiết.
+Key backup is a mechanism for maintaining the usability of data and services throughout a key's lifecycle. Its value is determined by verified recoverability, the protection level of the copy, and comprehensive management of dependencies such as wrapping keys, KMS/HSM, metadata, access permissions, and key versions. A backup is only truly useful when the organization can restore the right key, in the right state, with the right permissions when needed.

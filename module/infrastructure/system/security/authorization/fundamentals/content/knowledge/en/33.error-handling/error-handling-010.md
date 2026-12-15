@@ -1,86 +1,86 @@
-# Security alert cho deny bất thường
+# Security Alerts for Unusual Denies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **authorization DENY** không tự động là sự cố và vì sao **mẫu DENY bất thường** có thể là tín hiệu của BOLA/IDOR, BFLA, dò quyền, cross-tenant probing hoặc lạm dụng tài khoản.
-2. Phân biệt **xác thực thất bại (401)**, **phân quyền từ chối (DENY)**, **không đủ facts để quyết định (INDETERMINATE)** và **lỗi kỹ thuật (5xx)** trong hệ thống quan sát bảo mật.
-3. Thiết kế audit event từ PEP/PDP đáng tin cậy, gắn **subject – action – resource – context**, tenant, policy version và execution outcome mà không rò dữ liệu nhạy cảm.
-4. Xây dựng quy tắc cảnh báo theo số DENY, tỷ lệ DENY, số tài nguyên đích khác nhau, chuỗi action nhạy cảm, nguồn truy cập và tín hiệu quyền chéo tenant; kiểm soát baseline, false positive và alert flooding.
-5. Thực hành mô hình TypeScript phát hiện DENY bất thường, cơ chế deduplication, sliding window, phân cấp cảnh báo và quy trình điều tra/xử lý an toàn.
-6. Viết ma trận kiểm thử theo hành vi, concurrency, tenant isolation, privacy, outage, giả mạo nguồn log và tác động của biện pháp ứng phó.
+1. Explain why an **authorization DENY** is not automatically an incident, and why **unusual DENY patterns** can signal BOLA/IDOR, BFLA, permission probing, cross-tenant probing, or account abuse.
+2. Distinguish **authentication failures (401)**, **authorization denials (DENY)**, **insufficient facts to decide (INDETERMINATE)**, and **technical errors (5xx)** in security observability systems.
+3. Design audit events from a trusted PEP/PDP, binding **subject – action – resource – context**, tenant, policy version, and execution outcome without leaking sensitive data.
+4. Build alert rules based on DENY count, DENY ratio, distinct target resources, sensitive action sequences, access sources, and cross-tenant signals; control baselines, false positives, and alert flooding.
+5. Practice a TypeScript model for detecting unusual DENYs, deduplication, sliding windows, alert prioritization, and safe investigation/remediation workflows.
+6. Write a test matrix covering behavior, concurrency, tenant isolation, privacy, outages, log spoofing, and response impacts.
 
-## 1. Security alert cho deny bất thường là gì?
+## 1. What Are Security Alerts for Unusual Denies?
 
-Trong hệ thống phân quyền, **DENY** là kết quả **bình thường và cần thiết** khi một chủ thể không đủ quyền đối với hành động/tài nguyên. Ví dụ, người chỉ có quyền xem không được xóa tài liệu; request bị từ chối là dấu hiệu **PEP/PDP đã thực thi policy**, không phải bằng chứng có tấn công.
+In an authorization system, **DENY** is a **normal and necessary** outcome whenever a subject lacks sufficient permissions for an action/resource. For example, someone holding only view permissions cannot delete documents; the denied request shows the **PEP/PDP enforced policy**, not proof of an attack.
 
-Tuy nhiên, **một tập hợp DENY có đặc điểm bất thường** có thể cho thấy có người đang:
+However, **an unusual pattern of DENYs** may indicate someone is:
 
-- Thử nhiều ID tài nguyên để tìm một ID có thể xem/sửa trái quyền (**BOLA/IDOR**).
-- Gọi hàng loạt endpoint admin, export, delete, refund hay grant-role không có quyền (**BFLA/probing**).
-- Thay `tenantId` nhằm vượt ranh giới giữa khách hàng (**cross-tenant probing**).
-- Thử quyền sau khi bị thu hồi, dùng session/token cũ hoặc một API client bị cấu hình sai.
-- Cố tình tạo ra nhiều DENY để làm nhiễu SOC, che giấu hoạt động khác (**alert flooding**).
+- Probing many resource IDs to find one they can view/edit without authorization (**BOLA/IDOR**).
+- Calling admin, export, delete, refund, or grant-role endpoints repeatedly without permission (**BFLA/probing**).
+- Swapping `tenantId` trying to cross customer boundaries (**cross-tenant probing**).
+- Retrying permissions after revocation, using stale sessions/tokens, or running a misconfigured API client.
+- Intentionally generating massive DENYs to drown the SOC and mask other activity (**alert flooding**).
 
-**Security alert cho deny bất thường** là cơ chế phân tích các **authorization decisions đáng tin cậy** theo thời gian và ngữ cảnh, tạo một cảnh báo có bằng chứng, mức độ ưu tiên và quy trình triage phù hợp, **không phải việc gửi cảnh báo mỗi lần trả HTTP 403**.
+**Security alerting for unusual denies** analyzes **trusted authorization decisions** over time and context to generate actionable alerts with evidence, priority, and proper triage workflows—**not firing an alert on every HTTP 403**.
 
-### Bài toán xuyên suốt
+### Running Problem
 
-Nền tảng quản lý tài liệu phục vụ hai tenant:
+A document management platform serves two tenants:
 
 ```text
 Tenant North
   user:lan    owner document:D42, editor@North
   user:binh   viewer@North, reader ACL D42
-  user:minh   operator@North, không có quyền export raw document
-  document:D42   private; Binh được read, không được delete
-  document:D43   private; chỉ Lan và nhóm đã duyệt được read
+  user:minh   operator@North, lacks raw document export permission
+  document:D42   private; Binh can read, cannot delete
+  document:D43   private; only Lan and approved group can read
 
 Tenant South
   user:hoa    editor@South, owner document:D99
   document:D99 private, classification=restricted
 
 Service
-  documents-api: subject/action/resource/context authorization tại server
-  authz-pdp: PERMIT, DENY hoặc INDETERMINATE
-  security-detector: nhận các decision event đã chuẩn hóa
+  documents-api: server-side subject/action/resource/context authorization
+  authz-pdp: PERMIT, DENY, or INDETERMINATE
+  security-detector: consumes normalized decision events
 ```
 
-Trong 5 phút, Bình truy cập D43 một lần do click nhầm: một DENY có thể hoàn toàn vô hại. Nếu một principal liên tục thử 60 ID tài liệu chưa được cấp quyền, rồi gọi `document:export` và `tenant:grant-role`, đó là chuỗi cần phân tích bảo mật. Ngay cả vậy, **cảnh báo chỉ là tín hiệu cần kiểm chứng**, không phải kết luận về ý định hay danh tính kẻ tấn công.
+Within 5 minutes, Binh hits D43 once by misclicking: a single DENY can be completely benign. If a principal probes 60 unauthorized document IDs in succession, then calls `document:export` and `tenant:grant-role`, that sequence warrants security analysis. Even then, **an alert is only a signal requiring verification**, not a verdict on intent or attacker identity.
 
-## 2. Authorization DENY khác xác thực thất bại và lỗi dịch vụ
+## 2. Authorization DENY Differs from Authentication Failures and Service Errors
 
-| Quan sát | Ý nghĩa | Nguồn nên dùng để phân tích |
+| Observation | Meaning | Source to Use for Analysis |
 | --- | --- | --- |
-| `AUTHN_FAILED` / HTTP 401 | Không có hoặc không xác minh được credential | AuthN verifier/gateway, không coi là PDP DENY |
-| `AUTHZ_DENY` | Principal đã xác định nhưng policy không cấp action/resource | PEP/PDP đã đánh giá dữ kiện tin cậy |
-| `NOT_APPLICABLE` | Không có rule khớp, tùy engine | PEP phải default deny theo policy; telemetry giữ phân loại gốc |
-| `INDETERMINATE` | Thiếu facts, timeout PIP/PDP, policy invalid | Lỗi quyết định; **không PERMIT**, theo dõi reliability riêng |
-| `PEP_ENFORCEMENT_ERROR` | PDP đã quyết nhưng PEP không thể apply obligation/guard | Sự cố thực thi quyền; ưu tiên nếu có side effect |
-| `HTTP 403` | Mã phản hồi HTTP, thường thiếu quyền | **Không đủ** để suy nguyên nhân; tra trusted decision event |
-| `HTTP 404` | Không thấy resource theo contract | Có thể che existence hoặc thực sự không có object |
-| `HTTP 429` | Rate limit/quota | Có thể trùng probing nhưng khác bản chất policy DENY |
-| `HTTP 500/503` | Hệ thống lỗi/không khả dụng | Không tự gán cho actor một hành vi tấn công |
+| `AUTHN_FAILED` / HTTP 401 | Missing or unverifiable credentials | AuthN verifier/gateway; do not count as PDP DENY |
+| `AUTHZ_DENY` | Identified principal, yet policy denies action/resource | PEP/PDP evaluated trusted facts |
+| `NOT_APPLICABLE` | No matching rule, depending on engine | PEP must default-deny per policy; telemetry keeps original category |
+| `INDETERMINATE` | Missing facts, PIP/PDP timeout, invalid policy | Decision error; **no PERMIT**, track reliability separately |
+| `PEP_ENFORCEMENT_ERROR` | PDP decided, yet PEP failed to apply obligation/guard | Enforcement failure; high priority if side effects occurred |
+| `HTTP 403` | HTTP status code, often missing permission | **Insufficient** alone to infer cause; check trusted decision event |
+| `HTTP 404` | Resource not visible per contract | May conceal existence or genuinely be absent |
+| `HTTP 429` | Rate limit/quota | May coincide with probing, yet distinct from policy DENY |
+| `HTTP 500/503` | System error/unavailable | Do not automatically attribute as malicious actor behavior |
 
-**Không đếm tất cả 403 thành authorization DENY**: 403 có thể do CSRF guard, WAF, IP policy, licensing hoặc application convention. Ngược lại, service có thể trả 404 để không tiết lộ đối tượng nhưng **audit nội bộ vẫn biết** PDP đã từ chối quyền. Quy tắc phát hiện phải dựa trên **ngữ nghĩa decision do server ghi nhận**, không parse response gửi cho client.
+**Do not count every 403 as an authorization DENY**: 403s can stem from CSRF guards, WAFs, IP policies, licensing, or application conventions. Conversely, a service might return 404 to hide an object while **internal audits still know** the PDP denied access. Detection rules must rely on **server-recorded decision semantics**, never parsing client responses.
 
-**Một yêu cầu bị DENY vẫn có thể nguy hiểm nếu PEP đã ghi dữ liệu trước khi chặn.** Alerting không thay transaction guard; cần phân biệt `decision=DENY` với `executionOutcome=no-side-effect` và điều tra ngay nếu thấy `DENY + sideEffect=committed`.
+**A DENIED request remains dangerous if the PEP wrote data before blocking.** Alerting does not replace transaction guards; separate `decision=DENY` from `executionOutcome=no-side-effect` and investigate immediately upon seeing `DENY + sideEffect=committed`.
 
-## 3. Vì sao cảnh báo mỗi DENY là thiết kế kém?
+## 3. Why Alerting on Every DENY Is Poor Design
 
-Ví dụ Bình đang dùng giao diện mới, frontend gọi endpoint kiểm quyền để ẩn/hiện chức năng `document:delete`. Một lần mở trang có thể sinh nhiều DENY **đúng policy**. Nếu cảnh báo mọi DENY:
+Suppose Binh uses a new UI where the frontend calls a permission-check endpoint to show/hide `document:delete`. Opening one page can produce multiple **policy-correct** DENYs. Alerting on every DENY causes:
 
-- **Alert fatigue**: SOC ngập sự kiện thông thường, bỏ sót sự cố thực.
-- **Dễ bị lạm dụng**: kẻ tấn công cố tình gọi endpoint bị cấm để tạo hàng nghìn alert.
-- **Thiếu ngữ cảnh**: không biết actor đang thử **một** resource hay **100** resource.
-- **Không phân biệt khách hàng**: tenant có traffic lớn tạo nhiều cảnh báo hơn dù tỷ lệ lành mạnh.
-- **Không dựa trên rủi ro**: đọc metadata thấp rủi ro và thử `tenant:grant-role` không có trọng số tương đương.
-- **Dễ false positive** khi deploy UI mới, migrate ACL, IAM lag hoặc policy rollout.
+- **Alert fatigue**: SOC flooded with routine events, missing real incidents.
+- **Abuse vector**: attackers deliberately call forbidden endpoints to trigger thousands of alerts.
+- **Lack of context**: cannot tell whether an actor hit **one** resource or **100** resources.
+- **Blind to tenant scale**: high-traffic tenants trigger more alerts despite healthy ratios.
+- **Risk-blindness**: low-risk metadata reads and `tenant:grant-role` attempts get equal weight.
+- **Frequent false positives** during new UI rollouts, ACL migrations, IAM lag, or policy rollouts.
 
-Mục tiêu không phải “DENY càng ít càng tốt”. Một hệ thống tăng bảo vệ có thể tạo **nhiều DENY hơn**; điều đó chưa chắc xấu. Cần hiểu **deny rate, denied resource diversity, action sensitivity, source behavior, burst, baseline và tác động**.
+The goal is not "as few DENYs as possible." Tightening protections may produce **more DENYs**; that is not necessarily bad. Focus on **deny rates, denied resource diversity, action sensitivity, source behavior, bursts, baselines, and impact**.
 
-## 4. Mô hình kiến trúc phát hiện
+## 4. Detection Architecture Model
 
 ```mermaid
 flowchart LR
@@ -99,26 +99,26 @@ flowchart LR
     Analyst --> Response[Review / revoke / rate-limit]
 ```
 
-**PEP là nguồn sự thật của decision**: chỉ nó biết route/action thực thi, principal đã verify, resource/tenant đã nạp và liệu có side effect. Client không được tự gửi `{"decision":"DENY"}` để tạo event authoritative.
+**The PEP is the source of truth for decisions**: only it knows the executed route/action, verified principal, loaded resource/tenant, and whether side effects occurred. Clients must never submit `{"decision":"DENY"}` to generate authoritative events.
 
-**Detector không quyết định cấp quyền.** Nó tiêu thụ telemetry để phát hiện rủi ro; `DENY` đã được enforce ở service bất kể alert pipeline đang hoạt động hay không. Trừ chính sách hiếm có điều kiện audit bền vững bắt buộc, lỗi SIEM không nên làm mọi request bình thường được PERMIT hoặc biến alert thành điểm quyết định quyền.
+**The detector does not make authorization decisions.** It consumes telemetry to spot risk; `DENY` is already enforced at the service regardless of whether the alert pipeline is healthy. Except under rare policies mandating synchronous durable audits, SIEM outages must never cause normal requests to PERMIT or turn alerting into an authorization decision point.
 
-## 5. Định nghĩa một security event có ích
+## 5. Defining a Useful Security Event
 
-Một event nên trả lời các câu hỏi: **Ai** thực hiện? **Hành động gì**? **Tài nguyên nào**? **Ở tenant nào**? **Trong ngữ cảnh nào**? **Policy gì**? **Quyết định và hậu quả nào**?
+An event should answer: **Who** acted? **Which action**? **Which resource**? **Which tenant**? **In what context**? **Which policy**? **What decision and outcome**?
 
-| Nhóm | Thuộc tính đề xuất | Yêu cầu |
+| Group | Recommended Attributes | Requirement |
 | --- | --- | --- |
-| Identity | actorId, principalType, session fingerprint, workloadId | Từ verifier, không từ body |
-| Scope | requestedTenantId, effectiveTenantId, resourceType, resource fingerprint | Tenant/resource từ trusted lookup/PIP |
-| Authorization | action, effect, reasonCode, policyVersion | Route→action/PDP server-side |
-| Thời gian | eventTime, ingestTime, requestId, eventId | Clock tin cậy, chống duplicate |
-| Context | client app, channel, source IP segment, route template | Chỉ từ trusted ingress/proxy |
-| Resource sensitivity | classification, highRiskAction flag | Chính sách server, không từ user |
-| Execution | outcome, committedSideEffect, obligation failures | Tách decision khỏi commit |
-| Correlation | traceId, policy bundle digest, actor chain | Giúp điều tra theo luồng |
+| Identity | actorId, principalType, session fingerprint, workloadId | From verifier, never from body |
+| Scope | requestedTenantId, effectiveTenantId, resourceType, resource fingerprint | Tenant/resource from trusted lookup/PIP |
+| Authorization | action, effect, reasonCode, policyVersion | Server-side route→action/PDP |
+| Time | eventTime, ingestTime, requestId, eventId | Trusted clock, anti-duplication |
+| Context | client app, channel, source IP segment, route template | From trusted ingress/proxy only |
+| Resource sensitivity | classification, highRiskAction flag | Server policy, not user-supplied |
+| Execution | outcome, committedSideEffect, obligation failures | Separate decision from commit |
+| Correlation | traceId, policy bundle digest, actor chain | Enables end-to-end flow investigation |
 
-Ví dụ JSON **đã giảm nhạy cảm**:
+Example **sensitivity-minimized** JSON:
 
 ```json
 {
@@ -142,25 +142,25 @@ Ví dụ JSON **đã giảm nhạy cảm**:
 }
 ```
 
-`resourceFingerprint` là **định danh ổn định trong phạm vi phân tích nhưng không lộ resource ID trực tiếp**, ví dụ HMAC bằng khóa riêng của hệ thống telemetry. Không lưu raw email, access token, cookie, secret, policy expression hay nội dung tài liệu chỉ để tính số đối tượng khác nhau. HMAC cần **scope/key rotation phù hợp** để tránh correlation xuyên tenant ngoài ý muốn.
+`resourceFingerprint` is a **stable identifier within the analysis scope that does not expose the raw resource ID**, such as an HMAC keyed by the telemetry system's secret key. Never store raw emails, access tokens, cookies, secrets, policy expressions, or document contents merely to count distinct objects. HMAC requires **appropriate key scoping/rotation** to avoid unintended cross-tenant correlation.
 
-### Decision reason codes phải có ngữ nghĩa ổn định
+### Decision Reason Codes Must Have Stable Semantics
 
-| Reason code server-side | Giải thích | Giá trị phát hiện |
+| Server-Side Reason Code | Explanation | Detection Value |
 | --- | --- | --- |
-| `OBJECT_ACL_DENIED` | Không có quyền với object | Hữu ích nếu nhiều object khác nhau |
-| `TENANT_BOUNDARY_DENIED` | Actor/resource tenant không cùng phạm vi | Ưu tiên xác minh cross-tenant |
-| `ACTION_PERMISSION_DENIED` | Không được thực hiện action | Hữu ích khi thử action đặc quyền |
-| `FIELD_ACCESS_DENIED` | Thiếu quyền đọc/sửa field | Có thể là mass assignment, field bypass |
-| `SESSION_REVOKED` | Session đã bị revoke theo fact đáng tin | Đánh dấu session replay/thiết bị chưa logout |
-| `CONTEXT_REQUIREMENT_FAILED` | Chưa đủ MFA, device/risk/time policy | Có thể là UX hợp lệ hoặc step-up attack |
-| `POLICY_EVALUATION_FAILED` | Không thể đánh giá policy | Reliability/availability signal, không đồng nghĩa hành vi ác ý |
+| `OBJECT_ACL_DENIED` | Lacks permission on object | Valuable across many distinct objects |
+| `TENANT_BOUNDARY_DENIED` | Actor/resource tenants mismatch | High priority to verify cross-tenant access |
+| `ACTION_PERMISSION_DENIED` | Not permitted to perform action | Valuable when probing privileged actions |
+| `FIELD_ACCESS_DENIED` | Lacks permission to read/edit field | May indicate mass assignment or field bypass |
+| `SESSION_REVOKED` | Session revoked per trusted facts | Signals session replay or stale logged-in device |
+| `CONTEXT_REQUIREMENT_FAILED` | Fails MFA, device/risk/time policy | May be normal UX or step-up evasion |
+| `POLICY_EVALUATION_FAILED` | Unable to evaluate policy | Reliability/availability signal, not malicious intent |
 
-**Đừng trả reason chi tiết cho client nếu có thể làm lộ resource existence hoặc ACL**. Public response có thể là một lỗi chung; trusted internal audit vẫn có reason cụ thể, được phân quyền truy cập.
+**Never return detailed reasons to clients if they could leak resource existence or ACLs.** Public responses can stay generic; trusted internal audits retain specific reasons under access control.
 
-## 6. Các mẫu DENY đáng nghi
+## 6. Suspicious DENY Patterns
 
-### 6.1. Dò nhiều object (BOLA/IDOR)
+### 6.1. Probing Many Objects (BOLA/IDOR)
 
 ```text
 10:00:01 user:binh  document:read D43  DENY
@@ -170,9 +170,9 @@ Ví dụ JSON **đã giảm nhạy cảm**:
 10:02:00 user:binh  document:read D99  DENY
 ```
 
-Nhiều `resourceFingerprint` khác nhau trong khoảng ngắn là tín hiệu **resource enumeration** tốt hơn chỉ đếm số lần DENY với cùng một D43 (có thể là UI retry). Cần tránh kết luận từ số thứ tự ID đơn giản: nhiều hệ thống dùng UUID hoặc application-generated IDs, và một batch job lỗi cũng có thể truy cập nhiều resource.
+Many distinct `resourceFingerprint` values in a short window is a far better signal of **resource enumeration** than counting repeated DENYs on the same D43 (which may be a UI retry). Avoid relying purely on sequential ID patterns: many systems use UUIDs or application-generated IDs, and a buggy batch job can also touch many resources.
 
-### 6.2. Thử action đặc quyền (BFLA)
+### 6.2. Probing Privileged Actions (BFLA)
 
 ```text
 user:binh  document:read       D42 PERMIT
@@ -182,100 +182,102 @@ user:binh  document:export     D43 DENY
 user:binh  audit:purge         North DENY
 ```
 
-Một hoặc vài lần thử `tenant:grant-role`, `audit:purge`, `payment:refund` hay `api-key:rotate` có thể đáng xem hơn hàng chục deny đọc tài liệu. Nhưng **độ nhạy phải theo service policy và hành động**, không dựa vào từ “admin” xuất hiện trong URL người dùng tự nhập.
+Even a few attempts on `tenant:grant-role`, `audit:purge`, `payment:refund`, or `api-key:rotate` deserve more attention than dozens of document-read denials. However, **sensitivity must derive from service policy and canonical actions**, not whether the word "admin" appears in a user-entered URL.
 
-### 6.3. Cross-tenant probing
+### 6.3. Cross-Tenant Probing
 
-Một caller của North thử truy cập `document:D99@South`. **Chỉ phát tín hiệu cross-tenant chất lượng cao khi resource tenant được xác minh** từ DB/PIP và principal membership được nạp đáng tin; không dựa vào body `tenantId=South` tự khai.
+A North caller tries to access `document:D99@South`. **Emit a high-confidence cross-tenant signal only when the resource's actual tenant was verified** from the DB/PIP and principal membership was loaded reliably; never rely on self-asserted `tenantId=South` in a request body.
 
-### 6.4. Session/permission sau revoke
+If a service intentionally skips object lookup to prevent enumeration, the collector must not infer a real tenant from a nonexistent ID. You can detect **cross-tenant path probing** separately with lower confidence, never conflating it with verified mismatches.
 
-Một session cũ tiếp tục gửi request bị từ chối vì `SESSION_REVOKED` hoặc ACL đã bị rút. Có thể là tab/browser chưa đồng bộ, queue retry cũ hoặc hành vi cố ý. Tăng mức nghi vấn khi tiếp tục probe nhiều resource/action hoặc có dấu hiệu credential abuse; không tự coi mọi revoked session là kẻ tấn công.
+### 6.4. Session/Permission Use After Revocation
 
-**Ranh giới phân loại:** Nếu verifier từ chối hẳn session trước khi xác lập principal, đó là **authn failure**, không phải một PDP DENY. R5 trong bài chỉ đếm `SESSION_REVOKED` ở luồng có trusted identity/session binding và quyết định authorization tương ứng; hai pipeline có thể tương quan nhưng không được đếm trùng.
+An old session continues sending requests rejected with `SESSION_REVOKED` or a removed ACL. This may be an out-of-sync browser tab, an old queue retry, or deliberate abuse. Raise suspicion when it probes multiple resources/actions or shows signs of credential abuse; do not automatically label every revoked session an attacker.
 
-### 6.5. Kết hợp DENY và PERMIT bất thường
+**Classification boundary:** If the verifier rejects the session outright before establishing a principal, that is an **authn failure**, not a PDP DENY. Rule R5 in this lesson counts `SESSION_REVOKED` only in flows with trusted identity/session binding and corresponding authorization decisions; the two pipelines can correlate without double-counting.
 
-Chuỗi `DENY nhiều object → PERMIT trên một object khác → export dữ liệu bất thường` có thể nghiêm trọng hơn deny-only. Tuy nhiên một PERMIT hợp lệ không phải bằng chứng thành công của tấn công; cần kiểm **data access, export job, outbound delivery, số bytes và quyền thực tế**.
+### 6.5. Unusual DENY and PERMIT Sequences
 
-## 7. Baseline: thế nào là bất thường?
+A pattern of `many object DENYs → PERMIT on another object → unusual data export` can be more severe than deny-only sequences. Still, a valid PERMIT is not proof of a successful attack; inspect **data access, export jobs, outbound deliveries, byte volumes, and actual permissions**.
 
-Không có ngưỡng phổ quát “5 DENY trong 1 phút là tấn công”. Baseline phụ thuộc:
+## 7. Baselines: What Counts as Unusual?
 
-- Tenant có bao nhiêu user và workload; actor là human hay batch service.
-- Action và resource type; endpoint mới có UI kiểm permission khác nhau.
-- Thời gian làm việc/ca trực, chiến dịch migrate ACL, release frontend/backend.
-- Số requests và số DENY **cùng một actor trong cùng cửa sổ**.
-- Tenant/account có tăng traffic đột biến do bug, retry storm hoặc bot không?
-- Tỷ lệ deny lịch sử của actor/role/action, có đủ mẫu để suy ngưỡng không?
-- Sự kiện vừa được cấp/revoke permission, step-up MFA hoặc thay đổi policy.
+There is no universal threshold like "5 DENYs in 1 minute is an attack." Baselines depend on:
 
-Nên dùng **ngưỡng tĩnh có floor tối thiểu** cho tín hiệu rõ ràng, kết hợp baseline theo **role/action/tenant/workload type** để giảm nhiễu. Các phương pháp như quantile theo giờ, moving median/MAD hoặc EWMA có thể hữu ích khi dữ liệu đủ lớn và đã xử lý outlier; không để attacker tự điều chỉnh baseline bằng cách tạo traffic bất thường lâu ngày.
+- How many users and workloads a tenant has; whether the actor is human or a batch service.
+- Action and resource type; different endpoints have different UI permission-checking behavior.
+- Working hours/shifts, ACL migration campaigns, frontend/backend releases.
+- Total requests and DENYs for the **same actor in the same window**.
+- Whether a tenant/account is seeing traffic spikes from bugs, retry storms, or bots.
+- Historical deny ratios for the actor/role/action, and whether sample size is sufficient.
+- Recent permission grants/revocations, step-up MFA, or policy updates.
 
-## 8. Các chỉ số phát hiện cần thiết
+Combine **static thresholds with minimum sample floors** for clear signals alongside baselines scoped by **role/action/tenant/workload type** to cut noise. Methods like hourly quantiles, moving medians/MAD, or EWMA can help once data volume is large and outliers are handled; never let an attacker poison baselines by generating sustained abnormal traffic.
 
-| Chỉ số trong cửa sổ | Công thức/định nghĩa | Lưu ý |
+## 8. Essential Detection Metrics
+
+| Metric in Window | Formula / Definition | Notes |
 | --- | --- | --- |
-| `denyCount` | Số quyết định DENY | Không gộp 401/5xx |
-| `attemptCount` | Số quyết định authz đã đánh giá, gồm PERMIT và DENY | Mẫu số tương ứng; không đếm health check |
-| `denyRatio` | `denyCount / attemptCount` nếu attemptCount > 0 | Cần minimum attempts |
-| `distinctDeniedResources` | Số resource fingerprint khác nhau có DENY | Hữu ích tìm BOLA |
-| `distinctDeniedActions` | Số action khác nhau bị DENY | Hữu ích tìm BFLA |
-| `highRiskDenyCount` | DENY trên action do service catalog đánh dấu high-risk | Không do client chọn |
-| `crossTenantDenyCount` | DENY với mismatch do trusted PIP xác minh | High-confidence nếu fact chính xác |
-| `deniesPerMinute` | Deny count / window duration | Phát hiện burst |
-| `burstChange` | So với baseline cùng actor/role/time window | Có thể có false positive khi deploy |
-| `concurrentSources` | Số thiết bị/session/nguồn đáng tin khác nhau | NAT/proxy/roaming làm suy luận IP yếu |
+| `denyCount` | Count of DENY decisions | Exclude 401/5xx |
+| `attemptCount` | Evaluated authz decisions, including PERMIT and DENY | Matching denominator; exclude health checks |
+| `denyRatio` | `denyCount / attemptCount` when `attemptCount > 0` | Requires minimum attempts |
+| `distinctDeniedResources` | Distinct resource fingerprints with DENY | Useful for spotting BOLA |
+| `distinctDeniedActions` | Distinct actions receiving DENY | Useful for spotting BFLA |
+| `highRiskDenyCount` | DENYs on actions tagged high-risk in service catalog | Not client-selected |
+| `crossTenantDenyCount` | DENYs with mismatch verified by trusted PIP | High confidence if facts are accurate |
+| `deniesPerMinute` | Deny count / window duration | Detects bursts |
+| `burstChange` | Compared to baseline for same actor/role/time window | Can false-positive on deploys |
+| `concurrentSources` | Distinct trusted devices/sessions/sources | NAT/proxies/roaming weaken IP inference |
 
-**Không dùng ratio khi mẫu quá nhỏ**: 1 DENY/1 attempt = 100% nhưng thường chưa có ý nghĩa. Một threshold minh họa có thể yêu cầu ít nhất 30 attempt và 25 DENY trước khi xét ratio 80%.
+**Never evaluate ratios on tiny samples**: 1 DENY out of 1 attempt = 100%, which is rarely meaningful. An illustrative threshold might require at least 30 attempts and 25 DENYs before checking an 80% ratio.
 
-## 9. Các quy tắc phát hiện minh họa
+## 9. Illustrative Detection Rules
 
-Đây là **mức khởi đầu cho môi trường lab**, cần hiệu chỉnh bằng dữ liệu và độ nhạy thực tế:
+These are **lab starting points** requiring tuning with production data and sensitivity needs:
 
-| Quy tắc | Cửa sổ / điều kiện | Ý nghĩa | Mức ứng viên |
+| Rule | Window / Condition | Meaning | Candidate Severity |
 | --- | --- | --- | --- |
-| **R1 – Resource sweep** | ≥ 15 attempts và ≥ 12 denied resources khác nhau trong 5 phút cùng actor+tenant+action | Có thể đang dò BOLA | Medium |
-| **R2 – Deny burst** | ≥ 30 attempts, ≥ 25 DENY, denyRatio ≥ 0,80 trong 10 phút | Deny chiếm áp đảo | Low/Medium |
-| **R3 – Privileged probing** | ≥ 3 DENY với high-risk action trong 10 phút | Thử quyền nhạy cảm | High |
-| **R4 – Trusted tenant mismatch** | Một hoặc nhiều cross-tenant DENY có facts đáng tin, ưu tiên khi nhạy cảm | Có thể thử vượt tenant | High, cần triage |
-| **R5 – Post-revoke retry** | ≥ 5 DENY `SESSION_REVOKED` trong 5 phút, cùng session | Token/session stale hoặc tiếp tục thử | Medium |
-| **R6 – Deny + suspicious effect** | `decision=DENY` nhưng effect đã commit/deliver | **Lỗi enforcement nghiêm trọng**, cần incident | Critical |
+| **R1 – Resource sweep** | ≥ 15 attempts and ≥ 12 distinct denied resources in 5 min for same actor+tenant+action | Potential BOLA probing | Medium |
+| **R2 – Deny burst** | ≥ 30 attempts, ≥ 25 DENYs, `denyRatio ≥ 0.80` in 10 min | Overwhelming denial rate | Low/Medium |
+| **R3 – Privileged probing** | ≥ 3 DENYs on high-risk actions in 10 min | Probing sensitive permissions | High |
+| **R4 – Trusted tenant mismatch** | One or more cross-tenant DENYs backed by trusted facts, prioritized when sensitive | Potential cross-tenant probing | High, needs triage |
+| **R5 – Post-revoke retry** | ≥ 5 `SESSION_REVOKED` DENYs in 5 min, same session | Stale token/session or continued probing | Medium |
+| **R6 – Deny + suspicious effect** | `decision=DENY` yet effect committed/delivered | **Critical enforcement bug**, immediate incident | Critical |
 
-Không áp dụng mọi ngưỡng nguyên xi cho mọi actor. Worker batch chạy migration có thể sinh hàng nghìn DENY hợp lệ nếu dữ liệu ACL cũ; một user mới gặp bug UI cũng tạo burst. R4 không nhất thiết tự chứng minh ác ý vì URL chứa tenant sai có thể do bookmark hoặc client bug. R6 khác các rule khác: **đây là bằng chứng có side effect trái với quyết định** và phải ưu tiên kỹ thuật/security ngay, không chờ đủ 30 request.
+Never apply fixed thresholds blindly to every actor. A migration batch worker can legitimately generate thousands of DENYs on legacy ACLs; a new user hitting a UI bug also creates bursts. R4 does not automatically prove malice, as wrong-tenant URLs can come from bookmarks or client bugs. R6 stands apart: **it is evidence of side effects contradicting the decision** and demands immediate engineering/security attention without waiting for 30 requests.
 
-**Mọi cảnh báo cần giải thích được:** quy tắc, actor/tenant/action, time window, counts/distinct, policy version, evidence reference và độ tin cậy, thay vì chỉ ghi “Suspicious 403”.
+**Every alert must be explainable:** rule, actor/tenant/action, time window, counts/distincts, policy version, evidence references, and confidence—never merely "Suspicious 403."
 
-## 10. Từ PEP đến collector: trust boundary của telemetry
+## 10. From PEP to Collector: Telemetry Trust Boundaries
 
-Alerting thất bại nếu kẻ tấn công có thể tự tạo, sửa hoặc xóa event hoặc nếu một service ghi `userId` từ request body như thể đã xác minh.
+Alerting breaks down if attackers can forge, alter, or delete events, or if a service logs `userId` from a request body as if verified.
 
-| Giai đoạn | Kiểm tra cần có | Hành vi khi sai |
+| Stage | Required Checks | Behavior on Failure |
 | --- | --- | --- |
-| **PEP/PDP** | Principal đã verify, action server mapping, resource/tenant trusted facts, result thực tế | Không dùng client fields làm authoritative |
-| **Event emitter** | EventId, requestId, decision và outcome, schema version, source service | Ghi sau decision; tách outcome nếu chưa biết |
-| **Transport** | mTLS hoặc signed producer identity, topic ACL, encryption in transit | Chặn nguồn không tin cậy |
-| **Collector** | Schema validation, allowed source, source-to-service binding, quotas | Reject/quarantine malformed/untrusted event |
-| **Normalizer** | Chuẩn hóa action/reason, timezone, resource fingerprint, redaction | Không trả raw secrets sang detector/SIEM |
-| **Deduplicator** | Event ID + source + schema/tenant scope, retained TTL | Một delivery lặp không nhân đôi count |
-| **Detector** | Sliding window, baseline, policy context, thresholds | Không dùng log tự khai như decision |
-| **Alert coordinator** | Alert key, cooldown, escalation, evidence, routing | Không spam SOC |
+| **PEP/PDP** | Verified principal, server-mapped action, trusted resource/tenant facts, actual outcome | Never treat client fields as authoritative |
+| **Event emitter** | EventId, requestId, decision and outcome, schema version, source service | Emit after decision; separate outcome if unknown |
+| **Transport** | mTLS or signed producer identity, topic ACLs, encryption in transit | Reject untrusted sources |
+| **Collector** | Schema validation, allowed sources, source-to-service binding, quotas | Reject/quarantine malformed/untrusted events |
+| **Normalizer** | Canonicalize actions/reasons, timezones, resource fingerprints, redaction | Never pass raw secrets to detector/SIEM |
+| **Deduplicator** | Event ID + source + schema/tenant scope, retained TTL | Duplicate deliveries do not double counts |
+| **Detector** | Sliding windows, baselines, policy context, thresholds | Never treat self-asserted logs as decisions |
+| **Alert coordinator** | Alert keys, cooldowns, escalation, evidence, routing | Do not spam SOC |
 
-### Tín hiệu nguyên gốc và tín hiệu suy luận
+### Native Signals vs. Inferred Signals
 
-Một field như `resourceTenantMismatchVerified=true` chỉ đáng tin khi documents-service **đã nạp tenant thật của object** và membership actor từ nguồn có thẩm quyền. Ngược lại, `request.pathTenantId=South` do caller tự nhập chỉ là **giá trị được yêu cầu**; nếu không có resource thật hoặc lookup không xác minh được tenant, không nên gắn nhãn “cross-tenant confirmed”.
+A field like `resourceTenantMismatchVerified=true` is trustworthy only when `documents-service` **loaded the object's true tenant** and actor membership from authoritative sources. Conversely, `request.pathTenantId=South` entered by the caller is merely a **requested value**; without a real resource or verified lookup, never label it "cross-tenant confirmed."
 
-Nếu service cố ý không lookup đối tượng để ngăn enumeration, collector không được suy tenant thật từ một ID không tồn tại. Có thể phát hiện **cross-tenant path probing** riêng với độ tin cậy thấp hơn, không gộp vào verified mismatch.
+If the service intentionally avoids looking up the object to prevent enumeration, the collector must not infer a real tenant from a nonexistent ID. Detect **cross-tenant path probing** separately with lower confidence rather than mixing it into verified mismatches.
 
-### Cách ghi event đủ bền
+### Persisting Events Reliably
 
-Với action ghi quan trọng, có thể dùng **transactional outbox**: cùng transaction business record hoặc authorization audit intent, ghi event bền vững rồi relay đưa sang stream. Đối với quyết định DENY không phát sinh business transaction, event có thể vào audit pipeline chịu tải riêng; vẫn phải đánh giá yêu cầu durability, retry, backpressure và outage.
+For critical writes, use a **transactional outbox**: in the same transaction as the business record or authorization audit intent, persist the event durably and relay it to the stream. For DENY decisions that create no business transaction, events can enter a dedicated audit pipeline; still assess durability requirements, retries, backpressure, and outages.
 
-**Không được đổi DENY thành PERMIT vì audit queue đầy**. Với một số hành động rủi ro cao, policy có thể buộc **audit durable trước commit**; nếu audit không khả dụng, fail closed. Với read thông thường, có thể dùng buffered/async telemetry nhưng cần giám sát mất log và nêu rõ giới hạn.
+**Never turn DENY into PERMIT because the audit queue is full.** For certain high-risk actions, policy may require **durable audit prior to commit**; if audit is unavailable, fail closed. For ordinary reads, buffered/async telemetry may suffice, provided dropped logs are monitored and limitations are documented.
 
-## 11. Chuẩn hóa sự kiện và dữ liệu nhạy cảm
+## 11. Event Normalization and Sensitive Data
 
-Ví dụ TypeScript sau chỉ dùng mô hình minh họa, **không phải SDK/production code hoàn chỉnh**.
+The TypeScript definitions below are an illustrative model, **not a complete SDK or production codebase**.
 
 ```ts
 type AuthzEffect = "PERMIT" | "DENY" | "INDETERMINATE";
@@ -312,8 +314,8 @@ type TrustedAuthzEvent = {
   reasonCode: ReasonCode;
   policyVersion: string;
   eventTimeMs: number;
-  // Chỉ true khi resource tenant và actor membership đã
-  // được đối chiếu qua trusted PIP/DB.
+  // True only when resource tenant and actor membership were
+  // verified against trusted PIP/DB.
   resourceTenantMismatchVerified: boolean;
   sessionFingerprint: string | null;
   sourceNetworkBucket: string | null;
@@ -335,28 +337,28 @@ const HIGH_RISK_ACTIONS = new Set<Action>([
 const ALLOWED_SERVICES = new Set(["documents-api", "payments-api"]);
 ```
 
-**Không coi `TrustedAuthzEvent` là trusted chỉ vì đặt tên type như vậy.** Nó chỉ trở nên đáng tin **sau khi** transport/collector xác minh producer, binding producer-service, schema, tenant/resource sources và các field bắt buộc; TypeScript compile-time không xác minh JSON bên ngoài.
+**Never assume `TrustedAuthzEvent` is trusted simply because of its type name.** It becomes trustworthy **only after** the transport/collector verifies the producer, producer-service binding, schema, tenant/resource sources, and required fields; TypeScript compile-time types do not validate external JSON.
 
-### 11.1. Minimize trước khi đẩy sang SIEM
+### 11.1. Minimize Before Shipping to SIEM
 
-- **Không thu raw Authorization/Cookie**, signed URL, API key, document body hoặc stacktrace đầy đủ.
-- **Không log full URL** khi route có ID, email hoặc query string nhạy cảm; ưu tiên route template và fingerprint.
-- **Không dùng SHA-256 đơn thuần** cho email/ID có không gian dự đoán nhỏ: dễ brute force dictionary. Dùng keyed HMAC với key management/rotation và tenant-scoped domain separation khi hợp lý.
-- **Không dùng nguyên IP làm danh tính**: IP có thể là NAT/proxy/VPN; có thể lưu bucket/derived feature có TTL để giảm rủi ro privacy.
-- **ReasonCode và severity** là thông tin nội bộ có thể tiết lộ ACL; phân quyền dashboard/audit.
-- **Dataset cho security telemetry** có retention, lawful basis, access control, encryption và audit riêng; không mặc nhiên giữ vô hạn.
+- **Never collect raw Authorization/Cookies**, signed URLs, API keys, document bodies, or full stack traces.
+- **Never log full URLs** when routes carry sensitive IDs, emails, or query strings; prefer route templates and fingerprints.
+- **Never use plain SHA-256** on emails/IDs with small predictable spaces: vulnerable to dictionary brute force. Use keyed HMAC with key management/rotation and tenant-scoped domain separation where appropriate.
+- **Never treat raw IPs as identities**: IPs can reflect NAT/proxies/VPNs; store bucketed/derived features with TTLs to curb privacy risk.
+- **ReasonCode and severity** are internal data that can reveal ACLs; restrict access to dashboards/audits.
+- **Security telemetry datasets** require dedicated retention, lawful basis, access controls, encryption, and auditing; never retain indefinitely by default.
 
-### 11.2. Kiểm chứng producer, không tin X-Forwarded-For
+### 11.2. Verify Producers, Never Trust X-Forwarded-For
 
-Nếu gateway chịu trách nhiệm giải mã source IP, service chỉ chấp nhận thông tin từ **trusted proxy chain đã cấu hình**, strip các header `Forwarded`/`X-Forwarded-For` do internet client tự thêm. Với non-browser workload, binding mTLS/service token quan trọng hơn IP. Alert dựa trên IP tự khai có thể dẫn đến **false attribution** và block nhầm người khác.
+If a gateway resolves source IPs, accept them only from a **configured trusted proxy chain**, stripping client-added `Forwarded`/`X-Forwarded-For` headers. For non-browser workloads, mTLS/service-token binding matters far more than IP. Alerts built on self-asserted IPs lead to **false attribution** and blocking innocent users.
 
-## 12. Event validation trước khi đếm
+## 12. Validating Events Before Counting
 
-Ví dụ collector-side pseudocode:
+Collector-side pseudocode example:
 
 ```ts
-// Helpers như verifyProducerBinding, schemaV1Validate,
-// durableDedupStore, hmacResourceKey được implement bên ngoài.
+// Helpers like verifyProducerBinding, schemaV1Validate,
+// durableDedupStore, and hmacResourceKey are implemented externally.
 async function normalizeTrustedAuthorizationEvent(
   incomingBytes: Uint8Array,
   transportIdentity: VerifiedWorkloadIdentity,
@@ -392,17 +394,17 @@ async function normalizeTrustedAuthorizationEvent(
     return null;
   }
 
-  // Event ID cùng source/tenant có unique storage để at-least-once
-  // delivery không đếm nhiều lần. Hợp đồng duplicate TTL phải phủ
-  // thời gian tối đa event được phép replay.
+  // Event ID scoped by source/tenant uses unique storage so at-least-once
+  // delivery never double-counts. Duplicate TTL contract must cover the
+  // maximum permitted replay window.
   const inserted = await durableDedupStore.tryInsert({
     producerService: e.producerService,
     tenantId: e.tenantId,
     eventId: e.eventId,
   });
-  if (!inserted) return null; // Duplicate hợp lệ.
+  if (!inserted) return null; // Valid duplicate.
 
-  // Không forward untrusted/free-form header, raw URL hoặc payload.
+  // Never forward untrusted/free-form headers, raw URLs, or payloads.
   const safeEvent = projectCanonicalAuthzEvent(e);
   return {
     authenticatedProducerId: transportIdentity.id,
@@ -413,47 +415,47 @@ async function normalizeTrustedAuthorizationEvent(
 }
 ```
 
-**Chú ý atomicity:** Ví dụ tách dedup và forwarding để dễ đọc. Triển khai thật phải ghi **dedup state và accepted event** theo một giao thức bền vững/idempotent; nếu ghi dấu “đã thấy” rồi crash trước khi phát sang detector, event có thể mất vĩnh viễn. Có thể đặt unique constraint trên event store và phát từ outbox/stream đã commit; không coi helper `tryInsert` đơn lẻ là transaction end-to-end.
+**Atomicity note:** This example separates dedup and forwarding for readability. Production code must persist **dedup state and accepted events** under a durable/idempotent protocol; recording "seen" and crashing before forwarding to the detector loses the event permanently. You can enforce a unique constraint on the event store and emit from a committed outbox/stream rather than treating a standalone `tryInsert` helper as an end-to-end transaction.
 
-**Đồng hồ:** `eventTimeMs` do service tin cậy tạo, nhưng có thể bị skew. Collector cần bounded skew, late-event policy và ingest timestamp từ chính collector, không dùng timestamp HTTP do client truyền. Các cửa sổ phát hiện có thể tính theo **ingest time** cho simplicity và dùng event time/watermark cho hệ thống có lateness được quản lý.
+**Clocks:** `eventTimeMs` is stamped by trusted services yet can suffer skew. The collector needs bounded skew, a late-event policy, and its own ingest timestamp, never trusting client HTTP timestamps. Detection windows can run on **ingest time** for simplicity, or event time/watermarks when bounded lateness is managed.
 
-## 13. Gom nhóm và cửa sổ thời gian
+## 13. Grouping and Time Windows
 
-### Key và aggregation scopes
+### Grouping Keys and Aggregation Scopes
 
-Không chỉ có một nhóm duy nhất:
+There is no single grouping key:
 
-| Group key | Tín hiệu chủ yếu |
+| Group Key | Primary Signal |
 | --- | --- |
-| `actor + tenant + action` | BOLA sweep, deny burst với cùng action |
-| `actor + tenant` | Chuỗi thử nhiều high-risk actions (BFLA) |
-| `actor + session` | Tiếp tục request sau revoke |
-| `tenant + action + source cohort` | Nhiều principal dò cùng endpoint, có thể credential abuse |
-| `resource + tenant + actor cohort` | Nhiều principal thử một tài nguyên restricted |
-| `service + policy version + action` | Policy rollout bug và global DENY spike |
+| `actor + tenant + action` | BOLA sweeps, deny bursts on the same action |
+| `actor + tenant` | Sequences probing multiple high-risk actions (BFLA) |
+| `actor + session` | Continued requests after revocation |
+| `tenant + action + source cohort` | Multiple principals probing the same endpoint, possible credential abuse |
+| `resource + tenant + actor cohort` | Multiple principals probing one restricted resource |
+| `service + policy version + action` | Policy rollout bugs and global DENY spikes |
 
-**Scope của nhóm phải có tenant** ở đâu có thể; nếu một actor thuộc nhiều tenant, không gộp quyền và mức bình thường của North/South một cách vô thức. Với global SOC view, có thể correlate xuyên tenant qua **security-only service** được ủy quyền, không đưa raw cross-tenant actor/resource vào dashboard tenant admin.
+**Grouping keys should be tenant-scoped** wherever applicable; if an actor belongs to multiple tenants, never blindly merge North and South permissions and baselines. For global SOC views, correlate across tenants via an authorized **security-only service**, never exposing cross-tenant actors/resources inside a tenant admin dashboard.
 
-### Sliding window đúng nghĩa
+### True Sliding Windows
 
-Ở thời điểm T, cửa sổ 5 phút chứa những event hợp lệ có `ingestTimeMs` trong `(T - 5 phút, T]`. Mỗi event **đã được deduplicate**, và 10 phút phải được tính độc lập hoặc bằng state đủ dài:
+At time T, a 5-minute window contains valid events with `ingestTimeMs` in `(T - 5 min, T]`. Each event is **already deduplicated**, and 10-minute windows must be computed independently or from sufficiently long state:
 
 ```text
 T = 10:10:00
 Window 5m:  (10:05:00, 10:10:00]
 Window 10m: (10:00:00, 10:10:00]
 
-PERMIT: tính vào attemptCount
-DENY:   tính vào attemptCount và denyCount
-INDETERMINATE: không trộn vào DENY ratio
-AUTHN_FAILED: tuyến phát hiện xác thực riêng
+PERMIT: counted in attemptCount
+DENY:   counted in attemptCount and denyCount
+INDETERMINATE: never mixed into DENY ratio
+AUTHN_FAILED: separate authentication detection pipeline
 ```
 
-Với dữ liệu trễ/đảo thứ tự cần rõ watermark và late-event xử lý ra sao. Một detector real-time có thể cảnh báo sớm bằng processing time và **điều chỉnh/annotate** khi event muộn xuất hiện; không lặng lẽ làm lại severity với timestamp client. Cho số lượng lớn, dùng stream processor có state TTL, partitioning, backpressure và persisted state thay vì in-memory array vô hạn.
+For late or out-of-order data, define watermarks and late-event handling explicitly. A real-time detector may alert early on processing time and **adjust/annotate** when late events arrive, rather than silently rewriting severity using client timestamps. At scale, use a stream processor with state TTLs, partitioning, backpressure, and persisted state instead of unbounded in-memory arrays.
 
-## 14. Mô hình TypeScript: feature windows và rule detector
+## 14. TypeScript Model: Feature Windows and Rule Detector
 
-Thay vì viết một vòng lặp đếm HTTP 403, đầu vào của rule engine là **window summary đã tính từ trusted normalized stream**. Mọi summary phải có provenance, metric definitions và khóa group.
+Rather than looping over HTTP 403 counts, the rule engine consumes **window summaries computed from the trusted normalized stream**. Every summary must carry provenance, metric definitions, and grouping keys.
 
 ```ts
 type WindowFeatures = {
@@ -474,7 +476,7 @@ type DetectionSnapshot = {
   tenMinute: WindowFeatures;
   asOfMs: number;
   policyVersion: string;
-  evidenceEventIds: readonly string[]; // ID đã giới hạn, không raw payload.
+  evidenceEventIds: readonly string[]; // bounded IDs, no raw payloads.
   verifiedEnforcementViolation: boolean;
 };
 type Severity = "low" | "medium" | "high" | "critical";
@@ -515,7 +517,7 @@ function detectUnusualDenials(
       severity: "medium",
       confidence: "medium",
       evidence: s.evidenceEventIds,
-      explanation: "Nhiều resource khác nhau bị DENY trong 5 phút",
+      explanation: "Many distinct resources DENIED within 5 minutes",
     });
   }
   if (ten.attempts >= 30 && ten.denies >= 25 &&
@@ -525,7 +527,7 @@ function detectUnusualDenials(
       severity: "medium",
       confidence: "medium",
       evidence: s.evidenceEventIds,
-      explanation: "Tỷ lệ DENY cao với mẫu đủ lớn",
+      explanation: "High DENY ratio with sufficient sample size",
     });
   }
   if (ten.highRiskDenies >= 3) {
@@ -534,7 +536,7 @@ function detectUnusualDenials(
       severity: "high",
       confidence: "medium",
       evidence: s.evidenceEventIds,
-      explanation: "Nhiều lần thử action nhạy cảm bị DENY",
+      explanation: "Multiple attempts at sensitive actions DENIED",
     });
   }
   if (ten.verifiedCrossTenantDenies >= 1) {
@@ -543,7 +545,7 @@ function detectUnusualDenials(
       severity: "high",
       confidence: "medium",
       evidence: s.evidenceEventIds,
-      explanation: "Trusted PIP xác nhận vượt tenant boundary",
+      explanation: "Trusted PIP confirmed cross-tenant boundary violation",
     });
   }
   if (five.revokedSessionDenies >= 5) {
@@ -552,7 +554,7 @@ function detectUnusualDenials(
       severity: "medium",
       confidence: "medium",
       evidence: s.evidenceEventIds,
-      explanation: "Session đã revoke vẫn tiếp tục gửi request",
+      explanation: "Revoked session continues sending requests",
     });
   }
   if (s.verifiedEnforcementViolation) {
@@ -561,40 +563,40 @@ function detectUnusualDenials(
       severity: "critical",
       confidence: "high",
       evidence: s.evidenceEventIds,
-      explanation: "DENY nhưng PEP/DB/outbound đã có side effect",
+      explanation: "DENY yet PEP/DB/outbound produced a side effect",
     });
   }
   return candidates;
 }
 ```
 
-### Tại sao thiết kế này dễ kiểm thử?
+### Why Is This Design Easy to Test?
 
-- Hàm pure: cùng `DetectionSnapshot` trả cùng ứng viên cảnh báo, không gọi HTTP hoặc thay IAM.
-- Chỉ dùng summary từ **trusted stream**, không dùng `clientClaimedDeniedCount`.
-- Kiểm số đếm hợp lệ và mẫu số tránh chia cho 0.
-- R1 dùng số resource denied **khác nhau**; R2 có floor của attempt/deny.
-- R3 tổng hợp theo actor+tenant trên **nhiều action nhạy cảm**; R4 dựa verified mismatch.
-- R6 đòi **đối chiếu evidence của decision và execution**, không chỉ vì response 403.
+- Pure function: identical `DetectionSnapshot` yields identical alert candidates without making HTTP calls or altering IAM.
+- Consumes summaries solely from the **trusted stream**, never `clientClaimedDeniedCount`.
+- Validates non-negative counts and denominators, preventing division by zero.
+- R1 measures **distinct** denied resources; R2 enforces attempt/deny floors.
+- R3 aggregates by actor+tenant across **multiple sensitive actions**; R4 relies on verified mismatches.
+- R6 requires **correlating decision and execution evidence**, not merely a 403 response.
 
-**Điểm cần implement ngoài hàm:** Tạo cửa sổ/group đúng, xác minh source và freshness của evidence, xử lý duplicate, phân biệt actor vs session vs workload, baseline tuning, rule suppression và routing SOC. Một hàm return `[]` khi input invalid **không được che mất sự cố telemetry**: collector cần phát **data-quality/security-pipeline alert** riêng.
+**What must be implemented outside this function:** Accurate windowing/grouping, source and evidence freshness verification, deduplication, distinguishing actor vs. session vs. workload, baseline tuning, rule suppression, and SOC routing. Returning `[]` on invalid inputs **must never hide telemetry failures**: the collector must emit a separate **data-quality/security-pipeline alert**.
 
-## 15. Aggregator, data integrity và ngăn chính detector bị lừa
+## 15. Aggregators, Data Integrity, and Preventing Detector Evasion
 
-Một bộ aggregate production cần các bất biến:
+A production aggregator must uphold these invariants:
 
-1. **Đếm cả PERMIT và DENY** trong `attemptCount`; chỉ đếm DENY cho numerator.
-2. **Không dùng HTTP status làm effect** hoặc status 404 làm bằng chứng thiếu quyền.
-3. **Distinct** là resource keys sau normalize/HMAC, không raw URL query.
-4. **Unique event** theo nguồn + eventId và durable state; một retry của event producer không làm nhân số.
-5. **Group rõ**: actor+tenant+action cho R1/R2; actor+tenant cho R3/R4; actor+session cho R5.
-6. **Time window đúng**: 5 phút/10 phút tính bằng trusted collector time, xử lý event muộn và retention.
-7. **Schema/canonicalization**: unknown action, invalid reason, empty tenant, thiếu source identity không được gán mặc định vào group của actor hợp lệ.
-8. **Resource mismatch** chỉ true nếu trusted authorization facts chứng minh, không do client body tự khai.
-9. **Bound state**: giới hạn số groups/events/evidence IDs trong memory, dùng partition/quota/backpressure, không bỏ logs nhạy cảm âm thầm.
-10. **Không để baseline tự bị poisoning** bởi request bất thường; version/suppression của rule phải được review.
+1. **Count both PERMIT and DENY** in `attemptCount`; count only DENY in the numerator.
+2. **Never use HTTP status as effect** or status 404 as proof of missing permissions.
+3. **Distinct** operates on normalized/HMAC resource keys, never raw URL queries.
+4. **Unique events** keyed by source + eventId with durable state; producer retries must never multiply counts.
+5. **Clear grouping**: actor+tenant+action for R1/R2; actor+tenant for R3/R4; actor+session for R5.
+6. **Accurate time windows**: 5-minute/10-minute bounds on trusted collector time, with late-event handling and retention.
+7. **Schema/canonicalization**: unknown actions, invalid reasons, empty tenants, or missing source identities must never fall into a valid actor's group.
+8. **Resource mismatch** is true only when proven by trusted authorization facts, never client body claims.
+9. **Bounded state**: cap groups/events/evidence IDs in memory using partitioning/quotas/backpressure without silently dropping sensitive logs.
+10. **Prevent baseline poisoning** from abnormal traffic; rule versions/suppressions require review.
 
-### Ví dụ thuật toán tạo summary (pseudocode)
+### Example Summary Algorithm (Pseudocode)
 
 ```ts
 function summarizeWindow(
@@ -632,11 +634,11 @@ function summarizeWindow(
 }
 ```
 
-**Hạn chế cố ý:** Hàm trên giả định `events` đã **được xác minh, deduplicated, có scope grouping giống nhau, bounded window**. Không dùng nguyên mảng event toàn hệ thống để tổng hợp một actor; production cần partitioned stream state. Một snapshot dùng cho R1/R2 có key actor+tenant+action; snapshot R3 phải dùng key actor+tenant với action=`MULTIPLE`. Không lấy `highRiskDenies` của riêng một low-risk action rồi tưởng đó là tổng nhiều action.
+**Intentional limitation:** This function assumes `events` are **already verified, deduplicated, share the same grouping scope, and fit within a bounded window**. Never pass a system-wide event array to summarize one actor; production requires partitioned stream state. Snapshots for R1/R2 use key actor+tenant+action; R3 snapshots must use key actor+tenant with `action="MULTIPLE"`. Never take `highRiskDenies` from a single low-risk action and mistake it for an aggregate across actions.
 
-## 16. Từ rule candidate sang alert có thể xử lý
+## 16. From Rule Candidates to Actionable Alerts
 
-Rule detector trả **candidate**, chưa phải một incident đã xác minh. Cần **alert coordinator** trước khi tạo ticket hoặc gọi SOC.
+The rule detector emits **candidates**, not confirmed incidents. An **alert coordinator** sits ahead of ticket creation or paging the SOC.
 
 ```mermaid
 flowchart LR
@@ -653,36 +655,36 @@ flowchart LR
     J --> K[Investigate + safe response]
 ```
 
-### Các trường alert tối thiểu
+### Minimum Alert Fields
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `alertId` | `alert-0038` | Reference cho case |
-| `ruleId` | `R1_RESOURCE_SWEEP` | Quy tắc cụ thể |
-| `severity/confidence` | medium/medium | Ưu tiên, không phải phán quyết |
-| `actorFingerprint` | `actor-hmac-21` | Tra actor qua quy trình phân quyền |
-| `tenantId` | North | Phạm vi điều tra |
-| `action/resourceType` | document:read/document | Ngữ cảnh |
-| `firstSeen/lastSeen` | cửa sổ thời gian chuẩn UTC | Dựng timeline |
-| `attempts/denies/distinct` | 27/25/21 | Bằng chứng định lượng |
-| `policyVersion` | documents-authz-v104 | Kiểm tra rollout |
-| `evidenceEventIds` | 5-20 event IDs | Truy ngược audit, không raw payload |
-| `alertState` | open/triaging/resolved | Workflow |
-| `suppression/relatedCaseId` | liên kết thay vì tạo trùng | Chống alert fatigue |
+| `alertId` | `alert-0038` | Case reference |
+| `ruleId` | `R1_RESOURCE_SWEEP` | Specific rule |
+| `severity/confidence` | medium/medium | Triage priority, not a verdict |
+| `actorFingerprint` | `actor-hmac-21` | Look up actor via authorized workflow |
+| `tenantId` | North | Investigation scope |
+| `action/resourceType` | document:read/document | Context |
+| `firstSeen/lastSeen` | UTC timestamps | Timeline construction |
+| `attempts/denies/distinct` | 27/25/21 | Quantitative evidence |
+| `policyVersion` | documents-authz-v104 | Check rollouts |
+| `evidenceEventIds` | 5–20 event IDs | Trace back to audits without raw payloads |
+| `alertState` | open/triaging/resolved | Workflow tracking |
+| `suppression/relatedCaseId` | link rather than duplicate | Prevent alert fatigue |
 
-### Độ tin cậy không giống mức độ nghiêm trọng
+### Confidence Is Not Severity
 
-**Severity** đánh giá hậu quả có thể xảy ra và nhu cầu xử lý; **confidence** đánh giá độ mạnh của bằng chứng. Một lần thử `tenant:grant-role` có thể **high potential impact** nhưng **low confidence** rằng đó là tấn công (có thể do UX). Một `DENY nhưng write thật được commit` có severity critical và confidence cao **nếu đã được join với execution record đáng tin**.
+**Severity** measures potential impact and urgency; **confidence** measures strength of evidence. One attempt at `tenant:grant-role` has **high potential impact** yet **low confidence** that it is an attack (it could be a UX mistake). A `DENY yet write committed` has critical severity and high confidence **once joined with a trusted execution record**.
 
-Nên công bố hai trục thay vì ép một số score không giải thích được. Có thể tăng severity khi có tài nguyên restricted, action destructive, dấu hiệu data export/commit bất thường, nhiều source/session hoặc confirmed enforcement failure.
+Publish both axes rather than collapsing them into an unexplainable single score. Increase severity for restricted resources, destructive actions, anomalous data exports/commits, multiple sources/sessions, or confirmed enforcement failures.
 
-## 17. Deduplication, cooldown và chống alert storm
+## 17. Deduplication, Cooldowns, and Preventing Alert Storms
 
-Một actor có thể tạo 500 DENY cùng rule trong 1 phút. SOC thường không cần 500 ticket; cần **một alert cập nhật** với số đếm/timeline.
+One actor can trigger 500 DENYs on the same rule in 1 minute. The SOC does not want 500 tickets; it wants **one updated alert** with counts and timelines.
 
-### Alert key
+### Alert Key
 
-Ví dụ key nội bộ:
+Example internal key:
 
 ```text
 dedupeScope = hash(
@@ -695,14 +697,14 @@ dedupeScope = hash(
 )
 ```
 
-Với R1, nhóm theo actor+tenant+action/resource type. Với R3, nhóm actor+tenant+privileged-action-family. Với R6, nên correlation theo **requestId/operationId cụ thể** chứ không gộp hai security enforcement failures không liên quan thành một “deny burst”.
+For R1, group by actor+tenant+action/resource type. For R3, group by actor+tenant+privileged-action-family. For R6, correlate by **specific requestId/operationId** rather than merging two unrelated security enforcement failures into one "deny burst."
 
-**Không dedupe vĩnh viễn**: nếu activity quay lại sau một khoảng yên tĩnh hoặc mức độ tăng, cần case mới hoặc re-open case cũ theo chính sách. Alert key phải tránh lộ raw actor/resource trong log/URL và phải chống trùng giữa nhiều detector replicas.
+**Never dedupe forever**: if activity resumes after a quiet period or escalates, open a new case or reopen the existing case per policy. Alert keys must avoid leaking raw actor/resource IDs in logs/URLs and must prevent duplicates across multiple detector replicas.
 
-### Coordinator pseudocode
+### Coordinator Pseudocode
 
 ```ts
-// PSEUDOCODE: atomic database/upsert + queue gửi notification bên ngoài.
+// PSEUDOCODE: atomic database/upsert + outbox for external notifications.
 async function coordinateSecurityAlert(
   snapshot: DetectionSnapshot,
   candidate: AlertCandidate
@@ -732,8 +734,8 @@ async function coordinateSecurityAlert(
     ),
     asOfMs: snapshot.asOfMs,
     policyVersion: snapshot.policyVersion,
-    // Atomic upsert cập nhật count/evidence và chỉ enqueue notify
-    // nếu new, escalated hoặc re-open theo cooldown contract.
+    // Atomic upsert updates counts/evidence and enqueues notify ONLY
+    // if new, escalated, or reopened per cooldown contract.
   });
 
   if (result.notify) {
@@ -749,74 +751,74 @@ async function coordinateSecurityAlert(
 }
 ```
 
-Trong production, **alert store upsert và notification outbox** nên đồng transaction hoặc có reconciliation. Nếu lưu alert thành công nhưng gửi notification fail, không được mất cảnh báo hoặc gửi vô hạn; relay retry theo alert ID, notification receiver idempotent. Nếu alert tăng từ medium lên critical trong cooldown, **không được suppress escalation**.
+In production, **alert store upsert and notification outbox** should be transactional or reconciled. If saving the alert succeeds yet sending the notification fails, never lose the alert or spam infinitely; relay retries by alert ID, and notification receivers stay idempotent. If an alert escalates from medium to critical during cooldown, **never suppress the escalation**.
 
-### Rate limit hợp lý
+### Sensible Rate Limiting
 
-- Giới hạn số **notification** gửi cho SOC theo rule/tenant/actor, không vứt toàn bộ raw audit evidence.
-- Dùng **per-rule quotas**, burst allowance và severity priority; critical không bị throttle như low.
-- Khi flood quá ngưỡng, có thể gom thành **aggregated storm alert** và giữ thống kê nguồn.
-- Giới hạn cardinality (nhiều actor/resource IDs) bằng state store partition/quota; cần riêng tín hiệu `detector-degraded` khi phải drop.
-- Đừng để một tenant cố tình tạo alert flood làm che khuất cảnh báo của tenant khác; isolation theo tenant và phân bổ capacity.
+- Rate-limit **notifications** sent to SOC by rule/tenant/actor without discarding underlying raw audit evidence.
+- Use **per-rule quotas**, burst allowances, and severity priority; critical alerts must not be throttled like low ones.
+- When flooding exceeds thresholds, collapse into an **aggregated storm alert** while retaining source statistics.
+- Cap cardinality (many actors/resource IDs) using partitioned state stores/quotas; emit a separate `detector-degraded` signal if drops occur.
+- Never let one tenant's alert flood starve or obscure alerts from another tenant; isolate per tenant and allocate capacity fairly.
 
-## 18. False positive: phân biệt bug, UX và probing
+## 18. False Positives: Distinguishing Bugs, UX Issues, and Probing
 
-| Tình huống | Vì sao nhiều DENY nhưng không chắc là tấn công? | Cách đánh giá |
+| Scenario | Why Many DENYs Might Not Be an Attack | How to Evaluate |
 | --- | --- | --- |
-| Frontend mới gọi action chưa có quyền hàng loạt | UI permission probing hợp lệ nhưng thiết kế kém | So với deploy timestamp, app version, action family |
-| IAM/ACL migration | Quyền thay đổi diện rộng, nhiều user bị từ chối | Kiểm change window, policy version, migration health |
-| Batch job retry cùng record lỗi | DenyCount cao nhưng distinct resource thấp | So idempotency key, job ID, retry schedule |
-| User mở bookmark tài liệu đã bị thu hồi | Một vài DENY sau revoke | Xem session/device/time và có tiếp tục probe không |
-| Role mới không tương thích app cũ | Deny spike theo role/version | So rollout cohort, device/app version |
-| Incident response cố ý kiểm boundary | Tester được ủy quyền đang chạy negative tests | Change ticket/test principal, allowlist **có TTL** và audit |
-| Tenant lớn với API nhiều traffic | Số DENY tuyệt đối cao | Dùng ratio, per-role/action baseline và minimum sample |
-| User MFA chưa đủ | Context deny trước khi step-up | Correlate step-up challenge/success |
+| New frontend calls unauthorized actions in bulk | Legitimate UI permission probing, poor design | Check deploy timestamps, app version, action family |
+| IAM/ACL migration | Broad permission changes reject many users | Check change window, policy version, migration health |
+| Batch job retries the same failing record | High denyCount yet low distinct resources | Check idempotency key, job ID, retry schedule |
+| User opens bookmark to revoked document | A few DENYs post-revocation | Check session/device/time and whether probing follows |
+| New role incompatible with old app | Deny spike tied to role/version | Check rollout cohort, device/app version |
+| Authorized security testing | Authorized testers running negative tests | Change ticket/test principal, **TTL-bound** allowlist with audit |
+| Large tenant with high API traffic | High absolute DENY count | Use ratios, per-role/action baselines, and minimum samples |
+| User lacks sufficient MFA | Context denial prior to step-up | Correlate step-up challenges/successes |
 
-**Không “whitelist toàn bộ security tester” vô thời hạn**. Test principals nên có tag tin cậy, phạm vi action/tenant/time hợp lệ, không bị loại khỏi raw audit. Có thể suppress notification cho test đã phê duyệt nhưng vẫn giữ chứng cứ; một tester bị chiếm tài khoản vẫn có thể gây sự cố.
+**Never indefinitely whitelist all security testers.** Test principals should carry trusted tags with scoped actions/tenants/time windows and remain in raw audits. Notifications may be suppressed for approved tests while preserving evidence; a compromised tester account can still cause incidents.
 
-### Chỉ số chất lượng detector
+### Detector Quality Metrics
 
-- **Precision / false-positive rate**: bao nhiêu alert thực sự cần điều tra, có nhãn đủ tin cậy?
-- **Recall / missed incidents**: sự cố đã xác minh có bị bỏ qua không?
-- **Time-to-detect**: từ hành vi đến alert có ích.
-- **Time-to-triage / close**: SOC có xử lý kịp không?
-- **Alert volume** theo tenant/rule/severity và thời điểm deploy.
-- **Data completeness**: tỷ lệ mất event, duplicate, invalid schema và late events.
-- **Coverage**: bao nhiêu authorization PEP paths đã emit decision/outcome đúng.
+- **Precision / false-positive rate**: what share of alerts actually warranted investigation, using reliable labels?
+- **Recall / missed incidents**: were confirmed incidents missed?
+- **Time-to-detect**: elapsed time from behavior to actionable alert.
+- **Time-to-triage / close**: can the SOC keep up?
+- **Alert volume** by tenant/rule/severity and deployment timestamps.
+- **Data completeness**: rates of dropped events, duplicates, invalid schemas, and late arrivals.
+- **Coverage**: how many PEP authorization paths emit proper decisions/outcomes.
 
-Không đánh giá chất lượng chỉ bằng “số alert giảm” vì có thể detector đang mất telemetry, bị suppress quá mức hoặc bỏ qua high-risk paths.
+Never judge detector quality solely by "fewer alerts"—the detector could be losing telemetry, over-suppressing, or blind to high-risk paths.
 
-## 19. Tương quan với tín hiệu khác
+## 19. Correlating with Other Signals
 
-DENY bất thường có thể là một phần của chuỗi lớn hơn:
+Unusual DENYs may be part of a broader chain:
 
 ```text
 Authentication:
-  nhiều lần 401 / failed login / token refresh bất thường
+  repeated 401s / failed logins / anomalous token refreshes
 
 Authorization:
-  nhiều DENY object khác nhau / thử action đặc quyền
+  many distinct-object DENYs / privileged action probes
 
 Execution:
-  PERMIT bất thường / export job / data transfer / role grant
+  unusual PERMITs / export jobs / data transfers / role grants
 
 Security posture:
-  MFA reset / session revoke / role change / policy rollout
+  MFA resets / session revocations / role changes / policy rollouts
 ```
 
-Correlate bằng **trusted actor/session/workload identifier, requestId/traceId, tenant, action, resource fingerprint và thời gian**. Tuy nhiên:
+Correlate via **trusted actor/session/workload identifiers, requestId/traceId, tenant, action, resource fingerprint, and timestamps**. However:
 
-- 401/login failures thuộc **authn telemetry**, không thay denominator của denyRatio.
-- Export lớn có thể hợp lệ; cần kiểm actor, resource và policy.
-- Cùng IP không đủ kết luận cùng user (NAT/proxy/VPN).
-- Cùng user trên nhiều device không đủ kết luận account bị compromise.
-- Nhiều principal thử cùng restricted resource có thể chỉ là link hỏng được chia sẻ, không mặc nhiên coordinated attack.
+- 401/login failures belong to **authn telemetry**; never alter the `denyRatio` denominator with them.
+- Large exports may be legitimate; verify actor, resource, and policy.
+- Same IP does not prove same user (NAT/proxy/VPN).
+- Same user across devices does not prove account compromise.
+- Multiple principals hitting the same restricted resource may simply be a broken shared link rather than a coordinated attack.
 
-**Một security alert tốt giúp con người kiểm chứng giả thuyết**, không xây câu chuyện tấn công chỉ từ correlation yếu.
+**A good security alert helps humans verify hypotheses**, rather than fabricating attack narratives from weak correlations.
 
-## 20. R6: phát hiện DENY nhưng side effect đã xảy ra
+## 20. R6: Detecting DENY When Side Effects Already Occurred
 
-Đây là một loại tín hiệu **khác** với probing. Ví dụ PEP trả `FORBIDDEN` nhưng DB row đã bị sửa, queue job đã được publish hoặc sensitive data đã được gửi.
+This signal **differs fundamentally** from probing. For instance, the PEP returned `FORBIDDEN` yet the DB row was updated, a queue job was published, or sensitive data was transmitted.
 
 ```mermaid
 sequenceDiagram
@@ -829,235 +831,235 @@ sequenceDiagram
     API->>PDP: authorize order:update
     PDP-->>API: DENY
     API-->>C: 403 Forbidden
-    Note over DB: Bất thường nếu DB vẫn commit
+    Note over DB: Anomalous if DB still commits
     DB-->>AUD: transaction.committed (same requestId)
     API-->>AUD: authz.decision DENY (same requestId)
     AUD->>AUD: Correlate operation/resource/transaction
     AUD-->>AUD: Critical enforcement violation candidate
 ```
 
-**Điều kiện để gọi là verified violation:**
+**Criteria for a verified violation:**
 
-1. Decision `DENY` và execution outcome đến từ **nguồn đã xác minh**.
-2. Chúng gắn với **cùng operation/action/resource/tenant/transaction**, không chỉ giống requestId bị tái sử dụng.
-3. Outcome là **side effect thật đã commit/deliver** sau decision hoặc trái với guard, không phải audit intent/attempt chưa commit.
-4. Có quy tắc cho operation nhiều bước: một sub-action được PERMIT và sub-action khác DENY không thể bị gộp sai.
-5. Correlator tính đến retries, duplicate events, out-of-order và cancellation.
+1. Both the `DENY` decision and execution outcome originate from **verified sources**.
+2. They share the **same operation/action/resource/tenant/transaction**, not merely a reused `requestId`.
+3. The outcome is a **real committed/delivered side effect** following the decision or violating a guard, not an uncommitted audit intent/attempt.
+4. Multi-step operations have explicit rules: one sub-action PERMIT and another sub-action DENY must not be misjoined.
+5. The correlator accounts for retries, duplicate events, out-of-order arrivals, and cancellations.
 
-Nếu mới chỉ có `decision=DENY` và response 403, **chưa được khẳng định side effect đã commit**. Nếu thấy nghi ngờ, tạo alert `potential-enforcement-mismatch` độ tin cậy thấp hơn và yêu cầu xác minh DB/outbox/storage/delivery; chỉ dùng nhãn verified khi bằng chứng đầy đủ.
+Having only `decision=DENY` and a 403 response **does not yet confirm a side effect committed**. When suspicious, raise a lower-confidence `potential-enforcement-mismatch` alert requiring DB/outbox/storage/delivery verification; apply the verified label only when evidence is complete.
 
-### Chặn từ gốc quan trọng hơn chỉ cảnh báo
+### Stopping at the Root Matters More Than Alerting Alone
 
-Với write, dùng service-level PEP, authorization trước side effect, tenant-scoped SQL/CAS và transaction revalidation tại commit. Với event/worker, kiểm quyền ở producer và **consumer execution**, không dùng stale role trong message. Không dùng alerting để bù cho một lỗ hổng đã biết tại enforcement point.
+For writes, use service-level PEPs, pre-side-effect authorization, tenant-scoped SQL/CAS, and commit-time transaction revalidation. For events/workers, verify permissions at both producer and **consumer execution**, never trusting stale roles inside messages. Never use alerting to compensate for a known enforcement-point bypass.
 
-## 21. Phân quyền xem và xử lý security alerts
+## 21. Authorization for Viewing and Acting on Security Alerts
 
-Security alert cũng có dữ liệu nhạy cảm: actor, tenant, resource fingerprint, request pattern, policy reason, device/session info. Do đó:
+Security alerts themselves contain sensitive data: actors, tenants, resource fingerprints, request patterns, policy reasons, and device/session details. Accordingly:
 
-| Principal | Quyền tối thiểu gợi ý | Không tự được |
+| Principal | Suggested Least Privilege | Should Not Automatically Do |
 | --- | --- | --- |
-| Tenant admin North | Xem summary alert của North theo policy | Xem actor/resource của South |
-| SOC analyst | Xem alerts theo tenant/queue được phân công | Export toàn bộ raw user telemetry |
-| Incident responder | Enrich event IDs, mở investigation, đề xuất containment | Revoke session không cần approval khi policy yêu cầu |
-| Security engineer | Tuning detection rule và validation | Bỏ audit/disable detector không review |
-| Platform SRE | Xem health/backpressure/loss metrics | Xem raw sensitive alert payload nếu không cần |
-| Auditor | Đọc lịch sử quyết định và xử lý case | Sửa/xóa audit đã ghi |
+| Tenant admin North | View North summary alerts per policy | View South actors/resources |
+| SOC analyst | View alerts in assigned tenants/queues | Export all raw user telemetry |
+| Incident responder | Enrich event IDs, open investigations, propose containment | Revoke sessions without approval when policy requires it |
+| Security engineer | Tune detection rules and validation | Disable audits/detectors without review |
+| Platform SRE | View pipeline health/backpressure/drop metrics | View raw sensitive alert payloads unnecessarily |
+| Auditor | Read decision histories and case handling | Edit/delete recorded audits |
 
-**Không trả raw resource ID/PII trong notification email/chat**. Link vào dashboard có kiểm authorization riêng, với tenant scope, expiring access và immutable audit. Khi SIEM tập trung chứa dữ liệu nhiều tenant, kiểm quyền đọc theo tenant, purpose và role; không coi “đã có quyền SOC” là được chia sẻ toàn bộ cho mọi developer.
+**Never include raw resource IDs/PII in email/chat notifications.** Link to dashboards with their own authorization, tenant scoping, expiring access, and immutable audits. When a central SIEM holds multi-tenant data, enforce read permissions by tenant, purpose, and role; never equate "has SOC access" with sharing everything across all developers.
 
-### Quyền thay đổi detection rule
+### Permissions to Modify Detection Rules
 
-Việc sửa ngưỡng hoặc suppress rule có thể vô hiệu hóa giám sát. Nên yêu cầu role riêng `security-rule:update`, code review/approval, ticket, version, canary, expiration và audit. Không cho người đang bị alert tự điều chỉnh rule để che dấu hành vi.
+Lowering thresholds or suppressing rules can blind monitoring. Require a dedicated `security-rule:update` role, code review/approval, tickets, versioning, canaries, expirations, and audits. Never let an alerted user adjust rules to conceal their own behavior.
 
-## 22. Điều tra theo runbook
+## 22. Runbook-Driven Investigation
 
-Một quy trình triage nên làm theo trình tự có thể kiểm chứng:
+Follow a verifiable triage sequence:
 
-1. **Xác minh provenance của alert**: rule ID, emitter/collector status, policy version, evidence IDs, dedupe/late-event rate.
-2. **Xác định scope**: tenant, actor/workload, action, resource type, session/source, time window; không suy danh tính thật từ IP.
-3. **Đọc timeline**: sự kiện bắt đầu khi nào, số DENY/attempts/distinct resources, burst/rate và severity.
-4. **Đối chiếu change**: deploy UI/API, policy bundle rollout, IAM/ACL migration, session revoke, maintenance hoặc test được phép.
-5. **Kiểm tra tài nguyên**: object có tồn tại không, actor có đúng tenant/ACL không, action có high-risk không; không cho người triage vượt quyền theo ngẫu hứng.
-6. **Xem tác động thật**: có PERMIT/export/write/queue/delivery nào trong chuỗi không? Evidence từ DB/outbox/storage/job/audit.
-7. **Đánh giá confidence**: bug vận hành, user mistake, automation lỗi, misconfiguration hay probing có chủ đích? Ghi rõ điều chưa biết.
-8. **Chọn biện pháp** phù hợp rủi ro, có approval/rollback nếu làm thay đổi session/traffic hoặc dữ liệu.
-9. **Lưu case notes và disposition**: true positive/false positive/benign authorized testing/unknown, linked change ticket và người phê duyệt.
-10. **Hậu kiểm**: bổ sung negative tests, sửa PEP/ACL/policy hoặc tuning rule; đo tác dụng và đóng case khi đủ bằng chứng.
+1. **Verify alert provenance**: rule ID, emitter/collector health, policy version, evidence IDs, dedupe/late-event rates.
+2. **Establish scope**: tenant, actor/workload, action, resource type, session/source, time window; never infer true identity from IP alone.
+3. **Read the timeline**: when activity started, DENY/attempt/distinct-resource counts, burst rates, and severity.
+4. **Correlate changes**: UI/API deploys, policy bundle rollouts, IAM/ACL migrations, session revocations, maintenance, or authorized tests.
+5. **Inspect resources**: does the object exist, does the actor belong to the tenant/ACL, is the action high-risk—without letting triage analysts bypass permissions ad hoc.
+6. **Check real impact**: were there any PERMITs, exports, writes, queues, or deliveries in the sequence? Verify via DB/outbox/storage/jobs/audits.
+7. **Assess confidence**: operational bug, user error, broken automation, misconfiguration, or deliberate probing? Document unknowns explicitly.
+8. **Choose proportionate action** with approval/rollback if affecting sessions, traffic, or data.
+9. **Record case notes and disposition**: true positive, false positive, benign authorized testing, or unknown, linking change tickets and approvers.
+10. **Postmortem follow-up**: add negative tests, fix PEP/ACL/policy or tune rules; measure effectiveness and close with evidence.
 
-### Ví dụ quyết định
+### Decision Example
 
-Nếu Bình có 30 DENY khi mở một trang do frontend mới gọi feature-gate sai, triage có thể xác nhận app version/deploy và yêu cầu đội frontend sửa. Nếu Bình thử 45 document IDs rồi request `tenant:grant-role` từ session lạ, SOC nên ưu tiên xác minh account/session, khả năng impact và xem xét containment; không tự khẳng định “Bình là attacker”.
+If Binh logs 30 DENYs opening a single page due to a new frontend misusing feature gates, triage can verify the app version/deploy and ask frontend to fix it. If Binh probes 45 document IDs and then requests `tenant:grant-role` from an unfamiliar session, the SOC should prioritize verifying the account/session, potential impact, and containment—without jumping to "Binh is definitely an attacker."
 
-## 23. Phản ứng tự động và an toàn vận hành
+## 23. Automated Responses and Operational Safety
 
-Cảnh báo không nhất thiết dẫn đến khóa tài khoản. **Response** có thể theo mức:
+Alerts do not automatically mean locking accounts. **Responses** scale by tier:
 
-| Mức | Hành động gợi ý | Rủi ro cần quản lý |
+| Tier | Suggested Action | Risks to Manage |
 | --- | --- | --- |
-| **Observe** | Ghi case, tăng sampling/monitoring | Tránh lưu PII không cần |
-| **Investigate** | SOC review, correlate changes, hỏi service owner | Không truy cập dữ liệu ngoài quyền |
-| **Step-up** | Yêu cầu xác thực bổ sung cho action rủi ro | Không tự coi chưa có MFA là tấn công |
-| **Rate-limit** | Throttling theo actor/session/client theo policy | NAT/shared account, ảnh hưởng user hợp lệ |
-| **Contain** | Revoke session/token, tạm khóa principal hoặc workload | Cần confidence/approval, rollback/appeal |
-| **Fix** | Đóng route bypass, sửa object check, rollback policy lỗi | Thay đổi phải test và có owner |
-| **Incident** | Tạo security incident khi có confirmed cross-tenant leak hoặc DENY+committed side effect | Không mất evidence/chain-of-custody |
+| **Observe** | Log case, increase sampling/monitoring | Avoid storing unnecessary PII |
+| **Investigate** | SOC review, correlate changes, ask service owners | Never access out-of-scope data |
+| **Step-up** | Require stronger authentication for risky actions | Do not assume missing MFA equals attack |
+| **Rate-limit** | Throttle by actor/session/client per policy | NAT/shared accounts, impacting legitimate users |
+| **Contain** | Revoke sessions/tokens, temporarily suspend principal or workload | Needs confidence/approval, rollback/appeal |
+| **Fix** | Close bypass route, fix object checks, roll back broken policy | Changes must be tested and owned |
+| **Incident** | Declare security incident on confirmed cross-tenant leak or DENY+committed side effect | Preserve evidence and chain of custody |
 
-**Không tự động revoke hoặc khóa tenant chỉ vì R1/R2 chạm ngưỡng**, đặc biệt trong môi trường nhiều tenant có production traffic. Một attacker có thể cố tình tạo DENY giả hoặc gây alert flood để làm gián đoạn tài khoản của người khác. Với action critical và chứng cứ strong, automation có thể kích hoạt một guard **đã được thiết kế, phê duyệt và kiểm thử riêng**, không phải detector tự có quyền quản trị rộng.
+**Never automatically revoke users or lock tenants solely because R1/R2 crossed a threshold**, especially in multi-tenant production environments. Attackers can deliberately forge DENYs or trigger alert floods to DoS other accounts. For critical actions with strong evidence, automation may invoke a **separately designed, approved, and tested guard**, rather than giving the detector broad admin powers.
 
-### Fail-safe khi hệ thống alerting hỏng
+### Fail-Safe When Alerting Systems Fail
 
-- Detector down: authorization PEP vẫn phải DENY/permit theo policy riêng; monitor `telemetry/alerting degraded`.
-- SIEM unreachable: buffer/queue durable trong giới hạn, ưu tiên critical, không vứt im lặng.
-- Rule engine quá tải: bounded queues/backpressure/partition per tenant, metric dropped events và escalation cho pipeline health.
-- Event schema mới: quarantine hoặc versioned parser; không chuyển `unknown effect` thành PERMIT/valid DENY.
-- Dedupe store lỗi: không tạo hàng nghìn alert; quản lý retry và loss mode minh bạch.
-- Alert notification fail: alert case vẫn lưu bền vững, retry idempotent.
-- Thay policy/threshold: ghi version và owner, không cho rollout phá khả năng phát hiện.
+- Detector down: authorization PEP still DENYs/permits per its own policy; monitor `telemetry/alerting degraded`.
+- SIEM unreachable: buffer/queue durably within bounds, prioritize criticals, never drop silently.
+- Rule engine overloaded: bounded queues/backpressure/per-tenant partitions, emit dropped-event metrics and pipeline health alerts.
+- New event schemas: quarantine or use versioned parsers; never coerce `unknown effect` into PERMIT or valid DENY.
+- Dedupe store fails: avoid spawning thousands of alerts; manage retries and transparent loss modes.
+- Alert notification fails: alert cases remain durably stored, notifications retry idempotently.
+- Policy/threshold updates: record version and owner; prevent rollouts from blinding detection.
 
-## 24. Bao phủ mọi entry point và anti-pattern phổ biến
+## 24. Covering Every Entry Point and Common Anti-Patterns
 
-### 24.1. Không chỉ có HTTP REST
+### 24.1. Beyond HTTP REST
 
-| Entry point | DENY có thể xuất hiện ở đâu? | Điều cần quan sát |
+| Entry Point | Where DENYs Appear | What to Observe |
 | --- | --- | --- |
-| **REST** | Controller/service/repository PEP | Action, object, tenant, field, response và side effect |
-| **GraphQL** | Resolver cho field/mutation/query | Deny field/mutation riêng, không lấy HTTP 200 làm PERMIT |
-| **gRPC** | Service/interceptor/handler | gRPC status `PERMISSION_DENIED` khác server decision audit |
-| **WebSocket** | Handshake, subscribe, publish, fan-out | Không đếm mọi reconnect là BOLA; deny ở recipient delivery quan trọng |
-| **Message/worker** | Consume/execute job, replay, DLQ | Actor gốc + workload, retryId và idempotency để không nhân denyCount |
-| **Batch/export** | List/filter/download/generate file | Số dòng/field bị deny, deny scope và artifact side effect |
-| **Admin CLI/internal tools** | Privileged operation/PDP | Verified workload/human actor, approval, reason, audit |
-| **DB/row-level security** | Data-layer policy | Có tương quan với request, nhưng DB deny không luôn là PDP decision |
-| **Gateway/WAF** | IP/CSRF/edge policy | Đưa vào edge/security telemetry riêng; không trộn mù với RBAC/ABAC DENY |
+| **REST** | Controller/service/repository PEP | Action, object, tenant, field, response, and side effect |
+| **GraphQL** | Field/mutation/query resolvers | Per-field/mutation denials; never treat HTTP 200 as PERMIT |
+| **gRPC** | Service/interceptor/handler | gRPC `PERMISSION_DENIED` differs from server decision audits |
+| **WebSocket** | Handshake, subscribe, publish, fan-out | Never count every reconnect as BOLA; recipient delivery denials matter |
+| **Message/worker** | Consume/execute job, replay, DLQ | Original actor + workload, retryId, and idempotency so denyCount isn't inflated |
+| **Batch/export** | List/filter/download/file generation | Denied rows/fields, denial scope, and artifact side effects |
+| **Admin CLI/internal tools** | Privileged operations/PDP | Verified workload/human actor, approval, reason, audit |
+| **DB/row-level security** | Data-layer policies | Correlates with requests, yet DB denies aren't always PDP decisions |
+| **Gateway/WAF** | IP/CSRF/edge policies | Route to separate edge/security telemetry; never mix blindly into RBAC/ABAC DENYs |
 
-Với **GraphQL**, một request HTTP 200 có thể chứa nhiều field-level authorization errors; aggregator cần event-level semantics để không bỏ sót. Với **WebSocket**, một socket subscribe trái quyền có thể bị DENY nhưng delivery vẫn cần PEP ở thời điểm gửi. Với **worker**, queue có thể phát lại cùng job nhiều lần; nếu không dedupe, detector sẽ nhầm retry storm với nhiều ý đồ tấn công độc lập.
+In **GraphQL**, a single HTTP 200 response can contain many field-level authorization errors; aggregators need event-level semantics to avoid missing them. In **WebSockets**, an unauthorized subscribe can be DENIED while delivery still requires PEP checks at send time. In **workers**, queues can redeliver the same job multiple times; without deduplication, detectors mistake retry storms for repeated attack attempts.
 
-### 24.2. Anti-pattern và cách tránh
+### 24.2. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao nguy hiểm? | Cách sửa |
+| Anti-Pattern | Why Dangerous? | Fix |
 | --- | --- | --- |
-| Alert mọi HTTP 403 | Nhiễu, dễ gây alert flood | Dùng trusted authz decision + window |
-| Đồng nhất 401/403/404/5xx với DENY | Sai ý nghĩa, mất khả năng triage | Tách authn/authz/availability/response |
-| Tin `userId` hoặc `tenantId` trong request body để ghi audit | Spoof actor hoặc gây alert người khác | Principal và tenant facts từ verifier/PIP |
-| Tin raw `X-Forwarded-For` | Sai attribution/false block | Trusted proxy chain, IP là yếu tố phụ |
-| Gộp mọi tenant vào cùng baseline không rõ scope | Tenant lớn áp đảo tenant nhỏ, lộ dữ liệu | Scope per tenant/role/action, SOC correlation riêng |
-| Chỉ đếm denyCount | Batch retry bị nhầm probing | Distinct resources, ratio, reason, baseline |
-| Chia ratio khi mẫu là 1 request | 100% nhưng vô nghĩa | Minimum attempts/denies |
-| Chỉ xem HTTP status, bỏ GraphQL/WebSocket/worker | Mù các đường bypass | Instrument PEP ở từng entry point |
-| Ghi log raw URL/body/token | Rò credential/PII | Pseudonymization, route template, HMAC |
-| Dùng hash không key cho email | Dễ dictionary attack | Keyed HMAC và scope key |
-| Metric label là raw user/resource ID | Cardinality/PII quá lớn | Bounded labels, audit reference riêng |
-| Duplicate broker delivery làm tăng denyCount | Cảnh báo giả | Durable event dedup/idempotency |
-| Detector lấy timestamp từ client | Window bị thao túng | Trusted collector time, late-event policy |
-| Nhiều detector replica tạo nhiều ticket | SOC spam | Atomic alert upsert + dedupe key |
-| Cooldown chặn critical escalation | Bỏ mất sự cố mới | Escalate on severity increase |
-| Silence toàn bộ alert khi deployment | Che tấn công thật | Scoped, timed suppression có audit |
-| Rule change không version/approval | Vô hiệu giám sát khó truy vết | Change control, canary, audit |
-| Tự khóa user theo deny burst | Attacker có thể gây DoS cho user | Human triage, risk-based reversible response |
-| Tự động quét raw resources khi triage | Vượt quyền, rò tenant | Scoped investigation PEP |
-| Alert báo `attack confirmed` chỉ từ DENY | Gán sai ý định | Severity + confidence, evidence-based wording |
-| Chỉ ghi decision, không ghi execution outcome | Không phát hiện DENY+commit | Audit commit/delivery correlation |
-| Nhầm outbox `pending` thành committed data | Báo critical giả | Verify durable transaction outcome |
-| Alert pipeline down mà không phát health alert | Mù giám sát | Separate telemetry coverage/lag/loss monitoring |
-| Coi case alert đã đóng là bằng chứng PEP không lỗ hổng | Bỏ qua side effect hoặc coverage gap | Kiểm evidence về decision, DB/queue/delivery và PEP thực tế |
+| Alert on every HTTP 403 | Noisy, vulnerable to alert floods | Use trusted authz decisions + windows |
+| Equate 401/403/404/5xx with DENY | Wrong semantics, breaks triage | Separate authn/authz/availability/responses |
+| Trust `userId` or `tenantId` from request body in audits | Spoofs actors or triggers alerts on others | Source principals and tenant facts from verifier/PIP |
+| Trust raw `X-Forwarded-For` | Misattribution / false blocks | Trusted proxy chain; IP is secondary |
+| Pool all tenants into one unscoped baseline | Large tenants drown small ones, leaks data | Scope per tenant/role/action; separate SOC correlation |
+| Count only `denyCount` | Batch retries mistaken for probing | Distinct resources, ratios, reasons, baselines |
+| Compute ratios on 1-request samples | 100% yet meaningless | Minimum attempts/denies |
+| Watch only HTTP statuses, skip GraphQL/WebSocket/worker | Blind to bypass paths | Instrument PEPs at every entry point |
+| Log raw URLs/bodies/tokens | Leaks credentials/PII | Pseudonymization, route templates, HMAC |
+| Use unkeyed hashes for emails | Vulnerable to dictionary attacks | Keyed HMAC with scoped keys |
+| Use raw user/resource IDs as metric labels | Cardinality explosion / PII leak | Bounded labels, separate audit references |
+| Broker redeliveries inflate `denyCount` | False alerts | Durable event dedup/idempotency |
+| Detector uses client timestamps | Windows can be manipulated | Trusted collector time, late-event policies |
+| Multiple detector replicas spawn duplicate tickets | SOC spam | Atomic alert upsert + dedupe keys |
+| Cooldown blocks critical escalation | Misses emerging severe incidents | Escalate on severity increase |
+| Silence all alerts during deployments | Masks real attacks | Scoped, time-bound, audited suppressions |
+| Unversioned/unapproved rule changes | Silently blinds monitoring | Change control, canaries, audits |
+| Auto-lock users on deny bursts | Attackers can DoS legitimate users | Human triage, risk-based reversible responses |
+| Auto-scan raw resources during triage | Privilege escalation, tenant leaks | Scoped investigation PEPs |
+| Alert claims `attack confirmed` from DENY alone | Misstates intent | Severity + confidence, evidence-based wording |
+| Log only decisions, skip execution outcomes | Misses DENY+commit bugs | Correlate commit/delivery audits |
+| Mistake `pending` outbox for committed data | False criticals | Verify durable transaction outcomes |
+| Alert pipeline fails with no health alarm | Blind monitoring | Separate telemetry coverage/lag/loss monitors |
+| Treat closed alert cases as proof PEP has no bugs | Misses side effects or coverage gaps | Verify decision, DB/queue/delivery, and PEP evidence |
 
-## 25. Ma trận kiểm thử Security alert cho deny bất thường
+## 25. Test Matrix for Security Alerts on Unusual Denies
 
-**Fixture mặc định:** Tenant North có Bình (viewer@North, reader ACL D42, không có quyền D43), Lan (owner D42, editor@North), Minh (operator@North không có `document:export` restricted). South có Hòa và D99 restricted. `documents-api` ghi trusted PEP/PDP event từ token đã verify, action server mapping, tenant/resource facts từ DB; collector verify source + schema, dedupe event ID; detector sử dụng quy tắc R1–R6 như mục 9. 5-minute và 10-minute windows dùng trusted ingest time. Nếu test không nói khác, policy/telemetry hoạt động, resource fingerprints ổn định trong tenant và audit không chứa raw payload.
+**Default fixture:** Tenant North has Binh (`viewer@North`, reader ACL D42, no permission on D43), Lan (owner D42, `editor@North`), Minh (`operator@North` lacking `document:export` on restricted). South has Hoa and restricted D99. `documents-api` emits trusted PEP/PDP events from verified tokens, server-mapped actions, and DB tenant/resource facts; collector verifies source + schema and dedupes event IDs; detector runs rules R1–R6 from Section 9. 5-minute and 10-minute windows use trusted ingest time. Unless noted otherwise, policy/telemetry are healthy, resource fingerprints are stable within tenant, and audits contain no raw payloads.
 
-| Ca | Tình huống | Kết quả cần kiểm |
+| Case | Scenario | Verification Target |
 | --- | --- | --- |
-| 1 | Bình đọc D42 hợp lệ | `PERMIT`, không tăng denyCount |
-| 2 | Bình đọc D43 một lần do click nhầm | `DENY` được audit nhưng không tự tạo incident |
-| 3 | Bình đọc D43 20 lần vì retry UI | DenyCount cao, distinct resource=1; không kết luận R1 |
-| 4 | Bình thử 12 tài liệu khác nhau, tổng 15 attempts trong 5m | R1 candidate nếu 12 DENY unique đã verify |
-| 5 | Bình thử 11 tài liệu khác nhau trong 5m | R1 không kích hoạt theo ngưỡng minh họa |
-| 6 | 12 tài liệu DENY nhưng chỉ có 14 attempts | R1 không kích hoạt (minimum sample) |
-| 7 | 25 DENY trong 30 attempts/10m | R2 candidate, ratio ≥0,80 |
-| 8 | 24 DENY trong 30 attempts/10m | R2 không kích hoạt vì denyCount dưới 25 |
-| 9 | 29 attempts toàn DENY | R2 không kích hoạt do chưa đủ 30 attempts |
-| 10 | 1 DENY/1 attempt | Không dùng tỷ lệ 100% làm cảnh báo R2 |
-| 11 | 25 DENY/40 attempts | R2 không kích hoạt vì ratio thấp |
-| 12 | 32 DENY/40 attempts | R2 candidate với ratio=0,80 |
-| 13 | Bình thử `tenant:grant-role` 3 lần/10m | R3 candidate nếu high-risk classification từ server |
-| 14 | Bình thử một action high-risk một lần | Chưa đạt R3, có thể audit/enrich |
-| 15 | Bình thử 3 action high-risk khác nhau/10m | R3 candidate theo actor+tenant, dù action khác nhau |
-| 16 | Client tự gửi `highRisk=true` cho action read | Không biến thành R3, dùng trusted catalog |
-| 17 | Client gửi body `action=tenant:grant-role` vào GET D42 | Server map `document:read`; không tạo action giả |
-| 18 | Bình thử D99 South, PIP chứng minh mismatch | R4 candidate, tenant facts có nguồn thẩm quyền |
-| 19 | URL chứa South nhưng object ID không tồn tại | Không ghi `verifiedCrossTenant=true` nếu chưa xác minh object |
-| 20 | Body gửi `resourceTenant=South` giả | Không coi là trusted cross-tenant evidence |
-| 21 | Bình có membership cả North và South hợp lệ | Không tự gọi cross-tenant probing khi access đúng grant |
-| 22 | Session Bình bị revoke, gửi 5 request DENY cùng session/5m | R5 candidate |
-| 23 | 5 DENY `SESSION_REVOKED` từ 5 session khác nhau | Không gộp sai vào một session R5 |
-| 24 | Session mới active, ACL D43 vẫn không được cấp | Object deny không đổi thành SESSION_REVOKED |
-| 25 | PDP DENY, DB không thay đổi | Không có R6 enforcement violation |
-| 26 | PDP DENY nhưng cùng transaction ghi order đã commit | R6 critical nếu verified correlation |
-| 27 | PDP DENY, outbox chỉ ghi `attempted` nhưng rollback | Không nhầm thành committed side effect |
-| 28 | PDP DENY nhưng WebSocket gửi private event cho recipient | R6 nếu delivery verified |
-| 29 | Một PERMIT khác cùng requestId thực hiện commit hợp lệ | Không join sai với DENY của sub-operation khác |
-| 30 | HTTP 403 do WAF chặn IP, PDP không chạy | Đưa vào WAF telemetry, không giả một authz DENY |
-| 31 | HTTP 401 do credential sai | Authn alert pipeline riêng; không tăng authz attempts |
-| 32 | HTTP 404 che tồn tại D43 trong public response | Audit nội bộ vẫn có thể ghi `OBJECT_ACL_DENIED` |
-| 33 | HTTP 200 GraphQL có field `FORBIDDEN` | Thu field-level deny event, không suy PERMIT từ HTTP 200 |
-| 34 | gRPC `PERMISSION_DENIED` với business rule khác | Phân loại dựa trusted service event, không status đơn lẻ |
-| 35 | PDP timeout → INDETERMINATE | PEP không PERMIT; detector reliability signal riêng |
-| 36 | PIP lỗi 503 và service fail closed | Không gán thành BOLA probing nếu chưa đủ evidence |
-| 37 | Event client tự gửi `actorId=user:lan, effect=DENY` | Collector không tin client producer |
-| 38 | Event từ workload không có transport identity hợp lệ | Reject/quarantine event |
-| 39 | Service event khai producerService khác mTLS identity | Reject source-to-service mismatch |
-| 40 | Event thiếu tenantId hoặc action unknown | Reject/quarantine; không nhập vào group hợp lệ |
-| 41 | Event chứa raw Bearer token trong field extra | Strict schema reject/redact, không truyền SIEM |
-| 42 | Duplicate eventId do broker retry 3 lần | Chỉ đếm 1 event |
-| 43 | EventId trùng nhưng payload khác nội dung | Detect collision/tampering, không silently merge |
-| 44 | Collector ghi dedup key rồi crash trước event store | Không mất vĩnh viễn khi dùng atomic outbox/store |
-| 45 | Event timestamp do client đặt về 1 ngày trước | Không quyết định window dựa client time |
-| 46 | Trusted event đến trễ hơn watermark | Late policy rõ; không âm thầm bóp méo alert |
-| 47 | Window kết thúc đúng T, event tại T | Nằm trong `(T-W,T]` |
-| 48 | Event đúng tại T-W | Không nằm trong cửa sổ loại trừ đầu |
-| 49 | Ratio denominator gồm PERMIT và DENY | Tính attempts đúng, không gồm 401/INDETERMINATE |
-| 50 | DistinctDeniedResources bị tính theo raw URL query | Không đạt; dùng trusted resource fingerprint |
-| 51 | HMAC resource ID cùng tenant và action với key scope ổn định | Distinct count có nghĩa và không lộ raw ID |
-| 52 | Hash email bằng SHA-256 không key | Không đạt yêu cầu chống dictionary attack |
-| 53 | Một tenant lớn tạo nhiều DENY hơn tenant nhỏ | Baseline role/action/tenant, không gắn tội chỉ vì volume |
-| 54 | Frontend release mới tạo deny spike trên feature gate | Triage deploy context/false positive |
-| 55 | IAM migration tạo DENY cùng policyVersion | Correlate change window, vẫn giữ audit |
-| 56 | Security test đã phê duyệt theo tenant/time | Có thể suppress notifications scoped, không xóa evidence |
-| 57 | Security test ticket hết hạn nhưng principal vẫn gọi | Không suppress vô thời hạn |
-| 58 | Bot cố tạo 1000 DENY để spam SOC | Dedupe/cooldown + storm alert, không bỏ critical |
-| 59 | Medium alert đã có, xuất hiện R6 critical | Escalate ngay dù cooldown |
-| 60 | Hai detector replicas nhận cùng candidate | Atomic alert upsert, không tạo 2 case |
-| 61 | Alert store commit, notification relay mất ACK | Retry idempotent, không mất alert/không spam |
-| 62 | Detector state đầy do nhiều actor IDs | Bounded state/partition, báo detector-degraded |
-| 63 | Một actor probe cùng resource từ nhiều IP | Không tự tạo nhiều attacker chỉ từ IP |
-| 64 | Nhiều actor sau NAT cùng IP | Không tự quy vào một user/đồng phạm |
-| 65 | Admin North xem alert chứa actor/resource South | Tenant-scoped authorization từ chối |
-| 66 | Alert email chứa raw URL với token | Không đạt; dùng safe case link |
-| 67 | Người triage tải raw payload không được cấp quyền | Bị PEP chặn, investigation không vượt ACL |
-| 68 | Rule threshold bị thay bởi user đang bị alert | Không có quyền, change approval/audit |
-| 69 | SOC suppress tất cả alerts toàn platform trong deploy | Không đạt nếu không có scope/TTL/review |
-| 70 | Detector offline nhưng API PEP vẫn chạy | PEP không fail open; phát telemetry-health alarm |
-| 71 | SIEM unreachable, buffer tràn | Báo loss/degraded và bảo toàn critical theo policy |
-| 72 | Tự revoke user sau một R1 candidate chưa kiểm chứng | Không đạt, tránh denial-of-service do false alert |
-| 73 | R6 xác minh side effect trái quyền | Incident response/containment có approval và evidence |
-| 74 | Audit log chỉ ghi decision, không ghi execution outcome | Không đạt yêu cầu phát hiện R6 |
-| 75 | Tenant alert key không có tenant scope | Không đạt, risk cross-tenant merge/leak |
-| 76 | Decision cache áp PERMIT cũ và PEP không audit | Coverage gap cần health/integration test |
-| 77 | Worker retry cùng job sau quyền revoke tạo 20 DENY | Correlate retryId/job ID, không khẳng định malicious human |
-| 78 | WebSocket subscribe DENY nhưng outbound vẫn gửi secret | R6 verified delivery violation, điều tra tại fan-out PEP |
-| 79 | Bulk export bị DENY nhưng file vẫn xuất hiện trong storage | R6 nếu artifact commit được chứng minh |
-| 80 | Alert report dùng metric label raw userId/resourceId | Không đạt privacy/cardinality; dùng bounded labels |
+| 1 | Binh validly reads D42 | `PERMIT`, does not increment denyCount |
+| 2 | Binh reads D43 once by misclicking | `DENY` audited, does not auto-create incident |
+| 3 | Binh hits D43 20 times due to UI retry | High denyCount, distinct resources=1; R1 does not fire |
+| 4 | Binh probes 12 distinct docs, 15 total attempts in 5m | R1 candidate if 12 unique verified DENYs |
+| 5 | Binh probes 11 distinct docs in 5m | R1 does not fire per illustrative threshold |
+| 6 | 12 distinct docs DENIED yet only 14 attempts | R1 does not fire (minimum sample) |
+| 7 | 25 DENYs out of 30 attempts/10m | R2 candidate, ratio ≥ 0.80 |
+| 8 | 24 DENYs out of 30 attempts/10m | R2 does not fire (denyCount under 25) |
+| 9 | 29 attempts all DENY | R2 does not fire (under 30 attempts) |
+| 10 | 1 DENY / 1 attempt | 100% ratio does not trigger R2 |
+| 11 | 25 DENYs / 40 attempts | R2 does not fire (ratio too low) |
+| 12 | 32 DENYs / 40 attempts | R2 candidate with ratio=0.80 |
+| 13 | Binh calls `tenant:grant-role` 3 times/10m | R3 candidate when server classifies high-risk |
+| 14 | Binh tries one high-risk action once | Below R3, may audit/enrich |
+| 15 | Binh tries 3 distinct high-risk actions/10m | R3 candidate per actor+tenant despite differing actions |
+| 16 | Client sends `highRisk=true` on read action | Does not trigger R3; uses trusted catalog |
+| 17 | Client sends body `action=tenant:grant-role` to GET D42 | Server maps `document:read`; no forged action |
+| 18 | Binh tries South's D99, PIP confirms mismatch | R4 candidate, authoritative tenant facts |
+| 19 | URL contains South yet object ID does not exist | Never sets `verifiedCrossTenant=true` without verified object |
+| 20 | Body sends forged `resourceTenant=South` | Never treated as trusted cross-tenant evidence |
+| 21 | Binh holds valid memberships in both North and South | Valid access is not labeled cross-tenant probing |
+| 22 | Binh's session revoked, sends 5 DENIED requests same session/5m | R5 candidate |
+| 23 | 5 `SESSION_REVOKED` DENYs from 5 different sessions | Never merged into one R5 session alert |
+| 24 | New active session, D43 ACL still ungranted | Object deny stays distinct from SESSION_REVOKED |
+| 25 | PDP DENYs, DB unchanged | No R6 enforcement violation |
+| 26 | PDP DENYs yet same transaction commits order update | Critical R6 if correlation verified |
+| 27 | PDP DENYs, outbox only logged `attempted` then rolled back | Never mistaken for committed side effect |
+| 28 | PDP DENYs yet WebSocket sends private event to recipient | R6 if delivery verified |
+| 29 | Separate PERMIT sharing `requestId` validly commits | Not misjoined with another sub-operation's DENY |
+| 30 | HTTP 403 from WAF IP block, PDP did not run | Routed to WAF telemetry, not fabricated authz DENY |
+| 31 | HTTP 401 from bad credentials | Separate AuthN alert pipeline; does not inflate authz attempts |
+| 32 | HTTP 404 conceals D43 existence publicly | Internal audit still records `OBJECT_ACL_DENIED` |
+| 33 | HTTP 200 GraphQL has `FORBIDDEN` field | Captures field-level deny event; never infers PERMIT from HTTP 200 |
+| 34 | gRPC `PERMISSION_DENIED` on distinct business rule | Classified by trusted service event, not status alone |
+| 35 | PDP timeout → INDETERMINATE | PEP does not PERMIT; separate detector reliability signal |
+| 36 | PIP fails 503 and service fails closed | Never attributed as BOLA probing without evidence |
+| 37 | Client submits forged event `actorId=user:lan, effect=DENY` | Collector rejects untrusted client producer |
+| 38 | Event from workload without valid transport identity | Event rejected/quarantined |
+| 39 | Event claims `producerService` differing from mTLS identity | Rejected for source-to-service mismatch |
+| 40 | Event missing `tenantId` or unknown action | Rejected/quarantined; never enters valid group |
+| 41 | Event carries raw Bearer token in extra field | Strict schema rejects/redacts; never reaches SIEM |
+| 42 | Duplicate eventId from 3x broker retries | Counted as 1 event |
+| 43 | Same eventId with differing payload | Detects collision/tampering, never silently merges |
+| 44 | Collector writes dedup key then crashes before event store | No permanent loss with atomic outbox/store |
+| 45 | Client sets event timestamp 1 day in the past | Windows never governed by client time |
+| 46 | Trusted event arrives past watermark | Clear late policy; never silently distorts alerts |
+| 47 | Window ends at T, event at exactly T | Included in `(T-W, T]` |
+| 48 | Event at exactly T-W | Excluded from half-open start boundary |
+| 49 | Ratio denominator includes PERMIT and DENY | Accurate attempts, excluding 401/INDETERMINATE |
+| 50 | `distinctDeniedResources` computed from raw URL query | Fails; must use trusted resource fingerprints |
+| 51 | HMAC resource ID scoped by tenant and action with stable key | Meaningful distinct count without exposing raw IDs |
+| 52 | Unkeyed SHA-256 on emails | Fails anti-dictionary-attack requirement |
+| 53 | Large tenant produces more DENYs than small tenant | Per-role/action/tenant baselines; never penalized solely for volume |
+| 54 | New frontend release spikes feature-gate denies | Triaged with deploy context / false-positive handling |
+| 55 | IAM migration creates DENYs under one `policyVersion` | Correlated with change window while preserving audits |
+| 56 | Approved security test scoped by tenant/time | May suppress scoped notifications without deleting evidence |
+| 57 | Security test ticket expired yet principal keeps calling | Never suppressed indefinitely |
+| 58 | Bot floods 1000 DENYs to spam SOC | Dedupe/cooldown + storm alert without dropping criticals |
+| 59 | Medium alert active, critical R6 arrives | Escalates immediately despite cooldown |
+| 60 | Two detector replicas process same candidate | Atomic alert upsert prevents 2 cases |
+| 61 | Alert store commits, notification relay drops ACK | Idempotent retry, alert never lost or spammed |
+| 62 | Detector state fills due to many actor IDs | Bounded state/partitions, emits `detector-degraded` |
+| 63 | One actor probes same resource from many IPs | Never creates multiple attackers based solely on IP |
+| 64 | Multiple actors behind shared NAT IP | Never merged into one user/accomplice |
+| 65 | North admin views alert containing South actor/resource | Denied by tenant-scoped authorization |
+| 66 | Alert email includes raw URL with token | Fails; use safe case links |
+| 67 | Triage analyst tries downloading unauthorized raw payload | Blocked by PEP; investigations never bypass ACLs |
+| 68 | Rule threshold altered by alerted user | Unauthorized; requires change approval/audit |
+| 69 | SOC suppresses all platform-wide alerts during deploy | Fails without scope/TTL/review |
+| 70 | Detector offline while API PEP remains up | PEP never fails open; fires telemetry-health alarm |
+| 71 | SIEM unreachable, buffer fills | Reports loss/degraded while preserving criticals per policy |
+| 72 | Auto-revoking user on unverified R1 candidate | Fails; prevents false-alert DoS |
+| 73 | R6 confirms unauthorized side effect | Incident response/containment with approval and evidence |
+| 74 | Audit log records only decisions, omitting execution outcomes | Fails R6 detection requirement |
+| 75 | Tenant alert key lacks tenant scope | Fails due to cross-tenant merge/leak risk |
+| 76 | Decision cache applies old PERMIT and PEP skips auditing | Coverage gap caught by health/integration tests |
+| 77 | Worker retries same job post-revocation generating 20 DENYs | Correlates retryId/job ID; avoids claiming malicious human |
+| 78 | WebSocket subscribe DENIED yet outbound still sends secrets | R6 verified delivery violation; investigate fan-out PEP |
+| 79 | Bulk export DENIED yet file still appears in storage | R6 if artifact commit confirmed |
+| 80 | Alert metrics label raw `userId`/`resourceId` | Fails privacy/cardinality; use bounded labels |
 
-**Quan sát test âm tính:** Không chỉ assert `rule candidate có/không`. Với dữ liệu bị từ chối, kiểm tra response, DB, object storage, queue/outbox, WebSocket delivery, audit và alert payload. Một event `DENY` nhưng có dữ liệu nhạy cảm được trả hoặc file được tạo là lỗi authorization, **dù detector sinh cảnh báo đúng**.
+**Negative testing observation:** Do not assert only `rule candidate present/absent`. For denied operations, inspect responses, DB, object storage, queues/outboxes, WebSocket deliveries, audits, and alert payloads. A `DENY` event where sensitive data was returned or a file was created is an authorization failure, **even if the detector alerted accurately**.
 
-## 26. Chiến lược tự động hóa kiểm thử detector
+## 26. Automating Detector Testing
 
-### 26.1. Kiểm thử thuần cho rule engine
+### 26.1. Pure Unit Tests for the Rule Engine
 
-Đầu tiên kiểm `detectUnusualDenials` bằng **fixture xác định trước**. Expected outcome phải đến từ yêu cầu rule R1–R6, không copy logic `if` của implementation rồi coi là oracle.
+First test `detectUnusualDenials` using **deterministic fixtures**. Expected outcomes must come from R1–R6 requirements, never by copying implementation `if` statements as the oracle.
 
 ```ts
-// PSEUDOCODE unit test. Helpers từ test framework, chưa import.
+// Unit test PSEUDOCODE. Framework test helpers assumed, not imported.
 const zero = {
   attempts: 0, denies: 0, distinctDeniedResources: 0,
   distinctDeniedActions: 0, highRiskDenies: 0,
@@ -1131,189 +1133,189 @@ for (const t of ruleCases) {
 }
 ```
 
-**Giới hạn của unit test:** Nó không chứng minh event thực sự đến từ trusted PEP, cửa sổ tính đúng, alert dedupe bền vững hay case được gửi SOC. Cần tích hợp nhiều lớp.
+**Unit test limits:** They do not prove events actually came from a trusted PEP, windows calculate correctly, alert dedupes are durable, or cases reach the SOC. Multi-layer integration is required.
 
-### 26.2. Integration test từ PEP đến alert
+### 26.2. End-to-End Integration Test from PEP to Alert
 
 ```text
 Setup:
-  actor Bình@North, thiếu ACL D43...D60
-  documents-api emits structured audit
+  actor Binh@North, lacks ACL for D43...D60
+  documents-api emits structured audits
   collector verifies producer identity
-  event store + detector + alert coordinator thật trong test env
+  real event store + detector + alert coordinator in test env
 
 Run:
-  1. Gửi GET hợp lệ D42 -> PERMIT, ghi audit.
-  2. Gửi 15 requests tới >=12 documents private khác nhau.
-  3. Kiểm DB/PDP đều DENY đúng object+tenant.
-  4. Kiểm audit có 16 decision events (1 PERMIT + 15 DENY),
-     không lộ tokens hay nội dung tài liệu.
-  5. Giả broker redeliver 3 event IDs.
-  6. Detector nhận 16 unique events; 15 DENY tạo R1 candidate,
-     PERMIT vẫn thuộc attemptCount.
-  7. Alert coordinator tạo 1 case R1, có counts/evidence chính xác.
-  8. Gửi thêm 10 denied resources; case được cập nhật, không spam.
-  9. Giả R6 verified commit cùng requestId; severity escalates critical.
- 10. Verify notification idempotent, correct tenant scope và audit.
+  1. Send valid GET D42 -> PERMIT, audit logged.
+  2. Send 15 requests across >=12 distinct private documents.
+  3. Verify DB/PDP DENY properly by object+tenant.
+  4. Verify audit contains 16 decision events (1 PERMIT + 15 DENY),
+     leaking no tokens or document contents.
+  5. Simulate broker redelivering 3 event IDs.
+  6. Detector processes 16 unique events; 15 DENYs trigger R1 candidate,
+     PERMIT remains in attemptCount.
+  7. Alert coordinator creates 1 R1 case with accurate counts/evidence.
+  8. Send 10 more denied resources; case updates without spamming.
+  9. Simulate R6 verified commit with same requestId; severity escalates critical.
+ 10. Verify idempotent notification, correct tenant scope, and audit.
 ```
 
-Sử dụng **test clock** để điều khiển cửa sổ 5 phút/10 phút, kiểm boundary tại `T-W` và `T`. Không dựa vào `sleep(5 minutes)` trong test suite; dùng logical clock/time injection và deterministic event barriers. Test event lateness/out-of-order bằng cách điều khiển ingest order, không viết timestamp do caller tùy ý rồi coi là trusted.
+Use a **test clock** to advance 5-minute/10-minute windows and check boundaries at `T-W` and `T`. Never rely on `sleep(5 minutes)` in test suites; use logical clocks/time injection and deterministic event barriers. Test event lateness/out-of-order behavior by controlling ingestion order rather than forging caller timestamps and treating them as trusted.
 
-### 26.3. Property-based / metamorphic invariants
+### 26.3. Property-Based / Metamorphic Invariants
 
-| Bất biến | Phép biến đổi | Kết quả cần giữ |
+| Invariant | Transformation | Expected Property |
 | --- | --- | --- |
-| **Duplicate invariance** | Lặp cùng producer+eventId 2–10 lần | Số distinct/denies không đổi |
-| **Actor isolation** | Đổi verified actor ID | Không cộng vào group actor cũ |
-| **Tenant isolation** | Đổi verified tenant ID | Không nhập vào baseline/case tenant cũ |
-| **Action mapping** | Thêm body.`action=admin` vào request read | Server action vẫn là read |
-| **Order invariance** | Đảo thứ tự đến trong allowed lateness | Summary tương đương sau watermark |
-| **Window boundary** | Dời event đúng ra ngoài 5m | R1 count giảm theo định nghĩa |
-| **Minimum sample** | Tạo 1/1 DENY | Không R2 dù ratio=100% |
-| **Distinct resource sensitivity** | Giữ denyCount, thay 12 resource thành 1 | Không còn R1 |
-| **High-risk catalog** | Client sửa `isHighRisk` | Không thay R3 |
-| **No fake tenant mismatch** | Chỉ đổi requested path tenant | Không biến thành verified mismatch khi thiếu PIP |
-| **Alert idempotency** | Chạy hai coordinator cùng key | Một case và notification có kiểm soát |
-| **Escalation** | Tăng severity medium→critical | Không bị cooldown che |
-| **No automatic block on deny-only** | Chỉ có R1/R2 candidate | Không tự revoke/disable user |
-| **No sensitive data** | Đưa token/email vào request | Không xuất hiện trong normalized alert/metrics |
-| **Fail-closed authorization** | SIEM/collector outage | PEP không PERMIT trái policy |
-| **Enforcement consistency** | PDP DENY tại write | Không có DB commit/outbox/delivery ngoài ý muốn |
+| **Duplicate invariance** | Replay same producer+eventId 2–10 times | Distinct/deny counts unchanged |
+| **Actor isolation** | Change verified actor ID | Never merges into old actor's group |
+| **Tenant isolation** | Change verified tenant ID | Never enters old tenant's baseline/case |
+| **Action mapping** | Add `body.action=admin` to a read request | Server action remains read |
+| **Order invariance** | Reorder arrivals within allowed lateness | Equivalent summary after watermark |
+| **Window boundary** | Shift event just outside 5m | R1 count drops as defined |
+| **Minimum sample** | Send 1/1 DENY | No R2 despite 100% ratio |
+| **Distinct resource sensitivity** | Keep denyCount, collapse 12 resources to 1 | R1 no longer fires |
+| **High-risk catalog** | Client tampers with `isHighRisk` | Does not alter R3 |
+| **No fake tenant mismatch** | Change only requested path tenant | Never becomes verified mismatch without PIP |
+| **Alert idempotency** | Run two coordinators with same key | Single case and controlled notification |
+| **Escalation** | Severity increases medium→critical | Not masked by cooldown |
+| **No automatic block on deny-only** | R1/R2 candidate only | Does not auto-revoke/disable user |
+| **No sensitive data** | Inject token/email in request | Absent from normalized alerts/metrics |
+| **Fail-closed authorization** | SIEM/collector outage | PEP never PERMITs against policy |
+| **Enforcement consistency** | PDP DENY on write | Zero unintended DB commits/outbox/deliveries |
 
-Test fuzz schema với malformed JSON, duplicate keys, oversize payload, unsupported version, bad UTF-8, unexpected enum, missing identity/tenant, eventId collision, timestamp skew và source spoofing. Đo metric `rejectedTelemetry` và collector health; **không làm dừng ingestion của toàn bộ tenant** bởi một event poison.
+Fuzz schemas with malformed JSON, duplicate keys, oversized payloads, unsupported versions, invalid UTF-8, unexpected enums, missing identity/tenant, eventId collisions, timestamp skew, and source spoofing. Track `rejectedTelemetry` and collector health; **never let a single poison event halt ingestion for an entire tenant**.
 
-### 26.4. Kiểm thử data-quality/reliability
+### 26.4. Data-Quality and Reliability Testing
 
-Một detector có thể đúng thuật toán nhưng vô dụng nếu mất 40% telemetry. Cần test:
+A detector with sound rules is useless if it loses 40% of telemetry. Test:
 
-- Producer crash giữa decision và emit, outbox recovery/reconciliation.
-- Stream retry/duplicate, consumer restart và checkpoint replay.
-- Clock skew, event late, event out-of-order, eventTime tương lai.
-- Collector/schema migration phiên bản không tương thích.
-- Alert store outage, notification queue backpressure và replay recovery.
-- Tenant cardinality spike, memory cap, event sampling theo severity.
-- Policy rollout khiến số DENY tăng đồng loạt, detector phân biệt với actor-level sweep.
-- Incident analyst quyền thấp truy cập alert của tenant khác qua link/case ID.
+- Producer crashes between decision and emission; outbox recovery/reconciliation.
+- Stream retries/duplicates, consumer restarts, and checkpoint replays.
+- Clock skew, late events, out-of-order events, future `eventTime`.
+- Collector/schema migrations with incompatible versions.
+- Alert store outages, notification queue backpressure, and replay recovery.
+- Tenant cardinality spikes, memory caps, severity-based sampling.
+- Policy rollouts spiking DENYs across users, ensuring detector distinguishes them from actor sweeps.
+- Low-privilege analysts probing another tenant's alerts via case links/IDs.
 
-**Coverage của security signals là một kiểm thử kiến trúc.** Không có event trên path nào thì detector không thể phát hiện probing trên path đó; không đánh giá rule engine “đạt” nếu REST đã instrument mà GraphQL, worker hoặc WebSocket chưa ghi DENY.
+**Security signal coverage is an architectural test.** If a path emits no events, the detector cannot spot probing on that path; never mark a rule engine "passing" if REST is instrumented while GraphQL, workers, or WebSockets fail to emit DENYs.
 
-## 27. Bài tập tình huống và đáp án
+## 27. Case Study Exercises and Answers
 
-Giả sử các rule R1–R6 ở mục 9 và mọi event dưới đây đã đi qua verified PEP/collector. Bình thuộc North, có quyền đọc D42 nhưng không có quyền D43/D44/...; D99 thuộc South. Trong lab, `document:read` là low-risk, còn `tenant:grant-role`, `document:export` và `audit:purge` là high-risk. Detector dùng cửa sổ 5 phút và 10 phút như đã mô tả.
+Assume rules R1–R6 from Section 9 and that all events below passed through a verified PEP/collector. Binh belongs to North, can read D42, and lacks permissions for D43/D44/...; D99 belongs to South. In this lab, `document:read` is low-risk, while `tenant:grant-role`, `document:export`, and `audit:purge` are high-risk. The detector uses 5-minute and 10-minute windows as described.
 
-### Câu hỏi
+### Questions
 
-1. Bình truy cập D43 một lần rồi dừng. Có cần gửi pager đến SOC không?
-2. Bình truy cập D43 lặp 40 lần trong 5 phút do nút refresh bị lỗi. R1 có kích hoạt không?
-3. Bình thử 12 tài liệu private khác nhau với 15 attempts/5m. Rule nào có thể kích hoạt?
-4. Bình thử 25 lần bị DENY và 5 lần PERMIT/10m. R2 có đạt điều kiện không?
-5. Bình gọi `tenant:grant-role` ba lần trong 10 phút. Không có bằng chứng data leak. Nên mô tả alert ra sao?
-6. Bình truy cập D99@South, nhưng chỉ có `tenantId=South` trong body và PIP chưa tìm thấy object. Có được gắn `verifiedCrossTenantDenial` không?
-7. Token của Bình hết hạn nên gateway trả 401 tám lần. Đó có phải 8 PDP DENY không?
-8. PIP timeout nên service trả 503 và không thực thi request. Có nên nâng `denyRatio` không?
-9. API trả 403 cho PATCH nhưng DB vẫn commit thay đổi tài liệu. Cần làm gì?
-10. Một event DENY từ documents-api được broker chuyển lại ba lần sau mất ACK.
-11. Có 30 DENY sau deployment frontend mới, cùng version, nhiều user North và South gặp giống nhau.
-12. Analyst của North nhận link alert D99 của South do SOC gửi nhầm.
-13. Detector đã tạo cảnh báo medium; sau đó một R6 verified violation xuất hiện trong cooldown.
-14. Một attacker biết rằng cứ 12 DENY thì user tự bị disable; họ cố gây DENY thông qua endpoint có thể trigger tài khoản của nạn nhân.
-15. Team muốn log raw URL/document IDs để detector đếm distinct dễ hơn. Thiết kế nào tốt hơn?
+1. Binh hits D43 once and stops. Should the SOC be paged?
+2. Binh hits D43 40 times in 5 minutes due to a broken refresh button. Does R1 fire?
+3. Binh probes 12 distinct private documents with 15 attempts/5m. Which rule can fire?
+4. Binh triggers 25 DENYs and 5 PERMITs/10m. Does R2 qualify?
+5. Binh calls `tenant:grant-role` three times in 10 minutes with no evidence of data leaks. How should the alert be described?
+6. Binh accesses `D99@South`, yet `tenantId=South` came only from the body and the PIP found no object. Should `verifiedCrossTenantDenial` be set?
+7. Binh's token expired, causing the gateway to return 401 eight times. Are those 8 PDP DENYs?
+8. PIP times out, so the service returns 503 without executing the request. Should `denyRatio` increase?
+9. The API returns 403 on PATCH yet the DB commits the document update. What must happen?
+10. One DENY event from `documents-api` is redelivered three times by the broker after a lost ACK.
+11. 30 DENYs occur after a new frontend deployment on the same version across multiple users in North and South.
+12. A North analyst receives a link to South's D99 alert sent in error by the SOC.
+13. Detector already raised a medium alert; then a verified R6 violation arrives during cooldown.
+14. An attacker learns that 12 DENYs auto-disable a user and intentionally triggers DENYs via an endpoint targeting the victim's account.
+15. The team wants to log raw URLs/document IDs so the detector can count distincts easily. What design is better?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Kết luận | Giải thích |
+| Q | Conclusion | Explanation |
 | --- | --- | --- |
-| 1 | Không tự pager | Một DENY có thể hợp lệ; ghi audit đủ |
-| 2 | Không R1 nếu distinct=1 | Retry storm khác resource sweep; có thể alert reliability |
-| 3 | R1 candidate | ≥15 attempts và ≥12 distinct denied resources |
-| 4 | Có R2 | 25/30 = 83,3% và đủ minimum sample |
-| 5 | R3 high-severity candidate, confidence tùy thêm evidence | Không khẳng định tấn công chỉ từ 3 DENY |
-| 6 | Không | Cần trusted resource tenant mismatch từ PIP |
-| 7 | Không | Đây là AuthN failure, pipeline/denominator riêng |
-| 8 | Không | INDETERMINATE/reliability, fail closed nhưng không trộn DENY |
-| 9 | R6 critical nếu verified, đồng thời xử lý lỗi PEP/transaction | DENY nhưng side effect là vi phạm enforcement |
-| 10 | Đếm một event | EventId+producer dedupe bền vững |
-| 11 | Correlate deployment/policy version | Có thể là rollout bug; vẫn giữ event và kiểm tác động |
-| 12 | Từ chối truy cập theo tenant | Alert cũng cần PEP/ACL; link không phải capability |
-| 13 | Escalate critical | Cooldown không che severity increase |
-| 14 | Không auto disable từ deny-only | Tránh denial-of-service do alert-trigger abuse |
-| 15 | HMAC key-protected resource fingerprint | Đếm unique được mà không lộ raw ID/PII |
+| 1 | Do not auto-page | A single DENY can be benign; logging an audit suffices |
+| 2 | No R1 when distinct=1 | Retry storm differs from a resource sweep; reliability alert may fit |
+| 3 | R1 candidate | ≥ 15 attempts and ≥ 12 distinct denied resources |
+| 4 | Yes, R2 | 25/30 = 83.3% and meets minimum sample |
+| 5 | High-severity R3 candidate; confidence awaits evidence | Do not claim confirmed attack from 3 DENYs alone |
+| 6 | No | Requires trusted resource tenant mismatch from PIP |
+| 7 | No | AuthN failure; separate pipeline and denominator |
+| 8 | No | INDETERMINATE/reliability; fail closed without polluting DENY |
+| 9 | Critical R6 if verified, plus fix PEP/transaction bug | DENY with side effect is an enforcement violation |
+| 10 | Count one event | Durable eventId+producer deduplication |
+| 11 | Correlate deployment/policy version | Likely a rollout bug; retain events and verify impact |
+| 12 | Deny access by tenant | Alerts need PEP/ACL too; a link is not a capability |
+| 13 | Escalate to critical | Cooldowns must never mask severity increases |
+| 14 | Never auto-disable on deny-only | Prevents alert-triggered denial-of-service |
+| 15 | Key-protected HMAC resource fingerprints | Enables distinct counts without leaking raw IDs/PII |
 
-### Bài thực hành mở rộng
+### Extended Practice Exercise
 
-Thiết kế rules cho nền tảng **SaaS nhiều tenant** có API Gateway, GraphQL, WebSocket và background workers. Mỗi action phân loại:
+Design rules for a **multi-tenant SaaS platform** with an API Gateway, GraphQL, WebSockets, and background workers. For each action classify:
 
-- Có phát **authn**, **authz** hay **execution** event?
-- Principal là user, workload hay delegated actor?
-- Object/tenant facts lấy từ đâu, policy version nào?
-- Có field-level data sensitivity hay approval/MFA không?
-- Khi một user bị revoke, duplicate messages có khiến detector hiểu nhầm thành probing không?
-- Một alert từ North có được nhìn thấy trong dashboard tenant South không?
-- Khi audit collector unavailable, service nào phải fail closed và service nào có buffered telemetry được chấp nhận?
+- Does it emit **authn**, **authz**, or **execution** events?
+- Is the principal a user, workload, or delegated actor?
+- Where do object/tenant facts come from, and which policy version applies?
+- Is there field-level sensitivity or approval/MFA involved?
+- When a user is revoked, could duplicate messages mislead the detector into seeing probing?
+- May an alert from North be visible in South's tenant dashboard?
+- When the audit collector is unavailable, which services must fail closed and which may accept buffered telemetry?
 
-Yêu cầu nhóm viết ít nhất **10 ca deny/permit/indeterminate**, **5 ca cross-tenant**, một test **DENY nhưng outbound delivery xảy ra**, một test **alert storm**, một test **IAM/ACL rollout false positive**, và mô tả bằng chứng thực tế dùng để đóng hoặc nâng cấp incident.
+Have the team write at least **10 deny/permit/indeterminate cases**, **5 cross-tenant cases**, one **DENY yet outbound delivery occurred** test, one **alert storm** test, and one **IAM/ACL rollout false-positive** test, documenting the concrete evidence needed to close or escalate an incident.
 
-## 28. Checklist triển khai security alert cho DENY bất thường
+## 28. Implementation Checklist for Security Alerts on Unusual DENYs
 
-### 28.1. Authorization và nguồn dữ kiện
+### 28.1. Authorization and Fact Sources
 
-- [ ] PEP thực thi quyền ở **server/service/worker/recipient delivery**, không dựa vào nút UI.
-- [ ] PDP/PEP phân biệt `PERMIT`, `DENY`, `INDETERMINATE`, `NOT_APPLICABLE` và authn failures.
-- [ ] Mỗi action được map tại server từ route/RPC/operation; không tin `body.action`.
-- [ ] Actor/workload đã verify bằng credential/session và audience phù hợp.
-- [ ] Tenant membership và resource tenant/owner/ACL từ PIP/DB có thẩm quyền.
-- [ ] Không coi `403`/`404` đơn lẻ là bằng chứng policy DENY hoặc cross-tenant.
-- [ ] Event chứa **decision và execution outcome** tách biệt; có correlation ID/transaction ID đủ kiểm R6.
-- [ ] Các luồng REST, GraphQL, gRPC, WebSocket, worker, export và admin tools được instrument theo semantics.
-- [ ] Với unauthorized write/delivery, xác minh **không có side effect** bên cạnh trả lỗi.
+- [ ] PEP enforces permissions at **server/service/worker/recipient delivery**, never relying on UI buttons.
+- [ ] PDP/PEP separates `PERMIT`, `DENY`, `INDETERMINATE`, `NOT_APPLICABLE`, and authn failures.
+- [ ] Every action is server-mapped from route/RPC/operation; never trust `body.action`.
+- [ ] Actors/workloads are verified via credentials/sessions with matching audience.
+- [ ] Tenant memberships and resource tenant/owner/ACLs come from authoritative PIP/DB.
+- [ ] Never treat standalone `403`/`404` as proof of policy DENY or cross-tenant access.
+- [ ] Events separate **decision and execution outcome**, with correlation/transaction IDs sufficient for R6 checks.
+- [ ] REST, GraphQL, gRPC, WebSockets, workers, exports, and admin tools are all instrumented semantically.
+- [ ] On unauthorized writes/deliveries, verify **zero side effects** alongside returning errors.
 
-### 28.2. Thu thập và bảo mật telemetry
+### 28.2. Telemetry Collection and Security
 
-- [ ] Emitter được ràng buộc với trusted PEP; không nhận audit event authoritative từ client.
-- [ ] Collector xác minh producer/service identity bằng transport credential và schema.
-- [ ] EventId/requestId, tenant, action, resource fingerprint, reason, policyVersion và timestamp rõ nguồn.
-- [ ] Không tin raw `X-Forwarded-For`; dùng trusted proxy configuration và không coi IP là actor.
-- [ ] Không log token, cookie, full URL/query, document body, secret hoặc raw stacktrace.
-- [ ] Resource/user identifiers được pseudonymize/HMAC theo scope, key và retention phù hợp.
-- [ ] Dedup state và event store có durability/idempotency; broker retries không nhân count.
-- [ ] Event time, ingest time, clock skew, allowed lateness/watermark và window boundary được định nghĩa.
-- [ ] Telemetry schema versioning, late-event policy, data quality, backpressure và retention được monitoring.
-- [ ] Security alert/SIEM dashboard có tenant/action/role authorization; links không tự là capability.
-- [ ] Có audit cho truy vấn evidence, export case, sửa rule/suppression và containment actions.
+- [ ] Emitters bind to trusted PEPs; never accept authoritative audit events from clients.
+- [ ] Collectors verify producer/service identity via transport credentials and schemas.
+- [ ] EventId/requestId, tenant, action, resource fingerprint, reason, policyVersion, and timestamps have clear provenance.
+- [ ] Never trust raw `X-Forwarded-For`; use trusted proxy configurations and never equate IPs with actors.
+- [ ] Never log tokens, cookies, full URLs/queries, document bodies, secrets, or raw stack traces.
+- [ ] Resource/user identifiers are pseudonymized/HMACed with proper scoping, keys, and retention.
+- [ ] Dedup state and event stores enforce durability/idempotency; broker retries never multiply counts.
+- [ ] Event time, ingest time, clock skew, allowed lateness/watermarks, and window bounds are defined.
+- [ ] Telemetry schema versioning, late-event policies, data quality, backpressure, and retention are monitored.
+- [ ] Security alert/SIEM dashboards enforce tenant/action/role authorization; links are never capabilities.
+- [ ] Evidence queries, case exports, rule/suppression edits, and containment actions are audited.
 
-### 28.3. Detection và vận hành
+### 28.3. Detection and Operations
 
-- [ ] R1 đo **distinct denied resources** cùng actor/tenant/action, không chỉ volume.
-- [ ] R2 có minimum attempts/denies trước khi tính ratio.
-- [ ] R3 dùng high-risk action catalog do service/server quản lý.
-- [ ] R4 chỉ gắn nhãn verified cross-tenant khi authoritative facts xác nhận.
-- [ ] R5 không double count authn failure và authz DENY của cùng session.
-- [ ] R6 kiểm **same operation/transaction/effect** trước khi kết luận DENY+committed.
-- [ ] Các rule có version, owner, thresholds và baseline theo actor/role/action/tenant phù hợp.
-- [ ] Detector phân biệt user và workload; retry jobs có idempotency để giảm false positive.
-- [ ] Không để baseline bị poisoning, không cho test/suppression wildcard vô thời hạn.
-- [ ] Alert có severity **và** confidence, counts, time range, evidence IDs và policy version.
-- [ ] Dedup/upsert alert atomic, cooldown không suppress critical escalation.
-- [ ] Notification retry idempotent; alert case tồn tại ngay cả khi email/chat/notification fail.
-- [ ] Có cảnh báo **detector degraded / collector down / event dropped / coverage gap**.
-- [ ] SOC runbook có triage, change correlation, evidence checks, response approval, disposition và postmortem.
-- [ ] Không auto khóa user/tenant từ R1/R2; containment có policy, confidence, authorization và rollback.
-- [ ] Test alert flooding để một tenant không làm nghẽn incident priority của tenant khác.
-- [ ] Theo dõi false-positive rate, precision/recall nếu có nhãn đáng tin, time-to-detect và telemetry completeness.
+- [ ] R1 measures **distinct denied resources** per actor/tenant/action, not raw volume alone.
+- [ ] R2 enforces minimum attempts/denies prior to computing ratios.
+- [ ] R3 relies on a server-managed high-risk action catalog.
+- [ ] R4 labels verified cross-tenant only when authoritative facts confirm it.
+- [ ] R5 avoids double-counting authn failures and authz DENYs for the same session.
+- [ ] R6 verifies **same operation/transaction/effect** before concluding DENY+committed.
+- [ ] Rules carry versions, owners, thresholds, and appropriate baselines per actor/role/action/tenant.
+- [ ] Detector distinguishes users and workloads; retried jobs carry idempotency to cut false positives.
+- [ ] Prevent baseline poisoning and forbid open-ended wildcard test/suppression rules.
+- [ ] Alerts include severity **and** confidence, counts, time ranges, evidence IDs, and policy versions.
+- [ ] Alert dedup/upsert is atomic; cooldowns never suppress critical escalations.
+- [ ] Notification retries are idempotent; alert cases persist even if email/chat/notifications fail.
+- [ ] Alert on **detector degraded / collector down / events dropped / coverage gaps**.
+- [ ] SOC runbooks cover triage, change correlation, evidence checks, response approvals, dispositions, and postmortems.
+- [ ] Never auto-lock users/tenants from R1/R2 alone; containment requires policy, confidence, authorization, and rollback.
+- [ ] Test alert flooding so one tenant cannot starve or block another tenant's incident priorities.
+- [ ] Track false-positive rates, precision/recall with trusted labels, time-to-detect, and telemetry completeness.
 
-### 28.4. Kiểm thử và release
+### 28.4. Testing and Release
 
-- [ ] Có unit fixtures cho các mốc threshold và boundary 5 phút/10 phút.
-- [ ] Có property tests cho duplicate, reorder, tenant/actor isolation, unknown action và timing.
-- [ ] Có integration test từ PEP → stream → collector → detector → case → notification.
-- [ ] Có fault injection cho PIP/PDP/collector/outbox/SIEM và alert-store outage.
-- [ ] Negative tests đọc **DB, queue, files, outbox, WebSocket frames, audit và alert**.
-- [ ] Change rule/baseline qua review, canary/rollout, audit và cơ chế revert.
-- [ ] Có data retention/deletion policy cho security events và case evidence.
-- [ ] Không tuyên bố “đã bảo vệ” chỉ vì rule phát alert: phải xác minh PEP enforcement và xử lý lỗ hổng nguồn.
+- [ ] Unit fixtures cover threshold boundaries and 5-minute/10-minute edges.
+- [ ] Property tests cover duplicates, reordering, tenant/actor isolation, unknown actions, and timing.
+- [ ] End-to-end integration tests cover PEP → stream → collector → detector → case → notification.
+- [ ] Fault injection covers PIP/PDP/collector/outbox/SIEM and alert-store outages.
+- [ ] Negative tests inspect **DB, queues, files, outboxes, WebSocket frames, audits, and alerts**.
+- [ ] Rule/baseline changes go through review, canary/rollout, auditing, and revert mechanisms.
+- [ ] Data retention/deletion policies exist for security events and case evidence.
+- [ ] Never claim "protected" merely because a rule alerts: verify PEP enforcement and fix root vulnerabilities.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**Authorization DENY là một kết quả bảo mật bình thường; một chuỗi DENY bất thường mới có thể là tín hiệu cần điều tra.** Phát hiện tốt phải bắt đầu từ **trusted PEP/PDP audit**, tách authn failure, authz DENY, INDETERMINATE và execution outcome. Dựa trên **subject – action – resource – context**, tenant, object ACL, action sensitivity và policy version để tính deny count, deny ratio, distinct denied resources, privileged probes và verified cross-tenant signals trong cửa sổ có giới hạn. **Không cảnh báo mọi HTTP 403**, không suy kết luận tấn công từ IP/URL/client fields, không gộp 401/404/5xx vào DENY một cách tùy tiện và không để duplicate broker delivery biến thành hàng nghìn alerts.
+**An authorization DENY is a normal security outcome; an unusual sequence of DENYs is what warrants investigation.** Effective detection starts from **trusted PEP/PDP audits**, separating authn failures, authz DENYs, INDETERMINATEs, and execution outcomes. Grounded in **subject – action – resource – context**, tenants, object ACLs, action sensitivity, and policy versions, compute deny counts, deny ratios, distinct denied resources, privileged probes, and verified cross-tenant signals within bounded windows. **Never alert on every HTTP 403**, never infer attacks solely from IPs/URLs/client fields, never lump 401/404/5xx into DENY arbitrarily, and never let duplicate broker deliveries turn into thousands of alerts.
 
-**Alerting không thay thế authorization enforcement.** Với **DENY nhưng vẫn commit hoặc gửi dữ liệu**, cần đối chiếu execution evidence và xử lý như khả năng vi phạm nghiêm trọng. Với các mẫu probing chưa chắc chắn, ưu tiên **triage có bằng chứng**, false-positive reduction, dedupe/cooldown, privacy, tenant-scoped access, runbook và response có kiểm soát. Hệ thống sẵn sàng production khi vừa **fail closed tại PEP**, vừa **nhận diện được tín hiệu bất thường** mà không làm tê liệt SOC hay làm lộ thêm dữ liệu nhạy cảm qua chính cảnh báo.
+**Alerting does not replace authorization enforcement.** Whenever **DENY coincides with committed writes or delivered data**, correlate execution evidence and treat it as a potential severe violation. For uncertain probing patterns, prioritize **evidence-backed triage**, false-positive reduction, dedupe/cooldowns, privacy, tenant-scoped access, runbooks, and controlled responses. A system is production-ready when it both **fails closed at the PEP** and **surfaces anomalous signals** without overwhelming the SOC or leaking sensitive data through alerts themselves.

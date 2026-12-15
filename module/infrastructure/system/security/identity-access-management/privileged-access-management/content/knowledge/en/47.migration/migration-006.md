@@ -1,221 +1,221 @@
-# Migrate cloud role
+# Migrate Cloud Role
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Di chuyển cloud role trong một chương trình Privileged Access Management (PAM) là chuyển cách một người hoặc workload nhận, sử dụng và mất quyền đặc quyền trên cloud từ mô hình cũ sang mô hình được kiểm soát. Công việc này không chỉ là tạo role mới rồi sao chép policy. Một role có thể đã giới hạn quyền tốt nhưng vẫn bị truy cập qua trust quá rộng, credential dài hạn, role chaining hoặc một đường cấp quyền nằm ngoài PAM.
+Migrating cloud roles in a Privileged Access Management (PAM) program means moving how a person or workload receives, uses, and loses privileged cloud access from a legacy model into a controlled model. This work is not just creating a new role and copying policies. A role may already have well-scoped permissions yet still be reachable via overly broad trust, long-lived credentials, role chaining, or an entitlement path outside PAM.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Kiểm kê đầy đủ role, quyền, đối tượng được nhận quyền và các hệ thống phụ thuộc.
-- Phân biệt permission, trust, assignment, session và giới hạn tổ chức khi lập phương án di chuyển.
-- Thiết kế role đích theo least privilege cho quản trị viên và workload.
-- Chạy pilot, kiểm thử quyền dương và quyền âm, thực hiện cutover theo từng đợt.
-- Thu hồi đường truy cập cũ, kiểm tra phiên còn sống và lưu bằng chứng phục vụ kiểm toán.
-- Rollback theo từng nhóm người dùng hoặc workload mà không khôi phục vô điều kiện các đặc quyền cũ.
+- Thoroughly inventory roles, permissions, entitled principals, and dependent systems.
+- Distinguish permissions, trust, assignments, sessions, and organizational boundaries when planning migration.
+- Design target least-privilege roles for administrators and workloads.
+- Run pilots, test positive and negative permissions, and execute cutover in waves.
+- Revoke legacy access paths, inspect live sessions, and retain evidence for auditing.
+- Roll back by user or workload cohort without unconditionally restoring old privileges.
 
-Trong bài này, “cloud role” được dùng theo nghĩa tổng quát. Các nhà cung cấp có mô hình khác nhau: có nền tảng dùng role gắn permission policy và trust policy; có nền tảng dùng role definition cùng role assignment tại một scope; có nền tảng gán một role cho principal qua policy binding. Không nên coi tên gọi tương tự là những đối tượng có ngữ nghĩa giống nhau.
+In this lesson, "cloud role" is used in a general sense. Providers have different models: some platforms use roles with attached permission policies and trust policies; some use role definitions with role assignments at a scope; some assign a role to a principal via policy bindings. Similar names must not be assumed to carry identical semantics.
 
-Các mẫu YAML và mã giả trong bài dùng để diễn tả thiết kế, không phải cấu hình có thể áp dụng trực tiếp vào một nhà cung cấp cụ thể.
+YAML templates and pseudocode in this lesson express design intent, not configurations directly applicable to a specific provider.
 
-## 2. Xác định đang di chuyển điều gì
+## 2. Identify What Is Being Migrated
 
-Một dự án có thể mang tên “migrate role” nhưng thực tế thuộc nhiều loại thay đổi.
+A project named "migrate role" may actually involve several types of changes.
 
-| Loại thay đổi | Ví dụ | Rủi ro chính |
+| Change Type | Example | Key Risk |
 |---|---|---|
-| Thay đường xác thực | Từ tài khoản dùng access key sang federation | Đường cũ vẫn còn hoạt động |
-| Thay cách cấp quyền | Từ quyền thường trực sang activation có thời hạn | Hết thời gian phê duyệt nhưng assignment chưa bị xóa |
-| Tách role | Từ một role quản trị chung thành các role theo tác vụ | Thiếu dependency hoặc giữ lại quyền thừa |
-| Thay phạm vi | Từ toàn tổ chức sang một account, subscription hoặc project | Cấp nhầm vào scope cha hoặc scope rộng hơn |
-| Thay danh tính workload | Từ khóa của service account sang workload identity | Claim, audience hoặc môi trường triển khai không khớp |
-| Thay nền tảng PAM | Chuyển broker hoặc hệ thống phê duyệt | Hai hệ thống cùng có quyền cấp đặc quyền |
-| Chuyển cloud hoặc cấu trúc tổ chức | Từ một mô hình tài nguyên sang mô hình khác | Ánh xạ theo tên nhưng sai ngữ nghĩa quyền |
+| Change authentication path | From access-key accounts to federation | Legacy path remains active |
+| Change authorization method | From standing privilege to time-bounded activation | Approval expires, yet assignment is not removed |
+| Split roles | From one shared admin role into task-specific roles | Missing dependencies or keeping excess privileges |
+| Change scope | From organization-wide to one account, subscription, or project | Accidentally granting at parent or broader scope |
+| Change workload identity | From service account keys to workload identity | Mismatched claims, audience, or deployment environment |
+| Change PAM platform | Switching brokers or approval systems | Two systems both holding authority to grant privileges |
+| Change cloud or org structure | From one resource model to another | Mapping by name with wrong permission semantics |
 
-Phải ghi rõ những loại thay đổi nào được thực hiện trong đợt hiện tại. Nếu vừa đổi identity provider, policy, phân vùng môi trường và công cụ triển khai, khi có lỗi sẽ khó xác định nguyên nhân.
+Explicitly record which types of changes are executed in the current wave. Changing identity provider, policies, environment boundaries, and deployment tools simultaneously makes root-cause analysis difficult when failures occur.
 
-Một baseline tốt trả lời được:
+A good baseline answers:
 
-1. Ai đang có khả năng nhận role?
-2. Ai đã thực sự sử dụng role và cho tác vụ nào?
-3. Role có thể tác động tới tài nguyên nào?
-4. Đường nào có thể tiếp tục cấp hoặc khôi phục quyền cũ?
-5. Điều kiện nào chứng minh quá trình chuyển đổi đã hoàn tất?
+1. Who currently has the ability to assume the role?
+2. Who actually used the role and for which tasks?
+3. Which resources can the role affect?
+4. Which paths can continue granting or restoring old privileges?
+5. Which conditions prove the transition is complete?
 
-Việc di chuyển thành công phải thể hiện bằng hành vi truy cập và khả năng thu hồi, không chỉ bằng sự tồn tại của role đích.
+Successful migration must be demonstrated by access behavior and revocation capability, not merely by the existence of target roles.
 
-## 3. Mô hình hóa quyền hiệu lực
+## 3. Modeling Effective Permissions
 
-### 3.1. Năm thành phần cần tách riêng
+### 3.1. Five Components to Separate
 
-**Principal** là người dùng, nhóm, danh tính dịch vụ hoặc workload muốn thực hiện một hành động.
+**Principal** is the user, group, service identity, or workload wishing to perform an action.
 
-**Permission** mô tả hành động và tài nguyên mà role cho phép. Trong một số hệ thống, role chỉ là tập permission; việc gán role mới đưa quyền đến principal.
+**Permission** describes the actions and resources the role permits. In some systems, a role is simply a set of permissions; assigning the role brings those privileges to the principal.
 
-**Trust hoặc federation relationship** xác định ai có thể nhận hoặc mạo danh danh tính đó, từ issuer nào, với claim và điều kiện nào. Không phải nền tảng nào cũng gắn trust trực tiếp vào role.
+**Trust or federation relationship** defines who can assume or impersonate that identity, from which issuer, with what claims and conditions. Not every platform attaches trust directly to a role.
 
-**Assignment hoặc binding** nối principal với role tại một scope và có thể kèm điều kiện, thời hạn hoặc cơ chế activation.
+**Assignment or binding** connects a principal to a role at a scope and may carry conditions, durations, or an activation mechanism.
 
-**Session hoặc token** là vật mang quyền được sử dụng sau khi cấp quyền. Vòng đời của token có thể không trùng với vòng đời request, approval hoặc assignment.
+**Session or token** is the bearer of privilege used after authorization. Token lifecycle may not align with request, approval, or assignment lifecycles.
 
-Ngoài các thành phần trên, quyền hiệu lực còn chịu ảnh hưởng của policy ở tổ chức, tài nguyên, permission boundary, deny policy, mạng, thiết bị và các cơ chế khác tùy nền tảng.
+Beyond these components, effective permissions are also shaped by organizational policies, resource policies, permission boundaries, deny policies, network controls, device controls, and other platform-specific mechanisms.
 
-Có thể dùng mô hình tư duy:
+A mental model can be used:
 
 ~~~text
-Yêu cầu truy cập
+Access request
     |
     v
-Xác minh principal và nguồn danh tính
+Verify principal and identity source
     |
     v
-Kiểm tra trust / binding / assignment
+Check trust / binding / assignment
     |
     v
-Đánh giá permission + scope + condition + policy liên quan
+Evaluate permissions + scope + conditions + related policies
     |
     v
-Cấp hoặc sử dụng token / session
+Issue or use token / session
     |
     v
-Tài nguyên đích quyết định cho phép hay từ chối
+Target resource decides allow or deny
 ~~~
 
-Đây không phải công thức đánh giá policy dùng chung cho mọi cloud. Thứ tự, cách kết hợp allow/deny và hành vi cache phải được xác nhận theo nền tảng được triển khai.
+This is not a universal policy evaluation formula for every cloud. Evaluation order, allow/deny combination rules, and caching behavior must be confirmed for the deployed platform.
 
-### 3.2. JIT cấp quyền khác với token ngắn hạn
+### 3.2. JIT Authorization Differs from Short-Lived Tokens
 
-Just-in-time (JIT) cấp đặc quyền trong một khoảng thời gian hoặc một nhu cầu cụ thể. Token ngắn hạn làm giảm thời gian tồn tại của vật mang quyền. Hai cơ chế bổ sung cho nhau nhưng không thay thế nhau.
+Just-in-time (JIT) grants privileges for a specific duration or need. Short-lived tokens reduce the lifetime of the privilege bearer. The two mechanisms complement each other but do not replace one another.
 
-Một role cho phép nhận token ngắn hạn liên tục, không cần activation, vẫn có thể tạo ra quyền truy cập thường trực trên thực tế. Ngược lại, một approval hết hạn sau 20 phút không bảo đảm token đã được cấp cũng hết hiệu lực sau 20 phút.
+A role allowing continuous retrieval of short-lived tokens without activation can still produce effective standing access. Conversely, an approval expiring after 20 minutes does not guarantee already-issued tokens expire after 20 minutes.
 
-Cần quản lý ít nhất các mốc:
+Manage at least these timestamps:
 
-- Thời điểm request được phê duyệt.
-- Thời điểm assignment hoặc activation bắt đầu và kết thúc.
-- Thời điểm từng token được phát hành và hết hạn.
-- Khả năng đổi, làm mới hoặc nhận tiếp token.
-- Độ trễ truyền policy và độ trễ thực thi thu hồi.
-- Các phiên hoặc kết nối lâu dài đã thiết lập với dịch vụ đích.
+- When the request was approved.
+- When the assignment or activation starts and ends.
+- When each token is issued and expires.
+- Ability to exchange, refresh, or continue obtaining tokens.
+- Policy propagation latency and revocation enforcement latency.
+- Long-lived sessions or connections already established with target services.
 
-Khi thiết kế thời hạn, không chỉ lấy con số nhỏ nhất rồi cho rằng đã có hiệu lực. Phải kiểm tra hệ thống phát token có thực sự giới hạn thời gian còn lại của activation hay không. Nếu không hỗ trợ, cần chọn token lifetime, khoảng đệm và cơ chế kết thúc phiên phù hợp với rủi ro.
+When designing durations, do not just take the smallest number and assume it takes effect. Verify whether the token-issuing system actually caps lifetime to remaining activation time. If unsupported, choose token lifetimes, buffers, and session-termination mechanisms suited to risk.
 
-## 4. Kiểm kê role và các đường truy cập
+## 4. Inventory Roles and Access Paths
 
-### 4.1. Những dữ liệu cần thu thập
+### 4.1. Data to Collect
 
-Với mỗi role nguồn, lập hồ sơ tối thiểu:
+For each source role, build a minimum profile:
 
-| Nhóm dữ liệu | Nội dung |
+| Data Group | Content |
 |---|---|
-| Định danh | ID bất biến của role, tên hiển thị, môi trường, scope |
-| Chủ sở hữu | Chủ dịch vụ, chủ dữ liệu, nhóm IAM, người phê duyệt |
-| Người và máy sử dụng | User, group, service principal, workload, bên thứ ba |
-| Quyền | Policy trực tiếp, policy kế thừa, quyền dữ liệu và quyền quản trị |
-| Trust và binding | Issuer, principal được tin cậy, claim, điều kiện, scope |
-| Phiên | Thời hạn token, khả năng renewal, role chaining, kết nối dài hạn |
-| Dependency | Pipeline, scheduler, script, SDK, template hạ tầng, đường khôi phục |
-| Dấu vết sử dụng | Tác vụ đã chạy, tài nguyên đã chạm, lỗi bị từ chối |
-| Đường vòng | Credential cũ, nhóm khác, role dự phòng, quyền cấp hoặc mạo danh role |
-| Ràng buộc | Giới hạn tổ chức, vùng, mạng, thiết bị, lịch vận hành |
+| Identification | Immutable role ID, display name, environment, scope |
+| Owners | Service owner, data owner, IAM team, approver |
+| Human and machine users | Users, groups, service principals, workloads, third parties |
+| Permissions | Direct policies, inherited policies, data permissions, and admin permissions |
+| Trust and bindings | Issuers, trusted principals, claims, conditions, scope |
+| Sessions | Token lifetime, renewal capability, role chaining, long-lived connections |
+| Dependencies | Pipelines, schedulers, scripts, SDKs, infrastructure templates, recovery paths |
+| Usage trace | Executed tasks, touched resources, denied errors |
+| Bypass paths | Legacy credentials, other groups, standby roles, role-granting or impersonation rights |
+| Constraints | Organizational, regional, network, device, and operational schedule limits |
 
-Không suy ra rằng một role không cần thiết chỉ vì không thấy hoạt động trong một cửa sổ log ngắn. Tác vụ theo quý, phục hồi thảm họa, failover hoặc xử lý sự cố có thể chưa xuất hiện. Kết hợp log, cấu hình, lịch chạy và xác nhận của owner.
+Do not infer a role is unnecessary simply because no activity appears in a short log window. Quarterly tasks, disaster recovery, failover, or incident response may not appear. Combine logs, configurations, schedules, and owner confirmation.
 
-### 4.2. Quan hệ phụ thuộc quan trọng hơn danh sách role
+### 4.2. Dependency Relationships Matter More Than Role Lists
 
-Ví dụ một pipeline triển khai có thể đi qua chuỗi:
+For example, a deployment pipeline may traverse the chain:
 
 ~~~text
 CI workload
-  -> danh tính federation
-  -> role triển khai tại môi trường production
-  -> khả năng gán danh tính runtime cho ứng dụng
-  -> ứng dụng truy cập dữ liệu và khóa mã hóa
+  -> federated identity
+  -> deployment role in production environment
+  -> ability to assign runtime identity to application
+  -> application accesses data and encryption keys
 ~~~
 
-Pipeline có thể không trực tiếp đọc dữ liệu nhưng có quyền gán hoặc thay đổi một danh tính có thể đọc dữ liệu. Khi đó, chỉ kiểm tra danh sách hành động trực tiếp của role sẽ đánh giá thấp đặc quyền.
+The pipeline may not read data directly, yet it has permission to assign or change an identity that can read data. Inspecting only the role's direct action list would underestimate privilege.
 
-Cần nhận diện các quyền bắc cầu như:
+Identify transitive privileges such as:
 
-- Tạo hoặc sửa role, policy, assignment và binding.
-- Thay trust hoặc cấu hình nguồn federation.
-- Mạo danh principal hoặc gán danh tính cho compute.
-- Sửa pipeline, artifact, bootstrap hoặc cấu hình ứng dụng đặc quyền.
-- Đọc, thay hoặc sử dụng secret, khóa mã hóa và credential.
-- Tắt hoặc sửa audit log, cảnh báo và lưu trữ bằng chứng.
+- Creating or modifying roles, policies, assignments, and bindings.
+- Changing trust or federation source configurations.
+- Impersonating principals or attaching identities to compute.
+- Modifying pipelines, artifacts, bootstrap scripts, or privileged app configs.
+- Reading, replacing, or using secrets, encryption keys, and credentials.
+- Disabling or modifying audit logs, alerts, and evidence storage.
 
-Các quyền này không phải lúc nào cũng tạo được đường leo thang trong mọi cấu hình. Phân tích theo tài nguyên đích, điều kiện đi kèm và các quyền khác mà cùng principal đang sở hữu.
+These permissions do not always create escalation paths in every configuration. Analyze against target resources, attached conditions, and other permissions held by the same principal.
 
-### 4.3. Baseline phải bao gồm cách cấu hình được duy trì
+### 4.3. Baseline Must Include How Configuration Is Maintained
 
-Xóa một assignment bằng thao tác thủ công có thể chỉ có hiệu lực tới lần chạy tiếp theo của Terraform, công cụ đồng bộ nhóm hoặc reconciler nội bộ.
+Manually deleting an assignment may hold only until the next run of Terraform, a group-sync tool, or an internal reconciler.
 
-Trước khi cutover, xác định nguồn cấu hình có thẩm quyền:
+Before cutover, identify the authoritative configuration sources:
 
-- Hạ tầng được quản lý trong repository nào?
-- Hệ thống nào tự động tạo lại role hoặc assignment?
-- Có job đồng bộ từ directory hoặc ticketing không?
-- Pipeline nào có quyền sửa IAM?
-- Ai có thể thay policy ngoài quy trình?
+- Which repository manages the infrastructure?
+- Which system automatically recreates roles or assignments?
+- Are there sync jobs from directories or ticketing?
+- Which pipelines have permission to modify IAM?
+- Who can change policies out of process?
 
-Thay đổi phải được phản ánh tại nguồn cấu hình và kiểm chứng trên cloud thực tế. Một plan hợp lệ không chứng minh trạng thái đang chạy đã đúng; ngược lại, trạng thái hiện tại đúng cũng không chứng minh nó sẽ được giữ nguyên sau lần reconcile tiếp theo.
+Changes must be reflected in the configuration source and verified on the live cloud. A clean plan does not prove the running state is right; conversely, a right current state does not prove it will survive the next reconciliation run.
 
-## 5. Thiết kế role đích theo least privilege
+## 5. Design Target Roles Under Least Privilege
 
-### 5.1. Ánh xạ theo tác vụ và tài nguyên
+### 5.1. Map by Task and Resource
 
-Không ánh xạ chỉ bằng tên như “AdminOld” thành “AdminNew”. Một role quản trị cũ có thể chứa nhiều mục đích cần tách:
+Do not map by name alone, such as "AdminOld" to "AdminNew." A legacy admin role may contain multiple purposes needing separation:
 
-| Nhu cầu cũ | Hướng thiết kế đích | Ranh giới cần kiểm tra |
+| Legacy Need | Target Design Direction | Boundaries to Test |
 |---|---|---|
-| Xem trạng thái production | Role quan sát | Không đọc secret hoặc nội dung dữ liệu nhạy cảm ngoài nhu cầu |
-| Khởi động lại dịch vụ | Role vận hành có activation | Không tự sửa IAM hoặc danh tính runtime |
-| Triển khai phiên bản | Role dành cho pipeline | Giới hạn môi trường, artifact và tài nguyên |
-| Thay IAM | Role quản trị danh tính riêng | Phê duyệt độc lập và bằng chứng thay đổi |
-| Khôi phục khẩn cấp | Đường break-glass riêng | Kiểm tra định kỳ, giới hạn và cảnh báo mọi lần dùng |
+| View production status | Observer role | Cannot read secrets or sensitive data payloads beyond need |
+| Restart services | Operational role with activation | Cannot modify IAM or runtime identities itself |
+| Deploy releases | Pipeline-dedicated role | Restricted to specific environment, artifacts, and resources |
+| Modify IAM | Dedicated identity-admin role | Independent approval and change evidence |
+| Emergency recovery | Dedicated break-glass path | Periodic testing, limits, and alerts on every use |
 
-Các ranh giới trên là mục tiêu thiết kế. Phải kiểm thử cụ thể vì một hành động tưởng hẹp có thể mở ra đặc quyền khác. Ví dụ quyền triển khai mã vào một dịch vụ đang chạy với danh tính mạnh có thể cho phép mã đó sử dụng quyền runtime.
+These boundaries are design targets. Test specifically because a seemingly narrow action can open other privileges. For instance, deploying code to a running service with a strong identity may allow that code to exercise runtime privileges.
 
-Nếu nền tảng không hỗ trợ điều khiển ở độ chi tiết mong muốn, có thể giới hạn thêm bằng scope, tài nguyên trung gian, approval, môi trường thực thi và giám sát. Không mô tả một giới hạn là đã được cưỡng chế nếu nó chỉ tồn tại trong tài liệu quy trình.
+If the platform does not support controls at the desired granularity, constrain further via scopes, intermediate resources, approvals, execution environments, and monitoring. Do not describe a limit as enforced if it exists only in procedural documentation.
 
-### 5.2. Tách truy cập con người và workload
+### 5.2. Separate Human and Workload Access
 
-Đối với con người:
+For humans:
 
-- Dùng danh tính cá nhân để giữ khả năng quy trách nhiệm.
-- Yêu cầu xác thực phù hợp với mức đặc quyền, có thể gồm MFA và tín hiệu thiết bị.
-- Gắn activation với mục đích, ticket, scope và thời hạn.
-- Tách người yêu cầu và người phê duyệt cho tác vụ cần phân tách trách nhiệm.
-- Giới hạn khả năng chuyển tiếp sang role hoặc danh tính khác.
+- Use individual identities to preserve accountability.
+- Require authentication commensurate with privilege level, potentially including MFA and device signals.
+- Tie activation to purpose, ticket, scope, and duration.
+- Separate requester and approver for tasks requiring separation of duties.
+- Limit ability to chain into other roles or identities.
 
-Đối với workload:
+For workloads:
 
-- Dùng danh tính workload hoặc cơ chế federation phù hợp nếu nền tảng hỗ trợ.
-- Giới hạn issuer, audience, subject và claim liên quan tới repository, môi trường hoặc service cụ thể.
-- Phân biệt workload production và non-production.
-- Không áp dụng luồng MFA tương tác của người dùng cho một job tự động.
-- Kiểm soát credential bootstrap và quyền sửa cấu hình federation.
-- Có owner, lịch rà soát và cơ chế kết thúc quyền khi workload bị ngừng sử dụng.
+- Use workload identities or appropriate federation mechanisms if supported by the platform.
+- Restrict issuer, audience, subject, and claims tied to a specific repository, environment, or service.
+- Separate production and non-production workloads.
+- Do not apply interactive human MFA flows to automated jobs.
+- Control bootstrap credentials and permissions to edit federation config.
+- Establish an owner, review schedule, and deprovisioning mechanism when workloads retire.
 
-Không cấp workload một role con người chỉ để thuận tiện. Ngược lại, không cho quản trị viên dùng danh tính workload làm lối đi vòng approval.
+Do not grant a workload a human role just for convenience. Conversely, do not let administrators use workload identities to bypass approvals.
 
-### 5.3. Trust đích là một phần của thay đổi quyền
+### 5.3. Target Trust Is Part of the Permission Change
 
-Một permission policy rất hẹp vẫn có thể gây rủi ro nếu bất kỳ workload nào từ cùng một tổ chức đều có thể nhận role.
+A very narrow permission policy can still pose risk if any workload from the same organization can assume the role.
 
-Với federation, cần xác minh:
+For federation, verify:
 
-1. Nguồn phát token nào được tin cậy?
-2. Token được cấp cho đối tượng nhận nào?
-3. Subject hoặc tập claim có định danh đủ chặt workload không?
-4. Claim có do bên phát token bảo đảm hay do người gọi tự cung cấp?
-5. Những ai có thể sửa repository, nhánh, môi trường hoặc định nghĩa job mà trust đang dựa vào?
-6. Có đường dùng token từ môi trường thử nghiệm để nhận quyền production không?
+1. Which token issuer is trusted?
+2. For which audience are tokens issued?
+3. Do subject or claim sets tightly identify the workload?
+4. Are claims guaranteed by the token issuer or self-asserted by the caller?
+5. Who can modify the repository, branch, environment, or job definition the trust relies upon?
+6. Is there any path to use a test-environment token to obtain production privileges?
 
-Không dùng email, nhãn hoặc tên dễ đổi làm bằng chứng duy nhất cho danh tính nếu nền tảng có định danh ổn định và claim đáng tin cậy phù hợp hơn. Không giả định session tag hay thuộc tính truyền từ người gọi đã được xác minh ở mọi bước.
+Do not use easily changed emails, labels, or names as sole proof of identity when the platform offers immutable identifiers and reliable claims. Do not assume session tags or caller-passed attributes are verified at every step.
 
-## 6. Lập manifest và tiêu chí chấp nhận
+## 6. Build Manifests and Acceptance Criteria
 
-Manifest giúp nhóm triển khai đối chiếu từng role nguồn với thiết kế đích. Nó là hồ sơ thiết kế, không chứa token hoặc secret.
+Manifests help the deployment team reconcile each source role against the target design. They are design records, containing no tokens or secrets.
 
 ~~~yaml
 migration:
@@ -255,297 +255,297 @@ migration:
     rollbackUnit: service-and-principal-cohort
 ~~~
 
-Các trường thời gian chỉ ghi ý định thiết kế. Trước khi triển khai phải đối chiếu với giới hạn thực tế của nhà cung cấp, cơ chế PAM và dịch vụ đích. Nếu không thực thi được, cần sửa thiết kế hoặc ghi rõ kiểm soát bù và rủi ro đã được chấp thuận.
+Duration fields record design intent only. Before deployment, reconcile against actual limits of the provider, PAM mechanism, and target service. If unenforceable, revise the design or record compensating controls and accepted risk.
 
-Tiêu chí chấp nhận phải đo được. Ví dụ:
+Acceptance criteria must be measurable. For example:
 
-- Principal trong pilot hoàn thành các tác vụ vận hành đã xác định.
-- Principal ngoài pilot không nhận được role mới.
-- Activation production không tự phê duyệt.
-- Token không thể được nhận mới sau khi activation kết thúc.
-- Hành vi của token đã cấp và phiên dài hạn được kiểm tra, có thời hạn dư được ghi nhận.
-- Quyền IAM, đọc secret và scope ngoài kế hoạch bị từ chối.
-- Audit event truy ngược được về đúng người hoặc workload.
-- Assignment cũ bị gỡ tại nguồn cấu hình và trên cloud, không tự xuất hiện lại.
-- Có đường khẩn cấp đã được kiểm chứng nếu dịch vụ PAM không sẵn sàng.
+- Principals in the pilot complete defined operational tasks.
+- Principals outside the pilot cannot obtain the new role.
+- Production activations do not self-approve.
+- New tokens cannot be obtained after activation ends.
+- Behavior of already-issued tokens and long-lived sessions is tested, with residual duration recorded.
+- IAM edits, secret reads, and out-of-plan scopes are denied.
+- Audit events trace back to the exact person or workload.
+- Old assignments are removed in config source and cloud, and do not reappear.
+- A verified emergency path exists if the PAM service is unavailable.
 
-Mỗi tiêu chí cần người chịu trách nhiệm, phép thử và bằng chứng. Các ngưỡng thời gian được chọn theo rủi ro của hệ thống, không lấy một bộ số cố định làm tiêu chuẩn cho mọi môi trường.
+Each criterion requires an owner, test, and evidence. Time thresholds are chosen based on system risk, not a fixed set of numbers applied as a standard for every environment.
 
-## 7. Chuẩn bị pilot và kiểm thử
+## 7. Prepare Pilot and Testing
 
-### 7.1. Chọn pilot có tính đại diện
+### 7.1. Choose a Representative Pilot
 
-Pilot không nên chỉ gồm role chỉ đọc dễ chuyển. Nên có đại diện cho các đường chính:
+A pilot should not consist solely of easy-to-move read-only roles. It should represent primary patterns:
 
-- Một nhóm người dùng có activation tương tác.
-- Một workload chạy định kỳ.
-- Một pipeline có federation.
-- Một trường hợp truy cập chéo ranh giới account, project hoặc tenant nếu có.
-- Một tác vụ ít xảy ra nhưng quan trọng như bảo trì hoặc phục hồi.
+- A user group with interactive activation.
+- A scheduled workload.
+- A federated pipeline.
+- A cross-account, cross-project, or cross-tenant access case if applicable.
+- An infrequent yet critical task such as maintenance or recovery.
 
-Tập pilot phải đủ nhỏ để kiểm soát tác động. Những nhóm khác tiếp tục theo kế hoạch hiện tại cho tới khi được giao lịch chuyển rõ ràng.
+The pilot set must be small enough to contain impact. Other groups remain on the current plan until given an explicit migration schedule.
 
-### 7.2. Ma trận kiểm thử
+### 7.2. Test Matrix
 
-| Nhóm kiểm thử | Cách quan sát | Kết quả cần đạt |
+| Test Group | How to Observe | Required Outcome |
 |---|---|---|
-| Tác vụ được phép | Chạy bằng principal và scope pilot | Thành công, có audit |
-| Tác vụ ngoài nhu cầu | Gọi hành động không nằm trong hồ sơ quyền | Bị từ chối |
-| Sai principal | Dùng danh tính ngoài nhóm được phép | Không nhận được quyền |
-| Sai claim hoặc issuer | Dùng trường hợp âm có kiểm soát | Không được chấp nhận |
-| Sai môi trường | Workload thử nghiệm yêu cầu role production | Bị từ chối |
-| Hết activation | Thử nhận token mới | Không được cấp mới |
-| Token đã tồn tại | Thử hành động trước và sau mốc thu hồi | Khớp hành vi và thời hạn đã thiết kế |
-| Phiên dài hạn | Giữ kết nối qua mốc hết hạn | Hành vi được xác minh riêng |
-| Role chaining hoặc mạo danh | Thử đường chuyển sang danh tính khác | Chỉ đường đã phê duyệt hoạt động |
-| PAM hoặc IdP gián đoạn | Thực hiện bài diễn tập giới hạn | Kiểm soát truy cập và khôi phục theo thiết kế |
-| Reconcile cấu hình | Chạy quy trình quản lý cấu hình | Không phục hồi assignment cũ |
+| Permitted tasks | Execute with pilot principal and scope | Succeeds, with audit |
+| Out-of-need tasks | Call action outside permission profile | Denied |
+| Wrong principal | Use identity outside permitted group | Does not receive privileges |
+| Wrong claim or issuer | Use controlled negative case | Rejected |
+| Wrong environment | Test workload requests production role | Denied |
+| Activation expired | Attempt to obtain new token | Not newly issued |
+| Existing token | Attempt action before and after revocation point | Matches designed behavior and duration |
+| Long-lived session | Keep connection across expiration boundary | Behavior verified separately |
+| Role chaining or impersonation | Attempt transition to another identity | Only approved paths work |
+| PAM or IdP outage | Execute bounded drill | Access control and recovery match design |
+| Config reconciliation | Run configuration management process | Does not restore old assignments |
 
-Policy simulator hoặc công cụ phân tích tĩnh giúp phát hiện lỗi nhưng không thay thế thử nghiệm trên đường truy cập thật. Chúng có thể không bao quát mọi resource policy, điều kiện động, cache hoặc hành vi của dịch vụ đích.
+Policy simulators or static analyzers help catch bugs but do not replace testing on the real access path. They may not cover all resource policies, dynamic conditions, caches, or target service behaviors.
 
-Kiểm thử quyền âm phải sử dụng tài nguyên thử nghiệm và thao tác không gây thiệt hại. Không cần đọc dữ liệu nhạy cảm thật để chứng minh rằng quyền đọc dữ liệu đã bị từ chối.
+Negative permission tests must use test resources and non-destructive actions. Reading real sensitive data is unnecessary to prove data read access is denied.
 
-### 7.3. Bằng chứng cần giữ
+### 7.3. Evidence to Retain
 
-Mỗi phép thử nên lưu:
+Each test should store:
 
-- ID kế hoạch, role nguồn và role đích.
-- Phiên bản hoặc fingerprint của cấu hình policy và trust.
-- Principal thực hiện, scope và thời gian theo nguồn đồng hồ được thống nhất.
-- Request, approval và activation tương ứng.
-- Kết quả gọi API hoặc thao tác quản trị đã được làm sạch dữ liệu nhạy cảm.
-- Audit event ID, session ID hoặc correlation ID nếu có.
-- Kết quả mong đợi, kết quả thực tế và quyết định xử lý.
+- Plan ID, source role, and target role.
+- Version or fingerprint of policy and trust configurations.
+- Executing principal, scope, and timestamps using an agreed clock source.
+- Corresponding request, approval, and activation.
+- Sanitized API call or administrative operation results.
+- Audit event ID, session ID, or correlation ID if available.
+- Expected result, observed result, and resolution decision.
 
-Một mã HTTP hoặc một dòng “AccessDenied” riêng lẻ chưa chứng minh role mới đúng. Nó có thể xuất phát từ mạng, sai tài nguyên hoặc một policy khác. Phải đối chiếu danh tính, yêu cầu và policy hiệu lực của đúng trường hợp kiểm thử.
+A single HTTP code or "AccessDenied" line does not prove the new role is right. It could stem from networking, wrong resource, or another policy. Reconcile identity, request, and effective policies for that exact test case.
 
-## 8. Cutover theo từng đợt
+## 8. Phased Cutover
 
-Một quy trình thực tế có thể gồm các bước sau.
+A practical procedure can include the following steps.
 
-### Bước 1: Chốt baseline và cửa sổ thay đổi
+### Step 1: Lock Baseline and Change Window
 
-Ghi nhận cấu hình hiện tại, danh sách dependency, owner và cách truy cập khẩn cấp. Chốt nguồn cấu hình có thẩm quyền và cơ chế phát hiện drift. Nếu có thay đổi đồng thời vào IAM, phải đưa vào cùng quy trình hoặc tạm giới hạn chúng trong cửa sổ cutover.
+Record current configuration, dependency list, owners, and emergency access methods. Lock the authoritative configuration source and drift detection mechanism. If concurrent IAM changes exist, bring them into the same workflow or temporarily freeze them during the cutover window.
 
-Không vô hiệu hóa audit để giảm nhiễu trong đợt chuyển đổi.
+Do not disable auditing to reduce noise during the transition.
 
-### Bước 2: Tạo và kiểm tra đường đích
+### Step 2: Create and Verify Target Path
 
-Tạo role, trust, binding, workflow activation và log phù hợp. Ban đầu chỉ cho nhóm pilot hoặc workload đã chọn sử dụng. Kiểm tra quyền thực tế của tài khoản hoặc automation thực hiện migration; không cấp cho công cụ migration quyền quản trị toàn tổ chức lâu dài chỉ vì nó cần tạo một số assignment.
+Create roles, trust, bindings, activation workflows, and appropriate logging. Initially allow only the selected pilot group or workload. Check effective privileges of the migration execution account or automation; do not grant a migration tool permanent org-wide admin rights just because it needs to create some assignments.
 
-### Bước 3: Chuyển một đơn vị rollback
+### Step 3: Switch One Rollback Unit
 
-Với người dùng, chuyển một nhóm principal và một scope xác định. Với workload, cập nhật cấu hình nhận danh tính, tham chiếu role hoặc cơ chế token cho đúng deployment.
+For humans, switch one defined principal group and scope. For workloads, update identity-retrieval config, role references, or token mechanisms for the specific deployment.
 
-Sau cập nhật, phải chứng minh tác vụ đang dùng danh tính mới. Một job chạy thành công có thể vẫn đang dùng credential cũ do thứ tự lựa chọn credential của SDK, cache, biến môi trường hoặc cấu hình còn sót.
+After updating, prove the task is using the new identity. A succeeding job may still be using old credentials due to SDK credential provider chain order, caches, environment variables, or leftover configs.
 
-### Bước 4: Quan sát và đối chiếu
+### Step 4: Observe and Reconcile
 
-Theo dõi lỗi xác thực, lỗi phân quyền, số lần activation, các quyền nhạy cảm và audit correlation. So sánh với lịch tác vụ thực, kể cả job theo lịch chưa chạy ngay sau triển khai.
+Monitor authentication errors, authorization errors, activation counts, sensitive permissions, and audit correlation. Compare against real task schedules, including scheduled jobs that have not run immediately post-deploy.
 
-Không tự động bổ sung wildcard permission khi gặp một lỗi từ chối. Tìm hành động, tài nguyên, principal và điều kiện gây lỗi; xác định nhu cầu rồi mới chỉnh phạm vi nhỏ nhất cần thiết.
+Do not automatically add wildcard permissions when hitting a denial error. Find the failing action, resource, principal, and condition; confirm the need before adjusting to the narrowest scope required.
 
-### Bước 5: Ngăn cấp mới qua đường nguồn
+### Step 5: Block New Issuance via Source Path
 
-Tùy nền tảng và mô hình, có thể phải gỡ binding cũ, thay trust, khóa khả năng nhận role hoặc vô hiệu hóa credential dài hạn. Các hành động phải được lựa chọn theo cơ chế thực tế, có kiểm thử và có owner.
+Depending on platform and model, it may be necessary to remove old bindings, update trust, lock role-assumption paths, or disable long-lived credentials. Actions must be chosen per actual mechanism, tested, and owned.
 
-Mục tiêu ở bước này là không phát sinh thêm quyền qua đường cũ. Chưa được kết luận rằng mọi token hoặc phiên đã tồn tại đều chấm dứt.
+The goal here is preventing new privilege issuance via the old path. Do not yet conclude that all existing tokens or sessions have terminated.
 
-### Bước 6: Xử lý token, phiên và kết nối cũ
+### Step 6: Handle Old Tokens, Sessions, and Connections
 
-Xác định những token đã được cấp, khả năng revoke, thời hạn còn lại và các dịch vụ vẫn chấp nhận chúng. Khi có chức năng thu hồi, phải kiểm tra phạm vi áp dụng và hiệu quả đối với đúng loại token.
+Identify issued tokens, revocation capability, remaining lifetimes, and services still accepting them. Where revocation features exist, test actual scope and effectiveness on the specific token type.
 
-Nếu không thể thu hồi ngay, cần chặn nhận mới, áp dụng biện pháp hạn chế phù hợp nếu có, theo dõi tới khi hết thời gian dư và xác minh không còn sử dụng. Với đặc quyền rủi ro cao, thời gian dư không chấp nhận được có thể là lý do chưa cho phép cutover.
+If immediate revocation is impossible, block new issuance, apply suitable restrictions if available, monitor until residual lifetimes expire, and verify no usage remains. For high-risk privileges, unacceptable residual duration may be grounds to block cutover.
 
-Đổi trust hoặc xóa role không được mặc định là cách vô hiệu hóa tức thì mọi token và kết nối đã cấp.
+Changing trust or deleting a role must not be assumed to instantly invalidate all issued tokens and connections.
 
-### Bước 7: Dọn đường cũ và chốt đợt
+### Step 7: Clean Up Legacy Paths and Close Wave
 
-Loại bỏ tham chiếu cũ trong pipeline, script, tài liệu vận hành và cấu hình. Gỡ nhóm hoặc assignment không còn cần; xử lý credential, secret và quyền automation migration theo kế hoạch.
+Remove old references in pipelines, scripts, runbooks, and configs. Remove unneeded groups or assignments; dispose of credentials, secrets, and migration automation privileges per plan.
 
-Sau một chu kỳ reconcile, kiểm tra đường cũ không được tạo lại. Giữ bản cấu hình và bằng chứng theo thời hạn lưu trữ đã xác định, nhưng không giữ credential hoạt động để làm “backup”.
+After one reconciliation cycle, verify legacy paths are not recreated. Retain configurations and evidence per defined retention periods, without keeping active credentials as a "backup."
 
-Chỉ mở đợt kế tiếp khi tiêu chí của đợt hiện tại đạt hoặc những tồn tại đã có quyết định xử lý rõ ràng.
+Proceed to the next wave only when current wave criteria pass or open items have explicit resolution decisions.
 
-## 9. Đồng tồn tại và rollback có kiểm soát
+## 9. Coexistence and Controlled Rollback
 
-### 9.1. Đồng tồn tại phải có giới hạn
+### 9.1. Coexistence Must Be Bounded
 
-Trong pilot, đường cũ và mới có thể cùng tồn tại trong một khoảng thời gian. Điều đó tạo ra nguy cơ quyền hiệu lực lớn hơn thiết kế đích.
+During a pilot, old and new paths may coexist for a period. That creates risk of effective permissions exceeding the target design.
 
-Ví dụ người dùng đã nhận role mới chỉ cho phép restart nhưng vẫn thuộc nhóm quản trị cũ. Một phép thử restart thành công không chứng minh quyền mới là đủ, và một phép thử đọc secret thành công có thể đến từ nhóm cũ.
+For example, a user receives a new role allowing only restarts while still belonging to the old admin group. A successful restart test does not prove new privileges suffice, and a successful secret read might come from the old group.
 
-Cần xác minh riêng danh tính và đường cấp quyền được dùng trong phép thử. Khi thử quyền âm của role mới, tránh để quyền khác của cùng principal làm sai kết quả; sử dụng principal hoặc phiên kiểm thử có quyền được kiểm soát.
+Verify separately which identity and grant path was used during testing. When negative-testing the new role, avoid letting other privileges of the same principal skew results; use a controlled test principal or session.
 
-Khoảng đồng tồn tại cần có:
+Coexistence windows require:
 
-- Mục đích, phạm vi và thời điểm kết thúc.
-- Danh sách principal còn dùng đường cũ.
-- Cảnh báo cho hoạt động từ đường cũ sau cutover.
-- Người có quyền quyết định kéo dài.
-- Tiêu chí đóng và bằng chứng thu hồi.
+- Purpose, scope, and end timestamp.
+- List of principals still using the legacy path.
+- Alerts for legacy-path activity post-cutover.
+- Authority permitted to approve extensions.
+- Closure criteria and revocation evidence.
 
-### 9.2. Rollback theo nguyên nhân
+### 9.2. Rollback by Root Cause
 
-Rollback là khôi phục khả năng thực hiện tác vụ cần thiết trong một phạm vi đã xác định. Nó không đồng nghĩa khôi phục toàn bộ đặc quyền cũ.
+Rollback restores capability to perform necessary tasks within a defined scope. It does not mean restoring all legacy privileges.
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Thiếu permission cho một tác vụ hợp lệ | Bổ sung tối thiểu qua quy trình hoặc rollback riêng workload |
-| Sai claim khiến workload không nhận được role | Sửa trust có kiểm chứng hoặc quay lại cấu hình nhận danh tính của deployment |
-| Lỗi dịch vụ PAM | Dùng đường khẩn cấp đã phê duyệt theo runbook |
-| Role mới cấp quyền vượt phạm vi | Ngăn nhận mới, xử lý phiên và sửa policy trước khi tiếp tục |
-| Credential hoặc role cũ nghi bị lộ | Cô lập và thay credential; không bật lại đường bị nghi ngờ |
-| Hệ thống tự tạo lại binding cũ | Sửa nguồn cấu hình và reconciler, rồi xác minh trạng thái |
+| Missing permission for a valid task | Add minimally via process or roll back specific workload |
+| Claim mismatch preventing workload from assuming role | Fix trust with verification or revert deployment identity config |
+| PAM service failure | Use approved emergency path per runbook |
+| New role grants excessive scope | Block new issuance, handle sessions, and fix policy before continuing |
+| Legacy credential or role suspected compromised | Isolate and rotate credentials; do not re-enable suspected path |
+| System recreates old bindings automatically | Fix config source and reconciler, then verify state |
 
-Một trigger rollback nên cụ thể, chẳng hạn tác vụ production quan trọng bị chặn ngoài thời gian khôi phục cho phép, hoặc mất audit correlation cho đặc quyền. Giá trị ngưỡng do owner quyết định trước cutover.
+A rollback trigger should be specific, such as a critical production task blocked beyond allowed recovery time, or loss of audit correlation for privileged access. Thresholds are set by owners prior to cutover.
 
-Mỗi rollback phải ghi lại trạng thái trước và sau, principal được khôi phục quyền, thời hạn ngoại lệ và kế hoạch quay lại role đích. Nếu cần cấp quyền tạm, quyền đó cũng phải có người chịu trách nhiệm và thời điểm thu hồi.
+Each rollback must log before/after state, principals whose access was restored, exception expiration, and plan to return to the target role. If temporary privileges are needed, they must also have an owner and revocation timestamp.
 
-## 10. Ví dụ: chuyển role vận hành production sang PAM
+## 10. Example: Moving a Production Operations Role to PAM
 
-### 10.1. Trạng thái nguồn
+### 10.1. Source State
 
-Nhóm vận hành dùng một role chung có quyền rộng trên toàn môi trường production. Một nhóm directory có thể nhận role bất kỳ lúc nào. Pipeline triển khai cũng dùng role này qua credential được lưu trong hệ thống CI.
+The operations team uses one shared role with broad permissions across all of production. A directory group can assume the role at any time. Deployment pipelines also use this role via credentials stored in the CI system.
 
-Vấn đề:
+Problems:
 
-- Không tách quản trị viên với pipeline.
-- Người dùng có quyền thường trực.
-- Một phạm vi bị lỗi hoặc bị xâm nhập có thể ảnh hưởng nhiều dịch vụ.
-- Khó phân biệt thao tác con người với automation.
-- Credential CI tồn tại lâu hơn một lần chạy.
+- No separation between administrators and pipelines.
+- Users hold standing privileges.
+- One compromised or misconfigured scope affects multiple services.
+- Hard to distinguish human actions from automation.
+- CI credentials live longer than a single run.
 
-### 10.2. Thiết kế đích
+### 10.2. Target Design
 
-Tách thành ba đường:
+Split into three paths:
 
-1. Role quan sát dành cho người dùng trong scope dịch vụ.
-2. Role vận hành JIT cho các tác vụ đã xác định, cần approval khi vào production.
-3. Role triển khai dành riêng cho workload CI, dùng federation và giới hạn trust theo workload và môi trường.
+1. Observer role for users within service scope.
+2. JIT operations role for defined tasks, requiring approval in production.
+3. Dedicated deployment role for CI workloads, using federation and trust restricted by workload and environment.
 
-Quản trị IAM vẫn nằm ở đường riêng. Nếu pipeline cần gán danh tính runtime, quyền đó được phân tích riêng để ngăn việc chọn tùy ý một danh tính mạnh hơn.
+IAM administration remains on a separate path. If the pipeline must assign runtime identities, that permission is analyzed separately to prevent arbitrarily selecting a stronger identity.
 
-### 10.3. Trình tự chuyển
+### 10.3. Transition Sequence
 
 ~~~text
-Kiểm kê role chung và dependency
-  -> Tạo ba đường đích, cấu hình audit
-  -> Pilot nhóm vận hành + một pipeline
-  -> Chứng minh tác vụ dùng đúng danh tính mới
-  -> Kiểm thử âm và hành vi hết activation/token
-  -> Chặn nhận role chung qua cả người dùng và CI
-  -> Xử lý phiên/credential cũ
-  -> Kiểm tra reconcile và đóng role nguồn
+Inventory shared role and dependencies
+  -> Create three target paths, configure auditing
+  -> Pilot operations group + one pipeline
+  -> Prove tasks use exact new identities
+  -> Run negative tests and activation/token expiration behavior
+  -> Block assuming shared role by both humans and CI
+  -> Handle remaining sessions/credentials
+  -> Verify reconciliation and close source role
 ~~~
 
-Hai phép thử đặc biệt quan trọng:
+Two especially important tests:
 
-- Người dùng vận hành không thể sửa trust của role triển khai.
-- Workload CI ngoài môi trường được chấp thuận không thể nhận role production.
+- Operations users cannot edit trust on the deployment role.
+- CI workloads outside approved environments cannot assume the production role.
 
-Sau cutover, nếu job vẫn thành công nhưng log cho thấy principal cũ, đợt chuyển chưa đạt. Cần tìm credential cũ hoặc đường fallback trước khi xóa cấu hình nguồn.
+Post-cutover, if the job still succeeds yet logs show the old principal, the transition has failed. Locate the old credential or fallback path before deleting source configurations.
 
-### 10.4. Bằng chứng đóng đợt
+### 10.4. Wave Closure Evidence
 
-Hồ sơ kết thúc gồm mapping role, kết quả test, request và approval mẫu, audit của thao tác đích, bằng chứng không nhận thêm token qua đường cũ, kết quả kiểm tra phiên tồn dư và kết quả reconcile.
+Closure records include role mappings, test results, sample requests and approvals, target operation audits, proof no new tokens are issued via old paths, residual session check results, and reconciliation results.
 
-Chủ dịch vụ xác nhận cả tác vụ thường ngày và tác vụ theo lịch đã được bao phủ. Nhóm IAM xác nhận trust và quyền không mở rộng ngoài thiết kế. Nhóm vận hành giữ runbook khôi phục đã cập nhật.
+The service owner confirms both routine and scheduled tasks are covered. The IAM team confirms trust and permissions did not expand beyond design. Operations keeps updated recovery runbooks.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Mistakes and How to Fix Them
 
-### Lỗi 1: Sao chép nguyên policy quản trị cũ
+### Mistake 1: Copying Legacy Admin Policies Verbatim
 
-**Biểu hiện:** role mới vẫn có quyền rộng, chỉ khác tên và công cụ cấp quyền.
+**Symptom:** new role still has broad privileges, differing only in name and granting tool.
 
-**Xử lý:** phân loại tác vụ, tách người và máy, thu hẹp scope, kiểm tra quyền bắc cầu. Với quyền chưa thể thu hẹp, ghi rõ lý do và kế hoạch xử lý thay vì coi migration đã giải quyết least privilege.
+**Resolution:** classify tasks, separate humans and machines, narrow scope, inspect transitive privileges. For privileges not yet reducible, document reason and remediation plan instead of claiming migration solved least privilege.
 
-### Lỗi 2: Chỉ đổi permission, bỏ qua trust
+### Mistake 2: Changing Only Permissions, Ignoring Trust
 
-**Biểu hiện:** workload hoặc principal ngoài kế hoạch vẫn có thể nhận role.
+**Symptom:** unintended workloads or principals can still assume the role.
 
-**Xử lý:** rà issuer, audience, subject, assignment, nhóm lồng nhau và quyền sửa cấu hình nguồn. Chạy trường hợp âm cho principal và môi trường sai.
+**Resolution:** review issuers, audiences, subjects, assignments, nested groups, and config-edit permissions. Run negative cases for wrong principals and wrong environments.
 
-### Lỗi 3: Cho rằng hết approval là hết quyền
+### Mistake 3: Assuming Approval Expiry Equals Privilege Expiry
 
-**Biểu hiện:** sau khi activation kết thúc, token đã cấp vẫn gọi được API.
+**Symptom:** after activation ends, already-issued tokens can still call APIs.
 
-**Xử lý:** tách vòng đời approval, assignment, token và kết nối. Kiểm tra khả năng revoke thực tế; giới hạn token và renewal từ đầu theo nhu cầu.
+**Resolution:** separate approval, assignment, token, and connection lifecycles. Check real revocation capability; constrain tokens and renewals upfront as needed.
 
-### Lỗi 4: Chỉ kiểm thử “happy path”
+### Mistake 4: Testing Only the "Happy Path"
 
-**Biểu hiện:** tác vụ cần thiết chạy được nhưng chưa biết người dùng có đọc secret hoặc sửa IAM được không.
+**Symptom:** required tasks run, yet it is unknown whether users can read secrets or modify IAM.
 
-**Xử lý:** lập ma trận negative test trước cutover, dùng principal có quyền được kiểm soát và đối chiếu log quyết định truy cập.
+**Resolution:** build a negative test matrix before cutover, use controlled-privilege principals, and reconcile access decision logs.
 
-### Lỗi 5: Giữ credential cũ để dự phòng vô thời hạn
+### Mistake 5: Keeping Old Credentials Indefinitely as a Backup
 
-**Biểu hiện:** mọi tác vụ đã chuyển nhưng key cũ vẫn còn trong CI hoặc secret store.
+**Symptom:** all tasks migrated, yet old keys remain in CI or secret stores.
 
-**Xử lý:** xác định owner, hạn chót và bằng chứng vô hiệu hóa; thay đường dự phòng bằng runbook khẩn cấp được kiểm soát.
+**Resolution:** assign owner, deadline, and deactivation evidence; replace backup keys with a controlled emergency runbook.
 
-### Lỗi 6: Đánh giá quyền bằng log sử dụng duy nhất
+### Mistake 6: Evaluating Privileges Solely from Usage Logs
 
-**Biểu hiện:** loại bỏ quyền cho tác vụ phục hồi chưa xuất hiện trong kỳ log.
+**Symptom:** removing privileges needed for recovery tasks that did not appear in the log window.
 
-**Xử lý:** bổ sung lịch công việc, diễn tập, xác nhận owner và tài liệu dependency. Coi log là bằng chứng về điều đã thấy, không phải toàn bộ nhu cầu hợp lệ.
+**Resolution:** supplement with job schedules, drills, owner confirmations, and dependency docs. Treat logs as evidence of what was observed, not all valid needs.
 
-### Lỗi 7: Gỡ quyền trên cloud nhưng giữ cấu hình cũ trong mã
+### Mistake 7: Removing Cloud Privileges While Leaving Old Code Configs
 
-**Biểu hiện:** assignment quay trở lại sau một lần deploy.
+**Symptom:** assignments reappear after a deployment.
 
-**Xử lý:** sửa nguồn cấu hình, chặn pipeline tái tạo đường cũ, kiểm tra drift sau reconcile.
+**Resolution:** update config sources, block pipelines from recreating old paths, check drift after reconciliation.
 
-### Lỗi 8: Audit chỉ ghi danh tính broker hoặc role chung
+### Mistake 8: Audits Record Only Broker or Shared Role Identity
 
-**Biểu hiện:** thấy có thao tác đặc quyền nhưng không truy ra người yêu cầu hoặc lần chạy workload.
+**Symptom:** privileged actions are seen, yet cannot be traced back to requester or workload run.
 
-**Xử lý:** bảo toàn chuỗi định danh từ request tới session và cloud event bằng các cơ chế nền tảng hỗ trợ. Kiểm tra claim và nhãn tương quan có độ tin cậy, không chỉ dựa vào chuỗi do người gọi tự đặt.
+**Resolution:** preserve identity chain from request to session and cloud events via platform-supported mechanisms. Verify trust in claims and correlation labels, rather than relying solely on caller-supplied strings.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-### Đề bài
+### Problem Statement
 
-Một dịch vụ thanh toán có ba nhu cầu:
+A payment service has three needs:
 
-- Nhóm vận hành xem log và restart dịch vụ.
-- Pipeline triển khai phiên bản production.
-- Nhóm bảo mật sửa assignment khi có yêu cầu đã duyệt.
+- Operations team views logs and restarts services.
+- Pipeline deploys production releases.
+- Security team modifies assignments upon approved requests.
 
-Hiện tất cả dùng một role quản trị chung. Role này có credential dài hạn trong CI; nhóm vận hành có thể nhận role bất kỳ lúc nào. Một job đối soát chạy mỗi tuần cũng đang dùng role nhưng chưa có owner trong danh sách migration.
+Currently all use one shared administrative role. This role has long-lived credentials in CI; operations can assume the role at any time. A weekly reconciliation job also uses the role but lacks an owner in the migration list.
 
-Hãy lập phương án di chuyển cloud role sang PAM.
+Create a plan to migrate this cloud role to PAM.
 
-### Sản phẩm cần tạo
+### Required Deliverables
 
-1. Hồ sơ role nguồn, principal và dependency, bao gồm job đối soát.
-2. Mapping role đích theo tác vụ, scope và loại danh tính.
-3. Thiết kế trust và thời hạn cho con người và workload.
-4. Ma trận ít nhất tám trường hợp kiểm thử có cả quyền âm.
-5. Runbook cutover theo từng đơn vị rollback.
-6. Tiêu chí đóng đường cũ và hồ sơ bằng chứng.
+1. Profile of the source role, principals, and dependencies, including the reconciliation job.
+2. Target role mapping by task, scope, and identity type.
+3. Trust and duration design for humans and workloads.
+4. Test matrix of at least eight test cases including negative permissions.
+5. Cutover runbook by rollback unit.
+6. Criteria to close legacy paths and evidence record.
 
-Không đưa secret hoặc token thật vào hồ sơ bài tập.
+Do not include real secrets or tokens in exercise artifacts.
 
-### Gợi ý tự đánh giá
+### Self-Assessment Prompts
 
-- Job đối soát có owner và tác vụ được xác nhận trước khi chuyển hoặc gỡ quyền không?
-- Pipeline có thể chọn danh tính runtime tùy ý hoặc sửa trust của chính mình không?
-- Người vận hành có thể vượt approval qua nhóm cũ hay role chaining không?
-- Quyền triển khai có gián tiếp cho phép mã chạy với danh tính mạnh hơn không?
-- Có kiểm tra credential provider chain để chứng minh CI dùng đường mới không?
-- Có kiểm thử token đã tồn tại sau khi activation hết hạn không?
-- Rollback có phục hồi credential nghi bị lộ không?
-- Reconciler có khả năng tạo lại assignment cũ không?
-- Có thể nối một cloud event với đúng người dùng hoặc lần chạy workload không?
-- Tiêu chí hoàn tất có bao gồm thu hồi đường cũ thay vì chỉ tạo role mới không?
+- Does the reconciliation job have a confirmed owner and tasks before moving or removing privileges?
+- Can the pipeline choose arbitrary runtime identities or edit its own trust?
+- Can operators bypass approvals via old groups or role chaining?
+- Does deployment permission indirectly allow running code under a stronger identity?
+- Was the credential provider chain checked to prove CI uses the new path?
+- Were existing tokens tested after activation expiration?
+- Does rollback restore suspected compromised credentials?
+- Can the reconciler recreate old assignments?
+- Can a cloud event be linked to the exact user or workload run?
+- Do completion criteria include revoking old paths rather than merely creating new roles?
 
-Một phương án hợp lý sẽ tách vận hành, triển khai và quản trị IAM; xử lý job đối soát như một workload có owner riêng; kiểm tra trust, quyền bắc cầu và phiên tồn dư; đồng thời giữ phạm vi rollback đủ nhỏ để khôi phục dịch vụ có kiểm soát.
+A sound plan separates operations, deployment, and IAM administration; treats the reconciliation job as an owned workload; verifies trust, transitive privileges, and residual sessions; and keeps rollback scope small enough for controlled service recovery.
 
-## 13. Điểm cần ghi nhớ
+## 13. Key Takeaways
 
-Di chuyển cloud role trong PAM là chuyển toàn bộ đường cấp và sử dụng đặc quyền: principal, trust, permission, assignment, token, audit và cơ chế thu hồi.
+Migrating cloud roles in PAM means migrating the entire privilege-granting and usage path: principal, trust, permissions, assignments, tokens, audits, and revocation mechanisms.
 
-Role đích phải được chứng minh bằng tác vụ được phép, tác vụ bị từ chối và khả năng quy trách nhiệm. Hết approval, gỡ binding hoặc thay trust không tự chứng minh rằng mọi token đã ngừng hoạt động.
+Target roles must be proven through permitted tasks, denied tasks, and accountability. Expiring approvals, removing bindings, or changing trust does not by itself prove all tokens stopped working.
 
-Đợt migration chỉ đóng khi đường mới đáp ứng nhu cầu, đường cũ không còn cấp hoặc duy trì quyền ngoài kế hoạch, cấu hình không tái tạo đặc quyền cũ và bằng chứng đủ để một người khác kiểm tra lại quyết định chuyển đổi.
+A migration wave closes only when new paths meet needs, legacy paths no longer grant or sustain unplanned privileges, configurations do not recreate old privileges, and evidence suffices for another reviewer to audit the transition decision.

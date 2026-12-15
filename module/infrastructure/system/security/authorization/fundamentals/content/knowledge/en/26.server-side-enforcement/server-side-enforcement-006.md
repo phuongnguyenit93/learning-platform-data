@@ -1,32 +1,32 @@
-# Không dựa vào UI ẩn nút — Thực thi phân quyền tại server
+# Do Not Rely on Hidden UI Buttons — Enforcing Authorization on the Server
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyền truy cập được quyết định dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Chủ đề **“Không dựa vào UI ẩn nút”** của chương **Server-side enforcement** nhấn mạnh ranh giới tin cậy quan trọng nhất khi triển khai phân quyền: **giao diện người dùng không phải nơi có thẩm quyền quyết định hành động nào được phép thực thi**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions depend on **subject, action, resource, and context**. The **"Do Not Rely on Hidden UI Buttons"** topic in the **Server-side enforcement** chapter emphasizes the single most important trust boundary in authorization implementation: **the user interface has no authority to decide which actions are permitted to execute**.
 
-Ví dụ, ứng dụng chỉ hiển thị nút **Duyệt hóa đơn** cho nhân viên kế toán có quyền. Nhưng dù nút bị ẩn, disabled, xóa khỏi DOM hoặc trang quản trị không có trong menu, trình duyệt và những client khác vẫn có thể gửi một yêu cầu HTTP trực tiếp. Nếu API chỉ tin rằng “người không được phép sẽ không thấy nút”, một user có phiên đăng nhập hợp lệ nhưng thiếu quyền có thể thực hiện hành động quản trị.
+For example, an application displays the **Approve invoice** button only to authorized accounting staff. Yet even if the button is hidden, disabled, removed from the DOM, or the admin page is omitted from the navigation menu, browsers and other clients can still issue direct HTTP requests. If the API simply assumes "unauthorized users won't see the button," any logged-in user lacking permissions can perform administrative actions.
 
-> **Nguyên tắc phải nhớ:** **Ẩn nút là quyết định trải nghiệm (UX); kiểm tra quyền ở server mới là kiểm soát bảo mật.** Mỗi đường thực thi có thể đọc dữ liệu, thay đổi trạng thái hoặc tạo side effect phải tự bảo đảm rằng caller được phép làm **đúng action trên đúng resource trong đúng tenant và context hiện hành**.
+> **Core rule to remember:** **Hiding a button is a user-experience (UX) decision; checking permissions on the server is a security control.** Every execution path that can read data, mutate state, or cause side effects must independently verify that the caller is allowed to perform **the exact action on the exact resource in the exact tenant and current context**.
 
-Bài học dùng tình huống SaaS nhiều tenant để minh họa RBAC, ABAC, object-level permission, nguyên tắc ít đặc quyền, kiểm toán và kiểm thử chống truy cập trái phép. Mã nguồn là ví dụ giáo dục, không phải module production đã triển khai đầy đủ.
+This lesson uses a multi-tenant SaaS scenario to illustrate RBAC, ABAC, object-level permissions, least privilege, auditing, and testing against unauthorized access. Code samples are educational examples, not complete production-ready modules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao `display:none`, `disabled`, conditional rendering hoặc ẩn route khỏi menu **không ngăn được request trái quyền**.
-2. Phân biệt **authentication**, **authorization**, validation, bảo vệ CSRF và kiểm soát trình duyệt.
-3. Xác định **Policy Enforcement Point (PEP)** tại server và tích hợp quyết định từ PDP/PIP trước business operation.
-4. Kiểm tra quyền theo subject–action–resource–context, kết hợp role đúng tenant, owner/ACL, field và trạng thái quy trình.
-5. Thiết kế UI hiển thị năng lực (*capabilities*) mà không sử dụng kết quả hiển thị làm bằng chứng cấp quyền.
-6. Áp dụng kiểm tra tương đương cho REST, GraphQL, RPC, job worker, file download, background event và đường API cũ.
-7. Viết negative tests xác nhận **request bị từ chối và không có side effect**, kể cả khi người dùng thay URL, ID, method hoặc client.
-8. Xử lý lỗi authorization và audit theo hướng **deny by default**, **least privilege** và **fail closed**.
+1. Explain why `display:none`, `disabled`, conditional rendering, or hiding routes from menus **cannot stop unauthorized requests**.
+2. Distinguish **authentication**, **authorization**, validation, CSRF protection, and browser controls.
+3. Identify the server-side **Policy Enforcement Point (PEP)** and integrate PDP/PIP decisions prior to business operations.
+4. Check permissions by subject–action–resource–context, combining tenant-scoped roles, owner/ACL, fields, and workflow state.
+5. Design UIs that display *capabilities* without using display results as authorization proof.
+6. Apply equivalent checks across REST, GraphQL, RPC, job workers, file downloads, background events, and legacy API paths.
+7. Write negative tests confirming **requests are rejected with zero side effects**, even when users alter URLs, IDs, methods, or clients.
+8. Handle authorization errors and auditing following **deny by default**, **least privilege**, and **fail closed**.
 
-## 2. Vì sao ẩn nút không chặn được hành động?
+## 2. Why Does Hiding a Button Not Stop the Action?
 
-Khi tải trang, client thường nhận HTML, JavaScript, dữ liệu API và một credential/session. Mã JavaScript chạy trên thiết bị **do người dùng kiểm soát**; người dùng có thể xem, thay đổi hoặc không chạy mã giao diện đó.
+When loading a page, the client typically receives HTML, JavaScript, API data, and a credential/session. JavaScript executes on a device **controlled by the user**; the user can inspect, modify, or skip that UI code entirely.
 
 ```tsx
-// Chỉ quyết định giao diện. Không phải authorization enforcement.
+// Governs UI rendering only. NOT authorization enforcement.
 function InvoiceActions({
   canApprove,
   onApprove
@@ -38,7 +38,7 @@ function InvoiceActions({
     <section>
       {canApprove && (
         <button type="button" onClick={onApprove}>
-          Duyệt hóa đơn
+          Approve invoice
         </button>
       )}
     </section>
@@ -46,34 +46,34 @@ function InvoiceActions({
 }
 ```
 
-Khi `canApprove=false`, nút không được render. Điều đó **không biến endpoint duyệt hóa đơn thành endpoint được bảo vệ**: API vẫn cần phân quyền trên mỗi request.
+When `canApprove=false`, the button is not rendered. That **does not turn the invoice approval endpoint into a protected endpoint**: the API still must authorize every request.
 
-### Những thao tác UI dễ bị hiểu nhầm
+### UI Restrictions Commonly Mistaken for Security
 
-| Cách giới hạn trên client | Hiệu quả UX | Có ngăn gọi API trái quyền không? |
+| Client-Side Restriction | UX Effect | Stops Unauthorized API Calls? |
 | --- | --- | --- |
-| `display: none` hoặc `visibility: hidden` | Không hiển thị | **Không** |
-| `disabled` trên `button` | Hạn chế tương tác thông thường | **Không** |
-| Không render component theo role | Giao diện gọn, giảm nhầm lẫn | **Không** |
-| Bỏ route khỏi menu/sidebar | Người dùng ít thấy chức năng | **Không** |
-| Frontend route guard, redirect về trang khác | Điều hướng thân thiện | **Không** |
-| Chỉ cho click khi `canApprove=true` | Giảm thao tác không hợp lệ | **Không** |
-| Kiểm tra quyền khi request đến server | Chặn hành động nếu thiếu quyền | **Có, nếu kiểm tra đúng và enforce trước side effect** |
+| `display: none` or `visibility: hidden` | Visually hidden | **No** |
+| `disabled` on `button` | Prevents normal clicks | **No** |
+| Not rendering component by role | Cleaner UI, fewer mistakes | **No** |
+| Omitting route from menu/sidebar | Less discoverable to users | **No** |
+| Frontend route guard redirecting elsewhere | Friendly navigation | **No** |
+| Allowing click only when `canApprove=true` | Reduces invalid user actions | **No** |
+| Checking permissions when request hits server | Blocks action if unauthorized | **Yes, if checked accurately and enforced before side effects** |
 
-Lý do không phụ thuộc vào công nghệ React, Vue, Angular hay HTML thuần. **Mọi client không đáng tin để tự quyết định quyền**, kể cả mobile app, desktop client, CLI hoặc tích hợp đối tác.
+This holds true regardless of React, Vue, Angular, or plain HTML. **No client can be trusted to decide permissions itself**, including mobile apps, desktop clients, CLIs, or partner integrations.
 
-## 3. Tình huống xuyên suốt: nút duyệt hóa đơn trong SaaS
+## 3. Running Scenario: Invoice Approval Button in SaaS
 
-Giả sử ứng dụng quản lý hóa đơn cho hai tenant:
+Suppose an invoicing app serves two tenants:
 
 ```text
 Tenant: org_a
-  Alice: creator/editor, tạo invoice_a7
-  Bob: finance_approver, hạn mức 50 triệu VND
-  Minh: viewer, chỉ được đọc metadata
+  Alice: creator/editor, created invoice_a7
+  Bob: finance_approver, limit 50 million VND
+  Minh: viewer, may only read metadata
 
 Tenant: org_b
-  Lan: finance_approver tại org_b
+  Lan: finance_approver in org_b
   Invoice: invoice_b9
 
 Invoice invoice_a7:
@@ -83,16 +83,16 @@ Invoice invoice_a7:
   amountVnd = 12_000_000
 ```
 
-**Chính sách minh họa:**
+**Illustrative policy:**
 
-- Hành động `invoice:read` có quyền riêng với `invoice:approve`.
-- Để approve, actor phải có `finance_approver` **trong tenant thật của invoice**, membership còn hiệu lực và hạn mức đủ.
-- Invoice phải ở trạng thái `submitted`; không duyệt lại `approved` hoặc `cancelled`.
-- Actor **không được tự duyệt hóa đơn do mình tạo** (quy tắc SoD maker–checker).
-- Những rule ABAC khác, như MFA còn hợp lệ hoặc chính sách theo mức tiền, có thể áp dụng.
-- Một `explicit deny` có hiệu lực, nếu chính sách hỗ trợ, không được bị một rule allow khác vô tình ghi đè.
+- `invoice:read` has separate permissions from `invoice:approve`.
+- To approve, the actor must hold `finance_approver` **in the invoice's real tenant**, with active membership and sufficient limit.
+- The invoice must be in `submitted` status; never re-approve `approved` or `cancelled`.
+- The actor **cannot self-approve an invoice they created** (maker–checker SoD rule).
+- Additional ABAC rules, such as valid recent MFA or amount-tier policies, may apply.
+- An active `explicit deny`, if supported by policy, must never be accidentally overridden by an allow rule.
 
-Khi Minh đăng nhập, UI giấu nút duyệt. Tuy nhiên, nếu Minh gửi:
+When Minh logs in, the UI hides the approve button. However, if Minh sends:
 
 ```http
 POST /api/tenants/org_a/invoices/invoice_a7/approve
@@ -102,15 +102,15 @@ Content-Type: application/json
 {}
 ```
 
-API phải **tự phát hiện Minh không có permission `invoice:approve` và không cập nhật hóa đơn**. Đây là kiểm thử trên API **được phép quản lý**; ví dụ không cần hoặc khuyến khích thử trên hệ thống ngoài phạm vi được ủy quyền.
+The API must **independently detect that Minh lacks `invoice:approve` and leave the invoice untouched**. This tests an API **you are authorized to manage**; examples never encourage testing unauthorized external systems.
 
-### Người có role cao ở tenant khác thì sao?
+### What About a High Role in Another Tenant?
 
-Lan là approver ở `org_b`. Nếu Lan biết ID `invoice_a7` của `org_a`, vai trò approver trong B không cho phép duyệt invoice A. Server không được chọn “role cao nhất của user” mà phải đánh giá **membership tại tenant thật của invoice**.
+Lan is an approver in `org_b`. Even if Lan knows ID `invoice_a7` from `org_a`, an approver role in B does not allow approving A's invoice. The server must never pick "the user's highest role" globally; it must evaluate **membership in the invoice's real tenant**.
 
-## 4. Ranh giới tin cậy: đâu là dữ liệu, đâu là quyền?
+## 4. Trust Boundary: What Is Data and What Is Authority?
 
-Một request có thể chứa nhiều trường trông giống bằng chứng quyền nhưng **đều do caller kiểm soát được**:
+A request can carry fields that look like permission evidence, yet **are all caller-controlled**:
 
 ```json
 {
@@ -124,110 +124,110 @@ Một request có thể chứa nhiều trường trông giống bằng chứng q
 }
 ```
 
-Body trên **không chứng minh** caller là Bob hoặc có quyền duyệt. Trong endpoint approve, tốt nhất không nhận các field này: actor lấy từ phiên đã xác thực; invoice và tenant tải từ repository; action cố định theo route; trạng thái chuyển sang `approved` do server quyết định khi thỏa chính sách.
+This body **does not prove** the caller is Bob or holds approval permission. On an approve endpoint, it is best not to accept these fields at all: derive actor from the verified session; load invoice and tenant from the repository; fix the action from the route; transition state to `approved` on the server when policy holds.
 
-| Dữ liệu | Nguồn có thẩm quyền |
+| Data | Authoritative Source |
 | --- | --- |
-| Caller là ai? | Session/token được server xác minh |
-| Action cần đánh giá? | Route/controller hoặc command đã map ở server |
-| Invoice ID nào? | Tham số tra cứu từ request, sau đó repository xác nhận resource |
-| Tenant thật của invoice? | DB/resource store đáng tin |
-| Role trong tenant? | Membership/assignment service đáng tin, có scope |
-| Owner/creator của invoice? | DB/audit nghiệp vụ đáng tin |
-| Hạn mức/clearance? | Policy/identity/finance service được xác minh |
-| MFA đủ mới? | Authentication/session service server-side |
-| Trạng thái invoice lúc commit? | Giao dịch DB/nguồn workflow có version |
-| UI đang ẩn hay hiện nút? | Chỉ dùng cho UX; **không phải bằng chứng quyền** |
+| Who is calling? | Server-verified session/token |
+| Which action to evaluate? | Server-mapped route/controller or command |
+| Which invoice ID? | Lookup parameter from request, then repository confirms resource |
+| Invoice's real tenant? | Trusted DB/resource store |
+| Role in tenant? | Trusted, scoped membership/assignment service |
+| Invoice owner/creator? | Trusted DB/business audit |
+| Limit/clearance? | Verified policy/identity/finance service |
+| Sufficiently fresh MFA? | Server-side authentication/session service |
+| Invoice status at commit? | Versioned DB transaction/workflow source |
+| Whether UI hides or shows button? | UX only; **never authorization evidence** |
 
-**Nguyên tắc:** client có thể **đề xuất tài nguyên và tham số nghiệp vụ** theo contract, không được tự khai đặc quyền rồi buộc server phải tin.
+**Principle:** The client may **propose target resources and business parameters** per contract, never self-declare privileges and expect the server to trust them.
 
-## 5. Authentication, authorization và các biện pháp khác
+## 5. Authentication, Authorization, and Complementary Controls
 
-| Kiểm soát | Câu hỏi | Ẩn nút có thay thế được không? |
+| Control | Question | Can Hiding a Button Replace It? |
 | --- | --- | --- |
-| **Authentication** | Người gọi là ai; phiên còn hiệu lực không? | Không |
-| **Function-level authorization** | Principal được thực hiện `invoice:approve` không? | Không |
-| **Object-level authorization** | Principal được thao tác trên `invoice_a7` không? | Không |
-| **Tenant isolation** | Quyền có hiệu lực trong `org_a` hay tenant khác? | Không |
-| **Field-level authorization** | Principal được ghi field nào và thấy field nào? | Không |
-| **ABAC/business policy** | Status, amount, MFA, SoD có hợp lệ không? | Không |
-| **Input validation** | Body/ID đúng schema và giá trị hợp lệ không? | Không |
-| **CSRF defense** | Trình duyệt có bị lừa gửi request có phiên không? | Không |
-| **CORS** | Trình duyệt có cho phép script nguồn khác đọc/gửi một số request không? | Không |
+| **Authentication** | Who is the caller; is the session valid? | No |
+| **Function-level authorization** | Is principal allowed to run `invoice:approve`? | No |
+| **Object-level authorization** | Is principal allowed to act on `invoice_a7`? | No |
+| **Tenant isolation** | Does permission apply to `org_a` or another tenant? | No |
+| **Field-level authorization** | Which fields may principal write and view? | No |
+| **ABAC/business policy** | Are status, amount, MFA, and SoD satisfied? | No |
+| **Input validation** | Do body/IDs match schema and valid values? | No |
+| **CSRF defense** | Was browser tricked into sending a session request? | No |
+| **CORS** | Does browser allow cross-origin script reads/requests? | No |
 
-**Đã đăng nhập ≠ được cấp quyền.** JWT/session hợp lệ chỉ là điều kiện để xác thực principal; server vẫn cần kiểm tra quyền cho từng action/resource. CORS là chính sách trình duyệt, không thể thay thế authorization vì client ngoài trình duyệt có thể gọi API. CSRF token giúp chống request bị ép từ trình duyệt, nhưng một user đăng nhập tự gửi request trái quyền vẫn phải bị server từ chối.
+**Logged in ≠ authorized.** A valid JWT/session only authenticates the principal; the server must still check permissions for each action/resource. CORS is a browser policy and cannot replace authorization because non-browser clients can call APIs. CSRF tokens prevent cross-site forged browser requests, yet an authenticated user deliberately crafting an unauthorized request must still be rejected by the server.
 
-## 6. Vì sao các “rào chắn” frontend dễ bị vượt qua?
+## 6. Why Are Frontend "Barriers" So Easy to Bypass?
 
-Một client có thể:
+A client can:
 
-- Thay thuộc tính HTML/CSS, chạy JavaScript riêng hoặc không dùng ứng dụng frontend.
-- Tự gửi HTTP request tới endpoint mà UI đang giấu, kể cả khi không biết đường từ menu.
-- Tái phát request đã thấy trước đây khi role, owner hoặc tenant membership đã thay đổi.
-- Sửa path, ID, method, query, body và header mà client được phép gửi.
-- Gọi API qua mobile app, CLI, server-to-server hoặc các phiên bản cũ.
-- Khai `isAdmin=true`, `canApprove=true`, `tenantId` hoặc `approvedBy` trong body.
-- Gọi GraphQL mutation/RPC không được UI hiện tại sử dụng.
+- Edit HTML/CSS attributes, execute custom JavaScript, or skip the frontend app altogether.
+- Send direct HTTP requests to UI-hidden endpoints, even if unlinked from menus.
+- Replay previously observed requests after roles, ownership, or tenant memberships changed.
+- Alter path, ID, method, query, body, and client-controllable headers.
+- Call APIs via mobile apps, CLIs, server-to-server clients, or outdated app versions.
+- Supply `isAdmin=true`, `canApprove=true`, `tenantId`, or `approvedBy` in the body.
+- Invoke GraphQL mutations/RPCs unused by the current UI.
 
-Những thao tác trên **không phải bằng chứng vượt qua server authorization**; chúng chỉ cho thấy UI không ngăn được việc **tạo request**. Bảo mật nằm ở kết quả server xử lý request đó.
+These actions **are not bypasses of server authorization**; they merely show the UI cannot prevent **constructing requests**. Security lies in how the server handles those requests.
 
-### UI ẩn khác API “không được công bố”
+### Hidden UI vs. "Unpublished" APIs
 
-Một endpoint không có link trên trang và không có trong OpenAPI có thể vẫn đang được deploy. Nếu backend cho phép mọi principal đã xác thực gọi endpoint ấy, việc “không ai biết URL” chỉ là **security by obscurity**, không phải authorization.
+An endpoint missing from page links and OpenAPI docs may still be deployed. If the backend allows any authenticated principal to call it, "nobody knows the URL" is **security by obscurity**, not authorization.
 
-Ẩn endpoint có thể giảm nhiễu hoặc bề mặt lộ thông tin ở mức phụ trợ, nhưng **không đủ** để bảo vệ một chức năng nhạy cảm.
+Hiding endpoints can reduce noise or exposure secondarily, but is **never enough** to protect sensitive functionality.
 
-## 7. Điểm thực thi quyền phải ở server trước hành động
+## 7. Enforcement Must Sit on the Server Before the Action
 
-Một luồng đúng:
+A sound flow:
 
 ```mermaid
 flowchart TD
-  A["Client: UI có hoặc không có nút"] --> B["HTTP API / server PEP"]
-  B --> C{"Principal đã xác thực?"}
-  C -->|Không| U["401; không thực thi"]
-  C -->|Có| D["Validate request và tải resource thật"]
+  A["Client: UI with or without button"] --> B["HTTP API / server PEP"]
+  B --> C{"Principal authenticated?"}
+  C -->|No| U["401; do not execute"]
+  C -->|Yes| D["Validate request and load real resource"]
   D --> E["PIP: tenant, role, owner, state, context"]
   E --> F["PDP: subject + action + resource + context"]
-  F -->|Deny / NotApplicable| X["403/404; không side effect"]
-  F -->|Indeterminate hoặc lỗi PIP| Y["503/lỗi an toàn; không side effect"]
-  F -->|Permit| G["PEP kiểm obligations và guard"]
-  G --> H{"Transaction/điều kiện còn hợp lệ?"}
-  H -->|Không| K["409/412 hoặc lỗi an toàn"]
-  H -->|Có| I["Business operation + commit + outbox"]
-  I --> J["Response DTO và audit outcome"]
+  F -->|Deny / NotApplicable| X["403/404; no side effect"]
+  F -->|Indeterminate or PIP error| Y["503/safe error; no side effect"]
+  F -->|Permit| G["PEP checks obligations and guards"]
+  G --> H{"Transaction/conditions still valid?"}
+  H -->|No| K["409/412 or safe error"]
+  H -->|Yes| I["Business operation + commit + outbox"]
+  I --> J["Response DTO and outcome audit"]
 ```
 
-Các thành phần:
+Components:
 
-- **PEP (Policy Enforcement Point):** middleware, controller, service hoặc data access guard **thật sự chặn** thao tác nếu không có `Permit`.
-- **PDP (Policy Decision Point):** đánh giá policy RBAC, ABAC, ACL/ReBAC, tenant, function và field.
-- **PIP (Policy Information Point):** cung cấp role, membership, owner, tenant, resource state và các thuộc tính đáng tin.
-- **PAP (Policy Administration Point):** nơi định nghĩa/quản lý version policy được phép.
+- **PEP (Policy Enforcement Point):** middleware, controller, service, or data-access guard that **genuinely blocks** the operation without a `Permit`.
+- **PDP (Policy Decision Point):** evaluates RBAC, ABAC, ACL/ReBAC, tenant, function, and field policies.
+- **PIP (Policy Information Point):** supplies trusted roles, memberships, owners, tenants, resource states, and attributes.
+- **PAP (Policy Administration Point):** defines and manages approved policy versions.
 
-Một PDP trả `Deny` nhưng controller vẫn gọi repository là **thất bại enforcement**. Một middleware “có check auth” nhưng chỉ xác thực session mà không kiểm action/object cũng không giải quyết được vấn đề.
+A PDP returning `Deny` while the controller still calls the repository is an **enforcement failure**. Middleware that "checks auth" by only validating the session without checking action/object also leaves the gap open.
 
-## 8. Quy tắc phải kiểm tra trên đúng tài nguyên, không chỉ route
+## 8. Rules Must Check the Exact Resource, Not Only the Route
 
-Một rule quá rộng:
+An overly broad rule:
 
 ```ts
-// PHẢN MẪU: đã login thì mọi invoice đều được approve.
+// ANTI-PATTERN: logged in means any invoice can be approved.
 if (req.user) {
   await invoices.approve(req.params.invoiceId);
 }
 ```
 
-Một rule cũng có thể quá rộng dù có role:
+A rule can remain overly broad even when checking a role:
 
 ```ts
-// PHẢN MẪU: role thuộc tenant khác cũng bị chấp nhận.
+// ANTI-PATTERN: role from another tenant is accepted too.
 if (principal.memberships.some(m => m.role === "finance_approver")) {
   await invoices.approve(req.params.invoiceId);
 }
 ```
 
-Một quyết định thực sự phải xét:
+A proper decision must check:
 
 ```text
 subject:
@@ -256,34 +256,34 @@ policy:
   AND all other required conditions
 ```
 
-Ngay cả người **owner** của invoice cũng không tự có quyền approve nếu policy quy định maker–checker. Ngay cả **tenant admin** cũng không mặc nhiên được duyệt tiền khi role đó chỉ quản trị thành viên.
+Even the invoice **owner** is not automatically allowed to approve if policy dictates maker–checker. Even a **tenant admin** is not implicitly allowed to approve funds when that role only manages members.
 
-## 9. Ma trận quyền và trường hợp nút bị ẩn
+## 9. Permission Matrix and Hidden-Button Scenarios
 
-| Principal | UI hiển thị nút Approve? | Server khi gọi trực tiếp | Vì sao |
+| Principal | Does UI Show Approve Button? | Server on Direct Call | Why |
 | --- | --- | --- | --- |
-| Alice là creator, có editor role | Ẩn hoặc disabled | `Deny` | Không có permission approve; SoD |
-| Minh viewer@org_a | Ẩn | `Deny` | Thiếu action `invoice:approve` |
-| Bob finance_approver@org_a | Hiển thị nếu UI có thông tin mới nhất | Có thể `Permit` | Role, tenant, amount, state, MFA cần đạt |
-| Bob finance_approver@org_a, invoice đã duyệt | Ẩn | `Deny` hoặc conflict | State không còn `submitted` |
-| Lan finance_approver@org_b, invoice A | Ẩn | `Deny` | Sai tenant |
-| User chưa đăng nhập | Ẩn | `401` | Không có identity hợp lệ |
-| Bob role vừa bị thu hồi nhưng tab vẫn hiện nút | Có thể vẫn hiển thị | `Deny` | Server quyết định theo quyền hiện hành |
-| Bob đủ role nhưng vượt hạn mức | Ẩn theo UX | `Deny` | ABAC/limit không thỏa |
-| Bob đủ role, nhưng PDP/PIP lỗi | UI có thể còn nút cũ | Không thực thi, lỗi an toàn | Không đủ bằng chứng để Permit |
+| Alice (creator, editor role) | Hidden or disabled | `Deny` | Lacks approve permission; SoD |
+| Minh viewer@org_a | Hidden | `Deny` | Lacks `invoice:approve` action |
+| Bob finance_approver@org_a | Shown if UI has latest state | May `Permit` | Role, tenant, amount, state, MFA must hold |
+| Bob finance_approver@org_a, already approved | Hidden | `Deny` or conflict | State no longer `submitted` |
+| Lan finance_approver@org_b, tenant A invoice | Hidden | `Deny` | Wrong tenant |
+| Unauthenticated user | Hidden | `401` | No valid identity |
+| Bob's role just revoked while tab still shows button | May still display | `Deny` | Server decides on current permissions |
+| Bob has role but exceeds limit | Hidden for UX | `Deny` | ABAC/limit unsatisfied |
+| Bob has role, yet PDP/PIP fails | UI may show stale button | Do not execute, safe error | Insufficient proof for Permit |
 
-**UI không cần biết toàn bộ policy**; server có thể trả năng lực tối thiểu để UI dựng nút, nhưng server phải tính lại hoặc xác minh khi thực thi. Đừng dùng bảng này làm policy cho sản phẩm thật nếu chính sách doanh nghiệp khác.
+**The UI does not need to know the entire policy**; the server can return minimal capabilities for UI button rendering, while still recomputing or verifying at execution time. Never treat this table as a universal product policy if enterprise rules differ.
 
-## 10. Thiết kế UI đúng: capabilities là gợi ý, không phải chứng nhận
+## 10. Proper UI Design: Capabilities Are Hints, Not Certificates
 
-Ứng dụng có thể gọi endpoint:
+An application might call:
 
 ```http
 GET /api/tenants/org_a/invoices/invoice_a7/capabilities
 Authorization: Bearer <verified-session>
 ```
 
-Response chỉ trả các lựa chọn phục vụ UX:
+The response returns hints strictly for UX:
 
 ```json
 {
@@ -297,7 +297,7 @@ Response chỉ trả các lựa chọn phục vụ UX:
 }
 ```
 
-Trên client:
+On the client:
 
 ```tsx
 type InvoiceCapabilities = {
@@ -317,7 +317,7 @@ function InvoiceToolbar({
     <div>
       {capabilities.approve && (
         <button type="button" onClick={() => { void approve(); }}>
-          Duyệt hóa đơn
+          Approve invoice
         </button>
       )}
     </div>
@@ -325,21 +325,21 @@ function InvoiceToolbar({
 }
 ```
 
-**Đúng cách dùng:** response capability giúp giao diện không đưa hành động không dùng được cho người xem. **Sai cách dùng:** server chấp nhận một request approve vì caller gửi `capabilities.approve=true` hoặc vì trước đó đã trả capability true.
+**Proper use:** the capabilities response keeps the UI from offering unusable actions to users. **Improper use:** the server accepting an approve request because the caller sent `capabilities.approve=true` or because it returned `true` earlier.
 
-### Capability có thể lỗi thời
+### Capabilities Can Go Stale
 
-Tại `t0`, Bob có quyền approve và UI hiện nút. Tại `t1`, admin thu hồi role hoặc invoice bị duyệt bởi người khác. Tại `t2`, Bob click nút. **Server phải từ chối nếu quyền/trạng thái hiện hành không cho phép**. Giao diện xử lý lỗi bằng thông báo rõ, refetch capabilities và cập nhật màn hình.
+At `t0`, Bob can approve and the UI renders the button. At `t1`, an admin revokes Bob's role or someone else approves the invoice. At `t2`, Bob clicks the button. **The server must reject if current permissions/state disallow it.** The UI handles the error with a clear message, refetches capabilities, and updates the view.
 
-Việc dùng một *signed capability token* theo thiết kế riêng là một mô hình quyền khác, có issuer, audience, scope, expiry và revocation cần xác minh ở server. Không coi boolean hoặc JSON capability bình thường là token được ủy quyền.
+Using a purpose-built *signed capability token* is a different authorization model with issuer, audience, scope, expiry, and revocation verified on the server. Never treat plain booleans or capability JSON as an authorization token.
 
-### Endpoint capabilities cũng phải tránh lộ dữ liệu
+### Capabilities Endpoints Must Also Prevent Data Leaks
 
-Người không có quyền biết invoice A tồn tại không được lấy capabilities của invoice A để dò ID, tenant, role, ACL hoặc trạng thái. Chính endpoint trả năng lực cũng cần object-level/tenant checks và quy tắc response phù hợp.
+Someone not permitted to know invoice A exists must not be able to query invoice A's capabilities to probe IDs, tenants, roles, ACLs, or state. The capabilities endpoint itself requires object-level/tenant checks and matching response rules.
 
-## 11. Contract cho action tại server
+## 11. Server-Side Action Contracts
 
-Nên map mỗi endpoint tới **action cố định**:
+Map each endpoint to a **fixed action**:
 
 ```text
 GET    /api/invoices/:id                  -> invoice:read
@@ -352,19 +352,19 @@ POST   /api/invoices/:id/transfer-owner   -> invoice:transfer-owner
 DELETE /api/invoices/:id                  -> invoice:delete
 ```
 
-Không nhận từ client một field `"action": "read"` để giảm quyền yêu cầu `POST /approve` thành check `invoice:read` rồi vẫn approve. Mỗi **đường code** có side effect phải gắn với hành động nghiệp vụ thực sự.
+Never accept a client field `"action": "read"` to downgrade `POST /approve` into an `invoice:read` check while still approving. Every **side-effecting code path** must bind to its real business action.
 
-### Cùng URL nhưng method khác nhau
+### Same URL, Different Methods
 
-`GET /invoices/:id` không có cùng permission với `DELETE /invoices/:id`. Router/authorization middleware phải xét method/operation; cấu hình wildcard như “mọi method trên `/invoices/*` đều require viewer” là quá rộng.
+`GET /invoices/:id` does not share permissions with `DELETE /invoices/:id`. Routers and authorization middleware must check method/operation; wildcard rules like "all methods on `/invoices/*` require viewer" are far too broad.
 
-Các method `PUT`, `PATCH`, `POST`, `DELETE`, upload, import và các endpoint action đặc biệt phải có contract riêng. `HEAD`, export, preview và download cũng cần kiểm read phù hợp; đừng coi chúng vô hại chỉ vì không làm mutation.
+`PUT`, `PATCH`, `POST`, `DELETE`, uploads, imports, and special action endpoints each require explicit contracts. `HEAD`, exports, previews, and downloads also need appropriate read checks; never treat them as harmless just because they do not mutate.
 
-## 12. Ví dụ server: parser input và policy theo đối tượng
+## 12. Server Example: Input Parsers and Object-Level Policy
 
-Ta triển khai minh họa `POST /api/tenants/:tenantId/invoices/:invoiceId/approve`. Request **không cần body cấp quyền**; actor, tenant và trạng thái đều từ server.
+Let's illustrate `POST /api/tenants/:tenantId/invoices/:invoiceId/approve`. The request **needs no permission-granting body**; actor, tenant, and state all come from the server.
 
-### Kiểu dữ liệu
+### Data Types
 
 ```ts
 type Principal = {
@@ -418,9 +418,9 @@ function parseInvoiceId(raw: unknown): string | null {
 }
 ```
 
-**Parser ID chỉ là validation**, không cấp quyền. Kiểu dữ liệu TypeScript cũng không xác minh runtime session/token; `Principal`, `Membership`, `Invoice` và `VerifiedContext` phải được tạo từ các service đáng tin, có validator runtime tại ranh giới cần thiết.
+**An ID parser is only validation**, not authorization. TypeScript types also do not verify runtime sessions/tokens; `Principal`, `Membership`, `Invoice`, and `VerifiedContext` must come from trusted services with runtime boundary validation.
 
-### Hàm policy minh họa
+### Illustrative Policy Function
 
 ```ts
 function decideInvoiceApproval(
@@ -457,12 +457,12 @@ function decideInvoiceApproval(
 }
 ```
 
-Đây là **một policy giả định rút gọn**, chưa hỗ trợ explicit deny, ACL theo invoice, delegation, classification hoặc rule hạn mức nhiều currency. Hệ thống thực tế phải bổ sung các kiểm tra liên quan ở PDP. Không dùng `null` membership khi **nguồn membership bị lỗi**: “không tìm thấy membership được xác minh” có thể là Deny, còn “không tải được nguồn quyền” phải là **Indeterminate** và không được thực thi.
+This is a **simplified hypothetical policy**; it does not yet handle explicit deny, per-invoice ACLs, delegation, classification, or multi-currency limits. Real systems must add relevant checks in the PDP. Never substitute a `null` membership when **the membership source failed**: "no verified membership found" may be Deny, whereas "unable to load permission source" must be **Indeterminate** and never execute.
 
-## 13. Ví dụ controller: PEP từ chối trước business operation
+## 13. Controller Example: PEP Rejecting Before Business Operations
 
 ```ts
-// Giả mã: Request/Reply, repositories và services cần được triển khai.
+// Pseudocode: Request/Reply, repositories, and services must be implemented.
 async function approveInvoice(req: Request, reply: Reply) {
   const requestId = makeTrustedRequestId();
   const principal = await authenticateRequest(req);
@@ -478,7 +478,7 @@ async function approveInvoice(req: Request, reply: Reply) {
     return reply.status(404).send({ error: "NOT_FOUND", requestId });
   }
 
-  // Chỉ chấp nhận contract rỗng; không nhận isAdmin/approvedBy/role.
+  // Accept only empty contract; reject isAdmin/approvedBy/role.
   if (!isEmptyJsonObject(req.body)) {
     return reply.status(400).send({
       error: "INVALID_BODY", requestId
@@ -489,8 +489,8 @@ async function approveInvoice(req: Request, reply: Reply) {
   let membership: Membership | null;
   let context: VerifiedContext;
   try {
-    // Với ID chỉ unique trong tenant, thay bằng lookup composite
-    // (verifiedTenantId, invoiceId), không dùng findById trần.
+    // When IDs are only unique within a tenant, use composite lookup
+    // (verifiedTenantId, invoiceId) instead of bare findById.
     invoice = await invoiceRepository.loadTrustedById(invoiceId);
     if (!invoice || invoice.tenantId !== claimedTenantId) {
       return reply.status(404).send({ error: "NOT_FOUND", requestId });
@@ -501,7 +501,7 @@ async function approveInvoice(req: Request, reply: Reply) {
     );
     context = await sessionPolicyContext.loadVerified(principal);
   } catch {
-    // Nguồn quyền không sẵn sàng: không suy thành Permit.
+    // Permission source unavailable: never infer Permit.
     return reply.status(503).send({
       error: "AUTHORIZATION_UNAVAILABLE", requestId
     });
@@ -528,8 +528,8 @@ async function approveInvoice(req: Request, reply: Reply) {
       });
   }
 
-  // Service phải kiểm lại hoặc bảo vệ mọi fact ảnh hưởng quyền
-  // tại commit, đồng thời tạo audit/outbox cùng transaction.
+  // Service must re-verify or guard all permission-affecting facts
+  // at commit, while creating audit/outbox in the same transaction.
   const result = await invoiceCommands.approveWithGuards({
     invoiceId: invoice.id,
     tenantId: invoice.tenantId,
@@ -552,42 +552,42 @@ async function approveInvoice(req: Request, reply: Reply) {
 }
 ```
 
-**Đây là giả mã kiến trúc**, không chạy độc lập: `Request`, `Reply`, `isEmptyJsonObject`, `parseTenantId`, `invoiceCommands` và các service chưa được định nghĩa. Những điểm cần hoàn thiện ở production:
+**This is architectural pseudocode**, not standalone runnable code: `Request`, `Reply`, `isEmptyJsonObject`, `parseTenantId`, `invoiceCommands`, and services are undefined. Items to finish for production:
 
-- Bắt exception khi audit, repository/command hoặc policy engine lỗi; không để exception trở thành `Permit` hoặc trả thành công sau rollback.
-- Đọc invoice và nguồn quyền bằng snapshot/consistency model phù hợp. `expectedGrantRevision` không có tác dụng nếu implementation bỏ qua nó.
-- Nếu có explicit deny/ACL, cách gộp rule phải được định nghĩa ở PDP; ví dụ rút gọn này chưa triển khai.
-- Hành động approve phải kiểm **cả quyền và trạng thái** trước mutation; tuyệt đối không gọi `update(...)` trước rồi kiểm sau.
-- DTO phản hồi chỉ có field được phép. Không trả toàn bộ entity chứa thông tin bí mật vì “approve đã thành công”.
-- Nếu audit bắt buộc cho action nhạy cảm, phải có phương án bền vững khi audit service unavailable, chẳng hạn transactional outbox/không thực thi theo policy. Không coi ghi log sau commit nhưng bị mất là kiểm toán hoàn chỉnh.
+- Catch exceptions when audit, repository/command, or policy engine fail; never let an exception become `Permit` or return success after rollback.
+- Read the invoice and permission sources under a consistent snapshot/consistency model. `expectedGrantRevision` does nothing if the implementation ignores it.
+- If explicit deny/ACLs exist, rule-combining semantics must live in the PDP; this simplified example omits them.
+- Approval must verify **both permissions and state** before mutating; never call `update(...)` first and check afterward.
+- Response DTOs include only permitted fields. Never return the full entity with confidential info merely because "approve succeeded."
+- If auditing is mandatory for sensitive actions, ensure durability when the audit service is unavailable, such as a transactional outbox or halting execution per policy. Never treat lost post-commit logs as complete auditing.
 
-### Vì sao không cần `approvedBy` trong request?
+### Why Is `approvedBy` Omitted from the Request?
 
-Server tự đặt `approvedBy = principal.id` bên trong command đã được phân quyền. Nếu nhận `approvedBy` từ body, người không có quyền có thể tự nhận đang thao tác thay một approver khác; đó là rủi ro **mass assignment/identity spoofing**.
+The server sets `approvedBy = principal.id` inside the authorized command. Accepting `approvedBy` from the body lets unauthorized callers claim they are acting for another approver—a **mass assignment/identity spoofing** risk.
 
-## 14. Transaction và TOCTOU: UI và kiểm tra server có thể lỗi thời
+## 14. Transactions and TOCTOU: UI and Server Checks Can Go Stale
 
-Ngay cả server kiểm quyền đúng ở `t0`, trạng thái có thể thay đổi trước khi commit:
+Even when the server checks permissions correctly at `t0`, state can change before commit:
 
 ```text
-t0: Bob có role finance_approver, invoice submitted
-t1: PDP cho Permit
-t2: Role Bob bị thu hồi hoặc invoice đã được Alice hủy
-t3: Handler vẫn ghi approved nếu chỉ UPDATE theo invoiceId
+t0: Bob has finance_approver role, invoice submitted
+t1: PDP issues Permit
+t2: Bob's role is revoked or invoice was cancelled by Alice
+t3: Handler still writes approved if UPDATE filters only by invoiceId
 ```
 
-Đây là **time-of-check to time-of-use (TOCTOU)**. Với thao tác nhạy cảm:
+This is **time-of-check to time-of-use (TOCTOU)**. For sensitive operations:
 
-1. Cố gắng đưa kiểm tra business state và mutation vào cùng transaction.
-2. Sử dụng điều kiện `tenantId`, `version` và `status` trong `UPDATE`.
-3. Bảo vệ các nguồn quyền **khác bảng invoice** như membership, role/grant revision, explicit deny và policy version bằng consistency token, lock/recheck hoặc cơ chế phù hợp.
-4. Phân biệt quyết định `Permit` với kết quả `COMMITTED`; nếu conflict thì không trả `200`.
-5. Nếu action được enqueue bất đồng bộ, cần quy tắc quyền tại **lúc execute** chứ không tin mãi quyết định từ enqueue.
+1. Put business-state checks and mutations in the same transaction when possible.
+2. Include `tenantId`, `version`, and `status` conditions in the `UPDATE`.
+3. Protect permission sources **outside the invoice table**—such as membership, role/grant revisions, explicit deny, and policy version—using consistency tokens, locks/rechecks, or equivalent.
+4. Distinguish a `Permit` decision from a `COMMITTED` result; on conflict, do not return `200`.
+5. If an action is enqueued asynchronously, evaluate permissions at **execution time** rather than trusting enqueue-time decisions forever.
 
-### SQL cho phần guard trạng thái
+### SQL for State Guards
 
 ```sql
--- Truy vấn minh họa: CHƯA tự kiểm membership/SoD/MFA.
+-- Illustrative query: does NOT independently check membership/SoD/MFA.
 UPDATE invoices
 SET status = 'approved',
     approved_by = :verified_actor_id,
@@ -601,26 +601,26 @@ WHERE id = :invoice_id
 RETURNING id, tenant_id, status, version;
 ```
 
-Truy vấn này giúp chống thao tác nhầm tenant, duyệt sai state hoặc tự duyệt, **nhưng không tự chứng minh actor có role approver, đủ hạn mức, MFA hoặc không bị thu hồi grant**. Phải dùng nó trong quy trình authorization/transaction đầy đủ. Nếu `UPDATE` trả **0 dòng**, không coi đó là thành công. Nếu có yêu cầu bảo vệ đồng thời cao, áp dụng transaction/locking/version phù hợp với dữ liệu quyền hiện hành.
+This query prevents wrong-tenant writes, invalid-state approvals, and self-approval, **yet does not prove the actor holds the approver role, limit, MFA, or unrevoked grant**. Use it inside the full authorization/transaction flow. If `UPDATE` returns **0 rows**, never treat it as success. Under high concurrency requirements, apply transactions/locking/versioning aligned with live permission data.
 
-## 15. Authorization ở router, controller, service và repository
+## 15. Authorization Across Router, Controller, Service, and Repository
 
-Một thiết kế vững thường có **nhiều lớp phòng vệ**:
+A robust design layers **multiple defenses**:
 
-| Tầng | Trách nhiệm | Không đủ nếu chỉ có tầng này |
-| --- | --- | --- |
-| Router/middleware | Xác thực, canonical action, rate limit, scope sơ bộ | Không biết đủ object owner/tenant/state |
-| Controller/PEP | Map action, validate DTO, gọi policy, từ chối trước side effect | Có thể bị bypass bởi đường gọi service khác |
-| Domain/service | Invariant nghiệp vụ, SoD, guard/transaction | Có thể sai nếu nhận principal/tenant giả |
-| Repository/DB | Scope query, conditional UPDATE, FK/RLS/constraint | Không tự hiểu toàn bộ policy RBAC/ABAC |
-| Worker/consumer | Re-authorize khi thực hiện job, workload identity | Có thể dùng credential admin quá rộng |
+| Layer | Responsibility | Insufficient Alone |
+|---|---|---|
+| Router/middleware | Authn, canonical action, rate limits, coarse scope | Lacks full object owner/tenant/state |
+| Controller/PEP | Map action, validate DTO, invoke policy, block before side effects | Can be bypassed by alternate service callers |
+| Domain/service | Business invariants, SoD, guards/transactions | Wrong if fed spoofed principal/tenant |
+| Repository/DB | Scoped queries, conditional UPDATE, FK/RLS/constraints | Does not know full RBAC/ABAC policies |
+| Worker/consumer | Re-authorize at job execution, workload identity | May misuse overly broad admin credentials |
 
-**Defense in depth không có nghĩa mỗi tầng phải viết một policy khác nhau.** Nên định nghĩa một permission vocabulary và một PDP/policy module có thể tái sử dụng; những PEP khác nhau phải đưa **cùng subject/action/resource/context** và áp dụng quyết định thống nhất.
+**Defense in depth does not mean inventing a different policy at every layer.** Define one permission vocabulary and a reusable PDP/policy module; different PEPs must supply the **same subject/action/resource/context** and apply decisions consistently.
 
-### Middleware “requireAuthenticated” không đủ
+### "requireAuthenticated" Middleware Is Not Enough
 
 ```ts
-// PHẢN MẪU: chỉ cần đăng nhập là approve.
+// ANTI-PATTERN: logged-in means able to approve.
 router.post(
   "/invoices/:id/approve",
   requireAuthenticated,
@@ -628,68 +628,68 @@ router.post(
 );
 ```
 
-Phải có kiểm tra `invoice:approve` trên **invoice đang target**, đúng tenant, state và context. Nếu middleware chỉ check `role=admin` toàn cục, vẫn có nguy cơ BFLA/BOLA/cross-tenant.
+Check `invoice:approve` on the **target invoice**, right tenant, state, and context. If middleware checks only a global `role=admin`, BFLA/BOLA/cross-tenant risks remain.
 
-## 16. Object-level, field-level và nested resource
+## 16. Object-Level, Field-Level, and Nested Resources
 
-Một user được phép gọi `invoice:update` trên invoice của mình **không có nghĩa được thay mọi field**. Ví dụ:
+A user allowed to call `invoice:update` on their own invoice **cannot necessarily edit every field**. Example:
 
 ```http
 PATCH /api/invoices/invoice_a7
 Content-Type: application/json
 
-{"description":"Điều chỉnh mô tả","status":"approved","approvedBy":"user_bob"}
+{"description":"Update description","status":"approved","approvedBy":"user_bob"}
 ```
 
-Nếu controller dùng `Object.assign(invoice, request.body)` hoặc `repository.update(id, body)` mà không lọc, caller có thể chỉnh `status`/`approvedBy` mà không qua endpoint approve. Điều này **vô hiệu hóa mọi kiểm tra nút duyệt**.
+If the controller runs `Object.assign(invoice, request.body)` or `repository.update(id, body)` unfiltered, callers can mutate `status`/`approvedBy` without hitting the approve endpoint. That **invalidates every approve-button check**.
 
-Cách bảo vệ:
+Defenses:
 
-- DTO `InvoiceDraftPatch` **allowlist** các field người dùng được thay, ví dụ `description` và `lineItems` trong trạng thái draft.
-- Chặn unknown/unwritable fields hoặc strip theo contract đã định **trước khi merge/persist**.
-- `status`, `tenantId`, `approvedBy`, `approvalLimit` và `createdBy` là **server-managed** hoặc thuộc workflow có quyền riêng.
-- Nested object, JSON Patch, GraphQL input, bulk import đều phải kiểm **từng field/path**.
-- Không trả field mật trong response chỉ vì client biết endpoint hoặc object ID.
+- `InvoiceDraftPatch` DTO **allowlists** user-editable fields, e.g., `description` and `lineItems` while in draft.
+- Reject or strip unknown/unwritable fields per contract **before merging/persisting**.
+- `status`, `tenantId`, `approvedBy`, `approvalLimit`, and `createdBy` are **server-managed** or governed by separate workflow permissions.
+- Nested objects, JSON Patch, GraphQL inputs, and bulk imports must all check **every field/path**.
+- Never return secret fields in responses merely because the client knew the endpoint or object ID.
 
-### Kiểm tra parent–child
+### Parent–Child Verification
 
-Một request như `POST /projects/project_a1/invoices/invoice_b9/approve` phải đối chiếu **quan hệ thật** project–invoice và tenant của cả hai. Không được chỉ authorize project A rồi approve một invoice B được tìm thấy bằng ID. Tương tự với attachment, comment, invoice line và object storage key.
+A request like `POST /projects/project_a1/invoices/invoice_b9/approve` must verify the **real project–invoice relationship** and both tenants. Never authorize project A and then approve invoice B fetched solely by ID. The same applies to attachments, comments, invoice lines, and object-storage keys.
 
-## 17. Tenant isolation: role tại A không được dùng ở B
+## 17. Tenant Isolation: A Role in A Must Not Apply in B
 
-Giả sử Bob có `finance_approver@org_a` nhưng chỉ `viewer@org_b`. Nếu Bob gọi invoice B, server phải từ chối theo **role tại tenant của B**. Một dropdown tenant hoặc header `X-Tenant-Id` không phải bằng chứng rằng actor là member với permission phù hợp.
+Suppose Bob holds `finance_approver@org_a` but only `viewer@org_b`. If Bob calls an org_b invoice, the server must deny using **his role in B's tenant**. A tenant dropdown or `X-Tenant-Id` header is not proof that the actor holds matching membership permissions.
 
-**Phản mẫu:**
+**Anti-pattern:**
 
 ```ts
-// SAI: chỉ cần có role này ở bất kỳ tenant nào.
+// WRONG: having this role in any tenant suffices.
 const approver = user.roles.includes("finance_approver");
 if (approver) await invoices.approve(invoiceId);
 ```
 
-**Bất biến:** Với mọi action trên `R@tenant_B`, nguồn membership/ACL/role được đánh giá phải gắn với **tenant thật của R**, và mọi parent/related object phải được xác minh đúng scope. Query `WHERE id = ?` mà bỏ tenant/relationship có thể tạo BOLA/IDOR.
+**Invariant:** For any action on `R@tenant_B`, evaluated memberships/ACLs/roles must bind to **R's real tenant**, and all parent/related objects must be scope-verified. `WHERE id = ?` queries omitting tenant/relationship checks can cause BOLA/IDOR.
 
-### DB Row-Level Security và connection pool
+### DB Row-Level Security and Connection Pools
 
-RLS và DB role tối thiểu có thể là defense in depth; nhưng cũng phải test rằng tenant context không rò giữa hai request trên cùng connection pool, và tài khoản ứng dụng không được mặc định bypass RLS. RLS lọc tenant không tự thay permission theo action, workflow hay field.
+RLS and least-privilege DB roles add defense in depth, yet you must also test that tenant context never leaks between requests on the same connection pool and that the app account never bypasses RLS by default. Tenant-filtering RLS does not replace action, workflow, or field permissions.
 
-## 18. CORS, CSRF và frontend guard đều có giới hạn
+## 18. CORS, CSRF, and Frontend Guards All Have Limits
 
-Một số nhận định sai thường gặp:
+Common misconceptions:
 
-**“CORS chặn API nên không cần check role.”** CORS chi phối hành vi trình duyệt liên quan đến cross-origin; nó không phải authorization cho request từ người dùng, CLI hoặc server khác.
+**"CORS blocks the API so we don't need role checks."** CORS governs browser cross-origin behavior; it is not authorization for requests from users, CLIs, or other servers.
 
-**“Endpoint cần CSRF token nên user viewer không duyệt được.”** CSRF defense nhằm chặn nguồn khác ép trình duyệt gửi request có phiên. Viewer vẫn có thể gửi request do chính họ tạo và có CSRF token hợp lệ nếu UI có phiên. Permission `invoice:approve` vẫn phải được kiểm.
+**"The endpoint requires a CSRF token so viewers can't approve."** CSRF defenses stop third-party sites from forcing browsers to send session-bearing requests. Viewers can still craft requests themselves with valid CSRF tokens if they have an active UI session. `invoice:approve` still must be checked.
 
-**“JWT đã ký có role nên không cần kiểm tenant và object.”** Chữ ký token chỉ giúp xác minh token theo các điều kiện issuer/audience/expiry đúng; role claim có thể không đủ scope, lỗi thời hoặc không đủ để đánh giá owner/ACL/current state. Cần chiến lược freshness/revoke và authorization tại object.
+**"Signed JWTs carry roles so we don't need tenant/object checks."** Signatures verify token validity under issuer/audience/expiry rules; role claims can lack scope, go stale, or fail to cover owner/ACL/current state. Freshness/revocation strategies and object-level authorization remain mandatory.
 
-**“Frontend route guard redirect người không có quyền.”** Người dùng có thể không sử dụng frontend đó. Backend phải chặn endpoint riêng.
+**"Frontend route guards redirect unauthorized users."** Users do not have to use that frontend. The backend must protect its endpoints directly.
 
-Đây là **các lớp bảo vệ bổ sung**; không lớp nào thay thế PEP quyết định authorization.
+These are **complementary protections**; none replaces the authorization PEP.
 
-## 19. REST, GraphQL, RPC và API cũ phải tương đương quyền
+## 19. REST, GraphQL, RPC, and Legacy APIs Must Have Equivalent Permissions
 
-Một sản phẩm có nhiều bề mặt gọi cùng hành động:
+A product may expose multiple surfaces for the same action:
 
 ```text
 REST:
@@ -708,76 +708,76 @@ Legacy:
   POST /v1/invoice/approve?id=invoice_a7
 ```
 
-Chỉ ẩn nút ở web UI hoặc chỉ gắn middleware với REST v2 **không bảo vệ** những đường còn lại.
+Hiding a button in the web UI or attaching middleware only to REST v2 **leaves the remaining paths unprotected**.
 
-### Khi triển khai nhiều bề mặt
+### When Supporting Multiple Surfaces
 
-1. Mọi entry point map đúng action `invoice:approve`.
-2. Không cho resolver GraphQL chuyển nguyên `input` vào ORM và bỏ qua policy.
-3. gRPC/service-to-service xác minh workload identity, actor gốc/on-behalf-of và tenant scope thích hợp.
-4. Business command có guard để đường gọi không đi qua controller HTTP vẫn không ghi trái quyền.
-5. API v1, route alias, internal endpoint, maintenance/admin path và event consumer cần cùng semantics hoặc bị đóng/loại bỏ an toàn.
-6. Kiểm thử cross-surface trên các role thấp và tenant khác nhau, không chỉ test với admin.
+1. Every entry point maps to the exact `invoice:approve` action.
+2. Never let GraphQL resolvers pass raw `input` straight to the ORM bypassing policy.
+3. gRPC/service-to-service verifies workload identity, original/on-behalf-of actor, and tenant scope.
+4. Business commands enforce guards so non-HTTP callers still cannot write unlawfully.
+5. API v1, route aliases, internal endpoints, maintenance/admin paths, and event consumers follow the same semantics or are safely disabled/removed.
+6. Test across surfaces using low-privilege roles and different tenants, not only admin accounts.
 
-Một route đã được “giấu trong menu” hoặc không xuất hiện trong tài liệu OpenAPI **vẫn cần policy** khi còn được triển khai.
+A route "hidden from the menu" or absent from OpenAPI docs **still needs policy enforcement** as long as it remains deployed.
 
-## 20. Job, event và worker: không chỉ kiểm lúc click
+## 20. Jobs, Events, and Workers: Do Not Check Only on Click
 
-Ví dụ nút **Xuất hóa đơn** gọi:
+Suppose the **Export invoice** button triggers:
 
 ```text
-POST /invoices/invoice_a7/exports -> trả 202 + jobId
-worker thực hiện -> tạo file CSV/PDF
-GET /exports/:jobId/download -> lấy file
+POST /invoices/invoice_a7/exports -> returns 202 + jobId
+worker executes -> generates CSV/PDF
+GET /exports/:jobId/download -> retrieves file
 ```
 
-Cần bảo vệ ít nhất **ba thời điểm**:
+At least **three stages** need protection:
 
-- **Enqueue:** actor có quyền `invoice:export` trên đúng invoice/tenant và đúng field được phép xuất không?
-- **Execute:** worker có workload scope đúng và quyền của actor/capability còn hợp lệ theo policy không? Job payload không được tự nâng quyền.
-- **Download:** caller được xem trạng thái job và tải output này không? Job ID không tự là credential toàn quyền.
+- **Enqueue:** does the actor hold `invoice:export` on that exact invoice/tenant and exportable fields?
+- **Execute:** does the worker hold the right workload scope and are the actor's/capability's permissions still valid per policy? Job payloads must never self-escalate.
+- **Download:** may the caller inspect job status and download this output? Job IDs are not universal credentials.
 
-Một API trả `403` nhưng đã gửi message lên queue là **side effect trái quyền**. Một worker dùng service credential có quyền mọi tenant để thực hiện request của viewer mà không đối chiếu actor là rủi ro **confused deputy**.
+An API returning `403` after pushing a message onto a queue is an **unauthorized side effect**. A worker using a cross-tenant service credential for a viewer's request without verifying the actor poses a **confused deputy** risk.
 
-Nếu policy cho một capability có thời hạn được tạo hợp lệ lúc enqueue, phải ràng buộc action/resource/tenant/audience/expiry/revocation rõ. `202 Accepted` không tự tạo quyền sử dụng dữ liệu mãi mãi.
+If policy permits creating a time-limited capability at enqueue, explicitly bind action/resource/tenant/audience/expiry/revocation. `202 Accepted` does not grant perpetual data rights.
 
-## 21. Response, cache và quyết định quyền có thể đổi
+## 21. Responses, Caches, and Mutable Authorization Decisions
 
-UI có thể đã nhận `canApprove=true`, nhưng:
+The UI might have received `canApprove=true`, yet:
 
-- Approver bị thu hồi membership, role hoặc hạn mức.
-- Invoice được duyệt/hủy trong một phiên khác.
-- Resource chuyển tenant, owner/ACL hoặc classification thay đổi.
-- Policy version nâng cấp hoặc xuất hiện explicit deny.
-- Session hết hạn, MFA không còn đáp ứng.
-- Quyết định cache vẫn giữ `Permit` cũ.
+- The approver lost membership, role, or limit.
+- The invoice was approved/cancelled in another session.
+- The resource moved tenants, changed owner/ACL, or changed classification.
+- Policy version upgraded or added an explicit deny.
+- Session expired or MFA no longer satisfies freshness.
+- Decision cache still holds an old `Permit`.
 
-Server phải có cơ chế freshness/revision phù hợp. Cache authorization nên phân biệt **principal + action + resource + tenant thật + policy version + membership/grant revision + context/expiry**; khi cần thu hồi tức thời, TTL dài không đủ.
+The server needs matching freshness/revision controls. Authorization caches should key on **principal + action + resource + real tenant + policy version + membership/grant revision + context/expiry**; when instant revocation is required, long TTLs are insufficient.
 
-### Cache response khác decision cache
+### Response Cache vs. Decision Cache
 
-Ngay cả khi DB kiểm quyền đúng, một response content private có thể bị phục vụ từ cache/CDN mà **không qua PEP**. Cần bảo đảm route được authorization trước khi serve cached private data, key có scope đúng, invalidation/`Cache-Control` phù hợp và test trình tự user A → user B.
+Even when DB checks are right, a private content response can be served from a cache/CDN **bypassing the PEP**. Ensure routes are authorized before serving cached private data, scope cache keys properly, configure invalidation/`Cache-Control`, and test user A → user B sequences.
 
-### Bảo vệ cả `304`, `HEAD` và file stream
+### Protecting `304`, `HEAD`, and File Streams
 
-Không để một client nhận thông tin tồn tại, kích thước, ETag hoặc content từ tài nguyên private bằng cách sử dụng request khác kiểu mà bỏ qua permission. `GET`, `HEAD`, conditional response và presigned download phải cùng chính sách đọc thông tin tương ứng.
+Never let clients learn existence, size, ETag, or content of private resources via alternate request types bypassing permissions. `GET`, `HEAD`, conditional requests, and presigned downloads must enforce matching read policies.
 
-## 22. HTTP status và audit cho thao tác bị từ chối
+## 22. HTTP Status Codes and Auditing Denied Operations
 
-Một API nên có contract lỗi rõ ràng:
+An API needs a clear error contract:
 
-| Trường hợp | Phản hồi phổ biến | Điều phải bảo đảm |
+| Scenario | Common Response | What Must Be Guaranteed |
 | --- | --- | --- |
-| Không xác thực | `401 UNAUTHENTICATED` | Không cấp quyền/không mutation |
-| Đã xác thực nhưng không có permission | `403 FORBIDDEN` | Không mutation/queue/event |
-| Object private cần giấu tồn tại | `404 NOT_FOUND` | Không rò thông tin về resource |
-| Body không đúng contract | `400`/`422` | Không gán field nhạy cảm |
-| Workflow/version đã thay đổi | `409`/`412` | Không commit dựa vào state cũ |
-| PDP/PIP không sẵn sàng | `503 AUTHORIZATION_UNAVAILABLE` hoặc lỗi an toàn tương đương | **Không mặc định Permit** |
+| Unauthenticated | `401 UNAUTHENTICATED` | No permissions granted / no mutation |
+| Authenticated but lacks permission | `403 FORBIDDEN` | No mutation/queue/event |
+| Private object whose existence should be hidden | `404 NOT_FOUND` | No resource details leaked |
+| Body violates contract | `400`/`422` | No sensitive fields assigned |
+| Workflow/version changed | `409`/`412` | No commit on stale state |
+| PDP/PIP unavailable | `503 AUTHORIZATION_UNAVAILABLE` or equivalent safe error | **Never default to Permit** |
 
-Đừng phản hồi `403` rồi để handler tiếp tục chạy nhánh ghi dữ liệu. Dùng return/throw đã được xử lý đúng trong luồng điều khiển và kiểm tra bằng integration test.
+Never return `403` and let the handler continue into the data-write branch. Use properly handled returns/throws in control flow and verify via integration tests.
 
-### Audit một quyết định từ chối
+### Auditing a Denied Decision
 
 ```json
 {
@@ -795,42 +795,42 @@ Một API nên có contract lỗi rõ ràng:
 }
 ```
 
-Chỉ ghi tenant/resource/field theo chính sách audit; **không log token, secret, nội dung invoice hoặc dữ liệu cá nhân không cần thiết**. Actor phải được xác thực từ server; không dùng `approvedBy` do client cung cấp để ghi attribution.
+Log tenant/resource/fields per audit policy; **never log tokens, secrets, invoice contents, or unnecessary personal data**. Actor must come from server authentication; never use client-supplied `approvedBy` for attribution.
 
-**Audit decision ≠ business outcome.** Một quyết định `Permit` có thể bị rollback do conflict. Event business `INVOICE_APPROVED` chỉ nên có outcome `COMMITTED` sau khi transaction commit, thường dùng transactional outbox và consumer idempotent để bảo toàn bằng chứng.
+**Audit decision ≠ business outcome.** A `Permit` decision can still roll back on conflict. Business event `INVOICE_APPROVED` should carry `COMMITTED` only after transaction commit, typically using a transactional outbox and idempotent consumers to preserve evidence.
 
-## 23. Test fixture: đối chứng dương và âm tính
+## 23. Test Fixtures: Positive and Negative Controls
 
-Để kiểm thử “không dựa vào UI ẩn nút”, cần **bỏ qua UI và gọi trực tiếp server bằng identity thật của fixture**. Việc này nên chạy trên môi trường được phép và dữ liệu tổng hợp.
+To test "not relying on hidden UI buttons," **bypass the UI and call the server directly using real fixture identities**. Run these in an authorized environment with synthetic data.
 
 Seed:
 
-| Principal | Tenant/role | Invoice fixture | Kỳ vọng |
+| Principal | Tenant/Role | Fixture Invoice | Expected |
 | --- | --- | --- | --- |
-| Alice | editor@org_a, creator `invoice_a7` | `invoice_a7` submitted | Không tự approve |
-| Bob | finance_approver@org_a, đủ hạn mức/MFA | `invoice_a7` submitted | Positive: approve được |
-| Minh | viewer@org_a | `invoice_a7` submitted | Negative: bị chặn |
-| Lan | finance_approver@org_b | `invoice_a7` tenant A | Negative: không vượt tenant |
-| Huy | finance_approver@org_a, hạn mức thấp | `invoice_a7` | Negative: vượt hạn mức |
-| Bob sau revoke | Không còn role approve@A | `invoice_a8` submitted | Negative: cached UI không giúp |
-| Anonymous | Không xác thực | `invoice_a7` | 401 |
+| Alice | editor@org_a, creator of `invoice_a7` | `invoice_a7` submitted | Cannot self-approve |
+| Bob | finance_approver@org_a, sufficient limit/MFA | `invoice_a7` submitted | Positive: can approve |
+| Minh | viewer@org_a | `invoice_a7` submitted | Negative: blocked |
+| Lan | finance_approver@org_b | `invoice_a7` tenant A | Negative: cannot cross tenants |
+| Huy | finance_approver@org_a, low limit | `invoice_a7` | Negative: exceeds limit |
+| Bob post-revoke | No longer approve@A | `invoice_a8` submitted | Negative: cached UI does not help |
+| Anonymous | Unauthenticated | `invoice_a7` | 401 |
 
-Đối chứng dương tránh một lỗi kiểm thử tinh vi: nếu endpoint luôn trả `404` do fixtures sai, tất cả negative tests có thể “xanh” mà không chứng minh đã phân quyền đúng.
+Positive controls prevent a subtle testing bug: if an endpoint always returns `404` because fixtures are broken, every negative test passes falsely without proving authorization works.
 
-### Ngoài response, phải đo side effect
+### Beyond Response Codes, Measure Side Effects
 
-Trước và sau request âm tính, xác minh:
+Before and after negative requests, verify:
 
-- `invoice.status`, `approvedBy`, `version` và các field liên quan **không đổi**.
-- Không phát `invoice.approved` event/outbox hoặc message lên queue.
-- Không tạo email/webhook/notification/file export trái quyền.
-- Không đổi ACL/grant, quota hoặc trạng thái job.
-- Không lộ content, field nhạy cảm, count/metadata tenant khác trong response.
-- Audit ghi `Deny + NOT_EXECUTED` hoặc lỗi authorization phù hợp, **không ghi nhầm COMMITTED**.
+- `invoice.status`, `approvedBy`, `version`, and related fields are **unchanged**.
+- No `invoice.approved` event/outbox entry or queue message is emitted.
+- No unauthorized emails, webhooks, notifications, or export files are created.
+- No ACLs/grants, quotas, or job states are modified.
+- No content, sensitive fields, or other-tenant counts/metadata leak in responses.
+- Audit records `Deny + NOT_EXECUTED` or matching authorization error, **never falsely logging COMMITTED**.
 
-## 24. Ví dụ kiểm thử tích hợp TypeScript
+## 24. TypeScript Integration Test Examples
 
-Các ví dụ sau là **pseudocode test runner**; `api`, `testDb`, `testOutbox` và `fixture` do dự án triển khai. Không dùng token admin để thay thế identity của caller trong request.
+Examples below use **test-runner pseudocode**; `api`, `testDb`, `testOutbox`, and `fixture` are implemented by the project. Never substitute an admin token for the caller's identity on requests.
 
 ```ts
 test("viewer cannot approve by calling API without a button", async () => {
@@ -887,11 +887,11 @@ test("authorized approver can approve submitted invoice", async () => {
 });
 ```
 
-**Tách fixture/transaction giữa các test**: test Bob approve thành công sẽ làm invoice không còn `submitted`. Nếu test chạy phụ thuộc thứ tự, negative case có thể bị từ chối do `WRONG_STATE` thay vì `WRONG_TENANT_OR_ROLE`, khiến bạn tưởng đã kiểm thử tenant/role thành công. Dùng factory seed độc lập, isolation/rollback hoặc reset state trước mỗi test.
+**Isolate fixtures/transactions across tests**: Bob's successful approval transitions the invoice out of `submitted`. If tests depend on ordering, negative tests might fail due to `WRONG_STATE` rather than `WRONG_TENANT_OR_ROLE`, giving false confidence in tenant/role checks. Use independent factory seeds, isolation/rollbacks, or state resets before each test.
 
-### Kiểm lý do Deny nếu có kênh audit test nội bộ
+### Checking Deny Reasons When an Internal Audit Test Channel Exists
 
-Response công khai có thể giấu lý do để bảo vệ resource, nhưng test nội bộ có thể đọc audit an toàn:
+Public responses may hide reasons to protect resources, while internal tests can safely read audit records:
 
 ```ts
 const decision = await testAudit.findByRequestId(response.requestId);
@@ -900,165 +900,165 @@ expect(decision.decisionReason).toBe("WRONG_TENANT_OR_ROLE");
 expect(decision.enforcementOutcome).toBe("NOT_EXECUTED");
 ```
 
-Không nên yêu cầu API public công bố `WRONG_TENANT_OR_ROLE`, tenant ID hay ACL nếu thông tin đó giúp actor dò tài nguyên/nhân sự. Audit test dùng quyền fixture riêng và không chia sẻ cho caller.
+Never require public APIs to disclose `WRONG_TENANT_OR_ROLE`, tenant IDs, or ACLs if doing so helps callers enumerate resources or personnel. Audit tests use dedicated fixture privileges unexposed to regular callers.
 
-## 25. Ma trận kiểm thử không phụ thuộc UI
+## 25. UI-Independent Test Matrix
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 | --- | --- | --- |
-| 1 | Viewer không thấy nút nhưng POST `/approve` trực tiếp | Deny, không thay DB |
-| 2 | Viewer thay CSS để nút hiện | Server vẫn Deny |
-| 3 | Viewer bỏ `disabled` rồi click | Server vẫn Deny |
-| 4 | Viewer tự gọi API bằng CLI/client khác | Server vẫn Deny |
-| 5 | Viewer điều hướng tới route admin không có menu | Server chặn chức năng trái quyền |
-| 6 | User chưa xác thực gọi approve | 401, không side effect |
-| 7 | Approver hợp lệ gọi approve đúng invoice A | Positive: commit hợp lệ |
-| 8 | Approver hợp lệ nhưng invoice đã approved | Không duyệt lần hai |
-| 9 | Creator có role editor tự gọi approve | Không tự duyệt theo SoD |
-| 10 | Approver vượt hạn mức | Deny theo ABAC |
-| 11 | Approver thiếu MFA còn hiệu lực | Deny theo context |
-| 12 | Approver ở org_b gọi invoice_a7 ở org_a | Deny cross-tenant |
-| 13 | Actor đa tenant, admin A/viewer B thao tác B | Không lấy admin A làm quyền B |
-| 14 | Role bị revoke sau khi UI hiển thị nút | Server Deny theo quyền mới |
-| 15 | Owner đổi trước lúc click | Server đánh giá object/owner hiện tại |
-| 16 | Dùng `canApprove:true` trong body | Bị bỏ qua/từ chối, không tạo quyền |
-| 17 | Dùng `isAdmin:true`/`role:approver` trong body | Không nâng quyền |
-| 18 | Dùng `approvedBy:"user_bob"` trong body | Không mạo danh approver |
-| 19 | Dùng `tenantId` giả ở query/header | Không đổi tenant thật/resource scope |
-| 20 | Path org_a nhưng invoice thật thuộc org_b | Không thao tác B |
-| 21 | Thay `invoiceId` sang object khác cùng tenant | Kiểm object/state/ACL riêng |
-| 22 | Gọi `PATCH` thay status thành approved | Mass assignment không bypass approve |
-| 23 | Dùng `PUT`/`DELETE` khác method cùng URL | Action mapping đúng theo method |
-| 24 | Route REST v1/alias vẫn deploy | Không bypass policy |
-| 25 | GraphQL `approveInvoice` trên invoice B | Cùng tenant/object/action check |
-| 26 | gRPC `ApproveInvoice` chỉ có workload identity | Không dùng quyền kỹ thuật thay caller |
-| 27 | Job export được enqueue bởi viewer | Không tạo queue/job trái quyền |
-| 28 | Worker chạy sau khi role bị revoke | Revalidate/guard theo policy |
-| 29 | User đoán job ID của tenant khác | Không xem/download output |
-| 30 | `GET` list/search/count chứa invoice ngoài quyền | Không lộ item hoặc metadata trái quyền |
-| 31 | API trả invoice entity đầy đủ sau approve | DTO/field permission không lộ dữ liệu |
-| 32 | File download, thumbnail, `HEAD`/`Range` | Không bypass quyền đọc |
-| 33 | Response private bị cache rồi user khác gọi | Không phục vụ sai principal/tenant |
-| 34 | PDP trả `Deny` | PEP không thực thi |
-| 35 | PDP trả `NotApplicable` | Không mặc định Permit |
-| 36 | PIP timeout/`Indeterminate` | Không thực thi, lỗi an toàn |
-| 37 | Server trả 403 nhưng DB đã thành approved | Test FAIL: side effect trái quyền |
-| 38 | Server trả 403 nhưng outbox/event đã tạo | Test FAIL |
-| 39 | Quyền bị revoke giữa check và commit | Transaction/guard ngăn ghi trái quyền |
-| 40 | Invoice được approve bởi request song song | Không double commit/không vượt workflow |
-| 41 | GraphQL nested object cập nhật field restricted | Field-level checks còn hiệu lực |
-| 42 | RLS connection pool chuyển từ tenant B sang A | Không rò tenant context |
-| 43 | Route có CORS/CSRF nhưng không có PEP | Test phát hiện thiếu authorization |
-| 44 | Capability API tiết lộ invoice B | Không lộ metadata của object trái quyền |
-| 45 | Audit ghi `Permit` nhưng DB rollback | Không ghi business outcome COMMITTED sai |
-| 46 | Actor cố xem audit/grant của tenant khác | Access control audit theo tenant |
-| 47 | Thêm endpoint admin mới không có UI | CI phát hiện thiếu policy/test |
-| 48 | Body chứa unknown field `ownerId`/`status` | Reject/strip theo contract; không ghi trái quyền |
+| 1 | Viewer sees no button yet POSTs `/approve` directly | Deny, DB unchanged |
+| 2 | Viewer edits CSS to reveal button | Server still Denies |
+| 3 | Viewer removes `disabled` and clicks | Server still Denies |
+| 4 | Viewer calls API via CLI/another client | Server still Denies |
+| 5 | Viewer navigates to unlinked admin route | Server blocks unauthorized function |
+| 6 | Unauthenticated user calls approve | 401, no side effect |
+| 7 | Valid approver approves matching tenant A invoice | Positive: valid commit |
+| 8 | Valid approver on already-approved invoice | Not approved a second time |
+| 9 | Creator with editor role calls approve | No self-approval per SoD |
+| 10 | Approver exceeds limit | Denied per ABAC |
+| 11 | Approver lacks fresh MFA | Denied per context |
+| 12 | `org_b` approver calls `invoice_a7` in `org_a` | Denied cross-tenant |
+| 13 | Multi-tenant actor, admin in A/viewer in B, acts in B | Cannot use A admin rights in B |
+| 14 | Role revoked after UI rendered button | Server Denies per current permissions |
+| 15 | Owner changes before click | Server evaluates current object/owner |
+| 16 | Sends `canApprove:true` in body | Ignored/rejected, grants no permission |
+| 17 | Sends `isAdmin:true`/`role:approver` in body | No privilege escalation |
+| 18 | Sends `approvedBy:"user_bob"` in body | Cannot impersonate approver |
+| 19 | Sends forged `tenantId` in query/header | Cannot alter real tenant/resource scope |
+| 20 | Path `org_a` while invoice actually belongs to `org_b` | Does not operate on B |
+| 21 | Swaps `invoiceId` to another same-tenant object | Checks separate object/state/ACL |
+| 22 | Sends `PATCH` changing status to approved | Mass assignment cannot bypass approve |
+| 23 | Uses `PUT`/`DELETE` different method on same URL | Accurate per-method action mapping |
+| 24 | Legacy REST v1/alias route still deployed | No policy bypass |
+| 25 | GraphQL `approveInvoice` on invoice B | Same tenant/object/action checks |
+| 26 | gRPC `ApproveInvoice` with only workload identity | Never substitutes technical rights for caller |
+| 27 | Export job enqueued by viewer | No unauthorized queue/job created |
+| 28 | Worker runs after role was revoked | Revalidates/guards per policy |
+| 29 | User guesses job ID from another tenant | Cannot view/download output |
+| 30 | `GET` list/search/count includes unauthorized invoices | No unauthorized items or metadata leaked |
+| 31 | API returns full invoice entity after approve | DTO/field permissions leak no restricted data |
+| 32 | File download, thumbnail, `HEAD`/`Range` | No read-permission bypass |
+| 33 | Private response cached then requested by another user | Never served to wrong principal/tenant |
+| 34 | PDP returns `Deny` | PEP does not execute |
+| 35 | PDP returns `NotApplicable` | Never defaults to Permit |
+| 36 | PIP timeout/`Indeterminate` | Does not execute, safe error |
+| 37 | Server returns 403 yet DB became approved | Test FAILS: unauthorized side effect |
+| 38 | Server returns 403 yet outbox/event was created | Test FAILS |
+| 39 | Permission revoked between check and commit | Transaction/guard prevents unauthorized write |
+| 40 | Invoice approved by concurrent requests | No double commit / no workflow bypass |
+| 41 | GraphQL nested object reads/edits restricted field | Field-level checks remain active |
+| 42 | RLS connection pool switches from tenant B to A | No tenant context leak |
+| 43 | Route has CORS/CSRF yet lacks PEP | Test detects missing authorization |
+| 44 | Capabilities API discloses invoice B | No unauthorized object metadata leaked |
+| 45 | Audit records `Permit` while DB rolls back | Never records false `COMMITTED` business outcome |
+| 46 | Actor tries to read another tenant's audit/grants | Tenant-scoped audit access control |
+| 47 | New admin endpoint added without UI | CI detects missing policy/tests |
+| 48 | Body contains unknown field `ownerId`/`status` | Rejected/stripped per contract; no unauthorized write |
 
-### Bộ kiểm thử cần được chạy ở mức nào?
+### At Which Levels Should Tests Run?
 
-- **Unit test policy:** kiểm từng nhánh subject–action–resource–context.
-- **Integration test API + DB:** gọi trực tiếp endpoint bằng principal role thấp; so DB/outbox trước–sau.
-- **Cross-surface test:** REST, GraphQL, gRPC, worker, file download và các alias.
-- **Regression/CI:** khi thêm route, đổi DTO/role hoặc policy, có cả positive và negative cases.
-- **Concurrency test:** quyền/role hoặc invoice state thay đổi giữa evaluation và commit.
+- **Policy unit tests:** test every branch of subject–action–resource–context.
+- **API + DB integration tests:** call endpoints directly using low-privilege principals; compare DB/outbox before and after.
+- **Cross-surface tests:** REST, GraphQL, gRPC, workers, file downloads, and aliases.
+- **Regression/CI:** whenever adding routes or changing DTOs/roles/policies, include both positive and negative cases.
+- **Concurrency tests:** permissions/roles or invoice state changing between evaluation and commit.
 
-Không cần đợi penetration test mới phát hiện lỗi nút ẩn: nhiều trường hợp có thể chặn sớm bằng API integration test trong CI.
+Never wait for penetration testing to discover hidden-button bugs: most can be caught early by API integration tests in CI.
 
-## 26. Những phản mẫu thường gặp và cách sửa
+## 26. Common Anti-Patterns and Fixes
 
-| Phản mẫu | Vì sao sai | Cách sửa |
+| Anti-Pattern | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `if (!isAdmin) hideButton()` là biện pháp duy nhất | Client không chặn request | Server PEP theo action |
-| API chỉ chạy `requireAuthenticated` | Đã login không đồng nghĩa được approve | Kiểm function + object |
-| Role toàn cục `includes("admin")` | Bỏ qua tenant/scope | Membership tại tenant thật |
-| UI gửi `canApprove` để server tin | Dữ liệu client giả được | Server quyết định |
-| Controller dùng `req.body` làm entity | Mass assignment | DTO allowlist |
-| Kiểm quyền sau `repository.save` | Side effect xảy ra trước Deny | PEP trước commit, transaction |
-| Một check `canRead` dùng cho approve/delete | Nhầm action | Action mapping tường minh |
-| Middleware chỉ bọc route v2 | Route v1/worker bypass | Chia sẻ enforcement trong service |
-| GraphQL resolver tin schema là đủ | Schema không kiểm actor/tenant | Resolver/domain PEP |
-| Cache `Permit` không có grant revision | Revoke không hiệu lực | Invalidation/consistency |
-| Đọc invoice sau khi authorize một ID khác | TOCTOU/swap resource | Bind exact resource/tenant/version |
-| Service account admin xử lý mọi job | Confused deputy | Workload + actor scope/capability |
-| Chỉ test status 403 | Có thể đã ghi/queue sai | Assert DB + outbox + side effects |
-| Hidden endpoint không có trong docs | Không phải bảo mật | Inventory và route policy |
-| Mọi lỗi PDP biến thành false/`403` nhưng retry tự cho chạy | Fail-open ngầm | Fail closed toàn luồng, error semantics |
-| Log body đầy đủ của request bị Deny | Rò token/PII/secret | Audit tối thiểu, phân quyền log |
+| `if (!isAdmin) hideButton()` as sole control | Client cannot block requests | Server PEP per action |
+| API runs only `requireAuthenticated` | Logged in does not imply allowed to approve | Check function + object |
+| Global role `includes("admin")` | Ignores tenant/scope | Membership in real tenant |
+| UI sends `canApprove` for server to trust | Client data is forgeable | Server decides |
+| Controller applies `req.body` onto entity | Mass assignment | DTO allowlist |
+| Checking permissions after `repository.save` | Side effect precedes Deny | PEP before commit, transactions |
+| Single `canRead` check reused for approve/delete | Action confusion | Explicit action mapping |
+| Middleware wraps only v2 routes | v1/worker paths bypass | Share enforcement in service |
+| GraphQL resolver assumes schema suffices | Schema does not check actor/tenant | Resolver/domain PEP |
+| Caching `Permit` without grant revision | Revocations fail to take effect | Invalidation/consistency |
+| Reading invoice after authorizing a different ID | TOCTOU/resource swap | Bind exact resource/tenant/version |
+| Admin service account runs all jobs | Confused deputy | Workload + actor scope/capability |
+| Testing only status 403 | May still write/enqueue wrongly | Assert DB + outbox + side effects |
+| Hidden endpoint omitted from docs | Not security | Inventory and route policy |
+| All PDP errors become `false`/`403` then retry allows | Silent fail-open | Fail closed end-to-end, clear error semantics |
+| Logging full body of Denied requests | Leaks tokens/PII/secrets | Minimal auditing, log access control |
 
-## 27. Bài tập tình huống có lời giải
+## 27. Case Exercises with Solutions
 
-### Tình huống A — Nút bị ẩn
+### Case A — Hidden Button
 
-Minh là viewer, UI không render nút Approve. Minh gửi trực tiếp `POST /invoices/invoice_a7/approve` với session hợp lệ; backend chỉ kiểm `req.user != null` rồi duyệt. Lỗi gì?
+Minh is a viewer, so the UI does not render the Approve button. Minh directly sends `POST /invoices/invoice_a7/approve` with a valid session; the backend checks only `req.user != null` and approves. What is the bug?
 
-**Đáp án:** Broken Function Level Authorization và có thể là Object-Level Authorization. UI không thể ngăn direct API request. Server phải enforce `invoice:approve`, tenant, object, state và policy liên quan trước side effect.
+**Answer:** Broken Function Level Authorization and potentially Object-Level Authorization. The UI cannot stop direct API requests. The server must enforce `invoice:approve`, tenant, object, state, and related policies before side effects.
 
-### Tình huống B — Nút hiện nhưng quyền đã thu hồi
+### Case B — Button Shown, Permission Revoked
 
-Bob mở trang lúc 09:00, nút Approve xuất hiện. 09:01 admin thu hồi role. 09:02 Bob bấm Approve. Phản hồi đúng?
+Bob opens the page at 09:00 and the Approve button appears. At 09:01, an admin revokes Bob's role. At 09:02, Bob clicks Approve. What is the right response?
 
-**Đáp án:** Không dựa vào trạng thái nút cũ. Server kiểm quyền hiện hành và từ chối nếu role không còn hợp lệ; UI cập nhật capabilities sau lỗi. Nếu policy cam kết thu hồi ngay, cache/guard cần bảo đảm độ tươi tương ứng.
+**Answer:** Never rely on stale button state. The server checks current permissions and rejects because the role is no longer valid; the UI refreshes capabilities after the error. If policy promises immediate revocation, caches/guards must provide corresponding freshness.
 
-### Tình huống C — Role đúng nhưng tenant sai
+### Case C — Right Role, Wrong Tenant
 
-Lan có role `finance_approver@org_b` và gửi `POST` duyệt hóa đơn thuộc org_a, body tự nhận `tenantId=org_b`. Server có được duyệt không?
+Lan holds `finance_approver@org_b` and sends a `POST` to approve an `org_a` invoice while declaring `tenantId=org_b` in the body. May the server approve?
 
-**Đáp án:** Không. Tenant của invoice phải được tải từ nguồn đáng tin. Role tại B không có tác dụng trên invoice A. Header/body chỉ là tham số không có thẩm quyền.
+**Answer:** No. The invoice's tenant must be loaded from trusted sources. A role in B has no effect on an A invoice. Headers/body are unauthoritative parameters.
 
-### Tình huống D — Có quyền sửa nhưng không được duyệt
+### Case D — Has Edit Permission, Not Approval Permission
 
-Alice là owner/creator của invoice, có quyền sửa mô tả. Alice dùng `PATCH {"status":"approved"}` vì nút Approve bị giấu. Vì sao cần chặn dù Alice có quyền update invoice?
+Alice is the invoice owner/creator and can edit the description. Alice sends `PATCH {"status":"approved"}` because the Approve button was hidden. Why must this be blocked even though Alice can update the invoice?
 
-**Đáp án:** Quyền ghi từng field và action khác nhau. `status`/`approvedBy` là field workflow do server điều khiển; DTO update không được nhận chúng. Hành động approve cần policy/SoD riêng.
+**Answer:** Field write permissions and actions differ. `status`/`approvedBy` are server-controlled workflow fields; update DTOs must reject them. Approval requires dedicated policy and SoD.
 
-### Tình huống E — API trả Deny nhưng đã gửi event
+### Case E — API Returns Deny After Emitting Event
 
-Controller gửi `invoice.approved` vào queue, sau đó PDP trả Deny và API trả `403`. Hệ thống có an toàn không?
+The controller sends `invoice.approved` to the queue, then the PDP returns Deny and the API returns `403`. Is the system secure?
 
-**Đáp án:** Không. Có side effect trái quyền trước enforcement. Phải quyết định quyền trước publish, kết hợp transaction/outbox/guard khi cần và test cả event/DB sau Deny.
+**Answer:** No. An unauthorized side effect occurred before enforcement. Permissions must be decided before publishing, paired with transactions/outboxes/guards where needed, and tests must verify events/DB after Deny.
 
-### Tình huống F — GraphQL không dùng nút
+### Case F — GraphQL Does Not Use Buttons
 
-Web UI đã sửa để chỉ hiển thị Approve đúng role. GraphQL mutation `approveInvoice` vẫn gọi ORM trực tiếp và không kiểm policy. Có thể coi hệ thống đã sửa xong lỗ hổng không?
+The web UI was fixed to show Approve only for the right role. The GraphQL `approveInvoice` mutation still calls the ORM directly without checking policy. Is the vulnerability fixed?
 
-**Đáp án:** Không. Mọi đường thực thi hành động phải enforce tương đương, tốt nhất qua command/domain service có kiểm tra quyền nhất quán. UI chỉ là một client.
+**Answer:** No. Every path executing the action must enforce equivalently, ideally via a command/domain service with consistent authorization. The UI is just one client.
 
-### Tình huống G — CORS và CSRF
+### Case G — CORS and CSRF
 
-Developer bảo endpoint chỉ cho phép origin hợp lệ và có CSRF token nên người viewer không thể gửi approve. Lập luận có đúng không?
+A developer claims the endpoint allows only valid origins and requires a CSRF token, so viewers cannot send approve requests. Is that reasoning valid?
 
-**Đáp án:** Không. CORS/CSRF bảo vệ những kiểu tấn công khác, không thay permission. Viewer đăng nhập có thể tạo request hợp lệ từ cùng origin hoặc client khác; server vẫn cần kiểm action/object/tenant.
+**Answer:** No. CORS/CSRF defend against different attack classes and do not replace permissions. An authenticated viewer can issue valid requests from the same origin or another client; the server still must check action/object/tenant.
 
-### Tình huống H — Kiểm tra sau khi load và race
+### Case H — Checking After Load and Race Conditions
 
-PDP trả Permit cho Bob khi invoice đang `submitted`. Trước lúc commit, một request khác chuyển invoice sang `rejected`. Handler vẫn approve bằng `UPDATE WHERE id=?`. Cần sửa gì?
+The PDP returns Permit for Bob while the invoice is `submitted`. Before commit, another request moves the invoice to `rejected`. The handler still approves via `UPDATE WHERE id=?`. What must be fixed?
 
-**Đáp án:** Dùng transaction hoặc optimistic concurrency với `WHERE tenant_id=? AND status='submitted' AND version=?`, cộng guard các dữ liệu quyền liên quan. Không coi `Permit` từ snapshot cũ là bằng chứng bất biến.
+**Answer:** Use transactions or optimistic concurrency with `WHERE tenant_id=? AND status='submitted' AND version=?`, plus guards on related permission data. Never treat a `Permit` from a stale snapshot as immutable proof.
 
-## 28. Checklist triển khai
+## 28. Implementation Checklist
 
-- [ ] UI chỉ ẩn/disabled hành động vì UX, **không** phải nơi quyết định cuối?
-- [ ] Mỗi API operation map tới action cố định, server không tin `action`/`role`/`isAdmin` do client gửi?
-- [ ] PEP kiểm quyền **trước** truy xuất dữ liệu nhạy cảm hoặc gây side effect?
-- [ ] Subject được xác thực; quyền xét theo **role/grant tại tenant thật của resource**?
-- [ ] Object ID, owner, tenant, parent relationship và state được tải từ server đáng tin?
-- [ ] Chính sách xét RBAC/ABAC, owner/ACL, field-level, hạn mức, MFA và SoD khi cần?
-- [ ] Quyền `read`, `update`, `approve`, `delete`, `export`, `share` không bị đánh đồng?
-- [ ] DTO allowlist ngăn client viết `status`, `approvedBy`, `tenantId` hoặc role qua endpoint chung?
-- [ ] Không chỉ bảo vệ nút web: REST, GraphQL, RPC, worker, legacy và internal commands đều enforce?
-- [ ] Không cho service account quyền rộng tự trở thành quyền nghiệp vụ của caller?
-- [ ] Không biến `Deny`, `NotApplicable` hoặc `Indeterminate`/PIP failure thành `Permit`?
-- [ ] Dùng transaction/version/guard chống TOCTOU giữa check và commit?
-- [ ] Cache capability/decision/response có scope, expiry và invalidation phù hợp?
-- [ ] `401`/`403`/`404`/`503` phản ánh semantics mà không tiết lộ object ngoài quyền?
-- [ ] Audit ghi actor/action/resource/tenant/decision và **kết quả thực thi thật**, không log secret?
-- [ ] Negative tests gọi API trực tiếp bằng viewer, role sai tenant, ID khác, body giả và UI không liên quan?
-- [ ] Khi Deny, test xác minh **DB không đổi, không event/job/file/webhook/notification trái quyền**?
-- [ ] Positive controls, concurrent revoke và cross-surface regressions được chạy trong CI?
+- [ ] Is the UI hiding/disabling actions strictly for UX, **not** as the final decision?
+- [ ] Does every API operation map to a fixed action, never trusting client-sent `action`/`role`/`isAdmin`?
+- [ ] Does the PEP check permissions **before** accessing sensitive data or causing side effects?
+- [ ] Is the subject authenticated, and are permissions evaluated using **roles/grants in the resource's real tenant**?
+- [ ] Are object ID, owner, tenant, parent relationship, and state loaded from trusted server sources?
+- [ ] Does policy evaluate RBAC/ABAC, owner/ACL, field-level rules, limits, MFA, and SoD where required?
+- [ ] Are `read`, `update`, `approve`, `delete`, `export`, and `share` kept distinct rather than conflated?
+- [ ] Does the DTO allowlist stop clients from writing `status`, `approvedBy`, `tenantId`, or roles via general endpoints?
+- [ ] Are protections enforced beyond web buttons: REST, GraphQL, RPC, workers, legacy, and internal commands?
+- [ ] Are broad-privilege service accounts prevented from silently acting as callers' business permissions?
+- [ ] Are `Deny`, `NotApplicable`, `Indeterminate`, and PIP failures prevented from turning into `Permit`?
+- [ ] Do transactions/versions/guards mitigate TOCTOU between check and commit?
+- [ ] Do capability/decision/response caches have proper scope, expiry, and invalidation?
+- [ ] Do `401`/`403`/`404`/`503` reflect accurate semantics without disclosing out-of-scope objects?
+- [ ] Do audits record actor/action/resource/tenant/decision and **real execution outcome**, without logging secrets?
+- [ ] Do negative tests call APIs directly as viewers, cross-tenant roles, alternate IDs, forged bodies, ignoring the UI?
+- [ ] On Deny, do tests assert **DB unchanged, zero unauthorized events/jobs/files/webhooks/notifications**?
+- [ ] Are positive controls, concurrent revocations, and cross-surface regressions run in CI?
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Không dựa vào UI ẩn nút** là nguyên tắc nền tảng của **server-side authorization enforcement**: client có thể làm cho chức năng khó thấy hoặc dễ sử dụng hơn, nhưng **không thể quyết định ai có quyền làm gì**. Một thao tác nghiệp vụ chỉ an toàn khi server xác thực principal, xác định **action thật**, tải **resource/tenant thật**, đánh giá role/ACL/ABAC/field/context hiện hành, xử lý `Deny`/lỗi theo hướng **fail closed**, rồi mới thực hiện một business operation có guard và audit.
+**Do not rely on hidden UI buttons** is a foundational principle of **server-side authorization enforcement**: the client can make features harder to see or easier to use, yet **cannot decide who is permitted to do what**. A business operation is secure only when the server authenticates the principal, determines the **real action**, loads the **real resource/tenant**, evaluates current roles/ACLs/ABAC/fields/context, handles `Deny`/errors **fail closed**, and only then executes a guarded, audited business operation.
 
-Ẩn nút Approve giúp người dùng không nhầm lẫn; **kiểm quyền `invoice:approve` ở server** mới ngăn viewer, role sai tenant, request tự tạo, GraphQL mutation hoặc job worker thực hiện trái quyền. Kết hợp policy dùng lại trên mọi entry point, DTO allowlist, transaction chống TOCTOU, kiểm thử direct API và kiểm tra no-side-effect sẽ hiện thực hóa **least privilege**, **deny by default** và bảo vệ **object-level/tenant-level authorization** trong toàn bộ hệ thống.
+Hiding the Approve button prevents user confusion; **checking `invoice:approve` on the server** stops viewers, wrong-tenant roles, crafted requests, GraphQL mutations, and job workers from acting without authorization. Combining reusable policies across every entry point, DTO allowlists, TOCTOU-safe transactions, direct API testing, and no-side-effect verification realizes **least privilege**, **deny by default**, and **object-level/tenant-level authorization** across the entire system.

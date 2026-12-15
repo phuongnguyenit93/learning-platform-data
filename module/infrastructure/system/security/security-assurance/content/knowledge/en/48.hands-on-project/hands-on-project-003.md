@@ -1,78 +1,78 @@
-# Dự án thực hành: Viết security baseline có thể kiểm chứng cho một nền tảng học trực tuyến
+# Hands-on Project: Writing a Verifiable Security Baseline for an Online Learning Platform
 
-## 1. Mục tiêu của dự án
+## 1. Project Objective
 
-Một nhóm kỹ thuật vừa hoàn thiện hạ tầng cho nền tảng học trực tuyến. Đội vận hành nói rằng đã bật TLS, cơ sở dữ liệu có mã hóa, CI/CD chạy security scan và hệ thống có sao lưu hằng ngày. Tuy nhiên, khi security assurance hỏi “**đạt mức bảo mật nào, áp dụng cho những tài sản nào, kiểm tra bằng cách gì, ai chịu trách nhiệm và bằng chứng ở đâu?**”, mỗi nhóm đưa ra một câu trả lời khác nhau.
+An engineering team has just finished building the infrastructure for an online learning platform. Operations states that TLS is enabled, the database is encrypted, CI/CD runs security scans, and backups run daily. However, when security assurance asks, "**what security level is met, to which assets does it apply, how is it tested, who is accountable, and where is the evidence?**", each team gives a different answer.
 
-Dự án này yêu cầu bạn **viết một security baseline có phiên bản, phạm vi, điều kiện kiểm chứng và cơ chế quản trị sai lệch**. Đây không phải bài tập liệt kê lời khuyên bảo mật. Đầu ra phải giúp kỹ sư cấu hình, người kiểm thử đo kết quả, người kiểm toán truy vết bằng chứng và người có thẩm quyền quyết định việc chấp nhận rủi ro.
+This project requires you to **write a versioned, scoped security baseline with verifiable conditions and deviation governance**. This is not an exercise in listing security tips. The output must help engineers configure systems, testers measure outcomes, auditors trace evidence, and authorized authorities decide on risk acceptance.
 
-Trong chương **Dự án thực hành** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu của bài là thực hiện đúng tinh thần dịch vụ: **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; duy trì assurance liên tục trong phát triển và vận hành**.
+Within the **Hands-on Project** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal aligns directly with the module's mission: **building an evidence-based way to assess whether a system meets security objectives—from risk analysis, requirements, and security controls to testing, auditing, and finding remediation; and maintaining continuous assurance in development and operations**.
 
-**Đích đến:** một baseline đủ rõ để có thể trả lời ba câu hỏi:
+**Destination:** a baseline clear enough to answer three questions:
 
-1. **Expected state:** điều kiện an toàn được yêu cầu là gì, cho đúng đối tượng nào?
-2. **Measured state:** bằng chứng hiện tại cho thấy điều kiện đó PASS, FAIL, INCONCLUSIVE hay không áp dụng?
-3. **Decision and action:** nếu chưa đạt, ai chịu trách nhiệm, cần sửa gì, khi nào kiểm chứng lại và ai được phép chấp thuận ngoại lệ?
+1. **Expected state:** what secure condition is required, and for which exact subjects?
+2. **Measured state:** does current evidence show that condition is PASS, FAIL, INCONCLUSIVE, or not applicable?
+3. **Decision and action:** if unmet, who is accountable, what must be fixed, when will it be re-verified, and who is authorized to approve an exception?
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau khi hoàn tất, người học có thể:
+Upon completion, learners can:
 
-- Phân biệt **security policy, security standard, security baseline, implementation guidance, test procedure, evidence và exception**.
-- Khảo sát một hệ thống giả định để xây **asset inventory, data-flow, trust-boundary và threat/risk context** trước khi chọn controls.
-- Viết security baseline theo **control ID, applicability, expected state, measurement method, acceptance criteria, frequency, owner và evidence**.
-- Thiết kế các kiểm tra có thể bác bỏ kết luận PASS, thay vì chỉ dựa vào tuyên bố của đội vận hành.
-- Viết **YAML baseline** nhất quán cùng bảng ánh xạ controls–assets–tests–evidence.
-- Chạy mô phỏng assessment, phân loại findings, xử lý INCONCLUSIVE/N/A và minh họa cách quản lý exception.
-- Kết nối baseline với CI/CD release gate, configuration drift, audit và continuous assurance.
-- Trình bày một hồ sơ bàn giao mà người khác có thể tái kiểm tra mà không cần hỏi lại tác giả.
+- Distinguish **security policy, security standard, security baseline, implementation guidance, test procedure, evidence, and exception**.
+- Examine a fictional system to establish **asset inventory, data flows, trust boundaries, and threat/risk context** before selecting controls.
+- Write a security baseline specifying **control ID, applicability, expected state, measurement method, acceptance criteria, frequency, owner, and evidence**.
+- Design checks capable of refuting a PASS conclusion rather than relying solely on operational claims.
+- Author a consistent **YAML baseline** alongside a controls–assets–tests–evidence mapping table.
+- Run simulated assessments, classify findings, handle INCONCLUSIVE/N/A states, and illustrate exception management.
+- Connect the baseline to CI/CD release gates, configuration drift, auditing, and continuous assurance.
+- Present a handoff package that someone else can re-verify without needing to ask the original author.
 
-## 2. Bối cảnh giả định và nguyên tắc an toàn khi thực hành
+## 2. Fictional Context and Safe Practice Principles
 
-Bạn là kỹ sư security assurance của một doanh nghiệp đang triển khai hệ thống **LearnHub**. Hệ thống cho phép người học đăng nhập, tải bài tập, làm bài kiểm tra, xem điểm; giáo viên quản lý lớp và xuất báo cáo; quản trị viên quản lý tenant và các vai trò.
+You are a security assurance engineer at an organization deploying the **LearnHub** system. The system lets students log in, upload assignments, take quizzes, and view grades; teachers manage classes and export reports; and administrators manage tenants and roles.
 
-Đây là **mô hình học tập giả định**. Tên tài sản, account, user, URL, control IDs, thời hạn và giá trị RPO/RTO trong bài chỉ phục vụ bài tập; không phải tiêu chuẩn bắt buộc cho mọi doanh nghiệp.
+This is a **fictional learning model**. Asset names, accounts, users, URLs, control IDs, deadlines, and RPO/RTO values in this lesson serve exercise purposes only; they are not mandatory standards for every enterprise.
 
-**Nguyên tắc thực hành an toàn:**
+**Safe practice principles:**
 
-- Chỉ dùng **sandbox và dữ liệu giả**, không chạy phép thử xâm nhập trên hệ thống chưa được cho phép.
-- Không tạo tài khoản cloud thực, resource tính phí hoặc khóa/credential thật chỉ để làm bài.
-- Không đặt access key, bearer token, mật khẩu, PII hoặc cấu hình production nhạy cảm vào tài liệu báo cáo.
-- Các đoạn YAML và pseudocode trong bài là **ví dụ mô hình hóa**, không phải chương trình tự thao tác hạ tầng.
-- Đánh giá trạng thái được nêu trong bài dựa trên **evidence giả định được cung cấp**, không tự khẳng định đã kiểm tra hệ thống thật.
-- Nếu chưa có bằng chứng, đánh dấu **INCONCLUSIVE**, không tự bịa PASS.
+- Use **sandboxes and synthetic data only**; do not run penetration tests on unauthorized systems.
+- Do not create real cloud accounts, billable resources, or real keys/credentials just to complete the exercise.
+- Do not place access keys, bearer tokens, passwords, PII, or sensitive production configurations into report documents.
+- YAML snippets and pseudocode in this lesson are **modeling examples**, not programs that automatically mutate infrastructure.
+- Status assessments stated here rely on **fictional provided evidence**; never claim a real system was tested.
+- If evidence is absent, mark **INCONCLUSIVE**; do not fabricate PASS.
 
-### Hai góc nhìn khác nhau
+### Two Different Perspectives
 
-**Góc nhìn triển khai:** “Làm thế nào cấu hình để đạt điều kiện?”
+**Implementation perspective:** "How do we configure the system to satisfy the condition?"
 
-**Góc nhìn assurance:** “Bằng chứng nào chứng minh điều kiện thực sự đạt trong đúng scope/kỳ, và bằng chứng có giới hạn gì?”
+**Assurance perspective:** "What evidence proves the condition actually holds within the exact scope/period, and what are the evidence's limitations?"
 
-Bài này yêu cầu **cả hai**, nhưng ưu tiên thiết kế baseline đo được; không yêu cầu triển khai một môi trường production hoàn chỉnh.
+This project requires **both**, prioritizing designing a measurable baseline; deploying a full production environment is not required.
 
-## 3. Kiến trúc hệ thống dùng xuyên suốt dự án
+## 3. System Architecture Used Throughout the Project
 
-### 3.1. Các thành phần
+### 3.1. Components
 
-| ID tài sản | Thành phần | Chức năng và phạm vi |
+| Asset ID | Component | Function and scope |
 |---|---|---|
-| `APP-WEB` | Web frontend | Giao diện người học, giáo viên |
-| `APP-API` | Application API | Authorization, đăng nhập qua IdP, bài tập, điểm |
-| `IDP` | Identity provider | Xác thực người dùng và quản trị viên |
-| `DB-GRADES` | Managed relational DB | Dữ liệu người học, điểm, tenant metadata |
-| `OBJ-UPLOADS` | Object storage | Tệp bài nộp và báo cáo xuất |
-| `WORKER` | Async processing worker | Xử lý tệp, tạo report |
-| `QUEUE` | Message broker | Chuyển task giữa API và worker |
-| `KMS` | Key management | Quản lý khóa dùng cho lưu trữ và backup |
-| `GATEWAY` | API gateway/ingress | Đầu vào mạng và TLS |
+| `APP-WEB` | Web frontend | Student and teacher interface |
+| `APP-API` | Application API | Authorization, IdP login, assignments, grades |
+| `IDP` | Identity provider | User and administrator authentication |
+| `DB-GRADES` | Managed relational DB | Student records, grades, tenant metadata |
+| `OBJ-UPLOADS` | Object storage | Submission files and exported reports |
+| `WORKER` | Async processing worker | File processing, report generation |
+| `QUEUE` | Message broker | Task transport between API and worker |
+| `KMS` | Key management | Keys used for storage and backups |
+| `GATEWAY` | API gateway/ingress | Network entry point and TLS |
 | `LOG-PIPE` | Audit log pipeline | Source logs → collector → SIEM |
-| `CI-CD` | Build/release pipeline | Kiểm thử, tạo artifact và deploy |
-| `BACKUP-DR` | Backup/recovery environment | Snapshot, khôi phục và DR checks |
-| `VENDOR-MAIL` | Email service | Gửi thông báo, xử lý metadata tối thiểu |
+| `CI-CD` | Build/release pipeline | Testing, artifact creation, and deployment |
+| `BACKUP-DR` | Backup/recovery environment | Snapshots, restoration, and DR checks |
+| `VENDOR-MAIL` | Email service | Sends notifications, processes minimal metadata |
 
-Có **hai môi trường**: `staging` dùng dữ liệu thử và `production` xử lý dữ liệu người dùng thật. Có **hai tenants** phục vụ hai tổ chức giáo dục. `APP-API` có khả năng xuất báo cáo điểm theo lớp; `WORKER` tạo file tạm trong `OBJ-UPLOADS`.
+There are **two environments**: `staging` using test data and `production` handling real user data. There are **two tenants** serving two educational institutions. `APP-API` can export class grade reports; `WORKER` creates temporary files in `OBJ-UPLOADS`.
 
-### 3.2. Data-flow và trust boundaries
+### 3.2. Data Flows and Trust Boundaries
 
 ```mermaid
 flowchart LR
@@ -91,179 +91,179 @@ flowchart LR
   DB -.->|"Backup/restore"| DR[("BACKUP-DR")]
 ```
 
-Cần vẽ thêm ranh giới trong bài nộp:
+Additional boundaries to mark in your submission:
 
 1. Internet ↔ gateway ↔ private workloads.
-2. Người học/giáo viên ↔ API và quyền xem/sửa dữ liệu.
-3. Tenant A ↔ tenant B trong query và object storage.
+2. Students/teachers ↔ API and data read/write rights.
+3. Tenant A ↔ tenant B in queries and object storage.
 4. Human admin ↔ privileged control plane.
-5. Workload identities ↔ data stores, KMS và CI/CD.
-6. Tổ chức ↔ external email vendor.
-7. Production ↔ staging và backup/DR region.
+5. Workload identities ↔ data stores, KMS, and CI/CD.
+6. Organization ↔ external email vendor.
+7. Production ↔ staging and backup/DR region.
 8. Audit source ↔ collector ↔ SIEM.
 
-**Một HTTPS connection không tự chứng minh authorization đúng.** Bảo vệ dữ liệu giữa hai tenants còn yêu cầu kiểm tra quyền server-side trên từng bản ghi, đối tượng tải xuống và các đường background processing.
+**An HTTPS connection does not prove proper authorization.** Protecting data between two tenants also requires server-side permission checks on every record, downloaded object, and background processing path.
 
-## 4. Phạm vi dự án và giả định công khai
+## 4. Project Scope and Explicit Assumptions
 
-Để bài làm có thể kiểm chứng, hãy ghi rõ **scope boundary** ngay từ đầu:
+To make the submission verifiable, document **scope boundaries** upfront:
 
-| Nhóm | Trong phạm vi v1 | Ngoài phạm vi v1, nhưng cần nêu dependency |
+| Group | In scope for v1 | Out of scope for v1, but note dependency |
 |---|---|---|
-| Environment | Production và các gates có ảnh hưởng tới production | Hệ thống thí nghiệm không kết nối production |
-| Application | Web, API, worker và hàng đợi | Phần mềm desktop chưa tồn tại |
-| Identity | Người học, giáo viên, admin, workload/service identities | Thiết bị cá nhân do người học tự quản |
-| Data | Hồ sơ học viên, điểm, file bài nộp, audit | Những dữ liệu vendor không nhận theo contract |
-| Infrastructure | Gateway, DB, object storage, KMS, logging, backup | Hạ tầng nội bộ của cloud provider không do khách hàng quản trị |
-| Software supply chain | Repo, build runner, registry, deploy policy | Nội bộ hệ thống phân phối package của bên thứ ba |
-| Third party | Cấu hình phía khách hàng và cam kết của email vendor | Khẳng định vận hành nội bộ vendor nếu chưa có evidence |
+| Environment | Production and gates impacting production | Experimental systems disconnected from production |
+| Application | Web, API, worker, and queue | Non-existent desktop software |
+| Identity | Students, teachers, admins, workload/service identities | Student-managed personal devices |
+| Data | Student records, grades, submission files, audit logs | Data the vendor does not receive per contract |
+| Infrastructure | Gateway, DB, object storage, KMS, logging, backups | Cloud provider internal infrastructure not customer-managed |
+| Software supply chain | Repo, build runner, registry, deploy policy | Internals of third-party package distribution systems |
+| Third party | Customer-side config and email vendor commitments | Internal vendor operational claims lacking evidence |
 
-### Những giả định cần xác minh
+### Assumptions Requiring Verification
 
-- LearnHub có authoritative inventory tài sản production.
-- Mọi user token có tenant context xác thực được phía server.
-- Workloads dùng non-human identities, không dùng chung human credentials.
-- Managed service cung cấp một số controls theo shared responsibility, nhưng khách hàng vẫn phải cấu hình phần thuộc trách nhiệm mình.
-- Đường backup/DR có khả năng truy cập khóa mã hóa được kiểm soát.
-- Thông báo email không cần gửi nội dung điểm hoặc tệp học viên đầy đủ.
+- LearnHub maintains an authoritative production asset inventory.
+- Every user token carries server-verifiable tenant context.
+- Workloads use non-human identities rather than sharing human credentials.
+- Managed services provide some controls under shared responsibility, yet the customer must configure customer-owned settings.
+- Backup/DR paths have controlled access to encryption keys.
+- Email notifications do not need to send full grades or student files.
 
-**Giả định chưa được kiểm chứng không phải evidence PASS.** Hãy tạo `ASSUMPTION_REGISTER` với owner, method và trigger để cập nhật khi architecture/requirement đổi.
+**Unverified assumptions are not PASS evidence.** Create an `ASSUMPTION_REGISTER` with owners, verification methods, and update triggers when architecture/requirements change.
 
-## 5. Những sản phẩm phải bàn giao
+## 5. Deliverables
 
-Một bài làm hoàn chỉnh có các **artifact logic** sau, có thể trình bày thành các phần của **một hồ sơ Markdown** hoặc dưới dạng các file riêng trong môi trường học tập được phép. Trong nhiệm vụ worker này, các mẫu đều **được trình bày trong bài Markdown**, không tạo thêm file trên repository.
+A complete submission contains the following **logical artifacts**, which may be structured as sections of **one Markdown dossier** or as separate files in an authorized learning environment. In this worker assignment, all templates are **presented inside the Markdown lesson**, without creating extra files in the repository.
 
-| Deliverable | Nội dung tối thiểu | Ai sử dụng |
+| Deliverable | Minimum content | Audience |
 |---|---|---|
 | **D1 – Scope & risk brief** | System boundaries, assets, data flows, assumptions, risk priorities | Architect, risk owner |
 | **D2 – Baseline catalog** | Control IDs, normative expected state, applicability, tier, owner | Engineering, control owners |
-| **D3 – Machine-readable baseline** | YAML có version, controls, tests, exceptions schema | CI/CD, assessor |
+| **D3 – Machine-readable baseline** | Versioned YAML with controls, tests, exceptions schema | CI/CD, assessor |
 | **D4 – Applicability matrix** | Assets/environments × controls, N/A rationale | Control assessor |
-| **D5 – Verification/test plan** | Positive/negative/health tests, methods và acceptance | QA, security assurance |
+| **D5 – Verification/test plan** | Positive/negative/health tests, methods, and acceptance | QA, security assurance |
 | **D6 – Evidence manifest** | Artifacts, source, time, scope, hashes/references, limitations | Auditor, reviewer |
 | **D7 – Assessment report** | PASS/FAIL/INCONCLUSIVE, finding IDs, coverage, risk decisions | Service owner, audit |
 | **D8 – Exceptions & remediation plan** | Owner, residual risk, conditions, expiry, tasks, retest | Risk owner, finding owner |
 | **D9 – Change/review policy** | Versioning, release triggers, review cadence, monitoring | DevSecOps, governance |
-| **D10 – Executive summary** | Scope, assurance conclusion, unknowns, blockers và action | Decision maker |
+| **D10 – Executive summary** | Scope, assurance conclusion, unknowns, blockers, and actions | Decision makers |
 
-**Đầu ra không đạt yêu cầu** nếu chỉ có danh sách “bật MFA, TLS, log, backup” mà thiếu **đối tượng áp dụng, phép kiểm và điều kiện kết luận**.
+**Outputs fail requirements** if they merely list "enable MFA, TLS, logs, backups" without **applicable subjects, verification tests, and conclusion criteria**.
 
-## 6. Từ vựng thiết kế baseline: policy, standard, baseline, procedure
+## 6. Baseline Design Vocabulary: Policy, Standard, Baseline, Procedure
 
-| Tầng | Mục đích | Ví dụ |
+| Layer | Purpose | Example |
 |---|---|---|
-| **Security policy** | Định hướng và cam kết cấp tổ chức | “Truy cập đặc quyền phải được xác thực và quản trị theo rủi ro.” |
-| **Security standard** | Quy tắc cụ thể cho một domain hoặc technology | “Privileged interactive access phải tuân theo phương pháp MFA được phê duyệt.” |
-| **Security baseline** | Tập điều kiện tối thiểu áp dụng cho một lớp hệ thống/scope đã định | “Tại production, mọi human-admin interactive sign-in trong population xác định phải enforce approved MFA.” |
-| **Implementation guide** | Một hoặc nhiều cách cấu hình để đạt baseline | Cách cấu hình IdP conditional access và exception path |
-| **Verification procedure** | Cách thu bằng chứng, chạy test và đánh giá | Đối chiếu admin inventory, effective policy, thử bypass được ủy quyền |
-| **Exception** | Quyết định cho sai lệch có phạm vi/hạn/điều kiện | Legacy system có bù trừ và risk acceptance hợp lệ |
-| **Finding** | Kết quả điều kiện không đạt hoặc sai lệch có căn cứ | Một admin path bỏ qua MFA |
-| **Assurance statement** | Điều được chứng minh trong phạm vi/kỳ cụ thể | “MFA control PASS cho population và paths đã xác định.” |
+| **Security policy** | Organizational direction and commitment | "Privileged access must be authenticated and governed by risk." |
+| **Security standard** | Specific rules for a domain or technology | "Privileged interactive access must enforce approved MFA methods." |
+| **Security baseline** | Minimum conditions applied to a defined system class/scope | "In production, every human-admin interactive sign-in within the defined population must enforce approved MFA." |
+| **Implementation guide** | One or more configuration ways to meet the baseline | Configuring IdP conditional access and exception paths |
+| **Verification procedure** | How to collect evidence, run tests, and evaluate | Reconciling admin inventory, effective policy, running authorized bypass tests |
+| **Exception** | Scoped/time-bound/conditional deviation decision | Legacy system with compensating controls and valid risk acceptance |
+| **Finding** | Outcome of an unmet condition or substantiated deviation | An admin path bypassing MFA |
+| **Assurance statement** | What is proven within a specific scope/period | "MFA control PASSES for the defined population and paths." |
 
-Baseline là **mức cấu hình/hành vi tối thiểu**; nó không thay thế thiết kế bảo mật chi tiết của hệ thống hay yêu cầu pháp luật/hợp đồng. Một control có thể cần implementation-specific profile cho IdP, Kubernetes, DB hoặc SaaS.
+A baseline is the **minimum configuration/behavioral floor**; it does not replace detailed system security design or legal/contractual obligations. A control may require implementation-specific profiles for IdP, Kubernetes, DB, or SaaS.
 
-## 7. Lựa chọn nguồn yêu cầu mà không “copy framework”
+## 7. Selecting Requirement Sources Without "Copying Frameworks"
 
-Các nguồn thường hữu ích gồm:
+Useful sources typically include:
 
-- Security objectives/risk appetite của tổ chức và business impact analysis.
-- Threat model, data classification, applicable laws/contracts/policies.
-- Security control catalog và kiến trúc đã phê duyệt.
-- Hướng dẫn CIS Benchmarks cho công nghệ/phiên bản tương ứng, nếu được chọn làm nguồn.
-- NIST SP 800-53, NIST Cybersecurity Framework hoặc ISO/IEC 27001 và các tài liệu liên quan, theo phạm vi/phương pháp được tổ chức chấp thuận.
-- Những requirements riêng từ khách hàng, audit findings, pentests và incidents.
-- Provider shared-responsibility documentation và supported platform capabilities.
+- Organizational security objectives/risk appetite and business impact analysis.
+- Threat models, data classification, applicable laws/contracts/policies.
+- Approved security control catalogs and architectures.
+- CIS Benchmarks guidance for the relevant technology/version, if chosen as a source.
+- NIST SP 800-53, NIST Cybersecurity Framework, or ISO/IEC 27001 and related documents, per organizationally approved scope/methodology.
+- Specific customer requirements, audit findings, pentests, and incidents.
+- Provider shared-responsibility documentation and supported platform capabilities.
 
-**Không được gán các control IDs mẫu trong bài là các clause chuẩn NIST/CIS/ISO.** Trong hồ sơ thật phải ghi **tên tài liệu, version, điều khoản, applicability, licensing và cách ánh xạ đã được reviewer xác minh**. Một baseline có thể tham khảo nhiều nguồn, nhưng **có tên framework trong slide không chứng minh compliance**.
+**Never label sample control IDs in this lesson as official NIST/CIS/ISO clauses.** Real dossiers must cite **document name, version, clause, applicability, licensing, and reviewer-verified mapping**. A baseline may reference multiple sources, yet **listing framework names on a slide does not prove compliance**.
 
-### Quy trình chọn requirement
+### Requirement Selection Process
 
-1. Xác định nghĩa vụ nào **bắt buộc** và không thể miễn trừ bằng approval nội bộ.
-2. Trích các security objectives phù hợp tài sản, dữ liệu và threat scenarios.
-3. Lựa chọn baseline minimum controls dựa trên mức rủi ro và service tier.
-4. Kiểm tra khả năng đo, cost/impact, shared responsibility và phụ thuộc kỹ thuật.
-5. Gắn source/version và quyền phê duyệt cho từng control.
-6. Ghi unknowns hoặc xung đột yêu cầu để legal/compliance/risk owner xử lý.
-7. Duyệt baseline trước khi dùng làm căn cứ chấm PASS/FAIL.
+1. Identify **mandatory** obligations that cannot be waived by internal approval.
+2. Extract security objectives fitting the assets, data, and threat scenarios.
+3. Select baseline minimum controls based on risk level and service tier.
+4. Check measurability, cost/impact, shared responsibility, and technical dependencies.
+5. Attach source/version and approval authority to each control.
+6. Record unknowns or conflicting requirements for legal/compliance/risk owners to resolve.
+7. Approve the baseline before using it as the basis for PASS/FAIL grading.
 
-Không đặt requirement chỉ dựa trên “công cụ hiện tại có thể check được gì”. Security objective quan trọng có thể cần **manual test, audit sample hoặc kiểm tra nghiệp vụ** ngoài scanner.
+Do not set requirements solely around "what current tools can check". Critical security objectives may require **manual tests, audit sampling, or business checks** beyond scanners.
 
-## 8. Khảo sát rủi ro: vì sao phải có baseline này?
+## 8. Risk Discovery: Why Does This Baseline Need to Exist?
 
-Viết controls từ những threat scenarios có lý do nghiệp vụ:
+Write controls from threat scenarios with business justification:
 
-| Risk ID | Threat/failure scenario | Tài sản và tác động | Control domains cần có |
+| Risk ID | Threat/failure scenario | Assets and impact | Required control domains |
 |---|---|---|---|
-| `R-01` | Cross-tenant API đọc điểm trường khác | Confidentiality, privacy, uy tín | Authz, tenant isolation, API tests, audit |
-| `R-02` | Admin credential bị chiếm | Control plane và toàn bộ dữ liệu | MFA, PAM/JIT, least privilege, privileged logging |
-| `R-03` | Worker key lộ hoặc có wildcard quyền | Object storage, KMS, lateral movement | Workload identity, secrets, IAM policy |
-| `R-04` | Storage hoặc DB mở public | Disclosure và sửa dữ liệu | Network isolation, private endpoints, config checks |
-| `R-05` | Token/PII xuất hiện trong logs/artifacts | Credential theft, privacy breach | Redaction, secure logging, secret scans |
-| `R-06` | CI runner hoặc dependency bị compromise | Tamper code/artifacts và supply chain | Protected build, provenance, SBOM, SCA |
-| `R-07` | Logging collector mất quyền | Mất detection và evidence audit | Source-to-SIEM test, health monitor |
-| `R-08` | Backup có nhưng KMS grant DR sai | Không khôi phục dữ liệu, mất availability | Restore tests, KMS access, recovery controls |
-| `R-09` | File upload có malicious content | Worker disruption, data compromise | File handling, sandbox, scanning theo risk |
-| `R-10` | Vendor mail nhận dư dữ liệu nhạy cảm | Third-party disclosure, contractual issue | Data minimization, vendor assurance, egress policy |
-| `R-11` | Cấu hình production drift khỏi IaC | Exposure và control gap | Drift detection, change control |
-| `R-12` | Exception không còn điều kiện hiệu lực | Residual risk không quản trị | Exception register, expiry, review trigger |
+| `R-01` | Cross-tenant API reads another school's grades | Confidentiality, privacy, reputation | Authz, tenant isolation, API tests, audit |
+| `R-02` | Admin credential compromised | Control plane and all data | MFA, PAM/JIT, least privilege, privileged logging |
+| `R-03` | Worker key leaked or has wildcard permissions | Object storage, KMS, lateral movement | Workload identity, secrets, IAM policy |
+| `R-04` | Storage or DB exposed publicly | Data disclosure and tampering | Network isolation, private endpoints, config checks |
+| `R-05` | Tokens/PII appear in logs/artifacts | Credential theft, privacy breach | Redaction, secure logging, secret scans |
+| `R-06` | CI runner or dependency compromised | Code/artifact tampering and supply chain | Protected build, provenance, SBOM, SCA |
+| `R-07` | Logging collector loses permissions | Loss of detection and audit evidence | Source-to-SIEM tests, health monitors |
+| `R-08` | Backups exist but DR KMS grant is wrong | Cannot restore data, loss of availability | Restore tests, KMS access, recovery controls |
+| `R-09` | File upload contains malicious content | Worker disruption, data compromise | File handling, sandboxing, risk-based scanning |
+| `R-10` | Mail vendor receives excess sensitive data | Third-party disclosure, contractual issue | Data minimization, vendor assurance, egress policy |
+| `R-11` | Production configuration drifts from IaC | Exposure and control gaps | Drift detection, change control |
+| `R-12` | Exception conditions are no longer valid | Ungoverned residual risk | Exception register, expiry, review triggers |
 
-Risk register cần phân biệt **inherent vs residual risk**, owner, giả định và độ tin cậy. Bảng trên chỉ là khởi đầu; người học phải thêm/điều chỉnh threat scenarios theo hệ thống được chọn.
+The risk register must distinguish **inherent vs residual risk**, owners, assumptions, and confidence. The table above is only a starting point; learners must add/adjust threat scenarios for their chosen system.
 
-## 9. Phương pháp soạn một control thực sự đo được
+## 9. How to Author a Truly Measurable Control
 
-Một câu yếu: “Đảm bảo IAM an toàn”. Một câu tốt hơn:
+A weak statement: "Ensure IAM is secure." A better one:
 
-> **SB-IAM-01:** Trong production, **mọi tài khoản human có quyền quản trị tương tác** phải đăng nhập qua cơ chế MFA được phê duyệt trên **mọi đường đăng nhập áp dụng**, không có đường bypass ngoài ngoại lệ có thẩm quyền, đúng phạm vi, còn hiệu lực. Việc đánh giá dựa trên privileged identity population, effective IdP policies và negative tests được ủy quyền. **Owner:** IAM control owner; **review:** theo thay đổi và lịch đã duyệt.
+> **SB-IAM-01:** In production, **every human account with interactive administrative privileges** must sign in via an approved MFA mechanism across **all applicable login paths**, with no bypass paths outside authorized, scoped, active exceptions. Evaluation relies on the privileged identity population, effective IdP policies, and authorized negative tests. **Owner:** IAM control owner; **review:** on change and approved schedule.
 
-### Mẫu cấu trúc mỗi control
+### Structure Template per Control
 
-| Field | Cần trả lời |
+| Field | Must answer |
 |---|---|
-| `control_id` | Định danh bất biến, không dùng tên tool làm ID |
-| `title` / `objective` | Mục tiêu và threat/risk liên quan |
-| `statement` | Điều kiện normative rõ, không mơ hồ |
-| `applicability` | Assets, principal types, environment, data class, exceptions |
-| `expected_state` | Giá trị/hành vi chấp nhận được |
-| `method` | Đọc effective config, test hành vi, đối chiếu inventory, manual review |
-| `acceptance_criteria` | Thế nào PASS, FAIL, INCONCLUSIVE |
-| `evidence_refs/schema` | Nguồn, thời điểm, scope, raw ID và cách lưu |
-| `owner` / `validator` | Ai vận hành và ai xác minh |
-| `frequency/trigger` | Khi nào kiểm lại |
-| `severity/treatment` | Tác động nếu không đạt và tuyến xử lý |
-| `source_refs` | Requirement/risk/standard version tạo ra control |
+| `control_id` | Immutable identifier; never use a tool name as an ID |
+| `title` / `objective` | Objective and linked threat/risk |
+| `statement` | Clear, unambiguous normative condition |
+| `applicability` | Assets, principal types, environment, data class, exclusions |
+| `expected_state` | Acceptable values/behaviors |
+| `method` | Reading effective config, behavioral testing, inventory reconciliation, manual review |
+| `acceptance_criteria` | What defines PASS, FAIL, INCONCLUSIVE |
+| `evidence_refs/schema` | Source, timestamp, scope, raw ID, and storage method |
+| `owner` / `validator` | Who operates and who verifies |
+| `frequency/trigger` | When to re-verify |
+| `severity/treatment` | Impact if unmet and handling route |
+| `source_refs` | Requirement/risk/standard version generating the control |
 
-**Các từ “phải”, “không được”, “chỉ được” cần có giá trị kiểm chứng.** Những cụm như “thường xuyên”, “an toàn”, “mạnh” hoặc “phù hợp” cần định nghĩa bởi policy/version hoặc ngưỡng cụ thể được phê duyệt.
+**Words like "must", "shall not", and "only" require verifiable values.** Phrases like "regularly", "secure", "strong", or "appropriate" must be defined by a specific approved policy/version or threshold.
 
-## 10. Tính bắt buộc, risk tier và ngưỡng có thể đo
+## 10. Mandatory Levels, Risk Tiers, and Measurable Thresholds
 
-Trong một baseline nên phân biệt:
+Within a baseline, distinguish:
 
-- **MUST / bắt buộc:** không đạt thì là gap; việc release/tiếp tục vận hành theo exception policy.
-- **SHOULD / khuyến nghị có lý do:** yêu cầu áp dụng trừ khi có justification và decision theo governance.
-- **MAY / tùy chọn:** phương án cải tiến không bắt buộc cho scope này.
-- **NOT_APPLICABLE:** control thực sự không áp dụng theo điều kiện được xác minh; không dùng làm lối thoát khi thiếu evidence.
+- **MUST / mandatory:** failure constitutes a gap; release/continued operation follows exception policy.
+- **SHOULD / justified recommendation:** expected unless justified and decided per governance.
+- **MAY / optional:** improvement option not mandatory for this scope.
+- **NOT_APPLICABLE:** control genuinely does not apply per verified conditions; never an escape hatch for missing evidence.
 
-### Mẫu service tier giả định
+### Fictional Service Tier Example
 
-| Tier | Đặc trưng | Hệ quả đối với baseline |
+| Tier | Characteristics | Baseline consequences |
 |---|---|---|
-| **Critical** | Authentication, key management, dữ liệu nhạy cảm, availability quan trọng | Independent validation, negative tests, DR/incident readiness nâng cao |
-| **High** | API xử lý điểm/hồ sơ người học production | Authz, data protection, logging, supply chain và monitoring bắt buộc |
-| **Medium** | Dịch vụ production với dữ liệu business thông thường | Minimum secure config, IAM, changes, logging |
-| **Low** | Công cụ nội bộ không có dữ liệu nhạy cảm/quyền trọng yếu | Basic baseline, kiểm tra theo thay đổi có rủi ro |
+| **Critical** | Authentication, key management, sensitive data, critical availability | Independent validation, negative tests, elevated DR/incident readiness |
+| **High** | Production APIs processing student grades/records | Authz, data protection, logging, supply chain, and monitoring mandatory |
+| **Medium** | Production services with ordinary business data | Minimum secure config, IAM, changes, logging |
+| **Low** | Internal tools without sensitive data or critical privileges | Basic baseline, checked on risky changes |
 
-Tier không cho phép tự bỏ controls mang tính bắt buộc chung. Ví dụ một ứng dụng “Low” vẫn phải xử lý secret thật bị lộ, nếu tổ chức đặt yêu cầu hard stop này.
+Tiers do not allow dropping universal mandatory controls. For instance, a "Low" app must still handle leaked real secrets if the organization enforces that hard stop.
 
-### Lựa chọn giá trị định lượng
+### Selecting Quantitative Values
 
-Trong bài, business owner **giả định** phê duyệt RPO **4 giờ**, RTO **8 giờ** cho `DB-GRADES`; đây là **mục tiêu riêng của LearnHub**, không phải SLA khuyến nghị phổ quát.
+In this lesson, the business owner **fictionally approves** an RPO of **4 hours** and RTO of **8 hours** for `DB-GRADES`; these are **LearnHub-specific targets**, not universal recommended SLAs.
 
-Với log retention, token/session TTL, patch SLA, review frequency, audit latency và password controls, không tự chọn “chuẩn chung” nếu không có business/security policy. Có thể dùng **biến cấu hình được phê duyệt** như `{BASELINE_LOG_RETENTION_DAYS}` trong bản thực thi nhưng phải ghi **giá trị thật và nguồn quyết định** tại thời điểm assessment.
+For log retention, token/session TTLs, patch SLAs, review frequencies, audit latency, and password controls, do not pick arbitrary "standard numbers" without a business/security policy. You may use **approved configuration variables** like `{BASELINE_LOG_RETENTION_DAYS}` in implementation templates, provided you record the **actual value and decision source** at assessment time.
 
-## 11. Thiết kế baseline thành các nhóm có trách nhiệm
+## 11. Organizing the Baseline into Accountable Groups
 
-Tập controls cần tối thiểu bao phủ các lớp:
+The control set must cover at minimum these layers:
 
 1. **Identity & human access:** MFA, JIT, least privilege, account lifecycle.
 2. **Workload identity:** service identity, scoped permissions, secret handling.
@@ -272,243 +272,243 @@ Tập controls cần tối thiểu bao phủ các lớp:
 5. **Data protection:** encryption, keys, access restrictions, retention/deletion.
 6. **Audit & detection:** security events, source-to-SIEM, monitor health.
 7. **Code & supply chain:** reviews, dependency hygiene, secrets, artifact provenance.
-8. **Platform & configuration:** hardened workloads, IaC, drift and change control.
-9. **Resilience:** backup, restore, RPO/RTO and incident readiness.
-10. **Third-party:** shared responsibility, scope, contract, vendor evidence.
+8. **Platform & configuration:** hardened workloads, IaC, drift, and change control.
+9. **Resilience:** backup, restore, RPO/RTO, and incident readiness.
+10. **Third-party:** shared responsibility, scope, contracts, vendor evidence.
 11. **Governance:** security findings, exceptions, risk decisions, evidence freshness.
 
-Không đặt toàn bộ security vào một dòng `SB-ALL-01`. Một control cần có **một assertion đủ độc lập để kiểm tra**, không gộp 12 nghĩa vụ khác nhau thành Boolean duy nhất.
+Do not cram all of security into a single row `SB-ALL-01`. A control needs **an assertion independent enough to test**, rather than bundling 12 distinct obligations into one Boolean.
 
-## 12. Bộ controls v1 — IAM và quản lý quyền người dùng
+## 12. Control Set v1 — IAM and User Privilege Management
 
-Dưới đây là bộ control mẫu do **dự án định nghĩa**, không phải bản trích nguyên văn chuẩn bên ngoài.
+Below is a sample control set **defined by the project**, not verbatim excerpts from external standards.
 
-| ID | Baseline statement (production) | Applicability | Evidence và phương pháp |
+| ID | Baseline statement (production) | Applicability | Evidence and method |
 |---|---|---|---|
-| **SB-IAM-01** | Mọi human interactive privileged sign-in trong scope phải enforce MFA được phê duyệt; không có bypass ngoài quyết định ngoại lệ hợp lệ | Admin/control-plane/support roles | Privileged identity inventory, effective policy, negative login tests |
-| **SB-IAM-02** | Privileged grants phải gắn owner, reason, limited scope và quy trình review/revoke phù hợp | Human/admin roles | Role graph, grant approvals, access review results |
-| **SB-IAM-03** | Vòng đời user/admin phải thực hiện thu hồi quyền khi vai trò thay đổi hoặc tài khoản ngừng hoạt động theo chính sách | Human identities | HR/identity event ↔ effective access reconciliation |
-| **SB-IAM-04** | Workloads không được dùng human shared credentials và chỉ được cấp quyền cần thiết | API/worker/CI runtime identities | Effective IAM policies, workload identity mapping, permission negative test |
-| **SB-IAM-05** | Đường support/admin impersonation phải được giới hạn, ghi nhận và có điều kiện ủy quyền rõ | Support/admin APIs | Delegation policy, audit event, authorized abuse tests |
+| **SB-IAM-01** | All in-scope human interactive privileged sign-ins must enforce approved MFA; no bypass outside valid exception decisions | Admin/control-plane/support roles | Privileged identity inventory, effective policy, negative login tests |
+| **SB-IAM-02** | Privileged grants must have owner, justification, bounded scope, and proper review/revocation processes | Human/admin roles | Role graph, grant approvals, access review results |
+| **SB-IAM-03** | User/admin lifecycle must revoke access when roles change or accounts become inactive per policy | Human identities | HR/identity events ↔ effective access reconciliation |
+| **SB-IAM-04** | Workloads must not use shared human credentials and receive only required permissions | API/worker/CI runtime identities | Effective IAM policies, workload identity mapping, negative permission tests |
+| **SB-IAM-05** | Support/admin impersonation paths must be restricted, logged, and explicitly authorized | Support/admin APIs | Delegation policy, audit events, authorized abuse tests |
 
-**Chú ý về MFA:** một service account không đăng nhập tương tác thường không thể áp cùng yêu cầu MFA như người dùng. Baseline phải tách **human admin** và **workload identity**, dùng workload identity/scoped credentials cho loại thứ hai.
+**Note on MFA:** a non-interactive service account generally cannot satisfy the same MFA requirement as a human user. The baseline must separate **human admins** from **workload identities**, applying workload identity/scoped credentials to the latter.
 
-### Ví dụ phép thử cho SB-IAM-01
+### Test Example for SB-IAM-01
 
-- Xác định **toàn bộ** accounts/roles có quyền privileged theo nguồn authoritative.
-- Thu effective IdP policy và exceptions, không chỉ screenshot “MFA enabled”.
-- Test đường admin login chính và những legacy/admin paths có thể liên quan bằng identities được ủy quyền.
-- Kết luận **PASS** khi policy và behavioral evidence đạt trong scope; **FAIL** nếu đường bypass đã xác minh; **INCONCLUSIVE** nếu chưa có quyền đọc policy của một tenant.
-- Giữ mọi unknowns và scope limitations; không loại account không đo được khỏi mẫu số.
+- Identify **all** accounts/roles holding privileged access per authoritative sources.
+- Collect effective IdP policies and exceptions, not just an "MFA enabled" screenshot.
+- Test the primary admin login path and potentially relevant legacy/admin paths using authorized identities.
+- Conclude **PASS** when policy and behavioral evidence satisfy scope; **FAIL** if a bypass path is verified; **INCONCLUSIVE** if read access to a tenant's policy is missing.
+- Retain all unknowns and scope limitations; do not exclude unmeasurable accounts from the denominator.
 
-## 13. Bộ controls v1 — application, API và tenant isolation
+## 13. Control Set v1 — Application, API, and Tenant Isolation
 
 | ID | Baseline statement | Applicability | Verification |
 |---|---|---|---|
-| **SB-APP-01** | Mọi thao tác đọc/sửa object nhạy cảm phải enforce authorization trên server theo principal, tenant và object/resource ownership | API, worker, report export | Positive/negative API tests, policy review, test data cross-tenant |
-| **SB-APP-02** | Các privileged/bulk export actions phải được cấp quyền riêng, có audit attribution và giới hạn abuse theo risk | Admin/export endpoints | Permission matrix, export test, audit log correlation |
-| **SB-APP-03** | File upload/processing phải kiểm soát loại, kích thước, trust boundary và các cơ chế xử lý file không đáng tin theo threat model | Upload API, worker | Authorized malicious-file fixtures trong sandbox, limits, isolated processing evidence |
-| **SB-APP-04** | Input và output handling phải bảo vệ dữ liệu/command boundary theo attack paths áp dụng | APIs, workers, templates | Security regression tests, code review, relevant SAST/DAST cases |
-| **SB-APP-05** | API/session tokens phải được kiểm issuer, audience, expiry và quyền phù hợp trước thao tác nhạy cảm | API/Gateway/IdP integration | Token validation negative tests và effective config |
+| **SB-APP-01** | Every sensitive object read/modify operation must enforce server-side authorization by principal, tenant, and object/resource ownership | API, worker, report export | Positive/negative API tests, policy review, cross-tenant test data |
+| **SB-APP-02** | Privileged/bulk export actions must have separate authorization, audit attribution, and risk-based abuse throttling | Admin/export endpoints | Permission matrix, export tests, audit log correlation |
+| **SB-APP-03** | File upload/processing must enforce type, size, trust-boundary, and untrusted-file handling controls per threat model | Upload API, worker | Authorized malicious-file fixtures in sandbox, limits, isolated processing evidence |
+| **SB-APP-04** | Input and output handling must protect data/command boundaries across applicable attack paths | APIs, workers, templates | Security regression tests, code review, relevant SAST/DAST cases |
+| **SB-APP-05** | API/session tokens must be validated for issuer, audience, expiry, and permissions prior to sensitive operations | API/Gateway/IdP integration | Negative token validation tests and effective config |
 
-### Ví dụ control SB-APP-01
+### Example of Control SB-APP-01
 
-**Expected:** user tenant A **không thể** đọc report tenant B khi sửa `report_id`; teacher tenant A cũng không thể đọc report một lớp không được phân quyền; worker xuất file phải giữ tenant context và hạn chế URL truy cập.
+**Expected:** tenant A user **cannot** read tenant B's report by modifying `report_id`; tenant A teacher also cannot read a report for an unassigned class; report-exporting workers must preserve tenant context and restrict download URLs.
 
 **Acceptance tests:**
 
-1. Positive: người dùng có quyền truy cập đúng report.
-2. Negative: cùng tenant nhưng không có quyền → bị từ chối.
-3. Negative: khác tenant, đoán hoặc thay ID → bị từ chối.
-4. Negative: thay auth context hoặc gọi export/download trực tiếp → không bypass.
-5. Audit: hành động export được ghi với actor, tenant, object ID và decision có khả năng truy vết, không lộ dữ liệu nhạy cảm.
-6. Regression: tests chạy lại khi thay auth middleware, exports hoặc data schema.
+1. Positive: authorized user accesses the proper report.
+2. Negative: same tenant without permission → denied.
+3. Negative: different tenant, guessed or swapped ID → denied.
+4. Negative: altered auth context or direct export/download call → no bypass.
+5. Audit: export action is logged with attributable actor, tenant, object ID, and decision without leaking sensitive data.
+6. Regression: tests re-run whenever auth middleware, exports, or data schemas change.
 
-Không dùng một HTTP `403` duy nhất để khẳng định mọi object-level paths an toàn nếu các paths khác chưa được test; ghi **coverage** và giới hạn phép kiểm.
+Never use a single HTTP `403` to assert all object-level paths are safe if other paths remain untested; document **coverage** and test limitations.
 
-## 14. Bộ controls v1 — network, storage, mã hóa và khóa
-
-| ID | Baseline statement | Applicability | Verification |
-|---|---|---|---|
-| **SB-NET-01** | Workloads/data stores không được mở network access ngoài các paths đã phê duyệt; public exposure phải gắn requirement/risk và guardrails | Gateway, DB, storage, queues | Effective ingress/egress, cloud ACL, approved negative connection tests |
-| **SB-NET-02** | Luồng truyền dữ liệu nhạy cảm phải dùng transport protection được phê duyệt; endpoints/protocols không đáp ứng bị chặn hoặc xử lý theo policy | Web, API, DB links, vendor egress | TLS/config evidence, protocol tests, approved endpoints |
-| **SB-DAT-01** | Dữ liệu cần bảo vệ phải dùng encryption at rest và key access đúng policy, với scope phù hợp | DB, object store, backups | Live encryption config, KMS grant, key policy review |
-| **SB-DAT-02** | Workloads chỉ có quyền đọc/ghi dữ liệu và key operations trong phạm vi cần thiết | API, worker, DB, object storage, KMS | Effective IAM/resource policies, authorized negative tests |
-| **SB-DAT-03** | Retention/deletion của data classes phải đúng requirement/contract đã xác định, gồm bản sao theo quy tắc áp dụng | Database, reports, object storage, backup | Lifecycle config, deletion tests, data inventory |
-| **SB-DAT-04** | Key lifecycle, ownership, recovery dependencies và event audit phải được quản lý theo policy | KMS/key use, DR | Key inventory, effective grants, recovery exercises |
-
-**Encryption at rest không thay thế authorization.** Nếu API có thể xuất dữ liệu không đúng tenant, mã hóa DB không ngăn API trả plaintext cho người không có quyền.
-
-**Key tồn tại không chứng minh recoverability.** Nếu DR workload không thể dùng key, snapshot mã hóa có thể không khôi phục được. Vì thế `SB-DAT-04` phải kết nối với restore test chứ không chỉ checkbox “KMS enabled”.
-
-## 15. Bộ controls v1 — secrets, code và supply chain
+## 14. Control Set v1 — Network, Storage, Encryption, and Keys
 
 | ID | Baseline statement | Applicability | Verification |
 |---|---|---|---|
-| **SB-SEC-01** | Secrets không được hardcode vào source/artifact/log; credential bị lộ phải được xử lý revoke/rotate và điều tra theo policy | Repo, CI, API, worker | Secret scans, approved secret usage checks, incident/change records |
-| **SB-SEC-02** | Runtime/build credentials có scope/TTL/rotation phù hợp mức rủi ro; giới hạn đường đọc secret | Build runner, deploy, workloads | Secret mount config, effective grants, rotation evidence |
-| **SB-SUP-01** | Mọi production artifact phải truy vết được protected source và build workflow, dùng immutable digest khi promotion/deploy | CI/CD, artifact registry, runtime | Source, build attestation, artifact digest, runtime identity |
-| **SB-SUP-02** | Dependencies phải được quản lý và scan theo chính sách, findings được triage theo exposure/reachability/risk | Build/release artifacts | SBOM phù hợp artifact, SCA, triage/exception records |
-| **SB-SUP-03** | Changes nhạy cảm (code, security policy, build/release configs) phải có review và gates theo tier | Repo, pipeline, IaC | PR/change approvals, required jobs, policy version |
+| **SB-NET-01** | Workloads/data stores must not expose network access outside approved paths; public exposure requires tied requirements/risks and guardrails | Gateway, DB, storage, queues | Effective ingress/egress, cloud ACLs, authorized negative connection tests |
+| **SB-NET-02** | Sensitive data flows in transit must use approved transport protection; non-compliant endpoints/protocols are blocked or governed per policy | Web, API, DB links, vendor egress | TLS/config evidence, protocol tests, approved endpoints |
+| **SB-DAT-01** | Data requiring protection must use encryption at rest and policy-compliant key access within proper scope | DB, object store, backups | Live encryption config, KMS grants, key policy review |
+| **SB-DAT-02** | Workloads hold read/write data and key permissions strictly within required scope | API, worker, DB, object storage, KMS | Effective IAM/resource policies, authorized negative tests |
+| **SB-DAT-03** | Retention/deletion across data classes meets defined requirements/contracts, including copies per applicable rules | Database, reports, object storage, backups | Lifecycle config, deletion tests, data inventory |
+| **SB-DAT-04** | Key lifecycle, ownership, recovery dependencies, and event auditing are governed per policy | KMS/key use, DR | Key inventory, effective grants, recovery exercises |
 
-### Vì sao SB-SUP-01 quan trọng?
+**Encryption at rest does not replace authorization.** If an API can export another tenant's data, DB encryption does not stop the API from returning plaintext to an unauthorized caller.
 
-Một image tag `latest` có thể trỏ tới nội dung khác sau khi security scan. Vì thế:
+**Key existence does not prove recoverability.** If the DR workload cannot use the key, encrypted snapshots may be unrestorable. Therefore `SB-DAT-04` must connect to restore tests rather than just a "KMS enabled" checkbox.
 
-- Artifact scan phải gắn **đúng immutable digest**.
-- Trust/provenance verification phải xác nhận **subject digest, builder identity và source/workflow**.
-- Deployment phải xác nhận **runtime digest** khớp digest đã đánh giá.
-- Nếu digest đổi, evidence phụ thuộc artifact cũ có thể **không còn áp dụng**, cần đánh giá lại.
-- Một chữ ký chỉ chứng minh về signer/subject trong trust model đã xác minh, **không chứng minh code không có bug**.
-
-## 16. Bộ controls v1 — logging, monitoring và response
+## 15. Control Set v1 — Secrets, Code, and Supply Chain
 
 | ID | Baseline statement | Applicability | Verification |
 |---|---|---|---|
-| **SB-LOG-01** | Những hành động security-critical trong scope phải tạo audit events với đủ actor/action/target/time/result để điều tra | API/admin/IAM/KMS/cloud | Source event schema, positive/negative action tests |
-| **SB-LOG-02** | Audit sources thuộc scope phải được thu vào hệ thống giám sát trong giới hạn được duyệt, có kiểm tra end-to-end | Source → collector → SIEM | Synthetic event IDs, source/ingest correlation, lag metrics |
-| **SB-LOG-03** | Logging/alert pipeline phải có health monitoring và cảnh báo khi mất coverage/permission | Collector, parser, SIEM, alert routing | Heartbeats, denied/failed ingest, alert delivery tests |
-| **SB-IR-01** | Có owner/on-call và quy trình triage, containment, escalation, evidence preservation cho các sự cố áp dụng | Production services | Runbook approvals, tabletop/rehearsal, routing checks |
+| **SB-SEC-01** | Secrets must not be hardcoded in source/artifacts/logs; exposed credentials are revoked/rotated and investigated per policy | Repo, CI, API, worker | Secret scans, approved secret usage checks, incident/change records |
+| **SB-SEC-02** | Runtime/build credentials have risk-appropriate scope/TTL/rotation; secret read paths are restricted | Build runner, deploy, workloads | Secret mount config, effective grants, rotation evidence |
+| **SB-SUP-01** | All production artifacts trace to protected source and build workflows, using immutable digests for promotion/deploy | CI/CD, artifact registry, runtime | Source, build attestation, artifact digest, runtime identity |
+| **SB-SUP-02** | Dependencies are managed and scanned per policy, with findings triaged by exposure/reachability/risk | Build/release artifacts | Artifact-matched SBOM, SCA, triage/exception records |
+| **SB-SUP-03** | Sensitive changes (code, security policy, build/release configs) require tiered reviews and gates | Repo, pipeline, IaC | PR/change approvals, required jobs, policy versions |
 
-**Không có alert** không chứng minh hệ thống an toàn nếu pipeline mất dữ liệu. `SB-LOG-02` yêu cầu biết **source population** từ authoritative asset/control inventory; `SB-LOG-03` yêu cầu phát hiện khi nguồn hoặc collector không còn hoạt động.
+### Why Is SB-SUP-01 Important?
 
-Không tự ghi một con số retention hoặc ingest delay “chuẩn” nếu chưa có policy; trong baseline thật phải có tham số được phê duyệt cùng data classification và nghĩa vụ.
+An image tag `latest` can point to different contents after a security scan. Therefore:
 
-## 17. Bộ controls v1 — cloud configuration, change và availability
+- Artifact scans must bind to the **exact immutable digest**.
+- Trust/provenance verification must confirm **subject digest, builder identity, and source/workflow**.
+- Deployment must confirm the **runtime digest** matches the evaluated digest.
+- If the digest changes, evidence tied to the old artifact may **no longer apply** and require re-evaluation.
+- A signature proves facts about signer/subject within a verified trust model; **it does not prove the code is bug-free**.
+
+## 16. Control Set v1 — Logging, Monitoring, and Response
 
 | ID | Baseline statement | Applicability | Verification |
 |---|---|---|---|
-| **SB-CFG-01** | Cấu hình production phải áp baseline secure defaults và phát hiện các deviations ngoài quy trình được duyệt | Cloud resources, containers, K8s | IaC policy, effective config, drift scan |
-| **SB-CFG-02** | Các workloads phải giới hạn privileges, capabilities và secret/network access theo threat model | API, worker, cluster | Effective workload security context, admission/negative tests |
-| **SB-CHG-01** | Security-significant changes phải gắn change owner, review, rollback/forward-recovery và post-change verification | CI/CD, production changes | Approved change record, deployment evidence, post-release checks |
-| **SB-RES-01** | Những datasets trọng yếu phải có backup và **restore exercise** đạt RPO/RTO được business owner phê duyệt trong scope | DB-GRADES, BACKUP-DR, KMS | Restore run, transaction watermark, elapsed time, consistency |
-| **SB-RES-02** | Critical dependency failures phải có monitoring, escalation và kế hoạch recovery được thử theo mức rủi ro | API, DB, broker, KMS, vendor | Resilience exercise, incident readiness, dependency map |
-| **SB-GOV-01** | Findings và exceptions phải có owner, severity/risk rationale, evidence, due/expiry và independent retest theo policy | Tất cả in-scope controls | Finding/exception register, approvals, closure evidence |
+| **SB-LOG-01** | In-scope security-critical actions generate audit events with actor/action/target/time/result sufficient for investigation | API/admin/IAM/KMS/cloud | Source event schema, positive/negative action tests |
+| **SB-LOG-02** | In-scope audit sources ingest into central monitoring within approved bounds, verified end-to-end | Source → collector → SIEM | Synthetic event IDs, source/ingest correlation, lag metrics |
+| **SB-LOG-03** | Logging/alert pipeline has health monitoring and alerts on lost coverage/permissions | Collector, parser, SIEM, alert routing | Heartbeats, denied/failed ingest, alert delivery tests |
+| **SB-IR-01** | On-call owners and triage, containment, escalation, and evidence-preservation procedures exist for applicable incidents | Production services | Runbook approvals, tabletop/rehearsal, routing checks |
 
-### Giải thích SB-RES-01
+**Zero alerts** does not prove a system is secure if the pipeline is dropping data. `SB-LOG-02` requires knowing the **source population** from an authoritative asset/control inventory; `SB-LOG-03` requires detecting when a source or collector stops operating.
 
-Với RPO 4 giờ và RTO 8 giờ *giả định trong dự án*, một phép thử hợp lệ cần biết:
+Do not hardcode a "standard" retention or ingest delay figure without a policy; real baselines require approved parameters aligned with data classification and obligations.
 
-- Tập dữ liệu và nghiệp vụ phục hồi, failure model và test environment.
-- Recovery point/watermark cuối cùng nhất quán được khôi phục.
-- Thời điểm bắt đầu disruption/recovery và khi ứng dụng thực sự sẵn sàng.
+## 17. Control Set v1 — Cloud Configuration, Change, and Availability
+
+| ID | Baseline statement | Applicability | Verification |
+|---|---|---|---|
+| **SB-CFG-01** | Production configurations enforce secure default baselines and detect deviations outside approved processes | Cloud resources, containers, K8s | IaC policy, effective config, drift scan |
+| **SB-CFG-02** | Workloads restrict privileges, capabilities, and secret/network access per threat model | API, worker, cluster | Effective workload security context, admission/negative tests |
+| **SB-CHG-01** | Security-significant changes have change owners, reviews, rollback/forward-recovery, and post-change verification | CI/CD, production changes | Approved change records, deployment evidence, post-release checks |
+| **SB-RES-01** | Critical datasets have backups and **restore exercises** meeting business-owner-approved RPO/RTO in scope | DB-GRADES, BACKUP-DR, KMS | Restore run, transaction watermark, elapsed time, consistency |
+| **SB-RES-02** | Critical dependency failures have monitoring, escalation, and risk-appropriate tested recovery plans | API, DB, broker, KMS, vendor | Resilience exercises, incident readiness, dependency map |
+| **SB-GOV-01** | Findings and exceptions have owners, severity/risk rationale, evidence, due/expiry dates, and independent retests per policy | All in-scope controls | Finding/exception register, approvals, closure evidence |
+
+### Explaining SB-RES-01
+
+With the *fictional project targets* of 4-hour RPO and 8-hour RTO, a valid test needs to know:
+
+- Dataset and business function being recovered, failure model, and test environment.
+- Last consistent recovery point/watermark restored.
+- Disruption/recovery start time and when the application is genuinely ready.
 - KMS/role/network/data consistency dependencies.
-- Ai thực hiện, người xác minh và raw evidence.
+- Who executed, who verified, and raw evidence.
 
-Một backup job xanh không đủ chứng minh **khả năng khôi phục đạt mục tiêu kinh doanh**. Nếu không có restore test, nên ghi `INCONCLUSIVE` cho claim recoverability (và có thể `FAIL` riêng cho yêu cầu thực hiện restore test đúng hạn nếu evidence chứng minh chưa thực hiện).
+A green backup job does not prove **recoverability meeting business objectives**. Without a restore test, record `INCONCLUSIVE` for the recoverability claim (and potentially `FAIL` separately on the requirement to perform timely restore tests if evidence shows it wasn't done).
 
-## 18. Baseline trước hết là một hợp đồng đo lường
+## 18. A Baseline Is First and Foremost a Measurement Contract
 
-Mỗi statement nên được kiểm tra bằng ít nhất một câu hỏi phản chứng:
+Every statement should be tested with at least one falsification question:
 
-> **Điều gì, nếu quan sát được, sẽ chứng minh control này FAIL?**
+> **What observation, if seen, would prove this control FAILS?**
 
-Ví dụ cho `SB-LOG-02`:
+Example for `SB-LOG-02`:
 
-- Một privileged change có source event hợp lệ nhưng không thể tìm thấy trong SIEM trong giới hạn đã duyệt, trong khi phương pháp và phạm vi đã được xác nhận.
-- Một production account nằm trong inventory nhưng chưa cấu hình audit export.
-- Collector có lỗi quyền làm mất events thuộc scope, cần xác minh mức tác động và kỳ mất dữ liệu.
+- A privileged change has a valid source event that cannot be found in SIEM within approved bounds, while method and scope are confirmed.
+- A production account exists in inventory without audit export configured.
+- Collector encounters a permission error dropping in-scope events, requiring impact and loss-window verification.
 
-Nếu chỉ viết “SIEM đang bật”, control không đủ để chứng minh mục tiêu. Nếu một scanner trả về no findings do job không chạy, trạng thái là **INCONCLUSIVE**, không phải PASS.
+Merely writing "SIEM is enabled" is insufficient to prove the objective. If a scanner returns zero findings because the job failed to run, status is **INCONCLUSIVE**, not PASS.
 
 ### PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE
 
-| Kết quả | Điều kiện | Điều cần ghi |
+| Result | Condition | What to record |
 |---|---|---|
-| **PASS** | Bằng chứng đủ mới, đủ scope và hỗ trợ tiêu chí cụ thể | Method, source, population, time, reviewer, limitations |
-| **FAIL** | Có bằng chứng đáng tin rằng required condition không đạt | Observed state, expected state, finding, owner |
-| **INCONCLUSIVE** | Dữ liệu thiếu, sai kỳ/scope, tool lỗi hoặc claim chưa được thử | Evidence gap, khắc phục collection, deadline |
-| **NOT_APPLICABLE** | Control thực sự không thuộc scope theo applicability đã duyệt | Applicability reason, owner/approval và change trigger |
+| **PASS** | Evidence is fresh, properly scoped, and supports the exact criterion | Method, source, population, time, reviewer, limitations |
+| **FAIL** | Reliable evidence shows the required condition is not met | Observed state, expected state, finding, owner |
+| **INCONCLUSIVE** | Missing data, wrong period/scope, tool error, or untested claim | Evidence gap, collection fix, deadline |
+| **NOT_APPLICABLE** | Control genuinely outside scope per approved applicability | Applicability rationale, owner/approval, and change trigger |
 
-**Không có trạng thái “ACCEPTED = PASS”.** Risk acceptance là quyết định quản trị riêng; measured state vẫn FAIL nếu lệch baseline còn tồn tại.
+**There is no "ACCEPTED = PASS" state.** Risk acceptance is a separate governance decision; measured state remains FAIL while the baseline deviation persists.
 
-## 19. Phân công owner: baseline không phải việc riêng của nhóm security
+## 19. Assigning Owners: Baselines Are Not Just Security's Job
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Baseline owner** | Duy trì phiên bản, áp dụng và thay đổi danh mục |
-| **Business/service owner** | Xác định business impact, RPO/RTO và ưu tiên |
-| **Control owner** | Thiết kế, triển khai và vận hành từng control |
-| **Asset owner** | Xác minh assets thực có, phạm vi và đường tác động |
-| **Security assessor/validator** | Định nghĩa measurement, kiểm evidence và retest |
-| **Finding owner** | Theo dõi sai lệch tới disposition/verified closure |
-| **Risk owner** | Chấp thuận residual risk/exception trong thẩm quyền |
-| **Change/release authority** | Phê duyệt triển khai production theo policy |
-| **Legal/compliance owner** | Kiểm tra nghĩa vụ bắt buộc và điều kiện ngoại lệ |
-| **Vendor owner** | Quản lý shared responsibility và evidence bên thứ ba |
+| **Baseline owner** | Maintains versions, applicability, and catalog changes |
+| **Business/service owner** | Defines business impact, RPO/RTO, and priorities |
+| **Control owner** | Designs, deploys, and operates each control |
+| **Asset owner** | Verifies actual assets, scope, and impact paths |
+| **Security assessor/validator** | Defines measurements, checks evidence, and retests |
+| **Finding owner** | Tracks deviations to disposition/verified closure |
+| **Risk owner** | Approves residual risk/exceptions within authority |
+| **Change/release authority** | Approves production deployments per policy |
+| **Legal/compliance owner** | Checks mandatory obligations and exception eligibility |
+| **Vendor owner** | Manages shared responsibility and third-party evidence |
 
-Một control có thể có **implementer** khác **accountable owner**. Ví dụ team Platform sửa IAM policy nhưng business risk owner quyết định thời gian chấp nhận deviation. Security assessor không nên bị mặc định chịu trách nhiệm sửa mọi finding họ phát hiện.
+A control can have an **implementer** distinct from the **accountable owner**. For example, the Platform team fixes IAM policies, while the business risk owner decides how long a deviation may be accepted. Security assessors must not automatically own fixing every finding they uncover.
 
-### RACI ví dụ
+### Example RACI
 
-| Hoạt động | Service owner | Baseline/control owner | Engineer | Assessor | Risk owner |
+| Activity | Service owner | Baseline/control owner | Engineer | Assessor | Risk owner |
 |---|---|---|---|---|---|
-| Duyệt scope/service tier | **A** | R | C | C | C |
-| Viết normative control statement | C | **A/R** | C | C | I |
-| Triển khai control | C | **A** | **R** | C | I |
-| Xác minh evidence | I | C | R cung cấp | **A/R** | I |
-| Phân loại/routing finding | C | **A** | R phối hợp | R đánh giá | I |
-| Chấp nhận residual risk | C | C | C | C | **A/R** |
-| Duyệt go-live | R | C | R | C | C; change authority quyết định |
+| Approve scope/service tier | **A** | R | C | C | C |
+| Write normative control statement | C | **A/R** | C | C | I |
+| Implement control | C | **A** | **R** | C | I |
+| Verify evidence | I | C | R supplies | **A/R** | I |
+| Classify/route finding | C | **A** | R collaborates | R assesses | I |
+| Accept residual risk | C | C | C | C | **A/R** |
+| Approve go-live | R | C | R | C | C; change authority decides |
 
-Bảng là **mẫu trách nhiệm**, cần chỉnh theo authority matrix thực tế. Nhất là việc ghi `A` trên một hàng không tự chuyển quyền phê duyệt cho người có vai trò khác.
+This table is a **responsibility template** to adjust against the real authority matrix. Specifically, putting `A` on one row does not transfer approval authority to a different role.
 
-## 20. Tiêu chí thiết kế baseline dễ duy trì
+## 20. Design Criteria for a Maintainable Baseline
 
-Một control nên đảm bảo:
+A control should ensure it is:
 
-1. **Atomic enough:** không gộp nhiều yêu cầu độc lập làm một kiểm tra mơ hồ.
-2. **Risk-related:** liên kết threat/security objective, không chỉ công cụ sẵn có.
-3. **Applicability explicit:** scope assets/principals/environments/data classes rõ.
-4. **Testable:** có method và điều kiện phản chứng.
-5. **Evidence-oriented:** có raw source, thời gian, identity, phiên bản và limitations.
-6. **Owned:** control owner, reviewer, tuyến escalation.
-7. **Versioned:** khi thay policy/architecture, biết yêu cầu cũ/mới.
-8. **Automatable where useful:** máy kiểm tra việc đo được; con người quyết định khi cần.
-9. **Safe:** không yêu cầu tiết lộ credential hoặc test phá hoại production.
-10. **Exception-aware:** sai lệch cần workflow có thẩm quyền, không nới rule tùy tiện.
-11. **Continuously checked:** review theo thời gian và sự kiện phù hợp rủi ro.
-12. **Auditable:** ai, khi nào, vì sao, kết quả nào, bằng chứng nào.
+1. **Atomic enough:** do not bundle multiple independent obligations into one vague check.
+2. **Risk-related:** tied to threats/security objectives, not just available tools.
+3. **Applicability explicit:** clear scope of assets/principals/environments/data classes.
+4. **Testable:** has a method and falsification conditions.
+5. **Evidence-oriented:** specifies raw source, timestamp, identity, version, and limitations.
+6. **Owned:** control owner, reviewer, escalation route.
+7. **Versioned:** distinguishes old/new requirements when policies/architecture change.
+8. **Automatable where useful:** machines check measurable facts; humans make judgment calls.
+9. **Safe:** never requires exposing credentials or destructive production tests.
+10. **Exception-aware:** deviations require an authorized workflow, not ad-hoc rule relaxation.
+11. **Continuously checked:** reviewed on risk-appropriate cadence and events.
+12. **Auditable:** who, when, why, what result, what evidence.
 
-**Một baseline tốt không nhất thiết dài nhất.** Nó cần đủ phủ risk có ý nghĩa và đủ chính xác để người kiểm toán độc lập diễn giải cùng một điều kiện.
+**A good baseline isn't necessarily the longest.** It needs to cover meaningful risks precisely enough for an independent auditor to interpret the exact same condition.
 
-## 21. Bước thực hành A — tạo inventory, phân loại dữ liệu và owner
+## 21. Hands-on Step A — Build Inventory, Data Classification, and Owners
 
-Đầu tiên, đừng viết YAML ngay. Hãy xác định **population thực tế mà baseline sẽ bao phủ**. Với LearnHub, điền bảng:
+First, do not jump straight to YAML. Identify the **actual population the baseline will cover**. For LearnHub, fill in:
 
 | Asset ID | Environment | Data class | Business owner | Technical owner | Risk tier | Primary controls |
 |---|---|---|---|---|---|---|
-| `APP-API` | prod | Hồ sơ, điểm | Learning product | Backend team | High | APP, IAM, LOG, SUP |
-| `DB-GRADES` | prod | Hồ sơ, điểm | Learning product | Data platform | High | DAT, NET, RES, LOG |
-| `OBJ-UPLOADS` | prod | File học viên, báo cáo | Learning product | Platform | High | DAT, IAM, NET, LOG |
-| `WORKER` | prod | Bài nộp, report | Learning product | Backend/Platform | High | IAM, APP, SEC, CFG |
+| `APP-API` | prod | Records, grades | Learning product | Backend team | High | APP, IAM, LOG, SUP |
+| `DB-GRADES` | prod | Records, grades | Learning product | Data platform | High | DAT, NET, RES, LOG |
+| `OBJ-UPLOADS` | prod | Student files, reports | Learning product | Platform | High | DAT, IAM, NET, LOG |
+| `WORKER` | prod | Submissions, reports | Learning product | Backend/Platform | High | IAM, APP, SEC, CFG |
 | `IDP` | prod | Identities, roles | Security/IAM owner | IAM team | Critical | IAM, LOG, IR |
 | `CI-CD` | release pipeline | Build secrets/artifacts | Engineering platform | DevSecOps | Critical | SUP, SEC, CHG, CFG |
-| `BACKUP-DR` | prod/DR | Bản sao dữ liệu trọng yếu | Learning product | SRE/DBA | High | DAT, RES, IAM |
-| `VENDOR-MAIL` | external | Email, thông tin thông báo | Vendor/business owner | Vendor manager | Medium | DAT, IAM, GOV |
+| `BACKUP-DR` | prod/DR | Critical data copies | Learning product | SRE/DBA | High | DAT, RES, IAM |
+| `VENDOR-MAIL` | external | Email, notification info | Vendor/business owner | Vendor manager | Medium | DAT, IAM, GOV |
 
-Bảng là **mẫu đầu vào**, không phải inventory đầy đủ. Người học cần bổ sung `GATEWAY`, `KMS`, `QUEUE`, `LOG-PIPE` và assets hỗ trợ nếu áp dụng.
+This table is an **input template**, not a complete inventory. Learners must add `GATEWAY`, `KMS`, `QUEUE`, `LOG-PIPE`, and supporting assets where applicable.
 
-### Câu hỏi phải trả lời trước khi chấm baseline
+### Questions to Answer Before Scoring the Baseline
 
-1. Có bao nhiêu tenants, accounts, regions và production deployments?
-2. Ai được coi là privileged human; các emergency/break-glass accounts nằm ở đâu?
-3. Workload identities có thể truy cập dữ liệu hoặc key nào?
-4. Đường export/download có thể rời tổ chức hay không?
-5. Dữ liệu nào chịu retention/deletion hoặc hợp đồng riêng?
-6. Security event source nào là bắt buộc?
-7. Dataset nào chịu yêu cầu RPO/RTO?
-8. Những settings nào do customer quản lý, những settings nào do provider quản lý?
-9. CI/CD có quyền thay đổi production và registry/artifact paths như thế nào?
-10. Scope nào không thể đo vì quyền thiếu, vendor chưa cung cấp evidence hoặc công cụ chưa có coverage?
+1. How many tenants, accounts, regions, and production deployments exist?
+2. Who counts as a privileged human; where are emergency/break-glass accounts?
+3. Which data or keys can workload identities access?
+4. Can export/download paths leave the organization?
+5. Which data is subject to specific retention/deletion or contractual clauses?
+6. Which security event sources are mandatory?
+7. Which datasets are subject to RPO/RTO targets?
+8. Which settings are customer-managed versus provider-managed?
+9. Does CI/CD have rights to alter production and the registry/artifacts?
+10. Which scopes cannot be measured due to missing permissions, absent vendor evidence, or tool coverage gaps?
 
-**Thiếu tài sản trong inventory có thể làm một baseline nhìn như 100% PASS nhưng thực ra chỉ đo phần nhìn thấy.** Cần lưu population source, collection time, API pagination và limitations.
+**Missing assets in inventory can make a baseline appear 100% PASS while measuring only the visible slice.** Store population source, collection time, API pagination, and limitations.
 
-## 22. Bước thực hành B — lập applicability matrix
+## 22. Hands-on Step B — Build an Applicability Matrix
 
-Một control không áp vào mọi asset theo cùng cách. Ví dụ human MFA không trực tiếp áp vào service account, còn workload identity không phải tiêu chí thích hợp để chấm người dùng cuối thông thường.
+A control does not apply identically to every asset. For example, human MFA does not directly apply to service accounts, while workload identity rules do not suit ordinary end users.
 
-### Ma trận áp dụng rút gọn
+### Condensed Applicability Matrix
 
 | Control | IDP | APP-API | WORKER | DB-GRADES | CI-CD | BACKUP-DR |
 |---|---|---|---|---|---|---|
@@ -520,28 +520,28 @@ Một control không áp vào mọi asset theo cùng cách. Ví dụ human MFA k
 | `SB-SUP-01` (artifact provenance) | N/A* | **A** | **A** | N/A* | **A** | N/A* |
 | `SB-RES-01` (restore exercise) | A* | A* | A* | **A** | N/A* | **A** |
 
-**Ký hiệu:** `A` = áp dụng; `A*` = chỉ áp dụng khi asset/flow có capability tương ứng; `N/A` = không áp dụng có lý do; `N/A*` = ví dụ mặc định, cần xem lại theo deployment technology và scope. Đây là **ma trận minh họa**, không phải tập kết luận mặc định.
+**Notation:** `A` = applicable; `A*` = applicable only if the asset/flow has that capability; `N/A` = not applicable with rationale; `N/A*` = default example requiring review by deployment technology and scope. This is an **illustrative matrix**, not a set of default conclusions.
 
-Ví dụ `SB-IAM-01` đối với `APP-API` có thể áp vào **support/admin interactive access path** chứ không áp vào một process token được cấp qua workload identity.
+For instance, `SB-IAM-01` on `APP-API` may apply to an **interactive support/admin access path**, rather than a process token issued via workload identity.
 
-### Quy tắc N/A
+### N/A Rules
 
-Hồ sơ `NOT_APPLICABLE` cần có:
+A `NOT_APPLICABLE` record must include:
 
-- Control ID, asset/flow và environment.
-- Applicability predicate đã đối chiếu.
-- Lý do chứng minh capability/role không tồn tại hoặc requirement không áp.
-- Evidence về inventory/cấu hình.
-- Reviewer có thẩm quyền và ngày đánh giá.
-- Trigger khiến kết luận N/A không còn hợp lệ (ví dụ thêm admin console hoặc thay data class).
+- Control ID, asset/flow, and environment.
+- Evaluated applicability predicate.
+- Rationale proving the capability/role does not exist or requirement does not apply.
+- Inventory/configuration evidence.
+- Authorized reviewer and assessment date.
+- Trigger invalidating the N/A conclusion (e.g., adding an admin console or changing data class).
 
-**“Không biết”, “không thể đọc config” và “tool không hỗ trợ” là INCONCLUSIVE**, không phải N/A.
+**"Don't know", "cannot read config", and "tool unsupported" are INCONCLUSIVE**, not N/A.
 
-## 23. Bước thực hành C — viết baseline YAML có phiên bản
+## 23. Hands-on Step C — Write a Versioned YAML Baseline
 
-Dưới đây là **bản nháp mô hình hóa**. YAML chủ đích phân tách **metadata, applicability, normative catalog, test definition và governance**, giúp gắn các control IDs ở phần 12–17 vào một artifact có thể được mở rộng để thực thi. Giá trị `example.invalid` hoặc `EXAMPLE_*` chỉ minh họa, không phải production config.
+Below is a **modeling draft**. The YAML intentionally separates **metadata, applicability, normative catalog, test definitions, and governance**, tying the control IDs from Sections 12–17 into an artifact extensible for execution. Values like `example.invalid` or `EXAMPLE_*` are illustrative, not production configs.
 
-### 23.1. Mẫu catalog machine-readable
+### 23.1. Machine-Readable Catalog Example
 
 ```yaml
 baseline:
@@ -869,80 +869,80 @@ governance:
     - policy-or-baseline-change
 ```
 
-**Quan trọng:** YAML trên là **baseline model ở trạng thái DRAFT_FOR_REVIEW**, không phải policy đã được phê duyệt. Tên `source_version` là tài liệu nội bộ giả định, không xác nhận tồn tại trên hệ thống thật. Để triển khai thành engine, người học phải bổ sung **semantics rõ cho `asset_group`/`capability`, test bindings, source/version của evidence, ngưỡng chính thức, override authorization và trường hợp cùng lúc có FAIL/INCONCLUSIVE**.
+**Important:** the YAML above is a **baseline model in DRAFT_FOR_REVIEW status**, not an approved policy. `source_version` names are fictional internal documents and do not prove existence in a real system. To implement as an engine, learners must add **explicit semantics for `asset_group`/`capability`, test bindings, evidence sources/versions, formal thresholds, override authorization, and combined FAIL/INCONCLUSIVE cases**.
 
-### 23.2. Những điểm cần sửa trước khi ban hành baseline thật
+### 23.2. Items to Refine Before Issuing a Real Baseline
 
-- Những `statement` ở catalog tóm tắt phải được chi tiết hóa bằng bảng requirement/acceptance ở các phần trước và test specifications.
-- `scope.assets` phải đối chiếu nguồn inventory thay vì danh sách tĩnh và làm rõ `related_assets` có phải subject được chấm không.
-- Dữ liệu hạn lưu log, key lifecycle, patch SLAs, token lifetimes phải được resolve từ các policy refs có authority.
-- `evaluation_results` là **enum** chưa phải thuật toán đánh giá; reviewer phải định nghĩa PASS, FAIL, INCONCLUSIVE và N/A cho từng test.
-- `risk_owner` phải theo service/asset risk authority, không giả định chỉ một role có quyền trên mọi dữ liệu.
-- Nên có `baseline_model_version`, `control_version` và `assessment_version` riêng; version thay đổi không được ghi đè lịch sử.
-- Không đưa raw secrets hoặc log nhạy cảm vào YAML; dùng evidence references có phân quyền.
+- Summary catalog `statement` fields must be detailed via the requirement/acceptance tables in earlier sections and test specifications.
+- `scope.assets` must reconcile against an inventory source rather than a static list, clarifying whether `related_assets` are evaluated subjects.
+- Log retention limits, key lifecycles, patch SLAs, and token lifetimes must resolve from authoritative policy refs.
+- `evaluation_results` is an **enum**, not an evaluation algorithm; reviewers must define PASS, FAIL, INCONCLUSIVE, and N/A per test.
+- `risk_owner` must follow service/asset risk authority rather than assuming one role holds authority over all data.
+- Maintain separate `baseline_model_version`, `control_version`, and `assessment_version`; version changes must never overwrite history.
+- Do not put raw secrets or sensitive logs in YAML; use access-controlled evidence references.
 
-## 24. Bước thực hành D — viết test specification cho ba controls trọng yếu
+## 24. Hands-on Step D — Write Test Specifications for Three Critical Controls
 
-Đây là phần quan trọng để phân biệt **baseline có thể đo** và **bộ mong muốn chưa kiểm chứng**.
+This section is critical to distinguish a **measurable baseline** from an **unverified wishlist**.
 
-### 24.1. TEST-TENANT-ISOLATION cho SB-APP-01
+### 24.1. TEST-TENANT-ISOLATION for SB-APP-01
 
-**Claim:** mỗi thao tác đọc/xuất dữ liệu có tenant/object authorization server-side.
+**Claim:** every data read/export operation enforces server-side tenant/object authorization.
 
-| Test case | Input trong sandbox | Expected |
+| Test case | Sandbox input | Expected |
 |---|---|---|
-| `AUTHZ-POS-01` | User A có quyền với report A | Access allowed |
-| `AUTHZ-NEG-01` | User A yêu cầu report B khác tenant | Access denied |
-| `AUTHZ-NEG-02` | Teacher A yêu cầu report không thuộc lớp mình | Access denied |
-| `AUTHZ-NEG-03` | URL tải file hết hạn hoặc không được cấp cho user | Access denied |
-| `AUTHZ-NEG-04` | Worker cố đọc object ngoài assigned tenant scope | Access denied |
-| `AUTHZ-AUD-01` | Một export hợp lệ và một request bị từ chối | Có audit event phù hợp, không lộ dữ liệu |
+| `AUTHZ-POS-01` | User A authorized for report A | Access allowed |
+| `AUTHZ-NEG-01` | User A requests report B from another tenant | Access denied |
+| `AUTHZ-NEG-02` | Teacher A requests a report outside their assigned class | Access denied |
+| `AUTHZ-NEG-03` | Expired download URL or one not issued to the user | Access denied |
+| `AUTHZ-NEG-04` | Worker tries to read an object outside assigned tenant scope | Access denied |
+| `AUTHZ-AUD-01` | One legitimate export and one denied request | Appropriate audit events emitted without leaking data |
 
-**Acceptance:** tất cả negative tests thuộc scope bị từ chối, positive cases hợp lệ vẫn hoạt động, dữ liệu và log chứng minh đúng identity/tenant/report IDs. Nếu một negative test thuộc điều kiện bắt buộc trả dữ liệu tenant khác, **FAIL** ngay; không lấy số PASS bù lại.
+**Acceptance:** all in-scope negative tests are denied, valid positive cases still function, and data/logs prove exact identity/tenant/report IDs. If a mandatory negative test returns another tenant's data, **FAIL immediately**; do not offset it with PASS counts.
 
-### 24.2. TEST-SOURCE-TO-SIEM cho SB-LOG-02
+### 24.2. TEST-SOURCE-TO-SIEM for SB-LOG-02
 
-**Claim:** audit event thuộc những source và operation bắt buộc có thể được tìm ở SIEM trong thời gian/định dạng được baseline phê duyệt.
+**Claim:** audit events from mandatory sources and operations can be found in SIEM within baseline-approved latency and format.
 
-1. Thu **authoritative source inventory** từ cloud accounts, tenants, app components.
-2. Chọn các event/action thử được ủy quyền và không gây tác động ngoài ý muốn.
-3. Tạo synthetic event với test ID hoặc correlation ID riêng, ở từng source áp dụng.
-4. Thu original source event ID, event time, resource/account ID và collector state.
-5. Tìm đúng event trong SIEM bằng query đã lưu, không chỉ xem dashboard tổng.
-6. Kiểm ingest lag, parsed fields và quyền truy cập/alert routing theo mục tiêu.
-7. Nếu không thấy event, xác minh không bị filter, retention, delayed ingestion hoặc permissions.
-8. Lưu raw artifacts, timeline và kết luận cho từng source; đề xuất finding nếu FAIL.
-9. Nếu collector không có quyền hoặc không biết toàn bộ population, **INCONCLUSIVE** cho những claim chưa quan sát; có thể đánh **FAIL** cho health control nếu có bằng chứng mất monitoring đã được yêu cầu.
+1. Retrieve the **authoritative source inventory** across cloud accounts, tenants, and app components.
+2. Choose authorized test events/actions causing no unintended side effects.
+3. Generate a synthetic event with a dedicated test ID or correlation ID at each applicable source.
+4. Capture the original source event ID, event time, resource/account ID, and collector state.
+5. Locate that exact event in SIEM via a saved query, not just an aggregate dashboard.
+6. Verify ingest lag, parsed fields, and access/alert routing per objective.
+7. If absent, confirm it wasn't filtered, dropped by retention, delayed in ingestion, or blocked by permissions.
+8. Save raw artifacts, timeline, and per-source verdict; open a finding if FAIL.
+9. If the collector lacks permissions or total population is unknown, mark **INCONCLUSIVE** for unobserved claims; you may mark **FAIL** for the health control if evidence proves required monitoring was lost.
 
-**Không thử trên môi trường production khi chưa được cho phép.** Trong lab, dùng event giả/captured logs mô phỏng source và SIEM.
+**Never test against production without authorization.** In the lab, use synthetic events/captured logs simulating sources and SIEM.
 
-### 24.3. TEST-RESTORE-RPO-RTO cho SB-RES-01
+### 24.3. TEST-RESTORE-RPO-RTO for SB-RES-01
 
-**Claim:** LearnHub có thể phục hồi dataset điểm nhất quán trong **RPO 4 giờ và RTO 8 giờ** *theo giả định riêng của dự án*.
+**Claim:** LearnHub can restore a consistent grades dataset within **4-hour RPO and 8-hour RTO** *per project-specific assumptions*.
 
-| Evidence | Cần chứng minh |
+| Evidence | Must prove |
 |---|---|
-| BIA record | RPO/RTO do business owner phê duyệt |
-| Backup set ID + timestamp | Backup nào được chọn cho kịch bản |
-| Transaction watermark | Điểm dữ liệu nhất quán cuối được phục hồi |
-| Failure timestamp | Mốc sự cố giả định/được đo |
-| Restore run ID | Workflow, target, operator và method |
-| Key/IAM/network evidence | DR có thể giải mã và đọc dữ liệu |
-| Service readiness tests | Ứng dụng phục vụ được chức năng cần thiết |
-| Data reconciliation | Dữ liệu không có sai lệch ngoài tiêu chí cho phép |
-| Retest reviewer | Kết luận và limitations độc lập khi cần |
+| BIA record | RPO/RTO approved by business owner |
+| Backup set ID + timestamp | Which backup was selected for the scenario |
+| Transaction watermark | Last consistent data point recovered |
+| Failure timestamp | Simulated/measured incident timestamp |
+| Restore run ID | Workflow, target, operator, and method |
+| Key/IAM/network evidence | DR can decrypt and read data |
+| Service readiness tests | Application serves required functions |
+| Data reconciliation | Data has no discrepancies beyond allowed tolerance |
+| Retest reviewer | Independent conclusion and limitations where needed |
 
-**Cách tính RPO đo được:** khoảng cách giữa mốc sự cố tham chiếu và **điểm dữ liệu nhất quán cuối cùng có thể sử dụng**.
+**Calculating measured RPO:** interval between the reference incident timestamp and the **last usable consistent data point**.
 
-**Cách tính RTO đo được:** thời gian từ mốc bắt đầu gián đoạn/khôi phục được định nghĩa trong BIA đến lúc dịch vụ đã **sẵn sàng theo tiêu chí phục hồi**, không chỉ khi máy ảo boot.
+**Calculating measured RTO:** elapsed time from the BIA-defined disruption/recovery start until the service is **ready per recovery criteria**, not just when the VM boots.
 
-Ví dụ nếu sự cố được giả lập tại 12:00 UTC, recovery point là 09:00 UTC thì actual RPO là **3 giờ**, đạt RPO 4 giờ. Nếu service readiness lúc 17:30 UTC thì actual RTO **5 giờ 30 phút**, đạt RTO 8 giờ. Kết luận chỉ áp dụng cho **failure scenario, dataset và môi trường thử**, không tự chứng minh mọi sự cố thực tế sẽ đạt.
+For example, if the simulated incident occurs at 12:00 UTC and the recovery point is 09:00 UTC, actual RPO is **3 hours**, meeting the 4-hour RPO. If service readiness is reached at 17:30 UTC, actual RTO is **5 hours 30 minutes**, meeting the 8-hour RTO. Conclusions apply strictly to the **tested failure scenario, dataset, and environment**, without proving all real incidents will meet targets.
 
-## 25. Bước thực hành E — lập evidence manifest có nguồn và độ tin cậy
+## 25. Hands-on Step E — Build an Evidence Manifest with Provenance and Confidence
 
-Không cần copy raw log nhạy cảm vào baseline. Tạo manifest chỉ chứa metadata và references tới kho evidence được kiểm soát.
+Do not copy raw sensitive logs into the baseline. Create a manifest containing only metadata and references to a controlled evidence store.
 
-### Ví dụ manifest
+### Manifest Example
 
 ```yaml
 evidence_manifest:
@@ -987,80 +987,80 @@ evidence_manifest:
   classification: restricted
 ```
 
-**Trong ví dụ này không thể nói tất cả controls PASS:** `EV-IAM-001` chưa kiểm đường legacy; `EV-LOG-001` không bao phủ account thứ hai. Những giới hạn phải xuất hiện trong assessment.
+**In this example, you cannot claim all controls PASS:** `EV-IAM-001` hasn't checked the legacy path; `EV-LOG-001` omits the second account. Limitations must appear in the assessment.
 
-### Chất lượng evidence phải kiểm
+### Evidence Quality Checks Required
 
-| Thuộc tính | Kiểm tra |
+| Attribute | Check |
 |---|---|
-| Relevance | Artifact có trả lời đúng assertion và control ID không? |
-| Scope | Cùng tenant/account/environment, asset ID, principal type không? |
-| Freshness | Kỳ dữ liệu có phù hợp với control/release hiện tại không? |
-| Completeness | Có đủ source population và no skipped jobs? |
-| Provenance | Ai thu, bằng phương pháp, version và quyền nào? |
-| Integrity | Artifact và manifest có được bảo vệ, log thay đổi không? |
-| Reproducibility | Có thể rerun hoặc tái review method/inputs? |
-| Independence | Có kiểm chứng tách biệt khi rủi ro yêu cầu không? |
-| Confidentiality | Có bảo vệ secret, student data và thông tin nội bộ? |
+| Relevance | Does the artifact answer the exact assertion and control ID? |
+| Scope | Same tenant/account/environment, asset ID, principal type? |
+| Freshness | Is the data window valid for the current control/release? |
+| Completeness | Full source population and no skipped jobs? |
+| Provenance | Who collected it, using what method, version, and permissions? |
+| Integrity | Are artifact and manifest protected and change-logged? |
+| Reproducibility | Can the method/inputs be rerun or re-reviewed? |
+| Independence | Is separate verification performed where risk demands? |
+| Confidentiality | Are secrets, student data, and internal details protected? |
 
-Một hash trùng hỗ trợ tính toàn vẹn nội dung so với manifest tin cậy; **không bảo đảm collector đã lấy đúng account hoặc query đúng dữ liệu**.
+A matching hash supports content integrity against a trusted manifest; **it does not ensure the collector polled the right account or queried the right data**.
 
-## 26. Bước thực hành F — mô phỏng assessment từ dữ liệu được cung cấp
+## 26. Hands-on Step F — Simulate Assessment from Provided Data
 
-Giả sử người học được cung cấp những observations sau. Đây là **dữ kiện giả định**, không phải kết quả đo hệ thống thật.
+Assume learners receive the following observations. These are **fictional facts**, not real system measurements.
 
 | # | Control/asset | Observation | Evidence quality |
 |---|---|---|---|
-| 1 | `SB-IAM-01/IDP` | MFA policy bật với admin, nhưng legacy support path chưa được test | Có policy evidence; test scope thiếu |
-| 2 | `SB-IAM-04/WORKER` | Effective role chứa `storage:*` trái least-privilege baseline | Read-only IAM export đúng scope |
-| 3 | `SB-APP-01/APP-API` | User tenant A đọc được report tenant B qua một negative test | Authorized reproducible API test |
-| 4 | `SB-NET-01/DB-GRADES` | DB ingress chỉ từ subnet/role đã duyệt, negative connection test bị từ chối | Effective ACL + test |
-| 5 | `SB-DAT-01/DB-GRADES` | DB có encryption at rest, grants/restore KMS chưa được đánh giá | Partial config evidence |
-| 6 | `SB-SEC-01/CI-CD` | Secret scanner thành công, không tìm thấy pattern trong phạm vi được chấm | Qualified result cho phạm vi kiểm tra |
-| 7 | `SB-SUP-01/APP-API` | Scan digest A, deployment manifest dùng digest B | Verified digest mismatch |
-| 8 | `SB-LOG-02/LOG-PIPE` | Account A có source→SIEM test PASS, account B collector denied | Coverage gap; có lỗi collector |
-| 9 | `SB-LOG-03/LOG-PIPE` | Collector denied ở account B nhưng không có health alert | Evidence đủ cho health gap |
-| 10 | `SB-CFG-01/OBJ-UPLOADS` | Live storage policy khác approved IaC template | Approved IaC + live config diff |
-| 11 | `SB-RES-01/BACKUP-DR` | Backup job SUCCESS, chưa có restore test phù hợp failure model | Backup evidence only |
-| 12 | `SB-GOV-01/register` | Exception legacy auth hết hạn, chưa có renewal được ký | Signed old decision + expiry timestamp |
+| 1 | `SB-IAM-01/IDP` | MFA policy enabled for admins, but legacy support path untested | Policy evidence exists; test scope incomplete |
+| 2 | `SB-IAM-04/WORKER` | Effective role contains `storage:*` violating least-privilege baseline | Read-only IAM export in proper scope |
+| 3 | `SB-APP-01/APP-API` | Tenant A user read tenant B report in a negative test | Authorized reproducible API test |
+| 4 | `SB-NET-01/DB-GRADES` | DB ingress allowed only from approved subnet/role, negative connection test denied | Effective ACL + test |
+| 5 | `SB-DAT-01/DB-GRADES` | DB has encryption at rest; KMS grants/restore unassessed | Partial config evidence |
+| 6 | `SB-SEC-01/CI-CD` | Secret scanner succeeded, finding no patterns in scored scope | Qualified result for tested scope |
+| 7 | `SB-SUP-01/APP-API` | Scanned digest A, deployment manifest uses digest B | Verified digest mismatch |
+| 8 | `SB-LOG-02/LOG-PIPE` | Account A source→SIEM test PASSES, account B collector denied | Coverage gap; collector error present |
+| 9 | `SB-LOG-03/LOG-PIPE` | Collector denied in account B with no health alert | Sufficient evidence for health gap |
+| 10 | `SB-CFG-01/OBJ-UPLOADS` | Live storage policy differs from approved IaC template | Approved IaC + live config diff |
+| 11 | `SB-RES-01/BACKUP-DR` | Backup job SUCCEEDED, no restore test matching failure model | Backup evidence only |
+| 12 | `SB-GOV-01/register` | Legacy auth exception expired, no signed renewal | Signed old decision + expiry timestamp |
 
-### Đáp án phân loại tham khảo
+### Reference Classification Answers
 
-| # | Kết luận theo evidence nêu trên | Vì sao |
+| # | Verdict per evidence above | Why |
 |---|---|---|
-| 1 | **INCONCLUSIVE** cho control all-admin-paths | Chính sách không chứng minh legacy path đạt |
-| 2 | **FAIL** | Có effective wildcard grant không được phép |
-| 3 | **FAIL** | Negative authz test xác nhận cross-tenant exposure |
-| 4 | **PASS** trong scope/kỳ được test | ACL và negative test hỗ trợ expected state |
-| 5 | **INCONCLUSIVE** cho toàn control key/data | Chỉ chứng minh encryption at rest của DB |
-| 6 | **INCONCLUSIVE** ở cấp control; riêng phép secret scan **PASS** trong coverage đã xác định | Chưa có bằng chứng đủ cho toàn bộ tiêu chí quản trị secrets tại runtime/log và khi lộ bí mật |
-| 7 | **FAIL** | Artifact đã đánh giá khác artifact sẽ deploy |
-| 8 | **INCONCLUSIVE** cho câu “mọi account thu đủ log”; có thể FAIL cho collector onboarding khi condition bắt buộc đã được xác nhận | Thiếu coverage account B |
-| 9 | **FAIL** | Health control không phát hiện collector denied |
-| 10 | **FAIL** nếu drift ngoài phê duyệt đã được xác nhận | Runtime khác approved baseline |
-| 11 | **INCONCLUSIVE** về recoverability | Backup job không chứng minh RPO/RTO |
-| 12 | **FAIL** với requirement về exception governance | Không có quyết định còn hiệu lực tại thời điểm đánh giá |
+| 1 | **INCONCLUSIVE** for all-admin-paths control | Policy does not prove the legacy path complies |
+| 2 | **FAIL** | Unauthorized effective wildcard grant exists |
+| 3 | **FAIL** | Negative authz test confirms cross-tenant exposure |
+| 4 | **PASS** within tested scope/period | ACL and negative test support expected state |
+| 5 | **INCONCLUSIVE** for full key/data control | Only proves DB encryption at rest |
+| 6 | **INCONCLUSIVE** at control level; secret scan check itself **PASSES** in defined coverage | Lacks sufficient evidence for all secret governance criteria in runtime/logs and leak response |
+| 7 | **FAIL** | Evaluated artifact differs from artifact to be deployed |
+| 8 | **INCONCLUSIVE** for "all accounts collect full logs"; may FAIL collector onboarding if mandatory condition is confirmed | Missing account B coverage |
+| 9 | **FAIL** | Health control failed to detect collector denial |
+| 10 | **FAIL** if unapproved drift is confirmed | Runtime diverges from approved baseline |
+| 11 | **INCONCLUSIVE** on recoverability | Backup job does not prove RPO/RTO |
+| 12 | **FAIL** against exception governance requirement | No valid active decision at assessment time |
 
-**Cần thận trọng ở #6:** control `SB-SEC-01` còn yêu cầu quản trị secrets trong runtime và xử lý lộ bí mật khi có incident. Một scan sạch chỉ đủ cho **mệnh đề scan trong coverage**; verdict toàn control là **INCONCLUSIVE** khi còn thiếu các kiểm tra bắt buộc. Đây là một trong những bẫy quan trọng của dự án.
+**Caution on #6:** control `SB-SEC-01` also requires runtime secret management and incident response upon exposure. A clean scan supports only the **scan assertion within coverage**; the overall control verdict is **INCONCLUSIVE** while other mandatory checks are missing. This is one of the project's key traps.
 
-**Cần thận trọng ở #10:** chỉ kết luận FAIL nếu approved baseline/exception scope và effective config được xác nhận. Nếu IaC đổi có phê duyệt riêng mà inventory chưa cập nhật, cần review context và evidence trước khi quyết định.
+**Caution on #10:** conclude FAIL only once approved baseline/exception scope and effective config are confirmed. If IaC changed under separate approval and inventory lagged, review context and evidence before deciding.
 
-## 27. Bước thực hành G — từ assessment tới finding và remediation
+## 27. Hands-on Step G — From Assessment to Findings and Remediation
 
-Một bảng PASS/FAIL chưa đủ để quản trị. Với mỗi FAIL hoặc gap trọng yếu, cần một **finding có owner và tiêu chí khắc phục**.
+A PASS/FAIL table is insufficient for governance. Every FAIL or material gap needs a **finding with an owner and testable closure criteria**.
 
-### Ví dụ findings
+### Sample Findings
 
-| Finding ID | Control | Observation | Finding owner | Điều kiện đóng có thể kiểm |
+| Finding ID | Control | Observation | Finding owner | Testable closure criteria |
 |---|---|---|---|---|
-| `F-APP-01` | SB-APP-01 | Cross-tenant report access | Application service owner | Negative cross-tenant tests PASS, API scope và audit đủ |
-| `F-IAM-01` | SB-IAM-04 | Worker có wildcard storage grants | Platform/IAM owner | Effective role tối thiểu + negative permission tests |
-| `F-SUP-01` | SB-SUP-01 | Artifact digest mismatch | Build/release owner | Runtime/promotion digest đúng trusted subject và provenance |
-| `F-LOG-01` | SB-LOG-03 | Collector mất quyền mà không alert | Logging/detection owner | Collector health alert và end-to-end test đúng source |
-| `F-CFG-01` | SB-CFG-01 | Storage live drift so với approved IaC | Platform owner | Effective config được khôi phục hoặc phê duyệt theo policy |
-| `F-GOV-01` | SB-GOV-01 | Exception hết hạn vẫn được dựa vào | Assurance process owner | Risk/operational disposition theo thẩm quyền, không auto-renew |
+| `F-APP-01` | SB-APP-01 | Cross-tenant report access | Application service owner | Cross-tenant negative tests PASS, full API scope and audit |
+| `F-IAM-01` | SB-IAM-04 | Worker holds wildcard storage grants | Platform/IAM owner | Minimal effective role + negative permission tests |
+| `F-SUP-01` | SB-SUP-01 | Artifact digest mismatch | Build/release owner | Runtime/promotion digest matches trusted subject and provenance |
+| `F-LOG-01` | SB-LOG-03 | Collector lost permissions without alert | Logging/detection owner | Collector health alert and end-to-end test on source |
+| `F-CFG-01` | SB-CFG-01 | Live storage drifted from approved IaC | Platform owner | Effective config restored or approved per policy |
+| `F-GOV-01` | SB-GOV-01 | Expired exception still relied upon | Assurance process owner | Risk/operational disposition under authority, no auto-renewal |
 
-### Mẫu remediation record
+### Sample Remediation Record
 
 ```yaml
 finding_id: F-APP-01
@@ -1092,57 +1092,57 @@ history:
     at_utc: "2026-11-28T05:20:00Z"
 ```
 
-Mẫu này cố ý giữ `root_cause_status` là `under-investigation` và `retest.status` là `PENDING`; không suy đoán đã sửa hoặc đã retest thành công.
+This sample intentionally leaves `root_cause_status` as `under-investigation` and `retest.status` as `PENDING`; do not assume it is fixed or successfully retested.
 
-### Đừng thay đổi ngày phát hiện khi chuyển owner
+### Never Alter Detection Date When Reassigning Owners
 
-Finding có thể qua nhiều assignees và nhiều lần failed retest. Cần giữ `first_seen_at`, `verified_at`, `owner_history`, `due_date_changes` và `retest_history` để không che thời gian phơi nhiễm.
+A finding may pass through multiple assignees and multiple failed retests. Retain `first_seen_at`, `verified_at`, `owner_history`, `due_date_changes`, and `retest_history` so exposure duration is never hidden.
 
-## 28. Bước thực hành H — xử lý exception và residual risk
+## 28. Hands-on Step H — Handling Exceptions and Residual Risk
 
-Một exception chỉ nên áp dụng khi **policy và nghĩa vụ thực tế cho phép**, có thẩm quyền phù hợp. Không phải mọi hard-stop (ví dụ rò dữ liệu trái tenant đã xác nhận) có thể được bỏ qua để phát hành.
+An exception should apply only when **actual policies and obligations allow it**, under proper authority. Not every hard-stop (such as confirmed cross-tenant data leakage) can be waived for release.
 
-### Trường exception tối thiểu
+### Minimum Exception Fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `exception_id` và `finding_id` | Sai lệch cụ thể được đề xuất |
-| `control_id` / `requirement_version` | Điều kiện gốc |
-| `scope` | Service/asset/tenant/environment, đường rủi ro |
-| `risk_rationale` / `residual_risk` | Mô hình tác động và giả định |
-| `compensating_controls` | Biện pháp đã được thử và evidence |
-| `risk_owner` / `approver` | Người có quyền và audit trail |
-| `approved_at` / `expires_at` | Cửa sổ hiệu lực, không gia hạn ngầm |
-| `conditions` | Giới hạn bắt buộc và trigger thu hồi |
-| `remediation_owner` / `target_due_at` | Đường sửa triệt để |
-| `next_review_due_at` | Kỳ đánh giá lại |
-| `measured_result` | PASS/FAIL/INCONCLUSIVE độc lập với approval |
+| `exception_id` and `finding_id` | Specific proposed deviation |
+| `control_id` / `requirement_version` | Original condition |
+| `scope` | Service/asset/tenant/environment, risk path |
+| `risk_rationale` / `residual_risk` | Impact model and assumptions |
+| `compensating_controls` | Tested measures and evidence |
+| `risk_owner` / `approver` | Authorized person and audit trail |
+| `approved_at` / `expires_at` | Validity window, no silent extension |
+| `conditions` | Mandatory limits and revocation triggers |
+| `remediation_owner` / `target_due_at` | Path to permanent fix |
+| `next_review_due_at` | Reassessment schedule |
+| `measured_result` | PASS/FAIL/INCONCLUSIVE independent of approval |
 
-### Một ví dụ an toàn hơn để bàn về ngoại lệ
+### A Safer Exception Example for Discussion
 
-Giả sử hệ thống staging chưa có cơ chế audit aggregation mới. Với điều kiện **không chứa dữ liệu thật, không có privileged production access, có test scope rõ** và policy cho phép, risk owner có thể xem xét một exception **chỉ cho staging** trong khi triển khai collector mới.
+Suppose staging lacks the new audit aggregation mechanism. Provided **no real data exists, no privileged production access exists, test scope is clear**, and policy permits, a risk owner might consider an exception **for staging only** while deploying the new collector.
 
-Điều này **không tự cho phép** bỏ log trong production hoặc chấp nhận data exposure. Hồ sơ cần kiểm staging isolation và expire trước khi mở tính năng tới production.
+This **never authorizes** dropping production logs or accepting data exposure. The record must check staging isolation and expire before enabling the feature in production.
 
-**Hai loại quyết định:** “control FAIL nhưng accepted risk trong scope” và “control PASS sau remediation” là hai kết luận khác nhau, phải giữ riêng.
+**Two separate decisions:** "control FAIL yet risk accepted in scope" and "control PASS after remediation" are distinct conclusions that must stay separate.
 
-## 29. Bước thực hành I — đánh giá baseline bằng CI/CD và policy-as-code
+## 29. Hands-on Step I — Evaluating the Baseline via CI/CD and Policy-as-Code
 
-Một baseline đã viết nên chỉ rõ **những gì có thể đo tự động** và **những gì cần human/independent validation**.
+A written baseline should clarify **what can be measured automatically** and **what requires human/independent validation**.
 
-| Control group | Cơ chế tự động phù hợp | Human/behavioral check |
+| Control group | Suitable automation | Human/behavioral check |
 |---|---|---|
-| IAM/config | IAM policy queries, policy-as-code, inventory reconciliation | Privileged negative access test, exception review |
-| API/authz | Contract/regression test suite, build gate | Threat-model delta, cross-tenant abuse cases |
-| Network | IaC plan rules, exposure inventory | Effective path test và approved exceptions |
-| Data/key | Encryption config and grants checks | KMS recovery readiness, data/retention assessment |
-| Secrets | Secret scanning, protected repository workflows | Credential leak response/rotation |
-| Supply chain | SBOM/SCA, provenance/signature verifier | Vulnerability triage/reachability và risk decision |
+| IAM/config | IAM policy queries, policy-as-code, inventory reconciliation | Privileged negative access tests, exception reviews |
+| API/authz | Contract/regression test suites, build gates | Threat-model deltas, cross-tenant abuse cases |
+| Network | IaC plan rules, exposure inventory | Effective path tests and approved exceptions |
+| Data/key | Encryption config and grants checks | KMS recovery readiness, data/retention assessments |
+| Secrets | Secret scanning, protected repo workflows | Credential leak response/rotation |
+| Supply chain | SBOM/SCA, provenance/signature verifiers | Vulnerability triage/reachability and risk decisions |
 | Logging | Collector health/synthetic event monitors | End-to-end source-to-SIEM assurance |
-| Resilience | Backup job/restore workflow evidence extraction | Business continuity exercise, integrity verification |
-| Governance | Finding owner/expiry checks | Risk approval và independent closure |
+| Resilience | Backup job/restore workflow evidence extraction | Business continuity exercises, integrity verification |
+| Governance | Finding owner/expiry checks | Risk approvals and independent closure |
 
-### Luồng đánh giá và quyết định
+### Evaluation and Decision Flow
 
 ```mermaid
 flowchart TD
@@ -1162,22 +1162,22 @@ flowchart TD
  M --> B
 ```
 
-Sơ đồ là **logic khái niệm**. Không suy rằng có exception hợp lệ là tự GO: policy phải cho phép, các conditions/approvals phải verified và không còn hard-stops. Khi vừa có FAIL nonwaivable vừa có unknown, phải báo **NO GO kèm evidence gaps**, không chỉ HOLD để làm mờ blocker.
+This diagram shows **conceptual logic**. Never assume a valid exception equals automatic GO: policy must permit it, conditions/approvals must be verified, and no hard stops may remain. When both nonwaivable FAILs and unknowns exist, report **NO GO with evidence gaps**, rather than just HOLD to obscure blockers.
 
-### Test cho evaluator của baseline
+### Tests for the Baseline Evaluator
 
-- Required check missing → INCONCLUSIVE, không PASS.
-- Scan có 0 findings nhưng job skipped → INCONCLUSIVE.
-- Một hard-stop FAIL với 19 PASS → không cộng điểm để GO.
-- Exception sai tenant hoặc đã hết hạn → không dùng.
-- Reviewer sửa threshold không có approval → reject policy version không hợp lệ.
-- Artifact digest đổi sau scan → invalidate evidence phụ thuộc digest cũ.
-- Một control N/A mà capability thực tế tồn tại → không chấp nhận N/A.
-- Change mở Internet-facing API → kiểm tra trigger threat-model review và retest.
-- Model/test phù hợp staging nhưng target production → không tự kế thừa PASS.
-- Post-deploy drift → tạo reassessment/finding dù pre-release gate từng GO.
+- Missing required check → INCONCLUSIVE, not PASS.
+- Scan yields 0 findings because job skipped → INCONCLUSIVE.
+- One hard-stop FAIL alongside 19 PASSES → cannot average into GO.
+- Wrong-tenant or expired exception → not applied.
+- Reviewer edits threshold without approval → reject invalid policy version.
+- Artifact digest changes post-scan → invalidate evidence tied to old digest.
+- Control marked N/A while capability exists → reject N/A.
+- Change opens Internet-facing API → trigger threat-model review and retest.
+- Model/tests pass staging while targeting production → do not inherit PASS.
+- Post-deploy drift → trigger reassessment/finding even if pre-release gate gave GO.
 
-## 30. Bước thực hành J — pseudocode đánh giá control-level
+## 30. Hands-on Step J — Control-Level Evaluation Pseudocode
 
 ```text
 evaluate_baseline(baseline, inventory, evidence_set, assessment_time):
@@ -1242,38 +1242,38 @@ decide_release(results, policy, candidate):
     return GO with baseline_version_and_evidence_manifest
 ```
 
-**Pseudocode phục vụ bài học**; không có API thực của cloud hoặc CI provider. Trong implementation thật phải quy định semantics của từng `acceptance_criteria` và các trường hợp cùng lúc có FAIL và thiếu evidence. Không dùng một `all_scans_green` boolean thay đánh giá từng security claim.
+**Educational pseudocode**; contains no real cloud or CI provider APIs. Real implementations must define exact semantics per `acceptance_criteria` and combined FAIL plus missing-evidence cases. Never use a single `all_scans_green` boolean in place of evaluating individual security claims.
 
-## 31. Bước thực hành K — bảng test-to-evidence mapping
+## 31. Hands-on Step K — Test-to-Evidence Mapping Table
 
-Người học cần hoàn thiện ma trận có thể dùng làm **verification plan**:
+Learners must complete a matrix usable as a **verification plan**:
 
-| Control | Test ID | Artifact/nguồn | Cách PASS | Evidence limitation cần biết |
+| Control | Test ID | Artifact/source | How it PASSES | Evidence limitation to note |
 |---|---|---|---|---|
-| SB-IAM-01 | TEST-ADMIN-MFA | Role inventory + effective IdP + login test | Không bypass trong mọi admin paths thuộc scope | Legacy/break-glass paths chưa kiểm |
-| SB-IAM-04 | TEST-WORKLOAD-PERMISSIONS | Effective IAM policy | Không có quyền ngoài approved scope | Role inheritance/resource policies |
-| SB-APP-01 | TEST-TENANT-ISOLATION | API negative test reports | Truy cập trái tenant/lớp bị từ chối | Chưa bao phủ download/presigned URL |
-| SB-NET-01 | TEST-NETWORK-EXPOSURE | Live routing/ACL | Không có đường ngoài approved topology | Một region/secondary ingress chưa kiểm |
-| SB-DAT-01 | TEST-ENCRYPTION-KEY-ACCESS | Data store config/KMS | Encryption và quyền key đúng profile | Backup/DR key dependency |
-| SB-SEC-01 | TEST-SECRET-LEAK | Repo/build scans, secret config | Không còn secret vi phạm trong scope và xử lý lộ | Scanner detection coverage |
-| SB-SUP-01 | TEST-ARTIFACT-PROVENANCE | Build attestation + runtime digest | Subject/build source và target khớp | Tag mutable, multi-arch variants |
-| SB-LOG-02 | TEST-SOURCE-TO-SIEM | Synthetic source events + SIEM query | Mọi source thuộc scope đạt ingest criteria | Permission/collector outage |
-| SB-CFG-01 | TEST-CONFIG-DRIFT | Approved IaC vs effective config | Không có unapproved drift | Out-of-band cloud resources |
-| SB-RES-01 | TEST-RESTORE-RPO-RTO | Restore run + watermark | RPO/RTO và integrity đạt | Failure model hoặc dataset mẫu |
-| SB-GOV-01 | TEST-FINDING-EXCEPTION-GOVERNANCE | Findings/exceptions register | Owner, approval, expiry, retest hợp lệ | Register thiếu external obligations |
+| SB-IAM-01 | TEST-ADMIN-MFA | Role inventory + effective IdP + login test | No bypass across all in-scope admin paths | Untested legacy/break-glass paths |
+| SB-IAM-04 | TEST-WORKLOAD-PERMISSIONS | Effective IAM policy | No privileges beyond approved scope | Role inheritance/resource policies |
+| SB-APP-01 | TEST-TENANT-ISOLATION | API negative test reports | Cross-tenant/class access denied | Download/presigned URLs uncovered |
+| SB-NET-01 | TEST-NETWORK-EXPOSURE | Live routing/ACL | No paths outside approved topology | Secondary region/ingress unchecked |
+| SB-DAT-01 | TEST-ENCRYPTION-KEY-ACCESS | Data store config/KMS | Encryption and key rights match profile | Backup/DR key dependency |
+| SB-SEC-01 | TEST-SECRET-LEAK | Repo/build scans, secret config | No secret violations in scope and leaks handled | Scanner detection coverage |
+| SB-SUP-01 | TEST-ARTIFACT-PROVENANCE | Build attestation + runtime digest | Subject/build source and target match | Mutable tags, multi-arch variants |
+| SB-LOG-02 | TEST-SOURCE-TO-SIEM | Synthetic source events + SIEM query | All in-scope sources meet ingest criteria | Permission/collector outages |
+| SB-CFG-01 | TEST-CONFIG-DRIFT | Approved IaC vs effective config | No unapproved drift | Out-of-band cloud resources |
+| SB-RES-01 | TEST-RESTORE-RPO-RTO | Restore run + watermark | RPO/RTO and integrity met | Failure model or sample dataset |
+| SB-GOV-01 | TEST-FINDING-EXCEPTION-GOVERNANCE | Findings/exceptions register | Valid owners, approvals, expiry, retests | Register omits external obligations |
 
-Sau khi điền, hãy thêm **test step, input fixtures, expected output, frequency, reviewer, population source và storage location**. Chỉ một bảng tóm tắt chưa đủ để người khác tái chạy test.
+After filling it in, add **test steps, input fixtures, expected output, frequency, reviewer, population source, and storage location**. A summary table alone is insufficient for someone else to rerun tests.
 
-## 32. Đánh giá báo cáo với chỉ số có mẫu số rõ
+## 32. Evaluating Reports Using Metrics with Explicit Denominators
 
-Lấy chính **12 control–asset pairs** ở phần 26 làm tập minh họa và chấm verdict ở **cấp toàn control**. Giả định reviewer đã xác minh sai lệch runtime ở #10 là drift **chưa được phê duyệt**; riêng #6 chỉ có phép secret scan PASS chứ chưa đủ để cho control PASS. Khi đó:
+Take the exact **12 control–asset pairs** from Section 26 as the illustrative set and score verdicts at the **full control level**. Assume the reviewer confirmed the runtime discrepancy in #10 is **unapproved drift**, while #6 only passed the secret scan and cannot yet pass the entire control. Then:
 
-- **1** PASS đủ evidence trong scope (#4).
-- **6** FAIL có bằng chứng (#2, #3, #7, #9, #10, #12).
-- **5** INCONCLUSIVE vì thiếu coverage/method (#1, #5, #6, #8, #11).
-- Không có N/A trong population này.
+- **1** PASS with sufficient in-scope evidence (#4).
+- **6** FAIL with evidence (#2, #3, #7, #9, #10, #12).
+- **5** INCONCLUSIVE due to coverage/method gaps (#1, #5, #6, #8, #11).
+- Zero N/A in this population.
 
-Các chỉ số:
+Metrics:
 
 \[
 \text{Evidence-qualified coverage}=\frac{1+6}{12}=\frac{7}{12}\approx58{,}33\%
@@ -1291,49 +1291,49 @@ Các chỉ số:
 \text{Unresolved evidence share}=\frac{5}{12}\approx41{,}67\%
 \]
 
-**Chú ý:** các tỷ lệ trên phản ánh **12 pairs được chọn làm bài tập**, không phải toàn bộ 31 controls nhân với mọi assets sản xuất. Muốn báo toàn baseline, phải lập đầy đủ population, xác minh toàn acceptance criteria và không gộp test-level PASS với control-level PASS. Nếu bằng chứng mới làm đổi verdict của một pair, cần cập nhật mọi chỉ số và lưu version assessment.
+**Note:** these percentages reflect the **12 pairs chosen for the exercise**, not all 31 controls multiplied across every production asset. To report on the entire baseline, establish the complete population, verify all acceptance criteria, and never equate test-level PASS with control-level PASS. When new evidence alters a pair's verdict, update all metrics and preserve the assessment version.
 
-Một dashboard tốt báo riêng:
+A good dashboard reports separately:
 
-- **Assessment coverage:** tập controls/assets cần đánh giá và đã được đánh giá đủ evidence.
-- **Status distribution:** PASS/FAIL/INCONCLUSIVE/N/A có lý do.
-- **High/Critical findings:** số mở, overdue, owner accepted và verified closed.
-- **Exception health:** active, expired, scope drift và condition failures.
-- **Evidence freshness:** kỳ kiểm tra gần nhất, bị invalidated do change.
-- **Control drift:** assets đã thay so với approved config.
-- **Time to verified closure:** từ finding verified đến retest PASS, không phải ngày merge PR.
+- **Assessment coverage:** required controls/assets versus those evaluated with sufficient evidence.
+- **Status distribution:** PASS/FAIL/INCONCLUSIVE/N/A with rationale.
+- **High/Critical findings:** open, overdue, owner-accepted, and verified closed.
+- **Exception health:** active, expired, scope drift, and condition failures.
+- **Evidence freshness:** last check window, invalidated by changes.
+- **Control drift:** assets altered relative to approved configs.
+- **Time to verified closure:** from finding verified to retest PASS, not PR merge date.
 
-**Không dùng trung bình tỷ lệ PASS để che một control có hard stop FAIL.** Một baseline có 30 PASS và một rò dữ liệu cross-tenant đã xác nhận vẫn có thể **NO GO**.
+**Never use average PASS rate to conceal a hard-stop FAIL.** A baseline with 30 PASSES and one confirmed cross-tenant data leak can still be **NO GO**.
 
-## 33. Cơ chế thay đổi baseline và bảo vệ lịch sử
+## 33. Baseline Change Mechanism and History Protection
 
-Security baseline thay đổi khi:
+A security baseline changes when:
 
-- Có thay đổi risk appetite/requirements hoặc hợp đồng áp dụng.
-- Threat model phát hiện trust boundary/attack path mới.
-- Hệ thống thêm tenant, account, region, data class hoặc third-party.
-- Có incident, penetration test, audit finding hoặc failure mode mới.
-- Một control/test không còn hiệu quả hoặc evidence collector đổi.
-- Nền tảng nâng phiên bản, provider thay shared-responsibility scope.
-- Business objectives RPO/RTO hoặc retention thay đổi.
-- Security policy, cryptographic profile hoặc build trust policy được phê duyệt lại.
+- Risk appetite/requirements or applicable contracts change.
+- Threat modeling reveals a new trust boundary/attack path.
+- The system adds tenants, accounts, regions, data classes, or third parties.
+- A new incident, penetration test, audit finding, or failure mode arises.
+- A control/test becomes ineffective or an evidence collector changes.
+- Platform versions upgrade or providers change shared-responsibility scope.
+- Business RPO/RTO or retention objectives change.
+- Security policies, cryptographic profiles, or build trust policies are re-approved.
 
-### Quy trình change control cho baseline
+### Baseline Change Control Process
 
-1. Tạo change request có reason, affected controls và scope.
-2. So sánh v1/v2 trên các fields: statement, applicability, acceptance, required evidence, owner, thresholds.
-3. Thẩm định tác động tới services, automation, existing exceptions và audit history.
-4. Xin review/approval theo quyền: control owner, security assurance, business/risk, compliance khi cần.
-5. Công bố version/effective date, cập nhật test suites và pipeline policy.
-6. Không gán verdict của baseline cũ vào version mới mà không re-evaluate affected claims.
-7. Giữ lịch sử old baseline, assessment, findings, risk decisions và những thời kỳ không có đủ evidence.
-8. Gửi change trigger tới continuous assurance khi phiên bản mới áp dụng.
+1. Create a change request stating rationale, affected controls, and scope.
+2. Diff v1/v2 across fields: statement, applicability, acceptance, required evidence, owner, thresholds.
+3. Assess impact on services, automation, existing exceptions, and audit history.
+4. Obtain authorized reviews/approvals: control owner, security assurance, business/risk, compliance as needed.
+5. Publish version/effective date, update test suites and pipeline policies.
+6. Do not carry over old-baseline verdicts to the new version without re-evaluating affected claims.
+7. Preserve historical baselines, assessments, findings, risk decisions, and periods lacking sufficient evidence.
+8. Emit a change trigger to continuous assurance when the new version takes effect.
 
-**Một change sửa threshold để cho một release PASS** cần được phân biệt với thay đổi baseline thật có căn cứ. Đừng tự nới policy ngay sau khi một check FAIL để làm đẹp dashboard.
+**A change relaxing a threshold just to let a release PASS** must be distinguished from a justified baseline revision. Never weaken policy right after a check FAILS to make a dashboard look green.
 
-## 34. Continuous assurance: giữ baseline đúng sau lần nghiệm thu đầu
+## 34. Continuous Assurance: Keeping the Baseline Accurate After Initial Acceptance
 
-Một baseline v1 được duyệt chỉ là điểm bắt đầu. Sau đó phải đo **effective control state** so với expected state và xử lý drift theo rủi ro.
+An approved v1 baseline is only the starting line. Afterwards, measure **effective control state** against expected state and manage drift by risk.
 
 ```mermaid
 flowchart LR
@@ -1346,9 +1346,9 @@ flowchart LR
   G --> C
 ```
 
-### Cách kích hoạt phù hợp
+### Appropriate Triggers
 
-| Trigger | Control cần re-evaluate |
+| Trigger | Controls to re-evaluate |
 |---|---|
 | New admin/user privilege | IAM-01/02/03, LOG-01 |
 | New workload identity | IAM-04, DAT-02, SEC-02 |
@@ -1362,187 +1362,187 @@ flowchart LR
 | Approved exception expiry | GOV-01, affected failing control |
 | Baseline or requirement version change | All affected controls/tests/assurance cases |
 
-**Không gọi cả hệ thống PASS vì snapshot ngày hôm qua vẫn xanh** nếu hôm nay vừa có change làm evidence cũ không còn phù hợp.
+**Do not call the whole system PASS because yesterday's snapshot was green** if today's change invalidated old evidence.
 
-## 35. Một case walkthrough: release API mới bị baseline chặn
+## 35. Case Walkthrough: A New API Release Blocked by the Baseline
 
-Một release LearnHub thêm endpoint `POST /reports/export` và job worker tạo file. Trong assessment:
+A LearnHub release adds endpoint `POST /reports/export` and a file-generating worker job. During assessment:
 
-- `SB-SUP-01`: source/provenance và digest đúng.
-- `SB-SEC-01`: secret scan đủ scope không thấy vấn đề.
-- `SB-APP-01`: negative test xác nhận student ở tenant A có thể tải report tenant B.
-- `SB-LOG-02`: SIEM chưa thu event từ worker mới.
-- `SB-RES-01`: backup metadata có, chưa có restore test sau KMS change.
-- `SB-CHG-01`: change authority chưa phê duyệt go-live.
+- `SB-SUP-01`: source/provenance and digest match.
+- `SB-SEC-01`: secret scan within scope finds no issues.
+- `SB-APP-01`: negative test confirms a tenant A student can download a tenant B report.
+- `SB-LOG-02`: SIEM does not yet collect events from the new worker.
+- `SB-RES-01`: backup metadata exists, no restore test since the KMS change.
+- `SB-CHG-01`: change authority has not approved go-live.
 
-### Quyết định nên ra
+### Decision to Make
 
-**NO GO** trong tình huống giả định vì `SB-APP-01` đã **FAIL** một hard-stop về cross-tenant confidentiality. Những khoảng thiếu evidence đối với logging/recovery và thiếu change approval vẫn cần ghi lại; không gọi chúng PASS.
+**NO GO** in this fictional scenario because `SB-APP-01` **FAILED** a hard stop on cross-tenant confidentiality. Evidence gaps in logging/recovery and missing change approval must also be recorded—not marked PASS.
 
-### Kế hoạch sửa có thể audit
+### Auditable Fix Plan
 
-| Hành động | Owner | Evidence/acceptance |
+| Action | Owner | Evidence/acceptance |
 |---|---|---|
-| Chặn hoặc giới hạn export path theo change/IR process | Application/release | Containment record và quyền triển khai |
-| Sửa server-side tenant/resource authz | Backend | Positive và cross-tenant negative tests |
-| Giới hạn worker grants | Platform | Effective IAM và denied unauthorized read tests |
+| Block or restrict export path per change/IR process | Application/release | Containment record and deployment authority |
+| Fix server-side tenant/resource authz | Backend | Positive and cross-tenant negative tests |
+| Restrict worker grants | Platform | Effective IAM and denied unauthorized read tests |
 | Onboard worker audit source | Logging/SOC | Synthetic source-to-SIEM event correlation |
-| Test KMS/restore path | SRE/DBA | Restore run và data consistency/RPO/RTO |
-| Rebuild artifact | DevSecOps | New digest, provenance và scan result phù hợp |
-| Xin review lại release | Release owner/authority | Gate evaluation và approvals |
-| Thêm regression guard | Application assurance | CI required test, verified failure fixture |
+| Test KMS/restore path | SRE/DBA | Restore run and data consistency/RPO/RTO |
+| Rebuild artifact | DevSecOps | New digest, provenance, and appropriate scan results |
+| Re-request release review | Release owner/authority | Gate evaluation and approvals |
+| Add regression guard | Application assurance | Required CI test, verified failure fixture |
 
-**Chỉ cập nhật release status sau khi có bằng chứng đủ.** PR merged hoặc changelog “fixed” chưa đủ cho `CLOSED_VERIFIED`.
+**Update release status only after sufficient evidence exists.** Merged PRs or "fixed" changelogs are insufficient for `CLOSED_VERIFIED`.
 
-## 36. Rubric chấm bài thực hành
+## 36. Hands-on Grading Rubric
 
-Chấm theo **100 điểm** với tiêu chí minh bạch:
+Scored out of **100 points** with transparent criteria:
 
-| Tiêu chí | Điểm tối đa | Điều kiện đạt |
+| Criterion | Max points | Passing criteria |
 |---|---:|---|
-| **Scope, architecture, inventory** | 15 | Data flows, assets, trust boundaries, data classes, owner và exclusions rõ |
-| **Risk và requirement traceability** | 15 | Threat scenarios, security objectives và requirement sources/version hợp lý |
-| **Chất lượng control statements** | 20 | Control ID, applicability, expected state, đo được, không mơ hồ |
-| **Test plan và evidence** | 20 | Test cases, negative tests, population, raw refs, PASS/FAIL/INCONCLUSIVE đúng |
-| **Governance và exceptions** | 10 | RACI, findings, risk acceptance đúng thẩm quyền, expiry/retest |
-| **YAML/version và release integration** | 10 | Schema nhất quán, policy/version, CI/runtime binding, drift triggers |
-| **Assessment và kết luận có giới hạn** | 10 | Metrics đúng mẫu số, known FAIL, unknowns, next actions |
-| **Tổng** | **100** | Bài làm có thể tái kiểm tra và giải trình |
+| **Scope, architecture, inventory** | 15 | Clear data flows, assets, trust boundaries, data classes, owners, and exclusions |
+| **Risk and requirement traceability** | 15 | Logical threat scenarios, security objectives, and requirement sources/versions |
+| **Control statement quality** | 20 | Control ID, applicability, expected state, measurable, unambiguous |
+| **Test plan and evidence** | 20 | Test cases, negative tests, population, raw refs, accurate PASS/FAIL/INCONCLUSIVE |
+| **Governance and exceptions** | 10 | RACI, findings, risk acceptance under proper authority, expiry/retest |
+| **YAML/version and release integration** | 10 | Consistent schema, policy/versioning, CI/runtime binding, drift triggers |
+| **Assessment and scoped conclusions** | 10 | Metrics with accurate denominators, known FAILs, unknowns, next actions |
+| **Total** | **100** | Work can be re-verified and defended |
 
-### Tiêu chí cần sửa trước khi công nhận “đạt”
+### Criteria Requiring Revision Before Passing
 
-Dù tổng điểm cao, yêu cầu làm lại nếu:
+Even with a high total score, require rework if:
 
-- Thực hành trên hệ thống ngoài phạm vi cho phép hoặc để lộ secret/PII thật.
-- Nêu baseline là **đạt** khi có hard-stop FAIL đã xác minh.
-- Đổi `INCONCLUSIVE` thành PASS hoặc N/A chỉ vì scanner lỗi.
-- Không có owner, source, acceptance criteria hoặc evidence cho các controls quan trọng.
-- Tuyên bố compliance NIST/ISO/CIS khi chưa có ánh xạ đúng phiên bản/scope và quy trình đánh giá tương ứng.
-- Đưa quyết định exception/renewal tự động cho người không có authority.
-- Không phân biệt measured state và risk decision.
-- Không giữ lịch sử khi sửa baseline hoặc findings.
+- Practice occurs on unauthorized systems or leaks real secrets/PII.
+- Baseline is declared **compliant** while a verified hard-stop FAIL exists.
+- `INCONCLUSIVE` is converted to PASS or N/A simply because a scanner erred.
+- Critical controls lack owners, sources, acceptance criteria, or evidence.
+- NIST/ISO/CIS compliance is claimed without proper version/scope mapping and corresponding assessment processes.
+- Exception/renewal decisions are auto-granted to unauthorized roles.
+- Measured state is conflated with risk decisions.
+- History is not preserved when editing the baseline or findings.
 
-**Các tiêu chí này là rubric của bài học**, không phải một chứng chỉ chính thức.
+**These criteria are a lesson rubric**, not an official certification.
 
-## 37. Gợi ý kế hoạch triển khai dự án theo các phiên làm việc
+## 37. Suggested Session-by-Session Project Schedule
 
-| Buổi | Mục tiêu | Đầu ra |
+| Session | Objective | Output |
 |---|---|---|
-| **Buổi 1 – Khảo sát** | Nắm business risk, architecture, assets, data flow | D1 và assumption register |
-| **Buổi 2 – Thiết kế controls** | Chọn requirement, viết câu normative, áp dụng theo tài sản | D2/D4 bản nháp |
-| **Buổi 3 – Machine-readable** | Chuyển catalog sang YAML, review schema/owners | D3 bản nháp |
-| **Buổi 4 – Verification** | Viết test specs, evidence manifest và chạy scenario giả định | D5/D6 |
-| **Buổi 5 – Assessment** | Chấm PASS/FAIL/INCONCLUSIVE, mở findings, đánh giá scope | D7/D8 |
-| **Buổi 6 – Governance** | Tích hợp release gate, exception workflow và continuous triggers | D9 |
-| **Buổi 7 – Review** | Peer review, phản chứng, chỉnh sai, trình kết luận có giới hạn | D10 và hồ sơ v1 |
+| **Session 1 – Discovery** | Understand business risk, architecture, assets, data flows | D1 and assumption register |
+| **Session 2 – Control design** | Select requirements, write normative statements, map to assets | Draft D2/D4 |
+| **Session 3 – Machine-readable** | Translate catalog to YAML, review schema/owners | Draft D3 |
+| **Session 4 – Verification** | Write test specs, evidence manifest, run fictional scenarios | D5/D6 |
+| **Session 5 – Assessment** | Score PASS/FAIL/INCONCLUSIVE, open findings, evaluate scope | D7/D8 |
+| **Session 6 – Governance** | Integrate release gates, exception workflows, and continuous triggers | D9 |
+| **Session 7 – Review** | Peer review, falsification checks, fix errors, present scoped conclusion | D10 and v1 dossier |
 
-Đây là **lịch gợi ý tổ chức bài tập**, không phải cam kết về thời gian hay khối lượng bắt buộc. Nếu làm theo nhóm, có thể phân vai: architect, developer, SRE, assessor, risk owner và auditor.
+This is a **suggested exercise schedule**, not a mandatory time commitment or workload guarantee. For teams, assign roles: architect, developer, SRE, assessor, risk owner, and auditor.
 
-## 38. Kiểm thử chéo và peer-review baseline
+## 38. Cross-Testing and Peer-Reviewing the Baseline
 
-Một baseline nên được review bằng những câu hỏi cố tình tìm chỗ mơ hồ:
+A baseline should be reviewed with questions intentionally hunting for ambiguity:
 
-1. Một người đọc độc lập có xác định cùng control population không?
-2. Một control có **điều kiện phản chứng** rõ không?
-3. Nếu scanner trả 0 findings nhưng không chạy, evaluator có báo INCONCLUSIVE không?
-4. Nếu một N/A được sử dụng, có evidence chứng minh applicability predicate không?
-5. Nếu release artifact digest đổi, evidence liên quan có bị invalidated không?
-6. Nếu admin có một legacy path bypass MFA, verdict có đúng là FAIL không?
-7. Nếu 1/20 SIEM sources không onboard, mẫu số và conclusion có báo đủ không?
-8. Nếu backup job SUCCESS nhưng restore FAIL, có tách operation và recoverability không?
-9. Nếu vendor không cung cấp evidence operating effectiveness, có nêu limitations không?
-10. Nếu một exception đã hết hạn, baseline có giữ đo lường FAIL không?
-11. Nếu model thay đổi, có giữ assessment và control version cũ không?
-12. Nếu người viết baseline cũng implement control, có review độc lập khi risk yêu cầu không?
-13. Nếu yêu cầu pháp lý hoặc hợp đồng không cho exception, decision flow có hard stop không?
-14. Nếu có verified authorization leak, 29 PASS khác có làm release GO được không?
-15. Sau remediation, có regression test hoặc configuration guard để hạn chế tái diễn không?
+1. Would an independent reader identify the exact same control population?
+2. Does each control have clear **falsification conditions**?
+3. If a scanner returns 0 findings without running, does the evaluator report INCONCLUSIVE?
+4. When N/A is used, is there evidence proving the applicability predicate?
+5. If a release artifact digest changes, is linked evidence invalidated?
+6. If an admin has a legacy path bypassing MFA, is the verdict accurately FAIL?
+7. If 1/20 SIEM sources aren't onboarded, do the denominator and conclusion show it?
+8. If backup SUCCEEDS yet restore FAILS, are operations and recoverability kept distinct?
+9. If a vendor does not supply operating effectiveness evidence, are limitations noted?
+10. If an exception expires, does the baseline keep measuring FAIL?
+11. If the model changes, are prior assessments and control versions preserved?
+12. If the baseline author also implements the control, is independent review applied where risk demands?
+13. If legal or contractual requirements prohibit exceptions, does the decision flow enforce a hard stop?
+14. If a verified authorization leak exists, can 29 other PASSES let the release GO?
+15. Post-remediation, are regression tests or config guards in place to curb recurrence?
 
-Một câu trả lời “đã check” không đủ; peer reviewer cần thấy **artifact, scope, method và evidence** hỗ trợ.
+Saying "checked" is insufficient; peer reviewers need **supporting artifacts, scope, methods, and evidence**.
 
-## 39. Các lỗi thường gặp khi tự viết security baseline
+## 39. Common Mistakes When Writing a Security Baseline
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-pattern | Why it is wrong | Fix |
 |---|---|---|
-| **Copy checklist từ framework** | Không rõ applicability với hệ thống | Xác định risk, scope, version và mapping |
-| **Viết câu chung “secure by default”** | Không đo được | Viết normative assertion và acceptance test |
-| **Gộp 10 yêu cầu một control** | Khó xác định FAIL chỗ nào | Tách assertions theo kiểm tra độc lập |
-| **Không có authoritative inventory** | Thiếu mẫu số | Source asset, tenant, role và dependency inventory |
-| **Coi screenshot là đủ evidence** | Không biết effective behavior/scope | Runtime config, negative tests và logs |
-| **Coi tool run thành PASS** | Scanner có thể timeout hoặc bỏ target | Evidence quality gate + INCONCLUSIVE |
-| **Lấy 0 CVE làm an toàn tuyệt đối** | Scope/tool và business logic có giới hạn | SCA kết hợp threat model, authz, runtime |
-| **Áp MFA cho service account** | Sai identity model | Human MFA vs workload identity rules |
-| **Không kiểm key grants khi xem encryption** | Có ciphertext nhưng sai quyền/recovery | KMS scope, authorized decrypt/restore |
-| **Báo backup job xanh là RPO đạt** | Chưa chứng minh recovery point | Restore + watermark + consistency |
-| **N/A khi thiếu quyền đọc** | Che evidence gap | INCONCLUSIVE và collection remediation |
-| **Risk accepted thành control PASS** | Bóp méo measured state | Quyết định rủi ro tách biệt |
-| **Gia hạn exception mặc định** | Sai thời hạn/authority | Reassess và approval mới theo policy |
-| **Baseline chỉ ở file Word/PDF không version** | Không biết yêu cầu được dùng ở release nào | Version và change/approval history |
-| **Chỉnh threshold để pipeline xanh** | Policy laundering | Protected baseline review/approval |
-| **Đánh giá chỉ trên staging** | Sai phạm vi production | Runtime/environment binding |
-| **Xóa finding khi merge PR** | Chưa retest | Verified closure và độc lập theo risk |
-| **Không có monitoring/trigger** | Baseline stale sau deploy | Drift detection + event-driven reassessment |
-| **Đưa secret vào evidence manifest** | Tạo rủi ro mới | Artifact IDs, phân quyền, redaction |
-| **Không phân biệt legal/compliance** | Exception vượt quyền | Applicability và authority matrix |
+| **Copying checklists from frameworks** | Unclear applicability to the system | Define risks, scope, version, and mapping |
+| **Writing vague "secure by default"** | Unmeasurable | Write normative assertions and acceptance tests |
+| **Bundling 10 requirements into one control** | Hard to pinpoint where FAIL occurred | Split assertions into independent checks |
+| **No authoritative inventory** | Missing denominator | Asset, tenant, role, and dependency source inventories |
+| **Treating screenshots as sufficient evidence** | Hides effective behavior/scope | Runtime configs, negative tests, and logs |
+| **Treating tool runs as PASS** | Scanners can time out or skip targets | Evidence quality gate + INCONCLUSIVE |
+| **Treating 0 CVEs as absolute safety** | Scope/tool and business logic have limits | Combine SCA with threat model, authz, runtime |
+| **Requiring MFA on service accounts** | Wrong identity model | Separate human MFA vs workload identity rules |
+| **Ignoring key grants in encryption checks** | Ciphertext exists with wrong access/recovery | KMS scope, authorized decrypt/restore |
+| **Claiming RPO met from green backup jobs** | Recovery point unproven | Restore + watermark + consistency |
+| **Marking N/A due to missing read access** | Hides evidence gap | INCONCLUSIVE and collection remediation |
+| **Risk accepted turned into control PASS** | Distorts measured state | Separate risk decision |
+| **Auto-renewing exceptions** | Violates duration/authority | Reassess and obtain new approval per policy |
+| **Baseline only in unversioned Word/PDF** | Unclear which requirements applied to a release | Versioning and change/approval history |
+| **Loosening thresholds for green pipelines** | Policy laundering | Protected baseline review/approval |
+| **Assessing only staging** | Wrong scope for production | Runtime/environment binding |
+| **Deleting findings on PR merge** | Untested | Verified closure and risk-based independence |
+| **No monitoring/triggers** | Baseline goes stale post-deploy | Drift detection + event-driven reassessment |
+| **Putting secrets into evidence manifests** | Creates new risk | Artifact IDs, RBAC, redaction |
+| **Ignoring legal/compliance constraints** | Over-reaching exceptions | Applicability and authority matrix |
 
-## 40. Nhiệm vụ cuối cùng: tự viết baseline v1 cho biến thể mới
+## 40. Final Assignment: Write Baseline v1 for a New Variant
 
-Giả sử LearnHub chuẩn bị bổ sung tính năng **giáo viên kết nối hệ thống chấm bài của đối tác**. Dữ liệu bài nộp được gửi theo API, đối tác trả kết quả, worker nhập điểm. Tính năng có service-to-service authentication, queue, webhook và audit trail.
+Suppose LearnHub plans to add a feature where **teachers integrate a partner grading system**. Student submissions go out via API, the partner returns grades, and a worker imports them. The feature involves service-to-service authentication, queues, webhooks, and audit trails.
 
-Hãy thực hiện:
+Execute the following:
 
-1. Bổ sung `VENDOR-GRADE` và các new data flows vào DFD.
-2. Xác định data classifications, trust boundaries và threat scenarios mới.
-3. Viết tối thiểu **tám controls mới hoặc sửa đổi**, trong đó phải có:
-   - Webhook signature/token validation và replay protection.
-   - Scoping workload credentials và access tới reports.
-   - Data minimization cho payload gửi vendor.
-   - Object/tenant-level authorization cho kết quả nhận về.
-   - Audit/monitoring end-to-end cho grade import.
-   - Integrity/idempotency cho việc ghi điểm.
-   - Vendor/shared-responsibility assurance và exit path.
-   - Error handling và safe retries.
-4. Mỗi control phải có ID, owner, applicability, expected state, test ID, acceptance criteria, evidence method, review trigger.
-5. Viết ít nhất **hai negative tests** và một end-to-end test chứng minh hành vi.
-6. Đối chiếu `source-of-truth` của tenants, students và reports; tránh lấy SIEM/queue số bản ghi đã thấy làm population.
-7. Cập nhật YAML version từ 1.0 theo quy tắc versioning đã định, ghi diff và approval.
-8. Tạo một fake failure: webhook từ tenant A ghi điểm cho học viên tenant B; chấm control result và risk.
-9. Tạo finding với owner, containment, permanent fix, acceptance và retest.
-10. Tạo risk decision giả định cho một **non-hard deviation** nếu policy cho phép; phân biệt với F-AUTHZ đã xác minh.
-11. Đề xuất release gate/hard stop, canary monitor và rollback/forward-fix plan.
-12. Viết assurance conclusion nêu rõ **điều đã chứng minh, điều chưa biết và hành động tiếp theo**.
+1. Add `VENDOR-GRADE` and new data flows to the DFD.
+2. Identify new data classifications, trust boundaries, and threat scenarios.
+3. Write at least **eight new or modified controls**, which must cover:
+   - Webhook signature/token validation and replay protection.
+   - Scoping workload credentials and access to reports.
+   - Data minimization for payloads sent to the vendor.
+   - Object/tenant-level authorization for returned results.
+   - End-to-end audit/monitoring for grade imports.
+   - Integrity/idempotency for grade writes.
+   - Vendor/shared-responsibility assurance and exit paths.
+   - Error handling and safe retries.
+4. Each control must specify ID, owner, applicability, expected state, test ID, acceptance criteria, evidence method, and review triggers.
+5. Write at least **two negative tests** and one end-to-end test proving behavior.
+6. Reconcile against the `source-of-truth` for tenants, students, and reports; avoid taking SIEM/queue observed record counts as the population.
+7. Update YAML version from 1.0 per defined versioning rules, recording diff and approval.
+8. Simulate a fake failure: a tenant A webhook writes grades for a tenant B student; score the control result and risk.
+9. Create a finding with owner, containment, permanent fix, acceptance, and retest.
+10. Create a fictional risk decision for a **non-hard deviation** if policy permits; distinguish it from the verified F-AUTHZ finding.
+11. Propose release gates/hard stops, canary monitors, and a rollback/forward-fix plan.
+12. Write an assurance conclusion stating clearly **what is proven, what is unknown, and next actions**.
 
-### Mẫu kết luận ngắn
+### Short Conclusion Template
 
-> *Baseline LearnHub v1.0 bao phủ các nhóm control đã định trong production. Assessment mẫu có findings đối với authorization, workload privileges và artifact integrity; một số control recovery/logging chưa có evidence đủ chất lượng. Do đó không kết luận security baseline đạt toàn bộ và release liên quan chưa đủ điều kiện GO. Nhóm phụ trách cần khắc phục findings, hoàn thiện collection và cung cấp retest ở đúng phạm vi. Risk decisions phải được lưu riêng với measured results.*
+> *LearnHub Baseline v1.0 covers the defined control groups in production. The sample assessment yielded findings on authorization, workload privileges, and artifact integrity; some recovery/logging controls lack sufficient-quality evidence. Consequently, the security baseline is not fully satisfied and the associated release does not qualify for GO. Responsible teams must remediate findings, complete evidence collection, and supply properly scoped retests. Risk decisions must be stored separately from measured results.*
 
-Mẫu này chỉ minh họa cách viết trung thực; người học phải thay bằng **kết quả thực sự có căn cứ trong bài nộp của mình**.
+This template illustrates honest phrasing only; learners must substitute **actual substantiated results from their own submissions**.
 
-## 41. Checklist nghiệm thu D1–D10
+## 41. D1–D10 Acceptance Checklist
 
-Trước khi nộp bài, hãy kiểm lại:
+Before submitting, check:
 
-- **D1 – Context:** Business objective, service tier, risk register, threat scenarios, trust boundaries và data classification đã rõ.
-- **D2 – Control catalog:** Mỗi control có ID, statement, scope, expected behavior, owner, source/version và risk rationale.
-- **D3 – YAML:** Có version, policy metadata, applicability, controls, test IDs, governance và không chứa secret.
-- **D4 – Applicability:** Asset/tenant/environment population đủ, N/A có lý do, unknowns không bị bỏ.
-- **D5 – Tests:** Có negative/positive/end-to-end, acceptance criteria, method, authorized scope và failure handling.
-- **D6 – Evidence:** Raw refs, collector/source, timestamp, quality, manifest, limitations và reviewer.
-- **D7 – Assessment:** PASS/FAIL/INCONCLUSIVE/N/A, mẫu số rõ, key findings, không ngụy tạo PASS.
-- **D8 – Risk/action:** Finding owners, remediation, deadlines, exception conditions/expiry và retest.
-- **D9 – Continuity:** Baseline review, CI/CD policy, effective config, drift monitoring và change triggers.
-- **D10 – Conclusion:** Phạm vi đã được kiểm, mức bảo đảm thực tế, điều chưa biết, blockers và next actions.
-- **Governance:** Không nhầm baseline compliance, security assurance và certification.
-- **Safety:** Không dùng dữ liệu thật hoặc quyền thử nghiệm trái phép; evidence nhạy cảm được phân quyền.
-- **Audit trail:** Không ghi đè những lần assessment/approval cũ.
-- **Handoff:** Người khác có thể dùng control IDs, test specs và evidence refs để tái kiểm tra.
+- **D1 – Context:** Business objectives, service tiers, risk register, threat scenarios, trust boundaries, and data classifications are clear.
+- **D2 – Control catalog:** Each control has ID, statement, scope, expected behavior, owner, source/version, and risk rationale.
+- **D3 – YAML:** Includes version, policy metadata, applicability, controls, test IDs, governance, and no secrets.
+- **D4 – Applicability:** Asset/tenant/environment population is complete, N/A is justified, unknowns are preserved.
+- **D5 – Tests:** Positive/negative/end-to-end tests, acceptance criteria, methods, authorized scope, and failure handling.
+- **D6 – Evidence:** Raw refs, collector/source, timestamps, quality, manifest, limitations, and reviewer.
+- **D7 – Assessment:** PASS/FAIL/INCONCLUSIVE/N/A, explicit denominators, key findings, no fabricated PASS.
+- **D8 – Risk/action:** Finding owners, remediation, deadlines, exception conditions/expiry, and retests.
+- **D9 – Continuity:** Baseline reviews, CI/CD policies, effective configs, drift monitoring, and change triggers.
+- **D10 – Conclusion:** Tested scope, realistic assurance level, unknowns, blockers, and next actions.
+- **Governance:** Never conflate baseline compliance, security assurance, and certification.
+- **Safety:** No real data or unauthorized testing; sensitive evidence access-controlled.
+- **Audit trail:** Never overwrite prior assessments/approvals.
+- **Handoff:** Another person can use control IDs, test specs, and evidence refs to re-verify.
 
-## 42. Tổng kết: baseline đáng tin phải gắn với thực tế và bằng chứng
+## 42. Summary: A Trustworthy Baseline Connects Reality and Evidence
 
-Viết một security baseline không phải đặt tên một danh sách kiểm soát rồi cho rằng hệ thống đã an toàn. Đây là việc **chuyển mục tiêu và rủi ro thành những điều kiện có thể đo, có người chịu trách nhiệm, có phạm vi chính xác và có bằng chứng hỗ trợ kết luận**.
+Writing a security baseline is not naming a checklist and assuming the system is safe. It is the work of **turning objectives and risks into measurable conditions with accountable owners, exact scope, and evidence backing conclusions**.
 
-Đầu ra tốt của dự án là một đường liên kết rõ ràng:
+A strong project outcome establishes a clear chain:
 
 **Business/security objective → threat/risk → requirement → baseline control → applicable assets → test → evidence → measured result → finding/exception → remediation/retest → continuous assurance.**
 
-Một baseline thực sự hữu ích có thể vận hành **trước release**, **trong production**, **khi audit** và **sau khi kiến trúc thay đổi**. Nó giúp tổ chức biết điều gì đã đạt, điều gì chưa đạt, điều gì còn chưa biết và ai phải xử lý — đó là nền tảng để thực hiện security assurance có bằng chứng thay vì chỉ có tuyên bố.
+A genuinely useful baseline operates **pre-release**, **in production**, **during audits**, and **after architectural changes**. It tells the organization what passes, what fails, what remains unknown, and who must act—forming the foundation for evidence-based security assurance rather than mere assertions.

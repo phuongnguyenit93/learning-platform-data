@@ -1,86 +1,86 @@
 # Temporary cloud credential
 
-**Chương:** Cloud IAM  
-**Chủ đề:** Temporary cloud credential (thông tin xác thực đám mây tạm thời)  
-**Phạm vi:** Quản lý quyền truy cập ngắn hạn cho con người và workload trong hệ thống **Identity and Access Management (IAM)**; kết nối IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và mô hình **Joiner–Mover–Leaver (JML)**.
+**Chapter:** Cloud IAM  
+**Topic:** Temporary cloud credential  
+**Scope:** Managing short-lived access for humans and workloads in **Identity and Access Management (IAM)** systems; connecting IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and the **Joiner–Mover–Leaver (JML)** model.
 
-## 1. Temporary cloud credential là gì?
+## 1. What is a temporary cloud credential?
 
-**Temporary cloud credential** là thông tin xác thực có thời gian hiệu lực giới hạn, được phát hành sau khi hệ thống xác minh một chủ thể và điều kiện cấp quyền. Nó cho phép một người hoặc workload thực hiện những yêu cầu được phép tới dịch vụ cloud trong **phạm vi và thời gian cụ thể**.
+A **temporary cloud credential** is authentication material with a limited validity period, issued after a system verifies a subject and authorization conditions. It allows a person or workload to execute permitted requests against cloud services within a **defined scope and timeframe**.
 
-Ví dụ:
+Examples:
 
-- Một kỹ sư đăng nhập SSO qua Identity Provider (IdP), chọn vai trò chỉ đọc trên một AWS account và nhận bộ thông tin xác thực AWS STS có hạn.
-- Một ứng dụng chạy với Azure managed identity yêu cầu Microsoft Entra cấp access token để gọi API một tài nguyên cụ thể.
-- Một service trên Google Cloud nhận OAuth access token thông qua metadata server hoặc cơ chế service account được hỗ trợ.
-- Pipeline CI/CD xuất trình OIDC token do nền tảng CI phát hành, đổi lấy một phiên cloud ngắn hạn chỉ có quyền triển khai staging.
+- An engineer signs in via SSO through an Identity Provider (IdP), selects a read-only role on an AWS account, and receives time-limited AWS STS credentials.
+- An application running with an Azure managed identity requests an access token from Microsoft Entra to call a specific resource's API.
+- A service on Google Cloud receives an OAuth access token via the metadata server or a supported service account mechanism.
+- A CI/CD pipeline presents an OIDC token issued by the CI platform and exchanges it for a short-lived cloud session permitted only to deploy to staging.
 
-Điểm chung là **credential có thời điểm hết hiệu lực**, còn cách biểu diễn khác nhau giữa nhà cung cấp. Temporary credential có thể là **access token**, **session credential gồm nhiều thành phần**, hoặc một dạng chứng thực có hạn dùng được ứng dụng/dịch vụ đích chấp nhận. Không phải mọi token ngắn hạn đều là cùng một loại quyền.
+What they share is that **the credential has an expiration point**, while representations differ across providers. A temporary credential may be an **access token**, a **multi-part session credential**, or a time-bound proof accepted by the target application/service. Not every short-lived token represents the same kind of authority.
 
-### 1.1. Vì sao cần credential tạm thời?
+### 1.1. Why are temporary credentials needed?
 
-Trong mô hình cũ, một script có thể chứa access key không có ngày hết hạn rõ ràng. Nếu key bị lộ, bị sao chép vào log hoặc còn trong repository sau khi ứng dụng ngừng hoạt động, đường truy cập vẫn có thể tồn tại cho đến khi key bị thu hồi.
+In legacy models, a script might hold an access key with no clear expiration date. If the key leaks, is copied into logs, or lingers in a repository after the application retires, that access path can persist until the key is revoked.
 
-Credential tạm thời giúp:
+Temporary credentials help:
 
-1. **Giới hạn thời gian phơi nhiễm:** Credential bị lộ chỉ có thể được sử dụng trong khoảng hiệu lực còn lại, trừ khi kẻ tấn công cũng kiểm soát được cơ chế phát hành hoặc làm mới.
-2. **Giảm lưu trữ bí mật dài hạn:** Workload nhận credential tại runtime qua identity do nền tảng quản lý hoặc federation.
-3. **Áp ngữ cảnh khi phát hành:** Chọn role, account/project, audience, điều kiện trust và một số giới hạn phiên theo khả năng của provider.
-4. **Tăng khả năng kiểm toán:** Liên kết lần cấp phiên với principal nguồn, workload, yêu cầu phê duyệt và các thao tác cloud.
-5. **Hỗ trợ JML:** Có thể ngăn phát phiên mới khi danh tính đổi vai trò hoặc kết thúc vòng đời, đồng thời xử lý credential/phiên còn sống.
+1. **Limit exposure time:** A leaked credential can only be used for its remaining validity window, unless the attacker also controls the issuance or refresh mechanism.
+2. **Reduce long-lived secret storage:** Workloads obtain credentials at runtime via platform-managed identities or federation.
+3. **Apply context at issuance:** Select role, account/project, audience, trust conditions, and certain session caps per provider capabilities.
+4. **Improve auditability:** Tie session issuance to the source principal, workload, approval request, and cloud operations.
+5. **Support JML:** Block issuing new sessions when an identity changes roles or ends its lifecycle, while addressing live credentials/sessions.
 
-**Giới hạn cần nhớ:** Một bearer token bị đánh cắp vẫn có thể bị dùng ngay trong thời hạn của nó. Credential tạm thời **không thay thế** ít quyền nhất, bảo vệ runtime, xác thực đúng issuer/audience, kiểm soát trust và thu hồi quyền tồn dư.
+**Important caveat:** A stolen bearer token can still be abused within its validity window. Temporary credentials **do not replace** least privilege, runtime hardening, proper issuer/audience validation, trust controls, and revoking residual permissions.
 
-## 2. Phân biệt credential, token, role, session và quyền
+## 2. Distinguishing credential, token, role, session, and permission
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity** | Bản ghi nhận diện con người hoặc workload | Nhân viên EMP-6208; service reporting-api |
-| **Principal** | Chủ thể được hệ thống IAM đánh giá cho một yêu cầu | Role session, managed identity, service account |
-| **Authentication** | Xác minh bằng chứng danh tính | SSO với MFA; OIDC token do issuer tin cậy ký |
-| **Authorization** | Quyết định principal được làm gì trên resource | Đọc một bucket, triển khai một service |
-| **Role / policy** | Tập permissions và điều kiện được cấp hoặc đánh giá | Deployment role chỉ dành cho staging |
-| **Credential** | Thông tin dùng để chứng minh hoặc thực hiện quyền truy cập | Access token, STS session credentials |
-| **Session** | Trạng thái truy cập có hiệu lực trong một khoảng thời gian | Phiên cloud console hoặc assumed role session |
-| **Issuer / STS** | Hệ thống phát bằng chứng hoặc đổi bằng chứng lấy quyền tạm thời | Corporate IdP, CI OIDC issuer, AWS STS |
-| **Trust relationship** | Quy tắc xác định issuer/principal nào được phép nhận quyền đích | OIDC subject của pipeline được phép dùng một role |
-| **Entitlement** | Quyền đang được gán cho danh tính, có thể tồn tại lâu hơn phiên | Group membership, IAM role assignment, IAM binding |
+| **Identity** | Record identifying a human or workload | Employee EMP-6208; service `reporting-api` |
+| **Principal** | Subject evaluated by IAM for a request | Role session, managed identity, service account |
+| **Authentication** | Verifying identity evidence | SSO with MFA; OIDC token signed by trusted issuer |
+| **Authorization** | Deciding what a principal can do on a resource | Read a bucket, deploy a service |
+| **Role / policy** | Permission set and conditions granted or evaluated | Deployment role scoped exclusively to staging |
+| **Credential** | Information used to prove identity or exercise access | Access token, STS session credentials |
+| **Session** | Active access state valid for a timeframe | Cloud console session or assumed-role session |
+| **Issuer / STS** | System issuing evidence or exchanging evidence for temporary access | Corporate IdP, CI OIDC issuer, AWS STS |
+| **Trust relationship** | Rules determining which issuer/principal may obtain target permissions | Pipeline OIDC subject permitted to use a role |
+| **Entitlement** | Permissions assigned to an identity that may outlive any session | Group membership, IAM role assignment, IAM binding |
 
-**Credential hết hạn không có nghĩa entitlement đã được thu hồi.** Người dùng vẫn thuộc nhóm cấp quyền có thể đăng nhập lại và được phát credential mới. Ngược lại, việc xóa entitlement có thể không làm một credential đã phát hành mất hiệu lực ngay lập tức. Đây là khác biệt quan trọng trong **Mover** và **Leaver**.
+**Credential expiration does not mean the entitlement was revoked.** A user still belonging to a granting group can sign in again and obtain a fresh credential. Conversely, removing an entitlement may not immediately invalidate an already-issued credential. This distinction is critical during **Mover** and **Leaver**.
 
-### 2.1. Những loại token dễ bị nhầm
+### 2.1. Token types often confused
 
-| Loại | Mục đích chính | Có phải credential dùng trực tiếp để gọi mọi cloud API? |
+| Type | Primary purpose | Is it a direct credential for calling any cloud API? |
 | --- | --- | --- |
-| **OIDC ID token** | Chứng minh kết quả xác thực cho client có audience phù hợp | **Không**; không sử dụng thay access token nếu API yêu cầu access token |
-| **OAuth 2.0 access token** | Cho phép gọi resource server được chỉ định | Chỉ đối với resource/audience và quyền phù hợp |
-| **Refresh token** | Yêu cầu cấp access token mới theo chính sách | Không dùng thay access token; thường có vòng đời khác và phải bảo vệ chặt |
-| **SAML assertion** | Chuyển bằng chứng xác thực/thuộc tính giữa IdP và SP | Thường là đầu vào federation, không phải credential API cloud nói chung |
-| **AWS STS session credentials** | Cho phép ký và thực hiện AWS API request với quyền phiên tạm thời | Có, dưới quyền role/session và các hạn chế áp dụng |
-| **Kubernetes projected ServiceAccount token** | Chứng minh service account của Pod với audience được định | Thường dùng để xác thực tới Kubernetes API hoặc đổi token với cloud federation |
-| **Signed URL / Azure SAS** | Trao quyền được ủy nhiệm cho tài nguyên/thao tác nhất định trong thời gian giới hạn | Là một **delegated capability**; không đồng nghĩa danh tính/role cloud tổng quát |
-| **Service-account private key dài hạn** | Có thể ký/chứng minh danh tính hoặc nhận token theo cơ chế cụ thể | **Không phải** mô hình temporary credential chỉ vì token tạo từ key có hạn |
+| **OIDC ID token** | Proves authentication outcome to a client matching the audience | **No**; do not substitute for an access token when an API requires an access token |
+| **OAuth 2.0 access token** | Authorizes calls to a designated resource server | Only for the matching resource/audience and granted permissions |
+| **Refresh token** | Requests a new access token per policy | Not used in place of an access token; usually has a distinct lifecycle and needs strict protection |
+| **SAML assertion** | Transfers authentication/attribute evidence between IdP and SP | Usually a federation input, not a general cloud API credential |
+| **AWS STS session credentials** | Signs and executes AWS API requests under temporary role session rights | Yes, within role/session permissions and applicable boundaries |
+| **Kubernetes projected ServiceAccount token** | Proves a Pod's service account to a defined audience | Usually used to authenticate to the Kubernetes API or exchange via cloud federation |
+| **Signed URL / Azure SAS** | Grants delegated access to specific resources/actions for a limited time | A **delegated capability**; not equivalent to a general cloud identity/role |
+| **Long-lived service-account private key** | Can sign/prove identity or obtain tokens via specific mechanisms | **Not** a temporary-credential model merely because tokens minted from the key expire |
 
-Signed URL hoặc Shared Access Signature (SAS) thường là **bearer capability**: ai có URL/token hợp lệ có thể sử dụng theo quyền và thời hạn được ký. Khả năng vô hiệu hóa trước hạn phụ thuộc cách ký, khóa và cơ chế dịch vụ; chặn SSO của người tạo không mặc nhiên thu hồi mọi URL đã phát hành.
+A Signed URL or Shared Access Signature (SAS) is typically a **bearer capability**: anyone possessing the valid URL/token can use it within the signed permissions and expiration. Revoking it early depends on signing method, keys, and service mechanics; blocking the creator's SSO does not automatically revoke every issued URL.
 
-## 3. Hai vòng đời khác nhau: entitlement và credential
+## 3. Two distinct lifecycles: entitlement and credential
 
-Một hệ thống an toàn quản lý đồng thời:
+A secure system manages both simultaneously:
 
-- **Vòng đời entitlement:** Ai được cấp role/group/trust ở cloud đích? Quyền đó có còn phù hợp với trạng thái nhân sự hoặc workload?
-- **Vòng đời credential/session:** Một lần truy cập được cấp bằng chứng gì, từ thời điểm nào tới thời điểm nào, có thể làm mới hoặc thu hồi bằng cách nào?
+- **Entitlement lifecycle:** Who is granted which role/group/trust at target clouds? Does that permission still match human or workload status?
+- **Credential/session lifecycle:** What proof was issued for an access event, from when to when, and how can it be refreshed or revoked?
 
 ~~~mermaid
 flowchart TD
     HR["HRIS / Workload registry<br/>Joiner - Mover - Leaver"] --> LIFE["IGA / Lifecycle<br/>Desired access + approvals"]
-    LIFE --> IDP["IdP / Directory hoặc workload issuer"]
+    LIFE --> IDP["IdP / Directory or workload issuer"]
     LIFE --> GRANT["Cloud IAM entitlement<br/>Role, binding, trust, scope"]
-    IDP --> AUTH["Xác thực người / workload"]
+    IDP --> AUTH["Human / workload authentication"]
     AUTH --> EX["Federation / token exchange / STS"]
     GRANT --> EX
     EX --> CRED["Temporary credential + expiration"]
     CRED --> API["Cloud API / resource"]
-    GRANT --> DECISION["Authorization tại resource"]
+    GRANT --> DECISION["Resource authorization"]
     API --> DECISION
     DECISION --> LOG["Audit events / monitoring"]
     LIFE -.-> RECON["Desired vs actual vs effective access"]
@@ -88,42 +88,42 @@ flowchart TD
     LOG -.-> RECON
 ~~~
 
-**Điểm mấu chốt:** Thu hồi quyền tại IAM sẽ ngăn hoặc giới hạn những lần cấp hoặc sử dụng quyền tiếp theo theo cơ chế của provider, nhưng cần kiểm tra **credential đã phát hành trước thời điểm thu hồi**. Không được chỉ dựa trên việc IdP đã disable tài khoản.
+**Key takeaway:** Revoking IAM permissions prevents or limits subsequent grants or usage per provider mechanics, yet you must check **credentials issued before revocation**. Never rely solely on the IdP account having been disabled.
 
-### 3.1. Nguồn phát hành và bên chấp nhận khác nhau
+### 3.1. Issuer and acceptor differ
 
-Trong một luồng federation, **source token** do issuer A phát ra có thể chỉ dùng để **đổi lấy cloud credential** tại hệ thống B. Cloud credential có expiration và permissions riêng. Source token hết hạn không nhất thiết kéo theo cloud credential đã đổi hết hạn ngay.
+In a federation flow, a **source token** issued by issuer A may only serve to **exchange for a cloud credential** at system B. The cloud credential carries its own expiration and permissions. Source token expiration does not necessarily cause the exchanged cloud credential to expire immediately.
 
 ~~~text
-Source identity token: phát T1, hết hạn T2
-Cloud session credential: phát T1b, hết hạn T3
-Điều kiện: T1 <= T1b < T2; T3 có thể sau T2
-Sự kiện Leaver: T4, xảy ra giữa T1b và T3
+Source identity token: issued T1, expires T2
+Cloud session credential: issued T1b, expires T3
+Condition: T1 <= T1b < T2; T3 can be after T2
+Leaver event: T4, occurs between T1b and T3
 
-Tại T4:
-  Ngăn xác thực / đổi credential mới theo chính sách.
-  Thu hồi entitlement và credential/session đã cấp khi có cơ chế hỗ trợ.
-  Đối soát quyền thực tế tới khi đạt trạng thái được xác minh.
+At T4:
+  Block new authentication / credential exchanges per policy.
+  Revoke entitlements and issued credentials/sessions where supported.
+  Reconcile actual permissions until verified state is reached.
 ~~~
 
-Các mốc là **mô hình minh họa**, không quy định thời hạn cụ thể của AWS, Azure hoặc Google Cloud.
+These timestamps are an **illustrative model**, not prescribing specific lifetimes in AWS, Azure, or Google Cloud.
 
-## 4. Thông tin và thuộc tính cần xác minh
+## 4. Information and attributes to verify
 
-Temporary credential có thể là bearer token dạng opaque, JWT, bộ khóa phiên hoặc định dạng riêng. **Không phải loại credential nào cũng có đủ các trường dưới đây**, nhưng những thuộc tính tương đương cần được hiểu trong thiết kế:
+Temporary credentials may be opaque bearer tokens, JWTs, session key bundles, or proprietary formats. **Not every credential type contains all fields below**, but equivalent properties must be understood during design:
 
-| Thuộc tính | Câu hỏi cần trả lời | Rủi ro nếu sai |
+| Attribute | Question to answer | Risk if wrong |
 | --- | --- | --- |
-| **Issuer** | Ai cấp bằng chứng/credential? | Nhận token từ nguồn không tin cậy |
-| **Subject / principal** | Danh tính nguồn và chủ thể đích là ai? | Nhầm tài khoản, nhầm workload |
-| **Audience / resource** | Token dành cho dịch vụ nào? | Replay hoặc dùng token dành cho hệ thống khác |
-| **Not before / issued at** | Token bắt đầu có hiệu lực khi nào? | Chấp nhận trước thời điểm cho phép |
-| **Expiration** | Khi nào token/credential hết hiệu lực? | Quyền sống quá lâu hoặc gián đoạn nếu TTL quá ngắn |
-| **Role / scope / claims** | Credential có ý nghĩa quyền gì? | Quyền quá rộng hoặc nhầm môi trường |
-| **Session/source correlation** | Phiên bắt nguồn từ sự kiện, workload, phê duyệt nào? | Không truy vết được khi điều tra |
-| **Revocation / renewal method** | Có thể hủy hoặc làm mới thế nào? | Leaver bị coi là hoàn tất khi token cũ vẫn hoạt động |
+| **Issuer** | Who issued the proof/credential? | Accepting tokens from an untrusted source |
+| **Subject / principal** | Who is the source identity and target subject? | Wrong account or wrong workload |
+| **Audience / resource** | Which service is the token intended for? | Replay or misuse of tokens meant for another system |
+| **Not before / issued at** | When does the token become valid? | Accepting before permitted start |
+| **Expiration** | When does the token/credential expire? | Excessive lifetime or outages if TTL is too short |
+| **Role / scope / claims** | What permissions does the credential carry? | Overly broad permissions or wrong environment |
+| **Session/source correlation** | Which event, workload, or approval originated the session? | Unable to trace during investigation |
+| **Revocation / renewal method** | How can it be terminated or refreshed? | Leaver marked complete while old tokens still work |
 
-Ví dụ metadata cho hệ thống kiểm toán, **không phải nội dung access token hay credential thực tế**:
+Example metadata for an audit system (**not actual access token contents or real credentials**):
 
 ~~~json
 {
@@ -139,49 +139,49 @@ Ví dụ metadata cho hệ thống kiểm toán, **không phải nội dung acce
 }
 ~~~
 
-**Đừng ghi bearer token, session token, secret access key hoặc refresh token thực vào log** chỉ để thu thập bằng chứng. Dùng ID, hash an toàn nếu có cơ sở kỹ thuật phù hợp, correlation metadata và thời gian; bảo vệ log khỏi tiết lộ dữ liệu nhạy cảm.
+**Never write actual bearer tokens, session tokens, secret access keys, or refresh tokens into logs** just to collect evidence. Use IDs, secure hashes where technically justified, correlation metadata, and timestamps; protect logs against sensitive data exposure.
 
-## 5. Luồng phát hành temporary credential cho người dùng
+## 5. Temporary credential issuance flow for users
 
-Với nhân viên, sự kiện đăng nhập thường bắt đầu tại IdP doanh nghiệp. Cloud là **relying party/service provider** tin cậy danh tính được chứng minh theo SAML hoặc OIDC và sau đó áp IAM.
+For employees, sign-in usually starts at the corporate IdP. The cloud acts as a **relying party/service provider** trusting the SAML or OIDC identity proof and then enforcing IAM.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Nhân viên
+    participant U as Employee
     participant I as Corporate IdP / SSO
     participant F as Cloud federation service
     participant A as Cloud IAM
     participant R as Cloud resource
-    U->>I: Đăng nhập + MFA theo policy
+    U->>I: Sign in + MFA per policy
     I-->>U: SAML assertion / OIDC identity proof
-    U->>F: Chuyển bằng chứng cho đích tin cậy
-    F->>F: Kiểm tra issuer, audience, signature, expiry
-    F->>A: Ánh xạ principal + role/scope được duyệt
-    A-->>F: Kết quả trust và entitlement
+    U->>F: Present proof to trusted target
+    F->>F: Verify issuer, audience, signature, expiry
+    F->>A: Map principal + approved role/scope
+    A-->>F: Trust and entitlement decision
     F-->>U: Cloud session / temporary credential
-    U->>R: Gọi API hoặc mở console
-    R->>A: Kiểm tra quyền hành động/tài nguyên
-    A-->>R: Allow hoặc Deny
-    R-->>U: Kết quả truy cập
+    U->>R: Call API or open console
+    R->>A: Check action/resource permissions
+    A-->>R: Allow or Deny
+    R-->>U: Access result
 ~~~
 
-Sơ đồ mô tả một mẫu logic, không phải giao thức cố định cho mọi console. Có nền tảng dùng cookie phiên, có nền tảng phát token qua SDK hoặc role session; các điểm kiểm soát vẫn là **xác thực đúng nguồn, ánh xạ quyền đúng và kiểm soát thời gian hiệu lực**.
+The diagram illustrates a logical pattern, not a fixed protocol for every console. Some platforms use session cookies, others issue tokens via SDKs or role sessions; the control points remain **authenticating the right source, mapping the right permissions, and bounding validity duration**.
 
-### 5.1. Vì sao SSO không đủ để bảo đảm Leaver?
+### 5.1. Why SSO is insufficient to guarantee Leaver
 
-SSO giúp ngăn **đăng nhập mới** sau khi IdP disable tài khoản. Tuy nhiên có thể còn:
+SSO prevents **new sign-ins** once the IdP disables an account. However, the following may remain:
 
-- Cloud console session hoặc API credential đã cấp trước đó.
-- Refresh token ở những hệ thống sử dụng loại token này.
-- IAM role assignment trực tiếp không thuộc nhóm đã được xóa.
-- Local cloud user, access key, guest account hoặc quyền thuộc một tenant khác.
-- Quyền assume role/impersonate service account.
+- Previously issued cloud console sessions or API credentials.
+- Refresh tokens in systems utilizing that token type.
+- Direct IAM role assignments outside the removed group.
+- Local cloud users, access keys, guest accounts, or permissions in another tenant.
+- Permissions to assume roles/impersonate service accounts.
 
-Quy trình Leaver phải thu hồi và **kiểm chứng quyền ở các cloud target**, kết hợp phương án xử lý session theo khả năng thực tế của provider.
+The Leaver process must revoke and **verify permissions at target clouds**, paired with session-handling measures matching each provider's actual capabilities.
 
-## 6. Luồng phát hành temporary credential cho workload
+## 6. Temporary credential issuance flow for workloads
 
-Với workload, **máy hoặc chương trình** cần chứng minh danh tính mà không dùng mật khẩu cá nhân. Các cơ chế thường thấy: managed identity, instance/task/execution role, projected Kubernetes ServiceAccount token, OIDC federation của CI/CD và service account impersonation.
+For workloads, a **machine or program** must prove identity without a personal password. Common mechanisms include managed identities, instance/task/execution roles, projected Kubernetes ServiceAccount tokens, CI/CD OIDC federation, and service account impersonation.
 
 ~~~mermaid
 sequenceDiagram
@@ -190,58 +190,58 @@ sequenceDiagram
     participant T as Cloud STS / token endpoint
     participant P as Cloud IAM trust + permissions
     participant R as Cloud API
-    W->>S: Lấy identity evidence đúng workload
-    S-->>W: Token hoặc chứng thực có hạn
-    W->>T: Yêu cầu đổi lấy cloud credential
-    T->>T: Xác minh issuer, audience, subject, signature, exp
-    T->>P: Kiểm tra principal có được nhận role không
-    P-->>T: Cho phép hoặc từ chối
+    W->>S: Obtain workload identity evidence
+    S-->>W: Time-limited token or proof
+    W->>T: Request exchange for cloud credential
+    T->>T: Verify issuer, audience, subject, signature, exp
+    T->>P: Check whether principal may assume role
+    P-->>T: Allow or Deny
     T-->>W: Temporary cloud credential
-    W->>R: Thực hiện thao tác trong scope được cấp
-    R->>P: Đánh giá quyền tài nguyên
-    P-->>R: Allow hoặc Deny
-    R-->>W: Kết quả
+    W->>R: Execute operations within granted scope
+    R->>P: Evaluate resource permissions
+    P-->>R: Allow or Deny
+    R-->>W: Result
 ~~~
 
-Đây là mô hình federation. Một workload chạy ngay trong cloud có thể nhận credential trực tiếp qua metadata service hoặc credential provider của SDK, **không cần tự triển khai HTTP token exchange**.
+This is a federation model. A workload running directly inside a cloud may obtain credentials via a metadata service or SDK credential provider, **without manually implementing HTTP token exchange**.
 
-### 6.1. Trust và permissions phải được kiểm soát riêng
+### 6.1. Trust and permissions must be controlled separately
 
-**Trust:** Workload nào được phép nhận credential? Cần xem issuer, audience, subject, repository, namespace, branch/environment và các điều kiện mà provider thực sự hỗ trợ.
+**Trust:** Which workload is permitted to obtain credentials? Inspect issuer, audience, subject, repository, namespace, branch/environment, and conditions genuinely enforced by the provider.
 
-**Permissions:** Khi có credential, workload được làm những action nào trên resource và scope nào? Role deployment không nên mặc nhiên có quyền đọc dữ liệu production hoặc sửa IAM.
+**Permissions:** Once holding credentials, which actions on which resources and scopes may the workload perform? A deployment role should not implicitly read production data or modify IAM.
 
-Nếu issuer và subject quá rộng, **credential tạm thời vẫn có thể được phát liên tục cho workload không mong muốn**. TTL ngắn không thay thế điều kiện trust hẹp.
+If issuer and subject are overly broad, **temporary credentials can still be continuously issued to unwanted workloads**. Short TTLs cannot substitute for narrow trust conditions.
 
 ## 7. AWS STS: temporary security credentials
 
-**AWS Security Token Service (STS)** cung cấp các thao tác phát **temporary security credentials** để truy cập tài nguyên AWS trong một số luồng được hỗ trợ. Một bộ STS credentials thường gồm:
+**AWS Security Token Service (STS)** provides operations to issue **temporary security credentials** for accessing AWS resources in supported flows. A set of STS credentials typically includes:
 
-- **AccessKeyId:** ID của khóa truy cập cho phiên.
-- **SecretAccessKey:** Thành phần bí mật dùng ký AWS API requests.
-- **SessionToken:** Session token đi kèm bộ khóa tạm thời.
-- **Expiration:** Thời điểm credential hết hiệu lực.
+- **AccessKeyId:** Identifier of the session access key.
+- **SecretAccessKey:** Secret component used to sign AWS API requests.
+- **SessionToken:** Session token paired with the temporary key pair.
+- **Expiration:** Timestamp when the credential expires.
 
-**Cả SecretAccessKey và SessionToken đều là thông tin nhạy cảm.** Không đưa vào Git, ticket, log, bản chụp màn hình hoặc output job được chia sẻ.
+**Both SecretAccessKey and SessionToken are sensitive data.** Never put them into Git, tickets, logs, screenshots, or shared job outputs.
 
-### 7.1. Các luồng phát hành thông dụng
+### 7.1. Common issuance flows
 
-| Luồng | Chủ thể / hoàn cảnh | Điểm kiểm soát |
+| Flow | Subject / situation | Control points |
 | --- | --- | --- |
-| **AssumeRole** | Principal được phép đảm nhận IAM role | Trust policy của role, quyền cần thiết, session và permissions |
-| **AssumeRoleWithSAML** | Federation SAML từ IdP phù hợp | Chữ ký assertion, issuer, audience, role mapping, trust |
-| **AssumeRoleWithWebIdentity** | Web identity/OIDC token được tin cậy | OIDC provider, claims/conditions, role trust, token TTL |
-| **GetSessionToken** | Trường hợp cần phiên tạm thời dựa trên IAM user credentials | Bảo vệ credential nguồn, MFA và giới hạn tương ứng |
-| **EC2/Lambda/ECS/EKS runtime role** | Workload dùng role/identity do nền tảng tích hợp | Không lưu key cứng; giữ quyền và ranh giới runtime đủ hẹp |
+| **AssumeRole** | Authorized principal assumes an IAM role | Role trust policy, required permissions, session, and permissions |
+| **AssumeRoleWithSAML** | SAML federation from an eligible IdP | Assertion signature, issuer, audience, role mapping, trust |
+| **AssumeRoleWithWebIdentity** | Trusted web identity/OIDC token | OIDC provider, claims/conditions, role trust, token TTL |
+| **GetSessionToken** | Cases needing a temporary session based on IAM user credentials | Protect source credential, MFA, and corresponding restrictions |
+| **EC2/Lambda/ECS/EKS runtime role** | Workload using platform-integrated role/identity | No hardcoded keys; keep runtime permissions and boundaries narrow |
 
-**Phần lớn workload nên ưu tiên IAM role phù hợp hoặc federation thay vì quản lý IAM user access key dài hạn.** Hình thức phát token phụ thuộc runtime và dịch vụ.
+**Most workloads should prefer suitable IAM roles or federation rather than managing long-lived IAM user access keys.** Token issuance mechanics depend on the runtime and service.
 
-### 7.2. AWS IAM role: trust và permissions
+### 7.2. AWS IAM roles: trust and permissions
 
-Một role có **trust policy** trả lời “ai được assume role?”, và **permissions policy** trả lời “phiên role được làm gì?”. Một số lớp giới hạn như **Service Control Policies (SCP)**, permissions boundary, session policy và resource policy cũng có thể ảnh hưởng quyền theo ngữ nghĩa AWS.
+A role has a **trust policy** answering "who can assume the role?" and **permissions policies** answering "what can the role session do?". Boundary layers such as **Service Control Policies (SCPs)**, permissions boundaries, session policies, and resource policies can also influence permissions per AWS semantics.
 
 ~~~yaml
-# GIẢ MÃ yêu cầu bảo mật, KHÔNG phải AWS IAM policy JSON
+# Security requirement PSEUDOCODE, NOT AWS IAM policy JSON
 role: learning-staging-artifact-reader
 trust:
   issuer: approved-ci-issuer
@@ -258,79 +258,79 @@ session:
 owner: platform-team
 ~~~
 
-Điều kiện trong trust và tên action/resource trên đây là **mô tả nghiệp vụ**, không phải cú pháp AWS có thể triển khai nguyên trạng. Khi triển khai phải dùng đúng condition keys, ARN, tên API, yêu cầu quyền phía nguồn và giới hạn phiên mà AWS hỗ trợ.
+The trust conditions and action/resource names above are **business descriptions**, not deployable AWS syntax. Implementation must use exact condition keys, ARNs, API names, source-side permission requirements, and session limits supported by AWS.
 
-### 7.3. Dùng SDK credential provider thay cho tự lưu token
+### 7.3. Use SDK credential providers instead of storing tokens manually
 
-SDK của AWS thường có credential provider chain hoặc provider riêng cho runtime; ứng dụng có thể lấy và làm mới role credentials theo cơ chế chuẩn. Cần:
+AWS SDKs typically provide a credential provider chain or runtime-specific provider; applications fetch and refresh role credentials through standard mechanisms. You should:
 
-1. Gắn role đúng cho instance, task, function, pod hoặc pipeline.
-2. Chọn provider/SDK hỗ trợ refresh tự động và xử lý thời hạn đúng.
-3. Không log toàn bộ credential object.
-4. Tránh tạo file credential tạm lưu vô hạn trên đĩa hay trong artifact CI.
-5. Kiểm tra principal thực tế và quyền của service bằng công cụ phù hợp, chẳng hạn truy vấn danh tính caller trong môi trường kiểm soát.
+1. Attach the right role to the instance, task, function, pod, or pipeline.
+2. Choose a provider/SDK that supports automatic refresh and proper expiration handling.
+3. Never log the full credential object.
+4. Avoid writing temporary credential files indefinitely onto disk or into CI artifacts.
+5. Verify the actual principal and permissions of the service using appropriate tools, such as querying caller identity in a controlled environment.
 
-**Tự gọi STS mỗi request** thường không cần thiết và có thể tạo vấn đề tải, giới hạn API hoặc lỗi đồng bộ. Nên sử dụng cache và refresh có kiểm soát của SDK phù hợp.
+**Manually calling STS on every request** is usually unnecessary and can cause load, API throttling, or synchronization bugs. Rely on controlled caching and refresh in supported SDKs.
 
-### 7.4. Thu hồi AWS STS sessions
+### 7.4. Revoking AWS STS sessions
 
-Xóa quyền assume role thường ảnh hưởng **những lần assume mới**; session được cấp trước đó có thể còn hiệu lực. AWS có các cơ chế quản trị để hạn chế hoặc thu hồi phiên role tùy kịch bản, chẳng hạn áp điều kiện từ chối các session được phát trước một mốc, nhưng **không nên khẳng định mọi STS credential sẽ bị hủy ngay chỉ vì người dùng bị disable ở IdP**.
+Removing assume-role permission typically affects **new assume calls**; previously issued sessions can remain valid. AWS provides governance mechanisms to restrict or revoke role sessions depending on scenario—such as applying conditions denying sessions issued before a cutoff timestamp—yet **never claim all STS credentials vanish immediately simply because a user was disabled at the IdP**.
 
-Với Leaver hoặc sự cố, cần kiểm tra role trust, permissions, phiên đã cấp, role sessions có liên quan và các đường access key khác; ghi nhận hiệu lực thực tế sau khi áp biện pháp thu hồi.
+For Leaver or incidents, inspect role trusts, permissions, issued sessions, related role sessions, and other access key paths; verify actual effectiveness after applying revocation controls.
 
-## 8. Microsoft Azure và Entra: access token cho workload
+## 8. Microsoft Azure and Entra: access tokens for workloads
 
-Trong Azure, một workload có thể dùng **managed identity** hoặc **service principal** để yêu cầu **Microsoft Entra access token** cho resource cụ thể. Token được dịch vụ đích chấp nhận theo audience/issuer và các kiểm tra của dịch vụ; **Azure RBAC** hoặc authorization riêng của resource quyết định hành động được phép.
+In Azure, a workload can use a **managed identity** or **service principal** to request a **Microsoft Entra access token** for a specific resource. The target service accepts the token based on audience/issuer and service checks; **Azure RBAC** or resource-specific authorization determines permitted actions.
 
-### 8.1. System-assigned và user-assigned managed identity
+### 8.1. System-assigned and user-assigned managed identities
 
-| Loại identity | Vòng đời | Hệ quả JML |
+| Identity type | Lifecycle | JML implication |
 | --- | --- | --- |
-| **System-assigned managed identity** | Gắn với một tài nguyên Azure hỗ trợ | Khi tài nguyên bị xóa, identity liên quan thường được xóa theo cơ chế dịch vụ; vẫn cần kiểm tra quyền và dữ liệu phụ thuộc |
-| **User-assigned managed identity** | Là một tài nguyên riêng có thể dùng cho nhiều workload được hỗ trợ | Xóa một workload không tự xóa identity này; phải rà soát owner, RBAC assignment và các liên kết còn tồn tại |
-| **Service principal với federated credential** | Ứng dụng hoặc principal được cấu hình nhận chứng thực từ issuer ngoài | Khi repository hoặc nguồn thay đổi, phải sửa/xóa federated credential và rà soát role đích |
-| **Service principal với secret/certificate** | Dùng bí mật hoặc chứng thư làm bằng chứng danh tính | Token nhận được có thể ngắn hạn nhưng bí mật nguồn vẫn cần rotation, expiry, lưu trữ và thu hồi |
+| **System-assigned managed identity** | Tied to one supported Azure resource | When the resource is deleted, the associated identity is typically deleted per service mechanics; still check dependent permissions and data |
+| **User-assigned managed identity** | A standalone resource usable by multiple supported workloads | Deleting one workload does not delete this identity; review owners, RBAC assignments, and remaining links |
+| **Service principal with federated credential** | Application or principal configured to accept proofs from an external issuer | When repository or origin changes, edit/delete federated credentials and review target roles |
+| **Service principal with secret/certificate** | Uses a secret or certificate as identity proof | Issued tokens may be short-lived, yet source secrets still need rotation, expiry, storage, and revocation |
 
-**Managed identity giảm việc tự quản lý secret**, nhưng không tự bảo đảm role nhỏ nhất. Một managed identity được gán Owner ở scope rộng vẫn có quyền lớn khi yêu cầu được xác thực hợp lệ.
+**Managed identities reduce manual secret management**, yet do not guarantee least privilege. A managed identity granted Owner at a broad scope still wields broad privileges once requests authenticate validly.
 
-### 8.2. Access token có audience và thời hạn riêng
+### 8.2. Access tokens carry specific audiences and lifetimes
 
-Access token dành cho Azure Resource Manager, Storage hoặc một dịch vụ khác **không mặc nhiên dùng được ở mọi API**. Cần chỉ định resource/scope phù hợp, kiểm tra thời hạn và chọn SDK credential provider tương ứng.
+An access token for Azure Resource Manager, Storage, or another service **cannot automatically be reused across every API**. Specify the matching resource/scope, handle expiration, and select the corresponding SDK credential provider.
 
-Không mặc định thời hạn access token là một con số cố định; thời hạn có thể thay đổi theo loại token, ứng dụng, điều kiện truy cập và hỗ trợ của hệ thống. Một số dịch vụ và tình huống hỗ trợ **Continuous Access Evaluation (CAE)**, nhưng không phải mọi access token đều có khả năng thu hồi ngay theo cùng cách.
+Never assume a single fixed access token lifetime; lifetimes vary by token type, application, access conditions, and system support. Certain services and scenarios support **Continuous Access Evaluation (CAE)**, yet not all access tokens share identical instant revocation capabilities.
 
-### 8.3. Federated identity credential cho CI/CD
+### 8.3. Federated identity credentials for CI/CD
 
-Workload ngoài Azure có thể xuất trình OIDC token và dùng **federated identity credential** để liên kết với một Entra application/service principal hoặc managed identity trong các kịch bản được hỗ trợ. Ràng buộc issuer, subject và audience phải khớp với nguồn CI đã duyệt.
+Workloads outside Azure can present an OIDC token and use a **federated identity credential** to link to an Entra application/service principal or managed identity in supported scenarios. Constraints on issuer, subject, and audience must match the approved CI source.
 
-Sau token exchange, ứng dụng chỉ được thao tác tài nguyên nếu **principal đích có role assignment hoặc quyền dữ liệu cần thiết**. Gán quyền dựa trên scope quá rộng vẫn nguy hiểm dù credential chỉ sống ngắn.
+After token exchange, the app can only operate on resources if **the target principal holds required role assignments or data permissions**. Broadly scoped assignments remain dangerous even when credentials are short-lived.
 
-### 8.4. Thu hồi và đối soát
+### 8.4. Revocation and reconciliation
 
-Khi workload retire hoặc nhân viên đổi vai trò, cần xem xét:
+When a workload retires or an employee changes roles, examine:
 
-- RBAC assignments trực tiếp và kế thừa.
-- Managed identities còn liên kết với tài nguyên khác.
-- Federated identity credentials tiếp tục tin repository/environment cũ.
-- Secrets/certificates gắn với ứng dụng.
-- Access token đã phát hành, refresh mechanisms và khả năng thu hồi theo từng loại dịch vụ.
+- Direct and inherited RBAC assignments.
+- Managed identities still attached to other resources.
+- Federated identity credentials continuing to trust old repositories/environments.
+- Secrets/certificates attached to applications.
+- Issued access tokens, refresh mechanisms, and revocation support per service type.
 
-Chỉ xóa một Pod, function hoặc bản ghi group chưa chứng minh **mọi token hoặc quyền cloud** đã mất.
+Deleting a Pod, function, or group membership alone does not prove **all cloud tokens or permissions** are gone.
 
-## 9. Google Cloud: short-lived tokens và service account impersonation
+## 9. Google Cloud: short-lived tokens and service account impersonation
 
-Google Cloud có các cơ chế cấp credential tạm cho workload:
+Google Cloud provides mechanisms to issue temporary credentials for workloads:
 
-1. **Service account gắn với runtime:** Compute/GKE hoặc dịch vụ được hỗ trợ dùng metadata/credential provider để nhận token thay vì lưu khóa private tĩnh.
-2. **Service account impersonation:** Principal nguồn có quyền phù hợp yêu cầu **IAM Service Account Credentials API** tạo access token hoặc token hỗ trợ cho một service account đích.
-3. **Workload Identity Federation:** Token từ issuer ngoài Google Cloud được xác minh qua workload identity pool/provider và trao đổi qua **Security Token Service (STS)**; có thể cấp IAM access trực tiếp cho federated principal hoặc qua service account impersonation tùy thiết kế.
+1. **Runtime-attached service account:** Compute/GKE or supported services use metadata/credential providers to obtain tokens instead of storing static private keys.
+2. **Service account impersonation:** An authorized source principal calls the **IAM Service Account Credentials API** to mint an access token or supported token for a target service account.
+3. **Workload Identity Federation:** Tokens from external issuers are verified via a workload identity pool/provider and exchanged via **Security Token Service (STS)**; IAM access can go directly to the federated principal or via service account impersonation depending on design.
 
-### 9.1. Token trao đổi không đồng nghĩa mọi quyền API
+### 9.1. Token exchange does not grant arbitrary API access
 
-Token từ OIDC issuer ngoài cloud thường dùng để **chứng minh workload nguồn**. STS hoặc phương thức federation đổi bằng chứng này lấy quyền phù hợp. Sau đó IAM vẫn đánh giá quyền trên project/resource, bao gồm bindings và những hạn chế áp dụng.
+Tokens from external OIDC issuers typically **prove the source workload**. STS or federation exchanges that proof for corresponding access. IAM still evaluates permissions on the project/resource, including bindings and applicable restrictions.
 
 ~~~yaml
-# Mô tả thiết kế, KHÔNG phải cấu hình Google Cloud có thể dùng trực tiếp
+# Design description, NOT directly usable Google Cloud config
 workload:
   issuer: approved-ci
   subject: org/reporting/environment/staging
@@ -345,44 +345,44 @@ session:
 owner: reporting-platform
 ~~~
 
-Với impersonation, phải quản lý **cả quyền của principal được impersonate** và **quyền cho phép principal nguồn impersonate**. Nếu service account đích có Owner/Editor rộng, workload nguồn có thể sở hữu quyền gián tiếp lớn hơn grant trực tiếp của nó.
+With impersonation, govern **both permissions of the impersonated principal** and **permissions allowing the source principal to impersonate**. If the target service account holds broad Owner/Editor rights, the source workload effectively gains broader indirect permissions than its direct grants suggest.
 
-### 9.2. Access token và ID token có mục đích khác
+### 9.2. Access tokens and ID tokens serve different purposes
 
-**OAuth access token** được dùng cho resource/API phù hợp. **Service account ID token** thường phục vụ chứng minh danh tính với audience cụ thể, ví dụ một dịch vụ HTTP kiểm tra OIDC; không được dùng như access token cho API yêu cầu OAuth token.
+**OAuth access tokens** serve appropriate resources/APIs. **Service account ID tokens** generally prove identity to a specific audience—such as an HTTP service validating OIDC; never use them as access tokens on APIs expecting OAuth tokens.
 
-Không nên tạo hoặc tải về **service account private key** chỉ để có token có hạn nếu nền tảng đã hỗ trợ impersonation, federation hoặc attached service account.
+Do not create or download **service account private keys** merely to mint time-limited tokens when the platform already supports impersonation, federation, or attached service accounts.
 
-### 9.3. Kiểm tra khi Leaver
+### 9.3. Leaver checks
 
-Trong deprovision:
+During deprovisioning:
 
-- Xóa IAM bindings hoặc quyền impersonation đã hết lý do.
-- Thu hồi/đóng federation provider/trust theo phạm vi hợp lệ.
-- Rà soát service account keys, user-managed keys và owner.
-- Kiểm tra access tokens/session tồn tại theo thời hạn và khả năng xử lý thực tế.
-- Đọc lại quyền IAM và kiểm tra thao tác không còn được phép trong kịch bản an toàn.
+- Remove IAM bindings or impersonation rights no longer justified.
+- Revoke/close federation providers/trusts within valid scope.
+- Review service account keys, user-managed keys, and owners.
+- Inspect surviving access tokens/sessions against lifetimes and practical mitigation options.
+- Read back IAM permissions and verify operations are denied in safe test scenarios.
 
-## 10. Kubernetes ServiceAccount token và cloud credential
+## 10. Kubernetes ServiceAccount tokens and cloud credentials
 
-Kubernetes có khái niệm **ServiceAccount** cho workload trong Pod. Token projected từ Kubernetes thường là JWT có **audience và thời hạn**, có thể được dùng để xác thực với Kubernetes API hoặc làm bằng chứng trong một cơ chế cloud workload identity federation phù hợp.
+Kubernetes provides **ServiceAccounts** for workloads in Pods. Projected Kubernetes tokens are typically JWTs with an **audience and lifetime**, usable to authenticate to the Kubernetes API or as proof in a supported cloud workload identity federation mechanism.
 
-**Kubernetes ServiceAccount không đồng nghĩa Google Cloud IAM service account**, và Kubernetes **Role/ClusterRole** kiểm soát Kubernetes API, không tự cấp quyền truy cập AWS S3, Azure Storage hay Google Cloud Storage.
+A **Kubernetes ServiceAccount is not a Google Cloud IAM service account**, and Kubernetes **Role/ClusterRole** governs the Kubernetes API—it does not grant access to AWS S3, Azure Storage, or Google Cloud Storage.
 
-### 10.1. Pod nhận quyền cloud như thế nào?
+### 10.1. How do Pods obtain cloud permissions?
 
-Tùy nền tảng:
+Depending on platform:
 
-- **Amazon EKS:** IRSA hoặc EKS Pod Identity theo cơ chế hỗ trợ, ánh xạ identity Pod/ServiceAccount sang AWS IAM role.
-- **Azure AKS:** Microsoft Entra Workload ID có thể dùng projected service account token và federated credential để nhận access token của principal đích.
-- **Google Kubernetes Engine:** Workload Identity Federation for GKE có thể liên kết workload với principal/role Google Cloud phù hợp.
+- **Amazon EKS:** IRSA or EKS Pod Identity per supported mechanism, mapping the Pod/ServiceAccount identity to an AWS IAM role.
+- **Azure AKS:** Microsoft Entra Workload ID uses projected service account tokens and federated credentials to obtain target principal access tokens.
+- **Google Kubernetes Engine:** Workload Identity Federation for GKE associates workloads with appropriate Google Cloud principals/roles.
 
-Trong mỗi trường hợp, cần xem **Kubernetes identity, cấu hình trust, cloud principal và IAM permissions**. Một namespace hoặc cluster bị cấp quyền cloud rộng có thể tạo rủi ro lan sang nhiều Pod.
+In every case, examine **Kubernetes identity, trust configuration, cloud principal, and IAM permissions**. A namespace or cluster granted broad cloud privileges creates lateral blast radius across Pods.
 
-### 10.2. Projected token và audience
+### 10.2. Projected tokens and audience
 
 ~~~yaml
-# Minh họa một phần Kubernetes Pod; nhà cung cấp cloud cần cấu hình federation riêng
+# Partial Kubernetes Pod illustration; cloud providers require separate federation config
 apiVersion: v1
 kind: Pod
 metadata:
@@ -407,33 +407,33 @@ spec:
               audience: cloud-token-exchange
 ~~~
 
-Đây là ví dụ về **cơ chế project token**, chưa phải manifest triển khai cloud federation hoàn chỉnh. Audience được chọn phải trùng với nơi tiêu thụ token và khả năng của provider; expiration trong manifest là cấu hình yêu cầu, thời hạn thực tế có thể chịu giới hạn của Kubernetes và thiết lập cluster.
+This illustrates the **projected token mechanism**, not a complete cloud federation manifest. The chosen audience must match the token consumer and provider capabilities; `expirationSeconds` in the manifest is a requested duration whose actual lifetime may be bounded by Kubernetes and cluster settings.
 
-### 10.3. Rủi ro khi Pod bị xâm nhập
+### 10.3. Risks if a Pod is compromised
 
-Nếu mã chạy trong Pod bị khai thác, kẻ tấn công có thể đọc token hoặc temporary credential khả dụng trong Pod trong thời gian token còn hiệu lực. Do đó cần:
+If code inside a Pod is exploited, an attacker can read tokens or temporary credentials accessible inside the Pod while valid. Therefore:
 
-- Cấu hình ServiceAccount riêng cho workload.
-- Hạn chế quyền ai được sửa Pod, Deployment, ServiceAccount và admission controls.
-- Bảo vệ metadata endpoints và đường truy cập credential của node.
-- Giảm quyền cloud và Kubernetes API riêng rẽ.
-- Không lưu token vào log, crash dump, artifact CI hoặc image.
-- Dùng quyền ngắn hạn, điều kiện trust và network/runtime isolation thích hợp.
+- Configure a dedicated ServiceAccount per workload.
+- Restrict who can edit Pods, Deployments, ServiceAccounts, and admission controls.
+- Protect metadata endpoints and node credential access paths.
+- Minimize cloud and Kubernetes API permissions independently.
+- Never write tokens into logs, crash dumps, CI artifacts, or images.
+- Enforce short lifetimes, trust conditions, and proper network/runtime isolation.
 
-## 11. CI/CD OIDC: không lưu access key dài hạn
+## 11. CI/CD OIDC: avoiding long-lived access keys
 
-Pipeline thường cần quyền triển khai, phát hành artifact hoặc đọc kết quả scan. **OIDC federation** cho phép job lấy identity token do CI issuer phát hành rồi đổi lấy cloud credential tạm, hạn chế việc quản lý key tĩnh.
+Pipelines typically need permissions to deploy, publish artifacts, or read scan results. **OIDC federation** lets jobs obtain CI-issuer identity tokens and exchange them for temporary cloud credentials, curbing static key management.
 
-### 11.1. Thiết kế theo hai lớp
+### 11.1. Two-layer design
 
-**Lớp trust:** Chỉ job có issuer, audience, repository, branch/tag, workflow hoặc environment đúng được chấp nhận. Các claim phải có ngữ nghĩa đáng tin từ issuer và được cloud target hỗ trợ.
+**Trust layer:** Only jobs with the right issuer, audience, repository, branch/tag, workflow, or environment are accepted. Claims must have issuer-guaranteed semantics and cloud-target validation support.
 
-**Lớp permissions:** Cloud role chỉ được quyền deploy đúng ứng dụng và môi trường. Không cấp quản trị IAM hoặc đọc secret production nếu job chỉ cần push artifact staging.
+**Permissions layer:** Cloud roles may deploy only the exact application and environment. Never grant IAM administration or production secret reads if a job only pushes staging artifacts.
 
-Ví dụ chính sách nghiệp vụ:
+Example business policy:
 
 ~~~yaml
-# Giả mã trung lập với cloud provider
+# Cloud-provider-neutral pseudocode
 source:
   issuer: https://ci.example.invalid
   audience: cloud-sts
@@ -451,39 +451,39 @@ session:
 owner: learning-platform
 ~~~
 
-### 11.2. Kiểm thử phải có các trường hợp bị từ chối
+### 11.2. Testing must include negative cases
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Token đúng issuer, subject, audience, còn hiệu lực | Có thể đổi lấy phiên nếu các điều kiện khác đúng |
-| Token từ repo khác trong cùng tổ chức | Từ chối nếu không nằm trong trust được duyệt |
-| Token dành cho audience khác | Từ chối |
-| Token hết hạn, chữ ký sai hoặc issuer không được tin cậy | Từ chối |
-| Job đúng được cấp role nhưng cố đọc secret production | Từ chối theo permissions |
-| Repository đã retire nhưng token mới vẫn được phát | Không đổi được cloud credential sau khi trust bị thu hồi |
-| Session đã cấp trước thay đổi trust | Theo dõi, xử lý theo khả năng revocation/TTL |
+| Token with matching issuer, subject, audience, unexpired | Can exchange for session if other conditions pass |
+| Token from another repo in the same organization | Denied unless covered by approved trust |
+| Token intended for a different audience | Denied |
+| Expired token, invalid signature, or untrusted issuer | Denied |
+| Right job receives role yet tries reading production secrets | Denied by permissions |
+| Retired repository with newly minted token still appearing | Cannot exchange for cloud credentials after trust revocation |
+| Session issued before trust change | Monitored and handled per revocation/TTL capabilities |
 
-**Bảo vệ repository và workflow** cũng quan trọng: ai có quyền sửa pipeline production có thể kích hoạt job và sử dụng role mà pipeline được cấp. Branch protection, review và approval môi trường phải đi cùng trust policy.
+**Protecting repositories and workflows** is equally vital: anyone able to edit production pipelines can trigger jobs and wield the pipeline's role. Branch protection, reviews, and environment approvals must accompany trust policies.
 
-## 12. Thời hạn, refresh, cache và đồng hồ
+## 12. Lifetimes, refresh, caching, and clocks
 
-Credential tạm thời cần được sử dụng **trước khi hết hạn** và làm mới một cách an toàn. Không nên chọn TTL theo cảm tính: thời gian quá dài tăng rủi ro, quá ngắn có thể làm gián đoạn dịch vụ nếu runtime thường xuyên mất kết nối với token issuer.
+Temporary credentials must be used **before expiration** and refreshed safely. Do not pick TTLs arbitrarily: too long increases exposure, while too short risks service outages if runtimes lose contact with token issuers.
 
-### 12.1. Các thời hạn khác nhau
+### 12.1. Distinct lifetimes
 
-| Thời hạn | Ý nghĩa | Điều cần nhớ |
+| Lifetime | Meaning | Key point |
 | --- | --- | --- |
-| **Source token TTL** | Identity token của CI/IdP còn hiệu lực để trình với target | Hết hạn có thể ngăn exchange mới |
-| **Cloud credential TTL** | STS session hoặc access token đích còn hiệu lực | Có thể khác source token TTL |
-| **Refresh capability** | Runtime có thể xin token mới hay không | Phụ thuộc tư cách principal, trust và credential nguồn |
-| **Entitlement lifetime** | Role/binding/trust còn hợp lệ | Có thể dài hơn nhiều session |
-| **Business approval expiry** | Quyền được phê duyệt tới ngày/giờ nào | JML phải ngăn cấp mới và thu hồi entitlement khi hết hạn |
+| **Source token TTL** | How long the CI/IdP identity token remains valid to present to the target | Expiration can block new exchanges |
+| **Cloud credential TTL** | How long the target STS session or access token remains valid | May differ from source token TTL |
+| **Refresh capability** | Whether the runtime can request a new token | Depends on principal status, trust, and source credentials |
+| **Entitlement lifetime** | How long roles/bindings/trusts stay valid | May far exceed any single session |
+| **Business approval expiry** | Date/time through which access is approved | JML must block new issuance and revoke entitlements upon expiry |
 
-Một quyền được phê duyệt trong một giờ **không nhất thiết** tương đương việc phát token có thời hạn một giờ: role assignment có thể còn tồn tại sau đó nếu không có workflow gỡ. Cần thực thi cả **hạn quyền** lẫn **hạn phiên**.
+Access approved for one hour **is not automatically equivalent** to issuing a one-hour token: the role assignment may linger afterward without a removal workflow. Enforce both **entitlement expiry** and **session expiry**.
 
-### 12.2. Refresh an toàn trong ứng dụng
+### 12.2. Safe refresh in applications
 
-Một mẫu logic:
+Logic pattern:
 
 ~~~text
 credentialProvider = cloudSdk.providerForCurrentRuntime()
@@ -498,112 +498,112 @@ beforeEachRequest:
         sendSignedOrAuthorizedCloudRequest(credential)
 ~~~
 
-Đây là giả mã; nhiều SDK đã tích hợp cache/refresh, ứng dụng **không cần tự gọi refresh ở mỗi request**. Các nguyên tắc quan trọng:
+This is pseudocode; many SDKs already build in caching/refresh so apps **do not manually invoke refresh on every request**. Core rules:
 
-- Refresh trước hạn với khoảng đệm phù hợp, không chờ token vừa hết hạn mới xin lại.
-- Tránh hàng nghìn instance đồng loạt refresh, dùng backoff/jitter hoặc provider SDK được hỗ trợ.
-- Có độ lệch đồng hồ cho phép theo giao thức; đồng bộ thời gian hệ thống.
-- Không fallback sang key tĩnh quyền cao nếu refresh thất bại.
-- Không tiếp tục dùng token đã quá hạn chỉ để “cứu” một request.
-- Trường hợp IAM bị thu hồi phải dẫn tới **không được cấp quyền mới**, không retry vô hạn bằng credential không hợp lệ.
+- Refresh proactively before expiry with an adequate buffer rather than waiting until expiry.
+- Avoid thousands of instances refreshing simultaneously; use backoff/jitter or supported SDK providers.
+- Respect protocol clock-skew tolerances and synchronize system clocks.
+- Never fall back to a high-privilege static key if refresh fails.
+- Never keep sending an expired token merely to "save" a request.
+- Revoked IAM access must result in **denial of new credentials**, not infinite retries with invalid credentials.
 
-### 12.3. Failure mode hay gặp
+### 12.3. Common failure modes
 
-| Lỗi | Biểu hiện | Xử lý |
+| Failure | Symptom | Handling |
 | --- | --- | --- |
-| Token hết hạn giữa các request | API trả lỗi xác thực | Provider refresh đúng cách, retry idempotent khi phù hợp |
-| Đồng hồ runtime lệch | Token bị đánh giá chưa có hiệu lực hoặc đã hết hạn | Đồng bộ thời gian, không nới lỏng kiểm tra tùy tiện |
-| Issuer/STS bị gián đoạn | Không cấp token mới | Sử dụng cache còn hợp lệ theo chính sách, circuit breaker, cảnh báo |
-| Thay trust nhưng không cập nhật claim | Token exchange bị từ chối | So issuer/aud/sub và version cấu hình |
-| Role permissions sai | Token được cấp nhưng resource API từ chối | Phân biệt lỗi xác thực với lỗi phân quyền |
-| Provider cache không được refresh | Ứng dụng lặp lại credential hết hạn | Dùng SDK/provider hỗ trợ hoặc sửa luồng refresh |
+| Token expires mid-request | API returns auth error | Proper provider refresh, idempotent retry where safe |
+| Runtime clock skew | Token judged not-yet-valid or already expired | Sync clocks; never weaken validation checks casually |
+| Issuer/STS outage | Cannot mint new tokens | Use still-valid cache per policy, circuit breakers, alerts |
+| Trust updated without claim update | Token exchange rejected | Align issuer/aud/sub and config versions |
+| Wrong role permissions | Token issued yet resource API denies | Distinguish auth errors from authorization errors |
+| Provider cache fails to refresh | App replays expired credential | Use supported SDK/provider or fix refresh loop |
 
-## 13. Thu hồi: ngăn cấp mới và vô hiệu hóa phiên cũ
+## 13. Revocation: blocking new issuance and invalidating old sessions
 
-**Revocation** không phải một thao tác giống nhau trên tất cả nhà cung cấp. Cần phân biệt **ngăn nguồn cấp token mới**, **thu hồi quyền** và **xử lý credential/session đã được phát hành**.
+**Revocation** is not identical across all providers. Separate **blocking the source from issuing new tokens**, **revoking entitlements**, and **handling already-issued credentials/sessions**.
 
 ~~~mermaid
 flowchart TD
-    E["Sự kiện Mover / Leaver / incident"] --> S["Chặn hoặc hạn chế source identity"]
-    E --> G["Thu hồi group, role, binding, trust"]
-    S --> N["Ngăn đăng nhập/exchange mới"]
+    E["Mover / Leaver / incident event"] --> S["Block or restrict source identity"]
+    E --> G["Revoke groups, roles, bindings, trusts"]
+    S --> N["Prevent new sign-in/exchange"]
     G --> N
-    E --> P["Liệt kê session, key và đường access liên quan"]
-    P --> D{"Provider có cơ chế revoke phù hợp?"}
-    D -->|Có| R["Revoke / deny / invalidate theo cơ chế hỗ trợ"]
-    D -->|Không ngay| T["Giám sát TTL, giảm quyền, chặn khả năng sử dụng khi khả thi"]
-    R --> V["Readback và xác minh quyền"]
+    E --> P["Enumerate related sessions, keys, and access paths"]
+    P --> D{"Provider supports suitable revocation?"}
+    D -->|Yes| R["Revoke / deny / invalidate via supported mechanism"]
+    D -->|Not immediately| T["Monitor TTL, reduce permissions, block usage where feasible"]
+    R --> V["Readback and verify permissions"]
     T --> V
     N --> V
-    V --> F{"Đạt desired state?"}
-    F -->|Có| OK["VERIFIED + bằng chứng"]
-    F -->|Chưa| X["EXCEPTION + owner + hạn xử lý"]
+    V --> F{"Desired state reached?"}
+    F -->|Yes| OK["VERIFIED + evidence"]
+    F -->|No| X["EXCEPTION + owner + deadline"]
 ~~~
 
-### 13.1. Bốn việc không thể gộp làm một
+### 13.1. Four actions that cannot be collapsed into one
 
-1. **Disable IdP account:** Thường ngăn xác thực mới, nhưng không đảm bảo mọi cloud session đã biến mất ngay.
-2. **Remove role assignment / trust:** Giảm hoặc chặn một đường cấp quyền, nhưng còn đường khác hoặc session cũ phải kiểm tra riêng.
-3. **Revoke key/token/session:** Chỉ làm được theo loại credential, provider và phạm vi API hỗ trợ; phải biết token nào có thể bị vô hiệu hóa.
-4. **Verify effective access:** Đọc lại và/hoặc kiểm tra hành động được phép/từ chối tại đích, có bằng chứng thời điểm kiểm tra.
+1. **Disable IdP account:** Usually blocks new authentications, yet does not ensure all cloud sessions immediately vanish.
+2. **Remove role assignment / trust:** Reduces or blocks one grant path, yet alternate paths or old sessions require separate checks.
+3. **Revoke key/token/session:** Possible only per credential type, provider, and supported API scope; know which tokens can be invalidated.
+4. **Verify effective access:** Read back and/or test allowed/denied actions at the target with timestamped verification evidence.
 
-### 13.2. Không đồng nhất JWT tự chứa với tra cứu trạng thái trực tuyến
+### 13.2. Do not conflate self-contained JWTs with online status lookups
 
-Một JWT có thể được dịch vụ kiểm tra bằng chữ ký và thời hạn mà không truy vấn trạng thái phiên ở IdP trên mỗi request. Vì vậy **xóa user ở nguồn không bắt buộc làm token đã phát hành không còn được dịch vụ chấp nhận ngay**. Một số cơ chế revocation, introspection, CAE hoặc deny policy có thể rút ngắn khoảng này, nhưng phải xác minh đúng dịch vụ/luồng.
+A JWT may be validated by a service via signature and expiration without querying session state at the IdP on every request. Thus, **deleting a user at the source does not necessarily make already-issued tokens rejected immediately by services**. Revocation mechanisms, introspection, CAE, or deny policies may narrow this window, though behavior must be verified per service/flow.
 
-Trong ứng phó sự cố, cần biết chính xác **đường truy cập nào vẫn còn hợp lệ tới khi nào**, và biện pháp chặn bổ sung có được hệ thống đích thực thi không.
+During incident response, know exactly **which access paths remain valid until when**, and whether additional blocks are enforced by target systems.
 
-## 14. Joiner–Mover–Leaver cho người dùng
+## 14. Joiner–Mover–Leaver for users
 
-Temporary credential liên kết trực tiếp với vòng đời quyền của một người, nhưng một credential **không phải nguồn thẩm quyền** xác nhận người đó còn làm việc. HRIS hoặc nguồn được ủy quyền mới quyết định trạng thái tư cách.
+Temporary credentials connect directly to a person's permission lifecycle, yet a credential **is not the authoritative source** proving employment status. HRIS or an authorized source determines eligibility.
 
-| Giai đoạn | Sự kiện | Hành động | Tiêu chí xác minh |
+| Phase | Event | Actions | Verification criteria |
 | --- | --- | --- | --- |
-| **Joiner** | Nhân viên/đối tác được xác minh và được duyệt quyền | Tạo/liên kết IdP; gán nhóm/role đúng scope; bật SSO/MFA; cấu hình phiên ngắn hạn | Nhận đúng quyền, thao tác ngoài phạm vi bị từ chối |
-| **Mover** | Đổi chức vụ, team, dự án, account hoặc thời hạn hợp đồng | Tính lại desired entitlements; thu hồi quyền cũ; cập nhật role mapping; kiểm tra session | Không còn quyền từ vai trò cũ ngoài ngoại lệ được duyệt |
-| **Leaver** | Nghỉ việc, chấm dứt hợp đồng hoặc khóa khẩn cấp | Disable IdP; gỡ grants/keys; revoke session theo hỗ trợ; rà soát tài khoản cloud-local | Không còn đường truy cập ngoài mong muốn, có bằng chứng |
+| **Joiner** | Verified employee/partner with approved access | Create/link IdP; assign scoped groups/roles; enable SSO/MFA; configure short-lived sessions | Receives exact permissions; out-of-scope actions denied |
+| **Mover** | Change of title, team, project, account, or contract term | Recompute desired entitlements; revoke old permissions; update role mappings; check sessions | No permissions from old role remain outside approved exceptions |
+| **Leaver** | Offboarding, contract end, or emergency lock | Disable IdP; remove grants/keys; revoke sessions as supported; review cloud-local accounts | No unintended access paths remain, with evidence |
 
-### 14.1. Joiner: người có quyền phải là người đã xác minh
+### 14.1. Joiner: authorized users must be verified identities
 
-Giả sử nhân viên **Quân**, mã nguồn **EMP-6208**, được nhận vào đội SRE. HRIS tạo sự kiện Joiner; IdP gắn một subject ổn định và chính sách MFA. IGA gán nhóm chỉ đọc log production, nhưng không gán quyền sửa IAM.
+Suppose employee **Quan**, source ID **EMP-6208**, joins the SRE team. HRIS emits a Joiner event; the IdP attaches a stable subject and MFA policy. IGA assigns a production log-reader group without IAM-modification rights.
 
-Quân đăng nhập SSO và nhận cloud session có hạn. Việc cấp quyền cần gắn **person ID, issuer/subject, cloud principal/role, account scope, owner phê duyệt, thời hạn và kết quả kiểm tra**. Không dựa riêng vào email có thể đổi/tái sử dụng để ghép account.
+Quan signs in via SSO and receives a time-limited cloud session. Grants must record **person ID, issuer/subject, cloud principal/role, account scope, approving owner, expiration, and verification outcome**. Never correlate accounts solely via mutable/reusable email addresses.
 
-### 14.2. Mover: TTL ngắn không tự thu hồi role cũ
+### 14.2. Mover: short TTLs do not revoke old roles
 
-Quân chuyển sang Analytics. Nếu nhóm SRE cũ vẫn còn, session hiện tại sớm hết hạn nhưng Quân có thể **đăng nhập lại và tiếp tục được cấp phiên SRE**. Vì vậy:
+Quan transfers to Analytics. If the old SRE group persists, the current session soon expires yet Quan can **sign in again and receive another SRE session**. Therefore:
 
-1. Nhận sự kiện Mover có thời điểm hiệu lực.
-2. Tính desired access của đội mới.
-3. Gỡ SRE role assignment/group/binding không còn hợp lệ.
-4. Kiểm tra các đường cấp trực tiếp, trust, local account và session được phát hành trước.
-5. Ghi nhận kết quả từng cloud target; chỉ đánh dấu hoàn tất khi đã xác minh.
+1. Receive the Mover event with effective timestamp.
+2. Compute desired access for the new team.
+3. Remove invalid SRE role assignments/groups/bindings.
+4. Check direct grants, trusts, local accounts, and previously issued sessions.
+5. Record outcomes per target cloud; mark complete only once verified.
 
-### 14.3. Leaver: khóa nguồn, thu hồi đích, kiểm tra phiên
+### 14.3. Leaver: lock source, revoke targets, inspect sessions
 
-Khi Quân nghỉ việc, disable IdP là bước đầu. IAM lifecycle phải đối soát mọi cloud account/subscription/project và thu hồi role, key, guest/local account, API token hoặc quyền impersonation của người đó. Nếu một session đã được phát hành và chưa thể revoke ngay, phải ghi ngoại lệ có owner, thời gian hết hạn hoặc biện pháp chặn bổ sung.
+When Quan leaves, disabling the IdP is step one. IAM lifecycle must reconcile every cloud account/subscription/project and revoke Quan's roles, keys, guest/local accounts, API tokens, or impersonation rights. If an issued session cannot be revoked immediately, record an exception with an owner, expiration time, or additional blocks.
 
-**Không xóa role dùng chung của 40 nhân viên** chỉ vì Quân nghỉ; cần xóa assignment hoặc quyền cụ thể của Quân. Role definition được quản lý trong vòng đời riêng.
+**Do not delete a role shared by 40 employees** just because Quan departed; remove Quan's specific assignments or access. Shared role definitions are managed in their own lifecycle.
 
-## 15. Joiner–Mover–Leaver cho workload và tài khoản dịch vụ
+## 15. Joiner–Mover–Leaver for workloads and service accounts
 
-Workload không có HRIS; nguồn chuẩn có thể là **service catalog, CMDB, kho IaC, CI/CD registry hoặc hệ thống quản lý tích hợp**. Mỗi workload cần ID ổn định, owner chính/dự phòng và thông tin runtime.
+Workloads lack HRIS; authoritative sources include **service catalogs, CMDBs, IaC repositories, CI/CD registries, or integration management systems**. Each workload needs a stable ID, primary/backup owners, and runtime metadata.
 
-### 15.1. Joiner: tạo quyền đúng cho ứng dụng
+### 15.1. Joiner: provisioning proper permissions for applications
 
-Một workload mới cần:
+A new workload needs:
 
-- Workload ID, ứng dụng, owner và trạng thái hoạt động.
-- Runtime identity và issuer/metadata source được tin cậy.
-- Role/trust cụ thể cho dev/staging/production.
-- Phạm vi quyền theo action và resource tối thiểu.
-- Cơ chế lấy credential ngắn hạn và lịch refresh an toàn.
-- Log cấp phiên/sử dụng API, review định kỳ và cơ chế retire.
+- Workload ID, application, owner, and active status.
+- Trusted runtime identity and issuer/metadata source.
+- Specific roles/trusts for dev/staging/production.
+- Minimal action and resource permission scope.
+- Short-lived credential retrieval and safe refresh schedule.
+- Session-issuance/API usage logging, periodic reviews, and retirement mechanics.
 
-Ví dụ metadata workflow:
+Example workflow metadata:
 
 ~~~yaml
-# Dữ liệu quản trị, không phải policy cloud
+# Governance data, not a cloud policy
 workloadId: learning-reporting-staging
 owner: learning-platform
 runtime: ci-pipeline
@@ -618,117 +618,117 @@ reviewCadence: quarterly
 state: active
 ~~~
 
-### 15.2. Mover: đổi nguồn, môi trường hoặc owner
+### 15.2. Mover: changing origin, environment, or owner
 
-Khi pipeline đổi repository hoặc chuyển từ staging sang production, cần **cập nhật subject/issuer/trust và quyền đích**. Thêm quyền production mà giữ trust staging quá rộng hoặc quyền trên account cũ sẽ tạo residual access.
+When a pipeline switches repositories or promotes from staging to production, **update subject/issuer/trust and target permissions**. Adding production access while leaving an overly broad staging trust or old-account grants creates residual access.
 
-Nếu có giai đoạn chuyển tiếp cho cả hai môi trường, ngoại lệ phải ghi rõ owner, scope và thời hạn. Sau migration cần đọc lại target và thu hồi các grants không còn hợp lệ.
+If a dual-environment transition window exists, exceptions must specify owner, scope, and expiration. After migration, read back targets and revoke invalid grants.
 
-### 15.3. Leaver: retire workload
+### 15.3. Leaver: retiring workloads
 
-Khi service hoặc job ngừng:
+When a service or job stops:
 
-1. Xác minh không còn dependency cần giữ hoặc đã chuyển giao đầy đủ.
-2. Xóa trust/federated credential và role/binding không còn hợp lệ.
-3. Disable/delete identity riêng khi phù hợp, xử lý key tĩnh, token và secret.
-4. Kiểm tra temporary credentials đã phát hành theo khả năng revoke/expiry.
-5. Đối soát tất cả account/project/resource đích; lưu kết quả.
+1. Verify no required dependencies remain or all are handed over.
+2. Delete invalid trusts/federated credentials and roles/bindings.
+3. Disable/delete dedicated identities where appropriate; handle static keys, tokens, and secrets.
+4. Inspect already-issued temporary credentials per revocation/expiry capabilities.
+5. Reconcile all target accounts/projects/resources and save outcomes.
 
-**Xóa Kubernetes Pod hoặc archive repository không tự xóa cloud role, service account hoặc user-assigned managed identity.** Những đối tượng này có vòng đời riêng cần được kiểm tra.
+**Deleting a Kubernetes Pod or archiving a repository does not automatically delete cloud roles, service accounts, or user-assigned managed identities.** Those objects have separate lifecycles requiring explicit checks.
 
-### 15.4. Khi người sở hữu workload nghỉ việc
+### 15.4. When a workload owner leaves the company
 
-Nếu lập trình viên nghỉ việc nhưng ứng dụng vẫn hoạt động, chuyển owner sang nhóm có thẩm quyền; đảm bảo workload dùng identity riêng và credential được bảo vệ. Nếu pipeline từng dùng secret cá nhân, cần thu hồi/rotation; không để ứng dụng tiếp tục hoạt động nhờ credential của người đã rời công ty.
+If the developer leaves while the app keeps running, transfer ownership to an authorized team; ensure the workload uses a dedicated identity and protected credentials. If the pipeline ever relied on personal secrets, revoke/rotate them; never keep an application running on a former employee's credentials.
 
-## 16. Least privilege, RBAC/ABAC và cấp quyền có thời hạn
+## 16. Least privilege, RBAC/ABAC, and time-bound access
 
-Credential tạm thời chỉ thu hẹp **thời gian sử dụng**, không tự thu hẹp **phạm vi quyền**. IAM phải giới hạn:
+Temporary credentials shrink **usage duration**, not **permission scope**. IAM must restrict:
 
-| Chiều | Ví dụ phù hợp | Ví dụ không phù hợp |
+| Dimension | Appropriate example | Inappropriate example |
 | --- | --- | --- |
-| **Action** | Chỉ đọc object báo cáo | Toàn quyền IAM và Storage |
-| **Resource** | Một bucket hoặc một service cụ thể | Mọi resource toàn organization |
-| **Environment** | Chỉ staging | Quyền production do job thử nghiệm |
-| **Principal** | Một workload ID được phê duyệt | Bất kỳ repo nào cùng CI issuer |
-| **Time** | Credential ngắn hạn, elevation có hạn | Static access key không rõ hạn |
-| **Context** | Trust theo claim, audience và thuộc tính được quản trị | Tin nhãn/claim do principal có thể tự sửa |
+| **Action** | Read report objects only | Full IAM and Storage admin |
+| **Resource** | One bucket or one specific service | Every resource across the organization |
+| **Environment** | Staging only | Production access held by an experimental job |
+| **Principal** | One approved workload ID | Any repository sharing the CI issuer |
+| **Time** | Short-lived credentials, time-bound elevation | Static access key with no expiry |
+| **Context** | Trust via governed claims, audience, and attributes | Trusting tags/claims editable by the principal itself |
 
-**RBAC** cấp quyền theo role; **ABAC** dùng thuộc tính của principal, tài nguyên và ngữ cảnh khi hệ thống hỗ trợ. Việc giới hạn phiên/credential không thay thế quản trị nhóm và role sau Mover.
+**RBAC** grants permissions by role; **ABAC** uses principal, resource, and context attributes when supported. Bounding sessions/credentials never replaces governing groups and roles after Mover.
 
-### 16.1. JIT privileged access khác temporary credential
+### 16.1. JIT privileged access vs temporary credentials
 
-**Just-in-time (JIT) privileged access** là quyết định **cấp quyền nhạy cảm trong một cửa sổ đã duyệt**. Temporary credential là cơ chế **mang quyền truy cập được phát hành có hạn dùng**. Có thể kết hợp chúng:
+**Just-in-time (JIT) privileged access** is the decision to **grant sensitive permissions within an approved window**. A temporary credential is the mechanism **carrying issued access with an expiration**. Both can be combined:
 
 ~~~text
-12:00  Người trực xin quyền can thiệp service production
-12:02  Chủ sở hữu phê duyệt JIT trong cửa sổ 30 phút
-12:03  IAM mở role/assignment đủ hẹp; người dùng nhận session
-12:30  Workflow kết thúc entitlement quyền cao theo phê duyệt
-12:31  Đối soát assignment và session, áp thu hồi khi hỗ trợ
-12:35  Lưu kết quả VERIFIED hoặc EXCEPTION có owner
+12:00  On-call engineer requests intervention access for production service
+12:02  Owner approves JIT for a 30-minute window
+12:03  IAM opens narrow role/assignment; user obtains session
+12:30  Workflow terminates elevated entitlement per approval
+12:31  Reconcile assignments and sessions; apply revocation where supported
+12:35  Store VERIFIED outcome or EXCEPTION with owner
 ~~~
 
-**Kết thúc cửa sổ JIT không tự bảo đảm session đã phát hành hết hiệu lực.** Cần biết TTL credential, cách revoke và cách xác minh quyền thực tế.
+**Ending a JIT window does not guarantee already-issued sessions expire instantly.** Know credential TTLs, revocation mechanics, and how to verify effective permissions.
 
-### 16.2. Đường nâng đặc quyền gián tiếp
+### 16.2. Indirect privilege escalation paths
 
-Một workload có token chỉ mang role đọc log nhưng đồng thời có quyền **sửa trust policy**, **impersonate service account mạnh**, **đọc secret chứa key admin** hoặc **sửa deployment pipeline production** có thể thực tế có khả năng lớn hơn mô tả role. Access review cần xét các đường này.
+A workload holding a token for a log-reader role that also permits **editing trust policies**, **impersonating strong service accounts**, **reading admin key secrets**, or **editing production deployment pipelines** effectively wields far greater power than its role label implies. Access reviews must inspect these paths.
 
-## 17. Khi credential bị lộ: xử lý sự cố
+## 17. When credentials leak: incident response
 
-Một token có hạn ngắn bị lộ vẫn có thể bị lạm dụng trong thời gian còn hiệu lực. Khi phát hiện credential xuất hiện trong log, repository, image, ticket hoặc nơi không được phép:
+A leaked short-lived token can still be abused while valid. When credentials surface in logs, repositories, images, tickets, or unauthorized places:
 
-1. **Xác định credential type và principal nguồn:** STS session, OAuth access token, service account key hay signed URL/SAS?
-2. **Xác định scope và hạn dùng:** Resource, role, audience, quyền đặc biệt và đường cấp token mới.
-3. **Chặn tái cấp:** Khóa/ngăn nguồn bị xâm nhập, thu hẹp trust hoặc tắt quyền thích hợp theo kịch bản.
-4. **Thu hồi hoặc giảm quyền:** Dùng API/session revocation được provider hỗ trợ; nếu là key tĩnh thì vô hiệu hóa/rotate; nếu bearer capability thì xử lý theo cơ chế ký và tài nguyên.
-5. **Bảo toàn bằng chứng:** Log sử dụng, role assumption, token exchange và cloud API trong khung thời gian liên quan.
-6. **Xác minh không còn đường truy cập:** Đọc lại policy/binding/trust, kiểm tra quyền và theo dõi session còn hiệu lực.
-7. **Khắc phục nguyên nhân:** Bỏ log raw token, sửa CI, kiểm soát namespace/repository và loại credential tĩnh không cần.
+1. **Identify credential type and source principal:** STS session, OAuth access token, service account key, or signed URL/SAS?
+2. **Determine scope and expiration:** Resources, roles, audience, special permissions, and token-reissuance paths.
+3. **Block re-issuance:** Lock/contain compromised source, narrow trusts, or disable applicable access per scenario.
+4. **Revoke or reduce permissions:** Invoke provider-supported API/session revocation; if a static key, disable/rotate; if a bearer capability, handle via signing keys and resource rules.
+5. **Preserve evidence:** Usage logs, role assumptions, token exchanges, and cloud API activity in the relevant window.
+6. **Verify no paths remain:** Read back policies/bindings/trusts, check permissions, and monitor live sessions.
+7. **Fix root cause:** Remove raw token logging, harden CI, secure namespaces/repositories, and eliminate unneeded static credentials.
 
-Không đăng lại credential bị lộ vào incident ticket. Chỉ cung cấp **metadata đủ để định danh** và lưu bí mật bị ảnh hưởng theo quy trình xử lý an toàn.
+Never paste leaked credentials into incident tickets. Provide only **identifying metadata** and handle compromised secrets under secure procedures.
 
-### 17.1. Bảng phản ứng theo loại credential
+### 17.1. Response table by credential type
 
-| Loại bị lộ | Việc cần ưu tiên |
+| Compromised type | Priority actions |
 | --- | --- |
-| AWS STS session credential | Xác định role/session, chặn dùng tiếp theo cơ chế có hỗ trợ, rà soát quyền và API logs |
-| Azure access token | Xác định principal/audience/resource, dùng cơ chế revoke hoặc giảm quyền được hỗ trợ; theo dõi TTL |
-| Google Cloud access token | Giới hạn IAM/impersonation, xử lý token theo khả năng nền tảng, kiểm tra logs |
-| OIDC source token của CI | Xác định repository/job/issuer, thu hẹp trust và ngăn exchange mới |
-| Refresh token | Thu hồi phiên/cơ chế refresh ở issuer nếu hỗ trợ; kiểm tra token mới đã cấp |
-| Static access key/client secret | Disable/rotate ngay theo chính sách; thay nguồn credential |
-| Signed URL/SAS | Kiểm tra loại chữ ký, khóa/chính sách và phương án vô hiệu hóa hoặc chờ hết hạn được hỗ trợ |
+| AWS STS session credential | Identify role/session, block continued use via supported mechanisms, review permissions and API logs |
+| Azure access token | Identify principal/audience/resource, use supported revocation or permission reduction; monitor TTL |
+| Google Cloud access token | Constrain IAM/impersonation, handle token per platform capabilities, inspect logs |
+| CI OIDC source token | Identify repository/job/issuer, tighten trust, and block new exchanges |
+| Refresh token | Revoke sessions/refresh capability at issuer if supported; check newly issued tokens |
+| Static access key/client secret | Disable/rotate immediately per policy; replace credential mechanism |
+| Signed URL/SAS | Inspect signing type, key/policy, and supported invalidation or expiration options |
 
-## 18. Những anti-pattern thường gặp
+## 18. Common anti-patterns
 
-| Anti-pattern | Vì sao rủi ro | Hướng khắc phục |
+| Anti-pattern | Why it is risky | Fix |
 | --- | --- | --- |
-| Lưu access key dài hạn trong CI dù đã hỗ trợ OIDC | Key có thể tồn tại sau khi xóa pipeline | Dùng federation/managed identity |
-| Cho toàn bộ CI organization assume cùng role | Repo không được duyệt có thể nhận credential | Giới hạn issuer, audience, subject, environment |
-| Cấp token ngắn hạn nhưng role Administrator | Trong TTL ngắn vẫn có thể gây thiệt hại lớn | Giới hạn role, action và scope |
-| Chỉ nhìn trường expiration | Bỏ qua quyền refresh và tái cấp token | Kiểm soát source identity, trust và entitlement |
-| Log nguyên credential để debug | Log trở thành kho secret | Chỉ ghi metadata và correlation ID |
-| Đọc JWT payload mà không xác minh chữ ký | Chấp nhận claim do nguồn giả mạo cung cấp | Xác thực issuer, signature, audience, expiry |
-| Dùng OIDC ID token thay access token cho API | Sai mục đích, audience, mô hình xác thực | Dùng đúng loại token theo resource server |
-| Tự refresh bằng key tĩnh quyền cao khi SDK lỗi | Một lỗi auth biến thành đường bypass | Fail closed, dùng provider chuẩn và cảnh báo |
-| Disable IdP rồi đánh dấu Leaver hoàn tất | Role/key/session cũ có thể còn | Đối soát cloud target và xử lý credential |
-| Xóa Pod nhưng để lại managed identity | IAM grant tiếp tục tồn tại | Deprovision identity, role binding và trust |
-| Xem token expire là đủ cho Mover | Quyền cũ còn nên đăng nhập lại vẫn được cấp | Thu hồi entitlement vai trò cũ |
-| Không phân biệt source token với target credential | Thu hồi sai nơi, bỏ sót phiên cloud | Theo dõi cả hai TTL và đường exchange |
-| Tự tin revoke API thành công là đã xong | Quyền có thể còn qua grant khác | Readback, kiểm tra effective access |
-| Dùng chung service account cho mọi workload | Không thể cô lập hoặc thu hồi từng service | Tạo principal theo workload và phân cấp quyền |
-| Tin short-lived là hoàn toàn không thể bị đánh cắp | Bearer token vẫn dùng được khi còn hạn | Runtime security, least privilege, trust và giám sát |
+| Storing long-lived access keys in CI when OIDC is supported | Keys can linger after pipeline deletion | Use federation/managed identities |
+| Letting an entire CI org assume the same role | Unapproved repos can obtain credentials | Constrain issuer, audience, subject, environment |
+| Short-lived tokens paired with Administrator roles | Massive damage remains possible within a short TTL | Narrow roles, actions, and scopes |
+| Inspecting only expiration fields | Ignores refresh rights and token re-issuance | Control source identity, trust, and entitlements |
+| Logging raw credentials for debugging | Logs turn into a secret store | Log only metadata and correlation IDs |
+| Reading JWT payloads without verifying signatures | Accepts forged claims | Validate issuer, signature, audience, expiry |
+| Using OIDC ID tokens instead of API access tokens | Wrong purpose, audience, and auth model | Use the exact token type required by the resource server |
+| Falling back to a high-privilege static key when SDK fails | An auth error turns into a security bypass | Fail closed, use standard providers, and alert |
+| Disabling IdP and marking Leaver done | Old roles/keys/sessions can persist | Reconcile target clouds and address credentials |
+| Deleting Pod while leaving managed identity behind | IAM grants persist | Deprovision identity, role bindings, and trusts |
+| Treating token expiry as sufficient for Mover | Old entitlements stay, allowing re-login | Revoke old role entitlements |
+| Confusing source tokens with target credentials | Revokes in the wrong place, missing cloud sessions | Track both TTLs and exchange paths |
+| Assuming a 200 from revoke API means finished | Permissions may remain via other grants | Read back and verify effective access |
+| Sharing one service account across all workloads | Cannot isolate or revoke per service | Create per-workload principals and scoped permissions |
+| Assuming short-lived means unstealable | Bearer tokens still work while unexpired | Harden runtime, least privilege, trust, and monitoring |
 
-## 19. Reconciliation và xác minh quyền truy cập tồn dư
+## 19. Reconciliation and verifying residual access
 
-Để giảm **residual access**, hệ thống cần so sánh:
+To reduce **residual access**, the system must compare:
 
-- **Desired access:** Quyền được duyệt theo tình trạng người/workload, chức trách, resource và thời hạn.
-- **Assigned access:** Group, role, binding, trust, impersonation, key và grant đang cấu hình.
-- **Effective access:** Những thao tác IAM thực tế cho phép, sau các giới hạn, điều kiện và phiên còn sống.
+- **Desired access:** Approved permissions given human/workload status, duties, resources, and duration.
+- **Assigned access:** Configured groups, roles, bindings, trusts, impersonations, keys, and grants.
+- **Effective access:** Operations IAM actually allows after boundaries, conditions, and live sessions.
 
-### 19.1. Giả mã quy trình đối soát
+### 19.1. Reconciliation workflow pseudocode
 
 ~~~text
 event = getAuthorizedLifecycleEvent(identityOrWorkloadId)
@@ -752,46 +752,46 @@ for target in targets:
         recordExceptionWithOwnerAndDeadline(event, target, verification)
 ~~~
 
-Đây là **giả mã nghiệp vụ**. Không phải cloud provider nào cũng cung cấp API liệt kê tất cả session đang sống; cần dùng log, TTL, chính sách hạn chế, mô phỏng quyền hoặc kiểm tra được phép tùy khả năng thực tế. Phép so sánh role phải chuẩn hóa **principal, role, scope, điều kiện, source và thời hạn**, không đơn giản so tên role.
+This is **business pseudocode**. Not every cloud provider exposes APIs listing all live sessions; combine logs, TTLs, restrictive policies, permission simulation, or authorized checks based on actual platform support. Role comparison must normalize **principal, role, scope, conditions, source, and duration**, rather than comparing role names superficially.
 
-### 19.2. Trạng thái cần phản ánh đúng bằng chứng
+### 19.2. Statuses must accurately reflect evidence
 
 ~~~text
-REQUESTED   Đã có yêu cầu cấp/sửa/thu hồi quyền
-APPROVED    Quyết định đã được duyệt
-APPLIED     Thao tác tới cloud target trả về thành công
-VERIFIED    Đã kiểm tra đạt trạng thái quyền mong muốn
-FAILED      Thao tác hoặc xác minh thất bại
-EXCEPTION   Có đường truy cập chưa xử lý, với owner và hạn giải quyết
+REQUESTED   Permission grant/change/revocation requested
+APPROVED    Decision approved
+APPLIED     Operation on target cloud returned success
+VERIFIED    Desired permission state verified
+FAILED      Operation or verification failed
+EXCEPTION   Unhandled access path remains, with owner and deadline
 ~~~
 
-**APPLIED không đồng nghĩa VERIFIED.** Nếu credential chưa hết hạn và không thể revoke ngay, cần lưu tình trạng còn lại và trách nhiệm xử lý; không tuyên bố Leaver đã xóa mọi phiên.
+**APPLIED is not VERIFIED.** If an unexpired credential cannot be revoked immediately, record the residual exposure and accountable owner; never claim Leaver terminated every session.
 
-## 20. Tình huống xuyên suốt: một nhân viên và một pipeline
+## 20. End-to-end scenario: one employee and one pipeline
 
-Công ty triển khai ứng dụng **Learning Analytics** trong ba môi trường. Nhân viên Quân (ID **EMP-6208**) là kỹ sư vận hành, còn pipeline **learning-analytics-deployer** là workload có owner là đội Platform.
+A company deploys **Learning Analytics** across three environments. Employee Quan (ID **EMP-6208**) is an operations engineer, while pipeline **learning-analytics-deployer** is a workload owned by the Platform team.
 
-### 20.1. Joiner của Quân
+### 20.1. Quan's Joiner
 
-Quân đăng nhập qua IdP/SSO và MFA để nhận role đọc log ở môi trường dev. Cloud session có thời gian sống giới hạn. Quy trình kiểm tra đọc log dev thành công, còn sửa IAM production bị từ chối. Audit lưu mã nhân viên, phiên bản role và kết quả đối chiếu quyền.
+Quan signs in via IdP/SSO and MFA to obtain a log-reading role in dev. The cloud session has a bounded lifetime. Verification confirms dev log reads succeed while production IAM edits are denied. Audits record employee ID, role version, and permission reconciliation outcomes.
 
-### 20.2. Mover của Quân
+### 20.2. Quan's Mover
 
-Quân chuyển sang đội Data. Quyền đọc log dev không còn cần nhưng một role assignment trực tiếp vẫn còn trên cloud. Khi token hiện tại hết hạn, Quân vẫn có thể đăng nhập lại và nhận quyền từ assignment đó. Hệ thống JML phải gỡ grant trực tiếp và xác minh, không chỉ đợi TTL.
+Quan transfers to the Data team. Dev log-reading access is no longer needed, yet a direct role assignment remains in the cloud. When the current token expires, Quan can still sign in again and receive permissions from that assignment. JML must remove the direct grant and verify rather than waiting for TTL expiry.
 
-### 20.3. Leaver của Quân
+### 20.3. Quan's Leaver
 
-IdP disable user vào thời điểm nghỉ việc; hệ thống thu hồi role, kiểm tra cloud-local key và session đang hoạt động. Nếu không thể revoke một phiên ngay, sự kiện giữ **EXCEPTION** với owner cho đến khi điều kiện xác minh được đáp ứng.
+The IdP disables the user at offboarding time; the system revokes roles and checks cloud-local keys and active sessions. If one session cannot be revoked immediately, the event remains in **EXCEPTION** with an owner until verification criteria are met.
 
-### 20.4. Joiner của pipeline
+### 20.4. Pipeline's Joiner
 
-Pipeline dùng OIDC token từ đúng repository và environment staging để đổi lấy credential cloud tạm thời, chỉ được deploy service staging. Chủ sở hữu đội Platform quyết định vòng đời role và trust; không dùng access key cá nhân của Quân.
+The pipeline uses an OIDC token from the exact repository and staging environment to exchange for temporary cloud credentials permitted only to deploy the staging service. Platform owners govern role and trust lifecycles; Quan's personal access keys are never used.
 
-### 20.5. Leaver của pipeline
+### 20.5. Pipeline's Leaver
 
-Khi pipeline retire, trust và role binding được thu hồi. Một job cũ dù có identity token còn hạn không được đổi lấy cloud session mới nếu quan hệ trust đã bị chặn phù hợp. Những credential cloud đã cấp trước đó phải được xử lý theo TTL/cơ chế revocation và ghi bằng chứng.
+When the pipeline retires, trusts and role bindings are revoked. An old job holding an unexpired identity token cannot exchange for a new cloud session once the trust relationship is properly blocked. Previously issued cloud credentials are handled per TTL/revocation mechanics with recorded evidence.
 
-### 20.6. Ví dụ bản ghi audit
+### 20.6. Example audit record
 
 ~~~json
 {
@@ -808,102 +808,102 @@ Khi pipeline retire, trust và role binding được thu hồi. Một job cũ d�
 }
 ~~~
 
-**verification_pending** chỉ nói rằng thao tác đã được áp nhưng trạng thái cuối chưa được chứng minh. Khi không còn đường truy cập trái phép theo phạm vi kiểm tra, hệ thống mới ghi **VERIFIED** cùng bằng chứng readback.
+**verification_pending** states only that changes were applied while the final state remains unproven. Only once no unauthorized access paths remain within verification scope does the system record **VERIFIED** with readback evidence.
 
-## 21. Giám sát và chỉ số vận hành
+## 21. Monitoring and operational metrics
 
-### 21.1. Log và bằng chứng nên thu thập
+### 21.1. Logs and evidence to collect
 
-| Dữ liệu | Lý do |
+| Data | Reason |
 | --- | --- |
-| Source identity và JML event | Biết nguồn có thẩm quyền và thời điểm thay đổi |
-| Issuer, subject, audience, trust reference | Truy ngược nguyên nhân cấp credential |
-| Target principal/role/scope | Biết quyền được dùng ở đâu |
-| Credential issuance metadata và expiration | Theo dõi khoảng hiệu lực, không lộ secret |
-| Role assumption/token exchange events | Tìm phiên được cấp từ nguồn nào |
-| Cloud API access/audit events | Xác định những hành động đã được thực hiện |
-| IAM grant/trust/key changes | Kiểm tra quyền được cấp, thu hồi hoặc sửa |
-| Approval, owner và change ticket | Liên hệ kỹ thuật với lý do nghiệp vụ |
-| Readback, verification và exception | Phân biệt request, apply và kết quả thực |
+| Source identity and JML events | Know the authoritative source and change timing |
+| Issuer, subject, audience, trust reference | Trace why credentials were issued |
+| Target principal/role/scope | Know where permissions are exercised |
+| Credential issuance metadata and expiration | Track validity windows without exposing secrets |
+| Role assumption/token exchange events | Identify sessions issued from which sources |
+| Cloud API access/audit events | Determine which actions were performed |
+| IAM grant/trust/key changes | Inspect permissions granted, revoked, or modified |
+| Approvals, owners, and change tickets | Link technical changes to business rationale |
+| Readbacks, verifications, and exceptions | Separate requests, applies, and actual outcomes |
 
-Không lưu raw bearer tokens, private keys, refresh tokens hoặc session secrets trong hệ thống log. Khi cần tương quan, dùng định danh phiên/token do provider cho phép và cơ chế lưu trữ bảo mật thích hợp.
+Never store raw bearer tokens, private keys, refresh tokens, or session secrets in logging systems. For correlation, use provider-supported session/token identifiers and appropriate secure storage.
 
-### 21.2. Các chỉ số cần theo dõi
+### 21.2. Metrics to monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Tỷ lệ workload dùng credential ngắn hạn** | Tiến trình loại bỏ key tĩnh |
-| **Số long-lived keys không có owner** | Phát hiện credential mồ côi |
-| **P95 thời gian thu hồi sau Leaver** | Từ hiệu lực sự kiện đến khi quyền được VERIFIED |
-| **Số phiên/credential còn hiệu lực sau deprovision** | Đo residual access và giới hạn revocation |
-| **Tỷ lệ JML events có readback** | Đánh giá chứng cứ hoàn tất thay đổi |
-| **Số trust có audience/subject quá rộng** | Xác định đường tái cấp credential trái phép |
-| **Số privileged workload sessions** | Ưu tiên giám sát role cao trên production |
-| **Tỷ lệ refresh failure** | Phát hiện rủi ro gián đoạn dịch vụ xác thực |
-| **Số lần sử dụng credential ngoài hành vi thường thấy** | Phát hiện lạm dụng hoặc key leak |
-| **Tỷ lệ service identities có owner và kỳ review** | Kiểm soát vòng đời danh tính phi con người |
+| **Percentage of workloads using short-lived credentials** | Progress eliminating static keys |
+| **Ownerless long-lived keys count** | Detects orphan credentials |
+| **P95 revocation time after Leaver** | From event effective time until permissions are VERIFIED |
+| **Active sessions/credentials after deprovisioning** | Measures residual access and revocation limits |
+| **Percentage of JML events with readbacks** | Measures completion evidence quality |
+| **Trusts with overly broad audience/subject** | Identifies unauthorized credential re-issuance paths |
+| **Privileged workload sessions count** | Prioritizes monitoring elevated production roles |
+| **Refresh failure rate** | Detects authentication outage risks |
+| **Anomalous credential usage count** | Detects abuse or key leaks |
+| **Percentage of service identities with owner and review cadence** | Governs non-human identity lifecycles |
 
-Chia số liệu theo **provider, môi trường, loại principal, độ nhạy cảm quyền và workload/human**. Một credential có quyền quản trị IAM production cần ngưỡng cảnh báo và xử lý chặt hơn credential chỉ đọc trên sandbox.
+Segment metrics by **provider, environment, principal type, permission sensitivity, and workload/human**. A credential with production IAM admin rights requires tighter alert and response thresholds than a restricted sandbox reader.
 
-## 22. Checklist triển khai temporary cloud credential
+## 22. Temporary cloud credential implementation checklist
 
-1. **Định danh nguồn:** Biết người/workload nào đang yêu cầu và nguồn có thẩm quyền.
-2. **Xác thực chuẩn:** Dùng IdP/SSO với MFA cho người; managed identity/federation thích hợp cho workload.
-3. **Trust hẹp:** Kiểm tra issuer, chữ ký, audience, subject, hạn token và claims được provider hỗ trợ.
-4. **Đúng token:** Phân biệt ID token, access token, SAML assertion, STS credentials, refresh token và delegated URL.
-5. **Đúng principal đích:** Map nguồn tới role, service account hoặc identity đã phê duyệt.
-6. **Ít quyền:** RBAC/ABAC và IAM giới hạn action/resource/scope; xem đường nâng đặc quyền.
-7. **Thời hạn hợp lý:** Session TTL và entitlement expiry được thiết kế riêng, có giải thích rủi ro.
-8. **Refresh an toàn:** Dùng SDK/credential provider chuẩn, cache hợp lý, không fallback sang key admin.
-9. **Không lộ secret:** Không commit, log, chia sẻ token hoặc lưu vào artifact CI.
-10. **Workload có owner:** Service account, pipeline, Pod hoặc managed identity có người/đội chịu trách nhiệm.
-11. **JML đầy đủ:** Joiner cấp đúng quyền, Mover thu hồi quyền cũ, Leaver chặn tái cấp và xử lý credential còn sống.
-12. **Revocation được hiểu rõ:** Ghi khả năng thu hồi thực tế từng provider và những giới hạn phải chờ TTL.
-13. **Readback bắt buộc:** Đối soát role, trust, key, session và effective access trước khi đánh dấu VERIFIED.
-14. **Kiểm thử negative case:** Token sai issuer/audience/sub, credential hết hạn hoặc action ngoài scope đều phải bị từ chối.
-15. **Kiểm toán:** Ghi nguồn, thời gian, quyền, owner, phê duyệt, kết quả và ngoại lệ mà không lộ bí mật.
-16. **Ứng cứu:** Có quy trình phản ứng khi lộ credential, issuer bị xâm nhập hoặc STS không cấp token.
+1. **Source identity:** Know which person/workload is requesting and the authoritative source.
+2. **Standard authentication:** Use IdP/SSO with MFA for humans; suitable managed identities/federation for workloads.
+3. **Narrow trust:** Verify issuer, signature, audience, subject, token lifetime, and provider-supported claims.
+4. **Right token:** Distinguish ID tokens, access tokens, SAML assertions, STS credentials, refresh tokens, and delegated URLs.
+5. **Right target principal:** Map sources to approved roles, service accounts, or identities.
+6. **Least privilege:** RBAC/ABAC and IAM constrain actions/resources/scope; inspect escalation paths.
+7. **Sound lifetimes:** Design session TTLs and entitlement expirations separately with risk justification.
+8. **Safe refresh:** Use standard SDK/credential providers and sensible caching; never fall back to admin keys.
+9. **No secret leaks:** Never commit, log, share tokens, or store in CI artifacts.
+10. **Workload owners:** Every service account, pipeline, Pod, or managed identity has an accountable person/team.
+11. **Complete JML:** Joiner grants right permissions, Mover revokes old access, Leaver blocks re-issuance and handles live credentials.
+12. **Understood revocation:** Document each provider's actual revocation capabilities and TTL-wait limits.
+13. **Mandatory readbacks:** Reconcile roles, trusts, keys, sessions, and effective access before marking VERIFIED.
+14. **Negative testing:** Reject wrong issuer/audience/sub tokens, expired credentials, and out-of-scope actions.
+15. **Auditing:** Log source, time, permissions, owner, approvals, outcomes, and exceptions without leaking secrets.
+16. **Incident response:** Maintain playbooks for leaked credentials, compromised issuers, or STS issuance outages.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-check exercises
 
-### Bài 1. Token hết hạn có thay thế thu hồi quyền không?
+### Exercise 1. Does token expiration replace permission revocation?
 
-**Tình huống:** Một kỹ sư đổi từ SRE sang Analytics, cloud session của họ chỉ còn 10 phút. Người quản trị đề xuất chờ credential hết hạn là xong.
+**Scenario:** An engineer moves from SRE to Analytics with only 10 minutes left on their cloud session. An administrator suggests just waiting for the credential to expire.
 
-**Trả lời:** Chưa đủ. Nếu role assignment/group/trust của SRE còn hợp lệ, người đó có thể nhận session mới. Phải thu hồi entitlement cũ, kiểm tra đường cấp quyền khác và xử lý session hiện tại theo cơ chế provider.
+**Answer:** Insufficient. If SRE role assignments/groups/trusts remain valid, they can obtain fresh sessions. Revoke old entitlements, check alternate grant paths, and address current sessions per provider mechanics.
 
-### Bài 2. OIDC token hợp lệ nhưng STS từ chối
+### Exercise 2. Valid OIDC token rejected by STS
 
-**Tình huống:** CI job mang token có chữ ký đúng nhưng audience khác với audience của federation target.
+**Scenario:** A CI job presents a validly signed token whose audience differs from the federation target's expected audience.
 
-**Trả lời:** Từ chối là hành vi đúng. Token hợp lệ về chữ ký vẫn không phù hợp với target; cần xác minh issuer, audience, subject và những điều kiện liên quan.
+**Answer:** Rejection is correct. A validly signed token still fails target matching; validate issuer, audience, subject, and applicable conditions.
 
-### Bài 3. Azure managed identity đã có token
+### Exercise 3. Azure managed identity already holds a token
 
-**Tình huống:** Workload Azure đã nhận access token nhưng vẫn không đọc được một blob.
+**Scenario:** An Azure workload obtained an access token yet still cannot read a blob.
 
-**Trả lời:** Token chứng minh danh tính/ủy quyền với audience phù hợp, còn resource xét role assignment và quyền dữ liệu. Cần kiểm tra scope, data-plane role, trạng thái áp quyền và điều kiện tương ứng; không tự cấp Owner toàn subscription.
+**Answer:** The token proves identity/authorization for a matching audience, while the resource evaluates role assignments and data permissions. Check scope, data-plane role, propagation status, and conditions; never grant subscription-wide Owner.
 
-### Bài 4. GCP service account impersonation
+### Exercise 4. GCP service account impersonation
 
-**Tình huống:** Pipeline chỉ có binding trực tiếp cho quyền đọc log nhưng được impersonate service account có quyền Editor trên project.
+**Scenario:** A pipeline only holds a direct log-reader binding yet can impersonate a service account holding project Editor.
 
-**Trả lời:** Pipeline có đường nhận quyền gián tiếp lớn hơn. Phải rà soát quyền impersonation và quyền của service account đích, không chỉ nhìn binding trực tiếp của principal nguồn.
+**Answer:** The pipeline has a broader indirect access path. Review impersonation rights and the target service account's permissions rather than checking only direct bindings on the source principal.
 
-### Bài 5. Pod bị xóa nhưng credential còn sống
+### Exercise 5. Pod deleted while credential remains live
 
-**Tình huống:** Pod bị xóa lúc 14:00, một temporary token được cấp trước đó còn hạn tới 14:30.
+**Scenario:** A Pod is deleted at 14:00, while a previously issued temporary token remains valid until 14:30.
 
-**Trả lời:** Xóa Pod không đảm bảo token cloud bị vô hiệu hóa tức thời. Cần kiểm tra token và cơ chế revoke thực tế, thu hồi trust/binding để chặn cấp mới, giám sát TTL còn lại và xác minh quyền.
+**Answer:** Deleting the Pod does not guarantee immediate cloud token invalidation. Check token and actual revocation mechanics, revoke trusts/bindings to prevent new issuance, monitor remaining TTL, and verify permissions.
 
-### Bài 6. Refresh token khác access token thế nào?
+### Exercise 6. How do refresh tokens differ from access tokens?
 
-**Tình huống:** Một ứng dụng tuyên bố chỉ dùng access token một giờ, nhưng lưu refresh token nhiều ngày không có revocation.
+**Scenario:** An application claims it only uses one-hour access tokens, yet stores unrevoked multi-day refresh tokens.
 
-**Trả lời:** Refresh token có thể dùng xin access token mới nên thời gian quyền thực tế có thể dài hơn một giờ. Cần bảo vệ và quản lý vòng đời refresh token riêng, có cơ chế thu hồi khi người dùng Leaver hoặc có sự cố.
+**Answer:** Refresh tokens can mint fresh access tokens, extending effective access duration well beyond one hour. Protect and govern refresh token lifecycles separately, with revocation upon user Leaver or incidents.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Temporary cloud credential** là thành phần quan trọng để truy cập AWS, Azure và Google Cloud mà không phải lưu bí mật dài hạn ở mọi ứng dụng. AWS dùng STS role sessions và temporary credentials; Azure thường dùng Entra access tokens qua managed identity hoặc federation; Google Cloud dùng access tokens, workload federation và service account impersonation theo cấu hình. Kubernetes và CI/CD cung cấp identity evidence để các hệ thống cloud tin cậy khi đủ điều kiện.
+**Temporary cloud credentials** are essential for accessing AWS, Azure, and Google Cloud without embedding long-lived secrets across every application. AWS uses STS role sessions and temporary credentials; Azure commonly uses Entra access tokens via managed identities or federation; Google Cloud uses access tokens, workload federation, and service account impersonation per configuration. Kubernetes and CI/CD supply identity evidence trusted by cloud platforms when conditions hold.
 
-Để có giá trị bảo mật, credential tạm thời phải đi cùng **định danh và trust đáng tin cậy, quyền tối thiểu theo RBAC/ABAC, thời hạn và refresh an toàn, giám sát và khả năng thu hồi được kiểm chứng**. Trong vòng đời **Joiner–Mover–Leaver**, cần quản lý riêng entitlement, lần cấp credential và session đã phát hành. Chỉ khi đã xử lý các role, binding, trust, key và phiên không còn hợp lệ ở đúng cloud target, **quyền truy cập tồn dư được xác minh** và có bằng chứng kiểm toán, sự kiện JML mới được xem là hoàn tất về mặt kiểm soát truy cập.
+To provide genuine security value, temporary credentials must be paired with **trusted identities and trusts, RBAC/ABAC least privilege, safe lifetimes and refresh, monitoring, and verifiable revocation**. Within the **Joiner–Mover–Leaver** lifecycle, govern entitlements, credential issuance, and issued sessions separately. Only once invalid roles, bindings, trusts, keys, and sessions are handled at the right target clouds, **residual access is verified**, and audit evidence exists is the JML event complete from an access control perspective.

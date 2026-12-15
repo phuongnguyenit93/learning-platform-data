@@ -1,70 +1,70 @@
-# Xoay vòng khóa với khoảng chuyển tiếp giữa khóa cũ và khóa mới
+# Key Rotation with a Transition Window Between Old and New Keys
 
-## 1. Vì sao cần khoảng chuyển tiếp khi xoay vòng khóa?
+## 1. Why Is a Transition Window Needed During Key Rotation?
 
-**Xoay vòng khóa (key rotation)** là quá trình thay khóa đang dùng bằng khóa mới theo một kế hoạch có kiểm soát. Với JWT và JOSE, việc thay khóa cần phối hợp giữa bên phát hành token, bên xác minh hoặc giải mã, dịch vụ phân phối khóa và các bộ đệm JWKS ở nhiều hệ thống.
+**Key rotation** is the controlled, planned replacement of an active key with a new key. For JWT and JOSE, changing keys requires coordination across the token issuer, verifiers or decryptors, key distribution services, and JWKS caches across multiple systems.
 
-Nếu thay khóa đột ngột, có thể xảy ra hai tình huống:
+If keys are switched abruptly, two failure modes can occur:
 
-- Bên phát hành đã ký token bằng khóa mới nhưng bên nhận chưa có khóa công khai mới để xác minh.
-- Bên phát hành đã ngừng dùng khóa cũ và xóa khóa công khai cũ quá sớm, trong khi vẫn còn token được ký bằng khóa đó nhưng chưa hết hạn.
+- The issuer already signs tokens with the new key while recipients do not yet have the new public key to verify them.
+- The issuer stops using the old key and removes the old public key too early while unexpired tokens signed by that key remain in circulation.
 
-Vì vậy, một lần xoay vòng thông thường cần có **khoảng chuyển tiếp (overlap period)**. Trong khoảng này, hệ thống công bố cả khóa cũ và khóa mới; bên phát hành bắt đầu dùng khóa mới, còn bên nhận vẫn có thể xác minh token được ký bằng khóa cũ.
+Therefore, routine key rotation requires a **transition window (overlap period)**. During this window, the system publishes both old and new keys; the issuer begins signing with the new key while recipients can still verify tokens signed with the old key.
 
-Với một cặp khóa ký bất đối xứng:
+For an asymmetric signing key pair:
 
-- Khóa riêng tư cũ ngừng dùng để ký token mới tại thời điểm chuyển đổi.
-- Khóa công khai cũ tiếp tục được công bố để xác minh token cũ còn hiệu lực.
-- Khóa công khai mới được công bố trước khi bắt đầu ký bằng khóa riêng tư mới.
-- Sau khi mọi token hợp lệ dùng khóa cũ đã hết hạn theo chính sách, khóa công khai cũ mới được gỡ khỏi JWKS.
+- The old private key stops signing new tokens at cutover time.
+- The old public key remains published to verify unexpired old tokens.
+- The new public key is published before signing begins with the new private key.
+- Only after all valid tokens using the old key have expired per policy is the old public key removed from the JWKS.
 
-**Khoảng chuyển tiếp không phải là thời gian tiếp tục ký bằng cả hai khóa một cách tùy ý.** Nó là thời gian các bên xác minh chấp nhận những token đã được ký bằng khóa cũ trong khi token mới được phát hành bằng khóa mới.
+**The overlap period is not an excuse to keep signing arbitrarily with both keys.** It is the period during which verifiers continue accepting tokens previously signed with the old key while new tokens are issued using the new key.
 
-## 2. Các trạng thái của khóa trong vòng đời xoay vòng
+## 2. Key States in the Rotation Lifecycle
 
-Có thể mô hình hóa vòng đời một khóa ký như sau:
+A signing key's lifecycle can be modeled as follows:
 
-| Trạng thái | Bên phát hành | Bên xác minh | JWKS công khai |
+| State | Issuer | Verifier | Public JWKS |
 | --- | --- | --- | --- |
-| **Prepared** | Chưa ký token bằng khóa mới | Chưa cần xác minh token mới | Chưa công bố hoặc đang chuẩn bị |
-| **Published / Pre-active** | Chưa dùng khóa riêng tư mới để ký | Đã có thể lấy khóa công khai mới | Công bố khóa mới cùng khóa cũ |
-| **Active for signing** | Dùng khóa mới để ký token mới | Xác minh token bằng khóa mới và khóa cũ | Giữ cả hai khóa |
-| **Verify-only** | Không ký token mới bằng khóa cũ | Vẫn xác minh token cũ | Giữ khóa công khai cũ nếu còn cần xác minh |
-| **Retired** | Khóa cũ đã bị vô hiệu hóa cho mục đích phát hành | Không còn cần khóa cũ cho dữ liệu hợp lệ | Gỡ khóa cũ khỏi JWKS |
-| **Revoked / Compromised** | Ngừng dùng ngay | Từ chối dữ liệu phụ thuộc khóa bị lộ theo quy trình ứng phó | Gỡ hoặc đánh dấu khóa bị thu hồi, đồng thời xử lý cache |
+| **Prepared** | Not yet signing tokens with new key | Does not yet need to verify new tokens | Not yet published or in staging |
+| **Published / Pre-active** | Not yet using new private key to sign | Can already fetch new public key | New key published alongside old key |
+| **Active for signing** | Uses new key to sign new tokens | Verifies tokens with both new and old keys | Retains both keys |
+| **Verify-only** | Does not sign new tokens with old key | Continues verifying old tokens | Retains old public key if still needed for verification |
+| **Retired** | Old key disabled for issuance | No longer needs old key for valid data | Old key removed from JWKS |
+| **Revoked / Compromised** | Immediately halted | Rejects data relying on compromised key per incident response | Removed or flagged revoked, alongside cache handling |
 
-Các trạng thái này mô tả mục đích sử dụng. Một khóa có thể chuyển từ **active for signing** sang **verify-only** mà không cần xóa ngay khỏi hệ thống. Việc ngừng ký và việc ngừng xác minh là hai mốc khác nhau.
+These states describe intended usage. A key can transition from **active for signing** to **verify-only** without being deleted immediately from the system. Stopping signing and stopping verification are two distinct milestones.
 
-Không nên dùng một trường trạng thái duy nhất thay cho chính sách thực tế. Cần quản lý riêng việc khóa có được phép ký, xác minh, mã hóa hoặc giải mã hay không.
+Do not rely on a single status field in place of real enforcement policy. Separately govern whether a key is permitted to sign, verify, encrypt, or decrypt.
 
-## 3. Quy trình xoay vòng khóa ký JWS theo kế hoạch
+## 3. Planned JWS Signing Key Rotation Workflow
 
-Giả sử dịch vụ phát hành đang ký JWT bằng cặp khóa **K1** và chuẩn bị chuyển sang cặp **K2**. JWKS công khai chứa khóa xác minh tương ứng.
+Suppose the issuing service signs JWTs with key pair **K1** and prepares to transition to key pair **K2**. The public JWKS holds the corresponding verification keys.
 
 ~~~mermaid
 flowchart TD
-    A["Đang ký bằng K1"] --> B["Tạo K2 và kiểm tra khóa"]
-    B --> C["Công bố public K2 cùng public K1"]
-    C --> D["Chờ phân phối và cache JWKS cập nhật"]
-    D --> E["Chuyển issuer sang ký bằng K2"]
-    E --> F["Giữ public K1 để xác minh token cũ"]
-    F --> G["Chờ token K1 hết hạn và hết leeway"]
-    G --> H["Gỡ public K1 khỏi JWKS"]
+    A["Currently signing with K1"] --> B["Generate K2 and validate key"]
+    B --> C["Publish public K2 alongside public K1"]
+    C --> D["Wait for distribution and JWKS caches to update"]
+    D --> E["Switch issuer to sign with K2"]
+    E --> F["Keep public K1 to verify old tokens"]
+    F --> G["Wait for K1 tokens and leeway to expire"]
+    G --> H["Remove public K1 from JWKS"]
     H --> I["Retire K1"]
 ~~~
 
-### Giai đoạn 1 — Chuẩn bị khóa mới
+### Phase 1 — Prepare the New Key
 
-- Tạo K2 bằng hệ thống quản lý khóa phù hợp, chẳng hạn HSM hoặc dịch vụ quản lý khóa.
-- Kiểm tra thuật toán, độ dài khóa, mục đích sử dụng và quyền truy cập.
-- Gán một KEY ID (KID) mới, duy nhất trong tập khóa của issuer.
-- Bảo vệ khóa riêng tư K2 và chỉ cấp quyền ký cho thành phần cần thiết.
+- Generate K2 using an appropriate key management system, such as an HSM or KMS.
+- Verify algorithm, key length, intended usage, and access permissions.
+- Assign a new, unique KEY ID (KID) within the issuer's key set.
+- Protect private key K2 and grant signing permissions solely to required components.
 
-Khóa mới phải phù hợp với chính sách thuật toán của bên phát hành và bên xác minh. Không đổi thuật toán một cách ngầm định cùng lúc với đổi khóa nếu chưa có kế hoạch tương thích riêng.
+The new key must comply with both issuer and verifier algorithm policies. Do not silently change algorithms at the same time as rotating keys without a dedicated compatibility plan.
 
-### Giai đoạn 2 — Công bố khóa công khai mới trước khi sử dụng
+### Phase 2 — Pre-Publish the New Public Key Before Use
 
-Công bố JWK công khai của K2 trong JWKS, đồng thời vẫn giữ JWK công khai K1:
+Publish K2's public JWK in the JWKS while keeping K1's public JWK present:
 
 ~~~json
 {
@@ -89,44 +89,44 @@ Công bố JWK công khai của K2 trong JWKS, đồng thời vẫn giữ JWK c�
 }
 ~~~
 
-Đây là ví dụ cấu trúc; các giá trị modulus là placeholder, không phải khóa sử dụng được.
+This is a structural example; modulus values are placeholders, not usable keys.
 
-Bên nhận cần có cơ hội tải JWKS mới trước khi issuer bắt đầu phát hành token mang KID K2. Nếu bắt đầu ký bằng K2 ngay khi mới cập nhật JWKS ở máy chủ, các verifier đang giữ cache cũ có thể chưa biết K2 và từ chối token hợp lệ.
+Recipients need an opportunity to fetch the updated JWKS before the issuer begins emitting tokens carrying KID K2. If signing with K2 starts immediately upon updating the origin JWKS, verifiers holding stale caches may not recognize K2 yet and reject valid tokens.
 
-### Giai đoạn 3 — Chờ phân phối và cache cập nhật
+### Phase 3 — Wait for Distribution and Cache Updates
 
-Thời gian chờ phụ thuộc vào:
+Waiting time depends on:
 
-- Cache-Control max-age hoặc chính sách cache tương đương của JWKS.
-- Thời gian truyền bá cấu hình đến CDN, proxy và các vùng triển khai.
-- Tần suất các verifier làm mới JWKS.
-- Cách verifier xử lý ETag, Last-Modified hoặc phản hồi không thay đổi.
-- Những verifier không tuân thủ cache policy hoặc chỉ tải khóa khi khởi động.
+- JWKS `Cache-Control max-age` or equivalent caching policy.
+- Configuration propagation time to CDNs, proxies, and deployment regions.
+- How often verifiers refresh JWKS.
+- How verifiers handle `ETag`, `Last-Modified`, or unchanged responses.
+- Verifiers that ignore cache headers or load keys only at startup.
 
-Nên xác nhận khóa K2 đã xuất hiện trong JWKS được nhìn thấy từ các vùng và nhóm verifier quan trọng. Nếu có verifier không tự làm mới khóa, cần có kế hoạch cập nhật hoặc khởi động lại phù hợp trước khi phát hành token bằng K2.
+Confirm that K2 appears in the JWKS visible from critical regions and verifier groups. If any verifier does not refresh keys automatically, plan an appropriate update or restart before issuing tokens with K2.
 
-### Giai đoạn 4 — Chuyển sang ký bằng khóa mới
+### Phase 4 — Cut Over to Signing with the New Key
 
-Sau khi khóa công khai K2 đã được phân phối đủ rộng:
+Once public key K2 is sufficiently distributed:
 
-- Chuyển issuer sang dùng khóa riêng tư K2 để ký token mới.
-- Ghi KID K2 vào protected header của JWS.
-- Giữ K1 trong JWKS để xác minh các token đã được ký trước thời điểm chuyển đổi.
-- Theo dõi lỗi xác minh, số lượng token theo KID và tình trạng làm mới JWKS.
+- Switch the issuer to sign new tokens using private key K2.
+- Record KID K2 in the JWS protected header.
+- Keep K1 in the JWKS to verify tokens signed before cutover.
+- Monitor verification errors, token counts per KID, and JWKS refresh health.
 
-Từ thời điểm chuyển đổi, K1 nên ở trạng thái **verify-only**. Không tiếp tục ký token mới bằng K1 chỉ vì khóa công khai cũ vẫn còn trong JWKS.
+From cutover onward, K1 must be in **verify-only** state. Do not keep signing new tokens with K1 simply because its public key remains in the JWKS.
 
-### Giai đoạn 5 — Kết thúc overlap và gỡ khóa cũ
+### Phase 5 — End Overlap and Remove the Old Key
 
-Khi tất cả token hợp lệ được ký bằng K1 đã hết hạn theo chính sách, gỡ khóa công khai K1 khỏi JWKS. Sau đó hoàn tất quy trình retire khóa cũ theo chính sách lưu giữ, kiểm toán và quản lý bí mật.
+Once all valid tokens signed with K1 have expired per policy, remove public key K1 from the JWKS. Complete retirement of the old key according to retention, auditing, and secrets management policies.
 
-Không nên gỡ khóa cũ chỉ vì issuer đã chuyển sang K2. Cần tính đến token cũ còn hiệu lực, độ lệch đồng hồ và thời gian xử lý yêu cầu đang diễn ra.
+Do not remove the old key merely because the issuer switched to K2. Account for unexpired old tokens, clock skew, and in-flight request processing time.
 
-## 4. Tính thời điểm an toàn để gỡ khóa công khai cũ
+## 4. Calculating When It Is Safe to Remove the Old Public Key
 
-Mốc gỡ khóa cũ phải dựa trên **thời điểm hết hạn muộn nhất của token được ký bằng khóa cũ**, không chỉ dựa vào ngày đổi khóa.
+The old-key removal milestone must be based on the **latest expiration time of tokens signed with the old key**, not merely the rotation date.
 
-Nếu hệ thống có giới hạn thời hạn token tối đa, có thể ước lượng:
+If the system enforces a maximum token lifetime, estimate:
 
 ~~~text
 oldKeyRemovalTime >=
@@ -136,14 +136,14 @@ oldKeyRemovalTime >=
     + operationalSafetyMargin
 ~~~
 
-Trong đó:
+Where:
 
-- **lastOldTokenIssuedAt:** thời điểm muộn nhất issuer còn phát hành token bằng K1.
-- **maximumTokenLifetime:** thời hạn tối đa mà profile cho phép token K1 tồn tại.
-- **acceptedClockSkew:** dung sai đồng hồ mà verifier chấp nhận khi kiểm tra exp.
-- **operationalSafetyMargin:** khoảng dự phòng cho độ trễ xử lý, request đang chạy hoặc sai lệch vận hành đã được đánh giá.
+- **lastOldTokenIssuedAt:** the latest time the issuer could still issue a token using K1.
+- **maximumTokenLifetime:** the maximum lifetime permitted for K1 tokens by profile.
+- **acceptedClockSkew:** clock tolerance accepted by verifiers when checking `exp`.
+- **operationalSafetyMargin:** buffer for processing latency, in-flight requests, or assessed operational variance.
 
-Nếu biết exp lớn nhất thực tế của các token K1 đã phát hành, có thể dùng mốc đó thay cho phép tính theo thời hạn tối đa:
+If the actual maximum `exp` of all issued K1 tokens is known, use that timestamp instead of computing from maximum lifetime:
 
 ~~~text
 oldKeyRemovalTime >=
@@ -152,69 +152,69 @@ oldKeyRemovalTime >=
     + operationalSafetyMargin
 ~~~
 
-### Ví dụ tính overlap
+### Overlap Calculation Example
 
-Giả sử:
+Suppose:
 
-- Token cũ cuối cùng được phát hành lúc **12:00**.
-- Profile giới hạn thời hạn access token tối đa **15 phút**.
-- Verifier cho phép clock skew **60 giây**.
-- Đội vận hành chọn safety margin **2 phút**.
+- The last old token was issued at **12:00**.
+- The profile caps access token lifetime at **15 minutes**.
+- Verifiers permit **60 seconds** of clock skew.
+- Operations selects a **2-minute** safety margin.
 
-Khi đó:
+Then:
 
 ~~~text
-12:00 + 15 phút + 1 phút + 2 phút = 12:18
+12:00 + 15 minutes + 1 minute + 2 minutes = 12:18
 ~~~
 
-Theo các giả định trên, không nên gỡ public K1 trước **12:18**. Mốc này chỉ là ví dụ; hệ thống thực tế cần dùng giới hạn token, clock skew và thời gian xử lý của chính mình.
+Under these assumptions, public K1 should not be removed before **12:18**. This timestamp is illustrative; real systems must use their own token limits, clock skew, and processing bounds.
 
-### Nếu token không có thời hạn tối đa thì sao?
+### What If Tokens Have No Maximum Lifetime?
 
-Nếu token K1 có thể không có exp, hoặc issuer cho phép thời hạn không giới hạn, không thể tính một overlap hữu hạn an toàn chỉ từ thời điểm chuyển khóa.
+If K1 tokens can omit `exp` or the issuer allows unbounded lifetimes, a finite safe overlap cannot be calculated from cutover time alone.
 
-Cần giải quyết bằng chính sách token, chẳng hạn:
+Address this through token policy, such as:
 
-- Bắt buộc access token có exp.
-- Giới hạn thời hạn tối đa của token theo profile.
-- Dùng cơ chế thu hồi hoặc kiểm tra trạng thái khi cần.
-- Đặt một mốc ngừng chấp nhận token cũ và triển khai chính sách đó nhất quán ở mọi verifier.
+- Requiring `exp` on access tokens.
+- Capping maximum token lifetime per profile.
+- Using revocation or state checks where necessary.
+- Setting a hard cutoff date to stop accepting old tokens and rolling out that policy consistently across all verifiers.
 
-Không nên giữ khóa cũ vô thời hạn chỉ vì chưa có giới hạn thời hạn token.
+Never retain old keys indefinitely merely because token lifetimes were left unbounded.
 
-## 5. Vai trò của JWKS cache trong khoảng chuyển tiếp
+## 5. Role of the JWKS Cache During the Transition Window
 
-**JWKS (JSON Web Key Set)** là tập hợp các JWK được công bố để bên nhận tìm khóa phù hợp. Trong quá trình xoay vòng, cache JWKS ảnh hưởng trực tiếp đến thời điểm một khóa mới có thể được sử dụng và thời điểm khóa cũ có thể được gỡ.
+**JWKS (JSON Web Key Set)** is the published set of JWKs used by recipients to locate verification keys. During rotation, JWKS caches directly determine when a new key can take effect and when an old key can be removed.
 
-### Cache quá lâu có thể gây lỗi gì?
+### What Can Fail If Cache TTL Is Too Long?
 
-Nếu verifier tải JWKS trước khi K2 được công bố rồi giữ cache quá lâu, token mới có KID K2 có thể bị từ chối vì verifier chưa biết khóa này.
+If verifiers fetch the JWKS just before K2 is published and cache it for too long, new tokens carrying KID K2 may be rejected because verifiers have not learned the new key yet.
 
-### Cache quá ngắn có thể gây lỗi gì?
+### What Can Fail If Cache TTL Is Too Short?
 
-Cache quá ngắn làm tăng số lần gọi endpoint JWKS, tạo tải không cần thiết lên issuer, CDN và mạng. Khi có nhiều verifier, việc làm mới đồng thời có thể tạo ra đợt tải tăng đột biến.
+Overly short cache TTLs increase request volume to the JWKS endpoint, adding unnecessary load on the issuer, CDN, and network. With many verifiers, synchronized refreshes can cause load spikes.
 
-### Quy tắc vận hành nên có
+### Operational Rules to Follow
 
-- Công bố khóa mới trước thời điểm bắt đầu sử dụng nó.
-- Cấu hình cache lifetime có cân nhắc đến tần suất rotation và khả năng ứng phó sự cố.
-- Dùng ETag hoặc cơ chế kiểm tra phiên bản để giảm truyền dữ liệu không cần thiết.
-- Có cơ chế làm mới JWKS khi gặp KID chưa biết, nhưng phải giới hạn tần suất và gộp các yêu cầu đồng thời.
-- Không để mỗi token với KID ngẫu nhiên kích hoạt một lần tải JWKS mới; điều đó có thể bị lợi dụng gây DoS.
-- Xử lý lỗi JWKS endpoint theo chính sách rõ ràng; không chuyển sang tin khóa do token cung cấp.
-- Theo dõi phiên bản JWKS, thời điểm cập nhật thành công và số verifier đang dùng dữ liệu cũ.
+- Pre-publish the new key before starting to sign with it.
+- Configure cache lifetimes balancing rotation cadence and incident-response agility.
+- Use `ETag` or version checks to avoid redundant payload transfers.
+- Support JWKS refreshes on unknown KID, governed by rate limits and request coalescing.
+- Never allow every token with a random KID to trigger a fresh JWKS fetch; that can be abused for DoS.
+- Handle JWKS endpoint errors via explicit policy; never fall back to trusting keys supplied by the token.
+- Monitor JWKS versions, last successful update times, and the count of verifiers holding stale data.
 
-Một verifier có thể thử làm mới JWKS khi gặp KID không tìm thấy, nhưng chỉ truy cập **nguồn JWKS đã được cấu hình tin cậy**. Không dùng jku, x5u hoặc URL tùy ý từ token để tải khóa nếu profile không cho phép và không có cơ chế xác minh nguồn đó.
+A verifier may refresh the JWKS upon encountering an unknown KID, but must query **only the configured trusted JWKS source**. Never use `jku`, `x5u`, or arbitrary URLs from tokens unless explicitly permitted by profile with an origin-verification mechanism.
 
-### Cache cũ và việc gỡ khóa
+### Stale Caches and Key Removal
 
-Khi K1 bị gỡ khỏi JWKS, một verifier có thể vẫn giữ bản cache cũ chứa K1 cho đến khi cache hết hạn hoặc được làm mới. Với rotation thông thường, việc này cần được tính trong thiết kế cache và thời hạn token. Với khóa bị xâm phạm, cần xử lý mạnh hơn bằng invalidation/refresh chủ động hoặc danh sách từ chối KID, vì chờ cache hết hạn có thể quá lâu.
+When K1 is removed from the JWKS, a verifier may still hold a cached copy containing K1 until its cache expires or refreshes. For routine rotation, factor this into cache design and token lifetimes. For a compromised key, stronger controls are needed—active cache invalidation/refresh or a KID denylist—because waiting for caches to expire takes too long.
 
-## 6. KID giúp chọn khóa trong thời gian overlap
+## 6. How KID Guides Key Selection During Overlap
 
-Trong JOSE Header, KEY ID (KID) là định danh giúp bên nhận chọn khóa ứng viên từ tập khóa đã tin cậy.
+In a JOSE Header, the KEY ID (`kid`) helps the recipient pick a candidate key from its trusted key set.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -224,213 +224,213 @@ Ví dụ:
 }
 ~~~
 
-Trong overlap, JWKS có cả K1 và K2. Verifier đọc KID để tìm đúng JWK, sau đó vẫn phải kiểm tra:
+During overlap, the JWKS contains both K1 and K2. The verifier reads KID to locate the matching JWK, then still verifies:
 
-- Khóa thuộc đúng issuer hoặc trust domain.
-- Khóa phù hợp với thuật toán đã được cấu hình cho endpoint.
-- Loại khóa và mục đích sử dụng đúng, ví dụ khóa RSA dùng xác minh chữ ký.
-- Các thuộc tính JWK như use, key_ops, alg nếu profile sử dụng.
-- Signature thực sự hợp lệ trên Signing Input gốc.
+- The key belongs to the right issuer or trust domain.
+- The key matches the algorithm configured for the endpoint.
+- Key type and intended usage are right—for example, an RSA key used for signature verification.
+- JWK attributes such as `use`, `key_ops`, and `alg` when used by the profile.
+- The signature is genuinely valid over the original Signing Input.
 
-KID không phải bằng chứng mật mã và không phải bí mật. Người gửi token có thể tự ghi một KID bất kỳ vào header. Vì vậy:
+KID is neither cryptographic proof nor a secret. Any token sender can write an arbitrary KID into a header. Therefore:
 
-- Không dùng KID như đường dẫn file hoặc URL.
-- Không truy vấn một kho khóa không giới hạn bằng giá trị do token kiểm soát.
-- Không tái sử dụng KID cũ cho khóa mới khi token cũ hoặc cache cũ vẫn còn.
-- Nếu không tìm thấy KID, xử lý theo chính sách refresh có giới hạn rồi từ chối nếu vẫn không tìm thấy.
+- Never use KID as a file path or URL.
+- Never query an unbounded keystore using a token-controlled value.
+- Never reuse an old KID for a new key while old tokens or caches remain active.
+- If a KID is missing, execute rate-limited refresh per policy and reject if still absent.
 
-Dùng KID duy nhất cho từng phiên bản khóa giúp tránh trường hợp verifier chọn nhầm khóa trong thời gian chuyển tiếp.
+Assigning a unique KID per key version prevents verifiers from selecting the wrong key during transitions.
 
-## 7. Quản lý khóa riêng tư và khóa công khai khi rotation
+## 7. Managing Private and Public Keys During Rotation
 
-Với chữ ký bất đối xứng, hai loại khóa có vòng đời sử dụng khác nhau:
+With asymmetric signatures, the two key halves have distinct operational lifecycles:
 
-| Thời điểm | Khóa riêng tư cũ K1 | Khóa công khai cũ K1 | Khóa riêng tư mới K2 | Khóa công khai mới K2 |
+| Stage | Old Private Key K1 | Old Public Key K1 | New Private Key K2 | New Public Key K2 |
 | --- | --- | --- | --- | --- |
-| Trước rotation | Ký token | Xác minh token | Được chuẩn bị, chưa ký | Chưa công bố |
-| Pre-publish K2 | Vẫn ký token cũ | Xác minh token cũ | Chưa ký | Được công bố |
-| Sau cutover | Ngừng ký | Xác minh token cũ | Ký token mới | Xác minh token mới |
-| Trong overlap | Không được dùng để ký | Tiếp tục xác minh token cũ | Đang ký | Đang xác minh |
-| Sau overlap | Retire/disable và xử lý lưu giữ | Gỡ khỏi JWKS | Tiếp tục ký | Tiếp tục xác minh |
+| Before rotation | Signs tokens | Verifies tokens | Prepared, not signing | Not yet published |
+| Pre-publish K2 | Still signs old tokens | Verifies old tokens | Not signing | Published |
+| After cutover | Stops signing | Verifies old tokens | Signs new tokens | Verifies new tokens |
+| During overlap | Must not be used to sign | Continues verifying old tokens | Actively signing | Actively verifying |
+| After overlap | Retired/disabled and handled per retention | Removed from JWKS | Continues signing | Continues verifying |
 
-Khóa riêng tư K1 không cần tiếp tục được cấp cho issuer chỉ vì public K1 còn cần cho xác minh. Có thể vô hiệu hóa quyền ký và giữ bản lưu trữ được kiểm soát theo yêu cầu kiểm toán hoặc khôi phục, nếu chính sách cho phép.
+Private key K1 does not need to stay provisioned to the issuer just because public K1 is still needed for verification. Signing permissions can be disabled while retaining controlled archival storage if permitted by audit or recovery policy.
 
-**Không bao giờ đưa private key vào JWKS công khai.** JWK công khai cho RSA chỉ chứa thành phần công khai; EC hoặc OKP chỉ công bố các thành phần public tương ứng. JWK chứa khóa đối xứng với trường k là bí mật và không được công bố tại endpoint JWKS công khai.
+**Never place private keys in a public JWKS.** A public RSA JWK contains only public components; EC or OKP publish only their corresponding public components. A JWK containing a symmetric key with field `k` is a secret and must never be published on a public JWKS endpoint.
 
-## 8. Xoay vòng khóa cho JWE có khác JWS không?
+## 8. Does Key Rotation for JWE Differ from JWS?
 
-Có. JWS thường dùng khóa ký để phát hành và khóa xác minh để kiểm tra chữ ký. Với JWE, cần phân biệt khóa dùng để mã hóa hoặc thiết lập CEK với khóa dùng để giải mã.
+Yes. JWS uses a signing key for issuance and a verification key for signature checks. For JWE, distinguish keys used to encrypt or establish the CEK from keys used to decrypt.
 
-### Rotation khóa nhận JWE
+### JWE Recipient Key Rotation
 
-Giả sử bên gửi mã hóa cho khóa công khai của bên nhận:
+Suppose senders encrypt to a recipient's public key:
 
-1. Bên nhận tạo cặp khóa mới K2.
-2. Công bố public K2 trong JWKS cùng public K1.
-3. Bên gửi tải hoặc cập nhật danh sách khóa và bắt đầu mã hóa thông điệp mới cho K2.
-4. Bên nhận giữ private K1 để giải mã các JWE cũ còn cần xử lý.
-5. Sau khi hết thời hạn thông điệp, retry window và retention window được phép, private K1 mới được retire.
+1. The recipient generates a new key pair K2.
+2. Publishes public K2 in the JWKS alongside public K1.
+3. Senders fetch or update their key list and begin encrypting new messages to K2.
+4. The recipient retains private K1 to decrypt older JWEs still needing processing.
+5. Only after message lifetimes, retry windows, and allowed retention windows expire is private K1 retired.
 
-Với JWE, bên nhận có thể cần giữ **khóa riêng tư cũ để giải mã dữ liệu đã mã hóa trước cutover**. Đây là vòng đời khác với khóa riêng tư ký JWS, vốn có thể ngừng ký ngay khi chuyển đổi trong khi public key cũ vẫn dùng xác minh.
+With JWE, the recipient may need to keep the **old private key to decrypt data encrypted before cutover**. This lifecycle differs from a JWS signing private key, which can stop signing immediately at cutover while the old public key continues verifying.
 
-### Khi nào gỡ public key cũ khỏi JWKS JWE?
+### When to Remove the Old Public Key from a JWE JWKS
 
-Nếu bên gửi dùng JWKS để chọn public key mã hóa, public K1 nên được gỡ hoặc đánh dấu không còn dùng cho mã hóa mới khi đã chuyển tất cả sender sang K2. Tuy nhiên, việc giữ hoặc gỡ public K1 cho sender phụ thuộc hợp đồng phân phối khóa và khả năng sender còn dùng cache cũ.
+If senders rely on a JWKS to select encryption public keys, public K1 should be removed or marked deprecated for new encryption once all senders have moved to K2. However, keeping or removing public K1 for senders depends on key-distribution contracts and whether senders still hold stale caches.
 
-Bên nhận vẫn phải giữ private K1 trong khoảng cần giải mã các ciphertext cũ, ngay cả khi public K1 không còn được công bố cho việc mã hóa mới.
+The recipient must still keep private K1 for as long as older ciphertexts require decryption, even after public K1 is no longer advertised for new encryption.
 
-### Khóa JWE bị xâm phạm
+### Compromised JWE Keys
 
-Nếu private key giải mã K1 bị lộ, kẻ tấn công có thể giải mã những ciphertext đã thu thập được và được mã hóa cho K1. Xoay vòng khóa chỉ bảo vệ dữ liệu mới sau khi sender chuyển sang K2; nó không thể làm cho ciphertext cũ đã bị thu thập trở nên bí mật trở lại.
+If decryption private key K1 leaks, an attacker can decrypt any previously captured ciphertexts encrypted to K1. Rotating keys protects only new data encrypted after senders switch to K2; it cannot restore confidentiality to previously captured ciphertexts.
 
-Cần đánh giá việc ngừng nhận ciphertext dùng K1, tái mã hóa dữ liệu lưu trữ bằng khóa mới, thu hồi khóa và xử lý dữ liệu có thể đã bị lộ. Quyết định giữ private K1 để giải mã dữ liệu cũ phải được cân nhắc với rủi ro tiếp tục giữ khóa đã bị xâm phạm.
+Assess halting receipt of K1 ciphertexts, re-encrypting stored data under a new key, revoking keys, and handling potentially exposed data. Retaining compromised private K1 to decrypt legacy data must be weighed against the ongoing risk of holding a compromised key.
 
-## 9. Xoay vòng khóa HMAC có khác không?
+## 9. Does HMAC Key Rotation Differ?
 
-Với thuật toán đối xứng như HS256, bên phát hành và bên xác minh dùng **cùng một secret**. Không thể công bố secret này trong JWKS công khai.
+With symmetric algorithms such as HS256, issuer and verifier share **the same secret**. This secret cannot be published in a public JWKS.
 
-Quy trình rotation HMAC thường cần phối hợp giữa tất cả issuer và verifier:
+HMAC rotation typically requires coordination across all issuers and verifiers:
 
-1. Tạo secret mới K2 trong kho bí mật.
-2. Phân phối K2 an toàn đến tất cả verifier trước khi issuer dùng nó.
-3. Cấu hình verifier chấp nhận K1 và K2 trong khoảng overlap.
-4. Chuyển issuer sang ký token mới bằng K2 và ghi KID K2.
-5. Tiếp tục xác minh token K1 còn hiệu lực bằng K1.
-6. Sau khi token K1 hết hạn theo chính sách, xóa K1 khỏi tất cả issuer/verifier và hoàn tất retire.
+1. Generate a new secret K2 in the secrets vault.
+2. Securely distribute K2 to all verifiers before the issuer uses it.
+3. Configure verifiers to accept both K1 and K2 during the overlap window.
+4. Switch the issuer to sign new tokens with K2 and set KID K2.
+5. Continue verifying unexpired K1 tokens using K1.
+6. After K1 tokens expire per policy, remove K1 from all issuers/verifiers and complete retirement.
 
-Vì mọi bên giữ secret HMAC đều có thể tạo MAC hợp lệ, phạm vi tin cậy của HS256 khác với chữ ký bất đối xứng. Cần hạn chế số thành phần được quyền giữ secret và không chia sẻ secret qua endpoint JWKS công khai.
+Because every holder of an HMAC secret can forge valid MACs, HS256 has a different trust scope from asymmetric signatures. Restrict which components hold the secret and never expose it on a public JWKS endpoint.
 
-## 10. Rotation định kỳ và rotation khẩn cấp khi khóa bị lộ
+## 10. Scheduled Rotation vs. Emergency Rotation on Compromise
 
-Hai tình huống này cần quy trình khác nhau.
+These two situations require distinct workflows.
 
-### Rotation định kỳ
+### Scheduled Rotation
 
-Mục tiêu là chuyển đổi không gián đoạn:
+The goal is zero-downtime transition:
 
-- Pre-publish khóa mới.
-- Chờ phân phối và cache cập nhật.
-- Chuyển phát hành sang khóa mới.
-- Giữ khóa cũ để xác minh hoặc giải mã dữ liệu còn hiệu lực.
-- Gỡ khóa cũ sau khi hết thời hạn chấp nhận.
+- Pre-publish the new key.
+- Wait for distribution and cache updates.
+- Cut over issuance to the new key.
+- Retain the old key to verify or decrypt still-valid data.
+- Remove the old key after the acceptance window expires.
 
-Trong trường hợp này, overlap giúp duy trì khả năng xử lý token hợp lệ đã phát hành trước cutover.
+Here, overlap preserves continuity for valid tokens issued prior to cutover.
 
-### Rotation khẩn cấp do compromise
+### Emergency Rotation Due to Compromise
 
-Nếu private key ký K1 bị lộ, không nên giữ K1 trong trạng thái verify-only chỉ để duy trì overlap như rotation định kỳ. Kẻ tấn công có thể tạo token mới với chữ ký hợp lệ bằng khóa đã bị lộ.
+If signing private key K1 leaks, never keep K1 in verify-only mode just to preserve overlap like a scheduled rotation. An attacker can mint fresh tokens with valid signatures using the leaked key.
 
-Quy trình ứng phó cần cân nhắc:
+Response steps to consider:
 
-1. Ngừng ký ngay bằng K1 và vô hiệu hóa quyền truy cập vào private key bị lộ.
-2. Tạo K2 và chuyển issuer sang ký bằng K2 theo quy trình khẩn cấp.
-3. Gỡ K1 khỏi JWKS hoặc đánh dấu bị thu hồi theo cơ chế mà tất cả verifier thực sự kiểm tra.
-4. Chủ động làm mới cache JWKS, phát tín hiệu invalidation hoặc cập nhật denylist KID ở các verifier.
-5. Từ chối token ký bằng K1, kể cả token có exp chưa đến, nếu chính sách ứng phó xác định khóa đã mất tin cậy.
-6. Đánh giá token và dữ liệu đã phát hành trong thời gian khóa có thể bị lộ; cân nhắc yêu cầu xác thực lại hoặc thu hồi phiên.
-7. Kiểm tra log, phạm vi truy cập khóa và nguyên nhân compromise; lưu bằng chứng phục vụ điều tra.
+1. Immediately halt signing with K1 and revoke access to the compromised private key.
+2. Generate K2 and switch the issuer to sign with K2 via emergency procedures.
+3. Remove K1 from the JWKS or mark it revoked using a mechanism every verifier actively checks.
+4. Actively refresh JWKS caches, push invalidation signals, or update KID denylists at verifiers.
+5. Reject tokens signed with K1—even if `exp` has not passed—if incident policy deems trust lost.
+6. Assess tokens and data issued during the potential exposure window; consider requiring re-authentication or revoking sessions.
+7. Audit logs, key access scope, and root cause of compromise; preserve forensic evidence.
 
-Chỉ xóa K1 khỏi JWKS là chưa đủ nếu verifier vẫn giữ cache cũ và tiếp tục chấp nhận chữ ký bằng K1. Với sự cố compromise, cần cơ chế từ chối khóa bị thu hồi độc lập với cache thông thường hoặc một cách bảo đảm verifier cập nhật ngay.
+Merely deleting K1 from the JWKS is insufficient if verifiers keep stale caches and continue accepting K1 signatures. In a compromise, you need a revocation mechanism independent of normal caches or a guaranteed immediate verifier update path.
 
-Ngoài ra, chữ ký hợp lệ từ K1 không thể phân biệt token thật do issuer tạo với token giả do kẻ tấn công tạo sau khi có private key. Khi khóa ký đã bị lộ, phải xem xét toàn bộ token được xác thực bằng khóa đó trong khoảng rủi ro.
+Furthermore, a valid K1 signature cannot distinguish a legitimate issuer token from an attacker's forged token created after stealing the private key. When a signing key leaks, all tokens validated by that key during the exposure window are suspect.
 
-## 11. Ví dụ timeline cho rotation không gián đoạn
+## 11. Timeline Example for Zero-Downtime Rotation
 
-Giả sử hệ thống dùng JWS RS256, có JWKS cache tối đa 5 phút và access token có thời hạn tối đa 15 phút.
+Suppose a system uses JWS RS256 with a maximum 5-minute JWKS cache and a maximum 15-minute access token lifetime.
 
 ~~~text
-11:50  Công bố public K2 trong JWKS; public K1 vẫn còn.
-11:50-11:56  Chờ cache và các verifier cập nhật; kiểm tra K2 đã được nhìn thấy.
-12:00  Issuer chuyển sang ký token mới bằng private K2.
-12:00 trở đi  Verifier xác minh token K2 bằng public K2 và token cũ bằng public K1.
-12:15  Token K1 cuối cùng có thể hết hạn theo max lifetime (giả sử phát hành cuối lúc 12:00).
-12:16  Cộng 60 giây clock skew.
-12:18  Cộng 2 phút safety margin; có thể xem xét gỡ public K1 nếu không còn yêu cầu xử lý nào khác.
+11:50       Publish public K2 in JWKS; public K1 remains.
+11:50-11:56 Wait for caches and verifiers to update; verify K2 visibility.
+12:00       Issuer switches to sign new tokens with private K2.
+12:00+      Verifiers verify K2 tokens with public K2 and older tokens with public K1.
+12:15       Last K1 token may expire per max lifetime (assuming last issued at 12:00).
+12:16       Add 60 seconds clock skew.
+12:18       Add 2 minutes safety margin; consider removing public K1 if no in-flight requests remain.
 ~~~
 
-Các mốc trên minh họa cách tính. Thời gian chờ pre-publish và thời điểm gỡ khóa phải dựa trên cache thực tế, giới hạn exp, clock skew, request đang chạy và chính sách của từng verifier.
+These milestones illustrate the calculation. Pre-publish wait times and key-removal timestamps must reflect actual caches, `exp` limits, clock skew, in-flight requests, and each verifier's policy.
 
-## 12. Theo dõi và kiểm thử trong quá trình overlap
+## 12. Monitoring and Testing During Overlap
 
-Trong khoảng chuyển tiếp, cần quan sát được trạng thái của cả khóa cũ và khóa mới.
+During transition, maintain visibility into both old and new keys.
 
-### Chỉ số nên theo dõi
+### Metrics to Monitor
 
-- Số token được phát hành theo từng KID.
-- Số lần xác minh thành công/thất bại theo KID.
-- Số verifier đã tải phiên bản JWKS chứa khóa mới.
-- Tần suất refresh JWKS và lỗi kết nối endpoint.
-- Số lần KID không tìm thấy và số lần refresh được kích hoạt.
-- Token còn hiệu lực được ký bằng khóa cũ, nếu issuer có thể thống kê an toàn.
-- Số yêu cầu còn cần giải mã bằng khóa JWE cũ.
+- Token issuance counts by KID.
+- Verification success/failure counts by KID.
+- Count of verifiers that have fetched the JWKS version containing the new key.
+- JWKS refresh frequency and endpoint connection errors.
+- Unknown KID counts and triggered refresh counts.
+- Unexpired tokens signed with the old key, if the issuer can safely track statistics.
+- Requests still requiring decryption with an old JWE key.
 
-Không ghi nguyên token hoặc private key vào log. KID, issuer, mã lỗi và timestamp thường đủ để chẩn đoán rotation nếu được ghi theo chính sách bảo vệ log.
+Never log raw tokens or private keys. KID, issuer, error codes, and timestamps are normally sufficient to diagnose rotation when logged under log-protection policies.
 
-### Kiểm thử trước và sau cutover
+### Testing Before and After Cutover
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Token K1 trước cutover, còn hạn | Xác minh thành công trong overlap |
-| Token K2 sau cutover | Xác minh thành công sau khi verifier nhận K2 |
-| Verifier cache JWKS cũ và gặp K2 | Refresh nguồn JWKS tin cậy theo giới hạn rồi xác minh |
-| Token có KID không tồn tại | Refresh có kiểm soát, sau đó từ chối |
-| Token K1 đã hết hạn | Từ chối dù public K1 vẫn còn trong JWKS |
-| K1 đã gỡ sau overlap | Không còn token hợp lệ nào cần K1 |
-| Token ký bằng K1 sau khi K1 bị compromise | Từ chối theo chính sách thu hồi khẩn cấp |
-| JWE cũ trong retention window | Giải mã bằng private key cũ nếu khóa chưa bị thu hồi và chính sách cho phép |
-| JWE mới sau cutover | Giải mã bằng private key mới |
+| Pre-cutover K1 token, unexpired | Verified successfully during overlap |
+| Post-cutover K2 token | Verified successfully after verifiers receive K2 |
+| Verifier has stale JWKS cache and sees K2 | Refreshes trusted JWKS within limits, then verifies |
+| Token with nonexistent KID | Controlled refresh, then rejected |
+| Expired K1 token | Rejected even though public K1 remains in JWKS |
+| K1 removed after overlap | No valid tokens still require K1 |
+| Token signed with K1 after K1 compromise | Rejected per emergency revocation policy |
+| Old JWE within retention window | Decrypted with old private key if unrevoked and allowed by policy |
+| New JWE after cutover | Decrypted with new private key |
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Bắt đầu ký bằng khóa mới trước khi công bố public key | Verifier cache cũ không tìm thấy KID mới | Pre-publish và chờ phân phối |
-| Xóa public key cũ ngay khi chuyển issuer | Token cũ còn hạn bị từ chối | Giữ public key cũ đến hết thời hạn chấp nhận |
-| Tiếp tục ký bằng private key cũ trong overlap không có lý do | Kéo dài thời gian phụ thuộc khóa cũ | Chuyển issuer sang khóa mới tại cutover |
-| Không giới hạn lifetime của token | Không xác định được lúc an toàn để gỡ khóa cũ | Bắt buộc exp và giới hạn thời hạn tối đa |
-| Bỏ qua JWKS cache | Một số verifier dùng tập khóa cũ | Xây dựng chính sách cache/refresh và kiểm thử đa vùng |
-| Tự tải khóa từ URL trong token | Kẻ tấn công có thể điều khiển nguồn khóa | Dùng issuer/JWKS URI đã cấu hình tin cậy |
-| Tái sử dụng KID cho khóa mới | Cache cũ có thể ánh xạ KID sang khóa sai | Gán KID mới, duy nhất và không tái sử dụng |
-| Đưa private hoặc symmetric key vào JWKS công khai | Lộ bí mật ký/giải mã | Chỉ công bố public JWK; giữ secret trong kho bảo mật |
-| Giữ khóa bị compromise để duy trì overlap | Token giả mạo vẫn có thể được chấp nhận | Thu hồi khóa và buộc verifier từ chối KID bị lộ |
-| Gỡ private JWE key quá sớm | Không giải mã được ciphertext cũ còn cần xử lý | Giữ private key trong retention window theo chính sách |
-| Giữ private JWE key bị lộ quá lâu | Tăng khả năng giải mã dữ liệu cũ bị thu thập | Xử lý incident, cân nhắc thu hồi và tái mã hóa |
+| Signing with the new key before publishing the public key | Verifiers with stale caches cannot find the new KID | Pre-publish and wait for propagation |
+| Deleting the old public key immediately upon issuer cutover | Unexpired old tokens are rejected | Retain old public key through the acceptance window |
+| Continuing to sign with the old private key during overlap unnecessarily | Extends dependency on the old key | Switch the issuer fully to the new key at cutover |
+| Allowing unbounded token lifetimes | Impossible to compute a safe old-key removal time | Mandate `exp` and cap maximum lifetimes |
+| Ignoring JWKS caches | Some verifiers remain on old key sets | Establish cache/refresh policy and test multi-region |
+| Fetching keys from URLs inside tokens | Attackers can control the key source | Use trusted configured issuer/JWKS URIs |
+| Reusing an old KID for a new key | Stale caches map the KID to the wrong key | Assign a new, unique, non-reused KID |
+| Putting private or symmetric keys in public JWKS | Leaks signing/decryption secrets | Publish strictly public JWKs; keep secrets in vaults |
+| Retaining a compromised key to preserve overlap | Forged tokens continue to be accepted | Revoke the key and force verifiers to reject the leaked KID |
+| Removing a JWE private key too early | Cannot decrypt older ciphertexts still needing processing | Retain private keys through the policy retention window |
+| Retaining a compromised JWE private key too long | Extends exposure of captured historical ciphertexts | Handle incident, consider revocation and re-encryption |
 
-## 14. Checklist triển khai rotation
+## 14. Rotation Implementation Checklist
 
-**Trước cutover**
+**Before cutover**
 
-- [ ] Xác định lý do rotation và loại khóa: JWS signing, JWE recipient hay HMAC.
-- [ ] Tạo khóa mới và kiểm tra thuật toán, mục đích sử dụng, quyền truy cập.
-- [ ] Gán KID mới, không trùng với khóa đang hoạt động hoặc khóa còn trong overlap.
-- [ ] Công bố public key mới trước khi sử dụng; không đưa private/symmetric secret vào public JWKS.
-- [ ] Kiểm tra JWKS từ các vùng, CDN và nhóm verifier quan trọng.
-- [ ] Xác nhận chính sách cache, refresh, ETag và xử lý unknown KID.
+- [ ] Identify rotation reason and key role: JWS signing, JWE recipient, or HMAC.
+- [ ] Generate the new key and verify algorithm, intended usage, and access controls.
+- [ ] Assign a new KID that does not collide with active or overlapping keys.
+- [ ] Pre-publish the new public key before use; exclude private/symmetric secrets from public JWKS.
+- [ ] Verify JWKS across critical regions, CDNs, and verifier groups.
+- [ ] Confirm caching, refresh, ETag, and unknown-KID policies.
 
-**Trong overlap**
+**During overlap**
 
-- [ ] Chuyển issuer sang khóa mới tại một thời điểm cutover được ghi nhận.
-- [ ] Dừng ký bằng private key cũ.
-- [ ] Giữ public key cũ để xác minh token cũ còn hiệu lực.
-- [ ] Theo dõi token theo KID, lỗi xác minh và tình trạng JWKS cache.
-- [ ] Giữ private JWE key cũ nếu còn ciphertext hợp lệ cần giải mã.
-- [ ] Không nới lỏng kiểm tra issuer, audience, exp, thuật toán hoặc loại khóa.
+- [ ] Switch the issuer to the new key at a recorded cutover timestamp.
+- [ ] Stop signing with the old private key.
+- [ ] Retain the old public key to verify unexpired old tokens.
+- [ ] Monitor tokens by KID, verification errors, and JWKS cache state.
+- [ ] Retain the old JWE private key if valid ciphertexts still need decryption.
+- [ ] Never relax checks for issuer, audience, `exp`, algorithm, or key type.
 
-**Kết thúc rotation**
+**Completing rotation**
 
-- [ ] Tính mốc hết hạn muộn nhất của token cũ cộng clock skew và safety margin.
-- [ ] Xác nhận không còn yêu cầu hợp lệ cần khóa cũ.
-- [ ] Gỡ public signing key cũ khỏi JWKS hoặc gỡ khóa mã hóa cũ khỏi danh sách dùng cho mã hóa mới.
-- [ ] Retire/disable khóa cũ và xử lý lưu giữ hoặc hủy theo chính sách.
-- [ ] Xác nhận tất cả verifier đã cập nhật và không còn phụ thuộc vào khóa cũ.
+- [ ] Compute latest old-token expiration plus clock skew and safety margin.
+- [ ] Confirm no valid requests still rely on the old key.
+- [ ] Remove the old public signing key from JWKS or remove the old encryption key from new-encryption lists.
+- [ ] Retire/disable the old key and handle retention or destruction per policy.
+- [ ] Confirm all verifiers have updated and no longer depend on the old key.
 
-**Ghi nhớ:** Rotation an toàn cần công bố khóa mới trước khi sử dụng, chuyển issuer sang khóa mới, giữ khóa cũ đúng thời gian để xử lý dữ liệu còn hiệu lực và chỉ retire khi đã hết nhu cầu. Với JWS, public key cũ thường tiếp tục xác minh token cũ sau khi private key ngừng ký. Với JWE, private key cũ có thể còn cần để giải mã ciphertext cũ. Rotation định kỳ dùng overlap để duy trì dịch vụ; rotation do compromise phải thu hồi niềm tin và buộc verifier từ chối khóa bị lộ, kể cả khi token chưa hết hạn.
+**Remember:** Safe rotation requires pre-publishing the new key before use, switching the issuer to the new key, keeping the old key just long enough to process unexpired data, and retiring it once no longer needed. For JWS, the old public key continues verifying old tokens after the private key stops signing. For JWE, the old private key may still be needed to decrypt older ciphertexts. Scheduled rotation uses overlap to maintain continuity; compromise rotation must revoke trust immediately and force verifiers to reject the leaked key, even for unexpired tokens.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 7517 — JSON Web Key (JWK):** biểu diễn khóa, JWK Set và thuộc tính KID, use, key_ops.
-- **RFC 7515 — JSON Web Signature (JWS):** chữ ký JWS, protected header và xác minh bằng khóa.
-- **RFC 7516 — JSON Web Encryption (JWE):** quản lý khóa, mã hóa và giải mã JWE.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán chữ ký, MAC, quản lý khóa và mã hóa nội dung.
-- **RFC 8725 — JSON Web Token Best Current Practices:** chính sách thuật toán, khóa tin cậy và xác minh JWT an toàn.
-- **RFC 9111 — HTTP Caching:** hành vi cache HTTP có liên quan đến phân phối JWKS.
+- **RFC 7517 — JSON Web Key (JWK):** key representation, JWK Set, and `kid`, `use`, `key_ops` attributes.
+- **RFC 7515 — JSON Web Signature (JWS):** JWS signatures, protected header, and key verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** JWE key management, encryption, and decryption.
+- **RFC 7518 — JSON Web Algorithms (JWA):** algorithms for signatures, MACs, key management, and content encryption.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm policy, trusted keys, and secure JWT verification.
+- **RFC 9111 — HTTP Caching:** HTTP caching behavior relevant to JWKS distribution.

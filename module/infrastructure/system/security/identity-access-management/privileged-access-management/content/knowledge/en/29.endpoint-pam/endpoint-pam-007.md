@@ -1,94 +1,94 @@
 # Elevation by ticket
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Trong Endpoint PAM, **elevation by ticket** là cách cấp quyền nâng đặc quyền có thời hạn dựa trên một yêu cầu công việc đã được kiểm tra. Ticket cung cấp lý do nghiệp vụ và ngữ cảnh; hệ thống PAM quyết định có cấp quyền hay không, cấp cho ai, trên endpoint nào, đối với thao tác nào và trong bao lâu.
+In Endpoint PAM, **elevation by ticket** is a way to grant time-bound elevated privileges based on a verified work request. The ticket supplies business justification and context; the PAM system decides whether to grant privileges, to whom, on which endpoint, for which operation, and for how long.
 
-Ví dụ, kỹ sư cần cài một trình điều khiển đã được kiểm thử trên máy trạm dành cho phòng thí nghiệm. Tài khoản thông thường không có quyền cài đặt. Kỹ sư mở ticket, ghi rõ máy đích, gói cài đặt và cửa sổ thực hiện. Sau khi yêu cầu được phê duyệt theo chính sách, agent Endpoint PAM cho phép chạy đúng trình cài đặt với quyền cần thiết trong một khoảng thời gian ngắn.
+For example, an engineer needs to install a tested driver on a lab workstation. Their regular account lacks installation privileges. The engineer opens a ticket specifying the target machine, installer package, and execution window. After the request is approved under policy, the Endpoint PAM agent allows running that exact installer with required privileges for a short period.
 
-Điểm quan trọng là **ticket không tự trở thành quyền quản trị**. Một mã ticket hợp lệ hoặc một dòng mô tả “đã được duyệt” chưa đủ để cho phép elevation. Quyết định cấp quyền phải dựa trên nguồn phê duyệt đáng tin cậy và các ràng buộc mà PAM có thể thực thi.
+The key point is that **a ticket does not automatically become administrative privilege**. A valid ticket ID or a description saying "approved" is insufficient to allow elevation. Grant decisions must rely on a trusted approval source and constraints that PAM can enforce.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt ticket, phê duyệt nghiệp vụ và quyền elevation.
-- Thiết kế yêu cầu nâng quyền gắn với người dùng, endpoint, thao tác và thời hạn.
-- Xử lý thay đổi ticket, yêu cầu lặp, mất kết nối và tình huống khẩn cấp.
-- Xác định bằng chứng cần lưu để điều tra và kiểm toán.
-- Đánh giá một quy trình elevation có thực sự đáp ứng least privilege, JIT và JEA hay không.
+- Distinguish a ticket, business approval, and elevation privileges.
+- Design elevation requests bound to user, endpoint, operation, and expiration.
+- Handle ticket changes, repeated requests, connectivity loss, and emergency situations.
+- Identify evidence to retain for investigation and auditing.
+- Evaluate whether an elevation workflow genuinely satisfies least privilege, JIT, and JEA.
 
-Bài học tập trung vào endpoint do tổ chức quản lý. Các tên trạng thái, trường dữ liệu và mã giả bên dưới là mô hình minh họa, không phải API hay cấu hình của một sản phẩm cụ thể.
+This lesson focuses on organization-managed endpoints. State names, data fields, and pseudocode below are illustrative models, not the API or configuration of any specific product.
 
-## 2. Ticket giải quyết vấn đề gì?
+## 2. What problem does a ticket solve?
 
-### 2.1. Khoảng trống giữa nhu cầu công việc và quyền hệ thống
+### 2.1. The gap between work need and system privileges
 
-Một yêu cầu quyền thường xuất hiện dưới dạng: “Cho tôi quyền admin để xử lý sự cố”. Câu này chưa đủ thông tin để quyết định an toàn:
+A privilege request often arrives as: "Give me admin rights to fix an incident." That sentence lacks sufficient information for a safe decision:
 
-- Sự cố nào cần xử lý?
-- Có đúng người đang phụ trách công việc không?
-- Máy nào cần can thiệp?
-- Thao tác cụ thể nào đòi hỏi quyền cao?
-- Công cụ hoặc gói cài đặt nào được sử dụng?
-- Bao giờ quyền phải hết hiệu lực?
-- Ai chịu trách nhiệm phê duyệt và kiểm tra kết quả?
+- Which incident needs handling?
+- Is the right person assigned to the work?
+- Which machine needs intervention?
+- Which specific operation demands high privileges?
+- Which tool or installer package will be used?
+- When must the privilege expire?
+- Who is accountable for approving and verifying results?
 
-Ticket giúp tập hợp những thông tin này thành một hồ sơ có vòng đời. PAM sử dụng hồ sơ đó làm một đầu vào để áp chính sách truy cập, đồng thời tạo liên kết giữa thay đổi trên endpoint và công việc được cho phép.
+A ticket helps consolidate this information into a record with a lifecycle. PAM uses that record as an input to apply access policies, while creating a link between endpoint changes and authorized work.
 
-### 2.2. Ba lớp cần tách biệt
+### 2.2. Three layers to separate
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Yêu cầu công việc | Vì sao cần thao tác? | Khắc phục lỗi thiết bị theo incident |
-| Phê duyệt | Ai chấp nhận việc gì, trong phạm vi nào? | Chủ sở hữu endpoint duyệt cài gói đã xác định |
-| Thực thi elevation | Endpoint cho phép hành động nào? | Agent cho chạy một installer cụ thể với quyền cao trong 20 phút |
+| Work request | Why is the operation needed? | Resolving device failure under incident |
+| Approval | Who accepts what, within which scope? | Endpoint owner approves installing a defined package |
+| Elevation enforcement | Which action does the endpoint permit? | Agent lets a specific installer run elevated for 20 minutes |
 
-Một ticket đang mở chỉ chứng minh rằng có hồ sơ công việc. Nó không chứng minh yêu cầu đã được duyệt. Một phê duyệt nghiệp vụ cũng chưa đảm bảo endpoint thực thi đúng phạm vi: nếu PAM chỉ thêm người dùng vào nhóm quản trị cục bộ, người đó có thể thực hiện nhiều hành động hơn thao tác ghi trong ticket.
+An open ticket proves only that a work record exists. It does not prove the request was approved. A business approval also does not guarantee the endpoint enforces the exact scope: if PAM simply adds the user to the local administrators group, they can perform many more actions than the operation written in the ticket.
 
-Vì vậy, chất lượng của elevation by ticket phụ thuộc đồng thời vào quy trình phê duyệt và khả năng giới hạn quyền tại endpoint.
+Therefore, the quality of elevation by ticket depends simultaneously on the approval workflow and the ability to restrict privileges on the endpoint.
 
-## 3. Mô hình thành phần và trách nhiệm
+## 3. Component and responsibility model
 
-Một triển khai điển hình có các thành phần sau:
+A typical deployment includes the following components:
 
-| Thành phần hoặc vai trò | Trách nhiệm |
+| Component or role | Responsibility |
 |---|---|
-| Người yêu cầu | Mô tả công việc, chọn endpoint và thao tác, cung cấp thời gian dự kiến |
-| Người phê duyệt | Xác nhận nhu cầu, phạm vi và rủi ro trong giới hạn thẩm quyền |
-| Hệ thống ticket | Lưu hồ sơ, trạng thái, phiên bản và lịch sử phê duyệt |
-| Bộ quyết định PAM | Kiểm tra chính sách, danh tính, phạm vi và thời hạn; cấp hoặc từ chối grant |
-| Agent trên endpoint | Kiểm tra grant và thực thi elevation theo giới hạn được hỗ trợ |
-| Hệ thống thu thập bằng chứng | Liên kết sự kiện từ ticket, PAM và endpoint để tra cứu |
-| Nhóm vận hành hoặc an ninh | Theo dõi bất thường, xử lý lỗi thu hồi và rà soát ngoại lệ |
+| Requester | Describes work, chooses endpoint and operation, supplies expected timing |
+| Approver | Confirms need, scope, and risk within their authority limits |
+| Ticketing system | Stores record, state, version, and approval history |
+| PAM decision engine | Checks policy, identity, scope, and duration; issues or denies grants |
+| Endpoint agent | Verifies grant and enforces elevation within supported limits |
+| Evidence collection system | Links events across ticket, PAM, and endpoint for lookup |
+| Operations or security team | Monitors anomalies, handles revocation failures, and reviews exceptions |
 
-**Grant** trong bài này là một quyết định cho phép đã được PAM tạo ra và có phạm vi xác định. Nó không nhất thiết là mật khẩu quản trị, cũng không nhất thiết là một token được gửi trực tiếp cho người dùng.
+**Grant** in this lesson is a scoped allow decision generated by PAM. It is not necessarily an administrative password, nor necessarily a token sent directly to the user.
 
-Các vai trò không nên bị gộp một cách mặc định. Người yêu cầu tự viết “approved” vào phần mô tả không được xem là người phê duyệt. Đối với thao tác rủi ro cao, chính sách có thể yêu cầu phê duyệt độc lập hoặc hai bên phê duyệt. Không phải mọi thao tác đều cần cùng một số cấp duyệt; mức kiểm soát phải phù hợp với rủi ro và khả năng thực thi.
+Roles should not be merged by default. A requester writing "approved" in the description must not be treated as an approver. For high-risk operations, policy may require independent approval or two-party approval. Not every operation needs the same number of approval tiers; control rigor must fit risk and enforcement capability.
 
-## 4. Một yêu cầu elevation cần chứa những gì?
+## 4. What must an elevation request contain?
 
-### 4.1. Ràng buộc bắt buộc
+### 4.1. Mandatory constraints
 
-Một yêu cầu tốt mô tả được tối thiểu sáu chiều:
+A good request describes at least six dimensions:
 
-1. **Chủ thể:** người nào hoặc danh tính nào được phép thực hiện.
-2. **Tài nguyên:** endpoint nào nằm trong phạm vi.
-3. **Hành động:** ứng dụng, gói cài đặt hoặc tác vụ nào được nâng quyền.
-4. **Đặc quyền:** mức quyền hoặc hồ sơ elevation nào được áp dụng.
-5. **Thời gian:** khi nào được bắt đầu và khi nào phải kết thúc.
-6. **Ngữ cảnh:** lý do, ticket, phê duyệt và điều kiện kiểm soát liên quan.
+1. **Subject:** which person or identity is permitted to execute.
+2. **Resource:** which endpoint is in scope.
+3. **Action:** which application, package, or task is elevated.
+4. **Privilege:** which privilege level or elevation profile applies.
+5. **Timing:** when it may start and when it must end.
+6. **Context:** justification, ticket, approval, and related control conditions.
 
-Chỉ ghi “cài phần mềm” hoặc “máy của người dùng” sẽ để lại quá nhiều cách diễn giải. Nên sử dụng định danh endpoint ổn định trong hệ thống quản lý thay vì chỉ dựa vào tên máy có thể đổi hoặc được tái sử dụng.
+Writing only "install software" or "user's machine" leaves too much room for interpretation. Use a stable endpoint identifier in the management system rather than relying solely on a hostname that can change or be reused.
 
-Danh tính cũng cần được ràng buộc với định danh của tổ chức. Địa chỉ email hiển thị và tên người dùng trong mô tả ticket không nên là căn cứ duy nhất để cấp quyền.
+Identities must also bind to organizational identifiers. Display email addresses and usernames in ticket descriptions should not be the sole basis for granting privileges.
 
-### 4.2. Ví dụ yêu cầu có cấu trúc
+### 4.2. Structured request example
 
 ```yaml
 request:
   ticketId: "INC-EXAMPLE-1042"
   requesterId: "user-042"
   endpointId: "device-lab-017"
-  purpose: "Cài lại driver cho thiết bị đo tại phòng lab"
+  purpose: "Reinstall driver for measurement equipment in lab"
   requestedAction:
     type: "RUN_APPROVED_INSTALLER"
     packageId: "lab-device-driver"
@@ -102,99 +102,99 @@ request:
   approvalPolicyId: "endpoint-driver-maintenance"
 ```
 
-Đây là dữ liệu yêu cầu, chưa phải bằng chứng đã được phê duyệt. Trường `approvalPolicyId` do người yêu cầu gửi không được tự quyết định chính sách áp dụng. PAM phải ánh xạ yêu cầu sang chính sách có thẩm quyền, kiểm tra các trường được phép và lấy bản ghi phê duyệt từ phía máy chủ.
+This is request data, not proof of approval. The `approvalPolicyId` field sent by the requester must not unilaterally dictate the applicable policy. PAM must map the request to the authoritative policy, validate allowed fields, and fetch the approval record from the server side.
 
-Các mốc thời gian dùng định dạng có múi giờ rõ ràng để tránh nhầm lẫn giữa hệ thống ticket, PAM và endpoint.
+Timestamps use explicit timezone formats to avoid confusion among the ticketing system, PAM, and endpoints.
 
-### 4.3. Ràng buộc ứng dụng cần thực thi được
+### 4.3. Application constraints must be enforceable
 
-“Cho phép đúng ứng dụng” có thể dựa trên nhiều thuộc tính: chữ ký, nhà phát hành, digest của tệp, phiên bản, đường dẫn bảo vệ, nguồn gói cài đặt và tham số được phép.
+"Allow the right application" can rely on multiple attributes: signature, publisher, file digest, version, protected path, package source, and allowed parameters.
 
-Không thuộc tính nào nên bị diễn giải quá rộng:
+No attribute should be interpreted too broadly:
 
-- Đường dẫn trong thư mục người dùng có thể bị thay nội dung.
-- Cho phép toàn bộ tệp của một nhà phát hành có thể bao gồm công cụ mạnh hơn nhu cầu.
-- Digest xác định một artifact cụ thể nhưng cần cập nhật khi artifact thay đổi hợp lệ.
-- Trình cài đặt có thể khởi chạy tiến trình con; cần hiểu chính sách đối với tiến trình con.
-- Cho phép shell, trình thông dịch hoặc công cụ chạy mã tùy ý có thể làm mất ý nghĩa của giới hạn theo ứng dụng.
+- Paths inside user directories can have their contents swapped.
+- Allowing all files from one publisher can include tools more powerful than needed.
+- Digests identify a specific artifact but require updating when the artifact legitimately changes.
+- Installers can launch child processes; understand the policy for child processes.
+- Allowing shells, interpreters, or arbitrary code-running tools can defeat application-based restrictions.
 
-Nếu agent không thực thi được giới hạn cần thiết, phải thể hiện rõ khoảng quyền thực tế được cấp. Không mô tả một grant quản trị toàn máy là “chỉ cài ứng dụng” chỉ vì ticket ghi như vậy.
+If the agent cannot enforce required restrictions, clearly reflect the actual privilege scope granted. Do not describe a machine-wide admin grant as "install application only" simply because the ticket says so.
 
-## 5. Vòng đời từ ticket đến thu hồi quyền
+## 5. Lifecycle from ticket to privilege revocation
 
-### 5.1. Các bước chính
+### 5.1. Main steps
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant T as Hệ thống ticket
-    participant A as Người phê duyệt
+    participant U as Requester
+    participant T as Ticketing system
+    participant A as Approver
     participant P as PAM
-    participant E as Agent endpoint
-    participant L as Kho bằng chứng
-    U->>T: Tạo yêu cầu có phạm vi
-    A->>T: Phê duyệt phiên bản cụ thể
-    U->>P: Yêu cầu elevation gắn ticket
-    P->>T: Đọc trạng thái và phê duyệt tin cậy
-    P->>P: Kiểm tra danh tính, chính sách, thời gian
-    P->>E: Cấp grant bị giới hạn
-    E->>E: Xác minh grant và thao tác thực tế
-    E->>L: Ghi sự kiện kích hoạt và sử dụng
-    P->>E: Thu hồi khi hết hạn hoặc bị hủy
-    E->>L: Ghi kết quả thu hồi
-    P->>T: Liên kết kết quả thực hiện
+    participant E as Endpoint agent
+    participant L as Evidence store
+    U->>T: Create scoped request
+    A->>T: Approve specific version
+    U->>P: Request elevation linked to ticket
+    P->>T: Read trusted status and approval
+    P->>P: Verify identity, policy, timing
+    P->>E: Issue restricted grant
+    E->>E: Verify grant and actual operation
+    E->>L: Log activation and usage events
+    P->>E: Revoke upon expiration or cancellation
+    E->>L: Log revocation outcome
+    P->>T: Link execution outcome
 ```
 
-Sơ đồ mô tả luồng logic. Trong sản phẩm thực tế, agent có thể chủ động lấy grant, PAM có thể dùng cơ chế đồng bộ sự kiện, và việc cập nhật ticket có thể diễn ra bất đồng bộ.
+The diagram depicts the logical flow. In real products, the agent may proactively pull grants, PAM may use event synchronization, and ticket updates may happen asynchronously.
 
-### 5.2. Kiểm tra trước khi cấp grant
+### 5.2. Checks before issuing a grant
 
-PAM cần kiểm tra ít nhất:
+PAM needs to verify at least:
 
-- Người dùng đã xác thực và đủ điều kiện yêu cầu elevation.
-- Ticket tồn tại trong đúng hệ thống, đúng phạm vi tổ chức.
-- Ticket thuộc loại hoặc trạng thái được chính sách cho phép.
-- Phê duyệt còn hiệu lực và gắn với phạm vi hiện tại.
-- Người phê duyệt có thẩm quyền đối với endpoint và hành động.
-- Người yêu cầu, người thực hiện và người được phê duyệt khớp quy định.
-- Endpoint nằm trong phạm vi và đáp ứng yêu cầu quản lý, sức khỏe hoặc kết nối.
-- Thao tác yêu cầu không vượt quá điều được duyệt.
-- Thời gian hiện tại nằm trong cửa sổ hợp lệ.
-- Giới hạn số lần sử dụng, yêu cầu đồng thời và chính sách rủi ro đều được đáp ứng.
+- User is authenticated and eligible to request elevation.
+- Ticket exists in the right system and right organizational scope.
+- Ticket belongs to a type or state permitted by policy.
+- Approval is still valid and bound to the current scope.
+- Approver holds authority over the endpoint and action.
+- Requester, executor, and approved subject match rules.
+- Endpoint is in scope and meets management, health, or connectivity requirements.
+- Requested operation does not exceed what was approved.
+- Current time falls within the valid window.
+- Usage limits, concurrency limits, and risk policies are all satisfied.
 
-Việc bắt người dùng xác thực lại hoặc sử dụng MFA có thể là điều kiện của chính sách. MFA chứng minh thêm về danh tính ở thời điểm đó; nó không thay thế phê duyệt hay giới hạn phạm vi.
+Requiring users to re-authenticate or use MFA can be a policy condition. MFA provides extra identity assurance at that moment; it does not replace approval or scope limits.
 
-### 5.3. Trạng thái ticket và trạng thái grant
+### 5.3. Ticket state and grant state
 
-Hai vòng đời có liên quan nhưng không đồng nhất:
+The two lifecycles are related but not identical:
 
-| Sự kiện | Trạng thái công việc có thể có | Hành vi PAM cần xác định |
+| Event | Possible work state | PAM behavior to define |
 |---|---|---|
-| Yêu cầu mới | Đang chờ duyệt | Chưa cấp quyền |
-| Được duyệt | Sẵn sàng thực hiện | Có thể cấp nếu các điều kiện khác đạt |
-| Đang xử lý | Công việc đang diễn ra | Theo dõi grant còn hiệu lực |
-| Hủy yêu cầu | Không tiếp tục | Chặn cấp mới và yêu cầu thu hồi grant liên quan |
-| Hoàn thành | Chờ đóng hoặc đã đóng | Kết thúc quyền theo chính sách, lưu kết quả |
-| Mở lại | Cần xử lý tiếp | Đánh giá lại; không tự hồi sinh grant cũ |
+| New request | Pending approval | Do not grant privileges yet |
+| Approved | Ready for execution | May grant if other conditions pass |
+| In progress | Work ongoing | Monitor active grant |
+| Request cancelled | Not continuing | Block new grants and request revocation of related grants |
+| Completed | Pending closure or closed | Terminate privileges per policy, save outcome |
+| Reopened | Needs further work | Re-evaluate; do not auto-revive old grants |
 
-Không hardcode rằng mọi ticket “Open” đều được phép hoặc mọi ticket “Closed” đã đồng nghĩa với thu hồi thành công. Cần ánh xạ các trạng thái cụ thể của hệ thống ticket sang quyết định PAM và kiểm chứng kết quả tại endpoint.
+Do not hardcode that every "Open" ticket is permitted or every "Closed" ticket means revocation succeeded. Map specific ticketing system states to PAM decisions and verify outcomes on the endpoint.
 
-## 6. Phê duyệt phải gắn với phiên bản và phạm vi
+## 6. Approval must bind to version and scope
 
-### 6.1. Vì sao chỉ kiểm tra mã ticket là không đủ?
+### 6.1. Why checking only the ticket ID is insufficient
 
-Giả sử ticket ban đầu xin cài gói A trên máy X. Sau khi được duyệt, người yêu cầu sửa thành chạy shell quản trị trên máy Y. Nếu PAM chỉ kiểm tra “ticket này từng được duyệt”, phê duyệt cũ bị dùng cho phạm vi mới.
+Suppose a ticket initially asks to install package A on machine X. After approval, the requester edits it to run an administrative shell on machine Y. If PAM only checks "was this ticket ever approved?", the old approval gets used for the new scope.
 
-Một bản ghi phê duyệt cần tham chiếu đến yêu cầu đã được duyệt, chẳng hạn qua:
+An approval record must reference the approved request, such as via:
 
-- Phiên bản ticket chứa các trường quan trọng.
-- Bản chụp phạm vi được phê duyệt.
-- Digest của tập trường nhạy cảm sau khi chuẩn hóa.
-- Một approval record bất biến do hệ thống có thẩm quyền quản lý.
+- A ticket version containing key fields.
+- A snapshot of the approved scope.
+- A digest of sensitive fields after normalization.
+- An immutable approval record managed by an authoritative system.
 
-Không nhất thiết mọi thay đổi đều hủy phê duyệt. Sửa lỗi chính tả trong ghi chú có thể khác với đổi endpoint, người thực hiện, artifact, tham số hoặc thời hạn. Chính sách cần quy định rõ trường nào thay đổi sẽ buộc duyệt lại.
+Not every edit necessarily invalidates approval. Fixing a typo in notes differs from changing endpoint, executor, artifact, parameters, or duration. Policy must clearly define which field changes force re-approval.
 
-### 6.2. Mô hình phạm vi được phê duyệt
+### 6.2. Approved scope model
 
 ```yaml
 approval:
@@ -208,88 +208,88 @@ approval:
   decision: "APPROVED"
 ```
 
-Bản ghi trên phải đến từ nguồn mà PAM tin cậy. Không nhận nguyên khối YAML do client gửi rồi xem đó là phê duyệt.
+The record above must come from a source PAM trusts. Do not accept a YAML block sent by the client and treat it as approval.
 
-Nếu một người dùng có thể sửa `approverId`, `decision` hoặc `validUntil` trong yêu cầu và PAM làm theo, hệ thống mới chỉ kiểm tra dữ liệu tự khai.
+If a user can edit `approverId`, `decision`, or `validUntil` in a request and PAM obeys it, the system is merely checking self-declared data.
 
-### 6.3. Thu hẹp quyền được phép, mở rộng phải duyệt lại
+### 6.3. Narrowing privileges is allowed; expanding requires re-approval
 
-Một nguyên tắc hữu ích là grant thực tế không được rộng hơn phạm vi đã duyệt:
+A useful principle is that the actual grant must not exceed the approved scope:
 
 ```text
-Chủ thể được cấp       thuộc tập chủ thể đã duyệt
-Endpoint được cấp      thuộc tập endpoint đã duyệt
-Hành động được cấp     thuộc tập hành động đã duyệt
-Quyền được cấp         không vượt hồ sơ đã duyệt
-Khoảng hiệu lực grant  nằm trong cửa sổ đã duyệt
+Granted subject    ⊆ approved subject set
+Granted endpoint   ⊆ approved endpoint set
+Granted action     ⊆ approved action set
+Granted privilege  ≤ approved profile
+Grant validity     ⊆ approved window
 ```
 
-PAM có thể cấp 15 phút trong khi yêu cầu được duyệt tối đa 30 phút. PAM không nên tự kéo dài sang 60 phút vì công việc chưa xong. Yêu cầu gia hạn phải đi qua chính sách tương ứng.
+PAM can grant 15 minutes when the request was approved for up to 30 minutes. PAM should not automatically extend to 60 minutes because work isn't finished. Extension requests must go through the corresponding policy.
 
-## 7. Kết hợp least privilege, JIT và JEA
+## 7. Combining least privilege, JIT, and JEA
 
-### 7.1. JIT: chỉ cấp khi cần và có thời hạn
+### 7.1. JIT: grant only when needed and time-bound
 
-Một ticket được duyệt hôm nay không có nghĩa người dùng phải có quyền từ lúc duyệt đến hết tuần. JIT tách việc phê duyệt khỏi thời điểm kích hoạt quyền.
+A ticket approved today does not mean the user needs privileges from approval time until the end of the week. JIT separates approval from privilege activation time.
 
-Ví dụ:
+For example:
 
-- Cửa sổ được duyệt: từ 09:00 đến 10:00.
-- Người dùng kích hoạt lúc 09:20.
-- Giới hạn mỗi grant: 20 phút.
-- Grant phải hết hiệu lực chậm nhất lúc 09:40, hoặc sớm hơn khi có điều kiện thu hồi.
+- Approved window: 09:00 to 10:00.
+- User activates at 09:20.
+- Per-grant limit: 20 minutes.
+- Grant must expire at latest by 09:40, or earlier upon revocation conditions.
 
-Thời điểm hết hạn nên được tính từ nhiều giới hạn:
+Expiration should be calculated from multiple bounds:
 
 ```text
 expiresAt = min(
-    thời điểm kích hoạt + thời lượng tối đa theo chính sách,
-    thời điểm kết thúc cửa sổ công việc,
-    thời điểm hết hiệu lực phê duyệt,
-    thời điểm hết hiệu lực ticket theo chính sách
+    activation time + policy maximum duration,
+    work window end time,
+    approval expiration time,
+    ticket expiration time per policy
 )
 ```
 
-Chính sách có thể đặt thêm giới hạn tổng thời gian hoặc số lần kích hoạt cho một yêu cầu. Nếu không có giới hạn này, người dùng có thể tạo nhiều grant ngắn liên tiếp để duy trì quyền gần như thường trực.
+Policy can also place total duration or activation count limits on one request. Without these limits, users can chain many short grants back-to-back to maintain nearly standing privileges.
 
-### 7.2. JEA: chỉ cấp đủ khả năng thực hiện tác vụ
+### 7.2. JEA: grant only enough capability to perform the task
 
-JEA hướng đến giới hạn hành động được thực hiện, ví dụ chỉ cho phép chạy installer được quản lý hoặc một tác vụ bảo trì đã được định nghĩa.
+JEA aims to restrict permitted actions, such as allowing only a managed installer or a defined maintenance task.
 
-Khi đánh giá phạm vi, phải xét khả năng thực tế:
+When assessing scope, examine actual capabilities:
 
-- Installer có thể gọi shell hoặc đọc các tệp ngoài nhu cầu không?
-- Đường dẫn đầu vào có thể trỏ đến tệp người dùng kiểm soát không?
-- Tham số có cho phép tải và chạy nội dung tùy ý không?
-- Tiến trình con có thừa hưởng quyền quá rộng không?
-- Người dùng có thể thay artifact giữa lúc phê duyệt và lúc chạy không?
+- Can the installer invoke a shell or read files beyond the need?
+- Can input paths point to user-controlled files?
+- Do parameters allow downloading and running arbitrary content?
+- Do child processes inherit overly broad privileges?
+- Can the user swap the artifact between approval and execution?
 
-Đối với tác vụ không thể thu hẹp bằng sản phẩm đang dùng, có thể cần một hồ sơ quản trị rộng hơn trong thời gian ngắn, phê duyệt chặt hơn và theo dõi phù hợp. Cần ghi nhận đây là ngoại lệ về phạm vi quyền.
+For tasks that cannot be narrowed by the current product, a broader administrative profile for a short time, stricter approval, and appropriate monitoring may be needed. Document this as a privilege-scope exception.
 
-### 7.3. Không cần trao mật khẩu quản trị cho người dùng
+### 7.3. No need to give administrative passwords to users
 
-Một triển khai có thể cho agent thực hiện elevation theo quyết định của PAM mà không hiển thị credential quản trị. Nếu kiến trúc cần dùng credential, việc lưu trữ, truy xuất và luân chuyển phải theo cơ chế vault và quản lý bí mật tương ứng.
+An implementation can have the agent perform elevation per PAM's decision without displaying admin credentials. If architecture requires credentials, retrieval, usage, and rotation must follow vault and secrets management mechanisms.
 
-Không ghi mật khẩu, token hoặc credential vào ticket để “tiện hỗ trợ”. Ticket thường có phạm vi đọc rộng và thời gian lưu dài hơn cần thiết cho một bí mật.
+Do not write passwords, tokens, or credentials into tickets for "support convenience." Tickets usually have broad read access and longer retention than appropriate for a secret.
 
-## 8. Kiểm tra tại thời điểm sử dụng
+## 8. Checks at time of use
 
-### 8.1. Phân biệt quyết định cấp và quyết định thực thi
+### 8.1. Separating issuance decision from execution decision
 
-Giữa lúc PAM chấp nhận yêu cầu và lúc endpoint chạy tiến trình có thể có thay đổi:
+Between PAM accepting a request and the endpoint running a process, changes can occur:
 
-- Ticket bị hủy.
-- Endpoint bị cô lập.
-- Artifact bị thay.
-- Người dùng đổi phiên đăng nhập.
-- Chính sách mới cấm thao tác.
-- Grant đã hết hạn.
+- Ticket cancelled.
+- Endpoint isolated.
+- Artifact swapped.
+- User changed logon session.
+- New policy bans the operation.
+- Grant expired.
 
-Vì vậy, agent cần xác minh các điều kiện mà thiết kế yêu cầu ngay trước khi kích hoạt. Với hệ thống phân tán, không nên giả định mọi thay đổi ở ticket có hiệu lực tức thì trên endpoint.
+Therefore, the agent must verify design-required conditions right before activation. In distributed systems, do not assume every ticket change takes effect instantaneously on endpoints.
 
-Thiết kế cần công bố giới hạn trễ đồng bộ và lựa chọn cách giảm khoảng trống này: thời hạn grant ngắn, kiểm tra trực tuyến lúc kích hoạt, cơ chế thu hồi hoặc các biện pháp tương đương.
+The design must state synchronization delay bounds and choose ways to narrow this gap: short grant lifetimes, online checks at activation, revocation mechanisms, or equivalent measures.
 
-### 8.2. Mã giả kiểm tra phía PAM
+### 8.2. PAM-side verification pseudocode
 
 ```text
 function requestElevation(authenticatedUser, input):
@@ -321,9 +321,9 @@ function requestElevation(authenticatedUser, input):
     return deliverThroughTrustedChannel(grant)
 ```
 
-Mã giả thể hiện các bước ra quyết định, không phải một triển khai bảo mật đầy đủ. Một hệ thống thực tế còn cần xác thực kết nối, bảo vệ dữ liệu, xử lý giao dịch, giới hạn tốc độ và các cơ chế chống giả mạo phù hợp.
+Pseudocode shows decision steps, not a complete secure implementation. A real system also needs connection authentication, data protection, transaction handling, rate limiting, and appropriate anti-tampering controls.
 
-### 8.3. Mã giả kiểm tra phía endpoint
+### 8.3. Endpoint-side verification pseudocode
 
 ```text
 function activateElevation(grant, actualRequest):
@@ -342,123 +342,123 @@ function activateElevation(grant, actualRequest):
     return launch
 ```
 
-Việc kiểm tra và đặt chỗ lượt sử dụng phải chống được các yêu cầu đồng thời. Nếu grant dùng một lần, hai tiến trình gửi cùng lúc không được đều vượt qua kiểm tra “chưa dùng”.
+Checking and reserving a usage count must prevent concurrent requests. If a grant is single-use, two processes submitted simultaneously must not both pass the "unused" check.
 
-Nếu khởi chạy lỗi sau khi đã đặt chỗ, hệ thống phải lưu kết quả và có quy tắc phục hồi cụ thể. Không tự trả lại lượt dùng trong khi một tiến trình có thể đã thực sự chạy nhưng phản hồi bị mất.
+If launch fails after reservation, the system must store the outcome and have specific recovery rules. Do not automatically refund a usage count when a process might actually have started and its response was lost.
 
-## 9. Yêu cầu lặp, webhook và tính nhất quán
+## 9. Repeated requests, webhooks, and consistency
 
-### 9.1. Retry không được tạo thêm quyền ngoài ý muốn
+### 9.1. Retries must not create unintended extra privileges
 
-Kết nối mạng có thể làm client không nhận được kết quả dù PAM đã tạo grant. Khi client gửi lại, hệ thống cần nhận biết đây là cùng yêu cầu.
+Network issues can prevent the client from receiving a response even though PAM created the grant. When the client retries, the system must recognize it as the same request.
 
-Một khóa chống xử lý lặp có thể gắn với định danh yêu cầu, người dùng, endpoint và phạm vi. Phạm vi bảo vệ của khóa phải rõ ràng và được kiểm tra ở phía máy chủ. Client không được dùng cùng một khóa để tráo sang nội dung khác.
+An idempotency key can bind to request ID, user, endpoint, and scope. The key's protection scope must be clear and checked server-side. Clients must not reuse the same key to swap in different content.
 
-Cần tách hai khái niệm:
+Separate two concepts:
 
-- **Idempotency của yêu cầu cấp grant:** retry cùng yêu cầu trả lại cùng kết quả hoặc trạng thái đã biết.
-- **Giới hạn số lần dùng grant:** mỗi lần chạy tiến trình phải tuân theo chính sách sử dụng.
+- **Grant request idempotency:** retrying the same request returns the same result or known state.
+- **Grant usage count limit:** every process run must comply with the usage policy.
 
-Có idempotency không tự tạo ra khả năng thực thi đúng một lần trên endpoint. Cần thiết kế riêng cho tình huống mất phản hồi, agent khởi động lại và tiến trình đã chạy.
+Having idempotency does not automatically create exactly-once execution on the endpoint. Design separately for lost responses, agent restarts, and already-running processes.
 
-### 9.2. Webhook là tín hiệu cần xác minh
+### 9.2. Webhooks are signals that must be verified
 
-Webhook “ticket approved” có thể giúp giảm độ trễ tích hợp. Tuy nhiên, cần xử lý:
+A "ticket approved" webhook can reduce integration latency. However, handle:
 
-- Xác thực nguồn gửi và tính toàn vẹn thông điệp.
-- Thông điệp lặp hoặc được phát lại.
-- Sự kiện đến sai thứ tự.
-- Sự kiện cũ đến sau khi ticket đã bị hủy.
-- Sự kiện thiếu trường cần quyết định.
-- Đồng bộ thất bại hoặc mất một phần sự kiện.
+- Sender authentication and message integrity.
+- Duplicate or replayed messages.
+- Out-of-order events.
+- Stale events arriving after ticket cancellation.
+- Events missing fields needed for decisions.
+- Sync failures or partial event loss.
 
-Một cách tiếp cận là dùng webhook để kích hoạt việc đọc lại trạng thái hiện tại từ nguồn tin cậy, thay vì cấp quyền trực tiếp từ một payload tự chứa. Cách triển khai cụ thể phụ thuộc giao diện và mức đảm bảo mà hệ thống ticket cung cấp.
+One approach is using webhooks to trigger re-reading current state from the trusted source rather than issuing grants directly from a self-contained payload. Exact implementation depends on the interface and guarantees provided by the ticketing system.
 
-### 9.3. Không đồng nhất tên hiển thị với định danh
+### 9.3. Do not equate display names with identifiers
 
-Tên endpoint, email, tên nhóm và tên người phê duyệt có thể thay đổi. Nếu tích hợp ghép bản ghi chỉ bằng tên hiển thị, có thể cấp quyền cho nhầm chủ thể hoặc máy được tái sử dụng tên.
+Endpoint names, emails, group names, and approver names can change. If integration joins records solely by display name, privileges may be granted to the wrong subject or a machine reusing a name.
 
-Nên sử dụng định danh ổn định và lưu đủ thông tin hiển thị để điều tra. Khi thiết bị được cài lại hoặc đăng ký lại, cần kiểm tra định danh và trạng thái quản lý theo mô hình của tổ chức.
+Use stable identifiers and retain sufficient display information for investigation. When a device is reinstalled or re-enrolled, verify identifiers and management status per the organizational model.
 
-## 10. Hết hạn và thu hồi: phải kiểm chứng điều gì?
+## 10. Expiration and revocation: what must be verified?
 
-### 10.1. Có nhiều mức kết thúc quyền
+### 10.1. Multiple levels of privilege termination
 
-Câu “đã thu hồi” có thể che giấu nhiều trạng thái khác nhau:
+The phrase "revoked" can hide several distinct states:
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 |---|---|
-| Chặn cấp mới | Không tạo grant mới theo ticket |
-| Chặn kích hoạt mới | Grant cũ không được bắt đầu hành động tiếp |
-| Gỡ cấu hình quyền tạm | Xóa tư cách nhóm hoặc chính sách tạm đã cấp |
-| Xử lý tiến trình đang chạy | Chấm dứt, cô lập hoặc kiểm soát tiến trình đã có quyền theo khả năng sản phẩm |
-| Xác nhận tại endpoint | Agent báo trạng thái thực tế sau khi xử lý |
+| Block new issuance | Do not create new grants under the ticket |
+| Block new activation | Existing grant cannot start further actions |
+| Remove temporary privilege config | Delete temporary group membership or policy granted |
+| Handle running processes | Terminate, isolate, or control privileged processes per product capabilities |
+| Endpoint confirmation | Agent reports actual state after handling |
 
-Xóa người dùng khỏi một nhóm không nhất thiết loại bỏ ngay mọi quyền của tiến trình đã chạy hoặc mọi phiên đã hình thành. Tác động cụ thể phụ thuộc hệ điều hành, cách elevation và sản phẩm. Thiết kế cần phân biệt quyền cho hành động tương lai với ảnh hưởng đang tồn tại.
+Removing a user from a group does not necessarily eliminate all privileges of running processes or established sessions immediately. Specific effects depend on OS, elevation method, and product. Design must separate privileges for future actions from currently active impact.
 
-### 10.2. Hết hạn không hoàn tác thay đổi đã thực hiện
+### 10.2. Expiration does not undo changes already made
 
-Nếu người dùng đã cài phần mềm hoặc thay cấu hình trong thời gian có quyền, hết hạn grant không tự gỡ phần mềm hay khôi phục cấu hình.
+If a user installed software or altered configurations while holding privileges, grant expiration does not automatically uninstall the software or restore configs.
 
-Quy trình cần tách:
+Workflows must separate:
 
-- Kết thúc khả năng sử dụng đặc quyền.
-- Kiểm tra kết quả công việc.
-- Phát hiện thay đổi ngoài phạm vi.
-- Khôi phục hoặc xử lý hậu quả khi cần.
+- Ending ability to use elevated privileges.
+- Verifying work results.
+- Detecting out-of-scope changes.
+- Remediating or recovering aftermath when needed.
 
-Tương tự, luân chuyển credential không tự chấm dứt mọi phiên đang tồn tại. Luân chuyển, thu hồi grant, gỡ quyền và kết thúc phiên là các biện pháp liên quan nhưng có tác dụng khác nhau.
+Similarly, rotating credentials does not automatically terminate all existing sessions. Rotation, grant revocation, privilege removal, and session termination are related measures with different effects.
 
-### 10.3. Khi endpoint không phản hồi
+### 10.3. When the endpoint does not respond
 
-Nếu PAM gửi lệnh thu hồi nhưng endpoint mất kết nối, trạng thái đúng là “đã yêu cầu thu hồi, chưa xác nhận”, không phải “thu hồi thành công”.
+If PAM sends a revocation command while the endpoint is disconnected, the accurate state is "revocation requested, unconfirmed," not "revocation succeeded."
 
-Có thể thiết kế để agent thực thi thời hạn cục bộ bằng cơ chế được bảo vệ và đã kiểm thử. Cần đánh giá thêm hành vi khi đồng hồ sai lệch, agent dừng, máy ngủ, khởi động lại hoặc người dùng can thiệp vào thành phần thực thi.
+The agent can be designed to enforce local expiration via a protected, tested mechanism. Additionally assess behavior during clock skew, agent stop, machine sleep, reboot, or user tampering with the enforcement component.
 
-Với khoảng quyền chưa xác nhận kết thúc, hệ thống phải có thời hạn cảnh báo, người chịu trách nhiệm và cách xử lý. Không đóng sự kiện như thành công chỉ vì phía máy chủ đã cập nhật trạng thái.
+For unconfirmed termination intervals, the system needs alert thresholds, accountable owners, and handling procedures. Do not close the event as successful simply because the server updated its status.
 
-## 11. Khi hệ thống ticket hoặc PAM gián đoạn
+## 11. When the ticketing system or PAM is disrupted
 
-### 11.1. Yêu cầu mới
+### 11.1. New requests
 
-Nếu không thể kiểm tra phê duyệt, hệ thống không nên tự suy ra rằng yêu cầu đã được duyệt. Mặc định từ chối yêu cầu mới thường phù hợp khi thiếu bằng chứng cấp quyền.
+If approvals cannot be verified, the system must not infer the request was approved. Default-deny for new requests is usually appropriate when grant evidence is missing.
 
-Tuy nhiên, tổ chức có thể cần quy trình khẩn cấp cho công việc ảnh hưởng đến khả năng vận hành. Quy trình đó phải được định nghĩa trước, có phạm vi và bằng chứng riêng, không xuất hiện dưới dạng một nút bỏ qua kiểm tra không kiểm soát.
+However, organizations may need an emergency workflow for work affecting operational capability. That workflow must be predefined, with its own scope and evidence, never appearing as an uncontrolled bypass-checks button.
 
-### 11.2. Grant đã tồn tại
+### 11.2. Existing grants
 
-Đối với grant đã được cấp, cần quyết định rõ:
+For already-issued grants, decide explicitly:
 
-- Grant có tiếp tục hoạt động đến hết TTL không?
-- Mỗi lần kích hoạt có bắt buộc kiểm tra trực tuyến không?
-- Dữ liệu thu hồi cục bộ được phép cũ tối đa bao lâu?
-- Hết thời gian không kết nối thì agent chặn hành động nào?
-- Agent lưu bằng chứng cục bộ và gửi bù như thế nào?
+- Does the grant continue working until its TTL ends?
+- Does each activation require an online check?
+- How stale may local revocation data be at most?
+- Once offline past threshold, which actions does the agent block?
+- How does the agent store local evidence and backfill later?
 
-Nếu cho phép sử dụng ngoại tuyến, cần có thời hạn chặt, ràng buộc endpoint và cơ chế bảo vệ grant tương ứng. Không dùng bản sao ticket cũ vô thời hạn làm quyền quản trị dự phòng.
+If offline usage is allowed, require tight lifetimes, endpoint bindings, and corresponding grant protection. Do not use old ticket copies indefinitely as backup admin privileges.
 
-### 11.3. Break-glass là luồng ngoại lệ được thiết kế
+### 11.3. Break-glass is a designed exception flow
 
-Một luồng khẩn cấp có thể yêu cầu xác thực mạnh hơn, người phê duyệt dự phòng, phạm vi hẹp, thời hạn ngắn và thông báo tức thời. Sau khi khôi phục dịch vụ, cần liên kết bằng chứng vào hồ sơ công việc và rà soát việc sử dụng.
+An emergency flow may require stronger authentication, backup approvers, narrow scope, short duration, and immediate alerts. After service recovery, link evidence to the work record and review usage.
 
-Việc tạo ticket sau sự kiện để lưu hồ sơ không được mô tả thành phê duyệt trước đó. Bằng chứng phải phản ánh trung thực thời điểm và căn cứ đã dùng để cấp quyền.
+Creating a ticket after an incident for record keeping must not be portrayed as prior approval. Evidence must faithfully reflect the timing and basis actually used to grant privileges.
 
-## 12. Bằng chứng cần lưu và cách bảo vệ
+## 12. Evidence to retain and how to protect it
 
-### 12.1. Liên kết được toàn bộ chuỗi quyết định
+### 12.1. Linking the entire decision chain
 
-Một người rà soát cần trả lời được:
+A reviewer needs to answer:
 
-- Ai yêu cầu và ai thực hiện?
-- Ticket nào và phiên bản phạm vi nào đã được duyệt?
-- Ai phê duyệt, khi nào và theo thẩm quyền nào?
-- PAM áp chính sách phiên bản nào?
-- Grant nào được tạo, thời hạn bao lâu?
-- Endpoint thực sự chạy hành động nào?
-- Grant kết thúc theo nguyên nhân nào?
-- Có xác nhận thu hồi hay còn khoảng trống bằng chứng?
+- Who requested and who executed?
+- Which ticket and which scope version were approved?
+- Who approved, when, and under what authority?
+- Which PAM policy version applied?
+- Which grant was created, and for how long?
+- Which action did the endpoint actually run?
+- Why did the grant end?
+- Is there revocation confirmation or an evidence gap?
 
-Một bộ sự kiện minh họa:
+An illustrative event:
 
 ```yaml
 event:
@@ -478,119 +478,119 @@ event:
   correlationId: "operation-example-440"
 ```
 
-Thời điểm sự kiện phát sinh và thời điểm máy chủ nhận sự kiện nên được phân biệt. Endpoint có thể gửi bù sau một khoảng mất kết nối.
+Distinguish when an event occurred from when the server received it. Endpoints may backfill events after connectivity outages.
 
-### 12.2. Không thu thập bí mật chỉ để có log
+### 12.2. Do not collect secrets just to have logs
 
-Không đưa mật khẩu, token, khóa riêng hoặc toàn bộ dữ liệu nhạy cảm vào sự kiện. Dòng lệnh và bản ghi tiến trình có thể chứa thông tin cá nhân hoặc bí mật; cần có cơ chế giảm thiểu, che dữ liệu và phân quyền phù hợp.
+Do not put passwords, tokens, private keys, or bulk sensitive data into events. Command lines and process records can contain personal info or secrets; apply minimization, masking, and appropriate access controls.
 
-Session recording có thể hữu ích trong một số hồ sơ rủi ro, nhưng không thay thế log quyết định và log endpoint. Một bản ghi hình không tự chứng minh artifact, phạm vi phê duyệt hoặc kết quả thu hồi.
+Session recording can be useful in certain risk profiles, but does not replace decision logs and endpoint logs. A video recording does not by itself prove the artifact, approved scope, or revocation outcome.
 
-### 12.3. Đảm bảo khả năng sử dụng bằng chứng
+### 12.3. Ensuring evidence usability
 
-Bằng chứng cần được bảo vệ khỏi sửa đổi trái phép, có chính sách lưu trữ và quyền truy cập rõ ràng. Đồng bộ thời gian, định danh nhất quán và correlation ID giúp ghép sự kiện giữa các hệ thống.
+Evidence must be protected against unauthorized modification, with clear retention policies and access rights. Time synchronization, consistent identifiers, and correlation IDs help join events across systems.
 
-Nếu một sự kiện bị thiếu, báo cáo cần thể hiện trạng thái chưa biết. Không suy ra “không có hành vi bất thường” chỉ vì không nhận được log.
+If an event is missing, reports must reflect an unknown status. Do not infer "no anomalous behavior" merely because logs were not received.
 
-## 13. Tình huống thực hành: cài driver tại phòng lab
+## 13. Practical scenario: installing a driver in the lab
 
-### 13.1. Yêu cầu ban đầu
+### 13.1. Initial request
 
-Một kỹ sư xin quyền admin cho cả buổi chiều để xử lý lỗi thiết bị đo. Qua kiểm tra, nhu cầu thực tế chỉ là cài lại driver trên một endpoint.
+An engineer asks for admin privileges for the entire afternoon to fix measurement equipment errors. Upon inspection, the actual need is only reinstalling a driver on one endpoint.
 
-Yêu cầu sau khi làm rõ:
+Clarified request:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
-| Người thực hiện | Kỹ sư phụ trách thiết bị |
-| Máy đích | Một endpoint phòng lab có định danh ổn định |
-| Hành động | Chạy installer driver đã được quản lý |
-| Phạm vi quyền | Hồ sơ elevation cho installer |
-| Cửa sổ | Một giờ bảo trì |
-| Mỗi lần cấp | Tối đa 20 phút |
-| Điều kiện kết thúc | Hết hạn, ticket bị hủy hoặc có quyết định thu hồi |
+| Executor | Engineer responsible for equipment |
+| Target machine | A lab endpoint with a stable identifier |
+| Action | Run managed driver installer |
+| Privilege scope | Installer elevation profile |
+| Window | One-hour maintenance window |
+| Per grant | Maximum 20 minutes |
+| Termination condition | Expiration, ticket cancellation, or revocation decision |
 
-### 13.2. Quy trình thực hiện
+### 13.2. Execution workflow
 
-1. Kỹ sư chọn artifact từ kho gói được quản lý và ghi thông tin vào ticket.
-2. Chủ sở hữu endpoint kiểm tra nhu cầu, thời gian và ảnh hưởng.
-3. Phê duyệt được gắn với phạm vi đã xác định.
-4. Kỹ sư đăng nhập bằng tài khoản thông thường và yêu cầu kích hoạt.
-5. PAM xác minh trạng thái hiện tại, người dùng, endpoint và chính sách.
-6. Agent kiểm tra artifact và chạy installer theo grant.
-7. Kỹ sư kiểm tra hoạt động của thiết bị, ghi kết quả.
-8. PAM và agent kết thúc grant, lưu bằng chứng thực thi và trạng thái thu hồi.
-9. Ticket được đóng theo quy trình sau khi kết quả đã được xác nhận.
+1. Engineer selects the artifact from the managed package repository and logs details in the ticket.
+2. Endpoint owner checks need, timing, and impact.
+3. Approval is bound to the defined scope.
+4. Engineer logs in with their regular account and requests activation.
+5. PAM verifies current status, user, endpoint, and policy.
+6. Agent checks the artifact and runs the installer under the grant.
+7. Engineer verifies equipment operation and records results.
+8. PAM and agent terminate the grant, saving execution evidence and revocation status.
+9. Ticket is closed per process after outcomes are confirmed.
 
-### 13.3. Các thay đổi giữa chừng
+### 13.3. Mid-flight changes
 
-**Tải installer khác:** Artifact mới không thuộc phạm vi đã duyệt. Agent từ chối; người dùng cần cập nhật yêu cầu và được đánh giá lại.
+**Downloading a different installer:** The new artifact falls outside the approved scope. The agent denies it; the user must update the request for re-evaluation.
 
-**Chuyển sang máy khác:** Grant ràng buộc endpoint không dùng được cho máy mới. Cần yêu cầu có phạm vi mới.
+**Switching to another machine:** An endpoint-bound grant does not work on a new machine. A newly scoped request is needed.
 
-**Công việc vượt 20 phút:** Không tự động kéo dài quyền. Có thể xin grant mới hoặc gia hạn theo chính sách, trong giới hạn cửa sổ và phê duyệt.
+**Work exceeds 20 minutes:** Do not auto-extend privileges. Request a new grant or extension under policy, within window and approval limits.
 
-**Ticket bị hủy khi installer đang chạy:** Chặn kích hoạt tiếp và thực hiện chính sách xử lý tiến trình hiện hữu. Kết quả phải phản ánh việc dừng được hay không, cùng ảnh hưởng của thao tác cài đặt đang dang dở.
+**Ticket cancelled while installer is running:** Block further activations and apply policy for existing processes. Outcomes must reflect whether stopping succeeded, along with the impact of an interrupted installation.
 
-**Mất mạng sau khi khởi chạy:** Agent xử lý theo chính sách đã định; bằng chứng có thể gửi bù. PAM giữ rõ trạng thái chưa xác nhận thay vì kết luận quyền đã được thu hồi.
+**Network lost after launch:** Agent acts per defined policy; evidence can be backfilled. PAM preserves an unconfirmed status rather than concluding privileges were revoked.
 
-## 14. Những thiết kế dễ tạo cảm giác kiểm soát nhưng vẫn cấp quyền rộng
+## 14. Designs that feel controlled yet still grant broad privileges
 
-| Thiết kế | Khoảng trống | Hướng cải thiện |
+| Design | Gap | Improvement direction |
 |---|---|---|
-| Nhập bất kỳ mã ticket nào để lấy admin | Không kiểm tra phê duyệt, chủ thể hoặc phạm vi | Đọc trạng thái và approval từ nguồn tin cậy |
-| Người dùng dán ảnh chụp “đã duyệt” | Ảnh không bảo đảm trạng thái hiện tại hoặc tính toàn vẹn | Dùng bản ghi phê duyệt có thẩm quyền |
-| Duyệt một lần rồi mở ticket cả tháng | Tạo nền cho quyền tồn tại dài | Tách cửa sổ, TTL, số lần dùng và điều kiện duyệt lại |
-| Cho phép ứng dụng theo tên tệp | Có thể tráo nội dung | Ràng buộc artifact và các thuộc tính thực thi phù hợp |
-| Cho shell admin để “cài một driver” | Quyền thực tế vượt tác vụ | Dùng tác vụ hoặc installer bị giới hạn khi khả thi |
-| Đóng ticket nhưng không liên kết grant | Quyền tạm có thể tiếp tục tồn tại | Theo dõi các grant liên quan và xác nhận kết thúc |
-| Ghi thu hồi thành công ngay khi gửi lệnh | Che giấu endpoint chưa nhận lệnh | Phân biệt yêu cầu, phản hồi và kết quả thực tế |
-| Cho retry tạo grant mới vô hạn | Vượt giới hạn sử dụng và duy trì quyền liên tục | Idempotency, giới hạn đồng thời và giới hạn tổng |
-| Tự cho phép khi connector lỗi | Gián đoạn tích hợp trở thành đường cấp quyền | Chính sách khi lỗi và break-glass đã được phê duyệt |
+| Enter any ticket ID to get admin | Does not verify approval, subject, or scope | Read status and approval from trusted source |
+| User pastes "approved" screenshot | Screenshots do not guarantee current state or integrity | Use authoritative approval records |
+| Approve once then keep ticket open all month | Creates foundation for long-lived privileges | Separate windows, TTL, usage counts, and re-approval conditions |
+| Allow application by filename | Content can be swapped | Bind artifact and appropriate execution attributes |
+| Give admin shell to "install one driver" | Actual privileges exceed task | Use restricted tasks or installers when feasible |
+| Close ticket without linking grants | Temporary privileges may keep existing | Track related grants and verify termination |
+| Log revocation succeeded on send | Masks endpoints that missed the command | Separate request, acknowledgment, and actual result |
+| Allow unlimited retries creating new grants | Exceeds usage limits and sustains privileges | Idempotency, concurrency limits, and total limits |
+| Auto-allow when connector fails | Integration outage becomes a grant path | Failure policy and pre-approved break-glass |
 
-## 15. Bộ tình huống để đánh giá thiết kế
+## 15. Scenario suite for evaluating designs
 
-Có thể dùng các tình huống sau để thảo luận hoặc kiểm chứng trong môi trường thử nghiệm:
+Use these scenarios for discussion or validation in a test environment:
 
-1. **Yêu cầu hợp lệ:** Đúng người, endpoint, artifact và thời gian; elevation được cấp trong phạm vi.
-2. **Sai người:** Người khác dùng mã ticket đã duyệt; hệ thống từ chối.
-3. **Sai endpoint:** Cùng người dùng, cùng ticket nhưng máy khác; hệ thống từ chối.
-4. **Đổi artifact:** Installer bị thay sau phê duyệt; chính sách phát hiện hoặc từ chối.
-5. **Đổi trường nhạy cảm:** Ticket đổi phạm vi; approval cũ không được sử dụng cho phạm vi mới.
-6. **Hết hạn:** Không bắt đầu được hành động mới sau hạn; tác động đến tiến trình cũ được xử lý và ghi rõ.
-7. **Hủy ticket:** Grant liên quan được chặn hoặc thu hồi theo thời gian đáp ứng đã định.
-8. **Retry đồng thời:** Không tạo nhiều grant hoặc nhiều lượt dùng vượt giới hạn.
-9. **Webhook cũ:** Sự kiện duyệt đến sau sự kiện hủy không làm sống lại quyền.
-10. **Endpoint ngoại tuyến:** Hệ thống tuân theo chính sách ngoại tuyến và thể hiện thiếu xác nhận.
-11. **Grant sai đối tượng nhận:** Không kích hoạt được trên máy hoặc danh tính khác.
-12. **Đóng rồi mở lại ticket:** Không tự tái sử dụng grant đã kết thúc.
-13. **Mất phản hồi khi chạy:** Có thể xác định trạng thái chưa biết và đối soát, không chạy lặp mù.
-14. **Thu hồi thất bại:** Có cảnh báo, chủ thể xử lý và bằng chứng về khoảng quyền còn tồn tại.
+1. **Valid request:** Right person, endpoint, artifact, and time; elevation granted within scope.
+2. **Wrong person:** Someone else uses an approved ticket ID; system denies.
+3. **Wrong endpoint:** Same user, same ticket, different machine; system denies.
+4. **Swapped artifact:** Installer changed after approval; policy detects or denies.
+5. **Modified sensitive field:** Ticket scope changed; old approval not used for new scope.
+6. **Expiration:** No new action can start past deadline; impact on old processes is handled and documented.
+7. **Ticket cancelled:** Related grants blocked or revoked within defined response time.
+8. **Concurrent retries:** Does not create extra grants or extra uses beyond limits.
+9. **Stale webhook:** Approval event arriving after cancel event does not revive privileges.
+10. **Offline endpoint:** System obeys offline policy and displays missing confirmation.
+11. **Grant wrong recipient:** Cannot activate on another machine or identity.
+12. **Close then reopen ticket:** Does not auto-reuse closed grants.
+13. **Lost response while running:** Identifies unknown status and reconciles without blind duplicate runs.
+14. **Revocation failure:** Triggers alerts, accountable handler, and evidence of remaining privilege interval.
 
-Các tình huống này kiểm tra cả quyết định cấp quyền lẫn khả năng thực thi trên endpoint. Việc thấy nút “Approved” trên giao diện không đủ để kết luận toàn bộ cơ chế đã đúng.
+These scenarios test both grant decisions and endpoint enforcement. Seeing an "Approved" button in the UI is not enough to conclude the whole mechanism is sound.
 
-## 16. Theo dõi hiệu quả vận hành
+## 16. Tracking operational effectiveness
 
-Một số chỉ số giúp phát hiện thiết kế đang tạo trở ngại hoặc cấp quyền quá rộng:
+Several metrics help spot designs creating friction or granting excessive privileges:
 
-- Thời gian từ lúc yêu cầu đầy đủ đến lúc được quyết định.
-- Tỷ lệ yêu cầu bị từ chối do sai hoặc thiếu phạm vi.
-- Tỷ lệ grant cấp theo ứng dụng so với grant quản trị rộng.
-- Số lần gia hạn hoặc kích hoạt lại trên cùng ticket.
-- Số grant chưa có xác nhận thu hồi đúng thời hạn.
-- Số endpoint thiếu log thực thi hoặc thường xuyên ngoại tuyến.
-- Tỷ lệ elevation khẩn cấp và nguyên nhân.
-- Số trường hợp ticket đã kết thúc nhưng grant còn hiệu lực.
-- Tỷ lệ bản ghi nối đủ ticket, approval, grant và endpoint event.
+- Time from complete request to decision.
+- Request denial rate due to wrong or missing scope.
+- Ratio of application-scoped grants versus broad admin grants.
+- Count of extensions or reactivations on the same ticket.
+- Count of grants lacking timely revocation confirmation.
+- Count of endpoints missing execution logs or frequently offline.
+- Rate of emergency elevation and reasons.
+- Cases where a ticket ended yet the grant stayed active.
+- Rate of records fully linking ticket, approval, grant, and endpoint events.
 
-Không tối ưu duy nhất tốc độ duyệt. Nếu mọi yêu cầu đều được duyệt tự động nhưng chỉ có phạm vi “admin toàn máy”, quy trình có thể nhanh mà vẫn thiếu least privilege.
+Do not optimize solely for approval speed. If every request is auto-approved with a "machine-wide admin" scope, the workflow may be fast yet lack least privilege.
 
-Ngược lại, nếu kỹ sư phải xin cùng một tác vụ an toàn nhiều lần mỗi ngày, cần xem xét tạo tác vụ được quản lý hoặc chính sách tự phê duyệt có ràng buộc. Tự động hóa vẫn phải giữ phạm vi, thời hạn và bằng chứng đủ rõ.
+Conversely, if engineers must request the same safe task multiple times daily, consider creating a managed task or tightly constrained auto-approval policy. Automation must still preserve clear scope, duration, and evidence.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Elevation by ticket liên kết nhu cầu công việc với quyết định cấp quyền có thể kiểm tra và truy vết. Ticket cung cấp ngữ cảnh; phê duyệt xác nhận phạm vi; PAM và agent chịu trách nhiệm biến phạm vi đó thành hành động được phép trên endpoint.
+Elevation by ticket links business needs to verifiable and traceable authorization decisions. Tickets provide context; approvals confirm scope; PAM and agents are responsible for turning that scope into permitted actions on endpoints.
 
-Một thiết kế tốt ràng buộc được người thực hiện, endpoint, tác vụ và thời hạn; đánh giá lại khi phạm vi thay đổi; xử lý retry và gián đoạn có chủ đích; đồng thời chứng minh được quyền đã bắt đầu và kết thúc như thế nào.
+A good design binds executor, endpoint, task, and duration; re-evaluates when scope changes; deliberately handles retries and outages; and proves how privileges started and ended.
 
-Câu hỏi quan trọng khi đánh giá quy trình là: **từ một ticket đã được duyệt, hệ thống có cấp đúng quyền cần thiết, cho đúng chủ thể, trong đúng khoảng thời gian và có đủ bằng chứng về kết quả thực tế hay không?**
+The key question when evaluating the workflow is: **from an approved ticket, does the system grant the exact required privileges, to the exact subject, for the exact duration, with sufficient evidence of the actual outcome?**

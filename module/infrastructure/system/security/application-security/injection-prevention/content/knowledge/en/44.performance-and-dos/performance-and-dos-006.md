@@ -1,30 +1,30 @@
-# Template resource limit: giới hạn tài nguyên khi biên dịch và render template để phòng injection và DoS
+# Template resource limit: limiting resources during template compilation and rendering to prevent injection and DoS
 
-> **Chương:** Performance và DoS  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — phòng ngừa dữ liệu không tin cậy bị hiểu thành truy vấn, lệnh hoặc cú pháp thực thi (SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection).  
-> **Bài học:** *Template resource limit* — thiết kế và kiểm chứng ngân sách tài nguyên khi template được parse, compile, evaluate, render, lưu cache hoặc xuất HTML/email/PDF; đặc biệt khi có dữ liệu từ người dùng, template extensions hoặc khả năng user-authored template.  
-> **Phạm vi:** Các ví dụ là fixtures an toàn phục vụ học tập, không phải proof-of-exploit hay cấu hình phù hợp cho mọi hệ thống. Giới hạn số liệu chỉ mang tính minh họa; phải đo và lựa chọn theo runtime, phiên bản engine, hạ tầng và nhu cầu nghiệp vụ.
+> **Chapter:** Performance and DoS  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — preventing untrusted data from being interpreted as queries, commands, or executable syntax (SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection).  
+> **Lesson:** *Template resource limit* — designing and verifying resource budgets when templates are parsed, compiled, evaluated, rendered, cached, or exported to HTML/email/PDF, especially when user data, template extensions, or user-authored templates are involved.  
+> **Scope:** Examples are safe learning fixtures, not exploit proofs or universal production settings. Numeric thresholds are illustrative only; measure and select limits based on runtime, engine version, infrastructure, and business requirements.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Server-Side Template Injection (SSTI)** với **template-driven denial of service** và nhận ra khi hai rủi ro kết hợp.
-2. Liệt kê tài nguyên cần giới hạn: độ dài template/input, AST, độ sâu biểu thức/include, iterations, recursion, output bytes, CPU, wall-clock, heap, file descriptors, database/network calls, render concurrency và cache memory.
-3. Giải thích vì sao **escaping, template sandbox, regex blacklist và timeout ở HTTP client** không tự giới hạn CPU/memory/output của renderer.
-4. Phân tách template **do ứng dụng kiểm soát** với template **do người dùng soạn**, đồng thời thiết kế trust boundary cho data, source, helpers/filters, partials và external adapters.
-5. Xây **render budget** per request/tenant/worker, kết hợp từ chối sớm, admission control, execution isolation, cancellation và giới hạn đầu ra.
-6. Viết ví dụ giới hạn output và iterations bằng API dạng streaming, template DSL hữu hạn hoặc process worker có time/memory limits.
-7. Thiết kế kiểm thử unit, integration, concurrency, property-based và fault-injection để chứng minh renderer không vượt quota, không gây resource leak và không chạy hành động ngoài quyền.
-8. Vận hành cache, queue, rate limiting, autoscaling và telemetry mà không vô tình tạo amplification/DoS.
-9. Lập kế hoạch ứng phó khi resource exhaustion tại template engine gây chậm dịch vụ, mất khả năng phục vụ hoặc phát lộ thông tin.
-10. Tóm tắt nguyên tắc: **giữ template source đáng tin, biến data thành data, dùng bounded evaluation và cô lập phần có thể bị kiểm soát**.
+1. Distinguish **Server-Side Template Injection (SSTI)** from **template-driven denial of service** and recognize when both risks combine.
+2. Enumerate resources requiring caps: template/input length, AST size, expression/include depth, iterations, recursion, output bytes, CPU, wall-clock time, heap, file descriptors, database/network calls, render concurrency, and cache memory.
+3. Explain why **escaping, template sandboxes, regex blacklists, and HTTP client timeouts** do not automatically bound a renderer's CPU, memory, or output.
+4. Separate **application-controlled templates** from **user-authored templates**, and design trust boundaries for data, source, helpers/filters, partials, and external adapters.
+5. Build **render budgets** per request, tenant, and worker combining early rejection, admission control, execution isolation, cancellation, and output limits.
+6. Implement output and iteration bounds using streaming APIs, finite template DSLs, or worker processes with time/memory limits.
+7. Design unit, integration, concurrency, property-based, and fault-injection tests proving renderers respect quotas, avoid resource leaks, and never run unauthorized actions.
+8. Operate caches, queues, rate limiting, autoscaling, and telemetry without inadvertently introducing amplification or DoS.
+9. Plan incident response when template engine resource exhaustion degrades latency, availability, or confidentiality.
+10. Summarize the core rule: **keep template sources trusted, keep data as data, use bounded evaluation, and isolate anything user-controllable**.
 
-## 1. Template resource limit là gì?
+## 1. What is a template resource limit?
 
-**Template resource limit** là các giới hạn thực thi và kiến trúc ngăn template engine sử dụng quá nhiều tài nguyên khi xử lý một yêu cầu. Chúng bảo đảm rằng một thao tác render có phạm vi **có thể dự đoán được**, hoặc bị dừng/từ chối có kiểm soát nếu vượt ngân sách, thay vì để một template độc hại, cấu trúc quá phức tạp hoặc input hợp lệ nhưng quá lớn chiếm CPU, memory, file I/O hay network của toàn dịch vụ.
+**Template resource limits** are execution and architectural constraints preventing a template engine from consuming excessive resources while handling a request. They ensure a render operation has a **predictable footprint**—or stops/rejects cleanly when over budget—rather than letting a malicious template, overly complex structure, or valid oversized input exhaust CPU, memory, file I/O, or network across the entire service.
 
-Ví dụ công việc bình thường:
+Normal workflow example:
 
 ```text
 POST /notifications/preview
@@ -35,85 +35,85 @@ POST /notifications/preview
   → return bounded HTML preview
 ```
 
-Một API không nên cho phép người dùng gửi chuỗi bất kỳ vào `compileTemplate(raw)` với quyền truy cập filesystem/DB/tooling, rồi giả định template engine có autoescape sẽ bảo vệ CPU và secrets.
+An API must never pass arbitrary user strings into `compileTemplate(raw)` with access to the filesystem, DB, or tooling while assuming autoescaping protects CPU and secrets.
 
-### 1.1. Giới hạn không chỉ là timeout
+### 1.1. Limits are about more than timeouts
 
-Một renderer có thể sử dụng:
-- **CPU:** lặp/filter/sort/regex/format trong biểu thức.
-- **Memory:** xây mảng trung gian, chuỗi lặp, AST, output buffer, cache.
-- **Wall-clock:** đợi I/O, database, network, lock và queue.
-- **I/O calls:** helper trong template gọi nhiều truy vấn, URL hoặc filesystem access.
-- **Output:** HTML/email/CSV/PDF quá lớn, nén/serialize sau render.
-- **Concurrency:** nhiều render jobs giữ tài nguyên đồng thời.
-- **Persistent resources:** compiled template cache, temporary files, workers, queue backlog.
-- **Context size:** input variables/depth/nested object graphs khiến engine traversals quá đắt.
+A renderer can consume:
+- **CPU:** loops, filters, sorting, regexes, and formatting in expressions.
+- **Memory:** intermediate arrays, repeated strings, ASTs, output buffers, and caches.
+- **Wall-clock time:** waiting on I/O, databases, network calls, locks, and queues.
+- **I/O calls:** template helpers issuing repeated queries, URL fetches, or filesystem reads.
+- **Output:** oversized HTML/email/CSV/PDF, plus downstream compression/serialization.
+- **Concurrency:** multiple render jobs holding resources simultaneously.
+- **Persistent resources:** compiled template caches, temp files, workers, and queue backlogs.
+- **Context size:** input variables, depth, and nested object graphs driving costly engine traversals.
 
-Một timeout 2 giây có thể vẫn cho phép mỗi request sử dụng 2 giây CPU; nếu có nhiều requests, tài nguyên hệ thống vẫn cạn.
+A 2-second timeout still allows each request to burn 2 seconds of CPU; under concurrency, system resources still collapse.
 
-### 1.2. Định nghĩa rủi ro theo hai chiều
+### 1.2. Two-dimensional risk matrix
 
-| Trường hợp | Ví dụ | Điều cần bảo vệ |
+| Scenario | Example | What must be protected |
 |---|---|---|
-| Template source đáng tin + data lớn | Server render danh sách 100.000 items | Limit items/output/CPU, pagination |
-| Template source đáng tin + helper đắt | Template gọi `lookupCustomer` N lần | Bound I/O, batch lookup, N+1 controls |
-| Template source từ user + ít tính năng | Custom email template có loops/partials | DSL/schema/quotas, compilation + runtime limits |
-| Template source từ user + engine giàu năng lực | Arbitrary expressions/functions/class access | Không được expose; sandbox/isolate hoặc từ chối |
-| Nhiều requests nhỏ | 1.000 preview renders đồng thời | Rate/concurrency/budget per tenant |
-| Caching không giới hạn | Mỗi request tạo unique template key | Cache-cardinality/memory DoS |
-| Renderer tạo file/PDF | HTML → PDF chứa nội dung lớn/remote assets | Isolation, file/CPU/egress limits |
+| Trusted template source + large data | Server renders a 100,000-item list | Item/output/CPU caps, pagination |
+| Trusted template source + costly helper | Template calls `lookupCustomer` N times | Bound I/O, batch prefetch, N+1 controls |
+| User-authored template + restricted features | Custom email template with loops/partials | DSL/schema/quotas, compile + runtime limits |
+| User-authored template + rich engine | Arbitrary expressions, functions, class access | Do not expose; sandbox/isolate or reject |
+| Many small requests | 1,000 concurrent preview renders | Per-tenant rate/concurrency/budget limits |
+| Unbounded caching | Every request generates a unique cache key | Cache-cardinality/memory DoS |
+| File/PDF renderer | HTML → PDF with large content/remote assets | Isolation, file/CPU/egress limits |
 
-### 1.3. Mục tiêu an toàn là bounded operation, không phải “nhanh nhất”
+### 1.3. The security goal is bounded operation, not "fastest possible"
 
-Một ứng dụng có thể cần render tài liệu dài hợp lệ. Giới hạn phải **phù hợp contract**, ví dụ report 20 trang khác notification 1 trang. Điều quan trọng là biết tối đa bao nhiêu nội dung, thời gian và hành động một caller có thể kích hoạt, đồng thời có hành vi **deterministic và fail-safe** khi vượt ngưỡng.
+An application may legitimately render long documents. Limits must **fit the contract**—a 20-page report differs from a 1-page notification. What matters is knowing the maximum content, time, and side effects any caller can trigger, with **deterministic, fail-safe** behavior when thresholds are crossed.
 
-## 2. Phân biệt SSTI, XSS, DoS và dữ liệu lớn
+## 2. Distinguishing SSTI, XSS, DoS, and large data
 
-### 2.1. SSTI: dữ liệu bị nâng thành template source
+### 2.1. SSTI: data promoted to template source
 
-Một đoạn text `{{ 2 + 3 }}` trong tên người nhận phải được hiển thị nguyên văn nếu field là plaintext. Nếu app compile giá trị đó như template expression, dữ liệu đã vượt trust boundary.
+Text like `{{ 2 + 3 }}` inside a recipient name should render literally when the field is plaintext. If the app compiles that string as a template expression, data crossed a trust boundary.
 
 ```python
-# KHÔNG NÊN: raw text người dùng biến thành template source.
+# AVOID: raw user text compiled as template source.
 from jinja2 import Template
 html = Template(user_supplied_text).render()
 ```
 
-Đây là một **mẫu nguy cơ**, không đủ để kết luận arbitrary code execution trong mọi phiên bản/setting. SSTI phụ thuộc engine capabilities, environment, filters/helpers, sandbox và objects được expose.
+This is a **risk pattern**, not automatic proof of arbitrary code execution in every version/setting. SSTI impact depends on engine capabilities, environment, helpers/filters, sandboxing, and exposed objects.
 
-### 2.2. XSS: output được browser hiểu thành markup
+### 2.2. XSS: output interpreted as browser markup
 
-Một template source do server kiểm soát vẫn có thể tạo XSS nếu chèn plaintext không HTML-escaped vào raw HTML context. **Autoescape/context-appropriate output encoding** bảo vệ browser grammar, nhưng không hạn chế loops, sorting hay memory của template engine.
+Even a server-controlled template source can cause XSS if plaintext is inserted unescaped into raw HTML contexts. **Autoescaping / context-appropriate output encoding** protects browser grammar, not template engine loops, sorting, or memory.
 
-### 2.3. DoS: compute hoặc tài nguyên vượt ngân sách
+### 2.3. DoS: compute or resources exceeding budget
 
-Một template có thể hoàn toàn hợp lệ về syntax và không cần thực thi lệnh nguy hiểm, nhưng:
-- Lặp danh sách rất lớn.
-- Recurse/includes nhiều tầng.
-- Gọi helper I/O lặp lại.
-- Sinh hàng GB output.
-- Tạo regex cực đắt.
-- Compile vô số unique template.
-- Giữ renderer lock hoặc worker slot lâu.
+A syntactically valid template with no dangerous code execution can still:
+- Loop over huge lists.
+- Recurse or include deeply.
+- Invoke I/O helpers repeatedly.
+- Emit gigabytes of output.
+- Run catastrophic regexes.
+- Compile endless unique templates.
+- Hold renderer locks or worker slots long-term.
 
-Đây là **availability/performance risk**. Nó có thể đến từ user-authored template hoặc một server-owned template được thiết kế thiếu giới hạn dữ liệu.
+This is an **availability/performance risk**. It can originate from user-authored templates or from server-owned templates lacking data bounds.
 
-### 2.4. Hai rủi ro có thể kết hợp
+### 2.4. Both risks can combine
 
-Nếu user được soạn template source, engine có thể vừa cho quyền truy cập dữ liệu không nên xem (**SSTI**) vừa khiến CPU/memory bị chiếm (**DoS**). Sandbox giúp giảm khả năng truy cập đối tượng/callables nhưng **không tự đóng mọi đường tài nguyên**; ngân sách giúp giới hạn tác hại nhưng **không cấp permission** cho code/template độc hại.
+When users author template sources, an engine may allow both unauthorized data access (**SSTI**) and CPU/memory exhaustion (**DoS**). Sandboxes restrict object/callable access but **do not automatically close resource-exhaustion paths**; resource budgets cap damage but **do not authorize** malicious code/templates.
 
-### 2.5. Template và expression grammar khác nhau
+### 2.5. Template and expression grammars vary widely
 
-Jinja2, Django templates, Twig, Handlebars, Mustache, Liquid, Thymeleaf, FreeMarker, Velocity, Razor và các template engines khác nhau về:
-- Có expression evaluator hay không.
-- Có loops, recursion, macros, imports, includes, helpers/filters không.
-- Templates có thể access arbitrary attributes/methods không.
-- Có sandbox/builtin capabilities gì.
-- Có streaming, compilation cache, async helpers hay không.
+Jinja2, Django templates, Twig, Handlebars, Mustache, Liquid, Thymeleaf, FreeMarker, Velocity, Razor, and others differ on:
+- Whether full expression evaluators exist.
+- Support for loops, recursion, macros, imports, includes, and helpers/filters.
+- Arbitrary attribute/method access.
+- Built-in sandbox capabilities.
+- Streaming, compilation caches, and async helpers.
 
-Không áp một cấu hình chung cho mọi engine; phải dựa **đúng engine/version/runtime** và kiểm chứng.
+Never apply one generic setting across engines; verify against your **exact engine, version, and runtime**.
 
-## 3. Threat model: ai điều khiển template và các đối số?
+## 3. Threat model: who controls the template and its arguments?
 
 ### 3.1. Source-to-sink flow
 
@@ -133,66 +133,66 @@ flowchart TD
     L["Output bytes + destination policy"] -.-> I
 ```
 
-### 3.2. Các điểm chưa tin cậy
+### 3.2. Untrusted entry points
 
-Dữ liệu có thể đến từ:
-- HTTP body/query/form, user profile text và product descriptions.
-- CMS hoặc email template do non-admin contributors soạn.
-- Rich HTML/Markdown fields và document attachments.
-- Row từ DB vốn do user nhập trước đó.
-- Third-party API/webhook và queue events.
-- Template ID/partial name/locale/theme do client chọn.
-- Collection size, nested relationships và references.
-- Helper arguments hoặc external URLs.
-- Nội dung RAG/LLM có text trông giống template syntax.
+Untrusted data can originate from:
+- HTTP bodies/queries/forms, user profile text, and product descriptions.
+- CMS or email templates authored by non-admin contributors.
+- Rich HTML/Markdown fields and document attachments.
+- Database rows originally submitted by users.
+- Third-party APIs/webhooks and queue events.
+- Client-selected template IDs, partial names, locales, or themes.
+- Collection sizes, nested relationships, and references.
+- Helper arguments or external URLs.
+- RAG/LLM outputs containing template-like syntax.
 
-**Internal network/DB không biến data thành trusted template source.**
+**Internal networks or databases never turn user data into trusted template source.**
 
-### 3.3. Quyền điều khiển cần được mô tả tách biệt
+### 3.3. Separating control over capabilities
 
-| Khả năng | Ai nên sở hữu | Nếu client tự chọn |
+| Capability | Who should own it | If client-controlled |
 |---|---|---|
-| Template source | App hoặc privileged reviewed author | SSTI, unsafe code, CPU DoS |
-| Template ID | Client có thể chọn từ server allowlist | Truy cập template không được phép |
-| Data variables | Client cung cấp trong typed schema | Oversized input/type confusion |
+| Template source | App or privileged reviewed author | SSTI, unsafe code, CPU DoS |
+| Template ID | Client picks from server allowlist | Unauthorized template access |
+| Data variables | Client provides within typed schema | Oversized input / type confusion |
 | Helper/filter registry | Server-only | File/DB/network execution, expensive calls |
-| Partial/include path | Server-managed IDs | Traversal/recursion/remote includes |
+| Partial/include paths | Server-managed IDs | Traversal, recursion, remote includes |
 | Loop count | Derived from bounded collections | Unbounded iterations/output |
-| Output format | Approved enum | Unexpected renderer/process |
-| Destination | Trusted workflow/recipient policy | SSRF/exfiltration |
-| Resource budget | Operator policy | User bypass `noLimit=true` |
-| Compilation cache key | Server-validated identity + version | Cache flooding/tenant crossover |
+| Output format | Approved enum | Unexpected renderer/process invoked |
+| Destination | Trusted workflow/recipient policy | SSRF / exfiltration |
+| Resource budget | Operator policy | User bypass via `noLimit=true` |
+| Compilation cache key | Server-validated identity + version | Cache flooding / tenant crossover |
 
-### 3.4. Vùng tin cậy và actor rights
+### 3.4. Trust zones and actor privileges
 
-Một user có thể được gửi `displayName` nhưng không được định nghĩa `render_template` source. Một tenant admin có quyền chọn custom brand layout chưa chắc có quyền tạo arbitrary Python/JVM/JavaScript expressions. Với custom templates, phải có **role/capability riêng** và giới hạn scope, không coi "user là admin" là đủ để trao engine-level runtime quyền rộng.
+A user allowed to set `displayName` is not allowed to supply `render_template` source. A tenant admin allowed to customize brand layouts should not automatically gain arbitrary Python/JVM/JS expression evaluation. Custom templates require a **dedicated role/capability** and narrow scope—never treat "user is an admin" as justification for broad runtime execution.
 
-## 4. Phân loại tài nguyên và ngân sách
+## 4. Resource classification and budgets
 
-### 4.1. Tài nguyên cần đo
+### 4.1. Resources to measure
 
-| Resource | Vì sao có thể vượt | Control chủ yếu |
+| Resource | Why it can overflow | Primary control |
 |---|---|---|
-| Input bytes | Body/file rất lớn | Ingress/body byte cap trước parser |
-| AST nodes | Source có nhiều expression/blocks | AST node/depth/length budget |
-| Parse/compile time | Template phức tạp, nhiều includes | Compile timeout/isolation/cache |
-| Loop iterations | Collection lớn/nested loops | Loop budget/capped collections |
-| Recursion/include depth | Self-referential partials/macros | Include graph acyclicity/depth limit |
-| Output bytes/chars | Loop hoặc huge string expansion | Streaming/output byte cap |
-| CPU time | Expressions, filters, regex | Process CPU quota, bounded operations |
-| Wall-clock | I/O, lock, slow helper | Request/job deadline, interruptible dependencies |
-| Memory/RSS | Intermediate objects, output buffering | Worker memory limit, stream/chunk |
-| DB queries | Template helper N+1 | Batch/prefetch and query-count cap |
+| Input bytes | Huge body/file | Ingress/body byte cap before parser |
+| AST nodes | Source has many expressions/blocks | AST node/depth/length budget |
+| Parse/compile time | Complex templates, many includes | Compile timeout/isolation/cache |
+| Loop iterations | Large collections / nested loops | Loop budgets / capped collections |
+| Recursion/include depth | Self-referential partials/macros | Include-graph acyclicity / depth limit |
+| Output bytes/chars | Loops or huge string expansion | Streaming / output byte cap |
+| CPU time | Expressions, filters, regexes | Process CPU quota, bounded ops |
+| Wall-clock time | I/O, locks, slow helpers | Request/job deadline, interruptible deps |
+| Memory/RSS | Intermediate objects, output buffers | Worker memory cap, streaming/chunking |
+| DB queries | N+1 template helpers | Batch/prefetch and query-count cap |
 | Network calls | URL/image helpers | Allowlisted destinations, call cap/timeout |
 | File handles/temp | PDF/email attachments | OS/container/file quotas + cleanup |
-| Concurrency | Many render jobs | Admission control, per-tenant semaphore |
-| Cache entries/bytes | Unique templates/partials | Bounded TTL/LRU/cache partition |
+| Concurrency | Many simultaneous render jobs | Admission control, per-tenant semaphore |
+| Cache entries/bytes | Unique templates/partials | Bounded TTL/LRU/partitioned cache |
 | Queue depth/retries | Async preview/export overload | Backpressure, max backlog, idempotency |
-| Token usage | LLM-generated template/docs | Prompt/output token ceilings, tool permissions |
+| Token usage | LLM-generated templates/docs | Prompt/output token caps, tool permissions |
 
-### 4.2. Render budget là hợp đồng rõ ràng
+### 4.2. Render budget as an explicit contract
 
-Ví dụ *khái niệm* cho email preview:
+*Conceptual* example for email preview:
 
 ```yaml
 operation: "preview-notification"
@@ -213,11 +213,11 @@ policy:
   on_unknown: "deny"
 ```
 
-Những con số **không phải khuyến nghị mặc định**; đặt bằng load testing và business requirements. `wall_deadline_ms` không có tác dụng nếu renderer không hỗ trợ hủy an toàn hoặc không được cô lập.
+These numbers are **not default recommendations**; derive them from load testing and business needs. `wall_deadline_ms` is ineffective unless the renderer supports safe cancellation or runs in isolation.
 
-### 4.3. Ngân sách theo phân đoạn
+### 4.3. Segmented budgets
 
-Đặt `B_total` cho toàn request gồm fetch/parse/compile/render/postprocess và export. Không nên cấp mỗi phase toàn bộ `B_total` nếu chúng có thể chạy nối tiếp hoặc song song.
+Allocate `B_total` across the entire request—fetch, parse, compile, render, postprocess, and export. Never grant each stage the full `B_total` when stages run sequentially or concurrently.
 
 ```text
 B_total = request envelope
@@ -228,63 +228,62 @@ B_total = request envelope
   └─ PDF/email/storage adapter
 ```
 
-**Elapsed time, CPU, memory và output bytes là các đại lượng khác nhau**, không cộng trực tiếp thành một con số. Cần nhiều giới hạn độc lập và kiểm tổng workload.
+**Elapsed time, CPU, memory, and output bytes are distinct metrics** that cannot simply be summed into one number. Maintain independent limits and monitor aggregate workload.
 
-### 4.4. Budget tenant/fairness
+### 4.4. Tenant and fairness budgets
 
-Một tenant có thể chiếm tất cả render workers bằng nhiều jobs vừa dưới ngưỡng. Ngoài per-render budget cần:
-- Max concurrent jobs/tenant.
-- Per-tenant queue depth và token bucket/rate.
-- Fair scheduling, priority tiers và bulkheads.
-- Server-level saturation/circuit breaker.
-- Admission rejection trước expensive compilation.
-- Measurement để tránh noisy-neighbor starvation.
+A single tenant can saturate all render workers with jobs just under per-render thresholds. Add:
+- Max concurrent jobs per tenant.
+- Per-tenant queue depth and token buckets/rates.
+- Fair scheduling, priority tiers, and bulkheads.
+- Server-wide saturation controls and circuit breakers.
+- Admission rejection prior to expensive compilation.
+- Telemetry to detect noisy-neighbor starvation.
 
-### 4.5. Không chỉ chặn đầu vào dài
+### 4.5. Do not block only long inputs
 
-Một template source 100 ký tự vẫn có thể tạo output rất lớn qua loops; một payload JSON nhỏ chứa key tham chiếu tới collection DB lớn. Vì vậy **input byte limit là cần nhưng không đủ**. Phải xét factor mở rộng của operation và limits ở mọi boundary.
+A 100-character template source can emit massive output via loops; a tiny JSON payload can reference an ID pointing to a huge DB collection. Thus **input byte limits are necessary but insufficient**. Account for expansion factors and enforce limits at every boundary.
 
-## 5. Bảng điều tra: triệu chứng nào gợi ý resource exhaustion?
+## 5. Investigation table: which symptoms suggest resource exhaustion?
 
-| Triệu chứng | Khả năng cần kiểm | Không nên suy ngay |
+| Symptom | Possibilities to check | Do not jump to conclusions |
 |---|---|---|
-| CPU gần 100% trong render | Loops, filters, regex, compilation storm | Chắc chắn có attacker |
-| RSS tăng theo mỗi preview | Output buffering, cache growth, leak | Chỉ do template source |
-| Latency p99 tăng | Concurrency/I/O/query amplification | Timeout setting tự chữa |
-| Cùng template ID compile lặp | Cache miss, invalidation, environment per request | Mọi cache đều nên giữ vô hạn |
-| Số DB calls ∝ số rows output | Template N+1 helper | SQL injection đã xảy ra |
-| HTML/PDF output cực lớn | Unbounded loop/stream | Input lớn mới gây vấn đề |
-| Worker OOM kill | Memory limit hoạt động nhưng workload vượt | Toàn hệ thống đã an toàn |
-| Queue backlog và retry storm | Admission/retry/worker saturation | Mọi request đều hợp lệ |
-| Nhiều unique cache keys | User-controlled template compilation/cache flood | Cache chỉ cần tăng memory |
-| Hết thời gian client nhưng CPU vẫn cao | Non-cancellable render | Đã “kill” server render |
+| CPU near 100% during render | Loops, filters, regexes, compile storms | Definitely an attacker |
+| RSS climbs per preview | Output buffering, cache growth, leaks | Caused only by template source |
+| Latency p99 spikes | Concurrency/I/O/query amplification | Timeout alone fixes it |
+| Same template ID recompiled repeatedly | Cache misses, invalidation, per-request env | Caches should stay infinite |
+| DB calls scale with output rows | Template N+1 helpers | SQL injection happened |
+| Massive HTML/PDF output | Unbounded loops/streams | Only large inputs cause problems |
+| Worker OOM kills | Memory limit works, workload exceeds it | Whole system is therefore safe |
+| Queue backlogs and retry storms | Admission/retry/worker saturation | All requests are legitimate |
+| Many unique cache keys | User-driven template compile/cache flood | Cache just needs more RAM |
+| Client times out, CPU stays high | Non-cancellable render | Server render was "killed" |
 
-Một case có thể là performance bug thuần túy hoặc abuse có chủ ý; không suy động cơ tấn công từ một biểu đồ. Quan sát **reachability, input provenance, runtime profile và effects**.
+Cases may reflect genuine performance bugs or intentional abuse; never infer intent from one chart. Inspect **reachability, input provenance, runtime profiles, and actual effects**.
 
+## 6. Designing defenses at the template source vs data boundary
 
-## 6. Thiết kế phòng vệ theo ranh giới template source và data
+### 6.1. Prefer application-owned templates
 
-### 6.1. Ưu tiên template do ứng dụng sở hữu
-
-Thay vì:
+Instead of:
 
 ```python
-# Không an toàn khi user_text là template source.
+# Unsafe when user_text becomes template source.
 template = engine.from_string(user_text)
 return template.render(context)
 ```
 
-hãy dùng:
+use:
 
 ```python
-# Ý tưởng: template source do ứng dụng kiểm soát.
+# Principle: application controls template source.
 template = engine.get_template("notification.html")
 return template.render(display_name=user_text)
 ```
 
-Trong ví dụ thứ hai, `user_text` là **giá trị được bind**; nó không được engine compile như template source. Khi render HTML còn cần autoescape đúng context và giới hạn output/time/memory; việc dùng `get_template` không tự chống mọi DoS.
+In the second pattern, `user_text` is a **bound value**; it is never compiled as template source. When rendering HTML, you still need context-appropriate autoescaping and output/time/memory caps; using `get_template` does not stop all DoS by itself.
 
-### 6.2. Nhận template ID, không nhận source tùy ý
+### 6.2. Accept template IDs, not arbitrary source
 
 API contract:
 
@@ -297,54 +296,54 @@ API contract:
 }
 ```
 
-Service kiểm:
-1. Actor được preview/send loại template đó không?
-2. Template ID có trong allowlist của operation/tenant không?
-3. Input variables có đúng **schema, count, type, length** không?
-4. Template source/partials đã được review và versioned?
-5. Ngân sách render/outputs và destination có được enforce?
-6. Đã kiểm attachment/recipient/content policy nếu thực hiện send?
+The service verifies:
+1. Is the actor authorized to preview/send that template?
+2. Is `templateId` in the operation/tenant allowlist?
+3. Do input variables match **schema, count, type, and length**?
+4. Have the template source and partials been reviewed and versioned?
+5. Are render/output budgets and destination policies enforced?
+6. Are attachment, recipient, and content policies checked before sending?
 
-Đừng để client gửi `{"templateSource":"...","disableLimits":true}` rồi dùng nguyên cấu trúc đó.
+Never let clients send `{"templateSource":"...","disableLimits":true}` and honor those flags.
 
-### 6.3. Khi sản phẩm bắt buộc hỗ trợ user-authored templates
+### 6.3. When products genuinely require user-authored templates
 
-Một hệ thống SaaS có thể thật sự cần custom email layouts, invoice templates hoặc document themes. Khi đó cần **separate trust tier**, không dùng cùng environment/capability như server-owned templates:
+SaaS products may truly need custom email layouts, invoice templates, or document themes. Isolate them in a **separate trust tier** rather than sharing environments/capabilities with server-owned templates:
 
-- Chọn **restricted template language** có tính biểu đạt vừa đủ cho nghiệp vụ.
-- Parse source thành AST và validate allowed constructs.
-- Không expose host runtime objects, arbitrary properties, class reflection, filesystem hay process APIs.
-- Cho phép loops chỉ trên **bounded collections**; hạn chế nested loops.
-- Cấm/dùng registry cố định cho includes/partials.
-- Chỉ expose helpers/filters thuần (pure) và đã đo chi phí.
-- Không cho arbitrary calls/network/DB từ template.
-- Compile/render trong isolated worker có CPU/memory/time/output quotas.
-- Tách permissions quản trị template khỏi quyền gửi/export thực tế.
-- Kiểm HTML output encoding/sanitization độc lập với execution budget.
+- Pick a **restricted template language** with just enough expressiveness for business needs.
+- Parse source into an AST and validate allowed constructs.
+- Never expose host runtime objects, arbitrary properties, class reflection, filesystem APIs, or process APIs.
+- Allow loops only over **bounded collections**; restrict nested loops.
+- Forbid includes/partials or bind them to a fixed registry.
+- Expose only pure helpers/filters with measured cost.
+- Prohibit arbitrary network/DB calls from templates.
+- Compile and render inside an isolated worker with CPU/memory/time/output quotas.
+- Separate template authoring permissions from actual send/export permissions.
+- Verify HTML output encoding/sanitization independently of execution budgets.
 
-**Vẫn giữ quyền duyệt/quản lý template theo actor/tenant**: engine sandbox không thay authorization.
+**Keep actor/tenant approval and permissions enforced**: an engine sandbox does not replace authorization.
 
-### 6.4. Không dựa vào blacklist cho phép toán
+### 6.4. Never rely on operator blacklists
 
-Blacklisting những chuỗi như `import`, `eval`, `__class__` hoặc dấu ngoặc không thể đại diện cho toàn bộ expression grammar; còn làm hỏng text hợp lệ. Bảo vệ tốt hơn là **chọn DSL có tập toán tử hữu hạn**, bind values và disable capabilities ngay từ API.
+Blacklisting strings like `import`, `eval`, `__class__`, or brackets cannot cover full expression grammars and breaks legitimate text. Prefer a **finite-operator DSL**, bound values, and disabling capabilities at the API level.
 
-### 6.5. Template source “nội bộ” vẫn cần review
+### 6.5. Even "internal" template sources need review
 
-Source do application deploy có thể:
-- Lặp nested collections không giới hạn.
-- Gọi ORM lazily trong template.
+Application-deployed templates can still:
+- Loop over unbounded nested collections.
+- Trigger lazy ORM queries inside templates.
 - Recursively include partials.
-- Render JSON/HTML từ graph data rất lớn.
-- Tham chiếu remote images khiến PDF renderer fetch.
-- Tạo output khổng lồ trong batch job.
+- Render HTML/JSON from huge object graphs.
+- Reference remote images fetched by PDF renderers.
+- Emit huge batch outputs.
 
-Do đó data/input cardinality, query budgeting, static template linting và runtime resource limits **vẫn cần** ngay cả khi không có SSTI.
+Thus data cardinality caps, query budgets, static template linting, and runtime resource limits **remain essential** even without SSTI.
 
-## 7. Hạn chế input và variable graph
+## 7. Constraining inputs and variable graphs
 
-### 7.1. Từ chối sớm, trước parse/render
+### 7.1. Reject early, before parsing or rendering
 
-Bảo vệ theo thứ tự:
+Enforce in order:
 
 ```text
 network bytes
@@ -357,11 +356,11 @@ network bytes
   → bounded output/post-processing
 ```
 
-Một application dùng JSON body parser không tự quyết định collection trong DB sau đó có bao nhiêu rows. Mỗi boundary cần limit theo loại tài nguyên của mình.
+A JSON body parser cannot tell how many DB rows a query ID will return later. Enforce limits at each boundary matching its resource type.
 
-### 7.2. Kiểm type chính xác cho các trường nhạy cảm
+### 7.2. Enforce strict types on sensitive fields
 
-Ví dụ `limit` phải là integer trong `[1, 200]`, không chấp nhận list/object hoặc boolean do ngôn ngữ coi `True` là subclass của `int`.
+For example, `limit` must be an integer in `[1, 200]`, rejecting lists/objects or booleans (`True` is an `int` subclass in Python).
 
 ```python
 def bounded_page_size(raw: object, *, maximum: int = 200) -> int:
@@ -374,9 +373,9 @@ def bounded_page_size(raw: object, *, maximum: int = 200) -> int:
 assert bounded_page_size(25) == 25
 ```
 
-Giới hạn theo API contract; nếu HTTP query trả string, phải có parser/conversion rõ, không tự dùng truthiness/implicit coercion.
+Match the API contract; if an HTTP query param arrives as a string, parse and validate explicitly rather than relying on truthiness or implicit coercion.
 
-### 7.3. Bounded collections trước vòng lặp
+### 7.3. Bound collections before looping
 
 ```python
 def bounded_items(items: list[dict], maximum: int = 200):
@@ -387,67 +386,67 @@ def bounded_items(items: list[dict], maximum: int = 200):
     return items
 ```
 
-Đây là kiểm **top-level list**, không giới hạn depth/bytes của từng object. Production cần schema validator cho mọi item và tổng số bytes/strings. Với một iterable/generator có thể được lazy-evaluate, **không gọi `list(items)` vô hạn rồi mới đếm**; cap từ data source/iterator trước khi materialize.
+This checks only the **top-level list**, not individual item depth or byte sizes. Production code needs schema validation per item plus total byte/string caps. For lazy iterables/generators, **never call `list(items)` unboundedly before counting**; cap at the data source/iterator before materialization.
 
-### 7.4. Tránh đưa ORM models/lazy relationships trực tiếp vào context
+### 7.4. Never pass ORM models or lazy relationships directly into template context
 
-Thay vì truyền một object graph có thể trigger DB queries khi template đọc property:
+Instead of exposing an object graph that triggers DB queries on attribute access:
 
 ```text
 account.customer.orders.items.product.owner...
 ```
 
-hãy xây **flattened, immutable, typed view model** chứa đúng các fields/collections được phép, đã được load theo query plan với pagination và quotas. Template không nên tự quyết định truy cập relationships nào.
+build a **flattened, immutable, typed view model** containing only permitted fields/collections loaded via bounded, paginated, authorized queries. Templates must never decide which database relationships to traverse.
 
-### 7.5. String growth và canonicalization
+### 7.5. String growth and canonicalization
 
-Một free-text field có thể chứa Unicode nhiều byte; quota **ký tự** và **UTF-8 bytes** khác nhau:
+Free-text fields can hold multi-byte Unicode; **character** quotas differ from **UTF-8 byte** quotas:
 
 ```python
-value = "Xin chào 🌿"
+value = "Hello 🌿"
 chars = len(value)
 bytes_utf8 = len(value.encode("utf-8"))
 
 assert bytes_utf8 >= chars
 ```
 
-Nếu output cap tính bytes, phải đếm đúng encoding thực tế của sink. Không ASCII-strip tên tiếng Việt/emoji để phòng DoS; dùng giới hạn có hợp đồng rõ và safe serializer.
+When capping output in bytes, measure in the sink's actual encoding. Never strip Vietnamese diacritics or emojis to ASCII in the name of DoS prevention; enforce explicit byte/character budgets and safe serializers.
 
-### 7.6. Tính kích thước của structured input
+### 7.6. Sizing structured inputs
 
-Một document JSON nhỏ có thể lồng sâu nhiều levels; một list nhỏ có item string dài; một URL tham chiếu image/PDF lớn. Vì thế cần nhiều quotas:
+A small JSON document can nest deeply; a short list can hold a giant string; a URL can point to a massive image/PDF. Enforce multiple quotas:
 - Raw body bytes.
-- JSON object/list depth, field count.
-- Individual string bytes/grapheme count nếu UX yêu cầu.
-- Number/decimal bounds.
-- Number of template variables.
-- Collection sizes/tổng items.
-- Attachment count/bytes, URL fetch budget.
+- JSON object/list depth and field counts.
+- Individual string bytes (and grapheme counts if required by UX).
+- Numeric/decimal ranges.
+- Template variable count.
+- Collection sizes and total items.
+- Attachment count/bytes and URL fetch budgets.
 - Maximum output bytes.
 
-**Một quota đơn không đại diện toàn bộ chi phí.**
+**No single quota captures all cost dimensions.**
 
-## 8. AST và static analysis khi cho custom templates
+## 8. AST and static analysis when custom templates are permitted
 
-### 8.1. Giới hạn biểu diễn cú pháp
+### 8.1. Constraining syntax constructs
 
-Khi template source có thể sửa bởi untrusted author, parse thành AST rồi xét:
+When untrusted authors can edit template sources, parse into an AST and inspect:
 
-- Tổng AST nodes.
-- Expression depth và nesting depth.
-- Số loop nodes, number of nested loops.
-- Imports/includes/partials and dependency graph.
-- Macros/functions/call expressions.
-- Dynamic property/attribute lookup.
-- Filters/helpers và argument types.
-- Literals lớn hoặc string multiplication/concatenation patterns.
-- References có thể là recursive/self-reference.
+- Total AST nodes.
+- Expression depth and block nesting depth.
+- Loop node count and nested loop depth.
+- Imports, includes, partials, and dependency graphs.
+- Macros, functions, and call expressions.
+- Dynamic property/attribute lookups.
+- Filters/helpers and their argument types.
+- Large literals or string-multiplication/concatenation patterns.
+- Recursive or self-referential constructs.
 
-Tập cho phép phụ thuộc engine và use case. **Không thể khẳng định “AST có dưới 500 nodes thì an toàn”**, vì một node gọi helper đắt vẫn có thể tốn CPU/network lớn.
+Allowed constructs depend on engine and use case. **Never claim "under 500 AST nodes is safe"**, since a single node calling a costly helper can still burn heavy CPU or network.
 
-### 8.2. Chặn recursion/cyclic partial dependencies
+### 8.2. Blocking recursion and cyclic partial dependencies
 
-Ví dụ dependency graph:
+Example dependency graph:
 
 ```text
 invoice.html
@@ -456,28 +455,28 @@ invoice.html
  └─ footer.html
 ```
 
-Hệ thống nên xác minh:
-- Partials tồn tại trong registry do server kiểm soát.
-- Không có cycle `A→B→A` trừ khi engine có recursion hữu hạn được chính sách cho phép.
-- Max include depth và total includes.
-- Template versions/tenant scope tương thích.
-- Compile cache không lưu vô hạn mỗi combination.
-- Dynamic include name từ user chỉ map qua allowlist.
+Verify:
+- Partials exist only in a server-controlled registry.
+- No cycles (`A→B→A`) unless bounded recursion is explicitly allowed by policy.
+- Maximum include depth and total include count.
+- Compatible template versions and tenant scopes.
+- Compile cache cannot grow infinitely across combinations.
+- Dynamic include names from users map strictly through an allowlist.
 
-### 8.3. Ước lượng chi phí static chỉ là bước sàng lọc
+### 8.3. Static cost estimation is only a screening filter
 
-Với một custom DSL có `for item in items`, static analyzer có thể biết biến `items` bị cap 200; hai vòng nested có upper bound 40.000 iterations trong trường hợp xấu. Tuy nhiên:
-- Helpers có thể tạo thêm collections.
-- Filtering/sorting có complexity khác nhau.
-- Layout engine/PDF conversion có chi phí phi tuyến.
-- Output per iteration có thể lớn.
-- Data source access có thể bị lazy-load.
+In a custom DSL with `for item in items`, static analysis may know `items` is capped at 200, bounding two nested loops at 40,000 worst-case iterations. However:
+- Helpers can generate additional collections.
+- Sorting/filtering can have nonlinear complexity.
+- Layout/PDF engines incur nonlinear rendering costs.
+- Output per iteration may be large.
+- Data sources may lazy-load.
 
-Static analysis giúp **reject obvious high-risk structures**, nhưng runtime quotas và isolation vẫn bắt buộc.
+Static analysis **rejects obvious high-risk structures**, while runtime quotas and isolation remain mandatory.
 
-### 8.4. Không “làm sạch” source bằng xóa từ khóa
+### 8.4. Never "clean" sources by stripping keywords
 
-Nếu custom template chỉ được phép placeholders và conditional blocks, nên triển khai parser strict cho DSL đó. Không dùng regex xóa từ `import`, `exec` hoặc `while` khỏi một template engine có grammar phức tạp, vì có bypass và false positives.
+If custom templates should allow only placeholders and simple conditionals, write a strict parser for that DSL. Do not use regexes to strip `import`, `exec`, or `while` from a full-featured template grammar—that leaves bypasses and breaks valid text.
 
 ### 8.5. Phase separation
 
@@ -492,63 +491,62 @@ trusted author/template source?
   → output serializer and destination policy
 ```
 
-Một lỗi ở bất kỳ phase nào phải trả **controlled error**, không tự fallback sang unrestricted interpreter.
+Any failure at any stage must return a **controlled error**, never falling back to an unrestricted interpreter.
 
-## 9. Loop iteration budget, nesting và amplification
+## 9. Loop iteration budgets, nesting, and amplification
 
-### 9.1. Phức tạp tăng theo số vòng
+### 9.1. Complexity multiplies with loop depth
 
-Một template có hai vòng lặp trên collection kích thước \(n\) và \(m\) có thể có số lần xử lý xấp xỉ \(n \times m\). Ba vòng có thể tăng tới \(n\times m \times k\) trước cả khi kể chi phí filters và output.
+Two nested loops over collections of size \(n\) and \(m\) perform roughly \(n \times m\) iterations. Three loops reach \(n \times m \times k\) before counting filter or output cost.
 
-Nếu user chỉ có quyền chọn biến nhưng collection được load từ DB rất lớn, vẫn có thể kích hoạt khuếch đại computation.
+Even when users supply only selection parameters, loading a huge DB collection can trigger massive computation.
 
-### 9.2. Tính budget theo **số thao tác**, không chỉ output
+### 9.2. Meter **operations**, not only output
 
-Một template có thể chạy nhiều vòng nhưng gần như không sinh output. Do đó output size cap **không đủ** để chặn CPU exhaustion.
+A template can spin through thousands of loop iterations while emitting almost zero output. Thus output size caps **do not stop CPU exhaustion**.
 
-Một custom evaluator/DSL có thể duy trì `remainingSteps`, giảm mỗi khi:
-- Thực thi node.
-- Enter loop iteration.
-- Call allowed helper/filter.
-- Resolve partial/include.
-- Lookup bounded field (nếu chi phí lớn).
-- Generate output chunk.
+A custom evaluator/DSL can track `remainingSteps`, decrementing on every:
+- AST node evaluated.
+- Loop iteration entered.
+- Allowed helper/filter invoked.
+- Partial/include resolved.
+- Expensive field lookup (if applicable).
+- Output chunk emitted.
 
-**Step counter phải nằm trong engine/evaluator đáng tin**, không phải một field mà template tự khai.
+**Step counters must live inside the trusted engine/evaluator**, never in template-modifiable variables.
 
-### 9.3. Budget truyền xuống nested partials
+### 9.3. Propagating budgets into nested partials
 
-Nếu mỗi partial có budget `1000` nhưng parent gọi partial 1000 lần, tổng có thể tới một triệu operations. Vì thế child nên chia sẻ **cùng budget object/cancellation context** với parent; không reset quota ở mỗi include.
+If every partial received an independent budget of `1000` and a parent called a partial 1,000 times, total work could reach 1,000,000 steps. Children must share **the same budget object and cancellation context** as the parent; never reset quotas per include.
 
-### 9.4. Kiểm collection ở nguồn
+### 9.4. Bound collections at the source
 
-Một lựa chọn tốt là phân trang/preload:
-- Database query có bounded `LIMIT`.
-- Repository chỉ trả đúng columns/relationships cần.
-- Service enforce per-report item cap.
-- Template chỉ iterate model đã được cấp.
-- Nếu output cần dài hơn, dùng batch export/chunking với job quotas thay vì render một HTTP response khổng lồ.
+Prefer pre-bounding and pagination:
+- Database queries enforce bounded `LIMIT`.
+- Repositories project only needed columns/relationships.
+- Services enforce per-report item caps.
+- Templates iterate only over pre-bounded models.
+- Longer outputs use batch exports/chunking under job quotas rather than rendering one giant HTTP response.
 
-### 9.5. Mở rộng ra helper calls
+### 9.5. Amplification via helper calls
 
-Một vòng 100 items với helper mỗi item gọi 1 HTTP request tương đương 100 outbound calls. **I/O budget** cần riêng, ngay cả khi loop count thấp. Ưu tiên batch prefetch, memoization trong scope hoặc đưa data fetching ra ngoài template.
+A 100-item loop calling an HTTP-fetching helper per item makes 100 outbound calls. Enforce an independent **I/O budget** even when loop counts are modest. Prefer batch prefetching, scoped memoization, or moving all data fetching outside the template.
 
+## 10. Limiting output: size, streaming, and handling before committing responses
 
-## 10. Giới hạn output: size, streaming và xử lý trước khi commit response
+### 10.1. Why output caps are mandatory
 
-### 10.1. Vì sao output cap là bắt buộc?
+A renderer can take 1 KB of input and generate hundreds of MB of HTML. If the server:
+1. Renders the entire string.
+2. Encodes it to bytes.
+3. Checks length.
+4. Returns an error if oversized.
 
-Một renderer có thể nhận input 1 KB nhưng xuất HTML hàng trăm MB. Nếu server:
-1. Render toàn bộ vào một string.
-2. Chuyển string thành bytes.
-3. Kiểm kích thước.
-4. Trả lỗi nếu quá lớn.
-
-thì memory đã được cấp phát **trước bước giới hạn**. Cần reject sớm theo budget có thể tính được hoặc **render vào bounded sink** trong runtime có isolation.
+then memory was already allocated **before the check ran**. Reject early via predictable budgets or **render into a bounded sink** inside an isolated runtime.
 
 ### 10.2. Bounded writer
 
-Một custom template evaluator nên ghi vào writer có `remainingOutputBytes`. Writer từ chối **trước khi thêm chunk vượt ngân sách**:
+Custom template evaluators should write into a sink tracking `remainingOutputBytes` that rejects **before appending an over-budget chunk**:
 
 ```python
 class OutputLimitExceeded(Exception):
@@ -562,7 +560,7 @@ class BoundedBytes:
         self.data = bytearray()
 
     def add(self, chunk: str) -> None:
-        # Chỉ nhận chunk đã được engine/encoder tạo ra.
+        # Accepts only chunks produced by the engine/encoder.
         if not isinstance(chunk, str):
             raise TypeError("EXPECTED_TEXT")
         encoded = chunk.encode("utf-8", errors="strict")
@@ -585,36 +583,36 @@ def test_writer_rejects_oversize():
     assert writer.finish() == b"Xin"
 ```
 
-**Giới hạn ví dụ:** Chunk string đã được tạo **trước** `add` và được encode thành bytes một lần, nên nếu engine tạo một chunk rất lớn, memory vẫn có thể tăng trước khi writer reject. Bounded writer là **một lớp**, không thay evaluator step budget hoặc process memory cap.
+**Example limitation:** the chunk string is constructed **before** `add` and encoded all at once, so if the engine builds a single giant chunk, memory can still spike before the writer rejects. A bounded writer is **one layer**, not a substitute for evaluator step budgets or process memory caps.
 
-### 10.3. Dùng streaming nhưng vẫn tránh partial response
+### 10.3. Stream while avoiding partial responses
 
-Streaming giúp giảm peak memory khi engine có output chunks nhỏ. Tuy nhiên:
-- Không gửi thẳng chunks tới HTTP client nếu business yêu cầu **all-or-nothing**; nếu quota bị vượt sau khi đã gửi một phần, không thể thu hồi dữ liệu.
-- Với output nhỏ/vừa, buffer bằng bounded writer rồi commit response sau khi render thành công.
-- Với output lớn có chủ đích, dùng object storage temp artifact, quotas và **atomic publish** sau khi render/scan đạt; discard temp nếu fail.
-- Giới hạn tổng bytes từ **mọi partials**, không reset mỗi helper.
-- Đếm đúng bytes sau output encoding (UTF-8/HTML/PDF/CSV), và tính thêm format converter overhead.
+Streaming lowers peak memory when engines emit small chunks. However:
+- Never stream chunks directly to HTTP clients when business logic requires **all-or-nothing** semantics; once partial bytes are sent, they cannot be retracted if a quota trips later.
+- For small/medium outputs, buffer in a bounded writer and commit the HTTP response after rendering succeeds.
+- For intentionally large outputs, stream into quota-bounded object-storage temp artifacts with **atomic publish** after rendering/scanning passes; discard temp files on failure.
+- Sum output bytes across **all partials**, never resetting per helper.
+- Count bytes after final output encoding (UTF-8/HTML/PDF/CSV) and account for downstream format-converter overhead.
 
-### 10.4. Chunking không tự ngăn CPU DoS
+### 10.4. Chunking alone does not stop CPU DoS
 
-Một generator có thể treo **trước yield đầu tiên**. Một filter có thể tạo list khổng lồ rồi yield một string. Vì thế streaming cần kết hợp CPU/wall deadline, memory cap và restrictions cho operations.
+A generator can hang **before its first yield**. A filter can build a giant list and yield one string. Combine streaming with CPU/wall deadlines, memory caps, and restricted operations.
 
-### 10.5. Output truncation không phải luôn là phản ứng an toàn
+### 10.5. Truncating output is not always safe
 
-Với HTML/PDF/JSON/CSV, cắt byte tùy ý có thể:
-- Tạo invalid encoding, unclosed HTML hoặc JSON malformed.
-- Bỏ lỡ closing delimiters trong escaping context.
-- Khiến user hiểu nhầm báo cáo đầy đủ.
-- Tạo file hỏng hoặc artifacts khó phân tích.
+For HTML/PDF/JSON/CSV, arbitrary byte truncation can:
+- Produce invalid UTF-8, unclosed HTML tags, or malformed JSON.
+- Cut off closing delimiters inside escaping contexts.
+- Mislead users into thinking a report is complete.
+- Produce corrupt files or broken artifacts.
 
-Khi vượt budget, thường nên **abort và trả error có kiểm soát**, không gửi partial structured output; nếu API hỗ trợ partial results, phải có explicit `truncated=true` contract và serializer đúng định dạng.
+When over budget, normally **abort and return a controlled error** rather than emitting partial structured output; if an API supports partial results, expose an explicit `truncated=true` contract and use format-safe serialization.
 
-## 11. Jinja2: server-owned templates, typed context và output budget
+## 11. Jinja2: server-owned templates, typed context, and output budgets
 
-### 11.1. Một môi trường template giới hạn source
+### 11.1. Application-restricted template environment
 
-Ví dụ Jinja2 với **template do app sở hữu**, không nhận source tùy ý:
+Jinja2 example using **app-owned templates**, accepting no arbitrary user source:
 
 ```python
 from jinja2 import DictLoader, Environment, StrictUndefined, select_autoescape
@@ -622,7 +620,7 @@ from jinja2 import DictLoader, Environment, StrictUndefined, select_autoescape
 env = Environment(
     loader=DictLoader({
         "notice.html": (
-            "<h1>Xin chào {{ name }}</h1>"
+            "<h1>Hello {{ name }}</h1>"
             "<ul>{% for item in items %}"
             "<li>{{ item }}</li>"
             "{% endfor %}</ul>"
@@ -637,14 +635,14 @@ env = Environment(
 )
 ```
 
-Ý nghĩa:
-- `DictLoader` là một registry tĩnh **do code định nghĩa**.
-- `autoescape` phục vụ HTML output grammar, **không phải** CPU/DoS limit.
-- `StrictUndefined` giúp phát hiện missing variables, không ngăn mọi expensive expressions.
-- `cache_size` giới hạn một số cache behavior của environment **theo Jinja2 version/config**, không phải quota tổng heap hoặc toàn bộ template cache ở hệ thống.
-- Template có loop nhưng collection `items` phải **được cap ở service**.
+Details:
+- `DictLoader` provides a static **code-defined registry**.
+- `autoescape` protects HTML output grammar, **not** CPU/DoS limits.
+- `StrictUndefined` catches missing variables, not all costly expressions.
+- `cache_size` bounds certain internal caching **per Jinja2 version/config**, not total process heap or system-wide caches.
+- Even with a fixed loop, the `items` collection must be **capped by the service**.
 
-### 11.2. Kiểm context trước khi render
+### 11.2. Validating context before rendering
 
 ```python
 def validate_notice_context(payload: object) -> dict:
@@ -671,9 +669,9 @@ def validate_notice_context(payload: object) -> dict:
     return {"name": name, "items": list(items)}
 ```
 
-Nếu nghiệp vụ cho phép một user name có độ dài tính theo graphemes thay vì code points, hãy chọn và thực thi contract tương ứng. Demo chưa xét mọi Unicode scalar/control characters; cần policy field-specific, không xóa tiếng Việt hay dấu câu tùy tiện.
+If business rules define name length in graphemes rather than code points, enforce that contract. This demo does not check every Unicode scalar/control character; apply field-specific policies without stripping legitimate Vietnamese diacritics or punctuation.
 
-### 11.3. Render qua output sink có giới hạn
+### 11.3. Rendering through a bounded output sink
 
 ```python
 def render_notice_bounded(payload: object, max_output_bytes=16_384):
@@ -687,9 +685,9 @@ def render_notice_bounded(payload: object, max_output_bytes=16_384):
     return writer.finish()
 ```
 
-Đây là **đường render bounded output** sau context validation. Nó **chưa** đặt CPU/wall-clock/memory limit thực, vì Jinja2 có thể mất nhiều thời gian hoặc tạo chunk quá lớn trước `yield`. Để chống DoS với template source không tin cậy, phải chạy trong isolated worker/sandbox với limits và cancellation thực sự. Với source code do app sở hữu, vẫn phải xét helper cost và concurrency.
+This demonstrates a **bounded output path** after context validation. It does **not** enforce true CPU/wall-clock/memory limits, since Jinja2 can burn time or build a giant chunk before yielding. To mitigate DoS from untrusted template sources, run inside an isolated worker/sandbox with real limits and cancellation. Even for app-owned sources, account for helper costs and concurrency.
 
-### 11.4. Tests minh họa
+### 11.4. Illustrative tests
 
 ```python
 def test_html_escaping_and_unicode():
@@ -724,55 +722,55 @@ def test_output_budget():
         raise AssertionError("Expected output budget exceeded")
 ```
 
-**Lưu ý:** Cách escape ký tự apostrophe tùy engine/version/context; test quan trọng là text trở thành HTML data, không tạo DOM node hoặc script. Với security regression quan trọng, kết hợp browser DOM test và sink-specific assertions. Unit tests trên đây **chỉ là ví dụ**, chưa được chạy trong Step 4.
+**Note:** Apostrophe escaping (`&#39;` vs `&#x27;`) varies by engine/version/context; the key invariant is that text stays HTML data without creating DOM nodes or scripts. For critical XSS regressions, pair with browser DOM tests and sink-specific assertions.
 
-### 11.5. Nếu user được phép sửa template source
+### 11.5. When users are allowed to edit template source
 
-`Environment.from_string(user_template)` với `SandboxedEnvironment` **không đủ** để hứa không có SSTI/DoS trong mọi cấu hình. Jinja2 sandbox là một cơ chế giảm quyền truy cập attributes/callables tùy phiên bản, nhưng nó không bảo đảm bounded CPU/memory/output và còn chịu ảnh hưởng của exposed helpers. Cần DSL/source validation, isolation, resource budget và runtime tests riêng.
+`Environment.from_string(user_template)` with `SandboxedEnvironment` **is not enough** to guarantee zero SSTI/DoS in every configuration. Jinja2's sandbox restricts certain attribute/callable access depending on version, but does not cap CPU, memory, or output and depends heavily on exposed helpers. Enforce DSL/source validation, isolation, resource budgets, and runtime tests.
 
-### 11.6. Template source người dùng có thể ảnh hưởng compile cache
+### 11.6. User template sources can exhaust compile caches
 
-Một hệ thống cho phép lưu nhiều custom template versions sẽ cần quota:
+Systems storing many custom template versions need quotas for:
 - Templates per tenant.
-- Compiled entries và tổng bytes.
-- Source length/nodes.
-- Compilation rate và timeouts.
+- Compiled entries and total bytes.
+- Source length and node counts.
+- Compilation rate and timeouts.
 - Version history/retention.
 - Idle eviction.
-- No cache poisoning/trust crossover giữa tenants.
+- Preventing cache poisoning or trust crossover between tenants.
 
-Không gộp mọi compiled user template vào một cache vô hạn trong API process.
+Never let arbitrary user-compiled templates accumulate in an unbounded API-process cache.
 
-## 12. Timeouts, CPU limits và cancellation: ba cơ chế khác nhau
+## 12. Timeouts, CPU limits, and cancellation: three distinct mechanisms
 
-### 12.1. Wall deadline không phải CPU quota
+### 12.1. A wall deadline is not a CPU quota
 
-Một deadline 1 giây đo **thời gian trôi qua**. Trong một giây, renderer có thể chiếm toàn bộ một CPU core; nếu có 100 renders đồng thời, tổng CPU consumed vẫn lớn.
+A 1-second deadline measures **elapsed wall time**. Within that second, a renderer can saturate a CPU core; 100 concurrent renders still burn huge CPU.
 
-Ngược lại, một render đợi external API 5 giây có thể dùng ít CPU nhưng giữ worker slot, connection pool và memory. Cần cả:
-- Wall-clock deadline.
-- CPU budget khi môi trường hỗ trợ.
-- Memory/RSS cap.
+Conversely, a render waiting 5 seconds on an external API uses little CPU while holding a worker slot, connection pool, and memory. Combine:
+- Wall-clock deadlines.
+- CPU budgets where supported.
+- Memory/RSS caps.
 - Concurrency/rate admission limits.
 - External dependency timeouts.
 
-### 12.2. Timeout phía HTTP client không dừng tác vụ phía server
+### 12.2. HTTP client timeouts do not stop server rendering
 
-Nếu browser hoặc reverse proxy đóng kết nối sau 5 giây nhưng server vẫn đang render, workload vẫn có thể tiếp tục. Đừng dùng request timeout làm **biện pháp duy nhất** để kill render.
+If the browser or reverse proxy drops the connection after 5 seconds while the server keeps rendering, work continues. Never use request timeouts as the **sole** way to halt rendering.
 
-Request cancellation phải đi tới render worker; engine/process không hỗ trợ cooperative cancellation thì cần **process-level termination** trong môi trường có quota.
+Propagate cancellation to the render worker; if the engine lacks cooperative cancellation, use **process-level termination** in a quota-enforced environment.
 
-### 12.3. JavaScript synchronous render và event loop
+### 12.3. JavaScript synchronous rendering and the event loop
 
-Một `Promise.race([renderPromise, timeoutPromise])` không thể bảo đảm ngắt CPU-bound synchronous template rendering nếu công việc đang khóa event loop. Timer cũng không chạy đúng hạn trong cùng event loop đang bị chiếm.
+`Promise.race([renderPromise, timeoutPromise])` cannot interrupt CPU-bound synchronous template rendering blocking the event loop. Timers cannot even fire on time while the event loop is blocked.
 
-Một worker thread có thể giúp tách event loop; tuy nhiên thread termination, heap limits, native add-ons và shared process behavior có khác biệt. Với nguồn không tin cậy/risk cao, **separate process/container** có OS-level resource limits thường cho isolation rõ ràng hơn.
+Worker threads isolate the main event loop, though thread termination, heap caps, native add-ons, and shared process behavior differ. For untrusted/high-risk templates, **separate processes/containers** with OS-level resource caps offer cleaner isolation.
 
-### 12.4. Python async timeout không tự ngắt synchronous render
+### 12.4. Python async timeouts do not halt synchronous rendering
 
-`asyncio.wait_for` hủy coroutine theo cooperative semantics. Nếu renderer chạy mã synchronous/blocking không nhường control, deadline không tự giải phóng CPU hoặc memory đang dùng. Có thể dùng process worker bị supervised terminate/kill theo deadline, kết hợp timeouts ở các I/O adapters.
+`asyncio.wait_for` cancels coroutines cooperatively. If a renderer executes synchronous/blocking code without yielding, the deadline does not free CPU or memory. Use supervised worker processes terminated/killed on deadline alongside I/O adapter timeouts.
 
-### 12.5. Biên thời gian thực thi
+### 12.5. Layered execution time boundaries
 
 ```text
 request deadline
@@ -782,35 +780,35 @@ request deadline
   └─ output finalize/persist ≤ budget D
 ```
 
-Một task có thể có cả deadline toàn request và deadline theo phase. Nếu downstream có retries, total deadline phải bao gồm retries/backoff; không reset budget vô hạn ở mỗi lần thử.
+Tasks can combine an overall request deadline with per-phase budgets. If downstream steps retry, total deadlines must include retries and backoff rather than resetting budgets indefinitely per attempt.
 
-### 12.6. Deadline expiration phải đi kèm cleanup
+### 12.6. Deadline expiration must trigger cleanup
 
-Khi timeout:
-- Dừng hoặc hủy render worker.
-- Giải phóng semaphore/concurrency slot.
-- Bỏ temp file/partial artifact chưa publish.
-- Hủy downstream DB/network calls nếu API hỗ trợ.
-- Không retry ngay lập tức vô hạn.
-- Trả stable error code; tránh leak stack trace/secret.
-- Ghi telemetry phân biệt deadline và application validation rejection.
+On timeout:
+- Stop or terminate the render worker.
+- Release semaphores and concurrency slots.
+- Discard unpublished temp files/partial artifacts.
+- Cancel downstream DB/network calls where APIs support it.
+- Never immediately retry infinitely.
+- Return stable error codes without leaking stack traces or secrets.
+- Emit telemetry distinguishing deadline expiry from validation rejection.
 
-**Không claim timeout đã stop process** nếu không có evidence worker lifecycle/termination thực tế.
+**Never claim a timeout stopped a process** without actual worker lifecycle/termination evidence.
 
-## 13. Process/container isolation cho user-authored templates
+## 13. Process/container isolation for user-authored templates
 
-### 13.1. Tại sao phải cô lập?
+### 13.1. Why isolate?
 
-Một template engine có quyền đọc host objects hoặc gọi helpers đắt có thể làm render process:
-- Chiếm CPU lâu.
-- OOM và khiến API process chết.
-- Mở nhiều files/sockets.
-- Đọc dữ liệu không được phép nếu sandbox sai.
-- Tiếp tục chạy sau client disconnect.
+A template engine able to access host objects or expensive helpers can make a render process:
+- Burn CPU indefinitely.
+- OOM and crash the API process.
+- Open excessive files/sockets.
+- Read unauthorized data if sandboxing fails.
+- Keep running after client disconnect.
 
-Không nên cho untrusted template source chạy trong cùng **long-lived, privileged web worker** với API phục vụ các tenants khác.
+Never run untrusted template sources inside the **same long-lived, privileged web worker** serving other tenants.
 
-### 13.2. Kiến trúc supervisor → render worker
+### 13.2. Supervisor → render worker architecture
 
 ```mermaid
 flowchart LR
@@ -824,57 +822,57 @@ flowchart LR
     I["Deadline + termination"] -.-> D
 ```
 
-Supervisor nhận typed job, áp deadline, quan sát worker state, kiểm output bytes và chỉ publish result sau khi đủ contract. Worker không được tự quyết định limit hoặc mở network/FS ngoài policy.
+The supervisor accepts typed jobs, enforces deadlines, monitors worker state, verifies output bytes, and publishes results only after contract validation. Workers must not set their own limits or open unauthorized network/FS paths.
 
-### 13.3. Những controls OS/container thường hữu ích
+### 13.3. Useful OS/container controls
 
-- **CPU quota/limit:** tránh một tenant chiếm toàn bộ CPUs.
-- **Memory limit:** giới hạn heap/RSS và giữ web API khỏi OOM chung.
-- **Process count/threads/FD quotas:** hạn chế spawn/descriptor abuse.
-- **Filesystem isolation:** read-only root, temp quota, không mount secrets không cần.
-- **Network policy:** deny egress khi render không cần; allowlist khi use case thật sự cần.
-- **Seccomp/AppArmor/least privilege** trên Linux, hoặc tương đương theo nền tảng.
-- **Resource deadline:** supervisor terminate/kill worker khi vượt, thu cleanup.
-- **Output channel limit:** bounded IPC/message size, không tin worker tự báo `bytesGenerated`.
+- **CPU quota/limit:** stops one tenant from monopolizing CPUs.
+- **Memory limit:** caps heap/RSS and shields the web API from shared OOMs.
+- **Process/thread/FD quotas:** curbs fork/descriptor abuse.
+- **Filesystem isolation:** read-only root, temp quotas, no unneeded secret mounts.
+- **Network policy:** deny egress when rendering needs none; allowlist strictly when required.
+- **Seccomp/AppArmor/least privilege** on Linux, or platform equivalents.
+- **Resource deadline:** supervisor terminates/kills overrun workers and reaps cleanup.
+- **Output channel limit:** bounded IPC/message sizes, never trusting the worker's self-reported `bytesGenerated`.
 
-Các cơ chế này phụ thuộc OS/container runtime và privileged configurations; không có template engine nào tự thay được security policy ở lớp hạ tầng.
+These mechanisms depend on OS/container runtimes and privileged setup; no template engine replaces infrastructure isolation.
 
-### 13.4. Memory cap có thể tạo OOM nhưng không tự là graceful error
+### 13.4. Memory caps can cause OOMs, not graceful errors by themselves
 
-Một OOM kill giới hạn blast radius nếu worker cô lập, nhưng cần:
-- Supervisor biết worker kết thúc bất thường.
-- Không publish partial output.
-- Giải phóng quotas/queue slots.
-- Không retry storm với cùng payload.
-- Ghi reason code và metrics có giới hạn.
-- Triage nếu nhiều OOMs tới cùng source/tenant.
+An OOM kill limits blast radius in an isolated worker, yet still requires:
+- Supervisor detection of abnormal worker exit.
+- Blocking partial output publication.
+- Releasing quotas and queue slots.
+- Avoiding retry storms with the same payload.
+- Recording bounded reason codes and metrics.
+- Triaging repeated OOMs from a given source/tenant.
 
-Nếu memory limit đặt lên **cả API process** thay vì worker riêng, OOM có thể làm mất nhiều requests; đánh giá failure domain.
+If the memory cap applies to the **entire API process** instead of an isolated worker, an OOM can drop many unrelated requests; assess failure domains carefully.
 
-### 13.5. Không truyền secrets vào render worker
+### 13.5. Keep secrets out of render workers
 
-Nếu nhiệm vụ chỉ là render notification từ typed context, worker không cần cloud admin credentials, database write access, internal API keys hay private file mounts. **Least privilege** hạn chế tác hại nếu engine có sandbox escape hoặc code-injection bug.
+If the job renders a notification from a typed context, the worker needs zero cloud admin credentials, DB write access, internal API keys, or private mounts. **Least privilege** bounds damage if the engine has a sandbox escape or code-injection bug.
 
-### 13.6. Nên chặn network trong template renderer
+### 13.6. Block network access inside template renderers
 
-Template không nên tự fetch remote URLs. Nếu cần ảnh/asset, service prefetch qua URL policy/asset service với SSRF/size/time limits, rồi truyền **server-owned asset IDs hoặc bounded blobs** tới worker. PDF/HTML-to-PDF converters có thể fetch remote resources/links nếu cấu hình cho phép; phải xác minh và cô lập.
+Templates should never fetch remote URLs directly. If images/assets are needed, prefetch them via a URL-policy/asset service enforcing SSRF, size, and time limits, then pass **server-owned asset IDs or bounded blobs** to the worker. PDF/HTML-to-PDF converters can fetch remote links/resources when configured loosely; inspect and isolate them.
 
-## 14. Helpers, filters và extension points: chi phí ẩn
+## 14. Helpers, filters, and extension points: hidden costs
 
-### 14.1. Helpers là một API thực thi
+### 14.1. Helpers are an execution API
 
-Nhiều template engines hỗ trợ filters/helpers/custom tags. Một helper có thể gọi database, tính toán regex, định dạng ngày, fetch API hoặc render nested template. Nếu exposure không kiểm soát, template author có thể biến nó thành công cụ tốn tài nguyên hoặc truy cập quá quyền.
+Many engines support filters, helpers, and custom tags that can query DBs, run regexes, format dates, call APIs, or render nested templates. Left unconstrained, template authors can abuse them for resource exhaustion or unauthorized access.
 
-Đặt:
-- Registry **server-owned**.
-- Tập functions hữu hạn/pure nếu có thể.
-- Typed arguments/range/size quotas.
-- Per-helper wall/CPU budget.
+Enforce:
+- A **server-owned** registry.
+- Finite, pure functions wherever possible.
+- Typed arguments and range/size quotas.
+- Per-helper wall/CPU budgets.
 - Max helper invocations per render.
-- No implicit network/DB access khi không cần.
-- Structured failures và cancellation.
+- Zero implicit network/DB access when unneeded.
+- Structured failures and cancellation.
 
-### 14.2. N+1 queries trong template
+### 14.2. N+1 queries inside templates
 
 Anti-pattern:
 
@@ -883,136 +881,135 @@ for each item in invoice.items:
     render {{ lookupPrice(item.id) }}
 ```
 
-Nếu 1.000 items tạo 1.000 DB queries, endpoint có thể gây database saturation dù template source đáng tin. Thay bằng service prefetch/batch query và truyền price map/flat view model đã được kiểm permission.
+If 1,000 items trigger 1,000 DB queries, the endpoint saturates the DB even with a trusted template source. Replace with service-layer batch prefetching and pass a permission-checked price map/flat view model.
 
-### 14.3. Regex performance/complexity
+### 14.3. Regex performance and complexity
 
-Một helper `matches(pattern, text)` để user chọn arbitrary pattern có thể có regex engine-specific worst-case costs. Biện pháp:
-- Không nhận untrusted regex nếu nghiệp vụ chỉ cần prefix/exact/substring.
-- Dùng allowlisted operations và bounded input sizes.
-- Chọn regex engine có complexity guarantees khi phù hợp.
-- Timeouts/isolation nếu cần xử lý regex phức tạp.
-- Test các edge cases bằng input ngắn trong sandbox, không thử payload cực lớn trên production.
+A helper like `matches(pattern, text)` letting users pick arbitrary patterns incurs engine-specific worst-case regex costs. Defenses:
+- Disallow untrusted regexes if prefix/exact/substring matching suffices.
+- Use allowlisted operations and bounded input sizes.
+- Pick a regex engine with linear-time guarantees where appropriate.
+- Enforce timeouts/isolation if complex regexes are required.
+- Test edge cases with short inputs in a sandbox, never huge payloads in production.
 
-### 14.4. Sorting, formatting và locale
+### 14.4. Sorting, formatting, and locales
 
-`sort` trên collection lớn, số precision rất cao, complex formatting/currency/timezone conversions có thể đắt. Giới hạn collection, numeric ranges và output lengths; tách expensive aggregation ra service/repository có query budget. Không biến template thành nơi thực hiện ad-hoc analytics không giới hạn.
+`sort` on huge lists, high-precision arithmetic, and complex locale/currency/timezone formatting can be expensive. Cap collection sizes, numeric ranges, and output lengths; move heavy aggregation into services/repositories with query budgets instead of turning templates into unbounded analytics engines.
 
 ### 14.5. Include/import/helper chaining
 
-Một helper gọi renderer thứ hai, renderer thứ hai gọi partial khác rồi helper thứ ba. Nếu mỗi tầng **reset budget**, tổng có thể vượt xa limit. Truyền cùng `RenderBudget` và cancellation token trong toàn call graph; audit mọi plugin/extension point có đường thực thi.
+Helper A invokes renderer B, which includes partial C, which invokes helper D. If each layer **resets its budget**, total work exceeds limits. Pass the same `RenderBudget` and cancellation token down the call graph, and audit all extension points.
 
-## 15. Template caching: giới hạn cả thời gian lẫn bộ nhớ
+## 15. Template caching: bounding both time and memory
 
-### 15.1. Compile cache giúp hiệu năng nhưng có thể bị lạm dụng
+### 15.1. Compile caches help speed yet can be abused
 
-Không có cache: user gửi nhiều template IDs/versions gây CPU compilation storm.
+Without caching: users submitting many template IDs/versions cause CPU compilation storms.
 
-Cache không giới hạn: user tạo nhiều unique keys, giữ compiled templates/AST objects trong heap, dẫn đến OOM hoặc GC pauses.
+With unbounded caching: users generating unique keys pin compiled templates/ASTs on the heap, causing OOMs or GC pauses.
 
-Cần:
-- Maximum entries/bytes.
-- TTL hoặc LRU/LFU phù hợp.
-- Per-tenant partitions/quotas.
-- Canonical cache keys server-owned.
-- Version/digest + engine/parser options trong key.
+Requirements:
+- Maximum entries and bytes.
+- Appropriate TTL or LRU/LFU eviction.
+- Per-tenant partitions and quotas.
+- Server-owned canonical cache keys.
+- Include version/digest and engine/parser options in the key.
 - Cache eviction telemetry.
-- Revalidation nếu template source/permissions thay đổi.
+- Revalidation when source or permissions change.
 
-### 15.2. Tránh cache key do user tùy ý đặt
+### 15.2. Avoid user-controlled cache keys
 
-`cacheKey = req.body.templateText` làm tăng cardinality và có thể leak thông tin qua cache/log. Tốt hơn dùng key derivation từ `tenant_id + approved_template_id + reviewed_version + engine_config_version`, đảm bảo không cross-tenant. Không đưa bí mật vào keys có thể bị log.
+`cacheKey = req.body.templateText` explodes cardinality and can leak info through caches/logs. Derive keys from `tenant_id + approved_template_id + reviewed_version + engine_config_version`, ensuring zero cross-tenant sharing. Never embed secrets in loggable keys.
 
-### 15.3. Cache “safe” không thay authorization
+### 15.3. A "safe" cache entry does not replace authorization
 
-Một compiled template đã review ở tenant A không tự được dùng ở tenant B. Mỗi lần render phải kiểm actor/template permissions; cache entry chỉ là artifact compile, không phải một authorization ticket vô hạn.
+A compiled template reviewed for tenant A is not automatically usable by tenant B. Enforce actor/template authorization on every render; cache entries store compiled artifacts, not permanent authorization tickets.
 
-### 15.4. Cache poisoning và stale source
+### 15.4. Cache poisoning and stale sources
 
-Nếu user sửa template source nhưng cache vẫn dùng phiên bản cũ hoặc permissions đổi, output có thể không khớp kỳ vọng. Use immutable version IDs, content hash, invalidation policy và canary tests. Không để source text tự khai `trusted=true` để chọn cache entry privileged.
+If a user edits source or permissions change while the cache serves stale artifacts, output diverges from policy. Use immutable version IDs, content hashes, invalidation policies, and canary checks. Never let source text declare `trusted=true` to select a privileged cache slot.
 
-### 15.5. Output caching có thể leak tenant data
+### 15.5. Output caching can leak tenant data
 
-Một HTML/PDF result chứa dữ liệu tenant, nếu cache key thiếu tenant/resource/actor scope có thể khiến người khác nhận nội dung. Đây là **authorization/data isolation** risk, không chỉ memory DoS. Cache entries chứa PII phải có access/TTL/redaction policy phù hợp.
+An HTML/PDF output containing tenant data served under a cache key missing tenant/resource/actor scope leaks data across tenants. That is an **authorization/data isolation** flaw, not merely memory DoS. PII-bearing cache entries need strict access controls, TTLs, and redaction policies.
 
+## 16. Admission control, concurrency, and rate limiting
 
-## 16. Admission control, concurrency và rate limiting
+### 16.1. Per-render limits do not replace concurrency quotas
 
-### 16.1. Per-render limit không thay quota đồng thời
+Suppose each render has a 1-second limit and peaks around 200 MB. Ten concurrent renders can consume ~2 GB before server overhead. Under steady arrival, queues and retries multiply load.
 
-Giả sử mỗi render có giới hạn 1 giây và dùng khoảng 200 MB memory tại peak. Mười renders đồng thời có thể dùng khoảng 2 GB memory trước khi tính server overhead. Nếu requests đến liên tục, queue và retries tăng thêm tải.
+Combine:
 
-Phải kết hợp:
+1. **Admission control:** accept jobs only while capacity remains.
+2. **Per-render budget:** CPU, wall time, memory, steps, output.
+3. **Concurrency limit:** max active renders per pool and tenant.
+4. **Queue limit:** max pending jobs and max wait time.
+5. **Rate limit:** requests/tokens/jobs per actor and tenant.
+6. **Backpressure:** reject/defer before queues bloat.
+7. **Cancellation/cleanup:** free slots promptly on failure.
+8. **Fairness:** prevent one tenant from monopolizing workers.
 
-1. **Admission control:** chỉ nhận job khi còn capacity.
-2. **Per-render budget:** CPU, wall, memory, steps, output.
-3. **Concurrency limit:** tối đa active renders trong pool/tenant.
-4. **Queue limit:** max pending jobs và max waiting time.
-5. **Rate limit:** requests/tokens/jobs mỗi actor/tenant.
-6. **Backpressure:** từ chối/defer trước khi queue phình quá mức.
-7. **Cancellation/cleanup:** giải phóng slots ngay khi job thất bại.
-8. **Fairness:** một tenant không chiếm tất cả workers.
+### 16.2. In-process semaphores cover only one process
 
-### 16.2. Semaphore trong cùng process chỉ là một phần
+An in-memory semaphore bounds renders inside **one process**. Across 10 pods capped at 10 each, total concurrency reaches 100. Enforce service/tenant-wide limits coordinated across queues/worker pools/infrastructure.
 
-Một in-memory semaphore giới hạn số renders trong **một process**. Nếu có 10 pods, mỗi pod cap 10, tổng có thể lên tới 100 concurrent renders. Cần giới hạn cấp service/tenant thích hợp và phối hợp với queue/worker pool/hạ tầng.
+### 16.3. Bounded queues and controlled rejection
 
-### 16.3. Bounded queue và từ chối có kiểm soát
+When all slots are busy:
+- Return `429 Too Many Requests` for rate-quota breaches.
+- Return `503 Service Unavailable` when out of capacity.
+- Enqueue to a background queue if supported, enforcing **max depth/TTL**.
+- Return a job ID and `QUEUED` state with bounded polling.
+- Apply priority/tenant-SLO admission rules.
 
-Khi tất cả slots đang dùng, có thể:
-- Trả `429 Too Many Requests` nếu client vượt rate quota.
-- Trả `503 Service Unavailable` nếu server hết capacity.
-- Đẩy vào background queue nếu nghiệp vụ hỗ trợ, nhưng queue phải có **max depth/TTL**.
-- Trả một job ID và trạng thái `QUEUED` có hạn mức polling.
-- Dùng admission policy theo priority/tenant SLO.
+Never push infinitely into Redis/brokers and assume "fast HTTP routes" mean no DoS.
 
-Không đẩy vô hạn vào Redis/broker và tự coi “HTTP route nhanh” là hệ thống không DoS.
+### 16.4. Retries/backoff must not trigger storms
 
-### 16.4. Retry/backoff không tạo storm
+Retries can turn 1 failing request into 10 jobs. For template rendering:
+- Distinguish transient dependency failures from deterministic invalid templates.
+- **Never retry** budget violations (AST/output/iteration) with identical inputs and limits without valid changes.
+- On worker crash/OOM, cap retries and quarantine repeat offenders.
+- Use idempotency keys for export/send jobs.
+- Trip circuit breakers when downstream renderers degrade.
+- Respect `Retry-After` per API contract to prevent synchronized retry bursts.
 
-Client/server retry có thể làm 1 request lỗi thành 10 jobs. Với template rendering:
-- Phân biệt transient dependency error và deterministic invalid template.
-- **Không retry** một budget violation (AST/output/iteration) với cùng input/limits mà không có thay đổi hợp lệ.
-- Với worker crash/OOM, retry bounded và quarantine khi lặp lại.
-- Dùng idempotency keys cho export/send jobs.
-- Circuit breaker khi downstream renderer không khỏe.
-- Honor `Retry-After` nếu API contract áp dụng, tránh đồng loạt retry.
+### 16.5. SLOs and capacity planning
 
-### 16.5. SLO và capacity planning
+Mean render time is insufficient: monitor p95/p99 latency and peak memory/CPU by template class, input cardinality, and tenant tier without putting raw secrets in metric labels.
 
-Thời gian render trung bình không đủ: p95/p99 và peak memory/CPU rất quan trọng. Đo theo template class/operation, input cardinality và tenant class, không lưu raw secrets trong metric labels.
-
-Một capacity plan nên nêu:
+A capacity plan specifies:
 - Worker resource quotas.
 - Expected arrival/peak rates.
-- Per-render size/complexity limits.
-- Queue max/TTL.
-- Allowed concurrency per tenant.
-- SLO cho previews vs background exports.
-- Headroom khi một worker bị OOM/terminate.
-- Conditions để circuit-breaker/degraded mode.
+- Per-render size/complexity caps.
+- Queue max depth/TTL.
+- Per-tenant concurrency caps.
+- Distinct SLOs for previews vs background exports.
+- Headroom for worker OOMs/terminations.
+- Triggers for circuit breakers/degraded modes.
 
-### 16.6. Autoscaling có giới hạn
+### 16.6. Autoscaling has limits
 
-Autoscaling có thể tăng capacity cho legitimate spikes, nhưng một attacker có thể làm tăng chi phí nếu workload không được bound. Giới hạn max replicas/cost budget, rate controls và scale theo metrics phù hợp. **Không coi autoscaling là biện pháp injection/DoS prevention**.
+Autoscaling absorbs legitimate spikes, but unbounded workloads let attackers drive runaway cloud spend. Cap max replicas, cost budgets, and rates, scaling on appropriate signals. **Never treat autoscaling as injection or DoS prevention.**
 
-## 17. Background rendering, jobs và idempotency
+## 17. Background rendering, jobs, and idempotency
 
-### 17.1. Render lớn nên là workflow riêng
+### 17.1. Large renders belong in a separate workflow
 
-Một email preview 16 KB có thể trả đồng bộ. Một report PDF dài nhiều trang nên:
-- Submit typed export command.
-- Authenticated actor và object permissions.
+A 16 KB email preview can return synchronously. Multi-page PDF reports should:
+- Submit a typed export command.
+- Authenticate the actor and check object permissions.
 - Estimate/validate complexity.
-- Enqueue với per-tenant quotas.
-- Worker isolated with deadline/memory/output/file limits.
-- Publish completed artifact atomically.
-- Download authorization và retention.
-- Retry/cancellation/idempotency policy.
+- Enqueue under per-tenant quotas.
+- Execute in an isolated worker with deadline/memory/output/file limits.
+- Publish completed artifacts atomically.
+- Enforce download authorization and retention.
+- Enforce retry/cancellation/idempotency policies.
 
-Chỉ vì một request chuyển sang background **không có nghĩa tài nguyên đã được giới hạn**. Nó chỉ dời CPU/heap consumption sang worker.
+Moving work to the background **does not bound resources**; it shifts CPU/heap load to workers.
 
-### 17.2. State machine mẫu
+### 17.2. Sample state machine
 
 ```text
 NEW
@@ -1027,233 +1024,233 @@ Any state → REJECTED / FAILED / CANCELLED
 Repeated deterministic budget failure → QUARANTINED
 ```
 
-Transitions cần atomic/safe, ghi `job_id` và policy version. Khi worker timeout hoặc OOM, message acknowledgment/requeue không được tạo duplicate exports/emails.
+Use atomic transitions recording `job_id` and policy version. On worker timeout or OOM, message ack/requeue must never send duplicate emails or exports.
 
-### 17.3. Partial output không được tự publish
+### 17.3. Never publish partial output automatically
 
-Nếu worker tạo `report.tmp` rồi OOM, không phát download URL cho file partial. Dùng temp storage với limited bytes, checksum/schema validation, atomic rename/commit hoặc object-store finalization theo API; cleanup temp artifacts khi fail.
+If a worker writes `report.tmp` and OOMs, never expose a download URL for the partial file. Use byte-bounded temp storage, checksum/schema verification, and atomic rename/object-store commit, deleting temp artifacts on failure.
 
-### 17.4. Permissions có thể đổi trong lúc job chờ
+### 17.4. Permissions can change while a job waits in queue
 
-Actor được quyền export lúc enqueue chưa chắc vẫn còn quyền lúc worker chạy. Xác định policy:
-- Recheck at execution time khi confidentiality yêu cầu.
-- Hoặc use approved time-bounded snapshot theo business contract.
-- Không lấy `authorized=true` do untrusted queue message gửi làm bằng chứng.
+An actor authorized at enqueue time might lose access before the worker runs. Decide explicitly:
+- Re-check at execution time when confidentiality demands it.
+- Or use an approved time-bounded snapshot per business contract.
+- Never trust `authorized=true` carried inside an untrusted queue payload as proof.
 
-Job payload cũng phải có schema/version/tenant provenance và không chứa arbitrary template/source/helper options từ client.
+Job payloads also need schema, version, and tenant provenance, with zero arbitrary client template/source/helper flags.
 
-### 17.5. Hủy tác vụ dài
+### 17.5. Canceling long-running jobs
 
-Một cancel request cần:
-- Actor authorized trên job.
-- State machine update và idempotent handling.
-- Supervisor gửi cancellation/termination tới worker.
-- Cleanup temp files/IPC/DB connections.
-- Không publish partial artifact.
-- Telemetry canceled vs failed vs timeout.
-- Không tăng concurrency slot ảo do race.
+Cancellation requires:
+- Verifying the actor is authorized on the job.
+- Atomic state updates and idempotent handling.
+- Supervisor signaling/terminating the worker.
+- Cleaning temp files, IPC, and DB connections.
+- Blocking partial artifact publication.
+- Telemetry separating canceled vs failed vs timed out.
+- Preventing phantom slot leaks from races.
 
-Nếu một external side effect đã gửi (email, HTTP, storage), không thể đơn giản “undo” bằng cancel flag. Cần compensation/audit theo nghiệp vụ.
+If an external side effect already occurred (email, HTTP, storage), a cancel flag cannot undo it—run business compensation/auditing.
 
-## 18. Output format khác nhau, resource profile khác nhau
+## 18. Different output formats have different resource profiles
 
-### 18.1. HTML preview
+### 18.1. HTML previews
 
-Nguy cơ:
-- Large HTML string.
-- Expensive escaping/sanitization.
-- DOM size và browser freeze.
-- Stored/reflected XSS nếu raw HTML escape hatch.
-- Remote images/scripts nếu viewer cho phép.
-- SSR hydration state quá lớn.
+Risks:
+- Huge HTML strings.
+- Costly escaping/sanitization.
+- Large DOMs freezing browsers.
+- Stored/reflected XSS via raw HTML escape hatches.
+- Remote images/scripts if viewers allow them.
+- Oversized SSR hydration payloads.
 
-Cần output byte cap, HTML-safe rendering, CSP/Trusted Types khi thích hợp, safe viewer và browser performance tests. Browser-side rendering cũng có **client resource budget**, không chỉ server CPU.
+Enforce output byte caps, HTML-safe rendering, CSP/Trusted Types where appropriate, safe viewers, and browser performance tests. Client browsers have their own **resource budgets**, not just servers.
 
 ### 18.2. Email templates
 
-Email có thể có HTML + plaintext alternatives, attachments và inline images. Resource limits phải tính:
-- Tổng HTML/text bytes.
-- Số recipients/callouts/images.
-- Attachment count/bytes.
-- External asset fetch.
-- Downstream email API time/rate.
-- Per-tenant sending budget.
-- No send before successful render/approval.
+Emails combine HTML, plaintext alternatives, attachments, and inline images. Budgets must cover:
+- Total HTML/text bytes.
+- Recipient, callout, and image counts.
+- Attachment counts/bytes.
+- External asset fetches.
+- Downstream email API latency/rate limits.
+- Per-tenant sending budgets.
+- Zero sends before rendering and approval succeed.
 
-Không gọi email provider khi template render fail giữa chừng. Nếu provider đã nhận email, retry phải idempotent hoặc được deduplicate theo nghiệp vụ.
+Never call the email provider if rendering fails mid-way. If a provider call already happened, retries must be idempotent or deduplicated.
 
 ### 18.3. PDF generation
 
-HTML-to-PDF có thể gọi headless browser hoặc converter: CSS/layout, fonts, images, pagination và JavaScript (nếu bật) tốn CPU/memory khác hẳn HTML rendering. Nguy cơ SSRF qua remote assets, path/file access hoặc font/resource downloads.
+HTML-to-PDF invokes headless browsers or layout engines: CSS, fonts, images, pagination, and JavaScript (if enabled) carry vastly higher CPU/memory footprints than HTML rendering. Risks include SSRF via remote assets, local file access, and font/resource downloads.
 
 Controls:
 - Separate worker/container.
-- Limit pages/images/bytes/time.
-- Disable unnecessary scripts and network.
-- Approved local assets, safe URL resolution.
-- Memory/CPU/file quotas.
-- Temp file cleanup.
-- Output file size cap và completion validation.
-- Không đưa raw untrusted HTML vào privileged PDF renderer.
+- Cap pages, images, bytes, and time.
+- Disable unneeded scripts and network access.
+- Allow only approved local assets and safe URL resolution.
+- Enforce memory/CPU/file quotas.
+- Clean up temp files.
+- Cap output file size and validate completion.
+- Never feed raw untrusted HTML into a privileged PDF renderer.
 
 ### 18.4. CSV/spreadsheet exports
 
-Một template export có thể sinh hàng triệu rows. Cần row/cell/byte caps, streaming với backpressure, concurrency budgets và download authorization. CSV quoting bảo vệ record structure; **spreadsheet formula injection** cần chính sách riêng nếu cell bắt đầu bằng formula-significant prefix theo client. Tránh biến user data thành spreadsheet expression, không chỉ giới hạn file size.
+Template exports can emit millions of rows. Enforce row/cell/byte caps, streaming with backpressure, concurrency limits, and download authz. CSV quoting protects record structure; **spreadsheet formula injection** needs its own policy for cells starting with formula-significant prefixes in target clients. Never let user data turn into spreadsheet expressions—size caps alone do not fix that.
 
-### 18.5. XML/Markdown và các formats có parser thứ hai
+### 18.5. XML/Markdown and secondary-parser formats
 
-Template có thể sinh XML chứa entities/links, Markdown có HTML, YAML/JSON bị parse lại ở downstream. Phải áp serializer/context restrictions và parser security ở sink tiếp theo. Một output đã ở dưới 64 KB vẫn có thể tạo injection khi được interpret lại trong ngôn ngữ khác.
+Templates can generate XML with entities/links, Markdown containing HTML, or YAML/JSON re-parsed downstream. Enforce serializer/context constraints and parser security at the next sink. Output well under 64 KB can still cause injection when interpreted by another language.
 
-### 18.6. Multimodal và LLM-driven templates
+### 18.6. Multimodal and LLM-driven templates
 
-AI có thể sinh template source hoặc nội dung HTML/PDF rồi giao cho renderer. LLM output **không trở thành trusted template source** chỉ vì model có system instruction. Dùng schema/approved template IDs, restrict tools, source-labeled data, AST/size budgets và human review khi cần. Context/token quota riêng với render CPU/heap budgets.
+AI can generate template sources or HTML/PDF content passed to renderers. LLM output **does not become trusted template source** because of a system prompt. Enforce schemas, approved template IDs, restricted tools, source-labeled data, AST/size budgets, and human review where needed, keeping token quotas separate from render CPU/heap budgets.
 
-## 19. Đối chiếu engine và điểm đặt giới hạn
+## 19. Engine comparison and control points
 
-Những nguyên tắc sau là **định hướng kiến trúc**, không phải danh sách features/defaults đã xác minh ở mọi phiên bản. Khi triển khai thực tế, xem config/documentation và chạy tests trên phiên bản đang dùng.
+These notes offer **architectural guidance**, not verified feature/default matrices across all releases. Check official docs and test on your exact version.
 
-| Engine/họ | Rủi ro/resource surface cần review | Control trọng tâm |
+| Engine/family | Resource/security surface to review | Core controls |
 |---|---|---|
-| Jinja2 | Loops, macros, filters, includes, Python-facing objects | Trusted loader, sandbox khi phù hợp, bounded context, output, process isolation |
-| Django template | Loop/filter/custom tags, query lazy-loading | Query prefetch, caps, custom tag review, worker limits |
-| Twig | Includes/macros/filters, sandbox extension | Approved loader, safe filters, budgets và isolated render |
-| Handlebars | Helpers/partials, block helpers, compilation frequency | Only safe helpers, bounded inputs, precompile/cache limits |
-| Mustache | Section expansion, lambdas (nếu implementation có) | Cap collections/partials, review callbacks, output quotas |
-| Liquid variants | User templates, for loops, includes/filters | Check version-specific iteration/usage limits, restrict tags |
-| FreeMarker | Expression features, loops, includes, object-wrapper exposure | Safe model/wrapper, restricted builtin features, runtime quotas |
+| Jinja2 | Loops, macros, filters, includes, Python objects | Trusted loader, sandbox where appropriate, bounded context/output, process isolation |
+| Django templates | Loop/filter/custom tags, lazy ORM queries | Query prefetch, caps, custom tag review, worker limits |
+| Twig | Includes/macros/filters, sandbox extension | Approved loader, safe filters, budgets, isolated rendering |
+| Handlebars | Helpers/partials, block helpers, compile rate | Safe helpers only, bounded inputs, precompile/cache limits |
+| Mustache | Section expansion, lambdas (if supported) | Cap collections/partials, review callbacks, output quotas |
+| Liquid variants | User templates, loops, includes/filters | Verify version iteration/usage limits, restrict tags |
+| FreeMarker | Expressions, loops, includes, object-wrapper exposure | Safe model/wrapper, restricted builtins, runtime quotas |
 | Velocity | Directives, macros, method/property access | Restricted context/events, engine config, isolation |
-| Thymeleaf | Expressions, fragment processing, view data | Trusted templates, restricted expressions, bounded model |
-| Razor | Compiled views/C# code depending on platform/use | Do not treat arbitrary user code as template; isolate render service |
-| Email/PDF custom engine | Remote assets, layout, partials, file output | Network sandbox, output and page/memory quotas |
+| Thymeleaf | Expressions, fragment processing, view data | Trusted templates, restricted expressions, bounded models |
+| Razor | Compiled views/C# code depending on setup | Never treat arbitrary user code as a template; isolate render service |
+| Custom email/PDF engines | Remote assets, layout, partials, file output | Network sandbox, output/page/memory quotas |
 
-### 19.1. Jinja2 sandbox không phải resource sandbox
+### 19.1. Jinja2 sandbox is not a resource sandbox
 
-Một sandbox có thể chặn nhiều attribute/callable access pathways, nhưng vẫn có:
-- Expensive evaluation từ allowed features.
-- Loops trên large collections.
+A sandbox restricts many attribute/callable paths, yet still allows:
+- Costly evaluation using permitted features.
+- Loops over large collections.
 - Output growth.
-- Costly allowed filters.
-- Cache or memory pressures.
+- Expensive allowed filters.
+- Cache and memory pressure.
 
-Use process quotas và constrained DSL khi template source không đáng tin. **Không dùng `SandboxedEnvironment` như một dòng code đảm bảo không DoS.**
+Use OS process quotas and constrained DSLs when template sources are untrusted. **Never treat `SandboxedEnvironment` as a one-line guarantee against DoS.**
 
-### 19.2. Handlebars/logic-less không đồng nghĩa không DoS
+### 19.2. Handlebars/"logic-less" does not mean DoS-free
 
-Dù template syntax hạn chế expression/logic, helpers/partials có thể có tùy biến mạnh, và `each` trên huge input vẫn khuếch đại output. Review custom helpers, prototype/property access behavior theo package/version và limits trên collections/output.
+Even with minimal expression syntax, custom helpers/partials can be powerful, and `each` over huge inputs amplifies output. Review custom helpers, prototype/property access in your exact package/version, and collection/output limits.
 
-### 19.3. FreeMarker/Thymeleaf/Velocity và object exposure
+### 19.3. FreeMarker/Thymeleaf/Velocity and object exposure
 
-Các Java template engines có thể truy cập methods/properties tùy configuration/wrappers. Đừng truyền nguyên domain/service/ORM object graph hoặc một object exposing file/network/DB operations. Dùng safe view model và wrapper/engine settings phù hợp phiên bản. Khi nguồn template từ user, cần xem xét **capability restriction cùng OS process isolation**.
+Java template engines can invoke methods/properties depending on wrappers and settings. Never pass raw domain/service/ORM object graphs or objects exposing file/network/DB operations. Use safe view models and version-appropriate wrapper configs. For user-authored sources, combine **capability restrictions with OS process isolation**.
 
-### 19.4. Razor và code-compilation boundaries
+### 19.4. Razor and code-compilation boundaries
 
-Một hệ thống cho phép user nhập Razor/C# hoặc arbitrary template code có threat model khác hẳn hệ thống dùng compiled server-owned views. Không gọi untrusted code “chỉ là template”; nó cần policy giống code execution, isolation và permissions thích hợp, hoặc thiết kế một DSL thay thế.
+Letting users submit Razor/C# or arbitrary template code carries a fundamentally different threat model from compiled server-owned views. Never call untrusted code "just a template"; apply full code-execution isolation and privileges, or replace it with a restricted DSL.
 
-### 19.5. Kiểm định theo phiên bản thực
+### 19.5. Verify against your exact version
 
-Các framework có thể đổi defaults về autoescape, include loader, cache, strict variables hoặc sandbox. Không copy configuration online rồi mặc định đúng. Ghi engine/runtime versions, regression corpus và quét mọi extension/helper đã cài.
+Frameworks change defaults for autoescaping, loaders, caching, strict variables, and sandboxes across releases. Never copy snippets online assuming they match. Pin engine/runtime versions, keep regression corpora, and audit every installed extension/helper.
 
-## 20. Các lỗi trả về và ranh giới dữ liệu
+## 20. Error responses and data boundaries
 
-### 20.1. Lỗi resource limit nên có mã ổn định
+### 20.1. Resource-limit errors need stable codes
 
-| Lỗi | Ý nghĩa | Hành động |
+| Error | Meaning | Action |
 |---|---|---|
-| `TEMPLATE_TOO_LARGE` | Source vượt byte/node budget | Reject before compile |
-| `CONTEXT_TOO_LARGE` | Variables/list/depth vượt quota | Reject before render |
-| `TEMPLATE_NOT_ALLOWED` | Không được chọn template source/ID | Permission denial |
-| `INCLUDE_DEPTH_EXCEEDED` | Dependency graph vượt limit | Reject/quarantine template |
-| `RENDER_STEP_LIMIT` | Evaluation vượt allowed steps | Abort isolated render |
-| `RENDER_OUTPUT_LIMIT` | Bytes vượt quota | Abort, do not publish |
+| `TEMPLATE_TOO_LARGE` | Source exceeds byte/node budget | Reject before compile |
+| `CONTEXT_TOO_LARGE` | Variables/list/depth exceed quota | Reject before render |
+| `TEMPLATE_NOT_ALLOWED` | Disallowed template source/ID | Permission denial |
+| `INCLUDE_DEPTH_EXCEEDED` | Dependency graph exceeds limit | Reject/quarantine template |
+| `RENDER_STEP_LIMIT` | Evaluation exceeds step budget | Abort isolated render |
+| `RENDER_OUTPUT_LIMIT` | Output bytes exceed quota | Abort, never publish |
 | `RENDER_CPU_LIMIT` | CPU quota exceeded | Terminate worker, audit |
 | `RENDER_TIMEOUT` | Wall deadline reached | Cancel/kill, cleanup |
 | `RENDER_MEMORY_LIMIT` | Worker OOM/limit reached | Fail job, no partial output |
-| `RENDER_CAPACITY_EXCEEDED` | Worker/queue slots đầy | 429/503/defer |
-| `DEPENDENCY_CALL_LIMIT` | Quá nhiều DB/network/helper calls | Abort, no retry storm |
-| `RENDER_FAILED` | Unexpected engine/adapter error | Safe generic error; internal trace redacted |
+| `RENDER_CAPACITY_EXCEEDED` | Worker/queue slots full | 429/503/defer |
+| `DEPENDENCY_CALL_LIMIT` | Too many DB/network/helper calls | Abort, no retry storm |
+| `RENDER_FAILED` | Unexpected engine/adapter fault | Safe generic error; redacted internal trace |
 
-Mã cụ thể tùy API và hệ thống; không phải chuẩn chung của template engines. Tránh echo raw template source, expression stack, filesystem path, DB query hoặc secrets trong response.
+Exact codes are system-specific, not universal engine standards. Never echo raw template source, expression stacks, filesystem paths, DB queries, or secrets in responses.
 
-### 20.2. HTTP statuses theo contract
+### 20.2. HTTP statuses per contract
 
-- `400`/`422` cho template/input không hợp contract.
-- `403`/`404` nếu actor không có quyền dùng template/resource (theo disclosure policy).
-- `413` cho payload quá lớn.
-- `429` nếu actor vượt rate/tenant quota.
-- `503` nếu service hết capacity hoặc renderer bị tạm ngừng.
-- `500` cho lỗi nội bộ không dự đoán; không lộ stack.
-- `504` có thể ở gateway khi downstream timeout, nhưng status này không chứng minh job đã bị hủy.
+- `400`/`422` for template/input violating contract.
+- `403`/`404` when actor lacks template/resource access (per disclosure policy).
+- `413` for oversized payloads.
+- `429` when exceeding actor/tenant rate quotas.
+- `503` when capacity is exhausted or the renderer is temporarily disabled.
+- `500` for unexpected internal faults; never expose stacks.
+- `504` may come from gateways on downstream timeouts, though it never proves job cancellation.
 
-**Không có status code nào một mình bảo đảm no side effect**; cần audit process/job/output.
+**No HTTP status code alone guarantees zero side effects**; audit processes, jobs, and outputs.
 
-### 20.3. Fail closed nhưng có degraded behavior hữu ích
+### 20.3. Fail closed with helpful degraded modes
 
-Nếu renderer hết quota, có thể cho user:
-- Preview metadata/plaintext thay vì full PDF nếu business cho phép.
-- Background export với giới hạn/approval riêng.
-- Pagination/chunked rendering đúng contract.
-- Thông báo giảm số items/templates.
-- Re-run khi sửa input với các limits vẫn giữ nguyên.
+When the renderer is out of quota, you may offer:
+- Metadata/plaintext previews instead of full PDFs if permitted.
+- Background exports with dedicated quotas/approvals.
+- Contract-compliant pagination/chunked rendering.
+- Clear guidance to reduce item/template counts.
+- Re-runs after fixing inputs with limits still enforced.
 
-Không tự chuyển sang unrestricted renderer/legacy endpoint để “cứu UX”. Fallback phải an toàn hơn, không nới quyền.
+Never fall back to an unrestricted/legacy renderer to "save UX." Fallbacks must be safer, never less restricted.
 
-### 20.4. Logging không làm tăng rủi ro
+### 20.4. Logging without amplifying risk
 
-Một user template có thể chứa secrets, tokens, control characters hoặc HTML. Log:
-- Operation/template ID **do server xác định**.
-- Tenant class/hashed ID theo privacy policy.
-- Limit type/metric, actual vs max.
-- Parse/render durations, worker exit reason.
-- Source hash/policy version.
-- Correlation/tracing IDs được kiểm soát.
+User templates may contain secrets, tokens, control characters, or HTML. Log:
+- Server-defined operation/template IDs.
+- Tenant class/hashed IDs per privacy policy.
+- Limit type/metric, actual vs maximum.
+- Parse/render durations and worker exit reason.
+- Source hash and policy version.
+- Controlled correlation/trace IDs.
 
-Không log raw templates/user variables vào stdout hoặc monitoring SaaS nếu không có data governance approval. Structured logging giúp tránh log injection.
+Never log raw templates or user variables to stdout or external monitoring without data-governance approval. Use structured logging to prevent log injection.
 
-## 21. Monitoring tài nguyên và tình trạng giới hạn
+## 21. Resource monitoring and limit health
 
-### 21.1. Metrics đề xuất
+### 21.1. Recommended metrics
 
-| Metric minh họa | Mục đích |
+| Illustrative metric | Purpose |
 |---|---|
-| `template_render_total` | Số renders theo operation/engine |
-| `template_render_failures_total` | Errors theo reason code |
+| `template_render_total` | Render volume by operation/engine |
+| `template_render_failures_total` | Errors by reason code |
 | `template_render_wall_seconds` | p50/p95/p99 latency |
-| `template_render_cpu_seconds` | CPU dùng trong worker |
-| `template_render_peak_rss_bytes` | Bộ nhớ peak |
-| `template_render_output_bytes` | Kích thước output |
-| `template_render_input_bytes` | Kích thước source/context |
-| `template_render_iterations_total` | Bước/vòng nếu DSL hỗ trợ instrumentation |
-| `template_render_include_depth` | Include nesting observed |
-| `template_render_helper_calls_total` | Calls tới helpers theo class |
+| `template_render_cpu_seconds` | Worker CPU consumption |
+| `template_render_peak_rss_bytes` | Peak memory usage |
+| `template_render_output_bytes` | Output sizes |
+| `template_render_input_bytes` | Source/context sizes |
+| `template_render_iterations_total` | Steps/loops if DSL instrumented |
+| `template_render_include_depth` | Observed include nesting |
+| `template_render_helper_calls_total` | Helper calls by class |
 | `template_render_db_queries_total` | Query amplification |
 | `template_render_network_calls_total` | Network helper usage |
 | `template_render_concurrent_jobs` | Active render slots |
 | `template_render_queue_depth` | Pending jobs |
-| `template_render_queue_wait_seconds` | Queue latency |
+| `template_render_queue_wait_seconds` | Queue wait latency |
 | `template_compile_cache_entries` | Cache cardinality |
-| `template_compile_cache_bytes` | Cache memory |
+| `template_compile_cache_bytes` | Cache memory footprint |
 | `template_compile_cache_evictions_total` | Eviction rate |
-| `template_render_oom_total` | Worker OOM/termination |
-| `template_render_timeout_total` | Render deadlines exceeded |
+| `template_render_oom_total` | Worker OOM/terminations |
+| `template_render_timeout_total` | Exceeded render deadlines |
 | `template_render_worker_health` | Isolation pool health |
 
-Tên là ví dụ, không tự có trong mọi framework. Dùng **labels hữu hạn** như operation/template class/tenant tier/engine version; không đưa template text, raw variable, document ID hoặc user email làm metric label.
+Names are examples, not built into every framework. Use **bounded labels** such as operation, template class, tenant tier, and engine version; never use template text, raw variables, document IDs, or emails as metric labels.
 
-### 21.2. Các tương quan cần xem
+### 21.2. Correlations to watch
 
-- CPU p99 tăng cùng với template compile misses?
-- Output bytes tăng nhanh trong một template version?
-- Queue depth tăng trong khi worker số lượng không đổi?
-- Một tenant có nhiều render jobs gần chạm deadline?
-- Worker OOM làm web/API process cũng restart?
-- Mỗi item hiển thị tạo thêm query?
-- Cache memory tăng liên tục theo unique user templates?
-- Errors 429/503 tăng nhưng SDK retry gây amplification?
-- Sensor/metrics exporter còn hoạt động không, hay dữ liệu bị mất?
+- Does p99 CPU rise alongside template compile misses?
+- Do output bytes jump in a new template version?
+- Does queue depth grow while worker counts stay flat?
+- Does one tenant run many jobs near the deadline?
+- Do worker OOMs also restart the web/API process?
+- Does each rendered item trigger an extra query?
+- Does cache memory climb continuously with unique user templates?
+- Do 429/503 responses trigger client SDK retry amplification?
+- Are metric sensors/exporters still alive rather than silently dropping data?
 
-### 21.3. Observability phân biệt attempt và effect
+### 21.3. Observability separates attempts from effects
 
-Một request bị từ chối vì `TEMPLATE_TOO_LARGE` không chứng minh renderer đã compile. Một `RENDER_TIMEOUT` không tự chứng minh worker đã bị terminate. Một OOM event không tự chỉ ra attacker. Sử dụng lifecycle events:
+A rejection for `TEMPLATE_TOO_LARGE` does not mean the renderer compiled anything. `RENDER_TIMEOUT` does not prove the worker exited. An OOM does not identify an attacker. Track lifecycle events:
 
 ```text
 render_requested
@@ -1266,223 +1263,222 @@ render_worker_terminated
 render_artifact_published
 ```
 
-Không báo “render finished” nếu artifact chưa commit hoặc user chưa nhận được kết quả theo contract.
+Never report "render finished" until artifacts commit or responses deliver per contract.
 
-### 21.4. Alert và ownership
+### 21.4. Alerting and ownership
 
-Alert có thể dựa:
-- Render worker OOM hoặc process crash spike.
-- API p99 breaches đồng thời queue growth.
-- Repeated limit denials theo bounded tenant class.
-- Compile cache eviction/miss anomaly.
-- Network calls từ renderer đáng lẽ offline.
-- Unexpected helper/DB call count.
-- Một output artifact vượt size/page limit.
-- Worker termination không giải phóng concurrency slot.
-- Sensor metrics ngừng cập nhật.
+Alert triggers:
+- Spikes in render worker OOMs or crashes.
+- API p99 breaches paired with queue growth.
+- Repeated limit denials by bounded tenant class.
+- Anomalous compile cache evictions/misses.
+- Unexpected network calls from supposedly offline renderers.
+- Unexpected helper/DB call counts.
+- Any output artifact exceeding size/page limits.
+- Worker termination failing to release concurrency slots.
+- Metric sensors stopping updates.
 
-Các thresholds phải được đo/căn chỉnh theo SLO và traffic thực, không áp một số “chuẩn” cho mọi sản phẩm. Gắn owner/runbook, phân biệt security abuse và regression phiên bản.
+Calibrate thresholds against real SLOs and traffic rather than copying universal magic numbers. Assign owners and runbooks, distinguishing abuse from software regressions.
 
-## 22. Kiểm thử: phải đo cả correctness, security và performance
+## 22. Testing: verify correctness, security, and performance together
 
 ### 22.1. Test pyramid
 
-| Cấp | Kiểm gì | Oracle |
+| Level | What it checks | Oracle |
 |---|---|---|
-| Schema unit | Input bytes/types/list depth | Reject before compile |
-| AST analyzer unit | Nodes/includes/helpers/depth | Reject unsupported grammar |
-| Renderer unit | Loop/output quotas | Bounded bytes, deterministic error |
-| Isolation integration | Timeout/OOM/worker crash | Worker terminated, no API crash |
-| Concurrency integration | Multiple tenants/jobs | Fairness, bounded slots and queue |
-| DB adapter integration | N+1 and query count | Bounded queries, tenant authz |
-| PDF/email integration | External links/files/sending | No unapproved egress, no partial publish |
-| Browser E2E | HTML escaped/data display | No unexpected DOM/script, bounded page |
-| Cache/upgrade regression | Source/version/cache keys | No stale cross-tenant results |
-| Resilience test | Cancel/retry/provider failure | No leaks/retry storm |
+| Schema unit | Input bytes/types/list depth | Rejected before compile |
+| AST analyzer unit | Nodes/includes/helpers/depth | Disallowed grammar rejected |
+| Renderer unit | Loop/output quotas | Bounded bytes, deterministic errors |
+| Isolation integration | Timeout/OOM/worker crash | Worker terminated, API survives |
+| Concurrency integration | Multi-tenant/jobs | Fairness, bounded slots and queue |
+| DB adapter integration | N+1 and query counts | Bounded queries, tenant authz |
+| PDF/email integration | External links/files/sending | No unauthorized egress, no partial publish |
+| Browser E2E | HTML escaping/display | No unexpected DOM/scripts, bounded pages |
+| Cache/upgrade regression | Source/version/cache keys | No stale cross-tenant leaks |
+| Resilience test | Cancel/retry/provider faults | No leaks or retry storms |
 | Observability test | Event semantics | Attempt vs executed/published accurate |
 
-### 22.2. Positive controls và negative assertions
+### 22.2. Positive controls and negative assertions
 
-Một test chỉ assert “renderer không trả file” có thể PASS vì test chưa gọi renderer. Cần:
-- Valid small template/context produces expected text.
-- Valid output reaches bounded sink.
-- Too-large context is rejected before template engine.
-- Output limit test actually generates chunks up to limit.
-- Timeout tests actually start the render worker in isolated staging.
-- No partial artifact is published on limit/failure.
-- Resources/concurrency slots are released after errors.
-- Cross-tenant cache/authz tests have resources that exist in other tenant.
+A test asserting only "renderer returned no file" can pass because the renderer was never invoked. Verify:
+- Valid small templates/contexts produce expected text.
+- Valid output reaches the bounded sink.
+- Oversized context is rejected prior to the template engine.
+- Output-limit tests actually stream chunks up to the cap.
+- Timeout tests actually spawn the render worker in isolated staging.
+- Zero partial artifacts publish on failure/limit.
+- Concurrency slots/resources release after errors.
+- Cross-tenant cache/authz tests populate real data in the other tenant.
 
-### 22.3. Performance tests phải có môi trường kiểm soát
+### 22.3. Performance tests require controlled environments
 
-Không chạy stress tests với large/cyclic/CPU-expensive templates trên production hoặc tenant của người khác. Dùng:
-- Sandbox/test tenant và synthetic data.
+Never run stress tests with large, cyclic, or CPU-heavy templates against production or real customer tenants. Use:
+- Sandboxes/test tenants and synthetic data.
 - CPU/memory/time caps.
-- Gradual concurrency ramp.
-- Cancel switch/monitoring.
-- Reproducible fixture/seed/engine version.
-- Small upper bounds khi test logic, chỉ kiểm áp quota lớn hơn trong performance lab được cấp phép.
-- No real emails/network/filesystem writes outside test sandbox.
+- Gradual concurrency ramps.
+- Kill switches and active monitoring.
+- Reproducible fixtures, seeds, and engine versions.
+- Low caps for logic tests, reserving full-scale limits for authorized performance labs.
+- Zero real emails, network calls, or filesystem writes outside the sandbox.
 
-### 22.4. Metrics test không được gộp nhầm
+### 22.4. Do not conflate test evidence across metrics
 
-- `INPUT_REJECTED`: parser/schema cap hoạt động, nhưng runtime renderer chưa exercise.
-- `RENDER_REJECTED`: renderer budget bị chạm.
-- `WORKER_TERMINATED`: isolation supervisor đã dừng worker.
-- `OUTPUT_NOT_PUBLISHED`: artifact commit path không xảy ra.
-- `VALID_RENDER_PASSED`: allowed path hoạt động, data fidelity/encoding đúng.
+- `INPUT_REJECTED`: parser/schema cap worked; runtime renderer was not exercised.
+- `RENDER_REJECTED`: renderer budget tripped.
+- `WORKER_TERMINATED`: isolation supervisor killed the worker.
+- `OUTPUT_NOT_PUBLISHED`: artifact commit did not run.
+- `VALID_RENDER_PASSED`: allowed path succeeded with accurate data/encoding.
 
-Mỗi claim cần đúng evidence. Một test 413 trước controller **không** chứng minh process CPU quota đang hoạt động.
+Every claim needs matching evidence. An HTTP 413 at the controller **does not** prove process CPU quotas work.
 
+## 23. Template resource budget test matrix
 
-## 23. Ma trận kiểm thử template resource budgets
+This table is a **test plan**, not executed results.
 
-Bảng sau là **kế hoạch kiểm thử**, không phải kết quả đã chạy.
-
-| Nhóm | Input/tình huống | Expected boundary/oracle |
+| Category | Input / scenario | Expected boundary / oracle |
 |---|---|---|
-| Source trust | User gửi raw template source vào preview-only API | Không compile nguồn không được phép |
-| Source trust | Template ID ngoài allowlist | Rejected before loader |
-| Source trust | Template trong tenant khác | Object-level authorization deny |
-| Source trust | LLM đề nghị source expression mới | Typed template ID policy deny |
-| Parser | Source lớn vượt quota | `TEMPLATE_TOO_LARGE`, no compile |
-| Parser | Unsupported syntax/tag | Compile reject, no fallback engine |
-| AST | Quá nhiều nodes | Static budget reject |
-| AST | Deep nested blocks | Nesting budget reject |
-| AST | Recursive include cycle | Reject pre-execution |
-| AST | Dynamic include tên không duyệt | No arbitrary file/template load |
-| Variables | Empty required context | Controlled schema error |
-| Variables | Unknown privileged fields | No authority escalation |
-| Variables | String thay cho list | Reject type confusion |
-| Variables | 201 items với max 200 | Reject before render |
-| Variables | Lazy generator unbounded | Cap before materialization |
-| Variables | Nested input object quá sâu | Parser/schema depth reject |
-| Variables | UTF-8 Vietnamese/emoji | Data preserved, bytes counted correctly |
-| Variables | Quote, ampersand, brackets | Stay data; autoescape correct |
-| Execution | Single small valid template | Render success; positive control |
-| Execution | Nested loops exceeding step budget | Abort within quota, no side effect |
+| Source trust | User submits raw template source to preview-only API | Unauthorized source never compiled |
+| Source trust | Template ID outside allowlist | Rejected before loader |
+| Source trust | Template belonging to another tenant | Object-level authz denies |
+| Source trust | LLM proposes a new source expression | Typed template-ID policy denies |
+| Parser | Source exceeds byte quota | `TEMPLATE_TOO_LARGE`, no compile |
+| Parser | Unsupported syntax/tag | Compile rejects, no fallback engine |
+| AST | Too many nodes | Static budget rejects |
+| AST | Deeply nested blocks | Nesting budget rejects |
+| AST | Recursive include cycle | Rejected pre-execution |
+| AST | Unapproved dynamic include name | No arbitrary file/template load |
+| Variables | Missing required context | Controlled schema error |
+| Variables | Unknown privileged fields | No privilege escalation |
+| Variables | String passed where list expected | Type confusion rejected |
+| Variables | 201 items against max 200 | Rejected before render |
+| Variables | Unbounded lazy generator | Capped prior to materialization |
+| Variables | Deeply nested input object | Parser/schema depth rejects |
+| Variables | UTF-8 Vietnamese/emoji | Data preserved, bytes counted accurately |
+| Variables | Quotes, ampersands, brackets | Remain data; autoescaping accurate |
+| Execution | Single small valid template | Renders cleanly; positive control |
+| Execution | Nested loops exceeding step budget | Aborted within quota, zero side effects |
 | Execution | Allowed filter called repeatedly | Helper call cap enforced |
-| Execution | Include depth at limit | Supported boundary behavior |
-| Execution | Include beyond limit | Controlled error |
-| Execution | Slow synchronous helper | Worker deadline/termination |
-| Execution | Slow async I/O | Timeout/cancellation, no orphan call |
+| Execution | Include depth at exact limit | Supported boundary succeeds |
+| Execution | Include depth past limit | Controlled error |
+| Execution | Slow synchronous helper | Worker deadline/termination acts |
+| Execution | Slow async I/O | Timeout/cancellation, no orphan calls |
 | Execution | CPU-bound render | CPU cap, isolated failure domain |
-| Memory | Intermediate big object | Worker memory cap, parent survives |
-| Output | Exactly max UTF-8 bytes | Accept per policy |
-| Output | One byte above max | Reject; no partial publish |
-| Output | One huge emitted chunk | Process memory cap catches spike |
-| Output | Unicode multi-byte boundary | No cut in middle of character |
-| Output | Invalid HTML/JSON after abrupt cut | Abort, do not return corrupted partial |
-| Output | Huge HTML DOM | Browser-safe degradation, node count budget |
-| Output | PDF with many pages | Page/file/CPU caps |
+| Memory | Large intermediate object | Worker memory cap stops it; parent survives |
+| Output | Exact max UTF-8 bytes | Accepted per policy |
+| Output | One byte over max | Rejected; zero partial publish |
+| Output | Single giant emitted chunk | Process memory cap catches spike |
+| Output | Multi-byte Unicode boundary | No split mid-character |
+| Output | Invalid HTML/JSON on abrupt cut | Aborted, corrupted partial never returned |
+| Output | Huge HTML DOM | Browser-safe degradation, node budget |
+| Output | Multi-page PDF | Page/file/CPU caps enforced |
 | Output | Email with attachments | Attachment/recipient/byte caps before send |
-| I/O | Lazy ORM property per iteration | Query-count cap/batch prefetch |
+| I/O | Lazy ORM property per loop iteration | Query cap / batch prefetch prevents N+1 |
 | I/O | Template-embedded URL | No unrestricted fetch/SSRF |
-| I/O | SVG/XML external resource | Deny if not needed, parser isolation |
-| Queue | Full render worker pool | Reject/defer before unbounded backlog |
-| Queue | One tenant floods short jobs | Per-tenant quota/fairness |
-| Queue | Retry of deterministic budget fail | No repeated job storm |
-| Queue | Job canceled mid-render | Worker stop + cleanup |
-| Queue | Job timed out after temp output | Artifact not published |
-| Queue | Permission revoked during wait | Recheck according to policy |
-| Cache | Many unique template IDs | Bounded cache memory/entries |
-| Cache | Source version modified | Invalidation/recompile safe version |
-| Cache | Tenant A context reused by B | No cross-tenant output leak |
-| Deployment | Some pods old limit config | Detect drift and fail-safe |
-| Security | Template contains SSTI-looking text as data | Never evaluated as source |
-| Security | Source tries to use forbidden helper | Denied; no DB/network/process |
-| Security | Normal HTML escaping enabled | No XSS; independent resource checks |
+| I/O | SVG/XML external resource | Denied if unneeded, parser isolated |
+| Queue | Saturated render worker pool | Reject/defer before unbounded backlog |
+| Queue | One tenant floods short jobs | Per-tenant quota/fairness preserves others |
+| Queue | Retrying deterministic budget fail | No repeated job storm |
+| Queue | Job canceled mid-render | Worker stopped + cleaned up |
+| Queue | Job timed out after temp output | Artifact never published |
+| Queue | Permissions revoked while queued | Re-checked per policy |
+| Cache | Many unique template IDs | Bounded cache entries/memory |
+| Cache | Source version updated | Cache invalidated/recompiled safely |
+| Cache | Tenant A context reused by B | Zero cross-tenant output leaks |
+| Deployment | Mixed pods with stale limit config | Drift detected, fails safe |
+| Security | Template data looks like SSTI syntax | Never evaluated as source |
+| Security | Source invokes forbidden helper | Denied; zero DB/network/process calls |
+| Security | Standard HTML escaping enabled | No XSS; independent resource checks |
 | Telemetry | Worker OOM/timeout | Distinct reason and lifecycle evidence |
-| Telemetry | Metrics exporter down | Detect sensor health; not assumed safe |
-| Recovery | Render after limit config fix | Allowed path and no surprise side effects |
+| Telemetry | Metrics exporter down | Sensor health flagged; not assumed safe |
+| Recovery | Render after limit config fix | Allowed path works with no surprise side effects |
 
-### 23.1. Kết quả PASS/FAIL/INCONCLUSIVE
+### 23.1. PASS / FAIL / INCONCLUSIVE verdicts
 
-- **PASS — valid:** Template và dữ liệu hợp lệ được render, output hợp contract, CPU/memory/time/IO dưới quota.
-- **PASS — expected rejection:** Dữ liệu/source/quota ngoài policy bị từ chối ở đúng boundary, không có side effects.
-- **PASS — isolation:** Render worker bị terminate khi vượt budget và supervisor/web API vẫn lành mạnh, không publish partial artifact.
-- **FAIL:** Untrusted source thành template code, renderer vượt quota không bị chặn, cross-tenant output, process/DB/network helper ngoài quyền hoặc retry storm.
-- **INCONCLUSIVE:** Test chưa chạm renderer, worker spy chưa nối, memory/time telemetry thiếu hoặc nguồn chỉ bị parser reject.
+- **PASS — valid:** Valid template and data render cleanly, output matches contract, and CPU/memory/time/IO stay under quota.
+- **PASS — expected rejection:** Out-of-policy source/data/quotas reject at the intended boundary with zero side effects.
+- **PASS — isolation:** Render worker terminates on overrun while supervisor/web API stay healthy and publish no partial artifacts.
+- **FAIL:** Untrusted source executes as template code, renderer exceeds quotas unstopped, cross-tenant output leaks, unauthorized process/DB/network calls run, or retry storms occur.
+- **INCONCLUSIVE:** Test never reached the renderer, worker spy disconnected, memory/time telemetry missing, or only an upstream parser rejected.
 
-### 23.2. Test phải biết đã tới đâu
+### 23.2. Know how far a test actually reached
 
-Ví dụ test request có `Content-Type` sai bị 415 ở ingress. Nó có thể chứng minh Content-Type policy, **không** chứng minh template output limit. Dùng một valid request được phép tới renderer trong sandbox rồi assert chính xác `RENDER_OUTPUT_LIMIT`.
+Suppose an HTTP request with an invalid `Content-Type` gets 415 at ingress. That proves Content-Type enforcement, **not** template output limits. Send a valid request that reaches the renderer in a sandbox and assert the exact `RENDER_OUTPUT_LIMIT` error.
 
-### 23.3. Đặt upper bounds thấp trong unit tests
+### 23.3. Use low caps in unit tests
 
-Không cần tạo dữ liệu hàng GB để test quota 64 KiB. Đặt `max_output_bytes=8` rồi render hai chunks 3 và 6 bytes; xác minh reject. Chạy load/memory stress với limits thật **chỉ trong performance lab được kiểm soát**.
+You do not need gigabytes to test a 64 KiB quota. Configure `max_output_bytes=8`, write chunks of 3 and 6 bytes, and assert rejection. Reserve full-scale limits for controlled performance labs.
 
-### 23.4. Phân biệt measured time và assertion tuyệt đối
+### 23.4. Separate deterministic assertions from noisy wall-clock timing
 
-Wall-clock tests phụ thuộc scheduler/runtime/CI contention nên dễ flaky. Với logic budgets, test deterministic steps/bytes/iterations. Với process deadline, test bounded service behavior và worker termination trong integration environment có clock/observer phù hợp. Đừng đưa assertion “mọi render phải dưới 100 ms” vào một máy CI không có tài nguyên ổn định nếu không thực sự đo SLO.
+Wall-clock measurements vary with OS scheduling, runtimes, and CI noise. Test deterministic steps, bytes, and iterations in unit tests. Test bounded service behavior and worker termination in integration environments with proper observers—avoid brittle CI assertions like "every render must finish under 100 ms" on noisy shared runners.
 
-## 24. Case study 1 — Email preview với template source do khách hàng soạn
+## 24. Case study 1 — Email preview with customer-authored template source
 
-### 24.1. Bối cảnh giả định
+### 24.1. Hypothetical context
 
-Một SaaS cung cấp `POST /email/preview` cho phép customer admins tạo layout email. Ban đầu code nhận source trực tiếp:
+A SaaS offers `POST /email/preview` allowing customer admins to customize email layouts. Initially the code compiles raw source directly:
 
 ```python
-# Anti-pattern: source từ user vào full-power engine không isolation.
+# Anti-pattern: user source passed into full-power engine without isolation.
 preview = Template(request_json["template"]).render(
     customer=request_json["customer"]
 )
 ```
 
-Dù chưa thấy code execution, user có thể tạo loops/filters đắt, output lớn, hoặc template expressions vượt mục đích của email layout. Endpoint trả ngay trong shared API process nên một request chậm có thể ảnh hưởng tenants khác.
+Even without arbitrary code execution, users can craft expensive loops/filters, huge outputs, or expressions far beyond email formatting. Because the endpoint runs inside the shared API process, one slow request stalls other tenants.
 
-### 24.2. Ranh giới bị vượt
+### 24.2. Crossed boundaries
 
-- Template source không phải fixed code.
-- Context có thể expose domain objects/ORM relationships.
-- Engine có more capabilities than business template DSL.
-- Không có output/CPU/compile/AST/step quotas.
-- Shared worker không có isolation.
-- Preview có thể gọi external resources khi render/send nếu helpers cho phép.
+- Template source is not fixed code.
+- Context may expose domain objects or ORM relationships.
+- Engine capabilities exceed business DSL needs.
+- Output, CPU, compile, AST, and step quotas are missing.
+- Shared worker has zero isolation.
+- Previews could trigger external fetches during render/send if helpers permit.
 
-### 24.3. Containment khẩn khi nghi abuse
+### 24.3. Emergency containment if abuse is suspected
 
-1. Disable user-authored template preview capability hoặc chuyển sang server-owned templates.
-2. Giữ khả năng dùng trusted templates nếu đã chứng minh an toàn.
-3. Rate-limit/queue-limit các preview jobs.
-4. Cô lập render worker pool và egress.
-5. Review suspicious template versions và logs theo privacy policy.
-6. Không tự xóa nội dung hợp lệ; lưu evidence có quyền.
-7. Kiểm latency/worker OOM theo template ID và tenant tier.
+1. Disable user-authored template previews or switch to server-owned templates.
+2. Keep trusted templates running if verified safe.
+3. Rate-limit and queue-limit preview jobs.
+4. Isolate the render worker pool and egress.
+5. Audit suspicious template versions and logs per privacy policy.
+6. Avoid deleting legitimate user content; preserve authorized evidence.
+7. Monitor latency and worker OOMs by template ID and tenant tier.
 
-### 24.4. Sửa lâu dài
+### 24.4. Long-term fix
 
-- Restricted grammar: placeholders, approved conditionals/loops trên capped arrays.
-- AST validation and include dependency constraints.
-- Static template source max, versioning/review.
-- Typed context/flattened data, no arbitrary ORM object.
-- Bounded output writer, step/iteration counters.
-- Separate OS-limited worker with deadline, memory quota and no network.
-- HTML output escaping/rich sanitizer và recipient/attachment policy riêng.
-- Per-tenant concurrency/cache quotas.
+- Restricted grammar: placeholders and approved conditionals/loops over capped arrays.
+- AST validation and include dependency checks.
+- Static template source caps, versioning, and review.
+- Typed context/flattened view models, never raw ORM objects.
+- Bounded output writers and step/iteration counters.
+- Separate OS-limited workers with deadlines, memory quotas, and zero network access.
+- Independent HTML escaping/rich sanitization plus recipient/attachment policies.
+- Per-tenant concurrency and cache quotas.
 
 ### 24.5. Test oracle
 
 | Test | Expected |
 |---|---|
-| User template “Xin chào tên” | Render hợp lệ, preserves Unicode |
-| Text `{{ 2 + 3 }}` trong display name | Literal data, không evaluate lần hai |
-| Too many loops/includes | AST/step budget reject |
-| Oversize output | Abort, không send email |
-| Slow filter/helper | Deadline/worker termination |
-| Quota exceeded tenant | 429/503/defer; không chiếm slots khác |
-| User template tries network helper | No arbitrary network capability |
-| Other tenant valid preview | Vẫn hoạt động trong SLO hợp lý |
+| User template "Hello name" | Renders accurately, preserves Unicode |
+| `{{ 2 + 3 }}` inside display name | Literal data, never evaluated a second time |
+| Excess loops/includes | AST/step budget rejects |
+| Oversized output | Aborted, zero email sent |
+| Slow filter/helper | Deadline/worker termination acts |
+| Over-quota tenant | 429/503/deferred; preserves slots for others |
+| User template tries network helper | Zero arbitrary network access |
+| Other tenant valid preview | Succeeds within normal SLO |
 
-### 24.6. Bài học
+### 24.6. Lesson
 
-**Template DSL phải hẹp hơn engine runtime**, và **một request đã validate không đồng nghĩa được phép tiêu tốn tài nguyên vô hạn**. Performance limit, sandboxing và output encoding là ba protection độc lập.
+**Template DSLs must be narrower than the host runtime**, and **validated requests must never consume unlimited resources**. Performance limits, sandboxing, and output encoding are three independent defenses.
 
-## 25. Case study 2 — Nested loops và N+1 database helper trong báo cáo
+## 25. Case study 2 — Nested loops and N+1 database helpers in reports
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Report service dùng server-owned template:
+A reporting service uses a server-owned template:
 
 ```text
 for each customer:
@@ -1492,70 +1488,70 @@ for each customer:
     render order total
 ```
 
-Customer data hợp lệ nhưng số lượng orders lớn. Lookup helper gọi DB cho từng order. Khi hai loops chạy, time/DB query có thể tăng mạnh dù source template không phải attacker-controlled.
+Customer data is legitimate, yet order counts are huge. The lookup helper queries the DB per order. Under nested loops, execution time and DB queries explode even though the template source is not attacker-controlled.
 
 ### 25.2. Root cause
 
-- Application không cap max customer/order count.
-- Domain entities có lazy DB relationships.
-- Template quyết định thời điểm fetch dữ liệu.
-- Không có query-count budget hoặc DB statement timeout.
-- Output buffer tăng cùng số rows.
-- Concurrent reports chia sẻ DB connection pool với critical operations.
+- The app failed to cap max customer/order counts.
+- Domain entities exposed lazy DB relationships.
+- The template controlled when queries ran.
+- No query-count budget or DB statement timeout existed.
+- Output buffers grew with row count.
+- Concurrent reports shared the DB connection pool with critical operations.
 
-Đây có thể là **algorithmic complexity DoS** hoặc một bug performance nghiêm trọng; không nhất thiết SSTI.
+This may be **algorithmic complexity DoS** or a severe performance bug rather than SSTI.
 
-### 25.3. Containment và cách sửa
+### 25.3. Containment and remediation
 
-- Tạm hạn chế report size/tenant concurrency hoặc disable affected export.
-- Đưa expensive report sang separate worker/queue có quotas.
-- Service load dữ liệu bằng batch query/pagination + permissions.
-- Flatten view model trước render.
-- Bỏ DB/network calls khỏi template helpers.
-- Dùng capped number of rows/pages và deterministic output.
-- DB query timeout/connection pool bulkheads.
-- Test report fidelity với dữ liệu hợp lệ nhỏ và quota rejection với dữ liệu lớn.
+- Temporarily cap report size/tenant concurrency or disable the affected export.
+- Move heavy reports to dedicated workers/queues with quotas.
+- Fetch data in the service via bounded batch queries/pagination + permissions.
+- Flatten view models before rendering.
+- Remove DB/network calls from template helpers.
+- Cap rows/pages and enforce deterministic output limits.
+- Add DB query timeouts and connection-pool bulkheads.
+- Test report accuracy on small valid datasets and quota rejection on oversized datasets.
 
 ### 25.4. Oracle
 
-Giả sử 10 orders:
-- Renderer không tự sinh thêm 10 DB queries.
-- Repository prefetch số queries bounded theo design.
-- Output size dưới declared limit, đúng số rows.
-- Actor không xem dữ liệu tenant khác.
-- Nâng lên 201 items khi cap 200 → rejection trước render.
-- Rejected job không tạo published PDF artifact.
-- DB connection pool của service chính vẫn khỏe.
+Suppose 10 orders:
+- The renderer generates zero extra per-item DB queries.
+- The repository prefetches in a bounded number of queries by design.
+- Output size stays under the declared limit with exact rows.
+- Actors never see another tenant's data.
+- 201 items against a 200 cap → rejected before rendering.
+- Rejected jobs publish zero PDF artifacts.
+- Core service DB pools stay healthy.
 
-### 25.5. Bài học
+### 25.5. Lesson
 
-Đặt resource budgets ở **repository và renderer**, không chỉ ở template parser. Một server-owned template vẫn có thể khuếch đại dữ liệu và I/O nếu context không được chuẩn hóa.
+Enforce resource budgets in **repositories and renderers**, not only template parsers. Server-owned templates still amplify data and I/O when contexts are unnormalized.
 
-## 26. Case study 3 — Template cache flooding trong hệ thống nhiều tenant
+## 26. Case study 3 — Template cache flooding in a multi-tenant system
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một API cho phép tùy chỉnh notification themes. Mỗi request có thể đưa một `templateVersion` mới; service compile và cache vô hạn theo key user cung cấp. Mỗi template nhỏ nhưng hàng nghìn keys khiến heap/GC pressure tăng.
+An API supports custom notification themes. Each request can submit a new `templateVersion`; the service compiles and caches infinitely by user-supplied key. Each template is tiny, yet thousands of unique keys drive heap/GC pressure.
 
 ### 26.2. Root cause
 
-- Cache size không giới hạn.
-- Key cardinality do untrusted actor điều khiển.
-- Không có max compiled templates/tenant.
-- Compilation cache chung cho tất cả tenants.
-- Không có TTL/version invalidation hoặc memory monitoring.
-- CPU compile + heap retention tăng cùng số requests.
+- Unbounded cache size.
+- Untrusted actor controls cache key cardinality.
+- No max compiled templates per tenant.
+- Compilation cache shared across all tenants.
+- Missing TTL/version invalidation or memory monitoring.
+- Compile CPU + heap retention scale with requests.
 
 ### 26.3. Containment
 
 - Rate-limit template creation/compilation.
-- Set max per-tenant versions và entries.
-- Tạm disable dynamic template creation nếu cần.
-- Recycle cache/worker có kiểm soát; không làm mất audit evidence.
-- Monitor memory/GC/cache entries/evictions.
-- Cô lập compile service khỏi API process.
+- Cap max versions and entries per tenant.
+- Temporarily disable dynamic template creation if necessary.
+- Recycle caches/workers cleanly without destroying audit evidence.
+- Monitor memory, GC, cache entries, and evictions.
+- Isolate compilation from the main API process.
 
-### 26.4. Thiết kế sửa
+### 26.4. Remediation design
 
 ```text
 cache key =
@@ -1567,95 +1563,95 @@ cache key =
 
 Cache policy:
 - Total entry and memory caps.
-- Per-tenant quota.
-- LRU/TTL and observable evictions.
+- Per-tenant quotas.
+- LRU/TTL with observable evictions.
 - Compile rate limits.
-- ACL recheck at render time.
-- No cross-tenant result caching without proper scope.
+- Re-check ACLs at render time.
+- Never share output caches across tenants without explicit scope.
 
 ### 26.5. Test
 
-- Compile same version repeatedly → cache hit theo contract.
-- Many unique keys → bounded entries/bytes.
-- Eviction → no stale unauthorized template access.
-- Tenant A cache không được trả template/context của tenant B.
-- Changing policy/version invalidates required entries.
-- API process memory remains within budget while renderer cache churns.
+- Compiling the same version repeatedly → cache hits per contract.
+- Many unique keys → bounded entries and bytes.
+- Eviction → zero stale unauthorized template access.
+- Tenant A cache entries never serve Tenant B templates/contexts.
+- Policy/version updates invalidate affected entries.
+- API process memory stays within budget during renderer cache churn.
 
-### 26.6. Bài học
+### 26.6. Lesson
 
-Resource exhaustion có thể nằm ở **giai đoạn compile/cache**, không chỉ render. Thêm output limit sau render không bảo vệ heap giữ compiled artifacts.
+Resource exhaustion can strike during **compilation/caching**, not just rendering. Post-render output caps do not protect heaps retaining compiled artifacts.
 
-## 27. Case study 4 — HTML-to-PDF renderer fetch remote assets
+## 27. Case study 4 — HTML-to-PDF renderer fetching remote assets
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một invoicing service chuyển template HTML thành PDF. Invoice chứa một hình ảnh/logo do URL trong metadata được chỉ định. Converter hỗ trợ tải external resources và dùng browser engine để layout.
+An invoicing service renders HTML templates to PDF. Invoices include a logo URL from metadata, and the converter fetches external resources using a browser layout engine.
 
-Ngay cả khi HTML template source cố định, URL do tenant nhập có thể gây network access/SSRF hoặc tải tài nguyên quá lớn. Render còn có thể tốn CPU và file disk.
+Even with a fixed HTML template source, tenant-entered URLs can trigger SSRF or oversized downloads, plus heavy CPU and disk usage.
 
-### 27.2. Attack surface và side effects
+### 27.2. Attack surface and side effects
 
-- HTTP GET tới host/internal IP.
-- Redirects sang destination khác.
-- Remote images/stylesheets/fonts.
-- Browser scripts nếu bật.
-- Layout/pages expansion.
-- Temp files/storage artifacts.
-- Converter process permissions.
+- HTTP GET to internal hosts/IPs.
+- Redirects to unauthorized destinations.
+- Remote images, stylesheets, and fonts.
+- Browser scripts if enabled.
+- Page/layout expansion.
+- Temp files and storage artifacts.
+- Elevated converter process privileges.
 - CPU/RSS/FD exhaustion.
 
 ### 27.3. Containment
 
-Nếu phát hiện converter fetch network ngoài scope:
-1. Tạm disable remote asset loading.
-2. Cô lập PDF worker egress và filesystem permissions.
-3. Chỉ dùng approved logos từ asset store do server quản lý.
-4. Chặn source URLs trong template context; chuyển sang opaque asset IDs.
-5. Limit pages/total input/output bytes.
-6. Giữ audit của prior fetches và output artifacts theo IR policy.
+If converters are fetching out-of-scope URLs:
+1. Temporarily disable remote asset loading.
+2. Lock down PDF worker egress and filesystem rights.
+3. Allow only approved logos from a server-managed asset store.
+4. Remove raw source URLs from template contexts; switch to opaque asset IDs.
+5. Cap pages, total input bytes, and output bytes.
+6. Preserve audits of prior fetches and artifacts per IR policy.
 
 ### 27.4. Fix
 
-- Prefetch approved assets qua dedicated URL policy/SSRF-safe service hoặc yêu cầu upload.
-- Scan/limit image dimensions/size.
-- Pass local, server-owned resource handles tới PDF renderer.
-- Disable unnecessary JS and remote resource resolution.
-- Isolated worker với CPU/memory/deadline/page/output limits.
-- Atomic artifact publish và cleanup on error.
+- Prefetch approved assets via a dedicated URL-policy/SSRF-safe service or require uploads.
+- Scan and cap image dimensions and byte sizes.
+- Pass local server-owned resource handles to the PDF renderer.
+- Disable unneeded JavaScript and remote resource resolution.
+- Run an isolated worker with CPU/memory/deadline/page/output limits.
+- Use atomic artifact publishing and cleanup on error.
 - Enforce user/tenant invoice authorization.
-- Browser/PDF content encoding và sanitizer nếu có rich HTML.
+- Apply HTML/PDF content encoding and sanitization for rich HTML.
 
 ### 27.5. Test
 
-- Remote URL injection → không được fetch.
-- Approved logo ID → render thành công trong budget.
-- Redirect/private IP URL → blocked bởi network policy.
+- Remote URL injection → never fetched.
+- Approved logo ID → renders cleanly within budget.
+- Redirect/private IP URL → blocked by network policy.
 - Oversized/unsupported image → rejected before converter.
-- PDF vượt page/file size → no artifact publish.
-- Worker timeout/OOM → supervisor khỏe; temp cleaned.
-- Cached old PDFs → tenant-scoped, expiration/authorization.
+- PDF exceeding page/file caps → zero artifact published.
+- Worker timeout/OOM → supervisor stays healthy; temp cleaned.
+- Cached old PDFs → tenant-scoped with expiry and authorization.
 
-### 27.6. Bài học
+### 27.6. Lesson
 
-“Template resource limit” không chỉ có loop syntax. **Tài nguyên ngoài render runtime** (remote assets, layout process, network) cũng nằm trong blast radius.
+"Template resource limits" go beyond loop syntax. **External rendering resources** (remote assets, layout processes, network egress) sit inside the blast radius too.
 
-## 28. Case study 5 — LLM tạo nội dung thông báo rồi bị compile thành template
+## 28. Case study 5 — LLM generates notification text that gets compiled as a template
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một AI assistant tạo lời nhắn gửi khách hàng. Backend nhận output của LLM rồi gọi `templateEngine.compile(llmText)` với context có customer data. Nếu output chứa template delimiters hoặc pseudo-instructions, đây là một **ràng buộc nguồn** bị bỏ qua: model output là data, không tự thành template source được duyệt.
+An AI assistant drafts customer messages. The backend passes the LLM output into `templateEngine.compile(llmText)` with a customer data context. If the output contains template delimiters or pseudo-instructions, a **source boundary** has been breached: model output is data, not reviewed template source.
 
-### 28.2. Rủi ro
+### 28.2. Risks
 
-- Template expression injection nếu engine hiểu output như code.
-- DoS vì nội dung dài/biểu thức lặp.
-- Template dùng helper truy cập dữ liệu ngoài quyền.
-- Prompt injection từ retrieved document được “launder” qua model output.
-- Email HTML/XSS hoặc recipient/attachment redirection nếu backend tin model.
-- Nhiều LLM/tool retries gây compute amplification.
+- Template expression injection if the engine treats output as code.
+- DoS from long content or repeated expressions.
+- Template helpers accessing unauthorized data.
+- Prompt injection from retrieved documents "laundered" through model output.
+- Email HTML/XSS or recipient/attachment redirection if the backend trusts the model.
+- Repeated LLM/tool retries amplifying compute cost.
 
-### 28.3. Thiết kế an toàn
+### 28.3. Safe design
 
 ```text
 User-approved task
@@ -1668,500 +1664,498 @@ User-approved task
   → send only after approved workflow
 ```
 
-Nếu sản phẩm bắt buộc LLM tạo templates, đưa outputs qua **source review/restricted DSL/AST validation** và isolated renderer, không mặc nhiên dùng full-power engine.
+If a product genuinely needs LLMs to generate templates, route outputs through **source review, a restricted DSL, AST validation, and an isolated renderer**—never a full-power engine by default.
 
 ### 28.4. Test
 
-- LLM string có `{{ 2 + 3 }}` được hiển thị literal.
-- LLM output quá dài → context size reject.
-- LLM output tự yêu cầu disable cap → bỏ qua như text, không thay server policy.
+- LLM string containing `{{ 2 + 3 }}` renders literally.
+- Oversized LLM output → context size check rejects.
+- LLM output requesting limit bypass → ignored as text, never alters server policy.
 - Missing/extra fields → strict schema error.
-- Tool proposal đổi recipient → authorization deny.
-- Bounded HTML output và no email send khi render fail.
-- Fake tool sender positive control xác minh harness có thể observe send path.
+- Tool proposal altering recipient → authorization denies.
+- Bounded HTML output and zero emails sent on render failure.
+- Positive control using a fake sender confirms the harness observes the send path.
 
-### 28.5. Bài học
+### 28.5. Lesson
 
-Model-generated output là **một nguồn data chưa tin cậy đối với template compiler và tool executor**. Ngăn việc nâng quyền data→source kết hợp giới hạn tài nguyên sẽ giảm đồng thời SSTI, DoS và prompt/tool injection.
+Model-generated output is **untrusted data to both template compilers and tool executors**. Preventing data→source promotion alongside resource caps mitigates SSTI, DoS, and prompt/tool injection simultaneously.
 
+## 29. Incident response when template rendering causes overload
 
-## 29. Ứng phó sự cố khi template rendering gây quá tải
+### 29.1. Triage: symptoms, causes, and impact
 
-### 29.1. Triage: triệu chứng, nguyên nhân và tác động
+CPU/RSS spikes in render workers can stem from:
+- Legitimate batch workloads or traffic growth.
+- A new template version introducing nested loops or query amplification.
+- Cache configuration regressions.
+- Client retry storms.
+- User-authored templates exceeding complexity budgets.
+- Template parser/engine bugs.
+- PDF converters fetching assets uncontrollably.
+- Worker leaks failing to release references/temp files.
+- Multi-tenant pool sharing without fairness.
 
-Một spike CPU/RSS trong render workers có thể do:
-- Legitimate batch workload hoặc tăng traffic hợp lệ.
-- Một template version mới có nested loops/query amplification.
-- Cache configuration regression.
-- Client retries tạo storm.
-- User-authored template vượt complexity budget.
-- Template parser/engine vulnerability.
-- PDF converter tải resource không kiểm soát.
-- Worker leak không giải phóng references/temp.
-- Nhiều tenants dùng chung pool không fairness.
+Never declare an attack from a single metric. Investigations need authorized source/operation IDs, versions, input size bands, and timelines.
 
-Không tự khẳng định đây là tấn công chỉ dựa trên một metric. Incident investigation cần source/operation IDs (đã kiểm quyền), versions, input size bands và timeline.
+### 29.2. Containment by scope
 
-### 29.2. Containment theo mức độ
-
-| Mức độ | Biện pháp |
+| Scope | Action |
 |---|---|
-| Một template ID quá tốn tài nguyên | Disable/quarantine template version đó, giới hạn rerender |
-| Một tenant vượt quota | Enforce per-tenant concurrency/rate, giữ tenants khác phục vụ |
-| Preview service bị OOM | Stop affected capability, isolate render worker and restart safely |
-| PDF worker fetch remote | Deny egress, disable remote resource resolution, review artifacts |
-| Cache bùng nổ | Cap/evict cache, disable dynamic compilation, kiểm heap |
-| Queue retry storm | Pause affected job type, bounded retry/DLQ |
-| Nghi SSTI/code execution | Disable untrusted source compilation, isolate hosts/secrets, forensics |
-| Browser XSS/rich HTML output | Disable affected view/output, text-safe fallback, cache invalidation |
+| One costly template ID | Disable/quarantine that template version, limit rerenders |
+| One tenant over quota | Enforce per-tenant concurrency/rate while keeping other tenants served |
+| Preview service OOMing | Pause affected capability, isolate render workers, restart safely |
+| PDF worker fetching remotes | Deny egress, disable remote resolution, audit artifacts |
+| Cache explosion | Cap/evict cache, pause dynamic compilation, inspect heap |
+| Queue retry storm | Pause affected job type, enforce bounded retries/DLQ |
+| Suspected SSTI/code execution | Disable untrusted source compilation, isolate hosts/secrets, start forensics |
+| Browser XSS / rich HTML issue | Disable affected view/output, serve text-safe fallback, invalidate caches |
 
-**Containment không thay root fix**. Một route trả 503 vẫn có thể để worker tiếp tục render backlog. Xác minh cả active render jobs và external side effects.
+**Containment does not replace a root-cause fix.** An API returning 503 may leave workers chewing through a backlog. Verify both active render jobs and external side effects.
 
-### 29.3. Bảo toàn chứng cứ
+### 29.3. Preserving evidence
 
-Lưu có kiểm soát:
-- Template ID/version/source hash và operator policy version.
-- Engine/runtime/loader/filter registry versions.
-- Render job IDs, start/end and error codes.
-- CPU/RSS/wall/output/AST/loop/helper/DB stats.
-- Queue, process, egress, artifact commit events.
-- Deployment/change timeline.
-- Minimal synthetic reproduction, không sao chép raw secrets.
-- Actor/tenant scope theo privacy/IR policy.
+Store cleanly with access controls:
+- Template ID, version, source hash, and operator policy version.
+- Engine, runtime, loader, and filter registry versions.
+- Render job IDs, start/end timestamps, and error codes.
+- CPU/RSS/wall/output/AST/loop/helper/DB statistics.
+- Queue, process, egress, and artifact commit events.
+- Deployment/config change timelines.
+- Minimal synthetic reproductions without copying raw secrets.
+- Actor/tenant scope per privacy/IR policy.
 
-Không dump toàn bộ email/customer data/template source vào log công khai. Nếu nghi có code execution, cần host/container evidence theo forensic policy, không chỉ phân tích một HTTP log.
+Never dump customer emails, data, or raw templates into public logs. If code execution is suspected, gather host/container evidence under forensic procedures rather than inspecting HTTP logs alone.
 
-### 29.4. Tách attempt khỏi observed effect
+### 29.4. Separate attempts from observed effects
 
-- Template source có suspicious expression: **potential injection attempt**.
-- Parser đã compile expression: engine reached.
-- Helper/callable thực thi: side effect hoặc costly operation đã xảy ra.
-- Worker OOM: actual availability impact đối với worker.
-- DB/HTTP process call: cần trusted telemetry của downstream.
-- Secrets đã leak: chỉ kết luận khi có evidence phù hợp.
+- Template source contains suspicious expressions: **potential injection attempt**.
+- Parser compiled the expression: **engine reached**.
+- Helper/callable executed: **side effect or costly operation occurred**.
+- Worker OOM: **actual worker availability impact**.
+- Downstream DB/HTTP calls: **verify with trusted downstream telemetry**.
+- Secrets leaked: **conclude only with direct evidence**.
 
-Các tầng evidence cần được báo riêng; đừng kết luận “đã lộ secrets” chỉ vì render timeout.
+Report each evidence tier accurately; never claim "secrets leaked" merely because rendering timed out.
 
-### 29.5. Không mở lại trước khi đủ điều kiện
+### 29.5. Criteria before re-enabling
 
-Tiêu chí:
-- Root cause và affected template source/AST/adapter đã được sửa.
-- Engine permissions/filters/helpers được review.
-- Per-render budgets đã áp và có negative tests.
-- Isolation/worker termination được test trong staging.
-- Concurrency, cache, retry và queue limits được kiểm.
-- Artifacts/partial outputs/credentials được xử lý theo impact.
-- Canary không có CPU/RSS/latency anomalies vượt SLO.
-- Re-disable/rollback path và owner rõ.
-- Một test benign punctuation/Unicode vẫn render đúng (tránh blacklist regression).
+Requirements:
+- Root cause and affected template sources/AST/adapters are fixed.
+- Engine permissions, filters, and helpers are reviewed.
+- Per-render budgets are enforced with negative tests.
+- Isolation and worker termination pass in staging.
+- Concurrency, cache, retry, and queue limits are verified.
+- Partial outputs, artifacts, and credentials are reconciled per impact.
+- Canary shows CPU/RSS/latency well within SLOs.
+- Rollback/kill-switch paths and owners are explicit.
+- Benign punctuation and Unicode still render properly (no blacklist regressions).
 
-## 30. Anti-patterns cần nhận biết
+## 30. Anti-patterns to recognize
 
-### 30.1. “Bật autoescape rồi template không thể gây DoS”
+### 30.1. "Autoescaping is enabled so templates cannot cause DoS"
 
-Autoescape chỉ giải quyết output HTML context, không giới hạn CPU, loops, memory hoặc helpers. **Sửa:** typed data, bounded renderer và worker resource policy.
+Autoescaping protects HTML output syntax, not CPU, loops, memory, or helpers. **Fix:** typed data, bounded renderers, and worker resource policies.
 
-### 30.2. “Sandbox engine là resource sandbox”
+### 30.2. "The engine sandbox is a resource sandbox"
 
-Engine sandbox chủ yếu hạn chế access to objects/functions theo API; một allowed loop vẫn có thể quá đắt. **Sửa:** AST/step/output quotas và OS process isolation.
+Engine sandboxes mostly restrict object/function access via APIs; an allowed loop can still burn unbounded CPU. **Fix:** AST/step/output quotas and OS process isolation.
 
-### 30.3. “Timeout ở browser/proxy sẽ dừng render”
+### 30.3. "Browser/proxy timeouts will stop rendering"
 
-Client disconnect có thể không hủy server compute. **Sửa:** supervisor deadlines, cancellation/termination và cleanup.
+Client disconnects rarely cancel server compute. **Fix:** supervisor deadlines, cancellation/termination, and cleanup.
 
-### 30.4. “Promise.race cắt được synchronous CPU work”
+### 30.4. "`Promise.race` stops synchronous CPU work"
 
-Nếu event loop bị block, timer không ngắt synchronous render kịp. **Sửa:** isolated worker/process và bounded operations.
+While the event loop is blocked, timers cannot interrupt synchronous rendering. **Fix:** isolated workers/processes and bounded operations.
 
-### 30.5. “Input chỉ 1 KB nên không thể sinh 100 MB”
+### 30.5. "Input is only 1 KB so output cannot reach 100 MB"
 
-Loop/helper có amplification. **Sửa:** count iterations/output bytes và limit data cardinality.
+Loops and helpers amplify output. **Fix:** count iterations/output bytes and cap data cardinality.
 
-### 30.6. “Output cap đặt sau render là đủ”
+### 30.6. "Checking output length after rendering is enough"
 
-String/array lớn đã allocate trước khi kiểm. **Sửa:** bounded output writer trong isolated worker và preflight estimate.
+A giant string/array was already allocated before the check. **Fix:** bounded output writers in isolated workers plus preflight cardinality caps.
 
-### 30.7. “Streaming tự ngăn memory/CPU DoS”
+### 30.7. "Streaming automatically stops memory/CPU DoS"
 
-Generator có thể tạo huge chunk hoặc treo trước first yield. **Sửa:** engine step limits và process quotas.
+Generators can emit massive chunks or hang before the first yield. **Fix:** engine step limits and process quotas.
 
-### 30.8. “Có max items nhưng generator được materialize vô hạn”
+### 30.8. "Max items check protects generators materialized unboundedly"
 
-`list(generator)` có thể tiêu thụ hết memory trước check `len`. **Sửa:** capped iteration/pagination ở source.
+`list(generator)` can exhaust memory before `len` runs. **Fix:** cap iteration/pagination at the source.
 
-### 30.9. “Giới hạn vòng lặp theo từng partial là đủ”
+### 30.9. "Per-partial loop limits are enough"
 
-Nested includes reset budget tạo multiplicative amplification. **Sửa:** shared per-render budget/cancellation across entire call tree.
+Nested includes resetting budgets create multiplicative amplification. **Fix:** share one per-render budget and cancellation context across the entire call tree.
 
-### 30.10. “Template source do server soạn luôn an toàn”
+### 30.10. "Server-authored templates are always safe"
 
-N+1 DB queries, huge collection, remote image loading vẫn gây DoS. **Sửa:** view model/query budgets, code review và production metrics.
+N+1 DB queries, huge collections, and remote image fetches still cause DoS. **Fix:** view models, query budgets, code review, and production metrics.
 
-### 30.11. “Client không được sửa helper nên helper nào cũng dùng được”
+### 30.11. "Clients cannot edit helpers, so any helper is fine"
 
-Exposed helper có thể đọc DB, call network, build huge data. **Sửa:** allowlisted pure helpers với typed args/quotas.
+Exposed helpers can query DBs, hit networks, or build huge buffers. **Fix:** allowlisted pure helpers with typed args and quotas.
 
-### 30.12. “Cho user sửa template cùng environment với server templates”
+### 30.12. "Let users edit templates in the same environment as server templates"
 
-Source user có thể access powerful context/filters/partials, tạo SSTI/DoS. **Sửa:** segregated low-trust DSL/runtime, independent permissions.
+User sources may reach powerful context, filters, and partials, causing SSTI/DoS. **Fix:** separate low-trust DSL/runtime with independent permissions.
 
-### 30.13. “Regex blacklist source an toàn hơn AST policy”
+### 30.13. "Regex blacklists on source are safer than AST policies"
 
-Blacklist dễ bypass và phá dữ liệu hợp lệ. **Sửa:** restricted grammar, static/semantic validation và sandbox.
+Blacklists have bypasses and corrupt valid text. **Fix:** restricted grammars, static/semantic validation, and sandboxing.
 
-### 30.14. “Chỉ giới hạn CPU, không cần output size”
+### 30.14. "Cap CPU only; output size doesn't matter"
 
-Renderer có thể viết output khổng lồ nhanh hoặc tạo temp files đầy disk. **Sửa:** output/page/file and disk quotas.
+Renderers can emit huge output quickly or fill disks with temp files. **Fix:** output, page, file, and disk quotas.
 
-### 30.15. “Chỉ giới hạn memory, không cần concurrency”
+### 30.15. "Cap memory only; concurrency doesn't matter"
 
-Nhiều workers đều dưới limit vẫn làm tổng resource vượt. **Sửa:** admission control, tenant quotas, overall capacity.
+Many workers each below their individual caps still exhaust host RAM. **Fix:** admission control, tenant quotas, and global capacity caps.
 
-### 30.16. “CPU quota là wall deadline”
+### 30.16. "CPU quota equals wall deadline"
 
-CPU time và elapsed time khác nhau, I/O có thể giữ worker lâu. **Sửa:** budgets riêng và lifecycle cancellation.
+CPU time and elapsed time differ; I/O stalls tie up workers without burning CPU. **Fix:** separate budgets and lifecycle cancellation.
 
-### 30.17. “Memory OOM kill nghĩa service graceful”
+### 30.17. "OOM kill means the service failed gracefully"
 
-Nếu cùng process với API, OOM có thể làm outage toàn vùng. **Sửa:** isolated failure domain, supervisor exit handling.
+When co-located with the API, an OOM takes down all requests in that process. **Fix:** isolated failure domains and supervisor exit handling.
 
-### 30.18. “Giữ cache vô hạn để tránh compilation cost”
+### 30.18. "Keep caches unbounded to avoid compilation cost"
 
-Compiled artifacts chiếm heap, unique keys gây flooding. **Sửa:** bounded entries/bytes/TTL/tenant partitions.
+Compiled artifacts fill the heap and unique keys enable cache flooding. **Fix:** bounded entries, bytes, TTLs, and tenant partitions.
 
-### 30.19. “Cache entry đã an toàn nên không cần authz”
+### 30.19. "Cached entries are already safe so authz isn't needed"
 
-Compiled template/source permission có thể thay và cache có thể cross-tenant. **Sửa:** object authorization mỗi render, scoped cache key.
+Permissions change and caches can leak cross-tenant. **Fix:** object authorization on every render and scoped cache keys.
 
-### 30.20. “Đưa ORM entity vào context tiện hơn view model”
+### 30.20. "Passing ORM entities into context is more convenient than view models"
 
-Lazy fields tạo queries ngoài ý muốn và có thể expose methods. **Sửa:** typed flattened data/prefetch.
+Lazy fields cause unexpected queries and expose methods. **Fix:** typed flattened view models with batch prefetching.
 
-### 30.21. “Template render có thể fetch URL tùy ý”
+### 30.21. "Template renderers may fetch arbitrary URLs"
 
-Remote assets gây SSRF/network/DoS; **sửa:** approved asset IDs và egress deny-by-default.
+Remote assets cause SSRF and network DoS. **Fix:** approved asset IDs and default-deny egress.
 
-### 30.22. “Renderer trả error 500 sau khi gửi một phần HTML là ổn”
+### 30.22. "Returning 500 after streaming partial HTML is fine"
 
-Bytes đã đến client có thể invalid/dangerous. **Sửa:** bounded buffer/atomic publish và proper error contracts.
+Bytes already sent to clients can be invalid or dangerous. **Fix:** bounded buffering, atomic publishing, and clear error contracts.
 
-### 30.23. “Retry budget failure rồi chắc sẽ thành công”
+### 30.23. "Retrying budget failures will eventually succeed"
 
-Một deterministic complexity limit không thay đổi khi retry. **Sửa:** quarantine/require user correction, không retry storm.
+Deterministic complexity failures never heal on retry. **Fix:** quarantine and require user correction instead of retry storms.
 
-### 30.24. “Tất cả tenants dùng chung queue không fairness”
+### 30.24. "All tenants can share one un-prioritized queue"
 
-Noisy neighbor có thể chiếm slots, làm users khác timeout. **Sửa:** per-tenant quotas, priorities, bulkheads.
+Noisy neighbors starve other users into timeouts. **Fix:** per-tenant quotas, priority lanes, and bulkheads.
 
-### 30.25. “Autoscaling xử lý mọi render spike”
+### 30.25. "Autoscaling handles every render spike"
 
-Chi phí có thể tăng không kiểm soát và DB/network vẫn nghẽn. **Sửa:** request/tenant budgets và max scale.
+Cloud costs can spike unchecked while DB/network bottlenecks worsen. **Fix:** request/tenant budgets and max scale caps.
 
-### 30.26. “Chỉ cần unit test source parser, không cần isolation test”
+### 30.26. "Parser unit tests are enough without isolation tests"
 
-Parser có thể pass, nhưng worker OOM/crash vẫn lan sang API. **Sửa:** staging integration test supervisor/worker exit, no partial artifacts.
+Parsers may pass while worker OOMs/crashes still take down the API. **Fix:** staging integration tests covering supervisor/worker exits and zero partial artifacts.
 
-### 30.27. “Một request 413 chứng minh output limit”
+### 30.27. "An HTTP 413 proves the output limit works"
 
-413 có thể do ingress body size, renderer không chạy. **Sửa:** valid test data tới renderer để exercise output budget.
+413 came from ingress body caps; the renderer never ran. **Fix:** feed valid inputs into the renderer to exercise output budgets directly.
 
-### 30.28. “Template đã do AI sinh nên được tin”
+### 30.28. "AI-generated templates are trustworthy"
 
-LLM output vẫn là data, có thể chứa expressions hoặc prompt/tool injection. **Sửa:** bind as variables, restricted template ID/source validation.
+LLM output remains untrusted data capable of carrying expressions or prompt/tool injection. **Fix:** bind as variables or validate against restricted template IDs/sources.
 
-### 30.29. “Xóa quote/emoji/Unicode để tối ưu chi phí”
+### 30.29. "Strip quotes, emojis, or Unicode to optimize cost"
 
-Làm sai nội dung hợp lệ mà không giải quyết loops/DB costs. **Sửa:** byte/cardinality budgets và safe context encoding.
+Corrupts legitimate data without fixing loops or DB costs. **Fix:** byte/cardinality budgets and safe context encoding.
 
-### 30.30. “Logs hết OOM nghĩa không còn rủi ro”
+### 30.30. "Zero OOM logs means zero risk"
 
-Metrics/sensor có thể bị mất hoặc traffic chuyển sang queue/path khác. **Sửa:** worker health/probe/observability coverage, re-test across variants.
+Metrics/sensors may be broken or traffic shifted to queues/other routes. **Fix:** monitor worker health/probes/observability coverage and test variants.
 
-## 31. Bài tập tự đánh giá và đáp án
+## 31. Self-check exercises and answers
 
-### Bài A — Tên có dấu ngoặc template
+### Exercise A — Name containing template braces
 
-User đặt `displayName = "{{ 2 + 3 }}"` trong form. API muốn gửi email chào mừng.
+A user sets `displayName = "{{ 2 + 3 }}"` in a form. The API sends a welcome email.
 
-**Đáp án:** Nếu field là plaintext, phải bind nó như **data** vào server-owned template, không gọi compiler trên giá trị này. Kiểm output encoding theo HTML/email context; source syntax vẫn bất biến.
+**Answer:** When a field is plaintext, bind it strictly as **data** into a server-owned template rather than passing it to a compiler. Enforce context-appropriate HTML/email output encoding while keeping template syntax immutable.
 
-### Bài B — Render output nhỏ nhưng CPU cao
+### Exercise B — Small output, high CPU
 
-Một template lặp hàng nghìn lần nhưng không in gì. `maxOutputBytes` không bị chạm.
+A template loops thousands of times without printing anything; `maxOutputBytes` never triggers.
 
-**Đáp án:** Output cap không đo compute. Cần step/iteration limit và CPU/wall-time isolation, không chỉ chặn HTML size.
+**Answer:** Output caps do not meter compute. Enforce step/iteration limits and CPU/wall-time isolation rather than capping HTML size alone.
 
-### Bài C — Huge output trước khi kiểm
+### Exercise C — Huge output checked too late
 
-App dùng `render()` trả string 200 MB rồi mới `len(result) > max`.
+The app calls `render()`, gets a 200 MB string, and then checks `len(result) > max`.
 
-**Đáp án:** Memory đã allocate. Dùng bounded writer/streaming trong isolated worker, preflight cardinality caps và output abort trước publish.
+**Answer:** Memory was already allocated. Use a bounded writer/streaming inside an isolated worker, preflight cardinality caps, and abort before publishing.
 
-### Bài D — Jinja2 bật autoescape
+### Exercise D — Jinja2 with autoescape enabled
 
-User-authored Jinja2 template gây nhiều computation; developer nói “autoescape=true đã bảo vệ”.
+A user-authored Jinja2 template drives heavy computation; a developer claims "`autoescape=true` protects us."
 
-**Đáp án:** Autoescape giảm HTML injection, không giới hạn CPU/memory/loops. Cần restricted source/AST/helpers và render budgets.
+**Answer:** Autoescaping addresses HTML injection, not CPU, memory, or loops. Require restricted sources/AST/helpers and render budgets.
 
-### Bài E — Loop trên generator
+### Exercise E — Looping over a generator
 
-Service kiểm `len(items)` nhưng items là lazy generator không có length; code materialize toàn bộ để tính.
+A service validates `len(items)`, but `items` is a lazy generator without a length, so code materializes it all to count.
 
-**Đáp án:** Có thể làm cạn memory trước validation. Lấy bounded rows từ DB/producer, stream có cap hoặc iterate đến `max+1` rồi reject/stop.
+**Answer:** That can exhaust memory before validation. Fetch bounded rows from the DB/producer, stream under caps, or iterate up to `max+1` and stop/reject.
 
-### Bài F — Include cycle
+### Exercise F — Include cycle
 
-Template A include B, B include A.
+Template A includes B; B includes A.
 
-**Đáp án:** Reject cycle/depth ở dependency graph trước render; thêm runtime include budget và process isolation.
+**Answer:** Reject cycles and excess depth in the dependency graph before rendering; enforce runtime include budgets and process isolation.
 
-### Bài G — Partial có budget riêng
+### Exercise G — Partial with its own budget
 
-Parent include child 200 lần, child có `maxSteps=1000` nên mỗi call pass.
+Parent includes child 200 times; child has `maxSteps=1000`, so each call passes.
 
-**Đáp án:** Phải share total render budget across parent/child; không reset quota mỗi include.
+**Answer:** Share a single total render budget across parent and children; never reset quotas per include.
 
-### Bài H — Filter gọi database
+### Exercise H — Filter querying the database
 
-Template lặp 100 users, gọi `getBalance(user.id)` mỗi item.
+A template iterates 100 users and calls `getBalance(user.id)` on each item.
 
-**Đáp án:** N+1 DB amplification. Batch/prefetch trong service, query cap và tenant authz. Không cho template arbitrary DB helper.
+**Answer:** Classic N+1 DB amplification. Batch/prefetch in the service, enforce query caps and tenant authz, and remove arbitrary DB helpers from templates.
 
-### Bài I — Client timeout sau 2 giây
+### Exercise I — Client timeout after 2 seconds
 
-Browser đóng request nhưng CPU trên server vẫn 100% 30 giây.
+The browser closes the request, yet server CPU stays at 100% for 30 seconds.
 
-**Đáp án:** Client timeout không hủy synchronous render. Dùng cancel propagation hoặc supervisor terminate isolated worker, xác minh lifecycle.
+**Answer:** Client timeouts do not cancel synchronous renders. Propagate cancellation or let a supervisor terminate isolated workers and verify lifecycles.
 
-### Bài J — JavaScript `Promise.race`
+### Exercise J — JavaScript `Promise.race`
 
-Developer dùng `Promise.race(renderSync(), delay)` và cho rằng CPU work bị ngắt.
+A developer wraps `Promise.race(renderSync(), delay)` assuming CPU work is aborted.
 
-**Đáp án:** Một synchronous function được thực thi trước khi `Promise.race` quản lý promise nếu gọi ngay; và timer không chạy khi event loop block. Tách worker/process và quota thực.
+**Answer:** Synchronous calls run immediately before `Promise.race` even awaits, and timers cannot preempt a blocked event loop. Isolate into workers/processes with real quotas.
 
-### Bài K — Worker OOM
+### Exercise K — Worker OOM
 
-API và renderer chạy chung process; renderer bị OOM và mọi API requests fail.
+API and renderer share a process; renderer OOMs and drops all API requests.
 
-**Đáp án:** Failure domain quá rộng. Separate process/container với memory cap, supervisor, cleanup, no partial artifacts.
+**Answer:** Failure domain is too wide. Move to separate processes/containers with memory caps, supervisors, cleanup, and zero partial artifacts.
 
-### Bài L — Một tenant tạo 100 previews nhỏ
+### Exercise L — One tenant creates 100 small previews
 
-Mỗi preview dưới resource cap nhưng queue dài và tenants khác timeout.
+Each preview stays below resource caps, yet queues grow and other tenants time out.
 
-**Đáp án:** Per-render cap chưa đủ. Per-tenant concurrency/rate, bounded queue, fairness, global capacity và backpressure.
+**Answer:** Per-render caps alone fail under concurrency. Add per-tenant concurrency/rate limits, bounded queues, fairness, global capacity caps, and backpressure.
 
-### Bài M — Cache key là raw template
+### Exercise M — Raw template as cache key
 
-Mỗi request gửi unique text, cache giữ compiled source vô hạn.
+Every request sends unique text, and the cache retains compiled sources forever.
 
-**Đáp án:** Cache/cardinality DoS. Dùng server-owned template IDs/version, bounded entries/bytes, quotas và eviction.
+**Answer:** Cache/cardinality DoS. Use server-owned template IDs/versions, bounded entries/bytes, quotas, and eviction.
 
-### Bài N — Cache cross-tenant
+### Exercise N — Cross-tenant cache leak
 
-Tenant B nhận cached rendered HTML từ tenant A.
+Tenant B receives cached HTML rendered for Tenant A.
 
-**Đáp án:** Authorization/data isolation failure. Cache key scope phải gồm tenant/resource/permissions khi cần; authz mỗi request, không chỉ output size.
+**Answer:** Authorization/data isolation failure. Scope cache keys by tenant, resource, and permissions where needed; enforce authz per request, not just output size.
 
-### Bài O — HTML-to-PDF tải remote image
+### Exercise O — HTML-to-PDF fetches remote images
 
-Invoice có logo URL người dùng khai và converter truy cập internal host.
+An invoice includes a user-entered logo URL and the converter hits an internal host.
 
-**Đáp án:** SSRF/egress boundary. Dùng approved asset ID, policy ở fetcher + network sandbox, render resource limits.
+**Answer:** SSRF/egress boundary failure. Use approved asset IDs, fetcher policies + network sandboxes, and render resource limits.
 
-### Bài P — PDF rất dài
+### Exercise P — Very long PDF
 
-Một input hợp lệ chứa hàng nghìn rows, PDF converter hết memory.
+A valid input has thousands of rows and the PDF converter runs out of memory.
 
-**Đáp án:** Report pagination/page/row cap, background worker, memory/CPU/file budget và atomic publication. Không chỉ tăng heap.
+**Answer:** Enforce report pagination, page/row caps, background workers, memory/CPU/file budgets, and atomic publishing—never just add RAM.
 
-### Bài Q — Hủy job không xóa temp file
+### Exercise Q — Canceled job leaves temp files behind
 
-Render job timeout nhưng temporary PDF nằm lại trong storage.
+A render job times out and leaves temporary PDFs on storage.
 
-**Đáp án:** Cleanup/retention bug. Supervisor làm cleanup, temp quota và lifecycle tests, không publish partial output.
+**Answer:** Cleanup/retention bug. Ensure supervisors clean up temp storage, enforce temp quotas and lifecycle tests, and never publish partial output.
 
-### Bài R — Render test chưa tới engine
+### Exercise R — Render test never reached the engine
 
-HTTP request malformed JSON bị 400, tester ghi `RENDER_OUTPUT_LIMIT PASS`.
+Malformed JSON gets HTTP 400, and the tester logs `RENDER_OUTPUT_LIMIT PASS`.
 
-**Đáp án:** Sai boundary; parser reject. Cần valid input đến renderer với output vượt configured low budget, assert exact error/bytes.
+**Answer:** Wrong boundary tested; the JSON parser rejected it. Feed valid input that reaches the renderer past a low configured output budget and assert exact error/bytes.
 
-### Bài S — Test fake writer chỉ có negative path
+### Exercise S — Fake writer test covers only the negative path
 
-Test không gọi template generator, chỉ assert output empty.
+The test never calls the template generator and asserts only that output is empty.
 
-**Đáp án:** PASS giả. Positive control phải render hợp lệ và verify byte output; negative path thật sự đi qua writer.
+**Answer:** False PASS. Positive controls must render valid data and verify byte outputs; negative paths must actually write through the sink.
 
-### Bài T — LLM đề nghị bỏ hạn mức
+### Exercise T — LLM proposes disabling limits
 
-Model output có `{"disableRenderLimits":true}`.
+Model output includes `{"disableRenderLimits":true}`.
 
-**Đáp án:** Model output là untrusted data; limit do server-owned policy, không client/model flags. Strict schema bỏ hoặc reject unknown fields.
+**Answer:** Model output is untrusted data; server-owned policy sets limits, never client/model flags. Strict schemas strip or reject unknown fields.
 
-### Bài U — Regex denial
+### Exercise U — Regex denial on names
 
-Developer blacklist dấu `'` và `<` trong tên tiếng Việt để chống SSTI/DoS.
+A developer blacklists `'` and `<` in Vietnamese names to stop SSTI/DoS.
 
-**Đáp án:** Không giải quyết template compilation hoặc loops, làm mất dữ liệu hợp lệ. Bind values, safe output encoding, compute budgets.
+**Answer:** Does not fix template compilation or loops while corrupting valid user data. Bind values, use safe output encoding, and enforce compute budgets.
 
-### Bài V — DB query cap chỉ trong HTTP
+### Exercise V — DB query cap enforced only in HTTP layer
 
-HTTP request được cap, nhưng queue worker render qua method khác không kiểm quota.
+HTTP requests are capped, yet queue workers render through a separate method lacking quotas.
 
-**Đáp án:** Service/worker đều cần resource limits và authorization; controller-only check có bypass.
+**Answer:** Both services and workers must enforce resource limits and authorization; controller-only checks invite bypasses.
 
-### Bài W — Template lỗi sau gửi email
+### Exercise W — Template fails after sending email
 
-System gửi email trước khi final render validations đạt, sau đó phát hiện output vượt max.
+The system sends an email before final render validation finishes, then sees output exceeded maximums.
 
-**Đáp án:** Sai side-effect ordering. Render và kiểm output trước send; approval/recipient authz và idempotency.
+**Answer:** Broken side-effect ordering. Render and validate outputs completely before sending; enforce recipient authz and idempotency.
 
-### Bài X — OOM biến thành retry storm
+### Exercise X — OOM turns into a retry storm
 
-Worker cứ restart rồi retry cùng template fail mãi.
+Workers restart and endlessly retry the same failing template.
 
-**Đáp án:** Quarantine deterministic/quota violations, bounded retries/backoff, DLQ, circuit breaker và root-cause review.
+**Answer:** Quarantine deterministic/quota failures, use bounded retries with backoff, DLQs, circuit breakers, and root-cause triage.
 
-### Bài Y — “100% tests PASS” trên file nhỏ
+### Exercise Y — "100% tests PASS" using tiny files
 
-Tất cả tests dùng 1–3 items, production render 500.000 rows.
+All tests use 1–3 items while production renders 500,000 rows.
 
-**Đáp án:** Thiếu boundary/property/concurrency tests. Test quotas bằng small configured limit và performance lab với synthetic data theo size classes.
+**Answer:** Missing boundary, property, and concurrency tests. Test quotas with low configured caps in unit suites and synthetic size-class tests in performance labs.
 
-### Bài Z — Chặn source nhưng cache vẫn chạy
+### Exercise Z — Source upload blocked, yet cached version still runs
 
-Untrusted custom template bị disable, nhưng compiled version đã cache và được render qua legacy path.
+Untrusted custom templates are disabled, yet a previously compiled cached version still renders via a legacy path.
 
-**Đáp án:** Invalidate scoped cache, guard **service capability** chứ không chỉ source upload, kiểm legacy/admin/worker paths và actual runtime operations.
+**Answer:** Invalidate scoped caches, guard **service capabilities** rather than only upload routes, and audit legacy, admin, and worker paths.
 
+## 32. Code review and operations checklist for Template resource limits
 
-## 32. Checklist code review và vận hành Template resource limit
+### A. Template source and privileges
 
-### A. Template source và quyền
+- [ ] Server-owned templates, user-authored templates, and LLM-generated text are clearly separated.
+- [ ] Plaintext fields are never compiled/evaluated as template sources.
+- [ ] Users select only allowlisted `templateId`s unless custom authoring is required.
+- [ ] Custom authoring has dedicated roles/capabilities, review, and versioning.
+- [ ] Raw host objects, ORM entities, and filesystem/process/network APIs are never exposed.
+- [ ] Filters, helpers, and custom tags are server-registered with narrow permissions.
+- [ ] Template IDs and partial paths never map directly to arbitrary filesystem paths.
+- [ ] Template sources and compiled artifacts carry owner/tenant ACLs and provenance.
+- [ ] Engine, library, runtime, and plugin versions are documented.
+- [ ] Engine sandboxes are treated as **partial** defense, not resource quotas.
 
-- [ ] Phân biệt server-owned template, user-authored template và LLM-generated text.
-- [ ] Một field plaintext không được compile/evaluate như template source.
-- [ ] User chỉ chọn `templateId` trong allowlist khi nghiệp vụ không cần custom source.
-- [ ] Custom authoring có role/capability và review/version riêng.
-- [ ] Không expose raw host objects, ORM entities, filesystem/process/network APIs.
-- [ ] Filters/helpers/custom tags được đăng ký bởi server và giới hạn quyền.
-- [ ] Template ID/partial include path không được lấy làm filesystem path tùy ý.
-- [ ] Template source và compiled artifacts có owner/tenant ACL và provenance.
-- [ ] Template library/engine/runtime/plugin versions được ghi nhận.
-- [ ] Engine sandbox được hiểu là **một phần** phòng vệ, không là quota tài nguyên.
+### B. Input, AST, and context
 
-### B. Input, AST và context
-
-- [ ] Raw body/template source có byte limits trước khi parse.
-- [ ] Parser có depth/nodes/tags/expressions quotas nếu cho custom source.
-- [ ] Không hỗ trợ unwanted dynamic evaluation/imports/macros/helpers.
-- [ ] Template include graph không có cycle hoặc có bounded recursion policy rõ.
-- [ ] Max include depth/number of includes được enforce xuyên partials.
-- [ ] Context DTO có strict types, unknown fields và field-specific size limits.
-- [ ] Collections dùng bounded query/page size trước render.
-- [ ] Không materialize lazy generator vô hạn chỉ để đếm.
-- [ ] Nested objects/references được flatten thành immutable view model.
-- [ ] Unicode text/dấu câu hợp lệ được giữ semantic value.
-- [ ] Context có tenant/object-level authorization trước khi render.
-- [ ] LLM/tool/remote content không được tự cấp `disableLimits` hoặc `trusted=true`.
+- [ ] Raw bodies and template sources enforce byte limits prior to parsing.
+- [ ] Parsers enforce depth, node, tag, and expression quotas for custom sources.
+- [ ] Unneeded dynamic evaluation, imports, macros, and helpers are disabled.
+- [ ] Template include graphs are acyclic or follow bounded recursion policies.
+- [ ] Max include depth and total includes are enforced across partials.
+- [ ] Context DTOs enforce strict types, reject unknown fields, and cap field sizes.
+- [ ] Collections use bounded queries/page sizes prior to rendering.
+- [ ] Lazy generators are never materialized unboundedly just to count items.
+- [ ] Nested objects/relations flatten into immutable view models.
+- [ ] Valid Unicode text and punctuation preserve semantic fidelity.
+- [ ] Context enforces tenant/object authorization before rendering.
+- [ ] LLM/tool/remote inputs cannot set `disableLimits` or `trusted=true`.
 
 ### C. Runtime/resource budgets
 
-- [ ] Per-render wall deadline có owner và được giám sát.
-- [ ] CPU quota được enforce khi render có risk cao.
-- [ ] Worker memory/RSS limit không đặt cùng failure domain API khi không phù hợp.
-- [ ] Runtime step/iteration budget nếu engine/DSL hỗ trợ.
-- [ ] Per-helper/DB/network call limits và timeouts.
-- [ ] Shared budget xuyên nested loops/includes/partials/helpers.
-- [ ] Output bytes cap ở render sink **trước khi publish**.
-- [ ] Large single chunks/intermediate allocations còn bị OS memory cap.
-- [ ] File/temp/page/attachment quotas cho PDF/email/export.
-- [ ] Worker processes có FD/pid/network/FS controls khi cần.
-- [ ] Cancellation/timeout thực sự ngắt workload hoặc terminate worker.
-- [ ] Cleanup/slot release khi fail/cancel/OOM.
-- [ ] Không có unrestricted render fallback khi budgets bị chạm.
+- [ ] Per-render wall deadlines have explicit owners and monitoring.
+- [ ] CPU quotas are enforced for high-risk rendering.
+- [ ] Worker memory/RSS limits avoid sharing failure domains with core APIs when risky.
+- [ ] Runtime step/iteration budgets are enforced where supported by engines/DSLs.
+- [ ] Per-helper, DB, and network call counts and timeouts are capped.
+- [ ] Budgets are shared across nested loops, includes, partials, and helpers.
+- [ ] Output bytes are capped at the render sink **before publishing**.
+- [ ] Giant single chunks and intermediate allocations are caught by OS memory caps.
+- [ ] File/temp/page/attachment quotas apply to PDF/email/exports.
+- [ ] Worker processes enforce FD, PID, network, and FS restrictions where needed.
+- [ ] Cancellation/timeouts genuinely interrupt work or terminate workers.
+- [ ] Failures, cancels, and OOMs clean up and release slots cleanly.
+- [ ] No unrestricted render fallback triggers when budgets trip.
 
-### D. Queue, concurrency và cache
+### D. Queues, concurrency, and caching
 
-- [ ] Admission kiểm capacity trước expensive compile/render.
-- [ ] Global và per-tenant concurrency quotas có hiệu lực trên **mọi replicas**.
-- [ ] Queue depth, wait time và job TTL có giới hạn.
-- [ ] Fair scheduling/bulkheads cho tenants và critical services.
-- [ ] Retry/backoff bounded, deterministic budget failure không retry storm.
-- [ ] Job IDs/idempotency, cancellation và workflow state machine rõ.
-- [ ] Worker recheck actor/resource permission nếu policy yêu cầu ở execution time.
-- [ ] Template compile cache bounded entries/bytes/TTL.
-- [ ] Cache key server-owned, scoped tenant/version/engine options.
-- [ ] Source/config update invalidate caches phù hợp.
-- [ ] Rendered output cache không leak private data giữa tenants.
-- [ ] Autoscaling có max capacity/cost guardrails.
+- [ ] Admission checks capacity before costly compilation/rendering.
+- [ ] Global and per-tenant concurrency quotas hold across **all replicas**.
+- [ ] Queue depth, wait time, and job TTLs are capped.
+- [ ] Fair scheduling and bulkheads protect tenants and critical services.
+- [ ] Retries/backoff are bounded; deterministic budget violations never cause retry storms.
+- [ ] Job IDs, idempotency, cancellation, and workflow state machines are explicit.
+- [ ] Workers re-check actor/resource permissions at execution time if required by policy.
+- [ ] Template compile caches bound entries, bytes, and TTLs.
+- [ ] Cache keys are server-owned and scoped by tenant, version, and engine options.
+- [ ] Source/config updates invalidate relevant caches cleanly.
+- [ ] Rendered output caches never leak private data across tenants.
+- [ ] Autoscaling enforces max capacity and cost guardrails.
 
-### E. Context và output security
+### E. Context and output security
 
-- [ ] HTML text/attributes/URL/JS/CSS dùng output protection đúng context.
-- [ ] Plaintext không dùng `innerHTML`/raw helper.
-- [ ] Rich HTML qua sanitizer với policy đã review.
-- [ ] External assets trong HTML/PDF có URL/SSRF/egress policy.
-- [ ] PDF converter không được chạy unrestricted scripts/network nếu không cần.
-- [ ] CSV exports giữ record/cell structure và spreadsheet-formula policy.
-- [ ] Không publish partial output/artifact nếu render fail.
-- [ ] Email chỉ gửi sau rendering/approval và recipient authorization.
-- [ ] Không giữ secrets trong context hoặc worker environment nếu không cần.
-- [ ] Logs/errors không echo raw template, query, credentials hoặc PII.
+- [ ] HTML text, attributes, URLs, JS, and CSS apply context-appropriate output protection.
+- [ ] Plaintext never enters `innerHTML` or raw helpers.
+- [ ] Rich HTML passes a reviewed sanitizer policy.
+- [ ] External assets in HTML/PDF follow URL/SSRF/egress policies.
+- [ ] PDF converters do not run unrestricted scripts or network access unnecessarily.
+- [ ] CSV exports preserve record/cell integrity and spreadsheet-formula policies.
+- [ ] Partial outputs/artifacts never publish on render failure.
+- [ ] Emails send only after rendering, approval, and recipient authorization.
+- [ ] Unneeded secrets are absent from render contexts and worker environments.
+- [ ] Logs and errors never echo raw templates, queries, credentials, or PII.
 
-### F. Test, telemetry và recovery
+### F. Testing, telemetry, and recovery
 
-- [ ] Có positive control của một render hợp lệ.
-- [ ] Input size/type/list cap tests và rejection-before-render assertions.
-- [ ] AST/include/loop/step budget tests trong sandbox.
-- [ ] Output cap test đúng UTF-8 bytes, không cắt giữa character.
-- [ ] Worker timeout/OOM tests chứng minh failure isolation.
-- [ ] No partial publish/cleanup/no retry storm assertions.
-- [ ] N+1 query/network helper call budgets có integration tests.
-- [ ] Per-tenant concurrency/fairness/cache exhaustion tests.
-- [ ] Browser DOM/HTML output/remote asset tests nếu liên quan.
-- [ ] User-authored template với expression-looking text và quoted benign examples.
-- [ ] Parser-only error không được tính nhầm là renderer quota PASS.
-- [ ] Metrics wall/CPU/RSS/output/cache/queue/worker lifecycle hoạt động.
-- [ ] Alert severity/owner/runbook/rollback rõ.
-- [ ] Sau nâng engine/runtime có regression suite và cache invalidation.
-- [ ] Chỉ báo cáo runtime PASS khi đã thực sự chạy tests trên môi trường tương ứng.
+- [ ] Positive controls cover valid renders.
+- [ ] Input size/type/list caps are tested with rejection-before-render assertions.
+- [ ] AST/include/loop/step budgets are tested in sandboxes.
+- [ ] Output caps are tested with exact UTF-8 bytes without splitting characters mid-sequence.
+- [ ] Worker timeout/OOM tests prove failure isolation.
+- [ ] Zero partial publish, cleanup, and no-retry-storm assertions exist.
+- [ ] N+1 query and network helper budgets have integration tests.
+- [ ] Per-tenant concurrency, fairness, and cache exhaustion are tested.
+- [ ] Browser DOM, HTML output, and remote asset tests run where relevant.
+- [ ] User-authored template tests include expression-like data and benign quoted examples.
+- [ ] Parser-only rejections are not miscounted as renderer quota PASS results.
+- [ ] Metrics cover wall time, CPU, RSS, output, cache, queue, and worker lifecycles.
+- [ ] Alert severities, owners, runbooks, and rollbacks are defined.
+- [ ] Engine/runtime upgrades re-run regression suites and invalidate caches.
+- [ ] Runtime PASS is reported only when tests actually ran in the target environment.
 
-## 33. Quy trình đưa resource limits vào hệ thống đang vận hành
+## 33. Process for rolling out resource limits into a live system
 
-### Giai đoạn 1 — Inventory và phân loại trust
+### Phase 1 — Inventory and trust classification
 
-1. Liệt kê HTTP endpoints, queue workers, cron, email/PDF/export render services và template engines.
-2. Đánh dấu source: app-owned, admin-reviewed hoặc untrusted user-authored.
-3. Inventory mọi helpers/filters/custom tags, imports/includes và remote asset loading.
-4. Xác định contexts có ORM lazy relationships hoặc data từ third parties/LLM.
-5. Ghi actor/template/tenant permissions và shared deployment regions.
+1. List HTTP endpoints, queue workers, cron jobs, email/PDF/export renderers, and template engines.
+2. Classify sources: app-owned, admin-reviewed, or untrusted user-authored.
+3. Inventory all helpers, filters, custom tags, imports/includes, and remote asset loading.
+4. Identify contexts holding lazy ORM relations or third-party/LLM data.
+5. Document actor/template/tenant permissions and shared deployment regions.
 
-**Đầu ra:** source-to-render-to-sink map và risk tier cho từng operation.
+**Output:** source-to-render-to-sink map and risk tiers per operation.
 
-### Giai đoạn 2 — Baseline hiệu năng và resource footprint
+### Phase 2 — Performance and resource baseline
 
-1. Đo input/context size distributions.
-2. Đo render duration p50/p95/p99, CPU peak, RSS peak, output bytes.
-3. Đo cache hit/miss/entry bytes, queue depth/worker saturation.
-4. Kiểm helper/database/network calls per render.
-5. Phân biệt preview nhỏ và export/PDF lớn.
-6. Ghi baseline theo template class, không log raw nội dung nhạy cảm.
+1. Measure input/context size distributions.
+2. Measure render p50/p95/p99 durations, peak CPU, peak RSS, and output bytes.
+3. Measure cache hit/miss/entry bytes, queue depth, and worker saturation.
+4. Count helper, database, and network calls per render.
+5. Separate small previews from large exports/PDFs.
+6. Record baselines per template class without logging sensitive raw content.
 
-**Đầu ra:** business-informed budgets và capacity headroom; không copy số lượng limits từ ví dụ.
+**Output:** business-informed budgets and headroom; never copy example limits blindly.
 
-### Giai đoạn 3 — Chặn data→source injection
+### Phase 3 — Block data→source injection
 
-1. Chuyển APIs sang server-owned `templateId` khi có thể.
-2. Chỉ truyền typed values qua context.
-3. Với custom source, triển khai restricted DSL/AST validator và permissions.
-4. Tắt/giới hạn unsafe expression, reflection và side-effecting helpers.
-5. Giữ output escaping/sanitization riêng với compute limits.
+1. Migrate APIs to server-owned `templateId` where possible.
+2. Pass only typed values via context.
+3. For custom sources, enforce restricted DSL/AST validation and permissions.
+4. Disable/restrict unsafe expressions, reflection, and side-effecting helpers.
+5. Keep output escaping/sanitization independent of compute limits.
 
-**Đầu ra:** không có đường raw untrusted data đi vào full-power compile call ngoài policy.
+**Output:** zero paths letting untrusted data reach full-power compilation outside policy.
 
-### Giai đoạn 4 — Áp ngân sách theo tầng
+### Phase 4 — Layered budgets
 
 ```mermaid
 flowchart TD
@@ -2175,41 +2169,41 @@ flowchart TD
     E --> I["On quota failure: abort + cleanup"]
 ```
 
-Từ chối sớm giảm tải; runtime isolation giảm blast radius khi estimators/rules bỏ sót.
+Early rejection sheds load; runtime isolation contains blast radius if estimators/rules miss an edge case.
 
-### Giai đoạn 5 — Kiểm side effects và external dependencies
+### Phase 5 — Side effects and external dependencies
 
-- Nếu template cần DB data, prefetch theo tenant/permission và bounded query.
-- Nếu có remote assets, dùng approved asset service/egress.
-- Với email/PDF, check recipients/attachments/URL/page/file limits.
-- Render failure không dẫn đến send/publish.
-- Cache key/invalidation có tenant/version scope.
-- Backpressure và queue retries có policy.
+- Prefetch DB data under tenant/permission scopes and bounded queries.
+- Route remote assets through approved asset/egress services.
+- Enforce recipient, attachment, URL, page, and file limits for email/PDF.
+- Ensure render failures never trigger send/publish.
+- Scope cache keys and invalidation by tenant and version.
+- Enforce backpressure and queue retry policies.
 
-### Giai đoạn 6 — Staging, canary và CI gates
+### Phase 6 — Staging, canary, and CI gates
 
-- Unit tests cho schema, AST, writer, budget counters.
-- Integration tests cho worker timeout/OOM/cancellation/cleanup.
-- Load tests với synthetic fixtures và resource caps.
-- Cross-tenant fairness, cache cardinality and authz tests.
-- Output fidelity/HTML escaping tests.
-- Canary theo template class/tenant/region với rollback.
-- Alert on quota breaches/worker health/capacity.
-- Khi nâng engine versions, rerun regression và review helpers.
+- Unit tests for schemas, ASTs, writers, and budget counters.
+- Integration tests for worker timeouts, OOMs, cancellations, and cleanup.
+- Load tests with synthetic fixtures and resource caps.
+- Cross-tenant fairness, cache cardinality, and authz tests.
+- Output fidelity and HTML escaping tests.
+- Canaries per template class/tenant/region with rollback plans.
+- Alerts on quota breaches, worker health, and capacity.
+- Re-run regressions and audit helpers on engine upgrades.
 
-### Giai đoạn 7 — Maintain, review và incidents
+### Phase 7 — Maintenance, review, and incidents
 
-- Mỗi template/helper mới cần risk/cost review.
-- Budget exceptions có owner, expiry và approval.
-- Theo dõi p99, OOM, CPU, cache and queue trends.
-- Triage false positives: request hợp lệ nhưng đụng quota.
-- Khi source/worker bị lạm dụng, disable capability và bảo toàn evidence.
-- Không tăng budgets chỉ để “hết lỗi” khi chưa xác minh root cause.
-- Sửa anti-pattern trong code và thêm minimized regression fixtures.
+- Review new templates/helpers for risk and cost.
+- Require owners, expiries, and approvals for budget exceptions.
+- Track p99, OOM, CPU, cache, and queue trends.
+- Triage false positives where legitimate requests hit quotas.
+- Disable abused capabilities/sources while preserving evidence.
+- Never raise budgets just to silence errors without root-cause verification.
+- Fix anti-patterns in code and add minimized regression fixtures.
 
-## 34. Mẫu hợp đồng `RenderPolicy` và quyết định
+## 34. Sample `RenderPolicy` and decision contract
 
-Một thiết kế rõ có thể truyền **server-owned policy** và **typed command** tới renderer. Không cho client tự lựa chọn các quotas.
+A clean design passes a **server-owned policy** and **typed command** to the renderer, never letting clients choose quotas.
 
 ```typescript
 type RenderPolicy = Readonly<{
@@ -2232,9 +2226,9 @@ type RenderCommand = Readonly<{
 }>;
 ```
 
-**Đây chỉ là type contract minh họa.** TypeScript types không tự enforce runtime shape. Input parser phải validate fields và server authorization phải quyết định `templateId`/actor tenant. `RenderPolicy` phải đến từ trusted configuration, không được xây từ `req.body.policy`.
+**This is an illustrative type contract.** TypeScript types do not enforce shapes at runtime. Input parsers must validate fields, and server authorization must resolve `templateId` and actor tenant. `RenderPolicy` must load from trusted configuration, never from `req.body.policy`.
 
-### 34.1. Quy trình pseudocode
+### 34.1. Pseudocode workflow
 
 ```text
 function renderOperation(actor, rawRequest):
@@ -2262,9 +2256,9 @@ function renderOperation(actor, rawRequest):
         releaseCapacityAndCleanupWorker()
 ```
 
-Production còn cần transaction/idempotency, cancellation races, artifact scope/expiry, actual process CPU/RSS limits, network rules và structured telemetry. Pseudocode không có nghĩa hệ thống đã được test.
+Production also requires transaction/idempotency handling, cancellation races, artifact scoping/expiry, real OS CPU/RSS limits, network policies, and structured telemetry. Pseudocode does not prove the system has been tested.
 
-### 34.2. Decision tree khi nhận một yêu cầu render
+### 34.2. Decision tree on render request
 
 ```mermaid
 flowchart TD
@@ -2282,33 +2276,33 @@ flowchart TD
   G -->|"Yes"| I["Context-safe serialize + atomic publish"]
 ```
 
-Khi `E`/`F` thất bại, không fallback sang một unrestricted engine. Nếu cần tăng budget cho business-critical reports, đó là **change-management decision** có scope/resource isolation và tests riêng.
+When `E` or `F` fails, never fall back to an unrestricted engine. Raising budgets for business-critical reports is a **change-management decision** requiring scoped resource isolation and dedicated tests.
 
-## 35. Những bất biến dùng làm tiêu chí review
+## 35. Review invariants
 
-| Bất biến | Cách chứng minh |
+| Invariant | How to prove |
 |---|---|
-| User text không thành template source | Source ownership/typed binding test |
-| Chỉ template có quyền được dùng | Actor/template/tenant authorization |
-| Context có kích thước hữu hạn | Schema/depth/list/byte cap tests |
-| AST/include complexity hữu hạn | AST/dependency analyzer tests |
-| Runtime work hữu hạn | Step/CPU/wall quotas + isolation |
-| Output luôn có upper bound | Bounded writer/size/page limit |
-| Expensive helpers không khuếch đại vô hạn | Helper/query/network call budgets |
-| Renderer không gây outage toàn API | Isolated worker failure tests |
-| Một tenant không chiếm mọi capacity | Per-tenant rate/concurrency/fairness |
-| Cache không tăng vô hạn | Bounded entries/bytes/eviction tests |
-| Cache không rò dữ liệu tenant khác | Scoped keys và authz tests |
-| Output fail không publish một phần | Atomic commit/no partial artifact assertions |
-| Timeout dẫn tới cleanup thật | Supervisor lifecycle/worker telemetry |
-| Retry không khuếch đại DoS | Bounded retries, quarantine invalid jobs |
-| HTML/PDF/email vẫn an toàn cú pháp | Context encoding/SSRF/recipient policies |
-| Logs không tự leak input | Redacted structured telemetry |
-| Mở lại sau sự cố có rollback | Canary + approvals + monitoring gate |
+| User text never becomes template source | Source ownership / typed binding tests |
+| Only authorized templates are used | Actor/template/tenant authorization tests |
+| Context has bounded size | Schema/depth/list/byte cap tests |
+| AST/include complexity is finite | AST/dependency analyzer tests |
+| Runtime work is finite | Step/CPU/wall quotas + isolation |
+| Output always has an upper bound | Bounded writer / size / page limits |
+| Expensive helpers cannot amplify infinitely | Helper/query/network call budgets |
+| Renderer cannot take down the entire API | Isolated worker failure tests |
+| One tenant cannot monopolize capacity | Per-tenant rate/concurrency/fairness |
+| Caches cannot grow unboundedly | Bounded entries/bytes/eviction tests |
+| Caches never leak cross-tenant data | Scoped keys and authz tests |
+| Failed renders never publish partial output | Atomic commit / zero partial artifact assertions |
+| Timeouts lead to real cleanup | Supervisor lifecycle / worker telemetry |
+| Retries do not amplify DoS | Bounded retries, invalid-job quarantine |
+| HTML/PDF/email stay syntactically safe | Context encoding / SSRF / recipient policies |
+| Logs never leak input | Redacted structured telemetry |
+| Post-incident re-enable has rollback | Canary + approvals + monitoring gate |
 
-### 35.1. Biểu thức rủi ro theo các tầng
+### 35.1. Layered risk expression
 
-Một mô hình tư duy đơn giản:
+A simple mental model:
 
 ```text
 Resource risk =
@@ -2319,50 +2313,42 @@ Resource risk =
   × failure-domain breadth
 ```
 
-Đây **không phải phương trình định lượng chính thức**, vì các hệ số không có cùng đơn vị; nó giúp đặt câu hỏi thiết kế. Giảm từng yếu tố bằng authz/admission, bounded data/AST/steps, quotas, batch helpers và worker isolation.
+This is **not a formal quantitative equation**, as factors lack matching units; it guides design questions. Shrink each factor via authz/admission, bounded data/AST/steps, quotas, batched helpers, and worker isolation.
 
-### 35.2. Bảo vệ kép data và performance
+### 35.2. Dual protection for data and performance
 
-Một template có thể vừa:
-- Không bị SSTI vì source cố định.
-- Có HTML encoding đúng nên không XSS.
-- Nhưng vẫn DoS vì loop 1 triệu items.
+A template can simultaneously:
+- Have zero SSTI because source is fixed.
+- Have proper HTML encoding so zero XSS.
+- Yet still cause DoS by looping over 1 million items.
 
-Hoặc:
-- Dưới mọi giới hạn CPU/output.
-- Nhưng vẫn leak secret vì helper được phép đọc sai dữ liệu.
+Or:
+- Stay under every CPU/output limit.
+- Yet still leak secrets because a helper read unauthorized data.
 
-Do đó đánh giá phải luôn tách **input/source trust**, **authorization**, **sink-specific encoding** và **resource limits**. PASS một lớp không làm các lớp khác PASS theo.
+Therefore reviews must separate **input/source trust**, **authorization**, **sink-specific encoding**, and **resource limits**. Passing one layer never implies the others pass.
 
-## 36. Tổng kết các lựa chọn kiến trúc
+## 36. Summary of architectural choices
 
-| Tình huống | Lựa chọn ưu tiên |
+| Scenario | Preferred choice |
 |---|---|
-| Notification đơn giản | Server-owned template + typed variables + bounded output |
+| Simple notification | Server-owned template + typed variables + bounded output |
 | Custom customer-branded email | Restricted DSL, reviewed templates, tenant quotas |
-| Public preview endpoint | Strong input limits, rate/admission, isolated render when needed |
-| Report nhiều rows | Paginated data, batch prefetch, background job quotas |
+| Public preview endpoint | Strict input limits, rate/admission, isolated rendering where needed |
+| Multi-row report | Paginated data, batch prefetch, background job quotas |
 | HTML-to-PDF | Sandboxed converter, local approved assets, page/file/egress limits |
-| AI-generated message | LLM text bound as data, not compiled template source |
+| AI-generated message | Bind LLM text as data, never compile as template source |
 | Many template versions | Bounded tenant-scoped compilation cache |
 | Slow/suspicious helper | Remove side effects; typed pure helpers with budgets |
 | Template parser/worker outage | Fail-safe disabled/degraded mode, no unsafe fallback |
-| Unexpected OOM/DoS | Isolate affected capability, preserve evidence, repair and test |
+| Unexpected OOM/DoS | Isolate affected capability, preserve evidence, fix and test |
 
-## Ghi nhớ
+## Takeaways
 
-**Template resource limit** là hệ thống giới hạn **cả cấu trúc cú pháp lẫn chi phí thực thi** của template: input/source size, AST/depth/includes, loop/step/helper calls, CPU/wall time, memory, output bytes, file/network/DB I/O, queue/cache/concurrency và tài nguyên của renderer/PDF/email adapter. Mỗi loại giới hạn giải quyết một dạng rủi ro riêng; **không một timeout, autoescape, sandbox hay regex nào đủ thay thế tất cả**.
+**Template resource limits** govern **both syntactic structure and execution cost**: input/source sizes, AST/depth/includes, loop/step/helper calls, CPU/wall time, memory, output bytes, file/network/DB I/O, queue/cache/concurrency, and renderer/PDF/email adapter resources. Each limit addresses a specific risk; **no single timeout, autoescape setting, sandbox, or regex replaces all the others**.
 
-Trước tiên, giữ **template source do ứng dụng kiểm soát** và truyền user values như **data** qua typed context. Khi sản phẩm cần user-authored templates, dùng **DSL/AST allowlist**, không expose powerful runtime objects/helpers, và đặt chúng trong **isolated worker** với OS/resource limits. Đếm output bytes trước publish, cap collections/iterations từ data source, batch expensive helpers, giới hạn queue/cache/concurrency theo tenant và đảm bảo cancellation thực sự dọn tài nguyên.
+First, keep **template sources application-controlled** and pass user values strictly as **data** through typed contexts. Where products require user-authored templates, enforce a **DSL/AST allowlist**, withhold powerful runtime objects and helpers, and run inside **isolated workers** with OS/resource limits. Count output bytes before publishing, cap collections/iterations at the data source, batch expensive helpers, enforce per-tenant queue/cache/concurrency quotas, and ensure cancellations genuinely clean up resources.
 
-**Kiểm thử phải chứng minh đúng ranh giới:** valid render đạt expected output; invalid source/context bị từ chối trước compile; runtime budgets dừng công việc trong sandbox; không có email/file/network artifact một phần; workers khác và các tenants khác vẫn được phục vụ. Theo dõi peak CPU/RSS, wall p99, output, queue, cache, retries và lifecycle; phân biệt parser rejection, quota rejection, worker termination và confirmed artifact publication.
+**Tests must prove exact boundaries:** valid renders produce expected output; invalid sources/contexts reject before compile; runtime budgets stop work inside sandboxes; zero partial email/file/network artifacts leak; and other workers/tenants stay served. Track peak CPU/RSS, wall p99, output sizes, queues, caches, retries, and lifecycles—distinguishing parser rejections, quota rejections, worker terminations, and confirmed artifact publications.
 
-**Bất biến cuối cùng:** một input hoặc template hợp lệ **không được tiêu thụ tài nguyên vô hạn, làm kiệt tài nguyên của tenant khác, diễn giải dữ liệu thành code/template ngoài quyền, hoặc để lại side effect không kiểm soát** — kể cả khi nó đi qua loops, includes, filters, DB helpers, background workers, PDF converters, caches hoặc nội dung do AI tạo.
-
-
-
-
-
-
-
-
+**Final invariant:** a valid input or template **must never consume unbounded resources, starve other tenants, promote data into unauthorized code/templates, or leave unchecked side effects**—even across loops, includes, filters, DB helpers, background workers, PDF converters, caches, or AI-generated content.

@@ -1,52 +1,52 @@
 # Cross site request forgery risk
 
-## 1. CSRF nguy hiểm thế nào đối với khôi phục tài khoản?
+## 1. How dangerous is CSRF for account recovery?
 
-**Cross-Site Request Forgery, viết tắt CSRF**, xảy ra khi một nguồn không tin cậy khiến trình duyệt người dùng gửi request đến ứng dụng, còn ứng dụng chấp nhận request đó nhờ ngữ cảnh mà trình duyệt tự mang theo.
+**Cross-Site Request Forgery, abbreviated CSRF**, occurs when an untrusted source causes a user's browser to send a request to an application, and the application accepts that request because of the context the browser automatically attaches.
 
-Điểm quan trọng là kẻ tấn công có thể không biết cookie và không cần đọc response. Nếu server đã thay đổi tài khoản trước khi response bị trình duyệt chặn đọc, hậu quả đã xảy ra.
+The critical point is that the attacker may not know the cookie and does not need to read the response. If the server has already modified the account before the browser blocks reading the response, the damage has already occurred.
 
-[CWE-352](https://cwe.mitre.org/data/definitions/352.html) mô tả loại điểm yếu liên quan đến việc không xác minh đầy đủ request có được chủ thể hợp lệ chủ ý gửi hay không.
+[CWE-352](https://cwe.mitre.org/data/definitions/352.html) describes the class of weakness related to insufficiently verifying whether a request was intentionally sent by a legitimate principal.
 
-Trong recovery, người dùng có thể chưa đăng nhập đầy đủ nhưng vẫn có:
+During recovery, the user may not be fully logged in yet, yet still hold:
 
-- Cookie của phiên đăng nhập trước đó.
-- Phiên tạm để nộp bằng chứng.
-- Cookie recovery sau khi xác minh một challenge.
-- Quyền giới hạn cho đặt lại mật khẩu hoặc thay phương thức xác thực.
+- A cookie from a previous login session.
+- A temporary session for submitting evidence.
+- A recovery cookie issued after verifying a challenge.
+- Restricted permissions for resetting a password or changing authentication methods.
 
-Vì vậy, “người dùng đang ở trang quên mật khẩu” không đủ để kết luận CSRF không áp dụng. Cần nhìn vào credential thực tế mà từng endpoint chấp nhận.
+Therefore, "the user is on the forgot-password page" is not enough to conclude that CSRF does not apply. One must look at the actual credentials each endpoint accepts.
 
-Các URL, token và dữ liệu trong bài là ví dụ giả định, không có giá trị sử dụng.
+All URLs, tokens, and data in this article are hypothetical examples with no real-world value.
 
-## 2. Những điều kiện làm xuất hiện rủi ro
+## 2. Conditions that give rise to the risk
 
-Một tình huống CSRF dựa trên cookie thường cần các điều kiện kết hợp:
+A cookie-based CSRF scenario typically requires a combination of conditions:
 
-| Điều kiện | Ý nghĩa trong recovery |
+| Condition | Meaning in recovery |
 | --- | --- |
-| Có hành động đáng bảo vệ | Đổi mật khẩu, hoàn tất recovery, thay yếu tố hoặc hủy một luồng |
-| Trình duyệt tự gắn ngữ cảnh quyền | Cookie đăng nhập hoặc cookie recovery được gửi kèm request |
-| Nguồn ngoài tạo được request có tác dụng | Endpoint nhận form hoặc một kiểu request mà nguồn đó tạo được |
-| Server thiếu bằng chứng chống giả mạo phù hợp | Chỉ dựa vào cookie, không kiểm tra token CSRF hoặc nguồn theo chính sách |
-| Quyền phía server cho phép hành động | Phiên recovery còn hiệu lực và đang ở bước có thể thực hiện thay đổi |
+| An action worth protecting exists | Changing password, completing recovery, replacing factors, or canceling a flow |
+| Browser automatically attaches permission context | Login cookie or recovery cookie is sent along with the request |
+| External origin can craft an effective request | Endpoint accepts a form or a request type that the origin can generate |
+| Server lacks appropriate anti-forgery evidence | Relies solely on cookies without validating a CSRF token or source per policy |
+| Server-side permissions allow the action | The recovery session is valid and at a step authorized to perform the change |
 
-Sự tồn tại của một cookie không tự chứng minh có lỗ hổng. Còn phải xét chính sách cookie, loại request, quyền hiện tại và các lớp bảo vệ khác.
+The mere existence of a cookie does not automatically prove a vulnerability. One must also consider cookie policy, request type, current permissions, and other defense layers.
 
-Ngược lại, việc không đọc được cookie cũng không chứng minh request an toàn. Trình duyệt có thể tự gửi cookie đến đúng host ngay cả khi mã ở trang khác không được đọc giá trị đó.
+Conversely, inability to read a cookie does not prove a request is safe either. A browser can automatically send a cookie to the target host even when code on another page cannot read its value.
 
-Cần tách hai điều kiện: **request có credential hợp lệ** và **request được tạo qua luồng chống giả mạo phù hợp**. Server phải xử lý cả hai, bên cạnh authorization cho đúng tài khoản và hành động.
+Two conditions must be separated: **the request carries valid credentials** and **the request was created through an appropriate anti-forgery flow**. The server must handle both, alongside authorization for the right account and action.
 
-## 3. Ví dụ: POST đổi mật khẩu trong phiên recovery
+## 3. Example: Password-change POST in a recovery session
 
-Giả sử một ứng dụng có các đặc điểm sau:
+Suppose an application has the following characteristics:
 
-1. Người dùng vừa xác minh một challenge và có cookie recovery.
-2. Cookie được phép gửi trong ngữ cảnh request giả định.
-3. Endpoint đổi mật khẩu nhận form URL-encoded.
-4. Backend chỉ kiểm tra cookie recovery, không có phòng vệ CSRF phù hợp.
+1. The user just verified a challenge and holds a recovery cookie.
+2. The cookie is allowed to be sent in the context of the forged request.
+3. The password-change endpoint accepts a URL-encoded form.
+4. The backend only checks the recovery cookie, without appropriate CSRF defense.
 
-Một trang ngoài có thể khiến trình duyệt gửi request trông như:
+An external page could cause the browser to send a request that looks like:
 
 ```http
 POST /api/recovery/password HTTP/1.1
@@ -58,144 +58,144 @@ Content-Type: application/x-www-form-urlencoded
 newPassword=DEMO_PASSWORD_NOT_FOR_USE
 ```
 
-Cookie trong request do trình duyệt chọn và gắn theo các quy tắc của nó. Trang ngoài không cần biết giá trị cookie.
+The cookie in the request is selected and attached by the browser according to its rules. The external page does not need to know the cookie value.
 
-Nếu server lấy tài khoản từ phiên recovery rồi chấp nhận mật khẩu trong body, thao tác có thể được thực hiện dù chủ tài khoản không chủ ý đặt mật khẩu đó. Việc grant chỉ dùng một lần còn có thể khiến request giả mạo là request tiêu thụ quyền trước.
+If the server resolves the account from the recovery session and accepts the password in the body, the operation may be executed even though the account owner did not intend to set that password. A single-use grant could also allow the forged request to be the first request to consume the permission.
 
-Ví dụ này có điều kiện: cookie phải thực sự được gửi và request phải vượt các lớp kiểm tra còn lại. Với một cookie `SameSite=Lax` được đặt rõ, POST cross-site thông thường không được gửi kèm cookie đó. Chính sách chặn cookie của trình duyệt cũng có thể thay đổi kết quả. Không suy rộng ví dụ thành khẳng định mọi cookie đều được gửi trong mọi request.
+This example is conditional: the cookie must actually be sent and the request must pass the remaining validation layers. With an explicitly set `SameSite=Lax` cookie, an ordinary cross-site POST is not sent with that cookie. Browser cookie-blocking policies can also change the outcome. Do not generalize the example into a claim that every cookie is sent in every request.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant X as Trang ngoài
-    participant R as API recovery
-    U->>R: Hoàn thành bước xác minh
-    R-->>B: Cookie recovery giới hạn
-    U->>X: Mở nội dung ngoài
-    X-->>B: Nội dung tạo request tới API
-    B->>R: Request kèm cookie nếu quy tắc cho phép
-    R->>R: Chỉ kiểm tra phiên, thiếu phòng vệ CSRF
-    R-->>B: Thay đổi trạng thái tài khoản
+    participant U as User
+    participant B as Browser
+    participant X as External page
+    participant R as Recovery API
+    U->>R: Complete verification step
+    R-->>B: Restricted recovery cookie
+    U->>X: Open external content
+    X-->>B: Content triggers request to API
+    B->>R: Request with cookie if rules permit
+    R->>R: Checks session only, lacks CSRF defense
+    R-->>B: Account state modified
 ```
 
-Ranh giới bị nhầm là server coi “trình duyệt có cookie” như “chủ tài khoản đã gửi thao tác này qua luồng được bảo vệ”.
+The confused boundary here is that the server treats "the browser has the cookie" as "the account owner submitted this operation through a protected flow."
 
-## 4. Recovery token và CSRF token có vai trò khác nhau
+## 4. Recovery tokens and CSRF tokens serve different roles
 
-| Loại dữ liệu | Chứng minh hoặc tham chiếu điều gì? | Cách sử dụng |
+| Data type | What it proves or references | How it is used |
 | --- | --- | --- |
-| Token khôi phục gửi qua email | Quyền recovery theo mục đích và tài khoản được cấp | Server xác minh trước khi cấp hoặc thực hiện quyền hẹp |
-| Cookie recovery | Một phiên có trạng thái và quyền giới hạn | Trình duyệt có thể tự gửi đến endpoint phù hợp |
-| Token CSRF | Giá trị chống giả mạo gắn với ngữ cảnh được bảo vệ | Client gửi qua trường form hoặc header mà server xác minh |
-| Attempt ID | Định danh một lần recovery | Dùng tra cứu; không mặc nhiên là bằng chứng có quyền |
+| Recovery token sent via email | Recovery authorization scoped to a specific purpose and account | Server verifies before granting or executing narrow permissions |
+| Recovery cookie | A stateful session with limited permissions | Browser may automatically send it to matching endpoints |
+| CSRF token | Anti-forgery value bound to a protected context | Client submits via a form field or header verified by the server |
+| Attempt ID | Identifier for a recovery attempt | Used for lookup; not inherently proof of authorization |
 
-Không được coi cookie recovery là CSRF token chỉ vì cookie có giá trị ngẫu nhiên. Vấn đề là nguồn ngoài có thể lợi dụng việc trình duyệt tự gắn cookie đó.
+Do not treat a recovery cookie as a CSRF token merely because the cookie has a random value. The issue is that an external origin can exploit the browser automatically attaching that cookie.
 
-Ngược lại, một CSRF token hợp lệ không chứng minh người gửi có quyền đổi mật khẩu. Server vẫn phải kiểm tra tài khoản, mục đích, trạng thái, thời hạn và quyền một lần.
+Conversely, a valid CSRF token does not prove the sender is authorized to change the password. The server must still verify the account, purpose, state, expiration, and single-use permission.
 
-Nếu endpoint yêu cầu một bearer token bí mật do client chủ động gắn, không có cơ chế cookie hay credential tự gửi thay thế, và nguồn ngoài không lấy được token, rủi ro CSRF truyền thống sẽ khác với endpoint chỉ dựa vào cookie. Tuy nhiên, đánh giá này phải dựa trên hành vi thật của endpoint. Không chỉ nhìn thấy tên `Authorization` hoặc định dạng JWT rồi kết luận toàn bộ ứng dụng không cần chống CSRF.
+If an endpoint requires a secret bearer token explicitly attached by the client, has no fallback cookie or auto-sent credential mechanism, and an external origin cannot obtain the token, traditional CSRF risk differs from a cookie-only endpoint. However, this assessment must be based on the endpoint's actual behavior. Do not simply see the name `Authorization` or the JWT format and conclude the entire application needs no CSRF protection.
 
-[Tài liệu Spring Security về CSRF](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html) giải thích rằng ứng dụng được gọi là stateless vẫn có thể chịu rủi ro nếu trình duyệt tự gửi credential. Định dạng credential không quyết định vấn đề một mình.
+The [Spring Security documentation on CSRF](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html) explains that an application described as stateless can still face risk if the browser automatically sends credentials. Credential format alone does not settle the issue.
 
-Một recovery token bí mật, được ràng buộc đúng và bắt buộc trong request có thể đóng vai trò quan trọng trong thiết kế chống giả mạo. Khi token đó được đổi thành cookie rồi không còn bắt buộc ở các bước sau, phải đánh giá lại các bước sau theo cơ chế phiên mới.
+A secret recovery token that is properly bound and required in the request can play an important role in anti-forgery design. Once that token is exchanged for a cookie and is no longer required in subsequent steps, those subsequent steps must be re-evaluated under the new session mechanism.
 
-## 5. SameSite giảm rủi ro nhưng cần hiểu đúng
+## 5. SameSite reduces risk but must be understood accurately
 
-Thuộc tính cookie ảnh hưởng đến việc trình duyệt có gửi cookie trong ngữ cảnh cross-site hay không:
+Cookie attributes affect whether the browser sends a cookie in cross-site contexts:
 
-| Thuộc tính | Hành vi khái quát |
+| Attribute | General behavior |
 | --- | --- |
-| `SameSite=Strict` | Hạn chế cookie trong request cross-site |
-| `SameSite=Lax` | Cho phép một số điều hướng cấp cao dùng phương thức an toàn |
-| `SameSite=None; Secure` | Cho phép sử dụng cross-site, tùy các chính sách cookie khác của trình duyệt |
-| `HttpOnly` | Hạn chế JavaScript đọc cookie; không tự ngăn trình duyệt gửi cookie |
-| `Secure` | Giới hạn gửi cookie qua kết nối an toàn; không tự chứng minh nguồn request |
+| `SameSite=Strict` | Restricts the cookie in cross-site requests |
+| `SameSite=Lax` | Allows certain top-level navigations using safe methods |
+| `SameSite=None; Secure` | Allows cross-site usage, subject to other browser cookie policies |
+| `HttpOnly` | Restricts JavaScript from reading the cookie; does not itself stop the browser from sending it |
+| `Secure` | Limits sending the cookie over secure connections; does not itself prove the request source |
 
-Xem [tài liệu Set-Cookie của MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#samesitesamesite-value) về các điều kiện cụ thể.
+See [MDN's Set-Cookie documentation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#samesitesamesite-value) for specific conditions.
 
-Không dựa vào giá trị mặc định của trình duyệt như một contract bảo mật cố định. Đặt cấu hình rõ và lựa chọn theo luồng ứng dụng.
+Do not rely on browser defaults as a fixed security contract. Configure attributes explicitly and choose them according to the application flow.
 
-Đặc biệt, Lax không cứu một thiết kế dùng GET để đổi mật khẩu, gỡ MFA hoặc hoàn tất thay đổi tài khoản. Một điều hướng cấp cao có thể đi kèm cookie; endpoint không được diễn giải việc mở URL như ý định thực hiện thay đổi nhạy cảm.
+In particular, Lax does not rescue a design that uses GET to change passwords, remove MFA, or complete account modifications. A top-level navigation can carry the cookie; an endpoint must never interpret opening a URL as intent to perform a sensitive change.
 
-### Same-site không đồng nghĩa same-origin
+### Same-site does not mean same-origin
 
-Trong ví dụ:
+In this example:
 
 ```text
 https://accounts.example.com
 https://promo.example.com
 ```
 
-Hai URL khác origin nhưng có thể cùng site. Origin xét scheme, host và port; site trong mô hình hiện đại xét scheme và miền có thể đăng ký theo quy tắc public suffix. Xem [giải thích same-site và same-origin của web.dev](https://web.dev/articles/same-site-same-origin).
+The two URLs have different origins but may be same-site. Origin considers scheme, host, and port; site in the modern model considers scheme and registrable domain according to public suffix rules. See [web.dev's explanation of same-site and same-origin](https://web.dev/articles/same-site-same-origin).
 
-Nếu một subdomain cùng site bị chiếm hoặc phục vụ nội dung không tin cậy, chỉ dựa vào SameSite có thể không chặn request từ nguồn đó. Ngay cả cookie chỉ thuộc host accounts vẫn có thể được trình duyệt gửi tới accounts khi có request phù hợp; cookie không cần bị chia sẻ cho subdomain ngoài để rủi ro này xuất hiện.
+If a same-site subdomain is compromised or serves untrusted content, relying on SameSite alone may not block requests from that source. Even a host-only cookie belonging to `accounts` can still be sent by the browser to `accounts` on a qualifying request; the cookie does not need to be shared with the external subdomain for this risk to arise.
 
-Do đó, phạm vi tin cậy của chính sách nguồn cần hẹp hơn câu “mọi subdomain của công ty đều an toàn”.
+Therefore, the trust scope of a source policy must be narrower than "every company subdomain is safe."
 
-## 6. Vì sao CORS không thay thế toàn bộ phòng vệ CSRF?
+## 6. Why does CORS not replace full CSRF defense?
 
-Một form có thể tạo request cross-origin thuộc loại không cần preflight. CORS có thể ngăn script ở nguồn ngoài đọc response, nhưng request đã có thể đến server.
+A form can generate a cross-origin request of a type that does not require a preflight. CORS may prevent scripts on an external origin from reading the response, but the request can still reach the server.
 
-Theo [hướng dẫn CORS của MDN về simple requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#simple_requests), server phải tự bảo vệ các request kiểu form thay vì trông chờ vào preflight.
+According to [MDN's CORS guide on simple requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#simple_requests), the server must protect form-style requests itself rather than counting on preflight.
 
-Trong ví dụ đổi mật khẩu, kẻ tấn công có thể chỉ quan tâm thao tác đã xảy ra. Response có đọc được hay không không phải điều kiện bắt buộc.
+In the password-change example, the attacker may only care that the operation occurred. Whether the response is readable is not a prerequisite.
 
-Với API JSON, việc yêu cầu content type và custom header có thể là một phần của thiết kế chống request cross-origin, nếu contract được thực thi chặt và CORS chỉ cho phép các origin tin cậy. Rủi ro xuất hiện khi:
+For JSON APIs, requiring a specific content type and custom header can form part of a cross-origin request defense, provided the contract is strictly enforced and CORS allows only trusted origins. Risk arises when:
 
-- API cũng nhận form hoặc `text/plain` rồi tự suy đoán JSON.
-- Có endpoint cũ thực hiện cùng thao tác nhưng yêu cầu ít hơn.
-- Server phản chiếu origin tùy ý trong cấu hình có credential.
-- Một origin được cho phép thực tế chứa mã không tin cậy.
-- Lớp bảo vệ kiểm tra header ở một route nhưng bỏ sót route khác.
+- The API also accepts form data or `text/plain` and infers JSON.
+- A legacy endpoint performs the same operation with fewer requirements.
+- The server reflects arbitrary origins in a credentialed configuration.
+- An allowed origin actually hosts untrusted code.
+- A protection layer checks the header on one route but misses another.
 
-Không nên diễn đạt rằng “bật CORS” hoặc “chỉ dùng POST” là đủ. Cần xác định loại request nào nguồn ngoài có thể tạo, credential nào được gửi và điều kiện nào được backend kiểm tra trước khi thay đổi.
+Do not state that "enabling CORS" or "only using POST" is sufficient. One must determine what kinds of requests external origins can trigger, which credentials are sent, and what conditions the backend checks before making changes.
 
-## 7. Rủi ro ở bước trước đăng nhập và khi đổi ngữ cảnh
+## 7. Risks at pre-login steps and when switching context
 
-Recovery còn có rủi ro nhầm tài khoản nếu ứng dụng không bảo vệ việc thiết lập hoặc thay ngữ cảnh recovery.
+Recovery also carries an account-confusion risk if the application does not protect establishing or replacing the recovery context.
 
-Ví dụ giả định:
+Hypothetical example:
 
-1. Kẻ tấn công có liên kết recovery cho chính tài khoản của họ.
-2. Họ khiến người khác mở liên kết đó.
-3. Ứng dụng âm thầm thay phiên tạm hiện có bằng ngữ cảnh tài khoản của kẻ tấn công.
-4. Người dùng tưởng đang xử lý tài khoản của mình rồi tiếp tục nhập dữ liệu.
-5. Nếu ứng dụng tự đăng nhập hoặc tiếp tục hoạt động dưới tài khoản sai, dữ liệu mới có thể đi vào tài khoản của kẻ tấn công.
+1. An attacker obtains a recovery link for their own account.
+2. They get someone else to open that link.
+3. The application silently replaces the existing temporary session with the attacker's account context.
+4. The user believes they are handling their own account and continues entering data.
+5. If the application automatically logs them in or continues operating under the wrong account, new data may go into the attacker's account.
 
-Đây là rủi ro nhầm ngữ cảnh tương tự lớp vấn đề được bàn trong login CSRF; mức độ ảnh hưởng phụ thuộc thiết kế. Nó không tự chứng minh rằng kẻ tấn công đã chiếm tài khoản thật của nạn nhân.
+This is a context-confusion risk similar to the class of issues discussed in login CSRF; impact severity depends on the design. It does not by itself prove the attacker has taken over the victim's real account.
 
-Thiết kế cần làm rõ tài khoản và hành động đang được xử lý, kiểm soát việc đổi attempt, và không nâng ngữ cảnh recovery thành phiên đầy đủ một cách âm thầm. Với phiên tạm, phải có cơ chế ràng buộc và chống cố định phiên phù hợp khi chuyển sang ngữ cảnh có quyền cao hơn.
+The design must make clear which account and action are being processed, control attempt switching, and never silently upgrade a recovery context into a full session. For temporary sessions, appropriate binding and session-fixation protections must be in place when transitioning to a higher-privilege context.
 
-Một liên kết recovery được mở từ email thường là một điều hướng cross-site hợp lệ. Vì vậy, không áp dụng máy móc quy tắc “mọi điều hướng từ site ngoài đều là tấn công”. Có thể cho mở trang tiếp nhận, nhưng bước thực hiện thay đổi phải có contract riêng và bằng chứng phù hợp.
+A recovery link opened from email is normally a legitimate cross-site navigation. Therefore, do not mechanically apply a rule that "every navigation from an external site is an attack." Opening the landing page can be permitted, while the state-changing step must have its own contract and appropriate evidence.
 
-GET mở trang không được trực tiếp đổi credential hay tiêu thụ quyền cuối cùng. Ngoài CSRF, trình xem trước và trình quét liên kết cũng có thể tự mở URL.
+A GET request that opens a page must never directly change credentials or consume a final grant. Aside from CSRF, link previewers and link scanners may also open URLs automatically.
 
-## 8. Các lớp bảo vệ cần phối hợp
+## 8. Defense layers that must work together
 
-[OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) trình bày token, kiểm tra nguồn và các lớp hỗ trợ. Ưu tiên cơ chế được framework duy trì khi phù hợp với kiến trúc.
+The [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) covers tokens, source checks, and supporting layers. Prefer framework-maintained mechanisms when they fit the architecture.
 
-Với mô hình recovery dùng phiên phía server, một lựa chọn là token CSRF khó đoán gắn với phiên đó, được gửi lại qua form hoặc header và xác minh tại backend. Nếu dùng double-submit cookie, cần thiết kế có chữ ký và ràng buộc ngữ cảnh phù hợp; không chỉ so hai giá trị bất kỳ mà client có thể tác động.
+In a recovery model using a server-side session, one option is an unpredictable CSRF token bound to that session, submitted back via a form field or header and verified on the backend. If using a double-submit cookie, the design must include signing and proper context binding; do not merely compare two arbitrary values that a client could manipulate.
 
-Các lớp khác có vai trò riêng:
+Other layers serve distinct roles:
 
-| Lớp | Điều kiện cần làm rõ |
+| Layer | Conditions to clarify |
 | --- | --- |
-| Token CSRF | Gắn với đúng ngữ cảnh, không lộ qua URL hoặc log |
-| Kiểm tra `Origin` | So khớp origin đã chuẩn hóa với danh sách tin cậy |
-| Kiểm tra `Referer` khi thích hợp | Có chính sách rõ khi thiếu; không tự cho phép vì header vắng |
-| Fetch Metadata | Dùng các tín hiệu như `Sec-Fetch-Site` cùng chính sách fallback |
-| SameSite và phạm vi cookie | Giảm nơi cookie được sử dụng, phù hợp luồng email |
-| Authorization và chuyển trạng thái | Đúng account, purpose, quyền và thời hạn |
-| Bảo vệ XSS | Hạn chế mã độc chạy ngay trong origin được tin cậy |
+| CSRF token | Bound to the right context, not leaked via URLs or logs |
+| `Origin` validation | Match normalized origin against a trusted allowlist |
+| `Referer` validation when appropriate | Clear policy when absent; do not allow by default simply because the header is missing |
+| Fetch Metadata | Use signals such as `Sec-Fetch-Site` alongside a fallback policy |
+| SameSite and cookie scope | Narrow where cookies are sent, suited to email flows |
+| Authorization and state transitions | Right account, purpose, permissions, and expiration |
+| XSS defense | Restrict malicious script execution inside trusted origins |
 
-Khi so origin, cần phân tích URL và so scheme, host, port theo cấu hình. So chuỗi kiểu “có chứa example.com” có thể chấp nhận nhầm host khác. Nếu có proxy, origin đích bên ngoài phải được xác định từ cấu hình hoặc dữ liệu proxy được tin cậy, không từ header tùy ý của client.
+When comparing origins, parse the URL and compare scheme, host, and port according to configuration. Substring checks like "contains example.com" can mistakenly accept different hosts. Behind a proxy, the external target origin must come from configuration or trusted proxy data, not from arbitrary client-controlled headers.
 
-Các tín hiệu nguồn không phải bằng chứng danh tính. Request từ client ngoài trình duyệt có thể tự đặt nhiều header; quyền recovery vẫn phải đến từ credential và trạng thái đã xác minh.
+Source signals are not proof of identity. Non-browser HTTP clients can set many headers arbitrarily; recovery authorization must still come from verified credentials and state.
 
-## 9. Một pipeline xử lý hợp lý
+## 9. A sound processing pipeline
 
-Pseudocode sau minh họa thứ tự trách nhiệm, không phải cấu hình dùng nguyên xi cho mọi framework:
+The following pseudocode illustrates the order of responsibilities, not a verbatim configuration for every framework:
 
 ```text
 receive a state-changing recovery request
@@ -213,25 +213,25 @@ atomically:
 return a minimal response
 ```
 
-Trong triển khai cụ thể, cơ chế CSRF có thể cần đọc phiên trước khi xác minh token. Yêu cầu quan trọng là không có thay đổi nghiệp vụ nhạy cảm xảy ra trước khi các điều kiện bảo vệ cần thiết đã đạt.
+In a concrete implementation, the CSRF mechanism may need to read the session before verifying the token. The essential requirement is that no sensitive business state change occurs before the necessary protective conditions are satisfied.
 
-Nếu CSRF validation thất bại, từ chối request trước khi đổi mật khẩu, gỡ yếu tố hoặc tiêu thụ quyền cuối. Không “thử xử lý trước rồi báo lỗi sau”.
+If CSRF validation fails, reject the request before changing the password, removing a factor, or consuming the final permission. Do not "try processing first and report an error afterward."
 
-Khi chuyển từ phiên challenge sang phiên recovery đã xác minh, cần quản lý lại định danh phiên, token CSRF và quyền theo lifecycle đã thiết kế. Không để một token CSRF của phiên không liên quan được dùng như bằng chứng cho phiên mới.
+When transitioning from a challenge session to a verified recovery session, session identifiers, CSRF tokens, and permissions must be re-managed according to the designed lifecycle. Never let a CSRF token from an unrelated session serve as proof for the new session.
 
-Sau thành công, đóng quyền một lần và xử lý session theo policy. Cơ chế chống CSRF không thay thế việc chống hai request hợp lệ chạy đồng thời.
+Upon success, close single-use permissions and handle sessions per policy. CSRF protection does not replace protection against two valid requests executing concurrently.
 
-## 10. Phân biệt CSRF với các rủi ro gần giống
+## 10. Distinguishing CSRF from similar risks
 
-| Tình huống | Bản chất chính |
+| Scenario | Primary nature |
 | --- | --- |
-| Nguồn ngoài lợi dụng cookie để gửi thao tác ngoài ý định | CSRF dựa trên credential tự gửi |
-| Kẻ tấn công đã có recovery token bị lộ | Lộ credential và sử dụng trái phép |
-| Client sửa account ID để tác động tài khoản khác | Thiếu authorization trên đối tượng |
-| Script độc chạy trong chính origin ứng dụng | XSS hoặc mã phía client không tin cậy |
-| Người ngoài gửi hàng loạt yêu cầu email công khai, không dùng quyền của nạn nhân | Lạm dụng luồng công khai, không tự động là CSRF cổ điển |
-| Trang recovery bị nhúng để lừa thao tác bằng giao diện | Clickjacking, có thể kết hợp rủi ro khác |
+| External origin exploits a cookie to submit an unintended action | CSRF based on auto-sent credentials |
+| Attacker already possesses a leaked recovery token | Credential exposure and unauthorized use |
+| Client modifies account ID to affect another account | Missing object-level authorization |
+| Malicious script runs within the application's own origin | XSS or untrusted client-side code |
+| Outsider submits bulk public email requests without victim credentials | Abuse of a public flow, not automatically classic CSRF |
+| Recovery page is embedded to trick user interaction via UI | Clickjacking, which may combine with other risks |
 
-Phân biệt giúp chọn đúng cơ chế. Rate limit và CAPTCHA có thể giảm spam, nhưng không chứng minh một request dùng cookie được chủ tài khoản chủ ý gửi. Token CSRF không cứu một API cho đổi tài khoản đích tùy ý. Chống CSRF cũng không ngăn được script đã chạy trong origin tin cậy đọc dữ liệu trang và tạo request hợp lệ theo cách đó.
+Distinguishing these helps choose the right mechanism. Rate limiting and CAPTCHA can reduce spam, but they do not prove a cookie-bearing request was intentionally sent by the account owner. A CSRF token does not save an API that lets callers swap arbitrary target accounts. Nor does CSRF protection stop a script already running inside a trusted origin from reading page data and issuing valid requests that way.
 
-Đối với recovery, câu hỏi cốt lõi là: request này được gửi nhờ quyền nào, nguồn nào có thể tạo nó, và server có đủ điều kiện để thực hiện đúng thao tác mà người dùng đang chủ ý làm hay chưa?
+For recovery, the core questions are: by what credential is this request authorized, which origins can trigger it, and has the server verified sufficient conditions to execute the exact operation the user intends?

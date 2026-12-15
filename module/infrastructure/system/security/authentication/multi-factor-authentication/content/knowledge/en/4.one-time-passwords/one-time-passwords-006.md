@@ -1,341 +1,341 @@
-# Bảo vệ, lưu trữ và thay thế bí mật OTP
+# Protecting, Storing, and Replacing OTP Secrets
 
-## 1. Vì sao bí mật OTP quan trọng hơn một mã sáu chữ số?
+## 1. Why Is an OTP Secret More Critical Than a Six-Digit Code?
 
-Ứng dụng xác thực hiển thị mã OTP chỉ trong thời gian ngắn. Nhưng mã đó thường được tạo từ một **bí mật gốc tồn tại lâu dài**, gọi là *OTP secret*, *seed* hoặc *shared secret*. Nếu kẻ tấn công lấy được seed, họ có thể tạo nhiều mã hợp lệ về sau mà **không cần đánh cắp điện thoại** của người dùng.
+An authenticator app displays an OTP code for only a brief moment. Yet that code is typically generated from a **long-lived underlying secret**, known as an *OTP secret*, *seed*, or *shared secret*. If an attacker obtains the seed, they can generate valid future codes **without needing to steal the user's phone**.
 
-Bài học thuộc chương **Mã dùng một lần** trong chủ đề xác thực đa yếu tố (MFA). Nội dung trình bày nguyên lý bảo mật chung cho dịch vụ trực tuyến, tài khoản doanh nghiệp và thiết bị xác thực, **không phụ thuộc ngôn ngữ lập trình**.
+This lesson belongs to the **One-Time Passwords** chapter on multi-factor authentication (MFA). It presents general security principles for online services, enterprise accounts, and authentication devices, **independent of any programming language**.
 
-Sau bài học, bạn sẽ biết cách phân biệt seed với mã OTP, bảo vệ seed từ lúc tạo và đăng ký đến lúc thu hồi, thiết kế lưu trữ ở phía người dùng và máy chủ, chuyển đổi thiết bị an toàn và xử lý khi nghi lộ bí mật.
+After this lesson, you will know how to distinguish a seed from an OTP code, protect seeds from creation and enrollment through revocation, design user-side and server-side storage, migrate devices securely, and respond when secret exposure is suspected.
 
-**Tình huống mở đầu:** Minh đổi điện thoại. Ứng dụng OTP trên máy cũ có một tài khoản công việc. Minh chụp màn hình mã QR đăng ký và gửi qua email cá nhân để quét trên máy mới. Dù việc chuyển mã có vẻ thuận tiện, **ảnh QR có thể chứa seed đủ để sao chép authenticator**. Mọi ai truy cập được ảnh có thể sinh mã giống ứng dụng của Minh. Đây không chỉ là rủi ro mất một mã dùng một lần.
+**Opening scenario:** Minh switches phones. The OTP app on his old phone holds a work account. Minh takes a screenshot of the enrollment QR code and emails it to his personal address to scan on the new phone. While transferring codes this way looks convenient, **a QR image can contain the seed needed to clone the authenticator**. Anyone accessing that image can generate codes identical to Minh's app. This is far more serious than losing a single one-time code.
 
-## 2. Xác định đúng thứ cần bảo vệ
+## 2. Identifying Exactly What Needs Protection
 
-| Thành phần | Vai trò | Thời gian tồn tại | Cách bảo vệ |
+| Component | Role | Lifetime | How to Protect |
 |---|---|---|---|
-| **Seed OTP** | Bí mật nền dùng để tạo/kiểm tra mã HOTP hoặc TOTP | Thường đến khi thay hoặc thu hồi authenticator | Giữ kín, bảo vệ khi cấp phát, lưu trữ và sao lưu |
-| **Mã OTP** | Kết quả tính toán được trình trong một lần xác thực | Ngắn; phụ thuộc thời gian hoặc bộ đếm | Không chia sẻ, giới hạn lần thử và chống phát lại |
-| **Bản ghi liên kết** | Gắn authenticator với tài khoản, thuật toán, cấu hình | Theo vòng đời authenticator | Kiểm soát quyền thay đổi, theo dõi lịch sử |
-| **Recovery code** | Bí mật dự phòng khi mất authenticator | Đến khi dùng, thay hoặc thu hồi | Lưu riêng; thường kiểm tra bằng giá trị băm phù hợp |
-| **Cookie/token phiên** | Duy trì phiên sau khi xác thực | Theo chính sách phiên | Hạn chế lộ và hỗ trợ thu hồi; không phải seed OTP |
+| **OTP seed** | Underlying secret used to generate/verify HOTP or TOTP codes | Typically until replaced or revoked | Keep confidential; protect during provisioning, storage, and backup |
+| **OTP code** | Computed output presented in a single auth event | Short; depends on time or counter | Never share; enforce attempt limits and replay protection |
+| **Binding record** | Links authenticator to account, algorithm, and config | Matches authenticator lifecycle | Control change permissions, track history |
+| **Recovery code** | Backup secret when authenticator is lost | Until used, replaced, or revoked | Store separately; typically verified via suitable hash |
+| **Session cookie/token** | Maintains session post-authentication | Per session policy | Prevent leakage and support revocation; not an OTP seed |
 
-**HOTP (RFC 4226)** tạo mã từ seed và bộ đếm; **TOTP (RFC 6238)** tạo mã từ seed và bước thời gian. Cả hai là dạng OTP dựa trên mật mã khóa bí mật chung. OTP gửi qua **SMS/email** không nhất thiết sử dụng seed TOTP/HOTP ở thiết bị nhận: hệ thống có thể sinh mã ngẫu nhiên, gửi mã qua kênh liên lạc rồi kiểm tra mã đó. Vì vậy, các nguyên tắc bảo vệ **seed dùng chung** dưới đây chủ yếu áp dụng cho HOTP/TOTP; SMS/email OTP cần thêm bảo vệ kênh gửi, trạng thái mã phía máy chủ và quy trình thay kênh.
+**HOTP (RFC 4226)** generates codes from a seed and counter; **TOTP (RFC 6238)** generates codes from a seed and time step. Both are OTP forms based on shared-secret cryptography. OTPs sent over **SMS/email** do not necessarily use a TOTP/HOTP seed on the receiving device: the system can generate a random code, transmit it over a channel, and verify that code. Thus, the **shared-seed** protection rules below apply primarily to HOTP/TOTP; SMS/email OTPs require additional delivery-channel protection, server-side code state, and channel-change workflows.
 
-### Ví dụ ngắn
+### Brief Example
 
 ```text
-Authenticator của Minh                Dịch vụ xác minh
-  Giữ bí mật K                          Giữ bí mật K đã bảo vệ
-  K + thời gian/bộ đếm                   K + thời gian/bộ đếm
+Minh's Authenticator                  Verification Service
+  Holds secret K                        Holds protected secret K
+  K + time/counter                      K + time/counter
             \                            /
-            -> Tính mã OTP <-  (cùng thuật toán)
+            -> Compute OTP <-  (same algorithm)
                     |
-          Minh nhập mã vào dịch vụ
+          Minh enters code into service
                     |
-           Kiểm tra + chống phát lại
+          Verify + replay protection
 ```
 
-Mã sáu chữ số là **đầu ra**, còn `K` mới là vật liệu bí mật trọng yếu. Việc ẩn mã trên màn hình không giải quyết được vấn đề nếu seed bị lộ khi đăng ký hoặc sao lưu.
+The six-digit code is merely the **output**, whereas `K` is the critical secret material. Masking the code on screen does nothing if the seed leaks during enrollment or backup.
 
-## 3. Vòng đời của một bí mật OTP
+## 3. Lifecycle of an OTP Secret
 
 ```mermaid
 flowchart LR
-    A[Sinh seed an toàn] --> B[Đăng ký và ràng buộc]
-    B --> C[Lưu trữ và sử dụng]
-    C --> D[Đánh giá / sao lưu có bảo vệ]
-    D --> E{Thiết bị thay đổi hay nghi lộ?}
-    E -- Không --> C
-    E -- Có --> F[Xác minh yêu cầu thay]
-    F --> G[Đăng ký seed mới]
-    G --> H[Kiểm chứng authenticator mới]
-    H --> I[Thu hồi seed cũ]
+    A[Generate seed securely] --> B[Enroll and bind]
+    B --> C[Store and use]
+    C --> D[Audit / protected backup]
+    D --> E{Device changed or leak suspected?}
+    E -- No --> C
+    E -- Yes --> F[Verify replacement request]
+    F --> G[Enroll new seed]
+    G --> H[Verify new authenticator]
+    H --> I[Revoke old seed]
     I --> C
 ```
 
-Mỗi giai đoạn có rủi ro riêng:
+Each phase has distinct risks:
 
-1. **Sinh:** seed yếu hoặc trùng có thể bị đoán/tái sử dụng.
-2. **Cấp phát và đăng ký:** seed lộ qua QR, URL, ảnh chụp, nhật ký hoặc người đứng cạnh.
-3. **Lưu trữ:** thiết bị, cơ sở dữ liệu, bản sao lưu hoặc khóa giải mã bị xâm phạm.
-4. **Xác minh:** mã bị đoán, dùng lại hoặc chuyển tiếp qua website lừa đảo.
-5. **Thay thế:** kẻ tấn công lợi dụng bước “mất điện thoại” để gắn authenticator của họ.
-6. **Thu hồi:** seed cũ vẫn được chấp nhận sau khi người dùng cho rằng đã chuyển thiết bị.
+1. **Generation:** weak or colliding seeds can be guessed or reused.
+2. **Provisioning and enrollment:** seed leaks via QR, URL, screenshots, logs, or shoulder surfing.
+3. **Storage:** device, database, backups, or decryption keys are compromised.
+4. **Verification:** codes are guessed, replayed, or relayed through a phishing website.
+5. **Replacement:** attackers exploit a “lost phone” workflow to bind their own authenticator.
+6. **Revocation:** the old seed continues to be accepted after the user thought they switched devices.
 
-Nguyên tắc bao trùm: **mỗi authenticator có bí mật riêng**, có định danh và trạng thái riêng; cấp quyền thay/thu hồi phải được kiểm soát như một thao tác nhạy cảm. Không dùng một seed toàn cục cho nhiều tài khoản hoặc nhiều thiết bị.
+Overarching principle: **each authenticator has its own secret**, with its own identifier and state; authority to replace/revoke must be guarded like a sensitive operation. Never use a single global seed across multiple accounts or devices.
 
-## 4. Sinh seed và ràng buộc với tài khoản
+## 4. Generating Seeds and Binding Them to Accounts
 
-### 4.1. Dùng nguồn ngẫu nhiên mật mã
+### 4.1. Use a Cryptographic Random Source
 
-Seed phải được tạo bằng **bộ sinh số ngẫu nhiên an toàn về mật mã (CSPRNG)**, có độ dài và entropy phù hợp thuật toán/tiêu chuẩn áp dụng. Không tạo seed từ username, số điện thoại, thời điểm hiện tại, chuỗi số tăng dần hoặc mật khẩu của người dùng. Không tự chế thuật toán OTP khi HOTP/TOTP và các thư viện/giao thức đã được chuẩn hóa có thể đáp ứng yêu cầu.
+Seeds must be generated with a **cryptographically secure pseudorandom number generator (CSPRNG)**, with length and entropy fitting the applicable algorithm/standard. Never derive seeds from usernames, phone numbers, timestamps, sequential numbers, or user passwords. Never invent custom OTP algorithms when standardized HOTP/TOTP and vetted libraries/protocols meet requirements.
 
-Một số thiết kế HOTP/TOTP dùng seed 160 bit và có thể dùng độ dài khác theo yêu cầu thuật toán và tiêu chuẩn; cần bảo đảm nguồn entropy đủ mạnh. Quan trọng hơn một con số đơn lẻ là **không tái sử dụng**, không tiết lộ và bảo vệ được toàn bộ vòng đời seed.
+Many HOTP/TOTP designs use 160-bit seeds and may use other lengths per algorithm and standard requirements; ensure sufficient entropy. More important than any single bit length is **never reusing**, never exposing, and protecting the seed's entire lifecycle.
 
-### 4.2. Đăng ký phải là thao tác có xác minh
+### 4.2. Enrollment Must Be Verified
 
-Quy trình đăng ký TOTP điển hình:
+Typical TOTP enrollment flow:
 
-1. Người dùng truy cập dịch vụ **đúng địa chỉ** và đã được xác thực ở mức phù hợp.
-2. Dịch vụ tạo seed riêng cho authenticator mới, ở trạng thái **chưa kích hoạt**.
-3. Seed được chuyển cho ứng dụng xác thực qua một kênh được bảo vệ, thường là QR trên phiên đăng ký hợp lệ.
-4. Người dùng quét mã và nhập OTP đầu tiên để chứng minh ứng dụng mới đã nhận seed.
-5. Dịch vụ chỉ **kích hoạt** authenticator sau khi kiểm tra thành công, lưu sự kiện đăng ký và gửi thông báo thay đổi.
+1. User visits the service at the **legitimate address** and is authenticated at an appropriate level.
+2. Service creates a unique seed for the new authenticator in an **inactive (pending)** state.
+3. Seed is delivered to the authenticator app over a protected channel, typically a QR inside a valid enrollment session.
+4. User scans the code and enters the first OTP to prove the new app received the seed.
+5. Service **activates** the authenticator only after verification succeeds, records the enrollment event, and sends a change alert.
 
-**Không coi việc hiển thị QR là đã đăng ký thành công.** Nếu người dùng đóng trình duyệt hoặc kẻ tấn công lấy ảnh QR, seed ở trạng thái chờ phải hết hạn/hủy theo chính sách. Khi quá trình đăng ký thất bại, không để vô hạn những seed “pending” có thể kích hoạt lại về sau.
+**Never treat displaying a QR as completed enrollment.** If the user closes their browser or an attacker grabs the QR image, the pending seed must expire/cancel per policy. When enrollment fails, never leave “pending” seeds hanging indefinitely such that they could be activated later.
 
-### 4.3. QR và URI đăng ký là bí mật
+### 4.3. Enrollment QRs and URIs Are Secrets
 
-Nhiều ứng dụng dùng URI theo quy ước `otpauth://` với các tham số như tên tài khoản, nhà cung cấp, thuật toán, số chữ số, chu kỳ/bộ đếm và **seed**. QR thường mã hóa chính URI này.
+Many apps use URIs following the `otpauth://` convention with parameters like account name, issuer, algorithm, digits, period/counter, and **seed**. The QR typically encodes this exact URI.
 
-**Không chép URI hoặc QR thật vào email, ticket hỗ trợ, hệ thống analytics, log web, lịch sử chat, ảnh chụp hoặc mã nguồn.** Tránh để nội dung đăng ký xuất hiện trong referrer, URL HTTP có thể bị ghi log, cache trình duyệt hoặc nơi lưu trữ không phù hợp. Dùng HTTPS, giới hạn quyền truy cập trang đăng ký, thời gian sống của phiên và ngăn caching các nội dung nhạy cảm.
+**Never copy real URIs or QRs into emails, support tickets, analytics, web logs, chat histories, screenshots, or source code.** Prevent enrollment payloads from appearing in referrers, loggable HTTP URLs, browser caches, or improper storage. Use HTTPS, restrict access to the enrollment page, enforce short session lifetimes, and disable caching of sensitive content.
 
-QR chỉ là **cách vận chuyển seed**, không tự phải là một kênh an toàn. Mã QR bị sao chép có thể giúp tạo một bản sao authenticator dù người dùng vẫn giữ thiết bị ban đầu.
+A QR is merely a **seed transport format**, not an inherently secure channel. A copied QR can create a cloned authenticator even while the user keeps the original device.
 
-## 5. Lưu trữ bí mật ở ứng dụng xác thực và phía dịch vụ
+## 5. Storing Secrets in Authenticator Apps and Server-Side
 
-### 5.1. Trên điện thoại hoặc token phần cứng
+### 5.1. On Phones or Hardware Tokens
 
-Seed phải nằm trong vùng lưu trữ được bảo vệ theo khả năng của thiết bị và ứng dụng: khóa màn hình, mã hóa dữ liệu khi lưu, giới hạn quyền của ứng dụng khác và cơ chế bảo vệ khóa của hệ điều hành. Với token phần cứng, một số thiết kế hạn chế hoặc không cho xuất bí mật.
+Seeds must reside in protected storage commensurate with device and app capabilities: screen lock, encryption at rest, isolation from other apps, and OS key-protection facilities. With hardware tokens, some designs restrict or prevent exporting secrets.
 
-Người dùng nên:
+Users should:
 
-- Cài ứng dụng xác thực từ nguồn đáng tin, cập nhật hệ điều hành/ứng dụng và bật khóa màn hình.
-- Không cấp quyền truy cập thiết bị hoặc bản sao lưu cho người khác chỉ để “nhờ lấy mã”.
-- Không chụp/lưu seed hoặc QR đăng ký trong bộ sưu tập ảnh, ghi chú không mã hóa hay cloud drive chia sẻ.
-- Hiểu chính sách **đồng bộ và xuất dữ liệu** của ứng dụng OTP: khả năng khôi phục có thể hữu ích nhưng cũng mở rộng nơi seed được lưu.
+- Install authenticator apps from trusted sources, keep OS/apps updated, and enable screen locks.
+- Never grant device or backup access to others just to “help fetch a code”.
+- Never screenshot/save seeds or enrollment QRs in photo galleries, unencrypted notes, or shared cloud drives.
+- Understand their OTP app's **sync and export policy**: recoverability helps, yet widens where seeds live.
 
-**Đồng bộ OTP không mặc định là không an toàn**, nhưng cần biết ai có thể giải mã bản sao, tài khoản dùng để đồng bộ được bảo vệ thế nào và có thể thu hồi thiết bị/bản sao cũ ra sao. Một seed có thể khôi phục lên nhiều thiết bị đồng nghĩa các thiết bị đó có thể cùng tạo mã hợp lệ; máy chủ HOTP/TOTP thường không thể suy ra *chính xác thiết bị vật lý nào* đã tạo mã.
+**OTP sync is not insecure by default**, but you must know who can decrypt the backup, how the sync account is protected, and how old devices/copies can be revoked. Restoring one seed onto multiple devices means those devices can all generate valid codes; an HOTP/TOTP server generally cannot deduce *which physical device* produced a code.
 
-### 5.2. Trên máy chủ xác minh
+### 5.2. On the Verification Server
 
-Khác mật khẩu thường lưu **bộ kiểm tra băm có muối** mà không cần khôi phục mật khẩu rõ, verifier HOTP/TOTP cần **khả năng sử dụng seed** để tính hoặc kiểm tra mã dự kiến. Vì vậy **chỉ lưu hash một chiều của seed thường không đủ** cho cách xác minh HOTP/TOTP tiêu chuẩn.
+Unlike passwords, which typically store a **salted hash verifier** without recovering plaintext, an HOTP/TOTP verifier needs **the ability to use the seed** to compute or verify expected codes. Therefore, **storing only a one-way hash of a seed is normally insufficient** for standard HOTP/TOTP verification.
 
-Thiết kế điển hình là mã hóa seed khi lưu, bảo vệ khóa giải mã bằng hệ thống quản lý khóa và chỉ giải mã/sử dụng trong phạm vi dịch vụ xác thực được phép.
+Typical design encrypts seeds at rest, protects decryption keys with a key management system, and decrypts/uses them only within the authorized authentication service boundary.
 
-| Lớp bảo vệ | Thực hành nên có |
+| Protection Layer | Recommended Practice |
 |---|---|
-| Dữ liệu lúc lưu | Mã hóa seed bằng cơ chế mật mã được kiểm chứng; hạn chế bản plaintext |
-| Khóa mã hóa | Quản lý trong KMS/HSM hoặc hệ thống khóa có quyền riêng, không đặt cạnh dữ liệu theo cách ai đọc DB cũng lấy được khóa |
-| Phân quyền | Chỉ dịch vụ xác minh có quyền tối thiểu để dùng seed; tách quyền xem hồ sơ người dùng khỏi quyền giải mã |
-| Khi truyền | Kết nối được xác thực và bảo vệ, hạn chế đường truyền seed; không xuất seed cho công cụ giám sát |
-| Backup/replica | Sao lưu và bản sao cũng phải được mã hóa, hạn chế truy cập, có chính sách lưu giữ và xóa |
-| Log và hỗ trợ | Không ghi seed, URI `otpauth://`, QR, mã OTP hoặc khóa giải mã vào logs/tickets |
-| Thu hồi | Có trạng thái `pending/active/revoked`, thời điểm thay đổi, audit và quy trình xóa theo chính sách |
+| Data at rest | Encrypt seeds with vetted cryptography; minimize plaintext copies |
+| Encryption keys | Manage in KMS/HSM or isolated key system; never co-locate keys with data so anyone reading the DB can decrypt |
+| Access control | Only the verifier service has least-privilege access to use seeds; separate profile-view access from decryption rights |
+| In transit | Authenticated, protected connections; limit seed transit; never emit seeds to monitoring tools |
+| Backups/replicas | Backups and replicas must also be encrypted, access-controlled, with retention and deletion policies |
+| Logs and support | Never write seeds, `otpauth://` URIs, QRs, OTP codes, or decryption keys to logs/tickets |
+| Revocation | Track `pending/active/revoked` status, change timestamps, auditing, and policy-driven deletion |
 
-**Ví dụ mô hình lưu trữ (chỉ là sơ đồ dữ liệu, không phải schema bắt buộc):**
+**Example storage model (conceptual data layout only, not a mandatory schema):**
 
 ```text
-Tài khoản: u-204
+Account: u-204
   Authenticator A:
-    loại = TOTP
-    trạng thái = active
-    secret = <ciphertext được mã hóa>
-    key_id = <tham chiếu khóa trong hệ thống quản lý khóa>
-    thuật toán / số chữ số / chu kỳ = cấu hình đã ràng buộc
-    last_accepted_step = <metadata chống phát lại nếu dùng>
+    type = TOTP
+    status = active
+    secret = <encrypted ciphertext>
+    key_id = <reference to key in KMS>
+    algorithm / digits / period = bound configuration
+    last_accepted_step = <replay-protection metadata if used>
 
   Authenticator B:
-    loại = TOTP
-    trạng thái = revoked
-    revoked_at = <thời điểm>
+    type = TOTP
+    status = revoked
+    revoked_at = <timestamp>
 ```
 
-Metadata có thể cần được bảo vệ quyền riêng tư nhưng **không thay thế seed**. Đừng xem “đã mã hóa trong database” là đủ nếu nhân viên, máy chủ ứng dụng hoặc pipeline có thể đồng thời đọc ciphertext **và** tự ý yêu cầu giải mã mọi seed mà không bị kiểm soát.
+Metadata may require privacy protection yet **does not replace seed protection**. Never assume “encrypted in the database” suffices if staff, app servers, or pipelines can both read ciphertext **and** arbitrarily request decryption of any seed without controls.
 
-### 5.3. Chống rò rỉ qua những nơi ít được chú ý
+### 5.3. Preventing Leaks Through Overlooked Places
 
-Seed có thể vô tình bị nhân bản khi kiểm thử, debug, khôi phục database, chụp ảnh QR, xuất hồ sơ khách hàng hoặc sao lưu điện thoại. Rà soát cả cache, crash dump, bản sao DB, thông báo lỗi và công cụ hỗ trợ. Khi xử lý seed trong bộ nhớ, giảm phạm vi/thời gian tồn tại plaintext trong khả năng nền tảng; **không khẳng định có thể xóa sạch mọi bản sao khỏi RAM**.
+Seeds can accidentally proliferate during testing, debugging, database restores, QR screenshots, customer exports, or phone backups. Audit caches, crash dumps, DB copies, error messages, and support tools. When handling seeds in memory, minimize plaintext scope/lifetime within platform capabilities; **do not claim every copy can be wiped from RAM**.
 
-Không dùng seed production trong môi trường phát triển, demo hoặc ảnh chụp tài liệu. Mọi mã/URI minh họa phải là dữ liệu giả và **không thể kích hoạt** cho tài khoản thật.
+Never use production seeds in development, demos, or documentation screenshots. Every illustrative code/URI must be dummy data and **unusable for real accounts**.
 
-## 6. Xác minh OTP mà không làm suy yếu bí mật
+## 6. Verifying OTPs Without Weakening the Secret
 
-Lưu trữ tốt chưa đủ nếu bộ kiểm tra OTP cho phép đoán mã hàng loạt hoặc chấp nhận lại cùng mã nhiều lần.
+Good storage is not enough if the OTP checker permits bulk code guessing or accepts the same code repeatedly.
 
-### 6.1. Với TOTP
+### 6.1. For TOTP
 
-- Đồng hồ của verifier và authenticator cần tương đối đồng bộ; chấp nhận **cửa sổ lệch thời gian nhỏ và có kiểm soát**, không mở rộng quá mức.
-- Kiểm tra đúng tài khoản, authenticator, thuật toán, chu kỳ và số chữ số đã đăng ký.
-- Giới hạn số lần thử theo tài khoản, phiên và ngữ cảnh rủi ro; có biện pháp xử lý brute force nhưng tránh để kẻ xấu dễ khóa tài khoản hàng loạt.
-- Khi thiết kế yêu cầu một OTP **chỉ dùng một lần**, lưu và kiểm tra metadata của bước thời gian đã chấp nhận để ngăn phát lại trong cùng cửa sổ, kể cả khi nhiều máy chủ cùng xử lý.
-- Không ghi mã OTP đầu vào hoặc mã dự kiến vào nhật ký để “dễ đối chiếu”.
+- Verifier and authenticator clocks should stay reasonably synchronized; accept a **small, controlled skew window**, never widen excessively.
+- Verify the right account, authenticator, algorithm, period, and digit count registered.
+- Rate-limit attempts by account, session, and risk context; stop brute force without making mass user lockouts trivial for attackers.
+- When design requires an OTP to be **single-use**, store and check metadata of the accepted time step to block replay within the same window, even across multiple servers.
+- Never log submitted OTPs or expected codes for “easy troubleshooting”.
 
-Ví dụ: mã TOTP được xác nhận lúc 10:00:12 không nên tiếp tục được chấp nhận nhiều lần trong cùng bước thời gian chỉ vì giao diện cho phép gửi lại form. Phải xử lý cạnh tranh giữa các request/replica, không chỉ kiểm tra trạng thái trong bộ nhớ một máy.
+Example: a TOTP verified at 10:00:12 must not remain acceptable repeatedly within the same time step just because a UI lets users resubmit a form. Handle concurrency across requests/replicas rather than tracking state solely in one server's memory.
 
-### 6.2. Với HOTP
+### 6.2. For HOTP
 
-HOTP dùng **bộ đếm** thay vì đồng hồ. Verifier phải quản lý bộ đếm tương ứng, kiểm tra và **cập nhật atomically** khi chấp nhận mã để tránh dùng lại. Cơ chế đồng bộ lại bộ đếm cần giới hạn phạm vi tìm kiếm và kiểm soát thử sai; không mở cửa sổ không giới hạn chỉ để tránh lỗi người dùng bấm tạo mã nhiều lần.
+HOTP uses a **counter** instead of a clock. The verifier must manage the corresponding counter, verify it, and **atomically update** it upon acceptance to prevent reuse. Counter resynchronization requires a bounded search range and anti-guessing controls; never open an unlimited window merely to avoid errors when users press generate repeatedly.
 
-### 6.3. Không nhầm chống phát lại với chống phishing
+### 6.3. Do Not Confuse Replay Prevention with Phishing Resistance
 
-Ngay cả khi một mã chỉ được chấp nhận đúng một lần, nạn nhân vẫn có thể bị lừa nhập mã và kẻ tấn công sử dụng nó **trước** nạn nhân. OTP không tự ràng buộc với tên miền hoặc giao dịch. Với tài khoản rủi ro cao, cân nhắc **FIDO2/WebAuthn có khả năng chống phishing** thay vì chỉ tăng độ dài mã hoặc siết thời hạn TOTP.
+Even when a code is accepted strictly once, a victim can still be tricked into entering it and an attacker can spend it **before** the victim. OTPs do not bind themselves to a domain or transaction. For high-risk accounts, consider **phishing-resistant FIDO2/WebAuthn** instead of just lengthening codes or tightening TOTP periods.
 
-## 7. Chuyển OTP sang điện thoại mới: hai đường khác nhau
+## 7. Moving OTP to a New Phone: Two Different Paths
 
-### Cách A — Chuyển hoặc khôi phục dữ liệu trong ứng dụng OTP
+### Path A — Transferring or Restoring Data Inside an OTP App
 
-Một số ứng dụng hỗ trợ chuyển tài khoản trực tiếp hoặc khôi phục bản sao đồng bộ được mã hóa. Quá trình này có thể giữ **cùng seed** trên thiết bị mới.
+Some apps support direct account transfer or restoring an encrypted synced backup. This may preserve the **same seed** on the new device.
 
-Ưu điểm: người dùng ít bị gián đoạn. Giới hạn: nếu máy cũ còn giữ bản sao, **cả hai thiết bị có thể tạo cùng mã**; nếu seed từng bị lộ, việc chuyển sang máy mới **không làm seed cũ an toàn trở lại**. Cần đánh giá cơ chế bảo vệ bản sao, quyền truy cập tài khoản đồng bộ và khả năng xóa dữ liệu trên máy cũ.
+Pros: minimal user disruption. Limits: if the old phone retains a copy, **both devices can generate identical codes**; if the seed was ever exposed, moving to a new phone **does not make the old seed safe again**. Assess backup protections, sync account access, and ability to wipe the old device.
 
-### Cách B — Đăng ký authenticator mới với seed mới
+### Path B — Enrolling a New Authenticator with a New Seed
 
-Đây là cách ưu tiên khi cần **thu hồi đáng tin cậy** quyền tạo mã của thiết bị cũ hoặc khi nghi seed bị lộ:
+This is the preferred path when needing to **reliably revoke** the old device's code-generation capability or when seed compromise is suspected:
 
-1. Người dùng bắt đầu yêu cầu thay thiết bị từ website/ứng dụng **đúng địa chỉ**.
-2. Dịch vụ yêu cầu xác minh lại ở mức tương xứng rủi ro; không chỉ hỏi một thông tin công khai hoặc một email dễ chiếm.
-3. Dịch vụ sinh **seed mới, độc lập** và hiển thị cách đăng ký qua phiên bảo vệ.
-4. Người dùng xác nhận một OTP từ authenticator mới; dịch vụ chỉ kích hoạt khi kiểm tra thành công.
-5. Dịch vụ thu hồi seed cũ theo chính sách, thông báo qua kênh đã đăng ký và ghi nhận sự kiện.
-6. Người dùng kiểm tra đăng nhập bằng phương tiện mới và lưu phương án recovery đã được cấp.
+1. User starts a device-change request from the **legitimate website/app address**.
+2. Service requires reauthentication commensurate with risk; never rely merely on public info or an easily hijacked email.
+3. Service generates a **fresh, independent seed** and presents enrollment steps in a protected session.
+4. User confirms one OTP from the new authenticator; service activates only upon success.
+5. Service revokes the old seed per policy, notifies via registered channels, and logs the event.
+6. User verifies login with the new factor and saves issued recovery options.
 
-**Điểm quyết định:** Nếu ứng dụng chỉ **copy seed cũ** sang máy mới, seed cũ chưa được thay. Muốn vô hiệu hóa bản sao trên thiết bị đã mất hoặc bị chiếm, phải **thay seed ở phía verifier** và chấm dứt chấp nhận seed cũ.
+**Key decision point:** if an app only **copies the old seed** to the new phone, the old seed has not changed. To invalidate copies on lost or compromised devices, **replace the seed at the verifier** and stop accepting the old seed.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Chuyển bản sao seed | Đăng ký seed mới |
+| Criterion | Transferring Seed Copy | Enrolling New Seed |
 |---|---|---|
-| Có thể giữ mã cũ trên máy cũ? | **Có**, nếu bản sao vẫn tồn tại | **Không**, sau khi verifier thu hồi seed cũ đúng cách |
-| Phù hợp đổi thiết bị bình thường? | Có thể, theo chính sách ứng dụng | Có |
-| Phù hợp khi nghi seed đã lộ? | **Không đủ** | **Nên thực hiện**, đồng thời điều tra và bảo vệ tài khoản |
-| Có cần quyền thay đổi MFA ở dịch vụ? | Có thể không, nếu chỉ chuyển cùng seed | **Có** |
-| Nguy cơ gián đoạn | Thấp hơn nếu chuyển thành công | Cần quy trình xác nhận và recovery rõ |
+| Can old device still yield valid codes? | **Yes**, if a copy persists | **No**, once verifier properly revokes old seed |
+| Suitable for normal device swap? | Possibly, per app policy | Yes |
+| Suitable if seed leak suspected? | **Insufficient** | **Recommended**, alongside investigating and securing account |
+| Requires MFA-change privilege on service? | Possibly not, if just copying same seed | **Yes** |
+| Disruption risk | Lower if transfer succeeds | Requires clear verification and recovery flow |
 
-## 8. Thay thế, luân chuyển và thu hồi seed theo chính sách
+## 8. Policy-Driven Seed Replacement, Rotation, and Revocation
 
-**Thay thiết bị** và **luân chuyển seed** không phải lúc nào cũng là một. Luân chuyển (*rotation/re-enrollment*) nghĩa là dịch vụ tạo, đăng ký và bắt đầu **chấp nhận seed mới**, đồng thời ngừng chấp nhận seed cũ theo chính sách.
+**Device replacement** and **seed rotation** are not always identical. Rotation (*rotation/re-enrollment*) means the service generates, enrolls, and begins **accepting a new seed**, while stopping acceptance of the old seed per policy.
 
-### 8.1. Luân chuyển bình thường
+### 8.1. Routine Rotation
 
-Một quy trình có thể gồm:
+A workflow might include:
 
-1. Người dùng yêu cầu thay authenticator sau khi đăng nhập đáng tin cậy và thực hiện **xác minh lại** phù hợp.
-2. Dịch vụ tạo bản ghi authenticator mới ở trạng thái `pending`, không ghi đè seed đang hoạt động.
-3. Người dùng đăng ký seed mới bằng ứng dụng đã chọn, nhập OTP xác nhận và kiểm tra kết quả.
-4. Dịch vụ kích hoạt bản ghi mới, thu hồi bản ghi cũ **theo chính sách bảo mật rõ ràng**.
-5. Dịch vụ thông báo thay đổi qua kênh đã đăng ký trước đó, ghi audit event và cung cấp hướng dẫn khôi phục.
+1. User requests authenticator replacement after trusted login and appropriate **reauthentication**.
+2. Service creates a new authenticator record in `pending` state without overwriting the active seed.
+3. User enrolls the new seed in their chosen app, enters a confirmation OTP, and verifies the outcome.
+4. Service activates the new record and revokes the old record **under a clear security policy**.
+5. Service notifies of the change via previously registered channels, writes an audit event, and provides recovery instructions.
 
-Nếu cho phép **hai authenticator cùng hoạt động tạm thời** để tránh khóa người dùng, phải giới hạn thời gian/phạm vi, ghi rõ thiết bị nào còn quyền và có cơ chế kết thúc chấp nhận seed cũ. Với tài khoản đặc quyền hoặc nghi bị chiếm, **không nên duy trì khoảng chồng lấn không cần thiết**.
+If **two authenticators are temporarily active simultaneously** to avoid user lockouts, cap the duration/scope, track clearly which devices retain access, and enforce termination of the old seed. For privileged accounts or suspected compromise, **avoid unnecessary overlap windows**.
 
-### 8.2. Khi mất máy, không còn mã OTP
+### 8.2. When a Device Is Lost and No OTP Remains
 
-Không thể yêu cầu người dùng trình mã từ một máy đã bị mất. Do đó dịch vụ cần **đường khôi phục đã chuẩn bị trước**, ví dụ:
+You cannot ask a user for a code from a lost phone. Therefore, the service needs **pre-prepared recovery paths**, such as:
 
-- Một authenticator dự phòng đã đăng ký và bảo vệ độc lập.
-- Các **recovery codes** tạo trước, được lưu an toàn và có cơ chế dùng một lần.
-- Quy trình xác minh danh tính do tổ chức phê duyệt, có đánh giá rủi ro, giới hạn quyền nhân viên hỗ trợ và audit.
+- A separately registered and independently protected backup authenticator.
+- Pre-generated **recovery codes**, stored safely and consumed once.
+- Organization-approved identity verification procedures with risk assessment, restricted support privileges, and auditing.
 
-Không nên cho phép “gửi ảnh giấy tờ và đọc số điện thoại” như một cách mở khóa tự động không xét chính sách. Cũng không nên để nhân viên hỗ trợ tự xem seed cũ để đọc mã giúp người dùng: **không ai cần biết seed để hỗ trợ khôi phục hợp lệ**.
+Never allow “send an ID photo and read your phone number” as an unreviewed auto-unlock shortcut. Nor should support staff ever read out an old seed to generate codes for a user: **nobody needs to know a seed to assist legitimate recovery**.
 
-### 8.3. Phân biệt recovery code và OTP seed
+### 8.3. Distinguishing Recovery Codes from OTP Seeds
 
-Recovery code thường được sinh độc lập, dùng **một lần** để khôi phục hoặc xác thực dự phòng. Nếu thiết kế chỉ cần kiểm tra giá trị đúng/sai, dịch vụ có thể lưu **bộ kiểm tra băm có muối/khóa phù hợp** thay vì giữ recovery code dạng rõ. Đây là khác biệt với TOTP/HOTP seed, vốn thường phải được khôi phục để tính HMAC.
+Recovery codes are typically generated independently and used **once** for backup access or recovery. If the design only needs to check exact value validity, the service can store a **properly salted/keyed hash verifier** instead of keeping plaintext recovery codes. That differs from TOTP/HOTP seeds, which generally must be recoverable to compute HMAC.
 
-Recovery code phải có entropy đủ mạnh, được hạn chế lần thử, chỉ hiển thị một lần theo chính sách, có thể thu hồi và **không được dùng như mã OTP thông thường**. Khi một mã đã dùng, phải hủy khả năng sử dụng lại; khi tạo bộ mã mới, thu hồi bộ cũ.
+Recovery codes must have strong entropy, attempt limits, one-time display per policy, revocability, and **must not serve as routine OTPs**. Once a code is used, destroy its ability to be reused; when generating a new set, revoke the old set.
 
-### 8.4. Đổi khóa mã hóa khác với đổi seed
+### 8.4. Rotating Encryption Keys Differs from Rotating Seeds
 
-Máy chủ có thể **mã hóa lại các seed bằng khóa KMS/HSM mới** mà vẫn giữ nguyên giá trị seed. Đó là *rotation of encryption keys*, giúp quản lý khóa bảo vệ dữ liệu lưu trữ; **không vô hiệu hóa bản sao seed OTP đã bị lộ**.
+A server can **re-encrypt seeds with a new KMS/HSM key** while keeping the underlying seed values unchanged. That is *rotation of encryption keys*, improving storage key hygiene; it **does not invalidate leaked copies of an OTP seed**.
 
-Ngược lại, thay seed yêu cầu đăng ký lại authenticator ở phía người dùng và cập nhật verifier. Nếu seed đã từng bị sao chép, chỉ đổi khóa mã hóa database hoặc xóa ảnh QR hiện tại **không thể làm kẻ tấn công mất khả năng tạo OTP** từ bản sao seed đã có.
+Conversely, replacing a seed requires re-enrolling the user's authenticator and updating the verifier. If a seed was ever copied, merely rotating database encryption keys or deleting the current QR image **cannot stop an attacker from generating OTPs** using their existing seed copy.
 
-## 9. Xử lý sự cố khi bí mật OTP có thể đã bị lộ
+## 9. Incident Response When OTP Secrets May Be Exposed
 
-### Ví dụ giả định
+### Hypothetical Example
 
-Một nhân viên vô tình tải bản ghi QR đăng ký TOTP lên một ticket hỗ trợ công khai trong nội bộ. Ngày hôm sau, hệ thống ghi nhận đăng nhập bất thường. Không thể chắc chắn đó là nguyên nhân duy nhất, nhưng seed có thể đã bị người ngoài phạm vi truy cập xem hoặc sao chép.
+An employee accidentally uploads a TOTP enrollment QR screenshot to a widely visible internal support ticket. The next day, the system logs unusual sign-ins. While it cannot be confirmed as the sole cause, the seed may have been viewed or copied by unauthorized parties.
 
-**Các bước ứng phó theo mức độ ưu tiên:**
+**Prioritized response steps:**
 
-1. **Ngăn lộ thêm:** giới hạn quyền xem ticket/bản sao, ngừng chia sẻ QR/URI, báo nhóm bảo mật theo quy trình. Không đăng lại ảnh QR trong báo cáo để “chứng minh”.
-2. **Xác định phạm vi:** những tài khoản và authenticator nào có seed bị lộ; seed có hiện trong bản sao lưu, log, hệ thống hỗ trợ hoặc đồng bộ thiết bị không?
-3. **Hạn chế quyền truy cập trái phép:** thu hồi hoặc vô hiệu hóa authenticator bị nghi lộ theo chính sách; sử dụng authenticator/recovery hợp lệ để giữ kênh khôi phục cho người dùng.
-4. **Đăng ký seed mới:** thực hiện xác minh lại ở mức phù hợp rồi cấp seed mới, kiểm tra hoạt động và bảo đảm seed cũ **không còn được chấp nhận**.
-5. **Kiểm tra phiên và thay đổi tài khoản:** rà soát đăng nhập bất thường, thu hồi session/token khi cần, kiểm tra authenticator mới bị thêm trái phép và thay đổi quyền/địa chỉ khôi phục.
-6. **Khắc phục nguyên nhân:** ngăn seed xuất hiện trong logs/tickets, siết quyền truy cập và kiểm tra quy trình enrollment/backup.
+1. **Contain further exposure:** restrict ticket/copy permissions, stop sharing QRs/URIs, alert security per procedure. Never re-post the QR image in incident reports “as evidence”.
+2. **Scope impact:** which accounts and authenticators had exposed seeds; do seeds appear in backups, logs, support systems, or device syncs?
+3. **Cut off unauthorized access:** revoke or disable suspected-compromised authenticators per policy; use valid backup authenticators/recovery to keep access open for the legitimate user.
+4. **Enroll a new seed:** perform appropriate reauthentication, issue a new seed, verify operation, and ensure the old seed **is no longer accepted**.
+5. **Check sessions and account changes:** review unusual logins, revoke sessions/tokens where needed, check for unauthorized newly added authenticators, and inspect privilege or recovery-address changes.
+6. **Fix root cause:** stop seeds from reaching logs/tickets, tighten access controls, and audit enrollment/backup workflows.
 
-**Đừng chỉ đổi mật khẩu.** Password và TOTP seed là các bí mật khác nhau; đổi password không thu hồi seed đã lộ. Ngược lại, nếu sự cố cho thấy mật khẩu hay session cũng bị lộ, phải xử lý **từng loại credential** theo phạm vi tương ứng.
+**Do not just change the password.** Passwords and TOTP seeds are distinct secrets; changing a password does not revoke an exposed seed. Conversely, if the incident indicates passwords or sessions were also exposed, remediate **each credential type** within its respective scope.
 
-### Dấu hiệu cần chú ý nhưng không đủ để kết luận riêng lẻ
+### Warning Signs Worth Investigating (Though Inconclusive Alone)
 
-- Người dùng nhận OTP ngoài dự kiến hoặc thông báo thay đổi MFA.
-- Đăng nhập từ thiết bị/hoàn cảnh không nhận ra.
-- Tài khoản có seed mới hoặc phương tiện dự phòng mới mà chủ tài khoản không yêu cầu.
-- Nhiều lần đoán mã thất bại, thay đổi tốc độ sử dụng mã hoặc lệch bộ đếm HOTP bất thường.
-- Tài liệu chứa QR/URI/seed xuất hiện trong kho lưu trữ không được cấp phép.
+- User receives unexpected OTPs or MFA-change notifications.
+- Logins from unrecognized devices or contexts.
+- Account gains a new seed or backup factor not requested by the owner.
+- Spikes in failed code guesses, altered code-usage cadence, or abnormal HOTP counter drift.
+- Documents containing QRs/URIs/seeds discovered in unauthorized repositories.
 
-**Phân biệt nguyên nhân:** Một mã TOTP bị chuyển tiếp qua trang phishing không nhất thiết đồng nghĩa seed đã lộ; tương tự, việc seed bị lộ không nhất thiết phải có dấu hiệu phishing trước đó. Điều tra theo chứng cứ, nhưng khi có bằng chứng seed đã bị sao chép, cần thay seed chứ không chỉ chờ mã hiện tại hết hạn.
+**Distinguish root causes:** a TOTP relayed through a phishing page does not necessarily mean the seed leaked; likewise, seed exposure need not be preceded by phishing. Investigate based on evidence, and whenever evidence shows a seed was copied, replace the seed rather than waiting for the current code to expire.
 
-## 10. OTP gửi qua SMS hoặc email: điểm khác trong lưu trữ và thay thế
+## 10. SMS or Email OTPs: Differences in Storage and Replacement
 
-Với mã do máy chủ **sinh ngẫu nhiên và gửi qua SMS/email**, người dùng thường không giữ một seed HOTP/TOTP. Máy chủ quản lý mã đang có hiệu lực hoặc **bộ kiểm tra tương ứng**, kèm thời hạn, tài khoản, mục đích xác thực, trạng thái đã dùng và số lần thử.
+For codes **randomly generated by the server and sent over SMS/email**, users normally hold no HOTP/TOTP seed. The server manages the active code or a **corresponding verifier**, along with expiration, account, authentication purpose, used status, and attempt count.
 
-Biện pháp quan trọng gồm:
+Key safeguards include:
 
-- Sinh mã không thể đoán bằng nguồn ngẫu nhiên an toàn; tránh mã tuần tự hoặc dựa trên timestamp.
-- Mỗi mã gắn với **đúng tài khoản, mục đích và ngữ cảnh**; không dùng mã reset password cho mục đích đăng nhập khác.
-- Có hạn hiệu lực, giới hạn lần thử, từ chối mã đã dùng và quản lý gửi lại sao cho không tạo nhiều mã còn hiệu lực vô kiểm soát.
-- Không lưu mã rõ trong log hoặc để nhân viên hỗ trợ đọc mã đang hiệu lực.
-- Khi đổi số điện thoại/email nhận OTP, kiểm tra quyền thay đổi bằng một quy trình an toàn, thông báo kênh cũ nếu phù hợp và cân nhắc thời gian chờ khi rủi ro cao.
+- Generate unpredictable codes using a secure random source; avoid sequential or timestamp-based codes.
+- Bind each code to the **right account, purpose, and context**; never allow a password-reset code to authorize a separate login action.
+- Enforce expiration, attempt limits, rejection of used codes, and resend throttling so multiple active codes do not pile up unchecked.
+- Never log plaintext codes or let support staff read active codes.
+- When changing a receiving phone number/email, verify authorization securely, notify the old channel where appropriate, and consider cooling-off periods for high risk.
 
-**Lưu ý:** SMS/email OTP có rủi ro chiếm SIM, chiếm hộp thư và chuyển tiếp mã qua phishing. Dù quản lý mã tốt, đây vẫn không mặc định là phương thức MFA chống phishing. Nếu thay số/email khi nghi bị xâm phạm, cần xem cả **kênh liên lạc** và **phiên đã cấp**, không chỉ xóa một mã.
+**Note:** SMS/email OTPs carry SIM-hijacking, mailbox-compromise, and phishing-relay risks. Even with solid code management, these are not phishing-resistant MFA by default. When changing a number/email after suspected compromise, inspect both the **communication channel** and **issued sessions**, not just a single code.
 
-## 11. Ba tình huống thực hành có lời giải
+## 11. Three Practical Scenarios with Solutions
 
-### Tình huống A — Chuyển điện thoại nhưng quên máy cũ
+### Scenario A — Switching Phones While Forgetting the Old Device
 
-**Đề:** Lan dùng ứng dụng TOTP đã đồng bộ để mở tài khoản trên điện thoại mới. Sau đó Lan bán máy cũ mà không chắc đã xóa dữ liệu ứng dụng.
+**Prompt:** Lan uses a synced TOTP app to open her account on a new phone. Later, Lan sells her old phone without being certain she wiped app data.
 
-**Phân tích:** Nếu cả hai máy còn giữ **cùng seed**, mã trên máy cũ vẫn có thể hợp lệ. Việc đổi điện thoại không có nghĩa verifier đã vô hiệu hóa authenticator cũ.
+**Analysis:** If both phones hold the **same seed**, codes on the old phone can still be valid. Switching phones does not mean the verifier deactivated the old authenticator.
 
-**Hướng xử lý:** Nếu muốn cắt quyền của thiết bị cũ hoặc không thể bảo đảm máy cũ được xóa sạch, dùng quy trình **đăng ký seed mới tại dịch vụ**, kiểm tra mã mới rồi thu hồi seed cũ. Đồng thời đánh giá quyền truy cập tài khoản đồng bộ và thu hồi thiết bị đăng nhập khác nếu cần.
+**Resolution:** To cut off the old device or whenever clean wipe cannot be guaranteed, use the **service's new-seed enrollment flow**, verify a new code, and revoke the old seed. Also review sync account access and revoke other logged-in devices as needed.
 
-### Tình huống B — Database lưu seed đã mã hóa
+### Scenario B — Database Stores Encrypted Seeds
 
-**Đề:** Dịch vụ giữ TOTP seed mã hóa trong database nhưng mọi nhân viên hỗ trợ đều có thể yêu cầu một API giải mã bất kỳ seed nào.
+**Prompt:** A service keeps TOTP seeds encrypted in its database, yet any support agent can invoke an API to decrypt any user's seed.
 
-**Phân tích:** Mã hóa lưu trữ không đủ nếu quyền **sử dụng khóa giải mã** quá rộng. Chức năng hỗ trợ không cần xem seed của người dùng để giúp đổi authenticator.
+**Analysis:** Encryption at rest is insufficient if permissions to **use the decryption key** are overly broad. Support staff do not need to see a user's seed to help replace an authenticator.
 
-**Hướng xử lý:** Tách quyền theo chức năng, giới hạn giải mã trong verifier, kiểm soát identity dịch vụ với KMS/HSM, ghi audit việc truy cập và xóa tính năng hiển thị seed cho nhân viên hỗ trợ. Cung cấp workflow reset/re-enrollment có xác minh thay thế.
+**Resolution:** Separate roles by function, restrict decryption to the verifier service, enforce service identity controls with KMS/HSM, audit access, and remove seed-display features from support tools. Provide a verified reset/re-enrollment workflow instead.
 
-### Tình huống C — Thay khóa KMS sau sự cố
+### Scenario C — Rotating the KMS Key After an Incident
 
-**Đề:** Một bản sao QR TOTP đã bị rò rỉ. Đội vận hành mã hóa lại database bằng khóa KMS mới rồi kết luận tài khoản an toàn.
+**Prompt:** A TOTP QR copy leaked. Operations re-encrypts the database with a new KMS key and concludes accounts are safe.
 
-**Phân tích:** Seed TOTP **không đổi** nên bản sao seed bị lộ vẫn có thể tạo mã. Đổi khóa mã hóa bảo vệ dữ liệu lưu, không thu hồi bản sao authenticator.
+**Analysis:** The TOTP seed itself **did not change**, so the leaked seed copy can still generate codes. Rotating encryption keys protects stored data, not cloned authenticators.
 
-**Hướng xử lý:** Thu hồi bản ghi seed cũ, đăng ký seed mới cho người dùng bằng quy trình được bảo vệ, xác minh chức năng và kiểm tra session/audit. Đồng thời xử lý nơi QR bị rò rỉ và bảo vệ khóa mã hóa đúng cách.
+**Resolution:** Revoke the old seed records, re-enroll users with fresh seeds through a protected flow, verify functionality, and inspect sessions/audits. Also remediate where the QR leaked and manage encryption keys properly.
 
-## 12. Checklist cho người dùng và người thiết kế hệ thống
+## 12. Checklists for Users and System Designers
 
-**Đối với người dùng**
+**For Users**
 
-- [ ] Chỉ đăng ký OTP trên website/ứng dụng thật; không gửi ảnh QR hoặc URI đăng ký cho người khác.
-- [ ] Khóa và cập nhật thiết bị; hiểu chính sách đồng bộ/sao lưu của ứng dụng OTP.
-- [ ] Có phương án dự phòng an toàn trước khi đổi/mất điện thoại.
-- [ ] Khi máy cũ không còn tin cậy, yêu cầu **seed mới**, không chỉ sao chép mã sang máy mới.
-- [ ] Khi nghi lộ seed hoặc bị phishing, báo sự cố, kiểm tra phiên và thay authenticator theo hướng dẫn chính thức.
+- [ ] Enroll OTP only on the real website/app; never send QR images or enrollment URIs to others.
+- [ ] Lock and update devices; understand your OTP app's sync/backup policies.
+- [ ] Prepare secure backups before changing or losing your phone.
+- [ ] When an old device is no longer trusted, request a **new seed** rather than just copying codes to the new phone.
+- [ ] If seed exposure or phishing is suspected, report the incident, review sessions, and replace the authenticator per official guidance.
 
-**Đối với nhà cung cấp dịch vụ**
+**For Service Providers**
 
-- [ ] Sinh seed bằng CSPRNG, mỗi authenticator dùng seed độc lập; không tái sử dụng giữa tài khoản.
-- [ ] Đăng ký trên phiên đáng tin cậy, có xác minh OTP đầu tiên và hết hạn bản ghi chờ.
-- [ ] Bảo vệ QR/URI, tránh cache, log, ticket và analytics chứa seed.
-- [ ] Mã hóa seed khi lưu, bảo vệ khóa giải mã, cấp quyền tối thiểu và bảo vệ cả bản sao lưu.
-- [ ] Kiểm tra TOTP/HOTP đúng cấu hình, giới hạn thử sai và ngăn phát lại mã.
-- [ ] Có quy trình re-enrollment, trạng thái `revoked`, thông báo thay đổi và audit.
-- [ ] Recovery không yếu hơn đáng kể đường MFA chính; recovery codes được dùng một lần.
-- [ ] Phân biệt **đổi khóa mã hóa** với **đổi seed OTP** khi xử lý sự cố.
-- [ ] Có khả năng thu hồi phiên và xác định phạm vi khi seed hoặc thiết bị bị xâm phạm.
+- [ ] Generate seeds with a CSPRNG, giving each authenticator an independent seed; never reuse across accounts.
+- [ ] Enroll within trusted sessions, verify the first OTP, and expire pending records.
+- [ ] Protect QRs/URIs; keep seeds out of caches, logs, tickets, and analytics.
+- [ ] Encrypt seeds at rest, guard decryption keys, enforce least privilege, and protect backups.
+- [ ] Verify TOTP/HOTP per configuration, enforce attempt limits, and prevent code replay.
+- [ ] Support re-enrollment, `revoked` states, change notifications, and auditing.
+- [ ] Ensure recovery is not significantly weaker than primary MFA; keep recovery codes single-use.
+- [ ] Distinguish **rotating encryption keys** from **rotating OTP seeds** during incident response.
+- [ ] Maintain capability to revoke sessions and scope impact when a seed or device is compromised.
 
-## 13. Tài liệu để đối chiếu
+## 13. References
 
-- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): cơ chế OTP theo bộ đếm, yêu cầu bảo vệ bí mật, đồng bộ và giới hạn thử.
-- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): cơ chế OTP theo thời gian, seed và quản lý cửa sổ xác minh.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): vòng đời authenticator, chống phát lại, giới hạn thử và bảo đảm xác thực.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): enrollment, recovery, các phương tiện MFA và rủi ro vận hành.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ bí mật, kiểm soát truy cập, quản lý khóa và luân chuyển.
+- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): counter-based OTP mechanism, secret protection, sync, and attempt limits.
+- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): time-based OTP mechanism, seeds, and validation window management.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator lifecycle, replay resistance, attempt limits, and authentication assurance.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): enrollment, replacement, recovery, MFA factors, and operational risks.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret protection, access control, key management, and rotation.
 
-**Kết luận:** Một mã OTP ngắn hạn chỉ là phần nhìn thấy được của một **bí mật dài hạn**. Muốn HOTP/TOTP an toàn, phải bảo vệ seed khi sinh, cấp phát, lưu và sử dụng; thiết kế xác minh có giới hạn thử/chống phát lại; đồng thời có cơ chế **đăng ký mới và thu hồi seed cũ** khi đổi thiết bị hoặc nghi lộ. Sao chép OTP sang máy mới, xóa QR hay đổi khóa mã hóa database **không tự thay thế seed**. Hiểu rõ sự khác biệt đó giúp duy trì MFA đúng bản chất và hạn chế nguy cơ tài khoản bị chiếm.
+**Conclusion:** A short-lived OTP code is merely the visible tip of a **long-term secret**. To keep HOTP/TOTP secure, you must protect the seed during generation, provisioning, storage, and use; enforce attempt limits and replay protection during verification; and provide **fresh enrollment plus old-seed revocation** upon device change or suspected compromise. Copying OTPs to a new phone, deleting a QR image, or rotating database encryption keys **does not replace the seed**. Understanding that distinction preserves genuine MFA and limits account takeover risk.

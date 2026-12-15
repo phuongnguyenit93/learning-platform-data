@@ -1,145 +1,145 @@
-# Directory schema — Lược đồ dữ liệu của thư mục danh tính
+# Directory schema — Data schema of an identity directory
 
-## 1. Directory schema giải quyết vấn đề gì?
+## 1. What problem does a directory schema solve?
 
-Một hệ thống IAM cần lưu người dùng, nhóm và những thông tin như tên, email hoặc mã định danh nội bộ. Nếu mỗi ứng dụng tự đặt tên và định dạng tùy ý, cùng một chủ thể có thể xuất hiện dưới các cấu trúc không tương thích.
+An IAM system needs to store users, groups, and information such as names, emails, or internal identifiers. If each application invents arbitrary names and formats, the same principal can appear under incompatible structures.
 
-Ứng dụng A gửi `department=Finance`, ứng dụng B gửi `departmentNumber=FIN`, còn ứng dụng C cố ghi một thuộc tính chưa được directory định nghĩa. Không có hợp đồng rõ ràng, client khó biết nên đọc gì và server khó kiểm soát dữ liệu nào được chấp nhận.
+Application A sends `department=Finance`, application B sends `departmentNumber=FIN`, and application C tries to write an attribute not yet defined by the directory. Without a clear contract, clients struggle to know what to read and the server struggles to control which data is accepted.
 
-**Directory schema** là tập định nghĩa và quy tắc mô tả cấu trúc dữ liệu mà directory quản lý: loại thuộc tính, loại đối tượng, cú pháp giá trị, cách so sánh và các ràng buộc liên quan.
+A **directory schema** is the set of definitions and rules describing the data structure managed by a directory: attribute types, object classes, value syntaxes, comparison rules, and related constraints.
 
-Bài này dùng mô hình LDAP để giải thích. Directory có thể là một phần của identity store, nhưng schema không thay cho xác thực, phân quyền hoặc quy trình cấp phát tài khoản.
+This lesson uses the LDAP model to explain. A directory can be part of an identity store, but schema does not replace authentication, authorization, or account provisioning workflows.
 
-Một schema phù hợp giúp hệ thống:
+An appropriate schema helps the system:
 
-- Biểu diễn nhất quán các loại entry.
-- Kiểm tra thuộc tính được phép và thuộc tính bắt buộc.
-- Tra cứu theo đúng ngữ nghĩa so sánh.
-- Mở rộng dữ liệu mà vẫn giữ khả năng tích hợp.
-- Quản lý thay đổi cấu trúc trong suốt vòng đời danh tính.
+- Consistently represent entry types.
+- Validate allowed attributes and required attributes.
+- Query with accurate comparison semantics.
+- Extend data while maintaining interoperability.
+- Manage structural changes throughout the identity lifecycle.
 
-## 2. Những khái niệm cần tách riêng
+## 2. Concepts to keep separate
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Entry | Một bản ghi trong directory | Hồ sơ của Linh |
-| Attribute | Một thuộc tính của entry | `cn`, `sn`, `mail` |
-| Attribute type | Định nghĩa loại thuộc tính và quy tắc của nó | Kiểu dữ liệu, matching rule, số lượng giá trị |
-| Object class | Quy định loại entry và các thuộc tính liên quan | `inetOrgPerson`, `groupOfNames` |
-| Schema | Hợp đồng cấu trúc và quy tắc dữ liệu | Các định nghĩa được directory công bố |
-| DIT | Cách các entry được tổ chức thành cây | People, groups và các nhánh tổ chức |
-| DN | Tên phân biệt của entry trong cây | `uid=linh,ou=people,dc=example,dc=com` |
+| Entry | A record in the directory | Linh's profile |
+| Attribute | A property of an entry | `cn`, `sn`, `mail` |
+| Attribute type | Definition of an attribute kind and its rules | Data type, matching rule, multiplicity |
+| Object class | Specifies entry kind and related attributes | `inetOrgPerson`, `groupOfNames` |
+| Schema | Structural contract and data rules | Definitions published by the directory |
+| DIT | How entries are organized into a tree | People, groups, and organizational branches |
+| DN | Distinguished name of an entry in the tree | `uid=linh,ou=people,dc=example,dc=com` |
 
-Một entry có thể mang nhiều giá trị `objectClass`. Điều đó không có nghĩa nó là nhiều tài khoản; các lớp cùng mô tả loại và khả năng của một entry.
+An entry can carry multiple `objectClass` values. That does not mean it is multiple accounts; the classes together describe one entry's kind and capabilities.
 
-Schema và cây directory không phải cùng một thứ. Thêm nhánh `ou=people` không tự định nghĩa một thuộc tính mới. Định nghĩa một thuộc tính cũng không tự tạo entry nào trong cây.
+Schema and directory tree are not the same thing. Adding an `ou=people` branch does not automatically define a new attribute. Defining an attribute also does not automatically create any entry in the tree.
 
-Các thuật ngữ và mô hình thông tin LDAP được mô tả trong [RFC 4512](https://www.rfc-editor.org/rfc/rfc4512.html).
+LDAP terminology and information models are described in [RFC 4512](https://www.rfc-editor.org/rfc/rfc4512.html).
 
-### 2.1. So sánh với cơ sở dữ liệu quan hệ
+### 2.1. Comparison with relational databases
 
-Có thể hình dung entry gần với một bản ghi, attribute gần với field và object class gần với một hợp đồng cấu trúc. Tuy nhiên, không nên ánh xạ máy móc object class thành bảng SQL.
+You can picture an entry as roughly similar to a record, an attribute to a field, and an object class to a structural contract. However, object classes should not be mechanically mapped to SQL tables.
 
-LDAP cho phép một entry kết hợp một chuỗi lớp cấu trúc cùng những lớp bổ trợ phù hợp. Một thuộc tính có thể có nhiều giá trị mà không cần client coi nó như một chuỗi phân cách bằng dấu phẩy.
+LDAP allows an entry to combine a chain of structural classes along with suitable auxiliary classes. An attribute can hold multiple values without clients treating it as a comma-separated string.
 
-Schema LDAP cũng mang ngữ nghĩa so sánh thuộc tính. Chọn cú pháp và matching rule ảnh hưởng cách server hiểu điều kiện tìm kiếm.
+LDAP schema also carries attribute comparison semantics. Choosing syntax and matching rules affects how the server interprets search conditions.
 
-## 3. Attribute type: tên field chưa phải toàn bộ định nghĩa
+## 3. Attribute type: a field name is not the whole definition
 
-Một attribute type thường cần được xem xét ở các mặt sau:
+An attribute type typically needs to be examined across these aspects:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| OID | Định danh của phần tử schema |
-| Tên | Tên mô tả mà client thường dùng |
-| Cú pháp | Dạng dữ liệu của từng giá trị |
-| Matching rule | Cách so sánh bằng, theo thứ tự hoặc chuỗi con khi được định nghĩa |
-| Cardinality | Một hay nhiều giá trị |
-| Kế thừa | Có lấy đặc tính từ một attribute type khác không |
-| Mục đích sử dụng | Dữ liệu ứng dụng hay dữ liệu vận hành của directory |
+| OID | Identifier of the schema element |
+| Name | Descriptive name commonly used by clients |
+| Syntax | Data format of each value |
+| Matching rule | How equality, ordering, or substring comparisons work when defined |
+| Cardinality | Single or multiple values |
+| Inheritance | Whether characteristics are inherited from another attribute type |
+| Intended usage | Application data or directory operational data |
 
-Một số tên quen thuộc:
+Some familiar names:
 
 ```text
 cn    — common name
 sn    — surname
-uid   — định danh người dùng theo schema và chính sách triển khai
-mail  — địa chỉ email theo schema được sử dụng
+uid   — user identifier per schema and deployment policy
+mail  — email address per schema in use
 ```
 
-Không suy ra tính duy nhất, bất biến hoặc quyền sử dụng chỉ từ tên field. `uid` không tự trở thành khóa toàn cục không được cấp lại. `mail` không tự có nghĩa hộp thư đã được xác minh.
+Do not infer uniqueness, immutability, or usage rights merely from a field name. `uid` does not automatically become a non-reassigned global key. `mail` does not automatically mean the mailbox has been verified.
 
-### 3.1. Một giá trị và nhiều giá trị
+### 3.1. Single-valued vs. multi-valued
 
-Một thuộc tính có `SINGLE-VALUE` cho phép tối đa một giá trị trên entry. Nếu thuộc tính đồng thời bắt buộc theo quy tắc áp dụng, nó phải có một giá trị phù hợp.
+An attribute with `SINGLE-VALUE` allows at most one value on an entry. If the attribute is also required by applicable rules, it must have one valid value.
 
-Thuộc tính nhiều giá trị được biểu diễn thành các giá trị riêng:
+Multi-valued attributes are represented as separate values:
 
 ```ldif
 mail: linh@example.com
 mail: linh.personal@example.net
 ```
 
-Đây không phải yêu cầu mọi schema cụ thể đều cho phép mọi kiểu email hoặc số lượng như nhau; client phải xem định nghĩa thực tế đang áp dụng.
+This does not imply every specific schema permits all email styles or the same multiplicity; clients must check the actual definition in effect.
 
-Không nên tự lưu hai địa chỉ dưới dạng một giá trị:
+One should not store two addresses as a single value like:
 
 ```text
 mail = "linh@example.com,linh.personal@example.net"
 ```
 
-nếu hợp đồng yêu cầu từng giá trị là một địa chỉ.
+if the contract requires each value to be one address.
 
-Tập giá trị LDAP không phải danh sách có thứ tự ưu tiên. Nếu ứng dụng cần email chính, cần mô hình thể hiện lựa chọn đó thay vì lấy phần tử đầu tiên server trả về.
+A set of LDAP values is not a priority-ordered list. If an application needs a primary email, a model expressing that choice is needed rather than picking the first element the server returns.
 
-### 3.2. SINGLE-VALUE không phải UNIQUE
+### 3.2. SINGLE-VALUE is not UNIQUE
 
-Hai entry khác nhau vẫn có thể cùng một giá trị của thuộc tính single-value nếu không có cơ chế ràng buộc duy nhất phù hợp.
+Two different entries can still share the same value for a single-value attribute unless an appropriate uniqueness constraint mechanism is present.
 
-Muốn mã subject không trùng trong phạm vi đã chọn, cần kiểm soát tạo và cập nhật, cùng cơ chế uniqueness mà nền tảng thực sự hỗ trợ. Không chỉ thêm `SINGLE-VALUE` rồi kết luận không thể tạo hai bản ghi trùng.
+To prevent duplicate subject IDs within a chosen scope, creation and update controls along with a uniqueness mechanism actually supported by the platform are required. Simply adding `SINGLE-VALUE` does not allow concluding two duplicate records cannot be created.
 
-Tương tự, có schema cho phép ghi một thuộc tính không có nghĩa mọi client có quyền sửa thuộc tính đó.
+Similarly, a schema allowing writes to an attribute does not mean every client has permission to edit that attribute.
 
-## 4. Cú pháp và matching rule là hai phần khác nhau
+## 4. Syntax and matching rules are two different parts
 
-Cú pháp xác định dạng giá trị. Matching rule xác định cách server so sánh một assertion với dữ liệu.
+Syntax defines value format. Matching rules define how the server compares an assertion against stored data.
 
-Ví dụ:
+For example:
 
-| Dạng dữ liệu hoặc quy tắc | Câu hỏi được giải quyết |
+| Data format or rule | Question addressed |
 | --- | --- |
-| Directory String | Giá trị biểu diễn chuỗi theo cú pháp directory |
-| Integer | Giá trị có dạng số nguyên theo cú pháp tương ứng |
-| DN syntax | Giá trị biểu diễn một distinguished name |
-| Equality matching | Assertion có khớp giá trị không? |
-| Ordering matching | Giá trị được so sánh theo thứ tự như thế nào? |
-| Substring matching | Điều kiện chuỗi con được hiểu thế nào? |
+| Directory String | String value formatted per directory syntax |
+| Integer | Value formatted as integer per corresponding syntax |
+| DN syntax | Value representing a distinguished name |
+| Equality matching | Does the assertion match the value? |
+| Ordering matching | How are values compared in order? |
+| Substring matching | How are substring conditions interpreted? |
 
-Sự phân biệt giữa syntax và matching rule được quy định trong [RFC 4517](https://www.rfc-editor.org/rfc/rfc4517.html).
+The distinction between syntax and matching rules is specified in [RFC 4517](https://www.rfc-editor.org/rfc/rfc4517.html).
 
-### 4.1. Cùng là chuỗi nhưng cách so sánh có thể khác
+### 4.1. Both are strings, yet comparison can differ
 
-Một field dùng `caseIgnoreMatch` có ngữ nghĩa khác field dùng `caseExactMatch`. Không nên áp dụng `String.equals()` hoặc lowercase mọi thứ ở client rồi coi đó là mô phỏng đầy đủ matching của LDAP.
+A field using `caseIgnoreMatch` has different semantics from one using `caseExactMatch`. One should not apply `String.equals()` or lowercase everything in the client and consider it a complete simulation of LDAP matching.
 
-Ngay cả `caseExactMatch` cũng không có nghĩa mọi byte phải giống hệt trong mọi biểu diễn chuỗi: việc chuẩn bị chuỗi theo quy tắc LDAP vẫn có thể tham gia. Tên matching rule không thay cho việc đọc định nghĩa thực tế.
+Even `caseExactMatch` does not mean every byte must match identically in every string representation: LDAP string preparation rules may still participate. Matching rule names are no substitute for reading the actual definition.
 
-Với mã định danh ứng dụng, nên chọn biểu diễn chuẩn hóa được quản lý, ví dụ tập ký tự ASCII không có khoảng trắng, và kiểm tra định dạng ở ranh giới phù hợp. Schema chuỗi tổng quát không tự giới hạn thành đúng định dạng mã mà ứng dụng mong muốn.
+For application identifiers, a managed canonical representation should be chosen—for example ASCII characters without whitespace—and format checked at appropriate boundaries. Generic string schemas do not automatically restrict values to the exact code format the application desires.
 
-### 4.2. Không mặc định mọi phép tìm kiếm đều có cùng ý nghĩa
+### 4.2. Do not assume every search operation carries the same meaning
 
-Một thuộc tính được lưu không có nghĩa server hỗ trợ mọi dạng so sánh trên nó. Việc thiếu matching rule thích hợp có thể làm một loại filter không đánh giá được theo ý định.
+Storing an attribute does not mean the server supports every form of comparison on it. Lacking an appropriate matching rule can prevent a filter type from evaluating as intended.
 
-Index cũng là vấn đề riêng. Định nghĩa equality matching không tự bảo đảm server đã có index phục vụ truy vấn lớn.
+Indexing is also a separate issue. Defining equality matching does not automatically guarantee the server has an index for large-scale queries.
 
-Khi thiết kế field sẽ được dùng tra cứu đăng nhập hoặc membership, cần xác định kiểu filter, matching và phạm vi tìm kiếm ngay từ đầu.
+When designing fields to be used for login or membership lookups, filter types, matching, and search scope must be defined from the outset.
 
-## 5. Object class: bắt buộc, được phép và kế thừa
+## 5. Object class: required, allowed, and inherited
 
-Object class quy định các thuộc tính cần có hoặc được phép có trên entry, đồng thời có thể kế thừa từ lớp khác.
+Object classes specify attributes required or permitted on an entry, and can inherit from other classes.
 
-`MUST` diễn tả thuộc tính bắt buộc; `MAY` diễn tả thuộc tính có thể có theo định nghĩa lớp. Những từ này không phải quyền đọc hoặc ghi của người dùng.
+`MUST` expresses required attributes; `MAY` expresses optional attributes permitted by the class definition. These words are not user read or write permissions.
 
-Ví dụ các lớp người dùng thường gặp:
+Examples of common user classes:
 
 ```text
 top
@@ -148,25 +148,25 @@ top
            └── inetOrgPerson
 ```
 
-`person` yêu cầu các thuộc tính `cn` và `sn`; `inetOrgPerson` kế thừa qua `organizationalPerson` và bổ sung các thuộc tính mô tả người dùng. Xem [RFC 4519](https://www.rfc-editor.org/rfc/rfc4519.html) và [RFC 2798](https://www.rfc-editor.org/rfc/rfc2798.html).
+`person` requires attributes `cn` and `sn`; `inetOrgPerson` inherits through `organizationalPerson` and adds attributes describing users. See [RFC 4519](https://www.rfc-editor.org/rfc/rfc4519.html) and [RFC 2798](https://www.rfc-editor.org/rfc/rfc2798.html).
 
-Một thuộc tính bắt buộc từ lớp cha không trở thành tùy chọn chỉ vì lớp con không nhắc lại nó trong phần định nghĩa trực tiếp.
+A required attribute from a parent class does not become optional merely because the child class does not repeat it in its direct definition.
 
-### 5.1. Structural, auxiliary và abstract
+### 5.1. Structural, auxiliary, and abstract
 
-- Structural class xác định loại cấu trúc của entry.
-- Auxiliary class bổ sung tập thuộc tính theo quy tắc áp dụng.
-- Abstract class đóng vai trò cơ sở trong hệ thống kế thừa.
+- Structural classes define the structural kind of an entry.
+- Auxiliary classes supplement sets of attributes per applicable rules.
+- Abstract classes serve as bases in the inheritance hierarchy.
 
-Một entry có thể liệt kê nhiều structural class trong cùng chuỗi kế thừa. Điều đó khác với ghép tùy ý hai structural class không cùng quan hệ kế thừa, chẳng hạn coi cùng một entry vừa là người vừa là nhóm độc lập.
+An entry may list multiple structural classes within the same inheritance chain. That differs from arbitrarily combining two unrelated structural classes, such as treating one entry as both a person and an independent group.
 
-Khi cần bổ sung mã liên kết ứng dụng cho hồ sơ người, một auxiliary class riêng thường là cách tổ chức dễ hiểu hơn việc sửa lớp chuẩn hoặc thêm một lớp cấu trúc không liên quan.
+When needing to add an application linking ID to a user profile, a separate auxiliary class is usually clearer to organize than modifying standard classes or adding an unrelated structural class.
 
-Subschema và quy tắc của server còn có thể giới hạn lớp bổ trợ được chấp nhận. Vì vậy, chỉ nhìn danh sách `objectClass` trong một ví dụ chưa đủ kết luận entry sẽ được nhận ở mọi directory.
+Server subschema and rules may also limit accepted auxiliary classes. Therefore, looking solely at an `objectClass` list in an example is insufficient to conclude the entry will be accepted by every directory.
 
-## 6. Đọc một entry LDIF
+## 6. Reading an LDIF entry
 
-Ví dụ entry người dùng khi server hỗ trợ các schema liên quan:
+Example user entry when the server supports the relevant schemas:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=com
@@ -180,39 +180,39 @@ sn: Nguyen
 mail: linh@example.com
 ```
 
-Các dòng `objectClass` biểu diễn chuỗi lớp tương thích. `cn` và `sn` đáp ứng yêu cầu được kế thừa; `uid` là giá trị dùng trong RDN của ví dụ.
+The `objectClass` lines represent a compatible class chain. `cn` and `sn` satisfy inherited requirements; `uid` is the value used in the example's RDN.
 
-Cần phân biệt:
+Distinguish:
 
-| Thành phần | Ý nghĩa trong ví dụ |
+| Component | Meaning in the example |
 | --- | --- |
-| `dn` | Tên của entry trong cây directory |
-| `objectClass` | Các lớp mô tả cấu trúc entry |
-| `uid` | Một thuộc tính được dùng đặt tên entry |
-| `cn`, `sn` | Thuộc tính tên theo schema |
-| `mail` | Dữ liệu email được lưu |
+| `dn` | Entry name in the directory tree |
+| `objectClass` | Classes describing the entry's structure |
+| `uid` | An attribute used to name the entry |
+| `cn`, `sn` | Name attributes per schema |
+| `mail` | Stored email data |
 
-Đây là ví dụ dữ liệu, chưa phải gói triển khai. Entry cha, schema cần thiết và quyền ghi phải tồn tại phù hợp trước khi tạo entry.
+This is illustrative data, not a deployment package. Parent entries, required schemas, and write permissions must exist appropriately before creating the entry.
 
-### 6.1. Hợp lệ cấu trúc không có nghĩa đáng tin về nội dung
+### 6.1. Structural validity does not mean content trustworthiness
 
-Server có thể chấp nhận `mail` theo schema mà không biết hộp thư đã được xác minh. Một giá trị phòng ban có thể hợp lệ về cú pháp nhưng do người không có thẩm quyền cung cấp.
+The server may accept `mail` per schema without knowing whether the mailbox has been verified. A department value may be syntactically valid yet supplied by an unauthorized party.
 
-Schema kiểm soát hình dạng và một phần ngữ nghĩa dữ liệu. Nguồn có thẩm quyền, bằng chứng xác minh và quyền cập nhật cần được quản lý bằng cơ chế khác.
+Schema controls data shape and part of data semantics. Authoritative sources, verification evidence, and update permissions must be managed by other mechanisms.
 
-Không nên dùng kết quả “ghi entry thành công” như bằng chứng người dùng đã được xác thực hoặc được cấp quyền.
+"Entry write succeeded" should not be used as evidence that the user has been authenticated or granted permissions.
 
-## 7. DN, RDN và định danh ổn định
+## 7. DN, RDN, and stable identifiers
 
-Với DN:
+With DN:
 
 ```text
 uid=linh,ou=people,dc=example,dc=com
 ```
 
-RDN ở cấp entry là `uid=linh`; phần còn lại chỉ tới nhánh chứa entry. Các giá trị đặt tên cần phù hợp với thuộc tính và quy tắc áp dụng.
+The entry-level RDN is `uid=linh`; the remainder points to the branch containing the entry. Naming values must comply with applicable attributes and rules.
 
-Một mô hình cây minh họa:
+An illustrative tree model:
 
 ```text
 dc=example,dc=com
@@ -222,40 +222,40 @@ dc=example,dc=com
     └── cn=report-readers
 ```
 
-Cây hỗ trợ tổ chức, phạm vi tra cứu và cách quản trị. Một OU mang tên tenant không tự cách ly tenant nếu ACL và truy vấn vẫn cho phép vượt phạm vi.
+Trees support organization, lookup scoping, and administration. An OU named after a tenant does not isolate tenants on its own if ACLs and queries still allow crossing boundaries.
 
-### 7.1. DN có thể thay đổi
+### 7.1. DNs can change
 
-Khi đổi tên hoặc chuyển entry sang nhánh khác, DN có thể thay đổi. Một entry khác cũng có thể được tạo về sau tại DN từng dùng trước đó.
+When renaming or moving an entry to another branch, the DN can change. Another entry can also be created later at a previously used DN.
 
-Vì thế, dữ liệu nghiệp vụ không nên mặc định dùng DN như khóa bất biến đại diện cho cùng một chủ thể mãi mãi.
+Therefore, business data should not assume DN is an immutable key representing the same principal forever.
 
-Một số directory hỗ trợ `entryUUID`, thuộc tính vận hành do server cấp để nhận diện đối tượng độc lập hơn với việc đổi tên. Mục đích này được mô tả trong [RFC 4530](https://www.rfc-editor.org/rfc/rfc4530.html).
+Some directories support `entryUUID`, a server-assigned operational attribute to identify objects more independently of renames. This purpose is described in [RFC 4530](https://www.rfc-editor.org/rfc/rfc4530.html).
 
-Client cần kiểm tra khả năng của server và chính sách vòng đời. Xóa entry rồi tạo mới cùng DN không nên được coi như chắc chắn là cùng đối tượng cũ.
+Clients need to check server capabilities and lifecycle policies. Deleting an entry and creating a new one with the same DN must not be assumed to definitely be the same old object.
 
-Ứng dụng có thể giữ ánh xạ:
+Applications can maintain a mapping:
 
 ```text
 (directoryConnectionId, stableDirectoryObjectId)
     -> internalSubjectId
 ```
 
-Không chỉ giữ DN rồi tự chuyển mọi quyền cũ sang bất kỳ entry nào đang chiếm tên đó.
+Do not just store the DN and automatically transfer all old permissions to whichever entry currently occupies that name.
 
-### 7.2. Escape DN khác escape filter
+### 7.2. DN escaping differs from filter escaping
 
-Khi ghép một giá trị tên vào DN, phải dùng cách xử lý của DN. Khi tạo assertion trong search filter, phải dùng cách xử lý của filter.
+When embedding a name value into a DN, DN handling must be used. When constructing an assertion in a search filter, filter handling must be used.
 
-Hai ngữ cảnh có biểu diễn riêng, được mô tả lần lượt trong [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html).
+The two contexts have separate representations, described in [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html) respectively.
 
-Không dùng một hàm tự viết để thay vài ký tự rồi áp dụng cho cả hai. Nên dùng thư viện xây dựng DN và filter phù hợp, đồng thời giữ rõ base DN cùng phạm vi search.
+Do not use a custom function that replaces a few characters and apply it to both. Appropriate DN and filter builder libraries should be used, while keeping base DN and search scope clear.
 
-Việc có schema không tự ngăn LDAP injection nếu ứng dụng ghép đầu vào trực tiếp thành biểu thức truy vấn.
+Having a schema does not prevent LDAP injection if the application concatenates input directly into query expressions.
 
-## 8. Schema của nhóm và quan hệ membership
+## 8. Group schema and membership relationships
 
-Ví dụ nhóm:
+Group example:
 
 ```ldif
 dn: cn=report-readers,ou=groups,dc=example,dc=com
@@ -265,50 +265,50 @@ cn: report-readers
 member: uid=linh,ou=people,dc=example,dc=com
 ```
 
-`groupOfNames` yêu cầu `cn` và `member`. Vì vậy, việc xóa thành viên cuối cùng có thể khiến entry không còn đáp ứng schema này. Định nghĩa được trình bày trong [RFC 4519, mục 3.5](https://www.rfc-editor.org/rfc/rfc4519.html#section-3.5).
+`groupOfNames` requires `cn` and `member`. Consequently, removing the last member may cause the entry to no longer satisfy this schema. The definition is presented in [RFC 4519, Section 3.5](https://www.rfc-editor.org/rfc/rfc4519.html#section-3.5).
 
-Nếu nghiệp vụ cần nhóm rỗng, phải chọn mô hình hoặc khả năng nền tảng phù hợp. Không tùy tiện thêm một người giả làm thành viên chỉ để vượt kiểm tra cấu trúc, nhất là khi membership được dùng cấp quyền.
+If business logic needs empty groups, a suitable model or platform capability must be chosen. Do not arbitrarily add a dummy user as a member just to bypass structural checks, especially when membership is used to grant permissions.
 
-### 8.1. DN trong member không tự bảo đảm toàn vẹn tham chiếu
+### 8.1. DNs in member do not automatically guarantee referential integrity
 
-Giá trị `member` biểu diễn DN không có nghĩa server nào cũng tự cập nhật nó khi entry thành viên đổi tên, hoặc tự dọn mọi liên kết khi xóa entry.
+`member` values representing DNs do not mean every server automatically updates them when a member entry is renamed, or automatically cleans up all links when an entry is deleted.
 
-Cần kiểm tra tính năng toàn vẹn tham chiếu và cấu hình thực tế. Nếu không có, provisioning hoặc tác vụ đối soát phải xử lý quan hệ bị mồ côi.
+Referential integrity features and actual configuration must be checked. If absent, provisioning or reconciliation jobs must handle orphaned relationships.
 
-Với ứng dụng dùng khóa subject nội bộ ổn định, có thể duy trì ánh xạ và đối soát giữa quan hệ directory với membership ứng dụng.
+For applications using stable internal subject keys, mappings and reconciliation can be maintained between directory relationships and application memberships.
 
-### 8.2. Nhóm directory không tự là role ứng dụng
+### 8.2. Directory groups are not automatically application roles
 
-Một nhóm có tên `report-readers` chưa đủ để kết luận mọi ứng dụng phải trao quyền đọc mọi báo cáo.
+A group named `report-readers` is insufficient to conclude every application must grant permission to read all reports.
 
-Cần có ánh xạ được quản lý từ nhóm nguồn tới role hoặc permission, kèm phạm vi tenant và tài nguyên. Nhóm lồng nhau có được tính hay không cũng phải theo khả năng và chính sách cụ thể, không suy từ tên class.
+A managed mapping from source groups to roles or permissions is required, along with tenant and resource scope. Whether nested groups count must also follow specific capabilities and policies, not be inferred from class names.
 
-Quyền thêm thành viên vào nhóm có thể trở thành quyền cấp truy cập gián tiếp. ACL sửa nhóm cần được đánh giá cùng lifecycle quyền.
+Permission to add members to a group can become permission to grant indirect access. Group modification ACLs must be evaluated alongside permission lifecycles.
 
-## 9. Mở rộng schema cho liên kết IAM
+## 9. Extending schema for IAM linking
 
-Giả sử ứng dụng cần lưu một mã subject nội bộ trên entry người dùng. Yêu cầu gồm:
+Suppose an application needs to store an internal subject code on user entries. Requirements include:
 
 ```text
-Thuộc tính: x-exampleIamSubjectId
-Giá trị minh họa: usr-1042
-Mỗi entry có tối đa một giá trị
-Phân biệt chữ hoa/thường theo matching đã chọn
-Không do người dùng tự sửa
-Tính duy nhất được thực thi trong phạm vi đã quản lý
+Attribute: x-exampleIamSubjectId
+Illustrative value: usr-1042
+At most one value per entry
+Case-sensitive per chosen matching
+Not user-editable
+Uniqueness enforced within managed scope
 ```
 
-Đây là yêu cầu thiết kế của ứng dụng. Không phải mọi phần của nó được thực thi chỉ bằng định nghĩa attribute type.
+These are application design requirements. Not every part of them is enforced solely by defining the attribute type.
 
-### 9.1. Chọn OID và tên
+### 9.1. Choosing OIDs and names
 
-Mỗi phần tử mới cần OID được quản lý; nên dùng tên có prefix riêng để hạn chế xung đột. Hướng dẫn mở rộng schema của [OpenLDAP](https://www.openldap.org/doc/admin26/schema.html) giải thích việc quản lý OID, tên và định nghĩa bổ sung.
+Each new element needs a managed OID; names should use a distinct prefix to limit collisions. [OpenLDAP's schema extension guide](https://www.openldap.org/doc/admin26/schema.html) explains managing OIDs, names, and additional definitions.
 
-Ví dụ sau dùng nhánh `1.3.6.1.4.1.32473` phục vụ tài liệu. Enterprise Number 32473 được dành cho ví dụ theo [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612.html); không dùng nhánh mẫu này làm phân bổ thực tế cho hệ thống sản xuất.
+The example below uses branch `1.3.6.1.4.1.32473` for documentation. Enterprise Number 32473 is reserved for examples per [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612.html); do not use this sample branch as an actual allocation for production systems.
 
-### 9.2. Định nghĩa thuộc tính
+### 9.2. Defining the attribute
 
-Dạng mô tả attribute type minh họa:
+Illustrative attribute type description:
 
 ```text
 ( 1.3.6.1.4.1.32473.1.1
@@ -319,18 +319,18 @@ Dạng mô tả attribute type minh họa:
   SINGLE-VALUE )
 ```
 
-Trong ví dụ:
+In the example:
 
-- `NAME` là tên dùng bởi client.
-- `EQUALITY` chọn matching rule cho phép so sánh bằng.
-- `SYNTAX` chỉ tới Directory String.
-- `SINGLE-VALUE` giới hạn số giá trị trên một entry.
+- `NAME` is the name used by clients.
+- `EQUALITY` selects the matching rule enabling equality comparison.
+- `SYNTAX` points to Directory String.
+- `SINGLE-VALUE` restricts the number of values on one entry.
 
-Cú pháp Directory String không tự kiểm tra quy tắc mã `usr-...`, tính duy nhất toàn hệ thống hoặc việc người sửa có được phép chuyển liên kết tài khoản hay không.
+Directory String syntax does not by itself enforce `usr-...` formatting rules, system-wide uniqueness, or whether the editor is permitted to reassign account links.
 
-Nếu mã cần biểu diễn chính xác theo một tập ký tự và dạng chuẩn, lớp nghiệp vụ phải thực hiện quy tắc đó nhất quán với cách so sánh của directory.
+If the code must strictly follow a character set and canonical form, the business layer must enforce those rules consistently with how the directory compares values.
 
-### 9.3. Định nghĩa lớp bổ trợ
+### 9.3. Defining the auxiliary class
 
 ```text
 ( 1.3.6.1.4.1.32473.2.1
@@ -341,9 +341,9 @@ Nếu mã cần biểu diễn chính xác theo một tập ký tự và dạng c
   MUST x-exampleIamSubjectId )
 ```
 
-Lớp này thêm yêu cầu có mã subject cho những entry mang nó. Nó không thay thế cấu trúc `inetOrgPerson`.
+This class adds the requirement to have a subject code for entries carrying it. It does not replace the `inetOrgPerson` structure.
 
-Sau khi schema phù hợp được nạp và được phép áp dụng, entry minh họa trở thành:
+After the appropriate schema is loaded and permitted to apply, the illustrative entry becomes:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=com
@@ -359,34 +359,34 @@ mail: linh@example.com
 x-exampleIamSubjectId: usr-1042
 ```
 
-Các đoạn mô tả không phải lệnh nạp schema dùng chung cho mọi sản phẩm. Cách đóng gói, quyền thay schema và kiểm tra triển khai phụ thuộc server.
+These description snippets are not universal schema-loading commands for every product. Packaging, schema modification permissions, and deployment checks depend on the server.
 
-### 9.4. Quyền sửa mã liên kết
+### 9.4. Permission to edit link codes
 
-Nếu người dùng tự sửa `x-exampleIamSubjectId` thành mã của người khác, ứng dụng có thể bị dẫn tới liên kết sai tài khoản nếu chỉ tin field này.
+If users can edit `x-exampleIamSubjectId` themselves to someone else's code, the application could be led to link the wrong account if it trusts only this field.
 
-Cần giới hạn quyền ghi cho quy trình liên kết được kiểm soát, kiểm tra chủ thể đích và giữ lịch sử thay đổi. Mã liên kết phải được xác lập bằng bằng chứng phù hợp, không phải chuỗi client tự khai.
+Write permissions must be restricted to controlled linking workflows, verifying the target principal and preserving change history. Link codes must be established with appropriate evidence, not client-declared strings.
 
-Thêm field vào schema chỉ giúp server hiểu field; nó không chứng minh nội dung đúng hoặc người ghi có thẩm quyền về danh tính.
+Adding a field to schema only helps the server understand the field; it does not prove content accuracy or that the writer has identity authority.
 
-## 10. Đọc schema đang áp dụng
+## 10. Reading the active schema
 
-Client không nên mặc định mọi directory có cùng class, attribute hoặc cấu hình mở rộng.
+Clients should not assume every directory has the same classes, attributes, or extension configurations.
 
-Để khám phá subschema chi phối một entry, LDAP cung cấp thuộc tính vận hành `subschemaSubentry` trên entry đó. Sau khi lấy DN được tham chiếu, client thực hiện base search trên subschema với filter `(objectClass=subschema)` và yêu cầu các thuộc tính schema cần đọc. Xem [RFC 4512, mục 4.4](https://www.rfc-editor.org/rfc/rfc4512.html#section-4.4).
+To discover the subschema governing an entry, LDAP provides the `subschemaSubentry` operational attribute on that entry. After obtaining the referenced DN, the client performs a base search on the subschema with filter `(objectClass=subschema)` and requests the schema attributes to read. See [RFC 4512, Section 4.4](https://www.rfc-editor.org/rfc/rfc4512.html#section-4.4).
 
-Ví dụ ý định truy vấn, không phải lệnh triển khai:
+Illustrative query intent, not deployment commands:
 
 ```text
-Bước 1:
+Step 1:
     base: uid=linh,ou=people,dc=example,dc=com
     scope: base
     filter: (objectClass=*)
     requested attributes:
         subschemaSubentry
 
-Bước 2:
-    base: DN nhận được từ subschemaSubentry
+Step 2:
+    base: DN received from subschemaSubentry
     scope: base
     filter: (objectClass=subschema)
     requested attributes:
@@ -396,189 +396,189 @@ Bước 2:
         ldapSyntaxes
 ```
 
-Không mặc định DN schema luôn là `cn=schema`, hoặc schema được công bố ở root DSE chắc chắn chi phối mọi entry.
+Do not assume the schema DN is always `cn=schema`, or that schema published at the root DSE necessarily governs every entry.
 
-Việc đọc schema cũng phụ thuộc quyền và khả năng server. Cần kết hợp thông tin công bố, hợp đồng tích hợp và thử nghiệm trên nền tảng thực tế; không suy rằng mọi schema nhìn thấy đều có thể được dùng theo mọi cách.
+Reading schema also depends on permissions and server capabilities. Published info, integration contracts, and testing on the actual platform must be combined; do not infer every visible schema can be used in every way.
 
-### 10.1. Thuộc tính vận hành
+### 10.1. Operational attributes
 
-Các field như thời điểm tạo, thời điểm sửa hoặc UUID do server quản lý thường phục vụ mục đích vận hành.
+Fields such as creation time, modification time, or server-managed UUIDs typically serve operational purposes.
 
-Chúng có thể cần được yêu cầu rõ khi đọc và chịu giới hạn truy cập. Một response không chứa field không tự chứng minh field đó chưa tồn tại; có thể client chưa yêu cầu hoặc không có quyền đọc.
+They may need to be explicitly requested when reading and are subject to access restrictions. A response omitting a field does not prove that field does not exist; the client may not have requested it or may lack read permission.
 
-Không lấy `modifyTimestamp` của cả entry làm thời điểm xác minh email hoặc xác nhận từng thuộc tính. Sửa tên hiển thị cũng có thể làm thời điểm sửa entry thay đổi.
+Do not take an entry's `modifyTimestamp` as the email verification time or confirmation time of an individual attribute. Editing a display name can also update the entry modification timestamp.
 
-Tương tự, không biến metadata server quản lý thành dữ liệu tự phục vụ. Người dùng không nên được tự sửa bằng chứng nguồn hoặc định danh liên kết chỉ vì API hồ sơ nhận một đối tượng có nhiều field.
+Similarly, do not turn server-managed metadata into self-service data. Users should not be able to edit source evidence or link identifiers merely because a profile API accepts a multi-field object.
 
-## 11. Schema và phân quyền bảo vệ hai khía cạnh khác nhau
+## 11. Schema and authorization protect two different aspects
 
-| Yêu cầu | Schema có thể tham gia | Cơ chế vẫn cần |
+| Requirement | What schema can participate in | Mechanism still needed |
 | --- | --- | --- |
-| Entry phải có mã subject khi dùng lớp bổ trợ | Kiểm tra thuộc tính bắt buộc | Quy trình xác lập đúng mã |
-| Field chỉ có một giá trị | Cardinality của attribute | Uniqueness giữa các entry khi cần |
-| Một giá trị đúng cú pháp | Kiểm tra syntax | Kiểm tra ý nghĩa nghiệp vụ |
-| Người dùng chỉ sửa hồ sơ của mình | Không phải chức năng của MUST/MAY | Xác thực và ACL hoặc phân quyền tương ứng |
-| Thành viên nhóm được đọc tài nguyên | Biểu diễn nhóm và member | Ánh xạ quyền và kiểm tra tài nguyên |
-| Tenant A không đọc tenant B | Có thể hỗ trợ tổ chức dữ liệu | Phạm vi search, ACL và kiểm tra ứng dụng |
-| Tài khoản đã đình chỉ không truy cập | Có thể có field biểu diễn trạng thái | Cơ chế thực thi lifecycle, phiên và quyền |
+| Entry must have subject code when using auxiliary class | Checking required attribute | Process to establish accurate code |
+| Field has only one value | Attribute cardinality | Uniqueness across entries when needed |
+| A syntactically valid value | Syntax check | Business semantics validation |
+| Users edit only their own profiles | Not a function of MUST/MAY | Authentication and ACL or corresponding authorization |
+| Group members can read resources | Representing group and members | Permission mapping and resource checks |
+| Tenant A cannot read tenant B | Can assist organizing data | Search scope, ACLs, and application checks |
+| Suspended accounts cannot access | Can have status-representing field | Lifecycle, session, and permission enforcement mechanisms |
 
-`MAY` không có nghĩa “người gọi nào cũng được ghi”. `MUST` không có nghĩa “mọi người đều phải được đọc”. Đó là những ràng buộc cấu trúc khác với quyền thao tác.
+`MAY` does not mean "any caller can write." `MUST` does not mean "everyone must be allowed to read." Those are structural constraints, distinct from operation permissions.
 
-### 11.1. Một schema chuẩn không tự định nghĩa trạng thái IAM
+### 11.1. A standard schema does not automatically define IAM status
 
-Không nên mặc định mọi entry người dùng đều có một thuộc tính chuẩn chung tên `enabled` hoặc `suspended` với cùng ngữ nghĩa trên mọi directory.
+Do not assume every user entry has a universal standard attribute named `enabled` or `suspended` with the same semantics across all directories.
 
-Trạng thái tài khoản, khóa authenticator và đình chỉ membership có thể được biểu diễn bằng cơ chế riêng của sản phẩm hoặc ứng dụng. Cần đọc khả năng thực tế và ánh xạ rõ.
+Account status, authenticator locks, and membership suspension may be represented by mechanisms specific to the product or application. Actual capabilities must be read and mapped clearly.
 
-Xóa hoặc thay đổi một field mật khẩu không phải cách vô hiệu hóa tài khoản phổ quát. Thao tác lifecycle cần xét các đường xác thực và phiên đang còn hiệu lực.
+Deleting or changing a password field is not a universal account-disabling method. Lifecycle operations must consider active authentication paths and remaining valid sessions.
 
-### 11.2. Phạm vi dữ liệu ảnh hưởng tới IAM
+### 11.2. Data scope affects IAM
 
-Một ứng dụng có thể tra cứu đúng `uid` nhưng dùng base DN quá rộng, khiến hai tenant cùng có username trở thành kết quả mơ hồ.
+An application might look up `uid` properly yet use an overly broad base DN, causing two tenants sharing a username to produce ambiguous results.
 
-Không nên chọn entry đầu tiên khi có nhiều kết quả rồi coi đó là đúng người. Cần namespace, phạm vi search và quy tắc uniqueness phù hợp.
+One should not pick the first entry when multiple results appear and treat it as the right person. Proper namespaces, search scopes, and uniqueness rules are required.
 
-Các định danh ổn định cần được giữ nguyên theo chính sách; tên hiển thị, vị trí trong cây và địa chỉ email có thể thay đổi mà không chuyển quyền sang người khác.
+Stable identifiers must remain unchanged per policy; display names, tree positions, and email addresses can change without transferring permissions to another person.
 
-## 12. Thiết kế schema cho nhu cầu thực tế
+## 12. Designing schema for real needs
 
-Trước khi thêm một thuộc tính, cần xác định:
+Before adding an attribute, determine:
 
-1. Giá trị đại diện cho điều gì trong nghiệp vụ?
-2. Đã có thuộc tính chuẩn phù hợp ngữ nghĩa chưa?
-3. Nguồn nào có thẩm quyền tạo hoặc sửa?
-4. Cần một hay nhiều giá trị?
-5. Cách so sánh và tra cứu là gì?
-6. Phạm vi uniqueness hoặc bất biến nằm ở đâu?
-7. Client và hệ thống đích có hiểu field đó không?
-8. Quyền đọc, ghi và vòng đời dữ liệu được thực thi thế nào?
+1. What does the value represent in business logic?
+2. Is there already a standard attribute matching the semantics?
+3. Which source has authority to create or edit it?
+4. Is single or multiple value needed?
+5. What are the comparison and lookup methods?
+6. Where do uniqueness or immutability scopes sit?
+7. Do clients and target systems understand that field?
+8. How are read, write, and data lifecycle enforced?
 
-### 12.1. Không dùng lại thuộc tính chỉ vì thuận tiện
+### 12.1. Do not reuse attributes merely for convenience
 
-Không nhét toàn bộ role, tenant và trạng thái vào một chuỗi `description` rồi yêu cầu các service tự parse.
+Do not cram all roles, tenants, and statuses into one `description` string and ask services to parse it themselves.
 
-Ví dụ:
+For example:
 
 ```text
 description = "tenant-a:admin;tenant-b:reader;active=true"
 ```
 
-Cách đó làm mất kiểu dữ liệu, ngữ nghĩa riêng và khả năng quản lý từng quan hệ. Một dấu phân cách hoặc giá trị không thống nhất có thể làm các consumer hiểu khác nhau.
+That approach loses data types, individual semantics, and the ability to manage each relationship separately. An inconsistent delimiter or value can cause consumers to interpret it differently.
 
-Nếu dữ liệu quan hệ phức tạp không phù hợp với mô hình field hiện tại, có thể cần entry quan hệ riêng hoặc lưu trong kho quyền ứng dụng. Không phải mọi cấu trúc IAM đều cần ép vào cùng một entry người dùng.
+If complex relational data does not fit the current field model, separate relationship entries or storage in the application's permission store may be needed. Not every IAM structure needs to be forced into the same user entry.
 
-### 12.2. Không sửa ý nghĩa lớp chuẩn để đáp ứng cục bộ
+### 12.2. Do not alter the meaning of standard classes to fit local needs
 
-Thay đổi định nghĩa của một OID chuẩn trong một môi trường có thể làm client tin rằng nó đang dùng cùng một schema trong khi ý nghĩa đã khác.
+Changing the definition of a standard OID in one environment can make clients believe they are using the same schema while the meaning has changed.
 
-Nên mở rộng bằng phần tử riêng có quản lý hoặc chọn cấu trúc đã hỗ trợ phù hợp. Giữ tài liệu ánh xạ và phiên bản để các connector biết hợp đồng đang dùng.
+Extensions should use separate managed elements or choose an already supported suitable structure. Maintain mapping documentation and versions so connectors know the active contract.
 
-Một schema được mở rộng tốt không chỉ “server cho ghi được”, mà còn để các bên hiểu cùng một giá trị theo cùng một cách.
+A well-extended schema does not just "let the server write," it also lets parties understand the same value in the same way.
 
-### 12.3. Tránh dùng cơ chế nới lỏng như giải pháp mặc định
+### 12.3. Avoid using relaxation mechanisms as a default solution
 
-Dùng `extensibleObject` hoặc tắt kiểm tra schema để xử lý mọi lỗi có thể che giấu thiếu sót trong mô hình.
+Using `extensibleObject` or turning off schema checking to handle every error can hide flaws in the model.
 
-`extensibleObject` không biến mọi tên field chưa định nghĩa thành thuộc tính hợp lệ và không xóa yêu cầu bắt buộc của các lớp khác. Cần hiểu chính xác cơ chế được nền tảng hỗ trợ trước khi sử dụng.
+`extensibleObject` does not turn every undefined field name into a valid attribute and does not remove required attributes from other classes. Exact platform-supported mechanisms must be understood before use.
 
-Nếu một client gửi field lạ, hướng xử lý nên là kiểm tra hợp đồng, ánh xạ và nhu cầu mở rộng thay vì mở rộng vô điều kiện quyền ghi hoặc cấu trúc dữ liệu.
+If a client sends an unfamiliar field, the proper approach is to check contracts, mappings, and extension needs instead of unconditionally opening up write permissions or data structures.
 
-## 13. Thay đổi schema theo từng giai đoạn
+## 13. Phased schema changes
 
-Một thay đổi tưởng nhỏ có thể ảnh hưởng dữ liệu đang có, connector, filter và quyền truy cập. Ví dụ thêm `MUST` có thể làm các entry cũ hoặc request cập nhật không còn đáp ứng hợp đồng.
+A seemingly small change can affect existing data, connectors, filters, and access permissions. For instance, adding `MUST` can cause old entries or update requests to fail the contract.
 
-Một quy trình thiết kế có thể gồm:
+A design process may include:
 
-| Giai đoạn | Việc cần làm |
+| Phase | Work to do |
 | --- | --- |
-| Khảo sát | Đọc schema, client và dữ liệu đang dùng |
-| Thiết kế | Chọn OID, tên, syntax, matching, cardinality và ACL |
-| Kiểm tra tương thích | Đánh giá dữ liệu cũ và các điểm tích hợp |
-| Mở rộng | Bổ sung định nghĩa và cơ chế đọc chịu được dữ liệu chưa có |
-| Bổ sung dữ liệu | Điền từ nguồn có thẩm quyền, kiểm tra xung đột |
-| Chuyển sử dụng | Đổi tra cứu hoặc quyết định sang dữ liệu mới theo phạm vi kiểm soát |
-| Đối soát | Kiểm tra các replica, consumer và quan hệ tham chiếu |
-| Dọn phần cũ | Chỉ bỏ khi không còn phụ thuộc và có kế hoạch phục hồi |
+| Discovery | Read schema, clients, and data currently in use |
+| Design | Choose OID, name, syntax, matching, cardinality, and ACLs |
+| Compatibility check | Evaluate legacy data and integration points |
+| Extension | Add definitions and read mechanisms tolerant of missing data |
+| Backfill data | Populate from authoritative sources, check conflicts |
+| Switch usage | Move lookups or decisions to new data within controlled scope |
+| Reconciliation | Check replicas, consumers, and referential relationships |
+| Cleanup | Remove old parts only when no dependencies remain and rollback plan exists |
 
-Đây là quy trình minh họa để lập kế hoạch, không phải yêu cầu mọi sản phẩm hỗ trợ thay schema động theo cùng một cách.
+This is an illustrative planning process, not a requirement that every product supports dynamic schema changes in the same way.
 
-### 13.1. Ví dụ chuyển từ DN sang mã liên kết ổn định
+### 13.1. Example: migrating from DN to a stable link code
 
-Ứng dụng cũ lưu DN làm khóa người dùng. Muốn dùng mã subject riêng, có thể:
+A legacy application stored DNs as user keys. To adopt a dedicated subject code, one can:
 
 ```text
-1. Định nghĩa field và auxiliary class phù hợp.
-2. Lập ánh xạ có bằng chứng giữa entry hiện hữu và subject.
-3. Ghi mã và lớp bổ trợ bằng thao tác đáp ứng trạng thái hợp lệ.
-4. Kiểm tra không trùng và không liên kết sai.
-5. Chuyển client sang tra cứu bằng khóa đã quản lý.
-6. Kiểm thử đổi tên, di chuyển, xóa và tạo lại entry.
+1. Define suitable field and auxiliary class.
+2. Establish evidence-backed mapping between existing entries and subjects.
+3. Write the code and auxiliary class using operations satisfying valid states.
+4. Check for no duplicates and no mis-linked accounts.
+5. Switch clients to look up by the managed key.
+6. Test entry rename, move, deletion, and recreation.
 ```
 
-Nếu lớp bổ trợ yêu cầu field, không nên triển khai thành các bước làm entry tạm thiếu thuộc tính bắt buộc. Cần chọn thao tác và thứ tự phù hợp khả năng server.
+If the auxiliary class requires a field, do not deploy in steps that leave entries temporarily missing required attributes. Operations and ordering fitting server capabilities must be chosen.
 
-Không tự suy ánh xạ chỉ từ email hoặc tên giống nhau. Dữ liệu nhập sai ở giai đoạn này có thể chuyển quyền giữa hai tài khoản.
+Do not automatically infer mappings solely from matching email or name. Badly ingested data at this stage can transfer permissions between two accounts.
 
-### 13.2. Thay đổi matching hoặc cardinality
+### 13.2. Changing matching or cardinality
 
-Chuyển từ nhiều giá trị sang một giá trị cần xử lý những entry đang có nhiều giá trị trước. Không để server tự bỏ phần còn lại mà chưa có quyết định nghiệp vụ.
+Switching from multi-valued to single-valued requires handling entries that currently have multiple values first. Do not let the server drop the remaining values without a business decision.
 
-Thay đổi cách so sánh có thể tạo các nhóm giá trị bị coi như tương đương hoặc làm truy vấn cũ đổi kết quả. Cần phân tích dữ liệu và các quy tắc uniqueness liên quan, không chỉ kiểm tra schema mới có cú pháp hợp lệ.
+Changing comparison rules can create groups of values treated as equivalent or alter results of existing queries. Data and related uniqueness rules must be analyzed, not just checking whether the new schema is syntactically valid.
 
-### 13.3. Tính nhất quán giữa các node
+### 13.3. Consistency across nodes
 
-Trong triển khai nhiều node, client ghi vào một nơi nhưng đọc hoặc failover sang nơi khác. Cần xác minh schema và dữ liệu cần thiết có mặt tại mọi điểm phục vụ liên quan theo cơ chế của nền tảng.
+In multi-node deployments, clients write to one place yet read or fail over to another. One must verify that required schema and data are present at all serving points per platform mechanisms.
 
-Không mặc định thay schema trên một node làm mọi replica đồng bộ ngay. Cơ chế phân phối schema, thứ tự cập nhật và khả năng rollback cần được kiểm tra riêng.
+Do not assume changing schema on one node synchronizes all replicas immediately. Schema distribution mechanisms, update order, and rollback capabilities must be checked separately.
 
-Rollback schema cũng không chỉ là xóa một định nghĩa. Entry hoặc client có thể đã phụ thuộc vào thuộc tính mới; cần kế hoạch xử lý dữ liệu và các tham chiếu đó.
+Schema rollback is also not just deleting a definition. Entries or clients may already depend on the new attribute; a plan is needed to handle that data and those references.
 
-## 14. Kiểm thử bằng cấu trúc và hành vi IAM
+## 14. Testing with structure and IAM behavior
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Entry có đủ class và thuộc tính bắt buộc | Được chấp nhận trong môi trường đã cấu hình |
-| Thiếu thuộc tính bắt buộc kế thừa | Không vượt kiểm tra chỉ vì lớp con không nhắc lại |
-| Gửi thuộc tính chưa định nghĩa | Được xử lý đúng theo schema, không tự tạo field |
-| Ghi nhiều giá trị vào field single-value | Không được lưu trái cardinality |
-| Hai entry trùng mã subject | Cơ chế uniqueness ngoài cardinality hoạt động theo phạm vi |
-| Người dùng tự sửa mã liên kết | Bị từ chối theo quyền cập nhật |
-| Giá trị khác nhau về chữ hoa/thường | Kết quả phù hợp matching và quy tắc chuẩn hóa đã chọn |
-| Ký tự đặc biệt trong tên hoặc filter | Được xử lý đúng ngữ cảnh, không làm đổi cấu trúc truy vấn |
-| Đổi DN của người dùng | Liên kết ứng dụng vẫn theo đúng định danh ổn định |
-| Xóa rồi tạo entry mới cùng DN | Không tự nhận dữ liệu và quyền của entry cũ |
-| Xóa thành viên cuối khỏi nhóm | Phù hợp schema nhóm và quy trình nghiệp vụ |
-| Di chuyển hoặc xóa thành viên | Các tham chiếu nhóm được cập nhật hoặc đối soát |
-| Connector gửi field sai ngữ nghĩa | Không được dùng cấp quyền chỉ vì server lưu được |
-| Client đọc trên replica | Schema và dữ liệu cần thiết đáp ứng thiết kế |
-| Đổi schema rồi rollback | Không bỏ sót entry, client hoặc quyền phụ thuộc |
+| Entry has complete classes and required attributes | Accepted in the configured environment |
+| Missing inherited required attribute | Does not pass checks merely because subclass omits repeating it |
+| Sending undefined attribute | Handled accurately per schema, does not auto-create field |
+| Writing multiple values into single-value field | Not stored violating cardinality |
+| Two entries share subject code | Uniqueness mechanism beyond cardinality operates per scope |
+| User tries to edit link code themselves | Rejected per update permissions |
+| Values differing in case | Results match chosen matching and normalization rules |
+| Special characters in names or filters | Handled in exact context without altering query structure |
+| User's DN changes | Application links still follow stable identifier |
+| Delete then recreate entry with same DN | Does not automatically receive old entry's data and permissions |
+| Removing last member from group | Fits group schema and business workflow |
+| Moving or deleting member | Group references are updated or reconciled |
+| Connector sends semantically wrong field | Not used to grant permissions just because server saved it |
+| Client reads on replica | Schema and required data satisfy design |
+| Schema change then rollback | Does not orphan entries, clients, or dependent permissions |
 
-Kiểm thử schema không thay cho kiểm thử quyền. Một ca ghi hợp lệ phải được chạy bằng actor phù hợp; một ca bị từ chối cần chứng minh đúng ranh giới đang bảo vệ, không chỉ do server ngừng hoạt động.
+Schema testing does not replace permission testing. Valid writes must run under appropriate actors; rejected cases must prove the intended boundary is protecting it, not just that the server went down.
 
-Nên kiểm tra cả thay đổi vào dữ liệu và tác động ở ứng dụng: danh tính nào được xác định, membership nào được dùng và quyền nào thay đổi. Điều đó giúp phát hiện lỗi mapping mà kiểm tra cú pháp không nhìn thấy.
+Both data changes and application impact should be tested: which identity is resolved, which memberships are used, and which permissions change. That helps uncover mapping bugs invisible to syntax checks.
 
-## 15. Chẩn đoán lỗi theo đúng lớp
+## 15. Diagnosing errors at the right layer
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| Server không biết tên thuộc tính | Schema được nạp chưa, tên hoặc OID có đúng không |
-| Entry vi phạm object class | Thuộc tính bắt buộc, thuộc tính được phép và chuỗi kế thừa |
-| Giá trị sai cú pháp | Kiểu dữ liệu và cách encode theo schema thực tế |
-| Field single-value bị ghi nhiều giá trị | Dữ liệu đầu vào và phép cập nhật |
-| Không tìm thấy entry cha hoặc base | DN, cây hiện hữu và phạm vi thao tác |
-| Không đủ quyền truy cập | Danh tính kết nối và ACL cho đúng entry/attribute |
-| Ghi được nhưng tìm không đúng | Matching, filter, base DN, cache và mapping |
-| Dữ liệu có trên node này nhưng không có node khác | Trạng thái triển khai và đồng bộ |
-| Schema hợp lệ nhưng ứng dụng cấp sai quyền | Nguồn thuộc tính, liên kết subject và chính sách IAM |
+| Server does not recognize attribute name | Is schema loaded, are name or OID correct |
+| Entry violates object class | Required attributes, permitted attributes, and inheritance chain |
+| Invalid syntax value | Data type and encoding per actual schema |
+| Single-value field written with multiple values | Input data and update operation |
+| Parent or base entry not found | DN, existing tree, and operation scope |
+| Insufficient access permissions | Connection identity and ACLs for exact entry/attribute |
+| Write succeeds yet search fails | Matching, filter, base DN, cache, and mapping |
+| Data present on this node yet missing on another | Deployment and synchronization state |
+| Valid schema yet application grants wrong permissions | Attribute source, subject links, and IAM policy |
 
-Không sửa mọi lỗi bằng cách dùng tài khoản quản trị hoặc bỏ kiểm tra schema. Điều đó có thể làm thao tác thành công trong thử nghiệm nhưng che mất lỗi mô hình hoặc quyền.
+Do not fix every error by using admin accounts or disabling schema checks. Doing so may make operations pass in tests while masking model or permission bugs.
 
-Khi điều tra, cần giữ thông tin lỗi đủ dùng nhưng tránh log mật khẩu bind, secret hoặc toàn bộ dữ liệu cá nhân không cần thiết.
+When investigating, keep sufficient error info while avoiding logging bind passwords, secrets, or unnecessary full personal data.
 
-## 16. Vận dụng trong hệ thống danh tính
+## 16. Applying in identity systems
 
-Directory schema là hợp đồng biểu diễn dữ liệu. Nó giúp server và client thống nhất loại entry, thuộc tính, cú pháp và cách so sánh.
+Directory schema is the data representation contract. It helps servers and clients agree on entry types, attributes, syntaxes, and comparison methods.
 
-Một thiết kế IAM còn phải giữ rõ định danh ổn định, nguồn có thẩm quyền và quyền sửa dữ liệu. Nhóm, email hoặc mã subject hợp lệ về schema chỉ trở thành đầu vào đáng tin khi có quy trình quản lý tương ứng.
+An IAM design must also keep stable identifiers, authoritative sources, and data edit permissions clear. Schema-valid groups, emails, or subject codes become trustworthy inputs only with corresponding governance processes.
 
-Khi thay đổi schema, hãy kiểm tra chuỗi tác động từ entry đến connector, cache, liên kết tài khoản và quyết định truy cập. Cách nhìn này giúp thư mục danh tính vừa có cấu trúc rõ ràng vừa hỗ trợ đúng vòng đời quyền của người dùng và workload.
+When modifying schema, check the impact chain from entries to connectors, caches, account links, and access decisions. This perspective keeps the identity directory both well-structured and supportive of the accurate permission lifecycle of users and workloads.

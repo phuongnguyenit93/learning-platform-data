@@ -1,18 +1,18 @@
-# Unit test policy: kiểm thử đơn vị các quy tắc phân quyền
+# Policy Unit Testing: Unit Testing Authorization Rules
 
-## 1. Mục tiêu của unit test policy
+## 1. Goals of Policy Unit Testing
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyền truy cập được quyết định dựa trên **subject (chủ thể), action (hành động), resource (tài nguyên) và context (ngữ cảnh)**. Một ứng dụng có thể xác thực token hoặc session thành công nhưng vẫn phải từ chối thao tác nếu chủ thể không đủ quyền. Chính sách có thể kết hợp **RBAC**, **ABAC**, quyền trên đối tượng, tenant và các điều kiện nghiệp vụ.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions are based on **subject, action, resource, and context**. An application may successfully authenticate a token or session, yet still must deny an operation if the subject lacks sufficient permissions. Policies may combine **RBAC**, **ABAC**, object-level permissions, tenant boundaries, and business conditions.
 
-**Unit test policy** là kiểm thử trực tiếp **logic đưa ra quyết định phân quyền** với bộ đầu vào kiểm soát được. Nó kiểm chứng rằng chính sách trả đúng `ALLOW`, `DENY` hoặc trạng thái lỗi khi thay đổi vai trò, thuộc tính, chủ sở hữu, tenant, action, trạng thái tài nguyên và ngữ cảnh. Unit test thường chạy nhanh, lặp lại được và không phụ thuộc server, HTTP, cơ sở dữ liệu hoặc Identity Provider thực.
+**Policy unit testing** directly tests the **authorization decision logic** against a controlled set of inputs. It verifies that the policy returns the correct `ALLOW`, `DENY`, or error state when roles, attributes, ownership, tenant, action, resource state, and context change. Unit tests typically run fast, are repeatable, and do not depend on a server, HTTP, database, or real Identity Provider.
 
-Ví dụ: một user có role `viewer` được đọc tài liệu `INTERNAL` của tenant mình, nhưng **không được** đọc tài liệu `RESTRICTED` khi chưa đạt mức MFA bắt buộc. Nếu lập trình viên vô tình đổi điều kiện `&&` thành `||`, chỉ một ca kiểm tra đường thành công có thể không phát hiện lỗi. Cần các ca đối chứng chứng minh từng điều kiện là bắt buộc.
+For example, a user with the `viewer` role can read an `INTERNAL` document belonging to their tenant, but **must not** read a `RESTRICTED` document without meeting the required MFA level. If a developer accidentally changes `&&` to `||`, a single happy-path test might miss the bug. Counterexample test cases are needed to prove that each condition is mandatory.
 
-Mục tiêu của bài học là thiết kế bộ unit test có khả năng **phát hiện thay đổi sai về quyền**, chứ không chỉ chạy qua các nhánh code. Phần sau xây dựng một chính sách ví dụ, thiết kế decision matrix, viết test tự động và thảo luận ranh giới giữa unit test và kiểm thử tích hợp.
+The goal of this lesson is to design a unit test suite capable of **detecting incorrect permission changes**, rather than merely executing code branches. The following sections build a sample policy, design a decision matrix, write automated tests, and discuss the boundary between unit testing and integration testing.
 
-## 2. Kiểm thử đúng tầng: authentication, policy và enforcement
+## 2. Testing at the Right Layer: Authentication, Policy, and Enforcement
 
-Các khâu trong xử lý quyền có trách nhiệm khác nhau:
+Each stage in authorization processing has distinct responsibilities:
 
 ```mermaid
 flowchart LR
@@ -22,58 +22,58 @@ flowchart LR
   E[Action + resource + context] --> D
   D -->|ALLOW / DENY / ERROR| F[Policy Enforcement Point]
   F --> G[API / service / repository]
-  D -.-> H[Unit tests cho logic policy]
-  F -.-> I[Integration tests cho chặn quyền]
+  D -.-> H[Unit tests for policy logic]
+  F -.-> I[Integration tests for enforcement]
 ```
 
-| Tầng | Câu hỏi cần xác minh | Kiểm thử phù hợp |
+| Layer | Question to Verify | Appropriate Testing |
 |---|---|---|
-| Authentication | Token/session có hợp lệ, danh tính có đáng tin không? | Unit test validator riêng và integration test luồng xác thực. |
-| **Policy Decision Point (PDP)** | Với `subject`, `action`, `resource`, `context` này, quyết định có đúng specification không? | **Unit test policy** với input xác định, không cần HTTP/DB. |
-| Policy Enforcement Point (PEP) | `DENY` và `ERROR` có thực sự chặn thao tác không? | Unit test adapter hoặc integration test middleware/service. |
-| Repository / data access | Dữ liệu có bị lộ nếu client đổi ID hay tenant không? | Integration/security test với dữ liệu thật hoặc test database. |
-| Audit và cache | Có ghi đúng policy version, invalidation khi quyền đổi không? | Kiểm thử tích hợp event/cache/collector và các tình huống stale. |
+| Authentication | Is the token/session valid and the identity trustworthy? | Dedicated validator unit tests and authentication flow integration tests. |
+| **Policy Decision Point (PDP)** | Given this `subject`, `action`, `resource`, and `context`, does the decision match the specification? | **Policy unit tests** with deterministic inputs, without needing HTTP/DB. |
+| Policy Enforcement Point (PEP) | Do `DENY` and `ERROR` actually block the operation? | Adapter unit tests or middleware/service integration tests. |
+| Repository / data access | Can data be leaked if a client alters an ID or tenant? | Integration/security tests against real data or a test database. |
+| Audit and cache | Are the policy version and invalidation recorded properly when permissions change? | Integration tests for events/cache/collector and stale-data scenarios. |
 
-**Giới hạn quan trọng:** một policy unit test trả `DENY` chính xác **không chứng minh** endpoint đã gọi policy hoặc repository đã lọc tenant. Đây là hai nhóm lỗi khác nhau. Tuy nhiên, unit test vẫn là lớp phòng vệ đầu tiên để ngăn hồi quy logic quyền khi thay đổi RBAC/ABAC.
+**Important limitation:** a policy unit test returning `DENY` correctly **does not prove** that the endpoint called the policy or that the repository filtered by tenant. These are two different classes of bugs. Nevertheless, unit tests remain the first line of defense to prevent authorization logic regressions when modifying RBAC/ABAC rules.
 
-## 3. Bắt đầu từ đặc tả hành vi, không bắt đầu từ hàm hiện có
+## 3. Start from Behavior Specifications, Not Existing Functions
 
-Trước khi viết `expect(...)`, chuyển yêu cầu nghiệp vụ thành **quy tắc có thể kiểm chứng độc lập**.
+Before writing `expect(...)`, translate business requirements into **independently verifiable rules**.
 
-Giả sử hệ thống tài liệu có chính sách `documents.read@v3`:
+Suppose a document system has the policy `documents.read@v3`:
 
-1. Chỉ đánh giá chủ thể đã xác thực, với tenant và quyền đã được server xác minh.
-2. Chỉ cho phép action `document:read` trên tài nguyên loại `document` có trạng thái `ACTIVE`.
-3. `subject.tenantId` phải bằng `resource.tenantId`.
-4. Chủ thể phải đang hoạt động và là **owner hoặc có role `viewer` trong tenant hiện hành**.
-5. Nếu tài liệu có classification `RESTRICTED`, chủ thể phải có `mfaLevel >= 2`.
-6. Không có rule cho phép hợp lệ thì mặc định `DENY`. Nếu thiếu dữ liệu cần thiết hoặc policy engine lỗi, trả `ERROR` để PEP **fail closed**; không tự cấp quyền.
+1. Evaluate only authenticated subjects whose tenant and permissions have been verified by the server.
+2. Allow only the `document:read` action on resources of type `document` with status `ACTIVE`.
+3. `subject.tenantId` must equal `resource.tenantId`.
+4. The subject must be active and be either the **owner or hold the `viewer` role in the current tenant**.
+5. If the document has classification `RESTRICTED`, the subject must have `mfaLevel >= 2`.
+6. If no valid allow rule matches, default to `DENY`. If required data is missing or the policy engine errors, return `ERROR` so the PEP **fails closed**; never grant access by default.
 
-Quy tắc thứ 4 là một nhánh `OR`, còn các điều kiện tenant, trạng thái và MFA là những nhánh `AND` bắt buộc. Đừng kiểm thử bằng chính chuỗi biểu thức đã dùng triển khai: nếu công thức triển khai sai, kỳ vọng tính từ cùng công thức cũng sai theo.
+Rule 4 is an `OR` branch, whereas the tenant, status, and MFA conditions are mandatory `AND` branches. Do not test using the exact same expression string used in the implementation: if the implementation formula is wrong, expectations derived from that same formula will also be wrong.
 
-### Decision table độc lập
+### Independent Decision Table
 
-| Ca | Subject | Action | Resource/context | Kỳ vọng |
+| Case | Subject | Action | Resource/context | Expected |
 |---|---|---|---|---|
-| D1 | `viewer`, tenant A, active | `document:read` | Tài liệu A, `ACTIVE`, `INTERNAL` | `ALLOW` |
-| D2 | `owner`, không có `viewer`, tenant A | `document:read` | Tài liệu của chính user, A, `ACTIVE` | `ALLOW` |
-| D3 | `viewer`, tenant A | `document:read` | Tài liệu tenant B | `DENY: TENANT_MISMATCH` |
-| D4 | Không phải owner, không có role `viewer` | `document:read` | Tài liệu A, `ACTIVE` | `DENY: PERMISSION_MISSING` |
-| D5 | `viewer`, tenant A, MFA cấp 1 | `document:read` | Tài liệu `RESTRICTED` | `DENY: MFA_REQUIRED` |
-| D6 | `viewer`, tenant A, MFA cấp 2 | `document:read` | Tài liệu `RESTRICTED` | `ALLOW` |
-| D7 | `owner`, tenant A | `document:delete` | Tài liệu A, `ACTIVE` | `DENY: ACTION_NOT_ALLOWED` |
-| D8 | `viewer`, tenant A | `document:read` | Tài liệu `ARCHIVED` | `DENY: RESOURCE_INACTIVE` |
-| D9 | Chủ thể đã bị khóa | `document:read` | Tài liệu A hợp lệ | `DENY: SUBJECT_INACTIVE` |
-| D10 | Không lấy được role/entitlement đáng tin | `document:read` | Tài liệu A hợp lệ | `ERROR: ENTITLEMENT_UNAVAILABLE` |
-| D11 | Metadata tài nguyên chưa có | `document:read` | `resource = null` | `ERROR: RESOURCE_METADATA_UNAVAILABLE` trong hợp đồng ví dụ |
+| D1 | `viewer`, tenant A, active | `document:read` | Tenant A document, `ACTIVE`, `INTERNAL` | `ALLOW` |
+| D2 | `owner`, without `viewer`, tenant A | `document:read` | User's own document, A, `ACTIVE` | `ALLOW` |
+| D3 | `viewer`, tenant A | `document:read` | Tenant B document | `DENY: TENANT_MISMATCH` |
+| D4 | Not owner, no `viewer` role | `document:read` | Tenant A document, `ACTIVE` | `DENY: PERMISSION_MISSING` |
+| D5 | `viewer`, tenant A, MFA level 1 | `document:read` | `RESTRICTED` document | `DENY: MFA_REQUIRED` |
+| D6 | `viewer`, tenant A, MFA level 2 | `document:read` | `RESTRICTED` document | `ALLOW` |
+| D7 | `owner`, tenant A | `document:delete` | Tenant A document, `ACTIVE` | `DENY: ACTION_NOT_ALLOWED` |
+| D8 | `viewer`, tenant A | `document:read` | `ARCHIVED` document | `DENY: RESOURCE_INACTIVE` |
+| D9 | Suspended/locked subject | `document:read` | Valid tenant A document | `DENY: SUBJECT_INACTIVE` |
+| D10 | Unable to retrieve trusted roles/entitlements | `document:read` | Valid tenant A document | `ERROR: ENTITLEMENT_UNAVAILABLE` |
+| D11 | Resource metadata unavailable | `document:read` | `resource = null` | `ERROR: RESOURCE_METADATA_UNAVAILABLE` per example contract |
 
-**Lưu ý:** `resource = null` có thể được ứng dụng thực tế ánh xạ sang `404` và không gọi PDP, thay vì `ERROR`. Ở đây `ERROR` chỉ là **hợp đồng của hàm đánh giá ví dụ** khi đầu vào bắt buộc chưa có. Cần định nghĩa và thử đúng hợp đồng thật; không áp đặt một mã kết quả duy nhất cho mọi hệ thống.
+**Note:** `resource = null` may be mapped by a real application to `404` without invoking the PDP, rather than returning `ERROR`. Here, `ERROR` is simply the **contract of the example evaluation function** when required inputs are unavailable. Define and test against the actual contract; do not force a single result code across all systems.
 
-## 4. Xác định đầu vào và đầu ra để kiểm thử thuần túy
+## 4. Define Inputs and Outputs for Pure Testing
 
-Một PDP dễ test khi hàm `evaluate` gần với **pure function**: cùng đầu vào, cùng policy version thì ra cùng kết quả; không tự gọi thời gian hệ thống, DB, mạng hoặc cache trong lúc tính quyết định. Dữ liệu role/group, resource và context đã được resolver chuẩn bị từ nguồn tin cậy trước khi gọi.
+A PDP is easy to test when the `evaluate` function behaves like a **pure function**: given the same inputs and the same policy version, it produces the same output without calling the system clock, DB, network, or cache during evaluation. Role/group, resource, and context data are prepared by resolvers from trusted sources beforehand.
 
-Hàm minh họa dưới đây dùng TypeScript; các mã `reasonCode` là quy ước của bài, không phải các mã cố định của mọi policy engine.
+The illustration below uses TypeScript; the `reasonCode` values are conventions of this lesson, not fixed codes across all policy engines.
 
 ```ts
 // document-read-policy.ts
@@ -147,13 +147,13 @@ export function evaluateDocumentRead(input: EvaluationInput): Decision {
 }
 ```
 
-Đây là **policy tối giản để học cách test**. Trong production phải validate đầu vào runtime (kiểu, tenant, ID, `mfaLevel`, classification), xác minh entitlement với tenant tương ứng, kiểm soát phiên bản dữ liệu và xử lý lỗi resolver. Một `Subject` TypeScript đúng kiểu **không bảo đảm** object JSON chưa tin cậy ngoài runtime thực sự hợp lệ. Policy cho service account, admin ngoại lệ, delegated access hoặc quyền ACL có thể cần các rule khác.
+This is a **minimal policy for learning how to write tests**. In production, you must validate inputs at runtime (types, tenant, ID, `mfaLevel`, classification), verify entitlements against the corresponding tenant, control data versions, and handle resolver errors. A well-typed TypeScript `Subject` **does not guarantee** that an untrusted JSON object at runtime is actually valid. Policies for service accounts, break-glass admins, delegated access, or ACL permissions may require different rules.
 
-Điểm tích cực của thiết kế này là test không phải mock token validator, HTTP response hay cơ sở dữ liệu. Khi unit test chỉ dùng input thuần túy, sai khác phản ánh trực tiếp logic phân quyền hoặc đặc tả test.
+The advantage of this design is that tests do not need to mock token validators, HTTP responses, or databases. When unit tests use pure inputs, any discrepancy directly reflects either the authorization logic or the test specification.
 
-## 5. Viết unit test bằng Vitest: xác nhận cả ALLOW và DENY
+## 5. Writing Unit Tests with Vitest: Verifying Both ALLOW and DENY
 
-Mã sau minh họa việc tổ chức test theo ma trận đã lập. Các object fixture được tạo mới cho mỗi trường hợp, tránh test này vô tình thay đổi dữ liệu của test khác.
+The code below demonstrates organizing tests according to the established matrix. Fixture objects are created fresh for each test case to avoid accidentally mutating data across tests.
 
 ```ts
 // document-read-policy.test.ts
@@ -175,7 +175,7 @@ function validInput(): EvaluationInput {
       id: "doc-42",
       type: "document",
       tenantId: "tenant-A",
-      ownerId: "user-2", // viewer được đọc dù không phải owner
+      ownerId: "user-2", // viewer can read even without being the owner
       status: "ACTIVE",
       classification: "INTERNAL"
     },
@@ -184,7 +184,7 @@ function validInput(): EvaluationInput {
 }
 
 describe("documents.read@v3", () => {
-  it("cho viewer trong cùng tenant đọc tài liệu INTERNAL", () => {
+  it("allows viewer in the same tenant to read INTERNAL document", () => {
     const result = evaluateDocumentRead(validInput());
     expect(result).toMatchObject({
       effect: "ALLOW",
@@ -193,14 +193,14 @@ describe("documents.read@v3", () => {
     });
   });
 
-  it("cho owner đọc ngay cả khi không có role viewer", () => {
+  it("allows owner to read even without viewer role", () => {
     const input = validInput();
     input.subject!.roles = [];
     input.resource!.ownerId = "user-1";
     expect(evaluateDocumentRead(input).effect).toBe("ALLOW");
   });
 
-  it("từ chối truy cập chéo tenant dù là viewer", () => {
+  it("denies cross-tenant access even for viewer", () => {
     const input = validInput();
     input.resource!.tenantId = "tenant-B";
     expect(evaluateDocumentRead(input)).toMatchObject({
@@ -208,7 +208,7 @@ describe("documents.read@v3", () => {
     });
   });
 
-  it("từ chối khi không là owner và không có role", () => {
+  it("denies when neither owner nor role holder", () => {
     const input = validInput();
     input.subject!.roles = [];
     expect(evaluateDocumentRead(input)).toMatchObject({
@@ -216,7 +216,7 @@ describe("documents.read@v3", () => {
     });
   });
 
-  it("RESTRICTED yêu cầu MFA mức 2, kể cả khi là owner", () => {
+  it("RESTRICTED requires MFA level 2, even for owner", () => {
     const input = validInput();
     input.resource!.classification = "RESTRICTED";
     input.resource!.ownerId = "user-1";
@@ -229,7 +229,7 @@ describe("documents.read@v3", () => {
   });
 
   it.each(["document:delete", "document:update", "report:export"])(
-    "không cho action %s sử dụng policy đọc",
+    "denies action %s under the read policy",
     action => {
       const input = validInput();
       input.action = action;
@@ -237,19 +237,19 @@ describe("documents.read@v3", () => {
     }
   );
 
-  it("từ chối tài liệu ARCHIVED", () => {
+  it("denies ARCHIVED document", () => {
     const input = validInput();
     input.resource!.status = "ARCHIVED";
     expect(evaluateDocumentRead(input).effect).toBe("DENY");
   });
 
-  it("từ chối subject không còn active", () => {
+  it("denies inactive subject", () => {
     const input = validInput();
     input.subject!.active = false;
     expect(evaluateDocumentRead(input).reasonCode).toBe("SUBJECT_INACTIVE");
   });
 
-  it("trả ERROR khi không biết entitlement, không cấp quyền", () => {
+  it("returns ERROR when entitlements are unknown, without granting access", () => {
     const input = validInput();
     input.entitlementsKnown = false;
     expect(evaluateDocumentRead(input)).toMatchObject({
@@ -257,7 +257,7 @@ describe("documents.read@v3", () => {
     });
   });
 
-  it("trả ERROR nếu metadata bắt buộc không khả dụng", () => {
+  it("returns ERROR if required metadata is unavailable", () => {
     const input = validInput();
     input.resource = null;
     expect(evaluateDocumentRead(input).effect).toBe("ERROR");
@@ -265,79 +265,79 @@ describe("documents.read@v3", () => {
 });
 ```
 
-**Điểm cần lưu ý khi đọc code:** `roles` trong type được khai báo `readonly string[]` nên test thay **toàn bộ mảng** (`roles = []`), không sửa phần tử trên mảng bất biến. Dấu `!` trong test báo cho TypeScript rằng fixture chắc chắn có `subject`/`resource`; trong production phải kiểm tra giá trị trước khi dùng.
+**Notes when reading the code:** `roles` in the type is declared as `readonly string[]`, so tests replace **the entire array** (`roles = []`) rather than mutating elements on an immutable array. The `!` operator in tests tells TypeScript that the fixture definitely contains `subject`/`resource`; in production, you must check values before using them.
 
-Không nhất thiết phải assert mọi trường của object quyết định ở mọi test. Hãy kiểm tra **hành vi và mã lý do quan trọng** để tránh test quá gắn với chi tiết triển khai, nhưng cũng phải kiểm chứng `policyVersion`/`policyId` khi chúng là hợp đồng audit hoặc cache.
+It is not necessary to assert every field of the decision object in every test. Verify **behavior and key reason codes** to avoid coupling tests too tightly to implementation details, while still validating `policyVersion`/`policyId` when they are part of the audit or cache contract.
 
-## 6. Phân loại ca kiểm thử để không bỏ sót điều kiện
+## 6. Categorizing Test Cases to Avoid Missing Conditions
 
-Một bộ test tốt thường có nhiều lớp ca độc lập, thay vì một test rất dài với tất cả trạng thái:
+A solid test suite usually has multiple independent categories of test cases rather than one long test covering every state:
 
-| Nhóm | Cách tạo ca | Sai sót có thể bắt được |
+| Category | How to Construct Cases | Defects It Can Catch |
 |---|---|---|
-| **Positive path** | Một owner hợp lệ, một viewer hợp lệ, MFA đúng ngưỡng | Policy quá chặt làm từ chối thao tác chính đáng. |
-| **Negative path** | Thiếu role, tenant khác, action khác, resource bị khóa | Policy quá rộng hoặc quên điều kiện bắt buộc. |
-| **Boundary values** | MFA `1` và `2`, role rỗng, object owner khác | Dùng sai `>`/`>=`, điều kiện `OR`/`AND`. |
-| **Cross-tenant** | User thuộc tenant A, resource B; role chỉ có ở tenant khác | BOLA/IDOR hoặc tái sử dụng role sai phạm vi. |
-| **Missing/unknown** | Entitlement không đọc được, metadata thiếu, policy lỗi | Tự cấp quyền khi dữ liệu không chắc chắn. |
-| **Policy composition** | Một `DENY` tường minh và một rule `ALLOW` cùng khớp | Sai thuật toán tổng hợp rule hoặc bỏ qua deny-overrides. |
-| **Change regression** | Policy cũ/mới trên cùng tập ca độc lập | Mở rộng quyền ngoài dự kiến khi cập nhật chính sách. |
+| **Positive path** | Valid owner, valid viewer, MFA meeting threshold | Overly restrictive policy denying legitimate operations. |
+| **Negative path** | Missing role, different tenant, wrong action, locked resource | Overly permissive policy or forgotten mandatory conditions. |
+| **Boundary values** | MFA `1` and `2`, empty roles, different object owner | Incorrect `>`/`>=` comparison, `OR`/`AND` logic mistakes. |
+| **Cross-tenant** | User in tenant A, resource in B; role only exists in another tenant | BOLA/IDOR or mis-scoped role reuse. |
+| **Missing/unknown** | Unreadable entitlements, missing metadata, policy error | Granting access by default when data is uncertain. |
+| **Policy composition** | Explicit `DENY` and `ALLOW` rules matching simultaneously | Wrong rule-combining algorithm or bypassed deny-overrides. |
+| **Change regression** | Old/new policy evaluated on the same independent test set | Unintended permission expansion during policy updates. |
 
-### 6.1. Một thay đổi, một kỳ vọng
+### 6.1. One Change, One Expectation
 
-Khi test `TENANT_MISMATCH`, giữ các điều kiện khác hợp lệ rồi chỉ thay resource tenant. Nếu đồng thời bỏ role và đổi action, một kết quả `DENY` có thể do bất kỳ lý do nào: test không chứng minh kiểm tra tenant có tồn tại. Tương tự, khi test MFA phải để subject hợp lệ về role/owner, trạng thái và tenant.
+When testing `TENANT_MISMATCH`, keep all other conditions valid and change only the resource tenant. If you simultaneously remove the role and change the action, a `DENY` result could be caused by any reason: the test does not prove that the tenant check actually exists. Similarly, when testing MFA, the subject must be valid with respect to role/owner, status, and tenant.
 
-Kỹ thuật này tương tự phân vùng tương đương và kiểm thử giá trị biên, nhưng cần chú ý **các kết hợp điều kiện** vì một nhánh `ALLOW` khác có thể che lỗi.
+This technique resembles equivalence partitioning and boundary value testing, but requires paying attention to **condition combinations** because another `ALLOW` branch can mask a bug.
 
-### 6.2. Quyền trên từng đối tượng
+### 6.2. Object-Level Permissions
 
-Role `viewer` có thể cho phép đọc một tập tài liệu, còn policy khác chỉ cho phép khi subject là owner hoặc được chia sẻ object. Hãy lập fixture cho **hai resource cùng loại nhưng khác owner/ACL**; giữ nguyên subject và action. Nếu kết quả giống nhau khi lẽ ra phải khác, đó là dấu hiệu bỏ sót kiểm tra đối tượng.
+A `viewer` role might grant read access to a set of documents, while another policy allows access only when the subject is the owner or has an object share. Create fixtures for **two resources of the same type with different owners/ACLs** while keeping the subject and action unchanged. If the results are identical when they should differ, that indicates a missing object-level check.
 
-Không lấy `ownerId` hoặc `tenantId` từ request body để tạo fixture “đúng” cho cả policy và expected result. Trong môi trường thật, metadata phải đến từ repository/authorization resolver tin cậy; unit test policy giả định resolver đã làm đúng, còn integration test phải kiểm tra việc nối các thành phần.
+Do not take `ownerId` or `tenantId` from the request body to construct "matching" fixtures for both the policy and expected results. In a real environment, metadata must come from a trusted repository/authorization resolver; policy unit tests assume the resolver works correctly, while integration tests verify the wiring between components.
 
-### 6.3. Thiếu dữ liệu và trạng thái lỗi
+### 6.3. Missing Data and Error States
 
-Phân biệt ba tình huống:
+Distinguish three situations:
 
-- **Điều kiện đã biết và không đạt** → `DENY` với reason code rõ ràng.
-- **Không có rule cho phép phù hợp** → `DENY` theo default deny.
-- **Không xác định được vì dữ liệu/phép đánh giá lỗi** → `ERROR` hoặc `INDETERMINATE` theo hợp đồng; PEP chặn, log lỗi kỹ thuật riêng.
+- **Known condition is not met** → `DENY` with a clear reason code.
+- **No matching allow rule** → `DENY` via default deny.
+- **Undeterminable due to data/evaluation error** → `ERROR` or `INDETERMINATE` per contract; PEP blocks access and logs technical errors separately.
 
-Không viết test mong `ALLOW` khi lookup role timeout và service phải **fail closed**. Cũng không gộp lỗi hệ thống vào `ROLE_MISSING` nếu audit cần phân biệt lỗi quyền với lỗi tra cứu entitlement.
+Do not write tests expecting `ALLOW` when role lookup times out and the service must **fail closed**. Nor should you lump system errors into `ROLE_MISSING` if auditing needs to distinguish permission denials from entitlement lookup failures.
 
-## 7. Test policy có nhiều rule và thứ tự ưu tiên
+## 7. Testing Multi-Rule Policies and Precedence
 
-Khi policy gồm nhiều rule, việc đánh giá từng matcher đúng vẫn chưa đủ. Cần kiểm thử thuật toán **kết hợp quyết định**: deny-overrides, permit-overrides, first-applicable hoặc cơ chế riêng tùy ngôn ngữ chính sách. Không tự mặc định mọi engine đều xử lý giống nhau.
+When a policy contains multiple rules, verifying each matcher individually is not enough. You must test the **decision-combining algorithm**: deny-overrides, permit-overrides, first-applicable, or custom mechanisms depending on the policy language. Do not assume all engines behave identically.
 
-Giả sử hệ thống tài liệu quy định **khóa tài khoản (explicit deny) luôn có ưu tiên hơn quyền theo owner**. Ta cần ca kiểm tra:
+Suppose the document system specifies that **account suspension (explicit deny) always takes precedence over owner permissions**. We need a test case:
 
 ```text
-Rule A: ALLOW nếu subject là owner của document
-Rule B: DENY nếu subject bị suspended
+Rule A: ALLOW if subject is the owner of the document
+Rule B: DENY if subject is suspended
 Combining algorithm: DENY_OVERRIDES
 
 subject = owner AND suspended
 expected final decision = DENY
 ```
 
-Nếu unit test chỉ kiểm tra từng rule thì cả A và B đều đúng, nhưng aggregator có thể chọn `ALLOW` sai. Test cần gọi **entrypoint tổng hợp** với hai rule cùng áp dụng và so sánh `DENY` như yêu cầu nghiệp vụ. Một rule trả `NOT_APPLICABLE` không nên bị coi nhầm là `ALLOW`; lỗi parse/lookup phải có ngữ nghĩa rõ ràng.
+If unit tests check only individual rules, both A and B pass, yet the aggregator might still erroneously pick `ALLOW`. Tests must invoke the **combining entrypoint** with both rules applicable and assert `DENY` per business requirements. A rule returning `NOT_APPLICABLE` must not be misinterpreted as `ALLOW`; parse/lookup errors must have clear semantics.
 
-**Đặc tả phải nhất quán:** nếu hệ thống quy định explicit deny chỉ áp dụng cho một action/resource nhất định, test phải bao gồm đúng phạm vi đó. “Deny luôn thắng” là ví dụ chính sách ở đây, không phải một quy tắc tự động của mọi policy engine.
+**Specifications must be consistent:** if the system states that an explicit deny applies only to specific actions/resources, tests must cover that exact scope. "Deny always wins" is an example policy here, not an automatic rule across every policy engine.
 
-## 8. Table-driven, property-based và mutation testing
+## 8. Table-Driven, Property-Based, and Mutation Testing
 
-### Table-driven tests
+### Table-Driven Tests
 
-Khi policy có hàng chục ca, test bảng giúp dễ kiểm tra bao phủ. Tách **kỳ vọng** do người thiết kế chính sách định nghĩa khỏi hàm đang được kiểm thử:
+When a policy has dozens of cases, table-driven tests make coverage easy to verify. Keep **expectations** defined by the policy designer separate from the function under test:
 
 ```ts
 import { it, expect } from "vitest";
 import { evaluateDocumentRead } from "./document-read-policy";
 
 const cases = [
-  { name: "viewer hợp lệ", role: "viewer", sameTenant: true, expected: "ALLOW" },
-  { name: "thiếu role", role: "none", sameTenant: true, expected: "DENY" },
-  { name: "khác tenant", role: "viewer", sameTenant: false, expected: "DENY" }
+  { name: "valid viewer", role: "viewer", sameTenant: true, expected: "ALLOW" },
+  { name: "missing role", role: "none", sameTenant: true, expected: "DENY" },
+  { name: "different tenant", role: "viewer", sameTenant: false, expected: "DENY" }
 ] as const;
 
 it.each(cases)("$name", ({ role, sameTenant, expected }) => {
@@ -364,11 +364,11 @@ it.each(cases)("$name", ({ role, sameTenant, expected }) => {
 });
 ```
 
-### Property-based tests
+### Property-Based Tests
 
-Ngoài các ví dụ cố định, có thể dùng công cụ như `fast-check` để tạo nhiều input hợp lệ và kiểm tra **bất biến bảo mật**: khi resource thuộc tenant khác, bất kể user có role gì, quyết định đều không được `ALLOW`; khi action không phải `document:read`, quyết định không được `ALLOW`. Đừng tạo toàn bộ expected result bằng cách sao chép biểu thức từ hàm `evaluate`, vì như vậy cả hai cùng mắc một lỗi.
+Beyond fixed examples, tools like `fast-check` can generate many valid inputs to verify **security invariants**: when a resource belongs to another tenant, regardless of what roles the user holds, the decision must never be `ALLOW`; when the action is not `document:read`, the decision must never be `ALLOW`. Do not generate the entire expected result by copying expressions from `evaluate`, as both would then share the same bug.
 
-Ví dụ bất biến ở dạng pseudocode:
+Invariant examples in pseudocode:
 
 ```text
 for each valid subject, valid resource, allowed role combination:
@@ -380,13 +380,13 @@ for each valid subject and resource:
     assert evaluate(subject, action, resource).effect != ALLOW
 ```
 
-### Mutation testing
+### Mutation Testing
 
-Mutation testing cố tình sửa nhỏ logic như đổi `&&` thành `||`, `>= 2` thành `> 2`, bỏ kiểm tra tenant hoặc xóa default deny. Nếu test vẫn xanh, bộ test đang thiếu khả năng phát hiện một biến thể lỗi. Đây là công cụ hữu ích khi policy phức tạp hoặc ảnh hưởng quyền nhạy cảm, nhưng cần chọn mutation có ý nghĩa và đánh giá các mutation tương đương không thay đổi hành vi.
+Mutation testing intentionally introduces small logic changes such as turning `&&` into `||`, `>= 2` into `> 2`, removing the tenant check, or deleting the default deny. If tests remain green, the suite lacks detection capability for a faulty variant. This is a useful tool when policies are complex or govern sensitive permissions, though meaningful mutations must be chosen and equivalent mutations that do not alter behavior must be evaluated.
 
-## 9. Cố định thời gian, context và phiên bản để test có thể lặp lại
+## 9. Fixing Time, Context, and Versions for Repeatable Tests
 
-Các điều kiện ABAC thường phụ thuộc thời gian (`businessHours`, `sessionAge`), mức MFA, IP, khu vực hoặc trạng thái thiết bị. Nếu policy tự gọi `Date.now()` hoặc truy vấn mạng bên trong, unit test dễ không ổn định. Thay vì vậy, đưa `now`, `mfaVerifiedAt`, `sessionAssuranceLevel` hoặc các thuộc tính đã xác minh vào `context`.
+ABAC conditions frequently depend on time (`businessHours`, `sessionAge`), MFA level, IP, region, or device posture. If a policy calls `Date.now()` or queries the network internally, unit tests easily become flaky. Instead, pass `now`, `mfaVerifiedAt`, `sessionAssuranceLevel`, or verified attributes into `context`.
 
 ```ts
 type Context = {
@@ -401,42 +401,42 @@ function hasRecentMfa(context: Context): boolean {
 }
 ```
 
-Với yêu cầu MFA trong 5 phút, cần ít nhất các ca **đúng 5 phút** (cho phép theo quy ước `<=`), **5 phút 1 ms** (không cho phép), thời điểm xác minh ở tương lai bất thường và giá trị không có. Quy tắc `age >= 0` tránh vô tình coi thời gian tương lai là “vừa xác minh” do đồng hồ không hợp lệ. Nếu hệ thống cho phép clock skew, phải định nghĩa rõ giới hạn và kiểm thử theo giới hạn đó.
+For a 5-minute MFA freshness requirement, include at least cases at **exactly 5 minutes** (allowed per `<=`), **5 minutes 1 ms** (disallowed), an anomalous future verification timestamp, and a missing value. The `age >= 0` rule prevents accidentally treating a future timestamp as "recently verified" due to an invalid clock. If the system permits clock skew, clearly define the tolerance and test against those bounds.
 
-**Policy version:** khi `documents.read@v4` thêm điều kiện mới, nên giữ các **golden cases** đặc trưng cho `v3`, thêm decision matrix cho `v4`, rồi so sánh danh sách `ALLOW -> DENY` và `DENY -> ALLOW`. Kết quả khác biệt cần có lý do nghiệp vụ. Test tên `works with v4` mà chỉ assert không có exception sẽ không bảo vệ quyền.
+**Policy versions:** when `documents.read@v4` adds new conditions, preserve **golden cases** representative of `v3`, add the decision matrix for `v4`, and compare the `ALLOW -> DENY` and `DENY -> ALLOW` diffs. Any differences must have a business justification. A test named `works with v4` that only asserts no exception was thrown will not protect permissions.
 
-## 10. Lỗi test thường khiến hệ thống vẫn có lỗ hổng
+## 10. Common Testing Mistakes That Leave Vulnerabilities Open
 
-| Lỗi khi viết test | Vì sao nguy hiểm | Cách sửa |
+| Testing Mistake | Why It Is Dangerous | How to Fix |
 |---|---|---|
-| Chỉ thử user có role `admin` được `ALLOW` | Bỏ sót các đường từ chối, mở quyền và truy cập chéo tenant. | Có nhiều ca `DENY` độc lập cho action, tenant, object, trạng thái, MFA. |
-| Dùng cùng thuật toán để tính expected | Test và production cùng sai ở một điều kiện. | Expected lấy từ đặc tả và ma trận do reviewer xác nhận. |
-| Thay nhiều điều kiện trong một ca `DENY` | Test vẫn xanh dù một kiểm tra bị xóa. | Một ca thay một điều kiện; kiểm tra `reasonCode` khi có hợp đồng. |
-| Mock luôn `canAccess = true` | Không kiểm tra logic phân quyền thực. | Gọi trực tiếp policy evaluator với fixture có ý nghĩa. |
-| Chỉ assert HTTP `403` | Không biết `DENY` do policy hay lỗi khác; thiếu unit test logic. | Kiểm thử PDP riêng và integration test HTTP/enforcement riêng. |
-| Chỉ assert `policy.evaluate()` trả `DENY` | Endpoint vẫn có thể bỏ qua PEP hoặc trả dữ liệu trước khi kiểm tra. | Thêm integration/security tests cho API, background job, repository. |
-| Dùng role của mọi tenant trộn chung | Unit test có thể vô tình hợp thức hóa cross-tenant access. | Dữ liệu role/entitlement có phạm vi rõ, test quyền tenant A trên resource B. |
-| Test phụ thuộc DB/clock/network thật | Dễ flaky và khó tái lập nguyên nhân. | Tách resolver khỏi evaluator; truyền snapshot/context, fake clock. |
-| Lỗi resolver bị convert thành user thiếu role | Che giấu outage và loại bỏ tín hiệu `ERROR`. | Phân biệt `DENY` và `ERROR`, thử fail-closed tại PEP. |
-| Cache decision không được xét trong kiểm thử | Sau thay owner/role vẫn dùng `ALLOW` stale. | Test invalidation/versioning và kiểm thử tích hợp cache theo hợp đồng thu hồi. |
+| Testing only that an `admin` user gets `ALLOW` | Misses deny paths, over-privilege, and cross-tenant access. | Include multiple independent `DENY` cases for action, tenant, object, status, MFA. |
+| Using the same algorithm to compute expected results | Both test and production share the same bug in a condition. | Derive expectations from specifications and reviewer-approved matrices. |
+| Changing multiple conditions in one `DENY` case | Test stays green even if a check is deleted. | Change one condition per case; assert `reasonCode` when part of the contract. |
+| Always mocking `canAccess = true` | Fails to test actual authorization logic. | Call the policy evaluator directly with meaningful fixtures. |
+| Asserting only HTTP `403` | Unclear if `DENY` came from policy or another error; lacks logic unit tests. | Test PDP separately and HTTP/enforcement integration separately. |
+| Asserting only that `policy.evaluate()` returns `DENY` | Endpoint might still skip the PEP or return data before checking. | Add integration/security tests for APIs, background jobs, and repositories. |
+| Mixing roles from all tenants together | Unit tests may accidentally validate cross-tenant access. | Scope role/entitlement data clearly; test tenant A permissions on resource B. |
+| Tests depending on real DB/clock/network | Prone to flakiness and hard to reproduce root causes. | Separate resolvers from evaluators; pass snapshots/context and a fake clock. |
+| Converting resolver errors into a user lacking roles | Masks outages and hides `ERROR` signals. | Distinguish `DENY` from `ERROR`; test fail-closed behavior at the PEP. |
+| Ignoring cached decisions in tests | Stale `ALLOW` persists after owner/role changes. | Test invalidation/versioning and cache integration per revocation contract. |
 
-## 11. Ranh giới giữa unit test policy và kiểm thử bảo mật thực tế
+## 11. Boundary Between Policy Unit Tests and Real Security Testing
 
-Các lỗ hổng **BOLA/IDOR** (thay ID đối tượng để xem dữ liệu của người khác) và **BFLA** (gọi chức năng đặc quyền bị ẩn trên UI) có thể xuất hiện dù mọi unit test evaluator đều đúng. Lý do thường là endpoint không gọi PEP, middleware được áp dụng thiếu hoặc repository không lọc tenant.
+**BOLA/IDOR** (swapping object IDs to view another user's data) and **BFLA** (invoking privileged functions hidden in the UI) vulnerabilities can occur even when every evaluator unit test passes. Typical causes are endpoints not calling the PEP, incomplete middleware registration, or repositories failing to filter by tenant.
 
-Do đó, sau khi unit test đã chứng minh logic policy, cần một bộ kiểm thử **tích hợp** độc lập:
+Therefore, after unit tests verify policy logic, an independent **integration** suite is needed:
 
-1. Gọi API bằng hai tài khoản thực trong các tenant khác nhau; thử ID tài nguyên thuộc cùng tenant nhưng của owner khác và tài nguyên thuộc tenant khác.
-2. Gọi trực tiếp endpoint `delete`, `approve`, `export`, `bulk`, background job hoặc WebSocket handler mà không đi qua giao diện.
-3. Kiểm tra HTTP status, **nội dung trả về** và trạng thái DB: một `403` sau khi đã thay đổi dữ liệu là thất bại.
-4. Thử quyền/ACL/role thay đổi giữa quyết định và cập nhật (TOCTOU), xác nhận query/transaction còn bảo vệ điều kiện lúc dùng dữ liệu.
-5. Kiểm tra audit event có subject/action/resource/tenant, reason code và policy version; xác minh quyết định cache cũ không được sử dụng khi quyền bị thu hồi.
+1. Call APIs with two real accounts in different tenants; try resource IDs in the same tenant owned by another user and resources in another tenant.
+2. Directly invoke `delete`, `approve`, `export`, `bulk`, background job, or WebSocket handler endpoints without going through the UI.
+3. Verify HTTP status, **response payload**, and DB state: a `403` returned after data has already been modified is a failure.
+4. Test permission/ACL/role changes between decision and update (TOCTOU), confirming queries/transactions still enforce conditions at data-use time.
+5. Check audit events for subject/action/resource/tenant, reason code, and policy version; verify stale cached decisions are not used once permissions are revoked.
 
-Các kiểm thử này có độ trễ cao hơn unit test và thường cần database/test environment, nên chúng bổ sung cho unit test, chứ không nên kéo mạng/DB vào mọi test của hàm thuần túy. Ở luồng xử lý production, **PEP trên server phải chặn `DENY` và `ERROR`**, ngay cả khi frontend đã kiểm soát quyền hiển thị.
+These tests have higher latency than unit tests and typically require a database/test environment, so they complement unit tests rather than pulling network/DB dependencies into every pure-function test. In production execution paths, **the server-side PEP must block both `DENY` and `ERROR`**, even when the frontend controls UI visibility.
 
-## 12. Bài thực hành: phát hiện test thiếu trường hợp
+## 12. Hands-On Exercise: Detecting Missing Test Cases
 
-Một policy cho phép sửa tài liệu theo điều kiện:
+A policy allows editing a document under these conditions:
 
 ```text
 subject.active
@@ -446,26 +446,26 @@ AND action == "document:update"
 AND resource.status == "DRAFT"
 ```
 
-Nhóm phát triển chỉ có hai test:
+The development team only has two tests:
 
 ```text
-T1: owner + editor, đúng tenant, tài liệu DRAFT  => ALLOW
-T2: user lạ, sai tenant, tài liệu ARCHIVED         => DENY
+T1: owner + editor, matching tenant, DRAFT document  => ALLOW
+T2: unknown user, wrong tenant, ARCHIVED document   => DENY
 ```
 
-**Câu hỏi:** hai test này còn thiếu những gì? Nếu có lỗi `OR` thay cho `AND` ở phần tenant, test nào phát hiện được?
+**Question:** What are these two tests missing? If an `OR` bug replaced `AND` on the tenant check, which test would catch it?
 
-**Gợi ý lời giải:** T1 đồng thời thỏa cả owner và editor nên chưa chứng minh từng nhánh OR hoạt động độc lập. T2 vi phạm nhiều điều kiện cùng lúc nên chưa chứng minh kiểm tra tenant hoặc status thực sự có hiệu lực. Cần bổ sung: owner không có role editor vẫn `ALLOW`; editor không phải owner vẫn `ALLOW`; user sai tenant nhưng là owner hoặc editor của đối tượng giả lập vẫn `DENY`; user đúng tenant, có quyền nhưng resource `ARCHIVED` vẫn `DENY`; user đúng tenant và resource `DRAFT` nhưng action khác `document:update` vẫn `DENY`; subject bị khóa vẫn `DENY`; lỗi tải role/metadata phải fail closed. Ca **sai tenant nhưng mọi điều kiện khác hợp lệ** sẽ phát hiện việc `OR` sai ở ranh giới tenant.
+**Solution hint:** T1 satisfies both owner and editor simultaneously, so it does not prove that each OR branch works independently. T2 violates multiple conditions at once, so it does not prove that the tenant or status check is actually enforced. You must add: owner without the `editor` role still gets `ALLOW`; `editor` who is not the owner still gets `ALLOW`; user in the wrong tenant who is the owner or editor of a simulated object still gets `DENY`; user in the right tenant with permissions on an `ARCHIVED` resource still gets `DENY`; user in the right tenant on a `DRAFT` resource with an action other than `document:update` still gets `DENY`; suspended subject still gets `DENY`; failure to load roles/metadata must fail closed. A case with **wrong tenant while all other conditions are valid** will catch an erroneous `OR` at the tenant boundary.
 
-## 13. Checklist unit test policy trước khi merge
+## 13. Pre-Merge Policy Unit Test Checklist
 
-1. Có **đặc tả subject/action/resource/context** và ma trận quyết định độc lập với implementation.
-2. Kiểm tra cả nhánh được phép (owner, role) lẫn nhánh bị từ chối (tenant, action, trạng thái, MFA, quyền đối tượng).
-3. Dùng fixture tối giản, dữ liệu tách biệt theo test, kiểm tra từng điều kiện bắt buộc và ranh giới (boundary).
-4. Kiểm tra default deny, missing/unknown và lỗi policy; `ERROR` không biến thành `ALLOW`.
-5. Nếu có nhiều rule, kiểm tra ngữ nghĩa kết hợp `ALLOW`, `DENY`, `NOT_APPLICABLE`, `ERROR` theo policy language thực tế.
-6. Với ABAC phụ thuộc thời gian/ngữ cảnh, cố định `now` và đầu vào; kiểm thử giá trị biên và độ mới quyền.
-7. Khi policy version đổi, so sánh các thay đổi `ALLOW <-> DENY` với mục đích được duyệt; cân nhắc property-based/mutation testing cho bất biến quan trọng.
-8. Bổ sung kiểm thử tích hợp để chắc chắn API/repository thực thi quyết định và không lộ dữ liệu qua IDOR, tenant hoặc đường vào phụ.
+1. Have a **subject/action/resource/context specification** and a decision matrix independent of the implementation.
+2. Test both allowed branches (owner, role) and denied branches (tenant, action, status, MFA, object permissions).
+3. Use minimal fixtures with isolated per-test data; verify each mandatory condition and boundary value.
+4. Test default deny, missing/unknown inputs, and policy errors; `ERROR` must never turn into `ALLOW`.
+5. If multiple rules exist, test the combining semantics of `ALLOW`, `DENY`, `NOT_APPLICABLE`, and `ERROR` according to the actual policy language.
+6. For time/context-dependent ABAC, freeze `now` and inputs; test boundary values and permission freshness.
+7. When the policy version changes, diff `ALLOW <-> DENY` transitions against approved intent; consider property-based/mutation testing for critical invariants.
+8. Add integration tests to ensure APIs/repositories enforce decisions and do not leak data via IDOR, tenant boundaries, or alternate entry points.
 
-**Unit test policy** giúp phát hiện sai lệch RBAC, ABAC, quyền đối tượng và ranh giới tenant ngay tại nơi tính quyết định. Chất lượng của bộ test nằm ở việc diễn đạt đúng những điều kiện **không được phép bị bỏ qua** và kiểm tra chúng bằng các trường hợp độc lập; an toàn đầu cuối còn cần enforcement trên server, dữ liệu đáng tin cậy, audit và kiểm thử tích hợp.
+**Policy unit testing** catches RBAC, ABAC, object-level permission, and tenant-boundary regressions right where decisions are evaluated. Test suite quality lies in accurately expressing the conditions that **must never be bypassed** and verifying them with independent cases; end-to-end security additionally requires server-side enforcement, trusted data sources, auditing, and integration testing.

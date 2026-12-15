@@ -1,250 +1,250 @@
-# Certificate authentication — Xác thực bằng chứng thư trong PAM
+# Certificate authentication — Authenticating with certificates in PAM
 
-## 1. Chứng thư giải quyết bài toán gì?
+## 1. What problem do certificates solve?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), mật khẩu không phải cách duy nhất để chứng minh danh tính. Người quản trị, thiết bị, gateway hoặc workload có thể xác thực bằng một khóa riêng gắn với chứng thư do một bên được tin cậy phát hành.
+In Privileged Access Management (PAM), passwords are not the only way to prove identity. Administrators, devices, gateways, or workloads can authenticate using a private key bound to a certificate issued by a trusted party.
 
-**Certificate authentication** là cơ chế sử dụng chứng thư và bằng chứng sở hữu khóa riêng tương ứng để xác thực. Chứng thư cung cấp một ràng buộc có chữ ký giữa một khóa công khai và các thuộc tính danh tính theo chính sách của bên phát hành.
+**Certificate authentication** is a mechanism that uses a certificate and proof of possession of the corresponding private key to authenticate. A certificate provides a signed binding between a public key and identity attributes under the issuer's policy.
 
-Một ví dụ điển hình là mTLS: máy khách và máy chủ xác thực nhau bằng chứng thư trong kết nối TLS. Trong PAM, cơ chế này có thể dùng cho:
+A typical example is mTLS: client and server authenticate each other with certificates over a TLS connection. In PAM, this mechanism can be used for:
 
-- Máy trạm hoặc người quản trị truy cập cổng quản trị.
-- Gateway xác thực với hệ thống đích.
-- Agent hoặc workload xác thực với vault để nhận quyền ngắn hạn.
-- Dịch vụ nội bộ gọi API quản lý quyền.
-- Một số đường quản trị dùng authenticator phần cứng và chứng thư phù hợp.
+- Workstations or administrators accessing the management portal.
+- Gateways authenticating to target systems.
+- Agents or workloads authenticating to a vault to obtain short-lived permissions.
+- Internal services calling permission-management APIs.
+- Certain administrative paths using hardware authenticators and appropriate certificates.
 
-Giá trị của cơ chế không chỉ nằm ở việc bỏ nhập mật khẩu. Nó cho phép dùng khóa mật mã, cấp credential có thời hạn, tách danh tính khỏi bí mật dùng chung và tự động hóa vòng đời xác thực.
+The value of this mechanism goes beyond eliminating password typing. It enables cryptographic keys, time-bound credentials, separating identity from shared secrets, and automating the authentication lifecycle.
 
-Tuy nhiên, một chứng thư hợp lệ không tự có nghĩa chủ thể được toàn quyền. PAM vẫn phải kiểm tra tài nguyên, vai trò, phê duyệt, cửa sổ truy cập và điều kiện rủi ro.
+However, a valid certificate does not automatically mean the subject has full permissions. PAM must still verify resources, roles, approvals, access windows, and risk conditions.
 
-Bài học tập trung vào chứng thư X.509, đặc biệt trong mTLS, đồng thời phân biệt với các loại chứng thư khác để tránh áp dụng sai mô hình tin cậy.
+This lesson focuses on X.509 certificates, especially in mTLS, while distinguishing them from other certificate types to avoid applying the wrong trust model.
 
-## 2. Chứng thư, khóa riêng và danh tính là ba khái niệm khác nhau
+## 2. Certificate, private key, and identity are three different concepts
 
-### 2.1. Khóa công khai và khóa riêng
+### 2.1. Public key and private key
 
-Một cặp khóa bất đối xứng gồm:
+An asymmetric key pair consists of:
 
-- **Khóa riêng:** được chủ thể bảo vệ và sử dụng cho các thao tác mật mã phù hợp.
-- **Khóa công khai:** được bên xác minh sử dụng để kiểm tra bằng chứng tương ứng.
+- **Private key:** protected by the subject and used for appropriate cryptographic operations.
+- **Public key:** used by the verifier to check the corresponding proof.
 
-Trong cơ chế xác thực, chủ thể chứng minh rằng mình sử dụng được khóa riêng. Không cần gửi khóa riêng đến máy chủ để máy chủ kiểm tra.
+In an authentication mechanism, the subject proves it can use the private key. The private key does not need to be sent to the server for the server to verify it.
 
-Nếu khóa riêng bị lấy hoặc bị sử dụng trái phép, kẻ khác có thể giả làm chủ thể trong phạm vi cơ chế chấp nhận khóa đó. Vì vậy, bảo vệ khóa riêng quan trọng không kém bảo vệ mật khẩu.
+If a private key is stolen or used without authorization, someone else can impersonate the subject within the scope the mechanism accepts that key. Therefore, protecting the private key is just as important as protecting a password.
 
-### 2.2. Chứng thư không phải bản sao khóa riêng
+### 2.2. A certificate is not a copy of the private key
 
-Một chứng thư thường chứa:
+A certificate typically contains:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Khóa công khai | Khóa được gắn với danh tính hoặc thuộc tính đã chứng nhận |
-| Bên phát hành | CA hoặc chủ thể ký chứng thư |
-| Định danh chứng thư | Thường gồm serial và bên phát hành để quản lý, thu hồi |
-| Subject và các thuộc tính danh tính | Thông tin dùng để mô tả hoặc ánh xạ chủ thể |
-| SAN nếu có | Các dạng tên hoặc định danh theo profile chứng thư |
-| Khoảng hiệu lực | Thời điểm bắt đầu và kết thúc hiệu lực |
-| Ràng buộc và mục đích sử dụng | Giới hạn cách chứng thư hoặc khóa được dùng |
-| Chữ ký của bên phát hành | Cho phép kiểm tra tính toàn vẹn và nguồn phát hành theo chuỗi tin cậy |
+| Public key | Key bound to the certified identity or attributes |
+| Issuer | CA or subject that signed the certificate |
+| Certificate identifier | Typically includes serial and issuer for management and revocation |
+| Subject and identity attributes | Information used to describe or map the subject |
+| SAN if present | Name or identifier forms per the certificate profile |
+| Validity period | Start and end times of validity |
+| Constraints and usage purposes | Limits how the certificate or key may be used |
+| Issuer signature | Enables verifying integrity and issuance source along a trust chain |
 
-Chứng thư thường không phải bí mật theo nghĩa của khóa riêng. Sao chép riêng một chứng thư không đủ để hoàn thành một cơ chế xác thực có kiểm tra bằng chứng sở hữu khóa riêng.
+Certificates are generally not secrets in the sense of a private key. Copying a certificate alone is not enough to complete an authentication mechanism that checks proof of possession of the private key.
 
-Dù vậy, chứng thư có thể chứa thông tin nội bộ như tên hệ thống, danh tính hoặc địa chỉ tổ chức. Không nên công khai hoặc ghi log toàn bộ một cách tùy tiện.
+Even so, certificates may contain internal information such as system names, identities, or organizational addresses. They should not be exposed publicly or logged in full indiscriminately.
 
-### 2.3. Danh tính được chứng nhận phụ thuộc quy trình phát hành
+### 2.3. Certified identity depends on the issuance process
 
-Chữ ký của CA không tự chứng minh rằng mọi thông tin trong chứng thư đúng theo nhu cầu PAM. Bên tin cậy phải hiểu CA đã xác minh điều gì và được phép phát hành cho phạm vi nào.
+A CA's signature does not by itself prove that all information in a certificate is accurate for PAM's needs. The relying party must understand what the CA verified and for what scope it is authorized to issue.
 
-Ví dụ:
+For example:
 
-- Chứng thư thiết bị có thể chứng minh một khóa thuộc thiết bị được quản lý.
-- Chứng thư người dùng có thể gắn với một danh tính cá nhân theo quy trình đăng ký.
-- Chứng thư workload có thể gắn với một dịch vụ, môi trường và đơn vị triển khai.
-- Chứng thư máy chủ có thể dùng để xác thực dịch vụ mà người dùng kết nối tới.
+- A device certificate can prove a key belongs to a managed device.
+- A user certificate can bind to a personal identity under an enrollment process.
+- A workload certificate can bind to a service, environment, and deployment unit.
+- A server certificate can be used to authenticate the service a user connects to.
 
-Không dùng chứng thư thiết bị để mặc nhiên kết luận người đang ngồi trước máy là một quản trị viên cụ thể.
+Do not use a device certificate to implicitly conclude that the person sitting at the machine is a specific administrator.
 
-## 3. Mô hình tin cậy và chuỗi chứng thư
+## 3. Trust model and certificate chains
 
-### 3.1. Root, intermediate và chứng thư đầu cuối
+### 3.1. Root, intermediate, and end-entity certificates
 
-Một mô hình phổ biến gồm:
-
-~~~text
-Trust anchor được cấu hình
-    → CA trung gian được phép phát hành
-        → Chứng thư đầu cuối của người dùng, thiết bị hoặc dịch vụ
-~~~
-
-Bên xác minh xây dựng và kiểm tra đường chứng thư theo chính sách. Việc thấy một chứng thư có chữ ký không đủ; cần biết chữ ký đó dẫn đến một trust anchor được chấp nhận và các ràng buộc trên đường đều thỏa mãn.
-
-Các kiểm tra thường liên quan đến:
-
-- Chữ ký hợp lệ và đường chứng thư được tin cậy.
-- Thời hạn của các chứng thư theo quy tắc kiểm tra.
-- Vai trò CA và các giới hạn của chứng thư trung gian.
-- Mục đích sử dụng khóa và chứng thư phù hợp.
-- Chính sách thuật toán và các ràng buộc áp dụng.
-- Trạng thái thu hồi theo thiết kế.
-- Danh tính cuối cùng có đúng với điều ứng dụng yêu cầu không.
-
-Nên dùng bộ xác minh và thư viện phù hợp thay vì tự viết một phần kiểm tra chữ ký rồi coi như đã xác minh đầy đủ chứng thư.
-
-### 3.2. Trust store máy chủ khác trust store xác thực máy khách
-
-Một hệ thống có thể tin các CA công cộng để kiểm tra website bên ngoài. Điều đó không có nghĩa mọi chứng thư từ các CA đó đều nên được chấp nhận để đăng nhập quyền đặc quyền.
-
-Đối với xác thực máy khách vào PAM, nên xác định rõ:
-
-- CA hoặc trust domain nào được chấp nhận.
-- Profile chứng thư nào được dùng cho loại danh tính nào.
-- Môi trường và phạm vi mà CA được phát hành.
-- Cách ánh xạ chứng thư sang principal nội bộ.
-- Vai trò nào có thể được cấp sau xác thực.
-
-Nếu ứng dụng chỉ kiểm tra “chứng thư do một CA trong danh sách tin cậy ký” rồi cho phép vào, phạm vi người có thể đăng nhập có thể rộng hơn dự kiến rất nhiều.
-
-### 3.3. Chứng thư tự ký không tự trở thành đáng tin
-
-Một chứng thư tự ký không có chuỗi đến CA khác. Nó chỉ được chấp nhận khi có một cơ chế thiết lập tin cậy phù hợp, chẳng hạn cấu hình trust anchor hoặc pin theo quy trình được quản trị.
-
-Không tắt toàn bộ kiểm tra chứng thư chỉ vì đang dùng hạ tầng nội bộ. Làm vậy loại bỏ nền tảng xác minh danh tính mà cơ chế này cần.
-
-Nếu dùng pin, phải chuẩn bị quy trình thay khóa, thu hồi và cập nhật tin cậy. Một cấu hình pin không được quản lý có thể gây gián đoạn hoặc khiến đội vận hành giữ mãi một khóa đã không còn an toàn.
-
-## 4. Xác thực mTLS diễn ra như thế nào?
-
-### 4.1. TLS một chiều và mTLS
-
-Trong TLS xác thực máy chủ, máy khách kiểm tra chứng thư máy chủ để xác định dịch vụ kết nối tới. Máy khách có thể xác thực bằng mật khẩu hoặc cơ chế khác ở tầng ứng dụng.
-
-Trong **mutual TLS — mTLS**, máy chủ cũng yêu cầu máy khách trình chứng thư và chứng minh sở hữu khóa riêng tương ứng theo giao thức.
-
-Luồng khái niệm:
-
-1. Máy khách kết nối tới dịch vụ.
-2. Máy khách kiểm tra danh tính và chứng thư của máy chủ.
-3. Máy chủ yêu cầu chứng thư máy khách theo cấu hình.
-4. Máy khách trình chứng thư phù hợp và thực hiện bằng chứng bằng khóa riêng.
-5. Máy chủ xác minh đường tin cậy, thuộc tính và bằng chứng.
-6. Ứng dụng ánh xạ danh tính rồi kiểm tra quyền.
-
-Các bước cụ thể phụ thuộc giao thức và triển khai. Không nên tự xây một giao thức “gửi chứng thư qua HTTP rồi cho đăng nhập” vì việc gửi chứng thư công khai không chứng minh người gửi sở hữu khóa riêng.
-
-### 4.2. Xác thực máy chủ vẫn quan trọng
-
-Có chứng thư máy khách không phải lý do bỏ kiểm tra máy chủ. Máy khách phải xác minh rằng đang kết nối đúng dịch vụ, bao gồm kiểm tra danh tính máy chủ theo cơ chế phù hợp, chẳng hạn tên DNS trong SAN đối với kết nối TLS theo tên máy chủ.
-
-Nếu người quản trị bỏ qua cảnh báo hoặc client được cấu hình chấp nhận mọi chứng thư máy chủ, họ có thể kết nối tới một dịch vụ giả hoặc sai môi trường. Cơ chế xác thực máy khách không thay thế xác thực phía đối diện.
-
-### 4.3. mTLS không tự cấp quyền ứng dụng
-
-Sau khi mTLS thành công, ứng dụng mới biết một chủ thể đáp ứng cơ chế xác thực. Nó vẫn cần quyết định:
-
-- Chủ thể là người, thiết bị hay workload?
-- Principal nội bộ nào tương ứng?
-- Principal đó còn hoạt động không?
-- Có quyền gọi API hoặc mở phiên này không?
-- Có đủ phê duyệt và còn trong cửa sổ không?
-- Phạm vi của lần cấp quyền là gì?
-
-Một workload được xác thực với vault để lấy một secret không được tự suy ra quyền quản trị toàn bộ vault.
-
-## 5. Ánh xạ chứng thư sang danh tính PAM
-
-### 5.1. Không chỉ dựa vào tên hiển thị
-
-Subject hoặc Common Name có thể dễ đọc nhưng không nhất thiết là định danh duy nhất, ổn định hoặc phù hợp để cấp quyền.
-
-Ví dụ, hai CA khác nhau có thể phát hành chứng thư cùng Subject. Một người được đổi tên cũng có thể cần giữ principal nội bộ không đổi. Vì vậy cần một quy tắc ánh xạ có phạm vi tin cậy rõ ràng.
-
-Một mô hình khái niệm:
+A common model consists of:
 
 ~~~text
-Trust domain hoặc bên phát hành được chấp nhận
-    + loại danh tính
-    + thuộc tính định danh đã được quy định trong profile
-        → principal nội bộ
+Configured trust anchor
+    → Intermediate CA authorized to issue
+        → End-entity certificate of a user, device, or service
 ~~~
 
-Nếu profile dùng SAN dạng URI để định danh, chỉ dùng giá trị đúng namespace và dạng được chính sách chấp nhận. Một ví dụ minh họa có thể là:
+The verifier constructs and validates the certificate path according to policy. Seeing a certificate with a signature is not enough; it is necessary to know that the signature leads to an accepted trust anchor and that all constraints along the path are satisfied.
+
+Typical checks relate to:
+
+- Valid signatures and a trusted certificate path.
+- Validity periods of the certificates per validation rules.
+- CA roles and intermediate certificate constraints.
+- Appropriate key and certificate usage purposes.
+- Algorithm policies and applicable constraints.
+- Revocation status according to design.
+- Whether the resulting identity matches what the application requires.
+
+Use appropriate verifiers and libraries rather than writing partial signature checks and treating them as full certificate validation.
+
+### 3.2. Server trust store differs from client-authentication trust store
+
+A system may trust public CAs to verify external websites. That does not mean every certificate from those CAs should be accepted for privileged login.
+
+For client authentication into PAM, explicitly define:
+
+- Which CAs or trust domains are accepted.
+- Which certificate profiles apply to which identity types.
+- The environment and scope for which the CA issues.
+- How certificates map to internal principals.
+- Which roles may be granted after authentication.
+
+If the application only checks "certificate signed by a CA in the trust list" and lets the user in, the scope of who can sign in may be far wider than intended.
+
+### 3.3. Self-signed certificates do not automatically become trustworthy
+
+A self-signed certificate has no chain to another CA. It is only accepted when an appropriate trust-establishment mechanism exists, such as configuring a trust anchor or pinning via a governed process.
+
+Do not disable all certificate checks simply because internal infrastructure is used. Doing so removes the identity verification foundation this mechanism requires.
+
+If pinning is used, prepare key rotation, revocation, and trust-update procedures. An unmanaged pin configuration can cause outages or force operations teams to keep an unsafe key indefinitely.
+
+## 4. How does mTLS authentication work?
+
+### 4.1. One-way TLS and mTLS
+
+In server-authenticated TLS, the client verifies the server certificate to identify the connected service. The client may authenticate with a password or another mechanism at the application layer.
+
+In **mutual TLS — mTLS**, the server also requires the client to present a certificate and prove possession of the corresponding private key per the protocol.
+
+Conceptual flow:
+
+1. The client connects to the service.
+2. The client verifies the server's identity and certificate.
+3. The server requests a client certificate per configuration.
+4. The client presents an appropriate certificate and produces proof using its private key.
+5. The server verifies the trust path, attributes, and proof.
+6. The application maps the identity and then checks permissions.
+
+Specific steps depend on the protocol and implementation. Do not invent a custom protocol that "sends a certificate over HTTP and grants login," because sending a public certificate does not prove the sender possesses the private key.
+
+### 4.2. Server authentication still matters
+
+Having a client certificate is no reason to skip server checks. The client must verify it is connecting to the right service, including verifying the server identity via the appropriate mechanism, such as DNS names in SAN for hostname-based TLS connections.
+
+If an administrator bypasses warnings or the client is configured to accept any server certificate, they could connect to an impostor service or the wrong environment. Client authentication does not replace authenticating the opposite side.
+
+### 4.3. mTLS does not automatically grant application permissions
+
+After mTLS succeeds, the application only knows a subject satisfied the authentication mechanism. It still needs to decide:
+
+- Is the subject a human, device, or workload?
+- Which internal principal corresponds to it?
+- Is that principal still active?
+- Does it have permission to call this API or open this session?
+- Are approvals sufficient and still within the window?
+- What is the scope of this authorization grant?
+
+A workload authenticated to a vault to retrieve one secret must not automatically infer administrative rights over the entire vault.
+
+## 5. Mapping certificates to PAM identities
+
+### 5.1. Do not rely solely on display names
+
+Subject or Common Name may be human-readable, but is not necessarily unique, stable, or suitable for granting permissions.
+
+For example, two different CAs could issue certificates with the same Subject. Someone who changes their name may also need to keep their internal principal unchanged. Therefore, a mapping rule with an explicit trust scope is needed.
+
+A conceptual model:
 
 ~~~text
-Loại chủ thể: human
-Định danh trong profile: urn:example:pam:user:engineer-17
-Principal nội bộ: engineer-17
-Môi trường: production
+Accepted trust domain or issuer
+    + identity type
+    + identifier attribute defined in profile
+        → internal principal
 ~~~
 
-Cách mã hóa trên chỉ minh họa mô hình. Không giả định mọi sản phẩm hỗ trợ sẵn cùng một dạng SAN hoặc cùng quy tắc ánh xạ.
-
-### 5.2. Tách danh tính khỏi role
-
-Không nên cấp full administrator chỉ vì Subject chứa chữ “admin” hoặc vì người yêu cầu có thể tự cung cấp thuộc tính đó khi xin chứng thư.
-
-Role phải được quyết định bởi một nguồn phân công hoặc chính sách có thẩm quyền. Nếu dùng thuộc tính chứng thư để ánh xạ quyền, quy trình phát hành phải kiểm soát chặt ai được nhận thuộc tính nào, cho phạm vi nào và trong thời gian nào.
-
-Một nguyên tắc hữu ích:
+If the profile uses a URI-format SAN for identification, use only values in the exact namespace and format accepted by policy. An illustrative example might be:
 
 ~~~text
-Chứng thư trả lời: khóa này thuộc danh tính nào theo nguồn tin cậy?
-
-Chính sách PAM trả lời: danh tính đó được làm gì trong yêu cầu hiện tại?
+Subject type: human
+Profile identifier: urn:example:pam:user:engineer-17
+Internal principal: engineer-17
+Environment: production
 ~~~
 
-### 5.3. Danh tính người dùng và danh tính kết nối trên đích
+This encoding only illustrates the model. Do not assume every product natively supports the same SAN format or the same mapping rules.
 
-PAM gateway có thể xác thực người dùng bằng một cơ chế, sau đó xác thực với hệ thống đích bằng chứng thư của gateway hoặc tài khoản kỹ thuật.
+### 5.2. Separate identity from role
 
-Trong trường hợp đó, hệ thống đích có thể chỉ nhìn thấy danh tính gateway hoặc tài khoản kỹ thuật. Cần giữ liên kết:
+Do not grant full administrator simply because the Subject contains the word "admin" or because the requester could supply that attribute when requesting a certificate.
+
+Roles must be decided by an authoritative assignment source or policy. If certificate attributes are used for permission mapping, the issuance process must strictly control who receives which attributes, for what scope, and for how long.
+
+A useful principle:
 
 ~~~text
-Người vận hành
-    → phiên PAM
-    → yêu cầu và phê duyệt
-    → danh tính gateway hoặc credential dùng trên đích
-    → phiên đích và hành động
+The certificate answers: which identity does this key belong to according to a trusted source?
+
+PAM policy answers: what is that identity allowed to do in the current request?
 ~~~
 
-Không mô tả chứng thư gateway như thể hệ thống đích đã trực tiếp xác thực người vận hành.
+### 5.3. User identity and connection identity on targets
 
-Nếu truyền danh tính qua proxy hoặc header, backend phải chỉ tin dữ liệu từ một hop đã xác thực và được bảo vệ. Header do client tự gửi không thay thế chứng thư hoặc một assertion đáng tin cậy.
+A PAM gateway may authenticate a user via one mechanism, then authenticate to the target system using the gateway's certificate or a technical account.
 
-## 6. Certificate authentication trong luồng PAM
+In that case, the target system may only see the gateway identity or technical account. The link must be preserved:
 
-~~~mermaid
+~~~text
+Operator
+    → PAM session
+    → request and approval
+    → gateway identity or credential used on target
+    → target session and actions
+~~~
+
+Do not describe a gateway certificate as if the target system directly authenticated the human operator.
+
+If passing identity via a proxy or headers, the backend must trust data only from an authenticated, protected hop. Client-supplied headers do not replace a certificate or a trusted assertion.
+
+## 6. Certificate authentication in PAM flows
+
+```mermaid
 flowchart TD
-    A[Người dùng hoặc workload yêu cầu kết nối] --> B[Xác minh danh tính dịch vụ đích]
-    B --> C[Trình chứng thư và chứng minh sở hữu khóa riêng]
-    C --> D[Kiểm tra chuỗi, thời hạn, mục đích và trạng thái]
-    D --> E{Chứng thư và bằng chứng hợp lệ?}
-    E -- Không --> F[Từ chối và ghi lý do phù hợp]
-    E -- Có --> G[Ánh xạ sang principal theo nguồn tin cậy]
-    G --> H[Kiểm tra quyền, phê duyệt, thời gian và ngữ cảnh]
-    H --> I{Đủ điều kiện?}
-    I -- Không --> F
-    I -- Có --> J[Cấp phiên hoặc lease có giới hạn]
-    J --> K[Giám sát vòng đời, hết hạn và thu hồi]
-~~~
+    A[User or workload requests connection] --> B[Verify target service identity]
+    B --> C[Present certificate and prove private key possession]
+    C --> D[Check chain, validity, purpose, and status]
+    D --> E{Certificate and proof valid?}
+    E -- No --> F[Deny and record appropriate reason]
+    E -- Yes --> G[Map to principal per trusted source]
+    G --> H[Check permissions, approvals, time, and context]
+    H --> I{Conditions met?}
+    I -- No --> F
+    I -- Yes --> J[Issue bounded session or lease]
+    J --> K[Monitor lifecycle, expiration, and revocation]
+```
 
-### 6.1. Truy cập tương tác của con người
+### 6.1. Interactive human access
 
-Chứng thư có thể là một phần của cơ chế xác thực người dùng. Với quyền nhạy cảm, vẫn phải xác định liệu phương thức đó có đáp ứng MFA, yêu cầu độ mới xác thực và điều kiện thiết bị hay không.
+Certificates can form part of a user authentication mechanism. For sensitive permissions, it must still be determined whether that method satisfies MFA, authentication freshness requirements, and device conditions.
 
-Nếu khóa chỉ được lưu trong một file dễ sao chép, mức bảo đảm khác với một khóa được bảo vệ bằng phần cứng và có xác minh người dùng phù hợp.
+If the key is stored only in an easily copied file, the assurance level differs from a hardware-protected key with appropriate user verification.
 
-### 6.2. Xác thực workload với vault
+### 6.2. Workload authentication to a vault
 
-Một workload có thể dùng chứng thư ngắn hạn để xác thực, sau đó nhận credential hoặc lease giới hạn cho đúng dịch vụ.
+A workload can use a short-lived certificate to authenticate and then receive credentials or a lease scoped to the right service.
 
-Cần tránh biến cùng một chứng thư và khóa thành danh tính chung cho mọi bản triển khai. Khi nhiều workload dùng chung một khóa, việc thu hồi và quy trách nhiệm trở nên khó hơn.
+Avoid turning the same certificate and key into a shared identity across all deployments. When many workloads share one key, revocation and accountability become harder.
 
-Phạm vi cần phân biệt dịch vụ, môi trường và vai trò. Chứng thư của một workload development không nên tự được nhận credential production chỉ vì cùng tên ứng dụng.
+Scope must distinguish service, environment, and role. A development workload's certificate should not automatically receive production credentials merely because the application name matches.
 
-### 6.3. Chứng thư ngắn hạn phục vụ JIT
+### 6.3. Short-lived certificates for JIT
 
-Một thiết kế có thể chỉ phát hành chứng thư sau khi yêu cầu được duyệt và chặn hạn chứng thư bởi khoảng truy cập:
+A design may issue certificates only after a request is approved and cap certificate expiration by the access window:
 
 ~~~text
 certificate_not_after <= approved_access_end
@@ -255,166 +255,166 @@ session_end <= min(
 )
 ~~~
 
-Công thức thứ hai là yêu cầu chính sách ứng dụng, không phải hành vi tự động của mọi phiên TLS. Hệ thống phải thực sự áp dụng hạn phiên và các điều kiện tương ứng.
+The second formula is an application-policy requirement, not automatic behavior of every TLS session. The system must actually enforce session limits and corresponding conditions.
 
-Nếu chứng thư được dùng để đổi lấy token ứng dụng, token có vòng đời riêng. Chứng thư hết hạn hoặc bị thu hồi không tự bảo đảm mọi token đã phát hành mất hiệu lực ngay.
+If a certificate is exchanged for an application token, the token has its own lifecycle. Certificate expiration or revocation does not automatically guarantee all issued tokens immediately become invalid.
 
-## 7. Vòng đời chứng thư và khóa
+## 7. Certificate and key lifecycle
 
-### 7.1. Đăng ký và bootstrap danh tính
+### 7.1. Enrollment and identity bootstrap
 
-Trước khi có chứng thư, cần xác minh ai hoặc workload nào được phép nhận nó. Đây là bước thiết lập tin cậy ban đầu, thường gọi là bootstrap hoặc enrollment.
+Before having a certificate, it is necessary to verify who or which workload is allowed to receive it. This is initial trust establishment, often called bootstrap or enrollment.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Ai có thể yêu cầu phát hành?
-- Bằng chứng nào xác nhận danh tính?
-- Ai được đặt các thuộc tính trong yêu cầu?
-- CA có tự kiểm tra hoặc thay thế thuộc tính không đáng tin cậy không?
-- Có kiểm tra chủ thể sử dụng được khóa riêng tương ứng không?
-- Điều kiện nào cho phép gia hạn hoặc phát hành lại?
+- Who can request issuance?
+- What evidence confirms the identity?
+- Who is allowed to set attributes in the request?
+- Does the CA independently verify or replace untrusted attributes?
+- Is it verified that the subject can use the corresponding private key?
+- Under what conditions are renewals or re-issuances permitted?
 
-Không nên cho người dùng tự nhập một Subject mang tên quản trị viên rồi tự động phát hành chứng thư có quyền cao. Một yêu cầu ký chứng thư chưa phải là bằng chứng thẩm quyền đối với mọi thuộc tính trong đó.
+Users should not be allowed to enter an admin-named Subject themselves and automatically receive a high-privilege certificate. A certificate signing request is not proof of authority for every attribute inside it.
 
-### 7.2. Tạo và bảo vệ khóa
+### 7.2. Key generation and protection
 
-Khóa riêng có thể được bảo vệ bằng cơ chế phần mềm, kho khóa hệ điều hành hoặc phần cứng như TPM, smart card hay HSM theo kiến trúc.
+Private keys may be protected by software mechanisms, OS key stores, or hardware such as TPM, smart cards, or HSMs depending on the architecture.
 
-Cần xác định:
+Determine:
 
-- Khóa được tạo ở đâu và có thể xuất ra hay không.
-- Chủ thể hoặc tiến trình nào được sử dụng khóa.
-- Có yêu cầu PIN, xác minh người dùng hoặc điều kiện thiết bị không.
-- Cách phát hiện việc dùng bất thường.
-- Cách thu hồi khi thiết bị mất hoặc chủ thể ngừng hoạt động.
+- Where the key is generated and whether it can be exported.
+- Which subjects or processes are permitted to use the key.
+- Whether a PIN, user verification, or device conditions are required.
+- How anomalous usage is detected.
+- How revocation works if the device is lost or the subject becomes inactive.
 
-Phần cứng không tự ngăn mọi lạm dụng. Một endpoint bị kiểm soát có thể tìm cách yêu cầu phần cứng ký thay cho người dùng trong phạm vi được phép. Bảo vệ thiết bị và quyền sử dụng khóa vẫn quan trọng.
+Hardware does not automatically prevent all abuse. A compromised endpoint can attempt to ask the hardware to sign on the user's behalf within permitted bounds. Protecting the device and key-usage permissions remains essential.
 
-Không gửi private key qua ticket hoặc đưa vào mã nguồn. Nếu một quy trình buộc phải phân phối khóa, cần đánh giá rủi ro và bảo vệ đường phân phối; không coi đó là thao tác sao chép file thông thường.
+Do not send private keys through tickets or commit them to source code. If a process strictly requires key distribution, assess risks and protect the distribution channel; do not treat it as an ordinary file copy.
 
-### 7.3. Phát hành và thời hạn
+### 7.3. Issuance and validity period
 
-Profile chứng thư cần phù hợp loại chủ thể và mục đích. Ví dụ trong TLS client authentication, chính sách có thể yêu cầu các thuộc tính sử dụng phù hợp với xác thực máy khách.
+Certificate profiles must match the subject type and purpose. For example, in TLS client authentication, policy may require usage attributes suitable for client authentication.
 
-Thời hạn ngắn giúp giảm khoảng sử dụng một credential bị lộ, nhưng làm tăng phụ thuộc vào khả năng phát hành hoặc gia hạn. Cần cân bằng theo rủi ro và khả năng vận hành.
+Short lifetimes reduce the usage window of a compromised credential, but increase reliance on issuance or renewal availability. Balance based on risk and operational capability.
 
-Không chọn thời hạn nhiều năm chỉ để tránh thiết kế gia hạn. Cũng không chọn thời hạn rất ngắn mà không có cơ chế giám sát và phục hồi khi dịch vụ phát hành bị lỗi.
+Do not pick multi-year lifetimes just to avoid designing renewal. Also do not pick very short lifetimes without monitoring and recovery when the issuing service fails.
 
-### 7.4. Gia hạn khác thay khóa
+### 7.4. Renewal differs from key rotation
 
-- **Gia hạn hoặc phát hành chứng thư mới:** tạo một chứng thư có hiệu lực mới theo quy trình.
-- **Thay khóa:** tạo cặp khóa mới và chuyển sang sử dụng khóa đó.
+- **Renewal or issuing a new certificate:** creating a certificate with a new validity period per procedure.
+- **Key rotation:** generating a new key pair and transitioning to using that key.
 
-Một lần gia hạn có thể vẫn dùng khóa cũ nếu chính sách cho phép; không nên báo đã thay khóa khi thực tế chỉ thay chứng thư.
+A renewal may still reuse the old key if policy allows; do not report that keys were rotated when in fact only the certificate was replaced.
 
-Khi có dấu hiệu khóa bị lộ, việc phát hành lại chứng thư cho cùng khóa không giải quyết nguyên nhân. Cần xử lý khóa, các chứng thư liên quan và các phiên hoặc token đã được tạo.
+When there are signs of key compromise, re-issuing a certificate for the same key does not address the root cause. Address the key, associated certificates, and created sessions or tokens.
 
-### 7.5. Chuyển đổi không gây gián đoạn ngoài ý muốn
+### 7.5. Transitioning without unintended disruption
 
-Trong giai đoạn thay chứng thư hoặc CA, có thể cần thời gian chuyển tiếp. Phải quản lý rõ:
+During a certificate or CA change, a transition window may be needed. Clearly manage:
 
-- Bên nào đã nhận trust anchor hoặc chain mới.
-- Chứng thư mới được dùng từ lúc nào.
-- Chứng thư và khóa cũ còn được chấp nhận đến khi nào.
-- Cách rollback nếu gặp lỗi.
-- Cách loại bỏ tin cậy cũ sau chuyển đổi.
+- Which parties have received the new trust anchor or chain.
+- When the new certificate takes effect.
+- Until when old certificates and keys remain accepted.
+- How to roll back if errors occur.
+- How old trust is removed after the transition.
 
-Không để một cấu hình “chấp nhận cả cũ và mới tạm thời” tồn tại vô hạn.
+Do not leave a "temporarily accept both old and new" configuration in place indefinitely.
 
-## 8. Thu hồi và xử lý chứng thư hết hạn
+## 8. Revocation and handling expired certificates
 
-### 8.1. Khi nào cần thu hồi?
+### 8.1. When is revocation required?
 
-Các tình huống có thể gồm:
+Situations may include:
 
-- Mất thiết bị hoặc nghi lộ khóa.
-- Nhân sự nghỉ việc hoặc không còn đủ điều kiện.
-- Workload bị xâm nhập hoặc bị loại bỏ.
-- Chứng thư phát hành sai thuộc tính.
-- CA hoặc quy trình phát hành bị ảnh hưởng.
-- Quyền hoặc trust domain thay đổi.
+- Lost device or suspected key compromise.
+- Staff departure or loss of eligibility.
+- Compromised or decommissioned workload.
+- Certificate issued with incorrect attributes.
+- Compromised CA or issuance process.
+- Change in permissions or trust domain.
 
-Thu hồi chứng thư và thu hồi quyền ứng dụng có liên quan nhưng không đồng nhất. Một người có thể vẫn có chứng thư hợp lệ nhưng đã mất quyền PAM; ứng dụng phải kiểm tra trạng thái quyền hiện hành.
+Revoking a certificate and revoking application permissions are related but not identical. Someone might still hold a valid certificate while having lost PAM permissions; the application must check current permission status.
 
-### 8.2. CRL, OCSP và chính sách kiểm tra trạng thái
+### 8.2. CRL, OCSP, and status-checking policies
 
-Một hệ thống có thể sử dụng danh sách thu hồi (CRL), truy vấn trạng thái như OCSP, thông tin trạng thái cục bộ hoặc mô hình khác phù hợp.
+A system may use Certificate Revocation Lists (CRLs), status queries like OCSP, local status information, or another appropriate model.
 
-Cần quy định:
+Specify:
 
-- Thành phần nào kiểm tra.
-- Tần suất cập nhật và tuổi dữ liệu chấp nhận được.
-- Cách xử lý dữ liệu không còn mới.
-- Cách xử lý trạng thái không xác định.
-- Hành vi khi nguồn trạng thái không khả dụng.
-- Độ trễ thu hồi tối đa mà thiết kế đáp ứng.
+- Which component performs the check.
+- Update frequency and acceptable data age.
+- How stale data is handled.
+- How unknown status is handled.
+- Behavior when the status source is unavailable.
+- Maximum revocation latency the design meets.
 
-Một kết quả “good” từ trước không chứng minh chứng thư chưa bị thu hồi ở thời điểm hiện tại nếu dữ liệu đã quá cũ. Ngược lại, lỗi mạng không nên bị diễn giải thành “chắc chắn chưa thu hồi”.
+A prior "good" result does not prove a certificate has not been revoked right now if the data is stale. Conversely, a network error should not be interpreted as "definitely not revoked."
 
-Đối với quyền đặc quyền, hành vi khi không xác minh được phải được quyết định trước theo rủi ro. Nếu có tuyến khẩn cấp, tuyến đó cần kiểm soát riêng; không âm thầm tắt kiểm tra thu hồi.
+For privileged access, behavior when status cannot be verified must be decided in advance based on risk. If an emergency path exists, that path needs separate controls; do not silently disable revocation checks.
 
-### 8.3. Chứng thư ngắn hạn không loại bỏ mọi nhu cầu thu hồi
+### 8.3. Short-lived certificates do not eliminate all revocation needs
 
-Thời hạn ngắn có thể giới hạn thời gian sử dụng còn lại của chứng thư. Nhưng nếu chứng thư còn hiệu lực trong lúc có sự cố, tổ chức vẫn cần biết cách chặn danh tính, ngăn phát hành tiếp và xử lý các quyền đã được tạo.
+Short lifetimes limit a certificate's remaining usage window. However, if a certificate is still valid during an incident, the organization still needs to know how to block the identity, stop further issuance, and handle already-created permissions.
 
-Không tuyên bố “không cần thu hồi” chỉ vì credential sống ngắn. Cần giải thích rõ tổ chức chấp nhận độ trễ nào và có cơ chế bổ sung gì.
+Do not claim "no revocation needed" solely because credentials are short-lived. Explicitly explain what latency the organization accepts and what supplementary controls exist.
 
-### 8.4. Hết hạn không tự đóng mọi kết nối
+### 8.4. Expiration does not automatically close all connections
 
-Một phiên TLS được thiết lập lúc chứng thư còn hiệu lực có thể tiếp tục tồn tại sau thời điểm chứng thư hết hạn nếu ứng dụng không áp dụng giới hạn bổ sung.
+A TLS session established while a certificate was valid may persist past certificate expiration if the application does not enforce additional limits.
 
-Tương tự, thu hồi chứng thư không nhất thiết làm mọi kết nối đang mở tự biến mất. Cần có cơ chế:
+Similarly, revoking a certificate does not necessarily make all open connections vanish automatically. Mechanisms are needed to:
 
-- Chặn kết nối mới.
-- Giới hạn thời lượng phiên.
-- Đánh giá lại hoặc chấm dứt phiên khi có tín hiệu thu hồi.
-- Xử lý session resumption theo khả năng và chính sách của triển khai.
-- Thu hồi entitlement, token hoặc lease phát sinh nếu cần.
+- Block new connections.
+- Limit session duration.
+- Re-evaluate or terminate sessions upon revocation signals.
+- Handle session resumption according to deployment capabilities and policy.
+- Revoke downstream entitlements, tokens, or leases as needed.
 
-Việc kiểm thử phải đi tới kết quả thực tế trên điểm thực thi, không chỉ thấy một bản ghi chứng thư đã đổi trạng thái.
+Testing must reach actual outcomes at enforcement points, not merely observe a certificate record changing status.
 
-## 9. Certificate authentication có phải MFA không?
+## 9. Is certificate authentication MFA?
 
-Không phải mọi xác thực bằng chứng thư đều là MFA.
+Not all certificate authentication is MFA.
 
-Nếu một tiến trình có file private key và tự sử dụng được, cơ chế đó chủ yếu cung cấp bằng chứng sử dụng khóa. Việc file được đặt mật khẩu không tự chứng minh rằng mỗi lần đăng nhập đều có một yếu tố thứ hai được xác minh theo yêu cầu PAM; khóa có thể đã được mở và lưu trong bộ nhớ.
+If a process has a private key file and can use it on its own, that mechanism primarily provides proof of key possession. Password-protecting the file does not by itself prove that every login verifies a second factor per PAM requirements; the key may already be unlocked and cached in memory.
 
-Một cơ chế dùng smart card hoặc authenticator với khóa được bảo vệ và xác minh người dùng bằng PIN có thể đáp ứng nhiều yếu tố khi thiết kế và kiểm tra đúng. Cần dựa trên khả năng được thực thi, không chỉ dựa vào tên thiết bị.
+A mechanism using a smart card or authenticator with a protected key and user verification via PIN can satisfy multiple factors when properly designed and verified. Base conclusions on enforced capabilities, not merely device names.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Người dùng đã MFA khi xin chứng thư.
-- Người dùng MFA khi sử dụng chứng thư.
-- Thiết bị có chứng thư hợp lệ.
-- Người dùng có mặt và được xác minh cho hành động hiện tại.
+- User performed MFA when requesting the certificate.
+- User performs MFA when using the certificate.
+- Device holds a valid certificate.
+- User is present and verified for the current action.
 
-Bốn điều này không tự thay thế lẫn nhau.
+These four things do not substitute for one another.
 
-Đối với thao tác nhạy cảm như checkout credential hoặc đổi chính sách PAM, có thể cần một bước xác thực mới hoặc mạnh hơn. Chứng thư hợp lệ không tự làm bằng chứng xác thực trở nên mới vô thời hạn.
+For sensitive operations such as credential checkout or changing PAM policy, a fresh or stronger authentication step may be required. A valid certificate does not automatically keep authentication evidence fresh forever.
 
-Workload không có người để nhập PIN hoặc nhận OTP mỗi lần chạy. Nó cần mô hình xác thực danh tính máy phù hợp, bảo vệ khóa, quyền tối thiểu và cơ chế thu hồi, thay vì dùng chung yếu tố MFA tương tác của nhân viên.
+Workloads have no human to enter a PIN or receive an OTP on every run. They need a proper machine-identity authentication model, key protection, least privilege, and revocation mechanisms rather than sharing employees' interactive MFA factors.
 
-## 10. Phân biệt X.509 với chứng thư SSH
+## 10. Distinguishing X.509 from SSH certificates
 
-Cùng có từ “certificate” nhưng các hệ sinh thái không dùng chung mọi cấu trúc và quy tắc.
+Both contain the word "certificate," yet their ecosystems do not share all structures and rules.
 
-| Khía cạnh | X.509 trong TLS | Chứng thư người dùng trong một hệ thống SSH hỗ trợ chứng thư |
+| Aspect | X.509 in TLS | User certificates in a certificate-capable SSH system |
 |---|---|---|
-| Mô hình điển hình | Đường chứng thư tới trust anchor | Khóa CA SSH được cấu hình tin cậy theo triển khai |
-| Thuộc tính danh tính | Subject, SAN và profile liên quan | Principal và thuộc tính theo định dạng, chính sách SSH |
-| Mục đích kiểm tra | Xác thực phía TLS, sau đó ứng dụng cấp quyền | Xác thực đăng nhập SSH và áp dụng hạn chế liên quan |
-| Cơ chế thu hồi | Theo mô hình trạng thái X.509 được triển khai | Theo khả năng và cấu hình riêng của hệ thống SSH |
-| Khả năng dùng lẫn nhau | Không tự dùng làm chứng thư SSH | Không tự được chấp nhận bởi bộ xác minh X.509 |
+| Typical model | Certificate path up to a trust anchor | Trusted SSH CA keys configured per deployment |
+| Identity attributes | Subject, SAN, and related profiles | Principals and attributes per SSH format and policy |
+| Verification purpose | TLS-layer authentication, followed by application authorization | Authenticating SSH login and applying related restrictions |
+| Revocation mechanism | Per deployed X.509 status model | Per SSH system's own capabilities and configuration |
+| Interchangeability | Cannot directly serve as an SSH certificate | Not automatically accepted by X.509 verifiers |
 
-Vì vậy, không lấy một cấu hình CRL hoặc quy tắc SAN của X.509 rồi giả định áp dụng nguyên vẹn cho chứng thư SSH.
+Therefore, do not take an X.509 CRL configuration or SAN rule and assume it applies intact to SSH certificates.
 
-Trong PAM, có thể dùng chứng thư SSH ngắn hạn cho một yêu cầu đã được duyệt, nhưng cần quản lý riêng CA tin cậy, principal, thời hạn, hạn chế đăng nhập và thu hồi. Chứng thư đăng nhập vẫn không thay thế chính sách lệnh hoặc giới hạn quyền trên hệ điều hành.
+In PAM, short-lived SSH certificates can be used for an approved request, but trusted CAs, principals, validity periods, login restrictions, and revocations must be managed separately. Login certificates still do not replace command policies or OS-level permission limits.
 
-## 11. Chính sách và logic kiểm tra minh họa
+## 11. Illustrative policy and verification logic
 
-### 11.1. Mô hình chính sách
+### 11.1. Policy model
 
-Cấu hình dưới đây chỉ diễn tả ý định, không phải cú pháp của một sản phẩm:
+The configuration below expresses intent only, not syntax for a specific product:
 
 ~~~yaml
 certificate_authentication:
@@ -450,9 +450,9 @@ certificate_authentication:
     protect_private_keys: true
 ~~~
 
-Việc require_client_auth_usage được thực thi thế nào phụ thuộc bộ xác minh và profile. Không chỉ lưu một giá trị trong cấu hình mà bỏ qua kết quả kiểm tra ở tầng TLS.
+How `require_client_auth_usage` is enforced depends on the verifier and profile. Do not merely store a value in config while ignoring verification results at the TLS layer.
 
-### 11.2. Mã giả phía dịch vụ
+### 11.2. Service-side pseudocode
 
 ~~~text
 authenticate_and_authorize(connection, request):
@@ -475,101 +475,101 @@ authenticate_and_authorize(connection, request):
     return result
 ~~~
 
-Đoạn mã chỉ mô tả ranh giới trách nhiệm. Không nên triển khai các biến peer.* bằng thông tin tùy ý từ request hoặc một header chưa được bảo vệ.
+This snippet only illustrates boundaries of responsibility. Variables like `peer.*` should not be populated with arbitrary request information or an unprotected header.
 
-Nếu TLS kết thúc ở proxy, dịch vụ phía sau không trực tiếp quan sát bằng chứng mTLS gốc. Nó phải tin proxy theo một cơ chế được bảo vệ và kiểm tra được, đồng thời giữ rõ mô hình danh tính qua từng hop.
+If TLS terminates at a proxy, the backend service does not directly observe the original mTLS evidence. It must trust the proxy through a protected, verifiable mechanism while keeping the identity model clear across every hop.
 
-## 12. Bằng chứng vận hành và xử lý sự cố
+## 12. Operational evidence and troubleshooting
 
-### 12.1. Ghi nhận vòng đời
+### 12.1. Lifecycle logging
 
-Các sự kiện cần liên kết gồm:
+Events to correlate include:
 
-| Giai đoạn | Dữ liệu hữu ích |
+| Stage | Useful data |
 |---|---|
-| Enrollment | Danh tính yêu cầu, bằng chứng và cơ sở được phát hành |
-| Phát hành | Bên phát hành, serial, profile, định danh chủ thể, thời hạn |
-| Sử dụng | Principal đã ánh xạ, dịch vụ nhận, kết quả và lý do |
-| Cấp quyền | Yêu cầu, phê duyệt, entitlement, lease hoặc phiên liên quan |
-| Gia hạn hoặc thay khóa | Quan hệ giữa credential cũ và mới, thời điểm chuyển đổi |
-| Thu hồi | Nguyên nhân, thời điểm quyết định và kết quả phân phối trạng thái |
-| Kết thúc | Trạng thái phiên và quyền thực tế sau khi thu hồi |
+| Enrollment | Requesting identity, evidence, and issuance basis |
+| Issuance | Issuer, serial, profile, subject identifier, validity period |
+| Usage | Mapped principal, receiving service, outcome, and reason |
+| Authorization | Associated request, approval, entitlement, lease, or session |
+| Renewal or key rotation | Relationship between old and new credentials, transition timestamp |
+| Revocation | Cause, decision timestamp, and status-distribution outcome |
+| Termination | Actual session and permission state after revocation |
 
-Serial và issuer giúp định danh chứng thư theo ngữ cảnh. Fingerprint có thể hỗ trợ đối chiếu một chứng thư cụ thể, nhưng cần thống nhất cách tính và không dùng nó như bằng chứng duy nhất về danh tính con người.
+Serial and issuer help identify a certificate in context. Fingerprints can aid in cross-referencing a specific certificate, but calculation methods must be consistent and must not be used as sole proof of human identity.
 
-Không ghi private key hoặc token vào log. Việc lưu nguyên chứng thư cũng cần xem xét thông tin nhạy cảm và nhu cầu thực tế.
+Do not log private keys or tokens. Storing raw certificates also requires evaluating sensitive information and practical necessity.
 
-### 12.2. Phân biệt các lớp lỗi
+### 12.2. Distinguishing failure classes
 
-Khi một kết nối bị từ chối, nên phân biệt:
+When a connection is rejected, distinguish:
 
-- Không xây dựng được đường tin cậy.
-- Sai mục đích hoặc profile.
-- Chưa đến thời điểm hiệu lực hoặc đã hết hạn.
-- Chứng thư bị thu hồi hoặc trạng thái không đáp ứng chính sách.
-- Không hoàn thành bằng chứng sở hữu khóa.
-- Không ánh xạ được principal.
-- Principal hợp lệ nhưng không có quyền.
-- Điều kiện phê duyệt hoặc cửa sổ không đạt.
+- Unable to build a trust path.
+- Wrong purpose or profile.
+- Not yet valid or expired.
+- Certificate revoked or status fails policy.
+- Failed proof of key possession.
+- Unable to map principal.
+- Valid principal but lacks permission.
+- Approval or window conditions unmet.
 
-Thông báo cho người dùng cần đủ để xử lý mà không tiết lộ dữ liệu quá mức. Log nội bộ có thể chi tiết hơn theo quyền truy cập phù hợp.
+User-facing messages must be sufficient for resolution without over-exposing data. Internal logs can be more detailed under appropriate access controls.
 
-Không giải quyết lỗi bằng cách tắt kiểm tra chain, bỏ kiểm tra danh tính máy chủ hoặc cho mọi chứng thư ánh xạ vào một tài khoản admin.
+Do not resolve errors by disabling chain checks, skipping server identity verification, or mapping all certificates to an admin account.
 
-### 12.3. Giám sát phát hành và hết hạn
+### 12.3. Monitoring issuance and expiration
 
-Cần theo dõi các chứng thư sắp hết hạn, gia hạn thất bại, phát hành bất thường và thay đổi trust store.
+Monitor upcoming certificate expirations, failed renewals, anomalous issuance, and trust store changes.
 
-Việc một ứng dụng chạy được hôm nay không chứng minh đường gia hạn còn hoạt động. Nên kiểm tra cả khả năng cấp mới, thay khóa và cập nhật tin cậy trước khi đến hạn.
+An application working today does not prove the renewal path works. Test new issuance, key rotation, and trust updates before expiration arrives.
 
-Nếu CA hoặc khóa ký bị ảnh hưởng, đây là sự cố có thể tác động tới nhiều danh tính. Cần xác định phạm vi, ngăn phát hành trái phép, cập nhật tin cậy và phát hành lại theo kế hoạch. Chỉ thu hồi một chứng thư đầu cuối có thể không đủ.
+If a CA or signing key is compromised, the incident can affect many identities. Determine scope, prevent unauthorized issuance, update trust, and reissue per plan. Revoking a single end-entity certificate may not be enough.
 
-## 13. Tình huống: workload nhận credential cơ sở dữ liệu qua vault
+## 13. Scenario: workload obtaining database credentials via vault
 
-Một dịch vụ production cần credential ngắn hạn để thực hiện tác vụ đã được phép. Thay vì chứa một mật khẩu vault dùng chung trong cấu hình, dịch vụ xác thực bằng chứng thư thuộc trust domain workload production.
+A production service needs short-lived credentials to perform an authorized task. Instead of keeping a shared vault password in config, the service authenticates using a certificate from the production workload trust domain.
 
-Luồng tham chiếu:
+Reference flow:
 
-1. Workload được enrollment theo cơ chế xác minh danh tính triển khai.
-2. Nó sử dụng khóa riêng được bảo vệ và nhận chứng thư theo profile.
-3. Khi kết nối vault, workload xác minh danh tính máy chủ.
-4. Vault kiểm tra chứng thư máy khách, bằng chứng sở hữu khóa và chính sách trạng thái.
-5. Chứng thư được ánh xạ sang principal của đúng dịch vụ và môi trường.
-6. Vault kiểm tra role và chỉ cấp credential cơ sở dữ liệu có phạm vi, thời hạn tương ứng.
-7. Hoạt động cấp và kết thúc lease được ghi nhận.
-8. Khi workload bị loại bỏ hoặc bị nghi xâm nhập, tổ chức chặn danh tính, ngăn cấp mới và xử lý credential, phiên liên quan.
+1. The workload is enrolled via a deployment-identity verification mechanism.
+2. It uses a protected private key and receives a certificate per profile.
+3. When connecting to the vault, the workload verifies the server identity.
+4. The vault checks the client certificate, proof of key possession, and status policy.
+5. The certificate is mapped to the principal of the exact service and environment.
+6. The vault checks the role and issues only database credentials with matching scope and lifetime.
+7. Lease issuance and termination activities are recorded.
+8. When the workload is decommissioned or suspected compromised, the organization blocks the identity, stops new issuance, and handles associated credentials and sessions.
 
-Các điều kiện quan trọng:
+Critical conditions:
 
-- Chứng thư development không được ánh xạ sang role production.
-- Không có quy tắc “bất kỳ chứng thư hợp lệ nào cũng nhận cùng một secret”.
-- Không sao chép một private key vào mọi dịch vụ.
-- Chứng thư hết hạn không tự được coi là đã thu hồi mọi credential từng nhận.
-- Nếu credential cơ sở dữ liệu đã bị tiết lộ, cần xử lý tại nơi nó được chấp nhận.
-- Nếu gia hạn chứng thư lỗi, dịch vụ phải có hành vi rõ ràng khi credential hiện tại hết hạn.
+- Development certificates must not map to production roles.
+- There is no rule saying "any valid certificate receives the same secret."
+- Do not copy one private key into every service.
+- Certificate expiration must not automatically be treated as having revoked every previously obtained credential.
+- If database credentials were revealed, handle them where they are accepted.
+- If certificate renewal fails, the service must behave predictably when current credentials expire.
 
-Ví dụ cho thấy certificate authentication là điểm đầu của một chuỗi kiểm soát. Quyền thực tế vẫn cần được cấp, giới hạn và thu hồi độc lập theo vòng đời của nó.
+This example shows certificate authentication is the start of a control chain. Actual permissions must still be granted, bounded, and revoked independently according to their lifecycle.
 
-## 14. Kiểm chứng trước khi đưa vào sử dụng
+## 14. Verification before deployment
 
-Kiểm thử cần bao phủ cả giao thức, ánh xạ danh tính và thực thi quyền.
+Testing must cover protocol checks, identity mapping, and permission enforcement.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Required outcome |
 |---|---|
-| Chỉ có chứng thư, không sử dụng được khóa riêng | Không xác thực được |
-| Chứng thư do CA không được chấp nhận phát hành | Bị từ chối |
-| Chứng thư chưa có hiệu lực hoặc đã hết hạn | Bị từ chối theo chính sách |
-| Chứng thư có mục đích hoặc profile không phù hợp | Không được dùng cho đường xác thực này |
-| Subject giống người quản trị nhưng khác phạm vi tin cậy | Không được tự ánh xạ vào principal quản trị |
-| Danh tính hợp lệ nhưng không có quyền tài nguyên | Bị từ chối ở tầng cấp quyền |
-| Thiết bị có chứng thư nhưng người dùng chưa được xác thực theo yêu cầu | Không tự được coi là đủ MFA cho người dùng |
-| Chứng thư bị thu hồi và trạng thái đã tới điểm thực thi | Kết nối mới bị chặn theo chính sách |
-| Nguồn trạng thái thu hồi không khả dụng hoặc quá cũ | Hành vi đúng quy tắc đã định nghĩa, không tự coi là hợp lệ |
-| Hết hạn hoặc thu hồi khi phiên đang mở | Phiên và quyền được xử lý theo cơ chế đã công bố |
-| Chứng thư được dùng để lấy token hoặc lease | Có kiểm chứng vòng đời riêng của token hoặc lease |
-| Header danh tính do client tự gửi | Không được backend tin như danh tính đã xác thực |
-| Thay chứng thư hoặc CA | Có chuyển đổi đúng và loại bỏ tin cậy cũ theo kế hoạch |
-| Khóa bị nghi lộ | Có thể chặn cấp mới và xử lý credential, phiên liên quan |
-| Log sau các bài thử | Đủ đối chiếu và không chứa private key hoặc bí mật có thể dùng lại |
+| Certificate only, unable to use private key | Cannot authenticate |
+| Certificate issued by an unaccepted CA | Rejected |
+| Certificate not yet valid or expired | Rejected per policy |
+| Certificate with unsuitable purpose or profile | Not accepted on this authentication path |
+| Admin-like Subject in a different trust scope | Not auto-mapped to an administrative principal |
+| Valid identity lacking resource permission | Denied at the authorization layer |
+| Device with certificate but user not verified per requirements | Not automatically counted as full user MFA |
+| Certificate revoked and status reached enforcement point | New connections blocked per policy |
+| Revocation status source unavailable or stale | Behaves per defined rules, not assumed valid |
+| Expiration or revocation while session is open | Session and permissions handled per documented mechanism |
+| Certificate used to obtain tokens or leases | Independent lifecycle of tokens or leases verified |
+| Self-asserted client identity header | Not trusted by backend as verified identity |
+| Certificate or CA change | Smooth transition and old trust removed per plan |
+| Suspected key compromise | Able to block new issuance and handle related credentials/sessions |
+| Post-test logs | Sufficient for correlation and contain no private keys or reusable secrets |
 
-Xác thực bằng chứng thư có giá trị khi chuỗi tin cậy, bằng chứng sở hữu khóa, ánh xạ danh tính và vòng đời quyền được thiết kế cùng nhau. Một chứng thư hợp lệ chỉ là đầu vào cho PAM; hệ thống vẫn phải bảo đảm đúng chủ thể, đúng phạm vi, đúng thời gian và thu hồi được quyền thực tế.
+Certificate authentication delivers value when trust chains, proof of key possession, identity mapping, and permission lifecycles are designed together. A valid certificate is only an input to PAM; the system must still ensure the right subject, right scope, right time, and revocable effective permissions.

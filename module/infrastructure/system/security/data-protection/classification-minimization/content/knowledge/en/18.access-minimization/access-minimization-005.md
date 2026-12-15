@@ -1,66 +1,66 @@
-# Least privilege: tối thiểu hóa quyền truy cập dữ liệu theo mục đích và nhiệm vụ
+# Least Privilege: Minimizing Data Access Privileges by Purpose and Task
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **least privilege** (đặc quyền tối thiểu) trong bối cảnh **minimization truy cập**, phân biệt với xác thực, phân loại dữ liệu, che dữ liệu và tối thiểu hóa thu thập/lưu trữ.
-2. Thiết kế quyền dựa trên **chủ thể, tài sản, thao tác, mục đích, phạm vi bản ghi, trường, điều kiện và thời hạn**, thay vì chỉ phân quyền chung theo vai trò.
-3. So sánh **RBAC, ABAC, ReBAC**, quyền theo tenant, ownership/assignment và policy theo mục đích; chọn cách kết hợp cho một hệ thống có dữ liệu nhạy cảm.
-4. Thực thi giới hạn tại **API, service, database, data catalog, event, BI/export, CI/CD, log, backup và hệ thống đối tác** để tránh lộ dữ liệu qua đường vòng.
-5. Áp dụng **field projection, record-level authorization, JIT access, temporary elevation, break-glass, separation of duties và access review** đúng ngữ cảnh.
-6. Thiết kế quy trình cấp quyền, thay đổi/thu hồi quyền, kiểm toán và ứng phó khi quyền đã cấp vượt nhu cầu.
-7. Viết chính sách, ví dụ Java/Spring Boot, SQL/pseudocode và kiểm thử chứng minh người hoặc workload **không thể đọc/sửa/xuất dữ liệu ngoài phạm vi**.
+1. Explain **least privilege** in the context of **access minimization**, distinguishing it from authentication, data classification, data masking, and collection/storage minimization.
+2. Design permissions based on **subject, asset, operation, purpose, record scope, fields, conditions, and duration**, rather than granting broad role-based privileges alone.
+3. Compare **RBAC, ABAC, ReBAC**, tenant-based permissions, ownership/assignment, and purpose-based policies; choose an effective combination for systems handling sensitive data.
+4. Enforce boundaries across **APIs, services, databases, data catalogs, events, BI/exports, CI/CD, logs, backups, and partner systems** to prevent bypass leaks.
+5. Apply **field projection, record-level authorization, JIT access, temporary elevation, break-glass, separation of duties, and access reviews** in the right context.
+6. Design workflows for provisioning, modifying/revoking permissions, auditing, and responding when granted privileges exceed need.
+7. Write policies, Java/Spring Boot examples, SQL/pseudocode, and tests proving users or workloads **cannot read/modify/export out-of-scope data**.
 
-> **Nguyên tắc:** Một chủ thể chỉ được cấp **quyền cần thiết, trên dữ liệu cần thiết, để thực hiện nhiệm vụ được phép, trong thời gian cần thiết**. Việc một người đã đăng nhập, một service nằm trong mạng nội bộ hoặc một field được lưu trong cùng bảng **không tự chứng minh người đó/service đó được quyền truy cập**.
+> **Principle:** A subject should be granted **only the necessary privileges, on the necessary data, to perform an authorized task, for the necessary duration**. Being logged in, running on an internal network, or storing a field in the same table **does not prove that a person or service is authorized to access it**.
 
-Bài thuộc chương **Minimization truy cập** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung vào chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến mục đích và phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Trong bối cảnh đó, least privilege là lớp kiểm soát **ai được dùng phần dữ liệu nào**, bổ sung cho quyết định **có cần thu/giữ dữ liệu không**.
+This lesson belongs to the **Access Minimization** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on data classification and minimization policies from inventory and sensitivity labeling to processing purpose and sharing scope; practicing masking, collection restriction, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. In that context, least privilege is the control layer governing **who may use which portions of data**, complementing decisions on **whether to collect or retain the data**.
 
-## 1. Least privilege là gì?
+## 1. What Is Least Privilege?
 
-**Least privilege** là nguyên tắc bảo mật yêu cầu mọi chủ thể — người dùng, nhân viên, quản trị viên, ứng dụng, dịch vụ, pipeline hoặc đối tác — chỉ nhận **những khả năng truy cập tối thiểu cần cho nhiệm vụ đã được phép**.
+**Least privilege** is the security principle requiring every subject—users, staff, administrators, applications, services, pipelines, or partners—to receive **the minimum access capabilities necessary for an authorized task**.
 
-Trong quản trị dữ liệu, least privilege không dừng ở việc “chỉ admin được xem dữ liệu nhạy cảm”. Một nhân viên giao nhận có thể cần **địa chỉ của những đơn được phân công**, nhưng không cần địa chỉ của mọi khách, dữ liệu thanh toán, ghi chú hỗ trợ hoặc lịch sử mua hàng. Một báo cáo chỉ cần **số đơn theo vùng**, không cần quyền đọc bản rõ từng địa chỉ.
+In data governance, least privilege does not stop at "only admins may view sensitive data." A delivery partner may need **addresses for assigned orders**, yet does not need every customer's address, payment details, support notes, or purchase history. A report only needs **order counts per region**, not permission to read plaintext addresses.
 
-### 1.1. Tối thiểu hóa đặc quyền gồm những chiều nào?
+### 1.1. What Dimensions Comprise Privilege Minimization?
 
-| Chiều | Câu hỏi | Ví dụ giới hạn |
+| Dimension | Question | Example boundary |
 |---|---|---|
-| **Subject** | Ai hoặc workload nào? | Delivery partner đã xác thực |
-| **Object/asset** | Dữ liệu hoặc tài nguyên nào? | Đơn được giao, không phải toàn bộ bảng orders |
-| **Action** | Được làm gì? | READ_DELIVERY_DESTINATION, không EXPORT_ALL |
-| **Field** | Được thấy những thuộc tính nào? | Địa chỉ và kênh liên hệ cần thiết, không payment_reference |
-| **Record scope** | Bản ghi nào? | order_id thuộc assignment đang hiệu lực |
-| **Purpose** | Vì mục đích gì? | PHYSICAL_DELIVERY |
-| **Context** | Trong trạng thái/điều kiện nào? | Đơn đang giao, nhiệm vụ chưa kết thúc |
-| **Time** | Đến khi nào? | Hết quyền khi assignment đóng |
-| **Environment** | Ở đâu? | Production workload được cấp quyền; không staging mặc định |
-| **Volume/export** | Bao nhiêu và qua kênh nào? | Xem từng đơn cần thiết, không tải hàng loạt |
+| **Subject** | Who or which workload? | Authenticated delivery partner |
+| **Object/asset** | Which data or resource? | Assigned order, not the whole `orders` table |
+| **Action** | What may be done? | `READ_DELIVERY_DESTINATION`, not `EXPORT_ALL` |
+| **Field** | Which attributes may be seen? | Needed address and contact channel, not `payment_reference` |
+| **Record scope** | Which records? | `order_id` within an active assignment |
+| **Purpose** | For what purpose? | `PHYSICAL_DELIVERY` |
+| **Context** | Under what state/conditions? | Order in transit, task not yet completed |
+| **Time** | Until when? | Access ends when assignment closes |
+| **Environment** | Where? | Authorized production workload; not staging by default |
+| **Volume/export** | How much and via what channel? | View individual needed orders, no bulk downloads |
 
-Một quyền được giới hạn theo vai trò nhưng không theo **record scope** vẫn có thể quá rộng. Một quyền chỉ cho xem bản ghi đúng người nhưng trả **mọi trường** vẫn có thể lộ dữ liệu không cần.
+A role-restricted permission without **record scope** can still be too broad. A permission limited to the right person's records that returns **all fields** can still expose unneeded data.
 
-### 1.2. Least privilege khác những khái niệm gần nhau
+### 1.2. How Least Privilege Differs from Related Concepts
 
-| Khái niệm | Mục tiêu | Quan hệ với least privilege |
+| Concept | Objective | Relationship to least privilege |
 |---|---|---|
-| **Authentication** | Xác định/kiểm chứng chủ thể | Biết ai truy cập, chưa quyết định họ được xem gì |
-| **Authorization** | Quyết định một hành động có được phép | Là nơi thực thi các quy tắc đặc quyền tối thiểu |
-| **Data classification** | Xác định loại/mức nhạy cảm | Cho biết mức bảo vệ cần xem xét, không tự cấp quyền |
-| **Data labeling** | Ghi metadata cho tài sản/field | Cung cấp thuộc tính cho policy engine |
-| **Collection minimization** | Không thu dữ liệu không cần | Giảm tổng lượng dữ liệu cần phân quyền |
-| **Storage minimization** | Không giữ lâu hơn cần | Giảm thời gian dữ liệu có thể bị truy cập |
-| **Masking/redaction** | Hạn chế giá trị được hiển thị | Là biện pháp thực hiện một quyết định truy cập |
-| **Segregation of duties** | Tách các quyền tạo rủi ro khi kết hợp | Ngăn một chủ thể tự cấp và sử dụng đặc quyền |
-| **Need-to-know** | Chỉ truy cập dữ liệu cần biết cho nhiệm vụ | Một biểu hiện quan trọng của least privilege |
-| **Zero trust** | Không mặc định tin cậy chỉ vì mạng/vị trí | Hỗ trợ xác minh liên tục; không thay định nghĩa policy |
+| **Authentication** | Identify/verify the subject | Establishes who is accessing; does not decide what they may view |
+| **Authorization** | Decide if an action is permitted | Where least-privilege rules are enforced |
+| **Data classification** | Identify data type/sensitivity level | Indicates protection level to consider; does not grant access |
+| **Data labeling** | Record metadata on assets/fields | Supplies attributes to the policy engine |
+| **Collection minimization** | Avoid collecting unneeded data | Reduces total data requiring authorization |
+| **Storage minimization** | Do not keep longer than needed | Reduces the window during which data can be accessed |
+| **Masking/redaction** | Limit displayed values | A measure executing an access decision |
+| **Segregation of duties** | Separate privileges that create risk when combined | Prevents a subject from granting and using privileges on themselves |
+| **Need-to-know** | Access only data needed for the task | A vital expression of least privilege |
+| **Zero trust** | Never trust solely by network/location | Supports continuous verification; does not replace policy definitions |
 
-**Đăng nhập thành công** không đồng nghĩa **được xuất dữ liệu**. **Mã hóa dữ liệu** không chứng minh người có khóa được quyền sử dụng dữ liệu cho mọi mục đích.
+**Successful login** does not mean **permission to export data**. **Data encryption** does not prove a keyholder is authorized to use the data for any purpose.
 
-## 2. Vì sao access minimization cần bảo vệ độc lập?
+## 2. Why Does Access Minimization Require Independent Protection?
 
-Ngay cả khi hệ thống chỉ thu đúng những trường cần thiết, trong cùng một tổ chức vẫn có thể có nhiều nhóm với **mục đích và phạm vi công việc khác nhau**.
+Even when a system collects only required fields, different groups within the same organization often have **different purposes and scopes of work**.
 
-Giả sử Order Service lưu:
+Suppose Order Service stores:
 
 ~~~text
 order_id
@@ -74,32 +74,32 @@ support_note
 completed_at
 ~~~
 
-Nếu nhân viên hỗ trợ được cấp quyền **SELECT * FROM orders**, họ có thể thấy địa chỉ, thanh toán và ghi chú không liên quan tới ticket; một báo cáo có quyền tương tự cũng có thể xuất dữ liệu chi tiết.
+If support staff hold **SELECT * FROM orders**, they can view addresses, payment references, and notes unrelated to their tickets; a report with similar privileges could also export granular data.
 
-**Minimization truy cập** giải quyết phần còn lại: ai cần quyền gì **khi dữ liệu đã tồn tại hợp lệ**.
+**Access minimization** addresses the remainder: who needs which privileges **once data legitimately exists**.
 
-### 2.1. Hậu quả khi quyền quá rộng
+### 2.1. Consequences of Overly Broad Privileges
 
-- Người không phụ trách có thể xem thông tin liên hệ hoặc vị trí của khách.
-- Tài khoản bị chiếm quyền có thể truy cập nhiều bản ghi hơn mục tiêu ban đầu.
-- API cho phép người dùng sửa ID để xem đối tượng khác (**BOLA/IDOR**).
-- Service account có thể xuất cả bảng chỉ vì cần một số trường báo cáo.
-- BI/notebook có thể lưu bản rõ ở hệ thống có nhiều người dùng.
-- Log, cache và backup có thể được truy cập qua những tài khoản không cần quyền dữ liệu nguồn.
-- Đối tác được cấp quyền dài hạn sau khi nhiệm vụ đã kết thúc.
-- Một tài khoản admin với quyền đọc, sửa policy và xóa audit có thể khó kiểm soát sự lạm dụng.
+- Unassigned personnel can view customer contact info or locations.
+- A compromised account can access more records than its intended scope.
+- APIs let users alter IDs to view others' objects (**BOLA/IDOR**).
+- Service accounts can export entire tables merely for a few reporting fields.
+- BI/notebooks can store plaintext in multi-user environments.
+- Logs, caches, and backups become accessible via accounts that do not need source-data rights.
+- Partners retain long-term access after tasks conclude.
+- An admin account holding read, policy-edit, and audit-delete permissions makes abuse hard to detect.
 
-Không phải mọi trường hợp trên đều dẫn tới sự cố thật. Tuy nhiên, giới hạn quyền giúp giảm **tác động tiềm tàng** nếu có sai sót, lỗi code hoặc credential bị lộ.
+Not every case above immediately results in a real incident. However, bounding privileges reduces **potential impact** when mistakes, bugs, or credential leaks occur.
 
-### 2.2. Phân biệt quyền kỹ thuật và nhu cầu nghiệp vụ
+### 2.2. Distinguishing Technical Privileges from Business Need
 
-Có khả năng kết nối database không có nghĩa cần quyền đọc toàn bộ bảng. Có thể chạy một tác vụ build không có nghĩa CI runner cần credential production. Có tài khoản quản trị hệ thống không có nghĩa luôn được đọc nội dung riêng tư của mọi khách.
+Being able to connect to a database does not mean needing read rights to entire tables. Being able to run a build job does not mean CI runners need production credentials. Holding a system administrator account does not mean always being allowed to read every customer's private content.
 
-Quyền phải được **phân rã theo tác vụ**; quyền admin nếu cần phải có cơ chế riêng với phạm vi, điều kiện và audit phù hợp.
+Permissions must be **decomposed by task**; admin privileges, when needed, require dedicated mechanisms with appropriate scope, conditions, and auditing.
 
-## 3. Mô hình hóa quyền truy cập
+## 3. Modeling Access Privileges
 
-Một mô hình quyết định tổng quát:
+A general decision model:
 
 ~~~text
 decision = authorize(
@@ -114,81 +114,81 @@ decision = authorize(
 )
 ~~~
 
-Đầu ra nên phân biệt:
+Outputs should distinguish:
 
-- **DENY:** không cho phép hành động.
-- **ALLOW:** cho phép thao tác trong phạm vi đã xác minh.
-- **ALLOW_WITH_PROJECTION:** chỉ trả những field được phép.
-- **ALLOW_MASKED/DERIVED:** chỉ trả giá trị được giảm chi tiết hoặc che theo policy.
-- **REQUIRE_APPROVAL/JIT:** chưa cho phép ngay; cần workflow và điều kiện bổ sung.
-- **ERROR/INDETERMINATE:** thiếu dữ kiện đáng tin cậy; phải xử lý theo quy tắc an toàn.
+- **DENY:** disallow the action.
+- **ALLOW:** allow operation within verified scope.
+- **ALLOW_WITH_PROJECTION:** return only permitted fields.
+- **ALLOW_MASKED/DERIVED:** return only reduced-detail or masked values per policy.
+- **REQUIRE_APPROVAL/JIT:** not immediately allowed; requires workflow and additional conditions.
+- **ERROR/INDETERMINATE:** missing trusted facts; handle via safe fail-closed rules.
 
-**ALLOW** không nên có nghĩa trả toàn bộ entity. Quyết định phải chỉ rõ dữ liệu và thao tác được phép.
+**ALLOW** should never imply returning the entire entity. Decisions must specify exactly which data and operations are permitted.
 
 ### 3.1. Subject
 
-Có thể là:
+Can be:
 
-- Người dùng cuối truy cập hồ sơ của chính họ.
-- Nhân viên hỗ trợ theo ticket được phân công.
-- Nhân viên tài chính xử lý một giao dịch.
-- Đối tác giao hàng xử lý một đơn.
-- Workload báo cáo chỉ đọc aggregate.
-- Job retention chỉ có quyền xóa những trường đủ điều kiện.
-- Quản trị viên xử lý sự cố trong phạm vi được phê duyệt.
-- Công cụ AI/automation nhận một tập context đã được duyệt.
+- End users accessing their own profiles.
+- Support agents handling assigned tickets.
+- Finance staff processing a transaction.
+- Delivery partners fulfilling an order.
+- Reporting workloads reading aggregates only.
+- Retention jobs authorized only to delete eligible fields.
+- Administrators handling incidents within approved scope.
+- AI/automation tools receiving an approved context set.
 
-Một **service account** cũng là một chủ thể cần quản trị. Không dùng tài khoản dùng chung không xác định được workload nếu có phương án định danh và phân quyền cụ thể hơn.
+A **service account** is also a subject requiring governance. Avoid shared accounts that obscure workload identity whenever more specific identification and authorization options exist.
 
-### 3.2. Object và action
+### 3.2. Object and Action
 
-Object có thể là row, field, file, document, ticket, event, report hoặc bản snapshot. Action có thể gồm **READ, CREATE, UPDATE, DELETE, SHARE, EXPORT, DERIVE, RESTORE, GRANT_ACCESS**.
+Objects can be rows, fields, files, documents, tickets, events, reports, or snapshots. Actions can include **READ, CREATE, UPDATE, DELETE, SHARE, EXPORT, DERIVE, RESTORE, GRANT_ACCESS**.
 
-Quyền **READ_ONE** khác **READ_BULK**. Quyền **VIEW_MASKED** khác **EXPORT_RAW**. Quyền **CREATE** không kéo theo **UPDATE_OWNER** hay **DELETE_AUDIT**.
+**READ_ONE** differs from **READ_BULK**. **VIEW_MASKED** differs from **EXPORT_RAW**. **CREATE** does not entail **UPDATE_OWNER** or **DELETE_AUDIT**.
 
 ### 3.3. Context
 
-Điều kiện có thể bao gồm:
+Conditions may include:
 
-- Đơn có đang ở trạng thái giao không?
-- Người đó có được phân công ticket hay order không?
-- Tài khoản có đang bị tạm khóa/thu hồi không?
-- Mục đích xử lý có đang được phê duyệt không?
-- Bên nhận có nằm trong hợp đồng và phạm vi được xác định?
-- Workload có đang ở môi trường đúng không?
-- Quyền tạm thời có còn hiệu lực không?
-- Yêu cầu bulk export có phê duyệt bổ sung chưa?
+- Is the order currently in delivery state?
+- Is the actor assigned to the ticket or order?
+- Is the account suspended or revoked?
+- Is the processing purpose approved?
+- Is the recipient under contract and within defined scope?
+- Is the workload running in the right environment?
+- Is a temporary grant still valid?
+- Does a bulk export request have additional approval?
 
-Context phải lấy từ **nguồn tin cậy phía server**, không chỉ từ các trường do client tự khai.
+Context must come from **trusted server-side sources**, never solely from fields self-asserted by the client.
 
-## 4. Các mô hình RBAC, ABAC và ReBAC
+## 4. RBAC, ABAC, and ReBAC Models
 
-Không có một mô hình phân quyền nào tự động giải quyết tất cả trường hợp.
+No single authorization model solves every case automatically.
 
 ### 4.1. RBAC — Role-Based Access Control
 
-**RBAC** cấp quyền dựa trên vai trò.
+**RBAC** grants permissions based on roles.
 
-Ví dụ:
+Example:
 
-| Role | Quyền đề xuất |
+| Role | Proposed permissions |
 |---|---|
-| CUSTOMER | Xem một số dữ liệu đơn thuộc chính tài khoản của mình |
-| DELIVERY_PARTNER | Đọc thông tin giao đúng các đơn được giao |
-| SUPPORT_AGENT | Xem dữ liệu ticket được phân công |
-| FINANCE_OPERATOR | Đối chiếu tham chiếu thanh toán theo nhiệm vụ |
-| REPORTING_WORKLOAD | Đọc view/dataset tổng hợp |
-| SECURITY_AUDITOR | Đọc metadata/audit được phép, không mặc định toàn bộ dữ liệu khách |
+| CUSTOMER | View certain order data belonging to their own account |
+| DELIVERY_PARTNER | Read delivery details for exact assigned orders |
+| SUPPORT_AGENT | View data for assigned tickets |
+| FINANCE_OPERATOR | Reconcile payment references per task |
+| REPORTING_WORKLOAD | Read aggregated views/datasets |
+| SECURITY_AUDITOR | Read permitted metadata/audits; not all customer data by default |
 
-**Ưu điểm:** dễ hiểu, thuận lợi cho các nhiệm vụ ổn định.
+**Advantages:** easy to understand, well suited to stable tasks.
 
-**Giới hạn:** một role như **SUPPORT_AGENT** không trả lời nhân viên đó được xem **ticket nào**, trường nào, đến khi nào.
+**Limitations:** a role like **SUPPORT_AGENT** does not specify **which tickets**, which fields, or until when the agent may view them.
 
 ### 4.2. ABAC — Attribute-Based Access Control
 
-**ABAC** đưa thuộc tính của chủ thể, dữ liệu, thao tác và môi trường vào quyết định.
+**ABAC** incorporates attributes of the subject, data, operation, and environment into decisions.
 
-Ví dụ:
+Example:
 
 ~~~text
 ALLOW READ shipping_address
@@ -199,17 +199,17 @@ AND purpose == PHYSICAL_DELIVERY
 AND temporary_access.is_valid
 ~~~
 
-Điều kiện chỉ mang tính minh họa. Một thiết kế thực tế phải xác định rõ trạng thái đơn, cách kiểm chứng assignment và giới hạn bên nhận.
+These conditions are illustrative. Real designs must define order states clearly, specify how assignments are verified, and bound recipients.
 
-**Ưu điểm:** linh hoạt theo bối cảnh, field và thời gian.
+**Advantages:** flexible across context, fields, and time.
 
-**Giới hạn:** nhiều điều kiện dễ khó kiểm toán nếu thiếu catalog, policy version, test và chủ sở hữu.
+**Limitations:** many rules become hard to audit without a catalog, policy versioning, tests, and owners.
 
 ### 4.3. ReBAC — Relationship-Based Access Control
 
-**ReBAC** dựa vào quan hệ: người dùng **sở hữu**, **được phân công**, **thuộc tổ chức** hoặc **tham gia** một tài nguyên.
+**ReBAC** relies on relationships: a user **owns**, **is assigned to**, **belongs to an organization**, or **participates in** a resource.
 
-Ví dụ:
+Example:
 
 ~~~text
 support_agent -> assigned_to -> ticket_42
@@ -217,32 +217,32 @@ delivery_partner -> assigned_to -> shipment_123
 customer -> owns -> order_567
 ~~~
 
-Một quan hệ **owns** cũng cần xác minh. Đừng tin giá trị owner_id do client tự gửi trong request khi dùng nó để quyết định cấp quyền.
+An **owns** relationship also requires verification. Never trust a client-supplied `owner_id` in the request when deciding access.
 
-### 4.4. Kết hợp các mô hình
+### 4.4. Combining Models
 
-Một chính sách tốt có thể dùng:
+A strong policy may combine:
 
-**RBAC (vai trò) + ReBAC (quan hệ) + ABAC (trạng thái/thời gian/nhãn) + purpose-based restriction**.
+**RBAC (role) + ReBAC (relationship) + ABAC (state/time/label) + purpose-based restriction**.
 
-Ví dụ một delivery partner cần:
+For instance, a delivery partner needs:
 
-- Có vai trò phù hợp.
-- Được phân công đơn.
-- Đơn còn ở giai đoạn nhiệm vụ cần địa chỉ.
-- Được phép thực hiện hành động READ_DELIVERY_DESTINATION.
-- Chỉ nhận các field cần thiết.
-- Không thực hiện bulk export hoặc đọc history ngoài nhiệm vụ.
+- An appropriate role.
+- Assignment to the order.
+- Order still in a task phase needing the address.
+- Permission for the `READ_DELIVERY_DESTINATION` action.
+- Receiving only required fields.
+- No bulk exports or reading out-of-task history.
 
-Không cần chọn một từ viết tắt làm giải pháp duy nhất. Chất lượng nằm ở **tính đúng, khả năng kiểm chứng và thực thi**.
+There is no need to pick a single acronym as the sole solution. Quality lies in **correctness, verifiability, and enforcement**.
 
-## 5. Deny by default và giới hạn quyền ngay từ thiết kế
+## 5. Deny by Default and Bounding Access by Design
 
-### 5.1. Mặc định từ chối khi thiếu căn cứ
+### 5.1. Default Deny When Justification Is Lacking
 
-Một field mới chưa có label hoặc purpose rule không nên tự trở thành PUBLIC hay có thể export.
+A new field lacking a label or purpose rule must not automatically become PUBLIC or exportable.
 
-Quy tắc cơ sở:
+Baseline rules:
 
 ~~~text
 If actor identity cannot be verified -> DENY
@@ -254,35 +254,35 @@ If temporary grant has expired -> DENY
 If required authorization context is unavailable -> DENY_OR_SAFE_DEGRADED_MODE
 ~~~
 
-Trong dịch vụ quan trọng, cần thiết kế xử lý lỗi sao cho không tạo downtime không cần thiết; nhưng không được **fail open** ở dữ liệu nhạy cảm chỉ để tránh lỗi policy service.
+In critical services, design error handling to avoid unnecessary downtime, yet never **fail open** on sensitive data solely to bypass policy service failures.
 
-### 5.2. Quyền không kế thừa vô điều kiện
+### 5.2. Privileges Do Not Inherit Unconditionally
 
-- Được xem order summary không có nghĩa được xem payment details.
-- Được xem một ticket không có nghĩa được xuất mọi ticket.
-- Được sửa trạng thái giao hàng không có nghĩa được sửa địa chỉ sau thời điểm khóa.
-- Được đọc metadata nhãn không có nghĩa được đọc dữ liệu nguồn.
-- Có quyền restore backup không có nghĩa được export hồ sơ khách cho phân tích.
-- Có quyền quản trị CI không tự có quyền dùng secret production.
+- Viewing an order summary does not imply viewing payment details.
+- Viewing one ticket does not imply exporting all tickets.
+- Updating delivery status does not imply editing addresses after lock time.
+- Reading label metadata does not imply reading underlying source data.
+- Holding backup restore rights does not imply exporting customer profiles for analytics.
+- Managing CI does not grant use of production secrets.
 
-Quyền nên được biểu diễn thành **operation cụ thể**, tránh dùng duy nhất vai trò **ADMIN** ở mọi tầng.
+Permissions should be expressed as **specific operations**, avoiding a single **ADMIN** role at every layer.
 
-### 5.3. Quyền read khác quyền export
+### 5.3. Read Permission Differs from Export Permission
 
-Một màn hình cho phép xem 10 bản ghi không đồng nghĩa người đó cần quyền:
+A screen displaying 10 records does not mean the user needs permission to:
 
-- Tải CSV hàng triệu bản ghi.
-- Gọi API phân trang không giới hạn.
-- Tải file attachment hàng loạt.
-- Tạo export chạy nền và gửi link công khai.
-- Chia sẻ dữ liệu sang bên thứ ba.
-- Sao chép dữ liệu sang môi trường thử nghiệm.
+- Download CSVs of millions of records.
+- Call paginated APIs without bounds.
+- Bulk-download file attachments.
+- Trigger background exports and send public links.
+- Share data with third parties.
+- Copy data into test environments.
 
-**Bulk export** thường có tác động riêng, cần giới hạn query, phạm vi, lượng dữ liệu, kênh và phê duyệt phù hợp.
+**Bulk exports** carry distinct impact and require query, scope, volume, channel, and approval controls.
 
-## 6. Ma trận least privilege cho hệ thống đơn hàng
+## 6. Least-Privilege Matrix for an Order System
 
-Giả sử ứng dụng có các dữ liệu:
+Suppose the application holds:
 
 ~~~text
 orders(
@@ -300,71 +300,71 @@ orders(
 )
 ~~~
 
-Các vai trò và tác vụ cần tách biệt.
+Roles and tasks must be separated.
 
-| Chủ thể | Purpose | Bản ghi được phép | Field/biểu diễn cần | Không được mặc định |
+| Subject | Purpose | Permitted records | Needed fields/representation | Not granted by default |
 |---|---|---|---|---|
-| **Customer** | Xem đơn của mình | Đơn gắn tài khoản đã xác minh | Summary, địa điểm giao theo UX được duyệt | Đơn của khách khác |
-| **Delivery Partner** | Giao được phân công | Đơn đang thuộc nhiệm vụ | Nơi nhận, kênh liên hệ khi cần | Payment, support_note, lịch sử khách |
-| **Support Agent** | Xử lý ticket | Ticket/đơn thuộc assignment | Trạng thái và dữ liệu liên quan vụ việc | Toàn bộ DB hoặc thông tin không liên quan |
-| **Finance Operator** | Đối chiếu thanh toán | Giao dịch trong phạm vi | Payment reference, số tiền/trạng thái nếu cần | Địa chỉ nhà, note tự do |
-| **Analytics Workload** | Báo cáo theo vùng/kỳ | View/aggregate được duyệt | Region, period, count | Raw contact/location |
-| **SRE/Operator** | Vận hành hạ tầng | Metadata kỹ thuật cần | Health, error codes, trace theo quyền | Raw PII trong log, secret bản rõ |
-| **Retention Worker** | Xử lý vòng đời | Asset đủ điều kiện theo policy | Thao tác hạn chế/xóa | Đọc/xuất rộng tùy ý |
-| **External Vendor** | Nhiệm vụ hợp đồng được duyệt | Đúng tập hợp đã giao | Contract hoặc field allowlist | Clone toàn bộ dữ liệu |
+| **Customer** | View own orders | Orders tied to verified account | Summary, delivery location per approved UX | Other customers' orders |
+| **Delivery Partner** | Fulfill assigned delivery | Orders currently under assignment | Destination, contact channel when needed | Payments, `support_note`, customer history |
+| **Support Agent** | Handle ticket | Assigned tickets/orders | Status and case-relevant data | Whole DB or unrelated info |
+| **Finance Operator** | Reconcile payments | Transactions in scope | Payment reference, amount/status if needed | Home address, free-form notes |
+| **Analytics Workload** | Regional/periodic reports | Approved views/aggregates | Region, period, count | Raw contact/location |
+| **SRE/Operator** | Infrastructure operations | Needed technical metadata | Health, error codes, authorized traces | Raw PII in logs, plaintext secrets |
+| **Retention Worker** | Lifecycle processing | Assets eligible per policy | Restrict/delete operations | Arbitrary reading/exporting |
+| **External Vendor** | Approved contractual task | Exact assigned subset | Contract or field allowlist | Cloning entire dataset |
 
-### 6.1. Data owner cần phê duyệt những gì?
+### 6.1. What Must the Data Owner Approve?
 
-- Danh mục và mức nhạy cảm của field.
-- Mục đích sử dụng và sự cần thiết theo người nhận.
-- Phạm vi bản ghi, điều kiện và thời gian truy cập.
-- Cách che/bỏ/biến đổi đầu ra.
-- Luồng xuất và retention sau khi nhận.
-- Quy tắc cấp quyền khẩn cấp và kiểm chứng.
+- Field inventory and sensitivity levels.
+- Processing purpose and necessity per recipient.
+- Record scope, conditions, and access duration.
+- Output masking/omission/transformation rules.
+- Export flows and post-receipt retention.
+- Emergency privilege rules and verification.
 
-Các hàng trong bảng là **hướng thiết kế của ví dụ học tập**, không phải tuyên bố rằng những quyền đó được phép theo quy định ở một tổ chức cụ thể.
+Rows in the table serve as **design guidance for learning examples**, not claims that those privileges are permitted by regulation in any specific organization.
 
-### 6.2. Một field, nhiều biểu diễn
+### 6.2. One Field, Multiple Representations
 
-Với customer_email, có thể có:
+For `customer_email`, options include:
 
-- **OMIT:** báo cáo không cần.
-- **MASK:** nhân viên cần xác nhận một phần kênh liên hệ.
-- **RAW:** dịch vụ gửi email được duyệt xử lý đúng mục đích.
-- **REFERENCE:** một hệ thống chỉ cần mã liên kết tới dịch vụ thông báo.
+- **OMIT:** Reports do not need it.
+- **MASK:** Staff need to confirm a partial contact channel.
+- **RAW:** Approved email-sending service acting for the right purpose.
+- **REFERENCE:** A system needing only a linking ID to the notification service.
 
-**Ít dữ liệu hơn** thường tốt hơn **cấp quyền xem rồi che trên UI**. Quyết định projection phải được áp ở server trước khi trả response hoặc phát event.
+**Less data** is generally better than **granting view access and hiding in the UI**. Projection decisions must be applied on the server before returning responses or emitting events.
 
-## 7. Field-level và record-level access phải phối hợp
+## 7. Field-Level and Record-Level Access Must Work Together
 
-### 7.1. Field-level access
+### 7.1. Field-Level Access
 
-Field-level restriction giới hạn cột/thuộc tính của dữ liệu.
+Field-level restrictions limit columns/attributes of data.
 
-Ví dụ reporting service cần **product_group, order_day, count**, không cần email hoặc địa chỉ nguồn. Nếu toàn bộ entity được serialize, field label sẽ không có tác dụng nếu không có enforcement.
+For example, a reporting service needs **product_group, order_day, count**, not source emails or addresses. If the entire entity is serialized, field labels have no effect without enforcement.
 
-### 7.2. Record-level access
+### 7.2. Record-Level Access
 
-Record-level restriction giới hạn các bản ghi mà chủ thể có thể truy cập.
+Record-level restrictions limit which records a subject may access.
 
-Một delivery partner dù được phép đọc shipping_address cũng không được lấy:
+A delivery partner permitted to read `shipping_address` still must not fetch:
 
 ~~~text
 GET /orders/another-partners-order/shipping-address
 ~~~
 
-Đổi order_id trong URL hoặc body để xem dữ liệu người khác là một dạng nguy cơ **Broken Object Level Authorization (BOLA)/IDOR**.
+Swapping `order_id` in the URL or body to view someone else's data is a form of **Broken Object Level Authorization (BOLA)/IDOR**.
 
-### 7.3. Bốn tổ hợp cần kiểm soát
+### 7.3. Four Combinations to Control
 
-| | Bản ghi đúng scope | Bản ghi ngoài scope |
+| | In-scope record | Out-of-scope record |
 |---|---|---|
-| **Field được phép** | Có thể cho phép theo purpose và trạng thái | **DENY** |
-| **Field không được phép** | **DENY/OMIT/MASK** theo policy | **DENY** |
+| **Permitted field** | Allowed conditionally per purpose and status | **DENY** |
+| **Forbidden field** | **DENY/OMIT/MASK** per policy | **DENY** |
 
-Nếu chỉ kiểm tra role và field nhưng không kiểm tra ownership/assignment, một user có thể truy cập **đúng field nhưng sai người**.
+Checking only role and fields without checking ownership/assignment allows a user to access **the right field for the wrong person**.
 
-### 7.4. Không tin record scope do client tự khai
+### 7.4. Do Not Trust Client-Asserted Record Scope
 
 Request:
 
@@ -376,28 +376,28 @@ Request:
 }
 ~~~
 
-Các giá trị do client gửi chỉ là **dữ liệu đầu vào**. Backend phải tra cứu assignment của **DEMO_ORDER_123**, xác thực danh tính partner và trạng thái tác vụ từ nguồn đáng tin cậy.
+Client-submitted values are only **inputs**. The backend must look up the assignment of **DEMO_ORDER_123**, authenticate partner identity, and verify task status from trusted sources.
 
-## 8. Purpose-based access và data necessity
+## 8. Purpose-Based Access and Data Necessity
 
-Một chủ thể có thể có quyền kỹ thuật để đọc field nhưng chưa chắc **cần dùng field cho mục đích của request hiện tại**.
+A subject may have technical access to read a field yet **not need the field for the current request's purpose**.
 
-### 8.1. Ma trận purpose–field
+### 8.1. Purpose–Field Matrix
 
 | Field | PHYSICAL_DELIVERY | ORDER_NOTIFICATION | OPERATIONS_REPORT | INCIDENT_DIAGNOSTICS |
 |---|---|---|---|---|
-| shipping_address | Theo đơn được giao | Không cần | Derived zone only nếu cần | Không log raw |
-| recipient_phone | Có điều kiện | Theo kênh được chọn nếu cần | Không cần | Không log raw |
-| customer_email | Không mặc định cần | Theo nhiệm vụ | Không cần raw | Không log raw |
-| payment_reference | Không cần | Thường không cần | Chỉ khi báo cáo đã duyệt | Không log raw |
-| product_group | Có thể cần tùy nhiệm vụ | Có thể cần mô tả đơn | Có thể tổng hợp | Có thể dùng metadata tối thiểu |
-| support_note | Không mặc định cần | Không cần | Không cần | Không log raw |
+| shipping_address | Per assigned order | Not needed | Derived zone only if needed | Do not log raw |
+| recipient_phone | Conditional | Per chosen channel if needed | Not needed | Do not log raw |
+| customer_email | Not needed by default | Per task | No raw needed | Do not log raw |
+| payment_reference | Not needed | Usually not needed | Only in approved reports | Do not log raw |
+| product_group | May be needed per task | May need order description | Aggregatable | Minimal metadata usable |
+| support_note | Not needed by default | Not needed | Not needed | Do not log raw |
 
-**Necessity** có thể là REQUIRED, CONDITIONAL, DERIVED_ONLY hoặc NOT_NECESSARY theo mục đích. Nhãn sensitivity không tự biến trường thành cần thiết.
+**Necessity** may be `REQUIRED`, `CONDITIONAL`, `DERIVED_ONLY`, or `NOT_NECESSARY` per purpose. Sensitivity labels alone do not make a field necessary.
 
-### 8.2. Purpose không phải “mật khẩu” của quyền
+### 8.2. Purpose Is Not a "Password" for Privileges
 
-Không chấp nhận client tự gửi:
+Never accept a client sending:
 
 ~~~json
 {
@@ -406,19 +406,19 @@ Không chấp nhận client tự gửi:
 }
 ~~~
 
-rồi cấp quyền chỉ vì chuỗi purpose nghe hợp lệ. Purpose cần được liên kết tới **workflow, ứng dụng, nhiệm vụ và phê duyệt có thể xác minh**.
+and grant access merely because the purpose string sounds legitimate. Purpose must tie to **verifiable workflows, applications, tasks, and approvals**.
 
-### 8.3. Hạn chế dùng lại sau khi nhiệm vụ kết thúc
+### 8.3. Restricting Reuse After a Task Ends
 
-Một nhân viên trước đây được phân công xử lý đơn không được tiếp tục truy cập mọi thông tin của khách sau khi assignment kết thúc, trừ khi có nhiệm vụ hoặc căn cứ khác đã xác định.
+An employee previously assigned to handle an order must not continue accessing all customer information once the assignment ends, unless another defined task or valid basis exists.
 
-**Giữ dữ liệu hợp lệ** không đồng nghĩa **duy trì mọi quyền truy cập từng được cấp**.
+**Legitimate data retention** does not mean **maintaining every previously granted access privilege**.
 
-## 9. Kết nối nhãn dữ liệu với least privilege
+## 9. Connecting Data Labels with Least Privilege
 
-Data labeling giúp policy engine biết một field thuộc loại nào và cần bảo vệ thế nào.
+Data labeling tells the policy engine what category a field belongs to and how it must be protected.
 
-### 9.1. Metadata tham khảo
+### 9.1. Reference Metadata
 
 ~~~yaml
 asset_id: commerce.orders.shipping_address
@@ -453,26 +453,26 @@ review_triggers:
   - CONTRACT_END
 ~~~
 
-Đây là **schema minh họa**, không phải định nghĩa policy được thực thi tự động. **NEEDS_REVIEW** nghĩa là chưa được tự suy ra quyền. Các ID phải được gắn tới quy tắc và quyết định đã duyệt trong hệ thống thật.
+This is an **illustrative schema**, not an auto-enforced policy definition. **NEEDS_REVIEW** means permissions must not be inferred yet. IDs must link to approved rules and decisions in real systems.
 
-### 9.2. Vì sao không chỉ dùng classification?
+### 9.2. Why Not Use Classification Alone?
 
-Hai field đều có thể CONFIDENTIAL:
+Two fields can both be `CONFIDENTIAL`:
 
-- **shipping_address** cần cho giao đúng đơn.
-- **payment_reference** cần cho đối chiếu thanh toán.
+- **shipping_address** is needed for delivering orders.
+- **payment_reference** is needed for payment reconciliation.
 
-Nếu policy chỉ ghi “role nào được xem CONFIDENTIAL”, hai hệ thống có thể nhận dữ liệu của nhau ngoài mục đích. Cần xét **category, purpose, operation, field, record scope và recipient**.
+If policies only state "which role may view CONFIDENTIAL," two systems could receive each other's data outside purpose. Evaluate **category, purpose, operation, field, record scope, and recipient**.
 
-### 9.3. Nhãn của dữ liệu dẫn xuất
+### 9.3. Labels of Derived Data
 
-Một BI dataset chứa **số đơn theo vùng/tuần** có thể được đánh giá mức khác so với địa chỉ gốc. Nhưng nếu mỗi vùng chỉ có một đơn hoặc dataset giữ order_id, kết quả vẫn có thể suy ra thông tin cá nhân.
+A BI dataset containing **order counts by region/week** may be assessed differently from raw addresses. Yet if a region has only one order or the dataset retains `order_id`, results can still identify individuals.
 
-**Không hạ nhãn và mở quyền** chỉ vì đã thực hiện hashing, masking hay aggregation mà chưa đánh giá bối cảnh.
+**Never downgrade labels and open permissions** solely because hashing, masking, or aggregation occurred without evaluating context.
 
-## 10. Kiến trúc enforcement nhiều lớp
+## 10. Multi-Layered Enforcement Architecture
 
-Least privilege không được đặt ở một nút UI duy nhất.
+Least privilege does not live in a single UI button.
 
 ~~~mermaid
 flowchart LR
@@ -493,47 +493,47 @@ flowchart LR
     S --> VEN["Assigned External Recipient"]
 ~~~
 
-### 10.1. Policy Enforcement Point và Policy Decision Point
+### 10.1. Policy Enforcement Point and Policy Decision Point
 
-- **PEP**: vị trí chặn/giới hạn một hành động, ví dụ middleware, method authorization, database view hoặc export worker.
-- **PDP**: thành phần đánh giá quyết định theo chính sách và dữ kiện đáng tin cậy.
-- **PIP/attribute sources**: nguồn thuộc tính như identity, assignment, policy, owner, trạng thái đơn.
-- **Catalog**: nơi mô tả category, classification, purpose và các quy tắc đã được duyệt.
+- **PEP:** point blocking/restricting an action, e.g., middleware, method authorization, database view, or export worker.
+- **PDP:** component evaluating decisions against policies and trusted facts.
+- **PIP/attribute sources:** sources of attributes such as identity, assignment, policy, owner, order status.
+- **Catalog:** describes categories, classifications, purposes, and approved rules.
 
-Việc phân tách logic giúp kiểm tra được policy, nhưng **không bắt buộc** tổ chức phải dùng một sản phẩm hay một service trung tâm riêng. Một ứng dụng nhỏ vẫn có thể thực thi đúng bằng code rõ ràng và test.
+Logical separation makes policies auditable, yet organizations are **not required** to deploy a separate central product or service. A small application can enforce this properly with clear code and tests.
 
-### 10.2. Không coi mạng nội bộ là điều kiện đủ
+### 10.2. Do Not Treat the Internal Network as Sufficient
 
-Ngay cả khi service chạy cùng cluster hoặc VPC, cần xác thực workload và giới hạn quyền. Một pod hoặc tài khoản bị lộ không nên được đọc mọi bí mật và bảng dữ liệu.
+Even when services run in the same cluster or VPC, authenticate workloads and restrict permissions. A compromised pod or account should not be able to read every secret and data table.
 
-### 10.3. Phòng vệ khi một lớp bị vượt qua
+### 10.3. Defense When One Layer Is Bypassed
 
-Một API có thể kiểm tra quyền theo đơn, đồng thời reporting DB role chỉ được SELECT từ view tổng hợp. Khi một developer vô tình thêm field vào DTO, **contract test hoặc quyền database** có thể giúp phát hiện/giảm rủi ro.
+An API may enforce per-order permissions while the reporting DB role can only `SELECT` from aggregated views. If a developer accidentally adds a field to a DTO, **contract tests or database privileges** help detect or mitigate the risk.
 
-Không giả định một lớp luôn đủ, nhất là ở dữ liệu nhạy cảm hoặc bulk export.
+Never assume a single layer suffices, especially for sensitive data or bulk exports.
 
-## 11. Ví dụ thực thi tại API và Spring Boot
+## 11. Implementation Examples in APIs and Spring Boot
 
-### 11.1. Không serialize entity trực tiếp
+### 11.1. Do Not Serialize Entities Directly
 
 Anti-pattern:
 
 ~~~java
-// Minh họa điều cần tránh khi endpoint chỉ có tác vụ "xem tóm tắt".
+// Illustrates what to avoid when an endpoint's task is only "view summary".
 @GetMapping("/orders/{id}")
 public OrderEntity getOrder(@PathVariable String id) {
     return orderRepository.findById(id).orElseThrow();
 }
 ~~~
 
-Lỗi thiết kế tiềm ẩn:
+Potential design flaws:
 
-- Chưa thể hiện **authorization** theo order ownership/assignment.
-- Trả trực tiếp entity có thể lộ field không cần khi schema thay đổi.
-- Không phân biệt view cho khách, hỗ trợ, đối tác hay báo cáo.
-- Nếu chỉ kiểm tra role CUSTOMER, vẫn có thể mắc BOLA với ID của người khác.
+- Does not show **authorization** by order ownership/assignment.
+- Returning entities directly can leak unneeded fields when schemas evolve.
+- Does not distinguish views for customers, support, partners, or reporting.
+- Checking only the `CUSTOMER` role can still expose BOLA with someone else's ID.
 
-### 11.2. DTO theo mục đích
+### 11.2. Purpose-Specific DTOs
 
 ~~~java
 record OrderSummaryResponse(
@@ -549,13 +549,13 @@ record AssignedDeliveryResponse(
 ) {}
 ~~~
 
-DTO giảm những field có thể được trả, nhưng **chưa tự giải quyết record-level authorization**. Cần kết hợp chính sách kiểm tra.
+DTOs limit which fields can be returned, yet **do not solve record-level authorization on their own**. Combine with policy checks.
 
-### 11.3. Service được phân quyền theo assignment
+### 11.3. Service Authorized by Assignment
 
 ~~~java
-// Pseudocode Java/Spring-style minh họa.
-// Chưa bao gồm repository implementation, transaction, exception handling.
+// Illustrative Java/Spring-style pseudocode.
+// Omits repository implementation, transactions, and exception handling.
 public AssignedDeliveryResponse readAssignedDelivery(
         AuthenticatedActor actor,
         String orderId) {
@@ -583,13 +583,13 @@ public AssignedDeliveryResponse readAssignedDelivery(
 }
 ~~~
 
-Đây là **pseudocode**, không dùng nguyên văn như code production. Trong thực tế cần xử lý truy vấn, scope đa tenant, dữ liệu race giữa check và use, logging không rò nội dung và các trường hợp trạng thái đơn thay đổi.
+This is **pseudocode**; do not copy verbatim as production code. Real implementations must handle queries, multi-tenant scope, races between check and use, non-leaking logging, and changing order states.
 
-### 11.4. Cân nhắc tránh tải dữ liệu không cần
+### 11.4. Consider Avoiding Loading Unneeded Data
 
-Trong ví dụ trên, repository đọc toàn bộ Order object rồi mới tạo DTO. Ở hệ thống nhạy cảm, có thể thiết kế query trả **chỉ trường được phép và bản ghi đã scoped**.
+In the snippet above, the repository reads the full `Order` object before building the DTO. In sensitive systems, design queries returning **only permitted fields and scoped records**.
 
-Ví dụ:
+Example:
 
 ~~~text
 lookupAssignedDelivery(
@@ -600,17 +600,17 @@ lookupAssignedDelivery(
 )
 ~~~
 
-Hạn chế dữ liệu ngay tại query có thể giảm việc bản rõ lan vào bộ nhớ, debug log hoặc mappers không cần thiết.
+Restricting data right in the query reduces plaintext spreading into memory, debug logs, or unnecessary mappers.
 
-### 11.5. Method security và quyền nghiệp vụ
+### 11.5. Method Security and Business Permissions
 
-Spring Security có thể kiểm tra vai trò/quyền tại endpoint hoặc method. Tuy nhiên một annotation như **hasRole('SUPPORT')** không đủ nếu cần biết **ticket nào được phân công** hoặc field nào được xem.
+Spring Security can verify roles/permissions at endpoints or methods. However, an annotation like **`hasRole('SUPPORT')`** is insufficient when you must know **which tickets are assigned** or which fields are viewable.
 
-Cần kết hợp method guard với kiểm tra nghiệp vụ ở service/query và test qua các đường truy cập khác.
+Combine method guards with business checks in services/queries and test across alternate access paths.
 
-### 11.6. Response lỗi cũng phải hạn chế dữ liệu
+### 11.6. Error Responses Must Also Restrict Data
 
-Không trả:
+Do not return:
 
 ~~~json
 {
@@ -623,13 +623,13 @@ Không trả:
 }
 ~~~
 
-Thông báo lỗi không nên chứa bản rõ mà người gọi **không có quyền xem**. Việc trả 403/404 cũng cần thiết kế nhất quán để không tiết lộ sự tồn tại của tài nguyên ngoài phạm vi khi điều đó là rủi ro.
+Error messages should never include plaintext the caller is **not authorized to view**. Returning 403/404 must also be designed consistently so out-of-scope resource existence is not disclosed when that poses a risk.
 
-## 12. Thực thi tại database
+## 12. Enforcement at the Database
 
-### 12.1. Column privilege và view
+### 12.1. Column Privileges and Views
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -642,7 +642,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Reporting workload chỉ cần tổng hợp:
+Reporting workloads only need aggregates:
 
 ~~~sql
 CREATE VIEW order_reporting_summary AS
@@ -651,43 +651,43 @@ FROM orders
 GROUP BY product_group, order_status;
 ~~~
 
-Ý định phân quyền (cú pháp cụ thể thay đổi theo hệ DB):
+Permission intent (exact syntax varies by DB):
 
 ~~~sql
--- Pseudocode SQL minh họa: role, schema và quyền
--- phải được cấu hình theo hệ quản trị dữ liệu thực tế.
+-- Illustrative SQL pseudocode: roles, schemas, and privileges
+-- must be configured per the actual database management system.
 REVOKE ALL ON orders FROM reporting_role;
 GRANT SELECT ON order_reporting_summary TO reporting_role;
 ~~~
 
-Một view tổng hợp **không tự đủ an toàn** nếu reporting_role vẫn có quyền đọc bảng nguồn qua role khác, có thể đổi định nghĩa view hoặc quyền owner cho phép bypass.
+An aggregate view **is not sufficiently secure on its own** if `reporting_role` still holds read access on the source table via another role, can alter the view definition, or owner privileges permit bypasses.
 
 ### 12.2. Row-Level Security (RLS)
 
-RLS có thể ràng buộc bản ghi theo tenant hoặc assignment khi database hỗ trợ. Tuy nhiên:
+RLS can bind rows by tenant or assignment where supported by the database. However:
 
-- Cần kiểm tra owner/admin role có thể **bypass** chính sách không.
-- Thuộc tính tenant/actor phải đến từ danh tính đáng tin cậy.
-- Tránh dùng một session variable mà client có thể tự đặt để chọn tenant khác.
-- Với connection pool, thuộc tính context phải được **reset và scoped đúng transaction** để không rò giữa request.
-- Kiểm tra cả SELECT, UPDATE, DELETE, INSERT, view và function.
-- Test nhiều tenant, role, service account và đường direct SQL.
+- Check whether owner/admin roles can **bypass** the policy.
+- Tenant/actor attributes must come from trusted identities.
+- Avoid session variables that clients can freely set to pick another tenant.
+- With connection pools, context attributes must be **reset and properly transaction-scoped** to prevent cross-request leakage.
+- Check SELECT, UPDATE, DELETE, INSERT, views, and functions.
+- Test across multiple tenants, roles, service accounts, and direct SQL paths.
 
-Không khẳng định **bật RLS** là đã giải quyết field-level protection hoặc mục đích xử lý; thường vẫn cần view/projection và policy nghiệp vụ.
+Do not claim **enabling RLS** solves field-level protection or processing purpose; views/projections and business policies are usually still required.
 
-### 12.3. Read-only khác với ít dữ liệu
+### 12.3. Read-Only Differs from Less Data
 
-Cấp role **SELECT** toàn bộ bảng không gây sửa dữ liệu nhưng vẫn có thể cho phép trích xuất dữ liệu nhạy cảm. Least privilege gồm **bề rộng và số lượng dữ liệu**, không chỉ phân biệt đọc/ghi.
+Granting **SELECT** on an entire table prevents edits yet still permits extracting sensitive data. Least privilege encompasses **breadth and quantity of data**, not only read vs. write.
 
-### 12.4. Query ngăn BOLA ngay tại tầng dữ liệu
+### 12.4. Queries Preventing BOLA at the Data Layer
 
-Một query có thể lấy bản ghi với điều kiện **order_id + owner/tenant/assignment** trong cùng thao tác, thay vì đọc toàn bộ rồi kiểm tra muộn.
+A query can fetch a record with **order_id + owner/tenant/assignment** in a single operation rather than reading everything and checking late.
 
-Nhưng nếu assignment có thể thay đổi đồng thời, cần cân nhắc transaction, isolation và tính nhất quán của quyết định truy cập.
+However, if assignments can change concurrently, consider transactions, isolation, and access decision consistency.
 
-## 13. Event-driven architecture và access minimization
+## 13. Event-Driven Architecture and Access Minimization
 
-### 13.1. Không phát toàn bộ entity cho mọi consumer
+### 13.1. Do Not Broadcast Full Entities to Every Consumer
 
 Anti-pattern:
 
@@ -704,9 +704,9 @@ Anti-pattern:
 }
 ~~~
 
-Nếu inventory consumer chỉ cần biết có đơn mới, payload quá rộng.
+If the inventory consumer only needs to know a new order exists, the payload is far too broad.
 
-Phiên bản theo nhiệm vụ:
+Task-scoped version:
 
 ~~~json
 {
@@ -717,155 +717,155 @@ Phiên bản theo nhiệm vụ:
 }
 ~~~
 
-### 13.2. Event consumer cũng cần quyền
+### 13.2. Event Consumers Also Need Authorization
 
-Ngay cả event tối thiểu vẫn có thể nhạy cảm khi chứa định danh có thể liên kết. Cần:
+Even minimal events can be sensitive when containing linkable identifiers. Ensure:
 
-- Topic/subscription permission theo workload.
-- Consumer identity riêng, không chia sẻ credential chung.
-- Chỉ publish field được duyệt cho mục đích event.
-- Giới hạn replay và quyền đọc lịch sử.
-- Quản lý DLQ, retries và event archive như những bản sao dữ liệu.
-- Kiểm tra schema evolution để trường mới không tự xuất.
+- Topic/subscription permissions per workload.
+- Distinct consumer identities, no shared credentials.
+- Publish only fields approved for the event's purpose.
+- Restrict replays and historical read permissions.
+- Govern DLQs, retries, and event archives as data copies.
+- Check schema evolution so new fields do not appear automatically.
 
-**Encryption in transit** không giải quyết việc consumer được nhận dữ liệu vượt nhu cầu.
+**Encryption in transit** does not solve consumers receiving data beyond their needs.
 
-### 13.3. Chặn rò qua fan-out
+### 13.3. Stopping Fan-Out Leakage
 
-Một message được phát cho mười consumer khiến dữ liệu xuất hiện ở mười bề mặt xử lý, có thể kéo theo log và backup riêng. Vì vậy **data minimization ở payload** và **least privilege ở subscription** phải phối hợp.
+A message broadcast to ten consumers spreads data across ten processing surfaces, potentially creating separate logs and backups. Therefore **payload data minimization** and **subscription least privilege** must work together.
 
-## 14. Least privilege cho service account và workload
+## 14. Least Privilege for Service Accounts and Workloads
 
-Quyền của con người và quyền của hệ thống đều cần được quản trị.
+Both human privileges and system privileges require governance.
 
-### 14.1. Scope tối thiểu theo workload
+### 14.1. Minimum Scope by Workload
 
-| Workload | Quyền cần xem | Quyền nên tránh theo nhiệm vụ đã nêu |
+| Workload | Needed read/write access | Privileges to avoid for stated task |
 |---|---|---|
-| **Notification Service** | Đọc kênh liên hệ cần cho thông báo được phép | Toàn bộ hồ sơ thanh toán và địa chỉ |
-| **Fulfillment Service** | Đọc/sửa dữ liệu giao của đơn đang xử lý | Xuất mọi lịch sử người dùng |
-| **Reporting Job** | Đọc view/dataset tổng hợp | SELECT trực tiếp raw customer table |
-| **Retention Worker** | Đánh giá và xử lý dữ liệu đủ điều kiện theo policy | Đọc/xuất tùy ý mọi dữ liệu |
-| **CI Build Runner** | Đọc source và dependency phục vụ build | Secret production không liên quan |
-| **Deployment Runner** | Triển khai artifact vào môi trường xác định | Quyền admin toàn tổ chức |
-| **Backup Agent** | Đọc dữ liệu phục vụ sao lưu theo chính sách | Export dùng lại cho analytics |
-| **Monitor** | Chỉ số kỹ thuật và health | Raw PII, token, password |
+| **Notification Service** | Read contact channel needed for approved notifications | Full payment history and addresses |
+| **Fulfillment Service** | Read/edit delivery data of active orders | Exporting all user histories |
+| **Reporting Job** | Read aggregated views/datasets | Direct `SELECT` on raw customer tables |
+| **Retention Worker** | Evaluate and act on policy-eligible data | Arbitrary reading/exporting of all data |
+| **CI Build Runner** | Read source and dependencies for builds | Unrelated production secrets |
+| **Deployment Runner** | Deploy artifacts to specified environments | Organization-wide admin rights |
+| **Backup Agent** | Read data for backups per policy | Exporting for analytics reuse |
+| **Monitor** | Technical metrics and health | Raw PII, tokens, passwords |
 
-### 14.2. Không dùng credential cố định quá rộng khi có phương án tốt hơn
+### 14.2. Avoid Overly Broad Static Credentials When Better Options Exist
 
-Có thể dùng workload identity, token ngắn hạn hoặc cơ chế cấp quyền động nếu hạ tầng hỗ trợ. Dù dùng cách nào cần:
+Use workload identities, short-lived tokens, or dynamic credential mechanisms if infrastructure supports them. Regardless of approach:
 
-- Xác thực nguồn cấp và đối tượng nhận.
-- Giới hạn scope và thời hạn.
-- Quản lý secret bằng hệ chuyên trách khi phù hợp.
-- Không commit credential vào source code.
-- Không in token vào CI log, trace hoặc error response.
-- Có quy trình rotate/revoke và kiểm thử thu hồi.
-- Giới hạn môi trường production/test để tránh cấp chéo.
+- Authenticate issuers and recipients.
+- Bound scopes and lifetimes.
+- Manage secrets via dedicated secret stores where appropriate.
+- Never commit credentials into source code.
+- Never print tokens in CI logs, traces, or error responses.
+- Maintain rotate/revoke procedures and test revocation.
+- Segregate production/test environments to prevent cross-issuance.
 
-**Token ngắn hạn** giảm cửa sổ lạm dụng nhưng không tự khắc phục permission scope quá rộng.
+**Short-lived tokens** shrink the abuse window yet do not fix overly broad permission scopes.
 
-### 14.3. OAuth scope không phải toàn bộ kiểm tra quyền
+### 14.3. OAuth Scope Is Not Full Authorization
 
-Một access token có scope **orders.read** có thể cho phép gọi API đọc đơn, nhưng backend vẫn phải kiểm tra **order nào và field nào** được phép. Không dùng một scope chung để bỏ qua kiểm tra tenant, assignment và purpose.
+An access token with scope **`orders.read`** may allow calling an order-reading API, yet the backend must still verify **which orders and which fields** are permitted. Never use a coarse scope to skip tenant, assignment, and purpose checks.
 
-### 14.4. CI/CD và untrusted code
+### 14.4. CI/CD and Untrusted Code
 
-Một job chạy code từ pull request hoặc nguồn không tin cậy không nên tự được cấp secret/release permission giống job phát hành production. Cần tách runner, credential scope, artifact, repo permission và đường triển khai tùy rủi ro.
+A job executing code from pull requests or untrusted sources should not receive production secret/release permissions like production release jobs. Isolate runners, credential scopes, artifacts, repository permissions, and deployment paths according to risk.
 
-Một secret đã bị lộ qua CI không được coi là an toàn chỉ vì pipeline sau đó đã dừng. Cần đánh giá **revoke/rotate**, log và bản sao theo quy trình.
+A secret leaked via CI cannot be considered safe merely because the pipeline later stopped. Assess **revoke/rotate**, logs, and copies per procedure.
 
-## 15. Quyền theo thời gian: JIT, JEA và temporary elevation
+## 15. Time-Bound Privileges: JIT, JEA, and Temporary Elevation
 
-### 15.1. Just-in-Time (JIT) access
+### 15.1. Just-in-Time (JIT) Access
 
-**JIT access** cấp quyền trong khoảng thời gian cần cho tác vụ, thay vì giữ quyền thường trực.
+**JIT access** grants permissions for the duration needed for a task instead of maintaining standing access.
 
-Ví dụ một SRE cần quyền đọc metadata production để chẩn đoán lỗi trong một khoảng giới hạn. Quyền có thể được cấp sau review, tự hết hạn và có audit.
+For example, an SRE needs read access to production metadata for a bounded window to diagnose an outage. Permissions can be granted after review, auto-expire, and be audited.
 
 ### 15.2. Just Enough Administration (JEA)
 
-Ý tưởng JEA là cung cấp **đúng thao tác quản trị cần thiết**, thay vì toàn bộ quyền superuser.
+The idea of JEA is providing **only the exact administrative operations needed**, rather than full superuser privileges.
 
-Ví dụ:
+Examples:
 
-- Cho phép chạy một công cụ xem trạng thái backup.
-- Không cấp quyền tải bản backup chứa dữ liệu khách.
-- Cho phép retry job xóa thất bại.
-- Không cho phép thay đổi chính sách retention nếu không có thẩm quyền.
+- Allow running a tool to check backup status.
+- Do not grant permission to download backups containing customer data.
+- Allow retrying a failed deletion job.
+- Do not allow altering retention policies without authority.
 
-### 15.3. Temporary elevation phải có tiêu chí
+### 15.3. Temporary Elevation Must Have Criteria
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| requester | Ai yêu cầu? |
-| approver | Ai có thẩm quyền duyệt? |
-| purpose/ticket | Nhiệm vụ cụ thể |
-| scope | Tài nguyên, field, tenant, operation |
-| start/end | Thời điểm có hiệu lực và hết hạn |
-| conditions | Môi trường hoặc kiểm soát bổ sung |
-| logging/evidence | Bằng chứng cấp và sử dụng |
-| revocation | Cách thu hồi trước hạn |
-| post-review | Xem quyền đã dùng có đúng phạm vi không |
+| requester | Who is requesting? |
+| approver | Who holds authority to approve? |
+| purpose/ticket | Specific task |
+| scope | Resources, fields, tenant, operations |
+| start/end | Effective and expiration timestamps |
+| conditions | Environment or additional controls |
+| logging/evidence | Proof of issuance and usage |
+| revocation | How to revoke before expiry |
+| post-review | Verify used privileges stayed within scope |
 
-**JIT không có nghĩa ai cũng được tự cấp quyền admin trong một giờ.** Quyết định phải dựa trên identity, purpose và quy trình phê duyệt phù hợp.
+**JIT does not mean anyone can self-grant admin for an hour.** Decisions must rely on identity, purpose, and proper approval workflows.
 
-## 16. Break-glass và truy cập khẩn cấp
+## 16. Break-Glass and Emergency Access
 
-Đôi khi sự cố nghiêm trọng khiến quy trình thông thường không đáp ứng kịp. **Break-glass** là cơ chế ngoại lệ có kiểm soát để phục vụ khôi phục hoặc xử lý khẩn cấp, không phải role admin vĩnh viễn.
+Sometimes severe incidents prevent standard workflows from responding fast enough. **Break-glass** is a controlled exception mechanism for emergency recovery or response, not a permanent admin role.
 
-### 16.1. Nguyên tắc
+### 16.1. Principles
 
-1. Xác định loại tình huống được phép kích hoạt.
-2. Tách credential/đường cấp quyền khẩn cấp khỏi luồng thông thường.
-3. Giới hạn tài nguyên, thao tác và thời gian nếu có thể.
-4. Ghi lý do và bằng chứng sử dụng.
-5. Cảnh báo và review sau sự kiện.
-6. Thu hồi quyền/rotate credential khi cần.
-7. Không cho dùng break-glass để truy cập dữ liệu chỉ vì thiếu phê duyệt thông thường.
+1. Define incident types permitted to trigger it.
+2. Separate emergency credentials/grant paths from regular flows.
+3. Bound resources, operations, and duration wherever possible.
+4. Record reason and usage evidence.
+5. Alert and review post-incident.
+6. Revoke privileges/rotate credentials when needed.
+7. Never allow break-glass to access data merely due to missing routine approval.
 
-### 16.2. Quyền khẩn cấp vẫn cần giảm dữ liệu
+### 16.2. Emergency Access Still Needs Data Minimization
 
-Nếu cần khôi phục dịch vụ, admin có thể chỉ cần health, trạng thái replication và thông tin cấu hình; không mặc định cần tải toàn bộ hồ sơ khách.
+When restoring a service, admins may only need health, replication status, and configuration info; they do not by default need to download full customer records.
 
-**Truy cập khẩn cấp** không xóa bỏ mục đích, trách nhiệm hoặc nghĩa vụ bảo vệ dữ liệu.
+**Emergency access** does not eliminate purpose, accountability, or data protection obligations.
 
-## 17. Separation of duties và ngăn quyền nguy hiểm khi kết hợp
+## 17. Separation of Duties and Preventing Dangerous Privilege Combinations
 
-Một người có quyền:
+Someone able to:
 
-- Tự tạo yêu cầu cấp quyền.
-- Tự phê duyệt yêu cầu.
-- Tự xuất dữ liệu.
-- Tự xóa audit log.
+- Create access requests themselves.
+- Approve their own requests.
+- Export data themselves.
+- Delete audit logs themselves.
 
-sẽ tạo rủi ro cao vì không có cơ chế kiểm soát độc lập.
+creates high risk due to the lack of independent control.
 
-### 17.1. Ví dụ tách vai trò
+### 17.1. Role Separation Examples
 
-| Hành động | Vai trò đề xuất | Kiểm soát độc lập |
+| Action | Suggested role | Independent control |
 |---|---|---|
-| Đề xuất chia sẻ dataset | Business Requester | Data Owner review |
-| Phê duyệt purpose và field | Data Owner + vai trò chuyên môn khi cần | Decision history |
-| Tạo role/grant | IAM/Platform Operator | Không tự chứng minh quyền dữ liệu |
-| Thực thi export | Approved Export Service | Allowlist, scope, audit |
-| Review access log | Security/Audit phù hợp | Quyền chỉ đọc/giới hạn |
-| Thay retention policy | Data Governance Owner | Versioning, approval và test |
-| Chạy purge | Lifecycle Workload | Không tự hạ hold hay đổi policy |
+| Propose dataset sharing | Business Requester | Data Owner review |
+| Approve purpose and fields | Data Owner + domain roles when needed | Decision history |
+| Provision role/grant | IAM/Platform Operator | Does not self-justify data rights |
+| Execute export | Approved Export Service | Allowlist, scope, audit |
+| Review access logs | Appropriate Security/Audit | Read-only/restricted permissions |
+| Modify retention policy | Data Governance Owner | Versioning, approval, and tests |
+| Run purge | Lifecycle Workload | Cannot lift holds or alter policies |
 
-Không cần thiết kế thủ tục nhiều tầng cho mọi thao tác nhỏ; hãy phân tách phù hợp với **tác động và khả năng lạm dụng**.
+Do not over-engineer multi-step bureaucracy for every minor task; separate duties commensurate with **impact and abuse potential**.
 
-### 17.2. Quyền sửa policy nguy hiểm không kém quyền đọc dữ liệu
+### 17.2. Policy-Editing Privileges Are as Dangerous as Data Read Privileges
 
-Một actor không có SELECT trực tiếp nhưng có thể sửa policy để cấp quyền cho mình vẫn có thể gián tiếp lấy dữ liệu. Cần bảo vệ cả **quyền quản trị IAM, catalog, policy và approval workflow**.
+An actor without direct `SELECT` access who can edit policies to grant themselves access can still obtain data indirectly. Protect **IAM administration, catalogs, policies, and approval workflows** as well.
 
-## 18. Truy cập dữ liệu trong BI, analytics và export
+## 18. Data Access in BI, Analytics, and Exports
 
-BI thường làm phát sinh **quyền rộng theo tập dữ liệu**, nhất là khi người phân tích muốn tự do viết SQL.
+BI frequently creates **broad dataset-level privileges**, especially when analysts want to write free-form SQL.
 
-### 18.1. Đọc aggregate thay vì bản rõ
+### 18.1. Read Aggregates Instead of Plaintext
 
-Giả sử chỉ cần số đơn theo nhóm và tuần:
+Suppose only order counts by group and week are needed:
 
 ~~~sql
 SELECT
@@ -876,38 +876,38 @@ FROM approved_reporting_source
 GROUP BY product_group, DATE_TRUNC('week', completed_at);
 ~~~
 
-Cú pháp DATE_TRUNC và các quyền phụ thuộc database. Workload báo cáo nên được cấp quyền vào **dataset/view được duyệt**, không mặc định đọc bảng có email và địa chỉ gốc.
+`DATE_TRUNC` syntax and privileges depend on the database. Reporting workloads should be granted access to **approved datasets/views**, not default reads on tables holding raw emails and addresses.
 
-### 18.2. Bảo vệ derived dataset
+### 18.2. Protecting Derived Datasets
 
-Dù là aggregate, cần đánh giá:
+Even for aggregates, check:
 
-- Nhóm có quá nhỏ và dễ suy ra cá nhân không?
-- Có order_id/user_id hoặc vùng quá chi tiết không?
-- Dataset có thể JOIN để nhận diện lại không?
-- Có quyền drill-down quay lại bản rõ không?
-- Có thể tải file hàng loạt hay share link ra ngoài không?
+- Are groups too small, making individuals easily inferable?
+- Are `order_id`/`user_id` or overly granular regions present?
+- Can the dataset be JOINed to re-identify individuals?
+- Is there drill-down access back to plaintext?
+- Can files be downloaded in bulk or shared via external links?
 
-Một báo cáo được xem qua dashboard không đồng nghĩa người xem cần quyền tải dữ liệu nguồn.
+Viewing a report in a dashboard does not mean the viewer needs permission to download source data.
 
-### 18.3. Giới hạn notebook và tài khoản phân tích
+### 18.3. Restricting Notebooks and Analytics Accounts
 
-Notebook có thể chứa query, output cell, file CSV và token; quyền đọc source khác quyền xuất kết quả. Nên có:
+Notebooks can store queries, output cells, CSV files, and tokens; source read permissions differ from result export permissions. Maintain:
 
-- Dataset quyền tối thiểu.
-- Workspace/role theo nhóm.
-- Không lưu credential trong notebook.
-- Quyền tạo export và chia sẻ file được quản lý riêng.
-- Retention và xóa output/artifact theo purpose.
-- Review khi thêm nguồn, purpose hoặc người nhận mới.
+- Minimal-privilege datasets.
+- Team-scoped workspaces/roles.
+- No credentials stored in notebooks.
+- Separately governed file export and sharing permissions.
+- Purpose-based retention and deletion of outputs/artifacts.
+- Reviews when adding new sources, purposes, or recipients.
 
-## 19. Log, trace và dữ liệu kiểm toán
+## 19. Logs, Traces, and Audit Data
 
-Least privilege áp dụng cả **người ghi** và **người đọc log**.
+Least privilege applies to both **writers** and **readers of logs**.
 
-### 19.1. Giảm nội dung tại nguồn
+### 19.1. Minimize Content at Source
 
-Mặc định log có thể chỉ cần:
+By default, logs may only need:
 
 ~~~json
 {
@@ -921,191 +921,191 @@ Mặc định log có thể chỉ cần:
 }
 ~~~
 
-Không cần địa chỉ, email, token, request body raw hoặc nội dung ticket để ghi rằng một yêu cầu bị từ chối.
+Addresses, emails, tokens, raw request bodies, or ticket contents are unnecessary to record that a request was denied.
 
-### 19.2. Audit metadata vẫn có khả năng nhạy cảm
+### 19.2. Audit Metadata Can Still Be Sensitive
 
-Actor reference, resource reference và thời điểm có thể liên kết hành vi cá nhân. Vì vậy audit cũng cần:
+Actor references, resource references, and timestamps can link personal behaviors. Therefore audits also need:
 
-- Policy về ai được đọc và vì sao.
-- Retention theo nghĩa vụ/mục đích.
-- Kiểm soát export.
-- Bảo vệ tính toàn vẹn.
-- Phân quyền sửa/xóa khác với quyền đọc.
-- Hạn chế xem log của tenant/người khác khi không cần.
+- Policies on who may read them and why.
+- Obligation/purpose-based retention.
+- Export controls.
+- Integrity protection.
+- Separate edit/delete privileges from read privileges.
+- Restrictions on viewing other tenants'/users' logs when unnecessary.
 
-### 19.3. Không đưa dữ liệu bị từ chối vào log
+### 19.3. Do Not Put Denied Data into Logs
 
-Một request bị chặn có thể vẫn chứa thông tin nhạy cảm. Không ghi toàn bộ request body chỉ để phân tích lý do DENY. Dùng **mã lý do, scope và identifier tối thiểu** đủ cho kiểm toán.
+A blocked request may still carry sensitive data. Do not log full request bodies solely to analyze `DENY` reasons. Use **reason codes, scopes, and minimal identifiers** sufficient for auditing.
 
-### 19.4. Ngăn log trở thành đường vòng
+### 19.4. Prevent Logs from Becoming a Bypass Path
 
-Nếu UI/API che địa chỉ nhưng APM hay reverse proxy cho nhân viên xem raw request/response, least privilege ở tầng ứng dụng đã bị phá vỡ. Phải xem toàn bộ các sink, log forwarding và tài khoản quan sát.
+If the UI/API masks addresses while APM or a reverse proxy lets staff read raw requests/responses, application-layer least privilege is broken. Inspect all sinks, log forwarders, and observability accounts.
 
-## 20. Backup, restore và dữ liệu kiểm thử
+## 20. Backups, Restores, and Test Data
 
-### 20.1. Quyền backup khác quyền xem dữ liệu
+### 20.1. Backup Privilege Differs from Data Viewing Privilege
 
-Backup operator cần khả năng sao lưu/khôi phục theo nhiệm vụ. Điều đó không tự trao quyền đọc, giải nén và phân tích mọi hồ sơ khách.
+Backup operators need backup/restore capability per task. That does not automatically grant permission to read, extract, and analyze all customer records.
 
-Một số kiểm soát:
+Controls include:
 
-- Role backup/restore tách biệt.
-- Hạn chế quyền tải snapshot.
-- Mã hóa và quản trị khóa đúng scope.
-- Quyền tạo môi trường restore được phê duyệt.
-- Hạn chế việc dùng backup để tạo test dataset.
-- Audit restore và review dữ liệu được phục hồi.
+- Separate backup/restore roles.
+- Restricted snapshot download permissions.
+- Properly scoped encryption and key management.
+- Approved restore-environment creation permissions.
+- Restrictions against using backups to create test datasets.
+- Restore audits and review of recovered data.
 
-### 20.2. Restore phải tôn trọng chính sách hiện hành
+### 20.2. Restores Must Respect Current Policies
 
-Backup cũ có thể chứa dữ liệu đã bị xóa hoặc bị thu hồi quyền sau thời điểm backup. Khi restore cần **reconcile quyết định deletion/restriction và quyền hiện hành** trước khi dữ liệu được phục vụ lại.
+Old backups may contain data deleted or revoked after the backup timestamp. When restoring, **reconcile deletion/restriction decisions and current permissions** before data is served again.
 
-Không xem tính hợp lệ của snapshot là căn cứ mở lại mọi quyền truy cập trước đây.
+Never treat snapshot validity as grounds to reopen all past access rights.
 
-### 20.3. Non-production không mặc nhiên được đọc production PII
+### 20.3. Non-Production Does Not Automatically Read Production PII
 
-Developer thường cần dữ liệu để kiểm thử. Ưu tiên **synthetic fixtures** mô phỏng cấu trúc và trường hợp biên. Nếu ngoại lệ dùng production-derived data được duyệt, phải giới hạn:
+Developers frequently need data for testing. Prefer **synthetic fixtures** modeling structures and edge cases. If an exception for production-derived data is approved, restrict:
 
-- Field, số bản ghi và nguồn.
-- Người và workload được truy cập.
-- Môi trường, mạng và thời hạn.
-- Chuyển đổi/masking và rủi ro liên kết còn lại.
-- Log, artifact, notebook và backup của môi trường test.
-- Hành động xóa sau khi kết thúc nhiệm vụ.
+- Fields, record counts, and sources.
+- Accessing people and workloads.
+- Environment, network, and duration.
+- Transformations/masking and residual linking risk.
+- Test-environment logs, artifacts, notebooks, and backups.
+- Deletion actions upon task completion.
 
-Một bản sao test vẫn là tài sản cần phân loại và kiểm soát, không tự trở thành PUBLIC.
+A test copy remains an asset needing classification and controls, never automatically PUBLIC.
 
-## 21. Đối tác và dịch vụ bên ngoài
+## 21. Partners and External Services
 
-### 21.1. Chia sẻ tối thiểu theo nhiệm vụ
+### 21.1. Minimal Sharing by Task
 
-Đối tác giao hàng có thể cần địa chỉ cho **những đơn thực sự được giao**. Không cần:
+A delivery partner may need addresses for **orders actually being delivered**. They do not need:
 
-- Toàn bộ hồ sơ khách.
-- Lịch sử địa chỉ nhiều năm.
-- Dữ liệu thanh toán hoặc support note.
-- Dữ liệu từ đơn của đối tác khác.
-- Quyền tiếp tục truy cập sau khi hợp đồng/tác vụ kết thúc.
+- Entire customer profiles.
+- Multi-year address histories.
+- Payment details or support notes.
+- Data from other partners' orders.
+- Continued access after contracts/tasks end.
 
-### 21.2. Hợp đồng không thay kiểm soát kỹ thuật
+### 21.2. Contracts Do Not Replace Technical Controls
 
-Một thỏa thuận bảo mật có thể là điều kiện cần, nhưng vẫn phải thiết kế:
+A non-disclosure agreement may be necessary, yet you must still design:
 
-- API scope theo partner/assignment.
-- Field allowlist và representation cần thiết.
-- Token/certificate riêng theo bên nhận.
-- Quyền đọc/hết hạn và revoke.
-- Chống truy vấn hàng loạt ngoài mục đích.
-- Audit có giới hạn dữ liệu.
-- Chính sách lưu/xóa, trả lại và bản sao tại bên nhận theo nghĩa vụ.
+- Partner/assignment-scoped APIs.
+- Needed field allowlists and representations.
+- Distinct tokens/certificates per recipient.
+- Read/expiration and revocation controls.
+- Anti-bulk-query controls beyond purpose.
+- Data-minimized auditing.
+- Retention/deletion, return, and recipient-copy policies per obligations.
 
-Không giả định TLS hay network allowlist đủ để bảo vệ **trường dữ liệu không được phép nhận**.
+Do not assume TLS or network allowlists suffice to protect **unauthorized data fields**.
 
-### 21.3. Định danh workload AI như một recipient
+### 21.3. Identifying AI Workloads as Recipients
 
-Công cụ AI, coding assistant hoặc external model provider có thể nhận prompt, file, logs hay context. Phải xác định:
+AI tools, coding assistants, or external model providers may receive prompts, files, logs, or context. Determine:
 
-- Công cụ được nhận loại dữ liệu nào?
-- Có cần bản rõ hay chỉ trích đoạn đã loại dữ liệu nhạy cảm?
-- Ai có quyền gọi và cung cấp context?
-- Dữ liệu có được lưu hoặc dùng lại theo cấu hình/hợp đồng nào?
-- Có quyền truy xuất toàn bộ repository hay chỉ file đang được phép?
-- Output và các bản dẫn xuất có thể tiết lộ dữ liệu gì?
+- Which data categories the tool may receive?
+- Is plaintext needed or only excerpts stripped of sensitive data?
+- Who is authorized to invoke and supply context?
+- Is data retained or reused under specific settings/contracts?
+- Does it have access to the whole repository or only authorized files?
+- What data could outputs and derived copies disclose?
 
-Không khẳng định một công cụ cụ thể luôn giữ hoặc luôn xóa dữ liệu nếu chưa xác minh đúng cấu hình. Least privilege ở AI bao gồm **quyền đọc context, quyền gọi tool và phạm vi kết quả được xuất**.
+Never claim a specific tool always retains or always deletes data without verifying the exact configuration. Least privilege for AI covers **context read rights, tool invocation rights, and exported output scope**.
 
-## 22. Vòng đời quyền: cấp, sửa, rà soát và thu hồi
+## 22. Permission Lifecycle: Granting, Modifying, Reviewing, and Revoking
 
-### 22.1. Quy trình cấp quyền
+### 22.1. Granting Process
 
-~~~mermaid
+```mermaid
 flowchart TD
-    A["Yêu cầu truy cập"] --> B["Xác minh identity, nhiệm vụ, asset, action"]
-    B --> C{"Có purpose/necessity và policy phù hợp?"}
-    C -- "Không" --> D["DENY hoặc yêu cầu bổ sung"]
-    C -- "Có" --> E["Xác định scope: field, record, time, recipient"]
-    E --> F{"Cần phê duyệt bổ sung?"}
-    F -- "Có" --> G["Owner/approver xét theo rủi ro"]
-    G --> H{"Phê duyệt?"}
-    H -- "Không" --> D
-    H -- "Có" --> I["Cấp quyền tối thiểu có expiry"]
-    F -- "Không" --> I
+    A["Access request"] --> B["Verify identity, task, asset, action"]
+    B --> C{"Valid purpose/necessity and policy?"}
+    C -- "No" --> D["DENY or request more info"]
+    C -- "Yes" --> E["Define scope: field, record, time, recipient"]
+    E --> F{"Additional approval needed?"}
+    F -- "Yes" --> G["Owner/approver evaluates by risk"]
+    G --> H{"Approved?"}
+    H -- "No" --> D
+    H -- "Yes" --> I["Grant minimal privilege with expiry"]
+    F -- "No" --> I
     I --> J["Enforce + audit + monitor"]
-    J --> K["Review khi role, assignment, purpose thay đổi"]
-    K --> L{"Nhu cầu còn hiệu lực?"}
-    L -- "Có" --> J
-    L -- "Không" --> M["Revoke + verify"]
-~~~
+    J --> K["Review when role, assignment, or purpose changes"]
+    K --> L{"Need still valid?"}
+    L -- "Yes" --> J
+    L -- "No" --> M["Revoke + verify"]
+```
 
-### 22.2. Nhân viên chuyển vai trò
+### 22.2. Employees Changing Roles
 
-Khi nhân viên rời nhóm hỗ trợ, quyền ticket cũ cần được đánh giá/thu hồi. Không nên chỉ **thêm role mới** mà giữ toàn bộ quyền cũ, tạo hiện tượng **privilege accumulation/privilege creep**.
+When an employee leaves the support team, old ticket permissions must be evaluated/revoked. Never just **add a new role** while keeping all old ones, causing **privilege accumulation/privilege creep**.
 
-### 22.3. Khi nhiệm vụ kết thúc
+### 22.3. When Tasks End
 
-Các trigger thu hồi:
+Revocation triggers:
 
-- Đơn đã giao xong và assignment đóng.
-- Ticket được chuyển cho nhân viên khác.
-- Hợp đồng đối tác kết thúc.
-- Dự án/ca trực hoàn tất.
-- Quyền JIT hết thời gian.
-- Owner hoặc policy thay đổi.
-- Tài khoản bị khóa, rời tổ chức.
-- Dữ liệu được tái phân loại nhạy cảm hơn.
-- Mục đích xử lý không còn hiệu lực.
+- Order delivered and assignment closed.
+- Ticket reassigned to another employee.
+- Partner contract ends.
+- Project/shift finishes.
+- JIT grant expires.
+- Owner or policy changes.
+- Account locked or employee leaves organization.
+- Data reclassified as more sensitive.
+- Processing purpose no longer applies.
 
-**Access expiry** khác **data deletion**. Thu hồi quyền không xóa những bản export đã tồn tại; phải có quy trình quản lý bản sao và retention riêng.
+**Access expiry** differs from **data deletion**. Revoking permissions does not delete existing exports; separate copy management and retention workflows are required.
 
-### 22.4. Access review định kỳ và theo sự kiện
+### 22.4. Periodic and Event-Driven Access Reviews
 
-Review nên trả lời:
+Reviews should answer:
 
-- Vai trò nào còn có quyền không còn dùng?
-- Ai có quyền bulk export hoặc raw sensitive access?
-- Tài khoản dịch vụ cũ có token đang hoạt động không?
-- Có quyền chéo tenant hoặc quyền admin dùng thường trực?
-- Quyền trong BI, log, object storage và backup có khớp nhiệm vụ không?
-- Access cấp khẩn cấp đã thu hồi và review chưa?
-- Có quyền được kế thừa từ nhóm lồng nhau mà owner không biết không?
+- Which roles still hold unused permissions?
+- Who holds bulk export or raw sensitive access rights?
+- Do old service accounts still have active tokens?
+- Are there cross-tenant rights or standing admin privileges?
+- Do permissions in BI, logs, object storage, and backups match tasks?
+- Was emergency access revoked and reviewed?
+- Are permissions inherited through nested groups unknown to owners?
 
-Không chỉ xem danh sách role; cần đánh giá **effective permissions**, bao gồm nhóm, quyền gián tiếp, wildcard và quyền cấp qua service.
+Do not inspect only role lists; evaluate **effective permissions**, including groups, indirect rights, wildcards, and service-granted privileges.
 
-## 23. Phát hiện và xử lý quyền vượt nhu cầu
+## 23. Detecting and Remediating Over-Privileged Access
 
-### 23.1. Dấu hiệu overprivilege
+### 23.1. Signs of Overprivilege
 
-- Tài khoản đọc một tập dữ liệu không phục vụ chức năng của nó.
-- Service được cấp quyền wildcard trên mọi database.
-- Role support có thể SELECT raw payment table.
-- Đối tác có thể xem đơn chưa được phân công.
-- CI runner có production secret dù chỉ chạy unit test.
-- Analyst có thể export raw contact khi chỉ cần aggregate.
-- Quyền admin còn mở sau khi phiên hỗ trợ kết thúc.
-- Tài khoản không hoạt động vẫn có quyền cao.
-- Một role chứa cả **GRANT_ACCESS** và **APPROVE_OWN_GRANT** không có kiểm soát.
+- Accounts reading datasets unrelated to their function.
+- Services granted wildcard privileges across all databases.
+- Support role able to `SELECT` raw payment tables.
+- Partners able to view unassigned orders.
+- CI runners holding production secrets while running only unit tests.
+- Analysts able to export raw contacts when only aggregates are needed.
+- Admin privileges left open after support sessions end.
+- Inactive accounts retaining high privileges.
+- One role holding both **GRANT_ACCESS** and **APPROVE_OWN_GRANT** without controls.
 
-### 23.2. Xử lý
+### 23.2. Remediation
 
-1. Xác minh quyền thực tế và nguồn cấp quyền.
-2. Ước lượng tài sản, hành động, thời hạn và người nhận bị ảnh hưởng.
-3. Giảm/thu hồi quyền không cần theo quy trình an toàn.
-4. Xem lịch sử truy cập/export để đánh giá phạm vi sử dụng.
-5. Nếu có dấu hiệu dữ liệu bị dùng/lộ sai, kích hoạt quy trình sự cố và nghĩa vụ có liên quan.
-6. Sửa policy, nhóm, role hoặc cách cấp quyền.
-7. Kiểm tra lại đường trực tiếp và gián tiếp.
-8. Ghi evidence và owner, không lưu bản rõ dữ liệu nhạy cảm không cần trong ticket.
+1. Verify effective permissions and their grant source.
+2. Estimate affected assets, actions, duration, and recipients.
+3. Reduce/revoke unneeded privileges via safe procedures.
+4. Inspect access/export history to assess usage scope.
+5. If signs of improper data use/leakage exist, trigger incident response and relevant obligations.
+6. Fix policies, groups, roles, or provisioning mechanisms.
+7. Re-verify direct and indirect paths.
+8. Record evidence and owner without storing unneeded plaintext sensitive data in tickets.
 
-### 23.3. Không kết luận đã an toàn chỉ vì revoke token
+### 23.3. Do Not Conclude Safety Merely by Revoking a Token
 
-Token hoặc quyền còn có thể tồn tại ở session, cache authorization, service khác hoặc file export đã tải trước đó. Cần đánh giá **thu hồi ở các điểm thực thi và bản sao** với cơ chế/độ trễ của hệ thống thực.
+Tokens or privileges may persist in sessions, authorization caches, other services, or previously downloaded export files. Evaluate **revocation across enforcement points and copies** accounting for real-system mechanisms and latency.
 
-## 24. Kiểm thử least privilege
+## 24. Testing Least Privilege
 
-Các test phải có cả **allow case** lẫn **deny case**, vì chỉ kiểm tra vai trò hợp lệ có thể bỏ sót quyền chéo.
+Tests must include both **allow cases** and **deny cases**, because testing only valid roles misses cross-boundary privilege flaws.
 
-### 24.1. Đúng vai trò, sai bản ghi
+### 24.1. Right Role, Wrong Record
 
 ~~~text
 GIVEN partner_A has DELIVERY_PARTNER role
@@ -1115,7 +1115,7 @@ THEN access is denied
 AND raw address does not appear in response or logs
 ~~~
 
-### 24.2. Đúng bản ghi, sai field
+### 24.2. Right Record, Wrong Field
 
 ~~~text
 GIVEN partner_A is assigned to order_A
@@ -1124,7 +1124,7 @@ THEN the field is denied or omitted by policy
 AND only permitted delivery fields are returned
 ~~~
 
-### 24.3. Đúng field, sai purpose
+### 24.3. Right Field, Wrong Purpose
 
 ~~~text
 GIVEN reporting_service is approved for OPERATIONS_REPORT
@@ -1133,7 +1133,7 @@ THEN the request is denied
 AND the service can access approved aggregates only
 ~~~
 
-### 24.4. Quyền hết hạn
+### 24.4. Expired Permission
 
 ~~~text
 GIVEN a temporary production role expires at T
@@ -1142,7 +1142,7 @@ THEN the privileged action is denied
 AND no cached authorization continues granting it
 ~~~
 
-### 24.5. Hủy assignment
+### 24.5. Assignment Revocation
 
 ~~~text
 GIVEN support_agent was assigned ticket_A
@@ -1151,7 +1151,7 @@ THEN support_agent's previous access is revoked
 AND reads through API, search index and exports are restricted
 ~~~
 
-### 24.6. Tenant isolation
+### 24.6. Tenant Isolation
 
 ~~~text
 GIVEN customer_A belongs to tenant_A
@@ -1159,7 +1159,7 @@ WHEN customer_A requests a resource under tenant_B
 THEN the request is denied across GET, UPDATE, DELETE and EXPORT
 ~~~
 
-### 24.7. Mass assignment và sửa policy
+### 24.7. Mass Assignment and Policy Tampering
 
 ~~~text
 GIVEN an ordinary user submits an update
@@ -1168,7 +1168,7 @@ THEN server does not apply those protected fields
 AND unauthorized privilege escalation is denied
 ~~~
 
-### 24.8. Database/view bypass
+### 24.8. Database/View Bypass
 
 ~~~text
 GIVEN reporting_role has access to order_reporting_summary
@@ -1180,7 +1180,7 @@ WHEN a non-approved service account requests them
 THEN access is denied
 ~~~
 
-### 24.9. Log và error path
+### 24.9. Log and Error Paths
 
 ~~~text
 GIVEN test request includes controlled fake sensitive markers
@@ -1189,7 +1189,7 @@ THEN raw markers do not appear in approved log sinks
 AND error responses do not expose restricted fields
 ~~~
 
-### 24.10. Backup/test và restore
+### 24.10. Backup/Test and Restore
 
 ~~~text
 GIVEN a developer has access to synthetic test data
@@ -1201,7 +1201,7 @@ WHEN application access resumes
 THEN current role, assignment and deletion restrictions are enforced
 ~~~
 
-### 24.11. Thay schema/field mới
+### 24.11. Schema Change / New Field
 
 ~~~text
 GIVEN an API adds field "recipient_personal_note"
@@ -1210,7 +1210,7 @@ THEN the new field is not automatically exported
 AND label, purpose and access review are required
 ~~~
 
-### 24.12. Export số lượng lớn
+### 24.12. Bulk Export
 
 ~~~text
 GIVEN actor can view one assigned order
@@ -1219,190 +1219,190 @@ THEN view permission does not authorize export
 AND the request follows a separate approved policy
 ~~~
 
-Các ví dụ trên là **đặc tả kiểm thử**; chỉ kết luận PASS khi chạy trên code, database, token, pipeline và quyền thực. Nên dùng dữ liệu giả và test principal có quyền kiểm soát, không dùng tài khoản hay thông tin khách production thật cho kiểm thử không được phê duyệt.
+These examples are **test specifications**; conclude PASS only after executing against real code, databases, tokens, pipelines, and permissions. Use synthetic data and controlled test principals, never real production customer accounts or info for unapproved testing.
 
-## 25. Chỉ số theo dõi access minimization
+## 25. Metrics for Tracking Access Minimization
 
-| Chỉ số | Điều cần biết |
+| Metric | What to know |
 |---|---|
-| **Privileged account count** | Có bao nhiêu người/workload sở hữu quyền cao? |
-| **Standing privileged access** | Bao nhiêu quyền cao còn hiệu lực thường trực? |
-| **Excess permission findings** | Số quyền vượt nhu cầu được xác minh |
-| **Access review coverage** | Bao nhiêu role/service/tài sản đã được owner review? |
-| **Time to revoke** | Từ khi nhiệm vụ/role kết thúc đến khi thu hồi hoàn tất |
-| **JIT access usage** | Tỷ lệ tác vụ đặc quyền dùng quyền tạm thay quyền thường trực |
-| **Break-glass review completion** | Có review các lần dùng quyền khẩn cấp không? |
-| **BOLA/IDOR test pass rate** | Tỷ lệ đường truy cập kiểm tra scope bản ghi đạt |
-| **Field projection coverage** | Tỷ lệ API/event/export có allowlist theo purpose |
-| **Unexpected raw field exports** | Bao nhiêu đường xuất chứa dữ liệu ngoài nhiệm vụ? |
-| **Service account wildcard grants** | Bao nhiêu workload có quyền quá rộng |
-| **Dormant accounts with privileges** | Quyền còn tồn tại ở tài khoản không hoạt động |
-| **Cross-tenant access findings** | Có trường hợp sai phạm vi tenant không? |
-| **Log/BI/backup access exceptions** | Các đường vòng còn thiếu kiểm soát |
-| **Policy decision errors** | Tỷ lệ thiếu context, fail-open hoặc inconsistency |
-| **Effective permission drift** | Quyền thực thay đổi do group nesting/policy update |
+| **Privileged account count** | How many people/workloads hold high privileges? |
+| **Standing privileged access** | How many high privileges remain permanently active? |
+| **Excess permission findings** | Count of verified over-privileged entitlements |
+| **Access review coverage** | How many roles/services/assets were reviewed by owners? |
+| **Time to revoke** | Duration from task/role end to completed revocation |
+| **JIT access usage** | Share of privileged tasks using temporary grants instead of standing rights |
+| **Break-glass review completion** | Were emergency access uses reviewed? |
+| **BOLA/IDOR test pass rate** | Share of access paths passing record-scope tests |
+| **Field projection coverage** | Share of APIs/events/exports enforcing purpose-based allowlists |
+| **Unexpected raw field exports** | How many export paths contain out-of-task data? |
+| **Service account wildcard grants** | How many workloads hold overly broad privileges |
+| **Dormant accounts with privileges** | Privileges remaining on inactive accounts |
+| **Cross-tenant access findings** | Any tenant boundary violations? |
+| **Log/BI/backup access exceptions** | Uncontrolled bypass paths |
+| **Policy decision errors** | Rate of missing context, fail-open, or inconsistencies |
+| **Effective permission drift** | Effective rights changing due to group nesting/policy updates |
 
-### 25.1. Chỉ số phải có ngữ cảnh
+### 25.1. Metrics Need Context
 
-Số lần **DENY** cao không tự chứng minh bảo mật tốt; có thể do client lỗi hoặc policy sai. Số lần DENY thấp cũng không chứng minh thiếu lạm dụng.
+A high **DENY** count does not automatically prove strong security; it could indicate buggy clients or misconfigured policies. Low DENY counts do not prove absence of abuse either.
 
-Cần kết hợp:
+Combine:
 
-- Kiểm thử allow/deny.
-- Review effective grants.
-- Giới hạn dữ liệu thực trả về.
-- Quyền theo bản ghi và field.
-- Bằng chứng thu hồi.
-- Dữ liệu quan sát từ các đường SQL/export/log, trong phạm vi audit phù hợp.
+- Allow/deny testing.
+- Effective grant reviews.
+- Restrictions on actual returned data.
+- Row-level and field-level permissions.
+- Revocation evidence.
+- Observability across SQL/export/log paths within appropriate audit scope.
 
-### 25.2. Không chỉ tối ưu số lượng role
+### 25.2. Do Not Optimize Only for Role Count
 
-Một hệ thống có ít role nhưng mỗi role đọc toàn bộ dữ liệu có thể kém an toàn hơn một hệ thống có nhiều permission rõ theo nhiệm vụ. Mục tiêu là **đúng phạm vi**, không phải ít dòng policy bằng mọi giá.
+A system with few roles where each reads all data can be less secure than one with more explicit task-scoped permissions. The goal is **proper scope**, not minimizing policy lines at any cost.
 
-## 26. Tình huống xuyên suốt: Order Platform và quyền truy cập quá rộng
+## 26. End-to-End Scenario: Order Platform and Overly Broad Access
 
-Giả sử hệ thống thương mại điện tử có:
+Suppose an e-commerce system has:
 
 - Customer API.
-- Order Service và Orders Database.
+- Order Service and Orders Database.
 - Delivery Integration.
 - Support Portal.
 - Payment Adapter.
 - BI/reporting.
-- CI/CD, logs, backup và staging.
-- Đối tác giao hàng bên ngoài.
+- CI/CD, logs, backups, and staging.
+- External delivery partners.
 
-### 26.1. Tình trạng ban đầu
+### 26.1. Initial State
 
-Nhóm vận hành đang dùng một role **ORDER_READER** cho cả hỗ trợ, giao nhận và báo cáo. Role có **SELECT toàn bộ bảng orders**. API trả nguyên OrderEntity; BI chạy SQL trực tiếp; đối tác truyền order_id tùy ý; log middleware ghi request body.
+Operations uses one **ORDER_READER** role across support, delivery, and reporting. That role holds **`SELECT` on the entire `orders` table**. APIs return full `OrderEntity` objects; BI runs raw SQL directly; partners pass arbitrary `order_id`s; logging middleware dumps request bodies.
 
-Hậu quả tiềm năng:
+Potential consequences:
 
-1. Đối tác có thể đọc đơn ngoài assignment nếu API không kiểm tra.
-2. Hỗ trợ thấy payment_reference và địa chỉ của ticket không liên quan.
-3. BI giữ địa chỉ/email bản rõ dù chỉ cần tổng hợp.
-4. Log chứa nhiều dữ liệu từ request.
-5. Một credential ORDER_READER bị lộ có thể ảnh hưởng nhiều bản ghi.
-6. Nếu role mới được thêm cho một nhu cầu nhỏ, dữ liệu có thể bị chia sẻ vượt phạm vi.
+1. Partners can read unassigned orders if the API lacks checks.
+2. Support views `payment_reference` and addresses for unrelated tickets.
+3. BI retains plaintext addresses/emails despite needing only aggregates.
+4. Logs capture large amounts of request data.
+5. One compromised `ORDER_READER` credential impacts vast records.
+6. Adding a role for a small need risks sharing data out of scope.
 
-### 26.2. Thiết kế mục tiêu
+### 26.2. Target Design
 
-| Thành phần | Quyền sau cải tiến |
+| Component | Improved permissions |
 |---|---|
-| Customer API | Ownership check, DTO theo chức năng và tenant |
-| Support Portal | Ticket assignment + field projection theo case |
-| Delivery Integration | Assigned active shipment, dữ liệu giao cần thiết, token riêng |
-| Payment Adapter | Transaction scope và reference cần thiết |
-| BI | Read-only view/aggregate đã review, không đọc raw contacts |
-| CI/CD | Permission theo job và môi trường, không cấp production secret không cần |
-| Log/Trace | Metadata kỹ thuật, hạn chế raw payload và người xem |
-| Backup | Quyền sao lưu/restore tách khỏi quyền query/extract dữ liệu |
-| Staging | Synthetic fixtures, không sao chép production mặc định |
+| Customer API | Ownership checks, feature- and tenant-scoped DTOs |
+| Support Portal | Ticket assignment + case-scoped field projection |
+| Delivery Integration | Assigned active shipments, required delivery data, distinct tokens |
+| Payment Adapter | Transaction scope and needed references |
+| BI | Read-only reviewed views/aggregates, no raw contact reads |
+| CI/CD | Job- and environment-scoped permissions, no unneeded production secrets |
+| Logs/Traces | Technical metadata, restrict raw payloads and viewers |
+| Backups | Backup/restore privileges separated from data query/extract rights |
+| Staging | Synthetic fixtures, no production copying by default |
 
-### 26.3. Ma trận đối chiếu trước/sau
+### 26.3. Before/After Comparison Matrix
 
-| Câu hỏi | Trước | Sau |
+| Question | Before | After |
 |---|---|---|
-| Ai được đọc bảng orders? | Role chung nhiều nhóm | Role/workload theo mục đích, view/query scoped |
-| Đối tác đọc những đơn nào? | Gửi ID tùy ý | Assignment được xác minh phía server |
-| API trả những field nào? | Serialize toàn entity | DTO/field projection theo purpose |
-| BI nhận dữ liệu gì? | Cột nguồn rộng | Aggregate/vùng đã duyệt |
-| Admin có quyền bao lâu? | Standing privilege | JIT hoặc scope có expiry khi phù hợp |
-| Thay quyền thế nào? | Cấp thủ công ít audit | Approval/owner/version và access review |
-| Kiểm thử điều gì? | Chỉ happy path | Deny wrong row/field/tenant/purpose và đường vòng |
+| Who reads the `orders` table? | Shared role across many groups | Purpose-scoped roles/workloads, scoped views/queries |
+| Which orders do partners read? | Client-submitted arbitrary IDs | Server-verified assignments |
+| Which fields do APIs return? | Serialize full entity | Purpose-scoped DTOs/field projections |
+| What data does BI receive? | Broad source columns | Approved aggregates/regions |
+| How long do admins hold privileges? | Standing privileges | JIT or time-bounded scope where appropriate |
+| How are permissions changed? | Manual grants with little audit | Approvals/owners/versions and access reviews |
+| What is tested? | Happy path only | Deny wrong row/field/tenant/purpose and bypass paths |
 
-### 26.4. Quy trình triển khai theo giai đoạn
+### 26.4. Phased Implementation Process
 
-1. **Inventory:** liệt kê role, service account, API, bảng, view, event, logs, BI, backup, đối tác.
-2. **Phân loại:** field/category và mức bảo vệ; xác định owner.
-3. **Ma trận purpose/necessity:** ai cần trường nào để đạt kết quả.
-4. **Effective access review:** xem quyền thật qua nhóm, token, DB và exports.
-5. **Thiết kế policy:** role + assignment + context + purpose.
-6. **Tách DTO/query/contract:** giảm dữ liệu ở nguồn.
-7. **Triển khai enforcement:** API, database, message broker, storage, BI.
-8. **Kiểm thử deny:** BOLA, wrong field, tenant, expired grant, mass assignment, bulk export.
-9. **Thu hồi quyền cũ:** giảm wildcard, admin thường trực và service account dùng chung.
-10. **Quan sát và re-review:** audit phù hợp, revoke lag, schema/purpose change.
+1. **Inventory:** List roles, service accounts, APIs, tables, views, events, logs, BI, backups, partners.
+2. **Classify:** Assign field/category and protection levels; identify owners.
+3. **Purpose/necessity matrix:** Who needs which fields to achieve outcomes.
+4. **Effective access review:** Inspect real permissions via groups, tokens, DB, and exports.
+5. **Design policies:** Role + assignment + context + purpose.
+6. **Split DTOs/queries/contracts:** Reduce data at the source.
+7. **Implement enforcement:** API, database, message broker, storage, BI.
+8. **Deny testing:** BOLA, wrong fields, tenants, expired grants, mass assignment, bulk exports.
+9. **Revoke legacy privileges:** Remove wildcards, standing admins, and shared service accounts.
+10. **Observe and re-review:** Appropriate audits, revocation lag, schema/purpose changes.
 
-### 26.5. Phản ứng khi phát hiện quyền rộng đã được dùng
+### 26.5. Responding When Broad Permissions Were Used
 
-Nếu log cho thấy một service đã xuất raw email hoặc địa chỉ ngoài nhiệm vụ, phải kiểm tra **dữ liệu nào, người nhận nào, thời gian và bản sao**. Thu hồi quyền và sửa API chỉ là một phần; có thể cần xử lý data leak/incident, retention, xóa hoặc thu hồi dữ liệu ở bên nhận theo chính sách và nghĩa vụ áp dụng.
+If logs show a service exported raw emails or addresses outside its task, determine **which data, which recipients, timeframe, and copies**. Revoking access and patching the API is only part of the response; incident handling, retention, deletion, or recipient recall may be needed per policy and applicable obligations.
 
-## 27. Sai lầm thường gặp với Least privilege
+## 27. Common Mistakes with Least Privilege
 
-| Sai lầm | Vì sao không đủ | Hướng xử lý |
+| Mistake | Why it falls short | Remediation |
 |---|---|---|
-| “Đã xác thực thì được xem” | Identity không xác định phạm vi dữ liệu | Authorization theo resource, field, purpose |
-| “Có role SUPPORT là xem mọi ticket” | Thiếu assignment/record scope | ReBAC hoặc ownership check |
-| “Đã che trên UI” | API, SQL, export vẫn có bản rõ | Server-side projection và DB controls |
-| “Read-only là ít quyền” | Vẫn có thể đọc/xuất toàn bộ PII | Giới hạn field, row, volume, recipient |
-| “Mọi service nội bộ đều đáng tin” | Workload bị chiếm quyền có thể truy dữ liệu rộng | Service identity và scope tối thiểu |
-| “JWT scope orders.read cho mọi order” | Scope chung không giải quyết BOLA | Kiểm tra mỗi tài nguyên |
-| “Mã hóa là đủ” | Bên có quyền giải mã vẫn có thể truy cập quá mức | Purpose authorization và minimization |
-| “Chỉ cần nhãn CONFIDENTIAL” | Nhãn không tự chặn quyền | Policy enforcement và test |
-| “Đối tác được cấp API key là đọc mọi đơn” | Không hạn chế record/task | Partner assignment + field allowlist |
-| “Export cũng là read” | Quy mô và tác động lớn hơn xem một bản ghi | Policy bulk riêng, scope và approval |
-| “Có thể giữ quyền cũ khi chuyển nhóm” | Tích lũy đặc quyền | Revoke theo lifecycle |
-| “Admin cần quyền vĩnh viễn cho nhanh” | Tăng thời gian lạm dụng | JIT/JEA và break-glass có kiểm soát |
-| “Tự duyệt quyền của mình” | Xung đột lợi ích | Separation of duties |
-| “RLS là đủ cho mọi chuyện” | Không tự kiểm soát field, purpose, admin bypass | Kết hợp view, service policy, test |
-| “Dùng shared service account cho tiện” | Không truy trách nhiệm và scope | Workload identity riêng, token giới hạn |
-| “Grant được rồi không cần review” | Purpose/assignment và schema đổi | Access review định kỳ và theo trigger |
-| “Không cần test denied case” | Bỏ sót BOLA/IDOR | Negative tests theo field/record/tenant |
-| “Log chỉ là dữ liệu kỹ thuật” | Có thể chứa PII/secret | Log allowlist, quyền và retention |
-| “Staging có thể dùng dữ liệu thật vì nội bộ” | Mở rộng người và bản sao | Synthetic data/ngoại lệ hẹp |
-| “Backup operator cần toàn bộ dữ liệu đọc được” | Restore khác phân tích nội dung | Role restore, encryption, access review |
-| “Thu hồi token là xóa mọi bản sao” | Export/file đã tồn tại | Data map, retention và xử lý bản sao |
-| “Mới thêm field thì role cũ tự thấy” | Schema evolution có thể làm lộ PII | Field review và allowlist |
-| “AI assistant là cùng tổ chức nên đọc mọi repo” | Context/tool quyền có thể vượt nhiệm vụ | Đánh giá recipient, scope, dữ liệu gửi |
-| “Quyền đã phê duyệt nghĩa là enforcement xong” | Policy có thể chưa áp hoặc bị bypass | Kiểm thử đường thực và evidence |
+| "Authenticated means allowed to view" | Identity does not define data scope | Authorize by resource, field, purpose |
+| "Having SUPPORT role means viewing all tickets" | Lacks assignment/record scope | ReBAC or ownership checks |
+| "Masked in the UI" | API, SQL, exports still hold plaintext | Server-side projections and DB controls |
+| "Read-only is minimal privilege" | Can still read/export all PII | Restrict fields, rows, volume, recipients |
+| "All internal services are trusted" | Compromised workloads access broad data | Service identities and minimal scope |
+| "JWT scope `orders.read` covers every order" | Coarse scope fails to stop BOLA | Verify per resource |
+| "Encryption is enough" | Authorized decryptors can still over-access | Purpose authorization and minimization |
+| "Just label it CONFIDENTIAL" | Labels do not enforce blocks alone | Policy enforcement and testing |
+| "Partner API key reads all orders" | Lacks record/task bounds | Partner assignment + field allowlist |
+| "Export is just read" | Scale and impact exceed single-record views | Separate bulk policies, scope, approvals |
+| "Keep old permissions after changing teams" | Privilege creep | Lifecycle-driven revocation |
+| "Admins need permanent rights for speed" | Expands abuse window | Controlled JIT/JEA and break-glass |
+| "Self-approving one's own access" | Conflict of interest | Separation of duties |
+| "RLS solves everything" | Does not govern fields, purposes, or admin bypass | Combine views, service policies, tests |
+| "Shared service account for convenience" | No accountability or tight scope | Distinct workload identities, bounded tokens |
+| "Once granted, never review" | Purposes, assignments, and schemas evolve | Periodic and trigger-based access reviews |
+| "No need to test deny cases" | Misses BOLA/IDOR | Negative tests per field/record/tenant |
+| "Logs are just technical data" | May contain PII/secrets | Log allowlists, access control, retention |
+| "Staging can use real data since it's internal" | Expands people and copies | Synthetic data / narrow exceptions |
+| "Backup operators need readable full data" | Restore differs from content analysis | Restore roles, encryption, access reviews |
+| "Revoking tokens deletes all copies" | Exports/files already exist | Data maps, retention, copy handling |
+| "New fields auto-visible to old roles" | Schema evolution leaks PII | Field reviews and allowlists |
+| "AI assistant is internal so it reads all repos" | Context/tool privileges may exceed task | Assess recipients, scope, transmitted data |
+| "Approved policy means enforcement is done" | Policies may be unenforced or bypassed | Test real paths and collect evidence |
 
-## 28. Bài tập thực hành: thiết kế least privilege cho dữ liệu đơn hàng
+## 28. Practical Exercise: Designing Least Privilege for Order Data
 
-Một hệ thống có các nhóm:
+A system includes:
 
-- Khách hàng xem đơn của mình.
-- Nhân viên hỗ trợ xử lý ticket được phân công.
-- Đối tác giao hàng thực hiện các đơn được giao.
-- Bộ phận tài chính đối chiếu thanh toán.
-- Workload BI thống kê số đơn theo vùng.
-- SRE vận hành API và backup.
-- CI/CD triển khai code.
-- Một công cụ AI hỗ trợ tóm tắt ticket theo mục đích được xét riêng.
+- Customers viewing their own orders.
+- Support staff handling assigned tickets.
+- Delivery partners fulfilling assigned orders.
+- Finance reconciling payments.
+- BI workloads counting orders by region.
+- SREs operating APIs and backups.
+- CI/CD deploying code.
+- An AI tool assisting with ticket summaries under a separately reviewed purpose.
 
-Hiện tại tất cả các nhóm cùng có **orders.read**; một số dịch vụ còn quyền **orders.export**. Database dùng chung role có SELECT trên mọi cột. Event OrderUpdated phát nguyên OrderEntity. Nhân viên nghỉ việc vẫn có quyền đối với dashboard cũ.
+Currently all groups share **`orders.read`**; some services also hold **`orders.export`**. The database uses a shared role with `SELECT` on all columns. `OrderUpdated` events emit full `OrderEntity` payloads. Departed staff still retain dashboard access.
 
-### 28.1. Yêu cầu
+### 28.1. Requirements
 
-1. Viết **purpose statement** và kết quả cần đạt cho ít nhất sáu nhóm.
-2. Tạo ma trận quyền theo **actor, resource, action, record scope, field set và thời hạn**.
-3. Phân biệt quyền **VIEW_SUMMARY, READ_CONTACT, UPDATE_STATUS, READ_PAYMENT_REF, EXPORT_AGGREGATE, BULK_EXPORT**.
-4. Nêu ít nhất ba nguy cơ BOLA/IDOR hoặc cross-tenant access.
-5. Thiết kế DTO/response cho customer, delivery partner và support agent.
-6. Đề xuất DB view/role cho BI, tránh SELECT raw bảng.
-7. Nêu cách cấp token cho CI và workload sao cho không dùng chung credential quá rộng.
-8. Thiết kế JIT cho một tác vụ SRE, thời hạn và audit tương ứng.
-9. Xác định quyền cần thu hồi khi assignment, hợp đồng hoặc vai trò nhân viên đổi.
-10. Viết tối thiểu năm kiểm thử deny case và hai allow case.
-11. Nêu nơi có thể bypass quyền API qua log, cache, event, backup hoặc export.
-12. Thiết kế chỉ số và evidence để xác nhận cải thiện sau triển khai.
+1. Write **purpose statements** and desired outcomes for at least six groups.
+2. Build a permission matrix by **actor, resource, action, record scope, field set, and duration**.
+3. Distinguish **`VIEW_SUMMARY`, `READ_CONTACT`, `UPDATE_STATUS`, `READ_PAYMENT_REF`, `EXPORT_AGGREGATE`, `BULK_EXPORT`**.
+4. Identify at least three BOLA/IDOR or cross-tenant access risks.
+5. Design DTOs/responses for customers, delivery partners, and support agents.
+6. Propose DB views/roles for BI avoiding raw table `SELECT`.
+7. Describe how to issue tokens for CI and workloads without sharing overly broad credentials.
+8. Design JIT access for an SRE task, including duration and auditing.
+9. Identify privileges to revoke when assignments, contracts, or employee roles change.
+10. Write at least five deny-case tests and two allow-case tests.
+11. Identify where API permissions can be bypassed via logs, caches, events, backups, or exports.
+12. Design metrics and evidence to verify post-deployment improvement.
 
-### 28.2. Gợi ý ma trận quyền
+### 28.2. Suggested Permission Matrix
 
-| Subject | Action | Scope | Field cần | Thời điểm |
+| Subject | Action | Scope | Needed fields | Timing |
 |---|---|---|---|---|
-| Customer | READ_OWN_ORDER | Các đơn thuộc customer đã xác minh | Summary và dữ liệu hiển thị theo chức năng | Khi tài khoản/cơ sở truy cập còn hợp lệ |
-| Delivery Partner | READ_ASSIGNED_DELIVERY | Đơn đang được phân công | Địa chỉ và liên hệ khi cần | Trong nhiệm vụ |
-| Support Agent | READ_ASSIGNED_TICKET | Ticket được phân công | Dữ liệu liên quan case | Khi assignment còn hiệu lực |
-| Finance | RECONCILE_PAYMENT | Giao dịch được phép | Payment ref/trạng thái cần | Trong nhiệm vụ |
-| Reporting Workload | EXPORT_APPROVED_AGGREGATE | View/dataset được duyệt | Vùng, kỳ và chỉ số | Theo job được phép |
-| SRE | VIEW_OPERATIONAL_HEALTH | Hệ thống được giao | Health, metrics, safe audit | Theo ca/nhiệm vụ/JIT |
-| CI Runner | BUILD_OR_DEPLOY_SCOPED_ARTIFACT | Repo/job/môi trường được phép | Source/credential cần thiết riêng | Trong job |
-| AI Support Tool | SUMMARIZE_APPROVED_TICKET | Ticket thuộc case đã duyệt | Context tối thiểu, đã lọc | Theo purpose và policy riêng |
+| Customer | READ_OWN_ORDER | Orders of verified customer | Summary and feature-appropriate UI fields | While account/access basis is valid |
+| Delivery Partner | READ_ASSIGNED_DELIVERY | Currently assigned orders | Address and contact when needed | During task |
+| Support Agent | READ_ASSIGNED_TICKET | Assigned tickets | Case-related data | While assignment is active |
+| Finance | RECONCILE_PAYMENT | Authorized transactions | Payment ref/needed status | During task |
+| Reporting Workload | EXPORT_APPROVED_AGGREGATE | Approved views/datasets | Region, period, metrics | Per permitted job |
+| SRE | VIEW_OPERATIONAL_HEALTH | Assigned systems | Health, metrics, safe audits | Per shift/task/JIT |
+| CI Runner | BUILD_OR_DEPLOY_SCOPED_ARTIFACT | Permitted repo/job/env | Dedicated needed source/credentials | During job |
+| AI Support Tool | SUMMARIZE_APPROVED_TICKET | Tickets in approved cases | Minimal filtered context | Per separate purpose and policy |
 
-Bảng là **gợi ý**, không tự cấp quyền cho các nhóm này trong hệ thống thật.
+This table is **guidance** and does not grant rights to these groups in real systems.
 
-### 28.3. Kiểm thử mẫu
+### 28.3. Sample Tests
 
 ~~~text
 GIVEN delivery_partner_A is assigned only order_A
@@ -1426,49 +1426,49 @@ WHEN an existing partner client calls the API
 THEN the new field is absent until independently reviewed and approved
 ~~~
 
-### 28.4. Bằng chứng mong muốn
+### 28.4. Expected Evidence
 
-- Data inventory và classification/field label được duyệt.
-- Ma trận purpose–actor–field–record–operation.
-- Policy version, decision owner và approval phù hợp.
-- Effective grants ở IAM, database, object store, event broker, BI.
-- Code/API contract và kết quả kiểm thử BOLA, masking, export.
-- Token/grant lifetime và kết quả revoke.
-- Kết quả kiểm tra log/trace, backup, staging và AI data flow.
-- Audit access và các ngoại lệ đã được giải trình.
-- Báo cáo quyền cũ bị thu hồi, kiểm tra lại các bản sao.
+- Approved data inventory and classification/field labels.
+- Purpose–actor–field–record–operation matrix.
+- Policy versions, decision owners, and approvals.
+- Effective grants in IAM, databases, object stores, event brokers, and BI.
+- Code/API contracts and test results for BOLA, masking, and exports.
+- Token/grant lifetimes and revocation verification results.
+- Inspection results for logs/traces, backups, staging, and AI data flows.
+- Access audits and justified exceptions.
+- Reports on revoked legacy rights and copy checks.
 
-Bài tập hoàn thành khi có **kiểm soát thực thi và bằng chứng**, không chỉ sơ đồ role.
+The exercise is complete when backed by **enforcement controls and evidence**, not merely role diagrams.
 
-## 29. Checklist triển khai Least privilege
+## 29. Least Privilege Implementation Checklist
 
-- [ ] Mỗi chủ thể gồm người và workload đều có định danh kiểm chứng được.
-- [ ] Có inventory tài nguyên/field, loại dữ liệu, classification, purpose và owner.
-- [ ] Quyền tách theo **action**: đọc, sửa, xóa, export, chia sẻ, grant, restore.
-- [ ] Kiểm tra cả **field scope và record scope**, không chỉ role.
-- [ ] Phân quyền theo tenant, ownership hoặc assignment được xác minh phía server.
-- [ ] Purpose và necessity được kiểm tra theo tác vụ, không tin chuỗi tự khai từ client.
-- [ ] Unknown field/label/policy không tự được xuất hoặc thành PUBLIC.
-- [ ] API response, DTO, event và export có field allowlist.
-- [ ] Có kiểm tra BOLA/IDOR, cross-tenant và mass assignment.
-- [ ] DB role, view, RLS khi dùng và service account được thiết kế hạn chế, có test bypass.
-- [ ] Reporting/BI chỉ đọc dataset cần thiết, không mặc định raw customer tables.
-- [ ] Service token, CI/CD secret và workload identity có scope/môi trường/thời hạn phù hợp.
-- [ ] Truy cập đặc quyền có JIT/JEA hoặc kiểm soát tương ứng khi phù hợp.
-- [ ] Break-glass có điều kiện, cảnh báo, audit, giới hạn và review sau sử dụng.
-- [ ] Người đề xuất không tự phê duyệt quyền rủi ro cao khi cần separation of duties.
-- [ ] Role/group membership được review theo nhiệm vụ và thay đổi tổ chức.
-- [ ] Assignment/hợp đồng/kênh truy cập hết hiệu lực thì quyền được thu hồi có kiểm chứng.
-- [ ] Đối tác chỉ nhận dữ liệu cần cho nhiệm vụ, đúng bản ghi và thời hạn.
-- [ ] Log/trace/error không chứa raw dữ liệu bị từ chối; người xem log có quyền riêng.
-- [ ] Backup/restore không biến thành quyền đọc dữ liệu cho mục đích khác.
-- [ ] Non-production ưu tiên synthetic, ngoại lệ dữ liệu thật có phê duyệt, hạn và cleanup.
-- [ ] AI/tool context được giới hạn theo mục đích, field, người nhận và quyền thực tế.
-- [ ] Schema/purpose/recipient/classification change kích hoạt review quyền.
-- [ ] Có kiểm thử **allow và deny** ở API, DB, event, export, log và restore.
-- [ ] Có audit, metric, owner và evidence cho quyền cao cùng ngoại lệ.
-- [ ] Access revocation được phân biệt với deletion; bản sao vẫn theo retention/xóa riêng.
-- [ ] Quyền thực tế, bao gồm group nesting, wildcard và service token, được rà soát.
-- [ ] Các quyết định được kiểm chứng khi triển khai chứ không chỉ lưu trong policy document.
+- [ ] Every subject (human and workload) has a verifiable identity.
+- [ ] Inventoried resources/fields, data categories, classifications, purposes, and owners.
+- [ ] Separated privileges by **action**: read, update, delete, export, share, grant, restore.
+- [ ] Enforced both **field scope and record scope**, not just roles.
+- [ ] Verified tenant, ownership, or assignment authorization on the server.
+- [ ] Verified purpose and necessity per task; never trusted client-sent strings.
+- [ ] Unknown fields/labels/policies are never auto-exported or defaulted to PUBLIC.
+- [ ] API responses, DTOs, events, and exports enforce field allowlists.
+- [ ] Tested against BOLA/IDOR, cross-tenant access, and mass assignment.
+- [ ] DB roles, views, RLS (where used), and service accounts are restricted and bypass-tested.
+- [ ] Reporting/BI reads only needed datasets, never raw customer tables by default.
+- [ ] Service tokens, CI/CD secrets, and workload identities have proper scope, environment, and TTLs.
+- [ ] Privileged access uses JIT/JEA or commensurate controls where appropriate.
+- [ ] Break-glass access has conditions, alerts, audits, bounds, and post-use reviews.
+- [ ] Requesters cannot self-approve high-risk access where separation of duties applies.
+- [ ] Role/group memberships are reviewed upon task and organizational changes.
+- [ ] Expired assignments, contracts, or channels trigger verifiable revocation.
+- [ ] Partners receive only task-necessary data for exact records and durations.
+- [ ] Logs/traces/errors exclude denied raw data; log viewers have separate permissions.
+- [ ] Backup/restore rights do not become read access for unrelated purposes.
+- [ ] Non-production prefers synthetic data; real-data exceptions require approval, expiry, and cleanup.
+- [ ] AI/tool context is bounded by purpose, fields, recipients, and effective permissions.
+- [ ] Schema/purpose/recipient/classification changes trigger access reviews.
+- [ ] **Allow and deny** tests cover API, DB, event, export, log, and restore paths.
+- [ ] Audits, metrics, owners, and evidence exist for elevated privileges and exceptions.
+- [ ] Access revocation is distinguished from deletion; copies still follow separate retention/deletion.
+- [ ] Effective permissions—including group nesting, wildcards, and service tokens—are reviewed.
+- [ ] Decisions are verified in live implementations rather than existing solely in policy documents.
 
-**Ghi nhớ:** **Least privilege** trong **minimization truy cập** là cấp **đúng chủ thể, đúng trường và bản ghi, đúng thao tác, đúng mục đích, đúng thời điểm**. Một role hoặc nhãn độ nhạy đơn lẻ không đủ; cần kết hợp **RBAC/ABAC/ReBAC, quyền theo nhiệm vụ, field projection, kiểm soát ở API và database, quyền workload/đối tác, JIT/revocation và kiểm thử deny**. Khi kết hợp với **giới hạn thu thập, retention, masking, phân loại và xử lý bản sao**, hệ thống giảm được cả **lượng dữ liệu có thể bị truy cập sai** lẫn **thời gian và phạm vi tác động** của một quyền cấp quá mức.
+**Key takeaway:** **Least privilege** in **access minimization** means granting the **right subject, right fields and records, right operations, right purpose, and right time**. A single role or sensitivity label is never enough; combine **RBAC/ABAC/ReBAC, task-based authorization, field projection, API and database controls, workload/partner scoping, JIT/revocation, and deny testing**. Combined with **collection limits, retention, masking, classification, and copy governance**, systems reduce both **the volume of data exposed to misuse** and **the duration and blast radius** of over-granted access.
